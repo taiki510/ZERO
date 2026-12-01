@@ -1,12 +1,57 @@
+using Npgsql;
 using Zero.Modules.Platform;
+using Zero.Modules.Tenancy;
 
 namespace Zero.Api;
 
 internal static class DatabaseMigrator
 {
-    /// <summary>全モジュールのDBスキーマを最新にする。モジュールを追加したら、ここにそのモジュールの移行処理を足す。</summary>
-    public static async Task MigrateAllAsync(IServiceProvider services, CancellationToken cancellationToken = default)
+    /// <summary>移行で作るモジュールのスキーマ。モジュールを追加したら、ここと <see cref="MigrateAllAsync"/> に足す。</summary>
+    private static readonly string[] ModuleSchemas = [PlatformModule.Schema, TenancyModule.Schema];
+
+    /// <summary>
+    /// 全モジュールのDBスキーマを最新にする。移行用の接続（ConnectionStrings:ZeroMigration、zero_owner）で動く（ADR-0013）。
+    /// 接続した利用者が zero_owner でない、または既にあるモジュールのスキーマの所有者が zero_owner でないなら、移行せずに止める。
+    /// </summary>
+    public static async Task MigrateAllAsync(IConfiguration configuration, CancellationToken cancellationToken = default)
     {
-        await PlatformModule.MigrateAsync(services, cancellationToken);
+        var connectionString = configuration.GetConnectionString("ZeroMigration");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            throw new InvalidOperationException("移行用の接続文字列 ConnectionStrings:ZeroMigration が設定されていません（ADR-0013）。");
+        }
+
+        await EnsureRunningAsOwnerAsync(connectionString, cancellationToken);
+        await PlatformModule.MigrateAsync(connectionString, cancellationToken);
+        await TenancyModule.MigrateAsync(connectionString, cancellationToken);
+    }
+
+    private static async Task EnsureRunningAsOwnerAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await using (var whoAmI = new NpgsqlCommand("SELECT current_user", connection))
+        {
+            var user = (string?)await whoAmI.ExecuteScalarAsync(cancellationToken);
+            if (user != DatabaseRoleGuard.Owner)
+            {
+                throw new InvalidOperationException($"移行は {DatabaseRoleGuard.Owner} で動かします。接続した利用者は {user} です（ADR-0013）。");
+            }
+        }
+
+        await using var owners = new NpgsqlCommand(
+            "SELECT n.nspname, r.rolname FROM pg_namespace n JOIN pg_roles r ON r.oid = n.nspowner WHERE n.nspname = ANY (@schemas)", connection);
+        owners.Parameters.AddWithValue("schemas", ModuleSchemas);
+        await using var reader = await owners.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            if (reader.GetString(1) != DatabaseRoleGuard.Owner)
+            {
+                throw new InvalidOperationException(
+                    $"スキーマ {reader.GetString(0)} の所有者が {reader.GetString(1)} です。移行せずに止めます。" +
+                    "開発用DBなら、ボリュームを作り直してください（docker compose -f deploy/compose.yaml down -v の後に起動し直し、--bootstrap-db から行う）。");
+            }
+        }
     }
 }

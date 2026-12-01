@@ -54,7 +54,6 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-3")]
     public async Task NFR015_3_tenancy_tenant_registry_has_the_specified_shape_and_is_not_tenant_scoped()
     {
@@ -72,7 +71,6 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-3")]
     public async Task NFR015_3_every_tenant_scoped_table_has_a_non_null_uuid_tenant_id()
     {
@@ -121,7 +119,6 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_the_catalog_query_runs_and_accepts_a_correct_table_and_rejects_a_widened_policy()
     {
@@ -143,7 +140,6 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_every_tenant_scoped_table_has_enabled_and_forced_row_security_with_exactly_the_tenant_policy()
     {
@@ -156,7 +152,6 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_unique_indexes_start_with_tenant_id_unless_a_single_server_generated_uuid_column()
     {
@@ -185,7 +180,6 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_foreign_keys_between_tenant_tables_include_tenant_id_and_never_cross_schemas()
     {
@@ -213,7 +207,6 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_views_are_security_invoker_and_no_materialized_views_exist()
     {
@@ -234,7 +227,6 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_no_security_definer_function_outside_the_allowed_list_and_no_default_for_the_tenant_setting()
     {
@@ -255,7 +247,6 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_every_tenant_scoped_table_returns_no_rows_to_the_app_login_when_the_tenant_is_unset()
     {

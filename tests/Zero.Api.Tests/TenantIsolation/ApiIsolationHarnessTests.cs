@@ -65,6 +65,12 @@ public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFix
         if (type.IsGenericType) foreach (var arg in type.GetGenericArguments()) foreach (var t in Unwrap(arg)) yield return t;
     }
 
+    /// <summary>
+    /// 医療機関IDの型か。null を許す形（TenantId?）、配列・一覧の要素（List&lt;TenantId&gt;、TenantId[]）まで辿って比べる
+    /// （型の名前の完全一致だけでは Nullable`1 や一覧の中の型を取りこぼす。#102 のレビュー）。
+    /// </summary>
+    internal static bool IsTenantIdType(Type type) => Unwrap(type).Any(t => t.Name == "TenantId");
+
     private static IEnumerable<string> TenantIdMembers(Type type, HashSet<Type> seen, int depth)
     {
         foreach (var t in Unwrap(type))
@@ -74,7 +80,7 @@ public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFix
 
             foreach (var prop in t.GetProperties())
             {
-                if (LooksLikeTenantId(prop.Name) || prop.PropertyType.Name == "TenantId") yield return $"{t.Name}.{prop.Name}";
+                if (LooksLikeTenantId(prop.Name) || IsTenantIdType(prop.PropertyType)) yield return $"{t.Name}.{prop.Name}";
                 else foreach (var nested in TenantIdMembers(prop.PropertyType, seen, depth + 1)) yield return nested;
             }
         }
@@ -99,7 +105,7 @@ public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFix
                 if (services.IsService(param.ParameterType) || param.GetCustomAttributes(false).Any(a => a.GetType().Name == "FromServicesAttribute"))
                     continue;
 
-                if (LooksLikeTenantId(param.Name) || param.ParameterType.Name == "TenantId"
+                if (LooksLikeTenantId(param.Name) || IsTenantIdType(param.ParameterType)
                     || param.GetCustomAttributes(false).Any(a => a.GetType().Name == "FromHeaderAttribute"))
                     problems.Add($"{e.RoutePattern.RawText}: 処理の引数 {param.ParameterType.Name} {param.Name}");
                 else
@@ -147,6 +153,14 @@ public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFix
     internal static Task BodyWithArrayOfTenantId(OrderArrayBody body) => Task.CompletedTask;
     internal static Task ParameterTenantId(Guid tenantId) => Task.CompletedTask;
 
+    // 名前に tenant を含まなくても、型が医療機関ID（null を許す形・一覧・配列を含む）なら違反（#102 のレビューの推奨）。
+    internal sealed record ScopeFilterBody(Zero.Kernel.Identifiers.TenantId? Scope);
+    internal sealed record BatchBody(List<Zero.Kernel.Identifiers.TenantId> Targets);
+    internal static Task NullableTenantIdParameter(Zero.Kernel.Identifiers.TenantId? scope) => Task.CompletedTask;
+    internal static Task ArrayOfTenantIdParameter(Zero.Kernel.Identifiers.TenantId[] scopes) => Task.CompletedTask;
+    internal static Task BodyWithNullableTenantId(ScopeFilterBody body) => Task.CompletedTask;
+    internal static Task BodyWithListOfTenantIdValues(BatchBody body) => Task.CompletedTask;
+
     private static RouteEndpoint EndpointOf(string pattern, Delegate handler) =>
         new(_ => Task.CompletedTask, Microsoft.AspNetCore.Routing.Patterns.RoutePatternFactory.Parse(pattern), 0,
             new Microsoft.AspNetCore.Http.EndpointMetadataCollection(handler.Method), "試験用");
@@ -165,6 +179,10 @@ public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFix
     [InlineData("/api/orders-list", nameof(BodyWithListOfTenantId))]
     [InlineData("/api/orders-array", nameof(BodyWithArrayOfTenantId))]
     [InlineData("/api/orders/by-param", nameof(ParameterTenantId))]
+    [InlineData("/api/orders/nullable-param", nameof(NullableTenantIdParameter))]
+    [InlineData("/api/orders/array-param", nameof(ArrayOfTenantIdParameter))]
+    [InlineData("/api/orders/nullable-body", nameof(BodyWithNullableTenantId))]
+    [InlineData("/api/orders/list-body", nameof(BodyWithListOfTenantIdValues))]
     [Trait("Req", "REQ-703-5")]
     public void REQ703_5_an_endpoint_taking_a_tenant_id_is_a_violation(string pattern, string handlerName)
     {

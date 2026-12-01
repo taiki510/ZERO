@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Builder;
+﻿using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -35,11 +35,13 @@ public static class PlatformModule
         return api;
     }
 
-    /// <summary>このモジュールのDBスキーマを最新にする。</summary>
-    public static async Task MigrateAsync(IServiceProvider services, CancellationToken cancellationToken = default)
+    /// <summary>このモジュールのDBスキーマを最新にする。移行用の接続（zero_owner。ADR-0013）で動く。</summary>
+    public static async Task MigrateAsync(string migrationConnectionString, CancellationToken cancellationToken = default)
     {
-        await using var scope = services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        ArgumentException.ThrowIfNullOrWhiteSpace(migrationConnectionString);
+        var options = new DbContextOptionsBuilder<PlatformDbContext>();
+        PlatformDbContext.Configure(options, migrationConnectionString);
+        await using var db = new PlatformDbContext(options.Options);
         await db.Database.MigrateAsync(cancellationToken);
     }
 }

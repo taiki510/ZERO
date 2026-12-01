@@ -19,7 +19,6 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_unset_tenant_returns_no_rows_and_empty_string_returns_no_rows()
     {
@@ -32,7 +31,6 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-703-3")]
     public async Task REQ703_3_tenant_A_sees_only_A_rows_and_tenant_B_only_B_rows()
     {
@@ -49,7 +47,6 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_insert_without_tenant_or_for_another_tenant_is_rejected()
     {
@@ -70,7 +67,6 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-703-2")]
     public async Task REQ703_2_update_and_delete_of_another_tenants_row_affect_zero_rows()
     {
@@ -94,7 +90,6 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_a_value_that_is_not_a_guid_makes_the_query_fail()
     {
@@ -105,7 +100,6 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_the_setting_does_not_survive_commit_on_a_reused_pooled_connection()
     {
@@ -140,7 +134,6 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_force_row_security_applies_to_the_owner_too()
     {

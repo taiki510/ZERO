@@ -79,7 +79,7 @@ ADR-0002 のとおり、各モジュールは `Add<名前>Module`、`Map<名前>
     3. 外からの入力（パスの値、本文の JSON）を型に変える処理（`TryParse` と JSON の変換）：空の GUID は形の不正として `400`。
     4. 監査の出来事（`AuditEvent`）と連鎖の共通部品が受け取るとき：空なら例外。
   - 型ごとに、上の各箇所で `default` を渡すと拒まれることを確かめる単体試験を置く（#82）。
-  - DB の側にも、医療機関で分ける表の `tenant_id` に `CHECK (tenant_id <> '00000000-0000-0000-0000-000000000000')` を置くかは #82 で決めてよい（置くなら Kernel の `EnableTenantIsolation` で一緒に作り、7.2節の目録の試験で確かめる）。
+  - DB の側にも、医療機関で分ける表の `tenant_id` に `CHECK (tenant_id <> '00000000-0000-0000-0000-000000000000')` を置くかは #82 で決めてよい（置くなら Kernel の `EnableTenantIsolation` で一緒に作り、7.2節の目録の試験で確かめる）。→ #82 では置かなかった。空の GUID はポリシーの条件（いまの医療機関と一致する行だけを書ける）と、`ITenantContext` の設定・値の変換で拒まれるため。台帳の `tenancy.tenant.id` には置いた。
 - `ITenantContext`：`TenantId? Current`、`TenantId Required`（未設定なら例外）。要求の範囲（scope）ごとに、未設定から設定済みへ一度だけ設定でき、二度目は例外にする。設定されると、作業の単位が開いているトランザクションにも医療機関を設定し直す（`docs/specs/tenant-isolation.md` 3.2・3.3節）。
 - `ICurrentUser`（読み取りだけ）：`bool IsAuthenticated`、`UserId? UserId`、`StaffId? StaffId`。認証した要求でだけ値がある。医療機関は持たず、`ITenantContext` から読む（同じ値を2か所に持たない）。実装は Access が認証の情報から作り、DI に登録する。Kernel は実装を持たず、Access が登録していなければ起動時に失敗する。
 - `IUnitOfWork`：`docs/specs/audit-integrity-chain.md` 5節の形（接続、トランザクション、コミット直前の処理の登録、コミット）。失敗・拒否を記録する新しいトランザクションを始める口も持つ（ADR-0012 の決定1）。
@@ -89,7 +89,7 @@ ADR-0002 のとおり、各モジュールは `Add<名前>Module`、`Map<名前>
 
 - `ITenantDirectory.FindActiveByCodeAsync(TenantCode code)` → `TenantId?`：ログインの入口だけが使う。存在しない・無効の区別を返さない。
 - `ITenantDirectory.IsActiveAsync(TenantId id)`：セッションの確かめ直しで使う。
-- 医療機関の作成・無効化は、APIではなく運用者のコマンド（`Zero.Api --create-tenant` のような起動の引数。#82 で決める）だけで行う。M2 では、医療機関を作る・またぐHTTPのAPIを作らない。
+- 医療機関の作成・無効化は、APIではなく運用者のコマンド（`Zero.Api --create-tenant <医療機関コード> <表示名>`、`--deactivate-tenant <医療機関コード>`。#82）だけで行う。M2 では、医療機関を作る・またぐHTTPのAPIを作らない。
 - 医療機関ごとの設定を読む公開メソッド（#81 で決める）。
 
 ### Access

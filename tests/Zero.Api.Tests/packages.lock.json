@@ -486,7 +486,16 @@
       "zero.api": {
         "type": "Project",
         "dependencies": {
-          "Zero.Modules.Platform": "[1.0.0, )"
+          "Zero.Kernel": "[1.0.0, )",
+          "Zero.Modules.Platform": "[1.0.0, )",
+          "Zero.Modules.Tenancy": "[1.0.0, )"
+        }
+      },
+      "zero.kernel": {
+        "type": "Project",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )"
         }
       },
       "zero.modules.platform": {
@@ -495,6 +504,15 @@
           "EFCore.NamingConventions": "[10.0.1, )",
           "Microsoft.EntityFrameworkCore": "[10.0.15, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )"
+        }
+      },
+      "zero.modules.tenancy": {
+        "type": "Project",
+        "dependencies": {
+          "EFCore.NamingConventions": "[10.0.1, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "Zero.Kernel": "[1.0.0, )"
         }
       },
       "EFCore.NamingConventions": {

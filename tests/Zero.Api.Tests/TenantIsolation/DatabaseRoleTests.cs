@@ -7,7 +7,6 @@ namespace Zero.Api.Tests.TenantIsolation;
 public sealed class DatabaseRoleTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_app_login_is_neither_superuser_nor_bypassrls()
     {
@@ -19,7 +18,6 @@ public sealed class DatabaseRoleTests(ZeroApiFactory factory) : IClassFixture<Ze
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_app_login_owns_no_table_in_any_module_schema()
     {
@@ -35,7 +33,6 @@ public sealed class DatabaseRoleTests(ZeroApiFactory factory) : IClassFixture<Ze
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_app_login_cannot_disable_row_security_or_drop_the_policy()
     {
@@ -56,7 +53,6 @@ public sealed class DatabaseRoleTests(ZeroApiFactory factory) : IClassFixture<Ze
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_app_login_cannot_switch_to_the_owner_role()
     {
