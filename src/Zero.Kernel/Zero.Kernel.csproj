@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    モジュールでない共通部品（ADR-0016、docs/specs/m2-modules.md 2節）。
+    DBのテーブル、APIのエンドポイント、業務の判断を持たない。どのモジュールも参照してよく、Kernel はどのモジュールも参照しない。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Zero.Kernel</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Zero.Api.Tests" />
+  </ItemGroup>
+
+</Project>

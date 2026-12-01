@@ -10,15 +10,22 @@
 
 ```bash
 docker compose -f deploy/compose.yaml up -d --wait db   # 開発用DB（PostgreSQL 17）
+ZERO_DB_OWNER_PASSWORD=zero_owner_dev ZERO_DB_APP_PASSWORD=zero_app_dev \
+  dotnet run --project src/Zero.Api -- --bootstrap-db    # 初回だけ：DBの利用者（移行用・実行用）を作る（ADR-0013）
+dotnet run --project src/Zero.Api -- --create-tenant kakuu-01 架空第一医療機関   # 架空の医療機関を作る（任意）
 dotnet run --project src/Zero.Api                        # バックエンド（http://localhost:5080）
 cd web && npm ci && npm run dev                          # 画面（http://localhost:5173）
 ```
+
+アプリは実行用の利用者（`zero_app_login`）で動き、起動時の移行は所有者（`zero_owner`）で行います。DBの利用者を分ける前（#82 より前）に作った開発用DBは、スキーマの所有者が違うので移行が止まります。そのときは `docker compose -f deploy/compose.yaml down -v` でボリュームを作り直してから、上の手順をやり直してください（中身は架空のデータだけです）。
 
 コンテナで全体を動かす場合：
 
 ```bash
 docker compose -f deploy/compose.yaml --profile app up -d --build   # http://localhost:8080
 ```
+
+（いまは動きません。コンテナの `app` を初期化・移行・実行の3つに分け、移行用と実行用の接続文字列を渡す変更（`docs/specs/db-roles.md` 8節の T-02b、基盤担当）が入るまでの間です。）
 
 CIと同じ検査を手元で通す場合：
 

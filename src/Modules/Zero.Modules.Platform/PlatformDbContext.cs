@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
 namespace Zero.Modules.Platform;
@@ -28,6 +28,7 @@ internal sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> opti
 
 /// <summary>
 /// DBインスタンスを識別する1行だけの記録。復元演習で「復元したDBが元と同じものか」を確かめるのに使う。
+/// 医療機関で分けない表（システム全体で1行）。zero_app には SELECT だけを移行で与えている（ADR-0013）。
 /// </summary>
 internal sealed class InstanceRecord
 {

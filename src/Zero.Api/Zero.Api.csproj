@@ -5,7 +5,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Zero.Kernel\Zero.Kernel.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Platform\Zero.Modules.Platform.csproj" />
+    <ProjectReference Include="..\Modules\Zero.Modules.Tenancy\Zero.Modules.Tenancy.csproj" />
   </ItemGroup>
 
   <ItemGroup>

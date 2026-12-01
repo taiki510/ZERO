@@ -35,13 +35,13 @@ public sealed class InstanceSingleRowTests(ZeroApiFactory factory) : IClassFixtu
         await ExecuteAsync("DROP INDEX platform.ux_instance_single_row");
         await ExecuteAsync($"DELETE FROM platform.__ef_migrations_history WHERE migration_id = '{MigrationId}'");
 
-        await PlatformModule.MigrateAsync(factory.Services, Ct);
+        await PlatformModule.MigrateAsync(ConnectionString, Ct);
 
         Assert.Equal(before, await ScalarAsync("SELECT id FROM platform.instance"));
         await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync("INSERT INTO platform.instance DEFAULT VALUES"));
     }
 
-    private string ConnectionString => factory.Services.GetRequiredService<IConfiguration>().GetConnectionString("Zero")!;
+    private string ConnectionString => factory.Services.GetRequiredService<IConfiguration>().GetConnectionString("ZeroMigration")!; // DBの制約そのものを確かめるので所有者で行う（db-roles.md 6.1節）
 
     private async Task ExecuteAsync(string sql)
     {
