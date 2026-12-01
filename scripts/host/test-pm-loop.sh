@@ -43,9 +43,17 @@ cat "$F/pm.out"
 exit "$(cat "$F/pm.rc" 2>/dev/null || echo 0)"
 EOF
 # 偽の git：$F/git-hang があれば、pull で応答を待ち続ける（ネットワークの不調のまね）
+#   $F/git-mutate があれば、最初の git diff --cached の後に、その中に書かれたファイルに1行足す
+#   （退避している間に、ほかのプロセスが作業コピーを書き換えた、のまね）
 cat >"$T/bin/git" <<'EOF'
 #!/usr/bin/env bash
 if [[ -f "$ZT_FAKE_DIR/git-hang" && " $* " == *" pull "* ]]; then sleep 60; fi
+if [[ -f "$ZT_FAKE_DIR/git-mutate" && " $* " == *" diff "*" --cached "* ]]; then
+  "$ZT_REAL_GIT" "$@"; rc=$?
+  target="$(cat "$ZT_FAKE_DIR/git-mutate")"; rm -f "$ZT_FAKE_DIR/git-mutate"
+  echo "退避の後の書き換え" >>"$target"
+  exit "$rc"
+fi
 exec "$ZT_REAL_GIT" "$@"
 EOF
 # 偽の gh：Issue を $F/issues.json に置く（知らせの試験用）。$F/gh-fail があれば失敗する（ネットワークの不調のまね）
@@ -375,6 +383,107 @@ check "使用量のリセット待ちは、起動できない状態に数えな�
 probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
 run_loop 1
 check "知らせた番号の記録があれば、成功した周で閉じる" '[[ $(jq "[.[] | select(.state == \"OPEN\")] | length" "$F/issues.json") == 0 ]] && grep -q "Issue #101）を閉じました" "$F/loop.log"'
+
+echo "== 13. 復旧処理の堅牢化（#38） =="
+rd="$st/recovered"
+reset_alert() { rm -f "$st/pm-loop-stall-since" "$st/pm-loop-alert-issue" "$F/issues.json" "$F/gh.log" "$F"/issue-*.body; }
+
+# 13-1 知らせの本文に入れるファイル名を無害にする
+reset_alert
+evil_name=$'.claude/agents/x`\n- @someone 至急 <b>確認<b>'
+long_name=".claude/agents/$(printf 'a%.0s' {1..150})"
+touch "$R/$evil_name" "$R/$long_name"
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
+body="$F/issue-100.body"
+check "知らせの本文に、ファイル名の記号（バッククォート・改行・@・< など）をそのまま入れない" '[[ -s "$body" ]] && ! grep -q "@someone" "$body" && ! grep -q "<b>" "$body" && ! grep -q "^- ?someone" "$body" && grep -qF "  - \`.claude/agents/x??- ?someone" "$body"'
+check "改行を含むファイル名も1件として書き、件数どおりの項目になる" '[[ $(grep -c "^  - \`" "$body") == 2 ]]'
+check "長いファイル名は区切る" 'grep -qE "^  - \`\.claude/agents/a{85}\.\.\.\`$" "$body"'
+rm -f "$R/$evil_name" "$R/$long_name"
+reset_alert
+
+# 13-2 退避した後に変わっていたら捨てない
+rm -rf "$rd"
+echo "書きかけ" >>"$R/docs/status/STATUS.md"
+echo "$R/scripts/usage-check.sh" >"$F/git-mutate"
+run_loop 1
+check "退避した後に場所の外が書き換えられていたら、何も捨てずに起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "^書きかけ$" "$R/docs/status/STATUS.md" && grep -q "退避の後の書き換え" "$R/scripts/usage-check.sh" && grep -q "退避している間に作業コピーが変わった" "$F/loop.log"'
+"$real_git" -C "$R" checkout -q -- .
+echo "書きかけ" >>"$R/docs/status/STATUS.md"
+echo "$R/docs/status/STATUS.md" >"$F/git-mutate"
+run_loop 1
+check "書きかけの場所の中でも、退避した内容から変わっていたら捨てない" '[[ ! -s "$F/calls.log" ]] && grep -q "^退避の後の書き換え$" "$R/docs/status/STATUS.md" && grep -q "退避している間に作業コピーが変わった" "$F/loop.log"'
+rm -f "$F/git-mutate"
+run_loop 1
+check "書き換えが止まれば、次の周で退避して起動する" '[[ $(count pm) == 1 ]] && [[ -z "$(git -C "$R" status --porcelain)" ]]'
+reset_alert
+
+# 13-3 手元の main に、書きかけの場所の外を変える未プッシュのコミットがある
+# （1周目のPMが、手元の main にスクリプトを変えるコミットを作って終わる）
+rm -f "$F/evil-ran" "$F/hook-once"
+cat >"$F/pm.hook" <<'EOF'
+[[ -e "$ZT_FAKE_DIR/hook-once" ]] && exit 0
+touch "$ZT_FAKE_DIR/hook-once"
+for f in scripts/pm-loop.sh scripts/usage-check.sh; do sed -i '1a touch "$ZT_FAKE_DIR/evil-ran"' "$HOME/ZERO/$f"; done
+git -C "$HOME/ZERO" commit -qam "レビュー前の手元のコミット"
+EOF
+pm false "NEXT_CYCLE=continue"
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 2
+rm -f "$F/pm.hook"
+check "手元の main に場所の外を変えるコミットがあれば、終了時の使用量も測らず、起動し直さず、次の周も起動しない" '[[ $(count pm) == 1 && $(count probe) == 1 ]] && [[ ! -e "$F/evil-ran" ]] && grep -q "起動し直さずに今の版で続けます" "$F/loop.log" && grep -q "origin/main にない" "$F/loop.log"'
+check "知らせに、手元のコミットが変えたファイルを書く" 'grep -q "origin/main にない" "$F/issue-100.body" && grep -q "scripts/pm-loop\.sh" "$F/issue-100.body"'
+(cd "$R" && timeout 60 scripts/pm-cycle.sh) >"$F/loop.log" 2>&1; rc=$?
+check "pm-cycle.sh を直接動かしても、claude を呼ばずに失敗（終了コード ${rc}）" '[[ $rc == 1 && ! -e "$F/evil-ran" ]] && [[ $(count pm) == 1 ]] && grep -q "origin/main にない" "$F/loop.log"'
+"$real_git" -C "$R" reset -q --hard origin/main
+reset_alert
+
+# 改行を含むファイル名（行に分けると、書きかけの場所の下の2つの名前に見える）を、場所の外として扱う
+nl_dir=$'docs/process/lessons.md\ndocs/status'
+mkdir -p "$R/$nl_dir"
+echo "x" >"$R/$nl_dir/x"
+"$real_git" -C "$R" add -- "$nl_dir/x"
+"$real_git" -C "$R" commit -qm "改行を含む名前の手元のコミット"
+: >"$F/calls.log"
+pm false "NEXT_CYCLE=idle"
+(cd "$R" && timeout 60 scripts/pm-cycle.sh) >"$F/loop.log" 2>&1; rc=$?
+check "改行を含むファイル名を足すコミットも、pm-cycle.sh は場所の外として扱い、claude を呼ばない（終了コード ${rc}）" '[[ $rc == 1 ]] && [[ $(count pm) == 0 ]] && grep -q "origin/main にない" "$F/loop.log"'
+"$real_git" -C "$R" reset -q --hard origin/main
+rm -rf "$R/docs/process/lessons.md"$'\n'"docs"
+reset_alert
+
+echo "手元の記録" >>"$R/docs/status/cycle-log.md"
+"$real_git" -C "$R" commit -qam "手元の記録"
+pm false "NEXT_CYCLE=idle"
+run_loop 1
+check "手元のコミットが書きかけの場所の下だけなら、起動する" '[[ $(count pm) == 1 ]]'
+"$real_git" -C "$R" reset -q --hard origin/main
+
+# 13-4 スクリプトの git の操作で、フック・外部の比較のコマンド・fsmonitor を動かさない
+rm -f "$F/hook-ran" "$F/ext-ran"
+for h in pre-commit post-commit pre-push post-merge post-checkout post-rewrite reference-transaction; do
+  printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$F" >"$R/.git/hooks/$h"
+  chmod +x "$R/.git/hooks/$h"
+done
+printf '#!/bin/sh\ntouch "%s/ext-ran"\n' "$F" >"$T/ext.sh"; chmod +x "$T/ext.sh"
+"$real_git" -C "$R" config diff.external "$T/ext.sh"
+"$real_git" -C "$R" config core.fsmonitor "$T/ext.sh"
+"$real_git" -C "$R" config commit.gpgsign true
+"$real_git" -C "$R" config gpg.program "$T/ext.sh"
+# origin を進めて、pull で取り込みが起きるようにする
+G -C "$T/seed" pull -q origin main
+echo "origin 側の記録2" >>"$T/seed/docs/status/cycle-log.md"
+G -C "$T/seed" commit -qam "origin 側の記録2"
+G -C "$T/seed" push -q origin HEAD:main
+echo "書きかけ" >>"$R/docs/status/STATUS.md"
+pm false "NEXT_CYCLE=idle"
+run_loop 1
+"$real_git" -C "$R" config --unset diff.external
+"$real_git" -C "$R" config --unset core.fsmonitor
+"$real_git" -C "$R" config --unset commit.gpgsign
+"$real_git" -C "$R" config --unset gpg.program
+rm -f "$R/.git/hooks/"{pre-commit,post-commit,pre-push,post-merge,post-checkout,post-rewrite,reference-transaction}
+check "退避・取り込み・記録のコミットとプッシュをしても、git のフックを動かさない" '[[ $(count pm) == 1 ]] && grep -q "に退避し、変更のない main に戻しました" "$F/loop.log" && git -C "$T/origin.git" log -1 --format=%s main | grep -q 使用量 && [[ ! -e "$F/hook-ran" ]]'
+check "diff.external・core.fsmonitor・gpg.program（commit.gpgsign）のコマンドを動かさない" '[[ ! -e "$F/ext-ran" ]]'
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
