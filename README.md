@@ -22,10 +22,28 @@ cd web && npm ci && npm run dev                          # 画面（http://local
 コンテナで全体を動かす場合：
 
 ```bash
-docker compose -f deploy/compose.yaml --profile app up -d --build   # http://localhost:8080
+docker compose -f deploy/compose.yaml --profile app up -d --build --wait   # http://localhost:8080
 ```
 
-（いまは動きません。コンテナの `app` を初期化・移行・実行の3つに分け、移行用と実行用の接続文字列を渡す変更（`docs/specs/db-roles.md` 8節の T-02b、基盤担当）が入るまでの間です。）
+コンテナは、初期化（`app-bootstrap`。`--bootstrap-db`）→ 移行（`app-migrate`。`--migrate`）→ 実行（`app`）の順に動きます。初期化と移行は終わると止まり、実行の `app` は両方が成功したときだけ起動します。`app` には実行用の利用者（`zero_app_login`）の接続文字列だけを渡し、移行用・管理用の接続文字列は渡しません（ADR-0013）。
+
+途中で止まったときは、次で原因を見ます。
+
+```bash
+docker compose -f deploy/compose.yaml --profile app ps -a          # どのサービスが失敗したか（終了コード）
+docker compose -f deploy/compose.yaml logs app-bootstrap app-migrate
+```
+
+### 開発用DBのボリュームの作り直し
+
+DBの利用者を分ける前（#82・#106 より前）に作った開発用DBのボリューム（`zero-db`）では、スキーマの所有者が管理用の `zero` のままなので、移行（`--migrate`、`app-migrate`、`dotnet run` の起動時の移行）が「スキーマ … の所有者が zero です」と出して止まります。そのときは、ボリュームを消して作り直します。中身は架空のデータだけで、移行で作り直せます。
+
+```bash
+docker compose -f deploy/compose.yaml --profile app down -v        # コンテナとボリューム（zero-db）を消す
+docker compose -f deploy/compose.yaml --profile app up -d --build --wait   # 初期化 → 移行 → 実行をやり直す
+```
+
+コンテナを使わずに `dotnet run` で動かしている場合は、`down -v` の後に、上の「動かし方」の手順（DBの起動、`--bootstrap-db`）からやり直します。同じボリュームを、手元で動かすテストの接続先（`ZERO_TEST_DB` を付けないときの `scripts/verify.sh`）とエージェントの作業でも使っています。ほかの作業が使っている間に消さないでください。
 
 CIと同じ検査を手元で通す場合：
 
