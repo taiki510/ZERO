@@ -87,14 +87,27 @@
 #
 # Dockerfile（deploy/Dockerfile）が取ってくるイメージも、すべてダイジェストで固定されていることを確かめる（#95）：
 #   FROM のイメージ（前の段の名前と scratch を除く）、COPY・ADD の `--from=`、RUN の `--mount=…,from=…`
-#   （キーの大文字・小文字は問わない）、`# syntax=`・`// syntax=` の指示。行末の `\` の続きは、BuildKit と同じく
-#   空白を挟まずにつなぐ（語の途中で切った `FR\`＋`OM alpine:3` も FROM として読む）。COPY・ADD・RUN の知らない
-#   `--` のオプションは落とす。指示は、BuildKit が先頭の BOM と `#!` の行を
-#   読み飛ばすので位置を決めずに、ファイルのどこにあっても読む（コメントやヒアドキュメントの中でも読むので厳しい側）。
-#   1行目の先頭の BOM は外してから読む。変数（ARG）を使ったもの、escape の指示、読めない FROM の書き方、
-#   `--from`・`--mount` の値の引用符（CSV として読まれて外れる）は落とす。ヒアドキュメント（<<EOF）の中身も
-#   命令として読むので、厳しい側に倒れる。compose.yaml との一致は求めない（Dockerfile は Dependabot の docker の
-#   更新が直接見るため）
+#   （キーの大文字・小文字は問わない）。行末の `\` の続きは、BuildKit と同じく空白を挟まずにつなぐ（語の途中で
+#   切った `FR\`＋`OM alpine:3` も FROM として読む）。1行目の先頭の BOM は外してから読む。
+#   compose.yaml との一致は求めない（Dockerfile は Dependabot の docker の更新が直接見るため）。
+#   BuildKit（moby/buildkit の frontend/dockerfile/parser と dockerfile2llb）と読み方が分かれうる書き方は、
+#   読み方をまねずに落とす（PR #103 の再々レビュー。BuildKit の読み方と1つずつ突き合わせた一覧）：
+#   - 区切りの文字：BuildKit は語を `[ \t\v\f\r]` で、オプションの間では 0x85・0xA0 のバイトでも、行頭・
+#     コメント・指示では Unicode の空白でも区切る。タブ以外の制御文字（行の途中の CR を含む）と NUL はどの行でも、
+#     ASCII 以外のバイトはコメントの行の外で落とす。これで BuildKit の区切りは空白とタブだけになる
+#   - 指示：`# syntax=`・`// syntax=`・JSON の `{"syntax": …}` は、固定していても落とす（別の読み取り部品が
+#     読むので、この検査の読み方が当てはまらない）。`# escape=` も落とす（行の続きの記号が変わる）。BuildKit は
+#     先頭の指示だけを読むが、ここでは位置を決めず、行頭・「#」の後に ASCII 以外のバイトを挟んでいても読む（厳しい側）
+#   - 行の続き：BuildKit は行末の `\` の前が `\` のときは続きとみなさない。行末の `\\` は落とす
+#   - ヒアドキュメント：`<<` を含む命令は落とす（中身の行は命令でないが、読み分けない。中身の
+#     `FROM … AS <名前>` を段の名前として登録すると、後の `--from=<名前>` を確かめない緩い側に倒れるため）
+#   - ONBUILD：落とす（土台にした段で動き、`ONBUILD COPY --from=…` もイメージを取ってくる）
+#   - 引用符と `\`：BuildKit はオプションとイメージの名前の引用符・`\` を解く（`--fr"om"=…` は `--from=…`）。
+#     FROM の語と、COPY・ADD・RUN のオプションに引用符か `\` があれば落とす
+#   - 変数（ARG）を使ったイメージ・`--from`・`from=`、知らない FROM・COPY・ADD・RUN の `--` のオプション、
+#     FROM の余分な語、`--from 値`・`--mount 値` の形は落とす
+#   残る限界：土台のイメージ（ダイジェストで固定したもの）の中の ONBUILD、ADD で取ってくる URL・Git の中身
+#   （イメージではない）、ビルドのときの `--build-context` での段・イメージの差し替えは読まない
 #
 # 確かめること：
 #   1. compose.yaml のイメージは、すべてダイジェスト（@sha256:）で固定されている
@@ -762,8 +775,7 @@ done
 #         （scratch は除く）。syntax の指示（# syntax=…）の値もビルドの前に取ってくるイメージなので含める
 #   bad : 決まった形で読めなかった理由
 # 命令は大文字・小文字を区別しない。行末の \ の続きはつなげて読み、続きの途中のコメントの行は除く。
-# 読めない書き方（escape の指示、知らない FROM のオプション、FROM の余分な語、ARG の変数を使ったイメージ）は落とす。
-# ヒアドキュメント（<<EOF）の中身も命令として読むので、厳しい側に倒れる。
+# BuildKit と読み方が分かれうる書き方は、読み方を合わせるのでなく落とす（一覧はスクリプトの冒頭）。
 scan_dockerfile() {
   # バイト単位で読む（先頭の BOM を3バイトとして比べるため。UTF-8 のロケールの gawk では %c が文字になる）
   LC_ALL=C awk '
@@ -773,11 +785,22 @@ scan_dockerfile() {
       emit("img", ln, v)
     }
     function instr(text, ln,   n, w, i, j, kw, v, img, parts, p, k, o) {
+      # 区切りは空白とタブだけ。BuildKit が空白とみなすほかの文字（制御文字、0x85・0xA0 のバイト、Unicode の空白）は、
+      # 下の行ごとの確かめで落としてあるので、ここに来る行では BuildKit と同じ区切りになる
       n = split(text, w, /[ \t]+/)
       i = (w[1] == "") ? 2 : 1
       kw = toupper(w[i])
+      # ヒアドキュメント：BuildKit は、COPY・ADD・RUN（ONBUILD の中を含む）の行に「<<」があると、続く行を中身として
+      # 読み、命令としては読まない。ここでは読み分けないので、「<<」を含む命令はどれも落とす（PR #103 の再々レビューの
+      # 必須2。中身の「FROM … AS <名前>」を段の名前として登録すると、後の --from=<名前> を確かめない緩い側に倒れる）
+      if (index(text, "<<")) { emit("bad", ln, kw " のヒアドキュメント（<<）は読みません（中身の行を命令と読み分けないため）"); return }
+      # ONBUILD の命令は、その段を FROM で土台にした段で動く（ONBUILD COPY --from=… もイメージを取ってくる）。読まずに落とす
+      if (kw == "ONBUILD") { emit("bad", ln, "ONBUILD は読みません（土台にした段で動く命令を確かめないため）"); return }
       if (kw == "FROM") {
         nfrom++
+        # BuildKit はイメージの名前・オプションの引用符と \ を解くので、読み方の差が出ないよう落とす
+        for (j = i + 1; j <= n; j++)
+          if (w[j] ~ /["\047\\]/) { emit("bad", ln, "FROM の引用符・\\ を読めません: " text); return }
         for (j = i + 1; j <= n && w[j] ~ /^--/; j++)
           if (w[j] !~ /^--platform=[^ \t]+$/) { emit("bad", ln, "FROM のオプション " w[j] " を読めません"); return }
         img = w[j]
@@ -798,9 +821,11 @@ scan_dockerfile() {
           if (o !~ (kw == "RUN" ? RUN_OPT : (kw == "ADD" ? ADD_OPT : COPY_OPT))) {
             emit("bad", ln, kw " のオプション " w[j] " を読めません（scripts/check-image-pins.sh の一覧を確かめてください）")
           }
-          else if (o ~ /^--(from|mount)=/ && w[j] ~ /["\047]/) {
-            # --mount の値は CSV として読まれ、引用符が外れる（"from=alpine:3"）。引用符の形は読まずに落とす（PR #103 のレビュー）
-            emit("bad", ln, kw " の " w[j] " の引用符を読めません（引用符を使わずに書いてください）")
+          else if (w[j] ~ /["\047\\]/) {
+            # BuildKit はオプションの引用符と \ を解き、引用符の中の空白では語を区切らない（--fr"om"=… は --from=…、
+            # --chown="0 --from=…" は1つのオプション）。--mount の値はさらに CSV として読まれ、引用符が外れる。
+            # どのオプションでも、引用符と \ は読まずに落とす（PR #103 のレビュー・再々レビュー）
+            emit("bad", ln, kw " の " w[j] " の引用符を読めません（引用符・\\ を使わずに書いてください）")
           }
           else if (o ~ /^--from=/) { v = substr(w[j], 8); if (v ~ /\$/) emit("bad", ln, kw " の --from に変数があります: " v); else ref(ln, v) }
           else if (o == "--from" || o == "--mount") emit("bad", ln, kw " の " w[j] " の書き方を読めません（" o "=<値> と書いてください）")
@@ -816,7 +841,7 @@ scan_dockerfile() {
       }
     }
     BEGIN {
-      cur = ""; BOM = sprintf("%c%c%c", 239, 187, 191)
+      cur = ""; started = 0; BOM = sprintf("%c%c%c", 239, 187, 191)
       # COPY・ADD・RUN で読むオプション（名前は小文字にそろえて比べる）。--from と --mount は値を読んで確かめる。
       # ADD の --from は BuildKit にはないが、書かれていれば読んで確かめる（厳しい側）
       COPY_OPT = "^--(from|chown|chmod|link|parents|exclude)(=|$)"
@@ -824,19 +849,38 @@ scan_dockerfile() {
       RUN_OPT  = "^--(mount|network|security|device)(=|$)"
     }
     {
-      line = $0; sub(/\r$/, "", line)
-      # BuildKit は、指示を探す前に先頭の BOM と「#!」の行を読み飛ばし、「//」で始まる指示も読む（PR #103 の
-      # レビューの必須1）。ここでは指示の位置を決めず、ファイルのどこにあっても指示の形の行を指示として読む
-      # （ふつうのコメントやヒアドキュメントの中身でも読むので、厳しい側に倒れる）
+      line = $0
+      # BuildKit は1行目の先頭の BOM だけを外し、行末の CR を外す
       if (NR == 1 && substr(line, 1, 3) == BOM) line = substr(line, 4)
-      if (match(line, /^[ \t]*(#|\/\/)[ \t]*[A-Za-z]+[ \t]*=/)) {
-        name = tolower(substr(line, 1, RLENGTH)); gsub(/[#\/ \t=]/, "", name)
-        v = substr(line, RLENGTH + 1); gsub(/^[ \t]+|[ \t]+$/, "", v)
-        if (name == "syntax") { emit("img", NR, v); next }
-        if (name == "escape") { emit("bad", NR, "escape の指示は読みません（行の続きの記号が変わるため）"); next }
+      sub(/\r$/, "", line)
+      # (1) 区切りの文字（PR #103 の再々レビューの必須1）：BuildKit は命令の語を [ \t\v\f\r] で区切り、オプションの
+      #     間では 0x85・0xA0 のバイトも、行頭・コメント・指示の判定では Unicode の空白（U+00A0・U+3000 など）も空白と
+      #     みなす。ここでは空白とタブだけで区切るので、ほかに空白になりうるものは落とす：タブ以外の制御文字
+      #     （行の途中の CR を含む）はどの行でも、ASCII 以外のバイトはコメントの行（「#」で始まる行）の外で
+      if (line ~ /[\001-\010\013-\037\177]/) emit("bad", NR, "タブ以外の制御文字（改ページ・垂直タブ・行の途中の CR など）があります")
+      iscomment = (line ~ /^[ \t]*#/)
+      if (!iscomment && line ~ /[\200-\377]/) emit("bad", NR, "コメントの行の外に ASCII 以外の文字があります（BuildKit が空白として読む文字がありうるため）")
+      # (2) 指示：BuildKit は、行頭と「#」の後の Unicode の空白を飛ばして指示を読み、syntax は「//」の後も読む
+      #     （PR #103 のレビューの必須1）。syntax の指示は別の読み取り部品（イメージ）で Dockerfile を読ませるので、
+      #     固定していても、この検査の読み方が当てはまらなくなる。escape の指示は行の続きの記号を変える。どちらも、
+      #     ファイルのどこにあっても、空白になりうる ASCII 以外のバイトを挟んでいても落とす（厳しい側）。
+      #     落としたうえで、ほかの行と同じく読み進める（読み飛ばすと、続きの行の読み方が BuildKit と変わるため）
+      if (match(line, /^[ \t\200-\377]*(#|\/\/)[ \t\200-\377]*[A-Za-z][A-Za-z0-9]*[ \t]*=/)) {
+        name = substr(line, 1, RLENGTH); sub(/[ \t]*=$/, "", name)
+        match(name, /[A-Za-z][A-Za-z0-9]*$/); name = tolower(substr(name, RSTART))
+        if (name == "syntax") emit("bad", NR, "syntax の指示は読みません（別の読み取り部品で読まれ、この検査の読み方が当てはまらないため）")
+        if (name == "escape") emit("bad", NR, "escape の指示は読みません（行の続きの記号が変わるため）")
       }
-      if (line ~ /^[ \t]*#/ || (cur != "" && line ~ /^[ \t]*$/)) next
+      # (3) JSON の形の syntax の指示（ファイル全体が {"syntax": …} の JSON）。FROM がないので件数でも落ちるが、理由を出す
+      if (!started && !(NR == 1 && line ~ /^#!/) && line !~ /^[ \t]*$/) {
+        started = 1
+        if (line ~ /^[ \t]*\{/) emit("bad", NR, "JSON の形の Dockerfile は読みません（syntax の指示を JSON で書けるため）")
+      }
+      if (iscomment || (cur != "" && line ~ /^[ \t]*$/)) next
       if (cur == "") curln = NR
+      # (4) 行の続き：BuildKit は、行末の \ の前が \ でないときだけ続きとみなす（「\\」で終わる行は続きでない）。
+      #     続きの読み違いは、厳しい側にも緩い側にも倒れうるので、「\\」で終わる行は落とす
+      if (line ~ /\\\\[ \t]*$/) emit("bad", NR, "行末の「\\\\」は読みません（行の続きかどうかを読み違えないため）")
       # 続きの行は、BuildKit と同じく空白を挟まずにつなぐ（PR #103 の再レビューの必須。空白を挟むと、
       # 語の途中で切った「FR\」「OM alpine:3」や「--fr\」「om=alpine:3」を別の語として読み違える）
       if (line ~ /\\[ \t]*$/) { sub(/\\[ \t]*$/, "", line); cur = cur line; next }
@@ -852,6 +896,9 @@ scan_dockerfile() {
 }
 
 df_rel="${dockerfile#"$repo_real"/}"
+# NUL のバイトは awk の実装によって扱いが違うので、awk で読む前に確かめて落とす（UTF-16 の Dockerfile もここで落ちる）
+nul_count="$(LC_ALL=C tr -cd '\000' <"$dockerfile" | wc -c)"
+[[ "$nul_count" =~ ^[[:space:]]*0$ ]] || errors+=("${df_rel} に NUL のバイトがあります（UTF-16 などは読みません）")
 df_scanned="$(scan_dockerfile "$dockerfile")"
 while IFS=$'\t' read -r kind ln val; do
   [[ -z "$kind" ]] && continue

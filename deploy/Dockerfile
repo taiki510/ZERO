@@ -2,9 +2,10 @@
 # .NET 10 の公式イメージには Debian 版がないため、公式の ASP.NET Core 実行環境イメージ（Ubuntu 版）から
 # dotnet 本体だけを取り出して載せる（docs/adr/0001-technology-stack.md）。
 # すべての土台イメージはダイジェストで固定し、更新は Dependabot の PR で行う。
-# 固定は scripts/check-image-pins.sh が確かめる（FROM、COPY の --from、RUN の --mount の from=、syntax の指示）。
+# 固定は scripts/check-image-pins.sh が確かめる（FROM、COPY の --from、RUN の --mount の from=）。
 # syntax の指示（先頭の「# syntax=…」）は、ビルドの前に別のイメージ（Dockerfile の読み取り部品）を取ってくるので
-# 使わない。BuildKit に組み込みの読み取り部品で足りる（#95）。使うならダイジェストで固定する。
+# 使わない。BuildKit に組み込みの読み取り部品で足りる（#95）。検査は syntax・escape の指示、ヒアドキュメント、
+# ONBUILD、コメントの外の ASCII 以外の文字を落とす（BuildKit と読み方が分かれうるため。一覧は検査の冒頭）。
 
 FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS web
 WORKDIR /src/web

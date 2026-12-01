@@ -630,22 +630,31 @@ df_case "オプションだけの「--」も落とす" 1 "COPY のオプショ�
   "FROM $a1"$'\nCOPY -- /a /a'
 df_case "COPY・ADD・RUN の知っているオプションは通る" 0 "" \
   "FROM $a1 AS s"$'\nCOPY --link --chown=1:1 --chmod=644 --from=s /a /a\nADD --checksum=sha256:00 --keep-git-dir=true --chown=1 https://example.invalid/a /a\nRUN --network=none --security=sandbox --mount=type=cache,target=/c true'
-df_case "syntax の指示（# syntax=）のイメージが固定されていないと落ちる" 1 "${df_np}1 のイメージが$not_pinned: docker/dockerfile:1" \
+# syntax の指示は、固定していても落とす（PR #103 の再々レビュー。別の読み取り部品が Dockerfile を読むので、この検査の
+# 読み方が当てはまらない）。BuildKit は先頭の BOM と「#!」の行を読み飛ばし、「//」と JSON の形の指示も読む
+# （PR #103 のレビューの必須1）。指示の位置を決めずに、ファイルのどこにあっても指示の形の行を落とす（厳しい側）
+df_syn="syntax の指示は読みません"
+df_case "syntax の指示（# syntax=）は落とす" 1 "${df_np}1 の書き方を読めません: $df_syn" \
   "# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
-df_case "大文字・空白入りの syntax の指示も読む" 1 "$not_pinned: docker/dockerfile:1" \
+df_case "大文字・空白入りの syntax の指示も落とす" 1 "${df_np}1 の書き方を読めません: $df_syn" \
   "#  SYNTAX = docker/dockerfile:1"$'\n'"FROM $a1"
-df_case "ダイジェストで固定した syntax の指示は通る" 0 "" \
+df_case "ダイジェストで固定した syntax の指示も落とす（読み取り部品が変わると、この検査の読み方が当てはまらない）" 1 "${df_np}1 の書き方を読めません: $df_syn" \
   "# syntax=docker/dockerfile:1@$d1"$'\n'"FROM $a1"
-# BuildKit は先頭の BOM と「#!」の行を読み飛ばし、「//」の指示も読む（PR #103 のレビューの必須1）。
-# 指示の位置を決めずに、ファイルのどこにあっても指示の形の行を読む（コメントの後でも読むので厳しい側）
-df_case "コメントの後の「# syntax=」も指示として読んで落とす（厳しい側）" 1 "${df_np}2 のイメージが$not_pinned: docker/dockerfile:1" \
+df_case "コメントの後の「# syntax=」も指示として読んで落とす（厳しい側）" 1 "${df_np}2 の書き方を読めません: $df_syn" \
   "# 説明"$'\n'"# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
-df_case "「#!」の行の後の「# syntax=」も読んで落とす" 1 "${df_np}2 のイメージが$not_pinned: docker/dockerfile:1" \
+df_case "「#!」の行の後の「# syntax=」も読んで落とす" 1 "${df_np}2 の書き方を読めません: $df_syn" \
   "#!/usr/bin/env x"$'\n'"# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
-df_case "「// syntax=」の形の指示も読んで落とす" 1 "${df_np}1 のイメージが$not_pinned: docker/dockerfile:1" \
+df_case "「// syntax=」の形の指示も読んで落とす" 1 "${df_np}1 の書き方を読めません: $df_syn" \
   "// syntax=docker/dockerfile:1"$'\n'"FROM $a1"
-df_case "先頭の BOM の後の「# syntax=」も読んで落とす" 1 "${df_np}1 のイメージが$not_pinned: docker/dockerfile:1" \
+df_case "先頭の BOM の後の「# syntax=」も読んで落とす" 1 "${df_np}1 の書き方を読めません: $df_syn" \
   $'\xef\xbb\xbf'"# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+# 指示の行を読み飛ばすと、続きの行の読み方が BuildKit と変わる（BuildKit は「//」の行をコメントとみなさず、RUN の続きにする）
+df_case "続きの途中の「//syntax=」（固定したもの）も落とし、続きの後の FROM も読む" 1 "${df_np}4 のイメージが$not_pinned: alpine:3" \
+  "FROM $a1 AS s"$'\nRUN true ;\\\n'"//syntax=x@$d1"$'\nFROM alpine:3'
+df_case "JSON の形の syntax の指示（ファイル全体が JSON）は落とす" 1 "JSON の形の Dockerfile は読みません" \
+  $'{"syntax": "probe.invalid/df:1"}'
+df_case "「#!」の行の後の JSON の形も落とす" 1 "${df_np}2 の書き方を読めません: JSON の形" \
+  $'#!/usr/bin/env x\n  {"syntax":\n "probe.invalid/df:1"}'
 df_case "先頭の BOM の後の 1 行目の FROM も読んで落とす" 1 "${df_np}1 のイメージが$not_pinned: alpine:3" \
   $'\xef\xbb\xbf'"FROM alpine:3"$'\n'"FROM $a1"
 df_case "先頭の BOM の後の escape の指示も落とす" 1 "escape の指示は読みません" \
@@ -656,6 +665,135 @@ df_case "escape の指示は読めないので落とす" 1 "escape の指示は�
   "# escape=\`"$'\n'"FROM $a1"
 df_case "FROM が1つもなければ落とす" 1 "FROM の命令を1つも読めません" \
   $'# 空\nRUN true'
+
+# --- BuildKit と読み方が分かれる区切りの文字（PR #103 の再々レビューの必須1）---
+# BuildKit は語を [ \t\v\f\r] で区切り、オプションの間では 0x85・0xA0 のバイトも、行頭・コメント・指示では Unicode の
+# 空白も空白とみなす。区切りの文字 × 置く位置を掛け合わせ、どれも落ちること（と、その理由）を確かめる。
+# 位置の「@」を区切りの文字に置き換える。1行目は固定した FROM
+df_seps=(
+  $'\f' $'\v' $'\r' $'\x01' $'\x1f' $'\x7f'   # 制御文字（改ページ・垂直タブ・行の途中の CR ほか）
+  $'\xa0' $'\x85' $'\xc2\xa0' $'\xe3\x80\x80' $'\xe2\x80\x83'   # 0xA0・0x85 のバイト、UTF-8 の NBSP・全角の空白・EM SPACE
+)
+df_sep_names=(FF VT CR 01 1F 7F A0 85 C2A0 E38080 E28083)
+df_sep_forms=(
+  'FROM@alpine:3@AS@b'                                       # 命令の名前の後・語の間
+  'COPY@--from=alpine:3 /x /x'
+  'ADD@--from=alpine:3 /x /x'
+  'RUN@--mount=type=bind,from=alpine:3,target=/m true'
+  'COPY --chown=0@--from=alpine:3 /x /x'                      # オプションの間
+  'ADD --chown=0@--from=alpine:3 /x /x'
+  'RUN --network=none@--mount=type=bind,from=alpine:3,target=/m true'
+  '@FROM alpine:3 AS b'                                      # 行頭
+  $'RUN echo \\@\nFROM alpine:3 AS b'                          # 行の続きの記号の後
+  $'#@escape=`\nRUN echo \\\nFROM alpine:3 AS b'               # 指示の「#」の後
+  $'@# escape=`\nRUN echo \\\nFROM alpine:3 AS b'              # 指示の「#」の前
+  '#@syntax=probe.invalid/df:1'
+)
+for si in "${!df_seps[@]}"; do
+  s="${df_seps[$si]}"
+  for f in "${df_sep_forms[@]}"; do
+    body="${f//@/$s}"
+    if [[ "$s" == $'\r' && "$f" == 'RUN echo \@'* ]]; then
+      # 行末の CR は改行の一部（BuildKit も外す）。続きの記号として読み、次の行は RUN の続きになる（BuildKit と同じ）
+      df_case "行末の CR は改行の一部として外し、その前の \\ を続きとして読む（${f//$'\n'/⏎}）" 0 "" \
+        "FROM $a1 AS s"$'\n'"$body"
+      continue
+    fi
+    if [[ "$si" -lt 6 ]]; then want="タブ以外の制御文字"
+    elif [[ "$f" == *escape=* || "$f" == *syntax=* ]]; then want="の指示は読みません"
+    else want="ASCII 以外の文字"
+    fi
+    df_case "区切りの文字 ${df_sep_names[$si]} を置いた形は落とす（${f//$'\n'/⏎}）" 1 "$want" \
+      "FROM $a1 AS s"$'\n'"$body"
+  done
+done
+# コメントの行の中の日本語と、タブの区切り、行末の CRLF は、ふつうに読んで通る（実物の Dockerfile のコメントと同じ）
+df_case "コメントの中の日本語・タブの区切り・CRLF の行末は通る" 0 "" \
+  $'# 説明：FOO=bar のような例（syntax の語を含む説明）\r\n'"FROM"$'\t'"$a1"$'\tAS s\r\n# 続き\r\nCOPY\t--from=s /a /a\r'
+df_case "コメントの中で「#」の後に全角の空白を挟んだ escape の指示も落とす" 1 "escape の指示は読みません" \
+  $'#\xe3\x80\x80escape=`\nFROM '"$a1"
+df_case "ASCII 以外のバイトがコメントの外にあれば、空白の位置でなくても落とす" 1 "${df_np}2 の書き方を読めません: コメントの行の外に ASCII 以外の文字" \
+  "FROM $a1 AS s"$'\nRUN echo \xe3\x81\x82'
+# NUL のバイト（UTF-16 の Dockerfile も）は awk で読む前に落とす
+n=$((n + 1))
+dir="$T/$n"; mkdir -p "$dir/wf" "$dir/deploy"
+printf '%s\n' "$compose_ok" >"$dir/compose.yaml"
+printf 'jobs:\n  a:\n    steps:\n      - run: true\n' >"$dir/wf/ci.yml"
+printf 'FROM %s\nRUN true\0\nFROM alpine:3\n' "$a1" >"$dir/deploy/Dockerfile"
+out="$("$check" "$dir/compose.yaml" "$dir/wf" "$dir" 2>&1)"; rc=$?
+judge "NUL のバイトを含む Dockerfile は落とす" 1 "NUL のバイトがあります" "$rc" "$out"
+n=$((n + 1))
+printf 'FROM %s\n' "$a1" | iconv -f UTF-8 -t UTF-16LE >"$dir/deploy/Dockerfile"
+out="$("$check" "$dir/compose.yaml" "$dir/wf" "$dir" 2>&1)"; rc=$?
+judge "UTF-16 の Dockerfile は落とす" 1 "NUL のバイトがあります" "$rc" "$out"
+
+# --- 行の続き：BuildKit は行末の \ の前が \ なら続きとみなさない（PR #103 の再々レビュー）---
+df_case "行末の「\\\\」は落とす（BuildKit では続きでなく、次の行の FROM が命令になる）" 1 "${df_np}2 の書き方を読めません: 行末の「\\\\」" \
+  "FROM $a1 AS s"$'\nRUN echo \\\\\nFROM alpine:3'
+df_case "行末の「\\\\\\」（3つ）も落とす" 1 "行末の「\\\\」は読みません" \
+  "FROM $a1 AS s"$'\nRUN echo \\\\\\ \nFROM alpine:3'
+df_case "行頭だけの「\\」は続きとして読む（固定した FROM は通る）" 0 "" \
+  $'FROM \\\n\\\n'"$a1"
+
+# --- ヒアドキュメント（PR #103 の再々レビューの必須2）---
+# 中身の FROM … AS <名前> を段の名前として登録すると、後の --from=<名前>・FROM <名前> を確かめずに通す。
+# BuildKit では、中身は段ではなく、<名前> は外のイメージとして取ってくる。「<<」を含む命令は落とす
+df_heredoc_tails=(
+  'COPY --from=alpine /a /a'
+  'FROM alpine'
+  'RUN --mount=type=bind,from=alpine,target=/x true'
+)
+for t in "${df_heredoc_tails[@]}"; do
+  df_case "RUN のヒアドキュメントの中身の FROM を段の名前にしない（$t）" 1 "RUN のヒアドキュメント（<<）は読みません" \
+    "FROM $a1 AS s"$'\nRUN <<EOF\nFROM scratch AS alpine\nEOF\n'"$t"
+  df_case "COPY のヒアドキュメントの中身の FROM を段の名前にしない（$t）" 1 "COPY のヒアドキュメント（<<）は読みません" \
+    "FROM $a1 AS s"$'\nCOPY <<EOF /x\nFROM scratch AS alpine\nEOF\n'"$t"
+done
+df_heredoc_forms=(
+  $'ADD <<EOF /x\nx\nEOF'
+  $'RUN <<-EOF\n\tx\n\tEOF'
+  $'RUN 3<<EOF cat /dev/fd/3\nx\nEOF'
+  $'RUN cat <<"EOF"\nx\nEOF'
+  $'RUN <\\\n<EOF\nx\nEOF'
+  $'ONBUILD RUN <<EOF\nx\nEOF'
+)
+for f in "${df_heredoc_forms[@]}"; do
+  df_case "ヒアドキュメントの形は落とす（${f//$'\n'/⏎}）" 1 "のヒアドキュメント（<<）は読みません" \
+    "FROM $a1 AS s"$'\n'"$f"
+done
+
+# --- ONBUILD（PR #103 の再々レビュー）：土台にした段で動き、COPY --from=… もイメージを取ってくる ---
+df_case "ONBUILD COPY --from=… を落とす" 1 "${df_np}2 の書き方を読めません: ONBUILD は読みません" \
+  "FROM $a1 AS s"$'\nONBUILD COPY --from=alpine:3 /a /a\nFROM s'
+df_case "小文字の onbuild も落とす" 1 "ONBUILD は読みません" \
+  "FROM $a1 AS s"$'\nonbuild RUN --mount=type=bind,from=alpine:3,target=/x true\nFROM s'
+
+# --- 引用符と \（PR #103 の再々レビュー）：BuildKit はオプションとイメージの名前の引用符・\ を解く ---
+df_quote_forms=(
+  'COPY --chown="0 --from=alpine:3" /a /a'
+  "COPY --chown='0' /a /a"
+  'COPY --chown=0\ --from=alpine:3 /a /a'
+  'COPY --from=al\pine:3 /a /a'
+  'ADD --chown="0" /a /a'
+  'RUN --network="none" true'
+  'RUN --mount=type=bind,from=s,target="/x" true'
+)
+for f in "${df_quote_forms[@]}"; do
+  df_case "オプションの引用符・\\ は落とす（$f）" 1 "の引用符を読めません" \
+    "FROM $a1 AS s"$'\n'"$f"
+done
+df_case "オプションの名前の途中の引用符（--fr\"om\"=…）は知らないオプションとして落とす" 1 "COPY のオプション --fr\"om\"=alpine:3 を読めません" \
+  "FROM $a1 AS s"$'\nCOPY --fr"om"=alpine:3 /a /a'
+df_fromq_forms=(
+  'FROM "alpine:3"'
+  'FROM alp\ine:3'
+  "FROM $a1 AS 'x'"
+  'FROM --platform="linux/amd64" alpine:3'
+)
+for f in "${df_fromq_forms[@]}"; do
+  df_case "FROM の引用符・\\ は落とす（$f）" 1 "FROM の引用符・\\ を読めません" \
+    "FROM $a1 AS s"$'\n'"$f"
+done
 n=$((n + 1))
 dir="$T/$n"
 mkdir -p "$dir/wf"
