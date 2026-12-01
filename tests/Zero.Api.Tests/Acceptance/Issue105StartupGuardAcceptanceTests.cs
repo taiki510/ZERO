@@ -5,8 +5,27 @@ namespace Zero.Api.Tests.Acceptance;
 /// docs/specs/tenant-isolation.md 3.2節だけを根拠にする。アプリを起動して、止まるか止まらないかを見る。
 /// 並行してよいもの（DB単位の変更だけ）。サーバー全体に効くものは Issue105ServerWideAcceptanceTests にある。
 /// </summary>
-public sealed class Issue105StartupGuardAcceptanceTests(MigratedDatabase fixture) : IClassFixture<MigratedDatabase>
+public sealed class Issue105StartupGuardAcceptanceTests : IAsyncLifetime
 {
+    // xUnit は試験ごとにこのクラスを作り直す。試験ごとに専用の使い捨てDBを持たせ、崩した状態が他の試験に残らないようにする。
+    private readonly MigratedDatabase fixture = new();
+
+    public ValueTask InitializeAsync() => fixture.InitializeAsync();
+
+    public ValueTask DisposeAsync() => fixture.DisposeAsync();
+
+    /// <summary>止まったことに加えて、当たった条件が文言（内側の例外を含む）に出ていることを確かめる。</summary>
+    private static void AssertStops(Exception? failure, string condition)
+    {
+        Assert.NotNull(failure);
+        var messages = new List<string>();
+        for (var e = failure; e is not null; e = e.InnerException)
+        {
+            messages.Add(e.Message);
+        }
+        Assert.Contains(condition, string.Join(" / ", messages), StringComparison.Ordinal);
+    }
+
     // ---- 受入条件1：確かめの5（所有） ----
 
     [Theory]
@@ -20,7 +39,7 @@ public sealed class Issue105StartupGuardAcceptanceTests(MigratedDatabase fixture
         await fixture.AsAdminAsync(sql);
         try
         {
-            Assert.NotNull(fixture.StartAsApp());
+            AssertStops(fixture.StartAsApp(), "5：");
         }
         finally
         {
@@ -38,7 +57,7 @@ public sealed class Issue105StartupGuardAcceptanceTests(MigratedDatabase fixture
         await fixture.AsAdminAsync("ALTER FUNCTION platform.probe_fn() OWNER TO zero_app");
         try
         {
-            Assert.NotNull(fixture.StartAsApp());
+            AssertStops(fixture.StartAsApp(), "5：");
         }
         finally
         {
@@ -66,7 +85,7 @@ public sealed class Issue105StartupGuardAcceptanceTests(MigratedDatabase fixture
         await fixture.AsAdminAsync(Expand(grant));
         try
         {
-            Assert.NotNull(fixture.StartAsApp());
+            AssertStops(fixture.StartAsApp(), "6：");
         }
         finally
         {
@@ -83,7 +102,7 @@ public sealed class Issue105StartupGuardAcceptanceTests(MigratedDatabase fixture
         await fixture.AsAdminAsync("GRANT UPDATE (id) ON platform.instance TO zero_app");
         try
         {
-            Assert.NotNull(fixture.StartAsApp());
+            AssertStops(fixture.StartAsApp(), "6：");
         }
         finally
         {
@@ -104,7 +123,7 @@ public sealed class Issue105StartupGuardAcceptanceTests(MigratedDatabase fixture
         try
         {
             await fixture.AsOwnerAsync($"GRANT {privilege} ON SEQUENCE platform.probe_seq TO zero_app");
-            Assert.NotNull(fixture.StartAsApp());
+            AssertStops(fixture.StartAsApp(), "6：");
         }
         finally
         {
@@ -147,7 +166,7 @@ public sealed class Issue105StartupGuardAcceptanceTests(MigratedDatabase fixture
         await fixture.AsAdminAsync(Expand($"ALTER DATABASE CURRENT_DATABASE SET zero.tenant_id = '{value}'"));
         try
         {
-            Assert.NotNull(fixture.StartAsApp());
+            AssertStops(fixture.StartAsApp(), "医療機関の設定：");
         }
         finally
         {
@@ -180,7 +199,7 @@ public sealed class Issue105StartupGuardAcceptanceTests(MigratedDatabase fixture
     [InlineData(";Options='-c statement_timeout=5000 -c zero.tenant_id=a0000000-0000-4000-8000-00000000000a'")]
     public void AC3_startup_stops_when_the_connection_string_options_set_a_tenant_default(string suffix)
     {
-        Assert.NotNull(fixture.StartAsApp(fixture.Db.ConnectionString + suffix));
+        AssertStops(fixture.StartAsApp(fixture.Db.ConnectionString + suffix), "Options で医療機関の設定");
     }
 
     // ---- 受入条件4：No Reset On Close・Multiplexing（起動まで通した形） ----
@@ -192,7 +211,7 @@ public sealed class Issue105StartupGuardAcceptanceTests(MigratedDatabase fixture
     [InlineData(";Multiplexing=true")]
     public void AC4_startup_stops_when_the_connection_string_disables_reset_or_multiplexes(string suffix)
     {
-        Assert.NotNull(fixture.StartAsApp(fixture.Db.ConnectionString + suffix));
+        AssertStops(fixture.StartAsApp(fixture.Db.ConnectionString + suffix), suffix.Contains("Multiplexing", StringComparison.Ordinal) ? "Multiplexing は使えません" : "後始末を止める設定");
     }
 
     [Fact]

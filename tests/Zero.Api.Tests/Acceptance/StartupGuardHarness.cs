@@ -39,7 +39,7 @@ internal sealed class StartupFactory(string appConnectionString, string? ownerCo
     }
 }
 
-/// <summary>移行済みの使い捨てDBを用意し、管理用の接続で状態を崩して、起動の可否を確かめる。</summary>
+/// <summary>移行済みの使い捨てDBを用意し（試験ごとに1つ作る）、管理用の接続で状態を崩して、起動の可否を確かめる。</summary>
 public sealed class MigratedDatabase : IAsyncLifetime
 {
     public TestDatabase Db { get; } = new();
@@ -62,9 +62,7 @@ public sealed class MigratedDatabase : IAsyncLifetime
     {
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(TestContext.Current.CancellationToken);
-#pragma warning disable CA2100 // 試験の中の固定の文だけ
         await using var command = new NpgsqlCommand(sql, connection);
-#pragma warning restore CA2100
         await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
     }
 
