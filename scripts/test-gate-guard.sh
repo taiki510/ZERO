@@ -319,6 +319,31 @@ begin
 put "src/Zero.Api/.globalconfig" 'is_global = true'
 finish ".globalconfig は検知する" 1 false
 
+echo "== 秘密情報の検査（gitleaks）の設定と除外の記述 =="
+begin
+put ".gitleaks.toml" $'[extend]\nuseDefault = true'
+GG_EXPECT="関門のファイルを変更: A .gitleaks.toml" \
+  finish ".gitleaks.toml（許可リスト）は検知する" 1 false
+begin
+put "tests/Zero.Api.Tests/.gitleaks.toml" '[allowlist]'
+GG_EXPECT="関門のファイルを変更: A tests/Zero.Api.Tests/.gitleaks.toml" \
+  finish "入れ子の .gitleaks.toml も検知する" 1 false
+begin
+put ".gitleaksignore" 'abc123:tests/x.cs:generic-api-key:1'
+GG_EXPECT="関門のファイルを変更: A .gitleaksignore" \
+  finish ".gitleaksignore（指紋での除外）は検知する" 1 false
+begin
+put "tests/Zero.Api.Tests/LoginTests.cs" 'var password = "Qw8rT2zLm9Xc4Vb7"; // gitleaks:allow'
+GG_EXPECT="秘密情報の検査を外す記述（gitleaks:allow）を追加" \
+  finish "行末の gitleaks:allow は検知する" 1 false
+begin
+put "src/Zero.Api/Settings.cs" 'var key = "x"; // GITLEAKS:ALLOW'
+GG_EXPECT="秘密情報の検査を外す記述（gitleaks:allow）を追加" \
+  finish "大文字の gitleaks:allow も検知する" 1 false
+begin
+put "tests/Zero.Api.Tests/LoginTests.cs" 'var password = "Kakuu-Pass-wrong9"; // 架空の値'
+finish "gitleaks の除外の記述のないテストのパスワードは検知しない" 0 false
+
 echo "== 空白・日本語を含むパス（#36） =="
 begin
 put "tests/Zero.Api.Tests/日本語 の テスト.cs" "// test"
