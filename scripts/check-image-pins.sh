@@ -55,26 +55,40 @@
 # 残る限界（行ごとに読む簡易な解析なので、ワークフローの変更は関門の独立レビューで見る前提とする）：
 #   - 明示キー（`? image`）、マージキー（`<<: *x`）やアンカーで別の場所から持ち込む値は読まない
 #   - シェルスクリプトのファイル（`run: scripts/x.sh`）の中の docker のコマンド、変数・関数・別名を通した
-#     呼び出し（`$DOCKER run`）、`printf` や `$( )` の出力で組み立てたコマンド（`$(echo docker) run`）、
-#     `docker` 以外のコマンド（podman など）、`docker compose` が compose のファイルから読むイメージは読まない
-#   - 語の全体が変数のもの（`$DOCKER run`・`"${X}" run`）と、`*` と変数だけからなる語（`/usr/bin/* run`）は読まない
-#     （ワークフローの `docs/**` のような値で落ちないため）
+#     呼び出し（`$DOCKER run`）、`docker` 以外のコマンド（podman など）、`docker compose` が compose のファイル
+#     から読むイメージは読まない
+#   - 語の全体が変数かコマンド置換のもの（`$DOCKER run`・`"${X}" run`・`$(echo docker) run`・`` `echo docker` run ``）
+#     と、`*` と変数だけからなる語（`/usr/bin/* run`）は読まない（ワークフローの `docs/**` のような値で落ちないため）。
+#     語の途中に挟む置換は下のとおり落とす。`printf` やヒアドキュメントの出力を `| bash` に渡して組み立てる
+#     コマンドも、出力を作るコマンドの引数に docker の語が現れない限り読まない
+#   - 入れ子が深いか閉じていないコマンド置換（50 回を超える入れ子、`$(` の後に「)」がないもの）は置き換えない
+#   - リモートのアクション（`uses: owner/repo@<コミット>`）の中で使うイメージは読まない（アクションは
+#     コミットのハッシュで固定する決まりで、中身はそのコミットに固定される）
+#   - Dockerfile は deploy/Dockerfile だけを読む。ほかの場所に Dockerfile やビルドの定義を足したとき（compose の
+#     `build:` の `dockerfile`、ワークフローの `docker build -f <別のファイル>`、`docker buildx bake`）は読まない。
+#     ビルドのときに読み取り部品を選ぶ引数（`--build-arg BUILDKIT_SYNTAX=…`）も読まない。足すときはこの検査も広げる
+#     （PR #103 のレビューの推奨3）
 #
-# 変数やファイル名の展開で docker になりうる語は落とす（#95。PR #54 のレビューで限界として残したもの）：
-#   語の最後の「/」の後を、変数（`$X`・`${X}`・`$@`・`${{ }}`）と `*` を「何にでもなる」、`?` と `[…]` を
-#   「どれか1文字」として、`docker` に一致しうるかで判定する。既定値・代わりの値（`${X:-w}`・`${X:+w}` など）は
+# 変数・コマンド置換・ファイル名の展開で docker になりうる語は落とす（#95。PR #54 のレビューで限界として残したもの）：
+#   語の最後の「/」の後を、変数（`$X`・`${X}`・`$@`・`${{ }}`）・コマンド置換と算術展開（`$(…)`・`` `…` ``・
+#   `$((…))`）・`*` を「何にでもなる」、`?` と `[…]` を「どれか1文字」として、`docker` に一致しうるかで判定する。
+#   文字の組の閉じる「]」は bash と同じ規則で探す（先頭の `!`・`^` の後の最初の `]` はふつうの文字、
+#   `[:lower:]`・`[.o.]`・`[=o=]` は1つのまとまり）。既定値・代わりの値（`${X:-w}`・`${X:+w}` など）は
 #   w に置き換えた形でも確かめる。例：`d$@ocker run x`・`d${X}ocker run x`・`eval "d$@ocker" run x`・
-#   `${X:-docker} run x`・`/usr/bin/d?cker run x`・`/usr/*/d[o]cker run x`・`/usr/bin/dock*r run x`・
+#   `${X:-docker} run x`・`d$()ocker run x`・`d``ocker run x`・`d$((0))ocker run x`・`/usr/bin/d?cker run x`・
+#   `/usr/*/d[o]cker run x`・`/usr/bin/d[[:lower:]]cker run x`・`/usr/bin/d[]o]cker run x`・`/usr/bin/dock*r run x`・
 #   `eval /usr/bin/'d[o]cker' run x`。コマンドの位置かどうかは問わず、`echo d*r` のような引数でも落ちる（厳しい側）。
 #   引用符の中の `$` も展開として扱う。単一引用符の中の `?` `*` `[` は展開しないので読まない（`bash -c` や
 #   `eval` で読み直すときに確かめる）
 #
 # Dockerfile（deploy/Dockerfile）が取ってくるイメージも、すべてダイジェストで固定されていることを確かめる（#95）：
-#   FROM のイメージ（前の段の名前と scratch を除く）、COPY・ADD の `--from=`、RUN の `--mount=…,from=…`、
-#   先頭の `# syntax=` の指示。変数（ARG）を使ったもの、escape の指示、読めない FROM の書き方は落とす。
-#   compose.yaml との一致は求めない（Dockerfile は Dependabot の docker の更新が直接見るため）
-#   - リモートのアクション（`uses: owner/repo@<コミット>`）の中で使うイメージは読まない（アクションは
-#     コミットのハッシュで固定する決まりで、中身はそのコミットに固定される）
+#   FROM のイメージ（前の段の名前と scratch を除く）、COPY・ADD の `--from=`、RUN の `--mount=…,from=…`
+#   （キーの大文字・小文字は問わない）、`# syntax=`・`// syntax=` の指示。指示は、BuildKit が先頭の BOM と `#!` の行を
+#   読み飛ばすので位置を決めずに、ファイルのどこにあっても読む（コメントやヒアドキュメントの中でも読むので厳しい側）。
+#   1行目の先頭の BOM は外してから読む。変数（ARG）を使ったもの、escape の指示、読めない FROM の書き方、
+#   `--from`・`--mount` の値の引用符（CSV として読まれて外れる）は落とす。ヒアドキュメント（<<EOF）の中身も
+#   命令として読むので、厳しい側に倒れる。compose.yaml との一致は求めない（Dockerfile は Dependabot の docker の
+#   更新が直接見るため）
 #
 # 確かめること：
 #   1. compose.yaml のイメージは、すべてダイジェスト（@sha256:）で固定されている
@@ -373,15 +387,35 @@ scan() {
         if (c == "\001" || (c == "*" && substr(m, i, 1) == "*")) { re = re ".*"; continue }
         if (c == "?" && substr(m, i, 1) == "?") { re = re "."; fixed++; continue }
         if (c == "[" && substr(m, i, 1) == "[") {
-          # 文字の組（[o]・[!x]・[a-z]）は1文字のどれかとして扱う（中身は見ないので厳しい側）
-          j = index(substr(w, i + 2), "]")
-          if (j > 0) { re = re "."; fixed++; i = i + 1 + j; continue }
+          # 文字の組（[o]・[!x]・[a-z]・[[:lower:]]・[]o]）は、中身を見ずに1文字のどれかとして扱う（厳しい側）。
+          # 閉じる「]」は bash と同じ規則で探す：先頭の「!」「^」の後、組の最初の「]」はふつうの文字。
+          # [:…:]・[.….]・[=…=] は1つのまとまりとして読み飛ばす（PR #103 のレビューの必須3。最初の「]」で
+          # 閉じると [[:lower:]] や []o] を読み違える）。閉じないときは bash と同じくふつうの文字
+          j = bracket_end(w, i)
+          if (j > 0) { re = re "."; fixed++; i = j; continue }
         }
         fixed++
         # 英小文字と数字のほかは docker に現れないので、どれにも一致しない「X」にする（正規表現の記号を避ける）
         re = re (c ~ /[a-z0-9]/ ? c : "X")
       }
       return fixed > 0 && "docker" ~ ("^" re "$")
+    }
+    # w の i 文字目の「[」で始まる文字の組の、閉じる「]」の位置（閉じなければ 0）
+    function bracket_end(w, i,   n, j, c, e, k) {
+      n = length(w); j = i + 1
+      if (substr(w, j, 1) == "!" || substr(w, j, 1) == "^") j++
+      if (substr(w, j, 1) == "]") j++
+      while (j <= n) {
+        c = substr(w, j, 1)
+        if (c == "]") return j
+        if (c == "[" && substr(w, j + 1, 1) ~ /[:.=]/) {
+          e = substr(w, j + 1, 1) "]"
+          k = index(substr(w, j + 2), e)
+          if (k > 0) { j = j + 3 + k; continue }   # 閉じた「:]」などの次へ（「:]」は j+1+k と j+2+k の位置）
+        }
+        j++
+      }
+      return 0
     }
     # 語が、変数の展開（d${X}ocker・d$@ocker・${X:-docker}）かファイル名の展開（d?cker・/usr/*/d[o]cker）で
     # docker のコマンドになりうるか（#95）。bash はこれらを展開してから docker として動かすが、ここでは展開を
@@ -446,12 +480,26 @@ scan() {
       nt = 0
     }
     # シェルのコマンドの文字列を読む。中に文字列として渡す docker のコマンドがあれば、それも読む
-    function scan_shell(text, ln,   qi) {
+    function scan_shell(text, ln,   qi, cs) {
       sqn = 0; qi = 0; SQ[++sqn] = text
       while (qi < sqn) {
         if (++qi > 200) { emit("dbad", ln, "文字列として渡すコマンドの入れ子が多すぎます"); break }
         shell_scan(SQ[qi], ln, 0)
+        # コマンド置換と算術展開（$(…)・`…`・$((…))）を変数に置き換えた写しも読む。語の途中に挟んだ
+        # d$()ocker・d``ocker・d$((0))ocker は、何にでもなる変数として扱われて落ちる（PR #103 のレビューの推奨4）。
+        # 元の文字列も読むので、置換の中の docker のコマンドはそのまま確かめられる
+        if (SQ[qi] ~ /\$\(|`/) { cs = cs_replace(SQ[qi]); if (cs != SQ[qi]) SQ[++sqn] = cs }
       }
+    }
+    # 内側から順に、$((…))・$(…)・`…` を ${__cs} に置き換える（入れ子は 50 回まで。残ったものは置き換えない）
+    function cs_replace(s,   k) {
+      for (k = 0; k < 50; k++) {
+        if (sub(/\$\(\([^()]*\)\)/, "${__cs}", s)) continue
+        if (sub(/\$\([^()]*\)/, "${__cs}", s)) continue
+        if (sub(/`[^`]*`/, "${__cs}", s)) continue
+        break
+      }
+      return s
     }
     function has_comment(s) { shell_scan(s, 0, 1); return sh_comment }
     function flush() { if (cur != "") scan_shell(cur, curln); cur = "" }
@@ -677,13 +725,14 @@ done
 # 読めない書き方（escape の指示、知らない FROM のオプション、FROM の余分な語、ARG の変数を使ったイメージ）は落とす。
 # ヒアドキュメント（<<EOF）の中身も命令として読むので、厳しい側に倒れる。
 scan_dockerfile() {
-  awk '
+  # バイト単位で読む（先頭の BOM を3バイトとして比べるため。UTF-8 のロケールの gawk では %c が文字になる）
+  LC_ALL=C awk '
     function emit(kind, ln, v) { printf "%s\t%d\t%s\n", kind, ln, v }
     function ref(ln, v) {
       if (tolower(v) in stage || v ~ /^[0-9]+$/ || tolower(v) == "scratch") return
       emit("img", ln, v)
     }
-    function instr(text, ln,   n, w, i, j, kw, v, img, parts, p, k) {
+    function instr(text, ln,   n, w, i, j, kw, v, img, parts, p, k, o) {
       n = split(text, w, /[ \t]+/)
       i = (w[1] == "") ? 2 : 1
       kw = toupper(w[i])
@@ -701,29 +750,37 @@ scan_dockerfile() {
       }
       if (kw == "COPY" || kw == "ADD" || kw == "RUN") {
         for (j = i + 1; j <= n && w[j] ~ /^--/; j++) {
-          if (w[j] ~ /^--from=/) { v = substr(w[j], 8); if (v ~ /\$/) emit("bad", ln, kw " の --from に変数があります: " v); else ref(ln, v) }
-          else if (w[j] == "--from") emit("bad", ln, kw " の --from の書き方を読めません（--from=<値> と書いてください）")
-          else if (w[j] ~ /^--mount=/) {
+          # オプションの名前は大文字・小文字をそろえて読む（BuildKit が受け付けない形でも、厳しい側に倒す）
+          o = tolower(w[j])
+          if (o ~ /^--(from|mount)[= \t]/ && w[j] ~ /["\047]/) {
+            # --mount の値は CSV として読まれ、引用符が外れる（"from=alpine:3"）。引用符の形は読まずに落とす（PR #103 のレビュー）
+            emit("bad", ln, kw " の " w[j] " の引用符を読めません（引用符を使わずに書いてください）")
+          }
+          else if (o ~ /^--from=/) { v = substr(w[j], 8); if (v ~ /\$/) emit("bad", ln, kw " の --from に変数があります: " v); else ref(ln, v) }
+          else if (o == "--from" || o == "--mount") emit("bad", ln, kw " の " w[j] " の書き方を読めません（" o "=<値> と書いてください）")
+          else if (o ~ /^--mount=/) {
             k = split(substr(w[j], 9), parts, ",")
-            for (p = 1; p <= k; p++) if (parts[p] ~ /^from=/) {
-              v = substr(parts[p], 6); if (v ~ /\$/) emit("bad", ln, "RUN の --mount の from に変数があります: " v); else ref(ln, v)
+            # キーは大文字・小文字を区別しない（BuildKit は FROM=alpine:3 も読む。PR #103 のレビュー）
+            for (p = 1; p <= k; p++) if (tolower(parts[p]) ~ /^[ \t]*from[ \t]*=/) {
+              v = parts[p]; sub(/^[^=]*=/, "", v)
+              if (v ~ /\$/) emit("bad", ln, "RUN の --mount の from に変数があります: " v); else ref(ln, v)
             }
           }
         }
       }
     }
-    BEGIN { directives = 1; cur = "" }
+    BEGIN { cur = ""; BOM = sprintf("%c%c%c", 239, 187, 191) }
     {
       line = $0; sub(/\r$/, "", line)
-      if (directives) {
-        if (match(line, /^#[ \t]*[A-Za-z]+[ \t]*=/)) {
-          name = tolower(substr(line, 1, RLENGTH)); gsub(/[# \t=]/, "", name)
-          v = substr(line, RLENGTH + 1); gsub(/^[ \t]+|[ \t]+$/, "", v)
-          if (name == "syntax") emit("img", NR, v)
-          else if (name == "escape") emit("bad", NR, "escape の指示は読みません（行の続きの記号が変わるため）")
-          next
-        }
-        directives = 0
+      # BuildKit は、指示を探す前に先頭の BOM と「#!」の行を読み飛ばし、「//」で始まる指示も読む（PR #103 の
+      # レビューの必須1）。ここでは指示の位置を決めず、ファイルのどこにあっても指示の形の行を指示として読む
+      # （ふつうのコメントやヒアドキュメントの中身でも読むので、厳しい側に倒れる）
+      if (NR == 1 && substr(line, 1, 3) == BOM) line = substr(line, 4)
+      if (match(line, /^[ \t]*(#|\/\/)[ \t]*[A-Za-z]+[ \t]*=/)) {
+        name = tolower(substr(line, 1, RLENGTH)); gsub(/[#\/ \t=]/, "", name)
+        v = substr(line, RLENGTH + 1); gsub(/^[ \t]+|[ \t]+$/, "", v)
+        if (name == "syntax") { emit("img", NR, v); next }
+        if (name == "escape") { emit("bad", NR, "escape の指示は読みません（行の続きの記号が変わるため）"); next }
       }
       if (line ~ /^[ \t]*#/ || (cur != "" && line ~ /^[ \t]*$/)) next
       if (cur == "") curln = NR

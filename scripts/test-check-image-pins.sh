@@ -462,6 +462,19 @@ expand_forms=(
   '/usr/bin/dock*r run x'
   '/usr/bin/d[!x]cker run x'
   'sudo /usr/bin/d?cker run x'
+  # 文字の組の POSIX の種類と、先頭が「]」の組（PR #103 のレビューの必須3）
+  '/usr/bin/d[[:lower:]]cker run x'
+  '/usr/bin/d[[:alpha:]]cker run x'
+  '/usr/bin/d[[.o.]]cker run x'
+  '/usr/bin/d[[=o=]]cker run x'
+  '/usr/bin/d[]o]cker run x'
+  '/usr/bin/d[!]x]cker run x'
+  # 語の途中のコマンド置換と算術展開（PR #103 のレビューの推奨4）
+  'd$()ocker run x'
+  'd``ocker run x'
+  'd$((0))ocker run x'
+  'd$(printf o)cker run x'
+  'd$(echo $(true))ocker run x'
 )
 for f in "${expand_forms[@]}"; do
   raw "展開で組み立てた docker（${f}）をそのまま書くと落ちる" 1 "$expand_msg" "$compose_ok" \
@@ -484,6 +497,10 @@ raw "語の途中に変数を挟んだ docker を echo で | bash に渡す形�
 # 通るもの：docker になりえない展開（ふつうのワークフローの書き方）
 raw "docker になりえない変数・グロブ（\$GITHUB_OUTPUT・src/*.cs・\${X:-default}・docs/**）は通る" 0 "" "$compose_ok" \
   $'on:\n  push:\n    paths-ignore: ["docs/**", "**/*.md"]\njobs:\n  a:\n    steps:\n      - run: |\n          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"\n          ls src/*.cs\n          echo ${X:-default} "${{ github.run_id }}"\n          scripts/x.sh "$BASE_SHA"'
+raw "docker になりえない文字の組・コマンド置換（[main]・[[:digit:]]x・\$(date)）は通る" 0 "" "$compose_ok" \
+  $'on:\n  push:\n    branches: [main]\njobs:\n  a:\n    steps:\n      - run: |\n          ls log[[:digit:]]x\n          echo "now=$(date)" `true`\n          echo $((1 + 2))'
+raw "コマンド置換の中の docker のコマンドは、これまでどおり読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: echo "$(docker run alpine:3)"'
 raw "語の全体が変数のもの（\$DOCKER run x）は、残る限界として読まない（通る）" 0 "" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: $DOCKER run x'
 
@@ -534,14 +551,45 @@ df_case "COPY --from の値を次の語に書く形は読めないので落と�
   "FROM $a1"$'\nCOPY --from alpine:3 /a /a'
 df_case "RUN --mount の from= に外のイメージを書くと落ちる" 1 "$not_pinned: alpine:3" \
   "FROM $a1"$'\nRUN --mount=type=bind,from=alpine:3,target=/x true'
+# BuildKit は --mount のキーの大文字・小文字を区別せず、値を CSV として読む（PR #103 のレビューの必須2）
+df_case "RUN --mount の FROM=（キーが大文字）も読んで落とす" 1 "$not_pinned: alpine:3" \
+  "FROM $a1"$'\nRUN --mount=type=bind,FROM=alpine:3,target=/x true'
+df_case "RUN --mount の From=（大文字混じり）も読んで落とす" 1 "$not_pinned: alpine:3" \
+  "FROM $a1"$'\nRUN --mount=type=bind,From=alpine:3,target=/x true'
+df_case "RUN --mount の項目を引用符で包む形（\"from=alpine:3\"）は読めないので落とす" 1 "の引用符を読めません" \
+  "FROM $a1"$'\nRUN --mount=type=bind,"from=alpine:3",target=/x true'
+df_case "RUN --mount の項目を単一引用符で包む形も読めないので落とす" 1 "の引用符を読めません" \
+  "FROM $a1"$'\nRUN --mount=type=bind,\'from=alpine:3\',target=/x true'
+df_case "COPY --from= の値を引用符で包む形も読めないので落とす" 1 "の引用符を読めません" \
+  "FROM $a1"$'\nCOPY --from="alpine:3" /a /a'
+df_case "RUN --MOUNT=（オプション名が大文字）も読んで落とす" 1 "$not_pinned: alpine:3" \
+  "FROM $a1"$'\nRUN --MOUNT=type=bind,from=alpine:3,target=/x true'
+df_case "RUN --mount の値を次の語に書く形は読めないので落とす" 1 "の書き方を読めません（--mount=<値> と書いてください）" \
+  "FROM $a1"$'\nRUN --mount type=bind,from=alpine:3,target=/x true'
+df_case "RUN --mount の from= に前の段の名前を書く形は通る（大文字のキーでも）" 0 "" \
+  "FROM $a1 AS src"$'\nRUN --mount=type=bind,FROM=src,target=/x true'
 df_case "syntax の指示（# syntax=）のイメージが固定されていないと落ちる" 1 "${df_np}1 のイメージが$not_pinned: docker/dockerfile:1" \
   "# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
 df_case "大文字・空白入りの syntax の指示も読む" 1 "$not_pinned: docker/dockerfile:1" \
   "#  SYNTAX = docker/dockerfile:1"$'\n'"FROM $a1"
 df_case "ダイジェストで固定した syntax の指示は通る" 0 "" \
   "# syntax=docker/dockerfile:1@$d1"$'\n'"FROM $a1"
-df_case "コメントの後の「# syntax=」は指示ではないので読まない（通る）" 0 "" \
+# BuildKit は先頭の BOM と「#!」の行を読み飛ばし、「//」の指示も読む（PR #103 のレビューの必須1）。
+# 指示の位置を決めずに、ファイルのどこにあっても指示の形の行を読む（コメントの後でも読むので厳しい側）
+df_case "コメントの後の「# syntax=」も指示として読んで落とす（厳しい側）" 1 "${df_np}2 のイメージが$not_pinned: docker/dockerfile:1" \
   "# 説明"$'\n'"# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "「#!」の行の後の「# syntax=」も読んで落とす" 1 "${df_np}2 のイメージが$not_pinned: docker/dockerfile:1" \
+  "#!/usr/bin/env x"$'\n'"# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "「// syntax=」の形の指示も読んで落とす" 1 "${df_np}1 のイメージが$not_pinned: docker/dockerfile:1" \
+  "// syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "先頭の BOM の後の「# syntax=」も読んで落とす" 1 "${df_np}1 のイメージが$not_pinned: docker/dockerfile:1" \
+  $'\xef\xbb\xbf'"# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "先頭の BOM の後の 1 行目の FROM も読んで落とす" 1 "${df_np}1 のイメージが$not_pinned: alpine:3" \
+  $'\xef\xbb\xbf'"FROM alpine:3"$'\n'"FROM $a1"
+df_case "先頭の BOM の後の escape の指示も落とす" 1 "escape の指示は読みません" \
+  $'\xef\xbb\xbf'"# escape=\`"$'\n'"FROM $a1"
+df_case "先頭の BOM があっても、固定した FROM だけなら通る" 0 "" \
+  $'\xef\xbb\xbf'"FROM $a1"
 df_case "escape の指示は読めないので落とす" 1 "escape の指示は読みません" \
   "# escape=\`"$'\n'"FROM $a1"
 df_case "FROM が1つもなければ落とす" 1 "FROM の命令を1つも読めません" \
