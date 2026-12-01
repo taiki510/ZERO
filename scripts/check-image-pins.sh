@@ -57,12 +57,22 @@
 #   - シェルスクリプトのファイル（`run: scripts/x.sh`）の中の docker のコマンド、変数・関数・別名を通した
 #     呼び出し（`$DOCKER run`）、`printf` や `$( )` の出力で組み立てたコマンド（`$(echo docker) run`）、
 #     `docker` 以外のコマンド（podman など）、`docker compose` が compose のファイルから読むイメージは読まない
-#   - 変数の展開で語を組み立てる形は、`$DOCKER run` のように語の全体が変数のものに限らず読まない。語の途中に
-#     空の変数を挟む形（`d$@ocker run x`・`d${X}ocker run x`・`eval "d$@ocker" run x`）や、既定値で docker に
-#     なる形（`${X:-docker} run x`）も、bash が展開してから docker として動かすが、ここでは docker として読まない
-#   - ファイル名の展開（グロブ）で組み立てたコマンドは読まない：`/usr/bin/d?cker run x`、`/usr/bin/d[o]cker run x`、
-#     `/usr/*/d[o]cker run x`、`/usr/bin/dock*r run x`、`eval /usr/bin/'d[o]cker' run x`。GitHub のランナーには
-#     `/usr/bin/docker` があるので、bash はこれらを `/usr/bin/docker run x` に展開して動かす（PR #54 のレビュー）
+#   - 語の全体が変数のもの（`$DOCKER run`・`"${X}" run`）と、`*` と変数だけからなる語（`/usr/bin/* run`）は読まない
+#     （ワークフローの `docs/**` のような値で落ちないため）
+#
+# 変数やファイル名の展開で docker になりうる語は落とす（#95。PR #54 のレビューで限界として残したもの）：
+#   語の最後の「/」の後を、変数（`$X`・`${X}`・`$@`・`${{ }}`）と `*` を「何にでもなる」、`?` と `[…]` を
+#   「どれか1文字」として、`docker` に一致しうるかで判定する。既定値・代わりの値（`${X:-w}`・`${X:+w}` など）は
+#   w に置き換えた形でも確かめる。例：`d$@ocker run x`・`d${X}ocker run x`・`eval "d$@ocker" run x`・
+#   `${X:-docker} run x`・`/usr/bin/d?cker run x`・`/usr/*/d[o]cker run x`・`/usr/bin/dock*r run x`・
+#   `eval /usr/bin/'d[o]cker' run x`。コマンドの位置かどうかは問わず、`echo d*r` のような引数でも落ちる（厳しい側）。
+#   引用符の中の `$` も展開として扱う。単一引用符の中の `?` `*` `[` は展開しないので読まない（`bash -c` や
+#   `eval` で読み直すときに確かめる）
+#
+# Dockerfile（deploy/Dockerfile）が取ってくるイメージも、すべてダイジェストで固定されていることを確かめる（#95）：
+#   FROM のイメージ（前の段の名前と scratch を除く）、COPY・ADD の `--from=`、RUN の `--mount=…,from=…`、
+#   先頭の `# syntax=` の指示。変数（ARG）を使ったもの、escape の指示、読めない FROM の書き方は落とす。
+#   compose.yaml との一致は求めない（Dockerfile は Dependabot の docker の更新が直接見るため）
 #   - リモートのアクション（`uses: owner/repo@<コミット>`）の中で使うイメージは読まない（アクションは
 #     コミットのハッシュで固定する決まりで、中身はそのコミットに固定される）
 #
@@ -71,10 +81,13 @@
 #   2. ワークフロー（とローカルのアクション）のイメージは、すべてダイジェストで固定され、compose.yaml に
 #      同じ参照がある
 #   3. PostgreSQL のメジャー版は 17（ADR-0001。次のメジャー版への移行は設計判断として扱う）
+#   4. Dockerfile が取ってくるイメージは、すべてダイジェストで固定されている
+# 読むファイル（compose.yaml、ワークフロー、ローカルのアクション、Dockerfile）は、リンクをたどった先が
+# リポジトリのルートの中にあることを確かめてから読む。外なら読まずに落とす（#95）。
 #
-# 使い方: scripts/check-image-pins.sh [compose.yaml のパス] [ワークフローのフォルダ] [リポジトリのルート]
+# 使い方: scripts/check-image-pins.sh [compose.yaml のパス] [ワークフローのフォルダ] [リポジトリのルート] [Dockerfile のパス]
 #   引数を省くと、リポジトリの deploy/compose.yaml と .github/workflows を調べ、ローカルのアクションは
-#   このリポジトリのルートから探す。
+#   このリポジトリのルートから探す。Dockerfile は、省くと <リポジトリのルート>/deploy/Dockerfile。
 # 終了コード：問題がなければ 0、あれば 1
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -82,12 +95,34 @@ compose="${1:-$root/deploy/compose.yaml}"
 workflows="${2:-$root/.github/workflows}"
 # ローカルのアクション（uses: ./…）を探す起点。GitHub はリポジトリのルートからのパスとして読む
 repo_root="${3:-$root}"
+dockerfile="${4:-$repo_root/deploy/Dockerfile}"
 postgres_major="17"
 # CIの中で `docker build -t` で作るイメージ。レジストリから取ってこないので固定の対象外
 built_ref='zero:ci-${{ github.run_id }}'
 
 [[ -f "$compose" ]] || { echo "compose のファイルがありません: $compose" >&2; exit 1; }
 [[ -d "$workflows" ]] || { echo "ワークフローのフォルダがありません: $workflows" >&2; exit 1; }
+[[ -f "$dockerfile" ]] || { echo "Dockerfile がありません: $dockerfile" >&2; exit 1; }
+repo_real="$(realpath -e -- "$repo_root")" || { echo "リポジトリのルートがありません: $repo_root" >&2; exit 1; }
+
+inside_repo() { # <リンクをたどった後のパス>
+  [[ "$1" == "$repo_real" || "$1" == "$repo_real"/* ]]
+}
+
+# 読む前に、ファイルそのもの（リンクをたどった先）がリポジトリの中にあることを確かめる（#95）。
+# 外のファイルを読むと、その行がエラーとして出力に出る（PR #54 のセキュリティレビューの推奨1と同じ理由）。
+# compose.yaml と Dockerfile は、外なら読まずに止める
+in_repo_file() { # <説明> <パス>
+  local real
+  real="$(realpath -e -- "$2")" || { echo "$1 を読めません: $2" >&2; exit 1; }
+  if ! inside_repo "$real"; then
+    echo "$1 がリポジトリの外を指しています（リンクをたどった先）。読まずに止めます: $2" >&2
+    exit 1
+  fi
+  printf '%s\n' "$real"
+}
+compose="$(in_repo_file "compose のファイル" "$compose")" || exit 1
+dockerfile="$(in_repo_file "Dockerfile" "$dockerfile")" || exit 1
 
 # YAML を行ごとに読み、イメージとして扱う値を「種類<TAB>行番号<TAB>値」で出す。
 #   key    : image: / container: / uses: docker:// の値（引用符と行末のコメントは外す。空なら読めない）
@@ -235,7 +270,8 @@ scan() {
         # 引用符の中の波かっこ（eval に単一引用符で渡す {docker,run,x}）も、つないで読み直すと展開されるので同じく読み直す
         joined = joined (i > 1 ? " " : "") tok[i]
         # （引用符の外の波かっこはこの回で確かめ、読み直しても短くならないので、引用符の中のものだけを対象にする）
-        if (tok[i] ~ /[\\"\047]/ || TQ[i]) rejoin = 1
+        # 引用符の中のグロブの文字（TG）も同じく、つないで読み直すと展開されうるので読み直す（#95）
+        if (tok[i] ~ /[\\"\047]/ || TQ[i] || TG[i]) rejoin = 1
       }
       if (rejoin) SQ[++sqn] = joined
       # 引用符の外の波かっこの展開（{docker,run,x}・d{o,}cker・{c..e}ocker・docker {run,x} x）は、bash が展開して
@@ -244,6 +280,8 @@ scan() {
       # d・o・c・k・e・r がこの順に現れるときだけ落とす（単一引用符で包んだ JSON のような引数は通す）
       for (i = 1; i <= nt; i++)
         if (TB[i] == 2 || (TB[i] == 1 && joined ~ /d.*o.*c.*k.*e.*r/)) emit("brace", ln, tok[i])
+      # 変数やファイル名の展開で docker になりうる語は落とす（#95。コマンドの位置かどうかは問わない）
+      for (i = 1; i <= nt; i++) if (TX[i]) emit("expand", ln, tok[i])
       for (i = 1; i <= nt; i++) {
         if (tok[i] != "docker" && tok[i] !~ /\/docker$/) continue
         j = i + 1
@@ -289,10 +327,82 @@ scan() {
       AE_END = i - 1
       return (k > 0 && (v in CHR)) ? CHR[v] : "?"
     }
+    # 語の中の変数の展開を置き換えた写しを返す（#95）。置き換えた後の各文字が引用符の外のグロブの文字かどうかの
+    # 写しは EW_MASK に入れる（tk と sk は1文字ずつ対応する。sk は引用符の中の文字を「x」にしたもの）。
+    # 変数（$X・${X}・$@・$1 など）と GitHub の式（${{ }}）は何にでもなるので「\001」（どんな列にもなる印）にする。
+    # dflt が 1 なら、既定値や代わりの値を持つ形（${X:-w}・${X-w}・${X:=w}・${X:+w} など）は w に置き換える
+    # （変数が空・未設定のときの形。w の中のグロブの文字は引用符の外のものとして扱う）。
+    # 引用符の中の $ も展開として扱う（単一引用符の中の $ まで含むので厳しい側に倒れる）
+    function expand_word(tk, sk, dflt,   i, n, c, c2, out, om, j, inner, w) {
+      out = ""; om = ""; n = length(tk)
+      for (i = 1; i <= n; i++) {
+        c = substr(tk, i, 1)
+        if (c == "$" && i < n) {
+          c2 = substr(tk, i + 1, 1)
+          if (c2 == "{") {
+            j = index(substr(tk, i + 2), "}")
+            if (j == 0) { out = out "\001"; om = om "\001"; break }   # 閉じない：残りは何にでもなるとみなす
+            inner = substr(tk, i + 2, j - 1); i = i + 1 + j
+            if (inner ~ /^\{/) { if (substr(tk, i + 1, 1) == "}") i++; out = out "\001"; om = om "\001"; continue }
+            if (dflt && match(inner, /^[A-Za-z0-9_@*#?$!-]+:?[-=+]/)) {
+              w = substr(inner, RLENGTH + 1); out = out w; om = om w; continue
+            }
+            out = out "\001"; om = om "\001"; continue
+          }
+          if (c2 ~ /[A-Za-z_]/) {
+            match(substr(tk, i + 1), /^[A-Za-z_][A-Za-z0-9_]*/); i += RLENGTH
+            out = out "\001"; om = om "\001"; continue
+          }
+          if (c2 ~ /[0-9@*#?$!-]/) { i++; out = out "\001"; om = om "\001"; continue }
+        }
+        out = out c; om = om substr(sk, i, 1)
+      }
+      EW_MASK = om
+      return out
+    }
+    # 展開を置き換えた語（w と、その引用符の写し m）の最後の「/」の後が、グロブと変数の展開で「docker」になりうるか（#95）。
+    # 「*」と変数だけからなる部分（`*`・`**`・`$X`）は数えない（パスの絞り込みの `docs/**` のような値で落ちないため。
+    # 語の全体が変数の `$DOCKER run` は、残る限界として扱う）
+    function could_be_docker(w, m,   i, k, n, c, re, fixed, j) {
+      k = 0
+      for (i = length(w); i >= 1; i--) if (substr(w, i, 1) == "/") { k = i; break }
+      w = substr(w, k + 1); m = substr(m, k + 1)
+      re = ""; fixed = 0; n = length(w)
+      for (i = 1; i <= n; i++) {
+        c = substr(w, i, 1)
+        if (c == "\001" || (c == "*" && substr(m, i, 1) == "*")) { re = re ".*"; continue }
+        if (c == "?" && substr(m, i, 1) == "?") { re = re "."; fixed++; continue }
+        if (c == "[" && substr(m, i, 1) == "[") {
+          # 文字の組（[o]・[!x]・[a-z]）は1文字のどれかとして扱う（中身は見ないので厳しい側）
+          j = index(substr(w, i + 2), "]")
+          if (j > 0) { re = re "."; fixed++; i = i + 1 + j; continue }
+        }
+        fixed++
+        # 英小文字と数字のほかは docker に現れないので、どれにも一致しない「X」にする（正規表現の記号を避ける）
+        re = re (c ~ /[a-z0-9]/ ? c : "X")
+      }
+      return fixed > 0 && "docker" ~ ("^" re "$")
+    }
+    # 語が、変数の展開（d${X}ocker・d$@ocker・${X:-docker}）かファイル名の展開（d?cker・/usr/*/d[o]cker）で
+    # docker のコマンドになりうるか（#95）。bash はこれらを展開してから docker として動かすが、ここでは展開を
+    # まねしないので、なりうるものは落とす
+    function may_be_docker(tk, sk,   w) {
+      if (tk !~ /[$?*[]/) return 0
+      w = expand_word(tk, sk, 0)
+      if (could_be_docker(w, EW_MASK)) return 1
+      w = expand_word(tk, sk, 1)
+      return could_be_docker(w, EW_MASK)
+    }
     # 語を1つ区切る。sk は引用符の外の文字だけを残した写し（引用符の中や \ の後の文字は「x」に置き換える）で、
     # 波かっこの展開があるかを TB に入れる（2：文字の範囲 {a..z}、1：「,」の展開 {a,b}、0：なし）。${…}・${{ }} の波かっこは展開ではないので除く
-    function endtok(tk, sk) {
+    function endtok(tk, sk,   gi) {
       tok[++nt] = tk
+      TX[nt] = may_be_docker(tk, sk)
+      # 引用符の中（か \ の後）にグロブの文字があるか。つないで読み直すと引用符が外れて展開されうる（#95。
+      # eval に単一引用符で渡す /usr/bin/d[o]cker）。TG に入れる
+      TG[nt] = 0
+      for (gi = 1; gi <= length(tk); gi++)
+        if (substr(tk, gi, 1) ~ /[?*[]/ && substr(sk, gi, 1) != substr(tk, gi, 1)) { TG[nt] = 1; break }
       gsub(/\$\{\{[^}]*\}\}/, "x", sk); gsub(/\$\{[^}]*\}/, "x", sk)
       TB[nt] = (sk ~ /\{[A-Za-z]\.\.[A-Za-z](\.\.[-0-9]+)?\}/) ? 2 : (sk ~ /\{[^{}]*,[^{}]*\}/) ? 1 : 0
       # 引用符の中にだけ波かっこの展開の形があるか（つないで読み直すと引用符が外れて展開されうる）。TQ に入れる
@@ -481,8 +591,6 @@ check_ref() { # <場所> <参照> [<種類の説明（例：docker のコマン�
   fi
 }
 
-repo_real="$(realpath -e -- "$repo_root")" || { echo "リポジトリのルートがありません: $repo_root" >&2; exit 1; }
-
 # 読むファイルの列。ワークフローから始め、ローカルのアクション（uses: ./…）の action.yml と
 # ローカルの再利用ワークフローを見つけるたびに足す（#53）。同じファイルは1度だけ読む。
 declare -A seen=()
@@ -490,13 +598,14 @@ queue=()
 enqueue() { # <ファイル>
   local real
   real="$(realpath -e -- "$1")" || { errors+=("ファイルを読めません: $1"); return 0; }
+  # ワークフローのファイルも、リンクでリポジトリの外を指すものは読まずに落とす（#95）
+  if ! inside_repo "$real"; then
+    errors+=("$1 がリポジトリの外を指しています（リンクをたどった先）")
+    return 0
+  fi
   [[ -n "${seen[$real]:-}" ]] && return 0
   seen[$real]=1
   queue+=("$real")
-}
-
-inside_repo() { # <リンクをたどった後のパス>
-  [[ "$1" == "$repo_real" || "$1" == "$repo_real"/* ]]
 }
 
 # uses: ./<パス> の先のファイルを、リポジトリの中にあることを確かめてから読むファイルに足す。
@@ -549,6 +658,7 @@ while (( qi < ${#queue[@]} )); do
       unread) errors+=("${rel}:${ln} ${unread_msg}: $val") ;;
       yesc) errors+=("${rel}:${ln} ${yesc_msg}: $val") ;;
       brace) errors+=("${rel}:${ln} のシェルの波かっこの展開（{a,b}・{a..b}）は、docker のコマンドを組み立てられるので読みません（展開を使わずに書くか、引用符で包んでください）: $val") ;;
+      expand) errors+=("${rel}:${ln} の語は、変数の展開（\$X・\${X:-…}）かファイル名の展開（? * [ ]）で docker になりうるので読みません（展開を使わずに書いてください）: $val") ;;
       local) local_action "${rel}:${ln}" "$val" ;;
       *) errors+=("${rel}:${ln} の読み取りの結果が想定と違います: $kind") ;;
     esac
@@ -558,6 +668,90 @@ while (( qi < ${#queue[@]} )); do
     check_ref "${rel}:${ln}" "$ref"
   done < <(pinned_tokens "$f")
 done
+
+# Dockerfile（deploy/Dockerfile）が取ってくるイメージを「種類<TAB>行番号<TAB>値」で出す（#95）。
+#   img : FROM のイメージ、COPY・ADD の --from、RUN の --mount の from= の値で、前の段の名前・番号でないもの
+#         （scratch は除く）。syntax の指示（# syntax=…）の値もビルドの前に取ってくるイメージなので含める
+#   bad : 決まった形で読めなかった理由
+# 命令は大文字・小文字を区別しない。行末の \ の続きはつなげて読み、続きの途中のコメントの行は除く。
+# 読めない書き方（escape の指示、知らない FROM のオプション、FROM の余分な語、ARG の変数を使ったイメージ）は落とす。
+# ヒアドキュメント（<<EOF）の中身も命令として読むので、厳しい側に倒れる。
+scan_dockerfile() {
+  awk '
+    function emit(kind, ln, v) { printf "%s\t%d\t%s\n", kind, ln, v }
+    function ref(ln, v) {
+      if (tolower(v) in stage || v ~ /^[0-9]+$/ || tolower(v) == "scratch") return
+      emit("img", ln, v)
+    }
+    function instr(text, ln,   n, w, i, j, kw, v, img, parts, p, k) {
+      n = split(text, w, /[ \t]+/)
+      i = (w[1] == "") ? 2 : 1
+      kw = toupper(w[i])
+      if (kw == "FROM") {
+        nfrom++
+        for (j = i + 1; j <= n && w[j] ~ /^--/; j++)
+          if (w[j] !~ /^--platform=[^ \t]+$/) { emit("bad", ln, "FROM のオプション " w[j] " を読めません"); return }
+        img = w[j]
+        if (img == "") { emit("bad", ln, "FROM のイメージがありません"); return }
+        if (j + 1 <= n && !(j + 2 == n && toupper(w[j + 1]) == "AS")) { emit("bad", ln, "FROM の書き方を読めません: " text); return }
+        if (img ~ /\$/) emit("bad", ln, "FROM のイメージに変数があります（固定を確かめられません）: " img)
+        else ref(ln, img)
+        if (j + 2 == n) stage[tolower(w[n])] = 1
+        return
+      }
+      if (kw == "COPY" || kw == "ADD" || kw == "RUN") {
+        for (j = i + 1; j <= n && w[j] ~ /^--/; j++) {
+          if (w[j] ~ /^--from=/) { v = substr(w[j], 8); if (v ~ /\$/) emit("bad", ln, kw " の --from に変数があります: " v); else ref(ln, v) }
+          else if (w[j] == "--from") emit("bad", ln, kw " の --from の書き方を読めません（--from=<値> と書いてください）")
+          else if (w[j] ~ /^--mount=/) {
+            k = split(substr(w[j], 9), parts, ",")
+            for (p = 1; p <= k; p++) if (parts[p] ~ /^from=/) {
+              v = substr(parts[p], 6); if (v ~ /\$/) emit("bad", ln, "RUN の --mount の from に変数があります: " v); else ref(ln, v)
+            }
+          }
+        }
+      }
+    }
+    BEGIN { directives = 1; cur = "" }
+    {
+      line = $0; sub(/\r$/, "", line)
+      if (directives) {
+        if (match(line, /^#[ \t]*[A-Za-z]+[ \t]*=/)) {
+          name = tolower(substr(line, 1, RLENGTH)); gsub(/[# \t=]/, "", name)
+          v = substr(line, RLENGTH + 1); gsub(/^[ \t]+|[ \t]+$/, "", v)
+          if (name == "syntax") emit("img", NR, v)
+          else if (name == "escape") emit("bad", NR, "escape の指示は読みません（行の続きの記号が変わるため）")
+          next
+        }
+        directives = 0
+      }
+      if (line ~ /^[ \t]*#/ || (cur != "" && line ~ /^[ \t]*$/)) next
+      if (cur == "") curln = NR
+      if (line ~ /\\[ \t]*$/) { sub(/\\[ \t]*$/, "", line); cur = cur line " "; next }
+      cur = cur line
+      if (cur !~ /^[ \t]*$/) instr(cur, curln)
+      cur = ""
+    }
+    END {
+      if (cur !~ /^[ \t]*$/) instr(cur, curln)
+      emit("count", 0, nfrom + 0)
+    }
+  ' "$1"
+}
+
+df_rel="${dockerfile#"$repo_real"/}"
+df_scanned="$(scan_dockerfile "$dockerfile")"
+while IFS=$'\t' read -r kind ln val; do
+  [[ -z "$kind" ]] && continue
+  case "$kind" in
+    img) [[ "$val" =~ $digest_re ]] || errors+=("${df_rel}:${ln} のイメージがダイジェストで固定されていません: $val") ;;
+    bad) errors+=("${df_rel}:${ln} の書き方を読めません: $val") ;;
+    count) df_from="$val" ;;
+    *) errors+=("${df_rel}:${ln} の読み取りの結果が想定と違います: $kind") ;;
+  esac
+done <<<"$df_scanned"
+# 読み取りが途中で止まって何も出さなかったときも落ちるよう、件数の行がないときは 0 とみなす
+[[ "${df_from:-0}" =~ ^[0-9]+$ && "${df_from:-0}" -gt 0 ]] || errors+=("${df_rel} から FROM の命令を1つも読めません")
 
 if [[ ${#errors[@]} -gt 0 ]]; then
   echo "コンテナイメージの固定に問題があります:"

@@ -29,16 +29,24 @@ judge() {
   fi
 }
 
+# 一時のリポジトリのルートに、固定を確かめる対象のない Dockerfile を置く（読むファイルはルートの中に限るため。#95）
+mk_dockerfile() { # <リポジトリのルート>
+  mkdir -p "$1/deploy"
+  printf 'FROM scratch\n' >"$1/deploy/Dockerfile"
+}
+
 # raw <名前> <期待する終了コード> <出力に含まれるべき文字列> <compose.yaml の中身> <ci.yml の中身>
+#   一時フォルダをリポジトリのルートとして渡す
 raw() {
   local name="$1" want="$2" pattern="$3"
   n=$((n + 1))
   local dir="$T/$n"
   mkdir -p "$dir/wf"
+  mk_dockerfile "$dir"
   printf '%s\n' "$4" >"$dir/compose.yaml"
   printf '%s\n' "$5" >"$dir/wf/ci.yml"
   local out rc
-  out="$("$check" "$dir/compose.yaml" "$dir/wf" 2>&1)"; rc=$?
+  out="$("$check" "$dir/compose.yaml" "$dir/wf" "$dir" 2>&1)"; rc=$?
   judge "$name" "$want" "$pattern" "$rc" "$out"
 }
 
@@ -323,6 +331,7 @@ local_case() {
   n=$((n + 1))
   local dir="$T/$n"
   mkdir -p "$dir/repo/.github/workflows"
+  mk_dockerfile "$dir/repo"
   printf '%s\n' "$compose_ok" >"$dir/repo/compose.yaml"
   printf '%s\n' "$wf" >"$dir/repo/.github/workflows/ci.yml"
   while [[ $# -ge 2 ]]; do
@@ -362,6 +371,7 @@ link_case() {
   n=$((n + 1))
   local dir="$T/$n"
   mkdir -p "$dir/repo/.github/workflows" "$dir/outside/x" "$(dirname "$dir/repo/$link")"
+  mk_dockerfile "$dir/repo"
   printf '%s\n' "$compose_ok" >"$dir/repo/compose.yaml"
   printf '%s\n' "$wf" >"$dir/repo/.github/workflows/ci.yml"
   # 外のファイル。読めばイメージの指定として本文が出る行を入れておく
@@ -387,6 +397,163 @@ link_case "ローカルのアクションのフォルダがリポジトリの外
 link_case "ローカルの再利用ワークフローがリポジトリの外へのリンクなら落とし、外を読まない" \
   ".github/reusable/w.yml" $'jobs:\n  a:\n    uses: ./.github/reusable/w.yml'
 
+# --- ワークフロー本体・compose.yaml・Dockerfile がリンクでリポジトリの外を指す（#95）---
+# outside_case <名前> <リンクにするもの（wf-file・wf-dir・compose・dockerfile）> <出力に含まれるべき文字列>
+#   外のファイルには、読めばエラーとして本文が出る行を入れておき、出力に出ないことも確かめる
+outside_case() {
+  local name="$1" what="$2" pattern="$3"
+  n=$((n + 1))
+  local dir="$T/$n" r
+  r="$dir/repo"
+  mkdir -p "$r/.github" "$dir/outside/wf"
+  mk_dockerfile "$r"
+  printf '%s\n' "$compose_ok" >"$r/compose.yaml"
+  # 外のファイル：どれも、読めば固定されていないイメージとして本文が出る
+  printf 'jobs:\n  a:\n    services:\n      p:\n        image: OUTSIDE-SECRET-LINE\n' >"$dir/outside/wf/ci.yml"
+  printf 'services:\n  db:\n    image: OUTSIDE-SECRET-LINE\n' >"$dir/outside/compose.yaml"
+  printf 'FROM OUTSIDE-SECRET-LINE\n' >"$dir/outside/Dockerfile"
+  case "$what" in
+    wf-dir) ln -s "$dir/outside/wf" "$r/.github/workflows" ;;
+    *) mkdir -p "$r/.github/workflows"; printf 'jobs:\n  a:\n    steps:\n      - run: true\n' >"$r/.github/workflows/ci.yml" ;;
+  esac
+  case "$what" in
+    wf-file) ln -s "$dir/outside/wf/ci.yml" "$r/.github/workflows/x.yml" ;;
+    compose) rm "$r/compose.yaml"; ln -s "$dir/outside/compose.yaml" "$r/compose.yaml" ;;
+    dockerfile) rm "$r/deploy/Dockerfile"; ln -s "$dir/outside/Dockerfile" "$r/deploy/Dockerfile" ;;
+  esac
+  local out rc
+  out="$("$check" "$r/compose.yaml" "$r/.github/workflows" "$r" 2>&1)"; rc=$?
+  if [[ "$out" == *OUTSIDE-SECRET-LINE* ]]; then
+    judge "$name（外のファイルの中身を出さない）" 1 "外のファイルの中身が出力に出た" 9 "$out"
+  else
+    judge "$name" 1 "$pattern" "$rc" "$out"
+  fi
+}
+outside_case "ワークフローのファイルがリポジトリの外へのリンクなら落とし、外を読まない" wf-file "x.yml がリポジトリの外を指しています"
+outside_case "ワークフローのフォルダがリポジトリの外へのリンクなら落とし、外を読まない" wf-dir "ci.yml がリポジトリの外を指しています"
+outside_case "compose.yaml がリポジトリの外へのリンクなら止め、外を読まない" compose "compose のファイル がリポジトリの外を指しています"
+outside_case "Dockerfile がリポジトリの外へのリンクなら止め、外を読まない" dockerfile "Dockerfile がリポジトリの外を指しています"
+# リンクでも、たどった先がリポジトリの中なら読む（中のファイルへのリンクを一律に落とすのではない）
+n=$((n + 1))
+dir="$T/$n/repo"
+mkdir -p "$dir/.github/workflows" "$dir/shared"
+mk_dockerfile "$dir"
+printf '%s\n' "$compose_ok" >"$dir/compose.yaml"
+printf 'jobs:\n  a:\n    services:\n      p:\n        image: alpine:3\n' >"$dir/shared/w.yml"
+ln -s "$dir/shared/w.yml" "$dir/.github/workflows/w.yml"
+out="$("$check" "$dir/compose.yaml" "$dir/.github/workflows" "$dir" 2>&1)"; rc=$?
+judge "ワークフローのリンクの先がリポジトリの中なら、その中身を読む" 1 "shared/w.yml:5 のイメージが$not_pinned: alpine:3" "$rc" "$out"
+
+# --- 変数・ファイル名の展開で docker を組み立てる形（#95。PR #54 のレビューで限界としたもの）---
+# 展開の形 × 書き方（そのまま、ブロック、bash -c、eval、フロー形式、YAML の二重引用符）を掛け合わせて落とす
+expand_msg="docker になりうるので読みません"
+expand_forms=(
+  'd$@ocker run x'
+  'd${X}ocker run x'
+  'd$1ocker run x'
+  '${X:-docker} run x'
+  '${X-/usr/bin/docker} run x'
+  '${X:=docker} run x'
+  '${X:+docker} run x'
+  'd${{ vars.X }}ocker run x'
+  '/usr/bin/d?cker run x'
+  '/usr/bin/d[o]cker run x'
+  '/usr/*/d[o]cker run x'
+  '/usr/bin/dock*r run x'
+  '/usr/bin/d[!x]cker run x'
+  'sudo /usr/bin/d?cker run x'
+)
+for f in "${expand_forms[@]}"; do
+  raw "展開で組み立てた docker（${f}）をそのまま書くと落ちる" 1 "$expand_msg" "$compose_ok" \
+    "$(printf 'jobs:\n  a:\n    steps:\n      - run: %s' "$f")"
+  raw "展開で組み立てた docker（${f}）をブロックに書いても落ちる" 1 "$expand_msg" "$compose_ok" \
+    "$(printf 'jobs:\n  a:\n    steps:\n      - run: |\n          echo start\n          %s' "$f")"
+  raw "展開で組み立てた docker（${f}）を bash -c に単一引用符で渡しても落ちる" 1 "$expand_msg" "$compose_ok" \
+    "$(printf "jobs:\n  a:\n    steps:\n      - run: bash -c '%s'" "$f")"
+  raw "展開で組み立てた docker（${f}）を eval に二重引用符で渡しても落ちる" 1 "$expand_msg" "$compose_ok" \
+    "$(printf 'jobs:\n  a:\n    steps:\n      - run: eval "%s"' "$f")"
+  raw "展開で組み立てた docker（${f}）をフロー形式に書いても落ちる" 1 "$expand_msg" "$compose_ok" \
+    "$(printf 'jobs:\n  a:\n    steps: [{run: "%s"}]' "$f")"
+done
+raw "単一引用符の語を eval でつないで読み直すとグロブになる形（eval /usr/bin/'d[o]cker' run x）も落ちる" 1 "$expand_msg" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: eval /usr/bin/\'d[o]cker\' run x'
+raw "YAML の二重引用符のエスケープで書いたグロブ（\"/usr/bin/d\\x3fcker run x\"）も落ちる" 1 "$expand_msg" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: "/usr/bin/d\\x3fcker run x"'
+raw "語の途中に変数を挟んだ docker を echo で | bash に渡す形も落ちる" 1 "$expand_msg" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: echo d${X}ocker run x | bash'
+# 通るもの：docker になりえない展開（ふつうのワークフローの書き方）
+raw "docker になりえない変数・グロブ（\$GITHUB_OUTPUT・src/*.cs・\${X:-default}・docs/**）は通る" 0 "" "$compose_ok" \
+  $'on:\n  push:\n    paths-ignore: ["docs/**", "**/*.md"]\njobs:\n  a:\n    steps:\n      - run: |\n          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"\n          ls src/*.cs\n          echo ${X:-default} "${{ github.run_id }}"\n          scripts/x.sh "$BASE_SHA"'
+raw "語の全体が変数のもの（\$DOCKER run x）は、残る限界として読まない（通る）" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: $DOCKER run x'
+
+# --- Dockerfile の FROM などの固定（#95）---
+# df_case <名前> <期待する終了コード> <出力に含まれるべき文字列> <Dockerfile の中身>
+df_case() {
+  local name="$1" want="$2" pattern="$3"
+  n=$((n + 1))
+  local dir="$T/$n"
+  mkdir -p "$dir/wf" "$dir/deploy"
+  printf '%s\n' "$compose_ok" >"$dir/compose.yaml"
+  printf 'jobs:\n  a:\n    steps:\n      - run: true\n' >"$dir/wf/ci.yml"
+  printf '%s\n' "$4" >"$dir/deploy/Dockerfile"
+  local out rc
+  out="$("$check" "$dir/compose.yaml" "$dir/wf" "$dir" 2>&1)"; rc=$?
+  judge "$name" "$want" "$pattern" "$rc" "$out"
+}
+df_np="deploy/Dockerfile:"
+df_bad="の書き方を読めません"
+a1="alpine:3@$d1"
+df_case "ダイジェストで固定した FROM・前の段の名前・番号・scratch は通る" 0 "" \
+  "FROM $a1 AS build"$'\nRUN true\nFROM --platform=linux/amd64 '"$a1"$' AS Run\nCOPY --from=build /a /a\nCOPY --from=0 /b /b\nFROM run\nFROM scratch\nCOPY --from=RUN /c /c\nRUN --mount=type=cache,target=/x --mount=type=bind,from=build,target=/y true'
+df_case "ダイジェストで固定していない FROM は落ちる" 1 "${df_np}2 のイメージが$not_pinned: alpine:3" \
+  "FROM $a1"$'\nFROM alpine:3'
+df_case "タグだけの FROM（ダイジェストが短い）も落ちる" 1 "$not_pinned: alpine:3@sha256:abc" \
+  $'FROM alpine:3@sha256:abc'
+df_case "小文字の from も読む" 1 "$not_pinned: alpine:3" \
+  $'from alpine:3 as x'
+df_case "行頭の空白と行末の \\ の続きも読む" 1 "${df_np}1 のイメージが$not_pinned: alpine:3" \
+  $'  FROM \\\n# 続きの中のコメント\n\n    alpine:3 \\\n    AS x'
+df_case "FROM の --platform の後のイメージも読む" 1 "$not_pinned: alpine:3" \
+  $'FROM --platform=$BUILDPLATFORM alpine:3'
+df_case "FROM の知らないオプションは落とす" 1 "FROM のオプション --foo=1 を読めません" \
+  "FROM --foo=1 $a1"
+df_case "FROM の余分な語は落とす" 1 "FROM の書き方を読めません" \
+  "FROM $a1 alpine:3"
+df_case "ARG の変数を使った FROM は落とす" 1 "FROM のイメージに変数があります" \
+  $'ARG BASE=alpine:3\nFROM ${BASE}'
+df_case "後で定義する段の名前を先に使うと、イメージとして読んで落とす" 1 "$not_pinned: later" \
+  "FROM later"$'\n'"FROM $a1 AS later"
+df_case "COPY --from に外のイメージを書くと落ちる" 1 "${df_np}2 のイメージが$not_pinned: alpine:3" \
+  "FROM $a1"$'\nCOPY --from=alpine:3 /a /a'
+df_case "ADD --from に外のイメージを書くと落ちる" 1 "$not_pinned: alpine:3" \
+  "FROM $a1"$'\nADD --chown=1:1 --from=alpine:3 /a /a'
+df_case "COPY --from に変数を書くと落ちる" 1 "COPY の --from に変数があります" \
+  "FROM $a1"$'\nCOPY --from=$X /a /a'
+df_case "COPY --from の値を次の語に書く形は読めないので落とす" 1 "COPY の --from の書き方を読めません" \
+  "FROM $a1"$'\nCOPY --from alpine:3 /a /a'
+df_case "RUN --mount の from= に外のイメージを書くと落ちる" 1 "$not_pinned: alpine:3" \
+  "FROM $a1"$'\nRUN --mount=type=bind,from=alpine:3,target=/x true'
+df_case "syntax の指示（# syntax=）のイメージが固定されていないと落ちる" 1 "${df_np}1 のイメージが$not_pinned: docker/dockerfile:1" \
+  "# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "大文字・空白入りの syntax の指示も読む" 1 "$not_pinned: docker/dockerfile:1" \
+  "#  SYNTAX = docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "ダイジェストで固定した syntax の指示は通る" 0 "" \
+  "# syntax=docker/dockerfile:1@$d1"$'\n'"FROM $a1"
+df_case "コメントの後の「# syntax=」は指示ではないので読まない（通る）" 0 "" \
+  "# 説明"$'\n'"# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "escape の指示は読めないので落とす" 1 "escape の指示は読みません" \
+  "# escape=\`"$'\n'"FROM $a1"
+df_case "FROM が1つもなければ落とす" 1 "FROM の命令を1つも読めません" \
+  $'# 空\nRUN true'
+n=$((n + 1))
+dir="$T/$n"
+mkdir -p "$dir/wf"
+printf '%s\n' "$compose_ok" >"$dir/compose.yaml"
+printf 'jobs:\n  a:\n    steps:\n      - run: true\n' >"$dir/wf/ci.yml"
+out="$("$check" "$dir/compose.yaml" "$dir/wf" "$dir" 2>&1)"; rc=$?
+judge "Dockerfile がなければ落とす" 1 "Dockerfile がありません" "$rc" "$out"
+
 # --- compose.yaml の読み取り ---
 raw "compose.yaml からイメージを1つも読めないと落ちる" 1 "1つも読めません" "services: {}" \
   $'jobs:\n  a:\n    steps:\n      - run: true'
@@ -402,15 +569,32 @@ judge "リポジトリの compose.yaml とワークフローが一致してい�
 # 実物のワークフローを読めていること（読めずに素通りしていないこと）：ダイジェストを書き換えた写しは落ちる
 real_case() { # <名前> <書き換えるワークフロー> <元の参照の名前（@ の前）>
   n=$((n + 1))
-  rm -rf "$T/real"; mkdir -p "$T/real/wf"
+  rm -rf "$T/real"; mkdir -p "$T/real/wf" "$T/real/deploy"
   cp "$here/../deploy/compose.yaml" "$T/real/compose.yaml"
+  cp "$here/../deploy/Dockerfile" "$T/real/deploy/Dockerfile"
   cp "$here/../.github/workflows/"*.yml "$T/real/wf/"
   sed -i -E "s/@sha256:[0-9a-f]{64}/@$d2/" "$T/real/wf/$2"
-  out="$("$check" "$T/real/compose.yaml" "$T/real/wf" 2>&1)"; rc=$?
+  out="$("$check" "$T/real/compose.yaml" "$T/real/wf" "$T/real" 2>&1)"; rc=$?
   judge "$1" 1 "$mismatch: $3@$d2" "$rc" "$out"
 }
 real_case "実物の ci.yml（PostgreSQL）のダイジェストを書き換えると落ちる" ci.yml "postgres:17-trixie"
 real_case "実物の secrets.yml（gitleaks）のダイジェストを書き換えると落ちる" secrets.yml "zricethezav/gitleaks:v8.30.1"
+
+# 実物の Dockerfile を読めていること：FROM ごとにダイジェストを外した写しは、その行で落ちる（#95）
+mapfile -t real_from < <(grep -n '^FROM ' "$here/../deploy/Dockerfile" | cut -d: -f1)
+if [[ ${#real_from[@]} -eq 0 ]]; then
+  n=$((n + 1))
+  judge "実物の Dockerfile に FROM がある" 1 "FROM がない" 9 ""
+fi
+for ln in "${real_from[@]}"; do
+  n=$((n + 1))
+  rm -rf "$T/real"; mkdir -p "$T/real/wf" "$T/real/deploy"
+  cp "$here/../deploy/compose.yaml" "$T/real/compose.yaml"
+  cp "$here/../.github/workflows/"*.yml "$T/real/wf/"
+  sed -E "${ln}s/@sha256:[0-9a-f]{64}//" "$here/../deploy/Dockerfile" >"$T/real/deploy/Dockerfile"
+  out="$("$check" "$T/real/compose.yaml" "$T/real/wf" "$T/real" 2>&1)"; rc=$?
+  judge "実物の Dockerfile の ${ln} 行目の FROM のダイジェストを外すと落ちる" 1 "deploy/Dockerfile:${ln} のイメージが$not_pinned" "$rc" "$out"
+done
 
 echo "${n} 件中 $((n - fails)) 件が通過"
 [[ "$fails" -eq 0 ]]
