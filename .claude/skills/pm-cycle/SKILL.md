@@ -10,6 +10,8 @@ disable-model-invocation: true
 
 このサイクルは毎回まっさらな状態で始まります。前回の状況は、GitHubとリポジトリの記録からだけ読み取ります。
 
+起動時の引数：$ARGUMENTS（`実行方法=...` があれば、サイクルの記録の「実行」の欄にそのまま書く。なければ「対話」と書く）
+
 ## 0. 準備
 
 1. `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/authority.md`、`docs/process/definition-of-done.md`、`docs/process/lessons.md`、`docs/status/STATUS.md`、`docs/status/ROADMAP.md` を読む。
@@ -75,12 +77,18 @@ PRごとに次のどれかにする。
 
 1. `docs/process/definition-of-done.md` を満たすか確かめる。レビュー結果は、PRのコメントの `【レビュー結果】<役割>：承認` で判断する。
 2. CIの `gate-guard` が関門の変更を検知していたら、`code-reviewer` と `security-reviewer` の承認を確かめてから `gh pr edit <番号> --add-label gate-change-approved` を付け、CIが通るのを待つ。
-3. `gh pr merge <番号> --squash --delete-branch` で取り込む。Issueが閉じていなければ閉じ、状態ラベルを外す。
+3. 取り込む前に、そのPRのブランチを使っている担当の作業コピーを片付ける（作業コピーがブランチを使っていると、次の手順でローカルのブランチを消せずにエラーになるため）。
+   - `git worktree list` で、PRのブランチを使っている作業コピー（`.claude/worktrees/agent-<ID>`）を探し、`git worktree remove <パス>` で消す。
+   - 消せなかったとき（未コミットの変更が残っているなど）は、`--force` を付けて消さない。パスと理由をサイクルの記録に書き、そのままにする。
+   - 作業コピーを消せたら、Claude Code がその作業コピーと一緒に作ったブランチ `worktree-agent-<ID>` も `git branch -D` で消す。
+4. `gh pr merge <番号> --squash --delete-branch` で取り込む。Issueが閉じていなければ閉じ、状態ラベルを外す。
+5. 閉じた（取り込まずに終えた）PRの作業コピーも、手順3と同じやり方で片付け、PRのブランチもローカルから消す。開いているPRの作業コピーは消さない。
+6. レビュー担当など、PRのブランチを使わなかった担当の作業コピーは、変更がなければ Claude Code が自動で消す。ブランチ `worktree-agent-<ID>` だけが残ることがあるので、`git worktree list` に出てこない `worktree-agent-*` のブランチは、main に含まれないコミットがないこと（`git log main..<ブランチ>` が空）を確かめてから消す。
 
 ## 7. 記録
 
 1. `docs/status/STATUS.md` を今の状態に書き換える（今の段階、進行中、次にやること、判断待ちと仮の方針、運転設定）。
-2. `docs/status/cycle-log.md` に1行追記する。
+2. `docs/status/cycle-log.md` に1行追記する。「実行」の欄は起動時の引数の実行方法で書く。費用と所要時間はPMには分からない。起動スクリプトが終了後に `docs/status/run-costs.md` へ記録するので、週次報告ではそこから数字を取る。
 3. 決めたことを `docs/status/decisions.md` に追記する。レビュー担当が「繰り返し見かける問題」を報告したら、`docs/process/lessons.md` に追記する。
 4. 最新の週次報告（`gh issue list --label report --state all --limit 1`）から7日以上たっていたら、`docs/process/workflow.md` の「週次報告」の形でIssueを作る。
 5. `docs/status/` と `docs/process/lessons.md` の更新だけは、PRを通さず main に直接コミットしてプッシュしてよい。それ以外の変更は必ずPRを通す。
