@@ -16,6 +16,13 @@ public sealed partial class TenantSettingSourceTests
     [GeneratedRegex(@"\bSET\s+(?!LOCAL\b)(SESSION\s+)?[""]?zero\.tenant_id", RegexOptions.IgnoreCase)]
     private static partial Regex SessionWideSet();
 
+    /// <summary>
+    /// 接続を返すときの後始末を止める設定を、有効にする書き方（接続文字列のキーか、接続文字列の組み立ての型の値の代入）。
+    /// false の指定と、値を読むだけの参照（AddZeroKernel が拒むための判定、#105）は当たらない。
+    /// </summary>
+    [GeneratedRegex(@"No\s*Reset\s*On\s*Close\s*=(?!=)\s*(?!false\b)|NoResetOnClose\s*=(?!=)\s*(?!false\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex ResetOnCloseDisabled();
+
     private static string RepositoryRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -56,10 +63,25 @@ public sealed partial class TenantSettingSourceTests
         {
             if (SessionWideSetConfig().IsMatch(text)) problems.Add($"{path}: set_config の第3引数が false（セッション全体の設定）");
             if (SessionWideSet().IsMatch(text)) problems.Add($"{path}: LOCAL のない SET");
-            if (text.Contains("No Reset On Close", StringComparison.OrdinalIgnoreCase) || text.Contains("NoResetOnClose", StringComparison.OrdinalIgnoreCase))
-                problems.Add($"{path}: No Reset On Close を使っている");
+            if (ResetOnCloseDisabled().IsMatch(text))
+                problems.Add($"{path}: No Reset On Close を有効にしている");
         }
 
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    [Theory]
+    [Trait("Req", "NFR-015-2")]
+    [InlineData("Host=h;No Reset On Close=true", true)]
+    [InlineData("Host=h;no reset on close = True", true)]
+    [InlineData("Host=h;NoResetOnClose=1", true)]
+    [InlineData("new NpgsqlConnectionStringBuilder(s) { NoResetOnClose = true }", true)]
+    [InlineData("builder.NoResetOnClose = enable;", true)]
+    [InlineData("Host=h;No Reset On Close=false", false)]
+    [InlineData("if (builder.NoResetOnClose)", false)]
+    [InlineData("if (builder.NoResetOnClose == expected)", false)]
+    public void NFR015_2_the_reset_on_close_check_finds_every_way_to_enable_it(string source, bool expected)
+    {
+        Assert.Equal(expected, ResetOnCloseDisabled().IsMatch(source));
     }
 }

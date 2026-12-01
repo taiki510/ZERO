@@ -8,7 +8,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 
 /// <summary>
 /// 行単位のセキュリティが効く前提（ADR-0013・ADR-0015、設計メモ 5節）を、起動・移行・初期化の入口で守ることの試験。
-/// 起動時の確かめのうち、この PR で入れたのは ADR-0013 の1〜4（所有・直接の付与の5・6は DB 利用者の分離の残りの作業）。
+/// 起動時の確かめの条件ごとの試験は DatabaseRoleGuardConditionTests（並行してよいもの）と DatabaseRoleGuardServerWideTests（並行させないもの）にある（#105）。
 /// </summary>
 public sealed class DatabaseRoleGuardTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
