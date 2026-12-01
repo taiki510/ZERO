@@ -15,7 +15,7 @@
 | [0007](0007-clinical-support-layer-and-samd-boundary.md) | 診療支援層の二段の接続と、医療機器に当たりうる機能の分離 | 採用 | Notion 04・06・09 |
 | [0008](0008-ai-agent-development-organization.md) | AIエージェントの組織による開発と決裁権限 | 採用 | 2026-12-01 オーナー決定 |
 | [0009](0009-development-environment-and-ci.md) | 開発環境と自動検査の基本構成 | 採用 | M0で決定 |
-| [0010](0010-windows-wsl2-host.md) | 開発とCIの実行基盤を、Windows端末のWSL2に置く | 採用 | 2026-12-01 オーナー決定（ADR-0008 の実行場所を置き換え） |
+| [0010](0010-windows-linux-vm-host.md) | 開発とCIの実行基盤を、Windows端末上のLinux仮想マシンに置く | 採用 | 2026-12-01 オーナー決定（ADR-0008 の実行場所を置き換え） |
 
 ## 書き方
 

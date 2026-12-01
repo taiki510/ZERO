@@ -13,8 +13,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
+# PATH の末尾に足す（試験で偽の claude を PATH の先頭に置いたとき、本物が優先されないように）
 for dir in "$HOME/.local/bin" "$HOME/.dotnet"; do
-  if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then export PATH="$dir:$PATH"; fi
+  if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then export PATH="$PATH:$dir"; fi
 done
 if [[ -f "$HOME/.config/zero/claude.env" ]]; then
   set -a

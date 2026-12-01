@@ -1,10 +1,14 @@
 # 依存部品の更新提案。週に1回まとめて出し、保守サイクルで基盤担当が処理する。
+# 公開から7日たった版だけを提案させる（cooldown）。公開直後の悪意ある版を、セルフホストランナーで動かさないため（ADR-0010）。
+# 脆弱性の修正（security updates）は cooldown の対象外。
 version: 2
 updates:
   - package-ecosystem: nuget
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       nuget:
         patterns: ["*"]
@@ -20,6 +24,8 @@ updates:
     directory: /web
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       npm:
         patterns: ["*"]
@@ -27,14 +33,20 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directory: /deploy
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: dotnet-sdk
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]

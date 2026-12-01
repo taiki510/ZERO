@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Windows 端末の WSL2（Ubuntu 24.04）に、開発とエージェントの実行に要る道具を入れる（ADR-0010、docs/process/host-setup.md）。
-# 入れるもの：Docker Engine、GitHub CLI、.NET 10 SDK、Node.js 26、Claude Code、/etc/wsl.conf
+# Windows 端末上の Linux 仮想マシン（Ubuntu Server 24.04）に、開発とエージェントの実行に要る道具を入れる（ADR-0010、docs/process/host-setup.md）。
+# 入れるもの：Docker Engine、GitHub CLI、.NET 10 SDK、Node.js 26、Claude Code。時刻帯を日本時間にする。
 # 何度実行してもよい（入っているものは飛ばす）。
 #
 # 使い方：エージェントを動かすユーザー（zero）で実行する。途中で sudo のパスワードを聞かれる。
@@ -104,11 +104,8 @@ export DOTNET_NOLOGO=1
 EOF
 fi
 
-step "WSL の設定（systemd、Windows との切り離し）"
-if ! cmp -s "$script_dir/wsl.conf" /etc/wsl.conf; then
-  sudo install -m 0644 "$script_dir/wsl.conf" /etc/wsl.conf
-  echo "/etc/wsl.conf を更新しました。Windows 側で wsl --shutdown してから開き直すと反映されます。"
-fi
+step "時刻帯（PMの定時起動を日本時間で決めるため）"
+sudo timedatectl set-timezone Asia/Tokyo
 
 step "リポジトリの git の設定（このリポジトリだけに設定）"
 if [[ -d "$repo_dir/.git" ]]; then
@@ -122,4 +119,4 @@ mkdir -p "$HOME/.local/state/zero" "$HOME/.config/zero"
 chmod 700 "$HOME/.config/zero"
 chmod 750 "$HOME"
 
-printf '\nsetup-dev: 完了。続きは docs/process/host-setup.md の手順4から。\n'
+printf '\nsetup-dev: 完了。docker グループを有効にするため、一度ログアウトしてログインし直してください。\n'

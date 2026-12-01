@@ -3,41 +3,39 @@
 # 何度実行してもよい（登録済みの台は飛ばす）。
 #
 # 使い方：~/ZERO/scripts/host/setup-runner.sh [台数（既定 3）]
-# 前提：
-#   - setup-dev.sh を実行し、Windows 側で wsl --shutdown して開き直し、systemd が動いていること
-#   - gh に、リポジトリの管理権限を持つオーナー本人のアカウントでログインしていること
-#     （ランナーの登録用の一時トークンを取り、リポジトリ変数を設定するため。エージェント用のトークンでは権限が足りない）
+#   途中で、ランナーの登録用トークンを聞かれる。GitHub のリポジトリの
+#   Settings → Actions → Runners → New self-hosted runner の画面で、Configure の欄に出る
+#   `--token` の後ろの文字列を貼り付ける（1時間だけ有効。全台の登録に同じものを使える）。
+# 前提：setup-dev.sh を実行し、ログインし直していること。
+#
+# CIの実行先の切り替え（リポジトリ変数 CI_RUNS_ON）は、このスクリプトでは行わない。
+# 仮想マシンにオーナー本人のGitHubのログインを置かないため（手順書の手順11）。
 set -euo pipefail
 
 repo="taiki510/ZERO"
 count="${1:-3}"
 label="zero"
 base="/opt/actions-runner"
-runs_on='["self-hosted","linux","x64","zero"]'
 
-if [[ "$(ps -p 1 -o comm=)" != "systemd" ]]; then
-  echo "systemd が動いていません。setup-dev.sh の後に、Windows 側で wsl --shutdown して開き直してください。" >&2
-  exit 1
-fi
-for cmd in docker gh jq curl sha256sum; do
+for cmd in docker jq curl sha256sum systemctl; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "$cmd がありません。先に setup-dev.sh を実行してください。" >&2; exit 1; }
 done
-gh auth status >/dev/null 2>&1 || { echo "gh にログインしていません（gh auth login）。" >&2; exit 1; }
 
 echo "== 専用ユーザー ghrunner =="
 if ! id ghrunner >/dev/null 2>&1; then
   sudo useradd --system --create-home --home-dir /var/lib/ghrunner --shell /bin/bash ghrunner
 fi
 sudo usermod -aG docker ghrunner
-# エージェントのユーザーのホーム（トークンなどがある）を、ランナーのジョブから読めないようにする
+# エージェントのユーザーのホーム（トークンなどがある）を、ランナーのジョブから直接は読めないようにする。
+# docker グループは root と同じ権限なので、これは境界ではなく取り違えを防ぐための区切り（境界は仮想マシン。ADR-0010）。
 chmod 750 "$HOME"
 
 echo "== ランナー本体の取得と検証 =="
-release="$(gh api repos/actions/runner/releases/latest)"
+release="$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest)"
 version="$(jq -r .tag_name <<<"$release" | sed 's/^v//')"
 sha="$(jq -r .body <<<"$release" | grep -oE '<!-- BEGIN SHA linux-x64 -->[0-9a-f]{64}<!-- END SHA linux-x64 -->' | grep -oE '[0-9a-f]{64}' || true)"
-if [[ -z "$sha" ]]; then
-  echo "ランナーの配布物のハッシュを、公開ページから読み取れませんでした。中断します。" >&2
+if [[ -z "$version" || -z "$sha" ]]; then
+  echo "ランナーの版か配布物のハッシュを、公開ページから読み取れませんでした。中断します。" >&2
   exit 1
 fi
 tmp="$(mktemp -d)"
@@ -46,6 +44,7 @@ curl -fsSL -o "$tmp/runner.tar.gz" \
   "https://github.com/actions/runner/releases/download/v${version}/actions-runner-linux-x64-${version}.tar.gz"
 echo "${sha}  $tmp/runner.tar.gz" | sha256sum -c -
 
+token=""
 deps_installed=false
 for i in $(seq 1 "$count"); do
   dir="$base/$i"
@@ -54,6 +53,10 @@ for i in $(seq 1 "$count"); do
     echo "登録済みなので飛ばします。"
     continue
   fi
+  if [[ -z "$token" ]]; then
+    read -rsp "ランナーの登録用トークン（画面には出ません）: " token
+    echo
+  fi
   sudo mkdir -p "$dir"
   sudo tar -xzf "$tmp/runner.tar.gz" -C "$dir"
   sudo chown -R ghrunner:ghrunner "$dir"
@@ -61,22 +64,19 @@ for i in $(seq 1 "$count"); do
     sudo "$dir/bin/installdependencies.sh"
     deps_installed=true
   fi
-  token="$(gh api -X POST "repos/${repo}/actions/runners/registration-token" --jq .token)"
-  sudo -u ghrunner -H bash -c 'cd "$1" && ./config.sh --unattended --url "https://github.com/$2" --token "$3" --name "$4" --labels "$5" --work _work --replace' \
-    _ "$dir" "$repo" "$token" "$(hostname)-${i}" "$label"
+  # トークンはコマンドの引数ではなく標準入力で渡す（プロセスの一覧に出さないため）
+  printf '%s' "$token" | sudo -u ghrunner -H bash -c '
+    cd "$1" && IFS= read -r t && ./config.sh --unattended --url "https://github.com/$2" --token "$t" --name "$3" --labels "$4" --work _work --replace
+  ' _ "$dir" "$repo" "$(hostname)-${i}" "$label"
   (cd "$dir" && sudo ./svc.sh install ghrunner && sudo ./svc.sh start)
 done
+unset token
 
-echo "== 登録されたランナー =="
-gh api "repos/${repo}/actions/runners" --jq '.runners[] | "\(.name)  \(.status)  \([.labels[].name] | join(","))"'
+echo "== ランナーのサービスの状態 =="
+systemctl list-units --type=service --no-pager 'actions.runner.*' || true
 
-current="$(gh variable get CI_RUNS_ON --repo "$repo" 2>/dev/null || true)"
-if [[ "$current" == "$runs_on" ]]; then
-  echo "CIの実行先は、すでにこの端末です（CI_RUNS_ON=${runs_on}）。"
-else
-  read -r -p "CIの実行先をこの端末に切り替えますか（リポジトリ変数 CI_RUNS_ON を設定する）[y/N] " answer
-  if [[ "$answer" == [yY] ]]; then
-    gh variable set CI_RUNS_ON --repo "$repo" --body "$runs_on"
-    echo "切り替えました。戻すときは：gh variable delete CI_RUNS_ON --repo ${repo}"
-  fi
-fi
+cat <<EOF
+
+ランナーの登録が済みました。GitHub の Settings → Actions → Runners で、${count}台が Idle（待機中）になっているか確かめてください。
+CIの実行先をこの仮想マシンに切り替えるのは、手順書の手順11です（オーナーのアカウントで行う）。
+EOF

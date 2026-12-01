@@ -24,3 +24,12 @@
 
 - Claude Code のヘッドレス実行の結果（JSON）は、ログイン切れなどで失敗した回でも `subtype` が `success` になることがある。成功か失敗かは `is_error` で判定する（PR #25）。
 - main に自動でコミット・プッシュする処理（スクリプトでもエージェントでも）は、手元の main が origin/main より進んでいないことを確かめてから、自分のコミットだけを送る。`git push origin main` は未プッシュのコミットを全部送り、main へのプッシュでは gate-guard が動かないため（PR #25 のセキュリティ確認）。
+
+## 実行基盤とセキュリティ（PR #27）
+
+- docker グループに入れたユーザーは root と同じ。分離をうたう設計では、まず root になれる経路（docker グループ、sudo の設定）がないかを確かめる。WSL2 の root は、自動マウントを止めていても Windows のドライブを手でマウントできるので、WSL2 は Windows からの隔離には使えない（ADR-0010 で仮想マシンにした理由）。
+- `gh auth logout` は端末からトークンを消すだけで、GitHub 側では無効にならない。一時的に要る資格情報は、範囲を絞った期限付きのトークンで用意し、使い終わったら削除する。
+- セルフホストランナーは使い回されるので、悪意あるコードが一度でも動くと、以後のCIと関門の結果を偽れる。
+- 権限を絞った GitHub のトークン（fine-grained PAT）で使う gh のコマンドは、要る権限を GitHub の文書「Permissions required for fine-grained personal access tokens」で確かめる（例：ランナーの一覧には Administration の読み取りが要る）。
+- Windows PowerShell 5.1 で動かす .ps1 に日本語を入れるときは、BOM 付きの UTF-8 にするか、文字列を英数字だけにする（BOM なしだと日本語版 Windows では CP932 として読まれ、構文エラーになる）。
+- 起動スクリプトを偽の claude で試すときは、本物の claude が呼ばれないことを先に確かめる。

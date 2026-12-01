@@ -1,93 +1,79 @@
-# Windows 端末（WSL2）の準備
+# Windows 端末（Linux 仮想マシン）の準備
 
-自律開発（Claude Code の PMと担当）と、GitHub Actions のセルフホストランナーを、オーナーの Windows 端末の WSL2 で動かすための手順。方針と理由は ADR-0010 にある。
+自律開発（Claude Code の PMと担当）と、GitHub Actions のセルフホストランナーを、オーナーの Windows 11 Home 端末の上の Linux 仮想マシンで動かすための手順。方針と理由は ADR-0010 にある。
 
-この手順は、Windows の実機ではまだ試していない。うまくいかないときは、手順3の後にこの端末で Claude Code（`claude`）を起動し、この文書を読ませて一緒に進めると早い。
+この手順は、実機ではまだ試していない。うまくいかないときは、手順7の後に仮想マシンの中で Claude Code（`claude`）を起動し、この文書を読ませて一緒に進めると早い。
 
 ## 出来上がる構成
 
 ```
-Windows 端末
- ├ タスクスケジューラ
- │   ├ ZERO WSL keep-alive（ログオン時に WSL を起動し続ける）
- │   └ ZERO PM cycle（毎日 9時・15時・21時に PMの定例サイクルを起動）
- └ WSL2：Ubuntu 24.04（Windows のドライブは見えない・Windows のプログラムは起動できない）
-     ├ ユーザー zero    ：Claude Code（PMと担当）、リポジトリ ~/ZERO、開発用DB（Docker）
-     ├ ユーザー ghrunner：GitHub Actions のランナー3台（systemd のサービス）
-     └ Docker Engine
+Windows 11 Home 端末
+ └ VMware Workstation Pro
+     └ 仮想マシン：Ubuntu Server 24.04 LTS（Windows とはファイルもクリップボードも共有しない）
+         ├ ユーザー zero    ：Claude Code（PMと担当）、リポジトリ ~/ZERO、開発用DB（Docker）
+         │                    PMの定例サイクルは systemd のタイマーで毎日 9時・15時・21時
+         ├ ユーザー ghrunner：GitHub Actions のランナー3台（systemd のサービス）
+         └ Docker Engine
 ```
+
+仮想マシンには、オーナー本人の GitHub のログインを置かない。エージェントが使うのは、このリポジトリだけに権限を絞ったトークンだけ。
 
 ## 手順
 
-### 1. WSL2 と Ubuntu 24.04 を入れる
+### 1. VMware Workstation Pro を入れる
 
-Windows の PowerShell を管理者として開き、次を実行して、言われたら再起動する。
+Broadcom のサイトでアカウントを作り、VMware Workstation Pro（無料）をダウンロードして入れる。
 
-```powershell
-wsl --install -d Ubuntu-24.04
-```
+### 2. Ubuntu Server 24.04 LTS の ISO を取ってくる
 
-再起動後に Ubuntu が開いたら、Linux のユーザー名を `zero` にして、パスワードを決める（sudo のときに使う）。
+Ubuntu の公式サイト（ubuntu.com の Download → Ubuntu Server）から、24.04 LTS の ISO ファイルをダウンロードする。
 
-### 2. リポジトリを取ってくる
+### 3. 仮想マシンを作る
 
-Ubuntu の中で実行する。`gh auth login` では、GitHub.com・HTTPS・ブラウザでのログインを選び、表示されたコードを Windows のブラウザで入力する。このときはオーナー本人（taiki510）のアカウントでログインする（手順5でランナーを登録するのに管理権限が要るため）。
+VMware Workstation Pro で新しい仮想マシンを作り、手順2の ISO から起動する。
+
+- CPU：8コア、メモリ：24GB、ディスク：200GB（必要に応じて増やす）
+- ネットワーク：NAT
+- 作った後の設定（仮想マシンの設定 → オプション）：共有フォルダを使わない。ゲストの分離で、ドラッグ＆ドロップとコピー＆ペーストを切る
+
+### 4. Ubuntu Server を入れる
+
+インストーラーの質問には、基本的に既定のまま答える。次の2点だけ指定する。
+
+- ユーザー名：`zero`（パスワードは sudo のときに使う）
+- OpenSSH server を入れる（Windows のターミナルから `ssh zero@<仮想マシンのIPアドレス>` で入れるようになり、コマンドの貼り付けが楽になる。IPアドレスは仮想マシンの中で `ip -4 addr` で分かる）
+
+### 5. エージェント用の GitHub のトークンを作る
+
+GitHub（オーナーのアカウント）の Settings → Developer settings → Personal access tokens → Fine-grained tokens で、新しいトークンを作る。
+
+- Repository access：Only select repositories で `taiki510/ZERO` だけ
+- Permissions（Repository）：
+  - Read and write：Contents、Pull requests、Issues、Workflows
+  - Read-only：Actions、Administration（ランナーの状態を見るため）、Dependabot alerts
+- 有効期限：1年など。期限の前に作り直す
+
+作ったトークンは、1Password の保管庫 Claude に保存する。
+
+### 6. リポジトリを取ってくる
+
+仮想マシンの中で実行する。`gh auth login --with-token` では、手順5のトークンを貼り付けて Enter、続けて Ctrl-D を押す。
 
 ```bash
 sudo apt-get update && sudo apt-get install -y gh git
-gh auth login
+gh auth login --with-token
 gh repo clone taiki510/ZERO ~/ZERO
 ```
 
-### 3. 道具を入れる
+### 7. 道具を入れる
 
 ```bash
 ~/ZERO/scripts/host/setup-dev.sh
 ```
 
-Docker Engine、GitHub CLI（新しい版）、.NET 10 SDK、Node.js 26、Claude Code を入れ、`/etc/wsl.conf` を設定する。数分かかる。
+Docker Engine、GitHub CLI（新しい版）、.NET 10 SDK、Node.js 26、Claude Code を入れ、時刻帯を日本時間にする。数分かかる。終わったら、docker の権限を有効にするため、一度ログアウトしてログインし直す（`exit` してから入り直す）。
 
-### 4. WSL を開き直す
-
-Windows の PowerShell で次を実行し、Ubuntu を開き直す。`/etc/wsl.conf` の設定（systemd、Windows との切り離し）が反映される。
-
-```powershell
-wsl --shutdown
-```
-
-Ubuntu の中で、次が `systemd` と表示されれば反映されている。
-
-```bash
-ps -p 1 -o comm=
-```
-
-### 5. ランナーを登録する
-
-```bash
-~/ZERO/scripts/host/setup-runner.sh 3
-```
-
-ランナー3台を登録し、サービスとして起動する。最後に「CIの実行先をこの端末に切り替えますか」と聞かれたら `y` と答える。GitHub の Actions の設定でランナーが Idle（待機中）になっていれば成功。
-
-### 6. エージェント用の GitHub のトークンに切り替える
-
-エージェントには、オーナー本人のログインではなく、このリポジトリだけに権限を絞ったトークンを使わせる。
-
-1. GitHub の Settings → Developer settings → Personal access tokens → Fine-grained tokens で、新しいトークンを作る。
-   - Repository access：Only select repositories で `taiki510/ZERO` だけ
-   - Permissions（Repository）：Contents・Pull requests・Issues・Workflows は Read and write、Actions・Dependabot alerts は Read-only
-   - 有効期限：1年など。期限の前に作り直す
-2. トークンを 1Password の保管庫 Claude に保存する。
-3. Ubuntu の中で、ログインを切り替える。
-
-```bash
-gh auth logout
-gh auth login --with-token     # トークンを貼り付けて Enter、続けて Ctrl-D
-gh auth setup-git
-gh auth status
-```
-
-### 7. Claude Code にログインする
+### 8. Claude Code にログインする
 
 無人で長く動かすため、長期間使えるトークンを作る。Team プランのログインを使い、APIキー（従量課金）は使わない。
 
@@ -95,7 +81,7 @@ gh auth status
 claude setup-token
 ```
 
-表示されたトークンを 1Password の保管庫 Claude に保存し、次のコマンドで端末に置く（画面にも履歴にも残らない）。
+表示されたトークンを 1Password の保管庫 Claude に保存し、次のコマンドで仮想マシンに置く（画面にも履歴にも残らない）。
 
 ```bash
 read -rsp "トークン: " t && (umask 077 && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$t" > ~/.config/zero/claude.env) && unset t && echo
@@ -103,45 +89,72 @@ read -rsp "トークン: " t && (umask 077 && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s
 
 無人の Linux にはキーチェーンがないため、読み取り権限を本人だけにしたファイルに置く。正本は 1Password にある。
 
-### 8. 動作を確かめる
+### 9. 動作を確かめる
 
 ```bash
 cd ~/ZERO && scripts/verify.sh --full
 ```
 
-すべて通れば、開発に要る道具とDBは動いている。CIがこの端末で動くことは、次にPRが出たときに、GitHub の Actions の画面でランナーの名前（`<端末名>-1` など）が出ることで確かめる。
+すべて通れば、開発に要る道具とDBは動いている。
 
-### 9. タスクスケジューラに登録する
+### 10. ランナーを登録する
 
-Windows の PowerShell（管理者でなくてよい）で実行する。
-
-```powershell
-powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Ubuntu-24.04\home\zero\ZERO\scripts\host\windows-tasks.ps1
-Start-ScheduledTask -TaskName "ZERO WSL keep-alive"
-```
-
-PMの起動時刻を変えるときは、末尾に `-Times "08:00","20:00"` のように付けて実行し直す。
-
-### 10. Windows の電源とログオン
-
-- 電源につないでいるときにスリープしない設定にする（設定 → システム → 電源）。
-- WSL はログオン時に起動するので、Windows の更新で再起動した後は、ログオンするまでランナーとPMが止まる。画面のロックはしてよい。
-
-### 11. 初回のPMサイクルを手で起動する
+GitHub のリポジトリの Settings → Actions → Runners → New self-hosted runner を開き、Linux・x64 を選ぶ。Configure の欄に出る `./config.sh --url ... --token XXXX` の `XXXX`（登録用トークン。1時間だけ有効）を控えておき、次を実行して、聞かれたら貼り付ける。
 
 ```bash
-~/ZERO/scripts/pm-cycle.sh
+~/ZERO/scripts/host/setup-runner.sh 3
 ```
 
-結果は画面と `~/.local/state/zero/pm-cycles/` に出て、使用量と所要時間は `docs/status/run-costs.md` に記録される。定時の起動の記録は `~/.local/state/zero/pm-cycle.log` にたまる。
+Settings → Actions → Runners で、3台が Idle（待機中）になっていれば成功。
+
+### 11. CIの実行先をこの仮想マシンに切り替える
+
+オーナーのアカウントで、リポジトリ変数 `CI_RUNS_ON` を作る。仮想マシンでは行わない。
+
+- GitHub の画面で行う場合：Settings → Secrets and variables → Actions → Variables → New repository variable。名前は `CI_RUNS_ON`、値は `["self-hosted","linux","x64","zero"]`
+- Mac の Claude Code に頼む場合：「ランナーが動いたので CI_RUNS_ON を設定して」と伝える
+
+次にPRが出たとき、GitHub の Actions の画面でランナーの名前（`<仮想マシン名>-1` など）が出れば、切り替わっている。
+
+### 12. PMの定時起動を登録する
+
+```bash
+~/ZERO/scripts/host/install-pm-timer.sh
+```
+
+毎日 9時・15時・21時に、PMの定例サイクルが起動する。時刻を変えるときは `~/ZERO/scripts/host/install-pm-timer.sh "*-*-* 08,20:00:00"` のように実行し直す。最初の1回は、手で `~/ZERO/scripts/pm-cycle.sh` を実行して確かめるとよい。
+
+### 13. スナップショットを取る
+
+VMware Workstation Pro で、仮想マシンのスナップショットを取る（名前は「準備完了」など）。乗っ取りを疑うときや、壊れたときに、ここへ戻す（下の「作り直し方」）。
+
+### 14. Windows の再起動の後に、仮想マシンを自動で起動する（任意）
+
+Windows の更新などで再起動すると、仮想マシンは止まったままになる。自動で起動したい場合は、Windows の「タスク スケジューラ」で次のタスクを作る。
+
+- 基本タスクの作成 → トリガー：コンピューターの起動時
+- 操作：プログラムの開始。プログラムは `C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe`、引数は `-T ws start "<仮想マシンの .vmx ファイルの場所>" nogui`
+- 作った後のプロパティで「ユーザーがログオンしているかどうかにかかわらず実行する」を選ぶ
+
+この設定は実機で確かめていない。うまく起動しない場合は、トリガーを「ログオン時」にする。電源につないでいるときにスリープしない設定（設定 → システム → 電源）にもしておく。
 
 ## 止め方・戻し方
 
-- PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。またはタスクを止める：`Disable-ScheduledTask -TaskName "ZERO PM cycle"`
-- CIを GitHub のホストランナーに戻す（Windows 端末が使えないとき）：オーナー本人のアカウントで `gh variable delete CI_RUNS_ON --repo taiki510/ZERO`。ただし、ホストランナーは無料枠（月2,000分）を消費する
+- PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。または `sudo systemctl disable --now zero-pm-cycle.timer`
+- CIを GitHub のホストランナーに戻す（仮想マシンが使えないとき）：リポジトリ変数 `CI_RUNS_ON` を消す（GitHub の画面か、オーナーのアカウントで `gh variable delete CI_RUNS_ON --repo taiki510/ZERO`）。ホストランナーは無料枠（月2,000分）を消費する
+
+## 作り直し方（乗っ取りを疑うとき）
+
+ランナーは使い回されるので、悪意あるコードが一度でも動くと、以後のCIの結果を偽られうる（ADR-0010）。疑わしいときは次を行う。
+
+1. `CI_RUNS_ON` を消して、CIをホストランナーに戻す
+2. GitHub で、エージェント用のトークンを削除し、Claude のトークンも作り直す（claude.ai の設定）
+3. Settings → Actions → Runners で、登録済みのランナーを削除する
+4. 仮想マシンを手順13のスナップショットに戻し、手順5・6（gh の再ログイン）・8・10・11をやり直す
 
 ## 保守サイクルで確かめること
 
-- ランナーが Online になっているか（`gh api repos/taiki510/ZERO/actions/runners`）
+- ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）
+- PMの定時起動の記録（`journalctl -u zero-pm-cycle.service --since today`）
 - ディスクの使用量（`docker system df`。溜まっていたら `docker system prune`）
 - GitHub のトークンと Claude のトークンの有効期限
