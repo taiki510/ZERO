@@ -22,6 +22,7 @@
 #   ZERO_PM_TIMEOUT     1回の時間の上限（timeout コマンドの書き方。既定 3h）。超えたら止めて失敗とする
 #   ZERO_PM_LOG_DIR     実行結果（JSON）の保存先（既定 ~/.local/state/zero/pm-cycles）
 #   ZERO_PM_RUNNER      実行方法の名前。PMがサイクルの記録に書く（既定「ヘッドレス（scripts/pm-cycle.sh）」）
+#   ZERO_PM_RECOVERED   前の周の書きかけの退避先。scripts/pm-loop.sh が設定し、PMに「退避=<パス>」で渡す
 #   使用量の上限は scripts/usage-check.sh を参照
 # 無人の端末では、claude setup-token で作ったトークンを ~/.config/zero/claude.env に
 # CLAUDE_CODE_OAUTH_TOKEN=... の形で置くと読み込む（docs/process/host-setup.md）。
@@ -85,6 +86,12 @@ start_7d="$(pct_text "$usage_kv" seven_day_pct)"
 budget="${ZERO_PM_BUDGET_USD:-40}"
 cycle_timeout="${ZERO_PM_TIMEOUT:-3h}"
 runner="${ZERO_PM_RUNNER:-ヘッドレス（scripts/pm-cycle.sh）}"
+# 連続運転が前の周の書きかけを退避していたら、その場所をPMに知らせる（scripts/pm-loop.sh が設定する）。
+# PMへの指示に混ざるので、パスとして普通の文字だけのときに限る
+prompt="/pm-cycle 実行方法=${runner}"
+if [[ "${ZERO_PM_RECOVERED:-}" =~ ^/[A-Za-z0-9_./-]+$ ]]; then
+  prompt+=" 退避=${ZERO_PM_RECOVERED}"
+fi
 log_dir="${ZERO_PM_LOG_DIR:-$state_dir/pm-cycles}"
 mkdir -p "$log_dir"
 out="$log_dir/$(date -u +%Y%m%dT%H%M%SZ).json"
@@ -95,7 +102,7 @@ status=0
 # ロックのファイル記述子（9）は Claude に渡さない。Claude が残した子プロセスがロックを持ち続けると、
 # 以後のサイクルが「前のサイクルが動いている」と見なされて起動しなくなるため。
 timeout --kill-after=5m "$cycle_timeout" \
-  claude -p "/pm-cycle 実行方法=${runner}" \
+  claude -p "$prompt" \
     --permission-mode auto \
     --permission-prompts none \
     --max-budget-usd "$budget" \
