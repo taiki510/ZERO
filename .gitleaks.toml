@@ -1,0 +1,29 @@
+# gitleaks（秘密情報の混入検査）の設定。CI（.github/workflows/secrets.yml）と手元（deploy/compose.yaml の gitleaks）の
+# どちらも、検査する作業コピーの直下にあるこのファイルを自動で読む。
+# このファイルは関門の一部（scripts/protected-paths.regex）。変えるときは理由をPRに書き、独立レビューを受ける。
+#
+# 既定の規則はすべてそのまま使い、外すのは下の許可リストに当たるものだけ。
+
+[extend]
+useDefault = true
+
+# テストの中の架空のパスワード（#83 の認証の受入テスト）。
+# 既定の規則 generic-api-key は `password: "..."` の形を秘密とみなすが、ここに並べるのは、テストが
+# 「誤ったパスワード」「新しいパスワード」「乗っ取りの試み」として使う架空の値で、どの環境の資格情報でもない。
+# 外す条件（すべて満たすときだけ。condition = "AND"）：
+#   - 規則が generic-api-key であること
+#   - ファイルが tests/ の下の C# のテストであること
+#   - 秘密とみなされた値（regexTarget = "secret"）が、次のどれかと完全に一致すること
+#       Kakuu-Pass-<英数字>  … 「架空（Kakuu）」の印を付けたテスト用のパスワード。新しく書くテストのパスワードもこの形にする
+#       Intruder-Pass-1x     … 既存のテスト（InitialAdminTests）の値。テスト担当が Kakuu-Pass- の形に直したら消す
+# 実際の資格情報をこの形で書かないこと。本番・開発の資格情報は環境変数などで渡し、リポジトリに入れない（CLAUDE.md）。
+[[allowlists]]
+description = "テストの中の架空のパスワード（Kakuu-Pass-<英数字>）"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^tests/[^\s]+\.cs$''']
+regexTarget = "secret"
+regexes = [
+  '''^Kakuu-Pass-[A-Za-z0-9]+$''',
+  '''^Intruder-Pass-1x$''',
+]
