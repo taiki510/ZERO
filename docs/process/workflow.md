@@ -55,7 +55,7 @@
 
 ## PMの定例サイクル
 
-PMは、定期的に起動されるたびに次を1周して終わる。詳しい手順は `.claude/skills/pm-cycle/SKILL.md` にある。状態はすべてGitHubとリポジトリに置くので、途中で止まっても次の回が続きから拾える。
+PMは、定期的に起動されるたびに次を1周して終わる。詳しい手順は `.claude/skills/pm-cycle/SKILL.md` にある。ヘッドレスで1回起動するには `scripts/pm-cycle.sh` を使う。状態はすべてGitHubとリポジトリに置くので、途中で止まっても次の回が続きから拾える。
 
 1. 状況把握：`docs/status/STATUS.md`、開いているIssueとPR、CIの結果、判断待ちへの回答を読む
 2. 片付け：通ったPRを取り込み、落ちたPRを差し戻す
