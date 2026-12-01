@@ -51,6 +51,19 @@ public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFix
         Assert.True(stale.Count == 0, "登録されていないエンドポイントの事例：" + string.Join(", ", stale));
     }
 
+    private static IEnumerable<string> TenantLikeMembers(Type type, HashSet<Type> seen, int depth)
+    {
+        if (depth > 4 || type.Namespace is null || type.Namespace.StartsWith("System", StringComparison.Ordinal)
+            || type.Namespace.StartsWith("Microsoft", StringComparison.Ordinal) || !seen.Add(type)) yield break;
+
+        foreach (var prop in type.GetProperties())
+        {
+            if (prop.Name.Contains("tenant", StringComparison.OrdinalIgnoreCase)) yield return $"{type.Name}.{prop.Name}";
+            else
+                foreach (var nested in TenantLikeMembers(prop.PropertyType, seen, depth + 1)) yield return nested;
+        }
+    }
+
     [Fact]
     [Trait("Req", "REQ-703-5")]
     public void REQ703_5_no_endpoint_takes_a_tenant_id_or_tenant_header_as_input()
@@ -70,6 +83,10 @@ public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFix
                         || param.ParameterType.Name.Contains("Tenant", StringComparison.Ordinal) && param.ParameterType.Name != "ITenantContext"
                         || param.GetCustomAttributes(false).Any(a => a.GetType().Name == "FromHeaderAttribute"))
                         problems.Add($"{e.RoutePattern.RawText}: 処理の引数 {param.ParameterType.Name} {param.Name}");
+                    else
+                        // 本文などの型の公開プロパティ（入れ子も辿る）に医療機関IDがないか。
+                        foreach (var path in TenantLikeMembers(param.ParameterType, [], 0))
+                            problems.Add($"{e.RoutePattern.RawText}: 引数の型 {param.ParameterType.Name} の {path}");
         }
 
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
