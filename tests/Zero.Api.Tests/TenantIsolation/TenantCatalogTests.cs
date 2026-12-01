@@ -30,7 +30,7 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
         SELECT n.nspname || '.' || c.relname
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p')
-          AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
+          AND n.nspname NOT LIKE 'pg\_%' AND n.nspname NOT IN ('information_schema', 'isolation_probe') -- isolation_probe は試験用の表
           AND c.relname <> '__ef_migrations_history'
         ORDER BY 1
         """;
@@ -92,14 +92,9 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
         Assert.True(missing.Count == 0, "tenant_id uuid NOT NULL がない表：" + string.Join(", ", missing));
     }
 
-    [Fact]
-    [Trait("Status", "Pending")]
-    [Trait("Req", "NFR-015-2")]
-    public async Task NFR015_2_every_tenant_scoped_table_has_enabled_and_forced_row_security_with_exactly_the_tenant_policy()
+    /// <summary>ENABLE・FORCE・ポリシー（許可は1つで4.2節の定義と完全一致）の問題を返す。対象の表がなくても動くよう切り出してある。</summary>
+    internal static async Task<List<string>> FindRowSecurityProblemsAsync(NpgsqlConnection owner, IEnumerable<string> tables)
     {
-        var (owner, tables) = await OpenAsync();
-        await using var _ = owner;
-
         var problems = new List<string>();
         foreach (var t in tables)
         {
@@ -108,7 +103,7 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
 
             // 許可（PERMISSIVE）のポリシーは1つだけ。さらに絞る RESTRICTIVE は足してよい（設計メモ 4.2節）。
             var policies = await ReadColumnAsync(owner, $"""
-                SELECT polname || '|' || polpermissive || '|' || polcmd || '|' || polroles::text || '|' ||
+                SELECT polname || '|' || polpermissive || '|' || polcmd::text || '|' || polroles::text || '|' ||
                        coalesce(pg_get_expr(polqual, polrelid), '') || '|' || coalesce(pg_get_expr(polwithcheck, polrelid), '')
                 FROM pg_policy WHERE polrelid = '{t}'::regclass AND polpermissive
                 """);
@@ -121,6 +116,37 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
             var expected = $"tenant_isolation|true|*|{{0}}|{PolicyExpression}|{PolicyExpression}";
             if (policies[0] != expected) problems.Add($"{t}: ポリシーが4.2節の定義（TO なし・FOR ALL・式が完全一致）でない：{policies[0]}");
         }
+
+        return problems;
+    }
+
+    [Fact]
+    [Trait("Status", "Pending")]
+    [Trait("Req", "NFR-015-2")]
+    public async Task NFR015_2_the_catalog_query_runs_and_accepts_a_correct_table_and_rejects_a_widened_policy()
+    {
+        // 医療機関で分ける表がまだ1つもない段階でも、目録の照会そのものが動くことを試験用の表で確かめる。
+        await using var owner = await new IsolationDb(factory).OpenOwnerAsync();
+        await CreateProbeTableAsync(owner);
+        await ExecAsync(owner, "CREATE TABLE isolation_probe.widened (tenant_id uuid NOT NULL)");
+        await ExecAsync(owner, "ALTER TABLE isolation_probe.widened ENABLE ROW LEVEL SECURITY");
+        await ExecAsync(owner, "ALTER TABLE isolation_probe.widened FORCE ROW LEVEL SECURITY");
+        await ExecAsync(owner, "CREATE POLICY tenant_isolation ON isolation_probe.widened USING (tenant_id = NULLIF(current_setting('zero.tenant_id', true), '')::uuid OR true)");
+
+        Assert.Empty(await FindRowSecurityProblemsAsync(owner, ["isolation_probe.record"]));
+        var widened = await FindRowSecurityProblemsAsync(owner, ["isolation_probe.widened"]);
+        Assert.Single(widened);
+    }
+
+    [Fact]
+    [Trait("Status", "Pending")]
+    [Trait("Req", "NFR-015-2")]
+    public async Task NFR015_2_every_tenant_scoped_table_has_enabled_and_forced_row_security_with_exactly_the_tenant_policy()
+    {
+        var (owner, tables) = await OpenAsync();
+        await using var _ = owner;
+
+        var problems = await FindRowSecurityProblemsAsync(owner, tables);
 
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
     }
@@ -212,7 +238,7 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
 
         var definers = await ReadColumnAsync(owner, """
             SELECT n.nspname || '.' || p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-            WHERE p.prosecdef AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
+            WHERE p.prosecdef AND n.nspname NOT LIKE 'pg\_%' AND n.nspname NOT IN ('information_schema', 'isolation_probe') -- isolation_probe は試験用の表
             """);
         var notAllowed = definers.Where(d => !AllowedSecurityDefiner.Contains(d)).ToList();
         Assert.True(notAllowed.Count == 0, "許可されていない SECURITY DEFINER の関数：" + string.Join(", ", notAllowed));
@@ -230,6 +256,8 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     public async Task NFR015_2_every_tenant_scoped_table_returns_no_rows_to_the_app_login_when_the_tenant_is_unset()
     {
         // 設計メモ 7.1節：目録で見つけた表すべてについて、未設定・空文字の接続で1行も返らない。
+        // 注意：試験のDBは移行直後で表が空なので、この試験だけでは行単位のセキュリティの有無は分からない（照会が通ることと、
+        // 行が入った後の退行を見るもの）。空の表での保証は、ポリシーの完全一致を見る目録の試験が担う。
         var db = new IsolationDb(factory);
         var (owner, tables) = await OpenAsync();
         await using var _ = owner;
