@@ -23,11 +23,14 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     /// <summary>SECURITY DEFINER にしてよい関数（破棄の関数。実行権限は zero_purge だけ）。M2 時点では空。</summary>
     private static readonly HashSet<string> AllowedSecurityDefiner = new(StringComparer.Ordinal);
 
+    /// <summary>設計メモ 4.2節の式を、PostgreSQL 17 が pg_get_expr で返す形にしたもの（完全一致で比べる。部分一致にしない）。</summary>
+    private const string PolicyExpression = "(tenant_id = (NULLIF(current_setting('zero.tenant_id'::text, true), ''::text))::uuid)";
+
     private const string ModuleTables = """
         SELECT n.nspname || '.' || c.relname
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p')
-          AND n.nspname NOT LIKE 'pg\_%' AND n.nspname NOT IN ('information_schema', 'public')
+          AND n.nspname NOT LIKE 'pg\_%' AND n.nspname <> 'information_schema'
           AND c.relname <> '__ef_migrations_history'
         ORDER BY 1
         """;
@@ -103,21 +106,20 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
             var flags = await ScalarAsync(owner, "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = @t::regclass", null, ("t", t));
             if (flags is not true) problems.Add($"{t}: ENABLE と FORCE の両方がない");
 
+            // 許可（PERMISSIVE）のポリシーは1つだけ。さらに絞る RESTRICTIVE は足してよい（設計メモ 4.2節）。
             var policies = await ReadColumnAsync(owner, $"""
-                SELECT polname || '|' || polpermissive || '|' || polcmd || '|' || coalesce(pg_get_expr(polqual, polrelid), '') || '|' || coalesce(pg_get_expr(polwithcheck, polrelid), '')
-                FROM pg_policy WHERE polrelid = '{t}'::regclass
+                SELECT polname || '|' || polpermissive || '|' || polcmd || '|' || polroles::text || '|' ||
+                       coalesce(pg_get_expr(polqual, polrelid), '') || '|' || coalesce(pg_get_expr(polwithcheck, polrelid), '')
+                FROM pg_policy WHERE polrelid = '{t}'::regclass AND polpermissive
                 """);
             if (policies.Count != 1)
             {
-                problems.Add($"{t}: ポリシーが {policies.Count} 個（1個だけのはず）");
+                problems.Add($"{t}: 許可のポリシーが {policies.Count} 個（1個だけのはず）");
                 continue;
             }
 
-            var parts = policies[0].Split('|');
-            if (parts[0] != "tenant_isolation" || parts[1] != "true" || parts[2] != "*") problems.Add($"{t}: ポリシーの名前・種類が違う");
-            foreach (var expr in parts[3..5])
-                if (!(expr.Contains("tenant_id", StringComparison.Ordinal) && expr.Contains("current_setting('zero.tenant_id'", StringComparison.Ordinal)))
-                    problems.Add($"{t}: USING / WITH CHECK の式が tenant_id = current_setting('zero.tenant_id') でない");
+            var expected = $"tenant_isolation|true|*|{{0}}|{PolicyExpression}|{PolicyExpression}";
+            if (policies[0] != expected) problems.Add($"{t}: ポリシーが4.2節の定義（TO なし・FOR ALL・式が完全一致）でない：{policies[0]}");
         }
 
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
@@ -136,7 +138,7 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
         {
             var rows = await ReadColumnAsync(owner, $"""
                 SELECT i.indexrelid::regclass::text || '|' || i.indnkeyatts || '|' ||
-                       (SELECT a.attname FROM pg_attribute a WHERE a.attrelid = i.indrelid AND a.attnum = i.indkey[0])
+                       coalesce((SELECT a.attname FROM pg_attribute a WHERE a.attrelid = i.indrelid AND a.attnum = i.indkey[0]), '(式の索引)')
                 FROM pg_index i WHERE i.indrelid = '{t}'::regclass AND i.indisunique
                 """);
             foreach (var row in rows)
@@ -167,7 +169,7 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
             FROM pg_constraint c
             JOIN pg_class cc ON cc.oid = c.conrelid JOIN pg_namespace cn ON cn.oid = cc.relnamespace
             JOIN pg_class fc ON fc.oid = c.confrelid JOIN pg_namespace fn ON fn.oid = fc.relnamespace
-            WHERE c.contype = 'f' AND cn.nspname NOT LIKE 'pg\_%' AND cn.nspname NOT IN ('information_schema', 'public')
+            WHERE c.contype = 'f' AND cn.nspname NOT LIKE 'pg\_%' AND cn.nspname <> 'information_schema'
             """);
         var problems = new List<string>();
         foreach (var row in rows)
@@ -220,5 +222,26 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
         Assert.Empty(defaults);
         var inFunctions = await ReadColumnAsync(owner, "SELECT p.proname FROM pg_proc p WHERE EXISTS (SELECT 1 FROM unnest(coalesce(p.proconfig, '{}')) s WHERE s LIKE 'zero.tenant_id%')");
         Assert.Empty(inFunctions);
+    }
+
+    [Fact]
+    [Trait("Status", "Pending")]
+    [Trait("Req", "NFR-015-2")]
+    public async Task NFR015_2_every_tenant_scoped_table_returns_no_rows_to_the_app_login_when_the_tenant_is_unset()
+    {
+        // 設計メモ 7.1節：目録で見つけた表すべてについて、未設定・空文字の接続で1行も返らない。
+        var db = new IsolationDb(factory);
+        var (owner, tables) = await OpenAsync();
+        await using var _ = owner;
+        await using var app = await db.OpenAppAsync();
+
+        foreach (var t in tables)
+        {
+            foreach (var setting in new string?[] { null, "" })
+            {
+                await using var tx = await BeginForAsync(app, setting);
+                Assert.True(0L == (long)(await ScalarAsync(app, $"SELECT count(*) FROM {t}", tx))!, $"{t}: 未設定（{setting ?? "null"}）で行が見える");
+            }
+        }
     }
 }
