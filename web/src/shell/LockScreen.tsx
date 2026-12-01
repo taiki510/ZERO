@@ -1,9 +1,14 @@
 // 離席時の自動ロックの画面（NFR-012 の画面側、#93）。
 //
-// ロック中は業務画面を描かない（患者情報を画面から消す。NFR-012 の1）。キー入力やマウスでは解けず、
-// ロックした利用者が再認証したときだけ戻る。別の利用者に替わるときは、前の利用者の画面の状態を
-// 引き継がず、ログイン画面から始める（NFR-012 の3）。
-import { useState, type FormEvent } from 'react'
+// ロック中は業務画面を描かない（患者情報を画面から消す。NFR-012 の1）。この画面の中では、キー入力や
+// マウスでは解けず、再認証が成功すると業務画面に戻る。別の利用者に替わるときは、前の利用者の画面の
+// 状態を引き継がず、ログイン画面から始める（NFR-012 の3）。
+//
+// 限界：ロックは画面のメモリの中の状態だけで、サーバーのセッションは有効なまま。ページの再読み込みや
+// 別のタブで開き直すと、起動時のセッションの問い合わせが通り、再認証なしで業務画面に戻る。
+// 「別の利用者でログインする」も、いまは画面の状態を捨てるだけで、サーバーのセッションを終わらせない。
+// ロックの強制はサーバー（#83）で行う。#83 に渡す事項は docs/specs/web-shell.md 3節。
+import { useRef, useState, type FormEvent } from 'react'
 import { login, UnauthorizedError, type Session } from '../auth/session'
 import { loginFailedMessage, loginUnavailableMessage } from './LoginScreen'
 
@@ -18,10 +23,14 @@ export function LockScreen({ session, onUnlocked, onSwitchUser }: Props) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  // 二重送信を防ぐ。state は次の描画まで変わらないので、同じ描画のうちに続けて送られても止まるよう ref でも持つ。
+  // 誤ったパスワードが二重に送られると、失敗が続いたときのロック（NFR-003）の数え方が1回の操作で2つ進むため。
+  const inFlight = useRef(false)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting) return
+    if (inFlight.current) return
+    inFlight.current = true
     setSubmitting(true)
     setError(null)
     const entered = password
@@ -30,6 +39,7 @@ export function LockScreen({ session, onUnlocked, onSwitchUser }: Props) {
       onUnlocked(await login(session.userId, entered))
     } catch (e: unknown) {
       setError(e instanceof UnauthorizedError ? loginFailedMessage : loginUnavailableMessage)
+      inFlight.current = false
       setSubmitting(false)
     }
   }

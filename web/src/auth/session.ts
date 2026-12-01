@@ -39,6 +39,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * 自動ロックの時間の上限（秒）。医療機関ごとの設定 `auth.idle_lock_after` の範囲（1〜60分、
+ * docs/specs/tenant-settings.md）の上端に合わせる。これより長い値は設定として受け付けない値なので、
+ * 応答の誤りとして扱う。上限がないと、setTimeout の上限（2^31−1 ミリ秒）を超えた値ですぐ発火し、
+ * 業務画面に入った直後にロックし続けることにもなる。
+ */
+export const maxIdleTimeoutSeconds = 60 * 60
+
+/**
  * サーバーの応答を Session として検証する。形が違えば例外にし、推測で補わない。
  * 自動ロックの時間が読めないときに既定値で補うと、医療機関が短くした設定が黙って長くなるため。
  */
@@ -57,7 +65,8 @@ export function parseSession(value: unknown): Session {
   if (
     typeof idleTimeoutSeconds !== 'number' ||
     !Number.isInteger(idleTimeoutSeconds) ||
-    idleTimeoutSeconds <= 0
+    idleTimeoutSeconds <= 0 ||
+    idleTimeoutSeconds > maxIdleTimeoutSeconds
   ) {
     throw new UnexpectedResponseError('セッションの応答の自動ロックの時間が不正です')
   }

@@ -1,5 +1,5 @@
 // ログイン画面（NFR-001 の画面側、#93）。認証の処理そのものはサーバー（#83）。
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { login, UnauthorizedError, type Session } from '../auth/session'
 
 /**
@@ -20,10 +20,14 @@ export function LoginScreen({ onLoggedIn, notice }: Props) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  // 二重送信を防ぐ。state は次の描画まで変わらないので、同じ描画のうちに続けて送られても止まるよう ref でも持つ。
+  // 誤ったパスワードが二重に送られると、失敗が続いたときのロック（NFR-003）の数え方が1回の操作で2つ進むため。
+  const inFlight = useRef(false)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting) return
+    if (inFlight.current) return
+    inFlight.current = true
     setSubmitting(true)
     setError(null)
     const entered = password
@@ -34,6 +38,7 @@ export function LoginScreen({ onLoggedIn, notice }: Props) {
       onLoggedIn(session)
     } catch (e: unknown) {
       setError(e instanceof UnauthorizedError ? loginFailedMessage : loginUnavailableMessage)
+      inFlight.current = false
       setSubmitting(false)
     }
   }

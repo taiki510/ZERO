@@ -2,7 +2,7 @@
 // 形の違う応答を推測で補わず、例外にすることを確かめる。特に自動ロックの時間（NFR-012）が
 // 読めないときに既定値で補うと、医療機関が短くした設定が黙って長くなるため、受け取らない。
 import { describe, expect, it } from 'vitest'
-import { parseSession, UnexpectedResponseError } from './session'
+import { maxIdleTimeoutSeconds, parseSession, UnexpectedResponseError } from './session'
 
 const valid = {
   userId: 'test-user-01',
@@ -30,8 +30,14 @@ describe('parseSession（#93 NFR-001・NFR-012 の画面側、応答の検証）
     ['自動ロックの時間が小数', { ...valid, idleTimeoutSeconds: 1.5 }],
     ['自動ロックの時間が無限大', { ...valid, idleTimeoutSeconds: Infinity }],
     ['自動ロックの時間が文字列', { ...valid, idleTimeoutSeconds: '300' }],
+    ['自動ロックの時間が上限（60分）を超える', { ...valid, idleTimeoutSeconds: maxIdleTimeoutSeconds + 1 }],
+    ['自動ロックの時間が setTimeout の上限を超える', { ...valid, idleTimeoutSeconds: 2147484 }],
   ])('不正な応答（%s）は受け取らない', (_name, value) => {
     expect(() => parseSession(value)).toThrow(UnexpectedResponseError)
+  })
+
+  it('自動ロックの時間がちょうど上限（60分）なら受け取る', () => {
+    expect(parseSession({ ...valid, idleTimeoutSeconds: maxIdleTimeoutSeconds }).idleTimeoutSeconds).toBe(3600)
   })
 
   it('受け取った権限の一覧は、応答の配列と別のもの（後から書き換えられても変わらない）', () => {
