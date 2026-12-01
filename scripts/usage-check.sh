@@ -86,7 +86,10 @@ if [[ -z "$info" ]]; then
 fi
 
 # 判定は jq で行う（小数を扱うため）。使用率は 0〜1 の割合で来るので、% にして小数1桁に丸める。
-kv="$(jq -r --argjson l5 "$limit_5h" --argjson l7 "$limit_7d" '
+# リセット時刻（秒）は、今より後で8日以内でなければ、ありえない値（ミリ秒になったなど、形の変化）とみなして
+# 「測れない」にする。そのまま待つと、連続運転が実質的に止まり続けるため。
+kv="$(jq -r --argjson l5 "$limit_5h" --argjson l7 "$limit_7d" --argjson now "$(date +%s)" '
+  def valid_reset: type == "number" and . > $now and . <= $now + 8 * 86400;
   def pct: if type == "number" then ((. * 1000 | round) / 10) else null end;
   def fmt: if . == null then "" else tostring end;
   . as $i
@@ -101,13 +104,15 @@ kv="$(jq -r --argjson l5 "$limit_5h" --argjson l7 "$limit_7d" '
   | (if ($i.status == "rejected") and (($i.rateLimitType // "") as $t | any($wins[]; .name == $t) | not)
      then [{name: ($i.rateLimitType // "unknown"), resets: $i.resetsAt}] else [] end) as $other
   | ([$wins[] | select(.status == "rejected" or (.pct != null and .pct >= .limit))] + $other) as $over
-  | (if ($over | length) > 0 then "pause"
-     elif any($wins[]; .pct == null) then "unknown"
-     else "continue" end) as $decision
+  | (if any(($wins + $other)[]; .resets | valid_reset | not) then "リセット時刻がない、またはありえない値"
+     elif ($over | length) == 0 and any($wins[]; .pct == null) then "使用率を読み取れない枠がある"
+     else null end) as $reason
+  | (if $reason != null then "unknown" elif ($over | length) > 0 then "pause" else "continue" end) as $decision
   | "decision=\($decision)",
     ($wins[] | "\(.name)_pct=\(.pct | fmt)", "\(.name)_resets_at=\(.resets | fmt)", "\(.name)_status=\(.status | fmt)"),
     "paused_by=\($over | map(.name) | join(","))",
-    "resume_at=\(if ($over | length) > 0 and all($over[]; .resets | type == "number") then ($over | map(.resets) | max) else null end | fmt)"
+    "resume_at=\(if $decision == "pause" then ($over | map(.resets) | max) else null end | fmt)",
+    (if $reason != null then "reason=\($reason)" else empty end)
 ' <<<"$info")" || unknown "使用量の行を解釈できない"
 
 value() { sed -n "s/^$1=//p" <<<"$kv" | head -n 1; }
@@ -131,8 +136,7 @@ case "$decision" in
     human "判定：区切る（上限に達した枠：${over}。$(jst "$(value resume_at)") にリセット）"
     rc=3 ;;
   *)
-    human "判定：測れない（使用率を読み取れない枠がある）"
-    kv+=$'\nreason=使用率を読み取れない枠がある'
+    human "判定：測れない（$(value reason)）"
     rc=4 ;;
 esac
 if [[ "$format" == kv ]]; then

@@ -133,6 +133,8 @@ Settings → Actions → Runners で、3台が Idle（待機中）になって�
 
 ### 13. PMの連続運転を登録する
 
+この手順は sudo のパスワードが要るので、PMではなくオーナー（人）が行う。導入までの間は、古い定時起動（`zero-pm-cycle.timer`）が新しい `scripts/pm-cycle.sh` を動かす。作業がない・停止中などの回は、新しい終了コード（10〜14）を返すので、`journalctl` では失敗と記録されるが、害はない。
+
 先に、使用量を読めることを確かめる。5時間枠と週間枠の使用率が出て、最後に「判定：続行」と出ればよい。
 
 ```bash
@@ -156,17 +158,22 @@ Settings → Actions → Runners で、3台が Idle（待機中）になって�
 | 前のサイクルが動いている | 10分 | `ZERO_LOOP_BUSY_WAIT_SEC`（既定 600） |
 | サイクルが失敗した | 10分から、続けて失敗するたびに倍、3時間まで | `ZERO_LOOP_FAIL_WAIT_SEC`（既定 600）、`ZERO_LOOP_FAIL_WAIT_MAX_SEC`（既定 10800） |
 
-使用量の上限（新しい作業を始めてよい使用率）の既定は、5時間枠75%、週間枠90%。週間枠はオーナー自身が使う分（5%）を残すため低めにしている。1回のサイクルの時間の上限は3時間。上限や待ち時間を変えるときは、`~/.config/zero/pm.env` に書く（なければ作る）。次の周から効き、サービスの起動し直しは要らない。
+使用量の上限（新しい作業を始めてよい使用率）の既定は、5時間枠75%、週間枠90%。週間枠はオーナー自身が使う分（5%）を残すため低めにしている。1回のサイクルの時間の上限は、Claude が3時間、git の操作などを含む全体が4時間。上限や待ち時間を変えるときは、`~/.config/zero/pm.env` に書く（なければ作る）。次の周から効き、サービスの起動し直しは要らない。
 
 ```bash
 # ~/.config/zero/pm.env の例
 ZERO_USAGE_LIMIT_5H=75     # 5時間枠の上限（%）
 ZERO_USAGE_LIMIT_7D=90     # 週間枠の上限（%）
 ZERO_LOOP_IDLE_WAIT_SEC=1200
-ZERO_PM_TIMEOUT=3h         # 1回のサイクルの時間の上限
+ZERO_PM_TIMEOUT=3h         # Claude の時間の上限
+ZERO_LOOP_CYCLE_TIMEOUT=4h # サイクル全体の時間の上限（ZERO_PM_TIMEOUT より長くする）
 ```
 
 動いているかは `systemctl status zero-pm-loop.service`、記録は `journalctl -u zero-pm-loop.service -f` で見る。
+
+連続運転は、`~/ZERO` が変更のない main のときだけサイクルを起動する。ほかのブランチにあるか、変更が残っていると、Claude を起動せずに失敗として待ち続ける（レビュー前の設定やスクリプトを無人で動かさないため）。`git -C ~/ZERO status` で確かめ、main に戻すか変更を片付ける。
+
+`scripts/pm-loop.sh`・`scripts/pm-cycle.sh`・`scripts/usage-check.sh` を直したときは、偽の claude を使う試験 `scripts/host/test-pm-loop.sh` を通す（本物の claude は呼ばない。2分ほど。CIでも毎回動く）。
 
 ### 14. Windows の再起動の後に、仮想マシンを自動で起動する（任意）
 
@@ -196,7 +203,7 @@ Windows の更新などで再起動すると、仮想マシンは止まったま
 ## 保守サイクルで確かめること
 
 - ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）
-- PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）
+- PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）。「作業コピーが main 以外のブランチにあるか、変更が残っている」が続いていたら、手順13の終わりのとおり直す。止まっている間はPMが動かず週次報告も出ないので、ここが気づく手段になる
 - `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。1サイクルの消費が上限の余裕（5時間枠25%、週間枠10%）を超えていたら、上限の既定値の見直しをPMに提案する
 - ディスクの使用量（`docker system df`。溜まっていたら `docker system prune`）
 - GitHub のトークンと Claude のトークンの有効期限

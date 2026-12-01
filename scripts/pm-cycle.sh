@@ -8,7 +8,8 @@
 #
 # 終了コード（scripts/pm-loop.sh が、次の周までの待ち方を決めるのに使う）：
 #   0   サイクルが成功し、PMが「次の周をすぐ始めてよい」とした（NEXT_CYCLE=continue）
-#   1   サイクルが失敗した（Claude Code の異常終了、時間切れ、結果を読めない、is_error）
+#   1   サイクルが失敗した（Claude Code の異常終了、時間切れ、結果を読めない、is_error）。
+#       作業コピーが main 以外のブランチにあるか、変更が残っているため起動しなかったときも 1
 #   10  サイクルは成功したが、PMが「今は進められる作業がない」とした（NEXT_CYCLE=idle、または書かれていない）
 #   11  運転設定が「停止」のため、Claude を起動しなかった
 #   12  使用量が上限に近い（区切る）ため、起動しなかった。判定の詳細は ~/.local/state/zero/usage-check.kv
@@ -30,6 +31,8 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/host/load-env.sh
 
 now_jst() { TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M'; }
+# 作業コピーが、変更のない main か
+on_clean_main() { [[ "$(git branch --show-current)" == "main" && -z "$(git status --porcelain)" ]]; }
 
 # 状態の置き場は環境変数に頼らず決める（systemd から起動すると XDG_RUNTIME_DIR が設定されず、
 # 手で起動した回と別のファイルになってしまうため）。
@@ -45,8 +48,15 @@ if command -v flock >/dev/null 2>&1; then
   fi
 fi
 
+# 作業コピーが変更のない main のときだけ起動する。ほかのブランチや手元の変更には、レビュー前の
+# .claude/ の設定・フック・役割定義が含まれうるため（無人の --permission-mode auto で読み込まれてしまう）。
+if ! on_clean_main; then
+  echo "$(now_jst) 作業コピーが main 以外のブランチにあるか、変更が残っているため、Claude を起動しません（git status で確かめ、人が直してください）。"
+  exit 1
+fi
+
 # 運転設定を確かめる。オーナーが GitHub 上で「停止」に書き換えた場合に気づけるよう、先に main を最新にする。
-if [[ "$(git branch --show-current)" == "main" ]] && ! git pull -q --ff-only origin main; then
+if ! git pull -q --ff-only origin main; then
   echo "main を最新にできなかったため、手元の運転設定で判断します。"
 fi
 # 「- 運転：稼働中（…）」の行の、括弧より前だけを見る（括弧の中の説明にも「停止」の語があるため）
@@ -89,7 +99,7 @@ timeout --kill-after=5m "$cycle_timeout" \
     --permission-mode auto \
     --permission-prompts none \
     --max-budget-usd "$budget" \
-    --output-format json >"$out" 9>&- || status=$?
+    --output-format json </dev/null >"$out" 9>&- || status=$?
 elapsed_min=$(( (SECONDS - started) / 60 ))
 
 # JSON の duration_ms は最後の応答の時間だけなので、所要時間はこのスクリプトで測る。
@@ -115,8 +125,14 @@ if (( status != 0 )) && [[ "$result" == "成功" ]]; then
 fi
 echo "実行記録: $out"
 
-# 終わった時点の使用量も記録する（上限の既定値を、実際の消費量から見直せるようにするため）
-end_kv="$(scripts/usage-check.sh --kv)"
+# 終わった時点の使用量も記録する（上限の既定値を、実際の消費量から見直せるようにするため）。
+# PMがほかのブランチに切り替えたまま終わった場合は、そのブランチのスクリプトを動かさないよう、測らない。
+end_kv=""
+if on_clean_main; then
+  end_kv="$(scripts/usage-check.sh --kv)"
+else
+  echo "作業コピーが変更のない main ではないため、終了時の使用量は測りません。"
+fi
 end_5h="$(pct_text "$end_kv" five_hour_pct)"
 end_7d="$(pct_text "$end_kv" seven_day_pct)"
 
