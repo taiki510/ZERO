@@ -29,16 +29,24 @@ judge() {
   fi
 }
 
+# 一時のリポジトリのルートに、固定を確かめる対象のない Dockerfile を置く（読むファイルはルートの中に限るため。#95）
+mk_dockerfile() { # <リポジトリのルート>
+  mkdir -p "$1/deploy"
+  printf 'FROM scratch\n' >"$1/deploy/Dockerfile"
+}
+
 # raw <名前> <期待する終了コード> <出力に含まれるべき文字列> <compose.yaml の中身> <ci.yml の中身>
+#   一時フォルダをリポジトリのルートとして渡す
 raw() {
   local name="$1" want="$2" pattern="$3"
   n=$((n + 1))
   local dir="$T/$n"
   mkdir -p "$dir/wf"
+  mk_dockerfile "$dir"
   printf '%s\n' "$4" >"$dir/compose.yaml"
   printf '%s\n' "$5" >"$dir/wf/ci.yml"
   local out rc
-  out="$("$check" "$dir/compose.yaml" "$dir/wf" 2>&1)"; rc=$?
+  out="$("$check" "$dir/compose.yaml" "$dir/wf" "$dir" 2>&1)"; rc=$?
   judge "$name" "$want" "$pattern" "$rc" "$out"
 }
 
@@ -323,6 +331,7 @@ local_case() {
   n=$((n + 1))
   local dir="$T/$n"
   mkdir -p "$dir/repo/.github/workflows"
+  mk_dockerfile "$dir/repo"
   printf '%s\n' "$compose_ok" >"$dir/repo/compose.yaml"
   printf '%s\n' "$wf" >"$dir/repo/.github/workflows/ci.yml"
   while [[ $# -ge 2 ]]; do
@@ -362,6 +371,7 @@ link_case() {
   n=$((n + 1))
   local dir="$T/$n"
   mkdir -p "$dir/repo/.github/workflows" "$dir/outside/x" "$(dirname "$dir/repo/$link")"
+  mk_dockerfile "$dir/repo"
   printf '%s\n' "$compose_ok" >"$dir/repo/compose.yaml"
   printf '%s\n' "$wf" >"$dir/repo/.github/workflows/ci.yml"
   # 外のファイル。読めばイメージの指定として本文が出る行を入れておく
@@ -387,6 +397,429 @@ link_case "ローカルのアクションのフォルダがリポジトリの外
 link_case "ローカルの再利用ワークフローがリポジトリの外へのリンクなら落とし、外を読まない" \
   ".github/reusable/w.yml" $'jobs:\n  a:\n    uses: ./.github/reusable/w.yml'
 
+# --- ワークフロー本体・compose.yaml・Dockerfile がリンクでリポジトリの外を指す（#95）---
+# outside_case <名前> <リンクにするもの（wf-file・wf-dir・compose・dockerfile）> <出力に含まれるべき文字列>
+#   外のファイルには、読めばエラーとして本文が出る行を入れておき、出力に出ないことも確かめる
+outside_case() {
+  local name="$1" what="$2" pattern="$3"
+  n=$((n + 1))
+  local dir="$T/$n" r
+  r="$dir/repo"
+  mkdir -p "$r/.github" "$dir/outside/wf"
+  mk_dockerfile "$r"
+  printf '%s\n' "$compose_ok" >"$r/compose.yaml"
+  # 外のファイル：どれも、読めば固定されていないイメージとして本文が出る
+  printf 'jobs:\n  a:\n    services:\n      p:\n        image: OUTSIDE-SECRET-LINE\n' >"$dir/outside/wf/ci.yml"
+  printf 'services:\n  db:\n    image: OUTSIDE-SECRET-LINE\n' >"$dir/outside/compose.yaml"
+  printf 'FROM OUTSIDE-SECRET-LINE\n' >"$dir/outside/Dockerfile"
+  case "$what" in
+    wf-dir) ln -s "$dir/outside/wf" "$r/.github/workflows" ;;
+    *) mkdir -p "$r/.github/workflows"; printf 'jobs:\n  a:\n    steps:\n      - run: true\n' >"$r/.github/workflows/ci.yml" ;;
+  esac
+  case "$what" in
+    wf-file) ln -s "$dir/outside/wf/ci.yml" "$r/.github/workflows/x.yml" ;;
+    compose) rm "$r/compose.yaml"; ln -s "$dir/outside/compose.yaml" "$r/compose.yaml" ;;
+    dockerfile) rm "$r/deploy/Dockerfile"; ln -s "$dir/outside/Dockerfile" "$r/deploy/Dockerfile" ;;
+  esac
+  local out rc
+  out="$("$check" "$r/compose.yaml" "$r/.github/workflows" "$r" 2>&1)"; rc=$?
+  if [[ "$out" == *OUTSIDE-SECRET-LINE* ]]; then
+    judge "$name（外のファイルの中身を出さない）" 1 "外のファイルの中身が出力に出た" 9 "$out"
+  else
+    judge "$name" 1 "$pattern" "$rc" "$out"
+  fi
+}
+outside_case "ワークフローのファイルがリポジトリの外へのリンクなら落とし、外を読まない" wf-file "x.yml がリポジトリの外を指しています"
+outside_case "ワークフローのフォルダがリポジトリの外へのリンクなら落とし、外を読まない" wf-dir "ci.yml がリポジトリの外を指しています"
+outside_case "compose.yaml がリポジトリの外へのリンクなら止め、外を読まない" compose "compose のファイル がリポジトリの外を指しています"
+outside_case "Dockerfile がリポジトリの外へのリンクなら止め、外を読まない" dockerfile "Dockerfile がリポジトリの外を指しています"
+# リンクでも、たどった先がリポジトリの中なら読む（中のファイルへのリンクを一律に落とすのではない）
+n=$((n + 1))
+dir="$T/$n/repo"
+mkdir -p "$dir/.github/workflows" "$dir/shared"
+mk_dockerfile "$dir"
+printf '%s\n' "$compose_ok" >"$dir/compose.yaml"
+printf 'jobs:\n  a:\n    services:\n      p:\n        image: alpine:3\n' >"$dir/shared/w.yml"
+ln -s "$dir/shared/w.yml" "$dir/.github/workflows/w.yml"
+out="$("$check" "$dir/compose.yaml" "$dir/.github/workflows" "$dir" 2>&1)"; rc=$?
+judge "ワークフローのリンクの先がリポジトリの中なら、その中身を読む" 1 "shared/w.yml:5 のイメージが$not_pinned: alpine:3" "$rc" "$out"
+
+# --- 変数・ファイル名の展開で docker を組み立てる形（#95。PR #54 のレビューで限界としたもの）---
+# 展開の形 × 書き方（そのまま、ブロック、bash -c、eval、フロー形式、YAML の二重引用符）を掛け合わせて落とす
+expand_msg="docker になりうるので読みません"
+expand_forms=(
+  'd$@ocker run x'
+  'd${X}ocker run x'
+  'd$1ocker run x'
+  '${X:-docker} run x'
+  '${X-/usr/bin/docker} run x'
+  '${X:=docker} run x'
+  '${X:+docker} run x'
+  'd${{ vars.X }}ocker run x'
+  '/usr/bin/d?cker run x'
+  '/usr/bin/d[o]cker run x'
+  '/usr/*/d[o]cker run x'
+  '/usr/bin/dock*r run x'
+  '/usr/bin/d[!x]cker run x'
+  'sudo /usr/bin/d?cker run x'
+  # 文字の組の POSIX の種類と、先頭が「]」の組（PR #103 のレビューの必須3）
+  '/usr/bin/d[[:lower:]]cker run x'
+  '/usr/bin/d[[:alpha:]]cker run x'
+  '/usr/bin/d[[.o.]]cker run x'
+  '/usr/bin/d[[=o=]]cker run x'
+  '/usr/bin/d[]o]cker run x'
+  '/usr/bin/d[!]x]cker run x'
+  # 語の途中のコマンド置換と算術展開（PR #103 のレビューの推奨4）
+  'd$()ocker run x'
+  'd``ocker run x'
+  'd$((0))ocker run x'
+  'd$(printf o)cker run x'
+  'd$(echo $(true))ocker run x'
+  # 中に「(」を含むコマンド置換と、エスケープしたバッククォートを含むバッククォート（PR #103 の再レビュー）
+  'd$( (true) )ocker run x'
+  'd$(:;(:))ocker run x'
+  'd$(echo "(" >/dev/null)ocker run x'
+  'd$(: "(")ocker run x'
+  'd$(echo ")")ocker run x'
+  'd`true \`true\``ocker run x'
+  # 閉じないコマンド置換（残りは何にでもなるとみなす）
+  'd$(true run x'
+  # 拡張グロブ（shopt -s extglob の後なら docker になる。PR #103 の再レビューの推奨）
+  '/usr/bin/d@(o)cker run x'
+  '/usr/bin/d+(o)cker run x'
+  '/usr/bin/d?(o)cker run x'
+  '/usr/bin/d*(o)cker run x'
+  '/usr/bin/d!(x)cker run x'
+)
+# YAML の二重引用符の中に書くため、\ と " をエスケープする（フロー形式の試験）
+yaml_dq() { local v="${1//\\/\\\\}"; printf '%s' "${v//\"/\\\"}"; }
+for f in "${expand_forms[@]}"; do
+  raw "展開で組み立てた docker（${f}）をそのまま書くと落ちる" 1 "$expand_msg" "$compose_ok" \
+    "$(printf 'jobs:\n  a:\n    steps:\n      - run: %s' "$f")"
+  raw "展開で組み立てた docker（${f}）をブロックに書いても落ちる" 1 "$expand_msg" "$compose_ok" \
+    "$(printf 'jobs:\n  a:\n    steps:\n      - run: |\n          echo start\n          %s' "$f")"
+  raw "展開で組み立てた docker（${f}）を bash -c に単一引用符で渡しても落ちる" 1 "$expand_msg" "$compose_ok" \
+    "$(printf "jobs:\n  a:\n    steps:\n      - run: bash -c '%s'" "$f")"
+  raw "展開で組み立てた docker（${f}）を eval に二重引用符で渡しても落ちる" 1 "$expand_msg" "$compose_ok" \
+    "$(printf 'jobs:\n  a:\n    steps:\n      - run: eval "%s"' "$f")"
+  raw "展開で組み立てた docker（${f}）をフロー形式に書いても落ちる" 1 "$expand_msg" "$compose_ok" \
+    "$(printf 'jobs:\n  a:\n    steps: [{run: "%s"}]' "$(yaml_dq "$f")")"
+done
+raw "単一引用符の語を eval でつないで読み直すとグロブになる形（eval /usr/bin/'d[o]cker' run x）も落ちる" 1 "$expand_msg" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: eval /usr/bin/\'d[o]cker\' run x'
+raw "YAML の二重引用符のエスケープで書いたグロブ（\"/usr/bin/d\\x3fcker run x\"）も落ちる" 1 "$expand_msg" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: "/usr/bin/d\\x3fcker run x"'
+raw "語の途中に変数を挟んだ docker を echo で | bash に渡す形も落ちる" 1 "$expand_msg" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: echo d${X}ocker run x | bash'
+# 通るもの：docker になりえない展開（ふつうのワークフローの書き方）
+raw "docker になりえない変数・グロブ（\$GITHUB_OUTPUT・src/*.cs・\${X:-default}・docs/**）は通る" 0 "" "$compose_ok" \
+  $'on:\n  push:\n    paths-ignore: ["docs/**", "**/*.md"]\njobs:\n  a:\n    steps:\n      - run: |\n          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"\n          ls src/*.cs\n          echo ${X:-default} "${{ github.run_id }}"\n          scripts/x.sh "$BASE_SHA"'
+raw "docker になりえない文字の組・コマンド置換（[main]・[[:digit:]]x・\$(date)）は通る" 0 "" "$compose_ok" \
+  $'on:\n  push:\n    branches: [main]\njobs:\n  a:\n    steps:\n      - run: |\n          ls log[[:digit:]]x\n          echo "now=$(date)" `true`\n          echo $((1 + 2))'
+raw "コマンド置換の中の docker のコマンドは、これまでどおり読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: echo "$(docker run alpine:3)"'
+raw "中にかっこ・引用符を含む、docker になりえないコマンド置換と拡張グロブ（jq の '(.b)'・@(foo|bar)）は通る" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          echo "v=$(jq -r \'.a | (.b)\' f.json)" "$(echo ")")"\n          ls @(foo|bar).txt'
+raw "中に「(」を含むコマンド置換の中の docker のコマンドも読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: echo "$( (docker run alpine:3) )"'
+raw "語の全体が変数のもの（\$DOCKER run x）は、残る限界として読まない（通る）" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: $DOCKER run x'
+
+# --- Dockerfile の FROM などの固定（#95）---
+# df_case <名前> <期待する終了コード> <出力に含まれるべき文字列> <Dockerfile の中身>
+df_case() {
+  local name="$1" want="$2" pattern="$3"
+  n=$((n + 1))
+  local dir="$T/$n"
+  mkdir -p "$dir/wf" "$dir/deploy"
+  printf '%s\n' "$compose_ok" >"$dir/compose.yaml"
+  printf 'jobs:\n  a:\n    steps:\n      - run: true\n' >"$dir/wf/ci.yml"
+  printf '%s\n' "$4" >"$dir/deploy/Dockerfile"
+  local out rc
+  out="$("$check" "$dir/compose.yaml" "$dir/wf" "$dir" 2>&1)"; rc=$?
+  judge "$name" "$want" "$pattern" "$rc" "$out"
+}
+df_np="deploy/Dockerfile:"
+df_bad="の書き方を読めません"
+a1="alpine:3@$d1"
+df_case "ダイジェストで固定した FROM・前の段の名前・番号・scratch は通る" 0 "" \
+  "FROM $a1 AS build"$'\nRUN true\nFROM --platform=linux/amd64 '"$a1"$' AS Run\nCOPY --from=build /a /a\nCOPY --from=0 /b /b\nFROM run\nFROM scratch\nCOPY --from=RUN /c /c\nRUN --mount=type=cache,target=/x --mount=type=bind,from=build,target=/y true'
+# 数字だけの値を段の番号として読むのは COPY・ADD の --from だけ。FROM と --mount の from= では、BuildKit は
+# イメージの名前（docker.io/library/<数字>）として読み、ダイジェストなしで取りに行く（PR #103 の4回目のレビューの必須1）
+df_case "FROM 0（数字だけのイメージの名前）は段の番号とみなさず落とす" 1 "${df_np}2 のイメージが$not_pinned: 0" \
+  "FROM $a1 AS s"$'\nFROM 0'
+df_case "FROM 1 AS x も段の番号とみなさず落とす" 1 "${df_np}2 のイメージが$not_pinned: 1" \
+  "FROM $a1 AS s"$'\nFROM 1 AS x'
+df_case "RUN --mount の type=bind,from=0 は段の番号とみなさず落とす" 1 "${df_np}2 のイメージが$not_pinned: 0" \
+  "FROM $a1 AS s"$'\nRUN --mount=type=bind,from=0,target=/x true'
+df_case "RUN --mount の type=cache,from=7 も段の番号とみなさず落とす" 1 "${df_np}2 のイメージが$not_pinned: 7" \
+  "FROM $a1 AS s"$'\nRUN --mount=type=cache,from=7,target=/x true'
+df_case "ADD --from=0 は段の番号として通る" 0 "" \
+  "FROM $a1 AS s"$'\nFROM scratch\nADD --from=0 /a /a'
+df_case "数字だけの段の名前（AS 0）は登録せずに落とす" 1 "FROM の段の名前 0 を読めません" \
+  "FROM $a1 AS 0"$'\nFROM 0'
+df_case "数字で始まる段の名前（AS 1x）も落とす" 1 "FROM の段の名前 1x を読めません" \
+  "FROM $a1 AS 1x"
+df_case "BuildKit が受け付ける段の名前（大文字・数字・- _ . を含む）は通る" 0 "" \
+  "FROM $a1 AS Build-1_a.b"$'\nFROM build-1_a.b'
+df_case "ダイジェストで固定していない FROM は落ちる" 1 "${df_np}2 のイメージが$not_pinned: alpine:3" \
+  "FROM $a1"$'\nFROM alpine:3'
+df_case "タグだけの FROM（ダイジェストが短い）も落ちる" 1 "$not_pinned: alpine:3@sha256:abc" \
+  $'FROM alpine:3@sha256:abc'
+df_case "小文字の from も読む" 1 "$not_pinned: alpine:3" \
+  $'from alpine:3 as x'
+df_case "行頭の空白と行末の \\ の続きも読む" 1 "${df_np}1 のイメージが$not_pinned: alpine:3" \
+  $'  FROM \\\n# 続きの中のコメント\n\n    alpine:3 \\\n    AS x'
+df_case "FROM の --platform の後のイメージも読む" 1 "$not_pinned: alpine:3" \
+  $'FROM --platform=$BUILDPLATFORM alpine:3'
+df_case "FROM の知らないオプションは落とす" 1 "FROM のオプション --foo=1 を読めません" \
+  "FROM --foo=1 $a1"
+df_case "FROM の余分な語は落とす" 1 "FROM の書き方を読めません" \
+  "FROM $a1 alpine:3"
+df_case "ARG の変数を使った FROM は落とす" 1 "FROM のイメージに変数があります" \
+  $'ARG BASE=alpine:3\nFROM ${BASE}'
+df_case "後で定義する段の名前を先に使うと、イメージとして読んで落とす" 1 "$not_pinned: later" \
+  "FROM later"$'\n'"FROM $a1 AS later"
+df_case "COPY --from に外のイメージを書くと落ちる" 1 "${df_np}2 のイメージが$not_pinned: alpine:3" \
+  "FROM $a1"$'\nCOPY --from=alpine:3 /a /a'
+df_case "ADD --from に外のイメージを書くと落ちる" 1 "$not_pinned: alpine:3" \
+  "FROM $a1"$'\nADD --chown=1:1 --from=alpine:3 /a /a'
+df_case "COPY --from に変数を書くと落ちる" 1 "COPY の --from に変数があります" \
+  "FROM $a1"$'\nCOPY --from=$X /a /a'
+df_case "COPY --from の値を次の語に書く形は読めないので落とす" 1 "COPY の --from の書き方を読めません" \
+  "FROM $a1"$'\nCOPY --from alpine:3 /a /a'
+df_case "RUN --mount の from= に外のイメージを書くと落ちる" 1 "$not_pinned: alpine:3" \
+  "FROM $a1"$'\nRUN --mount=type=bind,from=alpine:3,target=/x true'
+# BuildKit は --mount のキーの大文字・小文字を区別せず、値を CSV として読む（PR #103 のレビューの必須2）
+df_case "RUN --mount の FROM=（キーが大文字）も読んで落とす" 1 "$not_pinned: alpine:3" \
+  "FROM $a1"$'\nRUN --mount=type=bind,FROM=alpine:3,target=/x true'
+df_case "RUN --mount の From=（大文字混じり）も読んで落とす" 1 "$not_pinned: alpine:3" \
+  "FROM $a1"$'\nRUN --mount=type=bind,From=alpine:3,target=/x true'
+df_case "RUN --mount の項目を引用符で包む形（\"from=alpine:3\"）は読めないので落とす" 1 "の引用符を読めません" \
+  "FROM $a1"$'\nRUN --mount=type=bind,"from=alpine:3",target=/x true'
+df_case "RUN --mount の項目を単一引用符で包む形も読めないので落とす" 1 "の引用符を読めません" \
+  "FROM $a1"$'\nRUN --mount=type=bind,\'from=alpine:3\',target=/x true'
+df_case "COPY --from= の値を引用符で包む形も読めないので落とす" 1 "の引用符を読めません" \
+  "FROM $a1"$'\nCOPY --from="alpine:3" /a /a'
+df_case "RUN --MOUNT=（オプション名が大文字）も読んで落とす" 1 "$not_pinned: alpine:3" \
+  "FROM $a1"$'\nRUN --MOUNT=type=bind,from=alpine:3,target=/x true'
+df_case "RUN --mount の値を次の語に書く形は読めないので落とす" 1 "の書き方を読めません（--mount=<値> と書いてください）" \
+  "FROM $a1"$'\nRUN --mount type=bind,from=alpine:3,target=/x true'
+df_case "RUN --mount の from= に前の段の名前を書く形は通る（大文字のキーでも）" 0 "" \
+  "FROM $a1 AS src"$'\nRUN --mount=type=bind,FROM=src,target=/x true'
+# 行末の \ の続きを、語の途中で切る形（PR #103 の再レビューの必須）。BuildKit は空白を挟まずにつなぐので、
+# 命令の名前・オプションの名前・--mount の項目・イメージの名前の途中で切っても、つないだ形で読む。
+# FROM・COPY・ADD・RUN と掛け合わせる（2行目以降の行頭の空白は BuildKit も残すので、行頭から書く）
+df_split_forms=(
+  $'FR\\\nOM alpine:3 AS y'
+  $'FROM alp\\\nine:3 AS y'
+  $'FROM alpine:3 A\\\nS y'
+  $'FROM --plat\\\nform=linux/amd64 alpine:3'
+  $'FROM --platform=linux/amd64 alpi\\\nne:3'
+  $'CO\\\nPY --from=alpine:3 /a /a'
+  $'COPY --fr\\\nom=alpine:3 /a /a'
+  $'COPY --from\\\n=alpine:3 /a /a'
+  $'COPY --from=alp\\\nine:3 /a /a'
+  $'COPY --link --fr\\\nom=alpine:3 /a /a'
+  $'AD\\\nD --from=alpine:3 /a /a'
+  $'ADD --fr\\\nom=alpine:3 /a /a'
+  $'ADD --from=alp\\\nine:3 /a /a'
+  $'R\\\nUN --mount=type=bind,from=alpine:3,target=/x true'
+  $'RUN --mo\\\nunt=type=bind,from=alpine:3,target=/x true'
+  $'RUN --mount=type=bind,\\\nfrom=alpine:3,target=/x true'
+  $'RUN --mount=type=bind,fr\\\nom=alpine:3,target=/x true'
+  $'RUN --mount=type=bind,from=alp\\\nine:3,target=/x true'
+  $'RUN --mount=type=bind,from=alpine:3,\\\n# 続きの中のコメント\ntarget=/x true'
+)
+for f in "${df_split_forms[@]}"; do
+  df_case "行末の \\ で語の途中を切っても、空白なしでつないで読む（${f//$'\n'/⏎}）" 1 "$not_pinned: alpine:3" \
+    "FROM $a1 AS s"$'\n'"$f"
+done
+df_case "行末の \\ の前の空白は残し、語の切れ目として読む（固定した FROM は通る）" 0 "" \
+  $'FROM \\\n'"$a1"$' \\\nAS s\nCOPY \\\n--from=s /a /a'
+# COPY・ADD・RUN の知らないオプションは落とす（PR #103 の再レビューの必須）
+df_case "COPY の知らないオプションは落とす" 1 "COPY のオプション --fr を読めません" \
+  "FROM $a1"$'\nCOPY --fr om=alpine:3 /a /a'
+df_case "ADD の知らないオプションは落とす" 1 "ADD のオプション --foo=1 を読めません" \
+  "FROM $a1"$'\nADD --foo=1 /a /a'
+df_case "RUN の知らないオプション（RUN にない --from=）は落とす" 1 "RUN のオプション --from=alpine:3 を読めません" \
+  "FROM $a1"$'\nRUN --from=alpine:3 true'
+df_case "オプションだけの「--」も落とす" 1 "COPY のオプション -- を読めません" \
+  "FROM $a1"$'\nCOPY -- /a /a'
+df_case "COPY・ADD・RUN の知っているオプションは通る" 0 "" \
+  "FROM $a1 AS s"$'\nCOPY --link --chown=1:1 --chmod=644 --from=s /a /a\nADD --checksum=sha256:00 --keep-git-dir=true --chown=1 https://example.invalid/a /a\nRUN --network=none --security=sandbox --mount=type=cache,target=/c true'
+# syntax の指示は、固定していても落とす（PR #103 の再々レビュー。別の読み取り部品が Dockerfile を読むので、この検査の
+# 読み方が当てはまらない）。BuildKit は先頭の BOM と「#!」の行を読み飛ばし、「//」と JSON の形の指示も読む
+# （PR #103 のレビューの必須1）。指示の位置を決めずに、ファイルのどこにあっても指示の形の行を落とす（厳しい側）
+df_syn="syntax の指示は読みません"
+df_case "syntax の指示（# syntax=）は落とす" 1 "${df_np}1 の書き方を読めません: $df_syn" \
+  "# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "大文字・空白入りの syntax の指示も落とす" 1 "${df_np}1 の書き方を読めません: $df_syn" \
+  "#  SYNTAX = docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "ダイジェストで固定した syntax の指示も落とす（読み取り部品が変わると、この検査の読み方が当てはまらない）" 1 "${df_np}1 の書き方を読めません: $df_syn" \
+  "# syntax=docker/dockerfile:1@$d1"$'\n'"FROM $a1"
+df_case "コメントの後の「# syntax=」も指示として読んで落とす（厳しい側）" 1 "${df_np}2 の書き方を読めません: $df_syn" \
+  "# 説明"$'\n'"# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "「#!」の行の後の「# syntax=」も読んで落とす" 1 "${df_np}2 の書き方を読めません: $df_syn" \
+  "#!/usr/bin/env x"$'\n'"# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "「// syntax=」の形の指示も読んで落とす" 1 "${df_np}1 の書き方を読めません: $df_syn" \
+  "// syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+df_case "先頭の BOM の後の「# syntax=」も読んで落とす" 1 "${df_np}1 の書き方を読めません: $df_syn" \
+  $'\xef\xbb\xbf'"# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
+# 指示の行を読み飛ばすと、続きの行の読み方が BuildKit と変わる（BuildKit は「//」の行をコメントとみなさず、RUN の続きにする）
+df_case "続きの途中の「//syntax=」（固定したもの）も落とし、続きの後の FROM も読む" 1 "${df_np}4 のイメージが$not_pinned: alpine:3" \
+  "FROM $a1 AS s"$'\nRUN true ;\\\n'"//syntax=x@$d1"$'\nFROM alpine:3'
+df_case "JSON の形の syntax の指示（ファイル全体が JSON）は落とす" 1 "JSON の形の Dockerfile は読みません" \
+  $'{"syntax": "probe.invalid/df:1"}'
+df_case "「#!」の行の後の JSON の形も落とす" 1 "${df_np}2 の書き方を読めません: JSON の形" \
+  $'#!/usr/bin/env x\n  {"syntax":\n "probe.invalid/df:1"}'
+df_case "先頭の BOM の後の 1 行目の FROM も読んで落とす" 1 "${df_np}1 のイメージが$not_pinned: alpine:3" \
+  $'\xef\xbb\xbf'"FROM alpine:3"$'\n'"FROM $a1"
+df_case "先頭の BOM の後の escape の指示も落とす" 1 "escape の指示は読みません" \
+  $'\xef\xbb\xbf'"# escape=\`"$'\n'"FROM $a1"
+df_case "先頭の BOM があっても、固定した FROM だけなら通る" 0 "" \
+  $'\xef\xbb\xbf'"FROM $a1"
+df_case "escape の指示は読めないので落とす" 1 "escape の指示は読みません" \
+  "# escape=\`"$'\n'"FROM $a1"
+df_case "FROM が1つもなければ落とす" 1 "FROM の命令を1つも読めません" \
+  $'# 空\nRUN true'
+
+# --- BuildKit と読み方が分かれる区切りの文字（PR #103 の再々レビューの必須1）---
+# BuildKit は語を [ \t\v\f\r] で区切り、オプションの間では 0x85・0xA0 のバイトも、行頭・コメント・指示では Unicode の
+# 空白も空白とみなす。区切りの文字 × 置く位置を掛け合わせ、どれも落ちること（と、その理由）を確かめる。
+# 位置の「@」を区切りの文字に置き換える。1行目は固定した FROM
+df_seps=(
+  $'\f' $'\v' $'\r' $'\x01' $'\x1f' $'\x7f'   # 制御文字（改ページ・垂直タブ・行の途中の CR ほか）
+  $'\xa0' $'\x85' $'\xc2\xa0' $'\xe3\x80\x80' $'\xe2\x80\x83'   # 0xA0・0x85 のバイト、UTF-8 の NBSP・全角の空白・EM SPACE
+)
+df_sep_names=(FF VT CR 01 1F 7F A0 85 C2A0 E38080 E28083)
+df_sep_forms=(
+  'FROM@alpine:3@AS@b'                                       # 命令の名前の後・語の間
+  'COPY@--from=alpine:3 /x /x'
+  'ADD@--from=alpine:3 /x /x'
+  'RUN@--mount=type=bind,from=alpine:3,target=/m true'
+  'COPY --chown=0@--from=alpine:3 /x /x'                      # オプションの間
+  'ADD --chown=0@--from=alpine:3 /x /x'
+  'RUN --network=none@--mount=type=bind,from=alpine:3,target=/m true'
+  '@FROM alpine:3 AS b'                                      # 行頭
+  $'RUN echo \\@\nFROM alpine:3 AS b'                          # 行の続きの記号の後
+  $'#@escape=`\nRUN echo \\\nFROM alpine:3 AS b'               # 指示の「#」の後
+  $'@# escape=`\nRUN echo \\\nFROM alpine:3 AS b'              # 指示の「#」の前
+  '#@syntax=probe.invalid/df:1'
+)
+for si in "${!df_seps[@]}"; do
+  s="${df_seps[$si]}"
+  for f in "${df_sep_forms[@]}"; do
+    body="${f//@/$s}"
+    if [[ "$s" == $'\r' && "$f" == 'RUN echo \@'* ]]; then
+      # 行末の CR は改行の一部（BuildKit も外す）。続きの記号として読み、次の行は RUN の続きになる（BuildKit と同じ）
+      df_case "行末の CR は改行の一部として外し、その前の \\ を続きとして読む（${f//$'\n'/⏎}）" 0 "" \
+        "FROM $a1 AS s"$'\n'"$body"
+      continue
+    fi
+    if [[ "$si" -lt 6 ]]; then want="タブ以外の制御文字"
+    elif [[ "$f" == *escape=* || "$f" == *syntax=* ]]; then want="の指示は読みません"
+    else want="ASCII 以外の文字"
+    fi
+    df_case "区切りの文字 ${df_sep_names[$si]} を置いた形は落とす（${f//$'\n'/⏎}）" 1 "$want" \
+      "FROM $a1 AS s"$'\n'"$body"
+  done
+done
+# コメントの行の中の日本語と、タブの区切り、行末の CRLF は、ふつうに読んで通る（実物の Dockerfile のコメントと同じ）
+df_case "コメントの中の日本語・タブの区切り・CRLF の行末は通る" 0 "" \
+  $'# 説明：FOO=bar のような例（syntax の語を含む説明）\r\n'"FROM"$'\t'"$a1"$'\tAS s\r\n# 続き\r\nCOPY\t--from=s /a /a\r'
+df_case "コメントの中で「#」の後に全角の空白を挟んだ escape の指示も落とす" 1 "escape の指示は読みません" \
+  $'#\xe3\x80\x80escape=`\nFROM '"$a1"
+df_case "ASCII 以外のバイトがコメントの外にあれば、空白の位置でなくても落とす" 1 "${df_np}2 の書き方を読めません: コメントの行の外に ASCII 以外の文字" \
+  "FROM $a1 AS s"$'\nRUN echo \xe3\x81\x82'
+# NUL のバイト（UTF-16 の Dockerfile も）は awk で読む前に落とす
+n=$((n + 1))
+dir="$T/$n"; mkdir -p "$dir/wf" "$dir/deploy"
+printf '%s\n' "$compose_ok" >"$dir/compose.yaml"
+printf 'jobs:\n  a:\n    steps:\n      - run: true\n' >"$dir/wf/ci.yml"
+printf 'FROM %s\nRUN true\0\nFROM alpine:3\n' "$a1" >"$dir/deploy/Dockerfile"
+out="$("$check" "$dir/compose.yaml" "$dir/wf" "$dir" 2>&1)"; rc=$?
+judge "NUL のバイトを含む Dockerfile は落とす" 1 "NUL のバイトがあります" "$rc" "$out"
+n=$((n + 1))
+printf 'FROM %s\n' "$a1" | iconv -f UTF-8 -t UTF-16LE >"$dir/deploy/Dockerfile"
+out="$("$check" "$dir/compose.yaml" "$dir/wf" "$dir" 2>&1)"; rc=$?
+judge "UTF-16 の Dockerfile は落とす" 1 "NUL のバイトがあります" "$rc" "$out"
+
+# --- 行の続き：BuildKit は行末の \ の前が \ なら続きとみなさない（PR #103 の再々レビュー）---
+df_case "行末の「\\\\」は落とす（BuildKit では続きでなく、次の行の FROM が命令になる）" 1 "${df_np}2 の書き方を読めません: 行末の「\\\\」" \
+  "FROM $a1 AS s"$'\nRUN echo \\\\\nFROM alpine:3'
+df_case "行末の「\\\\\\」（3つ）も落とす" 1 "行末の「\\\\」は読みません" \
+  "FROM $a1 AS s"$'\nRUN echo \\\\\\ \nFROM alpine:3'
+df_case "行頭だけの「\\」は続きとして読む（固定した FROM は通る）" 0 "" \
+  $'FROM \\\n\\\n'"$a1"
+
+# --- ヒアドキュメント（PR #103 の再々レビューの必須2）---
+# 中身の FROM … AS <名前> を段の名前として登録すると、後の --from=<名前>・FROM <名前> を確かめずに通す。
+# BuildKit では、中身は段ではなく、<名前> は外のイメージとして取ってくる。「<<」を含む命令は落とす
+df_heredoc_tails=(
+  'COPY --from=alpine /a /a'
+  'FROM alpine'
+  'RUN --mount=type=bind,from=alpine,target=/x true'
+)
+for t in "${df_heredoc_tails[@]}"; do
+  df_case "RUN のヒアドキュメントの中身の FROM を段の名前にしない（$t）" 1 "RUN のヒアドキュメント（<<）は読みません" \
+    "FROM $a1 AS s"$'\nRUN <<EOF\nFROM scratch AS alpine\nEOF\n'"$t"
+  df_case "COPY のヒアドキュメントの中身の FROM を段の名前にしない（$t）" 1 "COPY のヒアドキュメント（<<）は読みません" \
+    "FROM $a1 AS s"$'\nCOPY <<EOF /x\nFROM scratch AS alpine\nEOF\n'"$t"
+done
+df_heredoc_forms=(
+  $'ADD <<EOF /x\nx\nEOF'
+  $'RUN <<-EOF\n\tx\n\tEOF'
+  $'RUN 3<<EOF cat /dev/fd/3\nx\nEOF'
+  $'RUN cat <<"EOF"\nx\nEOF'
+  $'RUN <\\\n<EOF\nx\nEOF'
+  $'ONBUILD RUN <<EOF\nx\nEOF'
+)
+for f in "${df_heredoc_forms[@]}"; do
+  df_case "ヒアドキュメントの形は落とす（${f//$'\n'/⏎}）" 1 "のヒアドキュメント（<<）は読みません" \
+    "FROM $a1 AS s"$'\n'"$f"
+done
+
+# --- ONBUILD（PR #103 の再々レビュー）：土台にした段で動き、COPY --from=… もイメージを取ってくる ---
+df_case "ONBUILD COPY --from=… を落とす" 1 "${df_np}2 の書き方を読めません: ONBUILD は読みません" \
+  "FROM $a1 AS s"$'\nONBUILD COPY --from=alpine:3 /a /a\nFROM s'
+df_case "小文字の onbuild も落とす" 1 "ONBUILD は読みません" \
+  "FROM $a1 AS s"$'\nonbuild RUN --mount=type=bind,from=alpine:3,target=/x true\nFROM s'
+
+# --- 引用符と \（PR #103 の再々レビュー）：BuildKit はオプションとイメージの名前の引用符・\ を解く ---
+df_quote_forms=(
+  'COPY --chown="0 --from=alpine:3" /a /a'
+  "COPY --chown='0' /a /a"
+  'COPY --chown=0\ --from=alpine:3 /a /a'
+  'COPY --from=al\pine:3 /a /a'
+  'ADD --chown="0" /a /a'
+  'RUN --network="none" true'
+  'RUN --mount=type=bind,from=s,target="/x" true'
+)
+for f in "${df_quote_forms[@]}"; do
+  df_case "オプションの引用符・\\ は落とす（$f）" 1 "の引用符を読めません" \
+    "FROM $a1 AS s"$'\n'"$f"
+done
+df_case "オプションの名前の途中の引用符（--fr\"om\"=…）は知らないオプションとして落とす" 1 "COPY のオプション --fr\"om\"=alpine:3 を読めません" \
+  "FROM $a1 AS s"$'\nCOPY --fr"om"=alpine:3 /a /a'
+df_fromq_forms=(
+  'FROM "alpine:3"'
+  'FROM alp\ine:3'
+  "FROM $a1 AS 'x'"
+  'FROM --platform="linux/amd64" alpine:3'
+)
+for f in "${df_fromq_forms[@]}"; do
+  df_case "FROM の引用符・\\ は落とす（$f）" 1 "FROM の引用符・\\ を読めません" \
+    "FROM $a1 AS s"$'\n'"$f"
+done
+n=$((n + 1))
+dir="$T/$n"
+mkdir -p "$dir/wf"
+printf '%s\n' "$compose_ok" >"$dir/compose.yaml"
+printf 'jobs:\n  a:\n    steps:\n      - run: true\n' >"$dir/wf/ci.yml"
+out="$("$check" "$dir/compose.yaml" "$dir/wf" "$dir" 2>&1)"; rc=$?
+judge "Dockerfile がなければ落とす" 1 "Dockerfile がありません" "$rc" "$out"
+
 # --- compose.yaml の読み取り ---
 raw "compose.yaml からイメージを1つも読めないと落ちる" 1 "1つも読めません" "services: {}" \
   $'jobs:\n  a:\n    steps:\n      - run: true'
@@ -402,15 +835,32 @@ judge "リポジトリの compose.yaml とワークフローが一致してい�
 # 実物のワークフローを読めていること（読めずに素通りしていないこと）：ダイジェストを書き換えた写しは落ちる
 real_case() { # <名前> <書き換えるワークフロー> <元の参照の名前（@ の前）>
   n=$((n + 1))
-  rm -rf "$T/real"; mkdir -p "$T/real/wf"
+  rm -rf "$T/real"; mkdir -p "$T/real/wf" "$T/real/deploy"
   cp "$here/../deploy/compose.yaml" "$T/real/compose.yaml"
+  cp "$here/../deploy/Dockerfile" "$T/real/deploy/Dockerfile"
   cp "$here/../.github/workflows/"*.yml "$T/real/wf/"
   sed -i -E "s/@sha256:[0-9a-f]{64}/@$d2/" "$T/real/wf/$2"
-  out="$("$check" "$T/real/compose.yaml" "$T/real/wf" 2>&1)"; rc=$?
+  out="$("$check" "$T/real/compose.yaml" "$T/real/wf" "$T/real" 2>&1)"; rc=$?
   judge "$1" 1 "$mismatch: $3@$d2" "$rc" "$out"
 }
 real_case "実物の ci.yml（PostgreSQL）のダイジェストを書き換えると落ちる" ci.yml "postgres:17-trixie"
 real_case "実物の secrets.yml（gitleaks）のダイジェストを書き換えると落ちる" secrets.yml "zricethezav/gitleaks:v8.30.1"
+
+# 実物の Dockerfile を読めていること：FROM ごとにダイジェストを外した写しは、その行で落ちる（#95）
+mapfile -t real_from < <(grep -n '^FROM ' "$here/../deploy/Dockerfile" | cut -d: -f1)
+if [[ ${#real_from[@]} -eq 0 ]]; then
+  n=$((n + 1))
+  judge "実物の Dockerfile に FROM がある" 1 "FROM がない" 9 ""
+fi
+for ln in "${real_from[@]}"; do
+  n=$((n + 1))
+  rm -rf "$T/real"; mkdir -p "$T/real/wf" "$T/real/deploy"
+  cp "$here/../deploy/compose.yaml" "$T/real/compose.yaml"
+  cp "$here/../.github/workflows/"*.yml "$T/real/wf/"
+  sed -E "${ln}s/@sha256:[0-9a-f]{64}//" "$here/../deploy/Dockerfile" >"$T/real/deploy/Dockerfile"
+  out="$("$check" "$T/real/compose.yaml" "$T/real/wf" "$T/real" 2>&1)"; rc=$?
+  judge "実物の Dockerfile の ${ln} 行目の FROM のダイジェストを外すと落ちる" 1 "deploy/Dockerfile:${ln} のイメージが$not_pinned" "$rc" "$out"
+done
 
 echo "${n} 件中 $((n - fails)) 件が通過"
 [[ "$fails" -eq 0 ]]
