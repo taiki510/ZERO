@@ -23,8 +23,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: 関門のファイル変更・テストの削除や無効化を検知する
+      # 検知は比較元（main）の gate-guard.sh と protected-paths.regex で行う。PR の中でこれらを
+      # 書き換えても、そのPR自身は書き換える前の版で検査される（#46）。
+      - name: 関門のファイル変更・テストの削除や無効化を検知する（比較元の版の検知スクリプトで）
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'gate-change-approved') }}
-        run: scripts/gate-guard.sh "$BASE_SHA" "$APPROVED"
+        run: scripts/gate-guard-from-base.sh "$BASE_SHA" "$APPROVED"
