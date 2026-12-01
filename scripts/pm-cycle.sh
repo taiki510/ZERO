@@ -9,7 +9,8 @@
 # 終了コード（scripts/pm-loop.sh が、次の周までの待ち方を決めるのに使う）：
 #   0   サイクルが成功し、PMが「次の周をすぐ始めてよい」とした（NEXT_CYCLE=continue）
 #   1   サイクルが失敗した（Claude Code の異常終了、時間切れ、結果を読めない、is_error）。
-#       作業コピーが main 以外のブランチにあるか、変更が残っているため起動しなかったときも 1
+#       作業コピーが main 以外のブランチにあるか、変更が残っているため起動しなかったときも 1。
+#       手元の main に、origin/main にない、PMの書きかけの場所の外を変えるコミットがあるため起動しなかったときも 1
 #   10  サイクルは成功したが、PMが「今は進められる作業がない」とした（NEXT_CYCLE=idle、または書かれていない）
 #   11  運転設定が「停止」のため、Claude を起動しなかった
 #   12  使用量が上限に近い（区切る）ため、起動しなかった。判定の詳細は ~/.local/state/zero/usage-check.kv
@@ -32,8 +33,24 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/host/load-env.sh
 
 now_jst() { TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M'; }
+# このスクリプトが行う git の操作（pull・add・commit・push と確認）では、git のフック（.git/hooks や
+# core.hooksPath の先）と、.git/config に置かれた core.fsmonitor のコマンドを動かさない（#38）。
+# 無人で動くので、担当が作業コピーに置いたフックを、このスクリプトから動かさないため。
+# （Claude と担当がセッションの中で行う git の操作は、ふつうの設定のまま）
+g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 # 作業コピーが、変更のない main か
-on_clean_main() { [[ "$(git branch --show-current)" == "main" && -z "$(git status --porcelain)" ]]; }
+on_clean_main() { [[ "$(g branch --show-current)" == "main" && -z "$(g status --porcelain)" ]]; }
+# 手元の main の、origin/main にない変更（共通の祖先からの差分）が、PMの書きかけの場所（docs/status/、
+# docs/process/lessons.md。scripts/pm-loop.sh と同じ）の下だけか（#38）。確かめられなければ偽。
+# 場所の外を変えるコミットはレビュー前の中身なので、その上で Claude もスクリプトも動かさない。
+pm_wip_re='^(docs/status/|docs/process/lessons\.md$)'
+local_commits_ok() {
+  local names
+  names="$(g diff --no-ext-diff --no-textconv --no-renames --name-only -z refs/remotes/origin/main...HEAD | tr '\0' '\n')" \
+    || return 1
+  [[ -z "$names" ]] && return 0
+  ! grep -qvE "$pm_wip_re" <<<"$names"
+}
 
 # 状態の置き場は環境変数に頼らず決める（systemd から起動すると XDG_RUNTIME_DIR が設定されず、
 # 手で起動した回と別のファイルになってしまうため）。
@@ -55,9 +72,13 @@ if ! on_clean_main; then
   echo "$(now_jst) 作業コピーが main 以外のブランチにあるか、変更が残っているため、Claude を起動しません（git status で確かめ、人が直してください）。"
   exit 1
 fi
+if ! local_commits_ok; then
+  echo "$(now_jst) 手元の main に、origin/main にない、PMの書きかけの場所の外を変えるコミットがあるか、それを確かめられないため、Claude を起動しません（git log origin/main..HEAD で確かめ、人が直してください）。"
+  exit 1
+fi
 
 # 運転設定を確かめる。オーナーが GitHub 上で「停止」に書き換えた場合に気づけるよう、先に main を最新にする。
-if ! git pull -q --ff-only origin main; then
+if ! g pull -q --ff-only origin main; then
   echo "main を最新にできなかったため、手元の運転設定で判断します。"
 fi
 # 「- 運転：稼働中（…）」の行の、括弧より前だけを見る（括弧の中の説明にも「停止」の語があるため）
@@ -135,10 +156,10 @@ echo "実行記録: $out"
 # 終わった時点の使用量も記録する（上限の既定値を、実際の消費量から見直せるようにするため）。
 # PMがほかのブランチに切り替えたまま終わった場合は、そのブランチのスクリプトを動かさないよう、測らない。
 end_kv=""
-if on_clean_main; then
+if on_clean_main && local_commits_ok; then
   end_kv="$(scripts/usage-check.sh --kv)"
 else
-  echo "作業コピーが変更のない main ではないため、終了時の使用量は測りません。"
+  echo "作業コピーが変更のない main ではないか、手元のコミットを確かめられないため、終了時の使用量は測りません。"
 fi
 end_5h="$(pct_text "$end_kv" five_hour_pct)"
 end_7d="$(pct_text "$end_kv" seven_day_pct)"
@@ -147,19 +168,19 @@ end_7d="$(pct_text "$end_kv" seven_day_pct)"
 # main にいて、最新にでき、手元に未プッシュのコミットがないときだけ、このファイルだけをコミットしてプッシュする。
 # （git push は未プッシュのコミットを全部送り、main へのプッシュでは関門の変更検知が動かないため）
 record="docs/status/run-costs.md"
-if [[ "$(git branch --show-current)" != "main" ]]; then
+if [[ "$(g branch --show-current)" != "main" ]]; then
   echo "main 以外のブランチにいるため、${record} には記録していません。"
-elif ! git pull -q --ff-only origin main; then
+elif ! g pull -q --ff-only origin main; then
   echo "main を最新にできなかったため、${record} には記録していません。"
-elif [[ -n "$(git rev-list origin/main..HEAD)" ]]; then
+elif [[ -n "$(g rev-list origin/main..HEAD)" ]]; then
   echo "手元の main に未プッシュのコミットがあるため、${record} には記録していません（巻き込んで送らないため）。"
 else
   printf '| %s | %s | %s | %s | %s分 | %s分 | %s→%s | %s→%s |\n' \
     "$started_at" "$runner" "$result" "$cost" "$elapsed_min" "$api_min" \
     "$start_5h" "$end_5h" "$start_7d" "$end_7d" >>"$record"
-  if git add "$record" \
-    && git commit -q -m "PMの定例サイクルの使用量と所要時間を記録する" -m "Co-Authored-By: Claude <noreply@anthropic.com>" -- "$record" \
-    && git push -q origin main; then
+  if g add "$record" \
+    && g commit -q -m "PMの定例サイクルの使用量と所要時間を記録する" -m "Co-Authored-By: Claude <noreply@anthropic.com>" -- "$record" \
+    && g push -q origin main; then
     echo "使用量と所要時間を ${record} に記録しました。"
   else
     echo "使用量と所要時間の記録をコミット・プッシュできませんでした。"
