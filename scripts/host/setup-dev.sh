@@ -30,7 +30,7 @@ step "基本の道具"
 sudo apt-get update -q
 sudo apt-get install -y -q --no-install-recommends \
   ca-certificates curl gnupg git jq unzip xz-utils util-linux \
-  libicu74 libssl3t64 zlib1g libgcc-s1 libstdc++6
+  libicu74 libssl3t64 zlib1g libgcc-s1 libstdc++6 libatomic1
 sudo install -m 0755 -d /etc/apt/keyrings
 
 step "Docker Engine（Docker の公式リポジトリから）"
@@ -82,7 +82,9 @@ if ! command -v node >/dev/null 2>&1 || [[ "$(node -p 'process.versions.node.spl
   for bin in node npm npx; do sudo ln -sf "$dir/bin/$bin" "/usr/local/bin/$bin"; done
   rm -rf "$tmp"
 fi
-echo "Node.js：$(node --version)"
+# node が動かないとき（共有ライブラリの不足など）に、ここで止める。echo の引数の中のコマンドの失敗では set -e が効かないため、いったん変数に入れる。
+node_version="$(node --version)"
+echo "Node.js：${node_version}"
 
 step "Claude Code（公式のインストーラーで）"
 if ! command -v claude >/dev/null 2>&1 && [[ ! -x "$HOME/.local/bin/claude" ]]; then
