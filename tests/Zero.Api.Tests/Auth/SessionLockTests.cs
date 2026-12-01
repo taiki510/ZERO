@@ -86,7 +86,7 @@ public sealed class SessionLockTests : AuthTestBase
         await LockAsync(browser);
         Clock.Advance(TimeSpan.FromSeconds(31)); // 同じワンタイムコードを使い回さない
 
-        using var wrongPassword = await browser.LoginAsync(user, Clock.GetUtcNow(), password: "Kakuu-Pass-wrong9");
+        using var wrongPassword = await browser.LoginAsync(user, Clock.GetUtcNow(), password: Wrong);
         using var stillLocked = await browser.GetAsync(AuthApi.Session);
         using var noSecondFactor = await browser.LoginAsync(user, Clock.GetUtcNow(), code: "000000");
         using var stillLockedAfterBadCode = await browser.GetAsync(AuthApi.Session);

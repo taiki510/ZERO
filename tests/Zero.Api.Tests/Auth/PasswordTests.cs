@@ -176,7 +176,6 @@ public sealed class PasswordTests : AuthTestBase
     public async Task NFR004_2_the_password_never_appears_in_the_logs_or_the_audit_log_whether_the_login_succeeds_or_fails()
     {
         var (tenant, _, user) = await AdminAndUserAsync();
-        const string Wrong = "Kakuu-Pass-wrong9";
         var browser = NewBrowser();
 
         using var failed = await browser.LoginAsync(user, Clock.GetUtcNow(), password: Wrong);
@@ -261,7 +260,7 @@ public sealed class PasswordTests : AuthTestBase
             Assert.True(response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden, $"{method} {pattern} が通った");
         }
 
-        using var choose = await browser.PostAsync(AuthApi.ChangePassword, new { currentPassword = temporary, newPassword = "Kakuu-Pass-new2027" });
+        using var choose = await browser.PostAsync(AuthApi.ChangePassword, new { currentPassword = temporary, newPassword = NewOne });
         Assert.True(choose.IsSuccessStatusCode);
     }
 

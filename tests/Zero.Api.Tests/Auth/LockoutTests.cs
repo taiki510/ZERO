@@ -23,7 +23,7 @@ public sealed class LockoutTests : AuthTestBase
         for (var i = 0; i < times; i++)
         {
             Clock.Advance(TimeSpan.FromSeconds(1));
-            using var response = await browser.LoginAsync(user, Clock.GetUtcNow(), password: "Kakuu-Pass-wrong9");
+            using var response = await browser.LoginAsync(user, Clock.GetUtcNow(), password: Wrong);
             Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         }
     }
@@ -80,7 +80,7 @@ public sealed class LockoutTests : AuthTestBase
             .Select(async _ =>
             {
                 var browser = NewBrowser();
-                using var response = await browser.LoginAsync(user, Clock.GetUtcNow(), password: "Kakuu-Pass-wrong9");
+                using var response = await browser.LoginAsync(user, Clock.GetUtcNow(), password: Wrong);
                 return response.StatusCode;
             });
 
@@ -102,7 +102,7 @@ public sealed class LockoutTests : AuthTestBase
         var ghost = user with { UserId = "test-nobody-99" };
         for (var i = 0; i < Failures; i++)
         {
-            using var failure = await browser.LoginAsync(ghost, Clock.GetUtcNow(), password: "Kakuu-Pass-wrong9");
+            using var failure = await browser.LoginAsync(ghost, Clock.GetUtcNow(), password: Wrong);
         }
 
         using var lockedReply = await browser.LoginAsync(user, Clock.GetUtcNow());
@@ -142,7 +142,7 @@ public sealed class LockoutTests : AuthTestBase
         for (var i = 0; i < 4; i++)
         {
             Clock.Advance(TimeSpan.FromSeconds(60));
-            using var attempt = await browser.LoginAsync(user, Clock.GetUtcNow(), password: "Kakuu-Pass-wrong9");
+            using var attempt = await browser.LoginAsync(user, Clock.GetUtcNow(), password: Wrong);
         }
 
         Clock.Advance(TimeSpan.FromSeconds(60));
@@ -165,7 +165,7 @@ public sealed class LockoutTests : AuthTestBase
 
         Assert.Contains(audit, a => a.Action.Contains("lockout", StringComparison.OrdinalIgnoreCase) && a.SubjectUserId == user.UserId);
         Assert.Contains(audit, a => a.Action.Contains("unlock", StringComparison.OrdinalIgnoreCase) && a.SubjectUserId == user.UserId);
-        Assert.DoesNotContain(audit, a => a.Body.Contains("Kakuu-Pass-wrong9", StringComparison.Ordinal));
+        Assert.DoesNotContain(audit, a => a.Body.Contains(Wrong, StringComparison.Ordinal));
     }
 
     [Fact]

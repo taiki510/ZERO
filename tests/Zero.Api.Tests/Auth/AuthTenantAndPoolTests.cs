@@ -51,7 +51,7 @@ public sealed class AuthTenantAndPoolTests : AuthTestBase
         var (a, _, b, _) = await TwoClinicsAsync();
         using var loginA = await NewBrowser().LoginAsync(a, Clock.GetUtcNow());
         using var loginB = await NewBrowser().LoginAsync(b, Clock.GetUtcNow());
-        using var failB = await NewBrowser().LoginAsync(b, Clock.GetUtcNow(), password: "Kakuu-Pass-wrong9");
+        using var failB = await NewBrowser().LoginAsync(b, Clock.GetUtcNow(), password: Wrong);
 
         var auditA = await ReadAuthAuditAsync(a.Tenant);
         var auditB = await ReadAuthAuditAsync(b.Tenant);
@@ -125,7 +125,7 @@ public sealed class AuthTenantAndPoolTests : AuthTestBase
         {
             var browser = NewBrowser();
             await browser.VisitAsync();
-            using var response = await browser.PostAsync(AuthApi.Login, Browser.LoginBody(a, now, password: i % 2 == 0 ? null : "Kakuu-Pass-wrong9"));
+            using var response = await browser.PostAsync(AuthApi.Login, Browser.LoginBody(a, now, password: i % 2 == 0 ? null : Wrong));
             return response.StatusCode;
         });
         var finished = await Task.WhenAny(Task.WhenAll(logins), Task.Delay(TimeSpan.FromSeconds(30), Ct));

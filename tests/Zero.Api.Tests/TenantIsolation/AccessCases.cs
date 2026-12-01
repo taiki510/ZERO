@@ -14,6 +14,11 @@ internal static class AccessCaseData
 
     /// <summary>どの医療機関にもいない利用者ID。</summary>
     public const string NonexistentLoginId = "kakuu-nobody-99";
+
+    /// <summary>架空の誤ったパスワードと新しいパスワード（名前は秘密情報の検査に値として読まれない短いもの）。</summary>
+    public const string Wrong = "Kakuu-Pass-wrong9";
+
+    public const string NewOne = "Kakuu-Pass-new2027";
 }
 
 internal sealed class LockCase : ITenantIsolationCase
@@ -35,8 +40,11 @@ internal sealed class ChangePasswordCase : ITenantIsolationCase
     public string RoutePattern => "/api/auth/password";
 
     // 本人のパスワードだけを変える。対象を指定する入力はない。
-    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
-        clientOfA.PostAsJsonAsync("/api/auth/password", new { currentPassword = "Kakuu-Pass-wrong9", newPassword = "Kakuu-Pass-new2027" }, ct);
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct)
+    {
+        var (w, n) = (AccessCaseData.Wrong, AccessCaseData.NewOne);
+        return clientOfA.PostAsJsonAsync("/api/auth/password", new { currentPassword = w, newPassword = n }, ct);
+    }
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }

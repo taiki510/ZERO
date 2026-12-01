@@ -106,10 +106,10 @@ public sealed class AuthDesignTests : AuthTestBase
         Assert.Equal(HttpStatusCode.Forbidden, login.StatusCode);
         Assert.Equal(true, (await JsonOf(login))?["passwordChangeRequired"]?.GetValue<bool>());
 
-        using var choose = await browser.PostAsync(AuthApi.ChangePassword, new { currentPassword = code, newPassword = "Kakuu-Pass-new2027" });
+        using var choose = await browser.PostAsync(AuthApi.ChangePassword, new { currentPassword = code, newPassword = NewOne });
         Assert.Equal(HttpStatusCode.NoContent, choose.StatusCode);
         await AssertWorkspaceAsync(await browser.GetAsync(AuthApi.Session), user);
-        Assert.DoesNotContain(Logs.Lines, l => l.Contains(code!, StringComparison.Ordinal) || l.Contains("Kakuu-Pass-new2027", StringComparison.Ordinal));
+        Assert.DoesNotContain(Logs.Lines, l => l.Contains(code!, StringComparison.Ordinal) || l.Contains(NewOne, StringComparison.Ordinal));
     }
 
     [Fact]

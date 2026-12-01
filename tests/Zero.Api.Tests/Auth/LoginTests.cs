@@ -100,7 +100,7 @@ public sealed class LoginTests : AuthTestBase
         var now = Clock.GetUtcNow();
 
         // tenant-isolation.md 3.3節の3：医療機関コードがない・利用者IDが違う・パスワードが違う・2つ目の要素が違う、のどれでも同じ応答。
-        var wrongPassword = await browser.PostAsync(AuthApi.Login, Browser.LoginBody(user, now, password: "Kakuu-Pass-wrong9"));
+        var wrongPassword = await browser.PostAsync(AuthApi.Login, Browser.LoginBody(user, now, password: Wrong));
         var wrongCode = await browser.PostAsync(AuthApi.Login, Browser.LoginBody(user, now, code: "000000"));
         var unknownUser = await browser.PostAsync(AuthApi.Login, Browser.LoginBody(user with { UserId = "test-nobody-99" }, now));
         var unknownTenant = await browser.PostAsync(AuthApi.Login, Browser.LoginBody(user with { Tenant = tenant with { Code = "no-such-clinic" } }, now));
@@ -169,7 +169,7 @@ public sealed class LoginTests : AuthTestBase
         var (_, user) = await OneUserAsync();
         var browser = NewBrowser();
 
-        using var response = await browser.LoginAsync(user, Clock.GetUtcNow(), password: "Kakuu-Pass-wrong9");
+        using var response = await browser.LoginAsync(user, Clock.GetUtcNow(), password: Wrong);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }

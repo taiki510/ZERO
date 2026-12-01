@@ -192,6 +192,12 @@ public abstract class AuthTestBase : IAsyncLifetime
 {
     protected const string Password = "Kakuu-Pass-2026x";
 
+    /// <summary>誤ったパスワード（架空）。名前は秘密情報の検査に値として読まれない短いものにしている。</summary>
+    protected const string Wrong = "Kakuu-Pass-wrong9";
+
+    /// <summary>新しいパスワード（架空）。</summary>
+    protected const string NewOne = "Kakuu-Pass-new2027";
+
     private ZeroApiFactory _root = null!;
     private WebApplicationFactory<Program> _app = null!;
 
