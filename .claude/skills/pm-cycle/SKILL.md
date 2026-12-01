@@ -10,6 +10,8 @@ disable-model-invocation: true
 
 このサイクルは毎回まっさらな状態で始まります。前回の状況は、GitHubとリポジトリの記録からだけ読み取ります。
 
+起動時の引数：$ARGUMENTS（`実行方法=...` があれば、サイクルの記録の「実行」の欄にそのまま書く。なければ「対話」と書く）
+
 ## 0. 準備
 
 1. `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/authority.md`、`docs/process/definition-of-done.md`、`docs/process/lessons.md`、`docs/status/STATUS.md`、`docs/status/ROADMAP.md` を読む。
@@ -76,11 +78,12 @@ PRごとに次のどれかにする。
 1. `docs/process/definition-of-done.md` を満たすか確かめる。レビュー結果は、PRのコメントの `【レビュー結果】<役割>：承認` で判断する。
 2. CIの `gate-guard` が関門の変更を検知していたら、`code-reviewer` と `security-reviewer` の承認を確かめてから `gh pr edit <番号> --add-label gate-change-approved` を付け、CIが通るのを待つ。
 3. `gh pr merge <番号> --squash --delete-branch` で取り込む。Issueが閉じていなければ閉じ、状態ラベルを外す。
+4. 取り込んだPRと閉じたPRについて、担当が使った作業コピーとローカルのブランチを消す。`git worktree list` でそのブランチの作業コピー（`.claude/worktrees/` の下）を探し、`git worktree remove <パス>` と `git branch -D <ブランチ>` を実行する。開いているPRの作業コピーは消さない。
 
 ## 7. 記録
 
 1. `docs/status/STATUS.md` を今の状態に書き換える（今の段階、進行中、次にやること、判断待ちと仮の方針、運転設定）。
-2. `docs/status/cycle-log.md` に1行追記する。
+2. `docs/status/cycle-log.md` に1行追記する。「実行」の欄は起動時の引数の実行方法で書く。費用と所要時間はPMには分からないので「起動スクリプトの出力を参照」と書く。
 3. 決めたことを `docs/status/decisions.md` に追記する。レビュー担当が「繰り返し見かける問題」を報告したら、`docs/process/lessons.md` に追記する。
 4. 最新の週次報告（`gh issue list --label report --state all --limit 1`）から7日以上たっていたら、`docs/process/workflow.md` の「週次報告」の形でIssueを作る。
 5. `docs/status/` と `docs/process/lessons.md` の更新だけは、PRを通さず main に直接コミットしてプッシュしてよい。それ以外の変更は必ずPRを通す。
