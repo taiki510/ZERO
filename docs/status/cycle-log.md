@@ -19,3 +19,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | なし | architect×4（#78〜#81）、devops（#94） | なし | run-costs.md | PR #96〜#100 が出た。起動数の上限6に近く、リスクAの3者レビュー（12件）は次の周。ADR 0012 の番号が4件で重なる（取り込む順に振り直す）。作業コピーの一部は残っている |
 | 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | なし | code-reviewer×2、security-reviewer×2、clinical-safety-reviewer×2（#96・#97） | 判断待ち1件（#96 の閲覧 fail-closed と NFR-045） | run-costs.md | #96・#97 は3者とも要修正。次の周で architect に直させる。CIの結果はトークン権限不足で読めなかった |
 | 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | なし | architect×2（#96・#97 修正）、code-reviewer×2・security-reviewer・clinical-safety-reviewer（#98、#100） | なし | run-costs.md | #96・#97 は修正済みで再レビュー待ち。#98・#100 は要修正。#99 は次の周。CIの結果は権限不足で読めない |
+| 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | なし | architect×2（#98・#96 修正）、devops（#100 修正）、code・security・clinical-safety（#96 再レビュー） | なし | run-costs.md | #96 は code・security 承認、clinical-safety 要修正→修正済み。#98・#100 も修正済みで再レビュー待ち。起動数の上限6に達した。CIの結果は権限不足で読めない |
