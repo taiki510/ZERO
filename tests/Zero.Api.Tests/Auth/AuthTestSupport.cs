@@ -1,0 +1,341 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Zero.Modules.Tenancy;
+
+namespace Zero.Api.Tests.Auth;
+
+// 認証（#83、リスクA）の受入テストの共通部分。実装より先に、実装者とは別に書いている。
+// 設計メモ（認証の docs/specs/）はまだない。ここに置いた「仮定」は、web-shell.md 2.1・3節、tenant-isolation.md 3.3節、
+// ADR-0005 に書かれた形を採り、書かれていない部分だけを最小限に仮定したもの。#83 の設計で決まったら、この1か所を直す。
+// 架空のデータだけを使う（試験 太郎、kakuu-01 など）。
+
+/// <summary>#83 の設計で確定したら直す、APIの形の仮定。試験の本体はこの定数だけを通して呼ぶ。</summary>
+public static class AuthApi
+{
+    // web-shell.md 3節で確定している形（ただしログインは tenant-isolation.md 3.3節のとおり医療機関コードも受け取る）
+    public const string Session = "/api/auth/session";
+    public const string Login = "/api/auth/login";
+
+    // web-shell.md 3節の「例」。ロックを知らせるAPI
+    public const string Lock = "/api/auth/lock";
+
+    // web-shell.md 3節の必須事項2が「ログアウトのAPI」と書くだけで、パスは決まっていない（仮定）
+    public const string Logout = "/api/auth/logout";
+
+    // 以下はすべて設計メモになく、推測した（最終報告に列挙する）
+    public const string ChangePassword = "/api/auth/password";
+    public const string EnrollSecondFactor = "/api/auth/second-factor";
+    public const string SetupStatus = "/api/setup/status";
+    public const string SetupInitialAdmin = "/api/setup/initial-admin";
+
+    public static string AdminResetPassword(string userId) => $"/api/admin/users/{Uri.EscapeDataString(userId)}/password-reset";
+
+    /// <summary>偽造リクエスト対策：応答の Set-Cookie で渡る要求用トークンの Cookie 名と、返すヘッダー名（仮定。SPA の定番の形）。</summary>
+    public const string AntiforgeryCookie = "XSRF-TOKEN";
+    public const string AntiforgeryHeader = "X-XSRF-TOKEN";
+
+    /// <summary>
+    /// 認証なしで応答してよいエンドポイント（NFR-001 の3）。死活確認など患者情報を含まないものだけ。
+    /// 実装側にも同じ一覧がコードとして明示されること（受入条件3）。
+    /// </summary>
+    public static readonly IReadOnlySet<string> AnonymousAllowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "GET /healthz",
+        "GET /api/system/status",
+        $"GET {Session}", // 未ログインには 401 を返すだけ
+        $"POST {Login}",
+        $"POST {Logout}", // 未ログインなら何もしない
+        $"GET {SetupStatus}",
+        $"POST {SetupInitialAdmin}", // 初期の管理者がいないときだけ通る（NFR-060 の1）
+    };
+
+    /// <summary>ロック中でも呼べる認証の入口。業務のAPIはこれ以外のすべて。</summary>
+    public static readonly IReadOnlySet<string> AllowedWhileLocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        $"GET {Session}", $"POST {Login}", $"POST {Logout}", $"POST {Lock}",
+    };
+}
+
+public sealed record TestTenant(Guid Id, string Code, string DisplayName);
+
+/// <summary>架空の利用者。<see cref="SecondFactorSecret"/> は2つ目の要素（ワンタイムコード）の共有鍵。</summary>
+public sealed record TestUser(TestTenant Tenant, string UserId, string DisplayName, string Password, byte[] SecondFactorSecret, bool IsAdmin);
+
+public sealed record AuditRow(string Action, string? SubjectUserId, string Body);
+
+/// <summary>端末の時計の代わり。認証・セッション・ロックの時間は DI の <see cref="TimeProvider"/> から取る前提（仮定）。</summary>
+public sealed class FakeClock : TimeProvider
+{
+    private DateTimeOffset _now = new(2026, 12, 2, 9, 0, 0, TimeSpan.Zero);
+    public override DateTimeOffset GetUtcNow() => _now;
+    public void Advance(TimeSpan by) => _now += by;
+}
+
+/// <summary>ログの出力を集める（NFR-004 の2：パスワードがログに出ない）。</summary>
+public sealed class LogSink : ILoggerProvider
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
+    public IReadOnlyCollection<string> Lines => _lines.ToArray();
+    public ILogger CreateLogger(string categoryName) => new Sink(categoryName, _lines);
+    public void Dispose() { }
+
+    private sealed class Sink(string category, System.Collections.Concurrent.ConcurrentQueue<string> lines) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            lines.Enqueue($"{category}: {formatter(state, exception)} {exception}");
+    }
+}
+
+/// <summary>RFC 6238 のワンタイムコード（30秒、6桁、HMAC-SHA1）。試験が自前で作る。</summary>
+public static class Totp
+{
+    public static string Code(byte[] secret, DateTimeOffset at)
+    {
+        var step = at.ToUnixTimeSeconds() / 30;
+        Span<byte> counter = stackalloc byte[8];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(counter, step);
+        var hash = CryptographicOperations.HmacData(HashAlgorithmName.SHA1, secret, counter);
+        var offset = hash[^1] & 0x0F;
+        var binary = ((hash[offset] & 0x7F) << 24) | (hash[offset + 1] << 16) | (hash[offset + 2] << 8) | hash[offset + 3];
+        return (binary % 1_000_000).ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+    }
+}
+
+/// <summary>
+/// ブラウザの代わり。Cookie を自分で保つので、「再読み込み」「別のタブ」（同じ入れ物で呼び直す）と、
+/// 「Cookie の値を別の端末に持ち出す」（<see cref="CopyCookies"/>）を区別して試せる。
+/// </summary>
+public sealed class Browser
+{
+    private readonly HttpClient _client;
+    private readonly Dictionary<string, string> _jar;
+
+    public Browser(HttpClient client, IDictionary<string, string>? cookies = null)
+    {
+        _client = client;
+        _jar = cookies is null ? [] : new Dictionary<string, string>(cookies);
+    }
+
+    public IReadOnlyDictionary<string, string> Cookies => _jar;
+
+    /// <summary>いまの Cookie をそのまま持った別のブラウザ（盗まれた Cookie の再利用を試す）。</summary>
+    public Browser CopyCookies() => new(_client, _jar);
+
+    /// <summary>同じ入れ物（HTTP クライアント）で、指定した Cookie だけを持つ別のブラウザ。</summary>
+    public Browser WithCookies(IDictionary<string, string> cookies) => new(_client, cookies);
+
+    /// <param name="antiforgeryToken">ヘッダーに付けるトークンを指定の値にする（別のブラウザのトークンを付ける試験）。</param>
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool withAntiforgery = true, string? antiforgeryToken = null)
+    {
+        using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+        if (_jar.Count > 0) request.Headers.Add("Cookie", string.Join("; ", _jar.Select(kv => $"{kv.Key}={kv.Value}")));
+        if (antiforgeryToken is not null) request.Headers.Add(AuthApi.AntiforgeryHeader, antiforgeryToken);
+        else if (withAntiforgery && _jar.TryGetValue(AuthApi.AntiforgeryCookie, out var token)) request.Headers.Add(AuthApi.AntiforgeryHeader, token);
+        if (body is not null) request.Content = JsonContent.Create(body);
+
+        var response = await _client.SendAsync(request, TestContext.Current.CancellationToken);
+        foreach (var setCookie in response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [])
+        {
+            var pair = setCookie.Split(';', 2)[0];
+            var eq = pair.IndexOf('=', StringComparison.Ordinal);
+            if (eq <= 0) continue;
+            var name = pair[..eq].Trim();
+            var value = pair[(eq + 1)..].Trim();
+            var expired = setCookie.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase)
+                          || setCookie.Contains("max-age=0", StringComparison.OrdinalIgnoreCase);
+            if (value.Length == 0 || expired) _jar.Remove(name); else _jar[name] = value;
+        }
+
+        return response;
+    }
+
+    public Task<HttpResponseMessage> GetAsync(string path) => SendAsync(HttpMethod.Get, path);
+
+    public Task<HttpResponseMessage> PostAsync(string path, object? body = null) => SendAsync(HttpMethod.Post, path, body ?? new { });
+
+    /// <summary>偽造リクエスト対策の要求用トークンを受け取る（未ログインの GET /api/auth/session への応答で渡る、という仮定）。</summary>
+    public async Task VisitAsync() => (await GetAsync(AuthApi.Session)).Dispose();
+
+    public async Task<HttpResponseMessage> LoginAsync(TestUser user, DateTimeOffset now, string? password = null, string? code = null)
+    {
+        if (!_jar.ContainsKey(AuthApi.AntiforgeryCookie)) await VisitAsync();
+        return await PostAsync(AuthApi.Login, LoginBody(user, now, password, code));
+    }
+
+    public static object LoginBody(TestUser user, DateTimeOffset now, string? password = null, string? code = null) => new
+    {
+        tenantCode = user.Tenant.Code,
+        userId = user.UserId,
+        password = password ?? user.Password,
+        secondFactorCode = code ?? Totp.Code(user.SecondFactorSecret, now),
+    };
+}
+
+/// <summary>
+/// 試験ごとに、使い捨てのDBでアプリを起動し、架空の医療機関・利用者を用意する。
+/// 利用者の作成・監査ログの読み出し・設定の変更は、設計メモがないので <see cref="NotYetDesigned(string)"/> で止めてある。
+/// #83 の実装担当が、設計に合わせて下の「接ぎ目」だけを実装する。試験の本体は直さない。
+/// </summary>
+public abstract class AuthTestBase : IAsyncLifetime
+{
+    protected const string Password = "Kakuu-Pass-2026x";
+
+    /// <summary>誤ったパスワード（架空）。名前は秘密情報の検査に値として読まれない短いものにしている。</summary>
+    protected const string Wrong = "Kakuu-Pass-wrong9";
+
+    /// <summary>新しいパスワード（架空）。</summary>
+    protected const string NewOne = "Kakuu-Pass-new2027";
+
+    private ZeroApiFactory _root = null!;
+    private WebApplicationFactory<Program> _app = null!;
+
+    protected static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    protected FakeClock Clock { get; } = new();
+
+    protected LogSink Logs { get; } = new();
+
+    /// <summary>プールの上限を小さくした起動にしたい試験が上書きする（#104 の引き継ぎ1）。</summary>
+    protected virtual string? ConnectionStringSuffix => null;
+
+    protected ZeroApiFactory Root => _root;
+
+    protected IServiceProvider Services => _app.Services;
+
+    public async ValueTask InitializeAsync()
+    {
+        _root = new ZeroApiFactory();
+        await _root.InitializeAsync();
+        _app = _root.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton<TimeProvider>(Clock);
+            });
+            builder.ConfigureServices(services => services.AddLogging(logging => logging.AddProvider(Logs)));
+            if (ConnectionStringSuffix is { } suffix)
+                builder.UseSetting("ConnectionStrings:Zero", _root.Database.ConnectionString + suffix);
+        });
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.DisposeAsync();
+        await _root.DisposeAsync();
+        GC.SuppressFinalize(this);
+    }
+
+    protected Browser NewBrowser() =>
+        new(_app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false }));
+
+    /// <summary>架空の医療機関を作る（運用者のコマンド。実在する）。</summary>
+    protected async Task<TestTenant> CreateTenantAsync(string code, string name)
+    {
+        using var warmUp = _app.CreateClient(); // 起動して移行を当てる
+        var id = await TenancyModule.CreateTenantAsync(_root.Database.OwnerConnectionString, TenantCode.Parse(code), name, Ct);
+        return new TestTenant(id.Value, code, name);
+    }
+
+    /// <summary>利用者IDから決まる、再現できる共有鍵（乱数の種を固定する）。</summary>
+    protected static byte[] SecretFor(string userId)
+    {
+        var random = new Random(BitConverter.ToInt32(SHA256.HashData(Encoding.UTF8.GetBytes(userId)), 0));
+        var secret = new byte[20];
+        random.NextBytes(secret);
+        return secret;
+    }
+
+    // ---- 接ぎ目（設計メモなし。#83 の実装担当が設計に合わせて実装する） ----
+
+    /// <summary>利用者を作る。<paramref name="enrolSecondFactor"/> が false なら、2つ目の要素は未登録。</summary>
+    protected virtual Task<TestUser> CreateUserAsync(TestTenant tenant, string userId, string displayName, bool isAdmin = false, bool enrolSecondFactor = true) =>
+        NotYetDesigned<TestUser>("利用者の作成（管理APIか所有者の接続）");
+
+    /// <summary>その医療機関の監査ログ（auth の連鎖）の記録。</summary>
+    protected virtual Task<IReadOnlyList<AuditRow>> ReadAuthAuditAsync(TestTenant tenant) =>
+        NotYetDesigned<IReadOnlyList<AuditRow>>("監査ログの読み出し（#86 の形）");
+
+    /// <summary>医療機関ごとの設定（auth.lockout_failure_count、auth.lockout_duration、auth.idle_lock_after）を変える。</summary>
+    protected virtual Task SetTenantSettingAsync(TestTenant tenant, string key, string value) =>
+        NotYetDesigned("医療機関ごとの設定の変更（tenant-settings.md の認証の項目。T-11 で定義される）");
+
+    /// <summary>DB に保存されたパスワードの値（ハッシュ）をそのまま返す。</summary>
+    protected virtual Task<string> ReadStoredPasswordAsync(TestUser user) =>
+        NotYetDesigned<string>("保存されたパスワードの値の読み出し");
+
+    /// <summary>利用者の表の行数（初期の管理者を作る前は 0）。</summary>
+    protected virtual Task<long> CountUsersAsync() =>
+        NotYetDesigned<long>("利用者の表の行数");
+
+    protected static Task NotYetDesigned(string what) =>
+        throw new NotImplementedException($"設計メモがまだない：{what}。#83 の設計で決まったら実装する。");
+
+    protected static Task<T> NotYetDesigned<T>(string what) =>
+        throw new NotImplementedException($"設計メモがまだない：{what}。#83 の設計で決まったら実装する。");
+
+    // ---- 判定の部品 ----
+
+    protected static async Task<JsonNode?> JsonOf(HttpResponseMessage response)
+    {
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        try
+        {
+            return JsonNode.Parse(text);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 業務画面に進める応答ではない。401・403・423、または「ロック中」と分かる 200（locked が true で、権限などを含まない）。
+    /// web-shell.md 3節の必須事項1「ロック中と分かる応答、または 401」。
+    /// </summary>
+    protected static async Task AssertNotWorkspaceAsync(HttpResponseMessage response, string because)
+    {
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.Locked) return;
+        var json = await JsonOf(response);
+        var lockedMarker = json is JsonObject o && o["locked"]?.GetValue<bool>() == true
+                           && o["permissions"] is null && o["displayName"] is null;
+        Assert.True(response.IsSuccessStatusCode && lockedMarker, $"業務画面に進めてはいけない応答（{because}）：{(int)response.StatusCode}");
+    }
+
+    protected static async Task AssertWorkspaceAsync(HttpResponseMessage response, TestUser user)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var json = await JsonOf(response);
+        Assert.Equal(user.UserId, json?["userId"]?.GetValue<string>());
+        Assert.NotEqual(true, json?["locked"]?.GetValue<bool>());
+    }
+
+    /// <summary>登録されたエンドポイントのうち、認証なしで応答してよい一覧と認証の入口を除いたもの（業務のAPI）。</summary>
+    protected IEnumerable<(string Method, string Pattern)> BusinessEndpoints() =>
+        Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>().Endpoints
+            .OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .SelectMany(TenantIsolation.ApiIsolationHarnessTests.EndpointKeys)
+            .Where(key => !AuthApi.AnonymousAllowed.Contains(key) && !AuthApi.AllowedWhileLocked.Contains(key))
+            .Where(key => key.Contains("/api/", StringComparison.Ordinal) && !key.Contains("{**path}", StringComparison.Ordinal))
+            .Select(key =>
+            {
+                var parts = key.Split(' ', 2);
+                return (parts[0], parts[1]);
+            });
+
+    /// <summary>ルートの引数を、どこにも存在しない架空のIDで埋めて、実際に呼べるパスにする。</summary>
+    protected static string Concretize(string pattern) =>
+        System.Text.RegularExpressions.Regex.Replace(pattern, @"\{[^}]+\}", "d0000000-0000-4000-8000-0000000000d0");
+
+    protected static HttpMethod MethodOf(string method) => method == "*" ? HttpMethod.Get : new HttpMethod(method);
+}
