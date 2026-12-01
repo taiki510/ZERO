@@ -8,3 +8,7 @@
 - .NET 10 の公式コンテナイメージに Debian 版はない。実行用イメージの作り方は ADR-0001 を参照。
 - テストはテストごとに使い捨てのDBを作る（`tests/Zero.Api.Tests/TestDatabase.cs`）。共有のDBにデータを残すテストを書かない。
 - xUnit v3 の非同期呼び出しには `TestContext.Current.CancellationToken` を渡す（渡さないと解析器の警告がエラーになる）。
+
+## 関門
+
+- EF Core が生成する移行の `*.Designer.cs` は先頭に `#pragma warning disable 612, 618` を含み、`gate-guard` が警告抑制として検知する。#19 で直るまでは、生成ファイルからこの1行を消して通す（PR #14 の方法）。
