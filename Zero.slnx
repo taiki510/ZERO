@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Zero.Api/Zero.Api.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/">
+    <Project Path="src/Modules/Zero.Modules.Platform/Zero.Modules.Platform.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Zero.Api.Tests/Zero.Api.Tests.csproj" />
+  </Folder>
+</Solution>

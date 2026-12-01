@@ -1,0 +1,123 @@
+# 自動検査（関門）。この定義を変更できるのは基盤担当だけで、変更には独立レビューと gate-change-approved ラベルが要る。
+# 外部アクションはコミットのハッシュで、コンテナはダイジェストで固定する。更新は Dependabot の PR で行う。
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  backend:
+    name: バックエンド（ビルド・テスト）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+        env:
+          POSTGRES_USER: zero
+          POSTGRES_PASSWORD: zero_ci
+          POSTGRES_DB: zero
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U zero -d zero"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      ZERO_TEST_DB: Host=localhost;Port=5432;Username=zero;Password=zero_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: 復元（ロックファイル固定・脆弱性検査）
+        run: dotnet restore --locked-mode
+      - name: ビルド（警告はエラー）
+        run: dotnet build --no-restore -c Release
+      - name: テスト
+        run: dotnet test --no-build -c Release
+
+  frontend:
+    name: 画面（lint・型検査・テスト・ビルド）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.node-version
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: 依存部品の脆弱性検査
+        run: npm audit --audit-level=high
+      - run: npm run check
+
+  container:
+    name: コンテナ（ビルド・部品表）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: イメージのビルド
+        run: docker build -f deploy/Dockerfile -t zero:ci .
+      - name: 部品表（SBOM）の作成
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: zero:ci
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+          upload-artifact: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom.cdx.json
+          retention-days: 90
+
+  secrets:
+    name: 秘密情報の混入検査
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: >-
+          docker run --rm -v "$PWD:/repo" -w /repo
+          zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git --redact --exit-code 1 .
+
+  gate-guard:
+    name: 関門の変更検知
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: 関門のファイル変更・テストの削除や無効化を検知する
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'gate-change-approved') }}
+        run: scripts/gate-guard.sh "$BASE_SHA" "$APPROVED"

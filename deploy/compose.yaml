@@ -1,0 +1,36 @@
+# 開発用の構成。架空データ専用で、ここにある資格情報は手元の開発DB専用（秘密情報ではない）。
+name: zero
+
+services:
+  db:
+    image: postgres:17-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    environment:
+      POSTGRES_USER: zero
+      POSTGRES_PASSWORD: zero_dev
+      POSTGRES_DB: zero
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - zero-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zero -d zero"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    environment:
+      ConnectionStrings__Zero: "Host=db;Port=5432;Database=zero;Username=zero;Password=zero_dev"
+      Database__MigrateOnStartup: "true"
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  zero-db:

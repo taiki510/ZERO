@@ -1,0 +1,55 @@
+# ZERO（OSS電子カルテ・仮称）
+
+一般内科・糖尿病内科を重点とする医科無床診療所に向けて、OSSの電子カルテと診療支援基盤を試作するプロジェクト。構想と方針の正本はオーナーのNotionにあり、要点を `docs/vision/README.md` に写してある。
+
+既存のOSS電子カルテ「OpenEMR」とは関係がない。そのコードも使わない（手元のフォルダ名が同じなのは、作業名を決める前に作ったため）。
+
+このリポジトリは、AIエージェントの組織（PMと役割ごとの担当）が、オーナーの承認を待たずに開発する。オーナー（GitHub: taiki510）は方針を決め、週次報告を読み、判断待ちに答える。
+
+## 最初に読むもの
+
+- 開発の進め方と役割：`docs/process/workflow.md`
+- 決裁権限（自分で決めてよいこと、オーナーが決めること）：`docs/process/authority.md`
+- 完了の定義：`docs/process/definition-of-done.md`
+- 現在の状況：`docs/status/STATUS.md`、ロードマップ：`docs/status/ROADMAP.md`
+- 設計判断の記録：`docs/adr/`
+
+## 必ず守ること
+
+1. 架空のデータだけを使う。実在の患者・医療機関・職員の情報を、コード・テスト・文書・ログ・チケットに入れない。
+2. 秘密情報（パスワード、APIキー、トークン）をリポジトリに入れない。`deploy/compose.yaml` などにある開発用DBの資格情報は、手元の開発DB専用の値なので例外。
+3. 関門を弱めない。テストの削除・スキップ・期待値の緩和、警告や型検査の抑制、CIや関門の設定の変更は、理由を記録して独立レビューを受ける。CIでは `scripts/gate-guard.sh` が検知し、`gate-change-approved` ラベルがないと通らない。
+4. このリポジトリの外に手を出さない。他のリポジトリ、GitHubのリポジトリ設定（公開範囲を含む）、外部サービスへの登録・問い合わせ・支払いは行わない。必要ならオーナーの判断待ちに積む。
+5. Notionの方針と食い違う変更はしない。方針を変えるべきだと考えたら、判断待ちに積む（`docs/process/authority.md`）。
+
+## 言葉
+
+- 文書、チケット、PR、報告、コミットメッセージの本文は日本語で書く。専門用語は初出で短く説明し、普通の言葉で書く。
+- コード上の識別子、ブランチ名、ファイル名は英語。
+- コミットメッセージの末尾には `Co-Authored-By: Claude <noreply@anthropic.com>` を付ける。
+
+## 技術構成（詳細は `docs/adr/`）
+
+- バックエンド：C# / ASP.NET Core（.NET 10 LTS）、EF Core + Npgsql、PostgreSQL 17
+- 画面：React + TypeScript。Viteで静的にビルドし、ASP.NET Core が同じオリジンで配信する
+- 配布：Debian 13 を土台にしたコンテナ（`deploy/Dockerfile`）
+- 構成：モジュール分割型モノリス。モジュールは `src/Modules/Zero.Modules.<名前>/` に置き、DBのスキーマもモジュールごとに分ける
+
+## よく使うコマンド
+
+- まとめて確認（CIと同じ検査）：`scripts/verify.sh`（コンテナも含めるなら `--full`）
+- 開発用DBの起動：`docker compose -f deploy/compose.yaml up -d --wait db`
+- バックエンド：`dotnet build` / `dotnet test`（テストはDBが要る。接続先は環境変数 `ZERO_TEST_DB`、未設定なら開発用DB）
+- 画面：`cd web && npm ci && npm run check`
+- DBスキーマの移行ファイルを作る：`dotnet ef migrations add <名前> --project src/Modules/Zero.Modules.<名前> --startup-project src/Modules/Zero.Modules.<名前> --output-dir Migrations`
+- `dotnet` が見つからないときは `export PATH="$HOME/.dotnet:$PATH"`（オーナーのMacでは .NET SDK をホームフォルダに入れている）
+
+## コードの決まり
+
+- nullable参照型を有効にし、警告はエラーとして扱う（`Directory.Build.props`）。
+- 患者ID、用量、単位、記録の状態のように取り違えると危ない値は、専用の型とDBの制約で表す。素の string や decimal で受け渡さない。
+- 外部からの入力は境界で検証する。認可はすべてのリクエストで、患者単位・操作単位に確かめる。
+- ログに患者情報を出さない。
+- モジュールの中身は `internal` にし、他のモジュールからは公開した型とメソッドだけを使う。他のモジュールのテーブルを直接読み書きしない。
+- 依存部品を増やす前に、標準機能で足りないかを確かめる。追加するときは理由をPRに書く。版は `Directory.Packages.props` と `web/package.json` で固定する。
+- テストは、受入条件のどれを確かめるものかが名前から分かるように書く。

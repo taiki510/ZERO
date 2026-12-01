@@ -1,0 +1,1 @@
+^(\.github/|\.claude/settings\.json$|\.claude/hooks/|\.claude/agents/|\.claude/skills/|Directory\.Build\.props$|\.editorconfig$|global\.json$|scripts/verify\.sh$|scripts/gate-guard\.sh$|scripts/protected-paths\.regex$|web/\.oxlintrc\.json$|web/tsconfig[^/]*\.json$|web/vite\.config\.ts$)

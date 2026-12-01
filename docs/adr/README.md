@@ -1,0 +1,36 @@
+# 設計判断の記録（ADR）
+
+後から「なぜこうしたのか」を知りたくなる判断を残す。決定済みのことは、見直す条件を満たさない限り蒸し返さない。
+
+## 一覧
+
+| 番号 | 題 | 状態 | 出どころ |
+| --- | --- | --- | --- |
+| [0001](0001-technology-stack.md) | 試作の技術構成 | 採用 | Notion 04・09（オーナー決定） |
+| [0002](0002-modular-monolith.md) | モジュール分割型モノリスとモジュールの境界 | 採用 | Notion 04・10、境界の細部はM0で追加 |
+| [0003](0003-business-model-as-source-of-truth.md) | 業務データモデルを正本とし、FHIR / JP Core は境界で変換する | 採用 | Notion 04 |
+| [0004](0004-multi-tenant-single-codebase.md) | 医療機関単位のデータ分離と単一のコード | 採用 | Notion 02・04・09 |
+| [0005](0005-network-exposure-and-authentication.md) | 公開範囲と認証の方式 | 採用 | Notion 04・10 |
+| [0006](0006-receipt-computer-integration.md) | レセコンは連携し、診療報酬計算は作らない | 採用 | Notion 03・04 |
+| [0007](0007-clinical-support-layer-and-samd-boundary.md) | 診療支援層の二段の接続と、医療機器に当たりうる機能の分離 | 採用 | Notion 04・06・09 |
+| [0008](0008-ai-agent-development-organization.md) | AIエージェントの組織による開発と決裁権限 | 採用 | 2026-12-01 オーナー決定 |
+| [0009](0009-development-environment-and-ci.md) | 開発環境と自動検査の基本構成 | 採用 | M0で決定 |
+
+## 書き方
+
+ファイル名は `NNNN-<英語の短い名前>.md`。次の見出しで書く（Notion 09 の意思決定記録の項目に合わせている）。
+
+```
+# ADR-NNNN 題
+- 状態：提案 / 採用 / 置き換え済み（ADR-xxxx）
+- 日付：
+- 決定者：オーナー / AI（決裁権限の区分）
+## 背景（論点）
+## 選択肢
+## 決定
+## 根拠
+## 影響
+## 見直す条件
+```
+
+既存のADRを覆すときは新しいADRを書き、元のADRの状態を「置き換え済み」にする。Notionの方針を覆すことになる場合は、ADRを書く前にオーナーの判断待ちにする。

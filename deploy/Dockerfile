@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+#
+# 実行用イメージは構想どおり Debian 13（trixie）を土台にする。
+# .NET 10 の公式イメージには Debian 版がないため、公式の ASP.NET Core 実行環境イメージ（Ubuntu 版）から
+# dotnet 本体だけを取り出して載せる（docs/adr/0001-technology-stack.md）。
+# すべての土台イメージはダイジェストで固定し、更新は Dependabot の PR で行う。
+
+FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json web/.npmrc ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS build
+WORKDIR /src
+COPY global.json Directory.Build.props Directory.Packages.props ./
+COPY src/ src/
+RUN dotnet restore src/Zero.Api/Zero.Api.csproj --locked-mode
+RUN dotnet publish src/Zero.Api/Zero.Api.csproj -c Release -o /app --no-restore
+COPY --from=web /src/web/dist /app/wwwroot
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21 AS dotnet-runtime
+
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates libicu76 libssl3t64 tzdata \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=dotnet-runtime /usr/share/dotnet /usr/share/dotnet
+RUN ln -s /usr/share/dotnet/dotnet /usr/bin/dotnet \
+    && groupadd --system --gid 1654 app \
+    && useradd --system --uid 1654 --gid app --no-create-home --shell /usr/sbin/nologin app
+ENV ASPNETCORE_HTTP_PORTS=8080 \
+    DOTNET_RUNNING_IN_CONTAINER=true
+WORKDIR /app
+COPY --from=build /app ./
+USER app
+EXPOSE 8080
+ENTRYPOINT ["dotnet", "Zero.Api.dll"]
