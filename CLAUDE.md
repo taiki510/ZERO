@@ -26,7 +26,7 @@
 
 - 文書、チケット、PR、報告、コミットメッセージの本文は日本語で書く。専門用語は初出で短く説明し、普通の言葉で書く。
 - コード上の識別子、ブランチ名、ファイル名は英語。
-- コミットメッセージの末尾には `Co-Authored-By: Claude <noreply@anthropic.com>` を付ける。
+- コミットメッセージの末尾には `Co-Authored-By: Claude <noreply@anthropic.com>` を付ける（`Claude Opus 5.5` のようにモデル名を入れてもよい）。
 
 ## 技術構成（詳細は `docs/adr/`）
 
@@ -42,7 +42,7 @@
 - バックエンド：`dotnet build` / `dotnet test`（テストはDBが要る。接続先は環境変数 `ZERO_TEST_DB`、未設定なら開発用DB）
 - 画面：`cd web && npm ci && npm run check`
 - DBスキーマの移行ファイルを作る：`dotnet ef migrations add <名前> --project src/Modules/Zero.Modules.<名前> --startup-project src/Modules/Zero.Modules.<名前> --output-dir Migrations`
-- `dotnet` が見つからないときは `export PATH="$HOME/.dotnet:$PATH"`（オーナーのMacでは .NET SDK をホームフォルダに入れている）
+- `dotnet` が見つからないときは `export PATH="$HOME/.dotnet:$PATH"`（仮想マシンでは `scripts/host/setup-dev.sh` が .NET SDK をホームフォルダに入れ、`~/.profile` でパスを通す）
 
 ## コードの決まり
 

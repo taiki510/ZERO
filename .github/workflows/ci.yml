@@ -1,12 +1,15 @@
-# 自動検査（関門）。この定義を変更できるのは基盤担当だけで、変更には独立レビューと gate-change-approved ラベルが要る。
+# 自動検査（関門）：ビルド・テスト・コンテナ。この定義を変更できるのは基盤担当だけで、変更には独立レビューと gate-change-approved ラベルが要る。
+# 文書だけの変更では動かない（秘密情報の検査は secrets.yml、関門の変更検知は gate-guard.yml で常に動く）。
+# 実行先はリポジトリ変数 CI_RUNS_ON で切り替える（例：["self-hosted","linux","x64","zero"]）。未設定なら GitHub のホストランナー（ADR-0010）。
 # 外部アクションはコミットのハッシュで、コンテナはダイジェストで固定する。更新は Dependabot の PR で行う。
 name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths-ignore: ["docs/**", "**/*.md"]
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
 
 permissions:
   contents: read
@@ -22,7 +25,7 @@ env:
 jobs:
   backend:
     name: バックエンド（ビルド・テスト）
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     services:
       postgres:
@@ -31,15 +34,14 @@ jobs:
           POSTGRES_USER: zero
           POSTGRES_PASSWORD: zero_ci
           POSTGRES_DB: zero
+        # ホスト側のポートは空いているものを自動で割り当てる（同じ端末で複数のジョブが動いても衝突しない）
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U zero -d zero"
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30
-    env:
-      ZERO_TEST_DB: Host=localhost;Port=5432;Username=zero;Password=zero_ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -50,11 +52,13 @@ jobs:
       - name: ビルド（警告はエラー）
         run: dotnet build --no-restore -c Release
       - name: テスト
+        env:
+          ZERO_TEST_DB: Host=localhost;Port=${{ job.services.postgres.ports['5432'] }};Username=zero;Password=zero_ci
         run: dotnet test --no-build -c Release
 
   frontend:
     name: 画面（lint・型検査・テスト・ビルド）
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     timeout-minutes: 15
     defaults:
       run:
@@ -71,19 +75,28 @@ jobs:
         run: npm audit --audit-level=high
       - run: npm run check
 
+  ops-scripts:
+    name: 運用のスクリプト（偽の claude で連続運転を試す）
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 連続運転の試験（scripts/pm-loop.sh・pm-cycle.sh・usage-check.sh。本物の claude は呼ばない）
+        run: scripts/host/test-pm-loop.sh
+
   container:
     name: コンテナ（ビルド・部品表）
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     timeout-minutes: 20
     needs: [backend, frontend]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: イメージのビルド
-        run: docker build -f deploy/Dockerfile -t zero:ci .
+        run: docker build -f deploy/Dockerfile -t "zero:ci-${{ github.run_id }}" .
       - name: 部品表（SBOM）の作成
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: zero:ci
+          image: zero:ci-${{ github.run_id }}
           format: cyclonedx-json
           output-file: sbom.cdx.json
           upload-artifact: false
@@ -92,32 +105,6 @@ jobs:
           name: sbom
           path: sbom.cdx.json
           retention-days: 90
-
-  secrets:
-    name: 秘密情報の混入検査
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: gitleaks
-        run: >-
-          docker run --rm -v "$PWD:/repo" -w /repo
-          zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-          git --redact --exit-code 1 .
-
-  gate-guard:
-    name: 関門の変更検知
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: 関門のファイル変更・テストの削除や無効化を検知する
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'gate-change-approved') }}
-        run: scripts/gate-guard.sh "$BASE_SHA" "$APPROVED"
+      - name: イメージの片付け（セルフホストランナーにイメージを溜めない）
+        if: always()
+        run: docker image rm -f "zero:ci-${{ github.run_id }}" || true
