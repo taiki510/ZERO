@@ -5,6 +5,12 @@
 # 終了コード: 0 = 検知なし、またはラベルあり / 1 = 検知してラベルなし /
 #             2 = 判定そのものに失敗（ラベルの有無にかかわらず通さない）
 # 試験は scripts/test-gate-guard.sh。
+#
+# 検査の限界：これは不注意で関門を弱める変更を止めるための、文字列による検査です。悪意ある変更を
+# すべて止めるものではありません。たとえば MSBuild のファイルは XML の文字参照（&#84; など）で
+# 設定の名前を隠せ、<Exec> で任意のコマンドを動かせます。PR の中でこのスクリプト自体を書き換える
+# こともできます（その変更は関門のファイルの変更として検知されますが、検知するのも書き換えた後の
+# スクリプトです）。悪意ある変更は、独立レビュー（コードとセキュリティ）で止める前提です。
 set -euo pipefail
 
 base="${1:?比較元のコミットを指定してください}"
@@ -54,12 +60,19 @@ while IFS= read -r -d '' status; do
   if [[ "$status" == R* ]] && is_test_path "$path" && ! is_test_path "$target"; then
     findings+=("テストファイルをテストの場所の外へ移動: ${path} -> ${target}")
   fi
+  # 種類の変更（ふつうのファイル → シンボリックリンクなど）。/dev/null を指すリンクに置き換えると、
+  # 事実上テストを消せる。
+  if [[ "$status" == T* ]] && is_test_path "$path"; then
+    findings+=("テストファイルの種類を変更（シンボリックリンクなど）: ${path}")
+  fi
 done <"$work/names"
 
 # ---- 2. 追加された行 ----
 # --text: .gitattributes の「*.cs -diff」などでバイナリ扱いにされても、行の差分を出させる。
 # --no-ext-diff・--no-textconv: .gitattributes や設定で差し込まれた外部の変換・差分ツールを使わない。
 # core.quotePath=true: 特殊な文字を含むファイル名は引用符で包まれ、移行ファイルの例外に一致しなくなる（厳しい側）。
+#   MSBuild のファイルかどうかの判定では、包まれた名前を取りこぼすと逆に緩い側に倒れるので、
+#   見出しの読み方を分けている（下の awk の「+++ 」の行を参照。#36 のレビュー）。
 git -c core.quotePath=true diff --text --no-ext-diff --no-textconv --no-color --find-renames \
   --src-prefix=a/ --dst-prefix=b/ -U0 "$base"...HEAD -- . >"$work/diff" \
   || fail_closed "差分を取り出せません"
@@ -78,11 +91,11 @@ git -c core.quotePath=true diff --text --no-ext-diff --no-textconv --no-color --
 # 行全体がこの文と完全に一致するときだけ外す。番号が違う・増えている・後ろに何かある行や、
 # ほかの場所のファイルは検知する。
 #
-# MSBuild のファイル（*.csproj・*.props・*.targets・*.rsp）の追加行は、別の検査のために
-# もう1つのファイルにも書き出す。
+# MSBuild のファイル（下の msbuild_regex。大文字小文字を区別しない）の追加行は、別の検査のために
+# もう1つのファイルにも書き出す。*.csproj.user は csproj の後に自動で読み込まれ、設定を上書きできる。
 ef_pragma_regex='^src/Modules/[^/]+/Migrations/[^/]+(\.Designer|ModelSnapshot)\.cs$'
 ef_nullable_regex='^src/Modules/[^/]+/Migrations/([0-9]{14}_[^/]+|[^/]+ModelSnapshot)\.cs$'
-msbuild_regex='\.(csproj|props|targets|rsp)$'
+msbuild_regex='\.(csproj|fsproj|vbproj|proj|props|targets|rsp|user|sln|slnx)$'
 : >"$work/added_msbuild"
 awk_rc=0
 EF_PRAGMA_RE="$ef_pragma_regex" EF_NULLABLE_RE="$ef_nullable_regex" MSBUILD_RE="$msbuild_regex" \
@@ -101,14 +114,14 @@ EF_PRAGMA_RE="$ef_pragma_regex" EF_NULLABLE_RE="$ef_nullable_regex" MSBUILD_RE="
         if (file ~ ENVIRON["EF_PRAGMA_RE"] && line ~ /^[ \t]*#pragma warning disable 612, 618[ \t]*$/) next
         if (file ~ ENVIRON["EF_NULLABLE_RE"] && line ~ /^#nullable disable[ \t]*$/) next
         print line
-        if (file ~ ENVIRON["MSBUILD_RE"]) print line > ENVIRON["MSBUILD_OUT"]
+        if (msbuild) print line > ENVIRON["MSBUILD_OUT"]
         next
       }
       if (c == "-") { if (oldleft <= 0) bad("ハンクの見出しより削除の行が多い"); oldleft--; next }
       if (c == "\\") next
       bad("ハンクの中に想定外の行がある")
     }
-    /^diff --git / { state = "hdr"; file = ""; next }
+    /^diff --git / { state = "hdr"; file = ""; msbuild = 0; next }
     state == "start" { bad("差分の先頭が diff --git でない") }
     state == "after" && /^\\/ { next }
     /^@@ / {
@@ -121,13 +134,34 @@ EF_PRAGMA_RE="$ef_pragma_regex" EF_NULLABLE_RE="$ef_nullable_regex" MSBUILD_RE="
     state == "after" { bad("ハンクの後に想定外の行がある") }
     # ここからは state == "hdr"（ファイルの見出し）
     /^Binary files / || /^GIT binary patch/ { bad("バイナリとして扱われた差分がある") }
-    /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
+    # 「+++ 」の見出しのファイル名。git は、空白を含む名前の末尾にタブを足し、特殊な文字（日本語を
+    # 含む）を含む名前は "b/..." のように引用符で包む。
+    #   file    = 移行ファイルの例外の判定用。包まれた名前は先頭の " が残り、例外に一致しない（厳しい側）。
+    #   msbuild = 包みと末尾のタブを外した名前の拡張子で判定する（取りこぼすと緩い側になるため）。
+    /^\+\+\+ / {
+      raw = substr($0, 5); sub(/\t$/, "", raw)
+      file = raw; sub(/^b\//, "", file)
+      name = raw; sub(/^"/, "", name); sub(/"$/, "", name); sub(/^b\//, "", name)
+      msbuild = (tolower(name) ~ ENVIRON["MSBUILD_RE"])
+      next
+    }
     { next }
     END {
       if (failed) exit 3
       if (state == "hunk" && (oldleft > 0 || newleft > 0)) bad("差分が途中で終わっている")
     }' <"$work/diff" >"$work/added" || awk_rc=$?
 [[ "$awk_rc" -eq 0 ]] || fail_closed "差分を解析できません（終了コード ${awk_rc}）"
+
+# NUL 文字を含む追加行。C# のコンパイラは BOM 付きの UTF-16 のソースを読むが、UTF-16 では ASCII の
+# 1文字ごとに NUL が挟まり、下の検査の正規表現がどれも一致しなくなる（#36 のレビュー）。ふつうの
+# テキストのソースに NUL は入らないので、あれば検知する（厳しい側）。「+」で始まる行は、追加行か
+# 「+++ 」の見出し（特殊な文字は引用符の中で \ooo になるので NUL を含まない）だけ。
+nul_bytes="$( { grep -a -e '^+' -- "$work/diff" || [[ $? -eq 1 ]]; } | LC_ALL=C tr -cd '\000' | wc -c)" \
+  || fail_closed "追加行の NUL 文字を数えられません"
+[[ "$nul_bytes" =~ ^[[:space:]]*[0-9]+[[:space:]]*$ ]] || fail_closed "追加行の NUL 文字を数えられません（${nul_bytes}）"
+if (( nul_bytes > 0 )); then
+  findings+=("NUL 文字を含む行を追加（UTF-16 などで保存したファイルは、抑制の記述が検査をすり抜けうる）")
+fi
 
 # detect <検査するファイル> <grep の追加の指定> <正規表現> <見つかったときの説明>
 # grep の終了コードは 0 = 見つかった、1 = 見つからない、それ以外 = 失敗。失敗は通さない側に倒す。
@@ -149,7 +183,9 @@ detect "$work/added" "" '#[[:space:]]*pragma[[:space:]]+warning[[:space:]]+disab
 detect "$work/added" "" '#[[:space:]]*nullable[[:space:]]+disable' "null 許容の検査を切る記述（#nullable disable）を追加"
 # MSBuild のファイルで、警告・解析・null 許容の強さを決める設定に触れる行。値が何でも検知する
 # （false や disable だけでなく、$(変数) を介した書き方もあるため）。名前は大文字小文字を区別しない。
-detect "$work/added_msbuild" "-i" '\b(Nullable|TreatWarningsAsErrors|CodeAnalysisTreatWarningsAsErrors|MSBuildTreatWarningsAsErrors|WarningsNotAsErrors|WarningsAsErrors|MSBuildWarningsAsMessages|MSBuildWarningsAsErrors|WarningLevel|RunAnalyzers|RunAnalyzersDuringBuild|RunAnalyzersDuringLiveAnalysis|RestorePackagesWithLockFile|EnableNETAnalyzers|EnforceCodeStyleInBuild|AnalysisLevel[A-Za-z]*|AnalysisMode[A-Za-z]*|CodeAnalysisRuleSet|GlobalAnalyzerConfigFiles|EditorConfigFiles|NuGetAudit[A-Za-z]*)\b|warnaserror|nowarn' "MSBuild のファイルで警告・解析・null 許容の設定を変更"
+# Import・ImportDirectoryBuildProps・CustomBefore/AfterMicrosoft* なども含める。対象外の拡張子の
+# ファイルを取り込んだり、ルートの Directory.Build.props を読まないようにしたりして、設定を外せるため。
+detect "$work/added_msbuild" "-i" '\b(Nullable|TreatWarningsAsErrors|CodeAnalysisTreatWarningsAsErrors|MSBuildTreatWarningsAsErrors|WarningsNotAsErrors|WarningsAsErrors|MSBuildWarningsAsMessages|MSBuildWarningsAsErrors|WarningLevel|RunAnalyzers|RunAnalyzersDuringBuild|RunAnalyzersDuringLiveAnalysis|RestorePackagesWithLockFile|EnableNETAnalyzers|EnforceCodeStyleInBuild|AnalysisLevel[A-Za-z]*|AnalysisMode[A-Za-z]*|CodeAnalysisRuleSet|GlobalAnalyzerConfigFiles|EditorConfigFiles|NuGetAudit[A-Za-z]*|Import[A-Za-z]*|CustomBeforeMicrosoft[A-Za-z]*|CustomAfterMicrosoft[A-Za-z]*|DirectoryBuild[A-Za-z]*Path|MSBuildProjectExtensionsPath)\b|warnaserror|nowarn' "MSBuild のファイルで警告・解析・null 許容の設定を変更"
 
 if [[ ${#findings[@]} -eq 0 ]]; then
   echo "関門を弱めうる変更はありません。"

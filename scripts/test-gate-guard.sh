@@ -185,6 +185,26 @@ G config --unset diff.fake.command
 begin
 printf 'ok\0\n%s\n' "$P" >"$T/repo/src_nul.cs"
 finish "NUL 文字を含むファイル（バイナリ扱い）の抑制も検知する" 1 false
+# utf16le <文字列>：BOM 付きの UTF-16LE で出す（ASCII だけを想定。iconv に頼らない）
+utf16le() {
+  local s="$1" i
+  printf '\xff\xfe'
+  for ((i = 0; i < ${#s}; i++)); do
+    if [[ "${s:i:1}" == $'\n' ]]; then printf '\n\0'; else printf '%s\0' "${s:i:1}"; fi
+  done
+}
+begin
+mkdir -p "$T/repo/src/Zero.Api"
+utf16le $'#pragma warning disable CS8602\n' >"$T/repo/src/Zero.Api/Utf16.cs"
+finish "UTF-16 で保存した .cs の #pragma warning disable も検知する" 1 false
+begin
+mkdir -p "$T/repo/src/Zero.Api"
+utf16le $'#nullable disable\n' >"$T/repo/src/Zero.Api/Utf16.cs"
+finish "UTF-16 で保存した .cs の #nullable disable も検知する" 1 false
+begin
+mkdir -p "$T/repo/src/Modules/Zero.Modules.Sample/Migrations"
+utf16le $'#nullable disable\n' >"$T/repo/$mig/20261201000000_Init.cs"
+finish "UTF-16 で保存した移行ファイルは、例外に当てはめずに検知する（厳しい側）" 1 false
 
 echo "== #nullable disable（#36） =="
 begin
@@ -249,6 +269,24 @@ begin
 put "src/Zero.Api/Patient.cs" 'var nullable = treatWarningsAsErrors;'
 finish "C# のコードの同じ名前の変数は検知しない（MSBuild のファイルだけが対象）" 0 false
 begin
+put "src/Zero.Api/Zero.Api.csproj.user" '    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>'
+finish "csproj.user（csproj の後に自動で読み込まれる）の設定の緩和は検知する" 1 false
+begin
+put "src/Zero.Api/Zero.Api.CSPROJ" '    <Nullable>disable</Nullable>'
+finish "拡張子が大文字の MSBuild のファイルも検知する" 1 false
+begin
+put "build/Extra.proj" '    <WarningsNotAsErrors>CS8602</WarningsNotAsErrors>'
+finish ".proj の設定の緩和は検知する" 1 false
+begin
+put "src/Zero.Api/Zero.Api.csproj" '  <Import Project="loose.xml" />'
+finish "csproj で別のファイルを取り込む Import は検知する" 1 false
+begin
+put "src/Zero.Api/Zero.Api.csproj" '    <ImportDirectoryBuildProps>false</ImportDirectoryBuildProps>'
+finish "csproj でルートの Directory.Build.props を読まない設定は検知する" 1 false
+begin
+put "src/Zero.Api/Zero.Api.csproj" '    <CustomAfterMicrosoftCommonTargets>loose.targets</CustomAfterMicrosoftCommonTargets>'
+finish "csproj の CustomAfterMicrosoft* は検知する" 1 false
+begin
 put "src/Zero.Api/Directory.Build.props" '<Project />'
 finish "入れ子の Directory.Build.props は検知する" 1 false
 begin
@@ -288,6 +326,27 @@ finish "空白・日本語・引用符を含むパスの抑制を検知する" 1
 begin
 put "src/Modules/Zero.Modules.サンプル/Migrations/20261201000000_Init.Designer.cs" "$P"
 finish "日本語を含むモジュールの移行ファイルは、例外に当てはめずに検知する（厳しい側）" 1 false
+# git は、空白を含む名前の見出しの末尾にタブを足し、日本語を含む名前は引用符で包む（#36 のレビュー）
+begin
+put "tests/Zero Foo.Tests/Zero.Foo.Tests.csproj" '    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>'
+finish "空白を含むパスの csproj の TreatWarningsAsErrors=false を検知する" 1 false
+begin
+put "src/Modules/Zero.Modules.日本/Zero.Modules.日本.csproj" '    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>'
+finish "日本語を含むパスの csproj の TreatWarningsAsErrors=false を検知する" 1 false
+begin
+put "src/日本 語/Zero.Api.csproj.user" '    <Nullable>disable</Nullable>'
+finish "空白と日本語を含むパスの csproj.user の Nullable=disable を検知する" 1 false
+begin
+put "src/日本 語/A.csproj" '    <ProjectReference Include="../B/B.csproj" />'
+finish "空白・日本語を含むパスの csproj でも、ふつうの変更は検知しない" 0 false
+begin
+put "tests/Zero.Api.Tests/Keep.cs" "// test"
+G add -A && G commit -q -m "keep test"
+keep_base="$(G rev-parse HEAD)"
+begin "$keep_base"
+rm "$T/repo/tests/Zero.Api.Tests/Keep.cs"
+ln -s /dev/null "$T/repo/tests/Zero.Api.Tests/Keep.cs"
+finish "テストファイルを /dev/null へのシンボリックリンクに置き換えたら検知する" 1 false "$keep_base"
 
 echo "== 見出しを偽る追加行（#36） =="
 begin
