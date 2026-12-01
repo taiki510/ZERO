@@ -233,6 +233,46 @@ raw "入れ子の sh -c と bash -c の中の \\ で崩した docker run も読�
   $'jobs:\n  a:\n    steps:\n      - run: |\n          sh -c "bash -c \x27d\\\\ocker run alpine:3\x27"'
 raw "docker の語を含まない複数語の引数を読み直しても、問題がなければ通る" 0 "" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: |\n          bash -c "echo hello world; ls -la"\n          echo "a b" \x27c d\x27'
+# 引数をつないでから読み直すコマンドに、崩した docker を1語の引数で渡す（PR #54 の再レビューの必須1）
+# join_case <名前> <run: | の中の1行>
+join_case() {
+  raw "$1" 1 "$docker_np" "$compose_ok" $'jobs:\n  a:\n    steps:\n      - run: |\n          '"$2"
+}
+join_case "eval に \\ で崩した docker を1語の引数で渡しても読む" 'eval d\\ocker run alpine:3'
+join_case "eval に単一引用符の中の \\ で崩した docker を1語の引数で渡しても読む" "eval 'd\\ocker' run alpine:3"
+join_case "eval に二重引用符の中の '' で崩した docker を1語の引数で渡しても読む" "eval \"do''cker\" run alpine:3"
+join_case "eval に \$'…' のまま崩した docker を1語の引数で渡しても読む" "eval \"\$'\\x64ocker'\" run alpine:3"
+join_case "ssh に \\ で崩した docker を1語の引数で渡しても読む" "ssh host 'd\\ocker' run alpine:3"
+join_case "sh -c の中の eval に崩した docker を1語の引数で渡しても読む" "sh -c \"eval 'd\\\\ocker' run alpine:3\""
+join_case "watch に崩した docker を1語の引数で渡しても読む" "watch -n 1 'd\\ocker' run alpine:3"
+join_case "xargs で bash -c に崩した docker を渡しても読む" "echo x | xargs bash -c 'd\\ocker run alpine:3'"
+join_case "env・nohup・timeout の後ろの eval に崩した docker を渡しても読む" "env A=1 nohup timeout 5 eval 'd\\ocker' run alpine:3"
+join_case "env・nohup・timeout の後ろの docker run も読む" "env A=1 nohup timeout 5 docker run alpine:3"
+join_case "echo の出力を bash に渡す形で崩した docker を1語の引数にしても読む" "echo 'd\\ocker' run alpine:3 | bash"
+join_case "崩さない eval の docker run も読む（比べるため）" "eval docker run alpine:3"
+raw "\\ や引用符を含む引数を読み直しても、docker がなければ通る" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          sed -e \x27s/\\.x/y/\x27 "it\x27s" a\\ b\n          eval "echo \x27a b\x27" \x27x\\y\x27'
+raw "eval に崩した docker を1語の引数で渡しても、同じ参照なら通る" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          eval \x27d\\ocker\x27 run --rm '"$gl"$' version'
+
+# 波かっこの展開（PR #54 の再レビューの推奨1）：展開はまねせず、引用符の外にあれば落とす
+brace="波かっこの展開"
+raw "波かっこの展開（{docker,run,x}）は落とす" 1 "$brace" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          {docker,run,alpine:3}'
+raw "bash -c に渡す波かっこの展開（{d\\\\ocker,run,x}）も落とす" 1 "$brace" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          bash -c "{d\\\\ocker,run,alpine:3}"'
+raw "語の途中の波かっこの展開（d{o,}cker）も落とす" 1 "$brace" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          d{o,}cker run alpine:3'
+raw "文字の範囲の波かっこの展開（{c..e}ocker）も落とす" 1 "$brace" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          {c..e}ocker run alpine:3'
+raw "docker の後ろの引数の波かっこの展開（docker {run,x} x）も落とす" 1 "$brace" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          docker {run,x} alpine:3'
+raw "eval に引用符で渡す波かっこ（\x27{docker,run,x}\x27）も、読み直すと展開されるので落とす" 1 "$brace" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          eval \x27{docker,run,alpine:3}\x27'
+raw "echo の出力を bash に渡す波かっこ（\x27{docker,run,x}\x27）も落とす" 1 "$brace" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          echo \x27{docker,run,alpine:3}\x27 | bash'
+raw "引用符の中の波かっこ（JSON）、\${…}・\${{ }}、数の範囲、docker と関係ない「,」の展開は通る" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          curl -d \x27{"a":1,"b":2}\x27 "{x,y}" \\{p,q\\} "${A,,}" ${B:-x} ${{ github.run_id }}\n          for i in {1..3}; do echo "$i"; done\n          cp a.txt{,.bak}'
 
 # --- YAML の二重引用符のエスケープ（#53）---
 yaml_esc="二重引用符の値のエスケープ"

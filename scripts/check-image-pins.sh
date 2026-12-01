@@ -22,7 +22,14 @@
 #     `$(docker …)`。空白か区切りを含む引数は、docker の語を含むかどうかにかかわらず、どのコマンドの引数でも
 #     1つのコマンドの列として読み直す（#53。内側で `d\ocker`・`do''cker`・`$'\x64ocker'` と崩したものも、
 #     読み直したときに docker として読む。`echo "docker run x"` のような説明の文字列も検査されるので、
-#     そこは厳しい側に倒れる）。二重引用符の中の `\` は bash と同じく `$` `` ` `` `"` `\` 改行の前でだけ解く
+#     そこは厳しい側に倒れる）。二重引用符の中の `\` は bash と同じく `$` `` ` `` `"` `\` 改行の前でだけ解く。
+#     `\` か引用符を含む引数が1つでもあるコマンドは、引数を空白でつないだ列も読み直す。`eval`・`ssh`・`watch`
+#     や `| bash` に渡す `echo` は引数をつないでからシェルとして読むので、崩した docker を1語の引数にした
+#     `eval 'd\ocker' run x` も docker として読む（PR #54 の再レビュー）。コマンドの名前では絞らない
+#   - 引用符の外の波かっこの展開は、展開をまねせずに落とす：文字の範囲（`{c..e}ocker`）はいつでも、「,」の展開
+#     （`{docker,run,x}`・`d{o,}cker`・`docker {run,x} x`）は、同じコマンドに d・o・c・k・e・r がこの順に現れる
+#     とき（「,」の展開は文字を消すだけなので、それ以外から docker は作れない）。引用符の中の波かっこも、
+#     つないで読み直すときに同じく確かめる（`eval '{docker,run,x}'`）。`${…}`・`${{ }}` は展開ではないので除く
 #   - ローカルのアクション（`uses: ./<パス>`）の action.yml（action.yaml）と、ローカルの再利用ワークフロー。
 #     ワークフローと同じ基準で読み、その中の `uses: ./…` もたどる（#53）。見つからない・リポジトリの外を
 #     指すもの（フォルダか、その下の action.yml・再利用ワークフローのファイルそのものがリンクで外に出るもの）は、
@@ -206,14 +213,32 @@ scan() {
       emit("dimg", ln, o)
     }
     # 1つのコマンド（tok[1..nt]）の中の docker を調べる
-    function analyze(ln,   i, j, o, name, sc) {
+    function analyze(ln,   i, j, o, name, sc, joined, rejoin) {
+      joined = ""; rejoin = 0
       for (i = 1; i <= nt; i++) {
         # 空白か区切りを含む引数（bash -c・sh -c・eval に渡す文字列、二重引用符の中の $( ) など）は、
         # あとで1つのコマンドの列として読み直す（#53）。「docker」の語を含むかどうかでは絞らない。
         # 内側のシェルが解く `d\ocker`・`do''cker`・`$'\x64ocker'` は、この時点ではまだ docker の形をしていない
-        # ため（PR #54 のレビューの必須2）。1語だけの引数は読み直しても同じなので対象にしない（読み直す
-        # 文字列は、区切りの分だけ必ず元より短くなるので止まる。念のため 200 回の上限もある）
+        # ため（PR #54 のレビューの必須2）。
         if (tok[i] ~ /[ \t\n;&|()`<>]/) SQ[++sqn] = tok[i]
+        # \ か引用符を含む引数が1つでもあれば、引数を空白でつないだ列も読み直す（PR #54 の再レビューの必須1）。
+        # eval・ssh・watch や「| bash」に渡す echo は、引数をつないでからシェルとして読み直すので、崩した docker を
+        # 1語の引数（eval に単一引用符で渡す d\ocker）にしても内側のシェルでは docker になる。コマンドの名前では絞らない。
+        # 読み直す文字列は、どちらも引用符や \ を外した分か区切りの分だけ元より短くなるので止まる
+        # （念のため 200 回の上限もある）
+        # 引用符の中の波かっこ（eval に単一引用符で渡す {docker,run,x}）も、つないで読み直すと展開されるので同じく読み直す
+        joined = joined (i > 1 ? " " : "") tok[i]
+        # （引用符の外の波かっこはこの回で確かめ、読み直しても短くならないので、引用符の中のものだけを対象にする）
+        if (tok[i] ~ /[\\"\047]/ || TQ[i]) rejoin = 1
+      }
+      if (rejoin) SQ[++sqn] = joined
+      # 引用符の外の波かっこの展開（{docker,run,x}・d{o,}cker・{c..e}ocker・docker {run,x} x）は、bash が展開して
+      # からコマンドにするので、docker のコマンドを組み立てられる。展開はまねしないで落とす（PR #54 の再レビューの
+      # 推奨1）。文字の範囲（{c..e}）はいつでも落とす。「,」の展開は文字を消すだけなので、コマンドのどこかに
+      # d・o・c・k・e・r がこの順に現れるときだけ落とす（単一引用符で包んだ JSON のような引数は通す）
+      for (i = 1; i <= nt; i++)
+        if (TB[i] == 2 || (TB[i] == 1 && joined ~ /d.*o.*c.*k.*e.*r/)) emit("brace", ln, tok[i])
+      for (i = 1; i <= nt; i++) {
         if (tok[i] != "docker" && tok[i] !~ /\/docker$/) continue
         j = i + 1
         while (j <= nt && T(j) ~ /^-/) {
@@ -258,39 +283,49 @@ scan() {
       AE_END = i - 1
       return (k > 0 && (v in CHR)) ? CHR[v] : "?"
     }
+    # 語を1つ区切る。sk は引用符の外の文字だけを残した写し（引用符の中や \ の後の文字は「x」に置き換える）で、
+    # 波かっこの展開があるかを TB に入れる（2：文字の範囲 {a..z}、1：「,」の展開 {a,b}、0：なし）。${…}・${{ }} の波かっこは展開ではないので除く
+    function endtok(tk, sk) {
+      tok[++nt] = tk
+      gsub(/\$\{\{[^}]*\}\}/, "x", sk); gsub(/\$\{[^}]*\}/, "x", sk)
+      TB[nt] = (sk ~ /\{[A-Za-z]\.\.[A-Za-z](\.\.[-0-9]+)?\}/) ? 2 : (sk ~ /\{[^{}]*,[^{}]*\}/) ? 1 : 0
+      # 引用符の中にだけ波かっこの展開の形があるか（つないで読み直すと引用符が外れて展開されうる）。TQ に入れる
+      gsub(/\$\{\{[^}]*\}\}/, "x", tk); gsub(/\$\{[^}]*\}/, "x", tk)
+      TQ[nt] = (tk ~ /\{[^{}]*(,|\.\.)[^{}]*\}/ && sk !~ /\{[^{}]*(,|\.\.)[^{}]*\}/) ? 1 : 0
+    }
     # シェルのように語に分け、コマンドの区切りごとに analyze する。dry なら分けるだけ（コメントの有無を sh_comment に）
-    function shell_scan(text, ln, dry,   i, n, c, q, tk, intok) {
-      text = compact(text); nt = 0; tk = ""; intok = 0; q = ""; sh_comment = 0; n = length(text)
+    function shell_scan(text, ln, dry,   i, n, c, q, tk, sk, intok) {
+      text = compact(text); nt = 0; tk = ""; sk = ""; intok = 0; q = ""; sh_comment = 0; n = length(text)
       for (i = 1; i <= n; i++) {
         c = substr(text, i, 1)
-        if (q == "\047") { if (c == "\047") q = ""; else tk = tk c; continue }
+        if (q == "\047") { if (c == "\047") q = ""; else { tk = tk c; sk = sk "x" } continue }
         if (q == "A") {
           if (c == "\047") { q = ""; continue }
-          if (c == "\\" && i < n) { tk = tk ansi_esc(text, i + 1); i = AE_END; continue }
-          tk = tk c; continue
+          if (c == "\\" && i < n) { tk = tk ansi_esc(text, i + 1); sk = sk "x"; i = AE_END; continue }
+          tk = tk c; sk = sk "x"; continue
         }
         if (q == "\"") {
           # 二重引用符の中の \ は、$ ` " \ 改行の前でだけ働く（ほかの文字の前では \ が残る。bash と同じ。
           # "$'\x64ocker' …" を bash -c に渡すと、内側のシェルが \x64 を解くので、ここで \ を消さない）
-          if (c == "\\" && i < n && substr(text, i + 1, 1) ~ /[$`"\\\n]/) { i++; tk = tk substr(text, i, 1); continue }
-          if (c == "\"") q = ""; else tk = tk c
+          if (c == "\\" && i < n && substr(text, i + 1, 1) ~ /[$`"\\\n]/) { i++; tk = tk substr(text, i, 1); sk = sk "x"; continue }
+          if (c == "\"") q = ""; else { tk = tk c; sk = sk "x" }
           continue
         }
         # bash の $'…'（ANSI-C の引用符。\x63 などのエスケープを解く）と $"…"（二重引用符と同じ）。#53
         if (c == "$" && substr(text, i + 1, 1) == "\047") { q = "A"; i++; intok = 1; continue }
         if (c == "$" && substr(text, i + 1, 1) == "\"") { q = "\""; i++; intok = 1; continue }
         if (c == "\047" || c == "\"") { q = c; intok = 1; continue }
-        if (c == "\\") { if (i < n) { i++; tk = tk substr(text, i, 1) } intok = 1; continue }
-        if (c == " " || c == "\t") { if (intok) { tok[++nt] = tk; tk = ""; intok = 0 } continue }
+        if (c == "\\") { if (i < n) { i++; tk = tk substr(text, i, 1); sk = sk "x" } intok = 1; continue }
+        if (c == " " || c == "\t") { if (intok) { endtok(tk, sk); tk = ""; sk = ""; intok = 0 } continue }
         if (c ~ /[;&|()`<>\n]/) {
-          if (intok) { tok[++nt] = tk; tk = ""; intok = 0 }
+          if (intok) { endtok(tk, sk); tk = ""; sk = ""; intok = 0 }
           if (!dry) analyze(ln)
           nt = 0; continue
         }
         if (c == "#" && !intok) { sh_comment = 1; break }
-        tk = tk c; intok = 1
+        tk = tk c; sk = sk c; intok = 1
       }
-      if (intok) tok[++nt] = tk
+      if (intok) endtok(tk, sk)
       if (!dry) analyze(ln)
       nt = 0
     }
@@ -507,6 +542,7 @@ while (( qi < ${#queue[@]} )); do
       dbad) errors+=("${rel}:${ln} の docker のコマンドのイメージの引数を決められません: $val（scripts/check-image-pins.sh のオプションの一覧を確かめてください）") ;;
       unread) errors+=("${rel}:${ln} ${unread_msg}: $val") ;;
       yesc) errors+=("${rel}:${ln} ${yesc_msg}: $val") ;;
+      brace) errors+=("${rel}:${ln} のシェルの波かっこの展開（{a,b}・{a..b}）は、docker のコマンドを組み立てられるので読みません（展開を使わずに書くか、引用符で包んでください）: $val") ;;
       local) local_action "${rel}:${ln}" "$val" ;;
       *) errors+=("${rel}:${ln} の読み取りの結果が想定と違います: $kind") ;;
     esac
