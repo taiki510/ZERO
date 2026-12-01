@@ -41,6 +41,19 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+  # deploy/compose.yaml のイメージ（開発用DBの PostgreSQL）。CI の services 欄は Dependabot が見ないので、
+  # scripts/check-image-pins.sh が compose.yaml と同じ参照であることを確かめる（#17）。
+  # Dependabot がこの更新PRを出すと、その検査で CI が落ちる。同じPRで .github/workflows/ci.yml もそろえる。
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # PostgreSQL は 17 系に固定する（次のメジャー版への移行は設計判断として別に扱う）
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: dotnet-sdk
     directory: /
     schedule:
