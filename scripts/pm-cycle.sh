@@ -4,14 +4,32 @@
 # --bare は使わない（CLAUDE.md・スキル・役割定義・フックが読み込まれなくなるため）。
 #
 # 環境変数：
-#   ZERO_PM_BUDGET_USD  1回の費用の上限（Claude Code の概算。担当の分も含む。既定 40）
+#   ZERO_PM_BUDGET_USD  1回の使用量の上限（Claude Code がAPIの定価で換算した概算。担当の分も含む。既定 40）
+#                       サブスクリプションで動かす場合、この額が請求されるわけではない（使用量の枠を消費する）
 #   ZERO_PM_LOG_DIR     実行結果（JSON）の保存先（既定 ~/.local/state/zero/pm-cycles）
 #   ZERO_PM_RUNNER      実行方法の名前。PMがサイクルの記録に書く（既定「ヘッドレス（scripts/pm-cycle.sh）」）
+# 無人の端末では、claude setup-token で作ったトークンを ~/.config/zero/claude.env に
+# CLAUDE_CODE_OAUTH_TOKEN=... の形で置くと読み込む（docs/process/host-setup.md）。
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
-if ! command -v dotnet >/dev/null 2>&1 && [[ -x "$HOME/.dotnet/dotnet" ]]; then
-  export PATH="$HOME/.dotnet:$PATH"
+for dir in "$HOME/.local/bin" "$HOME/.dotnet"; do
+  if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then export PATH="$dir:$PATH"; fi
+done
+if [[ -f "$HOME/.config/zero/claude.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$HOME/.config/zero/claude.env"
+  set +a
+fi
+
+# 同時に2つ動かさない（前の回が長引いているときは、今回は起動しない）
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/zero-pm-cycle.lock"
+  if ! flock -n 9; then
+    echo "$(date '+%Y-%m-%d %H:%M') 前のサイクルが動いているため、今回は起動しません。"
+    exit 0
+  fi
 fi
 
 budget="${ZERO_PM_BUDGET_USD:-40}"
@@ -31,12 +49,13 @@ claude -p "/pm-cycle 実行方法=${runner}" \
 elapsed_min=$(( (SECONDS - started) / 60 ))
 
 # JSON の duration_ms は最後の応答の時間だけなので、所要時間はこのスクリプトで測る。
+# 成功か失敗かは is_error で判定する（ログイン切れでも subtype が success になることがあるため）。
 result="不明"; cost="不明"; api_min="不明"
 if jq -e . "$out" >/dev/null 2>&1; then
-  result="$(jq -r 'if .is_error then "失敗（\(.subtype // "不明")）" else "成功" end' "$out")"
-  cost="$(jq -r '.total_cost_usd // "不明"' "$out")"
+  result="$(jq -r 'if .is_error then (if (.subtype // "") == "success" or (.subtype // "") == "" then "失敗" else "失敗（\(.subtype)）" end) else "成功" end' "$out")"
+  cost="$(jq -r 'if .total_cost_usd == null then "不明" else ((.total_cost_usd * 100 | round) / 100 | tostring) end' "$out")"
   api_min="$(jq -r '((.duration_api_ms // 0) / 60000) | floor' "$out")"
-  echo "結果: ${result}  費用の概算: \$${cost}  所要（実時間）: ${elapsed_min}分  API時間の合計: ${api_min}分"
+  echo "結果: ${result}  使用量の概算: \$${cost}  所要（実時間）: ${elapsed_min}分  API時間の合計: ${api_min}分"
   jq -r '.result // empty' "$out"
 else
   result="失敗（結果を読めない、終了コード ${status}）"
@@ -44,21 +63,26 @@ else
 fi
 echo "実行記録: $out"
 
-# 費用と所要時間を docs/status/run-costs.md に残す（PMは自分の費用を知らないため、ここで記録する）。
-# main にいて最新にできるときだけ、このファイルだけをコミットしてプッシュする。
+# 使用量と所要時間を docs/status/run-costs.md に残す（PMは自分の使用量を知らないため、ここで記録する）。
+# main にいて、最新にでき、手元に未プッシュのコミットがないときだけ、このファイルだけをコミットしてプッシュする。
+# （git push は未プッシュのコミットを全部送り、main へのプッシュでは関門の変更検知が動かないため）
 record="docs/status/run-costs.md"
-if [[ "$(git branch --show-current)" == "main" ]] && git pull -q --ff-only origin main; then
+if [[ "$(git branch --show-current)" != "main" ]]; then
+  echo "main 以外のブランチにいるため、${record} には記録していません。"
+elif ! git pull -q --ff-only origin main; then
+  echo "main を最新にできなかったため、${record} には記録していません。"
+elif [[ -n "$(git rev-list origin/main..HEAD)" ]]; then
+  echo "手元の main に未プッシュのコミットがあるため、${record} には記録していません（巻き込んで送らないため）。"
+else
   printf '| %s | %s | %s | %s | %s分 | %s分 |\n' \
     "$started_at" "$runner" "$result" "$cost" "$elapsed_min" "$api_min" >>"$record"
   if git add "$record" \
-    && git commit -q -m "PMの定例サイクルの費用と所要時間を記録する" -m "Co-Authored-By: Claude <noreply@anthropic.com>" -- "$record" \
+    && git commit -q -m "PMの定例サイクルの使用量と所要時間を記録する" -m "Co-Authored-By: Claude <noreply@anthropic.com>" -- "$record" \
     && git push -q origin main; then
-    echo "費用と所要時間を ${record} に記録しました。"
+    echo "使用量と所要時間を ${record} に記録しました。"
   else
-    echo "費用と所要時間の記録をコミット・プッシュできませんでした。"
+    echo "使用量と所要時間の記録をコミット・プッシュできませんでした。"
   fi
-else
-  echo "main 以外にいるか、main を最新にできなかったため、${record} には記録していません。"
 fi
 
 exit "$status"
