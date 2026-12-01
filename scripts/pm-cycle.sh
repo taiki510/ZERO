@@ -167,10 +167,13 @@ echo "実行記録: $out"
 # 終わった時点の使用量も記録する（上限の既定値を、実際の消費量から見直せるようにするため）。
 # PMがほかのブランチに切り替えたまま終わった場合は、そのブランチのスクリプトを動かさないよう、測らない。
 # セッションが git の設定を書き換えていたら、作業コピーに対する git の操作もしない（#94）。
+# 比べる相手の origin の main は、ここで尋ね直す（PMが周の中でPRを取り込み、手元の main を進めるため。
+# 周の初めのハッシュと比べると、取り込んだPRの変更を未レビューと見誤る）。尋ねられなければ、
+# 記録したハッシュ（周の初めのもの）と比べるので、取り込みがあれば測らない側に倒れる。
 end_kv=""
 config_changed=0
 git_config_ok || config_changed=1
-if (( ! config_changed )) && on_clean_main && local_commits_ok; then
+if (( ! config_changed )) && on_clean_main && fetch_trusted_origin && local_commits_ok; then
   end_kv="$(scripts/usage-check.sh --kv)"
 else
   echo "git の設定が基準から変わったか、作業コピーが変更のない main ではないか、手元のコミットを確かめられないため、終了時の使用量は測りません。"

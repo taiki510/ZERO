@@ -57,7 +57,8 @@ _guard_file_hash() {
   printf '%s\0' "${kept[@]}" | sha256sum | cut -c1-64
 }
 
-# 設定ファイル $1 の include.path・includeIf.*.path の先（条件は問わず、すべて）を、1行に1つ出す
+# 設定ファイル $1 の include.path・includeIf.*.path の先（条件は問わず、すべて）を、NUL 区切りで出す。
+#   先の場所を求められない書き方（~user/… や %(prefix)/…）があれば 1
 _guard_includes() {
   local f=$1 e v dir
   local -a entries=()
@@ -70,6 +71,8 @@ _guard_includes() {
     case "$v" in
       "~/"*) v="$HOME/${v#\~/}" ;;
       /*) ;;
+      # ~user/… や %(prefix)/… などは、git の解釈と同じ場所を求められないので、確かめられないとする
+      "~"* | "%("* | "") return 1 ;;
       *) v="$dir/$v" ;;
     esac
     printf '%s\0' "$v"
@@ -78,7 +81,7 @@ _guard_includes() {
 
 # git の設定と origin の宛先の指紋（1行に「指紋 項目」）。読み込み先は、さらにその先まで辿る
 git_config_fingerprint() {
-  local common git_dir f h url
+  local common git_dir f h url inc
   local -a queue=() seen=()
   common="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
   git_dir="$(git -C "$repo" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
@@ -94,7 +97,10 @@ git_config_fingerprint() {
     if (( ${#seen[@]} > 50 )); then return 1; fi
     h="$(_guard_file_hash "$f")" || return 1
     printf '%s %q\n' "$h" "$f"
-    mapfile -d '' -t -O "${#queue[@]}" queue < <(_guard_includes "$f")
+    inc="$(mktemp)" || return 1
+    if ! _guard_includes "$f" >"$inc"; then rm -f "$inc"; return 1; fi
+    mapfile -d '' -t -O "${#queue[@]}" queue <"$inc"
+    rm -f "$inc"
   done
   # 実際に使われる origin の宛先（読み込み先や url.*.insteadOf を経た値も、git が解決した形で見る）
   for f in remote.origin.url remote.origin.pushurl; do
@@ -112,7 +118,7 @@ git_config_ok() {
   local now base
   guard_reason=""; guard_note=""; guard_items=()
   if ! now="$(git_config_fingerprint)" || [[ -z "$now" ]]; then
-    guard_reason="git の設定を読めない（.git/config か、その読み込み先が読めないか、読み込みが多すぎる）"
+    guard_reason="git の設定を読めない（.git/config か、その読み込み先が読めないか、読み込みが多すぎるか、読み込み先の書き方を確かめられない）"
     return 1
   fi
   if [[ ! -s "$guard_config_file" ]]; then
@@ -139,12 +145,23 @@ git_config_ok() {
 fetch_trusted_origin() {
   local out="" h=""
   trusted_origin=""; guard_reason=""; guard_note=""
+  local line name n=0
+  # ls-remote のパターンは ref の名前の末尾との一致なので、refs/heads/a/refs/heads/main のような
+  # ほかの枝も返る。名前が refs/heads/main と完全に一致する行だけを使い、ちょうど1行でなければ使わない
   if out="$(g_net ls-remote --exit-code origin refs/heads/main 2>/dev/null)"; then
-    h="${out%%[[:space:]]*}"
+    while IFS= read -r line; do
+      [[ "$line" == *$'\t'* ]] || continue
+      name="${line#*$'\t'}"
+      [[ "$name" == "refs/heads/main" ]] || continue
+      n=$(( n + 1 ))
+      h="${line%%$'\t'*}"
+    done <<<"$out"
+    (( n == 1 )) || h=""
   fi
   if [[ "$h" =~ $guard_hash_re ]]; then
     if ! g cat-file -e "${h}^{commit}" 2>/dev/null; then
-      g_net fetch -q origin main >/dev/null 2>&1
+      # 取り込む枝も完全な名前で指す（main だけだと、origin の refs/tags/main なども候補になる）
+      g_net fetch -q origin refs/heads/main >/dev/null 2>&1
     fi
     if g cat-file -e "${h}^{commit}" 2>/dev/null; then
       trusted_origin="$h"

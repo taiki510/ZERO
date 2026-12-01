@@ -601,6 +601,46 @@ reset_alert
 run_loop 1
 check "片付ければ起動する" '[[ $(count pm) == 1 ]] && [[ ! -e "$F/evil-ran" ]]'
 
+# 14-6 origin に、名前の末尾が refs/heads/main の別の枝（a/refs/heads/main）を置き、手元の未レビューのコミットを指させる
+#   （ls-remote のパターンは末尾の一致で、その枝が refs/heads/main より先に出る。担当はふだんから枝をプッシュできる）
+rm -f "$F/evil-ran"
+sed -i '1a touch "$ZT_FAKE_DIR/evil-ran"' "$R/scripts/usage-check.sh"
+"$real_git" -C "$R" commit -qam "手元の未レビューのコミット"
+evil_head="$("$real_git" -C "$R" rev-parse HEAD)"
+"$real_git" -C "$R" push -q origin HEAD:refs/heads/a/refs/heads/main
+"$real_git" -C "$R" update-ref refs/remotes/origin/main HEAD
+reset_alert
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
+check "origin に x/refs/heads/main の枝があり、手元の未レビューのコミットを指していても起動しない" '[[ ! -s "$F/calls.log" && ! -e "$F/evil-ran" ]] && grep -q "origin/main にない" "$F/loop.log" && [[ "$(cat "$st/pm-loop-origin-main")" == "$(git -C "$T/origin.git" rev-parse refs/heads/main)" && "$(cat "$st/pm-loop-origin-main")" != "$evil_head" ]]'
+"$real_git" -C "$R" push -q origin --delete refs/heads/a/refs/heads/main
+"$real_git" -C "$R" fetch -q origin
+"$real_git" -C "$R" reset -q --hard origin/main
+reset_alert
+
+# 14-7 PMが周の中でPRを取り込み（origin の main が docs/status/ の外の変更で進み）、手元の main もそれを取り込んだ
+#   周の初めのハッシュではなく、終わった後に尋ね直したハッシュと比べるので、終了時の使用量を測る
+cat >"$F/pm.hook" <<EOF
+git -C "$T/seed" pull -q --ff-only origin main
+echo "# 取り込んだPRのまね" >>"$T/seed/README.md"
+git -C "$T/seed" -c user.name=test -c user.email=test@example.invalid commit -qam "取り込んだPR"
+git -C "$T/seed" push -q origin HEAD:main
+git -C "\$HOME/ZERO" pull -q --ff-only origin main
+EOF
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+run_loop 1
+rm -f "$F/pm.hook"
+check "サイクルの中で origin の main が進み、手元も取り込んだ周でも、終了時の使用量を測って記録する" '[[ $(count pm) == 1 && $(count probe) == 2 ]] && ! grep -q "終了時の使用量は測りません" "$F/loop.log" && git -C "$T/origin.git" show main:docs/status/run-costs.md | tail -n 1 | grep -q "| 10%→10% | 20%→20% |"'
+
+# 推奨：include.path の先を求められない書き方（~user/…、%(prefix)/…）は、確かめられないとして止める
+for v in "~nobody/.evil.cfg" "%(prefix)/evil.cfg"; do
+  "$real_git" -C "$R" config include.path "$v"
+  run_loop 1
+  check "include.path = ${v} は、git が読む場所を求められないので起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "読み込み先の書き方を確かめられない" "$F/loop.log"'
+  "$real_git" -C "$R" config --unset include.path
+done
+run_loop 1
+check "元に戻せば起動する（include.path の書き方）" '[[ $(count pm) == 1 ]]'
+
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
 (( failn == 0 ))
