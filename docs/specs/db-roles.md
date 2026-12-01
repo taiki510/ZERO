@@ -1,9 +1,9 @@
 # 設計メモ：DBの利用者の分け方（実行用・移行用・管理用・破棄用）
 
-- 関連：Issue #79（T-02）、ADR-0012（決定と理由の正本）、ADR-0002、ADR-0009
+- 関連：Issue #79（T-02）、ADR-0013（決定と理由の正本）、ADR-0002、ADR-0009
 - 状態：設計（実装前）
 
-決まり（役割と属性、初期化で行うこと、表ごとの権限、外部キー、移行ファイル、破棄、起動時の確かめ、資格情報の渡し方、試験の形の原則）と、その理由・採らなかった案の正本は ADR-0012 にある。このメモは決まりを書き写さず、ADR の節の名前で指す。このメモに書くのは、実装担当とテスト担当が使う細部（手順の順番、EF Core での書き方、失敗時の扱い、試験の一覧、チケットの分割案）だけ。PostgreSQL の仕様の出典は ADR-0012 の「前提にした PostgreSQL の仕様」（P1〜P18）にまとめ、このメモではその番号で指す。
+決まり（役割と属性、初期化で行うこと、表ごとの権限、外部キー、移行ファイル、破棄、起動時の確かめ、資格情報の渡し方、試験の形の原則）と、その理由・採らなかった案の正本は ADR-0013 にある。このメモは決まりを書き写さず、ADR の節の名前で指す。このメモに書くのは、実装担当とテスト担当が使う細部（手順の順番、EF Core での書き方、失敗時の扱い、試験の一覧、チケットの分割案）だけ。PostgreSQL の仕様の出典は ADR-0013 の「前提にした PostgreSQL の仕様」（P1〜P18）にまとめ、このメモではその番号で指す。
 
 ## 1. 目的と関連する要求
 
@@ -33,11 +33,11 @@
 
 ### 3.1 ロール
 
-役割・属性・所属とその選択肢は ADR-0012「役割」のとおり。作るときは属性をすべて明示する（`CREATE ROLE … NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION INHERIT` と、`LOGIN` か `NOLOGIN`）。所属は `GRANT zero_app TO zero_app_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE` の形で作る。
+役割・属性・所属とその選択肢は ADR-0013「役割」のとおり。作るときは属性をすべて明示する（`CREATE ROLE … NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION INHERIT` と、`LOGIN` か `NOLOGIN`）。所属は `GRANT zero_app TO zero_app_login WITH ADMIN FALSE, INHERIT TRUE, SET FALSE` の形で作る。
 
 ### 3.2 初期化（`--bootstrap-db`）の手順
 
-管理用の接続（`ConnectionStrings:ZeroAdmin`）で、対象のDBに接続して行う。何をそろえるかは ADR-0012「初期化」が正本で、ここでは順番と実装の注意だけを書く。1つのトランザクションにまとめられるものはまとめる。
+管理用の接続（`ConnectionStrings:ZeroAdmin`）で、対象のDBに接続して行う。何をそろえるかは ADR-0013「初期化」が正本で、ここでは順番と実装の注意だけを書く。1つのトランザクションにまとめられるものはまとめる。
 
 1. DBの所有者を確かめる。ADR の「初期化」の1つめに当たれば、何も変えずに止める（5節）。
 2. ロールを作るか、`ALTER ROLE` で属性を直す。同じサーバーで初期化が同時に走ると `CREATE ROLE` が重複の誤り（SQLSTATE 42710）に、`ALTER ROLE`・`GRANT` が「tuple concurrently updated」（XX000）になりうる。42710 は「既にある」として続ける。同時実行そのものは 6.1 の仕組みで避ける。
@@ -50,7 +50,7 @@ DBそのものの作成は初期化に含めない（環境ごとに作り方が
 
 ### 3.3 移行（`--migrate`）
 
-- 移行用の接続（`ConnectionStrings:ZeroMigration`）で動く。ADR-0012「その他」「影響」の決まり（`zero_owner` でなければ止まる、既にあるスキーマの所有者が `zero_owner` でなければ止まる）を、最初に `SELECT current_user` と、モジュールのスキーマ・移行の履歴表の所有者を調べて確かめる。止まるときは終了コード1にし、後者では開発用DBのボリュームを作り直すよう記録に出す。
+- 移行用の接続（`ConnectionStrings:ZeroMigration`）で動く。ADR-0013「その他」「影響」の決まり（`zero_owner` でなければ止まる、既にあるスキーマの所有者が `zero_owner` でなければ止まる）を、最初に `SELECT current_user` と、モジュールのスキーマ・移行の履歴表の所有者を調べて確かめる。止まるときは終了コード1にし、後者では開発用DBのボリュームを作り直すよう記録に出す。
 - ホストは、移行用の接続文字列で各モジュールの DbContext を作って `MigrateAsync` を呼ぶ。開発とテストの起動時の移行（`Database:MigrateOnStartup`）も同じく移行用の接続を使い、実行用の接続では移行しない。
 - 権限を与える移行の書き方（例）：
 
@@ -59,7 +59,7 @@ migrationBuilder.Sql("GRANT USAGE ON SCHEMA platform TO zero_app;");
 migrationBuilder.Sql("GRANT SELECT ON platform.instance TO zero_app;");
 ```
 
-- 移行ファイルに書いてよいこと・いけないことは、ADR-0012「表ごとの権限は、その表を作る移行ファイルで与える」（外部キーの動作・確定版の守り方を含む）と「移行ファイルで確定版・監査ログを書き換えない」が正本。EF Core で書くときの注意は次のとおり。
+- 移行ファイルに書いてよいこと・いけないことは、ADR-0013「表ごとの権限は、その表を作る移行ファイルで与える」（外部キーの動作・確定版の守り方を含む）と「移行ファイルで確定版・監査ログを書き換えない」が正本。EF Core で書くときの注意は次のとおり。
   - `migrationBuilder.Sql` で書いた権限は EF のモデルに出ない。エンティティ側に「`zero_app` の権限は移行で与えている」と一文残す（`docs/process/lessons.md` の PR #14 の気づき）。
   - 連番の列は `identity` 列にする（Npgsql の `UseIdentityAlwaysColumn()` など）。
   - ビューは `migrationBuilder.Sql` で `CREATE VIEW … WITH (security_invoker = true)` と書く。
@@ -68,13 +68,13 @@ migrationBuilder.Sql("GRANT SELECT ON platform.instance TO zero_app;");
 
 ### 3.4 表ごとの権限の目安
 
-性格ごとの権限、外部キーの動作、確定版の守り方（(a)・(b)）は ADR-0012「表ごとの権限は、その表を作る移行ファイルで与える」のとおり。表を足す設計メモには、各表の「性格」（監査ログ／確定版／保存期間あり／その他。複数を持てる）と `zero_app` に与える権限を書く。
+性格ごとの権限、外部キーの動作、確定版の守り方（(a)・(b)）は ADR-0013「表ごとの権限は、その表を作る移行ファイルで与える」のとおり。表を足す設計メモには、各表の「性格」（監査ログ／確定版／保存期間あり／その他。複数を持てる）と `zero_app` に与える権限を書く。
 
 - 「保存期間あり」で UPDATE を許す表（患者の登録の情報など）は、UPDATE で中身を空にすれば実質的に消せる。その表の設計メモで、変更の履歴をどう残すか（NFR-034 の3）を書く。
 
 ### 3.5 破棄（本番前）
 
-関数の作り方・実行権限・使う資格情報は ADR-0012「データの破棄」のとおり。NFR-063 の設計のときに、次を受入条件に入れる。
+関数の作り方・実行権限・使う資格情報は ADR-0013「データの破棄」のとおり。NFR-063 の設計のときに、次を受入条件に入れる。
 
 - 関数は医療機関の範囲と対象を引数で受け取り、保存期間が過ぎていることと、関連するデータの整合（NFR-034 の3）を中で確かめてから消す。破棄したことを記録する（記録の置き場所は T-03・T-14 の監査ログの方式に従う）。
 - 対象の一覧を先に出して確かめてから実行する手順（試しの実行）、保存期間内の記録を関数の中で必ず拒むことの試験、複数のモジュールにまたがる記録の整合。破棄は取り消せないので、患者ID・医療機関・対象の取り違えがそのまま失われる記録になるため。
@@ -93,9 +93,9 @@ HTTP の API は増えない。起動引数が増える。
 
 | 場面 | 扱い |
 | --- | --- |
-| 通常の起動で、ADR-0012「アプリの起動時の確かめ」の1〜6のどれかに当たる | 起動を止める（終了コード1）。当たった条件の番号と、ロールの名前・属性・権限の種類・オブジェクトの名前だけを記録に出す（表の中身は出さない） |
+| 通常の起動で、ADR-0013「アプリの起動時の確かめ」の1〜6のどれかに当たる | 起動を止める（終了コード1）。当たった条件の番号と、ロールの名前・属性・権限の種類・オブジェクトの名前だけを記録に出す（表の中身は出さない） |
 | `Development`・`Testing` 以外の環境の通常の起動で、`ZeroMigration` か `ZeroAdmin` が設定されている | 起動を止める。実行用のコンテナに要らない資格情報が渡っている設定の誤りのため |
-| `--bootstrap-db` で、対象のDBの所有者が ADR-0012 で作るロールのどれかである | 何も変えずに止める。DBの所有者を管理用に移す（`ALTER DATABASE … OWNER TO`）よう記録に出す |
+| `--bootstrap-db` で、対象のDBの所有者が ADR-0013 で作るロールのどれかである | 何も変えずに止める。DBの所有者を管理用に移す（`ALTER DATABASE … OWNER TO`）よう記録に出す |
 | `--migrate` で、接続した利用者が `zero_owner` でない | 移行せずに止める |
 | `--migrate` で、既にあるモジュールのスキーマの所有者が `zero_owner` でない | 移行せずに止め、開発用DBのボリュームの作り直しを促す |
 | `--migrate` で、`zero_app` が存在しない（初期化していない） | 権限を与える移行が失敗する。初期化を先に動かすよう記録に出して止める |
@@ -117,29 +117,29 @@ HTTP の API は増えない。起動引数が増える。
 
 ### 6.2 試験の一覧（受入テストの案）
 
-ADR-0012 の「表」の範囲を `pg_class` で表すと、relkind が `r`（表）・`p`（パーティションの親）・`v`（ビュー）・`m`（具体化ビュー）・`f`（外部表）のものを指す。パーティションの子（`r` で `relispartition` が真）も含め、親と同じ一覧を当てる。対象のスキーマは、モジュールのスキーマ（`pg_namespace` のうち `pg_`・`information_schema`・`public` 以外）と `public`。`public` は「何もない」ことを確かめる。
+ADR-0013 の「表」の範囲を `pg_class` で表すと、relkind が `r`（表）・`p`（パーティションの親）・`v`（ビュー）・`m`（具体化ビュー）・`f`（外部表）のものを指す。パーティションの子（`r` で `relispartition` が真）も含め、親と同じ一覧を当てる。対象のスキーマは、モジュールのスキーマ（`pg_namespace` のうち `pg_`・`information_schema`・`public` 以外）と `public`。`public` は「何もない」ことを確かめる。
 
-調べる役割は、`zero_app`、`zero_app_login`、`PUBLIC` の3つ（ADR-0012「試験の形」）。ログインする利用者に直接与えた権限や、`PUBLIC` に与えた権限は、`zero_app` を調べても見えないため。
+調べる役割は、`zero_app`、`zero_app_login`、`PUBLIC` の3つ（ADR-0013「試験の形」）。ログインする利用者に直接与えた権限や、`PUBLIC` に与えた権限は、`zero_app` を調べても見えないため。
 
 | 試験 | 確かめること | 要求 |
 | --- | --- | --- |
 | 実行用の利用者の属性 | `pg_roles` で `zero_app_login` と `zero_app` が `rolsuper`・`rolbypassrls`・`rolcreaterole`・`rolcreatedb`・`rolreplication` のどれも持たない | NFR-015 の2 |
-| 所属 | `pg_has_role(…, oid, 'MEMBER')` で、`zero_app_login` の所属の集合（自分自身を除く）が `{zero_app}`、`zero_app` の集合が空。`pg_auth_members` の所属の選択肢（`admin_option`・`inherit_option`・`set_option`）が ADR-0012「役割」のとおり。対象のDBの所有者が、ADR で作るロールのどれでもない | NFR-015 の2 |
+| 所属 | `pg_has_role(…, oid, 'MEMBER')` で、`zero_app_login` の所属の集合（自分自身を除く）が `{zero_app}`、`zero_app` の集合が空。`pg_auth_members` の所属の選択肢（`admin_option`・`inherit_option`・`set_option`）が ADR-0013「役割」のとおり。対象のDBの所有者が、ADR で作るロールのどれでもない | NFR-015 の2 |
 | 所有 | 対象のスキーマ（`public` を除く）と、その中のすべての表・順序・関数・型の所有者が `zero_owner`。`zero_app_login`・`zero_app` が何も所有しない | NFR-015 の2 |
 | 表の権限の一覧との完全一致 | すべての表について、`has_table_privilege(役割, …)` で SELECT・INSERT・UPDATE・DELETE・TRUNCATE・REFERENCES・TRIGGER・MAINTAIN を調べ、`DatabasePrivilegeManifest` と完全に一致する。一覧にない表、表にない一覧の行があれば落ちる | NFR-017 の1、NFR-023 の1、NFR-034 の2 |
 | 列単位の権限 | すべての表について、`has_any_column_privilege(役割, …)` で SELECT・INSERT・UPDATE・REFERENCES を調べ、表単位の結果と食い違わない。あわせて `pg_attribute.attacl` に、3つの役割への付与が1つもない | NFR-017 の1、NFR-023 の1 |
 | 順序・スキーマ・関数の権限 | すべての順序について `has_sequence_privilege` で USAGE・SELECT・UPDATE がない。対象のスキーマについて `has_schema_privilege` で CREATE がなく、USAGE が一覧のとおり。関数の EXECUTE が一覧のとおり | NFR-017 の1 ほか |
 | ビュー | すべてのビューに `security_invoker = true` が付き、書き込みの権限がない | NFR-017 の1、NFR-023 の1 |
-| 性格ごとの禁止 | `DatabasePrivilegeRules` に書いた規則（ADR-0012 の性格ごとの権限の表と、どの表にも与えない権限）を、一覧のすべての表に当てる。`DatabasePrivilegeRules` に名前のある表は、一覧でも同じ性格を持つ | NFR-017 の1、NFR-023 の1、NFR-034 の2 |
-| 外部キーの動作 | `pg_constraint`（`contype = 'f'`）で、性格（監査ログ・確定版・保存期間あり）を持つ表を子または親とする外部キーの `confdeltype`・`confupdtype` が `a`（NO ACTION）か `r`（RESTRICT）だけ。`c`・`n`・`d` があれば落ちる（ADR-0012「外部キーの削除・更新の動作」） | NFR-023 の1、NFR-034 の2、NFR-017 の1 |
+| 性格ごとの禁止 | `DatabasePrivilegeRules` に書いた規則（ADR-0013 の性格ごとの権限の表と、どの表にも与えない権限）を、一覧のすべての表に当てる。`DatabasePrivilegeRules` に名前のある表は、一覧でも同じ性格を持つ | NFR-017 の1、NFR-023 の1、NFR-034 の2 |
+| 外部キーの動作 | `pg_constraint`（`contype = 'f'`）で、性格（監査ログ・確定版・保存期間あり）を持つ表を子または親とする外部キーの `confdeltype`・`confupdtype` が `a`（NO ACTION）か `r`（RESTRICT）だけ。`c`・`n`・`d` があれば落ちる（ADR-0013「外部キーの削除・更新の動作」） | NFR-023 の1、NFR-034 の2、NFR-017 の1 |
 | 実際の拒否 | 実行用の接続で、`platform.instance` の UPDATE・DELETE、表の作成（`CREATE TABLE platform.x`）、一時表の作成、`ALTER TABLE … DISABLE TRIGGER`、`SET ROLE zero_owner`、`SET ROLE zero_app`、`SET session_replication_role = replica`、`GRANT` が、SQLSTATE 42501 などで拒まれる。監査ログの表ができたら、その UPDATE・DELETE・TRUNCATE を足す。確定版の表ができたら、参照される側の行を消しても確定版の行が残る（削除が拒まれる）ことを足す | NFR-017 の1 ほか |
 | 破棄の関数 | `zero_app` が `SECURITY DEFINER` の関数を1つも実行できない（一覧に載せたものを除く）。`SECURITY DEFINER` の関数の `proconfig` に、`pg_temp` を最後に置いた `search_path` がある | NFR-063 の2 |
-| 起動時の確かめ | ADR-0012「アプリの起動時の確かめ」の条件ごとに1つ以上、使い捨てのDBとログインする利用者を作って、起動が止まることを確かめる。少なくとも次を含む：(1) `ConnectionStrings:Zero` に所有者・管理用の接続文字列を渡す。(2) `zero_app` に `BYPASSRLS` を付ける。(3) 利用者を `zero_app` と `pg_write_all_data` の一員にする。(4) 使い捨てのDBを初期化・移行した後に `ALTER DATABASE … OWNER TO <実行用の利用者>` で所有者を移し、その利用者で起動する（`pg_auth_members` に行が出ない暗黙の所属。P15）。(5) `zero_app` への所属を `SET TRUE` で作り直す。(6) 実行用の利用者に表の UPDATE を直接与える。(7) `PUBLIC` に表の SELECT を与える。(8) `Production` 環境で `ZeroMigration` を設定する。あわせて、正しく初期化したDBでは止まらないこと。サーバー全体のロールを変える試験（(2)・(5)）は、使い捨てのログインする利用者と受け皿の役割を別の名前で作れないため、並行に動かさない集まり（xUnit の `DisableParallelization` を付けたコレクション）に入れ、終わったら元に戻す | NFR-015 の2 |
+| 起動時の確かめ | ADR-0013「アプリの起動時の確かめ」の条件ごとに1つ以上、使い捨てのDBとログインする利用者を作って、起動が止まることを確かめる。少なくとも次を含む：(1) `ConnectionStrings:Zero` に所有者・管理用の接続文字列を渡す。(2) `zero_app` に `BYPASSRLS` を付ける。(3) 利用者を `zero_app` と `pg_write_all_data` の一員にする。(4) 使い捨てのDBを初期化・移行した後に `ALTER DATABASE … OWNER TO <実行用の利用者>` で所有者を移し、その利用者で起動する（`pg_auth_members` に行が出ない暗黙の所属。P15）。(5) `zero_app` への所属を `SET TRUE` で作り直す。(6) 実行用の利用者に表の UPDATE を直接与える。(7) `PUBLIC` に表の SELECT を与える。(8) `Production` 環境で `ZeroMigration` を設定する。あわせて、正しく初期化したDBでは止まらないこと。サーバー全体のロールを変える試験（(2)・(5)）は、使い捨てのログインする利用者と受け皿の役割を別の名前で作れないため、並行に動かさない集まり（xUnit の `DisableParallelization` を付けたコレクション）に入れ、終わったら元に戻す | NFR-015 の2 |
 | 移行の確かめ | `--migrate` を管理用（スーパーユーザー）の接続で動かすと、移行せずに止まる | ― |
 | 初期化の再実行 | `--bootstrap-db` を2回動かしても失敗せず、属性・所属・DB単位の権限が同じ。余分な所属（`pg_read_all_data` など）を足してから動かすと取り除かれる。パスワードを渡さないと、ログインする役割が NOLOGIN になる | ― |
 | 初期化でのDBの所有者 | 所有者を `zero_app_login`（または `zero_owner`）にした使い捨てのDBで `--bootstrap-db` を動かすと、何も変えずに止まる | NFR-015 の2 |
 
-`DatabasePrivilegeManifest`（表ごとの期待の権限）はテストのコードに置き、モジュールの移行と別に書く。移行の権限を変えるPRは、この一覧も変えることになり、レビューで権限の変更として見える。`DatabasePrivilegeRules` を別のファイルにして関門のファイルにする決まりと理由は、ADR-0012「試験の形」のとおり。ふつうの表の追加では規則のファイルは変わらないので、`gate-change-approved` が要るのは、性格（監査ログ・確定版・保存期間あり）を持つ表の追加と規則の変更のときだけになる。
+`DatabasePrivilegeManifest`（表ごとの期待の権限）はテストのコードに置き、モジュールの移行と別に書く。移行の権限を変えるPRは、この一覧も変えることになり、レビューで権限の変更として見える。`DatabasePrivilegeRules` を別のファイルにして関門のファイルにする決まりと理由は、ADR-0013「試験の形」のとおり。ふつうの表の追加では規則のファイルは変わらないので、`gate-change-approved` が要るのは、性格（監査ログ・確定版・保存期間あり）を持つ表の追加と規則の変更のときだけになる。
 
 起動時の確かめ（`DatabaseRoleGuard`）の「直接の付与」（ADR の条件6）は、次の形で調べる。権限の配列が NULL のものは既定の権限を持つので、`acldefault` で補う（P18）。
 
@@ -160,7 +160,7 @@ WHERE <対象のスキーマ>
 
 - パスワードの SCRAM 検証子をクライアント側で作れるか（3.2 の5）。実装で確かめる。
 - 所有者に `FORCE ROW LEVEL SECURITY` を効かせるか（T-01 で決める）。
-- 起動時に、`zero_app` の表ごとの権限を権限の一覧と照らすか（ADR-0012「アプリの起動時の確かめ」の「起動時に確かめないもの」）。一覧をアプリの実行時にも使える形（アセンブリに埋め込むなど）にできるかを含めて、T-02a で決めてよい。照らさない場合も、本番の権限は移行ファイル以外で変えないことを運用の決まりにする。
+- 起動時に、`zero_app` の表ごとの権限を権限の一覧と照らすか（ADR-0013「アプリの起動時の確かめ」の「起動時に確かめないもの」）。一覧をアプリの実行時にも使える形（アセンブリに埋め込むなど）にできるかを含めて、T-02a で決めてよい。照らさない場合も、本番の権限は移行ファイル以外で変えないことを運用の決まりにする。
 - 本番の秘密情報の置き場所（クラウドの秘密情報の管理サービスなど）は、配布の形を決めるとき（本番前）に決める。ここでは「イメージに入れず、実行時に手順ごとに渡す」までを決めた。
 - 本番での設定の入れ替えの手順（新しい設定を切り替える前に起動時の確かめを通し、落ちたら古い版で動かし続ける）。本番前の配布・業務継続の設計で決める。
 - 保存期間を過ぎた記録の破棄を、どの職種が実行・承認できるか（1人で実行できるか、2人の確認を要するか）。NFR-063 の設計で、オーナーの判断待ちにする。
@@ -168,31 +168,31 @@ WHERE <対象のスキーマ>
 決まったこと（前の版の未決事項）：
 
 - `identity` 列の挿入に順序の権限は要らない（P11）。順序の権限は与えない。
-- `DatabasePrivilegeManifest` は関門のファイルに入れず、性格ごとの規則だけを別のファイル `DatabasePrivilegeRules` にして関門のファイルに入れる（ADR-0012「試験の形」）。
-- 起動時の所属の確かめは `pg_auth_members` の再帰ではなく `pg_has_role` で行い、DBの所有者の暗黙の所属も止める（ADR-0012「アプリの起動時の確かめ」）。
+- `DatabasePrivilegeManifest` は関門のファイルに入れず、性格ごとの規則だけを別のファイル `DatabasePrivilegeRules` にして関門のファイルに入れる（ADR-0013「試験の形」）。
+- 起動時の所属の確かめは `pg_auth_members` の再帰ではなく `pg_has_role` で行い、DBの所有者の暗黙の所属も止める（ADR-0013「アプリの起動時の確かめ」）。
 
 ## 8. チケットの分割案
 
 ### T-02a DBの利用者の分離（バックエンドとテスト）
 
-- 目的：ADR-0012 の役割・初期化・移行・起動時の確かめを実装し、すべての結合テストを実行用の利用者で動かす。
+- 目的：ADR-0013 の役割・初期化・移行・起動時の確かめを実装し、すべての結合テストを実行用の利用者で動かす。
 - 受入条件：
-  1. `--bootstrap-db` が ADR-0012「初期化」のとおり（手順は 3.2）ロール・所属・DB単位の権限を作り、2回動かしても同じ結果になる。余分な所属を取り除き、パスワードがなければ NOLOGIN にする。DBの所有者が ADR で作るロールなら止まる。
+  1. `--bootstrap-db` が ADR-0013「初期化」のとおり（手順は 3.2）ロール・所属・DB単位の権限を作り、2回動かしても同じ結果になる。余分な所属を取り除き、パスワードがなければ NOLOGIN にする。DBの所有者が ADR で作るロールなら止まる。
   2. `--migrate` と起動時の移行が `ConnectionStrings:ZeroMigration` で動き、`zero_owner` でなければ止まる。既にあるスキーマの所有者が `zero_owner` でなければ止まる。
   3. Platform の新しい移行で、関数の実行権限の既定の取り消しと、`platform` スキーマの USAGE・`platform.instance` の SELECT を `zero_app` に与える。
-  4. 通常の起動が ADR-0012「アプリの起動時の確かめ」の1〜6を行い、当たれば止まる（6.2 の「起動時の確かめ」の(1)〜(8)が通る）。
+  4. 通常の起動が ADR-0013「アプリの起動時の確かめ」の1〜6を行い、当たれば止まる（6.2 の「起動時の確かめ」の(1)〜(8)が通る）。
   5. `TestDatabase`・`ZeroApiFactory` が 6.1 のとおりに動き（ロールの部分はテストの処理全体で1回）、今の試験がすべて実行用の利用者で通る。
   6. 6.2 の試験（破棄の関数・監査ログ・確定版の試験は、まだないので「1つもない」ことを確かめる形で）がある。
   7. `appsettings.Development.json` に3つの接続文字列（開発用の値）がある。
   8. `DatabasePrivilegeRules` を `DatabasePrivilegeManifest` と別のファイルとして作る（関門のファイルへの追加は T-02c）。
-- 依存：このPR（ADR-0012）。受入テストはテスト担当が先に書く。
+- 依存：このPR（ADR-0013）。受入テストはテスト担当が先に書く。
 - リスク：A
 - 影響するモジュール：`src/Zero.Api`、`Zero.Modules.Platform`、`tests/Zero.Api.Tests`
 - 担当：開発担当（関門のファイルには触らない）
 
 ### T-02c 性格ごとの規則を関門のファイルにする（基盤担当）
 
-- 目的：`DatabasePrivilegeRules` を `scripts/protected-paths.regex` に載せ、性格を持つ表の追加と規則の変更に `gate-change-approved` が要るようにする（ADR-0012「試験の形」）。
+- 目的：`DatabasePrivilegeRules` を `scripts/protected-paths.regex` に載せ、性格を持つ表の追加と規則の変更に `gate-change-approved` が要るようにする（ADR-0013「試験の形」）。
 - 受入条件：
   1. `scripts/protected-paths.regex` に `DatabasePrivilegeRules` のファイルの道筋が入り、`DatabasePrivilegeManifest` は入らない。
   2. `scripts/gate-guard.sh` が、規則のファイルを変えたPRを検知する（試しのブランチで確かめる）。
