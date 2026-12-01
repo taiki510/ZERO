@@ -10,3 +10,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | #34（#11）、#33（#17） | code-reviewer×2、security-reviewer×2、architect、devops（#31） | なし（#11 の確認事項は M1 の一覧へ） | run-costs.md | #32 は承認済みだが #33 との衝突で取り込めず、次の周で devops が解消。#35・#36 を作成。lessons に関門の検査の抜けを追記 |
 | 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | #32（#19）、#37（#31） | devops（#32 の衝突解消）、code-reviewer、security-reviewer（#37） | なし | run-costs.md | 進行中のPRなし。#37 の推奨指摘は新チケットに起こした。次は #36・#35 |
 | 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | なし | devops×2（#36、#42 の修正）、analyst×2（#8・#10）、code-reviewer、security-reviewer（#42） | なし（#8 の確認事項7件、#10 の Q-09・10・12 は M1 の一覧へ） | run-costs.md | 起動数の上限6に達した。#42 は修正済みで再レビュー待ち。#43・#44 は臨床安全と設計のレビュー待ち。#40 はオーナー作成のため触らない |
+| 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | なし | code-reviewer、security-reviewer（#42）、clinical-safety-reviewer×2、architect×2（#43・#44） | なし（#44 の確認事項6件は M1 の一覧へ） | run-costs.md | #42 は code が要修正（PR本文のみ）、#43・#44 は要修正。起動数の上限6に達したため修正の担当は次の周 |
