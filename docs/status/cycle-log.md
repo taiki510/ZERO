@@ -23,3 +23,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #100 | code・security・clinical-safety（#96・#98・#100 再レビュー）、architect×2（#96・#98 修正） | なし | run-costs.md | #100 取り込み。#96・#98 は要修正→修正済み。#97・#99 は次の周。CIの結果は権限不足で読めない |
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #96 | clinical-safety（#96）、security（#98）、code・security・clinical-safety（#97）、code（#99） | なし | run-costs.md | #96 取り込み。#98 は3者承認（ADR番号の振り直し待ち）。#97・#99 は code が要修正。起動数の上限6に達した。CIの結果は権限不足で読めない |
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #98 | architect×3（#97・#98・#99）、code・security・clinical-safety（#97 再レビュー） | なし | run-costs.md | #98 取り込み。#97 は臨床・セキュリティ承認、コード要修正→修正済み。#99 修正済み。起動数の上限6に達した。CIの結果は権限不足で読めない |
+| 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #97、#99 | code×2・security・clinical-safety（#97・#99 再レビュー） | なし | run-costs.md | #97・#99 は承認。#99 は main との衝突を解消して取り込んだ。設計PR4件が完了、次は M2 の実装。CIの結果は権限不足で読めない |
