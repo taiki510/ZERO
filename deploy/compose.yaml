@@ -18,19 +18,64 @@ services:
       timeout: 3s
       retries: 30
 
+  # アプリは、初期化（app-bootstrap）→ 移行（app-migrate）→ 実行（app）の3つに分ける（ADR-0013、#106）。
+  # 各サービスには、その手順に要る接続文字列だけを渡す。実行の app には実行用（zero_app_login）だけを渡し、
+  # 移行用・管理用の資格情報は渡さない。app は ASPNETCORE_ENVIRONMENT を付けない（Production）ので、
+  # 移行用・管理用の接続文字列が紛れ込むと起動時の確かめ（DatabaseRoleGuard）で止まる。
+  # 3つとも同じ Dockerfile からビルドする。イメージを共有するために `image:` で名前を付けると、
+  # scripts/check-image-pins.sh がダイジェストのない参照として落とすので、それぞれに build を書く
+  # （2つ目以降はビルドのキャッシュで済む）。YAML のアンカーやマージキーは、その検査が読まないので使わない。
+  # 分ける前（#82 より前）に作ったボリュームでは移行が止まる。作り直しの手順は README.md の「動かし方」。
+
+  # 初期化：DBの利用者（zero_owner・zero_app・zero_app_login）と、このDBの権限をそろえて終わる。何度動かしても同じ結果。
+  app-bootstrap:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["--bootstrap-db"]
+    environment:
+      ConnectionStrings__ZeroAdmin: "Host=db;Port=5432;Database=zero;Username=zero;Password=zero_dev"
+      ZERO_DB_OWNER_PASSWORD: "zero_owner_dev"
+      ZERO_DB_APP_PASSWORD: "zero_app_dev"
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # 移行：所有者（zero_owner）でスキーマを更新して終わる。
+  app-migrate:
+    profiles: ["app"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["--migrate"]
+    environment:
+      ConnectionStrings__ZeroMigration: "Host=db;Port=5432;Database=zero;Username=zero_owner;Password=zero_owner_dev"
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+      app-bootstrap:
+        condition: service_completed_successfully
+
+  # 実行：実行用の利用者（zero_app_login）だけで動く。起動時の移行はしない。
   app:
     profiles: ["app"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile
     environment:
-      ConnectionStrings__Zero: "Host=db;Port=5432;Database=zero;Username=zero;Password=zero_dev"
-      Database__MigrateOnStartup: "true"
+      ConnectionStrings__Zero: "Host=db;Port=5432;Database=zero;Username=zero_app_login;Password=zero_app_dev"
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
       db:
         condition: service_healthy
+      app-bootstrap:
+        condition: service_completed_successfully
+      app-migrate:
+        condition: service_completed_successfully
 
   # 秘密情報の混入検査（gitleaks）。CI（.github/workflows/secrets.yml）と同じイメージ。
   # ワークフローの docker run は Dependabot が見ないので、ここに置いて更新の提案を受ける（#35）。
