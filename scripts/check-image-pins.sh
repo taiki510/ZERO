@@ -16,33 +16,52 @@
 #     分け、オプションを読み飛ばしてイメージの引数を取り出し、`image:` の値と同じ基準で確かめる。
 #     知らないオプション（docker の全体のオプションを含む）があると、引数の位置を決められないので落とす。
 #     ブロック（`run: |`、`>-`）の折り返しと行末の `\`、ブロック記号なしの複数行の値（引用符付きを含む）は
-#     つなげて読む
+#     つなげて読む。シェルの `\`・引用符・bash の `$'…'`（`\x63` などのエスケープ）・`$"…"` は解いてから
+#     docker の語を探す（`d\ocker` も docker として読む）
+#   - `bash -c`・`sh -c`・`eval`・`ssh` などに文字列として渡した docker のコマンドと、二重引用符の中の
+#     `$(docker …)`。docker の語と空白か区切りを含む引数は、どのコマンドの引数でも1つのコマンドの列として
+#     読み直す（#53。`echo "docker run x"` のような説明の文字列も検査されるので、そこは厳しい側に倒れる）
+#   - ローカルのアクション（`uses: ./<パス>`）の action.yml（action.yaml）と、ローカルの再利用ワークフロー。
+#     ワークフローと同じ基準で読み、その中の `uses: ./…` もたどる（#53）。見つからない・リポジトリの外を
+#     指すものは落とす。Docker のアクションの `runs.image: Dockerfile` は、元のイメージの固定を確かめられない
+#     ので落とす（使うなら、この検査を広げてから）
 #   - ファイルのどこにあっても、`<名前>@sha256:<64桁>` の形の参照（コメントの中も含む）
 # キーは引用符で包んだもの（`"image":`）と、コロンの前に空白があるもの（`image :`）も読む。
+# YAML の値の引用符は、YAML として読んだ後の形にしてから確かめる（#53）：二重引用符の中のエスケープ
+# （`"do\x63ker run …"`、`"im\x61ge":` のようなキーも）と、単一引用符の中の `''`。
 # 読めない書き方は通さない側に倒す：`image`・`container` がキーらしく現れたのに上の形で読めなかった行
-# （フロー形式の `{image: x}` など）と、`uses: docker://` の形で読めなかった `docker://` は落とす。
+# （フロー形式の `{image: x}` など）、`uses: docker://` の形で読めなかった `docker://`、二重引用符の中の
+# 読めないエスケープ（行末の `\` での改行、ASCII の印字できる文字以外になるもの、知らないもの）は落とす。
+# ブロック（`|`・`>`）の中身は、親より深い字下げの行。`key: |` と `- key: |` ではキーの位置、`- |` では
+# `-` の位置を親とする（#53。`- run: |` の次の行がキーと同じ字下げなら、ブロックは空で、その行は兄弟のキー）。
 # 対象外にするのは、CIの中で作るイメージ `zero:ci-${{ github.run_id }}` だけで、値（docker のコマンドでは
 # イメージの位置の引数）との完全一致で判定する。ほかの `${{ }}` を含む値（リポジトリ変数や matrix から渡す
 # イメージ）は、ダイジェストで固定されていないものとして落とす。
 #
 # 残る限界（行ごとに読む簡易な解析なので、ワークフローの変更は関門の独立レビューで見る前提とする）：
-#   - YAML のエスケープを使ったキー（`"image"`）、明示キー（`? image`）、マージキーで別の場所から
-#     持ち込む値は読まない
-#   - シェルスクリプトのファイルの中の docker のコマンド、変数・関数・別名を通した呼び出し（`$DOCKER run`）、
-#     `docker` 以外のコマンド（podman など）は読まない。`docker` の語を `d\ocker` のように崩した場合も読まない
+#   - 明示キー（`? image`）、マージキー（`<<: *x`）やアンカーで別の場所から持ち込む値は読まない
+#   - シェルスクリプトのファイル（`run: scripts/x.sh`）の中の docker のコマンド、変数・関数・別名を通した
+#     呼び出し（`$DOCKER run`）、`printf` や `$( )` の出力で組み立てたコマンド（`$(echo docker) run`）、
+#     `docker` 以外のコマンド（podman など）、`docker compose` が compose のファイルから読むイメージは読まない
+#   - リモートのアクション（`uses: owner/repo@<コミット>`）の中で使うイメージは読まない（アクションは
+#     コミットのハッシュで固定する決まりで、中身はそのコミットに固定される）
 #
 # 確かめること：
 #   1. compose.yaml のイメージは、すべてダイジェスト（@sha256:）で固定されている
-#   2. ワークフローのイメージは、すべてダイジェストで固定され、compose.yaml に同じ参照がある
+#   2. ワークフロー（とローカルのアクション）のイメージは、すべてダイジェストで固定され、compose.yaml に
+#      同じ参照がある
 #   3. PostgreSQL のメジャー版は 17（ADR-0001。次のメジャー版への移行は設計判断として扱う）
 #
-# 使い方: scripts/check-image-pins.sh [compose.yaml のパス] [ワークフローのフォルダ]
-#   引数を省くと、リポジトリの deploy/compose.yaml と .github/workflows を調べる。
+# 使い方: scripts/check-image-pins.sh [compose.yaml のパス] [ワークフローのフォルダ] [リポジトリのルート]
+#   引数を省くと、リポジトリの deploy/compose.yaml と .github/workflows を調べ、ローカルのアクションは
+#   このリポジトリのルートから探す。
 # 終了コード：問題がなければ 0、あれば 1
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 compose="${1:-$root/deploy/compose.yaml}"
 workflows="${2:-$root/.github/workflows}"
+# ローカルのアクション（uses: ./…）を探す起点。GitHub はリポジトリのルートからのパスとして読む
+repo_root="${3:-$root}"
 postgres_major="17"
 # CIの中で `docker build -t` で作るイメージ。レジストリから取ってこないので固定の対象外
 built_ref='zero:ci-${{ github.run_id }}'
@@ -68,20 +87,54 @@ scan() {
       R_VAL  = "^(-v|--volume|-w|--workdir|-e|--env|--env-file|--name|--network|--net|--network-alias|-u|--user|--entrypoint|--platform|-p|--publish|--mount|-l|--label|--label-file|--cpus|-c|--cpu-shares|-m|--memory|--memory-swap|--memory-reservation|--pull|--add-host|--cap-add|--cap-drop|--security-opt|--tmpfs|--ulimit|-h|--hostname|--domainname|--pids-limit|--shm-size|--stop-timeout|--stop-signal|--restart|--log-driver|--log-opt|--volumes-from|--device|--dns|--gpus|--ipc|--pid|--runtime|--group-add|--userns|--uts|--cidfile|--cgroupns|--expose|--link|-a|--attach|--health-cmd|--health-interval|--health-retries|--health-timeout|--mac-address|--ip|--ip6|--storage-opt|--sysctl)$"
       P_BOOL = "^(-a|--all-tags|-q|--quiet|--disable-content-trust)$"
       P_VAL  = "^(--platform)$"
-      KEY_RE = "^[ \t]*(-[ \t]+)*[\"\047]?(image|container)[\"\047]?[ \t]*:([ \t]|$)"
-      USES_RE = "^[ \t]*(-[ \t]+)*[\"\047]?uses[\"\047]?[ \t]*:[ \t]*[\"\047]?docker://"
       UNREAD_RE = "(^|[^A-Za-z0-9_.-])[\"\047]?(image|container)[\"\047]?[ \t]*:"
       ANYKEY_RE = "^[ \t]*(-[ \t]+)*(\"[^\"]*\"|\047[^\047]*\047|[^ \t#\"\047-][^:#]*)[ \t]*:([ \t]|$)"
       BLOCK_RE = "(:|^[ \t]*-)[ \t]*[|>][-+0-9]*[ \t]*$"
       depth = 0
+      for (i = 32; i < 127; i++) CHR[i] = sprintf("%c", i)
+      CHR[9] = "\t"; CHR[10] = "\n"
     }
     function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
     function indent(s) { match(s, /^[ ]*/); return RLENGTH }
     function lead(s) { match(s, /^[ \t]*(-[ \t]+)*/); return RLENGTH }
-    function unquote(s) {
-      if (length(s) >= 2 && ((substr(s, 1, 1) == "\"" && substr(s, length(s), 1) == "\"") || (substr(s, 1, 1) == "\047" && substr(s, length(s), 1) == "\047")))
-        s = substr(s, 2, length(s) - 2)
+    # 引用符を外し、YAML の引用符の中の書き方を読む。二重引用符は \ のエスケープ、単一引用符は '' を解く
+    function unquote(s,   q) {
+      if (length(s) < 2) return s
+      q = substr(s, 1, 1)
+      if (substr(s, length(s), 1) != q) return s
+      if (q == "\047") { s = substr(s, 2, length(s) - 2); gsub(/\047\047/, "\047", s); return s }
+      if (q == "\"") return ydq(substr(s, 2, length(s) - 2))
       return s
+    }
+    function hexval(h,   i, v, d) {
+      v = 0
+      for (i = 1; i <= length(h); i++) {
+        d = index("0123456789abcdef", tolower(substr(h, i, 1)))
+        if (d == 0) return -1
+        v = v * 16 + d - 1
+      }
+      return v
+    }
+    # YAML の二重引用符の値のエスケープを解く（#53）。「\x63」で docker の語を崩す書き方などを、
+    # YAML を読んだ後の形（GitHub が受け取る形）で確かめるため。読めないもの（行末の \ による改行の
+    # エスケープ、ASCII の外の文字や制御文字になるもの、知らないエスケープ）は ybad を立てて落とす。
+    function ydq(s,   out, i, n, c, len, v) {
+      out = ""; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c != "\\") { out = out c; continue }
+        if (i == n) { ybad = 1; return out }
+        i++; c = substr(s, i, 1)
+        if (c == "\\" || c == "\"" || c == "/") { out = out c; continue }
+        if (c == "t" || c == "\t") { out = out "\t"; continue }
+        if (c == "n") { out = out "\n"; continue }
+        len = (c == "x") ? 2 : (c == "u") ? 4 : (c == "U") ? 8 : 0
+        if (len == 0 || i + len > n) { ybad = 1; out = out "\\" c; continue }
+        v = hexval(substr(s, i + 1, len)); i += len
+        if (v in CHR) out = out CHR[v]
+        else { ybad = 1; out = out "?" }
+      }
+      return out
     }
     # YAML のコメントを外す。語の頭で始まる引用符の中の # はコメントとみなさない
     function ynocomment(s,   i, n, c, q, prev) {
@@ -121,6 +174,10 @@ scan() {
     # 1つのコマンド（tok[1..nt]）の中の docker を調べる
     function analyze(ln,   i, j, o, name, sc) {
       for (i = 1; i <= nt; i++) {
+        # docker の語と、空白か区切りを含む引数（bash -c・sh -c・eval に渡す文字列、二重引用符の中の
+        # $( ) など）は、あとで1つのコマンドの列として読み直す（#53）。1語だけの引数は読み直しても
+        # 同じなので対象にしない（そのため読み直しは必ず短くなって止まる）
+        if (tok[i] != "docker" && index(tok[i], "docker") && tok[i] ~ /[ \t\n;&|()`<>]/) SQ[++sqn] = tok[i]
         if (tok[i] != "docker" && tok[i] !~ /\/docker$/) continue
         j = i + 1
         while (j <= nt && T(j) ~ /^-/) {
@@ -146,21 +203,48 @@ scan() {
       }
       return out s
     }
+    # $'…' の中の、i の位置から始まるエスケープ（\ の次の文字から）を解いた文字を返す。最後に読んだ位置は
+    # AE_END に入れる。ASCII の印字できる文字にならないものは「?」にする（docker の語やイメージの参照にはならない）
+    function ansi_esc(text, i,   c, len, digits, v, k, d) {
+      c = substr(text, i, 1); AE_END = i
+      if (c == "n") return "\n"
+      if (c == "t") return "\t"
+      if (c == "\\" || c == "\047" || c == "\"" || c == "?") return c
+      len = (c == "x") ? 2 : (c == "u") ? 4 : (c == "U") ? 8 : 0
+      if (len > 0) { digits = "0123456789abcdef"; v = 0; k = 0; i++ }
+      else if (c ~ /[0-7]/) { len = 3; digits = "01234567"; v = 0; k = 0 }
+      else return "?"
+      while (k < len && i <= length(text)) {
+        d = index(digits, tolower(substr(text, i, 1)))
+        if (d == 0) break
+        v = v * length(digits) + d - 1; k++; i++
+      }
+      AE_END = i - 1
+      return (k > 0 && (v in CHR)) ? CHR[v] : "?"
+    }
     # シェルのように語に分け、コマンドの区切りごとに analyze する。dry なら分けるだけ（コメントの有無を sh_comment に）
     function shell_scan(text, ln, dry,   i, n, c, q, tk, intok) {
       text = compact(text); nt = 0; tk = ""; intok = 0; q = ""; sh_comment = 0; n = length(text)
       for (i = 1; i <= n; i++) {
         c = substr(text, i, 1)
         if (q == "\047") { if (c == "\047") q = ""; else tk = tk c; continue }
+        if (q == "A") {
+          if (c == "\047") { q = ""; continue }
+          if (c == "\\" && i < n) { tk = tk ansi_esc(text, i + 1); i = AE_END; continue }
+          tk = tk c; continue
+        }
         if (q == "\"") {
           if (c == "\\" && i < n) { i++; tk = tk substr(text, i, 1); continue }
           if (c == "\"") q = ""; else tk = tk c
           continue
         }
+        # bash の $'…'（ANSI-C の引用符。\x63 などのエスケープを解く）と $"…"（二重引用符と同じ）。#53
+        if (c == "$" && substr(text, i + 1, 1) == "\047") { q = "A"; i++; intok = 1; continue }
+        if (c == "$" && substr(text, i + 1, 1) == "\"") { q = "\""; i++; intok = 1; continue }
         if (c == "\047" || c == "\"") { q = c; intok = 1; continue }
         if (c == "\\") { if (i < n) { i++; tk = tk substr(text, i, 1) } intok = 1; continue }
         if (c == " " || c == "\t") { if (intok) { tok[++nt] = tk; tk = ""; intok = 0 } continue }
-        if (c ~ /[;&|()`<>]/) {
+        if (c ~ /[;&|()`<>\n]/) {
           if (intok) { tok[++nt] = tk; tk = ""; intok = 0 }
           if (!dry) analyze(ln)
           nt = 0; continue
@@ -172,14 +256,23 @@ scan() {
       if (!dry) analyze(ln)
       nt = 0
     }
+    # シェルのコマンドの文字列を読む。中に文字列として渡す docker のコマンドがあれば、それも読む
+    function scan_shell(text, ln,   qi) {
+      sqn = 0; qi = 0; SQ[++sqn] = text
+      while (qi < sqn) {
+        if (++qi > 200) { emit("dbad", ln, "文字列として渡すコマンドの入れ子が多すぎます"); break }
+        shell_scan(SQ[qi], ln, 0)
+      }
+    }
     function has_comment(s) { shell_scan(s, 0, 1); return sh_comment }
-    function flush() { if (cur != "") shell_scan(cur, curln, 0); cur = "" }
+    function flush() { if (cur != "") scan_shell(cur, curln); cur = "" }
     function close_container() {
       if (cpend && !cseen) emit("key", cln, "")
       cpend = 0
     }
     # ブロックの外の1つの論理行（複数行の値はつなげたもの）を読む
     function logical(text, ln,   body, col, key, v, parent, isname) {
+      ybad = 0
       body = ynocomment(text)
       col = lead(body)
       if (match(body, ANYKEY_RE)) {
@@ -189,7 +282,7 @@ scan() {
         depth++; lvl_ind[depth] = col; lvl_key[depth] = key
         v = trim(substr(body, RSTART + RLENGTH))
       } else { key = ""; v = trim(substr(body, col + 1)) }
-      if (body ~ KEY_RE) {
+      if (key == "image" || key == "container") {
         v = unquote(v)
         # ジョブやサービスの名前としての image: / container:（値なし）はキーではない
         isname = (v == "" && (parent == "jobs" || parent == "services"))
@@ -198,13 +291,16 @@ scan() {
           if (key == "image" && cpend && col > cind) cseen = 1
           emit("key", ln, v)
         }
-      } else if (body ~ USES_RE) {
-        match(body, USES_RE); v = trim(substr(body, RSTART + RLENGTH)); sub(/["\047]$/, "", v)
-        emit("key", ln, "docker://" v)
+      } else if (key == "uses") {
+        v = unquote(v)
+        if (v ~ /^docker:\/\//) emit("key", ln, v)
+        else if (v ~ /^\.\//) emit("local", ln, v)
+        else if (v ~ /docker:\/\//) emit("unread", ln, trim(body))
       } else {
         if (body ~ UNREAD_RE || body ~ /docker:\/\//) emit("unread", ln, trim(body))
-        if (v != "") shell_scan(unquote(v), ln, 0)
+        if (v != "") scan_shell(unquote(v), ln)
       }
+      if (ybad) emit("yesc", ln, trim(body))
     }
     {
       line = $0; sub(/\r$/, "", line)
@@ -232,7 +328,10 @@ scan() {
       body = ynocomment(line)
       if (body ~ BLOCK_RE) {
         logical(line, NR)
-        inblock = 1; blockind = -1; blockpar = ind; cur = ""
+        # 中身は親より深い行。親は「key: |」ならキーの位置、「- key: |」でもキーの位置（「-」ではない）、
+        # 「- |」なら「-」の位置（#53）
+        inblock = 1; blockind = -1; cur = ""
+        blockpar = match(body, ANYKEY_RE) ? lead(body) : ind
         style = (body ~ /\|[-+0-9]*[ \t]*$/) ? "|" : ">"
         next
       }
@@ -256,6 +355,7 @@ pinned_tokens() {
 
 errors=()
 unread_msg="にイメージの指定らしい書き方がありますが、決まった形で読めません（\`image: <参照>\` のように1行に書いてください）"
+yesc_msg='の二重引用符の値のエスケープを読めません（読めるのは \x・\u・\U で ASCII の印字できる文字にするもの、\\ \" \/ \t \n だけ。行末の \ での改行も読みません。エスケープを使わずに書いてください）'
 
 compose_scanned="$(scan "$compose")"
 compose_images="$(awk -F'\t' '$1 == "key" && $3 != "" { print $3 }' <<<"$compose_scanned")"
@@ -264,6 +364,7 @@ while IFS=$'\t' read -r kind ln val; do
   case "$kind" in
     key) [[ -z "$val" ]] && errors+=("compose.yaml:${ln} のイメージの値を読めません（同じ行に参照を書いてください）") ;;
     unread) errors+=("compose.yaml:${ln} ${unread_msg}: $val") ;;
+    yesc) errors+=("compose.yaml:${ln} ${yesc_msg}: $val") ;;
   esac
 done <<<"$compose_scanned"
 while IFS= read -r ref; do
@@ -291,10 +392,46 @@ check_ref() { # <場所> <参照> [<種類の説明（例：docker のコマン�
   fi
 }
 
+repo_real="$(realpath -e -- "$repo_root")" || { echo "リポジトリのルートがありません: $repo_root" >&2; exit 1; }
+
+# 読むファイルの列。ワークフローから始め、ローカルのアクション（uses: ./…）の action.yml と
+# ローカルの再利用ワークフローを見つけるたびに足す（#53）。同じファイルは1度だけ読む。
+declare -A seen=()
+queue=()
+enqueue() { # <ファイル>
+  local real
+  real="$(realpath -e -- "$1")" || { errors+=("ファイルを読めません: $1"); return 0; }
+  [[ -n "${seen[$real]:-}" ]] && return 0
+  seen[$real]=1
+  queue+=("$real")
+}
+
+# uses: ./<パス> の先を読むファイルに足す。<パス> はリポジトリのルートから。
+# リンクをたどった先がリポジトリの外なら落とす。
+local_action() { # <場所> <uses の値>
+  local where="$1" val="$2" real f
+  real="$(realpath -m -- "$repo_root/${val#./}")" \
+    || { errors+=("${where} のローカルのアクション（${val}）のパスを読めません"); return 0; }
+  if [[ "$real" != "$repo_real" && "$real" != "$repo_real"/* ]]; then
+    errors+=("${where} のローカルのアクション（${val}）がリポジトリの外を指しています")
+    return 0
+  fi
+  if [[ -f "$real" && ( "$real" == *.yml || "$real" == *.yaml ) ]]; then
+    enqueue "$real"   # ローカルの再利用ワークフロー
+    return 0
+  fi
+  for f in "$real/action.yml" "$real/action.yaml"; do
+    if [[ -f "$f" ]]; then enqueue "$f"; return 0; fi
+  done
+  errors+=("${where} のローカルのアクション（${val}）の action.yml が見つかりません")
+}
+
 shopt -s nullglob
-wf_files=("$workflows"/*.yml "$workflows"/*.yaml)
-for f in "${wf_files[@]}"; do
-  rel="${f#"$root"/}"
+for f in "$workflows"/*.yml "$workflows"/*.yaml; do enqueue "$f"; done
+qi=0
+while (( qi < ${#queue[@]} )); do
+  f="${queue[$qi]}"; qi=$((qi + 1))
+  rel="${f#"$repo_real"/}"
   scanned="$(scan "$f")"
   while IFS=$'\t' read -r kind ln val; do
     [[ -z "$kind" ]] && continue
@@ -303,6 +440,9 @@ for f in "${wf_files[@]}"; do
       dimg) check_ref "${rel}:${ln}" "$val" " docker のコマンドの" ;;
       dbad) errors+=("${rel}:${ln} の docker のコマンドのイメージの引数を決められません: $val（scripts/check-image-pins.sh のオプションの一覧を確かめてください）") ;;
       unread) errors+=("${rel}:${ln} ${unread_msg}: $val") ;;
+      yesc) errors+=("${rel}:${ln} ${yesc_msg}: $val") ;;
+      local) local_action "${rel}:${ln}" "$val" ;;
+      *) errors+=("${rel}:${ln} の読み取りの結果が想定と違います: $kind") ;;
     esac
   done <<<"$scanned"
   while IFS=$'\t' read -r ln ref; do

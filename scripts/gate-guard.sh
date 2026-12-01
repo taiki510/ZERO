@@ -14,7 +14,10 @@
 # protected-paths.regex で動かします（#46）。PR の中でこの2つを書き換えても、そのPR自身は
 # 書き換える前の版で検査されます。ただし入口（gate-guard-from-base.sh）とワークフローの定義
 # （.github/workflows/gate-guard.yml）は PR 側の版が動くので、そこを書き換えればすり抜けられます。
-# このスクリプトが読むファイルを増やしたら、gate-guard-from-base.sh の取り出す一覧にも足してください。
+# このスクリプトが読むファイルを増やすときは、2段階のPRに分けてください（先にファイルだけを足して
+# 取り込み、次のPRで gate-guard-from-base.sh の取り出す一覧に足して読むようにする。手順は
+# gate-guard-from-base.sh の冒頭と docs/process/workflow.md）。
+# main 以外へ向けたPRは、gate-guard-from-base.sh が対象外として止めます（#53）。
 set -euo pipefail
 
 base="${1:?比較元のコミットを指定してください}"

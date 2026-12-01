@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/check-image-pins.sh の試験（#17、#35）。一時フォルダに compose.yaml とワークフローを作り、
+# scripts/check-image-pins.sh の試験（#17、#35、#53）。一時フォルダに compose.yaml とワークフローを作り、
 # 通るべき場合と落ちるべき場合を確かめる。落ちる場合は、終了コードに加えて落ちた理由（出力の一部）も照合する。
 # 最後にリポジトリの実物も確かめる。CI（.github/workflows/ci.yml）でも動く。
 # 使い方: scripts/test-check-image-pins.sh
@@ -198,6 +198,94 @@ raw "イメージの引数のない docker run は落ちる" 1 "docker のコマ
   $'jobs:\n  a:\n    steps:\n      - run: docker run --rm'
 raw "-it のまとめ書きと --opt=値 を読み飛ばして同じ参照なら通る" 0 "" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: sudo docker run -it --rm=true --network=none -v "$PWD:/repo" -- '"$gl"$' git .'
+
+# --- 文字列として渡す docker のコマンド（#53）---
+raw "bash -c で渡す docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: bash -c "docker run --rm alpine:3 true"'
+raw "sh -c で渡す docker pull も読む（単一引用符）" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          sh -c \x27docker pull alpine:3\x27'
+raw "eval で渡す docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: eval "docker run alpine:3"'
+raw "入れ子の sh -c の中の bash -c の docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: sh -c "bash -c \x27docker run alpine:3\x27"'
+raw "二重引用符の中の \$(docker run …) も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: echo "$(docker run alpine:3 cat /etc/os-release)"'
+raw "bash の \$'…' のエスケープ（\\x63・\\165）で崩した docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          bash -c $\x27do\\x63ker r\\165n alpine:3\x27'
+raw "bash の \$\"…\" で渡す docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          eval $"docker run alpine:3"'
+raw "シェルの \\ や引用符で崩した docker の語も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          d\\ocker \x27\x27"r"un alpine:3'
+raw "bash -c で渡す docker run も、同じ参照なら通る" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: bash -c "docker run --rm '"$gl"$' version"'
+raw "docker.sock のような1語の引数は docker のコマンドとして読まない" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: ls "/var/run/docker.sock"'
+
+# --- YAML の二重引用符のエスケープ（#53）---
+yaml_esc="二重引用符の値のエスケープ"
+raw "YAML の二重引用符の \\x エスケープで docker の語を崩しても読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: "do\\x63ker run alpine:3"'
+raw "YAML の二重引用符の \\u エスケープで run の語を崩しても読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: "docker r\\u0075n alpine:3"'
+raw "YAML の二重引用符の \\x エスケープで書いたイメージの値も読む" 1 "$not_pinned: postgres:18" "$compose_ok" \
+  $'jobs:\n  a:\n    services:\n      pg:\n        image: "postgres\\x3a18"'
+raw "YAML の二重引用符の \\\" と \\\\ は読んで通す" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: "echo \\"a\\\\\\\\b\\""'
+raw "YAML の二重引用符の行末の \\（改行のエスケープ）は読めないので落とす" 1 "$yaml_esc" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: "do\\\n          cker run alpine:3"'
+raw "YAML の二重引用符のエスケープで ASCII の外の文字にしたら落とす" 1 "$yaml_esc" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: "docker run alpine:3\\u3042"'
+raw "YAML の単一引用符の \x27\x27 は \x27 として読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: \x27sh -c \x27\x27docker run alpine:3\x27\x27\x27'
+
+# --- 「- key: |」のブロックの範囲（#53）---
+raw "「- run: |」と同じ字下げの image: はブロックの外として読む（中身のないブロックの後）" 1 "$not_pinned: postgres:18" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n        image: postgres:18'
+raw "「- run: |」の中身の docker run も読む（字下げがキーより深い）" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n         docker run alpine:3'
+raw "「- |」のブロックの中身はブロックとして読む（キーとして読まない）" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - |\n        echo image: postgres:18'
+
+# --- ローカルのアクション（uses: ./…。#53）---
+# local_case <名前> <期待する終了コード> <出力に含まれるべき文字列> <ワークフロー> [<action.yml の置き場> <中身>]...
+#   一時フォルダをリポジトリのルートとして、3つ目の引数で check-image-pins.sh に渡す。
+local_case() {
+  local name="$1" want="$2" pattern="$3" wf="$4"
+  shift 4
+  n=$((n + 1))
+  local dir="$T/$n"
+  mkdir -p "$dir/repo/.github/workflows"
+  printf '%s\n' "$compose_ok" >"$dir/repo/compose.yaml"
+  printf '%s\n' "$wf" >"$dir/repo/.github/workflows/ci.yml"
+  while [[ $# -ge 2 ]]; do
+    mkdir -p "$dir/repo/$1"
+    printf '%s\n' "$2" >"$dir/repo/$1/action.yml"
+    shift 2
+  done
+  local out rc
+  out="$("$check" "$dir/repo/compose.yaml" "$dir/repo/.github/workflows" "$dir/repo" 2>&1)"; rc=$?
+  judge "$name" "$want" "$pattern" "$rc" "$out"
+}
+uses_local=$'jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/x'
+local_case "ローカルのアクションの docker のイメージ（runs.image: docker://）も読む" 1 "action.yml:3 のイメージが$not_pinned: alpine:3" "$uses_local" \
+  ".github/actions/x" $'runs:\n  using: docker\n  image: docker://alpine:3'
+local_case "ローカルのアクションの Dockerfile（runs.image: Dockerfile）は固定を確かめられないので落とす" 1 "$not_pinned: Dockerfile" "$uses_local" \
+  ".github/actions/x" $'runs:\n  using: docker\n  image: Dockerfile'
+local_case "ローカルの複合アクションの中の docker run も読む" 1 "$docker_np" "$uses_local" \
+  ".github/actions/x" $'runs:\n  using: composite\n  steps:\n    - run: docker run alpine:3\n      shell: bash'
+local_case "ローカルのアクションの中のイメージも compose.yaml と同じ参照なら通る" 0 "" "$uses_local" \
+  ".github/actions/x" $'runs:\n  using: composite\n  steps:\n    - run: docker run --rm '"$gl"$' version\n      shell: bash'
+local_case "ローカルのアクションが見つからなければ落とす" 1 "ローカルのアクション（./.github/actions/x）の action.yml が見つかりません" "$uses_local"
+local_case "ローカルのアクションがリポジトリの外を指せば落とす" 1 "リポジトリの外" \
+  $'jobs:\n  a:\n    steps:\n      - uses: ./../outside'
+local_case "ローカルのアクションから使う別のローカルのアクションも読む" 1 "$not_pinned: alpine:3" "$uses_local" \
+  ".github/actions/x" $'runs:\n  using: composite\n  steps:\n    - uses: "./.github/actions/y"' \
+  ".github/actions/y" $'runs:\n  using: docker\n  image: docker://alpine:3'
+local_case "互いに使い合うローカルのアクションでも止まる" 0 "" "$uses_local" \
+  ".github/actions/x" $'runs:\n  using: composite\n  steps:\n    - uses: ./.github/actions/y' \
+  ".github/actions/y" $'runs:\n  using: composite\n  steps:\n    - uses: ./.github/actions/x'
+local_case "ローカルの再利用ワークフロー（uses: ./.github/workflows/…）はワークフローとして読み、見つからないとはしない" 0 "" \
+  $'jobs:\n  a:\n    uses: ./.github/workflows/ci.yml'
 
 # --- compose.yaml の読み取り ---
 raw "compose.yaml からイメージを1つも読めないと落ちる" 1 "1つも読めません" "services: {}" \
