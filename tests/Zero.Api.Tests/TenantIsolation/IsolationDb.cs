@@ -20,22 +20,29 @@ internal sealed class IsolationDb(ZeroApiFactory factory)
     public static readonly Guid TenantA = Guid.Parse("a0000000-0000-4000-8000-00000000000a"); // 架空第一医療機関
     public static readonly Guid TenantB = Guid.Parse("b0000000-0000-4000-8000-00000000000b"); // 架空第二医療機関
 
-    /// <summary>実行用の利用者で接続を開く。プールの大きさを指定すると専用のプールになる。</summary>
-    public async Task<NpgsqlConnection> OpenAppAsync(int? maxPoolSize = null) => await OpenAsync(AppLogin, AppPassword, maxPoolSize);
+    /// <summary>実行用の利用者で接続を開く。</summary>
+    public async Task<NpgsqlConnection> OpenAppAsync() => await OpenAsync(AppLogin, AppPassword);
 
-    public async Task<NpgsqlConnection> OpenOwnerAsync() => await OpenAsync(Owner, OwnerPassword, null);
+    public async Task<NpgsqlConnection> OpenOwnerAsync() => await OpenAsync(Owner, OwnerPassword);
 
-    private async Task<NpgsqlConnection> OpenAsync(string user, string password, int? maxPoolSize)
+    /// <summary>
+    /// 実行用の利用者の、専用のデータソース（専用の接続のプール）を作る。接続文字列で共有するプールと違い、
+    /// 他の試験のクラスの後片付け（NpgsqlConnection.ClearAllPools）で空いている接続を閉じられない。
+    /// プールの使い回しを確かめる試験で使う。呼び出し側が破棄する。
+    /// </summary>
+    public NpgsqlDataSource CreateAppDataSource(int maxPoolSize)
+    {
+        using var client = factory.CreateClient(); // アプリを起動して移行を当てる
+        var baseString = factory.Services.GetRequiredService<IConfiguration>()["ConnectionStrings:Zero"]!;
+        var builder = new NpgsqlConnectionStringBuilder(baseString) { Username = AppLogin, Password = AppPassword, MaxPoolSize = maxPoolSize };
+        return new NpgsqlDataSourceBuilder(builder.ConnectionString).Build();
+    }
+
+    private async Task<NpgsqlConnection> OpenAsync(string user, string password)
     {
         using var client = factory.CreateClient(); // アプリを起動して移行を当てる
         var baseString = factory.Services.GetRequiredService<IConfiguration>()["ConnectionStrings:Zero"]!;
         var builder = new NpgsqlConnectionStringBuilder(baseString) { Username = user, Password = password };
-        if (maxPoolSize is { } size)
-        {
-            builder.MaxPoolSize = size;
-            builder.ApplicationName = "isolation-pool-" + user; // 他の接続と別のプールにする
-        }
-
         var connection = new NpgsqlConnection(builder.ConnectionString);
         await connection.OpenAsync(TestContext.Current.CancellationToken);
         return connection;

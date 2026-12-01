@@ -11,11 +11,11 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
 {
     private const string Count = "SELECT count(*) FROM isolation_probe.record";
 
-    private async Task<NpgsqlConnection> PrepareAppAsync(int? poolSize = null)
+    private async Task<NpgsqlConnection> PrepareAppAsync()
     {
         var db = new IsolationDb(factory);
         await using (var owner = await db.OpenOwnerAsync()) await CreateProbeTableAsync(owner);
-        return await db.OpenAppAsync(poolSize);
+        return await db.OpenAppAsync();
     }
 
     [Fact]
@@ -109,9 +109,14 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_the_setting_does_not_survive_commit_on_a_reused_pooled_connection()
     {
-        // プールの大きさ1：次の要求は同じ物理接続を使い回す（設計メモ 7.1節の6・10）。
+        // 専用のデータソースで、プールの大きさ1：次の要求は同じ物理接続を使い回す（設計メモ 7.1節の6・10）。
+        // 他の試験のクラスの後片付け（ClearAllPools）に巻き込まれないよう、共有のプールは使わない。
+        var db = new IsolationDb(factory);
+        await using (var owner = await db.OpenOwnerAsync()) await CreateProbeTableAsync(owner);
+        await using var dataSource = db.CreateAppDataSource(1);
+
         object? pid;
-        await using (var app = await PrepareAppAsync(poolSize: 1))
+        await using (var app = await dataSource.OpenConnectionAsync(TestContext.Current.CancellationToken))
         {
             pid = await ScalarAsync(app, "SELECT pg_backend_pid()");
             await using (var tx = await BeginForAsync(app, TenantA.ToString()))
@@ -126,7 +131,7 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
         }
 
         // 接続を返して取り直しても、前の医療機関は残らない。続けて B の範囲では B の行だけが返る。
-        await using var again = await new IsolationDb(factory).OpenAppAsync(1);
+        await using var again = await dataSource.OpenConnectionAsync(TestContext.Current.CancellationToken);
         Assert.Equal(pid, await ScalarAsync(again, "SELECT pg_backend_pid()")); // 同じ物理接続を使い回していること
         await using (var tx = await BeginForAsync(again, null))
             Assert.Equal(0L, await ScalarAsync(again, Count, tx));
