@@ -15,12 +15,14 @@ mkdir -p "$T/bin" "$F"
 export ZT_FAKE_DIR="$F"
 export PATH="$T/bin:$PATH"
 
-# 偽の gh：pr view → $F/view.json、issue view → $F/issue-labels.txt、run list → $F/runs.json（$F/runs.fail があれば失敗）
+# 偽の gh：pr view <番号> → $F/view-<番号>.json（なければ $F/view.json）、issue view → $F/issue-labels.txt、
+# run list → $F/runs.json。$F/view.fail・$F/runs.fail があれば失敗し、$F/view.slow があれば応答しない
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 F="$ZT_FAKE_DIR"
 case "$1 $2" in
-  "pr view")    [[ -f "$F/view.fail" ]] && exit 1; cat "$F/view.json" ;;
+  "pr view")    [[ -f "$F/view.fail" ]] && exit 1; [[ -f "$F/view.slow" ]] && exec sleep 30
+                if [[ -f "$F/view-$3.json" ]]; then cat "$F/view-$3.json"; else cat "$F/view.json"; fi ;;
   "issue view") cat "$F/issue-labels.txt" ;;
   "run list")   [[ -f "$F/runs.fail" ]] && exit 1; cat "$F/runs.json" ;;
   *) echo "偽の gh が知らない呼び出し: $*" >&2; exit 1 ;;
@@ -28,37 +30,52 @@ esac
 EOF
 chmod +x "$T/bin/gh"
 [[ "$(command -v gh)" == "$T/bin/gh" ]] || { echo "偽の gh が先に見つからないため中止します。" >&2; exit 1; }
+# check-merge-ready.sh が、この作業コピーで GitHub から取ってこないように、空のリポジトリを見せる
+git init -q "$T/nogit"
+export ZERO_GIT_DIR="$T/nogit"
 
 pass=0; fail=0
-expect() { # expect <期待する終了コード> <説明> <コマンド...>
+# expect <期待する終了コード> <説明> <コマンド...>
+# 環境変数 WANT を渡すと、出力にその文字列が含まれることも確かめる（終了コードだけでなく、止めた理由も照合する）
+expect() {
   local want="$1" desc="$2"; shift 2
   local out rc
   out="$("$@" 2>&1)"; rc=$?
-  if [[ "$rc" == "$want" ]]; then pass=$((pass + 1)); echo "  通過：$desc"
-  else fail=$((fail + 1)); echo "  失敗：$desc（期待 $want、実際 $rc）"; sed 's/^/      /' <<<"$out"; fi
+  if [[ "$rc" == "$want" && ( -z "${WANT:-}" || "$out" == *"$WANT"* ) ]]; then pass=$((pass + 1)); echo "  通過：$desc"
+  else fail=$((fail + 1)); echo "  失敗：$desc（期待 $want${WANT:+・「$WANT」}、実際 $rc）"; sed 's/^/      /' <<<"$out"; fi
 }
 
 C0="2026-12-01T10:00:00Z"   # 最後のコミット
 BEFORE="2026-12-01T09:00:00Z"
 AFTER="2026-12-01T11:00:00Z"
 LATER="2026-12-01T12:00:00Z"
+H0="c0ffee0123456789abcdef0123456789abcdef01"   # 既定の最後のコミット
+H="${H0:0:7}"
+HOLD="0ddba11000000000000000000000000000000000"  # 前のコミット
 
-# view <ファイル（,区切り）> <PRのラベル（,区切り）> [時刻|本文 ...]   環境変数 AUTHOR・ISSUE で作者と閉じるIssueを変える
+# rv <時刻> <役割> <結論> [ハッシュ]：レビュー結果のコメント（見出しと、読んだコミットのハッシュ）
+rv() { printf '%s|## 【レビュー結果】%s：%s\n\n対象：%s\n' "$1" "$2" "$3" "${4-$H}"; }
+
+# view <ファイル（,区切り）> <PRのラベル（,区切り）> [時刻|本文 ...]
+# 環境変数 AUTHOR・ISSUE・COMMITS・CHANGED・HEADOID・OUT で、作者・閉じるIssue・コミット・ファイル数・先端・出力先を変える
 view() {
   local files="$1" labels="$2"; shift 2
   local comments='[]' c
   for c in "$@"; do comments="$(jq -c --arg t "${c%%|*}" --arg b "${c#*|}" '. + [{createdAt: $t, body: $b}]' <<<"$comments")"; done
-  jq -n --arg f "$files" --arg l "$labels" --arg ct "$C0" --argjson c "$comments" \
-        --arg author "${AUTHOR:-taiki510}" --arg issue "${ISSUE:-}" '{
+  jq -n --arg f "$files" --arg l "$labels" --arg ct "$C0" --arg h0 "$H0" --argjson c "$comments" \
+        --arg author "${AUTHOR:-taiki510}" --arg issue "${ISSUE:-}" '
+    (env.COMMITS // "" | if . == "" then [{oid: $h0, committedDate: $ct}] else fromjson end) as $commits
+    | ($f | split(",") | map({path: .})) as $files
+    | {
     author: {login: $author, is_bot: ($author | test("dependabot"))},
     labels: ($l | split(",") | map(select(. != "")) | map({name: .})),
-    files: ($f | split(",") | map({path: .})),
-    headRefOid: "0123abcd", commits: (env.COMMITS // "" | if . == "" then [{committedDate: $ct}] else fromjson end),
+    files: $files, changedFiles: (env.CHANGED // "" | if . == "" then ($files | length) else tonumber end),
+    headRefOid: (env.HEADOID // "" | if . == "" then $commits[-1].oid else . end), commits: $commits,
     comments: $c, reviews: [],
     closingIssuesReferences: (if $issue == "" then [] else [{number: ($issue | tonumber)}] end)
-  }' >"$F/view.json"
+  }' >"$F/${OUT:-view.json}"
 }
-# run <ワークフロー> <状態> <結論> <時刻> ...（4つ組の繰り返し）を $F/runs.json に書く
+# runs <ワークフロー> <状態> <結論> <時刻> ...（4つ組の繰り返し）を $F/runs.json に書く
 runs() {
   local out='[]'
   while (( $# >= 4 )); do
@@ -67,44 +84,77 @@ runs() {
   done
   echo "$out" >"$F/runs.json"
 }
-checks_pass() { runs CI completed success "$AFTER" "Gate guard" completed success "$AFTER"; }
+checks_pass() { runs CI completed success "$AFTER" "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"; }
 check() { "$hooks/check-merge-ready.sh" 7; }
 
 echo "== check-merge-ready.sh"
 : >"$F/issue-labels.txt"; checks_pass
 
-view "src/A.cs" "risk:B" "$AFTER|## 【レビュー結果】コード：承認"
-expect 0 "コードのPR：最後のコミットより後にコードの承認があり、CIが通っていれば取り込める" check
-view "src/A.cs" "risk:B" "$BEFORE|## 【レビュー結果】コード：承認"
-expect 1 "承認の後にコミットを足したら、取り込めない" check
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+expect 0 "コードのPR：最後のコミットのハッシュを書いたコードの承認があり、CIが通っていれば取り込める" check
+COMMITS='[{"oid":"'"$HOLD"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$H0"'","committedDate":"'"$C0"'"}]' \
+  view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${HOLD:0:7}")"
+WANT="ハッシュが書かれていない" expect 1 "承認の後にコミットを足したら（承認が前のコミットのハッシュなら）、取り込めない" check
+COMMITS='[{"oid":"'"$H0"'","committedDate":"'"$LATER"'"}]' view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+expect 0 "コミットの時刻が承認より後でも、ハッシュが一致すれば取り込める（時刻では比べない）" check
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "")"
+WANT="ハッシュが書かれていない" expect 1 "承認にコミットのハッシュがなければ、取り込めない" check
 view "src/A.cs" "risk:B"
-expect 1 "レビュー結果がなければ、取り込めない" check
-view "src/A.cs" "risk:B" "$AFTER|## 【レビュー結果】コード：承認" "$LATER|## 【レビュー結果】セキュリティ：要修正"
-expect 1 "どれかの役割の最新が要修正なら、取り込めない" check
-view "src/A.cs" "risk:B" "$AFTER|## 【レビュー結果】コード：要修正" "$LATER|## 【レビュー結果】code-reviewer：承認"
+WANT="コード のレビュー結果がない" expect 1 "レビュー結果がなければ、取り込めない" check
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)" "$(rv "$LATER" セキュリティ 要修正)"
+WANT="セキュリティ の最新のレビュー結果が「要修正」" expect 1 "どれかの役割の最新が要修正なら、取り込めない" check
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 要修正)" "$(rv "$LATER" code-reviewer 承認)"
 expect 0 "要修正の後に同じ役割（英語の名前でもよい）が承認すれば、取り込める" check
+view "src/A.cs" "risk:B" "$AFTER|PMより：【レビュー結果】コード：承認 をお願いします（$H）"
+WANT="コード のレビュー結果がない" expect 1 "行の途中の【レビュー結果】は承認に数えない" check
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)" "$LATER|前回の【レビュー結果】コード：要修正 への対応を確かめました"
+expect 0 "承認の後の、行の途中で触れた「要修正」は、承認を上書きしない" check
+view "docs/research/x.md" "" "$(rv "$AFTER" PM 承認)"
+WANT="どの役割の承認もない" expect 1 "役割の名前が分からない承認（PMなど）は、文書のPRの承認に数えない" check
+view "docs/research/x.md" "" "$(rv "$AFTER" 設計 承認)" "$(rv "$LATER" PM 要修正)"
+WANT="役割の名前が分からないレビュー結果（PM）が「要修正」" expect 1 "役割の名前が分からない要修正は、止める側に数える" check
 
-runs CI in_progress "" "$AFTER"
-expect 1 "CIが結果待ちなら、取り込めない" check
-runs CI completed cancelled "$BEFORE" CI completed success "$AFTER"
+runs CI in_progress "" "$AFTER" "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="CI：結果待ち" expect 1 "CIが結果待ちなら、取り込めない" check
+runs CI completed cancelled "$BEFORE" CI completed success "$AFTER" "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"
 expect 0 "取り消された古い回があっても、最後の回が通っていれば取り込める" check
-runs "Gate guard" completed success "$BEFORE" "Gate guard" completed failure "$AFTER"
-expect 1 "最後の回が失敗なら、取り込めない" check
-runs CI completed success "$C0" CI completed cancelled "$C0" CI completed cancelled "$C0"
+runs "Gate guard" completed success "$BEFORE" "Gate guard" completed failure "$AFTER" CI completed success "$AFTER" Secrets completed success "$AFTER"
+WANT="Gate guard：failure" expect 1 "最後の回が失敗なら、取り込めない" check
+runs CI completed success "$C0" CI completed cancelled "$C0" CI completed cancelled "$C0" "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"
 expect 0 "同じ時刻に取り消された回が並んでいても、通った回があれば取り込める" check
-runs CI completed cancelled "$C0"
-expect 1 "取り消された回しかなければ、取り込めない" check
+runs CI completed cancelled "$C0" "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"
+WANT="取り消された回だけ" expect 1 "取り消された回しかなければ、取り込めない" check
 runs
-expect 1 "最後のコミットでCIが1つも動いていなければ、取り込めない" check
+WANT="Gate guard のワークフローが動いていない" expect 1 "最後のコミットでCIが1つも動いていなければ、取り込めない" check
+runs CI completed success "$AFTER" Secrets completed success "$AFTER"
+WANT="Gate guard のワークフローが動いていない" expect 1 "必ず動くはずの Gate guard が動いていなければ、取り込めない" check
+runs CI completed success "$AFTER" "Gate guard" completed success "$AFTER"
+WANT="Secrets のワークフローが動いていない" expect 1 "必ず動くはずの Secrets が動いていなければ、取り込めない" check
+runs "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"
+WANT="CI のワークフローが動いていない" expect 1 "コードに触るPRで CI が動いていなければ、取り込めない" check
+view "docs/research/x.md" "" "$(rv "$AFTER" 設計 承認)"
+expect 0 "文書だけのPRは、CI が動いていなくても（ci.yml の対象外）取り込める" check
 touch "$F/runs.fail"
 expect 3 "CIの結果を読めなければ「確かめられない」" check
 rm -f "$F/runs.fail"; checks_pass
 
-view ".github/workflows/ci.yml" "risk:C" "$AFTER|【レビュー結果】コード：承認" "$AFTER|【レビュー結果】security-reviewer：承認"
-expect 1 "関門のファイルに触るPRは、gate-change-approved がなければ取り込めない" check
-view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$AFTER|【レビュー結果】コード：承認"
-expect 1 "関門のファイルに触るPRは、セキュリティの承認もなければ取り込めない" check
-view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$AFTER|【レビュー結果】コード：承認" "$AFTER|【レビュー結果】security-reviewer：承認"
+CHANGED=101 view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="触ったファイルを全部は読めません" expect 3 "触ったファイルの数が gh の返した件数より多ければ「確かめられない」" check
+HEADOID="$HOLD" view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="コミットを最後まで読めません" expect 3 "読めたコミットの最後がPRの先端でなければ「確かめられない」" check
+if command -v timeout >/dev/null 2>&1; then
+  view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+  touch "$F/view.slow"
+  ZERO_CHECK_TIMEOUT=1 WANT="PR #7 の情報を読めません" expect 3 "GitHub の応答が時間内になければ「確かめられない」" check
+  rm -f "$F/view.slow"
+fi
+
+view ".github/workflows/ci.yml" "risk:C" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" security-reviewer 承認)"
+WANT="gate-change-approved ラベルがない" expect 1 "関門のファイルに触るPRは、gate-change-approved がなければ取り込めない" check
+view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認)"
+WANT="セキュリティ のレビュー結果がない" expect 1 "関門のファイルに触るPRは、セキュリティの承認もなければ取り込めない" check
+view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" security-reviewer 承認)"
 expect 0 "関門のファイルに触るPRは、ラベルとコード・セキュリティの承認がそろえば取り込める" check
 
 # 承認の後の、main を取り込むマージコミット：衝突なしの自動マージは数えず、手で衝突を直したものは数える
@@ -118,38 +168,40 @@ echo 1 >"$M/b.txt"; G -C "$M" add -A; G -C "$M" commit -q -m feat; c1="$(G -C "$
 G -C "$M" switch -q main; echo 1 >"$M/c.txt"; G -C "$M" add -A; G -C "$M" commit -q -m other; G -C "$M" push -q origin main 2>/dev/null
 G -C "$M" switch -q feat; G -C "$M" fetch -q origin; G -C "$M" merge -q --no-edit origin/main; m1="$(G -C "$M" rev-parse HEAD)"
 export ZERO_GIT_DIR="$M"
-COMMITS='[{"oid":"'"$c1"'","committedDate":"'"$C0"'"},{"oid":"'"$m1"'","committedDate":"'"$LATER"'"}]'   view "src/A.cs" "risk:B" "$AFTER|【レビュー結果】コード：承認"
-expect 0 "承認の後に main を衝突なく取り込んだだけなら、取り込める" check
+COMMITS='[{"oid":"'"$c1"'","committedDate":"'"$C0"'"},{"oid":"'"$m1"'","committedDate":"'"$LATER"'"}]'   view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${c1:0:7}")"
+expect 0 "承認したコミットの後に main を衝突なく取り込んだだけなら、取り込める" check
+COMMITS='[{"oid":"'"$c1"'","committedDate":"'"$C0"'"},{"oid":"'"$m1"'","committedDate":"'"$LATER"'"}]'   view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "$m1")"
+expect 0 "衝突のない main の取り込みの後の先端のハッシュを書いた承認でも、取り込める" check
 G -C "$M" switch -q main; echo 2 >"$M/a.txt"; G -C "$M" commit -q -am main-a; G -C "$M" push -q origin main 2>/dev/null
 G -C "$M" switch -q feat; echo 3 >"$M/a.txt"; G -C "$M" commit -q -am feat-a; c2="$(G -C "$M" rev-parse HEAD)"
 G -C "$M" fetch -q origin; G -C "$M" merge -q --no-edit origin/main >/dev/null 2>&1
 echo 23 >"$M/a.txt"; G -C "$M" commit -q -am "衝突を直す"; m2="$(G -C "$M" rev-parse HEAD)"
-COMMITS='[{"oid":"'"$c2"'","committedDate":"'"$C0"'"},{"oid":"'"$m2"'","committedDate":"'"$LATER"'"}]'   view "src/A.cs" "risk:B" "$AFTER|【レビュー結果】コード：承認"
-expect 1 "承認の後に main との衝突を手で直したら、取り込めない（もう一度見てもらう）" check
-unset ZERO_GIT_DIR
+COMMITS='[{"oid":"'"$c2"'","committedDate":"'"$C0"'"},{"oid":"'"$m2"'","committedDate":"'"$LATER"'"}]'   view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${c2:0:7}")"
+WANT="ハッシュが書かれていない" expect 1 "承認の後に main との衝突を手で直したら、取り込めない（もう一度見てもらう）" check
+export ZERO_GIT_DIR="$T/nogit"
 
-view "docs/vision/README.md" "" "$AFTER|【レビュー結果】設計：承認"
-expect 1 "方針の文書に触るPRは、owner-approved がなければ取り込めない" check
-view "docs/vision/README.md" "owner-approved" "$AFTER|【レビュー結果】設計：承認"
+view "docs/vision/README.md" "" "$(rv "$AFTER" 設計 承認)"
+WANT="owner-approved ラベルがない" expect 1 "方針の文書に触るPRは、owner-approved がなければ取り込めない" check
+view "docs/vision/README.md" "owner-approved" "$(rv "$AFTER" 設計 承認)"
 expect 0 "方針の文書に触るPRは、owner-approved と承認があれば取り込める" check
 
 view "docs/research/x.md" ""
-expect 1 "調査報告のPRは、どの役割の承認もなければ取り込めない" check
-view "docs/research/x.md" "" "$AFTER|## 【レビュー結果】clinical-safety-reviewer：承認"
+WANT="どの役割の承認もない" expect 1 "調査報告のPRは、どの役割の承認もなければ取り込めない" check
+view "docs/research/x.md" "" "$(rv "$AFTER" clinical-safety-reviewer 承認)"
 expect 0 "調査報告のPRは、どれか1つの役割の承認があれば取り込める" check
 
 echo "risk:A" >"$F/issue-labels.txt"
-ISSUE=9 view "src/A.cs" "" "$AFTER|【レビュー結果】コード：承認"
-expect 1 "閉じるIssueがリスクAなら、セキュリティと臨床安全の承認もなければ取り込めない" check
-ISSUE=9 view "src/A.cs" "" "$AFTER|【レビュー結果】コード：承認" "$AFTER|【レビュー結果】セキュリティ：承認" "$AFTER|【レビュー結果】臨床安全：承認"
+ISSUE=9 view "src/A.cs" "" "$(rv "$AFTER" コード 承認)"
+WANT="臨床安全 のレビュー結果がない" expect 1 "閉じるIssueがリスクAなら、セキュリティと臨床安全の承認もなければ取り込めない" check
+ISSUE=9 view "src/A.cs" "" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" セキュリティ 承認)" "$(rv "$AFTER" 臨床安全 承認)"
 expect 0 "リスクAは、3者の承認がそろえば取り込める" check
 : >"$F/issue-labels.txt"
 
 view "docs/status/STATUS.md" "risk:C"
 expect 0 "リスクCで記録だけのPRは、レビューなしで取り込める" check
 AUTHOR="app/dependabot" view "web/package.json,web/package-lock.json" ""
-expect 1 "Dependabot のPRは、保守の承認がなければ取り込めない" check
-AUTHOR="app/dependabot" view "web/package.json,web/package-lock.json" "" "$AFTER|【レビュー結果】保守：承認" "$AFTER|【レビュー結果】コード：承認"
+WANT="保守 のレビュー結果がない" expect 1 "Dependabot のPRは、保守の承認がなければ取り込めない" check
+AUTHOR="app/dependabot" view "web/package.json,web/package-lock.json" "" "$(rv "$AFTER" 保守 承認)" "$(rv "$AFTER" コード 承認)"
 expect 0 "Dependabot のPRは、保守とコードの承認があれば取り込める" check
 
 touch "$F/view.fail"
@@ -161,27 +213,65 @@ G init -q --bare -b main "$T/origin.git"
 G clone -q "$T/origin.git" "$T/repo" 2>/dev/null
 R="$T/repo"
 G -C "$R" commit -q --allow-empty -m init && G -C "$R" push -q origin main 2>/dev/null
-hook() { # hook <コマンド>
-  jq -n --arg c "$1" --arg cwd "$R" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd}' | "$hooks/guard-pm-actions.sh"
+mkdir -p "$T/elsewhere"
+hook() { # hook <コマンド>（フックに渡す作業フォルダは HOOK_CWD、既定は $R）
+  jq -n --arg c "$1" --arg cwd "${HOOK_CWD:-$R}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd}' | "$hooks/guard-pm-actions.sh"
 }
 expect 0 "関係のないコマンドはそのまま通す" hook "ls -la && git status"
 
-view "src/A.cs" "risk:B" "$AFTER|## 【レビュー結果】コード：承認"
+# PR 7 は取り込める、PR 8 はレビューがない
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+OUT=view-8.json view "src/A.cs" "risk:B"
 expect 0 "取り込める PR の gh pr merge は通す" hook "gh pr merge 7 --squash --delete-branch"
-view "src/A.cs" "risk:B"
-expect 2 "取り込めない PR の gh pr merge は止める" hook "gh pr merge 7 --squash --delete-branch"
-expect 2 "番号のない gh pr merge は止める" hook "gh pr merge --squash"
+expect 0 "リダイレクトやパイプが続いても、取り込める PR なら通す" hook "gh pr merge 7 --squash --delete-branch 2>&1 | tail -3"
+WANT="PR #8 はまだ取り込めません" expect 2 "取り込めない PR の gh pr merge は止める" hook "gh pr merge 8 --squash --delete-branch"
+WANT="PR番号がない" expect 2 "番号のない gh pr merge は止める" hook "gh pr merge --squash"
+WANT="1件ずつ" expect 2 "1回のコマンドに gh pr merge が2つ（&& でつなぐ）あれば止める" \
+  hook "gh pr merge 7 --squash --delete-branch && gh pr merge 8 --squash --delete-branch"
+WANT="1件ずつ" expect 2 "1回のコマンドに gh pr merge が2つ（改行で並べる）あれば止める" \
+  hook $'gh pr merge 7 --squash\ngh pr merge 8 --squash'
+WANT="PR #8 はまだ取り込めません" expect 2 "オプションの値に数字があっても、実際に取り込む PR（8）を確かめる" \
+  hook 'gh pr merge --squash --subject "fix 7 things" 8'
+WANT="2つ以上" expect 2 "引用符のないオプションの値と PR番号が並んで決められなければ止める" \
+  hook "gh pr merge --squash --subject fix 7 8"
+WANT="PR番号がない" expect 2 "オプションの値だけに数字がある（取り込むのは今のブランチの PR）なら止める" \
+  hook "gh pr merge --squash --subject 7"
+WANT="変数" expect 2 "PR番号が変数なら止める" hook 'gh pr merge "$n" --squash'
+WANT="PR番号がない" expect 2 "# から後ろは注釈なので、gh pr merge #7 は番号のない取り込みとして止める" hook "gh pr merge #7 --squash"
+WANT="PR #8 はまだ取り込めません" expect 2 "bash -c の中の gh pr merge も確かめる" hook "bash -c 'gh pr merge 8 --squash'"
+expect 0 "PRのコメントの本文に書いた gh pr merge は、取り込みとみなさない" hook 'gh pr comment 8 --body "gh pr merge 8 は承認の後で"'
+expect 0 "ヒアドキュメントの本文に書いた gh pr merge は、取り込みとみなさない" \
+  hook $'cat >/tmp/memo.md <<\'EOF\'\ngh pr merge 8 --squash\nEOF\necho ok'
+WANT="PR #8 はまだ取り込めません" expect 2 "ヒアドキュメントの後ろの gh pr merge は確かめる" \
+  hook $'gh pr comment 8 --body "$(cat <<\'EOF\'\n取り込みます\nEOF\n)" && gh pr merge 8 --squash'
+rm -f "$F/view-8.json"
 
 mkdir -p "$R/docs/status" "$R/src"
 echo x >"$R/docs/status/STATUS.md"; G -C "$R" add -A; G -C "$R" commit -q -m status
 expect 0 "main への記録だけのプッシュは通す" hook "git push origin main"
+HOOK_CWD="$T/elsewhere" expect 0 "別のフォルダから git -C で main への記録だけのプッシュは通す" hook "git -C '$R' push origin main"
 echo x >"$R/src/A.cs"; G -C "$R" add -A; G -C "$R" commit -q -m code
-expect 2 "main へのコードのプッシュは止める" hook "git push"
-G -C "$R" reset -q --hard origin/main
+WANT="src/A.cs" expect 2 "main へのコードのプッシュは止める" hook "git push"
+HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "別のフォルダから git -C <パス> push origin main でも止める" hook "git -C '$R' push origin main"
+HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "別のフォルダから git -C <パス> push（送り先の指定なし）でも止める" hook "git -C $R push"
+HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "cd <パス> && git push でも、cd の先で確かめて止める" hook "cd $R && git push"
+WANT="src/A.cs" expect 2 "git -c <設定> push でも止める" hook "git -c push.default=simple push origin main"
+WANT="src/A.cs" expect 2 "環境変数を前に置いた git push でも止める" hook "GIT_TRACE=0 git push"
+WANT="確かめられません" expect 2 "cd の先が変数で決められなければ止める" hook 'cd "$REPO" && git push'
+WANT="確かめられません" expect 2 "送り先が変数で決められなければ止める" hook 'git push origin "$BRANCH"'
+
 G -C "$R" switch -q -c feat/1-x
-mkdir -p "$R/src"; echo y >"$R/src/B.cs"; G -C "$R" add -A; G -C "$R" commit -q -m code
+echo y >"$R/src/B.cs"; G -C "$R" add -A; G -C "$R" commit -q -m code
 expect 0 "作業ブランチのプッシュは通す" hook "git push -u origin HEAD"
-expect 2 "作業ブランチから main を指定したプッシュは止める" hook "git push origin HEAD:main"
+HOOK_CWD="$T/elsewhere" expect 0 "別のフォルダから git -C で作業ブランチをプッシュするのは通す" hook "git -C $R push -u origin feat/1-x"
+WANT="src/B.cs" expect 2 "作業ブランチから main を指定したプッシュは止める" hook "git push origin HEAD:main"
+WANT="src/B.cs" expect 2 "作業ブランチから refs/heads/main を指定したプッシュは止める" hook "git push origin HEAD:refs/heads/main"
+WANT="src/B.cs" expect 2 "作業ブランチから +HEAD:main（強制）を指定したプッシュは止める" hook "git push origin +HEAD:main"
+WANT="src/B.cs" expect 2 "ブランチ名:main を指定したプッシュは止める" hook "git push origin feat/1-x:main"
+WANT="src/A.cs" expect 2 "作業ブランチにいても、+main（手元の main を強制で送る）は止める" hook "git push origin +main"
+WANT="src/A.cs" expect 2 "作業ブランチにいても、refs/heads/main を送るのは止める" hook "git push origin refs/heads/main"
+WANT="src/A.cs" expect 2 "作業ブランチにいても、--all は main を含むので止める" hook "git push --all origin"
+WANT="main を消す" expect 2 "main を消すプッシュは止める" hook "git push origin :main"
 
 echo
 echo "結果：通過 $pass、失敗 $fail"

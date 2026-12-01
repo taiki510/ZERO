@@ -40,7 +40,8 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard-pm-actions.sh\"",
-            "timeout": 120
+            "timeout": 120,
+            "onFailure": "block"
           }
         ]
       }
