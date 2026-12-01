@@ -35,6 +35,18 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
         ORDER BY 1
         """;
 
+    /// <summary>
+    /// このDBに効く zero.tenant_id の既定値（ALTER ROLE / DATABASE ... SET）。pg_db_role_setting はサーバー全体で1つの表なので、
+    /// 絞らないと、ほかのテストが自分の使い捨てのDBに並行して付けた ALTER DATABASE ... SET まで見えて落ちる（CI の run 46744104791）。
+    /// setdatabase が 0（すべてのDB）か、このDBの行だけを見る。ロールは絞らない。setdatabase = 0 のロールの設定を変えるテストは、
+    /// 並行させない集まり（ServerWideChanges）に入れる。
+    /// </summary>
+    private const string TenantDefaultsForThisDatabase = """
+        SELECT unnest(setconfig) FROM pg_db_role_setting
+        WHERE setdatabase IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+          AND EXISTS (SELECT 1 FROM unnest(setconfig) s WHERE s LIKE 'zero.tenant_id%')
+        """;
+
     private static async Task<List<string>> ReadColumnAsync(NpgsqlConnection c, string sql)
     {
         var result = new List<string>();
@@ -240,10 +252,30 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
         Assert.True(notAllowed.Count == 0, "許可されていない SECURITY DEFINER の関数：" + string.Join(", ", notAllowed));
 
         // zero.tenant_id の既定値を与える設定（ALTER ROLE / DATABASE ... SET、関数の SET 句）がない。
-        var defaults = await ReadColumnAsync(owner, "SELECT unnest(setconfig) FROM pg_db_role_setting WHERE EXISTS (SELECT 1 FROM unnest(setconfig) s WHERE s LIKE 'zero.tenant_id%')");
+        var defaults = await ReadColumnAsync(owner, TenantDefaultsForThisDatabase);
         Assert.Empty(defaults);
         var inFunctions = await ReadColumnAsync(owner, "SELECT p.proname FROM pg_proc p WHERE EXISTS (SELECT 1 FROM unnest(coalesce(p.proconfig, '{}')) s WHERE s LIKE 'zero.tenant_id%')");
         Assert.Empty(inFunctions);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-015-2")]
+    public async Task NFR015_2_the_tenant_default_check_still_sees_settings_on_this_database_and_on_all_databases()
+    {
+        // 上の試験の絞り込み（このDBとすべてのDB）が、このDBの設定まで落としていないことを確かめる。ALTER DATABASE/ROLE ... SET は
+        // トランザクションの中で取り消せるので、ほかの接続には見えないまま戻す（クラスで共有するDBに残さない）。
+        await using var admin = new NpgsqlConnection(factory.Database.AdminConnectionString);
+        await admin.OpenAsync(TestContext.Current.CancellationToken);
+        var name = (string)(await ScalarAsync(admin, "SELECT quote_ident(current_database())"))!;
+        await using var tx = await admin.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await ExecAsync(admin, $"ALTER DATABASE {name} SET zero.tenant_id = '{TenantA}'", tx);
+        await ExecAsync(admin, $"ALTER ROLE {AppLogin} IN DATABASE {name} SET zero.tenant_id = '{TenantB}'", tx);
+        await ExecAsync(admin, $"ALTER ROLE {Owner} SET zero.tenant_id = '{TenantA}'", tx);
+
+        var found = await ReadColumnAsync(admin, TenantDefaultsForThisDatabase);
+
+        await tx.RollbackAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(3, found.Count);
     }
 
     [Fact]
