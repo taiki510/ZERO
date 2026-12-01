@@ -26,7 +26,7 @@
 
 - 文書、チケット、PR、報告、コミットメッセージの本文は日本語で書く。専門用語は初出で短く説明し、普通の言葉で書く。
 - コード上の識別子、ブランチ名、ファイル名は英語。
-- コミットメッセージの末尾には `Co-Authored-By: Claude <noreply@anthropic.com>` を付ける。
+- コミットメッセージの末尾には `Co-Authored-By: Claude <noreply@anthropic.com>` を付ける（`Claude Opus 5.5` のようにモデル名を入れてもよい）。
 
 ## 技術構成（詳細は `docs/adr/`）
 
