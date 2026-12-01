@@ -61,7 +61,9 @@
 #     と、`*` と変数だけからなる語（`/usr/bin/* run`）は読まない（ワークフローの `docs/**` のような値で落ちないため）。
 #     語の途中に挟む置換は下のとおり落とす。`printf` やヒアドキュメントの出力を `| bash` に渡して組み立てる
 #     コマンドも、出力を作るコマンドの引数に docker の語が現れない限り読まない
-#   - 入れ子が深いか閉じていないコマンド置換（50 回を超える入れ子、`$(` の後に「)」がないもの）は置き換えない
+#   - コマンド置換の終わりは、かっこの深さと引用符・`\` を数えて探す簡易な読み方で、case の `x)`・コメント・
+#     ヒアドキュメントは区別しない（bash より早く閉じたとみなすことはあっても、閉じた後の語も確かめる）。
+#     ブロックの中で複数の行にまたがるコマンド置換は、行ごとに読む（1行目の `d$(` は、閉じないものとして落ちる）
 #   - リモートのアクション（`uses: owner/repo@<コミット>`）の中で使うイメージは読まない（アクションは
 #     コミットのハッシュで固定する決まりで、中身はそのコミットに固定される）
 #   - Dockerfile は deploy/Dockerfile だけを読む。ほかの場所に Dockerfile やビルドの定義を足したとき（compose の
@@ -71,7 +73,9 @@
 #
 # 変数・コマンド置換・ファイル名の展開で docker になりうる語は落とす（#95。PR #54 のレビューで限界として残したもの）：
 #   語の最後の「/」の後を、変数（`$X`・`${X}`・`$@`・`${{ }}`）・コマンド置換と算術展開（`$(…)`・`` `…` ``・
-#   `$((…))`）・`*` を「何にでもなる」、`?` と `[…]` を「どれか1文字」として、`docker` に一致しうるかで判定する。
+#   `$((…))`）・拡張グロブ（`?(…)`・`*(…)`・`+(…)`・`@(…)`・`!(…)`）・`*` を「何にでもなる」、`?` と `[…]` を
+#   「どれか1文字」として、`docker` に一致しうるかで判定する。コマンド置換は、中のかっこ・引用符・エスケープした
+#   バッククォート（`` `true \`x\`` ``）を数えて終わりを探し、閉じないものは終わりまでを「何にでもなる」とする。
 #   文字の組の閉じる「]」は bash と同じ規則で探す（先頭の `!`・`^` の後の最初の `]` はふつうの文字、
 #   `[:lower:]`・`[.o.]`・`[=o=]` は1つのまとまり）。既定値・代わりの値（`${X:-w}`・`${X:+w}` など）は
 #   w に置き換えた形でも確かめる。例：`d$@ocker run x`・`d${X}ocker run x`・`eval "d$@ocker" run x`・
@@ -83,7 +87,9 @@
 #
 # Dockerfile（deploy/Dockerfile）が取ってくるイメージも、すべてダイジェストで固定されていることを確かめる（#95）：
 #   FROM のイメージ（前の段の名前と scratch を除く）、COPY・ADD の `--from=`、RUN の `--mount=…,from=…`
-#   （キーの大文字・小文字は問わない）、`# syntax=`・`// syntax=` の指示。指示は、BuildKit が先頭の BOM と `#!` の行を
+#   （キーの大文字・小文字は問わない）、`# syntax=`・`// syntax=` の指示。行末の `\` の続きは、BuildKit と同じく
+#   空白を挟まずにつなぐ（語の途中で切った `FR\`＋`OM alpine:3` も FROM として読む）。COPY・ADD・RUN の知らない
+#   `--` のオプションは落とす。指示は、BuildKit が先頭の BOM と `#!` の行を
 #   読み飛ばすので位置を決めずに、ファイルのどこにあっても読む（コメントやヒアドキュメントの中でも読むので厳しい側）。
 #   1行目の先頭の BOM は外してから読む。変数（ARG）を使ったもの、escape の指示、読めない FROM の書き方、
 #   `--from`・`--mount` の値の引用符（CSV として読まれて外れる）は落とす。ヒアドキュメント（<<EOF）の中身も
@@ -488,16 +494,50 @@ scan() {
         # コマンド置換と算術展開（$(…)・`…`・$((…))）を変数に置き換えた写しも読む。語の途中に挟んだ
         # d$()ocker・d``ocker・d$((0))ocker は、何にでもなる変数として扱われて落ちる（PR #103 のレビューの推奨4）。
         # 元の文字列も読むので、置換の中の docker のコマンドはそのまま確かめられる
-        if (SQ[qi] ~ /\$\(|`/) { cs = cs_replace(SQ[qi]); if (cs != SQ[qi]) SQ[++sqn] = cs }
+        # 拡張グロブ（@(o)・+(o)・!(x) など）も「何にでもなる」の * に置き換える（PR #103 の再レビューの推奨。
+        # 前の行で shopt -s extglob とすれば /usr/bin/d@(o)cker は docker になる）
+        if (SQ[qi] ~ /\$\(|`|[?*+@!]\(/) { cs = cs_replace(SQ[qi]); if (cs != SQ[qi]) SQ[++sqn] = cs }
       }
     }
-    # 内側から順に、$((…))・$(…)・`…` を ${__cs} に置き換える（入れ子は 50 回まで。残ったものは置き換えない）
-    function cs_replace(s,   k) {
-      for (k = 0; k < 50; k++) {
-        if (sub(/\$\(\([^()]*\)\)/, "${__cs}", s)) continue
-        if (sub(/\$\([^()]*\)/, "${__cs}", s)) continue
-        if (sub(/`[^`]*`/, "${__cs}", s)) continue
-        break
+    # s の i 文字目の「(」に対応する「)」の位置（なければ 0）。かっこの深さを数え、引用符（'…'・"…"・`…`）の中と
+    # \ の次の文字は数えない（PR #103 の再レビューの必須。中に「(」を含む d$( (true) )ocker や d$(: "(")ocker を
+    # 置き換えるため）
+    function paren_end(s, i,   n, d, c, q) {
+      n = length(s); d = 0; q = ""
+      for (; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (q == "\047") { if (c == "\047") q = ""; continue }
+        if (c == "\\") { i++; continue }
+        if (q != "") { if (c == q) q = ""; continue }
+        if (c == "\047" || c == "\"" || c == "`") { q = c; continue }
+        if (c == "(") d++
+        else if (c == ")") { d--; if (d == 0) return i }
+      }
+      return 0
+    }
+    # s の i 文字目の「`」を閉じる「`」の位置（なければ 0）。\ の次の文字（中のエスケープした「\`」）は飛ばす
+    # （PR #103 の再レビューの推奨。d`true \`true\``ocker を最初の「\`」で閉じたとみなさない）
+    function bq_end(s, i,   n, c) {
+      n = length(s)
+      for (i++; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") { i++; continue }
+        if (c == "`") return i
+      }
+      return 0
+    }
+    # 左から順に、コマンド置換と算術展開（$(…)・$((…))・`…`）を ${__cs} に、拡張グロブ（?(…)・*(…)・+(…)・@(…)・!(…)）を
+    # * に置き換える。閉じないものは、そこから終わりまでを置き換える（残りは何にでもなるとみなす。厳しい側）。
+    # 置き換えるたびに「(」か「`」が1つ以上減るので止まる（念のため 1000 回の上限もある）
+    function cs_replace(s,   k, st, e, rep) {
+      for (k = 0; k < 1000; k++) {
+        if (!match(s, /\$\(|`|[?*+@!]\(/)) break
+        st = RSTART
+        if (substr(s, st, 1) == "`") { e = bq_end(s, st); rep = "${__cs}" }
+        else if (substr(s, st, 1) == "$") { e = paren_end(s, st + 1); rep = "${__cs}" }
+        else { e = paren_end(s, st + 1); rep = "*" }
+        if (e == 0) e = length(s)
+        s = substr(s, 1, st - 1) rep substr(s, e + 1)
       }
       return s
     }
@@ -752,7 +792,13 @@ scan_dockerfile() {
         for (j = i + 1; j <= n && w[j] ~ /^--/; j++) {
           # オプションの名前は大文字・小文字をそろえて読む（BuildKit が受け付けない形でも、厳しい側に倒す）
           o = tolower(w[j])
-          if (o ~ /^--(from|mount)[= \t]/ && w[j] ~ /["\047]/) {
+          # 知らないオプションは落とす（BuildKit も知らないオプションでは止まる。黙って読み飛ばすと、--from や
+          # --mount を別の形で書いたものを取りこぼしうる。PR #103 の再レビュー）。使うときは、イメージを取って
+          # くるかどうかを確かめてから一覧に足す
+          if (o !~ (kw == "RUN" ? RUN_OPT : (kw == "ADD" ? ADD_OPT : COPY_OPT))) {
+            emit("bad", ln, kw " のオプション " w[j] " を読めません（scripts/check-image-pins.sh の一覧を確かめてください）")
+          }
+          else if (o ~ /^--(from|mount)=/ && w[j] ~ /["\047]/) {
             # --mount の値は CSV として読まれ、引用符が外れる（"from=alpine:3"）。引用符の形は読まずに落とす（PR #103 のレビュー）
             emit("bad", ln, kw " の " w[j] " の引用符を読めません（引用符を使わずに書いてください）")
           }
@@ -769,7 +815,14 @@ scan_dockerfile() {
         }
       }
     }
-    BEGIN { cur = ""; BOM = sprintf("%c%c%c", 239, 187, 191) }
+    BEGIN {
+      cur = ""; BOM = sprintf("%c%c%c", 239, 187, 191)
+      # COPY・ADD・RUN で読むオプション（名前は小文字にそろえて比べる）。--from と --mount は値を読んで確かめる。
+      # ADD の --from は BuildKit にはないが、書かれていれば読んで確かめる（厳しい側）
+      COPY_OPT = "^--(from|chown|chmod|link|parents|exclude)(=|$)"
+      ADD_OPT  = "^--(from|chown|chmod|link|keep-git-dir|checksum|exclude|unpack)(=|$)"
+      RUN_OPT  = "^--(mount|network|security|device)(=|$)"
+    }
     {
       line = $0; sub(/\r$/, "", line)
       # BuildKit は、指示を探す前に先頭の BOM と「#!」の行を読み飛ばし、「//」で始まる指示も読む（PR #103 の
@@ -784,7 +837,9 @@ scan_dockerfile() {
       }
       if (line ~ /^[ \t]*#/ || (cur != "" && line ~ /^[ \t]*$/)) next
       if (cur == "") curln = NR
-      if (line ~ /\\[ \t]*$/) { sub(/\\[ \t]*$/, "", line); cur = cur line " "; next }
+      # 続きの行は、BuildKit と同じく空白を挟まずにつなぐ（PR #103 の再レビューの必須。空白を挟むと、
+      # 語の途中で切った「FR\」「OM alpine:3」や「--fr\」「om=alpine:3」を別の語として読み違える）
+      if (line ~ /\\[ \t]*$/) { sub(/\\[ \t]*$/, "", line); cur = cur line; next }
       cur = cur line
       if (cur !~ /^[ \t]*$/) instr(cur, curln)
       cur = ""

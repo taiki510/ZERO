@@ -475,7 +475,24 @@ expand_forms=(
   'd$((0))ocker run x'
   'd$(printf o)cker run x'
   'd$(echo $(true))ocker run x'
+  # 中に「(」を含むコマンド置換と、エスケープしたバッククォートを含むバッククォート（PR #103 の再レビュー）
+  'd$( (true) )ocker run x'
+  'd$(:;(:))ocker run x'
+  'd$(echo "(" >/dev/null)ocker run x'
+  'd$(: "(")ocker run x'
+  'd$(echo ")")ocker run x'
+  'd`true \`true\``ocker run x'
+  # 閉じないコマンド置換（残りは何にでもなるとみなす）
+  'd$(true run x'
+  # 拡張グロブ（shopt -s extglob の後なら docker になる。PR #103 の再レビューの推奨）
+  '/usr/bin/d@(o)cker run x'
+  '/usr/bin/d+(o)cker run x'
+  '/usr/bin/d?(o)cker run x'
+  '/usr/bin/d*(o)cker run x'
+  '/usr/bin/d!(x)cker run x'
 )
+# YAML の二重引用符の中に書くため、\ と " をエスケープする（フロー形式の試験）
+yaml_dq() { local v="${1//\\/\\\\}"; printf '%s' "${v//\"/\\\"}"; }
 for f in "${expand_forms[@]}"; do
   raw "展開で組み立てた docker（${f}）をそのまま書くと落ちる" 1 "$expand_msg" "$compose_ok" \
     "$(printf 'jobs:\n  a:\n    steps:\n      - run: %s' "$f")"
@@ -486,7 +503,7 @@ for f in "${expand_forms[@]}"; do
   raw "展開で組み立てた docker（${f}）を eval に二重引用符で渡しても落ちる" 1 "$expand_msg" "$compose_ok" \
     "$(printf 'jobs:\n  a:\n    steps:\n      - run: eval "%s"' "$f")"
   raw "展開で組み立てた docker（${f}）をフロー形式に書いても落ちる" 1 "$expand_msg" "$compose_ok" \
-    "$(printf 'jobs:\n  a:\n    steps: [{run: "%s"}]' "$f")"
+    "$(printf 'jobs:\n  a:\n    steps: [{run: "%s"}]' "$(yaml_dq "$f")")"
 done
 raw "単一引用符の語を eval でつないで読み直すとグロブになる形（eval /usr/bin/'d[o]cker' run x）も落ちる" 1 "$expand_msg" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: eval /usr/bin/\'d[o]cker\' run x'
@@ -501,6 +518,10 @@ raw "docker になりえない文字の組・コマンド置換（[main]・[[:di
   $'on:\n  push:\n    branches: [main]\njobs:\n  a:\n    steps:\n      - run: |\n          ls log[[:digit:]]x\n          echo "now=$(date)" `true`\n          echo $((1 + 2))'
 raw "コマンド置換の中の docker のコマンドは、これまでどおり読む" 1 "$docker_np" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: echo "$(docker run alpine:3)"'
+raw "中にかっこ・引用符を含む、docker になりえないコマンド置換と拡張グロブ（jq の '(.b)'・@(foo|bar)）は通る" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          echo "v=$(jq -r \'.a | (.b)\' f.json)" "$(echo ")")"\n          ls @(foo|bar).txt'
+raw "中に「(」を含むコマンド置換の中の docker のコマンドも読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: echo "$( (docker run alpine:3) )"'
 raw "語の全体が変数のもの（\$DOCKER run x）は、残る限界として読まない（通る）" 0 "" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: $DOCKER run x'
 
@@ -568,6 +589,47 @@ df_case "RUN --mount の値を次の語に書く形は読めないので落と�
   "FROM $a1"$'\nRUN --mount type=bind,from=alpine:3,target=/x true'
 df_case "RUN --mount の from= に前の段の名前を書く形は通る（大文字のキーでも）" 0 "" \
   "FROM $a1 AS src"$'\nRUN --mount=type=bind,FROM=src,target=/x true'
+# 行末の \ の続きを、語の途中で切る形（PR #103 の再レビューの必須）。BuildKit は空白を挟まずにつなぐので、
+# 命令の名前・オプションの名前・--mount の項目・イメージの名前の途中で切っても、つないだ形で読む。
+# FROM・COPY・ADD・RUN と掛け合わせる（2行目以降の行頭の空白は BuildKit も残すので、行頭から書く）
+df_split_forms=(
+  $'FR\\\nOM alpine:3 AS y'
+  $'FROM alp\\\nine:3 AS y'
+  $'FROM alpine:3 A\\\nS y'
+  $'FROM --plat\\\nform=linux/amd64 alpine:3'
+  $'FROM --platform=linux/amd64 alpi\\\nne:3'
+  $'CO\\\nPY --from=alpine:3 /a /a'
+  $'COPY --fr\\\nom=alpine:3 /a /a'
+  $'COPY --from\\\n=alpine:3 /a /a'
+  $'COPY --from=alp\\\nine:3 /a /a'
+  $'COPY --link --fr\\\nom=alpine:3 /a /a'
+  $'AD\\\nD --from=alpine:3 /a /a'
+  $'ADD --fr\\\nom=alpine:3 /a /a'
+  $'ADD --from=alp\\\nine:3 /a /a'
+  $'R\\\nUN --mount=type=bind,from=alpine:3,target=/x true'
+  $'RUN --mo\\\nunt=type=bind,from=alpine:3,target=/x true'
+  $'RUN --mount=type=bind,\\\nfrom=alpine:3,target=/x true'
+  $'RUN --mount=type=bind,fr\\\nom=alpine:3,target=/x true'
+  $'RUN --mount=type=bind,from=alp\\\nine:3,target=/x true'
+  $'RUN --mount=type=bind,from=alpine:3,\\\n# 続きの中のコメント\ntarget=/x true'
+)
+for f in "${df_split_forms[@]}"; do
+  df_case "行末の \\ で語の途中を切っても、空白なしでつないで読む（${f//$'\n'/⏎}）" 1 "$not_pinned: alpine:3" \
+    "FROM $a1 AS s"$'\n'"$f"
+done
+df_case "行末の \\ の前の空白は残し、語の切れ目として読む（固定した FROM は通る）" 0 "" \
+  $'FROM \\\n'"$a1"$' \\\nAS s\nCOPY \\\n--from=s /a /a'
+# COPY・ADD・RUN の知らないオプションは落とす（PR #103 の再レビューの必須）
+df_case "COPY の知らないオプションは落とす" 1 "COPY のオプション --fr を読めません" \
+  "FROM $a1"$'\nCOPY --fr om=alpine:3 /a /a'
+df_case "ADD の知らないオプションは落とす" 1 "ADD のオプション --foo=1 を読めません" \
+  "FROM $a1"$'\nADD --foo=1 /a /a'
+df_case "RUN の知らないオプション（RUN にない --from=）は落とす" 1 "RUN のオプション --from=alpine:3 を読めません" \
+  "FROM $a1"$'\nRUN --from=alpine:3 true'
+df_case "オプションだけの「--」も落とす" 1 "COPY のオプション -- を読めません" \
+  "FROM $a1"$'\nCOPY -- /a /a'
+df_case "COPY・ADD・RUN の知っているオプションは通る" 0 "" \
+  "FROM $a1 AS s"$'\nCOPY --link --chown=1:1 --chmod=644 --from=s /a /a\nADD --checksum=sha256:00 --keep-git-dir=true --chown=1 https://example.invalid/a /a\nRUN --network=none --security=sandbox --mount=type=cache,target=/c true'
 df_case "syntax の指示（# syntax=）のイメージが固定されていないと落ちる" 1 "${df_np}1 のイメージが$not_pinned: docker/dockerfile:1" \
   "# syntax=docker/dockerfile:1"$'\n'"FROM $a1"
 df_case "大文字・空白入りの syntax の指示も読む" 1 "$not_pinned: docker/dockerfile:1" \
