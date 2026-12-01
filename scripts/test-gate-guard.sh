@@ -6,9 +6,11 @@
 #   - src/Modules/*/Migrations/ の EF 自動生成ファイル（*.Designer.cs・*ModelSnapshot.cs）にある
 #     「#pragma warning disable 612, 618」だけなら検知しない
 #   - ほかの場所の #pragma warning disable、移行ファイルでもほかの番号の抑制は検知する
+#   - CI の入口（gate-guard-from-base.sh）は、PR 側で書き換えた gate-guard.sh・protected-paths.regex
+#     ではなく、比較元の版で検知する（#46）
 #
 # 使い方（Linux。bash・git・awk が要る）：scripts/test-gate-guard.sh
-#   作業コピーの今の gate-guard.sh と protected-paths.regex を試す。CI（.github/workflows/ci.yml）と verify.sh でも動く。
+#   作業コピーの今の gate-guard.sh・protected-paths.regex・gate-guard-from-base.sh を試す。CI（.github/workflows/ci.yml）と verify.sh でも動く。
 # 終了コード：すべて通れば 0、1つでも通らなければ 1
 set -uo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd)"
@@ -59,6 +61,8 @@ EOF
 # put <パス> <中身>：ファイルを書く（中身の末尾に改行を足す）。
 # finish <名前> <期待する終了コード> <ラベル true|false> [比較元]：コミットして gate-guard.sh を動かす。
 #   環境変数 GG_PATH があれば、PATH の先頭に足して動かす（偽の git などに差し替える試験）。
+#   環境変数 GG_RUNNER があれば、gate-guard.sh の代わりにそれを動かす（比較元の版で検知する入口の試験）。
+#   環境変数 GG_EXPECT があれば、出力にその文字列が含まれることも確かめる（検知の理由の照合）。
 begin() {
   G checkout -q -B "case-$((pass + fail))" "${1:-$base}"
 }
@@ -71,14 +75,14 @@ finish() {
   G add -A
   G commit -q --allow-empty -m "$name"
   local out rc
-  out="$(cd "$T/repo" && PATH="${GG_PATH:+$GG_PATH:}$PATH" scripts/gate-guard.sh "$from" "$approved" 2>&1)"
+  out="$(cd "$T/repo" && PATH="${GG_PATH:+$GG_PATH:}$PATH" "${GG_RUNNER:-scripts/gate-guard.sh}" "$from" "$approved" 2>&1)"
   rc=$?
-  if [[ "$rc" == "$want" ]]; then
+  if [[ "$rc" == "$want" && ( -z "${GG_EXPECT:-}" || "$out" == *"${GG_EXPECT:-}"* ) ]]; then
     pass=$((pass + 1))
     echo "ok   ${name}"
   else
     fail=$((fail + 1))
-    echo "NG   ${name}（期待 ${want}、実際 ${rc}）"
+    echo "NG   ${name}（期待 ${want}${GG_EXPECT:+・出力に「${GG_EXPECT}」}、実際 ${rc}）"
     sed 's/^/       /' <<<"$out"
   fi
 }
@@ -404,6 +408,82 @@ GG_PATH="$(fake grep "exit 2")" \
 begin
 rm "$T/repo/scripts/protected-paths.regex"
 finish "関門のファイルの一覧がなければ通さない（ラベルがあっても）" 2 true
+
+echo "== 比較元の版で検知する（scripts/gate-guard-from-base.sh。#46） =="
+# 試すのは作業コピーの今の gate-guard-from-base.sh。使い捨てのリポジトリの比較元（base）には、
+# 作業コピーの gate-guard.sh と protected-paths.regex が入っている。PR 側でそれらを書き換えても、
+# 比較元の版で検知されることを確かめる。
+FB="$src/scripts/gate-guard-from-base.sh"
+neutered='#!/usr/bin/env bash
+echo "関門を弱めうる変更はありません。"
+exit 0'
+# 前提の確認：書き換えた版を直接動かすと、すり抜ける（この抜けを塞ぐのが #46）
+begin
+put "scripts/gate-guard.sh" "$neutered"
+put "tests/A.Tests/ATests.cs" '[Fact(Skip = "later")]'
+GG_EXPECT="関門を弱めうる変更はありません" \
+  finish "前提：PR 側で書き換えた gate-guard.sh を直接動かすと検知しない" 0 false
+begin
+put "scripts/gate-guard.sh" "$neutered"
+GG_RUNNER="$FB" GG_EXPECT="関門のファイルを変更: M scripts/gate-guard.sh" \
+  finish "PR 側で gate-guard.sh を常に通す版に書き換えても、比較元の版で検知する" 1 false
+begin
+put "scripts/gate-guard.sh" "$neutered"
+put "tests/A.Tests/ATests.cs" '[Fact(Skip = "later")]'
+GG_RUNNER="$FB" GG_EXPECT="C#のテストをスキップする記述を追加" \
+  finish "gate-guard.sh の書き換えと一緒に足したテストのスキップも、比較元の版で検知する" 1 false
+begin
+G rm -q scripts/gate-guard.sh
+GG_RUNNER="$FB" GG_EXPECT="関門のファイルを変更: D scripts/gate-guard.sh" \
+  finish "PR 側で gate-guard.sh を消しても、比較元の版で検知する" 1 false
+begin
+put "scripts/protected-paths.regex" '^nothing-is-protected$'
+put ".github/workflows/x.yml" "name: x"
+GG_RUNNER="$FB" GG_EXPECT="関門のファイルを変更: A .github/workflows/x.yml" \
+  finish "PR 側で関門のファイルの一覧を空にしても、比較元の一覧で検知する" 1 false
+begin
+put "scripts/gate-guard.sh" "$neutered"
+GG_RUNNER="$FB" GG_EXPECT="gate-change-approved ラベルがあるため通過させます" \
+  finish "比較元の版で検知しても、ラベルがあれば通す" 0 true
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_EXPECT="関門を弱めうる変更はありません" \
+  finish "関門に触れない変更は、比較元の版でも検知しない" 0 false
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_EXPECT="比較元のコミット" \
+  finish "比較元の版：比較元のコミットがなければ通さない（ラベルがあっても）" 2 true "0000000000000000000000000000000000000000"
+# 比較元そのものが壊れている場合（main で消された・リンクにされた）。base から比較元を作り直す。
+broken_base() { # broken_base <説明>：今のブランチをコミットし、そのコミットを返す
+  G add -A && G commit -q -m "$1" && G rev-parse HEAD
+}
+begin
+G rm -q scripts/gate-guard.sh
+nb="$(broken_base "no gate-guard")"
+begin "$nb"
+put "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_EXPECT="比較元に scripts/gate-guard.sh がありません" \
+  finish "比較元の版：比較元に gate-guard.sh がなければ通さない（ラベルがあっても）" 2 true "$nb"
+begin
+G rm -q scripts/protected-paths.regex
+nb="$(broken_base "no regex")"
+begin "$nb"
+put "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_EXPECT="比較元に scripts/protected-paths.regex がありません" \
+  finish "比較元の版：比較元に関門のファイルの一覧がなければ通さない（ラベルがあっても）" 2 true "$nb"
+begin
+G rm -q scripts/gate-guard.sh
+ln -s ../tests/whatever.sh "$T/repo/scripts/gate-guard.sh"
+nb="$(broken_base "symlink gate-guard")"
+begin "$nb"
+put "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_EXPECT="ふつうのファイルではありません（種類 120000）" \
+  finish "比較元の版：比較元の gate-guard.sh がシンボリックリンクなら通さない（ラベルがあっても）" 2 true "$nb"
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_PATH="$(fake git "[[ \"\$1\" == cat-file ]] && exit 128; exec \"$real_git\" \"\$@\"")" GG_EXPECT="を取り出せません" \
+  finish "比較元の版：比較元から取り出せなければ通さない（ラベルがあっても）" 2 true
+
 echo
 echo "結果：通過 ${pass}、失敗 ${fail}"
 [[ "$fail" -eq 0 ]]

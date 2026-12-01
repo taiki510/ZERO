@@ -32,5 +32,21 @@ services:
       db:
         condition: service_healthy
 
+  # 秘密情報の混入検査（gitleaks）。CI（.github/workflows/secrets.yml）と同じイメージ。
+  # ワークフローの docker run は Dependabot が見ないので、ここに置いて更新の提案を受ける（#35）。
+  # scripts/check-image-pins.sh が secrets.yml と同じ参照であることを確かめる。
+  # profiles があるので `up` では起動しない。手元で使うときは次のとおり（作業コピーを読み取り専用で渡す）：
+  #   docker compose -f deploy/compose.yaml run --rm gitleaks
+  # 通信できない状態で動かす（network_mode: none）。イメージが万一すり替わっても、作業コピーの中身
+  # （.git の履歴を含む）を外へ送れない。gitleaks の git の検査は通信を使わない。
+  gitleaks:
+    profiles: ["tools"]
+    network_mode: none
+    image: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    volumes:
+      - ..:/repo:ro
+    working_dir: /repo
+    command: ["git", "--redact", "--exit-code", "1", "."]
+
 volumes:
   zero-db:
