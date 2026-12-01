@@ -88,7 +88,7 @@ PRごとに次のどれかにする。
 ## 7. 記録
 
 1. `docs/status/STATUS.md` を今の状態に書き換える（今の段階、進行中、次にやること、判断待ちと仮の方針、運転設定）。
-2. `docs/status/cycle-log.md` に1行追記する。「実行」の欄は起動時の引数の実行方法で書く。費用と所要時間はPMには分からない。起動スクリプトが終了後に `docs/status/run-costs.md` へ記録するので、週次報告ではそこから数字を取る。
+2. `docs/status/cycle-log.md` に1行追記する。「実行」の欄は起動時の引数の実行方法で書く。使用量と所要時間はPMには分からない。起動スクリプトが終了後に `docs/status/run-costs.md` へ記録する（作業コピーが main にいて最新にでき、未プッシュのコミットがないときだけ）ので、週次報告ではそこから数字を取る。
 3. 決めたことを `docs/status/decisions.md` に追記する。レビュー担当が「繰り返し見かける問題」を報告したら、`docs/process/lessons.md` に追記する。
 4. 最新の週次報告（`gh issue list --label report --state all --limit 1`）から7日以上たっていたら、`docs/process/workflow.md` の「週次報告」の形でIssueを作る。
 5. `docs/status/` と `docs/process/lessons.md` の更新だけは、PRを通さず main に直接コミットしてプッシュしてよい。それ以外の変更は必ずPRを通す。

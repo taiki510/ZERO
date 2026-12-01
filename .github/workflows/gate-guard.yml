@@ -1,0 +1,30 @@
+# 関門の変更検知。PRごとに常に動く。ラベル（gate-change-approved）の付け外しでは、ここだけが動き直す。
+# この定義を変更できるのは基盤担当だけで、変更には独立レビューと gate-change-approved ラベルが要る。
+# 実行先はリポジトリ変数 CI_RUNS_ON で切り替える（ADR-0010）。
+name: Gate guard
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-guard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate-guard:
+    name: 関門の変更検知
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: 関門のファイル変更・テストの削除や無効化を検知する
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'gate-change-approved') }}
+        run: scripts/gate-guard.sh "$BASE_SHA" "$APPROVED"
