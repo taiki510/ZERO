@@ -47,9 +47,7 @@ public sealed class InstanceSingleRowTests(ZeroApiFactory factory) : IClassFixtu
     {
         await using var connection = new NpgsqlConnection(ConnectionString);
         await connection.OpenAsync(Ct);
-#pragma warning disable CA2100 // テスト内の固定のSQLだけを渡す
         await using var command = new NpgsqlCommand(sql, connection);
-#pragma warning restore CA2100
         await command.ExecuteNonQueryAsync(Ct);
     }
 
@@ -57,9 +55,7 @@ public sealed class InstanceSingleRowTests(ZeroApiFactory factory) : IClassFixtu
     {
         await using var connection = new NpgsqlConnection(ConnectionString);
         await connection.OpenAsync(Ct);
-#pragma warning disable CA2100
         await using var command = new NpgsqlCommand(sql, connection);
-#pragma warning restore CA2100
         return await command.ExecuteScalarAsync(Ct);
     }
 }
