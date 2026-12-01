@@ -57,6 +57,12 @@
 #   - シェルスクリプトのファイル（`run: scripts/x.sh`）の中の docker のコマンド、変数・関数・別名を通した
 #     呼び出し（`$DOCKER run`）、`printf` や `$( )` の出力で組み立てたコマンド（`$(echo docker) run`）、
 #     `docker` 以外のコマンド（podman など）、`docker compose` が compose のファイルから読むイメージは読まない
+#   - 変数の展開で語を組み立てる形は、`$DOCKER run` のように語の全体が変数のものに限らず読まない。語の途中に
+#     空の変数を挟む形（`d$@ocker run x`・`d${X}ocker run x`・`eval "d$@ocker" run x`）や、既定値で docker に
+#     なる形（`${X:-docker} run x`）も、bash が展開してから docker として動かすが、ここでは docker として読まない
+#   - ファイル名の展開（グロブ）で組み立てたコマンドは読まない：`/usr/bin/d?cker run x`、`/usr/bin/d[o]cker run x`、
+#     `/usr/*/d[o]cker run x`、`/usr/bin/dock*r run x`、`eval /usr/bin/'d[o]cker' run x`。GitHub のランナーには
+#     `/usr/bin/docker` があるので、bash はこれらを `/usr/bin/docker run x` に展開して動かす（PR #54 のレビュー）
 #   - リモートのアクション（`uses: owner/repo@<コミット>`）の中で使うイメージは読まない（アクションは
 #     コミットのハッシュで固定する決まりで、中身はそのコミットに固定される）
 #
