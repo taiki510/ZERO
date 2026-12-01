@@ -10,7 +10,8 @@
 #   0   サイクルが成功し、PMが「次の周をすぐ始めてよい」とした（NEXT_CYCLE=continue）
 #   1   サイクルが失敗した（Claude Code の異常終了、時間切れ、結果を読めない、is_error）。
 #       作業コピーが main 以外のブランチにあるか、変更が残っているため起動しなかったときも 1。
-#       手元の main に、origin/main にない、PMの書きかけの場所の外を変えるコミットがあるため起動しなかったときも 1
+#       手元の main に、origin/main にない、PMの書きかけの場所の外を変えるコミットがあるため起動しなかったときも 1。
+#       git の設定か origin の宛先が、連続運転の記録した基準から変わっていたため起動しなかったときも 1（#94）
 #   10  サイクルは成功したが、PMが「今は進められる作業がない」とした（NEXT_CYCLE=idle、または書かれていない）
 #   11  運転設定が「停止」のため、Claude を起動しなかった
 #   12  使用量が上限に近い（区切る）ため、起動しなかった。判定の詳細は ~/.local/state/zero/usage-check.kv
@@ -33,40 +34,28 @@ cd "$(dirname "$0")/.." || exit 1
 . scripts/host/load-env.sh
 
 now_jst() { TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M'; }
-# このスクリプトが行う git の操作（pull・add・commit・push と確認）では、git のフック（.git/hooks や
-# core.hooksPath の先）と、.git/config に置かれた core.fsmonitor のコマンドを動かさない（#38）。
-# 無人で動くので、担当が作業コピーに置いたフックを、このスクリプトから動かさないため。
-# 記録のコミットでは署名もしない（commit.gpgsign=false。.git/config の gpg.program を動かさないため）。
-# .git/config に書けるほかの外部コマンド（filter、core.sshCommand、credential.helper、
-# remote.*.uploadpack・receivepack、url.*.insteadOf、include.path の先など）は止めていない（ADR-0011）。
-# （Claude と担当がセッションの中で行う git の操作は、ふつうの設定のまま）
-g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false "$@"; }
-# 作業コピーが、変更のない main か
-on_clean_main() { [[ "$(g branch --show-current)" == "main" && -z "$(g status --porcelain)" ]]; }
-# 手元の main の、origin/main にない変更（共通の祖先からの差分）が、PMの書きかけの場所（docs/status/、
-# docs/process/lessons.md。scripts/pm-loop.sh と同じ）の下だけか（#38）。確かめられなければ偽。
-# 場所の外を変えるコミットはレビュー前の中身なので、その上で Claude もスクリプトも動かさない。
-pm_wip_re='^(docs/status/|docs/process/lessons\.md$)'
-#   名前は -z で読み、1件ずつ判定する（改行を含むファイル名を、2つの名前に分けて見誤らないため）。
-local_commits_ok() {
-  local list p
-  local -a names=()
-  list="$(mktemp)" || return 1
-  if ! g diff --no-ext-diff --no-textconv --no-renames --name-only -z refs/remotes/origin/main...HEAD >"$list"; then
-    rm -f "$list"; return 1
-  fi
-  mapfile -d '' -t names <"$list"
-  rm -f "$list"
-  for p in "${names[@]}"; do
-    [[ "$p" =~ $pm_wip_re ]] || return 1
-  done
-  return 0
-}
-
 # 状態の置き場は環境変数に頼らず決める（systemd から起動すると XDG_RUNTIME_DIR が設定されず、
 # 手で起動した回と別のファイルになってしまうため）。
 state_dir="$HOME/.local/state/zero"
 mkdir -p "$state_dir"
+repo="$(pwd)"
+# PMの書きかけの場所（docs/status/、docs/process/lessons.md。scripts/pm-loop.sh と同じ）
+pm_wip_re='^(docs/status/|docs/process/lessons\.md$)'
+# このスクリプトが行う git の操作（pull・add・commit・push と確認）は g で行い、git のフック・fsmonitor・
+# 署名のコマンドを動かさない（#38）。git の設定（.git/config とその読み込み先、利用者の設定）と origin の
+# 宛先が、連続運転の記録した基準から変わっていたら、作業コピーに対する git の操作をせずに止める（#94）。
+# どちらも scripts/host/git-guard.sh（scripts/pm-loop.sh と共通。範囲は ADR-0011）。
+# （Claude と担当がセッションの中で行う git の操作は、ふつうの設定のまま）
+# shellcheck source=scripts/host/git-guard.sh
+. scripts/host/git-guard.sh
+# 作業コピーが、変更のない main か
+on_clean_main() { [[ "$(g branch --show-current)" == "main" && -z "$(g status --porcelain)" ]]; }
+# 手元の main の、origin の main にない変更（共通の祖先からの差分）が、PMの書きかけの場所の下だけか（#38）。
+# 確かめられなければ偽。場所の外を変えるコミットはレビュー前の中身なので、その上で Claude もスクリプトも動かさない。
+# 比べる相手は、scripts/pm-loop.sh が git ls-remote で確かめて渡したハッシュ（ZERO_LOOP_ORIGIN_MAIN）。
+# 渡されていなければ（手で起動したとき）、ここで同じように確かめる。手元の refs/remotes/origin/main は
+# セッションから書き換えられるので使わない（#94）
+local_commits_ok() { guard_local_commits "$trusted_origin"; }
 
 # 同時に2つ動かさない（前の回が長引いているときは、今回は起動しない）。
 if command -v flock >/dev/null 2>&1; then
@@ -79,8 +68,19 @@ fi
 
 # 作業コピーが変更のない main のときだけ起動する。ほかのブランチや手元の変更には、レビュー前の
 # .claude/ の設定・フック・役割定義が含まれうるため（無人の --permission-mode auto で読み込まれてしまう）。
+if ! git_config_ok; then
+  echo "$(now_jst) ${guard_reason}。Claude を起動しません。"
+  exit 1
+fi
+[[ -n "$guard_note" ]] && echo "$(now_jst) ${guard_note}"
 if ! on_clean_main; then
   echo "$(now_jst) 作業コピーが main 以外のブランチにあるか、変更が残っているため、Claude を起動しません（git status で確かめ、人が直してください）。"
+  exit 1
+fi
+if [[ "${ZERO_LOOP_ORIGIN_MAIN:-}" =~ $guard_hash_re ]] && g cat-file -e "${ZERO_LOOP_ORIGIN_MAIN}^{commit}" 2>/dev/null; then
+  trusted_origin="$ZERO_LOOP_ORIGIN_MAIN"
+elif ! fetch_trusted_origin; then
+  echo "$(now_jst) ${guard_reason}ため、Claude を起動しません。"
   exit 1
 fi
 if ! local_commits_ok; then
@@ -166,11 +166,14 @@ echo "実行記録: $out"
 
 # 終わった時点の使用量も記録する（上限の既定値を、実際の消費量から見直せるようにするため）。
 # PMがほかのブランチに切り替えたまま終わった場合は、そのブランチのスクリプトを動かさないよう、測らない。
+# セッションが git の設定を書き換えていたら、作業コピーに対する git の操作もしない（#94）。
 end_kv=""
-if on_clean_main && local_commits_ok; then
+config_changed=0
+git_config_ok || config_changed=1
+if (( ! config_changed )) && on_clean_main && local_commits_ok; then
   end_kv="$(scripts/usage-check.sh --kv)"
 else
-  echo "作業コピーが変更のない main ではないか、手元のコミットを確かめられないため、終了時の使用量は測りません。"
+  echo "git の設定が基準から変わったか、作業コピーが変更のない main ではないか、手元のコミットを確かめられないため、終了時の使用量は測りません。"
 fi
 end_5h="$(pct_text "$end_kv" five_hour_pct)"
 end_7d="$(pct_text "$end_kv" seven_day_pct)"
@@ -179,7 +182,9 @@ end_7d="$(pct_text "$end_kv" seven_day_pct)"
 # main にいて、最新にでき、手元に未プッシュのコミットがないときだけ、このファイルだけをコミットしてプッシュする。
 # （git push は未プッシュのコミットを全部送り、main へのプッシュでは関門の変更検知が動かないため）
 record="docs/status/run-costs.md"
-if [[ "$(g branch --show-current)" != "main" ]]; then
+if (( config_changed )); then
+  echo "git の設定が基準から変わったため、${record} には記録していません（${guard_reason}）。"
+elif [[ "$(g branch --show-current)" != "main" ]]; then
   echo "main 以外のブランチにいるため、${record} には記録していません。"
 elif ! g pull -q --ff-only origin main; then
   echo "main を最新にできなかったため、${record} には記録していません。"
