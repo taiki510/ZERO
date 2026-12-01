@@ -26,11 +26,8 @@ public static class KernelServiceCollectionExtensions
             throw new InvalidOperationException("接続文字列 ConnectionStrings:Zero が設定されていません。");
         }
 
-        // 多重化（Multiplexing）は M2 では使わない（3.2節「使い方を限る構成」）。
-        if (new NpgsqlConnectionStringBuilder(connectionString).Multiplexing)
-        {
-            throw new InvalidOperationException("ConnectionStrings:Zero で Multiplexing は使えません（docs/specs/tenant-isolation.md 3.2節）。");
-        }
+        // 多重化・接続を返すときの後始末を止める設定・Options での医療機関の設定を拒む（3.2節「使い方を限る構成」）。
+        TenantSessionDefaults.EnsureConnectionStringIsSafe(connectionString);
 
         services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
         services.AddScoped<TenantContext>();

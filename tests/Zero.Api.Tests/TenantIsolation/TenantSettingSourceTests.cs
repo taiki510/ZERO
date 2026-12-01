@@ -16,6 +16,31 @@ public sealed partial class TenantSettingSourceTests
     [GeneratedRegex(@"\bSET\s+(?!LOCAL\b)(SESSION\s+)?[""]?zero\.tenant_id", RegexOptions.IgnoreCase)]
     private static partial Regex SessionWideSet();
 
+    /// <summary>
+    /// 接続を返すときの後始末を止める設定の名前を、ソースに書いてよい唯一の場所（#105）。AddZeroKernel が接続文字列を拒むために読む。
+    /// パスは完全一致で比べ、そのファイルの中でも、許す行（前後の空白を除いて完全一致）以外に名前が出てくれば落とす。
+    /// </summary>
+    private const string ResetOnCloseAllowedPath = "src/Zero.Kernel/Data/TenantSessionDefaults.cs";
+
+    private const string ResetOnCloseAllowedLine = "if (builder.NoResetOnClose)";
+
+    /// <summary>
+    /// 後始末を止める設定の名前（No Reset On Close・NoResetOnClose）が、許した1行の外に出てくるか。
+    /// 有効にする書き方（キー・プロパティ・インデクサー・Add・文字列の連結など）を区別せず、名前が出てくれば当たる。
+    /// </summary>
+    private static bool MentionsResetOnClose(string relativePath, string text)
+    {
+        var lines = text.Split('\n');
+        if (string.Equals(relativePath, ResetOnCloseAllowedPath, StringComparison.Ordinal))
+        {
+            lines = lines.Where(line => !string.Equals(line.Trim(), ResetOnCloseAllowedLine, StringComparison.Ordinal)).ToArray();
+        }
+
+        return lines.Any(line =>
+            line.Contains("No Reset On Close", StringComparison.OrdinalIgnoreCase)
+            || line.Contains("NoResetOnClose", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string RepositoryRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -56,10 +81,33 @@ public sealed partial class TenantSettingSourceTests
         {
             if (SessionWideSetConfig().IsMatch(text)) problems.Add($"{path}: set_config の第3引数が false（セッション全体の設定）");
             if (SessionWideSet().IsMatch(text)) problems.Add($"{path}: LOCAL のない SET");
-            if (text.Contains("No Reset On Close", StringComparison.OrdinalIgnoreCase) || text.Contains("NoResetOnClose", StringComparison.OrdinalIgnoreCase))
-                problems.Add($"{path}: No Reset On Close を使っている");
+            if (MentionsResetOnClose(path, text))
+                problems.Add($"{path}: No Reset On Close を使っている（許すのは {ResetOnCloseAllowedPath} の「{ResetOnCloseAllowedLine}」の行だけ）");
         }
 
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    /// <summary>
+    /// 上の検査の除外が、許したファイルの許した行だけに限られること。ほかのファイル・似た名前のパス・許したファイルの別の行では当たる。
+    /// </summary>
+    [Theory]
+    [Trait("Req", "NFR-015-2")]
+    [InlineData("src/Zero.Kernel/Data/TenantSessionDefaults.cs", "        if (builder.NoResetOnClose)\r", false)]
+    [InlineData("src/Zero.Kernel/Data/TenantSessionDefaults.cs", "builder[\"No Reset On Close\"] = true;", true)]
+    [InlineData("src/Zero.Kernel/Data/TenantSessionDefaults.cs", "if (builder.NoResetOnClose) builder.NoResetOnClose = true;", true)]
+    [InlineData("src/Zero.Kernel/Data/TenantSessionDefaults.cs", "if (builder.NoResetOnClose)\nbuilder.Add(\"NoResetOnClose\", true);", true)]
+    [InlineData("src/Zero.Kernel/Data/Other.cs", "if (builder.NoResetOnClose)", true)]
+    [InlineData("src/Zero.Api/Data/TenantSessionDefaults.cs", "if (builder.NoResetOnClose)", true)]
+    [InlineData("src/Zero.Kernel/Data/TenantSessionDefaults.cs.bak", "if (builder.NoResetOnClose)", true)]
+    [InlineData("src/Zero.Kernel/Data/Other.cs", "builder[\"No Reset On Close\"] = true;", true)]
+    [InlineData("src/Zero.Kernel/Data/Other.cs", "builder[nameof(NpgsqlConnectionStringBuilder.NoResetOnClose)] = true;", true)]
+    [InlineData("src/Zero.Kernel/Data/Other.cs", "builder.Add(\"NoResetOnClose\", true);", true)]
+    [InlineData("src/Zero.Kernel/Data/Other.cs", "cs + \";No Reset On Close\" + \"=true\"", true)]
+    [InlineData("src/Zero.Kernel/Data/Other.cs", "Host=h;no reset on close=false", true)] // false の指定も、名前が出てくれば当たる
+    [InlineData("src/Zero.Kernel/Data/Other.cs", "Host=h;Pooling=true", false)]
+    public void NFR015_2_the_reset_on_close_check_allows_only_the_one_line_that_rejects_it(string relativePath, string text, bool expected)
+    {
+        Assert.Equal(expected, MentionsResetOnClose(relativePath, text));
     }
 }

@@ -32,6 +32,11 @@ M0（開発基盤の立ち上げ）と M1（調査と要求の整理）を並行
 
 ## 次にやること
 
+- 最新（2026-12-02 8周目）：#112（#105）を code・security・clinical-safety の再レビュー承認で取り込んだ（qa が効いていない CA2100 の pragma を外した。Gate guard の古い失敗は `gate-change-approved` ラベルで再実行し通した）。#83 認証の受入テストを qa が先に書いた（PR #115、ドラフト、`Status=Pending` の86件と画面6件）。起動数の上限（6）に達した。
+  - **次の周**：#83 の developer（opus、リスクA）を起動し、PR #115 のテストを実装と一緒に通す。画面の Pending 試験は `it.skip` が使えず、そのままでは CI の `npm test` が落ちるので、実装PRで通してから取り込む。#115 の仮定11点（ログアウトAPIのパス、ログイン本文に tenantCode、CSRF の渡し方など）は PR 本文を見て developer に確かめさせる。NFR-060 の2（本番構成で開発用DB資格情報を使えない）は #83 の範囲かを判断：#83 に含める。
+  - #112 の残り（推奨）：Issue105ServerWideAcceptanceTests の止まる側5か所も `AssertStops` で理由を照らす（#113 に足す）。db-roles.md 7節に、起動が止まったときの戻し方・紙運用を未決事項として足す（業務継続のチケットで）。
+  - 作業コピー agent-a1576eb541d3c7f42 は未コミットの変更があり残してある（`--force` なし）。
+
 - 最新（2026-12-02 7周目）：#93（PR #111）の修正後に code・security・clinical-safety の再レビューが全員承認し、取り込んだ。#105（PR #112）は developer が指摘を直し（b8658d7）、qa が独立の受入試験を足した（0e471f4、55件成功）。起動数の上限（6）に達したので、**次の周で #112 を code・security・clinical-safety で再レビュー**する。
   - #112 の Gate guard は失敗中：qa の試験 `tests/Zero.Api.Tests/Acceptance/StartupGuardHarness.cs:65` の `#pragma warning disable CA2100`。code・security が妥当と承認したら `gate-change-approved` ラベルを付ける。妥当でなければ qa に外させる。レビューに「qa のコミットのこの #pragma は妥当か」を必ず見てもらう。
   - #112 の臨床安全の推奨1（起動が止まったときの戻し方と紙運用の手順）は db-roles.md 7節の未決事項に足すか、再レビューで確かめる。
