@@ -75,6 +75,15 @@ jobs:
         run: npm audit --audit-level=high
       - run: npm run check
 
+  ops-scripts:
+    name: 運用のスクリプト（偽の claude で連続運転を試す）
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 連続運転の試験（scripts/pm-loop.sh・pm-cycle.sh・usage-check.sh。本物の claude は呼ばない）
+        run: scripts/host/test-pm-loop.sh
+
   container:
     name: コンテナ（ビルド・部品表）
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
