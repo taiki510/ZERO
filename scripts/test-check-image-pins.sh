@@ -220,6 +220,19 @@ raw "bash -c で渡す docker run も、同じ参照なら通る" 0 "" "$compose
   $'jobs:\n  a:\n    steps:\n      - run: bash -c "docker run --rm '"$gl"$' version"'
 raw "docker.sock のような1語の引数は docker のコマンドとして読まない" 0 "" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: ls "/var/run/docker.sock"'
+# 組み合わせ（PR #54 のレビューの必須2）：文字列として渡す中で docker の語を崩す
+raw "bash -c で渡す文字列の中の \\ で崩した docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          bash -c \x27d\\ocker run alpine:3\x27'
+raw "bash -c で渡す文字列の中の引用符（\x27\x27）で崩した docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          bash -c "do\x27\x27cker run alpine:3"'
+raw "bash -c で渡す文字列の中の \$'…'（\\x64）で崩した docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          bash -c "$\x27\\x64ocker\x27 run alpine:3"'
+raw "bash -c で渡す二重引用符の中の \\ で崩した docker run も読む（\\ は内側のシェルまで残る）" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          bash -c "d\\ocker run alpine:3"'
+raw "入れ子の sh -c と bash -c の中の \\ で崩した docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          sh -c "bash -c \x27d\\\\ocker run alpine:3\x27"'
+raw "docker の語を含まない複数語の引数を読み直しても、問題がなければ通る" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          bash -c "echo hello world; ls -la"\n          echo "a b" \x27c d\x27'
 
 # --- YAML の二重引用符のエスケープ（#53）---
 yaml_esc="二重引用符の値のエスケープ"
@@ -237,6 +250,21 @@ raw "YAML の二重引用符のエスケープで ASCII の外の文字にした
   $'jobs:\n  a:\n    steps:\n      - run: "docker run alpine:3\\u3042"'
 raw "YAML の単一引用符の \x27\x27 は \x27 として読む" 1 "$docker_np" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: \x27sh -c \x27\x27docker run alpine:3\x27\x27\x27'
+# 組み合わせ（PR #54 のレビューの必須1）：フロー形式（{ }・[ ]）の中の二重引用符のエスケープ
+raw "フロー形式の中の二重引用符のエスケープで書いたキー（{\"\\x69mage\": x}）も読めないので落ちる" 1 "ci.yml:4 にイメージの指定らしい書き方がありますが" "$compose_ok" \
+  $'jobs:\n  a:\n    services:\n      pg: {"\\x69mage": postgres:18}'
+raw "フロー形式の中の二重引用符のエスケープで書いた docker:// も読めないので落ちる" 1 "ci.yml:4 にイメージの指定らしい書き方がありますが" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - {uses: "\\x64ocker://alpine:3"}'
+raw "フロー形式の中の二重引用符のエスケープで崩した docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - {run: "do\\x63ker run alpine:3"}'
+raw "フロー形式の列（[ ]）の中の二重引用符のエスケープで崩した docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps: [{run: "do\\x63ker run alpine:3"}]'
+raw "アンカー付きのフロー形式の中の二重引用符のエスケープで書いたキーも読めないので落ちる" 1 "にイメージの指定らしい書き方がありますが" "$compose_ok" \
+  $'jobs:\n  a:\n    services:\n      pg: &pg {"\\x69mage": postgres:18}'
+raw "フロー形式の中の二重引用符の読めないエスケープは落とす" 1 "$yaml_esc" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - {run: "docker run alpine:3\\u3042"}'
+raw "フロー形式でない行の二重引用符はシェルの引用符なので、YAML のエスケープとして読まない" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: echo "\\$HOME [x]"'
 
 # --- 「- key: |」のブロックの範囲（#53）---
 raw "「- run: |」と同じ字下げの image: はブロックの外として読む（中身のないブロックの後）" 1 "$not_pinned: postgres:18" "$compose_ok" \
@@ -286,6 +314,38 @@ local_case "互いに使い合うローカルのアクションでも止まる" 
   ".github/actions/y" $'runs:\n  using: composite\n  steps:\n    - uses: ./.github/actions/x'
 local_case "ローカルの再利用ワークフロー（uses: ./.github/workflows/…）はワークフローとして読み、見つからないとはしない" 0 "" \
   $'jobs:\n  a:\n    uses: ./.github/workflows/ci.yml'
+
+# リンクでリポジトリの外に出る（PR #54 のセキュリティレビューの推奨1）。外のファイルは読まず、中身も出さない
+# link_case <名前> <リンクの置き場（リポジトリのルートから）> <ワークフロー>
+link_case() {
+  local name="$1" link="$2" wf="$3"
+  n=$((n + 1))
+  local dir="$T/$n"
+  mkdir -p "$dir/repo/.github/workflows" "$dir/outside/x" "$(dirname "$dir/repo/$link")"
+  printf '%s\n' "$compose_ok" >"$dir/repo/compose.yaml"
+  printf '%s\n' "$wf" >"$dir/repo/.github/workflows/ci.yml"
+  # 外のファイル。読めばイメージの指定として本文が出る行を入れておく
+  printf 'image: OUTSIDE-SECRET-LINE\n' >"$dir/outside/x/action.yml"
+  printf 'image: OUTSIDE-SECRET-LINE\n' >"$dir/outside/w.yml"
+  case "$link" in
+    */action.yml) ln -s "$dir/outside/x/action.yml" "$dir/repo/$link" ;;
+    *.yml) ln -s "$dir/outside/w.yml" "$dir/repo/$link" ;;
+    *) ln -s "$dir/outside/x" "$dir/repo/$link" ;;
+  esac
+  local out rc
+  out="$("$check" "$dir/repo/compose.yaml" "$dir/repo/.github/workflows" "$dir/repo" 2>&1)"; rc=$?
+  if [[ "$out" == *OUTSIDE-SECRET-LINE* ]]; then
+    judge "$name（外のファイルの中身を出さない）" 1 "外のファイルの中身が出力に出た" 9 "$out"
+  else
+    judge "$name" 1 "リポジトリの外" "$rc" "$out"
+  fi
+}
+link_case "ローカルのアクションの action.yml がリポジトリの外へのリンクなら落とし、外を読まない" \
+  ".github/actions/x/action.yml" "$uses_local"
+link_case "ローカルのアクションのフォルダがリポジトリの外へのリンクなら落とし、外を読まない" \
+  ".github/actions/x" "$uses_local"
+link_case "ローカルの再利用ワークフローがリポジトリの外へのリンクなら落とし、外を読まない" \
+  ".github/reusable/w.yml" $'jobs:\n  a:\n    uses: ./.github/reusable/w.yml'
 
 # --- compose.yaml の読み取り ---
 raw "compose.yaml からイメージを1つも読めないと落ちる" 1 "1つも読めません" "services: {}" \

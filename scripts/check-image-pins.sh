@@ -19,19 +19,26 @@
 #     つなげて読む。シェルの `\`・引用符・bash の `$'…'`（`\x63` などのエスケープ）・`$"…"` は解いてから
 #     docker の語を探す（`d\ocker` も docker として読む）
 #   - `bash -c`・`sh -c`・`eval`・`ssh` などに文字列として渡した docker のコマンドと、二重引用符の中の
-#     `$(docker …)`。docker の語と空白か区切りを含む引数は、どのコマンドの引数でも1つのコマンドの列として
-#     読み直す（#53。`echo "docker run x"` のような説明の文字列も検査されるので、そこは厳しい側に倒れる）
+#     `$(docker …)`。空白か区切りを含む引数は、docker の語を含むかどうかにかかわらず、どのコマンドの引数でも
+#     1つのコマンドの列として読み直す（#53。内側で `d\ocker`・`do''cker`・`$'\x64ocker'` と崩したものも、
+#     読み直したときに docker として読む。`echo "docker run x"` のような説明の文字列も検査されるので、
+#     そこは厳しい側に倒れる）。二重引用符の中の `\` は bash と同じく `$` `` ` `` `"` `\` 改行の前でだけ解く
 #   - ローカルのアクション（`uses: ./<パス>`）の action.yml（action.yaml）と、ローカルの再利用ワークフロー。
 #     ワークフローと同じ基準で読み、その中の `uses: ./…` もたどる（#53）。見つからない・リポジトリの外を
-#     指すものは落とす。Docker のアクションの `runs.image: Dockerfile` は、元のイメージの固定を確かめられない
+#     指すもの（フォルダか、その下の action.yml・再利用ワークフローのファイルそのものがリンクで外に出るもの）は、
+#     読まずに落とす。Docker のアクションの `runs.image: Dockerfile` は、元のイメージの固定を確かめられない
 #     ので落とす（使うなら、この検査を広げてから）
 #   - ファイルのどこにあっても、`<名前>@sha256:<64桁>` の形の参照（コメントの中も含む）
 # キーは引用符で包んだもの（`"image":`）と、コロンの前に空白があるもの（`image :`）も読む。
 # YAML の値の引用符は、YAML として読んだ後の形にしてから確かめる（#53）：二重引用符の中のエスケープ
-# （`"do\x63ker run …"`、`"im\x61ge":` のようなキーも）と、単一引用符の中の `''`。
+# （`"do\x63ker run …"`、`"im\x61ge":` のようなキーも）と、単一引用符の中の `''`。フロー形式（`{ }`・`[ ]`）の
+# 値の中の二重引用符の文字列も、エスケープを解いた形で下の「読めない書き方」と docker のコマンドを確かめる
+# （`{"\x69mage": x}`、`{uses: "\x64ocker://…"}`、`{run: "do\x63ker run …"}`。PR #54 のレビュー）。
 # 読めない書き方は通さない側に倒す：`image`・`container` がキーらしく現れたのに上の形で読めなかった行
 # （フロー形式の `{image: x}` など）、`uses: docker://` の形で読めなかった `docker://`、二重引用符の中の
 # 読めないエスケープ（行末の `\` での改行、ASCII の印字できる文字以外になるもの、知らないもの）は落とす。
+# フロー形式の中の docker のコマンドは、`}` や `,` も引数の一部として読むので、固定した参照でも落ちうる
+# （厳しい側。フロー形式で run を書かない）。
 # ブロック（`|`・`>`）の中身は、親より深い字下げの行。`key: |` と `- key: |` ではキーの位置、`- |` では
 # `-` の位置を親とする（#53。`- run: |` の次の行がキーと同じ字下げなら、ブロックは空で、その行は兄弟のキー）。
 # 対象外にするのは、CIの中で作るイメージ `zero:ci-${{ github.run_id }}` だけで、値（docker のコマンドでは
@@ -136,6 +143,33 @@ scan() {
       }
       return out
     }
+    # フロー形式（{ }・[ ]）の値の中の二重引用符の文字列を、エスケープを解いた中身に置き換える（PR #54 の
+    # レビューの必須1）。`{"\x69mage": x}` や `{run: "do\x63ker run …"}` を YAML として読んだ後の形で確かめるため。
+    # 単一引用符の文字列はそのまま写す（中の " を引用符の始まりと取り違えない）。読めないエスケープは ybad を立てる
+    function ydq_flow(s,   out, i, j, n, c, prev) {
+      out = ""; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        prev = (i == 1) ? " " : substr(s, i - 1, 1)
+        if (c == "\047" && prev ~ /[ \t\[{,:]/) {
+          for (j = i + 1; j <= n; j++) {
+            if (substr(s, j, 1) != "\047") continue
+            if (substr(s, j + 1, 1) == "\047") { j++; continue }
+            break
+          }
+          out = out substr(s, i, j - i + 1); i = j; continue
+        }
+        if (c == "\"" && prev ~ /[ \t\[{,:]/) {
+          for (j = i + 1; j <= n; j++) {
+            if (substr(s, j, 1) == "\\") { j++; continue }
+            if (substr(s, j, 1) == "\"") break
+          }
+          out = out ydq(substr(s, i + 1, j - i - 1)); i = j; continue
+        }
+        out = out c
+      }
+      return out
+    }
     # YAML のコメントを外す。語の頭で始まる引用符の中の # はコメントとみなさない
     function ynocomment(s,   i, n, c, q, prev) {
       q = ""; n = length(s)
@@ -174,10 +208,12 @@ scan() {
     # 1つのコマンド（tok[1..nt]）の中の docker を調べる
     function analyze(ln,   i, j, o, name, sc) {
       for (i = 1; i <= nt; i++) {
-        # docker の語と、空白か区切りを含む引数（bash -c・sh -c・eval に渡す文字列、二重引用符の中の
-        # $( ) など）は、あとで1つのコマンドの列として読み直す（#53）。1語だけの引数は読み直しても
-        # 同じなので対象にしない（そのため読み直しは必ず短くなって止まる）
-        if (tok[i] != "docker" && index(tok[i], "docker") && tok[i] ~ /[ \t\n;&|()`<>]/) SQ[++sqn] = tok[i]
+        # 空白か区切りを含む引数（bash -c・sh -c・eval に渡す文字列、二重引用符の中の $( ) など）は、
+        # あとで1つのコマンドの列として読み直す（#53）。「docker」の語を含むかどうかでは絞らない。
+        # 内側のシェルが解く `d\ocker`・`do''cker`・`$'\x64ocker'` は、この時点ではまだ docker の形をしていない
+        # ため（PR #54 のレビューの必須2）。1語だけの引数は読み直しても同じなので対象にしない（読み直す
+        # 文字列は、区切りの分だけ必ず元より短くなるので止まる。念のため 200 回の上限もある）
+        if (tok[i] ~ /[ \t\n;&|()`<>]/) SQ[++sqn] = tok[i]
         if (tok[i] != "docker" && tok[i] !~ /\/docker$/) continue
         j = i + 1
         while (j <= nt && T(j) ~ /^-/) {
@@ -234,7 +270,9 @@ scan() {
           tk = tk c; continue
         }
         if (q == "\"") {
-          if (c == "\\" && i < n) { i++; tk = tk substr(text, i, 1); continue }
+          # 二重引用符の中の \ は、$ ` " \ 改行の前でだけ働く（ほかの文字の前では \ が残る。bash と同じ。
+          # "$'\x64ocker' …" を bash -c に渡すと、内側のシェルが \x64 を解くので、ここで \ を消さない）
+          if (c == "\\" && i < n && substr(text, i + 1, 1) ~ /[$`"\\\n]/) { i++; tk = tk substr(text, i, 1); continue }
           if (c == "\"") q = ""; else tk = tk c
           continue
         }
@@ -271,7 +309,7 @@ scan() {
       cpend = 0
     }
     # ブロックの外の1つの論理行（複数行の値はつなげたもの）を読む
-    function logical(text, ln,   body, col, key, v, parent, isname) {
+    function logical(text, ln,   body, col, key, v, parent, isname, rest, dec) {
       ybad = 0
       body = ynocomment(text)
       col = lead(body)
@@ -299,6 +337,16 @@ scan() {
       } else {
         if (body ~ UNREAD_RE || body ~ /docker:\/\//) emit("unread", ln, trim(body))
         if (v != "") scan_shell(unquote(v), ln)
+        # フロー形式の値（「-」やキーの直後、アンカー・タグの後が { か [）は、二重引用符のエスケープを解いた形でも
+        # 同じように確かめる（PR #54 のレビューの必須1）。フロー形式でない行の " はシェルの引用符なので解かない
+        rest = substr(body, col + 1)
+        if (rest ~ /^[\[{]/ || v ~ /^([&!][^ \t]*[ \t]+)*[\[{]/) {
+          dec = ydq_flow(rest)
+          if (dec != rest) {
+            if (dec ~ UNREAD_RE || dec ~ /docker:\/\//) emit("unread", ln, trim(body))
+            scan_shell(dec, ln)
+          }
+        }
       }
       if (ybad) emit("yesc", ln, trim(body))
     }
@@ -406,22 +454,40 @@ enqueue() { # <ファイル>
   queue+=("$real")
 }
 
+inside_repo() { # <リンクをたどった後のパス>
+  [[ "$1" == "$repo_real" || "$1" == "$repo_real"/* ]]
+}
+
+# uses: ./<パス> の先のファイルを、リポジトリの中にあることを確かめてから読むファイルに足す。
+# 確かめるのは最後に開くファイルそのもの（リンクをたどった先）。フォルダだけを確かめると、その下の
+# action.yml をリンクにして外のファイルを読ませ、その行をエラーとして出力させられる（PR #54 の
+# セキュリティレビューの推奨1）。外を指すものは読まずに落とす。
+enqueue_local() { # <場所> <uses の値> <ファイル>
+  local real
+  real="$(realpath -e -- "$3")" || { errors+=("$1 のローカルのアクション（$2）のファイルを読めません"); return 0; }
+  if ! inside_repo "$real"; then
+    errors+=("$1 のローカルのアクション（$2）がリポジトリの外を指しています")
+    return 0
+  fi
+  enqueue "$real"
+}
+
 # uses: ./<パス> の先を読むファイルに足す。<パス> はリポジトリのルートから。
 # リンクをたどった先がリポジトリの外なら落とす。
 local_action() { # <場所> <uses の値>
   local where="$1" val="$2" real f
   real="$(realpath -m -- "$repo_root/${val#./}")" \
     || { errors+=("${where} のローカルのアクション（${val}）のパスを読めません"); return 0; }
-  if [[ "$real" != "$repo_real" && "$real" != "$repo_real"/* ]]; then
+  if ! inside_repo "$real"; then
     errors+=("${where} のローカルのアクション（${val}）がリポジトリの外を指しています")
     return 0
   fi
   if [[ -f "$real" && ( "$real" == *.yml || "$real" == *.yaml ) ]]; then
-    enqueue "$real"   # ローカルの再利用ワークフロー
+    enqueue_local "$where" "$val" "$real"   # ローカルの再利用ワークフロー
     return 0
   fi
   for f in "$real/action.yml" "$real/action.yaml"; do
-    if [[ -f "$f" ]]; then enqueue "$f"; return 0; fi
+    if [[ -f "$f" ]]; then enqueue_local "$where" "$val" "$f"; return 0; fi
   done
   errors+=("${where} のローカルのアクション（${val}）の action.yml が見つかりません")
 }
