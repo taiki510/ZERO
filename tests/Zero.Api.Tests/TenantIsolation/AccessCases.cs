@@ -5,7 +5,9 @@ namespace Zero.Api.Tests.TenantIsolation;
 // 認証のモジュール（#83）のエンドポイントの分離の事例（設計メモ 7.4節）。
 // 認証の入口（セッションの確認・ログイン・ログアウト）は認証なしで応答してよい一覧（ApiIsolationHarnessTests.AnonymousAllowed）にある。
 // 利用者IDを取るエンドポイントでは、Bの利用者の利用者ID（Access の「Bのデータを作る」処理が作る架空の利用者）を指す。
-// 分離そのものの確かめ（Aの管理者がBの利用者を指しても存在しない場合と同じ応答で、Bは変わらない）は Auth/AuthTenantAndPoolTests。
+// ここの事例は、ApiIsolationHarnessTests がエンドポイントの一覧と照らして、事例の書き漏れを見つけるためのもの（要求は送らない）。
+// 分離そのものの確かめ（Aの管理者がBの利用者を指しても存在しない場合と同じ応答で、Bの利用者のパスワード・鍵・セッションは変わらない）は、
+// Auth/AuthTenantAndPoolTests の REQ703_2_* が、管理者の再設定・2つ目の要素の登録・解除のそれぞれについて実際に要求を送って確かめる。
 
 internal static class AccessCaseData
 {
@@ -29,6 +31,19 @@ internal sealed class LockCase : ITenantIsolationCase
 
     public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
         clientOfA.PostAsJsonAsync("/api/auth/lock", new { }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class ActivityCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/auth/activity";
+
+    // 自分のセッションの無操作の時刻を進めるだけ。対象を指定する入力はない。
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/auth/activity", new { }, ct);
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }

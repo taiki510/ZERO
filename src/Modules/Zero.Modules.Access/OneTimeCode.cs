@@ -56,8 +56,10 @@ internal static class OneTimeCode
         Span<byte> counter = stackalloc byte[8];
         BinaryPrimitives.WriteInt64BigEndian(counter, step);
         // RFC 6238 の既定（HMAC-SHA1）。認証アプリの多くが SHA-1 の形にしか対応しないため。HMAC としての SHA-1 は、
-        // 衝突の弱さの影響を受けない（RFC 6151 4節）。解析器 CA5350 は HMACSHA1 の型を検知するが、ここは理由のある使い方で、
-        // 警告は抑制せずに HashAlgorithmName で指定している（docs/specs/authentication.md 2節。レビューで確かめる点）。
+        // 衝突の弱さの影響を受けない（RFC 6151 4節）。解析器 CA5350 は HMACSHA1 の型・SHA1.HashData を検知するが、
+        // HashAlgorithmName.SHA1 での指定は検知しない（解析器に見えない書き方）。そのため SHA-1・MD5 はこのファイルだけで使い、
+        // ほかの場所に現れないことを試験（AuthDesignTests.ADR0005_sha1_and_md5_appear_only_in_the_one_time_code）で確かめる
+        // （docs/specs/authentication.md 2節、docs/status/decisions.md）。
         var hash = CryptographicOperations.HmacData(HashAlgorithmName.SHA1, secret, counter);
         var offset = hash[^1] & 0x0F;
         var binary = ((hash[offset] & 0x7F) << 24) | (hash[offset + 1] << 16) | (hash[offset + 2] << 8) | hash[offset + 3];

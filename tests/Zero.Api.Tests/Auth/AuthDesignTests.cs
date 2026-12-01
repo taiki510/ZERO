@@ -169,4 +169,211 @@ public sealed class AuthDesignTests : AuthTestBase
 
         Assert.Equal(600, json?["idleTimeoutSeconds"]?.GetValue<int>()); // B は既定の10分。A の1分は効かない
     }
+
+    // ---- PR #115 のレビューを受けて足したもの ----
+
+    [Fact]
+    [Trait("Req", "NFR-012-1")]
+    public async Task NFR012_1_when_the_server_session_expired_behind_the_lock_screen_the_screen_recovers_by_fetching_a_new_token_before_logging_in()
+    {
+        // コードレビュー必須1。手元のトークンは失効したセッションに結びついているので、そのままでは 400 になる。
+        // 画面（session.ts の login）はログインの前に GET /api/auth/session でトークンを取り直す。その形で再認証できることを確かめる。
+        var (_, user) = await OneUserAsync();
+        var browser = NewBrowser();
+        using var login = await browser.LoginAsync(user, Clock.GetUtcNow());
+        using var lockResponse = await browser.PostAsync(AuthApi.Lock);
+        Assert.Equal(HttpStatusCode.NoContent, lockResponse.StatusCode);
+        Clock.Advance(TimeSpan.FromMinutes(15));
+
+        using var stale = await browser.PostAsync(AuthApi.Login, Browser.LoginBody(user, Clock.GetUtcNow()));
+        Assert.Equal(HttpStatusCode.BadRequest, stale.StatusCode); // 取り直さないと通らない（画面が取り直す理由）
+
+        using var refresh = await browser.GetAsync(AuthApi.Session);
+        Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
+        using var reAuth = await browser.PostAsync(AuthApi.Login, Browser.LoginBody(user, Clock.GetUtcNow()));
+        await AssertWorkspaceAsync(reAuth, user);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-012-2")]
+    public async Task NFR012_2_reporting_screen_activity_keeps_the_server_session_alive_while_the_user_types_and_it_still_expires_afterwards()
+    {
+        // 臨床安全レビュー必須1。入力欄に打つだけで業務のAPIを呼ばない間も、画面が操作を知らせればサーバーは失効させない。
+        var (_, user) = await OneUserAsync();
+        var browser = NewBrowser();
+        using var login = await browser.LoginAsync(user, Clock.GetUtcNow());
+
+        Clock.Advance(TimeSpan.FromMinutes(9));
+        using var activity = await browser.PostAsync(AuthApi.Activity);
+        Assert.Equal(HttpStatusCode.NoContent, activity.StatusCode);
+        Clock.Advance(TimeSpan.FromMinutes(9));
+        await AssertWorkspaceAsync(await browser.GetAsync(AuthApi.Session), user); // ログインから18分、知らせてから9分
+
+        Clock.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync(AuthApi.Session)).StatusCode); // 知らせてから10分を過ぎた
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-012-2")]
+    public async Task NFR012_2_activity_reported_from_a_locked_session_is_refused_and_does_not_extend_the_limit()
+    {
+        var (_, user) = await OneUserAsync();
+        var browser = NewBrowser();
+        using var login = await browser.LoginAsync(user, Clock.GetUtcNow());
+        using var lockResponse = await browser.PostAsync(AuthApi.Lock);
+        Clock.Advance(TimeSpan.FromMinutes(9));
+
+        using var activity = await browser.PostAsync(AuthApi.Activity);
+        Clock.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+
+        Assert.Equal(HttpStatusCode.Forbidden, activity.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync(AuthApi.Session)).StatusCode);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-012-2")]
+    public async Task NFR012_2_the_system_status_check_answers_without_authentication_and_does_not_count_as_activity()
+    {
+        // コードレビュー推奨4。認証なしで応答するエンドポイントは業務の操作ではない。
+        var (_, user) = await OneUserAsync();
+        var browser = NewBrowser();
+        using var login = await browser.LoginAsync(user, Clock.GetUtcNow());
+        Clock.Advance(TimeSpan.FromMinutes(9));
+
+        using var status = await browser.GetAsync("/api/system/status");
+        Clock.Advance(TimeSpan.FromMinutes(1) + TimeSpan.FromSeconds(1));
+
+        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync(AuthApi.Session)).StatusCode);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-001-1")]
+    public async Task ADR0005_every_api_other_than_get_requires_the_antiforgery_token_even_with_a_valid_admin_session()
+    {
+        // セキュリティレビュー R-1。エンドポイントごとの付け忘れを、登録されたすべての書き込み系のAPIを列挙して見つける。
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var admin = await CreateUserAsync(tenant, "test-admin-01", "試験 管理者", isAdmin: true);
+        var browser = NewBrowser();
+        using var login = await browser.LoginAsync(admin, Clock.GetUtcNow());
+
+        var writes = Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .SelectMany(TenantIsolation.ApiIsolationHarnessTests.EndpointKeys)
+            .Where(key => key.Contains("/api/", StringComparison.Ordinal) && !key.Contains("{**path}", StringComparison.Ordinal))
+            .Where(key => !key.StartsWith("GET ", StringComparison.Ordinal) && !key.StartsWith("HEAD ", StringComparison.Ordinal))
+            .ToList();
+        foreach (var known in new[] { $"POST {AuthApi.Login}", $"POST {AuthApi.Logout}", $"POST {AuthApi.Lock}", $"POST {AuthApi.ChangePassword}", $"POST {AuthApi.Activity}" })
+            Assert.Contains(known, writes); // 列挙が空振りしていない
+
+        foreach (var key in writes)
+        {
+            var parts = key.Split(' ', 2);
+            Assert.NotEqual("*", parts[0]); // 方法を決めていない書き込み系のエンドポイントは作らない
+            using var response = await browser.SendAsync(new HttpMethod(parts[0]), Concretize(parts[1]), new { }, withAntiforgery: false);
+            var body = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest && body.Contains("偽造リクエスト対策", StringComparison.Ordinal),
+                $"{key} がトークンなしで偽造リクエスト対策の 400 にならない：{(int)response.StatusCode} {body}");
+        }
+
+        await AssertWorkspaceAsync(await browser.GetAsync(AuthApi.Session), admin); // どの要求も処理まで進んでいない（ログアウト・ロックされていない）
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-002-2")]
+    public async Task NFR002_2_re_enrolling_the_second_factor_ends_the_users_sessions_and_the_old_key_stops_working()
+    {
+        // セキュリティレビュー R-2。端末をなくした・乗っ取りを疑ったときの再登録で、入っている者のセッションを残さない。
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var admin = await CreateUserAsync(tenant, "test-admin-01", "試験 管理者", isAdmin: true);
+        var user = await CreateUserAsync(tenant, "test-user-01", "試験 太郎");
+        var userBrowser = NewBrowser();
+        using var userLogin = await userBrowser.LoginAsync(user, Clock.GetUtcNow());
+        var adminBrowser = NewBrowser();
+        using var adminLogin = await adminBrowser.LoginAsync(admin, Clock.GetUtcNow());
+
+        using var replace = await adminBrowser.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.UserId, new { });
+        Clock.Advance(TimeSpan.FromSeconds(31));
+        using var withOldKey = await NewBrowser().LoginAsync(user, Clock.GetUtcNow());
+
+        Assert.Equal(HttpStatusCode.OK, replace.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await userBrowser.GetAsync(AuthApi.Session)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, withOldKey.StatusCode);
+        await AssertWorkspaceAsync(await adminBrowser.GetAsync(AuthApi.Session), admin); // 操作した管理者のセッションは続く
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-005-2")]
+    public async Task NFR005_2_failed_password_changes_during_the_lock_do_not_extend_it_and_do_not_end_the_session_in_use()
+    {
+        // コードレビュー推奨3。ロック中の試行は、ログインでもパスワードの変更でも、回数も期限も動かさない（authentication.md 7.3節）。
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        await SetTenantSettingAsync(tenant, "auth.idle_lock_after", "60");
+        await SetTenantSettingAsync(tenant, "auth.lockout_failure_count", "3");
+        await SetTenantSettingAsync(tenant, "auth.lockout_duration", "30");
+        var user = await CreateUserAsync(tenant, "test-user-01", "試験 太郎");
+        var browser = NewBrowser();
+        using var login = await browser.LoginAsync(user, Clock.GetUtcNow());
+        for (var i = 0; i < 3; i++)
+        {
+            using var failed = await NewBrowser().LoginAsync(user, Clock.GetUtcNow(), password: Wrong); // 3回目で30分のロック
+        }
+
+        Clock.Advance(TimeSpan.FromMinutes(20));
+        for (var i = 0; i < 3; i++)
+        {
+            using var change = await browser.PostAsync(AuthApi.ChangePassword, new { currentPassword = Wrong, newPassword = NewOne });
+            Assert.Equal(HttpStatusCode.Forbidden, change.StatusCode);
+        }
+
+        await AssertWorkspaceAsync(await browser.GetAsync(AuthApi.Session), user);
+        Clock.Advance(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(1)); // 最初のロックから30分を過ぎた
+        using var after = await NewBrowser().LoginAsync(user, Clock.GetUtcNow());
+        Assert.Equal(HttpStatusCode.OK, after.StatusCode);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-005-3")]
+    public async Task NFR005_3_an_admin_reset_that_releases_a_lock_records_the_release_with_the_admin()
+    {
+        // 臨床安全レビューの推奨。誰がロックを解いたかを監査で追える。
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var admin = await CreateUserAsync(tenant, "test-admin-01", "試験 管理者", isAdmin: true);
+        var user = await CreateUserAsync(tenant, "test-user-01", "試験 太郎");
+        for (var i = 0; i < 5; i++)
+        {
+            using var failed = await NewBrowser().LoginAsync(user, Clock.GetUtcNow(), password: Wrong);
+        }
+
+        var adminBrowser = NewBrowser();
+        using var adminLogin = await adminBrowser.LoginAsync(admin, Clock.GetUtcNow());
+        using var reset = await adminBrowser.PostAsync(AuthApi.AdminResetPassword(user.UserId), new { identityVerificationMethod = "窓口で確認" });
+
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        var audit = await ReadAuthAuditAsync(tenant);
+        Assert.Contains(audit, r => r.Action == "account.lockout" && r.SubjectUserId == user.UserId);
+        Assert.Contains(audit, r => r.Action == "account.unlock" && r.SubjectUserId == user.UserId && r.Body.Contains("actor=" + admin.UserId, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-002-1")]
+    public void ADR0005_sha1_and_md5_appear_only_in_the_one_time_code()
+    {
+        // コード・セキュリティレビュー（R-7）。HashAlgorithmName.SHA1 の指定は解析器 CA5350 にも関門にも見えないので、
+        // RFC 6238 の互換のための OneTimeCode.cs の外で SHA-1・MD5 を使い始めたら、ここで止める。
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "CLAUDE.md"))) root = root.Parent;
+        Assert.NotNull(root);
+        var allowed = Path.GetFullPath(Path.Combine(root.FullName, "src", "Modules", "Zero.Modules.Access", "OneTimeCode.cs"));
+        Assert.Contains("HashAlgorithmName.SHA1", File.ReadAllText(allowed), StringComparison.Ordinal); // 許した1か所が実在する
+
+        var separator = Path.DirectorySeparatorChar;
+        var pattern = new System.Text.RegularExpressions.Regex("SHA-?1|MD5", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var hits = Directory.EnumerateFiles(Path.Combine(root.FullName, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{separator}obj{separator}", StringComparison.Ordinal) && !f.Contains($"{separator}bin{separator}", StringComparison.Ordinal))
+            .Where(f => !string.Equals(Path.GetFullPath(f), allowed, StringComparison.Ordinal))
+            .Where(f => pattern.IsMatch(File.ReadAllText(f)))
+            .ToList();
+
+        Assert.Empty(hits);
+    }
 }

@@ -8,12 +8,20 @@
 // サーバーはロック中のセッションに業務のAPIを使わせず、再読み込み・別のタブでもロック中と答える。
 // サーバーに知らせられなかったときも、画面は業務画面を消したままにする。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fetchSessionState, lockSession, logout, UnauthorizedError, type PendingUser, type Session } from './auth/session'
+import {
+  fetchSessionState,
+  lockSession,
+  logout,
+  reportActivity,
+  UnauthorizedError,
+  type PendingUser,
+  type Session,
+} from './auth/session'
 import { ChangePasswordScreen } from './shell/ChangePasswordScreen'
 import { LockScreen } from './shell/LockScreen'
 import { LoginScreen } from './shell/LoginScreen'
 import type { OpenPatient } from './shell/PatientBanner'
-import { useIdleTimer } from './shell/useIdleTimer'
+import { activityReportIntervalMs, useIdleTimer } from './shell/useIdleTimer'
 import { Workspace } from './shell/Workspace'
 
 type LockedUser = PendingUser & { readonly displayName?: string }
@@ -85,7 +93,27 @@ function App() {
   }, [])
 
   const idleTimeoutMs = state.kind === 'active' ? state.session.idleTimeoutSeconds * 1000 : 0
-  useIdleTimer(idleTimeoutMs, handleIdle, state.kind === 'active')
+
+  // 入力などの操作が続いている間は、間隔を空けてサーバーに知らせ、無操作の時刻を進める（業務のAPIを呼ばずに入力していても
+  // サーバーが失効させて入力が消えないように。authentication.md 3.3節の5）。最初の操作ではすぐ知らせる（再読み込みの直後は、
+  // サーバーの時刻がいつ進んだか分からないため）。失効していればログイン画面にする。
+  const lastActivityReport = useRef(Number.NEGATIVE_INFINITY)
+  const activityInFlight = useRef(false)
+  const handleActivity = useCallback(() => {
+    const now = Date.now()
+    if (activityInFlight.current || now - lastActivityReport.current < activityReportIntervalMs(idleTimeoutMs)) return
+    activityInFlight.current = true
+    lastActivityReport.current = now
+    reportActivity()
+      .catch((error: unknown) => {
+        if (error instanceof UnauthorizedError) handleUnauthorized()
+      })
+      .finally(() => {
+        activityInFlight.current = false
+      })
+  }, [idleTimeoutMs, handleUnauthorized])
+
+  useIdleTimer(idleTimeoutMs, handleIdle, state.kind === 'active', handleActivity)
 
   const handleLoggedIn = useCallback((session: Session) => {
     lockNotified.current = false
@@ -96,8 +124,13 @@ function App() {
     lockNotified.current = false
     setState((current) => {
       if (current.kind !== 'locked') return current
-      // 同じ利用者なら、開いていた患者を引き継ぐ。別の利用者なら引き継がず最初から（NFR-012 の3）。
-      const patient = current.user.userId === session.userId ? current.patient : null
+      // 同じ医療機関の同じ利用者なら、開いていた患者を引き継ぐ。別の利用者なら引き継がず最初から（NFR-012 の3）。
+      // 医療機関コードも比べる（別の医療機関の同じ利用者IDに、前の患者の表示を持ち込まない。臨床安全レビューの推奨）。
+      const sameUser =
+        current.user.userId === session.userId &&
+        current.user.tenantCode !== undefined &&
+        current.user.tenantCode === session.tenantCode
+      const patient = sameUser ? current.patient : null
       return { kind: 'active', session, patient }
     })
   }, [])

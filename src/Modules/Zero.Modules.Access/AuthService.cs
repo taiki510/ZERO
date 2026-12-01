@@ -157,6 +157,12 @@ internal sealed partial class AuthService(
         await LockUserRowAsync(found.Id, cancellationToken);
         var user = await db.Users.SingleAsync(u => u.Id == found.Id, cancellationToken);
         var policy = await AuthPolicy.ReadAsync(db, cancellationToken);
+        if (user.PasswordHash != found.PasswordHash)
+        {
+            // 照合とロックの間に、本人の変更か管理者の再設定でパスワードが変わった。変わった後の値で照合し直す
+            // （古いパスワードで、変更の後にセッションを作らせない。セキュリティレビュー R-4）。
+            passwordMatches = PasswordPolicy.Verify(user.PasswordHash, password, out rehash);
+        }
 
         if (user.LockoutUntil is { } until)
         {
@@ -238,6 +244,26 @@ internal sealed partial class AuthService(
         await LockUserRowAsync(userId, cancellationToken);
         var user = await db.Users.SingleAsync(u => u.Id == userId, cancellationToken);
         var now = clock.GetUtcNow();
+        if (user.PasswordHash != stored.PasswordHash)
+        {
+            matches = PasswordPolicy.Verify(user.PasswordHash, currentPassword, out _); // 照合とロックの間に変わった（R-4）
+        }
+
+        if (user.LockoutUntil is { } until)
+        {
+            if (until > now)
+            {
+                // ロック中：ログインと同じく、正しくても通さず、回数も期限も動かさない（authentication.md 7.3節。コードレビュー推奨3）。
+                // 使用中のセッションは切らない。
+                Record("password.change_failed", now, clientAddress, subject: user.Id);
+                await SaveAndCommitAsync(cancellationToken);
+                return (ChangePasswordResult.CurrentPasswordNotConfirmed, null);
+            }
+
+            user.LockoutUntil = null;
+            user.FailedCount = 0;
+            Record("account.unlock", now, clientAddress, subject: user.Id);
+        }
 
         if (!matches || (user.MustChangePassword && user.TemporaryUntil <= now))
         {
@@ -291,6 +317,12 @@ internal sealed partial class AuthService(
         user.MustChangePassword = true;
         user.TemporaryUntil = expiresAt;
         user.FailedCount = 0;
+        if (user.LockoutUntil is { } until && until > now)
+        {
+            // 失敗のロックも解ける。誰が解いたかを追えるよう、操作した管理者を付けて残す（臨床安全レビューの推奨）。
+            Record("account.unlock", now, clientAddress, subject: user.Id, actor: adminId);
+        }
+
         user.LockoutUntil = null;
         foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
         {
@@ -309,7 +341,10 @@ internal sealed partial class AuthService(
         return (temporary, expiresAt);
     }
 
-    /// <summary>2つ目の要素の登録・再登録（NFR-002 の2）。新しい秘密の鍵を返す。対象が見えなければ null。</summary>
+    /// <summary>
+    /// 2つ目の要素の登録・再登録（NFR-002 の2）。新しい秘密の鍵を返す。対象が見えなければ null。
+    /// その利用者のセッションはすべて終える（端末をなくした・乗っ取りを疑ったときの再登録で、入っている者を残さない。セキュリティレビュー R-2）。
+    /// </summary>
     public async Task<(byte[] Secret, LoginId LoginId)?> EnrolSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
@@ -320,11 +355,17 @@ internal sealed partial class AuthService(
             return null;
         }
 
+        var now = clock.GetUtcNow();
         var secret = OneTimeCode.NewSecret();
         var action = user.SecondFactorSecret is null ? "second_factor.enrol" : "second_factor.replace";
         user.SecondFactorSecret = secret;
         user.SecondFactorLastStep = null;
-        Record(action, clock.GetUtcNow(), clientAddress, subject: user.Id, actor: adminId);
+        foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
+        {
+            End(session, "replaced", now);
+        }
+
+        Record(action, now, clientAddress, subject: user.Id, actor: adminId);
         await SaveAndCommitAsync(cancellationToken);
         return (secret, user.LoginId);
     }

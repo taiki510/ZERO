@@ -44,6 +44,37 @@ public sealed class AuthTenantAndPoolTests : AuthTestBase
         Assert.Equal(HttpStatusCode.OK, bStillWorks.StatusCode);
     }
 
+    [Theory]
+    [InlineData("PUT")]
+    [InlineData("DELETE")]
+    [Trait("Req", "REQ-703-2")]
+    public async Task REQ703_2_an_admin_of_clinic_a_enrolling_or_removing_the_second_factor_of_a_clinic_b_user_gets_the_not_found_reply_and_b_is_unchanged(string method)
+    {
+        // 登録の応答は新しい秘密の鍵を返すので、届けば別の医療機関の利用者を乗っ取れる（コードレビュー必須3）。
+        var (_, aAdmin, b, _) = await TwoClinicsAsync();
+        var bBrowser = NewBrowser();
+        using var bLogin = await bBrowser.LoginAsync(b, Clock.GetUtcNow());
+        Assert.Equal(HttpStatusCode.OK, bLogin.StatusCode);
+        var browser = NewBrowser();
+        using var login = await browser.LoginAsync(aAdmin, Clock.GetUtcNow());
+
+        using var other = await browser.SendAsync(new HttpMethod(method), $"{AuthApi.EnrollSecondFactor}/{b.UserId}", method == "PUT" ? new { } : null);
+        using var nonexistent = await browser.SendAsync(new HttpMethod(method), $"{AuthApi.EnrollSecondFactor}/test-nobody-99", method == "PUT" ? new { } : null);
+
+        Assert.Equal(HttpStatusCode.NotFound, nonexistent.StatusCode);
+        Assert.Equal(nonexistent.StatusCode, other.StatusCode);
+        var otherBody = await other.Content.ReadAsStringAsync(Ct);
+        Assert.True(TenantIsolation.ApiIsolationAssertions.BodiesEqualIgnoringTraceId(otherBody, await nonexistent.Content.ReadAsStringAsync(Ct)));
+        Assert.DoesNotContain("otpauth", otherBody, StringComparison.Ordinal);
+
+        // Bの利用者のセッションは続き、元の鍵のコードで新しくログインできる（鍵は変わっていない・消えていない）。
+        await AssertWorkspaceAsync(await bBrowser.GetAsync(AuthApi.Session), b);
+        Clock.Advance(TimeSpan.FromSeconds(31));
+        using var bStillWorks = await NewBrowser().LoginAsync(b, Clock.GetUtcNow());
+        Assert.Equal(HttpStatusCode.OK, bStillWorks.StatusCode);
+        Assert.DoesNotContain(await ReadAuthAuditAsync(b.Tenant), r => r.Action.StartsWith("second_factor.", StringComparison.Ordinal));
+    }
+
     [Fact]
     [Trait("Req", "NFR-015-1")]
     public async Task NFR015_1_the_audit_log_of_clinic_a_never_holds_records_about_clinic_b_users_and_the_reverse()

@@ -10,15 +10,28 @@
 // - タイマーが動いたとき、タブが見えるようになったとき（visibilitychange）、窓に戻ったとき（focus）に確かめる
 // - 操作があったときも、先に時刻の差を確かめる。スリープから戻った直後のマウスの動きで、
 //   数え直してロックを逃すことがないようにする
+//
+// onActivity は、時間の内の操作があったときだけ呼ぶ（ロックする操作では呼ばない）。画面はこれでサーバーに操作を知らせ、
+// 入力が続いている間にサーバーのセッションが失効しないようにする（authentication.md 3.3節の5。PR #115 の臨床安全レビュー必須1）。
 import { useEffect, useRef } from 'react'
+
+/**
+ * 操作をサーバーに知らせる間隔（ミリ秒）。自動ロックの時間の5分の1（5秒〜60秒）。
+ * サーバーの無操作の時刻は、最後の操作からこの間隔までしか遅れないので、入力が続く間は失効しない。
+ */
+export function activityReportIntervalMs(timeoutMs: number): number {
+  return Math.min(60_000, Math.max(5_000, Math.floor(timeoutMs / 5)))
+}
 
 const activityEvents = ['keydown', 'mousedown', 'mousemove', 'pointerdown', 'wheel', 'touchstart', 'scroll'] as const
 
-export function useIdleTimer(timeoutMs: number, onIdle: () => void, enabled: boolean): void {
+export function useIdleTimer(timeoutMs: number, onIdle: () => void, enabled: boolean, onActivity?: () => void): void {
   const onIdleRef = useRef(onIdle)
+  const onActivityRef = useRef(onActivity)
   useEffect(() => {
     onIdleRef.current = onIdle
-  }, [onIdle])
+    onActivityRef.current = onActivity
+  }, [onIdle, onActivity])
 
   useEffect(() => {
     if (!enabled) return undefined
@@ -51,6 +64,7 @@ export function useIdleTimer(timeoutMs: number, onIdle: () => void, enabled: boo
       if (checkElapsed()) return
       lastActivity = Date.now()
       schedule(timeoutMs)
+      onActivityRef.current?.()
     }
 
     const onVisibleOrFocus = () => {

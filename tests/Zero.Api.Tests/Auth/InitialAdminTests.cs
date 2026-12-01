@@ -161,6 +161,27 @@ public sealed class InitialAdminTests : AuthTestBase
         Assert.Equal(1, await CountUsersAsync());
     }
 
+    [Fact]
+    [Trait("Req", "NFR-060-1")]
+    public async Task NFR060_1_the_operator_command_output_shows_the_second_factor_key_once_but_never_the_password()
+    {
+        // 所有者の接続で動くこの経路はアプリのログに書かないので、ログではなく、コマンドの出力そのものを照らす（コードレビュー推奨6）。
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:ZeroMigration"] = Root.Database.OwnerConnectionString })
+            .Build();
+        var output = new StringWriter();
+
+        var exit = await OperatorCommands.TryRunAsync(
+            ["--create-initial-admin", tenant.Code, "test-admin-01", "試験 管理者"], configuration, TestHostEnvironment.Testing, new StringReader(Password + "\n"), output, Ct);
+
+        var text = output.ToString();
+        Assert.Equal(0, exit);
+        Assert.DoesNotContain(Password, text, StringComparison.Ordinal);
+        Assert.Single(text.Split('\n'), line => line.StartsWith("otpauth://totp/", StringComparison.Ordinal));
+        Assert.Contains("--rm", text, StringComparison.Ordinal); // 鍵がコンテナの記録に残ることへの注意
+    }
+
     private static byte[] Base32(string text)
     {
         const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";

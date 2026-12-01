@@ -53,16 +53,28 @@ internal static class AuthEndpoints
 
     public static void Map(IEndpointRouteBuilder api)
     {
+        // 偽造リクエスト対策は、ここでエンドポイントごとに付けず、/api のまとまり全体に既定で付ける（RequireAntiforgeryForWrites。
+        // 付け忘れを防ぐ。セキュリティレビュー R-1）。GET 以外のすべてのエンドポイントに付いていることは試験（AuthDesignTests）が列挙で確かめる。
         var auth = api.MapGroup("/auth");
         auth.MapGet("/session", GetSession).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);
-        auth.MapPost("/login", LoginAsync).AllowAnonymous().WithMetadata(new LoginEntranceMetadata(), DoesNotExtendSessionMetadata.Instance).AddEndpointFilter(ValidateAntiforgery);
-        auth.MapPost("/logout", LogoutAsync).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance).AddEndpointFilter(ValidateAntiforgery);
-        auth.MapPost("/lock", LockAsync).RequireAuthorization(SessionPolicy).WithMetadata(DoesNotExtendSessionMetadata.Instance).AddEndpointFilter(ValidateAntiforgery);
-        auth.MapPost("/password", ChangePasswordAsync).RequireAuthorization(PasswordChangePolicy).AddEndpointFilter(ValidateAntiforgery);
-        auth.MapPut("/second-factor/{userId}", EnrolSecondFactorAsync).RequireAuthorization(AdminPolicy).AddEndpointFilter(ValidateAntiforgery);
-        auth.MapDelete("/second-factor/{userId}", RemoveSecondFactorAsync).RequireAuthorization(AdminPolicy).AddEndpointFilter(ValidateAntiforgery);
-        api.MapPost("/admin/users/{userId}/password-reset", ResetPasswordAsync).RequireAuthorization(AdminPolicy).AddEndpointFilter(ValidateAntiforgery);
+        auth.MapPost("/login", LoginAsync).AllowAnonymous().WithMetadata(new LoginEntranceMetadata(), DoesNotExtendSessionMetadata.Instance);
+        auth.MapPost("/logout", LogoutAsync).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);
+        auth.MapPost("/lock", LockAsync).RequireAuthorization(SessionPolicy).WithMetadata(DoesNotExtendSessionMetadata.Instance);
+
+        // 画面で入力などの操作が続いていることを知らせ、無操作の時刻を進める（authentication.md 3.3節の5）。業務画面に進めるセッションだけ
+        // （既定の方針）。ロック中は 403 で、時刻も進めない。
+        auth.MapPost("/activity", () => Results.NoContent());
+        auth.MapPost("/password", ChangePasswordAsync).RequireAuthorization(PasswordChangePolicy);
+        auth.MapPut("/second-factor/{userId}", EnrolSecondFactorAsync).RequireAuthorization(AdminPolicy);
+        auth.MapDelete("/second-factor/{userId}", RemoveSecondFactorAsync).RequireAuthorization(AdminPolicy);
+        api.MapPost("/admin/users/{userId}/password-reset", ResetPasswordAsync).RequireAuthorization(AdminPolicy);
     }
+
+    /// <summary>GET・HEAD・OPTIONS 以外の要求で、偽造リクエスト対策のトークンを確かめる（まとまりに付ける既定の確かめ）。</summary>
+    internal static ValueTask<object?> ValidateAntiforgeryForWrites(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+        HttpMethods.IsGet(context.HttpContext.Request.Method) || HttpMethods.IsHead(context.HttpContext.Request.Method) || HttpMethods.IsOptions(context.HttpContext.Request.Method)
+            ? next(context)
+            : ValidateAntiforgery(context, next);
 
     // ---- 偽造リクエスト対策（ADR-0005。ログインの偽造も対象） ----
 

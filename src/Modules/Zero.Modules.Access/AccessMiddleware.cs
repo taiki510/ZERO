@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Zero.Kernel.Identifiers;
@@ -25,9 +26,12 @@ internal static class AccessMiddleware
         if (SessionClaims.Read(context.User) is { } cookie)
         {
             var endpoint = context.GetEndpoint();
+            // 業務のAPI（認証が要るもの）の要求だけを操作と数える。認証なしで応答するもの（システムの稼働状態・セッションの確認など）は
+            // 業務の操作ではないので、目印がなくても進めない（authentication.md 3.3節の3）。
             var touch = endpoint is not null
                         && context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
-                        && endpoint.Metadata.GetMetadata<DoesNotExtendSessionMetadata>() is null;
+                        && endpoint.Metadata.GetMetadata<DoesNotExtendSessionMetadata>() is null
+                        && endpoint.Metadata.GetMetadata<IAllowAnonymous>() is null;
 
             ValidatedSession? validated;
             await using (var scope = context.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope())

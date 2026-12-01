@@ -17,10 +17,15 @@ namespace Zero.Api;
 /// </summary>
 internal static class OperatorCommands
 {
-    /// <summary>引数が運用者の手順なら実行して終了コードを返す。そうでなければ null（通常の起動）。</summary>
-    public static async Task<int?> TryRunAsync(string[] args, IConfiguration configuration, IHostEnvironment environment, TextReader input, CancellationToken cancellationToken = default)
+    /// <summary>引数が運用者の手順なら実行して終了コードを返す。そうでなければ null（通常の起動）。出力は標準出力。</summary>
+    public static Task<int?> TryRunAsync(string[] args, IConfiguration configuration, IHostEnvironment environment, TextReader input, CancellationToken cancellationToken = default) =>
+        TryRunAsync(args, configuration, environment, input, Console.Out, cancellationToken);
+
+    /// <summary>引数が運用者の手順なら実行して終了コードを返す。<paramref name="output"/> は案内と結果の出力先（試験が受け取る）。</summary>
+    public static async Task<int?> TryRunAsync(string[] args, IConfiguration configuration, IHostEnvironment environment, TextReader input, TextWriter output, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(output);
         try
         {
             if (args.Contains("--bootstrap-db", StringComparer.Ordinal))
@@ -28,7 +33,7 @@ internal static class OperatorCommands
                 var passwords = DatabaseBootstrapper.ReadPasswordsFromEnvironment();
                 DevelopmentCredentialGuard.EnsureNotUsed(configuration, environment, ("ZERO_DB_OWNER_PASSWORD", passwords.Owner), ("ZERO_DB_APP_PASSWORD", passwords.App));
                 await DatabaseBootstrapper.RunAsync(Required(configuration, "ZeroAdmin"), passwords, cancellationToken);
-                await Console.Out.WriteLineAsync("初期化しました（zero_owner・zero_app・zero_app_login と、このDBの権限）。");
+                await output.WriteLineAsync("初期化しました（zero_owner・zero_app・zero_app_login と、このDBの権限）。");
                 return 0;
             }
 
@@ -40,21 +45,21 @@ internal static class OperatorCommands
             if (args.Contains("--migrate", StringComparer.Ordinal))
             {
                 await DatabaseMigrator.MigrateAllAsync(configuration, cancellationToken);
-                await Console.Out.WriteLineAsync("移行しました。");
+                await output.WriteLineAsync("移行しました。");
                 return 0;
             }
 
             if (ValuesAfter(args, "--create-tenant", 2) is { } create)
             {
                 var id = await TenancyModule.CreateTenantAsync(Required(configuration, "ZeroMigration"), TenantCode.Parse(create[0]), create[1], cancellationToken);
-                await Console.Out.WriteLineAsync($"医療機関を作りました：{id}");
+                await output.WriteLineAsync($"医療機関を作りました：{id}");
                 return 0;
             }
 
             if (ValuesAfter(args, "--deactivate-tenant", 1) is { } deactivate)
             {
                 var found = await TenancyModule.DeactivateTenantAsync(Required(configuration, "ZeroMigration"), TenantCode.Parse(deactivate[0]), cancellationToken);
-                await Console.Out.WriteLineAsync(found ? "医療機関を無効にしました。" : "その医療機関コードは見つかりません。");
+                await output.WriteLineAsync(found ? "医療機関を無効にしました。" : "その医療機関コードは見つかりません。");
                 return found ? 0 : 1;
             }
 
@@ -64,11 +69,13 @@ internal static class OperatorCommands
                 var code = TenantCode.Parse(admin[0]);
                 var tenant = await TenancyModule.FindActiveTenantAsync(owner, code, cancellationToken)
                              ?? throw new InvalidOperationException("その医療機関コードの有効な医療機関は見つかりません。");
-                await Console.Out.WriteLineAsync("初期の管理者のパスワードを1行で入力してください（入力した値は記録に残しません。パイプかリダイレクトで渡せます）：");
-                var password = await input.ReadLineAsync(cancellationToken) ?? string.Empty;
+                await output.WriteLineAsync("初期の管理者のパスワードを1行で入力してください（画面には表示せず、記録にも残しません。パイプかリダイレクトでも渡せます）：");
+                var password = await ReadSecretLineAsync(input, cancellationToken);
                 var created = await AccessModule.CreateInitialAdminAsync(owner, tenant, code, admin[1], admin[2], password, cancellationToken);
-                await Console.Out.WriteLineAsync("初期の管理者を作りました。管理者本人の認証アプリに、次の鍵を登録してください（この表示は一度だけです）：");
-                await Console.Out.WriteLineAsync(created.OtpAuthUri);
+                await output.WriteLineAsync("初期の管理者を作りました。管理者本人の認証アプリに、次の鍵を登録してください（この表示は一度だけです）。");
+                await output.WriteLineAsync("次の行は2つ目の要素の秘密の鍵です。人に見せず、端末の記録に残さないでください。docker compose run で動かしたときは、"
+                                            + "--rm を付けていないと止まったコンテナの記録に残るので、docker compose rm で消してください：");
+                await output.WriteLineAsync(created.OtpAuthUri);
                 return 0;
             }
         }
@@ -79,6 +86,42 @@ internal static class OperatorCommands
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 秘密の値を1行読む。対話の端末（標準入力がリダイレクトされていない）なら、打った文字を表示しない（のぞき見・端末の履歴に残さない。
+    /// セキュリティレビュー R-6）。パイプ・リダイレクト・試験の入力はそのまま1行読む。
+    /// </summary>
+    private static async Task<string> ReadSecretLineAsync(TextReader input, CancellationToken cancellationToken)
+    {
+        if (!ReferenceEquals(input, Console.In) || Console.IsInputRedirected)
+        {
+            return await input.ReadLineAsync(cancellationToken) ?? string.Empty;
+        }
+
+        var buffer = new System.Text.StringBuilder();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var key = Console.ReadKey(intercept: true);
+            if (key.Key == ConsoleKey.Enter)
+            {
+                Console.WriteLine();
+                return buffer.ToString();
+            }
+
+            if (key.Key == ConsoleKey.Backspace)
+            {
+                if (buffer.Length > 0)
+                {
+                    buffer.Length--;
+                }
+            }
+            else if (!char.IsControl(key.KeyChar))
+            {
+                buffer.Append(key.KeyChar);
+            }
+        }
     }
 
     private static bool IsOperatorCommand(string[] args) =>

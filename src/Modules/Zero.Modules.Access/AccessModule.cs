@@ -107,6 +107,18 @@ public static class AccessModule
         return app;
     }
 
+    /// <summary>
+    /// まとまり（/api）のすべてのエンドポイントで、GET・HEAD・OPTIONS 以外の要求に偽造リクエスト対策のトークンを求める（ADR-0005）。
+    /// エンドポイントごとに付けると付け忘れても気づけないので、既定で付ける（authentication.md 7節の冒頭）。
+    /// 認可の後（エンドポイントの手前）で確かめるので、認証していない要求は先に 401 になる。
+    /// </summary>
+    public static RouteGroupBuilder RequireAntiforgeryForWrites(this RouteGroupBuilder group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        group.AddEndpointFilter(AuthEndpoints.ValidateAntiforgeryForWrites);
+        return group;
+    }
+
     public static IEndpointRouteBuilder MapAccessEndpoints(this IEndpointRouteBuilder api)
     {
         AuthEndpoints.Map(api);

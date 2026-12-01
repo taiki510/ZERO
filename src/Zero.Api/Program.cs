@@ -47,7 +47,8 @@ app.UseAccess();
 
 app.MapGet("/healthz", () => Results.Ok(new { status = "alive" })).AllowAnonymous();
 
-var api = app.MapGroup("/api");
+// GET 以外のAPIは、既定で偽造リクエスト対策のトークンを求める（ADR-0005。エンドポイントごとに付け忘れないため）。
+var api = app.MapGroup("/api").RequireAntiforgeryForWrites();
 api.MapPlatformEndpoints();
 api.MapAccessEndpoints();
 

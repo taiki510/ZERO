@@ -37,6 +37,9 @@ public static class AuthApi
     public const string ChangePassword = "/api/auth/password";
     public const string EnrollSecondFactor = "/api/auth/second-factor";
 
+    // PR #115 のレビューで足した：画面の操作を知らせ、サーバーの無操作の時刻を進める（authentication.md 3.3節の5）
+    public const string Activity = "/api/auth/activity";
+
     /// <summary>セッションの Cookie の名前（authentication.md 3.2節）。偽造リクエスト対策の Cookie と取り違えないために名前で選ぶ。</summary>
     public const string SessionCookie = "zero-session";
 

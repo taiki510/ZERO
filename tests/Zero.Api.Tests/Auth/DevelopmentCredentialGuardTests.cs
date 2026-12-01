@@ -39,6 +39,28 @@ public sealed partial class DevelopmentCredentialGuardTests
 
     [Fact]
     [Trait("Req", "NFR-060-2")]
+    public void NFR060_2_the_local_compose_environment_allows_the_development_passwords_but_keeps_the_database_role_guard()
+    {
+        // 手元の compose は専用の環境名で動かす（authentication.md 10節）。開発用DBのパスワードは通すが、
+        // 実行用の起動に移行用・管理用の接続文字列が紛れ込んだら止める確かめ（ADR-0013）は本番と同じに効く（コードレビュー必須2）。
+        var compose = new TestHostEnvironment(DevelopmentCredentialGuard.LocalComposeEnvironment);
+        DevelopmentCredentialGuard.EnsureNotUsed(Config(("Zero", "Host=db;Username=zero_app_login;Password=zero_app_dev")), compose);
+
+        foreach (var extra in new[] { "ZeroMigration", "ZeroAdmin" })
+        {
+            var config = Config(("Zero", "Host=db;Username=zero_app_login;Password=zero_app_dev"), (extra, "Host=db;Username=zero_owner;Password=zero_owner_dev"));
+            var ex = Assert.Throws<InvalidOperationException>(() => DatabaseRoleGuard.EnsureNoExtraCredentials(config, compose));
+            Assert.Contains($"ConnectionStrings:{extra}", ex.Message, StringComparison.Ordinal);
+        }
+
+        // 名前の大文字小文字を変えても同じ環境（ASP.NET Core の環境名の比較は大文字小文字を区別しない）。それ以外の似た名前は本番扱い。
+        DevelopmentCredentialGuard.EnsureNotUsed(Config(("Zero", "Password=zero_app_dev")), new TestHostEnvironment("localcompose"));
+        Assert.Throws<InvalidOperationException>(() =>
+            DevelopmentCredentialGuard.EnsureNotUsed(Config(("Zero", "Password=zero_app_dev")), new TestHostEnvironment("LocalComposeProd")));
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-060-2")]
     public void NFR060_2_the_bootstrap_role_passwords_are_checked_too_and_other_passwords_pass()
     {
         var production = new TestHostEnvironment("Production");

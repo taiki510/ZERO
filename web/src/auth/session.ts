@@ -12,6 +12,7 @@
 //   POST /api/auth/login   ：body { tenantCode, userId, password, secondFactorCode }。成功は 200 と Session、
 //                            新しいパスワードが要るなら 403、失敗は 401
 //   POST /api/auth/lock    ：サーバーのセッションをロックする（204）
+//   POST /api/auth/activity：画面で操作が続いていることを知らせ、サーバーの無操作の時刻を進める（204。失効なら 401、ロック中は 403）
 //   POST /api/auth/logout  ：サーバーのセッションを終える（204）
 //   POST /api/auth/password：body { currentPassword, newPassword }（204）
 // POST にはヘッダー X-XSRF-TOKEN（Cookie の XSRF-TOKEN の値）を付ける（ログインの偽造の対策を含む）。
@@ -163,10 +164,21 @@ export type Credentials = {
 }
 
 /**
+ * 偽造リクエスト対策のトークンを取り直す（GET /api/auth/session の応答の Cookie で渡る）。応答の中身は使わない。
+ * トークンはサーバーのセッションに結びつくので、ロック画面を出している間にサーバーのセッションが失効すると、
+ * 手元のトークンは合わなくなる（ログインが 400 のまま通らない。PR #115 のコードレビュー必須1）。
+ */
+async function refreshRequestToken(): Promise<void> {
+  await fetch('/api/auth/session', { credentials: 'same-origin' })
+}
+
+/**
  * ログインする。失敗（401）なら UnauthorizedError、新しいパスワードが要るなら PasswordChangeRequiredError。
  * ロック中の再認証も同じ入口で行う（同じ利用者ならロックが解ける。別の利用者なら新しいセッションになる）。
+ * 送る前に、いまのサーバーのセッションに合ったトークンを取り直す。
  */
 export async function login(credentials: Credentials): Promise<Session> {
+  await refreshRequestToken()
   const state = await readState(await post('/api/auth/login', credentials))
   if (state.kind === 'passwordChange') throw new PasswordChangeRequiredError(state.user)
   if (state.kind !== 'active') throw new UnexpectedResponseError('ログインの応答の形が違います')
@@ -176,6 +188,16 @@ export async function login(credentials: Credentials): Promise<Session> {
 /** サーバーのセッションをロックする（web-shell.md 3節の必須事項1）。失敗は呼び出し側に例外で返す。 */
 export async function lockSession(): Promise<void> {
   const response = await post('/api/auth/lock')
+  if (!response.ok) throw new UnexpectedResponseError(`HTTP ${response.status}`)
+}
+
+/**
+ * 画面で操作が続いていることをサーバーに知らせ、無操作の時刻を進める（authentication.md 3.3節の5）。
+ * 失効していれば UnauthorizedError。そのほかの失敗（ロック中の 403、通信の失敗）は例外にする。
+ */
+export async function reportActivity(): Promise<void> {
+  const response = await post('/api/auth/activity')
+  if (response.status === 401) throw new UnauthorizedError()
   if (!response.ok) throw new UnexpectedResponseError(`HTTP ${response.status}`)
 }
 
