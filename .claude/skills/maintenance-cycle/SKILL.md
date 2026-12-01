@@ -9,7 +9,8 @@ description: ZEROプロジェクトの保守サイクル（依存部品の更新
 
 ## 毎週
 
-1. 依存部品の更新提案：`gh pr list --author app/dependabot --state open`。PRごとに、更新される部品の変更履歴（破壊的変更、セキュリティ修正）を読み、CIの結果を確かめる。問題がなければPRに `【レビュー結果】保守：承認` とコメントし、取り込みはPMに任せる。.NET は 10 LTS 系にとどめる。
+1. 依存部品の更新提案：`gh pr list --author app/dependabot --state open`。PRごとに、更新される部品の変更履歴（破壊的変更、セキュリティ修正）を読み、CIの結果を確かめる。問題がなければPRに `【レビュー結果】保守：承認` とコメントし、取り込みはPMに任せる。.NET は 10 LTS 系に、PostgreSQL は 17 系にとどめる。
+   - `deploy/compose.yaml` のイメージを更新するPR（docker-compose）は、CIの「イメージの固定」の検査で落ちる。Dependabot はワークフローの services 欄を見ないため。`infra/<Issue番号>-<短い名前>` のブランチで、`.github/workflows/ci.yml` の同じイメージを compose.yaml と同じ参照（タグとダイジェスト）にそろえたPRを出し直し、元のPRはその旨をコメントして閉じる（関門のファイルの変更なので、独立レビューと `gate-change-approved` ラベルが要る）。
 2. 脆弱性：`dotnet list package --vulnerable --include-transitive`、`cd web && npm audit`。GitHubの Dependabot alerts も確かめる（`gh api repos/{owner}/{repo}/dependabot/alerts --jq '.[] | select(.state=="open")'`）。実際に使う版に影響し、外から届きうるものは、直す・止める・対象機能を外すのどれかを、その日のうちにチケットにする。
 3. サポート期限：`docs/status/support-calendar.md` の各部品（.NET、ASP.NET Core、EF Core、Npgsql、PostgreSQL、Debian、Node.js、React、Vite、TypeScript）の期限を確かめる。期限の半年前を切ったものは、移行のチケットを作る。
 

@@ -76,11 +76,13 @@ jobs:
       - run: npm run check
 
   ops-scripts:
-    name: 運用のスクリプト（偽の claude で連続運転を試す）
+    name: 運用のスクリプト（偽の claude で連続運転を試す・イメージの固定）
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: イメージの固定（ワークフローのイメージが deploy/compose.yaml と同じ参照か。検査そのものの試験も含む）
+        run: scripts/test-check-image-pins.sh
       - name: 連続運転の試験（scripts/pm-loop.sh・pm-cycle.sh・usage-check.sh。本物の claude は呼ばない）
         run: scripts/host/test-pm-loop.sh
       - name: 関門の変更検知の試験（scripts/gate-guard.sh。使い捨てのリポジトリで検知する・しないを確かめる）
