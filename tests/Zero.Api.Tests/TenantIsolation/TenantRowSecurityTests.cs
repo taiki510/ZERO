@@ -110,8 +110,10 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
     public async Task NFR015_2_the_setting_does_not_survive_commit_on_a_reused_pooled_connection()
     {
         // プールの大きさ1：次の要求は同じ物理接続を使い回す（設計メモ 7.1節の6・10）。
+        object? pid;
         await using (var app = await PrepareAppAsync(poolSize: 1))
         {
+            pid = await ScalarAsync(app, "SELECT pg_backend_pid()");
             await using (var tx = await BeginForAsync(app, TenantA.ToString()))
             {
                 Assert.Equal(1L, await ScalarAsync(app, Count, tx));
@@ -125,6 +127,7 @@ public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixtu
 
         // 接続を返して取り直しても、前の医療機関は残らない。続けて B の範囲では B の行だけが返る。
         await using var again = await new IsolationDb(factory).OpenAppAsync(1);
+        Assert.Equal(pid, await ScalarAsync(again, "SELECT pg_backend_pid()")); // 同じ物理接続を使い回していること
         await using (var tx = await BeginForAsync(again, null))
             Assert.Equal(0L, await ScalarAsync(again, Count, tx));
         await using (var tx = await BeginForAsync(again, TenantB.ToString()))

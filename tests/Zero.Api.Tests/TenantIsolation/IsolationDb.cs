@@ -75,6 +75,9 @@ internal sealed class IsolationDb(ZeroApiFactory factory)
     /// </summary>
     public static async Task CreateProbeTableAsync(NpgsqlConnection owner)
     {
+        // 同じクラスの試験は1つのDBを共有する。2回目以降は作らない（行も入っているまま）。試験は行を変えない。
+        if (await ScalarAsync(owner, "SELECT to_regclass('isolation_probe.record')::text") is not DBNull) return;
+
         await ExecAsync(owner, "CREATE SCHEMA isolation_probe");
         await ExecAsync(owner, "CREATE TABLE isolation_probe.record (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id uuid NOT NULL, note text NOT NULL)");
         await ExecAsync(owner, "ALTER TABLE isolation_probe.record ENABLE ROW LEVEL SECURITY");
