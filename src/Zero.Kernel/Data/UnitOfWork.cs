@@ -31,12 +31,18 @@ public interface IUnitOfWork
     /// <summary>登録した処理を行ってからコミットする。失敗したら取り消して例外を出す。</summary>
     Task CommitAsync(CancellationToken cancellationToken);
 
-    /// <summary>取り消す。開いていなければ何もしない。</summary>
+    /// <summary>
+    /// 取り消す。開いていなければ何もしない。つないでいる DbContext の変更の追跡も捨てる
+    /// （取り消した行が、後の保存で書き込まれたり、後の読み取りで返されたりしないように）。
+    /// </summary>
     Task RollbackAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// 開いているトランザクションを取り消し、新しいトランザクションで <paramref name="work"/> を行ってコミットする
     /// （失敗・拒否の記録。ADR-0012 の決定1）。新しいトランザクションにも、いまの医療機関を設定し直す。
+    /// 始める前に、つないでいる DbContext の変更の追跡を捨てる。業務の処理で追加・変更したまま保存していない行や、
+    /// 保存に失敗した行が、失敗の記録と一緒に書き込まれないようにするため。
+    /// <paramref name="work"/> が例外を出したら、新しいトランザクションも取り消して例外を出し直す。
     /// </summary>
     Task RunInNewTransactionAsync(Func<DbConnection, DbTransaction, CancellationToken, Task> work, CancellationToken cancellationToken);
 }
@@ -130,7 +136,7 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
             throw;
         }
 
-        await EndAsync();
+        await EndAsync(discardTracked: false); // コミットした行は追跡に残してよい（DB の状態と合っている）
     }
 
     public async Task RollbackAsync(CancellationToken cancellationToken)
@@ -146,7 +152,7 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
         }
         finally
         {
-            await EndAsync();
+            await EndAsync(discardTracked: true);
         }
     }
 
@@ -154,8 +160,18 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(work);
         await RollbackQuietlyAsync();
+        DiscardTracked(); // 開いていなかった場合も、業務の処理が追跡に残した行を捨てる
         await BeginAsync(cancellationToken);
-        await work(_connection, _transaction!, cancellationToken);
+        try
+        {
+            await work(_connection, _transaction!, cancellationToken);
+        }
+        catch
+        {
+            await RollbackQuietlyAsync();
+            throw;
+        }
+
         await CommitAsync(cancellationToken);
     }
 
@@ -226,12 +242,22 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
         }
         finally
         {
-            await EndAsync();
+            await EndAsync(discardTracked: true);
         }
     }
 
-    private async Task EndAsync()
+    /// <summary>
+    /// トランザクションを終える。取り消したとき（<paramref name="discardTracked"/> が true）は、つないでいる DbContext の
+    /// 変更の追跡も捨てる。EF Core は保存前・保存に失敗した行を Added・Modified のまま、保存してから取り消した行を
+    /// Unchanged のまま残すため、捨てないと後の保存で書き込まれたり、Find が DB にない行を返したりする。
+    /// </summary>
+    private async Task EndAsync(bool discardTracked)
     {
+        if (discardTracked)
+        {
+            DiscardTracked();
+        }
+
         foreach (var context in _contexts)
         {
             await context.Database.UseTransactionAsync(null);
@@ -244,6 +270,14 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
 
         _transaction = null;
         _beforeCommit.Clear();
+    }
+
+    private void DiscardTracked()
+    {
+        foreach (var context in _contexts)
+        {
+            context.ChangeTracker.Clear();
+        }
     }
 
     private static InvalidOperationException NotActive() =>

@@ -50,7 +50,7 @@ internal sealed class IsolationDb(ZeroApiFactory factory)
 
     public static async Task<object?> ScalarAsync(NpgsqlConnection c, string sql, NpgsqlTransaction? tx = null, params (string Name, object Value)[] parameters)
     {
-#pragma warning disable CA2100 // 試験の中の固定のSQL
+#pragma warning disable CA2100 // 試験の中だけの補助。呼び出し元が埋め込むのは、試験が作った GUID（DB名・目印）、試験用DBの目録から読んだ名前、試験のコードの定数だけで、外からの入力は入らない
         await using var cmd = new NpgsqlCommand(sql, c, tx);
 #pragma warning restore CA2100
         foreach (var (name, value) in parameters) cmd.Parameters.AddWithValue(name, value);
@@ -59,7 +59,7 @@ internal sealed class IsolationDb(ZeroApiFactory factory)
 
     public static async Task<int> ExecAsync(NpgsqlConnection c, string sql, NpgsqlTransaction? tx = null, params (string Name, object Value)[] parameters)
     {
-#pragma warning disable CA2100
+#pragma warning disable CA2100 // 試験の中だけの補助。呼び出し元が埋め込むのは、試験が作った GUID（DB名・目印）、試験用DBの目録から読んだ名前、試験のコードの定数だけで、外からの入力は入らない
         await using var cmd = new NpgsqlCommand(sql, c, tx);
 #pragma warning restore CA2100
         foreach (var (name, value) in parameters) cmd.Parameters.AddWithValue(name, value);

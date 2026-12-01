@@ -246,6 +246,110 @@ public sealed class TenantScopedDataTests(ZeroApiFactory factory) : IClassFixtur
     }
 
     [Fact]
+    [Trait("Req", "NFR-015-2")]
+    public async Task NFR015_2_rows_added_but_not_saved_before_the_rollback_are_not_written_by_the_failure_transaction()
+    {
+        // 業務の処理で Add したまま保存せずに失敗し、失敗の記録を同じ DbContext で保存する場合。業務の行は書き込まれない。
+        await using var services = AppServices();
+        var business = $"架空-業務-未保存-{Guid.NewGuid():N}";
+        var failure = $"架空-失敗の記録-{Guid.NewGuid():N}";
+
+        var (scope, db, uow, _) = await OpenAsync(services, A);
+        await using (scope)
+        {
+            db.Items.Add(new ProbeItem { Note = business });
+
+            await uow.RunInNewTransactionAsync(async (_, _, ct) =>
+            {
+                db.Items.Add(new ProbeItem { Note = failure });
+                await db.SaveChangesAsync(ct);
+            }, Ct);
+        }
+
+        Assert.Equal(0, await CountAsAdminAsync($"note = '{business}'"));
+        Assert.Equal(1, await CountAsAdminAsync($"note = '{failure}' AND tenant_id = '{TenantA}'"));
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-015-2")]
+    public async Task NFR015_2_rows_whose_save_failed_are_not_written_by_the_failure_transaction()
+    {
+        // 業務の保存が失敗（主キーの重複）した後、失敗の記録を同じ DbContext で保存する場合。業務の行は書き込まれない。
+        await using var services = AppServices();
+        var business = $"架空-業務-保存失敗-{Guid.NewGuid():N}";
+        var failure = $"架空-失敗の記録-{Guid.NewGuid():N}";
+
+        var (scope, db, uow, _) = await OpenAsync(services, A);
+        await using (scope)
+        {
+            var existingId = await db.Items.Where(i => i.Note == "架空A").Select(i => i.Id).SingleAsync(Ct);
+            db.Items.Add(new ProbeItem { Note = business });
+            db.Items.Add(new ProbeItem { Id = existingId, Note = business }); // 既存の行と同じ主キー
+            await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(Ct));
+
+            await uow.RunInNewTransactionAsync(async (_, _, ct) =>
+            {
+                db.Items.Add(new ProbeItem { Note = failure });
+                await db.SaveChangesAsync(ct);
+            }, Ct);
+        }
+
+        Assert.Equal(0, await CountAsAdminAsync($"note = '{business}'"));
+        Assert.Equal(1, await CountAsAdminAsync($"note = '{failure}' AND tenant_id = '{TenantA}'"));
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-015-2")]
+    public async Task NFR015_2_after_a_rollback_find_does_not_return_the_rolled_back_row()
+    {
+        // 保存に成功してから取り消した行を、同じ要求の中の Find が「ある」として返さない。
+        await using var services = AppServices();
+        var business = $"架空-業務-取り消し-{Guid.NewGuid():N}";
+
+        var (scope, db, uow, _) = await OpenAsync(services, A);
+        await using (scope)
+        {
+            var item = new ProbeItem { Note = business };
+            db.Items.Add(item);
+            await db.SaveChangesAsync(Ct);
+            var id = item.Id;
+            Assert.NotEqual(Guid.Empty, id);
+
+            await uow.RollbackAsync(Ct);
+            Assert.Empty(db.ChangeTracker.Entries());
+
+            await uow.BeginAsync(Ct);
+            Assert.Null(await db.Items.FindAsync([id], Ct));
+            await uow.RollbackAsync(Ct);
+        }
+
+        Assert.Equal(0, await CountAsAdminAsync($"note = '{business}'"));
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-015-2")]
+    public async Task NFR015_2_when_the_failure_record_work_throws_the_new_transaction_is_rolled_back_and_closed()
+    {
+        await using var services = AppServices();
+        var failure = $"架空-失敗の記録-例外-{Guid.NewGuid():N}";
+
+        var (scope, db, uow, _) = await OpenAsync(services, A);
+        await using (scope)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => uow.RunInNewTransactionAsync(async (connection, transaction, ct) =>
+            {
+                await ExecAsync((NpgsqlConnection)connection, "INSERT INTO kernel_probe.item (tenant_id, note) VALUES (@t, @n)", (NpgsqlTransaction)transaction, ("t", TenantA), ("n", failure));
+                throw new InvalidOperationException("架空の失敗");
+            }, Ct));
+
+            Assert.False(uow.IsActive); // 開いたままにしない
+            Assert.Empty(db.ChangeTracker.Entries());
+        }
+
+        Assert.Equal(0, await CountAsAdminAsync($"note = '{failure}'"));
+    }
+
+    [Fact]
     [Trait("Req", "REQ-703-5")]
     public async Task REQ703_5_setting_the_tenant_at_the_login_entrance_applies_it_to_the_open_transaction_once()
     {
@@ -299,10 +403,13 @@ public sealed class TenantScopedDataTests(ZeroApiFactory factory) : IClassFixtur
             }
 
             Assert.Equal(2, affected[1]); // 補助を通せば、医療機関を設定しなくても全医療機関の行が対象になる
+
+            // 補助が FORCE を付け直したことは、取り消す前に同じトランザクションの中で確かめる
+            // （取り消せば FORCE は必ず元に戻るので、取り消した後に見ても補助の働きは確かめられない）。
+            Assert.Equal(true, await ScalarAsync(owner, "SELECT relforcerowsecurity FROM pg_class WHERE oid = 'kernel_probe.item'::regclass", tx));
             await tx.RollbackAsync(Ct); // 他の試験のために戻す
         }
 
-        Assert.Equal(true, await ScalarAsync(owner, "SELECT relforcerowsecurity FROM pg_class WHERE oid = 'kernel_probe.item'::regclass"));
         Assert.Throws<ArgumentException>(() => KernelProbe.SqlOf(m => m.EnableTenantIsolation("kernel_probe", "item; DROP TABLE x")));
     }
 }

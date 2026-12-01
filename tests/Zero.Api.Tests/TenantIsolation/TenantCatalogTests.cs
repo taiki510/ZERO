@@ -38,7 +38,7 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     private static async Task<List<string>> ReadColumnAsync(NpgsqlConnection c, string sql)
     {
         var result = new List<string>();
-#pragma warning disable CA2100
+#pragma warning disable CA2100 // 試験の中だけの補助。呼び出し元が渡すのは、試験のコードの定数か、試験用DBの目録から読んだ表の名前を埋め込んだSQLだけで、外からの入力は入らない
         await using var cmd = new NpgsqlCommand(sql, c);
 #pragma warning restore CA2100
         await using var reader = await cmd.ExecuteReaderAsync(TestContext.Current.CancellationToken);
