@@ -6,3 +6,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-01 | ヘッドレス（初回。記録時は誤って「対話」と書いた） | #1（Dependabot）、#15（#12 サポート期限） | devops、developer（#13）、researcher×4（#5・#6・#7・#9） | #16 | run-costs.md（約18ドル） | 起動数の上限6に達したため、PR #14・#18・#20・#21・#22 のレビューは次のサイクルへ |
 | 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | #14（#13）、#21（#5）、#22（#7） | code-reviewer、clinical-safety-reviewer×2、architect×3、researcher×2（#18・#20 の修正） | なし（#21 の確認事項は次周で積む） | run-costs.md | #18・#20 は要修正、修正をプッシュ済みで再レビューは次の周（起動数の上限のため） |
+| 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | #18（#9）、#20（#6） | clinical-safety-reviewer×2、developer（#31、実装できず）、devops×2（#17・#19）、researcher（#11） | なし | run-costs.md | 起動数の上限6に達した。#32・#33・#34 のレビューは次の周。#31 は devops へ回す |
