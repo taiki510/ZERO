@@ -25,6 +25,9 @@ dotnet build --no-restore -c Release
 step "バックエンド: テスト"
 dotnet test --no-build -c Release
 
+step "関門の変更検知の試験"
+scripts/test-gate-guard.sh
+
 step "画面: lint・型検査・テスト・ビルド"
 (cd web && npm ci --no-audit --no-fund && npm run check)
 
