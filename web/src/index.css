@@ -19,3 +19,46 @@ dd {
   margin: 0 0 0.75rem;
   font-family: ui-monospace, monospace;
 }
+
+/* 業務画面の上部（開いている患者の領域を含む）。スクロールしても隠れないよう上に留める（REQ-204 の1）。 */
+.workspace-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 0.5rem 1rem;
+  background: #ffffff;
+  border-bottom: 2px solid #1a1a1a;
+}
+
+.workspace-title,
+.workspace-user {
+  margin: 0;
+}
+
+.patient-banner {
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #555555;
+  background: #f4f4f4;
+}
+
+.patient-banner-empty {
+  margin: 0;
+  font-weight: 600;
+}
+
+.patient-banner-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  margin: 0;
+}
+
+.patient-banner-fields dd {
+  margin: 0 1rem 0 0.25rem;
+}
+
+.lock-screen [role='dialog'] {
+  padding: 1rem;
+  border: 2px solid #1a1a1a;
+}
