@@ -1,6 +1,6 @@
 # 現在の状況
 
-最終更新：2026-12-02（M2 の実装中。#82・#93・#95・#106 を取り込み済み。#105（PR #112）は再レビュー待ち）
+最終更新：2026-12-02（M2 の実装中。#83 は PR #115 でレビュー待ち。#82・#93・#95・#106 を取り込み済み。#105（PR #112）は再レビュー待ち）
 
 ## 運転設定
 
@@ -31,6 +31,11 @@ M0（開発基盤の立ち上げ）と M1（調査と要求の整理）を並行
 - 取り込み済みPRの作業コピーが staged の変更などで消せずに残っている。`--force` を付けずに残している
 
 ## 次にやること
+
+- 最新（2026-12-02 9周目）：main のCIの失敗（目録の試験が共有カタログを絞らず不安定、gitleaks が #83 ブランチの架空パスワードを検知）を devops が直し、PR #118 を code・security の承認で取り込んだ（`.gitleaks.toml` の許可リストは `Kakuu-Pass-<英数字>` のテスト用だけ、gate-guard が `.gitleaks.toml`・`gitleaks:allow` を検知）。#83 認証は developer（opus）が実装し、PR #115 のドラフトが外れた（.NET 325件・画面65件が手元で通過）。使用量（5時間枠）で区切ったので、レビューは起動していない。
+  - **次の周**：PR #115 に main を取り込ませて（devops か developer）Secrets を流し直し、code・security・clinical-safety の3役で独立レビュー。レビューに見てほしい点：qa の試験を変えた箇所（偽造Cookieの選び方、#93 の別の利用者の試験、TenancyTests）、HMAC-SHA1 の指定（CA5350 は抑制せず）、初期管理者を HTTP でなく運用者コマンド（`--create-initial-admin`）にした点、ロック中の誤パスワードでセッションが終わる点、管理者の再設定と2要素登録でなりすませる点（#85・#86）、`access.auth_event`・`auth_setting`・`is_admin` の仮置き。
+  - **別に起票が要る**：`deploy/compose.yaml` の `--profile app` が既定の Production で動き NFR-060 の2の確かめで止まる（devops、関門のファイル）。2つ目の要素の秘密の鍵を平文で持つ点と Cookie 暗号鍵の置き場所は本番前に決める。gate-guard の `gitleaks:allow` 検知を履歴の途中のコミットにもかける（security 推奨）。許可リストの自動の試験（code 推奨）。ランナーの作業フォルダに古い `refs/remotes/pull/*` が残る件（運用）。
+  - lessons 追記候補：秘密の形のコミットは一度 push するとブランチごと作り直しになる、`gitleaks:allow` の語は文書でも検知される（離して書く）、gitleaks の `--all` はランナーの残りで結果が変わる（範囲を指定）、共有カタログ（pg_db_role_setting）は絞って読む、テストの架空パスワードは `Kakuu-Pass-<英数字>`。
 
 - 最新（2026-12-02 8周目）：#112（#105）を code・security・clinical-safety の再レビュー承認で取り込んだ（qa が効いていない CA2100 の pragma を外した。Gate guard の古い失敗は `gate-change-approved` ラベルで再実行し通した）。#83 認証の受入テストを qa が先に書いた（PR #115、ドラフト、`Status=Pending` の86件と画面6件）。起動数の上限（6）に達した。
   - **次の周**：#83 の developer（opus、リスクA）を起動し、PR #115 のテストを実装と一緒に通す。画面の Pending 試験は `it.skip` が使えず、そのままでは CI の `npm test` が落ちるので、実装PRで通してから取り込む。#115 の仮定11点（ログアウトAPIのパス、ログイン本文に tenantCode、CSRF の渡し方など）は PR 本文を見て developer に確かめさせる。NFR-060 の2（本番構成で開発用DB資格情報を使えない）は #83 の範囲かを判断：#83 に含める。
