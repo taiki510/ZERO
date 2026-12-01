@@ -27,6 +27,9 @@ for cmd in jq flock timeout; do
     exit 1
   fi
 done
+if ! gh auth status >/dev/null 2>&1; then
+  echo "注意：gh にログインしていません。サイクルを起動できない状態が続いても、GitHub の Issue で知らせられません（手順書の手順6）。" >&2
+fi
 
 # 以前の定時起動を止める（ADR-0011 で連続運転に置き換えた）
 if [[ -f /etc/systemd/system/zero-pm-cycle.timer ]]; then
