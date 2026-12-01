@@ -63,6 +63,8 @@ EOF
 #   環境変数 GG_PATH があれば、PATH の先頭に足して動かす（偽の git などに差し替える試験）。
 #   環境変数 GG_RUNNER があれば、gate-guard.sh の代わりにそれを動かす（比較元の版で検知する入口の試験）。
 #   環境変数 GG_EXPECT があれば、出力にその文字列が含まれることも確かめる（検知の理由の照合）。
+#   3つ目の引数として比較元のブランチ名（環境変数 GG_BASE_REF。未設定なら main、空にもできる）を渡す。
+#   gate-guard.sh は使わない。
 begin() {
   G checkout -q -B "case-$((pass + fail))" "${1:-$base}"
 }
@@ -75,7 +77,7 @@ finish() {
   G add -A
   G commit -q --allow-empty -m "$name"
   local out rc
-  out="$(cd "$T/repo" && PATH="${GG_PATH:+$GG_PATH:}$PATH" "${GG_RUNNER:-scripts/gate-guard.sh}" "$from" "$approved" 2>&1)"
+  out="$(cd "$T/repo" && PATH="${GG_PATH:+$GG_PATH:}$PATH" "${GG_RUNNER:-scripts/gate-guard.sh}" "$from" "$approved" "${GG_BASE_REF-main}" 2>&1)"
   rc=$?
   if [[ "$rc" == "$want" && ( -z "${GG_EXPECT:-}" || "$out" == *"${GG_EXPECT:-}"* ) ]]; then
     pass=$((pass + 1))
@@ -310,6 +312,10 @@ begin
 put "src/Zero.Api/.editorconfig" $'[*.cs]\ndotnet_diagnostic.CS8602.severity = none'
 finish "入れ子の .editorconfig は検知する" 1 false
 begin
+put "deploy/compose.yaml" 'services: {}'
+GG_EXPECT="関門のファイルを変更: A deploy/compose.yaml" \
+  finish "deploy/compose.yaml（イメージの固定の正本）は検知する（#53）" 1 false
+begin
 put "src/Zero.Api/.globalconfig" 'is_global = true'
 finish ".globalconfig は検知する" 1 false
 
@@ -479,6 +485,31 @@ begin "$nb"
 put "src/Zero.Api/A.cs" "// ok"
 GG_RUNNER="$FB" GG_EXPECT="ふつうのファイルではありません（種類 120000）" \
   finish "比較元の版：比較元の gate-guard.sh がシンボリックリンクなら通さない（ラベルがあっても）" 2 true "$nb"
+begin
+G rm -q scripts/protected-paths.regex
+ln -s ../.github/whatever "$T/repo/scripts/protected-paths.regex"
+nb="$(broken_base "symlink regex")"
+begin "$nb"
+put "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_EXPECT="比較元の scripts/protected-paths.regex がふつうのファイルではありません（種類 120000）" \
+  finish "比較元の版：比較元の関門のファイルの一覧がシンボリックリンクなら通さない（ラベルがあっても）" 2 true "$nb"
+begin
+G rm -q scripts/protected-paths.regex
+ln -s /dev/null "$T/repo/scripts/protected-paths.regex"
+GG_RUNNER="$FB" GG_EXPECT="関門のファイルを変更: T scripts/protected-paths.regex" \
+  finish "PR 側で関門のファイルの一覧をシンボリックリンクにしても、比較元の一覧で検知する" 1 false
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_BASE_REF="release" GG_EXPECT="PR の向き先が main ではありません（release）" \
+  finish "比較元の版：向き先が main 以外のPRは対象外として通さない（ラベルがあっても。#53）" 2 true
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_BASE_REF="" GG_EXPECT="比較元のブランチ名（PR の向き先）が渡されていません" \
+  finish "比較元の版：向き先のブランチ名が渡されなければ通さない（ラベルがあっても。#53）" 2 true
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_BASE_REF="main2" GG_EXPECT="PR の向き先が main ではありません（main2）" \
+  finish "比較元の版：向き先の判定は完全一致（main で始まる別のブランチは通さない）" 2 true
 begin
 put "src/Zero.Api/A.cs" "// ok"
 GG_RUNNER="$FB" GG_PATH="$(fake git "[[ \"\$1\" == cat-file ]] && exit 128; exec \"$real_git\" \"\$@\"")" GG_EXPECT="を取り出せません" \
