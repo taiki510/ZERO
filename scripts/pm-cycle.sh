@@ -24,9 +24,12 @@ if [[ -f "$HOME/.config/zero/claude.env" ]]; then
   set +a
 fi
 
-# 同時に2つ動かさない（前の回が長引いているときは、今回は起動しない）
+# 同時に2つ動かさない（前の回が長引いているときは、今回は起動しない）。
+# ロックの置き場は環境変数に頼らず決める（systemd のタイマーから起動すると XDG_RUNTIME_DIR が設定されず、
+# 手で起動した回と別のファイルになってしまうため）。
 if command -v flock >/dev/null 2>&1; then
-  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/zero-pm-cycle.lock"
+  mkdir -p "$HOME/.local/state/zero"
+  exec 9>"$HOME/.local/state/zero/pm-cycle.lock"
   if ! flock -n 9; then
     echo "$(date '+%Y-%m-%d %H:%M') 前のサイクルが動いているため、今回は起動しません。"
     exit 0

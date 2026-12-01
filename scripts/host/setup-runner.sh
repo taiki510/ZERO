@@ -9,7 +9,7 @@
 # 前提：setup-dev.sh を実行し、ログインし直していること。
 #
 # CIの実行先の切り替え（リポジトリ変数 CI_RUNS_ON）は、このスクリプトでは行わない。
-# 仮想マシンにオーナー本人のGitHubのログインを置かないため（手順書の手順11）。
+# 仮想マシンにオーナー本人のGitHubのログインを置かないため（手順書の手順12）。
 set -euo pipefail
 
 repo="taiki510/ZERO"
@@ -64,10 +64,17 @@ for i in $(seq 1 "$count"); do
     sudo "$dir/bin/installdependencies.sh"
     deps_installed=true
   fi
-  # トークンはコマンドの引数ではなく標準入力で渡す（プロセスの一覧に出さないため）
-  printf '%s' "$token" | sudo -u ghrunner -H bash -c '
-    cd "$1" && IFS= read -r t && ./config.sh --unattended --url "https://github.com/$2" --token "$t" --name "$3" --labels "$4" --work _work --replace
-  ' _ "$dir" "$repo" "$(hostname)-${i}" "$label"
+  # トークンはコマンドの引数ではなく、環境変数 ACTIONS_RUNNER_INPUT_TOKEN で渡す（プロセスの一覧や sudo のログに出さないため）。
+  # ランナーは ACTIONS_RUNNER_INPUT_<名前> を --<名前> として読み、トークンは秘密の値として扱う（actions/runner の CommandSettings.cs）。
+  # read は改行に出会わないと失敗するので、printf で改行を付けて渡す。
+  if ! printf '%s\n' "$token" | sudo -u ghrunner -H bash -c '
+    IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN || exit 1
+    export ACTIONS_RUNNER_INPUT_TOKEN
+    cd "$1" && ./config.sh --unattended --url "https://github.com/$2" --name "$3" --labels "$4" --work _work --replace
+  ' _ "$dir" "$repo" "$(hostname)-${i}" "$label"; then
+    echo "ランナー ${i} の登録に失敗しました。登録用トークンの期限（1時間）が切れていないか確かめ、もう一度実行してください。" >&2
+    exit 1
+  fi
   (cd "$dir" && sudo ./svc.sh install ghrunner && sudo ./svc.sh start)
 done
 unset token
@@ -78,5 +85,5 @@ systemctl list-units --type=service --no-pager 'actions.runner.*' || true
 cat <<EOF
 
 ランナーの登録が済みました。GitHub の Settings → Actions → Runners で、${count}台が Idle（待機中）になっているか確かめてください。
-CIの実行先をこの仮想マシンに切り替えるのは、手順書の手順11です（オーナーのアカウントで行う）。
+CIの実行先をこの仮想マシンに切り替えるのは、手順書の手順12です（オーナーのアカウントで行う）。
 EOF
