@@ -42,7 +42,7 @@
 - バックエンド：`dotnet build` / `dotnet test`（テストはDBが要る。接続先は環境変数 `ZERO_TEST_DB`、未設定なら開発用DB）
 - 画面：`cd web && npm ci && npm run check`
 - DBスキーマの移行ファイルを作る：`dotnet ef migrations add <名前> --project src/Modules/Zero.Modules.<名前> --startup-project src/Modules/Zero.Modules.<名前> --output-dir Migrations`
-- `dotnet` が見つからないときは `export PATH="$HOME/.dotnet:$PATH"`（オーナーのMacでは .NET SDK をホームフォルダに入れている）
+- `dotnet` が見つからないときは `export PATH="$HOME/.dotnet:$PATH"`（仮想マシンでは `scripts/host/setup-dev.sh` が .NET SDK をホームフォルダに入れ、`~/.profile` でパスを通す）
 
 ## コードの決まり
 
