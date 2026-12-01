@@ -36,20 +36,31 @@ now_jst() { TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M'; }
 # このスクリプトが行う git の操作（pull・add・commit・push と確認）では、git のフック（.git/hooks や
 # core.hooksPath の先）と、.git/config に置かれた core.fsmonitor のコマンドを動かさない（#38）。
 # 無人で動くので、担当が作業コピーに置いたフックを、このスクリプトから動かさないため。
+# 記録のコミットでは署名もしない（commit.gpgsign=false。.git/config の gpg.program を動かさないため）。
+# .git/config に書けるほかの外部コマンド（filter、core.sshCommand、credential.helper、
+# remote.*.uploadpack・receivepack、url.*.insteadOf、include.path の先など）は止めていない（ADR-0011）。
 # （Claude と担当がセッションの中で行う git の操作は、ふつうの設定のまま）
-g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false "$@"; }
 # 作業コピーが、変更のない main か
 on_clean_main() { [[ "$(g branch --show-current)" == "main" && -z "$(g status --porcelain)" ]]; }
 # 手元の main の、origin/main にない変更（共通の祖先からの差分）が、PMの書きかけの場所（docs/status/、
 # docs/process/lessons.md。scripts/pm-loop.sh と同じ）の下だけか（#38）。確かめられなければ偽。
 # 場所の外を変えるコミットはレビュー前の中身なので、その上で Claude もスクリプトも動かさない。
 pm_wip_re='^(docs/status/|docs/process/lessons\.md$)'
+#   名前は -z で読み、1件ずつ判定する（改行を含むファイル名を、2つの名前に分けて見誤らないため）。
 local_commits_ok() {
-  local names
-  names="$(g diff --no-ext-diff --no-textconv --no-renames --name-only -z refs/remotes/origin/main...HEAD | tr '\0' '\n')" \
-    || return 1
-  [[ -z "$names" ]] && return 0
-  ! grep -qvE "$pm_wip_re" <<<"$names"
+  local list p
+  local -a names=()
+  list="$(mktemp)" || return 1
+  if ! g diff --no-ext-diff --no-textconv --no-renames --name-only -z refs/remotes/origin/main...HEAD >"$list"; then
+    rm -f "$list"; return 1
+  fi
+  mapfile -d '' -t names <"$list"
+  rm -f "$list"
+  for p in "${names[@]}"; do
+    [[ "$p" =~ $pm_wip_re ]] || return 1
+  done
+  return 0
 }
 
 # 状態の置き場は環境変数に頼らず決める（systemd から起動すると XDG_RUNTIME_DIR が設定されず、

@@ -96,9 +96,11 @@ on_clean_main() {
 # 作業コピーを読み書きする git の操作。git のフック（.git/hooks や core.hooksPath の先）と、.git/config に
 # 置かれた core.fsmonitor のコマンドは動かさない。-c の設定は、git が中から呼ぶ git にも引き継がれる。
 # git diff には、呼ぶ側で --no-ext-diff --no-textconv を付ける（diff.external・textconv のコマンドを動かさない）。
-# filter（.gitattributes から使う変換）のコマンドは止められないが、定義は .git/config か利用者の設定にしか
-# 書けず、ブランチからは足せない。
-g() { git -C "$repo" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+# 署名も止める（commit.gpgsign=false。gpg.program を動かさない）。
+# .git/config か利用者の設定に書けるほかの外部コマンド（filter、core.sshCommand、credential.helper、
+# remote.*.uploadpack・receivepack、url.*.insteadOf、include.path の先など）は止めていない。ブランチからは
+# 足せないが、セッションからは書ける（ADR-0011 の「止めないもの」）。
+g() { git -C "$repo" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false "$@"; }
 
 # 外に出す文（Issue の本文）に入れる、作業コピーのファイル名を無害にする（#38）。
 #   英数字と _ . / - と空白のほかの文字（改行、`、@、< など）は ? に置き換え、長さを 100文字で区切る

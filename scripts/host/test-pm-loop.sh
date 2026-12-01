@@ -437,6 +437,20 @@ check "pm-cycle.sh を直接動かしても、claude を呼ばずに失敗（終
 "$real_git" -C "$R" reset -q --hard origin/main
 reset_alert
 
+# 改行を含むファイル名（行に分けると、書きかけの場所の下の2つの名前に見える）を、場所の外として扱う
+nl_dir=$'docs/process/lessons.md\ndocs/status'
+mkdir -p "$R/$nl_dir"
+echo "x" >"$R/$nl_dir/x"
+"$real_git" -C "$R" add -- "$nl_dir/x"
+"$real_git" -C "$R" commit -qm "改行を含む名前の手元のコミット"
+: >"$F/calls.log"
+pm false "NEXT_CYCLE=idle"
+(cd "$R" && timeout 60 scripts/pm-cycle.sh) >"$F/loop.log" 2>&1; rc=$?
+check "改行を含むファイル名を足すコミットも、pm-cycle.sh は場所の外として扱い、claude を呼ばない（終了コード ${rc}）" '[[ $rc == 1 ]] && [[ $(count pm) == 0 ]] && grep -q "origin/main にない" "$F/loop.log"'
+"$real_git" -C "$R" reset -q --hard origin/main
+rm -rf "$R/docs/process/lessons.md"$'\n'"docs"
+reset_alert
+
 echo "手元の記録" >>"$R/docs/status/cycle-log.md"
 "$real_git" -C "$R" commit -qam "手元の記録"
 pm false "NEXT_CYCLE=idle"
@@ -453,6 +467,8 @@ done
 printf '#!/bin/sh\ntouch "%s/ext-ran"\n' "$F" >"$T/ext.sh"; chmod +x "$T/ext.sh"
 "$real_git" -C "$R" config diff.external "$T/ext.sh"
 "$real_git" -C "$R" config core.fsmonitor "$T/ext.sh"
+"$real_git" -C "$R" config commit.gpgsign true
+"$real_git" -C "$R" config gpg.program "$T/ext.sh"
 # origin を進めて、pull で取り込みが起きるようにする
 G -C "$T/seed" pull -q origin main
 echo "origin 側の記録2" >>"$T/seed/docs/status/cycle-log.md"
@@ -463,9 +479,11 @@ pm false "NEXT_CYCLE=idle"
 run_loop 1
 "$real_git" -C "$R" config --unset diff.external
 "$real_git" -C "$R" config --unset core.fsmonitor
+"$real_git" -C "$R" config --unset commit.gpgsign
+"$real_git" -C "$R" config --unset gpg.program
 rm -f "$R/.git/hooks/"{pre-commit,post-commit,pre-push,post-merge,post-checkout,post-rewrite,reference-transaction}
 check "退避・取り込み・記録のコミットとプッシュをしても、git のフックを動かさない" '[[ $(count pm) == 1 ]] && grep -q "に退避し、変更のない main に戻しました" "$F/loop.log" && git -C "$T/origin.git" log -1 --format=%s main | grep -q 使用量 && [[ ! -e "$F/hook-ran" ]]'
-check "diff.external と core.fsmonitor のコマンドを動かさない" '[[ ! -e "$F/ext-ran" ]]'
+check "diff.external・core.fsmonitor・gpg.program（commit.gpgsign）のコマンドを動かさない" '[[ ! -e "$F/ext-ran" ]]'
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
