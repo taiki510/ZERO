@@ -18,11 +18,23 @@
 #   PMの書きかけ：変更が docs/status/ と docs/process/lessons.md の下だけ（PMがPRを通さずに main へ直接
 #     コミットしてよい場所）。ブランチは問わない（PRのブランチに切り替えたまま止まった場合を含む）。
 #     取り込み・競合の解消の途中（rebase など）なら、取りやめる
-#   → 変更を ~/.local/state/zero/recovered/<時刻>/ に退避してから捨て、main に戻して、そのまま続ける。
-#     退避先は、次に起動するPMに引数「退避=<パス>」で知らせる（PMがサイクルの記録に書く）。
-#     どのブランチのファイルも実行・読み込みはしない（git の操作だけ。git のフックも動かさない）
+#   → 変更を ~/.local/state/zero/recovered/<時刻>/ に退避し、退避した後にもう一度変更を読み直して、退避した
+#     内容と同じときだけ捨てる（退避の間に変わっていたら、何も捨てずに失敗として待つ）。捨てたら main に戻して、
+#     そのまま続ける。退避先は、次に起動するPMに引数「退避=<パス>」で知らせる（PMがサイクルの記録に書く）。
+#     どのブランチのファイルも実行・読み込みはしない（git の操作だけ。git のフックと core.fsmonitor は止め、
+#     git diff は外部の比較・変換のコマンドを使わない）
 #   それ以外（PMの書きかけの場所の外に変更がある、など）→ 何も触らず、失敗として待つ（人が直す）。
-# 作業コピーが変更のない main のときに限り、1周ごとにこのスクリプト自身を起動し直す（main に取り込まれた
+# 変更のない main でも、手元の main に origin/main にないコミットがあれば、その変更がPMの書きかけの場所の下
+# だけかを確かめる（#38）。場所の外を変えるコミット（取り込みを取りやめた後に残った未プッシュのコミットなど）は
+# レビュー前の中身なので、Claude を起動せず、このスクリプトも起動し直さずに、失敗として待つ（人が直す）。
+# 各周の初めには、ほかの何よりも先に、git の設定（.git/config と include.path・includeIf の読み込み先、利用者の
+# ~/.gitconfig など）と origin の宛先の指紋を、前に記録した基準と比べる（#94。scripts/host/git-guard.sh）。
+# 変わっていたら、作業コピーに対する git の操作を一切せず、Claude を起動せず、失敗として待つ（人が確かめて
+# 基準のファイル ~/.local/state/zero/pm-loop-git-config を消すと、次の周で今の設定を基準として記録し直す）。
+# ほかのブランチの追跡の設定（branch.<名前>.*。main を除く）は、git push -u などが書くので比べない。
+# 手元のコミットを比べる相手（origin の main）は、手元の refs/remotes/origin/main ではなく、git ls-remote で
+# origin に尋ねたハッシュにする。尋ねられなければ、このスクリプトが前に確かめたハッシュを使う。
+# 作業コピーが変更のない main で、手元のコミットも上の条件を満たすときに限り、1周ごとにこのスクリプト自身を起動し直す（main に取り込まれた
 # このスクリプトの変更は次の周から効く）。そうでないときは、起動し直さずに今の版のまま続ける。
 #
 # サイクルを起動できない状態（上の「人が直す」状態、失敗、使用量を測れない、前のサイクルが動いている）が
@@ -83,35 +95,105 @@ recover_rc=0; recovered_dir=""; stall_reason=""; stall_detail=""
 
 # 作業コピーが、変更のない main か
 on_clean_main() {
-  [[ "$(git -C "$repo" branch --show-current 2>/dev/null)" == "main" ]] \
-    && [[ -z "$(git -C "$repo" status --porcelain 2>/dev/null)" ]] \
-    && git -C "$repo" rev-parse --verify -q HEAD >/dev/null
+  [[ "$(g branch --show-current 2>/dev/null)" == "main" ]] \
+    && [[ -z "$(g status --porcelain 2>/dev/null)" ]] \
+    && g rev-parse --verify -q HEAD >/dev/null
 }
 
-# 作業コピーを書き換える git の操作。git のフック（.git/hooks や core.hooksPath の先）は動かさない
-g() { git -C "$repo" -c core.hooksPath=/dev/null "$@"; }
+# git の操作（g）と、git の設定・origin の記録の見張り（scripts/host/git-guard.sh。pm-cycle.sh と共通）
+# shellcheck source=scripts/host/git-guard.sh
+. "$repo/scripts/host/git-guard.sh"
+
+# 外に出す文（Issue の本文）に入れる、作業コピーのファイル名を無害にする（#38）。
+#   英数字と _ . / - と空白のほかの文字（改行、`、@、< など）は ? に置き換え、長さを 100文字で区切る
+#   （ファイル名で、メンションやリンク、指示に見える文を Issue に書かせないため）
+safe_name() {
+  local LC_ALL=C s=$1
+  s="${s//[!A-Za-z0-9_.\/ -]/?}"
+  if (( ${#s} > 100 )); then s="${s:0:100}..."; fi
+  printf '%s' "$s"
+}
+
+# ファイル名の一覧（引数）を、Issue の本文に入れる形にして stall_detail に入れる（10件まで）
+set_detail() {
+  local p
+  stall_detail=""
+  for p in "${@:1:10}"; do stall_detail+="$(safe_name "$p")"$'\n'; done
+  if (( $# > 10 )); then stall_detail+="ほか $(( $# - 10 ))件"$'\n'; fi
+  stall_detail="${stall_detail%$'\n'}"
+}
+
+# 作業コピーの変更を、フォルダ $1 に書き出す（退避と、退避した後の読み直しに使う）
+snapshot_wip() {
+  local d=$1
+  g status --porcelain=v1 --no-renames --untracked-files=all >"$d/status.txt" \
+    && g status --porcelain=v1 -z --no-renames --untracked-files=all >"$d/status.z" \
+    && g diff --no-ext-diff --no-textconv --binary HEAD >"$d/worktree.patch" \
+    && g diff --no-ext-diff --no-textconv --binary --cached HEAD >"$d/index.patch" \
+    && g ls-files -z -o --exclude-standard -- "${pm_wip_paths[@]}" \
+         | tar -C "$repo" --null -T - -cf "$d/untracked.tar"
+}
+
+# git の設定（.git/config とその読み込み先、利用者の設定）と origin の宛先が、記録した基準から変わって
+# いないか（#94）。変わっていたら、git のどの操作もせずに 1（理由を stall_reason と stall_detail に入れる）。
+#   セッションが書き換えた設定（filter、core.sshCommand、url.*.insteadOf など）のコマンドを、このスクリプトの
+#   git の操作で動かさないため。人が確かめて基準のファイルを消すまで、サイクルを起動しない
+config_ok() {
+  if ! git_config_ok; then
+    stall_reason="$guard_reason"
+    set_detail "${guard_items[@]}"
+    return 1
+  fi
+  if [[ -n "$guard_note" ]]; then log "$guard_note"; fi
+  return 0
+}
+
+# origin の main のハッシュを、手元の refs/remotes/origin/main に頼らずに決める（#94）。
+#   git ls-remote で尋ね、尋ねられなければ、このスクリプトが前に確かめたハッシュを使う。決めたハッシュは
+#   pm-cycle.sh にも渡す（ZERO_LOOP_ORIGIN_MAIN）。決められなければ 1
+origin_ok() {
+  if ! fetch_trusted_origin; then
+    stall_reason="$guard_reason"; stall_detail=""
+    return 1
+  fi
+  if [[ -n "$guard_note" ]]; then log "$guard_note"; fi
+  export ZERO_LOOP_ORIGIN_MAIN="$trusted_origin"
+  return 0
+}
+
+# 手元の main の、origin の main（origin_ok で決めたハッシュ）にない変更（共通の祖先からの差分）が、
+# PMの書きかけの場所の下だけか（#38）。そうなら 0。場所の外を変えている、または確かめられないなら 1
+# （理由を stall_reason と stall_detail に入れる）
+local_commits_ok() {
+  if ! guard_local_commits "$trusted_origin"; then
+    stall_reason="$guard_reason"
+    set_detail "${guard_items[@]}"
+    return 1
+  fi
+  return 0
+}
 
 # PMの書きかけを退避して捨て、変更のない main に戻す。
 #   戻せたら 0（退避先を recovered_dir に入れる）。戻さない・戻せないなら 1（理由を stall_reason と
 #   stall_detail に入れる）。作業コピーの中身は、どのブランチのものも実行・読み込みしない。
 recover_wip() {
-  local list e p branch head git_dir dest
+  local list e p branch head git_dir dest f same
   local -a entries=() bad=()
   head="$(g rev-parse --verify -q HEAD)" || { stall_reason="作業コピーの HEAD を読めない"; return 1; }
   list="$(mktemp)" || { stall_reason="一時ファイルを作れない"; return 1; }
   if ! g status --porcelain=v1 -z --no-renames --untracked-files=all >"$list"; then
     rm -f "$list"; stall_reason="git status が失敗した"; return 1
   fi
+  # 一覧（$list）は、退避した後の読み直しで比べるために残す
   mapfile -d '' -t entries <"$list"
-  rm -f "$list"
   for e in "${entries[@]}"; do
     p="${e:3}"
     [[ "$p" =~ $pm_wip_re ]] || bad+=("$p")
   done
   if (( ${#bad[@]} > 0 )); then
+    rm -f "$list"
     stall_reason="PMの書きかけとして扱える場所（docs/status/、docs/process/lessons.md）の外に変更がある"
-    stall_detail="$(printf '%s\n' "${bad[@]:0:10}")"
-    if (( ${#bad[@]} > 10 )); then stall_detail+=$'\n'"ほか $(( ${#bad[@]} - 10 ))件"; fi
+    set_detail "${bad[@]}"
     return 1
   fi
 
@@ -121,12 +203,27 @@ recover_wip() {
   if ! { mkdir -p "$dest" && chmod 700 "$recovered_root" \
       && printf '退避した時刻：%s（日本時間）\nブランチ：%s\nHEAD：%s\n' \
            "$(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M:%S')" "${branch:-（ブランチなし）}" "$head" >"$dest/info.txt" \
-      && g status --porcelain=v1 --no-renames --untracked-files=all >"$dest/status.txt" \
-      && g diff --binary HEAD >"$dest/worktree.patch" \
-      && g diff --binary --cached HEAD >"$dest/index.patch" \
-      && g ls-files -z -o --exclude-standard -- "${pm_wip_paths[@]}" \
-           | tar -C "$repo" --null -T - -cf "$dest/untracked.tar"; }; then
+      && snapshot_wip "$dest"; }; then
+    rm -f "$list"
     stall_reason="書きかけを退避できない（${dest}）"
+    return 1
+  fi
+  # 退避した後に変更を読み直し、場所を確かめたときの一覧と、退避した内容の両方と同じときだけ捨てる（#38）。
+  # 確かめた後に変わったもの（担当が残したプロセスが書き換えた、など）を、退避しないまま捨てないため
+  if ! { mkdir "$dest/recheck" && snapshot_wip "$dest/recheck"; }; then
+    rm -rf "$dest/recheck"
+    stall_reason="退避した後に変更を読み直せない（何も捨てていない。退避先：${dest}）"
+    return 1
+  fi
+  same=1
+  cmp -s "$list" "$dest/recheck/status.z" || same=0
+  for f in status.txt status.z worktree.patch index.patch untracked.tar; do
+    cmp -s "$dest/$f" "$dest/recheck/$f" || same=0
+  done
+  rm -rf "$dest/recheck"
+  rm -f "$list"
+  if (( ! same )); then
+    stall_reason="退避している間に作業コピーが変わった（何も捨てていない。退避先：${dest}）"
     return 1
   fi
 
@@ -159,7 +256,8 @@ recover_wip() {
 }
 
 # recover_wip を、サイクルのロックを取ってから行う（動いているサイクルの作業コピーに触らないため）。
-#   変更のない main になった（はじめからを含む）なら 0、戻さない・戻せないなら 1、ロックを取れないなら 2
+#   git の設定が基準どおりで、変更のない main になり（はじめからを含む）、手元のコミットも確かめられたなら 0、
+#   設定が変わった・戻さない・戻せない・手元のコミットが書きかけの場所の外を変えているなら 1、ロックを取れないなら 2
 recover_wip_locked() {
   local rc=0
   stall_reason=""; stall_detail=""; recovered_dir=""
@@ -171,7 +269,15 @@ recover_wip_locked() {
       return 2
     fi
   fi
-  on_clean_main || recover_wip || rc=1
+  if ! config_ok; then
+    # git の設定が変わっていたら、作業コピーに対する git の操作（status を含む）を一切しない（#94）
+    rc=1
+  elif ! on_clean_main && ! recover_wip; then
+    rc=1
+  elif ! origin_ok || ! local_commits_ok; then
+    # 変更のない main でも、手元のコミットが書きかけの場所の外を変えていれば起動しない（#38）
+    rc=1
+  fi
   # pm-cycle.sh が同じロックを取るので、起動する前に閉じる
   exec 8>&-
   return "$rc"
@@ -186,11 +292,17 @@ alert_body() {
   printf -- '- 直近の理由：%s\n' "${stall_reason:-不明}"
   if [[ -n "$stall_detail" ]]; then
     printf -- '- 関係するファイル：\n'
-    while IFS= read -r p; do printf -- '  - `%s`\n' "$p"; done <<<"$stall_detail"
+    # stall_detail は set_detail で無害にしてあるが、ここでも念のため確かめる（件数の行のほかは置き換える）
+    while IFS= read -r p; do
+      if [[ "$p" =~ ^ほか\ [0-9]+件$ ]]; then printf -- '  - %s\n' "$p"
+      else printf -- '  - `%s`\n' "$(safe_name "$p")"; fi
+    done <<<"$stall_detail"
   fi
   printf '\n確かめ方（仮想マシンで）：\n\n'
   printf -- '- `journalctl -u zero-pm-loop.service --since @%s`\n' "$since"
-  printf -- '- `git -C ~/ZERO status`\n\n'
+  printf -- '- `git -C ~/ZERO status`\n'
+  printf -- '- `git -C ~/ZERO log --stat origin/main..HEAD`（手元の main にだけあるコミット）\n'
+  printf -- '- `git -C ~/ZERO config --list --show-origin`（git の設定。理由が設定の変化のとき）\n\n'
   printf '直し方の目安は `docs/process/host-setup.md` の手順13にあります。\n\n'
   printf 'この Issue は連続運転が自動で作りました。サイクルが成功すると、連続運転が自分で閉じます。閉じるまでは、同じ知らせを重ねて作りません。\n'
 }
@@ -290,7 +402,7 @@ while true; do
     timeout --kill-after=5m "$cycle_timeout" "$repo/scripts/pm-cycle.sh"
     rc=$?
   else
-    log "作業コピーが main 以外のブランチにあるか、変更が残っているため、サイクルを起動しません（${stall_reason:-理由不明}。git -C ${repo} status で確かめ、人が直してください）。"
+    log "人が直す状態のため、サイクルを起動しません（${stall_reason:-理由不明}）。git の設定の変化、作業コピーのブランチと変更（git -C ${repo} status）、手元のコミット（git -C ${repo} log origin/main..HEAD）を確かめ、人が直してください。"
     recover_rc=1
     rc=1
   fi
@@ -366,9 +478,11 @@ while true; do
     log "${iteration}周で終えます（ZERO_LOOP_MAX_ITERATIONS）。"
     exit 0
   fi
-  if on_clean_main; then
+  # git の設定が変わっている、または手元の main に書きかけの場所の外を変えるコミットがあれば、
+  # その版のこのスクリプトは動かさない（#38・#94）
+  if config_ok && on_clean_main && origin_ok && local_commits_ok; then
     export ZERO_LOOP_FAILS="$fails" ZERO_LOOP_ITERATION="$iteration"
     exec "$repo/scripts/pm-loop.sh"
   fi
-  log "作業コピーが変更のない main ではないため、起動し直さずに今の版で続けます。"
+  log "git の設定が基準から変わったか、作業コピーが変更のない main ではないか、手元のコミットを確かめられないため、起動し直さずに今の版で続けます。"
 done

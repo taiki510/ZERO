@@ -173,8 +173,11 @@ ZERO_LOOP_CYCLE_TIMEOUT=4h # サイクル全体の時間の上限（ZERO_PM_TIME
 
 連続運転は、`~/ZERO` が変更のない main のときだけサイクルを起動する（レビュー前の設定やスクリプトを無人で動かさないため）。各周の初めに、次のように扱う（#31）。
 
-- PMの書きかけ（変更が `docs/status/` と `docs/process/lessons.md` の下だけ。PRのブランチに切り替えたまま、rebase の途中、でもよい）：`~/.local/state/zero/recovered/<時刻>/` に退避してから捨て、main に戻して続ける。どのブランチのファイルも実行せず、git のフックも動かさない。退避は30日で消える。`~/ZERO` で手で記録を書きかけているときに連続運転の周が始まると、その書きかけも退避されるので、手で作業するときは、別の作業コピーを使うか、`sudo systemctl stop zero-pm-loop.service` で止めておく（運転設定の「停止」では、書きかけの片付けは止まらない）
+- git の設定（`~/ZERO/.git/config` とその `include.path` の先、`~/.gitconfig` など）か origin の宛先が、連続運転の記録した基準から変わったとき（#94）：git の操作を一切せず、Claude を起動せずに失敗として待ち続ける。セッションが外部コマンド（filter、`core.sshCommand`、`url.*.insteadOf` など）を書き込んだおそれがあるため。`git -C ~/ZERO config --list --show-origin` で確かめ、覚えのない項目は消す。元に戻せば、そのまま再開する。自分で設定を変えた（`gh auth setup-git` を実行した、など）ときは、確かめた上で `rm ~/.local/state/zero/pm-loop-git-config` を実行すると、次の周で今の設定を基準として記録し直す。main 以外のブランチの追跡の設定（`branch.<名前>.*`）は比べないので、担当がブランチを作ってプッシュしても止まらない
+
+- PMの書きかけ（変更が `docs/status/` と `docs/process/lessons.md` の下だけ。PRのブランチに切り替えたまま、rebase の途中、でもよい）：`~/.local/state/zero/recovered/<時刻>/` に退避してから捨て、main に戻して続ける。退避した後に読み直して、退避した内容から変わっていれば何も捨てずに待つ（#38）。どのブランチのファイルも実行せず、連続運転のスクリプトが行う git の操作では、git のフック・fsmonitor・外部の比較のコマンドも動かさない（範囲は ADR-0011）。退避は30日で消える。`~/ZERO` で手で記録を書きかけているときに連続運転の周が始まると、その書きかけも退避されるので、手で作業するときは、別の作業コピーを使うか、`sudo systemctl stop zero-pm-loop.service` で止めておく（運転設定の「停止」では、書きかけの片付けは止まらない）
 - それ以外の変更があるとき：何も触らず、Claude を起動せずに失敗として待ち続ける。`git -C ~/ZERO status` で確かめ、main に戻すか変更を片付ける
+- 変更のない main でも、手元の main に origin/main にないコミットがあり、それが `docs/status/` と `docs/process/lessons.md` の外を変えているとき（#38。origin/main は、手元の記録ではなく `git ls-remote` で origin に尋ねた値と比べる。#94）：レビュー前の中身として扱い、Claude を起動せず、スクリプトも起動し直さずに失敗として待ち続ける。`git -C ~/ZERO log --stat origin/main..HEAD` で確かめ、要る変更はブランチに移してPRにし、手元の main は `git -C ~/ZERO reset --hard origin/main` で origin/main に合わせる
 
 サイクルを起動できない状態（上の「それ以外」、サイクルの失敗、使用量を測れない、前のサイクルが動いている）が4時間（`ZERO_LOOP_ALERT_AFTER_SEC`、既定 14400）続くと、タイトルが `【連続運転】` で始まる判断待ち（`owner-decision`）の Issue を1件作って知らせる。理由と確かめ方を本文に書く。直ってサイクルが成功すると、連続運転が自分で閉じる。運転設定の「停止」と、使用量で区切ってリセットを待っている間は数えない。Issue の作成には、手順6でログインした `gh` を使う。
 
@@ -208,7 +211,7 @@ Windows の更新などで再起動すると、仮想マシンは止まったま
 ## 保守サイクルで確かめること
 
 - ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）
-- PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）。「作業コピーが main 以外のブランチにあるか、変更が残っている」が続いていたら、手順13の終わりのとおり直す。止まった状態が4時間続けば `【連続運転】` の判断待ちの Issue が立つが、`gh` のログインが切れているとそれも届かないので、ここでも確かめる。「書きかけを退避し」が頻繁に出ていたら、PMのサイクルが途中で切れていないか（時間の上限など）を見る
+- PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）。「作業コピーが main 以外のブランチにあるか、変更か手元のコミットが残っている」が続いていたら、手順13の終わりのとおり直す。止まった状態が4時間続けば `【連続運転】` の判断待ちの Issue が立つが、`gh` のログインが切れているとそれも届かないので、ここでも確かめる。「書きかけを退避し」が頻繁に出ていたら、PMのサイクルが途中で切れていないか（時間の上限など）を見る
 - `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。1サイクルの消費が上限の余裕（5時間枠25%、週間枠10%）を超えていたら、上限の既定値の見直しをPMに提案する
 - ディスクの使用量（`docker system df`。溜まっていたら `docker system prune`）
 - GitHub のトークンと Claude のトークンの有効期限

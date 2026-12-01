@@ -5,7 +5,9 @@ name: Gate guard
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    # edited：PR の向き先（比較元のブランチ）を変えたときに動き直す。main 以外へ向けたPRは
+    # 対象外として通さないので、向き先を main に変えたら、main の版で検知し直す（#53）。
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
 
 permissions:
   contents: read
@@ -23,8 +25,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: 関門のファイル変更・テストの削除や無効化を検知する
+      # 検知は比較元（main）の gate-guard.sh と protected-paths.regex で行う。PR の中でこれらを
+      # 書き換えても、そのPR自身は書き換える前の版で検査される（#46）。向き先が main 以外のPRは、
+      # 判定しないで止める（#53。理由は scripts/gate-guard-from-base.sh の冒頭）。
+      - name: 関門のファイル変更・テストの削除や無効化を検知する（比較元の版の検知スクリプトで）
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'gate-change-approved') }}
-        run: scripts/gate-guard.sh "$BASE_SHA" "$APPROVED"
+        run: scripts/gate-guard-from-base.sh "$BASE_SHA" "$APPROVED" "$BASE_REF"

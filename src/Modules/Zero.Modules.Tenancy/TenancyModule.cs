@@ -1,0 +1,81 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Zero.Kernel.Identifiers;
+
+namespace Zero.Modules.Tenancy;
+
+/// <summary>
+/// 医療機関のモジュール（docs/specs/m2-modules.md 2節）。医療機関の台帳を持つ。
+/// 医療機関を作る・無効にするHTTPのAPIは作らない。運用者のコマンド（起動の引数）から、所有者の接続で行う。
+/// </summary>
+public static class TenancyModule
+{
+    /// <summary>このモジュールが所有するDBスキーマ。</summary>
+    public const string Schema = "tenancy";
+
+    /// <summary>表示名の長さの上限。</summary>
+    public const int DisplayNameMaxLength = 100;
+
+    /// <summary>Kernel の <see cref="NpgsqlDataSource"/>（実行用の利用者）を使う。AddZeroKernel の後に呼ぶ。</summary>
+    public static IServiceCollection AddTenancyModule(this IServiceCollection services)
+    {
+        services.AddDbContext<TenancyDbContext>((sp, options) => TenancyDbContext.Configure(options, sp.GetRequiredService<NpgsqlDataSource>()));
+        services.AddScoped<ITenantDirectory, TenantDirectory>();
+        return services;
+    }
+
+    /// <summary>このモジュールのDBスキーマを最新にする。移行用の接続（zero_owner）で動く。</summary>
+    public static async Task MigrateAsync(string migrationConnectionString, CancellationToken cancellationToken = default)
+    {
+        await using var db = CreateOwnerContext(migrationConnectionString);
+        await db.Database.MigrateAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// 運用者のコマンド：医療機関を作る。所有者の接続（ConnectionStrings:ZeroMigration）で動く。
+    /// コードがすでにあれば <see cref="InvalidOperationException"/>。
+    /// </summary>
+    public static async Task<TenantId> CreateTenantAsync(string ownerConnectionString, TenantCode code, string displayName, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        var name = displayName?.Trim();
+        if (string.IsNullOrEmpty(name) || name.Length > DisplayNameMaxLength)
+        {
+            throw new ArgumentException($"表示名は1〜{DisplayNameMaxLength}文字で指定してください。", nameof(displayName));
+        }
+
+        await using var db = CreateOwnerContext(ownerConnectionString);
+        var record = new TenantRecord { Id = TenantId.New(), Code = code, DisplayName = name, Status = TenantStatus.Active };
+        db.Tenants.Add(record);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            throw new InvalidOperationException($"医療機関コード {code} はすでに使われています。", ex);
+        }
+
+        return record.Id;
+    }
+
+    /// <summary>運用者のコマンド：医療機関を無効にする（削除はしない）。見つからなければ false。</summary>
+    public static async Task<bool> DeactivateTenantAsync(string ownerConnectionString, TenantCode code, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        await using var db = CreateOwnerContext(ownerConnectionString);
+        var changed = await db.Tenants
+            .Where(t => t.Code == code)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TenantStatus.Inactive), cancellationToken);
+        return changed == 1;
+    }
+
+    private static TenancyDbContext CreateOwnerContext(string ownerConnectionString)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        var options = new DbContextOptionsBuilder<TenancyDbContext>();
+        TenancyDbContext.Configure(options, ownerConnectionString);
+        return new TenancyDbContext(options.Options);
+    }
+}
