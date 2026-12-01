@@ -64,22 +64,24 @@ public sealed class DatabaseRoleGuardConditionTests
 
     [Theory]
     [Trait("Req", "NFR-015-2")]
-    [InlineData("GRANT UPDATE ON platform.instance TO zero_app_login")] // 実行用の利用者への直接の付与（表）
-    [InlineData("GRANT SELECT ON platform.instance TO PUBLIC")] // PUBLIC への付与（表）
-    [InlineData("GRANT UPDATE (id) ON platform.instance TO zero_app_login")] // 列単位の付与（P8）
-    [InlineData("GRANT SELECT (id) ON platform.instance TO PUBLIC")]
-    [InlineData("GRANT USAGE ON SCHEMA platform TO zero_app_login")] // スキーマ
-    [InlineData("GRANT USAGE ON SCHEMA public TO PUBLIC")]
-    [InlineData("CREATE SEQUENCE platform.grant_probe; GRANT USAGE ON SEQUENCE platform.grant_probe TO zero_app_login")] // 順序
-    [InlineData("CREATE FUNCTION platform.grant_probe() RETURNS int LANGUAGE sql AS 'SELECT 1'")] // 権限の配列が NULL の関数は PUBLIC が EXECUTE を持つ（P3・P18）
-    [InlineData("CREATE TYPE public.grant_probe AS ENUM ('a'); GRANT USAGE ON TYPE public.grant_probe TO zero_app_login")] // スキーマの外の種類も、権限の配列に現れれば当たる
-    public async Task NFR015_2_startup_stops_on_a_direct_grant_to_the_app_login_or_public_condition6(string breakIt)
+    [InlineData("GRANT UPDATE ON platform.instance TO zero_app_login", "table platform.instance：zero_app_login に UPDATE")] // 実行用の利用者への直接の付与（表）
+    [InlineData("GRANT SELECT ON platform.instance TO PUBLIC", "table platform.instance：PUBLIC に SELECT")] // PUBLIC への付与（表）
+    [InlineData("GRANT UPDATE (id) ON platform.instance TO zero_app_login", "column platform.instance.id：zero_app_login に UPDATE")] // 列単位の付与（P8）
+    [InlineData("GRANT SELECT (id) ON platform.instance TO PUBLIC", "column platform.instance.id：PUBLIC に SELECT")]
+    [InlineData("GRANT USAGE ON SCHEMA platform TO zero_app_login", "schema platform：zero_app_login に USAGE")] // スキーマ
+    [InlineData("GRANT USAGE ON SCHEMA public TO PUBLIC", "schema public：PUBLIC に USAGE")]
+    [InlineData("CREATE SEQUENCE platform.grant_probe; GRANT USAGE ON SEQUENCE platform.grant_probe TO zero_app_login", "sequence platform.grant_probe：zero_app_login に USAGE")] // 順序
+    [InlineData("CREATE FUNCTION platform.grant_probe() RETURNS int LANGUAGE sql AS 'SELECT 1'", "grant_probe()：PUBLIC に EXECUTE")] // 権限の配列が NULL の関数は PUBLIC が EXECUTE を持つ（P3・P18）
+    [InlineData("CREATE TYPE public.grant_probe AS ENUM ('a'); GRANT USAGE ON TYPE public.grant_probe TO zero_app_login", "grant_probe：zero_app_login が権限の配列に現れる")] // スキーマの外の種類も、権限の配列に現れれば当たる
+    public async Task NFR015_2_startup_stops_on_a_direct_grant_to_the_app_login_or_public_condition6(string breakIt, string named)
     {
         await using var db = await MigratedDatabaseAsync();
 
         await AsAdminAsync(db, breakIt);
 
-        await AssertStopsAsync(db.ConnectionString, "6：");
+        // 崩した対象と受け手が文言に出ること（準備の副作用など、別の対象で6に当たっても通らないように）。
+        var message = await AssertStopsAsync(db.ConnectionString, "6：");
+        Assert.Contains(named, message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -103,21 +105,37 @@ public sealed class DatabaseRoleGuardConditionTests
     /// </summary>
     [Theory]
     [Trait("Req", "NFR-015-2")]
-    [InlineData("GRANT TRUNCATE ON platform.instance TO zero_app")]
-    [InlineData("GRANT REFERENCES ON platform.instance TO zero_app")]
-    [InlineData("GRANT TRIGGER ON platform.instance TO zero_app")]
-    [InlineData("GRANT MAINTAIN ON platform.instance TO zero_app")]
-    [InlineData("GRANT UPDATE (id) ON platform.instance TO zero_app")]
-    [InlineData("CREATE SEQUENCE platform.grant_probe; GRANT UPDATE ON SEQUENCE platform.grant_probe TO zero_app")]
-    [InlineData("GRANT CREATE ON SCHEMA platform TO zero_app")]
-    public async Task NFR015_2_startup_stops_when_zero_app_has_a_privilege_no_table_may_have_condition6(string breakIt)
+    [InlineData("GRANT TRUNCATE ON platform.instance TO zero_app", "table platform.instance：zero_app に TRUNCATE")]
+    [InlineData("GRANT REFERENCES ON platform.instance TO zero_app", "table platform.instance：zero_app に REFERENCES")]
+    [InlineData("GRANT TRIGGER ON platform.instance TO zero_app", "table platform.instance：zero_app に TRIGGER")]
+    [InlineData("GRANT MAINTAIN ON platform.instance TO zero_app", "table platform.instance：zero_app に MAINTAIN")]
+    [InlineData("GRANT UPDATE (id) ON platform.instance TO zero_app", "column platform.instance.id：zero_app に UPDATE")]
+    [InlineData("CREATE SEQUENCE platform.grant_probe; GRANT UPDATE ON SEQUENCE platform.grant_probe TO zero_app", "sequence platform.grant_probe：zero_app に UPDATE")]
+    [InlineData("GRANT CREATE ON SCHEMA platform TO zero_app", "schema platform：zero_app に CREATE")]
+    [InlineData("CREATE VIEW platform.view_probe WITH (security_invoker = true) AS SELECT id FROM platform.instance; GRANT INSERT ON platform.view_probe TO zero_app", "view platform.view_probe：zero_app に INSERT")] // ビューの書き込み
+    [InlineData("CREATE VIEW platform.view_probe WITH (security_invoker = true) AS SELECT id FROM platform.instance; GRANT UPDATE ON platform.view_probe TO zero_app", "view platform.view_probe：zero_app に UPDATE")]
+    [InlineData("CREATE VIEW platform.view_probe WITH (security_invoker = true) AS SELECT id FROM platform.instance; GRANT DELETE ON platform.view_probe TO zero_app", "view platform.view_probe：zero_app に DELETE")]
+    [InlineData("GRANT USAGE ON SCHEMA public TO zero_app", "schema public：zero_app に USAGE")] // public には何も与えない
+    public async Task NFR015_2_startup_stops_when_zero_app_has_a_privilege_no_table_may_have_condition6(string breakIt, string named)
     {
         await using var db = await MigratedDatabaseAsync();
 
         await AsAdminAsync(db, breakIt);
 
         var message = await AssertStopsAsync(db.ConnectionString, "6：");
-        Assert.Contains("zero_app に", message, StringComparison.Ordinal);
+        Assert.Contains(named, message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-015-2")]
+    public async Task NFR015_2_startup_does_not_stop_on_select_on_a_view_for_zero_app_condition6()
+    {
+        await using var db = await MigratedDatabaseAsync();
+
+        // ビューの読み取りは、表の SELECT と同じく権限の一覧と試験で守る（起動時には止めない。docs/specs/db-roles.md 7節）。
+        await AsAdminAsync(db, "CREATE VIEW platform.view_probe WITH (security_invoker = true) AS SELECT id FROM platform.instance; ALTER VIEW platform.view_probe OWNER TO zero_owner; GRANT SELECT ON platform.view_probe TO zero_app");
+
+        await DatabaseRoleGuard.EnsureSafeAsync(db.ConnectionString, Ct);
     }
 
     [Fact]
@@ -167,12 +185,17 @@ public sealed class DatabaseRoleGuardConditionTests
         Assert.DoesNotContain(FictionalTenant, message, StringComparison.Ordinal); // 値は記録に出さない
     }
 
-    [Fact]
+    [Theory]
     [Trait("Req", "NFR-015-2")]
-    public async Task NFR015_2_startup_stops_when_the_tenant_setting_has_a_default_from_the_connection_options()
+    [InlineData("-c zero.tenant_id={0}")]
+    [InlineData("-c zero.tenant-id={0}")] // 設定の名前のハイフンは下線に読み替えられる
+    public async Task NFR015_2_startup_stops_when_the_tenant_setting_has_a_default_from_the_connection_options(string options)
     {
         await using var db = await MigratedDatabaseAsync();
-        var withOptions = new NpgsqlConnectionStringBuilder(db.ConnectionString) { Options = $"-c zero.tenant_id={FictionalTenant}" }.ConnectionString;
+        var withOptions = new NpgsqlConnectionStringBuilder(db.ConnectionString)
+        {
+            Options = string.Format(System.Globalization.CultureInfo.InvariantCulture, options, FictionalTenant),
+        }.ConnectionString;
 
         var message = await AssertStopsAsync(withOptions, "医療機関の設定：");
         Assert.DoesNotContain(FictionalTenant, message, StringComparison.Ordinal);

@@ -28,6 +28,9 @@ public sealed class KernelConnectionStringTests
     [InlineData(Base + ";Options='-c search_path=platform -c zero.tenant_id=a0000000-0000-4000-8000-00000000000a'")]
     [InlineData(Base + ";Options=-c ZERO.Tenant_Id=a0000000-0000-4000-8000-00000000000a")] // 設定の名前は大文字と小文字を区別しない
     [InlineData(Base + ";Options=--zero.tenant_id=a0000000-0000-4000-8000-00000000000a")]
+    [InlineData(Base + ";Options=-c zero.tenant-id=a0000000-0000-4000-8000-00000000000a")] // 設定の名前のハイフンは下線に読み替えられる
+    [InlineData(Base + ";Options=--zero.tenant-id=a0000000-0000-4000-8000-00000000000a")]
+    [InlineData(Base + @";Options=-c zero.tenant\_id=a0000000-0000-4000-8000-00000000000a")] // バックスラッシュは次の1文字をそのまま使う印
     public void NFR015_2_add_zero_kernel_rejects_connection_strings_that_can_leak_a_tenant_between_requests(string connectionString)
     {
         Assert.Throws<InvalidOperationException>(() => Register(connectionString));

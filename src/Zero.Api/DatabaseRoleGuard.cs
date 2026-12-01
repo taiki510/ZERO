@@ -46,7 +46,8 @@ internal static class DatabaseRoleGuard
     /// 6：直接の付与。対象のスキーマ（pg_・information_schema 以外。public を含む）と、その中の表・順序・列・関数について、
     /// 接続した利用者か PUBLIC（受け手の番号0）への付与。権限の配列が NULL のものは acldefault で既定の権限に置き換える（P3・P18）。
     /// あわせて、接続した利用者が権限の配列に現れるもの（pg_shdepend の権限の依存。スキーマの外も含む）、DBへの CREATE・TEMPORARY、
-    /// zero_app にどの表にも与えない権限（TRUNCATE・REFERENCES・TRIGGER・MAINTAIN、列単位の付与、順序の権限、スキーマの CREATE）。
+    /// zero_app にどの表にも与えない権限（TRUNCATE・REFERENCES・TRIGGER・MAINTAIN、列単位の付与、順序の権限、スキーマの CREATE、
+    /// ビューの INSERT・UPDATE・DELETE、public スキーマへのどの権限も）。
     /// </summary>
     private const string GrantsSql = """
         WITH me AS (SELECT oid FROM pg_roles WHERE rolname = current_user),
@@ -60,7 +61,7 @@ internal static class DatabaseRoleGuard
           SELECT 'schema ' || quote_ident(t.nspname) AS object, a.grantee, a.privilege_type
           FROM target t CROSS JOIN LATERAL aclexplode(coalesce(t.nspacl, acldefault('n', t.nspowner))) a
           UNION ALL
-          SELECT CASE r.relkind WHEN 'S' THEN 'sequence ' ELSE 'table ' END || r.name, a.grantee, a.privilege_type
+          SELECT CASE r.relkind WHEN 'S' THEN 'sequence ' WHEN 'v' THEN 'view ' ELSE 'table ' END || r.name, a.grantee, a.privilege_type
           FROM rel r CROSS JOIN LATERAL aclexplode(coalesce(r.relacl, acldefault((CASE r.relkind WHEN 'S' THEN 's' ELSE 'r' END)::"char", r.relowner))) a
           UNION ALL
           SELECT 'column ' || r.name || '.' || quote_ident(at.attname), a.grantee, a.privilege_type
@@ -85,8 +86,9 @@ internal static class DatabaseRoleGuard
         SELECT format('%s：zero_app に %s', g.object, g.privilege_type)
         FROM grants g
         WHERE g.grantee IN (SELECT oid FROM app)
-          AND (g.object LIKE 'column %' OR g.object LIKE 'sequence %'
-               OR (g.object LIKE 'table %' AND g.privilege_type IN ('TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN'))
+          AND (g.object LIKE 'column %' OR g.object LIKE 'sequence %' OR g.object = 'schema public'
+               OR ((g.object LIKE 'table %' OR g.object LIKE 'view %') AND g.privilege_type IN ('TRUNCATE', 'REFERENCES', 'TRIGGER', 'MAINTAIN'))
+               OR (g.object LIKE 'view %' AND g.privilege_type IN ('INSERT', 'UPDATE', 'DELETE'))
                OR (g.object LIKE 'schema %' AND g.privilege_type = 'CREATE'))
         ORDER BY 1
         """;

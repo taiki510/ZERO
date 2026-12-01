@@ -36,8 +36,13 @@ public static class TenantSessionDefaults
             throw new InvalidOperationException("ConnectionStrings:Zero で、接続を返すときの後始末を止める設定は使えません（docs/specs/tenant-isolation.md 3.2節）。");
         }
 
-        // PostgreSQL の設定の名前は大文字と小文字を区別しない。
-        if (builder.Options is { } options && options.Contains(SettingName, StringComparison.OrdinalIgnoreCase))
+        // PostgreSQL の設定の名前は大文字と小文字を区別しない。Options の中では、設定の名前のハイフンは下線に読み替えられ
+        // （-c zero.tenant-id=… も zero.tenant_id になる）、バックスラッシュは次の1文字をそのまま使う印になる（zero.tenant\_id）。
+        // そこで、バックスラッシュを除き、ハイフンを下線に置き換えてから比べる（余分に拒むことはあっても、すり抜けない側に倒す）。
+        // これは手前の守りで、本当の守りは、どの経路から入った値も新しい接続で読んで止める起動時の確かめ（HasDefaultTenantAsync）。
+        if (builder.Options is { } options
+            && options.Replace("\\", string.Empty, StringComparison.Ordinal).Replace('-', '_')
+                .Contains(SettingName, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("ConnectionStrings:Zero の Options で医療機関の設定（zero.tenant_id）を指定できません（docs/specs/tenant-isolation.md 3.2節）。");
         }

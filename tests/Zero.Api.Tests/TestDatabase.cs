@@ -61,6 +61,9 @@ public sealed class TestDatabase : IAsyncDisposable
     /// テストの準備はサーバー全体のロール（zero_owner・zero_app_login）のパスワードと所属を書き換える。接続先が開発用・CI用
     /// （<see cref="DisposableHosts"/>）でなく、<see cref="AllowRoleChangesVariable"/> が "1" でもなければ、何も変えずに止める
     /// （PR #104 のセキュリティレビュー推奨2、#105）。複数のホストを書いたときは、すべてが許したものであることを求める。
+    /// 限界：ホストの名前しか見ないので、localhost へのSSHトンネルや、DNS の検索ドメインで postgres が別のサーバーに解決される場合、
+    /// アプリとDBが同じ機械にある本番相当の環境（院内サーバーなど）では防げない。うっかり遠くのサーバーに向けることを防ぐためのもので、
+    /// 本番の機械やその近くでテストを動かさないことは運用の決まりで守る。
     /// </summary>
     internal static void EnsureServerMayHaveItsRolesChanged(string serverConnectionString, string? allowRoleChanges)
     {

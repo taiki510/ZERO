@@ -16,6 +16,10 @@ public sealed class ServerWideChanges;
 /// 起動時の確かめ（ADR-0013「アプリの起動時の確かめ」）のうち、ロールの所属（サーバー全体）と、環境変数 PGOPTIONS（プロセス全体）を
 /// 崩す試験（db-roles.md 6.2節の(3)・(5)、PR #104 コードレビュー推奨5、セキュリティレビュー推奨1、#105）。
 /// ロールは崩した後に --bootstrap-db と同じ処理で元に戻す（余分な所属を取り除き、所属の選択肢をそろえる）。
+/// 注意：並行させない集まりで守れるのは、同じテストのプロセスの中だけ。手元の開発用DB（deploy/compose.yaml の db）は
+/// 作業コピーや開発用のアプリの間で共有されるので、この試験が zero_app に BYPASSRLS や pg_write_all_data を付けている間、
+/// 同じサーバーにつないだ別の作業コピーのテストや開発用のアプリは揺れうる（落ちたら、この試験と重なっていないかを見る）。
+/// CI はジョブごとに別のサービスのDBを使うので影響しない。
 /// </summary>
 [Collection(nameof(ServerWideChanges))]
 public sealed class DatabaseRoleGuardServerWideTests : IAsyncLifetime
