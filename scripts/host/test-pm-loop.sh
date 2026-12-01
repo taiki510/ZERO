@@ -45,9 +45,13 @@ EOF
 # 偽の git：$F/git-hang があれば、pull で応答を待ち続ける（ネットワークの不調のまね）
 #   $F/git-mutate があれば、最初の git diff --cached の後に、その中に書かれたファイルに1行足す
 #   （退避している間に、ほかのプロセスが作業コピーを書き換えた、のまね）
+#   $F/git-offline があれば、ls-remote と fetch が失敗する（origin に届かない、のまね）
+#   $F/git-log には、呼ばれた git の引数を1行ずつ書く（設定が変わった周に git の操作をしないことの確かめ）
 cat >"$T/bin/git" <<'EOF'
 #!/usr/bin/env bash
+echo "$*" >>"$ZT_FAKE_DIR/git-log"
 if [[ -f "$ZT_FAKE_DIR/git-hang" && " $* " == *" pull "* ]]; then sleep 60; fi
+if [[ -f "$ZT_FAKE_DIR/git-offline" && ( " $* " == *" ls-remote --exit-code "* || " $* " == *" fetch "* ) ]]; then exit 128; fi
 if [[ -f "$ZT_FAKE_DIR/git-mutate" && " $* " == *" diff "*" --cached "* ]]; then
   "$ZT_REAL_GIT" "$@"; rc=$?
   target="$(cat "$ZT_FAKE_DIR/git-mutate")"; rm -f "$ZT_FAKE_DIR/git-mutate"
@@ -152,6 +156,9 @@ usage_kv() { # usage_kv：使用量の確認だけを --kv で実行し、結果
   (cd "$R" && timeout 60 scripts/usage-check.sh --kv) >"$F/kv" 2>"$F/loop.log"
   USAGE_RC=$?
 }
+st="$HOME/.local/state/zero"
+# 人が git の設定の変化を確かめて受け入れた、のまね（基準を消すと、次の周で今の設定を基準として記録し直す）
+accept_config() { rm -f "$st/pm-loop-git-config"; }
 pass=0; failn=0
 check() {
   if eval "$2"; then echo "  OK  $1"; pass=$((pass+1))
@@ -468,7 +475,12 @@ printf '#!/bin/sh\ntouch "%s/ext-ran"\n' "$F" >"$T/ext.sh"; chmod +x "$T/ext.sh"
 "$real_git" -C "$R" config diff.external "$T/ext.sh"
 "$real_git" -C "$R" config core.fsmonitor "$T/ext.sh"
 "$real_git" -C "$R" config commit.gpgsign true
+"$real_git" -C "$R" config push.gpgSign true
 "$real_git" -C "$R" config gpg.program "$T/ext.sh"
+# origin が署名つきのプッシュを受け付けると知らせるようにする（push.gpgSign=true なら gpg.program が動く）
+"$real_git" -C "$T/origin.git" config receive.certNonceSeed test-seed
+# 人が確かめて受け入れた設定として、基準を記録し直す（#94。受け入れなければ、この周は起動しない）
+accept_config
 # origin を進めて、pull で取り込みが起きるようにする
 G -C "$T/seed" pull -q origin main
 echo "origin 側の記録2" >>"$T/seed/docs/status/cycle-log.md"
@@ -480,10 +492,154 @@ run_loop 1
 "$real_git" -C "$R" config --unset diff.external
 "$real_git" -C "$R" config --unset core.fsmonitor
 "$real_git" -C "$R" config --unset commit.gpgsign
+"$real_git" -C "$R" config --unset push.gpgSign
 "$real_git" -C "$R" config --unset gpg.program
+"$real_git" -C "$T/origin.git" config --unset receive.certNonceSeed
+accept_config
 rm -f "$R/.git/hooks/"{pre-commit,post-commit,pre-push,post-merge,post-checkout,post-rewrite,reference-transaction}
 check "退避・取り込み・記録のコミットとプッシュをしても、git のフックを動かさない" '[[ $(count pm) == 1 ]] && grep -q "に退避し、変更のない main に戻しました" "$F/loop.log" && git -C "$T/origin.git" log -1 --format=%s main | grep -q 使用量 && [[ ! -e "$F/hook-ran" ]]'
-check "diff.external・core.fsmonitor・gpg.program（commit.gpgsign）のコマンドを動かさない" '[[ ! -e "$F/ext-ran" ]]'
+check "diff.external・core.fsmonitor・gpg.program（commit.gpgsign・push.gpgSign）のコマンドを動かさない" '[[ ! -e "$F/ext-ran" ]]'
+
+echo "== 14. git の設定と origin の記録の見張り（#94） =="
+reset_alert
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+run_loop 1
+# 記録するのは周の初めに尋ねたハッシュ（その後、サイクルが使用量の記録を1件送るので、origin では1つ前）
+check "（前提）設定が基準どおりなら起動し、基準と、周の初めに尋ねた origin の main のハッシュを記録している" '[[ $(count pm) == 1 ]] && [[ -s "$st/pm-loop-git-config" ]] && [[ "$(cat "$st/pm-loop-origin-main")" == "$(git -C "$T/origin.git" rev-parse main^)" ]]'
+# 作業コピーに対する git の操作（片付け・取り込み・確かめ）が、git の偽物の記録に出ていないか
+no_repo_ops='! grep -qE "(^| )(status|pull|fetch|diff|switch|reset|clean|push|commit|cat-file|rebase|merge)( |$)|ls-remote --exit-code" "$F/git-log"'
+
+# 14-1 .git/config に外部コマンドの設定が足された（セッションが書き換えた、のまね）
+rm -f "$F/ext-ran"
+"$real_git" -C "$R" config filter.evil.clean "$T/ext.sh"
+"$real_git" -C "$R" config core.sshCommand "$T/ext.sh"
+printf '* filter=evil\n' >"$R/.git/info/attributes"
+touch "$R/docs/status/STATUS.md"
+: >"$F/git-log"
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 2
+check ".git/config が基準から変わったら、Claude を起動せず、起動し直さない" '[[ ! -s "$F/calls.log" ]] && grep -q "基準から変わった" "$F/loop.log" && grep -q "起動し直さずに今の版で続けます" "$F/loop.log"'
+check "設定が変わった周は、作業コピーに対する git の操作をせず、設定のコマンドも動かさない" "$no_repo_ops"' && [[ ! -e "$F/ext-ran" ]]'
+check "知らせに、変わった設定のファイルを書く" 'grep -q "基準から変わった" "$F/issue-100.body" && grep -q "/ZERO/\.git/config" "$F/issue-100.body"'
+check "基準は書き換えない" '! grep -q evil "$st/pm-loop-git-config" && run_loop 1 && [[ ! -s "$F/calls.log" ]]'
+"$real_git" -C "$R" config --unset filter.evil.clean
+"$real_git" -C "$R" config --unset core.sshCommand
+rm -f "$R/.git/info/attributes"
+run_loop 1
+check "設定を元に戻せば（空の節が残っても）、基準を消さなくても起動する" '[[ $(count pm) == 1 ]] && [[ ! -e "$F/ext-ran" ]]'
+reset_alert
+
+# 14-2 include.path の先（その先の読み込みも）が変わった
+printf '[user]\n\tname = test\n' >"$T/inc1.cfg"
+"$real_git" -C "$R" config include.path "$T/inc1.cfg"
+run_loop 1
+check "include.path を足したら起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "基準から変わった" "$F/loop.log"'
+accept_config
+run_loop 1
+check "人が基準を消せば、次の周で今の設定を基準として記録し直して起動する" '[[ $(count pm) == 1 ]] && grep -q "基準を記録しました" "$F/loop.log" && grep -qF "inc1.cfg" "$st/pm-loop-git-config"'
+printf '[core]\n\tsshCommand = %s\n' "$T/ext.sh" >>"$T/inc1.cfg"
+run_loop 1
+check "include.path の先のファイルが変わったら起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "基準から変わった" "$F/loop.log"'
+printf '[user]\n\tname = test\n[includeIf "onbranch:nothing"]\n\tpath = inc2.cfg\n' >"$T/inc1.cfg"
+accept_config; run_loop 1
+check "（前提）読み込み先の先（includeIf・相対パス）を足して受け入れた" '[[ $(count pm) == 1 ]] && grep -qF "$T/inc2.cfg" "$st/pm-loop-git-config"'
+printf '[core]\n\tsshCommand = %s\n' "$T/ext.sh" >"$T/inc2.cfg"
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
+check "読み込み先からさらに読み込むファイル（条件つきでも）が現れたら起動せず、そのファイルを知らせる" '[[ ! -s "$F/calls.log" ]] && grep -q "inc2\.cfg" "$F/issue-100.body"'
+"$real_git" -C "$R" config --unset include.path
+rm -f "$T/inc1.cfg" "$T/inc2.cfg"
+accept_config
+reset_alert
+run_loop 1
+check "（前提）元の設定を基準として記録し直した" '[[ $(count pm) == 1 ]] && grep -q "基準を記録しました" "$F/loop.log"'
+
+# 14-3 origin の宛先が変わった（.git/config の remote.origin.url、利用者の設定の url.*.insteadOf）
+"$real_git" clone -q --bare "$T/origin.git" "$T/other.git"
+"$real_git" -C "$R" remote set-url origin "$T/other.git"
+: >"$F/git-log"
+run_loop 1
+check "remote.origin.url が変わったら、origin に尋ねもせずに起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "基準から変わった" "$F/loop.log" && '"$no_repo_ops"
+"$real_git" -C "$R" remote set-url origin "$T/origin.git"
+"$real_git" config --global url."$T/other.git".insteadOf "$T/origin.git"
+run_loop 1
+check "利用者の設定（~/.gitconfig）で宛先を書き換えても起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "基準から変わった" "$F/loop.log"'
+rm -f "$HOME/.gitconfig"
+run_loop 1
+check "元に戻せば起動する" '[[ $(count pm) == 1 ]]'
+
+# 14-4 ほかのブランチの追跡の設定（git push -u・gh pr create が書く）では止めない。main の設定では止める
+"$real_git" -C "$R" config branch.infra/1-x.remote origin
+"$real_git" -C "$R" config branch.infra/1-x.merge refs/heads/infra/1-x
+run_loop 1
+check "ほかのブランチの branch.<名前>.remote・merge が足されても起動する" '[[ $(count pm) == 1 ]]'
+"$real_git" -C "$R" config branch.main.rebase true
+run_loop 1
+check "branch.main.* が変わったら起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "基準から変わった" "$F/loop.log"'
+"$real_git" -C "$R" config --unset branch.main.rebase
+"$real_git" -C "$R" config --remove-section branch.infra/1-x
+
+# 14-5 手元の refs/remotes/origin/main を書き換えて、未レビューのコミットを origin にあるように見せる
+rm -f "$F/evil-ran"
+sed -i '1a touch "$ZT_FAKE_DIR/evil-ran"' "$R/scripts/usage-check.sh"
+"$real_git" -C "$R" commit -qam "手元の未レビューのコミット"
+"$real_git" -C "$R" update-ref refs/remotes/origin/main HEAD
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
+check "origin/main の記録を書き換えても、ls-remote で尋ねたハッシュと比べて起動しない" '[[ ! -s "$F/calls.log" && ! -e "$F/evil-ran" ]] && grep -q "origin/main にない" "$F/loop.log" && grep -q "scripts/usage-check\.sh" "$F/issue-100.body"'
+"$real_git" -C "$R" update-ref refs/remotes/origin/main HEAD
+touch "$F/git-offline"
+run_loop 1
+check "origin に届かなくても、前に確かめたハッシュと比べて起動しない" '[[ ! -s "$F/calls.log" && ! -e "$F/evil-ran" ]] && grep -q "前に確かめたハッシュ" "$F/loop.log" && grep -q "origin/main にない" "$F/loop.log"'
+rm -f "$st/pm-loop-origin-main"
+run_loop 1
+check "origin に届かず、前に確かめたハッシュもなければ起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "origin の main を確かめられない" "$F/loop.log"'
+rm -f "$F/git-offline"
+"$real_git" -C "$R" update-ref refs/remotes/origin/main HEAD
+(cd "$R" && timeout 60 scripts/pm-cycle.sh) >"$F/loop.log" 2>&1; rc=$?
+check "pm-cycle.sh を直接動かしても、origin/main の記録に頼らず、claude を呼ばずに失敗（終了コード ${rc}）" '[[ $rc == 1 && ! -s "$F/calls.log" && ! -e "$F/evil-ran" ]] && grep -q "origin/main にない" "$F/loop.log"'
+"$real_git" -C "$R" fetch -q origin
+"$real_git" -C "$R" reset -q --hard origin/main
+reset_alert
+run_loop 1
+check "片付ければ起動する" '[[ $(count pm) == 1 ]] && [[ ! -e "$F/evil-ran" ]]'
+
+# 14-6 origin に、名前の末尾が refs/heads/main の別の枝（a/refs/heads/main）を置き、手元の未レビューのコミットを指させる
+#   （ls-remote のパターンは末尾の一致で、その枝が refs/heads/main より先に出る。担当はふだんから枝をプッシュできる）
+rm -f "$F/evil-ran"
+sed -i '1a touch "$ZT_FAKE_DIR/evil-ran"' "$R/scripts/usage-check.sh"
+"$real_git" -C "$R" commit -qam "手元の未レビューのコミット"
+evil_head="$("$real_git" -C "$R" rev-parse HEAD)"
+"$real_git" -C "$R" push -q origin HEAD:refs/heads/a/refs/heads/main
+"$real_git" -C "$R" update-ref refs/remotes/origin/main HEAD
+reset_alert
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
+check "origin に x/refs/heads/main の枝があり、手元の未レビューのコミットを指していても起動しない" '[[ ! -s "$F/calls.log" && ! -e "$F/evil-ran" ]] && grep -q "origin/main にない" "$F/loop.log" && [[ "$(cat "$st/pm-loop-origin-main")" == "$(git -C "$T/origin.git" rev-parse refs/heads/main)" && "$(cat "$st/pm-loop-origin-main")" != "$evil_head" ]]'
+"$real_git" -C "$R" push -q origin --delete refs/heads/a/refs/heads/main
+"$real_git" -C "$R" fetch -q origin
+"$real_git" -C "$R" reset -q --hard origin/main
+reset_alert
+
+# 14-7 PMが周の中でPRを取り込み（origin の main が docs/status/ の外の変更で進み）、手元の main もそれを取り込んだ
+#   周の初めのハッシュではなく、終わった後に尋ね直したハッシュと比べるので、終了時の使用量を測る
+cat >"$F/pm.hook" <<EOF
+git -C "$T/seed" pull -q --ff-only origin main
+echo "# 取り込んだPRのまね" >>"$T/seed/README.md"
+git -C "$T/seed" -c user.name=test -c user.email=test@example.invalid commit -qam "取り込んだPR"
+git -C "$T/seed" push -q origin HEAD:main
+git -C "\$HOME/ZERO" pull -q --ff-only origin main
+EOF
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+run_loop 1
+rm -f "$F/pm.hook"
+check "サイクルの中で origin の main が進み、手元も取り込んだ周でも、終了時の使用量を測って記録する" '[[ $(count pm) == 1 && $(count probe) == 2 ]] && ! grep -q "終了時の使用量は測りません" "$F/loop.log" && git -C "$T/origin.git" show main:docs/status/run-costs.md | tail -n 1 | grep -q "| 10%→10% | 20%→20% |"'
+
+# 推奨：include.path の先を求められない書き方（~user/…、%(prefix)/…）は、確かめられないとして止める
+for v in "~nobody/.evil.cfg" "%(prefix)/evil.cfg"; do
+  "$real_git" -C "$R" config include.path "$v"
+  run_loop 1
+  check "include.path = ${v} は、git が読む場所を求められないので起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "読み込み先の書き方を確かめられない" "$F/loop.log"'
+  "$real_git" -C "$R" config --unset include.path
+done
+run_loop 1
+check "元に戻せば起動する（include.path の書き方）" '[[ $(count pm) == 1 ]]'
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
