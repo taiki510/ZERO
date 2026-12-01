@@ -51,17 +51,65 @@ public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFix
         Assert.True(stale.Count == 0, "登録されていないエンドポイントの事例：" + string.Join(", ", stale));
     }
 
-    private static IEnumerable<string> TenantLikeMembers(Type type, HashSet<Type> seen, int depth)
-    {
-        if (depth > 4 || type.Namespace is null || type.Namespace.StartsWith("System", StringComparison.Ordinal)
-            || type.Namespace.StartsWith("Microsoft", StringComparison.Ordinal) || !seen.Add(type)) yield break;
+    /// <summary>
+    /// 医療機関IDになりうる名前か。医療機関コード（ログインの入力。設計メモ 3.3節）は医療機関IDではないので含めない。
+    /// </summary>
+    private static bool LooksLikeTenantId(string? name) =>
+        name is not null && name.Contains("tenant", StringComparison.OrdinalIgnoreCase) && !name.Contains("code", StringComparison.OrdinalIgnoreCase);
 
-        foreach (var prop in type.GetProperties())
+    /// <summary>型そのもの（配列の要素、一覧などの型引数を含む）を、辿る対象の型にほどく。</summary>
+    private static IEnumerable<Type> Unwrap(Type type)
+    {
+        if (type.HasElementType) { foreach (var t in Unwrap(type.GetElementType()!)) yield return t; yield break; }
+        yield return type;
+        if (type.IsGenericType) foreach (var arg in type.GetGenericArguments()) foreach (var t in Unwrap(arg)) yield return t;
+    }
+
+    private static IEnumerable<string> TenantIdMembers(Type type, HashSet<Type> seen, int depth)
+    {
+        foreach (var t in Unwrap(type))
         {
-            if (prop.Name.Contains("tenant", StringComparison.OrdinalIgnoreCase)) yield return $"{type.Name}.{prop.Name}";
-            else
-                foreach (var nested in TenantLikeMembers(prop.PropertyType, seen, depth + 1)) yield return nested;
+            if (depth > 4 || t.Namespace is null || t.Namespace.StartsWith("System", StringComparison.Ordinal)
+                || t.Namespace.StartsWith("Microsoft", StringComparison.Ordinal) || !seen.Add(t)) continue;
+
+            foreach (var prop in t.GetProperties())
+            {
+                if (LooksLikeTenantId(prop.Name) || prop.PropertyType.Name == "TenantId") yield return $"{t.Name}.{prop.Name}";
+                else foreach (var nested in TenantIdMembers(prop.PropertyType, seen, depth + 1)) yield return nested;
+            }
         }
+    }
+
+    /// <summary>
+    /// エンドポイントが、要求から医療機関IDを受け取っていないかを調べる（設計メモ 3.1節）。
+    /// DIで受け取るサービス（ITenantContext・ITenantDirectory など）は要求の入力ではないので対象にしない。
+    /// 医療機関コード（3.3節のログインの入力）は医療機関IDではないので許す。
+    /// </summary>
+    internal static List<string> FindTenantIdInputs(IEnumerable<RouteEndpoint> endpoints, IServiceProviderIsService services)
+    {
+        var problems = new List<string>();
+        foreach (var e in endpoints)
+        {
+            foreach (var p in e.RoutePattern.Parameters)
+                if (LooksLikeTenantId(p.Name)) problems.Add($"{e.RoutePattern.RawText}: ルートの引数 {p.Name}");
+
+            if (e.Metadata.GetMetadata<System.Reflection.MethodInfo>() is not { } method) continue;
+            foreach (var param in method.GetParameters())
+            {
+                if (services.IsService(param.ParameterType) || param.GetCustomAttributes(false).Any(a => a.GetType().Name == "FromServicesAttribute"))
+                    continue;
+
+                if (LooksLikeTenantId(param.Name) || param.ParameterType.Name == "TenantId"
+                    || param.GetCustomAttributes(false).Any(a => a.GetType().Name == "FromHeaderAttribute"))
+                    problems.Add($"{e.RoutePattern.RawText}: 処理の引数 {param.ParameterType.Name} {param.Name}");
+                else
+                    // 本文などの型の公開プロパティ（入れ子・配列・一覧の要素も辿る）に医療機関IDがないか。
+                    foreach (var path in TenantIdMembers(param.ParameterType, [], 0))
+                        problems.Add($"{e.RoutePattern.RawText}: 引数の型 {param.ParameterType.Name} の {path}");
+            }
+        }
+
+        return problems;
     }
 
     [Fact]
@@ -71,25 +119,60 @@ public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFix
         // 医療機関IDを引数に取る・医療機関を切り替えるエンドポイントを作らない（設計メモ 3.1節、REQ-703 の5）。
         using var client = factory.CreateClient();
 
-        var problems = new List<string>();
-        foreach (var e in factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>())
-        {
-            foreach (var p in e.RoutePattern.Parameters)
-                if (p.Name.Contains("tenant", StringComparison.OrdinalIgnoreCase)) problems.Add($"{e.RoutePattern.RawText}: ルートの引数 {p.Name}");
-
-            if (e.Metadata.GetMetadata<System.Reflection.MethodInfo>() is { } method)
-                foreach (var param in method.GetParameters())
-                    if (param.Name?.Contains("tenant", StringComparison.OrdinalIgnoreCase) == true
-                        || param.ParameterType.Name.Contains("Tenant", StringComparison.Ordinal) && param.ParameterType.Name != "ITenantContext"
-                        || param.GetCustomAttributes(false).Any(a => a.GetType().Name == "FromHeaderAttribute"))
-                        problems.Add($"{e.RoutePattern.RawText}: 処理の引数 {param.ParameterType.Name} {param.Name}");
-                    else
-                        // 本文などの型の公開プロパティ（入れ子も辿る）に医療機関IDがないか。
-                        foreach (var path in TenantLikeMembers(param.ParameterType, [], 0))
-                            problems.Add($"{e.RoutePattern.RawText}: 引数の型 {param.ParameterType.Name} の {path}");
-        }
+        var problems = FindTenantIdInputs(
+            factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>(),
+            factory.Services.GetRequiredService<IServiceProviderIsService>());
 
         Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+    }
+
+    // --- REQ703_5 の判定そのものの試験（設計メモ 3.3節のログインの入口が落ちず、3.1節が禁じる形で落ちること）---
+
+    internal interface ITenantContext;
+    internal interface ITenantDirectory;
+    internal sealed record LoginRequest(string TenantCode, string LoginId, string Password);
+    internal sealed record OrderLine(Guid TenantId, string Item);
+    internal sealed record OrderBody(Guid TenantId);
+    internal sealed record OrderListBody(List<OrderLine> Lines);
+    internal sealed record OrderArrayBody(OrderLine[] Lines);
+
+    private sealed class StubServices : IServiceProviderIsService
+    {
+        public bool IsService(Type serviceType) => serviceType == typeof(ITenantContext) || serviceType == typeof(ITenantDirectory);
+    }
+
+    internal static Task LoginHandler(LoginRequest body, ITenantDirectory directory, ITenantContext tenantContext) => Task.CompletedTask;
+    internal static Task BodyWithTenantId(OrderBody body) => Task.CompletedTask;
+    internal static Task BodyWithListOfTenantId(OrderListBody body) => Task.CompletedTask;
+    internal static Task BodyWithArrayOfTenantId(OrderArrayBody body) => Task.CompletedTask;
+    internal static Task ParameterTenantId(Guid tenantId) => Task.CompletedTask;
+
+    private static RouteEndpoint EndpointOf(string pattern, Delegate handler) =>
+        new(_ => Task.CompletedTask, Microsoft.AspNetCore.Routing.Patterns.RoutePatternFactory.Parse(pattern), 0,
+            new Microsoft.AspNetCore.Http.EndpointMetadataCollection(handler.Method), "試験用");
+
+    [Fact]
+    [Trait("Req", "REQ-703-5")]
+    public void REQ703_5_the_login_entrance_with_a_tenant_code_and_di_services_is_not_a_violation()
+    {
+        var login = EndpointOf("/api/auth/login", LoginHandler);
+
+        Assert.Empty(FindTenantIdInputs([login], new StubServices()));
+    }
+
+    [Theory]
+    [InlineData("/api/orders", nameof(BodyWithTenantId))]
+    [InlineData("/api/orders-list", nameof(BodyWithListOfTenantId))]
+    [InlineData("/api/orders-array", nameof(BodyWithArrayOfTenantId))]
+    [InlineData("/api/orders/by-param", nameof(ParameterTenantId))]
+    [Trait("Req", "REQ-703-5")]
+    public void REQ703_5_an_endpoint_taking_a_tenant_id_is_a_violation(string pattern, string handlerName)
+    {
+        var handler = typeof(ApiIsolationHarnessTests).GetMethod(handlerName, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        var endpoint = new RouteEndpoint(_ => Task.CompletedTask, Microsoft.AspNetCore.Routing.Patterns.RoutePatternFactory.Parse(pattern), 0,
+            new Microsoft.AspNetCore.Http.EndpointMetadataCollection(handler), "試験用");
+
+        Assert.Single(FindTenantIdInputs([endpoint], new StubServices()));
     }
 
     [Fact]

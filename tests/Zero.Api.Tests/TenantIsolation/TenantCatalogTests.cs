@@ -30,7 +30,7 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
         SELECT n.nspname || '.' || c.relname
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p')
-          AND n.nspname NOT LIKE 'pg\_%' AND n.nspname NOT IN ('information_schema', 'isolation_probe') -- isolation_probe は試験用の表
+          AND n.nspname NOT LIKE 'pg\_%' AND n.nspname NOT IN ('information_schema')
           AND c.relname <> '__ef_migrations_history'
         ORDER BY 1
         """;
@@ -126,7 +126,10 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
     public async Task NFR015_2_the_catalog_query_runs_and_accepts_a_correct_table_and_rejects_a_widened_policy()
     {
         // 医療機関で分ける表がまだ1つもない段階でも、目録の照会そのものが動くことを試験用の表で確かめる。
-        await using var owner = await new IsolationDb(factory).OpenOwnerAsync();
+        // 試験用のスキーマ（isolation_probe）を作るので、他の目録の試験と共有しない、この試験専用の使い捨てのDBで行う。
+        await using var ownFactory = new ZeroApiFactory();
+        await ((IAsyncLifetime)ownFactory).InitializeAsync();
+        await using var owner = await new IsolationDb(ownFactory).OpenOwnerAsync();
         await CreateProbeTableAsync(owner);
         await ExecAsync(owner, "CREATE TABLE isolation_probe.widened (tenant_id uuid NOT NULL)");
         await ExecAsync(owner, "ALTER TABLE isolation_probe.widened ENABLE ROW LEVEL SECURITY");
@@ -135,7 +138,8 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
 
         Assert.Empty(await FindRowSecurityProblemsAsync(owner, ["isolation_probe.record"]));
         var widened = await FindRowSecurityProblemsAsync(owner, ["isolation_probe.widened"]);
-        Assert.Single(widened);
+        var problem = Assert.Single(widened);
+        Assert.Contains("isolation_probe.widened: ポリシーが4.2節の定義", problem); // 検知の理由まで照合する
     }
 
     [Fact]
@@ -238,7 +242,7 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
 
         var definers = await ReadColumnAsync(owner, """
             SELECT n.nspname || '.' || p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-            WHERE p.prosecdef AND n.nspname NOT LIKE 'pg\_%' AND n.nspname NOT IN ('information_schema', 'isolation_probe') -- isolation_probe は試験用の表
+            WHERE p.prosecdef AND n.nspname NOT LIKE 'pg\_%' AND n.nspname NOT IN ('information_schema')
             """);
         var notAllowed = definers.Where(d => !AllowedSecurityDefiner.Contains(d)).ToList();
         Assert.True(notAllowed.Count == 0, "許可されていない SECURITY DEFINER の関数：" + string.Join(", ", notAllowed));
