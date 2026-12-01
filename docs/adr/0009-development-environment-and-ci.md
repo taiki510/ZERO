@@ -15,7 +15,7 @@ Notion 10 は、依存関係とサポート期限の管理、SBOM（部品表）
 - nullable参照型、警告をエラーとして扱う設定、.NET の推奨の解析規則（`AnalysisMode=Recommended`）を全プロジェクトに適用する（`Directory.Build.props`）。
 - テストは xUnit v3 と Microsoft Testing Platform で動かす。結合テストは、テストごとに使い捨てのDBを作り、`WebApplicationFactory` でアプリ全体を起動する。DBの接続先は環境変数 `ZERO_TEST_DB` で受け取り、特定のコンテナ管理の部品（Testcontainers など）に依存しない。どの環境（手元、CI、クラウド）でもDBさえあれば動くようにするため。
 - 画面は、Vite の標準テンプレートのリンター（oxlint）、TypeScript の型検査、Vitest による単体テストを使う。npm の部品は完全な版で固定する（`.npmrc` の `save-exact`）。
-- CIは GitHub Actions。ジョブは、バックエンド、画面、コンテナと部品表（Syft、CycloneDX形式）、秘密情報の混入検査（gitleaks）、関門の変更検知（`scripts/gate-guard.sh`）。外部アクションはコミットのハッシュで、コンテナはダイジェストで固定する。
+- CIは GitHub Actions。ジョブは、バックエンド、画面、コンテナと部品表（Syft、CycloneDX形式）、秘密情報の混入検査（gitleaks）、関門の変更検知（`scripts/gate-guard.sh`。CIでは `scripts/gate-guard-from-base.sh` を通して、比較元（main）の版のスクリプトと関門のファイルの一覧で動かす。#46）。外部アクションはコミットのハッシュで、コンテナはダイジェストで固定する。
 - 依存部品の更新は Dependabot が週1回提案し、保守サイクルで処理する。.NET 系の部品はメジャー版の更新を提案させない（10 LTS 系にとどめる）。PostgreSQL のイメージも 17 系にとどめる。
 - コンテナイメージは、Dockerfile と `deploy/compose.yaml` を Dependabot の監視対象にする。Dependabot はワークフローの services 欄のイメージを見ないので、ワークフローで使うイメージは `deploy/compose.yaml` と同じ参照（タグとダイジェスト）にそろえ、`scripts/check-image-pins.sh` が CI と `scripts/verify.sh` で確かめる（#17）。
 - 手元とCIで同じ検査を `scripts/verify.sh` で通せるようにする。
