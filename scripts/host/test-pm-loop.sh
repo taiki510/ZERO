@@ -48,10 +48,41 @@ cat >"$T/bin/git" <<'EOF'
 if [[ -f "$ZT_FAKE_DIR/git-hang" && " $* " == *" pull "* ]]; then sleep 60; fi
 exec "$ZT_REAL_GIT" "$@"
 EOF
-chmod +x "$T/bin/claude" "$T/bin/git"
+# 偽の gh：Issue を $F/issues.json に置く（知らせの試験用）。$F/gh-fail があれば失敗する（ネットワークの不調のまね）
+cat >"$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+F="$ZT_FAKE_DIR"
+echo "$(date +%s) gh $*" >>"$F/gh.log"
+[[ -f "$F/gh-fail" ]] && exit 1
+db="$F/issues.json"
+[[ -s "$db" ]] || echo '[]' >"$db"
+args=("$@"); jqexpr="."; title=""; label=""
+for (( i = 0; i < ${#args[@]}; i++ )); do
+  case "${args[i]}" in
+    --jq) jqexpr="${args[i+1]}" ;;
+    --title) title="${args[i+1]}" ;;
+    --label) label="${args[i+1]}" ;;
+  esac
+done
+case "$1 $2" in
+  "issue list")
+    jq -r --arg l "$label" "[.[] | select(.state == \"OPEN\" and (.labels | index(\$l)))] | ${jqexpr}" "$db" ;;
+  "issue create")
+    n=$(( $(jq length "$db") + 100 ))
+    cat >"$F/issue-$n.body"
+    jq --arg t "$title" --arg l "$label" --argjson n "$n" '. + [{number: $n, title: $t, state: "OPEN", labels: [$l]}]' "$db" >"$db.tmp" && mv "$db.tmp" "$db"
+    echo "https://github.com/example/zero/issues/$n" ;;
+  "issue close")
+    jq --argjson n "$3" 'map(if .number == $n then .state = "CLOSED" else . end)' "$db" >"$db.tmp" && mv "$db.tmp" "$db" ;;
+  "issue view")
+    jq -r --argjson n "$3" ".[] | select(.number == \$n) | ${jqexpr}" "$db" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$T/bin/claude" "$T/bin/git" "$T/bin/gh"
 
-if [[ "$(command -v claude)" != "$T/bin/claude" ]]; then
-  echo "偽の claude が先に見つからない（本物が呼ばれるおそれ）ため、中止します。" >&2
+if [[ "$(command -v claude)" != "$T/bin/claude" || "$(command -v gh)" != "$T/bin/gh" ]]; then
+  echo "偽の claude か gh が先に見つからない（本物が呼ばれるおそれ）ため、中止します。" >&2
   exit 1
 fi
 
@@ -104,6 +135,7 @@ run_loop() { # run_loop <周の数>
   # shellcheck disable=SC2086
   env ZERO_LOOP_IDLE_WAIT_SEC=3 ZERO_LOOP_STOPPED_WAIT_SEC=4 ZERO_LOOP_UNKNOWN_WAIT_SEC=2 ZERO_LOOP_BUSY_WAIT_SEC=2 \
     ZERO_LOOP_RESET_MARGIN_SEC=2 ZERO_LOOP_FAIL_WAIT_SEC=1 ZERO_LOOP_FAIL_WAIT_MAX_SEC=4 ZERO_LOOP_MAX_ITERATIONS="$1" \
+    ZERO_LOOP_ALERT_AFTER_SEC=3600 \
     ${EXTRA_ENV:-} timeout 120 "$R/scripts/pm-loop.sh" >"$F/loop.log" 2>&1
   ELAPSED=$(( SECONDS - s ))
 }
@@ -220,24 +252,31 @@ pm false "NEXT_CYCLE=idle"; rm -f "$F/fds.txt"
 run_loop 1
 check "claude の起動時にロックのファイル記述子9が閉じている" '[[ -s "$F/fds.txt" ]] && ! grep -q " 9 -> .*pm-cycle.lock" "$F/fds.txt"'
 
-echo "== 9. 作業コピーが変更のない main でないときは起動しない =="
+echo "== 9. 作業コピーが変更のない main でないときは、そのブランチのスクリプトを動かさない =="
 rm -f "$F/evil-ran"
+# PMがPRのブランチに切り替え、記録を書きかけたまま止まった、のまね
 cat >"$F/pm.hook" <<'EOF'
 git -C "$HOME/ZERO" fetch -q origin evil && git -C "$HOME/ZERO" switch -q evil
+echo "# PRのブランチで書きかけ" >>"$HOME/ZERO/docs/status/STATUS.md"
 EOF
 pm false "NEXT_CYCLE=continue"
 run_loop 2
 rm -f "$F/pm.hook"
-check "PMがほかのブランチに切り替えたまま終わっても、そのブランチのスクリプトを動かさない" '[[ ! -e "$F/evil-ran" ]] && [[ $(count pm) == 1 ]] && [[ $(count probe) == 1 ]]'
-check "起動し直さずに今の版で続け、次の周は失敗として待つ" 'grep -q "起動し直さずに今の版で続けます" "$F/loop.log" && grep -q "サイクルを起動しません" "$F/loop.log"'
+check "PMがほかのブランチに切り替えたまま終わっても、そのブランチのスクリプトを動かさない" '[[ ! -e "$F/evil-ran" ]] && [[ $(count pm) == 2 ]] && [[ $(count probe) == 2 ]]'
+check "起動し直さずに今の版で続け、次の周の初めに書きかけを退避して main に戻る" 'grep -q "起動し直さずに今の版で続けます" "$F/loop.log" && grep -q "ブランチ evil、変更 1件）を .* に退避し、変更のない main に戻しました" "$F/loop.log"'
+rec="$(ls -td "$HOME/.local/state/zero/recovered/"*/ | head -n 1)"
+check "退避先に、ブランチと書きかけが残る" 'grep -q "ブランチ：evil" "$rec/info.txt" && grep -q "# PRのブランチで書きかけ" "$rec/worktree.patch"'
+"$real_git" -C "$R" checkout -q -- .
 "$real_git" -C "$R" switch -q main
 echo "# 手元の変更" >>"$R/docs/status/STATUS.md"
 : >"$F/calls.log"; (cd "$R" && timeout 60 scripts/pm-cycle.sh) >"$F/loop.log" 2>&1; rc=$?
 check "pm-cycle.sh を直接動かしても、手元の変更があれば claude を呼ばずに失敗（終了コード ${rc}）" '[[ $rc == 1 && ! -s "$F/calls.log" ]] && grep -q "変更が残っている" "$F/loop.log"'
 "$real_git" -C "$R" checkout -q -- docs/status/STATUS.md
 touch "$R/.claude/agents/untracked-agent.md"
+nrec=$(ls "$HOME/.local/state/zero/recovered" | wc -l)
 run_loop 1
 check "追跡していないファイルがあっても起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "サイクルを起動しません" "$F/loop.log"'
+check "PMの書きかけの場所の外の変更は、退避も削除もしない" '[[ -e "$R/.claude/agents/untracked-agent.md" ]] && [[ $(ls "$HOME/.local/state/zero/recovered" | wc -l) == "$nrec" ]] && grep -q "外に変更がある" "$F/loop.log"'
 rm "$R/.claude/agents/untracked-agent.md"
 
 echo "== 10. サイクル全体の時間の上限（git が応答しないとき） =="
@@ -248,6 +287,94 @@ rm "$F/git-hang"
 check "git pull が応答しなくても、全体の上限で止めて失敗とする（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "サイクル全体の時間の上限（3s）" "$F/loop.log" && (( ELAPSED < 9 ))'
 run_loop 1
 check "止めた後はロックが残らず、次の周を起動できる" '[[ $(count pm) == 1 ]]'
+
+echo "== 11. PMの書きかけで止まった後は、退避して自分で再開する =="
+rd="$HOME/.local/state/zero/recovered"
+rm -rf "$rd"
+probe 0.10 0.20; pm false "NEXT_CYCLE=continue"
+echo "# 書きかけ" >>"$R/docs/status/STATUS.md"
+echo "書きかけの気づき" >>"$R/docs/process/lessons.md"
+"$real_git" -C "$R" add docs/process/lessons.md
+mkdir -p "$R/docs/status/new"; echo "下書き" >"$R/docs/status/new/draft.md"
+run_loop 2
+rec="$(ls -d "$rd/"*/ 2>/dev/null | head -n 1)"
+check "変更が docs/status/ と lessons.md の下だけなら、捨てて main のままPMを起動する" '[[ $(count pm) == 2 ]] && [[ -z "$(git -C "$R" status --porcelain)" ]] && [[ "$(git -C "$R" branch --show-current)" == main ]]'
+check "捨てる前に、変更・索引の変更・追跡していないファイルを退避する" '[[ -n "$rec" ]] && grep -q "# 書きかけ" "$rec/worktree.patch" && grep -q "書きかけの気づき" "$rec/index.patch" && tar -tf "$rec/untracked.tar" | grep -q "^docs/status/new/draft.md$"'
+check "退避先は本人だけが読める" '[[ "$(stat -c %a "$rd")" == 700 ]]'
+check "退避先を次のPMに1回だけ知らせる" '[[ $(grep -c "pm args=.*退避=${rd}/" "$F/calls.log") == 1 ]]'
+
+echo "書きかけ" >>"$R/docs/status/STATUS.md"
+echo "# 手元の変更" >>"$R/scripts/usage-check.sh"
+run_loop 1
+check "場所の外の変更が混ざっていれば、何も捨てずに起動しない" '[[ ! -s "$F/calls.log" ]] && grep -q "^書きかけ$" "$R/docs/status/STATUS.md" && grep -q "外に変更がある" "$F/loop.log"'
+"$real_git" -C "$R" checkout -q -- .
+
+echo "書きかけ" >>"$R/docs/status/STATUS.md"
+flock "$HOME/.local/state/zero/pm-cycle.lock" sleep 4 &
+sleep 0.5
+run_loop 1
+wait
+check "ロック中（サイクルが動いている）は、書きかけに触らない" '[[ ! -s "$F/calls.log" ]] && grep -q "^書きかけ$" "$R/docs/status/STATUS.md" && grep -q "前のサイクルが動いている" "$F/loop.log"'
+"$real_git" -C "$R" checkout -q -- .
+
+# 手元の main に記録のコミットがあり、origin と食い違って rebase の途中で止まった、のまね
+G -C "$T/seed" pull -q origin main
+echo "origin 側の記録" >>"$T/seed/docs/status/cycle-log.md"
+G -C "$T/seed" commit -qam "origin 側の記録"
+G -C "$T/seed" push -q origin HEAD:main
+echo "手元の記録" >>"$R/docs/status/cycle-log.md"
+"$real_git" -C "$R" commit -qam "手元の記録"
+"$real_git" -C "$R" pull -q --rebase origin main >/dev/null 2>&1
+check "（前提）rebase の途中で競合している" '[[ -d "$R/.git/rebase-merge" || -d "$R/.git/rebase-apply" ]]'
+run_loop 1
+check "rebase の途中なら取りやめて main に戻り、PMを起動する" '[[ $(count pm) == 1 ]] && [[ "$(git -C "$R" branch --show-current)" == main ]] && [[ ! -e "$R/.git/rebase-merge" && ! -e "$R/.git/rebase-apply" ]] && git -C "$R" log -1 --format=%s | grep -q 手元の記録'
+"$real_git" -C "$R" reset -q --hard origin/main
+
+# PRのブランチに切り替えたまま止まった。git のフックがあっても、main に戻すときに動かさない
+# （1周目のPMが、切り替えた後に git のフックを置く。2周目の初めに main へ戻すときに動けば印が残る）
+rm -f "$F/evil-ran" "$F/hook-ran" "$F/hook-once"
+cat >"$F/pm.hook" <<'EOF'
+[[ -e "$ZT_FAKE_DIR/hook-once" ]] && exit 0
+touch "$ZT_FAKE_DIR/hook-once"
+git -C "$HOME/ZERO" switch -q evil
+printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$ZT_FAKE_DIR" >"$HOME/ZERO/.git/hooks/post-checkout"
+chmod +x "$HOME/ZERO/.git/hooks/post-checkout"
+EOF
+pm false "NEXT_CYCLE=continue"
+run_loop 2
+rm -f "$F/pm.hook" "$R/.git/hooks/post-checkout"
+check "ブランチを切り替えたまま止まっても main に戻して起動し、git のフックもそのブランチのスクリプトも動かさない" '[[ $(count pm) == 2 ]] && [[ "$(git -C "$R" branch --show-current)" == main ]] && [[ ! -e "$F/hook-ran" && ! -e "$F/evil-ran" ]]'
+
+echo "== 12. 起動できない状態が続いたら、GitHub の Issue で1件だけ知らせ、直ったら閉じる =="
+st="$HOME/.local/state/zero"
+rm -f "$st/pm-loop-stall-since" "$st/pm-loop-alert-issue" "$F/issues.json" "$F/gh.log"
+touch "$R/.claude/agents/untracked-agent.md"
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=3" run_loop 1
+check "続いた時間が短いうちは知らせない" '[[ ! -e "$F/gh.log" ]] && [[ -s "$st/pm-loop-stall-since" ]]'
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=3" run_loop 4
+check "続いたら owner-decision の Issue を作る" '[[ $(jq "[.[] | select(.state == \"OPEN\" and .labels == [\"owner-decision\"] and (.title | startswith(\"【連続運転】\")))] | length" "$F/issues.json") == 1 ]]'
+check "知らせには理由と関係するファイルを書く" 'grep -q "外に変更がある" "$F/issue-100.body" && grep -q "\.claude/agents/untracked-agent\.md" "$F/issue-100.body"'
+check "同じ知らせを繰り返し作らない" '[[ $(grep -c "gh issue create" "$F/gh.log") == 1 ]]'
+rm -f "$st/pm-loop-alert-issue"
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=3" run_loop 1
+check "手元の記録が消えても、開いている知らせがあれば重ねて作らない" '[[ $(grep -c "gh issue create" "$F/gh.log") == 1 ]] && grep -q "既に Issue #100 にあります" "$F/loop.log"'
+rm -f "$st/pm-loop-alert-issue"; touch "$F/gh-fail"
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=3" run_loop 1
+rm -f "$F/gh-fail"
+check "GitHub に届かなくても、連続運転は止まらない" 'grep -q "次の周に試します" "$F/loop.log" && grep -q "1周で終えます" "$F/loop.log"'
+rm "$R/.claude/agents/untracked-agent.md"
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=3" run_loop 1
+check "サイクルが成功したら、知らせを閉じる（手元の記録が消えていても）" '[[ $(count pm) == 1 ]] && [[ $(jq "[.[] | select(.state == \"OPEN\")] | length" "$F/issues.json") == 0 ]] && [[ ! -e "$st/pm-loop-alert-issue" && ! -e "$st/pm-loop-stall-since" ]]'
+pm true "ログインが切れている" 0
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
+check "失敗が続くときも知らせる。閉じた後の新しい停止は、新しい Issue にする" '[[ $(jq "[.[] | select(.state == \"OPEN\")] | .[0].number" "$F/issues.json") == 101 ]] && grep -q "サイクルが失敗した" "$F/issue-101.body"'
+probe 0.80 0.20 allowed allowed 3
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
+check "使用量のリセット待ちは、起動できない状態に数えない" '[[ ! -e "$st/pm-loop-stall-since" ]] && [[ $(grep -c "gh issue create" "$F/gh.log") == 2 ]]'
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+run_loop 1
+check "知らせた番号の記録があれば、成功した周で閉じる" '[[ $(jq "[.[] | select(.state == \"OPEN\")] | length" "$F/issues.json") == 0 ]] && grep -q "Issue #101）を閉じました" "$F/loop.log"'
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
