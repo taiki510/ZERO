@@ -86,8 +86,11 @@
 #   `eval` で読み直すときに確かめる）
 #
 # Dockerfile（deploy/Dockerfile）が取ってくるイメージも、すべてダイジェストで固定されていることを確かめる（#95）：
-#   FROM のイメージ（前の段の名前と scratch を除く）、COPY・ADD の `--from=`、RUN の `--mount=…,from=…`
-#   （キーの大文字・小文字は問わない）。行末の `\` の続きは、BuildKit と同じく空白を挟まずにつなぐ（語の途中で
+#   FROM のイメージ、COPY・ADD の `--from=`、RUN の `--mount=…,from=…`（キーの大文字・小文字は問わない）。
+#   前の段の名前と scratch は確かめない。数字だけの値を前の段の番号として確かめないのは COPY・ADD の `--from=`
+#   だけ（BuildKit が段の番号として読むのは COPY の `--from` だけで、FROM と `--mount` の `from=` では数字だけの値も
+#   イメージの名前 `docker.io/library/<数字>` として読む。PR #103 の4回目のレビュー）。段の名前（`AS <名前>`）は
+#   BuildKit が受け付ける形（小文字にして `[a-z][a-z0-9_.-]*`）だけを読む。行末の `\` の続きは、BuildKit と同じく空白を挟まずにつなぐ（語の途中で
 #   切った `FR\`＋`OM alpine:3` も FROM として読む）。1行目の先頭の BOM は外してから読む。
 #   compose.yaml との一致は求めない（Dockerfile は Dependabot の docker の更新が直接見るため）。
 #   BuildKit（moby/buildkit の frontend/dockerfile/parser と dockerfile2llb）と読み方が分かれうる書き方は、
@@ -771,17 +774,20 @@ while (( qi < ${#queue[@]} )); do
 done
 
 # Dockerfile（deploy/Dockerfile）が取ってくるイメージを「種類<TAB>行番号<TAB>値」で出す（#95）。
-#   img : FROM のイメージ、COPY・ADD の --from、RUN の --mount の from= の値で、前の段の名前・番号でないもの
-#         （scratch は除く）。syntax の指示（# syntax=…）の値もビルドの前に取ってくるイメージなので含める
-#   bad : 決まった形で読めなかった理由
+#   img : FROM のイメージ、COPY・ADD の --from、RUN の --mount の from= の値で、前の段の名前でも scratch でもないもの。
+#         数字だけの値を前の段の番号として除くのは COPY・ADD の --from だけ（FROM と from= ではイメージとして出す）
+#   bad : 決まった形で読めなかった理由。syntax の指示（# syntax=… など）は、固定していても img でなく bad として出す
+#         （別の読み取り部品が Dockerfile を読むと、この検査の読み方が当てはまらなくなるため）
 # 命令は大文字・小文字を区別しない。行末の \ の続きはつなげて読み、続きの途中のコメントの行は除く。
 # BuildKit と読み方が分かれうる書き方は、読み方を合わせるのでなく落とす（一覧はスクリプトの冒頭）。
 scan_dockerfile() {
   # バイト単位で読む（先頭の BOM を3バイトとして比べるため。UTF-8 のロケールの gawk では %c が文字になる）
   LC_ALL=C awk '
     function emit(kind, ln, v) { printf "%s\t%d\t%s\n", kind, ln, v }
-    function ref(ln, v) {
-      if (tolower(v) in stage || v ~ /^[0-9]+$/ || tolower(v) == "scratch") return
+    # idx が 1 のときだけ、数字だけの値を前の段の番号として読み飛ばす（COPY・ADD の --from。BuildKit が段の番号として
+    # 読むのは COPY の --from だけで、FROM と RUN の --mount の from= では数字だけの値もイメージの名前として読む）
+    function ref(ln, v, idx) {
+      if (tolower(v) in stage || (idx && v ~ /^[0-9]+$/) || tolower(v) == "scratch") return
       emit("img", ln, v)
     }
     function instr(text, ln,   n, w, i, j, kw, v, img, parts, p, k, o) {
@@ -807,8 +813,13 @@ scan_dockerfile() {
         if (img == "") { emit("bad", ln, "FROM のイメージがありません"); return }
         if (j + 1 <= n && !(j + 2 == n && toupper(w[j + 1]) == "AS")) { emit("bad", ln, "FROM の書き方を読めません: " text); return }
         if (img ~ /\$/) emit("bad", ln, "FROM のイメージに変数があります（固定を確かめられません）: " img)
-        else ref(ln, img)
-        if (j + 2 == n) stage[tolower(w[n])] = 1
+        else ref(ln, img, 0)
+        if (j + 2 == n) {
+          # BuildKit は段の名前を小文字にして ^[a-z][a-z0-9-_.]*$ で確かめ、合わなければ止まる。合わない名前（数字だけの
+          # 名前など）は段の名前として登録せずに落とす（後の FROM 0 などを段とみなして読み飛ばさないため）
+          if (tolower(w[n]) !~ /^[a-z][a-z0-9_.-]*$/) { emit("bad", ln, "FROM の段の名前 " w[n] " を読めません"); return }
+          stage[tolower(w[n])] = 1
+        }
         return
       }
       if (kw == "COPY" || kw == "ADD" || kw == "RUN") {
@@ -827,14 +838,14 @@ scan_dockerfile() {
             # どのオプションでも、引用符と \ は読まずに落とす（PR #103 のレビュー・再々レビュー）
             emit("bad", ln, kw " の " w[j] " の引用符を読めません（引用符・\\ を使わずに書いてください）")
           }
-          else if (o ~ /^--from=/) { v = substr(w[j], 8); if (v ~ /\$/) emit("bad", ln, kw " の --from に変数があります: " v); else ref(ln, v) }
+          else if (o ~ /^--from=/) { v = substr(w[j], 8); if (v ~ /\$/) emit("bad", ln, kw " の --from に変数があります: " v); else ref(ln, v, 1) }
           else if (o == "--from" || o == "--mount") emit("bad", ln, kw " の " w[j] " の書き方を読めません（" o "=<値> と書いてください）")
           else if (o ~ /^--mount=/) {
             k = split(substr(w[j], 9), parts, ",")
             # キーは大文字・小文字を区別しない（BuildKit は FROM=alpine:3 も読む。PR #103 のレビュー）
             for (p = 1; p <= k; p++) if (tolower(parts[p]) ~ /^[ \t]*from[ \t]*=/) {
               v = parts[p]; sub(/^[^=]*=/, "", v)
-              if (v ~ /\$/) emit("bad", ln, "RUN の --mount の from に変数があります: " v); else ref(ln, v)
+              if (v ~ /\$/) emit("bad", ln, "RUN の --mount の from に変数があります: " v); else ref(ln, v, 0)
             }
           }
         }

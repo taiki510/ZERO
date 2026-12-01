@@ -544,6 +544,24 @@ df_bad="の書き方を読めません"
 a1="alpine:3@$d1"
 df_case "ダイジェストで固定した FROM・前の段の名前・番号・scratch は通る" 0 "" \
   "FROM $a1 AS build"$'\nRUN true\nFROM --platform=linux/amd64 '"$a1"$' AS Run\nCOPY --from=build /a /a\nCOPY --from=0 /b /b\nFROM run\nFROM scratch\nCOPY --from=RUN /c /c\nRUN --mount=type=cache,target=/x --mount=type=bind,from=build,target=/y true'
+# 数字だけの値を段の番号として読むのは COPY・ADD の --from だけ。FROM と --mount の from= では、BuildKit は
+# イメージの名前（docker.io/library/<数字>）として読み、ダイジェストなしで取りに行く（PR #103 の4回目のレビューの必須1）
+df_case "FROM 0（数字だけのイメージの名前）は段の番号とみなさず落とす" 1 "${df_np}2 のイメージが$not_pinned: 0" \
+  "FROM $a1 AS s"$'\nFROM 0'
+df_case "FROM 1 AS x も段の番号とみなさず落とす" 1 "${df_np}2 のイメージが$not_pinned: 1" \
+  "FROM $a1 AS s"$'\nFROM 1 AS x'
+df_case "RUN --mount の type=bind,from=0 は段の番号とみなさず落とす" 1 "${df_np}2 のイメージが$not_pinned: 0" \
+  "FROM $a1 AS s"$'\nRUN --mount=type=bind,from=0,target=/x true'
+df_case "RUN --mount の type=cache,from=7 も段の番号とみなさず落とす" 1 "${df_np}2 のイメージが$not_pinned: 7" \
+  "FROM $a1 AS s"$'\nRUN --mount=type=cache,from=7,target=/x true'
+df_case "ADD --from=0 は段の番号として通る" 0 "" \
+  "FROM $a1 AS s"$'\nFROM scratch\nADD --from=0 /a /a'
+df_case "数字だけの段の名前（AS 0）は登録せずに落とす" 1 "FROM の段の名前 0 を読めません" \
+  "FROM $a1 AS 0"$'\nFROM 0'
+df_case "数字で始まる段の名前（AS 1x）も落とす" 1 "FROM の段の名前 1x を読めません" \
+  "FROM $a1 AS 1x"
+df_case "BuildKit が受け付ける段の名前（大文字・数字・- _ . を含む）は通る" 0 "" \
+  "FROM $a1 AS Build-1_a.b"$'\nFROM build-1_a.b'
 df_case "ダイジェストで固定していない FROM は落ちる" 1 "${df_np}2 のイメージが$not_pinned: alpine:3" \
   "FROM $a1"$'\nFROM alpine:3'
 df_case "タグだけの FROM（ダイジェストが短い）も落ちる" 1 "$not_pinned: alpine:3@sha256:abc" \
