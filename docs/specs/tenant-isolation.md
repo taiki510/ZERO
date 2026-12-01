@@ -52,7 +52,8 @@ ADR-0012 の作業の単位にそろえ、トランザクション限りの設�
 - **トランザクションの外の照会を例外にする**：Kernel の照会の割り込み（`DbCommandInterceptor`）が、医療機関で分ける表を持つ DbContext の照会について、作業の単位のトランザクションの中であることを確かめ、外なら例外にする。行単位のセキュリティの下では、外の照会は0行になるだけで誤りに気づきにくいため。
 - `zero.tenant_id` をセッション全体の設定で書かない（`set_config(..., false)`、`LOCAL` のない `SET`）。Kernel の外で `zero.tenant_id` を書くコードを置かない（レビューと、ソースの文字列の検査で確かめる。#82）。
 - 守りを重ねるための決まり：
-  - 接続文字列に `No Reset On Close=true` を付けない（接続を返すときの状態の消去を止めない）。
+  - 接続文字列に `No Reset On Close=true` を付けない（接続を返すときの状態の消去を止めない）。`AddZeroKernel` が、`Multiplexing` と同じように拒む（#105）。
+  - `zero.tenant_id` に接続の既定値を与えない。経路は `ALTER ROLE/DATABASE … SET`、接続文字列の `Options`、環境変数 `PGOPTIONS`。`AddZeroKernel` が `zero.tenant_id` を含む `Options` を拒み（設定の名前のハイフンの読み替え `zero.tenant-id` とバックスラッシュのエスケープも含める）、通常の起動時に、新しい接続で `current_setting('zero.tenant_id', true)` が NULL か空であることを確かめて、値があれば止まる（`DatabaseRoleGuard` が Kernel の `TenantSessionDefaults` を呼ぶ。#105）。
   - アプリが DB に接続するのは Kernel が登録する `NpgsqlDataSource` からだけとし、生の ADO.NET で接続を開く処理も作業の単位を通す。
 - 一つの要求の中で、医療機関が設定済みから別の医療機関に変わることはない（3.1節の2）。未設定から設定済みに変わるのはログインの入口だけで、そのときは作業の単位が開いているトランザクションに設定し直す（3.3節）。
 - 使い方を限る構成：Npgsql の多重化（Multiplexing）と、接続をトランザクション単位で付け替える中継（PgBouncer のトランザクションモードなど）は、トランザクション限りの設定なら原理上は使えるが、M2 では使わない。M4・本番前の配置の設計で、7節の試験を通してから決める。

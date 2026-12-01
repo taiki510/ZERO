@@ -16,11 +16,20 @@ public sealed class TestDatabase : IAsyncDisposable
 
     private const string DefaultServer = "Host=localhost;Port=55432;Username=zero;Password=zero_dev";
 
+    /// <summary>接続先が開発用・CI用でないときに、ロールの書き換えを明示して許す環境変数。値が "1" のときだけ許す。</summary>
+    public const string AllowRoleChangesVariable = "ZERO_TEST_DB_ALLOW_ROLE_CHANGES";
+
+    /// <summary>ロールを書き換えてよい接続先：開発用DB（deploy/compose.yaml）と CI（.github/workflows/ci.yml）のサービス。</summary>
+    private static readonly string[] DisposableHosts = ["localhost", "127.0.0.1", "postgres"];
+
     private static readonly Lazy<Task> RolesReady = new(() =>
-        DatabaseBootstrapper.EnsureRolesAsync(
+    {
+        EnsureServerMayHaveItsRolesChanged(ServerConnectionString, Environment.GetEnvironmentVariable(AllowRoleChangesVariable));
+        return DatabaseBootstrapper.EnsureRolesAsync(
             new NpgsqlConnectionStringBuilder(ServerConnectionString) { Database = "postgres" }.ConnectionString,
             new DatabaseBootstrapper.Passwords(OwnerPassword, AppPassword),
-            CancellationToken.None));
+            CancellationToken.None);
+    });
 
     private static string ServerConnectionString =>
         Environment.GetEnvironmentVariable("ZERO_TEST_DB") is { Length: > 0 } fromEnvironment ? fromEnvironment : DefaultServer;
@@ -46,6 +55,33 @@ public sealed class TestDatabase : IAsyncDisposable
         await RolesReady.Value;
         await DatabaseBootstrapper.EnsureDatabaseOwnerIsNotManagedAsync(AdminConnectionString, CancellationToken.None);
         await DatabaseBootstrapper.ConfigureDatabaseAsync(AdminConnectionString, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// テストの準備はサーバー全体のロール（zero_owner・zero_app_login）のパスワードと所属を書き換える。接続先が開発用・CI用
+    /// （<see cref="DisposableHosts"/>）でなく、<see cref="AllowRoleChangesVariable"/> が "1" でもなければ、何も変えずに止める
+    /// （PR #104 のセキュリティレビュー推奨2、#105）。複数のホストを書いたときは、すべてが許したものであることを求める。
+    /// 限界：ホストの名前しか見ないので、localhost へのSSHトンネルや、DNS の検索ドメインで postgres が別のサーバーに解決される場合、
+    /// アプリとDBが同じ機械にある本番相当の環境（院内サーバーなど）では防げない。うっかり遠くのサーバーに向けることを防ぐためのもので、
+    /// 本番の機械やその近くでテストを動かさないことは運用の決まりで守る。
+    /// </summary>
+    internal static void EnsureServerMayHaveItsRolesChanged(string serverConnectionString, string? allowRoleChanges)
+    {
+        if (allowRoleChanges == "1")
+        {
+            return;
+        }
+
+        var host = new NpgsqlConnectionStringBuilder(serverConnectionString).Host;
+        // 複数のホストは「ホスト:ポート」をカンマでつなげて書ける。ポートを外して名前だけを比べる。
+        var hosts = (host ?? string.Empty).Split(',', StringSplitOptions.TrimEntries)
+            .Select(h => h.LastIndexOf(':') is var colon and > 0 && h[(colon + 1)..].All(char.IsAsciiDigit) ? h[..colon] : h);
+        if (host is null || hosts.Any(h => !DisposableHosts.Contains(h, StringComparer.OrdinalIgnoreCase)))
+        {
+            throw new InvalidOperationException(
+                $"ZERO_TEST_DB の接続先（{host}）が開発用・CI用のDB（{string.Join("・", DisposableHosts)}）ではありません。" +
+                $"テストの準備はサーバー全体のロールのパスワードを書き換えるので、使い捨てのサーバーであることを確かめたうえで {AllowRoleChangesVariable}=1 を設定してください。");
+        }
     }
 
     public async ValueTask DisposeAsync()
