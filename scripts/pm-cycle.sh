@@ -1,71 +1,124 @@
 #!/usr/bin/env bash
-# PMの定例サイクルを、ヘッドレスの Claude Code で1回実行する。
+# PMの定例サイクルを、ヘッドレスの Claude Code で1回実行する。続けて回すときは scripts/pm-loop.sh から呼ぶ（ADR-0011）。
 # 新しいプロセスとして起動するので、.claude/ の役割定義・手順書・フックがすべて読み込まれる。
 # --bare は使わない（CLAUDE.md・スキル・役割定義・フックが読み込まれなくなるため）。
 #
-# 環境変数：
+# Claude を起動する前に、運転設定（docs/status/STATUS.md）と使用量（scripts/usage-check.sh）を確かめ、
+# 停止中や使用量の上限が近いときは起動しない。
+#
+# 終了コード（scripts/pm-loop.sh が、次の周までの待ち方を決めるのに使う）：
+#   0   サイクルが成功し、PMが「次の周をすぐ始めてよい」とした（NEXT_CYCLE=continue）
+#   1   サイクルが失敗した（Claude Code の異常終了、時間切れ、結果を読めない、is_error）
+#   10  サイクルは成功したが、PMが「今は進められる作業がない」とした（NEXT_CYCLE=idle、または書かれていない）
+#   11  運転設定が「停止」のため、Claude を起動しなかった
+#   12  使用量が上限に近い（区切る）ため、起動しなかった。判定の詳細は ~/.local/state/zero/usage-check.kv
+#   13  使用量を測れなかったため、起動しなかった
+#   14  前のサイクルが動いているため、起動しなかった
+#
+# 環境変数（~/.config/zero/pm.env に書いてもよい）：
 #   ZERO_PM_BUDGET_USD  1回の使用量の上限（Claude Code がAPIの定価で換算した概算。担当の分も含む。既定 40）
 #                       サブスクリプションで動かす場合、この額が請求されるわけではない（使用量の枠を消費する）
+#   ZERO_PM_TIMEOUT     1回の時間の上限（timeout コマンドの書き方。既定 3h）。超えたら止めて失敗とする
 #   ZERO_PM_LOG_DIR     実行結果（JSON）の保存先（既定 ~/.local/state/zero/pm-cycles）
 #   ZERO_PM_RUNNER      実行方法の名前。PMがサイクルの記録に書く（既定「ヘッドレス（scripts/pm-cycle.sh）」）
+#   使用量の上限は scripts/usage-check.sh を参照
 # 無人の端末では、claude setup-token で作ったトークンを ~/.config/zero/claude.env に
 # CLAUDE_CODE_OAUTH_TOKEN=... の形で置くと読み込む（docs/process/host-setup.md）。
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=scripts/host/load-env.sh
+. scripts/host/load-env.sh
 
-# PATH の末尾に足す（試験で偽の claude を PATH の先頭に置いたとき、本物が優先されないように）
-for dir in "$HOME/.local/bin" "$HOME/.dotnet"; do
-  if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then export PATH="$PATH:$dir"; fi
-done
-if [[ -f "$HOME/.config/zero/claude.env" ]]; then
-  set -a
-  # shellcheck disable=SC1091
-  . "$HOME/.config/zero/claude.env"
-  set +a
-fi
+now_jst() { TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M'; }
+
+# 状態の置き場は環境変数に頼らず決める（systemd から起動すると XDG_RUNTIME_DIR が設定されず、
+# 手で起動した回と別のファイルになってしまうため）。
+state_dir="$HOME/.local/state/zero"
+mkdir -p "$state_dir"
 
 # 同時に2つ動かさない（前の回が長引いているときは、今回は起動しない）。
-# ロックの置き場は環境変数に頼らず決める（systemd のタイマーから起動すると XDG_RUNTIME_DIR が設定されず、
-# 手で起動した回と別のファイルになってしまうため）。
 if command -v flock >/dev/null 2>&1; then
-  mkdir -p "$HOME/.local/state/zero"
-  exec 9>"$HOME/.local/state/zero/pm-cycle.lock"
+  exec 9>"$state_dir/pm-cycle.lock"
   if ! flock -n 9; then
-    echo "$(date '+%Y-%m-%d %H:%M') 前のサイクルが動いているため、今回は起動しません。"
-    exit 0
+    echo "$(now_jst) 前のサイクルが動いているため、今回は起動しません。"
+    exit 14
   fi
 fi
 
+# 運転設定を確かめる。オーナーが GitHub 上で「停止」に書き換えた場合に気づけるよう、先に main を最新にする。
+if [[ "$(git branch --show-current)" == "main" ]] && ! git pull -q --ff-only origin main; then
+  echo "main を最新にできなかったため、手元の運転設定で判断します。"
+fi
+# 「- 運転：稼働中（…）」の行の、括弧より前だけを見る（括弧の中の説明にも「停止」の語があるため）
+operation="$(grep -m 1 '^- 運転：' docs/status/STATUS.md 2>/dev/null)"
+operation="${operation#- 運転：}"
+operation="${operation%%（*}"
+if [[ "$operation" == *停止* ]]; then
+  echo "$(now_jst) 運転設定が「停止」のため、Claude を起動しません。"
+  exit 11
+fi
+
+# 使用量を確かめる。判定の詳細は、scripts/pm-loop.sh が待つ時間を決めるのに使う。
+usage_kv="$(scripts/usage-check.sh --kv)"
+usage_rc=$?
+printf '%s\n' "$usage_kv" >"$state_dir/usage-check.kv"
+case "$usage_rc" in
+  0) ;;
+  3) echo "$(now_jst) 使用量が上限に近いため、Claude を起動しません。"; exit 12 ;;
+  *) echo "$(now_jst) 使用量を測れなかったため、Claude を起動しません。"; exit 13 ;;
+esac
+kv_value() { sed -n "s/^$2=//p" <<<"$1" | head -n 1; }
+pct_text() { local v; v="$(kv_value "$1" "$2")"; echo "${v:-不明}%"; }
+start_5h="$(pct_text "$usage_kv" five_hour_pct)"
+start_7d="$(pct_text "$usage_kv" seven_day_pct)"
+
 budget="${ZERO_PM_BUDGET_USD:-40}"
+cycle_timeout="${ZERO_PM_TIMEOUT:-3h}"
 runner="${ZERO_PM_RUNNER:-ヘッドレス（scripts/pm-cycle.sh）}"
-log_dir="${ZERO_PM_LOG_DIR:-$HOME/.local/state/zero/pm-cycles}"
+log_dir="${ZERO_PM_LOG_DIR:-$state_dir/pm-cycles}"
 mkdir -p "$log_dir"
 out="$log_dir/$(date -u +%Y%m%dT%H%M%SZ).json"
 
-started_at="$(TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M')"
+started_at="$(now_jst)"
 started=$SECONDS
 status=0
-claude -p "/pm-cycle 実行方法=${runner}" \
-  --permission-mode auto \
-  --permission-prompts none \
-  --max-budget-usd "$budget" \
-  --output-format json >"$out" || status=$?
+# ロックのファイル記述子（9）は Claude に渡さない。Claude が残した子プロセスがロックを持ち続けると、
+# 以後のサイクルが「前のサイクルが動いている」と見なされて起動しなくなるため。
+timeout --kill-after=5m "$cycle_timeout" \
+  claude -p "/pm-cycle 実行方法=${runner}" \
+    --permission-mode auto \
+    --permission-prompts none \
+    --max-budget-usd "$budget" \
+    --output-format json >"$out" 9>&- || status=$?
 elapsed_min=$(( (SECONDS - started) / 60 ))
 
 # JSON の duration_ms は最後の応答の時間だけなので、所要時間はこのスクリプトで測る。
 # 成功か失敗かは is_error で判定する（ログイン切れでも subtype が success になることがあるため）。
-result="不明"; cost="不明"; api_min="不明"
-if jq -e . "$out" >/dev/null 2>&1; then
+result="不明"; cost="不明"; api_min="不明"; next=""
+if (( status == 124 || status == 137 )); then
+  result="失敗（時間の上限 ${cycle_timeout} を超えた）"
+  echo "時間の上限（${cycle_timeout}）を超えたため、止めました（所要 ${elapsed_min}分）。"
+elif jq -e . "$out" >/dev/null 2>&1; then
   result="$(jq -r 'if .is_error then (if (.subtype // "") == "success" or (.subtype // "") == "" then "失敗" else "失敗（\(.subtype)）" end) else "成功" end' "$out")"
   cost="$(jq -r 'if .total_cost_usd == null then "不明" else ((.total_cost_usd * 100 | round) / 100 | tostring) end' "$out")"
   api_min="$(jq -r '((.duration_api_ms // 0) / 60000) | floor' "$out")"
   echo "結果: ${result}  使用量の概算: \$${cost}  所要（実時間）: ${elapsed_min}分  API時間の合計: ${api_min}分"
   jq -r '.result // empty' "$out"
+  # PMは最終出力の最後に NEXT_CYCLE=continue か NEXT_CYCLE=idle を書く（.claude/skills/pm-cycle/SKILL.md）
+  next="$(jq -r '.result // ""' "$out" | grep -oE 'NEXT_CYCLE=(continue|idle)' | tail -n 1 | cut -d= -f2)"
 else
   result="失敗（結果を読めない、終了コード ${status}）"
   echo "実行結果をJSONとして読めませんでした（終了コード ${status}、所要 ${elapsed_min}分）。"
 fi
+if (( status != 0 )) && [[ "$result" == "成功" ]]; then
+  result="失敗（終了コード ${status}）"
+fi
 echo "実行記録: $out"
+
+# 終わった時点の使用量も記録する（上限の既定値を、実際の消費量から見直せるようにするため）
+end_kv="$(scripts/usage-check.sh --kv)"
+end_5h="$(pct_text "$end_kv" five_hour_pct)"
+end_7d="$(pct_text "$end_kv" seven_day_pct)"
 
 # 使用量と所要時間を docs/status/run-costs.md に残す（PMは自分の使用量を知らないため、ここで記録する）。
 # main にいて、最新にでき、手元に未プッシュのコミットがないときだけ、このファイルだけをコミットしてプッシュする。
@@ -78,8 +131,9 @@ elif ! git pull -q --ff-only origin main; then
 elif [[ -n "$(git rev-list origin/main..HEAD)" ]]; then
   echo "手元の main に未プッシュのコミットがあるため、${record} には記録していません（巻き込んで送らないため）。"
 else
-  printf '| %s | %s | %s | %s | %s分 | %s分 |\n' \
-    "$started_at" "$runner" "$result" "$cost" "$elapsed_min" "$api_min" >>"$record"
+  printf '| %s | %s | %s | %s | %s分 | %s分 | %s→%s | %s→%s |\n' \
+    "$started_at" "$runner" "$result" "$cost" "$elapsed_min" "$api_min" \
+    "$start_5h" "$end_5h" "$start_7d" "$end_7d" >>"$record"
   if git add "$record" \
     && git commit -q -m "PMの定例サイクルの使用量と所要時間を記録する" -m "Co-Authored-By: Claude <noreply@anthropic.com>" -- "$record" \
     && git push -q origin main; then
@@ -89,4 +143,12 @@ else
   fi
 fi
 
-exit "$status"
+if [[ "$result" != "成功" ]]; then
+  exit 1
+fi
+if [[ "$next" == "continue" ]]; then
+  echo "PMの判断：次の周をすぐ始めてよい。"
+  exit 0
+fi
+echo "PMの判断：今は進められる作業がない（${next:-判断が書かれていない}）。"
+exit 10

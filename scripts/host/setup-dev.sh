@@ -106,7 +106,7 @@ export DOTNET_NOLOGO=1
 EOF
 fi
 
-step "時刻帯（PMの定時起動を日本時間で決めるため）"
+step "時刻帯（記録やログの時刻を日本時間で出すため）"
 sudo timedatectl set-timezone Asia/Tokyo
 
 step "リポジトリの git の設定（このリポジトリだけに設定）"

@@ -2,7 +2,7 @@
 
 自律開発（Claude Code の PMと担当）と、GitHub Actions のセルフホストランナーを、オーナーの Windows 11 Home 端末の上の Linux 仮想マシンで動かすための手順。方針と理由は ADR-0010 にある。
 
-この手順は、実機ではまだ試していない。うまくいかないときは、手順7の後に仮想マシンの中で Claude Code（`claude`）を起動し、この文書を読ませて一緒に進めると早い。
+この手順は、2026-12-01 に仮想マシン `zero-vm` で最後まで通した。Windows の再起動の後に仮想マシンが自動で起動するか（手順14）だけは、まだ確かめていない。うまくいかないときは、手順7の後に仮想マシンの中で Claude Code（`claude`）を起動し、この文書を読ませて一緒に進めると早い。
 
 ## 出来上がる構成
 
@@ -11,7 +11,7 @@ Windows 11 Home 端末
  └ VMware Workstation Pro
      └ 仮想マシン：Ubuntu Server 24.04 LTS（Windows とはファイルもクリップボードも共有しない）
          ├ ユーザー zero    ：Claude Code（PMと担当）、リポジトリ ~/ZERO、開発用DB（Docker）
-         │                    PMの定例サイクルは systemd のタイマーで毎日 9時・15時・21時
+         │                    PMの定例サイクルは systemd のサービスで、使用量を見張りながら続けて回す
          ├ ユーザー ghrunner：GitHub Actions のランナー3台（systemd のサービス）
          └ Docker Engine
 ```
@@ -35,7 +35,7 @@ VMware Workstation Pro で新しい仮想マシンを作り、手順2の ISO か
 - CPU：8コア、メモリ：24GB、ディスク：200GB（必要に応じて増やす）
 - ネットワーク：NAT
 - 作った後の設定（仮想マシンの設定 → オプション）：共有フォルダを使わない。ゲストの分離で、ドラッグ＆ドロップとコピー＆ペーストを切る
-- 仮想マシンの `.vmx` ファイルに `rtc.diffFromUTC = "0"` の1行を足す（仮想マシンを止めてから）。VMware は既定で日本時間を仮想マシンの時計に渡すが、Ubuntu はそれを世界標準時として読むため、起動直後の時刻が9時間進む。そのままだと、PMの定時起動が「時刻を過ぎた」と見なして、起動のたびに余計に1回動きうる
+- 仮想マシンの `.vmx` ファイルに `rtc.diffFromUTC = "0"` の1行を足す（仮想マシンを止めてから）。VMware は既定で日本時間を仮想マシンの時計に渡すが、Ubuntu はそれを世界標準時として読むため、起動直後の時刻が9時間進む。そのままだと、記録の時刻がずれ、使用量の上限で区切ったときに枠のリセットまで待つ時間の計算もずれる
 
 ### 4. Ubuntu Server を入れる
 
@@ -90,7 +90,13 @@ read -rsp "トークン: " t && (umask 077 && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s
 
 無人の Linux にはキーチェーンがないため、読み取り権限を本人だけにしたファイルに置く。正本は 1Password にある。
 
-続けて、一度だけ `cd ~/ZERO && claude` で対話の画面を開き、このフォルダを信頼するかの確認に「はい」と答えて終える（`/exit`）。答えないままだと、無人の実行で `.claude/settings.json` の許可の一覧が無視され、PMが余計に止まる。
+続けて、一度だけ対話の画面を開き、このフォルダを信頼するかの確認に「はい」と答えて終える（`/exit`）。答えないままだと、無人の実行で `.claude/settings.json` の許可の一覧が無視され、PMが余計に止まる。開くときは、次のように、上で置いたトークンを先に読み込む。
+
+```bash
+cd ~/ZERO && (set -a && . ~/.config/zero/claude.env && set +a && claude)
+```
+
+トークンを読み込まずに開くとログインを求められ、そこで `/login` すると、トークンとは別の長く使える資格情報が `~/.claude/.credentials.json` に増えてしまう。
 
 ### 9. 動作を確かめる
 
@@ -125,13 +131,42 @@ Settings → Actions → Runners で、3台が Idle（待機中）になって�
 
 次にPRが出たとき、GitHub の Actions の画面でランナーの名前（`<仮想マシン名>-1` など）が出れば、切り替わっている。
 
-### 13. PMの定時起動を登録する
+### 13. PMの連続運転を登録する
+
+先に、使用量を読めることを確かめる。5時間枠と週間枠の使用率が出て、最後に「判定：続行」と出ればよい。
 
 ```bash
-~/ZERO/scripts/host/install-pm-timer.sh
+~/ZERO/scripts/usage-check.sh
 ```
 
-毎日 9時・15時・21時に、PMの定例サイクルが起動する。時刻を変えるときは `~/ZERO/scripts/host/install-pm-timer.sh "*-*-* 08,20:00:00"` のように実行し直す。最初の1回は、手で `~/ZERO/scripts/pm-cycle.sh` を実行して確かめるとよい。
+続けて、PMの定例サイクルを続けて回すサービス（`zero-pm-loop`）を登録する。何度実行してもよい。以前の定時起動（`zero-pm-cycle.timer`）が残っていれば、止めて消す。
+
+```bash
+~/ZERO/scripts/host/install-pm-loop.sh
+```
+
+仮想マシンの起動時から動き、1周終わるたびに次の周を起動する（ADR-0011）。異常終了したら5分後に起動し直す。次のときは待つ。
+
+| 場合 | 待ち方 | 待ち時間を変える環境変数（秒） |
+| --- | --- | --- |
+| 使用量が上限に近い（区切る） | 上限を超えた枠のリセット時刻の5分後まで | `ZERO_LOOP_RESET_MARGIN_SEC`（リセット後の余裕、既定 300） |
+| 使用量を測れない | 10分 | `ZERO_LOOP_UNKNOWN_WAIT_SEC`（既定 600） |
+| PMが「今は進められる作業がない」とした | 20分 | `ZERO_LOOP_IDLE_WAIT_SEC`（既定 1200） |
+| 運転設定が「停止」 | 15分（Claude は起動しない） | `ZERO_LOOP_STOPPED_WAIT_SEC`（既定 900） |
+| 前のサイクルが動いている | 10分 | `ZERO_LOOP_BUSY_WAIT_SEC`（既定 600） |
+| サイクルが失敗した | 10分から、続けて失敗するたびに倍、3時間まで | `ZERO_LOOP_FAIL_WAIT_SEC`（既定 600）、`ZERO_LOOP_FAIL_WAIT_MAX_SEC`（既定 10800） |
+
+使用量の上限（新しい作業を始めてよい使用率）の既定は、5時間枠75%、週間枠90%。週間枠はオーナー自身が使う分（5%）を残すため低めにしている。1回のサイクルの時間の上限は3時間。上限や待ち時間を変えるときは、`~/.config/zero/pm.env` に書く（なければ作る）。次の周から効き、サービスの起動し直しは要らない。
+
+```bash
+# ~/.config/zero/pm.env の例
+ZERO_USAGE_LIMIT_5H=75     # 5時間枠の上限（%）
+ZERO_USAGE_LIMIT_7D=90     # 週間枠の上限（%）
+ZERO_LOOP_IDLE_WAIT_SEC=1200
+ZERO_PM_TIMEOUT=3h         # 1回のサイクルの時間の上限
+```
+
+動いているかは `systemctl status zero-pm-loop.service`、記録は `journalctl -u zero-pm-loop.service -f` で見る。
 
 ### 14. Windows の再起動の後に、仮想マシンを自動で起動する（任意）
 
@@ -145,7 +180,7 @@ Windows の更新などで再起動すると、仮想マシンは止まったま
 
 ## 止め方・戻し方
 
-- PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。または `sudo systemctl disable --now zero-pm-cycle.timer`
+- PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルも途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
 - CIを GitHub のホストランナーに戻す（仮想マシンが使えないとき）：リポジトリ変数 `CI_RUNS_ON` を消す（GitHub の画面か、オーナーのアカウントで `gh variable delete CI_RUNS_ON --repo taiki510/ZERO`）。ホストランナーは無料枠（月2,000分）を消費する
 
 ## 作り直し方（乗っ取りを疑うとき）
@@ -156,12 +191,13 @@ Windows の更新などで再起動すると、仮想マシンは止まったま
 2. GitHub で、エージェント用のトークンを削除する。Claude のトークンも無効にする（`claude setup-token` で作ったトークンを無効にする方法は【要確認】。新しいトークンを作るだけでは、古いものが有効なまま残るおそれがある）
 3. Settings → Actions → Runners で、登録済みのランナーをすべて削除する
 4. 仮想マシンを手順10のスナップショット（ランナー登録前）に戻す
-5. 手順5（新しいトークンを作る）、`gh auth login --with-token` での再ログイン、手順8（Claude のトークン）、手順11（ランナー）、手順12（CIの切り替え）、手順13（PMの定時起動）をやり直す
+5. 手順5（新しいトークンを作る）、`gh auth login --with-token` での再ログイン、手順8（Claude のトークン）、手順11（ランナー）、手順12（CIの切り替え）、手順13（PMの連続運転）をやり直す
 
 ## 保守サイクルで確かめること
 
 - ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）
-- PMの定時起動の記録（`journalctl -u zero-pm-cycle.service --since today`）
+- PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）
+- `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。1サイクルの消費が上限の余裕（5時間枠25%、週間枠10%）を超えていたら、上限の既定値の見直しをPMに提案する
 - ディスクの使用量（`docker system df`。溜まっていたら `docker system prune`）
 - GitHub のトークンと Claude のトークンの有効期限
 - VMware Workstation Pro が最新か（Windows 側の作業なのでオーナーが確かめる。PMは月に1回、週次報告で確認を促す）。仮想マシンを境界にしている以上、仮想化ソフトの更新も守りの一部になる
