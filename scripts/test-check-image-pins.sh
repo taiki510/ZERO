@@ -112,12 +112,14 @@ raw "docker run の引数（>- の折り返し）でダイジェストがない�
   $'jobs:\n  a:\n    steps:\n      - run: >-\n          docker run --rm -v "$PWD:/repo"\n          zricethezav/gitleaks:v8.30.1\n          git .'
 raw "1行の run: docker run でダイジェストがないと落ちる" 1 "docker のコマンドのイメージが$not_pinned" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: docker run --rm alpine:3 true'
-raw "run: | の中の docker pull でダイジェストがないと落ちる（次の行の固定した参照で隠れない）" 1 "docker のコマンドのイメージが$not_pinned: docker pull alpine:3" "$compose_ok" \
+raw "run: | の中の docker pull でダイジェストがないと落ちる（次の行の固定した参照で隠れない）" 1 "ci.yml:5 の docker のコマンドのイメージが$not_pinned: alpine:3" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: |\n          docker pull alpine:3\n          docker run --rm '"$gl"$' version'
 raw "run: | の中の行末 \\ でつないだ docker run は1つのコマンドとして読む" 0 "" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: |\n          docker run --rm \\\n            -w /repo \\\n            '"$gl"$' version\n          echo done'
-raw "docker container run / docker image pull / docker create も読む" 1 "docker image pull alpine:3" "$compose_ok" \
-  $'jobs:\n  a:\n    steps:\n      - run: |\n          docker container run --rm alpine:3 true\n          docker image pull alpine:3\n          docker create alpine:3'
+three_cmds=$'jobs:\n  a:\n    steps:\n      - run: |\n          docker container run --rm alpine:3 true\n          docker image pull alpine:3\n          docker create alpine:3'
+raw "docker container run も読む" 1 "ci.yml:5 の docker のコマンドのイメージが$not_pinned: alpine:3" "$compose_ok" "$three_cmds"
+raw "docker image pull も読む" 1 "ci.yml:6 の docker のコマンドのイメージが$not_pinned: alpine:3" "$compose_ok" "$three_cmds"
+raw "docker create も読む" 1 "ci.yml:7 の docker のコマンドのイメージが$not_pinned: alpine:3" "$compose_ok" "$three_cmds"
 raw "docker run で CIの中で作るイメージは通る" 0 "" "$compose_ok" \
   $'jobs:\n  a:\n    steps:\n      - run: docker run --rm "zero:ci-${{ github.run_id }}" --version'
 raw "docker build・docker image rm・docker compose run は対象外" 0 "" "$compose_ok" \
@@ -125,8 +127,83 @@ raw "docker build・docker image rm・docker compose run は対象外" 0 "" "$co
 raw "コメントの中の固定した参照も compose.yaml との一致を確かめる" 1 "$mismatch: redis:8@$d1" "$compose_ok" \
   $'# 例: redis:8@'"$d1"$'\njobs:\n  a:\n    steps:\n      - run: true'
 
+# --- 値のない container:（PR #49 のレビューの必須）---
+cannot_read="イメージの値を読めません"
+raw "値のない container: の次の行に短縮形を書くと落ちる" 1 "ci.yml:3 の$cannot_read" "$compose_ok" \
+  $'jobs:\n  a:\n    container:\n      postgres:18\n    steps:\n      - run: true'
+raw "値のない container: の下に image: がないと落ちる" 1 "ci.yml:3 の$cannot_read" "$compose_ok" \
+  $'jobs:\n  a:\n    container:\n      options: --cpus 1\n    steps:\n      - run: true'
+raw "値のない container: がファイルの最後で終わると落ちる" 1 "ci.yml:3 の$cannot_read" "$compose_ok" \
+  $'jobs:\n  a:\n    container:'
+raw "値のない container: の下の image: が compose.yaml と同じ参照なら通る" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    container:\n      image: '"$db"$'\n      options: --cpus 1\n    steps:\n      - run: true'
+raw "ジョブの名前の container: はキーとして扱わない" 0 "" "$compose_ok" \
+  $'jobs:\n  container:\n    runs-on: x\n    steps:\n      - run: true'
+raw "サービスの名前の image: はキーとして扱わない" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    services:\n      image:\n        image: '"$db"$'\n    steps:\n      - run: true'
+
+# --- YAML の別の書き方（PR #49 のレビューの推奨）：読むか、読めなければ落とす ---
+raw "引用符で包んだキー（\"container\":）も読む" 1 "$not_pinned: postgres:18" "$compose_ok" \
+  $'jobs:\n  a:\n    "container": postgres:18\n    steps:\n      - run: true'
+raw "引用符で包んだキー（\x27image\x27:）も読む" 1 "$not_pinned: postgres:18" "$compose_ok" \
+  $'jobs:\n  a:\n    services:\n      pg:\n        \x27image\x27: postgres:18'
+raw "コロンの前に空白があるキー（image :）も読む" 1 "$not_pinned: postgres:18" "$compose_ok" \
+  $'jobs:\n  a:\n    services:\n      pg:\n        image : postgres:18'
+raw "フロー形式の services（{image: x}）は読めないので落ちる" 1 "ci.yml:3 にイメージの指定らしい書き方がありますが" "$compose_ok" \
+  $'jobs:\n  a:\n    services: {pg: {image: postgres:18}}'
+raw "複数行に分けたフロー形式も読めないので落ちる" 1 "イメージの指定らしい書き方がありますが" "$compose_ok" \
+  $'jobs:\n  a:\n    services: {pg:\n      {image: postgres:18}}'
+raw "値を次の行に書いた uses: docker:// は読めないので落ちる" 1 "ci.yml:5 にイメージの指定らしい書き方がありますが" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - uses:\n          docker://alpine:3'
+raw "ブロック（>-）に書いた uses: docker:// は読めないので落ちる" 1 "ci.yml:5 にイメージの指定らしい書き方がありますが" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - uses: >-\n          docker://alpine:3'
+raw "引用符で包んだキーの uses: docker:// も読む" 1 "$not_pinned: alpine:3" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - "uses": docker://alpine:3'
+raw "中身のないブロックの後の image: を読み落とさない" 1 "$not_pinned: postgres:18" "$compose_ok" \
+  $'jobs:\n  a:\n    services:\n      pg:\n        env: |\n        image: postgres:18'
+raw "アンカー付きの値のないキーの下の image: も読む（同じ参照なら通る）" 0 "" "$compose_ok" \
+  $'x-pg: &pg\n  image: '"$db"$'\njobs:\n  a:\n    steps:\n      - run: true'
+
+# --- docker のコマンドの別の書き方（PR #49 のレビューの推奨）---
+docker_np="docker のコマンドのイメージが$not_pinned: alpine:3"
+raw "docker の全体のオプション（--log-level）をはさんでも読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker --log-level error run alpine:3'
+raw "docker の全体のオプション（-H）をはさんでも読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker -H unix:///x run alpine:3'
+raw "知らない全体のオプションは解析できないので落ちる" 1 "イメージの引数を決められません: docker の全体のオプション --unknown" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker --unknown x run alpine:3'
+raw "知らない run のオプションは解析できないので落ちる" 1 "イメージの引数を決められません: オプション --unknown" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker run --unknown x '"$gl"
+raw "ブロック記号なしの複数行の値の docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker\n          run alpine:3'
+raw "引用符の複数行の値の docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: "docker\n          run alpine:3"'
+raw "「-」の下の複数行の docker run も読む" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - docker\n        run alpine:3'
+raw "コマンドの別の引数に固定した参照があっても、イメージの引数がタグだけなら落ちる" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker run --rm alpine:3 echo '"$gl"
+raw "対象外は完全一致：イメージの後ろの引数に zero:ci-\${{ github.run_id }} があっても落ちる" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker run --rm alpine:3 zero:ci-${{ github.run_id }}'
+raw "対象外は完全一致：-e の値に zero:ci-\${{ github.run_id }} があっても落ちる" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker run -e X=zero:ci-${{ github.run_id }} alpine:3'
+raw "対象外は完全一致：&& でつないだ別の docker run は別に確かめる" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker run --rm "zero:ci-${{ github.run_id }}" --version && docker run alpine:3'
+raw "シェルのコメントの行末の \\ で次の行の docker run を隠せない" 1 "ci.yml:6 の $docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          # memo \\\n          docker run alpine:3'
+raw "引用符の中の # で後ろの docker run を隠せない" 1 "$docker_np" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: |\n          echo "a #b"; docker run alpine:3'
+raw "変数で渡すイメージは落ちる" 1 "docker のコマンドのイメージが$not_pinned: \$IMG" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker run --rm "$IMG"'
+raw "イメージの引数のない docker run は落ちる" 1 "docker のコマンドの$cannot_read" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: docker run --rm'
+raw "-it のまとめ書きと --opt=値 を読み飛ばして同じ参照なら通る" 0 "" "$compose_ok" \
+  $'jobs:\n  a:\n    steps:\n      - run: sudo docker run -it --rm=true --network=none -v "$PWD:/repo" -- '"$gl"$' git .'
+
 # --- compose.yaml の読み取り ---
 raw "compose.yaml からイメージを1つも読めないと落ちる" 1 "1つも読めません" "services: {}" \
+  $'jobs:\n  a:\n    steps:\n      - run: true'
+raw "compose.yaml のフロー形式のイメージは読めないので落ちる" 1 "compose.yaml:10 にイメージの指定らしい書き方がありますが" \
+  "$(compose_of "$db")"$'\nx-other: {image: alpine:3}' \
   $'jobs:\n  a:\n    steps:\n      - run: true'
 
 # --- リポジトリの実物 ---
