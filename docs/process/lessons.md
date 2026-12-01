@@ -11,7 +11,10 @@
 
 ## 関門
 
-- EF Core が生成する移行の `*.Designer.cs` は先頭に `#pragma warning disable 612, 618` を含み、`gate-guard` が警告抑制として検知する。#19 で直るまでは、生成ファイルからこの1行を消して通す（PR #14 の方法）。
+- EF Core が生成する移行の `*.Designer.cs` は先頭に `#pragma warning disable 612, 618` を含み、`gate-guard` が警告抑制として検知する。#19（PR #32）が取り込まれるまでは、生成ファイルからこの1行を消して通す（PR #14 の方法）。
+- 「〜をすべて固定・検知する」とうたう検査は、別の書き方（`container:` の短縮形、`docker run` の引数、`${{ }}` の式、`.gitattributes` の `-diff`）で素通りしないか、出す前に試験で一度落として確かめる（PR #32・#33）。
+- `git diff` の出力を検査する関門は `.gitattributes` や NUL 文字で行が隠される。`--text` を付け、`.gitattributes` も関門の一覧に入れる。`cmd | grep || true` は前段の失敗まで握りつぶすので使わない。
+- `タグ@ダイジェスト` で固定したイメージは、版が同じでも作り直しのたびに Dependabot のPRが来る。運用の負担は作り直しの頻度で見積もる。
 
 ## 作業コピーの片付け
 
