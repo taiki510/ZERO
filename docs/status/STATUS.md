@@ -26,7 +26,7 @@ M0（開発基盤の立ち上げ）と M1（調査と要求の整理）を並行
 ## 進行中
 
 - 取り込み済み：#42（#36）、#43（#8 非機能要求）、#44（#10 業務要求 v0.1）。調査報告・要求がそろい、M1 は確認事項の一覧を残すのみ
-- PR #49（#35 画像固定検査）：code-reviewer と security-reviewer のレビュー中
+- PR #49（#35 画像固定検査）：code-reviewer は要修正、修正を c6c23f2 でプッシュ済み。code-reviewer と security-reviewer の再レビュー待ち（次の周）。承認後に gate-change-approved を付けて取り込む
 - PR #48（#46 関門を比較元の版で動かす）：レビュー待ち（code-reviewer と security-reviewer。起動数の上限のため次の周）
 - PR #51（M1 の確認事項の一覧 OQ-01〜22 と M2・M3 のチケット案）：レビュー待ち（clinical-safety-reviewer と architect。次の周）。承認後に判断待ちの起票案9件を起票し、M2・M3 のチケットを起こす
 - PR #40（#39 統率の仕組みの穴、オーナー作成）：PMは触らない
