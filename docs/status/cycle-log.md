@@ -14,3 +14,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | #42（#36） | devops（#42）、analyst×2（#43・#44）、code-reviewer・security-reviewer（#42）、clinical-safety-reviewer・architect（#43） | なし | run-costs.md | #43 は臨床安全が要修正（1点）、#44 は修正中。起動数の上限に達した。#46・#47 を起票。作業コピー2つに未コミットの変更が残り消せていない |
 | 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | #43（#8）、#44（#10） | analyst（M1 確認事項の一覧）、devops×2（#35・#46） | なし（一覧のPRで起票案が出る） | run-costs.md | #43・#44 の再レビューは承認。#44 は古い比較元で gate-guard が落ちたためブランチを更新して通した。作業コピー4つが staged の変更で消せていない |
 | 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | #48（#46）、#49（#35） | code-reviewer×2、security-reviewer×2、clinical-safety-reviewer、architect（#51） | なし | run-costs.md | #51 は設計が要修正（設定の持ち方のチケット不足、T-10 の先行に T-02）。起動数の上限6に達したため修正は次の周。推奨指摘は #53 に起票。作業コピーの一部は消せず残っている |
+| 2026-12-01 | ヘッドレス（scripts/pm-cycle.sh） | なし | analyst（#51 の修正）、devops×2（#53・#38） | なし | run-costs.md | 3人とも約1.5時間たってもコミット・PRが出ず、待ち切れずに終えた。次の周で確認して起動し直す |
