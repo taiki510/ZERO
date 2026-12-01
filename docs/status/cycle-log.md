@@ -32,3 +32,5 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | なし | code・security・clinical-safety（#111、#112 各1回） | なし | run-costs.md | #111・#112 とも要修正（#112 の clinical は承認）。起動数の上限で修正は次の周。CIの結果は権限不足で読めない |
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #111（#93） | developer（#111・#112 修正、opus）、qa（#105 の独立の受入試験）、code・security・clinical-safety（#111 再レビュー） | なし | run-costs.md | #111 は全員承認で取り込み。#112 は修正済み・再レビュー待ち（起動数の上限）。#112 の Gate guard は qa の #pragma で失敗中。#83・#88 に申し送りをコメント |
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #112（#105） | code・security・clinical-safety（#112 再再レビュー）、qa（#112 の修正、#83 の受入テスト先行） | なし | run-costs.md | #112 の Gate guard は古い失敗をラベルで再実行し通過。#83 は PR #115（ドラフト）に受入テストがそろい、developer は次の周（起動数の上限） |
+| 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #118（#116 main のCI修復） | devops（#116）、developer（#83、opus）、code・security（#118） | なし | run-costs.md | #83 は PR #115 に実装がそろいレビュー待ち。使用量（5時間枠）で区切りレビューは次の周。残った作業コピーは未コミットの変更があれば `--force` なしで残す |
+| 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #115（#83）、#40 | devops（#115 に main 取り込み）、code・security（#40）、code・security・clinical-safety（#115） | なし | run-costs.md | #115・#40 とも全レビューが要修正。修正は次の周（起動数の上限）。#115 は main 取り込み後CI成功 |

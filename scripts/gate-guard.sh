@@ -192,6 +192,9 @@ detect "$work/added" "" '\b(it|test|describe)\.(skip|todo)\(|\bx(it|describe)\('
 # C# の前処理指令は # の後や語の間に空白を置ける（「# pragma  warning disable」も有効）
 detect "$work/added" "" '#[[:space:]]*pragma[[:space:]]+warning[[:space:]]+disable|SuppressMessage|NoWarn|oxlint-disable|@ts-(ignore|expect-error)' "警告・型検査を抑制する記述を追加"
 detect "$work/added" "" '#[[:space:]]*nullable[[:space:]]+disable' "null 許容の検査を切る記述（#nullable disable）を追加"
+# gitleaks は「gitleaks:allow」を含む行を検査しない（設定ファイルを通さずに秘密情報の検査を外せる）。
+# 設定ファイル（.gitleaks.toml・.gitleaksignore）は protected-paths.regex で検知する。大文字小文字は区別しない（厳しい側）。
+detect "$work/added" "-i" 'gitleaks:allow' "秘密情報の検査を外す記述（gitleaks:allow）を追加"
 # MSBuild のファイルで、警告・解析・null 許容の強さを決める設定に触れる行。値が何でも検知する
 # （false や disable だけでなく、$(変数) を介した書き方もあるため）。名前は大文字小文字を区別しない。
 # Import・ImportDirectoryBuildProps・CustomBefore/AfterMicrosoft* なども含める。対象外の拡張子の
