@@ -184,7 +184,9 @@ G config --unset diff.fake.textconv
 G config --unset diff.fake.command
 begin
 printf 'ok\0\n%s\n' "$P" >"$T/repo/src_nul.cs"
-finish "NUL 文字を含むファイル（バイナリ扱い）の抑制も検知する" 1 false
+# 以下の4件は NUL の検知だけで終了コード1になる。#pragma・#nullable の検査が働くかは確かめていない
+# （--text が要ることは、NUL を含まない .gitattributes の -diff の試験が確かめる）。
+finish "NUL 文字を含むファイル（バイナリ扱い）は、NUL の検知で止める" 1 false
 # utf16le <文字列>：BOM 付きの UTF-16LE で出す（ASCII だけを想定。iconv に頼らない）
 utf16le() {
   local s="$1" i
@@ -196,15 +198,20 @@ utf16le() {
 begin
 mkdir -p "$T/repo/src/Zero.Api"
 utf16le $'#pragma warning disable CS8602\n' >"$T/repo/src/Zero.Api/Utf16.cs"
-finish "UTF-16 で保存した .cs の #pragma warning disable も検知する" 1 false
+finish "UTF-16 で保存した .cs の #pragma warning disable は、NUL の検知で止める" 1 false
 begin
 mkdir -p "$T/repo/src/Zero.Api"
 utf16le $'#nullable disable\n' >"$T/repo/src/Zero.Api/Utf16.cs"
-finish "UTF-16 で保存した .cs の #nullable disable も検知する" 1 false
+finish "UTF-16 で保存した .cs の #nullable disable は、NUL の検知で止める" 1 false
 begin
 mkdir -p "$T/repo/src/Modules/Zero.Modules.Sample/Migrations"
 utf16le $'#nullable disable\n' >"$T/repo/$mig/20261201000000_Init.cs"
-finish "UTF-16 で保存した移行ファイルは、例外に当てはめずに検知する（厳しい側）" 1 false
+finish "UTF-16 で保存した移行ファイルは、例外に当てはめず NUL の検知で止める（厳しい側）" 1 false
+# 画像やフォントなどのバイナリのファイルも追加行に NUL を含むので検知する（ラベルで通す。#42 のレビュー）。
+begin
+mkdir -p "$T/repo/web/public"
+printf '\x89PNG\r\n\x1a\n\0\0\0\rIHDR' >"$T/repo/web/public/favicon.png"
+finish "バイナリのファイル（PNG）を足すと、関門のファイルに触れなくても検知する" 1 false
 
 echo "== #nullable disable（#36） =="
 begin
