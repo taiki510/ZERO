@@ -1,45 +1,66 @@
-// 離席時の自動ロックの画面（NFR-012 の画面側、#93）。
+// 離席時の自動ロックの画面（NFR-012 の画面側、#93・#83）。
 //
 // ロック中は業務画面を描かない（患者情報を画面から消す。NFR-012 の1）。この画面の中では、キー入力や
-// マウスでは解けず、再認証が成功すると業務画面に戻る。別の利用者に替わるときは、前の利用者の画面の
-// 状態を引き継がず、ログイン画面から始める（NFR-012 の3）。
-//
-// 限界：ロックは画面のメモリの中の状態だけで、サーバーのセッションは有効なまま。ページの再読み込みや
-// 別のタブで開き直すと、起動時のセッションの問い合わせが通り、再認証なしで業務画面に戻る。
-// 「別の利用者でログインする」も、いまは画面の状態を捨てるだけで、サーバーのセッションを終わらせない。
-// ロックの強制はサーバー（#83）で行う。#83 に渡す事項は docs/specs/web-shell.md 3節。
+// マウスでは解けず、ロックした利用者の再認証（パスワードとワンタイムコード）が成功すると業務画面に戻る。
+// ロックの強制はサーバーのセッションにある（#83）。再読み込みや別のタブで開き直しても、サーバーがロック中と答えるので
+// この画面に戻る（docs/specs/web-shell.md 2.1節、authentication.md 3.3節）。
+// 「別の利用者でログインする」はログアウトのAPIでサーバーのセッションを終えてからログイン画面に移る（NFR-012 の3）。
+// 終えたことを確かめられなければ、ログイン画面に移らずに知らせる。
 import { useRef, useState, type FormEvent } from 'react'
-import { login, UnauthorizedError, type Session } from '../auth/session'
+import { login, UnauthorizedError, type PendingUser, type Session } from '../auth/session'
 import { loginFailedMessage, loginUnavailableMessage } from './LoginScreen'
 
+export const switchUserFailedMessage = 'ログアウトできませんでした。もう一度押してください。'
+
 type Props = {
-  /** ロックした利用者。再認証はこの利用者IDで行う。 */
-  session: Session
+  /** ロックした利用者。再認証はこの利用者IDと医療機関コードで行う。 */
+  user: PendingUser & { readonly displayName?: string }
   onUnlocked: (session: Session) => void
-  onSwitchUser: () => void
+  /** サーバーのセッションを終える。失敗したら例外にする（ログイン画面に移らない）。 */
+  onSwitchUser: () => Promise<void>
 }
 
-export function LockScreen({ session, onUnlocked, onSwitchUser }: Props) {
+export function LockScreen({ user, onUnlocked, onSwitchUser }: Props) {
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
+  const [tenantCode, setTenantCode] = useState(user.tenantCode ?? '')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   // 二重送信を防ぐ。state は次の描画まで変わらないので、同じ描画のうちに続けて送られても止まるよう ref でも持つ。
-  // 誤ったパスワードが二重に送られると、失敗が続いたときのロック（NFR-003）の数え方が1回の操作で2つ進むため。
+  // 誤ったパスワードが二重に送られると、失敗が続いたときのロック（NFR-005）の数え方が1回の操作で2つ進むため。
   const inFlight = useRef(false)
+  // 「別の利用者でログインする」の二度押しで、ログアウトのAPIを二度呼ばない。
+  const switching = useRef(false)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (inFlight.current) return
+    if (inFlight.current || switching.current) return
     inFlight.current = true
     setSubmitting(true)
     setError(null)
     const entered = password
+    const enteredCode = code
     setPassword('')
+    setCode('')
     try {
-      onUnlocked(await login(session.userId, entered))
+      onUnlocked(await login({ tenantCode, userId: user.userId, password: entered, secondFactorCode: enteredCode }))
     } catch (e: unknown) {
       setError(e instanceof UnauthorizedError ? loginFailedMessage : loginUnavailableMessage)
       inFlight.current = false
+      setSubmitting(false)
+    }
+  }
+
+  async function handleSwitchUser() {
+    if (switching.current || inFlight.current) return
+    switching.current = true
+    setSubmitting(true)
+    setError(null)
+    try {
+      await onSwitchUser()
+    } catch {
+      setError(switchUserFailedMessage)
+      switching.current = false
       setSubmitting(false)
     }
   }
@@ -49,8 +70,22 @@ export function LockScreen({ session, onUnlocked, onSwitchUser }: Props) {
       <div role="dialog" aria-modal="true" aria-labelledby="lock-title">
         <h1 id="lock-title">画面ロック</h1>
         <p>一定の時間、操作がなかったため、画面をロックしました。続けるには再認証してください。</p>
-        <p>利用者：{session.displayName}（{session.userId}）</p>
+        <p>
+          利用者：{user.displayName !== undefined && user.displayName !== '' ? `${user.displayName}（${user.userId}）` : user.userId}
+        </p>
         <form onSubmit={(event) => void handleSubmit(event)}>
+          {user.tenantCode === undefined && (
+            <p>
+              <label htmlFor="lock-tenant-code">医療機関コード</label>
+              <input
+                id="lock-tenant-code"
+                name="organization"
+                autoComplete="organization"
+                value={tenantCode}
+                onChange={(event) => setTenantCode(event.target.value)}
+              />
+            </p>
+          )}
           <p>
             <label htmlFor="lock-password">パスワード</label>
             <input
@@ -63,13 +98,24 @@ export function LockScreen({ session, onUnlocked, onSwitchUser }: Props) {
               onChange={(event) => setPassword(event.target.value)}
             />
           </p>
+          <p>
+            <label htmlFor="lock-code">ワンタイムコード</label>
+            <input
+              id="lock-code"
+              name="one-time-code"
+              autoComplete="one-time-code"
+              inputMode="numeric"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+            />
+          </p>
           {error !== null && <p role="alert">{error}</p>}
           <button type="submit" disabled={submitting}>
             再認証
           </button>
         </form>
         <p>
-          <button type="button" onClick={onSwitchUser}>
+          <button type="button" onClick={() => void handleSwitchUser()}>
             別の利用者でログインする
           </button>
         </p>

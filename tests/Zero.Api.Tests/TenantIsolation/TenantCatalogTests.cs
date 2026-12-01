@@ -240,7 +240,13 @@ public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<Z
         Assert.True(notAllowed.Count == 0, "許可されていない SECURITY DEFINER の関数：" + string.Join(", ", notAllowed));
 
         // zero.tenant_id の既定値を与える設定（ALTER ROLE / DATABASE ... SET、関数の SET 句）がない。
-        var defaults = await ReadColumnAsync(owner, "SELECT unnest(setconfig) FROM pg_db_role_setting WHERE EXISTS (SELECT 1 FROM unnest(setconfig) s WHERE s LIKE 'zero.tenant_id%')");
+        // pg_db_role_setting はサーバー全体の目録なので、このDBに効くもの（DBを問わない設定と、このDBの設定）だけを見る。
+        // 他の試験が自分の使い捨てのDBに一時的に入れる設定（DatabaseRoleGuardConditionTests など）を拾って、並行に流すと落ちていた（#83 で直した）。
+        var defaults = await ReadColumnAsync(owner, """
+            SELECT unnest(setconfig) FROM pg_db_role_setting
+            WHERE setdatabase IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+              AND EXISTS (SELECT 1 FROM unnest(setconfig) s WHERE s LIKE 'zero.tenant_id%')
+            """);
         Assert.Empty(defaults);
         var inFunctions = await ReadColumnAsync(owner, "SELECT p.proname FROM pg_proc p WHERE EXISTS (SELECT 1 FROM unnest(coalesce(p.proconfig, '{}')) s WHERE s LIKE 'zero.tenant_id%')");
         Assert.Empty(inFunctions);

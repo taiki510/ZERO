@@ -1,5 +1,4 @@
-// ロックの強制をサーバーに置く画面側の受入テスト（#83、実装前）。web-shell.md 2.1・3節の必須事項1・2。
-// describe の名前の先頭 [Pending] は、実装前の受入テストの印（.NET 側の Trait("Status", "Pending") と同じ。CIで外すかはPMの指示）。
+// ロックの強制をサーバーに置く画面側の受入テスト（#83。qa が実装より先に書いた）。web-shell.md 2.1・3節の必須事項1・2。
 // サーバー側の中身（再読み込み・別のタブ・Cookie の持ち出しで業務画面に戻らないこと）は tests/Zero.Api.Tests/Auth/SessionLockTests.cs が確かめる。
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -55,7 +54,7 @@ async function lockByIdle() {
   })
 }
 
-describe('[Pending] #83 ロックをサーバーのセッションに持つ（画面側、NFR-012 の1）', () => {
+describe('#83 ロックをサーバーのセッションに持つ（画面側、NFR-012 の1）', () => {
   it('操作がないまま自動ロックの時間が過ぎると、サーバーにロックを知らせる（POST /api/auth/lock）', async () => {
     const calls = stubServer()
 
@@ -86,7 +85,7 @@ describe('[Pending] #83 ロックをサーバーのセッションに持つ（�
   })
 })
 
-describe('[Pending] #83 「別の利用者でログインする」はサーバーのセッションを終わらせる（NFR-012 の3）', () => {
+describe('#83 「別の利用者でログインする」はサーバーのセッションを終わらせる（NFR-012 の3）', () => {
   it('「別の利用者でログインする」を押すと、ログアウトのAPI（POST /api/auth/logout）を呼んでからログイン画面を出す', async () => {
     const calls = stubServer()
     await lockByIdle()

@@ -1,0 +1,273 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Zero.Kernel.Http;
+
+namespace Zero.Modules.Access;
+
+/// <summary>ログインの入口の目印（tenant-isolation.md 3.3節の2）。この入口では、ミドルウェアがいまの医療機関を設定しない。</summary>
+public sealed class LoginEntranceMetadata
+{
+    internal LoginEntranceMetadata()
+    {
+    }
+}
+
+/// <summary>
+/// セッションの無操作の時刻を進めないエンドポイントの目印（web-shell.md 3節の必須事項3）。
+/// セッションの確認・ロック・ログアウト・ログインと、存在しないAPIへの応答に付ける。
+/// </summary>
+public sealed class DoesNotExtendSessionMetadata
+{
+    public static readonly DoesNotExtendSessionMetadata Instance = new();
+
+    private DoesNotExtendSessionMetadata()
+    {
+    }
+}
+
+internal sealed record LoginRequest(string? TenantCode, string? UserId, string? Password, string? SecondFactorCode);
+
+internal sealed record ChangePasswordRequest(string? CurrentPassword, string? NewPassword);
+
+internal sealed record PasswordResetRequest(string? IdentityVerificationMethod);
+
+/// <summary>認証のAPI（docs/specs/authentication.md 7節）。</summary>
+internal static class AuthEndpoints
+{
+    public const string AdminPolicy = "zero.admin";
+    public const string SessionPolicy = "zero.session";
+    public const string PasswordChangePolicy = "zero.password_change";
+    public const string WorkspacePolicy = "zero.workspace";
+
+    /// <summary>偽造リクエスト対策：画面が読んでヘッダーで返すトークンの Cookie（HttpOnly でない）。</summary>
+    public const string RequestTokenCookie = "XSRF-TOKEN";
+
+    public const string RequestTokenHeader = "X-XSRF-TOKEN";
+
+    private const int IdentityVerificationMethodMaxLength = 200;
+
+    public static void Map(IEndpointRouteBuilder api)
+    {
+        var auth = api.MapGroup("/auth");
+        auth.MapGet("/session", GetSession).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);
+        auth.MapPost("/login", LoginAsync).AllowAnonymous().WithMetadata(new LoginEntranceMetadata(), DoesNotExtendSessionMetadata.Instance).AddEndpointFilter(ValidateAntiforgery);
+        auth.MapPost("/logout", LogoutAsync).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance).AddEndpointFilter(ValidateAntiforgery);
+        auth.MapPost("/lock", LockAsync).RequireAuthorization(SessionPolicy).WithMetadata(DoesNotExtendSessionMetadata.Instance).AddEndpointFilter(ValidateAntiforgery);
+        auth.MapPost("/password", ChangePasswordAsync).RequireAuthorization(PasswordChangePolicy).AddEndpointFilter(ValidateAntiforgery);
+        auth.MapPut("/second-factor/{userId}", EnrolSecondFactorAsync).RequireAuthorization(AdminPolicy).AddEndpointFilter(ValidateAntiforgery);
+        auth.MapDelete("/second-factor/{userId}", RemoveSecondFactorAsync).RequireAuthorization(AdminPolicy).AddEndpointFilter(ValidateAntiforgery);
+        api.MapPost("/admin/users/{userId}/password-reset", ResetPasswordAsync).RequireAuthorization(AdminPolicy).AddEndpointFilter(ValidateAntiforgery);
+    }
+
+    // ---- 偽造リクエスト対策（ADR-0005。ログインの偽造も対象） ----
+
+    /// <summary>
+    /// 認可の後（エンドポイントの手前）で確かめる。認証していない要求は認可が先に 401 にするので、ここには来ない。
+    /// トークンがない・別のブラウザのもの・別のセッションのものなら 400。
+    /// </summary>
+    private static async ValueTask<object?> ValidateAntiforgery(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var antiforgery = context.HttpContext.RequestServices.GetRequiredService<IAntiforgery>();
+        try
+        {
+            await antiforgery.ValidateRequestAsync(context.HttpContext);
+        }
+        catch (AntiforgeryValidationException)
+        {
+            return Results.Problem(title: "要求を受け付けられませんでした（偽造リクエスト対策のトークンが正しくありません）", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        return await next(context);
+    }
+
+    /// <summary>いまの利用者（なければ匿名）に結びついた、偽造リクエスト対策のトークンを渡す。</summary>
+    internal static void IssueRequestToken(HttpContext context)
+    {
+        var tokens = context.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(context);
+        context.Response.Cookies.Append(RequestTokenCookie, tokens.RequestToken!, new CookieOptions
+        {
+            HttpOnly = false, // 画面が読んでヘッダーで返す
+            SameSite = SameSiteMode.Strict,
+            Secure = context.Request.IsHttps,
+            Path = "/",
+        });
+    }
+
+    // ---- エンドポイント ----
+
+    /// <summary>
+    /// いまのセッション。ログイン済み 200、ロック中 200（locked: true。氏名・権限は返さない）、
+    /// 再設定の後で新しいパスワードが要る 403、未ログイン・失効 401。無操作の時刻は進めない。
+    /// </summary>
+    private static IResult GetSession(HttpContext context)
+    {
+        IssueRequestToken(context);
+        return SessionReply(context.User);
+    }
+
+    internal static IResult SessionReply(ClaimsPrincipal user)
+    {
+        var state = user.FindFirstValue(SessionClaims.State);
+        var loginId = user.FindFirstValue(SessionClaims.LoginId);
+        var tenantCode = user.FindFirstValue(SessionClaims.TenantCode);
+        return state switch
+        {
+            SessionClaims.ActiveState => Results.Ok(new
+            {
+                userId = loginId,
+                displayName = user.FindFirstValue(SessionClaims.DisplayName),
+                tenantCode,
+                permissions = user.HasClaim(SessionClaims.Admin, "true") ? new[] { AccessModule.AdminPermission } : [],
+                idleTimeoutSeconds = int.Parse(user.FindFirstValue(SessionClaims.IdleSeconds)!, System.Globalization.CultureInfo.InvariantCulture),
+            }),
+            SessionClaims.LockedState => Results.Ok(new { locked = true, userId = loginId, tenantCode }),
+            SessionClaims.PasswordChangeState => Results.Json(new { passwordChangeRequired = true, userId = loginId, tenantCode }, statusCode: StatusCodes.Status403Forbidden),
+            _ => Results.Problem(title: "ログインしていません", statusCode: StatusCodes.Status401Unauthorized),
+        };
+    }
+
+    private static IResult LoginFailed() => Results.Problem(title: "ログインできませんでした", statusCode: StatusCodes.Status401Unauthorized);
+
+    private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext context, AuthService auth, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        var address = context.Connection.RemoteIpAddress?.ToString();
+
+        // ログイン済みの Cookie（ロック中を含む）があれば、まずそのセッションを終える。成功すれば新しい Cookie に置き換わり、
+        // 失敗しても前の利用者のセッションには戻らない（前の医療機関を引き継がない。tenant-isolation.md 3.3節の2）。
+        // 前のセッションの医療機関はこの要求の医療機関と違いうるので、別の範囲で終える（要求の接続を開く前に済ませ、2本を同時に持たない）。
+        if (SessionClaims.Read(context.User) is { } previous)
+        {
+            await using (var scope = context.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<AuthService>().EndAsync(previous.Tenant, previous.Session, "replaced", address, cancellationToken);
+            }
+
+            await SignOutAsync(context);
+        }
+
+        var outcome = await auth.LoginAsync(body.TenantCode, body.UserId, body.Password, body.SecondFactorCode, address, cancellationToken);
+        if (outcome is not LoginOutcome.Succeeded success)
+        {
+            return LoginFailed();
+        }
+
+        var now = clock.GetUtcNow();
+        var principal = SessionClaims.ForCookie(success.Tenant, success.TenantCode, success.Session, success.User);
+        await context.SignInAsync(SessionClaims.Scheme, principal, new AuthenticationProperties
+        {
+            IsPersistent = false, // ブラウザに長期のトークンを置かない（ADR-0005）
+            AllowRefresh = false,
+            IssuedUtc = now,
+            ExpiresUtc = now + AuthPolicy.AbsoluteSessionLifetime,
+        });
+
+        var state = success.Kind == SessionKind.Full ? SessionState.Active : SessionState.PasswordChangeRequired;
+        context.User = AccessMiddleware.WithState(principal, new ValidatedSession(state, success.LoginId, success.DisplayName, success.IsAdmin, success.IdleLockAfter));
+        IssueRequestToken(context);
+        return SessionReply(context.User);
+    }
+
+    private static async Task<IResult> LogoutAsync(HttpContext context, AuthService auth, CancellationToken cancellationToken)
+    {
+        if (SessionClaims.Read(context.User) is { } current)
+        {
+            await auth.EndCurrentTenantSessionAsync(current.Session, "logout", context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        }
+
+        await SignOutAsync(context);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> LockAsync(HttpContext context, AuthService auth, CancellationToken cancellationToken)
+    {
+        var current = SessionClaims.Read(context.User)!.Value;
+        await auth.LockAsync(current.Session, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        return Results.NoContent();
+    }
+
+    private static async Task<IResult> ChangePasswordAsync(ChangePasswordRequest body, HttpContext context, AuthService auth, CancellationToken cancellationToken)
+    {
+        var current = SessionClaims.Read(context.User)!.Value;
+        var (result, reason) = await auth.ChangePasswordAsync(current.Session, current.User, body.CurrentPassword, body.NewPassword, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        return result switch
+        {
+            AuthService.ChangePasswordResult.Changed => Results.NoContent(),
+            AuthService.ChangePasswordResult.Rejected => Results.ValidationProblem(new Dictionary<string, string[]> { ["newPassword"] = [reason!] }),
+            _ => Results.Problem(title: "いまのパスワードを確かめられませんでした", statusCode: StatusCodes.Status403Forbidden),
+        };
+    }
+
+    private static async Task<IResult> ResetPasswordAsync(string userId, PasswordResetRequest body, HttpContext context, AuthService auth, CancellationToken cancellationToken)
+    {
+        var method = body.IdentityVerificationMethod?.Trim();
+        if (string.IsNullOrEmpty(method) || method.Length > IdentityVerificationMethodMaxLength)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["identityVerificationMethod"] = [$"本人確認の方法を1〜{IdentityVerificationMethodMaxLength}文字で入力してください。"],
+            });
+        }
+
+        if (!LoginId.TryParse(userId, out var target))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["userId"] = ["利用者IDの形式が正しくありません。"] });
+        }
+
+        var admin = SessionClaims.Read(context.User)!.Value.User;
+        var reset = await auth.ResetPasswordAsync(admin, target, method, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        if (reset is not { } issued)
+        {
+            return NotFoundResults.NotFound();
+        }
+
+        // 仮の値は、本人の2つ目の要素と合わせたときだけ、新しいパスワードを決めるためのセッションになる（authentication.md 7.4節）。
+        return Results.Ok(new { resetCode = issued.Code, expiresAt = issued.ExpiresAt });
+    }
+
+    private static async Task<IResult> EnrolSecondFactorAsync(string userId, HttpContext context, AuthService auth, CancellationToken cancellationToken)
+    {
+        if (!LoginId.TryParse(userId, out var target))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["userId"] = ["利用者IDの形式が正しくありません。"] });
+        }
+
+        var current = SessionClaims.Read(context.User)!.Value;
+        if (await auth.EnrolSecondFactorAsync(current.User, target, context.Connection.RemoteIpAddress?.ToString(), cancellationToken) is not { } enrolled)
+        {
+            return NotFoundResults.NotFound();
+        }
+
+        // 本人がその場で認証アプリに読み込ませる。応答は記録に残さない（ログに出さない）。
+        return Results.Ok(new
+        {
+            secret = OneTimeCode.ToBase32(enrolled.Secret),
+            otpauthUri = OneTimeCode.OtpAuthUri(enrolled.Secret, current.TenantCode, enrolled.LoginId),
+        });
+    }
+
+    private static async Task<IResult> RemoveSecondFactorAsync(string userId, HttpContext context, AuthService auth, CancellationToken cancellationToken)
+    {
+        if (!LoginId.TryParse(userId, out var target))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["userId"] = ["利用者IDの形式が正しくありません。"] });
+        }
+
+        var admin = SessionClaims.Read(context.User)!.Value.User;
+        return await auth.RemoveSecondFactorAsync(admin, target, context.Connection.RemoteIpAddress?.ToString(), cancellationToken)
+            ? Results.NoContent()
+            : NotFoundResults.NotFound();
+    }
+
+    /// <summary>Cookie を消し、匿名の利用者に結びついた偽造リクエスト対策のトークンを渡し直す（次のログインで使う）。</summary>
+    private static async Task SignOutAsync(HttpContext context)
+    {
+        await context.SignOutAsync(SessionClaims.Scheme);
+        context.User = new ClaimsPrincipal(new ClaimsIdentity());
+        IssueRequestToken(context);
+    }
+}

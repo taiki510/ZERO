@@ -32,6 +32,8 @@ describe('#93 NFR-012 の画面側（補足）', () => {
         const url = String(input)
         if (url === '/api/auth/session') return json(session)
         if (url === '/api/system/status') return json({ status: 'ok' })
+        // #83：ログイン画面に移るのは、ログアウトのAPIでサーバーのセッションを終えた後（web-shell.md 3節の必須事項2）
+        if (url === '/api/auth/logout') return new Response(null, { status: 204 })
         return new Response('', { status: 404 })
       }),
     )
@@ -43,7 +45,7 @@ describe('#93 NFR-012 の画面側（補足）', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '別の利用者でログインする' }))
 
-    expect(screen.getByLabelText('利用者ID')).toBeTruthy()
+    expect(await screen.findByLabelText('利用者ID')).toBeTruthy()
     expect(screen.queryByRole('dialog', { name: '画面ロック' })).toBeNull()
     expect(screen.queryByRole('region', { name: '開いている患者' })).toBeNull()
   })

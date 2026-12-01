@@ -1,3 +1,4 @@
+using Zero.Modules.Access;
 using Zero.Modules.Tenancy;
 
 namespace Zero.Api;
@@ -9,20 +10,31 @@ namespace Zero.Api;
 /// <item><c>--migrate</c>：スキーマの移行（ConnectionStrings:ZeroMigration）</item>
 /// <item><c>--create-tenant &lt;医療機関コード&gt; &lt;表示名&gt;</c>：医療機関を作る（ConnectionStrings:ZeroMigration。docs/specs/tenant-isolation.md 3.4節）</item>
 /// <item><c>--deactivate-tenant &lt;医療機関コード&gt;</c>：医療機関を無効にする（削除はしない）</item>
+/// <item><c>--create-initial-admin &lt;医療機関コード&gt; &lt;利用者ID&gt; &lt;氏名&gt;</c>：医療機関の最初の管理者を作る（NFR-060 の1。
+/// パスワードは標準入力から1行で読む。起動の引数・環境変数では受け取らない。docs/specs/authentication.md 7.6節）</item>
 /// </list>
+/// Development・Testing 以外の環境では、開発用DBの資格情報を使う手順を止める（NFR-060 の2、<see cref="DevelopmentCredentialGuard"/>）。
 /// </summary>
 internal static class OperatorCommands
 {
     /// <summary>引数が運用者の手順なら実行して終了コードを返す。そうでなければ null（通常の起動）。</summary>
-    public static async Task<int?> TryRunAsync(string[] args, IConfiguration configuration, CancellationToken cancellationToken = default)
+    public static async Task<int?> TryRunAsync(string[] args, IConfiguration configuration, IHostEnvironment environment, TextReader input, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(input);
         try
         {
             if (args.Contains("--bootstrap-db", StringComparer.Ordinal))
             {
-                await DatabaseBootstrapper.RunAsync(Required(configuration, "ZeroAdmin"), DatabaseBootstrapper.ReadPasswordsFromEnvironment(), cancellationToken);
+                var passwords = DatabaseBootstrapper.ReadPasswordsFromEnvironment();
+                DevelopmentCredentialGuard.EnsureNotUsed(configuration, environment, ("ZERO_DB_OWNER_PASSWORD", passwords.Owner), ("ZERO_DB_APP_PASSWORD", passwords.App));
+                await DatabaseBootstrapper.RunAsync(Required(configuration, "ZeroAdmin"), passwords, cancellationToken);
                 await Console.Out.WriteLineAsync("初期化しました（zero_owner・zero_app・zero_app_login と、このDBの権限）。");
                 return 0;
+            }
+
+            if (IsOperatorCommand(args))
+            {
+                DevelopmentCredentialGuard.EnsureNotUsed(configuration, environment);
             }
 
             if (args.Contains("--migrate", StringComparer.Ordinal))
@@ -45,6 +57,20 @@ internal static class OperatorCommands
                 await Console.Out.WriteLineAsync(found ? "医療機関を無効にしました。" : "その医療機関コードは見つかりません。");
                 return found ? 0 : 1;
             }
+
+            if (ValuesAfter(args, "--create-initial-admin", 3) is { } admin)
+            {
+                var owner = Required(configuration, "ZeroMigration");
+                var code = TenantCode.Parse(admin[0]);
+                var tenant = await TenancyModule.FindActiveTenantAsync(owner, code, cancellationToken)
+                             ?? throw new InvalidOperationException("その医療機関コードの有効な医療機関は見つかりません。");
+                await Console.Out.WriteLineAsync("初期の管理者のパスワードを1行で入力してください（入力した値は記録に残しません。パイプかリダイレクトで渡せます）：");
+                var password = await input.ReadLineAsync(cancellationToken) ?? string.Empty;
+                var created = await AccessModule.CreateInitialAdminAsync(owner, tenant, code, admin[1], admin[2], password, cancellationToken);
+                await Console.Out.WriteLineAsync("初期の管理者を作りました。管理者本人の認証アプリに、次の鍵を登録してください（この表示は一度だけです）：");
+                await Console.Out.WriteLineAsync(created.OtpAuthUri);
+                return 0;
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or FormatException or Npgsql.NpgsqlException)
         {
@@ -54,6 +80,9 @@ internal static class OperatorCommands
 
         return null;
     }
+
+    private static bool IsOperatorCommand(string[] args) =>
+        args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin");
 
     private static string[]? ValuesAfter(string[] args, string name, int count)
     {

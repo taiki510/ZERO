@@ -1,0 +1,231 @@
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+using Zero.Kernel;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
+using Zero.Modules.Tenancy;
+
+namespace Zero.Modules.Access;
+
+/// <summary>
+/// 利用者と認証のモジュール（docs/specs/m2-modules.md 2節、docs/specs/authentication.md）。
+/// 職員・職種・操作ごとの権限（#84・#85）も、後からこのモジュールに足す。
+/// </summary>
+public static class AccessModule
+{
+    /// <summary>このモジュールが所有するDBスキーマ。</summary>
+    public const string Schema = "access";
+
+    /// <summary>管理者の権限の名前（#85 で操作ごとの権限に置き換えるまでの仮の名前）。</summary>
+    public const string AdminPermission = "access.admin";
+
+    /// <summary>
+    /// 認証なしで応答してよいエンドポイント（NFR-001 の3）。患者情報を含まないものだけ。ここにないエンドポイントは、
+    /// 業務画面に進めるセッションがなければ 401 になる（認可の既定の方針）。足すときは、この一覧と試験の一覧の両方を変える。
+    /// </summary>
+    public static readonly IReadOnlyList<string> AnonymousEndpoints =
+    [
+        "GET /healthz", // 死活確認
+        "GET /api/system/status", // システム全体の稼働状態（医療機関で分けない）
+        "GET /api/auth/session", // 未ログインには 401 を返すだけ。偽造リクエスト対策のトークンを渡す
+        "POST /api/auth/login", // ログインの入口
+        "POST /api/auth/logout", // 未ログインなら何もしない
+        "* /api/{**path}", // 存在しないAPIに 404 を返すだけ
+        "GET {*path:nonfile}", // 画面（静的ファイル）の受け皿
+        "HEAD {*path:nonfile}",
+    ];
+
+    public static IServiceCollection AddAccessModule(this IServiceCollection services)
+    {
+        services.AddTenantScopedDbContext<AccessDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddScoped<AuthService>();
+        services.AddHttpContextAccessor();
+        services.AddScoped<ICurrentUser, CurrentUser>();
+
+        services.AddAuthentication(SessionClaims.Scheme)
+            .AddCookie(SessionClaims.Scheme, options =>
+            {
+                options.Cookie.Name = "zero-session";
+                options.Cookie.HttpOnly = true;
+                options.Cookie.SameSite = SameSiteMode.Strict;
+                options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                options.ExpireTimeSpan = AuthPolicy.AbsoluteSessionLifetime;
+                options.SlidingExpiration = false; // 無操作の期限はサーバーのセッションが持つ（web-shell.md 3節の必須事項3）
+                options.Events.OnRedirectToLogin = context => Status(context.Response, StatusCodes.Status401Unauthorized);
+                options.Events.OnRedirectToAccessDenied = context => Status(context.Response, StatusCodes.Status403Forbidden);
+            });
+
+        services.AddAuthorizationBuilder()
+            .AddPolicy(AuthEndpoints.SessionPolicy, policy => policy.RequireAuthenticatedUser().RequireClaim(SessionClaims.State))
+            .AddPolicy(AuthEndpoints.PasswordChangePolicy, policy => policy.RequireAuthenticatedUser()
+                .RequireClaim(SessionClaims.State, SessionClaims.ActiveState, SessionClaims.PasswordChangeState))
+            .AddPolicy(AuthEndpoints.WorkspacePolicy, policy => Workspace(policy))
+            .AddPolicy(AuthEndpoints.AdminPolicy, policy => Workspace(policy).RequireClaim(SessionClaims.Admin, "true"))
+            // 目印（AllowAnonymous・RequireAuthorization）のないエンドポイントは、業務画面に進めるセッションを求める（NFR-001 の1、NFR-012 の1）。
+            .SetFallbackPolicy(Workspace(new AuthorizationPolicyBuilder()).Build());
+
+        services.AddAntiforgery(options =>
+        {
+            options.HeaderName = AuthEndpoints.RequestTokenHeader;
+            options.Cookie.Name = "zero-xsrf";
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SameSite = SameSiteMode.Strict;
+            options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+            options.SuppressXFrameOptionsHeader = true; // すべての応答に DENY を付けている（SecurityHeaders）
+        });
+        return services;
+    }
+
+    private static AuthorizationPolicyBuilder Workspace(AuthorizationPolicyBuilder policy) =>
+        policy.RequireAuthenticatedUser().RequireClaim(SessionClaims.State, SessionClaims.ActiveState);
+
+    private static Task Status(HttpResponse response, int status)
+    {
+        response.StatusCode = status;
+        return Task.CompletedTask;
+    }
+
+    /// <summary>認証・セッションの確認・認可を組み込む。UseRouting の後、エンドポイントの前に呼ぶ。</summary>
+    public static IApplicationBuilder UseAccess(this IApplicationBuilder app)
+    {
+        app.UseAuthentication();
+        app.Use(AccessMiddleware.InvokeAsync);
+        app.UseAuthorization();
+        return app;
+    }
+
+    public static IEndpointRouteBuilder MapAccessEndpoints(this IEndpointRouteBuilder api)
+    {
+        AuthEndpoints.Map(api);
+        return api;
+    }
+
+    /// <summary>このモジュールのDBスキーマを最新にする。移行用の接続（zero_owner）で動く。</summary>
+    public static async Task MigrateAsync(string migrationConnectionString, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(migrationConnectionString);
+        var options = new DbContextOptionsBuilder<AccessDbContext>();
+        AccessDbContext.Configure(options, migrationConnectionString);
+        await using var db = new AccessDbContext(options.Options);
+        await db.Database.MigrateAsync(cancellationToken);
+    }
+
+    /// <summary>初期の管理者を作った結果。2つ目の要素の秘密の鍵は、運用者が管理者本人の認証アプリに登録するために一度だけ表示する。</summary>
+    public sealed record InitialAdmin(string SecondFactorSecret, string OtpAuthUri);
+
+    /// <summary>
+    /// 運用者のコマンド：医療機関の最初の管理者を作る（NFR-060 の1。docs/specs/authentication.md 7.6節）。HTTP のAPIにしない。
+    /// 所有者の接続（ConnectionStrings:ZeroMigration）で動く。その医療機関に利用者が1人でもいれば
+    /// <see cref="InvalidOperationException"/>（一度だけ。同時に呼ばれても1人だけ）。パスワードは条件（NFR-003）を満たさなければ
+    /// <see cref="ArgumentException"/>。パスワードは結果にもログにも出さない。
+    /// </summary>
+    public static async Task<InitialAdmin> CreateInitialAdminAsync(
+        string ownerConnectionString, TenantId tenant, TenantCode tenantCode, string loginId, string displayName, string password,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(tenantCode);
+        var id = LoginId.TryParse(loginId, out var parsed) ? parsed : throw new ArgumentException("利用者IDの形式が正しくありません（半角の英小文字・数字・点・下線・ハイフンで3〜64文字）。", nameof(loginId));
+        var secret = OneTimeCode.NewSecret();
+        await AccessOperator.CreateUserAsync(ownerConnectionString, tenant, id, displayName, password, isAdmin: true, secret, requireNoUsers: true, TimeProvider.System, cancellationToken);
+        return new InitialAdmin(OneTimeCode.ToBase32(secret), OneTimeCode.OtpAuthUri(secret, tenantCode.Value, id));
+    }
+}
+
+/// <summary>
+/// 要求の外で、所有者の接続から access の表を扱う処理（運用者のコマンドと、試験の準備）。
+/// Kernel の作業の単位と <see cref="ITenantContext"/> をそのまま使い、行単位のセキュリティの下で1つの医療機関だけを扱う
+/// （tenant-isolation.md 3.4節。所有者にも FORCE でポリシーが効く）。
+/// </summary>
+internal static class AccessOperator
+{
+    /// <summary>
+    /// 利用者を作る。<paramref name="requireNoUsers"/> なら、その医療機関に利用者がいないときだけ作る（初期の管理者）。
+    /// 同じ医療機関の同時の作成は、トランザクション限りの勧告ロックで1つずつにする。
+    /// </summary>
+    public static async Task<UserId> CreateUserAsync(
+        string ownerConnectionString, TenantId tenant, LoginId loginId, string displayName, string password, bool isAdmin, byte[]? secondFactorSecret,
+        bool requireNoUsers, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        var name = displayName?.Trim();
+        if (string.IsNullOrEmpty(name) || name.Length > 100)
+        {
+            throw new ArgumentException("氏名は1〜100文字で指定してください。", nameof(displayName));
+        }
+
+        if (PasswordPolicy.Validate(password, loginId, name) is { } reason)
+        {
+            throw new ArgumentException(reason, nameof(password));
+        }
+
+        await using var services = OwnerServices(ownerConnectionString);
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+
+        await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended('access.user_account:' || @tenant, 0))", (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
+        {
+            command.Parameters.AddWithValue("tenant", tenant.Value.ToString());
+            await command.ExecuteScalarAsync(cancellationToken);
+        }
+
+        if (requireNoUsers && await db.Users.AnyAsync(cancellationToken))
+        {
+            throw new InvalidOperationException("この医療機関には、すでに利用者がいます。初期の管理者は一度だけ作れます。");
+        }
+
+        var now = clock.GetUtcNow();
+        var user = new UserAccount
+        {
+            Id = UserId.New(), LoginId = loginId, DisplayName = name, PasswordHash = PasswordPolicy.Hash(password),
+            IsAdmin = isAdmin, SecondFactorSecret = secondFactorSecret, CreatedAt = now,
+        };
+        db.Users.Add(user);
+        if (requireNoUsers)
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            db.Events.Add(new AuthEvent { Id = Guid.CreateVersion7(), OccurredAt = now, Action = "initial_admin.created", SubjectUserId = user.Id });
+        }
+
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            throw new InvalidOperationException($"利用者ID {loginId} はこの医療機関ですでに使われています。", ex);
+        }
+
+        await unitOfWork.CommitAsync(cancellationToken);
+        return user.Id;
+    }
+
+    /// <summary>所有者の接続で Kernel と access の DbContext だけを組み立てる。</summary>
+    internal static ServiceProvider OwnerServices(string ownerConnectionString)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = ownerConnectionString })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddZeroKernel(configuration);
+        services.AddTenantScopedDbContext<AccessDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", AccessModule.Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+    }
+}

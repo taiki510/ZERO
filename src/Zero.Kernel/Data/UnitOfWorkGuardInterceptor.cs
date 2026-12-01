@@ -65,7 +65,13 @@ internal sealed class UnitOfWorkGuardInterceptor : DbCommandInterceptor, IDbConn
 
     private static void Check(DbCommand command, CommandEventData eventData)
     {
-        var transaction = (eventData.Context as TenantScopedDbContext)?.UnitOfWork?.CurrentTransaction;
+        var unitOfWork = eventData.Context switch
+        {
+            TenantScopedDbContext tenantScoped => tenantScoped.UnitOfWork,
+            UnitOfWorkDbContext shared => shared.UnitOfWork,
+            _ => null,
+        };
+        var transaction = unitOfWork?.CurrentTransaction;
         if (transaction is null || !ReferenceEquals(command.Transaction, transaction))
         {
             throw OutsideUnitOfWork(eventData.Context);

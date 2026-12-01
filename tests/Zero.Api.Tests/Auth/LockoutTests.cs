@@ -3,7 +3,6 @@ using System.Net;
 namespace Zero.Api.Tests.Auth;
 
 /// <summary>NFR-005（認証失敗の繰り返しでログインを止める）。回数と時間は医療機関ごとの設定（auth.lockout_failure_count、auth.lockout_duration）。</summary>
-[Trait("Status", "Pending")]
 public sealed class LockoutTests : AuthTestBase
 {
     private const int Failures = 3; // 設定の下限（範囲 3〜10）

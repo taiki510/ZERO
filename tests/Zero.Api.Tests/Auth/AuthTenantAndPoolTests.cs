@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.Auth;
 /// 別の医療機関の利用者からは届かないこと（REQ-703、NFR-015 の1）と、#104 のレビューから #83 に引き継がれた2点
 /// （同時ログインがプールの上限を超えても止まらない、<c>ITenantContext.SetAsync</c> の失敗で「設定済みなのにトランザクションには設定がない」状態を作らない）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class AuthTenantAndPoolTests : AuthTestBase
 {
     protected override string? ConnectionStringSuffix => ";Maximum Pool Size=4;Timeout=5";

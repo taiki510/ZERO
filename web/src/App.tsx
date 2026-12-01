@@ -1,24 +1,29 @@
-// 画面の入口（#93）。ログイン画面・業務画面・ロック画面を切り替える。
+// 画面の入口（#93・#83）。ログイン画面・業務画面・ロック画面・新しいパスワードの画面を切り替える。
 //
-// 画面の状態はサーバーのセッションに従う。起動時にセッションを問い合わせ、401 ならログイン画面を出す。
-// 業務画面でサーバーが 401（失効）を返したら、画面もログイン画面に戻す（時間の判断はサーバーが正。NFR-012 の2）。
+// 画面の状態はサーバーのセッションに従う。起動時にセッションを問い合わせ、401 ならログイン画面、
+// ロック中ならロック画面、管理者の再設定の後なら新しいパスワードの画面を出す。業務画面でサーバーが 401（失効）を返したら、
+// 画面もログイン画面に戻す（時間の判断はサーバーが正。NFR-012 の2）。
 //
-// 限界：ロック中（locked）はこの画面のメモリの中の状態にすぎない。再読み込みや別のタブで開き直すと、
-// 起動時の問い合わせがサーバーの有効なセッションで通り、再認証なしで業務画面に戻る。ロックの強制は
-// サーバー（#83）で行う（docs/specs/web-shell.md 3節）。
-import { useCallback, useEffect, useState } from 'react'
-import { fetchSession, UnauthorizedError, type Session } from './auth/session'
+// ロックの強制はサーバーにある（#83。docs/specs/web-shell.md 2.1節）。画面がロックしたらサーバーに知らせ（POST /api/auth/lock）、
+// サーバーはロック中のセッションに業務のAPIを使わせず、再読み込み・別のタブでもロック中と答える。
+// サーバーに知らせられなかったときも、画面は業務画面を消したままにする。
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { fetchSessionState, lockSession, logout, UnauthorizedError, type PendingUser, type Session } from './auth/session'
+import { ChangePasswordScreen } from './shell/ChangePasswordScreen'
 import { LockScreen } from './shell/LockScreen'
 import { LoginScreen } from './shell/LoginScreen'
 import type { OpenPatient } from './shell/PatientBanner'
 import { useIdleTimer } from './shell/useIdleTimer'
 import { Workspace } from './shell/Workspace'
 
+type LockedUser = PendingUser & { readonly displayName?: string }
+
 type AppState =
   | { kind: 'checking' }
   | { kind: 'loggedOut'; notice?: string }
   | { kind: 'active'; session: Session; patient: OpenPatient | null }
-  | { kind: 'locked'; session: Session; patient: OpenPatient | null }
+  | { kind: 'locked'; user: LockedUser; patient: OpenPatient | null }
+  | { kind: 'passwordChange'; user: PendingUser }
 
 const sessionExpiredNotice = 'セッションが終了しました。もう一度ログインしてください。'
 const userChangedNotice = 'この端末で別の利用者がログインしました。もう一度ログインしてください。'
@@ -26,11 +31,17 @@ const serverUnavailableNotice = 'サーバーに接続できませんでした�
 
 function App() {
   const [state, setState] = useState<AppState>({ kind: 'checking' })
+  // ロックをサーバーに知らせるのは、業務画面からロックに移るときの1回だけ（画面の時計が何度発火しても二重に送らない）。
+  const lockNotified = useRef(false)
 
   useEffect(() => {
     const controller = new AbortController()
-    fetchSession(controller.signal)
-      .then((session) => setState({ kind: 'active', session, patient: null }))
+    fetchSessionState(controller.signal)
+      .then((server) => {
+        if (server.kind === 'active') setState({ kind: 'active', session: server.session, patient: null })
+        else if (server.kind === 'locked') setState({ kind: 'locked', user: server.user, patient: null })
+        else setState({ kind: 'passwordChange', user: server.user })
+      })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         setState(
@@ -45,14 +56,23 @@ function App() {
   }, [])
 
   const handleIdle = useCallback(() => {
-    setState((current) => (current.kind === 'active' ? { ...current, kind: 'locked' } : current))
-    // ロックしたら、サーバーのセッションがまだ有効かを確かめる。失効していればログイン画面にする。
-    // 別のタブで別の利用者がログインして Cookie が入れ替わっていた場合も、画面に出ている利用者と
-    // サーバーが操作者とみなす利用者がずれるので、ログイン画面にする。
-    fetchSession()
+    setState((current) =>
+      current.kind === 'active'
+        ? { kind: 'locked', user: current.session, patient: current.patient }
+        : current,
+    )
+    if (lockNotified.current) return
+    lockNotified.current = true
+    // サーバーのセッションもロックする（失敗しても画面はロックのまま）。その後、サーバーの利用者を確かめる。
+    // 失効していれば、または画面の利用者と違う利用者を答えたら（別のタブで別の利用者がログインして Cookie が入れ替わった場合）、
+    // ログイン画面にする。
+    void lockSession()
+      .catch(() => undefined)
+      .then(() => fetchSessionState())
       .then((server) => {
+        const serverUserId = server.kind === 'active' ? server.session.userId : server.user.userId
         setState((current) =>
-          current.kind === 'locked' && current.session.userId !== server.userId
+          current.kind === 'locked' && current.user.userId !== serverUserId
             ? { kind: 'loggedOut', notice: userChangedNotice }
             : current,
         )
@@ -64,16 +84,33 @@ function App() {
       })
   }, [])
 
-  const idleTimeoutMs = state.kind === 'active' || state.kind === 'locked' ? state.session.idleTimeoutSeconds * 1000 : 0
+  const idleTimeoutMs = state.kind === 'active' ? state.session.idleTimeoutSeconds * 1000 : 0
   useIdleTimer(idleTimeoutMs, handleIdle, state.kind === 'active')
 
+  const handleLoggedIn = useCallback((session: Session) => {
+    lockNotified.current = false
+    setState({ kind: 'active', session, patient: null })
+  }, [])
+
   const handleUnlocked = useCallback((session: Session) => {
+    lockNotified.current = false
     setState((current) => {
       if (current.kind !== 'locked') return current
       // 同じ利用者なら、開いていた患者を引き継ぐ。別の利用者なら引き継がず最初から（NFR-012 の3）。
-      const patient = current.session.userId === session.userId ? current.patient : null
+      const patient = current.user.userId === session.userId ? current.patient : null
       return { kind: 'active', session, patient }
     })
+  }, [])
+
+  // 「別の利用者でログインする」：サーバーのセッションを終えてからログイン画面に移る（web-shell.md 3節の必須事項2）。
+  // 失敗したら例外のまま返し、ロック画面が知らせる（終えたことを確かめられないまま移らない）。
+  const handleSwitchUser = useCallback(async () => {
+    await logout()
+    setState({ kind: 'loggedOut' })
+  }, [])
+
+  const handlePasswordChangeRequired = useCallback((user: PendingUser) => {
+    setState({ kind: 'passwordChange', user })
   }, [])
 
   switch (state.kind) {
@@ -85,17 +122,16 @@ function App() {
       )
     case 'loggedOut':
       return (
-        <LoginScreen
-          notice={state.notice}
-          onLoggedIn={(session) => setState({ kind: 'active', session, patient: null })}
-        />
+        <LoginScreen notice={state.notice} onLoggedIn={handleLoggedIn} onPasswordChangeRequired={handlePasswordChangeRequired} />
       )
     case 'locked':
+      return <LockScreen user={state.user} onUnlocked={handleUnlocked} onSwitchUser={handleSwitchUser} />
+    case 'passwordChange':
       return (
-        <LockScreen
-          session={state.session}
-          onUnlocked={handleUnlocked}
-          onSwitchUser={() => setState({ kind: 'loggedOut' })}
+        <ChangePasswordScreen
+          user={state.user}
+          onChanged={handleLoggedIn}
+          onUnauthorized={() => setState({ kind: 'loggedOut', notice: sessionExpiredNotice })}
         />
       )
     case 'active':

@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 namespace Zero.Api.Tests.Auth;
 
 /// <summary>NFR-003（パスワードの条件）、NFR-004（復元できない保存）、NFR-006（管理者による再設定）。</summary>
-[Trait("Status", "Pending")]
 public sealed class PasswordTests : AuthTestBase
 {
     private async Task<(TestTenant Tenant, TestUser Admin, TestUser User)> AdminAndUserAsync()
@@ -290,9 +289,16 @@ public sealed class PasswordTests : AuthTestBase
         Assert.All(audit.Where(a => a.SubjectUserId == user.UserId), a => Assert.DoesNotContain(user.Password, a.Body, StringComparison.Ordinal));
     }
 
-    /// <summary>本人だけが知る形の渡し方は設計で決まる。再設定の応答に一時的な値が含まれる設計なら、その取り出しをここに書く。</summary>
-    private static Task<string> TemporaryPasswordFromAsync(HttpResponseMessage reset, TestUser user) =>
-        NotYetDesigned<string>($"再設定後の最初のログインに使う値の渡し方（{reset.StatusCode}、{user.UserId}）");
+    /// <summary>
+    /// 本人だけが知る形の渡し方（authentication.md 7.4節）：再設定の応答の resetCode（仮の値）は、本人の2つ目の要素と合わせたときだけ、
+    /// 新しいパスワードを決めるためだけのセッションになる。管理者は本人が決める新しいパスワードを知らない（NFR006_3 が確かめる）。
+    /// </summary>
+    private static async Task<string> TemporaryPasswordFromAsync(HttpResponseMessage reset, TestUser user)
+    {
+        var code = (await JsonOf(reset))?["resetCode"]?.GetValue<string>();
+        Assert.False(string.IsNullOrEmpty(code), $"再設定の応答に仮の値がない（{user.UserId}）");
+        return code!;
+    }
 
     private static IEnumerable<string> StringsIn(JsonNode? node) => node switch
     {

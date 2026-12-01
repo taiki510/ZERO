@@ -18,7 +18,8 @@ public interface ITenantContext
     /// <summary>
     /// いまの医療機関を設定する。空の GUID は <see cref="ArgumentException"/>、二度目は <see cref="InvalidOperationException"/>。
     /// 作業の単位のトランザクションがすでに開いていれば、そのトランザクションにも設定し直す（3.3節）。
-    /// 設定し直しに失敗したら例外が出る（作業の単位はトランザクションを取り消す）。
+    /// 設定し直しに失敗したら例外が出る（作業の単位はトランザクションを取り消す）。そのときは未設定に戻り
+    /// （<see cref="Required"/> は例外）、同じ要求の範囲では二度と設定できない。
     /// </summary>
     Task SetAsync(TenantId tenant, CancellationToken cancellationToken);
 }
@@ -39,6 +40,7 @@ public interface ICurrentUser
 internal sealed class TenantContext : ITenantContext
 {
     private TenantId? _current;
+    private bool _broken;
     private Func<CancellationToken, Task>? _afterSet;
 
     public TenantId? Current => _current;
@@ -48,6 +50,11 @@ internal sealed class TenantContext : ITenantContext
     public async Task SetAsync(TenantId tenant, CancellationToken cancellationToken)
     {
         GuidIdentifier.RequireNotEmpty(tenant.Value, nameof(TenantId));
+        if (_broken)
+        {
+            throw new InvalidOperationException("この要求では、いまの医療機関の設定に一度失敗しています。この要求の範囲は使えません。");
+        }
+
         if (_current is not null)
         {
             throw new InvalidOperationException("いまの医療機関は、この要求の中ですでに設定されています。");
@@ -56,7 +63,19 @@ internal sealed class TenantContext : ITenantContext
         _current = tenant;
         if (_afterSet is not null)
         {
-            await _afterSet(cancellationToken);
+            try
+            {
+                await _afterSet(cancellationToken);
+            }
+            catch
+            {
+                // 開いているトランザクションへの設定し直しに失敗した（作業の単位は取り消している）。
+                // 「設定済みなのにトランザクションには設定がない」状態を残さないよう未設定に戻し、
+                // この要求の範囲では二度と設定できないようにする（#104 の臨床安全レビュー推奨2）。
+                _current = null;
+                _broken = true;
+                throw;
+            }
         }
     }
 
