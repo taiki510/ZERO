@@ -85,6 +85,8 @@ jobs:
         run: scripts/test-check-image-pins.sh
       - name: 連続運転の試験（scripts/pm-loop.sh・pm-cycle.sh・usage-check.sh。本物の claude は呼ばない）
         run: scripts/host/test-pm-loop.sh
+      - name: 関門の変更検知の試験（scripts/gate-guard.sh。使い捨てのリポジトリで検知する・しないを確かめる）
+        run: scripts/test-gate-guard.sh
 
   container:
     name: コンテナ（ビルド・部品表）
