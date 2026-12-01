@@ -13,8 +13,8 @@ export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 
 step() { printf '\n== %s ==\n' "$1"; }
 
-step "コンテナイメージの固定（ワークフローと compose.yaml の一致）"
-scripts/check-image-pins.sh
+step "コンテナイメージの固定（ワークフローと compose.yaml の一致。検査そのものの試験も含む）"
+scripts/test-check-image-pins.sh
 
 if [[ -z "${ZERO_TEST_DB:-}" ]]; then
   step "テスト用DBの起動"

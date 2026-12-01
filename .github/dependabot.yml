@@ -41,9 +41,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
-  # deploy/compose.yaml のイメージ（開発用DBの PostgreSQL）。CI の services 欄は Dependabot が見ないので、
-  # scripts/check-image-pins.sh が compose.yaml と同じ参照であることを確かめる（#17）。
-  # Dependabot がこの更新PRを出すと、その検査で CI が落ちる。同じPRで .github/workflows/ci.yml もそろえる。
+  # deploy/compose.yaml のイメージ（開発用DBの PostgreSQL と、秘密情報の検査の gitleaks）。
+  # ワークフローの中のイメージ（ci.yml の services 欄、secrets.yml の docker run）は Dependabot が見ないので、
+  # scripts/check-image-pins.sh が compose.yaml と同じ参照であることを確かめる（#17、#35）。
+  # Dependabot がこの更新PRを出すと、その検査で CI が落ちる。出し直しのPRでワークフローもそろえる（保守サイクルの SKILL.md）。
   - package-ecosystem: docker-compose
     directory: /deploy
     schedule:
