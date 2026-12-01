@@ -117,7 +117,7 @@ PMも、サイクルの始めと担当を起動する直前に使用量を確か
 
 - 同時に動かす開発担当は最大3。数は `docs/status/STATUS.md` の運転設定で変える
 - 同じモジュールに触るチケットは同時に進めない。DBスキーマの移行ファイルを含むPRは、モジュールごとに1つずつ取り込む
-- 関門のファイル（`scripts/gate-guard.sh` の一覧）を変えるのは基盤担当だけ。変更したPRは、コードレビューとセキュリティの承認を確かめてから、PMが `gate-change-approved` ラベルを付ける
+- 関門のファイル（`scripts/protected-paths.regex` の一覧。入れ子の `.editorconfig`・`.globalconfig`・`.gitattributes`・`Directory.Build.*` も含む）を変えるのは基盤担当だけ。変更したPRは、コードレビューとセキュリティの承認を確かめてから、PMが `gate-change-approved` ラベルを付ける
 
 ## 記録
 

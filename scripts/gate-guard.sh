@@ -2,47 +2,154 @@
 # 関門を弱めうる変更を検知する。検知したら、gate-change-approved ラベルがない限り失敗させる。
 # ラベルは、PMが独立レビュー（コードレビューと、必要ならセキュリティ）の承認を確認してから付ける。
 # 使い方: scripts/gate-guard.sh <比較元のコミット> <ラベルの有無 true|false>
+# 終了コード: 0 = 検知なし、またはラベルあり / 1 = 検知してラベルなし /
+#             2 = 判定そのものに失敗（ラベルの有無にかかわらず通さない）
+# 試験は scripts/test-gate-guard.sh。
 set -euo pipefail
 
 base="${1:?比較元のコミットを指定してください}"
 approved="${2:-false}"
 
+# 判定に失敗したら、検知した側（通さない側）に倒す。ラベルがあっても通さない。
+# 何を承認したのかが分からないまま通すことになるため（#36）。
+fail_closed() {
+  echo "関門の変更検知に失敗しました: $1" >&2
+  echo "判定できないため、ラベルの有無にかかわらず通しません。" >&2
+  exit 2
+}
+
+work="$(mktemp -d)" || fail_closed "一時フォルダを作れません"
+trap 'rm -rf "$work"' EXIT
+
 # 関門そのもの、または関門の強さを決めるファイル（一覧はフックと共通）
-protected_regex="$(tr -d '\n' < "$(dirname "$0")/protected-paths.regex")"
+regex_file="$(dirname "$0")/protected-paths.regex"
+protected_regex="$(tr -d '\n' < "$regex_file")" || fail_closed "関門のファイルの一覧（${regex_file}）を読めません"
+[[ -n "$protected_regex" ]] || fail_closed "関門のファイルの一覧（${regex_file}）が空です"
+
+git rev-parse --verify --quiet "${base}^{commit}" >/dev/null \
+  || fail_closed "比較元のコミット（${base}）が見つかりません"
 
 findings=()
 
-while IFS=$'\t' read -r status path rest; do
-  target="${rest:-$path}"
+# ---- 1. 変更されたファイル ----
+# -z で区切ると、空白・日本語・引用符を含むパスも、git が引用符や \ooo で包まずにそのまま出す。
+# （-z なしでは日本語のパスが "tests/\346..." のように包まれ、^tests/ などに一致しなくなる。#36）
+git diff --name-status -z --find-renames --no-ext-diff "$base"...HEAD >"$work/names" \
+  || fail_closed "変更されたファイルの一覧を取り出せません"
+
+is_test_path() { [[ "$1" =~ (^tests/|\.test\.tsx?$) ]]; }
+
+while IFS= read -r -d '' status; do
+  IFS= read -r -d '' path || fail_closed "変更されたファイルの一覧の形が想定と違います（${status}）"
+  target="$path"
+  if [[ "$status" == [RC]* ]]; then
+    IFS= read -r -d '' target || fail_closed "変更されたファイルの一覧の形が想定と違います（${status} ${path}）"
+  fi
   if [[ "$path" =~ $protected_regex || "$target" =~ $protected_regex ]]; then
     findings+=("関門のファイルを変更: ${status} ${target}")
   fi
-  if [[ "$status" == D* && "$path" =~ (^tests/|\.test\.tsx?$) ]]; then
+  if [[ "$status" == D* ]] && is_test_path "$path"; then
     findings+=("テストファイルを削除: ${path}")
   fi
-done < <(git diff --name-status "$base"...HEAD)
+  if [[ "$status" == R* ]] && is_test_path "$path" && ! is_test_path "$target"; then
+    findings+=("テストファイルをテストの場所の外へ移動: ${path} -> ${target}")
+  fi
+done <"$work/names"
 
-# 追加された行に、テストを飛ばす・警告を抑える記述がないか。
-# 例外は1つだけ：EF Core が移行のたびに自動生成する src/Modules/<モジュール>/Migrations/ の
-# *.Designer.cs と *ModelSnapshot.cs にある「#pragma warning disable 612, 618」の行（#19）。
-# 612・618 は「古い（Obsolete）APIを使っている」警告で、生成コードがEF自身の古いAPIを呼ぶために入る。
+# ---- 2. 追加された行 ----
+# --text: .gitattributes の「*.cs -diff」などでバイナリ扱いにされても、行の差分を出させる。
+# --no-ext-diff・--no-textconv: .gitattributes や設定で差し込まれた外部の変換・差分ツールを使わない。
+# core.quotePath=true: 特殊な文字を含むファイル名は引用符で包まれ、移行ファイルの例外に一致しなくなる（厳しい側）。
+git -c core.quotePath=true diff --text --no-ext-diff --no-textconv --no-color --find-renames \
+  --src-prefix=a/ --dst-prefix=b/ -U0 "$base"...HEAD -- . >"$work/diff" \
+  || fail_closed "差分を取り出せません"
+
+# 差分を厳密に読む。各ハンク（@@ -a,b +c,d @@ で始まる変更のかたまり）は、見出しの行数どおりに
+# 読み切る。ハンクの中の行は必ず + - \ のどれかで始まるので、追加した行の中身が
+# 「+++ b/...」「diff --git ...」「@@ ...」に見えても、見出しとは取り違えない。
+# 想定外の行があれば、解析に失敗したとして終了コード 3 を返す（呼び出し側で通さない側に倒す）。
+#
+# 例外（追加された行から外すもの）は、EF Core が移行のたびに自動生成するファイルの次の行だけ。
+#   - src/Modules/<モジュール>/Migrations/ の *.Designer.cs と *ModelSnapshot.cs にある
+#     「#pragma warning disable 612, 618」（#19。612・618 は古い API を使っている警告で、
+#     生成コードが EF 自身の古い API を呼ぶために入る）
+#   - 同じフォルダの <14桁の日時>_<名前>.cs（Designer.cs を含む）と *ModelSnapshot.cs にある
+#     「#nullable disable」（#36。EF は生成コードで null 許容の注釈を付けないために入れる）
 # 行全体がこの文と完全に一致するときだけ外す。番号が違う・増えている・後ろに何かある行や、
-# ほかの場所のファイルは、これまでどおり検知する。試験は scripts/test-gate-guard.sh。
-ef_generated_regex='^src/Modules/[^/]+/Migrations/[^/]+(\.Designer|ModelSnapshot)\.cs$'
-added=$(git -c core.quotePath=true diff --no-ext-diff --no-color --no-textconv --src-prefix=a/ --dst-prefix=b/ -U0 "$base"...HEAD -- . \
-  | EF_RE="$ef_generated_regex" awk '
-      /^diff --git / { inhdr = 1; file = ""; next }
-      inhdr && /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
-      /^@@/ { inhdr = 0; next }
-      inhdr { next }
-      /^\+/ {
+# ほかの場所のファイルは検知する。
+#
+# MSBuild のファイル（*.csproj・*.props・*.targets・*.rsp）の追加行は、別の検査のために
+# もう1つのファイルにも書き出す。
+ef_pragma_regex='^src/Modules/[^/]+/Migrations/[^/]+(\.Designer|ModelSnapshot)\.cs$'
+ef_nullable_regex='^src/Modules/[^/]+/Migrations/([0-9]{14}_[^/]+|[^/]+ModelSnapshot)\.cs$'
+msbuild_regex='\.(csproj|props|targets|rsp)$'
+: >"$work/added_msbuild"
+awk_rc=0
+EF_PRAGMA_RE="$ef_pragma_regex" EF_NULLABLE_RE="$ef_nullable_regex" MSBUILD_RE="$msbuild_regex" \
+  MSBUILD_OUT="$work/added_msbuild" awk '
+    function bad(msg) { printf "差分の %d 行目: %s\n", NR, msg > "/dev/stderr"; failed = 1; exit 3 }
+    function count(s) { return (index(s, ",") ? substr(s, index(s, ",") + 1) : 1) + 0 }
+    BEGIN { state = "start" }
+    # state: start = 最初の diff --git の前 / hdr = ファイルの見出し / hunk = ハンクの中 / after = ハンクを読み切った後
+    state == "hunk" && oldleft <= 0 && newleft <= 0 && !/^\\/ { state = "after" }
+    state == "hunk" {
+      c = substr($0, 1, 1)
+      if (c == "+") {
+        if (newleft <= 0) bad("ハンクの見出しより追加の行が多い")
+        newleft--
         line = substr($0, 2); sub(/\r$/, "", line)
-        if (file ~ ENVIRON["EF_RE"] && line ~ /^[ \t]*#pragma warning disable 612, 618[ \t]*$/) next
+        if (file ~ ENVIRON["EF_PRAGMA_RE"] && line ~ /^[ \t]*#pragma warning disable 612, 618[ \t]*$/) next
+        if (file ~ ENVIRON["EF_NULLABLE_RE"] && line ~ /^#nullable disable[ \t]*$/) next
         print line
-      }')
-if grep -qE '\[Fact\(Skip|\[Theory\(Skip|Skip *= *"' <<<"$added"; then findings+=("C#のテストをスキップする記述を追加"); fi
-if grep -qE '\b(it|test|describe)\.(skip|todo)\(|\bx(it|describe)\(' <<<"$added"; then findings+=("画面のテストをスキップする記述を追加"); fi
-if grep -qE '#pragma warning disable|SuppressMessage|NoWarn|oxlint-disable|@ts-(ignore|expect-error)' <<<"$added"; then findings+=("警告・型検査を抑制する記述を追加"); fi
+        if (file ~ ENVIRON["MSBUILD_RE"]) print line > ENVIRON["MSBUILD_OUT"]
+        next
+      }
+      if (c == "-") { if (oldleft <= 0) bad("ハンクの見出しより削除の行が多い"); oldleft--; next }
+      if (c == "\\") next
+      bad("ハンクの中に想定外の行がある")
+    }
+    /^diff --git / { state = "hdr"; file = ""; next }
+    state == "start" { bad("差分の先頭が diff --git でない") }
+    state == "after" && /^\\/ { next }
+    /^@@ / {
+      if (state != "hdr" && state != "after") bad("想定外の場所にハンクの見出しがある")
+      if ($0 !~ /^@@ -[0-9]+(,[0-9]+)? \+[0-9]+(,[0-9]+)? @@/) bad("ハンクの見出しを読めない")
+      h = $0; sub(/^@@ -/, "", h); split(h, part, " ")
+      oldleft = count(part[1]); newleft = count(substr(part[2], 2))
+      state = "hunk"; next
+    }
+    state == "after" { bad("ハンクの後に想定外の行がある") }
+    # ここからは state == "hdr"（ファイルの見出し）
+    /^Binary files / || /^GIT binary patch/ { bad("バイナリとして扱われた差分がある") }
+    /^\+\+\+ / { file = substr($0, 5); sub(/^b\//, "", file); next }
+    { next }
+    END {
+      if (failed) exit 3
+      if (state == "hunk" && (oldleft > 0 || newleft > 0)) bad("差分が途中で終わっている")
+    }' <"$work/diff" >"$work/added" || awk_rc=$?
+[[ "$awk_rc" -eq 0 ]] || fail_closed "差分を解析できません（終了コード ${awk_rc}）"
+
+# detect <検査するファイル> <grep の追加の指定> <正規表現> <見つかったときの説明>
+# grep の終了コードは 0 = 見つかった、1 = 見つからない、それ以外 = 失敗。失敗は通さない側に倒す。
+detect() {
+  local file="$1" re="$3" msg="$4" rc=0 opts=()
+  [[ -n "$2" ]] && opts=("$2")
+  grep -qE "${opts[@]}" -e "$re" -- "$file" || rc=$?
+  case "$rc" in
+    0) findings+=("$msg") ;;
+    1) ;;
+    *) fail_closed "検査（${msg}）を実行できません（grep の終了コード ${rc}）" ;;
+  esac
+}
+
+detect "$work/added" "" '\[Fact\(Skip|\[Theory\(Skip|Skip *= *"' "C#のテストをスキップする記述を追加"
+detect "$work/added" "" '\b(it|test|describe)\.(skip|todo)\(|\bx(it|describe)\(' "画面のテストをスキップする記述を追加"
+# C# の前処理指令は # の後や語の間に空白を置ける（「# pragma  warning disable」も有効）
+detect "$work/added" "" '#[[:space:]]*pragma[[:space:]]+warning[[:space:]]+disable|SuppressMessage|NoWarn|oxlint-disable|@ts-(ignore|expect-error)' "警告・型検査を抑制する記述を追加"
+detect "$work/added" "" '#[[:space:]]*nullable[[:space:]]+disable' "null 許容の検査を切る記述（#nullable disable）を追加"
+# MSBuild のファイルで、警告・解析・null 許容の強さを決める設定に触れる行。値が何でも検知する
+# （false や disable だけでなく、$(変数) を介した書き方もあるため）。名前は大文字小文字を区別しない。
+detect "$work/added_msbuild" "-i" '\b(Nullable|TreatWarningsAsErrors|CodeAnalysisTreatWarningsAsErrors|MSBuildTreatWarningsAsErrors|WarningsNotAsErrors|WarningsAsErrors|MSBuildWarningsAsMessages|MSBuildWarningsAsErrors|WarningLevel|RunAnalyzers|RunAnalyzersDuringBuild|RunAnalyzersDuringLiveAnalysis|RestorePackagesWithLockFile|EnableNETAnalyzers|EnforceCodeStyleInBuild|AnalysisLevel[A-Za-z]*|AnalysisMode[A-Za-z]*|CodeAnalysisRuleSet|GlobalAnalyzerConfigFiles|EditorConfigFiles|NuGetAudit[A-Za-z]*)\b|warnaserror|nowarn' "MSBuild のファイルで警告・解析・null 許容の設定を変更"
 
 if [[ ${#findings[@]} -eq 0 ]]; then
   echo "関門を弱めうる変更はありません。"

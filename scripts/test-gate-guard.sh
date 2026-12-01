@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # scripts/gate-guard.sh の試験（#19）。一時フォルダに使い捨ての git リポジトリを作り、
 # 変更を1つずつコミットして gate-guard.sh を動かし、検知する・しないが期待どおりかを確かめる。
-# 主に確かめること：
+# 主に確かめること（#36 で、差分を隠す書き方・#nullable disable・MSBuild の設定・入れ子の設定ファイル・
+# 特殊な文字を含むパス・見出しを偽る追加行・判定の失敗を加えた）：
 #   - src/Modules/*/Migrations/ の EF 自動生成ファイル（*.Designer.cs・*ModelSnapshot.cs）にある
 #     「#pragma warning disable 612, 618」だけなら検知しない
 #   - ほかの場所の #pragma warning disable、移行ファイルでもほかの番号の抑制は検知する
@@ -54,23 +55,23 @@ ${pragma}
 EOF
 }
 
-# check <名前> <期待する終了コード> <ラベル true|false> <ファイル:pragma の行>...
-# base から新しいブランチを切り、指定のファイルを足してコミットし、gate-guard.sh を動かす。
-check() {
-  local name="$1" want="$2" approved="$3"
-  shift 3
-  G checkout -q -B "case-$((pass + fail))" "$base"
-  local spec path pragma
-  for spec in "$@"; do
-    path="${spec%%::*}"
-    pragma="${spec#*::}"
-    mkdir -p "$T/repo/$(dirname "$path")"
-    ef_file "$pragma" >"$T/repo/$path"
-  done
+# begin [比較元]：比較元（省略時は base）から新しいブランチを切る。
+# put <パス> <中身>：ファイルを書く（中身の末尾に改行を足す）。
+# finish <名前> <期待する終了コード> <ラベル true|false> [比較元]：コミットして gate-guard.sh を動かす。
+#   環境変数 GG_PATH があれば、PATH の先頭に足して動かす（偽の git などに差し替える試験）。
+begin() {
+  G checkout -q -B "case-$((pass + fail))" "${1:-$base}"
+}
+put() {
+  mkdir -p "$T/repo/$(dirname "$1")"
+  printf '%s\n' "$2" >"$T/repo/$1"
+}
+finish() {
+  local name="$1" want="$2" approved="$3" from="${4:-$base}"
   G add -A
-  G commit -q -m "$name"
+  G commit -q --allow-empty -m "$name"
   local out rc
-  out="$(cd "$T/repo" && scripts/gate-guard.sh "$base" "$approved" 2>&1)"
+  out="$(cd "$T/repo" && PATH="${GG_PATH:+$GG_PATH:}$PATH" scripts/gate-guard.sh "$from" "$approved" 2>&1)"
   rc=$?
   if [[ "$rc" == "$want" ]]; then
     pass=$((pass + 1))
@@ -80,6 +81,22 @@ check() {
     echo "NG   ${name}（期待 ${want}、実際 ${rc}）"
     sed 's/^/       /' <<<"$out"
   fi
+}
+
+# check <名前> <期待する終了コード> <ラベル true|false> <ファイル::pragma の行>...
+# base から新しいブランチを切り、指定のファイル（EF の生成ファイルの形）を足してコミットし、gate-guard.sh を動かす。
+check() {
+  local name="$1" want="$2" approved="$3"
+  shift 3
+  begin
+  local spec path pragma
+  for spec in "$@"; do
+    path="${spec%%::*}"
+    pragma="${spec#*::}"
+    mkdir -p "$T/repo/$(dirname "$path")"
+    ef_file "$pragma" >"$T/repo/$path"
+  done
+  finish "$name" "$want" "$approved"
 }
 
 P='#pragma warning disable 612, 618'
@@ -134,6 +151,193 @@ check "関門のファイルの変更は検知する" 1 false \
 check "検知しても、ラベルがあれば通す" 0 true \
   "src/Zero.Api/Program.cs::$P"
 
+
+echo "== .gitattributes で差分を隠す書き方（#36） =="
+begin
+put ".gitattributes" '*.cs -diff'
+put "src/Zero.Api/Hidden.cs" "$P"
+finish ".gitattributes を足すと関門のファイルとして検知する" 1 false
+begin
+put "src/Zero.Api/.gitattributes" '*.cs -diff'
+finish "入れ子の .gitattributes も検知する" 1 false
+# 比較元にすでに「*.cs -diff」がある（過去に承認済みの）状態で、抑制を足す
+begin
+put ".gitattributes" '*.cs -diff'
+G add -A && G commit -q -m "attributes"
+attr_base="$(G rev-parse HEAD)"
+begin "$attr_base"
+put "src/Zero.Api/Hidden.cs" "$P"
+finish "比較元の .gitattributes で -diff にされた .cs の抑制も検知する" 1 false "$attr_base"
+begin "$attr_base"
+put "src/Zero.Api/Hidden.cs" "#nullable disable"
+finish "比較元の .gitattributes で -diff にされた .cs の #nullable disable も検知する" 1 false "$attr_base"
+begin
+put ".gitattributes" '*.cs diff=fake'
+G config diff.fake.textconv "sed d"
+G config diff.fake.command "true"
+G add -A && G commit -q -m "textconv"
+conv_base="$(G rev-parse HEAD)"
+begin "$conv_base"
+put "src/Zero.Api/Conv.cs" "$P"
+finish "textconv・外部の差分ツールを設定しても、抑制を検知する" 1 false "$conv_base"
+G config --unset diff.fake.textconv
+G config --unset diff.fake.command
+begin
+printf 'ok\0\n%s\n' "$P" >"$T/repo/src_nul.cs"
+finish "NUL 文字を含むファイル（バイナリ扱い）の抑制も検知する" 1 false
+
+echo "== #nullable disable（#36） =="
+begin
+put "src/Zero.Api/Patient.cs" "#nullable disable"
+finish "ふつうのファイルの #nullable disable は検知する" 1 false
+begin
+put "src/Zero.Api/Patient.cs" "#nullable disable warnings"
+finish "#nullable disable warnings は検知する" 1 false
+begin
+put "src/Zero.Api/Patient.cs" "  #  nullable   disable"
+finish "空白を挟んだ # nullable disable も検知する" 1 false
+begin
+put "src/Zero.Api/Patient.cs" "#nullable restore"
+finish "#nullable restore（プロジェクトの設定に戻す）は検知しない" 0 false
+begin
+put "$mig/20261201000000_Init.cs" $'using System;\n\n#nullable disable\n\nnamespace Zero.Modules.Sample.Migrations;'
+finish "移行の本体（日時_名前.cs）の #nullable disable は検知しない" 0 false
+begin
+put "$mig/20261201000000_Init.cs" $'#nullable disable\r'
+finish "移行の本体の #nullable disable は、改行コードが CRLF でも検知しない" 0 false
+begin
+put "$mig/Helpers.cs" "#nullable disable"
+finish "移行フォルダでも、生成ファイルの名前でないファイルは検知する" 1 false
+begin
+put "$mig/20261201000000_Init.cs" "#nullable disable warnings"
+finish "移行の本体でも、#nullable disable warnings は検知する" 1 false
+begin
+put "src/Zero.Api/Migrations/20261201000000_Init.cs" "#nullable disable"
+finish "モジュールの外の移行フォルダの #nullable disable は検知する" 1 false
+
+echo "== C# の前処理指令の空白（#36） =="
+begin
+put "src/Zero.Api/Patient.cs" "# pragma  warning   disable CS8602"
+finish "# と pragma の間や語の間に空白がある抑制も検知する" 1 false
+begin
+put "$mig/20261201000000_Init.Designer.cs" "#pragma  warning disable 612, 618"
+finish "移行ファイルでも、空白の数が生成コードと違う 612, 618 は検知する" 1 false
+
+echo "== csproj などの設定の緩和（#36） =="
+begin
+put "src/Zero.Api/Zero.Api.csproj" '    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>'
+finish "csproj の TreatWarningsAsErrors=false は検知する" 1 false
+begin
+put "src/Zero.Api/Zero.Api.csproj" '    <Nullable>disable</Nullable>'
+finish "csproj の Nullable=disable は検知する" 1 false
+begin
+put "src/Zero.Api/Zero.Api.csproj" '    <WarningsNotAsErrors>CS8602</WarningsNotAsErrors>'
+finish "csproj の WarningsNotAsErrors は検知する" 1 false
+begin
+put "src/Zero.Api/Zero.Api.csproj" '    <treatwarningsaserrors>$(Loose)</treatwarningsaserrors>'
+finish "csproj の設定は、大文字小文字や変数を介した書き方でも検知する" 1 false
+begin
+put "src/Zero.Api/Zero.Api.csproj" '    <EnableNETAnalyzers>false</EnableNETAnalyzers>'
+finish "csproj で解析器を止める設定は検知する" 1 false
+begin
+put "src/Zero.Api/Zero.Api.csproj" '    <NuGetAuditLevel>critical</NuGetAuditLevel>'
+finish "csproj で脆弱性検査の水準を変える設定は検知する" 1 false
+begin
+put "src/Zero.Api/Zero.Api.csproj" '    <ProjectReference Include="../Zero.Modules.Platform/Zero.Modules.Platform.csproj" />'
+finish "csproj のふつうの変更（参照の追加）は検知しない" 0 false
+begin
+put "src/Zero.Api/Patient.cs" 'var nullable = treatWarningsAsErrors;'
+finish "C# のコードの同じ名前の変数は検知しない（MSBuild のファイルだけが対象）" 0 false
+begin
+put "src/Zero.Api/Directory.Build.props" '<Project />'
+finish "入れ子の Directory.Build.props は検知する" 1 false
+begin
+put "Directory.Build.targets" '<Project />'
+finish "Directory.Build.targets は検知する" 1 false
+begin
+put "src/Zero.Api/Directory.Build.rsp" '-p:TreatWarningsAsErrors=false'
+finish "Directory.Build.rsp は検知する" 1 false
+begin
+put "src/Zero.Api/.editorconfig" $'[*.cs]\ndotnet_diagnostic.CS8602.severity = none'
+finish "入れ子の .editorconfig は検知する" 1 false
+begin
+put "src/Zero.Api/.globalconfig" 'is_global = true'
+finish ".globalconfig は検知する" 1 false
+
+echo "== 空白・日本語を含むパス（#36） =="
+begin
+put "tests/Zero.Api.Tests/日本語 の テスト.cs" "// test"
+G add -A && G commit -q -m "jp test"
+jp_base="$(G rev-parse HEAD)"
+begin "$jp_base"
+G rm -q "tests/Zero.Api.Tests/日本語 の テスト.cs"
+finish "空白・日本語を含むテストファイルの削除を検知する" 1 false "$jp_base"
+begin "$jp_base"
+mkdir -p "$T/repo/src/Zero.Api"
+G mv "tests/Zero.Api.Tests/日本語 の テスト.cs" "src/Zero.Api/日本語 の テスト.cs"
+finish "テストファイルをテストの場所の外へ移したら検知する" 1 false "$jp_base"
+begin "$jp_base"
+G mv "tests/Zero.Api.Tests/日本語 の テスト.cs" "tests/Zero.Api.Tests/別の 名前.cs"
+finish "テストの場所の中での名前の変更は検知しない" 0 false "$jp_base"
+begin
+put ".github/workflows/日本語 の 定義.yml" "name: x"
+finish "空白・日本語を含む関門のファイルの追加を検知する" 1 false
+begin
+put "src/Zero.Api/日本語 フォルダ/\"引用符\".cs" "$P"
+finish "空白・日本語・引用符を含むパスの抑制を検知する" 1 false
+begin
+put "src/Modules/Zero.Modules.サンプル/Migrations/20261201000000_Init.Designer.cs" "$P"
+finish "日本語を含むモジュールの移行ファイルは、例外に当てはめずに検知する（厳しい側）" 1 false
+
+echo "== 見出しを偽る追加行（#36） =="
+begin
+put "src/Zero.Api/Fake.cs" $'++ b/src/Modules/Zero.Modules.Sample/Migrations/20261201000000_Init.Designer.cs\n#pragma warning disable 612, 618'
+finish "追加行で +++ の見出しを偽っても、移行ファイルの例外は当てはまらない" 1 false
+begin
+put "src/Zero.Api/Fake.cs" $'diff --git a/src/Modules/Zero.Modules.Sample/Migrations/X.Designer.cs b/src/Modules/Zero.Modules.Sample/Migrations/X.Designer.cs\n@@ -0,0 +1 @@\n#pragma warning disable 612, 618'
+finish "追加行で diff --git と @@ の見出しを偽っても検知する" 1 false
+begin
+put "src/Zero.Api/Fake.cs" $'@@ -0,0 +1 @@\n#nullable disable'
+finish "追加行で @@ を偽っても #nullable disable を検知する" 1 false
+
+echo "== 判定に失敗したら通さない（#36） =="
+fake() { # fake <名前> <中身>：偽のコマンドを置いたフォルダを作り、そのパスを返す
+  local dir="$T/fake-$1-$RANDOM"
+  mkdir -p "$dir"
+  printf '#!/usr/bin/env bash\n%s\n' "$2" >"$dir/$1"
+  chmod +x "$dir/$1"
+  echo "$dir"
+}
+real_git="$(command -v git)"
+begin
+finish "比較元のコミットがなければ通さない（ラベルがあっても）" 2 true "0000000000000000000000000000000000000000"
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_PATH="$(fake git "for a in \"\$@\"; do [[ \"\$a\" == -U0 ]] && exit 128; done; exec \"$real_git\" \"\$@\"")" \
+  finish "差分の取り出しに失敗したら通さない（ラベルがあっても）" 2 true
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_PATH="$(fake git "for a in \"\$@\"; do [[ \"\$a\" == --name-status ]] && exit 128; done; exec \"$real_git\" \"\$@\"")" \
+  finish "ファイルの一覧の取り出しに失敗したら通さない（ラベルがあっても）" 2 true
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_PATH="$(fake git "for a in \"\$@\"; do [[ \"\$a\" == -U0 ]] && { echo 'garbage'; exit 0; }; done; exec \"$real_git\" \"\$@\"")" \
+  finish "差分の形が想定と違えば通さない（ラベルがあっても）" 2 true
+begin
+put "src/Zero.Api/A.cs" "$P"
+GG_PATH="$(fake git "for a in \"\$@\"; do [[ \"\$a\" == -U0 ]] && { \"$real_git\" \"\$@\" | head -n -1; exit 0; }; done; exec \"$real_git\" \"\$@\"")" \
+  finish "差分が途中で切れていれば通さない" 2 false
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_PATH="$(fake awk "exit 2")" \
+  finish "差分の解析に失敗したら通さない（ラベルがあっても）" 2 true
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_PATH="$(fake grep "exit 2")" \
+  finish "検査の grep が失敗したら通さない（ラベルがあっても）" 2 true
+begin
+rm "$T/repo/scripts/protected-paths.regex"
+finish "関門のファイルの一覧がなければ通さない（ラベルがあっても）" 2 true
 echo
 echo "結果：通過 ${pass}、失敗 ${fail}"
 [[ "$fail" -eq 0 ]]
