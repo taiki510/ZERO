@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
-using Npgsql;
+using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 
 namespace Zero.Modules.Tenancy;
@@ -9,15 +9,23 @@ namespace Zero.Modules.Tenancy;
 /// 医療機関の台帳（tenancy スキーマ）。tenancy.tenant は医療機関で分けない表なので、TenantScopedDbContext にしない
 /// （分離の目録の試験の対象外の一覧に理由と一緒に載っている）。
 /// zero_app に与える権限（スキーマの USAGE、tenant の SELECT だけ）は移行で与えている。作成・無効化は運用者のコマンドで、所有者の接続で行う。
+/// 要求の範囲では作業の単位の接続とトランザクションを使う（UnitOfWorkDbContext。ログインの入口が2本目の接続を取らないため。#104）。
 /// </summary>
-internal sealed class TenancyDbContext(DbContextOptions<TenancyDbContext> options) : DbContext(options)
+internal sealed class TenancyDbContext : UnitOfWorkDbContext
 {
-    public DbSet<TenantRecord> Tenants => Set<TenantRecord>();
+    /// <summary>要求の範囲（DI）で使う。作業の単位につながる。</summary>
+    public TenancyDbContext(DbContextOptions<TenancyDbContext> options, UnitOfWorkScope scope)
+        : base(options, scope)
+    {
+    }
 
-    internal static void Configure(DbContextOptionsBuilder options, NpgsqlDataSource dataSource) =>
-        options
-            .UseNpgsql(dataSource, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", TenancyModule.Schema))
-            .UseSnakeCaseNamingConvention();
+    /// <summary>移行・運用者のコマンド（所有者の接続）と、移行ファイルを作るときだけに使う。</summary>
+    internal TenancyDbContext(DbContextOptions<TenancyDbContext> options)
+        : base(options)
+    {
+    }
+
+    public DbSet<TenantRecord> Tenants => Set<TenantRecord>();
 
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options

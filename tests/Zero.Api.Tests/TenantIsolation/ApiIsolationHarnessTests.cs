@@ -16,6 +16,9 @@ public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFix
         "HEAD {*path:nonfile}",
         "* /api/{**path}", // 存在しないAPIに 404 を返すだけ（Program.cs の MapFallback）。
         "GET /api/system/status", // platform.instance は医療機関で分けない。応答はシステム全体の稼働状態だけ。
+        "GET /api/auth/session", // 認証の入口（#83）。Cookie の持ち主のセッションだけを答える。医療機関を入力に取らない。
+        "POST /api/auth/login", // 認証の入口。医療機関は医療機関コードから決まる（設計メモ 3.3節）。
+        "POST /api/auth/logout", // 認証の入口。Cookie の持ち主のセッションだけを終える。
     };
 
     /// <summary>方法の情報がないエンドポイント（すべての方法を受ける）は "*" として数える。取りこぼして緩い側に倒さない。</summary>

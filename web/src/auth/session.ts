@@ -1,18 +1,27 @@
 // 認証のAPIを呼ぶ部分（画面側）。
 //
-// 認証の処理そのもの（パスワードの照合、二要素、セッションの発行・失効）は #83（T-11）でサーバーに作る。
+// 認証の処理そのもの（パスワードの照合、二要素、セッションの発行・失効・ロック）はサーバー（#83）が行う。
 // ADR-0005 のとおり、セッションは ASP.NET Core の Cookie で持ち、ブラウザには長期のトークンもパスワードも残さない。
 // ここで受け取る権限の一覧と自動ロックの時間は、画面の出し分けと画面のロックに使うだけで、
-// 許可するかどうか・セッションが有効かどうかの判断は、すべてサーバーが行う。
+// 許可するかどうか・セッションが有効かどうか・ロック中かどうかの判断は、すべてサーバーが行う。
 //
-// API の形は #93 の受入テストで仮定したもの。#83 の設計で変われば、ここを合わせる。
-//   GET  /api/auth/session ：ログイン済みなら 200 と Session、未ログイン・失効は 401
-//   POST /api/auth/login   ：body { userId, password }。成功は 200 と Session、失敗は 401
+// API の形（docs/specs/authentication.md 7節）
+//   GET  /api/auth/session ：ログイン済みなら 200 と Session、ロック中は 200 と { locked: true, userId, tenantCode }、
+//                            新しいパスワードが要る（管理者の再設定の後）なら 403 と { passwordChangeRequired: true, userId, tenantCode }、
+//                            未ログイン・失効は 401。偽造リクエスト対策のトークンを Cookie（XSRF-TOKEN）で渡す
+//   POST /api/auth/login   ：body { tenantCode, userId, password, secondFactorCode }。成功は 200 と Session、
+//                            新しいパスワードが要るなら 403、失敗は 401
+//   POST /api/auth/lock    ：サーバーのセッションをロックする（204）
+//   POST /api/auth/logout  ：サーバーのセッションを終える（204）
+//   POST /api/auth/password：body { currentPassword, newPassword }（204）
+// POST にはヘッダー X-XSRF-TOKEN（Cookie の XSRF-TOKEN の値）を付ける（ログインの偽造の対策を含む）。
 
 /** ログイン中の利用者の情報。サーバーの応答を検証したものだけをこの型にする。 */
 export type Session = {
   readonly userId: string
   readonly displayName: string
+  /** ログインした医療機関のコード。ロック画面の再認証に使う。 */
+  readonly tenantCode?: string
   readonly permissions: readonly string[]
   /** 操作がないときに画面をロックするまでの秒数。医療機関ごとの設定でサーバーが決める。 */
   readonly idleTimeoutSeconds: number
@@ -52,12 +61,15 @@ export const maxIdleTimeoutSeconds = 60 * 60
  */
 export function parseSession(value: unknown): Session {
   if (!isRecord(value)) throw new UnexpectedResponseError('セッションの応答の形が違います')
-  const { userId, displayName, permissions, idleTimeoutSeconds } = value
+  const { userId, displayName, tenantCode, permissions, idleTimeoutSeconds } = value
   if (typeof userId !== 'string' || userId === '') {
     throw new UnexpectedResponseError('セッションの応答に利用者IDがありません')
   }
   if (typeof displayName !== 'string') {
     throw new UnexpectedResponseError('セッションの応答に表示名がありません')
+  }
+  if (tenantCode !== undefined && typeof tenantCode !== 'string') {
+    throw new UnexpectedResponseError('セッションの応答の医療機関コードの形が違います')
   }
   if (!Array.isArray(permissions) || !permissions.every((p): p is string => typeof p === 'string')) {
     throw new UnexpectedResponseError('セッションの応答の権限の形が違います')
@@ -70,31 +82,112 @@ export function parseSession(value: unknown): Session {
   ) {
     throw new UnexpectedResponseError('セッションの応答の自動ロックの時間が不正です')
   }
-  return { userId, displayName, permissions: [...permissions], idleTimeoutSeconds }
+  return {
+    userId,
+    displayName,
+    ...(tenantCode === undefined ? {} : { tenantCode }),
+    permissions: [...permissions],
+    idleTimeoutSeconds,
+  }
 }
 
-async function readSession(response: Response): Promise<Session> {
+/** ロック中・新しいパスワードが要るときに、サーバーが答える利用者（氏名・権限は答えない）。 */
+export type PendingUser = { readonly userId: string; readonly tenantCode?: string }
+
+/** サーバーのセッションの状態。画面はこれだけに従う（ロックの強制はサーバー。web-shell.md 2.1節）。 */
+export type SessionState =
+  | { readonly kind: 'active'; readonly session: Session }
+  | { readonly kind: 'locked'; readonly user: PendingUser }
+  | { readonly kind: 'passwordChange'; readonly user: PendingUser }
+
+/** 管理者の再設定の後で、新しいパスワードを決める必要があることを表す（403）。 */
+export class PasswordChangeRequiredError extends Error {
+  readonly user: PendingUser
+  constructor(user: PendingUser) {
+    super('新しいパスワードを決める必要があります')
+    this.name = 'PasswordChangeRequiredError'
+    this.user = user
+  }
+}
+
+function parsePendingUser(value: Record<string, unknown>): PendingUser {
+  const { userId, tenantCode } = value
+  if (typeof userId !== 'string' || userId === '') throw new UnexpectedResponseError('応答に利用者IDがありません')
+  if (tenantCode !== undefined && typeof tenantCode !== 'string') throw new UnexpectedResponseError('応答の医療機関コードの形が違います')
+  return tenantCode === undefined ? { userId } : { userId, tenantCode }
+}
+
+async function readState(response: Response): Promise<SessionState> {
   if (response.status === 401) throw new UnauthorizedError()
+  if (response.status === 403) {
+    const body: unknown = await response.json().catch(() => null)
+    if (isRecord(body) && body.passwordChangeRequired === true) return { kind: 'passwordChange', user: parsePendingUser(body) }
+    throw new UnexpectedResponseError('HTTP 403')
+  }
   if (!response.ok) throw new UnexpectedResponseError(`HTTP ${response.status}`)
-  return parseSession(await response.json())
+  const body: unknown = await response.json()
+  if (isRecord(body) && body.locked === true) return { kind: 'locked', user: parsePendingUser(body) }
+  return { kind: 'active', session: parseSession(body) }
 }
 
-/** いまのセッションを問い合わせる。未ログイン・失効なら UnauthorizedError。 */
-export async function fetchSession(signal?: AbortSignal): Promise<Session> {
+/** いまのセッションの状態を問い合わせる。未ログイン・失効なら UnauthorizedError。 */
+export async function fetchSessionState(signal?: AbortSignal): Promise<SessionState> {
   const response = await fetch('/api/auth/session', { signal, credentials: 'same-origin' })
-  return readSession(response)
+  return readState(response)
+}
+
+/** 偽造リクエスト対策のトークン（サーバーが Cookie の XSRF-TOKEN で渡す）。なければ空。 */
+function requestToken(): string {
+  for (const part of document.cookie.split(';')) {
+    const [name, ...rest] = part.trim().split('=')
+    if (name === 'XSRF-TOKEN') return decodeURIComponent(rest.join('='))
+  }
+  return ''
+}
+
+function post(url: string, body: unknown = {}): Promise<Response> {
+  return fetch(url, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': requestToken() },
+    body: JSON.stringify(body),
+  })
+}
+
+/** ログインの入力。パスワードとワンタイムコードは送るだけで、保存領域（localStorage・sessionStorage・Cookie）には書かない。 */
+export type Credentials = {
+  readonly tenantCode: string
+  readonly userId: string
+  readonly password: string
+  readonly secondFactorCode: string
 }
 
 /**
- * ログインする。失敗（401）なら UnauthorizedError。
- * パスワードは送るだけで、保存領域（localStorage・sessionStorage・Cookie）には書かない。
+ * ログインする。失敗（401）なら UnauthorizedError、新しいパスワードが要るなら PasswordChangeRequiredError。
+ * ロック中の再認証も同じ入口で行う（同じ利用者ならロックが解ける。別の利用者なら新しいセッションになる）。
  */
-export async function login(userId: string, password: string): Promise<Session> {
-  const response = await fetch('/api/auth/login', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId, password }),
-  })
-  return readSession(response)
+export async function login(credentials: Credentials): Promise<Session> {
+  const state = await readState(await post('/api/auth/login', credentials))
+  if (state.kind === 'passwordChange') throw new PasswordChangeRequiredError(state.user)
+  if (state.kind !== 'active') throw new UnexpectedResponseError('ログインの応答の形が違います')
+  return state.session
+}
+
+/** サーバーのセッションをロックする（web-shell.md 3節の必須事項1）。失敗は呼び出し側に例外で返す。 */
+export async function lockSession(): Promise<void> {
+  const response = await post('/api/auth/lock')
+  if (!response.ok) throw new UnexpectedResponseError(`HTTP ${response.status}`)
+}
+
+/** サーバーのセッションを終える（「別の利用者でログインする」。必須事項2）。失敗は例外。 */
+export async function logout(): Promise<void> {
+  const response = await post('/api/auth/logout')
+  if (!response.ok) throw new UnexpectedResponseError(`HTTP ${response.status}`)
+}
+
+/** 本人のパスワードを変える。いまの（仮の）パスワードが合わなければ UnauthorizedError、新しいパスワードが条件に合わなければ例外。 */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  const response = await post('/api/auth/password', { currentPassword, newPassword })
+  if (response.status === 403) throw new UnauthorizedError()
+  if (!response.ok) throw new UnexpectedResponseError(`HTTP ${response.status}`)
 }

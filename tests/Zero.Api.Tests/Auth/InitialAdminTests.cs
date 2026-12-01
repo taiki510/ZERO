@@ -1,17 +1,22 @@
 using System.Net;
+using Microsoft.Extensions.Configuration;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Access;
+using Zero.Modules.Tenancy;
 
 namespace Zero.Api.Tests.Auth;
 
 /// <summary>
 /// NFR-060 の1（アプリの最初の起動時に、初期の管理者の資格情報を設定しないと使い始められない。既定のパスワードを持つ利用者を同梱しない）。
-/// NFR-060 の2（本番の構成で開発用のDB資格情報を使えない）は #83 の範囲外で、別の検査（#79 の起動時の確かめなど）が持つ。最終報告に書く。
-/// 初期の管理者を作る入口の形は設計メモにない（仮定は <see cref="AuthApi"/>）。
+/// NFR-060 の2（本番の構成で開発用のDB資格情報を使えない）は DevelopmentCredentialGuardTests。
+/// 初期の管理者は、医療機関の作成と同じく運用者のコマンド（--create-initial-admin）で作り、HTTP の入口を持たない
+/// （tenant-isolation.md 3.4節、authentication.md 7.6節）。qa の受入テスト（PR #115）は HTTP の入口（/api/setup/*）を仮定していたので、
+/// 入口を運用者のコマンドに替え、確かめる中身（一度だけ、同時でも1人、弱いパスワードの拒否、パスワードが出ない）は同じにした。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class InitialAdminTests : AuthTestBase
 {
-    private static object SetupBody(TestTenant tenant, string password) =>
-        new { tenantCode = tenant.Code, userId = "test-admin-01", displayName = "試験 管理者", password };
+    private Task<AccessModule.InitialAdmin> CreateInitialAdminAsync(TestTenant tenant, string userId, string password) =>
+        AccessModule.CreateInitialAdminAsync(Root.Database.OwnerConnectionString, new TenantId(tenant.Id), TenantCode.Parse(tenant.Code), userId, "試験 管理者", password, Ct);
 
     [Fact]
     [Trait("Req", "NFR-060-1")]
@@ -44,16 +49,19 @@ public sealed class InitialAdminTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "NFR-060-1")]
-    public async Task NFR060_1_the_setup_status_says_setup_is_required_until_the_first_admin_exists_and_the_work_screens_stay_closed()
+    public async Task NFR060_1_until_the_operator_creates_the_first_admin_there_is_no_http_way_in_and_the_work_screens_stay_closed()
     {
-        _ = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         var browser = NewBrowser();
+        await browser.VisitAsync();
 
-        using var status = await browser.GetAsync(AuthApi.SetupStatus);
-        var json = await JsonOf(status);
+        // HTTP で初期の管理者を作る入口はない（あれば、医療機関を作った直後に外から管理者を取られうる）。
+        using var setup = await browser.PostAsync("/api/setup/initial-admin", new { tenantCode = tenant.Code, userId = "test-admin-01", displayName = "試験 乗っ取り", password = Password });
+        Assert.False(setup.IsSuccessStatusCode);
+        Assert.Equal(0, await CountUsersAsync());
 
-        Assert.Equal(HttpStatusCode.OK, status.StatusCode);
-        Assert.Equal(true, json?["setupRequired"]?.GetValue<bool>());
+        using var session = await browser.GetAsync(AuthApi.Session);
+        Assert.Equal(HttpStatusCode.Unauthorized, session.StatusCode);
         foreach (var (method, pattern) in BusinessEndpoints())
         {
             using var response = await browser.SendAsync(MethodOf(method), Concretize(pattern), method is "GET" or "HEAD" ? null : new { });
@@ -70,12 +78,9 @@ public sealed class InitialAdminTests : AuthTestBase
     public async Task NFR060_1_the_first_admin_cannot_be_created_with_a_weak_or_empty_password(string password)
     {
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
-        var browser = NewBrowser();
-        await browser.VisitAsync();
 
-        using var response = await browser.PostAsync(AuthApi.SetupInitialAdmin, SetupBody(tenant, password));
+        await Assert.ThrowsAsync<ArgumentException>(() => CreateInitialAdminAsync(tenant, "test-admin-01", password));
 
-        Assert.InRange((int)response.StatusCode, 400, 422);
         Assert.Equal(0, await CountUsersAsync());
     }
 
@@ -84,17 +89,21 @@ public sealed class InitialAdminTests : AuthTestBase
     public async Task NFR060_1_setting_the_first_admin_works_once_and_a_second_call_cannot_replace_or_add_an_admin()
     {
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
-        var browser = NewBrowser();
-        await browser.VisitAsync();
-        using var first = await browser.PostAsync(AuthApi.SetupInitialAdmin, SetupBody(tenant, Password));
-        Assert.True(first.IsSuccessStatusCode);
+        var created = await CreateInitialAdminAsync(tenant, "test-admin-01", Password);
 
-        using var second = await NewBrowser().PostAsync(AuthApi.SetupInitialAdmin, new { tenantCode = tenant.Code, userId = "test-admin-02", displayName = "試験 乗っ取り", password = Wrong });
-        using var status = await NewBrowser().GetAsync(AuthApi.SetupStatus);
-
-        Assert.True(second.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateInitialAdminAsync(tenant, "test-admin-02", "Intruder-Pass-1x"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => CreateInitialAdminAsync(tenant, "test-admin-01", "Intruder-Pass-1x"));
         Assert.Equal(1, await CountUsersAsync());
-        Assert.Equal(false, (await JsonOf(status))?["setupRequired"]?.GetValue<bool>());
+
+        // 作った管理者は、設定したパスワードと、表示された鍵を登録した認証アプリのコードでログインでき、管理者の権限を持つ。
+        var admin = new TestUser(tenant, "test-admin-01", "試験 管理者", Password, Base32(created.SecondFactorSecret), IsAdmin: true);
+        var browser = NewBrowser();
+        using var login = await browser.LoginAsync(admin, Clock.GetUtcNow());
+        var session = await JsonOf(await browser.GetAsync(AuthApi.Session));
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        Assert.Equal("test-admin-01", session?["userId"]?.GetValue<string>());
+        Assert.Contains(AccessModule.AdminPermission, session!["permissions"]!.AsArray().Select(p => p!.GetValue<string>()));
+        Assert.StartsWith("otpauth://totp/", created.OtpAuthUri, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -102,15 +111,22 @@ public sealed class InitialAdminTests : AuthTestBase
     public async Task NFR060_1_two_setup_requests_sent_at_the_same_time_create_exactly_one_admin()
     {
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
-        var browsers = Enumerable.Range(0, 5).Select(_ => NewBrowser()).ToList();
-        foreach (var b in browsers) await b.VisitAsync();
 
-        var responses = await Task.WhenAll(browsers.Select((b, i) =>
-            b.PostAsync(AuthApi.SetupInitialAdmin, new { tenantCode = tenant.Code, userId = $"test-admin-0{i + 1}", displayName = "試験 管理者", password = Password })));
+        var attempts = await Task.WhenAll(Enumerable.Range(0, 5).Select(async i =>
+        {
+            try
+            {
+                await CreateInitialAdminAsync(tenant, $"test-admin-0{i + 1}", Password);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }));
 
-        Assert.Equal(1, responses.Count(r => r.IsSuccessStatusCode));
+        Assert.Equal(1, attempts.Count(ok => ok));
         Assert.Equal(1, await CountUsersAsync());
-        Assert.All(responses, r => Assert.True((int)r.StatusCode < 500));
     }
 
     [Fact]
@@ -118,14 +134,49 @@ public sealed class InitialAdminTests : AuthTestBase
     public async Task NFR060_1_the_first_admin_password_is_not_in_the_reply_or_the_logs()
     {
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
-        var browser = NewBrowser();
-        await browser.VisitAsync();
 
-        using var response = await browser.PostAsync(AuthApi.SetupInitialAdmin, SetupBody(tenant, Password));
-        var text = await response.Content.ReadAsStringAsync(Ct);
+        var created = await CreateInitialAdminAsync(tenant, "test-admin-01", Password);
 
-        Assert.True(response.IsSuccessStatusCode, "初期の管理者の設定が成功していない（入口がないと、この確認は何も見ない）");
-        Assert.DoesNotContain(Password, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(Password, created.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(Logs.Lines, l => l.Contains(Password, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-060-1")]
+    public async Task NFR060_1_the_operator_command_reads_the_password_from_standard_input_and_works_once()
+    {
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:ZeroMigration"] = Root.Database.OwnerConnectionString })
+            .Build();
+        string[] Command(string userId) => ["--create-initial-admin", tenant.Code, userId, "試験 管理者"];
+
+        Assert.Equal(1, await OperatorCommands.TryRunAsync(["--create-initial-admin", tenant.Code, "test-admin-01"], configuration, TestHostEnvironment.Testing, TextReader.Null, Ct)); // 値が足りない
+        Assert.Equal(1, await OperatorCommands.TryRunAsync(Command("test-admin-01"), configuration, TestHostEnvironment.Testing, new StringReader("short1\n"), Ct)); // 弱い
+        Assert.Equal(1, await OperatorCommands.TryRunAsync(["--create-initial-admin", "no-such-clinic", "test-admin-01", "試験 管理者"], configuration, TestHostEnvironment.Testing, new StringReader(Password + "\n"), Ct));
+        Assert.Equal(0, await CountUsersAsync());
+
+        Assert.Equal(0, await OperatorCommands.TryRunAsync(Command("test-admin-01"), configuration, TestHostEnvironment.Testing, new StringReader(Password + "\n"), Ct));
+        Assert.Equal(1, await OperatorCommands.TryRunAsync(Command("test-admin-02"), configuration, TestHostEnvironment.Testing, new StringReader(Password + "\n"), Ct)); // 二度目
+        Assert.Equal(1, await CountUsersAsync());
+    }
+
+    private static byte[] Base32(string text)
+    {
+        const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var bytes = new List<byte>();
+        int buffer = 0, bits = 0;
+        foreach (var c in text)
+        {
+            buffer = (buffer << 5) | Alphabet.IndexOf(c, StringComparison.Ordinal);
+            bits += 5;
+            if (bits >= 8)
+            {
+                bytes.Add((byte)(buffer >> (bits - 8)));
+                bits -= 8;
+            }
+        }
+
+        return [.. bytes];
     }
 }

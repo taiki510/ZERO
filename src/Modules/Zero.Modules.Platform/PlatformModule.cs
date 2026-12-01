@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -31,7 +31,8 @@ public static class PlatformModule
 
     public static IEndpointRouteBuilder MapPlatformEndpoints(this IEndpointRouteBuilder api)
     {
-        api.MapGet("/system/status", SystemStatusEndpoint.HandleAsync);
+        // 認証なしで応答してよい（NFR-001 の3）。システム全体の稼働状態だけで、医療機関で分けるデータ・患者情報を返さない。
+        api.MapGet("/system/status", SystemStatusEndpoint.HandleAsync).AllowAnonymous();
         return api;
     }
 

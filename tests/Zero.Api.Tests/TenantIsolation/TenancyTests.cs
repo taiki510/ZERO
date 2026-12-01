@@ -27,6 +27,8 @@ public sealed class TenancyTests(ZeroApiFactory factory) : IClassFixture<ZeroApi
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var directory = scope.ServiceProvider.GetRequiredService<ITenantDirectory>();
+            // 台帳は作業の単位の接続で引く（ログインの入口が2本目の接続を取らないため。#104）。
+            await scope.ServiceProvider.GetRequiredService<Zero.Kernel.Data.IUnitOfWork>().BeginAsync(Ct);
             Assert.Equal(id, await directory.FindActiveByCodeAsync(code, Ct));
             Assert.True(await directory.IsActiveAsync(id, Ct));
             Assert.Null(await directory.FindActiveByCodeAsync(UniqueCode("kakuu-none"), Ct));
@@ -37,6 +39,8 @@ public sealed class TenancyTests(ZeroApiFactory factory) : IClassFixture<ZeroApi
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var directory = scope.ServiceProvider.GetRequiredService<ITenantDirectory>();
+            // 台帳は作業の単位の接続で引く（ログインの入口が2本目の接続を取らないため。#104）。
+            await scope.ServiceProvider.GetRequiredService<Zero.Kernel.Data.IUnitOfWork>().BeginAsync(Ct);
             // 無効と存在しないの区別を返さない（3.3節の3）。
             Assert.Null(await directory.FindActiveByCodeAsync(code, Ct));
             Assert.False(await directory.IsActiveAsync(id, Ct));
@@ -99,11 +103,23 @@ public sealed class TenancyTests(ZeroApiFactory factory) : IClassFixture<ZeroApi
             .Build();
         var code = UniqueCode("kakuu-cmd").Value;
 
-        Assert.Equal(0, await OperatorCommands.TryRunAsync(["--create-tenant", code, "架空第四医療機関"], configuration, Ct));
-        Assert.Equal(1, await OperatorCommands.TryRunAsync(["--create-tenant", code, "架空第四医療機関"], configuration, Ct)); // 重複
-        Assert.Equal(1, await OperatorCommands.TryRunAsync(["--create-tenant", "架空"], configuration, Ct)); // 値が足りない
-        Assert.Equal(0, await OperatorCommands.TryRunAsync(["--deactivate-tenant", code], configuration, Ct));
-        Assert.Equal(1, await OperatorCommands.TryRunAsync(["--deactivate-tenant", UniqueCode("kakuu-none").Value], configuration, Ct));
-        Assert.Null(await OperatorCommands.TryRunAsync([], configuration, Ct)); // 通常の起動
+        Assert.Equal(0, await OperatorCommands.TryRunAsync(["--create-tenant", code, "架空第四医療機関"], configuration, TestHostEnvironment.Testing, TextReader.Null, Ct));
+        Assert.Equal(1, await OperatorCommands.TryRunAsync(["--create-tenant", code, "架空第四医療機関"], configuration, TestHostEnvironment.Testing, TextReader.Null, Ct)); // 重複
+        Assert.Equal(1, await OperatorCommands.TryRunAsync(["--create-tenant", "架空"], configuration, TestHostEnvironment.Testing, TextReader.Null, Ct)); // 値が足りない
+        Assert.Equal(0, await OperatorCommands.TryRunAsync(["--deactivate-tenant", code], configuration, TestHostEnvironment.Testing, TextReader.Null, Ct));
+        Assert.Equal(1, await OperatorCommands.TryRunAsync(["--deactivate-tenant", UniqueCode("kakuu-none").Value], configuration, TestHostEnvironment.Testing, TextReader.Null, Ct));
+        Assert.Null(await OperatorCommands.TryRunAsync([], configuration, TestHostEnvironment.Testing, TextReader.Null, Ct)); // 通常の起動
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-015-2")]
+    public async Task NFR015_2_the_tenant_registry_is_read_only_through_the_unit_of_work_connection_never_a_second_one()
+    {
+        // #104 のコードレビュー推奨1：台帳を引く DbContext が自分で2本目の接続を開かない（作業の単位の外の照会は例外）。
+        using var client = factory.CreateClient();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var directory = scope.ServiceProvider.GetRequiredService<ITenantDirectory>();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => directory.FindActiveByCodeAsync(UniqueCode("kakuu-none"), Ct));
     }
 }

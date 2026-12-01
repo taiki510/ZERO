@@ -1,5 +1,6 @@
 using Zero.Api;
 using Zero.Kernel;
+using Zero.Modules.Access;
 using Zero.Modules.Platform;
 using Zero.Modules.Tenancy;
 
@@ -7,7 +8,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 // 運用者の手順（--bootstrap-db・--migrate・--create-tenant など）は、アプリを組み立てずに実行して終わる。
 // 手順ごとに要る接続文字列だけを使う（ADR-0013）。
-if (await OperatorCommands.TryRunAsync(args, builder.Configuration) is { } exitCode)
+if (await OperatorCommands.TryRunAsync(args, builder.Configuration, builder.Environment, Console.In) is { } exitCode)
 {
     return exitCode;
 }
@@ -16,10 +17,12 @@ builder.Services.AddProblemDetails();
 builder.Services.AddZeroKernel(builder.Configuration);
 builder.Services.AddPlatformModule(builder.Configuration);
 builder.Services.AddTenancyModule();
+builder.Services.AddAccessModule();
 
 var app = builder.Build();
 
 DatabaseRoleGuard.EnsureNoExtraCredentials(app.Configuration, app.Environment);
+DevelopmentCredentialGuard.EnsureNotUsed(app.Configuration, app.Environment);
 
 // 本番ではアプリ本体とは別の手順（--migrate）でスキーマを更新する。開発とテストでは起動時に更新してよい（移行用の接続で動く）。
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
@@ -35,15 +38,22 @@ app.UseStatusCodePages();
 app.UseSecurityHeaders();
 app.UseDefaultFiles();
 app.UseStaticFiles();
+app.UseRouting();
 
-app.MapGet("/healthz", () => Results.Ok(new { status = "alive" }));
+// 認証・サーバーのセッションの確認・認可（docs/specs/authentication.md）。目印のないエンドポイントは、
+// 業務画面に進めるセッションがなければ拒む。認証なしで応答してよいものは AllowAnonymous を付け、
+// AccessModule.AnonymousEndpoints に載せる（NFR-001 の3）。
+app.UseAccess();
+
+app.MapGet("/healthz", () => Results.Ok(new { status = "alive" })).AllowAnonymous();
 
 var api = app.MapGroup("/api");
 api.MapPlatformEndpoints();
+api.MapAccessEndpoints();
 
 // 存在しないAPIは404を返す。それ以外の未知のパスは画面（SPA）に渡す。
-app.MapFallback("/api/{**path}", () => Results.NotFound());
-app.MapFallbackToFile("index.html");
+app.MapFallback("/api/{**path}", () => Results.NotFound()).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);
+app.MapFallbackToFile("index.html").AllowAnonymous();
 
 await app.RunAsync();
 return 0;

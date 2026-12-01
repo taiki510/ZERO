@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Routing;
 namespace Zero.Api.Tests.Auth;
 
 /// <summary>NFR-001（利用者の識別・認証）、NFR-002（二要素認証）、偽造リクエスト対策（ADR-0005、ログインCSRFを含む）。</summary>
-[Trait("Status", "Pending")]
 public sealed class LoginTests : AuthTestBase
 {
     private async Task<(TestTenant Tenant, TestUser User)> OneUserAsync()
@@ -40,7 +39,9 @@ public sealed class LoginTests : AuthTestBase
         var (_, user) = await OneUserAsync();
         var browser = NewBrowser();
         using var login = await browser.LoginAsync(user, Clock.GetUtcNow());
-        var cookieName = browser.Cookies.Keys.First(k => !k.Equals(AuthApi.AntiforgeryCookie, StringComparison.OrdinalIgnoreCase));
+        // セッションの Cookie を名前で選ぶ（偽造リクエスト対策の Cookie を選んでしまうと、セッションの Cookie の偽造を確かめないまま通る）。
+        var cookieName = AuthApi.SessionCookie;
+        Assert.True(browser.Cookies.ContainsKey(cookieName), "ログインしてもセッションの Cookie がない");
         var copy = browser.CopyCookies();
 
         foreach (var value in new[] { "", "garbage", new string('A', 4096), browser.Cookies[cookieName] + "x" })

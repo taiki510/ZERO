@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Zero.Kernel;
 using Zero.Kernel.Identifiers;
 
 namespace Zero.Modules.Tenancy;
@@ -17,10 +18,15 @@ public static class TenancyModule
     /// <summary>表示名の長さの上限。</summary>
     public const int DisplayNameMaxLength = 100;
 
-    /// <summary>Kernel の <see cref="NpgsqlDataSource"/>（実行用の利用者）を使う。AddZeroKernel の後に呼ぶ。</summary>
+    /// <summary>
+    /// Kernel の作業の単位の接続（実行用の利用者）を使う。AddZeroKernel の後に呼ぶ。
+    /// 台帳を引く処理は、作業の単位のトランザクションを始めてから呼ぶ（docs/specs/tenant-isolation.md 3.3節）。
+    /// </summary>
     public static IServiceCollection AddTenancyModule(this IServiceCollection services)
     {
-        services.AddDbContext<TenancyDbContext>((sp, options) => TenancyDbContext.Configure(options, sp.GetRequiredService<NpgsqlDataSource>()));
+        services.AddUnitOfWorkDbContext<TenancyDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
+            options => options.UseSnakeCaseNamingConvention());
         services.AddScoped<ITenantDirectory, TenantDirectory>();
         return services;
     }
@@ -69,6 +75,20 @@ public static class TenancyModule
             .Where(t => t.Code == code)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TenantStatus.Inactive), cancellationToken);
         return changed == 1;
+    }
+
+    /// <summary>
+    /// 運用者のコマンド：有効な医療機関のIDをコードから引く（初期の管理者の作成などに使う）。所有者の接続で動く。
+    /// 存在しない・無効のどちらも null。
+    /// </summary>
+    public static async Task<TenantId?> FindActiveTenantAsync(string ownerConnectionString, TenantCode code, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(code);
+        await using var db = CreateOwnerContext(ownerConnectionString);
+        return await db.Tenants.AsNoTracking()
+            .Where(t => t.Code == code && t.Status == TenantStatus.Active)
+            .Select(t => (TenantId?)t.Id)
+            .SingleOrDefaultAsync(cancellationToken);
     }
 
     private static TenancyDbContext CreateOwnerContext(string ownerConnectionString)

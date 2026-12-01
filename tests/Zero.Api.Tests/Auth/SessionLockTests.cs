@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Auth;
 /// 画面（再読み込み・別のタブ）は、サーバーの応答だけで決まる。ブラウザの代わりに <see cref="Browser"/> を使い、
 /// 「同じ入れ物で呼び直す」を再読み込み・別のタブ、「入れ物の複製」を Cookie の持ち出しとして試す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class SessionLockTests : AuthTestBase
 {
     private static readonly TimeSpan Idle = TimeSpan.FromMinutes(10);

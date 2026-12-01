@@ -8,13 +8,16 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Npgsql;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Access;
 using Zero.Modules.Tenancy;
 
 namespace Zero.Api.Tests.Auth;
 
-// 認証（#83、リスクA）の受入テストの共通部分。実装より先に、実装者とは別に書いている。
-// 設計メモ（認証の docs/specs/）はまだない。ここに置いた「仮定」は、web-shell.md 2.1・3節、tenant-isolation.md 3.3節、
-// ADR-0005 に書かれた形を採り、書かれていない部分だけを最小限に仮定したもの。#83 の設計で決まったら、この1か所を直す。
+// 認証（#83、リスクA）の受入テストの共通部分。実装より先に、実装者とは別に書いている（qa、PR #115）。
+// 「仮定」は #83 の設計メモ docs/specs/authentication.md に合わせて埋めた（実装担当）。仮定から変えた点は authentication.md 11節に記録した：
+// 初期の管理者は HTTP のAPIではなく運用者のコマンド（tenant-isolation.md 3.4節）、セッションの Cookie の名前を明示した。
 // 架空のデータだけを使う（試験 太郎、kakuu-01 など）。
 
 /// <summary>#83 の設計で確定したら直す、APIの形の仮定。試験の本体はこの定数だけを通して呼ぶ。</summary>
@@ -30,11 +33,12 @@ public static class AuthApi
     // web-shell.md 3節の必須事項2が「ログアウトのAPI」と書くだけで、パスは決まっていない（仮定）
     public const string Logout = "/api/auth/logout";
 
-    // 以下はすべて設計メモになく、推測した（最終報告に列挙する）
+    // authentication.md 7節で確定
     public const string ChangePassword = "/api/auth/password";
     public const string EnrollSecondFactor = "/api/auth/second-factor";
-    public const string SetupStatus = "/api/setup/status";
-    public const string SetupInitialAdmin = "/api/setup/initial-admin";
+
+    /// <summary>セッションの Cookie の名前（authentication.md 3.2節）。偽造リクエスト対策の Cookie と取り違えないために名前で選ぶ。</summary>
+    public const string SessionCookie = "zero-session";
 
     public static string AdminResetPassword(string userId) => $"/api/admin/users/{Uri.EscapeDataString(userId)}/password-reset";
 
@@ -53,8 +57,7 @@ public static class AuthApi
         $"GET {Session}", // 未ログインには 401 を返すだけ
         $"POST {Login}",
         $"POST {Logout}", // 未ログインなら何もしない
-        $"GET {SetupStatus}",
-        $"POST {SetupInitialAdmin}", // 初期の管理者がいないときだけ通る（NFR-060 の1）
+        // 初期の管理者は運用者のコマンドで作り、HTTP の入口を持たない（authentication.md 7.6節。NFR-060 の1）
     };
 
     /// <summary>ロック中でも呼べる認証の入口。業務のAPIはこれ以外のすべて。</summary>
@@ -183,8 +186,7 @@ public sealed class Browser
 
 /// <summary>
 /// 試験ごとに、使い捨てのDBでアプリを起動し、架空の医療機関・利用者を用意する。
-/// 利用者の作成・監査ログの読み出し・設定の変更は、設計メモがないので <see cref="NotYetDesigned(string)"/> で止めてある。
-/// #83 の実装担当が、設計に合わせて下の「接ぎ目」だけを実装する。試験の本体は直さない。
+/// 利用者の作成・監査ログの読み出し・設定の変更は、下の「接ぎ目」で authentication.md の形に合わせた。
 /// </summary>
 public abstract class AuthTestBase : IAsyncLifetime
 {
@@ -256,33 +258,101 @@ public abstract class AuthTestBase : IAsyncLifetime
         return secret;
     }
 
-    // ---- 接ぎ目（設計メモなし。#83 の実装担当が設計に合わせて実装する） ----
+    // ---- 接ぎ目（authentication.md に合わせて実装した） ----
 
-    /// <summary>利用者を作る。<paramref name="enrolSecondFactor"/> が false なら、2つ目の要素は未登録。</summary>
-    protected virtual Task<TestUser> CreateUserAsync(TestTenant tenant, string userId, string displayName, bool isAdmin = false, bool enrolSecondFactor = true) =>
-        NotYetDesigned<TestUser>("利用者の作成（管理APIか所有者の接続）");
+    /// <summary>
+    /// 利用者を作る。<paramref name="enrolSecondFactor"/> が false なら、2つ目の要素は未登録。
+    /// 利用者を作るAPIは #84 で作るので、ここでは運用者のコマンドと同じ所有者の経路（AccessOperator）を使う。
+    /// </summary>
+    protected virtual async Task<TestUser> CreateUserAsync(TestTenant tenant, string userId, string displayName, bool isAdmin = false, bool enrolSecondFactor = true)
+    {
+        var secret = SecretFor(userId);
+        await AccessOperator.CreateUserAsync(
+            _root.Database.OwnerConnectionString, new TenantId(tenant.Id), LoginId.Parse(userId), displayName, Password, isAdmin,
+            enrolSecondFactor ? secret : null, requireNoUsers: false, Clock, Ct);
+        return new TestUser(tenant, userId, displayName, Password, secret, isAdmin);
+    }
 
-    /// <summary>その医療機関の監査ログ（auth の連鎖）の記録。</summary>
-    protected virtual Task<IReadOnlyList<AuditRow>> ReadAuthAuditAsync(TestTenant tenant) =>
-        NotYetDesigned<IReadOnlyList<AuditRow>>("監査ログの読み出し（#86 の形）");
+    /// <summary>
+    /// その医療機関の認証の出来事（access.auth_event。#86 で監査の auth の連鎖に移す）。本文は行の全部の列と、
+    /// 操作した利用者の利用者ID、再設定の記録（本人確認の方法）をつないだもの。
+    /// </summary>
+    protected virtual async Task<IReadOnlyList<AuditRow>> ReadAuthAuditAsync(TestTenant tenant)
+    {
+        const string Sql = """
+            SELECT e.action, s.login_id,
+                   row_to_json(e)::text || coalesce(' actor=' || a.login_id, '') || coalesce(' reset=' || row_to_json(r)::text, '')
+            FROM access.auth_event e
+            LEFT JOIN access.user_account s ON s.id = e.subject_user_id
+            LEFT JOIN access.user_account a ON a.id = e.actor_user_id
+            LEFT JOIN access.password_reset r ON r.id = e.password_reset_id
+            ORDER BY e.occurred_at, e.id
+            """;
+        var rows = new List<AuditRow>();
+        await using var connection = await OpenOwnerForAsync(tenant);
+        await using var command = new NpgsqlCommand(Sql, connection.Connection, connection.Transaction);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct))
+        {
+            rows.Add(new AuditRow(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.GetString(2)));
+        }
 
-    /// <summary>医療機関ごとの設定（auth.lockout_failure_count、auth.lockout_duration、auth.idle_lock_after）を変える。</summary>
-    protected virtual Task SetTenantSettingAsync(TestTenant tenant, string key, string value) =>
-        NotYetDesigned("医療機関ごとの設定の変更（tenant-settings.md の認証の項目。T-11 で定義される）");
+        return rows;
+    }
+
+    /// <summary>医療機関ごとの設定（auth.lockout_failure_count、auth.lockout_duration（分）、auth.idle_lock_after（分））を変える。</summary>
+    protected virtual async Task SetTenantSettingAsync(TestTenant tenant, string key, string value)
+    {
+        var sql = key switch
+        {
+            "auth.lockout_failure_count" => "INSERT INTO access.auth_setting (tenant_id, lockout_failure_count) VALUES (@t, @v) ON CONFLICT (tenant_id) DO UPDATE SET lockout_failure_count = EXCLUDED.lockout_failure_count",
+            "auth.lockout_duration" => "INSERT INTO access.auth_setting (tenant_id, lockout_duration_minutes) VALUES (@t, @v) ON CONFLICT (tenant_id) DO UPDATE SET lockout_duration_minutes = EXCLUDED.lockout_duration_minutes",
+            "auth.idle_lock_after" => "INSERT INTO access.auth_setting (tenant_id, idle_lock_after_minutes) VALUES (@t, @v) ON CONFLICT (tenant_id) DO UPDATE SET idle_lock_after_minutes = EXCLUDED.idle_lock_after_minutes",
+            _ => throw new ArgumentOutOfRangeException(nameof(key), key, "認証の設定のキーではない"),
+        };
+        await using var connection = await OpenOwnerForAsync(tenant);
+        await using var command = new NpgsqlCommand(sql, connection.Connection, connection.Transaction); // SQL は上の switch の定数だけ
+        command.Parameters.AddWithValue("t", tenant.Id);
+        command.Parameters.AddWithValue("v", int.Parse(value, System.Globalization.CultureInfo.InvariantCulture));
+        await command.ExecuteNonQueryAsync(Ct);
+        await connection.Transaction.CommitAsync(Ct);
+    }
 
     /// <summary>DB に保存されたパスワードの値（ハッシュ）をそのまま返す。</summary>
-    protected virtual Task<string> ReadStoredPasswordAsync(TestUser user) =>
-        NotYetDesigned<string>("保存されたパスワードの値の読み出し");
+    protected virtual async Task<string> ReadStoredPasswordAsync(TestUser user)
+    {
+        await using var connection = await OpenOwnerForAsync(user.Tenant);
+        await using var command = new NpgsqlCommand("SELECT password_hash FROM access.user_account WHERE login_id = @id", connection.Connection, connection.Transaction);
+        command.Parameters.AddWithValue("id", user.UserId.ToLowerInvariant());
+        return (string)(await command.ExecuteScalarAsync(Ct))!;
+    }
 
-    /// <summary>利用者の表の行数（初期の管理者を作る前は 0）。</summary>
-    protected virtual Task<long> CountUsersAsync() =>
-        NotYetDesigned<long>("利用者の表の行数");
+    /// <summary>利用者の表の行数（すべての医療機関。管理用の接続は行単位のセキュリティを越える）。初期の管理者を作る前は 0。</summary>
+    protected virtual async Task<long> CountUsersAsync()
+    {
+        await using var connection = new NpgsqlConnection(_root.Database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand("SELECT count(*) FROM access.user_account", connection);
+        return (long)(await command.ExecuteScalarAsync(Ct))!;
+    }
 
-    protected static Task NotYetDesigned(string what) =>
-        throw new NotImplementedException($"設計メモがまだない：{what}。#83 の設計で決まったら実装する。");
+    /// <summary>所有者の接続で、その医療機関を設定したトランザクションを始める（tenant-isolation.md 3.4節）。</summary>
+    private async Task<OwnerTransaction> OpenOwnerForAsync(TestTenant tenant)
+    {
+        var connection = new NpgsqlConnection(_root.Database.OwnerConnectionString);
+        await connection.OpenAsync(Ct);
+        var transaction = await TenantIsolation.IsolationDb.BeginForAsync(connection, tenant.Id.ToString());
+        return new OwnerTransaction(connection, transaction);
+    }
 
-    protected static Task<T> NotYetDesigned<T>(string what) =>
-        throw new NotImplementedException($"設計メモがまだない：{what}。#83 の設計で決まったら実装する。");
+    private sealed record OwnerTransaction(NpgsqlConnection Connection, NpgsqlTransaction Transaction) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await Transaction.DisposeAsync();
+            await Connection.DisposeAsync();
+        }
+    }
 
     // ---- 判定の部品 ----
 
