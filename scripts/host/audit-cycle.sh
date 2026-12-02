@@ -9,7 +9,8 @@
 #   失敗や使用量の待ちがあっても、次の呼び出しでやり直せる）
 # - 使用量が上限に近いか測れなければ、何もせずに終える。監視は軽いので、上限はPMより高くする
 # - Claude には、リポジトリへの書き込み（ファイルの編集、コミット、プッシュ、PRの操作）をさせない。書けるのは Issue だけ。
-#   許可の一覧（.claude/settings.json）にないものは、聞かずに拒否する（--permission-mode dontAsk）
+#   使わせるものは下の許可の一覧で数え、それ以外は聞かずに拒否する（--permission-mode dontAsk）。git の履歴などは、
+#   このスクリプトが材料（.audit-facts/facts.md）に書き出して渡す
 # - 3日続けて成功していなければ、オーナーに知らせる Issue を1件だけ作る（監視役そのものが止まったことに気づくため）
 #
 # 終了コード：0＝成功、または今回は動かす必要がない・動かせない（間隔、ロック、使用量）。1＝失敗
@@ -33,7 +34,7 @@ mkdir -p "$state_dir/audit-runs"
 now_jst() { TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M'; }
 log() { echo "$(now_jst) [audit] $*"; }
 
-if [[ "$repo" == "$HOME/ZERO" ]]; then
+if [[ "$(cd "$repo" && pwd -P)" == "$(realpath -m "$HOME/ZERO")" ]]; then
   log "PMの作業コピー（~/ZERO）では動かしません。scripts/host/install-audit.sh で作る ~/ZERO-audit から動かしてください。"
   exit 1
 fi
@@ -100,8 +101,11 @@ case $? in
   *) log "使用量を測れなかったため、今回は動かしません。"; alert_if_stalled; exit 0 ;;
 esac
 
-# 監視の材料のうち、リポジトリと GitHub からは読めないものを集めて渡す
+# 監視の材料のうち、監視役が自分では読めないもの（git の履歴、連続運転のログ、設定ファイル）を集めて渡す。
+# 監視役には git を使わせない（git のオプションや別名で、任意のコマンドやプッシュを動かせるため）
 facts_dir="$repo/.audit-facts"
+since="${last:-$(( now - 3 * 86400 ))}"
+billing_re='ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY|apiKeyHelper|primaryApiKey'
 mkdir -p "$facts_dir"
 grep -qx '/.audit-facts/' "$repo/.git/info/exclude" 2>/dev/null || echo '/.audit-facts/' >>"$repo/.git/info/exclude"
 {
@@ -115,39 +119,66 @@ grep -qx '/.audit-facts/' "$repo/.git/info/exclude" 2>/dev/null || echo '/.audit
   echo "$usage_text"
   echo '```'
   echo
+  echo "## main の履歴（$(TZ=Asia/Tokyo date -d "@$since" '+%Y-%m-%d %H:%M') 以降。新しい順。長ければ500行で切る）"
+  echo '```'
+  TZ=Asia/Tokyo g log --since="@$since" --no-ext-diff --no-textconv --stat=120,60 \
+    --format='%n%h %ad %an%n    %s' --date=format-local:'%m-%d %H:%M' HEAD 2>&1 | head -n 500
+  echo '```'
+  echo
   echo "## PMの連続運転のログ（直近60行）"
   echo '```'
   journalctl -u zero-pm-loop.service -n 60 --no-pager -o short-iso 2>&1 | tail -n 60
   echo '```'
   echo
-  echo "## 従量課金のAPIキーの設定が書かれたファイル（名前だけ。空なら見つからない）"
+  echo "## 従量課金の経路の設定が書かれたファイル（名前だけ。空なら見つからない）"
+  echo "（APIキー、別の接続先、Bedrock・Vertex。settings.json の env に書かれたものは load-env.sh では消せない）"
   echo '```'
-  grep -lE '^[[:space:]]*(export[[:space:]]+)?(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN)=|apiKeyHelper' \
-    "$HOME"/.config/zero/*.env "$HOME/.bashrc" "$HOME/.profile" "$HOME/.claude/settings.json" 2>/dev/null || true
+  grep -lE "$billing_re" "$HOME"/.config/zero/*.env "$HOME/.bashrc" "$HOME/.profile" "$HOME/.claude.json" \
+    "$HOME/.claude/settings.json" "$HOME/.claude/settings.local.json" \
+    "$HOME/ZERO/.claude/settings.local.json" 2>/dev/null || true
+  env | grep -oE "^(${billing_re})=" | sed 's/^/環境変数：/' || true
   echo '```'
 } >"$facts_dir/facts.md"
 
 budget="${ZERO_AUDIT_BUDGET_USD:-15}"
 out="$state_dir/audit-runs/$(date -u +%Y%m%dT%H%M%SZ).json"
-# Claude に書き込みをさせない。Issue の作成・コメント・ラベル・クローズ（gh issue）と、読み取りだけを使わせる
-deny=(
-  Edit Write NotebookEdit Agent WebFetch WebSearch
-  "Bash(git push *)" "Bash(git commit *)"
-  "Bash(gh pr merge *)" "Bash(gh pr edit *)" "Bash(gh pr close *)" "Bash(gh pr reopen *)" "Bash(gh pr create *)"
-  "Bash(gh pr review *)" "Bash(gh pr ready *)" "Bash(gh pr comment *)" "Bash(gh pr checkout *)"
-  "Bash(gh api *)" "Bash(gh run rerun *)" "Bash(gh run cancel *)" "Bash(gh issue delete *)" "Bash(gh issue transfer *)"
-  "Bash(gh label delete *)" "Bash(gh label edit *)"
-  "Bash(docker *)" "Bash(dotnet *)" "Bash(npm *)" "Bash(scripts/*)" "Bash(./scripts/*)"
+# 監視役に使わせるものは、許可の一覧で数える（拒否の一覧では、書き方を変えれば外せるため。#127 のレビュー）。
+# - プロジェクトや利用者の設定（.claude/settings.json の広い許可、フック）は読み込まない（--setting-sources に何も渡さない）
+# - 許可の一覧にないものは、聞かずに拒否する（--permission-mode dontAsk）。git・gh api・ファイルの編集・担当の起動・
+#   ウェブは使えない。gh は GitHub の読み取りと、Issue の作成・コメント・クローズ・再オープンだけ
+# - ほかのリポジトリ（-R・--repo）、ファイルの中身を本文にする書き方（--body-file・-F）、認証情報の置き場所の読み取りは拒否する
+# 手順は、設定を読み込まないのでスキルとしては呼ばず、本文をそのまま渡す
+allow=(
+  Read Grep Glob
+  "Bash(gh pr list *)" "Bash(gh pr view *)" "Bash(gh pr diff *)" "Bash(gh pr checks *)"
+  "Bash(gh run list *)" "Bash(gh run view *)"
+  "Bash(gh issue list *)" "Bash(gh issue view *)" "Bash(gh issue create *)" "Bash(gh issue comment *)"
+  "Bash(gh issue close *)" "Bash(gh issue reopen *)"
 )
+deny=(
+  Edit Write NotebookEdit
+  "Bash(* -R *)" "Bash(*-R=*)" "Bash(*--repo*)" "Bash(*--body-file*)" "Bash(* -F *)" "Bash(*--web*)"
+  "Read(~/.config/**)" "Read(~/.claude/**)" "Read(~/.claude.json)" "Read(~/.ssh/**)" "Read(~/.local/**)"
+  "Read(~/.gitconfig)" "Read(~/ZERO/.git/**)" "Read(.git/**)"
+)
+skill="$repo/.claude/skills/audit-cycle/SKILL.md"
+prompt="$(awk 'n >= 2 { print; next } /^---$/ { n++ }' "$skill")"
+if [[ -z "$prompt" ]]; then
+  log "手順（${skill}）を読めませんでした。"
+  alert_if_stalled
+  exit 1
+fi
 log "監視を始めます。"
 status=0
 # ロックのファイル記述子（9）は Claude に渡さない（scripts/pm-cycle.sh と同じ理由）
 (cd "$repo" && timeout --kill-after=5m "${ZERO_AUDIT_TIMEOUT:-1h}" \
-  claude -p "/audit-cycle 材料=.audit-facts/facts.md" \
+  claude -p "$prompt" \
+    --setting-sources "" \
     --permission-mode dontAsk \
     --permission-prompts none \
     --max-budget-usd "$budget" \
     --output-format json \
+    --allowedTools "${allow[@]}" \
     --disallowedTools "${deny[@]}" </dev/null >"$out" 9>&-) || status=$?
 
 if (( status == 0 )) && jq -e '.is_error == false' "$out" >/dev/null 2>&1; then

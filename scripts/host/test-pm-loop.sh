@@ -664,6 +664,48 @@ ANTHROPIC_API_KEY=dummy-from-env run_loop 1
 rm -f "$F/pm.hook" "$HOME/.config/zero/pm.env"
 check "起動時の環境や pm.env に従量課金のAPIキーがあっても、Claude には渡さない" '[[ $(count pm) == 1 ]] && [[ "$(cat "$F/key.txt")" == "key=" ]]'
 
+echo "== 16. 監視役の起動スクリプト（scripts/host/audit-cycle.sh。ADR-0017） =="
+A="$HOME/ZERO-audit"
+G clone -q "$T/origin.git" "$A"
+run_audit() { # run_audit [環境変数=値 ...]
+  : >"$F/calls.log"
+  env ZERO_AUDIT_ALERT_AFTER_SEC=3600 "$@" timeout 120 "$A/scripts/host/audit-cycle.sh" >"$F/loop.log" 2>&1
+  AUDIT_RC=$?
+}
+reset_alert
+probe 0.10 0.20; pm false "監視の報告"
+: >"$F/calls.log"
+(cd "$R" && ZERO_AUDIT_SYNCED=1 timeout 60 scripts/host/audit-cycle.sh) >"$F/loop.log" 2>&1
+AUDIT_RC=$?
+check "PMの作業コピー（~/ZERO）からは動かない" '[[ $AUDIT_RC == 1 ]] && grep -q "PMの作業コピー" "$F/loop.log" && [[ $(count pm) == 0 ]]'
+: >"$F/calls.log"
+(cd "$HOME" && ln -sfn ZERO zero-link && ZERO_AUDIT_SYNCED=1 timeout 60 zero-link/scripts/host/audit-cycle.sh) >"$F/loop.log" 2>&1
+check "シンボリックリンクを経由しても、PMの作業コピーからは動かない" 'grep -q "PMの作業コピー" "$F/loop.log" && [[ $(count pm) == 0 ]]'
+rm -f "$HOME/zero-link"
+run_audit
+check "初回は監視を1回動かし、成功を記録する" '[[ $AUDIT_RC == 0 && $(count pm) == 1 && -s "$st/audit-last-success" ]] && grep -q "監視が終わりました" "$F/loop.log"'
+check "設定を読み込まず、許可の一覧にないものは聞かずに拒否する" 'grep -q -- "--setting-sources  --permission-mode dontAsk --permission-prompts none" "$F/calls.log"'
+check "許すのは読み取りと gh の読み取り・Issue の書き込みだけ（git・gh api・PRの書き込みは許さない）" 'grep -q -- "--allowedTools Read Grep Glob Bash(gh pr list \*)" "$F/calls.log" && grep -q "Bash(gh issue create \*)" "$F/calls.log" && ! grep -qE "Bash\(git |Bash\(gh api|Bash\(gh pr (merge|edit|comment|create)" "$F/calls.log"'
+check "ほかのリポジトリ・ファイルの中身を本文にする書き方・認証情報の置き場所は拒否する" 'grep -q -- "--disallowedTools Edit Write NotebookEdit Bash(\* -R \*)" "$F/calls.log" && grep -q "Bash(\*--body-file\*)" "$F/calls.log" && grep -q "Read(~/.config/\*\*)" "$F/calls.log"'
+check "手順は本文をそのまま渡す（設定を読み込まないので、スキルとしては呼ばない）" 'grep -q "^# 監視役のサイクル" "$F/calls.log" && ! grep -q "args=-p /audit-cycle" "$F/calls.log"'
+check "材料に main の履歴を入れる" 'grep -q "main の履歴" "$A/.audit-facts/facts.md" && grep -q "seed" "$A/.audit-facts/facts.md"'
+first_success="$(cat "$st/audit-last-success")"
+run_audit
+check "前回の成功から間隔がたっていなければ動かない" '[[ $AUDIT_RC == 0 && $(count pm) == 0 ]]'
+pm true "失敗" 0
+run_audit ZERO_AUDIT_INTERVAL_SEC=0
+check "is_error の結果は成功に数えない" '[[ $AUDIT_RC == 1 && $(count pm) == 1 && "$(cat "$st/audit-last-success")" == "$first_success" ]] && ! grep -q "gh issue create" "$F/gh.log"'
+run_audit ZERO_AUDIT_INTERVAL_SEC=0 ZERO_AUDIT_ALERT_AFTER_SEC=0
+check "成功しない状態が続くと、owner-decision の Issue で1件知らせる" '[[ $(jq "[.[] | select(.state == \"OPEN\" and .labels == [\"owner-decision\"] and (.title | startswith(\"【監視役】\")))] | length" "$F/issues.json") == 1 ]]'
+run_audit ZERO_AUDIT_INTERVAL_SEC=0 ZERO_AUDIT_ALERT_AFTER_SEC=0
+check "続けて失敗しても、知らせを重ねて作らない" '[[ $(grep -c "gh issue create" "$F/gh.log") == 1 ]]'
+probe 0.95 0.20
+run_audit ZERO_AUDIT_INTERVAL_SEC=0
+check "使用量が上限（5時間枠90%）を超えていれば動かない" '[[ $AUDIT_RC == 0 && $(count pm) == 0 ]] && grep -q "上限に近い" "$F/loop.log"'
+probe 0.85 0.20; pm false "監視の報告"
+run_audit ZERO_AUDIT_INTERVAL_SEC=0
+check "PMの上限（75%）を超えていても、監視役の上限（90%）までは動き、成功したら知らせを閉じる" '[[ $AUDIT_RC == 0 && $(count pm) == 1 ]] && [[ $(jq "[.[] | select(.state == \"OPEN\")] | length" "$F/issues.json") == 0 ]]'
+
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
 (( failn == 0 ))
