@@ -18,20 +18,26 @@
 #      必要な役割：
 #        リスクA（PRか、PRが閉じるIssueのラベル）……………… コード・セキュリティ・臨床安全
 #        関門のファイル（scripts/protected-paths.regex）に触る … コード・セキュリティ、と PR の gate-change-approved ラベル
+#          （完了の定義 docs/process/definition-of-done.md も関門のファイルに入る。オーナーの承認は要らない。#173）
 #        Dependabot のPR ……………………………………………………… 保守
 #        リスクC 以外で、コード（src/ web/ tests/ deploy/ scripts/ など）に触る … コード
 #        リスクC 以外で、それ以外の文書に触る ………………………… コード・セキュリティ・臨床安全・設計・保守のどれか1つ
-#   3. 方針の文書（.claude/hooks/policy-paths.regex）に触るPRには、owner-approved ラベル（オーナーだけが付ける）がある
+#   3. 方針の文書（.claude/hooks/policy-paths.regex：docs/vision/、docs/process/authority.md、policy-paths.regex 自身）に
+#      触るPRには、owner-approved ラベル（オーナーだけが付ける）がある
 #      ラベルがあるだけでなく、PR のイベントで、そのラベルを最後に付けた（labeled）のが
 #      オーナーのアカウント（taiki510）で、エージェントが taiki510-agent に切り替えた後（2026-12-02T02:10Z 以降）で
 #      あることを確かめる。それ以外が付けたものは「ない」として扱う（#141）。イベントを読めなければ「確かめられない」
 #   4. 承認のラベル（gate-change-approved・owner-approved）は、PR そのものに付いたものだけを数える。PRが閉じるIssue
 #      （閉じたIssue、別の変更のためのIssueもありうる）に付いたものは数えない（#145）
-#      さらに、ラベルを最後に付けた時点の後に、PRの先端が中身のあるコミットへ動いていないことを、リポジトリの
-#      活動の記録（GitHub の activity API。プッシュの時刻はGitHubの側で記録される）で確かめる（#47・#145）。
-#      コミットの日時は書いた人が自由に決められるので使わない。付けた後に許すのは、main を衝突なく取り込んだだけの
-#      マージコミットへの通常のプッシュだけ。強制プッシュや中身のあるコミットのプッシュがあれば、ラベルは
-#      「付けた後に先端が動いた」として数えない（付け直してもらう）。記録を読めなければ「確かめられない」
+#      付けた時点の後の変化は、リポジトリの活動の記録（GitHub の activity API。プッシュの時刻はGitHubの側で記録される）で
+#      付けた時点の先端を決めて確かめる（#47・#145）。コミットの日時は書いた人が自由に決められるので使わない。
+#      記録を読めなければ「確かめられない」
+#      - gate-change-approved：付けた後に、PRの先端が中身のあるコミットへ動いていないこと。付けた後に許すのは、main を
+#        衝突なく取り込んだだけのマージコミットへの通常のプッシュだけ。強制プッシュや中身のあるコミットのプッシュがあれば、
+#        「付けた後に先端が動いた」として数えない（付け直す）
+#      - owner-approved：付けた後に、方針の文書が変わっていないこと（#173）。付けた時点の先端といまの先端とで、方針の
+#        文書の中身を手元の git で比べる。方針の文書以外のコミット（衝突の解消、レビューの指摘の直し）は数えない。
+#        main の取り込みで方針の文書が変わったときと、手元で中身を読めないときは「変わった」とみなす（厳しい側）
 #
 # 使い方: .claude/hooks/check-merge-ready.sh <PR番号>
 # 終了コード: 0＝取り込んでよい、1＝まだ取り込めない、3＝確かめられない（GitHubに問い合わせられない、時間切れなど）
@@ -217,6 +223,48 @@ moved_since() {
         else "" end' <<<"$pr_activity" 2>/dev/null)" \
     || cannot "プッシュの記録を照らし合わせられません（activity）"
 }
+# policy_changed_since <時刻>：その時刻（owner-approved を付けた時刻）の後に、方針の文書が変わっていれば、その説明を moved に入れる。
+# 変わっていなければ空。付けた時点の先端（その時刻より前の、最後のプッシュの行き先。同じ秒に並べばそのすべて）と、いまの先端とで、
+# 方針の文書（policy-paths.regex に合うパス）の中身を手元の git で比べる。方針の文書以外のコミット（衝突の解消、レビューの
+# 指摘の直し、強制プッシュでの並べ直し）は数えない（#173）。main を取り込んで main 側の方針の文書の変更が入ったときも
+# 「変わった」とみなす（どちらの変更かを見分けないので厳しい側）。手元で中身を読めないときも「変わった」とみなす。
+# have_commit <ハッシュ>：手元の git にそのコミットがあるか、origin から取ってこられれば 0
+have_commit() {
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || return 1
+  git -C "$git_dir" cat-file -e "$1^{commit}" 2>/dev/null && return 0
+  tmo git -C "$git_dir" fetch -q origin "$1" >/dev/null 2>&1 || return 1
+  git -C "$git_dir" cat-file -e "$1^{commit}" 2>/dev/null
+}
+policy_changed_since() {
+  local head c f names changed
+  local -a b
+  load_activity
+  head="$(jq -r '.headRefOid' <<<"$info")"
+  mapfile -t b < <(jq -r --arg at "$1" '
+      (map(select(.timestamp < $at)) | last) as $l
+      | if $l == null then empty else .[] | select(.timestamp == $l.timestamp) | .after end' <<<"$pr_activity" 2>/dev/null)
+  if (( ${#b[@]} == 0 )); then moved="付けた時点より前のプッシュの記録がない（付けた時点の先端が分からない）"; return; fi
+  if ! have_commit "$head"; then moved="いまの先端 ${head:0:7} を手元の git で読めない（方針の文書が変わっていないことを確かめられない）"; return; fi
+  moved=""
+  for c in "${b[@]}"; do
+    if ! have_commit "$c"; then moved="付けた時点の先端 ${c:0:7} を手元の git で読めない（方針の文書が変わっていないことを確かめられない）"; return; fi
+    # 名前は NUL 区切り・引用符なしで取り出し、1件ずつ照らす。ASCII 以外の文字（日本語名）・タブ・改行を含む名前を、
+    # git が "…\346…" のように引用符で囲んで書き換えたり、行で区切って取り違えたりして、見落とさないため（#177 のレビュー）。
+    # --no-relative：設定（diff.relative）で、git_dir の下の一部だけの差分にされないため
+    names="$(mktemp)" || { moved="比べるための一時ファイルを作れない"; return; }
+    if ! git -C "$git_dir" -c core.quotePath=false diff --no-renames --no-relative --name-only -z "$c" "$head" >"$names" 2>/dev/null; then
+      rm -f "$names"; moved="付けた時点の先端 ${c:0:7} といまの先端 ${head:0:7} を比べられない"; return
+    fi
+    changed=""
+    while IFS= read -r -d '' f; do
+      [[ "$f" =~ $policy_regex ]] && changed+="${changed:+ }$f"
+    done <"$names"
+    rm -f "$names"
+    if [[ -n "$changed" ]]; then
+      moved="付けた時点の先端 ${c:0:7} から、いまの先端 ${head:0:7} までに方針の文書が変わった（$changed）"; return
+    fi
+  done
+}
 
 if [[ "$touches_gate" == true ]]; then
   if ! has_pr_label gate-change-approved; then
@@ -256,9 +304,9 @@ if touches "$policy_regex"; then
     if [[ -n "$why" ]]; then
       ng+=("方針の文書（$policy_files）に触っているが、owner-approved をオーナー（$owner_login）が付けていない（$why）。オーナーの承認にならないので、オーナーが付け直すまで待つ（PMは付けない）")
     else
-      moved_since "$lab_at"
-      if [[ -z "$moved" ]]; then ok+=("方針の文書の変更：owner-approved あり（#$pr に $owner_login が付けた（$lab_at）、その後に中身は変わっていない）")
-      else ng+=("方針の文書（$policy_files）に触っているが、owner-approved（$lab_at に $owner_login が付けた）の後にPRの中身が変わった：$moved。オーナーが見た中身ではないので、オーナーが確かめて付け直すまで待つ（PMは外したり付けたりしない）"); fi
+      policy_changed_since "$lab_at"
+      if [[ -z "$moved" ]]; then ok+=("方針の文書の変更：owner-approved あり（#$pr に $owner_login が付けた（$lab_at）、その後に方針の文書は変わっていない）")
+      else ng+=("方針の文書（$policy_files）に触っているが、owner-approved（$lab_at に $owner_login が付けた）の後に方針の文書が変わった：$moved。オーナーが見た中身ではないので、オーナーが確かめて付け直すまで待つ（PMは外したり付けたりしない）"); fi
     fi
   fi
 fi

@@ -19,7 +19,8 @@
 - 医療機器プログラムに当たるかどうかがグレーな機能を作ること（Notion 06 の「機能ごとの見通し」でグレー・該当側のもの）
 - 外部への問い合わせ、契約、支払い、アカウントの作成（ORCAや行政への照会を含む）
 - 開発の成果の帰属や、他の法人との関係に関わること
-- 方針の文書（`docs/vision/`、この文書、`docs/process/definition-of-done.md`）の変更。PRに `owner-approved` ラベルを付けるのはオーナーだけで、付くまで取り込まない
+- 方針の文書（`docs/vision/`（Notionの方針の写し）と、この文書。一覧は `.claude/hooks/policy-paths.regex`）の変更。PRに `owner-approved` ラベルを付けるのはオーナーだけで、付くまで取り込まない。付けた後に方針の文書以外のコミット（衝突の解消、レビューの指摘の直し）を足しても、ラベルは有効のまま
+  - 完了の定義（`docs/process/definition-of-done.md`）と進め方（`docs/process/workflow.md`）は、ここに入らない。オーナーの承認なしに、独立レビューで変えられる。ただし完了の定義は関門のファイル（`scripts/protected-paths.regex`）に入るので、変えるのは基盤担当で、コードレビューとセキュリティの承認と `gate-change-approved` ラベルが要る（2026-12-03 のオーナー判断、#173）
 
 ### 4. しないこと
 

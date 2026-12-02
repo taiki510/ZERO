@@ -157,6 +157,7 @@ Settings → Actions → Runners で、3台が Idle（待機中）になって�
 | 使用量を測れない | 10分 | `ZERO_LOOP_UNKNOWN_WAIT_SEC`（既定 600） |
 | PMが「今は進められる作業がない」とした | 20分 | `ZERO_LOOP_IDLE_WAIT_SEC`（既定 1200） |
 | 運転設定が「停止」 | 15分（Claude は起動しない） | `ZERO_LOOP_STOPPED_WAIT_SEC`（既定 900） |
+| 運転設定を確かめられない（main を最新にできず、origin にも尋ねられない、または STATUS.md に運転設定の行がない。#169） | 10分（Claude は起動しない。手元の古い運転設定では判断しない） | `ZERO_LOOP_UNKNOWN_WAIT_SEC`（既定 600） |
 | 前のサイクルが動いている | 10分 | `ZERO_LOOP_BUSY_WAIT_SEC`（既定 600） |
 | サイクルが失敗した | 10分から、続けて失敗するたびに倍、3時間まで | `ZERO_LOOP_FAIL_WAIT_SEC`（既定 600）、`ZERO_LOOP_FAIL_WAIT_MAX_SEC`（既定 10800） |
 
@@ -181,7 +182,7 @@ ZERO_LOOP_CYCLE_TIMEOUT=4h # サイクル全体の時間の上限（ZERO_PM_TIME
 - それ以外の変更があるとき：何も触らず、Claude を起動せずに失敗として待ち続ける。`git -C ~/ZERO status` で確かめ、main に戻すか変更を片付ける
 - 変更のない main でも、手元の main に origin/main にないコミットがあり、それが `docs/status/` と `docs/process/lessons.md` の外を変えているとき（#38。origin/main は、手元の記録ではなく `git ls-remote` で origin に尋ねた値と比べる。#94）：レビュー前の中身として扱い、Claude を起動せず、スクリプトも起動し直さずに失敗として待ち続ける。`git -C ~/ZERO log --stat origin/main..HEAD` で確かめ、要る変更はブランチに移してPRにし、手元の main は `git -C ~/ZERO reset --hard origin/main` で origin/main に合わせる
 
-サイクルを起動できない状態（上の「それ以外」、サイクルの失敗、使用量を測れない、前のサイクルが動いている）が4時間（`ZERO_LOOP_ALERT_AFTER_SEC`、既定 14400）続くと、タイトルが `【連続運転】` で始まる判断待ち（`owner-decision`）の Issue を1件作って知らせる。理由と確かめ方を本文に書く。直ってサイクルが成功すると、連続運転が自分で閉じる。運転設定の「停止」と、使用量で区切ってリセットを待っている間は数えない。Issue の作成には、手順6でログインした `gh` を使う。
+サイクルを起動できない状態（上の「それ以外」、サイクルの失敗、使用量を測れない、前のサイクルが動いている、運転設定を確かめられない）が4時間（`ZERO_LOOP_ALERT_AFTER_SEC`、既定 14400）続くと、タイトルが `【連続運転】` で始まる判断待ち（`owner-decision`）の Issue を1件作って知らせる。理由と確かめ方を本文に書く。直ってサイクルが成功すると、連続運転が自分で閉じる。運転設定の「停止」と、使用量で区切ってリセットを待っている間は数えない。Issue の作成には、手順6でログインした `gh` を使う。
 
 `scripts/pm-loop.sh`・`scripts/pm-cycle.sh`・`scripts/usage-check.sh` を直したときは、偽の claude を使う試験 `scripts/host/test-pm-loop.sh` を通す（本物の claude は呼ばない。2分ほど。CIでも毎回動く）。
 

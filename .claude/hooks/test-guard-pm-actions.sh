@@ -303,6 +303,37 @@ export ZERO_GIT_DIR="$T/nogit"
 
 view "docs/vision/README.md" "" "$(rv "$AFTER" 設計 承認)"
 WANT="owner-approved ラベルがない" expect 1 "方針の文書に触るPRは、owner-approved がなければ取り込めない" check
+view "docs/process/authority.md" "risk:B" "$(rv "$AFTER" 設計 承認)"
+WANT="方針の文書（docs/process/authority.md）に触っているのに owner-approved ラベルがない" \
+  expect 1 "#173：決裁権限（authority.md）に触るPRは、owner-approved がなければ取り込めない" check
+view ".claude/hooks/policy-paths.regex" "risk:B,gate-change-approved" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" セキュリティ 承認)"
+events 7 "[$(ev taiki510-agent "$GATE_AT" gate-change-approved)]"
+acts "[$(ac push "$H0" "$PUSHED")]"
+WANT="owner-approved ラベルがない" expect 1 "#173：方針の文書の一覧（policy-paths.regex）に触るPRは、関門の承認がそろっても owner-approved がなければ取り込めない" check
+# #173：完了の定義は方針の文書から外し、関門のファイルとして扱う（コード・セキュリティの承認と gate-change-approved で取り込める）
+view "docs/process/definition-of-done.md" "risk:B,gate-change-approved" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" セキュリティ 承認)"
+WANT="関門のファイルの変更：gate-change-approved あり" expect 0 "#173：完了の定義だけに触るPRは、owner-approved なしで、コード・セキュリティの承認と gate-change-approved で取り込める" check
+view "docs/process/definition-of-done.md" "risk:B" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" セキュリティ 承認)"
+WANT="関門のファイルに触っているのに gate-change-approved ラベルがない" expect 1 "#173：完了の定義に触るPRは、gate-change-approved がなければ取り込めない" check
+view "docs/process/definition-of-done.md" "risk:B,gate-change-approved" "$(rv "$AFTER" 設計 承認)"
+WANT="セキュリティ のレビュー結果がない" expect 1 "#173：完了の定義に触るPRは、文書のレビュー1つだけでは取り込めない（コード・セキュリティが要る）" check
+rm -f "$F/events-7.json" "$F/activity.json"
+
+# ここから owner-approved の判定。付けた後に方針の文書が変わったかを手元の git で比べるので、本物のコミットを使う（#173）
+#   base（main）……… docs/vision/README.md・docs/process/authority.md・src/A.cs
+#   HOLD ……………… README を書き換える（方針の文書）
+#   H0 ………………… README をさらに書き換える（方針の文書）
+P="$T/p"
+G init -q -b main "$P"
+mkdir -p "$P/docs/vision" "$P/docs/process" "$P/src"
+echo v0 >"$P/docs/vision/README.md"; echo a0 >"$P/src/A.cs"; echo r0 >"$P/docs/process/authority.md"
+G -C "$P" add -A; G -C "$P" commit -q -m base
+G -C "$P" switch -q -c feat
+echo v1 >"$P/docs/vision/README.md"; G -C "$P" commit -q -am hold; P_HOLD="$(G -C "$P" rev-parse HEAD)"
+echo v2 >"$P/docs/vision/README.md"; G -C "$P" commit -q -am h0; P_H0="$(G -C "$P" rev-parse HEAD)"
+SAVE_H0="$H0"; SAVE_HOLD="$HOLD"
+H0="$P_H0"; H="${H0:0:7}"; HOLD="$P_HOLD"
+export ZERO_GIT_DIR="$P"
 
 # owner-approved を付けたアカウント（#141）
 OWN="2026-12-02T03:00:00Z"   # オーナーが付けた時刻（切り替えの後）
@@ -341,11 +372,68 @@ WANT="#7：付けたのが taiki510-agent（$OWN）" expect 1 "PRのラベルを
 view "docs/vision/README.md" "owner-approved" "$(rv "$AFTER" 設計 承認)"
 events 7 "[$(ev taiki510 "$OWN")]"
 acts "[$(ac push "$HOLD" "$PUSHED"),$(ac push "$H0" 2026-12-02T04:00:00Z)]"
-WANT="owner-approved（$OWN に taiki510 が付けた）の後にPRの中身が変わった：付けた後に先端が c0ffee0 に動いた" \
-  expect 1 "owner-approved を付けた後にコミットが足されたら、取り込めない" check
+WANT="owner-approved（$OWN に taiki510 が付けた）の後に方針の文書が変わった：付けた時点の先端 ${HOLD:0:7} から、いまの先端 $H までに方針の文書が変わった（docs/vision/README.md）" \
+  expect 1 "owner-approved を付けた後に方針の文書を変えるコミットが足されたら、取り込めない" check
 events 7 "[$(ev taiki510 "$OWN")]" "[$(ev taiki510 2026-12-02T05:00:00Z)]"
-WANT="#7 に taiki510 が付けた（2026-12-02T05:00:00Z）、その後に中身は変わっていない" expect 0 "コミットを足した後にオーナーが付け直せば、取り込める" check
+WANT="#7 に taiki510 が付けた（2026-12-02T05:00:00Z）、その後に方針の文書は変わっていない" expect 0 "コミットを足した後にオーナーが付け直せば、取り込める" check
+
+# #173：付けた後に足したコミットが方針の文書に触らなければ（レビューの指摘の直し、main との衝突の解消）、ラベルは有効のまま
+G -C "$P" switch -q main; echo a-main >"$P/src/A.cs"; G -C "$P" commit -q -am main-a
+G -C "$P" switch -q feat; echo a-fix >"$P/src/A.cs"; G -C "$P" commit -q -am fix; P_FIX="$(G -C "$P" rev-parse HEAD)"
+G -C "$P" merge -q --no-edit main >/dev/null 2>&1; echo a-both >"$P/src/A.cs"; G -C "$P" commit -q -am "衝突を直す"; P_MERGE="$(G -C "$P" rev-parse HEAD)"
+G -C "$P" diff --quiet "$P_H0" "$P_MERGE" -- docs || { echo "試験の準備が想定と違う（方針の文書が変わっている）" >&2; exit 1; }
+PC='[{"oid":"'"$P_HOLD"'","committedDate":"'"$C0"'"},{"oid":"'"$P_H0"'","committedDate":"'"$C0"'"},{"oid":"'"$P_FIX"'","committedDate":"'"$LATER"'"},{"oid":"'"$P_MERGE"'","committedDate":"'"$LATER"'"}]'
+events 7 "[$(ev taiki510 "$OWN")]"
+acts "[$(ac push "$P_H0" "$PUSHED"),$(ac push "$P_FIX" 2026-12-02T04:00:00Z),$(ac push "$P_MERGE" 2026-12-02T04:10:00Z)]"
+COMMITS="$PC" view "docs/vision/README.md,src/A.cs" "owner-approved" "$(rv "$LATER" コード 承認 "${P_MERGE:0:7}")"
+WANT="#7 に taiki510 が付けた（$OWN）、その後に方針の文書は変わっていない" \
+  expect 0 "#173：owner-approved の後に、方針の文書に触らないコミット（指摘の直しと、main との衝突を手で直した取り込み）を足しても、取り込める" check
+acts "[$(ac push "$P_H0" "$PUSHED"),$(ac force_push "$P_MERGE" 2026-12-02T04:00:00Z)]"
+WANT="その後に方針の文書は変わっていない" expect 0 "#173：owner-approved の後の強制プッシュでも、方針の文書が付けた時点と同じなら取り込める" check
+COMMITS="$PC" view "docs/vision/README.md,src/A.cs" "owner-approved" "$(rv "$LATER" コード 承認 "${P_H0:0:7}")"
+WANT="コード の承認（$LATER）に、最後の中身のあるコミット ${P_MERGE:0:7} のハッシュが書かれていない" \
+  expect 1 "#173：owner-approved が有効のままでも、足したコミットへのレビューの承認は要る" check
+# 付けた後に、方針の文書（付けた時点では触っていなかった authority.md）を変えるコミットを足すと、止まる
+echo r1 >"$P/docs/process/authority.md"; G -C "$P" commit -q -am policy; P_POL="$(G -C "$P" rev-parse HEAD)"
+PC2="${PC%]},{\"oid\":\"$P_POL\",\"committedDate\":\"$LATER\"}]"
+acts "[$(ac push "$P_H0" "$PUSHED"),$(ac push "$P_FIX" 2026-12-02T04:00:00Z),$(ac push "$P_POL" 2026-12-02T04:20:00Z)]"
+COMMITS="$PC2" view "docs/vision/README.md,docs/process/authority.md,src/A.cs" "owner-approved" "$(rv "$LATER" コード 承認 "${P_POL:0:7}")"
+WANT="までに方針の文書が変わった（docs/process/authority.md）" \
+  expect 1 "#173：owner-approved の後に方針の文書を変えるコミットを足すと、取り込めない" check
+# 方針の文書を変えて、また元に戻したなら、付けた時点と同じ中身なので取り込める
+G -C "$P" revert --no-edit HEAD >/dev/null; P_REV="$(G -C "$P" rev-parse HEAD)"
+acts "[$(ac push "$P_H0" "$PUSHED"),$(ac push "$P_POL" 2026-12-02T04:20:00Z),$(ac push "$P_REV" 2026-12-02T04:30:00Z)]"
+COMMITS="${PC2%]},{\"oid\":\"$P_REV\",\"committedDate\":\"$LATER\"}]" view "docs/vision/README.md,src/A.cs" "owner-approved" "$(rv "$LATER" コード 承認 "${P_REV:0:7}")"
+WANT="その後に方針の文書は変わっていない" expect 0 "#173：付けた後に方針の文書を変えても、付けた時点の中身に戻せば取り込める" check
+# ASCII 以外の文字（日本語名）やタブを含む名前の方針の文書を付けた後に足しても、見落とさない（#177 のレビュー）。
+# git の既定（core.quotePath）では "docs/vision/\346…" のように引用符で囲まれ、行で照らすと ^docs/vision/ に合わない
+G -C "$P" switch -q -c feat-jp "$P_REV"
+echo x >"$P/docs/vision/方針.md"; G -C "$P" add -A; G -C "$P" commit -q -m jp; P_JP="$(G -C "$P" rev-parse HEAD)"
+G -C "$P" switch -q -c feat-tab "$P_REV"
+echo x >"$P/docs/vision/a	b.md"; G -C "$P" add -A; G -C "$P" commit -q -m tab; P_TAB="$(G -C "$P" rev-parse HEAD)"
+G -C "$P" switch -q -c feat-nl "$P_REV"
+echo x >"$P/docs/vision/a
+b.md"; G -C "$P" add -A; G -C "$P" commit -q -m nl; P_NL="$(G -C "$P" rev-parse HEAD)"
+G -C "$P" switch -q feat
+for pair in "$P_JP|日本語の名前" "$P_TAB|タブを含む名前" "$P_NL|改行を含む名前"; do
+  tip="${pair%%|*}"
+  acts "[$(ac push "$P_H0" "$PUSHED"),$(ac push "$tip" 2026-12-02T04:40:00Z)]"
+  COMMITS="${PC2%]},{\"oid\":\"$P_REV\",\"committedDate\":\"$LATER\"},{\"oid\":\"$tip\",\"committedDate\":\"$LATER\"}]" \
+    view "docs/vision/README.md,src/A.cs" "owner-approved" "$(rv "$LATER" コード 承認 "${tip:0:7}")"
+  WANT="までに方針の文書が変わった（docs/vision/" expect 1 "#173：owner-approved の後に、${pair#*|}の方針の文書を足すと、取り込めない" check
+done
+COMMITS="${PC2%]},{\"oid\":\"$P_REV\",\"committedDate\":\"$LATER\"}]" view "docs/vision/README.md,src/A.cs" "owner-approved" "$(rv "$LATER" コード 承認 "${P_REV:0:7}")"
+# 付けた時点の先端が同じ秒に2つ並び、どちらかがいまと方針の文書が違えば、止める（どちらが先端か決められない）
+acts "[$(ac push "$P_HOLD" "$PUSHED"),$(ac push "$P_H0" "$PUSHED"),$(ac push "$P_REV" 2026-12-02T04:30:00Z)]"
+WANT="付けた時点の先端 ${P_HOLD:0:7} から" expect 1 "#173：付けた時点の先端が同じ秒に並び、どれかの方針の文書がいまと違えば、取り込めない" check
+# 付けた時点の先端を手元の git で読めなければ、止める
+acts "[$(ac push "$SAVE_HOLD" "$PUSHED"),$(ac push "$P_REV" 2026-12-02T04:30:00Z)]"
+WANT="付けた時点の先端 ${SAVE_HOLD:0:7} を手元の git で読めない" expect 1 "#173：付けた時点の先端を手元で読めなければ、取り込めない" check
+acts "[$(ac push "$P_REV" 2026-12-02T04:30:00Z)]"
+WANT="付けた時点より前のプッシュの記録がない" expect 1 "#173：付けた時点より前のプッシュの記録がなければ、取り込めない" check
 rm -f "$F/events-7.json" "$F/activity.json"
+H0="$SAVE_H0"; H="${H0:0:7}"; HOLD="$SAVE_HOLD"
+export ZERO_GIT_DIR="$T/nogit"
 
 view "docs/research/x.md" ""
 WANT="どの役割の承認もない" expect 1 "調査報告のPRは、どの役割の承認もなければ取り込めない" check
