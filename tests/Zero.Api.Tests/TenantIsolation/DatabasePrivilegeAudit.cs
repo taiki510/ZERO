@@ -279,14 +279,20 @@ internal static class DatabasePrivilegeAudit
             foreach (var role in new[] { "zero_app", "zero_app_login", "public" })
             {
                 async Task<bool> HasAsync(string p) => (bool)(await IsolationDb.ScalarAsync(c, $"SELECT has_table_privilege('{role}', '{Quote(table)}', '{p}')"))!;
-                foreach (var p in new[] { "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN" })
+                foreach (var p in DatabasePrivilegeRules.ForbiddenOnEveryTable)
                     if (await HasAsync(p)) v.Add($"{table}：{role} に、どの表にも与えない権限 {p} がある");
                 if (mine.Contains(DatabasePrivilegeManifest.Audit) || mine.Contains(DatabasePrivilegeManifest.Finalized))
-                    foreach (var p in new[] { "UPDATE", "DELETE" })
+                    foreach (var p in DatabasePrivilegeRules.ForbiddenOnAuditOrFinalized)
                         if (await HasAsync(p)) v.Add($"{table}：{role} に、監査ログ・確定版の表に与えない権限 {p} がある");
-                if (mine.Contains(DatabasePrivilegeManifest.Retention) && await HasAsync("DELETE"))
-                    v.Add($"{table}：{role} に、保存期間のある表に与えない権限 DELETE がある");
-                if (table.EndsWith(".__ef_migrations_history", StringComparison.Ordinal))
+                if (mine.Contains(DatabasePrivilegeManifest.Retention))
+                    foreach (var p in DatabasePrivilegeRules.ForbiddenOnRetention)
+                        if (await HasAsync(p)) v.Add($"{table}：{role} に、保存期間のある表に与えない権限 {p} がある");
+                // 規則にない性格の名前は、与えない権限が分からないので違反にする（閉じた側に倒す）。
+                if (role == "zero_app")
+                    foreach (var unknown in mine.Except([DatabasePrivilegeManifest.Audit, DatabasePrivilegeManifest.Finalized, DatabasePrivilegeManifest.Retention]))
+                        v.Add($"{table}：規則にない性格 {unknown}");
+
+                if (table.EndsWith(DatabasePrivilegeRules.MigrationHistoryTableSuffix, StringComparison.Ordinal))
                     foreach (var p in TablePrivileges)
                         if (await HasAsync(p)) v.Add($"{table}：{role} に {p} がある（移行の履歴表には何も与えない）");
             }

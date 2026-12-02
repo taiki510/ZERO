@@ -5,9 +5,9 @@ using static Zero.Api.Tests.TenantIsolation.DatabasePrivilegeAudit;
 namespace Zero.Api.Tests.TenantIsolation;
 
 /// <summary>
-/// 実装の前の受入試験（#113）。<c>DatabasePrivilegeRules</c>（性格ごとの規則のファイル。ADR-0013「試験の形」）がまだないので、
-/// この中の試験は落ちる。<c>Status=Pending</c> を付けてあり、CI の対象から外すかどうかは PM が決める。
-/// 規則の型は、まだ存在しないので、コンパイルを壊さないよう反射で読む。期待する形（設計メモに書かれていないので、実装担当と合わせる）：
+/// 受入試験（#113）。<c>DatabasePrivilegeRules</c>（性格ごとの規則のファイル。ADR-0013「試験の形」）を確かめる。
+/// 関門の一覧への掲載（最後の試験）は T-02c（基盤担当、別のPR）で満たすので、それまで <c>Status=Pending</c> を付けて残す。
+/// 規則の型は反射で読む（実装の前に書いた試験の名残。形が変われば落ちる）。期待する形：
 /// <c>tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs</c> に
 /// <c>internal static class DatabasePrivilegeRules</c>（名前空間 <c>Zero.Api.Tests.TenantIsolation</c>）、
 /// その公開の静的メンバー <c>Characters</c>（<c>IReadOnlyDictionary&lt;string, string[]&gt;</c>。キーは schema.table、値は性格
@@ -39,7 +39,6 @@ public sealed class DatabasePrivilegeRulesTests(ZeroApiFactory factory) : IClass
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-017-1")]
     public void NFR017_1_rules_file_defines_characters_with_only_known_character_names()
     {
@@ -54,7 +53,6 @@ public sealed class DatabasePrivilegeRulesTests(ZeroApiFactory factory) : IClass
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-017-1")]
     [Trait("Req2", "NFR-023-1")]
     [Trait("Req3", "NFR-034-2")]
@@ -75,7 +73,6 @@ public sealed class DatabasePrivilegeRulesTests(ZeroApiFactory factory) : IClass
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-017-1")]
     [Trait("Req2", "NFR-023-1")]
     [Trait("Req3", "NFR-034-2")]
@@ -90,7 +87,6 @@ public sealed class DatabasePrivilegeRulesTests(ZeroApiFactory factory) : IClass
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-023-1")]
     [Trait("Req2", "NFR-034-2")]
     public async Task NFR023_1_foreign_keys_of_tables_named_in_the_rules_are_no_action_or_restrict()
