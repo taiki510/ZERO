@@ -14,14 +14,21 @@
 #        マージコミットは数えないので、その後のハッシュを書いてもよい）
 #      必要な役割：
 #        リスクA（PRか、PRが閉じるIssueのラベル）……………… コード・セキュリティ・臨床安全
-#        関門のファイル（scripts/protected-paths.regex）に触る … コード・セキュリティ、と gate-change-approved ラベル
+#        関門のファイル（scripts/protected-paths.regex）に触る … コード・セキュリティ、と PR の gate-change-approved ラベル
 #        Dependabot のPR ……………………………………………………… 保守
 #        リスクC 以外で、コード（src/ web/ tests/ deploy/ scripts/ など）に触る … コード
 #        リスクC 以外で、それ以外の文書に触る ………………………… 上の5つの役割のどれか1つ
 #   3. 方針の文書（.claude/hooks/policy-paths.regex）に触るPRには、owner-approved ラベル（オーナーだけが付ける）がある
-#      ラベルがあるだけでなく、PR（か、PRが閉じるIssue）のイベントで、そのラベルを最後に付けた（labeled）のが
+#      ラベルがあるだけでなく、PR のイベントで、そのラベルを最後に付けた（labeled）のが
 #      オーナーのアカウント（taiki510）で、エージェントが taiki510-agent に切り替えた後（2026-12-02T02:10Z 以降）で
 #      あることを確かめる。それ以外が付けたものは「ない」として扱う（#141）。イベントを読めなければ「確かめられない」
+#   4. 承認のラベル（gate-change-approved・owner-approved）は、PR そのものに付いたものだけを数える。PRが閉じるIssue
+#      （閉じたIssue、別の変更のためのIssueもありうる）に付いたものは数えない（#145）
+#      さらに、ラベルを最後に付けた時点の後に、PRの先端が中身のあるコミットへ動いていないことを、リポジトリの
+#      活動の記録（GitHub の activity API。プッシュの時刻はGitHubの側で記録される）で確かめる（#47・#145）。
+#      コミットの日時は書いた人が自由に決められるので使わない。付けた後に許すのは、main を衝突なく取り込んだだけの
+#      マージコミットへの通常のプッシュだけ。強制プッシュや中身のあるコミットのプッシュがあれば、ラベルは
+#      「付けた後に先端が動いた」として数えない（付け直してもらう）。記録を読めなければ「確かめられない」
 #
 # 使い方: .claude/hooks/check-merge-ready.sh <PR番号>
 # 終了コード: 0＝取り込んでよい、1＝まだ取り込めない、3＝確かめられない（GitHubに問い合わせられない、時間切れなど）
@@ -48,7 +55,7 @@ owner_since="2026-12-02T02:10:00Z"
 code_regex='^(src/|tests/|web/|deploy/|scripts/|[^/]+\.(props|slnx|json)$)'
 record_regex='^(docs/status/|docs/process/lessons\.md$)'
 
-info="$(tmo gh pr view "$pr" --json headRefOid,url,author,labels,files,changedFiles,commits,comments,reviews,closingIssuesReferences 2>/dev/null)" \
+info="$(tmo gh pr view "$pr" --json headRefOid,headRefName,isCrossRepository,url,author,labels,files,changedFiles,commits,comments,reviews,closingIssuesReferences 2>/dev/null)" \
   || cannot "PR #$pr の情報を読めません（gh pr view）"
 jq -e '.commits | length > 0' >/dev/null 2>&1 <<<"$info" || cannot "PR #$pr のコミットを読めません"
 # gh pr view はファイルとコミットを途中まで（100件ほど）しか返さない。取りこぼしたまま判定すると緩い側に倒れるので止める
@@ -61,15 +68,16 @@ ng=()
 ok=()
 
 # ---- ラベル（PR と、PRが閉じるIssue） ----
-labels="$(jq -r '.labels[].name' <<<"$info")"
-owner_label_on=()   # owner-approved が付いている PR・Issue の番号
-grep -qxF owner-approved <<<"$labels" && owner_label_on+=("$pr")
+# リスクの区分は、PRが閉じるIssueのラベルも見る（厳しい側に倒すため）。承認のラベル（gate-change-approved・
+# owner-approved）は、PR そのものに付いたものだけを見る（#145。閉じたIssueや別件のIssueの承認を流用させない）
+pr_labels="$(jq -r '.labels[].name' <<<"$info")"
+labels="$pr_labels"
 for issue in $(jq -r '.closingIssuesReferences[]?.number' <<<"$info"); do
   il="$(tmo gh issue view "$issue" --json labels --jq '.labels[].name' 2>/dev/null)" || cannot "Issue #$issue のラベルを読めません"
-  grep -qxF owner-approved <<<"$il" && owner_label_on+=("$issue")
   labels+=$'\n'"$il"
 done
 has_label() { grep -qxF "$1" <<<"$labels"; }
+has_pr_label() { grep -qxF "$1" <<<"$pr_labels"; }
 
 risk=B
 if has_label risk:A; then risk=A
@@ -84,10 +92,10 @@ touches() { grep -qE "$1" <<<"$files"; }
 required=()
 need_any=false
 [[ "$risk" == A ]] && required+=(コード セキュリティ 臨床安全)
+touches_gate=false
 if touches "$protected_regex"; then
+  touches_gate=true
   required+=(コード セキュリティ)
-  if has_label gate-change-approved; then ok+=("関門のファイルの変更：gate-change-approved あり")
-  else ng+=("関門のファイルに触っているのに gate-change-approved ラベルがない"); fi
 fi
 if jq -e '(.author.is_bot // false) or (.author.login | test("dependabot"))' >/dev/null <<<"$info"; then
   required+=(保守)
@@ -97,43 +105,6 @@ if [[ "$risk" != C ]]; then
   elif grep -vE "$record_regex" <<<"$files" | grep -q .; then need_any=true
   fi
 fi
-# owner_label_by <番号>：その PR・Issue で owner-approved を最後に付けた（labeled）アカウントと時刻を
-# 「アカウント<TAB>時刻」で出す。付けた記録がなければ空。イベントを読めなければ「確かめられない」で終える
-repo="$(jq -r '.url // ""' <<<"$info" | sed -nE 's#^https://[^/]+/([^/]+/[^/]+)/pull/[0-9]+$#\1#p')"
-owner_label_by() {
-  local n="$1" ev
-  [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || cannot "PR #$pr のリポジトリを読めません（url）"
-  ev="$(tmo gh api --paginate "repos/$repo/issues/$n/events?per_page=100" 2>/dev/null)" \
-    || cannot "#$n のイベントを読めません（owner-approved を付けた人を確かめられない）"
-  jq -rs 'if length > 0 and all(.[]; type == "array") then add else error("形が違う") end
-          | map(select(.event == "labeled" and .label.name? == "owner-approved"))
-          | sort_by(.created_at) | last
-          | if . == null then "" else "\(.actor.login // "")\t\(.created_at // "")" end' <<<"$ev" 2>/dev/null \
-    || cannot "#$n のイベントの形が想定と違います（owner-approved を付けた人を確かめられない）"
-}
-if touches "$policy_regex"; then
-  policy_files="$(grep -E "$policy_regex" <<<"$files" | paste -sd' ' -)"
-  if [[ ${#owner_label_on[@]} -eq 0 ]]; then
-    ng+=("方針の文書（$policy_files）に触っているのに owner-approved ラベルがない。オーナーの承認を待つ（PMは付けない）")
-  else
-    owner_ok=""
-    owner_why=""
-    for n in "${owner_label_on[@]}"; do
-      by="$(owner_label_by "$n")" || exit 3   # cannot は関数の中（サブシェル）で終わるので、ここで同じ終了コードで終える
-      who="${by%%$'\t'*}"; at="${by#*$'\t'}"
-      if [[ -z "$by" ]]; then why="#$n：付けた記録がイベントにない"
-      elif [[ "$who" != "$owner_login" ]]; then why="#$n：付けたのが $who（$at）"
-      elif [[ ! "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then why="#$n：付けた時刻を読めない（$at）"
-      elif [[ "$at" < "$owner_since" ]]; then why="#$n：$owner_login が付けたが、エージェントも同じアカウントで書いていた時期（$at）"
-      else owner_ok="#$n に $owner_login が付けた（$at）"; break
-      fi
-      owner_why+="${owner_why:+、}$why"
-    done
-    if [[ -n "$owner_ok" ]]; then ok+=("方針の文書の変更：owner-approved あり（$owner_ok）")
-    else ng+=("方針の文書（$policy_files）に触っているが、owner-approved をオーナー（$owner_login）が付けていない（$owner_why）。オーナーの承認にならないので、オーナーが付け直すまで待つ（PMは付けない）"); fi
-  fi
-fi
-
 # ---- 承認してよいコミット ----
 # 最後の「中身のある」コミットと、その後の、main を衝突なく自動で取り込んだだけのマージコミット（gh pr update-branch など）。
 # 後者はレビューした中身を変えないので、承認がそのどれかのハッシュを書いていればよい。
@@ -157,6 +128,125 @@ while read -r oid; do
   clean_main_merge "$oid" || break
 done < <(jq -r '.commits | reverse | .[].oid // ""' <<<"$info")
 content_oid="${reviewable[-1]}"
+
+# ---- 承認のラベル（gate-change-approved・owner-approved） ----
+repo="$(jq -r '.url // ""' <<<"$info" | sed -nE 's#^https://[^/]+/([^/]+/[^/]+)/pull/[0-9]+$#\1#p')"
+pr_events=""   # PR のイベント（全ページをまとめた配列）
+load_pr_events() {
+  [[ -n "$pr_events" ]] && return 0
+  local ev
+  [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || cannot "PR #$pr のリポジトリを読めません（url）"
+  ev="$(tmo gh api --paginate "repos/$repo/issues/$pr/events?per_page=100" 2>/dev/null)" \
+    || cannot "#$pr のイベントを読めません（承認のラベルを付けた人と時刻を確かめられない）"
+  pr_events="$(jq -cs 'if length > 0 and all(.[]; type == "array") then add else error("形が違う") end' <<<"$ev" 2>/dev/null)" \
+    || cannot "#$pr のイベントの形が想定と違います（承認のラベルを付けた人と時刻を確かめられない）"
+}
+# last_labeled <ラベル>：PR でそのラベルを最後に付けた（labeled）アカウントと時刻を lab_who・lab_at に入れる。記録がなければ空
+last_labeled() {
+  local r
+  load_pr_events
+  r="$(jq -r --arg l "$1" 'map(select(.event == "labeled" and .label.name? == $l))
+        | sort_by(.created_at) | last
+        | if . == null then "" else "\(.actor.login // "")\t\(.created_at // "")" end' <<<"$pr_events" 2>/dev/null)" \
+    || cannot "#$pr のイベントの形が想定と違います（$1 を付けた記録を読めない）"
+  lab_who="${r%%$'\t'*}"; lab_at="${r#*$'\t'}"
+}
+time_regex='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
+# PR のブランチへのプッシュの記録（GitHub の activity API）。時刻はGitHubがプッシュを受けた時刻で、コミットの日時ではない
+pr_activity=""
+load_activity() {
+  [[ -n "$pr_activity" ]] && return 0
+  local branch head ev
+  jq -e '.isCrossRepository == false' >/dev/null 2>&1 <<<"$info" \
+    || cannot "PR #$pr は別のリポジトリからのPRなので、ブランチへのプッシュの記録を読めない（承認のラベルの後に先端が動いていないかを確かめられない）"
+  branch="$(jq -r '.headRefName // ""' <<<"$info")"
+  [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ && "$branch" != *..* ]] || cannot "PR #$pr のブランチ名を読めません（$branch）"
+  [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || cannot "PR #$pr のリポジトリを読めません（url）"
+  ev="$(tmo gh api --paginate "repos/$repo/activity?ref=refs/heads/$branch&per_page=100" 2>/dev/null)" \
+    || cannot "ブランチ $branch へのプッシュの記録を読めません（activity）"
+  pr_activity="$(jq -cs --arg ref "refs/heads/$branch" --arg tr "$time_regex" '
+      if length > 0 and all(.[]; type == "array") then add else error("形が違う") end
+      | map(select(.ref == $ref))
+      | if length > 0 and all(.[]; (.timestamp | type == "string" and test($tr))
+                                  and (.after | type == "string" and test("^[0-9a-f]{40}$"))
+                                  and (.activity_type | type == "string"))
+        then sort_by(.timestamp) else error("形が違う") end' <<<"$ev" 2>/dev/null)" \
+    || cannot "ブランチ $branch へのプッシュの記録の形が想定と違うか、空です（activity）"
+  head="$(jq -r '.headRefOid' <<<"$info")"
+  # 記録の最後（同じ時刻のものが並べば、どれか）が、いまの先端でなければ、記録が追いついていないか、読み違えている
+  jq -e --arg h "$head" '(last.timestamp) as $t | any(.[]; .timestamp == $t and .after == $h)' >/dev/null 2>&1 <<<"$pr_activity" \
+    || cannot "ブランチ $branch へのプッシュの記録の最後が、PRの先端 ${head:0:7} と合いません（activity）"
+}
+# moved_since <時刻>：その時刻（ラベルを付けた時刻）の後に、PRの先端が中身のあるコミットへ動いていれば、その説明を moved に入れる。
+# 動いていなければ空。次の2つがそろえば、動いていないとみなす。
+#   - 付けた時点の先端（その時刻より前の、最後のプッシュの行き先）が、承認してよいコミット（最後の中身のあるコミットと、
+#     その後の main の衝突なしの取り込み）のどれか
+#   - 付けた時刻以降（同じ秒も含む。前後を決められないので厳しい側）のプッシュが、どれも通常のプッシュ（強制プッシュ
+#     でない）で、行き先が main の衝突なしの取り込みのマージコミット
+moved_since() {
+  local ok_json merge_json
+  load_activity
+  ok_json="$(printf '%s\n' "${reviewable[@]}" | jq -Rcs 'split("\n") | map(select(. != ""))')"
+  merge_json="$(printf '%s\n' "${reviewable[@]:0:${#reviewable[@]}-1}" | jq -Rcs 'split("\n") | map(select(. != ""))')"
+  moved="$(jq -r --arg at "$1" --argjson ok "$ok_json" --argjson merges "$merge_json" '
+      def member($set): . as $v | any($set[]; . == $v);
+      (map(select(.timestamp < $at)) | last) as $b
+      | (map(select(.timestamp >= $at)
+             | select(.activity_type != "push" or (.after | member($merges) | not)))
+         | first) as $x
+      | if $x != null then "付けた後に先端が \($x.after[0:7]) に動いた（\($x.timestamp)、\($x.activity_type)）"
+        elif $b == null then "付けた時点より前のプッシュの記録がない（付けた時点の先端が分からない）"
+        # 同じ秒のプッシュが並べば、どれが最後か決められないので、どれも承認してよいコミットであることを求める
+        elif any(.[]; .timestamp == $b.timestamp and (.after | member($ok) | not)) then
+          "付けた時点の先端 \($b.after[0:7])（\($b.timestamp) のプッシュ）が、いまの中身のあるコミットではない"
+        else "" end' <<<"$pr_activity" 2>/dev/null)" \
+    || cannot "プッシュの記録を照らし合わせられません（activity）"
+}
+
+if [[ "$touches_gate" == true ]]; then
+  if ! has_pr_label gate-change-approved; then
+    if has_label gate-change-approved; then
+      ng+=("関門のファイルに触っているのに、PR に gate-change-approved ラベルがない（PRが閉じるIssueに付いたラベルは数えない）")
+    else
+      ng+=("関門のファイルに触っているのに gate-change-approved ラベルがない")
+    fi
+  else
+    last_labeled gate-change-approved
+    if [[ -z "$lab_at" ]]; then ng+=("gate-change-approved を付けた記録がPRのイベントにない。付け直す")
+    elif [[ ! "$lab_at" =~ $time_regex ]]; then ng+=("gate-change-approved を付けた時刻を読めない（$lab_at）")
+    else
+      moved_since "$lab_at"
+      if [[ -z "$moved" ]]; then ok+=("関門のファイルの変更：gate-change-approved あり（$lab_at、その後に中身は変わっていない）")
+      else ng+=("gate-change-approved（$lab_at に $lab_who が付けた）の後にPRの中身が変わった：$moved。コード・セキュリティの承認を確かめ直してから、ラベルを外して付け直す"); fi
+    fi
+  fi
+fi
+
+if touches "$policy_regex"; then
+  policy_files="$(grep -E "$policy_regex" <<<"$files" | paste -sd' ' -)"
+  if ! has_pr_label owner-approved; then
+    if has_label owner-approved; then
+      ng+=("方針の文書（$policy_files）に触っているのに、PR に owner-approved ラベルがない（PRが閉じるIssueに付いたラベルは、別の変更の承認でありうるので数えない）。オーナーがPRに付けるのを待つ（PMは付けない）")
+    else
+      ng+=("方針の文書（$policy_files）に触っているのに owner-approved ラベルがない。オーナーの承認を待つ（PMは付けない）")
+    fi
+  else
+    last_labeled owner-approved
+    why=""
+    if [[ -z "$lab_at$lab_who" ]]; then why="#$pr：付けた記録がイベントにない"
+    elif [[ "$lab_who" != "$owner_login" ]]; then why="#$pr：付けたのが $lab_who（$lab_at）"
+    elif [[ ! "$lab_at" =~ $time_regex ]]; then why="#$pr：付けた時刻を読めない（$lab_at）"
+    elif [[ "$lab_at" < "$owner_since" ]]; then why="#$pr：$owner_login が付けたが、エージェントも同じアカウントで書いていた時期（$lab_at）"
+    fi
+    if [[ -n "$why" ]]; then
+      ng+=("方針の文書（$policy_files）に触っているが、owner-approved をオーナー（$owner_login）が付けていない（$why）。オーナーの承認にならないので、オーナーが付け直すまで待つ（PMは付けない）")
+    else
+      moved_since "$lab_at"
+      if [[ -z "$moved" ]]; then ok+=("方針の文書の変更：owner-approved あり（#$pr に $owner_login が付けた（$lab_at）、その後に中身は変わっていない）")
+      else ng+=("方針の文書（$policy_files）に触っているが、owner-approved（$lab_at に $owner_login が付けた）の後にPRの中身が変わった：$moved。オーナーが見た中身ではないので、オーナーが確かめて付け直すまで待つ（PMは外したり付けたりしない）"); fi
+    fi
+  fi
+fi
 
 # 1行1件：時刻<TAB>役割<TAB>結論<TAB>本文の中のハッシュ（空白区切り）。時刻の古い順
 # 【レビュー結果】は行の頭（# の見出しや空白は可）にあるものだけを数える。本文の途中で触れたものは数えない
