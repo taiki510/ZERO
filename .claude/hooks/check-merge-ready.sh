@@ -19,6 +19,9 @@
 #        リスクC 以外で、コード（src/ web/ tests/ deploy/ scripts/ など）に触る … コード
 #        リスクC 以外で、それ以外の文書に触る ………………………… 上の5つの役割のどれか1つ
 #   3. 方針の文書（.claude/hooks/policy-paths.regex）に触るPRには、owner-approved ラベル（オーナーだけが付ける）がある
+#      ラベルがあるだけでなく、PR（か、PRが閉じるIssue）のイベントで、そのラベルを最後に付けた（labeled）のが
+#      オーナーのアカウント（taiki510）で、エージェントが taiki510-agent に切り替えた後（2026-12-02T02:10Z 以降）で
+#      あることを確かめる。それ以外が付けたものは「ない」として扱う（#141）。イベントを読めなければ「確かめられない」
 #
 # 使い方: .claude/hooks/check-merge-ready.sh <PR番号>
 # 終了コード: 0＝取り込んでよい、1＝まだ取り込めない、3＝確かめられない（GitHubに問い合わせられない、時間切れなど）
@@ -38,10 +41,14 @@ tmo() { if command -v timeout >/dev/null 2>&1; then timeout "${ZERO_CHECK_TIMEOU
 protected_regex="$(tr -d '\r\n' < "$root/scripts/protected-paths.regex" 2>/dev/null)" || cannot "scripts/protected-paths.regex を読めません"
 policy_regex="$(tr -d '\r\n' < "$here/policy-paths.regex" 2>/dev/null)" || cannot ".claude/hooks/policy-paths.regex を読めません"
 [[ -n "$protected_regex" && -n "$policy_regex" ]] || cannot "関門・方針のファイルの一覧が空です"
+# owner-approved を付けてよいアカウントと、それがオーナー本人だと言える時刻（それより前は、エージェントも
+# 同じアカウントで書いていた）。変えると関門が緩みうるので、環境変数では変えさせない
+owner_login="taiki510"
+owner_since="2026-12-02T02:10:00Z"
 code_regex='^(src/|tests/|web/|deploy/|scripts/|[^/]+\.(props|slnx|json)$)'
 record_regex='^(docs/status/|docs/process/lessons\.md$)'
 
-info="$(tmo gh pr view "$pr" --json headRefOid,author,labels,files,changedFiles,commits,comments,reviews,closingIssuesReferences 2>/dev/null)" \
+info="$(tmo gh pr view "$pr" --json headRefOid,url,author,labels,files,changedFiles,commits,comments,reviews,closingIssuesReferences 2>/dev/null)" \
   || cannot "PR #$pr の情報を読めません（gh pr view）"
 jq -e '.commits | length > 0' >/dev/null 2>&1 <<<"$info" || cannot "PR #$pr のコミットを読めません"
 # gh pr view はファイルとコミットを途中まで（100件ほど）しか返さない。取りこぼしたまま判定すると緩い側に倒れるので止める
@@ -55,8 +62,11 @@ ok=()
 
 # ---- ラベル（PR と、PRが閉じるIssue） ----
 labels="$(jq -r '.labels[].name' <<<"$info")"
+owner_label_on=()   # owner-approved が付いている PR・Issue の番号
+grep -qxF owner-approved <<<"$labels" && owner_label_on+=("$pr")
 for issue in $(jq -r '.closingIssuesReferences[]?.number' <<<"$info"); do
   il="$(tmo gh issue view "$issue" --json labels --jq '.labels[].name' 2>/dev/null)" || cannot "Issue #$issue のラベルを読めません"
+  grep -qxF owner-approved <<<"$il" && owner_label_on+=("$issue")
   labels+=$'\n'"$il"
 done
 has_label() { grep -qxF "$1" <<<"$labels"; }
@@ -87,9 +97,41 @@ if [[ "$risk" != C ]]; then
   elif grep -vE "$record_regex" <<<"$files" | grep -q .; then need_any=true
   fi
 fi
+# owner_label_by <番号>：その PR・Issue で owner-approved を最後に付けた（labeled）アカウントと時刻を
+# 「アカウント<TAB>時刻」で出す。付けた記録がなければ空。イベントを読めなければ「確かめられない」で終える
+repo="$(jq -r '.url // ""' <<<"$info" | sed -nE 's#^https://[^/]+/([^/]+/[^/]+)/pull/[0-9]+$#\1#p')"
+owner_label_by() {
+  local n="$1" ev
+  [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || cannot "PR #$pr のリポジトリを読めません（url）"
+  ev="$(tmo gh api --paginate "repos/$repo/issues/$n/events?per_page=100" 2>/dev/null)" \
+    || cannot "#$n のイベントを読めません（owner-approved を付けた人を確かめられない）"
+  jq -rs 'if length > 0 and all(.[]; type == "array") then add else error("形が違う") end
+          | map(select(.event == "labeled" and .label.name? == "owner-approved"))
+          | sort_by(.created_at) | last
+          | if . == null then "" else "\(.actor.login // "")\t\(.created_at // "")" end' <<<"$ev" 2>/dev/null \
+    || cannot "#$n のイベントの形が想定と違います（owner-approved を付けた人を確かめられない）"
+}
 if touches "$policy_regex"; then
-  if has_label owner-approved; then ok+=("方針の文書の変更：owner-approved あり")
-  else ng+=("方針の文書（$(grep -E "$policy_regex" <<<"$files" | paste -sd' ' -)）に触っているのに owner-approved ラベルがない。オーナーの承認を待つ（PMは付けない）"); fi
+  policy_files="$(grep -E "$policy_regex" <<<"$files" | paste -sd' ' -)"
+  if [[ ${#owner_label_on[@]} -eq 0 ]]; then
+    ng+=("方針の文書（$policy_files）に触っているのに owner-approved ラベルがない。オーナーの承認を待つ（PMは付けない）")
+  else
+    owner_ok=""
+    owner_why=""
+    for n in "${owner_label_on[@]}"; do
+      by="$(owner_label_by "$n")" || exit 3   # cannot は関数の中（サブシェル）で終わるので、ここで同じ終了コードで終える
+      who="${by%%$'\t'*}"; at="${by#*$'\t'}"
+      if [[ -z "$by" ]]; then why="#$n：付けた記録がイベントにない"
+      elif [[ "$who" != "$owner_login" ]]; then why="#$n：付けたのが $who（$at）"
+      elif [[ ! "$at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then why="#$n：付けた時刻を読めない（$at）"
+      elif [[ "$at" < "$owner_since" ]]; then why="#$n：$owner_login が付けたが、エージェントも同じアカウントで書いていた時期（$at）"
+      else owner_ok="#$n に $owner_login が付けた（$at）"; break
+      fi
+      owner_why+="${owner_why:+、}$why"
+    done
+    if [[ -n "$owner_ok" ]]; then ok+=("方針の文書の変更：owner-approved あり（$owner_ok）")
+    else ng+=("方針の文書（$policy_files）に触っているが、owner-approved をオーナー（$owner_login）が付けていない（$owner_why）。オーナーの承認にならないので、オーナーが付け直すまで待つ（PMは付けない）"); fi
+  fi
 fi
 
 # ---- 承認してよいコミット ----
