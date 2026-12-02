@@ -6,21 +6,25 @@
 # python で開くファイルなどには効かない）。
 # 止めるもの（コマンドの文字列のどこかにあれば止める。大文字・小文字は区別しない）：
 #   - git の資格情報の取り出し：credential fill・get・approve・reject・store・erase、git-credential-*
-#   - gh のトークンの表示：auth token、auth git-credential、--show-token、oauth_token（gh config get など）
+#   - gh のトークンの表示：auth token、auth git-credential、--show-token とその短い形 -t（auth status -t・-at など）、
+#     oauth_token（gh config get など）
 #   - Claude のトークンの環境変数の名前：CLAUDE_CODE_OAUTH_TOKEN、ANTHROPIC_API_KEY、ANTHROPIC_AUTH_TOKEN
 #     （gh … --jq '$ENV.CLAUDE_CODE_OAUTH_TOKEN'、printenv など。名前を書かずに環境全体を出す形は止められない）
 #   - 動いているプロセスの環境変数：/proc/<番号>/environ
 #   - トークンの置き場所の名前：~/.config/gh、~/.config/zero（claude.env）、~/.claude.json、.credentials.json、
 #     ~/.ssh、.git-credentials、~/.docker/config.json
-# 書き方を変えた回り道（変数に分けた名前、eval、base64 で隠した文字列など）までは見ない。そこはトークンを
-# 道具のプロセスに渡さないこと（CLAUDE_CODE_SUBPROCESS_ENV_SCRUB）と、auto モードの判定に任せる（ADR-0010）。
+#   - git の通信の記録（トレース）で Authorization を伏せないようにする環境変数：GIT_TRACE_REDACT
+#     （git は既定で伏せるが、これを false にすると、資格情報の補助から得た GitHub のトークンが記録に出る）
+# 書き方を変えた回り道（変数に分けた名前、eval、base64 で隠した文字列など）までは見ない。そこは、zero_claude で
+# Claude のトークンを環境変数に入れないこと（どのプロセスの環境にも入らない）と、auto モードの判定に任せる
+# （ADR-0018。CLAUDE_CODE_SUBPROCESS_ENV_SCRUB と砂場は採っておらず、オーナーの判断待ち）。
 set -uo pipefail
 
 input="$(cat)"
 # 該当しそうな語を含まないコマンドはすぐ通す（ほとんどの Bash の呼び出しはここで終わる）
 shopt -s nocasematch
 case "$input" in
-  *credential*|*token*|*environ*|*.config*|*.claude*|*.ssh*|*.docker*) ;;
+  *credential*|*token*|*auth*|*anthropic*|*environ*|*redact*|*.config*|*.claude*|*.ssh*|*.docker*) ;;
   *) exit 0 ;;
 esac
 command -v jq >/dev/null 2>&1 || { echo "jq がないため、コマンドを確かめられません。止めます。" >&2; exit 2; }
@@ -33,6 +37,7 @@ rules=(
   "${b}git-credential|git 資格情報（credential）の補助プログラム"
   "${b}auth[[:space:]]+(token|git-credential)([^[:alnum:]_-]|$)|gh のトークンの表示（auth token）"
   "--show-token|gh のトークンの表示（--show-token）"
+  "${b}auth[[:space:]]+status([[:space:]]+[^;&|]*)?[[:space:]]-[[:alnum:]]*t|gh のトークンの表示（auth status -t）"
   "CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_(API_KEY|AUTH_TOKEN)|Claude のトークンの環境変数（CLAUDE_CODE_OAUTH_TOKEN など）"
   "oauth_token|gh の設定に入ったトークン（oauth_token）"
   "/proc/[^[:space:]]*environ|動いているプロセスの環境変数（/proc/…/environ）"
@@ -42,6 +47,7 @@ rules=(
   "${b}(~|\\\$HOME|\\\$\\{HOME\\}|/home/[^/[:space:]]+)/\\.ssh([^[:alnum:]_.-]|$)|SSH の鍵（~/.ssh）"
   "\\.git-credentials|git の資格情報（.git-credentials）"
   "\\.docker/config\\.json|docker の資格情報（~/.docker/config.json）"
+  "GIT_TRACE_REDACT|git の通信の記録で資格情報を伏せない設定（GIT_TRACE_REDACT）"
 )
 for rule in "${rules[@]}"; do
   re="${rule%|*}"

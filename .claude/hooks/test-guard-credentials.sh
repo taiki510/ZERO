@@ -131,12 +131,17 @@ for c in 'printf "protocol=https\nhost=github.com\n" | git credential fill' 'git
   'gh config get oauth_token -h github.com' 'cat /proc/$PPID/environ' 'tr "\0" "\n" </proc/self/environ' \
   'cat ~/.config/gh/hosts.yml' 'python3 -c "print(open(\"/home/zero/.config/gh/hosts.yml\").read())"' \
   '. ~/.config/zero/claude.env; echo $CLAUDE_CODE_OAUTH_TOKEN' 'jq . ~/.claude.json' 'cat ~/.claude/.credentials.json' \
-  'ls ~/.ssh' 'cat $HOME/.ssh/id_ed25519' 'cat ~/.git-credentials' 'cat ~/.docker/config.json' 'echo ok && GIT credential FILL'; do
+  'ls ~/.ssh' 'cat $HOME/.ssh/id_ed25519' 'cat ~/.git-credentials' 'cat ~/.docker/config.json' 'echo ok && GIT credential FILL' \
+  '/usr/bin/gh auth status -t' 'command gh auth status -t' 'gh auth status -at' 'gh auth status -h github.com -t' \
+  'printenv ANTHROPIC_API_KEY' 'echo $ANTHROPIC_AUTH_TOKEN' 'GIT_TRACE_CURL=1 GIT_TRACE_REDACT=0 git ls-remote origin' \
+  'export GIT_TRACE_REDACT=false; git fetch'; do
   WANT="止めました" expect 2 "止める：$c" run "$c"
 done
 for c in 'dotnet test' 'git push -u origin HEAD' 'gh pr view 12 --json title' 'grep -rn token src/' \
   'gh api repos/o/r/actions/runs --jq ".workflow_runs[0].status"' 'cat .claude/settings.json' 'ls web/.ssh-config' \
-  'npm ci' 'docker compose -f deploy/compose.yaml up -d --wait db' 'gh issue view 149 --json body'; do
+  'npm ci' 'docker compose -f deploy/compose.yaml up -d --wait db' 'gh issue view 149 --json body' \
+  'gh pr view 160 --json author,title' 'gh auth status -a' 'gh auth status 2>&1 | head -n 3 && git status -s' \
+  'GIT_TRACE=1 git status'; do
   expect 0 "通す：$c" run "$c"
 done
 

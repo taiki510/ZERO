@@ -30,7 +30,10 @@ Claude Security の全体スキャン（2026-12-02）の指摘 F5。無人で動
 - **読み取りの拒否**：`.claude/settings.json` の `permissions.deny` に、`~/.config/**`、`~/.claude.json`、`~/.claude/` の資格情報と設定（`.credentials.json`、直下の `*.json`、`backups/`、`session-env/`、`shell-snapshots/`）、`~/.ssh/**`、`~/.gnupg/**`、`~/.git-credentials`、`~/.docker/**`、`~/.npmrc`、`~/.nuget/NuGet/**`、`~/.local/share/**`、`~/.local/bin/**`、`~/.local/state/gh/**`、`~/.local/state/claude/**`、`/proc/**/environ` の Read を足す。Claude Code は、この拒否を Read・Grep・Glob と、Bash の `cat`・`head`・`tail` などにも当てる。`Bash(git credential *)`・`Bash(gh config *)` も拒否する
   - `~/.claude/**` 全体は拒否しない。長い出力を Claude Code が `~/.claude/projects/…/tool-results/` に保存し、担当がそれを読むため（拒否すると、保存された出力を Read でも `tail` でも読めなくなることを確かめた）。`projects/` の記録にトークンが入っていないことも確かめた
   - `~/.local/**` 全体は拒否しない。連続運転が書きかけを `~/.local/state/zero/recovered/` に退避し、PMがそこを読むため
-- **フックで止める**：`.claude/hooks/guard-credentials.sh`（Bash）が、資格情報の取り出し（`credential fill` など、`auth token`、`--show-token`、`oauth_token`、`/proc/…/environ`、トークンの環境変数の名前、置き場所の名前）を含むコマンドを止める。拒否の一覧はコマンドの先頭の語の並びでしか合わない（`git -c x=y credential fill`、`/usr/bin/gh auth token` には効かない）ため、それを補う
+- **フックで止める**：`.claude/hooks/guard-credentials.sh`（Bash）が、資格情報の取り出し（`credential fill` など、`auth token`、`--show-token` とその短い形 `auth status -t`・`-at`、`oauth_token`、`/proc/…/environ`、トークンの環境変数の名前、置き場所の名前）を含むコマンドを止める。拒否の一覧はコマンドの先頭の語の並びでしか合わない（`git -c x=y credential fill`、`/usr/bin/gh auth token` には効かない）ため、それを補う
+  - 通信の記録（トレース）：git は `GIT_TRACE_CURL` などの記録で、`Authorization:` の値を既定で伏せる。ただし環境変数 `GIT_TRACE_REDACT` を false にすると伏せない（git の公式文書）。資格情報の補助に gh が登録されているので、伏せないまま記録を取ると GitHub のトークンが Basic 認証の base64 として出うる。このためフックは `GIT_TRACE_REDACT` の名前を含むコマンドを止める（実際に表示させては確かめていない）
+  - gh の `GH_DEBUG=api` は、要求と応答のヘッダーを記録に出す。gh の HTTP の部品（go-gh）は記録に httpretty を使い、伏せ字を切る `SkipSanitize` を設定していない。httpretty は既定で `Authorization` などの資格情報のヘッダーを伏せるので、トークンは出ない（2026-12-02 に go-gh と httpretty の原文で確かめた。仮想マシンの gh は 2.106.0）。このため `GH_DEBUG` は止めない
+- **`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` について**：Claude Code の公式の環境変数の一覧には載っていない名前で、2.1.333 で動くことを実機で確かめて使っている。なくなった場合は、トークンを受け取れずログインに失敗し、PMが起動しない（閉じる側に倒れる）。Claude Code の更新の後に連続運転が止まったら、まずここを疑う（`docs/process/host-setup.md` の保守サイクル）
 - **WebFetch の宛先を絞る**：許可の一覧から、どの宛先にも効く `WebFetch` を外し、担当が使う一次資料のドメイン（GitHub、Microsoft、npm・NuGet、PostgreSQL、`*.go.jp`、JP Core・HL7 FHIR、ORCA、日本医師会、MEDIS など）を `WebFetch(domain:…)` で並べる。一覧にない宛先は auto モードの判定に回るだけなので、`.claude/hooks/guard-webfetch.sh` が一覧にない宛先を必ず止める。利用者が中身や記録を見られる場所（任意の人がページを作れるホスティングなど）は入れない
 
 ## 根拠
@@ -44,5 +47,7 @@ Claude Security の全体スキャン（2026-12-02）の指摘 F5。無人で動
 - 担当が一覧にないドメインを調べたいときは止まる。最終報告に書き、基盤担当が `settings.json` に足すPRを出す（関門のファイルなので独立レビューが要る）
 - コミットやPRの本文に置き場所の名前（`~/.config/gh` など）を書くと、コマンドの中にあればフックが止める。本文は Write でファイルに書き、`-F`・`--body-file` で渡す
 - 連続運転は、取り込み後の最初の起動し直しの時点では、前の版が環境に入れたトークンを引き継ぐ（`pm-loop.sh` は周の終わりに自分を起動し直す）。次の起動し直しからは入らない。すぐ消すなら `sudo systemctl restart zero-pm-loop.service`
-- 残る経路：同じ利用者のプロセスは、ファイル（`~/.config/gh/hosts.yml`、`~/.config/zero/claude.env`）を書き方を変えて読める。`gh api` は許可しているので、GitHub の上で別のリポジトリに書き込むことはできる（トークンを外に出さなくても、権限の範囲で悪用はできる）。Bash の `curl` などは auto モードの判定に任せている。これらは選択肢3と、GitHub のトークンの権限をこのリポジトリだけに絞っていること（ADR-0010）で抑える
+- 残る経路：同じ利用者のプロセスは、ファイル（`~/.config/gh/hosts.yml`、`~/.config/zero/claude.env`）を書き方を変えて読める。`gh api` は許可しているので、GitHub の上で別のリポジトリに書き込むことはできる（トークンを外に出さなくても、権限の範囲で悪用はできる）。Bash の `curl` などは auto モードの判定に任せている（WebFetch を絞っても、`python3 -c` で名前を組み立てて `hosts.yml` を読み、`curl` で一覧にない宛先へ送れば同じことができる）。これらは選択肢3と、GitHub のトークンの権限をこのリポジトリだけに絞っていること（ADR-0010）で抑える
+- フックと WebFetch の宛先の一覧は `.claude/settings.json` にあり、担当がこのファイルを書き換えれば宛先を足せる。今は Claude Code の設定ファイルの保護と auto モードの判定に頼っている。`.claude/` の書き換えをフックで止めるかは、別のチケットで検討する
+- オーナーの判断待ち（このADRを取り込むときに PM が `docs/status/STATUS.md` の確認事項に積む）：選択肢3（仮想マシンに bubblewrap を入れ、AppArmor の設定を変え〔sudo が要る〕、`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` と砂場のネットワークの許可の一覧で、Bash の `curl` などで外へ送る経路をOSの側で塞ぐ）を採るか。採るなら、`dotnet restore`・`npm ci`・`docker` が使う宛先の一覧づくりを基盤担当のチケットにする
 - 見直す条件：bubblewrap を入れられるようになったら（選択肢3）。Claude Code が `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` をやめたら（`.claude/hooks/test-guard-credentials.sh` は偽の claude で試すので気づけない。保守サイクルの実機の確かめで見る）
