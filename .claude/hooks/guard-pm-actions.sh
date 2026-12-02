@@ -5,7 +5,10 @@
 #   - main へのプッシュ：送ろうとしている main のコミットに、docs/status/ と docs/process/lessons.md 以外の
 #     ファイルが含まれていれば止める（それ以外はPRを通す決まり。.claude/skills/pm-cycle/SKILL.md の手順7）
 #     送り先は main・+main・refs/heads/main・<何か>:main などを main とみなす。git -C <パス> と、
-#     コマンドの中の cd <パス> は、そのフォルダで確かめる。行き先を決められない（cd の先が変数など）ときは止める
+#     コマンドの中の cd <パス> は、そのフォルダで確かめる。行き先を決められない（cd の先が変数など）ときは止める。
+#     main への強制プッシュ（+・--force*・-f）と、origin/main が送るものの祖先でないプッシュも止める
+#   - if・then・do・{・! などシェルの予約語の後ろも同じに見る。判定できない形（xargs gh pr merge など）で
+#     gh … pr … merge や git … push の語の並びがあれば、止める側に倒す
 # GitHub の無料の非公開リポジトリでは main を保護できないため、その代わりにエージェントの側で止める。
 # うっかりの取り込みを防ぐためのもので、わざと回り道をする操作（gh api での取り込み、eval、ヒアドキュメントを
 # 渡したシェル、サブシェルを抜けた後の cd の巻き戻りなど）までは見ない（docs/process/workflow.md）。
@@ -75,7 +78,9 @@ tokenize() { # tokenize <文字列> → TOK・TDYN（呼び出し側で local �
     elif [[ "$s" =~ $re_dquote ]]; then
       cur+="${BASH_REMATCH[1]}"; have=true
       [[ "${BASH_REMATCH[1]}" == *[\$\`]* ]] && dyn=true
-    elif [[ "$s" =~ $re_escape ]]; then cur+="${BASH_REMATCH[1]}"; have=true
+    elif [[ "$s" =~ $re_escape ]]; then
+      # 行末の \ と改行（行の継続）は、bash と同じく取り除く（語の中身にも区切りにもしない）
+      if [[ "${BASH_REMATCH[1]}" != "$NL" ]]; then cur+="${BASH_REMATCH[1]}"; have=true; fi
     elif [[ "$s" =~ $re_word ]]; then
       cur+="${BASH_REMATCH[0]}"; have=true
       [[ "${BASH_REMATCH[0]}" == *[\$\`]* ]] && dyn=true
@@ -136,7 +141,8 @@ merge_target() { # merge_target <語...>（gh pr merge の後ろ）→ PR番号�
 push_targets() { # push_targets <フォルダ> <語...>（git push の後ろ）→ pushes に足す
   local gdir="$1"; shift
   local -a w=("$@") d=("${pdyn[@]}")
-  local i n=${#w[@]} t all=false del=false pos=() src dst branch pushref
+  local i n=${#w[@]} t all=false del=false force=false pos=() src dst branch pushref
+  local forcemsg="?main への強制プッシュ（+ や --force・--force-with-lease・-f）。main のコミットを消しうるため、フックでは通さない"
   if [[ -z "$gdir" ]]; then pushes+=("?プッシュする作業コピーを決められない（cd や -C の先が変数・存在しないフォルダなど）"); return; fi
   for ((i = 0; i < n; i++)); do
     t="${w[i]}"
@@ -149,18 +155,28 @@ push_targets() { # push_targets <フォルダ> <語...>（git push の後ろ）�
       -o|--push-option|--repo|--receive-pack|--exec) ((++i)) ;;
       --all|--mirror|--branches) all=true ;;
       -d|--delete) del=true ;;
+      --force|--force-with-lease|--force-with-lease=*|--force-if-includes) force=true ;;
+      --*) ;;
+      -*f*) force=true ;;   # -f と、-uf のようにまとめた短いオプション
       -*) ;;
       *) pos+=("$t") ;;
     esac
   done
   branch="$(git -C "$gdir" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-  [[ "$all" == true ]] && pushes+=("$gdir"$'\t'"main")
+  if [[ "$all" == true ]]; then
+    if [[ "$force" == true ]]; then pushes+=("$forcemsg"); else pushes+=("$gdir"$'\t'"main"); fi
+  fi
   if (( ${#pos[@]} <= 1 )); then # 送り先の指定なし：今のブランチ（またはその送り先）
     pushref="$(git -C "$gdir" rev-parse --symbolic-full-name '@{push}' 2>/dev/null || true)"
-    if [[ "$branch" == main || "$pushref" =~ ^refs/remotes/[^/]+/main$ ]]; then pushes+=("$gdir"$'\t'"HEAD"); fi
+    if [[ "$branch" == main || "$pushref" =~ ^refs/remotes/[^/]+/main$ ]]; then
+      if [[ "$force" == true ]]; then pushes+=("$forcemsg"); else pushes+=("$gdir"$'\t'"HEAD"); fi
+    fi
     return
   fi
+  local plus
   for t in "${pos[@]:1}"; do
+    plus=false
+    [[ "$t" == +* ]] && plus=true
     t="${t#+}"
     if [[ "$t" == *:* ]]; then src="${t%%:*}"; dst="${t#*:}"
     else src="$t"; dst="$t"; [[ "$t" == HEAD || "$t" == @ ]] && dst="$branch"
@@ -170,16 +186,20 @@ push_targets() { # push_targets <フォルダ> <語...>（git push の後ろ）�
       *) continue ;;
     esac
     if [[ -z "$src" || "$del" == true ]]; then pushes+=("?main を消すプッシュ"); continue; fi
+    if [[ "$force" == true || "$plus" == true ]]; then pushes+=("$forcemsg"); continue; fi
     pushes+=("$gdir"$'\t'"$src")
   done
 }
 
 segment() { # segment：wseg・wdyn（1つのコマンドの語）を見る
   local -a w=("${wseg[@]}") d=("${wdyn[@]}")
-  local i=0 n=${#w[@]} target gdir
-  # 前置き（環境変数の代入、env・command・time・nohup・sudo・exec、timeout <時間>）を飛ばす
+  local i=0 n=${#w[@]} j k m base seen=false
+  # 前置き（シェルの予約語 if・then・do・{・! など、環境変数の代入、env・command・time・nohup・sudo・exec、
+  # timeout <時間>）を飛ばす。for・case・select の語の並び（for x in …）は区切りの前で終わり、
+  # 中のコマンドは do や ) の後ろの別のコマンドとして見る
   while (( i < n )); do
     case "${w[i]}" in
+      if|then|else|elif|do|while|until|'!'|'{'|'}'|done|fi|esac) ((++i)) ;;
       env|command|time|nohup|sudo|exec) ((++i)) ;;
       timeout) ((++i)); while (( i < n )) && [[ "${w[i]}" == -* ]]; do ((++i)); done; ((++i)) ;;
       *) [[ "${w[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && ((++i)) || break ;;
@@ -187,6 +207,38 @@ segment() { # segment：wseg・wdyn（1つのコマンドの語）を見る
   done
   (( i < n )) || return
   w=("${w[@]:i}"); d=("${d[@]:i}"); n=${#w[@]}
+  # /usr/bin/gh のようにパスで呼んだものも、同じコマンドとして見る
+  case "${w[0]}" in */gh|*/git) w[0]="${w[0]##*/}" ;; esac
+  segment_cmd
+  # 受け皿：上で gh pr merge・git push と判定できなかったのに、コマンドの語の並びに
+  # gh … pr … merge、または git（オプション）push があれば、書き方を確かめられないものとして止める
+  # （xargs gh pr merge、find -exec git push、知らない予約語や前置きの後ろなど）
+  [[ "$seen" == true ]] && return
+  for ((j = 0; j < n; j++)); do
+    base="${w[j]##*/}"
+    if [[ "$base" == gh ]]; then
+      for ((k = j + 1; k + 1 < n; k++)); do
+        [[ "${w[k]}" == pr ]] || continue
+        for ((m = k + 1; m < n; m++)); do [[ "${w[m]}" == merge ]] && break; done
+        if (( m < n )); then
+          merges+=("?書き方を確かめられません（gh pr merge の前に、xargs などの別のコマンドや知らない語「${w[0]}」がある）"); return
+        fi
+      done
+    elif [[ "$base" == git ]]; then
+      for ((k = j + 1; k < n; k++)); do
+        case "${w[k]}" in
+          -C|-c|--namespace|--config-env|--git-dir|--work-tree) ((++k)) ;;
+          -*) ;;
+          push) pushes+=("?書き方を確かめられません（git push の前に、xargs などの別のコマンドや知らない語「${w[0]}」がある）"); return ;;
+          *) break ;;
+        esac
+      done
+    fi
+  done
+}
+
+segment_cmd() { # segment_cmd：segment が前置きを飛ばした後の w・d・n（呼び出し元の local）を見る。判定したら seen=true
+  local i target gdir
   case "${w[0]}" in
     cd|pushd)
       if (( n < 2 )); then dir="$(resolve_dir / "$HOME" || true)"
@@ -196,11 +248,12 @@ segment() { # segment：wseg・wdyn（1つのコマンドの語）を見る
     bash|sh|zsh)
       for ((i = 1; i + 1 < n; i++)); do
         if [[ "${w[i]}" == -c || "${w[i]}" == -*c ]]; then
-          local saved="$dir"; analyze "${w[i + 1]}"; dir="$saved"; break
+          local saved="$dir"; seen=true; analyze "${w[i + 1]}"; dir="$saved"; break
         fi
       done ;;
     gh)
       if [[ "${w[1]:-}" == pr && "${w[2]:-}" == merge ]]; then
+        seen=true
         wdyn=("${d[@]}")
         target="$(merge_target "${w[@]:3}")"
         merges+=("$target")
@@ -220,6 +273,7 @@ segment() { # segment：wseg・wdyn（1つのコマンドの語）を見る
         esac
       done
       if [[ "${w[i]:-}" == push ]]; then
+        seen=true
         local -a pdyn=("${d[@]:i+1}")
         push_targets "$gdir" "${w[@]:i+1}"
       fi ;;
@@ -271,6 +325,10 @@ for p in "${pushes[@]}"; do
       "git -C <作業コピーの絶対パス> push origin <ブランチ名> のように、行き先とブランチ名をそのまま書いてください。"
   fi
   gdir="${p%%$'\t'*}"; src="${p#*$'\t'}"
+  # origin/main が送るものの祖先でなければ、main のコミットを消す（強制でなければ GitHub も断るが、手元で先に止める）
+  git -C "$gdir" merge-base --is-ancestor origin/main "$src" 2>/dev/null \
+    || block "main に送ろうとしているもの（$src）が origin/main の後に続いていないか、確かめられません（$gdir）。" \
+      "main のコミットを消すプッシュは通しません。git fetch で origin/main を新しくし、その上に積んでから送ってください。"
   files="$(git -C "$gdir" log --format= --name-only "origin/main..$src" 2>/dev/null)" \
     || block "main に送ろうとしているコミットを確かめられません（$gdir の origin/main..$src）。"
   bad="$(grep -vE '^(docs/status/|docs/process/lessons\.md$)' <<<"$files" | grep -v '^$' | sort -u)"

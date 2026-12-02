@@ -244,6 +244,27 @@ expect 0 "ヒアドキュメントの本文に書いた gh pr merge は、取り
   hook $'cat >/tmp/memo.md <<\'EOF\'\ngh pr merge 8 --squash\nEOF\necho ok'
 WANT="PR #8 はまだ取り込めません" expect 2 "ヒアドキュメントの後ろの gh pr merge は確かめる" \
   hook $'gh pr comment 8 --body "$(cat <<\'EOF\'\n取り込みます\nEOF\n)" && gh pr merge 8 --squash'
+# シェルの予約語の後ろ、パスで呼んだ gh、xargs、行の継続
+WANT="変数" expect 2 "for … do の中の gh pr merge（2件をまとめて取り込む）は止める" \
+  hook 'for pr in 7 8; do gh pr merge $pr --squash --delete-branch; done'
+WANT="PR #8 はまだ取り込めません" expect 2 "for … do の中の gh pr merge（数字1件）も確かめる" \
+  hook 'for pr in 8; do gh pr merge 8 --squash; done'
+WANT="PR #8 はまだ取り込めません" expect 2 "if … then の中の gh pr merge も確かめる" hook "if true; then gh pr merge 8 --squash; fi"
+WANT="PR #8 はまだ取り込めません" expect 2 "else の後ろの gh pr merge も確かめる" hook "if false; then :; else gh pr merge 8 --squash; fi"
+WANT="PR #8 はまだ取り込めません" expect 2 "{ } で囲んだ gh pr merge も確かめる" hook "{ gh pr merge 8 --squash; }"
+WANT="PR #8 はまだ取り込めません" expect 2 "! を前に置いた gh pr merge も確かめる" hook "! gh pr merge 8"
+WANT="PR #8 はまだ取り込めません" expect 2 "while … do の中の gh pr merge も確かめる" hook "while true; do gh pr merge 8 --squash; break; done"
+WANT="PR #8 はまだ取り込めません" expect 2 "case の枝の gh pr merge も確かめる" hook 'case x in x) gh pr merge 8 --squash;; esac'
+WANT="PR #8 はまだ取り込めません" expect 2 "until … do の中の gh pr merge も確かめる" hook "until false; do gh pr merge 8; done"
+expect 0 "if … then の中でも、取り込める PR なら通す" hook "if true; then gh pr merge 7 --squash; fi"
+WANT="PR #8 はまだ取り込めません" expect 2 "パスで呼んだ gh（/usr/bin/gh pr merge）も確かめる" hook "/usr/bin/gh pr merge 8 --squash"
+WANT="書き方を確かめられません" expect 2 "xargs gh pr merge は、番号を確かめられないので止める" hook "echo 7 | xargs gh pr merge --squash"
+WANT="書き方を確かめられません" expect 2 "xargs -n1 gh pr merge も止める" hook "printf '7 8' | xargs -n1 gh pr merge"
+WANT="PR #8 はまだ取り込めません" expect 2 "行の継続（\\ と改行）で折り返した gh pr merge も確かめる" \
+  hook $'gh pr merge 8 \\\n  --squash --delete-branch'
+expect 0 "行の継続で折り返しても、取り込める PR なら通す（改行を引数と取り違えない）" \
+  hook $'gh pr merge 7 \\\n  --squash --delete-branch'
+expect 0 "gh pr の別の操作（view）は、語に merge があっても通す" hook "gh pr view 8 --json mergeable"
 rm -f "$F/view-8.json"
 
 mkdir -p "$R/docs/status" "$R/src"
@@ -259,6 +280,16 @@ WANT="src/A.cs" expect 2 "git -c <設定> push でも止める" hook "git -c pus
 WANT="src/A.cs" expect 2 "環境変数を前に置いた git push でも止める" hook "GIT_TRACE=0 git push"
 WANT="確かめられません" expect 2 "cd の先が変数で決められなければ止める" hook 'cd "$REPO" && git push'
 WANT="確かめられません" expect 2 "送り先が変数で決められなければ止める" hook 'git push origin "$BRANCH"'
+HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "if … then の中の git -C <パス> push origin main も止める" \
+  hook "if true; then git -C '$R' push origin main; fi"
+HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "for … do の中の git -C <パス> push も止める" \
+  hook "for r in a; do git -C '$R' push origin main; done"
+HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "{ } で囲んだ git -C <パス> push も止める" hook "{ git -C '$R' push origin main; }"
+WANT="src/A.cs" expect 2 "パスで呼んだ git（/usr/bin/git push）も止める" hook "/usr/bin/git push origin main"
+WANT="書き方を確かめられません" expect 2 "xargs git push は止める" hook "echo origin | xargs git push"
+WANT="src/A.cs" expect 2 "行の継続で折り返した git push も止める" hook $'git \\\npush origin main'
+WANT="src/A.cs" expect 2 "行の継続で折り返した git push（送り先の指定なし、main にいる）も止める" hook $'git push \\\n  -q'
+expect 0 "コミットのメッセージに push と書いた git commit は、プッシュとみなさない" hook "git commit --allow-empty -m push -q"
 
 G -C "$R" switch -q -c feat/1-x
 echo y >"$R/src/B.cs"; G -C "$R" add -A; G -C "$R" commit -q -m code
@@ -266,12 +297,27 @@ expect 0 "作業ブランチのプッシュは通す" hook "git push -u origin H
 HOOK_CWD="$T/elsewhere" expect 0 "別のフォルダから git -C で作業ブランチをプッシュするのは通す" hook "git -C $R push -u origin feat/1-x"
 WANT="src/B.cs" expect 2 "作業ブランチから main を指定したプッシュは止める" hook "git push origin HEAD:main"
 WANT="src/B.cs" expect 2 "作業ブランチから refs/heads/main を指定したプッシュは止める" hook "git push origin HEAD:refs/heads/main"
-WANT="src/B.cs" expect 2 "作業ブランチから +HEAD:main（強制）を指定したプッシュは止める" hook "git push origin +HEAD:main"
+WANT="強制プッシュ" expect 2 "作業ブランチから +HEAD:main（強制）を指定したプッシュは止める" hook "git push origin +HEAD:main"
 WANT="src/B.cs" expect 2 "ブランチ名:main を指定したプッシュは止める" hook "git push origin feat/1-x:main"
-WANT="src/A.cs" expect 2 "作業ブランチにいても、+main（手元の main を強制で送る）は止める" hook "git push origin +main"
+WANT="強制プッシュ" expect 2 "作業ブランチにいても、+main（手元の main を強制で送る）は止める" hook "git push origin +main"
 WANT="src/A.cs" expect 2 "作業ブランチにいても、refs/heads/main を送るのは止める" hook "git push origin refs/heads/main"
 WANT="src/A.cs" expect 2 "作業ブランチにいても、--all は main を含むので止める" hook "git push --all origin"
 WANT="main を消す" expect 2 "main を消すプッシュは止める" hook "git push origin :main"
+WANT="強制プッシュ" expect 2 "--force-with-lease で main に送るのは止める" hook "git push --force-with-lease origin feat/1-x:main"
+WANT="強制プッシュ" expect 2 "--force で main に送るのは止める" hook "git push --force origin feat/1-x:main"
+WANT="強制プッシュ" expect 2 "-uf のようにまとめた -f で main に送るのは止める" hook "git push -uf origin feat/1-x:main"
+expect 0 "作業ブランチへの --force-with-lease は通す" hook "git push --force-with-lease origin feat/1-x"
+
+# origin/main が送るものの祖先でない（main のコミットを消す）プッシュ：記録だけの古いブランチでも止める
+G clone -q "$T/origin.git" "$T/other" 2>/dev/null
+G -C "$T/other" commit -q --allow-empty -m "他の人の main" && G -C "$T/other" push -q origin main 2>/dev/null
+G -C "$R" fetch -q origin
+G -C "$R" switch -q -c old-status "$(G -C "$R" rev-parse origin/main~1)"
+mkdir -p "$R/docs/status"; echo z >"$R/docs/status/STATUS.md"; G -C "$R" add -A; G -C "$R" commit -q -m status-old
+WANT="origin/main の後に続いていない" expect 2 "origin/main より古いところから分かれた記録だけのブランチを main に送るのは止める" \
+  hook "git push origin old-status:main"
+G -C "$R" rebase -q origin/main 2>/dev/null
+expect 0 "origin/main の上に積み直した記録だけのブランチは、main に送れる" hook "git push origin old-status:main"
 
 echo
 echo "結果：通過 $pass、失敗 $fail"
