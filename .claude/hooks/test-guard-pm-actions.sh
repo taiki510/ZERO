@@ -395,6 +395,24 @@ G -C "$P" revert --no-edit HEAD >/dev/null; P_REV="$(G -C "$P" rev-parse HEAD)"
 acts "[$(ac push "$P_H0" "$PUSHED"),$(ac push "$P_POL" 2026-12-02T04:20:00Z),$(ac push "$P_REV" 2026-12-02T04:30:00Z)]"
 COMMITS="${PC2%]},{\"oid\":\"$P_REV\",\"committedDate\":\"$LATER\"}]" view "docs/vision/README.md,src/A.cs" "owner-approved" "$(rv "$LATER" コード 承認 "${P_REV:0:7}")"
 WANT="その後に方針の文書は変わっていない" expect 0 "#173：付けた後に方針の文書を変えても、付けた時点の中身に戻せば取り込める" check
+# ASCII 以外の文字（日本語名）やタブを含む名前の方針の文書を付けた後に足しても、見落とさない（#177 のレビュー）。
+# git の既定（core.quotePath）では "docs/vision/\346…" のように引用符で囲まれ、行で照らすと ^docs/vision/ に合わない
+G -C "$P" switch -q -c feat-jp "$P_REV"
+echo x >"$P/docs/vision/方針.md"; G -C "$P" add -A; G -C "$P" commit -q -m jp; P_JP="$(G -C "$P" rev-parse HEAD)"
+G -C "$P" switch -q -c feat-tab "$P_REV"
+echo x >"$P/docs/vision/a	b.md"; G -C "$P" add -A; G -C "$P" commit -q -m tab; P_TAB="$(G -C "$P" rev-parse HEAD)"
+G -C "$P" switch -q -c feat-nl "$P_REV"
+echo x >"$P/docs/vision/a
+b.md"; G -C "$P" add -A; G -C "$P" commit -q -m nl; P_NL="$(G -C "$P" rev-parse HEAD)"
+G -C "$P" switch -q feat
+for pair in "$P_JP|日本語の名前" "$P_TAB|タブを含む名前" "$P_NL|改行を含む名前"; do
+  tip="${pair%%|*}"
+  acts "[$(ac push "$P_H0" "$PUSHED"),$(ac push "$tip" 2026-12-02T04:40:00Z)]"
+  COMMITS="${PC2%]},{\"oid\":\"$P_REV\",\"committedDate\":\"$LATER\"},{\"oid\":\"$tip\",\"committedDate\":\"$LATER\"}]" \
+    view "docs/vision/README.md,src/A.cs" "owner-approved" "$(rv "$LATER" コード 承認 "${tip:0:7}")"
+  WANT="までに方針の文書が変わった（docs/vision/" expect 1 "#173：owner-approved の後に、${pair#*|}の方針の文書を足すと、取り込めない" check
+done
+COMMITS="${PC2%]},{\"oid\":\"$P_REV\",\"committedDate\":\"$LATER\"}]" view "docs/vision/README.md,src/A.cs" "owner-approved" "$(rv "$LATER" コード 承認 "${P_REV:0:7}")"
 # 付けた時点の先端が同じ秒に2つ並び、どちらかがいまと方針の文書が違えば、止める（どちらが先端か決められない）
 acts "[$(ac push "$P_HOLD" "$PUSHED"),$(ac push "$P_H0" "$PUSHED"),$(ac push "$P_REV" 2026-12-02T04:30:00Z)]"
 WANT="付けた時点の先端 ${P_HOLD:0:7} から" expect 1 "#173：付けた時点の先端が同じ秒に並び、どれかの方針の文書がいまと違えば、取り込めない" check

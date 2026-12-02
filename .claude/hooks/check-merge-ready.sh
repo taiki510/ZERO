@@ -234,7 +234,7 @@ have_commit() {
   git -C "$git_dir" cat-file -e "$1^{commit}" 2>/dev/null
 }
 policy_changed_since() {
-  local head c names changed
+  local head c f names changed
   local -a b
   load_activity
   head="$(jq -r '.headRefOid' <<<"$info")"
@@ -246,9 +246,18 @@ policy_changed_since() {
   moved=""
   for c in "${b[@]}"; do
     if ! have_commit "$c"; then moved="付けた時点の先端 ${c:0:7} を手元の git で読めない（方針の文書が変わっていないことを確かめられない）"; return; fi
-    names="$(git -C "$git_dir" diff --no-renames --name-only "$c" "$head" 2>/dev/null)" \
-      || { moved="付けた時点の先端 ${c:0:7} といまの先端 ${head:0:7} を比べられない"; return; }
-    changed="$(grep -E "$policy_regex" <<<"$names" | paste -sd' ' -)"
+    # 名前は NUL 区切り・引用符なしで取り出し、1件ずつ照らす。ASCII 以外の文字（日本語名）・タブ・改行を含む名前を、
+    # git が "…\346…" のように引用符で囲んで書き換えたり、行で区切って取り違えたりして、見落とさないため（#177 のレビュー）。
+    # --no-relative：設定（diff.relative）で、git_dir の下の一部だけの差分にされないため
+    names="$(mktemp)" || { moved="比べるための一時ファイルを作れない"; return; }
+    if ! git -C "$git_dir" -c core.quotePath=false diff --no-renames --no-relative --name-only -z "$c" "$head" >"$names" 2>/dev/null; then
+      rm -f "$names"; moved="付けた時点の先端 ${c:0:7} といまの先端 ${head:0:7} を比べられない"; return
+    fi
+    changed=""
+    while IFS= read -r -d '' f; do
+      [[ "$f" =~ $policy_regex ]] && changed+="${changed:+ }$f"
+    done <"$names"
+    rm -f "$names"
     if [[ -n "$changed" ]]; then
       moved="付けた時点の先端 ${c:0:7} から、いまの先端 ${head:0:7} までに方針の文書が変わった（$changed）"; return
     fi
