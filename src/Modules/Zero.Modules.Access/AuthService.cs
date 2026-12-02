@@ -134,6 +134,10 @@ internal sealed partial class AuthService(
             return new LoginOutcome.Failed();
         }
 
+        // 重い照合（PBKDF2）は、DBの接続を持っていない間に行う（#147、Claude Security F3）。照合の間も接続を持つと、
+        // 同時に大量のログインを送られたときに共有の接続プールが埋まり、すべての医療機関でセッションの確認が止まる。
+        // そのため、(1) 医療機関と利用者を読むトランザクション、(2) 接続を返してから照合、(3) 行をロックして記録するトランザクション、
+        // の3段に分ける（作業の単位はトランザクションを終えると接続をプールに返す）。
         await unitOfWork.BeginAsync(cancellationToken);
         var tenant = await tenantDirectory.FindActiveByCodeAsync(tenantCode, cancellationToken);
         if (tenant is not { } tenantId)
@@ -146,29 +150,56 @@ internal sealed partial class AuthService(
         }
 
         await tenantContext.SetAsync(tenantId, cancellationToken);
-        var now = clock.GetUtcNow();
         var found = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.LoginId == loginId, cancellationToken);
+        await unitOfWork.RollbackAsync(cancellationToken); // 読んだだけ。接続をプールに返す
+
         if (found is null)
         {
             PasswordPolicy.VerifyAgainstDummy(password);
-            Record("login.failed", now, clientAddress);
+            await unitOfWork.BeginAsync(cancellationToken); // いまの医療機関は設定済みなので、新しいトランザクションにも設定される
+            Record("login.failed", clock.GetUtcNow(), clientAddress);
             Audit(AuditAction.LoginFailed, null, AuditOutcome.Failed); // 打たれた利用者IDは残さない（設計メモ 4節）
             await SaveAndCommitAsync(cancellationToken);
             LogLoginFailed(logger, tenantId.Value);
             return new LoginOutcome.Failed();
         }
 
-        // 重い照合は行のロックの外で行い、回数とワンタイムコードの記録はロックの中で行う（同時の試行を数え落とさない。NFR-005 の1）。
-        var passwordMatches = PasswordPolicy.Verify(found.PasswordHash, password, out var rehash);
-        await LockUserRowAsync(found.Id, cancellationToken);
-        var user = await db.Users.SingleAsync(u => u.Id == found.Id, cancellationToken);
-        var policy = await AuthPolicy.ReadAsync(db, cancellationToken);
-        if (user.PasswordHash != found.PasswordHash)
+        // 重い照合は行のロックの外（接続の外）で行い、回数とワンタイムコードの記録はロックの中で行う（同時の試行を数え落とさない。NFR-005 の1）。
+        // 保存し直す値（古い形式の保存値のとき）も、ロックの外で作っておく。
+        var verified = VerifyOutsideTransaction(found, password);
+        UserAccount user;
+        var attempts = 0;
+        while (true)
         {
+            await unitOfWork.BeginAsync(cancellationToken);
+            await LockUserRowAsync(found.Id, cancellationToken);
+            user = await db.Users.SingleAsync(u => u.Id == found.Id, cancellationToken);
+            if (user.PasswordHash == verified.StoredHash)
+            {
+                break;
+            }
+
             // 照合とロックの間に、本人の変更か管理者の再設定でパスワードが変わった。変わった後の値で照合し直す
-            // （古いパスワードで、変更の後にセッションを作らせない。セキュリティレビュー R-4）。
-            passwordMatches = PasswordPolicy.Verify(user.PasswordHash, password, out rehash);
+            // （古いパスワードで、変更の後にセッションを作らせない。セキュリティレビュー R-4）。照合し直すのもロックと接続の外で行う。
+            await unitOfWork.RollbackAsync(cancellationToken);
+            if (++attempts >= MaxPasswordChangeRetries)
+            {
+                // 照合している間に何度も変わり続けた（通常は起こらない）。照合できた値がないので通さない。失敗の回数には数えない
+                // （本人の誤りとは限らない）が、試行は記録に残す。
+                await unitOfWork.BeginAsync(cancellationToken);
+                Record("login.failed", clock.GetUtcNow(), clientAddress, subject: found.Id);
+                Audit(AuditAction.LoginFailed, found.Id, AuditOutcome.Failed);
+                await SaveAndCommitAsync(cancellationToken);
+                LogLoginFailed(logger, tenantId.Value);
+                return new LoginOutcome.Failed();
+            }
+
+            verified = VerifyOutsideTransaction(user, password);
         }
+
+        var now = clock.GetUtcNow();
+        var passwordMatches = verified.Matches;
+        var policy = await AuthPolicy.ReadAsync(db, cancellationToken);
 
         if (user.LockoutUntil is { } until)
         {
@@ -202,9 +233,9 @@ internal sealed partial class AuthService(
 
         user.FailedCount = 0;
         user.SecondFactorLastStep = step;
-        if (rehash && !user.MustChangePassword)
+        if (verified.Rehashed is { } rehashed && !user.MustChangePassword)
         {
-            user.PasswordHash = PasswordPolicy.Hash(password!);
+            user.PasswordHash = rehashed;
         }
 
         var kind = user.MustChangePassword ? SessionKind.PasswordChange : SessionKind.Full;
@@ -439,6 +470,27 @@ internal sealed partial class AuthService(
     }
 
     // ---- 部品 ----
+
+    /// <summary>ログインで、照合とロックの間にパスワードが変わったときに照合し直す回数の上限（#147）。</summary>
+    private const int MaxPasswordChangeRetries = 3;
+
+    /// <summary>
+    /// 作業の単位のトランザクションの外で照合する（呼ぶ側が、開いていないことを守る。#147）。照合した保存値と、
+    /// 古い形式なら新しい形式で作り直した値（仮のパスワードの間は作らない）を返す。
+    /// </summary>
+    private PasswordCheck VerifyOutsideTransaction(UserAccount account, string? password)
+    {
+        if (unitOfWork.IsActive)
+        {
+            throw new InvalidOperationException("パスワードの照合は、作業の単位のトランザクションの外で行います（#147）。");
+        }
+
+        var matches = PasswordPolicy.Verify(account.PasswordHash, password, out var rehash);
+        var rehashed = matches && rehash && !account.MustChangePassword ? PasswordPolicy.Hash(password!) : null;
+        return new PasswordCheck(account.PasswordHash, matches, rehashed);
+    }
+
+    private readonly record struct PasswordCheck(string StoredHash, bool Matches, string? Rehashed);
 
     /// <summary>利用者に結びつく職員と、いまの職種。職員がいなければ職種なし（どの操作も行えない。NFR-008 の3）。</summary>
     private async Task<(StaffId? Staff, IReadOnlySet<StaffRole> Roles)> StaffOfAsync(UserId userId, CancellationToken cancellationToken)

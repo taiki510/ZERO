@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Zero.Modules.Platform;
 
@@ -15,24 +15,27 @@ public static class PlatformModule
     /// <summary>このモジュールが所有するDBスキーマ。</summary>
     public const string Schema = "platform";
 
-    public static IServiceCollection AddPlatformModule(this IServiceCollection services, IConfiguration configuration)
+    /// <summary>状態確認の入口にかける上限の方針の名前（Kernel の <c>AnonymousEntranceLimits.SystemStatusPolicy</c> と同じ値。#147）。</summary>
+    public const string SystemStatusRateLimitPolicy = "zero.anonymous.system-status";
+
+    /// <summary>
+    /// 要求の範囲の <see cref="PlatformDbContext"/> を登録する。接続は Kernel が登録する <see cref="NpgsqlDataSource"/>
+    /// （アプリ全体で1つの接続プール）から取り、自分のプールを持たない（docs/specs/tenant-isolation.md 3.2節、#147）。
+    /// 別のプールを持つと、2つのプールの上限の合計が PostgreSQL の max_connections を超えうる。
+    /// Platform は Kernel を参照しないので、Npgsql の型で DI から受け取る（AddZeroKernel が登録していなければ、最初の要求で例外になる）。
+    /// </summary>
+    public static IServiceCollection AddPlatformModule(this IServiceCollection services)
     {
-        ArgumentNullException.ThrowIfNull(configuration);
-
-        var connectionString = configuration.GetConnectionString("Zero");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            throw new InvalidOperationException("接続文字列 ConnectionStrings:Zero が設定されていません。");
-        }
-
-        services.AddDbContext<PlatformDbContext>(options => PlatformDbContext.Configure(options, connectionString));
+        services.AddDbContext<PlatformDbContext>((sp, options) => PlatformDbContext.Configure(options, sp.GetRequiredService<NpgsqlDataSource>()));
         return services;
     }
 
     public static IEndpointRouteBuilder MapPlatformEndpoints(this IEndpointRouteBuilder api)
     {
         // 認証なしで応答してよい（NFR-001 の3）。システム全体の稼働状態だけで、医療機関で分けるデータ・患者情報を返さない。
-        api.MapGet("/system/status", SystemStatusEndpoint.HandleAsync).AllowAnonymous();
+        // 認証なしの入口なので、同時に処理する数に上限をかける（#147）。方針は Kernel の AnonymousEntranceLimits が、接続プールの大きさから
+        // 決めて登録する。Platform は Kernel を参照しない（ADR-0016）ので名前を文字列で書く。一致は試験（AuthDesignTests）が確かめる。
+        api.MapGet("/system/status", SystemStatusEndpoint.HandleAsync).AllowAnonymous().RequireRateLimiting(SystemStatusRateLimitPolicy);
         return api;
     }
 
