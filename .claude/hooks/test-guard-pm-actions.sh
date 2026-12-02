@@ -16,12 +16,17 @@ export ZT_FAKE_DIR="$F"
 export PATH="$T/bin:$PATH"
 
 # 偽の gh：pr view <番号> → $F/view-<番号>.json（なければ $F/view.json）、issue view → $F/issue-labels.txt、
-# run list → $F/runs.json、api --paginate repos/o/r/issues/<番号>/events?… → $F/events-<番号>.json（なければ失敗）。
+# run list → $F/runs.json、api --paginate repos/o/r/issues/<番号>/events?… → $F/events-<番号>.json（なければ失敗）、
+# api --paginate repos/o/r/activity?ref=refs/heads/feat/7-x&… → $F/activity.json（なければ失敗）。
 # $F/view.fail・$F/runs.fail があれば失敗し、$F/view.slow があれば応答しない
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 F="$ZT_FAKE_DIR"
 if [[ "$1" == api ]]; then
+  if [[ "$2" == --paginate && "$3" == "repos/o/r/activity?ref=refs/heads/feat/7-x&per_page=100" ]]; then
+    [[ -f "$F/activity.json" ]] || exit 1
+    exec cat "$F/activity.json"
+  fi
   [[ "$2" == --paginate && "$3" =~ ^repos/o/r/issues/([0-9]+)/events\?per_page=100$ ]] || { echo "偽の gh が知らない呼び出し: $*" >&2; exit 1; }
   [[ -f "$F/events-${BASH_REMATCH[1]}.json" ]] || exit 1
   exec cat "$F/events-${BASH_REMATCH[1]}.json"
@@ -63,7 +68,8 @@ HOLD="0ddba11000000000000000000000000000000000"  # 前のコミット
 rv() { printf '%s|## 【レビュー結果】%s：%s\n\n対象：%s\n' "$1" "$2" "$3" "${4-$H}"; }
 
 # view <ファイル（,区切り）> <PRのラベル（,区切り）> [時刻|本文 ...]
-# 環境変数 AUTHOR・ISSUE・COMMITS・CHANGED・HEADOID・OUT で、作者・閉じるIssue・コミット・ファイル数・先端・出力先を変える
+# 環境変数 AUTHOR・ISSUE・COMMITS・CHANGED・HEADOID・OUT・CROSS で、作者・閉じるIssue・コミット・ファイル数・先端・出力先・
+# 別のリポジトリからのPRか（true）を変える。ブランチ名は feat/7-x
 view() {
   local files="$1" labels="$2"; shift 2
   local comments='[]' c
@@ -78,6 +84,7 @@ view() {
     labels: ($l | split(",") | map(select(. != "")) | map({name: .})),
     files: $files, changedFiles: (env.CHANGED // "" | if . == "" then ($files | length) else tonumber end),
     headRefOid: (env.HEADOID // "" | if . == "" then $commits[-1].oid else . end), commits: $commits,
+    headRefName: "feat/7-x", isCrossRepository: ((env.CROSS // "") == "true"),
     comments: $c, reviews: [],
     closingIssuesReferences: (if $issue == "" then [] else [{number: ($issue | tonumber)}] end)
   }' >"$F/${OUT:-view.json}"
@@ -159,10 +166,66 @@ fi
 
 view ".github/workflows/ci.yml" "risk:C" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" security-reviewer 承認)"
 WANT="gate-change-approved ラベルがない" expect 1 "関門のファイルに触るPRは、gate-change-approved がなければ取り込めない" check
+# 承認のラベルを付けたイベントと、ブランチへのプッシュの記録（#47・#145）
+# ev <アカウント> <時刻> [ラベル] [イベント]：イベント1件の JSON
+ev() { jq -nc --arg a "$1" --arg t "$2" --arg l "${3:-owner-approved}" --arg e "${4:-labeled}" \
+         '{event: $e, actor: {login: $a}, created_at: $t, label: {name: $l}}'; }
+# events <番号> <1ページ目の配列> [2ページ目の配列 ...]：gh api --paginate と同じく、ページの配列を続けて書く
+events() { local n="$1"; shift; printf '%s\n' "$@" >"$F/events-$n.json"; }
+# ac <種類> <行き先のコミット> <時刻> [ref]：プッシュの記録1件。acts <1ページ目の配列> [...]：$F/activity.json に書く
+Z40="0000000000000000000000000000000000000000"
+ac() { jq -nc --arg k "$1" --arg a "$2" --arg t "$3" --arg z "$Z40" --arg r "${4:-refs/heads/feat/7-x}" \
+         '{activity_type: $k, before: $z, after: $a, timestamp: $t, ref: $r, actor: {login: "taiki510-agent"}}'; }
+acts() { printf '%s\n' "$@" >"$F/activity.json"; }
+PUSHED="2026-12-01T09:30:00Z"   # 既定の先端（H0）をプッシュした時刻
+acts "[$(ac branch_creation "$HOLD" 2026-12-01T09:00:00Z),$(ac push "$H0" "$PUSHED")]"
+GATE_AT="2026-12-01T11:30:00Z"  # gate-change-approved を付けた時刻
+events 7 "[$(ev taiki510-agent "$GATE_AT" gate-change-approved)]"
 view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認)"
 WANT="セキュリティ のレビュー結果がない" expect 1 "関門のファイルに触るPRは、セキュリティの承認もなければ取り込めない" check
 view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" security-reviewer 承認)"
-expect 0 "関門のファイルに触るPRは、ラベルとコード・セキュリティの承認がそろえば取り込める" check
+WANT="その後に中身は変わっていない" expect 0 "関門のファイルに触るPRは、ラベルとコード・セキュリティの承認がそろえば取り込める" check
+
+# #47：gate-change-approved を付けた後にコミットが足されたら、取り込めない（コミットの日時ではなく、プッシュの記録で見る）
+acts "[$(ac push "$HOLD" "$PUSHED"),$(ac push "$H0" 2026-12-01T12:00:00Z)]"
+WANT="gate-change-approved（$GATE_AT に taiki510-agent が付けた）の後にPRの中身が変わった：付けた後に先端が c0ffee0 に動いた（2026-12-01T12:00:00Z、push）" \
+  expect 1 "gate-change-approved を付けた後にコミットが足されたら（コミットの日時が付ける前でも）、取り込めない" check
+acts "[$(ac push "$HOLD" "$PUSHED"),$(ac push "$H0" "$GATE_AT")]"
+WANT="付けた後に先端が c0ffee0 に動いた" expect 1 "ラベルと同じ秒のプッシュは、ラベルの後とみなして取り込めない" check
+acts "[$(ac push "$H0" "$PUSHED"),$(ac force_push "$HOLD" 2026-12-01T12:00:00Z),$(ac force_push "$H0" 2026-12-01T12:05:00Z)]"
+WANT="付けた後に先端が 0ddba11 に動いた（2026-12-01T12:00:00Z、force_push）" expect 1 "付けた後に強制プッシュがあれば、同じ先端に戻しても取り込めない" check
+acts "[$(ac push "$HOLD" "$PUSHED"),$(ac force_push "$H0" 2026-12-01T11:00:00Z)]"
+expect 0 "付ける前の強制プッシュは、付けた時点の先端がいまの先端なら取り込める" check
+# 同じ秒に並んだものは、並べ替えた後の最後の1件だけでなく、どれも確かめる（両方の並び順で）
+acts "[$(ac push "$H0" "$PUSHED"),$(ac push "$HOLD" "$PUSHED")]"
+WANT="いまの中身のあるコミットではない" expect 1 "付ける前の最後のプッシュが同じ秒に並び、最後に並んだものが別の中身なら、取り込めない" check
+acts "[$(ac push "$HOLD" "$PUSHED"),$(ac push "$H0" "$PUSHED")]"
+WANT="いまの中身のあるコミットではない" expect 1 "付ける前の最後のプッシュが同じ秒に並び、最後でないものが別の中身でも、取り込めない" check
+# 別のブランチへのプッシュの記録が混ざっても、このブランチの記録だけで判定する
+acts "[$(ac push "$H0" "$PUSHED"),$(ac push "$HOLD" 2026-12-01T12:00:00Z refs/heads/other)]"
+WANT="その後に中身は変わっていない" expect 0 "別のブランチへのプッシュの記録は、ラベルの後にあっても数えない" check
+events 7 "[$(ev taiki510-agent "$PUSHED" gate-change-approved),$(ev taiki510-agent "$PUSHED" gate-change-approved unlabeled),$(ev taiki510-agent "$GATE_AT" gate-change-approved)]"
+acts "[$(ac push "$HOLD" 2026-12-01T09:00:00Z),$(ac push "$H0" 2026-12-01T11:00:00Z)]"
+expect 0 "コミットを足した後に、ラベルを外して付け直せば取り込める（最後に付けた時刻で見る）" check
+events 7 "[$(ev taiki510-agent "$GATE_AT" risk:C)]"
+WANT="gate-change-approved を付けた記録がPRのイベントにない" expect 1 "gate-change-approved を付けた記録がなければ取り込めない" check
+events 7 "[$(ev taiki510-agent "$GATE_AT" gate-change-approved)]"
+acts "[$(ac push "$HOLD" "$PUSHED")]"
+WANT="PRの先端 c0ffee0 と合いません" expect 3 "プッシュの記録の最後がPRの先端でなければ「確かめられない」" check
+acts '[]'
+WANT="プッシュの記録の形が想定と違うか、空です" expect 3 "プッシュの記録が空なら「確かめられない」" check
+acts '{"message":"Not Found"}'
+WANT="プッシュの記録の形が想定と違うか、空です" expect 3 "プッシュの記録が配列でなければ「確かめられない」" check
+rm -f "$F/activity.json"
+WANT="プッシュの記録を読めません" expect 3 "プッシュの記録を取得できなければ「確かめられない」" check
+acts "[$(ac push "$H0" "$PUSHED")]"
+CROSS=true view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" security-reviewer 承認)"
+WANT="別のリポジトリからのPR" expect 3 "別のリポジトリからのPRは、プッシュの記録を読めないので「確かめられない」" check
+# #145：PRが閉じるIssueに付いた gate-change-approved は数えない
+echo "gate-change-approved" >"$F/issue-labels.txt"
+ISSUE=9 view ".github/workflows/ci.yml" "risk:C" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" security-reviewer 承認)"
+WANT="PR に gate-change-approved ラベルがない（PRが閉じるIssueに付いたラベルは数えない）" expect 1 "PRが閉じるIssueの gate-change-approved を流用しても、取り込めない" check
+: >"$F/issue-labels.txt"; rm -f "$F/events-7.json"
 
 # 承認の後の、main を取り込むマージコミット：衝突なしの自動マージは数えず、手で衝突を直したものは数える
 G() { git -c user.name=test -c user.email=test@example.invalid "$@"; }
@@ -179,23 +242,61 @@ COMMITS='[{"oid":"'"$c1"'","committedDate":"'"$C0"'"},{"oid":"'"$m1"'","committe
 expect 0 "承認したコミットの後に main を衝突なく取り込んだだけなら、取り込める" check
 COMMITS='[{"oid":"'"$c1"'","committedDate":"'"$C0"'"},{"oid":"'"$m1"'","committedDate":"'"$LATER"'"}]'   view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "$m1")"
 expect 0 "衝突のない main の取り込みの後の先端のハッシュを書いた承認でも、取り込める" check
+events 7 "[$(ev taiki510-agent "$GATE_AT" gate-change-approved)]"
+acts "[$(ac push "$c1" "$PUSHED"),$(ac push "$m1" 2026-12-01T12:00:00Z)]"
+COMMITS='[{"oid":"'"$c1"'","committedDate":"'"$C0"'"},{"oid":"'"$m1"'","committedDate":"'"$LATER"'"}]' \
+  view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認 "${c1:0:7}")" "$(rv "$AFTER" セキュリティ 承認 "${c1:0:7}")"
+expect 0 "gate-change-approved の後に main を衝突なく取り込んだだけのプッシュなら、取り込める" check
+acts "[$(ac push "$c1" "$PUSHED"),$(ac force_push "$m1" 2026-12-01T12:00:00Z)]"
+WANT="付けた後に先端が ${m1:0:7} に動いた（2026-12-01T12:00:00Z、force_push）" expect 1 "main の取り込みでも、強制プッシュなら取り込めない" check
+acts "[$(ac push "$m1" 2026-12-01T12:00:00Z)]"
+WANT="付けた時点より前のプッシュの記録がない" expect 1 "付けた時点の先端がプッシュの記録から分からなければ、取り込めない" check
+# #157：付けた後に、中身のあるコミット y（日時を c1 より前にした）の上で main を衝突なく取り込んだ m3 を、1回でプッシュする。
+# gh がコミットを日時の順に [y, c1, m3] と返しても、m3 の次は並び順の c1 ではなく、1つ目の親の y として数える
+G -C "$M" switch -q main; echo 1 >"$M/d.txt"; G -C "$M" add -A; G -C "$M" commit -q -m other2; G -C "$M" push -q origin main 2>/dev/null
+G -C "$M" switch -q -c feat-y "$c1"
+echo 1 >"$M/y.txt"; G -C "$M" add -A
+GIT_AUTHOR_DATE="2026-11-01T00:00:00Z" GIT_COMMITTER_DATE="2026-11-01T00:00:00Z" G -C "$M" commit -q -m y; y="$(G -C "$M" rev-parse HEAD)"
+G -C "$M" fetch -q origin; G -C "$M" merge -q --no-edit origin/main; m3="$(G -C "$M" rev-parse HEAD)"
+G -C "$M" switch -q feat
+YC='[{"oid":"'"$y"'","committedDate":"2026-11-01T00:00:00Z"},{"oid":"'"$c1"'","committedDate":"'"$C0"'"},{"oid":"'"$m3"'","committedDate":"'"$LATER"'"}]'
+acts "[$(ac push "$c1" "$PUSHED"),$(ac push "$m3" 2026-12-01T12:00:00Z)]"
+COMMITS="$YC" view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認 "${m3:0:7}")" "$(rv "$AFTER" セキュリティ 承認 "${m3:0:7}")"
+WANT="付けた時点の先端 ${c1:0:7}（$PUSHED のプッシュ）が、いまの中身のあるコミットではない" \
+  expect 1 "gate-change-approved の後に、中身のあるコミットと main の取り込みを1回でプッシュしたら、並び順にかかわらず取り込めない" check
+COMMITS="$YC" view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${c1:0:7}")"
+WANT="最後の中身のあるコミット ${y:0:7} のハッシュが書かれていない" \
+  expect 1 "承認の後に、中身のあるコミットと main の取り込みを足したら、並び順にかかわらず取り込めない（承認のハッシュ照合）" check
+COMMITS="$YC" view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${y:0:7}")"
+expect 0 "中身のあるコミットを承認した後の、main の衝突なしの取り込みは、並び順にかかわらず数えない" check
+# 取り込みの1つ目の親がPRのコミットでない（main のコミット）なら、たどらずに、取り込みそのものを中身のあるコミットとして数える
+G -C "$M" switch -q -c feat-z "$(G -C "$M" rev-parse origin/main~1)"
+G -C "$M" merge -q --no-ff --no-edit origin/main; m4="$(G -C "$M" rev-parse HEAD)"; z="$(G -C "$M" rev-parse "$m4^1")"
+G -C "$M" switch -q feat
+COMMITS='[{"oid":"'"$m4"'","committedDate":"'"$LATER"'"}]' view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${z:0:7}")"
+WANT="最後の中身のあるコミット ${m4:0:7} のハッシュが書かれていない" \
+  expect 1 "main の取り込みの1つ目の親がPRのコミットでなければ、その親のハッシュを書いた承認では取り込めない" check
+rm -f "$F/events-7.json" "$F/activity.json"
 G -C "$M" switch -q main; echo 2 >"$M/a.txt"; G -C "$M" commit -q -am main-a; G -C "$M" push -q origin main 2>/dev/null
 G -C "$M" switch -q feat; echo 3 >"$M/a.txt"; G -C "$M" commit -q -am feat-a; c2="$(G -C "$M" rev-parse HEAD)"
 G -C "$M" fetch -q origin; G -C "$M" merge -q --no-edit origin/main >/dev/null 2>&1
 echo 23 >"$M/a.txt"; G -C "$M" commit -q -am "衝突を直す"; m2="$(G -C "$M" rev-parse HEAD)"
 COMMITS='[{"oid":"'"$c2"'","committedDate":"'"$C0"'"},{"oid":"'"$m2"'","committedDate":"'"$LATER"'"}]'   view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${c2:0:7}")"
 WANT="ハッシュが書かれていない" expect 1 "承認の後に main との衝突を手で直したら、取り込めない（もう一度見てもらう）" check
+events 7 "[$(ev taiki510-agent "$GATE_AT" gate-change-approved)]"
+acts "[$(ac push "$c2" "$PUSHED"),$(ac push "$m2" 2026-12-01T12:00:00Z)]"
+COMMITS='[{"oid":"'"$c2"'","committedDate":"'"$C0"'"},{"oid":"'"$m2"'","committedDate":"'"$LATER"'"}]' \
+  view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認 "${m2:0:7}")" "$(rv "$AFTER" セキュリティ 承認 "${m2:0:7}")"
+WANT="付けた後に先端が ${m2:0:7} に動いた" expect 1 "gate-change-approved の後に main との衝突を手で直したら、承認が新しくても取り込めない（付け直す）" check
+rm -f "$F/events-7.json" "$F/activity.json"
 export ZERO_GIT_DIR="$T/nogit"
 
 view "docs/vision/README.md" "" "$(rv "$AFTER" 設計 承認)"
 WANT="owner-approved ラベルがない" expect 1 "方針の文書に触るPRは、owner-approved がなければ取り込めない" check
 
-# owner-approved を付けたアカウント（#141）。ev <アカウント> <時刻> [ラベル] [イベント]：イベント1件の JSON
-ev() { jq -nc --arg a "$1" --arg t "$2" --arg l "${3:-owner-approved}" --arg e "${4:-labeled}" \
-         '{event: $e, actor: {login: $a}, created_at: $t, label: {name: $l}}'; }
-# events <番号> <1ページ目の配列> [2ページ目の配列 ...]：gh api --paginate と同じく、ページの配列を続けて書く
-events() { local n="$1"; shift; printf '%s\n' "$@" >"$F/events-$n.json"; }
+# owner-approved を付けたアカウント（#141）
 OWN="2026-12-02T03:00:00Z"   # オーナーが付けた時刻（切り替えの後）
+acts "[$(ac push "$H0" "$PUSHED")]"
 view "docs/vision/README.md" "owner-approved" "$(rv "$AFTER" 設計 承認)"
 events 7 "[$(ev taiki510-agent 2026-12-02T01:00:00Z risk:B),$(ev taiki510 "$OWN")]"
 WANT="#7 に taiki510 が付けた" expect 0 "方針の文書に触るPRは、taiki510 が付けた owner-approved と承認があれば取り込める" check
@@ -217,14 +318,24 @@ events 7 '{"message":"Not Found"}'
 WANT="イベントの形が想定と違います" expect 3 "イベントの形が配列でなければ「確かめられない」" check
 : >"$F/events-7.json"
 WANT="イベントの形が想定と違います" expect 3 "イベントが空の応答なら「確かめられない」" check
+# #145：PRが閉じるIssue（閉じたIssueや別件のIssue）に付いた owner-approved は、オーナーが付けたものでも数えない
 echo "owner-approved" >"$F/issue-labels.txt"
-ISSUE=9 view "docs/vision/README.md" "owner-approved" "$(rv "$AFTER" 設計 承認)"
-events 7 "[$(ev taiki510-agent "$OWN")]"
 events 9 "[$(ev taiki510 "$OWN")]"
-WANT="#9 に taiki510 が付けた" expect 0 "PRが閉じるIssueに taiki510 が付けた owner-approved でも取り込める" check
-events 9 "[$(ev taiki510-agent "$OWN")]"
-WANT="#7：付けたのが taiki510-agent（$OWN）、#9：付けたのが taiki510-agent" expect 1 "PRとIssueのどちらも taiki510 以外が付けたなら取り込めない" check
-: >"$F/issue-labels.txt"; rm -f "$F/events-7.json" "$F/events-9.json"
+ISSUE=9 view "docs/vision/README.md" "" "$(rv "$AFTER" 設計 承認)"
+WANT="PR に owner-approved ラベルがない（PRが閉じるIssueに付いたラベルは" expect 1 "別件のIssueの owner-approved を Closes #N で流用しても、取り込めない" check
+events 7 "[$(ev taiki510-agent "$OWN")]"
+ISSUE=9 view "docs/vision/README.md" "owner-approved" "$(rv "$AFTER" 設計 承認)"
+WANT="#7：付けたのが taiki510-agent（$OWN）" expect 1 "PRのラベルを taiki510 以外が付けたなら、閉じるIssueにオーナーが付けていても取り込めない" check
+: >"$F/issue-labels.txt"; rm -f "$F/events-9.json"
+# #145・#47：owner-approved を付けた後にコミットが足されたら、取り込めない
+view "docs/vision/README.md" "owner-approved" "$(rv "$AFTER" 設計 承認)"
+events 7 "[$(ev taiki510 "$OWN")]"
+acts "[$(ac push "$HOLD" "$PUSHED"),$(ac push "$H0" 2026-12-02T04:00:00Z)]"
+WANT="owner-approved（$OWN に taiki510 が付けた）の後にPRの中身が変わった：付けた後に先端が c0ffee0 に動いた" \
+  expect 1 "owner-approved を付けた後にコミットが足されたら、取り込めない" check
+events 7 "[$(ev taiki510 "$OWN")]" "[$(ev taiki510 2026-12-02T05:00:00Z)]"
+WANT="#7 に taiki510 が付けた（2026-12-02T05:00:00Z）、その後に中身は変わっていない" expect 0 "コミットを足した後にオーナーが付け直せば、取り込める" check
+rm -f "$F/events-7.json" "$F/activity.json"
 
 view "docs/research/x.md" ""
 WANT="どの役割の承認もない" expect 1 "調査報告のPRは、どの役割の承認もなければ取り込めない" check

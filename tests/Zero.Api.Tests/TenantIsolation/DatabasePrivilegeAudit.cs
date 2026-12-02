@@ -264,7 +264,7 @@ internal static class DatabasePrivilegeAudit
     /// <summary>
     /// 性格ごとの禁止（ADR-0013「表ごとの権限は…」の表）を、規則に名前のある表に当てる。複数の性格があれば重ねる。
     /// 監査ログ・確定版：INSERT・SELECT だけ。保存期間あり：DELETE・TRUNCATE なし。どの表にも：TRUNCATE・REFERENCES・TRIGGER・MAINTAIN なし。
-    /// 移行の履歴表：何もなし。調べるのは zero_app と zero_app_login（PUBLIC は表単位の一覧の試験が見る）。
+    /// 移行の履歴表：何もなし。調べるのは zero_app・zero_app_login・PUBLIC。SELECT・INSERT・UPDATE・REFERENCES は列単位の付与も含めて見る（#152）。
     /// </summary>
     internal static async Task<List<string>> RuleViolationsAsync(NpgsqlConnection c, IReadOnlyDictionary<string, string[]> characters)
     {
@@ -276,7 +276,11 @@ internal static class DatabasePrivilegeAudit
             mine ??= [];
             foreach (var role in new[] { "zero_app", "zero_app_login", "public" })
             {
-                async Task<bool> HasAsync(string p) => (bool)(await IsolationDb.ScalarAsync(c, $"SELECT has_table_privilege('{role}', '{Quote(table)}', '{p}')"))!;
+                // 列単位を持てる権限（SELECT・INSERT・UPDATE・REFERENCES）は、列単位の付与も見る。has_table_privilege は表単位の付与しか見ないので、
+                // GRANT UPDATE (action) ON audit.audit_entry のような付与を見落とす（#152）。has_any_column_privilege は表単位の付与でも真になる。
+                async Task<bool> HasAsync(string p) => (bool)(await IsolationDb.ScalarAsync(c, ColumnPrivileges.Contains(p)
+                    ? $"SELECT has_table_privilege('{role}', '{Quote(table)}', '{p}') OR has_any_column_privilege('{role}', '{Quote(table)}', '{p}')"
+                    : $"SELECT has_table_privilege('{role}', '{Quote(table)}', '{p}')"))!;
                 foreach (var p in DatabasePrivilegeRules.ForbiddenOnEveryTable)
                     if (await HasAsync(p)) v.Add($"{table}：{role} に、どの表にも与えない権限 {p} がある");
                 if (mine.Contains(DatabasePrivilegeManifest.Audit) || mine.Contains(DatabasePrivilegeManifest.Finalized))
