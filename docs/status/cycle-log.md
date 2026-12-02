@@ -67,3 +67,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | #171 取り込み（#169 完了）。#168 は 7abd0f2 でコード・セキュリティ承認、gate-change-approved 付け直し、ただし再衝突と owner-approved 待ち | devops（#173→PR #177）、code・security（#168 再レビュー、#177 レビュー） | なし（#177 は owner-approved が要る旨をPRに記載済み） | run-costs.md | 作業コピー agent-acf51b686bd270659（#169）は変更が残り消せず |
 | 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | （続き）PR #177（#173）は code・security が ea096f1 で承認（初回は日本語名の見落としで要修正→直した）、gate-change-approved 付与、CI通過。owner-approved 待ち（STATUS に記載） | devops（#177 の修正）、code・security（#177 再レビュー） | なし | run-costs.md | #177 の作業コピーは開いたまま |
 2026-12-03 30周目｜実行=ヘッドレス｜#177 を取り込み（#173 完了）。#168 の衝突解消を devops に頼んだが終わらず停止。#136 はオーナーの付け直し待ち。
+| 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | #168 取り込み（#167 完了）。#136 はオーナー待ち | devops（#168 の衝突解消）、code・security（#168 再レビュー） | なし | run-costs.md | #164〜#166・#170 を status:ready に |
