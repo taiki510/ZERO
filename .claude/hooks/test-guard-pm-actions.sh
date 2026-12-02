@@ -172,10 +172,10 @@ ev() { jq -nc --arg a "$1" --arg t "$2" --arg l "${3:-owner-approved}" --arg e "
          '{event: $e, actor: {login: $a}, created_at: $t, label: {name: $l}}'; }
 # events <番号> <1ページ目の配列> [2ページ目の配列 ...]：gh api --paginate と同じく、ページの配列を続けて書く
 events() { local n="$1"; shift; printf '%s\n' "$@" >"$F/events-$n.json"; }
-# ac <種類> <行き先のコミット> <時刻>：プッシュの記録1件。acts <1ページ目の配列> [...]：$F/activity.json に書く
+# ac <種類> <行き先のコミット> <時刻> [ref]：プッシュの記録1件。acts <1ページ目の配列> [...]：$F/activity.json に書く
 Z40="0000000000000000000000000000000000000000"
-ac() { jq -nc --arg k "$1" --arg a "$2" --arg t "$3" --arg z "$Z40" \
-         '{activity_type: $k, before: $z, after: $a, timestamp: $t, ref: "refs/heads/feat/7-x", actor: {login: "taiki510-agent"}}'; }
+ac() { jq -nc --arg k "$1" --arg a "$2" --arg t "$3" --arg z "$Z40" --arg r "${4:-refs/heads/feat/7-x}" \
+         '{activity_type: $k, before: $z, after: $a, timestamp: $t, ref: $r, actor: {login: "taiki510-agent"}}'; }
 acts() { printf '%s\n' "$@" >"$F/activity.json"; }
 PUSHED="2026-12-01T09:30:00Z"   # 既定の先端（H0）をプッシュした時刻
 acts "[$(ac branch_creation "$HOLD" 2026-12-01T09:00:00Z),$(ac push "$H0" "$PUSHED")]"
@@ -196,8 +196,14 @@ acts "[$(ac push "$H0" "$PUSHED"),$(ac force_push "$HOLD" 2026-12-01T12:00:00Z),
 WANT="付けた後に先端が 0ddba11 に動いた（2026-12-01T12:00:00Z、force_push）" expect 1 "付けた後に強制プッシュがあれば、同じ先端に戻しても取り込めない" check
 acts "[$(ac push "$HOLD" "$PUSHED"),$(ac force_push "$H0" 2026-12-01T11:00:00Z)]"
 expect 0 "付ける前の強制プッシュは、付けた時点の先端がいまの先端なら取り込める" check
+# 同じ秒に並んだものは、並べ替えた後の最後の1件だけでなく、どれも確かめる（両方の並び順で）
 acts "[$(ac push "$H0" "$PUSHED"),$(ac push "$HOLD" "$PUSHED")]"
-WANT="いまの中身のあるコミットではない" expect 1 "付ける前の最後のプッシュが同じ秒に並び、どれかが別の中身なら、取り込めない" check
+WANT="いまの中身のあるコミットではない" expect 1 "付ける前の最後のプッシュが同じ秒に並び、最後に並んだものが別の中身なら、取り込めない" check
+acts "[$(ac push "$HOLD" "$PUSHED"),$(ac push "$H0" "$PUSHED")]"
+WANT="いまの中身のあるコミットではない" expect 1 "付ける前の最後のプッシュが同じ秒に並び、最後でないものが別の中身でも、取り込めない" check
+# 別のブランチへのプッシュの記録が混ざっても、このブランチの記録だけで判定する
+acts "[$(ac push "$H0" "$PUSHED"),$(ac push "$HOLD" 2026-12-01T12:00:00Z refs/heads/other)]"
+WANT="その後に中身は変わっていない" expect 0 "別のブランチへのプッシュの記録は、ラベルの後にあっても数えない" check
 events 7 "[$(ev taiki510-agent "$PUSHED" gate-change-approved),$(ev taiki510-agent "$PUSHED" gate-change-approved unlabeled),$(ev taiki510-agent "$GATE_AT" gate-change-approved)]"
 acts "[$(ac push "$HOLD" 2026-12-01T09:00:00Z),$(ac push "$H0" 2026-12-01T11:00:00Z)]"
 expect 0 "コミットを足した後に、ラベルを外して付け直せば取り込める（最後に付けた時刻で見る）" check
@@ -245,6 +251,31 @@ acts "[$(ac push "$c1" "$PUSHED"),$(ac force_push "$m1" 2026-12-01T12:00:00Z)]"
 WANT="付けた後に先端が ${m1:0:7} に動いた（2026-12-01T12:00:00Z、force_push）" expect 1 "main の取り込みでも、強制プッシュなら取り込めない" check
 acts "[$(ac push "$m1" 2026-12-01T12:00:00Z)]"
 WANT="付けた時点より前のプッシュの記録がない" expect 1 "付けた時点の先端がプッシュの記録から分からなければ、取り込めない" check
+# #157：付けた後に、中身のあるコミット y（日時を c1 より前にした）の上で main を衝突なく取り込んだ m3 を、1回でプッシュする。
+# gh がコミットを日時の順に [y, c1, m3] と返しても、m3 の次は並び順の c1 ではなく、1つ目の親の y として数える
+G -C "$M" switch -q main; echo 1 >"$M/d.txt"; G -C "$M" add -A; G -C "$M" commit -q -m other2; G -C "$M" push -q origin main 2>/dev/null
+G -C "$M" switch -q -c feat-y "$c1"
+echo 1 >"$M/y.txt"; G -C "$M" add -A
+GIT_AUTHOR_DATE="2026-11-01T00:00:00Z" GIT_COMMITTER_DATE="2026-11-01T00:00:00Z" G -C "$M" commit -q -m y; y="$(G -C "$M" rev-parse HEAD)"
+G -C "$M" fetch -q origin; G -C "$M" merge -q --no-edit origin/main; m3="$(G -C "$M" rev-parse HEAD)"
+G -C "$M" switch -q feat
+YC='[{"oid":"'"$y"'","committedDate":"2026-11-01T00:00:00Z"},{"oid":"'"$c1"'","committedDate":"'"$C0"'"},{"oid":"'"$m3"'","committedDate":"'"$LATER"'"}]'
+acts "[$(ac push "$c1" "$PUSHED"),$(ac push "$m3" 2026-12-01T12:00:00Z)]"
+COMMITS="$YC" view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認 "${m3:0:7}")" "$(rv "$AFTER" セキュリティ 承認 "${m3:0:7}")"
+WANT="付けた時点の先端 ${c1:0:7}（$PUSHED のプッシュ）が、いまの中身のあるコミットではない" \
+  expect 1 "gate-change-approved の後に、中身のあるコミットと main の取り込みを1回でプッシュしたら、並び順にかかわらず取り込めない" check
+COMMITS="$YC" view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${c1:0:7}")"
+WANT="最後の中身のあるコミット ${y:0:7} のハッシュが書かれていない" \
+  expect 1 "承認の後に、中身のあるコミットと main の取り込みを足したら、並び順にかかわらず取り込めない（承認のハッシュ照合）" check
+COMMITS="$YC" view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${y:0:7}")"
+expect 0 "中身のあるコミットを承認した後の、main の衝突なしの取り込みは、並び順にかかわらず数えない" check
+# 取り込みの1つ目の親がPRのコミットでない（main のコミット）なら、たどらずに、取り込みそのものを中身のあるコミットとして数える
+G -C "$M" switch -q -c feat-z "$(G -C "$M" rev-parse origin/main~1)"
+G -C "$M" merge -q --no-ff --no-edit origin/main; m4="$(G -C "$M" rev-parse HEAD)"; z="$(G -C "$M" rev-parse "$m4^1")"
+G -C "$M" switch -q feat
+COMMITS='[{"oid":"'"$m4"'","committedDate":"'"$LATER"'"}]' view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${z:0:7}")"
+WANT="最後の中身のあるコミット ${m4:0:7} のハッシュが書かれていない" \
+  expect 1 "main の取り込みの1つ目の親がPRのコミットでなければ、その親のハッシュを書いた承認では取り込めない" check
 rm -f "$F/events-7.json" "$F/activity.json"
 G -C "$M" switch -q main; echo 2 >"$M/a.txt"; G -C "$M" commit -q -am main-a; G -C "$M" push -q origin main 2>/dev/null
 G -C "$M" switch -q feat; echo 3 >"$M/a.txt"; G -C "$M" commit -q -am feat-a; c2="$(G -C "$M" rev-parse HEAD)"

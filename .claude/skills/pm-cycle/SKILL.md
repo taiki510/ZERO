@@ -100,7 +100,7 @@ PRごとに次のどれかにする。
    - 「owner-approved がない」と出たら、方針の文書の変更なので、取り込まずに判断待ちにする。`owner-approved` ラベルはPMが付けない（オーナーが付ける）。「owner-approved をオーナー（taiki510）が付けていない」と出たら、ラベルを付けたのがオーナーのアカウントでないので、同じく取り込まずに、オーナーに `taiki510` で付け直してもらうよう判断待ちで知らせる（ラベルを外したり付け直したりしない）。
    - 「PR に owner-approved ラベルがない（PRが閉じるIssueに付いたラベルは…）」と出たら、Issue に付いた承認は数えないので、オーナーにPRそのものへ付けてもらうよう判断待ちで知らせる。`gate-change-approved` も、PRに付ける。
    - 「gate-change-approved（…）の後にPRの中身が変わった」と出たら、ラベルの後にコミットが足された（強制プッシュ、衝突の解消を含む）。足したコミットへのコード・セキュリティの承認（ハッシュつき）を確かめてから、`gh pr edit <番号> --remove-label gate-change-approved` の後に `--add-label gate-change-approved` で付け直す。「owner-approved（…）の後にPRの中身が変わった」と出たら、PMは外したり付けたりせず、オーナーに確かめて付け直してもらうよう判断待ちで知らせる（`docs/process/workflow.md` の承認のラベルの項）。
-   - 「確かめられない」と出たら、取り込まずにサイクルの記録に書き、次の周に回す。
+   - 「確かめられない」と出たら、取り込まずにサイクルの記録に書き、次の周に回す。ただし「プッシュの記録の形が想定と違うか、空です」が何周も続くとき、または「付けた時点より前のプッシュの記録がない」と出たときは、GitHub がプッシュの記録を残していない（長く開いているPR）ことがある。そのときは main を取り込むプッシュ（`gh pr update-branch <番号>`）をしてから、承認のラベルを付け直す（`gate-change-approved` はコード・セキュリティの承認を確かめ直して付け直す。`owner-approved` はオーナーに付け直してもらうよう判断待ちで知らせる）。
 2. CIの `gate-guard` が関門の変更を検知していたら、`code-reviewer` と `security-reviewer` の承認を確かめてから `gh pr edit <番号> --add-label gate-change-approved` を付け、CIが通るのを待つ。
 3. 取り込む前に、そのPRのブランチを使っている担当の作業コピーを片付ける（作業コピーがブランチを使っていると、次の手順でローカルのブランチを消せずにエラーになるため）。
    - `git worktree list` で、PRのブランチを使っている作業コピー（`.claude/worktrees/agent-<ID>`）を探し、`git worktree remove <パス>` で消す。

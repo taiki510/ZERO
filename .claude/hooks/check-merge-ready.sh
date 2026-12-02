@@ -11,7 +11,8 @@
 #      - 最新が「要修正」の役割が残っていない
 #      - 必要な役割の最新が「承認」で、その本文に、最後の中身のあるコミットのハッシュ（7桁以上）が書かれている
 #        （承認の後に足したコミットは、もう一度見てもらう。ただし main を衝突なく自動で取り込んだだけの
-#        マージコミットは数えないので、その後のハッシュを書いてもよい）
+#        マージコミットは数えないので、その後のハッシュを書いてもよい。取り込みの前は、コミットの並び順ではなく
+#        取り込みの1つ目の親をたどって決める）
 #      必要な役割：
 #        リスクA（PRか、PRが閉じるIssueのラベル）……………… コード・セキュリティ・臨床安全
 #        関門のファイル（scripts/protected-paths.regex）に触る … コード・セキュリティ、と PR の gate-change-approved ラベル
@@ -121,12 +122,24 @@ clean_main_merge() { # clean_main_merge <コミット>：main を衝突なく取
   tree="$(git -C "$git_dir" merge-tree --write-tree "${parents[1]}" "${parents[2]}" 2>/dev/null)" || return 1
   [[ "$tree" == "$(git -C "$git_dir" rev-parse "$m^{tree}" 2>/dev/null)" ]]
 }
-reviewable=()   # 承認に書かれていてよいハッシュ（完全な形）
+# 先端から、衝突なしの取り込みの1つ目の親（取り込む前のPRのブランチ）をたどる。gh の返すコミットの並び順は
+# コミットの日時（書く人が自由に決められる）で変わりうるので使わない。並び順の次のものを数えると、日時を過去にした
+# 中身のあるコミットの上で main を取り込み、1回でプッシュしたとき、その中身のあるコミットを飛ばしてしまう（#157）
+declare -A pr_commit=()   # PR のコミット（完全な形のハッシュ）
 while read -r oid; do
-  [[ "$oid" =~ ^[0-9a-f]{7,40}$ ]] || cannot "PR #$pr のコミットのハッシュを読めません"
+  [[ "$oid" =~ ^[0-9a-f]{40}$ ]] || cannot "PR #$pr のコミットのハッシュを読めません"
+  pr_commit[$oid]=1
+done < <(jq -r '.commits[].oid // ""' <<<"$info")
+reviewable=()   # 承認に書かれていてよいハッシュ（完全な形）。先端から古い順
+oid="$(jq -r '.headRefOid // ""' <<<"$info")"
+[[ -n "${pr_commit[$oid]:-}" ]] || cannot "PR #$pr の先端のハッシュを読めません"
+while :; do
   reviewable+=("$oid")
   clean_main_merge "$oid" || break
-done < <(jq -r '.commits | reverse | .[].oid // ""' <<<"$info")
+  oid="$(git -C "$git_dir" rev-parse --verify -q "$oid^1" 2>/dev/null)" || break
+  # 1つ目の親がPRのコミットでなければ（main のコミットなど）、取り込みそのものを中身のあるコミットとして数える（厳しい側）
+  [[ -n "${pr_commit[$oid]:-}" ]] || break
+done
 content_oid="${reviewable[-1]}"
 
 # ---- 承認のラベル（gate-change-approved・owner-approved） ----
