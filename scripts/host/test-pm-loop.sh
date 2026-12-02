@@ -61,9 +61,10 @@ fi
 exec "$ZT_REAL_GIT" "$@"
 EOF
 # 偽の gh：Issue を $F/issues.json に置く（知らせの試験用）。$F/gh-fail があれば失敗する（ネットワークの不調のまね）
+#   scripts/host/audit-gh.sh は環境変数を絞って gh を呼ぶので、ZT_FAKE_DIR がなければ HOME の隣の fake を使う
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-F="$ZT_FAKE_DIR"
+F="${ZT_FAKE_DIR:-$(dirname "$HOME")/fake}"
 echo "$(date +%s) gh $*" >>"$F/gh.log"
 [[ -f "$F/gh-fail" ]] && exit 1
 db="$F/issues.json"
@@ -698,7 +699,7 @@ for bad in "pr merge 1" "pr edit 1" "pr update-branch 1" "api user" "run delete 
   ag $bad
   check "audit-gh.sh：gh ${bad} は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
 done
-for bad in "-Rother/repo" "--repo=other/repo" "-F/home/x/.config/gh/hosts.yml" "-F=/etc/hostname" "--body-file=/etc/hostname" "-wF/etc/hostname" "-w" "--web"; do
+for bad in "-Rother/repo" "--repo=other/repo" "-F/home/x/.config/gh/hosts.yml" "-F=/etc/hostname" "--body-file=/etc/hostname" "-wF/etc/hostname" "-w" "--web" "--web=true" "-e" "--editor" "--editor=true"; do
   ag issue create --title t "$bad"
   check "audit-gh.sh：issue create ${bad} は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
 done
@@ -706,13 +707,18 @@ ag issue view 1 -R other/repo
 check "audit-gh.sh：-R と値を分けて書いても拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
 ag issue view 1 --repo other/repo
 check "audit-gh.sh：--repo と値を分けて書いても拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+ag run list -e push --limit 1
+check "audit-gh.sh：run list の -e（--event）は通す" 'grep -q "gh run list -e push" "$F/gh.log"'
 cat >"$T/bin/gh-env" <<'EOF'
 #!/usr/bin/env bash
-echo "GH_REPO=${GH_REPO:-}" >"$ZT_FAKE_DIR/gh-env.txt"
+env >"$(dirname "$HOME")/fake/gh-env.txt"
 EOF
 chmod +x "$T/bin/gh-env"
-(PATH="$T/fakeenv:$PATH"; mkdir -p "$T/fakeenv"; ln -sf "$T/bin/gh-env" "$T/fakeenv/gh"; GH_REPO=other/repo "$A/scripts/host/audit-gh.sh" issue list >/dev/null 2>&1)
-check "audit-gh.sh：対象のリポジトリを ZERO に固定する（GH_REPO を渡されても上書きする）" '[[ "$(cat "$F/gh-env.txt")" == "GH_REPO=taiki510/ZERO" ]]'
+(PATH="$T/fakeenv:$PATH"; mkdir -p "$T/fakeenv"; ln -sf "$T/bin/gh-env" "$T/fakeenv/gh"
+ GH_REPO=other/repo CLAUDE_CODE_OAUTH_TOKEN=dummy-not-a-token GH_TOKEN=dummy-not-a-token \
+   "$A/scripts/host/audit-gh.sh" issue list >/dev/null 2>&1)
+check "audit-gh.sh：対象のリポジトリを ZERO に固定する（GH_REPO を渡されても上書きする）" 'grep -qx "GH_REPO=taiki510/ZERO" "$F/gh-env.txt"'
+check "audit-gh.sh：Claude や GitHub のトークンを gh に渡さない（--jq の \$ENV で読めないように）" '[[ -s "$F/gh-env.txt" ]] && ! grep -q "dummy-not-a-token" "$F/gh-env.txt" && ! grep -q "^ZT_FAKE_DIR=" "$F/gh-env.txt"'
 check "手順は本文をそのまま渡す（設定を読み込まないので、スキルとしては呼ばない）" 'grep -q "^# 監視役のサイクル" "$F/calls.log" && ! grep -q "args=-p /audit-cycle" "$F/calls.log"'
 check "材料に main の履歴を入れる" 'grep -q "main の履歴" "$A/.audit-facts/facts.md" && grep -q "seed" "$A/.audit-facts/facts.md"'
 first_success="$(cat "$st/audit-last-success")"

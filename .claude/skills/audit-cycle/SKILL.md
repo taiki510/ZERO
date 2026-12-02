@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 起動スクリプト（`scripts/host/audit-cycle.sh`）が、自分では読めない材料を `.audit-facts/facts.md` に集めている（前回の監視の時刻、今の使用量、main の履歴、PMの連続運転のログ、従量課金の経路の設定の有無）。
 
-使えるのは、作業コピーの中のファイルを読むこと（Read・Grep・Glob）と、`scripts/host/audit-gh.sh` を通した `gh` だけ。この手順で `gh …` と書いたものは、すべて `scripts/host/audit-gh.sh …` と書き換えて実行する（例：`scripts/host/audit-gh.sh issue list --label audit-finding --json number,title`）。台本が通すのは、`pr list`・`view`・`diff`・`checks`、`run list`・`view`、`issue list`・`view`・`create`・`comment`・`close`・`reopen` だけで、対象は ZERO に固定される。git、gh の直接の呼び出し、`gh api`、ファイルの編集、ほかのリポジトリ（`-R`・`--repo`）、`-F`・`--body-file`、作業コピーの外の読み取りは拒否される。Issue の本文は `--body "…"` で渡す（改行を含めてよい）。
+使えるのは、作業コピーの中のファイルを読むこと（Read・Grep・Glob）と、`scripts/host/audit-gh.sh` を通した `gh` だけ。この手順で `gh …` と書いたものは、すべて `scripts/host/audit-gh.sh …` と書き換えて実行する（例：`scripts/host/audit-gh.sh issue list --label audit-finding --json number,title`）。台本が通すのは、`pr list`・`view`・`diff`・`checks`、`run list`・`view`、`issue list`・`view`・`create`・`comment`・`close`・`reopen` だけで、対象は ZERO に固定される。git、gh の直接の呼び出し、`gh api`、ファイルの編集、ほかのリポジトリ（`-R`・`--repo`）、`-F`・`--body-file`・`-w`・`--web`、Issue の書き込みでの `-e`・`--editor`、作業コピーの外の読み取りは拒否される。gh には環境変数を最小限しか渡さないので、`--jq` の `$ENV` では何も得られない。Issue の本文は `--body "…"` で渡す（改行を含めてよい）。
 
 ## 心構え
 
