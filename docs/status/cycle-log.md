@@ -40,3 +40,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | なし | devops（#40 修正×2）、security・code（#40 再レビュー×2回） | #123 | run-costs.md | #40 は code・security 承認、gate-change-approved 付与。完了の定義の文言変更についてオーナーの確認待ち |
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | なし | qa（#85・#113）、developer（#85・#113、opus）、devops（#124 の関門一覧） | なし | run-costs.md | #124・#125 がドラフトを外れた。レビューは次の周（起動数の上限）。#123 は回答待ち |
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | なし | developer（#128）、code・security・clinical-safety（#125）、code・security（#124） | なし（#123・#121 は回答済みで閉じた） | run-costs.md | #125 は code・security が要修正、#124 は code が要修正。#40 は画面の不安定な試験でCIが赤、#129 で直す。起動数の上限（6）に達した |
+| 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #129、#124 | code（#129・#127・#124）、security（#127）、developer（#125・#124、opus） | なし | run-costs.md | #125 は直った、再レビューは次の周。#127 は code・security が要修正。#40 のCI流し直しが残る。#130 起票。起動数の上限（6）に達した |
