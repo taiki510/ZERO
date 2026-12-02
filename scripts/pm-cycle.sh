@@ -142,7 +142,8 @@ started=$SECONDS
 status=0
 # ロックのファイル記述子（9）は Claude に渡さない。Claude が残した子プロセスがロックを持ち続けると、
 # 以後のサイクルが「前のサイクルが動いている」と見なされて起動しなくなるため。
-timeout --kill-after=5m "$cycle_timeout" \
+# Claude のトークンは環境変数ではなく、zero_claude がパイプから渡す（#149。scripts/host/load-env.sh）。
+zero_claude timeout --kill-after=5m "$cycle_timeout" \
   claude -p "$prompt" \
     --permission-mode auto \
     --permission-prompts none \

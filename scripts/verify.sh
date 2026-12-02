@@ -34,6 +34,9 @@ scripts/test-gate-guard.sh
 step "取り込み前の検査とフックの試験"
 .claude/hooks/test-guard-pm-actions.sh
 
+step "トークンを外へ送らせない設定とフックの試験"
+.claude/hooks/test-guard-credentials.sh
+
 step "画面: lint・型検査・テスト・ビルド"
 (cd web && npm ci --no-audit --no-fund && npm run check)
 

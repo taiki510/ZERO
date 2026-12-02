@@ -89,6 +89,8 @@ jobs:
         run: scripts/test-gate-guard.sh
       - name: 取り込み前の検査とフックの試験（.claude/hooks/check-merge-ready.sh・guard-pm-actions.sh。偽の gh で試す）
         run: .claude/hooks/test-guard-pm-actions.sh
+      - name: トークンを外へ送らせない設定とフックの試験（.claude/settings.json・guard-credentials.sh・guard-webfetch.sh・load-env.sh）
+        run: .claude/hooks/test-guard-credentials.sh
 
   container:
     name: コンテナ（ビルド・部品表）

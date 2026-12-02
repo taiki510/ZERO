@@ -171,7 +171,7 @@ fi
 log "監視を始めます。"
 status=0
 # ロックのファイル記述子（9）は Claude に渡さない（scripts/pm-cycle.sh と同じ理由）
-(cd "$repo" && timeout --kill-after=5m "${ZERO_AUDIT_TIMEOUT:-1h}" \
+(cd "$repo" && zero_claude timeout --kill-after=5m "${ZERO_AUDIT_TIMEOUT:-1h}" \
   claude -p "$prompt" \
     --setting-sources "" \
     --permission-mode dontAsk \
