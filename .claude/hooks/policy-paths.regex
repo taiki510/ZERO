@@ -1,1 +1,1 @@
-^(docs/vision/|docs/process/authority\.md$|docs/process/definition-of-done\.md$|\.claude/hooks/policy-paths\.regex$)
+^(docs/vision/|docs/process/authority\.md$|\.claude/hooks/policy-paths\.regex$)
