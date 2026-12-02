@@ -9,11 +9,10 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Audit;
 
 /// <summary>
-/// 認証の出来事・管理の操作・拒否の記録と、記録の失敗の扱い（NFR-016 の1・3、NFR-018 の1、#86 への PM 追記）。実装前の受入試験（Status=Pending）。
+/// 認証の出来事・管理の操作・拒否の記録と、記録の失敗の扱い（NFR-016 の1・3、NFR-018 の1、#86 への PM 追記）。実装より先に qa が書いた受入試験（PR #140）。#86 の実装で Pending の印を外した。
 /// 実在するAPI（ログイン、ログアウト、パスワードの再設定、2つ目の要素、職種の変更）を通して記録を作る。
 /// 記録の読み出しは audit.audit_entry を直接読む（設計メモ 3.1）。
 /// </summary>
-[Trait(PendingMark.Status, PendingMark.Value)]
 public sealed class AuditRecordingTests : AuditTestBase
 {
     private static readonly IPAddress ClientAddress = IPAddress.Parse("203.0.113.7"); // 文書用の予約アドレス
@@ -108,7 +107,9 @@ public sealed class AuditRecordingTests : AuditTestBase
         var user = await CreateUserAsync(tenant, "test-user-01", "試験 太郎");
         const string Typed = "Kakuu-Pass-typed1";
 
-        using var response = await NewBrowser().PostAsync(AuthApi.Login, new { tenantCode = tenant.Code, userId = Typed, password = Wrong, secondFactorCode = "000000" });
+        var browser = NewBrowser();
+        await browser.VisitAsync(); // 偽造リクエスト対策のトークンを受け取る（ないとログインの前に 400 になり、記録の経路を通らない）
+        using var response = await browser.PostAsync(AuthApi.Login, new { tenantCode = tenant.Code, userId = Typed, password = Wrong, secondFactorCode = "000000" });
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
 
         var all = await ReadEntriesAsync(tenant);

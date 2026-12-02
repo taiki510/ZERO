@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
+using Zero.Modules.Audit;
 
 namespace Zero.Modules.Access;
 
@@ -150,6 +151,9 @@ internal sealed partial class OperationDenialRecorder(TimeProvider clock, ILogge
                 ClientAddress = context.Connection.RemoteIpAddress?.ToString(),
             });
             await db.SaveChangesAsync(cancellationToken);
+            // 監査ログ（#86）にも、拒否の記録の行と同じトランザクションで残す。要求の値（患者IDなど）は入れない。
+            // 医療機関は認証済みの利用者の所属（上で設定したもの）で、要求の値から決めない（audit-integrity-chain.md 4節の注意）。
+            scope.ServiceProvider.GetRequiredService<IAuditRecorder>().Record(new AuditEvent(AuditAction.AuthorizationDenied, AuditOutcome.Denied) { Actor = user });
             await unitOfWork.CommitAsync(cancellationToken);
         }
         catch (DbException)
@@ -160,6 +164,10 @@ internal sealed partial class OperationDenialRecorder(TimeProvider clock, ILogge
         catch (DbUpdateException)
         {
             LogRecordFailed(logger, operation.Id, user.Value);
+        }
+        catch (CommitOutcomeUnknownException)
+        {
+            LogRecordFailed(logger, operation.Id, user.Value); // 記録が残ったか分からない。拒むことは変えない
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {

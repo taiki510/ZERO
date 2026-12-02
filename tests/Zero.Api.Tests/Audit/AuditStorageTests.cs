@@ -8,7 +8,7 @@ namespace Zero.Api.Tests.Audit;
 /// <summary>
 /// 監査ログの置き方の試験。実行用のDB利用者は追加と読み取りしかできない（NFR-017 の1、設計メモ 8.5）、患者情報の中身を持たない列だけ（REQ-704 の2）、
 /// 時刻の型（NFR-018 の2）、別の医療機関に届かない（REQ-703、NFR-015 の1）、職員が変更・削除できない（REQ-704 の4）、文書の明記（#86 の受入条件）。
-/// 表がまだ無いので、表を読む試験は Pending。コードと文書だけを読む試験は、実装がなくても今から通る（Pending にしない）。
+/// 実装より先に qa が書いた受入試験（PR #140）。#86 の実装で Pending の印を外した。
 /// </summary>
 public sealed class AuditStorageTests : AuditTestBase
 {
@@ -17,7 +17,6 @@ public sealed class AuditStorageTests : AuditTestBase
     // ---- NFR-017 の1：実行用のDB利用者は追加しかできない（更新・削除の権限がないことを試験で確かめる） ----
 
     [Theory]
-    [Trait(PendingMark.Status, PendingMark.Value)]
     [Trait("Req", "NFR-017-1")]
     [InlineData("audit.audit_entry", "UPDATE audit.audit_entry SET action = 'x'")]
     [InlineData("audit.audit_entry", "DELETE FROM audit.audit_entry")]
@@ -42,7 +41,6 @@ public sealed class AuditStorageTests : AuditTestBase
     }
 
     [Theory]
-    [Trait(PendingMark.Status, PendingMark.Value)]
     [Trait("Req", "NFR-017-1")]
     [InlineData("audit.audit_entry")]
     [InlineData("audit.chain_checkpoint")]
@@ -82,7 +80,6 @@ public sealed class AuditStorageTests : AuditTestBase
     // ---- REQ-704 の2：患者情報の中身を入れない ----
 
     [Fact]
-    [Trait(PendingMark.Status, PendingMark.Value)]
     [Trait("Req", "REQ-704-2")]
     public async Task Req704_2_Audit_entry_has_only_the_specified_columns_and_no_free_text_or_json_column()
     {
@@ -109,7 +106,6 @@ public sealed class AuditStorageTests : AuditTestBase
     // ---- NFR-018 の2：時刻はタイムゾーンつきで保存する ----
 
     [Theory]
-    [Trait(PendingMark.Status, PendingMark.Value)]
     [Trait("Req", "NFR-018-2")]
     [InlineData("audit_entry", "occurred_at")]
     [InlineData("chain_checkpoint", "created_at")]
@@ -126,7 +122,6 @@ public sealed class AuditStorageTests : AuditTestBase
     // ---- REQ-703、NFR-015 の1：別の医療機関の利用者からは、読み書きとも届かない ----
 
     [Theory]
-    [Trait(PendingMark.Status, PendingMark.Value)]
     [Trait("Req", "NFR-015-1")]
     [InlineData("audit.audit_entry")]
     [InlineData("audit.chain_checkpoint")]
@@ -200,7 +195,6 @@ public sealed class AuditStorageTests : AuditTestBase
     }
 
     [Theory]
-    [Trait(PendingMark.Status, PendingMark.Value)]
     [Trait("Req", "REQ-704-4")]
     [InlineData("PUT")]
     [InlineData("PATCH")]
@@ -238,7 +232,6 @@ public sealed class AuditStorageTests : AuditTestBase
     }
 
     [Fact]
-    [Trait(PendingMark.Status, PendingMark.Value)]
     [Trait("Req", "NFR-017-4")]
     public void Nfr017_4_Design_memo_of_the_audit_module_states_the_limit_of_option_a_in_plain_words()
     {
@@ -251,7 +244,6 @@ public sealed class AuditStorageTests : AuditTestBase
     }
 
     [Fact]
-    [Trait(PendingMark.Status, PendingMark.Value)]
     [Trait("Req", "NFR-017-4")]
     public void Nfr017_4_User_facing_documentation_of_the_audit_module_states_the_limit_of_option_a()
     {
@@ -270,7 +262,6 @@ public sealed class AuditStorageTests : AuditTestBase
     // ---- NFR-018 の3：本番の構成手順に、時刻を合わせる設定とずれの確認方法がある（本番前に満たす条件） ----
 
     [Fact]
-    [Trait(PendingMark.Status, PendingMark.Value)]
     [Trait("Req", "NFR-018-3")]
     public void Nfr018_3_Deployment_instructions_describe_ntp_setup_and_how_to_check_clock_drift()
     {

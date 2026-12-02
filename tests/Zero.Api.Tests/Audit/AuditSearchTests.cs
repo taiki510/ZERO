@@ -5,12 +5,11 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Audit;
 
 /// <summary>
-/// 監査ログの検索・出力・条件による抽出（REQ-704 の3、REQ-702 の3、NFR-017 の2、NFR-019 の1・2）。実装前の受入試験（Status=Pending）。
+/// 監査ログの検索・出力・条件による抽出（REQ-704 の3、REQ-702 の3、NFR-017 の2、NFR-019 の1・2）。実装より先に qa が書いた受入試験（PR #140）。#86 の実装で Pending の印を外した。
 /// 記録は実装を通さずにDBへ直接足し（ReferenceChain）、期待する結果は、その入力から試験の側で数え直す。
 /// NFR-019 の2の条件の値は決めていない（OQ-16）。試験は架空の設定例（業務時間 09:00〜18:00、10分に5人）を入れるだけで、既定の値を前提にしない。
 /// NFR-019 の3（管理者への通知）は「本番前」の段階なので、この作業の対象外（試験を置かない）。
 /// </summary>
-[Trait(PendingMark.Status, PendingMark.Value)]
 public sealed class AuditSearchTests : AuditTestBase
 {
     private static readonly DateTimeOffset Day1 = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);

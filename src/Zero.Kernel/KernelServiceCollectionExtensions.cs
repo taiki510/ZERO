@@ -2,9 +2,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 using Zero.Kernel.Data;
+using Zero.Kernel.Http;
 using Zero.Kernel.Tenancy;
 
 namespace Zero.Kernel;
@@ -30,12 +32,16 @@ public static class KernelServiceCollectionExtensions
         TenantSessionDefaults.EnsureConnectionStringIsSafe(connectionString);
 
         services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
+        services.TryAddSingleton<TransactionCommitter>();
         services.AddScoped<TenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
         services.AddScoped<UnitOfWork>();
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<UnitOfWork>());
         services.AddScoped(sp => new TenantScope(sp.GetRequiredService<TenantContext>(), sp.GetRequiredService<UnitOfWork>()));
         services.AddScoped(sp => new UnitOfWorkScope(sp.GetRequiredService<UnitOfWork>()));
+
+        // DB の失敗を、一時的な障害（503）・結果が分からない（503 の別の種類）・不具合（500）に分けて応答する（audit-integrity-chain.md 7節）。
+        services.AddExceptionHandler<DatabaseFailureExceptionHandler>();
         return services;
     }
 

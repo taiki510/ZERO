@@ -6,11 +6,10 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Audit;
 
 /// <summary>
-/// 業務の操作の記録（REQ-704 の1・2・5、REQ-702 の1・2、NFR-016 の2・3・4）。実装前の受入試験（Status=Pending）。
+/// 業務の操作の記録（REQ-704 の1・2・5、REQ-702 の1・2、NFR-016 の2・3・4）。実装より先に qa が書いた受入試験（PR #140）。#86 の実装で Pending の印を外した。
 /// 患者・受付・記録のモジュールはまだ無いので、監査を使う探り口（AuditTestBase.MapAuditProbes。契約はそこに書いた）を通して確かめる。
 /// 実装担当は、接ぎ目 MapAuditProbes と RegisterAppointmentAsync を埋める。
 /// </summary>
-[Trait(PendingMark.Status, PendingMark.Value)]
 public sealed class AuditOperationTests : AuditTestBase
 {
     protected override bool UsesAuditProbes => true;

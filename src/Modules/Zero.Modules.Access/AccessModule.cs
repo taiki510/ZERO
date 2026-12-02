@@ -13,6 +13,7 @@ using Zero.Kernel;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
+using Zero.Modules.Audit;
 using Zero.Modules.Tenancy;
 
 namespace Zero.Modules.Access;
@@ -84,6 +85,9 @@ public static class AccessModule
             .AddPolicy(AuthEndpoints.WorkspacePolicy, policy => Workspace(policy))
             // 利用者の資格情報の管理（再設定・2つ目の要素）は、操作 user.credentials.update（管理者の職種だけ）として認可する（#85）。
             .AddPolicy(AuthEndpoints.AdminPolicy, OperationAuthorization.PolicyFor(Operation.UserCredentialsUpdate))
+            // 監査のモジュールは Access を参照しないので、方針の名前だけを決め、操作の認可はここで当てる（#86。拒否は記録に残る）。
+            .AddPolicy(AuditModule.ReadPolicy, OperationAuthorization.PolicyFor(Operation.AuditRead))
+            .AddPolicy(AuditModule.VerifyPolicy, OperationAuthorization.PolicyFor(Operation.AuditVerify))
             // 目印（AllowAnonymous・RequireAuthorization）のないエンドポイントは、業務画面に進めるセッションを求める（NFR-001 の1、NFR-012 の1）。
             .SetFallbackPolicy(Workspace(new AuthorizationPolicyBuilder()).Build());
 
@@ -231,6 +235,8 @@ internal static class AccessOperator
         if (requireNoUsers)
         {
             db.Events.Add(new AuthEvent { Id = Guid.CreateVersion7(), OccurredAt = now, Action = "initial_admin.created", SubjectUserId = user.Id });
+            scope.ServiceProvider.GetRequiredService<IAuditRecorder>().Record(
+                new AuditEvent(AuditAction.InitialAdminCreated, AuditOutcome.Succeeded) { Target = AuditTarget.OfUser(user.Id) });
         }
 
         try
@@ -258,6 +264,8 @@ internal static class AccessOperator
         services.AddTenantScopedDbContext<AccessDbContext>(
             npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", AccessModule.Schema),
             options => options.UseSnakeCaseNamingConvention());
+        services.AddAuditModule(); // 運用者のコマンドの出来事も監査ログに残す（操作した者は system）
+        services.AddLogging();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
 }

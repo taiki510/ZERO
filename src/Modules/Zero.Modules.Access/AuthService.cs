@@ -4,6 +4,7 @@ using Npgsql;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
+using Zero.Modules.Audit;
 using Zero.Modules.Tenancy;
 
 namespace Zero.Modules.Access;
@@ -37,6 +38,7 @@ internal sealed partial class AuthService(
     ITenantContext tenantContext,
     ITenantDirectory tenantDirectory,
     TimeProvider clock,
+    IAuditRecorder audit,
     ILogger<AuthService> logger)
 {
     private const string LockUserSql = "SELECT 1 FROM access.user_account WHERE id = @id FOR UPDATE";
@@ -79,6 +81,7 @@ internal sealed partial class AuthService(
         {
             End(session, endReason, now);
             Record("session.expired", now, clientAddress, subject: session.UserId, session: session.Id);
+            Audit(AuditAction.SessionExpired, session.UserId);
             await SaveAndCommitAsync(cancellationToken);
             return null;
         }
@@ -114,6 +117,7 @@ internal sealed partial class AuthService(
             var now = clock.GetUtcNow();
             End(session, reason, now);
             Record(reason == "logout" ? "logout" : "session.expired", now, clientAddress, subject: session.UserId, session: session.Id);
+            Audit(reason == "logout" ? AuditAction.Logout : AuditAction.SessionExpired, session.UserId);
         }
 
         await SaveAndCommitAsync(cancellationToken);
@@ -148,6 +152,7 @@ internal sealed partial class AuthService(
         {
             PasswordPolicy.VerifyAgainstDummy(password);
             Record("login.failed", now, clientAddress);
+            Audit(AuditAction.LoginFailed, null, AuditOutcome.Failed); // 打たれた利用者IDは残さない（設計メモ 4節）
             await SaveAndCommitAsync(cancellationToken);
             LogLoginFailed(logger, tenantId.Value);
             return new LoginOutcome.Failed();
@@ -171,6 +176,7 @@ internal sealed partial class AuthService(
             {
                 // ロック中：正しくても通さず、回数も期限も動かさない（期限を延ばし続けて本人を締め出させない。NFR-005 の2）。
                 Record("login.failed", now, clientAddress, subject: user.Id);
+                Audit(AuditAction.LoginFailed, user.Id, AuditOutcome.Failed);
                 await SaveAndCommitAsync(cancellationToken);
                 LogLoginFailed(logger, tenantId.Value);
                 return new LoginOutcome.Failed();
@@ -179,6 +185,7 @@ internal sealed partial class AuthService(
             user.LockoutUntil = null;
             user.FailedCount = 0;
             Record("account.unlock", now, clientAddress, subject: user.Id); // NFR-005 の3
+            Audit(AuditAction.AccountLockoutExpired, user.Id);
         }
 
         var temporaryExpired = user.MustChangePassword && user.TemporaryUntil is { } temporaryUntil && temporaryUntil <= now;
@@ -187,7 +194,7 @@ internal sealed partial class AuthService(
 
         if (!passwordMatches || temporaryExpired || !codeMatches)
         {
-            RegisterFailure(user, policy, now, clientAddress);
+            RegisterFailure(user, policy, now, clientAddress, "login.failed", AuditAction.LoginFailed, AuditAction.AccountLockout);
             await SaveAndCommitAsync(cancellationToken);
             LogLoginFailed(logger, tenantId.Value);
             return new LoginOutcome.Failed();
@@ -204,6 +211,7 @@ internal sealed partial class AuthService(
         var session = new SessionRecord { Id = Guid.CreateVersion7(), UserId = user.Id, Kind = kind, CreatedAt = now, LastActivityAt = now };
         db.Sessions.Add(session);
         Record("login.succeeded", now, clientAddress, subject: user.Id, session: session.Id);
+        Audit(AuditAction.LoginSucceeded, user.Id);
         var (staff, roles) = await StaffOfAsync(user.Id, cancellationToken);
         await SaveAndCommitAsync(cancellationToken);
         LogLoginSucceeded(logger, tenantId.Value, user.Id.Value);
@@ -222,6 +230,7 @@ internal sealed partial class AuthService(
             var now = clock.GetUtcNow();
             session.LockedAt = now;
             Record("session.locked", now, clientAddress, subject: session.UserId, session: session.Id);
+            Audit(AuditAction.SessionLocked, session.UserId);
         }
 
         await SaveAndCommitAsync(cancellationToken);
@@ -258,6 +267,7 @@ internal sealed partial class AuthService(
                 // ロック中：ログインと同じく、正しくても通さず、回数も期限も動かさない（authentication.md 7.3節。コードレビュー推奨3）。
                 // 使用中のセッションは切らない。
                 Record("password.change_failed", now, clientAddress, subject: user.Id);
+                Audit(AuditAction.PasswordChangeFailed, user.Id, AuditOutcome.Failed);
                 await SaveAndCommitAsync(cancellationToken);
                 return (ChangePasswordResult.CurrentPasswordNotConfirmed, null);
             }
@@ -265,11 +275,12 @@ internal sealed partial class AuthService(
             user.LockoutUntil = null;
             user.FailedCount = 0;
             Record("account.unlock", now, clientAddress, subject: user.Id);
+            Audit(AuditAction.PasswordChangeLockoutExpired, user.Id);
         }
 
         if (!matches || (user.MustChangePassword && user.TemporaryUntil <= now))
         {
-            RegisterFailure(user, await AuthPolicy.ReadAsync(db, cancellationToken), now, clientAddress, "password.change_failed");
+            RegisterFailure(user, await AuthPolicy.ReadAsync(db, cancellationToken), now, clientAddress, "password.change_failed", AuditAction.PasswordChangeFailed, AuditAction.PasswordChangeLockout);
             await SaveAndCommitAsync(cancellationToken);
             return (ChangePasswordResult.CurrentPasswordNotConfirmed, null);
         }
@@ -294,6 +305,7 @@ internal sealed partial class AuthService(
         current.Kind = SessionKind.Full;
         current.LastActivityAt = now;
         Record("password.changed", now, clientAddress, subject: userId, session: sessionId);
+        Audit(AuditAction.PasswordChanged, userId);
         await SaveAndCommitAsync(cancellationToken);
         return (ChangePasswordResult.Changed, null);
     }
@@ -332,6 +344,7 @@ internal sealed partial class AuthService(
         {
             // 失敗のロックも解ける。誰が解いたかを追えるよう、操作した管理者を付けて残す（臨床安全レビューの推奨）。
             Record("account.unlock", now, clientAddress, subject: user.Id, actor: adminId);
+            Audit(AuditAction.AccountUnlock, adminId, target: user.Id);
         }
 
         user.LockoutUntil = null;
@@ -348,6 +361,7 @@ internal sealed partial class AuthService(
         db.PasswordResets.Add(reset);
         await db.SaveChangesAsync(cancellationToken); // 記録の行を先に入れてから、出来事がそれを指す（外部キー）
         Record("password.reset", now, clientAddress, subject: user.Id, actor: adminId, passwordReset: reset.Id);
+        Audit(AuditAction.PasswordReset, adminId, target: user.Id); // 本人確認の方法（自由記述）は access.password_reset にだけ残す
         await SaveAndCommitAsync(cancellationToken);
         return AdminCredentialResult<(string, DateTimeOffset)>.Done((temporary, expiresAt));
     }
@@ -385,6 +399,7 @@ internal sealed partial class AuthService(
         }
 
         Record(action, now, clientAddress, subject: user.Id, actor: adminId);
+        Audit(action == "second_factor.enrol" ? AuditAction.SecondFactorEnrol : AuditAction.SecondFactorReplace, adminId, target: user.Id);
         await SaveAndCommitAsync(cancellationToken);
         return AdminCredentialResult<(byte[], LoginId)>.Done((secret, user.LoginId));
     }
@@ -412,6 +427,7 @@ internal sealed partial class AuthService(
             }
 
             Record("second_factor.remove", now, clientAddress, subject: user.Id, actor: adminId);
+            Audit(AuditAction.SecondFactorRemove, adminId, target: user.Id);
         }
 
         await SaveAndCommitAsync(cancellationToken);
@@ -466,19 +482,32 @@ internal sealed partial class AuthService(
     private static bool TemporaryPasswordWasIssuedBy(UserAccount user, UserId adminId, DateTimeOffset now) =>
         user.MustChangePassword && user.TemporaryUntil > now && user.TemporaryIssuedBy == adminId;
 
-    /// <summary>失敗を1回数え、設定の回数に達したらロックする（NFR-005 の1・3）。</summary>
-    private void RegisterFailure(UserAccount user, AuthPolicy policy, DateTimeOffset now, string? clientAddress, string action = "login.failed")
+    /// <summary>
+    /// 失敗を1回数え、設定の回数に達したらロックする（NFR-005 の1・3）。監査ログには、ログインなら auth の連鎖、パスワードの変更（認証後）なら
+    /// audit の連鎖の種類で残す（1つのトランザクションに両方の連鎖を積まない。audit-integrity-chain.md 4節）。
+    /// </summary>
+    private void RegisterFailure(UserAccount user, AuthPolicy policy, DateTimeOffset now, string? clientAddress, string action, AuditAction failure, AuditAction lockout)
     {
         user.FailedCount++;
         Record(action, now, clientAddress, subject: user.Id);
+        Audit(failure, user.Id, AuditOutcome.Failed);
         if (user.FailedCount >= policy.LockoutFailureCount)
         {
             user.LockoutUntil = now + policy.LockoutDuration;
             user.FailedCount = 0;
             Record("account.lockout", now, clientAddress, subject: user.Id);
+            Audit(lockout, user.Id);
             LogLockedOut(logger, user.Id.Value);
         }
     }
+
+    /// <summary>
+    /// 監査ログ（#86）に積む。<paramref name="actor"/> は操作した利用者（本人の出来事なら本人、管理者の操作なら管理者）。
+    /// 認証の前後で業務画面に進めるセッションがないことがあるので、Access が入れる（いまの利用者がいれば同じ値でなければ監査の側が拒む）。
+    /// 中身（本人確認の方法・秘密の鍵・パスワード・打たれた利用者ID）は入れない。access.auth_event には、これまでどおり詳しい記録を残す。
+    /// </summary>
+    private void Audit(AuditAction action, UserId? actor, AuditOutcome outcome = AuditOutcome.Succeeded, UserId? target = null) =>
+        audit.Record(new AuditEvent(action, outcome) { Actor = actor, Target = target is { } t ? AuditTarget.OfUser(t) : null });
 
     private static void End(SessionRecord session, string reason, DateTimeOffset now)
     {

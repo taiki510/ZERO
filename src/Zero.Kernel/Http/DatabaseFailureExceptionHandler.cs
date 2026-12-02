@@ -1,0 +1,91 @@
+using System.Diagnostics;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Zero.Kernel.Data;
+
+namespace Zero.Kernel.Http;
+
+/// <summary>
+/// 応答の問題の種類（ProblemDetails の type）。画面はこの値で扱いを分ける（docs/specs/audit-integrity-chain.md 7節「画面の約束」）。
+/// </summary>
+public static class ProblemTypes
+{
+    /// <summary>一時的な障害（DBにつながらない、ロックの待ちが上限を超えたなど）。取り消し済みなので、同じ操作をし直してよい。</summary>
+    public const string TemporarilyUnavailable = "urn:zero:problem:temporarily-unavailable";
+
+    /// <summary>
+    /// コミットの結果が分からない。保存されたかもしれない。冪等キーのない操作は自動で再送せず、保存されたかを確かめてから操作し直す。
+    /// </summary>
+    public const string CommitOutcomeUnknown = "urn:zero:problem:commit-outcome-unknown";
+
+    /// <summary>不具合・設定の誤り（権限不足、制約の違反など）。繰り返しても直らない。</summary>
+    public const string InternalError = "urn:zero:problem:internal-error";
+}
+
+/// <summary>
+/// 要求の処理で出た例外を、決まった応答に変える（audit-integrity-chain.md 7節の表）。
+/// 本文は種類・題名・状態・追跡IDだけで、例外の文言・パス・要求の値を入れない（閲覧の失敗で患者情報や患者IDを返さない。NFR-016 の3・4）。
+/// アプリのログには、ASP.NET Core の例外の処理が例外の種類と文言を出す（Npgsql はDBの詳細（DETAIL）を既定で伏せる）。
+/// </summary>
+internal sealed class DatabaseFailureExceptionHandler : IExceptionHandler
+{
+    /// <summary>一時的な障害として扱う SQLSTATE（PostgreSQL 17 付録A）。</summary>
+    private static readonly HashSet<string> TransientStates = new(StringComparer.Ordinal)
+    {
+        PostgresErrorCodes.LockNotAvailable, // 55P03：lock_timeout
+        PostgresErrorCodes.QueryCanceled, // 57014
+        PostgresErrorCodes.SerializationFailure, // 40001
+        PostgresErrorCodes.DeadlockDetected, // 40P01
+        PostgresErrorCodes.AdminShutdown, // 57P01
+        PostgresErrorCodes.CrashShutdown, // 57P02
+        PostgresErrorCodes.CannotConnectNow, // 57P03
+        PostgresErrorCodes.TooManyConnections, // 53300
+    };
+
+    public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        if (exception is BadHttpRequestException)
+        {
+            return false; // 要求の形の誤り（本文が大きすぎるなど）は、ASP.NET Core の既定の扱いに任せる
+        }
+
+        var (status, type, title) = Classify(exception);
+        httpContext.Response.StatusCode = status;
+        await httpContext.Response.WriteAsJsonAsync(
+            new
+            {
+                type,
+                title,
+                status,
+                traceId = Activity.Current?.Id ?? httpContext.TraceIdentifier,
+            },
+            options: null,
+            contentType: "application/problem+json",
+            cancellationToken: cancellationToken);
+        return true;
+    }
+
+    internal static (int Status, string Type, string Title) Classify(Exception exception)
+    {
+        if (exception is CommitOutcomeUnknownException)
+        {
+            return (StatusCodes.Status503ServiceUnavailable, ProblemTypes.CommitOutcomeUnknown,
+                "保存されたかどうか分かりません。同じ操作をする前に、保存されたかを確かめてください。");
+        }
+
+        var root = exception is DbUpdateException { InnerException: { } inner } ? inner : exception;
+        var transient = root switch
+        {
+            PostgresException postgres => TransientStates.Contains(postgres.SqlState) || postgres.SqlState.StartsWith("08", StringComparison.Ordinal),
+            NpgsqlException => true, // サーバーの応答でない失敗（つながらない、接続が切れた、時間切れ）
+            TimeoutException => true,
+            _ => false,
+        };
+        return transient
+            ? (StatusCodes.Status503ServiceUnavailable, ProblemTypes.TemporarilyUnavailable, "一時的に処理できませんでした。少し待ってから、もう一度操作してください（保存されていません）。")
+            : (StatusCodes.Status500InternalServerError, ProblemTypes.InternalError, "処理できませんでした。管理者に連絡してください。");
+    }
+}

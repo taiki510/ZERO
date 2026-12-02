@@ -18,9 +18,10 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- 依存の向き（docs/specs/m2-modules.md 3節）：Access → Kernel, Audit, Tenancy。Audit はまだない（#86）。 -->
+  <!-- 依存の向き（docs/specs/m2-modules.md 3節）：Access → Kernel, Audit, Tenancy。 -->
   <ItemGroup>
     <ProjectReference Include="..\..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Audit\Zero.Modules.Audit.csproj" />
     <ProjectReference Include="..\Zero.Modules.Tenancy\Zero.Modules.Tenancy.csproj" />
   </ItemGroup>
 

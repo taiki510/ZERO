@@ -4,11 +4,16 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
+using Zero.Modules.Audit;
 
 namespace Zero.Api.Tests.Audit;
 
@@ -21,13 +26,9 @@ namespace Zero.Api.Tests.Audit;
 // 表の名前と列は設計メモ 3.1・3.3 のとおり（実在する前提で SQL を直接書く）。ハッシュ値の並べ方は設計メモ 3.2 を、実装とは別に
 // ReferenceChain に書き写した（実装の部品は呼ばない）。
 // 架空のデータだけを使う（試験 太郎、kakuu-01 など）。乱数は使わず、同じデータが毎回作れる。
-
-/// <summary>実装前の受入試験の印（Trait の名前と値）。PM の指示で CI の対象から外す。実装が入ったら、印を外す。</summary>
-public static class PendingMark
-{
-    public const string Status = "Status";
-    public const string Value = "Pending";
-}
+// 実装担当（#86）が埋めたこと：入れ物の値は仮定のまま実装した（Logout の符号だけ session.logout に変えた）。接ぎ目は下の
+// MapAuditProbes・RegisterAppointmentAsync・CallWriteProbeWithDisconnectAfterCommitAsync で、監査のモジュールの公開の型
+// （IAuditRecorder・IPatientAccessAudit・IUnitOfWork）だけを使い、患者・受付のモジュールの代わりをする。
 
 /// <summary>検索・検証・出力のAPIの形（仮定。T-14 の実装で確定したら、ここだけを直す）。</summary>
 public static class AuditApi
@@ -73,7 +74,7 @@ public static class AuditActions
     // 認証の出来事（#83 の access.auth_event の符号をそのまま引き継ぐ前提）
     public const string LoginSucceeded = "login.succeeded";
     public const string LoginFailed = "login.failed";
-    public const string Logout = "logout";
+    public const string Logout = "session.logout"; // #86 で決めた符号（access.auth_event の logout とは別。設計メモ 12節）
     public const string PasswordReset = "password.reset";
     public const string SecondFactorEnrol = "second_factor.enrol";
     public const string SecondFactorReplace = "second_factor.replace";
@@ -193,12 +194,37 @@ public abstract class AuditTestBase : AuthzTestBase
     /// <summary>監査を使う探り口をテストのホストに足す試験だけが true にする。</summary>
     protected virtual bool UsesAuditProbes => false;
 
+    /// <summary>その日に受付がある患者（医療機関・患者・日）。受付のモジュールの代わり。</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid Tenant, Guid Patient, DateOnly Day), bool> _appointments = new();
+
     protected override void ConfigureHost(IWebHostBuilder builder)
     {
         base.ConfigureHost(builder);
         if (UsesAuditProbes)
         {
-            builder.ConfigureServices(services => services.AddSingleton<IStartupFilter>(new AuditProbeFilter(this)));
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<IStartupFilter>(new AuditProbeFilter(this));
+                services.AddSingleton<Zero.Kernel.Data.TransactionCommitter, DisconnectAfterCommit>();
+            });
+        }
+    }
+
+    /// <summary>
+    /// COMMIT を送って成功した直後に、接続が切れたときと同じ例外（サーバーの応答でない NpgsqlException）を出す差し替え。
+    /// 探り口が <see cref="Armed"/> を立てた要求のコミットだけに効く（ほかの要求・セッションの確認のコミットには効かない）。
+    /// </summary>
+    private sealed class DisconnectAfterCommit : Zero.Kernel.Data.TransactionCommitter
+    {
+        public static readonly AsyncLocal<bool> Armed = new();
+
+        public override async Task CommitAsync(NpgsqlTransaction transaction, CancellationToken cancellationToken)
+        {
+            await base.CommitAsync(transaction, cancellationToken);
+            if (Armed.Value)
+            {
+                throw new NpgsqlException("試験：COMMIT の後に接続が切れた", new IOException("接続が切れた（試験）"));
+            }
         }
     }
 
@@ -211,7 +237,7 @@ public abstract class AuditTestBase : AuthzTestBase
         };
     }
 
-    // ---- 接ぎ目（#86 の実装で埋める。埋めるまでは Pending の印の試験だけが使う） ----
+    // ---- 接ぎ目（#86 の実装で埋めた） ----
 
     /// <summary>
     /// 監査を使う探り口を足す。実装の IAuditRecorder（設計メモ 5節）を使い、作業の単位のコミットの後に応答する形で作る。
@@ -222,16 +248,86 @@ public abstract class AuditTestBase : AuthzTestBase
     ///    （受付は接ぎ目 RegisterAppointmentAsync が作る）、記録に失敗したら本文に患者情報を入れない。成功したら本文に
     ///    <see cref="FictionalPatientNameForView"/> を含める。
     /// </summary>
-    protected virtual void MapAuditProbes(IEndpointRouteBuilder endpoints) =>
-        throw new NotImplementedException("接ぎ目 MapAuditProbes：#86 の実装で、監査を使う探り口を足す");
+    protected virtual void MapAuditProbes(IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapPost("/api/test-audit/write/{action}", (string action, System.Text.Json.JsonElement body, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+            WriteProbeAsync(action, body, unitOfWork, recorder, disconnectAfterCommit: false, ct));
+        endpoints.MapPost("/api/test-audit/write-disconnect/{action}", (string action, System.Text.Json.JsonElement body, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+            WriteProbeAsync(action, body, unitOfWork, recorder, disconnectAfterCommit: true, ct));
+        endpoints.MapGet("/api/test-audit/view/{patientId}", ViewProbeAsync);
+    }
+
+    /// <summary>業務の書き込みの代わり。監査の依頼を積んで、作業の単位をコミットしてから応答する。</summary>
+    private static async Task<IResult> WriteProbeAsync(string action, System.Text.Json.JsonElement body, IUnitOfWork unitOfWork, IAuditRecorder recorder, bool disconnectAfterCommit, CancellationToken ct)
+    {
+        if (AuditAction.Find(action) is not { } auditAction)
+        {
+            return Results.NotFound();
+        }
+
+        string? Text(string name) => body.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : null;
+        if (!PatientId.TryParse(Text("patientId"), out var patient))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["patientId"] = ["患者IDが要ります。"] });
+        }
+
+        OutputPurpose? purpose = null;
+        if (!string.IsNullOrEmpty(Text("purpose")))
+        {
+            if (!OutputPurpose.TryParse(Text("purpose"), out var parsed))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["purpose"] = ["出力の目的は一覧から選んでください。"] });
+            }
+
+            purpose = parsed;
+        }
+
+        if (auditAction.RequiresPurpose && purpose is null)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["purpose"] = ["出力の目的を選んでください。"] });
+        }
+
+        var target = Guid.TryParse(Text("targetId"), out var targetId) && targetId != Guid.Empty ? AuditTarget.OfRecord(new AuditTargetId(targetId)) : null;
+        await unitOfWork.BeginAsync(ct);
+        recorder.Record(new AuditEvent(auditAction, AuditOutcome.Succeeded) { Patient = patient, Target = target, Purpose = purpose });
+        DisconnectAfterCommit.Armed.Value = disconnectAfterCommit;
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new { saved = true });
+    }
+
+    /// <summary>患者を開く API の代わり。受付の有無を渡して監査の判断を受け、コミットに成功してから患者情報（架空）を返す。</summary>
+    private async Task<IResult> ViewProbeAsync(string patientId, string? accessReason, IUnitOfWork unitOfWork, ITenantContext tenant, IPatientAccessAudit access, CancellationToken ct)
+    {
+        if (!PatientId.TryParse(patientId, out var patient))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["patientId"] = ["患者IDの形式が正しくありません。"] });
+        }
+
+        await unitOfWork.BeginAsync(ct);
+        var hasAppointment = _appointments.ContainsKey((tenant.Required.Value, patient.Value, DateOnly.FromDateTime(DateTime.UtcNow)));
+        switch (await access.OpenAsync(patient, hasAppointment, accessReason, ct))
+        {
+            case PatientOpenDecision.InvalidReason:
+                return Results.Problem(title: "開く理由は一覧から選んでください。", statusCode: StatusCodes.Status400BadRequest);
+            case PatientOpenDecision.ReasonRequired:
+                return Results.Problem(title: "受付のない患者を開くには、理由を選んでください。", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var view = new { name = FictionalPatientNameForView }; // 患者情報を読む（架空）。応答はコミットの後に返す
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(view);
+    }
 
     /// <summary>その日に受付がある患者を作る（受付のモジュールはまだ無い。REQ-702 の1・2）。</summary>
-    protected virtual Task RegisterAppointmentAsync(TestTenant tenant, Guid patientId, DateOnly day) =>
-        throw new NotImplementedException("接ぎ目 RegisterAppointmentAsync：受付の記録を作る手段を #86 の実装で決める");
+    protected virtual Task RegisterAppointmentAsync(TestTenant tenant, Guid patientId, DateOnly day)
+    {
+        _appointments[(tenant.Id, patientId, day)] = true;
+        return Task.CompletedTask;
+    }
 
     /// <summary>作業の単位のコミットの直後に接続の切断を起こす差し替えを入れて、書き込みの探り口を呼ぶ（設計メモ 8.2 の Commit_outcome_unknown）。</summary>
     protected virtual Task<HttpResponseMessage> CallWriteProbeWithDisconnectAfterCommitAsync(Browser browser, string action, object body) =>
-        throw new NotImplementedException("接ぎ目 CallWriteProbeWithDisconnectAfterCommitAsync：コミット直後の切断を起こす差し替え");
+        browser.PostAsync($"/api/test-audit/write-disconnect/{action}", body);
 
     // ---- DB の直接の読み書き ----
 
@@ -245,9 +341,7 @@ public abstract class AuditTestBase : AuthzTestBase
     protected async Task ExecuteAdminAsync(string sql, params (string Name, object Value)[] parameters)
     {
         await using var connection = await OpenAdminAsync();
-#pragma warning disable CA2100 // SQL は呼び出し側の定数だけ。値はパラメータで渡す
-        await using var command = new NpgsqlCommand(sql, connection);
-#pragma warning restore CA2100
+        await using var command = new NpgsqlCommand(sql, connection); // SQL は呼び出し側の定数だけ。値はパラメータで渡す
         foreach (var (name, value) in parameters)
         {
             command.Parameters.AddWithValue(name, value);
@@ -259,16 +353,20 @@ public abstract class AuditTestBase : AuthzTestBase
     protected async Task<T?> ScalarAdminAsync<T>(string sql, params (string Name, object Value)[] parameters)
     {
         await using var connection = await OpenAdminAsync();
-#pragma warning disable CA2100 // SQL は呼び出し側の定数だけ。値はパラメータで渡す
-        await using var command = new NpgsqlCommand(sql, connection);
-#pragma warning restore CA2100
+        await using var command = new NpgsqlCommand(sql, connection); // SQL は呼び出し側の定数だけ。値はパラメータで渡す
         foreach (var (name, value) in parameters)
         {
             command.Parameters.AddWithValue(name, value);
         }
 
         var result = await command.ExecuteScalarAsync(Ct);
-        return result is null or DBNull ? default : (T)result;
+        // Npgsql は timestamptz を DateTime（協定世界時）で返す。DateTimeOffset を求められたら、そのまま時差0で包む
+        return result switch
+        {
+            null or DBNull => default,
+            DateTime utc when typeof(T) == typeof(DateTimeOffset) => (T)(object)new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)),
+            _ => (T)result,
+        };
     }
 
     /// <summary>利用者IDの文字列（ログインID）から、利用者のID（uuid）を引く。</summary>

@@ -5,12 +5,11 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Audit;
 
 /// <summary>
-/// NFR-017 の3・4（改ざんの検出と (a) の限界）と、設計メモ 8.1・8.3・8.4。実装前の受入試験（Status=Pending）。
+/// NFR-017 の3・4（改ざんの検出と (a) の限界）と、設計メモ 8.1・8.3・8.4。実装より先に qa が書いた受入試験（PR #140）。#86 の実装で Pending の印を外した。
 /// 前準備は設計メモ 8.1 のとおり：医療機関Aの audit の連鎖に5件、5番の時点で要約値を1つ。医療機関Bは記録なし。
 /// 記録の準備と壊し方は、実装を通さずにDBへ直接行う（記録のハッシュ値は ReferenceChain で計算）。検証は実装のAPIを呼び、
 /// 異常の一覧と「一致」で照合する。
 /// </summary>
-[Trait(PendingMark.Status, PendingMark.Value)]
 public sealed class AuditChainIntegrityTests : AuditTestBase
 {
     private async Task<(TestTenant A, TestTenant B, Browser AdminA, IReadOnlyList<StoredEntry> Chain)> PrepareAsync()
