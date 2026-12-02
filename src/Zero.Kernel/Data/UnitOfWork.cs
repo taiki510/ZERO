@@ -28,7 +28,10 @@ public interface IUnitOfWork
     /// </summary>
     long TransactionNumber { get; }
 
-    /// <summary>接続を開き、トランザクションを始めて、いまの医療機関を設定する。すでに開いていれば何もしない。</summary>
+    /// <summary>
+    /// 接続を開き、トランザクションを始めて、いまの医療機関を設定する。すでに開いていれば何もしない。
+    /// 接続はトランザクションの間だけ持ち、コミット・取り消しで接続のプールに返す（#147）。
+    /// </summary>
     Task BeginAsync(CancellationToken cancellationToken);
 
     /// <summary>コミットの直前に行う処理を登録する（監査の記録など）。</summary>
@@ -349,6 +352,10 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
 
         _transaction = null;
         _beforeCommit.Clear();
+
+        // トランザクションの外では接続を持たない（プールに返す）。次の BeginAsync がまた開く。要求の中で重い処理（パスワードの照合など）を
+        // トランザクションの間に挟んでも、その間は接続の枠を使わない（docs/specs/tenant-isolation.md 3.2節、#147）。
+        await _connection.CloseAsync();
     }
 
     private void DiscardTracked()

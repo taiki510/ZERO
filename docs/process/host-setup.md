@@ -96,7 +96,7 @@ read -rsp "トークン: " t && (umask 077 && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s
 cd ~/ZERO && (. scripts/host/load-env.sh && zero_claude claude)
 ```
 
-`zero_claude` は、トークンを環境変数ではなくパイプから Claude に渡す（環境変数で渡すと、Claude が動かすコマンドから `/proc` 経由で読めるため。ADR-0018）。
+`zero_claude` は、トークンを環境変数ではなくパイプから Claude に渡す（環境変数で渡すと、Claude が動かすコマンドから `/proc` 経由で読めるため。ADR-0020）。
 
 トークンを読み込まずに開くとログインを求められ、そこで `/login` すると、トークンとは別の長く使える資格情報が `~/.claude/.credentials.json` に増えてしまう。
 
@@ -230,6 +230,6 @@ PMから独立して、開発が方針どおりに進んでいるかを1日1回�
 - `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。1サイクルの消費が上限の余裕（5時間枠25%、週間枠10%）を超えていたら、上限の既定値の見直しをPMに提案する
 - ディスクの使用量（`docker system df`。溜まっていたら `docker system prune`）
 - GitHub のトークンと Claude のトークンの有効期限
-- Claude のトークンが、どのプロセスの環境にも入っていないか（`for p in $(pgrep -u "$USER"); do tr '\0' '\n' </proc/$p/environ 2>/dev/null | grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' && echo "$p $(cat /proc/$p/comm)"; done`。何も出なければよい。出たら、そのプロセスの起動の仕方を見直す。ADR-0018）
-- Claude Code を更新した後に連続運転が止まった（PMが起動しない、ログインに失敗する）ときは、まず `zero_claude` が使う `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` を疑う。公式の環境変数の一覧にない名前で、更新でなくなりうる（なくなっても、トークンが渡らず起動しないだけで、漏れる側には倒れない。ADR-0018）。対話で `(. scripts/host/load-env.sh && zero_claude claude -p "ok")` が通るかで確かめる
+- Claude のトークンが、どのプロセスの環境にも入っていないか（`for p in $(pgrep -u "$USER"); do tr '\0' '\n' </proc/$p/environ 2>/dev/null | grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' && echo "$p $(cat /proc/$p/comm)"; done`。何も出なければよい。出たら、そのプロセスの起動の仕方を見直す。ADR-0020）
+- Claude Code を更新した後に連続運転が止まった（PMが起動しない、ログインに失敗する）ときは、まず `zero_claude` が使う `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` を疑う。公式の環境変数の一覧にない名前で、更新でなくなりうる（なくなっても、トークンが渡らず起動しないだけで、漏れる側には倒れない。ADR-0020）。対話で `(. scripts/host/load-env.sh && zero_claude claude -p "ok")` が通るかで確かめる
 - VMware Workstation Pro が最新か（Windows 側の作業なのでオーナーが確かめる。PMは月に1回、週次報告で確認を促す）。仮想マシンを境界にしている以上、仮想化ソフトの更新も守りの一部になる

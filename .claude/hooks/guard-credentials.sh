@@ -17,7 +17,7 @@
 #     （git は既定で伏せるが、これを false にすると、資格情報の補助から得た GitHub のトークンが記録に出る）
 # 書き方を変えた回り道（変数に分けた名前、eval、base64 で隠した文字列など）までは見ない。そこは、zero_claude で
 # Claude のトークンを環境変数に入れないこと（どのプロセスの環境にも入らない）と、auto モードの判定に任せる
-# （ADR-0018。CLAUDE_CODE_SUBPROCESS_ENV_SCRUB と砂場は採っておらず、オーナーの判断待ち）。
+# （ADR-0020。CLAUDE_CODE_SUBPROCESS_ENV_SCRUB と砂場は採っておらず、オーナーの判断待ち）。
 set -uo pipefail
 
 input="$(cat)"

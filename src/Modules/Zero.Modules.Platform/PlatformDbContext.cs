@@ -1,5 +1,6 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
+using Npgsql;
 
 namespace Zero.Modules.Platform;
 
@@ -10,6 +11,12 @@ internal sealed class PlatformDbContext(DbContextOptions<PlatformDbContext> opti
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", PlatformModule.Schema))
+            .UseSnakeCaseNamingConvention();
+
+    /// <summary>アプリの要求の範囲で使う形。接続はアプリ全体で共有する接続プール（Kernel の NpgsqlDataSource）から取る（#147）。</summary>
+    internal static void Configure(DbContextOptionsBuilder options, NpgsqlDataSource dataSource) =>
+        options
+            .UseNpgsql(dataSource, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", PlatformModule.Schema))
             .UseSnakeCaseNamingConvention();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
