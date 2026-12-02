@@ -16,10 +16,16 @@ export ZT_FAKE_DIR="$F"
 export PATH="$T/bin:$PATH"
 
 # 偽の gh：pr view <番号> → $F/view-<番号>.json（なければ $F/view.json）、issue view → $F/issue-labels.txt、
-# run list → $F/runs.json。$F/view.fail・$F/runs.fail があれば失敗し、$F/view.slow があれば応答しない
+# run list → $F/runs.json、api --paginate repos/o/r/issues/<番号>/events?… → $F/events-<番号>.json（なければ失敗）。
+# $F/view.fail・$F/runs.fail があれば失敗し、$F/view.slow があれば応答しない
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 F="$ZT_FAKE_DIR"
+if [[ "$1" == api ]]; then
+  [[ "$2" == --paginate && "$3" =~ ^repos/o/r/issues/([0-9]+)/events\?per_page=100$ ]] || { echo "偽の gh が知らない呼び出し: $*" >&2; exit 1; }
+  [[ -f "$F/events-${BASH_REMATCH[1]}.json" ]] || exit 1
+  exec cat "$F/events-${BASH_REMATCH[1]}.json"
+fi
 case "$1 $2" in
   "pr view")    [[ -f "$F/view.fail" ]] && exit 1; [[ -f "$F/view.slow" ]] && exec sleep 30
                 if [[ -f "$F/view-$3.json" ]]; then cat "$F/view-$3.json"; else cat "$F/view.json"; fi ;;
@@ -67,6 +73,7 @@ view() {
     (env.COMMITS // "" | if . == "" then [{oid: $h0, committedDate: $ct}] else fromjson end) as $commits
     | ($f | split(",") | map({path: .})) as $files
     | {
+    url: "https://github.com/o/r/pull/7",
     author: {login: $author, is_bot: ($author | test("dependabot"))},
     labels: ($l | split(",") | map(select(. != "")) | map({name: .})),
     files: $files, changedFiles: (env.CHANGED // "" | if . == "" then ($files | length) else tonumber end),
@@ -182,8 +189,42 @@ export ZERO_GIT_DIR="$T/nogit"
 
 view "docs/vision/README.md" "" "$(rv "$AFTER" 設計 承認)"
 WANT="owner-approved ラベルがない" expect 1 "方針の文書に触るPRは、owner-approved がなければ取り込めない" check
+
+# owner-approved を付けたアカウント（#141）。ev <アカウント> <時刻> [ラベル] [イベント]：イベント1件の JSON
+ev() { jq -nc --arg a "$1" --arg t "$2" --arg l "${3:-owner-approved}" --arg e "${4:-labeled}" \
+         '{event: $e, actor: {login: $a}, created_at: $t, label: {name: $l}}'; }
+# events <番号> <1ページ目の配列> [2ページ目の配列 ...]：gh api --paginate と同じく、ページの配列を続けて書く
+events() { local n="$1"; shift; printf '%s\n' "$@" >"$F/events-$n.json"; }
+OWN="2026-12-02T03:00:00Z"   # オーナーが付けた時刻（切り替えの後）
 view "docs/vision/README.md" "owner-approved" "$(rv "$AFTER" 設計 承認)"
-expect 0 "方針の文書に触るPRは、owner-approved と承認があれば取り込める" check
+events 7 "[$(ev taiki510-agent 2026-12-02T01:00:00Z risk:B),$(ev taiki510 "$OWN")]"
+WANT="#7 に taiki510 が付けた" expect 0 "方針の文書に触るPRは、taiki510 が付けた owner-approved と承認があれば取り込める" check
+events 7 "[$(ev taiki510-agent "$OWN")]"
+WANT="付けたのが taiki510-agent" expect 1 "taiki510 以外（taiki510-agent）が付けた owner-approved は、ないものとして取り込めない" check
+events 7 "[$(ev taiki510 "$OWN"),$(ev taiki510 "$OWN" owner-approved unlabeled)]" "[$(ev taiki510-agent 2026-12-02T04:00:00Z)]"
+WANT="付けたのが taiki510-agent" expect 1 "オーナーが付けた後に外され、別のアカウントが付け直したもの（2ページ目）は、ないものとして取り込めない" check
+events 7 "[$(ev taiki510-agent 2026-12-02T04:00:00Z)]" "[$(ev taiki510 2026-12-02T05:00:00Z)]"
+expect 0 "最後に付けたのが taiki510 なら（2ページ目にあっても）取り込める" check
+events 7 "[$(ev taiki510 2026-12-02T02:05:00Z)]"
+WANT="同じアカウントで書いていた時期" expect 1 "切り替え（2026-12-02T02:10Z）より前に taiki510 で付いたものは、エージェントの付与と区別できないので取り込めない" check
+events 7 "[$(ev taiki510 "$OWN" gate-change-approved)]"
+WANT="付けた記録がイベントにない" expect 1 "ラベルはあるが、owner-approved を付けたイベントがなければ取り込めない" check
+events 7 "[$(ev taiki510 not-a-time)]"
+WANT="付けた時刻を読めない" expect 1 "付けた時刻の形が読めなければ取り込めない" check
+rm -f "$F/events-7.json"
+WANT="#7 のイベントを読めません" expect 3 "イベントを取得できなければ「確かめられない」" check
+events 7 '{"message":"Not Found"}'
+WANT="イベントの形が想定と違います" expect 3 "イベントの形が配列でなければ「確かめられない」" check
+: >"$F/events-7.json"
+WANT="イベントの形が想定と違います" expect 3 "イベントが空の応答なら「確かめられない」" check
+echo "owner-approved" >"$F/issue-labels.txt"
+ISSUE=9 view "docs/vision/README.md" "owner-approved" "$(rv "$AFTER" 設計 承認)"
+events 7 "[$(ev taiki510-agent "$OWN")]"
+events 9 "[$(ev taiki510 "$OWN")]"
+WANT="#9 に taiki510 が付けた" expect 0 "PRが閉じるIssueに taiki510 が付けた owner-approved でも取り込める" check
+events 9 "[$(ev taiki510-agent "$OWN")]"
+WANT="#7：付けたのが taiki510-agent（$OWN）、#9：付けたのが taiki510-agent" expect 1 "PRとIssueのどちらも taiki510 以外が付けたなら取り込めない" check
+: >"$F/issue-labels.txt"; rm -f "$F/events-7.json" "$F/events-9.json"
 
 view "docs/research/x.md" ""
 WANT="どの役割の承認もない" expect 1 "調査報告のPRは、どの役割の承認もなければ取り込めない" check
