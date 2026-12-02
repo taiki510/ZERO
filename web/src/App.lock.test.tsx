@@ -24,6 +24,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// 業務画面を出し、表示直後の副作用（操作の監視と自動ロックのタイマーの開始。shell/useIdleTimer.ts）が
+// 終わるまで待つ。画面が出た直後はまだ監視を始めていないことがあり、負荷が高いと、その間に送った操作が
+// 取りこぼされて試験が不安定に落ちる（#128、#130）。操作を送る前に必ずこれを使う。
+async function renderActive() {
+  render(<App />)
+  await screen.findByRole('region', { name: '開いている患者' })
+  await act(async () => {})
+}
+
 describe('#93 NFR-012 の画面側（補足）', () => {
   it('ロック画面で「別の利用者でログインする」を選ぶと、前の利用者の業務画面を出さずにログイン画面になる（NFR-012 の3）', async () => {
     vi.stubGlobal(
@@ -37,8 +46,7 @@ describe('#93 NFR-012 の画面側（補足）', () => {
         return new Response('', { status: 404 })
       }),
     )
-    render(<App />)
-    await screen.findByRole('region', { name: '開いている患者' })
+    await renderActive()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(session.idleTimeoutSeconds * 1000 + 1000)
     })
@@ -154,8 +162,7 @@ describe('#93 NFR-012 の画面側（補足）', () => {
         return new Response('', { status: 404 })
       }),
     )
-    render(<App />)
-    await screen.findByRole('region', { name: '開いている患者' })
+    await renderActive()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(session.idleTimeoutSeconds * 1000 + 1000)
     })
@@ -191,8 +198,7 @@ describe('#93 NFR-012 の画面側（補足）', () => {
         return new Response('', { status: 404 })
       }),
     )
-    render(<App />)
-    await screen.findByRole('region', { name: '開いている患者' })
+    await renderActive()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(session.idleTimeoutSeconds * 1000 + 1000)
     })
@@ -218,8 +224,7 @@ describe('#93 NFR-012 の1 自動ロックの時計（最後の操作の時刻�
 
   it('端末のスリープなどでタイマーが動かないまま時間が過ぎても、タブが見えるようになった時点でロックする', async () => {
     stubActiveSession()
-    render(<App />)
-    await screen.findByRole('region', { name: '開いている患者' })
+    await renderActive()
 
     // タイマーを動かさずに時刻だけ進める（スリープ中はタイマーが進まない環境を模す）。
     vi.setSystemTime(Date.now() + session.idleTimeoutSeconds * 1000 + 1000)
@@ -233,8 +238,7 @@ describe('#93 NFR-012 の1 自動ロックの時計（最後の操作の時刻�
 
   it('時間が過ぎた後の最初の操作（スリープから戻ったときのマウスの動き）で数え直さず、ロックする', async () => {
     stubActiveSession()
-    render(<App />)
-    await screen.findByRole('region', { name: '開いている患者' })
+    await renderActive()
 
     vi.setSystemTime(Date.now() + session.idleTimeoutSeconds * 1000 + 1000)
     act(() => {
@@ -247,8 +251,7 @@ describe('#93 NFR-012 の1 自動ロックの時計（最後の操作の時刻�
 
   it('時間の内に操作があれば、ロックしない', async () => {
     stubActiveSession()
-    render(<App />)
-    await screen.findByRole('region', { name: '開いている患者' })
+    await renderActive()
 
     vi.setSystemTime(Date.now() + (session.idleTimeoutSeconds - 10) * 1000)
     act(() => {
