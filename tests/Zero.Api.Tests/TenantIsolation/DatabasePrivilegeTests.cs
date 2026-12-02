@@ -249,6 +249,21 @@ public sealed class DatabasePrivilegeTests(ZeroApiFactory factory) : IClassFixtu
 
     [Fact]
     [Trait("Req", "NFR-017-1")]
+    public async Task NFR017_1_rule_check_reports_a_character_name_the_rules_do_not_know()
+    {
+        // 崩さない正しいDB。性格の名前を書き損じると（audt）、与えない権限が分からないので違反にする（閉じた側に倒す）。
+        var (db, admin) = await BrokenDatabaseAsync("SELECT 1");
+        await using (db)
+        await using (admin)
+        {
+            var characters = new Dictionary<string, string[]> { ["access.session"] = ["audt"] };
+            var found = await RuleViolationsAsync(admin, characters);
+            Assert.Equal(["access.session：規則にない性格 audt"], found);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-017-1")]
     public async Task NFR017_1_rule_check_stacks_the_prohibitions_of_every_character_of_one_table()
     {
         var (db, admin) = await BrokenDatabaseAsync("GRANT DELETE ON access.session TO zero_app");

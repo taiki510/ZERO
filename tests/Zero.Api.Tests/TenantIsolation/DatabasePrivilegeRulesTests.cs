@@ -6,7 +6,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 
 /// <summary>
 /// 受入試験（#113）。<c>DatabasePrivilegeRules</c>（性格ごとの規則のファイル。ADR-0013「試験の形」）を確かめる。
-/// 関門の一覧への掲載（最後の試験）は T-02c（基盤担当、別のPR）で満たすので、それまで <c>Status=Pending</c> を付けて残す。
+/// 規則のファイルは関門の一覧（scripts/protected-paths.regex）に載っていて、最後の試験がそれを確かめる（T-02c）。
 /// 規則の型は反射で読む（実装の前に書いた試験の名残。形が変われば落ちる）。期待する形：
 /// <c>tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs</c> に
 /// <c>internal static class DatabasePrivilegeRules</c>（名前空間 <c>Zero.Api.Tests.TenantIsolation</c>）、
@@ -99,9 +99,8 @@ public sealed class DatabasePrivilegeRulesTests(ZeroApiFactory factory) : IClass
         Assert.Empty(await ForeignKeyViolationsAsync(admin, characters));
     }
 
-    /// <summary>T-02c の受入条件1：規則のファイルは関門の一覧に入り、権限の一覧のファイルは入らない（#107 の決定には依らない部分）。</summary>
+    /// <summary>T-02c の受入条件1：規則のファイルは関門の一覧に入り、権限の一覧のファイルと調べ方のファイルは入らない。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-017-1")]
     public void NFR017_1_protected_paths_list_the_rules_file_and_not_the_manifest_file()
     {

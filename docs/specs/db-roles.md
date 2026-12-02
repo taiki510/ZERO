@@ -182,7 +182,7 @@ WHERE <対象のスキーマ>
 
 - 目的：ADR-0013 の役割・初期化・移行・起動時の確かめを実装し、すべての結合テストを実行用の利用者で動かす。
 - 済んだもの（#82・PR #104）：
-  1. `--bootstrap-db` が ADR-0013「初期化」のとおり（手順は 3.2）ロール・所属・DB単位の権限を作る。余分な所属を取り除き、パスワードがなければ NOLOGIN にする。DBの所有者が ADR で作るロールなら止まる（試験は所有者の止まり方とパスワードの検証子だけ。2回動かしたときの同一性と余分な所属の除去の試験は下の「残り」）。
+  1. `--bootstrap-db` が ADR-0013「初期化」のとおり（手順は 3.2）ロール・所属・DB単位の権限を作る。余分な所属を取り除き、パスワードがなければ NOLOGIN にする。DBの所有者が ADR で作るロールなら止まる（試験は所有者の止まり方とパスワードの検証子だけ。2回動かしたときの同一性と余分な所属の除去の試験は下の #113）。
   2. `--migrate` と起動時の移行が `ConnectionStrings:ZeroMigration` で動き、`zero_owner` でなければ止まる。既にあるスキーマの所有者が `zero_owner` でなければ止まる。
   3. Platform の新しい移行で、関数の実行権限の既定の取り消しと、`platform` スキーマの USAGE・`platform.instance` の SELECT を `zero_app` に与える。
   4. 通常の起動の確かめの1〜4。
@@ -193,9 +193,9 @@ WHERE <対象のスキーマ>
   2. 6.2 の「起動時の確かめ」の(1)〜(8)の試験がそろった（(2)・(3)・(5) と PGOPTIONS は並行させない集まり `ServerWideChanges` に入れ、終わったら初期化と同じ処理でロールを戻す）。
   3. 起動時に、新しい接続で `zero.tenant_id` が NULL か空であることを確かめる。`AddZeroKernel` が `No Reset On Close=true` と、`zero.tenant_id` を含む `Options` を拒む。
   4. テストの準備が、開発用・CI用でない接続先のロールを書き換えない（6.1）。
-- 残り（まだ起票していない。PMが切り出す）：
-  1. 6.2 の試験のうち、起動時の確かめ以外のもの：権限の期待の一覧 `DatabasePrivilegeManifest` との完全一致、列単位の権限、順序・スキーマ・関数の権限、ビュー、性格ごとの禁止、外部キーの動作、実際の拒否の一覧（今あるのは `SET ROLE zero_owner` と行単位のセキュリティの解除の拒否だけ）、破棄の関数、初期化の再実行（2回動かして同じ、余分な所属の除去、NOLOGIN）。
-  2. `DatabasePrivilegeRules` を `DatabasePrivilegeManifest` と別のファイルとして作る（関門のファイルへの追加は T-02c）。
+- 済んだもの（#113・PR #124）：
+  1. 6.2 の試験のうち、起動時の確かめ以外のもの：権限の期待の一覧 `DatabasePrivilegeManifest` との完全一致、列単位の権限、順序・スキーマ・関数の権限、ビュー、性格ごとの禁止、外部キーの動作、実際の拒否の一覧、破棄の関数、初期化の再実行（2回動かして同じ、余分な所属の除去、NOLOGIN）、初期化でのDBの所有者。どの調べ方にも、わざと崩すと当たることを確かめる試験がある。
+  2. `DatabasePrivilegeRules` を `DatabasePrivilegeManifest` と別のファイルとして作った（`tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs`）。M2 時点では性格を持つ表はないので `Characters` は空。性格ごとの禁止の権限もこのファイルに置いた。
 - 依存：ADR-0013。受入テストはテスト担当が先に書く。
 - リスク：A
 - 影響するモジュール：`src/Zero.Api`、`src/Zero.Kernel`、`Zero.Modules.Platform`、`tests/Zero.Api.Tests`
@@ -203,7 +203,8 @@ WHERE <対象のスキーマ>
 
 ### T-02c 性格ごとの規則を関門のファイルにする（基盤担当）
 
-- 状態：まだ（T-02a の残りの2を待つ）
+- 状態：済み（#113・PR #124）。「T-02a と同じPRに入れない」は PM の判断で変え、T-02a の残りと同じPRに入れた。担当（基盤担当）と承認の経路（`gate-change-approved` と独立レビュー）は、コミットを分けて保った。
+- 残る危険：関門で守るのは `DatabasePrivilegeRules` の中身だけで、性格と禁止の権限の対応づけ（監査ログ・確定版なら UPDATE・DELETE、保存期間ありなら DELETE）と、それを当てる調べ方（`DatabasePrivilegeAudit.RuleViolationsAsync`）、性格の名前の定数（`DatabasePrivilegeManifest.Audit` など）は関門の外にある。調べ方を書き換えて禁止を外す変更は、gate-guard では止まらず、独立レビューだけが止める。T-14 で性格を持つ表を足す前に、対応づけと性格の名前を `DatabasePrivilegeRules` 側へ寄せるか（基盤担当）、起動時の確かめで止めるかを決める。
 - 目的：`DatabasePrivilegeRules` を `scripts/protected-paths.regex` に載せ、性格を持つ表の追加と規則の変更に `gate-change-approved` が要るようにする（ADR-0013「試験の形」）。
 - 受入条件：
   1. `scripts/protected-paths.regex` に `DatabasePrivilegeRules` のファイルの道筋が入り、`DatabasePrivilegeManifest` は入らない。

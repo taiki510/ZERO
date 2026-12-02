@@ -149,15 +149,44 @@ public sealed class DatabaseBootstrapRerunTests : IAsyncLifetime
     [InlineData("zero_owner")]
     public async Task NFR015_2_bootstrap_stops_without_changing_anything_when_the_database_owner_is_an_app_role(string owner)
     {
+        string originalOwner;
         await using (var c = new NpgsqlConnection(_db.AdminConnectionString))
         {
             await c.OpenAsync(Ct);
-            await ExecAsync(c, $"ALTER DATABASE \"{c.Database}\" OWNER TO {owner}");
+            originalOwner = (string)(await ScalarAsync(c, "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()"))!;
         }
 
-        var before = await SnapshotAsync();
-        // 管理用の接続（スーパーユーザー）でも、DBの所有者が実行用の役割なら、何も変えずに止める。
-        await Assert.ThrowsAsync<InvalidOperationException>(() => DatabaseBootstrapper.RunAsync(_db.AdminConnectionString, DevPasswords, Ct));
-        Assert.Equal(before, await SnapshotAsync());
+        try
+        {
+            // 初期化が走れば直すはずのずれ（余分な所属・属性・DB単位の権限）を先に作っておく。
+            // 所有者を移しただけの状態は初期化が作る姿と同じなので、それだけでは「何も変えない」を確かめられない。
+            await using (var c = new NpgsqlConnection(_db.AdminConnectionString))
+            {
+                await c.OpenAsync(Ct);
+                await ExecAsync(c, "GRANT pg_read_all_data TO zero_app_login");
+                await ExecAsync(c, "ALTER ROLE zero_app CREATEDB");
+                await ExecAsync(c, $"GRANT TEMPORARY ON DATABASE \"{c.Database}\" TO PUBLIC");
+                await ExecAsync(c, $"ALTER DATABASE \"{c.Database}\" OWNER TO {owner}");
+            }
+
+            var before = await SnapshotAsync();
+            Assert.Contains("pg_read_all_data>zero_app_login", before, StringComparison.Ordinal);
+            Assert.Contains("zero_app super=false bypassrls=false createrole=false createdb=true", before, StringComparison.Ordinal);
+            Assert.Contains("=T/", before, StringComparison.Ordinal);
+
+            // 管理用の接続（スーパーユーザー）でも、DBの所有者が実行用の役割なら、何も変えずに止める。
+            await Assert.ThrowsAsync<InvalidOperationException>(() => DatabaseBootstrapper.RunAsync(_db.AdminConnectionString, DevPasswords, Ct));
+            Assert.Equal(before, await SnapshotAsync());
+        }
+        finally
+        {
+            await using (var c = new NpgsqlConnection(_db.AdminConnectionString))
+            {
+                await c.OpenAsync(CancellationToken.None);
+                await ExecAsync(c, $"ALTER DATABASE \"{c.Database}\" OWNER TO \"{originalOwner}\"");
+            }
+
+            await RestoreAsync();
+        }
     }
 }
