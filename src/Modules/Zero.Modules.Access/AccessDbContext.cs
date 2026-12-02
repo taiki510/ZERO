@@ -32,6 +32,16 @@ internal sealed class AccessDbContext : TenantScopedDbContext
 
     public DbSet<AuthSettingRecord> Settings => Set<AuthSettingRecord>();
 
+    public DbSet<StaffRecord> Staff => Set<StaffRecord>();
+
+    public DbSet<StaffRoleChange> StaffRoleChanges => Set<StaffRoleChange>();
+
+    public DbSet<AuthorizationDenial> Denials => Set<AuthorizationDenial>();
+
+    public DbSet<PermissionSettingRecord> PermissionSettingValues => Set<PermissionSettingRecord>();
+
+    public DbSet<PermissionSettingChange> PermissionSettingChanges => Set<PermissionSettingChange>();
+
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", AccessModule.Schema))
@@ -42,6 +52,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
     {
         ArgumentNullException.ThrowIfNull(configurationBuilder);
         configurationBuilder.Properties<LoginId>().HaveConversion<LoginIdConverter>();
+        configurationBuilder.Properties<StaffId>().HaveConversion<GuidIdentifierValueConverter<StaffId>>();
     }
 
     protected override void BuildModel(ModelBuilder modelBuilder)
@@ -60,6 +71,8 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_user_account_failed_count", "failed_count >= 0");
                 t.HasCheckConstraint("ck_user_account_temporary", "(must_change_password AND temporary_until IS NOT NULL) OR (NOT must_change_password AND temporary_until IS NULL)");
                 t.HasCheckConstraint("ck_user_account_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("ck_user_account_second_factor_enrolled_by", "second_factor_enrolled_by IS NULL OR second_factor_secret IS NOT NULL");
+                t.HasCheckConstraint("ck_user_account_temporary_issued_by", "temporary_issued_by IS NULL OR must_change_password");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).HasConversion(userId).ValueGeneratedNever();
@@ -69,6 +82,8 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             entity.Property(x => x.DisplayName).IsRequired();
             entity.Property(x => x.PasswordHash).IsRequired();
             entity.Property(x => x.CreatedAt).IsRequired();
+            entity.Property(x => x.SecondFactorEnrolledBy).HasConversion(userId);
+            entity.Property(x => x.TemporaryIssuedBy).HasConversion(userId);
         });
 
         modelBuilder.Entity<SessionRecord>(entity =>
@@ -131,13 +146,107 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             });
             entity.HasKey(x => x.TenantId);
         });
+
+        BuildAuthorizationModel(modelBuilder, userId);
+    }
+
+    /// <summary>職員・職種・操作ごとの認可の表（#85）。行単位のセキュリティ・権限・関数は移行の SQL にある。</summary>
+    private static void BuildAuthorizationModel(ModelBuilder modelBuilder, GuidIdentifierValueConverter<UserId> userId)
+    {
+        var roleNames = StaffRoles.SqlArray;
+        const string KeyFormat = "key ~ '^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$' AND char_length(key) <= 200";
+        var reason = $"btrim(reason) <> '' AND char_length(reason) <= {PermissionSettings.ReasonMaxLength}";
+
+        modelBuilder.Entity<StaffRecord>(entity =>
+        {
+            entity.ToTable("staff", t =>
+            {
+                t.HasCheckConstraint("ck_staff_roles", $"roles <@ {roleNames} AND access.text_array_is_distinct(roles)");
+                t.HasCheckConstraint("ck_staff_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id });
+            entity.Property(x => x.UserId).HasConversion(userId).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.UserId }).IsUnique();
+            entity.Property(x => x.Roles).IsRequired();
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<StaffRoleChange>(entity =>
+        {
+            entity.ToTable("staff_role_change", t =>
+            {
+                t.HasCheckConstraint("ck_staff_role_change_roles_before", $"roles_before <@ {roleNames} AND access.text_array_is_distinct(roles_before)");
+                t.HasCheckConstraint("ck_staff_role_change_roles_after", $"roles_after <@ {roleNames} AND access.text_array_is_distinct(roles_after) AND cardinality(roles_after) >= 1");
+                t.HasCheckConstraint("ck_staff_role_change_reason", reason);
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).UseIdentityAlwaysColumn();
+            entity.Property(x => x.ChangedBy).HasConversion(userId).IsRequired();
+            entity.Property(x => x.RolesBefore).IsRequired();
+            entity.Property(x => x.RolesAfter).IsRequired();
+            entity.Property(x => x.Reason).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.StaffId });
+            entity.HasOne<StaffRecord>().WithMany().HasForeignKey(x => new { x.TenantId, x.StaffId })
+                .HasPrincipalKey(s => new { s.TenantId, s.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangedBy })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AuthorizationDenial>(entity =>
+        {
+            entity.ToTable("authorization_denial", t =>
+                t.HasCheckConstraint("ck_authorization_denial_operation", "operation ~ '^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$' AND char_length(operation) <= 100"));
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).UseIdentityAlwaysColumn();
+            entity.Property(x => x.ActorUserId).HasConversion(userId).IsRequired();
+            entity.Property(x => x.Operation).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.OccurredAt });
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ActorUserId })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<PermissionSettingRecord>(entity =>
+        {
+            entity.ToTable("permission_setting", t =>
+            {
+                t.HasCheckConstraint("ck_permission_setting_key", KeyFormat);
+                t.HasCheckConstraint("ck_permission_setting_value", "value IS NULL OR jsonb_typeof(value) IN ('boolean', 'number', 'string', 'array', 'object')");
+                t.HasCheckConstraint("ck_permission_setting_revision", "revision >= 1");
+            });
+            entity.HasKey(x => new { x.TenantId, x.Key });
+            entity.Property(x => x.Value).HasColumnType("jsonb");
+            entity.Property(x => x.UpdatedBy).HasConversion(userId).IsRequired();
+        });
+
+        modelBuilder.Entity<PermissionSettingChange>(entity =>
+        {
+            entity.ToTable("permission_setting_change", t =>
+            {
+                t.HasCheckConstraint("ck_permission_setting_change_key", KeyFormat);
+                t.HasCheckConstraint("ck_permission_setting_change_reason", reason);
+                t.HasCheckConstraint("ck_permission_setting_change_revision", "revision >= 1");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).UseIdentityAlwaysColumn();
+            entity.Property(x => x.Key).IsRequired();
+            entity.Property(x => x.OldValue).HasColumnType("jsonb");
+            entity.Property(x => x.NewValue).HasColumnType("jsonb");
+            entity.Property(x => x.Reason).IsRequired();
+            entity.Property(x => x.ChangedBy).HasConversion(userId).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.Key });
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangedBy })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
     }
 }
 
 /// <summary>
 /// 利用者（ログインの単位）。access.user_account。行単位のセキュリティがかかる（移行の SQL）。
 /// 利用者IDの一意は医療機関の中だけ（<c>UNIQUE (tenant_id, login_id)</c>）。
-/// 管理者かどうか（<see cref="IsAdmin"/>）は、操作ごとの権限（#85）ができるまでの仮の印。
+/// 職種と権限は、利用者に結びつく職員（<see cref="StaffRecord"/>）が持つ（#85）。
 /// 2つ目の要素の秘密の鍵は、照合のために元の値で持つ（パスワードと違い、ハッシュにできない）。DB の権限で守る【限界。authentication.md 9節】。
 /// </summary>
 internal sealed class UserAccount : ITenantScoped
@@ -158,9 +267,16 @@ internal sealed class UserAccount : ITenantScoped
     /// <summary>再設定の仮の値の有効期限（<see cref="MustChangePassword"/> のときだけ値がある）。</summary>
     public DateTimeOffset? TemporaryUntil { get; set; }
 
-    public bool IsAdmin { get; set; }
-
     public byte[]? SecondFactorSecret { get; set; }
+
+    /// <summary>
+    /// いまの2つ目の要素の鍵を登録した管理者（管理者が登録したときだけ。初期の管理者・解除の後は null）。
+    /// 同じ管理者が仮のパスワードも発行して、1人でなりすませる状態を作らせないために使う（#85）。
+    /// </summary>
+    public UserId? SecondFactorEnrolledBy { get; set; }
+
+    /// <summary>いま有効な仮のパスワードを発行した管理者（<see cref="MustChangePassword"/> のときだけ値がある）。</summary>
+    public UserId? TemporaryIssuedBy { get; set; }
 
     /// <summary>最後に使ったワンタイムコードの刻み。これ以前の刻みのコードは使えない（使い回しの防止）。</summary>
     public long? SecondFactorLastStep { get; set; }
@@ -278,6 +394,110 @@ internal sealed class AuthSettingRecord : ITenantScoped
     public int? LockoutDurationMinutes { get; set; }
 
     public int? IdleLockAfterMinutes { get; set; }
+}
+
+/// <summary>
+/// 職員（access.staff）。利用者1人に1人（<c>UNIQUE (tenant_id, user_id)</c>）。職種（REQ-701 の4：複数を持てる）は名前の配列で持ち、
+/// 名前の一覧と重なりがないことを CHECK 制約で守る（access.text_array_is_distinct は移行の SQL で作る関数）。
+/// 職種の変更は <see cref="StaffRoleChange"/> に残す。職種が空の職員は、どの操作も行えない（NFR-008 の3）。
+/// </summary>
+internal sealed class StaffRecord : ITenantScoped
+{
+    public StaffId Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public UserId UserId { get; set; }
+
+    public string[] Roles { get; set; } = [];
+
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
+/// <summary>
+/// 職種の変更の記録（REQ-701 の3。access.staff_role_change。追記だけ：zero_app には INSERT と SELECT だけ）。
+/// 変更した管理者・日時・変更前後の職種・理由を残す。理由は自由入力なのでログには出さない（tenant-settings.md 5.1 と同じ）。
+/// 監査のモジュール（#86）ができたら、出来事の記録を監査ログにも積み、この行を対象として指す。
+/// </summary>
+internal sealed class StaffRoleChange : ITenantScoped
+{
+    public long Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public StaffId StaffId { get; set; }
+
+    public UserId ChangedBy { get; set; }
+
+    public DateTimeOffset ChangedAt { get; set; }
+
+    public string[] RolesBefore { get; set; } = [];
+
+    public string[] RolesAfter { get; set; } = [];
+
+    public required string Reason { get; set; }
+}
+
+/// <summary>
+/// 権限で拒んだ操作の記録（REQ-701 の5：誰が・いつ・何を。access.authorization_denial。追記だけ）。
+/// 要求の本文・パスの値（患者IDなど）は入れず、操作の識別子だけを残す。監査のモジュール（#86）ができたら監査ログに移す。
+/// </summary>
+internal sealed class AuthorizationDenial : ITenantScoped
+{
+    public long Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public UserId ActorUserId { get; set; }
+
+    public required string Operation { get; set; }
+
+    public DateTimeOffset OccurredAt { get; set; }
+
+    /// <summary>接続元（NFR-016 の1）。</summary>
+    public string? ClientAddress { get; set; }
+}
+
+/// <summary>
+/// 区分 Permission の設定のいまの値（access.permission_setting。tenant-settings.md 4.1 の setting_values と同じ形）。
+/// 設定のモジュール（ADR-0014）ができるまでの仮の置き場所。値（jsonb）は DB では型だけを確かめ、意味の検証は読むときと書くときにアプリが行う
+/// （DB を直接書き換えた不正な値は、読むときに「読めないときの値」＝広げない、になる。4.4）。NULL は既定値。
+/// </summary>
+internal sealed class PermissionSettingRecord : ITenantScoped
+{
+    public TenantId TenantId { get; private set; }
+
+    public required string Key { get; set; }
+
+    public string? Value { get; set; }
+
+    public long Revision { get; set; }
+
+    public DateTimeOffset UpdatedAt { get; set; }
+
+    public UserId UpdatedBy { get; set; }
+}
+
+/// <summary>設定の変更の記録（access.permission_setting_change。追記だけ。tenant-settings.md 4.1 の setting_changes の一部）。</summary>
+internal sealed class PermissionSettingChange : ITenantScoped
+{
+    public long Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public required string Key { get; set; }
+
+    public string? OldValue { get; set; }
+
+    public string? NewValue { get; set; }
+
+    public required string Reason { get; set; }
+
+    public long Revision { get; set; }
+
+    public UserId ChangedBy { get; set; }
+
+    public DateTimeOffset ChangedAt { get; set; }
 }
 
 /// <summary>利用者IDと DB の text の変換。読み込みでも形式を確かめる。</summary>

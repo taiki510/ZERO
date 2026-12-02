@@ -16,15 +16,15 @@ internal enum SessionState
     PasswordChangeRequired,
 }
 
-/// <summary>検証を通ったセッション。</summary>
-internal sealed record ValidatedSession(SessionState State, LoginId LoginId, string DisplayName, bool IsAdmin, TimeSpan IdleLockAfter);
+/// <summary>検証を通ったセッション。職種（<paramref name="Roles"/>）は要求ごとに DB から読む（変更が次の要求から効く。REQ-701 の3）。</summary>
+internal sealed record ValidatedSession(SessionState State, LoginId LoginId, string DisplayName, StaffId? Staff, IReadOnlySet<StaffRole> Roles, TimeSpan IdleLockAfter);
 
 /// <summary>ログインの結果。失敗の理由は外に出さない（応答はどの失敗も同じ。tenant-isolation.md 3.3節の3）。</summary>
 internal abstract record LoginOutcome
 {
     public sealed record Failed : LoginOutcome;
 
-    public sealed record Succeeded(TenantId Tenant, string TenantCode, UserId User, Guid Session, SessionKind Kind, LoginId LoginId, string DisplayName, bool IsAdmin, TimeSpan IdleLockAfter) : LoginOutcome;
+    public sealed record Succeeded(TenantId Tenant, string TenantCode, UserId User, Guid Session, SessionKind Kind, LoginId LoginId, string DisplayName, StaffId? Staff, IReadOnlySet<StaffRole> Roles, TimeSpan IdleLockAfter) : LoginOutcome;
 }
 
 /// <summary>
@@ -92,8 +92,9 @@ internal sealed partial class AuthService(
             session.LastActivityAt = now;
         }
 
+        var (staff, roles) = await StaffOfAsync(user.Id, cancellationToken);
         await SaveAndCommitAsync(cancellationToken);
-        return new ValidatedSession(state, user.LoginId, user.DisplayName, user.IsAdmin, policy.IdleLockAfter);
+        return new ValidatedSession(state, user.LoginId, user.DisplayName, staff, roles, policy.IdleLockAfter);
     }
 
     /// <summary>セッションを終える（ログインの入口で置き換える前のもの）。すでに終わっていれば何もしない。</summary>
@@ -203,9 +204,10 @@ internal sealed partial class AuthService(
         var session = new SessionRecord { Id = Guid.CreateVersion7(), UserId = user.Id, Kind = kind, CreatedAt = now, LastActivityAt = now };
         db.Sessions.Add(session);
         Record("login.succeeded", now, clientAddress, subject: user.Id, session: session.Id);
+        var (staff, roles) = await StaffOfAsync(user.Id, cancellationToken);
         await SaveAndCommitAsync(cancellationToken);
         LogLoginSucceeded(logger, tenantId.Value, user.Id.Value);
-        return new LoginOutcome.Succeeded(tenantId, tenantCode.Value, user.Id, session.Id, kind, user.LoginId, user.DisplayName, user.IsAdmin, policy.IdleLockAfter);
+        return new LoginOutcome.Succeeded(tenantId, tenantCode.Value, user.Id, session.Id, kind, user.LoginId, user.DisplayName, staff, roles, policy.IdleLockAfter);
     }
 
     // ---- ログイン後の操作（いまの医療機関はミドルウェアが Cookie から設定済み） ----
@@ -281,6 +283,7 @@ internal sealed partial class AuthService(
         user.PasswordHash = PasswordPolicy.Hash(newPassword!);
         user.MustChangePassword = false;
         user.TemporaryUntil = null;
+        user.TemporaryIssuedBy = null;
         user.FailedCount = 0;
         foreach (var other in await db.Sessions.Where(s => s.UserId == userId && s.EndedAt == null && s.Id != sessionId).ToListAsync(cancellationToken))
         {
@@ -300,22 +303,30 @@ internal sealed partial class AuthService(
     /// 新しいパスワードを決めるためだけのセッションになる（業務画面には進めない）。管理者は本人が決める新しいパスワードを知らない。
     /// 対象が見えない（存在しない・別の医療機関）なら null。
     /// </summary>
-    public async Task<(string Code, DateTimeOffset ExpiresAt)?> ResetPasswordAsync(UserId adminId, LoginId target, string identityVerificationMethod, string? clientAddress, CancellationToken cancellationToken)
+    public async Task<AdminCredentialResult<(string Code, DateTimeOffset ExpiresAt)>> ResetPasswordAsync(UserId adminId, LoginId target, string identityVerificationMethod, string? clientAddress, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
-        var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == target, cancellationToken);
+        var user = await FindAndLockAsync(target, cancellationToken);
         if (user is null)
         {
             await unitOfWork.RollbackAsync(cancellationToken);
-            return null;
+            return AdminCredentialResult<(string, DateTimeOffset)>.NotFound;
         }
 
         var now = clock.GetUtcNow();
+        if (user.Id != adminId && SecondFactorWasEnrolledBy(user, adminId) && await AnotherAdminExistsAsync(adminId, cancellationToken))
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            LogImpersonationGuard(logger, adminId.Value, user.Id.Value);
+            return AdminCredentialResult<(string, DateTimeOffset)>.NeedsAnotherAdmin;
+        }
+
         var temporary = TemporaryCode.New();
         var expiresAt = now + AuthPolicy.TemporaryPasswordLifetime;
         user.PasswordHash = PasswordPolicy.Hash(temporary);
         user.MustChangePassword = true;
         user.TemporaryUntil = expiresAt;
+        user.TemporaryIssuedBy = adminId;
         user.FailedCount = 0;
         if (user.LockoutUntil is { } until && until > now)
         {
@@ -338,27 +349,35 @@ internal sealed partial class AuthService(
         await db.SaveChangesAsync(cancellationToken); // 記録の行を先に入れてから、出来事がそれを指す（外部キー）
         Record("password.reset", now, clientAddress, subject: user.Id, actor: adminId, passwordReset: reset.Id);
         await SaveAndCommitAsync(cancellationToken);
-        return (temporary, expiresAt);
+        return AdminCredentialResult<(string, DateTimeOffset)>.Done((temporary, expiresAt));
     }
 
     /// <summary>
     /// 2つ目の要素の登録・再登録（NFR-002 の2）。新しい秘密の鍵を返す。対象が見えなければ null。
     /// その利用者のセッションはすべて終える（端末をなくした・乗っ取りを疑ったときの再登録で、入っている者を残さない。セキュリティレビュー R-2）。
     /// </summary>
-    public async Task<(byte[] Secret, LoginId LoginId)?> EnrolSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
+    public async Task<AdminCredentialResult<(byte[] Secret, LoginId LoginId)>> EnrolSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
-        var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == target, cancellationToken);
+        var user = await FindAndLockAsync(target, cancellationToken);
         if (user is null)
         {
             await unitOfWork.RollbackAsync(cancellationToken);
-            return null;
+            return AdminCredentialResult<(byte[], LoginId)>.NotFound;
         }
 
         var now = clock.GetUtcNow();
+        if (user.Id != adminId && TemporaryPasswordWasIssuedBy(user, adminId, now) && await AnotherAdminExistsAsync(adminId, cancellationToken))
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            LogImpersonationGuard(logger, adminId.Value, user.Id.Value);
+            return AdminCredentialResult<(byte[], LoginId)>.NeedsAnotherAdmin;
+        }
+
         var secret = OneTimeCode.NewSecret();
         var action = user.SecondFactorSecret is null ? "second_factor.enrol" : "second_factor.replace";
         user.SecondFactorSecret = secret;
+        user.SecondFactorEnrolledBy = adminId;
         user.SecondFactorLastStep = null;
         foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
         {
@@ -367,7 +386,7 @@ internal sealed partial class AuthService(
 
         Record(action, now, clientAddress, subject: user.Id, actor: adminId);
         await SaveAndCommitAsync(cancellationToken);
-        return (secret, user.LoginId);
+        return AdminCredentialResult<(byte[], LoginId)>.Done((secret, user.LoginId));
     }
 
     /// <summary>2つ目の要素の解除（NFR-002 の2）。解除した利用者は、登録し直すまでログインできない（NFR-003 の2）。</summary>
@@ -385,6 +404,7 @@ internal sealed partial class AuthService(
         {
             var now = clock.GetUtcNow();
             user.SecondFactorSecret = null;
+            user.SecondFactorEnrolledBy = null;
             user.SecondFactorLastStep = null;
             foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
             {
@@ -399,6 +419,52 @@ internal sealed partial class AuthService(
     }
 
     // ---- 部品 ----
+
+    /// <summary>利用者に結びつく職員と、いまの職種。職員がいなければ職種なし（どの操作も行えない。NFR-008 の3）。</summary>
+    private async Task<(StaffId? Staff, IReadOnlySet<StaffRole> Roles)> StaffOfAsync(UserId userId, CancellationToken cancellationToken)
+    {
+        var staff = await db.Staff.AsNoTracking().SingleOrDefaultAsync(s => s.UserId == userId, cancellationToken);
+        return staff is null ? (null, new HashSet<StaffRole>()) : (staff.Id, StaffRoles.FromStored(staff.Roles));
+    }
+
+    // 管理者1人でのなりすましを防ぐ（authentication.md 9節、#85 の申し送り、#121）。管理者は、再設定で仮の値を、2つ目の要素の登録で
+    // 新しい鍵を受け取る。同じ管理者が同じ利用者の両方を持つ状態を作らせない。もう一方は別の管理者が行う。
+    // 管理者が1人しかいない医療機関では別の管理者がいないので、#121 の仮の方針（記録を条件に受け入れる）に従い、止めずに記録だけを残す。
+
+    /// <summary>
+    /// 管理者の操作の対象の利用者を見つけ、行をロックしてから読み直す。見えなければ null。
+    /// なりすましの防止は「もう一方をこの管理者が行ったか」を行から読んで決めるので、ロックの前に読んだ値で決めると、
+    /// 同じ管理者が再設定と2つ目の要素の登録を同時に送ったときに、どちらも相手の書く前の行を見て通ってしまう
+    /// （PR #125 のレビュー S-1）。ロックの後に読めば、後の要求は先の要求の確定した値を見る（READ COMMITTED でも、
+    /// ロックを待った後の文は待った相手の確定を見る）。
+    /// </summary>
+    private async Task<UserAccount?> FindAndLockAsync(LoginId target, CancellationToken cancellationToken)
+    {
+        var ids = await db.Users.AsNoTracking().Where(u => u.LoginId == target).Select(u => u.Id).ToListAsync(cancellationToken);
+        if (ids.Count == 0)
+        {
+            return null;
+        }
+
+        var userId = ids.Single();
+        await LockUserRowAsync(userId, cancellationToken);
+        return await db.Users.SingleAsync(u => u.Id == userId, cancellationToken);
+    }
+
+    /// <summary>この管理者のほかに、管理者の職種を持つ職員がいるか。</summary>
+    private async Task<bool> AnotherAdminExistsAsync(UserId adminId, CancellationToken cancellationToken)
+    {
+        var admin = StaffRoles.Name(StaffRole.Admin);
+        return await db.Staff.AsNoTracking().AnyAsync(s => s.UserId != adminId && s.Roles.Contains(admin), cancellationToken);
+    }
+
+    /// <summary>いまの2つ目の要素の鍵を登録したのが、この管理者か。</summary>
+    private static bool SecondFactorWasEnrolledBy(UserAccount user, UserId adminId) =>
+        user.SecondFactorSecret is not null && user.SecondFactorEnrolledBy == adminId;
+
+    /// <summary>いま有効な仮のパスワードを発行したのが、この管理者か。</summary>
+    private static bool TemporaryPasswordWasIssuedBy(UserAccount user, UserId adminId, DateTimeOffset now) =>
+        user.MustChangePassword && user.TemporaryUntil > now && user.TemporaryIssuedBy == adminId;
 
     /// <summary>失敗を1回数え、設定の回数に達したらロックする（NFR-005 の1・3）。</summary>
     private void RegisterFailure(UserAccount user, AuthPolicy policy, DateTimeOffset now, string? clientAddress, string action = "login.failed")
@@ -451,6 +517,30 @@ internal sealed partial class AuthService(
 
     [LoggerMessage(EventId = 8304, Level = LogLevel.Warning, Message = "認証の失敗が続いたため、利用者 {UserId} のログインを止めました。")]
     private static partial void LogLockedOut(ILogger logger, Guid userId);
+
+    [LoggerMessage(EventId = 8305, Level = LogLevel.Warning, Message = "管理者 {AdminId} が利用者 {UserId} のパスワードの再設定と2つ目の要素の登録を続けて行おうとしたため、拒みました（別の管理者が行う）。")]
+    private static partial void LogImpersonationGuard(ILogger logger, Guid adminId, Guid userId);
+}
+
+/// <summary>管理者による資格情報の操作の結果。</summary>
+internal sealed record AdminCredentialResult<T>(AdminCredentialOutcome Outcome, T Value)
+{
+    public static AdminCredentialResult<T> NotFound => new(AdminCredentialOutcome.NotFound, default!);
+
+    public static AdminCredentialResult<T> NeedsAnotherAdmin => new(AdminCredentialOutcome.NeedsAnotherAdmin, default!);
+
+    public static AdminCredentialResult<T> Done(T value) => new(AdminCredentialOutcome.Done, value);
+}
+
+internal enum AdminCredentialOutcome
+{
+    Done,
+
+    /// <summary>対象が見えない（存在しない・別の医療機関）。</summary>
+    NotFound,
+
+    /// <summary>同じ管理者が、同じ利用者の再設定と2つ目の要素の登録を続けて行おうとした。</summary>
+    NeedsAnotherAdmin,
 }
 
 /// <summary>管理者の再設定で渡す仮の値。読み違えにくい英数字12文字（英字と数字を必ず含む）。</summary>

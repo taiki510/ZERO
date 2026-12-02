@@ -26,7 +26,10 @@ public static class AccessModule
     /// <summary>このモジュールが所有するDBスキーマ。</summary>
     public const string Schema = "access";
 
-    /// <summary>管理者の権限の名前（#85 で操作ごとの権限に置き換えるまでの仮の名前）。</summary>
+    /// <summary>
+    /// 管理者の職種を持つことを画面に知らせる権限の名前（セッションの応答の permissions）。画面の出し分けの補助で、
+    /// サーバーの認可は操作ごと（<see cref="Operation"/>）に行う。
+    /// </summary>
     public const string AdminPermission = "access.admin";
 
     /// <summary>
@@ -47,11 +50,17 @@ public static class AccessModule
 
     public static IServiceCollection AddAccessModule(this IServiceCollection services)
     {
+        // 権限の設定の定義が、医師だけの操作に触れず、表の「△」の外に広げないこと（tenant-settings.md 6.1、T-F3）。違えば起動しない。
+        PermissionSettings.EnsureSafe(PermissionSettings.All);
+
         services.AddTenantScopedDbContext<AccessDbContext>(
             npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
             options => options.UseSnakeCaseNamingConvention());
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<AuthService>();
+        services.AddScoped<StaffService>();
+        services.AddScoped<IAuthorizationHandler, OperationAuthorizationHandler>();
+        services.AddSingleton<IAuthorizationMiddlewareResultHandler, OperationDenialRecorder>();
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUser, CurrentUser>();
 
@@ -73,7 +82,8 @@ public static class AccessModule
             .AddPolicy(AuthEndpoints.PasswordChangePolicy, policy => policy.RequireAuthenticatedUser()
                 .RequireClaim(SessionClaims.State, SessionClaims.ActiveState, SessionClaims.PasswordChangeState))
             .AddPolicy(AuthEndpoints.WorkspacePolicy, policy => Workspace(policy))
-            .AddPolicy(AuthEndpoints.AdminPolicy, policy => Workspace(policy).RequireClaim(SessionClaims.Admin, "true"))
+            // 利用者の資格情報の管理（再設定・2つ目の要素）は、操作 user.credentials.update（管理者の職種だけ）として認可する（#85）。
+            .AddPolicy(AuthEndpoints.AdminPolicy, OperationAuthorization.PolicyFor(Operation.UserCredentialsUpdate))
             // 目印（AllowAnonymous・RequireAuthorization）のないエンドポイントは、業務画面に進めるセッションを求める（NFR-001 の1、NFR-012 の1）。
             .SetFallbackPolicy(Workspace(new AuthorizationPolicyBuilder()).Build());
 
@@ -122,6 +132,8 @@ public static class AccessModule
     public static IEndpointRouteBuilder MapAccessEndpoints(this IEndpointRouteBuilder api)
     {
         AuthEndpoints.Map(api);
+        StaffEndpoints.Map(api);
+        PermissionSettingEndpoints.Map(api);
         return api;
     }
 
@@ -151,7 +163,7 @@ public static class AccessModule
         ArgumentNullException.ThrowIfNull(tenantCode);
         var id = LoginId.TryParse(loginId, out var parsed) ? parsed : throw new ArgumentException("利用者IDの形式が正しくありません（半角の英小文字・数字・点・下線・ハイフンで3〜64文字）。", nameof(loginId));
         var secret = OneTimeCode.NewSecret();
-        await AccessOperator.CreateUserAsync(ownerConnectionString, tenant, id, displayName, password, isAdmin: true, secret, requireNoUsers: true, TimeProvider.System, cancellationToken);
+        await AccessOperator.CreateUserAsync(ownerConnectionString, tenant, id, displayName, password, [StaffRole.Admin], secret, requireNoUsers: true, TimeProvider.System, cancellationToken);
         return new InitialAdmin(OneTimeCode.ToBase32(secret), OneTimeCode.OtpAuthUri(secret, tenantCode.Value, id));
     }
 }
@@ -164,13 +176,20 @@ public static class AccessModule
 internal static class AccessOperator
 {
     /// <summary>
-    /// 利用者を作る。<paramref name="requireNoUsers"/> なら、その医療機関に利用者がいないときだけ作る（初期の管理者）。
-    /// 同じ医療機関の同時の作成は、トランザクション限りの勧告ロックで1つずつにする。
+    /// 利用者を、結びつく職員と一緒に作る（NFR-007 の1）。<paramref name="requireNoUsers"/> なら、その医療機関に利用者がいないときだけ作る（初期の管理者）。
+    /// 同じ医療機関の同時の作成は、トランザクション限りの勧告ロックで1つずつにする。職種は空でもよい（何もできない利用者。NFR-008 の3）。
     /// </summary>
     public static async Task<UserId> CreateUserAsync(
         string ownerConnectionString, TenantId tenant, LoginId loginId, string displayName, string password, bool isAdmin, byte[]? secondFactorSecret,
+        bool requireNoUsers, TimeProvider clock, CancellationToken cancellationToken) =>
+        (await CreateUserAsync(ownerConnectionString, tenant, loginId, displayName, password, isAdmin ? [StaffRole.Admin] : [], secondFactorSecret, requireNoUsers, clock, cancellationToken)).User;
+
+    /// <inheritdoc cref="CreateUserAsync(string, TenantId, LoginId, string, string, bool, byte[], bool, TimeProvider, CancellationToken)"/>
+    public static async Task<(UserId User, StaffId Staff)> CreateUserAsync(
+        string ownerConnectionString, TenantId tenant, LoginId loginId, string displayName, string password, IReadOnlyCollection<StaffRole> roles, byte[]? secondFactorSecret,
         bool requireNoUsers, TimeProvider clock, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(roles);
         var name = displayName?.Trim();
         if (string.IsNullOrEmpty(name) || name.Length > 100)
         {
@@ -204,12 +223,13 @@ internal static class AccessOperator
         var user = new UserAccount
         {
             Id = UserId.New(), LoginId = loginId, DisplayName = name, PasswordHash = PasswordPolicy.Hash(password),
-            IsAdmin = isAdmin, SecondFactorSecret = secondFactorSecret, CreatedAt = now,
+            SecondFactorSecret = secondFactorSecret, CreatedAt = now,
         };
         db.Users.Add(user);
+        var staff = new StaffRecord { Id = StaffId.New(), UserId = user.Id, Roles = StaffRoles.ToStored(roles), CreatedAt = now };
+        db.Staff.Add(staff); // 外部キーの向きに沿って、EF が利用者の行を先に入れる
         if (requireNoUsers)
         {
-            await db.SaveChangesAsync(cancellationToken);
             db.Events.Add(new AuthEvent { Id = Guid.CreateVersion7(), OccurredAt = now, Action = "initial_admin.created", SubjectUserId = user.Id });
         }
 
@@ -223,7 +243,7 @@ internal static class AccessOperator
         }
 
         await unitOfWork.CommitAsync(cancellationToken);
-        return user.Id;
+        return (user.Id, staff.Id);
     }
 
     /// <summary>所有者の接続で Kernel と access の DbContext だけを組み立てる。</summary>

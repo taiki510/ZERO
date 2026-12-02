@@ -21,7 +21,8 @@ internal static class SessionClaims
     public const string State = "zero:state";
     public const string LoginId = "zero:login_id";
     public const string DisplayName = "zero:display_name";
-    public const string Admin = "zero:admin";
+    public const string Role = "zero:role";
+    public const string Staff = "zero:staff";
     public const string IdleSeconds = "zero:idle_seconds";
 
     public const string ActiveState = "active";
@@ -52,6 +53,10 @@ internal static class SessionClaims
 
         return (tenant, session, user, tenantCode);
     }
+
+    /// <summary>要求ごとに足した職種（業務画面に進めるセッションのときだけ）。</summary>
+    public static IReadOnlySet<StaffRole> Roles(ClaimsPrincipal principal) =>
+        principal.HasClaim(State, ActiveState) ? StaffRoles.FromStored(principal.FindAll(Role).Select(c => c.Value)) : new HashSet<StaffRole>();
 
     public static string StateName(SessionState state) => state switch
     {

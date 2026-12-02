@@ -157,6 +157,21 @@ check "関門のファイルの変更は検知する" 1 false \
 check "検知しても、ラベルがあれば通す" 0 true \
   "src/Zero.Api/Program.cs::$P"
 
+echo "== 権限の性格ごとの規則（db-roles.md T-02c）=="
+rules="tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs"
+begin; put "$rules" '// 規則を変える'
+GG_EXPECT="関門のファイルを変更: A $rules" finish "規則のファイル（DatabasePrivilegeRules.cs）の変更は検知する" 1 false
+begin; put "$rules" '// 規則を変える'
+finish "規則のファイルの変更も、ラベルがあれば通す" 0 true
+begin; put "tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeManifest.cs" '// 一覧を変える'
+finish "権限の一覧（DatabasePrivilegeManifest.cs）の変更は検知しない" 0 false
+begin; put "tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeAudit.cs" '// 調べ方を変える'
+finish "権限の調べ方（DatabasePrivilegeAudit.cs）の変更は検知しない" 0 false
+begin; put "tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRulesTests.cs" '// 試験を変える'
+finish "名前が規則のファイルで始まる別のファイル（DatabasePrivilegeRulesTests.cs）は検知しない" 0 false
+begin; put "other/tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs" '// 別の場所'
+finish "別の場所にある同じ名前のファイルは検知しない（道筋の完全一致）" 0 false
+
 
 echo "== .gitattributes で差分を隠す書き方（#36） =="
 begin

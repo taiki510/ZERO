@@ -17,6 +17,7 @@
 
 | 設計メモ | 内容 | チケット |
 | --- | --- | --- |
+| [authorization.md](authorization.md) | 職員・職種と操作ごとの認可（REQ-701 の表、医師だけの操作、拒否の記録、管理者1人でのなりすましの防止） | #85 |
 | [authentication.md](authentication.md) | 認証（利用者ID、パスワード、二要素、失敗の繰り返しでのロック、再設定、サーバーのセッションとロック、初期管理者） | #83 |
 | [audit-integrity-chain.md](audit-integrity-chain.md) | 監査ログの書き込みとトランザクション（作業の単位）、ハッシュ値の連鎖の共通方式 | #80 |
 | [db-roles.md](db-roles.md) | DBの利用者を所有者（移行用）と実行用に分ける方式と、権限の与え方 | #79 |
