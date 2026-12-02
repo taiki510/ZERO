@@ -4,15 +4,25 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Zero.Api.Tests.Auth;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Access;
 
 namespace Zero.Api.Tests.Authorization;
 
-// 職員・職種と、操作ごとの認可（#85、リスクA）の受入テストの共通部分。実装より先に、受入条件だけから書いている（qa）。
-// #85 用の設計メモはまだない。仮定は次の3つの入れ物に閉じ込めた。#85 の設計で決まったら、この1ファイルだけを直す。
-//   1. AuthzApi：APIのパスと本文の形（推測）
+// 職員・職種と、操作ごとの認可（#85、リスクA）の受入テストの共通部分。実装より先に、受入条件だけから書いている（qa、PR #125）。
+// 仮定は次の3つの入れ物に閉じ込めた。
+//   1. AuthzApi：APIのパスと本文の形
 //   2. Req701Table：REQ-701 の表を、実装とは別に、試験のデータとして書き写したもの（実装の定数を読み込まない）
-//   3. AuthzTestBase の「接ぎ目」：職員の作成、設定のDB直書き、記録の読み出しなど。まだない部分は NotImplementedException を投げる
+//   3. AuthzTestBase の「接ぎ目」：職員の作成、設定のDB直書き、記録の読み出しなど
+// 実装担当が決めたこと（設計メモ docs/specs/authorization.md）：
+//   - AuthzApi のパスと本文の形は、仮定のまま実装した（PUT /api/admin/staff/{staffId}/roles、GET …/roles/history、/api/settings/{key}）。
+//   - 操作の識別子は Req701Table の Id をそのまま実装の Operation の Id にした。見る操作は Id + ".view"。
+//   - 職種は access.staff の名前の配列で持つ（職種ごとの行は作らない）。CountStaffRoleRowsVisibleToAsync は配列の長さの合計を数える。
+//   - 拒否の記録は access.authorization_denial、職種の変更の記録は access.staff_role_change（#86 の監査ができたら移す）。
+//   - 権限の設定は、設定のモジュールができるまで access.permission_setting に置く。設定を読めない状態は、zero_app の SELECT を外して作る。
+//   - 職員の作成は、職員を登録するAPI（#84）ができるまで、運用者のコマンドと同じ所有者の経路（AccessOperator）を使う。
 // 架空のデータだけを使う（試験 太郎、kakuu-01 など）。乱数は使わず、同じデータが毎回作れる。
 
 /// <summary>REQ-701 の表の列。管理者は表の列にない職種で、単独では診療の操作を持たない、と仮定する（確認事項 Q-17）。</summary>
@@ -176,7 +186,7 @@ public static class Req701Table
     public static Row Find(string id) => Rows.Single(r => r.Id == id);
 }
 
-/// <summary>#85 の設計で確定したら直す、APIの形の仮定（すべて推測。報告に列挙した）。</summary>
+/// <summary>APIの形（qa が推測で書き、#85 の実装がこのとおりにした。docs/specs/authorization.md 5節）。</summary>
 public static class AuthzApi
 {
     /// <summary>職員の職種を差し替える（PUT。管理者だけ）。本文 { roles: [...], reason }。</summary>
@@ -246,51 +256,169 @@ public abstract class AuthzTestBase : AuthTestBase
         };
     }
 
-    // ---- 接ぎ目 ----
+    // ---- 接ぎ目（#85 の実装に合わせて埋めた。実装担当） ----
 
     /// <summary>
     /// 試験のアプリに、操作ごとの探り口（Req701Table の各行の Id と ViewId）を足す。実装の `.RequireOperation(Operation.X)` で認可をかけ、
     /// 認可を通ったら ProbeBody(id) を返す。パスは AuthzApi.Probe。業務のAPI（患者・処方など）はまだないので、
     /// 操作の認可の仕組みそのものを探り口で確かめる。M3 以降の行は後続のチケットが足す。
+    /// 試験の識別子に当たる操作が実装の定義になければ、試験の準備で止める（定義の漏れを見逃さない）。
     /// </summary>
-    protected virtual void MapOperationProbes(IEndpointRouteBuilder endpoints, IReadOnlyList<string> operationIds) =>
-        throw new NotImplementedException("設計メモがまだない：操作の探り口（RequireOperation の形）。#85 の設計で決まったら実装する。");
+    protected virtual void MapOperationProbes(IEndpointRouteBuilder endpoints, IReadOnlyList<string> operationIds)
+    {
+        foreach (var id in operationIds)
+        {
+            var operation = Operation.Find(id) ?? throw new InvalidOperationException($"操作 {id} が実装の定義（Operation）にない");
+            var probe = id.EndsWith(".view", StringComparison.Ordinal)
+                ? endpoints.MapGet(AuthzApi.Probe(id), () => ProbeBody(id))
+                : endpoints.MapPost(AuthzApi.Probe(id), () => ProbeBody(id));
+            probe.RequireOperation(operation);
+        }
+    }
 
-    /// <summary>表のどの行にも載っていない操作の探り口（M3 以降の行が足される前の状態）。</summary>
+    /// <summary>
+    /// 表のどの行にも載っていない操作の探り口（M3 以降の行が足される前の状態）。操作の定義だけを作り（Operation.All には入らない）、
+    /// 表（PermissionTable）には行を足さない。
+    /// </summary>
     protected virtual void MapUnlistedOperationProbe(IEndpointRouteBuilder endpoints, string path) =>
-        throw new NotImplementedException("設計メモがまだない：表にない操作の探り口。#85 の設計で決まったら実装する。");
+        endpoints.MapPost(path, () => ProbeBody("unlisted")).RequireOperation(new Operation("unlisted", "test.unlisted", OperationAction.Create));
 
-    /// <summary>職員（利用者と職員の対）を作り、職種を付ける。職種なしなら空の一覧。所有者の接続で作る。</summary>
-    protected virtual Task<TestStaff> CreateStaffAsync(TestTenant tenant, string userId, string displayName, params Role[] roles) =>
-        throw new NotImplementedException("設計メモがまだない：職員と職種の作成（#84 の職員の登録との境目）。");
+    /// <summary>
+    /// 職員（利用者と職員の対）を作り、職種を付ける。職種なしなら空の一覧。所有者の接続で作る。
+    /// 職員を作るAPIは #84 で作るので、運用者のコマンドと同じ所有者の経路（AccessOperator）を使う。作成は職種の変更の記録に入らない。
+    /// </summary>
+    protected virtual async Task<TestStaff> CreateStaffAsync(TestTenant tenant, string userId, string displayName, params Role[] roles)
+    {
+        var secret = SecretFor(userId);
+        var (_, staff) = await AccessOperator.CreateUserAsync(
+            Root.Database.OwnerConnectionString, new TenantId(tenant.Id), LoginId.Parse(userId), displayName, Password,
+            roles.Select(ToStaffRole).ToArray(), secret, requireNoUsers: false, Clock, Ct);
+        var user = new TestUser(tenant, userId, displayName, Password, secret, roles.Contains(Role.Admin));
+        return new TestStaff(user, staff.Value, roles);
+    }
 
-    /// <summary>医療機関ごとの設定（区分 Permission）の保存値を、DBに直接書く（APIの検証を通さない）。</summary>
-    protected virtual Task WritePermissionSettingDirectAsync(TestTenant tenant, string key, string jsonValue) =>
-        throw new NotImplementedException("設計メモがまだない：設定のテーブルへの直接の書き込み（#81 の実装の形）。");
+    /// <summary>
+    /// 医療機関ごとの設定（区分 Permission）の保存値を、DBに直接書く（APIの検証を通さない）。
+    /// 設定のモジュールができるまでの置き場所 access.permission_setting（値は jsonb、DB は型だけを確かめる）。
+    /// </summary>
+    protected virtual async Task WritePermissionSettingDirectAsync(TestTenant tenant, string key, string jsonValue)
+    {
+        const string Sql = """
+            INSERT INTO access.permission_setting (tenant_id, key, value, revision, updated_at, updated_by)
+            VALUES (@t, @k, @v::jsonb, 1, now(), 'f0000000-0000-4000-8000-0000000000f0')
+            ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, revision = access.permission_setting.revision + 1
+            """;
+        await using var connection = await OwnerForAsync(tenant);
+        await using var command = new NpgsqlCommand(Sql, connection.Connection, connection.Transaction);
+        command.Parameters.AddWithValue("t", tenant.Id);
+        command.Parameters.AddWithValue("k", key);
+        command.Parameters.AddWithValue("v", jsonValue);
+        await command.ExecuteNonQueryAsync(Ct);
+        await connection.Transaction.CommitAsync(Ct);
+    }
 
-    /// <summary>設定のテーブルを読めない状態にする（医師だけの判定は設定を読まない。tenant-settings.md T-F2）。</summary>
-    protected virtual Task MakeSettingsUnreadableAsync() =>
-        throw new NotImplementedException("設計メモがまだない：設定を読めない状態にする方法。");
+    /// <summary>
+    /// 設定のテーブルを読めない状態にする（医師だけの判定は設定を読まない。tenant-settings.md T-F2）。
+    /// 実行用の受け皿 zero_app から、この試験のDBの access.permission_setting の SELECT を外す（表の権限はDBごと）。
+    /// </summary>
+    protected virtual async Task MakeSettingsUnreadableAsync()
+    {
+        await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand("REVOKE SELECT ON access.permission_setting FROM zero_app", connection);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
 
-    /// <summary>拒まれた操作の記録（誰が・いつ・何を）を読む（REQ-701 の5）。形は #86 の監査に合わせる。</summary>
-    protected virtual Task<IReadOnlyList<DeniedRecord>> ReadDeniedRecordsAsync(TestTenant tenant) =>
-        throw new NotImplementedException("設計メモがまだない：拒否の記録の読み出し（#86 の形）。");
+    /// <summary>
+    /// 拒まれた操作の記録（誰が・いつ・何を）を読む（REQ-701 の5）。#86 の監査ができるまでの置き場所 access.authorization_denial。
+    /// 本文は行の全部の列（row_to_json）。
+    /// </summary>
+    protected virtual async Task<IReadOnlyList<DeniedRecord>> ReadDeniedRecordsAsync(TestTenant tenant)
+    {
+        const string Sql = """
+            SELECT d.operation, u.login_id, d.occurred_at, row_to_json(d)::text
+            FROM access.authorization_denial d JOIN access.user_account u ON u.id = d.actor_user_id
+            ORDER BY d.id
+            """;
+        var rows = new List<DeniedRecord>();
+        await using var connection = await OwnerForAsync(tenant);
+        await using var command = new NpgsqlCommand(Sql, connection.Connection, connection.Transaction);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct))
+        {
+            rows.Add(new DeniedRecord(reader.GetString(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2), reader.GetString(3)));
+        }
 
-    /// <summary>職種の変更の記録を読む（REQ-701 の3）。</summary>
-    protected virtual Task<IReadOnlyList<RoleChangeRecord>> ReadRoleChangesAsync(TestTenant tenant, Guid staffId) =>
-        throw new NotImplementedException("設計メモがまだない：職種の変更の記録の読み出し。");
+        return rows;
+    }
 
-    /// <summary>職員の職種の表の行数を、その医療機関の文脈で数える（別の医療機関の行が見えないことの確認）。</summary>
-    protected virtual Task<long> CountStaffRoleRowsVisibleToAsync(TestTenant tenant) =>
-        throw new NotImplementedException("設計メモがまだない：職員の職種のテーブル。");
+    /// <summary>職種の変更の記録を読む（REQ-701 の3。access.staff_role_change）。変更者は利用者ID。</summary>
+    protected virtual async Task<IReadOnlyList<RoleChangeRecord>> ReadRoleChangesAsync(TestTenant tenant, Guid staffId)
+    {
+        const string Sql = """
+            SELECT u.login_id, c.changed_at, c.roles_before, c.roles_after
+            FROM access.staff_role_change c JOIN access.user_account u ON u.id = c.changed_by
+            WHERE c.staff_id = @s ORDER BY c.id
+            """;
+        var rows = new List<RoleChangeRecord>();
+        await using var connection = await OwnerForAsync(tenant);
+        await using var command = new NpgsqlCommand(Sql, connection.Connection, connection.Transaction);
+        command.Parameters.AddWithValue("s", staffId);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct))
+        {
+            rows.Add(new RoleChangeRecord(reader.GetString(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetFieldValue<string[]>(2), reader.GetFieldValue<string[]>(3)));
+        }
+
+        return rows;
+    }
+
+    /// <summary>
+    /// 職員の職種の数（職員と職種の組の数）を、その医療機関の文脈で数える（別の医療機関の行が見えないことの確認）。
+    /// 職種は access.staff の名前の配列なので、配列の長さを足す。実行用の利用者の接続（行単位のセキュリティが効く）で読む。
+    /// </summary>
+    protected virtual async Task<long> CountStaffRoleRowsVisibleToAsync(TestTenant tenant)
+    {
+        await using var connection = await new TenantIsolation.IsolationDb(Root).OpenAppAsync();
+        await using var transaction = await TenantIsolation.IsolationDb.BeginForAsync(connection, tenant.Id.ToString());
+        await using var command = new NpgsqlCommand("SELECT coalesce(sum(cardinality(roles)), 0)::bigint FROM access.staff", connection, transaction);
+        return (long)(await command.ExecuteScalarAsync(Ct))!;
+    }
 
     /// <summary>「医師だけの操作」の一覧を、実装が持つ定数から読み出す（tenant-settings.md T-F5）。</summary>
     protected virtual IReadOnlySet<string> ReadPhysicianOnlyOperationIds() =>
-        throw new NotImplementedException("設計メモがまだない：PhysicianOnlyOperations の読み出し方。");
+        PhysicianOnlyOperations.All.Select(o => o.Id).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>操作の種類の定義の一覧を、実装の定義から読み出す。「操作」と「情報の区分」の組み合わせ（NFR-008 の1）。</summary>
     protected virtual IReadOnlyList<(string Id, string InformationCategory, string Action)> ReadOperationDefinitions() =>
-        throw new NotImplementedException("設計メモがまだない：操作の定義の読み出し方。");
+        Operation.All.Select(o => (o.Id, o.InformationCategory, o.Action.ToString().ToLowerInvariant())).ToList();
+
+    private static StaffRole ToStaffRole(Role role) => role switch
+    {
+        Role.Physician => StaffRole.Physician,
+        Role.Nurse => StaffRole.Nurse,
+        Role.Dietitian => StaffRole.Dietitian,
+        Role.Clerk => StaffRole.Clerk,
+        Role.Admin => StaffRole.Admin,
+        _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
+    };
+
+    private async Task<OwnerTransaction> OwnerForAsync(TestTenant tenant)
+    {
+        var connection = new NpgsqlConnection(Root.Database.OwnerConnectionString);
+        await connection.OpenAsync(Ct);
+        var transaction = await TenantIsolation.IsolationDb.BeginForAsync(connection, tenant.Id.ToString());
+        return new OwnerTransaction(connection, transaction);
+    }
+
+    private sealed record OwnerTransaction(NpgsqlConnection Connection, NpgsqlTransaction Transaction) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await Transaction.DisposeAsync();
+            await Connection.DisposeAsync();
+        }
+    }
 
     // ---- 判定の部品 ----
 

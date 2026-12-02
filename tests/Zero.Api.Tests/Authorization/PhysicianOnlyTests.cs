@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Authorization;
 /// T-F3（定義が医師だけの操作に触れない・起動時の検査）と T-F6（医師でもほかの条件で拒む。口頭指示を出した医師本人だけが追認できる、
 /// 患者単位の認可）は、設定のモジュール（#81 の実装）と M3 の指示の記録を要するので、この受入テストには含めず、報告に書いた。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class PhysicianOnlyTests : AuthzTestBase
 {
     // 設計メモ 7.1節のキー。候補の職種は看護師・医事職員。広げる設定をすべて最大にする。

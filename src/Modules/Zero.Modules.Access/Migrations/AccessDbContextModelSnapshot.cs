@@ -114,6 +114,51 @@ namespace Zero.Modules.Access.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.AuthorizationDenial", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<Guid>("ActorUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("actor_user_id");
+
+                    b.Property<string>("ClientAddress")
+                        .HasColumnType("text")
+                        .HasColumnName("client_address");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("operation");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_authorization_denial");
+
+                    b.HasIndex("TenantId", "ActorUserId")
+                        .HasDatabaseName("ix_authorization_denial_tenant_id_actor_user_id");
+
+                    b.HasIndex("TenantId", "OccurredAt")
+                        .HasDatabaseName("ix_authorization_denial_tenant_id_occurred_at");
+
+                    b.ToTable("authorization_denial", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_authorization_denial_operation", "operation ~ '^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$' AND char_length(operation) <= 100");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.PasswordResetRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -160,6 +205,107 @@ namespace Zero.Modules.Access.Migrations
                     b.ToTable("password_reset", "access", t =>
                         {
                             t.HasCheckConstraint("ck_password_reset_method", "btrim(identity_verification_method) <> '' AND char_length(identity_verification_method) <= 200");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.PermissionSettingChange", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<Guid>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("key");
+
+                    b.Property<string>("NewValue")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("new_value");
+
+                    b.Property<string>("OldValue")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("old_value");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_permission_setting_change");
+
+                    b.HasIndex("TenantId", "ChangedBy")
+                        .HasDatabaseName("ix_permission_setting_change_tenant_id_changed_by");
+
+                    b.HasIndex("TenantId", "Key")
+                        .HasDatabaseName("ix_permission_setting_change_tenant_id_key");
+
+                    b.ToTable("permission_setting_change", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_permission_setting_change_key", "key ~ '^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$' AND char_length(key) <= 200");
+
+                            t.HasCheckConstraint("ck_permission_setting_change_reason", "btrim(reason) <> '' AND char_length(reason) <= 500");
+
+                            t.HasCheckConstraint("ck_permission_setting_change_revision", "revision >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.PermissionSettingRecord", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Key")
+                        .HasColumnType("text")
+                        .HasColumnName("key");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.Property<string>("Value")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("value");
+
+                    b.HasKey("TenantId", "Key")
+                        .HasName("pk_permission_setting");
+
+                    b.ToTable("permission_setting", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_permission_setting_key", "key ~ '^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$' AND char_length(key) <= 200");
+
+                            t.HasCheckConstraint("ck_permission_setting_revision", "revision >= 1");
+
+                            t.HasCheckConstraint("ck_permission_setting_value", "value IS NULL OR jsonb_typeof(value) IN ('boolean', 'number', 'string', 'array', 'object')");
                         });
                 });
 
@@ -218,6 +364,106 @@ namespace Zero.Modules.Access.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.StaffRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.PrimitiveCollection<string[]>("Roles")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("roles");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_staff");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_staff_tenant_id_id");
+
+                    b.HasIndex("TenantId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_staff_tenant_id_user_id");
+
+                    b.ToTable("staff", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_staff_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("ck_staff_roles", "roles <@ ARRAY['physician', 'nurse', 'dietitian', 'clerk', 'admin']::text[] AND access.text_array_is_distinct(roles)");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.StaffRoleChange", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<Guid>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.PrimitiveCollection<string[]>("RolesAfter")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("roles_after");
+
+                    b.PrimitiveCollection<string[]>("RolesBefore")
+                        .IsRequired()
+                        .HasColumnType("text[]")
+                        .HasColumnName("roles_before");
+
+                    b.Property<Guid>("StaffId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("staff_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_staff_role_change");
+
+                    b.HasIndex("TenantId", "ChangedBy")
+                        .HasDatabaseName("ix_staff_role_change_tenant_id_changed_by");
+
+                    b.HasIndex("TenantId", "StaffId")
+                        .HasDatabaseName("ix_staff_role_change_tenant_id_staff_id");
+
+                    b.ToTable("staff_role_change", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_staff_role_change_reason", "btrim(reason) <> '' AND char_length(reason) <= 500");
+
+                            t.HasCheckConstraint("ck_staff_role_change_roles_after", "roles_after <@ ARRAY['physician', 'nurse', 'dietitian', 'clerk', 'admin']::text[] AND access.text_array_is_distinct(roles_after) AND cardinality(roles_after) >= 1");
+
+                            t.HasCheckConstraint("ck_staff_role_change_roles_before", "roles_before <@ ARRAY['physician', 'nurse', 'dietitian', 'clerk', 'admin']::text[] AND access.text_array_is_distinct(roles_before)");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.UserAccount", b =>
                 {
                     b.Property<Guid>("Id")
@@ -237,10 +483,6 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("failed_count");
 
-                    b.Property<bool>("IsAdmin")
-                        .HasColumnType("boolean")
-                        .HasColumnName("is_admin");
-
                     b.Property<DateTimeOffset?>("LockoutUntil")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("lockout_until");
@@ -259,6 +501,10 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnType("text")
                         .HasColumnName("password_hash");
 
+                    b.Property<Guid?>("SecondFactorEnrolledBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("second_factor_enrolled_by");
+
                     b.Property<long?>("SecondFactorLastStep")
                         .HasColumnType("bigint")
                         .HasColumnName("second_factor_last_step");
@@ -266,6 +512,10 @@ namespace Zero.Modules.Access.Migrations
                     b.Property<byte[]>("SecondFactorSecret")
                         .HasColumnType("bytea")
                         .HasColumnName("second_factor_secret");
+
+                    b.Property<Guid?>("TemporaryIssuedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("temporary_issued_by");
 
                     b.Property<DateTimeOffset?>("TemporaryUntil")
                         .HasColumnType("timestamp with time zone")
@@ -297,9 +547,13 @@ namespace Zero.Modules.Access.Migrations
 
                             t.HasCheckConstraint("ck_user_account_password_hash_not_blank", "btrim(password_hash) <> ''");
 
+                            t.HasCheckConstraint("ck_user_account_second_factor_enrolled_by", "second_factor_enrolled_by IS NULL OR second_factor_secret IS NOT NULL");
+
                             t.HasCheckConstraint("ck_user_account_second_factor_secret_length", "second_factor_secret IS NULL OR octet_length(second_factor_secret) = 20");
 
                             t.HasCheckConstraint("ck_user_account_temporary", "(must_change_password AND temporary_until IS NOT NULL) OR (NOT must_change_password AND temporary_until IS NULL)");
+
+                            t.HasCheckConstraint("ck_user_account_temporary_issued_by", "temporary_issued_by IS NULL OR must_change_password");
                         });
                 });
 
@@ -327,6 +581,17 @@ namespace Zero.Modules.Access.Migrations
                         .HasConstraintName("fk_auth_event_user_account_tenant_id_subject_user_id");
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.AuthorizationDenial", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ActorUserId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_authorization_denial_user_account_tenant_id_actor_user_id");
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.PasswordResetRecord", b =>
                 {
                     b.HasOne("Zero.Modules.Access.UserAccount", null)
@@ -346,6 +611,17 @@ namespace Zero.Modules.Access.Migrations
                         .HasConstraintName("fk_password_reset_user_account_tenant_id_user_id");
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.PermissionSettingChange", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_permission_setting_change_user_account_tenant_id_changed_by");
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.SessionRecord", b =>
                 {
                     b.HasOne("Zero.Modules.Access.UserAccount", null)
@@ -355,6 +631,36 @@ namespace Zero.Modules.Access.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_session_user_account_tenant_id_user_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.StaffRecord", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "UserId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_staff_user_account_tenant_id_user_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.StaffRoleChange", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_staff_role_change_user_account_tenant_id_changed_by");
+
+                    b.HasOne("Zero.Modules.Access.StaffRecord", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "StaffId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_staff_role_change_staff_tenant_id_staff_id");
                 });
 #pragma warning restore 612, 618
         }

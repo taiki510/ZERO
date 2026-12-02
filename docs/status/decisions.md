@@ -34,5 +34,9 @@
 | 2026-12-02 | 1 | 本番の構成（Development・Testing・LocalCompose 以外）で開発用DBの資格情報（compose.yaml の値）を検出したら、起動と運用者の手順を止める（NFR-060 の2） | #83、`docs/specs/authentication.md` 10節。手元の compose は専用の環境名 `LocalCompose` で動かし、DatabaseRoleGuard は効いたままにする（PR #115 のコードレビュー必須2） |
 | 2026-12-02 | 1 | ワンタイムコードの HMAC-SHA1 は、`CryptographicOperations.HmacData(HashAlgorithmName.SHA1, …)` で指定する。この書き方は解析器 CA5350 が検知しない（抑制ではないが、解析器に見えない）ので例外として残し、SHA-1・MD5 が `OneTimeCode.cs` の外に現れないことを試験で確かめる | #83、RFC 6238 の既定で認証アプリとの互換に要る。PR #115 のコード・セキュリティレビュー |
 | 2026-12-02 | 1 | GET・HEAD・OPTIONS 以外のAPIは、`/api` のまとまりで既定で偽造リクエスト対策のトークンを求める（エンドポイントごとに付けない）。画面での入力などの操作は `POST /api/auth/activity` で間隔を空けて知らせ、サーバーの無操作の時刻を進める | #83、`docs/specs/authentication.md` 3.3・7節。PR #115 のレビュー |
+| 2026-12-02 | 1 | 職種は職員の行の名前の配列で持ち（重なりと名前を CHECK で守る）、`zero_app` に DELETE を与えない。仮の印 `is_admin` は移行で職種「管理者」に移して消した。管理者は REQ-701 の表の列になく、診療の操作を持たない | #85、`docs/specs/authorization.md` 2・3節 |
+| 2026-12-02 | 1 | 区分 Permission の設定は、設定のモジュールができるまで `access.permission_setting` に置き、`/api/settings` も Access が持つ（`access.auth_setting` と同じ仮の置き場所） | #85、`docs/specs/authorization.md` 2.4節。ADR-0014 の設定のモジュールの実装で移す |
+| 2026-12-02 | 1 | 同じ管理者が同じ利用者のパスワードの再設定と2つ目の要素の登録の両方を行うことを、別の管理者がいる医療機関では 409 で拒む。管理者が1人の医療機関では止めずに記録だけを残す | #85・#121、`docs/specs/authorization.md` 7節。#121 の答えで見直す |
+| 2026-12-02 | 1 | 「存在しない」の 404 の本文から traceId を外し、要求によらず同じ本文にした | #85、`docs/specs/authorization.md` 5節。受入テストが別の医療機関と存在しない職員で本文の完全一致を求める |
 
 - 2026-12-02：#103（#95）と #104（#82）を取り込んだ。#104 の残りの推奨は #105・#106・#86・#83 に振り分けた。#102 は #104 に含めて取り込み、PRは閉じた。判断待ちとして #107（Dockerfile を関門一覧に）、#108（無効化後の記録閲覧）を積んだ。

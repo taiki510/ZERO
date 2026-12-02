@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.Authorization;
 /// REQ-701 の3（職種を変えると次の操作から新しい範囲が効く。変更した管理者・日時が残る）、
 /// REQ-701 の4（一人が複数の職種を持てる）、REQ-701 の5（拒まれた操作が記録に残る。患者情報の中身は出さない）。実装より先に qa が書いた（#85）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class RoleChangeAndDenialTests : AuthzTestBase
 {
     // ---- REQ-701 の3 ----

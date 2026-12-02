@@ -7,7 +7,6 @@ namespace Zero.Api.Tests.Authorization;
 /// REQ-701 の1（表の「×」の操作は、APIを直接呼んでも拒まれる。表のすべての行）、表の「○」「閲」「△」の既定、
 /// NFR-008 の2（権限のない操作はAPIでも拒否される）。実装より先に qa が書いた（#85）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class OperationTableTests : AuthzTestBase
 {
     private async Task<(Browser Browser, TestStaff Staff)> StaffWithAsync(Role role)

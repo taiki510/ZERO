@@ -134,7 +134,8 @@ internal static class AuthEndpoints
                 userId = loginId,
                 displayName = user.FindFirstValue(SessionClaims.DisplayName),
                 tenantCode,
-                permissions = user.HasClaim(SessionClaims.Admin, "true") ? new[] { AccessModule.AdminPermission } : [],
+                // 画面の出し分けの補助（ADR-0005）。サーバーは要求ごとに操作の認可をかける。職種のない利用者は空（NFR-008 の3）。
+                permissions = OperationPolicy.StaticPermissions(SessionClaims.Roles(user)),
                 idleTimeoutSeconds = int.Parse(user.FindFirstValue(SessionClaims.IdleSeconds)!, System.Globalization.CultureInfo.InvariantCulture),
             }),
             SessionClaims.LockedState => Results.Ok(new { locked = true, userId = loginId, tenantCode }),
@@ -179,7 +180,7 @@ internal static class AuthEndpoints
         });
 
         var state = success.Kind == SessionKind.Full ? SessionState.Active : SessionState.PasswordChangeRequired;
-        context.User = AccessMiddleware.WithState(principal, new ValidatedSession(state, success.LoginId, success.DisplayName, success.IsAdmin, success.IdleLockAfter));
+        context.User = AccessMiddleware.WithState(principal, new ValidatedSession(state, success.LoginId, success.DisplayName, success.Staff, success.Roles, success.IdleLockAfter));
         IssueRequestToken(context);
         return SessionReply(context.User);
     }
@@ -232,14 +233,20 @@ internal static class AuthEndpoints
 
         var admin = SessionClaims.Read(context.User)!.Value.User;
         var reset = await auth.ResetPasswordAsync(admin, target, method, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
-        if (reset is not { } issued)
+        return reset.Outcome switch
         {
-            return NotFoundResults.NotFound();
-        }
+            AdminCredentialOutcome.NotFound => NotFoundResults.NotFound(),
+            AdminCredentialOutcome.NeedsAnotherAdmin => NeedsAnotherAdmin(),
 
-        // 仮の値は、本人の2つ目の要素と合わせたときだけ、新しいパスワードを決めるためのセッションになる（authentication.md 7.4節）。
-        return Results.Ok(new { resetCode = issued.Code, expiresAt = issued.ExpiresAt });
+            // 仮の値は、本人の2つ目の要素と合わせたときだけ、新しいパスワードを決めるためのセッションになる（authentication.md 7.4節）。
+            _ => Results.Ok(new { resetCode = reset.Value.Code, expiresAt = reset.Value.ExpiresAt }),
+        };
     }
+
+    /// <summary>同じ管理者が、同じ利用者のパスワードの再設定と2つ目の要素の登録の両方を行おうとした（なりすましの防止）。</summary>
+    private static IResult NeedsAnotherAdmin() => Results.Problem(
+        title: "この利用者の2つ目の要素（またはパスワード）を、あなたが登録（再設定）したばかりです。もう一方は別の管理者が行ってください。",
+        statusCode: StatusCodes.Status409Conflict);
 
     private static async Task<IResult> EnrolSecondFactorAsync(string userId, HttpContext context, AuthService auth, CancellationToken cancellationToken)
     {
@@ -249,10 +256,13 @@ internal static class AuthEndpoints
         }
 
         var current = SessionClaims.Read(context.User)!.Value;
-        if (await auth.EnrolSecondFactorAsync(current.User, target, context.Connection.RemoteIpAddress?.ToString(), cancellationToken) is not { } enrolled)
+        var result = await auth.EnrolSecondFactorAsync(current.User, target, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        if (result.Outcome != AdminCredentialOutcome.Done)
         {
-            return NotFoundResults.NotFound();
+            return result.Outcome == AdminCredentialOutcome.NotFound ? NotFoundResults.NotFound() : NeedsAnotherAdmin();
         }
+
+        var enrolled = result.Value;
 
         // 本人がその場で認証アプリに読み込ませる。応答は記録に残さない（ログに出さない）。
         return Results.Ok(new

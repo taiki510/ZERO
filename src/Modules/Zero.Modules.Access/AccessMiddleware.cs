@@ -13,7 +13,8 @@ namespace Zero.Modules.Access;
 /// 認証の後、認可の前に動く（docs/specs/authentication.md 3.3節、tenant-isolation.md 3.1節の2）。
 /// <list type="number">
 /// <item>Cookie が指すサーバーのセッションを確かめる。終了・失効・医療機関の無効なら、認証していない要求として扱い、Cookie を消す。</item>
-/// <item>セッションの状態（業務画面に進める・ロック中・新しいパスワードが要る）と、管理者かどうかを認証情報に足す。認可はこれで決める。</item>
+/// <item>セッションの状態（業務画面に進める・ロック中・新しいパスワードが要る）と、いまの職種を認証情報に足す。認可はこれで決める
+/// （職種は要求ごとに DB から読むので、変更は次の要求から効く。REQ-701 の3）。</item>
 /// <item>業務のAPIの要求（無操作の時刻を進めない目印のないもの）なら、無操作の時刻を進める。</item>
 /// <item>ログインの入口以外では、いまの医療機関（<see cref="ITenantContext"/>）を Cookie の医療機関に設定する。</item>
 /// </list>
@@ -72,9 +73,18 @@ internal static class AccessMiddleware
         identity.AddClaim(new Claim(SessionClaims.LoginId, session.LoginId.Value));
         identity.AddClaim(new Claim(SessionClaims.DisplayName, session.DisplayName));
         identity.AddClaim(new Claim(SessionClaims.IdleSeconds, ((int)session.IdleLockAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture)));
-        if (session.IsAdmin)
+        // 職種は業務画面に進めるセッションにだけ足す（ロック中・新しいパスワードが要る間は、どの操作も行えない）。
+        if (session.State == SessionState.Active)
         {
-            identity.AddClaim(new Claim(SessionClaims.Admin, "true"));
+            foreach (var role in StaffRoles.ToStored(session.Roles))
+            {
+                identity.AddClaim(new Claim(SessionClaims.Role, role));
+            }
+
+            if (session.Staff is { } staff)
+            {
+                identity.AddClaim(new Claim(SessionClaims.Staff, staff.Value.ToString()));
+            }
         }
 
         return new ClaimsPrincipal(identity);
@@ -91,6 +101,6 @@ internal sealed class CurrentUser(IHttpContextAccessor accessor) : ICurrentUser
 
     public UserId? UserId => Principal is { } p && SessionClaims.Read(p) is { } c ? c.User : null;
 
-    /// <summary>職員との結びつきは #84・#85 で作る。それまでは null。</summary>
-    public StaffId? StaffId => null;
+    /// <summary>利用者に結びつく職員（#85）。職員がいなければ null。</summary>
+    public StaffId? StaffId => Principal is { } p && Zero.Kernel.Identifiers.StaffId.TryParse(p.FindFirstValue(SessionClaims.Staff), out var staff) ? staff : null;
 }

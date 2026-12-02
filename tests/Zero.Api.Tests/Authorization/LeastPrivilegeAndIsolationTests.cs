@@ -7,7 +7,6 @@ namespace Zero.Api.Tests.Authorization;
 /// NFR-008 の1（権限は「操作」と「情報の区分」の組み合わせ。職種ごとの既定を医療機関が変えられる）・2（APIでも拒否）・3（新しい利用者は最小の権限）、
 /// 操作の種類を足せる形（#85 の受入条件6）、別の医療機関から届かないこと（REQ-703、NFR-015 の1）。実装より先に qa が書いた（#85）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class LeastPrivilegeAndIsolationTests : AuthzTestBase
 {
     // ---- NFR-008 の1 ----

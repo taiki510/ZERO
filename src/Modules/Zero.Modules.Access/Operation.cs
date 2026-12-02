@@ -1,0 +1,148 @@
+using System.Text.RegularExpressions;
+
+namespace Zero.Modules.Access;
+
+/// <summary>操作の種類（NFR-008 の1：参照・作成・更新・確定）。</summary>
+public enum OperationAction
+{
+    Read,
+    Create,
+    Update,
+    Confirm,
+}
+
+/// <summary>
+/// 認可の単位になる操作（NFR-008 の1：「操作」と「情報の区分」の組み合わせ）。エンドポイントには
+/// <see cref="OperationAuthorization.RequireOperation{TBuilder}"/> で付ける。どの職種に許すかは、
+/// このモジュールの内側の表（<see cref="PermissionTable"/>）だけが決める。表に行のない操作は、誰にも許さない。
+/// M3 以降のモジュールは、ここに操作を足し、<see cref="PermissionTable"/> に行を足す（#85 の受入条件6）。
+/// 見るだけの操作（REQ-701 の表の「閲」）は、書く操作とは別の操作（識別子の末尾 <c>.view</c>、種類 <see cref="OperationAction.Read"/>）にする。
+/// </summary>
+public sealed partial class Operation
+{
+    private static readonly List<Operation> Defined = [];
+
+    internal Operation(string id, string informationCategory, OperationAction action)
+    {
+        if (!IdPattern().IsMatch(id) || id.Length > 100)
+        {
+            throw new ArgumentException($"操作の識別子の形が正しくありません：{id}", nameof(id));
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(informationCategory);
+        Id = id;
+        InformationCategory = informationCategory;
+        Action = action;
+    }
+
+    /// <summary>操作の識別子（拒否の記録にも残す。患者情報を含めない）。</summary>
+    public string Id { get; }
+
+    /// <summary>情報の区分（例：<c>patient.basic</c>、<c>order</c>）。</summary>
+    public string InformationCategory { get; }
+
+    public OperationAction Action { get; }
+
+    /// <summary>定義済みのすべての操作（書く操作と見る操作の両方）。</summary>
+    public static IReadOnlyList<Operation> All => Defined;
+
+    public override string ToString() => Id;
+
+    internal static Operation? Find(string id) => Defined.Find(o => string.Equals(o.Id, id, StringComparison.Ordinal));
+
+    private static Operation Define(string id, string informationCategory, OperationAction action)
+    {
+        var operation = new Operation(id, informationCategory, action);
+        if (Find(id) is not null)
+        {
+            throw new InvalidOperationException($"操作の識別子が重なっています：{id}");
+        }
+
+        Defined.Add(operation);
+        return operation;
+    }
+
+    private static Operation View(Operation write) => Define(write.Id + ".view", write.InformationCategory, OperationAction.Read);
+
+    [GeneratedRegex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
+    private static partial Regex IdPattern();
+
+    // ---- REQ-701 の表の行（docs/requirements/common.md）。限定つきの欄（「食物アレルギーのみ○」など）は、限定の中身を別の操作に分けた ----
+    // フィールドの順は定義の順（静的フィールドは書いた順に初期化される）。Defined は上に置く。
+
+    public static readonly Operation PatientRegister = Define("patient.register", "patient.basic", OperationAction.Create);
+    public static readonly Operation PatientRegisterView = View(PatientRegister);
+    public static readonly Operation PatientDuplicateFlag = Define("patient.duplicate_flag", "patient.identity", OperationAction.Update);
+    public static readonly Operation PatientDuplicateFlagView = View(PatientDuplicateFlag);
+    public static readonly Operation InsuranceRecord = Define("insurance.record", "patient.insurance", OperationAction.Create);
+    public static readonly Operation InsuranceRecordView = View(InsuranceRecord);
+    public static readonly Operation AllergyRecord = Define("allergy.record", "patient.history", OperationAction.Create);
+    public static readonly Operation AllergyRecordView = View(AllergyRecord);
+    public static readonly Operation FoodAllergyRecord = Define("allergy.record.food", "patient.history.food_allergy", OperationAction.Create);
+    public static readonly Operation FoodAllergyRecordView = View(FoodAllergyRecord);
+    public static readonly Operation AppointmentManage = Define("appointment.manage", "reception.appointment", OperationAction.Create);
+    public static readonly Operation AppointmentManageView = View(AppointmentManage);
+    public static readonly Operation NutritionAppointmentManage = Define("appointment.manage.nutrition", "reception.appointment.nutrition", OperationAction.Create);
+    public static readonly Operation NutritionAppointmentManageView = View(NutritionAppointmentManage);
+    public static readonly Operation QuestionnaireImport = Define("questionnaire.import", "reception.questionnaire", OperationAction.Create);
+    public static readonly Operation QuestionnaireImportView = View(QuestionnaireImport);
+    public static readonly Operation PreinterviewRecord = Define("preinterview.record", "reception.preinterview", OperationAction.Create);
+    public static readonly Operation PreinterviewRecordView = View(PreinterviewRecord);
+    public static readonly Operation PreinterviewHeightWeightRecord = Define("preinterview.record.height_weight", "reception.preinterview.height_weight", OperationAction.Create);
+    public static readonly Operation PreinterviewHeightWeightRecordView = View(PreinterviewHeightWeightRecord);
+    public static readonly Operation PhysicianRecordWrite = Define("record.physician.write", "record.physician", OperationAction.Confirm);
+    public static readonly Operation PhysicianRecordWriteView = View(PhysicianRecordWrite);
+    public static readonly Operation NursingRecordWrite = Define("record.nursing.write", "record.nursing", OperationAction.Confirm);
+    public static readonly Operation NursingRecordWriteView = View(NursingRecordWrite);
+    public static readonly Operation NutritionRecordWrite = Define("record.nutrition.write", "record.nutrition", OperationAction.Confirm);
+    public static readonly Operation NutritionRecordWriteView = View(NutritionRecordWrite);
+    public static readonly Operation DelegatedEntryRecord = Define("delegated_entry.record", "record.delegated", OperationAction.Create);
+    public static readonly Operation DelegatedEntryRecordView = View(DelegatedEntryRecord);
+    public static readonly Operation DelegatedEntryPrescription = Define("delegated_entry.prescription", "order.prescription.delegated", OperationAction.Create);
+    public static readonly Operation DelegatedEntryPrescriptionView = View(DelegatedEntryPrescription);
+    public static readonly Operation DelegatedEntryLabOrder = Define("delegated_entry.lab_order", "order.lab.delegated", OperationAction.Create);
+    public static readonly Operation DelegatedEntryLabOrderView = View(DelegatedEntryLabOrder);
+    public static readonly Operation DelegatedEntryProcedure = Define("delegated_entry.procedure", "order.procedure.delegated", OperationAction.Create);
+    public static readonly Operation DelegatedEntryProcedureView = View(DelegatedEntryProcedure);
+    public static readonly Operation OrderConfirm = Define("order.confirm", "order", OperationAction.Confirm);
+    public static readonly Operation OrderConfirmView = View(OrderConfirm);
+    public static readonly Operation NutritionRequestConfirm = Define("order.nutrition_request.confirm", "order.nutrition_request", OperationAction.Confirm);
+    public static readonly Operation NutritionRequestConfirmView = View(NutritionRequestConfirm);
+    public static readonly Operation ProcedureExecutionRecord = Define("procedure.execution.record", "order.execution", OperationAction.Create);
+    public static readonly Operation ProcedureExecutionRecordView = View(ProcedureExecutionRecord);
+    public static readonly Operation VerbalOrderExecutionRecord = Define("verbal_order.execution.record", "order.verbal.execution", OperationAction.Create);
+    public static readonly Operation VerbalOrderExecutionRecordView = View(VerbalOrderExecutionRecord);
+    public static readonly Operation VerbalOrderConfirm = Define("verbal_order.confirm", "order.verbal", OperationAction.Confirm);
+    public static readonly Operation VerbalOrderConfirmView = View(VerbalOrderConfirm);
+    public static readonly Operation SpecimenCollect = Define("specimen.collect", "lab.specimen", OperationAction.Create);
+    public static readonly Operation SpecimenCollectView = View(SpecimenCollect);
+    public static readonly Operation SpecimenSubmit = Define("specimen.submit", "lab.specimen.submission", OperationAction.Create);
+    public static readonly Operation SpecimenSubmitView = View(SpecimenSubmit);
+    public static readonly Operation BillingOperate = Define("billing.operate", "billing", OperationAction.Update);
+    public static readonly Operation BillingOperateView = View(BillingOperate);
+    public static readonly Operation PrescriptionPrint = Define("prescription.print", "order.prescription.document", OperationAction.Create);
+    public static readonly Operation PrescriptionPrintView = View(PrescriptionPrint);
+    public static readonly Operation LabResultImport = Define("lab_result.import", "lab.result", OperationAction.Create);
+    public static readonly Operation LabResultImportView = View(LabResultImport);
+    public static readonly Operation LabResultConfirm = Define("lab_result.confirm", "lab.result.review", OperationAction.Confirm);
+    public static readonly Operation LabResultConfirmView = View(LabResultConfirm);
+    public static readonly Operation LabResultRespond = Define("lab_result.respond", "lab.result.response", OperationAction.Create);
+    public static readonly Operation LabResultRespondView = View(LabResultRespond);
+
+    // ---- 医療機関の管理（REQ-701「医療機関の管理者」。表の列にない管理者だけの操作） ----
+
+    /// <summary>職員の職種を変える（REQ-701 の3）。</summary>
+    public static readonly Operation StaffRolesUpdate = Define("staff.roles.update", "staff.roles", OperationAction.Update);
+
+    /// <summary>職員の職種と、その変更の記録を見る。</summary>
+    public static readonly Operation StaffRolesRead = Define("staff.roles.read", "staff.roles", OperationAction.Read);
+
+    /// <summary>医療機関の設定（権限に関わるもの）を変える（tenant-settings.md 5.2）。</summary>
+    public static readonly Operation SettingsUpdate = Define("settings.update", "settings", OperationAction.Update);
+
+    /// <summary>医療機関の設定を見る。</summary>
+    public static readonly Operation SettingsRead = Define("settings.read", "settings", OperationAction.Read);
+
+    /// <summary>利用者のパスワードの再設定、2つ目の要素の登録・解除（NFR-002 の2、NFR-006）。</summary>
+    public static readonly Operation UserCredentialsUpdate = Define("user.credentials.update", "user.credentials", OperationAction.Update);
+}
