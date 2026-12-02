@@ -1,4 +1,6 @@
 # 開発用の構成。架空データ専用で、ここにある資格情報は手元の開発DB専用（秘密情報ではない）。
+# 本番の構成のひな形にしない。資格情報は開発用の決まった値で、アプリは専用の環境名 LocalCompose で動く
+# （本番の構成でこの値を使うと、起動時の確かめ DevelopmentCredentialGuard で止まる。NFR-060 の2、#83）。
 name: zero
 
 services:
@@ -20,8 +22,10 @@ services:
 
   # アプリは、初期化（app-bootstrap）→ 移行（app-migrate）→ 実行（app）の3つに分ける（ADR-0013、#106）。
   # 各サービスには、その手順に要る接続文字列だけを渡す。実行の app には実行用（zero_app_login）だけを渡し、
-  # 移行用・管理用の資格情報は渡さない。app は ASPNETCORE_ENVIRONMENT を付けない（Production）ので、
-  # 移行用・管理用の接続文字列が紛れ込むと起動時の確かめ（DatabaseRoleGuard）で止まる。
+  # 移行用・管理用の資格情報は渡さない。3つとも ASPNETCORE_ENVIRONMENT を LocalCompose にする。
+  # この環境名は、開発用の資格情報の確かめ（DevelopmentCredentialGuard）だけが許し、ほかの確かめは本番と同じに効く。
+  # たとえば app に移行用・管理用の接続文字列が紛れ込むと、起動時の確かめ（DatabaseRoleGuard）で止まる。
+  # Development にはしない（DatabaseRoleGuard が外れ、開発者向けの例外ページが有効になるため。docs/specs/authentication.md 10節）。
   # 3つとも同じ Dockerfile からビルドする。イメージを共有するために `image:` で名前を付けると、
   # scripts/check-image-pins.sh がダイジェストのない参照として落とすので、それぞれに build を書く
   # （2つ目以降はビルドのキャッシュで済む）。YAML のアンカーやマージキーは、その検査が読まないので使わない。
@@ -35,6 +39,7 @@ services:
       dockerfile: deploy/Dockerfile
     command: ["--bootstrap-db"]
     environment:
+      ASPNETCORE_ENVIRONMENT: LocalCompose
       ConnectionStrings__ZeroAdmin: "Host=db;Port=5432;Database=zero;Username=zero;Password=zero_dev"
       ZERO_DB_OWNER_PASSWORD: "zero_owner_dev"
       ZERO_DB_APP_PASSWORD: "zero_app_dev"
@@ -51,6 +56,7 @@ services:
       dockerfile: deploy/Dockerfile
     command: ["--migrate"]
     environment:
+      ASPNETCORE_ENVIRONMENT: LocalCompose
       ConnectionStrings__ZeroMigration: "Host=db;Port=5432;Database=zero;Username=zero_owner;Password=zero_owner_dev"
     restart: "no"
     depends_on:
@@ -66,6 +72,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     environment:
+      ASPNETCORE_ENVIRONMENT: LocalCompose
       ConnectionStrings__Zero: "Host=db;Port=5432;Database=zero;Username=zero_app_login;Password=zero_app_dev"
     ports:
       - "127.0.0.1:8080:8080"
