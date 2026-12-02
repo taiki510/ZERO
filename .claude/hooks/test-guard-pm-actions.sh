@@ -127,6 +127,16 @@ view "docs/research/x.md" "" "$(rv "$AFTER" PM 承認)"
 WANT="どの役割の承認もない" expect 1 "役割の名前が分からない承認（PMなど）は、文書のPRの承認に数えない" check
 view "docs/research/x.md" "" "$(rv "$AFTER" 設計 承認)" "$(rv "$LATER" PM 要修正)"
 WANT="役割の名前が分からないレビュー結果（PM）が「要修正」" expect 1 "役割の名前が分からない要修正は、止める側に数える" check
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" 動作確認 要修正)" "$(rv "$LATER" 動作確認 承認)" "$(rv "$AFTER" 画面 要修正)" "$(rv "$LATER" ux-designer 承認)"
+expect 0 "動作確認・画面の要修正の後に、同じ役割（英語の担当名でもよい）が承認すれば、取り込める（ADR-0019）" check
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" 動作確認 承認)" "$(rv "$LATER" qa 要修正)"
+WANT="動作確認 の最新のレビュー結果が「要修正」" expect 1 "動作確認の最新が要修正なら、取り込めない" check
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)" "$(rv "$LATER" 画面 要修正)"
+WANT="画面 の最新のレビュー結果が「要修正」" expect 1 "画面の最新が要修正なら、取り込めない" check
+view "src/A.cs" "risk:B" "$(rv "$AFTER" 動作確認 承認)" "$(rv "$AFTER" 画面 承認)"
+WANT="コード のレビュー結果がない" expect 1 "動作確認・画面の承認は、必要な役割（コード）の承認の代わりにならない" check
+view "docs/research/x.md" "" "$(rv "$AFTER" 動作確認 承認)" "$(rv "$AFTER" 画面 承認)"
+WANT="どの役割の承認もない" expect 1 "動作確認・画面の承認は、文書のPRの「どれか1つの承認」に数えない" check
 
 runs CI in_progress "" "$AFTER" "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"
 view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"

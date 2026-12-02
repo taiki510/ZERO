@@ -7,7 +7,9 @@
 #      エージェントのトークンでは検査（check run）を読めないので、ワークフローの実行（gh run list）で見る
 #      Gate guard と Secrets はすべてのPRで、CI は docs/ と .md 以外に触るPRで、必ず動いていること
 #   2. レビュー：PRのコメントの、行の頭（# の見出しや空白は可）にある【レビュー結果】<役割>：承認／要修正 のうち、
-#      役割ごとの最新のもの（役割はコード・セキュリティ・臨床安全・設計・保守。英語の担当名も可）
+#      役割ごとの最新のもの（役割はコード・セキュリティ・臨床安全・設計・保守・動作確認・画面。英語の担当名も可）
+#      動作確認（qa）と画面（ux-designer）は、どのPRに要るかが判断なので、必要な役割にも、文書のPRの「どれか1つ」にも
+#      数えない（要るPRではPMが確かめる。ADR-0019）。最新が「要修正」なら止める点はほかの役割と同じ
 #      - 最新が「要修正」の役割が残っていない
 #      - 必要な役割の最新が「承認」で、その本文に、最後の中身のあるコミットのハッシュ（7桁以上）が書かれている
 #        （承認の後に足したコミットは、もう一度見てもらう。ただし main を衝突なく自動で取り込んだだけの
@@ -18,7 +20,7 @@
 #        関門のファイル（scripts/protected-paths.regex）に触る … コード・セキュリティ、と PR の gate-change-approved ラベル
 #        Dependabot のPR ……………………………………………………… 保守
 #        リスクC 以外で、コード（src/ web/ tests/ deploy/ scripts/ など）に触る … コード
-#        リスクC 以外で、それ以外の文書に触る ………………………… 上の5つの役割のどれか1つ
+#        リスクC 以外で、それ以外の文書に触る ………………………… コード・セキュリティ・臨床安全・設計・保守のどれか1つ
 #   3. 方針の文書（.claude/hooks/policy-paths.regex）に触るPRには、owner-approved ラベル（オーナーだけが付ける）がある
 #      ラベルがあるだけでなく、PR のイベントで、そのラベルを最後に付けた（labeled）のが
 #      オーナーのアカウント（taiki510）で、エージェントが taiki510-agent に切り替えた後（2026-12-02T02:10Z 以降）で
@@ -272,16 +274,20 @@ verdicts="$(jq -r '
            ([$c.b | match("(?<![0-9a-zA-Z])[0-9a-f]{7,40}(?![0-9a-zA-Z])"; "g").string] | join(" "))])
   | sort_by(.[0]) | .[] | @tsv' <<<"$info")" || cannot "レビュー結果を読めません"
 
-normalize_role() { # 決まった5つの役割の名前にそろえる。それ以外は空
+normalize_role() { # 決まった7つの役割の名前にそろえる。それ以外は空
   case "$1" in
     コード|code|code-reviewer) echo コード ;;
     セキュリティ|security|security-reviewer) echo セキュリティ ;;
     臨床安全|clinical-safety|clinical-safety-reviewer) echo 臨床安全 ;;
     設計|architect) echo 設計 ;;
     保守|devops|maintenance) echo 保守 ;;
+    動作確認|qa) echo 動作確認 ;;
+    画面|ux-designer) echo 画面 ;;
     *) echo "" ;;
   esac
 }
+# 承認を、必要な役割にも文書のPRの「どれか1つ」にも数えない役割（最新の要修正だけを止める側に数える。ADR-0019）
+not_counted_role() { [[ "$1" == 動作確認 || "$1" == 画面 ]]; }
 declare -A latest_verdict=() latest_time=() latest_hashes=()
 while IFS=$'\t' read -r t role verdict hashes; do
   [[ -z "${t:-}" ]] && continue
@@ -322,7 +328,7 @@ for role in "${required[@]}"; do
 done
 if [[ "$need_any" == true && ${#required[@]} -eq 0 ]]; then
   any=""
-  for role in "${!latest_verdict[@]}"; do fresh_approval "$role" && any="$role"; done
+  for role in "${!latest_verdict[@]}"; do not_counted_role "$role" && continue; fresh_approval "$role" && any="$role"; done
   if [[ -n "$any" ]]; then ok+=("文書のレビュー：$any が承認")
   else ng+=("最後の中身のあるコミット $short のハッシュを書いた、どの役割の承認もない"); fi
 fi
