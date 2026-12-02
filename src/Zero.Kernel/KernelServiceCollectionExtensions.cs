@@ -31,7 +31,11 @@ public static class KernelServiceCollectionExtensions
         // 多重化・接続を返すときの後始末を止める設定・Options での医療機関の設定を拒む（3.2節「使い方を限る構成」）。
         TenantSessionDefaults.EnsureConnectionStringIsSafe(connectionString);
 
+        // アプリ全体で1つの接続プール。医療機関で分けない表（Platform など）もここから取り、別のプールを持たない（#147）。
         services.AddSingleton(_ => NpgsqlDataSource.Create(connectionString));
+
+        // 認証なしの入口（ログイン・状態確認）が、接続プールの半分より多くを使わないようにする（#147）。
+        services.AddAnonymousEntranceLimits(connectionString);
         services.TryAddSingleton<TransactionCommitter>();
         services.AddScoped<TenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());

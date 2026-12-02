@@ -11,7 +11,7 @@ namespace Zero.Api.Tests.Auth;
 /// 受入条件3：認証なしの入口（ログイン・状態確認）に同時実行数か回数の上限がある。
 /// 受入条件4：<c>docs/specs/tenant-isolation.md</c> 3.2節に接続の上限の決まりがある。
 /// 別のqaが書く #146（ログインの回数制限）の試験とは別のファイルで、型も共有しない（この中の補助は private）。
-/// 実装前なので、いま失敗する試験には <c>Status=Pending</c> を付けた。実装のPRが外す。
+/// 実装前に付けていた <c>Status=Pending</c> は、実装のPR（#147）で外した。
 /// </summary>
 public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
 {
@@ -34,7 +34,6 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     [InlineData(true)]
     [Trait("Req", "NFR-005-1")]
     [Trait("Issue", "147-AC1")]
-    [Trait("Status", "Pending")]
     public async Task AC1_the_password_is_verified_while_the_request_holds_no_open_transaction(bool rightPassword)
     {
         // 保存の値を、照合に1秒以上かかる回数のハッシュに差し替える。照合の間（約1秒）に、実行用の利用者の
@@ -123,7 +122,6 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     [Fact]
     [Trait("Req", "NFR-001-3")]
     [Trait("Issue", "147-AC2")]
-    [Trait("Status", "Pending")]
     public async Task AC2_status_checks_and_logged_in_requests_together_never_hold_more_connections_than_one_pool_allows()
     {
         // 仮定：「同じ接続プールを使う」側の形（受入条件2の前半）。アプリ全体で実行用の利用者の接続が、
@@ -191,7 +189,6 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     [Fact]
     [Trait("Req", "NFR-001-3")]
     [Trait("Issue", "147-AC3")]
-    [Trait("Status", "Pending")]
     public async Task AC3_a_burst_of_anonymous_status_checks_is_limited_with_429_and_never_ends_in_a_server_error()
     {
         // 仮定：上限を超えた要求には 429 を返す（ASP.NET Core 標準の Rate Limiting の既定）。バーストは300件（上限はこれより小さい）。
@@ -211,7 +208,6 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     [Fact]
     [Trait("Req", "NFR-001-3")]
     [Trait("Issue", "147-AC3")]
-    [Trait("Status", "Pending")]
     public async Task AC3_a_burst_of_logins_is_limited_before_any_verification_or_audit_row_is_made()
     {
         // 制限を超えた要求は、パスワードの照合やDBの処理より前に断る。断った要求は監査にも残らない
@@ -256,7 +252,6 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
 
     [Fact]
     [Trait("Issue", "147-AC4")]
-    [Trait("Status", "Pending")]
     public void AC4_tenant_isolation_spec_section_3_2_states_the_connection_limit_rule()
     {
         var text = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "docs", "specs", "tenant-isolation.md"));
