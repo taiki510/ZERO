@@ -286,6 +286,42 @@ expect 0 "\$(cat <<'EOF' … EOF) で渡した本文の gh pr merge は、取り
   hook $'gh pr comment 8 --body "$(cat <<\'EOF\'\n`gh pr merge 8` は承認の後で\nEOF\n)"'
 WANT="1件ずつ" expect 2 "コマンド置換の中と外に gh pr merge が1件ずつあれば2件として止める" \
   hook 'x="$(gh pr merge 7)"; gh pr merge 8'
+# 区切りを引用符で囲まないヒアドキュメント（<<EOF）の本文では、bash がコマンド置換を実行する
+WANT="PR #8 はまだ取り込めません" expect 2 "<<EOF の本文のバッククオート \`gh pr merge 8\` も確かめる" \
+  hook $'gh pr comment 12 --body-file - <<EOF\nmemo: `gh pr merge 8`\nEOF'
+WANT="PR #8 はまだ取り込めません" expect 2 "<<EOF の本文の \$(gh pr merge 8) も確かめる" \
+  hook $'gh pr comment 12 --body-file - <<EOF\nmemo: $(gh pr merge 8)\nEOF'
+WANT="PR #8 はまだ取り込めません" expect 2 "--body \"\$(cat <<EOF … EOF)\" の本文のバッククオートも確かめる" \
+  hook $'gh pr comment 12 --body "$(cat <<EOF\nnote: `gh pr merge 8`\nEOF\n)"'
+WANT="PR #8 はまだ取り込めません" expect 2 "<<-EOF（行頭のタブを除く）の本文のコマンド置換も確かめる" \
+  hook $'cat <<-EOF\n\tmemo: $(gh pr merge 8)\n\tEOF\necho ok'
+WANT="PR #8 はまだ取り込めません" expect 2 "<<EOF の本文の、二重引用符の中に見えるコマンド置換も確かめる（本文の \" は引用符ではない）" \
+  hook $'cat <<EOF\nmemo: "$(gh pr merge 8)"\nEOF'
+WANT="PR #8 はまだ取り込めません" expect 2 "<<EOF のヒアドキュメントの後ろの gh pr merge も確かめる" \
+  hook $'cat >/tmp/memo.md <<EOF\n取り込みます\nEOF\ngh pr merge 8 --squash'
+WANT="1件ずつ" expect 2 "<<EOF の本文と外に gh pr merge が1件ずつあれば2件として止める" \
+  hook $'cat <<EOF\n$(gh pr merge 7)\nEOF\ngh pr merge 8'
+expect 0 "<<EOF の本文でも、取り込める PR のコマンド置換なら通す" hook $'cat <<EOF\n$(gh pr merge 7 --squash)\nEOF'
+expect 0 "<<EOF の本文にそのまま書いた gh pr merge（置換でないもの）は、取り込みとみなさない" \
+  hook $'gh pr comment 12 --body-file - <<EOF\ngh pr merge 8 は承認の後で\nEOF'
+expect 0 "<<EOF の本文の \\\$( と \\\` は置換にならないので通す" \
+  hook $'cat <<EOF\nmemo: \\$(gh pr merge 8) \\`gh pr merge 8\\`\nEOF'
+expect 0 "<<'EOF' の本文のコマンド置換は実行されないので通す" \
+  hook $'gh pr comment 12 --body-file - <<\'EOF\'\nmemo: `gh pr merge 8` $(gh pr merge 8)\nEOF'
+expect 0 "<<\"EOF\" の本文のコマンド置換は実行されないので通す" \
+  hook $'cat <<"EOF"\nmemo: $(gh pr merge 8)\nEOF'
+expect 0 "<<\\EOF の本文のコマンド置換は実行されないので通す" \
+  hook $'cat <<\\EOF\nmemo: $(gh pr merge 8)\nEOF'
+WANT="書き方を確かめられません" expect 2 "引用符の中の <<EOF（ヒアドキュメントではない）の後ろの行を読み飛ばさない" \
+  hook $'echo \'a <<EOF\'\ngh pr merge 8'
+WANT="書き方を確かめられません" expect 2 "注釈の中の <<EOF の後ろの行を読み飛ばさない" \
+  hook $'echo a # <<EOF\ngh pr merge 8'
+expect 0 "1行だけのコマンドの引用符の中の <<EOF は、読み飛ばす行がないので通す" hook 'git commit --allow-empty -q -m "use <<EOF" && gh pr merge 7'
+# 二重引用符の中の \ は、bash と同じく $ ` " \ の前では外す（bash -c の中を正しく見るため）
+WANT="PR #8 はまだ取り込めません" expect 2 "bash -c \"echo \\\`gh pr merge 8\\\`\" も確かめる" hook 'bash -c "echo \`gh pr merge 8\`"'
+# 置換の中の case の枝の ) は、置換の終わりと取り違えうるので、元の文字列を受け皿にかける
+WANT="書き方を確かめられません" expect 2 "二重引用符の中の \$(case … in a) gh pr merge 8;; esac) は止める" \
+  hook 'echo "$(case a in a) gh pr merge 8;; esac)"'
 rm -f "$F/view-8.json"
 
 mkdir -p "$R/docs/status" "$R/src"
@@ -318,6 +354,10 @@ HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "cd <パス> の後ろのコマ
 HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "コマンド置換の中の cd <パス> && git push も止める" hook "out=\"\$(cd $R && git push)\""
 HOOK_CWD="$T/elsewhere" WANT="（$T/elsewhere）" expect 2 "コマンド置換の中の cd は外に効かない（後ろの git push は元のフォルダで見る）" \
   hook "x=\"\$(cd $R && pwd)\"; git push origin main"
+HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "cd <パス> の後ろの <<EOF の本文の git push も、cd の先で確かめて止める" \
+  hook "cd $R && cat <<EOF"$'\n$(git push 2>&1)\nEOF'
+WANT="書き方を確かめられません" expect 2 "二重引用符の中の \$(case … esac) の後ろの git push は止める" \
+  hook 'echo "$(case a in a) git push origin main;; esac)"'
 
 G -C "$R" switch -q -c feat/1-x
 echo y >"$R/src/B.cs"; G -C "$R" add -A; G -C "$R" commit -q -m code

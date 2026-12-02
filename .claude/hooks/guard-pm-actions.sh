@@ -9,7 +9,10 @@
 #     main への強制プッシュ（+・--force*・-f）と、origin/main が送るものの祖先でないプッシュも止める
 #   - if・then・do・{・! などシェルの予約語の後ろも同じに見る。判定できない形（xargs gh pr merge など）で
 #     gh … pr … merge や git … push の語の並びがあれば、止める側に倒す
-#   - コマンド置換（$( … ) と ` … `。二重引用符の中のものも）の中身も、別のコマンドとして同じに見る
+#   - コマンド置換（$( … ) と ` … `。二重引用符の中のもの、区切りを引用符で囲まないヒアドキュメント <<EOF の
+#     本文のものも）の中身も、別のコマンドとして同じに見る。<<'EOF' の本文と一重引用符の中は動かないので見ない
+#   - 見落としうる形（引用符や注釈の中の <<EOF で後ろの行を読み飛ばしたもの、区切りの行がないヒアドキュメント、
+#     case を含むコマンド置換）は、止める側に倒す
 # GitHub の無料の非公開リポジトリでは main を保護できないため、その代わりにエージェントの側で止める。
 # うっかりの取り込みを防ぐためのもので、わざと回り道をする操作（gh api での取り込み、eval、ヒアドキュメントを
 # 渡したシェル、サブシェルを抜けた後の cd の巻き戻りなど）までは見ない（docs/process/workflow.md）。
@@ -53,12 +56,21 @@ re_word="^[^ $TAB$NL;&|()<>'\"\\\\\$\`]+"
 re_dq_plain='^[^"\\$`]+'        # 二重引用符の中で、特別な意味のない文字の並び
 re_sub_plain="^[^()'\"\\\\\`]+"  # $( … ) の中で、括弧・引用符・\・バッククオート以外の並び
 re_bq_plain='^[^`\\]+'          # ` … ` の中で、バッククオートと \ 以外の並び
+re_hd_plain='^[^$`\\]+'         # 引用符なしのヒアドキュメントの本文で、特別な意味のない文字の並び
+re_case='(^|[^[:alnum:]_])case([^[:alnum:]_]|$)'
 
 # ---- コマンド置換の中身を取り出す ----
 # 見つけた中身は SUBS に、それを含む語の位置（SUB_AT）は SUBIDX に入れる（呼び出し側で local にする）。
 # 中身は analyze で同じに見るので、入れ子の内側（SUB_NEST が 2 以上）は記録しない（二重に数えないため）。
 SUB_NEST=0
-record_sub() { (( SUB_NEST == 1 )) && { SUBS+=("$1"); SUBIDX+=("$SUB_AT"); }; return 0; }
+# 置換の中に case があれば SUB_CASE=true にする（case の枝の ) を置換の終わりと取り違えうるため。analyze で受け皿にかける）
+record_sub() {
+  if (( SUB_NEST == 1 )); then
+    SUBS+=("$1"); SUBIDX+=("$SUB_AT")
+    [[ "$1" =~ $re_case ]] && SUB_CASE=true
+  fi
+  return 0
+}
 
 scan_sub() { # scan_sub <$( の後ろの文字列> → SUB_LEN（対応する ) までの長さ）。閉じていなければ残りすべて
   local t="$1" depth=1 n=0 step
@@ -101,26 +113,72 @@ scan_dquote() { # scan_dquote <" で始まる文字列> → DQ_TEXT（中身）�
     elif [[ "$t" == '"'* ]]; then DQ_TEXT="$text"; DQ_LEN=$((n + 1)); return 0
     elif [[ "$t" == '$('* ]]; then scan_sub "${t:2}"; step=$((2 + SUB_LEN))
     elif [[ "$t" == '`'* ]]; then scan_bq "${t:1}"; step=$((1 + BQ_LEN))
-    elif [[ "$t" == '\'* ]]; then step=2
+    elif [[ "$t" == '\'* ]]; then
+      # bash と同じく、$ ` " \ の前の \ は外し、\ と改行（行の継続）は除く。それ以外の \ は残す
+      step=2
+      case "${t:1:1}" in
+        '$'|'`'|'"'|'\') text+="${t:1:1}"; ((n += step)); t="${t:step}"; continue ;;
+        "$NL") ((n += step)); t="${t:step}"; continue ;;
+      esac
     else step=1; fi   # $ だけ（$x、${x} など）
     text+="${t:0:step}"; ((n += step)); t="${t:step}"
   done
   DQ_TEXT="$text"; DQ_LEN=$n; return 1
 }
 
-strip_heredocs() { # ヒアドキュメントの本文（<<EOF の次の行から EOF の行まで）を除く。本文はコマンドではなく、長い文章で遅くなるため
-  awk '
-    skip { line = $0; if (strip) sub(/^\t+/, "", line); if (line == delim) skip = 0; next }
-    { print; t = $0; gsub(/<<</, "", t)
-      if (match(t, /<<-?[ \t]*["\047]?[A-Za-z_][A-Za-z0-9_]*["\047]?/)) {
+scan_hd_body() { # scan_hd_body <本文>：区切りを引用符で囲まないヒアドキュメントの本文から、コマンド置換の中身を取り出す
+  # 本文の ' と " は引用符ではない。\ は $ ` \ の前でだけ効く（\$( と \` は置換にならない）
+  local t="$1" step
+  while [[ -n "$t" ]]; do
+    if [[ "$t" =~ $re_hd_plain ]]; then step=${#BASH_REMATCH[0]}
+    elif [[ "$t" == '$('* ]]; then scan_sub "${t:2}"; step=$((2 + SUB_LEN))
+    elif [[ "$t" == '`'* ]]; then scan_bq "${t:1}"; step=$((1 + BQ_LEN))
+    elif [[ "$t" == '\'* ]]; then step=2
+    else step=1; fi   # $ だけ
+    t="${t:step}"
+  done
+}
+
+# ヒアドキュメント（<<EOF の次の行から EOF の行まで）の本文は、コマンドとしては読まない（長い文章で遅くならないように）。
+# strip_heredocs は本文を除き、<<EOF を「<< 印 番号」に置き換える。本文は HD_BODY、区切りに引用符（' " \）が
+# あったかは HD_KIND（q・u）、本文として読み飛ばした行があったかは HD_SKIP、tokenize が実際にリダイレクトの
+# 行き先として読んだかは HD_USED に、番号ごとに持つ（入れ子の置換の中で読むこともあるので、全体で1つ）。
+HDMARK=$'\x1c'
+HDSEP=$'\x1d'
+HD_BODY=(); HD_KIND=(); HD_SKIP=(); HD_USED=()
+strip_heredocs() { # strip_heredocs <番号の始まり>（標準入力から読む）→ 除いた文字列、続けて HDSEP＋種類＋読み飛ばし＋本文 の並び
+  awk -v base="$1" -v mark="$HDMARK" -v sep="$HDSEP" '
+    BEGIN { n = 0 }   # 配列の添字に使うので数として始める（未設定のままだと "" になる）
+    skip { line = $0; if (strip) sub(/^\t+/, "", line)
+           if (line == delim) { skip = 0; skipped[n - 1] = 1; next }
+           skipped[n - 1] = 2; body[n - 1] = body[n - 1] (started ? "\n" : "") $0; started = 1; next }
+    { t = $0; gsub(/<<</, "\001\001\001", t)   # <<< はヒアドキュメントではない（位置がずれないよう同じ長さで置き換える）
+      if (match(t, /<<-?[ \t]*[A-Za-z_\047"\\][A-Za-z0-9_\047"\\]*/)) {
         d = substr(t, RSTART, RLENGTH); strip = (d ~ /^<<-/)
-        sub(/^<<-?[ \t]*/, "", d); gsub(/["\047]/, "", d); delim = d; skip = 1 } }'
+        sub(/^<<-?[ \t]*/, "", d)
+        kind[n] = (d ~ /[\047"\\]/) ? "q" : "u"
+        gsub(/[\047"\\]/, "", d); delim = d; skip = 1; started = 0; body[n] = ""; skipped[n] = 0
+        $0 = substr($0, 1, RSTART - 1) "<<" mark (base + n) substr($0, RSTART + RLENGTH)
+        n++ }
+      print }
+    END { for (i = 0; i < n; i++) printf "%s%s%d%s", sep, kind[i], skipped[i], body[i] }'
+}
+
+hd_split() { # hd_split <strip_heredocs の出力> → HD_TEXT（除いた文字列）。本文などを HD_* に足す
+  local rest b
+  HD_TEXT="${1%%"$HDSEP"*}"
+  rest="${1:${#HD_TEXT}}"
+  while [[ "$rest" == "$HDSEP"* ]]; do
+    rest="${rest:1}"; b="${rest%%"$HDSEP"*}"; rest="${rest:${#b}}"
+    HD_KIND+=("${b:0:1}"); HD_SKIP+=("${b:1:1}"); HD_BODY+=("${b:2}"); HD_USED+=(false)
+  done
 }
 
 tokenize() { # tokenize <文字列> → TOK・TDYN（呼び出し側で local にする）
   local LC_ALL=C   # 1バイトずつ数えて速くする（日本語の長い本文で遅くならないように）
   local s cur="" have=false dyn=false m
-  s="$(strip_heredocs <<<"$1")"
+  hd_split "$(strip_heredocs "${#HD_BODY[@]}" <<<"$1")"
+  s="$HD_TEXT"
   flush() { if [[ "$have" == true ]]; then TOK+=("$cur"); TDYN+=("$dyn"); fi; cur=""; have=false; dyn=false; }
   while [[ -n "$s" ]]; do
     if [[ "$s" =~ $re_space ]]; then flush
@@ -155,7 +213,15 @@ tokenize() { # tokenize <文字列> → TOK・TDYN（呼び出し側で local �
       # 行末の \ と改行（行の継続）は、bash と同じく取り除く（語の中身にも区切りにもしない）
       if [[ "${BASH_REMATCH[1]}" != "$NL" ]]; then cur+="${BASH_REMATCH[1]}"; have=true; fi
     elif [[ "$s" =~ $re_word ]]; then
-      cur+="${BASH_REMATCH[0]}"; have=true
+      m="${BASH_REMATCH[0]}"
+      if [[ "$m" =~ ^$HDMARK([0-9]+)$ ]]; then
+        # ヒアドキュメントの印：区切りを引用符で囲まないものは、本文のコマンド置換を、このコマンドより先に見る
+        m="${BASH_REMATCH[1]}"; HD_USED[m]=true
+        if [[ "${HD_KIND[m]}" == u ]]; then SUB_AT=${#TOK[@]}; scan_hd_body "${HD_BODY[m]}"; fi
+        m="${HDMARK}${m}"
+      fi
+      cur+="$m"; have=true
+      s="${s:${#m}}"; continue
     else # 閉じていない引用符など：残りをまとめて1語にし、中身を決められないものとして扱う
       cur+="$s"; have=true; dyn=true; break
     fi
@@ -354,8 +420,14 @@ segment_cmd() { # segment_cmd：segment が前置きを飛ばした後の w・d�
 
 analyze() { # analyze <コマンドの文字列>
   local -a TOK=() TDYN=() wseg=() wdyn=() SUBS=() SUBIDX=()
-  local k q start=0 saved
+  local k q start=0 saved SUB_CASE=false
   tokenize "$1"
+  # 置換の中に case があれば、置換の終わりを取り違えて中身を見落としうる。元の文字列に
+  # gh … pr … merge や git … push の並びがあれば、書き方を確かめられないものとして止める
+  if [[ "$SUB_CASE" == true ]]; then
+    [[ "$1" =~ $re_loose_merge ]] && merges+=("?書き方を確かめられません（コマンド置換の中に case がある。case の枝の ) と置換の終わりを見分けられない）")
+    [[ "$1" =~ $re_loose_push ]] && pushes+=("?書き方を確かめられません（コマンド置換の中に case がある。case の枝の ) と置換の終わりを見分けられない）")
+  fi
   for ((k = 0; k <= ${#TOK[@]}; k++)); do
     if (( k == ${#TOK[@]} )) || [[ "${TOK[k]}" == "$SEP" ]]; then
       # コマンド置換の中身は、そのコマンドより先に、別のシェル（cd が外に効かない）で動くものとして見る
@@ -373,7 +445,21 @@ analyze() { # analyze <コマンドの文字列>
   done
 }
 
+# 語の区切り（英数字と _ 以外）で挟まれた gh … pr … merge と git … push の並び（広めに取り、止める側に倒す）
+re_loose_merge='(^|[^[:alnum:]_])gh[^[:alnum:]_](.*[^[:alnum:]_])?pr[^[:alnum:]_](.*[^[:alnum:]_])?merge([^[:alnum:]_]|$)'
+re_loose_push='(^|[^[:alnum:]_])git[^[:alnum:]_](.*[^[:alnum:]_])?push([^[:alnum:]_]|$)'
+# ヒアドキュメントの印に使う文字がもとのコマンドにあれば、印と取り違えるので止める
+[[ "$cmd" == *[$HDMARK$HDSEP]* ]] && block "コマンドに制御文字（0x1C・0x1D）があるため、取り込みやプッシュかどうかを確かめられません。"
 analyze "$cmd"
+
+# <<EOF をヒアドキュメントの区切りと見て後ろの行を本文として読み飛ばしたのに、実際にはリダイレクトでなかった
+# （引用符や注釈の中にあった）とき、または区切りの行が見つからないまま最後まで読み飛ばしたときは、見落としうるので止める
+for ((h = 0; h < ${#HD_KIND[@]}; h++)); do
+  if [[ "${HD_SKIP[h]}" == 2 || ( "${HD_SKIP[h]}" == 1 && "${HD_USED[h]}" != true ) ]]; then
+    block "書き方を確かめられません：ヒアドキュメント（<<）らしい書き方の後ろの行を、コマンドとして確かめられない（引用符や注釈の中の <<、または区切りの行がない）。" \
+      "ヒアドキュメントは <<'EOF' … EOF の形で、区切りの行まで書いてください。<< を含む文章は、一重引用符で区切ったヒアドキュメントで渡してください。"
+  fi
+done
 
 # ---- 取り込み ----
 if (( ${#merges[@]} > 1 )); then
