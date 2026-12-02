@@ -37,3 +37,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | なし | developer（#115 修正、opus）、devops（#40 修正） | #121 | run-costs.md | #85・#86・#84 に受入条件追記、#120 起票。修正の結果は次の周で確認 |
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | なし | developer（#115 修正、opus）、devops（#40 修正、#122）、code・security・clinical-safety（#115 再レビュー） | なし | run-costs.md | #115 は security・clinical 承認、code は logout の1件で要修正。#122（compose）と #40 の再レビューは次の周（起動数の上限） |
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #122、#115（#83 を閉じた） | code・security（#122）、developer（#115 logout 修正、opus）、code（#115 再レビュー）、code・security（#40 再レビュー）、devops（#40 修正） | なし（オーナーへの確認事項：#40 の完了の定義の変更） | run-costs.md | #40 は security が要修正（コマンド置換の中の gh pr merge 等）、次の周で直す。起動数の上限を超えたので止めた |
+| 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | なし | devops（#40 修正×2）、security・code（#40 再レビュー×2回） | #123 | run-costs.md | #40 は code・security 承認、gate-change-approved 付与。完了の定義の文言変更についてオーナーの確認待ち |
