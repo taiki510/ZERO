@@ -93,8 +93,10 @@ read -rsp "トークン: " t && (umask 077 && printf 'CLAUDE_CODE_OAUTH_TOKEN=%s
 続けて、一度だけ対話の画面を開き、このフォルダを信頼するかの確認に「はい」と答えて終える（`/exit`）。答えないままだと、無人の実行で `.claude/settings.json` の許可の一覧が無視され、PMが余計に止まる。開くときは、次のように、上で置いたトークンを先に読み込む。
 
 ```bash
-cd ~/ZERO && (set -a && . ~/.config/zero/claude.env && set +a && claude)
+cd ~/ZERO && (. scripts/host/load-env.sh && zero_claude claude)
 ```
+
+`zero_claude` は、トークンを環境変数ではなくパイプから Claude に渡す（環境変数で渡すと、Claude が動かすコマンドから `/proc` 経由で読めるため。ADR-0018）。
 
 トークンを読み込まずに開くとログインを求められ、そこで `/login` すると、トークンとは別の長く使える資格情報が `~/.claude/.credentials.json` に増えてしまう。
 
@@ -228,4 +230,5 @@ PMから独立して、開発が方針どおりに進んでいるかを1日1回�
 - `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。1サイクルの消費が上限の余裕（5時間枠25%、週間枠10%）を超えていたら、上限の既定値の見直しをPMに提案する
 - ディスクの使用量（`docker system df`。溜まっていたら `docker system prune`）
 - GitHub のトークンと Claude のトークンの有効期限
+- Claude のトークンが、どのプロセスの環境にも入っていないか（`for p in $(pgrep -u "$USER"); do tr '\0' '\n' </proc/$p/environ 2>/dev/null | grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' && echo "$p $(cat /proc/$p/comm)"; done`。何も出なければよい。出たら、そのプロセスの起動の仕方を見直す。ADR-0018）
 - VMware Workstation Pro が最新か（Windows 側の作業なのでオーナーが確かめる。PMは月に1回、週次報告で確認を促す）。仮想マシンを境界にしている以上、仮想化ソフトの更新も守りの一部になる

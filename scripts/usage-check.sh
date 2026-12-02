@@ -64,7 +64,7 @@ mkdir "$work/empty"
 probe_status=0
 (
   cd "$work/empty" || exit 1
-  timeout "$probe_timeout" claude -p "OK" \
+  zero_claude timeout "$probe_timeout" claude -p "OK" \
     --model "$model" \
     --tools "" \
     --setting-sources "" \

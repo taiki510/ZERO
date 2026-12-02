@@ -23,6 +23,7 @@
 | [0015](0015-tenant-isolation-rls-and-query-filter.md) | 医療機関の分離を、DBの行単位のセキュリティと照会の共通フィルタの二重で守る | 採用 | M2 で決定（#78） |
 | [0016](0016-m2-module-map-and-shared-kernel.md) | M2 のモジュールの切り方、共通部品、モジュールをまたぐ参照の確かめ方 | 採用 | M2 で決定（#78） |
 | [0017](0017-independent-audit-cycle.md) | PMから独立した監視役を置く | 採用 | 2026-12-02 オーナー指示 |
+| [0018](0018-agent-credential-exposure.md) | 無人のエージェントに、Claude と GitHub のトークンを読み出させない | 採用 | #149（Claude Security F5） |
 
 ## 書き方
 
