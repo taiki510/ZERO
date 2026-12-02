@@ -14,7 +14,7 @@ disable-model-invocation: true
 
 ## 0. 準備
 
-1. `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/authority.md`、`docs/process/definition-of-done.md`、`docs/process/lessons.md`、`docs/status/STATUS.md`、`docs/status/ROADMAP.md` を読む。
+1. `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/authority.md`、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`、`docs/status/STATUS.md`、`docs/status/ROADMAP.md` を読む。
 2. `git switch main && git pull --ff-only` で最新にする。
    - 連続運転（`scripts/pm-loop.sh`）では、起動の仕組みがPMを起動する前に、作業コピーを変更のない main にそろえている。前の周が途中で止まって残した書きかけ（`docs/status/` と `docs/process/lessons.md` の下だけの変更、PRのブランチに切り替えたままの状態）は、`~/.local/state/zero/recovered/` に退避してから捨てている。それ以外の変更が残っていれば、PMは起動されない。
    - 起動時の引数に `退避=<パス>` があれば、前の周が書きかけで止まったということ。サイクルの記録に「前の周の書きかけを退避した（<パス>）」と書き、状況は GitHub と main の記録から読み直す。退避した内容を作業コピーに書き戻さない。
@@ -66,35 +66,46 @@ PRごとに次のどれかにする。
 1. 今の段階は、ROADMAPの順序で未完了の最も早いマイルストーン（M0とM1、M3とM5は並行）。
 2. 着手候補は、今の段階のマイルストーンにある `status:ready` のIssueのうち、`status:blocked` でなく、Issue本文の「先に必要なもの」が取り込み済みのもの。
 3. 候補が足りなければ、マイルストーンの終了条件と照らして不足しているチケットを自分で作る（`.github/ISSUE_TEMPLATE/ticket.md` の形）。受入条件が書けないものは `analyst`、設計判断が要るものは `architect` に回す。
-4. 同じモジュールに触るチケットは同時に選ばない。同時に動かす開発担当は運転設定の上限まで。
+4. 選んだチケットごとに、事前の設計が要るかを `docs/process/design-and-verification.md` の2.1（初めて作る種類、後から変えにくい、区分A、複数のモジュール・役割にまたがる）で判断し、チケットの「設計」の欄に、要・不要と理由を書く（`gh issue edit`）。要るのに設計メモがなければ、実装の前に設計の担当（構造・データ・APIは `architect`、画面は `ux-designer`、基盤・関門・運用の仕組みは `devops`）に設計メモのPRを出させる。設計メモを確かめて取り込むまで、そのチケットの実装担当は起動しない。画面を伴うチケットでは、画面の共通の決まり（`docs/specs/ui-guidelines.md`）があることも確かめる。
+5. 同じモジュールに触るチケットは同時に選ばない。同時に動かす開発担当は運転設定の上限まで。
 
 ## 4. 割当
 
 - 担当を起動する直前に `scripts/usage-check.sh` を実行し、「続行」のときだけ起動する（「使用量の確かめ方」）。
 - 担当は Agent ツールで、役割名（`developer` など）を指定して起動する。互いに独立した担当は、1つのメッセージで並行して起動する。
-- 指示には、チケット番号、受入条件のある場所、関連する文書のパス、先に取り込まれるべきPR、リスク区分を書く。実装方法の指定や自分の推測は書かない。
+- 指示には、チケット番号、受入条件のある場所、関連する文書のパス（設計メモがあればそのパス）、先に取り込まれるべきPR、リスク区分を書く。実装方法の指定や自分の推測は書かない。何をどこまで確かめるかも指定しない（担当が選び、根拠をPRに書く）。
+- 担当の報告が「設計待ち」なら、理由を読み、手順3の4と同じく設計の担当を起動する。
 - リスクAは、先に `qa` に受入テストを書かせる。`developer` は上位モデル（opus）を指定して起動する。
 - `epic` のIssueは `dev-lead` に丸ごと任せる。
 - 起動したIssueに `status:in-progress` を付ける。
 
 ## 5. 検証（独立レビュー）
 
-レビュー担当には、PR番号とチケット番号だけを渡す。実装者の報告は渡さない。レビュー担当を起動する直前にも、`scripts/usage-check.sh` で「続行」を確かめる。
+レビュー担当（動作確認・画面の確認を含む）には、PR番号とチケット番号だけを渡す。実装者の報告は渡さない。レビュー担当を起動する直前にも、`scripts/usage-check.sh` で「続行」を確かめる。
+
+レビューに回す前に、PR本文の「設計」「確かめたこと」「確かめていないこと」を見る。空か、決まり文句だけ（中身がない）なら、レビューに回さず、実装担当を起動し直して書かせる。中身の十分さはレビュー担当が判断する。
 
 | 対象 | レビュー担当 |
 | --- | --- |
 | リスクAのPR | `code-reviewer`、`security-reviewer`、`clinical-safety-reviewer`（並行して起動） |
 | リスクBのPR（コード） | `code-reviewer` |
 | 関門・依存部品・外部連携に触るPR | 上に加えて `security-reviewer` |
+| 画面を足す・大きく変えるPR、区分AのPR、初めて作る種類のPR | 上に加えて `qa`（動作確認） |
+| 画面に触るPR | 上に加えて `ux-designer`（画面の確認）。文言や細部だけの変更なら省いてよく、省いたときは理由をPRのコメントに書く |
 | 設計メモ・ADRのPR | `code-reviewer`（整合）と、診療に関わるなら `clinical-safety-reviewer` |
+| 画面の設計メモのPR | `architect`（APIとデータの形との整合）と、診療に関わるなら `clinical-safety-reviewer` |
+| 基盤・関門・運用の仕組みの設計メモのPR | `security-reviewer`（方式）と `code-reviewer` |
 | 要求のPR | `clinical-safety-reviewer` と `architect` |
 | 調査報告のPR | 内容に応じて `architect`（技術・標準）か `clinical-safety-reviewer`（制度・規制） |
 | リスクC | なし（CIのみ） |
+
+動作確認と画面の確認は、CIが通った後に、ほかのレビューと並行して起動してよい。担当の最終報告にある「見つけるべきだった工程」は、手順7の記録で使う。
 
 ## 6. 統合
 
 1. `docs/process/definition-of-done.md` を満たすか確かめる。レビュー結果は、PRのコメントの `【レビュー結果】<役割>：承認` で判断する。
    - `.claude/hooks/check-merge-ready.sh <番号>` を実行し、「取り込んでよい」になるかを確かめる（CI、必要な役割の承認、ラベル）。`gh pr merge` にも同じ検査のフックがかかっていて、通らなければ止まる。
+   - 動作確認（`【レビュー結果】動作確認`）と画面の確認（`【レビュー結果】画面`）の承認は、この検査が数えない。手順5の表で要るPRでは、最新の結論が「承認」で、本文に最後の中身のあるコミットのハッシュがあることを自分で確かめる。
    - 「承認に、最後の中身のあるコミットのハッシュが書かれていない」と出たら、同じ役割のレビュー担当をもう一度起動し、そのコミットを見てハッシュを書いた承認をもらう（承認の後に、衝突の解消などのコミットが足されたか、承認にハッシュを書き忘れたため）。
    - `gh pr merge` は1回のコマンドで1件ずつ、PR番号を数字で書いて実行する（`&&` でつなぐとフックが止める）。
    - 「owner-approved がない」と出たら、方針の文書の変更なので、取り込まずに判断待ちにする。`owner-approved` ラベルはPMが付けない（オーナーが付ける）。「owner-approved をオーナー（taiki510）が付けていない」と出たら、ラベルを付けたのがオーナーのアカウントでないので、同じく取り込まずに、オーナーに `taiki510` で付け直してもらうよう判断待ちで知らせる（ラベルを外したり付け直したりしない）。
@@ -114,8 +125,8 @@ PRごとに次のどれかにする。
 
 1. `docs/status/STATUS.md` を今の状態に書き換える（今の段階、進行中、次にやること、判断待ちと仮の方針、運転設定）。
 2. `docs/status/cycle-log.md` に1行追記する。「実行」の欄は起動時の引数の実行方法で書く。使用量と所要時間はPMには分からない。起動スクリプトが終了後に `docs/status/run-costs.md` へ記録する（作業コピーが main にいて最新にでき、未プッシュのコミットがないときだけ）ので、週次報告ではそこから数字を取る。
-3. 決めたことを `docs/status/decisions.md` に追記する。レビュー担当が「繰り返し見かける問題」を報告したら、`docs/process/lessons.md` に追記する。
-4. 最新の週次報告（`gh issue list --label report --state all --limit 1`）から7日以上たっていたら、`docs/process/workflow.md` の「週次報告」の形でIssueを作る。その前に `architect` を起動して整合性の点検をさせ（下の「整合性の点検」）、結果を週次報告に載せる。
+3. 決めたことを `docs/status/decisions.md` に追記する。レビュー担当が「繰り返し見かける問題」を報告したら、`docs/process/lessons.md` に追記する。担当が報告した「見つけるべきだった工程」で、同じ工程の見逃しが繰り返すときは、その工程で見つけられるように `docs/process/lessons.md` か `docs/process/design-and-verification.md` の目安に戻す（目安の文書はPRを通す）。
+4. 最新の週次報告（`gh issue list --label report --state all --limit 1`）から7日以上たっていたら、`docs/process/workflow.md` の「週次報告」の形でIssueを作る。指標の「工程」は、その週に取り込んだPRのレビュー結果のコメントから数える。その前に `architect` を起動して整合性の点検をさせ（下の「整合性の点検」）、結果を週次報告に載せる。
 5. 最新の週次報告のIssueに、最後の日報（見出しが `【日報】` のコメント）から24時間以上たっていれば、`docs/process/workflow.md` の「日報」の形で、`【日報】<日付>` の見出しのコメントを書く。
 6. `docs/status/` と `docs/process/lessons.md` の更新だけは、PRを通さず main に直接コミットしてプッシュしてよい。それ以外の変更は必ずPRを通す（main へのプッシュにはフックがかかっていて、それ以外のファイルを含むと止まる）。
 

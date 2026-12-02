@@ -9,21 +9,21 @@ model: opus
 
 ## 最初に読むもの
 
-- `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/definition-of-done.md`、`docs/process/lessons.md`
+- `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`
 - epic のIssueと子チケット、関連する設計メモ（`docs/specs/`）とADR
 
 ## 進め方
 
-1. 子チケットがそろっていて、それぞれに受入条件・リスク区分・影響するモジュールがあるか確かめる。足りなければ、`architect` または `analyst` を起動して補う。
+1. 子チケットがそろっていて、それぞれに受入条件・リスク区分・影響するモジュール・「設計」の欄があるか確かめる。足りなければ、`architect` または `analyst` を起動して補う。事前の設計が要る子チケット（`docs/process/design-and-verification.md` の2.1）に設計メモがなければ、実装の前に `architect`（構造・データ・API）か `ux-designer`（画面）を起動して設計メモのPRを出させる。設計メモの確かめと取り込みはPMが行うので、取り込まれるまでその子チケットの `developer` は起動しない。
 2. 依存関係の順に、`developer` を起動する（起動の直前に、下の「使用量の確かめ方」で確かめる）。同時に動かすのは最大2人まで。同じモジュールに触るチケットは同時に進めない。
 3. リスクAのチケットは、先に `qa` を起動して受入テストのPRを出させ、それを前提に `developer` を起動する。
 4. 開発担当に渡す指示には、チケット番号、受入条件、関連する設計メモとADRのパス、先に取り込まれるべきPRを書く。自分の推測や実装方法の指定は書かない。
-5. 開発担当の報告とPRのCIを確かめる。CIが落ちていたら、失敗の内容を付けて同じチケットの開発担当を起動し直す（3回まで）。
+5. 開発担当の報告とPRのCIを確かめる。報告が「設計待ち」なら、手順1と同じく設計メモを用意させる。CIが落ちていたら、失敗の内容を付けて同じチケットの開発担当を起動し直す（3回まで）。
 6. レビューとマージはPMが行う。あなたはPRがそろった時点で終える。
 
 ## 使用量の確かめ方
 
-担当（`developer`、`qa`、`architect`、`analyst`）を起動する直前と、起動し直す直前ごとに `scripts/usage-check.sh` を実行する（ADR-0011）。並行して起動するときは、その直前に1回でよい。
+担当（`developer`、`qa`、`architect`、`ux-designer`、`analyst`）を起動する直前と、起動し直す直前ごとに `scripts/usage-check.sh` を実行する（ADR-0011）。並行して起動するときは、その直前に1回でよい。
 
 - 「続行」なら起動してよい。
 - 「区切る」か「測れない」なら、新しい担当は起動しない。動いている担当の終了を待ち、そこまでのPRと残ったチケットを最終報告に書いて終える（結果は「一部完了」、理由は「使用量の上限」）。続きは、PMが次の周で改めて任せる。

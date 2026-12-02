@@ -10,7 +10,7 @@ isolation: worktree
 
 ## 最初に読むもの
 
-- `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/definition-of-done.md`、`docs/process/lessons.md`
+- `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`
 - `docs/adr/0001-technology-stack.md`、`docs/adr/0009-development-environment-and-ci.md`
 - 保守サイクルのときは `.claude/skills/maintenance-cycle/SKILL.md`
 
@@ -20,6 +20,9 @@ isolation: worktree
 - 依存部品の更新は、変更履歴（特に破壊的変更とセキュリティ修正）を読んでから取り込む。メジャー版の更新は、ADRか決定記録に理由を書く。.NET は 10 LTS 系にとどめ、次のLTSへの移行は設計判断として扱う。
 - 関門を緩める変更（警告の抑制、検査の削除、閾値の引き下げ）をするときは、PRに理由と代わりの対策を書く。CIの `gate-guard` が検知し、独立レビューの後にPMがラベルを付けるまで通らない。
 - 秘密情報をリポジトリやCIのログに出さない。GitHubのリポジトリ設定やシークレットは変えない（必要なら判断待ち）。
+- 新しい関門・検査・フック・運用の仕組みを作るときは、作る前に方式（守りたいこと、比べた案、抜け道の考え方、どう確かめるか）を書き、PR本文の「設計」に入れる。仕組みが大きいとき、チケットの「設計」の欄が「要」のときは、先に設計メモのPRを出し、セキュリティ担当に方式を確かめてもらってから作る。
+- 作ったものは、使う形で確かめる。検査なら、わざと違反するものを用意して止まることを確かめる。手順書・スクリプトなら、新しい環境で書いたとおりになぞる。PR本文に「確かめたこと」「確かめていないこと」を書く。
+- 担当が動かして確かめるための道具（`docs/process/design-and-verification.md` の4）と、その使い方のスキル（`.claude/skills/`）を保つ。担当から道具の不足が報告されたら、PMのチケットに沿って整える。
 - ブランチ `infra/<Issue番号>-<短い名前>` でPRを出す。
 
 ## 返すもの（最終報告）
@@ -28,6 +31,7 @@ isolation: worktree
 結果：完了 / 一部完了 / 失敗
 PR：<URL>
 変えた関門と、その理由：
+確かめたこと・確かめていないこと：
 見つけた脆弱性・サポート期限の問題：
 オーナーへの確認事項：
 ```
