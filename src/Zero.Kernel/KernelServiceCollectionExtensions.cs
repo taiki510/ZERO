@@ -35,6 +35,27 @@ public static class KernelServiceCollectionExtensions
         services.AddScoped<UnitOfWork>();
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<UnitOfWork>());
         services.AddScoped(sp => new TenantScope(sp.GetRequiredService<TenantContext>(), sp.GetRequiredService<UnitOfWork>()));
+        services.AddScoped(sp => new UnitOfWorkScope(sp.GetRequiredService<UnitOfWork>()));
+        return services;
+    }
+
+    /// <summary>
+    /// 医療機関で分けない表を持つ DbContext を登録する。<see cref="AddTenantScopedDbContext{TContext}"/> と同じく
+    /// 作業の単位の接続とトランザクションを使い、トランザクションの外の照会と、DbContext が自分で接続を開くことを例外にする。
+    /// 要求の中で2本目の接続を取らないため（docs/specs/tenant-isolation.md 3.2節）。
+    /// </summary>
+    public static IServiceCollection AddUnitOfWorkDbContext<TContext>(
+        this IServiceCollection services,
+        Action<NpgsqlDbContextOptionsBuilder>? npgsqlOptions = null,
+        Action<DbContextOptionsBuilder>? options = null)
+        where TContext : UnitOfWorkDbContext
+    {
+        services.AddDbContext<TContext>((sp, builder) =>
+        {
+            builder.UseNpgsql(sp.GetRequiredService<UnitOfWork>().UnderlyingConnection, npgsqlOptions);
+            builder.AddInterceptors(UnitOfWorkGuardInterceptor.Instance);
+            options?.Invoke(builder);
+        });
         return services;
     }
 

@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\Modules\Zero.Modules.Access\Zero.Modules.Access.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Platform\Zero.Modules.Platform.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Tenancy\Zero.Modules.Tenancy.csproj" />
   </ItemGroup>

@@ -1,0 +1,475 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
+using Zero.Modules.Tenancy;
+
+namespace Zero.Modules.Access;
+
+/// <summary>セッションの状態（業務画面に進めるか）。Cookie の認証情報に、検証のたびに足す。</summary>
+internal enum SessionState
+{
+    Active,
+    Locked,
+    PasswordChangeRequired,
+}
+
+/// <summary>検証を通ったセッション。</summary>
+internal sealed record ValidatedSession(SessionState State, LoginId LoginId, string DisplayName, bool IsAdmin, TimeSpan IdleLockAfter);
+
+/// <summary>ログインの結果。失敗の理由は外に出さない（応答はどの失敗も同じ。tenant-isolation.md 3.3節の3）。</summary>
+internal abstract record LoginOutcome
+{
+    public sealed record Failed : LoginOutcome;
+
+    public sealed record Succeeded(TenantId Tenant, string TenantCode, UserId User, Guid Session, SessionKind Kind, LoginId LoginId, string DisplayName, bool IsAdmin, TimeSpan IdleLockAfter) : LoginOutcome;
+}
+
+/// <summary>
+/// 認証の処理（docs/specs/authentication.md）。要求の範囲ごとに1つ。DB は作業の単位（Kernel）の1本の接続とトランザクションだけを使う。
+/// ログに出すのは出来事の種類と医療機関ID・利用者の内部IDだけで、パスワード・コード・打たれた利用者IDを出さない（NFR-004 の2）。
+/// </summary>
+internal sealed partial class AuthService(
+    AccessDbContext db,
+    IUnitOfWork unitOfWork,
+    ITenantContext tenantContext,
+    ITenantDirectory tenantDirectory,
+    TimeProvider clock,
+    ILogger<AuthService> logger)
+{
+    private const string LockUserSql = "SELECT 1 FROM access.user_account WHERE id = @id FOR UPDATE";
+
+    // ---- セッションの検証（要求ごと。認証の後のミドルウェアが、別の範囲で呼ぶ） ----
+
+    /// <summary>
+    /// Cookie が指すセッションを確かめる。失効・終了・医療機関の無効・利用者の不一致なら null。
+    /// <paramref name="touch"/> が true（業務のAPIの要求）で、ロック中でなく業務画面に進めるセッションなら、無操作の時刻を進める。
+    /// </summary>
+    public async Task<ValidatedSession?> ValidateAsync(TenantId tenant, Guid sessionId, UserId userId, bool touch, string? clientAddress, CancellationToken cancellationToken)
+    {
+        await tenantContext.SetAsync(tenant, cancellationToken);
+        await unitOfWork.BeginAsync(cancellationToken);
+
+        var session = await db.Sessions.SingleOrDefaultAsync(s => s.Id == sessionId, cancellationToken);
+        if (session is null || session.UserId != userId || session.EndedAt is not null)
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            return null;
+        }
+
+        var now = clock.GetUtcNow();
+        var policy = await AuthPolicy.ReadAsync(db, cancellationToken);
+        string? endReason = null;
+        if (!await tenantDirectory.IsActiveAsync(tenant, cancellationToken))
+        {
+            endReason = "tenant_inactive"; // tenant-isolation.md 3.1節の4
+        }
+        else if (now - session.LastActivityAt >= policy.IdleLockAfter)
+        {
+            endReason = "idle"; // NFR-012 の2：画面の時計がなくてもサーバーが失効させる
+        }
+        else if (now - session.CreatedAt >= AuthPolicy.AbsoluteSessionLifetime)
+        {
+            endReason = "absolute";
+        }
+
+        if (endReason is not null)
+        {
+            End(session, endReason, now);
+            Record("session.expired", now, clientAddress, subject: session.UserId, session: session.Id);
+            await SaveAndCommitAsync(cancellationToken);
+            return null;
+        }
+
+        var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == session.UserId, cancellationToken);
+        var state = session.LockedAt is not null ? SessionState.Locked
+            : session.Kind == SessionKind.PasswordChange ? SessionState.PasswordChangeRequired
+            : SessionState.Active;
+        if (touch && state == SessionState.Active)
+        {
+            session.LastActivityAt = now;
+        }
+
+        await SaveAndCommitAsync(cancellationToken);
+        return new ValidatedSession(state, user.LoginId, user.DisplayName, user.IsAdmin, policy.IdleLockAfter);
+    }
+
+    /// <summary>セッションを終える（ログインの入口で置き換える前のもの）。すでに終わっていれば何もしない。</summary>
+    public async Task EndAsync(TenantId tenant, Guid sessionId, string reason, string? clientAddress, CancellationToken cancellationToken)
+    {
+        await tenantContext.SetAsync(tenant, cancellationToken);
+        await EndCurrentTenantSessionAsync(sessionId, reason, clientAddress, cancellationToken);
+    }
+
+    /// <summary>いまの医療機関（設定済み）のセッションを終える（ログアウト）。すでに終わっていれば何もしない。</summary>
+    public async Task EndCurrentTenantSessionAsync(Guid sessionId, string reason, string? clientAddress, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var session = await db.Sessions.SingleOrDefaultAsync(s => s.Id == sessionId && s.EndedAt == null, cancellationToken);
+        if (session is not null)
+        {
+            var now = clock.GetUtcNow();
+            End(session, reason, now);
+            Record(reason == "logout" ? "logout" : "session.expired", now, clientAddress, subject: session.UserId, session: session.Id);
+        }
+
+        await SaveAndCommitAsync(cancellationToken);
+    }
+
+    // ---- ログイン（ログインの入口。いまの医療機関はこの処理が自分で決める。tenant-isolation.md 3.3節） ----
+
+    public async Task<LoginOutcome> LoginAsync(string? tenantCodeText, string? loginIdText, string? password, string? code, string? clientAddress, CancellationToken cancellationToken)
+    {
+        if (!TenantCode.TryParse(tenantCodeText, out var tenantCode) || !LoginId.TryParse(loginIdText, out var loginId))
+        {
+            PasswordPolicy.VerifyAgainstDummy(password);
+            LogLoginRejected(logger);
+            return new LoginOutcome.Failed();
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var tenant = await tenantDirectory.FindActiveByCodeAsync(tenantCode, cancellationToken);
+        if (tenant is not { } tenantId)
+        {
+            // どの医療機関の記録にも書かない（m2-modules.md 6節。医療機関に結びつかない記録の表は #86）。
+            await unitOfWork.RollbackAsync(cancellationToken);
+            PasswordPolicy.VerifyAgainstDummy(password);
+            LogLoginRejected(logger);
+            return new LoginOutcome.Failed();
+        }
+
+        await tenantContext.SetAsync(tenantId, cancellationToken);
+        var now = clock.GetUtcNow();
+        var found = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.LoginId == loginId, cancellationToken);
+        if (found is null)
+        {
+            PasswordPolicy.VerifyAgainstDummy(password);
+            Record("login.failed", now, clientAddress);
+            await SaveAndCommitAsync(cancellationToken);
+            LogLoginFailed(logger, tenantId.Value);
+            return new LoginOutcome.Failed();
+        }
+
+        // 重い照合は行のロックの外で行い、回数とワンタイムコードの記録はロックの中で行う（同時の試行を数え落とさない。NFR-005 の1）。
+        var passwordMatches = PasswordPolicy.Verify(found.PasswordHash, password, out var rehash);
+        await LockUserRowAsync(found.Id, cancellationToken);
+        var user = await db.Users.SingleAsync(u => u.Id == found.Id, cancellationToken);
+        var policy = await AuthPolicy.ReadAsync(db, cancellationToken);
+        if (user.PasswordHash != found.PasswordHash)
+        {
+            // 照合とロックの間に、本人の変更か管理者の再設定でパスワードが変わった。変わった後の値で照合し直す
+            // （古いパスワードで、変更の後にセッションを作らせない。セキュリティレビュー R-4）。
+            passwordMatches = PasswordPolicy.Verify(user.PasswordHash, password, out rehash);
+        }
+
+        if (user.LockoutUntil is { } until)
+        {
+            if (until > now)
+            {
+                // ロック中：正しくても通さず、回数も期限も動かさない（期限を延ばし続けて本人を締め出させない。NFR-005 の2）。
+                Record("login.failed", now, clientAddress, subject: user.Id);
+                await SaveAndCommitAsync(cancellationToken);
+                LogLoginFailed(logger, tenantId.Value);
+                return new LoginOutcome.Failed();
+            }
+
+            user.LockoutUntil = null;
+            user.FailedCount = 0;
+            Record("account.unlock", now, clientAddress, subject: user.Id); // NFR-005 の3
+        }
+
+        var temporaryExpired = user.MustChangePassword && user.TemporaryUntil is { } temporaryUntil && temporaryUntil <= now;
+        var step = user.SecondFactorSecret is { } secret ? OneTimeCode.Verify(secret, code, now) : null;
+        var codeMatches = step is { } s && (user.SecondFactorLastStep is not { } last || s > last);
+
+        if (!passwordMatches || temporaryExpired || !codeMatches)
+        {
+            RegisterFailure(user, policy, now, clientAddress);
+            await SaveAndCommitAsync(cancellationToken);
+            LogLoginFailed(logger, tenantId.Value);
+            return new LoginOutcome.Failed();
+        }
+
+        user.FailedCount = 0;
+        user.SecondFactorLastStep = step;
+        if (rehash && !user.MustChangePassword)
+        {
+            user.PasswordHash = PasswordPolicy.Hash(password!);
+        }
+
+        var kind = user.MustChangePassword ? SessionKind.PasswordChange : SessionKind.Full;
+        var session = new SessionRecord { Id = Guid.CreateVersion7(), UserId = user.Id, Kind = kind, CreatedAt = now, LastActivityAt = now };
+        db.Sessions.Add(session);
+        Record("login.succeeded", now, clientAddress, subject: user.Id, session: session.Id);
+        await SaveAndCommitAsync(cancellationToken);
+        LogLoginSucceeded(logger, tenantId.Value, user.Id.Value);
+        return new LoginOutcome.Succeeded(tenantId, tenantCode.Value, user.Id, session.Id, kind, user.LoginId, user.DisplayName, user.IsAdmin, policy.IdleLockAfter);
+    }
+
+    // ---- ログイン後の操作（いまの医療機関はミドルウェアが Cookie から設定済み） ----
+
+    /// <summary>ロックする（web-shell.md 3節の必須事項1）。何度呼んでも同じ。無操作の時刻は進めない（必須事項3）。</summary>
+    public async Task LockAsync(Guid sessionId, string? clientAddress, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var session = await db.Sessions.SingleOrDefaultAsync(s => s.Id == sessionId && s.EndedAt == null, cancellationToken);
+        if (session is { LockedAt: null })
+        {
+            var now = clock.GetUtcNow();
+            session.LockedAt = now;
+            Record("session.locked", now, clientAddress, subject: session.UserId, session: session.Id);
+        }
+
+        await SaveAndCommitAsync(cancellationToken);
+    }
+
+    public enum ChangePasswordResult
+    {
+        Changed,
+        CurrentPasswordNotConfirmed,
+        Rejected,
+    }
+
+    /// <summary>
+    /// 本人のパスワードの変更。いまのパスワードの確認を先に行い（合わなければ失敗として数える）、通ってから新しいパスワードの条件を確かめる。
+    /// 変えたら、この利用者のほかのセッションを終え、再設定の後のセッションは業務画面に進めるセッションにする。
+    /// </summary>
+    public async Task<(ChangePasswordResult Result, string? Reason)> ChangePasswordAsync(Guid sessionId, UserId userId, string? currentPassword, string? newPassword, string? clientAddress, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var stored = await db.Users.AsNoTracking().SingleAsync(u => u.Id == userId, cancellationToken);
+        var matches = PasswordPolicy.Verify(stored.PasswordHash, currentPassword, out _);
+        await LockUserRowAsync(userId, cancellationToken);
+        var user = await db.Users.SingleAsync(u => u.Id == userId, cancellationToken);
+        var now = clock.GetUtcNow();
+        if (user.PasswordHash != stored.PasswordHash)
+        {
+            matches = PasswordPolicy.Verify(user.PasswordHash, currentPassword, out _); // 照合とロックの間に変わった（R-4）
+        }
+
+        if (user.LockoutUntil is { } until)
+        {
+            if (until > now)
+            {
+                // ロック中：ログインと同じく、正しくても通さず、回数も期限も動かさない（authentication.md 7.3節。コードレビュー推奨3）。
+                // 使用中のセッションは切らない。
+                Record("password.change_failed", now, clientAddress, subject: user.Id);
+                await SaveAndCommitAsync(cancellationToken);
+                return (ChangePasswordResult.CurrentPasswordNotConfirmed, null);
+            }
+
+            user.LockoutUntil = null;
+            user.FailedCount = 0;
+            Record("account.unlock", now, clientAddress, subject: user.Id);
+        }
+
+        if (!matches || (user.MustChangePassword && user.TemporaryUntil <= now))
+        {
+            RegisterFailure(user, await AuthPolicy.ReadAsync(db, cancellationToken), now, clientAddress, "password.change_failed");
+            await SaveAndCommitAsync(cancellationToken);
+            return (ChangePasswordResult.CurrentPasswordNotConfirmed, null);
+        }
+
+        if (PasswordPolicy.Validate(newPassword, user.LoginId, user.DisplayName) is { } reason)
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            return (ChangePasswordResult.Rejected, reason);
+        }
+
+        user.PasswordHash = PasswordPolicy.Hash(newPassword!);
+        user.MustChangePassword = false;
+        user.TemporaryUntil = null;
+        user.FailedCount = 0;
+        foreach (var other in await db.Sessions.Where(s => s.UserId == userId && s.EndedAt == null && s.Id != sessionId).ToListAsync(cancellationToken))
+        {
+            End(other, "password_changed", now);
+        }
+
+        var current = await db.Sessions.SingleAsync(s => s.Id == sessionId, cancellationToken);
+        current.Kind = SessionKind.Full;
+        current.LastActivityAt = now;
+        Record("password.changed", now, clientAddress, subject: userId, session: sessionId);
+        await SaveAndCommitAsync(cancellationToken);
+        return (ChangePasswordResult.Changed, null);
+    }
+
+    /// <summary>
+    /// 管理者による再設定（NFR-006）。本人確認の方法を記録し、仮の値を返す。仮の値は、本人の2つ目の要素と合わせたときだけ、
+    /// 新しいパスワードを決めるためだけのセッションになる（業務画面には進めない）。管理者は本人が決める新しいパスワードを知らない。
+    /// 対象が見えない（存在しない・別の医療機関）なら null。
+    /// </summary>
+    public async Task<(string Code, DateTimeOffset ExpiresAt)?> ResetPasswordAsync(UserId adminId, LoginId target, string identityVerificationMethod, string? clientAddress, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == target, cancellationToken);
+        if (user is null)
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            return null;
+        }
+
+        var now = clock.GetUtcNow();
+        var temporary = TemporaryCode.New();
+        var expiresAt = now + AuthPolicy.TemporaryPasswordLifetime;
+        user.PasswordHash = PasswordPolicy.Hash(temporary);
+        user.MustChangePassword = true;
+        user.TemporaryUntil = expiresAt;
+        user.FailedCount = 0;
+        if (user.LockoutUntil is { } until && until > now)
+        {
+            // 失敗のロックも解ける。誰が解いたかを追えるよう、操作した管理者を付けて残す（臨床安全レビューの推奨）。
+            Record("account.unlock", now, clientAddress, subject: user.Id, actor: adminId);
+        }
+
+        user.LockoutUntil = null;
+        foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
+        {
+            End(session, "password_reset", now);
+        }
+
+        var reset = new PasswordResetRecord
+        {
+            Id = Guid.CreateVersion7(), UserId = user.Id, ResetBy = adminId,
+            IdentityVerificationMethod = identityVerificationMethod, ResetAt = now, ExpiresAt = expiresAt,
+        };
+        db.PasswordResets.Add(reset);
+        await db.SaveChangesAsync(cancellationToken); // 記録の行を先に入れてから、出来事がそれを指す（外部キー）
+        Record("password.reset", now, clientAddress, subject: user.Id, actor: adminId, passwordReset: reset.Id);
+        await SaveAndCommitAsync(cancellationToken);
+        return (temporary, expiresAt);
+    }
+
+    /// <summary>
+    /// 2つ目の要素の登録・再登録（NFR-002 の2）。新しい秘密の鍵を返す。対象が見えなければ null。
+    /// その利用者のセッションはすべて終える（端末をなくした・乗っ取りを疑ったときの再登録で、入っている者を残さない。セキュリティレビュー R-2）。
+    /// </summary>
+    public async Task<(byte[] Secret, LoginId LoginId)?> EnrolSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == target, cancellationToken);
+        if (user is null)
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            return null;
+        }
+
+        var now = clock.GetUtcNow();
+        var secret = OneTimeCode.NewSecret();
+        var action = user.SecondFactorSecret is null ? "second_factor.enrol" : "second_factor.replace";
+        user.SecondFactorSecret = secret;
+        user.SecondFactorLastStep = null;
+        foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
+        {
+            End(session, "replaced", now);
+        }
+
+        Record(action, now, clientAddress, subject: user.Id, actor: adminId);
+        await SaveAndCommitAsync(cancellationToken);
+        return (secret, user.LoginId);
+    }
+
+    /// <summary>2つ目の要素の解除（NFR-002 の2）。解除した利用者は、登録し直すまでログインできない（NFR-003 の2）。</summary>
+    public async Task<bool> RemoveSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == target, cancellationToken);
+        if (user is null)
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            return false;
+        }
+
+        if (user.SecondFactorSecret is not null)
+        {
+            var now = clock.GetUtcNow();
+            user.SecondFactorSecret = null;
+            user.SecondFactorLastStep = null;
+            foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
+            {
+                End(session, "replaced", now);
+            }
+
+            Record("second_factor.remove", now, clientAddress, subject: user.Id, actor: adminId);
+        }
+
+        await SaveAndCommitAsync(cancellationToken);
+        return true;
+    }
+
+    // ---- 部品 ----
+
+    /// <summary>失敗を1回数え、設定の回数に達したらロックする（NFR-005 の1・3）。</summary>
+    private void RegisterFailure(UserAccount user, AuthPolicy policy, DateTimeOffset now, string? clientAddress, string action = "login.failed")
+    {
+        user.FailedCount++;
+        Record(action, now, clientAddress, subject: user.Id);
+        if (user.FailedCount >= policy.LockoutFailureCount)
+        {
+            user.LockoutUntil = now + policy.LockoutDuration;
+            user.FailedCount = 0;
+            Record("account.lockout", now, clientAddress, subject: user.Id);
+            LogLockedOut(logger, user.Id.Value);
+        }
+    }
+
+    private static void End(SessionRecord session, string reason, DateTimeOffset now)
+    {
+        session.EndedAt = now;
+        session.EndReason = reason;
+    }
+
+    private void Record(string action, DateTimeOffset now, string? clientAddress, UserId? subject = null, UserId? actor = null, Guid? session = null, Guid? passwordReset = null) =>
+        db.Events.Add(new AuthEvent
+        {
+            Id = Guid.CreateVersion7(), OccurredAt = now, Action = action, SubjectUserId = subject, ActorUserId = actor,
+            SessionId = session, PasswordResetId = passwordReset, ClientAddress = clientAddress,
+        });
+
+    private async Task LockUserRowAsync(UserId id, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(LockUserSql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("id", id.Value);
+        await command.ExecuteScalarAsync(cancellationToken);
+    }
+
+    private async Task SaveAndCommitAsync(CancellationToken cancellationToken)
+    {
+        await db.SaveChangesAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+    }
+
+    [LoggerMessage(EventId = 8301, Level = LogLevel.Information, Message = "ログインを拒否しました（入力の形・医療機関コードの不一致）。")]
+    private static partial void LogLoginRejected(ILogger logger);
+
+    [LoggerMessage(EventId = 8302, Level = LogLevel.Information, Message = "ログインに失敗しました（医療機関 {TenantId}）。")]
+    private static partial void LogLoginFailed(ILogger logger, Guid tenantId);
+
+    [LoggerMessage(EventId = 8303, Level = LogLevel.Information, Message = "ログインしました（医療機関 {TenantId}、利用者 {UserId}）。")]
+    private static partial void LogLoginSucceeded(ILogger logger, Guid tenantId, Guid userId);
+
+    [LoggerMessage(EventId = 8304, Level = LogLevel.Warning, Message = "認証の失敗が続いたため、利用者 {UserId} のログインを止めました。")]
+    private static partial void LogLockedOut(ILogger logger, Guid userId);
+}
+
+/// <summary>管理者の再設定で渡す仮の値。読み違えにくい英数字12文字（英字と数字を必ず含む）。</summary>
+internal static class TemporaryCode
+{
+    private const string Letters = "abcdefghjkmnpqrstuvwxyz";
+    private const string Digits = "23456789";
+
+    public static string New()
+    {
+        var all = Letters + Digits;
+        var chars = new char[12];
+        for (var i = 0; i < chars.Length; i++)
+        {
+            chars[i] = all[System.Security.Cryptography.RandomNumberGenerator.GetInt32(all.Length)];
+        }
+
+        chars[System.Security.Cryptography.RandomNumberGenerator.GetInt32(6)] = Letters[System.Security.Cryptography.RandomNumberGenerator.GetInt32(Letters.Length)];
+        chars[6 + System.Security.Cryptography.RandomNumberGenerator.GetInt32(6)] = Digits[System.Security.Cryptography.RandomNumberGenerator.GetInt32(Digits.Length)];
+        return new string(chars);
+    }
+}

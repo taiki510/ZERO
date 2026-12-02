@@ -13,9 +13,12 @@ docker compose -f deploy/compose.yaml up -d --wait db   # 開発用DB（PostgreS
 ZERO_DB_OWNER_PASSWORD=zero_owner_dev ZERO_DB_APP_PASSWORD=zero_app_dev \
   dotnet run --project src/Zero.Api -- --bootstrap-db    # 初回だけ：DBの利用者（移行用・実行用）を作る（ADR-0013）
 dotnet run --project src/Zero.Api -- --create-tenant kakuu-01 架空第一医療機関   # 架空の医療機関を作る（任意）
+dotnet run --project src/Zero.Api -- --create-initial-admin kakuu-01 test-admin-01 "試験 管理者"   # 最初の管理者（パスワードを標準入力で聞かれる）
 dotnet run --project src/Zero.Api                        # バックエンド（http://localhost:5080）
 cd web && npm ci && npm run dev                          # 画面（http://localhost:5173）
 ```
+
+`--create-initial-admin` は、管理者の認証アプリに登録する2つ目の要素の鍵（`otpauth://…`）を一度だけ表示します。この出力は秘密です。端末の記録に残さず、コンテナで動かすときは `docker compose run --rm …` のように `--rm` を付けてください（付けないと、止まったコンテナの記録に鍵が残ります。`docs/specs/authentication.md` 7.6節）。
 
 アプリは実行用の利用者（`zero_app_login`）で動き、起動時の移行は所有者（`zero_owner`）で行います。DBの利用者を分ける前（#82 より前）に作った開発用DBは、スキーマの所有者が違うので移行が止まります。そのときは `docker compose -f deploy/compose.yaml down -v` でボリュームを作り直してから、上の手順をやり直してください（中身は架空のデータだけです）。
 
@@ -25,7 +28,7 @@ cd web && npm ci && npm run dev                          # 画面（http://local
 docker compose -f deploy/compose.yaml --profile app up -d --build --wait   # http://localhost:8080
 ```
 
-コンテナは、初期化（`app-bootstrap`。`--bootstrap-db`）→ 移行（`app-migrate`。`--migrate`）→ 実行（`app`）の順に動きます。初期化と移行は終わると止まり、実行の `app` は両方が成功したときだけ起動します。`app` には実行用の利用者（`zero_app_login`）の接続文字列だけを渡し、移行用・管理用の接続文字列は渡しません（ADR-0013）。
+コンテナは、初期化（`app-bootstrap`。`--bootstrap-db`）→ 移行（`app-migrate`。`--migrate`）→ 実行（`app`）の順に動きます。3つとも、手元の compose 専用の環境名 `LocalCompose` で動かす前提です（開発用DBの資格情報を許し、ほかの起動時の確かめは本番と同じに効きます。`docs/specs/authentication.md` 10節）。`deploy/compose.yaml` の3つのサービスに `ASPNETCORE_ENVIRONMENT: LocalCompose` がないと、開発用DBの資格情報の確かめ（NFR-060 の2）で止まります。初期化と移行は終わると止まり、実行の `app` は両方が成功したときだけ起動します。`app` には実行用の利用者（`zero_app_login`）の接続文字列だけを渡し、移行用・管理用の接続文字列は渡しません（ADR-0013）。
 
 途中で止まったときは、次で原因を見ます。
 

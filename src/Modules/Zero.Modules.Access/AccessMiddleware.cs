@@ -1,0 +1,96 @@
+using System.Globalization;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
+
+namespace Zero.Modules.Access;
+
+/// <summary>
+/// 認証の後、認可の前に動く（docs/specs/authentication.md 3.3節、tenant-isolation.md 3.1節の2）。
+/// <list type="number">
+/// <item>Cookie が指すサーバーのセッションを確かめる。終了・失効・医療機関の無効なら、認証していない要求として扱い、Cookie を消す。</item>
+/// <item>セッションの状態（業務画面に進める・ロック中・新しいパスワードが要る）と、管理者かどうかを認証情報に足す。認可はこれで決める。</item>
+/// <item>業務のAPIの要求（無操作の時刻を進めない目印のないもの）なら、無操作の時刻を進める。</item>
+/// <item>ログインの入口以外では、いまの医療機関（<see cref="ITenantContext"/>）を Cookie の医療機関に設定する。</item>
+/// </list>
+/// セッションの確認は、要求の範囲とは別の範囲（作業の単位）で行い、終えてから要求の処理に進む（要求が接続を2本同時に持たない）。
+/// </summary>
+internal static class AccessMiddleware
+{
+    public static async Task InvokeAsync(HttpContext context, Func<Task> next)
+    {
+        if (SessionClaims.Read(context.User) is { } cookie)
+        {
+            var endpoint = context.GetEndpoint();
+            // 業務のAPI（認証が要るもの）の要求だけを操作と数える。認証なしで応答するもの（システムの稼働状態・セッションの確認など）は
+            // 業務の操作ではないので、目印がなくても進めない（authentication.md 3.3節の3）。
+            var touch = endpoint is not null
+                        && context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
+                        && endpoint.Metadata.GetMetadata<DoesNotExtendSessionMetadata>() is null
+                        && endpoint.Metadata.GetMetadata<IAllowAnonymous>() is null;
+
+            ValidatedSession? validated;
+            await using (var scope = context.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope())
+            {
+                validated = await scope.ServiceProvider.GetRequiredService<AuthService>()
+                    .ValidateAsync(cookie.Tenant, cookie.Session, cookie.User, touch, context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
+            }
+
+            if (validated is null)
+            {
+                await context.SignOutAsync(SessionClaims.Scheme);
+                context.User = new ClaimsPrincipal(new ClaimsIdentity());
+            }
+            else
+            {
+                context.User = WithState(context.User, validated);
+                if (endpoint?.Metadata.GetMetadata<LoginEntranceMetadata>() is null)
+                {
+                    await context.RequestServices.GetRequiredService<ITenantContext>().SetAsync(cookie.Tenant, context.RequestAborted);
+                }
+            }
+        }
+        else if (context.User.Identity?.IsAuthenticated == true)
+        {
+            // 形の崩れた認証情報は、認証していないものとして扱う。
+            await context.SignOutAsync(SessionClaims.Scheme);
+            context.User = new ClaimsPrincipal(new ClaimsIdentity());
+        }
+
+        await next();
+    }
+
+    /// <summary>Cookie の値に、サーバーのセッションから決めた状態を足した認証情報。</summary>
+    public static ClaimsPrincipal WithState(ClaimsPrincipal cookie, ValidatedSession session)
+    {
+        var identity = new ClaimsIdentity(cookie.Claims.Where(c => c.Type is SessionClaims.Tenant or SessionClaims.Session or SessionClaims.User or SessionClaims.TenantCode), SessionClaims.Scheme);
+        identity.AddClaim(new Claim(SessionClaims.State, SessionClaims.StateName(session.State)));
+        identity.AddClaim(new Claim(SessionClaims.LoginId, session.LoginId.Value));
+        identity.AddClaim(new Claim(SessionClaims.DisplayName, session.DisplayName));
+        identity.AddClaim(new Claim(SessionClaims.IdleSeconds, ((int)session.IdleLockAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture)));
+        if (session.IsAdmin)
+        {
+            identity.AddClaim(new Claim(SessionClaims.Admin, "true"));
+        }
+
+        return new ClaimsPrincipal(identity);
+    }
+}
+
+/// <summary>いまの利用者（Kernel の口の実装。m2-modules.md 4節）。業務画面に進めるセッションのときだけ値を返す。</summary>
+internal sealed class CurrentUser(IHttpContextAccessor accessor) : ICurrentUser
+{
+    private ClaimsPrincipal? Principal =>
+        accessor.HttpContext?.User is { } user && user.HasClaim(SessionClaims.State, SessionClaims.ActiveState) ? user : null;
+
+    public bool IsAuthenticated => Principal is not null;
+
+    public UserId? UserId => Principal is { } p && SessionClaims.Read(p) is { } c ? c.User : null;
+
+    /// <summary>職員との結びつきは #84・#85 で作る。それまでは null。</summary>
+    public StaffId? StaffId => null;
+}
