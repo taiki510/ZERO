@@ -24,9 +24,7 @@ internal static class DatabasePrivilegeAudit
 
     internal static async Task<List<object?[]>> RowsAsync(NpgsqlConnection c, string sql)
     {
-#pragma warning disable CA2100 // 試験の中だけ。埋め込むのは、このクラスの定数と、役割・権限の名前（このクラスの定数）だけ
         await using var cmd = new NpgsqlCommand(sql, c);
-#pragma warning restore CA2100
         await using var reader = await cmd.ExecuteReaderAsync(TestContext.Current.CancellationToken);
         var rows = new List<object?[]>();
         while (await reader.ReadAsync(TestContext.Current.CancellationToken))
