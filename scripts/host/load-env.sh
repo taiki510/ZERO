@@ -17,3 +17,6 @@ for file in "$HOME/.config/zero/claude.env" "$HOME/.config/zero/pm.env"; do
   fi
 done
 unset dir file
+# 従量課金のAPIキーでは動かさない。Claude Code はこれらがあると、サブスクリプション（CLAUDE_CODE_OAUTH_TOKEN）より
+# 優先して使い、ヘッドレス（-p）では確認なしに従量課金になるため（ADR-0017）。pm.env などに書かれていても消す
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN

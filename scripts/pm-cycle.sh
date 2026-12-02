@@ -3,8 +3,8 @@
 # 新しいプロセスとして起動するので、.claude/ の役割定義・手順書・フックがすべて読み込まれる。
 # --bare は使わない（CLAUDE.md・スキル・役割定義・フックが読み込まれなくなるため）。
 #
-# Claude を起動する前に、運転設定（docs/status/STATUS.md）と使用量（scripts/usage-check.sh）を確かめ、
-# 停止中や使用量の上限が近いときは起動しない。
+# Claude を起動する前に、運転設定（docs/status/STATUS.md）、監視役の緊急停止（ADR-0017）、使用量
+# （scripts/usage-check.sh）を確かめ、停止中や使用量の上限が近いときは起動しない。
 #
 # 終了コード（scripts/pm-loop.sh が、次の周までの待ち方を決めるのに使う）：
 #   0   サイクルが成功し、PMが「次の周をすぐ始めてよい」とした（NEXT_CYCLE=continue）
@@ -17,6 +17,7 @@
 #   12  使用量が上限に近い（区切る）ため、起動しなかった。判定の詳細は ~/.local/state/zero/usage-check.kv
 #   13  使用量を測れなかったため、起動しなかった
 #   14  前のサイクルが動いているため、起動しなかった
+#   15  監視役の緊急停止（ラベル audit-stop の開いた Issue）があるため、起動しなかった（ADR-0017）
 #
 # 環境変数（~/.config/zero/pm.env に書いてもよい）：
 #   ZERO_PM_BUDGET_USD  1回の使用量の上限（Claude Code がAPIの定価で換算した概算。担当の分も含む。既定 40）
@@ -99,6 +100,14 @@ operation="${operation%%（*}"
 if [[ "$operation" == *停止* ]]; then
   echo "$(now_jst) 運転設定が「停止」のため、Claude を起動しません。"
   exit 11
+fi
+
+# 監視役の緊急停止（ラベル audit-stop の開いた Issue）があれば起動しない（ADR-0017）。
+# GitHub に問い合わせられないときは、止めずに続ける（PMも GitHub を使えないので、周は進まず失敗で待つことになる）
+audit_stop="$(timeout 60 gh issue list --label audit-stop --state open --json number --jq 'map(.number) | join(",")' 2>/dev/null)"
+if [[ "$audit_stop" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
+  echo "$(now_jst) 監視役の緊急停止（#${audit_stop//,/、#}）が開いているため、Claude を起動しません。"
+  exit 15
 fi
 
 # 使用量を確かめる。判定の詳細は、scripts/pm-loop.sh が待つ時間を決めるのに使う。

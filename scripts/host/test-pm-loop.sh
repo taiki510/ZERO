@@ -641,6 +641,29 @@ done
 run_loop 1
 check "元に戻せば起動する（include.path の書き方）" '[[ $(count pm) == 1 ]]'
 
+echo "== 15. 監視役の緊急停止と、従量課金のAPIキーを使わないこと（ADR-0017） =="
+reset_alert
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+echo '[{"number":7,"title":"【監視役】緊急停止：試験","state":"OPEN","labels":["audit-stop"]}]' >"$F/issues.json"
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
+check "audit-stop の Issue が開いていればPMを起動せず、停止と同じだけ待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "監視役の緊急停止（#7）" "$F/loop.log" && (( ELAPSED >= 4 ))'
+check "緊急停止の待ちは、起動できない状態に数えない（連続運転の知らせを作らない）" '[[ ! -e "$st/pm-loop-stall-since" ]] && ! grep -q "gh issue create" "$F/gh.log"'
+echo '[{"number":7,"title":"【監視役】緊急停止：試験","state":"CLOSED","labels":["audit-stop"]}]' >"$F/issues.json"
+run_loop 1
+check "緊急停止の Issue が閉じられたら再開する" '[[ $(count pm) == 1 ]]'
+touch "$F/gh-fail"
+run_loop 1
+rm -f "$F/gh-fail"
+check "GitHub に問い合わせられないときは、緊急停止の確かめで止めない" '[[ $(count pm) == 1 ]]'
+mkdir -p "$HOME/.config/zero"
+printf 'ANTHROPIC_API_KEY=dummy-not-a-key\nANTHROPIC_AUTH_TOKEN=dummy-not-a-token\n' >"$HOME/.config/zero/pm.env"
+cat >"$F/pm.hook" <<'EOF'
+echo "key=${ANTHROPIC_API_KEY:-}${ANTHROPIC_AUTH_TOKEN:-}" >"$ZT_FAKE_DIR/key.txt"
+EOF
+ANTHROPIC_API_KEY=dummy-from-env run_loop 1
+rm -f "$F/pm.hook" "$HOME/.config/zero/pm.env"
+check "起動時の環境や pm.env に従量課金のAPIキーがあっても、Claude には渡さない" '[[ $(count pm) == 1 ]] && [[ "$(cat "$F/key.txt")" == "key=" ]]'
+
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
 (( failn == 0 ))
