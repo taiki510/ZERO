@@ -8,8 +8,14 @@ namespace Zero.Kernel.Http;
 /// </summary>
 public static class NotFoundResults
 {
-    /// <summary>パスで指定した対象が見えない・更新や削除の対象が見えない：404 の ProblemDetails。</summary>
-    public static IResult NotFound() => Results.Problem(title: "見つかりません", statusCode: StatusCodes.Status404NotFound);
+    /// <summary>
+    /// パスで指定した対象が見えない・更新や削除の対象が見えない：404 の ProblemDetails。
+    /// 本文は要求によらず1バイトも変わらない（要求ごとの追跡ID traceId も入れない）。存在する・しないを本文の差から推し量らせないため（#85）。
+    /// </summary>
+    public static IResult NotFound() => Results.Json(
+        new { type = "https://tools.ietf.org/html/rfc9110#section-15.5.5", title = "見つかりません", status = StatusCodes.Status404NotFound },
+        contentType: "application/problem+json",
+        statusCode: StatusCodes.Status404NotFound);
 
     /// <summary>本文の中で参照したIDが見えない：その項目に「存在しません」とする 400 の ValidationProblem。</summary>
     public static IResult ReferenceNotFound(string field)

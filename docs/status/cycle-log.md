@@ -41,3 +41,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | なし | qa（#85・#113）、developer（#85・#113、opus）、devops（#124 の関門一覧） | なし | run-costs.md | #124・#125 がドラフトを外れた。レビューは次の周（起動数の上限）。#123 は回答待ち |
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | なし | developer（#128）、code・security・clinical-safety（#125）、code・security（#124） | なし（#123・#121 は回答済みで閉じた） | run-costs.md | #125 は code・security が要修正、#124 は code が要修正。#40 は画面の不安定な試験でCIが赤、#129 で直す。起動数の上限（6）に達した |
 | 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | #129、#124 | code（#129・#127・#124）、security（#127）、developer（#125・#124、opus） | なし | run-costs.md | #125 は直った、再レビューは次の周。#127 は code・security が要修正。#40 のCI流し直しが残る。#130 起票。起動数の上限（6）に達した |
+| 2026-12-02 | ヘッドレス（scripts/pm-cycle.sh） | なし | code・security・clinical-safety（#125 再）、code・security（#127 再）、code（#131）、devops（#127・#130） | なし | run-costs.md | #125 は clinical・security 承認、code 結果待ち。#127 は code・security が要修正（-Rx 形の抜け道）。#131 は code が要修正。使用量（5時間枠）で区切った |

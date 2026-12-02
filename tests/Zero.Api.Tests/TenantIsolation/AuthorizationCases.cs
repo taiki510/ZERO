@@ -1,0 +1,74 @@
+using System.Net.Http.Json;
+
+namespace Zero.Api.Tests.TenantIsolation;
+
+// 職員の職種と権限の設定のエンドポイント（#85）の分離の事例（設計メモ 7.4節）。ApiIsolationHarnessTests がエンドポイントの一覧と照らす。
+// 分離そのものの確かめ（Bの管理者がAの職員を指しても、存在しない職員と同じ 404 で、Aの職種は変わらない）は、
+// Authorization/LeastPrivilegeAndIsolationTests の REQ703_1_* が実際に要求を送って確かめる。
+// 設定は医療機関を入力に取らず、いまの医療機関（Cookie の所属）の値だけを読み書きする（tenant-settings.md 3.3）。
+
+internal static class AuthorizationCaseData
+{
+    /// <summary>どの医療機関にもいない職員ID。</summary>
+    public const string NonexistentStaffId = "d0000000-0000-4000-8000-0000000000d0";
+
+    private static readonly string[] Physician = ["physician"];
+
+    private static readonly string[] Nurse = ["nurse"];
+
+    public static object RolesBody => new { roles = Physician, reason = "分離の試験" };
+
+    public static object SettingBody => new { value = Nurse, useDefault = false, expectedRevision = 0, reason = "分離の試験" };
+}
+
+internal sealed class ChangeStaffRolesCase : ITenantIsolationCase
+{
+    public string Method => "PUT";
+
+    public string RoutePattern => "/api/admin/staff/{staffId}/roles";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync($"/api/admin/staff/{b.ResourceIds["staffId"]}/roles", AuthorizationCaseData.RolesBody, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync($"/api/admin/staff/{AuthorizationCaseData.NonexistentStaffId}/roles", AuthorizationCaseData.RolesBody, ct);
+}
+
+internal sealed class StaffRoleHistoryCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/admin/staff/{staffId}/roles/history";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/admin/staff/{b.ResourceIds["staffId"]}/roles/history", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/admin/staff/{AuthorizationCaseData.NonexistentStaffId}/roles/history", ct);
+}
+
+internal sealed class ListPermissionSettingsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/settings";
+
+    // いまの医療機関の設定だけを返す。対象を指定する入力はない。
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/settings", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class PutPermissionSettingCase : ITenantIsolationCase
+{
+    public string Method => "PUT";
+
+    public string RoutePattern => "/api/settings/{key}";
+
+    // キーは定義の名前で、医療機関ごとの資源のIDではない。いまの医療機関の値だけを変える。
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync("/api/settings/staff.patient_registration_roles", AuthorizationCaseData.SettingBody, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
