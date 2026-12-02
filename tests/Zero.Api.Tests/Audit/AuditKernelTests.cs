@@ -78,6 +78,28 @@ public sealed class AuditKernelTests : AuditTestBase
         Assert.Throws<ArgumentException>(() => ChainField.Timestamp(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero).AddTicks(1)));
     }
 
+    [Fact(Timeout = 10_000)]
+    [Trait("Req", "NFR-017-3")]
+    public async Task Chain_verify_stops_at_the_anomaly_limit_when_one_record_jumps_far_ahead()
+    {
+        // 設計メモ 12.6。INSERT できる者が番号の大きく飛んだ記録を1件足しても、検証は異常の上限で数えるのをやめてすぐ返る。
+        var first = HashChain.ComputeEntryHash(ChainKind.Audit, FixedTenant, 1, ChainHash.Zero, 1, FixedFields());
+        const long farAhead = 1_000_000_000_000;
+        var jumped = HashChain.ComputeEntryHash(ChainKind.Audit, FixedTenant, farAhead, first, 1, FixedFields());
+        var records = new[]
+        {
+            new ChainRecord(1, 1, ChainHash.Zero, first, FixedFields()),
+            new ChainRecord(farAhead, 1, first, jumped, FixedFields()),
+        };
+
+        var result = await Task.Run(() => HashChain.Verify(ChainKind.Audit, FixedTenant, records, [], farAhead), TestContext.Current.CancellationToken);
+
+        Assert.True(result.Truncated);
+        Assert.Equal(HashChain.MaxAnomalies, result.Anomalies.Count);
+        Assert.All(result.Anomalies, a => Assert.Equal(ChainAnomalyKind.Gap, a.Kind));
+        Assert.Equal(2, result.Anomalies[0].Sequence);
+    }
+
     [Fact]
     [Trait("Req", "NFR-016-3")]
     public async Task Recording_both_audit_and_auth_in_one_request_fails_before_writing()
@@ -122,6 +144,36 @@ public sealed class AuditKernelTests : AuditTestBase
         var entry = Assert.Single(await ReadEntriesAsync(tenant));
         Assert.Equal(AuditActions.AuditViewed, entry.Fields.Action);
         Assert.Equal(1, entry.Seq);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-702-2")]
+    public async Task Req702_2_Denial_of_opening_without_a_reason_is_recorded_even_when_the_caller_token_is_already_cancelled()
+    {
+        // セキュリティレビュー R-1：呼び出し側が RequestAborted を渡しても、送ってすぐ接続を切るだけで拒否の記録を避けられない
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var (admin, _) = await LoggedInAdminAsync(tenant);
+        using (var set = await PutSettingAsync(admin, AuditApi.AccessReasonRequiredSetting, true))
+        {
+            Assert.Equal(HttpStatusCode.OK, set.StatusCode);
+        }
+
+        await using (var scope = Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(new TenantId(tenant.Id), Ct);
+            var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+            await unitOfWork.BeginAsync(Ct);
+            using var aborted = new CancellationTokenSource();
+            await aborted.CancelAsync();
+
+            var decision = await scope.ServiceProvider.GetRequiredService<IPatientAccessAudit>().OpenAsync(PatientId.From(PatientP3), false, null, aborted.Token);
+
+            Assert.Equal(PatientOpenDecision.ReasonRequired, decision);
+        }
+
+        var denied = Assert.Single(await EntriesOfActionAsync(tenant, AuditActions.PatientViewedWithoutAppointment));
+        Assert.Equal("denied", denied.Fields.Outcome);
+        Assert.Equal(PatientP3, denied.Fields.Patient);
     }
 
     [Fact]

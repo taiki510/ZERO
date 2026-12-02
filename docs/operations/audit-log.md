@@ -18,13 +18,13 @@
 
 管理者の職種を持つ職員だけが使えます。
 
-- 検索：`GET /api/admin/audit`。患者（`patientId`）・職員（`staffId`。利用者のID）・期間（`from`・`to`。時差つきの日時。終わりの時刻は含みません）・操作の種類（`action`）で絞り込めます。条件はすべてを満たすものだけが出ます。
+- 検索：`GET /api/admin/audit`。患者（`patientId`）・職員（`staffId`。利用者のID）・期間（`from`・`to`。時差つきの日時。終わりの時刻は含みません）・操作の種類（`action`）で絞り込めます。条件はすべてを満たすものだけが出ます。ログイン・ログイン失敗・アカウントの停止は別の鎖に入っているので、`kind=auth` を付けて検索します（付けなければ `kind=audit`）。
 - 出力：`GET /api/admin/audit/export`。検索と同じ条件で CSV を出します。
 - 条件による抽出：`GET /api/admin/audit/screening?rule=…`
   - `after_hours`：医療機関が決めた業務時間の外に行われた、患者に関わる操作
   - `bulk_view`：短い時間に多数の患者を開いた職員の閲覧
   - `reset_and_enrol`：同じ管理者が、同じ職員のパスワードの再設定と2つ目の要素の登録の両方を行った操作（なりすましの疑い）
-  - 業務時間と「何分に何人」の値は、医療機関が設定で決めます（`PUT /api/settings/audit.screening.after_hours`、`PUT /api/settings/audit.screening.bulk_view`）。決めていない条件は何も拾いません。
+  - 業務時間と「何分に何人」の値は、医療機関が設定で決めます（`PUT /api/settings/audit.screening.after_hours`、`PUT /api/settings/audit.screening.bulk_view`）。決めていない条件は何も拾いません。本文は `{ "value": { "start": "09:00", "end": "18:00", "timeZone": "Asia/Tokyo" }, "useDefault": false, "expectedRevision": 0, "reason": "変更の理由" }` の形です（`bulk_view` の値は `{ "patients": 5, "minutes": 10 }`）。`expectedRevision` は、いままでに保存した回数です。違っていると 409 が返り、応答の `revision` に正しい値が入っています。理由には患者の名前などを書かないでください。
 - 改ざんの検証：`POST /api/admin/audit/verify`（本文 `{ "kind": "audit" }`。ログインの記録は `"auth"`）。異常がなければ、その時点までを「確かめ済み」の印（要約値）として残します。定期的に実行してください。
 
 ## 改ざんの検証で分かること・分からないこと（重要）

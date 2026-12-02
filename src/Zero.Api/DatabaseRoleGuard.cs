@@ -94,15 +94,16 @@ internal static class DatabaseRoleGuard
         """;
 
     /// <summary>
-    /// 7：追記だけの表（監査ログ。<see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/>）に、zero_app が UPDATE（列単位を含む）か DELETE を持つ。
+    /// 7：追記だけの表（監査ログ。<see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/>）に、zero_app が UPDATE（列単位を含む）・DELETE・TRUNCATE・TRIGGER のどれかを持つ。
+    /// TRUNCATE と TRIGGER は6でも直接の付与を止めるが、ロールの継承で持つ場合も、ここで表ごとに確かめる（PR #140 のコードレビュー 推奨1）。
     /// 表の名前はモジュールのコード（関門の外のテストのコードではない）から渡す（#105 の申し送りを #86 で見直した。docs/specs/audit-integrity-chain.md 12節）。
     /// まだ移行していない表は飛ばす。
     /// </summary>
     private const string AppendOnlySql = """
         SELECT format('table %s：zero_app に %s', t, p)
-        FROM unnest(@tables::text[]) AS t CROSS JOIN unnest(ARRAY['UPDATE', 'DELETE']) AS p
+        FROM unnest(@tables::text[]) AS t CROSS JOIN unnest(ARRAY['UPDATE', 'DELETE', 'TRUNCATE', 'TRIGGER']) AS p
         WHERE to_regclass(t) IS NOT NULL
-          AND CASE p WHEN 'UPDATE' THEN has_any_column_privilege('zero_app', t, 'UPDATE') ELSE has_table_privilege('zero_app', t, 'DELETE') END
+          AND CASE p WHEN 'UPDATE' THEN has_any_column_privilege('zero_app', t, 'UPDATE') ELSE has_table_privilege('zero_app', t, p) END
         ORDER BY 1
         """;
 
@@ -178,7 +179,7 @@ internal static class DatabaseRoleGuard
 
         if (appendOnly.Count > 0)
         {
-            problems.Add($"7：追記だけの表（監査ログ）に {AppRole} が UPDATE・DELETE を持つ（{string.Join(", ", appendOnly)}）");
+            problems.Add($"7：追記だけの表（監査ログ）に {AppRole} が UPDATE・DELETE・TRUNCATE・TRIGGER のどれかを持つ（{string.Join(", ", appendOnly)}）");
         }
 
         if (hasDefaultTenant)

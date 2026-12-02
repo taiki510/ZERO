@@ -372,6 +372,8 @@ DBの要るテストは、テストごとの使い捨てのDB（`tests/Zero.Api.
 - `AuditEvent`：操作の種類・成否・患者ID（`PatientId`）・対象（`AuditTarget`：種類と `AuditTargetId`）・目的・理由。操作した利用者は記録の側が `ICurrentUser` から読む。認証の前後で業務画面に進めるセッションがないとき（ログイン・ログアウト・セッションの失効など）だけ、Access が `Actor` を入れる。いまの利用者がいて、それと違う `Actor` を入れると例外（なりすましの記録を作らせない）。
 - 推奨（10節）の申し送り：業務のモジュールは、対象の記録が属する患者と、`AuditEvent.Patient` に入れる患者IDを同じ値から取る。各業務のチケットの受入条件に、それを確かめる試験を入れる。
 - `IPatientAccessAudit.OpenAsync(PatientId, hasAppointmentToday, accessReason)`：患者・記録のモジュールが、患者情報を読む前に呼ぶ。受付の有無は呼び出し側が決めて渡す（受付のモジュールはまだない）。受付がなければ `patient.viewed_without_appointment`。医療機関が理由を選ばせる設定で理由がなければ、拒否（`denied`）を記録して「理由が要る」を返す。一覧にない理由（自由記述）は記録せずに「理由が不正」を返す。
+  - 「理由が要る」を返すときは、拒否を新しいトランザクションで書くため、呼び出し側が開いていたトランザクションは取り消されている（それまでの業務の書き込みは残らない。続けて書き込むと `CommitAsync` が例外になる）。公開の型の説明にも書いた（PR #140 の臨床安全の申し送り2・コードレビュー 推奨5）。
+  - 設定の読み出しと拒否の記録は、呼び出し側の取り消しの合図と切り離し、上限の時間（10秒）だけで切る。`RequestAborted` を渡されても、送ってすぐ接続を切るだけで拒否の記録を避けられないようにするため（#85 の教訓。PR #140 のセキュリティレビュー R-1）。
 - 接続元は、接続してきた相手のアドレス（`HttpContext.Connection.RemoteIpAddress`。IPv4 を写した IPv6 は IPv4 に戻す）。`ForwardedHeadersOptions` を登録していないので、`X-Forwarded-For` は使われない（受入テストで確かめた）。信頼する中継を置くときに登録する。
 - 相関IDは、HTTP の要求ごとに1つ（範囲が分かれても同じ値）。アプリのログには相関IDと操作の種類だけを出す。
 
@@ -397,11 +399,13 @@ DBの要るテストは、テストごとの使い捨てのDB（`tests/Zero.Api.
   - `bulk_view`：同じ利用者が、設定した分数の間に設定した人数以上の別々の患者を開いた閲覧（設定 `audit.screening.bulk_view` = `{ patients: 2〜1000, minutes: 1〜1440 }`）。
   - `reset_and_enrol`：同じ管理者が、同じ利用者（自分以外）のパスワードの再設定と、2つ目の要素の登録・再登録の両方を行った記録（`docs/specs/authorization.md` 7.1節）。値を持たない固定の条件。
   - 条件の値は決めていない（OQ-16）。設定がなければ `after_hours`・`bulk_view` は何も拾わない。試験は架空の設定例（09:00〜18:00、10分に5人）を入れるだけ。
-- `POST /api/admin/audit/verify`（`{ kind }`）：3.3節の順序で検証し、`anomalies`（番号と種類）、`verifiedThroughSeq`、`checkpointSeq`（異常がなかったときだけ）、`truncated`、`limitation`（12.1）を返す。異常は1000件で数えるのをやめる。
+- `POST /api/admin/audit/verify`（`{ kind }`）：3.3節の順序で検証し、`anomalies`（番号と種類）、`verifiedThroughSeq`、`checkpointSeq`（異常がなかったときだけ）、`truncated`、`limitation`（12.1）を返す。異常は1000件で数えるのをやめる（番号の大きく飛んだ記録1件の欠番を数えるときも、上限で止める）。記録は1件ずつ読みながら確かめ、全件をメモリに持たない（`ChainVerification`）。ただし1回の要求で1から末尾までを読むことと、その間トランザクションを持つことは変わらない。前の要約値から先だけを読む形は、要約値の定期の作成（12.9）と一緒に考える。
 
 ### 12.7 監査の設定
 
 設定のモジュール（ADR-0014）がまだないので、Access の仮の置き場所 `PUT /api/settings/{key}` が、自分の知らないキーを Kernel の口 `ITenantSettingWriter` を持つモジュールに渡す。監査のモジュールは次のキーを持つ。変更は `audit.setting_change`（追記だけ。最も新しい revision がいまの値）に、理由と一緒に残し、監査ログには `settings.changed`（対象は変更の記録の行のID）を残す。キーは tenant-settings.md 7節の名前と違う仮の名前で、設定のモジュールを作るときにそろえる。
+
+本文は `{ "value": …, "useDefault": false, "expectedRevision": <いまの revision>, "reason": "…" }`（既定値に戻すときは `value` を送らず `useDefault: true`）。`expectedRevision` がいまの revision と違えば 409（応答の `revision` がいまの値）、値の形が違えば 400 で、どちらも変更の記録も監査の記録も増えない。いまの値と revision を読む口はまだない（`GET /api/settings` は権限の設定だけを返す）。設定のモジュール（ADR-0014）で読む口を作る。それまでは、最初の保存は `expectedRevision: 0` で送り、409 の応答の `revision` で読み直す。
 
 | キー | 値 | 既定 |
 | --- | --- | --- |
@@ -413,7 +417,7 @@ DBの要るテストは、テストごとの使い捨てのDB（`tests/Zero.Api.
 
 ### 12.8 起動時の確かめ（#105 の申し送りの見直し）
 
-監査ログの表（`AuditModule.AppendOnlyTables`）に `zero_app` が UPDATE（列単位を含む）か DELETE を持てば、起動時の確かめの7として起動を止める（`docs/specs/db-roles.md` 7節）。表の名前はモジュールのコードから渡す。性格「監査ログ」を関門のファイル `DatabasePrivilegeRules` に足すことは、関門のファイルの変更なので実装の PR では行っていない（PM が `gate-change-approved` と独立レビューで足す。権限の一覧 `DatabasePrivilegeManifest` の性格も同時に写す）。
+監査ログの表（`AuditModule.AppendOnlyTables`）に `zero_app` が UPDATE（列単位を含む）・DELETE・TRUNCATE・TRIGGER のどれかを持てば（TRUNCATE・TRIGGER は PR #140 のコードレビューで足した。直接の付与は6でも止まるが、ロールの継承で持つ場合もここで表ごとに確かめる）、起動時の確かめの7として起動を止める（`docs/specs/db-roles.md` 7節）。表の名前はモジュールのコードから渡す。性格「監査ログ」を関門のファイル `DatabasePrivilegeRules` に足すことは、関門のファイルの変更なので実装の PR では行っていない（PM が `gate-change-approved` と独立レビューで足す。権限の一覧 `DatabasePrivilegeManifest` の性格も同時に写す）。
 
 ### 12.9 まだ作っていないもの
 

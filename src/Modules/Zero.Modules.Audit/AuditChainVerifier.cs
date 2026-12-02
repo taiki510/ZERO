@@ -97,7 +97,8 @@ internal sealed class AuditChainVerifier(IUnitOfWork unitOfWork, ITenantContext 
             stored.Add(checkpoint);
         }
 
-        var records = new List<ChainRecord>();
+        // 記録は1件ずつ読みながら確かめ、全件をメモリに持たない（PR #140 のセキュリティレビュー R-5）。異常が上限に達したら読むのをやめる。
+        var verification = new ChainVerification(kind, tenant, stored, last);
         await using (var command = new NpgsqlCommand(EntriesSql, connection, transaction))
         {
             command.Parameters.AddWithValue("tenant", tenant.Value);
@@ -110,15 +111,18 @@ internal sealed class AuditChainVerifier(IUnitOfWork unitOfWork, ITenantContext 
                     new DateTimeOffset(r.GetFieldValue<DateTime>(4), TimeSpan.Zero), r.GetString(5), Opt<Guid>(r, 6), r.GetString(7), r.GetString(8),
                     Opt<Guid>(r, 9), r.IsDBNull(10) ? null : r.GetString(10), Opt<Guid>(r, 11), r.IsDBNull(12) ? null : r.GetString(12),
                     r.IsDBNull(13) ? null : r.GetString(13), r.IsDBNull(14) ? null : r.GetFieldValue<IPAddress>(14), r.GetGuid(15));
-                records.Add(new ChainRecord(r.GetInt64(0), r.GetInt16(1), HashOf(r.GetFieldValue<byte[]>(2)), HashOf(r.GetFieldValue<byte[]>(3)), fields));
+                if (!verification.Accept(new ChainRecord(r.GetInt64(0), r.GetInt16(1), HashOf(r.GetFieldValue<byte[]>(2)), HashOf(r.GetFieldValue<byte[]>(3)), fields)))
+                {
+                    break;
+                }
             }
         }
 
-        var result = HashChain.Verify(kind, tenant, records, stored, last);
+        var result = verification.Finish();
         long? checkpointSequence = null;
-        if (result.IsClean && last > 0)
+        if (result.IsClean && last > 0 && verification.LastEntryHash is { } lastHash)
         {
-            await checkpoints.WriteAsync(new ChainCheckpoint(tenant, kind, last, records[^1].EntryHash, DateTimeOffset.MinValue), cancellationToken);
+            await checkpoints.WriteAsync(new ChainCheckpoint(tenant, kind, last, lastHash, DateTimeOffset.MinValue), cancellationToken);
             checkpointSequence = last;
         }
 

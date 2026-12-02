@@ -23,12 +23,25 @@ public enum PatientOpenDecision
 /// </summary>
 public interface IPatientAccessAudit
 {
+    /// <summary>
+    /// 開いてよいかを決め、閲覧の記録を積む。作業の単位のトランザクションが開いていなければ開く。
+    /// <see cref="PatientOpenDecision.ReasonRequired"/> を返すときは、拒否の記録を新しいトランザクションで書くため、
+    /// 呼び出し側が開いていたトランザクションは取り消されている（それまでの業務の書き込みは残らない。続けて書き込むと CommitAsync が例外になる）。
+    /// 拒否の記録は <paramref name="cancellationToken"/> と切り離し、上限の時間だけで切る。要求の取り消し（RequestAborted）を渡しても、
+    /// 送ってすぐ接続を切るだけで拒否の記録を避けることはできない。
+    /// </summary>
     /// <param name="accessReason">理由の符号（<see cref="AccessReason"/> の一覧）。選ばせない設定では無くてよい。</param>
     Task<PatientOpenDecision> OpenAsync(PatientId patient, bool hasAppointmentToday, string? accessReason, CancellationToken cancellationToken);
 }
 
 internal sealed class PatientAccessAudit(IUnitOfWork unitOfWork, AuditSettingStore settings, IAuditRecorder recorder) : IPatientAccessAudit
 {
+    /// <summary>
+    /// 受付のない患者を理由なしに開こうとしたときの、設定の読み出しと拒否の記録の上限の時間。要求の取り消しとは切り離す
+    /// （OperationDenialRecorder と同じ。PR #140 のセキュリティレビュー R-1）。DB が応答しないときに要求を抱え続けないよう、上限だけを付ける。
+    /// </summary>
+    private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
+
     public async Task<PatientOpenDecision> OpenAsync(PatientId patient, bool hasAppointmentToday, string? accessReason, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
@@ -44,12 +57,16 @@ internal sealed class PatientAccessAudit(IUnitOfWork unitOfWork, AuditSettingSto
             return PatientOpenDecision.Allowed;
         }
 
-        if (reason is null && await settings.AccessReasonRequiredAsync(cancellationToken))
+        if (reason is null)
         {
-            await recorder.RecordFailureAsync(
-                new AuditEvent(AuditAction.PatientViewedWithoutAppointment, AuditOutcome.Denied) { Patient = patient, Target = AuditTarget.OfPatient(patient) },
-                cancellationToken);
-            return PatientOpenDecision.ReasonRequired;
+            using var timeout = new CancellationTokenSource(DenialRecordTimeout);
+            if (await settings.AccessReasonRequiredAsync(timeout.Token))
+            {
+                await recorder.RecordFailureAsync(
+                    new AuditEvent(AuditAction.PatientViewedWithoutAppointment, AuditOutcome.Denied) { Patient = patient, Target = AuditTarget.OfPatient(patient) },
+                    timeout.Token);
+                return PatientOpenDecision.ReasonRequired;
+            }
         }
 
         recorder.Record(new AuditEvent(AuditAction.PatientViewedWithoutAppointment, AuditOutcome.Succeeded)

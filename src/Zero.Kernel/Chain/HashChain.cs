@@ -309,72 +309,115 @@ public static class HashChain
     /// <summary>
     /// 連鎖を検証する（5節の異常の種類と判定のしかた）。<paramref name="records"/> は番号の昇順。<paramref name="verifiedThrough"/> は
     /// 検証の対象の末尾の番号（検証を始めた時点の最大の番号。3.3節の「検証の要求の中の順序」）で、それより後ろの記録は渡さない。
+    /// 記録を1件ずつ読みながら確かめたいときは <see cref="ChainVerification"/> を使う（全件をメモリに持たない）。
     /// </summary>
     public static ChainVerificationResult Verify(ChainKind kind, TenantId tenant, IEnumerable<ChainRecord> records, IReadOnlyList<ChainCheckpoint> checkpoints, long verifiedThrough)
     {
         ArgumentNullException.ThrowIfNull(records);
-        ArgumentNullException.ThrowIfNull(checkpoints);
-        var anomalies = new List<ChainAnomaly>();
-        var hashes = new Dictionary<long, ChainHash>();
-        var wanted = checkpoints.Select(c => c.Sequence).ToHashSet();
-        long expectedNext = 1;
-        ChainRecord? previous = null;
-        var truncated = false;
-
-        bool Add(long sequence, ChainAnomalyKind anomalyKind)
-        {
-            if (anomalies.Count >= MaxAnomalies)
-            {
-                truncated = true;
-                return false;
-            }
-
-            anomalies.Add(new ChainAnomaly(sequence, anomalyKind));
-            return true;
-        }
-
+        var verification = new ChainVerification(kind, tenant, checkpoints, verifiedThrough);
         foreach (var record in records)
         {
-            if (truncated)
+            if (!verification.Accept(record))
             {
                 break;
             }
+        }
 
-            for (var missing = expectedNext; missing < record.Sequence; missing++)
-            {
-                Add(missing, ChainAnomalyKind.Gap);
-            }
+        return verification.Finish();
+    }
+}
 
-            var computed = ComputeEntryHash(kind, tenant, record.Sequence, record.PreviousHash, record.FormatVersion, record.Fields);
-            if (!computed.Equals(record.EntryHash))
-            {
-                Add(record.Sequence, ChainAnomalyKind.ContentMismatch);
-            }
+/// <summary>
+/// 連鎖の検証を、記録を1件ずつ受け取りながら進める（<see cref="HashChain.Verify"/> の中身）。直前の1件と要約値の番号のハッシュ値だけを持ち、
+/// 全件をメモリに読み込まない（PR #140 のセキュリティレビュー R-5）。異常が上限（<see cref="HashChain.MaxAnomalies"/>）に達したら
+/// <see cref="Accept"/> が false を返すので、呼び出し側は読むのをやめる。
+/// </summary>
+public sealed class ChainVerification
+{
+    private readonly ChainKind _kind;
+    private readonly TenantId _tenant;
+    private readonly IReadOnlyList<ChainCheckpoint> _checkpoints;
+    private readonly long _verifiedThrough;
+    private readonly List<ChainAnomaly> _anomalies = [];
+    private readonly Dictionary<long, ChainHash> _hashes = [];
+    private readonly HashSet<long> _wanted;
+    private long _expectedNext = 1;
+    private ChainRecord? _previous;
+    private bool _truncated;
+    private bool _finished;
 
-            if (previous is not null)
+    public ChainVerification(ChainKind kind, TenantId tenant, IReadOnlyList<ChainCheckpoint> checkpoints, long verifiedThrough)
+    {
+        ArgumentNullException.ThrowIfNull(kind);
+        ArgumentNullException.ThrowIfNull(checkpoints);
+        _kind = kind;
+        _tenant = tenant;
+        _checkpoints = checkpoints;
+        _verifiedThrough = verifiedThrough;
+        _wanted = checkpoints.Select(c => c.Sequence).ToHashSet();
+    }
+
+    /// <summary>最後に受け取った記録の entry_hash（まだ受け取っていなければ null）。異常がなかったときの要約値に使う。</summary>
+    public ChainHash? LastEntryHash => _previous?.EntryHash;
+
+    /// <summary>次の記録（番号の昇順）を確かめる。異常が上限に達して数えるのをやめたら false（それより後ろの記録は渡さなくてよい）。</summary>
+    public bool Accept(ChainRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (_finished)
+        {
+            throw new InvalidOperationException("検証はもう終わっています。");
+        }
+
+        if (_truncated)
+        {
+            return false;
+        }
+
+        // 番号の大きく飛んだ記録1件で検証が終わらなくならないよう、異常の上限に達したらすぐ抜ける（12.6節。PR #140 のコードレビュー 必須1）。
+        for (var missing = _expectedNext; missing < record.Sequence; missing++)
+        {
+            if (!Add(missing, ChainAnomalyKind.Gap))
             {
-                if (!record.PreviousHash.Equals(previous.EntryHash))
-                {
-                    Add(record.Sequence, ChainAnomalyKind.LinkMismatch);
-                }
+                return false;
             }
-            else if (record.Sequence == 1 && !record.PreviousHash.Equals(ChainHash.Zero))
+        }
+
+        var computed = HashChain.ComputeEntryHash(_kind, _tenant, record.Sequence, record.PreviousHash, record.FormatVersion, record.Fields);
+        if (!computed.Equals(record.EntryHash))
+        {
+            Add(record.Sequence, ChainAnomalyKind.ContentMismatch);
+        }
+
+        if (_previous is not null)
+        {
+            if (!record.PreviousHash.Equals(_previous.EntryHash))
             {
                 Add(record.Sequence, ChainAnomalyKind.LinkMismatch);
             }
-
-            if (wanted.Contains(record.Sequence))
-            {
-                hashes[record.Sequence] = record.EntryHash;
-            }
-
-            previous = record;
-            expectedNext = record.Sequence + 1;
+        }
+        else if (record.Sequence == 1 && !record.PreviousHash.Equals(ChainHash.Zero))
+        {
+            Add(record.Sequence, ChainAnomalyKind.LinkMismatch);
         }
 
-        if (!truncated)
+        if (_wanted.Contains(record.Sequence))
         {
-            for (var missing = expectedNext; missing <= verifiedThrough; missing++)
+            _hashes[record.Sequence] = record.EntryHash;
+        }
+
+        _previous = record;
+        _expectedNext = record.Sequence + 1;
+        return !_truncated;
+    }
+
+    /// <summary>末尾の欠番と要約値を確かめ、結果を返す。</summary>
+    public ChainVerificationResult Finish()
+    {
+        _finished = true;
+        if (!_truncated)
+        {
+            for (var missing = _expectedNext; missing <= _verifiedThrough; missing++)
             {
                 if (!Add(missing, ChainAnomalyKind.Gap))
                 {
@@ -383,14 +426,14 @@ public static class HashChain
             }
         }
 
-        foreach (var checkpoint in checkpoints.OrderBy(c => c.Sequence))
+        foreach (var checkpoint in _checkpoints.OrderBy(c => c.Sequence))
         {
-            if (truncated)
+            if (_truncated)
             {
                 break;
             }
 
-            if (!hashes.TryGetValue(checkpoint.Sequence, out var hash))
+            if (!_hashes.TryGetValue(checkpoint.Sequence, out var hash))
             {
                 Add(checkpoint.Sequence, ChainAnomalyKind.ShorterThanCheckpoint);
             }
@@ -400,6 +443,18 @@ public static class HashChain
             }
         }
 
-        return new ChainVerificationResult(anomalies.OrderBy(a => a.Sequence).ThenBy(a => a.Kind).ToList(), verifiedThrough, truncated);
+        return new ChainVerificationResult(_anomalies.OrderBy(a => a.Sequence).ThenBy(a => a.Kind).ToList(), _verifiedThrough, _truncated);
+    }
+
+    private bool Add(long sequence, ChainAnomalyKind anomalyKind)
+    {
+        if (_anomalies.Count >= HashChain.MaxAnomalies)
+        {
+            _truncated = true;
+            return false;
+        }
+
+        _anomalies.Add(new ChainAnomaly(sequence, anomalyKind));
+        return true;
     }
 }
