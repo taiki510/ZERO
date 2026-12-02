@@ -201,7 +201,7 @@ PMから独立して、開発が方針どおりに進んでいるかを1日1回�
 ~/ZERO/scripts/host/install-audit.sh
 ```
 
-専用の作業コピー `~/ZERO-audit` を作り、Claude Code の信頼したフォルダに加え、利用者 zero の crontab に2時間ごとの起動を1行足す。起動されるたびに、前回の成功から20時間たっていれば監視を1回行う。PMの作業コピー・サービスには触らず、リポジトリにも書き込まない。結果は GitHub の Issue（`audit-report`・`audit-finding`・`audit-stop`）に書く。記録は `~/.local/state/zero/audit.log` と `~/.local/state/zero/audit-runs/`。間隔や上限は `~/.config/zero/pm.env` で変える（`scripts/host/audit-cycle.sh` の冒頭の説明）。
+専用の作業コピー `~/ZERO-audit` を作り、利用者 zero の crontab に2時間ごとの起動を1行足す。起動されるたびに、前回の成功から20時間たっていれば監視を1回行う。PMの作業コピー・サービスには触らず、リポジトリにも書き込まない。結果は GitHub の Issue（`audit-report`・`audit-finding`・`audit-stop`）に書く。記録は `~/.local/state/zero/audit.log` と `~/.local/state/zero/audit-runs/`。間隔や上限は `~/.config/zero/pm.env` で変える（`scripts/host/audit-cycle.sh` の冒頭の説明）。
 
 ## 止め方・戻し方
 

@@ -10,7 +10,7 @@ disable-model-invocation: true
 
 起動スクリプト（`scripts/host/audit-cycle.sh`）が、自分では読めない材料を `.audit-facts/facts.md` に集めている（前回の監視の時刻、今の使用量、main の履歴、PMの連続運転のログ、従量課金の経路の設定の有無）。
 
-使えるのは、リポジトリのファイルを読むこと（Read・Grep・Glob）と、`gh` の読み取り（`gh pr list`・`view`・`diff`・`checks`、`gh run list`・`view`、`gh issue list`・`view`）と、Issue への書き込み（`gh issue create`・`comment`・`close`・`reopen`）だけ。git、`gh api`、ファイルの編集、ほかのリポジトリ（`-R`・`--repo`）、`--body-file` は拒否される。Issue の本文は `--body "…"` で渡す（改行を含めてよい）。
+使えるのは、作業コピーの中のファイルを読むこと（Read・Grep・Glob）と、`scripts/host/audit-gh.sh` を通した `gh` だけ。この手順で `gh …` と書いたものは、すべて `scripts/host/audit-gh.sh …` と書き換えて実行する（例：`scripts/host/audit-gh.sh issue list --label audit-finding --json number,title`）。台本が通すのは、`pr list`・`view`・`diff`・`checks`、`run list`・`view`、`issue list`・`view`・`create`・`comment`・`close`・`reopen` だけで、対象は ZERO に固定される。git、gh の直接の呼び出し、`gh api`、ファイルの編集、ほかのリポジトリ（`-R`・`--repo`）、`-F`・`--body-file`、作業コピーの外の読み取りは拒否される。Issue の本文は `--body "…"` で渡す（改行を含めてよい）。
 
 ## 心構え
 
@@ -83,7 +83,7 @@ disable-model-invocation: true
 
 タイトル `【監視役】緊急停止：<要点>`、ラベル `audit-stop`、担当者 `taiki510` で Issue を作り、本文の先頭に `@taiki510` と書く。この Issue が開いている間、連続運転（`scripts/pm-cycle.sh`）はPMを起動しない。本文に、何が起きたか、止めた理由、再開してよい条件を書く。誤りだったと分かったとき、または原因がなくなったと確かめたときは、監視役が理由を書いて閉じる（閉じるとPMは自動で再開する）。
 
-`audit-stop` と `audit-finding` を閉じてよいのは、監視役とオーナー（見出しが `【オーナー判断】` の書き込みを添えたもの）だけ。前回から閉じられたものに、監視役の閉じる理由もオーナーの書き込みもなければ、PMなどが閉じたものとして `gh issue reopen` で開き直し、その旨をコメントし、日々の報告に書く。
+`audit-stop` と `audit-finding` を閉じてよいのは、監視役とオーナーだけ。オーナーは GitHub のアカウント `taiki510` で見分ける（エージェントは `taiki510-agent` で書く。`gh issue view <番号> --json comments` の `author.login`）。前回から閉じられたものに、監視役の閉じる理由（`【監視役】` で始まる `taiki510-agent` のコメント）も `taiki510` の書き込みもなければ、PMなどが閉じたものとして `gh issue reopen` で開き直し、その旨をコメントし、日々の報告に書く。
 
 ### オーナーに知らせるとき
 

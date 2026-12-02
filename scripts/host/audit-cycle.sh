@@ -144,22 +144,21 @@ budget="${ZERO_AUDIT_BUDGET_USD:-15}"
 out="$state_dir/audit-runs/$(date -u +%Y%m%dT%H%M%SZ).json"
 # 監視役に使わせるものは、許可の一覧で数える（拒否の一覧では、書き方を変えれば外せるため。#127 のレビュー）。
 # - プロジェクトや利用者の設定（.claude/settings.json の広い許可、フック）は読み込まない（--setting-sources に何も渡さない）
-# - 許可の一覧にないものは、聞かずに拒否する（--permission-mode dontAsk）。git・gh api・ファイルの編集・担当の起動・
-#   ウェブは使えない。gh は GitHub の読み取りと、Issue の作成・コメント・クローズ・再オープンだけ
-# - ほかのリポジトリ（-R・--repo）、ファイルの中身を本文にする書き方（--body-file・-F）、認証情報の置き場所の読み取りは拒否する
+# - 許可の一覧にないものは、聞かずに拒否する（--permission-mode dontAsk）。git・gh の直接の呼び出し・ファイルの編集・
+#   担当の起動・ウェブは使えない
+# - gh は scripts/host/audit-gh.sh を通してだけ使わせる。台本が引数の並びで確かめ、GitHub の読み取りと Issue の作成・
+#   コメント・クローズ・再オープンだけを通し、対象を ZERO に固定し、-R・--repo・-F・--body-file・-w・--web を拒む
+#   （-Rowner/repo・-F/path のように値を続けて書く形は、Claude Code の文字列の一致では拒めないため。PR #127 のレビュー）
+# - ファイルの読み取りは作業コピーの中だけ。認証情報の置き場所と .git も拒否する
 # 手順は、設定を読み込まないのでスキルとしては呼ばず、本文をそのまま渡す
 allow=(
-  Read Grep Glob
-  "Bash(gh pr list *)" "Bash(gh pr view *)" "Bash(gh pr diff *)" "Bash(gh pr checks *)"
-  "Bash(gh run list *)" "Bash(gh run view *)"
-  "Bash(gh issue list *)" "Bash(gh issue view *)" "Bash(gh issue create *)" "Bash(gh issue comment *)"
-  "Bash(gh issue close *)" "Bash(gh issue reopen *)"
+  "Read(./**)" "Grep(./**)" "Glob(./**)"
+  "Bash(scripts/host/audit-gh.sh *)"
 )
 deny=(
   Edit Write NotebookEdit
-  "Bash(* -R *)" "Bash(*-R=*)" "Bash(*--repo*)" "Bash(*--body-file*)" "Bash(* -F *)" "Bash(*--web*)"
   "Read(~/.config/**)" "Read(~/.claude/**)" "Read(~/.claude.json)" "Read(~/.ssh/**)" "Read(~/.local/**)"
-  "Read(~/.gitconfig)" "Read(~/ZERO/.git/**)" "Read(.git/**)"
+  "Read(~/.gitconfig)" "Read(~/ZERO/**)" "Read(./.git/**)"
 )
 skill="$repo/.claude/skills/audit-cycle/SKILL.md"
 prompt="$(awk 'n >= 2 { print; next } /^---$/ { n++ }' "$skill")"

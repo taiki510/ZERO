@@ -685,8 +685,34 @@ rm -f "$HOME/zero-link"
 run_audit
 check "初回は監視を1回動かし、成功を記録する" '[[ $AUDIT_RC == 0 && $(count pm) == 1 && -s "$st/audit-last-success" ]] && grep -q "監視が終わりました" "$F/loop.log"'
 check "設定を読み込まず、許可の一覧にないものは聞かずに拒否する" 'grep -q -- "--setting-sources  --permission-mode dontAsk --permission-prompts none" "$F/calls.log"'
-check "許すのは読み取りと gh の読み取り・Issue の書き込みだけ（git・gh api・PRの書き込みは許さない）" 'grep -q -- "--allowedTools Read Grep Glob Bash(gh pr list \*)" "$F/calls.log" && grep -q "Bash(gh issue create \*)" "$F/calls.log" && ! grep -qE "Bash\(git |Bash\(gh api|Bash\(gh pr (merge|edit|comment|create)" "$F/calls.log"'
-check "ほかのリポジトリ・ファイルの中身を本文にする書き方・認証情報の置き場所は拒否する" 'grep -q -- "--disallowedTools Edit Write NotebookEdit Bash(\* -R \*)" "$F/calls.log" && grep -q "Bash(\*--body-file\*)" "$F/calls.log" && grep -q "Read(~/.config/\*\*)" "$F/calls.log"'
+check "許すのは作業コピーの中の読み取りと audit-gh.sh だけ（git も gh の直接の呼び出しも許さない）" 'grep -q -- "--allowedTools Read(./\*\*) Grep(./\*\*) Glob(./\*\*) Bash(scripts/host/audit-gh.sh \*) --disallowedTools" "$F/calls.log" && ! grep -qE "Bash\(git |Bash\(gh " "$F/calls.log"'
+check "編集と、認証情報の置き場所・PMの作業コピー・.git の読み取りは拒否する" 'grep -q -- "--disallowedTools Edit Write NotebookEdit Read(~/.config/\*\*)" "$F/calls.log" && grep -q "Read(~/ZERO/\*\*)" "$F/calls.log" && grep -q "Read(./.git/\*\*)" "$F/calls.log"'
+# audit-gh.sh：監視役が使ってよい gh の操作だけを、引数の並びで確かめて通す
+ag() { : >"$F/gh.log"; "$A/scripts/host/audit-gh.sh" "$@" >/dev/null 2>"$F/ag.err"; AG_RC=$?; }
+ag issue list --label audit-finding --json number --jq length
+check "audit-gh.sh：Issue の一覧は通す" '[[ $AG_RC == 0 ]] && grep -q "gh issue list --label audit-finding" "$F/gh.log"'
+ag issue comment 5 --body "- 箇条書きの本文"
+check "audit-gh.sh：「-」と空白で始まる本文のコメントは通す" 'grep -q "gh issue comment 5 --body - 箇条書きの本文" "$F/gh.log"'
+for bad in "pr merge 1" "pr edit 1" "pr update-branch 1" "api user" "run delete 1" "issue develop 1" "label create x"; do
+  # shellcheck disable=SC2086
+  ag $bad
+  check "audit-gh.sh：gh ${bad} は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+done
+for bad in "-Rother/repo" "--repo=other/repo" "-F/home/x/.config/gh/hosts.yml" "-F=/etc/hostname" "--body-file=/etc/hostname" "-wF/etc/hostname" "-w" "--web"; do
+  ag issue create --title t "$bad"
+  check "audit-gh.sh：issue create ${bad} は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+done
+ag issue view 1 -R other/repo
+check "audit-gh.sh：-R と値を分けて書いても拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+ag issue view 1 --repo other/repo
+check "audit-gh.sh：--repo と値を分けて書いても拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+cat >"$T/bin/gh-env" <<'EOF'
+#!/usr/bin/env bash
+echo "GH_REPO=${GH_REPO:-}" >"$ZT_FAKE_DIR/gh-env.txt"
+EOF
+chmod +x "$T/bin/gh-env"
+(PATH="$T/fakeenv:$PATH"; mkdir -p "$T/fakeenv"; ln -sf "$T/bin/gh-env" "$T/fakeenv/gh"; GH_REPO=other/repo "$A/scripts/host/audit-gh.sh" issue list >/dev/null 2>&1)
+check "audit-gh.sh：対象のリポジトリを ZERO に固定する（GH_REPO を渡されても上書きする）" '[[ "$(cat "$F/gh-env.txt")" == "GH_REPO=taiki510/ZERO" ]]'
 check "手順は本文をそのまま渡す（設定を読み込まないので、スキルとしては呼ばない）" 'grep -q "^# 監視役のサイクル" "$F/calls.log" && ! grep -q "args=-p /audit-cycle" "$F/calls.log"'
 check "材料に main の履歴を入れる" 'grep -q "main の履歴" "$A/.audit-facts/facts.md" && grep -q "seed" "$A/.audit-facts/facts.md"'
 first_success="$(cat "$st/audit-last-success")"

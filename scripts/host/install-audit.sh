@@ -3,9 +3,9 @@
 # 仮想マシンの利用者 zero で、PMの作業コピーから実行する：~/ZERO/scripts/host/install-audit.sh
 #
 # - 監視役専用の作業コピー（既定 ~/ZERO-audit）を、~/ZERO と同じ origin から複製する（すでにあれば何もしない）
-# - その作業コピーを Claude Code の「信頼したフォルダ」にする（しないと、無人の実行で .claude/settings.json の
-#   許可の一覧が無視され、監視役が gh issue なども使えない。docs/process/host-setup.md の手順8と同じこと）
 # - 利用者の crontab に、2時間ごとの起動を1行足す（すでにあれば足さない）
+# 監視役はプロジェクトの設定を読み込まず、許可の一覧を起動の引数で渡すので、Claude Code の「信頼したフォルダ」に
+# 加える必要はない
 #
 # 外すとき：crontab -e で audit-cycle.sh の行を消す。作業コピーは rm -rf ~/ZERO-audit で消してよい。
 set -euo pipefail
@@ -17,20 +17,6 @@ mkdir -p "$state_dir"
 if [[ ! -d "$dest/.git" ]]; then
   git clone -q "$(git -C "$src" remote get-url origin)" "$dest"
   echo "作業コピーを作りました：${dest}"
-fi
-
-cfg="$HOME/.claude.json"
-if [[ -f "$cfg" ]]; then
-  if [[ "$(jq -r --arg d "$dest" '.projects[$d].hasTrustDialogAccepted // false' "$cfg")" != "true" ]]; then
-    tmp="$(mktemp "$cfg.XXXXXX")"
-    jq --arg d "$dest" '.projects[$d] = ((.projects[$d] // {}) + {hasTrustDialogAccepted: true})' "$cfg" >"$tmp"
-    chmod --reference="$cfg" "$tmp"
-    mv "$tmp" "$cfg"
-    echo "Claude Code の信頼したフォルダに加えました：${dest}"
-  fi
-else
-  echo "~/.claude.json がありません。先に docs/process/host-setup.md の手順8を済ませてください。" >&2
-  exit 1
 fi
 
 line="17 */2 * * * ${dest}/scripts/host/audit-cycle.sh >>${state_dir}/audit.log 2>&1"
