@@ -12,6 +12,7 @@ namespace Zero.Api;
 /// <item><c>--deactivate-tenant &lt;医療機関コード&gt;</c>：医療機関を無効にする（削除はしない）</item>
 /// <item><c>--create-initial-admin &lt;医療機関コード&gt; &lt;利用者ID&gt; &lt;氏名&gt;</c>：医療機関の最初の管理者を作る（NFR-060 の1。
 /// パスワードは標準入力から1行で読む。起動の引数・環境変数では受け取らない。docs/specs/authentication.md 7.6節）</item>
+/// <item><c>--seed-dev-data</c>：架空の医療機関と利用者を入れる（開発・試験の構成で、開発用DBにだけ。<see cref="DevelopmentSeed"/>、#164）</item>
 /// </list>
 /// Development・Testing 以外の環境では、開発用DBの資格情報を使う手順を止める（NFR-060 の2、<see cref="DevelopmentCredentialGuard"/>）。
 /// </summary>
@@ -40,6 +41,11 @@ internal static class OperatorCommands
             if (IsOperatorCommand(args))
             {
                 DevelopmentCredentialGuard.EnsureNotUsed(configuration, environment);
+            }
+
+            if (args.Contains(DevelopmentSeed.Command, StringComparer.Ordinal))
+            {
+                return await DevelopmentSeed.RunAsync(configuration, environment, output, cancellationToken);
             }
 
             if (args.Contains("--migrate", StringComparer.Ordinal))
@@ -125,7 +131,7 @@ internal static class OperatorCommands
     }
 
     private static bool IsOperatorCommand(string[] args) =>
-        args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin");
+        args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command);
 
     private static string[]? ValuesAfter(string[] args, string name, int count)
     {

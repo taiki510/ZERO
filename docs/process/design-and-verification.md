@@ -96,11 +96,11 @@ PR本文の「確かめたこと」に、何を、どうやって確かめ、結
 
 | したいこと | 道具 | 状態 |
 | --- | --- | --- |
-| アプリを架空データで起動する | 作業コピーごとに起動するコマンド | 準備中（#164） |
+| アプリを架空データで起動する | 作業コピーごとに起動するコマンド（`scripts/dev-app.sh`） | 使える（`.claude/skills/dev-app/SKILL.md`。患者のデータは #87・#91 の後） |
 | ブラウザで画面を開いて操作し、撮影する | 画面を出さずに動くブラウザと、それを操作する道具 | 準備中（#165） |
 | 撮った画像を見る | Read で画像のファイルを読む（Claude は画像を読める） | 使える |
-| APIを呼ぶ | `curl` など | 使える（アプリを起動できれば） |
-| DBの中を見る | `docker compose -f deploy/compose.yaml exec db psql …` | 使える |
+| APIを呼ぶ | `curl` など | 使える（`scripts/dev-app.sh` で起動したアプリに。呼び方はスキルにある） |
+| DBの中を見る | 作業コピーのDBは `scripts/dev-app.sh psql`、共有の開発用DBは `docker compose -f deploy/compose.yaml exec db psql …` | 使える |
 
 使い方は、準備ができたものから `.claude/skills/` のスキルにする。担当は必要なときにそれを読む。
 

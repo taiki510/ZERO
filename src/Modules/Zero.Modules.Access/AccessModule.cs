@@ -170,6 +170,26 @@ public static class AccessModule
         await AccessOperator.CreateUserAsync(ownerConnectionString, tenant, id, displayName, password, [StaffRole.Admin], secret, requireNoUsers: true, TimeProvider.System, cancellationToken);
         return new InitialAdmin(OneTimeCode.ToBase32(secret), OneTimeCode.OtpAuthUri(secret, tenantCode.Value, id));
     }
+
+    /// <summary>
+    /// 開発・試験の構成でだけ使う：架空の利用者を、呼び出し側が決めた2つ目の要素の鍵で作る（作業コピーごとのアプリの起動、#164）。
+    /// 本番の構成で呼ばせない確かめ（環境名と、開発用DBの資格情報であること）は、呼び出し側の運用者のコマンド
+    /// （Zero.Api の DevelopmentSeed）が、DBに触れる前に行う。所有者の接続（ConnectionStrings:ZeroMigration）で動く。
+    /// 同じ利用者IDがあれば <see cref="InvalidOperationException"/>。パスワードの条件（NFR-003）は本番と同じに確かめる。
+    /// </summary>
+    public static async Task CreateDevelopmentUserAsync(
+        string ownerConnectionString, TenantId tenant, string loginId, string displayName, string password, IReadOnlyCollection<StaffRole> roles,
+        byte[] secondFactorSecret, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(secondFactorSecret);
+        if (secondFactorSecret.Length != OneTimeCode.SecretLength)
+        {
+            throw new ArgumentException($"2つ目の要素の鍵は {OneTimeCode.SecretLength} バイトにしてください。", nameof(secondFactorSecret));
+        }
+
+        var id = LoginId.TryParse(loginId, out var parsed) ? parsed : throw new ArgumentException("利用者IDの形式が正しくありません。", nameof(loginId));
+        await AccessOperator.CreateUserAsync(ownerConnectionString, tenant, id, displayName, password, roles, secondFactorSecret, requireNoUsers: false, TimeProvider.System, cancellationToken);
+    }
 }
 
 /// <summary>

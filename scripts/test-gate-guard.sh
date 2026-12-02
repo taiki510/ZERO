@@ -331,6 +331,10 @@ put "deploy/compose.yaml" 'services: {}'
 GG_EXPECT="関門のファイルを変更: A deploy/compose.yaml" \
   finish "deploy/compose.yaml（イメージの固定の正本）は検知する（#53）" 1 false
 begin
+put "deploy/compose.worktree.yaml" 'services: {}'
+GG_EXPECT="関門のファイルを変更: A deploy/compose.worktree.yaml" \
+  finish "deploy/compose.worktree.yaml（作業コピーごとの起動の公開先）は検知する（#164）" 1 false
+begin
 put "src/Zero.Api/.globalconfig" 'is_global = true'
 finish ".globalconfig は検知する" 1 false
 

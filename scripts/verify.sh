@@ -31,6 +31,9 @@ dotnet test --no-build -c Release
 step "関門の変更検知の試験"
 scripts/test-gate-guard.sh
 
+step "作業コピーごとのアプリの起動の試験（偽の docker と、重ね合わせた compose の構成）"
+scripts/test-dev-app.sh
+
 step "取り込み前の検査とフックの試験"
 .claude/hooks/test-guard-pm-actions.sh
 

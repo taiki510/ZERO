@@ -1,0 +1,118 @@
+using System.Text;
+using Npgsql;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Access;
+using Zero.Modules.Tenancy;
+
+namespace Zero.Api;
+
+/// <summary>
+/// 運用者の手順 <c>--seed-dev-data</c>：作業コピーごとに起動したアプリ（scripts/dev-app.sh、#164）に、架空の医療機関と、
+/// ログインできる架空の利用者を入れる。担当が作ったものを使う形で動かして確かめるための道具（ADR-0019、
+/// docs/process/design-and-verification.md の4）。
+/// <para>
+/// パスワードと2つ目の要素の鍵は、リポジトリに書いた開発専用の値（秘密情報ではない）。gitleaks の決まりに合わせ、
+/// どちらも <c>Kakuu-Pass-&lt;英数字&gt;</c> の形にする（2つ目の要素は、その文字列の ASCII の20バイトを鍵にする）。
+/// </para>
+/// <para>
+/// 本番の構成では使えない：次のどちらかに当たれば、DBに触れる前に止める（<see cref="EnsureAllowed"/>）。
+/// (1) 環境が Development・Testing・LocalCompose のどれでもない。(2) 所有者の接続文字列のパスワードが、開発用DBの値
+/// （<see cref="DevelopmentCredentialGuard.DevelopmentPasswords"/>）でない。本番のDBは開発用の値で作れない
+/// （<see cref="DevelopmentCredentialGuard"/>）ので、(2) で環境名を誤って Development にした本番のDBにも入らない。
+/// </para>
+/// <para>
+/// 患者：患者のモジュール（#87）と架空患者データの生成器（#91）がまだないので、入れていない。できたら <see cref="RunAsync"/> の
+/// 「患者」の段で生成器を呼ぶ（生成器は公開した型とメソッド経由で登録する。#91 の受入条件）。
+/// </para>
+/// </summary>
+internal static class DevelopmentSeed
+{
+    public const string Command = "--seed-dev-data";
+
+    /// <summary>架空の医療機関のコード（ログインの画面で入れる）。</summary>
+    public const string TenantCodeText = "kakuu-dev";
+
+    public const string TenantDisplayName = "架空開発クリニック";
+
+    /// <summary>架空の利用者すべてに共通の、開発専用のパスワード。scripts/dev-app.sh と .claude/skills/dev-app/SKILL.md にも同じ値を書く（試験で照合）。</summary>
+    public const string Password = "Kakuu-Pass-Dev01";
+
+    /// <summary>2つ目の要素の鍵の元の文字列（ASCII の20バイトをそのまま鍵にする）。scripts/dev-app.sh の code が同じ値でコードを作る（試験で照合）。</summary>
+    public const string SecondFactorText = "Kakuu-Pass-Totp00001";
+
+    /// <summary>架空の利用者（利用者ID、氏名、職種）。職種ごとに1人ずつ、権限の違いを試せるようにする。</summary>
+    public static readonly IReadOnlyList<(string LoginId, string DisplayName, StaffRole Role)> Users =
+    [
+        ("dev-admin", "架空 管理者", StaffRole.Admin),
+        ("dev-doctor", "架空 医師", StaffRole.Physician),
+        ("dev-nurse", "架空 看護師", StaffRole.Nurse),
+        ("dev-dietitian", "架空 栄養士", StaffRole.Dietitian),
+        ("dev-clerk", "架空 事務", StaffRole.Clerk),
+    ];
+
+    public static byte[] SecondFactorSecret() => Encoding.ASCII.GetBytes(SecondFactorText);
+
+    /// <summary>
+    /// 入れて終わる。同じDBで2回目以降は、架空の医療機関があれば何もしない（終了コード0）。途中で失敗したときは、
+    /// 作業コピーのDBを消して（scripts/dev-app.sh destroy）入れ直す。
+    /// </summary>
+    public static async Task<int> RunAsync(IConfiguration configuration, IHostEnvironment environment, TextWriter output, CancellationToken cancellationToken)
+    {
+        var owner = EnsureAllowed(configuration, environment);
+        var code = TenantCode.Parse(TenantCodeText);
+
+        if (await TenancyModule.FindActiveTenantAsync(owner, code, cancellationToken) is not null)
+        {
+            await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
+            return 0;
+        }
+
+        // 医療機関
+        var tenant = await TenancyModule.CreateTenantAsync(owner, code, TenantDisplayName, cancellationToken);
+
+        // 利用者
+        var secret = SecondFactorSecret();
+        foreach (var (loginId, displayName, role) in Users)
+        {
+            await AccessModule.CreateDevelopmentUserAsync(owner, tenant, loginId, displayName, Password, [role], secret, cancellationToken);
+        }
+
+        // 患者：#87（患者のモジュール）と #91（生成器）の後に、ここで生成器を呼ぶ。
+        await output.WriteLineAsync($"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}。患者はまだ入れていません（#87・#91 の後）。");
+        return 0;
+    }
+
+    /// <summary>使ってよい構成か確かめ、所有者の接続文字列を返す。だめなら <see cref="InvalidOperationException"/>（DBには触れない）。</summary>
+    internal static string EnsureAllowed(IConfiguration configuration, IHostEnvironment environment)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(environment);
+        if (!(environment.IsDevelopment() || environment.IsEnvironment("Testing") || environment.IsEnvironment(DevelopmentCredentialGuard.LocalComposeEnvironment)))
+        {
+            throw new InvalidOperationException(
+                $"{Command} は開発・試験の構成でだけ使えます（環境 {environment.EnvironmentName} では使えません。#164）。");
+        }
+
+        var owner = configuration.GetConnectionString("ZeroMigration") is { Length: > 0 } value
+            ? value
+            : throw new InvalidOperationException("接続文字列 ConnectionStrings:ZeroMigration が設定されていません。");
+
+        string? password;
+        try
+        {
+            password = new NpgsqlConnectionStringBuilder(owner).Password;
+        }
+        catch (ArgumentException)
+        {
+            password = null;
+        }
+
+        if (password is null || !DevelopmentCredentialGuard.DevelopmentPasswords.Contains(password.Trim(), StringComparer.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"{Command} は開発用DB（deploy/compose.yaml の資格情報で作ったDB）にだけ使えます。ConnectionStrings:ZeroMigration が開発用の値ではありません（#164）。");
+        }
+
+        return owner;
+    }
+}
