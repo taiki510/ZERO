@@ -22,6 +22,7 @@
 | [0014](0014-tenant-settings-store.md) | 医療機関ごとの設定は、定義を持つモジュールと値を預かる設定モジュールに分ける | 提案 | #81（設計メモ `docs/specs/tenant-settings.md`） |
 | [0015](0015-tenant-isolation-rls-and-query-filter.md) | 医療機関の分離を、DBの行単位のセキュリティと照会の共通フィルタの二重で守る | 採用 | M2 で決定（#78） |
 | [0016](0016-m2-module-map-and-shared-kernel.md) | M2 のモジュールの切り方、共通部品、モジュールをまたぐ参照の確かめ方 | 採用 | M2 で決定（#78） |
+| [0017](0017-independent-audit-cycle.md) | PMから独立した監視役を置く | 採用 | 2026-12-02 オーナー指示 |
 
 ## 書き方
 

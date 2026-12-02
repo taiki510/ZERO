@@ -61,9 +61,10 @@ fi
 exec "$ZT_REAL_GIT" "$@"
 EOF
 # 偽の gh：Issue を $F/issues.json に置く（知らせの試験用）。$F/gh-fail があれば失敗する（ネットワークの不調のまね）
+#   scripts/host/audit-gh.sh は環境変数を絞って gh を呼ぶので、ZT_FAKE_DIR がなければ HOME の隣の fake を使う
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-F="$ZT_FAKE_DIR"
+F="${ZT_FAKE_DIR:-$(dirname "$HOME")/fake}"
 echo "$(date +%s) gh $*" >>"$F/gh.log"
 [[ -f "$F/gh-fail" ]] && exit 1
 db="$F/issues.json"
@@ -640,6 +641,192 @@ for v in "~nobody/.evil.cfg" "%(prefix)/evil.cfg"; do
 done
 run_loop 1
 check "元に戻せば起動する（include.path の書き方）" '[[ $(count pm) == 1 ]]'
+
+echo "== 15. 監視役の緊急停止と、従量課金のAPIキーを使わないこと（ADR-0017） =="
+reset_alert
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+echo '[{"number":7,"title":"【監視役】緊急停止：試験","state":"OPEN","labels":["audit-stop"]}]' >"$F/issues.json"
+EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
+check "audit-stop の Issue が開いていればPMを起動せず、停止と同じだけ待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "監視役の緊急停止（#7）" "$F/loop.log" && (( ELAPSED >= 4 ))'
+check "緊急停止の待ちは、起動できない状態に数えない（連続運転の知らせを作らない）" '[[ ! -e "$st/pm-loop-stall-since" ]] && ! grep -q "gh issue create" "$F/gh.log"'
+echo '[{"number":7,"title":"【監視役】緊急停止：試験","state":"CLOSED","labels":["audit-stop"]}]' >"$F/issues.json"
+run_loop 1
+check "緊急停止の Issue が閉じられたら再開する" '[[ $(count pm) == 1 ]]'
+touch "$F/gh-fail"
+run_loop 1
+rm -f "$F/gh-fail"
+check "GitHub に問い合わせられないときは、緊急停止の確かめで止めない" '[[ $(count pm) == 1 ]]'
+mkdir -p "$HOME/.config/zero"
+printf 'ANTHROPIC_API_KEY=dummy-not-a-key\nANTHROPIC_AUTH_TOKEN=dummy-not-a-token\n' >"$HOME/.config/zero/pm.env"
+cat >"$F/pm.hook" <<'EOF'
+echo "key=${ANTHROPIC_API_KEY:-}${ANTHROPIC_AUTH_TOKEN:-}" >"$ZT_FAKE_DIR/key.txt"
+EOF
+ANTHROPIC_API_KEY=dummy-from-env run_loop 1
+rm -f "$F/pm.hook" "$HOME/.config/zero/pm.env"
+check "起動時の環境や pm.env に従量課金のAPIキーがあっても、Claude には渡さない" '[[ $(count pm) == 1 ]] && [[ "$(cat "$F/key.txt")" == "key=" ]]'
+
+echo "== 16. 監視役の起動スクリプト（scripts/host/audit-cycle.sh。ADR-0017） =="
+A="$HOME/ZERO-audit"
+G clone -q "$T/origin.git" "$A"
+run_audit() { # run_audit [環境変数=値 ...]
+  : >"$F/calls.log"
+  env ZERO_AUDIT_ALERT_AFTER_SEC=3600 "$@" timeout 120 "$A/scripts/host/audit-cycle.sh" >"$F/loop.log" 2>&1
+  AUDIT_RC=$?
+}
+reset_alert
+probe 0.10 0.20; pm false "監視の報告"
+: >"$F/calls.log"
+(cd "$R" && ZERO_AUDIT_SYNCED=1 timeout 60 scripts/host/audit-cycle.sh) >"$F/loop.log" 2>&1
+AUDIT_RC=$?
+check "PMの作業コピー（~/ZERO）からは動かない" '[[ $AUDIT_RC == 1 ]] && grep -q "PMの作業コピー" "$F/loop.log" && [[ $(count pm) == 0 ]]'
+: >"$F/calls.log"
+(cd "$HOME" && ln -sfn ZERO zero-link && ZERO_AUDIT_SYNCED=1 timeout 60 zero-link/scripts/host/audit-cycle.sh) >"$F/loop.log" 2>&1
+check "シンボリックリンクを経由しても、PMの作業コピーからは動かない" 'grep -q "PMの作業コピー" "$F/loop.log" && [[ $(count pm) == 0 ]]'
+rm -f "$HOME/zero-link"
+run_audit
+check "初回は監視を1回動かし、成功を記録する" '[[ $AUDIT_RC == 0 && $(count pm) == 1 && -s "$st/audit-last-success" ]] && grep -q "監視が終わりました" "$F/loop.log"'
+check "設定を読み込まず、許可の一覧にないものは聞かずに拒否する" 'grep -q -- "--setting-sources  --permission-mode dontAsk --permission-prompts none" "$F/calls.log"'
+check "許すのは作業コピーの中の読み取りと audit-gh.sh だけ（git も gh の直接の呼び出しも許さない）" 'grep -q -- "--allowedTools Read(./\*\*) Grep(./\*\*) Glob(./\*\*) Bash(scripts/host/audit-gh.sh \*) --disallowedTools" "$F/calls.log" && ! grep -qE "Bash\(git |Bash\(gh " "$F/calls.log"'
+check "編集と、認証情報の置き場所・PMの作業コピー・.git の読み取りは拒否する" 'grep -q -- "--disallowedTools Edit Write NotebookEdit Read(~/.config/\*\*)" "$F/calls.log" && grep -q "Read(~/ZERO/\*\*)" "$F/calls.log" && grep -q "Read(./.git/\*\*)" "$F/calls.log"'
+# audit-gh.sh：監視役が使ってよい gh の操作だけを、引数の並びで確かめて通す
+# 偽の gh（audit-gh.sh の試験用）：呼ばれた引数を gh.log に書く。issue view <番号> には、本物の
+# --json url,labels --jq '.url, .labels[].name' と同じ形で答える（5・6 は監視役の Issue、7 はほかの Issue、127 は PR）
+mkdir -p "$T/fakeag"
+cat >"$T/fakeag/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "$(date +%s) gh $*" >>"$(dirname "$HOME")/fake/gh.log"
+if [[ "$1 $2" == "issue view" ]]; then
+  case "$3" in
+    5) printf '%s\n' "https://github.com/taiki510/ZERO/issues/5" audit-report ;;
+    6) printf '%s\n' "https://github.com/taiki510/ZERO/issues/6" type:infra audit-stop ;;
+    7) printf '%s\n' "https://github.com/taiki510/ZERO/issues/7" owner-decision ;;
+    127) printf '%s\n' "https://github.com/taiki510/ZERO/pull/127" ;;
+    *) echo "not found" >&2; exit 1 ;;
+  esac
+fi
+exit 0
+EOF
+chmod +x "$T/fakeag/gh"
+ag() { : >"$F/gh.log"; PATH="$T/fakeag:$PATH" "$A/scripts/host/audit-gh.sh" "$@" >/dev/null 2>"$F/ag.err"; AG_RC=$?; }
+# 書き込み（Issue の作成・コメント・クローズ・再オープン）が gh に渡ったか
+wrote() { grep -qE "gh issue (create|comment|close|reopen)" "$F/gh.log"; }
+ag issue list --label audit-finding --json number --jq length
+check "audit-gh.sh：Issue の一覧は通す" '[[ $AG_RC == 0 ]] && grep -q "gh issue list --label audit-finding" "$F/gh.log"'
+ag issue comment 5 --body "- 箇条書きの本文"
+check "audit-gh.sh：「-」と空白で始まる本文のコメントは通す" '[[ $AG_RC == 0 ]] && grep -q "gh issue comment 5 --body - 箇条書きの本文" "$F/gh.log"'
+ag issue comment 7 --body "PMへの指摘"
+check "audit-gh.sh：監視役のものでない Issue にもコメントは書ける" '[[ $AG_RC == 0 ]] && grep -q "gh issue comment 7 --body" "$F/gh.log"'
+ag issue view 127 --comments
+check "audit-gh.sh：PR を番号で読むのは通す" '[[ $AG_RC == 0 ]] && grep -q "gh issue view 127 --comments" "$F/gh.log"'
+ag pr view 127 --comments
+check "audit-gh.sh：pr view を番号で読むのは通す" '[[ $AG_RC == 0 ]] && grep -q "gh pr view 127 --comments" "$F/gh.log"'
+ag issue close 6 --comment "誤りだったので閉じる"
+check "audit-gh.sh：監視役の Issue（audit-stop）は閉じられる" '[[ $AG_RC == 0 ]] && grep -q "gh issue close 6 --comment" "$F/gh.log"'
+ag issue reopen 5
+check "audit-gh.sh：監視役の Issue（audit-report）は開き直せる" '[[ $AG_RC == 0 ]] && grep -q "gh issue reopen 5" "$F/gh.log"'
+# 番号の代わりの URL は、GH_REPO の固定を外してほかのリポジトリに届く（PR #127 の再レビュー 必須1）
+for sub in "issue view" "issue comment" "issue close" "issue reopen" "pr view" "pr diff" "pr checks" "run view"; do
+  # shellcheck disable=SC2086
+  ag $sub "https://github.com/other/repo/issues/1" --body x
+  check "audit-gh.sh：gh ${sub} に番号の代わりの URL は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]] && grep -q "番号だけ" "$F/ag.err"'
+done
+for bad in "" "main" "-1" "01" "5abc" "--json"; do
+  ag pr view "$bad"
+  check "audit-gh.sh：pr view の番号の位置に「${bad}」は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+done
+for bad in "--duplicate-of=https://github.com/other/repo/issues/1" "--duplicate-of"; do
+  ag issue close 5 "$bad" 1
+  check "audit-gh.sh：issue close ${bad%%=*} は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+done
+for bad in "--parent" "--parent=https://github.com/other/repo/issues/1" "--blocked-by" "--blocking=1" "--attach" "--attach=/etc/hostname" "--recover" "--recover=/etc/hostname" "-p" "--project" "--project=x" "-lfoo -pX"; do
+  # shellcheck disable=SC2086
+  ag issue create --title t $bad /etc/hostname
+  check "audit-gh.sh：issue create ${bad} は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+done
+# PR も Issue の一種で、issue のコマンドが PR の番号に効く（PR #127 の再レビュー 必須2）
+for sub in "comment 127 --body" "close 127 --comment" "reopen 127 --comment"; do
+  # shellcheck disable=SC2086
+  ag issue $sub "## 【レビュー結果】セキュリティ：承認"
+  check "audit-gh.sh：PR の番号への issue ${sub%% *} は拒む（確かめの読み取りだけで、書き込みは渡さない）" '[[ $AG_RC == 2 ]] && grep -q "gh issue view 127 --json url,labels" "$F/gh.log" && ! wrote && grep -q "Issue でない" "$F/ag.err"'
+done
+ag issue comment 999 --body x
+check "audit-gh.sh：確かめられない番号へのコメントは拒む" '[[ $AG_RC == 2 ]] && ! wrote'
+for bad in "--edit-last" "--edit-last=true" "--delete-last" "--delete-last=true" "--yes" "--create-if-none"; do
+  ag issue comment 5 "$bad" --body x
+  check "audit-gh.sh：issue comment ${bad} は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+done
+# オプションはサブコマンドごとに許す一覧で確かめる（PR #127 のコードの再レビュー）
+ag pr list --state merged --search "merged:>=2026-12-01" --json number,title,files,labels
+check "audit-gh.sh：手順の pr list（--state・--search・--json）は通す" '[[ $AG_RC == 0 ]] && grep -q "gh pr list --state merged" "$F/gh.log"'
+ag run view 12 --json jobs
+check "audit-gh.sh：手順の run view <番号> --json は通す" '[[ $AG_RC == 0 ]] && grep -q "gh run view 12 --json jobs" "$F/gh.log"'
+ag issue create --title "【監視役】緊急停止：例" --label audit-stop --assignee taiki510 --body "@taiki510 本文"
+check "audit-gh.sh：手順の issue create（--title・--label・--assignee・--body）は通す" '[[ $AG_RC == 0 ]] && grep -q "gh issue create --title" "$F/gh.log"'
+ag pr view 127 --comments=true
+check "audit-gh.sh：値を取らないオプションの「=」の形は通す" '[[ $AG_RC == 0 ]] && grep -q "gh pr view 127 --comments=true" "$F/gh.log"'
+ag issue comment 5 --body --edit-last
+check "audit-gh.sh：値を取るオプションの次は値として扱う（gh と同じ。本文が --edit-last でも本文）" '[[ $AG_RC == 0 ]] && grep -q "gh issue comment 5 --body --edit-last" "$F/gh.log"'
+ag issue view 5 --template "{{.title}}"
+check "audit-gh.sh：一覧にないオプション（issue view の --template）は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]] && grep -q "issue view の --template" "$F/ag.err"'
+ag pr diff 127 --exclude "*.md"
+check "audit-gh.sh：一覧にないオプション（pr diff の --exclude）は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+ag issue comment 5 --body x "https://github.com/other/repo/issues/1"
+check "audit-gh.sh：番号のほかの位置引数（URL）は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]] && grep -q "位置引数" "$F/ag.err"'
+ag issue create --title t "https://github.com/other/repo/issues/1"
+check "audit-gh.sh：issue create の位置引数は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]] && grep -q "位置引数" "$F/ag.err"'
+ag pr list -L5
+check "audit-gh.sh：値を続けて書いた1文字のオプション（-L5）は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]] && grep -q "まとめた形" "$F/ag.err"'
+ag issue view 5 --
+check "audit-gh.sh：「--」は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+ag issue comment 5 --body
+check "audit-gh.sh：値のない --body は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]] && grep -q "値がない" "$F/ag.err"'
+for sub in close reopen; do
+  ag issue "$sub" 7
+  check "audit-gh.sh：監視役のものでない Issue への issue ${sub} は拒む" '[[ $AG_RC == 2 ]] && ! wrote && grep -q "監視役の Issue" "$F/ag.err"'
+done
+for bad in "pr merge 1" "pr edit 1" "pr update-branch 1" "api user" "run delete 1" "issue develop 1" "label create x"; do
+  # shellcheck disable=SC2086
+  ag $bad
+  check "audit-gh.sh：gh ${bad} は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+done
+for bad in "-Rother/repo" "--repo=other/repo" "-F/home/x/.config/gh/hosts.yml" "-F=/etc/hostname" "--body-file=/etc/hostname" "-wF/etc/hostname" "-w" "--web" "--web=true" "-e" "--editor" "--editor=true"; do
+  ag issue create --title t "$bad"
+  check "audit-gh.sh：issue create ${bad} は拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+done
+ag issue view 1 -R other/repo
+check "audit-gh.sh：-R と値を分けて書いても拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+ag issue view 1 --repo other/repo
+check "audit-gh.sh：--repo と値を分けて書いても拒む" '[[ $AG_RC == 2 && ! -s "$F/gh.log" ]]'
+ag run list -e push --limit 1
+check "audit-gh.sh：run list の -e（--event）は通す" 'grep -q "gh run list -e push" "$F/gh.log"'
+cat >"$T/bin/gh-env" <<'EOF'
+#!/usr/bin/env bash
+env >"$(dirname "$HOME")/fake/gh-env.txt"
+EOF
+chmod +x "$T/bin/gh-env"
+(PATH="$T/fakeenv:$PATH"; mkdir -p "$T/fakeenv"; ln -sf "$T/bin/gh-env" "$T/fakeenv/gh"
+ GH_REPO=other/repo CLAUDE_CODE_OAUTH_TOKEN=dummy-not-a-token GH_TOKEN=dummy-not-a-token \
+   "$A/scripts/host/audit-gh.sh" issue list >/dev/null 2>&1)
+check "audit-gh.sh：対象のリポジトリを ZERO に固定する（GH_REPO を渡されても上書きする）" 'grep -qx "GH_REPO=taiki510/ZERO" "$F/gh-env.txt"'
+check "audit-gh.sh：Claude や GitHub のトークンを gh に渡さない（--jq の \$ENV で読めないように）" '[[ -s "$F/gh-env.txt" ]] && ! grep -q "dummy-not-a-token" "$F/gh-env.txt" && ! grep -q "^ZT_FAKE_DIR=" "$F/gh-env.txt"'
+check "手順は本文をそのまま渡す（設定を読み込まないので、スキルとしては呼ばない）" 'grep -q "^# 監視役のサイクル" "$F/calls.log" && ! grep -q "args=-p /audit-cycle" "$F/calls.log"'
+check "材料に main の履歴を入れる" 'grep -q "main の履歴" "$A/.audit-facts/facts.md" && grep -q "seed" "$A/.audit-facts/facts.md"'
+first_success="$(cat "$st/audit-last-success")"
+run_audit
+check "前回の成功から間隔がたっていなければ動かない" '[[ $AUDIT_RC == 0 && $(count pm) == 0 ]]'
+pm true "失敗" 0
+run_audit ZERO_AUDIT_INTERVAL_SEC=0
+check "is_error の結果は成功に数えない" '[[ $AUDIT_RC == 1 && $(count pm) == 1 && "$(cat "$st/audit-last-success")" == "$first_success" ]] && ! grep -q "gh issue create" "$F/gh.log"'
+run_audit ZERO_AUDIT_INTERVAL_SEC=0 ZERO_AUDIT_ALERT_AFTER_SEC=0
+check "成功しない状態が続くと、owner-decision の Issue で1件知らせる" '[[ $(jq "[.[] | select(.state == \"OPEN\" and .labels == [\"owner-decision\"] and (.title | startswith(\"【監視役】\")))] | length" "$F/issues.json") == 1 ]]'
+run_audit ZERO_AUDIT_INTERVAL_SEC=0 ZERO_AUDIT_ALERT_AFTER_SEC=0
+check "続けて失敗しても、知らせを重ねて作らない" '[[ $(grep -c "gh issue create" "$F/gh.log") == 1 ]]'
+probe 0.95 0.20
+run_audit ZERO_AUDIT_INTERVAL_SEC=0
+check "使用量が上限（5時間枠90%）を超えていれば動かない" '[[ $AUDIT_RC == 0 && $(count pm) == 0 ]] && grep -q "上限に近い" "$F/loop.log"'
+probe 0.85 0.20; pm false "監視の報告"
+run_audit ZERO_AUDIT_INTERVAL_SEC=0
+check "PMの上限（75%）を超えていても、監視役の上限（90%）までは動き、成功したら知らせを閉じる" '[[ $AUDIT_RC == 0 && $(count pm) == 1 ]] && [[ $(jq "[.[] | select(.state == \"OPEN\")] | length" "$F/issues.json") == 0 ]]'
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"

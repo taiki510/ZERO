@@ -6,6 +6,7 @@
 #   成功して、PMが「次の周をすぐ始めてよい」とした → 待たずに次の周
 #   成功したが、PMが「今は進められる作業がない」とした → ZERO_LOOP_IDLE_WAIT_SEC 待つ
 #   運転設定が「停止」 → Claude を起動せず、ZERO_LOOP_STOPPED_WAIT_SEC 待つ
+#   監視役の緊急停止（audit-stop の Issue。ADR-0017） → Claude を起動せず、ZERO_LOOP_STOPPED_WAIT_SEC 待つ
 #   使用量が「区切る」 → 上限を超えた枠のリセット時刻＋ZERO_LOOP_RESET_MARGIN_SEC まで待つ
 #   使用量が「測れない」 → ZERO_LOOP_UNKNOWN_WAIT_SEC 待つ
 #   前のサイクルが動いている → ZERO_LOOP_BUSY_WAIT_SEC 待つ
@@ -435,6 +436,9 @@ while true; do
     14)
       wait=$busy_wait
       log "前のサイクルが動いているため、待ちます。" ;;
+    15)
+      wait=$stopped_wait
+      log "監視役の緊急停止が開いているため、待ちます（Issue が閉じられると再開します）。" ;;
     *)
       fails=$(( fails + 1 ))
       wait=$fail_wait
@@ -453,8 +457,8 @@ while true; do
       unset ZERO_PM_RECOVERED
       close_alert "$now"
       rm -f "$stall_file" ;;
-    11|12)
-      # 意図した待ち（停止、使用量のリセット待ち）は数えない
+    11|12|15)
+      # 意図した待ち（停止、使用量のリセット待ち、監視役の緊急停止。緊急停止は監視役がオーナーに知らせる）は数えない
       rm -f "$stall_file" ;;
     *)
       if (( recover_rc != 1 )); then

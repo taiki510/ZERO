@@ -193,7 +193,19 @@ Windows の更新などで再起動すると、仮想マシンは止まったま
 
 2026-12-01 の構築では、この内容のタスク（名前「ZERO VM 自動起動」）を PowerShell の `Register-ScheduledTask` で登録し、ログオン中に手でタスクを動かして仮想マシンが起動することを確かめた。Windows を実際に再起動しての確認はまだ。電源につないでいるときにスリープしない設定（設定 → システム → 電源）にもしておく。
 
+### 15. 監視役を入れる
+
+PMから独立して、開発が方針どおりに進んでいるかを1日1回確かめる監視役を入れる（ADR-0017）。sudo は要らないので、エージェントが入れてもよい。
+
+```bash
+~/ZERO/scripts/host/install-audit.sh
+```
+
+専用の作業コピー `~/ZERO-audit` を作り、利用者 zero の crontab に2時間ごとの起動を1行足す。起動されるたびに、前回の成功から20時間たっていれば監視を1回行う。PMの作業コピー・サービスには触らず、リポジトリにも書き込まない。結果は GitHub の Issue（`audit-report`・`audit-finding`・`audit-stop`）に書く。記録は `~/.local/state/zero/audit.log` と `~/.local/state/zero/audit-runs/`。間隔や上限は `~/.config/zero/pm.env` で変える（`scripts/host/audit-cycle.sh` の冒頭の説明）。
+
 ## 止め方・戻し方
+
+- 監視役を止める：`crontab -e` で `audit-cycle.sh` の行を消す。監視役の緊急停止（`audit-stop` の Issue）でPMが止まっているときは、その Issue を閉じれば15分以内に再開する
 
 - PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルも途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
 - CIを GitHub のホストランナーに戻す（仮想マシンが使えないとき）：リポジトリ変数 `CI_RUNS_ON` を消す（GitHub の画面か、オーナーのアカウントで `gh variable delete CI_RUNS_ON --repo taiki510/ZERO`）。ホストランナーは無料枠（月2,000分）を消費する
@@ -212,6 +224,7 @@ Windows の更新などで再起動すると、仮想マシンは止まったま
 
 - ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）
 - PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）。「作業コピーが main 以外のブランチにあるか、変更か手元のコミットが残っている」が続いていたら、手順13の終わりのとおり直す。止まった状態が4時間続けば `【連続運転】` の判断待ちの Issue が立つが、`gh` のログインが切れているとそれも届かないので、ここでも確かめる。「書きかけを退避し」が頻繁に出ていたら、PMのサイクルが途中で切れていないか（時間の上限など）を見る
+- 監視役の記録（`tail -n 50 ~/.local/state/zero/audit.log`）。毎日「監視が終わりました」が出ているか
 - `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。1サイクルの消費が上限の余裕（5時間枠25%、週間枠10%）を超えていたら、上限の既定値の見直しをPMに提案する
 - ディスクの使用量（`docker system df`。溜まっていたら `docker system prune`）
 - GitHub のトークンと Claude のトークンの有効期限
