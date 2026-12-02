@@ -11,10 +11,17 @@ internal static class DatabasePrivilegeRules
     /// <summary>
     /// 性格を持つ表（キーは schema.table、値は "audit"・"finalized"・"retention" の部分集合）。性格のない「その他」の表は載せない。
     /// 一覧 <see cref="DatabasePrivilegeManifest.Tables"/> の性格は、この写しで、食い違えば試験が落ちる。
-    /// M2 時点では性格を持つ表はない（監査ログの表は T-14 で足す）。
+    /// 監査ログの表は #86（docs/specs/audit-integrity-chain.md 3.1・3.3・12節）。追記だけ（NFR-017 の1）。
+    /// "audit" の表は、起動時の確かめの一覧 <see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/> にも載っていること
+    /// （<see cref="DatabasePrivilegeRulesGateTests"/> が確かめる）。
     /// </summary>
     internal static IReadOnlyDictionary<string, string[]> Characters { get; } =
-        new Dictionary<string, string[]>(StringComparer.Ordinal);
+        new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            ["audit.audit_entry"] = ["audit"],
+            ["audit.chain_checkpoint"] = ["audit"],
+            ["audit.setting_change"] = ["audit"],
+        };
 
     /// <summary>どの表（ビューなどを含む）にも、zero_app・zero_app_login・PUBLIC へ与えない権限。</summary>
     internal static readonly string[] ForbiddenOnEveryTable = ["TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN"];
@@ -29,4 +36,28 @@ internal static class DatabasePrivilegeRules
 
     /// <summary>この名前で終わる表（EF Core の移行の履歴表）には、何も与えない。</summary>
     internal const string MigrationHistoryTableSuffix = ".__ef_migrations_history";
+}
+
+/// <summary>
+/// 規則と、モジュールのコードの側の守りが食い違わないことを確かめる試験（#86 のセキュリティレビュー S-1）。
+/// 関門のファイルの中に置くのは、この試験を消す・弱める変更を gate-guard に検知させるため（ほかの試験のファイルは関門の一覧にない）。
+/// </summary>
+public sealed class DatabasePrivilegeRulesGateTests
+{
+    /// <summary>
+    /// 性格 "audit" の表は、すべて起動時の確かめ（Zero.Api の DatabaseRoleGuard の条件7）の対象の一覧
+    /// <see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/> に入っている。モジュールの一覧から表を消すと落ちる。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "NFR-017-1")]
+    public void NFR017_1_every_audit_table_in_the_rules_is_checked_at_startup_as_append_only()
+    {
+        var auditTables = DatabasePrivilegeRules.Characters
+            .Where(pair => pair.Value.Contains("audit", StringComparer.Ordinal))
+            .Select(pair => pair.Key)
+            .ToArray();
+
+        Assert.NotEmpty(auditTables);
+        Assert.Empty(auditTables.Except(Zero.Modules.Audit.AuditModule.AppendOnlyTables, StringComparer.Ordinal));
+    }
 }
