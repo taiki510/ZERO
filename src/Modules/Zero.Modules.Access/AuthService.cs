@@ -306,7 +306,7 @@ internal sealed partial class AuthService(
     public async Task<AdminCredentialResult<(string Code, DateTimeOffset ExpiresAt)>> ResetPasswordAsync(UserId adminId, LoginId target, string identityVerificationMethod, string? clientAddress, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
-        var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == target, cancellationToken);
+        var user = await FindAndLockAsync(target, cancellationToken);
         if (user is null)
         {
             await unitOfWork.RollbackAsync(cancellationToken);
@@ -359,7 +359,7 @@ internal sealed partial class AuthService(
     public async Task<AdminCredentialResult<(byte[] Secret, LoginId LoginId)>> EnrolSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
-        var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == target, cancellationToken);
+        var user = await FindAndLockAsync(target, cancellationToken);
         if (user is null)
         {
             await unitOfWork.RollbackAsync(cancellationToken);
@@ -430,6 +430,26 @@ internal sealed partial class AuthService(
     // 管理者1人でのなりすましを防ぐ（authentication.md 9節、#85 の申し送り、#121）。管理者は、再設定で仮の値を、2つ目の要素の登録で
     // 新しい鍵を受け取る。同じ管理者が同じ利用者の両方を持つ状態を作らせない。もう一方は別の管理者が行う。
     // 管理者が1人しかいない医療機関では別の管理者がいないので、#121 の仮の方針（記録を条件に受け入れる）に従い、止めずに記録だけを残す。
+
+    /// <summary>
+    /// 管理者の操作の対象の利用者を見つけ、行をロックしてから読み直す。見えなければ null。
+    /// なりすましの防止は「もう一方をこの管理者が行ったか」を行から読んで決めるので、ロックの前に読んだ値で決めると、
+    /// 同じ管理者が再設定と2つ目の要素の登録を同時に送ったときに、どちらも相手の書く前の行を見て通ってしまう
+    /// （PR #125 のレビュー S-1）。ロックの後に読めば、後の要求は先の要求の確定した値を見る（READ COMMITTED でも、
+    /// ロックを待った後の文は待った相手の確定を見る）。
+    /// </summary>
+    private async Task<UserAccount?> FindAndLockAsync(LoginId target, CancellationToken cancellationToken)
+    {
+        var ids = await db.Users.AsNoTracking().Where(u => u.LoginId == target).Select(u => u.Id).ToListAsync(cancellationToken);
+        if (ids.Count == 0)
+        {
+            return null;
+        }
+
+        var userId = ids.Single();
+        await LockUserRowAsync(userId, cancellationToken);
+        return await db.Users.SingleAsync(u => u.Id == userId, cancellationToken);
+    }
 
     /// <summary>この管理者のほかに、管理者の職種を持つ職員がいるか。</summary>
     private async Task<bool> AnotherAdminExistsAsync(UserId adminId, CancellationToken cancellationToken)

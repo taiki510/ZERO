@@ -161,6 +161,55 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
         Assert.Contains(events, e => e.Action == "password.reset" && e.SubjectUserId == user.User.UserId && e.Body.Contains("actor=test-admin-01", StringComparison.Ordinal));
     }
 
+    [Fact]
+    [Trait("Req", "NFR-006-1")]
+    public async Task NFR006_1_the_same_admin_sending_the_reset_and_the_enrolment_at_once_gets_only_one_of_them()
+    {
+        // PR #125 のレビュー S-1：対象の利用者の行をロックせずに判定すると、同時に送った2つの要求がどちらも相手の書く前の行を見て通る
+        // （ロックのない実装では、レビューの再現で15回中14回、両方が 200 になった）。行をロックしてから読み直すので、必ず片方だけが通る。
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var (adminA, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
+        _ = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
+
+        for (var i = 1; i <= 10; i++)
+        {
+            var user = await CreateStaffAsync(tenant, $"test-physician-{i:D2}", "試験 一郎", Role.Physician);
+
+            var responses = await Task.WhenAll(EnrolAsync(adminA, user), ResetAsync(adminA, user));
+
+            Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], responses.Select(r => r.StatusCode).Order());
+            foreach (var response in responses) response.Dispose();
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-006-1")]
+    public async Task NFR006_1_limit_an_admin_who_removes_the_other_admins_role_is_no_longer_stopped_and_the_role_change_is_recorded()
+    {
+        // 限界の試験（PR #125 のレビュー S-2。authorization.md 7.1節）。防止は「いま、ほかに管理者がいるか」で入り切りするので、
+        // 管理者Aが管理者Bから管理者の職種を外すと、A は1人で同じ利用者の再設定と2つ目の要素の登録の両方を行える。
+        // いまはこれを止めず、職種の変更の記録（変更者・日時・前後・理由）と auth_event の両方の操作の記録で後から見つける。
+        // 塞ぐのは #84 の権限付与の申請と承認（NFR-009。管理者の職種を外す変更も承認の対象にする）。塞いだら、この試験を「止まる」側に書き換える。
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var (adminA, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
+        var (_, adminBStaff) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
+        var adminB = adminBStaff.StaffId;
+        var user = await CreateStaffAsync(tenant, "test-physician-01", "試験 一郎", Role.Physician);
+
+        using var demote = await adminA.SendAsync(HttpMethod.Put, AuthzApi.StaffRoles(adminB), RolesBody(NurseOnly));
+        using var enrol = await EnrolAsync(adminA, user);
+        using var reset = await ResetAsync(adminA, user);
+
+        Assert.Equal(HttpStatusCode.OK, demote.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        var change = Assert.Single(await ReadRoleChangesAsync(tenant, adminB));
+        Assert.Equal("test-admin-01", change.ChangedBy);
+        var events = await ReadAuthAuditAsync(tenant);
+        Assert.Contains(events, e => e.Action is "second_factor.enrol" or "second_factor.replace" && e.SubjectUserId == user.User.UserId && e.Body.Contains("actor=test-admin-01", StringComparison.Ordinal));
+        Assert.Contains(events, e => e.Action == "password.reset" && e.SubjectUserId == user.User.UserId && e.Body.Contains("actor=test-admin-01", StringComparison.Ordinal));
+    }
+
     // ---- 最後の管理者 ----
 
     [Fact]
@@ -216,6 +265,38 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
             command.Parameters.AddWithValue("p", privilege);
             Assert.False((bool)(await command.ExecuteScalarAsync(Ct))!, $"{table} に {privilege}");
         }
+
+        if (appendOnly)
+        {
+            // 列単位の UPDATE は has_table_privilege では見えない（lessons、PR #98）。追記だけの表は、どの列も書き換えられないことを確かめる。
+            await using var command = new NpgsqlCommand("SELECT has_any_column_privilege(@t, 'UPDATE')", connection);
+            command.Parameters.AddWithValue("t", "access." + table);
+            Assert.False((bool)(await command.ExecuteScalarAsync(Ct))!, $"{table} のどれかの列に UPDATE");
+        }
+    }
+
+    [Theory]
+    [InlineData(Role.Nurse)] // 医師の列には「×」がない
+    [InlineData(Role.Dietitian)]
+    [InlineData(Role.Clerk)]
+    [InlineData(Role.Admin)]
+    [Trait("Req", "REQ-701-1")]
+    public async Task REQ701_1_a_cell_marked_x_refuses_the_view_operation_too(Role role)
+    {
+        // 受入テストは「×」の欄の書く操作だけを呼ぶ。見る操作（.view）も拒まれることを確かめる（PR #125 のコードレビュー 推奨3）。
+        // 管理者は表の列にないので、すべての行が「×」。
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var (browser, _) = await LoggedInAsync(tenant, "test-staff-01", role);
+        var rows = Req701Table.Rows.Where(r => r.For(role) == Cell.No).ToList();
+        Assert.NotEmpty(rows);
+
+        foreach (var row in rows)
+        {
+            using var response = await CallAsync(browser, row.ViewId);
+            await AssertForbiddenAsync(response, $"{RoleNames.Of(role)} が {row.ViewId}");
+        }
+
+        Assert.DoesNotContain(ProbeHits, hit => rows.Any(r => r.ViewId == hit));
     }
 
     // ---- 設定のAPIの境界 ----

@@ -127,22 +127,30 @@ internal sealed partial class OperationDenialRecorder(TimeProvider clock, ILogge
         await _default.HandleAsync(next, context, policy, authorizeResult);
     }
 
+    /// <summary>
+    /// 記録は要求の取り消し（接続の切断）と切り離す。要求の <see cref="HttpContext.RequestAborted"/> を渡すと、送ってすぐ接続を切るだけで
+    /// 記録を残さずに権限を探れてしまう（PR #125 のコードレビュー 推奨1）。DB が応答しないときに要求を抱え続けないよう、上限の時間だけを付ける。
+    /// </summary>
+    private static readonly TimeSpan RecordTimeout = TimeSpan.FromSeconds(10);
+
     private async Task RecordAsync(HttpContext context, TenantId tenant, UserId user, Operation operation)
     {
+        using var timeout = new CancellationTokenSource(RecordTimeout);
+        var cancellationToken = timeout.Token;
         try
         {
             await using var scope = context.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, context.RequestAborted);
+            await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
             var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-            await unitOfWork.BeginAsync(context.RequestAborted);
+            await unitOfWork.BeginAsync(cancellationToken);
             var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
             db.Denials.Add(new AuthorizationDenial
             {
                 ActorUserId = user, Operation = operation.Id, OccurredAt = clock.GetUtcNow(),
                 ClientAddress = context.Connection.RemoteIpAddress?.ToString(),
             });
-            await db.SaveChangesAsync(context.RequestAborted);
-            await unitOfWork.CommitAsync(context.RequestAborted);
+            await db.SaveChangesAsync(cancellationToken);
+            await unitOfWork.CommitAsync(cancellationToken);
         }
         catch (DbException)
         {
@@ -152,6 +160,10 @@ internal sealed partial class OperationDenialRecorder(TimeProvider clock, ILogge
         catch (DbUpdateException)
         {
             LogRecordFailed(logger, operation.Id, user.Value);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            LogRecordFailed(logger, operation.Id, user.Value); // 上限の時間を過ぎた。拒むことは変えない
         }
 
         LogDenied(logger, operation.Id, user.Value);
