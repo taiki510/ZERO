@@ -1,8 +1,8 @@
 // セッションの応答の検証（#93、境界での入力の検証）。
 // 形の違う応答を推測で補わず、例外にすることを確かめる。特に自動ロックの時間（NFR-012）が
 // 読めないときに既定値で補うと、医療機関が短くした設定が黙って長くなるため、受け取らない。
-import { describe, expect, it } from 'vitest'
-import { maxIdleTimeoutSeconds, parseSession, UnexpectedResponseError } from './session'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { login, logout, maxIdleTimeoutSeconds, parseSession, UnexpectedResponseError } from './session'
 
 const valid = {
   userId: 'test-user-01',
@@ -45,5 +45,54 @@ describe('parseSession（#93 NFR-001・NFR-012 の画面側、応答の検証）
     const session = parseSession({ ...valid, permissions })
     permissions.push('test.write')
     expect(session.permissions).toEqual(['test.read'])
+  })
+})
+
+describe('#83 NFR-012 認証なしで受け付ける POST は、送る前に偽造リクエスト対策のトークンを取り直す（PR #115 のコードレビュー必須1・2回目の必須1）', () => {
+  // ロック画面を出している間にサーバーのセッションが失効すると、手元のトークンは合わなくなる。
+  // 認証なしで受け付けるログインとログアウトは、古いトークンのままだと 400 のまま通らないので、同じ形で並べて確かめる。
+  // （認証が要るロック・操作の知らせ・パスワードの変更は、失効の後はサーバーの認可が先に 401 にする。サーバー側の試験で確かめる。）
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    document.cookie = 'XSRF-TOKEN=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'
+  })
+
+  const cases: readonly { name: string; url: string; send: () => Promise<unknown>; reply: () => Response }[] = [
+    {
+      name: 'ログイン',
+      url: '/api/auth/login',
+      send: () => login({ tenantCode: 'kakuu-01', userId: 'test-user-01', password: 'dummy-password-for-test', secondFactorCode: '123456' }),
+      reply: () =>
+        new Response(JSON.stringify({ ...valid, tenantCode: 'kakuu-01', userId: 'test-user-01' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    },
+    { name: 'ログアウト', url: '/api/auth/logout', send: () => logout(), reply: () => new Response(null, { status: 204 }) },
+  ]
+
+  it.each(cases)('$name：セッションを問い合わせてから、そこで渡った新しいトークンで送る', async ({ url, send, reply }) => {
+    document.cookie = 'XSRF-TOKEN=kakuu-token-old; path=/'
+    const calls: { method: string; url: string; token: string | undefined }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const method = (init?.method ?? 'GET').toUpperCase()
+        const token = (init?.headers as Record<string, string> | undefined)?.['X-XSRF-TOKEN']
+        calls.push({ method, url: String(input), token })
+        if (method === 'GET') {
+          document.cookie = 'XSRF-TOKEN=kakuu-token-new; path=/'
+          return new Response('', { status: 401 })
+        }
+        return token === 'kakuu-token-new' ? reply() : new Response('', { status: 400 })
+      }),
+    )
+
+    await send()
+
+    expect(calls).toEqual([
+      { method: 'GET', url: '/api/auth/session', token: undefined },
+      { method: 'POST', url, token: 'kakuu-token-new' },
+    ])
   })
 })

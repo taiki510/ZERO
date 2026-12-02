@@ -1,5 +1,6 @@
 // PR #115（#83）のレビューを受けて足した画面側の試験（実装担当）。架空のデータだけを使う。
 // - コードレビュー必須1：ロック画面の再認証は、サーバーのセッションが失効した後でも、トークンを取り直して通る
+// - コードレビュー2回目の必須1：同じ原因の兄弟の経路「別の利用者でログインする」（ログアウト）も、トークンを取り直して通る
 // - 臨床安全レビュー必須1：入力などの操作が続く間は、間隔を空けてサーバーに知らせ、サーバーの無操作の時刻を進める
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -79,6 +80,38 @@ describe('#83 NFR-012 の1 ロック画面の再認証は、サーバーのセ�
     const loginIndex = calls.findIndex((c) => c.url === '/api/auth/login')
     expect(calls[loginIndex - 1]).toMatchObject({ method: 'GET', url: '/api/auth/session' })
     expect(calls.filter((c) => c.url === '/api/auth/login')).toHaveLength(1)
+  })
+})
+
+describe('#83 NFR-012 の3 ロック画面の「別の利用者でログインする」は、サーバーのセッションが失効した後でも通る（コードレビュー2回目の必須1）', () => {
+  it('ログアウトを送る前にセッションを問い合わせてトークンを取り直し、新しいトークンで送ってからログイン画面に移る', async () => {
+    // 最初はロック中。その後サーバーのセッションが失効し、問い合わせると 401 と新しい（匿名の）トークンが渡る。
+    // サーバーは、前のセッションのトークンのままのログアウトを 400 にする（ログアウトは認証なしで受け付けるため）。
+    let expired = false
+    const calls = stubServer((method, url, token) => {
+      if (method === 'GET' && url === '/api/auth/session') {
+        if (!expired) return json({ locked: true, userId: 'test-user-01', tenantCode: 'kakuu-01' })
+        setToken('kakuu-token-02')
+        return new Response('', { status: 401 })
+      }
+      if (method === 'POST' && url === '/api/auth/logout') {
+        return token === 'kakuu-token-02' ? new Response(null, { status: 204 }) : new Response('', { status: 400 })
+      }
+      if (url === '/api/system/status') return json({ status: 'ok' })
+      return new Response(null, { status: 204 })
+    })
+    render(<App />)
+    await screen.findByRole('dialog', { name: '画面ロック' })
+    expired = true
+
+    fireEvent.click(screen.getByRole('button', { name: '別の利用者でログインする' }))
+
+    expect(await screen.findByRole('button', { name: 'ログイン' })).toBeTruthy()
+    expect(screen.queryByRole('dialog', { name: '画面ロック' })).toBeNull()
+    const logoutCalls = calls.filter((c) => c.url === '/api/auth/logout')
+    expect(logoutCalls).toEqual([{ method: 'POST', url: '/api/auth/logout', token: 'kakuu-token-02' }])
+    const logoutIndex = calls.findIndex((c) => c.url === '/api/auth/logout')
+    expect(calls[logoutIndex - 1]).toMatchObject({ method: 'GET', url: '/api/auth/session' })
   })
 })
 

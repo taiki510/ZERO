@@ -195,6 +195,56 @@ public sealed class AuthDesignTests : AuthTestBase
     }
 
     [Fact]
+    [Trait("Req", "NFR-012-3")]
+    public async Task NFR012_3_when_the_server_session_expired_behind_the_lock_screen_switching_user_recovers_by_fetching_a_new_token_before_logging_out()
+    {
+        // コードレビュー（2回目）必須1。上の再認証と同じ原因の兄弟の経路「別の利用者でログインする」（ログアウト）。
+        // ログアウトは認証なしで受け付けるので、失効の後は匿名の要求として偽造リクエスト対策の確かめに進み、手元の古いトークンでは 400 になる。
+        // 画面（session.ts の logout）は送る前に GET /api/auth/session でトークンを取り直す。その形で終えられ、次の利用者がログインできることを確かめる。
+        var (tenant, user) = await OneUserAsync();
+        var next = await CreateUserAsync(tenant, "test-user-02", "試験 次郎");
+        var browser = NewBrowser();
+        using var login = await browser.LoginAsync(user, Clock.GetUtcNow());
+        using var lockResponse = await browser.PostAsync(AuthApi.Lock);
+        Assert.Equal(HttpStatusCode.NoContent, lockResponse.StatusCode);
+        Clock.Advance(TimeSpan.FromMinutes(15));
+
+        using var stale = await browser.PostAsync(AuthApi.Logout);
+        Assert.Equal(HttpStatusCode.BadRequest, stale.StatusCode); // 取り直さないと通らない（画面が取り直す理由）
+
+        using var refresh = await browser.GetAsync(AuthApi.Session);
+        Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
+        using var logout = await browser.PostAsync(AuthApi.Logout);
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        Assert.False(browser.Cookies.ContainsKey(AuthApi.SessionCookie));
+
+        using var nextLogin = await browser.LoginAsync(next, Clock.GetUtcNow());
+        await AssertWorkspaceAsync(nextLogin, next);
+    }
+
+    [Theory]
+    [Trait("Req", "NFR-012-1")]
+    [InlineData(AuthApi.Lock)]
+    [InlineData(AuthApi.Activity)]
+    [InlineData(AuthApi.ChangePassword)]
+    public async Task NFR012_1_after_the_server_session_expired_the_other_writes_answer_401_not_a_token_error_so_the_screen_moves_to_login(string path)
+    {
+        // 同じ原因の兄弟の経路を並べて確かめる。ログインとログアウト（認証なし）は、失効の後に古いトークンで 400 になるので画面が取り直す（上の2つ）。
+        // 認証が要るロック・操作の知らせ・パスワードの変更は、偽造リクエスト対策の確かめより先に認可が 401 にする。
+        // 画面は 401 でログイン画面に移るので、古いトークンのまま詰まらない（取り直しは要らない）。
+        var (_, user) = await OneUserAsync();
+        var browser = NewBrowser();
+        using var login = await browser.LoginAsync(user, Clock.GetUtcNow());
+        using var lockResponse = await browser.PostAsync(AuthApi.Lock);
+        Assert.Equal(HttpStatusCode.NoContent, lockResponse.StatusCode);
+        Clock.Advance(TimeSpan.FromMinutes(15));
+
+        using var response = await browser.PostAsync(path, new { currentPassword = Password, newPassword = NewOne });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
     [Trait("Req", "NFR-012-2")]
     public async Task NFR012_2_reporting_screen_activity_keeps_the_server_session_alive_while_the_user_types_and_it_still_expires_afterwards()
     {

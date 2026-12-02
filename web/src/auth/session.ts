@@ -166,7 +166,9 @@ export type Credentials = {
 /**
  * 偽造リクエスト対策のトークンを取り直す（GET /api/auth/session の応答の Cookie で渡る）。応答の中身は使わない。
  * トークンはサーバーのセッションに結びつくので、ロック画面を出している間にサーバーのセッションが失効すると、
- * 手元のトークンは合わなくなる（ログインが 400 のまま通らない。PR #115 のコードレビュー必須1）。
+ * 手元のトークンは合わなくなる（ログイン・ログアウトが 400 のまま通らない。PR #115 のコードレビュー必須1）。
+ * 認証なしで受け付ける POST（ログイン・ログアウト）は、送る前に必ずこれを呼ぶ。認証が要る POST（ロック・操作の知らせ・
+ * パスワードの変更）は、失効の後は認可が先に 401 にするので取り直さない（401 でログイン画面に移る）。
  */
 async function refreshRequestToken(): Promise<void> {
   await fetch('/api/auth/session', { credentials: 'same-origin' })
@@ -201,8 +203,13 @@ export async function reportActivity(): Promise<void> {
   if (!response.ok) throw new UnexpectedResponseError(`HTTP ${response.status}`)
 }
 
-/** サーバーのセッションを終える（「別の利用者でログインする」。必須事項2）。失敗は例外。 */
+/**
+ * サーバーのセッションを終える（「別の利用者でログインする」。必須事項2）。失敗は例外。
+ * ロック画面を出している間にサーバーのセッションが失効していても終えられるように、送る前にトークンを取り直す
+ * （ログインと同じ原因。PR #115 のコードレビュー2回目の必須1）。
+ */
 export async function logout(): Promise<void> {
+  await refreshRequestToken()
   const response = await post('/api/auth/logout')
   if (!response.ok) throw new UnexpectedResponseError(`HTTP ${response.status}`)
 }
