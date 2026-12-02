@@ -40,13 +40,11 @@ internal static class DatabasePrivilegeManifest
         ["access.permission_setting"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.permission_setting_change"] = new("SELECT", "INSERT"),
         // #86（docs/specs/audit-integrity-chain.md 3.1・3.3・12節）。監査ログは追記だけ（NFR-017 の1）。
-        // 性格「監査ログ」は、性格の正本 DatabasePrivilegeRules（関門のファイル）に足してから、ここにも写す。
-        // 関門のファイルの変更は実装担当が行えないので、#86 の PR では性格を空にしてあり、PM が gate-change-approved つきで両方に "audit" を足す。
-        // それまでも、UPDATE・DELETE・TRUNCATE を与えていないことは、この一覧（完全一致）と AuditStorageTests・起動時の確かめ（条件7）で確かめている。
+        // 性格「監査ログ」の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["audit.__ef_migrations_history"] = new(),
-        ["audit.audit_entry"] = new("SELECT", "INSERT"),
-        ["audit.chain_checkpoint"] = new("SELECT", "INSERT"),
-        ["audit.setting_change"] = new("SELECT", "INSERT"),
+        ["audit.audit_entry"] = new(["SELECT", "INSERT"], [Audit]),
+        ["audit.chain_checkpoint"] = new(["SELECT", "INSERT"], [Audit]),
+        ["audit.setting_change"] = new(["SELECT", "INSERT"], [Audit]),
     };
 
     /// <summary>zero_app に USAGE を与えるスキーマ。ここにないスキーマ（public を含む）には何も与えない。CREATE はどこにも与えない。</summary>
