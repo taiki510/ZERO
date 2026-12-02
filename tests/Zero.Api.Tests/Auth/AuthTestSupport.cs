@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Builder;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -250,6 +251,17 @@ public abstract class AuthTestBase : IAsyncLifetime
     protected Browser NewBrowser() =>
         new(_app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false }));
 
+    /// <summary>
+    /// 接続元（IPアドレス）を指定したブラウザ（#146）。試験用の部品（<see cref="SourceIpStartupFilter"/>）が
+    /// ヘッダー X-Test-Source-Ip を接続元として読む。使うには ConfigureHost で <see cref="SourceIpStartupFilter.Install"/> を呼ぶ。
+    /// </summary>
+    protected Browser NewBrowser(string sourceIp)
+    {
+        var client = _app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Add(SourceIpStartupFilter.Header, sourceIp);
+        return new Browser(client);
+    }
+
     /// <summary>架空の医療機関を作る（運用者のコマンド。実在する）。</summary>
     protected async Task<TestTenant> CreateTenantAsync(string code, string name)
     {
@@ -417,4 +429,25 @@ public abstract class AuthTestBase : IAsyncLifetime
         System.Text.RegularExpressions.Regex.Replace(pattern, @"\{[^}]+\}", "d0000000-0000-4000-8000-0000000000d0");
 
     protected static HttpMethod MethodOf(string method) => method == "*" ? HttpMethod.Get : new HttpMethod(method);
+}
+
+/// <summary>接続元の差を試験で作るための部品（#146）。ヘッダーの値を接続元のアドレスにする。試験の起動にだけ足す。</summary>
+public sealed class SourceIpStartupFilter : Microsoft.AspNetCore.Hosting.IStartupFilter
+{
+    public const string Header = "X-Test-Source-Ip";
+
+    public static void Install(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder) =>
+        builder.ConfigureServices(services => services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, SourceIpStartupFilter>());
+
+    public Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> Configure(Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> next) =>
+        app =>
+        {
+            app.Use(async (context, nextMiddleware) =>
+            {
+                if (context.Request.Headers.TryGetValue(Header, out var value) && System.Net.IPAddress.TryParse(value.ToString(), out var ip))
+                    context.Connection.RemoteIpAddress = ip;
+                await nextMiddleware();
+            });
+            next(app);
+        };
 }
