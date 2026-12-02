@@ -11,6 +11,7 @@
 - 開発の進め方と役割：`docs/process/workflow.md`
 - 決裁権限（自分で決めてよいこと、オーナーが決めること）：`docs/process/authority.md`
 - 完了の定義：`docs/process/definition-of-done.md`
+- 設計と確かめの目安（作る前にどこまで考え、作った後に何で確かめるか）：`docs/process/design-and-verification.md`
 - 現在の状況：`docs/status/STATUS.md`、ロードマップ：`docs/status/ROADMAP.md`
 - 設計判断の記録：`docs/adr/`
 
