@@ -404,11 +404,15 @@ internal sealed partial class AuthService(
         return AdminCredentialResult<(byte[], LoginId)>.Done((secret, user.LoginId));
     }
 
-    /// <summary>2つ目の要素の解除（NFR-002 の2）。解除した利用者は、登録し直すまでログインできない（NFR-003 の2）。</summary>
+    /// <summary>
+    /// 2つ目の要素の解除（NFR-002 の2）。解除した利用者は、登録し直すまでログインできない（NFR-003 の2）。
+    /// セッションを一覧する前に利用者の行をロックする（#148、Claude Security F7）。ログインも同じ行をロックしてからセッションを作るので、
+    /// 進行中のログインがあればその確定を待ち、確定したセッションも終える。解除が先に確定すれば、後のログインは2つ目の要素がなく失敗する。
+    /// </summary>
     public async Task<bool> RemoveSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
-        var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == target, cancellationToken);
+        var user = await FindAndLockAsync(target, cancellationToken);
         if (user is null)
         {
             await unitOfWork.RollbackAsync(cancellationToken);
