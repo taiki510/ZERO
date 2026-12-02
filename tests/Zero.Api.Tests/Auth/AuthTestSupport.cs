@@ -213,6 +213,11 @@ public abstract class AuthTestBase : IAsyncLifetime
     /// <summary>プールの上限を小さくした起動にしたい試験が上書きする（#104 の引き継ぎ1）。</summary>
     protected virtual string? ConnectionStringSuffix => null;
 
+    /// <summary>起動の前に、試験用の部品（探り口など）を足したい試験が上書きする（#85 で足した。既定は何もしない）。</summary>
+    protected virtual void ConfigureHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+    {
+    }
+
     protected ZeroApiFactory Root => _root;
 
     protected IServiceProvider Services => _app.Services;
@@ -229,6 +234,7 @@ public abstract class AuthTestBase : IAsyncLifetime
                 services.AddSingleton<TimeProvider>(Clock);
             });
             builder.ConfigureServices(services => services.AddLogging(logging => logging.AddProvider(Logs)));
+            ConfigureHost(builder);
             if (ConnectionStringSuffix is { } suffix)
                 builder.UseSetting("ConnectionStrings:Zero", _root.Database.ConnectionString + suffix);
         });
