@@ -47,7 +47,11 @@ export function useIdleTimer(timeoutMs: number, onIdle: () => void, enabled: boo
     /** 最後の操作からの経過を確かめ、過ぎていればロックする。過ぎていなければ残りの時間で確かめ直す。 */
     function checkElapsed(): boolean {
       if (fired) return true
-      const remaining = lastActivity + timeoutMs - Date.now()
+      const now = Date.now()
+      // 端末の時計が戻ると、最後の操作の時刻が未来になり、ロックが戻った分だけ遅れる。
+      // 戻りを検知したら基準を今に取り直し、遅れを timeoutMs までに抑える（#114）。
+      if (now < lastActivity) lastActivity = now
+      const remaining = Math.min(lastActivity + timeoutMs - now, timeoutMs)
       if (remaining <= 0) {
         fired = true
         if (timer !== undefined) clearTimeout(timer)
