@@ -4,11 +4,13 @@ using System.Net;
 namespace Zero.Api.Tests.Auth;
 
 /// <summary>
-/// ログインの入口の回数制限（#146、リスクA。Claude Security F1・F3・F8・F9・F11）。実装より先に qa が書いた受入試験。
-/// 実装前なので Status=Pending（CI の対象から外すかどうかは PM の指示に従う。実装担当が実装と同じ PR で印を外す）。
-/// 設計メモ（authentication.md 7.2・7.3・9節、tenant-isolation.md 3.3）に回数制限の決まりはまだないので、数値や名前は
-/// 仮定で書いた。仮定は PR の本文に列挙してある。数に頼る試験は「十分に多い回数なら、必ずどこかで制限に当たる」という形にして、
-/// 実装が決める上限の値には依存させない。
+/// ログインの入口の回数制限（#146、リスクA。Claude Security F1・F3・F8・F9・F11）。実装より先に qa が書いた受入試験（PR #155）。
+/// 実装前に付けていた Status=Pending は、実装の PR で外した。数に頼る試験は「十分に多い回数なら、必ずどこかで制限に当たる」という形にして、
+/// 実装が決める上限の値には依存させない（決めた値は authentication.md 12.4節）。
+/// 実装の PR で次の2つを直した（理由は PR の本文）：
+/// (1) Issue146_3 の別の医療機関の試験は、対象のログインIDが自分の医療機関にもあったので、別の医療機関にだけあるIDにした。
+/// (2) Issue146_4 の処理の形の試験は、SQL の数ではなく、照合の前のトランザクションと、照合の後のトランザクションの接続元の行のロックまでに
+/// 送る文の並びを比べる形にした（設計メモ 12.13節の仮定5の直し。書き込みの数は場合で違い、最低応答時間で隠す）。
 /// </summary>
 public sealed class LoginRateLimitTests : AuthTestBase
 {
@@ -54,7 +56,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-1")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_1_one_source_sending_too_many_logins_gets_429_with_retry_after()
     {
         var (tenant, _, _) = await SetUpAsync();
@@ -76,7 +77,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-1")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_1_a_limited_source_does_not_stop_other_sources_from_logging_in()
     {
         var (tenant, user, _) = await SetUpAsync();
@@ -90,7 +90,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-1")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_1_requests_over_the_limit_are_refused_before_the_antiforgery_check_the_password_check_and_the_database()
     {
         // F3：認証なしの要求ごとに PBKDF2 が走る。制限に当たった要求は、偽造リクエスト対策のトークンがなくても
@@ -109,7 +108,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-1")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_1_one_login_id_tried_from_many_sources_is_limited_too()
     {
         var (tenant, _, _) = await SetUpAsync();
@@ -127,7 +125,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-1")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_1_the_per_login_id_limit_is_the_same_whether_or_not_the_login_id_exists()
     {
         // 制限への当たり方が違うと、実在するかの手がかりになる（F8・F9）。
@@ -154,7 +151,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-1")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_1_a_normal_login_from_a_quiet_source_is_not_limited_and_other_endpoints_are_not_throttled_by_a_login_flood()
     {
         var (tenant, user, _) = await SetUpAsync();
@@ -172,7 +168,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-2")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_2_failures_from_one_source_do_not_lock_the_real_user_out_from_the_users_own_source()
     {
         // 仮定3：ロックは接続元を加味する。攻撃者の接続元からの失敗の繰り返しは、本人の接続元からのログインを止めない。
@@ -189,7 +184,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-2")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_2_the_administrator_is_not_locked_out_by_failures_from_an_outside_source()
     {
         // F1：管理者もロックされると解除できる人がいなくなる。
@@ -204,7 +198,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-2")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_2_failures_from_the_same_source_still_lock_the_account_and_the_lock_ends_after_the_set_time()
     {
         // 既存の NFR-005 を弱めない：同じ接続元（本人の端末の入力ミス）の失敗は、設定の回数でロックし、時間が過ぎれば解ける。
@@ -240,7 +233,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-3")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_3_an_administrator_can_unlock_a_locked_user_without_resetting_the_password()
     {
         var (tenant, user, admin) = await SetUpAsync();
@@ -260,7 +252,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-3")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_3_unlocking_is_audited_with_who_unlocked_whom_and_does_not_end_the_users_other_sessions()
     {
         var (tenant, user, admin) = await SetUpAsync();
@@ -281,7 +272,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-3")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_3_only_an_administrator_can_unlock_and_anonymous_callers_are_refused()
     {
         var (tenant, user, _) = await SetUpAsync();
@@ -304,13 +294,12 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-3")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_3_an_administrator_cannot_unlock_a_user_of_another_clinic_and_the_answer_matches_a_missing_user()
     {
         var (_, _, adminA) = await SetUpAsync();
         var tenantB = await CreateTenantAsync("kakuu-02", "架空第二クリニック");
         await SetTenantSettingAsync(tenantB, "auth.lockout_failure_count", "3");
-        var userB = await CreateUserAsync(tenantB, "test-user-01", "試験 次郎");
+        var userB = await CreateUserAsync(tenantB, "test-user-03", "試験 次郎"); // 医療機関 A にはないログインID
         await LockAsync(tenantB, userB, Ip(57));
         var adminBrowser = NewBrowser(Ip(58));
         using var adminLogin = await adminBrowser.LoginAsync(adminA, Clock.GetUtcNow().AddSeconds(31));
@@ -329,7 +318,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-3")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_3_unlocking_an_unlocked_user_changes_nothing_and_a_locked_administrator_can_be_unlocked_by_another_administrator()
     {
         var (tenant, user, admin) = await SetUpAsync();
@@ -353,41 +341,52 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-4")]
-    [Trait("Status", "Pending")]
-    public async Task Issue146_4_unknown_clinic_unknown_login_id_and_wrong_password_send_the_same_number_of_database_commands()
+    public async Task Issue146_4_unknown_clinic_unknown_login_id_and_wrong_password_send_the_same_database_reads_up_to_the_source_row_lock()
     {
-        // 仮定5：Npgsql の ActivitySource（"Npgsql"）で、1回のログイン要求が送る SQL の数を数える。
+        // 仮定5（設計メモ 12.13節で直した）：Npgsql の ActivitySource（"Npgsql"）で、1回のログイン要求が送る SQL を集め、
+        // 照合の前のトランザクションの全体と、照合の後のトランザクションの接続元の行のロック（login_source_state への SELECT … FOR UPDATE）
+        // までの文の並び（パラメータを除いた SQL）が、3つの場合で同じことを確かめる。実在する利用者の失敗は、まだ行のない接続元から送る。
         var (tenant, user, _) = await SetUpAsync();
         var browser = NewBrowser(Ip(70));
         await browser.VisitAsync();
 
-        var unknownClinic = await CountCommandsAsync(browser, new { tenantCode = "kakuu-99", userId = user.UserId, password = Wrong, secondFactorCode = "000000" });
-        var unknownUser = await CountCommandsAsync(browser, Body(tenant.Code, "nobody-0001"));
-        var wrongPassword = await CountCommandsAsync(browser, Body(tenant.Code, user.UserId));
+        var unknownClinic = await CommandsUpToSourceLockAsync(browser, new { tenantCode = "kakuu-99", userId = user.UserId, password = Wrong, secondFactorCode = "000000" });
+        var unknownUser = await CommandsUpToSourceLockAsync(browser, Body(tenant.Code, "nobody-0001"));
+        var wrongPassword = await CommandsUpToSourceLockAsync(browser, Body(tenant.Code, user.UserId));
 
-        Assert.True(wrongPassword > 0, "SQL を数えられていない（ActivitySource の仮定が外れた可能性）");
+        Assert.True(wrongPassword.Count > 4, "SQL を集められていない（ActivitySource の仮定が外れた可能性）：" + string.Join(" | ", wrongPassword));
+        Assert.Contains(wrongPassword, c => c.Contains("access.user_account", StringComparison.Ordinal) && c.Contains("FOR UPDATE", StringComparison.Ordinal));
         Assert.Equal(wrongPassword, unknownUser);
         Assert.Equal(wrongPassword, unknownClinic);
     }
 
-    private static async Task<int> CountCommandsAsync(Browser browser, object body)
+    /// <summary>この試験の DB に送られた SQL を、接続元の行のロックまで集める（ほかの試験が並行して送る SQL は DB の名前で除く）。</summary>
+    private async Task<IReadOnlyList<string>> CommandsUpToSourceLockAsync(Browser browser, object body)
     {
-        var count = 0;
+        var database = new Npgsql.NpgsqlConnectionStringBuilder(Root.Database.ConnectionString).Database;
+        var commands = new System.Collections.Concurrent.ConcurrentQueue<string>();
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == "Npgsql",
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = _ => Interlocked.Increment(ref count),
+            ActivityStopped = activity =>
+            {
+                var db = activity.GetTagItem("db.namespace") as string ?? activity.GetTagItem("db.name") as string;
+                var text = activity.GetTagItem("db.query.text") as string ?? activity.GetTagItem("db.statement") as string;
+                if (db == database && text is not null) commands.Enqueue(text);
+            },
         };
         ActivitySource.AddActivityListener(listener);
         using var response = await browser.SendAsync(HttpMethod.Post, AuthApi.Login, body);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        return count;
+        var all = commands.ToList();
+        var end = all.FindIndex(c => c.Contains("access.login_source_state", StringComparison.Ordinal) && c.Contains("FOR UPDATE", StringComparison.Ordinal));
+        Assert.True(end >= 0, "接続元の行のロックが送られていない：" + string.Join(" | ", all));
+        return all.Take(end + 1).ToList();
     }
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-4")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_4_the_three_failures_look_the_same_from_outside_and_none_of_them_answers_much_faster()
     {
         // 応答時間の差は揺れるので、最低応答時間（または同じ処理）で、中央値が大きく違わないことだけを見る（仮定6：2倍以内）。
@@ -424,7 +423,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-5")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_5_failures_for_a_login_id_that_does_not_exist_cannot_grow_the_audit_table_without_limit()
     {
         // 仮定7：同じ存在しないログインIDの失敗は、まとめる（1件に回数を持たせる）か、上限で止める。60回試して、20行以下。
@@ -444,7 +442,6 @@ public sealed class LoginRateLimitTests : AuthTestBase
 
     [Fact]
     [Trait("Req", "REQ-ACCESS-146-5")]
-    [Trait("Status", "Pending")]
     public async Task Issue146_5_failures_for_an_existing_user_are_still_recorded_one_by_one()
     {
         // 実在する利用者の失敗は、ロックの根拠と追跡のために、これまでどおり1回ずつ残す（まとめるのは存在しないIDだけ）。

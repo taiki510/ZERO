@@ -227,7 +227,7 @@ ADR-0018 の決定を、実装できる細かさで書く。#147（認証なし�
 - 読む段数は `Zero:ReverseProxy:ForwardLimit`（既定1、1〜3）。`X-Forwarded-For` の右端からその段数だけを使い、左側（利用者の端末が自由に書ける部分）は読まない。中継機はヘッダーに足す形でも置き換える形でもよい。
 - 信用しない相手から届いたヘッダーは無視する（誤りにしない）。ただし、信用しない相手から `X-Forwarded-For` が届いたこと自体は、件数だけを1分に1回まで警告のログに出す（アドレス・ヘッダーの値は出さない）。設定がないとき（ミドルウェアを登録しないとき）も、この数えるだけの小さなミドルウェアは置く。中継機の後ろに置いたのに `TrustedProxies`/`TrustedNetworks` を設定し忘れると、全医療機関の全員の接続元が中継機のアドレスにまとまり、L1（12.4節）が全員で1つの枠になり、中継機のアドレスが全員のなじみの接続元になって接続元のロックが利用者単位に戻る（F1 の締め出しが戻る）。この設定の忘れは、ヘッダーを読まないことだけでは外から見えないので、ログで運用者に気づかせる（臨床安全レビュー必須2）。
 - 起動時に確かめて、合わなければ起動を止める：アドレス・範囲として読めない値、IPv4 で /16 より広い範囲・IPv6 で /48 より広い範囲（`0.0.0.0/0`・`::/0` を含む）、範囲外の `ForwardLimit`。エラーの文には設定の名前だけを出す。
-- 範囲の型は .NET 10 の `KnownIPNetworks`（`System.Net.IPNetwork`）を使う【要確認：.NET 10 で旧 `KnownNetworks` が非推奨になったか。実装担当が SDK で確かめる。非推奨なら警告を抑えず新しい方を使う】。
+- 範囲の型は .NET 10 の `KnownIPNetworks`（`System.Net.IPNetwork`）を使う（実装で確かめた：.NET 10.0.404 の SDK に `ForwardedHeadersOptions.KnownIPNetworks` があり、`KnownProxies` の既定にはループバックが1件入っている。実装はこの両方を空にしてから設定の値だけを入れる。旧 `KnownNetworks` は使っていない）。
 - 処理の位置は、ほかのどのミドルウェアよりも前（例外の処理・セキュリティのヘッダーより前）。以後、`HttpContext.Connection.RemoteIpAddress` は処理後の接続元で、監査の記録の接続元（`audit-integrity-chain.md` 12.4節）と回数の制限・ロックの鍵は同じ値から作る。`X-Forwarded-Proto` で要求のスキームも直るので、Cookie の `SameAsRequest`（9節の Cookie の Secure）は中継機の後ろでも正しく付く。
 - 信用する中継機から届いたのに `X-Forwarded-For` がない・読めない要求は、中継機のアドレスが接続元のまま残る。全員が1つの接続元になって回数の制限に一緒に当たるので、その状態を1分に1回まで警告のログに出す（件数だけ。アドレスは出さない）。配置の誤りとして直してもらう。
 - 本番で中継機を置くときは、アプリのポートに中継機以外から届かないようにする。あわせて `TrustedProxies`/`TrustedNetworks` を設定し、監査の記録の接続元が中継機ではなく利用者の端末のアドレスになることを、配置の試験で確かめる（ADR-0018 の影響）。どちらも本番前の配置の設計の受入条件にする。手元の compose は中継機を置かず、設定は空のまま。
@@ -465,3 +465,29 @@ PR #155 の仮定の扱い：
    - 起きうる場面：診療所の公開アドレスが変わった直後（院内の全端末がなじみでなくなる）に、攻撃者がなじみのない接続元の合計のロックか L2 を掛け続ける。唯一の管理者が2つ目の要素の端末をなくす・ロックにかかる（9節）。このとき、院内の操作（管理者の解除）では戻せない（12.12節）。
    - 確かめたいこと：紙の運用に切り替えるのか、運用者（ZERO を動かす側）による解除を認めるのか（そのときの本人確認と記録）、非常時用アカウント（NFR-044、OQ-08、#63）を設けるのか。
    - それまでの扱い：運用者のコマンドでのロック解除（記録が残る形）を、#84 か #63 の受入条件の候補として PM に渡す（12.12節）。紙の運用への切り替えの手順は決めない。
+
+### 12.15 実装で決めたこと（#146 の実装の PR）
+
+設計の上の節に沿って実装した。設計に書いていなかった細部と、設計から変えた点は次のとおり。
+
+| 項目 | 決めたこと |
+| --- | --- |
+| 配置の設定の範囲（12.12節） | `PerSourcePermitLimit` 5〜1000、`PerLoginIdPermitLimit` 3〜1000、`PerSourceWindowSeconds`・`PerLoginIdWindowSeconds` 10〜3600、`MinimumResponseMilliseconds` 100〜2000。範囲外は起動時の確かめ（Options の ValidateOnStart）で止まり、エラーの文には設定の名前と範囲だけを出す |
+| 滑る窓の `Retry-After` | .NET 10 の `SlidingWindowRateLimiter` は、断った枠に待ち時間（`MetadataName.RetryAfter`）を付けない（実装で確かめた）。そのため L1・L2 はいつも窓の1区切り（既定10秒）を返す。L1 はエンドポイントの目印 `RetryAfterHint` で `OnRejected` に渡す |
+| L2 の鍵 | `TenantCode`・`LoginId` の規則でそろえた「医療機関コード/ログインID」。どちらかが形に合わなければ1つの鍵 `!` |
+| 医療機関がないときの「医療機関の設定」 | Kernel の `IUnitOfWork.ApplyTenantAgainAsync` を足した（開いているトランザクションに、いまの医療機関（未設定なら空）をもう一度渡す。値は引数で受け取らない）。`zero.tenant_id` を書くのは Kernel だけ、のまま |
+| ログインの手順の読み取り | tx1 の利用者の照会、tx2 の利用者の行のロック・設定の読み出し・接続元の行のロックは SQL で送る（EF の医療機関の共通フィルタは、未設定のまま照会すると例外にするため）。設定の読み出し（`AuthPolicy.ReadAsync`）はほかの経路も同じ SQL にした |
+| `access.login_source_state` | EF は `cidr` の列（`IPNetwork`）を主キーにできないので、表は EF のモデルに入れず、移行 `LoginEntranceProtection` の SQL で作った（行単位のセキュリティと FORCE、権限は SELECT・INSERT・UPDATE）。読み書きは `AuthService` の SQL だけ |
+| `failed_count`・`lockout_until` の移し方 | `lockout_until` は `unfamiliar_locked_until` に名前を変えて値を残し、`failed_count` は `unfamiliar_failure_count` にして0から数え直す。`unfamiliar_window_started_at` を足した |
+| 管理者の解除・再設定の「何かが解けた」 | その時点で効いているロック（期限が今より後）が1つでもあったとき。期限の過ぎたロックの片付けだけでは記録しない |
+| パスワードの変更の成功 | その接続元の続けての失敗を0に戻す（従来の `failed_count = 0` に当たる） |
+| 存在しないIDの記録の上限のログ | 10分ごとのログは、次に存在しないIDの失敗が来たときに出す（タイマーを持たない）。失敗が来なければ出ない |
+| ログインの本文 | 本文はハンドラーで 4 KiB まで読む（`Content-Length` が超えれば読まずに 413）。読めない JSON は 400。偽造リクエスト対策（エンドポイントのフィルター）はその前に効く |
+| 画面 | ログイン画面とロック画面は、429 を受けたら `Retry-After`（秒の整数）を読んで「しばらく待ってから試してください（約N秒）。続くときは管理者に知らせてください。」を出す。読めなければ秒数を出さない。自動では送り直さない |
+
+試験の期待を変えたもの（理由は PR の本文にも書いた）：
+
+- `AnonymousEntranceLimitDesignTests.AC3_the_login_and_status_entrances_carry_the_policies_that_the_kernel_registers`：ログインの入口の方針を `zero.login.source` に（12.10節「既存の試験への影響」）。#147 の照合の上限が効いていることは `LoginVerificationGateTests` が確かめる（上限を外すと落ちることを確かめた）。
+- `LoginRateLimitTests.Issue146_4_*`（PR #155）：SQL の数ではなく、12.13節の仮定5の直しのとおり、tx1 と tx2 の接続元の行のロックまでの文の並びを比べる。
+- `LoginRateLimitTests.Issue146_3_an_administrator_cannot_unlock_a_user_of_another_clinic_*`（PR #155）：対象のログインID `test-user-01` が自分の医療機関にもあり、試験の前提（別の医療機関にだけある）と合っていなかったので、別の医療機関にだけある `test-user-03` にした。期待値は変えていない。
+- `LockoutTests`：ロックを確かめる試験が L2 の 429 で通らないよう、この試験の起動では L2 を 1分に1000回にし、同時の失敗の試験の最後のログインが 401（ロック）であることを足した（期待を強めた）。

@@ -59,6 +59,7 @@ public static class AccessModule
             options => options.UseSnakeCaseNamingConvention());
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<AuthService>();
+        services.AddLoginProtection(); // ログインの入口の守り（#146、authentication.md 12節）
         services.AddScoped<StaffService>();
         services.AddScoped<IAuthorizationHandler, OperationAuthorizationHandler>();
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, OperationDenialRecorder>();

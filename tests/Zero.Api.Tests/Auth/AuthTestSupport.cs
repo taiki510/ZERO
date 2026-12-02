@@ -142,9 +142,10 @@ public sealed class Browser
     public Browser WithCookies(IDictionary<string, string> cookies) => new(_client, cookies);
 
     /// <param name="antiforgeryToken">ヘッダーに付けるトークンを指定の値にする（別のブラウザのトークンを付ける試験）。</param>
-    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool withAntiforgery = true, string? antiforgeryToken = null)
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool withAntiforgery = true, string? antiforgeryToken = null, (string Name, string Value)? extraHeader = null)
     {
         using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+        if (extraHeader is { } extra) request.Headers.Add(extra.Name, extra.Value);
         if (_jar.Count > 0) request.Headers.Add("Cookie", string.Join("; ", _jar.Select(kv => $"{kv.Key}={kv.Value}")));
         if (antiforgeryToken is not null) request.Headers.Add(AuthApi.AntiforgeryHeader, antiforgeryToken);
         else if (withAntiforgery && _jar.TryGetValue(AuthApi.AntiforgeryCookie, out var token)) request.Headers.Add(AuthApi.AntiforgeryHeader, token);
@@ -167,6 +168,10 @@ public sealed class Browser
     }
 
     public Task<HttpResponseMessage> GetAsync(string path) => SendAsync(HttpMethod.Get, path);
+
+    /// <summary>ヘッダーを1つ足して送る（#146：中継のヘッダー X-Forwarded-For の試験）。</summary>
+    public Task<HttpResponseMessage> SendWithHeaderAsync(HttpMethod method, string path, object? body, string header, string value) =>
+        SendAsync(method, path, body, extraHeader: (header, value));
 
     public Task<HttpResponseMessage> PostAsync(string path, object? body = null) => SendAsync(HttpMethod.Post, path, body ?? new { });
 

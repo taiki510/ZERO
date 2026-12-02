@@ -7,8 +7,8 @@
 // 「別の利用者でログインする」はログアウトのAPIでサーバーのセッションを終えてからログイン画面に移る（NFR-012 の3）。
 // 終えたことを確かめられなければ、ログイン画面に移らずに知らせる。
 import { useRef, useState, type FormEvent } from 'react'
-import { login, UnauthorizedError, type PendingUser, type Session } from '../auth/session'
-import { loginFailedMessage, loginUnavailableMessage } from './LoginScreen'
+import { login, type PendingUser, type Session } from '../auth/session'
+import { loginErrorMessage } from './loginMessages'
 
 export const switchUserFailedMessage = 'ログアウトできませんでした。もう一度押してください。'
 
@@ -45,7 +45,7 @@ export function LockScreen({ user, onUnlocked, onSwitchUser }: Props) {
     try {
       onUnlocked(await login({ tenantCode, userId: user.userId, password: entered, secondFactorCode: enteredCode }))
     } catch (e: unknown) {
-      setError(e instanceof UnauthorizedError ? loginFailedMessage : loginUnavailableMessage)
+      setError(loginErrorMessage(e))
       inFlight.current = false
       setSubmitting(false)
     }

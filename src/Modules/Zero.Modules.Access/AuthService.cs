@@ -25,7 +25,7 @@ internal abstract record LoginOutcome
 {
     public sealed record Failed : LoginOutcome;
 
-    public sealed record Succeeded(TenantId Tenant, string TenantCode, UserId User, Guid Session, SessionKind Kind, LoginId LoginId, string DisplayName, StaffId? Staff, IReadOnlySet<StaffRole> Roles, TimeSpan IdleLockAfter) : LoginOutcome;
+    public sealed record Succeeded(TenantId Tenant, string TenantCode, UserId User, Guid Session, SessionKind Kind, LoginId LoginId, string DisplayName, StaffId? Staff, IReadOnlySet<StaffRole> Roles, TimeSpan IdleLockAfter, DateTimeOffset SucceededAt) : LoginOutcome;
 }
 
 /// <summary>
@@ -39,9 +39,29 @@ internal sealed partial class AuthService(
     ITenantDirectory tenantDirectory,
     TimeProvider clock,
     IAuditRecorder audit,
+    MissingLoginRecordLimiter missingLoginRecords,
     ILogger<AuthService> logger)
 {
     private const string LockUserSql = "SELECT 1 FROM access.user_account WHERE id = @id FOR UPDATE";
+
+    // ログインの手順の読み取り（12.7節の2。3つの失敗で同じ文を送る）。どれも行単位のセキュリティの下で、いまの医療機関の行だけを見る。
+    private const string FindLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE login_id = @login";
+    private const string LockLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE id = @id FOR UPDATE";
+    private const string LockSourceRowSql = "SELECT consecutive_failures, locked_until, last_failure_at, last_success_at FROM access.login_source_state WHERE user_id = @user AND source = @source FOR UPDATE";
+    private const string InsertSourceRowSql = "INSERT INTO access.login_source_state (tenant_id, user_id, source) VALUES (@tenant, @user, @source) ON CONFLICT DO NOTHING";
+    private const string WriteSourceRowSql = "UPDATE access.login_source_state SET consecutive_failures = @failures, locked_until = @locked, last_failure_at = @failed, last_success_at = @succeeded WHERE user_id = @user AND source = @source";
+    // RETURNING は書き換えた後の値を返すので、書き換える前の期限は同じ行をロックして読んだ副問い合わせから返す。
+    private const string ClearSourceLocksSql = """
+        UPDATE access.login_source_state s SET consecutive_failures = 0, locked_until = NULL
+        FROM (SELECT tenant_id, user_id, source, locked_until FROM access.login_source_state WHERE user_id = @user FOR UPDATE) old
+        WHERE s.tenant_id = old.tenant_id AND s.user_id = old.user_id AND s.source = old.source
+          AND (s.consecutive_failures <> 0 OR s.locked_until IS NOT NULL)
+        RETURNING old.locked_until
+        """;
+    private const string FamiliarSourcesOfUserSql = "SELECT source, last_success_at FROM access.login_source_state WHERE user_id = @user AND last_success_at > @since";
+
+    /// <summary>利用者がいないときに、同じ文を送るための存在しないID（0行になる）。</summary>
+    private static readonly UserId MissingUser = new(Guid.Parse("00000000-0000-4000-8000-000000000146"));
 
     // ---- セッションの検証（要求ごと。認証の後のミドルウェアが、別の範囲で呼ぶ） ----
 
@@ -62,7 +82,7 @@ internal sealed partial class AuthService(
         }
 
         var now = clock.GetUtcNow();
-        var policy = await AuthPolicy.ReadAsync(db, cancellationToken);
+        var policy = await AuthPolicy.ReadAsync(unitOfWork, cancellationToken);
         string? endReason = null;
         if (!await tenantDirectory.IsActiveAsync(tenant, cancellationToken))
         {
@@ -125,7 +145,17 @@ internal sealed partial class AuthService(
 
     // ---- ログイン（ログインの入口。いまの医療機関はこの処理が自分で決める。tenant-isolation.md 3.3節） ----
 
-    public async Task<LoginOutcome> LoginAsync(string? tenantCodeText, string? loginIdText, string? password, string? code, string? clientAddress, CancellationToken cancellationToken)
+    /// <summary>
+    /// ログインの照合と記録（authentication.md 7.2節・12.3節の10〜13）。回数の制限（L1・L2）と照合の同時実行数の上限、最低応答時間は
+    /// 呼ぶ側（ログインの入口のハンドラー）が掛ける。
+    /// <para>
+    /// 3つの失敗（医療機関コードがない・ログインIDがない・パスワードが違う）で、照合の前のトランザクション（tx1）の全体と、照合の後の
+    /// トランザクション（tx2）の接続元の行のロックまでに、同じ文を同じ順に送る（12.7節の2）。そのため、この並びの読み取りは
+    /// EF ではなく SQL で行う（EF の医療機関の共通フィルタは、いまの医療機関が未設定だと例外にする）。行単位のセキュリティで、
+    /// 医療機関がないときは0行になる。
+    /// </para>
+    /// </summary>
+    public async Task<LoginOutcome> LoginAsync(string? tenantCodeText, string? loginIdText, string? password, string? code, SourceKey source, string? clientAddress, CancellationToken cancellationToken)
     {
         if (!TenantCode.TryParse(tenantCodeText, out var tenantCode) || !LoginId.TryParse(loginIdText, out var loginId))
         {
@@ -134,104 +164,135 @@ internal sealed partial class AuthService(
             return new LoginOutcome.Failed();
         }
 
-        // 重い照合（PBKDF2）は、DBの接続を持っていない間に行う（#147、Claude Security F3）。照合の間も接続を持つと、
-        // 同時に大量のログインを送られたときに共有の接続プールが埋まり、すべての医療機関でセッションの確認が止まる。
-        // そのため、(1) 医療機関と利用者を読むトランザクション、(2) 接続を返してから照合、(3) 行をロックして記録するトランザクション、
-        // の3段に分ける（作業の単位はトランザクションを終えると接続をプールに返す）。
+        // tx1（読むだけ）：医療機関を引き、医療機関を設定し、利用者を引いて、取り消して接続を返す（#147）。
+        // 医療機関がないときも、医療機関の設定（空）と利用者の照会を同じに送る（0行）。
         await unitOfWork.BeginAsync(cancellationToken);
         var tenant = await tenantDirectory.FindActiveByCodeAsync(tenantCode, cancellationToken);
-        if (tenant is not { } tenantId)
+        if (tenant is { } found)
         {
-            // どの医療機関の記録にも書かない（m2-modules.md 6節。医療機関に結びつかない記録の表は #86）。
-            await unitOfWork.RollbackAsync(cancellationToken);
-            PasswordPolicy.VerifyAgainstDummy(password);
-            LogLoginRejected(logger);
-            return new LoginOutcome.Failed();
+            await tenantContext.SetAsync(found, cancellationToken);
+        }
+        else
+        {
+            await unitOfWork.ApplyTenantAgainAsync(cancellationToken);
         }
 
-        await tenantContext.SetAsync(tenantId, cancellationToken);
-        var found = await db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.LoginId == loginId, cancellationToken);
+        var candidate = await FindLoginCandidateAsync(loginId, cancellationToken);
         await unitOfWork.RollbackAsync(cancellationToken); // 読んだだけ。接続をプールに返す
 
-        if (found is null)
-        {
-            PasswordPolicy.VerifyAgainstDummy(password);
-            await unitOfWork.BeginAsync(cancellationToken); // いまの医療機関は設定済みなので、新しいトランザクションにも設定される
-            Record("login.failed", clock.GetUtcNow(), clientAddress);
-            Audit(AuditAction.LoginFailed, null, AuditOutcome.Failed); // 打たれた利用者IDは残さない（設計メモ 4節）
-            await SaveAndCommitAsync(cancellationToken);
-            LogLoginFailed(logger, tenantId.Value);
-            return new LoginOutcome.Failed();
-        }
+        // 重い照合（PBKDF2）は、DBの接続を持っていない間に行う（#147、Claude Security F3）。利用者がいなければダミーと照合する。
+        var verified = candidate is null ? VerifyDummyOutsideTransaction(password) : VerifyOutsideTransaction(candidate, password);
 
-        // 重い照合は行のロックの外（接続の外）で行い、回数とワンタイムコードの記録はロックの中で行う（同時の試行を数え落とさない。NFR-005 の1）。
-        // 保存し直す値（古い形式の保存値のとき）も、ロックの外で作っておく。
-        var verified = VerifyOutsideTransaction(found, password);
-        UserAccount user;
+        // tx2：利用者の行を FOR UPDATE でロックする。照合とロックの間にパスワードが変わっていたら、取り消して（ロックと接続を手放して）
+        // 変わった後の値で接続の外で照合し直す（セキュリティレビュー R-4、#147）。利用者がいなければ、存在しないIDで同じ文を送る（0行）。
         var attempts = 0;
         while (true)
         {
             await unitOfWork.BeginAsync(cancellationToken);
-            await LockUserRowAsync(found.Id, cancellationToken);
-            user = await db.Users.SingleAsync(u => u.Id == found.Id, cancellationToken);
-            if (user.PasswordHash == verified.StoredHash)
+            var locked = await LockLoginCandidateAsync(candidate?.Id ?? MissingUser, cancellationToken);
+            if (candidate is null || locked is null || locked.PasswordHash == verified.StoredHash)
             {
+                candidate = locked is null ? null : candidate;
                 break;
             }
 
-            // 照合とロックの間に、本人の変更か管理者の再設定でパスワードが変わった。変わった後の値で照合し直す
-            // （古いパスワードで、変更の後にセッションを作らせない。セキュリティレビュー R-4）。照合し直すのもロックと接続の外で行う。
             await unitOfWork.RollbackAsync(cancellationToken);
             if (++attempts >= MaxPasswordChangeRetries)
             {
                 // 照合している間に何度も変わり続けた（通常は起こらない）。照合できた値がないので通さない。失敗の回数には数えない
                 // （本人の誤りとは限らない）が、試行は記録に残す。
                 await unitOfWork.BeginAsync(cancellationToken);
-                Record("login.failed", clock.GetUtcNow(), clientAddress, subject: found.Id);
-                Audit(AuditAction.LoginFailed, found.Id, AuditOutcome.Failed);
+                Record("login.failed", clock.GetUtcNow(), clientAddress, subject: candidate.Id);
+                Audit(AuditAction.LoginFailed, candidate.Id, AuditOutcome.Failed);
                 await SaveAndCommitAsync(cancellationToken);
-                LogLoginFailed(logger, tenantId.Value);
+                LogLoginFailed(logger, tenant!.Value.Value);
                 return new LoginOutcome.Failed();
             }
 
-            verified = VerifyOutsideTransaction(user, password);
+            candidate = locked;
+            verified = VerifyOutsideTransaction(locked, password);
         }
 
+        // 共通の並びの残り：設定の読み出し、接続元の行のロック（12.7節の2）。ここまでは3つの失敗で同じ文の並び。
+        var policy = await AuthPolicy.ReadAsync(unitOfWork, cancellationToken);
+        var row = await LockSourceRowAsync(candidate?.Id ?? MissingUser, source, cancellationToken);
         var now = clock.GetUtcNow();
-        var passwordMatches = verified.Matches;
-        var policy = await AuthPolicy.ReadAsync(db, cancellationToken);
 
-        if (user.LockoutUntil is { } until)
+        if (candidate is null)
         {
-            if (until > now)
+            // 医療機関がない：どこにも書かない（#86 の医療機関に結びつかない記録の表を待つ）。医療機関はあるがログインIDがない：
+            // （医療機関、接続元）ごとに10分に1件まで記録する（12.8節、F11）。打たれた利用者IDは残さない。
+            if (tenant is { } tenantId && missingLoginRecords.ShouldRecord(tenantId, source))
             {
-                // ロック中：正しくても通さず、回数も期限も動かさない（期限を延ばし続けて本人を締め出させない。NFR-005 の2）。
-                Record("login.failed", now, clientAddress, subject: user.Id);
-                Audit(AuditAction.LoginFailed, user.Id, AuditOutcome.Failed);
+                Record("login.failed", now, clientAddress);
+                Audit(AuditAction.LoginFailed, null, AuditOutcome.Failed);
                 await SaveAndCommitAsync(cancellationToken);
-                LogLoginFailed(logger, tenantId.Value);
-                return new LoginOutcome.Failed();
+            }
+            else
+            {
+                await unitOfWork.RollbackAsync(cancellationToken);
             }
 
-            user.LockoutUntil = null;
-            user.FailedCount = 0;
-            Record("account.unlock", now, clientAddress, subject: user.Id); // NFR-005 の3
-            Audit(AuditAction.AccountLockoutExpired, user.Id);
+            if (tenant is { } known)
+            {
+                LogLoginFailed(logger, known.Value);
+            }
+            else
+            {
+                LogLoginRejected(logger);
+            }
+
+            return new LoginOutcome.Failed();
         }
 
+        var userId = candidate.Id;
+        if (row is null)
+        {
+            // まだ行のない接続元（いちばんよくある失敗）。同時の最初の失敗で一意制約の違反にしないよう、作ってからもう一度ロックして引く。
+            await InsertSourceRowAsync(tenant!.Value, userId, source, cancellationToken);
+            row = await LockSourceRowAsync(userId, source, cancellationToken)
+                  ?? throw new InvalidOperationException("接続元の行を作れませんでした。");
+        }
+
+        var user = await db.Users.SingleAsync(u => u.Id == userId, cancellationToken);
+        var familiar = row.IsFamiliar(now);
+        ReleaseExpiredLocks(user, row, now, clientAddress, AuditAction.AccountLockoutExpired);
+
+        if (row.IsLocked(now) || (!familiar && user.UnfamiliarLockedUntil > now))
+        {
+            // ロック中：正しくても通さず、回数も期限も動かさない（期限を延ばし続けて本人を締め出させない。NFR-005 の2、12.5節）。
+            Record("login.failed", now, clientAddress, subject: user.Id);
+            Audit(AuditAction.LoginFailed, user.Id, AuditOutcome.Failed);
+            await WriteSourceRowAsync(row, cancellationToken);
+            await SaveAndCommitAsync(cancellationToken);
+            LogLoginFailed(logger, tenant!.Value.Value);
+            return new LoginOutcome.Failed();
+        }
+
+        var passwordMatches = verified.Matches;
         var temporaryExpired = user.MustChangePassword && user.TemporaryUntil is { } temporaryUntil && temporaryUntil <= now;
         var step = user.SecondFactorSecret is { } secret ? OneTimeCode.Verify(secret, code, now) : null;
         var codeMatches = step is { } s && (user.SecondFactorLastStep is not { } last || s > last);
 
         if (!passwordMatches || temporaryExpired || !codeMatches)
         {
-            RegisterFailure(user, policy, now, clientAddress, "login.failed", AuditAction.LoginFailed, AuditAction.AccountLockout);
+            Record("login.failed", now, clientAddress, subject: user.Id);
+            Audit(AuditAction.LoginFailed, user.Id, AuditOutcome.Failed);
+            RegisterSourceFailure(user, row, policy, now, clientAddress, AuditAction.AccountLockout);
+            if (!familiar)
+            {
+                RegisterUnfamiliarFailure(user, policy, now, clientAddress);
+            }
+
+            await WriteSourceRowAsync(row, cancellationToken);
             await SaveAndCommitAsync(cancellationToken);
-            LogLoginFailed(logger, tenantId.Value);
+            LogLoginFailed(logger, tenant!.Value.Value);
             return new LoginOutcome.Failed();
         }
 
-        user.FailedCount = 0;
+        // 成功：その接続元の続けての失敗を0にし、なじみにする。なじみのない接続元の合計は戻さない（12.5節）。
+        row.ConsecutiveFailures = 0;
+        row.LastSuccessAt = now;
         user.SecondFactorLastStep = step;
         if (verified.Rehashed is { } rehashed && !user.MustChangePassword)
         {
@@ -244,9 +305,10 @@ internal sealed partial class AuthService(
         Record("login.succeeded", now, clientAddress, subject: user.Id, session: session.Id);
         Audit(AuditAction.LoginSucceeded, user.Id);
         var (staff, roles) = await StaffOfAsync(user.Id, cancellationToken);
+        await WriteSourceRowAsync(row, cancellationToken);
         await SaveAndCommitAsync(cancellationToken);
-        LogLoginSucceeded(logger, tenantId.Value, user.Id.Value);
-        return new LoginOutcome.Succeeded(tenantId, tenantCode.Value, user.Id, session.Id, kind, user.LoginId, user.DisplayName, staff, roles, policy.IdleLockAfter);
+        LogLoginSucceeded(logger, tenant!.Value.Value, user.Id.Value);
+        return new LoginOutcome.Succeeded(tenant.Value, tenantCode.Value, user.Id, session.Id, kind, user.LoginId, user.DisplayName, staff, roles, policy.IdleLockAfter, now);
     }
 
     // ---- ログイン後の操作（いまの医療機関はミドルウェアが Cookie から設定済み） ----
@@ -278,7 +340,7 @@ internal sealed partial class AuthService(
     /// 本人のパスワードの変更。いまのパスワードの確認を先に行い（合わなければ失敗として数える）、通ってから新しいパスワードの条件を確かめる。
     /// 変えたら、この利用者のほかのセッションを終え、再設定の後のセッションは業務画面に進めるセッションにする。
     /// </summary>
-    public async Task<(ChangePasswordResult Result, string? Reason)> ChangePasswordAsync(Guid sessionId, UserId userId, string? currentPassword, string? newPassword, string? clientAddress, CancellationToken cancellationToken)
+    public async Task<(ChangePasswordResult Result, string? Reason)> ChangePasswordAsync(Guid sessionId, UserId userId, string? currentPassword, string? newPassword, SourceKey source, string? clientAddress, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
         var stored = await db.Users.AsNoTracking().SingleAsync(u => u.Id == userId, cancellationToken);
@@ -291,27 +353,34 @@ internal sealed partial class AuthService(
             matches = PasswordPolicy.Verify(user.PasswordHash, currentPassword, out _); // 照合とロックの間に変わった（R-4）
         }
 
-        if (user.LockoutUntil is { } until)
+        // 失敗のロックはその要求の接続元の行で確かめ、数える（authentication.md 12.5節。すでにログインしているので、
+        // なじみのない接続元の合計には入れない）。ロックの確かめはログインと同じ。
+        var row = await LockSourceRowAsync(userId, source, cancellationToken);
+        if (row is null)
         {
-            if (until > now)
-            {
-                // ロック中：ログインと同じく、正しくても通さず、回数も期限も動かさない（authentication.md 7.3節。コードレビュー推奨3）。
-                // 使用中のセッションは切らない。
-                Record("password.change_failed", now, clientAddress, subject: user.Id);
-                Audit(AuditAction.PasswordChangeFailed, user.Id, AuditOutcome.Failed);
-                await SaveAndCommitAsync(cancellationToken);
-                return (ChangePasswordResult.CurrentPasswordNotConfirmed, null);
-            }
+            await InsertSourceRowAsync(tenantContext.Required, userId, source, cancellationToken);
+            row = await LockSourceRowAsync(userId, source, cancellationToken)
+                  ?? throw new InvalidOperationException("接続元の行を作れませんでした。");
+        }
 
-            user.LockoutUntil = null;
-            user.FailedCount = 0;
-            Record("account.unlock", now, clientAddress, subject: user.Id);
-            Audit(AuditAction.PasswordChangeLockoutExpired, user.Id);
+        ReleaseExpiredLocks(user, row, now, clientAddress, AuditAction.PasswordChangeLockoutExpired);
+        if (row.IsLocked(now) || (!row.IsFamiliar(now) && user.UnfamiliarLockedUntil > now))
+        {
+            // ロック中：ログインと同じく、正しくても通さず、回数も期限も動かさない（authentication.md 7.3節。コードレビュー推奨3）。
+            // 使用中のセッションは切らない。
+            Record("password.change_failed", now, clientAddress, subject: user.Id);
+            Audit(AuditAction.PasswordChangeFailed, user.Id, AuditOutcome.Failed);
+            await WriteSourceRowAsync(row, cancellationToken);
+            await SaveAndCommitAsync(cancellationToken);
+            return (ChangePasswordResult.CurrentPasswordNotConfirmed, null);
         }
 
         if (!matches || (user.MustChangePassword && user.TemporaryUntil <= now))
         {
-            RegisterFailure(user, await AuthPolicy.ReadAsync(db, cancellationToken), now, clientAddress, "password.change_failed", AuditAction.PasswordChangeFailed, AuditAction.PasswordChangeLockout);
+            Record("password.change_failed", now, clientAddress, subject: user.Id);
+            Audit(AuditAction.PasswordChangeFailed, user.Id, AuditOutcome.Failed);
+            RegisterSourceFailure(user, row, await AuthPolicy.ReadAsync(unitOfWork, cancellationToken), now, clientAddress, AuditAction.PasswordChangeLockout);
+            await WriteSourceRowAsync(row, cancellationToken);
             await SaveAndCommitAsync(cancellationToken);
             return (ChangePasswordResult.CurrentPasswordNotConfirmed, null);
         }
@@ -326,7 +395,8 @@ internal sealed partial class AuthService(
         user.MustChangePassword = false;
         user.TemporaryUntil = null;
         user.TemporaryIssuedBy = null;
-        user.FailedCount = 0;
+        row.ConsecutiveFailures = 0;
+        await WriteSourceRowAsync(row, cancellationToken);
         foreach (var other in await db.Sessions.Where(s => s.UserId == userId && s.EndedAt == null && s.Id != sessionId).ToListAsync(cancellationToken))
         {
             End(other, "password_changed", now);
@@ -370,15 +440,14 @@ internal sealed partial class AuthService(
         user.MustChangePassword = true;
         user.TemporaryUntil = expiresAt;
         user.TemporaryIssuedBy = adminId;
-        user.FailedCount = 0;
-        if (user.LockoutUntil is { } until && until > now)
+        if (await ClearLocksAsync(user, now, cancellationToken))
         {
-            // 失敗のロックも解ける。誰が解いたかを追えるよう、操作した管理者を付けて残す（臨床安全レビューの推奨）。
+            // 失敗のロックも解ける（すべての接続元と、なじみのない接続元の合計。12.5節）。誰が解いたかを追えるよう、操作した管理者を付けて残す
+            // （臨床安全レビューの推奨）。
             Record("account.unlock", now, clientAddress, subject: user.Id, actor: adminId);
             Audit(AuditAction.AccountUnlock, adminId, target: user.Id);
         }
 
-        user.LockoutUntil = null;
         foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
         {
             End(session, "password_reset", now);
@@ -478,7 +547,7 @@ internal sealed partial class AuthService(
     /// 作業の単位のトランザクションの外で照合する（呼ぶ側が、開いていないことを守る。#147）。照合した保存値と、
     /// 古い形式なら新しい形式で作り直した値（仮のパスワードの間は作らない）を返す。
     /// </summary>
-    private PasswordCheck VerifyOutsideTransaction(UserAccount account, string? password)
+    private PasswordCheck VerifyOutsideTransaction(LoginCandidate account, string? password)
     {
         if (unitOfWork.IsActive)
         {
@@ -539,22 +608,229 @@ internal sealed partial class AuthService(
         user.MustChangePassword && user.TemporaryUntil > now && user.TemporaryIssuedBy == adminId;
 
     /// <summary>
-    /// 失敗を1回数え、設定の回数に達したらロックする（NFR-005 の1・3）。監査ログには、ログインなら auth の連鎖、パスワードの変更（認証後）なら
-    /// audit の連鎖の種類で残す（1つのトランザクションに両方の連鎖を積まない。audit-integrity-chain.md 4節）。
+    /// その接続元の続けての失敗を1回数え、設定の回数に達したら、その接続元からのその利用者の試行を止める（NFR-005 の1・3、12.5節）。
+    /// 失敗そのものの記録は呼ぶ側が残す。監査ログの種類は、ログインなら auth の連鎖、パスワードの変更（認証後）なら audit の連鎖
+    /// （1つのトランザクションに両方の連鎖を積まない。audit-integrity-chain.md 4節）。
     /// </summary>
-    private void RegisterFailure(UserAccount user, AuthPolicy policy, DateTimeOffset now, string? clientAddress, string action, AuditAction failure, AuditAction lockout)
+    private void RegisterSourceFailure(UserAccount user, SourceRow row, AuthPolicy policy, DateTimeOffset now, string? clientAddress, AuditAction lockout)
     {
-        user.FailedCount++;
-        Record(action, now, clientAddress, subject: user.Id);
-        Audit(failure, user.Id, AuditOutcome.Failed);
-        if (user.FailedCount >= policy.LockoutFailureCount)
+        row.ConsecutiveFailures++;
+        row.LastFailureAt = now;
+        if (row.ConsecutiveFailures >= policy.LockoutFailureCount)
         {
-            user.LockoutUntil = now + policy.LockoutDuration;
-            user.FailedCount = 0;
-            Record("account.lockout", now, clientAddress, subject: user.Id);
+            row.LockedUntil = now + policy.LockoutDuration;
+            row.ConsecutiveFailures = 0;
+            Record("account.lockout", now, clientAddress, subject: user.Id, scope: LockoutScope.Source);
             Audit(lockout, user.Id);
             LogLockedOut(logger, user.Id.Value);
         }
+    }
+
+    /// <summary>
+    /// なじみのない接続元からの失敗の合計を1回数え、数え始めから設定の時間の間に設定の回数の2倍に達したら、なじみのない接続元からの
+    /// その利用者のログインを止める（12.5節。窓は固定：過ぎた後の最初の失敗から数え直す）。ログインの失敗だけが呼ぶ。
+    /// </summary>
+    private void RegisterUnfamiliarFailure(UserAccount user, AuthPolicy policy, DateTimeOffset now, string? clientAddress)
+    {
+        if (user.UnfamiliarWindowStartedAt is not { } started || now - started >= policy.LockoutDuration)
+        {
+            user.UnfamiliarWindowStartedAt = now;
+            user.UnfamiliarFailureCount = 0;
+        }
+
+        user.UnfamiliarFailureCount++;
+        if (user.UnfamiliarFailureCount >= policy.LockoutFailureCount * LoginProtection.UnfamiliarMultiplier)
+        {
+            user.UnfamiliarLockedUntil = now + policy.LockoutDuration;
+            user.UnfamiliarFailureCount = 0;
+            user.UnfamiliarWindowStartedAt = null;
+            Record("account.lockout", now, clientAddress, subject: user.Id, scope: LockoutScope.Unfamiliar);
+            Audit(AuditAction.AccountLockout, user.Id);
+            LogLockedOut(logger, user.Id.Value);
+        }
+    }
+
+    /// <summary>
+    /// 期限の過ぎたロックを外し、回数を0に戻して、範囲つきの解除を記録する（期限の後の最初の試行で。NFR-005 の3、12.5節）。
+    /// </summary>
+    private void ReleaseExpiredLocks(UserAccount user, SourceRow row, DateTimeOffset now, string? clientAddress, AuditAction expired)
+    {
+        if (row.LockedUntil is { } sourceUntil && sourceUntil <= now)
+        {
+            row.LockedUntil = null;
+            row.ConsecutiveFailures = 0;
+            Record("account.unlock", now, clientAddress, subject: user.Id, scope: LockoutScope.Source);
+            Audit(expired, user.Id);
+        }
+
+        if (user.UnfamiliarLockedUntil is { } unfamiliarUntil && unfamiliarUntil <= now)
+        {
+            user.UnfamiliarLockedUntil = null;
+            user.UnfamiliarFailureCount = 0;
+            user.UnfamiliarWindowStartedAt = null;
+            Record("account.unlock", now, clientAddress, subject: user.Id, scope: LockoutScope.Unfamiliar);
+            Audit(expired, user.Id);
+        }
+    }
+
+    /// <summary>
+    /// その利用者のすべての接続元の回数とロック、なじみのない接続元の合計とロックを消す（管理者の再設定・ロック解除。12.5・12.6節）。
+    /// なじみの記録（last_success_at）は残す。いま効いているロックが1つでも解けたら true。利用者の行はロック済みであること。
+    /// </summary>
+    private async Task<bool> ClearLocksAsync(UserAccount user, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var released = user.UnfamiliarLockedUntil > now;
+        user.UnfamiliarFailureCount = 0;
+        user.UnfamiliarWindowStartedAt = null;
+        user.UnfamiliarLockedUntil = null;
+
+        await using var command = Command(ClearSourceLocksSql);
+        command.Parameters.AddWithValue("user", user.Id.Value);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            released |= !reader.IsDBNull(0) && reader.GetFieldValue<DateTimeOffset>(0) > now;
+        }
+
+        return released;
+    }
+
+    /// <summary>
+    /// 管理者のロック解除（12.6節）。パスワード・仮の値・2つ目の要素・セッションは変えない。何かが解けたときだけ記録する（二重送信で増えない）。
+    /// 対象が見えない（存在しない・別の医療機関）なら NotFound で何も変えない。結果には、L2 のなじみの接続元の記憶に入れ直すための、
+    /// 30日以内に成功した接続元を返す（記録の有無にかかわらず毎回）。
+    /// </summary>
+    public async Task<AdminCredentialResult<IReadOnlyList<(SourceKey Source, DateTimeOffset LastSuccessAt)>>> UnlockAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var user = await FindAndLockAsync(target, cancellationToken); // ログインと同じ順（利用者の行を先にロック。7.5節）
+        if (user is null)
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            return AdminCredentialResult<IReadOnlyList<(SourceKey, DateTimeOffset)>>.NotFound;
+        }
+
+        var now = clock.GetUtcNow();
+        if (await ClearLocksAsync(user, now, cancellationToken))
+        {
+            Record("account.unlock", now, clientAddress, subject: user.Id, actor: adminId);
+            Audit(AuditAction.AccountUnlock, adminId, target: user.Id);
+            LogUnlocked(logger, adminId.Value, user.Id.Value);
+        }
+
+        var familiar = new List<(SourceKey, DateTimeOffset)>();
+        await using (var command = Command(FamiliarSourcesOfUserSql))
+        {
+            command.Parameters.AddWithValue("user", user.Id.Value);
+            command.Parameters.AddWithValue("since", now - LoginProtection.FamiliarFor);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                familiar.Add((SourceKey.FromStored(reader.GetFieldValue<System.Net.IPNetwork>(0)), reader.GetFieldValue<DateTimeOffset>(1)));
+            }
+        }
+
+        await SaveAndCommitAsync(cancellationToken);
+        return AdminCredentialResult<IReadOnlyList<(SourceKey, DateTimeOffset)>>.Done(familiar);
+    }
+
+    /// <summary>ログインの候補の利用者（照合に要る列だけ）。</summary>
+    private sealed record LoginCandidate(UserId Id, string PasswordHash, bool MustChangePassword);
+
+    /// <summary>tx1：ログインIDで利用者を引く（いまの医療機関の行だけ。未設定なら0行）。</summary>
+    private Task<LoginCandidate?> FindLoginCandidateAsync(LoginId loginId, CancellationToken cancellationToken) =>
+        ReadCandidateAsync(FindLoginCandidateSql, "login", loginId.Value, cancellationToken);
+
+    /// <summary>tx2：利用者の行をロックして読む（いなければ0行）。</summary>
+    private Task<LoginCandidate?> LockLoginCandidateAsync(UserId id, CancellationToken cancellationToken) =>
+        ReadCandidateAsync(LockLoginCandidateSql, "id", id.Value, cancellationToken);
+
+    private async Task<LoginCandidate?> ReadCandidateAsync(string sql, string parameter, object value, CancellationToken cancellationToken)
+    {
+        await using var command = Command(sql);
+        command.Parameters.AddWithValue(parameter, value);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new LoginCandidate(new UserId(reader.GetGuid(0)), reader.GetString(1), reader.GetBoolean(2))
+            : null;
+    }
+
+    /// <summary>（利用者、接続元の鍵）の行。読み取りとロックは SQL で行い、変えた値は <see cref="WriteSourceRowAsync"/> で書く。</summary>
+    private sealed class SourceRow(UserId user, SourceKey source)
+    {
+        public UserId User { get; } = user;
+
+        public SourceKey Source { get; } = source;
+
+        public int ConsecutiveFailures { get; set; }
+
+        public DateTimeOffset? LockedUntil { get; set; }
+
+        public DateTimeOffset? LastFailureAt { get; set; }
+
+        public DateTimeOffset? LastSuccessAt { get; set; }
+
+        public bool IsLocked(DateTimeOffset now) => LockedUntil > now;
+
+        /// <summary>その利用者がこの接続元からログインに成功したのが30日以内（12.5節）。</summary>
+        public bool IsFamiliar(DateTimeOffset now) => LastSuccessAt is { } at && now - at < LoginProtection.FamiliarFor;
+    }
+
+    /// <summary>接続元の行を FOR UPDATE でロックして読む（12.7節の2の共通の並びの最後の文）。なければ null。</summary>
+    private async Task<SourceRow?> LockSourceRowAsync(UserId user, SourceKey source, CancellationToken cancellationToken)
+    {
+        await using var command = Command(LockSourceRowSql);
+        command.Parameters.AddWithValue("user", user.Value);
+        command.Parameters.AddWithValue("source", source.Network);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return new SourceRow(user, source)
+        {
+            ConsecutiveFailures = reader.GetInt32(0),
+            LockedUntil = reader.IsDBNull(1) ? null : reader.GetFieldValue<DateTimeOffset>(1),
+            LastFailureAt = reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2),
+            LastSuccessAt = reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3),
+        };
+    }
+
+    private async Task InsertSourceRowAsync(TenantId tenant, UserId user, SourceKey source, CancellationToken cancellationToken)
+    {
+        await using var command = Command(InsertSourceRowSql);
+        command.Parameters.AddWithValue("tenant", tenant.Value);
+        command.Parameters.AddWithValue("user", user.Value);
+        command.Parameters.AddWithValue("source", source.Network);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private async Task WriteSourceRowAsync(SourceRow row, CancellationToken cancellationToken)
+    {
+        await using var command = Command(WriteSourceRowSql);
+        command.Parameters.AddWithValue("failures", row.ConsecutiveFailures);
+        command.Parameters.Add(new NpgsqlParameter("locked", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = (object?)row.LockedUntil ?? DBNull.Value });
+        command.Parameters.Add(new NpgsqlParameter("failed", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = (object?)row.LastFailureAt ?? DBNull.Value });
+        command.Parameters.Add(new NpgsqlParameter("succeeded", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = (object?)row.LastSuccessAt ?? DBNull.Value });
+        command.Parameters.AddWithValue("user", row.User.Value);
+        command.Parameters.AddWithValue("source", row.Source.Network);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private NpgsqlCommand Command(string sql) =>
+        new(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+
+    /// <summary>利用者がいないときの照合（ダミーとの照合。同じ手間をかける）。</summary>
+    private PasswordCheck VerifyDummyOutsideTransaction(string? password)
+    {
+        if (unitOfWork.IsActive)
+        {
+            throw new InvalidOperationException("パスワードの照合は、作業の単位のトランザクションの外で行います（#147）。");
+        }
+
+        PasswordPolicy.VerifyAgainstDummy(password);
+        return new PasswordCheck(string.Empty, false, null);
     }
 
     /// <summary>
@@ -571,11 +847,11 @@ internal sealed partial class AuthService(
         session.EndReason = reason;
     }
 
-    private void Record(string action, DateTimeOffset now, string? clientAddress, UserId? subject = null, UserId? actor = null, Guid? session = null, Guid? passwordReset = null) =>
+    private void Record(string action, DateTimeOffset now, string? clientAddress, UserId? subject = null, UserId? actor = null, Guid? session = null, Guid? passwordReset = null, LockoutScope? scope = null) =>
         db.Events.Add(new AuthEvent
         {
             Id = Guid.CreateVersion7(), OccurredAt = now, Action = action, SubjectUserId = subject, ActorUserId = actor,
-            SessionId = session, PasswordResetId = passwordReset, ClientAddress = clientAddress,
+            SessionId = session, PasswordResetId = passwordReset, ClientAddress = clientAddress, LockoutScope = scope,
         });
 
     private async Task LockUserRowAsync(UserId id, CancellationToken cancellationToken)
@@ -602,6 +878,9 @@ internal sealed partial class AuthService(
 
     [LoggerMessage(EventId = 8304, Level = LogLevel.Warning, Message = "認証の失敗が続いたため、利用者 {UserId} のログインを止めました。")]
     private static partial void LogLockedOut(ILogger logger, Guid userId);
+
+    [LoggerMessage(EventId = 8306, Level = LogLevel.Information, Message = "管理者 {AdminId} が利用者 {UserId} の失敗のロックを解きました。")]
+    private static partial void LogUnlocked(ILogger logger, Guid adminId, Guid userId);
 
     [LoggerMessage(EventId = 8305, Level = LogLevel.Warning, Message = "管理者 {AdminId} が利用者 {UserId} のパスワードの再設定と2つ目の要素の登録を続けて行おうとしたため、拒みました（別の管理者が行う）。")]
     private static partial void LogImpersonationGuard(ILogger logger, Guid adminId, Guid userId);

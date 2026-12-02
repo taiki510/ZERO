@@ -14,6 +14,12 @@ public interface ITenantDirectory
 
     /// <summary>セッションの確かめ直しで使う（3.1節の4）。存在しない・無効なら false。</summary>
     Task<bool> IsActiveAsync(TenantId id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 有効な医療機関のIDとコードの一覧（#146。ログインの入口の守りが、起動時に医療機関ごとの記憶を作り直すために使う。
+    /// authentication.md 12.4節）。医療機関で分けない表なので、いまの医療機関が未設定のままで引ける。
+    /// </summary>
+    Task<IReadOnlyList<(TenantId Id, TenantCode Code)>> ListActiveAsync(CancellationToken cancellationToken);
 }
 
 internal sealed class TenantDirectory(TenancyDbContext db) : ITenantDirectory
@@ -30,4 +36,14 @@ internal sealed class TenantDirectory(TenancyDbContext db) : ITenantDirectory
 
     public Task<bool> IsActiveAsync(TenantId id, CancellationToken cancellationToken) =>
         db.Tenants.AsNoTracking().AnyAsync(t => t.Id == id && t.Status == TenantStatus.Active, cancellationToken);
+
+    public async Task<IReadOnlyList<(TenantId Id, TenantCode Code)>> ListActiveAsync(CancellationToken cancellationToken)
+    {
+        var rows = await db.Tenants.AsNoTracking()
+            .Where(t => t.Status == TenantStatus.Active)
+            .OrderBy(t => t.Code)
+            .Select(t => new { t.Id, t.Code })
+            .ToListAsync(cancellationToken);
+        return rows.Select(r => (r.Id, r.Code)).ToList();
+    }
 }

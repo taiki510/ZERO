@@ -58,6 +58,14 @@ public interface IUnitOfWork
     /// <paramref name="work"/> が例外を出したら、新しいトランザクションも取り消して例外を出し直す。
     /// </summary>
     Task RunInNewTransactionAsync(Func<DbConnection, DbTransaction, CancellationToken, Task> work, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 開いているトランザクションに、いまの医療機関（未設定なら空）を、トランザクション限りの設定でもう一度渡す
+    /// （ログインの入口で、医療機関コードが当たらなかったときにも、当たったときと同じ文を同じ順に送るため。#146、
+    /// docs/specs/authentication.md 12.7節の2）。値はいまの医療機関から決め、引数では受け取らない（zero.tenant_id を書くのは Kernel だけ）。
+    /// 開いていなければ <see cref="InvalidOperationException"/>。
+    /// </summary>
+    Task ApplyTenantAgainAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -255,6 +263,16 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
         }
 
         await CommitAsync(cancellationToken);
+    }
+
+    public async Task ApplyTenantAgainAsync(CancellationToken cancellationToken)
+    {
+        if (_transaction is null)
+        {
+            throw NotActive();
+        }
+
+        await ReapplyTenantAsync(cancellationToken);
     }
 
     /// <summary>この要求の範囲の DbContext を、作業の単位のトランザクションにつなぐ（開いていれば今すぐ、後で開けばそのとき）。</summary>

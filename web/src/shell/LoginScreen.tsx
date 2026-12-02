@@ -1,14 +1,8 @@
 // ログイン画面（NFR-001・NFR-002 の画面側、#93・#83）。認証の処理そのものはサーバー（#83）。
 // 入力は医療機関コード・利用者ID・パスワード・ワンタイムコード（認証アプリの6桁）。
 import { useRef, useState, type FormEvent } from 'react'
-import { login, PasswordChangeRequiredError, UnauthorizedError, type PendingUser, type Session } from '../auth/session'
-
-/**
- * ログインに失敗したときの知らせ。利用者IDがないのか、パスワードが違うのかを分けて出さない
- * （利用者IDの有無を外から探れないようにするため）。
- */
-export const loginFailedMessage = 'ログインできませんでした。入力した内容を確かめてください。'
-export const loginUnavailableMessage = 'ログインできませんでした。時間をおいてもう一度試してください。'
+import { login, PasswordChangeRequiredError, type PendingUser, type Session } from '../auth/session'
+import { loginErrorMessage } from './loginMessages'
 
 type Props = {
   onLoggedIn: (session: Session) => void
@@ -48,7 +42,7 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
         onPasswordChangeRequired(e.user)
         return
       }
-      setError(e instanceof UnauthorizedError ? loginFailedMessage : loginUnavailableMessage)
+      setError(loginErrorMessage(e))
       inFlight.current = false
       setSubmitting(false)
     }

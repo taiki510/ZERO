@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using System.Text.Json;
 using Zero.Kernel.Http;
 
 namespace Zero.Modules.Access;
@@ -57,8 +59,10 @@ internal static class AuthEndpoints
         // 付け忘れを防ぐ。セキュリティレビュー R-1）。GET 以外のすべてのエンドポイントに付いていることは試験（AuthDesignTests）が列挙で確かめる。
         var auth = api.MapGroup("/auth");
         auth.MapGet("/session", GetSession).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);
-        // 認証なしの入口なので、同時に処理する数に上限をかける（#147。超えた要求は照合にもDBにも進まず 429）。
-        auth.MapPost("/login", LoginAsync).AllowAnonymous().RequireRateLimiting(AnonymousEntranceLimits.LoginPolicy)
+        // 認証なしの入口なので、回数と同時実行数に上限をかける（#146・#147。authentication.md 12.3節）。エンドポイントの方針は
+        // 接続元ごとの制限（L1）の1つだけで、認証・偽造リクエスト対策・本文の読み取りより前に断る。（医療機関コード、ログインID）ごとの
+        // 制限（L2）と照合の同時実行数の上限は、ハンドラーの中で取る。超えた要求は照合にもDBにも記録にも進まず 429。
+        auth.MapPost("/login", LoginAsync).AllowAnonymous().RequireLoginSourceLimit(api.ServiceProvider)
             .WithMetadata(new LoginEntranceMetadata(), DoesNotExtendSessionMetadata.Instance);
         auth.MapPost("/logout", LogoutAsync).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);
         auth.MapPost("/lock", LockAsync).RequireAuthorization(SessionPolicy).WithMetadata(DoesNotExtendSessionMetadata.Instance);
@@ -70,6 +74,9 @@ internal static class AuthEndpoints
         auth.MapPut("/second-factor/{userId}", EnrolSecondFactorAsync).RequireAuthorization(AdminPolicy);
         auth.MapDelete("/second-factor/{userId}", RemoveSecondFactorAsync).RequireAuthorization(AdminPolicy);
         api.MapPost("/admin/users/{userId}/password-reset", ResetPasswordAsync).RequireAuthorization(AdminPolicy);
+
+        // パスワードを変えずに、失敗のロックだけを解く（#146、authentication.md 12.6節）。
+        api.MapPost("/admin/users/{userId}/unlock", UnlockAsync).RequireAuthorization(AdminPolicy);
     }
 
     /// <summary>GET・HEAD・OPTIONS 以外の要求で、偽造リクエスト対策のトークンを確かめる（まとまりに付ける既定の確かめ）。</summary>
@@ -148,7 +155,65 @@ internal static class AuthEndpoints
 
     private static IResult LoginFailed() => Results.Problem(title: "ログインできませんでした", statusCode: StatusCodes.Status401Unauthorized);
 
-    private static async Task<IResult> LoginAsync(LoginRequest body, HttpContext context, AuthService auth, TimeProvider clock, CancellationToken cancellationToken)
+    /// <summary>
+    /// ログインの入口（authentication.md 7.2節・12.3節）。ここに来た要求は、接続元ごとの制限（L1）と偽造リクエスト対策を通っている。
+    /// 本文を 4 KiB まで読み、（医療機関コード、ログインID）ごとの制限（L2）、照合の同時実行数の上限の順に掛けてから照合する。
+    /// ハンドラーが返す応答（200・401・403・503）は、入ってから最低応答時間が過ぎるまで返さない（12.7節の3）。待つ間は DB の接続も照合の枠も持たない。
+    /// ハンドラーの中で断る 429 には最低応答時間を掛けない（安く断るため）。
+    /// </summary>
+    private static async Task<IResult> LoginAsync(HttpContext context, AuthService auth, LoginIdLimiter perLoginId, LoginVerificationGate gate,
+        FamiliarSources familiar, IOptions<LoginProtectionOptions> protection, RateLimitRejectionLog rejections, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        // 実時間（DI の時計は試験で止まっている。止まった時計で待つと終わらない）。
+        var started = TimeProvider.System.GetTimestamp();
+        var body = await ReadLoginBodyAsync(context.Request, cancellationToken);
+        if (body.Problem is { } problem)
+        {
+            return problem;
+        }
+
+        var request = body.Value!;
+        var source = SourceKey.From(context.Connection.RemoteIpAddress);
+        var key = LoginKey.From(request.TenantCode, request.UserId);
+        if (!perLoginId.TryAcquire(key, source))
+        {
+            rejections.Count("zero.login.login-id");
+            return TooManyRequests.Result(perLoginId.RetryAfter);
+        }
+
+        using var lease = await gate.AcquireAsync(cancellationToken);
+        if (!lease.IsAcquired)
+        {
+            rejections.Count("zero.login.verification");
+            return TooManyRequests.Result(TooManyRequests.ConcurrencyRetryAfter);
+        }
+
+        try
+        {
+            var outcome = await VerifyAsync(context, auth, request, source, cancellationToken);
+            if (outcome is not LoginOutcome.Succeeded success)
+            {
+                return LoginFailed();
+            }
+
+            familiar.Remember(key, source, success.SucceededAt);
+            await SignInAsync(context, success, clock);
+            return SessionReply(context.User);
+        }
+        finally
+        {
+            // 照合の枠を返してから（finally。どこで終わっても返す）、最低応答時間まで待つ（12.3節の14・15）。
+            lease.Dispose();
+            var remaining = protection.Value.MinimumResponse - TimeProvider.System.GetElapsedTime(started);
+            if (remaining > TimeSpan.Zero)
+            {
+                await Task.Delay(remaining, TimeProvider.System, CancellationToken.None);
+            }
+        }
+    }
+
+    /// <summary>前のセッションを終え（7.2節の(1)。枠を取った後）、照合する。</summary>
+    private static async Task<LoginOutcome> VerifyAsync(HttpContext context, AuthService auth, LoginRequest body, SourceKey source, CancellationToken cancellationToken)
     {
         var address = context.Connection.RemoteIpAddress?.ToString();
 
@@ -167,12 +232,11 @@ internal static class AuthEndpoints
             context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
         }
 
-        var outcome = await auth.LoginAsync(body.TenantCode, body.UserId, body.Password, body.SecondFactorCode, address, cancellationToken);
-        if (outcome is not LoginOutcome.Succeeded success)
-        {
-            return LoginFailed();
-        }
+        return await auth.LoginAsync(body.TenantCode, body.UserId, body.Password, body.SecondFactorCode, source, address, cancellationToken);
+    }
 
+    private static async Task SignInAsync(HttpContext context, LoginOutcome.Succeeded success, TimeProvider clock)
+    {
         var now = clock.GetUtcNow();
         var principal = SessionClaims.ForCookie(success.Tenant, success.TenantCode, success.Session, success.User);
         await context.SignInAsync(SessionClaims.Scheme, principal, new AuthenticationProperties
@@ -186,7 +250,45 @@ internal static class AuthEndpoints
         var state = success.Kind == SessionKind.Full ? SessionState.Active : SessionState.PasswordChangeRequired;
         context.User = AccessMiddleware.WithState(principal, new ValidatedSession(state, success.LoginId, success.DisplayName, success.Staff, success.Roles, success.IdleLockAfter));
         IssueRequestToken(context);
-        return SessionReply(context.User);
+    }
+
+    private static readonly JsonSerializerOptions LoginJson = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// ログインの本文を読む（authentication.md 12.3節の6）。4 KiB を超えたら 413（大きな本文で解析に時間を使わせない）、
+    /// JSON として読めなければ 400。
+    /// </summary>
+    private static async Task<(LoginRequest? Value, IResult? Problem)> ReadLoginBodyAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (request.ContentLength > LoginProtection.MaxBodyBytes)
+        {
+            return (null, Results.Problem(title: "要求の本文が大きすぎます", statusCode: StatusCodes.Status413PayloadTooLarge));
+        }
+
+        var buffer = new byte[LoginProtection.MaxBodyBytes + 1];
+        var length = 0;
+        int read;
+        while (length < buffer.Length && (read = await request.Body.ReadAsync(buffer.AsMemory(length), cancellationToken)) > 0)
+        {
+            length += read;
+        }
+
+        if (length > LoginProtection.MaxBodyBytes)
+        {
+            return (null, Results.Problem(title: "要求の本文が大きすぎます", statusCode: StatusCodes.Status413PayloadTooLarge));
+        }
+
+        try
+        {
+            var value = JsonSerializer.Deserialize<LoginRequest>(buffer.AsSpan(0, length), LoginJson);
+            return value is null
+                ? (null, Results.Problem(title: "要求の本文を読めません", statusCode: StatusCodes.Status400BadRequest))
+                : (value, null);
+        }
+        catch (JsonException)
+        {
+            return (null, Results.Problem(title: "要求の本文を読めません", statusCode: StatusCodes.Status400BadRequest));
+        }
     }
 
     private static async Task<IResult> LogoutAsync(HttpContext context, AuthService auth, CancellationToken cancellationToken)
@@ -210,7 +312,8 @@ internal static class AuthEndpoints
     private static async Task<IResult> ChangePasswordAsync(ChangePasswordRequest body, HttpContext context, AuthService auth, CancellationToken cancellationToken)
     {
         var current = SessionClaims.Read(context.User)!.Value;
-        var (result, reason) = await auth.ChangePasswordAsync(current.Session, current.User, body.CurrentPassword, body.NewPassword, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        var (result, reason) = await auth.ChangePasswordAsync(current.Session, current.User, body.CurrentPassword, body.NewPassword,
+            SourceKey.From(context.Connection.RemoteIpAddress), context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
         return result switch
         {
             AuthService.ChangePasswordResult.Changed => Results.NoContent(),
@@ -245,6 +348,34 @@ internal static class AuthEndpoints
             // 仮の値は、本人の2つ目の要素と合わせたときだけ、新しいパスワードを決めるためのセッションになる（authentication.md 7.4節）。
             _ => Results.Ok(new { resetCode = reset.Value.Code, expiresAt = reset.Value.ExpiresAt }),
         };
+    }
+
+    /// <summary>
+    /// 管理者のロック解除（authentication.md 12.6節）。本文なし、成功は 204（ロックされていなくても 204）。対象が見えなければ 404。
+    /// 解いた利用者の、30日以内に成功した接続元を L2 のなじみの接続元の記憶に入れ直す（再起動の後などで記憶が欠けていても、
+    /// なじみの端末から L2 に止められずに入れるように）。メモリ上の L1・L2 の枠は空にしない。
+    /// </summary>
+    private static async Task<IResult> UnlockAsync(string userId, HttpContext context, AuthService auth, FamiliarSources familiar, CancellationToken cancellationToken)
+    {
+        if (!LoginId.TryParse(userId, out var target))
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["userId"] = ["利用者IDの形式が正しくありません。"] });
+        }
+
+        var current = SessionClaims.Read(context.User)!.Value;
+        var result = await auth.UnlockAsync(current.User, target, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        if (result.Outcome != AdminCredentialOutcome.Done)
+        {
+            return NotFoundResults.NotFound();
+        }
+
+        var key = LoginKey.Of(Zero.Modules.Tenancy.TenantCode.Parse(current.TenantCode), target);
+        foreach (var (source, lastSuccessAt) in result.Value)
+        {
+            familiar.Remember(key, source, lastSuccessAt);
+        }
+
+        return Results.NoContent();
     }
 
     /// <summary>同じ管理者が、同じ利用者のパスワードの再設定と2つ目の要素の登録の両方を行おうとした（なりすましの防止）。</summary>
