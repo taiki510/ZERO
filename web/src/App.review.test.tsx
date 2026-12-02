@@ -125,12 +125,20 @@ describe('#83 NFR-012 入力が続く間はサーバーのセッションを失�
     })
   }
 
+  // 画面が出た直後は、操作の監視を始める処理（React の副作用）がまだ終わっていないことがある。
+  // 負荷が高いと、最初のキー入力が監視の開始より先に来て取りこぼされ、時刻の判断がずれて落ちた（#128）。
+  // 副作用を終えさせてから入力する。
+  async function renderActive() {
+    render(<App />)
+    await screen.findByRole('region', { name: '開いている患者' })
+    await act(async () => {})
+  }
+
   const activityCalls = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && c.url === '/api/auth/activity')
 
   it('キー入力があるとトークンを付けて操作を知らせ、続く入力では間隔（自動ロックの5分の1、60秒まで）を空ける', async () => {
     const calls = stubActive()
-    render(<App />)
-    await screen.findByRole('region', { name: '開いている患者' })
+    await renderActive()
 
     await act(async () => {
       fireEvent.keyDown(window, { key: 'a' })
@@ -150,8 +158,7 @@ describe('#83 NFR-012 入力が続く間はサーバーのセッションを失�
 
   it('入力を続けている限り、自動ロックの時間を過ぎても画面はロックせず、その間サーバーに知らせ続ける', async () => {
     const calls = stubActive()
-    render(<App />)
-    await screen.findByRole('region', { name: '開いている患者' })
+    await renderActive()
 
     for (let i = 0; i < 12; i++) {
       await act(async () => {
@@ -166,8 +173,7 @@ describe('#83 NFR-012 入力が続く間はサーバーのセッションを失�
 
   it('知らせたときにサーバーが失効と答えたら（401）、ログイン画面にする', async () => {
     stubActive(() => new Response('', { status: 401 }))
-    render(<App />)
-    await screen.findByRole('region', { name: '開いている患者' })
+    await renderActive()
 
     await act(async () => {
       fireEvent.keyDown(window, { key: 'a' })
@@ -179,8 +185,7 @@ describe('#83 NFR-012 入力が続く間はサーバーのセッションを失�
 
   it('自動ロックの時間を過ぎた後の最初の操作ではロックし、サーバーに操作を知らせない（ロックの確認で期限を延ばさない）', async () => {
     const calls = stubActive()
-    render(<App />)
-    await screen.findByRole('region', { name: '開いている患者' })
+    await renderActive()
 
     vi.setSystemTime(Date.now() + session.idleTimeoutSeconds * 1000 + 1000)
     act(() => {
