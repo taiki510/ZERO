@@ -51,6 +51,9 @@ EOF
 #   $F/git-race があれば、最初の push の直前に、その中のコマンドを動かす（main を最新にしてから送るまでの間に、
 #   オーナーが「停止」を送った、のまね。#169）
 #   $F/git-push-fail があれば、push が失敗する（送り直しても届かない、のまね）
+#   $F/git-push-lost があれば、最初の push は origin に届くが、失敗と返す（応答の前に接続が切れた、のまね）
+#   $F/git-after-pull があれば、次に pull が成功した後に、その中のコマンドを動かす（記録をやり直すまでの間に、
+#   残ったプロセスが手元の main にコミットを足した、のまね）
 #   $F/git-log には、呼ばれた git の引数を1行ずつ書く（設定が変わった周に git の操作をしないことの確かめ）
 cat >"$T/bin/git" <<'EOF'
 #!/usr/bin/env bash
@@ -63,6 +66,16 @@ if [[ " $* " == *" push "* ]]; then
   if [[ -f "$ZT_FAKE_DIR/git-race" ]]; then
     race="$ZT_FAKE_DIR/git-race.run"; mv "$ZT_FAKE_DIR/git-race" "$race"; bash "$race" >/dev/null 2>&1; rm -f "$race"
   fi
+  if [[ -f "$ZT_FAKE_DIR/git-push-lost" ]]; then
+    rm -f "$ZT_FAKE_DIR/git-push-lost"; "$ZT_REAL_GIT" "$@" >/dev/null 2>&1; exit 1
+  fi
+fi
+if [[ -f "$ZT_FAKE_DIR/git-after-pull" && " $* " == *" pull "* ]]; then
+  "$ZT_REAL_GIT" "$@"; rc=$?
+  if (( rc == 0 )); then
+    hook="$ZT_FAKE_DIR/git-after-pull.run"; mv "$ZT_FAKE_DIR/git-after-pull" "$hook"; bash "$hook" >/dev/null 2>&1; rm -f "$hook"
+  fi
+  exit "$rc"
 fi
 if [[ -f "$ZT_FAKE_DIR/git-mutate" && " $* " == *" diff "*" --cached "* ]]; then
   "$ZT_REAL_GIT" "$@"; rc=$?
@@ -905,7 +918,7 @@ touch "$F/git-offline"
 EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
 rm -f "$F/git-offline"
 check "ずれていて origin にも届かなければ、手元の運転設定で判断せず、claude を一度も呼ばない" '[[ ! -s "$F/calls.log" ]] && grep -q "運転設定を確かめられないため、Claude を起動しません" "$F/loop.log" && ! grep -q "運転設定が「停止」のため" "$F/loop.log"'
-check "少し待って確かめ直す（${ELAPSED}秒）。続けば起動できない状態として知らせる" 'grep -q "少し待って確かめ直します" "$F/loop.log" && (( ELAPSED >= 2 )) && grep -q "main を最新にできず" "$F"/issue-*.body'
+check "少し待って確かめ直す（${ELAPSED}秒）。続けば起動できない状態として知らせる" 'grep -q "少し待って確かめ直します" "$F/loop.log" && (( ELAPSED >= 2 )) && grep -q "運転設定を確かめられない" "$F"/issue-*.body'
 "$real_git" -C "$R" fetch -q origin
 "$real_git" -C "$R" reset -q --hard origin/main
 send_resume
@@ -918,6 +931,65 @@ rm -f "$F/git-offline"
 check "origin に届かなければ、手元の運転設定で判断せず、claude を一度も呼ばない" '[[ ! -s "$F/calls.log" ]] && grep -q "運転設定を確かめられないため、Claude を起動しません" "$F/loop.log"'
 run_loop 1
 check "届くようになれば、次の周で確かめ直して起動する" '[[ $(count pm) == 1 ]] && [[ ! -e "$st/pm-loop-stall-since" ]]'
+
+
+# 17-5 送る直前に、ほかのプロセスが追跡中の別のファイルを書き換えた（origin も進んで送れない）。記録の取り消しで
+# その変更を消さず（reset --hard にしない）、人が直す扱いにする
+cat >"$F/git-race" <<EOF
+echo "記録の途中の書き換え" >>"$R/docs/vision/README.md"
+"$real_git" -C "$T/seed" pull -q --ff-only origin main
+sed -i 's/^- 運転：.*/- 運転：稼働中（送信と重なった書き換え）/' "$T/seed/docs/status/STATUS.md"
+"$real_git" -C "$T/seed" -c user.name=test -c user.email=test@example.invalid commit -qam "送信と重なった更新"
+"$real_git" -C "$T/seed" push -q origin HEAD:main
+EOF
+rows_before="$(rows main)"
+head_before="$("$real_git" -C "$R" rev-parse HEAD)"
+run_loop 1
+check "記録を取り消しても、送る直前に書き換えられた追跡中のほかのファイルの変更は残す" '[[ ! -e "$F/git-race" ]] && [[ $(count pm) == 1 ]] && grep -q "記録の途中の書き換え" "$R/docs/vision/README.md" && "$real_git" -C "$R" status --porcelain | grep -q "docs/vision/README.md"'
+check "その場合は記録をやり直さず、人が直す扱いにし、記録のコミットも残さない" 'grep -q "人が直してください" "$F/loop.log" && ! grep -q "最新にしてからやり直します" "$F/loop.log" && ! grep -q "に記録しました" "$F/loop.log" && [[ $(rows main) == "$rows_before" ]] && [[ "$("$real_git" -C "$R" rev-parse HEAD)" == "$head_before" ]]'
+"$real_git" -C "$R" checkout -q -- docs/vision/README.md
+"$real_git" -C "$R" pull -q --ff-only origin main
+reset_alert
+
+# 17-6 push は origin に届いたが、手元では失敗と返った。やり直しで同じ記録の行を重ねない
+touch "$F/git-push-lost"
+rows_before="$(rows main)"
+run_loop 1
+check "送った記録が origin に届いていたら、やり直しで同じ行を足さずに終える" '[[ ! -e "$F/git-push-lost" ]] && [[ $(count pm) == 1 ]] && grep -q "最新にしてからやり直します" "$F/loop.log" && grep -q "前の送信で origin に届いていた" "$F/loop.log" && [[ $(rows main) == $(( rows_before + 1 )) ]] && in_sync'
+reset_alert
+
+# 17-7 記録をやり直すまでの間に、残ったプロセスが手元の main にコミットを足した。それを記録と一緒に送らない
+cat >"$F/git-race" <<EOF
+"$real_git" -C "$T/seed" pull -q --ff-only origin main
+sed -i 's/^- 運転：.*/- 運転：稼働中（送信と重なった書き換え2）/' "$T/seed/docs/status/STATUS.md"
+"$real_git" -C "$T/seed" -c user.name=test -c user.email=test@example.invalid commit -qam "送信と重なった更新2"
+"$real_git" -C "$T/seed" push -q origin HEAD:main
+cat >"$F/git-after-pull" <<'EOF2'
+echo "残ったプロセスの変更" >>"$R/docs/vision/README.md"
+"$real_git" -C "$R" -c user.name=test -c user.email=test@example.invalid commit -qam "残ったプロセスのコミット"
+EOF2
+EOF
+rows_before="$(rows main)"
+run_loop 1
+check "やり直す前に未プッシュのコミットがあれば、記録も送らず、そのコミットを origin に送らない" '[[ ! -e "$F/git-race" && ! -e "$F/git-after-pull" ]] && [[ $(count pm) == 1 ]] && grep -q "最新にしてからやり直します" "$F/loop.log" && grep -q "未プッシュのコミットがあるため（巻き込んで送らないため）、" "$F/loop.log" && ! "$real_git" -C "$T/origin.git" log --format=%s main | grep -q "残ったプロセスのコミット" && [[ $(rows main) == "$rows_before" ]]'
+rm -f "$F/git-race" "$F/git-after-pull"
+"$real_git" -C "$R" fetch -q origin
+"$real_git" -C "$R" reset -q --hard origin/main
+reset_alert
+
+# 17-8 運転設定の行（「- 運転：」）が見つからない。稼働中とみなして起動せず、運転設定を確かめられないとして待つ
+G -C "$T/seed" pull -q --ff-only origin main
+sed -i 's/^- 運転：/- 運転 ：/' "$T/seed/docs/status/STATUS.md"
+G -C "$T/seed" commit -qam "運転設定の行の書き方が崩れた"
+G -C "$T/seed" push -q origin HEAD:main
+run_loop 1
+check "運転設定の行が見つからなければ、claude を一度も呼ばず、少し待って確かめ直す" '[[ ! -s "$F/calls.log" ]] && grep -q "運転設定の行（「- 運転：」）が見つからないため、Claude を起動しません" "$F/loop.log" && grep -q "少し待って確かめ直します" "$F/loop.log"'
+G -C "$T/seed" pull -q --ff-only origin main
+sed -i 's/^- 運転 ：/- 運転：/' "$T/seed/docs/status/STATUS.md"
+G -C "$T/seed" commit -qam "運転設定の行を直す"
+G -C "$T/seed" push -q origin HEAD:main
+run_loop 1
+check "行が直れば、次の周で起動する" '[[ $(count pm) == 1 ]]'
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"

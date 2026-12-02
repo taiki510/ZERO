@@ -7,7 +7,7 @@
 #   成功したが、PMが「今は進められる作業がない」とした → ZERO_LOOP_IDLE_WAIT_SEC 待つ
 #   運転設定が「停止」 → Claude を起動せず、ZERO_LOOP_STOPPED_WAIT_SEC 待つ
 #   監視役の緊急停止（audit-stop の Issue。ADR-0017） → Claude を起動せず、ZERO_LOOP_STOPPED_WAIT_SEC 待つ
-#   main を最新にできず、運転設定を確かめられない（#169） → Claude を起動せず、ZERO_LOOP_UNKNOWN_WAIT_SEC 待つ
+#   運転設定を確かめられない（main を最新にできない、運転設定の行がない。#169） → Claude を起動せず、ZERO_LOOP_UNKNOWN_WAIT_SEC 待つ
 #   使用量が「区切る」 → 上限を超えた枠のリセット時刻＋ZERO_LOOP_RESET_MARGIN_SEC まで待つ
 #   使用量が「測れない」 → ZERO_LOOP_UNKNOWN_WAIT_SEC 待つ
 #   前のサイクルが動いている → ZERO_LOOP_BUSY_WAIT_SEC 待つ
@@ -40,8 +40,7 @@
 # このスクリプトの変更は次の周から効く）。そうでないときは、起動し直さずに今の版のまま続ける。
 #
 # サイクルを起動できない状態（上の「人が直す」状態、失敗、使用量を測れない、前のサイクルが動いている、
-# main を最新にできない）が
-# ZERO_LOOP_ALERT_AFTER_SEC 続いたら、GitHub に判断待ち（owner-decision）の Issue を1件だけ作って
+# 運転設定を確かめられない）が ZERO_LOOP_ALERT_AFTER_SEC 続いたら、GitHub に判断待ち（owner-decision）の Issue を1件だけ作って
 # オーナーに知らせる。サイクルが成功したら、その Issue を閉じる。運転設定の「停止」と、使用量で区切って
 # リセットを待っている間は、起動できない状態に数えない（意図した待ちのため）。
 #
@@ -444,7 +443,7 @@ while true; do
     16)
       # 手元の古い運転設定では判断しない（#169）。ネットワークの一時の不調なら、待って確かめ直せば進む
       wait=$unknown_wait
-      log "main を最新にできず、運転設定を確かめられなかったため、少し待って確かめ直します。" ;;
+      log "運転設定を確かめられなかったため（main を最新にできないか、運転設定の行がない）、少し待って確かめ直します。" ;;
     *)
       fails=$(( fails + 1 ))
       wait=$fail_wait
@@ -472,7 +471,7 @@ while true; do
         case "$rc" in
           13) stall_reason="使用量を測れない（Claude Code の更新で使用量の行の形が変わった可能性がある。ADR-0011）" ;;
           14) stall_reason="前のサイクルが動いている（ロック ${state_dir}/pm-cycle.lock）" ;;
-          16) stall_reason="main を最新にできず、運転設定を確かめられない（origin に届かないか、手元の main が origin とずれている。#169）" ;;
+          16) stall_reason="運転設定を確かめられない（main を最新にできない（origin に届かないか、手元の main が origin とずれている）か、docs/status/STATUS.md に運転設定の行がない。#169）" ;;
           124|137) stall_reason="サイクル全体の時間の上限（${cycle_timeout}）を超えた" ;;
           *) stall_reason="サイクルが失敗した（終了コード ${rc}、${fails}回続けて。ログイン切れなど）" ;;
         esac
