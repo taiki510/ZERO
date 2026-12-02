@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Windows 端末上の Linux 仮想マシン（Ubuntu Server 24.04）に、開発とエージェントの実行に要る道具を入れる（ADR-0010、docs/process/host-setup.md）。
-# 入れるもの：Docker Engine、GitHub CLI、.NET 10 SDK、Node.js 26、Claude Code。時刻帯を日本時間にする。
+# 入れるもの：Docker Engine、GitHub CLI、.NET 10 SDK、Node.js 26、画面の確かめ用のブラウザ（コンテナのイメージ）、Claude Code。時刻帯を日本時間にする。
 # 何度実行してもよい（入っているものは飛ばす）。
 #
 # 使い方：エージェントを動かすユーザー（zero）で実行する。途中で sudo のパスワードを聞かれる。
@@ -85,6 +85,18 @@ fi
 # node が動かないとき（共有ライブラリの不足など）に、ここで止める。echo の引数の中のコマンドの失敗では set -e が効かないため、いったん変数に入れる。
 node_version="$(node --version)"
 echo "Node.js：${node_version}"
+
+step "画面の確かめ用のブラウザ（Playwright の公式イメージ。#165。sudo は要らない）"
+# Chromium と、それが要る共有ライブラリ・日本語のフォントはイメージに入っているので、仮想マシンには何も入れない。
+# 参照（タグとダイジェスト）は deploy/compose.yaml の browser のものをそのまま使う。docker グループに入る前（初回）は飛ばす。
+browser_image="$(sed -n 's#^[[:space:]]*image:[[:space:]]*\(mcr\.microsoft\.com/playwright:[^[:space:]]*@sha256:[0-9a-f]\{64\}\)[[:space:]]*$#\1#p' "$repo_dir/deploy/compose.yaml" | head -1)"
+if [[ -z "$browser_image" ]]; then
+  echo "deploy/compose.yaml にブラウザのイメージがありません（飛ばします）"
+elif docker info >/dev/null 2>&1; then
+  docker pull -q "$browser_image"
+else
+  echo "docker をまだ使えません。ログインし直した後に、もう一度このスクリプトを実行すると取ってきます（初回の scripts/dev-app.sh browse・e2e でも取ってきます）"
+fi
 
 step "Claude Code（公式のインストーラーで）"
 if ! command -v claude >/dev/null 2>&1 && [[ ! -x "$HOME/.local/bin/claude" ]]; then

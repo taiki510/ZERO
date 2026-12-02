@@ -14,6 +14,10 @@
 #   destroy  コンテナ・DBの中身・この作業コピー用にビルドしたイメージを消す
 #   name     この作業コピーの compose のプロジェクト名を出す
 #   config   重ね合わせた後の compose の構成を JSON で出す（docker compose config。試験と確かめ用）
+#   browse <手順のファイル> [--size 幅x高さ]
+#            画面を出さないブラウザでアプリを開き、手順のとおりに操作・撮影する（#165。使い方は .claude/skills/browser/SKILL.md）。
+#            撮影した画像の場所を出す（リポジトリの外。ZERO_SCREENS_ROOT で変えられる）
+#   e2e [引数]  ブラウザの通し試験（web/e2e/*.e2e.ts）を流す。引数は playwright test にそのまま渡す
 #
 # 作業コピーの分け方：compose のプロジェクト名を、作業コピーの絶対パスから決める（zero-wt-<フォルダ名>-<パスのSHA-256の先頭8桁>）。
 # コンテナ・ネットワーク・DBのボリューム・イメージの名前はプロジェクト名で分かれる。アプリのポートは、ホストの 127.0.0.1 の空いている
@@ -112,6 +116,79 @@ cmd_up() {
   print_info "$url"
 }
 
+# ---- 画面の確かめ用のブラウザ（#165） ----
+# ブラウザは deploy/compose.yaml の browser（Playwright の公式イメージ）で、このプロジェクトの中で動かす。
+# つながるのは外への出口のないネットワーク（browser-only）だけで、開けるのはこの作業コピーのアプリだけ（コンテナの中の 127.0.0.1:8080 から app:8080 へ中継する）。
+
+browser_image_version() {
+  # compose.yaml の browser のイメージの版（mcr.microsoft.com/playwright:v<版>-<土台>@sha256:…）。
+  sed -n 's#^[[:space:]]*image:[[:space:]]*mcr\.microsoft\.com/playwright:v\([0-9][0-9.]*\)-[a-z]*@sha256:[0-9a-f]\{64\}[[:space:]]*$#\1#p' \
+    "$root/deploy/compose.yaml" | head -1
+}
+
+check_browser_ready() {
+  local image_version installed
+  image_version="$(browser_image_version)"
+  [[ -n "$image_version" ]] || die "deploy/compose.yaml の browser のイメージ（ダイジェスト付き）が読めません"
+  [[ -f "$root/web/node_modules/@playwright/test/package.json" ]] \
+    || die "web の依存部品が入っていません（cd web && npm ci）"
+  installed="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$root/web/node_modules/@playwright/test/package.json" | head -1)"
+  [[ "$installed" == "$image_version" ]] \
+    || die "@playwright/test の版（web/node_modules: $installed）とブラウザのイメージの版（deploy/compose.yaml: $image_version）が違います。cd web && npm ci で入れ直すか、両方をそろえてください"
+  app_url >/dev/null || die "起動していません（scripts/dev-app.sh up）"
+}
+
+screens_dir() {
+  # 撮影の置き場。リポジトリの外（既定は ${TMPDIR:-/tmp}/zero-screens/<プロジェクト名>/<日時>）。本人だけが読める。
+  local base dir
+  base="${ZERO_SCREENS_ROOT:-${TMPDIR:-/tmp}/zero-screens}"
+  case "$base" in /*) ;; *) die "ZERO_SCREENS_ROOT は絶対パスで指定してください: $base" ;; esac
+  case "$base/" in "$root/"*) die "撮影の置き場をリポジトリの中にしません: $base" ;; esac
+  dir="$base/$project/$(date +%Y%m%d-%H%M%S)-$$"
+  (umask 077 && mkdir -p "$dir")
+  printf '%s\n' "$dir"
+}
+
+browser_run() { # $1 = 撮影の置き場、残り = run に渡す引数（-v など）と、コンテナの中で動かすコマンド
+  local out="$1"; shift
+  compose --profile browser run --rm --no-deps -T \
+    --user "$(id -u):$(id -g)" \
+    -v "$out:/out" -e "ZERO_SCREENS_HOST_DIR=$out" \
+    "$@"
+}
+
+cmd_browse() {
+  local task="${1:-}" size="1280x800"
+  [[ -n "$task" ]] || die "手順のファイルを指定してください（scripts/dev-app.sh browse <ファイル> [--size 幅x高さ]）"
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --size) size="${2:-}"; shift 2 || die "--size の値がありません" ;;
+      *) die "知らない引数です: $1" ;;
+    esac
+  done
+  [[ "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || die "画面の大きさは <幅>x<高さ>（例 1280x800、390x844）で指定します: $size"
+  [[ -f "$task" && -r "$task" ]] || die "手順のファイルが読めません: $task"
+  local ext="${task##*.}"
+  case "$ext" in ts|mts|mjs|js) ;; *) die "手順のファイルは .ts・.mts・.mjs・.js のどれかにしてください: $task" ;; esac
+  local abs
+  abs="$(cd "$(dirname "$task")" && pwd -P)/$(basename "$task")"
+  check_browser_ready
+  local out
+  out="$(screens_dir)"
+  printf 'dev-app: ブラウザで開きます（%s の画面の大きさ。撮影の置き場：%s）\n' "$size" "$out"
+  # 手順のファイルだけを読み取り専用で渡す（そのフォルダの他のファイルは見せない）。
+  browser_run "$out" -v "$abs:/task/task.$ext:ro" browser node /web/e2e/browse.ts "/task/task.$ext" --size "$size"
+}
+
+cmd_e2e() {
+  check_browser_ready
+  local out
+  out="$(screens_dir)"
+  printf 'dev-app: ブラウザの通し試験を流します（失敗したときの画面と記録の置き場：%s/test-results）\n' "$out"
+  browser_run "$out" browser node /web/node_modules/@playwright/test/cli.js test "$@"
+}
+
 cmd_login() {
   local user="${1:-dev-doctor}" url jar code status
   url="$(app_url)" || die "起動していません（scripts/dev-app.sh up）"
@@ -161,8 +238,10 @@ case "${1:-}" in
   destroy) compose down --volumes --rmi local --remove-orphans ;;
   name) printf '%s\n' "$project" ;;
   config) compose config --format json ;;
+  browse) shift; cmd_browse "$@" ;;
+  e2e) shift; cmd_e2e "$@" ;;
   *)
-    sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     [[ -n "${1:-}" ]] && exit 2
     exit 0
     ;;

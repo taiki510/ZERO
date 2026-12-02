@@ -74,6 +74,10 @@ gh repo clone taiki510/ZERO ~/ZERO
 
 Docker Engine、GitHub CLI（新しい版）、.NET 10 SDK、Node.js 26、Claude Code を入れ、時刻帯を日本時間にする。数分かかる。終わったら、docker の権限を有効にするため、一度ログアウトしてログインし直す（`exit` してから入り直す）。
 
+画面の確かめ用のブラウザ（担当が画面を開いて撮影する道具と、ブラウザの通し試験。#165）は、Chromium・共有ライブラリ・日本語のフォントの入った Playwright の公式コンテナのイメージ（`deploy/compose.yaml` の `browser`）を使う。仮想マシンには何も入れないので、sudo は要らない。初回は docker の権限がまだないので取ってこないが、ログインし直した後に `setup-dev.sh` をもう一度実行するか、手順9で取ってくる（約3.6GB）。
+
+すでに動いている仮想マシンに後から足すときは、何もしなくてよい（sudo も要らない）。担当が初めて `scripts/dev-app.sh browse`・`e2e` を動かしたときに、Docker がイメージを取ってくる。先に取っておくなら、利用者 zero で `cd ~/ZERO && git pull && docker compose -f deploy/compose.yaml pull browser` を実行する。ランナー（利用者 ghrunner）は同じ Docker を使うので、別に入れなくてよい。
+
 ### 8. Claude Code にログインする
 
 無人で長く動かすため、長期間使えるトークンを作る。Team プランのログインを使い、APIキー（従量課金）は使わない。
@@ -106,7 +110,7 @@ cd ~/ZERO && (. scripts/host/load-env.sh && zero_claude claude)
 cd ~/ZERO && scripts/verify.sh --full
 ```
 
-すべて通れば、開発に要る道具とDBは動いている。
+すべて通れば、開発に要る道具とDBは動いている。`--full` は、作業コピーのアプリを架空データで起動し、ブラウザのコンテナから開く通し試験も流す（アプリは起動したまま残る。止めるのは `scripts/dev-app.sh destroy`）。
 
 ### 10. スナップショットを取る
 

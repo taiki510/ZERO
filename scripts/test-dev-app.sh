@@ -4,6 +4,9 @@
 #    共有の開発用DB（プロジェクト zero）に向かないこと、止める・消すの違い、公開先が 127.0.0.1 でなければ止まることを確かめる。
 #  - 本物の docker compose で、重ね合わせた後の構成（docker compose config。デーモンは要らない）を読み、DBのポートを出さない、
 #    アプリは 127.0.0.1 の空いているポート、ボリュームの名前がプロジェクトで分かれる、環境名が LocalCompose のまま、を確かめる。
+#  - 画面の確かめ用のブラウザ（browse・e2e、#165）：偽の docker で、作業コピーのプロジェクトの中で動かす、手順のファイルを読み取り専用で
+#    渡す、版が食い違えば動かさない、撮影の置き場をリポジトリの中にしない、を確かめる。本物の構成で、ブラウザのつながる先が外への出口のない
+#    ネットワークだけであること、@playwright/test（web/package-lock.json）とイメージの版がそろっていることを確かめる。
 # 使い方: scripts/test-dev-app.sh（docker compose と python3 が要る）
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -34,11 +37,18 @@ exit 0
 EOF
 chmod +x "$work/bin/docker" "$work/bin/curl"
 
+image_version() { # compose.yaml の browser のイメージの版
+  sed -n 's#^[[:space:]]*image:[[:space:]]*mcr\.microsoft\.com/playwright:v\([0-9][0-9.]*\)-[a-z]*@sha256:[0-9a-f]\{64\}[[:space:]]*$#\1#p' "$1/deploy/compose.yaml" | head -1
+}
+
 make_copy() {
   local d="$work/$1"
   mkdir -p "$d/scripts" "$d/deploy"
   cp "$root/scripts/dev-app.sh" "$d/scripts/"
   cp "$root/deploy/compose.yaml" "$root/deploy/compose.worktree.yaml" "$d/deploy/"
+  # ブラウザの版の確かめ用（中身は版だけ。compose.yaml のイメージと同じ版にしておく）
+  mkdir -p "$d/web/node_modules/@playwright/test"
+  printf '{\n  "name": "@playwright/test",\n  "version": "%s"\n}\n' "$(image_version "$root")" >"$d/web/node_modules/@playwright/test/package.json"
   printf '%s\n' "$d"
 }
 
@@ -129,6 +139,44 @@ st=$?
 set -e
 check "重ね合わせのファイルがなければ、docker を呼ばずに止まる（共有の構成だけで起動しない）" '[[ $st -ne 0 ]] && ! grep -q "compose" "$work/log"'
 
+echo "== 画面の確かめ用のブラウザ（browse・e2e） =="
+printf 'export default async () => {}\n' >"$work/task.ts"
+for c in "browse $work/task.ts" "browse $work/task.ts --size 390x844" "e2e" "e2e --grep NFR-012"; do
+  # shellcheck disable=SC2086 # 引数を語に分けて渡す
+  ZERO_SCREENS_ROOT="$work/screens" run_fake "$a" $c || true
+  check "$c：docker の呼び出しはすべて -p $na と2つの構成ファイル付き" 'all_calls_scoped "$a" "$na"'
+  check "$c：ブラウザのサービスを、依存を起こさず、自分の利用者で動かす" \
+    'has_call "--profile browser run --rm --no-deps -T --user $(id -u):$(id -g)"'
+  check "$c：撮影の置き場（リポジトリの外、本人だけが読める）を /out に渡す" \
+    'grep -qF -- "$work/screens/$na/" "$work/log" && [[ "$(stat -c %a "$(find "$work/screens/$na" -mindepth 1 -maxdepth 1 -type d | head -1)")" == 700 ]]'
+  rm -rf "$work/screens"
+done
+ZERO_SCREENS_ROOT="$work/screens" run_fake "$a" browse "$work/task.ts" || true
+check "browse：手順のファイルだけを読み取り専用で渡す" 'has_call "-v $work/task.ts:/task/task.ts:ro browser node /web/e2e/browse.ts /task/task.ts --size 1280x800"'
+should_stop() { # $1 = 説明、残り = dev-app.sh の引数。止まり、ブラウザを動かさないこと
+  local what="$1"; shift
+  set +e
+  ZERO_SCREENS_ROOT="${SCREENS_ROOT:-$work/screens}" run_fake "$a" "$@"
+  st=$?
+  set -e
+  check "$what" '[[ $st -ne 0 ]] && ! grep -q "browser" "$work/log"'
+}
+should_stop "browse：画面の大きさの形が違えば止まる" browse "$work/task.ts" --size 1280
+should_stop "browse：手順のファイルがなければ止まる" browse "$work/no-such.ts"
+printf 'x\n' >"$work/task.sh"
+should_stop "browse：手順のファイルが .ts・.mjs など以外なら止まる" browse "$work/task.sh"
+SCREENS_ROOT="$a/screens" should_stop "browse：撮影の置き場をリポジトリの中にしない" browse "$work/task.ts"
+SCREENS_ROOT="relative/dir" should_stop "browse：撮影の置き場が絶対パスでなければ止まる" browse "$work/task.ts"
+sed -i 's/"version": "[^"]*"/"version": "0.0.1"/' "$a/web/node_modules/@playwright/test/package.json"
+should_stop "browse：@playwright/test とブラウザのイメージの版が違えば止まる" browse "$work/task.ts"
+should_stop "e2e：@playwright/test とブラウザのイメージの版が違えば止まる" e2e
+rm -rf "$a/web/node_modules"
+should_stop "e2e：web の依存部品が入っていなければ止まる" e2e
+
+lock_version="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["packages"]["node_modules/@playwright/test"]["version"])' "$root/web/package-lock.json")"
+check "web/package-lock.json の @playwright/test（$lock_version）と、compose.yaml のブラウザのイメージの版がそろっている" \
+  '[[ -n "$lock_version" && "$lock_version" == "$(image_version "$root")" ]]'
+
 echo "== ワンタイムコード =="
 code="$("$a/scripts/dev-app.sh" code 2>/dev/null)"
 check "code：6桁の数字を出す" '[[ "$code" =~ ^[0-9]{6}$ ]]'
@@ -167,6 +215,38 @@ sys.exit(1 if errors else 0)
 EOF
 then ok "重ね合わせた構成：DBのポートなし・アプリは 127.0.0.1 の空きポート・ボリュームはプロジェクトごと・環境名 LocalCompose"
 else ng "重ね合わせた構成：DBのポートなし・アプリは 127.0.0.1 の空きポート・ボリュームはプロジェクトごと・環境名 LocalCompose"
+fi
+
+docker compose -p "$na" -f "$a/deploy/compose.yaml" -f "$a/deploy/compose.worktree.yaml" --profile app --profile browser \
+  config --format json >"$work/config-browser.json"
+if python3 -I - "$work/config-browser.json" <<'EOF'
+import json, sys
+c = json.load(open(sys.argv[1], encoding="utf-8"))
+errors = []
+b = c["services"]["browser"]
+nets = c.get("networks") or {}
+if sorted(b.get("networks") or {}) != ["browser-only"]:
+    errors.append(f"ブラウザのつながる先が browser-only だけでない: {sorted(b.get('networks') or {})}")
+if (nets.get("browser-only") or {}).get("internal") is not True:
+    errors.append("browser-only が外への出口のないネットワーク（internal）でない")
+for name, svc in c["services"].items():
+    if name not in ("app", "browser") and "browser-only" in (svc.get("networks") or {}):
+        errors.append(f"{name} が browser-only につながっている（ブラウザから届く）")
+if sorted(c["services"]["app"].get("networks") or {}) != ["browser-only", "default"]:
+    errors.append(f"アプリのつながる先が default（DB・ホストへの公開）と browser-only（ブラウザ）でない: {sorted(c['services']['app'].get('networks') or {})}")
+if b.get("ports") or b.get("network_mode"):
+    errors.append("ブラウザにポートの公開か network_mode がある")
+if b.get("privileged") or "ALL" not in (b.get("cap_drop") or []):
+    errors.append("ブラウザの権限を落としていない（cap_drop: ALL）")
+for v in b.get("volumes") or []:
+    if v.get("target") == "/web" and not v.get("read_only"):
+        errors.append("web を書き込みできる形で渡している")
+for e in errors:
+    print("  " + e)
+sys.exit(1 if errors else 0)
+EOF
+then ok "ブラウザの構成：つながるのは外への出口のない browser-only だけで、そこにはアプリだけ。権限を落とし、web は読み取り専用"
+else ng "ブラウザの構成：つながるのは外への出口のない browser-only だけで、そこにはアプリだけ。権限を落とし、web は読み取り専用"
 fi
 
 printf '\n結果：通過 %d、失敗 %d\n' "$pass" "$fail"
