@@ -131,6 +131,10 @@ describe('#83 NFR-012 入力が続く間はサーバーのセッションを失�
     const calls = stubActive()
     render(<App />)
     await screen.findByRole('region', { name: '開いている患者' })
+    // 画面が出た直後は、操作の監視を始める処理（React の副作用）がまだ終わっていないことがある。
+    // 負荷が高いと、最初のキー入力が監視の開始より先に来て取りこぼされ、「最初の入力ですぐ知らせる」の
+    // 時刻が10秒ずれて2回目が間隔に届かなかった（#128）。副作用を終えさせてから入力する。
+    await act(async () => {})
 
     await act(async () => {
       fireEvent.keyDown(window, { key: 'a' })
@@ -168,6 +172,10 @@ describe('#83 NFR-012 入力が続く間はサーバーのセッションを失�
     stubActive(() => new Response('', { status: 401 }))
     render(<App />)
     await screen.findByRole('region', { name: '開いている患者' })
+    // 画面が出た直後は、操作の監視を始める処理（React の副作用）がまだ終わっていないことがある。
+    // 負荷が高いと、最初のキー入力が監視の開始より先に来て取りこぼされ、「最初の入力ですぐ知らせる」の
+    // 時刻が10秒ずれて2回目が間隔に届かなかった（#128）。副作用を終えさせてから入力する。
+    await act(async () => {})
 
     await act(async () => {
       fireEvent.keyDown(window, { key: 'a' })
