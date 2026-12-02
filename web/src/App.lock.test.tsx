@@ -267,4 +267,46 @@ describe('#93 NFR-012 の1 自動ロックの時計（最後の操作の時刻�
     expect(screen.queryByRole('dialog', { name: '画面ロック' })).toBeNull()
     expect(screen.getByRole('region', { name: '開いている患者' })).toBeTruthy()
   })
+
+  it('端末の時計が1時間戻っても、戻った時点から自動ロックの時間（300秒）の内にロックする（#114）', async () => {
+    stubActiveSession()
+    await renderActive()
+
+    vi.setSystemTime(Date.now() - 60 * 60 * 1000)
+    // 戻った後の最初の確認（タブが見えるようになった）で基準を取り直す。
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(screen.queryByRole('dialog', { name: '画面ロック' })).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(session.idleTimeoutSeconds * 1000 + 1000)
+    })
+
+    expect(screen.getByRole('dialog', { name: '画面ロック' })).toBeTruthy()
+  })
+
+  it('窓に戻ったとき（focus）にも時間を確かめ、過ぎていればロックする（#114）', async () => {
+    stubActiveSession()
+    await renderActive()
+
+    vi.setSystemTime(Date.now() + session.idleTimeoutSeconds * 1000 + 1000)
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    expect(screen.getByRole('dialog', { name: '画面ロック' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: '開いている患者' })).toBeNull()
+  })
+
+  it('focus のとき、時間の内ならロックしない（#114）', async () => {
+    stubActiveSession()
+    await renderActive()
+
+    vi.setSystemTime(Date.now() + (session.idleTimeoutSeconds - 10) * 1000)
+    act(() => {
+      window.dispatchEvent(new Event('focus'))
+    })
+
+    expect(screen.queryByRole('dialog', { name: '画面ロック' })).toBeNull()
+  })
 })
