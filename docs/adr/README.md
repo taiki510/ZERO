@@ -24,6 +24,7 @@
 | [0016](0016-m2-module-map-and-shared-kernel.md) | M2 のモジュールの切り方、共通部品、モジュールをまたぐ参照の確かめ方 | 採用 | M2 で決定（#78） |
 | [0017](0017-independent-audit-cycle.md) | PMから独立した監視役を置く | 採用 | 2026-12-02 オーナー指示 |
 | [0018](0018-login-entrance-protection.md) | ログインの入口の守り：接続元の決め方、回数の制限、接続元を加味したロック | 採用 | #146（設計メモ `docs/specs/authentication.md` 12節） |
+| [0020](0020-agent-credential-exposure.md) | 無人のエージェントに、Claude と GitHub のトークンを読み出させない | 採用 | #149（Claude Security F5） |
 
 ## 書き方
 
