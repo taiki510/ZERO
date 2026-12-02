@@ -57,7 +57,9 @@ internal static class AuthEndpoints
         // 付け忘れを防ぐ。セキュリティレビュー R-1）。GET 以外のすべてのエンドポイントに付いていることは試験（AuthDesignTests）が列挙で確かめる。
         var auth = api.MapGroup("/auth");
         auth.MapGet("/session", GetSession).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);
-        auth.MapPost("/login", LoginAsync).AllowAnonymous().WithMetadata(new LoginEntranceMetadata(), DoesNotExtendSessionMetadata.Instance);
+        // 認証なしの入口なので、同時に処理する数に上限をかける（#147。超えた要求は照合にもDBにも進まず 429）。
+        auth.MapPost("/login", LoginAsync).AllowAnonymous().RequireRateLimiting(AnonymousEntranceLimits.LoginPolicy)
+            .WithMetadata(new LoginEntranceMetadata(), DoesNotExtendSessionMetadata.Instance);
         auth.MapPost("/logout", LogoutAsync).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);
         auth.MapPost("/lock", LockAsync).RequireAuthorization(SessionPolicy).WithMetadata(DoesNotExtendSessionMetadata.Instance);
 

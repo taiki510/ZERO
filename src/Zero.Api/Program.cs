@@ -16,7 +16,7 @@ if (await OperatorCommands.TryRunAsync(args, builder.Configuration, builder.Envi
 
 builder.Services.AddProblemDetails();
 builder.Services.AddZeroKernel(builder.Configuration);
-builder.Services.AddPlatformModule(builder.Configuration);
+builder.Services.AddPlatformModule();
 builder.Services.AddAuditModule();
 builder.Services.AddTenancyModule();
 builder.Services.AddAccessModule();
@@ -41,6 +41,9 @@ app.UseSecurityHeaders();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseRouting();
+
+// 認証なしの入口（ログイン・状態確認）の上限（#147）。セッションの確認（DB）より前に断るので、認証の前に置く。
+app.UseRateLimiter();
 
 // 認証・サーバーのセッションの確認・認可（docs/specs/authentication.md）。目印のないエンドポイントは、
 // 業務画面に進めるセッションがなければ拒む。認証なしで応答してよいものは AllowAnonymous を付け、
