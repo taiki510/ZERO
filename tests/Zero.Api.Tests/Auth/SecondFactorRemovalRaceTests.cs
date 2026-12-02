@@ -7,7 +7,7 @@ namespace Zero.Api.Tests.Auth;
 /// #148（Claude Security F7、リスクA）。2つ目の要素の解除（<c>DELETE /api/auth/second-factor/{userId}</c>）は、利用者の行をロックしてから
 /// セッションを一覧する。そうでないと、同じ時に進んでいるログインのまだコミットされていないセッションを取りこぼし、
 /// 2つ目の要素は消えたのに最大12時間のセッションが残る（authentication.md 7.5「解除し、その利用者のセッションを終える」に反する）。
-/// 実装より先に qa が書いた受入試験。実装で Pending の印を外す。
+/// 実装より先に qa が書いた受入試験。
 /// </summary>
 public sealed class SecondFactorRemovalRaceTests : AuthTestBase
 {
@@ -40,7 +40,6 @@ public sealed class SecondFactorRemovalRaceTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "148-1")]
     public async Task AC148_1_removing_the_second_factor_waits_for_a_login_in_progress_and_then_ends_its_session()
     {
@@ -78,7 +77,6 @@ public sealed class SecondFactorRemovalRaceTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "148-2")]
     public async Task AC148_2_logins_racing_with_removing_the_second_factor_never_leave_a_live_session()
     {
@@ -102,7 +100,6 @@ public sealed class SecondFactorRemovalRaceTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "148-fail")]
     public async Task AC148_failure_removing_for_a_user_who_does_not_exist_or_has_no_second_factor_changes_nothing_and_leaves_other_sessions()
     {
