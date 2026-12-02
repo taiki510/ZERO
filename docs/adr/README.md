@@ -23,6 +23,7 @@
 | [0015](0015-tenant-isolation-rls-and-query-filter.md) | 医療機関の分離を、DBの行単位のセキュリティと照会の共通フィルタの二重で守る | 採用 | M2 で決定（#78） |
 | [0016](0016-m2-module-map-and-shared-kernel.md) | M2 のモジュールの切り方、共通部品、モジュールをまたぐ参照の確かめ方 | 採用 | M2 で決定（#78） |
 | [0017](0017-independent-audit-cycle.md) | PMから独立した監視役を置く | 採用 | 2026-12-02 オーナー指示 |
+| [0018](0018-login-entrance-protection.md) | ログインの入口の守り：接続元の決め方、回数の制限、接続元を加味したロック | 採用 | #146（設計メモ `docs/specs/authentication.md` 12節） |
 
 ## 書き方
 
