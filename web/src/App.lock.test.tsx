@@ -256,6 +256,11 @@ describe('#93 NFR-012 の1 自動ロックの時計（最後の操作の時刻�
     vi.setSystemTime(Date.now() + (session.idleTimeoutSeconds - 10) * 1000)
     act(() => {
       fireEvent.mouseMove(window)
+    })
+    // 表示から数えた最初の期限は過ぎたが、操作から数えればまだ時間の内の時刻へ進める。
+    // 操作で数え直さない不具合や、操作を取りこぼす不具合があれば、ここでロックして落ちる（#130）。
+    vi.setSystemTime(Date.now() + 20 * 1000)
+    act(() => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
 
