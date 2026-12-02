@@ -33,16 +33,26 @@ internal static class DatabasePrivilegeManifest
         ["access.auth_event"] = new("SELECT", "INSERT"),
         ["access.password_reset"] = new("SELECT", "INSERT"),
         ["access.auth_setting"] = new("SELECT"),
+        // #85（docs/specs/authorization.md 2.1〜2.4節）。職員は差し替えを UPDATE で行い、DELETE は与えない。記録の表は追記だけ。
+        ["access.staff"] = new("SELECT", "INSERT", "UPDATE"),
+        ["access.staff_role_change"] = new("SELECT", "INSERT"),
+        ["access.authorization_denial"] = new("SELECT", "INSERT"),
+        ["access.permission_setting"] = new("SELECT", "INSERT", "UPDATE"),
+        ["access.permission_setting_change"] = new("SELECT", "INSERT"),
     };
 
     /// <summary>zero_app に USAGE を与えるスキーマ。ここにないスキーマ（public を含む）には何も与えない。CREATE はどこにも与えない。</summary>
     internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access" };
 
     /// <summary>
-    /// EXECUTE を与える関数（schema.name）と、その役割。破棄の関数（NFR-063 の2）ができたら zero_purge だけで足す。M2 時点では空。
-    /// この一覧にない関数は、zero_app・zero_app_login・PUBLIC のだれも実行できない。
+    /// EXECUTE を与える関数（schema.name）と、その役割。破棄の関数（NFR-063 の2）ができたら zero_purge だけで足す。
+    /// この一覧にない関数は、zero_app・zero_app_login・PUBLIC のだれも実行できない。zero_app_login は zero_app の権限を受け継ぐので、zero_app に与えた関数は両方に書く。
     /// </summary>
-    internal static readonly IReadOnlyDictionary<string, string[]> FunctionExecute = new Dictionary<string, string[]>(StringComparer.Ordinal);
+    internal static readonly IReadOnlyDictionary<string, string[]> FunctionExecute = new Dictionary<string, string[]>(StringComparer.Ordinal)
+    {
+        // #85（docs/specs/authorization.md 2.1節）。職種の配列の CHECK 制約の評価に要る。表を読まない不変の関数で、SECURITY DEFINER ではない。
+        ["access.text_array_is_distinct"] = ["zero_app", "zero_app_login"],
+    };
 
     /// <summary>SECURITY DEFINER にしてよい関数（schema.name）。M2 時点では空。</summary>
     internal static readonly IReadOnlySet<string> AllowedSecurityDefiner = new HashSet<string>(StringComparer.Ordinal);
