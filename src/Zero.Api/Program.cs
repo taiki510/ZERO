@@ -14,6 +14,9 @@ if (await OperatorCommands.TryRunAsync(args, builder.Configuration, builder.Envi
     return exitCode;
 }
 
+// 中継機の後ろに置いたときの接続元の決め方（#146、ADR-0018 の決定1）。設定が合わなければ起動しない。
+var reverseProxy = ReverseProxy.Read(builder.Configuration);
+
 builder.Services.AddProblemDetails();
 builder.Services.AddZeroKernel(builder.Configuration);
 builder.Services.AddPlatformModule();
@@ -35,6 +38,8 @@ if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
 // 実行用のDB利用者が、行単位のセキュリティの効く利用者であることを確かめる（ADR-0013・ADR-0015）。
 await DatabaseRoleGuard.EnsureSafeAsync(app.Configuration.GetConnectionString("Zero")!, CancellationToken.None);
 
+// 接続元を決める（authentication.md 12.2節）。回数の制限・ロックの鍵と監査の記録の接続元が同じ値になるよう、ほかのどのミドルウェアよりも前に置く。
+app.UseZeroForwardedHeaders(reverseProxy);
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseSecurityHeaders();
@@ -42,7 +47,8 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 app.UseRouting();
 
-// 認証なしの入口（ログイン・状態確認）の上限（#147）。セッションの確認（DB）より前に断るので、認証の前に置く。
+// 認証なしの入口の上限（#147・#146）。ログインの入口の接続元ごとの制限（L1）と状態確認の同時実行数。セッションの確認（DB）・
+// 偽造リクエスト対策・本文の読み取りより前に断るので、認証の前に置く（authentication.md 12.3節の3）。
 app.UseRateLimiter();
 
 // 認証・サーバーのセッションの確認・認可（docs/specs/authentication.md）。目印のないエンドポイントは、

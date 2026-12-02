@@ -37,11 +37,14 @@ public sealed class AnonymousEntranceLimitDesignTests : AuthTestBase
     public void AC3_the_login_and_status_entrances_carry_the_policies_that_the_kernel_registers()
     {
         // Platform は Kernel を参照しないので、方針の名前を自分で持つ。名前がずれると、要求のたびに例外になる（ここで先に気づく）。
+        // #146 で、ログインの入口のエンドポイントの方針は接続元ごとの制限（L1）の1つにし、#147 の照合の上限はハンドラーの中で取るようにした
+        // （ASP.NET Core はエンドポイントの方針を1つしか使わないため。authentication.md 12.10節）。照合の上限が効いていることは
+        // LoginEntranceProtectionTests.Issue146_1_the_source_limit_and_the_verification_limit_both_work_* が確かめる。
         Assert.Equal(AnonymousEntranceLimits.SystemStatusPolicy, PlatformModule.SystemStatusRateLimitPolicy);
         _ = NewBrowser();
         var endpoints = Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToList();
 
-        Assert.Equal(AnonymousEntranceLimits.LoginPolicy, PolicyOf(endpoints, HttpMethods.Post, "/api/auth/login"));
+        Assert.Equal(Zero.Modules.Access.LoginProtection.SourcePolicy, PolicyOf(endpoints, HttpMethods.Post, "/api/auth/login"));
         Assert.Equal(AnonymousEntranceLimits.SystemStatusPolicy, PolicyOf(endpoints, HttpMethods.Get, "/api/system/status"));
     }
 

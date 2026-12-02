@@ -102,3 +102,17 @@ internal sealed class AdminPasswordResetCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PostAsJsonAsync($"/api/admin/users/{AccessCaseData.NonexistentLoginId}/password-reset", new { identityVerificationMethod = "窓口で確認" }, ct);
 }
+
+/// <summary>管理者のロック解除（#146、authentication.md 12.6節）。別の医療機関の利用者は、存在しない利用者と同じ 404。</summary>
+internal sealed class AdminUnlockCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/admin/users/{userId}/unlock";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/admin/users/{AccessCaseData.OtherTenantLoginId}/unlock", new { }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/admin/users/{AccessCaseData.NonexistentLoginId}/unlock", new { }, ct);
+}

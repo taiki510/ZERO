@@ -39,6 +39,8 @@ internal static class DatabasePrivilegeManifest
         ["access.authorization_denial"] = new("SELECT", "INSERT"),
         ["access.permission_setting"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.permission_setting_change"] = new("SELECT", "INSERT"),
+        // #146（docs/specs/authentication.md 12.9節）。接続元ごとの失敗の回数・ロック・最後の成功。行を消さない（古い行の片付けは #86）。
+        ["access.login_source_state"] = new("SELECT", "INSERT", "UPDATE"),
         // #86（docs/specs/audit-integrity-chain.md 3.1・3.3・12節）。監査ログは追記だけ（NFR-017 の1）。
         // 性格「監査ログ」の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["audit.__ef_migrations_history"] = new(),

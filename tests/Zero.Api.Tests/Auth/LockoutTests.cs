@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Hosting;
 using System.Net;
 
 namespace Zero.Api.Tests.Auth;
@@ -7,6 +8,13 @@ public sealed class LockoutTests : AuthTestBase
 {
     private const int Failures = 3; // 設定の下限（範囲 3〜10）
     private static readonly TimeSpan Duration = TimeSpan.FromMinutes(5); // 設定の下限（範囲 5〜1440 分）
+
+    /// <summary>
+    /// ロックを確かめる試験が、（医療機関コード、ログインID）ごとの回数の制限（#146 の L2。既定 1分に10回）の 429 で通ってしまわないよう、
+    /// この試験の起動では L2 を大きくする（authentication.md 12.13節「既存の試験への影響」）。L2 そのものは LoginRateLimitTests が確かめる。
+    /// </summary>
+    protected override void ConfigureHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder) =>
+        builder.UseSetting("Zero:LoginProtection:PerLoginIdPermitLimit", "1000");
 
     private async Task<(TestTenant Tenant, TestUser User, TestUser Bystander)> SetUpAsync()
     {
@@ -90,6 +98,7 @@ public sealed class LockoutTests : AuthTestBase
 
         Assert.All(results, r => Assert.True((int)r < 500));
         Assert.NotEqual(HttpStatusCode.OK, right.StatusCode); // 数え落としがなく、設定の回数でとまっている
+        Assert.Equal(HttpStatusCode.Unauthorized, right.StatusCode); // 回数の制限（429）ではなく、ロックで止まっている（#146）
     }
 
     [Fact]

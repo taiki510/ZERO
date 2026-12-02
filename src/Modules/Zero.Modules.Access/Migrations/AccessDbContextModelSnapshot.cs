@@ -42,6 +42,10 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnType("text")
                         .HasColumnName("client_address");
 
+                    b.Property<string>("LockoutScope")
+                        .HasColumnType("text")
+                        .HasColumnName("lockout_scope");
+
                     b.Property<DateTimeOffset>("OccurredAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("occurred_at");
@@ -80,6 +84,8 @@ namespace Zero.Modules.Access.Migrations
                     b.ToTable("auth_event", "access", t =>
                         {
                             t.HasCheckConstraint("ck_auth_event_action", "action IN ('login.succeeded', 'login.failed', 'logout', 'session.locked', 'session.expired', 'account.lockout', 'account.unlock', 'second_factor.enrol', 'second_factor.replace', 'second_factor.remove', 'password.changed', 'password.change_failed', 'password.reset', 'initial_admin.created')");
+
+                            t.HasCheckConstraint("ck_auth_event_lockout_scope", "lockout_scope IS NULL OR (lockout_scope IN ('source', 'unfamiliar') AND action IN ('account.lockout', 'account.unlock'))");
                         });
                 });
 
@@ -479,14 +485,6 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnType("text")
                         .HasColumnName("display_name");
 
-                    b.Property<int>("FailedCount")
-                        .HasColumnType("integer")
-                        .HasColumnName("failed_count");
-
-                    b.Property<DateTimeOffset?>("LockoutUntil")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("lockout_until");
-
                     b.Property<string>("LoginId")
                         .IsRequired()
                         .HasColumnType("text")
@@ -525,6 +523,18 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");
 
+                    b.Property<int>("UnfamiliarFailureCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("unfamiliar_failure_count");
+
+                    b.Property<DateTimeOffset?>("UnfamiliarLockedUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("unfamiliar_locked_until");
+
+                    b.Property<DateTimeOffset?>("UnfamiliarWindowStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("unfamiliar_window_started_at");
+
                     b.HasKey("Id")
                         .HasName("pk_user_account");
 
@@ -539,8 +549,6 @@ namespace Zero.Modules.Access.Migrations
                         {
                             t.HasCheckConstraint("ck_user_account_display_name", "btrim(display_name) <> '' AND char_length(display_name) <= 100");
 
-                            t.HasCheckConstraint("ck_user_account_failed_count", "failed_count >= 0");
-
                             t.HasCheckConstraint("ck_user_account_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
 
                             t.HasCheckConstraint("ck_user_account_login_id_format", "login_id ~ '^[a-z0-9][a-z0-9._-]{2,63}$'");
@@ -554,6 +562,8 @@ namespace Zero.Modules.Access.Migrations
                             t.HasCheckConstraint("ck_user_account_temporary", "(must_change_password AND temporary_until IS NOT NULL) OR (NOT must_change_password AND temporary_until IS NULL)");
 
                             t.HasCheckConstraint("ck_user_account_temporary_issued_by", "temporary_issued_by IS NULL OR must_change_password");
+
+                            t.HasCheckConstraint("ck_user_account_unfamiliar_failure_count", "unfamiliar_failure_count >= 0");
                         });
                 });
 
