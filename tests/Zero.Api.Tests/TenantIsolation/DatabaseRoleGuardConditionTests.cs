@@ -85,6 +85,26 @@ public sealed class DatabaseRoleGuardConditionTests
     }
 
     [Theory]
+    [Trait("Req", "NFR-017-1")]
+    [InlineData("GRANT UPDATE ON audit.audit_entry TO zero_app", "table audit.audit_entry：zero_app に UPDATE")]
+    [InlineData("GRANT DELETE ON audit.audit_entry TO zero_app", "table audit.audit_entry：zero_app に DELETE")]
+    [InlineData("GRANT UPDATE (action) ON audit.audit_entry TO zero_app", "table audit.audit_entry：zero_app に UPDATE")] // 列単位の付与も
+    [InlineData("GRANT DELETE ON audit.chain_checkpoint TO zero_app", "table audit.chain_checkpoint：zero_app に DELETE")]
+    [InlineData("GRANT UPDATE ON audit.setting_change TO zero_app", "table audit.setting_change：zero_app に UPDATE")]
+    [InlineData("GRANT TRUNCATE ON audit.audit_entry TO zero_app", "table audit.audit_entry：zero_app に TRUNCATE")] // 丸ごと消せる（コードレビュー 推奨1）
+    [InlineData("GRANT TRIGGER ON audit.audit_entry TO zero_app", "table audit.audit_entry：zero_app に TRIGGER")]
+    public async Task Nfr017_1_startup_stops_when_zero_app_can_update_or_delete_an_append_only_audit_table_condition7(string breakIt, string named)
+    {
+        // #105 の申し送り（db-roles.md 7節）を #86 で見直した：監査ログの表は、起動時の確かめでも UPDATE・DELETE を止める。
+        await using var db = await MigratedDatabaseAsync();
+
+        await AsAdminAsync(db, breakIt);
+
+        var message = await AssertStopsAsync(db.ConnectionString, "7：");
+        Assert.Contains(named, message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [Trait("Req", "NFR-015-2")]
     [InlineData("CREATE")]
     [InlineData("TEMPORARY")]

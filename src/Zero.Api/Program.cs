@@ -1,6 +1,7 @@
 using Zero.Api;
 using Zero.Kernel;
 using Zero.Modules.Access;
+using Zero.Modules.Audit;
 using Zero.Modules.Platform;
 using Zero.Modules.Tenancy;
 
@@ -16,6 +17,7 @@ if (await OperatorCommands.TryRunAsync(args, builder.Configuration, builder.Envi
 builder.Services.AddProblemDetails();
 builder.Services.AddZeroKernel(builder.Configuration);
 builder.Services.AddPlatformModule(builder.Configuration);
+builder.Services.AddAuditModule();
 builder.Services.AddTenancyModule();
 builder.Services.AddAccessModule();
 
@@ -51,6 +53,7 @@ app.MapGet("/healthz", () => Results.Ok(new { status = "alive" })).AllowAnonymou
 var api = app.MapGroup("/api").RequireAntiforgeryForWrites();
 api.MapPlatformEndpoints();
 api.MapAccessEndpoints();
+api.MapAuditEndpoints();
 
 // 存在しないAPIは404を返す。それ以外の未知のパスは画面（SPA）に渡す。
 app.MapFallback("/api/{**path}", () => Results.NotFound()).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);

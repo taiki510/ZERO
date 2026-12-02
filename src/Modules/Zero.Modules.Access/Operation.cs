@@ -145,4 +145,10 @@ public sealed partial class Operation
 
     /// <summary>利用者のパスワードの再設定、2つ目の要素の登録・解除（NFR-002 の2、NFR-006）。</summary>
     public static readonly Operation UserCredentialsUpdate = Define("user.credentials.update", "user.credentials", OperationAction.Update);
+
+    /// <summary>監査ログの検索・出力・条件による抽出（NFR-017 の2：専用の権限を持つ利用者だけ。#86）。</summary>
+    public static readonly Operation AuditRead = Define("audit.read", "audit", OperationAction.Read);
+
+    /// <summary>監査ログの連鎖の検証（NFR-017 の3。要約値を作り、検証の実行を記録に残す。#86）。</summary>
+    public static readonly Operation AuditVerify = Define("audit.verify", "audit", OperationAction.Confirm);
 }

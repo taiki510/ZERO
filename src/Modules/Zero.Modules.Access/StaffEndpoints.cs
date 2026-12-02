@@ -8,6 +8,7 @@ using Zero.Kernel.Data;
 using Zero.Kernel.Http;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
+using Zero.Modules.Audit;
 
 namespace Zero.Modules.Access;
 
@@ -119,7 +120,7 @@ internal static class StaffEndpoints
 }
 
 /// <summary>職員の職種の変更と記録（要求の範囲ごとに1つ。作業の単位の1本の接続とトランザクションを使う）。</summary>
-internal sealed class StaffService(AccessDbContext db, IUnitOfWork unitOfWork, ITenantContext tenantContext, TimeProvider clock)
+internal sealed class StaffService(AccessDbContext db, IUnitOfWork unitOfWork, ITenantContext tenantContext, TimeProvider clock, IAuditRecorder audit)
 {
     public enum ChangeResult
     {
@@ -174,6 +175,9 @@ internal sealed class StaffService(AccessDbContext db, IUnitOfWork unitOfWork, I
             StaffId = target, ChangedBy = admin, ChangedAt = clock.GetUtcNow(), RolesBefore = before, RolesAfter = after, Reason = reason,
         });
         await db.SaveChangesAsync(cancellationToken);
+        // 監査ログには対象の職員だけを残す。前後の職種と理由（自由記述）は access.staff_role_change に置く（NFR-016 の2、#86）。
+        // 監査の書き込みに失敗したら、職種の変更も残らない（コミットの直前に同じトランザクションで書く。NFR-016 の3）。
+        audit.Record(new AuditEvent(AuditAction.StaffRolesChanged, AuditOutcome.Succeeded) { Actor = admin, Target = AuditTarget.OfStaff(target) });
         await unitOfWork.CommitAsync(cancellationToken);
         return ChangeResult.Changed;
     }

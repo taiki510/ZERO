@@ -1,0 +1,275 @@
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Zero.Kernel.Chain;
+using Zero.Kernel.Identifiers;
+
+namespace Zero.Modules.Audit;
+
+/// <summary>
+/// 操作の種類（docs/specs/audit-integrity-chain.md 3.1節の action、#86 で決めた一覧は同 12節）。安定した英字の符号で、数値にしない。
+/// どの連鎖（audit・auth）に入るかは種類ごとに固定する。業務のモジュールはここに種類を足して使う（足したら 12節の一覧も直す）。
+/// 一覧は DB の CHECK 制約にしない（種類は増え続け、古い符号も検証のために読めなければならないため。12節）。
+/// </summary>
+public sealed partial class AuditAction
+{
+    private static readonly List<AuditAction> Defined = [];
+
+    private AuditAction(string code, ChainKind chain, bool requiresPatient, bool requiresPurpose)
+    {
+        Code = code;
+        Chain = chain;
+        RequiresPatient = requiresPatient;
+        RequiresPurpose = requiresPurpose;
+    }
+
+    public string Code { get; }
+
+    /// <summary>入る連鎖（audit か auth）。</summary>
+    public ChainKind Chain { get; }
+
+    /// <summary>対象の患者IDを必ず持つ（業務の操作）。</summary>
+    public bool RequiresPatient { get; }
+
+    /// <summary>出力の目的を必ず持つ（REQ-704 の5）。</summary>
+    public bool RequiresPurpose { get; }
+
+    public static IReadOnlyList<AuditAction> All => Defined;
+
+    public static AuditAction? Find(string? code) => Defined.Find(a => string.Equals(a.Code, code, StringComparison.Ordinal));
+
+    public override string ToString() => Code;
+
+    /// <summary>検索の条件に使う符号の形（記録にある古い符号も探せるよう、一覧に限らず形だけを確かめる）。</summary>
+    public static bool IsWellFormedCode(string? code) => code is { Length: <= 100 } && CodePattern().IsMatch(code);
+
+    private static AuditAction Define(string code, ChainKind chain, bool requiresPatient = false, bool requiresPurpose = false)
+    {
+        if (!CodePattern().IsMatch(code) || Find(code) is not null)
+        {
+            throw new InvalidOperationException($"操作の種類の符号が不正か重なっています：{code}");
+        }
+
+        var action = new AuditAction(code, chain, requiresPatient, requiresPurpose);
+        Defined.Add(action);
+        return action;
+    }
+
+    [GeneratedRegex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")]
+    private static partial Regex CodePattern();
+
+    // フィールドの順は定義の順（静的フィールドは書いた順に初期化される）。Defined は上に置く。
+
+    // ---- 患者の記録の閲覧・業務の操作（REQ-704 の1、REQ-702、NFR-016 の2。audit の連鎖） ----
+    public static readonly AuditAction PatientViewed = Define("patient.viewed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientViewedWithoutAppointment = Define("patient.viewed_without_appointment", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction RecordCreated = Define("record.created", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction RecordUpdated = Define("record.updated", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction RecordConfirmed = Define("record.confirmed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction RecordCorrected = Define("record.corrected", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction RecordCancelled = Define("record.cancelled", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction OrderConfirmed = Define("order.confirmed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PrescriptionPrinted = Define("prescription.printed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction BillingSent = Define("billing.sent", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ResultLinked = Define("result.linked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction OutputPrinted = Define("output.printed", ChainKind.Audit, requiresPatient: true, requiresPurpose: true);
+    public static readonly AuditAction DataExported = Define("data.exported", ChainKind.Audit, requiresPatient: true, requiresPurpose: true);
+
+    // ---- 監査ログそのものの操作（NFR-017 の2・3。audit の連鎖） ----
+    public static readonly AuditAction AuditViewed = Define("audit.viewed", ChainKind.Audit);
+    public static readonly AuditAction AuditExported = Define("audit.exported", ChainKind.Audit);
+    public static readonly AuditAction AuditScreened = Define("audit.screened", ChainKind.Audit);
+    public static readonly AuditAction ChainVerified = Define("audit.chain_verified", ChainKind.Audit);
+
+    // ---- 認可・管理の操作（REQ-701 の3・5、NFR-016 の2、tenant-settings.md 5.1。audit の連鎖） ----
+    public static readonly AuditAction AuthorizationDenied = Define("authorization.denied", ChainKind.Audit);
+    public static readonly AuditAction StaffRolesChanged = Define("staff.roles_changed", ChainKind.Audit);
+    public static readonly AuditAction SettingsChanged = Define("settings.changed", ChainKind.Audit);
+    public static readonly AuditAction InitialAdminCreated = Define("initial_admin.created", ChainKind.Audit);
+
+    // ---- 認証後の認証の出来事（NFR-016 の1。audit の連鎖） ----
+    public static readonly AuditAction Logout = Define("session.logout", ChainKind.Audit);
+    public static readonly AuditAction SessionLocked = Define("session.locked", ChainKind.Audit);
+    public static readonly AuditAction SessionExpired = Define("session.expired", ChainKind.Audit);
+    public static readonly AuditAction PasswordChanged = Define("password.changed", ChainKind.Audit);
+    public static readonly AuditAction PasswordChangeFailed = Define("password.change_failed", ChainKind.Audit);
+    public static readonly AuditAction PasswordChangeLockout = Define("password.change_lockout", ChainKind.Audit);
+    public static readonly AuditAction PasswordChangeLockoutExpired = Define("password.change_lockout_expired", ChainKind.Audit);
+    public static readonly AuditAction PasswordReset = Define("password.reset", ChainKind.Audit);
+    public static readonly AuditAction AccountUnlock = Define("account.unlock", ChainKind.Audit);
+    public static readonly AuditAction SecondFactorEnrol = Define("second_factor.enrol", ChainKind.Audit);
+    public static readonly AuditAction SecondFactorReplace = Define("second_factor.replace", ChainKind.Audit);
+    public static readonly AuditAction SecondFactorRemove = Define("second_factor.remove", ChainKind.Audit);
+
+    // ---- 認証前の出来事（NFR-016 の1、NFR-005。auth の連鎖） ----
+    public static readonly AuditAction LoginSucceeded = Define("login.succeeded", ChainKind.Auth);
+    public static readonly AuditAction LoginFailed = Define("login.failed", ChainKind.Auth);
+    public static readonly AuditAction AccountLockout = Define("account.lockout", ChainKind.Auth);
+    public static readonly AuditAction AccountLockoutExpired = Define("account.lockout_expired", ChainKind.Auth);
+}
+
+/// <summary>成否（REQ-704 の1）。</summary>
+public enum AuditOutcome
+{
+    Succeeded,
+    Denied,
+    Failed,
+}
+
+internal static class AuditOutcomes
+{
+    public static string Code(AuditOutcome outcome) => outcome switch
+    {
+        AuditOutcome.Succeeded => "succeeded",
+        AuditOutcome.Denied => "denied",
+        AuditOutcome.Failed => "failed",
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null),
+    };
+}
+
+/// <summary>対象の記録の種類（target_type）。業務のモジュールはここに足す。</summary>
+public sealed class AuditTargetType
+{
+    public static readonly AuditTargetType Patient = new("patient");
+    public static readonly AuditTargetType Record = new("record");
+    public static readonly AuditTargetType User = new("user");
+    public static readonly AuditTargetType Staff = new("staff");
+    public static readonly AuditTargetType AuditSettingChange = new("audit_setting_change");
+
+    private AuditTargetType(string code) => Code = code;
+
+    public string Code { get; }
+
+    public override string ToString() => Code;
+}
+
+/// <summary>対象の記録のID（target_id）。素の Guid で受け渡さない。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<AuditTargetId>))]
+public readonly record struct AuditTargetId : IGuidIdentifier<AuditTargetId>
+{
+    public AuditTargetId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(AuditTargetId));
+
+    public Guid Value { get; }
+
+    public static AuditTargetId From(Guid value) => new(value);
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>対象（種類とIDの組。target_type と target_id は同時に NULL か非 NULL）。</summary>
+public sealed record AuditTarget(AuditTargetType Type, AuditTargetId Id)
+{
+    public static AuditTarget OfUser(UserId user) => new(AuditTargetType.User, new AuditTargetId(user.Value));
+
+    public static AuditTarget OfStaff(StaffId staff) => new(AuditTargetType.Staff, new AuditTargetId(staff.Value));
+
+    public static AuditTarget OfPatient(PatientId patient) => new(AuditTargetType.Patient, new AuditTargetId(patient.Value));
+
+    public static AuditTarget OfRecord(AuditTargetId record) => new(AuditTargetType.Record, record);
+}
+
+/// <summary>出力の目的（REQ-704 の5、REQ-324 の5）。符号の一覧から選ぶ。自由記述にしない。DB の CHECK と同じ一覧。</summary>
+public sealed class OutputPurpose
+{
+    /// <summary>本人・家族などからの開示の求め。</summary>
+    public static readonly OutputPurpose DisclosureRequest = new("disclosure_request");
+
+    /// <summary>紹介（診療情報提供）。</summary>
+    public static readonly OutputPurpose Referral = new("referral");
+
+    /// <summary>その他。</summary>
+    public static readonly OutputPurpose Other = new("other");
+
+    internal static readonly OutputPurpose[] All = [DisclosureRequest, Referral, Other];
+
+    private OutputPurpose(string code) => Code = code;
+
+    public string Code { get; }
+
+    public static bool TryParse(string? code, out OutputPurpose purpose)
+    {
+        purpose = All.FirstOrDefault(p => string.Equals(p.Code, code, StringComparison.Ordinal))!;
+        return purpose is not null;
+    }
+
+    public override string ToString() => Code;
+}
+
+/// <summary>
+/// 受付のない患者を開いた理由（REQ-702 の2【推測】）。符号の一覧から選ぶ。自由記述にしない（患者情報が入りうるため）。DB の CHECK と同じ一覧。
+/// 一覧は #86 の仮定（docs/specs/audit-integrity-chain.md 12節）。医療機関の意見で見直す。
+/// </summary>
+public sealed class AccessReason
+{
+    /// <summary>電話の問い合わせ・緊急の連絡への対応。</summary>
+    public static readonly AccessReason EmergencyContact = new("emergency_contact");
+
+    /// <summary>検査結果・紹介の返書などへの対応。</summary>
+    public static readonly AccessReason ResultFollowUp = new("result_followup");
+
+    /// <summary>書類（診断書・紹介状など）の作成。</summary>
+    public static readonly AccessReason DocumentPreparation = new("document_preparation");
+
+    /// <summary>次回の受診の準備。</summary>
+    public static readonly AccessReason VisitPreparation = new("visit_preparation");
+
+    /// <summary>その他。</summary>
+    public static readonly AccessReason Other = new("other");
+
+    internal static readonly AccessReason[] All = [EmergencyContact, ResultFollowUp, DocumentPreparation, VisitPreparation, Other];
+
+    private AccessReason(string code) => Code = code;
+
+    public string Code { get; }
+
+    public static bool TryParse(string? code, out AccessReason reason)
+    {
+        reason = All.FirstOrDefault(r => string.Equals(r.Code, code, StringComparison.Ordinal))!;
+        return reason is not null;
+    }
+
+    public override string ToString() => Code;
+}
+
+/// <summary>
+/// 監査の出来事（docs/specs/audit-integrity-chain.md 5節の AuditEvent）。DB が付けるもの（番号・時刻・ハッシュ値）と、
+/// 連鎖の種類（操作の種類から決まる）と、医療機関（ITenantContext から決まる）と、接続元・相関ID（要求から決まる）を含まない。
+/// 記録の本文・検査値・氏名などの中身を入れる項目は持たない（REQ-704 の2）。
+/// </summary>
+/// <param name="Action">操作の種類。</param>
+/// <param name="Outcome">成否。</param>
+public sealed record AuditEvent(AuditAction Action, AuditOutcome Outcome)
+{
+    /// <summary>対象の患者。業務のモジュールは、対象の記録が属する患者と同じ値から取る（取り違え防止。12節）。</summary>
+    public PatientId? Patient { get; init; }
+
+    public AuditTarget? Target { get; init; }
+
+    public OutputPurpose? Purpose { get; init; }
+
+    public AccessReason? AccessReason { get; init; }
+
+    /// <summary>
+    /// 操作した利用者。ふつうは入れない（記録の側が ICurrentUser から読む）。認証の出来事（ログイン・ログアウト・セッションの失効など）で、
+    /// まだ・もう業務画面に進めるセッションがないときだけ Access が入れる。いまの利用者がいて、それと違う値を入れると例外（なりすましの記録を作らせない）。
+    /// </summary>
+    public UserId? Actor { get; init; }
+}
+
+/// <summary>
+/// 監査のモジュールの公開入口（docs/specs/audit-integrity-chain.md 5節、docs/specs/m2-modules.md 5節の Audit）。
+/// 医療機関は常に ITenantContext から取り、引数で受け取らない。
+/// </summary>
+public interface IAuditRecorder
+{
+    /// <summary>
+    /// 記録を積む。作業の単位のコミットの直前に、業務の書き込みと同じトランザクションでまとめて書く（ADR-0012 の決定1）。
+    /// 作業の単位のトランザクションが開いていなければ例外。監査の書き込みに失敗したら、コミットは失敗し、業務の書き込みも残らない（NFR-016 の3）。
+    /// </summary>
+    void Record(AuditEvent auditEvent);
+
+    /// <summary>
+    /// 失敗・拒否を、開いているトランザクションを取り消した後の新しいトランザクションで書く（ADR-0012 の決定1）。
+    /// 書けなければ例外（呼び出し側は応答を変えず、アプリのログに相関IDだけを出す。7節）。
+    /// </summary>
+    Task RecordFailureAsync(AuditEvent auditEvent, CancellationToken cancellationToken);
+}

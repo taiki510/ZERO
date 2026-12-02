@@ -4,7 +4,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using Microsoft.AspNetCore.Mvc;
 using Zero.Kernel.Data;
+using Zero.Kernel.Settings;
+using Zero.Modules.Audit;
 
 namespace Zero.Modules.Access;
 
@@ -46,11 +49,16 @@ internal static class PermissionSettingEndpoints
         }).ToList());
     }
 
-    private static async Task<IResult> PutAsync(string key, JsonElement body, HttpContext context, AccessDbContext db, IUnitOfWork unitOfWork, TimeProvider clock, CancellationToken cancellationToken)
+    private static async Task<IResult> PutAsync(
+        string key, JsonElement body, HttpContext context, AccessDbContext db, IUnitOfWork unitOfWork, TimeProvider clock, IAuditRecorder audit,
+        [FromServices] IEnumerable<ITenantSettingWriter> writers, CancellationToken cancellationToken)
     {
         if (PermissionSettings.Find(key) is not { } definition)
         {
-            return Results.Problem(type: "setting-not-found", title: "その設定はありません", statusCode: StatusCodes.Status404NotFound);
+            // ほかのモジュールが持つ設定（監査の設定など。#86）。設定のモジュールができるまでの仮の受け渡し。
+            return writers.FirstOrDefault(w => w.Owns(key)) is { } writer
+                ? await PutModuleSettingAsync(key, body, context, writer, cancellationToken)
+                : Results.Problem(type: "setting-not-found", title: "その設定はありません", statusCode: StatusCodes.Status404NotFound);
         }
 
         if (!TryReadBody(definition, body, out var request, out var errors))
@@ -93,6 +101,8 @@ internal static class PermissionSettingEndpoints
         {
             Key = key, OldValue = oldValue, NewValue = request.Value, Reason = request.Reason, Revision = row.Revision, ChangedBy = user, ChangedAt = now,
         });
+        // 監査ログには「設定が変わった」ことだけを残す。キー・値・理由は access.permission_setting_change に置く（tenant-settings.md 5.1、#86）。
+        audit.Record(new AuditEvent(AuditAction.SettingsChanged, AuditOutcome.Succeeded) { Actor = user });
 
         try
         {
@@ -108,6 +118,67 @@ internal static class PermissionSettingEndpoints
 
         var granted = PermissionSettings.ReadStored(definition, request.Value) ?? new HashSet<StaffRole>();
         return Results.Ok(new { key, value = granted.Select(StaffRoles.Name).Order(StringComparer.Ordinal).ToArray(), revision = row.Revision });
+    }
+
+    /// <summary>
+    /// ほかのモジュールの設定を保存する。本文の形は同じ <c>{ value, useDefault, expectedRevision, reason }</c>（tenant-settings.md 8節）。
+    /// 値の検証と保存・監査の記録は、設定を持つモジュールが行う。
+    /// </summary>
+    private static async Task<IResult> PutModuleSettingAsync(string key, JsonElement body, HttpContext context, ITenantSettingWriter writer, CancellationToken cancellationToken)
+    {
+        var errors = new Dictionary<string, string[]>();
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["body"] = ["本文は { value, useDefault, expectedRevision, reason } の形で送ってください。"] });
+        }
+
+        foreach (var property in body.EnumerateObject())
+        {
+            if (property.Name is not ("value" or "useDefault" or "expectedRevision" or "reason"))
+            {
+                errors[property.Name] = ["知らない項目です。"];
+            }
+        }
+
+        var useDefault = body.TryGetProperty("useDefault", out var flag) && flag.ValueKind == JsonValueKind.True;
+        if (body.TryGetProperty("useDefault", out flag) && flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            errors["useDefault"] = ["true か false で指定してください。"];
+        }
+
+        var hasValue = body.TryGetProperty("value", out var value);
+        if (useDefault == hasValue)
+        {
+            errors["value"] = [useDefault ? "既定値に戻すときは value を送らないでください。" : "値を指定してください。"];
+        }
+
+        long expected = -1;
+        if (!body.TryGetProperty("expectedRevision", out var revision) || revision.ValueKind != JsonValueKind.Number || !revision.TryGetInt64(out expected) || expected < 0)
+        {
+            errors["expectedRevision"] = ["いまの revision（0 以上の整数）を指定してください。"];
+        }
+
+        if (!StaffEndpoints.TryReadReason(body, out var reason))
+        {
+            errors["reason"] = [$"変更の理由を1〜{PermissionSettings.ReasonMaxLength}文字で入力してください（患者の名前など患者情報は書かないでください）。"];
+        }
+
+        if (errors.Count > 0)
+        {
+            return Results.ValidationProblem(errors);
+        }
+
+        var user = SessionClaims.Read(context.User)!.Value.User;
+        var result = await writer.WriteAsync(new TenantSettingWrite(key, useDefault ? null : value.Clone(), expected, reason, user), cancellationToken);
+        return result switch
+        {
+            TenantSettingWriteResult.Saved saved => Results.Ok(new { key, value = saved.Value, revision = saved.Revision }),
+            TenantSettingWriteResult.Invalid invalid => Results.ValidationProblem(new Dictionary<string, string[]> { ["value"] = [invalid.Error] }),
+            TenantSettingWriteResult.Conflict conflict => Results.Json(
+                new { title = "ほかの変更が先に保存されています。いまの値を読み直してください。", status = 409, revision = conflict.CurrentRevision },
+                statusCode: StatusCodes.Status409Conflict),
+            _ => throw new InvalidOperationException(),
+        };
     }
 
     private static IResult Conflict(PermissionSettingDefinition definition, string? value, long revision)

@@ -82,6 +82,7 @@ internal static class PermissionTable
         new(Operation.StaffRolesUpdate, Operation.StaffRolesRead, X, X, X, X, O),
         new(Operation.SettingsUpdate, Operation.SettingsRead, X, X, X, X, O),
         new(Operation.UserCredentialsUpdate, null, X, X, X, X, O),
+        new(Operation.AuditVerify, Operation.AuditRead, X, X, X, X, O), // 監査ログ（NFR-017 の2。#86）
     ];
 
     private static readonly Dictionary<string, (PermissionRow Row, bool IsView)> ByOperation = Index();

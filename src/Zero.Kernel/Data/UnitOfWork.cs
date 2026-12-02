@@ -22,13 +22,23 @@ public interface IUnitOfWork
     /// <summary>開いているトランザクション。開いていなければ <see cref="InvalidOperationException"/>。</summary>
     DbTransaction Transaction { get; }
 
+    /// <summary>
+    /// トランザクションを始めるたびに1つ増える番号（開いていなければ最後に始めたものの番号）。Npgsql はトランザクションの入れ物を使い回すので、
+    /// 「同じトランザクションか」はこの番号で比べる（コミットの直前の処理を、取り消したトランザクションから持ち越さないため）。
+    /// </summary>
+    long TransactionNumber { get; }
+
     /// <summary>接続を開き、トランザクションを始めて、いまの医療機関を設定する。すでに開いていれば何もしない。</summary>
     Task BeginAsync(CancellationToken cancellationToken);
 
     /// <summary>コミットの直前に行う処理を登録する（監査の記録など）。</summary>
     void OnBeforeCommit(Func<CancellationToken, Task> action);
 
-    /// <summary>登録した処理を行ってからコミットする。失敗したら取り消して例外を出す。</summary>
+    /// <summary>
+    /// 登録した処理を行ってからコミットする。失敗したら取り消して例外を出す。
+    /// COMMIT を送った後に接続が切れるなどして結果が分からないときは、取り消したとは扱わず
+    /// <see cref="CommitOutcomeUnknownException"/> を出す（docs/specs/audit-integrity-chain.md 7節）。
+    /// </summary>
     Task CommitAsync(CancellationToken cancellationToken);
 
     /// <summary>
@@ -47,22 +57,65 @@ public interface IUnitOfWork
     Task RunInNewTransactionAsync(Func<DbConnection, DbTransaction, CancellationToken, Task> work, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// COMMIT を送った後に接続が切れるなどして、コミットが済んだかどうか分からない（docs/specs/audit-integrity-chain.md 7節）。
+/// 取り消しとは扱わない（DB の側ではコミットが済んでいることがある）。応答は「結果が分からない」の種類にし、利用者に確かめさせる。
+/// </summary>
+public sealed class CommitOutcomeUnknownException : Exception
+{
+    public CommitOutcomeUnknownException()
+        : base("コミットの結果が分かりません（COMMIT の後に接続が切れました）。")
+    {
+    }
+
+    public CommitOutcomeUnknownException(string message)
+        : base(message)
+    {
+    }
+
+    public CommitOutcomeUnknownException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// COMMIT を送る部品。試験だけが差し替える（COMMIT の直後の切断を起こす。設計メモ 8.2 の Commit_outcome_unknown）。
+/// </summary>
+internal class TransactionCommitter
+{
+    public virtual Task CommitAsync(NpgsqlTransaction transaction, CancellationToken cancellationToken) => transaction.CommitAsync(cancellationToken);
+}
+
 internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
 {
+    /// <summary>
+    /// ロックの待ちの上限（docs/specs/audit-integrity-chain.md 4節の手順1・7節・9節）。トランザクション限りで設定する。
+    /// 超えた文は SQLSTATE 55P03 で止まり、応答は 503（一時的な障害）になる。値は #86 で決めた仮の値：
+    /// 監査の連鎖のロックは1件の書き込みの間だけ持たれるので、通常の待ちは数十ミリ秒。5秒は、混んだときに待つ上限で、
+    /// 利用者が画面で待てる長さに収める（架空のデータの負荷の測定は M4 の性能の確認で見直す）。
+    /// </summary>
+    internal static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(5);
+
     /// <summary>トランザクション限り（第3引数 true）。値はパラメータで渡し、SQL の文字列に埋め込まない。</summary>
     private const string SetTenantSql = "SELECT set_config('zero.tenant_id', @tenant, true)";
 
+    private const string SetLockTimeoutSql = "SELECT set_config('lock_timeout', @timeout, true)";
+
     private readonly TenantContext _tenant;
+    private readonly TransactionCommitter _committer;
     private readonly NpgsqlConnection _connection;
     private readonly List<Func<CancellationToken, Task>> _beforeCommit = [];
     private readonly List<DbContext> _contexts = [];
     private NpgsqlTransaction? _transaction;
 
-    public UnitOfWork(NpgsqlDataSource dataSource, TenantContext tenant)
+    public UnitOfWork(NpgsqlDataSource dataSource, TenantContext tenant, TransactionCommitter committer)
     {
         ArgumentNullException.ThrowIfNull(dataSource);
         ArgumentNullException.ThrowIfNull(tenant);
+        ArgumentNullException.ThrowIfNull(committer);
         _tenant = tenant;
+        _committer = committer;
         _connection = dataSource.CreateConnection(); // 開くのは BeginAsync
         tenant.OnSet(ReapplyTenantAsync);
     }
@@ -73,6 +126,8 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
     internal NpgsqlTransaction? CurrentTransaction => _transaction;
 
     public bool IsActive => _transaction is not null;
+
+    public long TransactionNumber { get; private set; }
 
     public DbConnection Connection => _transaction is not null ? _connection : throw NotActive();
 
@@ -91,8 +146,15 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
         }
 
         _transaction = await _connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        TransactionNumber++;
         try
         {
+            await using (var command = new NpgsqlCommand(SetLockTimeoutSql, _connection, _transaction))
+            {
+                command.Parameters.AddWithValue("timeout", $"{(int)LockTimeout.TotalMilliseconds}ms");
+                await command.ExecuteScalarAsync(cancellationToken);
+            }
+
             await ApplyTenantAsync(cancellationToken);
         }
         catch
@@ -127,13 +189,30 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
             {
                 await step(cancellationToken);
             }
-
-            await transaction.CommitAsync(cancellationToken);
         }
         catch
         {
             await RollbackQuietlyAsync();
             throw;
+        }
+
+        try
+        {
+            // COMMIT は要求の取り消し（接続の切断）で止めない。止めると、送った後に結果が分からない状態を自分で作る。
+            await _committer.CommitAsync(transaction, CancellationToken.None);
+        }
+        catch (PostgresException)
+        {
+            // サーバーが COMMIT に誤りを返した（遅延した制約の違反など）。サーバーの側で取り消されている。
+            await RollbackQuietlyAsync();
+            throw;
+        }
+        catch (Exception ex) when (ex is NpgsqlException or IOException or TimeoutException or ObjectDisposedException)
+        {
+            // COMMIT を送った後に接続が切れた・応答がない。コミットが済んだかどうか分からない（#104 の臨床安全レビュー、7節）。
+            // 取り消しとは扱わない。PostgresException（サーバーの応答）は上で分けたので、ここに来るのは接続の層の失敗だけ。
+            await RollbackQuietlyAsync();
+            throw new CommitOutcomeUnknownException("コミットの結果が分かりません（COMMIT の後に接続が切れました）。", ex);
         }
 
         await EndAsync(discardTracked: false); // コミットした行は追跡に残してよい（DB の状態と合っている）

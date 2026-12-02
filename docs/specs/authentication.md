@@ -80,7 +80,7 @@
 
 ## 6. 認証の出来事の記録（仮の置き場所）
 
-監査のモジュール（#86）がまだないので、`access.auth_event`（医療機関で分ける、追記だけ：実行用の利用者は INSERT と SELECT）に置く。出来事の種類は `login.succeeded`・`login.failed`・`logout`・`session.locked`・`session.expired`・`account.lockout`・`account.unlock`・`second_factor.enrol`・`second_factor.replace`・`second_factor.remove`・`password.changed`・`password.change_failed`・`password.reset`・`initial_admin.created`（CHECK 制約）。列は時刻・対象の利用者・操作した利用者・セッション・再設定の記録・接続元だけで、入力されたパスワード・コード・秘密の鍵・打たれた利用者IDを入れない。
+監査のモジュール（#86）がまだないので、`access.auth_event`（医療機関で分ける、追記だけ：実行用の利用者は INSERT と SELECT）に置く。出来事の種類は `login.succeeded`・`login.failed`・`logout`・`session.locked`・`session.expired`・`account.lockout`・`account.unlock`・`second_factor.enrol`・`second_factor.replace`・`second_factor.remove`・`password.changed`・`password.change_failed`・`password.reset`・`initial_admin.created`（CHECK 制約）。列は時刻・対象の利用者・操作した利用者・セッション・再設定の記録・接続元だけで、入力されたパスワード・コード・秘密の鍵・打たれた利用者IDを入れない。 #86 で監査のモジュールができたので、同じ出来事を監査ログ（ハッシュ値の連鎖。ログインの成功・失敗と失敗による停止は `auth`、それ以外は `audit`）にも、同じトランザクションで出来事とIDだけ積むようにした。`access.auth_event` は詳しい記録（セッション・再設定の記録への参照）として残す。符号の対応は `docs/specs/audit-integrity-chain.md` 12.3節。
 
 - 医療機関コードが当たらないログインは、どの医療機関の記録にも書かない（m2-modules.md 6節。医療機関に結びつかない記録の表は #86）。
 - #86 で、これらを `auth` の連鎖（ADR-0012 の決定3）に移す。

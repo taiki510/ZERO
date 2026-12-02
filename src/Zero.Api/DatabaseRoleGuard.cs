@@ -93,6 +93,20 @@ internal static class DatabaseRoleGuard
         ORDER BY 1
         """;
 
+    /// <summary>
+    /// 7：追記だけの表（監査ログ。<see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/>）に、zero_app が UPDATE（列単位を含む）・DELETE・TRUNCATE・TRIGGER のどれかを持つ。
+    /// TRUNCATE と TRIGGER は6でも直接の付与を止めるが、ロールの継承で持つ場合も、ここで表ごとに確かめる（PR #140 のコードレビュー 推奨1）。
+    /// 表の名前はモジュールのコード（関門の外のテストのコードではない）から渡す（#105 の申し送りを #86 で見直した。docs/specs/audit-integrity-chain.md 12節）。
+    /// まだ移行していない表は飛ばす。
+    /// </summary>
+    private const string AppendOnlySql = """
+        SELECT format('table %s：zero_app に %s', t, p)
+        FROM unnest(@tables::text[]) AS t CROSS JOIN unnest(ARRAY['UPDATE', 'DELETE', 'TRUNCATE', 'TRIGGER']) AS p
+        WHERE to_regclass(t) IS NOT NULL
+          AND CASE p WHEN 'UPDATE' THEN has_any_column_privilege('zero_app', t, 'UPDATE') ELSE has_table_privilege('zero_app', t, p) END
+        ORDER BY 1
+        """;
+
     /// <summary>当たった条件の番号と、ロールの名前だけを例外の文言に出す（表の中身は出さない）。</summary>
     public static async Task EnsureSafeAsync(string connectionString, CancellationToken cancellationToken)
     {
@@ -121,6 +135,16 @@ internal static class DatabaseRoleGuard
 
         var owned = await ReadNamesAsync(connection, OwnedSql, cancellationToken);
         var grants = await ReadNamesAsync(connection, GrantsSql, cancellationToken);
+        var appendOnly = new List<string>();
+        await using (var command = new NpgsqlCommand(AppendOnlySql, connection))
+        {
+            command.Parameters.AddWithValue("tables", Zero.Modules.Audit.AuditModule.AppendOnlyTables.ToArray());
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                appendOnly.Add(reader.GetString(0));
+            }
+        }
 
         var problems = new List<string>();
         if (selfHasAttributes || appHasAttributes)
@@ -151,6 +175,11 @@ internal static class DatabaseRoleGuard
         if (grants.Count > 0)
         {
             problems.Add($"6：直接の付与か、{AppRole} にどの表にも与えない権限がある（{string.Join(", ", grants)}）");
+        }
+
+        if (appendOnly.Count > 0)
+        {
+            problems.Add($"7：追記だけの表（監査ログ）に {AppRole} が UPDATE・DELETE・TRUNCATE・TRIGGER のどれかを持つ（{string.Join(", ", appendOnly)}）");
         }
 
         if (hasDefaultTenant)

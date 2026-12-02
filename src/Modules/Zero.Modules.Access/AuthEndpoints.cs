@@ -161,6 +161,8 @@ internal static class AuthEndpoints
             }
 
             await SignOutAsync(context);
+            // この要求の残りは、前の利用者のものとして扱わない（監査ログの「操作した者」に前の利用者を出さない。#86）。
+            context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
         }
 
         var outcome = await auth.LoginAsync(body.TenantCode, body.UserId, body.Password, body.SecondFactorCode, address, cancellationToken);

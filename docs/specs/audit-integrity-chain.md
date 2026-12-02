@@ -333,3 +333,96 @@ DBの要るテストは、テストごとの使い捨てのDB（`tests/Zero.Api.
 | N1 | `Guid.ToByteArray()` のバイト列は、先頭の4バイトとそれに続く2バイト・2バイトの部分の順が文字列の表現と逆になる | .NET API「Guid.ToByteArray」 https://learn.microsoft.com/en-us/dotnet/api/system.guid.tobytearray?view=net-10.0 |
 | N2 | `Guid.TryWriteBytes(Span<byte>, bool bigEndian, out int)` は .NET 8 以降にある | .NET API「Guid.TryWriteBytes」 https://learn.microsoft.com/en-us/dotnet/api/system.guid.trywritebytes?view=net-10.0 |
 | N3 | 中継のヘッダは、接続元が `KnownProxies` か `KnownNetworks` に入っているときだけ処理される。既定はループバックだけ | ASP.NET Core「Configure ASP.NET Core to work with proxy servers and load balancers」 https://learn.microsoft.com/en-us/aspnet/core/host-and-deploy/proxy-load-balancer?view=aspnetcore-10.0 |
+
+## 12. #86（T-14）の実装で決めたこと
+
+このメモの 3〜8節に従って監査のモジュール（`Zero.Modules.Audit`）を作ったときに、9節で「T-14 で決める」とした点と、受入テスト（PR #140）の仮定を、次のとおり決めた。食い違いはこの節を正とし、上の節は書き換えていない。
+
+### 12.1 (a) の範囲（#56 の仮の方針）
+
+- 検出の対象は「アプリを通さない書き換えのうち、ハッシュ値まで書き直さないもの（誤操作・不完全な攻撃）」である。**DB管理者による改ざん（内容とハッシュ値・要約値をまとめて書き直すもの）は対象外**で、検証では見つけられない。最後の要約値より後ろの末尾の削除と、末尾をその要約値ごと消す削除も対象外。アプリの実行用の資格情報を奪った者が足した、正しいハッシュ値の偽の記録も見分けられない（ADR-0012 の4、8.1 の (a) の限界の試験）。
+- 検証のAPIの応答（`limitation`）と、利用者向けの文書 `docs/operations/audit-log.md` にも同じことを書いた。(b) を入れたら、ここと応答の文言と試験を書き換える。
+
+### 12.2 表と列
+
+- `audit.audit_entry` と `audit.chain_checkpoint` は 3.1・3.3 のとおり。加えて、監査の設定の変更の記録 `audit.setting_change`（追記だけ。12.6）を置いた。3つとも医療機関で分ける表で、`zero_app` には INSERT と SELECT だけを与える。
+- `entry_id` の一意は、全体ではなく医療機関の中（`(tenant_id, entry_id)`）にした。`docs/specs/tenant-isolation.md` 4.3節（一意制約の先頭は `tenant_id`）に合わせるため。全体で一意にすると、追加の重なりの失敗から、別の医療機関に同じIDの記録があるかを推し量れる。
+- `action` の一覧は DB の CHECK にしない（長さ1〜100だけを確かめる）。操作の種類はモジュールが増えるたびに増え、古い符号も検証のために読めなければならず、CHECK にすると種類を足すたびに監査の表の移行が要るため。一覧はコードの型 `AuditAction`（種類ごとに入る連鎖を固定）で守り、記録の側は一覧にない種類を受け取らない。`purpose`・`access_reason`・`outcome`・`actor_kind`・`chain_kind` は CHECK で一覧を守る。
+- `actor_kind` に `anonymous`（認証前で、利用者が特定できない出来事。存在しない利用者名でのログインの失敗）を足した。`staff`・`emergency` は利用者IDが必須、`system`・`anonymous` は利用者IDなし。`system` は運用者のコマンド（初期の管理者の作成）など、操作した利用者がいない出来事。
+- 自由記述の列はない。理由・前後の値・本人確認の方法などの中身は、各モジュールの履歴の表（`access.staff_role_change`、`access.password_reset`、`access.permission_setting_change`、`audit.setting_change`）に置き、監査ログには出来事と対象のIDだけを残す。
+
+### 12.3 操作の種類の一覧（`AuditAction`）
+
+| 連鎖 | 符号 |
+| --- | --- |
+| `audit` | `patient.viewed`、`patient.viewed_without_appointment`、`record.created`、`record.updated`、`record.confirmed`、`record.corrected`、`record.cancelled`、`order.confirmed`、`prescription.printed`、`billing.sent`、`result.linked`、`output.printed`（目的が必須）、`data.exported`（目的が必須）、`audit.viewed`、`audit.exported`、`audit.screened`、`audit.chain_verified`、`authorization.denied`、`staff.roles_changed`、`settings.changed`、`initial_admin.created`、`session.logout`、`session.locked`、`session.expired`、`password.changed`、`password.change_failed`、`password.change_lockout`、`password.change_lockout_expired`、`password.reset`、`account.unlock`、`second_factor.enrol`、`second_factor.replace`、`second_factor.remove` |
+| `auth` | `login.succeeded`、`login.failed`、`account.lockout`、`account.lockout_expired` |
+
+- 1つのトランザクションに両方の連鎖の記録を積まない（4節の手順3の1）ため、ログインの中で起きる停止と期限切れの解除（`account.lockout`・`account.lockout_expired`）と、認証後のパスワードの変更の中で起きる停止と解除（`password.change_lockout`・`password.change_lockout_expired`）を別の符号にした。管理者の再設定で解ける停止は `account.unlock`（操作した管理者つき）。
+- ログアウトは `session.logout`（`access.auth_event` の `logout` とは別の符号）。符号は「モジュールの範囲.出来事」の形にそろえた。
+- `access.auth_event`・`access.authorization_denial`・`access.staff_role_change` は消さずに残した（詳しい中身の記録。既存の試験も読む）。監査ログ（連鎖）には、同じトランザクションで出来事とIDだけを積む。
+- 出力の目的（`purpose`）：`disclosure_request`（開示の求め）、`referral`（紹介）、`other`。
+- 受付のない患者を開いた理由（`access_reason`）【推測】：`emergency_contact`、`result_followup`、`document_preparation`、`visit_preparation`、`other`。医療機関の意見で見直す。
+- 対象の種類（`target_type`）：`patient`、`record`、`user`、`staff`、`audit_setting_change`。業務のモジュールが足す。
+
+### 12.4 公開の型（5節の形の具体）
+
+- `IAuditRecorder.Record(AuditEvent)`：作業の単位のトランザクションの中で積み、コミットの直前に書く。トランザクションが開いていなければ例外。トランザクションを始めるたびに増える番号（`IUnitOfWork.TransactionNumber`）で、取り消したトランザクションで積んだものを持ち越さない（Npgsql はトランザクションの入れ物を使い回すので、入れ物の同一性では比べない）。
+- `IAuditRecorder.RecordFailureAsync(AuditEvent)`：取り消した後の新しいトランザクションで書く。
+- `AuditEvent`：操作の種類・成否・患者ID（`PatientId`）・対象（`AuditTarget`：種類と `AuditTargetId`）・目的・理由。操作した利用者は記録の側が `ICurrentUser` から読む。認証の前後で業務画面に進めるセッションがないとき（ログイン・ログアウト・セッションの失効など）だけ、Access が `Actor` を入れる。いまの利用者がいて、それと違う `Actor` を入れると例外（なりすましの記録を作らせない）。
+- 推奨（10節）の申し送り：業務のモジュールは、対象の記録が属する患者と、`AuditEvent.Patient` に入れる患者IDを同じ値から取る。各業務のチケットの受入条件に、それを確かめる試験を入れる。
+- `IPatientAccessAudit.OpenAsync(PatientId, hasAppointmentToday, accessReason)`：患者・記録のモジュールが、患者情報を読む前に呼ぶ。受付の有無は呼び出し側が決めて渡す（受付のモジュールはまだない）。受付がなければ `patient.viewed_without_appointment`。医療機関が理由を選ばせる設定で理由がなければ、拒否（`denied`）を記録して「理由が要る」を返す。一覧にない理由（自由記述）は記録せずに「理由が不正」を返す。
+  - 「理由が要る」を返すときは、拒否を新しいトランザクションで書くため、呼び出し側が開いていたトランザクションは取り消されている（それまでの業務の書き込みは残らない。続けて書き込むと `CommitAsync` が例外になる）。公開の型の説明にも書いた（PR #140 の臨床安全の申し送り2・コードレビュー 推奨5）。
+  - 設定の読み出しと拒否の記録は、呼び出し側の取り消しの合図と切り離し、上限の時間（10秒）だけで切る。`RequestAborted` を渡されても、送ってすぐ接続を切るだけで拒否の記録を避けられないようにするため（#85 の教訓。PR #140 のセキュリティレビュー R-1）。
+- 接続元は、接続してきた相手のアドレス（`HttpContext.Connection.RemoteIpAddress`。IPv4 を写した IPv6 は IPv4 に戻す）。`ForwardedHeadersOptions` を登録していないので、`X-Forwarded-For` は使われない（受入テストで確かめた）。信頼する中継を置くときに登録する。
+- 相関IDは、HTTP の要求ごとに1つ（範囲が分かれても同じ値）。アプリのログには相関IDと操作の種類だけを出す。
+
+### 12.5 失敗の応答と「結果が分からない」の種類（7節）
+
+| 場面 | 応答 | 問題の種類（`type`） |
+| --- | --- | --- |
+| ロックの待ちが上限を超えた（SQLSTATE 55P03）、DBにつながらない・接続が切れた、直列化の失敗など | 503 | `urn:zero:problem:temporarily-unavailable` |
+| COMMIT を送った後に接続が切れた（サーバーの応答でない失敗） | 503 | `urn:zero:problem:commit-outcome-unknown` |
+| 権限不足（42501）・CHECK 違反・番号の一意制約の違反など | 500 | `urn:zero:problem:internal-error` |
+
+- 作業の単位（`UnitOfWork.CommitAsync`）は、コミットの直前の処理の失敗と、COMMIT そのものの失敗を分ける。COMMIT に対してサーバーが誤りを返したとき（`PostgresException`）は取り消されているので、そのまま出す。それ以外の失敗（`NpgsqlException`・`IOException`・時間切れ）は、取り消しとは扱わず `CommitOutcomeUnknownException` にする（#104 の申し送り）。COMMIT には要求の取り消しの合図を渡さない（接続を切られて自分で「結果が分からない」を作らないため）。
+- 本文は種類・題名・状態・追跡IDだけで、例外の文言・パス・要求の値を入れない（閲覧の失敗で患者IDや患者情報を返さない）。
+- `lock_timeout` は5秒（作業の単位がトランザクション限りで設定する）。監査の連鎖のロックは1件の書き込みの間だけ持たれるので通常の待ちは短い。5秒は画面で待てる上限として仮に置いた。架空のデータの負荷での測定は M4 の性能の確認で見直す。
+
+### 12.6 検索・出力・抽出・検証のAPI（`/api/admin/audit`）
+
+- 管理者の職種だけの操作 `audit.read`（検索・出力・抽出）と `audit.verify`（検証）。監査のモジュールは Access を参照しないので、方針の名前（`AuditModule.ReadPolicy`・`VerifyPolicy`）だけを決め、Access が操作の認可を当てる。拒否は `authorization.denied` として記録される。
+- `GET /api/admin/audit`：条件は `patientId`、`staffId`（操作した利用者のID。記録の `actor_user_id`）、`from`・`to`（ISO 8601、時差つき。[from, to)）、`action`、`kind`（`audit`・`auth`、既定 `audit`）。条件は AND。`limit`（既定100、上限1000）と `offset`。新しい順。医療機関の指定（`tenantId` など）は読まない。検索したこと自体を `audit.viewed` として残す。
+- `GET /api/admin/audit/export`：同じ条件で CSV。5万件を上限にし、超えたら `X-Zero-Truncated: true`。表計算ソフトで式として読まれないよう、符号の欄の先頭の `=`・`+`・`-`・`@` には `'` を付ける。`audit.exported` を残す。
+- `GET /api/admin/audit/screening?rule=…`：条件による抽出（NFR-019 の2）。`audit.screened` を残す。
+  - `after_hours`：医療機関が設定した業務時間（設定 `audit.screening.after_hours` = `{ start: "HH:mm", end: "HH:mm", timeZone }`）の外に行われた、患者IDのある記録。
+  - `bulk_view`：同じ利用者が、設定した分数の間に設定した人数以上の別々の患者を開いた閲覧（設定 `audit.screening.bulk_view` = `{ patients: 2〜1000, minutes: 1〜1440 }`）。
+  - `reset_and_enrol`：同じ管理者が、同じ利用者（自分以外）のパスワードの再設定と、2つ目の要素の登録・再登録の両方を行った記録（`docs/specs/authorization.md` 7.1節）。値を持たない固定の条件。
+  - 条件の値は決めていない（OQ-16）。設定がなければ `after_hours`・`bulk_view` は何も拾わない。試験は架空の設定例（09:00〜18:00、10分に5人）を入れるだけ。
+- `POST /api/admin/audit/verify`（`{ kind }`）：3.3節の順序で検証し、`anomalies`（番号と種類）、`verifiedThroughSeq`、`checkpointSeq`（異常がなかったときだけ）、`truncated`、`limitation`（12.1）を返す。異常は1000件で数えるのをやめる（番号の大きく飛んだ記録1件の欠番を数えるときも、上限で止める）。記録は1件ずつ読みながら確かめ、全件をメモリに持たない（`ChainVerification`）。ただし1回の要求で1から末尾までを読むことと、その間トランザクションを持つことは変わらない。前の要約値から先だけを読む形は、要約値の定期の作成（12.9）と一緒に考える。
+
+### 12.7 監査の設定
+
+設定のモジュール（ADR-0014）がまだないので、Access の仮の置き場所 `PUT /api/settings/{key}` が、自分の知らないキーを Kernel の口 `ITenantSettingWriter` を持つモジュールに渡す。監査のモジュールは次のキーを持つ。変更は `audit.setting_change`（追記だけ。最も新しい revision がいまの値）に、理由と一緒に残し、監査ログには `settings.changed`（対象は変更の記録の行のID）を残す。キーは tenant-settings.md 7節の名前と違う仮の名前で、設定のモジュールを作るときにそろえる。
+
+本文は `{ "value": …, "useDefault": false, "expectedRevision": <いまの revision>, "reason": "…" }`（既定値に戻すときは `value` を送らず `useDefault: true`）。`expectedRevision` がいまの revision と違えば 409（応答の `revision` がいまの値）、値の形が違えば 400 で、どちらも変更の記録も監査の記録も増えない。いまの値と revision を読む口はまだない（`GET /api/settings` は権限の設定だけを返す）。設定のモジュール（ADR-0014）で読む口を作る。それまでは、最初の保存は `expectedRevision: 0` で送り、409 の応答の `revision` で読み直す。
+
+| キー | 値 | 既定 |
+| --- | --- | --- |
+| `audit.access_reason_required` | 真偽（tenant-settings.md 7.1 の `audit.unreceived_patient_access_reason` に当たる） | false（理由を選ばせない。記録は必ず残る）。保存値が読めなければ厳しい側（選ばせる） |
+| `audit.screening.after_hours` | 業務時間 | 条件なし |
+| `audit.screening.bulk_view` | 人数と分数 | 条件なし |
+
+権限の設定（`access.permission_setting`）の変更も、`settings.changed` として監査ログに残すようにした（対象のIDは、変更の記録の行が uuid でないので空）。
+
+### 12.8 起動時の確かめ（#105 の申し送りの見直し）
+
+監査ログの表（`AuditModule.AppendOnlyTables`）に `zero_app` が UPDATE（列単位を含む）・DELETE・TRUNCATE・TRIGGER のどれかを持てば（TRUNCATE・TRIGGER は PR #140 のコードレビューで足した。直接の付与は6でも止まるが、ロールの継承で持つ場合もここで表ごとに確かめる）、起動時の確かめの7として起動を止める（`docs/specs/db-roles.md` 7節）。表の名前はモジュールのコードから渡す。性格「監査ログ」を関門のファイル `DatabasePrivilegeRules` に足すことは、関門のファイルの変更なので実装の PR では行っていない（PM が `gate-change-approved` と独立レビューで足す。権限の一覧 `DatabasePrivilegeManifest` の性格も同時に写す）。
+
+### 12.9 まだ作っていないもの
+
+- 要約値の定期の作成（3.3節の「既定1時間ごと」）：検証を実行したときだけ作る。定期の処理は、医療機関ごとに範囲を作って回す部品（tenant-isolation.md 3.3節の最後の項）と一緒に作る。それまでの検出の遅れの上限は、管理者が検証を実行する間隔になる。
+- 医療機関に結びつかない事象の記録（存在しない医療機関コードでのログイン失敗。m2-modules.md 6節）：表を作っていない。いまは記録しない（アプリのログに種類だけ）。回数制限とまとめ方（T-11）と一緒に作る。
+- 拒否の記録（`access.authorization_denial` と監査ログの `authorization.denied`）の件数・保存期間の上限（PR #125 の R-3）：保存期間（R-01、NFR-034）が決まってから、ADR-0012 の見直しと一緒に決める。
+- NFR-019 の3（条件に当たったときの通知）：本番前の段階。
+- 検証は連鎖の全体を一度に読む（記録の数に比例してメモリを使う）。記録が多くなったら、要約値から先だけを検証する形にする。
