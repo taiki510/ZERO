@@ -18,6 +18,8 @@
 #   13  使用量を測れなかったため、起動しなかった
 #   14  前のサイクルが動いているため、起動しなかった
 #   15  監視役の緊急停止（ラベル audit-stop の開いた Issue）があるため、起動しなかった（ADR-0017）
+#   16  運転設定を確かめられないため、起動しなかった（#169。main を最新にできず、origin にも尋ねられない、
+#       STATUS.md に運転設定の行がない、など。手元の古い運転設定では判断しない）
 #
 # 環境変数（~/.config/zero/pm.env に書いてもよい）：
 #   ZERO_PM_BUDGET_USD  1回の使用量の上限（Claude Code がAPIの定価で換算した概算。担当の分も含む。既定 40）
@@ -90,11 +92,29 @@ if ! local_commits_ok; then
 fi
 
 # 運転設定を確かめる。オーナーが GitHub 上で「停止」に書き換えた場合に気づけるよう、先に main を最新にする。
-if ! g pull -q --ff-only origin main; then
-  echo "main を最新にできなかったため、手元の運転設定で判断します。"
+# 最新にできなければ、手元の古い運転設定では判断しない（#169。手元の「稼働中」は、オーナーが送った「停止」より
+# 古いかもしれないため）。
+#   - 手元の main が origin とずれている（fast-forward できない）が、origin には今尋ねられた：origin の main の
+#     版の運転設定で判断する（手元の main にある、PMの書きかけの場所の下だけを変えるコミットは、そのPMが直す）
+#   - origin に届かない：起動しない側に倒す（終了コード 16）。scripts/pm-loop.sh が少し待ってから確かめ直すので、
+#     ネットワークの一時の不調で止まり続けはしない。続けば起動できない状態として知らせる
+status_file="docs/status/STATUS.md"
+if g pull -q --ff-only origin main; then
+  status_text="$(cat "$status_file" 2>/dev/null)"
+elif fetch_trusted_origin && (( trusted_origin_fresh )) && guard_local_commits "$trusted_origin" \
+    && status_text="$(g show "${trusted_origin}:${status_file}" 2>/dev/null)"; then
+  echo "$(now_jst) 手元の main が origin とずれていて最新にできないため、origin の main（${trusted_origin:0:12}）の運転設定で判断します。"
+else
+  echo "$(now_jst) main を最新にできず（origin に届かないか、手元の main を確かめられない）、運転設定を確かめられないため、Claude を起動しません（git -C ${repo} status と git -C ${repo} log origin/main..HEAD で確かめられます）。"
+  exit 16
 fi
-# 「- 運転：稼働中（…）」の行の、括弧より前だけを見る（括弧の中の説明にも「停止」の語があるため）
-operation="$(grep -m 1 '^- 運転：' docs/status/STATUS.md 2>/dev/null)"
+# 「- 運転：稼働中（…）」の行の、括弧より前だけを見る（括弧の中の説明にも「停止」の語があるため）。
+# 行が見つからなければ、運転設定を確かめられないとして起動しない
+operation="$(grep -m 1 '^- 運転：' <<<"$status_text")"
+if [[ -z "$operation" ]]; then
+  echo "$(now_jst) ${status_file} に運転設定の行（「- 運転：」）が見つからないため、Claude を起動しません。"
+  exit 16
+fi
 operation="${operation#- 運転：}"
 operation="${operation%%（*}"
 if [[ "$operation" == *停止* ]]; then
@@ -192,28 +212,103 @@ end_5h="$(pct_text "$end_kv" five_hour_pct)"
 end_7d="$(pct_text "$end_kv" seven_day_pct)"
 
 # 使用量と所要時間を docs/status/run-costs.md に残す（PMは自分の使用量を知らないため、ここで記録する）。
-# main にいて、最新にでき、手元に未プッシュのコミットがないときだけ、このファイルだけをコミットしてプッシュする。
-# （git push は未プッシュのコミットを全部送り、main へのプッシュでは関門の変更検知が動かないため）
+# 変更のない main にいて、最新にでき、手元に未プッシュのコミットがないときだけ、このファイルだけをコミットして
+# プッシュする（git push は未プッシュのコミットを全部送り、main へのプッシュでは関門の変更検知が動かないため）。
+# 送れなかったら（最新にしてから送るまでの間に、オーナーが「停止」を送るなどで origin が進んだ、など）、記録の
+# コミットを取り消して手元の main を元に戻し、最新にし直してから記録をやり直す（#169）。やり直しても送れなければ、
+# コミットを取り消したまま終える。手元の main に送れなかったコミットを残すと、次の周の pull --ff-only が失敗し、
+# 運転設定を読めなくなるため。
+# 取り消すのは、このスクリプトが作った記録のコミットと、その記録のファイルだけ（reset --keep。記録を書く前に
+# 確かめた「変更のない main」から、送るまでの間に、ほかのプロセスや人が追跡中のファイルを書き換えていても、
+# その変更は消さずに残す。記録のファイル自体が書き換えられていれば、取り消しを中止する。どちらも、人が直す扱いにする）。
+# やり直すたびに、git の設定・変更のない main・未プッシュのコミットがないことを確かめ直す（待っている間に、
+# 残ったプロセスが手元の main にコミットを足しても、それを記録と一緒に main へ直接送らないため）
 record="docs/status/run-costs.md"
+record_tries="${ZERO_PM_RECORD_TRIES:-3}"
+[[ "$record_tries" =~ ^[1-9][0-9]*$ ]] || record_tries=3
+record_line="$(printf '| %s | %s | %s | %s | %s分 | %s分 | %s→%s | %s→%s |' \
+  "$started_at" "$runner" "$result" "$cost" "$elapsed_min" "$api_min" \
+  "$start_5h" "$end_5h" "$start_7d" "$end_7d")"
+# 記録を1回試す。main を最新にした直後に呼ぶ。
+#   0  送れた
+#   1  送れなかったので、記録のコミットを取り消して元の HEAD に戻した（やり直せる）
+#   2  戻せなかったか、作業コピーが変更のない main でない（人が直す）
+#   3  確かめ直しで、記録を送ってよい状態でなくなった（git の設定が変わったか、未プッシュのコミットがある）。
+#      何も書かずに終える。理由は record_reason に入れる
+#   4  記録の行が、試す前より増えて origin の main にある（前の回の push が、手元では失敗と返ったが origin には
+#      届いていた）
+record_reason=""
+record_once() {
+  local before
+  record_reason=""
+  if ! git_config_ok; then
+    record_reason="git の設定が基準から変わったため（${guard_reason}）"
+    return 3
+  fi
+  on_clean_main || return 2
+  before="$(g rev-parse --verify -q HEAD)" || return 2
+  if [[ -n "$(g rev-list origin/main..HEAD)" ]]; then
+    record_reason="手元の main に未プッシュのコミットがあるため（巻き込んで送らないため）"
+    return 3
+  fi
+  # 同じ分に始めた周は同じ行になるため、行があるかではなく、記録を試す前より行が増えたかで見る
+  (( $(grep -cxF -- "$record_line" "$record" 2>/dev/null) > record_base )) && return 4
+  printf '%s\n' "$record_line" >>"$record"
+  if g add "$record" \
+    && g commit -q -m "PMの定例サイクルの使用量と所要時間を記録する" -m "Co-Authored-By: Claude <noreply@anthropic.com>" -- "$record"; then
+    # 送るのは、記録のファイルだけを変える、記録のコミット1つだけ。ほかのコミットが重なっていたら、送らず、
+    # 取り消しもしない（そのコミットを消さないため。人が直す）
+    if [[ "$(g rev-list --count "${before}..HEAD")" != "1" \
+        || "$(g diff --no-ext-diff --no-textconv --name-only "$before" HEAD)" != "$record" ]]; then
+      return 2
+    fi
+    g push -q origin main && return 0
+  fi
+  if g reset -q --keep "$before" && [[ "$(g rev-parse HEAD)" == "$before" ]] && on_clean_main; then
+    return 1
+  fi
+  return 2
+}
 if (( config_changed )); then
   echo "git の設定が基準から変わったため、${record} には記録していません（${guard_reason}）。"
-elif [[ "$(g branch --show-current)" != "main" ]]; then
-  echo "main 以外のブランチにいるため、${record} には記録していません。"
+elif ! on_clean_main; then
+  echo "作業コピーが変更のない main ではないため、${record} には記録していません。"
 elif ! g pull -q --ff-only origin main; then
   echo "main を最新にできなかったため、${record} には記録していません。"
 elif [[ -n "$(g rev-list origin/main..HEAD)" ]]; then
   echo "手元の main に未プッシュのコミットがあるため、${record} には記録していません（巻き込んで送らないため）。"
 else
-  printf '| %s | %s | %s | %s | %s分 | %s分 | %s→%s | %s→%s |\n' \
-    "$started_at" "$runner" "$result" "$cost" "$elapsed_min" "$api_min" \
-    "$start_5h" "$end_5h" "$start_7d" "$end_7d" >>"$record"
-  if g add "$record" \
-    && g commit -q -m "PMの定例サイクルの使用量と所要時間を記録する" -m "Co-Authored-By: Claude <noreply@anthropic.com>" -- "$record" \
-    && g push -q origin main; then
-    echo "使用量と所要時間を ${record} に記録しました。"
-  else
-    echo "使用量と所要時間の記録をコミット・プッシュできませんでした。"
-  fi
+  # 記録を試す前に、同じ行がいくつあるか（やり直しで、前の送信が届いていたかを見分けるため）
+  record_base="$(grep -cxF -- "$record_line" "$record" 2>/dev/null)"
+  [[ "$record_base" =~ ^[0-9]+$ ]] || record_base=0
+  try=1
+  while :; do
+    record_once
+    record_rc=$?
+    if (( record_rc == 0 )); then
+      echo "使用量と所要時間を ${record} に記録しました。"
+      break
+    elif (( record_rc == 4 )); then
+      echo "使用量と所要時間の記録は、前の送信で origin に届いていたため、足さずに終えます（${record}）。"
+      break
+    elif (( record_rc == 3 )); then
+      echo "${record_reason}、${record} には記録していません。"
+      break
+    elif (( record_rc == 2 )); then
+      echo "使用量と所要時間の記録を送れず、手元の記録のコミットも取り消せないか、作業コピーに記録のほかの変更があります（git -C ${repo} status と git -C ${repo} log origin/main..HEAD で確かめ、人が直してください）。"
+      break
+    elif (( try >= record_tries )); then
+      echo "使用量と所要時間の記録を ${try}回試しても送れなかったため、記録のコミットを取り消しました（手元の main は origin に合わせられる状態のまま）。"
+      break
+    fi
+    echo "使用量と所要時間の記録を送れなかったため（origin が先に進んだ可能性がある）、記録のコミットを取り消し、main を最新にしてからやり直します。"
+    sleep "$(( try * 2 ))"
+    if ! g pull -q --ff-only origin main; then
+      echo "main を最新にし直せなかったため、${record} には記録していません（記録のコミットは取り消し済み）。"
+      break
+    fi
+    try=$(( try + 1 ))
+  done
 fi
 
 if [[ "$result" != "成功" ]]; then

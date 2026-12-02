@@ -32,6 +32,8 @@ guard_origin_file="$state_dir/pm-loop-origin-main"
 guard_reason=""; guard_note=""
 guard_items=()
 trusted_origin=""
+# fetch_trusted_origin が、今 origin に尋ねたハッシュを使ったなら 1、前に確かめたハッシュで代えたなら 0（#169）
+trusted_origin_fresh=0
 guard_hash_re='^([0-9a-f]{40}|[0-9a-f]{64})$'
 
 # 設定ファイル1つの指紋。項目を読み、ほかのブランチ（main 以外）の branch.<名前>.* を除いてから計る
@@ -141,10 +143,11 @@ git_config_ok() {
 # セッションから書き換えられるので使わない。git_config_ok が通った後に呼ぶ（宛先が基準どおりのときだけ通信する）。
 #   1. git ls-remote で origin に尋ねる。手元にそのコミットがなければ取り込む
 #   2. 尋ねられなければ、連続運転が前に自分で確かめたハッシュ（guard_origin_file）を使う
+#   1で決めたら trusted_origin_fresh を 1、2で代えたら 0 にする
 #   どちらもできなければ 1（理由を guard_reason に入れる）
 fetch_trusted_origin() {
   local out="" h=""
-  trusted_origin=""; guard_reason=""; guard_note=""
+  trusted_origin=""; trusted_origin_fresh=0; guard_reason=""; guard_note=""
   local line name n=0
   # ls-remote のパターンは ref の名前の末尾との一致なので、refs/heads/a/refs/heads/main のような
   # ほかの枝も返る。名前が refs/heads/main と完全に一致する行だけを使い、ちょうど1行でなければ使わない
@@ -164,7 +167,7 @@ fetch_trusted_origin() {
       g_net fetch -q origin refs/heads/main >/dev/null 2>&1
     fi
     if g cat-file -e "${h}^{commit}" 2>/dev/null; then
-      trusted_origin="$h"
+      trusted_origin="$h"; trusted_origin_fresh=1
       printf '%s\n' "$h" >"$guard_origin_file"
       return 0
     fi
