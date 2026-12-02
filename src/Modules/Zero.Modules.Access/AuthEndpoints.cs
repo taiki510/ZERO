@@ -181,9 +181,11 @@ internal static class AuthEndpoints
             return TooManyRequests.Result(perLoginId.RetryAfter);
         }
 
-        using var lease = await gate.AcquireAsync(cancellationToken);
+        // 取れた枠は下の finally で1回だけ返す（using と finally の両方で返さない）。
+        var lease = await gate.AcquireAsync(cancellationToken);
         if (!lease.IsAcquired)
         {
+            lease.Dispose();
             rejections.Count("zero.login.verification");
             return TooManyRequests.Result(TooManyRequests.ConcurrencyRetryAfter);
         }
