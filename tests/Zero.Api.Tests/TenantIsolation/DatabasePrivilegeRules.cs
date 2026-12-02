@@ -45,19 +45,23 @@ internal static class DatabasePrivilegeRules
 public sealed class DatabasePrivilegeRulesGateTests
 {
     /// <summary>
-    /// 性格 "audit" の表は、すべて起動時の確かめ（Zero.Api の DatabaseRoleGuard の条件7）の対象の一覧
-    /// <see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/> に入っている。モジュールの一覧から表を消すと落ちる。
+    /// 性格 "audit" の表と、起動時の確かめ（Zero.Api の DatabaseRoleGuard の条件7）の対象の一覧
+    /// <see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/> は、同じ表の集まりである。
+    /// モジュールの一覧から表を消すと落ちる。モジュールの一覧にだけ表を足しても落ちる
+    /// （追記だけの表を足す変更は、必ずこの関門のファイルに触れ、独立レビューを通る）。
     /// </summary>
     [Fact]
     [Trait("Req", "NFR-017-1")]
-    public void NFR017_1_every_audit_table_in_the_rules_is_checked_at_startup_as_append_only()
+    public void NFR017_1_audit_tables_in_the_rules_are_exactly_the_tables_checked_at_startup_as_append_only()
     {
         var auditTables = DatabasePrivilegeRules.Characters
             .Where(pair => pair.Value.Contains("audit", StringComparer.Ordinal))
             .Select(pair => pair.Key)
             .ToArray();
+        var appendOnlyTables = Zero.Modules.Audit.AuditModule.AppendOnlyTables;
 
         Assert.NotEmpty(auditTables);
-        Assert.Empty(auditTables.Except(Zero.Modules.Audit.AuditModule.AppendOnlyTables, StringComparer.Ordinal));
+        Assert.Empty(auditTables.Except(appendOnlyTables, StringComparer.Ordinal));
+        Assert.Empty(appendOnlyTables.Except(auditTables, StringComparer.Ordinal));
     }
 }
