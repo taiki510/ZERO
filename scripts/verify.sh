@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 完了前の確認をまとめて行う。CIと同じ検査を手元で通す。開発担当は作業の終わりに必ずこれを通す。
 # 使い方: scripts/verify.sh [--full]
-#   --full  コンテナイメージのビルドも行う
+#   --full  コンテナイメージのビルドと、ブラウザの通し試験（scripts/dev-app.sh up・e2e）も行う
 # テスト用DB: 環境変数 ZERO_TEST_DB があればそれを使い、なければ deploy/compose.yaml の開発用DBを起動して使う。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -46,6 +46,10 @@ step "画面: lint・型検査・テスト・ビルド"
 if [[ "${1:-}" == "--full" ]]; then
   step "コンテナイメージのビルド"
   docker build -f deploy/Dockerfile -t zero:verify .
+  # CI の e2e と同じ。作業コピーのアプリを起動（または作り直し）し、起動したままにする（止めるのは scripts/dev-app.sh stop・destroy）。
+  step "ブラウザの通し試験（作業コピーのアプリを架空データで起動して、ブラウザのコンテナから開く）"
+  scripts/dev-app.sh up
+  scripts/dev-app.sh e2e
 fi
 
 printf '\nverify: すべて通過\n'

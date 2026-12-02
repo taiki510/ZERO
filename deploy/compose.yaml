@@ -76,6 +76,8 @@ services:
       ConnectionStrings__Zero: "Host=db;Port=5432;Database=zero;Username=zero_app_login;Password=zero_app_dev"
     ports:
       - "127.0.0.1:8080:8080"
+    # default：DB とホストへの公開。browser-only：画面の確かめ用のブラウザ（下の browser）から、このアプリだけを開けるようにする。
+    networks: [default, browser-only]
     depends_on:
       db:
         condition: service_healthy
@@ -99,6 +101,38 @@ services:
       - ..:/repo:ro
     working_dir: /repo
     command: ["git", "--redact", "--exit-code", "1", "."]
+
+  # 画面の確かめ用のブラウザ（#165、ADR-0019）。Playwright の公式イメージ（Chromium と日本語のフォント入り）。
+  # 版は web/package-lock.json の @playwright/test と同じにする（scripts/dev-app.sh と scripts/test-dev-app.sh が確かめる）。
+  # Dependabot がどちらか片方だけを上げたPRは、その確かめで落ちるので、同じPRでもう片方もそろえる。
+  # 直接は使わない。scripts/dev-app.sh browse・e2e が、作業コピーごとのプロジェクトの中で、作業コピーのアプリに向けて動かす。
+  # 外へは出られない：つながるのは外への出口のないネットワーク browser-only だけで、そこにいるのはアプリだけ（DBにも、
+  # ホストの 127.0.0.1 の他のサービスにも届かない）。画面の中身に誘導されても、手順のファイルが何をしても、外へ送れない。
+  # web は読み取り専用で渡す（node_modules はホストの npm ci のもの）。書けるのは dev-app.sh が渡す撮影の置き場（/out）だけ。
+  browser:
+    profiles: ["browser"]
+    image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+    networks: [browser-only]
+    init: true
+    # Chromium は共有メモリを多く使う（既定の 64MB では落ちることがある）。ipc: host にはしない。
+    shm_size: "1gb"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      # ブラウザは 127.0.0.1:8080 を開き、コンテナの中の中継が app:8080 へつなぐ（理由は web/e2e/support/forward.ts）。
+      ZERO_APP_URL: "http://127.0.0.1:8080/"
+      ZERO_APP_UPSTREAM: "app:8080"
+      ZERO_SCREENS_DIR: /out
+      HOME: /tmp
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    volumes:
+      - ../web:/web:ro
+    working_dir: /web
+    restart: "no"
+
+networks:
+  browser-only:
+    internal: true
 
 volumes:
   zero-db:
