@@ -235,6 +235,13 @@ public sealed class DatabasePrivilegeTests(ZeroApiFactory factory) : IClassFixtu
     [InlineData("GRANT DELETE ON tenancy.tenant TO zero_app", "retention", "tenancy.tenant：zero_app に、保存期間のある表に与えない権限 DELETE がある")]
     [InlineData("GRANT TRUNCATE ON tenancy.tenant TO zero_app", "retention", "tenancy.tenant：zero_app に、どの表にも与えない権限 TRUNCATE がある")]
     [InlineData("GRANT SELECT ON access.__ef_migrations_history TO zero_app", "audit", "access.__ef_migrations_history：zero_app に SELECT がある（移行の履歴表には何も与えない）")]
+    // 列単位の付与（#152）。表単位の has_table_privilege だけでは見落とす。
+    [InlineData("GRANT UPDATE (action) ON audit.audit_entry TO zero_app", "audit", "audit.audit_entry：zero_app に、監査ログ・確定版の表に与えない権限 UPDATE がある")]
+    [InlineData("GRANT UPDATE (entry_hash) ON audit.chain_checkpoint TO zero_app_login", "audit", "audit.chain_checkpoint：zero_app_login に、監査ログ・確定版の表に与えない権限 UPDATE がある")]
+    [InlineData("GRANT UPDATE (action) ON audit.audit_entry TO PUBLIC", "audit", "audit.audit_entry：public に、監査ログ・確定版の表に与えない権限 UPDATE がある")]
+    [InlineData("GRANT REFERENCES (id) ON platform.instance TO zero_app", "audit", "platform.instance：zero_app に、どの表にも与えない権限 REFERENCES がある")]
+    [InlineData("GRANT INSERT (migration_id) ON access.__ef_migrations_history TO zero_app", "audit", "access.__ef_migrations_history：zero_app に INSERT がある（移行の履歴表には何も与えない）")]
+    [InlineData("GRANT SELECT (migration_id) ON access.__ef_migrations_history TO PUBLIC", "audit", "access.__ef_migrations_history：public に SELECT がある（移行の履歴表には何も与えない）")]
     public async Task NFR017_1_rule_check_catches_a_forbidden_privilege_for_each_character(string breakIt, string character, string expected)
     {
         var table = expected[..expected.IndexOf('：', StringComparison.Ordinal)];

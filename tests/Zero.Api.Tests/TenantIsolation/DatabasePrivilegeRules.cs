@@ -1,3 +1,7 @@
+using Microsoft.Extensions.Configuration;
+using Npgsql;
+using Zero.Api;
+
 namespace Zero.Api.Tests.TenantIsolation;
 
 /// <summary>
@@ -63,5 +67,99 @@ public sealed class DatabasePrivilegeRulesGateTests
         Assert.NotEmpty(auditTables);
         Assert.Empty(auditTables.Except(appendOnlyTables, StringComparer.Ordinal));
         Assert.Empty(appendOnlyTables.Except(auditTables, StringComparer.Ordinal));
+    }
+}
+
+/// <summary>
+/// 監査ログ・確定版の表に、実DBで UPDATE（列単位の付与を含む）・DELETE がないことを確かめる試験（#152、#140 のセキュリティ再レビューの推奨）。
+/// 関門のファイルの中に置くのは、関門の外にある2つの守り（試験の調べ方 <see cref="DatabasePrivilegeAudit"/> と、
+/// 起動時の確かめ Zero.Api の DatabaseRoleGuard の条件7）を同じPRでいっしょに弱めても、関門に触れずには素通りできないようにするため。
+/// そのため調べ方（SQL）もこのファイルに書き、関門の外のコードに頼らない。
+/// 調べる役割は zero_app・zero_app_login・PUBLIC。列単位を持てる権限は has_table_privilege に加えて has_any_column_privilege でも見る
+/// （has_table_privilege は GRANT UPDATE (action) ON audit.audit_entry のような列単位の付与を見落とす）。
+/// </summary>
+public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly string[] Roles = ["zero_app", "zero_app_login", "public"];
+
+    /// <summary>
+    /// 違反を「表：役割 に 権限 がある」の形で返す（空なら適合）。列単位を持てる権限（SELECT・INSERT・UPDATE・REFERENCES）は
+    /// 表単位か、どれか1列にでも付与があれば違反にする。DBにない表は、権限を調べる前に違反として返す（空振りを防ぐ）。
+    /// </summary>
+    private const string ViolationSql = """
+        SELECT t || '：DBにない表' FROM unnest(@tables::text[]) AS t WHERE to_regclass(t) IS NULL
+        UNION ALL
+        SELECT t || '：' || r || ' に ' || p || ' がある'
+        FROM unnest(@tables::text[]) AS t CROSS JOIN unnest(@roles::text[]) AS r CROSS JOIN unnest(@privileges::text[]) AS p
+        WHERE to_regclass(t) IS NOT NULL
+          AND (has_table_privilege(r, t, p)
+               OR (p IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES') AND has_any_column_privilege(r, t, p)))
+        """;
+
+    /// <summary>規則で性格 "audit" か "finalized" を持つ表。</summary>
+    private static string[] AppendOnlyTablesInTheRules() =>
+        DatabasePrivilegeRules.Characters
+            .Where(pair => pair.Value.Contains("audit", StringComparer.Ordinal) || pair.Value.Contains("finalized", StringComparer.Ordinal))
+            .Select(pair => pair.Key)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+    private static async Task<List<string>> ViolationsAsync(NpgsqlConnection connection, string[] tables)
+    {
+        await using var command = new NpgsqlCommand(ViolationSql, connection);
+        command.Parameters.AddWithValue("tables", tables);
+        command.Parameters.AddWithValue("roles", Roles);
+        command.Parameters.AddWithValue("privileges", DatabasePrivilegeRules.ForbiddenOnAuditOrFinalized);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var found = new List<string>();
+        while (await reader.ReadAsync(Ct)) found.Add(reader.GetString(0));
+        return found;
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-017-1")]
+    public void NFR017_1_rules_forbid_update_and_delete_on_audit_or_finalized_tables()
+    {
+        Assert.Contains("UPDATE", DatabasePrivilegeRules.ForbiddenOnAuditOrFinalized);
+        Assert.Contains("DELETE", DatabasePrivilegeRules.ForbiddenOnAuditOrFinalized);
+        Assert.NotEmpty(AppendOnlyTablesInTheRules());
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-017-1")]
+    public async Task NFR017_1_audit_tables_have_no_update_including_column_level_and_no_delete_on_the_migrated_database()
+    {
+        using var client = factory.CreateClient(); // 起動時の移行を当てる
+        await using var admin = new NpgsqlConnection(factory.Database.AdminConnectionString);
+        await admin.OpenAsync(Ct);
+
+        Assert.Empty(await ViolationsAsync(admin, AppendOnlyTablesInTheRules()));
+    }
+
+    /// <summary>調べ方が空振りしていないこと。使い捨てのDBを移行してからわざと崩し、上の調べ方が当たることを確かめる。</summary>
+    [Theory]
+    [Trait("Req", "NFR-017-1")]
+    [InlineData("GRANT UPDATE (action) ON audit.audit_entry TO zero_app", "audit.audit_entry：zero_app に UPDATE がある")]
+    [InlineData("GRANT UPDATE (entry_hash) ON audit.chain_checkpoint TO zero_app_login", "audit.chain_checkpoint：zero_app_login に UPDATE がある")]
+    [InlineData("GRANT UPDATE (action) ON audit.audit_entry TO PUBLIC", "audit.audit_entry：public に UPDATE がある")]
+    [InlineData("GRANT UPDATE ON audit.setting_change TO zero_app", "audit.setting_change：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON audit.audit_entry TO zero_app", "audit.audit_entry：zero_app に DELETE がある")]
+    [InlineData("GRANT DELETE ON audit.chain_checkpoint TO PUBLIC", "audit.chain_checkpoint：public に DELETE がある")]
+    [InlineData("ALTER TABLE audit.setting_change RENAME TO setting_change_renamed", "audit.setting_change：DBにない表")]
+    public async Task NFR017_1_the_gate_check_catches_update_including_column_level_or_delete_on_an_audit_table(string breakIt, string expected)
+    {
+        await using var db = new TestDatabase();
+        await db.CreateAsync();
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:ZeroMigration"] = db.OwnerConnectionString })
+            .Build();
+        await DatabaseMigrator.MigrateAllAsync(configuration, Ct);
+        await using var admin = new NpgsqlConnection(db.AdminConnectionString);
+        await admin.OpenAsync(Ct);
+        await IsolationDb.ExecAsync(admin, breakIt);
+
+        Assert.Contains(expected, await ViolationsAsync(admin, AppendOnlyTablesInTheRules()));
     }
 }
