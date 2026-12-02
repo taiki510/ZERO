@@ -77,7 +77,7 @@
 | `PUT /api/admin/staff/{staffId}/roles` | `staff.roles.update`（管理者） | `{ roles: [...], reason }`。職種は1つ以上・重ならない既知の名前。理由1〜500文字。知らない項目は 400 | 200 `{ roles }`。見えない職員は 404（別の医療機関も同じ本文）。最後の管理者から管理者を外すと 409 |
 | `GET /api/admin/staff/{staffId}/roles/history` | `staff.roles.read`（管理者） | なし | 変更の記録（変更者の利用者ID、日時、前後、理由）。見えなければ 404 |
 | `GET /api/settings` | `settings.read`（管理者） | なし | 権限の設定ごとに、キー・操作・候補・既定値・有効な値・出どころ・revision |
-| `PUT /api/settings/{key}` | `settings.update`（管理者） | `{ value, useDefault, expectedRevision, reason }`（tenant-settings.md 8節） | 定義にないキーは 404（医師だけの操作を広げるキーはない）。値・理由の不正は 400。revision の食い違い（二重送信を含む）は 409 といまの値 |
+| `PUT /api/settings/{key}` | `settings.update`（管理者） | `{ value, useDefault, expectedRevision, reason }`（tenant-settings.md 8節） | 定義にないキーは 404（医師だけの操作を広げるキーはない）。値・理由の不正は 400。revision の食い違い（二重送信を含む）は 409 といまの値。同じキーへの同時の変更は行のロック（`FOR UPDATE`）で1つずつにし、後の要求は 409 |
 
 職種を空にして無権限にする操作は、このAPIでは受け付けない（利用者の無効化は #84）。権限付与の申請と承認（NFR-009）は #84 で作る。それまでは管理者1人で職種を変えられ、変更は 2.2 の記録に残る。
 

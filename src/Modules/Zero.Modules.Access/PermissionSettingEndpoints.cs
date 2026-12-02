@@ -61,6 +61,15 @@ internal static class PermissionSettingEndpoints
         var user = SessionClaims.Read(context.User)!.Value.User;
         var now = clock.GetUtcNow();
         await unitOfWork.BeginAsync(cancellationToken);
+
+        // 同じキーを同時に変える要求を1つずつにする（行がなければ、最初の保存どうしは主キーの重なりで 409 になる）。
+        // 後から来た要求は、先の要求のコミットを待ってから読み直すので、revision の食い違いで 409 になる（後勝ちで上書きしない）。
+        await using (var command = new NpgsqlCommand("SELECT 1 FROM access.permission_setting WHERE key = @key FOR UPDATE", (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
+        {
+            command.Parameters.AddWithValue("key", key);
+            await command.ExecuteScalarAsync(cancellationToken);
+        }
+
         var row = await db.PermissionSettingValues.SingleOrDefaultAsync(s => s.Key == key, cancellationToken);
         var currentRevision = row?.Revision ?? 0;
         if (currentRevision != request.ExpectedRevision)

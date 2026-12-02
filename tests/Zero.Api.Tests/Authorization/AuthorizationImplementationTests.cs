@@ -237,6 +237,26 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
 
     [Fact]
     [Trait("Req", "REQ-701-3")]
+    public async Task REQ701_3_two_admins_changing_the_same_setting_at_once_from_the_same_revision_leave_exactly_one_change()
+    {
+        var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
+        var (adminA, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
+        var (adminB, _) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
+        using var first = await PutSettingAsync(adminA, "staff.delegated_entry.record", NurseOnly);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+
+        var responses = await Task.WhenAll(
+            PutSettingAsync(adminA, "staff.delegated_entry.record", ClerkOnly, expectedRevision: 1),
+            PutSettingAsync(adminB, "staff.delegated_entry.record", NurseAndClerk, expectedRevision: 1));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], responses.Select(r => r.StatusCode).Order());
+        foreach (var response in responses) response.Dispose();
+    }
+
+    private static readonly string[] ClerkOnly = ["clerk"];
+
+    [Fact]
+    [Trait("Req", "REQ-701-3")]
     public async Task REQ701_3_going_back_to_the_default_narrows_again_from_the_next_request()
     {
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
