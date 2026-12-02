@@ -9,6 +9,7 @@
 #     main への強制プッシュ（+・--force*・-f）と、origin/main が送るものの祖先でないプッシュも止める
 #   - if・then・do・{・! などシェルの予約語の後ろも同じに見る。判定できない形（xargs gh pr merge など）で
 #     gh … pr … merge や git … push の語の並びがあれば、止める側に倒す
+#   - コマンド置換（$( … ) と ` … `。二重引用符の中のものも）の中身も、別のコマンドとして同じに見る
 # GitHub の無料の非公開リポジトリでは main を保護できないため、その代わりにエージェントの側で止める。
 # うっかりの取り込みを防ぐためのもので、わざと回り道をする操作（gh api での取り込み、eval、ヒアドキュメントを
 # 渡したシェル、サブシェルを抜けた後の cd の巻き戻りなど）までは見ない（docs/process/workflow.md）。
@@ -46,9 +47,66 @@ re_redir_n="^[0-9]*[<>]+&[0-9-]+"
 re_redir_t="^[0-9]*[<>]+"
 re_comment="^#[^$NL]*"
 re_squote="^'([^']*)'"
-re_dquote='^"(([^"\\]|\\.)*)"'
 re_escape='^\\(.)'
-re_word="^[^ $TAB$NL;&|()<>'\"\\\\]+"
+# 語の中身。$ とバッククオートは別に見る（コマンド置換 $( … ) と ` … ` の中身を取り出すため）
+re_word="^[^ $TAB$NL;&|()<>'\"\\\\\$\`]+"
+re_dq_plain='^[^"\\$`]+'        # 二重引用符の中で、特別な意味のない文字の並び
+re_sub_plain="^[^()'\"\\\\\`]+"  # $( … ) の中で、括弧・引用符・\・バッククオート以外の並び
+re_bq_plain='^[^`\\]+'          # ` … ` の中で、バッククオートと \ 以外の並び
+
+# ---- コマンド置換の中身を取り出す ----
+# 見つけた中身は SUBS に、それを含む語の位置（SUB_AT）は SUBIDX に入れる（呼び出し側で local にする）。
+# 中身は analyze で同じに見るので、入れ子の内側（SUB_NEST が 2 以上）は記録しない（二重に数えないため）。
+SUB_NEST=0
+record_sub() { (( SUB_NEST == 1 )) && { SUBS+=("$1"); SUBIDX+=("$SUB_AT"); }; return 0; }
+
+scan_sub() { # scan_sub <$( の後ろの文字列> → SUB_LEN（対応する ) までの長さ）。閉じていなければ残りすべて
+  local t="$1" depth=1 n=0 step
+  ((++SUB_NEST))
+  while [[ -n "$t" ]]; do
+    if [[ "$t" =~ $re_sub_plain ]]; then step=${#BASH_REMATCH[0]}
+    else
+      case "${t:0:1}" in
+        '(') ((++depth)); step=1 ;;
+        ')') ((--depth)); step=1
+             if (( depth == 0 )); then record_sub "${1:0:n}"; ((--SUB_NEST)); SUB_LEN=$((n + 1)); return 0; fi ;;
+        "'") if [[ "$t" =~ $re_squote ]]; then step=${#BASH_REMATCH[0]}; else step=${#t}; fi ;;
+        '"') scan_dquote "$t"; step=$DQ_LEN ;;
+        '`') scan_bq "${t:1}"; step=$((1 + BQ_LEN)) ;;
+        *) step=2 ;;   # \ と次の1文字
+      esac
+    fi
+    ((n += step)); t="${t:step}"
+  done
+  record_sub "$1"; ((--SUB_NEST)); SUB_LEN=${#1}
+}
+
+scan_bq() { # scan_bq <` の後ろの文字列> → BQ_LEN（閉じる ` までの長さ）。閉じていなければ残りすべて
+  local t="$1" n=0 step body
+  ((++SUB_NEST))
+  while [[ -n "$t" ]]; do
+    if [[ "$t" =~ $re_bq_plain ]]; then step=${#BASH_REMATCH[0]}
+    elif [[ "$t" == '`'* ]]; then
+      body="${1:0:n}"; record_sub "${body//\\\`/\`}"; ((--SUB_NEST)); BQ_LEN=$((n + 1)); return 0
+    else step=2; fi   # \ と次の1文字
+    ((n += step)); t="${t:step}"
+  done
+  record_sub "$1"; ((--SUB_NEST)); BQ_LEN=${#1}
+}
+
+scan_dquote() { # scan_dquote <" で始まる文字列> → DQ_TEXT（中身）・DQ_LEN（閉じる " までの長さ）。閉じていなければ失敗
+  local t="${1:1}" text="" n=1 step
+  while [[ -n "$t" ]]; do
+    if [[ "$t" =~ $re_dq_plain ]]; then step=${#BASH_REMATCH[0]}
+    elif [[ "$t" == '"'* ]]; then DQ_TEXT="$text"; DQ_LEN=$((n + 1)); return 0
+    elif [[ "$t" == '$('* ]]; then scan_sub "${t:2}"; step=$((2 + SUB_LEN))
+    elif [[ "$t" == '`'* ]]; then scan_bq "${t:1}"; step=$((1 + BQ_LEN))
+    elif [[ "$t" == '\'* ]]; then step=2
+    else step=1; fi   # $ だけ（$x、${x} など）
+    text+="${t:0:step}"; ((n += step)); t="${t:step}"
+  done
+  DQ_TEXT="$text"; DQ_LEN=$n; return 1
+}
 
 strip_heredocs() { # ヒアドキュメントの本文（<<EOF の次の行から EOF の行まで）を除く。本文はコマンドではなく、長い文章で遅くなるため
   awk '
@@ -75,15 +133,29 @@ tokenize() { # tokenize <文字列> → TOK・TDYN（呼び出し側で local �
       if [[ "$m" == *"&"* ]]; then TOK+=("$REDIR_N"); else TOK+=("$REDIR_T"); fi
       TDYN+=(false)
     elif [[ "$s" =~ $re_squote ]]; then cur+="${BASH_REMATCH[1]}"; have=true
-    elif [[ "$s" =~ $re_dquote ]]; then
-      cur+="${BASH_REMATCH[1]}"; have=true
-      [[ "${BASH_REMATCH[1]}" == *[\$\`]* ]] && dyn=true
+    elif [[ "$s" == '"'* ]]; then
+      # 二重引用符：中の $( … ) と ` … ` は中身を取り出して、別のコマンドとして見る
+      SUB_AT=${#TOK[@]}
+      if ! scan_dquote "$s"; then cur+="$s"; have=true; dyn=true; break; fi
+      cur+="$DQ_TEXT"; have=true
+      [[ "$DQ_TEXT" == *[\$\`]* ]] && dyn=true
+      s="${s:DQ_LEN}"; continue
+    elif [[ "$s" == '$('* ]]; then # 引用符なしのコマンド置換
+      SUB_AT=${#TOK[@]}; scan_sub "${s:2}"
+      cur+="${s:0:2+SUB_LEN}"; have=true; dyn=true
+      s="${s:2+SUB_LEN}"; continue
+    elif [[ "$s" == '`'* ]]; then  # 引用符なしのバッククオート
+      SUB_AT=${#TOK[@]}; scan_bq "${s:1}"
+      cur+="${s:0:1+BQ_LEN}"; have=true; dyn=true
+      s="${s:1+BQ_LEN}"; continue
+    elif [[ "$s" == '$'* ]]; then  # $x、${x} など（中身を決められない）
+      cur+='$'; have=true; dyn=true
+      s="${s:1}"; continue
     elif [[ "$s" =~ $re_escape ]]; then
       # 行末の \ と改行（行の継続）は、bash と同じく取り除く（語の中身にも区切りにもしない）
       if [[ "${BASH_REMATCH[1]}" != "$NL" ]]; then cur+="${BASH_REMATCH[1]}"; have=true; fi
     elif [[ "$s" =~ $re_word ]]; then
       cur+="${BASH_REMATCH[0]}"; have=true
-      [[ "${BASH_REMATCH[0]}" == *[\$\`]* ]] && dyn=true
     else # 閉じていない引用符など：残りをまとめて1語にし、中身を決められないものとして扱う
       cur+="$s"; have=true; dyn=true; break
     fi
@@ -281,11 +353,18 @@ segment_cmd() { # segment_cmd：segment が前置きを飛ばした後の w・d�
 }
 
 analyze() { # analyze <コマンドの文字列>
-  local -a TOK=() TDYN=() wseg=() wdyn=()
-  local k
+  local -a TOK=() TDYN=() wseg=() wdyn=() SUBS=() SUBIDX=()
+  local k q start=0 saved
   tokenize "$1"
   for ((k = 0; k <= ${#TOK[@]}; k++)); do
     if (( k == ${#TOK[@]} )) || [[ "${TOK[k]}" == "$SEP" ]]; then
+      # コマンド置換の中身は、そのコマンドより先に、別のシェル（cd が外に効かない）で動くものとして見る
+      for q in "${!SUBS[@]}"; do
+        if (( SUBIDX[q] >= start && SUBIDX[q] <= k )); then
+          saved="$dir"; analyze "${SUBS[q]}"; dir="$saved"
+        fi
+      done
+      start=$((k + 1))
       (( ${#wseg[@]} > 0 )) && segment
       wseg=(); wdyn=()
     else

@@ -265,6 +265,27 @@ WANT="PR #8 はまだ取り込めません" expect 2 "行の継続（\\ と改�
 expect 0 "行の継続で折り返しても、取り込める PR なら通す（改行を引数と取り違えない）" \
   hook $'gh pr merge 7 \\\n  --squash --delete-branch'
 expect 0 "gh pr の別の操作（view）は、語に merge があっても通す" hook "gh pr view 8 --json mergeable"
+# コマンド置換（$( … ) と ` … `）の中身も同じに見る。二重引用符の中のものも
+WANT="PR #8 はまだ取り込めません" expect 2 "引用符なしの x=\$(gh pr merge 8) も確かめる" hook 'x=$(gh pr merge 8)'
+WANT="PR #8 はまだ取り込めません" expect 2 "二重引用符の中のコマンド置換 out=\"\$(gh pr merge 8 …)\" も確かめる" \
+  hook 'out="$(gh pr merge 8 --squash 2>&1)"; echo "$out"'
+WANT="PR #8 はまだ取り込めません" expect 2 "echo \"…\$(gh pr merge 8)\" のように文の中に置いたものも確かめる" \
+  hook 'echo "結果: $(gh pr merge 8 --squash)"'
+WANT="PR #8 はまだ取り込めません" expect 2 "バッククオートの x=\`gh pr merge 8\` も確かめる" hook 'x=`gh pr merge 8`'
+WANT="PR #8 はまだ取り込めません" expect 2 "echo \`gh pr merge 8\` も確かめる" hook 'echo `gh pr merge 8`'
+WANT="PR #8 はまだ取り込めません" expect 2 "二重引用符の中のバッククオートも確かめる" hook 'echo "結果: `gh pr merge 8`"'
+WANT="PR #8 はまだ取り込めません" expect 2 "入れ子のコマンド置換の中も確かめる" hook 'echo "$(echo "$(gh pr merge 8)")"'
+WANT="PR #8 はまだ取り込めません" expect 2 "コマンド置換の中で引用符付きの引数があっても確かめる" \
+  hook 'out="$(gh pr merge 8 --squash --subject "fix (x)")"'
+WANT="PR #8 はまだ取り込めません" expect 2 "PRの本文に \`gh pr merge 8\` と書いても、二重引用符の中のバッククオートは実行されるので確かめる" \
+  hook 'gh pr comment 8 --body "次は `gh pr merge 8` で取り込む"'
+expect 0 "コマンド置換の中でも、取り込める PR なら通す" hook 'out="$(gh pr merge 7 --squash --delete-branch 2>&1)"; echo "$out"'
+expect 0 "入れ子のコマンド置換の1件を2件と数えない" hook 'echo "$(echo "$(gh pr merge 7)")"'
+expect 0 "一重引用符の中のバッククオートはコマンドではないので通す" hook "gh pr comment 8 --body '次は \`gh pr merge 8\` で取り込む'"
+expect 0 "\$(cat <<'EOF' … EOF) で渡した本文の gh pr merge は、取り込みとみなさない" \
+  hook $'gh pr comment 8 --body "$(cat <<\'EOF\'\n`gh pr merge 8` は承認の後で\nEOF\n)"'
+WANT="1件ずつ" expect 2 "コマンド置換の中と外に gh pr merge が1件ずつあれば2件として止める" \
+  hook 'x="$(gh pr merge 7)"; gh pr merge 8'
 rm -f "$F/view-8.json"
 
 mkdir -p "$R/docs/status" "$R/src"
@@ -290,6 +311,13 @@ WANT="書き方を確かめられません" expect 2 "xargs git push は止め�
 WANT="src/A.cs" expect 2 "行の継続で折り返した git push も止める" hook $'git \\\npush origin main'
 WANT="src/A.cs" expect 2 "行の継続で折り返した git push（送り先の指定なし、main にいる）も止める" hook $'git push \\\n  -q'
 expect 0 "コミットのメッセージに push と書いた git commit は、プッシュとみなさない" hook "git commit --allow-empty -m push -q"
+WANT="src/A.cs" expect 2 "二重引用符の中のコマンド置換 out=\"\$(git push …)\" も止める" hook 'out="$(git push origin main 2>&1)"; echo "$out"'
+WANT="src/A.cs" expect 2 "バッククオートの r=\`git push origin main\` も止める" hook 'r=`git push origin main`'
+HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "cd <パス> の後ろのコマンド置換の git push も、cd の先で確かめて止める" \
+  hook "cd $R && out=\"\$(git push 2>&1)\""
+HOOK_CWD="$T/elsewhere" WANT="src/A.cs" expect 2 "コマンド置換の中の cd <パス> && git push も止める" hook "out=\"\$(cd $R && git push)\""
+HOOK_CWD="$T/elsewhere" WANT="（$T/elsewhere）" expect 2 "コマンド置換の中の cd は外に効かない（後ろの git push は元のフォルダで見る）" \
+  hook "x=\"\$(cd $R && pwd)\"; git push origin main"
 
 G -C "$R" switch -q -c feat/1-x
 echo y >"$R/src/B.cs"; G -C "$R" add -A; G -C "$R" commit -q -m code
@@ -307,6 +335,9 @@ WANT="強制プッシュ" expect 2 "--force-with-lease で main に送るのは�
 WANT="強制プッシュ" expect 2 "--force で main に送るのは止める" hook "git push --force origin feat/1-x:main"
 WANT="強制プッシュ" expect 2 "-uf のようにまとめた -f で main に送るのは止める" hook "git push -uf origin feat/1-x:main"
 expect 0 "作業ブランチへの --force-with-lease は通す" hook "git push --force-with-lease origin feat/1-x"
+WANT="src/B.cs" expect 2 "コマンド置換の中で作業ブランチから HEAD:main に送るのは止める" hook 'out="$(git push origin HEAD:main 2>&1)"; echo "$out"'
+WANT="src/B.cs" expect 2 "バッククオートの中で作業ブランチから HEAD:main に送るのは止める" hook 'r=`git push origin HEAD:main`'
+expect 0 "コマンド置換の中でも、作業ブランチのプッシュは通す" hook 'out="$(git push -u origin HEAD 2>&1)"; echo "$out"'
 
 # origin/main が送るものの祖先でない（main のコミットを消す）プッシュ：記録だけの古いブランチでも止める
 G clone -q "$T/origin.git" "$T/other" 2>/dev/null
