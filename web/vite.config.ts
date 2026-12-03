@@ -12,7 +12,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    // e2e/ は Playwright の試験。vitest では動かさない。
-    exclude: [...configDefaults.exclude, 'e2e/**'],
+    // e2e/ の *.e2e.ts は Playwright の試験（playwright.config.ts の testMatch と同じ）。vitest では動かさない。
+    exclude: [...configDefaults.exclude, 'e2e/**/*.e2e.ts'],
   },
 })

@@ -374,7 +374,7 @@ DBの要るテストは、テストごとの使い捨てのDB（`tests/Zero.Api.
 - `IPatientAccessAudit.OpenAsync(PatientId, hasAppointmentToday, accessReason)`：患者・記録のモジュールが、患者情報を読む前に呼ぶ。受付の有無は呼び出し側が決めて渡す（受付のモジュールはまだない）。受付がなければ `patient.viewed_without_appointment`。医療機関が理由を選ばせる設定で理由がなければ、拒否（`denied`）を記録して「理由が要る」を返す。一覧にない理由（自由記述）は記録せずに「理由が不正」を返す。
   - 「理由が要る」を返すときは、拒否を新しいトランザクションで書くため、呼び出し側が開いていたトランザクションは取り消されている（それまでの業務の書き込みは残らない。続けて書き込むと `CommitAsync` が例外になる）。公開の型の説明にも書いた（PR #140 の臨床安全の申し送り2・コードレビュー 推奨5）。
   - 設定の読み出しと拒否の記録は、呼び出し側の取り消しの合図と切り離し、上限の時間（10秒）だけで切る。`RequestAborted` を渡されても、送ってすぐ接続を切るだけで拒否の記録を避けられないようにするため（#85 の教訓。PR #140 のセキュリティレビュー R-1）。
-- 接続元は、接続してきた相手のアドレス（`HttpContext.Connection.RemoteIpAddress`。IPv4 を写した IPv6 は IPv4 に戻す）。`ForwardedHeadersOptions` を登録していないので、`X-Forwarded-For` は使われない（受入テストで確かめた）。信頼する中継を置くときに登録する。→ #146 で、配置の設定に挙げた中継機から届いたときだけ処理する形に決めた（`docs/specs/authentication.md` 12.2節、ADR-0018）。設定がなければこれまでどおり読まない。権限拒否（`denied`）の記録の接続元も同じ形で、中継機の設定があるときは、信頼する中継機から届いた要求について、中継のヘッダーが示す利用者側のアドレスになる。
+- 接続元は、接続してきた相手のアドレス（`HttpContext.Connection.RemoteIpAddress`。IPv4 を写した IPv6 は IPv4 に戻す）。`ForwardedHeadersOptions` を登録していないので、`X-Forwarded-For` は使われない（受入テストで確かめた）。信頼する中継を置くときに登録する。→ #146 で、配置の設定に挙げた中継機から届いたときだけ処理する形に決めた（`docs/specs/authentication.md` 12.2節、ADR-0018）。設定がなければこれまでどおり読まない。この監査の連鎖の接続元（`denied` を含む）は、もともと IPv4 の形に直して写していたので、#190 の前後で形は変わらない（Access の `access.authorization_denial` と認証の出来事の記録は変わった。`docs/specs/authentication.md` 12.2節）。
 - 相関IDは、HTTP の要求ごとに1つ（範囲が分かれても同じ値）。アプリのログには相関IDと操作の種類だけを出す。
 
 ### 12.5 失敗の応答と「結果が分からない」の種類（7節）

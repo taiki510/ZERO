@@ -175,6 +175,8 @@ SCREENS_ROOT="$work/x/../$(basename "$a")/screens" should_stop "browse：リポ�
 if [[ "$(id -u)" -ne 0 ]]; then # root は /etc/hostname の持ち主と同じなので、この試験は root では成り立たない
   should_stop "browse：持ち主が自分でない手順のファイルは、その理由で止まる" browse /etc/hostname
   check "browse：持ち主が自分でない手順のファイルの理由が出力にある（拡張子など別の確かめで止まったのではない）" 'grep -q "持ち主が自分ではありません" "$work/out"'
+else
+  printf 'skip   browse：持ち主の試験2件（root では /etc/hostname の持ち主が自分になり成り立たない）\n'
 fi
 ln -s "$work/task.ts" "$work/task-link.ts"
 should_stop "browse：手順のファイルがシンボリックリンクなら止まる" browse "$work/task-link.ts"
