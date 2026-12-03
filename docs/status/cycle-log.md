@@ -81,3 +81,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | #206（#204）取り込み、#204 完了。#136・#178・#197 はオーナーのラベル待ち | developer（#204、opus）、code-reviewer ×2 | なし（#199 のまま） | run-costs.md | 時刻の観測で「ない」を確かめる試験は、一瞬を見逃す・拾うの両方で誤って落ちる。lessons に追記 |
 | 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | 41周目：#136 取り込み、#135 完了。#178・#197 の衝突を解き再レビュー承認、owner-approved の付け直し待ち（#199） | devops×2、code-reviewer×2、security-reviewer×2 |
 | 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | 42周目：#178・#197 取り込み（#174・#176 完了）。#210 の振り分けと STATUS.md の立て直し。#87 を ready にし設計メモを起動 | architect（#87）、ux-designer（#87）、devops（#211） | なし（#199 は閉じた） | run-costs.md | M2 の業務機能を先に |
+| 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | 42周目（続き）：#213（#211）・#215・#214（#87 の設計メモ）を取り込み。#87 の受入条件の範囲を整理、受入テストを起動 | code・security・clinical-safety・architect・ux-designer（#213/#214/#215、要修正を2往復）、qa（#87） | なし | run-costs.md | 作業コピー4件を未コミットの変更ありで残した |
