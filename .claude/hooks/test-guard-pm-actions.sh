@@ -15,7 +15,7 @@ mkdir -p "$T/bin" "$F"
 export ZT_FAKE_DIR="$F"
 export PATH="$T/bin:$PATH"
 
-# 偽の gh：pr view <番号> → $F/view-<番号>.json（なければ $F/view.json）、issue view → $F/issue-labels.txt、
+# 偽の gh：pr view <番号> → $F/view-<番号>.json（なければ $F/view.json）、issue view → $F/issue-labels.txt（$F/issue.fail があれば失敗）、
 # run list → $F/runs.json、api --paginate repos/o/r/issues/<番号>/events?… → $F/events-<番号>.json（なければ失敗）、
 # api --paginate repos/o/r/activity?ref=refs/heads/feat/7-x&… → $F/activity.json（なければ失敗）。
 # $F/view.fail・$F/runs.fail があれば失敗し、$F/view.slow があれば応答しない
@@ -34,7 +34,7 @@ fi
 case "$1 $2" in
   "pr view")    [[ -f "$F/view.fail" ]] && exit 1; [[ -f "$F/view.slow" ]] && exec sleep 30
                 if [[ -f "$F/view-$3.json" ]]; then cat "$F/view-$3.json"; else cat "$F/view.json"; fi ;;
-  "issue view") cat "$F/issue-labels.txt" ;;
+  "issue view") [[ -f "$F/issue.fail" ]] && exit 1; cat "$F/issue-labels.txt" ;;
   "run list")   [[ -f "$F/runs.fail" ]] && exit 1; cat "$F/runs.json" ;;
   *) echo "偽の gh が知らない呼び出し: $*" >&2; exit 1 ;;
 esac
@@ -68,8 +68,8 @@ HOLD="0ddba11000000000000000000000000000000000"  # 前のコミット
 rv() { printf '%s|## 【レビュー結果】%s：%s\n\n対象：%s\n' "$1" "$2" "$3" "${4-$H}"; }
 
 # view <ファイル（,区切り）> <PRのラベル（,区切り）> [時刻|本文 ...]
-# 環境変数 AUTHOR・ISSUE・COMMITS・CHANGED・HEADOID・OUT・CROSS で、作者・閉じるIssue・コミット・ファイル数・先端・出力先・
-# 別のリポジトリからのPRか（true）を変える。ブランチ名は feat/7-x
+# 環境変数 AUTHOR・ISSUE・COMMITS・CHANGED・HEADOID・OUT・CROSS・BODY で、作者・閉じるIssue・コミット・ファイル数・先端・出力先・
+# 別のリポジトリからのPRか（true）・PRの本文を変える。ブランチ名は feat/7-x
 view() {
   local files="$1" labels="$2"; shift 2
   local comments='[]' c
@@ -85,7 +85,7 @@ view() {
     files: $files, changedFiles: (env.CHANGED // "" | if . == "" then ($files | length) else tonumber end),
     headRefOid: (env.HEADOID // "" | if . == "" then $commits[-1].oid else . end), commits: $commits,
     headRefName: "feat/7-x", isCrossRepository: ((env.CROSS // "") == "true"),
-    comments: $c, reviews: [],
+    comments: $c, reviews: [], body: (env.BODY // ""),
     closingIssuesReferences: (if $issue == "" then [] else [{number: ($issue | tonumber)}] end)
   }' >"$F/${OUT:-view.json}"
 }
@@ -445,6 +445,27 @@ ISSUE=9 view "src/A.cs" "" "$(rv "$AFTER" コード 承認)"
 WANT="臨床安全 のレビュー結果がない" expect 1 "閉じるIssueがリスクAなら、セキュリティと臨床安全の承認もなければ取り込めない" check
 ISSUE=9 view "src/A.cs" "" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" セキュリティ 承認)" "$(rv "$AFTER" 臨床安全 承認)"
 expect 0 "リスクAは、3者の承認がそろえば取り込める" check
+# 設計メモ・受入テストのPRは、実装のチケットを閉じずに「Refs #N」で参照する（#170）。参照先のリスクAは厳しい側として当てる
+BODY=$'## 関連チケット\n\nRefs #9' view "docs/specs/x.md" "" "$(rv "$AFTER" 設計 承認)"
+WANT="臨床安全 のレビュー結果がない" expect 1 "Refs #N のIssueがリスクAなら、設計メモのPRもリスクAとして3者の承認がなければ取り込めない" check
+BODY="Refs: #9" view "tests/A.cs" "" "$(rv "$AFTER" コード 承認)"
+WANT="臨床安全 のレビュー結果がない" expect 1 "Refs: #N（コロンつき）でも、受入テストのPRにリスクAを当てる" check
+BODY="実装はrefs #9 で参照" view "docs/specs/x.md" "" "$(rv "$AFTER" 設計 承認)"
+WANT="臨床安全 のレビュー結果がない" expect 1 "日本語の直後の小文字の refs #N でも、リスクAを当てる" check
+BODY="Refs #9" view "docs/specs/x.md" "" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" セキュリティ 承認)" "$(rv "$AFTER" 臨床安全 承認)"
+expect 0 "Refs #N のIssueがリスクAでも、3者の承認がそろえば取り込める" check
+BODY="Prefs #9" view "docs/specs/x.md" "" "$(rv "$AFTER" 設計 承認)"
+expect 0 "単語の途中の refs（Prefs #9）は Refs と読まない" check
+touch "$F/issue.fail"
+BODY="Refs #9" view "docs/specs/x.md" "" "$(rv "$AFTER" 設計 承認)"
+WANT="Refs #9 のIssueのラベルを読めません" expect 3 "Refs #N のIssueのラベルを読めなければ「確かめられない」" check
+rm -f "$F/issue.fail"
+echo "risk:C" >"$F/issue-labels.txt"
+BODY="Refs #9" view "src/A.cs" ""
+WANT="コード のレビュー結果がない" expect 1 "Refs #N のIssueのリスクCは当てない（Refs で区分を緩められない）" check
+echo "gate-change-approved" >"$F/issue-labels.txt"
+BODY="Refs #9" view ".github/workflows/ci.yml" "" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" security-reviewer 承認)"
+WANT="関門のファイルに触っているのに gate-change-approved ラベルがない" expect 1 "Refs #N のIssueの gate-change-approved は数えない" check
 : >"$F/issue-labels.txt"
 
 view "docs/status/STATUS.md" "risk:C"
