@@ -32,4 +32,14 @@ test('NFR-012：無操作でロックした後に再読み込みしても、業�
   await unlockByScreen(page, 'dev-doctor')
   await expect(page.getByRole('dialog', { name: '画面ロック' })).toHaveCount(0)
   await expect(page.getByRole('form', { name: 'ログイン' })).toHaveCount(0)
+
+  // #234：ロックを解いた後、読み込み直さず（GET /api/auth/session を呼び直さず）に、画面の書き込みの要求が通る。
+  // ロックを解く応答で渡る偽造リクエスト対策のトークンが新しいセッションに合っていないと、ここが 400 になる。
+  // 画面の操作（マウスの動き）で、画面自身が POST /api/auth/activity を送る。
+  const activity = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === '/api/auth/activity' && response.request().method() === 'POST',
+  )
+  await page.mouse.move(10, 10)
+  await page.mouse.move(200, 200)
+  expect((await activity).status()).toBe(204)
 })
