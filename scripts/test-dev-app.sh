@@ -167,6 +167,18 @@ printf 'x\n' >"$work/task.sh"
 should_stop "browse：手順のファイルが .ts・.mjs など以外なら止まる" browse "$work/task.sh"
 SCREENS_ROOT="$a/screens" should_stop "browse：撮影の置き場をリポジトリの中にしない" browse "$work/task.ts"
 SCREENS_ROOT="relative/dir" should_stop "browse：撮影の置き場が絶対パスでなければ止まる" browse "$work/task.ts"
+ln -s "$a" "$work/repo-link"
+SCREENS_ROOT="$work/repo-link/screens" should_stop "browse：リポジトリの中を指すリンク経由の置き場も断る" browse "$work/task.ts"
+SCREENS_ROOT="$work/x/../repo-link/screens" should_stop "browse：.. とリンクを含む置き場も、実体にして比べて断る" browse "$work/task.ts"
+SCREENS_ROOT="$a//screens/../screens" should_stop "browse：.. と二重スラッシュを含む置き場も断る" browse "$work/task.ts"
+SCREENS_ROOT="$a/../$(basename "$a")/screens" should_stop "browse：リポジトリから .. で出て戻る置き場は、実体にして比べて断る（文字列の前方一致では通る形）" browse "$work/task.ts"
+should_stop "browse：持ち主が自分でない手順のファイルは、その理由で止まる" browse /etc/hostname
+check "browse：持ち主が自分でない手順のファイルの理由が出力にある（拡張子など別の確かめで止まったのではない）" 'grep -q "持ち主が自分ではありません" "$work/out"'
+ln -s "$work/task.ts" "$work/task-link.ts"
+should_stop "browse：手順のファイルがシンボリックリンクなら止まる" browse "$work/task-link.ts"
+ln "$work/task.ts" "$work/task-hard.ts"
+should_stop "browse：手順のファイルにハードリンクがあれば（リンク数が1でなければ）止まる" browse "$work/task.ts"
+rm "$work/task-hard.ts"
 sed -i 's/"version": "[^"]*"/"version": "0.0.1"/' "$a/web/node_modules/@playwright/test/package.json"
 should_stop "browse：@playwright/test とブラウザのイメージの版が違えば止まる" browse "$work/task.ts"
 should_stop "e2e：@playwright/test とブラウザのイメージの版が違えば止まる" e2e
@@ -219,8 +231,8 @@ fi
 
 docker compose -p "$na" -f "$a/deploy/compose.yaml" -f "$a/deploy/compose.worktree.yaml" --profile app --profile browser \
   config --format json >"$work/config-browser.json"
-if python3 -I - "$work/config-browser.json" <<'EOF'
-import json, sys
+if python3 -I - "$work/config-browser.json" "$a/web" <<'EOF'
+import json, os, sys
 c = json.load(open(sys.argv[1], encoding="utf-8"))
 errors = []
 b = c["services"]["browser"]
@@ -234,13 +246,33 @@ for name, svc in c["services"].items():
         errors.append(f"{name} が browser-only につながっている（ブラウザから届く）")
 if sorted(c["services"]["app"].get("networks") or {}) != ["browser-only", "default"]:
     errors.append(f"アプリのつながる先が default（DB・ホストへの公開）と browser-only（ブラウザ）でない: {sorted(c['services']['app'].get('networks') or {})}")
-if b.get("ports") or b.get("network_mode"):
-    errors.append("ブラウザにポートの公開か network_mode がある")
-if b.get("privileged") or "ALL" not in (b.get("cap_drop") or []):
-    errors.append("ブラウザの権限を落としていない（cap_drop: ALL）")
-for v in b.get("volumes") or []:
-    if v.get("target") == "/web" and not v.get("read_only"):
-        errors.append("web を書き込みできる形で渡している")
+# 許すものだけを書く：下の項目以外の設定（ports・network_mode・privileged・cap_add・devices・ipc・pid・extra_hosts・userns_mode など）が
+# 1つでも増えたら落ちる。増やすときは、ここと理由を同じPRで直す。
+allowed_keys = {"profiles", "restart", "cap_drop", "command", "entrypoint", "environment", "image", "init", "networks",
+                "security_opt", "shm_size", "volumes", "working_dir"}
+extra = sorted(set(b) - allowed_keys)
+if extra:
+    errors.append(f"ブラウザに許していない設定がある: {extra}")
+if b.get("cap_drop") != ["ALL"]:
+    errors.append(f"cap_drop が ALL だけでない: {b.get('cap_drop')}")
+if b.get("security_opt") != ["no-new-privileges:true"]:
+    errors.append(f"security_opt が no-new-privileges だけでない: {b.get('security_opt')}")
+if b.get("init") is not True:
+    errors.append("init がない")
+if str(b.get("shm_size")) != str(1024 ** 3):
+    errors.append(f"shm_size が 1gb でない: {b.get('shm_size')}")
+if b.get("profiles") != ["browser"]:
+    errors.append(f"profiles が browser だけでない: {b.get('profiles')}")
+vols = b.get("volumes") or []
+if len(vols) != 1 or vols[0].get("type") != "bind" or vols[0].get("target") != "/web" or vols[0].get("read_only") is not True:
+    errors.append(f"ボリュームが /web の読み取り専用だけでない: {vols}")
+elif os.path.realpath(vols[0].get("source", "")) != os.path.realpath(sys.argv[2]):
+    errors.append(f"ボリュームのマウント元が、作業コピーの web だけでない: {vols[0].get('source')}")
+elif not set(vols[0]) <= {"type", "source", "target", "read_only", "bind"} or set(vols[0].get("bind") or {}) - {"create_host_path"}:
+    errors.append(f"ボリュームに許していない項目がある: {vols[0]}")
+env_ok = {"HOME", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "ZERO_APP_UPSTREAM", "ZERO_APP_URL", "ZERO_SCREENS_DIR"}
+if set(b.get("environment") or {}) != env_ok:
+    errors.append(f"環境変数が想定と違う: {sorted(b.get('environment') or {})}")
 for e in errors:
     print("  " + e)
 sys.exit(1 if errors else 0)

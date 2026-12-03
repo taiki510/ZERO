@@ -143,6 +143,9 @@ screens_dir() {
   local base dir
   base="${ZERO_SCREENS_ROOT:-${TMPDIR:-/tmp}/zero-screens}"
   case "$base" in /*) ;; *) die "ZERO_SCREENS_ROOT は絶対パスで指定してください: $base" ;; esac
+  # リンク・.. ・二重のスラッシュを実体のパスに直してから比べる（リポジトリの外のリンクがリポジトリの中を指す場合も断る）。
+  command -v realpath >/dev/null 2>&1 || die "realpath が要ります"
+  base="$(realpath -m -- "$base")"
   case "$base/" in "$root/"*) die "撮影の置き場をリポジトリの中にしません: $base" ;; esac
   dir="$base/$project/$(date +%Y%m%d-%H%M%S)-$$"
   (umask 077 && mkdir -p "$dir")
@@ -168,7 +171,11 @@ cmd_browse() {
     esac
   done
   [[ "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || die "画面の大きさは <幅>x<高さ>（例 1280x800、390x844）で指定します: $size"
+  [[ ! -L "$task" ]] || die "手順のファイルはシンボリックリンクにできません（実体のファイルを指定してください）: $task"
   [[ -f "$task" && -r "$task" ]] || die "手順のファイルが読めません: $task"
+  # 実体が自分のファイルで、別の名前（ハードリンク）がないこと。他の人が書き換えられるファイルや、別の場所と実体を共有するファイルは渡さない。
+  [[ "$(stat -c '%u' -- "$task")" == "$(id -u)" ]] || die "手順のファイルの持ち主が自分ではありません: $task"
+  [[ "$(stat -c '%h' -- "$task")" == "1" ]] || die "手順のファイルにハードリンクがあります（リンク数が1ではありません）: $task"
   local ext="${task##*.}"
   case "$ext" in ts|mts|mjs|js) ;; *) die "手順のファイルは .ts・.mts・.mjs・.js のどれかにしてください: $task" ;; esac
   local abs
