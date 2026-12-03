@@ -195,6 +195,8 @@ internal static class AuthEndpoints
             var outcome = await VerifyAsync(context, auth, request, source, cancellationToken);
             if (outcome is not LoginOutcome.Succeeded success)
             {
+                // 匿名の利用者に結びついたトークンを渡す（前のセッションを終えていても、次のログインで使える。#234）。
+                IssueRequestToken(context);
                 return LoginFailed();
             }
 
@@ -229,7 +231,11 @@ internal static class AuthEndpoints
                 await scope.ServiceProvider.GetRequiredService<AuthService>().EndAsync(previous.Tenant, previous.Session, "replaced", address, cancellationToken);
             }
 
-            await SignOutAsync(context);
+            // ここではトークンを渡し直さない。偽造リクエスト対策の部品は、1つの要求の中で最初に作った要求用トークンを覚えていて、
+            // 後で GetAndStoreTokens を呼び直しても同じもの（ここで作れば匿名の利用者のもの）を返す。ここで渡すと、ログインに成功しても
+            // 新しいセッションに合わないトークンが画面に渡り、ロックを解いた後の書き込みがすべて 400 になる（#234）。
+            // トークンは、成功なら SignInAsync が新しいセッションのものを、失敗なら LoginAsync が匿名のものを、1回だけ渡す。
+            await SignOutAsync(context, issueRequestToken: false);
             // この要求の残りは、前の利用者のものとして扱わない（監査ログの「操作した者」に前の利用者を出さない。#86）。
             context.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
         }
@@ -422,11 +428,18 @@ internal static class AuthEndpoints
             : NotFoundResults.NotFound();
     }
 
-    /// <summary>Cookie を消し、匿名の利用者に結びついた偽造リクエスト対策のトークンを渡し直す（次のログインで使う）。</summary>
-    private static async Task SignOutAsync(HttpContext context)
+    /// <summary>
+    /// Cookie を消し、匿名の利用者に結びついた偽造リクエスト対策のトークンを渡し直す（次のログインで使う）。
+    /// 同じ要求の中で後からログインするとき（ロックの解除・利用者の入れ替え）は、<paramref name="issueRequestToken"/> を false にして、
+    /// トークンをここで作らない（1つの要求で作れる要求用トークンは1つだけ。#234）。
+    /// </summary>
+    private static async Task SignOutAsync(HttpContext context, bool issueRequestToken = true)
     {
         await context.SignOutAsync(SessionClaims.Scheme);
         context.User = new ClaimsPrincipal(new ClaimsIdentity());
-        IssueRequestToken(context);
+        if (issueRequestToken)
+        {
+            IssueRequestToken(context);
+        }
     }
 }
