@@ -1,6 +1,6 @@
 # 現在の状況
 
-最終更新：2026-12-03 44周目（#87 の API と DB の PR #219 を4担当の承認で取り込み、#218 は閉じた。画面の実装 developer（opus）と、設計メモの空白の揺れの修正 architect を起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-03 44周目（#87 の API と DB の PR #219 と設計メモの修正 #223 を取り込み、#218 は閉じた。画面の実装 developer（opus）は実装中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -18,7 +18,7 @@ M2（共通中核）。M0・M1 の成果物はそろっている。M0 に残る�
 
 ## 進行中
 
-- #87（患者の登録・検索。リスクA）：API と DB は #219 で取り込み済み。画面（docs/specs/patients-ui.md）を developer（opus）が実装中。architect が設計メモ4.3節と5.4節の空白の揺れを直している。#221（backlog）・#222（before-production）に推奨を記録済み。#91 には IPatientRegistrar の申し送り済み
+- #87（患者の登録・検索。リスクA）：API と DB は #219 で取り込み済み。画面（docs/specs/patients-ui.md）を developer（opus）が実装中。設計メモの空白の揺れは #223 で直した。#221（backlog）・#222（before-production）に推奨を記録済み。#91 には IPatientRegistrar の申し送り済み
 - #142（PR #144、下書き）：オーナーが取り込みを止めている
 - 消せずに残した作業コピー（未コミットの変更あり）：agent-ac2b22221e8c677ea、agent-a2a7dd507b92af7ed、agent-a44872b2bebb57f03、agent-ae0200ae649f62c13
 
