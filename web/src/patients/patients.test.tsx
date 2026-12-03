@@ -374,6 +374,33 @@ describe('画面B：新しい患者の登録（REQ-201、REQ-202）', () => {
     expect(screen.getByRole('button', { name: '患者ID 0000099 を開く' })).toBeTruthy()
   })
 
+  it('REQ-201（画面の確認の必須1）：errors のない 400 でも「登録できませんでした」を role="alert" で出し、入力を残す', async () => {
+    const calls = fakeServer([], {
+      registerResponses: [() => json({ type: 'https://tools.ietf.org/html/rfc9110#section-15.5.1', title: '要求を受け付けられませんでした', status: 400 }, 400)],
+    })
+    renderWorkspace()
+    nav('新しい患者を登録する')
+    fillRegistration()
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('登録できませんでした。入力は残っています。')
+    expect((screen.getByLabelText('氏名（漢字またはアルファベット）*') as HTMLInputElement).value).toBe('架空 太郎')
+    expect(screen.getByRole('button', { name: '登録する' })).toBeTruthy()
+    expect(calls.filter((c) => c.url === '/api/patients')).toHaveLength(1)
+  })
+
+  it('REQ-201：欄の誤りのある 400 では、欄の近くに文を出し、書式の上には重ねて出さない', async () => {
+    fakeServer([], { registerResponses: [() => json({ type: 'x', title: 'x', status: 400, errors: { phone: ['電話番号は数字とハイフンで入れてください'] } }, 400)] })
+    renderWorkspace()
+    nav('新しい患者を登録する')
+    fillRegistration()
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }))
+
+    expect(await screen.findByText('電話番号は数字とハイフンで入れてください')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('入力のある登録の画面を離れるときは確かめ、既定は「この画面に残る」', async () => {
     fakeServer([])
     renderWorkspace()

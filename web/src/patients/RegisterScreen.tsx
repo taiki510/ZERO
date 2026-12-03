@@ -122,8 +122,11 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate 
           if ((fieldOrder as readonly string[]).includes(key)) errorsFromServer[key] = message
           else other = message
         }
-        setState((s) => ({ ...s, phase: 'input', errors: errorsFromServer, formError: other === null ? null : `登録できませんでした。入力は残っています。${other}` }))
         const first = fieldOrder.find((f) => errorsFromServer[f] !== undefined)
+        // 欄の誤りも知らないキーの文もない 400（偽造リクエスト対策のトークンの誤りなど）でも、登録できなかったことを文字で残す（UI-6-2・6-3）。
+        const formError =
+          other !== null ? `登録できませんでした。入力は残っています。${other}` : first === undefined ? '登録できませんでした。入力は残っています。時間をおいてもう一度試してください。' : null
+        setState((s) => ({ ...s, phase: 'input', errors: errorsFromServer, formError }))
         if (first) document.getElementById(`reg-${first}`)?.focus()
         return
       }
