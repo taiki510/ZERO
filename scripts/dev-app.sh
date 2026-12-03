@@ -197,10 +197,10 @@ cmd_e2e() {
 }
 
 cmd_login() {
-  local user="${1:-dev-doctor}" url jar code status
+  local user="${1:-dev-doctor}" url code status
   url="$(app_url)" || die "起動していません（scripts/dev-app.sh up）"
-  jar="$(mktemp)"
-  trap 'rm -f "$jar"' RETURN
+  jar="$(mktemp)" # EXIT の後始末から見えるよう、局所変数にしない
+  trap 'rm -f "$jar"' EXIT
   # 利用者IDは JSON に埋め込むので、利用者IDの形（LoginId.Pattern）に限る。
   [[ "$user" =~ ^[a-z0-9][a-z0-9._-]{2,63}$ ]] || die "利用者IDの形ではありません: $user"
   # 未ログインの GET /api/auth/session は 401 を返し、偽造リクエスト対策のトークンを Cookie で渡す。
@@ -217,7 +217,10 @@ cmd_login() {
     curl -sS -b "$jar" "${url}api/auth/session"
     printf '\n'
   else
-    die "$user でログインできませんでした（HTTP $status）。同じ30秒の刻みで同じ利用者が使ったコードは使えないので、少し待って試し直してください"
+    if [[ "$status" == "401" ]]; then
+      die "$user でログインできませんでした（HTTP 401）。同じ30秒の刻みで使ったコードの再利用か、利用者ID・パスワードの誤りです。少し待って試し直し、通らなければ scripts/dev-app.sh logs で確かめてください"
+    fi
+    die "$user でログインできませんでした（HTTP $status）。アプリの状態を scripts/dev-app.sh logs で確かめてください"
   fi
 }
 

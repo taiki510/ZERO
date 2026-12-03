@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Zero.Api.Tests.Auth;
 using Zero.Modules.Access;
+using Zero.Modules.Tenancy;
 
 namespace Zero.Api.Tests.DevApp;
 
@@ -57,6 +58,34 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
 
         Assert.Equal(DevelopmentSeed.Users.Count, await CountUsersAsync());
         Assert.Contains("すでに入っています", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Req", "#180-guard")]
+    public async Task Issue180_seed_is_refused_when_the_database_has_another_clinic()
+    {
+        _ = NewBrowser();
+        await TenancyModule.CreateTenantAsync(Root.Database.OwnerConnectionString, TenantCode.Parse("other-clinic"), "別の架空医療機関", Ct);
+
+        Assert.Equal(1, await RunSeedAsync(TestHostEnvironment.Testing));
+        Assert.Equal(0, await CountUsersAsync());
+    }
+
+    [Fact]
+    [Trait("Req", "#180-complete")]
+    public async Task Issue180_seed_after_a_partial_failure_adds_only_what_is_missing()
+    {
+        _ = NewBrowser();
+        var owner = Root.Database.OwnerConnectionString;
+        var tenant = await TenancyModule.CreateTenantAsync(owner, TenantCode.Parse(DevelopmentSeed.TenantCodeText), DevelopmentSeed.TenantDisplayName, Ct);
+        var first = DevelopmentSeed.Users[0];
+        await AccessModule.CreateDevelopmentUserAsync(owner, tenant, first.LoginId, first.DisplayName, DevelopmentSeed.Password, [first.Role], DevelopmentSeed.SecondFactorSecret(), Ct);
+
+        var output = new StringWriter();
+        Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing, output));
+
+        Assert.Equal(DevelopmentSeed.Users.Count, await CountUsersAsync());
+        Assert.DoesNotContain("すでに入っています", output.ToString(), StringComparison.Ordinal);
     }
 
     [Theory]
