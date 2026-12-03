@@ -49,6 +49,14 @@ internal static class ControlCases
 
         yield return ("DocumentReference：contentType を text/plain（charset なし）", plain, false, "MimeType（required）を通るか");
 
+        var unknownMime = RecordMapping.Export(record);
+        foreach (var c in unknownMime.Content)
+        {
+            c.Attachment.ContentType = "application/x-zero-nonexistent";
+        }
+
+        yield return ("DocumentReference：contentType を登録のない MIME 型", unknownMime, false, "MimeType の束縛が実際に検査されているか");
+
         var spaced = RecordMapping.Export(record);
         foreach (var c in spaced.Content)
         {

@@ -34,3 +34,14 @@ fetch jp-core.r4-1.2.0-snap.tgz \
 fetch jpfhir-terminology.r4-2.2611.0.tgz \
   https://jpfhir.jp/fhir/core/terminology/jpfhir-terminology.r4-2.2611.0.tgz \
   2834698c83c9115446428a1d2592f87461ed48bf80b89f8133378e3840cc3095
+
+# 参考の検証（JP-CLINS 1.13.0 の JP_Patient_eCS）に使うパッケージ。--clins を付けたときだけ取得する。
+# JP-CLINS は JP Core 1.2.0 でなく 1.1.2-clins に依存する（正規URLが同じなので、検証器は別に作る）。
+if [[ "${1:-}" == "--clins" ]]; then
+  fetch jp-core.r4-1.1.2-clins-snap.tgz \
+    https://jpfhir.jp/fhir/core/1.1.2-clins/jp-core.r4-1.1.2-clins-snap.tgz \
+    f6d2359184d229b03c8ae8896be73f7c2dfa18ace5602f887634e3759cd804dd
+  fetch jp-eCSCLINS.r4-1.13.0-snap.tgz \
+    https://jpfhir.jp/fhir/clins/pkghistory/jp-eCSCLINS.r4-1.13.0-snap.tgz \
+    9d8d75a55a94be8ee8ba2bc136353ff8a0db3c60d4fdab8c9f858dc887382b84
+fi

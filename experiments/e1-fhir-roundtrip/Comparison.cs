@@ -37,8 +37,25 @@ internal static class Comparison
             return Outcome.Lost;
         }
 
-        return string.Equals(original, imported, StringComparison.Ordinal) ? Outcome.Same : Outcome.Changed;
+        if (string.Equals(original, imported, StringComparison.Ordinal))
+        {
+            return Outcome.Same;
+        }
+
+        // 複数の値をつないだ項目（過去の版など）は部分ごとに比べる。違いが「値があった部分が空になった」だけなら、
+        // 変わったのでなく失われたとする（例：UPDATE からは版の種類が分からず空になる）。
+        var o = original.Split(Separator);
+        var i = imported.Split(Separator);
+        if (o.Length > 1 && o.Length == i.Length
+            && o.Zip(i).All(p => string.Equals(p.First, p.Second, StringComparison.Ordinal) || p.Second.Length == 0))
+        {
+            return Outcome.Lost;
+        }
+
+        return Outcome.Changed;
     }
+
+    private const char Separator = '\u001f';
 
     public static string S(object? value) => value switch
     {
