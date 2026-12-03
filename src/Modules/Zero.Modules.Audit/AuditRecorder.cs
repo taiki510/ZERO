@@ -39,8 +39,8 @@ internal static class AuditChainFields
 }
 
 /// <summary>
-/// 要求の中の、操作した者・接続元・相関ID。接続元は接続してきた相手のアドレスをそのまま使う（中継のヘッダーは、信頼する中継を
-/// ForwardedHeadersOptions に登録したときだけ ASP.NET Core が RemoteIpAddress に反映する。いまは登録していないので、X-Forwarded-For は使われない。3.1節）。
+/// 要求の中の、操作した者・接続元・相関ID。接続元は接続してきた相手のアドレス（RemoteIpAddress）を使う。中継のヘッダー（X-Forwarded-For）は、
+/// 配置の設定で信頼する中継機（Zero:ReverseProxy）を挙げたときだけ、その機からの接続について ASP.NET Core が RemoteIpAddress に反映する（#146、認証の設計メモ12.2節）。設定がなければ使われない。
 /// </summary>
 internal sealed class AuditRequestContext(IServiceProvider services)
 {

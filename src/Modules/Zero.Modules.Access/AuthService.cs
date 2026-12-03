@@ -744,13 +744,13 @@ internal sealed partial class AuthService(
 
     /// <summary>tx1：ログインIDで利用者を引く（いまの医療機関の行だけ。未設定なら0行）。</summary>
     private Task<LoginCandidate?> FindLoginCandidateAsync(LoginId loginId, CancellationToken cancellationToken) =>
-        ReadCandidateAsync(FindLoginCandidateSql, "login", loginId.Value, cancellationToken, tenantContext.Current?.Value ?? NoTenant);
+        ReadCandidateAsync(FindLoginCandidateSql, "login", loginId.Value, tenantContext.Current?.Value ?? NoTenant, cancellationToken);
 
     /// <summary>tx2：利用者の行をロックして読む（いなければ0行）。</summary>
     private Task<LoginCandidate?> LockLoginCandidateAsync(UserId id, CancellationToken cancellationToken) =>
-        ReadCandidateAsync(LockLoginCandidateSql, "id", id.Value, cancellationToken);
+        ReadCandidateAsync(LockLoginCandidateSql, "id", id.Value, tenant: null, cancellationToken);
 
-    private async Task<LoginCandidate?> ReadCandidateAsync(string sql, string parameter, object value, CancellationToken cancellationToken, Guid? tenant = null)
+    private async Task<LoginCandidate?> ReadCandidateAsync(string sql, string parameter, object value, Guid? tenant, CancellationToken cancellationToken)
     {
         await using var command = Command(sql);
         if (tenant is { } tenantValue)
