@@ -18,8 +18,8 @@ public sealed partial class Issue87PatientsAcceptanceTests
 
     private static string NewValueOf(string field) => field switch
     {
-        "name" => "架空 次郎",
-        "nameKana" => "カクウ ジロウ",
+        "name" => "架空　次郎",
+        "nameKana" => "カクウ　ジロウ",
         "birthDate" => "1980-04-05",
         "sex" => "female",
         _ => throw new ArgumentException(field),
@@ -123,6 +123,26 @@ public sealed partial class Issue87PatientsAcceptanceTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(1, await CountRowsAsync("patients.demographics_version", tenant));
         Assert.Equal(0, await ReviewCountAsync(clerk));
+
+        // 半角の空白が2つ続く形も、保存の形（全角の空白1つ。設計メモ 4.3節）にそろうので、同じ値
+        var halfWidth = await CorrectAsync(clerk, p.Id, opened, nameKana: "カクウ  タロウ", name: "架空  太郎");
+        Assert.Equal(HttpStatusCode.OK, halfWidth.StatusCode);
+        Assert.Equal(1, await CountRowsAsync("patients.demographics_version", tenant));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-201-1")]
+    public async Task Spec4_3_registration_stores_name_and_kana_in_the_stored_form_with_one_full_width_space()
+    {
+        // 保存の形：続く空白は全角の空白1つ、半角カナは全角（設計メモ 4.3節の「値の決まり」）。ほかの試験の期待値はこの保存の形で書いてある
+        var (_, clerk) = await SetUpAsync();
+        var body = Person(1);
+        body["name"] = "架空  太郎";
+        body["nameKana"] = "ｶｸｳ  ﾀﾛｳ";
+        var p = await RegisterOkAsync(clerk, body);
+        var detail = await OpenAsync(clerk, p.Id);
+        Assert.Equal("架空　太郎", (string)detail["name"]!);
+        Assert.Equal("カクウ　タロウ", (string)detail["nameKana"]!);
     }
 
     [Fact]
@@ -299,7 +319,6 @@ public sealed partial class Issue87PatientsAcceptanceTests
     }
 
     [Fact]
-    [Trait("Req", "REQ-209-1")]
     public async Task Spec5_8_linking_the_same_two_patients_from_opposite_sides_at_once_leaves_one_link_and_one_409()
     {
         var (tenant, clerk, clerk2, a, b) = await TwoLinkablePatientsAsync();
@@ -312,7 +331,6 @@ public sealed partial class Issue87PatientsAcceptanceTests
     }
 
     [Fact]
-    [Trait("Req", "REQ-209-1")]
     public async Task Spec5_8_the_active_links_list_is_audited_as_a_search_and_carries_no_reasons()
     {
         var (tenant, clerk, _, a, b) = await TwoLinkablePatientsAsync();
@@ -338,10 +356,10 @@ public sealed partial class Issue87PatientsAcceptanceTests
         var link = (await JsonOf(await LinkAsync(clerk2, a.Id, b.Id, "秘匿理由乙")))!;
         Assert.Equal(HttpStatusCode.OK, (await clerk2.PostAsync($"{Api}/{a.Id}/identity-links/{(string)link["linkId"]!}/removal", new JsonObject { ["reason"] = "秘匿理由丙" })).StatusCode);
 
-        foreach (var text in new[] { "秘匿理由甲", "秘匿理由乙", "秘匿理由丙", "架空 太郎", "カクウ", "架空県" })
+        foreach (var text in new[] { "秘匿理由甲", "秘匿理由乙", "秘匿理由丙", "太郎", "カクウ", "架空県" })
             Assert.False(await AuditRowsContainAsync(tenant, text), $"監査の行に「{text}」がある");
         Assert.NotEmpty(Logs.Lines); // ログを集められていること（空のログで「出ていない」と誤らない）
-        AssertLogsDoNotContain("秘匿理由", "架空 太郎", "カクウ", "架空県", "000-0000-", a.Id, b.Id);
+        AssertLogsDoNotContain("秘匿理由", "太郎", "カクウ", "架空県", "000-0000-", a.Id, b.Id);
     }
 
     // ---------- 監査に書けないとき（NFR-016 の3、設計メモ 5節・6節） ----------
@@ -371,5 +389,28 @@ public sealed partial class Issue87PatientsAcceptanceTests
 
         Assert.Equal(before, await WriteCountsAsync(tenant)); // 業務の書き込みも、閲覧の記録も残らない
         Assert.Equal("架空県架空市1-2-3", (string)(await OpenAsync(clerk, p.Id))["address"]!);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-016-3")]
+    public async Task Spec6_when_the_audit_cannot_be_written_acknowledging_linking_and_unlinking_give_503_and_leave_no_rows()
+    {
+        var (tenant, clerk) = await SetUpAsync();
+        var context = await PrepareEndpointContextAsync(tenant, clerk);
+        var before = await WriteCountsAsync(tenant);
+        var responses = new List<HttpResponseMessage>();
+        await using (await HoldAuditLockAsync(tenant))
+        {
+            foreach (var name in new[] { "acknowledge", "link", "unlink" })
+                responses.Add(await CallAsync(clerk, EndpointOf(name), context));
+        }
+
+        foreach (var response in responses)
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+            AssertNoPatientData(await response.Content.ReadAsStringAsync(Ct));
+        }
+
+        Assert.Equal(before, await WriteCountsAsync(tenant)); // 確かめ終わり・印・外した記録のどれも残らない
     }
 }

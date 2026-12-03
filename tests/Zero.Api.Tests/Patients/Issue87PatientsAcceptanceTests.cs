@@ -24,7 +24,7 @@ namespace Zero.Api.Tests.Patients;
 /// 設計メモが決めていなくて推測した点：職員の作成とログインは AuthzTestBase の CreateStaffAsync と Browser.LoginAsync を使う。
 /// 確かめ待ちの一覧の応答の項目名（5.7節は各行の項目だけ書き、配列の名前がない）は、本文に患者IDが現れることだけを見る。
 /// 「別人として登録」を選んだ職員・日時は、設計メモの duplicateCheck に項目がないため、版1の recordedBy・recordedAt で見る。
-/// 受付なし・理由を選ばせない既定の医療機関で動かす。架空のデータだけ（「架空 太郎」、カナ「カクウ タロウ」など）。乱数は使わない。
+/// 受付なし・理由を選ばせない既定の医療機関で動かす。架空のデータだけ（「架空　太郎」、カナ「カクウ　タロウ」など）。乱数は使わない。
 /// </summary>
 [Trait("Status", "Pending")]
 public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
@@ -58,7 +58,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var (_, clerk) = await SetUpAsync();
         var p = await RegisterOkAsync(clerk, Person(1));
         var opened = await OpenAsync(clerk, p.Id);
-        var response = await CorrectAsync(clerk, p.Id, opened, name: "架空 次郎", nameKana: "カクウ ジロウ", reason: "登録時の誤り");
+        var response = await CorrectAsync(clerk, p.Id, opened, name: "架空　次郎", nameKana: "カクウ　ジロウ", reason: "登録時の誤り");
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var after = await OpenAsync(clerk, p.Id);
         Assert.Equal(p.Id, (string)after["patientId"]!);
@@ -84,7 +84,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
     [Theory]
     [InlineData("かくう たろう")]
     [InlineData("Kakuu Taro")]
-    [InlineData("架空 太郎")]
+    [InlineData("架空　太郎")]
     [InlineData("12345")]
     public async Task REQ201_3_kana_other_than_katakana_gives_400(string kana)
     {
@@ -138,7 +138,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         body["birthDate"] = "2999-01-01";
         Assert.Equal(HttpStatusCode.BadRequest, (await RegisterAsync(clerk, body)).StatusCode); // 試したい経路（入力の検査）を通っていること。404 などで通り抜けない
         Assert.Equal(0, await CountAuditAsync(tenant, "patient.registered", null));
-        AssertLogsDoNotContain("カクウ", "架空 太郎", "000-0000-0001");
+        AssertLogsDoNotContain("カクウ", "太郎", "000-0000-0001");
     }
 
     // ---------- REQ-202 重複の疑い ----------
@@ -231,7 +231,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         otherBirth["birthDate"] = "1990-04-01";
         Assert.Equal(HttpStatusCode.Created, (await RegisterAsync(clerk, otherBirth)).StatusCode);
         var otherKana = SamePerson(1);
-        otherKana["nameKana"] = "カクウ ジロウ";
+        otherKana["nameKana"] = "カクウ　ジロウ";
         Assert.Equal(HttpStatusCode.Created, (await RegisterAsync(clerk, otherKana)).StatusCode);
         var before = await CountRowsAsync("patients.patient", tenant);
         await RegisterAsync(clerk, SamePerson(1)); // 409。この後は何も送らない（画面を閉じた）
@@ -265,7 +265,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         Assert.Equal(1, await CountAuditAsync(tenant, "patient.registered", null));
         // 一意制約の違反の経路（同時送信）で例外が出ても、氏名・カナ・電話番号・患者IDがログに出ない
         Assert.NotEmpty(Logs.Lines);
-        AssertLogsDoNotContain("カクウ", "架空 太郎", "000-0000-0001", ids[0]);
+        AssertLogsDoNotContain("カクウ", "太郎", "000-0000-0001", ids[0]);
     }
 
     [Fact]
@@ -279,8 +279,8 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
         var firstText = await first.Content.ReadAsStringAsync(Ct);
         var againText = await again.Content.ReadAsStringAsync(Ct);
-        Assert.DoesNotContain("架空 太郎", firstText);
-        Assert.DoesNotContain("架空 太郎", againText);
+        Assert.DoesNotContain("太郎", firstText);
+        Assert.DoesNotContain("太郎", againText);
         Assert.Equal((string)JsonNode.Parse(firstText)!["patientId"]!, (string)JsonNode.Parse(againText)!["patientId"]!);
         Assert.Equal(1, await CountRowsAsync("patients.patient", tenant));
     }
@@ -296,10 +296,11 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         changed["birthDate"] = "1990-01-01";
         var response = await RegisterAsync(clerk, changed, requestId);
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        var body = (await JsonOf(response))!;
+        var rawBody = await response.Content.ReadAsStringAsync(Ct); // 生の本文で探す（JsonNode.ToJsonString は日本語を \uXXXX にする）
+        var body = JsonNode.Parse(rawBody)!;
         Assert.Equal("urn:zero:problem:request-id-reused", (string)body["type"]!);
         Assert.Equal(first.Id, (string)body["registeredPatient"]!["patientId"]!);
-        Assert.DoesNotContain("架空 太郎", body.ToJsonString());
+        Assert.DoesNotContain("太郎", rawBody);
         Assert.Equal(1, await CountRowsAsync("patients.patient", tenant));
 
         var byOther = await RegisterAsync(clerk2, changed, requestId); // 別の職員には、先の患者の番号も返さない
@@ -373,7 +374,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var (_, clerk) = await SetUpAsync();
         var p = await RegisterOkAsync(clerk, Person(1));
         var longer = Person(1);
-        longer["nameKana"] = "カクウ タロウスケ";
+        longer["nameKana"] = "カクウ　タロウスケ";
         await RegisterOkAsync(clerk, longer);
         var exact = await SearchOkAsync(clerk, new JsonObject { ["nameKanaExact"] = "カクウタロウ" });
         Assert.Equal(p.Id, (string)exact["results"]!.AsArray().Single()!["patientId"]!);
@@ -390,7 +391,8 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task REQ203_3_search_marks_other_patients_with_the_same_kana_without_counting_itself()
+    [Trait("Req", "REQ-204-2")]
+    public async Task REQ204_2_search_marks_other_patients_with_the_same_kana_without_counting_itself()
     {
         var (_, clerk) = await SetUpAsync();
         var alone = Person(1);
@@ -407,7 +409,8 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task REQ203_3_results_are_capped_at_fifty_with_truncated_and_carry_no_address_or_phone()
+    [Trait("Req", "REQ-203-3")]
+    public async Task REQ203_3_every_row_has_the_display_fields_and_results_are_capped_at_fifty_with_truncated_and_carry_no_address_or_phone()
     {
         var (_, clerk) = await SetUpAsync();
         for (var i = 0; i < 51; i++)
@@ -421,6 +424,16 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var json = JsonNode.Parse(text)!;
         Assert.Equal(50, json["results"]!.AsArray().Count);
         Assert.True((bool)json["truncated"]!);
+        Assert.All(json["results"]!.AsArray(), row =>
+        {
+            Assert.NotNull(row!["patientId"]);
+            Assert.NotNull(row["patientNumber"]);
+            Assert.NotNull(row["name"]);
+            Assert.NotNull(row["nameKana"]);
+            Assert.NotNull(row["birthDate"]);
+            Assert.NotNull(row["age"]);
+            Assert.NotNull(row["sex"]);
+        });
         Assert.DoesNotContain("架空県架空市", text);
         Assert.DoesNotContain("000-0000-", text);
     }
@@ -433,7 +446,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var before = await CountAuditAsync(tenant, "patient.searched", null);
         await SearchOkAsync(clerk, new JsonObject { ["nameKanaPrefix"] = "カクウ", ["phone"] = "00000000001" });
         Assert.Equal(before + 1, await CountAuditAsync(tenant, "patient.searched", null));
-        AssertLogsDoNotContain("カクウ", "00000000001", "架空 太郎");
+        AssertLogsDoNotContain("カクウ", "00000000001", "太郎");
         Assert.False(await AuditRowsContainAsync(tenant, "カクウ"));
         Assert.False(await AuditRowsContainAsync(tenant, "00000000001"));
     }
@@ -458,7 +471,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var (tenant, clerk) = await SetUpAsync();
         var p = await RegisterOkAsync(clerk, Person(1));
         var detail = await OpenAsync(clerk, p.Id, "versions,identityLinkHistory");
-        Assert.Equal("架空 太郎", (string)detail["name"]!);
+        Assert.Equal("架空　太郎", (string)detail["name"]!);
         Assert.Equal("架空県架空市1-2-3", (string)detail["address"]!);
         Assert.NotNull(detail["versions"]);
         Assert.NotNull(detail["identityLinkHistory"]);
@@ -545,7 +558,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         Assert.Equal(0, await ReviewCountAsync(clerk));
 
         opened = await OpenAsync(clerk, p.Id);
-        var identity = await CorrectAsync(clerk, p.Id, opened, nameKana: "カクウ タロ", reason: "聞き間違い");
+        var identity = await CorrectAsync(clerk, p.Id, opened, nameKana: "カクウ　タロ", reason: "聞き間違い");
         var versionId = (string)(await JsonOf(identity))!["demographicsVersion"]!["versionId"]!;
         Assert.Equal(1, await ReviewCountAsync(clerk));
         var list = await clerk.GetAsync($"{Api}/correction-reviews");
@@ -569,7 +582,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var before = await CountAuditAsync(tenant, "patient.searched", null);
         await ReviewCountAsync(clerk);
         Assert.Equal(before, await CountAuditAsync(tenant, "patient.searched", null));
-        await clerk.GetAsync($"{Api}/correction-reviews");
+        Assert.Equal(HttpStatusCode.OK, (await clerk.GetAsync($"{Api}/correction-reviews")).StatusCode);
         Assert.Equal(before + 1, await CountAuditAsync(tenant, "patient.searched", null));
     }
 
@@ -592,10 +605,10 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var (_, clerk) = await SetUpAsync();
         await RegisterOkAsync(clerk, Person(1));
         var other = Person(2);
-        other["nameKana"] = "カクウ ジロウ";
+        other["nameKana"] = "カクウ　ジロウ";
         var b = await RegisterOkAsync(clerk, other);
         var opened = await OpenAsync(clerk, b.Id);
-        var response = await CorrectAsync(clerk, b.Id, opened, nameKana: "カクウ タロウ", birthDate: "1980-04-02", reason: "登録の誤り");
+        var response = await CorrectAsync(clerk, b.Id, opened, nameKana: "カクウ　タロウ", birthDate: "1980-04-02", reason: "登録の誤り");
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.True((int)(await JsonOf(response))!["sameKanaAndBirthDatePatientCount"]! >= 1);
     }
@@ -607,7 +620,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var a = await RegisterOkAsync(clerk, Person(1));
         var b = await RegisterOkAsync(clerk, Person(2));
         var opened = await OpenAsync(clerk, b.Id);
-        await CorrectAsync(clerk, b.Id, opened, nameKana: "カクウ ハナ", reason: "誤り");
+        await CorrectAsync(clerk, b.Id, opened, nameKana: "カクウ　ハナ", reason: "誤り");
         Assert.Equal(1, await CountAuditAsync(tenant, "patient.demographics_corrected", b.Id));
         Assert.Equal(0, await CountAuditAsync(tenant, "patient.demographics_corrected", a.Id));
     }
@@ -633,7 +646,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var a = await RegisterOkAsync(clerk, Person(1));
         var b = await RegisterOkAsync(clerk, Person(2));
         var openedA = await OpenAsync(clerk, a.Id);
-        var fixA = await CorrectAsync(clerk, a.Id, openedA, nameKana: "カクウ タロ", reason: "誤り");
+        var fixA = await CorrectAsync(clerk, a.Id, openedA, nameKana: "カクウ　タロ", reason: "誤り");
         var versionA = (string)(await JsonOf(fixA))!["demographicsVersion"]!["versionId"]!;
         var response = await clerk.PostAsync($"{Api}/{b.Id}/demographics-versions/{versionA}/review-acknowledgement");
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -662,9 +675,13 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var (tenant, clerk) = await SetUpAsync();
         var a = await RegisterOkAsync(clerk, Person(1));
         var b = await RegisterOkAsync(clerk, Person(2));
-        var noReason = await LinkAsync(clerk, a.Id, b.Id, "");
-        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
-        Assert.NotNull((await JsonOf(noReason))!["errors"]!["reason"]);
+        foreach (var empty in new string?[] { "", "   ", null }) // 空・空白だけ・送らない
+        {
+            var noReason = await LinkAsync(clerk, a.Id, b.Id, empty);
+            Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
+            Assert.NotNull((await JsonOf(noReason))!["errors"]!["reason"]);
+        }
+
         var self = await LinkAsync(clerk, a.Id, a.Id, "同じ");
         Assert.Equal(HttpStatusCode.BadRequest, self.StatusCode);
         Assert.NotNull((await JsonOf(self))!["errors"]!["otherPatientId"]);
@@ -683,7 +700,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var text = await again.Content.ReadAsStringAsync(Ct);
         Assert.Equal("urn:zero:problem:already-linked", (string)JsonNode.Parse(text)!["type"]!);
         Assert.DoesNotContain("理由はひみつ", text);
-        Assert.DoesNotContain("架空 太郎", text);
+        Assert.DoesNotContain("太郎", text);
         Assert.Equal(1, await CountRowsAsync("patients.identity_link", tenant));
     }
 
@@ -735,7 +752,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
 public sealed class Issue87NoMergeOperationTests : AuthTestBase
 {
     [Fact]
-    public async Task NFR014_no_endpoint_merges_patients()
+    public async Task OQ06_no_endpoint_merges_patients()
     {
         await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         var routes = Services.GetServices<EndpointDataSource>()

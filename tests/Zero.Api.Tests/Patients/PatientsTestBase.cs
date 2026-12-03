@@ -36,8 +36,8 @@ public abstract class PatientsTestBase : AuthzTestBase
     /// <summary>i 番目の架空の患者。カナはみな同じ（生年月日と電話番号で見分ける）。i=1 は 1980-04-02。</summary>
     protected static JsonObject Person(int i) => new()
     {
-        ["name"] = "架空 太郎",
-        ["nameKana"] = "カクウ タロウ",
+        ["name"] = "架空　太郎",
+        ["nameKana"] = "カクウ　タロウ",
         ["birthDate"] = new DateOnly(1980, 4, 1).AddDays(i).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
         ["sex"] = "male",
         ["postalCode"] = "1000001",
@@ -114,7 +114,7 @@ public abstract class PatientsTestBase : AuthzTestBase
         return (await JsonOf(response))!;
     }
 
-    protected static Task<HttpResponseMessage> LinkAsync(Browser browser, string patientId, string otherPatientId, string reason) =>
+    protected static Task<HttpResponseMessage> LinkAsync(Browser browser, string patientId, string otherPatientId, string? reason) =>
         browser.PostAsync($"{Api}/{patientId}/identity-links", new JsonObject { ["otherPatientId"] = otherPatientId, ["reason"] = reason });
 
     protected static async Task<int> ReviewCountAsync(Browser browser)
@@ -162,7 +162,7 @@ public abstract class PatientsTestBase : AuthzTestBase
     {
         string[] forbidden = identityRowAllowed
             ? ["架空県", "000-0000-", "0000000000", "秘匿理由"]
-            : ["架空 太郎", "カクウ", "架空県", "000-0000-", "0000000000", "秘匿理由"];
+            : ["太郎", "カクウ", "架空県", "000-0000-", "0000000000", "秘匿理由"];
         foreach (var fragment in forbidden)
             Assert.DoesNotContain(fragment, text, StringComparison.Ordinal);
     }
@@ -265,7 +265,7 @@ public abstract class PatientsTestBase : AuthzTestBase
         var b = await RegisterOkAsync(clerk, Person(2));
         var c = await RegisterOkAsync(clerk, Person(3));
         var opened = await OpenAsync(clerk, a.Id);
-        Assert.Equal(HttpStatusCode.Created, (await CorrectAsync(clerk, a.Id, opened, nameKana: "カクウ ジロウ", reason: "試験用の訂正")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await CorrectAsync(clerk, a.Id, opened, nameKana: "カクウ　ジロウ", reason: "試験用の訂正")).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await LinkAsync(clerk, a.Id, b.Id, "試験用の印")).StatusCode);
         var reopened = await OpenAsync(clerk, a.Id);
         return new EndpointContext(a.Id, b.Id, c.Id, (string)reopened["demographicsVersion"]!["versionId"]!, await LinkIdOfAsync(tenant, a.Id), reopened);

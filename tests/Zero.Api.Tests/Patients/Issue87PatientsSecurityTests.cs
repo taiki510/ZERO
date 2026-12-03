@@ -111,7 +111,6 @@ public sealed class Issue87PatientsAuthorizationTests : PatientsTestBase
 
     [Theory]
     [MemberData(nameof(WriteEndpoints))]
-    [Trait("Req", "REQ-203-5")]
     public async Task Spec5_post_requests_without_the_anti_forgery_token_are_refused_and_add_no_rows(string endpoint)
     {
         var (tenant, clerk) = await SetUpAsync();
@@ -297,8 +296,10 @@ public sealed class Issue87PatientsIsolationTests : PatientsTestBase
             new JsonObject { ["phone"] = "00000005555" },
         })
         {
-            var results = await SearchOkAsync(t.ClerkA, condition);
-            var text = results.ToJsonString();
+            var searchResponse = await SearchAsync(t.ClerkA, condition);
+            Assert.Equal(HttpStatusCode.OK, searchResponse.StatusCode);
+            var text = await searchResponse.Content.ReadAsStringAsync(Ct); // 生の本文（JsonNode.ToJsonString は日本語を \uXXXX にするため、日本語の確かめが効かない）
+            var results = JsonNode.Parse(text)!;
             Assert.DoesNotContain("カクウビー", text);
             Assert.DoesNotContain(t.B1.Id, text);
             Assert.DoesNotContain(results["results"]!.AsArray(), r => (string)r!["patientId"]! == t.B1.Id);
@@ -313,7 +314,9 @@ public sealed class Issue87PatientsIsolationTests : PatientsTestBase
         // 確かめ待ちの件数・一覧、有効な印の一覧に B の分が出ない（件数の口は、目印の文字列では漏れが見つからない）
         Assert.Equal(1, await ReviewCountAsync(t.ClerkB));
         Assert.Equal(0, await ReviewCountAsync(t.ClerkA));
-        var reviews = await (await t.ClerkA.GetAsync($"{Api}/correction-reviews")).Content.ReadAsStringAsync(Ct);
+        var reviewsResponse = await t.ClerkA.GetAsync($"{Api}/correction-reviews");
+        Assert.Equal(HttpStatusCode.OK, reviewsResponse.StatusCode); // 500 や 403 でも「B が出ない」が通らないように
+        var reviews = await reviewsResponse.Content.ReadAsStringAsync(Ct);
         Assert.DoesNotContain(t.B1.Id, reviews);
         Assert.DoesNotContain("カクウビー", reviews);
         var links = await t.ClerkA.GetAsync($"{Api}/identity-links?offset=0&limit=100");
