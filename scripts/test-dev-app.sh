@@ -171,6 +171,9 @@ ln -s "$a" "$work/repo-link"
 SCREENS_ROOT="$work/repo-link/screens" should_stop "browse：リポジトリの中を指すリンク経由の置き場も断る" browse "$work/task.ts"
 SCREENS_ROOT="$work/x/../repo-link/screens" should_stop "browse：.. とリンクを含む置き場も、実体にして比べて断る" browse "$work/task.ts"
 SCREENS_ROOT="$a//screens/../screens" should_stop "browse：.. と二重スラッシュを含む置き場も断る" browse "$work/task.ts"
+SCREENS_ROOT="$a/../$(basename "$a")/screens" should_stop "browse：リポジトリから .. で出て戻る置き場は、実体にして比べて断る（文字列の前方一致では通る形）" browse "$work/task.ts"
+should_stop "browse：持ち主が自分でない手順のファイルは、その理由で止まる" browse /etc/hostname
+check "browse：持ち主が自分でない手順のファイルの理由が出力にある（拡張子など別の確かめで止まったのではない）" 'grep -q "持ち主が自分ではありません" "$work/out"'
 ln -s "$work/task.ts" "$work/task-link.ts"
 should_stop "browse：手順のファイルがシンボリックリンクなら止まる" browse "$work/task-link.ts"
 ln "$work/task.ts" "$work/task-hard.ts"
@@ -228,8 +231,8 @@ fi
 
 docker compose -p "$na" -f "$a/deploy/compose.yaml" -f "$a/deploy/compose.worktree.yaml" --profile app --profile browser \
   config --format json >"$work/config-browser.json"
-if python3 -I - "$work/config-browser.json" <<'EOF'
-import json, sys
+if python3 -I - "$work/config-browser.json" "$a/web" <<'EOF'
+import json, os, sys
 c = json.load(open(sys.argv[1], encoding="utf-8"))
 errors = []
 b = c["services"]["browser"]
@@ -263,6 +266,10 @@ if b.get("profiles") != ["browser"]:
 vols = b.get("volumes") or []
 if len(vols) != 1 or vols[0].get("type") != "bind" or vols[0].get("target") != "/web" or vols[0].get("read_only") is not True:
     errors.append(f"ボリュームが /web の読み取り専用だけでない: {vols}")
+elif os.path.realpath(vols[0].get("source", "")) != os.path.realpath(sys.argv[2]):
+    errors.append(f"ボリュームのマウント元が、作業コピーの web だけでない: {vols[0].get('source')}")
+elif not set(vols[0]) <= {"type", "source", "target", "read_only", "bind"} or set(vols[0].get("bind") or {}) - {"create_host_path"}:
+    errors.append(f"ボリュームに許していない項目がある: {vols[0]}")
 env_ok = {"HOME", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "ZERO_APP_UPSTREAM", "ZERO_APP_URL", "ZERO_SCREENS_DIR"}
 if set(b.get("environment") or {}) != env_ok:
     errors.append(f"環境変数が想定と違う: {sorted(b.get('environment') or {})}")
