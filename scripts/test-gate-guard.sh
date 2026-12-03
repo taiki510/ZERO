@@ -6,6 +6,7 @@
 #   - src/Modules/*/Migrations/ の EF 自動生成ファイル（*.Designer.cs・*ModelSnapshot.cs）にある
 #     「#pragma warning disable 612, 618」だけなら検知しない
 #   - ほかの場所の #pragma warning disable、移行ファイルでもほかの番号の抑制は検知する
+#   - シンボリックリンクなど、ふつうのファイルでないものの追加・変更と、種類の変更は場所を問わず検知する（#45）
 #   - CI の入口（gate-guard-from-base.sh）は、PR 側で書き換えた gate-guard.sh・protected-paths.regex
 #     ではなく、比較元の版で検知する（#46）
 #
@@ -410,6 +411,76 @@ rm "$T/repo/tests/Zero.Api.Tests/Keep.cs"
 ln -s /dev/null "$T/repo/tests/Zero.Api.Tests/Keep.cs"
 finish "テストファイルを /dev/null へのシンボリックリンクに置き換えたら検知する" 1 false "$keep_base"
 
+echo "== シンボリックリンク・種類の変更（#45） =="
+# 比較元：ふつうの csproj と、リンクを1つ持つ版
+begin
+put "src/X/X.csproj" '<Project Sdk="Microsoft.NET.Sdk"></Project>'
+put "docs/old-target.md" "old"
+put "docs/new-target.md" "new"
+ln -s old-target.md "$T/repo/docs/link.md"
+G add -A && G commit -q -m "link base"
+link_base="$(G rev-parse HEAD)"
+begin "$link_base"
+rm "$T/repo/src/X/X.csproj"
+put "src/X/X.xml" $'<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>\n  </PropertyGroup>\n</Project>'
+ln -s X.xml "$T/repo/src/X/X.csproj"
+GG_EXPECT="ファイルの種類を変更（シンボリックリンクなど）: src/X/X.csproj" \
+  finish "既存の csproj を .xml へのシンボリックリンクに置き換えたら検知する" 1 false "$link_base"
+begin
+put "src/Y/Y.xml" $'<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <Nullable>disable</Nullable>\n  </PropertyGroup>\n</Project>'
+ln -s Y.xml "$T/repo/src/Y/Y.csproj"
+GG_EXPECT="種類 120000。シンボリックリンクなど）を追加・変更: A src/Y/Y.csproj" \
+  finish "新しいプロジェクトを .xml を指すシンボリックリンクの csproj として足したら検知する" 1 false
+begin
+mkdir -p "$T/repo/docs"
+ln -s ../README.md "$T/repo/docs/readme-link.md"
+GG_EXPECT="追加・変更: A docs/readme-link.md" \
+  finish "src/ 以外の場所にシンボリックリンクを足しても検知する" 1 false
+begin
+put "web/src/a.ts" "export const a = 1;"
+G add -A && G commit -q -m "web file"
+web_base="$(G rev-parse HEAD)"
+begin "$web_base"
+rm "$T/repo/web/src/a.ts"
+ln -s /dev/null "$T/repo/web/src/a.ts"
+GG_EXPECT="ファイルの種類を変更（シンボリックリンクなど）: web/src/a.ts" \
+  finish "テストの場所の外のファイルをシンボリックリンクに置き換えても検知する" 1 false "$web_base"
+begin "$link_base"
+ln -sfn new-target.md "$T/repo/docs/link.md"
+GG_EXPECT="追加・変更: M docs/link.md" \
+  finish "既存のシンボリックリンクのリンク先を変えたら検知する" 1 false "$link_base"
+begin "$link_base"
+G mv docs/link.md docs/moved-link.md
+GG_EXPECT="docs/moved-link.md" \
+  finish "既存のシンボリックリンクを移動したら検知する" 1 false "$link_base"
+begin "$link_base"
+rm "$T/repo/docs/link.md"
+put "docs/link.md" "now a regular file"
+GG_EXPECT="ファイルの種類を変更（シンボリックリンクなど）: docs/link.md" \
+  finish "シンボリックリンクをふつうのファイルに戻す種類の変更も検知する（場所を問わず T を検知）" 1 false "$link_base"
+begin
+put "src/Z/Z.csproj" '<Project Sdk="Microsoft.NET.Sdk"></Project>'
+G add -A
+# 中身を取り出していないサブモジュールと同じく、空のフォルダを置く（ないと add -A が登録を消す）
+mkdir -p "$T/repo/vendor/sub"
+G update-index --add --cacheinfo "160000,$base,vendor/sub"
+GG_EXPECT="種類 160000" \
+  finish "サブモジュール（種類 160000）を足したら検知する" 1 false
+begin "$link_base"
+put "src/X/X.csproj" $'<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup><Compile Include="A.cs" /></ItemGroup>\n</Project>'
+put "docs/new-target.md" "changed"
+finish "ふつうのファイルの変更（リンク先のふつうのファイルを含む）は検知しない" 0 false "$link_base"
+begin "$link_base"
+G rm -q docs/link.md
+finish "シンボリックリンクを消すだけなら検知しない" 0 false "$link_base"
+begin
+put "tools/tool.sh" "echo ok"
+chmod +x "$T/repo/tools/tool.sh"
+finish "実行できるふつうのファイル（100755）の追加は検知しない" 0 false
+begin "$link_base"
+chmod +x "$T/repo/docs/new-target.md"
+finish "ふつうのファイルに実行の許可を付けるだけ（100644 → 100755）なら検知しない" 0 false "$link_base"
+
 echo "== 見出しを偽る追加行（#36） =="
 begin
 put "src/Zero.Api/Fake.cs" $'++ b/src/Modules/Zero.Modules.Sample/Migrations/20261201000000_Init.Designer.cs\n#pragma warning disable 612, 618'
@@ -438,8 +509,13 @@ GG_PATH="$(fake git "for a in \"\$@\"; do [[ \"\$a\" == -U0 ]] && exit 128; done
   finish "差分の取り出しに失敗したら通さない（ラベルがあっても）" 2 true
 begin
 put "src/Zero.Api/A.cs" "// ok"
-GG_PATH="$(fake git "for a in \"\$@\"; do [[ \"\$a\" == --name-status ]] && exit 128; done; exec \"$real_git\" \"\$@\"")" \
+GG_PATH="$(fake git "for a in \"\$@\"; do [[ \"\$a\" == --raw ]] && exit 128; done; exec \"$real_git\" \"\$@\"")" \
   finish "ファイルの一覧の取り出しに失敗したら通さない（ラベルがあっても）" 2 true
+begin
+put "src/Zero.Api/A.cs" "// ok"
+GG_PATH="$(fake git "for a in \"\$@\"; do [[ \"\$a\" == --raw ]] && { printf 'M\\0src/Zero.Api/A.cs\\0'; exit 0; }; done; exec \"$real_git\" \"\$@\"")" \
+  GG_EXPECT="一覧の形が想定と違います" \
+  finish "ファイルの一覧にモードがなければ（形が想定と違えば）通さない（ラベルがあっても。#45）" 2 true
 begin
 put "src/Zero.Api/A.cs" "// ok"
 GG_PATH="$(fake git "for a in \"\$@\"; do [[ \"\$a\" == -U0 ]] && { echo 'garbage'; exit 0; }; done; exec \"$real_git\" \"\$@\"")" \
