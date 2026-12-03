@@ -55,7 +55,7 @@ internal sealed record PatientSpec(
     bool Inactive,
     IReadOnlyList<ScheduleSpec> Schedules,
     IReadOnlyList<VisitSpec> Visits,
-    bool HasTaskForLatestSchedule,
+    Hl7.Fhir.Model.Task.TaskStatus? ExistingTaskStatus,
     Outcome? ExpectedA,
     Outcome? ExpectedB,
     ExpectedOwner ExpectedOwnerKind)
@@ -103,8 +103,8 @@ internal static class FictionalPopulation
         string no, string label, IReadOnlyList<ScheduleSpec> schedules, IReadOnlyList<VisitSpec> visits, Outcome a, Outcome b,
         ExpectedOwner owner = ExpectedOwner.None, string? careManager = NurseB,
         EpisodeOfCare.EpisodeOfCareStatus? episode = EpisodeOfCare.EpisodeOfCareStatus.Active,
-        bool deceased = false, bool inactive = false, bool hasTask = false) =>
-        new("pt-" + no, no + " " + label, careManager, episode, deceased, inactive, schedules, visits, hasTask, a, b, owner);
+        bool deceased = false, bool inactive = false, Hl7.Fhir.Model.Task.TaskStatus? existingTask = null) =>
+        new("pt-" + no, no + " " + label, careManager, episode, deceased, inactive, schedules, visits, existingTask, a, b, owner);
 
     /// <summary>
     /// 筋書きを決めた患者。設定の値（基準日 2026-12-01、超過日数 14、前倒しの許容 7 日、受診に数える区分 AMB）を前提に期待値を書く。
@@ -156,7 +156,15 @@ internal static class FictionalPopulation
         yield return S("S18", "主担当がいない（careManager なし）", [prior, At(-20, ScheduleState.Booked)], [PriorVisit()],
             Outcome.Assigned, Outcome.Assigned, ExpectedOwner.Pool, careManager: null);
         yield return S("S19", "同じ予定への作業が既にある（前回の実行で割当済み）", [prior, At(-25, ScheduleState.Booked)], [PriorVisit()],
-            Outcome.AlreadyAssigned, Outcome.AlreadyAssigned, hasTask: true);
+            Outcome.AlreadyAssigned, Outcome.AlreadyAssigned, existingTask: Hl7.Fhir.Model.Task.TaskStatus.Requested);
+        // S26・S27：臨床安全のレビュー（PR #255 の必須1）を受けて足した。既存の作業が閉じている（取り消し・完了）場合の書き戻し。
+        // S26 は、取り消した作業を「既存の作業」に数えないので Assigned と判定するが、条件付きの作成は識別子だけで照らすので
+        // 取り消した作業に一致し、何も作られない（判定と書き戻しの結果が食い違う）。期待は判定の値で書き、食い違いは書き戻しの後に数える。
+        yield return S("S26", "同じ予定への作業が既にあるが取り消した（cancelled。担当を替えるためなど）", [prior, At(-25, ScheduleState.Booked)], [PriorVisit()],
+            Outcome.Assigned, Outcome.Assigned, ExpectedOwner.CareManager, existingTask: Hl7.Fhir.Model.Task.TaskStatus.Cancelled);
+        // S27 は、完了した作業（電話したがつながらず、その後も来ない）がある予定。同じ予定では以後ずっと割当済みになる。
+        yield return S("S27", "同じ予定への作業が既にあり完了した（completed）が、その後も受診なし", [prior, At(-25, ScheduleState.Booked)], [PriorVisit()],
+            Outcome.AlreadyAssigned, Outcome.AlreadyAssigned, existingTask: Hl7.Fhir.Model.Task.TaskStatus.Completed);
         yield return S("S20", "予定は日本時間 0:30（UTC では前日）、日本時間で数えて14日", [prior, new ScheduleSpec(-14, 0, 30, ScheduleState.Booked)], [PriorVisit()],
             Outcome.NotOverdue, Outcome.NotOverdue);
         yield return S("S21", "予定は fulfilled だが受診の記録がない（記録の食い違い）", [prior, At(-20, ScheduleState.Fulfilled)], [PriorVisit()],
@@ -215,7 +223,7 @@ internal static class FictionalPopulation
             var no = "R" + i.ToString("00", CultureInfo.InvariantCulture);
             yield return new PatientSpec(
                 "pt-" + no, no, managers[rng.Next(managers.Length)], EpisodeOfCare.EpisodeOfCareStatus.Active,
-                Deceased: rng.Next(100) < 3, Inactive: false, schedules, visits, HasTaskForLatestSchedule: false,
+                Deceased: rng.Next(100) < 3, Inactive: false, schedules, visits, ExistingTaskStatus: null,
                 ExpectedA: null, ExpectedB: null, ExpectedOwner.None);
         }
     }

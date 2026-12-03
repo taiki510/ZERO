@@ -129,6 +129,26 @@ foreach (var form in new[] { ScheduleForm.Appointment, ScheduleForm.PlannedEncou
     output.Add(string.Create(CultureInfo.InvariantCulture,
         $"書き戻し（Task の条件付きの作成）：1回目 作成 {first.Created}・無視 {first.Ignored}・412 {first.PreconditionFailed}。同じ transaction の再送 作成 {again.Created}・無視 {again.Ignored}・412 {again.PreconditionFailed}。書き戻した後にもう一度抽出：新しい割当 {writeBack2.Entry.Count} 件、割当済み {rerun.Count(d => d.Outcome == Outcome.AlreadyAssigned)} 件（1回目の割当 {decisions.Count(d => d.Outcome == Outcome.Assigned)} 件＋既存 {decisions.Count(d => d.Outcome == Outcome.AlreadyAssigned)} 件）"));
     output.Add(string.Empty);
+
+    // 判定（Assigned）と書き戻しの結果の照らし合わせ（PR #255 の臨床安全のレビューの必須1）。
+    // Assigned と判定した予定について、書き戻した後のサーバーに開いた作業があるかを見る。ない患者は「割り当てた」と報告されるが、誰の作業にもなっていない。
+    // 期待は、取り消した作業がある筋書き（S26）だけ。それ以外の患者が出たら不一致に数える。
+    var openAfter = store.Entry.Select(e => e.Resource).OfType<Hl7.Fhir.Model.Task>()
+        .Where(t => t.Status is Hl7.Fhir.Model.Task.TaskStatus.Draft or Hl7.Fhir.Model.Task.TaskStatus.Requested or Hl7.Fhir.Model.Task.TaskStatus.Received
+            or Hl7.Fhir.Model.Task.TaskStatus.Accepted or Hl7.Fhir.Model.Task.TaskStatus.Ready or Hl7.Fhir.Model.Task.TaskStatus.InProgress or Hl7.Fhir.Model.Task.TaskStatus.OnHold)
+        .SelectMany(t => t.Identifier.Where(i => i.System == FhirExport.TaskIdentifierSystem).Select(i => i.Value))
+        .ToHashSet(StringComparer.Ordinal);
+    var silentlyDropped = decisions.Where(d => d.Outcome == Outcome.Assigned && d.ScheduleReference is { } r && !openAfter.Contains(r)).Select(d => d.PatientId).ToList();
+    var expectedDropped = new[] { "pt-S26" };
+    var droppedOk = silentlyDropped.Order(StringComparer.Ordinal).SequenceEqual(expectedDropped);
+    if (!droppedOk)
+    {
+        mismatches++;
+    }
+
+    output.Add(string.Create(CultureInfo.InvariantCulture,
+        $"Assigned と判定したのに、書き戻した後に開いた作業がない患者：{silentlyDropped.Count} 人（{(silentlyDropped.Count == 0 ? "－" : string.Join("、", silentlyDropped.Select(id => population.Single(p => p.Id == id).Label)))}）。期待は S26 だけ：{(droppedOk ? "一致" : "**不一致**")}"));
+    output.Add(string.Empty);
 }
 
 // A と B で結果が分かれた患者（筋書きと種から作った患者の両方）。

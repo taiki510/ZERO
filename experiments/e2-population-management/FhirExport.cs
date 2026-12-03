@@ -110,12 +110,13 @@ internal static class FhirExport
                 }
             }
 
-            if (spec.HasTaskForLatestSchedule)
+            if (spec.ExistingTaskStatus is { } existingStatus)
             {
                 var latest = spec.Schedules.Count - 1;
                 var focus = (form == ScheduleForm.Appointment ? "Appointment/" : "Encounter/") + ScheduleId(spec.Id, latest);
                 var task = NewTask(spec.Id, focus, FictionalPopulation.NurseB, LocalDateTime(referenceDate, offset, -7, 9, 0), 14);
                 task.Id = "task-" + spec.Id + "-earlier";
+                task.Status = existingStatus;
                 Add(task);
             }
         }
