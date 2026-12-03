@@ -36,10 +36,14 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     [Trait("Issue", "147-AC1")]
     public async Task AC1_the_password_is_verified_while_the_request_holds_no_open_transaction(bool rightPassword)
     {
-        // 保存の値を、照合に1秒以上かかる回数のハッシュに差し替える。照合の間（約1秒）に、実行用の利用者の
-        // トランザクションが一定の時間（下の閾値）より長く開いていたら、接続を持ったまま照合している。
+        // 保存の値を、照合に長くかかる回数のハッシュに差し替える。照合の間、実行用の利用者のトランザクションが
+        // 要求の所要時間の半分より長く開いていたら、接続を持ったまま照合している。
+        // 測り方：固定の時間（ms）の閾値は、ランナーの負荷で一時的に止まるだけで超えて不安定だった（#204）。
+        // 負荷で要求が遅くなれば、照合の時間も要求の所要時間も同じく伸びるので、「要求の所要時間に対する割合」で見る。
+        // 接続を持ったまま照合すると、トランザクションは要求の大半（照合の時間）開いたままになり、割合は1に近づく。
+        // 正しい実装では、開くのは照合の前後の短い間だけで、割合は小さい。
         var (_, user) = await SetUpAsync();
-        await ReplaceStoredHashAsync(user, SlowHash(user.Password, iterations: 4_000_000));
+        await ReplaceStoredHashAsync(user, SlowHash(user.Password, iterations: 8_000_000));
         var browser = NewBrowser();
         await browser.VisitAsync();
 
@@ -54,8 +58,9 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
 
         Assert.Equal(rightPassword ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, status);
         Assert.True(elapsed > TimeSpan.FromMilliseconds(500), $"照合が速すぎて、この試験は何も確かめていない（{elapsed.TotalMilliseconds:F0} ms）。回数を上げる");
-        Assert.True(oldest < TimeSpan.FromMilliseconds(400),
-            $"照合の間にトランザクションが {oldest.TotalMilliseconds:F0} ms 開いたままだった（DBの接続を持ったまま照合している）");
+        var ratio = oldest.TotalMilliseconds / elapsed.TotalMilliseconds;
+        Assert.True(ratio < 0.5,
+            $"照合の間にトランザクションが {oldest.TotalMilliseconds:F0} ms 開いたままだった（要求 {elapsed.TotalMilliseconds:F0} ms の {ratio:P0}。DBの接続を持ったまま照合している）");
     }
 
     [Fact]
