@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 実験 E2（#249）。製品のソリューション（Zero.slnx）には入れない。CI でもビルドしない。ZERO の製品のプロジェクトも参照しない。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Zero.Experiments.E2</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Hl7.Fhir.R4" />
+    <PackageReference Include="Firely.Fhir.Validation.R4" />
+    <PackageReference Include="Firely.Fhir.Packages" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="definitions/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="settings.e2.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

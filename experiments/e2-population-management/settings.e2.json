@@ -1,0 +1,11 @@
+{
+  "_説明": "実験 E2（#249）の設定。すべて実験のための架空の値で、製品の既定値ではない（ADR-0014。診療ルールの値の既定は「使わない」）。",
+  "referenceDate": "2026-12-01",
+  "timeZone": "+09:00",
+  "overdueDays": 14,
+  "earlyVisitDays": 7,
+  "visitClasses": [ "AMB" ],
+  "assigneePool": [ "staff-nurse-b", "staff-clerk-c", "staff-dietitian-d" ],
+  "seed": 20261204,
+  "randomPatients": 30
+}
