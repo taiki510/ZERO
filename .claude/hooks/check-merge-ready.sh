@@ -16,7 +16,7 @@
 #        マージコミットは数えないので、その後のハッシュを書いてもよい。取り込みの前は、コミットの並び順ではなく
 #        取り込みの1つ目の親をたどって決める）
 #      必要な役割：
-#        リスクA（PRか、PRが閉じるIssueのラベル）……………… コード・セキュリティ・臨床安全
+#        リスクA（PRか、PRが閉じるIssueか、PRの本文で Refs #N と書いたIssueのラベル）… コード・セキュリティ・臨床安全
 #        関門のファイル（scripts/protected-paths.regex）に触る … コード・セキュリティ、と PR の gate-change-approved ラベル
 #          （完了の定義 docs/process/definition-of-done.md も関門のファイルに入る。オーナーの承認は要らない。#173）
 #        Dependabot のPR ……………………………………………………… 保守
@@ -64,7 +64,7 @@ owner_since="2026-12-02T02:10:00Z"
 code_regex='^(src/|tests/|web/|deploy/|scripts/|[^/]+\.(props|slnx|json)$)'
 record_regex='^(docs/status/|docs/process/lessons\.md$)'
 
-info="$(tmo gh pr view "$pr" --json headRefOid,headRefName,isCrossRepository,url,author,labels,files,changedFiles,commits,comments,reviews,closingIssuesReferences 2>/dev/null)" \
+info="$(tmo gh pr view "$pr" --json headRefOid,headRefName,isCrossRepository,url,author,labels,files,changedFiles,commits,comments,reviews,closingIssuesReferences,body 2>/dev/null)" \
   || cannot "PR #$pr の情報を読めません（gh pr view）"
 jq -e '.commits | length > 0' >/dev/null 2>&1 <<<"$info" || cannot "PR #$pr のコミットを読めません"
 # gh pr view はファイルとコミットを途中まで（100件ほど）しか返さない。取りこぼしたまま判定すると緩い側に倒れるので止める
@@ -76,7 +76,7 @@ jq -e '.commits[-1].oid == .headRefOid' >/dev/null 2>&1 <<<"$info" \
 ng=()
 ok=()
 
-# ---- ラベル（PR と、PRが閉じるIssue） ----
+# ---- ラベル（PR と、PRが閉じるIssue と、PRの本文で Refs #N と書いたIssue） ----
 # リスクの区分は、PRが閉じるIssueのラベルも見る（厳しい側に倒すため）。承認のラベル（gate-change-approved・
 # owner-approved）は、PR そのものに付いたものだけを見る（#145。閉じたIssueや別件のIssueの承認を流用させない）
 pr_labels="$(jq -r '.labels[].name' <<<"$info")"
@@ -84,6 +84,13 @@ labels="$pr_labels"
 for issue in $(jq -r '.closingIssuesReferences[]?.number' <<<"$info"); do
   il="$(tmo gh issue view "$issue" --json labels --jq '.labels[].name' 2>/dev/null)" || cannot "Issue #$issue のラベルを読めません"
   labels+=$'\n'"$il"
+done
+# 設計メモ・実装前の受入テストのPRは、実装のチケットを閉じないよう「Refs #N」で参照する（#170）。閉じるIssueに
+# 入らないので、参照先のリスクAだけを厳しい側として足す（リスクCは足さない。Refs で区分を緩められないようにする）。
+# 承認のラベルも足さない（#145 と同じく、PR そのものに付いたものだけを数える）
+for issue in $(jq -r '.body // ""' <<<"$info" | LC_ALL=C grep -oiE '(^|[^[:alnum:]_])refs?:?[[:space:]]+#[0-9]+' | grep -oE '[0-9]+$' | sort -un); do
+  il="$(tmo gh issue view "$issue" --json labels --jq '.labels[].name' 2>/dev/null)" || cannot "PR の本文の Refs #$issue のIssueのラベルを読めません"
+  grep -qxF risk:A <<<"$il" && labels+=$'\n'"risk:A"
 done
 has_label() { grep -qxF "$1" <<<"$labels"; }
 has_pr_label() { grep -qxF "$1" <<<"$pr_labels"; }
