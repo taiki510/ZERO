@@ -47,12 +47,18 @@ findings=()
 # ---- 1. 変更されたファイル ----
 # -z で区切ると、空白・日本語・引用符を含むパスも、git が引用符や \ooo で包まずにそのまま出す。
 # （-z なしでは日本語のパスが "tests/\346..." のように包まれ、^tests/ などに一致しなくなる。#36）
-git diff --name-status -z --find-renames --no-ext-diff "$base"...HEAD >"$work/names" \
+# --raw で、状態に加えて変更前後のモード（種類）も出す（#45）。1件の形は
+#   :<前のモード> <後のモード> <前のハッシュ> <後のハッシュ> <状態>\0<パス>\0（R・C は\0<移動先>\0 が続く）
+git diff --raw -z --find-renames --no-ext-diff "$base"...HEAD >"$work/names" \
   || fail_closed "変更されたファイルの一覧を取り出せません"
 
 is_test_path() { [[ "$1" =~ (^tests/|\.test\.tsx?$) ]]; }
 
-while IFS= read -r -d '' status; do
+raw_re='^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ ([A-Z][0-9]*)$'
+while IFS= read -r -d '' meta; do
+  [[ "$meta" =~ $raw_re ]] || fail_closed "変更されたファイルの一覧の形が想定と違います（${meta}）"
+  new_mode="${BASH_REMATCH[2]}"
+  status="${BASH_REMATCH[3]}"
   IFS= read -r -d '' path || fail_closed "変更されたファイルの一覧の形が想定と違います（${status}）"
   target="$path"
   if [[ "$status" == [RC]* ]]; then
@@ -67,10 +73,18 @@ while IFS= read -r -d '' status; do
   if [[ "$status" == R* ]] && is_test_path "$path" && ! is_test_path "$target"; then
     findings+=("テストファイルをテストの場所の外へ移動: ${path} -> ${target}")
   fi
-  # 種類の変更（ふつうのファイル → シンボリックリンクなど）。/dev/null を指すリンクに置き換えると、
-  # 事実上テストを消せる。
-  if [[ "$status" == T* ]] && is_test_path "$path"; then
-    findings+=("テストファイルの種類を変更（シンボリックリンクなど）: ${path}")
+  # 種類の変更（ふつうのファイル → シンボリックリンクなど）は、場所を問わず検知する。/dev/null を
+  # 指すリンクに置き換えると事実上テストを消せ、csproj を対象外の拡張子（.xml など）のファイルへの
+  # リンクに置き換えると、設定の行がリンク先の側に出て MSBuild の設定の検査にかからない（#45）。
+  if [[ "$status" == T* ]]; then
+    findings+=("ファイルの種類を変更（シンボリックリンクなど）: ${path}")
+  fi
+  # 変更後がふつうのファイル（100644・100755）でないものの追加・変更・移動も、場所を問わず検知する。
+  # シンボリックリンク（120000）の差分の追加行はリンク先の名前だけで、リンク先の中身は検査されない
+  # （#45）。サブモジュール（160000）や知らないモードも、中身を検査できないので検知する（厳しい側）。
+  # このリポジトリはシンボリックリンクを使っていない。要るようになったら、場所を限った例外を検討する。
+  if [[ "$status" != D* && "$new_mode" != 100644 && "$new_mode" != 100755 ]]; then
+    findings+=("ふつうのファイルでないもの（種類 ${new_mode}。シンボリックリンクなど）を追加・変更: ${status} ${target}")
   fi
 done <"$work/names"
 
