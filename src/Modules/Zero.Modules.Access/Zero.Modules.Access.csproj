@@ -26,6 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Zero.Api" />
     <InternalsVisibleTo Include="Zero.Api.Tests" />
   </ItemGroup>
 
