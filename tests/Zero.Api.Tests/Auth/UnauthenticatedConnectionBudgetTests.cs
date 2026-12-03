@@ -36,30 +36,48 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     [Trait("Issue", "147-AC1")]
     public async Task AC1_the_password_is_verified_while_the_request_holds_no_open_transaction(bool rightPassword)
     {
-        // 保存の値を、照合に1秒前後かかる回数のハッシュに差し替える。要求の間に、実行用の利用者のトランザクションが
-        // 1つも開いていない状態が、照合の下限（500 ms）以上続いたことを確かめる。
-        // 測り方：トランザクションが開いていた時間の長さで測ると、ランナーの負荷（他の試験の照合がCPUとスレッドプールを使う）で
-        // 「開いている短い間」が引き延ばされて、割合でも落ちた（#204）。そこで向きを逆にして、「開いていない間」の長さを見る。
-        // 正しい実装では、照合は接続の外で行うので、開いていない間は照合の時間以上ある。負荷は照合を長くするだけで、縮めない。
-        // 接続を持ったまま照合すると、照合の間ずっと開いているので、開いていない間はほぼなくなる。
+        // 保存の値を、照合に1秒前後かかる回数のハッシュに差し替え、照合の前のトランザクション（tx1）と後のトランザクション（tx2）を、
+        // DBのロックでそれぞれ止めて確かめる（#204）。
+        // 測り方の理由：これまでの形（トランザクションの開いた時間の閾値・割合、開いていない間の長さを 1 ms おきの観測で測る）は、
+        // どれも数 ms しかない tx1 を観測の時刻でとらえることに頼っていて、負荷で観測が間引かれると誤って落ちた。
+        // ここでは、tx1 と tx2 をロックで止めて、止まっている間に（いつ見ても同じ値の）DBが記録した時刻を読む。
+        // - tx1：医療機関の表を ACCESS EXCLUSIVE でロックしておく。tx1 は医療機関を引くところで止まる。止まった接続と、その
+        //   トランザクションの開始時刻（xact_start）を読む。
+        // - tx2：利用者の行を FOR UPDATE でロックしておく。tx2 は利用者の行のロックで止まる。止まった接続と xact_start を読む。
+        // - tx1 の終わり：tx1 の接続が空いた（idle になった）時刻（state_change）。正しい実装では、空いている間は照合の時間（1秒前後。
+        //   負荷では延びるだけ）続くので、観測の間隔（数十 ms）に対して数十倍の余裕がある。
+        // 確かめること：tx2 が tx1 と別のトランザクションで、tx1 の終わりから tx2 の開始までが照合の下限（500 ms）以上あり、
+        // その間に実行用の利用者のトランザクションが1つも開いていない。負荷は照合を長くするだけで、この間を縮めない。
+        // 接続を持ったまま照合すると、tx1 が照合の後まで開いている（空いた観測がないか、間がほぼ0）か、照合の間に別の
+        // トランザクションが開いているか、tx2 が tx1 のまま来るかのどれかになって落ちる。
         var (_, user) = await SetUpAsync();
-        await ReplaceStoredHashAsync(user, SlowHash(user.Password, iterations: 6_000_000));
+        var hashing = System.Diagnostics.Stopwatch.StartNew();
+        var slowHash = SlowHash(user.Password, iterations: 6_000_000);
+        hashing.Stop();
+        Assert.True(hashing.Elapsed > TimeSpan.FromMilliseconds(600),
+            $"この機械では照合が速すぎて（{hashing.Elapsed.TotalMilliseconds:F0} ms）、照合の下限 500 ms を確かめられない。回数を上げる");
+        await ReplaceStoredHashAsync(user, slowHash);
         var browser = NewBrowser();
         await browser.VisitAsync();
 
-        var login = Task.Run(async () =>
+        var (status, window) = await ObserveTransactionsAroundVerificationAsync(user, async () =>
         {
-            var started = DateTimeOffset.UtcNow;
             using var response = await browser.LoginAsync(user, Clock.GetUtcNow(), password: rightPassword ? null : Wrong);
-            return (response.StatusCode, Elapsed: DateTimeOffset.UtcNow - started);
-        }, Ct);
-        var freeGap = await LongestTransactionFreeGapWhileAsync(login);
-        var (status, elapsed) = await login;
+            return response.StatusCode;
+        });
 
         Assert.Equal(rightPassword ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, status);
-        Assert.True(elapsed > TimeSpan.FromMilliseconds(500), $"照合が速すぎて、この試験は何も確かめていない（{elapsed.TotalMilliseconds:F0} ms）。回数を上げる");
-        Assert.True(freeGap >= TimeSpan.FromMilliseconds(500),
-            $"トランザクションが開いていない状態が最長 {freeGap.TotalMilliseconds:F0} ms しか続かなかった（照合の間も接続を持っている。要求 {elapsed.TotalMilliseconds:F0} ms）");
+        Assert.True(window.Tx1 is not null, "照合の前のトランザクション（tx1）が医療機関の表のロックで止まらなかった（試験の前提が崩れている）");
+        Assert.True(window.Tx2 is not null, "照合の後のトランザクション（tx2）が利用者の行のロックで止まらなかった（試験の前提が崩れている）");
+        Assert.False(window.Tx2!.SameTransactionAs(window.Tx1!),
+            "照合の前のトランザクションを閉じないまま、照合の後の利用者の行のロックまで来た（照合の間も接続を持っている）");
+        Assert.True(window.OpenedInBetween.Count == 0,
+            $"照合の前後のトランザクションの間に、別のトランザクションが {window.OpenedInBetween.Count} 件開いていた（照合の間に接続を持っている）");
+        Assert.True(window.Tx1End is not null,
+            "照合の前のトランザクションの接続が、照合の後のトランザクションまで一度も空かなかった（照合の間も tx1 を開いたまま）");
+        var gap = window.Tx2.XactStart - window.Tx1End!.Value;
+        Assert.True(gap >= TimeSpan.FromMilliseconds(500),
+            $"照合の前のトランザクションの終わりから後のトランザクションの開始まで（DBの記録の時刻）が {gap.TotalMilliseconds:F0} ms しかない（照合の間も接続を持っている）");
     }
 
     [Fact]
@@ -271,44 +289,115 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
 
     // ---- 補助（このクラスの中だけ。#146 の試験と型を共有しない） ----
 
-    /// <summary>
-    /// 処理が終わるまで 1 ms おきに、実行用の利用者のトランザクションが1つも開いていないかを見て、
-    /// 「開いていない」が続いた最長の時間（連続した観測の最初と最後の時刻の差）を返す。
-    /// 数えるのは、前後を「開いている」観測にはさまれた間だけ（要求が始まる前の空き、終わったあとの空きを数えない）。
-    /// 前後の開いている観測は、照合の前（要求の始め）と後（セッションの作成）のトランザクション。
-    /// </summary>
-    private async Task<TimeSpan> LongestTransactionFreeGapWhileAsync(Task running)
-    {
-        const string Sql = """
-            SELECT count(*) FROM pg_stat_activity
-            WHERE datname = current_database() AND usename = 'zero_app_login' AND xact_start IS NOT NULL AND pid <> pg_backend_pid()
-            """;
-        await using var admin = new NpgsqlConnection(Root.Database.AdminConnectionString);
-        await admin.OpenAsync(Ct);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        TimeSpan? freeSince = null; // 「開いている」を見たあとの、最初の「開いていない」観測の時刻
-        var seenOpen = false;
-        var longest = TimeSpan.Zero;
-        while (!running.IsCompleted)
-        {
-            await using var command = new NpgsqlCommand(Sql, admin);
-            var open = (long)(await command.ExecuteScalarAsync(Ct))! > 0;
-            var now = clock.Elapsed;
-            if (open)
-            {
-                if (seenOpen && freeSince is { } since) longest = TimeSpan.FromTicks(Math.Max(longest.Ticks, (now - since).Ticks));
-                seenOpen = true;
-                freeSince = null;
-            }
-            else if (seenOpen)
-            {
-                freeSince ??= now;
-            }
+    /// <summary>実行用の利用者（zero_app_login）のDBの接続1本の、ある時点の様子（pg_stat_activity の1行）。</summary>
+    private sealed record AppBackend(int Pid, DateTime? XactStart, DateTime? StateChange, bool WaitingForLock);
 
-            await Task.Delay(1, Ct);
+    /// <summary>ロックで止めた、実行用の利用者のトランザクション（接続と、DBが記録した開始時刻）。</summary>
+    private sealed record HeldTransaction(int Pid, DateTime XactStart)
+    {
+        public bool SameTransactionAs(HeldTransaction other) => Pid == other.Pid && XactStart == other.XactStart;
+    }
+
+    /// <summary>
+    /// 照合の前後のトランザクションの観測の結果。<see cref="Tx1End"/> は tx1 の接続が空いた時刻（DBの記録。空いた観測がなければ null）。
+    /// <see cref="OpenedInBetween"/> は、tx1 を放してから tx2 が止まるまでの間に開いているのを見た、tx1・tx2 以外のトランザクション。
+    /// </summary>
+    private sealed record VerificationWindow(HeldTransaction? Tx1, DateTime? Tx1End, HeldTransaction? Tx2, IReadOnlyCollection<HeldTransaction> OpenedInBetween);
+
+    /// <summary>
+    /// 照合の前（tx1）と後（tx2）のトランザクションを、管理用の接続のロックで止めて観測する（#204）。
+    /// 1. 医療機関の表を ACCESS EXCLUSIVE でロックし、利用者の行を FOR UPDATE でロックしてから、ログインを送る。
+    /// 2. 医療機関の表のロックを待つ実行用の接続が出るまで待ち、それを tx1 とする（止まっているので、いつ読んでも同じ値）。ロックを放す。
+    /// 3. 利用者の行のロックを待つ実行用の接続が出るまで待ち、それを tx2 とする。その間、tx1 の接続が空いた時刻と、
+    ///    tx1・tx2 以外に開いていたトランザクションを記録する。tx2 を見つけたらロックを放し、ログインの結果を待つ。
+    /// 待ちはどれも、ログインが終わるか試験の取り消しまで（アプリのロックの待ちの上限は lock_timeout の5秒なので、止めている間の観測は数 ms〜数十 ms で済ませる）。
+    /// </summary>
+    private async Task<(HttpStatusCode Status, VerificationWindow Window)> ObserveTransactionsAroundVerificationAsync(TestUser user, Func<Task<HttpStatusCode>> send)
+    {
+        await using var observer = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await observer.OpenAsync(Ct);
+        await using var tenantGate = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await tenantGate.OpenAsync(Ct);
+        await using var userGate = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await userGate.OpenAsync(Ct);
+
+        await using var tenantLock = await tenantGate.BeginTransactionAsync(Ct);
+        await using (var command = new NpgsqlCommand("LOCK TABLE tenancy.tenant IN ACCESS EXCLUSIVE MODE", tenantGate, tenantLock))
+        {
+            await command.ExecuteNonQueryAsync(Ct);
         }
 
-        return longest;
+        await using var userLock = await userGate.BeginTransactionAsync(Ct);
+        await using (var command = new NpgsqlCommand("SELECT 1 FROM access.user_account WHERE login_id = @id FOR UPDATE", userGate, userLock))
+        {
+            command.Parameters.AddWithValue("id", user.UserId.ToLowerInvariant());
+            Assert.Equal(1, await command.ExecuteScalarAsync(Ct));
+        }
+
+        var login = Task.Run(send, Ct);
+        HeldTransaction? tx1 = null;
+        HeldTransaction? tx2 = null;
+        DateTime? tx1End = null;
+        var seen = new HashSet<HeldTransaction>();
+        var tenantReleased = false;
+        try
+        {
+            while (tx1 is null && !login.IsCompleted)
+            {
+                var waiting = (await AppBackendsAsync(observer)).FirstOrDefault(b => b.WaitingForLock && b.XactStart is not null);
+                if (waiting is not null) tx1 = new HeldTransaction(waiting.Pid, waiting.XactStart!.Value);
+                else await Task.Delay(5, Ct);
+            }
+
+            await tenantLock.CommitAsync(Ct);
+            tenantReleased = true;
+
+            while (tx1 is not null && tx2 is null && !login.IsCompleted)
+            {
+                foreach (var backend in await AppBackendsAsync(observer))
+                {
+                    if (backend.Pid == tx1.Pid && backend.XactStart is null && tx1End is null) tx1End = backend.StateChange;
+                    if (backend.XactStart is not { } started) continue;
+                    var transaction = new HeldTransaction(backend.Pid, started);
+                    if (backend.WaitingForLock) tx2 = transaction;
+                    else if (!transaction.SameTransactionAs(tx1)) seen.Add(transaction);
+                }
+
+                if (tx2 is null) await Task.Delay(5, Ct);
+            }
+        }
+        finally
+        {
+            if (!tenantReleased) await tenantLock.RollbackAsync(Ct);
+            await userLock.RollbackAsync(Ct);
+        }
+
+        var status = await login;
+        if (tx2 is not null) seen.Remove(tx2); // tx2 の、ロックの文より前（BEGIN と設定）に開いているのを見た分
+        return (status, new VerificationWindow(tx1, tx1End, tx2, seen));
+    }
+
+    private static async Task<IReadOnlyList<AppBackend>> AppBackendsAsync(NpgsqlConnection admin)
+    {
+        // 管理用の接続は自動コミットなので、文ごとに新しい pg_stat_activity を読む（トランザクションの中だと同じ写しを読み続ける）。
+        const string Sql = """
+            SELECT pid, xact_start, state_change, coalesce(wait_event_type = 'Lock', false)
+            FROM pg_stat_activity
+            WHERE datname = current_database() AND usename = 'zero_app_login'
+            """;
+        await using var command = new NpgsqlCommand(Sql, admin);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var rows = new List<AppBackend>();
+        while (await reader.ReadAsync(Ct))
+        {
+            rows.Add(new AppBackend(
+                reader.GetInt32(0),
+                reader.IsDBNull(1) ? null : reader.GetDateTime(1),
+                reader.IsDBNull(2) ? null : reader.GetDateTime(2),
+                reader.GetBoolean(3)));
+        }
+
+        return rows;
     }
 
     /// <summary>
