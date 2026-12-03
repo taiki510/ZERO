@@ -1,0 +1,442 @@
+// 患者のAPI（docs/specs/patients.md 5節）を呼ぶ口。APIの形の正本は patients.md。
+// 応答は使う項目だけを確かめて型にする。形が違えば UnexpectedResponseError にし、推測で補わない。
+// 対象の患者は、いつもパスの患者ID（内部の uuid）で指す（サーバーのセッションに「開いている患者」を持たない。patients-ui.md 2.2節）。
+import { requestToken, UnauthorizedError, UnexpectedResponseError } from '../auth/session'
+import { isSex, type Sex } from './format'
+
+export const problemPrefix = 'urn:zero:problem:'
+
+/** 通信そのものが失敗した（応答が届かない）。登録・保存では「できたかどうか分からない」として扱う。 */
+export class NetworkError extends Error {
+  constructor() {
+    super('通信できませんでした')
+    this.name = 'NetworkError'
+  }
+}
+
+/** 403 を受けた。type が access-reason-required なら開く理由を選ばせる（2.2節）。それ以外はセッションを問い直す（UI-6-6）。 */
+export class ForbiddenError extends Error {
+  readonly reasonRequired: boolean
+  constructor(reasonRequired: boolean) {
+    super(reasonRequired ? '開く理由が要ります' : '権限がありません')
+    this.name = 'ForbiddenError'
+    this.reasonRequired = reasonRequired
+  }
+}
+
+export type Problem = {
+  readonly status: number
+  /** urn:zero:problem: を除いた種類（なければ空）。 */
+  readonly type: string
+  readonly body: Record<string, unknown>
+  /** 欄ごとの誤り（キーは欄の名前、値は職員に見せる文。5.2節）。 */
+  readonly errors: Record<string, string>
+}
+
+export type ApiResult<T> = { ok: true; status: number; value: T } | { ok: false; problem: Problem }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readErrors(body: Record<string, unknown>): Record<string, string> {
+  const result: Record<string, string> = {}
+  if (isRecord(body.errors)) {
+    for (const [key, value] of Object.entries(body.errors)) {
+      if (Array.isArray(value) && typeof value[0] === 'string') result[key] = value[0]
+    }
+  }
+  return result
+}
+
+async function call<T>(method: 'GET' | 'POST', url: string, parse: (value: unknown) => T, body?: unknown): Promise<ApiResult<T>> {
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method,
+      credentials: 'same-origin',
+      headers: method === 'POST' ? { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': requestToken() } : {},
+      ...(method === 'POST' ? { body: JSON.stringify(body ?? {}) } : {}),
+    })
+  } catch {
+    throw new NetworkError()
+  }
+  if (response.status === 401) throw new UnauthorizedError()
+  const json: unknown = await response.json().catch(() => null)
+  const record = isRecord(json) ? json : {}
+  const type = typeof record.type === 'string' && record.type.startsWith(problemPrefix) ? record.type.slice(problemPrefix.length) : ''
+  if (response.status === 403) throw new ForbiddenError(type === 'access-reason-required')
+  if (!response.ok) return { ok: false, problem: { status: response.status, type, body: record, errors: readErrors(record) } }
+  return { ok: true, status: response.status, value: parse(json) }
+}
+
+// ---- 応答の形 ----
+
+export type StaffRef = { readonly staffId: string; readonly displayName: string | null }
+
+/** 検索の結果・候補・一覧に出る患者の識別情報（5.3節）。 */
+export type IdentityRow = {
+  readonly patientId: string
+  readonly patientNumber: string
+  readonly name: string
+  readonly nameKana: string
+  readonly birthDate: string
+  readonly age: number
+  readonly sex: Sex
+  readonly hasSameKana: boolean
+  readonly hasActiveIdentityLink: boolean
+}
+
+function str(value: unknown, what: string): string {
+  if (typeof value !== 'string') throw new UnexpectedResponseError(`${what} の形が違います`)
+  return value
+}
+
+function optStr(value: unknown): string | null {
+  return typeof value === 'string' ? value : null
+}
+
+function sex(value: unknown): Sex {
+  if (!isSex(value)) throw new UnexpectedResponseError('性別の形が違います')
+  return value
+}
+
+function rec(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw new UnexpectedResponseError('応答の形が違います')
+  return value
+}
+
+function list(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new UnexpectedResponseError('一覧の形が違います')
+  return value
+}
+
+export function parseStaff(value: unknown): StaffRef {
+  const r = rec(value)
+  return { staffId: str(r.staffId, '職員ID'), displayName: optStr(r.displayName) }
+}
+
+export function parseIdentityRow(value: unknown): IdentityRow {
+  const r = rec(value)
+  if (typeof r.age !== 'number') throw new UnexpectedResponseError('年齢の形が違います')
+  return {
+    patientId: str(r.patientId, '患者ID'),
+    patientNumber: str(r.patientNumber, '患者番号'),
+    name: str(r.name, '氏名'),
+    nameKana: str(r.nameKana, 'カナ'),
+    birthDate: str(r.birthDate, '生年月日'),
+    age: r.age,
+    sex: sex(r.sex),
+    hasSameKana: r.hasSameKana === true,
+    hasActiveIdentityLink: r.hasActiveIdentityLink === true,
+  }
+}
+
+export type Demographics = {
+  readonly name: string
+  readonly nameKana: string
+  /** YYYY-MM-DD */
+  readonly birthDate: string
+  readonly sex: Sex
+  readonly postalCode: string | null
+  readonly address: string | null
+  readonly phone: string | null
+}
+
+function parseDemographics(r: Record<string, unknown>): Demographics {
+  return {
+    name: str(r.name, '氏名'),
+    nameKana: str(r.nameKana, 'カナ'),
+    birthDate: str(r.birthDate, '生年月日'),
+    sex: sex(r.sex),
+    postalCode: optStr(r.postalCode),
+    address: optStr(r.address),
+    phone: optStr(r.phone),
+  }
+}
+
+export type LinkedPatient = {
+  readonly patientId: string
+  readonly patientNumber: string
+  readonly name: string
+  readonly nameKana: string
+  readonly birthDate: string
+  readonly sex: Sex
+}
+
+export type IdentityLink = {
+  readonly linkId: string
+  readonly otherPatient: LinkedPatient | null
+  readonly reason: string
+  readonly createdAt: string
+  readonly createdBy: StaffRef
+  readonly removal: { readonly reason: string; readonly removedAt: string; readonly removedBy: StaffRef } | null
+}
+
+function parseLink(value: unknown): IdentityLink {
+  const r = rec(value)
+  const o = isRecord(r.otherPatient) ? r.otherPatient : null
+  const removal = isRecord(r.removal) ? r.removal : null
+  return {
+    linkId: str(r.linkId, '印の識別子'),
+    otherPatient:
+      o === null
+        ? null
+        : {
+            patientId: str(o.patientId, '患者ID'),
+            patientNumber: str(o.patientNumber, '患者番号'),
+            name: str(o.name, '氏名'),
+            nameKana: str(o.nameKana, 'カナ'),
+            birthDate: str(o.birthDate, '生年月日'),
+            sex: sex(o.sex),
+          },
+    reason: str(r.reason, '理由'),
+    createdAt: str(r.createdAt, '日時'),
+    createdBy: parseStaff(r.createdBy),
+    removal:
+      removal === null
+        ? null
+        : { reason: str(removal.reason, '理由'), removedAt: str(removal.removedAt, '日時'), removedBy: parseStaff(removal.removedBy) },
+  }
+}
+
+export type ChangeKind = 'registration' | 'contact_update' | 'identity_correction'
+
+export type Version = Demographics & {
+  readonly versionId: string
+  readonly version: number
+  readonly changeKind: ChangeKind
+  readonly changedFields: readonly string[]
+  readonly reason: string | null
+  readonly recordedAt: string
+  readonly recordedBy: StaffRef
+  readonly reviewAcknowledgement: { readonly acknowledgedAt: string; readonly acknowledgedBy: StaffRef } | null
+  readonly duplicateCheck: { readonly result: string; readonly dismissedCandidates: readonly { patientId: string; patientNumber: string }[] } | null
+}
+
+function changeKind(value: unknown): ChangeKind {
+  if (value === 'registration' || value === 'contact_update' || value === 'identity_correction') return value
+  throw new UnexpectedResponseError('変更の種類の形が違います')
+}
+
+function parseVersion(value: unknown): Version {
+  const r = rec(value)
+  const ack = isRecord(r.reviewAcknowledgement) ? r.reviewAcknowledgement : null
+  const dup = isRecord(r.duplicateCheck) ? r.duplicateCheck : null
+  if (typeof r.version !== 'number') throw new UnexpectedResponseError('版の形が違います')
+  return {
+    ...parseDemographics(r),
+    versionId: str(r.versionId, '版の識別子'),
+    version: r.version,
+    changeKind: changeKind(r.changeKind),
+    changedFields: list(r.changedFields).filter((f): f is string => typeof f === 'string'),
+    reason: optStr(r.reason),
+    recordedAt: str(r.recordedAt, '日時'),
+    recordedBy: parseStaff(r.recordedBy),
+    reviewAcknowledgement: ack === null ? null : { acknowledgedAt: str(ack.acknowledgedAt, '日時'), acknowledgedBy: parseStaff(ack.acknowledgedBy) },
+    duplicateCheck:
+      dup === null
+        ? null
+        : {
+            result: str(dup.result, '重複の確かめ'),
+            dismissedCandidates: list(dup.dismissedCandidates).map((d) => {
+              const x = rec(d)
+              return { patientId: str(x.patientId, '患者ID'), patientNumber: str(x.patientNumber, '患者番号') }
+            }),
+          },
+  }
+}
+
+/** 患者の詳細（5.4節。include=versions,identityLinkHistory）。 */
+export type PatientDetail = Demographics & {
+  readonly patientId: string
+  readonly patientNumber: string
+  readonly age: number
+  readonly currentVersionId: string
+  readonly hasSameKana: boolean
+  readonly registeredAt: string
+  readonly registeredBy: StaffRef
+  readonly identityLinks: readonly IdentityLink[]
+  readonly pendingCorrectionReview: boolean
+  readonly versions: readonly Version[]
+  readonly identityLinkHistory: readonly IdentityLink[]
+}
+
+export function parseDetail(value: unknown): PatientDetail {
+  const r = rec(value)
+  const current = rec(r.demographicsVersion)
+  if (typeof r.age !== 'number') throw new UnexpectedResponseError('年齢の形が違います')
+  return {
+    ...parseDemographics(r),
+    patientId: str(r.patientId, '患者ID'),
+    patientNumber: str(r.patientNumber, '患者番号'),
+    age: r.age,
+    currentVersionId: str(current.versionId, '版の識別子'),
+    hasSameKana: r.hasSameKana === true,
+    registeredAt: str(r.registeredAt, '日時'),
+    registeredBy: parseStaff(r.registeredBy),
+    identityLinks: list(r.identityLinks).map(parseLink),
+    pendingCorrectionReview: r.pendingCorrectionReview === true,
+    versions: list(r.versions).map(parseVersion),
+    identityLinkHistory: list(r.identityLinkHistory).map(parseLink),
+  }
+}
+
+// ---- 呼び出し ----
+
+export type AccessReason = 'emergency_contact' | 'result_followup' | 'document_preparation' | 'visit_preparation' | 'other'
+
+export function getPatient(patientId: string, accessReason: AccessReason | null): Promise<ApiResult<PatientDetail>> {
+  const params = new URLSearchParams({ include: 'versions,identityLinkHistory' })
+  if (accessReason !== null) params.set('accessReason', accessReason)
+  return call('GET', `/api/patients/${encodeURIComponent(patientId)}?${params.toString()}`, parseDetail)
+}
+
+export type SearchQuery = {
+  patientNumber?: string
+  nameKanaPrefix?: string
+  nameKanaExact?: string
+  birthDate?: string
+  phone?: string
+}
+
+export type SearchResult = { readonly results: readonly IdentityRow[]; readonly truncated: boolean }
+
+export function searchPatients(query: SearchQuery): Promise<ApiResult<SearchResult>> {
+  return call('POST', '/api/patients/search', (v) => {
+    const r = rec(v)
+    return { results: list(r.results).map(parseIdentityRow), truncated: r.truncated === true }
+  }, query)
+}
+
+export type RegisterBody = Demographics & {
+  readonly requestId: string
+  readonly duplicateDecision?: { readonly kind: 'register_as_distinct'; readonly candidatePatientIds: readonly string[] }
+}
+
+export type Registered = { readonly patientId: string; readonly patientNumber: string }
+
+export type Candidate = Omit<IdentityRow, 'hasSameKana'> & { readonly lastVisitDate: string | null }
+
+export function parseCandidates(body: Record<string, unknown>): { candidates: Candidate[]; truncated: boolean; visitInfoAvailable: boolean } {
+  return {
+    candidates: list(body.candidates).map((c) => {
+      const r = rec(c)
+      return { ...parseIdentityRow({ ...r, hasSameKana: false }), lastVisitDate: optStr(r.lastVisitDate) }
+    }),
+    truncated: body.truncated === true,
+    visitInfoAvailable: body.visitInfoAvailable === true,
+  }
+}
+
+export function parseRegistered(value: unknown): Registered {
+  const r = rec(value)
+  return { patientId: str(r.patientId, '患者ID'), patientNumber: str(r.patientNumber, '患者番号') }
+}
+
+export function registerPatient(body: RegisterBody): Promise<ApiResult<Registered>> {
+  return call('POST', '/api/patients', parseRegistered, body)
+}
+
+export type CorrectionBody = Demographics & { readonly expectedVersionId: string; readonly reason: string | null }
+
+export type Corrected = { readonly sameKanaAndBirthDatePatientCount: number | null }
+
+export function correctPatient(patientId: string, body: CorrectionBody): Promise<ApiResult<Corrected>> {
+  return call('POST', `/api/patients/${encodeURIComponent(patientId)}/demographics-versions`, (v) => {
+    const r = rec(v)
+    return { sameKanaAndBirthDatePatientCount: typeof r.sameKanaAndBirthDatePatientCount === 'number' ? r.sameKanaAndBirthDatePatientCount : null }
+  }, body)
+}
+
+export type Acknowledged = { readonly acknowledgedAt: string; readonly acknowledgedBy: StaffRef }
+
+export function acknowledgeReview(patientId: string, versionId: string): Promise<ApiResult<Acknowledged>> {
+  return call(
+    'POST',
+    `/api/patients/${encodeURIComponent(patientId)}/demographics-versions/${encodeURIComponent(versionId)}/review-acknowledgement`,
+    (v) => {
+      const r = rec(v)
+      return { acknowledgedAt: str(r.acknowledgedAt, '日時'), acknowledgedBy: parseStaff(r.acknowledgedBy) }
+    },
+  )
+}
+
+export function addIdentityLink(patientId: string, otherPatientId: string, reason: string): Promise<ApiResult<null>> {
+  return call('POST', `/api/patients/${encodeURIComponent(patientId)}/identity-links`, () => null, { otherPatientId, reason })
+}
+
+export function removeIdentityLink(patientId: string, linkId: string, reason: string): Promise<ApiResult<null>> {
+  return call(
+    'POST',
+    `/api/patients/${encodeURIComponent(patientId)}/identity-links/${encodeURIComponent(linkId)}/removal`,
+    () => null,
+    { reason },
+  )
+}
+
+export function fetchReviewCount(): Promise<ApiResult<number>> {
+  return call('GET', '/api/patients/correction-reviews/count', (v) => {
+    const r = rec(v)
+    if (typeof r.count !== 'number') throw new UnexpectedResponseError('件数の形が違います')
+    return r.count
+  })
+}
+
+export type ReviewItem = {
+  readonly patient: IdentityRow
+  readonly versionId: string
+  readonly changedFields: readonly string[]
+  readonly recordedAt: string
+  readonly recordedBy: StaffRef
+}
+
+export function fetchReviews(): Promise<ApiResult<{ items: ReviewItem[]; truncated: boolean }>> {
+  return call('GET', '/api/patients/correction-reviews', (v) => {
+    const r = rec(v)
+    return {
+      items: list(r.items).map((i) => {
+        const x = rec(i)
+        return {
+          patient: parseIdentityRow(x.patient),
+          versionId: str(x.versionId, '版の識別子'),
+          changedFields: list(x.changedFields).filter((f): f is string => typeof f === 'string'),
+          recordedAt: str(x.recordedAt, '日時'),
+          recordedBy: parseStaff(x.recordedBy),
+        }
+      }),
+      truncated: r.truncated === true,
+    }
+  })
+}
+
+export type LinkListItem = { readonly linkId: string; readonly createdAt: string; readonly createdBy: StaffRef; readonly patients: readonly IdentityRow[] }
+
+export function fetchActiveLinks(offset: number): Promise<ApiResult<{ items: LinkListItem[]; total: number }>> {
+  return call('GET', `/api/patients/identity-links?offset=${offset}&limit=100`, (v) => {
+    const r = rec(v)
+    if (typeof r.total !== 'number') throw new UnexpectedResponseError('件数の形が違います')
+    return {
+      items: list(r.items).map((i) => {
+        const x = rec(i)
+        return { linkId: str(x.linkId, '印の識別子'), createdAt: str(x.createdAt, '日時'), createdBy: parseStaff(x.createdBy), patients: list(x.patients).map(parseIdentityRow) }
+      }),
+      total: r.total,
+    }
+  })
+}
+
+/** 項目の名前を画面の言葉にする（履歴・確かめ待ちの「訂正した項目」）。 */
+export const fieldLabels: Record<string, string> = {
+  name: '氏名',
+  nameKana: 'カナ',
+  birthDate: '生年月日',
+  sex: '性別',
+  postalCode: '郵便番号',
+  address: '住所',
+  phone: '電話番号',
+}
+
+export function staffName(staff: StaffRef): string {
+  return staff.displayName ?? '（名前のない職員）'
+}

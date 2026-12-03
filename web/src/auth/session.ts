@@ -160,7 +160,7 @@ export async function fetchSessionState(signal?: AbortSignal): Promise<SessionSt
 }
 
 /** 偽造リクエスト対策のトークン（サーバーが Cookie の XSRF-TOKEN で渡す）。なければ空。 */
-function requestToken(): string {
+export function requestToken(): string {
   for (const part of document.cookie.split(';')) {
     const [name, ...rest] = part.trim().split('=')
     if (name === 'XSRF-TOKEN') return decodeURIComponent(rest.join('='))

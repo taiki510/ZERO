@@ -149,7 +149,8 @@ public sealed class Browser
         if (_jar.Count > 0) request.Headers.Add("Cookie", string.Join("; ", _jar.Select(kv => $"{kv.Key}={kv.Value}")));
         if (antiforgeryToken is not null) request.Headers.Add(AuthApi.AntiforgeryHeader, antiforgeryToken);
         else if (withAntiforgery && _jar.TryGetValue(AuthApi.AntiforgeryCookie, out var token)) request.Headers.Add(AuthApi.AntiforgeryHeader, token);
-        if (body is not null) request.Content = JsonContent.Create(body);
+        if (body is HttpContent raw) request.Content = raw; // 形の崩れた本文をそのまま送る試験（#221）
+        else if (body is not null) request.Content = JsonContent.Create(body);
 
         var response = await _client.SendAsync(request, TestContext.Current.CancellationToken);
         foreach (var setCookie in response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [])

@@ -62,3 +62,275 @@ dd {
   padding: 1rem;
   border: 2px solid #1a1a1a;
 }
+
+/* ---- 業務画面の行き先の列と本体（#87。docs/specs/patients-ui.md 2.3節） ---- */
+.workspace-body {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  align-items: start;
+}
+
+.workspace-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 1rem 0.5rem;
+}
+
+.workspace-nav .nav-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin-bottom: 0.25rem;
+  padding: 0.5rem;
+  border: none;
+  border-left: 4px solid transparent;
+  background: none;
+  font-size: 1rem;
+}
+
+.workspace-nav .nav-item[aria-current='page'] {
+  border-left-color: #1a1a1a;
+  font-weight: 700;
+}
+
+main.workspace-main {
+  max-width: none;
+  margin: 1rem 0;
+  padding: 0 1rem;
+  min-width: 0;
+}
+
+/* フォーカスの印（UI-7-3）。 */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 3px solid #0b57d0;
+  outline-offset: 2px;
+}
+
+input,
+textarea,
+button {
+  font-size: 1rem;
+}
+
+.patient-number,
+.id-input {
+  font-family: ui-monospace, "BIZ UDGothic", monospace;
+}
+
+.big-number {
+  font-size: 1.5rem;
+}
+
+.patient-banner-name {
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+/* 印の行と切り替えの知らせは同じ行に並べ、帯2の高さを抑える（UI-2-7）。 */
+.patient-banner-marks,
+.patient-banner-notice {
+  display: inline-block;
+  vertical-align: top;
+  min-height: 1.6em;
+}
+
+.patient-banner-notice {
+  margin-left: 1rem;
+}
+
+.patient-banner-changed {
+  border-width: 3px;
+}
+
+.patient-banner-notice {
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.tag {
+  display: inline-block;
+  margin: 0 0.25rem;
+  padding: 0 0.4rem;
+  border: 1px solid #1a1a1a;
+  font-size: 0.875rem;
+}
+
+.link-button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: #0b57d0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.notice {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 2px solid #555555;
+}
+
+.notice-error {
+  border-color: #b3261e;
+  background: #fdecea;
+}
+
+.notice-warning {
+  border-style: dashed;
+  background: #fff8e1;
+}
+
+.notice-done {
+  border-color: #1e6b34;
+  background: #eef7f0;
+}
+
+.field-error {
+  display: block;
+  color: #b3261e;
+  font-weight: 600;
+}
+
+.field-hint,
+.field-echo {
+  font-size: 0.875rem;
+  margin-left: 0.5rem;
+}
+
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.form-row > label:first-child,
+.form-row > .label {
+  min-width: 14rem;
+}
+
+input.wide {
+  min-width: 24rem;
+}
+
+.choice {
+  margin-right: 1rem;
+}
+
+fieldset.plain {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.form-actions,
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.spacer {
+  flex: 1;
+}
+
+button.primary {
+  font-weight: 700;
+}
+
+/* 取り返しのつかない操作は形を変える（UI-2-6）。 */
+button.danger {
+  font-weight: 700;
+  border: 3px double #1a1a1a;
+  padding: 0.25rem 1rem;
+}
+
+.search-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.5rem 1rem;
+}
+
+.search-fields label {
+  display: flex;
+  flex-direction: column;
+}
+
+.patient-table,
+.compare-table {
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+}
+
+.patient-table th,
+.patient-table td,
+.compare-table th,
+.compare-table td {
+  border: 1px solid #888888;
+  padding: 0.25rem 0.5rem;
+  text-align: left;
+}
+
+.patient-table caption {
+  text-align: left;
+}
+
+.selectable-row:focus {
+  background: #e8f0fe;
+}
+
+.table-scroll {
+  max-height: 50vh;
+  overflow: auto;
+}
+
+/*
+ * B2（重複の疑いの確かめ。patients-ui.md 4.3節）：1366×768 でも、見出し「まだ登録していません」と3つの操作の行が
+ * 同時に見えるように、候補の表だけをスクロールさせ、操作の行は画面の下に留める。
+ */
+.b2-table {
+  max-height: max(10rem, calc(100vh - 28rem));
+}
+
+.b2-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 0.5rem 0;
+  border-top: 1px solid #888888;
+  background: #ffffff;
+}
+
+.panel {
+  margin: 1rem 0;
+  padding: 0.5rem 1rem;
+  border: 1px solid #888888;
+}
+
+.panel-attention {
+  border: 3px solid #1a1a1a;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 40%);
+}
+
+.dialog {
+  max-width: 56rem;
+  max-height: 90vh;
+  overflow: auto;
+  padding: 1rem 1.5rem;
+  border: 2px solid #1a1a1a;
+  background: #ffffff;
+}

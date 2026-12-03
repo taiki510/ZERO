@@ -29,15 +29,24 @@ internal sealed class PatientBody
             return new PatientBody(properties, errors);
         }
 
-        foreach (var property in body.EnumerateObject())
+        try
         {
-            if (!allowed.Contains(property.Name, StringComparer.Ordinal) || properties.ContainsKey(property.Name))
+            foreach (var property in body.EnumerateObject())
             {
-                errors[property.Name.Length <= 50 && property.Name.All(char.IsAsciiLetterOrDigit) ? property.Name : "body"] = ["知らない項目です"];
-                continue;
-            }
+                if (!allowed.Contains(property.Name, StringComparer.Ordinal) || properties.ContainsKey(property.Name))
+                {
+                    errors[property.Name.Length <= 50 && property.Name.All(char.IsAsciiLetterOrDigit) ? property.Name : "body"] = ["知らない項目です"];
+                    continue;
+                }
 
-            properties[property.Name] = property.Value;
+                properties[property.Name] = property.Value;
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // 項目の名前が UTF-8 として読めない（#221）。文字列は読み出すときに初めて UTF-8 から直すので、ここで 400 にする。
+            errors["body"] = [NotUtf8];
+            properties.Clear();
         }
 
         return new PatientBody(properties, errors);
@@ -61,8 +70,20 @@ internal sealed class PatientBody
             return null;
         }
 
-        return value.GetString();
+        try
+        {
+            return value.GetString();
+        }
+        catch (InvalidOperationException)
+        {
+            // UTF-8 として読めない文字列（#221）。誤りの文に入力の値を含めない。
+            Errors[name] = [NotUtf8];
+            return null;
+        }
     }
+
+    /// <summary>本文が UTF-8 として読めないときの文（#221）。</summary>
+    public const string NotUtf8 = "本文の文字の形（UTF-8）が正しくありません";
 
     public IResult? ErrorResult() => Errors.Count > 0 ? Results.ValidationProblem(Errors) : null;
 }
