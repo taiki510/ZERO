@@ -50,6 +50,7 @@ internal static class PermissionTable
         //                                                                                         医師 看護 栄養 医事 管理
         new(Operation.PatientRegister, Operation.PatientRegisterView, O, D, X, O, X),
         new(Operation.PatientDuplicateFlag, Operation.PatientDuplicateFlagView, O, O, X, O, X),
+        new(Operation.PatientBasicRead, Operation.PatientBasicReadView, O, O, O, O, X), // 患者の検索・基本情報の閲覧（#87、patients.md 5節）
         new(Operation.InsuranceRecord, Operation.InsuranceRecordView, V, V, X, O, X),
         new(Operation.AllergyRecord, Operation.AllergyRecordView, O, O, X, V, X),
         new(Operation.FoodAllergyRecord, Operation.FoodAllergyRecordView, O, O, O, X, X),

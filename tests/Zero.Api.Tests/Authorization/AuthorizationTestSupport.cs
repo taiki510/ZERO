@@ -104,6 +104,7 @@ public static class Req701Table
     [
         new("patient.register", "患者の登録・基本情報の訂正", "REQ-201・208", O, D, X, O, "staff.patient_registration_roles"),
         new("patient.duplicate_flag", "同一人物の疑いの印", "REQ-209", O, O, X, O),
+        new("patient.basic.read", "患者の検索・基本情報の閲覧", "REQ-203", O, O, O, O),
         new("insurance.record", "保険の記録", "REQ-207", V, V, X, O),
         new("allergy.record", "アレルギー・既往・服薬歴の記録", "REQ-205・206", O, O, X, V),
         new("allergy.record.food", "食物アレルギーの記録", "REQ-205", O, O, O, X),

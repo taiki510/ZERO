@@ -62,6 +62,13 @@ public sealed partial class AuditAction
     // ---- 患者の記録の閲覧・業務の操作（REQ-704 の1、REQ-702、NFR-016 の2。audit の連鎖） ----
     public static readonly AuditAction PatientViewed = Define("patient.viewed", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PatientViewedWithoutAppointment = Define("patient.viewed_without_appointment", ChainKind.Audit, requiresPatient: true);
+    // 患者の登録・検索・訂正・同一人物の疑いの印（#87、docs/specs/patients.md 8節）。patient.searched は患者IDを持たない。
+    public static readonly AuditAction PatientRegistered = Define("patient.registered", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientDemographicsCorrected = Define("patient.demographics_corrected", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientCorrectionReviewAcknowledged = Define("patient.correction_review_acknowledged", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientIdentityLinkAdded = Define("patient.identity_link_added", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientIdentityLinkRemoved = Define("patient.identity_link_removed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientSearched = Define("patient.searched", ChainKind.Audit);
     public static readonly AuditAction RecordCreated = Define("record.created", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordUpdated = Define("record.updated", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordConfirmed = Define("record.confirmed", ChainKind.Audit, requiresPatient: true);
@@ -141,6 +148,12 @@ public sealed class AuditTargetType
 
     /// <summary>ログインの接続元の記録の片付けの記録（access.login_source_cleanup の行。#188）。</summary>
     public static readonly AuditTargetType LoginSourceCleanup = new("login_source_cleanup");
+
+    /// <summary>患者の基本情報の版（patients.demographics_version の行。#87）。</summary>
+    public static readonly AuditTargetType PatientDemographicsVersion = new("patient_demographics_version");
+
+    /// <summary>同一人物の疑いの印（patients.identity_link の行。#87）。</summary>
+    public static readonly AuditTargetType IdentityLink = new("identity_link");
 
     private AuditTargetType(string code) => Code = code;
 

@@ -61,6 +61,7 @@ public static class AccessModule
         services.AddScoped<AuthService>();
         services.AddLoginProtection(); // ログインの入口の守り（#146、authentication.md 12節）
         services.AddScoped<StaffService>();
+        services.AddScoped<IStaffDirectory, StaffDirectory>();
         services.AddScoped<IAuthorizationHandler, OperationAuthorizationHandler>();
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, OperationDenialRecorder>();
         services.AddHttpContextAccessor();

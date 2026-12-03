@@ -51,10 +51,20 @@ internal static class DatabasePrivilegeManifest
         ["audit.audit_entry"] = new(["SELECT", "INSERT"], [Audit]),
         ["audit.chain_checkpoint"] = new(["SELECT", "INSERT"], [Audit]),
         ["audit.setting_change"] = new(["SELECT", "INSERT"], [Audit]),
+        // #87（docs/specs/patients.md 4節）。患者と、基本情報の版・印などの記録は追記だけ（性格「確定版・保存期間あり」）。
+        // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。連番の表は患者の情報でない「その他」。
+        ["patients.__ef_migrations_history"] = new(),
+        ["patients.patient"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["patients.patient_number_counter"] = new("SELECT", "INSERT", "UPDATE"),
+        ["patients.demographics_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["patients.registration_dismissed_candidate"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["patients.correction_review_acknowledgement"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["patients.identity_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["patients.identity_link_removal"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
     };
 
     /// <summary>zero_app に USAGE を与えるスキーマ。ここにないスキーマ（public を含む）には何も与えない。CREATE はどこにも与えない。</summary>
-    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit" };
+    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients" };
 
     /// <summary>
     /// EXECUTE を与える関数（schema.name）と、その役割。破棄の関数（NFR-063 の2）ができたら zero_purge だけで足す。
@@ -64,6 +74,8 @@ internal static class DatabasePrivilegeManifest
     {
         // #85（docs/specs/authorization.md 2.1節）。職種の配列の CHECK 制約の評価に要る。表を読まない不変の関数で、SECURITY DEFINER ではない。
         ["access.text_array_is_distinct"] = ["zero_app", "zero_app_login"],
+        // #87（docs/specs/patients.md 4.1節）。患者番号の CHECK 制約の評価に要る。表を読まない不変の関数で、SECURITY DEFINER ではない。
+        ["patients.damm_is_valid"] = ["zero_app", "zero_app_login"],
     };
 
     /// <summary>SECURITY DEFINER にしてよい関数（schema.name）。M2 時点では空。</summary>

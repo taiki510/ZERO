@@ -2,6 +2,7 @@ using Zero.Api;
 using Zero.Kernel;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
+using Zero.Modules.Patients;
 using Zero.Modules.Platform;
 using Zero.Modules.Tenancy;
 
@@ -23,6 +24,7 @@ builder.Services.AddPlatformModule();
 builder.Services.AddAuditModule();
 builder.Services.AddTenancyModule();
 builder.Services.AddAccessModule();
+builder.Services.AddPatientsModule();
 
 var app = builder.Build();
 
@@ -63,6 +65,7 @@ var api = app.MapGroup("/api").RequireAntiforgeryForWrites();
 api.MapPlatformEndpoints();
 api.MapAccessEndpoints();
 api.MapAuditEndpoints();
+api.MapPatientsEndpoints();
 
 // 存在しないAPIは404を返す。それ以外の未知のパスは画面（SPA）に渡す。
 app.MapFallback("/api/{**path}", () => Results.NotFound()).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);

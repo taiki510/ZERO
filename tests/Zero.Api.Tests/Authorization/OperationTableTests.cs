@@ -19,9 +19,9 @@ public sealed class OperationTableTests : AuthzTestBase
     [Trait("Req", "REQ-701-1")]
     public void REQ701_1_the_probe_table_in_these_tests_covers_every_row_of_the_requirement_table()
     {
-        // 試験の表の写しが、要求の表の行数（29行。限定つきの欄を別の行に分けた分を含む）より減っていないこと。
+        // 試験の表の写しが、要求の表の行数（30行。#87 で患者の検索・基本情報の閲覧の行を足した。限定つきの欄を別の行に分けた分を含む）より減っていないこと。
         // 行を減らす変更は、この数も変える必要があり、レビューで目に入る。
-        Assert.Equal(29, Req701Table.Rows.Count);
+        Assert.Equal(30, Req701Table.Rows.Count);
         Assert.Equal(Req701Table.Rows.Count, Req701Table.Rows.Select(r => r.Id).Distinct(StringComparer.Ordinal).Count());
     }
 

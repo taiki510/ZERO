@@ -6,6 +6,7 @@
   <Folder Name="/src/Modules/">
     <Project Path="src/Modules/Zero.Modules.Access/Zero.Modules.Access.csproj" />
     <Project Path="src/Modules/Zero.Modules.Audit/Zero.Modules.Audit.csproj" />
+    <Project Path="src/Modules/Zero.Modules.Patients/Zero.Modules.Patients.csproj" />
     <Project Path="src/Modules/Zero.Modules.Platform/Zero.Modules.Platform.csproj" />
     <Project Path="src/Modules/Zero.Modules.Tenancy/Zero.Modules.Tenancy.csproj" />
   </Folder>

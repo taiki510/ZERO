@@ -302,8 +302,13 @@ public sealed class AuthDesignTests : AuthTestBase
     public async Task ADR0005_every_api_other_than_get_requires_the_antiforgery_token_even_with_a_valid_admin_session()
     {
         // セキュリティレビュー R-1。エンドポイントごとの付け忘れを、登録されたすべての書き込み系のAPIを列挙して見つける。
+        // 操作の権限は偽造リクエスト対策（エンドポイントの絞り込み）より先に確かめるので、管理者に診療の職種（医師・医事職員）も持たせ、
+        // 職種で 403 になって偽造リクエスト対策まで届かない口をなくす（#87 で患者の口が増え、管理者だけでは 403 になったため）。
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
-        var admin = await CreateUserAsync(tenant, "test-admin-01", "試験 管理者", isAdmin: true);
+        await Zero.Modules.Access.AccessOperator.CreateUserAsync(
+            Root.Database.OwnerConnectionString, new Zero.Kernel.Identifiers.TenantId(tenant.Id), Zero.Modules.Access.LoginId.Parse("test-admin-01"), "試験 管理者", Password,
+            [Zero.Modules.Access.StaffRole.Admin, Zero.Modules.Access.StaffRole.Physician, Zero.Modules.Access.StaffRole.Clerk], SecretFor("test-admin-01"), requireNoUsers: false, Clock, Ct);
+        var admin = new TestUser(tenant, "test-admin-01", "試験 管理者", Password, SecretFor("test-admin-01"), true);
         var browser = NewBrowser();
         using var login = await browser.LoginAsync(admin, Clock.GetUtcNow());
 

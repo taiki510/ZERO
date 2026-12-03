@@ -25,6 +25,14 @@ internal static class DatabasePrivilegeRules
             ["audit.audit_entry"] = ["audit"],
             ["audit.chain_checkpoint"] = ["audit"],
             ["audit.setting_change"] = ["audit"],
+
+            // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
+            ["patients.patient"] = ["finalized", "retention"],
+            ["patients.demographics_version"] = ["finalized", "retention"],
+            ["patients.registration_dismissed_candidate"] = ["finalized", "retention"],
+            ["patients.correction_review_acknowledgement"] = ["finalized", "retention"],
+            ["patients.identity_link"] = ["finalized", "retention"],
+            ["patients.identity_link_removal"] = ["finalized", "retention"],
         };
 
     /// <summary>どの表（ビューなどを含む）にも、zero_app・zero_app_login・PUBLIC へ与えない権限。</summary>

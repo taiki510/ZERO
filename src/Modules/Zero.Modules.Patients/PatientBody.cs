@@ -1,0 +1,68 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+
+namespace Zero.Modules.Patients;
+
+/// <summary>
+/// 要求の本文（JSON のオブジェクト）を、決まった項目だけで読む。知らない項目・オブジェクトでない本文は 400（docs/specs/patients.md 5節）。
+/// 誤りの文には入力の値を含めない。
+/// </summary>
+internal sealed class PatientBody
+{
+    private readonly Dictionary<string, JsonElement> _properties;
+
+    private PatientBody(Dictionary<string, JsonElement> properties, Dictionary<string, string[]> errors)
+    {
+        _properties = properties;
+        Errors = errors;
+    }
+
+    public Dictionary<string, string[]> Errors { get; }
+
+    public static PatientBody Read(JsonElement body, params string[] allowed)
+    {
+        var errors = new Dictionary<string, string[]>();
+        var properties = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            errors["body"] = ["本文の形が正しくありません"];
+            return new PatientBody(properties, errors);
+        }
+
+        foreach (var property in body.EnumerateObject())
+        {
+            if (!allowed.Contains(property.Name, StringComparer.Ordinal) || properties.ContainsKey(property.Name))
+            {
+                errors[property.Name.Length <= 50 && property.Name.All(char.IsAsciiLetterOrDigit) ? property.Name : "body"] = ["知らない項目です"];
+                continue;
+            }
+
+            properties[property.Name] = property.Value;
+        }
+
+        return new PatientBody(properties, errors);
+    }
+
+    public bool Has(string name) => _properties.TryGetValue(name, out var value) && value.ValueKind != JsonValueKind.Null;
+
+    public JsonElement? Element(string name) => _properties.TryGetValue(name, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
+
+    /// <summary>文字列の項目。無い・null は null。文字列でなければ誤りにして null。</summary>
+    public string? String(string name, string message)
+    {
+        if (!_properties.TryGetValue(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (value.ValueKind != JsonValueKind.String)
+        {
+            Errors[name] = [message];
+            return null;
+        }
+
+        return value.GetString();
+    }
+
+    public IResult? ErrorResult() => Errors.Count > 0 ? Results.ValidationProblem(Errors) : null;
+}
