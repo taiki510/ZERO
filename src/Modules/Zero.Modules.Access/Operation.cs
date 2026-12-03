@@ -74,6 +74,13 @@ public sealed partial class Operation
     public static readonly Operation PatientRegisterView = View(PatientRegister);
     public static readonly Operation PatientDuplicateFlag = Define("patient.duplicate_flag", "patient.identity", OperationAction.Update);
     public static readonly Operation PatientDuplicateFlagView = View(PatientDuplicateFlag);
+
+    /// <summary>
+    /// 患者の検索・基本情報の閲覧（docs/specs/patients.md 5節。REQ-701 の表に #87 で足した参照の行）。書く操作はないが、
+    /// 表の行の形（書く操作と見る操作の組）にそろえるため、見る操作（.view）も同じ欄で定義する。患者のAPIはこの操作（.view でない方）を求める。
+    /// </summary>
+    public static readonly Operation PatientBasicRead = Define("patient.basic.read", "patient.basic", OperationAction.Read);
+    public static readonly Operation PatientBasicReadView = View(PatientBasicRead);
     public static readonly Operation InsuranceRecord = Define("insurance.record", "patient.insurance", OperationAction.Create);
     public static readonly Operation InsuranceRecordView = View(InsuranceRecord);
     public static readonly Operation AllergyRecord = Define("allergy.record", "patient.history", OperationAction.Create);

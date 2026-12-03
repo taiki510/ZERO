@@ -142,6 +142,12 @@ public abstract class PatientsTestBase : AuthzTestBase
         ScalarAsync($"SELECT count(DISTINCT {column}) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id));
 
     /// <summary>監査ログ（audit 連鎖）の、操作の種類ごとの件数。patientId を渡すと、その患者の分だけ。</summary>
+    /// <summary>監査ログ（audit 連鎖）の、操作の種類と成否ごとの件数。</summary>
+    protected Task<long> CountAuditAsync(TestTenant tenant, string action, string? patientId, string outcome) =>
+        patientId is null
+            ? ScalarAsync("SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = @a AND outcome = @o", ("t", tenant.Id), ("a", action), ("o", outcome))
+            : ScalarAsync("SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = @a AND outcome = @o AND patient_id = @p", ("t", tenant.Id), ("a", action), ("o", outcome), ("p", Guid.Parse(patientId)));
+
     protected Task<long> CountAuditAsync(TestTenant tenant, string action, string? patientId) =>
         patientId is null
             ? ScalarAsync("SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = @a", ("t", tenant.Id), ("a", action))

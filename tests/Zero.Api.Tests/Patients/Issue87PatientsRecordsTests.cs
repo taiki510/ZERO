@@ -7,7 +7,7 @@ namespace Zero.Api.Tests.Patients;
 
 /// <summary>
 /// #87 の受入試験のうち、記録の中身（誰が・いつ・どんな理由で）と、識別情報の4項目、印の付け外し、監査に書けないときを確かめる部分。
-/// Issue87PatientsAcceptanceTests と同じクラス（partial）で、実装の PR で Status=Pending を外す。
+/// Issue87PatientsAcceptanceTests と同じクラス（partial）で、実装の PR で Status=Pending を外した。
 /// 訂正・印・外すは、登録した職員（事務一）とは別の職員（事務二・医師）で行う。同じ職員だと、職員の取り違えを見分けられない（コード・臨床安全のレビューの必須2）。
 /// 名前の REQ2xx_N は要求の受入条件の番号。Spec5_5 などは設計メモ docs/specs/patients.md の節。
 /// </summary>

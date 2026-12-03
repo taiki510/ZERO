@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Patients;
 /// コード・臨床安全・セキュリティのレビュー（PR #218）の必須の指摘で足した。実装より先に、実装者とは別に書いた（実装の PR で Status=Pending を外す）。
 /// 口ごとの表（PatientsTestBase.EndpointOf）で10の口をすべて数える。実際のエンドポイントがどの操作の方針に結び付くかは、OperationTableTests（表の判定）では確かめられない。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue87PatientsAuthorizationTests : PatientsTestBase
 {
     /// <summary>設計メモ 5節の権限の表の「×」。看護師は register 系で既定の「△」（既定で×）。</summary>
@@ -124,7 +123,6 @@ public sealed class Issue87PatientsAuthorizationTests : PatientsTestBase
 }
 
 /// <summary>閲覧の記録（IPatientAccessAudit.OpenAsync）を通らずに患者情報を返す口がないこと（設計メモ 5節・9.2節。セキュリティ・コードのレビューの必須1）。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
 {
     [Fact]
@@ -138,7 +136,8 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
         var openedA = await OpenAsync(clerk, a.Id);
         var openedB = await OpenAsync(clerk, b.Id);
         await EnableAccessReasonRequiredAsync(tenant); // 受付のない患者は、理由なしでは開けない設定
-        var viewsBefore = (await CountAuditAsync(tenant, "patient.viewed", null), await CountAuditAsync(tenant, "patient.viewed_without_appointment", null));
+        var viewsBefore = (await CountAuditAsync(tenant, "patient.viewed", null, "succeeded"), await CountAuditAsync(tenant, "patient.viewed_without_appointment", null, "succeeded"));
+        var deniedBefore = await CountAuditAsync(tenant, "patient.viewed_without_appointment", null, "denied");
 
         static async Task<string> CheckAsync(string label, HttpResponseMessage response, HttpStatusCode expected, bool identityRowAllowed = false)
         {
@@ -207,8 +206,10 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
         await CheckAsync("詳細 404", await clerk.GetAsync($"{Api}/{Guid.NewGuid()}"), HttpStatusCode.NotFound);
         await CheckAsync("詳細 400", await clerk.GetAsync($"{Api}/not-a-guid"), HttpStatusCode.BadRequest);
 
-        // 閲覧の記録が1件も増えていない（読んだ口がなかった）
-        Assert.Equal(viewsBefore, (await CountAuditAsync(tenant, "patient.viewed", null), await CountAuditAsync(tenant, "patient.viewed_without_appointment", null)));
+        // 閲覧の記録（成功）が1件も増えていない（読んだ口がなかった）。理由のない詳細の3回は、IPatientAccessAudit が拒否（outcome = denied）として
+        // 記録する（REQ-702 の2、#86 の既存の振る舞い）。実装の PR で、成功と拒否を分けて数えるように直した（拒否まで数えると 3 件ずれる）。
+        Assert.Equal(viewsBefore, (await CountAuditAsync(tenant, "patient.viewed", null, "succeeded"), await CountAuditAsync(tenant, "patient.viewed_without_appointment", null, "succeeded")));
+        Assert.Equal(deniedBefore + 3, await CountAuditAsync(tenant, "patient.viewed_without_appointment", null, "denied"));
     }
 
     [Fact]
@@ -243,7 +244,6 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
 }
 
 /// <summary>医療機関の分離（REQ-703、NFR-015 の1）。別の医療機関の患者は、読み書きとも届かず、存在しないIDと同じ応答になる。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue87PatientsIsolationTests : PatientsTestBase
 {
     private sealed record Two(TestTenant TenantA, Browser ClerkA, TestTenant TenantB, Browser ClerkB, Registered A1, Registered B1, Registered B2, string VersionOfB1, string LinkOfB);

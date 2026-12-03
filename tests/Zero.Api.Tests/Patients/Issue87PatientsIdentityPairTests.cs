@@ -9,9 +9,8 @@ namespace Zero.Api.Tests.Patients;
 /// 氏名・カナ・生年月日・性別がすべて違う架空の患者 3人で、版の番号がずれた状態（訂正の回数が違う）と、みな版1の状態の両方を確かめる。
 /// 版の番号は患者をまたいで重なる（多くの患者が版1）ので、患者で絞り忘れる・版の番号だけで結び付ける・相手と自分の識別情報を入れ替える実装を、ここで落とす。
 /// 一覧の口（検索・確かめ待ち・有効な印の一覧）は、応答の形（配列の名前）が設計メモにないため、「患者ID と氏名を持つ JSON の部品」をすべて集めて確かめる。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue87PatientsIdentityPairTests : PatientsTestBase
 {
     private sealed record Expected(string Id, string Number, string Name, string NameKana, string BirthDate, string Sex);

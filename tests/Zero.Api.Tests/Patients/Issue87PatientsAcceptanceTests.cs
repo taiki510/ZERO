@@ -11,7 +11,7 @@ namespace Zero.Api.Tests.Patients;
 /// 患者の登録・検索・重複の疑い・基本情報の訂正・同一人物の疑いの印（#87、リスクA）の受入試験。
 /// 実装より先に、実装者とは別に qa が書いた（設計メモ docs/specs/patients.md の5節（API）・9.2節、patients-ui.md、ADR-0022、
 /// #87 本文末尾の「受入条件の範囲の整理」）。患者のモジュールはまだないので HTTP の API だけを使い、モジュールの型は参照しない
-/// （ビルドは通り、実装がないので実行すると失敗する。実装の PR で Status=Pending を外す）。
+/// （実装の PR で Status=Pending を外した）。
 /// 名前の REQ2xx_N は要求の受入条件の番号、NFR014_N・NFR027_3 は設計メモ 2節の表の番号、ISO は REQ-703・NFR-015 の1（医療機関の分離）。
 ///
 /// 範囲の外（#87 の範囲の整理で別のチケットへ）：最終来院日（REQ-202 の1・M3）、記録が確定時の版を持つこと（REQ-208 の3・M3）、保険（REQ-208 の5・#90）、
@@ -26,7 +26,6 @@ namespace Zero.Api.Tests.Patients;
 /// 「別人として登録」を選んだ職員・日時は、設計メモの duplicateCheck に項目がないため、版1の recordedBy・recordedAt で見る。
 /// 受付なし・理由を選ばせない既定の医療機関で動かす。架空のデータだけ（「架空　太郎」、カナ「カクウ　タロウ」など）。乱数は使わない。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
 {
     // ---------- REQ-201 登録 ----------
