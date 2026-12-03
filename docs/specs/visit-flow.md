@@ -152,7 +152,14 @@ Reception：
   - 結果は「進めた」「既に先にいる（変えない）」「取り消された受付（拒む）」のどれか
 - `IEncounterRecordPresence`（Records が実装）：`Task<bool> HasAnyRecordAsync(EncounterId, ct)`（下書きを含む）
 - `IEncounterBillingStatusSource`（BillingLink が実装）：`Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterId>, ct)`
-- `BillingLinkStatusView`：状態の符号（7.3 の5つ）と「照会が要る」の印だけ。送った内容は持たない
+- `BillingLinkStatusView`（受付一覧の1行の連携の状態。5.3 の「連携の状態」の表をそのまま型にしたもの）：
+  - `Status`：`enum BillingLinkStatus { NotSubmitted, Sending, Accepted, Rejected, Unknown }`（5.3 の5つ）
+  - `PreviousAttemptNotDelivered`：`bool`。`Status = NotSubmitted` で、送信があり最後の試行の結果が `not_delivered`・`not_found` のとき true（「前回は届かなかった」）。それ以外は false
+  - `RejectionCategory`：`enum BillingRejectionCategory { BusinessError, AuthFailure, OtherTerminalInUse }?`。`Status = Rejected` のときだけ値を持ち（`rejected`・`auth_failure`・`other_terminal_in_use` の順に対応）、それ以外は `null`
+  - `NeedsInquiry`：`bool`。`Status = Unknown` と同じ値（照会が要る。画面が送り直しを出さないための印）
+  - 組み合わせの決まり（上の条件以外の組を作らない）は、型の生成をこの決まりを満たす静的メソッドだけにして守る（試験で全組を確かめる）
+  - 送った内容・レセコンの符号・相手の識別子・送信の ID は持たない（受付一覧に要らない。画面B は 7.3 の `GET …/billing-submissions` で読む）
+  - 5.3 の決め方を1か所にするため、BillingLink の中の一つの関数（最後の試行と DB の今の時刻から状態を決める）で作り、7.3 の応答の `state` もこの型の値から作る（受付一覧と画面B の表示が食い違わない）
 
 Records：
 
@@ -436,10 +443,10 @@ Patients に足すもの：
 
 | 状態 | 符号 | 条件 |
 | --- | --- | --- |
-| 未送信 | `not_submitted` | 送信がない。または最後の試行の結果が `not_delivered`・`not_found`（届いていないと分かっている。前回の失敗の印を付ける） |
+| 未送信 | `not_submitted` | 送信がない。または最後の試行の結果が `not_delivered`・`not_found`（届いていないと分かっている。前回の失敗の印 `previousAttemptNotDelivered` を付ける。4.2） |
 | 送信中 | `sending` | 最後の試行に結果がなく、始めてから「試行の期限」（9.2）を過ぎていない |
 | 受理 | `accepted` | 最後の試行の結果が `accepted`・`found` |
-| 拒否 | `rejected` | 最後の試行の結果が `rejected`・`auth_failure`・`other_terminal_in_use`（理由の分類を一緒に返す） |
+| 拒否 | `rejected` | 最後の試行の結果が `rejected`・`auth_failure`・`other_terminal_in_use`（理由の分類 `rejectionCategory` を `business_error`・`auth_failure`・`other_terminal_in_use` で一緒に返す。4.2） |
 | 不明 | `unknown` | 最後の試行の結果が `unknown`。または結果がないまま試行の期限を過ぎた |
 
 `rejected` は「レセコンが受け取らなかった」ので送り直してよい。`unknown` は照会が済むまで送り直せない（REQ-503 の3）。
@@ -532,10 +539,12 @@ Patients に足すもの：
 | --- | --- | --- |
 | `GET /api/reception/options` | `appointment.manage` | 有効な診療科の一覧と、担当医の候補（`ListActivePhysiciansAsync`）。患者情報を含まない |
 | `POST /api/encounters` | `appointment.manage` | 受付を作る。本文：`requestId`、`patientId`、`departmentId`、`attendingPhysician`、`visitKind`、`sameDayReason?`、`identityLinkAcknowledged`。201 で `encounterId`・状態。409：`same-day-encounter-exists`（同じ日・同じ診療科の取消でない受付の受付ID・受付時刻を返す。理由を付けて送り直す）、`identity-link-acknowledgement-required`（有効な同一人物の疑いの印の相手の `patientId`・患者番号を返す。画面はこの患者のまま受け付けるか、相手の患者に切り替えるかを選ばせる）、`request-id-reused`。同じ `requestId` の送り直しで中身が同じなら 200（新しく作らない） |
-| `GET /api/encounters?serviceDate=` | `appointment.manage.view` | その日（既定は今日。M2.5 は今日だけを受け付ける）の受付の一覧。行ごとに：受付ID、患者ID・患者番号・氏名・カナ・年齢・性別・同一人物の疑いの印の有無（`GetBannersAsync`）、受付時刻、診療科、担当医の表示名、来院の種類、状態、連携の状態。応答に `serverNow`（待ち時間を端末の時計で計らないため）。取消の受付も状態「取消」で出す |
-| `GET /api/encounters/{encounterId}` | `appointment.manage.view` | 1件の受付（診察画面が、開いた受付と患者の組を確かめるため）。患者の識別情報は返さない（画面は `GET /api/patients/{patientId}` で開く。閲覧の記録はそこで残る） |
-| `POST /api/encounters/{encounterId}/start-examination` | `record.physician.write` | 本文：`patientId`。診察を始める（6.1）。既に診察中以降なら変えずに 200 |
+| `GET /api/encounters?serviceDate=` | `appointment.manage.view` | その日（既定は今日。M2.5 は今日だけを受け付ける）の受付の一覧。行ごとに：受付ID、患者ID・患者番号・氏名・カナ・生年月日・年齢・性別・同じ読みの患者の有無（`hasSameKana`）・同一人物の疑いの印の有無（すべて `GetBannersAsync` の `PatientBanner` から。UI-3-10、NFR-027 の5）、受付時刻、診療科（ID・名前）、担当医（`StaffId`・表示名）、来院の種類、状態、連携の状態（4.2 の `BillingLinkStatusView`：`status`・`previousAttemptNotDelivered`・`rejectionCategory`・`needsInquiry`）。応答に `serverNow`（待ち時間を端末の時計で計らないため）。取消の受付も状態「取消」で出す |
+| `GET /api/encounters/{encounterId}` | `appointment.manage.view` | 1件の受付（診察画面・会計連携の画面が、開いた受付と患者の組を確かめ、見出しを出すため）。項目：受付ID、`patientId`、診療日、受付時刻、診療科（ID・符号・名前）、担当医（`StaffId`・表示名）、来院の種類、状態。患者の識別情報は返さない（画面は `GET /api/patients/{patientId}` で開く。閲覧の記録はそこで残る） |
+| `POST /api/encounters/{encounterId}/start-examination` | `record.physician.write` | 本文：`patientId`。診察を始める（6.1）。既に診察中以降なら変えずに 200。応答：受付の状態、`startedNow`（この要求で「診察中」にしたか）、診察を始めた医師（`StaffId`・表示名）と時刻（`cause = 'examination_started'` の遷移の行の `changed_by`・`changed_at`。受付済みから確定で直に「診察終了」に進んだ受付では、その行がないので `null`）。画面が、既に別の医師が始めていた受付だと知らせるため（13節の7） |
 | `POST /api/encounters/{encounterId}/cancel` | `appointment.manage` | 本文：`patientId`、`reason`（1〜200文字）。6.4 |
+
+- 職員の表示名は、Reception が `IStaffDirectory.GetDisplayNamesAsync`（既存。今は有効でない職員も名前を返す）で一度に引く。受付の行・遷移の行には `StaffId` だけを持ち、名前を写さない（名前は表示のための読み取りで、職員の名前を直しても過去の受付を書き換えない）。4.2 の `EncounterSummary` は他のモジュール向けの型なので、表示名を足さない（BillingLink が送るのは `StaffId`。7.4）。
 
 `patient.basic.read` との関係：受付一覧は患者の識別情報の一覧を返すので、`patients.md` 5節の「`OpenAsync` を呼ばずに識別情報を返してよい一覧」の表に受付一覧の行を足した（住所・電話番号は返さない、監査は `reception.list_viewed`）。受付一覧を見られるのは `appointment.manage.view` を持つ職種（医師・看護師・医事職員）だけ。
 
@@ -544,9 +553,21 @@ Patients に足すもの：
 | API | 操作の権限 | 内容 |
 | --- | --- | --- |
 | `POST /api/encounters/{encounterId}/records` | `record.physician.write` | 本文：`requestId`、`patientId`、`recordType`（`physician_soap`）。201 で `recordId`・`revision`。6.3 |
-| `GET /api/encounters/{encounterId}/records` | `record.physician.write.view` | 受付の記録の一覧と中身：確定した版（全員分）と、自分の下書き（他人の下書きは「下書きあり（書き手）」だけを示し中身を返さない。REQ-302 の4）。患者の情報を返すので、読む前に `IPatientAccessAudit.OpenAsync(患者, 受付が今日か, accessReason)` を呼ぶ |
+| `GET /api/encounters/{encounterId}/records` | `record.physician.write.view` | 受付の記録の一覧と中身：確定した版（全員分）と、自分の下書き（他人の下書きは「下書きあり（書き手）」だけを示し中身を返さない。REQ-302 の4）。項目は下の表。患者の情報を返すので、読む前に `IPatientAccessAudit.OpenAsync(患者, 受付が今日か, accessReason)` を呼ぶ |
 | `PUT /api/records/{recordId}/draft` | `record.physician.write` | 本文：`patientId`、`encounterId`、`expectedRevision`、`subjective`、`objective`、`assessment`、`plan`、`clinicalAt`。200 で `revision`・`lastDraftedAt`。内容は返さない。6.3 |
 | `POST /api/records/{recordId}/finalize` | `record.physician.write` | 本文：`requestId`、`patientId`、`encounterId`、`expectedRevision`。200 で版の ID・版の番号・確定日時・受付の状態。6.2 |
+
+`GET /api/encounters/{encounterId}/records` の応答の項目（`encounterId`・`patientId` と、次の3つの配列。並びはどれも記録の作成順）：
+
+| 配列 | 1件の項目 | 含めるもの |
+| --- | --- | --- |
+| `finalizedVersions`（確定した版。全員分） | `recordId`、`versionId`、`versionNumber`、書き手（`StaffId`・表示名）、`finalizedAt`、確定した職員（`StaffId`・表示名）、`clinicalAt`、`lastDraftedAt`、4欄 | 各記録の最新の版だけ（M2.5 は版1だけ。訂正の後の古い版の閲覧は M3。10.3） |
+| `myDrafts`（今の職員の、確定していない下書き） | `recordId`、`versionNumber`、`revision`、`clinicalAt`、`lastDraftedAt`、4欄 | 書き手が今の職員で `finalized_version_id` が NULL の下書き。6.3 の決まりで M2.5 は1受付に最大1件 |
+| `otherDrafts`（他の職員の、確定していない下書き） | `recordId`、書き手（`StaffId`・表示名） | 中身・`revision`・時刻を返さない（REQ-302 の4、NFR-012 の3） |
+
+- 職員の表示名は Records が `IStaffDirectory.GetDisplayNamesAsync` で一度に引く（7.1 と同じ。版の行には `StaffId` だけを持つ）。
+- `draft-revision-conflict` の後に画面が並べて出す「保存されている内容」は、この応答の `myDrafts` を読み直して得る（409 の本文は中身を返さない。下の決まり）。
+- 記録の状態（下書き・確定）は、どの配列に入っているかで表す。状態を文字の列で別に返さない。
 
 - `clinicalAt` は ISO 8601（時差つき）で、サーバーの今より後は 400。
 - `record.physician.write` は `PhysicianOnlyOperations` に入っている（設定で他の職種に広げられない。REQ-701 の2）。診察の開始も同じ操作にする（医師が診察を始める操作のため）。
@@ -558,10 +579,22 @@ Patients に足すもの：
 | --- | --- | --- |
 | `GET /api/patients/{patientId}/receipt-system-link` | `billing.operate.view` | いまの対応（レセコンの患者番号・対応づけた職員と日時・確かめの有無）。なければ `null` |
 | `POST /api/patients/{patientId}/receipt-system-link` | `billing.operate` | 本文：`externalPatientNumber`、`confirmedPatientNumber`（画面が表示していた ZERO の患者番号。パスの患者の番号と違えば 409 `patient-number-mismatch`）。既にあれば 409 `patient-link-exists`、その番号が別の患者に使われていれば 409 `external-number-in-use`（相手の患者を示さない） |
-| `POST /api/encounters/{encounterId}/billing-submissions` | `billing.operate` | 本文：`idempotencyKey`、`patientId`。6.5。応答：送信の ID、状態、最後の試行の結果の分類 |
-| `GET /api/encounters/{encounterId}/billing-submissions` | `billing.operate.view` | 台帳（送信と試行の一覧：番号・種類・開始と終了の時刻・結果の分類・レセコンの符号）。送った内容のうち患者番号は返さない |
-| `POST /api/billing-submissions/{submissionId}/inquiries` | `billing.operate` | 本文：`attemptKey`、`patientId`、`encounterId`。6.6 |
-| `POST /api/billing-submissions/{submissionId}/resends` | `billing.operate` | 本文：`attemptKey`、`patientId`、`encounterId`。6.6 |
+| `POST /api/encounters/{encounterId}/billing-submissions` | `billing.operate` | 本文：`idempotencyKey`、`patientId`。6.5。応答：下の「連携の今の状態」 |
+| `GET /api/encounters/{encounterId}/billing-submissions` | `billing.operate.view` | 応答：`state`（下の「連携の今の状態」）と `attempts`（台帳。試行の一覧：送信の ID・試行の番号・種類（`send`・`inquire`）・開始と終了の時刻・結果の分類（結果がなければ `null`）・レセコンの符号）。送った内容のうち患者番号は返さない |
+| `POST /api/billing-submissions/{submissionId}/inquiries` | `billing.operate` | 本文：`attemptKey`、`patientId`、`encounterId`。6.6。応答：下の「連携の今の状態」 |
+| `POST /api/billing-submissions/{submissionId}/resends` | `billing.operate` | 本文：`attemptKey`、`patientId`、`encounterId`。6.6。応答：下の「連携の今の状態」 |
+
+「連携の今の状態」（`state`。上の4つの応答と、`already-submitted` などの 409 で今の状態を返すときに同じ形で返す）：
+
+| 項目 | 内容 |
+| --- | --- |
+| `status`・`previousAttemptNotDelivered`・`rejectionCategory`・`needsInquiry` | 4.2 の `BillingLinkStatusView` と同じ値（受付一覧の連携の列と同じ関数で作る。画面は試行から状態を組み立て直さない） |
+| `submissionId` | 今の送信（最大の `generation`）の ID。送信がなければ `null`。照会・送り直しのパスに使う |
+| `lastAttempt` | 最後の試行：種類、`startedAt`、`finishedAt`（結果がなければ `null`）、結果の分類（`outcome`。5.3 の符号。結果がなければ `null`）、レセコンの符号（`errorCode`）。送信がなければ `null`。画面が「10:50 に開始」「符号 E99」「つながらなかった／照会で見つからなかった」を出すため |
+| `externalVisitRef` | `status = accepted` のとき、受理になった試行の相手の識別子。それ以外は `null` |
+| `serverNow` | 応答を作ったときの DB の時刻（送信中の経過を端末の時計で計らないため） |
+
+- 7.1 の受付一覧の連携の列と、この `state` は、同じ時刻に読めば同じ値になる（5.3 の決め方を一つの関数にする。4.2）。試験で、5.3 の表の各行の条件について両方の値を比べる。
 
 ### 7.4 差し替えられる部品の口（`IReceiptSystemAdapter`）
 
@@ -739,7 +772,9 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 - REQ-103 の2〜7 を条件ごとに：作成（4項目の保存、受付時刻がサーバーの時刻）、同じ日・同じ診療科の 409 と理由つきの2件目、同時に2人が同じ患者を受け付けても2件目が 409 になる（`patient_day` のロック）、取消（理由が残る、記録があれば 409）、同一人物の疑いの印の 409 と、相手の患者での受付。
 - 6.1 の遷移の表を行ごとに（既に先にいる、取消）。`encounter_state` を遷移なしで UPDATE すると外部キーで拒まれる（所有者の接続で試す）。
 - `IPatientVisitInfo` の実装（最終来院日、当日の受付の有無）と、それによる閲覧の記録の「受付あり・なし」。
-- 受付一覧の項目（REQ-105 の1）。看護師・医師・医事職員は見られ、管理栄養士・管理者は 403。
+- 受付一覧の項目（REQ-105 の1）。行に生年月日・`hasSameKana`・同一人物の疑いの印が、患者ごとの今の版の値で入る（同じ読みの患者の組で確かめる）。看護師・医師・医事職員は見られ、管理栄養士・管理者は 403。
+- `GET /api/encounters/{id}` に担当医の表示名が入り、患者の識別情報（氏名など）が入らない。
+- `start-examination`：1人目の医師で `startedNow = true`、2人目の医師で `startedNow = false` と1人目の医師の名前・時刻が返り、状態は変わらない。
 - 医事職員と看護師は診察を始められない（403）。
 
 #245（記録）：
@@ -751,6 +786,7 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 - `zero_app` の接続で `records.record_version` と `records.clinical_record` を UPDATE・DELETE・TRUNCATE すると拒まれる。`DatabasePrivilegeRules` の性格の一覧と起動時の確かめに2つの表が入っている。
 - 別の患者・別の受付の `patientId`・`encounterId` を本文に入れた保存・確定が 409 で、何も書かない。
 - 全部空の確定が 400、空白だけの欄は空とみなす。DB の CHECK も、所有者の接続で全部空の行を入れて拒まれることで確かめる。
+- `GET /api/encounters/{id}/records`：2人の医師が同じ受付に書いたとき、各医師の応答の `myDrafts` に自分の下書きの中身だけがあり、`otherDrafts` に相手の書き手の名前だけがある（相手の4欄の文字が応答の本文のどこにも出ない）。確定した版は両方の医師に `finalizedVersions` で返る。
 
 #246（会計連携）：
 
@@ -763,6 +799,7 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 - 結果を書くトランザクション2を失敗させると、試行が結果なしで残り、期限の後に「不明」になる（期限は試験で短くする）。
 - ログに、レセコンの患者番号・SOAP の文・理由が出ない（ログを集めて照らす。日本語は生の文字列で確かめる。lessons の #218 の(1)）。
 - 台帳の表を `zero_app` で UPDATE・DELETE すると拒まれる。
+- 5.3 の連携の状態の表の各行（未送信・前回届かなかった（`not_delivered`・`not_found`）・送信中・受理・拒否の3分類・不明（結果あり・期限切れ））で、受付一覧の行の連携の列と `GET …/billing-submissions` の `state` が同じ値になる。`BillingLinkStatusView` の組み合わせの決まり（拒否のときだけ分類がある、など）を全組で確かめる。
 
 共通：
 
@@ -798,7 +835,7 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 | 4 | 看護師が医師の記録を読むこと（REQ-302） | `record.physician.write.view` は医師だけ（今の `PermissionTable`）。M3 の過去の記録の閲覧で、REQ-701 の表と合わせて analyst と決める |
 | 5 | 患者の対応をレセコンの患者情報で確かめること | M2.5 は確かめない（`verification = not_verified`。画面で「未確認」と示す）。M4 の実接続で、部品の口に患者の照会を足し、氏名カナ・生年月日・性別を照らしてから対応づける |
 | 6 | 自動の再送（他端末使用中、REQ-503 の2） | M2.5 は手での送り直しだけ。M3 で、回数と間隔を設定（ADR-0014）にして、背景の処理で送り直す。背景の処理の置き場所（同じプロセスの中か別か）はそのとき決める |
-| 7 | 担当医と記録の書き手が違うこと | 止めない（担当医以外の医師も診察できる）。M3 で、一覧の「自分の担当だけ」（REQ-105 の3）と合わせて見直す |
+| 7 | 担当医と記録の書き手が違うこと | 止めない（担当医以外の医師も診察できる）。気づく手がかりとして、`start-examination` の応答に診察を始めた医師と時刻を返す（7.1）。M3 で、一覧の「自分の担当だけ」（REQ-105 の3）と合わせて見直す |
 | 8 | 部品を別のプロセスに出す時期 | ORCA の実接続（M4）の設計で決める（ADR-0002 の見直す条件、ADR-0023） |
 | 9 | 送った後に確定した記録（会計待ちの受付に医師が2件目の記録を確定する） | M2.5 は止めず、印も出さない。M2.5 の送信は来院の登録だけで記録の中身（診療行為・病名）を送らないので、送った後の記録がレセコンの内容と食い違うことはない。M3 で診療行為・病名を送るときに、10.6 の「送った後に変わった」の印と一緒に作る（送信の `requested_at` と `IEncounterRecordFacts` の最後の確定時刻を比べる） |
 
@@ -883,7 +920,7 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 
 優先順位：見出しの行（日付・件数・いつの時点の内容か）→ 会計連携の要対応の件数 → 一覧の行（受付時刻 → 識別情報 → 診療科・担当医 → 状態・会計連携）→ 選んだ行の操作の帯。
 
-- **列**（REQ-105 の1、UI-3-10）：受付時刻、待ち時間、患者ID、氏名、カナ、生年月日（年齢）、性別、診療科、担当医、来院の種類、状態、会計連携の12列。REQ-105 の1 は「年齢」だけを挙げるが、受付一覧は患者を選んで開く一覧なので、UI-3-10 に合わせて生年月日も出す（同姓同名・同じ読みの患者を、年齢でなく生年月日で見分けるため）。生年月日と同じ読みの印は 7.1 の応答にまだない（14.10 の1）。1366 の幅に収めるため、会計連携の列だけは文字を折り返してよい（ほかの列、特に患者ID・氏名・生年月日は折り返さない。UI-8-6）。
+- **列**（REQ-105 の1、UI-3-10）：受付時刻、待ち時間、患者ID、氏名、カナ、生年月日（年齢）、性別、診療科、担当医、来院の種類、状態、会計連携の12列。REQ-105 の1 は「年齢」だけを挙げるが、受付一覧は患者を選んで開く一覧なので、UI-3-10 に合わせて生年月日も出す（同姓同名・同じ読みの患者を、年齢でなく生年月日で見分けるため）。生年月日と同じ読みの印は 7.1 の応答の `birthDate`・`hasSameKana`（14.10 の1）。1366 の幅に収めるため、会計連携の列だけは文字を折り返してよい（ほかの列、特に患者ID・氏名・生年月日は折り返さない。UI-8-6）。
 - **印**（UI-3-4、UI-3-10、NFR-027 の5）：「同じ読みの患者あり」「同一人物の疑い」を、印がある行だけ氏名の下に文字で出す。列にすると 1366 の幅に収まらないため、行の中の2段目にする。
 - **並び**：受付時刻の早い順（待っている順）。取消の受付も同じ並びの位置に出し、状態の列に「取消」、待ち時間と会計連携の列は「―」、行の背景を灰系にする（ui-guidelines 4節の「取消」の形。打ち消し線は使わない）。取消を既定で隠すことは、絞り込み（REQ-105 の3）と一緒に M3 で決める（UI-4-5 は隠してよいとしているが、絞り込みのない版で隠すと、取り消した受付を探す手段がなくなるため）。
 - **状態の列**：5.1 の名前（受付済み・診察中・診察終了・会計待ち・取消）をそのまま文字で出す（UI-4-1、UI-4-3）。色は付けない（状態は進み具合で、誤りではないため。UI-8-4）。
@@ -898,7 +935,7 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 | 拒否 | 「要対応：拒否（業務のエラー／認証の失敗／他端末使用中）」 | 注意の枠 |
 | 不明 | 「要対応：不明（照会が要る）」 | 注意の枠 |
 
-- 「要対応：」の文字と注意の枠（UI-6-9 の「注意」。赤は使わない。UI-8-4）を、拒否・不明・前回届かなかった未送信に共通で付ける。会計の席で、片付けるべき行を文字と形の両方で拾えるようにする。「不明」を「受理」と同じ見た目にしない（REQ-502 の2）。拒否の理由の分類と前回届かなかった印は、7.1 の応答（4.2 の `BillingLinkStatusView`）にまだない（14.10 の2）。
+- 「要対応：」の文字と注意の枠（UI-6-9 の「注意」。赤は使わない。UI-8-4）を、拒否・不明・前回届かなかった未送信に共通で付ける。会計の席で、片付けるべき行を文字と形の両方で拾えるようにする。「不明」を「受理」と同じ見た目にしない（REQ-502 の2）。拒否の理由の分類と前回届かなかった印は、7.1 の応答の連携の状態（4.2 の `BillingLinkStatusView` の `rejectionCategory`・`previousAttemptNotDelivered`）から出す（14.10 の2）。
 - **見出しの行の「会計連携の要対応：N件（内訳）」**：拒否・不明・前回届かなかった未送信の件数。0件でも「会計連携の要対応：0件」と出す（読めなかったときと見分けるため。UI-6-10）。絞り込み（REQ-502 の4）は M3 なので、件数で気づかせ、行は列の文字で探す。
 - **待ち時間**：一覧を読んだときの `serverNow` と受付時刻の差を、「37分」「1時間40分」の形で出す（端末の時計を使わない）。読んだ後に画面の中で時計を進めない。状態の列は読み直すまで古いままなので、待ち時間だけが進むと、一覧全体が今の内容だと読み違えるため。代わりに見出しに「10:42 時点の内容」と、読んだ時刻（`serverNow`）を出す。待ち時間で行に色を付けたり「長い」と印を付けたりしない（ZERO が閾値を決めて判断を促す表示にしないため。ui-guidelines 0.2）。取消の行と「会計待ち」の行の待ち時間は「―」にする（待っていないため）【推測】。
 - **読み直し**：自動の反映（REQ-105 の5）は #244 に入れない。読み直すのは、［一覧を読み直す］を押したとき、画面R1 を開いたとき、画面X・画面B から［受付一覧に戻る］で戻ったとき、画面R3 で取り消した後。ブラウザの再読み込み（F5）が押されても、画面R1 を開いたときと同じく読み直すだけにする。
@@ -990,7 +1027,7 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 
 優先順位：対象の患者と受付（見出し）→ 記録の状態と保存の状態 → 4欄 → 確定の操作。
 
-- **見出し**（UI-3-7）：対象の患者の患者ID・氏名と、受付（日付・受付時刻・診療科・担当医・来院の種類・受付の状態）。帯2と同じ患者であることを、帯2と見出しの両方で読めるようにする。担当医の表示名は `GET /api/encounters/{id}` の応答にまだない（14.10 の3）。
+- **見出し**（UI-3-7）：対象の患者の患者ID・氏名と、受付（日付・受付時刻・診療科・担当医・来院の種類・受付の状態）。帯2と同じ患者であることを、帯2と見出しの両方で読めるようにする。担当医の表示名は `GET /api/encounters/{id}` の応答の担当医の表示名（14.10 の3）。
 - **診察を始める**（REQ-301 の2）：受付の状態が「受付済み」の受付を開いたら、4欄の上に次を出し、フォーカスを［診察を始める］に置く。4欄は、押すまで入力できない（読むだけ）。
   ```
   | この受付はまだ「受付済み」です。患者を呼んだら［診察を始める］を押してください（受付の状態が「診察中」になります） |
@@ -1135,17 +1172,17 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 
 ### 14.10 画面から要る API と、5〜7節での受け方
 
-APIの形の正本は 5〜7節（突き合わせた版：このPRの `a550205`）。「受けた」は今の 5〜7節で足りるもの、「【直してほしい】」は 5〜7節に足してもらいたいもの（この節では 5〜7節を変えない。PR #251 にコメントで `architect` に頼む）。
+APIの形の正本は 5〜7節（突き合わせた版：このPRの `a550205`）。「受けた」は今の 5〜7節で足りるもの。`ux-designer` が「【直してほしい】」とした1〜5・7は、`architect` が 4.2・7.1〜7.3 に反映した（「受けた（architect が反映）」と書いた行。反映した所を各行に書いた）。
 
 | 番号 | 画面が要るもの | 使う画面 | 5〜7節で受けた所 | 扱い |
 | --- | --- | --- | --- | --- |
-| 1 | 受付一覧の行に、生年月日と「同じ読みの患者あり」（UI-3-10、NFR-027 の5） | 画面R1、画面R3 | 7.1 の一覧は「年齢・性別・同一人物の疑いの印の有無」まで。`GetBannersAsync` の元の `PatientBanner` は `BirthDate`・`HasSameKana` を既に持つ | 【直してほしい：7.1】一覧の行に `birthDate`・`hasSameKana` を足す。読む元は同じなので往復は増えない |
-| 2 | 連携の状態の「前回届かなかった」印と、拒否の理由の分類（業務のエラー・認証の失敗・他端末使用中）を、受付一覧の行で | 画面R1 | 5.3 は「前回の失敗の印を付ける」「理由の分類を一緒に返す」と書くが、4.2 の `BillingLinkStatusView` は「状態の符号と照会が要るの印だけ」 | 【直してほしい：4.2・7.1】`BillingLinkStatusView` に、前回届かなかった印と拒否の分類を足す（5.3 と 4.2 の食い違いを直す）。レセコンの符号は一覧に要らない（画面B の台帳で見る） |
-| 3 | 1件の受付の、担当医の表示名・来院の種類・いまの状態・診療科の名前 | 画面X・画面B の見出し、画面X2・画面B2 | 7.1 `GET /api/encounters/{id}`（4.2 の `EncounterSummary` は担当医を `StaffId` だけで持つ） | 【直してほしい：7.1】応答に担当医の表示名を足す（一覧と同じく）。診療科は `EncounterSummary` の名前でよい |
-| 4 | 記録の一覧の応答の項目：自分の下書きの `recordId`・`revision`・`clinicalAt`・`lastDraftedAt`・4欄、確定した版の版の番号・確定日時・確定した職員の表示名・診療の日時・4欄、他人の下書きの書き手の表示名 | 画面X | 7.2 `GET /api/encounters/{encounterId}/records`（「確定した版（全員分）と、自分の下書き…」） | 【直してほしい：7.2】項目を明記する（形の変更ではない）。`draft-revision-conflict` の後の並べる表示も、この応答の自分の下書きで足りる |
-| 5 | 診察を始めたとき、既に別の医師が始めていたことを知る | 画面X | 7.1 `start-examination` は既に診察中以降なら変えずに 200 | 推奨（必須ではない）：応答に、始めた医師の表示名と時刻を入れれば、画面X に「既に架空 二郎 医師が 09:40 に診察を始めています」と出せる（2人の医師が同じ受付を診ていることに気づく手がかり。13節の7）。入らない間は出さない |
+| 1 | 受付一覧の行に、生年月日と「同じ読みの患者あり」（UI-3-10、NFR-027 の5） | 画面R1、画面R3 | 7.1 の一覧は「年齢・性別・同一人物の疑いの印の有無」まで。`GetBannersAsync` の元の `PatientBanner` は `BirthDate`・`HasSameKana` を既に持つ | 受けた（architect が反映）：7.1 の一覧の行に `birthDate`・`hasSameKana`。読む元は同じ `PatientBanner` なので往復は増えない |
+| 2 | 連携の状態の「前回届かなかった」印と、拒否の理由の分類（業務のエラー・認証の失敗・他端末使用中）を、受付一覧の行で | 画面R1 | 5.3 は「前回の失敗の印を付ける」「理由の分類を一緒に返す」と書くが、4.2 の `BillingLinkStatusView` は「状態の符号と照会が要るの印だけ」 | 受けた（architect が反映）：4.2 の `BillingLinkStatusView` に `previousAttemptNotDelivered`・`rejectionCategory`（`business_error`・`auth_failure`・`other_terminal_in_use`）を足し、7.1 の行で返す。5.3 の表も同じ名前で書いた。レセコンの符号は一覧に入れない（画面B の `state.lastAttempt` で見る） |
+| 3 | 1件の受付の、担当医の表示名・来院の種類・いまの状態・診療科の名前 | 画面X・画面B の見出し、画面X2・画面B2 | 7.1 `GET /api/encounters/{id}`（4.2 の `EncounterSummary` は担当医を `StaffId` だけで持つ） | 受けた（architect が反映）：7.1 の `GET /api/encounters/{id}` に項目を明記し、担当医（`StaffId`・表示名）を足した。表示名は HTTP の応答だけに足し、他のモジュール向けの `EncounterSummary` には足さない |
+| 4 | 記録の一覧の応答の項目：自分の下書きの `recordId`・`revision`・`clinicalAt`・`lastDraftedAt`・4欄、確定した版の版の番号・確定日時・確定した職員の表示名・診療の日時・4欄、他人の下書きの書き手の表示名 | 画面X | 7.2 `GET /api/encounters/{encounterId}/records`（「確定した版（全員分）と、自分の下書き…」） | 受けた（architect が反映）：7.2 に応答の表（`finalizedVersions`・`myDrafts`・`otherDrafts`）を足した。確定した版には書き手と確定した職員の両方の表示名がある。`draft-revision-conflict` の後の並べる表示は `myDrafts` を読み直す |
+| 5 | 診察を始めたとき、既に別の医師が始めていたことを知る | 画面X | 7.1 `start-examination` は既に診察中以降なら変えずに 200 | 受けた（architect が反映）：7.1 の `start-examination` の応答に `startedNow` と、始めた医師（`StaffId`・表示名）・時刻を足した。`startedNow = false` で始めた医師が自分でないとき、画面X に「既に架空 二郎 医師が 09:40 に診察を始めています」と出せる（13節の7）。始めた医師が `null`（確定で直に診察終了へ進んだ受付）のときは出さない |
 | 6 | 既に取り消された受付への取消の結果 | 画面R3 | 6.1「変えずに成功（同じ理由・同じ職員の二度押し）か 409」 | 受けた（14.5） |
-| 7 | 画面B の今の状態（5つの符号と、前回届かなかった印・拒否の分類・照会が要る印）を、台帳と一緒に | 画面B | 7.3 `GET …/billing-submissions` は台帳（送信と試行）を返す | 【直してほしい：7.3】応答に、2 と同じ今の状態と送信の ID（照会・送り直しのパスに使う）を入れる。画面が試行から状態を組み立て直すと、5.3 の決め方（試行の期限など）を画面に写すことになり、受付一覧と食い違いうるため |
+| 7 | 画面B の今の状態（5つの符号と、前回届かなかった印・拒否の分類・照会が要る印）を、台帳と一緒に | 画面B | 7.3 `GET …/billing-submissions` は台帳（送信と試行）を返す | 受けた（architect が反映）：7.3 に「連携の今の状態」（`state`）を定め、`GET …/billing-submissions` と送信・照会・送り直しの応答で返す。`status` などの4項目は受付一覧と同じ関数で作り、`submissionId`・`lastAttempt`（開始・終了の時刻、結果の分類、レセコンの符号）・`externalVisitRef`（受理の相手の識別子）・`serverNow` を足した。14.8 の「10:50 に開始」「符号 E99」「レセコンの受付：<相手の識別子>」「前回の結果：拒否（符号 E99）10:51」は `state` から出す |
 | 8 | 受付を作る：同じ日・同じ診療科の受付の受付時刻 | 画面R2 | 7.1 の 409 `same-day-encounter-exists`（受付ID・受付時刻） | 受けた |
 | 9 | 受付を作る：同一人物の疑いの相手の患者ID | 画面R2 | 帯2（`GetBannerAsync` の `ActiveIdentityLinks`）と、7.1 の 409 `identity-link-acknowledgement-required` | 受けた |
 | 10 | 確定の後の受付の状態 | 画面X | 7.2 `finalize` の応答（受付の状態） | 受けた |
@@ -1173,7 +1210,7 @@ APIの形の正本は 5〜7節（突き合わせた版：このPRの `a550205`�
 ### 14.12 共通の決まりの当てはめ（外れるところ）
 
 - 2節（配置）：画面X の操作の行（保存・確定）を、本体の下に留める。UI-2-5 の「入力欄の後ろ」に当たるが、4欄が伸びたときにも 1366×768 で見えるように留める。
-- 3節（患者の表示）：画面R2・R3・X・X2・B・B2 の見出しに、対象の患者を出した（UI-3-7）。受付一覧の行と操作の帯は UI-3-10 に合わせた（生年月日・同じ読みの印は 14.10 の1）。
+- 3節（患者の表示）：画面R2・R3・X・X2・B・B2 の見出しに、対象の患者を出した（UI-3-7）。受付一覧の行と操作の帯は UI-3-10 に合わせた（生年月日・同じ読みの印は 7.1。14.10 の1）。
 - 4節（状態）：受付の状態（5つ）と会計連携の状態は、ui-guidelines 4節の表（記録・指示・結果の状態）とは別の軸（進み具合と連携の結果）なので、4節の表には足さず、この節の表（14.3）を正本にする（14.14）。記録の「下書き」「確定」は4節の表のとおり。
 - 5節（確かめの重さ）：
 
