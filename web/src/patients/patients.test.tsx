@@ -47,6 +47,8 @@ type Options = {
   registerResponses?: (() => Response | Promise<Response>)[]
   /** 患者の詳細の GET を止める・差し替える（n はその患者の何回目の GET か）。Promise を返すと、それが解けるまで応答しない。 */
   holdGet?: (patientId: string, n: number) => Promise<Response | undefined> | undefined
+  /** 変更・訂正（demographics-versions）の POST を止める・差し替える。Promise を返すと、それが解けるまで応答しない。 */
+  holdWrite?: (patientId: string) => Promise<Response | undefined> | undefined
 }
 
 /** 外から解ける約束（応答を止めておき、好きなときに流す）。 */
@@ -145,6 +147,11 @@ function fakeServer(rows: Row[], options: Options = {}) {
       return r ? json(detail(r)) : json({}, 404)
     }
     if (m && m[2] === '/demographics-versions') {
+      const held = options.holdWrite?.(m[1])
+      if (held) {
+        const replaced = await held
+        if (replaced) return replaced
+      }
       return json({ patientId: m[1], demographicsVersion: { versionId: 'v-2', version: 2 }, sameKanaAndBirthDatePatientCount: null }, 201)
     }
     if (m && m[2] === '/identity-links') return json({ linkId: 'l-1' }, 201)
@@ -585,6 +592,52 @@ describe('患者の取り違え：遅れて届いた応答（コード・臨床�
     await screen.findByRole('heading', { name: /基本情報：架空　太朗/ })
 
     gate.resolve(undefined)
+    await flush()
+    expectJiroOpen()
+  })
+
+  // コードのレビュー（25e9dc4）の必須1：書き込み（POST）の応答を待つ間に別の患者を開き、その後に前の患者の reload が呼ばれる経路。
+  async function saveTaroAddressHeldThenOpenJiro(gate: { promise: Promise<Response | undefined> }) {
+    const calls = fakeServer([taro, other], { holdWrite: (id) => (id === 'p-1' ? gate.promise : undefined) })
+    renderWorkspace()
+    await searchById('12340')
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012340/ }), { key: 'Enter' })
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
+    fireEvent.click(screen.getByRole('button', { name: '住所・電話番号を変更する' }))
+    fireEvent.change(screen.getByLabelText('住所'), { target: { value: '架空県架空市7-7' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存する' }))
+    await flush()
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/patients/p-1/demographics-versions')).toBe(true)
+    // 応答が届く前に［患者を探す］へ移る。保存していない入力の確かめが出たら［入力を捨てて移る］。
+    nav(/患者を探す/)
+    const leave = screen.queryByRole('button', { name: '入力を捨てて移る' })
+    if (leave !== null) fireEvent.click(leave)
+    fireEvent.change(screen.getByLabelText('患者ID'), { target: { value: '12357' } })
+    fireEvent.click(screen.getByRole('button', { name: '探す' }))
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012357/ }), { key: 'Enter' })
+    await screen.findByRole('heading', { name: /基本情報：架空　太朗/ })
+    return calls
+  }
+
+  it('住所の変更の保存の応答が、別の患者を開いた後に届いても、帯2と画面Cは後から開いた患者のままで、前の患者を読みにも行かない', async () => {
+    const gate = deferred<Response | undefined>()
+    const calls = await saveTaroAddressHeldThenOpenJiro(gate)
+    const taroGets = () => calls.filter((c) => c.method === 'GET' && c.url.startsWith('/api/patients/p-1')).length
+    const before = taroGets()
+
+    gate.resolve(undefined)
+    await flush()
+    await flush()
+    expectJiroOpen()
+    expect(taroGets()).toBe(before)
+  })
+
+  it('保存が版の食い違い（409）で返り、その応答が別の患者を開いた後に届いても、後から開いた患者のまま', async () => {
+    const gate = deferred<Response | undefined>()
+    await saveTaroAddressHeldThenOpenJiro(gate)
+
+    gate.resolve(problem(409, 'version-conflict'))
+    await flush()
     await flush()
     expectJiroOpen()
   })

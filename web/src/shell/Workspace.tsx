@@ -33,7 +33,8 @@ type Props = {
 
 type View = 'home' | 'search' | 'register' | 'patient' | 'reviews' | 'links'
 
-type Opened = { ref: PatientRef; detail: PatientDetail }
+/** token：この患者をこの回に開いたことの印。開き直すたび・閉じるたびに変わる（読み直しの応答を、頼んだときの「開いた回」に当てるため）。 */
+type Opened = { ref: PatientRef; detail: PatientDetail; token: number }
 
 type Load = { kind: 'ok'; detail: PatientDetail } | { kind: 'reason' } | { kind: 'failed'; message: string }
 
@@ -71,6 +72,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const pendingOpen = useRef<number | null>(null)
   /** 読み直しの通し番号。同じ患者の読み直しが重なったときは、最後に頼んだものだけを当てる（古い内容で新しい内容を上書きしない）。 */
   const reloadSeq = useRef(0)
+  /**
+   * いま開いている患者の「開いた回」の印（Opened.token と同じ値。閉じたら新しい値にする）。
+   * 読み直しは、閉包の中の患者の印がこれと同じときだけ当てる。書き込みの応答を待つ間に別の患者を開いてから
+   * reload が呼ばれても、前の患者の読み直しを後から開いた患者に当てない（コードのレビューの必須：25e9dc4 の残り）。
+   */
+  const openedToken = useRef(0)
 
   const env = useMemo(() => ({ onUnauthorized, onForbidden: onForbidden ?? (() => undefined) }), [onUnauthorized, onForbidden])
 
@@ -113,6 +120,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const closePatient = useCallback(() => {
     generation.current++
     pendingOpen.current = null
+    openedToken.current++
     setOpening(null)
     setOpened(null)
     setBannerNotice(null)
@@ -157,10 +165,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           return false
         }
         generation.current++
+        const token = ++openedToken.current
         setOpenError(null)
         setOpened((previous) => {
           if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`患者を切り替えました：${result.detail.name}`)
-          return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail }
+          return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail, token }
         })
         setNotices(after?.notices ?? [])
         setCompare(after?.compare ?? false)
@@ -186,7 +195,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setOpening(null)
       if (r.kind === 'ok') {
         generation.current++
-        setOpened({ ref, detail: r.detail })
+        setOpened({ ref, detail: r.detail, token: ++openedToken.current })
       }
       else {
         setView('home')
@@ -197,7 +206,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   /** 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。 */
   const reload = useCallback(async () => {
-    if (opened === null) return
+    // 書き込みの応答の後に呼ばれたときは、呼んだ時点で既に別の患者を開いている（閉じている）ことがある。
+    // 閉包の患者の「開いた回」がいまと違えば、前の患者を読みにも行かず、何も当てない（呼んだ後の入れ替わりは下の世代で捨てる）。
+    if (opened === null || openedToken.current !== opened.token) return
     const mine = generation.current
     const seq = ++reloadSeq.current
     const r = await loadDetail(opened.ref.patientId, opened.ref.accessReason as AccessReason | null)
@@ -207,7 +218,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       if (r.detail.name !== opened.detail.name || r.detail.nameKana !== opened.detail.nameKana || r.detail.birthDate !== opened.detail.birthDate) {
         setBannerNotice(`基本情報を訂正しました：${r.detail.name}`)
       }
-      setOpened({ ref: opened.ref, detail: r.detail })
+      setOpened({ ref: opened.ref, detail: r.detail, token: opened.token })
     } else {
       // 読めなかったときは画面Cを出さない（前の内容も出さない）。
       closePatient()
