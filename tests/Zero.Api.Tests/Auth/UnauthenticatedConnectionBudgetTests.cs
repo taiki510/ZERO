@@ -47,7 +47,10 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         // - tx1 の終わり：tx1 の接続が空いた（idle になった）時刻（state_change）。正しい実装では、空いている間は照合の時間（1秒前後。
         //   負荷では延びるだけ）続くので、観測の間隔（数十 ms）に対して数十倍の余裕がある。
         // 確かめること：tx2 が tx1 と別のトランザクションで、tx1 の終わりから tx2 の開始までが照合の下限（500 ms）以上あり、
-        // その間に実行用の利用者のトランザクションが1つも開いていない。負荷は照合を長くするだけで、この間を縮めない。
+        // その間に実行用の利用者のトランザクションが長く（200 ms 以上）開いていない。負荷は照合を長くするだけで、この間を縮めない。
+        // 「長く」に限るのは、接続をプールから借り直すときに Npgsql が tx2 の直前に送る後始末（DISCARD ALL。それだけの短い
+        // トランザクションとして動く）を数えないため（#204 の 5b0a60e のレビュー）。照合を包むトランザクションは照合の間（500 ms 以上）
+        // ずっと開いているので、200 ms 以上たったところを観測で見られる。
         // 接続を持ったまま照合すると、tx1 が照合の後まで開いている（空いた観測がないか、間がほぼ0）か、照合の間に別の
         // トランザクションが開いているか、tx2 が tx1 のまま来るかのどれかになって落ちる。
         var (_, user) = await SetUpAsync();
@@ -69,15 +72,16 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         Assert.Equal(rightPassword ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, status);
         Assert.True(window.Tx1 is not null, "照合の前のトランザクション（tx1）が医療機関の表のロックで止まらなかった（試験の前提が崩れている）");
         Assert.True(window.Tx2 is not null, "照合の後のトランザクション（tx2）が利用者の行のロックで止まらなかった（試験の前提が崩れている）");
+        // 失敗の文には、見たことだけを書く（どの変更で落ちたかは、文からは決めつけない）。
         Assert.False(window.Tx2!.SameTransactionAs(window.Tx1!),
-            "照合の前のトランザクションを閉じないまま、照合の後の利用者の行のロックまで来た（照合の間も接続を持っている）");
+            "利用者の行のロックで止まったトランザクションが、医療機関の表のロックで止まったものと同じ（接続・開始時刻が同じ）だった（照合の間に接続を持っている疑い）");
         Assert.True(window.OpenedInBetween.Count == 0,
-            $"照合の前後のトランザクションの間に、別のトランザクションが {window.OpenedInBetween.Count} 件開いていた（照合の間に接続を持っている）");
+            $"医療機関の表のロックを放してから利用者の行のロックで止まるまでに、ほかのトランザクションが 200 ms 以上開いているのを {window.OpenedInBetween.Count} 件見た（照合の間に接続を持っている疑い）");
         Assert.True(window.Tx1End is not null,
-            "照合の前のトランザクションの接続が、照合の後のトランザクションまで一度も空かなかった（照合の間も tx1 を開いたまま）");
+            "医療機関の表のロックで止まったトランザクションの接続が空いているのを、利用者の行のロックで止まるまでに一度も見なかった（照合の前か間に接続を持っている疑い）");
         var gap = window.Tx2.XactStart - window.Tx1End!.Value;
         Assert.True(gap >= TimeSpan.FromMilliseconds(500),
-            $"照合の前のトランザクションの終わりから後のトランザクションの開始まで（DBの記録の時刻）が {gap.TotalMilliseconds:F0} ms しかない（照合の間も接続を持っている）");
+            $"照合の前のトランザクションの接続が空いた時刻から、照合の後のトランザクションの開始まで（DBの記録の時刻）が {gap.TotalMilliseconds:F0} ms しかなく、照合の下限 500 ms に足りない（照合の間に接続を持っている疑い）");
     }
 
     [Fact]
@@ -290,7 +294,11 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     // ---- 補助（このクラスの中だけ。#146 の試験と型を共有しない） ----
 
     /// <summary>実行用の利用者（zero_app_login）のDBの接続1本の、ある時点の様子（pg_stat_activity の1行）。</summary>
-    private sealed record AppBackend(int Pid, DateTime? XactStart, DateTime? StateChange, bool WaitingForLock);
+    /// <summary>
+    /// 実行用の利用者（zero_app_login）のDBの接続1本の、ある時点の様子（pg_stat_activity の1行）。<see cref="Age"/> はトランザクションの
+    /// 開始からその時点まで（DBの時計）。<see cref="Housekeeping"/> は、接続をプールから借り直したときの後始末（DISCARD ALL）を実行中。
+    /// </summary>
+    private sealed record AppBackend(int Pid, DateTime? XactStart, DateTime? StateChange, bool WaitingForLock, TimeSpan Age, bool Housekeeping);
 
     /// <summary>ロックで止めた、実行用の利用者のトランザクション（接続と、DBが記録した開始時刻）。</summary>
     private sealed record HeldTransaction(int Pid, DateTime XactStart)
@@ -300,7 +308,8 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
 
     /// <summary>
     /// 照合の前後のトランザクションの観測の結果。<see cref="Tx1End"/> は tx1 の接続が空いた時刻（DBの記録。空いた観測がなければ null）。
-    /// <see cref="OpenedInBetween"/> は、tx1 を放してから tx2 が止まるまでの間に開いているのを見た、tx1・tx2 以外のトランザクション。
+    /// <see cref="OpenedInBetween"/> は、tx1 を放してから tx2 が止まるまでの間に、開始から 200 ms 以上たって開いているのを見た、
+    /// tx1・tx2 以外のトランザクション（接続の後始末の DISCARD ALL は数えない）。
     /// </summary>
     private sealed record VerificationWindow(HeldTransaction? Tx1, DateTime? Tx1End, HeldTransaction? Tx2, IReadOnlyCollection<HeldTransaction> OpenedInBetween);
 
@@ -360,7 +369,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
                     if (backend.XactStart is not { } started) continue;
                     var transaction = new HeldTransaction(backend.Pid, started);
                     if (backend.WaitingForLock) tx2 = transaction;
-                    else if (!transaction.SameTransactionAs(tx1)) seen.Add(transaction);
+                    else if (!transaction.SameTransactionAs(tx1) && !backend.Housekeeping && backend.Age >= LongInBetween) seen.Add(transaction);
                 }
 
                 if (tx2 is null) await Task.Delay(5, Ct);
@@ -377,11 +386,16 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         return (status, new VerificationWindow(tx1, tx1End, tx2, seen));
     }
 
+    /// <summary>照合の前後の間に開いていたら数えるトランザクションの長さの下限。照合（500 ms 以上）より短く、後始末（数十 µs）より十分に長い。</summary>
+    private static readonly TimeSpan LongInBetween = TimeSpan.FromMilliseconds(200);
+
     private static async Task<IReadOnlyList<AppBackend>> AppBackendsAsync(NpgsqlConnection admin)
     {
         // 管理用の接続は自動コミットなので、文ごとに新しい pg_stat_activity を読む（トランザクションの中だと同じ写しを読み続ける）。
         const string Sql = """
-            SELECT pid, xact_start, state_change, coalesce(wait_event_type = 'Lock', false)
+            SELECT pid, xact_start, state_change, coalesce(wait_event_type = 'Lock', false),
+                   coalesce(extract(epoch FROM clock_timestamp() - xact_start), 0)::float8,
+                   state = 'active' AND upper(btrim(query)) = 'DISCARD ALL'
             FROM pg_stat_activity
             WHERE datname = current_database() AND usename = 'zero_app_login'
             """;
@@ -394,7 +408,9 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
                 reader.GetInt32(0),
                 reader.IsDBNull(1) ? null : reader.GetDateTime(1),
                 reader.IsDBNull(2) ? null : reader.GetDateTime(2),
-                reader.GetBoolean(3)));
+                reader.GetBoolean(3),
+                TimeSpan.FromSeconds(reader.GetDouble(4)),
+                !reader.IsDBNull(5) && reader.GetBoolean(5)));
         }
 
         return rows;
