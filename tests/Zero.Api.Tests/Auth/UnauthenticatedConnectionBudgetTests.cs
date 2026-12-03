@@ -36,16 +36,14 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     [Trait("Issue", "147-AC1")]
     public async Task AC1_the_password_is_verified_while_the_request_holds_no_open_transaction(bool rightPassword)
     {
-        // 保存の値を、照合に長くかかる回数のハッシュに差し替える。照合の間、実行用の利用者のトランザクションが
-        // 要求の所要時間の半分より長く開いていたら、接続を持ったまま照合している。
-        // 測り方：固定の時間（ms）の閾値は、ランナーの負荷で一時的に止まるだけで超えて不安定だった（#204）。
-        // CPU全体が遅くなる負荷では、トランザクションの開いた時間も要求の所要時間も伸びるので、「要求の所要時間に対する割合」で見る。
-        // 限界：トランザクションの開いている短い間だけに入る長い停止（スレッドプールの枯渇・GCなど。照合の時間を超えるもの）では、
-        // 割合が 0.5 を超えて落ちうる。落ちたときは、接続を持ったままの照合か、そうした停止かを、記録された ms の値で見分ける。
-        // 接続を持ったまま照合すると、トランザクションは要求の大半（照合の時間）開いたままになり、割合は1に近づく。
-        // 正しい実装では、開くのは照合の前後の短い間だけで、割合は小さい。
+        // 保存の値を、照合に1秒前後かかる回数のハッシュに差し替える。要求の間に、実行用の利用者のトランザクションが
+        // 1つも開いていない状態が、照合の下限（500 ms）以上続いたことを確かめる。
+        // 測り方：トランザクションが開いていた時間の長さで測ると、ランナーの負荷（他の試験の照合がCPUとスレッドプールを使う）で
+        // 「開いている短い間」が引き延ばされて、割合でも落ちた（#204）。そこで向きを逆にして、「開いていない間」の長さを見る。
+        // 正しい実装では、照合は接続の外で行うので、開いていない間は照合の時間以上ある。負荷は照合を長くするだけで、縮めない。
+        // 接続を持ったまま照合すると、照合の間ずっと開いているので、開いていない間はほぼなくなる。
         var (_, user) = await SetUpAsync();
-        await ReplaceStoredHashAsync(user, SlowHash(user.Password, iterations: 8_000_000));
+        await ReplaceStoredHashAsync(user, SlowHash(user.Password, iterations: 6_000_000));
         var browser = NewBrowser();
         await browser.VisitAsync();
 
@@ -55,14 +53,13 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
             using var response = await browser.LoginAsync(user, Clock.GetUtcNow(), password: rightPassword ? null : Wrong);
             return (response.StatusCode, Elapsed: DateTimeOffset.UtcNow - started);
         }, Ct);
-        var oldest = await OldestOpenTransactionWhileAsync(login);
+        var freeGap = await LongestTransactionFreeGapWhileAsync(login);
         var (status, elapsed) = await login;
 
         Assert.Equal(rightPassword ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, status);
         Assert.True(elapsed > TimeSpan.FromMilliseconds(500), $"照合が速すぎて、この試験は何も確かめていない（{elapsed.TotalMilliseconds:F0} ms）。回数を上げる");
-        var ratio = oldest.TotalMilliseconds / elapsed.TotalMilliseconds;
-        Assert.True(ratio < 0.5,
-            $"照合の間にトランザクションが {oldest.TotalMilliseconds:F0} ms 開いたままだった（要求 {elapsed.TotalMilliseconds:F0} ms の {ratio:P0}。DBの接続を持ったまま照合している）");
+        Assert.True(freeGap >= TimeSpan.FromMilliseconds(500),
+            $"トランザクションが開いていない状態が最長 {freeGap.TotalMilliseconds:F0} ms しか続かなかった（照合の間も接続を持っている。要求 {elapsed.TotalMilliseconds:F0} ms）");
     }
 
     [Fact]
@@ -273,6 +270,46 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     }
 
     // ---- 補助（このクラスの中だけ。#146 の試験と型を共有しない） ----
+
+    /// <summary>
+    /// 処理が終わるまで 1 ms おきに、実行用の利用者のトランザクションが1つも開いていないかを見て、
+    /// 「開いていない」が続いた最長の時間（連続した観測の最初と最後の時刻の差）を返す。
+    /// 数えるのは、前後を「開いている」観測にはさまれた間だけ（要求が始まる前の空き、終わったあとの空きを数えない）。
+    /// 前後の開いている観測は、照合の前（要求の始め）と後（セッションの作成）のトランザクション。
+    /// </summary>
+    private async Task<TimeSpan> LongestTransactionFreeGapWhileAsync(Task running)
+    {
+        const string Sql = """
+            SELECT count(*) FROM pg_stat_activity
+            WHERE datname = current_database() AND usename = 'zero_app_login' AND xact_start IS NOT NULL AND pid <> pg_backend_pid()
+            """;
+        await using var admin = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await admin.OpenAsync(Ct);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        TimeSpan? freeSince = null; // 「開いている」を見たあとの、最初の「開いていない」観測の時刻
+        var seenOpen = false;
+        var longest = TimeSpan.Zero;
+        while (!running.IsCompleted)
+        {
+            await using var command = new NpgsqlCommand(Sql, admin);
+            var open = (long)(await command.ExecuteScalarAsync(Ct))! > 0;
+            var now = clock.Elapsed;
+            if (open)
+            {
+                if (seenOpen && freeSince is { } since) longest = TimeSpan.FromTicks(Math.Max(longest.Ticks, (now - since).Ticks));
+                seenOpen = true;
+                freeSince = null;
+            }
+            else if (seenOpen)
+            {
+                freeSince ??= now;
+            }
+
+            await Task.Delay(1, Ct);
+        }
+
+        return longest;
+    }
 
     /// <summary>
     /// 処理が終わるまで 20 ms おきに、実行用の利用者が開いているトランザクションのうち一番古いものの年齢を測り、最大を返す。
