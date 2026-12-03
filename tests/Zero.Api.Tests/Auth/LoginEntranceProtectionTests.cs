@@ -443,6 +443,11 @@ public sealed class ForwardedHeaderTests : AuthTestBase
     [InlineData("TrustedNetworks:0", "10.0.0.0/8", "TrustedNetworks")]
     [InlineData("TrustedNetworks:0", "2001:db8::/32", "TrustedNetworks")]
     [InlineData("TrustedNetworks:0", "not-a-network", "TrustedNetworks")]
+    [InlineData("TrustedNetworks:0", "::ffff:0.0.0.0/96", "TrustedNetworks")] // IPv4 の全体を IPv6 の形で書いた範囲（#183）
+    [InlineData("TrustedNetworks:0", "::ffff:10.0.0.0/104", "TrustedNetworks")] // 10.0.0.0/8 に当たる
+    [InlineData("TrustedNetworks:0", "::ffff:192.0.2.0/120", "TrustedNetworks")] // 狭くても IPv4 は IPv4 の形で書かせる
+    [InlineData("TrustedNetworks:0", "::/80", "TrustedNetworks")] // /48 より狭いが、IPv4 を写した範囲を丸ごと含む
+    [InlineData("TrustedNetworks:0", "::ffff:0:0/96", "TrustedNetworks")]
     [InlineData("TrustedProxies:0", "not-an-address", "TrustedProxies")]
     [InlineData("ForwardLimit", "0", "ForwardLimit")]
     [InlineData("ForwardLimit", "4", "ForwardLimit")]
@@ -455,6 +460,46 @@ public sealed class ForwardedHeaderTests : AuthTestBase
 
         Assert.Contains("Zero:ReverseProxy:" + named, error.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(value, error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// IPv4 を IPv6 の形で書いた範囲は、/48 の確かめを抜けて IPv4 の利用者全員を中継機として信用させうるので、広さによらず起動を止める
+    /// （#183。PR #181 のコードレビュー推奨1）。止めた理由が「広すぎる」ではなくこの条件であることまで照らす（lessons.md：当たった条件まで照らす）。
+    /// </summary>
+    [Theory]
+    [InlineData("::ffff:0.0.0.0/96")]
+    [InlineData("::ffff:10.0.0.0/104")]
+    [InlineData("::ffff:192.0.2.0/120")]
+    [InlineData("::ffff:192.0.2.1/128")]
+    [InlineData("::/80")]
+    [InlineData("::/48")]
+    [Trait("Req", "REQ-ACCESS-146-1")]
+    [Trait("Issue", "183-AC1")]
+    public void Issue183_1_ranges_written_as_ipv4_mapped_ipv6_stop_the_start(string value)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Zero:ReverseProxy:TrustedNetworks:0"] = value }).Build();
+
+        var error = Assert.Throws<InvalidOperationException>(() => ReverseProxy.Read(configuration));
+
+        Assert.Contains("Zero:ReverseProxy:TrustedNetworks", error.Message, StringComparison.Ordinal);
+        Assert.Contains("IPv4 を写した IPv6 の範囲", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(value, error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("192.0.2.0/24")]
+    [InlineData("2001:db8:1::/48")]
+    [InlineData("2001:db8::/64")]
+    [InlineData("::1/128")]
+    [Trait("Req", "REQ-ACCESS-146-1")]
+    [Trait("Issue", "183-AC1")]
+    public void Issue183_1_ranges_that_do_not_touch_ipv4_mapped_addresses_are_still_accepted(string value)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Zero:ReverseProxy:TrustedNetworks:0"] = value }).Build();
+
+        var proxy = ReverseProxy.Read(configuration);
+
+        Assert.Single(proxy.Networks);
     }
 
     [Fact]

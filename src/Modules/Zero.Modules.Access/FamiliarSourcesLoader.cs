@@ -102,6 +102,7 @@ internal sealed partial class FamiliarSourcesLoader(
 
             var since = clock.GetUtcNow() - LoginProtection.FamiliarFor;
             var loaded = 0;
+            var skipped = 0;
             foreach (var (tenantId, code) in tenants)
             {
                 await using var scope = scopes.CreateAsyncScope();
@@ -114,9 +115,15 @@ internal sealed partial class FamiliarSourcesLoader(
                     await using var reader = await command.ExecuteReaderAsync(cancellationToken);
                     while (await reader.ReadAsync(cancellationToken))
                     {
-                        var key = LoginKey.Of(code, LoginId.Parse(reader.GetString(0)));
-                        familiar.Remember(key, SourceKey.FromStored(reader.GetFieldValue<System.Net.IPNetwork>(1)), reader.GetFieldValue<DateTimeOffset>(2));
-                        loaded++;
+                        if (TryRead(reader, code, out var key, out var source, out var at))
+                        {
+                            familiar.Remember(key, source, at);
+                            loaded++;
+                        }
+                        else
+                        {
+                            skipped++;
+                        }
                     }
                 }
 
@@ -124,6 +131,11 @@ internal sealed partial class FamiliarSourcesLoader(
             }
 
             LogLoaded(logger, tenants.Count, loaded);
+            if (skipped > 0)
+            {
+                LogRowsSkipped(logger, skipped);
+            }
+
             return true;
         }
         catch (Exception ex) when (ex is NpgsqlException or TimeoutException or InvalidOperationException)
@@ -132,6 +144,37 @@ internal sealed partial class FamiliarSourcesLoader(
             return false;
         }
     }
+
+    /// <summary>
+    /// 1行を読む。読めない行（ログインIDや接続元の鍵の形が合わない。DB の CHECK 制約があるので通常は起こらない）は飛ばし、
+    /// 起動を止めない（#183。PR #181 のセキュリティレビュー推奨3）。1行の読み違いで全員の記憶を作れなくなるより、その行だけ欠ける方がよい
+    /// （欠けた分は、本人が次に成功したときか、管理者のロック解除で入れ直される。authentication.md 12.4節）。
+    /// </summary>
+    private static bool TryRead(NpgsqlDataReader reader, TenantCode code, out LoginKey key, out SourceKey source, out DateTimeOffset at)
+    {
+        key = default;
+        source = default;
+        at = default;
+        try
+        {
+            if (reader.IsDBNull(0) || reader.IsDBNull(1) || reader.IsDBNull(2) || !LoginId.TryParse(reader.GetString(0), out var loginId))
+            {
+                return false;
+            }
+
+            key = LoginKey.Of(code, loginId);
+            source = SourceKey.FromStored(reader.GetFieldValue<System.Net.IPNetwork>(1));
+            at = reader.GetFieldValue<DateTimeOffset>(2);
+            return true;
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidCastException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    [LoggerMessage(EventId = 8323, Level = LogLevel.Warning, Message = "なじみの接続元の記憶を作り直すとき、読めない行を {Count} 件飛ばしました（ログインIDか接続元の形が合いません）。起動は続けます。")]
+    private static partial void LogRowsSkipped(ILogger logger, int count);
 
     [LoggerMessage(EventId = 8321, Level = LogLevel.Information, Message = "なじみの接続元の記憶を DB から作り直しました（医療機関 {Tenants} 件、{Entries} 件）。")]
     private static partial void LogLoaded(ILogger logger, int tenants, int entries);

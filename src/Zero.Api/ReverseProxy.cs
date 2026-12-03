@@ -13,7 +13,8 @@ namespace Zero.Api;
 /// <item>どちらも空（既定）なら、ヘッダーを読まない（ForwardedHeadersMiddleware を登録しない）。設定があっても、ASP.NET Core の既定の
 /// 「ループバックを信用する」は消して、設定の一覧だけにする。</item>
 /// <item>読む段数は <c>ForwardLimit</c>（既定1、1〜3）。右端からその段数だけを使う。</item>
-/// <item>読めない値、IPv4 で /16 より広い範囲・IPv6 で /48 より広い範囲、範囲外の段数は、起動を止める（エラーの文には設定の名前だけを出す）。</item>
+/// <item>読めない値、IPv4 で /16 より広い範囲・IPv6 で /48 より広い範囲、IPv4 を写した IPv6 の範囲（<c>::ffff:0:0/96</c>）に重なる範囲、
+/// 範囲外の段数は、起動を止める（エラーの文には設定の名前だけを出す）。</item>
 /// <item>信用しない相手から <c>X-Forwarded-For</c> が届いた件数と、信用する中継機から届いたのに読めない件数を、1分に1回まで警告のログに出す
 /// （アドレス・ヘッダーの値は出さない）。中継機の設定の忘れに運用者が気づけるように、設定がなくても数える。</item>
 /// </list>
@@ -59,6 +60,11 @@ internal sealed partial class ReverseProxy
             if (!IPNetwork.TryParse(text, out var network))
             {
                 throw Invalid("TrustedNetworks", "範囲として読めない値があります（192.0.2.0/24 の形）");
+            }
+
+            if (OverlapsIPv4Mapped(network))
+            {
+                throw Invalid("TrustedNetworks", "IPv4 を写した IPv6 の範囲（::ffff: で始まる形）に重なる範囲は指定できません。IPv4 の範囲は 192.0.2.0/24 の形で書いてください");
             }
 
             var tooWide = network.BaseAddress.AddressFamily == AddressFamily.InterNetwork ? network.PrefixLength < 16 : network.PrefixLength < 48;
@@ -116,6 +122,42 @@ internal sealed partial class ReverseProxy
         }
 
         return options;
+    }
+
+    /// <summary>
+    /// IPv4 を写した IPv6 の範囲（<c>::ffff:0:0/96</c>）に重なるか（#183）。Kestrel が IPv6 の両対応で待ち受けると、IPv4 の接続元は
+    /// <c>::ffff:a.b.c.d</c> で届き、ForwardedHeadersMiddleware はこの形のまま範囲に含まれるかも見る。そのため <c>::ffff:0.0.0.0/96</c>
+    /// （IPv4 の全体）や <c>::/80</c>（それを丸ごと含む）は、IPv6 の /48 の確かめを抜けて、すべての IPv4 の利用者を中継機として信用させる。
+    /// 狭い範囲（<c>::ffff:192.0.2.0/120</c>）も、<see cref="IsTrusted"/> は IPv4 に戻してから照らすのでミドルウェアと判定が食い違う。
+    /// どの広さでも受け付けず、IPv4 の形で書かせる（IPv4 の形なら /16 の確かめが効く）。
+    /// </summary>
+    /// <remarks>
+    /// 2つの範囲が重なるのは、短い方の接頭辞の長さまでのビットが一致するとき。<see cref="IPNetwork.Contains"/> は IPv4 を写したアドレスを
+    /// 特別に扱いうるので使わず、アドレスのバイトで比べる。
+    /// </remarks>
+    private static bool OverlapsIPv4Mapped(IPNetwork network)
+    {
+        if (network.BaseAddress.AddressFamily != AddressFamily.InterNetworkV6)
+        {
+            return false;
+        }
+
+        const int MappedPrefixLength = 96;
+        Span<byte> mapped = stackalloc byte[16];
+        mapped[10] = 0xff;
+        mapped[11] = 0xff;
+        var bytes = network.BaseAddress.GetAddressBytes();
+        var bits = Math.Min(network.PrefixLength, MappedPrefixLength);
+        for (var i = 0; i < bits; i++)
+        {
+            var mask = (byte)(0x80 >> (i % 8));
+            if ((bytes[i / 8] & mask) != (mapped[i / 8] & mask))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static IEnumerable<string> Values(IConfigurationSection section)

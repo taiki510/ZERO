@@ -1,5 +1,6 @@
 using Npgsql;
 using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
 
 namespace Zero.Modules.Access;
 
@@ -41,12 +42,15 @@ internal sealed record AuthPolicy(int LockoutFailureCount, TimeSpan LockoutDurat
     /// <remarks>
     /// EF ではなく SQL で読む。ログインの入口では、医療機関がない（いまの医療機関が未設定の）場合も同じ文を送って0行を受け取る必要があり
     /// （authentication.md 12.7節の2）、EF の医療機関の共通フィルタは未設定で例外にするため。行は行単位のセキュリティで、いまの医療機関の
-    /// 1行（主キーは医療機関ID）か0行になる。
+    /// 1行（主キーは医療機関ID）か0行になる。行単位のセキュリティに加えて、アプリの側でも医療機関の条件を入れる（tenant-isolation.md 2節の併用。
+    /// #183）。<paramref name="tenant"/> が null（医療機関が分からないログイン）のときは、どの医療機関にも当たらない値（空の GUID。
+    /// <see cref="TenantId"/> は空の GUID を受け付けない）で同じ文を送り、0行を受け取る（文の並びは変えない）。
     /// </remarks>
-    public static async Task<AuthPolicy> ReadAsync(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    public static async Task<AuthPolicy> ReadAsync(IUnitOfWork unitOfWork, TenantId? tenant, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(unitOfWork);
         await using var command = new NpgsqlCommand(ReadSql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("tenant", tenant?.Value ?? Guid.Empty);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
@@ -60,7 +64,7 @@ internal sealed record AuthPolicy(int LockoutFailureCount, TimeSpan LockoutDurat
             TimeSpan.FromMinutes(Pick(Column(2), IdleLockAfterMinutesRange, (int)Default.IdleLockAfter.TotalMinutes)));
     }
 
-    private const string ReadSql = "SELECT lockout_failure_count, lockout_duration_minutes, idle_lock_after_minutes FROM access.auth_setting";
+    private const string ReadSql = "SELECT lockout_failure_count, lockout_duration_minutes, idle_lock_after_minutes FROM access.auth_setting WHERE tenant_id = @tenant";
 
     private static int Pick(int? stored, (int Min, int Max) range, int @default) =>
         stored is { } value && value >= range.Min && value <= range.Max ? value : @default;

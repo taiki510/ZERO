@@ -45,7 +45,9 @@ internal sealed partial class AuthService(
     private const string LockUserSql = "SELECT 1 FROM access.user_account WHERE id = @id FOR UPDATE";
 
     // ログインの手順の読み取り（12.7節の2。3つの失敗で同じ文を送る）。どれも行単位のセキュリティの下で、いまの医療機関の行だけを見る。
-    private const string FindLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE login_id = @login";
+    // ログインIDで利用者を引く照会は、医療機関を取り違えると別の医療機関の利用者として照合が進むので、アプリの側でも医療機関の条件を入れる
+    // （tenant-isolation.md 2節の併用。#183）。医療機関が分からないときは NoTenant を渡し、同じ文で0行を受け取る。
+    private const string FindLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE tenant_id = @tenant AND login_id = @login";
     private const string LockLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE id = @id FOR UPDATE";
     private const string LockSourceRowSql = "SELECT consecutive_failures, locked_until, last_failure_at, last_success_at FROM access.login_source_state WHERE user_id = @user AND source = @source FOR UPDATE";
     private const string InsertSourceRowSql = "INSERT INTO access.login_source_state (tenant_id, user_id, source) VALUES (@tenant, @user, @source) ON CONFLICT DO NOTHING";
@@ -62,6 +64,9 @@ internal sealed partial class AuthService(
 
     /// <summary>利用者がいないときに、同じ文を送るための存在しないID（0行になる）。</summary>
     private static readonly UserId MissingUser = new(Guid.Parse("00000000-0000-4000-8000-000000000146"));
+
+    /// <summary>医療機関が分からないときに、医療機関の条件に渡す値（<see cref="TenantId"/> は空の GUID を受け付けないので、どの医療機関にも当たらない）。</summary>
+    private static readonly Guid NoTenant = Guid.Empty;
 
     // ---- セッションの検証（要求ごと。認証の後のミドルウェアが、別の範囲で呼ぶ） ----
 
@@ -82,7 +87,7 @@ internal sealed partial class AuthService(
         }
 
         var now = clock.GetUtcNow();
-        var policy = await AuthPolicy.ReadAsync(unitOfWork, cancellationToken);
+        var policy = await AuthPolicy.ReadAsync(unitOfWork, tenantContext.Current, cancellationToken);
         string? endReason = null;
         if (!await tenantDirectory.IsActiveAsync(tenant, cancellationToken))
         {
@@ -214,7 +219,7 @@ internal sealed partial class AuthService(
         }
 
         // 共通の並びの残り：設定の読み出し、接続元の行のロック（12.7節の2）。ここまでは3つの失敗で同じ文の並び。
-        var policy = await AuthPolicy.ReadAsync(unitOfWork, cancellationToken);
+        var policy = await AuthPolicy.ReadAsync(unitOfWork, tenantContext.Current, cancellationToken);
         var row = await LockSourceRowAsync(candidate?.Id ?? MissingUser, source, cancellationToken);
         var now = clock.GetUtcNow();
 
@@ -379,7 +384,7 @@ internal sealed partial class AuthService(
         {
             Record("password.change_failed", now, clientAddress, subject: user.Id);
             Audit(AuditAction.PasswordChangeFailed, user.Id, AuditOutcome.Failed);
-            RegisterSourceFailure(user, row, await AuthPolicy.ReadAsync(unitOfWork, cancellationToken), now, clientAddress, AuditAction.PasswordChangeLockout);
+            RegisterSourceFailure(user, row, await AuthPolicy.ReadAsync(unitOfWork, tenantContext.Current, cancellationToken), now, clientAddress, AuditAction.PasswordChangeLockout);
             await WriteSourceRowAsync(row, cancellationToken);
             await SaveAndCommitAsync(cancellationToken);
             return (ChangePasswordResult.CurrentPasswordNotConfirmed, null);
@@ -739,15 +744,20 @@ internal sealed partial class AuthService(
 
     /// <summary>tx1：ログインIDで利用者を引く（いまの医療機関の行だけ。未設定なら0行）。</summary>
     private Task<LoginCandidate?> FindLoginCandidateAsync(LoginId loginId, CancellationToken cancellationToken) =>
-        ReadCandidateAsync(FindLoginCandidateSql, "login", loginId.Value, cancellationToken);
+        ReadCandidateAsync(FindLoginCandidateSql, "login", loginId.Value, cancellationToken, tenantContext.Current?.Value ?? NoTenant);
 
     /// <summary>tx2：利用者の行をロックして読む（いなければ0行）。</summary>
     private Task<LoginCandidate?> LockLoginCandidateAsync(UserId id, CancellationToken cancellationToken) =>
         ReadCandidateAsync(LockLoginCandidateSql, "id", id.Value, cancellationToken);
 
-    private async Task<LoginCandidate?> ReadCandidateAsync(string sql, string parameter, object value, CancellationToken cancellationToken)
+    private async Task<LoginCandidate?> ReadCandidateAsync(string sql, string parameter, object value, CancellationToken cancellationToken, Guid? tenant = null)
     {
         await using var command = Command(sql);
+        if (tenant is { } tenantValue)
+        {
+            command.Parameters.AddWithValue("tenant", tenantValue);
+        }
+
         command.Parameters.AddWithValue(parameter, value);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
