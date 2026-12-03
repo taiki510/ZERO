@@ -4,6 +4,7 @@
 // 架空の患者だけを使う。
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { PatientId } from '../patients/patientId'
 import { PatientBanner } from './PatientBanner'
 
 afterEach(cleanup)
@@ -46,7 +47,7 @@ describe('REQ-204-1：識別情報が常に出ている', () => {
 
   it('REQ-204-1：患者の内部のID（uuid）は帯2に出さない。画面に出すのは患者ID（患者番号）だけ', () => {
     const internal = '0b6f2f3e-6c36-4f0e-9a8e-3d0f8f4f0a11'
-    render(<PatientBanner patient={{ ...patient, linkedPatients: [{ patientId: internal, patientNumber: '12357' }] }} />)
+    render(<PatientBanner patient={{ ...patient, linkedPatients: [{ patientId: internal as PatientId, patientNumber: '12357' }] }} />)
 
     expect(region().textContent).not.toContain(internal)
   })
@@ -97,7 +98,7 @@ describe('NFR-027-1：患者を取り違えやすい状態を作らない', () =
   })
 
   it('REQ-209-2・UI-3-1：同一人物の疑いの相手は患者IDだけを出し、相手の氏名は出さない（2人分の氏名が並ばない）', () => {
-    render(<PatientBanner patient={{ ...patient, linkedPatients: [{ patientId: 'p-2', patientNumber: '12357' }] }} />)
+    render(<PatientBanner patient={{ ...patient, linkedPatients: [{ patientId: 'p-2' as PatientId, patientNumber: '12357' }] }} />)
 
     expect(region().textContent).toContain('0012357')
     expect(region().textContent?.match(/試験/g)).toHaveLength(1)

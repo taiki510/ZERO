@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PermissionProvider } from '../auth/Can'
 import { UnauthorizedError, type Session } from '../auth/session'
-import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type AccessReason, type Candidate, type IdentityRow, type PatientDetail, type Registered } from '../patients/api'
+import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type AccessReason, type Candidate, type IdentityRow, type PatientDetail, type PatientId, type Registered } from '../patients/api'
 import { digitsOnly, formatBirth, formatPatientNumber, orNone, sameText } from '../patients/format'
 import { LinksScreen, ReviewsScreen } from '../patients/ListScreens'
 import { PatientScreen } from '../patients/PatientScreen'
@@ -93,7 +93,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   }, [bannerNotice])
 
   const loadDetail = useCallback(
-    async (patientId: string, reason: AccessReason | null): Promise<Load> => {
+    async (patientId: PatientId, reason: AccessReason | null): Promise<Load> => {
       try {
         const r = await getPatient(patientId, reason)
         if (r.ok) return { kind: 'ok', detail: r.value }
@@ -128,7 +128,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
   const openPatient = useCallback(
-    async (patientId: string, identity: string, after?: { notices?: readonly ReactNode[]; compare?: boolean }): Promise<boolean> => {
+    async (patientId: PatientId, identity: string, after?: { notices?: readonly ReactNode[]; compare?: boolean }): Promise<boolean> => {
       const mine = ++generation.current
       pendingOpen.current = mine
       setOpenError(null)
@@ -241,9 +241,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     loadCount()
   }, [view, loadCount])
 
-  /** 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめが要らなければすぐ進む。 */
+  /**
+   * 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめが要らなければすぐ進む。
+   * target：別の患者を開こうとしているときの、開く患者の呼び方（「○○さん」）。知らせに閉じる患者と開く患者の両方を書く（UI-3-8）。
+   */
   const guard = useCallback(
-    (proceed: () => void) => {
+    (proceed: () => void, target?: string) => {
       if (reg !== null && reg.phase === 'unknown') {
         const { body } = validateForm(reg.form)
         setLeavePrompt({
@@ -272,7 +275,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       if (patientDirty && opened !== null) {
         setLeavePrompt({
-          message: `保存していない入力があります。${opened.detail.name}さんの画面を閉じて移りますか。`,
+          message:
+            target === undefined
+              ? `保存していない入力があります。${opened.detail.name}さんの画面を閉じて移りますか。`
+              : `保存していない入力があります。${opened.detail.name}さんの画面を閉じて${target}を開きますか。`,
           proceed: () => {
             setPatientDirty(false)
             proceed()
@@ -304,14 +310,24 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     [guard, closePatient],
   )
 
+  /**
+   * 一覧・帯2・画面Cの印から別の患者を開く。name は開く患者の氏名（分からなければ null）。
+   * 保存していない入力があれば、切り替える前に、閉じる患者と開く患者の両方を氏名で知らせる（UI-3-8）。
+   */
   const openFromList = useCallback(
-    (patientId: string, identity: string) => {
-      guard(() => void openPatient(patientId, identity))
+    (patientId: PatientId, identity: string, name: string | null) => {
+      guard(() => void openPatient(patientId, identity), name !== null ? `${name}さん` : identity)
     },
     [guard, openPatient],
   )
 
-  const openRow = (row: IdentityRow) => openFromList(row.patientId, identityText(row))
+  const openRow = (row: IdentityRow) => openFromList(row.patientId, identityText(row), row.name)
+
+  /** 帯2の「同一人物の疑い」から開く。帯2には相手の氏名を出さないが、開く前の知らせには、印の相手の氏名を書く（UI-3-8）。 */
+  const openLinked = (patientId: PatientId, patientNumber: string) => {
+    const other = opened?.detail.identityLinks.find((l) => l.otherPatient?.patientId === patientId)?.otherPatient ?? null
+    openFromList(patientId, `患者ID ${formatPatientNumber(patientNumber)}`, other?.name ?? null)
+  }
 
   // F2：患者を探す画面を開き、患者IDの欄にフォーカスを置く（7.3節）。ダイアログが開いているときは働かない。
   useEffect(() => {
@@ -414,7 +430,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             registering={view === 'register' && reg !== null}
             loading={opened === null && opening !== null}
             notice={bannerNotice}
-            onOpenLinked={(id, number) => openFromList(id, `患者ID ${formatPatientNumber(number)}`)}
+            onOpenLinked={openLinked}
             onShowLinks={() => document.getElementById('links-title')?.scrollIntoView()}
           />
         </header>

@@ -42,9 +42,13 @@ dd {
   background: #f4f4f4;
 }
 
+/* 開いていないとき・読み込み中の文の行を、開いているときの識別情報の行（氏名は 1.3rem）と同じくらいの高さにする（UI-3-3）。 */
 .patient-banner-empty {
   margin: 0;
   font-weight: 600;
+  min-height: 1.95rem;
+  display: flex;
+  align-items: center;
 }
 
 .patient-banner-fields {
@@ -139,6 +143,11 @@ button {
 
 .patient-banner-notice {
   margin-left: 1rem;
+}
+
+/* 印の行に段落の既定の余白を付けない（帯2の高さを、開いていないときと大きく変えない。UI-3-3）。 */
+.patient-banner-marks {
+  margin: 0;
 }
 
 .patient-banner-changed {

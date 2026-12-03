@@ -1,15 +1,16 @@
 // 開いている患者を示す領域（帯2。REQ-204 の表示の場所、#93）。
 // すべての業務画面の決まった位置に置き、患者を開いていないときも領域そのものは消さない（UI-3-3）。
 // #87 では、識別情報5つ（UI-3-1）と同一人物の疑いの印（REQ-209 の2。相手の氏名は出さない）、
-// 新しい患者を登録している間の表示（docs/specs/patients-ui.md 3節）を出す。切り替えの知らせ・アレルギーの印などは #88。
+// 新しい患者を登録している間の表示（docs/specs/patients-ui.md 3節）を出す。#88 で、患者IDの専用の型（PatientId）、開いていないときの文（UI-3-3）を足した。アレルギーの印は #89。
 import { formatBirth, formatPatientNumber, sexLabels, type Sex } from '../patients/format'
+import type { PatientId } from '../patients/patientId'
 
-export type { Sex }
+export type { Sex, PatientId }
 
 /** 業務画面で開いている患者（タブごとに持つ。サーバーのセッションには持たない）。 */
 export type PatientRef = {
   /** 内部の患者ID（uuid）。画面には出さない。 */
-  readonly patientId: string
+  readonly patientId: PatientId
   /** 開くときに選んだ理由（選ばせる設定のときだけ）。読み直すときに同じ理由を渡す。 */
   readonly accessReason: string | null
 }
@@ -26,7 +27,7 @@ export type OpenPatient = {
   readonly sex: Sex
   readonly hasSameKana?: boolean
   /** 同一人物の疑いの相手（患者IDだけ。氏名は出さない）。 */
-  readonly linkedPatients?: readonly { readonly patientId: string; readonly patientNumber: string }[]
+  readonly linkedPatients?: readonly { readonly patientId: PatientId; readonly patientNumber: string }[]
 }
 
 type Props = {
@@ -37,7 +38,7 @@ type Props = {
   loading?: boolean
   /** 帯2の変化の知らせ（読み上げにも届ける。UI-3-6）。 */
   notice?: string | null
-  onOpenLinked?: (patientId: string, patientNumber: string) => void
+  onOpenLinked?: (patientId: PatientId, patientNumber: string) => void
   onShowLinks?: () => void
 }
 
@@ -50,7 +51,7 @@ export function PatientBanner({ patient, registering, loading, notice, onOpenLin
       ) : loading ? (
         <p className="patient-banner-empty">患者を読み込んでいます…</p>
       ) : patient === null ? (
-        <p className="patient-banner-empty">患者を開いていない</p>
+        <p className="patient-banner-empty">患者を開いていません</p>
       ) : (
         <>
           <dl className="patient-banner-fields">

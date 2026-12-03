@@ -222,8 +222,11 @@ describe('REQ-204-3：患者を開き替えたとき、前の患者の画面の�
     expect(dialog.textContent).toContain('試験　太郎')
     expect(dialog.textContent).toContain('試験　次郎')
     // 答えるまでは、まだ切り替わらない。
+    // （#88 の実装で直した：この試験では太郎に次郎への「同一人物の疑い：患者ID 0012357」の印があり、帯2に 0012357 が
+    // 正しく出ている（REQ-209-2）ので、患者IDの有無では切り替わりを見分けられない。帯2に出ない次郎の氏名で見る）
     expect(banner().textContent).toContain('0012340')
-    expect(banner().textContent).not.toContain('0012357')
+    expect(banner().textContent).toContain('試験　太郎')
+    expect(banner().textContent).not.toContain('試験　次郎')
   })
 
   it('REQ-204-3：切り替える前の知らせで「この画面に残る」を選ぶと、元の患者と入力がそのまま残る。既定のフォーカスも「この画面に残る」', async () => {

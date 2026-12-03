@@ -3,6 +3,9 @@
 // 対象の患者は、いつもパスの患者ID（内部の uuid）で指す（サーバーのセッションに「開いている患者」を持たない。patients-ui.md 2.2節）。
 import { requestToken, UnauthorizedError, UnexpectedResponseError } from '../auth/session'
 import { isSex, type Sex } from './format'
+import { parsePatientId, type PatientId } from './patientId'
+
+export type { PatientId }
 
 export const problemPrefix = 'urn:zero:problem:'
 
@@ -76,7 +79,7 @@ export type StaffRef = { readonly staffId: string; readonly displayName: string 
 
 /** 検索の結果・候補・一覧に出る患者の識別情報（5.3節）。 */
 export type IdentityRow = {
-  readonly patientId: string
+  readonly patientId: PatientId
   readonly patientNumber: string
   readonly name: string
   readonly nameKana: string
@@ -90,6 +93,12 @@ export type IdentityRow = {
 function str(value: unknown, what: string): string {
   if (typeof value !== 'string') throw new UnexpectedResponseError(`${what} の形が違います`)
   return value
+}
+
+function pid(value: unknown): PatientId {
+  const id = parsePatientId(value)
+  if (id === null) throw new UnexpectedResponseError('患者IDの形が違います')
+  return id
 }
 
 function optStr(value: unknown): string | null {
@@ -120,7 +129,7 @@ export function parseIdentityRow(value: unknown): IdentityRow {
   const r = rec(value)
   if (typeof r.age !== 'number') throw new UnexpectedResponseError('年齢の形が違います')
   return {
-    patientId: str(r.patientId, '患者ID'),
+    patientId: pid(r.patientId),
     patientNumber: str(r.patientNumber, '患者番号'),
     name: str(r.name, '氏名'),
     nameKana: str(r.nameKana, 'カナ'),
@@ -156,7 +165,7 @@ function parseDemographics(r: Record<string, unknown>): Demographics {
 }
 
 export type LinkedPatient = {
-  readonly patientId: string
+  readonly patientId: PatientId
   readonly patientNumber: string
   readonly name: string
   readonly nameKana: string
@@ -183,7 +192,7 @@ function parseLink(value: unknown): IdentityLink {
       o === null
         ? null
         : {
-            patientId: str(o.patientId, '患者ID'),
+            patientId: pid(o.patientId),
             patientNumber: str(o.patientNumber, '患者番号'),
             name: str(o.name, '氏名'),
             nameKana: str(o.nameKana, 'カナ'),
@@ -211,7 +220,7 @@ export type Version = Demographics & {
   readonly recordedAt: string
   readonly recordedBy: StaffRef
   readonly reviewAcknowledgement: { readonly acknowledgedAt: string; readonly acknowledgedBy: StaffRef } | null
-  readonly duplicateCheck: { readonly result: string; readonly dismissedCandidates: readonly { patientId: string; patientNumber: string }[] } | null
+  readonly duplicateCheck: { readonly result: string; readonly dismissedCandidates: readonly { patientId: PatientId; patientNumber: string }[] } | null
 }
 
 function changeKind(value: unknown): ChangeKind {
@@ -241,7 +250,7 @@ function parseVersion(value: unknown): Version {
             result: str(dup.result, '重複の確かめ'),
             dismissedCandidates: list(dup.dismissedCandidates).map((d) => {
               const x = rec(d)
-              return { patientId: str(x.patientId, '患者ID'), patientNumber: str(x.patientNumber, '患者番号') }
+              return { patientId: pid(x.patientId), patientNumber: str(x.patientNumber, '患者番号') }
             }),
           },
   }
@@ -249,7 +258,7 @@ function parseVersion(value: unknown): Version {
 
 /** 患者の詳細（5.4節。include=versions,identityLinkHistory）。 */
 export type PatientDetail = Demographics & {
-  readonly patientId: string
+  readonly patientId: PatientId
   readonly patientNumber: string
   readonly age: number
   readonly currentVersionId: string
@@ -268,7 +277,7 @@ export function parseDetail(value: unknown): PatientDetail {
   if (typeof r.age !== 'number') throw new UnexpectedResponseError('年齢の形が違います')
   return {
     ...parseDemographics(r),
-    patientId: str(r.patientId, '患者ID'),
+    patientId: pid(r.patientId),
     patientNumber: str(r.patientNumber, '患者番号'),
     age: r.age,
     currentVersionId: str(current.versionId, '版の識別子'),
@@ -286,7 +295,7 @@ export function parseDetail(value: unknown): PatientDetail {
 
 export type AccessReason = 'emergency_contact' | 'result_followup' | 'document_preparation' | 'visit_preparation' | 'other'
 
-export function getPatient(patientId: string, accessReason: AccessReason | null): Promise<ApiResult<PatientDetail>> {
+export function getPatient(patientId: PatientId, accessReason: AccessReason | null): Promise<ApiResult<PatientDetail>> {
   const params = new URLSearchParams({ include: 'versions,identityLinkHistory' })
   if (accessReason !== null) params.set('accessReason', accessReason)
   return call('GET', `/api/patients/${encodeURIComponent(patientId)}?${params.toString()}`, parseDetail)
@@ -311,10 +320,10 @@ export function searchPatients(query: SearchQuery): Promise<ApiResult<SearchResu
 
 export type RegisterBody = Demographics & {
   readonly requestId: string
-  readonly duplicateDecision?: { readonly kind: 'register_as_distinct'; readonly candidatePatientIds: readonly string[] }
+  readonly duplicateDecision?: { readonly kind: 'register_as_distinct'; readonly candidatePatientIds: readonly PatientId[] }
 }
 
-export type Registered = { readonly patientId: string; readonly patientNumber: string }
+export type Registered = { readonly patientId: PatientId; readonly patientNumber: string }
 
 export type Candidate = Omit<IdentityRow, 'hasSameKana'> & { readonly lastVisitDate: string | null }
 
@@ -331,7 +340,7 @@ export function parseCandidates(body: Record<string, unknown>): { candidates: Ca
 
 export function parseRegistered(value: unknown): Registered {
   const r = rec(value)
-  return { patientId: str(r.patientId, '患者ID'), patientNumber: str(r.patientNumber, '患者番号') }
+  return { patientId: pid(r.patientId), patientNumber: str(r.patientNumber, '患者番号') }
 }
 
 export function registerPatient(body: RegisterBody): Promise<ApiResult<Registered>> {
@@ -342,7 +351,7 @@ export type CorrectionBody = Demographics & { readonly expectedVersionId: string
 
 export type Corrected = { readonly sameKanaAndBirthDatePatientCount: number | null }
 
-export function correctPatient(patientId: string, body: CorrectionBody): Promise<ApiResult<Corrected>> {
+export function correctPatient(patientId: PatientId, body: CorrectionBody): Promise<ApiResult<Corrected>> {
   return call('POST', `/api/patients/${encodeURIComponent(patientId)}/demographics-versions`, (v) => {
     const r = rec(v)
     return { sameKanaAndBirthDatePatientCount: typeof r.sameKanaAndBirthDatePatientCount === 'number' ? r.sameKanaAndBirthDatePatientCount : null }
@@ -351,7 +360,7 @@ export function correctPatient(patientId: string, body: CorrectionBody): Promise
 
 export type Acknowledged = { readonly acknowledgedAt: string; readonly acknowledgedBy: StaffRef }
 
-export function acknowledgeReview(patientId: string, versionId: string): Promise<ApiResult<Acknowledged>> {
+export function acknowledgeReview(patientId: PatientId, versionId: string): Promise<ApiResult<Acknowledged>> {
   return call(
     'POST',
     `/api/patients/${encodeURIComponent(patientId)}/demographics-versions/${encodeURIComponent(versionId)}/review-acknowledgement`,
@@ -362,11 +371,11 @@ export function acknowledgeReview(patientId: string, versionId: string): Promise
   )
 }
 
-export function addIdentityLink(patientId: string, otherPatientId: string, reason: string): Promise<ApiResult<null>> {
+export function addIdentityLink(patientId: PatientId, otherPatientId: PatientId, reason: string): Promise<ApiResult<null>> {
   return call('POST', `/api/patients/${encodeURIComponent(patientId)}/identity-links`, () => null, { otherPatientId, reason })
 }
 
-export function removeIdentityLink(patientId: string, linkId: string, reason: string): Promise<ApiResult<null>> {
+export function removeIdentityLink(patientId: PatientId, linkId: string, reason: string): Promise<ApiResult<null>> {
   return call(
     'POST',
     `/api/patients/${encodeURIComponent(patientId)}/identity-links/${encodeURIComponent(linkId)}/removal`,
