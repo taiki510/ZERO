@@ -39,7 +39,7 @@ public sealed class ForwardedHeaderDualModeTests
     {
         var seen = await SendAsync(new() { ["Zero:ReverseProxy:TrustedNetworks:0"] = network }, IPAddress.Loopback);
 
-        Assert.Equal("::ffff:127.0.0.1", seen.Original); // 両対応の待ち受けで、IPv4 の接続が写した形で届いたこと（前提）
+        Assert.True(seen.Original == "::ffff:127.0.0.1", $"前提：待ち受けが IPv6 の両対応でないと、この試験は意味がない（IPv6 が使える環境が要る）。届いた形：{seen.Original}"); // 両対応の待ち受けで、IPv4 の接続が写した形で届いたこと（前提）
         Assert.Equal("127.0.0.1", seen.Source); // X-Forwarded-For は使われない
     }
 

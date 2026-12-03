@@ -1,5 +1,5 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 
 // 開発時は Vite の開発サーバーから /api をバックエンド（dotnet run, ポート5080）へ中継する。
 // 本番はビルド結果をバックエンドが同じオリジンで配信するので、中継は使わない。
@@ -12,5 +12,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    // e2e/ は Playwright の試験。vitest では動かさない。
+    exclude: [...configDefaults.exclude, 'e2e/**'],
   },
 })

@@ -171,9 +171,11 @@ ln -s "$a" "$work/repo-link"
 SCREENS_ROOT="$work/repo-link/screens" should_stop "browse：リポジトリの中を指すリンク経由の置き場も断る" browse "$work/task.ts"
 SCREENS_ROOT="$work/x/../repo-link/screens" should_stop "browse：.. とリンクを含む置き場も、実体にして比べて断る" browse "$work/task.ts"
 SCREENS_ROOT="$a//screens/../screens" should_stop "browse：.. と二重スラッシュを含む置き場も断る" browse "$work/task.ts"
-SCREENS_ROOT="$a/../$(basename "$a")/screens" should_stop "browse：リポジトリから .. で出て戻る置き場は、実体にして比べて断る（文字列の前方一致では通る形）" browse "$work/task.ts"
-should_stop "browse：持ち主が自分でない手順のファイルは、その理由で止まる" browse /etc/hostname
-check "browse：持ち主が自分でない手順のファイルの理由が出力にある（拡張子など別の確かめで止まったのではない）" 'grep -q "持ち主が自分ではありません" "$work/out"'
+SCREENS_ROOT="$work/x/../$(basename "$a")/screens" should_stop "browse：リポジトリから .. で出て戻る置き場は、実体にして比べて断る（文字列の前方一致では通る形）" browse "$work/task.ts"
+if [[ "$(id -u)" -ne 0 ]]; then # root は /etc/hostname の持ち主と同じなので、この試験は root では成り立たない
+  should_stop "browse：持ち主が自分でない手順のファイルは、その理由で止まる" browse /etc/hostname
+  check "browse：持ち主が自分でない手順のファイルの理由が出力にある（拡張子など別の確かめで止まったのではない）" 'grep -q "持ち主が自分ではありません" "$work/out"'
+fi
 ln -s "$work/task.ts" "$work/task-link.ts"
 should_stop "browse：手順のファイルがシンボリックリンクなら止まる" browse "$work/task-link.ts"
 ln "$work/task.ts" "$work/task-hard.ts"
