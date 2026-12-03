@@ -1,0 +1,16 @@
+<Project>
+  <!--
+    実験 E1 だけの部品の版（#248）。製品の Directory.Packages.props（リポジトリの直下）には足さない。
+    MSBuild は最も近い Directory.Packages.props だけを読むので、ここに置いた版は製品に影響しない。
+    警告・解析・null 許容の設定は、直下の Directory.Build.props をそのまま受け継ぐ（ここでは変えない）。
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Hl7.Fhir.R4" Version="6.9.0" />
+    <PackageVersion Include="Firely.Fhir.Validation.R4" Version="3.7.0" />
+    <PackageVersion Include="Firely.Fhir.Packages" Version="6.3.0" />
+  </ItemGroup>
+</Project>

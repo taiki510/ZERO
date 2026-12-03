@@ -1,0 +1,27 @@
+{
+  "resourceType": "CodeSystem",
+  "id": "demographics-change-kind",
+  "url": "http://zero-emr.invalid/fhir/CodeSystem/demographics-change-kind",
+  "version": "0.0.1",
+  "name": "ZeroDemographicsChangeKind",
+  "title": "基本情報の版の種類（実験 E1）",
+  "status": "draft",
+  "experimental": true,
+  "description": "実験 E1（#248）で作った ZERO 独自のコード体系。patients.demographics_version.change_kind の値。",
+  "caseSensitive": true,
+  "content": "complete",
+  "concept": [
+    {
+      "code": "registration",
+      "display": "登録"
+    },
+    {
+      "code": "contact_update",
+      "display": "連絡先の訂正"
+    },
+    {
+      "code": "identity_correction",
+      "display": "識別情報の訂正"
+    }
+  ]
+}
