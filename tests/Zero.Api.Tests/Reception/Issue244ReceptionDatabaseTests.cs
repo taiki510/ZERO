@@ -38,18 +38,14 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
 
     private static async Task<int> ExecAsync(NpgsqlConnection c, NpgsqlTransaction tx, string sql, params (string Name, object? Value)[] parameters)
     {
-#pragma warning disable CA2100 // 試験の中だけ。定数の文章とテストが作った値だけ
         await using var command = new NpgsqlCommand(sql, c, tx);
-#pragma warning restore CA2100
         foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
         return await command.ExecuteNonQueryAsync(Ct);
     }
 
     private static async Task<object?> ScalarAsync(NpgsqlConnection c, NpgsqlTransaction tx, string sql, params (string Name, object? Value)[] parameters)
     {
-#pragma warning disable CA2100
         await using var command = new NpgsqlCommand(sql, c, tx);
-#pragma warning restore CA2100
         foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
         var result = await command.ExecuteScalarAsync(Ct);
         return result is DBNull ? null : result;
@@ -97,7 +93,7 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-105-2")]
-    [Trait("Hazard", "HZ-104")]
+    [Trait("Hazard", "HZ-109")]
     public async Task owner_connection_cannot_change_state_without_a_transition_row_foreign_key_refuses()
     {
         var (s, id, _) = await OneEncounterAsync();
@@ -130,7 +126,7 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-105-2")]
-    [Trait("Hazard", "HZ-104")]
+    [Trait("Hazard", "HZ-109")]
     public async Task app_connection_cannot_move_the_state_to_a_transition_that_does_not_match()
     {
         var (s, id, _) = await OneEncounterAsync();
@@ -152,9 +148,18 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
 
     // ---------- 守る列のトリガー（5節の共通の決まり。#253 の申し送り） ----------
 
+    private static void AssertRaisedByGuardTrigger(PostgresException ex)
+    {
+        Assert.NotEqual("23505", ex.SqlState);
+        Assert.NotEqual("23503", ex.SqlState);
+        Assert.NotEqual("42501", ex.SqlState); // 主キー・外部キー・行単位のセキュリティが先に止めたのではない
+        Assert.Contains("PL/pgSQL function reception.", ex.Where ?? string.Empty, StringComparison.Ordinal); // reception スキーマのトリガーの関数が投げた
+    }
+
     [Fact]
     [Trait("Req", "REQ-301-1")]
     [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-109")]
     public async Task app_connection_cannot_rewrite_the_identifying_columns_of_the_state_row_and_the_row_stays()
     {
         var s = await SetUpReceptionAsync();
@@ -163,11 +168,23 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
         var a = Guid.Parse(await CreateOkAsync(s.Clerk, CreateBody(p1.Id, s)));
         var b = Guid.Parse(await CreateOkAsync(s.Clerk, CreateBody(p2.Id, s)));
 
-        // 受付 a の状態の行を受付 b の行にしようとする（外部キー・主キーだけでは別の理由で止まるが、トリガーが先に止める）
-        await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(s.Tenant.Id, (c, tx) =>
+        // 主キー・外部キー・行単位のセキュリティも別の理由で止めうるので、例外が「守る列のトリガー」から出たことまで見る
+        // （BEFORE UPDATE のトリガーは、主キーの検査・行単位の WITH CHECK より先に動く）。
+        // トリガーを作らない・列を比べ漏らす実装は、ここで SqlState が 23505・42501 などになり、Where にトリガーの関数が出ないので落ちる。
+        var byEncounter = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(s.Tenant.Id, (c, tx) =>
             ExecAsync(c, tx, "UPDATE reception.encounter_state SET encounter_id = @b WHERE tenant_id = @t AND encounter_id = @a", ("a", a), ("b", b), ("t", s.Tenant.Id))));
-        await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(s.Tenant.Id, (c, tx) =>
+        AssertRaisedByGuardTrigger(byEncounter);
+        var byTenant = await Assert.ThrowsAsync<PostgresException>(() => AsAppAsync(s.Tenant.Id, (c, tx) =>
             ExecAsync(c, tx, "UPDATE reception.encounter_state SET tenant_id = gen_random_uuid() WHERE encounter_id = @a", ("a", a))));
+        AssertRaisedByGuardTrigger(byTenant);
+
+        // 制約では止まらない形（b の状態の行を消し、b にも番号1・accepted の遷移があるので外部キーは通る）でも、所有者の接続でもトリガーだけが止める
+        var ownerAttempt = await Assert.ThrowsAsync<PostgresException>(() => AsOwnerAsync(s.Tenant.Id, async (c, tx) =>
+        {
+            await ExecAsync(c, tx, "DELETE FROM reception.encounter_state WHERE tenant_id = @t AND encounter_id = @b", ("t", s.Tenant.Id), ("b", b));
+            return await ExecAsync(c, tx, "UPDATE reception.encounter_state SET encounter_id = @b WHERE tenant_id = @t AND encounter_id = @a", ("a", a), ("b", b), ("t", s.Tenant.Id));
+        }));
+        AssertRaisedByGuardTrigger(ownerAttempt);
 
         Assert.Equal(1L, await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_state WHERE encounter_id = @a AND tenant_id = @t", ("a", a), ("t", s.Tenant.Id)));
         Assert.Equal(1L, await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_state WHERE encounter_id = @b AND tenant_id = @t", ("b", b), ("t", s.Tenant.Id)));
@@ -186,6 +203,7 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-301-1")]
+    [Trait("Hazard", "HZ-109")]
     [Trait("Hazard", "HZ-101")]
     public async Task app_connection_cannot_disable_the_trigger_cannot_turn_off_triggers_by_session_setting_and_the_trigger_is_enabled()
     {
@@ -199,9 +217,11 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
         Assert.Equal("42501", replica.SqlState);
 
         Assert.Equal(false, await ScalarAdminAsync("SELECT has_parameter_privilege('zero_app', 'session_replication_role', 'SET')")); // #253：SET の権限がない
-        // 守る列のトリガーが有効（移行で落とすと当たる）
+        // 守る列のトリガーが有効：reception スキーマの関数で、BEFORE・行ごと・UPDATE のものが有効（移行で落とす・別の契機にすると当たる）
         Assert.True(Convert.ToInt64(await ScalarAdminAsync(
-            "SELECT count(*) FROM pg_trigger WHERE tgrelid = 'reception.encounter_state'::regclass AND NOT tgisinternal AND tgenabled = 'O'"),
+            "SELECT count(*) FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid JOIN pg_namespace n ON n.oid = p.pronamespace " +
+            "WHERE t.tgrelid = 'reception.encounter_state'::regclass AND NOT t.tgisinternal AND t.tgenabled = 'O' AND n.nspname = 'reception' " +
+            "AND (t.tgtype & 1) = 1 AND (t.tgtype & 2) = 2 AND (t.tgtype & 16) = 16"),
             System.Globalization.CultureInfo.InvariantCulture) >= 1);
     }
 
@@ -344,7 +364,7 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-105-2")]
-    [Trait("Hazard", "HZ-104")]
+    [Trait("Hazard", "HZ-109")]
     public void LockedEncounter_cannot_be_constructed_outside_the_reception_module_and_public_ids_are_not_plain_strings_or_guids()
     {
         var assembly = Assembly.Load("Zero.Modules.Reception");

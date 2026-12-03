@@ -191,8 +191,10 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
         var second = await CreateAsync(s.Clerk, CreateBody(patient.Id, s, s.Internal, sameDayReason: "架空の理由：検査結果の説明のため再度受付"));
         Assert.Equal(HttpStatusCode.Created, second.StatusCode);
-        Assert.NotEqual(first, (string)(await JsonOf(second))!["encounterId"]!);
+        var secondId = (string)(await JsonOf(second))!["encounterId"]!;
+        Assert.NotEqual(first, secondId);
         Assert.Equal(2, await CountEncountersAsync(s.Tenant));
+        Assert.Equal("架空の理由：検査結果の説明のため再度受付", await ScalarAdminAsync("SELECT same_day_reason FROM reception.encounter WHERE id = @i", ("i", Guid.Parse(secondId))));
     }
 
     [Fact]
@@ -214,7 +216,7 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-103-4")]
-    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-108")]
     public async Task REQ103_4_two_clerks_accepting_the_same_patient_at_the_same_time_yield_one_created_and_one_409()
     {
         var s = await SetUpReceptionAsync();
@@ -236,7 +238,7 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-103-2")]
-    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-108")]
     public async Task REQ103_double_submit_with_the_same_request_id_returns_the_first_result_and_a_different_content_is_409()
     {
         var s = await SetUpReceptionAsync();
@@ -260,7 +262,7 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-103-2")]
-    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-108")]
     public async Task REQ103_concurrent_double_submit_with_the_same_request_id_creates_one()
     {
         var s = await SetUpReceptionAsync();
@@ -278,7 +280,7 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-103-7")]
-    [Trait("Hazard", "HZ-102")]
+    [Trait("Hazard", "HZ-108")]
     public async Task REQ103_7_marked_patient_needs_an_explicit_choice_and_the_409_names_the_other_patient()
     {
         var s = await SetUpReceptionAsync();
@@ -344,23 +346,33 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
         var s = await SetUpReceptionAsync();
         var patient = await RegisterOkAsync(s.Clerk, Person(1));
         var id = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s));
+        // 取り消すのは、受付を作った職員（事務一）とは別の職員（看護師）。誰が取り消したかを値で照らす
+        var (nurse, nurseStaff) = await LoginStaffAsync(s.Tenant, "test-user-12", "架空 看護一", Role.Nurse);
         var before = DateTimeOffset.UtcNow;
 
-        var response = await CancelAsync(s.Clerk, id, patient.Id, "架空の理由：別の患者を選び間違えた");
+        var response = await CancelAsync(nurse, id, patient.Id, "架空の理由：別の患者を選び間違えた");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("cancelled", (await GetEncounterAsync(s.Clerk, id))["status"]!.GetValue<string>());
 
-        var row = await ScalarAdminAsync(
-            "SELECT reason || '|' || changed_by::text FROM reception.encounter_status_change WHERE encounter_id = @i AND to_status = 'cancelled'", ("i", Guid.Parse(id)));
-        Assert.NotNull(row);
-        Assert.StartsWith("架空の理由：別の患者を選び間違えた|", (string)row, StringComparison.Ordinal);
+        var e = Guid.Parse(id);
+        Assert.Equal("架空の理由：別の患者を選び間違えた", await ScalarAdminAsync("SELECT reason FROM reception.encounter_status_change WHERE encounter_id = @i AND to_status = 'cancelled'", ("i", e)));
+        Assert.Equal(nurseStaff.StaffId, await ScalarAdminAsync("SELECT changed_by FROM reception.encounter_status_change WHERE encounter_id = @i AND to_status = 'cancelled'", ("i", e)));
+        Assert.Equal(s.ClerkStaffId, await ScalarAdminAsync("SELECT accepted_by FROM reception.encounter WHERE id = @i", ("i", e))); // 作った職員は変わらない
         var at = (DateTime)(await ScalarAdminAsync(
-            "SELECT changed_at AT TIME ZONE 'UTC' FROM reception.encounter_status_change WHERE encounter_id = @i AND to_status = 'cancelled'", ("i", Guid.Parse(id))))!;
+            "SELECT changed_at AT TIME ZONE 'UTC' FROM reception.encounter_status_change WHERE encounter_id = @i AND to_status = 'cancelled'", ("i", e)))!;
         Assert.InRange(at, before.UtcDateTime.AddMinutes(-1), DateTime.UtcNow.AddMinutes(1));
 
         // 二度押し（同じ理由・同じ職員）は変えずに成功。遷移の行は増えない
-        Assert.Equal(HttpStatusCode.OK, (await CancelAsync(s.Clerk, id, patient.Id, "架空の理由：別の患者を選び間違えた")).StatusCode);
-        Assert.Equal(1L, await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_status_change WHERE encounter_id = @i AND to_status = 'cancelled'", ("i", Guid.Parse(id))));
+        Assert.Equal(HttpStatusCode.OK, (await CancelAsync(nurse, id, patient.Id, "架空の理由：別の患者を選び間違えた")).StatusCode);
+        Assert.Equal(1L, await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_status_change WHERE encounter_id = @i AND to_status = 'cancelled'", ("i", e)));
+
+        // 別の職員・別の理由での取消は 409。最初の理由・職員・時刻は変わらない
+        var other = await CancelAsync(s.Clerk, id, patient.Id, "架空の理由：別の理由で上書きしたい");
+        Assert.Equal(HttpStatusCode.Conflict, other.StatusCode);
+        Assert.Equal("架空の理由：別の患者を選び間違えた", await ScalarAdminAsync("SELECT reason FROM reception.encounter_status_change WHERE encounter_id = @i AND to_status = 'cancelled'", ("i", e)));
+        Assert.Equal(nurseStaff.StaffId, await ScalarAdminAsync("SELECT changed_by FROM reception.encounter_status_change WHERE encounter_id = @i AND to_status = 'cancelled'", ("i", e)));
+        Assert.Equal(at, (DateTime)(await ScalarAdminAsync(
+            "SELECT changed_at AT TIME ZONE 'UTC' FROM reception.encounter_status_change WHERE encounter_id = @i AND to_status = 'cancelled'", ("i", e)))!);
     }
 
     [Theory]
@@ -381,7 +393,7 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-103-5")]
-    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-109")]
     public async Task REQ103_5_cancel_with_a_different_patient_in_the_body_is_409_context_mismatch_and_changes_nothing()
     {
         var s = await SetUpReceptionAsync();
@@ -504,6 +516,7 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("urn:zero:problem:record-context-mismatch", await ProblemTypeAsync(response));
+        Assert.DoesNotContain(p1.Id, await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal); // 実際の患者を教えない
         Assert.Equal("accepted", (await GetEncounterAsync(s.Clerk, id))["status"]!.GetValue<string>());
         Assert.Equal(1L, await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_status_change WHERE encounter_id = @i", ("i", Guid.Parse(id))));
     }
@@ -550,6 +563,61 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-105-1")]
+    [Trait("Hazard", "HZ-108")]
+    [Trait("Hazard", "HZ-010")]
+    public async Task REQ105_1_every_list_row_carries_its_own_patients_current_identity_even_for_look_alike_patients_and_after_a_correction()
+    {
+        var s = await SetUpReceptionAsync();
+        static JsonObject Body(string name, string kana, string birth, string sex) => new()
+        {
+            ["name"] = name, ["nameKana"] = kana, ["birthDate"] = birth, ["sex"] = sex, ["duplicateDecision"] = null,
+        };
+        // 4人。1人目と4人目は氏名・カナが同じで生年月日だけ違う（紛らわしい組）。2・3人目は4項目がすべて違う
+        var p1 = await RegisterOkAsync(s.Clerk, Person(1));
+        var p2 = await RegisterOkAsync(s.Clerk, Body("架空　花子", "カクウ　ハナコ", "1990-01-01", "female"));
+        var p3 = await RegisterOkAsync(s.Clerk, Body("架空　次郎", "カクウ　ジロウ", "1975-07-07", "male"));
+        var p4 = await RegisterOkAsync(s.Clerk, Person(5), Decision(p1.Id));
+        var people = new[] { p1, p2, p3, p4 };
+        var enc = new List<string>();
+        for (var i = 0; i < people.Length; i++)
+            enc.Add(await CreateOkAsync(s.Clerk, CreateBody(people[i].Id, s, i == 1 ? s.Diabetes : s.Internal, i == 3 ? "return" : "first")));
+
+        // 3人目の基本情報を訂正して版を進める（受付はその前に作ってある）
+        var opened = await OpenAsync(s.Clerk, p3.Id);
+        var corrected = await CorrectAsync(s.Clerk, p3.Id, opened, name: "架空　三郎", nameKana: "カクウ　サブロウ", birthDate: "1975-07-08", sex: "female", reason: "試験：訂正");
+        Assert.Equal(HttpStatusCode.Created, corrected.StatusCode);
+
+        var expected = new[]
+        {
+            (p1, "架空　太郎", "カクウ　タロウ", "1980-04-02", "male"),
+            (p2, "架空　花子", "カクウ　ハナコ", "1990-01-01", "female"),
+            (p3, "架空　三郎", "カクウ　サブロウ", "1975-07-08", "female"), // いまの版
+            (p4, "架空　太郎", "カクウ　タロウ", "1980-04-06", "male"),
+        };
+        var list = await ListAsync(s.Clerk);
+        var today = TokyoToday();
+        Assert.Equal(4, list["items"]!.AsArray().Count);
+        for (var i = 0; i < expected.Length; i++)
+        {
+            var (p, name, kana, birth, sex) = expected[i];
+            var row = RowOf(list, enc[i])!;
+            Assert.NotNull(row);
+            Assert.Equal(p.Id, (string)row["patientId"]!);
+            Assert.Equal(p.Number, (string)row["patientNumber"]!);
+            Assert.Equal(name, (string)row["name"]!);
+            Assert.Equal(kana, (string)row["nameKana"]!);
+            Assert.Equal(birth, (string)row["birthDate"]!);
+            Assert.Equal(sex, (string)row["sex"]!);
+            Assert.Equal(AgeOn(DateOnly.ParseExact(birth, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), today), (int)row["age"]!);
+            Assert.Equal(i == 1 ? s.Diabetes.ToString() : s.Internal.ToString(), (string)row["department"]!["id"]!);
+            Assert.Equal(s.PhysicianStaff.StaffId.ToString(), (string)row["attendingPhysician"]!["staffId"]!);
+            Assert.Equal(i == 3 ? "return" : "first", (string)row["visitKind"]!);
+            Assert.Equal("accepted", (string)row["status"]!);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-105-1")]
     public async Task REQ105_1_list_rows_have_all_items_and_server_now_and_show_cancelled_encounters_as_cancelled()
     {
         var s = await SetUpReceptionAsync();
@@ -581,7 +649,8 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-105-1")]
-    [Trait("Hazard", "HZ-102")]
+    [Trait("Hazard", "HZ-108")]
+    [Trait("Hazard", "HZ-010")]
     public async Task REQ105_1_list_rows_show_same_kana_and_mark_flags_and_the_current_version_values_after_a_correction()
     {
         var s = await SetUpReceptionAsync();
@@ -691,6 +760,57 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
         Assert.Equal(0, await CountAuditAsync(s.Tenant, "patient.viewed", without.Id));
     }
 
+    [Fact]
+    [Trait("Req", "REQ-702-1")]
+    [Trait("Hazard", "HZ-108")]
+    [Trait("Hazard", "HZ-003")]
+    public async Task IPatientVisitInfo_a_cancelled_encounter_is_not_counted_so_the_patient_is_opened_without_appointment_and_has_no_last_visit()
+    {
+        var s = await SetUpReceptionAsync();
+        var patient = await RegisterOkAsync(s.Clerk, Person(1));
+        var id = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s));
+        Assert.Equal(HttpStatusCode.OK, (await CancelAsync(s.Clerk, id, patient.Id, "架空の理由：誤って作った")).StatusCode);
+
+        var detail = await OpenAsync(s.Clerk, patient.Id);
+
+        Assert.Null(detail["lastVisitDate"]); // 誤って作った受付で「来院あり」にしない
+        Assert.Equal(1, await CountAuditAsync(s.Tenant, "patient.viewed_without_appointment", patient.Id));
+        Assert.Equal(0, await CountAuditAsync(s.Tenant, "patient.viewed", patient.Id));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-301-2")]
+    [Trait("Hazard", "HZ-109")]
+    public async Task opening_the_encounter_or_the_patient_does_not_start_the_examination()
+    {
+        var s = await SetUpReceptionAsync();
+        var patient = await RegisterOkAsync(s.Clerk, Person(1));
+        var id = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s));
+
+        await GetEncounterAsync(s.Physician, id);
+        await OpenAsync(s.Physician, patient.Id);
+        await ListAsync(s.Physician);
+
+        Assert.Equal("accepted", (await GetEncounterAsync(s.Clerk, id))["status"]!.GetValue<string>());
+        Assert.Equal(1L, await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_status_change WHERE encounter_id = @i", ("i", Guid.Parse(id))));
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-103-3")]
+    [InlineData(Role.Dietitian)]
+    [InlineData(Role.Admin)]
+    public async Task REQ103_3_reception_options_are_refused_to_dietitian_and_admin(Role role)
+    {
+        var s = await SetUpReceptionAsync();
+        var user = await LoginAsync(s.Tenant, "test-user-16", "架空 職員", role);
+
+        var response = await user.GetAsync("/api/reception/options");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain("架空 医師一", text, StringComparison.Ordinal);
+    }
+
     // ---------- 認証・偽造リクエスト対策 ----------
 
     [Fact]
@@ -702,15 +822,25 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
         var id = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s));
         var anonymous = NewBrowser();
 
+        // 口の数だけ：読む3つ
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(Enc)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync($"{Enc}/{id}")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/reception/options")).StatusCode);
+        // 書く3つ：未認証は 401
         Assert.Equal(HttpStatusCode.Unauthorized, (await CreateAsync(anonymous, CreateBody(patient.Id, s, s.Diabetes))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await StartAsync(anonymous, id, patient.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await CancelAsync(anonymous, id, patient.Id, "架空の理由")).StatusCode);
 
-        // 偽造リクエスト対策の合言葉なしの書き込みは通らない
-        var noToken = await s.Clerk.SendAsync(HttpMethod.Post, Enc, CreateBody(patient.Id, s, s.Diabetes), withAntiforgery: false);
-        Assert.False(noToken.IsSuccessStatusCode, $"{(int)noToken.StatusCode}");
+        // 書く3つ：偽造リクエスト対策の合言葉なしは通らず、何も変わらない（ログイン済みの職員の合言葉なし）
+        var noTokenCreate = await s.Clerk.SendAsync(HttpMethod.Post, Enc, CreateBody(patient.Id, s, s.Diabetes), withAntiforgery: false);
+        Assert.False(noTokenCreate.IsSuccessStatusCode, $"create {(int)noTokenCreate.StatusCode}");
+        var noTokenStart = await s.Physician.SendAsync(HttpMethod.Post, $"{Enc}/{id}/start-examination", new JsonObject { ["patientId"] = patient.Id }, withAntiforgery: false);
+        Assert.False(noTokenStart.IsSuccessStatusCode, $"start {(int)noTokenStart.StatusCode}");
+        var noTokenCancel = await s.Clerk.SendAsync(HttpMethod.Post, $"{Enc}/{id}/cancel", new JsonObject { ["patientId"] = patient.Id, ["reason"] = "架空の理由" }, withAntiforgery: false);
+        Assert.False(noTokenCancel.IsSuccessStatusCode, $"cancel {(int)noTokenCancel.StatusCode}");
+
         Assert.Equal(1, await CountEncountersAsync(s.Tenant));
+        Assert.Equal("accepted", (await GetEncounterAsync(s.Clerk, id))["status"]!.GetValue<string>());
     }
 
     // ---------- 監査とログ ----------

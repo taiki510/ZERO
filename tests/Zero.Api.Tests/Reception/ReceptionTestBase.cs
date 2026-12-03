@@ -20,20 +20,35 @@ public abstract class ReceptionTestBase : PatientsTestBase
 {
     protected const string Enc = "/api/encounters";
 
-    protected sealed record Setup(TestTenant Tenant, Browser Clerk, Browser Physician, TestStaff PhysicianStaff, Guid Internal, Guid Diabetes);
+    protected sealed record Setup(TestTenant Tenant, Browser Clerk, Browser Physician, TestStaff PhysicianStaff, Guid Internal, Guid Diabetes, Guid ClerkStaffId);
 
     /// <summary>架空の医療機関に、診療科2つ（内科・糖尿病内科）、医事職員、医師を用意する。</summary>
     protected async Task<Setup> SetUpReceptionAsync(string code = "kakuu-01", string name = "架空第一クリニック")
     {
         var tenant = await CreateTenantAsync(code, name);
-        var clerk = await LoginAsync(tenant, "test-user-01", "架空 事務一", Role.Clerk);
+        var (clerk, clerkStaff) = await LoginStaffAsync(tenant, "test-user-01", "架空 事務一", Role.Clerk);
         var staff = await CreateStaffAsync(tenant, "test-user-11", "架空 医師一", Role.Physician);
         var physician = NewBrowser();
         Assert.Equal(HttpStatusCode.OK, (await physician.LoginAsync(staff.User, Clock.GetUtcNow())).StatusCode);
         var internalId = await SeedDepartmentAsync(tenant, "01", "内科", 1);
         var diabetesId = await SeedDepartmentAsync(tenant, "03", "糖尿病内科", 2);
-        return new Setup(tenant, clerk, physician, staff, internalId, diabetesId);
+        return new Setup(tenant, clerk, physician, staff, internalId, diabetesId, clerkStaff.StaffId);
     }
+
+    /// <summary>職員を作ってログインしたブラウザと、職員（StaffId を値で照らすため）を返す。</summary>
+    protected async Task<(Browser Browser, TestStaff Staff)> LoginStaffAsync(TestTenant tenant, string userId, string displayName, params Role[] roles)
+    {
+        var staff = await CreateStaffAsync(tenant, userId, displayName, roles);
+        var browser = NewBrowser();
+        Assert.Equal(HttpStatusCode.OK, (await browser.LoginAsync(staff.User, Clock.GetUtcNow())).StatusCode);
+        return (browser, staff);
+    }
+
+    /// <summary>患者の年齢（満年齢）。サーバーの「今日」（Asia/Tokyo）で数える。</summary>
+    protected static int AgeOn(DateOnly birth, DateOnly today) => today.Year - birth.Year - (today < birth.AddYears(today.Year - birth.Year) ? 1 : 0);
+
+    protected static DateOnly TokyoToday() =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo")).DateTime);
 
     protected async Task<Guid> SeedDepartmentAsync(TestTenant tenant, string code, string name, int order, bool active = true)
     {
@@ -103,9 +118,7 @@ public abstract class ReceptionTestBase : PatientsTestBase
     {
         await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
         await connection.OpenAsync(Ct);
-#pragma warning disable CA2100 // 試験の中だけ。呼び出し元は定数の文章とテストが作った値だけを渡す
         await using var command = new NpgsqlCommand(sql, connection);
-#pragma warning restore CA2100
         foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
         var result = await command.ExecuteScalarAsync(Ct);
         return result is DBNull ? null : result;
