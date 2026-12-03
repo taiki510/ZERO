@@ -201,6 +201,18 @@ internal static class PatientEndpoints
             return null;
         }
 
+        try
+        {
+            return ReadDecisionItems(decision);
+        }
+        catch (InvalidOperationException)
+        {
+            return null; // UTF-8 として読めない文字列（#221）は形の誤りと同じに扱う
+        }
+    }
+
+    private static HashSet<PatientId>? ReadDecisionItems(JsonElement decision)
+    {
         var ids = new HashSet<PatientId>();
         var sawKind = false;
         var sawIds = false;

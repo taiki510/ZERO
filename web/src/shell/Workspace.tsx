@@ -1,29 +1,442 @@
 // 業務画面の枠（#93）。ログイン後のすべての業務画面は、この枠の中に描く。
-// 枠の上部に、開いている患者を示す領域（REQ-204）を必ず置く。
+// 枠の上部に、開いている患者を示す領域（REQ-204）を必ず置く。左に業務の行き先の列を置く（#87。docs/specs/patients-ui.md 2.3節）。
 // 権限の一覧は PermissionProvider で配り、画面の要素は Can で出し分ける。出し分けは表示の補助で、
 // 許可の判断はサーバーが行う（ADR-0005。src/auth/Can.tsx の説明を参照）。
+//
+// 「患者を開く」はどの経路からでも openPatient を通る（2.2節）：詳細を1回で読み、開く理由が要れば選ばせ、
+// 開くことが決まってから前の患者を閉じる。開いている患者はこのタブだけが持ち、URL に患者の情報を入れない。
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PermissionProvider } from '../auth/Can'
-import type { Session } from '../auth/session'
-import { PatientBanner, type OpenPatient } from './PatientBanner'
+import { UnauthorizedError, type Session } from '../auth/session'
+import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type AccessReason, type Candidate, type IdentityRow, type PatientDetail, type Registered } from '../patients/api'
+import { digitsOnly, formatBirth, formatPatientNumber, orNone, sameText } from '../patients/format'
+import { LinksScreen, ReviewsScreen } from '../patients/ListScreens'
+import { PatientScreen } from '../patients/PatientScreen'
+import { ReasonDialog } from '../patients/ReasonDialog'
+import { RegisterScreen } from '../patients/RegisterScreen'
+import { hasInput, newRegState, validateForm, type RegState } from '../patients/registration'
+import { SearchScreen } from '../patients/SearchScreen'
+import { identityText, PatientsEnvContext } from '../patients/env'
+import { Dialog, Notice } from '../patients/ui'
+import { PatientBanner, type PatientRef } from './PatientBanner'
 import { SystemStatusPanel } from './SystemStatusPanel'
 
 type Props = {
   session: Session
-  patient: OpenPatient | null
+  /** このタブで開いていた患者（ロックを解いた後に読み直す）。 */
+  patient: PatientRef | null
   onUnauthorized: () => void
+  /** 403 を受けた：セッションを問い直し、ロック中ならロック画面に移す（UI-6-6）。 */
+  onForbidden?: () => void
+  onPatientChange?: (patient: PatientRef | null) => void
 }
 
-export function Workspace({ session, patient, onUnauthorized }: Props) {
+type View = 'home' | 'search' | 'register' | 'patient' | 'reviews' | 'links'
+
+type Opened = { ref: PatientRef; detail: PatientDetail }
+
+type Load = { kind: 'ok'; detail: PatientDetail } | { kind: 'reason' } | { kind: 'failed'; message: string }
+
+const PERM = {
+  read: 'patient.basic.read',
+  register: 'patient.register',
+  reviews: 'patient.register.view',
+  links: 'patient.duplicate_flag.view',
+} as const
+
+export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange }: Props) {
+  const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
+  const [view, setView] = useState<View>(patient !== null ? 'patient' : 'home')
+  const [opened, setOpened] = useState<Opened | null>(null)
+  const [opening, setOpening] = useState<string | null>(patient !== null ? '患者の基本情報を読み込んでいます…' : null)
+  const [openError, setOpenError] = useState<string | null>(null)
+  const [reg, setReg] = useState<RegState | null>(null)
+  const [compare, setCompare] = useState(false)
+  const [notices, setNotices] = useState<readonly ReactNode[]>([])
+  const [searchNotice, setSearchNotice] = useState<string | null>(null)
+  const [bannerNotice, setBannerNotice] = useState<string | null>(null)
+  const [reviewCount, setReviewCount] = useState<number | 'error' | null>(null)
+  const [searchFocus, setSearchFocus] = useState(0)
+  const [patientDirty, setPatientDirty] = useState(false)
+  const [reasonPrompt, setReasonPrompt] = useState<{ identity: string; choose: (r: AccessReason) => void; cancel: () => void } | null>(null)
+  const [leavePrompt, setLeavePrompt] = useState<{ message: string; proceed: () => void } | null>(null)
+  const stayRef = useRef<HTMLButtonElement>(null)
+
+  const env = useMemo(() => ({ onUnauthorized, onForbidden: onForbidden ?? (() => undefined) }), [onUnauthorized, onForbidden])
+
+  useEffect(() => {
+    onPatientChange?.(opened?.ref ?? null)
+  }, [opened, onPatientChange])
+
+  // 帯2の変化の知らせは、切り替えた直後の短い間だけ出す（UI-3-6）。
+  useEffect(() => {
+    if (bannerNotice === null) return
+    const timer = window.setTimeout(() => setBannerNotice(null), 8000)
+    return () => window.clearTimeout(timer)
+  }, [bannerNotice])
+
+  const loadDetail = useCallback(
+    async (patientId: string, reason: AccessReason | null): Promise<Load> => {
+      try {
+        const r = await getPatient(patientId, reason)
+        if (r.ok) return { kind: 'ok', detail: r.value }
+        if (r.problem.status === 404) return { kind: 'failed', message: 'この患者を開けませんでした。患者を探し直してください。' }
+        return { kind: 'failed', message: '患者の基本情報を読み込めませんでした。時間をおいてもう一度開いてください。' }
+      } catch (e) {
+        if (e instanceof ForbiddenError && e.reasonRequired) return { kind: 'reason' }
+        if (e instanceof UnauthorizedError) {
+          onUnauthorized()
+          return { kind: 'failed', message: '' }
+        }
+        if (e instanceof ForbiddenError) {
+          onForbidden?.()
+          return { kind: 'failed', message: 'この患者を開く権限がありません。必要なら管理者に頼んでください。' }
+        }
+        if (e instanceof NetworkError) return { kind: 'failed', message: '患者の基本情報を読み込めませんでした。通信を確かめて、もう一度開いてください。' }
+        return { kind: 'failed', message: '患者の基本情報を読み込めませんでした。時間をおいてもう一度開いてください。' }
+      }
+    },
+    [onUnauthorized, onForbidden],
+  )
+
+  /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
+  const openPatient = useCallback(
+    async (patientId: string, identity: string, after?: { notices?: readonly ReactNode[]; compare?: boolean }): Promise<boolean> => {
+      setOpenError(null)
+      setOpening('患者の基本情報を読み込んでいます…')
+      let reason: AccessReason | null = null
+      let result = await loadDetail(patientId, null)
+      if (result.kind === 'reason') {
+        setOpening(null)
+        const chosen = await new Promise<AccessReason | null>((resolve) =>
+          setReasonPrompt({
+            identity,
+            choose: (r) => {
+              setReasonPrompt(null)
+              resolve(r)
+            },
+            cancel: () => {
+              setReasonPrompt(null)
+              resolve(null)
+            },
+          }),
+        )
+        if (chosen === null) return false
+        reason = chosen
+        setOpening('患者の基本情報を読み込んでいます…')
+        result = await loadDetail(patientId, reason)
+      }
+      setOpening(null)
+      if (result.kind !== 'ok') {
+        if (result.kind === 'failed' && result.message !== '') setOpenError(result.message)
+        return false
+      }
+      setOpened((previous) => {
+        if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`患者を切り替えました：${result.detail.name}`)
+        return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail }
+      })
+      setNotices(after?.notices ?? [])
+      setCompare(after?.compare ?? false)
+      setPatientDirty(false)
+      setView('patient')
+      return true
+    },
+    [loadDetail],
+  )
+
+  // ロックを解いた後など、このタブが覚えている患者を、覚えている理由で読み直す。
+  const initial = useRef(patient)
+  useEffect(() => {
+    const ref = initial.current
+    if (ref === null) return
+    void loadDetail(ref.patientId, ref.accessReason as AccessReason | null).then((r) => {
+      setOpening(null)
+      if (r.kind === 'ok') setOpened({ ref, detail: r.detail })
+      else {
+        setView('home')
+        if (r.kind === 'failed' && r.message !== '') setOpenError(r.message)
+      }
+    })
+  }, [loadDetail])
+
+  /** 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。 */
+  const reload = useCallback(async () => {
+    if (opened === null) return
+    const r = await loadDetail(opened.ref.patientId, opened.ref.accessReason as AccessReason | null)
+    if (r.kind === 'ok') {
+      if (r.detail.name !== opened.detail.name || r.detail.nameKana !== opened.detail.nameKana || r.detail.birthDate !== opened.detail.birthDate) {
+        setBannerNotice(`基本情報を訂正しました：${r.detail.name}`)
+      }
+      setOpened({ ref: opened.ref, detail: r.detail })
+    } else {
+      // 読めなかったときは画面Cを出さない（前の内容も出さない）。
+      setOpened(null)
+      setView('home')
+      setOpenError(r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。')
+    }
+  }, [opened, loadDetail])
+
+  const loadCount = useCallback(() => {
+    if (!can(PERM.reviews)) return
+    fetchReviewCount()
+      .then((r) => setReviewCount(r.ok ? r.value : 'error'))
+      .catch((e: unknown) => {
+        if (e instanceof UnauthorizedError) onUnauthorized()
+        else setReviewCount('error')
+      })
+  }, [can, onUnauthorized])
+
+  useEffect(() => {
+    loadCount()
+  }, [view, loadCount])
+
+  /** 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめが要らなければすぐ進む。 */
+  const guard = useCallback(
+    (proceed: () => void) => {
+      if (reg !== null && reg.phase === 'unknown') {
+        const { body } = validateForm(reg.form)
+        setLeavePrompt({
+          message: '登録できたかどうか、まだ分かっていません。離れる前に［登録されたか確かめる］を押してください。',
+          proceed: () => {
+            setReg(null)
+            setCompare(false)
+            setSearchNotice(
+              `さきほどの登録は、できたかどうか分かっていません。患者を探して、登録されているかを確かめてください（カナ「${body?.nameKana ?? reg.form.nameKana}」、生年月日 ${body ? formatBirth(body.birthDate) : reg.form.birth}）。`,
+            )
+            proceed()
+          },
+        })
+        return
+      }
+      if (reg !== null && (hasInput(reg) || compare)) {
+        setLeavePrompt({
+          message: compare ? '登録の途中です。入力を捨てて移りますか。' : '入力した内容は登録されていません。入力を捨てて移りますか。',
+          proceed: () => {
+            setReg(null)
+            setCompare(false)
+            proceed()
+          },
+        })
+        return
+      }
+      if (patientDirty && opened !== null) {
+        setLeavePrompt({
+          message: `保存していない入力があります。${opened.detail.name}さんの画面を閉じて移りますか。`,
+          proceed: () => {
+            setPatientDirty(false)
+            proceed()
+          },
+        })
+        return
+      }
+      setReg(null)
+      setCompare(false)
+      proceed()
+    },
+    [reg, compare, patientDirty, opened],
+  )
+
+  const go = useCallback(
+    (next: View) => {
+      guard(() => {
+        setOpenError(null)
+        if (next === 'register') {
+          // 登録の間は、それまで開いていた患者を閉じる（3節。前の患者の帯2のまま新しい患者を入れない）。
+          setOpened(null)
+          setBannerNotice(null)
+          setReg(newRegState())
+        }
+        if (next === 'search') setSearchFocus((n) => n + 1)
+        if (next !== 'search') setSearchNotice(null)
+        setView(next)
+      })
+    },
+    [guard],
+  )
+
+  const openFromList = useCallback(
+    (patientId: string, identity: string) => {
+      guard(() => void openPatient(patientId, identity))
+    },
+    [guard, openPatient],
+  )
+
+  const openRow = (row: IdentityRow) => openFromList(row.patientId, identityText(row))
+
+  // F2：患者を探す画面を開き、患者IDの欄にフォーカスを置く（7.3節）。ダイアログが開いているときは働かない。
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'F2' || document.querySelector('[role="dialog"]') !== null || !can(PERM.read)) return
+      e.preventDefault()
+      go('search')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  const onRegistered = async (registered: Registered, afterUnknown: boolean) => {
+    const number = formatPatientNumber(registered.patientNumber)
+    setReg(null)
+    const ok = await openPatient(registered.patientId, `患者ID ${number}`, {
+      notices: [
+        <span key="r">
+          登録しました。患者ID <strong className="patient-number big-number">{number}</strong>
+        </span>,
+        ...(afterUnknown ? ['入力を直したいときは、登録された内容を見てから［氏名・生年月日・性別を訂正する］で訂正してください。'] : []),
+      ],
+    })
+    if (!ok) {
+      setView('search')
+      setSearchNotice(`登録しました（患者ID ${number}）。患者は開いていません。`)
+    }
+  }
+
+  const onOpenCandidate = async (c: Candidate) => {
+    await openPatient(c.patientId, identityText(c), { compare: true })
+  }
+
+  const compareRequest =
+    compare && reg !== null && opened !== null
+      ? (() => {
+          const { body } = validateForm(reg.form)
+          if (body === null) return null
+          const candidate = opened.detail
+          return {
+            input: body,
+            onDifferent: () => {
+              setReg((s) => (s === null ? s : { ...s, phase: 'candidates', checkedDifferent: [...s.checkedDifferent, candidate.patientId] }))
+              setCompare(false)
+              setOpened(null)
+              setView('register')
+            },
+            onSame: () => {
+              const differs =
+                digitsOnly(body.postalCode) !== digitsOnly(candidate.postalCode) ||
+                !sameText(body.address, candidate.address) ||
+                digitsOnly(body.phone) !== digitsOnly(candidate.phone)
+              setReg(null)
+              setCompare(false)
+              setNotices([
+                `登録をやめ、既にある患者（患者ID ${formatPatientNumber(candidate.patientNumber)}）を開いています。`,
+                ...(differs
+                  ? [
+                      `住所・電話番号を変えるときは［住所・電話番号を変更する］で直してください（入力した内容：郵便番号 ${orNone(body.postalCode)}、住所 ${orNone(body.address)}、電話番号 ${orNone(body.phone)}）。`,
+                    ]
+                  : []),
+              ])
+            },
+          }
+        })()
+      : null
+
+  const navItem = (target: View, label: ReactNode, permission: string) =>
+    can(permission) ? (
+      <li>
+        <button type="button" className="nav-item" aria-current={view === target ? 'page' : undefined} onClick={() => go(target)}>
+          {label}
+        </button>
+      </li>
+    ) : null
+
+  const denied = <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>
+  const bannerPatient =
+    opened === null
+      ? null
+      : {
+          patientNumber: opened.detail.patientNumber,
+          name: opened.detail.name,
+          kana: opened.detail.nameKana,
+          birthDate: opened.detail.birthDate,
+          age: opened.detail.age,
+          sex: opened.detail.sex,
+          hasSameKana: opened.detail.hasSameKana,
+          linkedPatients: opened.detail.identityLinks.flatMap((l) => (l.otherPatient === null ? [] : [{ patientId: l.otherPatient.patientId, patientNumber: l.otherPatient.patientNumber }])),
+        }
+
   return (
     <PermissionProvider permissions={session.permissions}>
-      <header className="workspace-header">
-        <p className="workspace-title">ZERO（試作・架空データ専用）</p>
-        <p className="workspace-user">利用者：{session.displayName}</p>
-        <PatientBanner patient={patient} />
-      </header>
-      <main>
-        <SystemStatusPanel onUnauthorized={onUnauthorized} />
-      </main>
+      <PatientsEnvContext.Provider value={env}>
+        <header className="workspace-header">
+          <p className="workspace-title">ZERO（試作・架空データ専用）</p>
+          <p className="workspace-user">利用者：{session.displayName}</p>
+          <PatientBanner
+            patient={bannerPatient}
+            registering={view === 'register' && reg !== null}
+            loading={opened === null && opening !== null}
+            notice={bannerNotice}
+            onOpenLinked={(id, number) => openFromList(id, `患者ID ${formatPatientNumber(number)}`)}
+            onShowLinks={() => document.getElementById('links-title')?.scrollIntoView()}
+          />
+        </header>
+        <div className="workspace-body">
+          <nav aria-label="業務の行き先" className="workspace-nav">
+            <ul>
+              {navItem('search', '患者を探す（F2）', PERM.read)}
+              {navItem('register', '新しい患者を登録する', PERM.register)}
+              {navItem(
+                'reviews',
+                `訂正の確かめ待ち${reviewCount === null ? '' : reviewCount === 'error' ? '（件数を読み込めません）' : `（${reviewCount}件）`}`,
+                PERM.reviews,
+              )}
+              {navItem('links', '同一人物の疑いの一覧', PERM.links)}
+            </ul>
+          </nav>
+          <main className="workspace-main">
+            {opening !== null && <p role="status">{opening}</p>}
+            {openError !== null && <Notice kind="error">{openError}</Notice>}
+            {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
+            {view === 'search' && (can(PERM.read) ? <SearchScreen onOpen={openRow} focusKey={searchFocus} notice={searchNotice} /> : denied)}
+            {view === 'register' &&
+              (!can(PERM.register) ? (
+                denied
+              ) : reg !== null ? (
+                <RegisterScreen
+                  state={reg}
+                  setState={(update) => setReg((s) => (s === null ? s : typeof update === 'function' ? update(s) : update))}
+                  onRegistered={(r, u) => void onRegistered(r, u)}
+                  onOpenCandidate={(c) => void onOpenCandidate(c)}
+                />
+              ) : null)}
+            {view === 'patient' && opened !== null && (
+              <PatientScreen
+                key={opened.ref.patientId}
+                detail={opened.detail}
+                reload={reload}
+                notices={notices}
+                compare={compareRequest}
+                onOpenOther={openFromList}
+                onDirtyChange={setPatientDirty}
+                onReviewRecorded={loadCount}
+              />
+            )}
+            {view === 'reviews' && (can(PERM.reviews) ? <ReviewsScreen onOpen={openRow} /> : denied)}
+            {view === 'links' && (can(PERM.links) ? <LinksScreen onOpen={openRow} /> : denied)}
+          </main>
+        </div>
+        {reasonPrompt !== null && <ReasonDialog identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
+        {leavePrompt !== null && (
+          <Dialog title="画面を移る前に確かめてください" onCancel={() => setLeavePrompt(null)} initialFocus={stayRef}>
+            <p>{leavePrompt.message}</p>
+            <div className="dialog-actions">
+              <button type="button" ref={stayRef} className="primary" onClick={() => setLeavePrompt(null)}>
+                この画面に残る
+              </button>
+              <span className="spacer" />
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  const next = leavePrompt.proceed
+                  setLeavePrompt(null)
+                  next()
+                }}
+              >
+                入力を捨てて移る
+              </button>
+            </div>
+          </Dialog>
+        )}
+      </PatientsEnvContext.Provider>
     </PermissionProvider>
   )
 }

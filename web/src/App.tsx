@@ -20,7 +20,7 @@ import {
 import { ChangePasswordScreen } from './shell/ChangePasswordScreen'
 import { LockScreen } from './shell/LockScreen'
 import { LoginScreen } from './shell/LoginScreen'
-import type { OpenPatient } from './shell/PatientBanner'
+import type { PatientRef } from './shell/PatientBanner'
 import { activityReportIntervalMs, useIdleTimer } from './shell/useIdleTimer'
 import { Workspace } from './shell/Workspace'
 
@@ -29,8 +29,8 @@ type LockedUser = PendingUser & { readonly displayName?: string }
 type AppState =
   | { kind: 'checking' }
   | { kind: 'loggedOut'; notice?: string }
-  | { kind: 'active'; session: Session; patient: OpenPatient | null }
-  | { kind: 'locked'; user: LockedUser; patient: OpenPatient | null }
+  | { kind: 'active'; session: Session; patient: PatientRef | null }
+  | { kind: 'locked'; user: LockedUser; patient: PatientRef | null }
   | { kind: 'passwordChange'; user: PendingUser }
 
 const sessionExpiredNotice = 'セッションが終了しました。もう一度ログインしてください。'
@@ -142,6 +142,25 @@ function App() {
     setState({ kind: 'loggedOut' })
   }, [])
 
+  // 業務のAPIが 403 を返した：まずセッションを問い直す（UI-6-6）。ロック中ならロック画面に移し、患者の表示を消す。
+  const handleForbidden = useCallback(() => {
+    fetchSessionState()
+      .then((server) => {
+        if (server.kind === 'locked') {
+          lockNotified.current = true
+          setState((current) => (current.kind === 'active' ? { kind: 'locked', user: server.user, patient: null } : current))
+        } else if (server.kind === 'passwordChange') setState({ kind: 'passwordChange', user: server.user })
+      })
+      .catch((error: unknown) => {
+        if (error instanceof UnauthorizedError) handleUnauthorized()
+      })
+  }, [handleUnauthorized])
+
+  // このタブで開いている患者を覚える（同じ利用者がロックを解いたときに開き直す）。
+  const handlePatientChange = useCallback((patient: PatientRef | null) => {
+    setState((current) => (current.kind === 'active' && current.patient !== patient ? { ...current, patient } : current))
+  }, [])
+
   const handlePasswordChangeRequired = useCallback((user: PendingUser) => {
     setState({ kind: 'passwordChange', user })
   }, [])
@@ -174,6 +193,8 @@ function App() {
           session={state.session}
           patient={state.patient}
           onUnauthorized={handleUnauthorized}
+          onForbidden={handleForbidden}
+          onPatientChange={handlePatientChange}
         />
       )
   }

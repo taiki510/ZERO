@@ -1,0 +1,111 @@
+// 患者の画面で使う、表示の形と入力の直し方（docs/specs/patients-ui.md 4.1・4.2節）。
+// 最後の判定はサーバー（docs/specs/patients.md 4.3・5.2節）。ここは、送る前に気づけるようにする補助。
+
+export type Sex = 'male' | 'female' | 'other' | 'unknown'
+
+export const sexLabels: Record<Sex, string> = { male: '男', female: '女', other: 'その他', unknown: '不明' }
+export const sexOrder: readonly Sex[] = ['male', 'female', 'other', 'unknown']
+
+export function isSex(value: unknown): value is Sex {
+  return value === 'male' || value === 'female' || value === 'other' || value === 'unknown'
+}
+
+/** 患者ID（患者番号）を7桁にそろえて見せる（4.1節）。7桁を超える番号はそのまま。 */
+export function formatPatientNumber(patientNumber: string): string {
+  return patientNumber.padStart(7, '0')
+}
+
+/** YYYY-MM-DD を YYYY/MM/DD にする（UI-8-7）。 */
+export function formatDate(iso: string): string {
+  return iso.replaceAll('-', '/')
+}
+
+/** 生年月日と、サーバーが返した年齢（4.1節。表示の年齢は画面で数えない）。 */
+export function formatBirth(birthDate: string, age?: number): string {
+  return age === undefined ? formatDate(birthDate) : `${formatDate(birthDate)}（満${age}歳）`
+}
+
+/** 日時を YYYY/MM/DD HH:MM で出す（端末の時刻帯。UI-8-7）。 */
+export function formatDateTime(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/** 患者IDの入力：全角数字を半角に、空白・ハイフンを除く。数字以外が残れば null。 */
+export function normalizePatientNumberInput(value: string): string | null {
+  const text = value.normalize('NFKC').replace(/[\s\-‐−ー]/g, '')
+  return /^\d+$/.test(text) ? text : null
+}
+
+const katakanaAllowed = /^[ァ-ヺー・ ]*$/
+
+/**
+ * カナの入力を直す：半角を全角に（NFKC）、ひらがなをカタカナに、空白を1つにそろえる。
+ * 直した値と、カタカナ・長音・中黒・空白以外の文字（あれば）を返す。
+ */
+export function normalizeKana(value: string): { value: string; invalid: string } {
+  const nfkc = value.normalize('NFKC')
+  const converted = Array.from(nfkc)
+    .map((ch) => {
+      const code = ch.codePointAt(0) ?? 0
+      return code >= 0x3041 && code <= 0x3096 ? String.fromCodePoint(code + 0x60) : ch
+    })
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const invalid = Array.from(converted)
+    .filter((ch) => !katakanaAllowed.test(ch))
+    .join('')
+  return { value: converted, invalid }
+}
+
+/** 地域（日本）の今日の日付（入力の確かめのためだけに使う。4.1節）。 */
+export function todayInJapan(now: Date = new Date()): { y: number; m: number; d: number } {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .format(now)
+    .split('-')
+  return { y: Number(parts[0]), m: Number(parts[1]), d: Number(parts[2]) }
+}
+
+export type BirthParse =
+  | { kind: 'empty' }
+  | { kind: 'ok'; iso: string; age: number }
+  | { kind: 'error'; message: string }
+
+/** 生年月日の入力（19800101 か 1980/01/01）を読む（4.2節）。年齢は入力の確かめのためだけに数える。 */
+export function parseBirthDate(value: string, now: Date = new Date()): BirthParse {
+  const text = value.normalize('NFKC').trim()
+  if (text === '') return { kind: 'empty' }
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(text) ?? /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(text)
+  if (m === null) return { kind: 'error', message: '生年月日は 19800101 か 1980/01/01 の形で入れてください' }
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  const date = new Date(Date.UTC(y, mo - 1, d))
+  if (mo < 1 || mo > 12 || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) {
+    return { kind: 'error', message: '存在しない日付です（2月は28日か29日まで）' }
+  }
+  const today = todayInJapan(now)
+  const key = (a: number, b: number, c: number) => a * 10000 + b * 100 + c
+  if (key(y, mo, d) > key(today.y, today.m, today.d)) return { kind: 'error', message: '未来の日付は入れられません' }
+  if (y < 1900) return { kind: 'error', message: '生年月日を正しい日付で入れてください' }
+  const age = today.y - y - (key(0, today.m, today.d) < key(0, mo, d) ? 1 : 0)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return { kind: 'ok', iso: `${y}-${p(mo)}-${p(d)}`, age }
+}
+
+/** 郵便番号・電話番号を、保存の形（数字だけ）にそろえて比べる（4.3節の「開いて確かめる段」）。 */
+export function digitsOnly(value: string | null | undefined): string {
+  return (value ?? '').normalize('NFKC').replace(/\D/g, '')
+}
+
+export function sameText(a: string | null | undefined, b: string | null | undefined): boolean {
+  return (a ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ') === (b ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ')
+}
+
+/** 空の項目は「なし」と出す（4.5節）。 */
+export function orNone(value: string | null | undefined): string {
+  return value === null || value === undefined || value.trim() === '' ? 'なし' : value
+}

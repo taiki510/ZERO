@@ -1,45 +1,91 @@
-// 開いている患者を示す領域（REQ-204 の表示の場所、#93）。
-// すべての業務画面の決まった位置に置き、患者を開いていないときも領域そのものは消さない。
-// 表示の中身（年齢、同姓同名の印、アレルギーの印など）と、患者の取り違えの防止は #88（T-16）で作る。
+// 開いている患者を示す領域（帯2。REQ-204 の表示の場所、#93）。
+// すべての業務画面の決まった位置に置き、患者を開いていないときも領域そのものは消さない（UI-3-3）。
+// #87 では、識別情報5つ（UI-3-1）と同一人物の疑いの印（REQ-209 の2。相手の氏名は出さない）、
+// 新しい患者を登録している間の表示（docs/specs/patients-ui.md 3節）を出す。切り替えの知らせ・アレルギーの印などは #88。
+import { formatBirth, formatPatientNumber, sexLabels, type Sex } from '../patients/format'
 
-export type Sex = 'male' | 'female' | 'other' | 'unknown'
+export type { Sex }
 
-/** 画面で開いている患者の識別情報（表示用）。 */
-export type OpenPatient = {
+/** 業務画面で開いている患者（タブごとに持つ。サーバーのセッションには持たない）。 */
+export type PatientRef = {
+  /** 内部の患者ID（uuid）。画面には出さない。 */
   readonly patientId: string
+  /** 開くときに選んだ理由（選ばせる設定のときだけ）。読み直すときに同じ理由を渡す。 */
+  readonly accessReason: string | null
+}
+
+/** 帯2に出す患者の識別情報。 */
+export type OpenPatient = {
+  readonly patientNumber: string
   readonly name: string
   readonly kana: string
   /** YYYY-MM-DD */
   readonly birthDate: string
+  /** サーバーが返した年齢（画面では数えない） */
+  readonly age?: number
   readonly sex: Sex
+  readonly hasSameKana?: boolean
+  /** 同一人物の疑いの相手（患者IDだけ。氏名は出さない）。 */
+  readonly linkedPatients?: readonly { readonly patientId: string; readonly patientNumber: string }[]
 }
 
-const sexLabels: Record<Sex, string> = {
-  male: '男',
-  female: '女',
-  other: 'その他',
-  unknown: '不明',
+type Props = {
+  patient: OpenPatient | null
+  /** 新しい患者を登録している間（まだ登録されていない）。 */
+  registering?: boolean
+  /** 患者を読み込んでいる間（前の患者の内容を出さない。UI-6-1）。 */
+  loading?: boolean
+  /** 帯2の変化の知らせ（読み上げにも届ける。UI-3-6）。 */
+  notice?: string | null
+  onOpenLinked?: (patientId: string, patientNumber: string) => void
+  onShowLinks?: () => void
 }
 
-export function PatientBanner({ patient }: { patient: OpenPatient | null }) {
+export function PatientBanner({ patient, registering, loading, notice, onOpenLinked, onShowLinks }: Props) {
+  const linked = patient?.linkedPatients ?? []
   return (
-    <section aria-label="開いている患者" className="patient-banner">
-      {patient === null ? (
+    <section aria-label="開いている患者" className={`patient-banner${notice ? ' patient-banner-changed' : ''}`}>
+      {registering ? (
+        <p className="patient-banner-empty">新しい患者を登録しています（まだ登録されていません）</p>
+      ) : loading ? (
+        <p className="patient-banner-empty">患者を読み込んでいます…</p>
+      ) : patient === null ? (
         <p className="patient-banner-empty">患者を開いていない</p>
       ) : (
-        <dl className="patient-banner-fields">
-          <dt>患者ID</dt>
-          <dd>{patient.patientId}</dd>
-          <dt>氏名</dt>
-          <dd>{patient.name}</dd>
-          <dt>カナ</dt>
-          <dd>{patient.kana}</dd>
-          <dt>生年月日</dt>
-          <dd>{patient.birthDate}</dd>
-          <dt>性別</dt>
-          <dd>{sexLabels[patient.sex]}</dd>
-        </dl>
+        <>
+          <dl className="patient-banner-fields">
+            <dt>患者ID</dt>
+            <dd className="patient-number">{formatPatientNumber(patient.patientNumber)}</dd>
+            <dt>カナ</dt>
+            <dd>{patient.kana}</dd>
+            <dt>氏名</dt>
+            <dd className="patient-banner-name">{patient.name}</dd>
+            <dt>生年月日</dt>
+            <dd>{formatBirth(patient.birthDate, patient.age)}</dd>
+            <dt>性別</dt>
+            <dd>{sexLabels[patient.sex]}</dd>
+          </dl>
+          <p className="patient-banner-marks">
+            {patient.hasSameKana && <span className="tag">同じ読みの患者あり</span>}
+            {linked.slice(0, 2).map((l) => (
+              <span key={l.patientId} className="tag">
+                同一人物の疑い：
+                <button type="button" className="link-button" onClick={() => onOpenLinked?.(l.patientId, l.patientNumber)}>
+                  患者ID {formatPatientNumber(l.patientNumber)}
+                </button>
+              </span>
+            ))}
+            {linked.length > 2 && (
+              <button type="button" className="link-button" onClick={onShowLinks}>
+                ほか {linked.length - 2} 人
+              </button>
+            )}
+          </p>
+        </>
       )}
+      <p role="status" className="patient-banner-notice">
+        {notice ?? ''}
+      </p>
     </section>
   )
 }
