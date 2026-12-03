@@ -86,6 +86,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction SettingsChanged = Define("settings.changed", ChainKind.Audit);
     public static readonly AuditAction InitialAdminCreated = Define("initial_admin.created", ChainKind.Audit);
 
+    // ---- アプリの背後の定期処理（操作した者は system。audit の連鎖） ----
+    /// <summary>ログインの接続元の記録の古い行の片付け（#188、docs/specs/login-source-cleanup.md 5.2節）。対象は access.login_source_cleanup の行。</summary>
+    public static readonly AuditAction LoginSourcesCleaned = Define("login_sources.cleaned", ChainKind.Audit);
+
     // ---- 認証後の認証の出来事（NFR-016 の1。audit の連鎖） ----
     public static readonly AuditAction Logout = Define("session.logout", ChainKind.Audit);
     public static readonly AuditAction SessionLocked = Define("session.locked", ChainKind.Audit);
@@ -134,6 +138,9 @@ public sealed class AuditTargetType
     public static readonly AuditTargetType User = new("user");
     public static readonly AuditTargetType Staff = new("staff");
     public static readonly AuditTargetType AuditSettingChange = new("audit_setting_change");
+
+    /// <summary>ログインの接続元の記録の片付けの記録（access.login_source_cleanup の行。#188）。</summary>
+    public static readonly AuditTargetType LoginSourceCleanup = new("login_source_cleanup");
 
     private AuditTargetType(string code) => Code = code;
 

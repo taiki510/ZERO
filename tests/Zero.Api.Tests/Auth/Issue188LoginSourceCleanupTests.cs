@@ -11,7 +11,7 @@ namespace Zero.Api.Tests.Auth;
 /// <summary>
 /// ログインの接続元の記録（access.login_source_state）の古い行の片付け（#188、リスクA）の受入試験。
 /// 実装より先に、実装者とは別に qa が書いた（設計メモ docs/specs/login-source-cleanup.md、ADR-0021、
-/// #188 のコメントの「設計メモへの反映の推奨」(1)〜(7) を含む）。実装前なので、実装が要る試験には Status=Pending を付けている。
+/// #188 のコメントの「設計メモへの反映の推奨」(1)〜(7) を含む）。実装（#188）で満たしたので Status=Pending は外した。
 /// 名前の Issue188_N は #188 の受入条件の番号（1 片付けと記録、2 消えない行、3 医療機関の範囲、4 ロック中の利用者への失敗、5 架空データ）。
 ///
 /// 設計メモが決めていない点（推測して置いた。実装で形が違えば、下の「片付けの口」の一箇所だけを直す）：
@@ -190,7 +190,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     // ---- 1. 古い行を片付け、記録が残る（受入条件1） ----
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-1")]
     public async Task Issue188_1_stale_rows_are_deleted_and_one_cleanup_record_and_one_system_audit_entry_are_written_together()
     {
@@ -214,7 +213,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-1")]
     public async Task Issue188_1_when_nothing_is_stale_no_record_and_no_audit_entry_are_written_and_a_second_run_writes_nothing_more()
     {
@@ -236,7 +234,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-1")]
     public async Task Issue188_1_more_stale_rows_than_one_batch_are_deleted_in_batches_with_one_record_each_that_add_up()
     {
@@ -253,7 +250,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-1")]
     public async Task Issue188_1_cleanup_does_not_run_at_host_start_and_does_not_block_start()
     {
@@ -274,7 +270,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     // ---- 2. 消えない行・境目・DBの絞り込み（受入条件2） ----
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-2")]
     public async Task Issue188_2_rows_with_an_active_lock_a_recent_success_or_a_recent_failure_are_not_deleted()
     {
@@ -292,7 +287,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-2")]
     public async Task Issue188_2_the_thirty_day_boundary_is_one_minute_on_each_side_for_failure_success_and_lock()
     {
@@ -310,7 +304,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-2")]
     public async Task Issue188_2_an_unconditional_delete_by_the_app_role_only_removes_rows_the_policy_allows()
     {
@@ -333,7 +326,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-2")]
     public async Task Issue188_2_the_delete_policy_is_restrictive_for_the_app_role_only_and_is_written_in_hours_not_days()
     {
@@ -363,7 +355,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-2")]
     public async Task Issue188_2_the_owner_is_not_held_back_by_the_delete_policy_but_still_by_tenant_isolation()
     {
@@ -382,7 +373,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-2")]
     public async Task Issue188_2_privileges_on_the_two_tables_are_exactly_select_insert_update_delete_and_select_insert_for_the_app_roles()
     {
@@ -418,7 +408,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     // ---- 3. 医療機関の範囲（受入条件3） ----
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-3")]
     public async Task Issue188_3_cleaning_one_clinic_leaves_the_other_clinics_rows_records_and_audit_chain_untouched()
     {
@@ -440,7 +429,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-3")]
     public async Task Issue188_3_a_full_run_cleans_each_active_clinic_separately_and_skips_an_inactive_clinic()
     {
@@ -471,7 +459,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-3")]
     public async Task Issue188_3_the_app_role_set_to_one_clinic_cannot_delete_another_clinics_stale_rows()
     {
@@ -489,7 +476,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-3")]
     public async Task Issue188_3_the_cleanup_record_table_is_append_only_for_the_app_role_checked_and_tenant_isolated()
     {
@@ -550,7 +536,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     // ---- 同時の動き・失敗したとき（メモ 4.3節・7節） ----
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-1")]
     public async Task Issue188_1_a_row_locked_by_a_login_is_skipped_without_waiting_and_deleted_in_the_next_run()
     {
@@ -576,7 +561,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-1")]
     public async Task Issue188_1_a_failing_cleanup_throws_nothing_deletes_nothing_without_its_record_and_logs_no_login_details()
     {
@@ -608,7 +592,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-5")]
     public async Task Issue188_5_a_successful_cleanup_logs_only_the_clinic_id_and_the_count()
     {
@@ -655,7 +638,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-4")]
     public async Task Issue188_4_a_failure_from_a_new_source_against_a_user_under_the_unfamiliar_lock_makes_no_row_but_is_still_recorded()
     {
@@ -677,7 +659,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-4")]
     public async Task Issue188_4_without_the_unfamiliar_lock_a_failure_from_a_new_source_still_makes_a_row_and_counts()
     {
@@ -691,7 +672,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-4")]
     public async Task Issue188_4_after_an_expired_unfamiliar_lock_the_unlock_is_recorded_and_the_failure_makes_a_row_and_counts()
     {
@@ -707,7 +687,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-4")]
     public async Task Issue188_4_whether_a_row_is_made_follows_the_current_lock_not_an_earlier_one()
     {
@@ -725,7 +704,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-4")]
     public async Task Issue188_4_a_user_under_the_unfamiliar_lock_sends_the_same_statements_up_to_the_source_row_lock_as_an_unknown_login_id()
     {
@@ -768,7 +746,6 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-ACCESS-188-4")]
     public async Task Issue188_4_a_password_change_under_the_unfamiliar_lock_from_a_new_source_is_403_and_makes_no_row()
     {

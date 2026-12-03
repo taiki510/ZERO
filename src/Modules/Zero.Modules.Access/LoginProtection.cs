@@ -118,6 +118,9 @@ internal static class LoginProtection
         // 実時間で数える（DI の TimeProvider は試験で止まった時計に替わる）。
         services.AddSingleton(sp => new MissingLoginRecordLimiter(sp.GetRequiredService<ILogger<MissingLoginRecordLimiter>>(), TimeProvider.System));
         services.AddHostedService<FamiliarSourcesLoader>();
+        // 接続元の記録の古い行の片付け（#188、docs/specs/login-source-cleanup.md 4.2節）。
+        services.AddOptions<LoginSourceCleanupOptions>().BindConfiguration(LoginSourceCleanupOptions.Section);
+        services.AddHostedService<LoginSourceStateCleanup>();
         services.AddRateLimiter(options => options.AddPolicy(SourcePolicy, context =>
         {
             var settings = context.RequestServices.GetRequiredService<IOptions<LoginProtectionOptions>>().Value;
