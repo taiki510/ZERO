@@ -32,6 +32,13 @@ if [[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]]; then
   zero_claude_token="$CLAUDE_CODE_OAUTH_TOKEN"
 fi
 unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR
+# オーナーへの通知（ntfy）のトピック名（#176）も、同じ理由で環境変数からは消し、シェルの変数（zero_ntfy_topic）にだけ持つ。
+# トピック名を知る人は誰でも通知を読み、偽の通知を送れるため、Claude などの子のプロセスに渡さない。
+# 使うのは scripts/host/owner-notify.sh だけ（pm.env に書くこと。起動し直すと、pm.env から読み直す）
+if [[ -n "${ZERO_NTFY_TOPIC:-}" ]]; then
+  zero_ntfy_topic="$ZERO_NTFY_TOPIC"
+fi
+unset ZERO_NTFY_TOPIC
 # zero_claude <コマンド…>：コマンド（timeout … claude … の形でよい）を、トークンをファイル記述子3から渡して動かす。
 # トークンがなければ（claude.env がない端末）、そのまま動かす（Claude Code は自分のログイン情報を使う）
 zero_claude() {

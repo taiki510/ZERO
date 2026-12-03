@@ -44,6 +44,9 @@
 # オーナーに知らせる。サイクルが成功したら、その Issue を閉じる。運転設定の「停止」と、使用量で区切って
 # リセットを待っている間は、起動できない状態に数えない（意図した待ちのため）。
 #
+# 1周ごとに、オーナーの作業が要るもの（判断待ち、監視役の緊急停止、owner-approved を待つ PR）を集め、まだ知らせて
+# いないものだけを ntfy でオーナーのスマートフォンに知らせる（scripts/host/owner-notify.sh。#176）。送れなくても周は続ける。
+#
 # 環境変数（~/.config/zero/pm.env に書く。待ち時間は秒）：
 #   ZERO_LOOP_IDLE_WAIT_SEC       既定 1200（20分）
 #   ZERO_LOOP_STOPPED_WAIT_SEC    既定 900（15分）
@@ -56,6 +59,7 @@
 #                                 （timeout コマンドの書き方。既定 4h。ZERO_PM_TIMEOUT より長くする）
 #   ZERO_LOOP_ALERT_AFTER_SEC     サイクルを起動できない状態がこの長さ続いたら知らせる（既定 14400（4時間））
 #   ZERO_LOOP_MAX_ITERATIONS      この周の数で終える（試験用。既定 0 は終えない）
+#   ZERO_NTFY_TOPIC               オーナーへの通知を送る ntfy.sh のトピック名（なければ送らない。リポジトリやログに書かない）
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/host/load-env.sh
@@ -105,6 +109,10 @@ on_clean_main() {
 # git の操作（g）と、git の設定・origin の記録の見張り（scripts/host/git-guard.sh。pm-cycle.sh と共通）
 # shellcheck source=scripts/host/git-guard.sh
 . "$repo/scripts/host/git-guard.sh"
+# オーナーの作業が要るものを ntfy で知らせる（scripts/host/owner-notify.sh。#176）。起動時に読み込むので、
+# 周の途中で作業コピーのファイルが変わっても、この版で送る
+# shellcheck source=scripts/host/owner-notify.sh
+. "$repo/scripts/host/owner-notify.sh"
 
 # 外に出す文（Issue の本文）に入れる、作業コピーのファイル名を無害にする（#38）。
 #   英数字と _ . / - と空白のほかの文字（改行、`、@、< など）は ? に置き換え、長さを 100文字で区切る
@@ -478,6 +486,19 @@ while true; do
       fi
       track_stall "$now" ;;
   esac
+
+  # オーナーの作業が要るもの（判断待ち、監視役の緊急停止、owner-approved を待つ PR）を ntfy で知らせる（#176）。
+  # PR の判定（.claude/hooks/check-merge-ready.sh）は作業コピーのファイルを動かすので、作業コピーを信用できる
+  # ときだけ行う（git の設定が基準どおりで、変更のない main で、手元のコミットも確かめた）。そうでなくても
+  # Issue は知らせる（【連続運転】の知らせは、その状態のときにこそ届けたいため）。失敗しても周は続ける。
+  # 手元のコミットは、周の初めに確かめた origin の main（trusted_origin）と比べる。origin に尋ね直すと、記録する
+  # ハッシュの時点が変わるため。PMが周の中で PR を取り込んで main が進んだ周は、ここでは信用できないとして扱い、
+  # PR の判定は次の周に回す（厳しい側）
+  if [[ -n "${trusted_origin:-}" ]] && config_ok && on_clean_main && local_commits_ok; then
+    owner_notify prs
+  else
+    owner_notify
+  fi
 
   if (( wait > 0 )); then
     log "次の周は $(TZ=Asia/Tokyo date -d "@$(( now + wait ))" '+%Y-%m-%d %H:%M')（日本時間）ごろに始めます（${wait}秒後）。"
