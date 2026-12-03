@@ -1,5 +1,5 @@
 // 患者の画面で共有する部品：ダイアログ、知らせ、識別情報の並び、失敗の文（docs/specs/ui-guidelines.md 5〜7節）。
-import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import type { IdentityRow } from './api'
 import { identityText, rowMarks } from './env'
 import { formatBirth, formatPatientNumber, sexLabels } from './format'
@@ -94,7 +94,8 @@ type RowTableProps = {
  */
 export function PatientRowsTable({ caption, rows, onOpen, focusFirst }: RowTableProps) {
   const refs = useRef<(HTMLTableRowElement | null)[]>([])
-  useEffect(() => {
+  // 行が出たのと同じ描画でフォーカスを移す（描画の後の効果に回すと、行が見えてからフォーカスが来るまでに間ができる）。
+  useLayoutEffect(() => {
     if (focusFirst) refs.current[0]?.focus()
   }, [focusFirst, rows])
   const move = (index: number) => refs.current[Math.max(0, Math.min(rows.length - 1, index))]?.focus()

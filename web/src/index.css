@@ -290,6 +290,22 @@ button.danger {
   overflow: auto;
 }
 
+/*
+ * B2（重複の疑いの確かめ。patients-ui.md 4.3節）：1366×768 でも、見出し「まだ登録していません」と3つの操作の行が
+ * 同時に見えるように、候補の表だけをスクロールさせ、操作の行は画面の下に留める。
+ */
+.b2-table {
+  max-height: max(10rem, calc(100vh - 28rem));
+}
+
+.b2-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 0.5rem 0;
+  border-top: 1px solid #888888;
+  background: #ffffff;
+}
+
 .panel {
   margin: 1rem 0;
   padding: 0.5rem 1rem;

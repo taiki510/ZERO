@@ -61,6 +61,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [reasonPrompt, setReasonPrompt] = useState<{ identity: string; choose: (r: AccessReason) => void; cancel: () => void } | null>(null)
   const [leavePrompt, setLeavePrompt] = useState<{ message: string; proceed: () => void } | null>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
+  /**
+   * 開いている患者の世代。患者を開き始めたとき・開いたとき・閉じたときに進める。
+   * 読み出しの応答は、頼んだときの世代のままのときだけ当てる。遅れて届いた前の患者の応答で、
+   * 後から開いた患者が黙って入れ替わらないようにする（レビューの必須：患者の取り違え）。
+   */
+  const generation = useRef(0)
+  /** 開いている途中の要求の世代（なければ null）。開く途中に届いた読み直しの応答も捨てる。 */
+  const pendingOpen = useRef<number | null>(null)
+  /** 読み直しの通し番号。同じ患者の読み直しが重なったときは、最後に頼んだものだけを当てる（古い内容で新しい内容を上書きしない）。 */
+  const reloadSeq = useRef(0)
 
   const env = useMemo(() => ({ onUnauthorized, onForbidden: onForbidden ?? (() => undefined) }), [onUnauthorized, onForbidden])
 
@@ -99,47 +109,67 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     [onUnauthorized, onForbidden],
   )
 
+  /** 開いている患者を閉じる。帯2の切り替えの知らせも消す（開いていない患者の氏名を帯2に残さない。UI-3-7）。 */
+  const closePatient = useCallback(() => {
+    generation.current++
+    pendingOpen.current = null
+    setOpening(null)
+    setOpened(null)
+    setBannerNotice(null)
+  }, [])
+
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
   const openPatient = useCallback(
     async (patientId: string, identity: string, after?: { notices?: readonly ReactNode[]; compare?: boolean }): Promise<boolean> => {
+      const mine = ++generation.current
+      pendingOpen.current = mine
       setOpenError(null)
       setOpening('患者の基本情報を読み込んでいます…')
-      let reason: AccessReason | null = null
-      let result = await loadDetail(patientId, null)
-      if (result.kind === 'reason') {
+      try {
+        let reason: AccessReason | null = null
+        let result = await loadDetail(patientId, null)
+        // 後から別の患者を開き始めた・閉じたときは、この応答を捨てる（後から頼んだほうだけを当てる）。
+        if (generation.current !== mine) return false
+        if (result.kind === 'reason') {
+          setOpening(null)
+          const chosen = await new Promise<AccessReason | null>((resolve) =>
+            setReasonPrompt({
+              identity,
+              choose: (r) => {
+                setReasonPrompt(null)
+                resolve(r)
+              },
+              cancel: () => {
+                setReasonPrompt(null)
+                resolve(null)
+              },
+            }),
+          )
+          if (chosen === null || generation.current !== mine) return false
+          reason = chosen
+          setOpening('患者の基本情報を読み込んでいます…')
+          result = await loadDetail(patientId, reason)
+          if (generation.current !== mine) return false
+        }
         setOpening(null)
-        const chosen = await new Promise<AccessReason | null>((resolve) =>
-          setReasonPrompt({
-            identity,
-            choose: (r) => {
-              setReasonPrompt(null)
-              resolve(r)
-            },
-            cancel: () => {
-              setReasonPrompt(null)
-              resolve(null)
-            },
-          }),
-        )
-        if (chosen === null) return false
-        reason = chosen
-        setOpening('患者の基本情報を読み込んでいます…')
-        result = await loadDetail(patientId, reason)
+        if (result.kind !== 'ok') {
+          if (result.kind === 'failed' && result.message !== '') setOpenError(result.message)
+          return false
+        }
+        generation.current++
+        setOpenError(null)
+        setOpened((previous) => {
+          if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`患者を切り替えました：${result.detail.name}`)
+          return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail }
+        })
+        setNotices(after?.notices ?? [])
+        setCompare(after?.compare ?? false)
+        setPatientDirty(false)
+        setView('patient')
+        return true
+      } finally {
+        if (pendingOpen.current === mine) pendingOpen.current = null
       }
-      setOpening(null)
-      if (result.kind !== 'ok') {
-        if (result.kind === 'failed' && result.message !== '') setOpenError(result.message)
-        return false
-      }
-      setOpened((previous) => {
-        if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`患者を切り替えました：${result.detail.name}`)
-        return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail }
-      })
-      setNotices(after?.notices ?? [])
-      setCompare(after?.compare ?? false)
-      setPatientDirty(false)
-      setView('patient')
-      return true
     },
     [loadDetail],
   )
@@ -149,9 +179,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   useEffect(() => {
     const ref = initial.current
     if (ref === null) return
+    const mine = generation.current
     void loadDetail(ref.patientId, ref.accessReason as AccessReason | null).then((r) => {
+      // 読み込みの間に別の患者を開き始めた・登録に移ったときは、覚えていた患者を当てない。
+      if (generation.current !== mine) return
       setOpening(null)
-      if (r.kind === 'ok') setOpened({ ref, detail: r.detail })
+      if (r.kind === 'ok') {
+        generation.current++
+        setOpened({ ref, detail: r.detail })
+      }
       else {
         setView('home')
         if (r.kind === 'failed' && r.message !== '') setOpenError(r.message)
@@ -162,7 +198,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。 */
   const reload = useCallback(async () => {
     if (opened === null) return
+    const mine = generation.current
+    const seq = ++reloadSeq.current
     const r = await loadDetail(opened.ref.patientId, opened.ref.accessReason as AccessReason | null)
+    // 読み直しの間に別の患者を開いた・開き始めた・閉じたとき、後から別の読み直しを頼んだときは、応答を捨てる（成功も失敗も）。
+    if (generation.current !== mine || pendingOpen.current !== null || reloadSeq.current !== seq) return
     if (r.kind === 'ok') {
       if (r.detail.name !== opened.detail.name || r.detail.nameKana !== opened.detail.nameKana || r.detail.birthDate !== opened.detail.birthDate) {
         setBannerNotice(`基本情報を訂正しました：${r.detail.name}`)
@@ -170,11 +210,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setOpened({ ref: opened.ref, detail: r.detail })
     } else {
       // 読めなかったときは画面Cを出さない（前の内容も出さない）。
-      setOpened(null)
+      closePatient()
       setView('home')
       setOpenError(r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。')
     }
-  }, [opened, loadDetail])
+  }, [opened, loadDetail, closePatient])
 
   const loadCount = useCallback(() => {
     if (!can(PERM.reviews)) return
@@ -242,8 +282,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setOpenError(null)
         if (next === 'register') {
           // 登録の間は、それまで開いていた患者を閉じる（3節。前の患者の帯2のまま新しい患者を入れない）。
-          setOpened(null)
-          setBannerNotice(null)
+          closePatient()
           setReg(newRegState())
         }
         if (next === 'search') setSearchFocus((n) => n + 1)
@@ -251,7 +290,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setView(next)
       })
     },
-    [guard],
+    [guard, closePatient],
   )
 
   const openFromList = useCallback(
@@ -306,7 +345,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             onDifferent: () => {
               setReg((s) => (s === null ? s : { ...s, phase: 'candidates', checkedDifferent: [...s.checkedDifferent, candidate.patientId] }))
               setCompare(false)
-              setOpened(null)
+              closePatient()
               setView('register')
             },
             onSame: () => {

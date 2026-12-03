@@ -61,6 +61,19 @@ export function normalizeKana(value: string): { value: string; invalid: string }
   return { value: converted, invalid }
 }
 
+/**
+ * 氏名をサーバーの保存の形にそろえる（DemographicsInput.NormalizeName：前後の空白を除き、続く空白（半角・全角）を全角の空白1つに）。
+ * 訂正で「変えたかどうか」をサーバーと同じ形で比べるために使う（4.6節）。
+ */
+export function storedName(value: string): string {
+  return value.replace(/^[ 　]+|[ 　]+$/g, '').replace(/[ 　]+/g, '　')
+}
+
+/** カナをサーバーの保存の形にそろえる（DemographicsInput.NormalizeKana：NFKC の後、続く空白を全角の空白1つに）。ひらがなはカタカナに直す。 */
+export function storedKana(value: string): string {
+  return normalizeKana(value).value.replaceAll(' ', '　')
+}
+
 /** 地域（日本）の今日の日付（入力の確かめのためだけに使う。4.1節）。 */
 export function todayInJapan(now: Date = new Date()): { y: number; m: number; d: number } {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' })

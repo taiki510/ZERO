@@ -1,6 +1,6 @@
 // 画面B：新しい患者の登録（B1：入力、B2：重複の疑いの確かめ。docs/specs/patients-ui.md 4.2〜4.4節。REQ-201、REQ-202）。
 // 状態（入力と requestId）は業務画面の枠が持つ。候補を開いて確かめる間（4.3節）も、入力と requestId を捨てないため。
-import { useEffect, useRef, type Dispatch, type FormEvent, type SetStateAction } from 'react'
+import { useEffect, useLayoutEffect, useRef, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { NetworkError, parseCandidates, parseRegistered, registerPatient, searchPatients, type Candidate, type Registered } from './api'
 import { useFailureText } from './env'
 import { formatBirth, normalizeKana, parseBirthDate, sameText, sexLabels, sexOrder } from './format'
@@ -21,7 +21,8 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate 
   const { form, phase } = state
   const locked = phase === 'sending' || phase === 'unknown' || phase === 'reused'
 
-  useEffect(() => {
+  // B2 の見出しが出たのと同じ描画でフォーカスを移す（4.3節）。
+  useLayoutEffect(() => {
     if (phase === 'candidates') b2Ref.current?.focus()
   }, [phase, state.candidates])
 
@@ -170,7 +171,7 @@ export function RegisterScreen({ state, setState, onRegistered, onOpenCandidate 
         )}
         <CandidatesTable state={state} onOpenCandidate={onOpenCandidate} />
         <p className="field-hint">候補の住所・電話番号はこの表に出ません。開くと、入力した内容と並べて違いを示します。</p>
-        <div className="form-actions">
+        <div className="form-actions b2-actions">
           <button type="button" onClick={() => setState((s) => ({ ...s, phase: 'input' }))}>
             入力に戻る
           </button>
@@ -305,7 +306,7 @@ function ReusedOpen({ registered, onOpen }: { registered: Registered; onOpen: (r
 function CandidatesTable({ state, onOpenCandidate }: { state: RegState; onOpenCandidate: (c: Candidate) => void }) {
   const { body } = validateForm(state.form)
   return (
-    <div className="table-scroll">
+    <div className="table-scroll b2-table">
       <table className="patient-table">
         <caption>同じカナ・生年月日の患者</caption>
         <thead>

@@ -1,6 +1,6 @@
 // 患者の画面（#87。docs/specs/patients-ui.md）を、偽のAPIで確かめる。APIの形は docs/specs/patients.md 5節。
 // 患者の取り違え・二重登録に関わる流れ（patients-ui.md 12節の 1・2'・3・4・4'・6'・8・10）を、受入条件の番号つきで残す。
-// 架空の患者だけを使う。
+// 架空の患者だけを使う。氏名・カナは、サーバーの保存の形（空白は全角の空白1つ）で返す。
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
@@ -31,8 +31,8 @@ function problem(status: number, type: string, extra: Record<string, unknown> = 
 const taro: Row = {
   patientId: 'p-1',
   patientNumber: '12340',
-  name: '架空 太郎',
-  nameKana: 'カクウ タロウ',
+  name: '架空　太郎',
+  nameKana: 'カクウ　タロウ',
   birthDate: '1980-01-01',
   sex: 'male',
   postalCode: '1000001',
@@ -40,13 +40,28 @@ const taro: Row = {
   phone: '000-0000-0000',
 }
 
-const other: Row = { ...taro, patientId: 'p-2', patientNumber: '12357', name: '架空 太朗', postalCode: '1000002', address: '架空県架空市5-6', phone: '000-1111-2222' }
+const other: Row = { ...taro, patientId: 'p-2', patientNumber: '12357', name: '架空　太朗', postalCode: '1000002', address: '架空県架空市5-6', phone: '000-1111-2222' }
 
-type Options = { reasonRequired?: boolean; registerResponses?: (() => Response | Promise<Response>)[] }
+type Options = {
+  reasonRequired?: boolean
+  registerResponses?: (() => Response | Promise<Response>)[]
+  /** 患者の詳細の GET を止める・差し替える（n はその患者の何回目の GET か）。Promise を返すと、それが解けるまで応答しない。 */
+  holdGet?: (patientId: string, n: number) => Promise<Response | undefined> | undefined
+}
+
+/** 外から解ける約束（応答を止めておき、好きなときに流す）。 */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined
+  const promise = new Promise<T>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
 
 /** 患者のAPIをまねる偽のサーバー。送られた要求を記録する。 */
 function fakeServer(rows: Row[], options: Options = {}) {
   const calls: { method: string; url: string; body: Record<string, unknown> | null }[] = []
+  const getCounts = new Map<string, number>()
   const identity = (r: Row) => ({
     patientId: r.patientId,
     patientNumber: r.patientNumber,
@@ -105,7 +120,7 @@ function fakeServer(rows: Row[], options: Options = {}) {
         (r) =>
           (b.patientNumber === undefined || Number(b.patientNumber) === Number(r.patientNumber)) &&
           (b.nameKanaPrefix === undefined || r.nameKana.replaceAll(' ', '').startsWith(String(b.nameKanaPrefix).replaceAll(' ', ''))) &&
-          (b.nameKanaExact === undefined || r.nameKana === b.nameKanaExact) &&
+          (b.nameKanaExact === undefined || r.nameKana.replaceAll('　', ' ') === String(b.nameKanaExact).replaceAll('　', ' ')) &&
           (b.birthDate === undefined || r.birthDate === b.birthDate),
       )
       return json({ results: found.map(identity), truncated: false })
@@ -117,6 +132,13 @@ function fakeServer(rows: Row[], options: Options = {}) {
     }
     const m = /^\/api\/patients\/([^/?]+)(.*)$/.exec(url)
     if (m && method === 'GET') {
+      const n = (getCounts.get(m[1]) ?? 0) + 1
+      getCounts.set(m[1], n)
+      const held = options.holdGet?.(m[1], n)
+      if (held) {
+        const replaced = await held
+        if (replaced) return replaced
+      }
       const params = new URLSearchParams(m[2].split('?')[1] ?? '')
       if (options.reasonRequired && !params.has('accessReason')) return problem(403, 'access-reason-required')
       const r = rows.find((x) => x.patientId === m[1]) ?? (m[1] === 'p-new' ? { ...taro, patientId: 'p-new', patientNumber: '99' } : undefined)
@@ -181,7 +203,7 @@ describe('画面A：患者を探す（REQ-203、NFR-027 の5・6）', () => {
     expect(row.textContent).toContain('同じ読みの患者あり')
 
     fireEvent.keyDown(row, { key: 'Enter' })
-    await screen.findByRole('heading', { name: /基本情報：架空 太郎/ })
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
     expect(banner().textContent).toContain('0012340')
     expect(calls.find((c) => c.url.startsWith('/api/patients/p-1'))?.url).toContain('include=versions%2CidentityLinkHistory')
   })
@@ -238,7 +260,7 @@ describe('開く理由を選ぶ段（patients-ui.md 2.2節）', () => {
     const again = await screen.findByRole('dialog')
     fireEvent.click(within(again).getByRole('radio', { name: 'その他' }))
     fireEvent.click(within(again).getByRole('button', { name: '開く' }))
-    await screen.findByRole('heading', { name: /基本情報：架空 太郎/ })
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
 
     // 住所の変更の後の読み直しでも、同じ理由を渡す（理由の段は出ない）。
     fireEvent.click(screen.getByRole('button', { name: '住所・電話番号を変更する' }))
@@ -309,6 +331,9 @@ describe('画面B：新しい患者の登録（REQ-201、REQ-202）', () => {
     await screen.findByRole('heading', { name: /まだ登録していません/ })
     expect(screen.getByText('開いて確かめた：別の人')).toBeTruthy()
     expect(banner().textContent).toContain('新しい患者を登録しています')
+    // 別人と決めた候補の氏名を、帯2の切り替えの知らせに残さない（画面のレビューの必須2。UI-3-7）。
+    expect(banner().textContent).not.toContain('患者を切り替えました')
+    expect(banner().textContent).not.toContain('架空　太朗')
   })
 
   it('REQ-202（臨床安全の必須2）：結果が分からないときは入力を変えさせず、同じ requestId・同じ内容で送り直す', async () => {
@@ -362,7 +387,7 @@ describe('画面D・E：変更と訂正（REQ-208 の1・2）', () => {
     renderWorkspace()
     await searchById('12340')
     fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012340/ }), { key: 'Enter' })
-    await screen.findByRole('heading', { name: /基本情報：架空 太郎/ })
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
     return calls
   }
 
@@ -375,8 +400,8 @@ describe('画面D・E：変更と訂正（REQ-208 の1・2）', () => {
 
     expect(calls.find((c) => c.url.endsWith('/demographics-versions'))?.body).toEqual({
       expectedVersionId: 'v-p-1',
-      name: '架空 太郎',
-      nameKana: 'カクウ タロウ',
+      name: '架空　太郎',
+      nameKana: 'カクウ　タロウ',
       birthDate: '1980-01-01',
       sex: 'male',
       postalCode: '1000001',
@@ -384,6 +409,38 @@ describe('画面D・E：変更と訂正（REQ-208 の1・2）', () => {
       phone: '000-0000-0000',
       reason: null,
     })
+  })
+
+  it('REQ-208-2（画面のレビューの必須1）：保存の形のカナ（全角の空白）に触れなければ「変更あり」にせず、理由だけでは進めない。氏名だけ直せば E2 と完了の文は氏名だけ', async () => {
+    // サーバーは氏名・カナの空白を全角の空白1つにして保存する（taro もその形）。
+    const calls = fakeServer([taro])
+    renderWorkspace()
+    await searchById('12340')
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012340/ }), { key: 'Enter' })
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
+    fireEvent.click(screen.getByRole('button', { name: '氏名・生年月日・性別を訂正する' }))
+    const kana = screen.getByLabelText('カナ')
+    fireEvent.blur(kana)
+    fireEvent.change(screen.getByLabelText('訂正の理由*'), { target: { value: '確かめ' } })
+
+    expect(screen.queryByText('変更あり')).toBeNull()
+    expect(screen.getByText('変えた項目がありません。')).toBeTruthy()
+    expect((screen.getByRole('button', { name: '訂正の内容を確かめる' }) as HTMLButtonElement).disabled).toBe(true)
+
+    // 半角の空白で入れ直しても、空白の種類の違いは変更にしない。
+    fireEvent.change(kana, { target: { value: 'カクウ タロウ' } })
+    fireEvent.change(screen.getByLabelText('氏名'), { target: { value: '架空 大郎' } })
+    expect(screen.getAllByText('変更あり')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '訂正の内容を確かめる' }))
+    const dialog = await screen.findByRole('dialog', { name: '訂正の内容を確かめてください' })
+    expect(within(dialog).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['氏名：架空　太郎 → 架空　大郎'])
+    fireEvent.click(within(dialog).getByRole('button', { name: '訂正する' }))
+    await screen.findByText(/訂正しました（氏名）。/)
+
+    const body = calls.find((c) => c.url.endsWith('/demographics-versions'))?.body
+    expect(body).toMatchObject({ name: '架空　大郎', nameKana: 'カクウ　タロウ' })
+    // カナ・生年月日を変えていないので、同じカナ・生年月日の検索はしない。
+    expect(calls.filter((c) => c.url === '/api/patients/search')).toHaveLength(1)
   })
 
   it('REQ-208-2：氏名の訂正は理由が空だと進めず、確かめの最初のフォーカスは［やめる］。連絡先の3項目は読んだ値のまま送る', async () => {
@@ -397,14 +454,14 @@ describe('画面D・E：変更と訂正（REQ-208 の1・2）', () => {
     fireEvent.click(next)
 
     const dialog = await screen.findByRole('dialog', { name: '訂正の内容を確かめてください' })
-    expect(dialog.textContent).toContain('氏名：架空 太郎 → 架空 大郎')
+    expect(dialog.textContent).toContain('氏名：架空　太郎 → 架空　大郎')
     expect(dialog.textContent).toContain('患者ID 0012340')
     expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'やめる' }))
     fireEvent.click(within(dialog).getByRole('button', { name: '訂正する' }))
     await screen.findByText(/訂正しました（氏名）/)
 
     const body = calls.find((c) => c.url.endsWith('/demographics-versions'))?.body
-    expect(body).toMatchObject({ name: '架空 大郎', postalCode: '1000001', address: '架空県架空市1-2-3', phone: '000-0000-0000', reason: '登録時の漢字の誤り' })
+    expect(body).toMatchObject({ name: '架空　大郎', postalCode: '1000001', address: '架空県架空市1-2-3', phone: '000-0000-0000', reason: '登録時の漢字の誤り' })
   })
 })
 
@@ -440,6 +497,96 @@ describe('画面F：同一人物の疑いの印（REQ-209 の1・7）', () => {
     })
     await screen.findByText(/同一人物の疑いの印を付けました（相手：患者ID 0012357）/)
     expect(calls.find((c) => c.url.endsWith('/identity-links'))?.body).toEqual({ otherPatientId: 'p-2', reason: '受付で同じ人が別の診察券を持っていた' })
+  })
+})
+
+describe('患者の取り違え：遅れて届いた応答（コード・臨床安全のレビューの必須1。patients-ui.md 2.2節）', () => {
+  async function openTaroAndLink() {
+    await searchById('12340')
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012340/ }), { key: 'Enter' })
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
+    // 印を付けると、画面Cを読み直す（1人目（p-1）の2回目の GET。これを止めておく）。
+    fireEvent.click(screen.getByRole('button', { name: '同一人物の疑いの印を付ける' }))
+    const dialog = await screen.findByRole('dialog', { name: '同一人物の疑いの印を付ける' })
+    const input = within(dialog).getByLabelText('相手の患者ID')
+    fireEvent.change(input, { target: { value: '12357' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await within(dialog).findByText('架空 太朗')
+    fireEvent.change(within(dialog).getByLabelText('理由*'), { target: { value: '試験' } })
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: '印を付ける' }))
+    })
+  }
+
+  async function openJiro() {
+    await searchById('12357')
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012357/ }), { key: 'Enter' })
+    await screen.findByRole('heading', { name: /基本情報：架空　太朗/ })
+  }
+
+  async function flush() {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+  }
+
+  function expectJiroOpen() {
+    expect(screen.queryByRole('heading', { name: /基本情報：架空　太郎/ })).toBeNull()
+    expect(screen.getByRole('heading', { name: /基本情報：架空　太朗/ })).toBeTruthy()
+    expect(banner().textContent).toContain('0012357')
+    expect(banner().textContent).not.toContain('0012340')
+  }
+
+  it('前の患者の読み直しが、別の患者を開いた後に届いても、帯2と画面Cは後から開いた患者のまま', async () => {
+    const gate = deferred<Response | undefined>()
+    fakeServer([taro, other], { holdGet: (id, n) => (id === 'p-1' && n === 2 ? gate.promise : undefined) })
+    renderWorkspace()
+    await openTaroAndLink()
+    await openJiro()
+
+    gate.resolve(undefined)
+    await flush()
+    expectJiroOpen()
+  })
+
+  it('前の患者の読み直しが、別の患者を開いた後に失敗で届いても、後から開いた患者を閉じない', async () => {
+    const gate = deferred<Response | undefined>()
+    fakeServer([taro, other], { holdGet: (id, n) => (id === 'p-1' && n === 2 ? gate.promise : undefined) })
+    renderWorkspace()
+    await openTaroAndLink()
+    await openJiro()
+
+    gate.resolve(json({}, 500))
+    await flush()
+    expectJiroOpen()
+    expect(screen.queryByText(/読み込めませんでした/)).toBeNull()
+  })
+
+  it('ロックを解いた後の読み直しが、別の患者を開いた後に届いても、後から開いた患者のまま', async () => {
+    const gate = deferred<Response | undefined>()
+    fakeServer([taro, other], { holdGet: (id, n) => (id === 'p-1' && n === 1 ? gate.promise : undefined) })
+    render(<Workspace session={session} patient={{ patientId: 'p-1', accessReason: null }} onUnauthorized={() => undefined} />)
+    await openJiro()
+
+    gate.resolve(undefined)
+    await flush()
+    expectJiroOpen()
+  })
+
+  it('続けて2人を開いたとき、先に頼んだ患者の応答が後から届いても、後に頼んだ患者が開く', async () => {
+    const gate = deferred<Response | undefined>()
+    fakeServer([taro, other], { holdGet: (id, n) => (id === 'p-1' && n === 1 ? gate.promise : undefined) })
+    renderWorkspace()
+    nav(/患者を探す/)
+    fireEvent.change(screen.getByLabelText('カナ（先頭から）'), { target: { value: 'カクウ' } })
+    fireEvent.click(screen.getByRole('button', { name: '探す' }))
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012340/ }), { key: 'Enter' })
+    fireEvent.keyDown(screen.getByRole('row', { name: /患者ID 0012357/ }), { key: 'Enter' })
+    await screen.findByRole('heading', { name: /基本情報：架空　太朗/ })
+
+    gate.resolve(undefined)
+    await flush()
+    expectJiroOpen()
   })
 })
 

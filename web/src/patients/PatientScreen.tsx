@@ -16,7 +16,7 @@ import {
   type PatientDetail,
   type Version,
 } from './api'
-import { digitsOnly, formatBirth, formatDate, formatDateTime, formatPatientNumber, normalizeKana, orNone, parseBirthDate, sameText, sexLabels, sexOrder, type Sex } from './format'
+import { digitsOnly, formatBirth, formatDate, formatDateTime, formatPatientNumber, normalizeKana, orNone, parseBirthDate, sameText, sexLabels, sexOrder, storedKana, storedName, type Sex } from './format'
 import { AddLinkDialog, RemoveLinkDialog } from './LinkDialogs'
 import { useFailureText } from './env'
 import { Dialog, Notice, PatientNumber } from './ui'
@@ -385,8 +385,9 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
     if (Object.keys(found).length > 0 || birthParsed.kind !== 'ok') return null
     return {
       expectedVersionId: detail.currentVersionId,
-      name: name.trim(),
-      nameKana: kanaParsed.value,
+      // サーバーの保存の形で送る。変えていない項目は、読んだ詳細と同じ値になる。
+      name: storedName(name),
+      nameKana: storedKana(kana),
       birthDate: birthParsed.iso,
       sex,
       postalCode: detail.postalCode,
@@ -396,11 +397,12 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
     }
   }
 
-  const changedIdentity =
-    name.trim() !== detail.name ||
-    kanaParsed.value !== detail.nameKana ||
-    (birthParsed.kind === 'ok' ? birthParsed.iso : birth) !== detail.birthDate ||
-    sex !== detail.sex
+  // 変えたかどうかは、サーバーの保存の形にそろえて比べる（空白の種類・数の違いは変更にしない。4.6節）。
+  // 「変更あり」の印、［訂正の内容を確かめる］を押せるか、E2 の前→後、完了の文は、どれもこの比べ方による。
+  const nameChanged = storedName(name) !== detail.name
+  const kanaChanged = storedKana(kana) !== detail.nameKana
+  const birthChanged = (birthParsed.kind === 'ok' ? birthParsed.iso : birth) !== detail.birthDate
+  const changedIdentity = nameChanged || kanaChanged || birthChanged || sex !== detail.sex
 
   const send = async (body: CorrectionBody) => {
     setSending(true)
@@ -564,7 +566,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
                   <td>{detail.name}</td>
                   <td>
                     <input id="edit-name" ref={firstRef} value={name} onChange={(e) => setName(e.target.value)} />
-                    {changed(name.trim() !== detail.name)}
+                    {changed(nameChanged)}
                     {err('name')}
                   </td>
                 </tr>
@@ -574,8 +576,8 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
                   </th>
                   <td>{detail.nameKana}</td>
                   <td>
-                    <input id="edit-kana" value={kana} onChange={(e) => setKana(e.target.value)} onBlur={() => setKana(normalizeKana(kana).value)} />
-                    {changed(kanaParsed.value !== detail.nameKana)}
+                    <input id="edit-kana" value={kana} onChange={(e) => setKana(e.target.value)} onBlur={() => setKana(storedKana(kana))} />
+                    {changed(kanaChanged)}
                     {err('nameKana')}
                   </td>
                 </tr>
@@ -587,7 +589,7 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
                   <td>
                     <input id="edit-birth" value={birth} onChange={(e) => setBirth(e.target.value)} />
                     <span className="field-echo">{birthParsed.kind === 'ok' ? `→ ${formatBirth(birthParsed.iso, birthParsed.age)}` : ''}</span>
-                    {changed(birthParsed.kind === 'ok' && birthParsed.iso !== detail.birthDate)}
+                    {changed(birthParsed.kind === 'ok' && birthChanged)}
                     {err('birthDate')}
                   </td>
                 </tr>

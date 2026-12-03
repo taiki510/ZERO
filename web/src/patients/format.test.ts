@@ -1,6 +1,6 @@
 // 入力の直し方と表示の形（#87。docs/specs/patients-ui.md 4.1・4.2節）。架空の値だけを使う。
 import { describe, expect, it } from 'vitest'
-import { formatBirth, formatPatientNumber, normalizeKana, normalizePatientNumberInput, parseBirthDate } from './format'
+import { formatBirth, formatPatientNumber, normalizeKana, normalizePatientNumberInput, parseBirthDate, storedKana, storedName } from './format'
 
 const now = new Date('2026-12-03T03:00:00Z')
 
@@ -38,5 +38,15 @@ describe('患者IDの見せ方と入力（REQ-203 の1、UI-3-9）', () => {
 
   it('生年月日は YYYY/MM/DD と満年齢で見せる（UI-3-2）', () => {
     expect(formatBirth('1980-01-01', 46)).toBe('1980/01/01（満46歳）')
+  })
+})
+
+describe('サーバーの保存の形にそろえる（REQ-208 の2。画面のレビューの必須1）', () => {
+  it('REQ-208-2：氏名・カナは、前後の空白を除き、続く空白（半角・全角）を全角の空白1つにする', () => {
+    expect(storedName('  架空 　太郎 ')).toBe('架空　太郎')
+    expect(storedName('架空　太郎')).toBe('架空　太郎')
+    expect(storedKana('かくう  たろう')).toBe('カクウ　タロウ')
+    expect(storedKana('カクウ　タロウ')).toBe('カクウ　タロウ')
+    expect(storedKana('ｶｸｳ ﾀﾛｳ')).toBe('カクウ　タロウ')
   })
 })
