@@ -12,6 +12,7 @@
 #   使わせるものは下の許可の一覧で数え、それ以外は聞かずに拒否する（--permission-mode dontAsk）。git の履歴などは、
 #   このスクリプトが材料（.audit-facts/facts.md）に書き出して渡す
 # - 3日続けて成功していなければ、オーナーに知らせる Issue を1件だけ作る（監視役そのものが止まったことに気づくため）
+# - 監視の後に、オーナーの作業が要る Issue（audit-stop・owner-decision）を ntfy で知らせる（scripts/host/owner-notify.sh。#176）
 #
 # 終了コード：0＝成功、または今回は動かす必要がない・動かせない（間隔、ロック、使用量）。1＝失敗
 #
@@ -30,6 +31,8 @@ state_dir="$HOME/.local/state/zero"
 mkdir -p "$state_dir/audit-runs"
 # shellcheck source=scripts/host/git-guard.sh
 . "$repo/scripts/host/git-guard.sh"
+# shellcheck source=scripts/host/owner-notify.sh
+. "$repo/scripts/host/owner-notify.sh"
 
 now_jst() { TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M'; }
 log() { echo "$(now_jst) [audit] $*"; }
@@ -180,6 +183,10 @@ status=0
     --output-format json \
     --allowedTools "${allow[@]}" \
     --disallowedTools "${deny[@]}" </dev/null >"$out" 9>&-) || status=$?
+
+# 監視役が緊急停止（audit-stop）や判断待ちの Issue を作っていれば、すぐにオーナーに知らせる（#176）。連続運転と同じ
+# 仕組み（scripts/host/owner-notify.sh）と同じ送った記録を使うので、重ねて送らない。PR の判定は連続運転に任せる
+owner_notify
 
 if (( status == 0 )) && jq -e '.is_error == false' "$out" >/dev/null 2>&1; then
   date +%s >"$last_file"

@@ -188,7 +188,35 @@ ZERO_LOOP_CYCLE_TIMEOUT=4h # サイクル全体の時間の上限（ZERO_PM_TIME
 
 サイクルを起動できない状態（上の「それ以外」、サイクルの失敗、使用量を測れない、前のサイクルが動いている、運転設定を確かめられない）が4時間（`ZERO_LOOP_ALERT_AFTER_SEC`、既定 14400）続くと、タイトルが `【連続運転】` で始まる判断待ち（`owner-decision`）の Issue を1件作って知らせる。理由と確かめ方を本文に書く。直ってサイクルが成功すると、連続運転が自分で閉じる。運転設定の「停止」と、使用量で区切ってリセットを待っている間は数えない。Issue の作成には、手順6でログインした `gh` を使う。
 
-`scripts/pm-loop.sh`・`scripts/pm-cycle.sh`・`scripts/usage-check.sh` を直したときは、偽の claude を使う試験 `scripts/host/test-pm-loop.sh` を通す（本物の claude は呼ばない。2分ほど。CIでも毎回動く）。
+#### オーナーへの通知（ntfy）
+
+オーナーの作業が要るものを、オーナーのスマートフォンに ntfy（公開サーバー ntfy.sh。登録は要らない）で知らせる（#176。`scripts/host/owner-notify.sh`）。連続運転が1周ごとに次のものを GitHub から集め、まだ知らせていないものだけを1件ずつ送る。
+
+| 対象 | 通知の依頼 |
+| --- | --- |
+| 開いている `owner-decision` の Issue | 「判断待ち #N に答えてください」（`【連続運転】` の Issue は「連続運転が止まっています。#N を見て、仮想マシンで直してください」） |
+| 開いている `audit-stop` の Issue | 「監視役の緊急停止 #N を確かめてください」 |
+| `owner-approved` がないために取り込めないPR | 「PR #N に owner-approved を付けてください」 |
+| `owner-approved` の付け直しが要るために取り込めないPR | 「PR #N の owner-approved を付け直してください」 |
+
+- PRは `.claude/hooks/check-merge-ready.sh` の判定から拾う。`owner-approved` のほかに止めている理由（レビュー、CI、`gate-change-approved` など）が残っている間は知らせない（付けた後に中身が変わって付け直しになる手間を避けるため）。判定は作業コピーのファイルを動かすので、作業コピーを信用できる周（git の設定が基準どおりで、変更のない main で、手元のコミットも確かめた）だけ行う。そうでない周も、Issue は知らせる
+- 通知の本文は、何をしてほしいかと番号・タイトルだけ。Issue・PRの本文は送らない。通知を押すと GitHub のページが開く（ntfy の Click と同じ働きの `click` に URL を入れる）
+- 知らせたものは `~/.local/state/zero/owner-notify-sent` に記録し、同じものは重ねて送らない。24時間たっても残っているものは、1日1回まとめて1件で送り直す。なくなったもの（閉じた、取り込んだ）は記録から消す
+- 監視役（手順15）も、監視の後に同じ仕組みで送る（監視役が `audit-stop` を作ったとき、連続運転の次の周を待たずに届く）。記録は共通なので、重ねて送らない
+- 送れなかったときは、ログ（`journalctl -u zero-pm-loop.service`、監視役は `~/.local/state/zero/audit.log`）に「オーナーへの通知を送れませんでした」と書き、次の周に送り直す。通知の失敗で周は止まらない
+
+設定は、`~/.config/zero/pm.env` に1行書く（オーナーが書く。2026-12-03 に設定済み）。
+
+```bash
+ZERO_NTFY_TOPIC=<トピック名>   # 英数字と _ - の64文字まで
+```
+
+- トピック名は、知っている人なら誰でも通知を読め、偽の通知を送れる。推測されにくい長い名前にし、リポジトリ・Issue・PR・ログに書かない。漏れたと思ったら、新しい名前に変えてスマートフォンの ntfy アプリの購読も変える
+- 連続運転は、このファイルを読んだ後、トピック名を環境変数から消してシェルの変数にだけ持つ（`scripts/host/load-env.sh`）。PMや担当（Claude）のプロセスには渡らない。送るときは、トピック名を JSON の本文に入れて `https://ntfy.sh/` に送り、URL やコマンドの引数には入れない。curl のエラー出力は捨て、終了コードと HTTP の状態だけをログに書く
+- 設定がなければ送らず、ログに1回だけ「ZERO_NTFY_TOPIC がない」と書く。書いた後に設定すれば、次の周から送る（サービスの起動し直しは要らない）
+- 試しに送るときは、スマートフォンでそのトピックを購読してから、判断待ちの Issue を1件作る（次の周の終わりに届く）
+
+`scripts/pm-loop.sh`・`scripts/pm-cycle.sh`・`scripts/usage-check.sh`・`scripts/host/owner-notify.sh` を直したときは、偽の claude を使う試験 `scripts/host/test-pm-loop.sh` を通す（本物の claude は呼ばない。2分ほど。CIでも毎回動く）。
 
 ### 14. Windows の再起動の後に、仮想マシンを自動で起動する（任意）
 
@@ -232,6 +260,7 @@ PMから独立して、開発が方針どおりに進んでいるかを1日1回�
 - ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）
 - PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）。「作業コピーが main 以外のブランチにあるか、変更か手元のコミットが残っている」が続いていたら、手順13の終わりのとおり直す。止まった状態が4時間続けば `【連続運転】` の判断待ちの Issue が立つが、`gh` のログインが切れているとそれも届かないので、ここでも確かめる。「書きかけを退避し」が頻繁に出ていたら、PMのサイクルが途中で切れていないか（時間の上限など）を見る
 - 監視役の記録（`tail -n 50 ~/.local/state/zero/audit.log`）。毎日「監視が終わりました」が出ているか
+- オーナーへの通知（手順13）。連続運転と監視役の記録に「オーナーへの通知を送れませんでした」が続いていないか、「ZERO_NTFY_TOPIC がない」が出ていないか（`journalctl -u zero-pm-loop.service --since today | grep オーナーへの通知`）
 - `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。1サイクルの消費が上限の余裕（5時間枠25%、週間枠10%）を超えていたら、上限の既定値の見直しをPMに提案する
 - ディスクの使用量（`docker system df`。溜まっていたら `docker system prune`）
 - GitHub のトークンと Claude のトークンの有効期限

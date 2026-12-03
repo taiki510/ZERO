@@ -25,6 +25,8 @@ export GIT_CONFIG_NOSYSTEM=1
 unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ZERO_LOOP_FAILS ZERO_LOOP_ITERATION
 # 連続運転の周の中（PMや担当のセッション）から試験を動かしたとき、本物の連続運転の値を引き継がないようにする
 unset ZERO_LOOP_ORIGIN_MAIN ZERO_PM_RECOVERED ZERO_USAGE_LIMIT_5H ZERO_USAGE_LIMIT_7D ZERO_PM_RECORD_TRIES
+# 本物のオーナーへの通知のトピック名を引き継がない（#176。送り先は偽の curl だが、試験の記録に残さないため）
+unset ZERO_NTFY_TOPIC zero_ntfy_topic
 F="$T/fake"
 G() { "$real_git" -c user.name=test -c user.email=test@example.invalid "$@"; }
 
@@ -114,13 +116,27 @@ case "$1 $2" in
     jq --argjson n "$3" 'map(if .number == $n then .state = "CLOSED" else . end)' "$db" >"$db.tmp" && mv "$db.tmp" "$db" ;;
   "issue view")
     jq -r --argjson n "$3" ".[] | select(.number == \$n) | ${jqexpr}" "$db" ;;
+  "pr list")
+    # 開いている PR を $F/prs.json に置く（オーナーへの通知の試験用。#176）
+    [[ -s "$F/prs.json" ]] && cat "$F/prs.json" || echo '[]' ;;
   *) exit 1 ;;
 esac
 EOF
-chmod +x "$T/bin/claude" "$T/bin/git" "$T/bin/gh"
+# 偽の curl（オーナーへの通知 ntfy の試験用。#176）：引数を $F/curl-args.log に、標準入力（送る JSON）を
+#   $F/ntfy.log に1行ずつ書き、HTTP の状態 200 を返す。$F/curl-fail があれば何も受け取らずに失敗する（届かない、のまね）
+cat >"$T/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+F="$ZT_FAKE_DIR"
+echo "$*" >>"$F/curl-args.log"
+if [[ -f "$F/curl-fail" ]]; then echo "curl: (7) Failed to connect" >&2; exit 7; fi
+body="$(cat)"
+printf '%s\n' "$body" >>"$F/ntfy.log"
+printf '200'
+EOF
+chmod +x "$T/bin/claude" "$T/bin/git" "$T/bin/gh" "$T/bin/curl"
 
-if [[ "$(command -v claude)" != "$T/bin/claude" || "$(command -v gh)" != "$T/bin/gh" ]]; then
-  echo "偽の claude か gh が先に見つからない（本物が呼ばれるおそれ）ため、中止します。" >&2
+if [[ "$(command -v claude)" != "$T/bin/claude" || "$(command -v gh)" != "$T/bin/gh" || "$(command -v curl)" != "$T/bin/curl" ]]; then
+  echo "偽の claude・gh・curl が先に見つからない（本物が呼ばれるおそれ）ため、中止します。" >&2
   exit 1
 fi
 
@@ -990,6 +1006,142 @@ G -C "$T/seed" commit -qam "運転設定の行を直す"
 G -C "$T/seed" push -q origin HEAD:main
 run_loop 1
 check "行が直れば、次の周で起動する" '[[ $(count pm) == 1 ]]'
+
+echo "== 18. オーナーの作業が要るものを ntfy で知らせる（scripts/host/owner-notify.sh。#176） =="
+reset_alert
+rm -f "$F/ntfy.log" "$F/curl-args.log" "$F/prs.json" "$F/merge-calls.log" "$st"/owner-notify-*
+topic="ztTopicSecret42"
+nmsg() { if [[ -f "$F/ntfy.log" ]]; then wc -l <"$F/ntfy.log"; else echo 0; fi; }
+msgs() { jq -r '"\(.click // "-")|\(.message | gsub("\n"; "/"))"' "$F/ntfy.log"; }
+add_issue() { # add_issue <番号> <ラベル> <タイトル>
+  jq --argjson n "$1" --arg l "$2" --arg t "$3" '. + [{number: $n, title: $t, url: ("https://github.com/example/zero/issues/" + ($n | tostring)), state: "OPEN", labels: [$l]}]' \
+    "$F/issues.json" >"$F/issues.tmp" && mv "$F/issues.tmp" "$F/issues.json"
+}
+# 取り込みの判定（.claude/hooks/check-merge-ready.sh）は、偽のものを main に入れて差し替える。
+# PR ごとの出力を $F/merge-<番号>.out、終了コードを $F/merge-<番号>.rc に置く（なければ 3＝確かめられない）
+G -C "$T/seed" pull -q --ff-only origin main
+cat >"$T/seed/.claude/hooks/check-merge-ready.sh" <<'EOF'
+#!/usr/bin/env bash
+F="$ZT_FAKE_DIR"
+echo "$1" >>"$F/merge-calls.log"
+cat "$F/merge-$1.out" 2>/dev/null
+exit "$(cat "$F/merge-$1.rc" 2>/dev/null || echo 3)"
+EOF
+G -C "$T/seed" commit -qam "試験：取り込みの判定を偽のものに差し替える"
+G -C "$T/seed" push -q origin HEAD:main
+"$real_git" -C "$R" pull -q --ff-only origin main
+probe 0.10 0.20; pm false "NEXT_CYCLE=continue"
+
+# 18-1 設定がなければ送らず、ログに1回だけ書く
+echo '[]' >"$F/issues.json"
+add_issue 172 owner-decision "判断待ちの例"
+run_loop 2
+check "設定（ZERO_NTFY_TOPIC）がなければ送らず、ログに1回だけ書き、周は続ける" '[[ $(nmsg) == 0 && $(grep -c "ZERO_NTFY_TOPIC がない" "$F/loop.log") == 1 && $(count pm) == 2 ]]'
+run_loop 1
+check "設定がないことは、起動し直した後も重ねて書かない" '[[ $(nmsg) == 0 ]] && ! grep -q "ZERO_NTFY_TOPIC がない" "$F/loop.log"'
+
+# 18-2 設定したら、新しいものを1件ずつ送る
+mkdir -p "$HOME/.config/zero"
+echo "ZERO_NTFY_TOPIC=$topic" >"$HOME/.config/zero/pm.env"
+jq '.[0].body = "本文は送らない"' "$F/issues.json" >"$F/issues.tmp" && mv "$F/issues.tmp" "$F/issues.json"
+add_issue 173 owner-decision "【連続運転】PMの定例サイクルを起動できない状態が続いています"
+add_issue 174 owner-decision "閉じた判断待ち"
+jq 'map(if .number == 174 then .state = "CLOSED" else . end)' "$F/issues.json" >"$F/issues.tmp" && mv "$F/issues.tmp" "$F/issues.json"
+add_issue 175 type:infra "ほかの Issue"
+cat >"$F/prs.json" <<'EOF'
+[{"number":180,"title":"方針の文書を変える","url":"https://github.com/example/zero/pull/180","isDraft":false},
+ {"number":181,"title":"レビュー待ち","url":"https://github.com/example/zero/pull/181","isDraft":false},
+ {"number":182,"title":"付け直しが要る","url":"https://github.com/example/zero/pull/182","isDraft":false},
+ {"number":183,"title":"取り込める","url":"https://github.com/example/zero/pull/183","isDraft":false},
+ {"number":184,"title":"判定できない","url":"https://github.com/example/zero/pull/184","isDraft":false},
+ {"number":185,"title":"下書き","url":"https://github.com/example/zero/pull/185","isDraft":true}]
+EOF
+printf '%s\n' "PR #180（リスクB）" "  OK  CI" "  NG  方針の文書（docs/vision/README.md）に触っているのに owner-approved ラベルがない。オーナーの承認を待つ（PMは付けない）" "判定：まだ取り込めない" >"$F/merge-180.out"
+echo 1 >"$F/merge-180.rc"
+printf '%s\n' "  NG  方針の文書（docs/vision/README.md）に触っているのに owner-approved ラベルがない。オーナーの承認を待つ（PMは付けない）" "  NG  コードの承認がない" >"$F/merge-181.out"
+echo 1 >"$F/merge-181.rc"
+printf '%s\n' "  NG  方針の文書（docs/process/authority.md）に触っているが、owner-approved（2026-12-03T00:00:00Z に taiki510 が付けた）の後に方針の文書が変わった：x。オーナーが確かめて付け直すまで待つ（PMは外したり付けたりしない）" >"$F/merge-182.out"
+echo 1 >"$F/merge-182.rc"
+echo "判定：取り込んでよい" >"$F/merge-183.out"; echo 0 >"$F/merge-183.rc"
+echo 3 >"$F/merge-184.rc"
+cat >"$F/pm.hook" <<'EOF'
+env >"$ZT_FAKE_DIR/pm-env.txt"
+EOF
+run_loop 1
+rm -f "$F/pm.hook"
+check "新しいもの（判断待ち2件、owner-approved を待つ PR 2件）を1件ずつ送る" '[[ $(nmsg) == 4 && $(count pm) == 1 ]] && grep -q "オーナーへの通知を 4件送りました" "$F/loop.log"'
+check "判断待ちには「答えてください」と、番号・タイトル・URL（click）" 'msgs | grep -qx "https://github.com/example/zero/issues/172|判断待ち #172 に答えてください/判断待ちの例"'
+check "連続運転の知らせには、直してほしいことを書く" 'msgs | grep -q "^https://github.com/example/zero/issues/173|連続運転が止まっています。#173 を見て、仮想マシンで直してください/【連続運転】"'
+check "owner-approved がない PR には「付けてください」" 'msgs | grep -qx "https://github.com/example/zero/pull/180|PR #180 に owner-approved を付けてください/方針の文書を変える"'
+check "付け直しが要る PR には「付け直してください」" 'msgs | grep -q "^https://github.com/example/zero/pull/182|PR #182 の owner-approved を付け直してください"'
+check "閉じた Issue、ほかの Issue、ほかの理由でも止まっている PR、取り込める PR、判定できない PR は送らない" '! grep -qE "#17[45]|#18[1345]" "$F/ntfy.log"'
+check "下書きの PR は判定もしない" '! grep -qx 185 "$F/merge-calls.log" && grep -qx 180 "$F/merge-calls.log"'
+check "Issue の本文は送らない" '! grep -q "本文は送らない" "$F/ntfy.log"'
+check "トピック名は送る JSON の中だけにあり、curl の引数・ログ・PM（Claude）の環境に出ない" '[[ "$(jq -r .topic "$F/ntfy.log" | sort -u)" == "$topic" ]] && ! grep -q "$topic" "$F/curl-args.log" "$F/loop.log" "$F/pm-env.txt" && grep -q "https://ntfy.sh/" "$F/curl-args.log"'
+check "送ったものを状態のフォルダに記録する" '[[ "$(cut -f1 "$st/owner-notify-sent" | sort | tr "\n" " ")" == "decision:172 decision:173 pr-label:180 pr-relabel:182 " ]]'
+
+# 18-3 同じものは重ねて送らない。新しく増えたものだけを送る
+run_loop 1
+check "次の周では同じものを送らない" '[[ $(nmsg) == 4 ]]'
+add_issue 190 owner-decision "新しい判断待ち"
+run_loop 1
+check "新しく増えたものだけを1回送る" '[[ $(nmsg) == 5 ]] && tail -n 1 "$F/ntfy.log" | grep -q "#190"'
+
+# 18-4 送れなくても周は止まらない。届くようになったら送る
+add_issue 191 owner-decision "送れなかった判断待ち"
+touch "$F/curl-fail"
+run_loop 2
+rm -f "$F/curl-fail"
+check "送れなくても周は止まらず（PMを2回起動）、ログに書き、記録しない" '[[ $(count pm) == 2 && $(nmsg) == 5 ]] && grep -q "オーナーへの通知を送れませんでした（curl の終了コード 7" "$F/loop.log" && ! grep -q "^decision:191" "$st/owner-notify-sent"'
+check "送れなかったときのログにも、curl のエラー出力とトピック名を出さない" '! grep -q "Failed to connect" "$F/loop.log" && ! grep -q "$topic" "$F/loop.log"'
+run_loop 1
+check "届くようになったら、送れなかったものを1回送る" '[[ $(nmsg) == 6 ]] && tail -n 1 "$F/ntfy.log" | grep -q "#191"'
+
+# 18-5 24時間たって残っているものは、1日1回まとめて送り直す
+old=$(( $(date +%s) - 90000 ))
+sed -i "s/^\(decision:172\t[0-9]*\)\t[0-9]*$/\1\t${old}/; s/^\(pr-label:180\t[0-9]*\)\t[0-9]*$/\1\t${old}/" "$st/owner-notify-sent"
+run_loop 1
+check "24時間たって残っているものは、まとめて1件で送り直す" '[[ $(nmsg) == 7 ]] && tail -n 1 "$F/ntfy.log" | jq -e "(.title | test(\"24時間以上\")) and (.message | test(\"#172\")) and (.message | test(\"#180\")) and (.message | test(\"#173\") | not) and .click == \"https://github.com/example/zero\"" >/dev/null'
+run_loop 1
+check "送り直した後は、また24時間送らない" '[[ $(nmsg) == 7 ]]'
+
+# 18-6 なくなったものは記録から消す。確かめられないときは消さない
+jq 'map(if .number == 190 then .state = "CLOSED" else . end)' "$F/issues.json" >"$F/issues.tmp" && mv "$F/issues.tmp" "$F/issues.json"
+echo 3 >"$F/merge-180.rc"
+run_loop 1
+check "閉じた Issue は記録から消し、判定できなかった PR の記録は残す" '! grep -q "^decision:190" "$st/owner-notify-sent" && grep -q "^decision:172" "$st/owner-notify-sent" && grep -q "^pr-label:180" "$st/owner-notify-sent" && [[ $(nmsg) == 7 ]]'
+echo 1 >"$F/merge-180.rc"
+cp "$st/owner-notify-sent" "$F/sent.before"
+touch "$F/gh-fail"
+run_loop 1
+rm -f "$F/gh-fail"
+check "GitHub に問い合わせられないときは、記録を消さず、周も止めない" 'cmp -s "$F/sent.before" "$st/owner-notify-sent" && [[ $(count pm) == 1 && $(nmsg) == 7 ]] && grep -q "Issue を集められませんでした" "$F/loop.log"'
+
+# 18-7 作業コピーを信用できない周は、PR の判定（作業コピーのファイル）を動かさず、Issue だけを知らせる
+: >"$F/merge-calls.log"
+echo "レビュー前の変更" >>"$R/README.md"
+add_issue 192 owner-decision "人が直す状態の間に立った判断待ち"
+run_loop 1
+"$real_git" -C "$R" checkout -q -- README.md
+check "作業コピーを信用できない周は、PR の判定を動かさず、Issue だけを知らせ、PR の記録は残す" '[[ ! -s "$F/merge-calls.log" && $(count pm) == 0 && $(nmsg) == 8 ]] && tail -n 1 "$F/ntfy.log" | grep -q "#192" && grep -q "^pr-label:180" "$st/owner-notify-sent"'
+
+# 18-8 監視役が audit-stop を作ったときも、同じ仕組みで送る
+rm -f "$st/pm-loop-stall-since" "$st/pm-loop-alert-issue"
+cat >"$F/pm.hook" <<'EOF'
+env >"$ZT_FAKE_DIR/audit-env.txt"
+db="$ZT_FAKE_DIR/issues.json"
+jq '. + [{number: 200, title: "【監視役】緊急停止：試験", url: "https://github.com/example/zero/issues/200", state: "OPEN", labels: ["audit-stop"]}]' "$db" >"$db.tmp" && mv "$db.tmp" "$db"
+EOF
+pm false "監視の報告"
+run_audit ZERO_AUDIT_INTERVAL_SEC=0
+rm -f "$F/pm.hook"
+check "監視役が audit-stop を作ったら、監視の後に1回送る" '[[ $AUDIT_RC == 0 && $(nmsg) == 9 ]] && tail -n 1 "$F/ntfy.log" | grep -q "監視役の緊急停止 #200 を確かめてください" && grep -q "^audit-stop:200" "$st/owner-notify-sent"'
+check "監視役の Claude の環境とログにも、トピック名は出ない" '! grep -q "$topic" "$F/audit-env.txt" "$F/loop.log"'
+pm false "NEXT_CYCLE=continue"
+run_loop 1
+check "連続運転は、監視役が送ったものを重ねて送らない（緊急停止の間も知らせる処理は動く）" '[[ $(nmsg) == 9 && $(count pm) == 0 ]] && grep -q "監視役の緊急停止" "$F/loop.log"'
+rm -f "$HOME/.config/zero/pm.env" "$F/prs.json"
+reset_alert
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
