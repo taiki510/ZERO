@@ -170,6 +170,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         var text = await (await RegisterAsync(clerk, SamePerson(1))).Content.ReadAsStringAsync(Ct);
         Assert.DoesNotContain("架空県架空市", text);
         Assert.DoesNotContain("000-0000-0001", text);
+        Assert.DoesNotContain("00000000001", text); // 保存の形（数字だけ）の電話番号
     }
 
     [Fact]
@@ -436,6 +437,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         });
         Assert.DoesNotContain("架空県架空市", text);
         Assert.DoesNotContain("000-0000-", text);
+        Assert.DoesNotContain("0000000000", text); // 保存の形（数字だけ）の電話番号
     }
 
     [Fact]
@@ -519,6 +521,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         Assert.NotNull(JsonNode.Parse(text)!["recordedBy"]!["staffId"]);
         Assert.DoesNotContain("架空県", text);
         Assert.DoesNotContain("000-0000", text);
+        Assert.DoesNotContain("0000000000", text); // 保存の形（数字だけ）の電話番号
         Assert.Equal(2, await CountRowsAsync("patients.demographics_version", tenant));
     }
 

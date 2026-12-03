@@ -131,7 +131,6 @@ public sealed partial class Issue87PatientsAcceptanceTests
     }
 
     [Fact]
-    [Trait("Req", "REQ-201-1")]
     public async Task Spec4_3_registration_stores_name_and_kana_in_the_stored_form_with_one_full_width_space()
     {
         // 保存の形：続く空白は全角の空白1つ、半角カナは全角（設計メモ 4.3節の「値の決まり」）。ほかの試験の期待値はこの保存の形で書いてある

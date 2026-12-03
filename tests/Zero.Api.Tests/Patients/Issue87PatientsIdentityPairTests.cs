@@ -159,4 +159,49 @@ public sealed class Issue87PatientsIdentityPairTests : PatientsTestBase
             Assert.DoesNotContain(IdentityParts(reviewsJson), p => (string)p["patientId"]! != expected[1].Id);
         }
     }
+
+    [Theory]
+    [InlineData(false)] // みな版1
+    [InlineData(true)] // 版がずれる（P1 は連絡先の訂正のあと、氏名と性別の訂正で版3。P2 は版1）
+    [Trait("Req", "REQ-202-1")]
+    public async Task REQ202_1_duplicate_candidate_rows_carry_each_candidates_own_number_and_identity(bool shiftVersions)
+    {
+        var (tenant, clerk) = await SetUpAsync();
+        var clerk2 = await LoginAsync(tenant, "test-user-02", "架空 事務二", Role.Clerk);
+
+        // 同じ読みと生年月日で、氏名と性別が違う2人（2人目は「別人として登録」）
+        var first = Distinct("架空　太郎", "カクウ　タロウ", "1980-04-02", "male", "000-0000-0001");
+        var second = Distinct("仮空　太郎", "カクウ　タロウ", "1980-04-02", "female", "000-0000-0002");
+        var p1 = await RegisterOkAsync(clerk, first);
+        var p2 = await RegisterOkAsync(clerk, second, Decision(p1.Id));
+        var expected = new List<Expected>
+        {
+            new(p1.Id, p1.Number, "架空　太郎", "カクウ　タロウ", "1980-04-02", "male"),
+            new(p2.Id, p2.Number, "仮空　太郎", "カクウ　タロウ", "1980-04-02", "female"),
+        };
+
+        if (shiftVersions)
+        {
+            var opened = await OpenAsync(clerk2, p1.Id);
+            Assert.Equal(HttpStatusCode.Created, (await CorrectAsync(clerk2, p1.Id, opened, address: "架空県架空市4-4-4")).StatusCode);
+            opened = await OpenAsync(clerk2, p1.Id);
+            Assert.Equal(HttpStatusCode.Created, (await CorrectAsync(clerk2, p1.Id, opened, name: "架空　太朗", sex: "other", reason: "聞き間違い（試験の理由）")).StatusCode);
+            expected[0] = expected[0] with { Name = "架空　太朗", Sex = "other" };
+        }
+
+        var response = await RegisterAsync(clerk, Distinct("架空　三郎", "カクウ　タロウ", "1980-04-02", "male", "000-0000-0003"));
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = (await JsonOf(response))!;
+        Assert.Equal("urn:zero:problem:duplicate-candidates", (string)body["type"]!);
+        var rows = body["candidates"]!.AsArray();
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(expected.Select(e => e.Id).Order(), rows.Select(r => (string)r!["patientId"]!).Order());
+        foreach (var row in rows)
+        {
+            var e = expected.Single(x => x.Id == (string)row!["patientId"]!);
+            AssertSame(e, row!, $"候補の行（{e.Number}）");
+        }
+
+        AssertEveryPartIsTheirs(body, expected.ToDictionary(e => e.Id), "重複の候補", expected.Select(e => e.Id).ToArray());
+    }
 }
