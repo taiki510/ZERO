@@ -79,3 +79,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | #201（#188）取り込み、#198 を閉じた。#136・#178・#197 はオーナーのラベル待ち | code・security・clinical-safety・qa（#201） | なし | run-costs.md | 推奨は新チケットに、lessons 追記 |
 | 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | #205（#45）・#207（#175）取り込み。#203（mainのCIの赤）は再実行で成功し閉じた。#206（#204）は要修正3回で次の周に引き継ぎ | developer（#204）、devops ×2（#175・#45）、code・security ×多数 | なし（#136・#178・#197 は #199 のまま） | run-costs.md | 新チケット #208・#209。lessons 追記。#204 の受入条件4を改めた（手元10回＋CI3回） |
 | 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | #206（#204）取り込み、#204 完了。#136・#178・#197 はオーナーのラベル待ち | developer（#204、opus）、code-reviewer ×2 | なし（#199 のまま） | run-costs.md | 時刻の観測で「ない」を確かめる試験は、一瞬を見逃す・拾うの両方で誤って落ちる。lessons に追記 |
+| 2026-12-03 | ヘッドレス（scripts/pm-cycle.sh） | 41周目：#136 取り込み、#135 完了。#178・#197 の衝突を解き再レビュー承認、owner-approved の付け直し待ち（#199） | devops×2、code-reviewer×2、security-reviewer×2 |
