@@ -1,0 +1,684 @@
+# 患者の登録・検索・重複の疑い・基本情報の訂正・同一人物の疑いの印（構造・データ・API）
+
+- チケット：#87（T-15）。リスクA
+- 書いた人：設計担当（architect）。画面と操作の流れは画面設計担当（ux-designer）が 12節に足す
+- 関連する要求：REQ-201、REQ-202、REQ-203、REQ-208、REQ-209、NFR-014。関わるもの：REQ-204（#88）、REQ-205 の7（#89）、REQ-207（#90）、REQ-701〜704、NFR-015、NFR-016、NFR-027
+- 関連するADR：ADR-0002、ADR-0003、ADR-0004、ADR-0012、ADR-0013、ADR-0015、ADR-0016、ADR-0022（この設計で足す。患者の識別子と基本情報の版）
+- 関連する設計メモ：`docs/specs/m2-modules.md`（Patients の境界）、`docs/specs/tenant-isolation.md`、`docs/specs/authorization.md`、`docs/specs/audit-integrity-chain.md`、`docs/specs/db-roles.md`、`docs/specs/ui-guidelines.md`（UI-3-10・UI-3-11 の細部をここで決める）
+
+用語：
+
+- **患者ID（内部）**：`PatientId`（Kernel の型、`uuid`）。サーバーが作り、モジュールの間・APIの間で患者を指す。職員が読み書きするものではない。
+- **患者番号**：職員が画面で見て、口頭で伝え、入力する番号。要求の文書と画面の言葉の「患者ID」（`ui-guidelines.md` 9節）はこれを指す。この設計メモでは、取り違えないよう「患者番号」と書く。型は `PatientNumber`。
+- **基本情報**：氏名、カナ、生年月日、性別、郵便番号、住所、電話番号。
+- **版**：基本情報を変えるたびに足す行。前の版は消さず、書き換えない。
+- **同一人物の疑いの印**：二つの患者IDが同じ人かもしれないことを示す、相互の印（REQ-209）。統合（名寄せ）ではない。
+
+## 1. 目的と利用場面
+
+| 誰が | いつ | 何をする | 要求 |
+| --- | --- | --- | --- |
+| 医事職員（受付の窓口。患者が目の前にいて、後ろに人が並んでいることが多い） | 初めての患者が来た、予約の電話で初めての患者と分かった | 基本情報を入れて登録する。同じカナと生年月日の患者がいれば知らされ、既存の患者を選ぶか、別人として登録するかを選ぶ | REQ-201、REQ-202 |
+| 医事職員、医師、看護師、管理栄養士 | 受付、予約、電話の問い合わせ、記録を見るとき | 患者番号・カナの先頭・生年月日・電話番号で探し、結果から患者を開く | REQ-203 |
+| 医事職員（看護師は医療機関の設定で） | 住所・電話の変更を聞いた、登録の誤りに気づいた | 基本情報を直す。氏名・カナ・生年月日・性別は理由を入れる | REQ-208 |
+| 医事職員 | 氏名などの訂正の後 | レセコンや検査会社に渡した情報との食い違いを確かめ、確かめ終えたことを記録する | REQ-208 の5 |
+| 医事職員、医師、看護師 | 同じ人が二つの番号で登録されているらしいと気づいた | 二つの患者に同一人物の疑いの印を付ける。調べて別人と分かったら外す | REQ-209 |
+| 他のモジュール（#88 の常時表示、M3 の記録・受付・処方） | 患者を表示する、患者の実在を確かめる | 公開メソッドで識別情報と印を読む | NFR-014 の1、REQ-204 |
+
+## 2. 受入条件と、この設計で満たす場所
+
+| 受入条件 | この設計での扱い | 節 |
+| --- | --- | --- |
+| REQ-201 の1 | 患者番号は医療機関ごとの連番から作り、`UNIQUE (tenant_id, patient_number)` で守る。内部の `id` も主キー | 4.1・4.2 |
+| REQ-201 の2 | 患者番号と内部IDは `patients.patient` にあり、実行用のDB利用者に UPDATE を与えない。訂正は版の表に行を足すだけ | 4.1・4.3 |
+| REQ-201 の3 | 氏名・カナ・生年月日・性別を必須にし、カナはカタカナだけを受け付ける。理由は項目ごとの誤りとして返す | 5.2・6 |
+| REQ-201 の4 | 生年月日は、医療機関の地域の今日より後と、暦にない日付（JSON の日付として読めない）を拒む | 5.2 |
+| REQ-201 の5 | 「氏名」の欄は漢字に限らず、アルファベットの氏名も受け付ける（欄を分けない） | 4.3・5.2 |
+| REQ-201 の6 | 登録した職員と日時を `patients.patient` と版1に残し、監査ログに `patient.registered` を残す | 4.1・8 |
+| REQ-202 の1 | 登録の要求で、同じカナ（読みの鍵）と生年月日の患者がいれば、何も登録せずに 409 と候補の一覧を返す | 5.1 |
+| REQ-202 の2 | 「別人として登録する」を明示した要求だけが登録される。見せた候補を `patients.registration_dismissed_candidate` に、選んだ職員と日時を `patients.patient` に残す | 4.4・5.1 |
+| REQ-202 の3 | カナの全角・半角と空白の違いを消した「読みの鍵」で比べる | 4.3 |
+| REQ-202 の4 | 候補を返す 409 では何も書かない（監査の記録だけ）。画面を閉じれば次の要求は来ない | 5.1 |
+| REQ-203 の1〜3 | `POST /api/patients/search`。結果の行は患者番号・氏名・カナ・生年月日・年齢・性別・同じ読みの印を必ず持つ | 5.3 |
+| REQ-203 の4 | 行単位のセキュリティと照会の共通フィルタ（ADR-0015）。分離の試験に事例を足す | 9.4 |
+| REQ-203 の5 | 検索の条件を本文で受け取り（URL とアクセスのログに残らない）、監査ログには `patient.searched` だけを残す | 5.3・8 |
+| REQ-208 の1・2 | 訂正の要求で、変わった項目から版の種類（連絡先だけ／識別情報）を決め、識別情報の訂正は理由を必須にする。DB の CHECK でも守る | 4.3・5.5 |
+| REQ-208 の3 | 前の版を書き換えない（DB の権限）。確定した記録が「確定時点の版」で読めるよう、版の番号で引く公開メソッドを用意する。記録側の保存は M3 | 4.3・7 |
+| REQ-208 の4 | 版の一覧の API | 5.6 |
+| REQ-208 の5 | 識別情報の訂正の版は、確かめ終えた記録（`patients.correction_review_acknowledgement`）ができるまで「確かめ待ち」の一覧に出る。保険の訂正は #90 で同じ一覧に足す | 4.5・5.7 |
+| REQ-209 の1・6・7・8 | 印と、外した記録を別の表に追記する。理由は必須。相手は同じ医療機関の患者だけ（外部キーと行単位のセキュリティで、別の医療機関の患者は「存在しない」と同じ 400）。付ける・外すを監査ログに患者ごとに残す | 4.6・5.8 |
+| REQ-209 の2 | 患者の詳細と公開メソッド `GetBannerAsync` が、有効な印と相手の患者番号・氏名を返す | 5.4・7 |
+| REQ-209 の3 | 印の表は患者の表と版の表を変えない。他のモジュールの記録には触れない | 4.6 |
+| NFR-014 の1 | 患者に関する表はすべて、患者を指す非NULLの列と、同じモジュールの中の複合の外部キーを持つ。他のモジュールは `IPatientDirectory.ExistsAsync` で確かめる | 4・7 |
+| NFR-014 の2 | API・公開メソッドで患者を指すのは `PatientId` と `PatientNumber` だけ。素の `string`・`Guid` を受け渡さない | 3・7・9.1 |
+| NFR-014 の3 | 患者単位の書き出しは M4（`m2-modules.md` 4節）。この設計の表はすべて患者IDから引ける形にしてある | 4 |
+
+### 2.1 #87 だけでは満たせない受入条件（PMへの申し送り）
+
+Issue #87 は「REQ-201〜203・208・209 の受入条件をすべて満たす」としているが、次の条件は、まだない機能に頼る。#87 では下の範囲までを作り、残りは右の欄のチケットの受入条件に移すことを PM に求める（チケットの本文を直すのは PM）。
+
+| 条件 | #87 で作る範囲 | 残り | 移す先 |
+| --- | --- | --- | --- |
+| REQ-202 の1「最終来院日」 | 候補の各行に `lastVisitDate` の欄を置く。来院の情報を持つモジュール（受付、M3）が `IPatientVisitInfo`（7.2節）を実装するまで、欄は `null` で、応答の `visitInfoAvailable` が `false`（「来院なし」と区別する） | 受付のモジュールが `IPatientVisitInfo` を実装し、欄が埋まる | M3 の受付のチケット（T-22 の系統） |
+| REQ-208 の3 | 版を書き換えないこと、版の番号で引けること | 確定した記録・処方箋が、確定時点の版の番号を持ち、その版で読めること | M3 の記録のチケット（T-24）・処方（T-29） |
+| REQ-208 の5「保険」 | 確かめ待ちの一覧の形 | 保険の訂正を一覧に足す | #90 |
+| REQ-209 の3 | 印が患者と版の表を変えないこと | 記録・指示・受付・アレルギー・会計連携が移らないこと | #89、M3 の各チケット（各モジュールの表は患者IDだけで患者を指し、印を読まない） |
+| REQ-209 の4 | `GetBannerAsync` が有効な印の相手の `PatientId` を返す | 相手のアレルギー「あり」の印 | #89（REQ-205 の7） |
+| REQ-209 の5 | `GetBannerAsync` と詳細が印を返す | 受付で示し、どちらのIDで受け付けるかを選ばせる | M3 の受付のチケット |
+| REQ-702 の1「受付がある患者」 | `IPatientVisitInfo` がなければ「受付なし」として監査に渡す | 受付の有無を正しく渡す | M3 の受付のチケット |
+
+## 3. 比べた案と選んだもの
+
+### 3.1 職員が使う患者の番号（ADR-0022）
+
+| 案 | 内容 | 判断 |
+| --- | --- | --- |
+| A. 内部の `uuid` を見せる | `PatientId` をそのまま表示・入力に使う | 採らない。36文字で、口頭で伝えられず、手で入れられない |
+| B. 医療機関ごとの連番だけ | 1, 2, 3 … | 採らない。1桁の打ち間違いが、そのまま別の実在する患者の番号になる（NFR-027 の6、UI-3-11） |
+| **C. 医療機関ごとの連番＋検査用の数字（Damm 方式）1桁** | 連番の後ろに1桁を足す。1桁の誤りと、隣り合う2桁の入れ替えをすべて見つける | **採る**。入力の誤りを、患者を引く前に「番号の誤り」として止められる |
+| D. 医療機関が番号の形（桁数・始まり）を決める | ORCA の患者番号の構成のように設定で変える | 今は作らない。既存のカルテからの移行（承継の開業）で、前の番号を引き継ぐ必要が出たら足す（ADR-0022 の見直す条件） |
+| E. レセコン（ORCA）の患者番号を使う | ORCA が番号を作り、ZERO はそれを使う | 採らない。ZERO はレセコンなしでも動き、レセコンは境界の外の連携先（ADR-0006）。対応表は会計連携が持つ |
+
+検査用の数字の方式は、Luhn（クレジットカードの方式）でなく Damm を選んだ。Luhn は隣り合う「09」と「90」の入れ替えを見つけられないが、Damm は隣り合う入れ替えをすべて見つける。どちらも数字だけで、計算は表を引くだけ。Damm の性質として、先頭に 0 を足しても検査用の数字は変わらないので、画面が桁をそろえるために 0 を足して見せても、入力された 0 の有無で別の患者にならない。
+
+### 3.2 基本情報の持ち方（ADR-0022）
+
+| 案 | 内容 | 判断 |
+| --- | --- | --- |
+| A. 1行を UPDATE し、履歴を別の表に写す | 患者の行を書き換え、前の値をアプリ（またはトリガー）が履歴の表に書く | 採らない。履歴の書き忘れが起きうる。実行用の利用者に UPDATE が要り、前の値を消せる |
+| **B. 版の表に追記だけ** | 登録で版1、訂正のたびに版を足す。今の値は番号の最も大きい版 | **採る**。前の値と、誰がいつなぜ変えたかが、書き方の誤りがあっても消えない。版の番号の一意制約が、同時の訂正の衝突を止める |
+| C. 出来事の積み上げ（イベントソーシング） | 「氏名を変えた」などの出来事から今の値を組み立てる | 採らない。基本情報の量と変わる頻度に対して重い |
+
+今の値を探すのに「最も大きい版」を毎回求める費用は、診療所の規模（患者数万人、1人あたり版は数個）では小さい（9.5節で測る）。
+
+### 3.3 重複の疑いの確かめ方
+
+| 案 | 判断 |
+| --- | --- |
+| A. 登録とは別の「候補を調べる」API を画面が先に呼ぶ | 採らない。画面が呼び忘れると確かめが抜ける。調べてから登録までの間に別の職員が登録した場合も抜ける |
+| **B. 登録の要求そのものでサーバーが確かめ、候補があれば 409 で返す** | **採る**。確かめをサーバーの側に固定する。登録はロックの下でもう一度確かめる（5.1節） |
+
+入力の途中で候補を早めに見せたいときは、画面が検索の API（5.3節）を使ってよい。それは補助で、登録の確かめの代わりにならない。
+
+### 3.4 同一人物の疑いの印の持ち方
+
+| 案 | 判断 |
+| --- | --- |
+| A. 印の行に「外した」の列を持ち、外すときに UPDATE する | 採らない。UPDATE の権限で、外した記録を戻したり書き換えたりできる |
+| **B. 印の表と、外した記録の表に、それぞれ追記だけ。同じ二人に付け直すときは「回」の番号を上げた新しい行** | **採る**。二人の組を小さい方・大きい方の順に並べて持ち、`UNIQUE (tenant_id, 小, 大, 回)` で同時の付け直しを止める |
+
+### 3.5 検索の条件の受け取り方
+
+`GET /api/patients?kana=…` の形にすると、カナ・生年月日・電話番号が URL に入り、ASP.NET Core の要求のログ、中継の装置のアクセスのログ、ブラウザの履歴に残る（REQ-203 の5、CLAUDE.md の「ログに患者情報を出さない」）。そこで、検索は `POST /api/patients/search` で本文に条件を入れる。読むだけの操作だが、条件を URL に出さないことを優先する。
+
+## 4. データモデル（`patients` スキーマ）
+
+すべての表は医療機関で分け（`tenant_id uuid NOT NULL`、行単位のセキュリティ、`tenant-isolation.md` 4.2節）、一意制約と外部キーは `tenant_id` を先頭に含める（同 4.3節）。外部キーの削除・更新の動作は RESTRICT か NO ACTION（ADR-0013）。時刻は DB の `now()`（トランザクションの開始時刻）で入れ、アプリの時計で入れない（監査ログと同じ時計にそろえる）。職員の列（`*_by`）は `StaffId`（Kernel）で、`access` スキーマへの外部キーは張らない（ADR-0016）。値は `ICurrentUser.StaffId` から取り、要求の本文から取らない。
+
+表の性格（`docs/specs/db-roles.md` 2節、ADR-0013）と `zero_app` の権限：
+
+| 表 | 性格 | `zero_app` の権限 |
+| --- | --- | --- |
+| `patients.patient` | 確定版・保存期間あり | SELECT、INSERT |
+| `patients.patient_number_counter` | その他（患者の情報でない） | SELECT、INSERT、UPDATE |
+| `patients.demographics_version` | 確定版・保存期間あり | SELECT、INSERT |
+| `patients.registration_dismissed_candidate` | 確定版・保存期間あり | SELECT、INSERT |
+| `patients.correction_review_acknowledgement` | 確定版・保存期間あり | SELECT、INSERT |
+| `patients.identity_link` | 確定版・保存期間あり | SELECT、INSERT |
+| `patients.identity_link_removal` | 確定版・保存期間あり | SELECT、INSERT |
+
+「確定版」の性格は、診療録の確定版の意味ではなく、「行を書き換え・削除させない」規則（UPDATE・DELETE を与えない）を関門で守るために付ける。REQ-205 の4（アレルギーの履歴をDBでも守る）と同じ考えを、基本情報の履歴（REQ-208 の1・4）と印の履歴（REQ-209 の6）に当てる。性格を持つ表を足すので、`tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs`（関門のファイル）の変更と `gate-change-approved` が要る（`db-roles.md` 6.2節）。
+
+### 4.1 `patients.patient`（患者。1人1行、変えない）
+
+| 列 | 型 | 制約 | アプリの型 |
+| --- | --- | --- | --- |
+| `id` | `uuid` | 主キー | `PatientId` |
+| `tenant_id` | `uuid` | 非NULL | `TenantId` |
+| `patient_number` | `bigint` | 非NULL、`CHECK (patient_number > 0 AND patients.damm_is_valid(patient_number))` | `PatientNumber` |
+| `registration_request_id` | `uuid` | 非NULL | `RegistrationRequestId`（モジュールの中の型） |
+| `duplicate_check` | `text` | 非NULL、`CHECK (duplicate_check IN ('no_candidates','registered_as_distinct'))` | 列挙型 |
+| `registered_at` | `timestamptz` | 非NULL、既定 `now()` | |
+| `registered_by` | `uuid` | 非NULL | `StaffId` |
+
+- 一意：`UNIQUE (tenant_id, id)`（子の複合外部キーのため）、`UNIQUE (tenant_id, patient_number)`（REQ-201 の1）、`UNIQUE (tenant_id, registration_request_id)`（二重送信、5.1節）。
+- `patients.damm_is_valid(bigint)` は、表を読まない不変（IMMUTABLE）の関数で、移行で作り、実行権限は `zero_app` にだけ与える（`access.text_array_is_distinct` と同じ扱い。`SECURITY DEFINER` にしない）。
+- 基本情報はこの表に持たない（4.3節）。
+
+### 4.2 `patients.patient_number_counter`（患者番号の連番）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id` | `uuid` | 主キー |
+| `last_body` | `bigint` | 非NULL、`CHECK (last_body >= 1)` |
+
+- 番号の作り方：`INSERT … VALUES (いまの医療機関, 1) ON CONFLICT (tenant_id) DO UPDATE SET last_body = patient_number_counter.last_body + 1 RETURNING last_body` で連番の本体を得て、`患者番号 = 本体 × 10 + Damm(本体)` とする。最初の患者の本体は 1。
+- この文は行をロックするので、同じ医療機関の登録は1件ずつ進む（5.1節の重複の確かめをロックの下で行うために使う）。登録を取り消すと連番も戻る（同じトランザクション）。
+- PostgreSQL の順序（sequence）を使わないのは、順序に行単位のセキュリティが効かず、医療機関ごとに分けるには医療機関ごとに順序を作る必要があるため。
+- 行が消えたり戻ったりしても、`patients.patient` の一意制約が同じ番号の二度目の発行を止める（登録が失敗するだけで、二人に同じ番号は付かない）。`zero_app` に DELETE は与えない。
+
+### 4.3 `patients.demographics_version`（基本情報の版。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー |
+| `tenant_id` | `uuid` | 非NULL |
+| `patient_id` | `uuid` | 非NULL。`FOREIGN KEY (tenant_id, patient_id) REFERENCES patients.patient (tenant_id, id)` |
+| `version` | `integer` | 非NULL、`CHECK (version >= 1)` |
+| `change_kind` | `text` | 非NULL、`CHECK (change_kind IN ('registration','contact_update','identity_correction'))`、`CHECK ((version = 1) = (change_kind = 'registration'))` |
+| `name` | `text` | 非NULL、1〜100文字 |
+| `name_kana` | `text` | 非NULL、1〜100文字 |
+| `name_kana_key` | `text` | 非NULL、`CHECK (name_kana_key ~ '^[ァ-ヺー・]+$')` |
+| `birth_date` | `date` | 非NULL、`CHECK (birth_date >= DATE '1870-01-01')` |
+| `sex` | `text` | 非NULL、`CHECK (sex IN ('male','female','other','unknown'))` |
+| `postal_code` | `text` | NULL可、`CHECK (postal_code ~ '^[0-9]{7}$')` |
+| `address` | `text` | NULL可、1〜200文字 |
+| `phone` | `text` | NULL可、`CHECK (phone ~ '^\+?[0-9]{6,15}$')` |
+| `reason` | `text` | NULL可、1〜500文字。下の CHECK |
+| `recorded_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `recorded_by` | `uuid` | 非NULL（`StaffId`） |
+
+- 一意：`UNIQUE (tenant_id, id)`、`UNIQUE (tenant_id, patient_id, version)`（同時の訂正を止める。5.5節）、`UNIQUE (tenant_id, patient_id, version, change_kind)`（4.5節の外部キーの先）。
+- 理由の CHECK：`(change_kind <> 'identity_correction' OR reason IS NOT NULL)`、`(change_kind <> 'registration' OR reason IS NULL)`、`(reason IS NULL OR char_length(btrim(reason)) BETWEEN 1 AND 500)`。連絡先だけの訂正では理由は任意（REQ-208 の1）。
+- 索引：`(tenant_id, name_kana_key text_pattern_ops)`（前方一致）、`(tenant_id, birth_date)`、`(tenant_id, phone)`。
+- 今の版：患者ごとに `version` の最も大きい行。表示・検索・重複の確かめはすべて今の版だけを見る（古い氏名では見つからない。10節の未決）。
+- 版1が必ずあること（登録と同じトランザクションで書く）は、アプリと試験で守る。DB の遅延の制約にはしない。
+
+**値の決まり（アプリが境界で確かめ、DB の CHECK は最後の守り）**：
+
+| 項目 | 受け付けるもの | 保存の形 |
+| --- | --- | --- |
+| 氏名 `name` | 前後の空白を除いて1〜100文字。漢字・かな・アルファベットなど文字の種類は限らない（REQ-201 の5）。制御文字（改行・タブを含む）は拒む | 前後の空白を除き、続く空白を全角の空白1つにまとめる。NFKC の正規化はしない（異体字・記号を変えないため） |
+| カナ `name_kana` | NFKC で正規化した後（半角カナは全角になる）、カタカナ（U+30A1〜U+30FA）・長音（ー）・中黒（・）・空白だけで、カタカナを1字以上含む。ひらがな・漢字・英字・数字は拒み、「カタカナで入れてください」と返す（REQ-201 の3） | NFKC の後、前後の空白を除き、続く空白を全角の空白1つにまとめる |
+| 読みの鍵 `name_kana_key` | 保存の形のカナから、空白（U+0020・U+3000）をすべて除いたもの（REQ-202 の3）。アプリが作り、API では受け取らない | |
+| 生年月日 | `YYYY-MM-DD`。暦にない日付（2月30日など）は JSON の読み取りで拒む。医療機関の地域の今日（10節：M2 では `Asia/Tokyo` に固定）より後は拒む。1870-01-01 より前も拒む（REQ-201 の4） | `date` |
+| 性別 | `male`・`female`・`other`・`unknown` のどれか。空は拒む（REQ-201 の3）。FHIR の AdministrativeGender と同じ符号（ADR-0003 の境界の変換をそのままにできる）。`unknown` は職員が明示して選ぶ値で、空の代わりではない | |
+| 郵便番号 | 全角数字・ハイフン・空白を除いて7桁。空なら NULL | 7桁の数字 |
+| 住所 | 前後の空白を除いて1〜200文字。制御文字は拒む。空なら NULL | |
+| 電話番号 | 全角を半角にし、ハイフン・括弧・空白を除いて、先頭の `+` を任意として数字6〜15桁。空なら NULL | 数字（と先頭の `+`） |
+| 理由 | 前後の空白を除いて1〜500文字。制御文字のうち改行は許す | そのまま |
+
+### 4.4 `patients.registration_dismissed_candidate`（「別人として登録」のときに見せた候補）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id` | `uuid` | 非NULL |
+| `patient_id` | `uuid` | 非NULL。新しく登録した患者。`(tenant_id, patient_id)` → `patients.patient` |
+| `candidate_patient_id` | `uuid` | 非NULL。候補として見せた既存の患者。`(tenant_id, candidate_patient_id)` → `patients.patient` |
+
+- 主キー：`(tenant_id, patient_id, candidate_patient_id)`。`CHECK (patient_id <> candidate_patient_id)`。
+- 後で二重登録を調べるとき（REQ-209 の印を付けるか、将来の統合 OQ-06）に、「誰が、どの候補を見たうえで別人とした」かを辿れるようにする。
+
+### 4.5 `patients.correction_review_acknowledgement`（訂正の後の確かめ終わり。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー |
+| `tenant_id` | `uuid` | 非NULL |
+| `patient_id` | `uuid` | 非NULL |
+| `version` | `integer` | 非NULL |
+| `change_kind` | `text` | 非NULL、`CHECK (change_kind = 'identity_correction')` |
+| `acknowledged_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `acknowledged_by` | `uuid` | 非NULL（`StaffId`） |
+
+- 外部キー：`(tenant_id, patient_id, version, change_kind)` → `patients.demographics_version (tenant_id, patient_id, version, change_kind)`。識別情報の訂正の版にだけ付けられることを DB で守る。
+- 一意：`UNIQUE (tenant_id, patient_id, version)`（二重の確かめ終わりを止める）。
+- 「確かめ待ち」：`change_kind = 'identity_correction'` の版のうち、この表に行のないもの。
+- 保険の訂正（REQ-208 の5、#90）は、#90 が保険の版の表に同じ形の確かめ終わりの表を足し、5.7節の一覧の `kind` に `insurance` を足す。
+
+### 4.6 `patients.identity_link`（同一人物の疑いの印。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー |
+| `tenant_id` | `uuid` | 非NULL |
+| `patient_low` | `uuid` | 非NULL。`(tenant_id, patient_low)` → `patients.patient` |
+| `patient_high` | `uuid` | 非NULL。`(tenant_id, patient_high)` → `patients.patient` |
+| `generation` | `integer` | 非NULL、`CHECK (generation >= 1)` |
+| `reason` | `text` | 非NULL、1〜500文字 |
+| `created_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `created_by` | `uuid` | 非NULL（`StaffId`） |
+
+- `CHECK (patient_low < patient_high)`：二人の組を1通りの並びで持つ（自分自身への印もこれで拒む）。
+- 一意：`UNIQUE (tenant_id, id)`、`UNIQUE (tenant_id, patient_low, patient_high, generation)`。
+- 索引：`(tenant_id, patient_high)`（大きい側から引くため。小さい側は一意制約の索引で引ける）。
+- **並びの比べ方に注意**：PostgreSQL の `uuid` の大小は16バイトの先頭からの比較で、.NET の `Guid.CompareTo` とは順が違う。アプリは二つのIDを、小文字の `xxxxxxxx-xxxx-…` の文字列の順序比較（`StringComparer.Ordinal`）で並べる（PostgreSQL の順と一致する）。試験で、.NET と PostgreSQL の順が食い違う組を作って確かめる（9.3節）。
+- 「有効な印」：組ごとに `generation` の最も大きい行で、4.7節の外した記録がないもの。外した後に付け直すと `generation` が1つ上がった新しい行になる。
+
+### 4.7 `patients.identity_link_removal`（印を外した記録。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id` | `uuid` | 非NULL |
+| `link_id` | `uuid` | 非NULL。`(tenant_id, link_id)` → `patients.identity_link (tenant_id, id)` |
+| `reason` | `text` | 非NULL、1〜500文字 |
+| `removed_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `removed_by` | `uuid` | 非NULL（`StaffId`） |
+
+- 主キー：`(tenant_id, link_id)`（一つの印は一度だけ外せる）。
+
+### 4.8 照会の形（実装の目安）
+
+今の版での検索は、版の表を索引で絞り、より新しい版がないものだけを残す。
+
+```sql
+SELECT v.*
+FROM patients.demographics_version v
+WHERE v.name_kana_key LIKE @kanaPrefix || '%' ESCAPE '\'   -- 条件ごとに足す
+  AND NOT EXISTS (
+    SELECT 1 FROM patients.demographics_version n
+    WHERE n.tenant_id = v.tenant_id AND n.patient_id = v.patient_id AND n.version > v.version)
+ORDER BY v.name_kana_key, v.birth_date, v.patient_id
+LIMIT 51;  -- 50件を返し、51件目があれば truncated
+```
+
+- `@kanaPrefix` は、入力を保存の形と同じ手順で読みの鍵にしてから、`%`・`_`・`\` をエスケープしたもの（読みの鍵の CHECK によりもともと含まないが、受け取った入力の段階で拒む）。
+- `tenant_id` の条件は共通フィルタと行単位のセキュリティが足す。EF Core の LINQ で書けるなら LINQ で書き、生の SQL にするときもパラメータで渡す（CA2100）。
+- ビューを作るなら `security_invoker = true`（`tenant-isolation.md` 4.4節）。マテリアライズドビューは作らない。
+
+## 5. API
+
+共通の決まり：
+
+- すべて認証が要る（未認証は 401）。判定の順は、認証 → 操作の権限（403、対象の有無に関係なく）→ 対象の取得（404）→ 入力の検査（400）→ 業務の判断（409 など）。ただし、IDの形が不正なパスは対象を見る前に 400（`tenant-isolation.md` 6節）。
+- 患者を指すパスの値と本文の項目は `PatientId`（`uuid` の文字列）。空の GUID・GUID でない値は 400。
+- 見えない患者（存在しない、別の医療機関）を指したとき：パスなら 404 で、本文は Kernel の `NotFoundResults.NotFound()` の固定の本文。本文の中の患者（印の相手など）なら 400 の ValidationProblem で、その項目に「存在しません」。どちらも、本当に存在しないIDのときと1バイトも違わない（REQ-703 の2）。
+- 失敗の本文は ProblemDetails（RFC 9457）。入力の誤りは ValidationProblem で、`errors` のキーは下の本文の項目名（`name`、`nameKana`、`birthDate`、`sex`、`postalCode`、`address`、`phone`、`reason`、`patientNumber` など）、値は職員に見せる日本語の文。知らない項目のある本文は 400。
+- 業務の 409 は `type` で見分ける（下の表）。画面は `type` で出し分け、`title` の文言に頼らない。
+- 患者情報を返す応答は、監査ログのコミットが成功した後にだけ返す（ADR-0012、`audit-integrity-chain.md` 4節の手順4）。監査に書けなければ 503 か 500 で、患者情報を返さない。
+- 応答・失敗の本文・ログに、要求の値（氏名、カナ、生年月日、電話番号、住所、理由、患者番号）を写さない。ValidationProblem の文は決まった文だけで、入力の値を含めない。
+
+操作の権限（`Operation`、`authorization.md` 3.1節）：
+
+| 操作 | 識別子 | 医師 | 看護師 | 管理栄養士 | 医事職員 | 管理者 | 使う API |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 登録・基本情報の訂正（既存） | `patient.register` | ○ | △ | × | ○ | × | 登録、訂正、確かめ終わり |
+| 上の見る操作（既存） | `patient.register.view` | ○ | △ | × | ○ | × | 確かめ待ちの一覧 |
+| 同一人物の疑いの印（既存） | `patient.duplicate_flag` | ○ | ○ | × | ○ | × | 印を付ける・外す |
+| 上の見る操作（既存） | `patient.duplicate_flag.view` | ○ | ○ | × | ○ | × | 有効な印の一覧 |
+| **患者の検索・基本情報の閲覧（足す）** | `patient.basic.read` | ○ | ○ | ○ | ○ | × | 検索、詳細、版の一覧、印の履歴 |
+
+- `patient.basic.read` は、REQ-701 の表に行がない（`authorization.md` 3.1節の最後の段落が、この設計で決めるとしていた）。REQ-203 の「誰が」（医事職員、医師、看護師、管理栄養士）に合わせ、4職種を「○」、管理者を「×」とする（管理者は診療の操作を持たない。`authorization.md` 3.2節）。書く操作のない、参照だけの行として `PermissionTable` に足す。`patient.register.view` を流用しない（看護師が既定で探せなくなるため）。
+- #87 の実装では、REQ-701 の表（`docs/requirements/common.md`）にこの行を足し、試験の写し `Req701Table` にも足す。要求の文書の変更なので、要求分析の担当（analyst）のレビューを受ける。
+
+### 5.1 登録 `POST /api/patients`（`patient.register`）
+
+要求：
+
+```json
+{
+  "requestId": "6f1c…（画面が登録の画面を開くたびに作る uuid）",
+  "name": "架空 太郎",
+  "nameKana": "カクウ タロウ",
+  "birthDate": "1980-04-01",
+  "sex": "male",
+  "postalCode": "1000001",
+  "address": "架空県架空市1-2-3",
+  "phone": "000-0000-0000",
+  "duplicateDecision": null
+}
+```
+
+- `duplicateDecision` は、候補を見たうえで別人として登録するときだけ `{ "kind": "register_as_distinct", "candidatePatientIds": ["…", "…"] }` を入れる。`kind` はこの1つだけ（既存の患者を選ぶときは登録の要求を送らず、その患者を開く）。
+- `postalCode`・`address`・`phone` は省略か `null` でよい。
+
+処理（1つの作業の単位）：
+
+1. 入力を検査する（4.3節）。誤りは 400。
+2. 同じ `requestId` の患者がいれば（二重送信）：中身（版1の基本情報と登録した職員）が同じなら、その患者を 200 で返す（新しく作らない、監査も足さない）。違えば 409 `request-id-reused`。
+3. **ロックの前の確かめ**：今の版で、読みの鍵と生年月日が一致する患者を探す（候補）。候補があり、`duplicateDecision` がない、または `candidatePatientIds` が候補のすべてを含まないときは、監査ログに `patient.searched` を積んでコミットし、409 `duplicate-candidates` と候補の一覧を返す。**何も登録しない**（REQ-202 の1・4）。
+4. 連番の行をロックして本体を得る（4.2節）。ここから同じ医療機関の登録は1件ずつになる。
+5. **ロックの下でもう一度確かめる**：手順3と同じ照会をする（READ COMMITTED なので、ロックを待つ間に別の職員が登録した患者も見える）。手順3にはなかった候補が増えていれば、トランザクションを取り消し、新しいトランザクションで `patient.searched` を記録して（`IAuditRecorder.RecordFailureAsync`）、409 `duplicate-candidates` と新しい一覧を返す。
+6. `patients.patient`（`duplicate_check` は候補がなければ `no_candidates`、あれば `registered_as_distinct`）、版1、候補があれば `patients.registration_dismissed_candidate` を書く。監査ログに `patient.registered` を積む（対象の患者は書いた行の `id` から取る）。
+7. コミットし、201 と患者の詳細（5.4節の形）を返す。`Location: /api/patients/{patientId}`。
+
+候補の一覧（409 の本文）：
+
+```json
+{
+  "type": "urn:zero:problem:duplicate-candidates",
+  "title": "同じ読みと生年月日の患者がいます",
+  "status": 409,
+  "visitInfoAvailable": false,
+  "candidates": [
+    {
+      "patientId": "…",
+      "patientNumber": "1234",
+      "name": "架空 太郎",
+      "nameKana": "カクウ タロウ",
+      "birthDate": "1980-04-01",
+      "age": 46,
+      "sex": "male",
+      "lastVisitDate": null
+    }
+  ]
+}
+```
+
+- 候補は最大50件（それ以上は実際には起きないと見込むが、上限を置き、超えたら `truncated: true`）。`candidatePatientIds` は最大50件。
+- 「別人として登録」を送るときに候補の一部しか含めなかった場合も、手順3で 409 になる（見ていない候補があるまま登録させない）。候補に含まれないIDを `candidatePatientIds` に入れても誤りにしない（手順3と5の間に候補が変わることがあるため）。記録に残すのは、実際の候補と送られたIDの共通部分。
+
+### 5.2 入力の誤りの文（例）
+
+画面がそのまま出せる文にする。値は含めない。
+
+| 項目 | 条件 | 文 |
+| --- | --- | --- |
+| `name` | 空 | 氏名を入れてください |
+| `nameKana` | 空 | カナを入れてください |
+| `nameKana` | カタカナ以外 | カタカナで入れてください |
+| `birthDate` | 空・形が違う・暦にない | 生年月日を正しい日付で入れてください |
+| `birthDate` | 今日より後 | 生年月日に今日より後の日付は入れられません |
+| `sex` | 空・一覧にない | 性別を選んでください |
+| `phone` | 形が違う | 電話番号は数字で入れてください |
+| `postalCode` | 形が違う | 郵便番号は7桁の数字で入れてください |
+| `reason` | 識別情報の訂正で空 | 氏名・カナ・生年月日・性別を直すときは理由を入れてください |
+| `patientNumber` | 検査用の数字が合わない | 患者番号に誤りがあります。もう一度確かめてください |
+
+文言の最終の形は画面設計担当が 12節で決めてよい（`errors` のキーと、誤りの種類の分け方は変えない）。
+
+### 5.3 検索 `POST /api/patients/search`（`patient.basic.read`）
+
+要求（どれか1つ以上。複数は AND）：
+
+```json
+{ "patientNumber": "1234", "nameKanaPrefix": "カクウ", "birthDate": "1980-04-01", "phone": "00000000000" }
+```
+
+- `patientNumber`：数字だけ（全角は半角に、空白・ハイフンは除く。先頭の 0 は無視）。Damm の検査に通らなければ 400（`errors.patientNumber`）。通れば完全一致。
+- `nameKanaPrefix`：4.3節の手順で読みの鍵にしてから前方一致。1文字以上。カタカナ以外は 400。
+- `birthDate`：完全一致。
+- `phone`：4.3節の手順で正規化してから完全一致。
+- 条件が一つもないときは 400。
+
+応答 200：
+
+```json
+{
+  "results": [
+    {
+      "patientId": "…",
+      "patientNumber": "1234",
+      "name": "架空 太郎",
+      "nameKana": "カクウ タロウ",
+      "birthDate": "1980-04-01",
+      "age": 46,
+      "sex": "male",
+      "hasSameKana": true,
+      "hasActiveIdentityLink": false
+    }
+  ],
+  "truncated": false
+}
+```
+
+- 並びは読みの鍵、生年月日、内部IDの順。最大50件で、それを超えたら `truncated: true`（画面は「条件を足してください」と出す）。
+- `hasSameKana`：同じ医療機関に、読みの鍵が同じ別の患者がいる（生年月日は問わない。REQ-204 の2、NFR-027 の5、UI-3-10）。
+- `hasActiveIdentityLink`：有効な同一人物の疑いの印がある。
+- `age`：医療機関の地域の今日の日付での満年齢（10節）。画面は自分の時計で計算しない。
+- 監査ログに `patient.searched`（患者IDなし、条件なし）を積んでから返す。結果が0件でも残す（REQ-203 の5）。結果の各患者を「開いた」とは記録しない（開くのは 5.4節）。
+- `patientNumber` の検索で1件に当たった場合も、患者を開くのは画面が 5.4節を呼んだとき。画面は、番号を入れたら結果の行（氏名・生年月日）を見せてから開く（UI-3-11）。
+
+### 5.4 患者の詳細（患者を開く）`GET /api/patients/{patientId}?accessReason=<符号>`（`patient.basic.read`）
+
+- 患者がいなければ 404。
+- いれば `IPatientAccessAudit.OpenAsync(patientId, 受付があるか, accessReason)` を、患者情報を読む前に呼ぶ（`audit-integrity-chain.md` 12.4節）。受付があるかは `IPatientVisitInfo`（7.2節）から。実装がない M2 では「受付なし」として渡す。
+  - `ReasonRequired`（医療機関が理由を選ばせる設定で、理由がない）：403、`type` は `urn:zero:problem:access-reason-required`。患者情報を返さない。画面は理由の一覧（`emergency_contact`・`result_followup`・`document_preparation`・`visit_preparation`・`other`）から選ばせて送り直す。M2 では受付がないので、その設定の医療機関では毎回これになる。
+  - `InvalidReason`：400（`errors.accessReason`）。
+- 応答 200：
+
+```json
+{
+  "patientId": "…",
+  "patientNumber": "1234",
+  "demographicsVersion": 3,
+  "name": "架空 太郎",
+  "nameKana": "カクウ タロウ",
+  "birthDate": "1980-04-01",
+  "age": 46,
+  "sex": "male",
+  "postalCode": "1000001",
+  "address": "架空県架空市1-2-3",
+  "phone": "00000000000",
+  "hasSameKana": true,
+  "registeredAt": "2026-12-03T01:23:45Z",
+  "registeredBy": { "staffId": "…", "displayName": "架空 事務一" },
+  "identityLinks": [
+    {
+      "linkId": "…",
+      "otherPatient": { "patientId": "…", "patientNumber": "5678", "name": "架空 太郎", "nameKana": "カクウ タロウ", "birthDate": "1980-04-01", "sex": "male" },
+      "reason": "…",
+      "createdAt": "…",
+      "createdBy": { "staffId": "…", "displayName": "…" }
+    }
+  ],
+  "pendingCorrectionReview": false,
+  "visitInfoAvailable": false,
+  "lastVisitDate": null
+}
+```
+
+- `identityLinks` は有効な印だけ。外した印は 5.8節の履歴で見る。
+- 職員の表示名は Access の `IStaffDirectory`（`m2-modules.md` 4節）から読む。まだないので、#87 で Access に足す（職員IDの集まりから表示名を返す読み取りだけの公開メソッド。医療機関は `ITenantContext` から決まる）。表示名が引けない職員（退職などで行がない場合は今はない）は `displayName: null`。
+- 時刻は UTC の ISO 8601。画面が医療機関の地域の時刻で見せる。
+
+### 5.5 基本情報の訂正 `POST /api/patients/{patientId}/demographics-versions`（`patient.register`）
+
+要求（訂正の後のすべての項目を送る。送らない項目を「消す」と読み違えないよう、部分の更新にしない）：
+
+```json
+{
+  "expectedVersion": 3,
+  "name": "架空 太郎",
+  "nameKana": "カクウ タロウ",
+  "birthDate": "1980-04-02",
+  "sex": "male",
+  "postalCode": "1000001",
+  "address": "架空県架空市1-2-3",
+  "phone": "00000000000",
+  "reason": "登録時の生年月日の誤り（本人の保険証で確認）"
+}
+```
+
+処理：
+
+1. 患者がいなければ 404。入力を検査する（4.3節）。
+2. 今の版を読み、正規化した値で項目ごとに比べる。
+   - 何も変わらない：`expectedVersion` が今の版と同じなら 200 で今の詳細を返し、版を足さない。
+   - 氏名・カナ・生年月日・性別のどれかが変わる：`identity_correction`。`reason` が空なら 400。
+   - 郵便番号・住所・電話番号だけが変わる：`contact_update`。`reason` は任意。
+3. `expectedVersion` が今の版と違う：送られた中身が今の版と同じなら（二重送信）200 で今の詳細を返す。違えば 409 `version-conflict` と今の詳細（画面は「ほかの職員が先に直しました」と出し、今の値を見せて入れ直させる）。
+4. `version = expectedVersion + 1` の行を足す。一意制約の違反（同時の訂正）は 409 `version-conflict`。
+5. 監査ログに `patient.demographics_corrected`（対象は足した版の行、患者は同じ患者）を積み、コミットし、201 と新しい詳細を返す。
+- 識別情報の訂正では、確かめ待ち（4.5節）に自動で載る（別の行は作らない）。
+
+### 5.6 版の一覧 `GET /api/patients/{patientId}/demographics-versions`（`patient.basic.read`）
+
+- 患者を開くのと同じく `OpenAsync` を呼ぶ（`accessReason` も同じ）。
+- 応答 200：新しい順の版の配列。各版は `version`、`changeKind`、全項目、`changedFields`（前の版と違う項目名の配列。版1は空）、`reason`、`recordedAt`、`recordedBy`（職員IDと表示名）、`reviewAcknowledgement`（識別情報の訂正なら `{ acknowledgedAt, acknowledgedBy }` か `null`。それ以外は欄を出さない）。
+- 件数は患者1人あたり多くないので、ページに分けない（100版を超えたら見直す）。
+
+### 5.7 訂正の確かめ待ち
+
+- 一覧 `GET /api/patients/correction-reviews`（`patient.register.view`）：確かめ待ちの版を古い順に返す。各行は `kind`（M2 では `demographics` だけ。#90 で `insurance` を足す）、患者の識別情報（5.3節の結果の行と同じ形）、`version`、`changedFields`、`recordedAt`、`recordedBy`。最大200件で `truncated`。監査ログに `patient.searched` を積む。
+- 確かめ終わり `POST /api/patients/{patientId}/demographics-versions/{version}/review-acknowledgement`（`patient.register`）：本文なし（`{}`）。
+  - 患者がいない、その版がない：404。その版が識別情報の訂正でない：409 `review-not-required`。
+  - すでに確かめ終わっている（二重送信、別の職員が先に済ませた）：200 で既存の記録を返し、足さない。
+  - 足したら監査ログに `patient.correction_review_acknowledged` を積み、201。
+
+### 5.8 同一人物の疑いの印
+
+付ける `POST /api/patients/{patientId}/identity-links`（`patient.duplicate_flag`）：
+
+```json
+{ "otherPatientId": "…", "reason": "同じ保険証の番号で別の番号に受付がある" }
+```
+
+1. パスの患者がいなければ 404。`otherPatientId` が見えない（存在しない、別の医療機関）なら 400（`errors.otherPatientId`「存在しません」。REQ-209 の7）。同じ患者なら 400（`errors.otherPatientId`「同じ患者には付けられません」）。理由が空なら 400。
+2. 二人を 4.6節の順に並べ、組の最新の回を読む。有効なら 409 `already-linked` と既存の印（二重送信も同じ。画面は「既に付いています」と出す）。
+3. `generation = 最新 + 1`（なければ1）で行を足す。一意制約の違反（同時に付けた）は 409 `already-linked`。
+4. 監査ログに `patient.identity_link_added` を**患者ごとに2件**積む（対象は印の行、患者はそれぞれ）。REQ-209 の8を、どちらの患者で絞っても見つかるようにするため。
+5. 201 と印（5.4節の `identityLinks` の要素の形）。
+
+外す `POST /api/patients/{patientId}/identity-links/{linkId}/removal`（`patient.duplicate_flag`）：
+
+```json
+{ "reason": "別人と確認（生年月日の聞き取り）" }
+```
+
+1. パスの患者がいない、印がない、印がパスの患者に関わらない（どちらの側でもない）：404（NFR-027 の3。患者と対象の食い違いを「ない」として扱う）。理由が空なら 400。
+2. すでに外されている（二重送信を含む）：409 `already-removed` と既存の外した記録。
+3. 外した記録を足す。主キーの違反（同時に外した）は 409 `already-removed`。
+4. 監査ログに `patient.identity_link_removed` を患者ごとに2件。
+5. 200 と、外した記録つきの印。
+
+一覧：
+
+- 患者の印の履歴 `GET /api/patients/{patientId}/identity-links`（`patient.basic.read`）：外したものを含む、その患者に関わる印のすべて（新しい順）。各要素は 5.4節の形に `removal: { reason, removedAt, removedBy } | null` を足したもの。`OpenAsync` を呼ぶ。
+- 医療機関の有効な印の一覧 `GET /api/patients/identity-links?offset=0&limit=100`（`patient.duplicate_flag.view`）：有効な印の組を新しい順に（`limit` は既定100・上限500）。各要素は印と二人の識別情報。NFR-027 の8（統合がない間も二重登録を一覧にできる）に使う。監査ログに `patient.searched` を積む。
+
+### 5.9 問題の種類（`type`）
+
+| `type` | 状態 | 場面 |
+| --- | --- | --- |
+| `urn:zero:problem:duplicate-candidates` | 409 | 5.1 の手順3・5 |
+| `urn:zero:problem:request-id-reused` | 409 | 5.1 の手順2 |
+| `urn:zero:problem:version-conflict` | 409 | 5.5 |
+| `urn:zero:problem:review-not-required` | 409 | 5.7 |
+| `urn:zero:problem:already-linked` | 409 | 5.8 |
+| `urn:zero:problem:already-removed` | 409 | 5.8 |
+| `urn:zero:problem:access-reason-required` | 403 | 5.4・5.6・5.8 の `OpenAsync` |
+| 既存（`temporarily-unavailable`・`commit-outcome-unknown`・`internal-error`） | 503・500 | `audit-integrity-chain.md` 12.5節 |
+
+`commit-outcome-unknown`（登録の結果が分からない）を受けた画面は、同じ `requestId` で送り直してよい（5.1 の手順2で、登録済みならその患者が返る）。訂正は送り直さず、5.6節の版の一覧で確かめさせる。
+
+## 6. 失敗したとき・誤って使われたときの扱い
+
+| 場面 | 扱い |
+| --- | --- |
+| 権限がない（管理栄養士が登録する、管理者が検索する） | 403。Access が拒否を記録する（REQ-701 の5）。対象の有無に関係なく同じ |
+| 入力の誤り | 400 の ValidationProblem。何も書かない。監査に残さない（入力の誤り） |
+| 登録の二度押し・通信の切れた後の送り直し | 同じ `requestId` なら、最初の患者が返る（5.1 の手順2）。新しい番号は付かない |
+| 二人の職員が同じ人を同時に登録 | 連番のロックで1件ずつになり、後の要求はロックの下の確かめで先の患者を候補として受け取る（5.1 の手順5） |
+| 二人の職員が同じ患者を同時に訂正 | 版の一意制約で後の要求が 409 `version-conflict`。前の訂正は消えない |
+| 印を同時に付ける・外す | 一意制約・主キーで後の要求が 409 |
+| 別の医療機関の患者を指す | パスは 404、本文は 400。存在しない場合と同じ本文（REQ-703 の2） |
+| パスの患者と、印・版が食い違う | 404（NFR-027 の3） |
+| 監査ログに書けない | 業務の書き込みも残らない。503・500。患者情報を返さない（ADR-0012） |
+| 結果が分からない（コミットの応答が届かない） | 503 `commit-outcome-unknown`。登録は同じ `requestId` で送り直せる |
+| 連番の行がロックされたまま待たされる | `lock_timeout`（5秒、作業の単位）で 503 `temporarily-unavailable`。画面は送り直させる（`requestId` で二重にならない） |
+| 医療機関の地域の時刻の情報（tzdata）がない | 起動時に `Asia/Tokyo` を引けなければ起動しない（今日の判定を誤るより止める） |
+
+ログ：例外とアプリのログには、操作の種類・相関ID・問題の種類だけを出す。患者ID（内部・番号とも）、氏名、カナ、生年月日、電話、住所、理由、検索の条件を出さない。EF Core の「機微なデータのログ」（`EnableSensitiveDataLogging`）を有効にしない。
+
+## 7. モジュールの公開する型とメソッド
+
+`Zero.Modules.Patients`（スキーマ `patients`、依存は Kernel・Audit・Access。`m2-modules.md` 3節）。モジュールの中は `internal` にし、他のモジュールに見せるのは下だけ。医療機関IDを引数に取る公開メソッドを作らない。
+
+### 7.1 Patients が公開するもの
+
+- `readonly record struct PatientNumber`：`long` を持ち、構築子と `TryParse(string?, out PatientNumber)` で Damm の検査を通らない値・0以下を拒む。`ToString()` は先頭の 0 のない数字。JSON は文字列で読み書きする（`"1234"`）。数としての大小や足し算を見せない。
+- `IPatientDirectory`（読み取りだけ。行単位のセキュリティにより別の医療機関の患者は「いない」）：
+  - `Task<bool> ExistsAsync(PatientId id, CancellationToken ct)`（NFR-014 の1）
+  - `Task<PatientBanner?> GetBannerAsync(PatientId id, CancellationToken ct)`：患者番号、氏名、カナ、生年月日、年齢、性別、同じ読みの印、有効な同一人物の疑いの印の相手（`PatientId` と患者番号）。#88 が表示に使い、#89 が相手のアレルギーの印を足す。
+  - `Task<PatientDemographics?> GetDemographicsAsync(PatientId id, int version, CancellationToken ct)`：版の番号で引く（REQ-208 の3。M3 の記録が確定時点の版を読む）。
+  - `Task<int?> GetCurrentDemographicsVersionAsync(PatientId id, CancellationToken ct)`：M3 の記録が確定時に版の番号を持つため。
+  - 公開メソッドは監査の記録を積まない。患者情報を画面に出すモジュールが、自分の操作として `IPatientAccessAudit` を呼ぶ。
+- `IPatientRegistrar.RegisterAsync(NewPatient input, DuplicateDecision? decision, CancellationToken ct)`：5.1節と同じ処理（同じ確かめ、同じ監査）。HTTP の登録もこれを使う。#91（架空の患者データの道具）はこれだけで患者を作る。登録した職員は `ICurrentUser.StaffId` から取るので、道具は架空の職員の範囲を作って呼ぶ（その形は #91 で決める）。
+- `PatientBanner`・`PatientDemographics`・`NewPatient`・`DuplicateDecision`・`Sex`（列挙）などの公開の型。項目は 4.3節と同じ型で、患者を指す項目は `PatientId`。
+
+### 7.2 Patients が定め、ほかのモジュールが実装するもの
+
+- `IPatientVisitInfo`（受付のモジュールが M3 で実装し、DI に登録する）：
+  - `Task<IReadOnlyDictionary<PatientId, DateOnly?>> GetLastVisitDatesAsync(IReadOnlyCollection<PatientId> patients, CancellationToken ct)`
+  - `Task<bool> HasVisitTodayAsync(PatientId patient, CancellationToken ct)`
+- 登録がなければ、Patients は `visitInfoAvailable: false`、最終来院日 `null`、「受付なし」として扱う（起動は止めない）。依存の向きは受付 → Patients のままで、Patients は受付を参照しない（`ICurrentUser` を Kernel に置いて Access が実装するのと同じ形）。
+
+### 7.3 他のモジュールに足すもの
+
+- Access：`Operation.PatientBasicRead`（`patient.basic.read`）と `PermissionTable` の行（5節の表）。`IStaffDirectory`（5.4節）。
+- Audit：操作の種類と対象の種類（8節）。`audit-integrity-chain.md` 12.3節の一覧も直す。
+
+## 8. 監査ログ（REQ-704、NFR-016）
+
+足す操作の種類（`AuditAction`、すべて `audit` の連鎖）：
+
+| 符号 | 患者IDが必須 | 対象 | いつ |
+| --- | --- | --- | --- |
+| `patient.registered` | はい | `patient` | 5.1 |
+| `patient.demographics_corrected` | はい | `patient_demographics_version`（足す） | 5.5 |
+| `patient.correction_review_acknowledged` | はい | `patient_demographics_version` | 5.7 |
+| `patient.identity_link_added` | はい | `identity_link`（足す） | 5.8（患者ごとに1件、計2件） |
+| `patient.identity_link_removed` | はい | `identity_link` | 5.8（同上） |
+| `patient.searched` | いいえ | なし | 検索、重複の候補を返したとき、確かめ待ちの一覧、有効な印の一覧 |
+| 既存の `patient.viewed`・`patient.viewed_without_appointment` | はい | `patient` | 5.4・5.6・5.8 の履歴（`IPatientAccessAudit`） |
+
+- 監査ログに入れるのは種類・患者ID・対象のIDだけ。氏名・カナ・理由・検索の条件は入れない（REQ-704 の2）。理由は Patients の表にあり、対象のIDから辿れる。
+- 患者IDは、書いた行・読んだ行が属する患者の値から取る（`audit-integrity-chain.md` 12.4節の申し送り）。要求のパスの値をそのまま入れない。試験で、パスと違う患者の行に触れる経路がないことを確かめる（9.2節）。
+- 失敗（400）は記録しない。拒否（403）は Access が記録する。
+
+## 9. どう確かめるか
+
+試験の名前と `[Trait("Req", …)]` で、要求のどの条件かが分かるようにする（例：`REQ202_3_half_width_kana_and_spaces_still_match_as_candidate`）。架空の医療機関と架空の患者（「架空 太郎」「カクウ タロウ」など、架空と分かる名前）だけを使う。
+
+### 9.1 単体の試験（DBなし）
+
+- `PatientNumber`：Damm の既知の値（本体 `572` の検査用の数字は `4`。Damm の原典の表による）。本体1〜10万のすべてについて、1桁を別の数字にした値と、隣り合う2桁を入れ替えた値（同じ数字どうしを除く）が `TryParse` で拒まれる。先頭の 0 の有無で同じ値になる。0・負・桁あふれを拒む。
+- カナの正規化：半角カナ、全角・半角の空白、空白の数の違いが同じ読みの鍵になる（REQ-202 の3）。ひらがな・漢字・英字・数字・カタカナを含まない空白だけの入力を拒む（REQ-201 の3）。
+- 生年月日：医療機関の地域の日付の境目（UTC で前日の 15:00 以降は日本の翌日）を `TimeProvider` で作り、今日は通り、明日は拒む（REQ-201 の4）。2月30日は JSON の読み取りで 400。
+- 訂正の種類の判定：項目ごとの変化と、正規化だけの違い（半角カナを全角にしただけ）が変化にならないこと。
+- NFR-014 の2：Patients の公開の型・メソッドと、エンドポイントの引数・本文の型を反射で読み、患者を指す項目（名前に `patient` を含むもの）が `string`・`Guid`・`long` でないこと。
+
+### 9.2 API の試験（実DB、`tests/Zero.Api.Tests/Patients/`）
+
+受入条件ごとに置く。主なもの：
+
+- REQ-201：登録で番号が付く／同じ医療機関で番号が重ならない（同時に20件の登録を流して、番号がすべて違い、連番に穴がない）／訂正の後も患者IDと番号が変わらない／必須項目ごとの 400／カナ以外の 400／未来と暦にない日付の 400／アルファベットの氏名で登録できる／登録した職員と日時が残る。
+- REQ-202：候補があると 409 で何も書かれない（表の行数が変わらない）／`register_as_distinct` を送ったときだけ登録され、見せた候補と職員・日時が残る／候補の一部だけを含めた「別人として登録」は 409／半角カナ・空白違いでも候補に出る／409 の後に何も送らなければ何も残らない／**同じ人を2人の職員が同時に登録すると、後の要求が候補を受け取る**（連番のロックの下の確かめ。ロックの下の確かめを外す変異で落ちることを確かめる）。
+- REQ-203：番号で1件だけ／番号の検査用の数字の誤りは 400／カナの先頭と生年月日で探せる／結果のすべての行に番号・氏名・カナ・生年月日・年齢・性別がある／同じ読みの印／50件を超えると `truncated`／検索が `patient.searched` を残し、監査ログとアプリのログに条件が入らない（ログを取り込んで、架空の氏名・カナ・電話番号の文字列が現れないこと）。
+- REQ-208：連絡先だけは理由なしで直せる／識別情報は理由が空なら 400（DB の CHECK も、アプリを通さない INSERT で確かめる）／前の版が残り、書き換わらない／版の一覧で変わった項目が分かる／同時の訂正で後の要求が 409／識別情報の訂正が確かめ待ちに出て、確かめ終わると消える／連絡先だけの訂正は確かめ待ちに出ない／二重の確かめ終わりで行が増えない。
+- REQ-209：印が相互に見える（どちらの詳細にも出る）／理由が空なら付けられない／付けても両方の患者と版の行が変わらない／外すには理由が要り、外した後も履歴に出る／別の医療機関の患者を相手にすると、存在しないIDと同じ 400／自分自身には付けられない／付ける・外すが患者ごとに監査ログに残る／二度付けは 409／外した後に付け直せる／パスの患者に関わらない印を外そうとすると 404。
+- 監査の患者IDの取り違え：各書き込みの監査の患者IDが、書いた行の患者と一致する。印では二人それぞれに1件ずつ。
+
+### 9.3 DB の試験
+
+- 目録の試験（`tenant-isolation.md` 7.2節）が新しい表で通る。`patients.damm_is_valid` が `SECURITY DEFINER` でない。
+- 権限の一覧（`DatabasePrivilegeManifest`）に 4節の表を足し、完全一致の試験が通る。性格の表（`DatabasePrivilegeRules`）に「確定版・保存期間あり」の6表を足す（関門のファイル）。
+- `zero_app` で、追記だけの表の UPDATE・DELETE が権限の誤りになる。
+- NFR-014 の1：`patients` のすべての表（連番の表を除く）に、`patients.patient` を指す非NULLの列と複合の外部キーがある（カタログを読む試験）。連番の表を除く理由を試験のコードに書く。
+- `uuid` の並び：.NET の `Guid.CompareTo` と PostgreSQL の順が食い違う組で印を付けても CHECK に当たらない。
+- 識別情報の訂正の版以外に確かめ終わりを INSERT すると外部キーで失敗する。
+
+### 9.4 分離の試験（`tenant-isolation.md` 7.4節）
+
+`tests/Zero.Api.Tests/TenantIsolation/PatientsCases.cs` に、5節のすべてのエンドポイントの事例を置く。医療機関Bの架空の患者（目印のカナ「カクウビーイチロウ」）と、Bの患者どうしの印・訂正を作る。検索は、Bの患者のカナ・生年月日・番号・電話番号で探しても0件で、目印が本文に出ない。登録の候補にBの患者が出ない（AとBに同じカナと生年月日の患者を置いて確かめる）。印の相手にBの患者を指すと、存在しないIDと同じ 400。
+
+### 9.5 実装の後に動かして確かめること（PR の「確かめたこと」に書く）
+
+- `scripts/dev-app.sh` で起動したアプリに、架空の医事職員・医師・管理栄養士・管理者でログインし、`curl` で次をなぞる：登録 → 同じ読みと生年月日でもう一度登録して 409 → 別人として登録 → 番号で検索 → 番号の1桁を変えて 400 → カナの先頭で検索 → 詳細 → 連絡先の訂正 → 識別情報の訂正（理由なしで 400、ありで 201）→ 確かめ待ちの一覧 → 確かめ終わり → 印を付ける → 両方の詳細に印 → 外す → 履歴。管理栄養士の登録が 403、管理者の検索が 403。
+- 同じ要求を2回送る（登録の `requestId`、訂正、印）と、二重にならない。
+- 架空の患者を2万人（#91 の道具ができていなければ試験の補助で）入れたDBで、カナ2文字の検索と生年月日の検索が、手元で 200ms 以内に返る（目安。超えたら索引と照会の形を見直す）。
+- アプリのログ（起動から上の手順の終わりまで）に、使った架空の氏名・カナ・電話番号・番号の文字列が現れない。
+- コンテナ（`scripts/verify.sh --full`）で `Asia/Tokyo` が引けて起動する。
+
+## 10. 未決事項
+
+- **医療機関の地域の時刻**：「今日」（未来の生年月日、年齢）は M2 では `Asia/Tokyo` に固定する。医療機関の設定（ADR-0014）で持つかは、日本の外の医療機関を考えるときに決める。
+- **古い氏名・カナでの検索**：今の版だけを探す。旧姓で探したい場面があるかは観察（Q-05）で確かめ、要れば検索に「前の版も含める」を足す。重複の候補も今の版だけで比べる。
+- **重複の候補の条件**：読みの鍵と生年月日の完全一致だけ（REQ-202 の【推測】、Q-05）。生年月日の1日違いや、カナの小さい字（ァとア）の違いを近いとみなすかは、観察の後で決める。
+- **性別の `other`・`unknown`**：レセコンへの送り方は会計連携（M3）で決める。検査の基準値の男女の別は M3 の検査結果で扱う。
+- **既存のカルテからの移行**：前の番号を引き継ぐ必要が出たら、ADR-0022 の見直す条件に当たる（番号の形を医療機関の設定にするか、別に「旧番号」を持つか）。
+- **電話番号の数**：1つだけ。自宅と携帯の両方が要るかは観察で決める。
+- **REQ-701 の表に足す行**（5節の `patient.basic.read`）：要求の文書の変更として、#87 の実装の PR で analyst のレビューを受ける。
+- **患者の書き出し**（NFR-014 の3）：M4。
+
+## 11. 実装の進め方（#87 の担当へ）
+
+- 依存：#82（Kernel・分離）、#85（認可）、#86（監査）は取り込み済み。
+- 1つのPRが大きくなるなら、次の順に分けてよい（同じモジュールなので並行しない）：(1) 表・番号・登録・検索・詳細（REQ-201〜203）、(2) 訂正・確かめ待ち（REQ-208）、(3) 印（REQ-209）。分けるときも、各PRで分離の事例と権限の一覧を足す。
+- 関門のファイル（`DatabasePrivilegeRules`）を変えるので、`gate-change-approved` と独立レビューが要る。その変更は実装のPRに含める（`docs/process/lessons.md` の #140・#151）。
+- 受入テスト（qa）を先に書く場合は、9.2節の名前と 5節の API の形を使う。
+
+## 12. 画面と操作の流れ
+
+（画面設計担当（ux-designer）が足す。登録・候補の選択・検索・詳細・訂正・確かめ待ち・印の画面。API の形は 5節、誤りの文は 5.2節、問題の種類は 5.9節を使う。）
