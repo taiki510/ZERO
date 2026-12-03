@@ -3,7 +3,7 @@
 - 関連：Issue #188（実装のチケット）、#183（チケットの出どころ）、PR #181 のセキュリティレビュー推奨2
 - 関連する設計メモ・ADR：`docs/specs/authentication.md` 12節（とくに 12.5・12.7・12.9）、ADR-0018（ログインの入口の守り）、ADR-0013（DBの利用者と権限、破棄）、ADR-0015（医療機関の分離）、`docs/specs/db-roles.md`、`docs/specs/tenant-isolation.md`、`docs/specs/audit-integrity-chain.md` 12節
 - 決定と理由の正本：ADR-0021（保存期間のない状態の表の片付け）。このメモは、その決定を #188 で実装できる細かさで書く
-- 状態：設計（実装前）
+- 状態：実装済み（#188）。#188 のコメントの「設計メモへの反映の推奨」(1)〜(7) を反映した
 
 ## 1. 目的と利用場面
 
@@ -67,10 +67,10 @@
 | 条件 | 式 | 意味 |
 | --- | --- | --- |
 | ロックが効いていない | `locked_until IS NULL OR locked_until <= now()` | 接続元のロック中の行は消さない |
-| なじみでない | `last_success_at IS NULL OR last_success_at <= now() - interval '30 days'` | 30日以内に成功した接続元（なじみの接続元。12.5節）の行は消さない |
-| 最近の失敗がない | `last_failure_at IS NULL OR last_failure_at <= now() - interval '30 days'` | 30日以内に失敗した接続元の行は消さない |
+| なじみでない | `last_success_at IS NULL OR last_success_at <= now() - interval '720 hours'` | 30日以内に成功した接続元（なじみの接続元。12.5節）の行は消さない |
+| 最近の失敗がない | `last_failure_at IS NULL OR last_failure_at <= now() - interval '720 hours'` | 30日以内に失敗した接続元の行は消さない |
 
-- 30日は、なじみの接続元の判定（`LoginProtection.FamiliarFor`、30日）と同じ値にする。片付けの30日をなじみの判定より短くすると、なじみの接続元の行を消してしまう。コードでは、片付けの日数の定数を `FamiliarFor` から作り（別の値を持たない）、ポリシーの式の日数と一致することを試験で確かめる（8節）。将来どちらかを変えるときは、移行でポリシーも作り直す。
+- 30日は、なじみの接続元の判定（`LoginProtection.FamiliarFor`、30日）と同じ値にする。DB の式では `interval '30 days'` でなく `'720 hours'` と書く（`'30 days'` は日の単位で足し引きされ、夏時間のある時間帯では 720 時間とずれて、アプリの `FamiliarFor`（固定の長さ）と食い違う。#188 のコメントの推奨1）。片付けの30日をなじみの判定より短くすると、なじみの接続元の行を消してしまう。コードでは、片付けの日数の定数を `FamiliarFor` から作り（別の値を持たない）、ポリシーの式の日数と一致することを試験で確かめる（8節）。将来どちらかを変えるときは、移行でポリシーも作り直す。
 - #188 の本文の「ロックなし、成功なし」から、次の2点を広げた。
   - **期限の過ぎたロックの行も消す。** 「ロックなし」を `locked_until IS NULL` と読むと、攻撃者が新しい接続元ごとに5回失敗して接続元のロックを掛けると、その行は二度と試されず（攻撃者は次の接続元に移る）、期限が過ぎても `locked_until` が残って永久に消えない。攻撃でいちばん増える行が片付けから漏れるので、期限が過ぎていれば消す。
   - **30日より前の成功しかない行も消す。** 30日より前の成功は、なじみの判定にも、起動時の L2 の記憶の作り直し（12.4節）にも使われない（どちらも30日以内だけを見る）。
@@ -96,7 +96,7 @@
 | 期限の過ぎたロックの `account.unlock`（範囲 `source`） | 次の試行で記録される | 記録されない | 下記 |
 
 - **数え残しが0に戻ること**：接続元のロックの回数は、ロックの期限が過ぎれば0に戻る（12.5節）ので、1つの接続元から試せる回数は、もともと設定の時間ごとに設定の回数まで。30日以上失敗のない接続元の数え残しを0に戻しても、試せる回数の上限は変わらない。なじみのない接続元の合計（利用者の行）は消さないので、接続元を変える攻撃への守りも変わらない。
-- **期限の過ぎたロックの解除の記録が出ないこと**：期限の過ぎたロックの解除（`account.unlock`、範囲 `source`）は、期限の後の最初の試行のときに書く（12.5節）。片付けで行が消えた後は書かれない。消える行のロックは、最後の失敗（ロックを掛けた時刻）から30日以上前に期限が過ぎている（ロックの時間の上限は1440分）。ロックを掛けたこと（`account.lockout`）と期限は記録に残っているので、解けた時刻は記録から分かる。片付けの記録（5節）にも残る。12.9節の注記に書く。
+- **期限の過ぎたロックの解除の記録が出ないこと**：期限の過ぎたロックの解除（`account.unlock`、範囲 `source`）は、期限の後の最初の試行のときに書く（12.5節）。片付けで行が消えた後は書かれない。消える行のロックは、最後の失敗（ロックを掛けた時刻）から30日以上前に期限が過ぎている（ロックの時間の上限は1440分）。同じく、監査ログの `account.lockout_expired`（期限の過ぎたロックの解除の監査の記録。`access.auth_event` の `account.unlock` と同じトランザクションで書く）も書かれなくなる（#188 のコメントの推奨6）。ロックを掛けたこと（`account.lockout`）と期限は記録に残っているので、解けた時刻は記録から分かる。片付けの記録（5節）にも残る。12.9節の注記に書く。
 
 ### 3.4 採らなかった値
 
@@ -114,8 +114,8 @@
        AS RESTRICTIVE FOR DELETE TO zero_app
        USING (
            (locked_until IS NULL OR locked_until <= now())
-           AND (last_success_at IS NULL OR last_success_at <= now() - interval '30 days')
-           AND (last_failure_at IS NULL OR last_failure_at <= now() - interval '30 days')
+           AND (last_success_at IS NULL OR last_success_at <= now() - interval '720 hours')
+           AND (last_failure_at IS NULL OR last_failure_at <= now() - interval '720 hours')
        );
    ```
 
@@ -131,27 +131,29 @@
 ### 4.2 アプリ（Access の背後の処理 `LoginSourceStateCleanup`、internal）
 
 - ホストのサービス（`BackgroundService`）として Access に置く。他のモジュールの表には触らない。医療機関の一覧は Tenancy の公開の型（`ITenantDirectory.ListActiveAsync`）から得る（`FamiliarSourcesLoader` と同じ形）。
-- **時機**：起動から5分後に1回、その後は24時間ごと。時刻の計りには実時間（`TimeProvider.System`）を使い、DI の `TimeProvider`（試験では止まった時計）は使わない（止まった時計で永久に待たない・急に走らないように。最低応答時間と同じ扱い。12.7節）。起動を待たせない（ホストの開始の中では何もしない）。
+- **時機**：起動から5分後に1回、その後は24時間ごと。試験のホストでは背後の処理を動かさない（設定 `Zero:LoginSourceCleanup:Enabled` を false にする。既定は true で、false のときは起動時に警告のログを出す。試験の止まった時計と DB の `now()` が食い違うため。#188 のコメントの推奨3）。時刻の計りには実時間（`TimeProvider.System`）を使い、DI の `TimeProvider`（試験では止まった時計）は使わない（止まった時計で永久に待たない・急に走らないように。最低応答時間と同じ扱い。12.7節）。起動を待たせない（ホストの開始の中では何もしない）。
 - **医療機関ごとに分ける**：有効な医療機関ごとに作業の単位を作り、その医療機関を `ITenantContext` で設定してから消す。医療機関をまたいで1つの文で消さない。片付けの文には、行単位のセキュリティとは別に、アプリの側でも `tenant_id = @tenant` の条件を入れる（tenant-isolation.md 2節の併用。authentication.md 12.15節の読み取りと同じ）。無効にした医療機関は対象にしない（無効の医療機関にはログインできず、行が増えないため。有効に戻したら次の回から対象になる）。
 - **1回のトランザクションで消す件数**：最大5,000行。1つのトランザクションで、消す文・片付けの記録の行・監査ログの記録を一緒にコミットする（消したのに記録がない、を作らない）。5,000行消えたら、同じ医療機関で次のトランザクションに進む。1つの医療機関あたり1回の実行で最大100トランザクション（50万行）までとし、残りは次の回に回す（実行の時間に上限を置く）。
 - **文**：
 
   ```sql
-  DELETE FROM access.login_source_state s
-  USING (
+  WITH old AS MATERIALIZED (
       SELECT tenant_id, user_id, source
       FROM access.login_source_state
       WHERE tenant_id = @tenant
         AND (locked_until IS NULL OR locked_until <= now())
-        AND (last_success_at IS NULL OR last_success_at <= now() - @retain)
-        AND (last_failure_at IS NULL OR last_failure_at <= now() - @retain)
-      LIMIT 5000
+        AND (last_success_at IS NULL OR last_success_at <= now() - make_interval(hours => @retain_hours))
+        AND (last_failure_at IS NULL OR last_failure_at <= now() - make_interval(hours => @retain_hours))
+      LIMIT @limit
       FOR UPDATE SKIP LOCKED
-  ) old
+  )
+  DELETE FROM access.login_source_state s
+  USING old
   WHERE s.tenant_id = old.tenant_id AND s.user_id = old.user_id AND s.source = old.source
   ```
 
-  - `@retain` は `FamiliarFor`（30日）から作る。ポリシー（4.1節）と同じ値で、どちらかが食い違えばポリシーの側が安全側に止める（ポリシーより長い `@retain` は消す行が減るだけ、短い `@retain` はポリシーで0件になる）。
+  - 選ぶ部分は `MATERIALIZED` の CTE にして1回だけ評価させる（実装で直した点）。はじめの形（`USING` の中の副問い合わせ）では、結合の計画によって副問い合わせが繰り返し評価され、`LIMIT` を超えて消えた（試験で上限3に7行が消えた）。
+  - `@retain_hours` は `FamiliarFor`（30日）から時間で作る（720。日では渡さない）。ポリシー（4.1節）と同じ値で、どちらかが食い違えばポリシーの側が安全側に止める（ポリシーより長い `@retain` は消す行が減るだけ、短い `@retain` はポリシーで0件になる）。
   - `FOR UPDATE SKIP LOCKED`：ログインの処理（tx2）がロックしている接続元の行は飛ばす（待たない）。片付けはどの行のロックも待たないので、ログインや管理者の解除（利用者のすべての接続元の行をロックする文。12.6節）と行き詰まり（デッドロック）にならず、ログインを遅らせない。飛ばした行は次の回に消える。
   - 消した件数は `ExecuteNonQueryAsync` の戻り値で数える。0件なら記録を書かずに取り消し、その医療機関を終える。
 - **ログ**：医療機関ごとに、医療機関IDと消した件数だけを情報のログに出す（接続元・利用者ID・ログインIDは出さない）。1件も消えなかった医療機関は出さない。
@@ -178,17 +180,17 @@
 | `tenant_id` | uuid | NOT NULL |
 | `id` | uuid | NOT NULL。主キー `(tenant_id, id)`（tenant-isolation.md 4.3節：一意の先頭は `tenant_id`）。UUIDv7 |
 | `cleaned_at` | timestamptz | NOT NULL。消した文と同じトランザクションの `now()`（DB の時計） |
-| `stale_before` | timestamptz | NOT NULL。条件の境目（`now() - 30日`）。これより前の失敗・成功しかない行を消した |
+| `stale_before` | timestamptz | NOT NULL。条件の境目（`now() - 720時間`）。これより前の失敗・成功しかない行を消した |
 | `deleted_count` | integer | NOT NULL、CHECK `deleted_count BETWEEN 1 AND 5000` |
 
 - `zero_app` は SELECT・INSERT だけ（追記だけ）。性格は「その他」（`access.password_reset`・`access.staff_role_change` と同じ扱い）。
 - 接続元・利用者IDは残さない（どの行を消したかは残さない。消した行は判定に使われない状態で、出来事は `access.auth_event` に残っているため）。
-- EF のモデルに入れてよい（主キーに `cidr` がないので）。
+- EF のモデルには入れず、移行の SQL で作り、背後の処理が SQL で書く（実装で選んだ。`access.login_source_state` と同じ扱いで、片付けの処理の SQL を1か所にまとめるため）。
 
 ### 5.2 監査ログ
 
 - 操作の種類 `login_sources.cleaned` を `AuditAction` に足す（連鎖は `audit`。利用者の操作ではなく、認証前に誰でも起こせる出来事でもないため）。対象の種類 `login_source_cleanup` を `AuditTargetType` に足し、対象のIDに 5.1 の `id` を入れる。成否は `succeeded`。
-- 操作した者は `system`（利用者なし）。audit-integrity-chain.md 12.2節の「`system` は運用者のコマンドなど、操作した利用者がいない出来事」に、背後の定期処理も入る。Access が `Actor` に `system` を入れる（12.4節の `AuditEvent.Actor` の口。いまの利用者がいない場面なので、なりすましの防止の例外にも当たらない）。
+- 操作した者は `system`（利用者なし）。audit-integrity-chain.md 12.2節の「`system` は運用者のコマンドなど、操作した利用者がいない出来事」に、背後の定期処理も入る。Access は `AuditEvent.Actor` を入れず（null のまま）、いまの利用者もいないので、記録の側（`AuditRecorder`）が `audit` の連鎖の種類から `actor_kind = system` にする（#188 のコメントの推奨2。試験で `actor_kind` と利用者IDなしを確かめる）。
 - 接続元（`client_address`）は空。
 - 1回のトランザクションに1件（5,000行ごとに1件）。既定の設定で攻撃が続いても、1つの医療機関で1日に数件。
 - audit-integrity-chain.md 12.3節の一覧に、実装の PR で `login_sources.cleaned` と `login_source_cleanup` を足す。
@@ -251,7 +253,8 @@
 | 1 | 古い行（ロックなし・成功なし・最後の失敗が31日前）、期限の過ぎたロックの行（`locked_until` が31日前）、成功が31日前で失敗が31日前の行が消え、同じトランザクションで `access.login_source_cleanup` に消した件数の行が1件と、監査ログに `login_sources.cleaned`（`system`、対象は記録の行）が1件増える。消す行がなければ、記録も監査ログも増えない |
 | 1 | 5,000行を超える古い行があると、5,000行ごとに記録が分かれ、合計が消した件数に一致する（件数は試験で扱える数にするため、1回あたりの上限を内部の口で小さく渡してよい） |
 | 2 | 消えない行：接続元のロック中（`locked_until` が1時間後）、29日前に成功（最後の失敗は60日前）、29日前に失敗（成功なし）。境目：最後の失敗が「30日と1分前」は消え、「30日より1分新しい」は消えない |
-| 2 | 絞り込みのポリシー：`zero_app` の資格情報で、医療機関を設定して条件なしの `DELETE FROM access.login_source_state` を送ると、3.1節の条件を満たす行だけが消え、ロック中・なじみ・最近の失敗の行は残る（アプリの文に条件を書き忘れても消えないことの確かめ）。ポリシーの日数が `FamiliarFor` と一致すること（境目の2行で確かめる） |
+| 2 | 絞り込みのポリシー：`zero_app_login`（アプリの実際の接続。#188 のコメントの推奨4）の資格情報で、医療機関を設定して条件なしの `DELETE FROM access.login_source_state` を送ると、3.1節の条件を満たす行だけが消え、ロック中・なじみ・最近の失敗の行は残る（アプリの文に条件を書き忘れても消えないことの確かめ）。ポリシーの日数が `FamiliarFor` と一致すること（境目の2行で確かめる） |
+| 2 | `pg_policies` で、DELETE だけに効く RESTRICTIVE のポリシーが `zero_app` 向けに1つあり、許可（PERMISSIVE）のポリシーは1つのまま、式は日でなく `720` 時間で書かれていること（#188 のコメントの推奨5）。所有者にはこのポリシーが効かず、医療機関の分離は効くこと |
 | 3 | 医療機関A・Bに同じ形の古い行を入れ、Aの片付けを呼ぶと、Aの行だけが消え、Bの行は残る。記録の行と監査ログはAにだけ増え、Bの連鎖は増えない。全体を1回まわす口では、無効にした医療機関の行は残る |
 | 3 | `zero_app` で医療機関Aを設定し、Bの古い行を指して消そうとしても0件（行単位のセキュリティ） |
 | 4 | なじみのない接続元のロックが効いている利用者に、行のない新しい接続元から失敗を送ると、401 で、`access.login_source_state` の行は増えず、`login.failed` は記録される。ロックが効いていない利用者への同じ失敗では行が増える（いまの動き）。期限の過ぎたなじみのない接続元のロックがある利用者への失敗では、`account.unlock`（範囲 `unfamiliar`）が残り、行が作られて数えられる |
@@ -272,7 +275,7 @@
 ## 9. 未決事項と見直す条件
 
 - **状態確認に片付けの状態を出すか**：運用の監視の設計（M4）で、背後の処理（この片付け、起動時の記憶の作り直し）の最後の成功の時刻を状態確認か監視に出すかを決める。それまでは警告のログで気づく。
-- **終わったセッション（`access.session`）の行**：同じく増え続ける状態の表で、`zero_app` は DELETE を持たない。ADR-0021 の形で片付けられるが、セッションの行が監査の追跡に使われていないか（`access.auth_event.session_id` から指している）を確かめてから、別のチケットで扱う（PM に渡す）。
+- **終わったセッション（`access.session`）の行**：同じく増え続ける状態の表で、`zero_app` は DELETE を持たない。ADR-0021 の形で片付けられるが、セッションの行が監査の追跡に使われていないか（`access.auth_event.session_id` から指している）を確かめてから、別のチケットで扱う（PM に渡す。#188 のコメントの推奨7。#188 では `access.session` の権限を変えず、試験で DELETE がないことを確かめる）。
 - **値の見直し**：30日・24時間ごと・1回5,000行・100回は、診療所の規模から仮に置いた。表の大きさや実行の時間が問題になったら、失敗だけの行を短く消す案（3.4節）と合わせて見直す。
 - **NFR-063 の破棄の仕組みとの関係**：本番前に破棄の仕組み（`zero_purge`）を作るとき、医療機関の破棄でこの表の行も消せるようにする（所有者の権限で、RESTRICTIVE のポリシーの外。4.1節）。
 
