@@ -1,0 +1,20 @@
+{
+  "resourceType": "CodeSystem",
+  "id": "population-task-code",
+  "url": "https://zero-emr.invalid/fhir/CodeSystem/population-task-code",
+  "version": "0.0.1-e2",
+  "name": "ZeroPopulationTaskCode",
+  "title": "ZERO 実験 E2：患者集団管理の作業の種類（実験用。製品の定義ではない）",
+  "status": "draft",
+  "experimental": true,
+  "description": "実験 E2（#249）で Task.code に使う独自のコード。FHIR R4 の task-code（approve・fulfill など）は、対象のリソースの状態を変える依頼を表すもので、受診予定日を過ぎた患者への連絡のような作業を表すコードがないため。正規URLは予約された .invalid のドメインを使う。",
+  "caseSensitive": true,
+  "content": "complete",
+  "concept": [
+    {
+      "code": "missed-visit-follow-up",
+      "display": "受診予定日を過ぎても受診のない患者への対応",
+      "definition": "受診予定日から設定の日数を超えて受診の記録がない管理対象の患者について、担当が状況を確かめる事務的な作業。治療の判断を含まない（ADR-0007）。"
+    }
+  ]
+}
