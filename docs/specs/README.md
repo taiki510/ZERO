@@ -23,4 +23,6 @@
 | [db-roles.md](db-roles.md) | DBの利用者を所有者（移行用）と実行用に分ける方式と、権限の与え方 | #79 |
 | [tenant-isolation.md](tenant-isolation.md) | 医療機関ごとのデータ分離の方式（行単位のセキュリティと照会の共通フィルタ、応答の形、分離の試験の共通の形） | #78 |
 | [web-shell.md](web-shell.md) | 画面の土台（ログイン画面、自動ロックの画面の動き、開いている患者の領域、権限で出し分ける枠組み） | #93 |
+| [ui-guidelines.md](ui-guidelines.md) | 画面の共通の決まり（利用場面の前提、配置、患者の表示、状態の見分け、取り返しのつかない操作の確かめ方、失敗時の表示、キーボード操作、文字・色、用語）と、今ある画面との照らし合わせ | #166 |
+| [login-source-cleanup.md](login-source-cleanup.md) | ログインの接続元の記録（`access.login_source_state`）の古い行の片付けと、ロック中の失敗で行を作らないこと | #188 |
 | [m2-modules.md](m2-modules.md) | M2 のモジュールの一覧と責任、依存の向き、公開する型とメソッドの概略 | #78 |

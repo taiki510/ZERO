@@ -36,6 +36,27 @@ export class UnauthorizedError extends Error {
   }
 }
 
+/**
+ * サーバーが回数・同時実行数の上限に当たったと答えた（429。#146、authentication.md 12.4節）ことを表す。
+ * どの上限に当たったか、利用者IDが実在するかは表さない。自動では送り直さない。
+ */
+export class TooManyRequestsError extends Error {
+  /** 待つ秒数の目安（応答の Retry-After）。読めなければ null。 */
+  readonly retryAfterSeconds: number | null
+  constructor(retryAfterSeconds: number | null) {
+    super('しばらく待ってから試してください')
+    this.name = 'TooManyRequestsError'
+    this.retryAfterSeconds = retryAfterSeconds
+  }
+}
+
+/** Retry-After（秒の整数）を読む。日付の形や読めない値は null（推測で補わない）。 */
+export function parseRetryAfter(value: string | null): number | null {
+  if (value === null || !/^\d{1,6}$/.test(value.trim())) return null
+  const seconds = Number.parseInt(value.trim(), 10)
+  return seconds > 0 ? seconds : null
+}
+
 /** サーバーから想定外の応答が来たことを表す。中身は画面に出さない。 */
 export class UnexpectedResponseError extends Error {
   constructor(message: string) {
@@ -120,6 +141,7 @@ function parsePendingUser(value: Record<string, unknown>): PendingUser {
 
 async function readState(response: Response): Promise<SessionState> {
   if (response.status === 401) throw new UnauthorizedError()
+  if (response.status === 429) throw new TooManyRequestsError(parseRetryAfter(response.headers.get('Retry-After')))
   if (response.status === 403) {
     const body: unknown = await response.json().catch(() => null)
     if (isRecord(body) && body.passwordChangeRequired === true) return { kind: 'passwordChange', user: parsePendingUser(body) }

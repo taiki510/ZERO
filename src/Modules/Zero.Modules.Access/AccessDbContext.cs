@@ -6,7 +6,9 @@ using Zero.Kernel.Identifiers;
 namespace Zero.Modules.Access;
 
 /// <summary>
-/// 認証の表（access スキーマ。docs/specs/authentication.md 4節）。すべて医療機関で分ける表で、行単位のセキュリティがかかる
+/// 認証の表（access スキーマ。docs/specs/authentication.md 4節）。
+/// access.login_source_state（利用者ごと・接続元の鍵ごとの失敗の回数・ロック・最後の成功。authentication.md 12.9節）は、このモデルに入れず、
+/// 移行 LoginEntranceProtection の SQL で作る（主キーの cidr を EF が扱えないため）。読み書きは AuthService が SQL で行う。すべて医療機関で分ける表で、行単位のセキュリティがかかる
 /// （移行で EnableTenantIsolation を呼ぶ。EF のモデルには出ない）。CHECK 制約と zero_app への権限も移行の SQL で付けている。
 /// </summary>
 internal sealed class AccessDbContext : TenantScopedDbContext
@@ -68,7 +70,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_user_account_display_name", "btrim(display_name) <> '' AND char_length(display_name) <= 100");
                 t.HasCheckConstraint("ck_user_account_password_hash_not_blank", "btrim(password_hash) <> ''");
                 t.HasCheckConstraint("ck_user_account_second_factor_secret_length", $"second_factor_secret IS NULL OR octet_length(second_factor_secret) = {OneTimeCode.SecretLength}");
-                t.HasCheckConstraint("ck_user_account_failed_count", "failed_count >= 0");
+                t.HasCheckConstraint("ck_user_account_unfamiliar_failure_count", "unfamiliar_failure_count >= 0");
                 t.HasCheckConstraint("ck_user_account_temporary", "(must_change_password AND temporary_until IS NOT NULL) OR (NOT must_change_password AND temporary_until IS NULL)");
                 t.HasCheckConstraint("ck_user_account_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
                 t.HasCheckConstraint("ck_user_account_second_factor_enrolled_by", "second_factor_enrolled_by IS NULL OR second_factor_secret IS NOT NULL");
@@ -105,8 +107,13 @@ internal sealed class AccessDbContext : TenantScopedDbContext
 
         modelBuilder.Entity<AuthEvent>(entity =>
         {
-            entity.ToTable("auth_event", t => t.HasCheckConstraint("ck_auth_event_action", $"action IN ({string.Join(", ", AuthEvent.Actions.Select(a => $"'{a}'"))})"));
+            entity.ToTable("auth_event", t =>
+            {
+                t.HasCheckConstraint("ck_auth_event_action", $"action IN ({string.Join(", ", AuthEvent.Actions.Select(a => $"'{a}'"))})");
+                t.HasCheckConstraint("ck_auth_event_lockout_scope", "lockout_scope IS NULL OR (lockout_scope IN ('source', 'unfamiliar') AND action IN ('account.lockout', 'account.unlock'))");
+            });
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.LockoutScope).HasConversion(new LockoutScopeConverter());
             entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.Action).IsRequired();
             entity.Property(x => x.SubjectUserId).HasConversion(userId);
@@ -281,9 +288,16 @@ internal sealed class UserAccount : ITenantScoped
     /// <summary>最後に使ったワンタイムコードの刻み。これ以前の刻みのコードは使えない（使い回しの防止）。</summary>
     public long? SecondFactorLastStep { get; set; }
 
-    public int FailedCount { get; set; }
+    /// <summary>
+    /// なじみのない接続元からの失敗の合計（authentication.md 12.5節）。数え始め（<see cref="UnfamiliarWindowStartedAt"/>）から
+    /// auth.lockout_duration の間に設定の回数の2倍に達したら、なじみのない接続元からのログインを止める（<see cref="UnfamiliarLockedUntil"/>）。
+    /// 接続元ごとの続けての失敗とロックは access.login_source_state（EF のモデルの外。移行 LoginEntranceProtection の SQL で作る）。
+    /// </summary>
+    public int UnfamiliarFailureCount { get; set; }
 
-    public DateTimeOffset? LockoutUntil { get; set; }
+    public DateTimeOffset? UnfamiliarWindowStartedAt { get; set; }
+
+    public DateTimeOffset? UnfamiliarLockedUntil { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
 }
@@ -358,6 +372,19 @@ internal sealed class AuthEvent : ITenantScoped
 
     /// <summary>接続元（NFR-016 の1）。</summary>
     public string? ClientAddress { get; set; }
+
+    /// <summary>失敗のロックとその解除の範囲（12.9節）。管理者の解除・再設定での解除は null（すべて）。ほかの出来事では null。</summary>
+    public LockoutScope? LockoutScope { get; set; }
+}
+
+/// <summary>失敗のロックの範囲（authentication.md 12.5節）。</summary>
+internal enum LockoutScope
+{
+    /// <summary>その接続元からのその利用者のログイン。</summary>
+    Source,
+
+    /// <summary>なじみのない接続元からのその利用者のログイン。</summary>
+    Unfamiliar,
 }
 
 /// <summary>
@@ -502,6 +529,11 @@ internal sealed class PermissionSettingChange : ITenantScoped
 
 /// <summary>利用者IDと DB の text の変換。読み込みでも形式を確かめる。</summary>
 internal sealed class LoginIdConverter() : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<LoginId, string>(id => id.Value, value => LoginId.Parse(value));
+
+/// <summary>ロックの範囲と DB の text の変換（CHECK 制約の値 'source'・'unfamiliar'）。</summary>
+internal sealed class LockoutScopeConverter() : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<LockoutScope, string>(
+    scope => scope == LockoutScope.Source ? "source" : "unfamiliar",
+    value => value == "source" ? LockoutScope.Source : LockoutScope.Unfamiliar);
 
 /// <summary>dotnet ef で移行ファイルを作るときだけ使う。実際のDBには接続しない。</summary>
 internal sealed class AccessDbContextDesignTimeFactory : IDesignTimeDbContextFactory<AccessDbContext>

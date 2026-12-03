@@ -348,14 +348,14 @@ DBの要るテストは、テストごとの使い捨てのDB（`tests/Zero.Api.
 - `audit.audit_entry` と `audit.chain_checkpoint` は 3.1・3.3 のとおり。加えて、監査の設定の変更の記録 `audit.setting_change`（追記だけ。12.6）を置いた。3つとも医療機関で分ける表で、`zero_app` には INSERT と SELECT だけを与える。
 - `entry_id` の一意は、全体ではなく医療機関の中（`(tenant_id, entry_id)`）にした。`docs/specs/tenant-isolation.md` 4.3節（一意制約の先頭は `tenant_id`）に合わせるため。全体で一意にすると、追加の重なりの失敗から、別の医療機関に同じIDの記録があるかを推し量れる。
 - `action` の一覧は DB の CHECK にしない（長さ1〜100だけを確かめる）。操作の種類はモジュールが増えるたびに増え、古い符号も検証のために読めなければならず、CHECK にすると種類を足すたびに監査の表の移行が要るため。一覧はコードの型 `AuditAction`（種類ごとに入る連鎖を固定）で守り、記録の側は一覧にない種類を受け取らない。`purpose`・`access_reason`・`outcome`・`actor_kind`・`chain_kind` は CHECK で一覧を守る。
-- `actor_kind` に `anonymous`（認証前で、利用者が特定できない出来事。存在しない利用者名でのログインの失敗）を足した。`staff`・`emergency` は利用者IDが必須、`system`・`anonymous` は利用者IDなし。`system` は運用者のコマンド（初期の管理者の作成）など、操作した利用者がいない出来事。
+- `actor_kind` に `anonymous`（認証前で、利用者が特定できない出来事。存在しない利用者名でのログインの失敗）を足した。`staff`・`emergency` は利用者IDが必須、`system`・`anonymous` は利用者IDなし。`system` は運用者のコマンド（初期の管理者の作成）や、アプリの背後の定期処理（ログインの接続元の記録の片付け。#188、ADR-0021）など、操作した利用者がいない出来事。記録する側は `Actor` を入れず、`audit` の連鎖の種類なら記録の側が `system` にする。
 - 自由記述の列はない。理由・前後の値・本人確認の方法などの中身は、各モジュールの履歴の表（`access.staff_role_change`、`access.password_reset`、`access.permission_setting_change`、`audit.setting_change`）に置き、監査ログには出来事と対象のIDだけを残す。
 
 ### 12.3 操作の種類の一覧（`AuditAction`）
 
 | 連鎖 | 符号 |
 | --- | --- |
-| `audit` | `patient.viewed`、`patient.viewed_without_appointment`、`record.created`、`record.updated`、`record.confirmed`、`record.corrected`、`record.cancelled`、`order.confirmed`、`prescription.printed`、`billing.sent`、`result.linked`、`output.printed`（目的が必須）、`data.exported`（目的が必須）、`audit.viewed`、`audit.exported`、`audit.screened`、`audit.chain_verified`、`authorization.denied`、`staff.roles_changed`、`settings.changed`、`initial_admin.created`、`session.logout`、`session.locked`、`session.expired`、`password.changed`、`password.change_failed`、`password.change_lockout`、`password.change_lockout_expired`、`password.reset`、`account.unlock`、`second_factor.enrol`、`second_factor.replace`、`second_factor.remove` |
+| `audit` | `patient.viewed`、`patient.viewed_without_appointment`、`record.created`、`record.updated`、`record.confirmed`、`record.corrected`、`record.cancelled`、`order.confirmed`、`prescription.printed`、`billing.sent`、`result.linked`、`output.printed`（目的が必須）、`data.exported`（目的が必須）、`audit.viewed`、`audit.exported`、`audit.screened`、`audit.chain_verified`、`authorization.denied`、`staff.roles_changed`、`settings.changed`、`initial_admin.created`、`login_sources.cleaned`（#188。背後の定期処理。操作した者は `system`）、`session.logout`、`session.locked`、`session.expired`、`password.changed`、`password.change_failed`、`password.change_lockout`、`password.change_lockout_expired`、`password.reset`、`account.unlock`、`second_factor.enrol`、`second_factor.replace`、`second_factor.remove` |
 | `auth` | `login.succeeded`、`login.failed`、`account.lockout`、`account.lockout_expired` |
 
 - 1つのトランザクションに両方の連鎖の記録を積まない（4節の手順3の1）ため、ログインの中で起きる停止と期限切れの解除（`account.lockout`・`account.lockout_expired`）と、認証後のパスワードの変更の中で起きる停止と解除（`password.change_lockout`・`password.change_lockout_expired`）を別の符号にした。管理者の再設定で解ける停止は `account.unlock`（操作した管理者つき）。
@@ -363,7 +363,7 @@ DBの要るテストは、テストごとの使い捨てのDB（`tests/Zero.Api.
 - `access.auth_event`・`access.authorization_denial`・`access.staff_role_change` は消さずに残した（詳しい中身の記録。既存の試験も読む）。監査ログ（連鎖）には、同じトランザクションで出来事とIDだけを積む。
 - 出力の目的（`purpose`）：`disclosure_request`（開示の求め）、`referral`（紹介）、`other`。
 - 受付のない患者を開いた理由（`access_reason`）【推測】：`emergency_contact`、`result_followup`、`document_preparation`、`visit_preparation`、`other`。医療機関の意見で見直す。
-- 対象の種類（`target_type`）：`patient`、`record`、`user`、`staff`、`audit_setting_change`。業務のモジュールが足す。
+- 対象の種類（`target_type`）：`patient`、`record`、`user`、`staff`、`audit_setting_change`、`login_source_cleanup`（#188。`access.login_source_cleanup` の行）。業務のモジュールが足す。
 
 ### 12.4 公開の型（5節の形の具体）
 
@@ -374,7 +374,7 @@ DBの要るテストは、テストごとの使い捨てのDB（`tests/Zero.Api.
 - `IPatientAccessAudit.OpenAsync(PatientId, hasAppointmentToday, accessReason)`：患者・記録のモジュールが、患者情報を読む前に呼ぶ。受付の有無は呼び出し側が決めて渡す（受付のモジュールはまだない）。受付がなければ `patient.viewed_without_appointment`。医療機関が理由を選ばせる設定で理由がなければ、拒否（`denied`）を記録して「理由が要る」を返す。一覧にない理由（自由記述）は記録せずに「理由が不正」を返す。
   - 「理由が要る」を返すときは、拒否を新しいトランザクションで書くため、呼び出し側が開いていたトランザクションは取り消されている（それまでの業務の書き込みは残らない。続けて書き込むと `CommitAsync` が例外になる）。公開の型の説明にも書いた（PR #140 の臨床安全の申し送り2・コードレビュー 推奨5）。
   - 設定の読み出しと拒否の記録は、呼び出し側の取り消しの合図と切り離し、上限の時間（10秒）だけで切る。`RequestAborted` を渡されても、送ってすぐ接続を切るだけで拒否の記録を避けられないようにするため（#85 の教訓。PR #140 のセキュリティレビュー R-1）。
-- 接続元は、接続してきた相手のアドレス（`HttpContext.Connection.RemoteIpAddress`。IPv4 を写した IPv6 は IPv4 に戻す）。`ForwardedHeadersOptions` を登録していないので、`X-Forwarded-For` は使われない（受入テストで確かめた）。信頼する中継を置くときに登録する。→ #146 で、配置の設定に挙げた中継機から届いたときだけ処理する形に決めた（`docs/specs/authentication.md` 12.2節、ADR-0018）。設定がなければこれまでどおり読まない。
+- 接続元は、接続してきた相手のアドレス（`HttpContext.Connection.RemoteIpAddress`。IPv4 を写した IPv6 は IPv4 に戻す）。`ForwardedHeadersOptions` を登録していないので、`X-Forwarded-For` は使われない（受入テストで確かめた）。信頼する中継を置くときに登録する。→ #146 で、配置の設定に挙げた中継機から届いたときだけ処理する形に決めた（`docs/specs/authentication.md` 12.2節、ADR-0018）。設定がなければこれまでどおり読まない。この監査の連鎖の接続元（`denied` を含む）は、もともと IPv4 の形に直して写していたので、#190 の前後で形は変わらない（Access の `access.authorization_denial` と認証の出来事の記録は変わった。`docs/specs/authentication.md` 12.2節）。
 - 相関IDは、HTTP の要求ごとに1つ（範囲が分かれても同じ値）。アプリのログには相関IDと操作の種類だけを出す。
 
 ### 12.5 失敗の応答と「結果が分からない」の種類（7節）

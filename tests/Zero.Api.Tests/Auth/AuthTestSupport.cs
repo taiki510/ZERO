@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Builder;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -141,9 +142,10 @@ public sealed class Browser
     public Browser WithCookies(IDictionary<string, string> cookies) => new(_client, cookies);
 
     /// <param name="antiforgeryToken">ヘッダーに付けるトークンを指定の値にする（別のブラウザのトークンを付ける試験）。</param>
-    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool withAntiforgery = true, string? antiforgeryToken = null)
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool withAntiforgery = true, string? antiforgeryToken = null, (string Name, string Value)? extraHeader = null)
     {
         using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+        if (extraHeader is { } extra) request.Headers.Add(extra.Name, extra.Value);
         if (_jar.Count > 0) request.Headers.Add("Cookie", string.Join("; ", _jar.Select(kv => $"{kv.Key}={kv.Value}")));
         if (antiforgeryToken is not null) request.Headers.Add(AuthApi.AntiforgeryHeader, antiforgeryToken);
         else if (withAntiforgery && _jar.TryGetValue(AuthApi.AntiforgeryCookie, out var token)) request.Headers.Add(AuthApi.AntiforgeryHeader, token);
@@ -166,6 +168,10 @@ public sealed class Browser
     }
 
     public Task<HttpResponseMessage> GetAsync(string path) => SendAsync(HttpMethod.Get, path);
+
+    /// <summary>ヘッダーを1つ足して送る（#146：中継のヘッダー X-Forwarded-For の試験）。</summary>
+    public Task<HttpResponseMessage> SendWithHeaderAsync(HttpMethod method, string path, object? body, string header, string value) =>
+        SendAsync(method, path, body, extraHeader: (header, value));
 
     public Task<HttpResponseMessage> PostAsync(string path, object? body = null) => SendAsync(HttpMethod.Post, path, body ?? new { });
 
@@ -249,6 +255,17 @@ public abstract class AuthTestBase : IAsyncLifetime
 
     protected Browser NewBrowser() =>
         new(_app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false }));
+
+    /// <summary>
+    /// 接続元（IPアドレス）を指定したブラウザ（#146）。試験用の部品（<see cref="SourceIpStartupFilter"/>）が
+    /// ヘッダー X-Test-Source-Ip を接続元として読む。使うには ConfigureHost で <see cref="SourceIpStartupFilter.Install"/> を呼ぶ。
+    /// </summary>
+    protected Browser NewBrowser(string sourceIp)
+    {
+        var client = _app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Add(SourceIpStartupFilter.Header, sourceIp);
+        return new Browser(client);
+    }
 
     /// <summary>架空の医療機関を作る（運用者のコマンド。実在する）。</summary>
     protected async Task<TestTenant> CreateTenantAsync(string code, string name)
@@ -417,4 +434,25 @@ public abstract class AuthTestBase : IAsyncLifetime
         System.Text.RegularExpressions.Regex.Replace(pattern, @"\{[^}]+\}", "d0000000-0000-4000-8000-0000000000d0");
 
     protected static HttpMethod MethodOf(string method) => method == "*" ? HttpMethod.Get : new HttpMethod(method);
+}
+
+/// <summary>接続元の差を試験で作るための部品（#146）。ヘッダーの値を接続元のアドレスにする。試験の起動にだけ足す。</summary>
+public sealed class SourceIpStartupFilter : Microsoft.AspNetCore.Hosting.IStartupFilter
+{
+    public const string Header = "X-Test-Source-Ip";
+
+    public static void Install(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder) =>
+        builder.ConfigureServices(services => services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, SourceIpStartupFilter>());
+
+    public Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> Configure(Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> next) =>
+        app =>
+        {
+            app.Use(async (context, nextMiddleware) =>
+            {
+                if (context.Request.Headers.TryGetValue(Header, out var value) && System.Net.IPAddress.TryParse(value.ToString(), out var ip))
+                    context.Connection.RemoteIpAddress = ip;
+                await nextMiddleware();
+            });
+            next(app);
+        };
 }

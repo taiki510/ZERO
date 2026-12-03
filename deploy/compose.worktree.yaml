@@ -1,0 +1,18 @@
+# 作業コピーごとにアプリを起動するための重ね合わせ（#164、ADR-0019）。単独では使わない。
+# scripts/dev-app.sh が、deploy/compose.yaml に重ねて、作業コピーごとに別のプロジェクト名（-p zero-wt-…）で読む。
+# 直接 `docker compose -f deploy/compose.yaml -f deploy/compose.worktree.yaml …` と打たない
+# （-p を付け忘れると、共有の開発用DBと同じプロジェクト zero になる）。
+#
+# ここで変えるのはホストに公開するポートだけ。サービスの中身（イメージ、環境名 LocalCompose、資格情報、起動順）は
+# compose.yaml のものをそのまま使う（中身を二重に持たず、起動時の確かめを本番と同じに効かせるため）。
+# イメージ・ビルドの定義をここに足さない（scripts/check-image-pins.sh は compose.yaml だけを読む）。
+# このファイルは関門の一部（scripts/protected-paths.regex）。公開先を 127.0.0.1 から広げないこと。
+services:
+  # 作業コピーのDBはホストに公開しない（3つ同時に起動してもポートがぶつからない。中を見るときは scripts/dev-app.sh psql）。
+  db:
+    ports: !reset []
+
+  # アプリは、ホストの 127.0.0.1 の空いているポートに Docker が割り当てる（番号は scripts/dev-app.sh url で分かる）。
+  app:
+    ports: !override
+      - "127.0.0.1::8080"

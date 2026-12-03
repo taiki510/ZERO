@@ -74,6 +74,10 @@ gh repo clone taiki510/ZERO ~/ZERO
 
 Docker Engine、GitHub CLI（新しい版）、.NET 10 SDK、Node.js 26、Claude Code を入れ、時刻帯を日本時間にする。数分かかる。終わったら、docker の権限を有効にするため、一度ログアウトしてログインし直す（`exit` してから入り直す）。
 
+画面の確かめ用のブラウザ（担当が画面を開いて撮影する道具と、ブラウザの通し試験。#165）は、Chromium・共有ライブラリ・日本語のフォントの入った Playwright の公式コンテナのイメージ（`deploy/compose.yaml` の `browser`）を使う。仮想マシンには何も入れないので、sudo は要らない。初回は docker の権限がまだないので取ってこないが、ログインし直した後に `setup-dev.sh` をもう一度実行するか、手順9で取ってくる（約3.6GB）。
+
+すでに動いている仮想マシンに後から足すときは、何もしなくてよい（sudo も要らない）。担当が初めて `scripts/dev-app.sh browse`・`e2e` を動かしたときに、Docker がイメージを取ってくる。先に取っておくなら、利用者 zero で `cd ~/ZERO && git pull && docker compose -f deploy/compose.yaml pull browser` を実行する。ランナー（利用者 ghrunner）は同じ Docker を使うので、別に入れなくてよい。
+
 ### 8. Claude Code にログインする
 
 無人で長く動かすため、長期間使えるトークンを作る。Team プランのログインを使い、APIキー（従量課金）は使わない。
@@ -106,7 +110,7 @@ cd ~/ZERO && (. scripts/host/load-env.sh && zero_claude claude)
 cd ~/ZERO && scripts/verify.sh --full
 ```
 
-すべて通れば、開発に要る道具とDBは動いている。
+すべて通れば、開発に要る道具とDBは動いている。`--full` は、作業コピーのアプリを架空データで起動し、ブラウザのコンテナから開く通し試験も流す（アプリは起動したまま残る。止めるのは `scripts/dev-app.sh destroy`）。
 
 ### 10. スナップショットを取る
 
@@ -205,6 +209,31 @@ PMから独立して、開発が方針どおりに進んでいるかを1日1回�
 ```
 
 専用の作業コピー `~/ZERO-audit` を作り、利用者 zero の crontab に2時間ごとの起動を1行足す。起動されるたびに、前回の成功から20時間たっていれば監視を1回行う。PMの作業コピー・サービスには触らず、リポジトリにも書き込まない。結果は GitHub の Issue（`audit-report`・`audit-finding`・`audit-stop`）に書く。記録は `~/.local/state/zero/audit.log` と `~/.local/state/zero/audit-runs/`。間隔や上限は `~/.config/zero/pm.env` で変える（`scripts/host/audit-cycle.sh` の冒頭の説明）。
+
+## オーナーの端末（Windows）で Claude Code を使うとき
+
+オーナーの Windows 端末で、このリポジトリを開いて Claude Code を使うと（オーナーと直接話すセッション。役割は `docs/process/workflow.md` の「オーナーの端末のセッション」）、`.claude/settings.json` の関門のフックがその端末でも動く。フックは bash のスクリプトで、Claude Code が Windows で使う Git Bash の上で動く。フックは jq（JSON を読むコマンド）を前提にしているが、Windows には標準で入っていない。
+
+jq がないと、次のようになる（2026-12-03、仮想マシンで jq を PATH から外してフックを動かし、確かめた。`require-verify.sh` だけはコードを読んでの見込み。#175）。
+
+| フック | jq がないとき |
+| --- | --- |
+| `guard-credentials.sh`（Bash の前） | すべての Bash のコマンドが止まる（「jq がないため、コマンドを確かめられません」）。フックへの入力に、会話の記録の場所（`C:\Users\<名前>\.claude\projects\…`）が入っていて、その `.claude` が確かめの対象の語に当たるため、`ls` のようなコマンドでも止まる |
+| `guard-webfetch.sh`（WebFetch の前） | すべての WebFetch が止まる |
+| `guard-pm-actions.sh`（Bash の前） | 確かめずに通す。`gh pr merge` と main へのプッシュの検査がかからない |
+| `check-merge-ready.sh`（`gh pr merge` のときに `guard-pm-actions.sh` が呼ぶ。オーナーが画面から取り込む前に手でも流す） | 手で流すと「確かめられません：jq がありません」で終わり、判定できない。`gh pr merge` のときは、先に `guard-pm-actions.sh` が jq がないので通してしまうため、そもそも呼ばれない |
+| `guard-gate-files.sh`（Edit・Write の前。`settings.json` ではなく、開発担当・テスト担当の定義 `.claude/agents/developer.md`・`qa.md` で動く） | 確かめずに通す（関門のファイルの編集を止めない）。端末のセッションが開発担当・テスト担当を起動したときだけ関わる |
+| `require-verify.sh`（担当の作業の終わり。同じく開発担当・テスト担当の定義で動く） | フックへの入力から担当の作業フォルダを読めず、フックが起動されたフォルダで `scripts/verify.sh` の要否を判定する。担当の作業コピーと違えば、確かめがずれうる（コードを読んでの見込み。動かしてはいない）。端末のセッションが開発担当・テスト担当を起動したときだけ関わる |
+
+止まる側のフックは、jq がないときに通してしまわないよう、わざと止める側に倒してある。フックを外したり、止めないように書き換えたりはしない（関門を弱める変更になる）。端末に jq を入れて対処する。
+
+1. PowerShell で `winget install jqlang.jq` を実行する（winget の公式の一覧の名前。2026-12-03 時点で 1.8 系）
+2. 開いているターミナルと Claude Code をすべて閉じて開き直す（新しい PATH を読ませるため）
+3. Claude Code の中で、Bash で次の2つを確かめる
+   - `jq --version` が版を返す。返さないときは、Git Bash で `command -v jq` を見て、winget が jq を置いたフォルダ（`%LOCALAPPDATA%\Microsoft\WinGet\Links` など）が PATH に入っているかを確かめる
+   - `printf '"a"' | jq -r . | od -c` の出力に `\r` が出ない（`a  \n` だけになる）。`\r` が出たら、jq が改行を Windows 式の CR+LF で出している。この状態では、下の注意のとおりフックの照合が外れうるので、端末から main へのプッシュと取り込みはしない
+
+注意（確かめていない）：Windows 向けの jq（jq.exe）は、MSYS2・Cygwin の上の bash（Git Bash もこれに当たる）から使うと、`--binary`（`-b`）を付けない限り、出力の改行を CR+LF に変えると jq の公式マニュアル（v1.8 の `--binary` の項）に書かれている。フックは `-b` を付けていないので、読み出したコマンドの末尾に `\r` が残りうる。そうなると、たとえば `guard-pm-actions.sh` は `git push origin HEAD:main` の送り先を `main\r` と読み、main へのプッシュと見なさずに通しうる（通す側に倒れる）。ほかのフックも影響を受けうる。jq を入れればこの端末でも取り込みと main へのプッシュの検査がかかるかは、Windows の端末で確かめていない。フックの側の対処（`-b` を付ける、`\r` を外す、jq がないときに `guard-pm-actions.sh` も止める側に倒す）は、関門のファイルの変更なので、基盤担当の別のチケットで行う。
 
 ## 止め方・戻し方
 

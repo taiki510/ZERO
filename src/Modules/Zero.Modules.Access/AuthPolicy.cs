@@ -1,4 +1,6 @@
-using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
 
 namespace Zero.Modules.Access;
 
@@ -37,20 +39,32 @@ internal sealed record AuthPolicy(int LockoutFailureCount, TimeSpan LockoutDurat
     /// 入っていた場合（制約を外した直接の書き換えなど）も既定値を使う。最も厳しい端の値（1分でロックなど）に倒すと業務を止めるため
     /// （tenant-settings.md 4.3 の4、最後に有効だった値がない場合の Security の扱いと同じ）。
     /// </summary>
-    public static async Task<AuthPolicy> ReadAsync(AccessDbContext db, CancellationToken cancellationToken)
+    /// <remarks>
+    /// EF ではなく SQL で読む。ログインの入口では、医療機関がない（いまの医療機関が未設定の）場合も同じ文を送って0行を受け取る必要があり
+    /// （authentication.md 12.7節の2）、EF の医療機関の共通フィルタは未設定で例外にするため。行は行単位のセキュリティで、いまの医療機関の
+    /// 1行（主キーは医療機関ID）か0行になる。行単位のセキュリティに加えて、アプリの側でも医療機関の条件を入れる（tenant-isolation.md 2節の併用。
+    /// #183）。<paramref name="tenant"/> が null（医療機関が分からないログイン）のときは、どの医療機関にも当たらない値（空の GUID。
+    /// <see cref="TenantId"/> は空の GUID を受け付けない）で同じ文を送り、0行を受け取る（文の並びは変えない）。
+    /// </remarks>
+    public static async Task<AuthPolicy> ReadAsync(IUnitOfWork unitOfWork, TenantId? tenant, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(db);
-        var row = await db.Settings.AsNoTracking().SingleOrDefaultAsync(cancellationToken);
-        if (row is null)
+        ArgumentNullException.ThrowIfNull(unitOfWork);
+        await using var command = new NpgsqlCommand(ReadSql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("tenant", tenant?.Value ?? Guid.Empty);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
         {
             return Default;
         }
 
+        int? Column(int index) => reader.IsDBNull(index) ? null : reader.GetInt32(index);
         return new AuthPolicy(
-            Pick(row.LockoutFailureCount, LockoutFailureCountRange, Default.LockoutFailureCount),
-            TimeSpan.FromMinutes(Pick(row.LockoutDurationMinutes, LockoutDurationMinutesRange, (int)Default.LockoutDuration.TotalMinutes)),
-            TimeSpan.FromMinutes(Pick(row.IdleLockAfterMinutes, IdleLockAfterMinutesRange, (int)Default.IdleLockAfter.TotalMinutes)));
+            Pick(Column(0), LockoutFailureCountRange, Default.LockoutFailureCount),
+            TimeSpan.FromMinutes(Pick(Column(1), LockoutDurationMinutesRange, (int)Default.LockoutDuration.TotalMinutes)),
+            TimeSpan.FromMinutes(Pick(Column(2), IdleLockAfterMinutesRange, (int)Default.IdleLockAfter.TotalMinutes)));
     }
+
+    private const string ReadSql = "SELECT lockout_failure_count, lockout_duration_minutes, idle_lock_after_minutes FROM access.auth_setting WHERE tenant_id = @tenant";
 
     private static int Pick(int? stored, (int Min, int Max) range, int @default) =>
         stored is { } value && value >= range.Min && value <= range.Max ? value : @default;

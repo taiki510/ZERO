@@ -91,6 +91,16 @@ public static class TenancyModule
             .SingleOrDefaultAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// 運用者のコマンド：登録されている医療機関のコードをすべて返す（無効のものも含む）。開発用データの投入が、
+    /// ほかの医療機関があるDBへ入れないための確かめに使う（#180）。所有者の接続で動く。
+    /// </summary>
+    public static async Task<IReadOnlyList<TenantCode>> ListTenantCodesAsync(string ownerConnectionString, CancellationToken cancellationToken = default)
+    {
+        await using var db = CreateOwnerContext(ownerConnectionString);
+        return await db.Tenants.AsNoTracking().Select(t => t.Code).ToListAsync(cancellationToken);
+    }
+
     private static TenancyDbContext CreateOwnerContext(string ownerConnectionString)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);

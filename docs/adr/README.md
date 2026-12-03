@@ -26,6 +26,7 @@
 | [0018](0018-login-entrance-protection.md) | ログインの入口の守り：接続元の決め方、回数の制限、接続元を加味したロック | 採用 | #146（設計メモ `docs/specs/authentication.md` 12節） |
 | [0019](0019-design-before-build-and-verify-after.md) | 作る前の設計と作った後の確かめを工程に組み込み、担当の判断で道具を使わせる | 採用 | 2026-12-02 オーナー指示（ADR-0008 の品質の支え方を補う） |
 | [0020](0020-agent-credential-exposure.md) | 無人のエージェントに、Claude と GitHub のトークンを読み出させない | 採用 | #149（Claude Security F5） |
+| [0021](0021-stale-state-table-cleanup.md) | 保存期間のない状態の表の片付けは、実行用の利用者が、絞り込みのポリシーの内側で行う | 採用 | #188（設計メモ `docs/specs/login-source-cleanup.md`） |
 
 ## 書き方
 

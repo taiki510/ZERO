@@ -20,6 +20,9 @@ public static class ProblemTypes
     /// </summary>
     public const string CommitOutcomeUnknown = "urn:zero:problem:commit-outcome-unknown";
 
+    /// <summary>回数・同時実行数の上限に当たった（429。#146）。しばらく待ってから試す。どの上限に当たったかは示さない。</summary>
+    public const string TooManyRequests = "urn:zero:problem:too-many-requests";
+
     /// <summary>不具合・設定の誤り（権限不足、制約の違反など）。繰り返しても直らない。</summary>
     public const string InternalError = "urn:zero:problem:internal-error";
 }

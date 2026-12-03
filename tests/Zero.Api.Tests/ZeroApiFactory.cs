@@ -28,5 +28,8 @@ public sealed class ZeroApiFactory : WebApplicationFactory<Program>, IAsyncLifet
         builder.UseSetting("ConnectionStrings:Zero", _database.ConnectionString);
         builder.UseSetting("ConnectionStrings:ZeroMigration", _database.OwnerConnectionString);
         builder.UseSetting("Database:MigrateOnStartup", "true");
+        // ログインの接続元の記録の片付け（#188）を背後で動かさない。試験の止まった時計と DB の now() が食い違うため（#188 のコメントの推奨3）。
+        // 片付けを確かめる試験は、片付けの口を直接呼ぶ。
+        builder.UseSetting("Zero:LoginSourceCleanup:Enabled", "false");
     }
 }

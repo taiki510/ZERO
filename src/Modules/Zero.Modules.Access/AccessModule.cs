@@ -59,6 +59,7 @@ public static class AccessModule
             options => options.UseSnakeCaseNamingConvention());
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<AuthService>();
+        services.AddLoginProtection(); // ログインの入口の守り（#146、authentication.md 12節）
         services.AddScoped<StaffService>();
         services.AddScoped<IAuthorizationHandler, OperationAuthorizationHandler>();
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, OperationDenialRecorder>();
@@ -169,6 +170,44 @@ public static class AccessModule
         var secret = OneTimeCode.NewSecret();
         await AccessOperator.CreateUserAsync(ownerConnectionString, tenant, id, displayName, password, [StaffRole.Admin], secret, requireNoUsers: true, TimeProvider.System, cancellationToken);
         return new InitialAdmin(OneTimeCode.ToBase32(secret), OneTimeCode.OtpAuthUri(secret, tenantCode.Value, id));
+    }
+
+    /// <summary>
+    /// 開発・試験の構成でだけ使う：架空の利用者を、呼び出し側が決めた2つ目の要素の鍵で作る（作業コピーごとのアプリの起動、#164）。
+    /// 本番の構成で呼ばせない確かめ（環境名と、開発用DBの資格情報であること）は、呼び出し側の運用者のコマンド
+    /// （Zero.Api の DevelopmentSeed）が、DBに触れる前に行う。所有者の接続（ConnectionStrings:ZeroMigration）で動く。
+    /// 同じ利用者IDがあれば <see cref="InvalidOperationException"/>。パスワードの条件（NFR-003）は本番と同じに確かめる。
+    /// internal にして Zero.Api にだけ見せる（InternalsVisibleTo）：ほかのモジュールや外からは呼べない（#180）。
+    /// </summary>
+    internal static async Task CreateDevelopmentUserAsync(
+        string ownerConnectionString, TenantId tenant, string loginId, string displayName, string password, IReadOnlyCollection<StaffRole> roles,
+        byte[] secondFactorSecret, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(secondFactorSecret);
+        if (secondFactorSecret.Length != OneTimeCode.SecretLength)
+        {
+            throw new ArgumentException($"2つ目の要素の鍵は {OneTimeCode.SecretLength} バイトにしてください。", nameof(secondFactorSecret));
+        }
+
+        var id = LoginId.TryParse(loginId, out var parsed) ? parsed : throw new ArgumentException("利用者IDの形式が正しくありません。", nameof(loginId));
+        await AccessOperator.CreateUserAsync(ownerConnectionString, tenant, id, displayName, password, roles, secondFactorSecret, requireNoUsers: false, TimeProvider.System, cancellationToken);
+    }
+
+    /// <summary>
+    /// 開発・試験の構成でだけ使う：その医療機関にすでにある利用者IDを返す（開発用データの投入が、足りない分だけ入れるため。#180）。
+    /// 所有者の接続で動く。internal（Zero.Api にだけ見せる）。
+    /// </summary>
+    internal static async Task<IReadOnlySet<string>> ListLoginIdsAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default)
+    {
+        await using var services = AccessOperator.OwnerServices(ownerConnectionString);
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        var ids = await db.Users.AsNoTracking().Select(u => u.LoginId).ToListAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+        return ids.Select(i => i.ToString()).ToHashSet(StringComparer.Ordinal);
     }
 }
 
