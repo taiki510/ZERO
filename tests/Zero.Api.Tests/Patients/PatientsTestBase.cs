@@ -84,23 +84,26 @@ public abstract class PatientsTestBase : AuthzTestBase
     /// </summary>
     protected static Task<HttpResponseMessage> CorrectAsync(
         Browser browser, string patientId, JsonNode opened, string? expectedVersionId = null,
-        string? name = null, string? nameKana = null, string? birthDate = null, string? postalCode = null,
-        string? address = null, string? phone = null, string? reason = null)
+        string? name = null, string? nameKana = null, string? birthDate = null, string? sex = null, string? postalCode = null,
+        string? address = null, string? phone = null, string? reason = null) =>
+        browser.PostAsync($"{Api}/{patientId}/demographics-versions",
+            CorrectionBody(opened, expectedVersionId, name, nameKana, birthDate, sex, postalCode, address, phone, reason));
+
+    protected static JsonObject CorrectionBody(
+        JsonNode opened, string? expectedVersionId = null,
+        string? name = null, string? nameKana = null, string? birthDate = null, string? sex = null, string? postalCode = null,
+        string? address = null, string? phone = null, string? reason = null) => new()
     {
-        var body = new JsonObject
-        {
-            ["expectedVersionId"] = expectedVersionId ?? (string)opened["demographicsVersion"]!["versionId"]!,
-            ["name"] = name ?? (string)opened["name"]!,
-            ["nameKana"] = nameKana ?? (string)opened["nameKana"]!,
-            ["birthDate"] = birthDate ?? (string)opened["birthDate"]!,
-            ["sex"] = (string)opened["sex"]!,
-            ["postalCode"] = postalCode ?? (string?)opened["postalCode"],
-            ["address"] = address ?? (string?)opened["address"],
-            ["phone"] = phone ?? (string?)opened["phone"],
-            ["reason"] = reason,
-        };
-        return browser.PostAsync($"{Api}/{patientId}/demographics-versions", body);
-    }
+        ["expectedVersionId"] = expectedVersionId ?? (string)opened["demographicsVersion"]!["versionId"]!,
+        ["name"] = name ?? (string)opened["name"]!,
+        ["nameKana"] = nameKana ?? (string)opened["nameKana"]!,
+        ["birthDate"] = birthDate ?? (string)opened["birthDate"]!,
+        ["sex"] = sex ?? (string)opened["sex"]!,
+        ["postalCode"] = postalCode ?? (string?)opened["postalCode"],
+        ["address"] = address ?? (string?)opened["address"],
+        ["phone"] = phone ?? (string?)opened["phone"],
+        ["reason"] = reason,
+    };
 
     protected static Task<HttpResponseMessage> SearchAsync(Browser browser, JsonObject condition) => browser.PostAsync($"{Api}/search", condition);
 
@@ -153,4 +156,132 @@ public abstract class PatientsTestBase : AuthzTestBase
             foreach (var fragment in fragments)
                 Assert.DoesNotContain(fragment, line, StringComparison.Ordinal);
     }
+
+    /// <summary>応答の本文に患者の情報が現れないこと。identityRowAllowed が true なら、氏名・カナ（識別情報の行）は許し、住所・電話番号・理由だけを禁じる（検索・候補・一覧。設計メモ 5節の表）。</summary>
+    protected static void AssertNoPatientData(string text, bool identityRowAllowed = false)
+    {
+        string[] forbidden = identityRowAllowed
+            ? ["架空県", "000-0000-", "0000000000", "秘匿理由"]
+            : ["架空 太郎", "カクウ", "架空県", "000-0000-", "0000000000", "秘匿理由"];
+        foreach (var fragment in forbidden)
+            Assert.DoesNotContain(fragment, text, StringComparison.Ordinal);
+    }
+
+    /// <summary>患者の今の版（version が最大の行）の ID。管理用の接続で読む（医療機関の分離だけが 404 の理由になる試験で、別の医療機関の「実在する版」を指すため）。</summary>
+    protected async Task<string> CurrentVersionIdAsync(TestTenant tenant, string patientId)
+    {
+        await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            "SELECT id FROM patients.demographics_version WHERE tenant_id = @t AND patient_id = @p ORDER BY version DESC LIMIT 1", connection);
+        command.Parameters.AddWithValue("t", tenant.Id);
+        command.Parameters.AddWithValue("p", Guid.Parse(patientId));
+        return ((Guid)(await command.ExecuteScalarAsync(Ct))!).ToString();
+    }
+
+    /// <summary>患者に関わる印（新しい世代）の ID。管理用の接続で読む。</summary>
+    protected async Task<string> LinkIdOfAsync(TestTenant tenant, string patientId)
+    {
+        await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            "SELECT id FROM patients.identity_link WHERE tenant_id = @t AND (patient_low = @p OR patient_high = @p) ORDER BY generation DESC LIMIT 1", connection);
+        command.Parameters.AddWithValue("t", tenant.Id);
+        command.Parameters.AddWithValue("p", Guid.Parse(patientId));
+        return ((Guid)(await command.ExecuteScalarAsync(Ct))!).ToString();
+    }
+
+    /// <summary>「閲覧の理由を選ばせる」設定（audit.access_reason_required）を入れる。管理者でログインして保存する（AuditSettingTests と同じ方法）。</summary>
+    protected async Task EnableAccessReasonRequiredAsync(TestTenant tenant)
+    {
+        var admin = await LoginAsync(tenant, "test-admin-90", "架空 管理九十", Role.Admin);
+        using var response = await PutSettingAsync(admin, Audit.AuditApi.AccessReasonRequiredSetting, true);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    /// <summary>監査の連鎖の錠を別の接続で握る。握っている間は監査に書けず 503 になる（Audit/AuditOperationTests と同じ方法）。</summary>
+    protected async Task<AuditLockHolder> HoldAuditLockAsync(TestTenant tenant)
+    {
+        var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        var transaction = await connection.BeginTransactionAsync(Ct);
+        await using var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(@k1, @k2)", connection, transaction);
+        command.Parameters.AddWithValue("k1", Audit.ReferenceChain.LockKey1("audit"));
+        command.Parameters.AddWithValue("k2", Audit.ReferenceChain.LockKey2(tenant.Id));
+        await command.ExecuteNonQueryAsync(Ct);
+        return new AuditLockHolder(connection, transaction);
+    }
+
+    protected sealed class AuditLockHolder(NpgsqlConnection connection, NpgsqlTransaction transaction) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            await transaction.RollbackAsync();
+            await transaction.DisposeAsync();
+            await connection.DisposeAsync();
+        }
+    }
+
+    // ---- 口ごとの表（権限・未認証・偽造リクエスト対策の試験が共有する。設計メモ 5節の10の口） ----
+
+    /// <summary>口に渡す対象。A・B・C は医事職員が登録した患者、VersionId は A の今の版（識別情報の訂正で確かめ待ち）、LinkId は A と B の印。</summary>
+    protected sealed record EndpointContext(string A, string B, string C, string VersionId, string LinkId, JsonNode OpenedA);
+
+    protected sealed record Endpoint(
+        string Name, HttpMethod Method, Func<EndpointContext, string, string> Url, Func<EndpointContext, JsonObject?> Body, bool IsWrite);
+
+    protected static Endpoint EndpointOf(string name) => name switch
+    {
+        "register" => new(name, HttpMethod.Post, (_, _) => Api, _ => WithRequestId(Person(50)), true),
+        "search" => new(name, HttpMethod.Post, (_, _) => $"{Api}/search", _ => new JsonObject { ["nameKanaPrefix"] = "カクウ" }, true),
+        "detail" => new(name, HttpMethod.Get, (_, pid) => $"{Api}/{pid}", _ => null, false),
+        "correct" => new(name, HttpMethod.Post, (_, pid) => $"{Api}/{pid}/demographics-versions",
+            c => CorrectionBody(c.OpenedA, address: "架空県架空市8-8-8"), true),
+        "acknowledge" => new(name, HttpMethod.Post, (c, pid) => $"{Api}/{pid}/demographics-versions/{c.VersionId}/review-acknowledgement", _ => new JsonObject(), true),
+        "reviews" => new(name, HttpMethod.Get, (_, _) => $"{Api}/correction-reviews", _ => null, false),
+        "reviews-count" => new(name, HttpMethod.Get, (_, _) => $"{Api}/correction-reviews/count", _ => null, false),
+        "link" => new(name, HttpMethod.Post, (_, pid) => $"{Api}/{pid}/identity-links",
+            c => new JsonObject { ["otherPatientId"] = c.C, ["reason"] = "試験用の別の印" }, true),
+        "unlink" => new(name, HttpMethod.Post, (c, pid) => $"{Api}/{pid}/identity-links/{c.LinkId}/removal",
+            _ => new JsonObject { ["reason"] = "試験用の取り外し" }, true),
+        "links-list" => new(name, HttpMethod.Get, (_, _) => $"{Api}/identity-links?offset=0&limit=100", _ => null, false),
+        _ => throw new ArgumentException(name),
+    };
+
+    private static JsonObject WithRequestId(JsonObject body)
+    {
+        body["requestId"] = Guid.NewGuid().ToString();
+        return body;
+    }
+
+    /// <summary>口を呼ぶ。pid は、パスに入れる患者（存在しない患者で呼ぶときに差し替える）。</summary>
+    protected static Task<HttpResponseMessage> CallAsync(Browser browser, Endpoint endpoint, EndpointContext context, string? pid = null, bool withAntiforgery = true) =>
+        browser.SendAsync(endpoint.Method, endpoint.Url(context, pid ?? context.A), endpoint.Body(context), withAntiforgery);
+
+    /// <summary>A・B・C を登録し、A に識別情報の訂正（確かめ待ち）、A と B に印を付けた状態を作る。</summary>
+    protected async Task<EndpointContext> PrepareEndpointContextAsync(TestTenant tenant, Browser clerk)
+    {
+        var a = await RegisterOkAsync(clerk, Person(1));
+        var b = await RegisterOkAsync(clerk, Person(2));
+        var c = await RegisterOkAsync(clerk, Person(3));
+        var opened = await OpenAsync(clerk, a.Id);
+        Assert.Equal(HttpStatusCode.Created, (await CorrectAsync(clerk, a.Id, opened, nameKana: "カクウ ジロウ", reason: "試験用の訂正")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await LinkAsync(clerk, a.Id, b.Id, "試験用の印")).StatusCode);
+        var reopened = await OpenAsync(clerk, a.Id);
+        return new EndpointContext(a.Id, b.Id, c.Id, (string)reopened["demographicsVersion"]!["versionId"]!, await LinkIdOfAsync(tenant, a.Id), reopened);
+    }
+
+    /// <summary>書き込みの結果の行数・閲覧と検索の監査の件数（拒まれた要求で増えていないことの確かめ用）。</summary>
+    protected async Task<long[]> WriteCountsAsync(TestTenant tenant) =>
+    [
+        await CountRowsAsync("patients.patient", tenant),
+        await CountRowsAsync("patients.demographics_version", tenant),
+        await CountRowsAsync("patients.correction_review_acknowledgement", tenant),
+        await CountRowsAsync("patients.identity_link", tenant),
+        await CountRowsAsync("patients.identity_link_removal", tenant),
+        await CountRowsAsync("patients.registration_dismissed_candidate", tenant),
+        await CountAuditAsync(tenant, "patient.viewed", null),
+        await CountAuditAsync(tenant, "patient.viewed_without_appointment", null),
+        await CountAuditAsync(tenant, "patient.searched", null),
+    ];
 }

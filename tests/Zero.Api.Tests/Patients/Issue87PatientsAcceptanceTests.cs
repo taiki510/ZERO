@@ -16,15 +16,18 @@ namespace Zero.Api.Tests.Patients;
 ///
 /// 範囲の外（#87 の範囲の整理で別のチケットへ）：最終来院日（REQ-202 の1・M3）、記録が確定時の版を持つこと（REQ-208 の3・M3）、保険（REQ-208 の5・#90）、
 /// 受付での印の表示（REQ-209 の5・M3）、相手のアレルギーの印（REQ-209 の4・#89）。
+/// このクラスと同じ partial の Issue87PatientsRecordsTests.cs（記録の中身・識別情報の4項目・印・監査に書けないとき）、
+/// Issue87PatientsSecurityTests.cs（権限の表・未認証・偽造リクエスト対策・閲覧の記録を通らない読み出し・口の一覧・医療機関の分離）にも試験がある。
 /// この PR にない試験（実装の PR で足す）：DB の試験（9.3節。権限の一覧・追記だけの表・uuid の並び・複合の外部キー）、単体の試験（9.1節。Damm・カナの正規化・年齢・
-/// 文字の検査・公開の型に string/Guid がないこと）、閲覧の記録の理由（403 access-reason-required。設定の置き場所が設計メモにない）、
-/// 監査に書けないときの 503、IPatientDirectory など公開メソッド（NFR-014 の1。型が決まってから）、REQ-701 の表の行 patient.basic.read（Req701Table の写し）。
+/// 文字の検査・公開の型に string/Guid がないこと）、IPatientDirectory など公開メソッド（NFR-014 の1。型が決まってから）、REQ-701 の表の行 patient.basic.read（Req701Table の写し）、
+/// TenantIsolation/PatientsCases.cs（設計メモ 9.4節。網羅の試験 ApiIsolationHarnessTests が実装の PR で求める）。
 /// 設計メモが決めていなくて推測した点：職員の作成とログインは AuthzTestBase の CreateStaffAsync と Browser.LoginAsync を使う。
 /// 確かめ待ちの一覧の応答の項目名（5.7節は各行の項目だけ書き、配列の名前がない）は、本文に患者IDが現れることだけを見る。
+/// 「別人として登録」を選んだ職員・日時は、設計メモの duplicateCheck に項目がないため、版1の recordedBy・recordedAt で見る。
 /// 受付なし・理由を選ばせない既定の医療機関で動かす。架空のデータだけ（「架空 太郎」、カナ「カクウ タロウ」など）。乱数は使わない。
 /// </summary>
 [Trait("Status", "Pending")]
-public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
+public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
 {
     // ---------- REQ-201 登録 ----------
 
@@ -128,12 +131,12 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task REQ201_6_input_errors_leave_no_audit_and_no_patient_data_in_the_log()
+    public async Task Spec6_input_errors_leave_no_audit_and_no_patient_data_in_the_log()
     {
         var (tenant, clerk) = await SetUpAsync();
         var body = Person(1);
         body["birthDate"] = "2999-01-01";
-        await RegisterAsync(clerk, body);
+        Assert.Equal(HttpStatusCode.BadRequest, (await RegisterAsync(clerk, body)).StatusCode); // 試したい経路（入力の検査）を通っていること。404 などで通り抜けない
         Assert.Equal(0, await CountAuditAsync(tenant, "patient.registered", null));
         AssertLogsDoNotContain("カクウ", "架空 太郎", "000-0000-0001");
     }
@@ -260,6 +263,9 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
         Assert.Single(ids.Distinct());
         Assert.Equal(1, await CountRowsAsync("patients.patient", tenant));
         Assert.Equal(1, await CountAuditAsync(tenant, "patient.registered", null));
+        // 一意制約の違反の経路（同時送信）で例外が出ても、氏名・カナ・電話番号・患者IDがログに出ない
+        Assert.NotEmpty(Logs.Lines);
+        AssertLogsDoNotContain("カクウ", "架空 太郎", "000-0000-0001", ids[0]);
     }
 
     [Fact]
@@ -328,7 +334,16 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
         Assert.NotNull((await JsonOf(response))!["errors"]!["patientNumber"]);
     }
 
+    private static JsonObject SamePersonWithBirthDate(int i, string birthDate)
+    {
+        var body = Person(i);
+        body["birthDate"] = birthDate;
+        body["phone"] = $"000-0000-9{i:D3}";
+        return body;
+    }
+
     [Fact]
+    [Trait("Req", "REQ-203-2")]
     public async Task REQ203_2_search_by_kana_prefix_birth_date_and_phone_combines_conditions_with_and()
     {
         var (_, clerk) = await SetUpAsync();
@@ -345,6 +360,11 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
         Assert.Equal(p.Id, (string)byPhone["results"]!.AsArray().Single()!["patientId"]!);
         var both = await SearchOkAsync(clerk, new JsonObject { ["nameKanaPrefix"] = "カクウ", ["birthDate"] = "1999-01-01" });
         Assert.Empty(both["results"]!.AsArray());
+
+        // 当たる側：同じカナで生年月日の違う2人から、カナの先頭と生年月日の両方に合う1人だけが返る（条件が2つ来ると常に0件を返す実装を通さない）
+        var sameKanaOtherBirth = await RegisterOkAsync(clerk, SamePersonWithBirthDate(1, "1999-01-01"));
+        var hit = await SearchOkAsync(clerk, new JsonObject { ["nameKanaPrefix"] = "カク", ["birthDate"] = "1999-01-01" });
+        Assert.Equal(sameKanaOtherBirth.Id, (string)hit["results"]!.AsArray().Single()!["patientId"]!);
     }
 
     [Fact]
@@ -430,44 +450,10 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
 
     // ---------- 権限（REQ-701 の表。設計メモ 5節） ----------
 
-    [Fact]
-    public async Task REQ201_authorization_dietitian_admin_and_by_default_nurse_cannot_register()
-    {
-        var (tenant, _) = await SetUpAsync();
-        foreach (var (id, role) in new[] { ("test-user-11", Role.Dietitian), ("test-user-12", Role.Admin), ("test-user-13", Role.Nurse) })
-        {
-            var browser = await LoginAsync(tenant, id, "架空 職員", role);
-            Assert.Equal(HttpStatusCode.Forbidden, (await RegisterAsync(browser, Person(1))).StatusCode);
-        }
-
-        Assert.Equal(0, await CountRowsAsync("patients.patient", tenant));
-    }
-
-    [Fact]
-    public async Task REQ203_authorization_physician_nurse_dietitian_and_clerk_can_search_but_admin_cannot()
-    {
-        var (tenant, clerk) = await SetUpAsync();
-        await RegisterOkAsync(clerk, Person(1));
-        var condition = new JsonObject { ["nameKanaPrefix"] = "カクウ" };
-        foreach (var (id, role) in new[] { ("test-user-11", Role.Physician), ("test-user-12", Role.Nurse), ("test-user-13", Role.Dietitian) })
-            Assert.Equal(HttpStatusCode.OK, (await SearchAsync(await LoginAsync(tenant, id, "架空 職員", role), condition)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await SearchAsync(await LoginAsync(tenant, "test-user-14", "架空 管理", Role.Admin), condition)).StatusCode);
-    }
-
-    [Fact]
-    public async Task REQ203_authorization_unauthenticated_requests_get_401()
-    {
-        await SetUpAsync();
-        var anonymous = NewBrowser();
-        await anonymous.VisitAsync();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync($"{Api}/search", new JsonObject { ["nameKanaPrefix"] = "カクウ" })).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync($"{Api}/{Guid.NewGuid()}")).StatusCode);
-    }
-
     // ---------- 詳細（患者を開く）と閲覧の記録 ----------
 
     [Fact]
-    public async Task REQ203_opening_a_patient_returns_the_basic_information_and_exactly_one_view_audit_even_with_includes()
+    public async Task Spec5_4_opening_a_patient_returns_the_basic_information_and_exactly_one_view_audit_even_with_includes()
     {
         var (tenant, clerk) = await SetUpAsync();
         var p = await RegisterOkAsync(clerk, Person(1));
@@ -480,7 +466,7 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task NFR014_1_patient_paths_with_a_malformed_or_empty_id_give_400_and_unknown_ids_give_404()
+    public async Task Spec5_patient_paths_with_a_malformed_or_empty_id_give_400_and_unknown_ids_give_404()
     {
         var (_, clerk) = await SetUpAsync();
         Assert.Equal(HttpStatusCode.BadRequest, (await clerk.GetAsync($"{Api}/not-a-guid")).StatusCode);
@@ -489,7 +475,7 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task NFR014_2_unknown_body_fields_and_unknown_include_values_give_400()
+    public async Task Spec5_unknown_body_fields_and_unknown_include_values_give_400()
     {
         var (_, clerk) = await SetUpAsync();
         var body = Person(1);
@@ -502,44 +488,7 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     // ---------- REQ-208 基本情報の訂正 ----------
 
     [Fact]
-    public async Task REQ208_1_contact_only_correction_needs_no_reason_and_identity_correction_needs_one()
-    {
-        var (tenant, clerk) = await SetUpAsync();
-        var p = await RegisterOkAsync(clerk, Person(1));
-        var opened = await OpenAsync(clerk, p.Id);
-        var contact = await CorrectAsync(clerk, p.Id, opened, address: "架空県架空市9-9-9");
-        Assert.Equal(HttpStatusCode.Created, contact.StatusCode);
-        Assert.Equal("contact_update", (string)(await JsonOf(contact))!["demographicsVersion"]!["changeKind"]!);
-
-        opened = await OpenAsync(clerk, p.Id);
-        var noReason = await CorrectAsync(clerk, p.Id, opened, birthDate: "1980-04-05");
-        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
-        Assert.NotNull((await JsonOf(noReason))!["errors"]!["reason"]);
-        Assert.Equal(2, await CountRowsAsync("patients.demographics_version", tenant));
-
-        var withReason = await CorrectAsync(clerk, p.Id, opened, birthDate: "1980-04-05", reason: "保険証で確認した");
-        Assert.Equal(HttpStatusCode.Created, withReason.StatusCode);
-        Assert.Equal("identity_correction", (string)(await JsonOf(withReason))!["demographicsVersion"]!["changeKind"]!);
-    }
-
-    [Fact]
-    public async Task REQ208_2_corrections_keep_the_previous_versions_and_the_versions_list_shows_changed_fields()
-    {
-        var (_, clerk) = await SetUpAsync();
-        var p = await RegisterOkAsync(clerk, Person(1));
-        var opened = await OpenAsync(clerk, p.Id);
-        await CorrectAsync(clerk, p.Id, opened, address: "架空県架空市9-9-9");
-        var after = await OpenAsync(clerk, p.Id, "versions");
-        var versions = after["versions"]!.AsArray();
-        Assert.Equal(2, versions.Count);
-        Assert.Equal(2, (int)versions[0]!["version"]!); // 新しい順
-        Assert.Equal("架空県架空市1-2-3", (string)versions[1]!["address"]!);
-        Assert.Contains("address", versions[0]!["changedFields"]!.AsArray().Select(f => (string)f!));
-        Assert.Empty(versions[1]!["changedFields"]!.AsArray());
-    }
-
-    [Fact]
-    public async Task REQ208_4_a_correction_from_a_stale_version_gives_409_without_basic_information_and_resending_the_same_content_gives_200()
+    public async Task Spec5_5_a_correction_from_a_stale_version_gives_409_without_basic_information_and_resending_the_same_content_gives_200()
     {
         var (tenant, clerk) = await SetUpAsync();
         var p = await RegisterOkAsync(clerk, Person(1));
@@ -561,7 +510,7 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task REQ208_4_a_correction_that_changes_nothing_adds_no_version()
+    public async Task Spec5_5_a_correction_that_changes_nothing_adds_no_version()
     {
         var (tenant, clerk) = await SetUpAsync();
         var p = await RegisterOkAsync(clerk, Person(1));
@@ -571,7 +520,7 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task REQ208_2_two_staff_correcting_at_once_leave_one_new_version_and_one_409()
+    public async Task Spec5_5_two_staff_correcting_at_once_leave_one_new_version_and_one_409()
     {
         var (tenant, clerk) = await SetUpAsync();
         var clerk2 = await LoginAsync(tenant, "test-user-02", "架空 事務二", Role.Clerk);
@@ -608,10 +557,13 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
         Assert.Equal(HttpStatusCode.OK, (await clerk.PostAsync(url)).StatusCode); // 二重送信
         Assert.Equal(1, await CountRowsAsync("patients.correction_review_acknowledgement", tenant));
         Assert.Equal(0, await ReviewCountAsync(clerk));
+        // 設計メモ 8節：版の行の患者で1件（二重送信の 200 では足さない）
+        Assert.Equal(1, await CountAuditAsync(tenant, "patient.correction_review_acknowledged", p.Id));
+        Assert.Equal(1, await CountAuditAsync(tenant, "patient.correction_review_acknowledged", null));
     }
 
     [Fact]
-    public async Task REQ208_5_review_count_does_not_add_to_the_audit_log_but_the_list_does()
+    public async Task Spec5_7_review_count_does_not_add_to_the_audit_log_but_the_list_does()
     {
         var (tenant, clerk) = await SetUpAsync();
         var before = await CountAuditAsync(tenant, "patient.searched", null);
@@ -635,7 +587,7 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task REQ208_2_identity_correction_to_the_same_kana_and_birth_date_as_another_patient_reports_the_count_without_blocking()
+    public async Task Spec5_5_identity_correction_to_the_same_kana_and_birth_date_as_another_patient_reports_the_count_without_blocking()
     {
         var (_, clerk) = await SetUpAsync();
         await RegisterOkAsync(clerk, Person(1));
@@ -649,7 +601,7 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task REQ208_audit_a_correction_is_audited_with_the_patient_who_was_changed_and_not_the_other()
+    public async Task Spec8_a_correction_is_audited_with_the_patient_who_was_changed_and_not_the_other()
     {
         var (tenant, clerk) = await SetUpAsync();
         var a = await RegisterOkAsync(clerk, Person(1));
@@ -705,25 +657,6 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     // ---------- REQ-209 同一人物の疑いの印 ----------
 
     [Fact]
-    public async Task REQ209_1_a_link_is_visible_from_both_patients_and_changes_neither_patient_nor_their_versions()
-    {
-        var (tenant, clerk) = await SetUpAsync();
-        var a = await RegisterOkAsync(clerk, Person(1));
-        var b = await RegisterOkAsync(clerk, Person(2));
-        var versionsBefore = await CountRowsAsync("patients.demographics_version", tenant);
-        Assert.Equal(HttpStatusCode.Created, (await LinkAsync(clerk, a.Id, b.Id, "同じ保険証の番号で別の番号に受付がある")).StatusCode);
-        Assert.Equal(versionsBefore, await CountRowsAsync("patients.demographics_version", tenant));
-        Assert.Equal(2, await CountRowsAsync("patients.patient", tenant));
-
-        var detailA = await OpenAsync(clerk, a.Id);
-        var detailB = await OpenAsync(clerk, b.Id);
-        Assert.Equal(b.Id, (string)detailA["identityLinks"]!.AsArray().Single()!["otherPatient"]!["patientId"]!);
-        Assert.Equal(a.Id, (string)detailB["identityLinks"]!.AsArray().Single()!["otherPatient"]!["patientId"]!);
-        var search = await SearchOkAsync(clerk, new JsonObject { ["patientNumber"] = a.Number });
-        Assert.True((bool)search["results"]!.AsArray().Single()!["hasActiveIdentityLink"]!);
-    }
-
-    [Fact]
     public async Task REQ209_1_a_link_needs_a_reason_and_cannot_point_at_the_same_patient()
     {
         var (tenant, clerk) = await SetUpAsync();
@@ -739,7 +672,7 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task REQ209_1_linking_twice_gives_409_already_linked_without_the_other_patients_name_or_reason()
+    public async Task Spec5_8_linking_twice_gives_409_already_linked_without_the_other_patients_name_or_reason()
     {
         var (tenant, clerk) = await SetUpAsync();
         var a = await RegisterOkAsync(clerk, Person(1));
@@ -755,31 +688,7 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
     }
 
     [Fact]
-    public async Task REQ209_2_removing_a_link_needs_a_reason_keeps_the_history_and_allows_linking_again()
-    {
-        var (tenant, clerk) = await SetUpAsync();
-        var a = await RegisterOkAsync(clerk, Person(1));
-        var b = await RegisterOkAsync(clerk, Person(2));
-        var link = (await JsonOf(await LinkAsync(clerk, a.Id, b.Id, "疑い")))!;
-        var url = $"{Api}/{a.Id}/identity-links/{(string)link["linkId"]!}/removal";
-        Assert.Equal(HttpStatusCode.BadRequest, (await clerk.PostAsync(url, new JsonObject { ["reason"] = "" })).StatusCode);
-
-        Assert.Equal(HttpStatusCode.OK, (await clerk.PostAsync(url, new JsonObject { ["reason"] = "別人と確認（生年月日の聞き取り）" })).StatusCode);
-        var twice = await clerk.PostAsync(url, new JsonObject { ["reason"] = "もう一度" });
-        Assert.Equal(HttpStatusCode.Conflict, twice.StatusCode);
-        var twiceText = await twice.Content.ReadAsStringAsync(Ct);
-        Assert.Equal("urn:zero:problem:already-removed", (string)JsonNode.Parse(twiceText)!["type"]!);
-        Assert.DoesNotContain("別人と確認", twiceText);
-        Assert.Equal(1, await CountRowsAsync("patients.identity_link_removal", tenant));
-
-        var detail = await OpenAsync(clerk, a.Id, "identityLinkHistory");
-        Assert.Empty(detail["identityLinks"]!.AsArray());
-        Assert.NotNull(detail["identityLinkHistory"]!.AsArray().Single()!["removal"]);
-        Assert.Equal(HttpStatusCode.Created, (await LinkAsync(clerk, b.Id, a.Id, "やはり疑い")).StatusCode);
-    }
-
-    [Fact]
-    public async Task REQ209_1_link_and_removal_are_audited_once_for_each_of_the_two_patients_and_not_for_a_third()
+    public async Task REQ209_8_link_and_removal_are_audited_once_for_each_of_the_two_patients_and_not_for_a_third()
     {
         var (tenant, clerk) = await SetUpAsync();
         var a = await RegisterOkAsync(clerk, Person(1));
@@ -807,77 +716,7 @@ public sealed class Issue87PatientsAcceptanceTests : PatientsTestBase
         Assert.Equal(0, await CountRowsAsync("patients.identity_link_removal", tenant));
     }
 
-    [Fact]
-    public async Task REQ209_authorization_dietitian_and_admin_cannot_link_and_the_active_links_list_is_audited_as_a_search_without_reasons()
-    {
-        var (tenant, clerk) = await SetUpAsync();
-        var a = await RegisterOkAsync(clerk, Person(1));
-        var b = await RegisterOkAsync(clerk, Person(2));
-        foreach (var (id, role) in new[] { ("test-user-11", Role.Dietitian), ("test-user-12", Role.Admin) })
-            Assert.Equal(HttpStatusCode.Forbidden, (await LinkAsync(await LoginAsync(tenant, id, "架空 職員", role), a.Id, b.Id, "疑い")).StatusCode);
-        Assert.Equal(0, await CountRowsAsync("patients.identity_link", tenant));
-
-        await LinkAsync(clerk, a.Id, b.Id, "疑いの理由");
-        var before = await CountAuditAsync(tenant, "patient.searched", null);
-        var list = await clerk.GetAsync($"{Api}/identity-links?offset=0&limit=100");
-        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
-        var text = await list.Content.ReadAsStringAsync(Ct);
-        Assert.Equal(1, (int)JsonNode.Parse(text)!["total"]!);
-        Assert.DoesNotContain("疑いの理由", text);
-        Assert.Equal(before + 1, await CountAuditAsync(tenant, "patient.searched", null));
-    }
-
     // ---------- 医療機関の分離（REQ-703、NFR-015 の1） ----------
-
-    [Fact]
-    public async Task ISO_other_tenants_patients_are_invisible_to_open_search_registration_candidates_correction_and_link()
-    {
-        var (tenantA, clerkA) = await SetUpAsync();
-        var tenantB = await CreateTenantAsync("kakuu-02", "架空第二クリニック");
-        var clerkB = await LoginAsync(tenantB, "test-user-21", "架空 事務三", Role.Clerk);
-        var b1 = await RegisterOkAsync(clerkB, new JsonObject
-        {
-            ["name"] = "架空 ビー", ["nameKana"] = "カクウビーイチロウ", ["birthDate"] = "1975-05-05", ["sex"] = "male", ["phone"] = "000-0000-5555",
-        });
-        await RegisterOkAsync(clerkB, Person(9));
-        var a1 = await RegisterOkAsync(clerkA, Person(1));
-
-        // 開く：存在しないIDと1バイトも違わない
-        var cross = await clerkA.GetAsync($"{Api}/{b1.Id}");
-        var missing = await clerkA.GetAsync($"{Api}/{Guid.NewGuid()}");
-        Assert.Equal(HttpStatusCode.NotFound, cross.StatusCode);
-        Assert.Equal(await missing.Content.ReadAsStringAsync(Ct), await cross.Content.ReadAsStringAsync(Ct));
-
-        // 検索：番号・カナ・生年月日・電話番号のどれでも、Bの患者が出ない
-        foreach (var condition in new[]
-        {
-            new JsonObject { ["patientNumber"] = b1.Number },
-            new JsonObject { ["nameKanaPrefix"] = "カクウビー" },
-            new JsonObject { ["birthDate"] = "1975-05-05" },
-            new JsonObject { ["phone"] = "00000005555" },
-        })
-        {
-            var text = await (await SearchAsync(clerkA, condition)).Content.ReadAsStringAsync(Ct);
-            Assert.DoesNotContain("カクウビー", text);
-            Assert.DoesNotContain(b1.Id, text);
-        }
-
-        // 登録の候補：Bの患者（Person(9)）と同じカナ・生年月日でも、Aでは候補にならず登録できる
-        Assert.Equal(HttpStatusCode.Created, (await RegisterAsync(clerkA, Person(9))).StatusCode);
-
-        // 訂正：Bの患者はAから404で、Bの版は増えない
-        var opened = await OpenAsync(clerkA, a1.Id);
-        Assert.Equal(HttpStatusCode.NotFound, (await CorrectAsync(clerkA, b1.Id, opened, address: "架空県越境市1-1")).StatusCode);
-        Assert.Equal(2, await CountRowsAsync("patients.demographics_version", tenantB));
-
-        // 印：相手がBの患者なら、存在しないIDと同じ400
-        var crossLink = await LinkAsync(clerkA, a1.Id, b1.Id, "越境");
-        var missingLink = await LinkAsync(clerkA, a1.Id, Guid.NewGuid().ToString(), "越境");
-        Assert.Equal(HttpStatusCode.BadRequest, crossLink.StatusCode);
-        Assert.Equal(await missingLink.Content.ReadAsStringAsync(Ct), await crossLink.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(0, await CountRowsAsync("patients.identity_link", tenantA));
-        Assert.Equal(0, await CountRowsAsync("patients.identity_link", tenantB));
-    }
 
     [Fact]
     public async Task ISO_patient_numbers_are_counted_per_tenant()
