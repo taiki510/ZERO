@@ -111,6 +111,7 @@ ADR-0002 のとおり、各モジュールは `Add<名前>Module`、`Map<名前>
 
 - `IPatientDirectory.ExistsAsync(PatientId id)`：他のモジュールが患者の実在を確かめる（NFR-014 の1。スキーマをまたぐ外部キーは使わない。ADR-0016）。別の医療機関の患者は「ない」と返る（行単位のセキュリティによる）。
 - `IPatientDirectory.GetBannerAsync(PatientId id)`：開いている患者の表示（REQ-204）に要る識別情報。
+- 細部（版で引くメソッド、登録の口 `IPatientRegistrar`、受付が実装する `IPatientVisitInfo`、職員が使う患者番号 `PatientNumber`）は `docs/specs/patients.md` 7節と ADR-0022（#87）。
 - 患者単位の書き出し（NFR-014 の3）の公開メソッドは M4 で足す。他のモジュールも、患者単位で自分の持つ情報を返す公開メソッドを M4 で足す。
 
 ## 5. 各モジュールの医療機関の扱い
