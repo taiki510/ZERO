@@ -57,6 +57,7 @@ Zero.Api     →  すべて（組み立てるだけ）
 - `PatientId` を Patients ではなく Kernel に置くのは、Audit が患者IDを記録し（REQ-704 の1）、Patients が Audit に書き込むため。Patients に置くと Audit → Patients → Audit の循環になる。
 - 同じ理由で、Audit が読む「いまの利用者」の口（`ICurrentUser`）も Kernel に置く。Access に置くと Audit → Access → Audit の循環になる。Access は実装を DI に登録するだけで、Audit は Access を参照しない。
 - 新しいモジュール（M3 の診療録・受付・処方など）は、Kernel・Audit・Access・Patients を参照してよい。M3 の設計メモで向きを足す。
+  - M2.5 で Reception・Records・BillingLink と模擬の相手 `Zero.ReceiptSystem.Mock` を足した（`Patients ← Reception ← Records ← BillingLink`。`docs/specs/visit-flow.md` 4.1節、ADR-0023）。
 - この向きは、各プロジェクトの参照を読む自動テスト（#82 で置く。`tests/Zero.Api.Tests` で、アセンブリの参照の一覧を上の表と比べる）で確かめる。
 
 ## 4. 公開する型とメソッドの概略
@@ -67,6 +68,7 @@ ADR-0002 のとおり、各モジュールは `Add<名前>Module`、`Map<名前>
 - ログインの入口（医療機関コードから医療機関を引く `ITenantDirectory.FindActiveByCodeAsync`）
 - 破棄の手順（ADR-0013。本番前に作る）。各モジュールの破棄の関数（DBの `SECURITY DEFINER` の関数）は医療機関を引数で受け取り、関数の中で設定してから表に触る（`docs/specs/tenant-isolation.md` 3.4節）。C# の側でこれを呼ぶ処理は、アプリの実行用の経路に置かず、破棄の手順（別の起動引数、`zero_purge_login`）からだけ使う
 - 試験用の補助（試験のプロジェクトの中だけ）
+- 会計連携の差し替えられる部品の口 `IReceiptSystemAdapter` の入力（部品を将来別のプロセスに出すため、`ITenantContext` を持たせず値で渡す。接続先と資格情報を医療機関ごとに選ぶのに使う。`docs/specs/visit-flow.md` 7.4節、ADR-0023）
 
 連鎖の共通部品（Kernel）の `LockAndReadHeadAsync` などは医療機関を引数に取るが、モジュールの公開メソッドではなく、Audit などが `ITenantContext` から得た値を渡す内部の部品である。
 
