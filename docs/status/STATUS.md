@@ -18,7 +18,7 @@ M2（共通中核）。M0・M1 の成果物はそろっている。M0 に残る�
 
 ## 進行中
 
-- PR #251（#243 一本の流れの設計メモ、architect）：ux-designer が14節（画面）を足した（先端 d128cb1）。次は clinical-safety・security・code のレビューと、architect の整合の確認。本文は `Refs #243`（画面の節とレビューがそろうまで取り込まない）
+- PR #251（#243 一本の流れの設計メモ、architect）：ux-designer が14節（画面）を足した（先端 d128cb1）。次は clinical-safety・security・code のレビューと、architect の整合の確認。本文は `Refs #243`（画面の節とレビューがそろうまで取り込まない）。ux-designer が API・データの直しを6件指摘（PR #251 のコメント、14.10）。architect が5〜13節に反映して整合を確かめる。共通の決まり（ui-guidelines）に足す4件（14.14）は #251 取り込み後に起票
 - PR #252（#248 実験E1、researcher）：architect が要修正（contentType の誤りの原因は Firely でなく用語集。ZERO 内の4項目を「運べない」と書いた点）。researcher を起動し直して直させる。直るまで Firely への報告の判断待ちは積まない
 - #142（PR #144、下書き）：オーナーが取り込みを止めている
 - 消せずに残した作業コピー（未コミットの変更あり）：agent-ac2b22221e8c677ea、agent-a2a7dd507b92af7ed、agent-a44872b2bebb57f03、agent-ae0200ae649f62c13、agent-a344e3182b8f5b0a0（#243 の前の担当。内容は #251 に移した）、agent-a0157c079500789fc（#248 同）
