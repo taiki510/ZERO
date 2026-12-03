@@ -2,6 +2,8 @@
 
 確認日：2026-12-04（#248。ロードマップの M2.5「実験 E1」）
 
+改訂：2026-12-04、PR #252 の architect のレビューを受けて直した。`contentType` の誤りの原因（Firely の規則でなく、JP の用語集の一覧との完全一致だった）と、ZERO の中だけの4項目の書き方（「運べない」でなく「書き出していない」）。
+
 ## 1. 問いと結論
 
 問い：#87 の患者の型と短い記録（仮の型）を JP Core 1.2.0 の形で書き出し、Firely .NET SDK で検証し、取り込み直したとき、どの項目が一致し、どれが失われ、どれに独自の拡張が要るか。
@@ -11,8 +13,8 @@
 1. **患者の識別に使う項目は JP_Patient にそのまま載り、往復で一致した**。対象は内部のID、患者番号、氏名、カナ、生年月日、性別（other・unknown も）、郵便番号、住所、電話で、拡張は要らない（A段）。検証の誤りも警告も0件だった。
 2. **版の来歴は、FHIR 本体の Provenance（来歴）を版ごとに付ければ、ほぼ標準の形で戻る**（B段）。ただし「連絡先の訂正」と「識別情報の訂正」は、どちらも標準のコードでは UPDATE になるので区別が失われる。区別を残すには独自のコード体系が要る（C段で一致）。
 3. **同一人物の疑いの印とその来歴には、独自の拡張が要る**。FHIR の Patient.link は「同じ実在の患者」を指すための項目なので、疑いを表すのには使えない。独自の拡張を付けると、外した記録も含めて一致した。
-4. **ZERO の中だけで使う項目は FHIR に書き出していない**：登録の要求ID、重複の確かめの結果、「別人として登録」のときに見せた候補、訂正の後の確かめ終わり。これらは M4 の「独自の公開形式での全量書き出し」で受け持つことになる。
-5. **短い記録は JP_DocumentReference（JP Core では暫定プロファイル）で全項目が往復した**。ただし SOAP の欄の見分けや確定日時の置き場所は、ZERO が独自に決めた約束に頼っている。また Firely の検証器は、FHIR 本体が認める `text/plain;charset=utf-8`（MIME 型に文字コードの指定を付けた形）を誤りとした。
+4. **ZERO の中だけで使う4項目は、この実験では FHIR に書き出していない（往復を試していない）**：登録の要求ID、重複の確かめの結果、「別人として登録」のときに見せた候補、訂正の後の確かめ終わり。FHIR の標準の項目には載せる先がないが、同一人物の疑いの印と同じく独自の拡張でなら運べるはずで、「運べない」ことを確かめたわけではない。独自の拡張で運ぶか、M4 の「独自の公開形式での全量書き出し」で受け持つかは設計の選択で、この実験では全量書き出しの側に置いた。
+5. **短い記録は JP_DocumentReference（JP Core では暫定プロファイル）で全項目が往復し、検証の誤りも0件だった**。ただし SOAP の欄の見分けや確定日時の置き場所は、ZERO が独自に決めた約束に頼っている。また添付の `contentType`（MIME 型）の検査は、**JP の用語集（`jpfhir-terminology.r4`）が MIME 型のコード体系 `urn:ietf:bcp:13` を805件の閉じた一覧として定義しており、検証器がその一覧と文字列の完全一致で照らす**ことで決まっていた。一覧にある `text/plain;charset=UTF-8` は通り、一覧にない `text/plain;charset=utf-8` は誤りになり、MIME 型でない `json` は一覧にあるので通る。用語集を読み込まないと、この検査は警告だけで行われない（2.5節）。
 6. 参考として JP-CLINS 1.13.0（電子カルテ情報共有サービスの仕様）の JP_Patient_eCS で同じ患者を検証すると、5人とも誤りになった。主な理由は、**ZERO が氏名の語の間に入れる全角空白が規則 R1113 で禁じられていること**と、**名（given）が必須なのに ZERO は姓と名を分けて持たないこと**の2つ。
 
 ## 2. 調べたこと
@@ -33,7 +35,7 @@
 
 ### 2.2 患者：項目ごとの結果
 
-表の各欄は「結果（架空の5人のうち、一致・失われる・変わる・元も戻りも空の人数）」。「空」は、その架空データでは値がなく確かめていない人数。
+表の各欄は「結果（架空の5人のうち、一致・失われる・変わる・元も戻りも空の人数）」。「空」は、その架空データでは値がなく確かめていない人数。「書き出していない」は、書き出さないと決めて往復を試していない項目で、往復の結果の「失われる」とは別のもの（値あり・空の人数だけを示す）。
 
 | 項目 | A：JP_Patient だけ | B：＋過去の版と Provenance | C：＋独自の拡張・コード | 載せ方 |
 | --- | --- | --- | --- | --- |
@@ -56,10 +58,10 @@
 | 過去の版の中身（氏名〜電話） | **失われる（1、空4）** | 一致（1、空4） | 一致（1、空4） | 版ごとの JP_Patient（同じ fullUrl で、`meta.versionId` が違う） |
 | 過去の版の種類・理由・記録日時・記録者 | **失われる（1、空4）** | **失われる（1、空4）** | 一致（1、空4） | B段では連絡先の訂正の版の種類が空になる |
 | 登録日時・登録者 | **失われる（5）** | 一致（5） | 一致（5） | 版1の Provenance から組み立て直す |
-| 登録の要求ID（二重送信の防止） | 失われる（5） | 失われる（5） | 失われる（5） | 書き出していない（ZERO の中だけの項目） |
-| 重複の確かめの結果 | 失われる（5） | 失われる（5） | 失われる（5） | 同上 |
-| 「別人として登録」のときに見せた候補 | 失われる（1、空4） | 失われる（1、空4） | 失われる（1、空4） | 同上 |
-| 訂正の後の確かめ終わり（誰がいつ） | 失われる（1、空4） | 失われる（1、空4） | 失われる（1、空4） | 同上 |
+| 登録の要求ID（二重送信の防止） | 書き出していない（値あり5） | 書き出していない（値あり5） | 書き出していない（値あり5） | 往復を試していない。標準の項目には載せる先がない（独自の拡張でなら運べるはず。試していない） |
+| 重複の確かめの結果 | 書き出していない（値あり5） | 書き出していない（値あり5） | 書き出していない（値あり5） | 同上 |
+| 「別人として登録」のときに見せた候補 | 書き出していない（値あり1、空4） | 書き出していない（値あり1、空4） | 書き出していない（値あり1、空4） | 同上 |
+| 訂正の後の確かめ終わり（誰がいつ） | 書き出していない（値あり1、空4） | 書き出していない（値あり1、空4） | 書き出していない（値あり1、空4） | 同上 |
 | 同一人物の疑いの印（有効な相手） | **失われる（2、空3）** | **失われる（2、空3）** | 一致（2、空3） | C段：独自の拡張 `identity-link-suspicion` |
 | 印の来歴（世代・理由・付けた人と日時・外した記録） | **失われる（3、空2）** | **失われる（3、空2）** | 一致（3、空2） | 同上（外した記録も同じ拡張の部分として持つ） |
 
@@ -67,7 +69,7 @@
 
 - JP_Patient の検証は、A・B・C段のすべてで誤りも警告も0件だった（Patient を A段で5件、B・C段で各7件。B・C段の Provenance 各7件と Bundle 各5件も同じ）。C段は、独自の拡張の定義を読み込んだ検証器で検証した。
 - B段の Bundle では、同じ患者の版ごとの Patient が同じ fullUrl を持つ。FHIR R4 の Bundle の規則は「FullUrl must be unique in a bundle, or else entries with the same fullUrl must have different meta.versionId (except in history bundles)」としており（[Bundle][fhir-bundle]）、検証器もこの形を誤りとしなかった。
-- 同一人物の疑いを Patient.link で表さなかった理由：FHIR R4 の Patient.link の定義は「Link to another patient resource that concerns the same actual patient」（同じ実在の患者についての別の Patient への参照）である（[Patient の定義][fhir-patient-def]）。ZERO の印は「同一人物かもしれない」という疑いで、外すこともあるので、意味が合わない。
+- 同一人物の疑いを Patient.link で表さなかった理由：FHIR R4 の Patient.link の定義は「Link to another patient resource that concerns the same actual patient」（同じ実在の患者についての別の Patient への参照）である（[Patient の定義][fhir-patient-def]）。ZERO の印は「同一人物かもしれない」という疑いで、外すこともあるので、意味が合わない。ほかの標準の手段も見た。Linkage（R4 では成熟度0・試用）は「同じ現実の『出来事・もの』を指す2つ以上の記録」を示すもので（[Linkage][fhir-linkage]）、Patient.link と同じく「同じであること」を表す。拡張 `match-grade`（certain・probable・possible・certainly-not）は疑いの度合いを表せるが、使える場所は検索結果の `Bundle.entry.search` に限られ（[match-grade][fhir-match-grade]、[MatchGrade][fhir-match-grade-vs]）、患者に付けて保存する印には使えない。このため独自の拡張にした。
 - Provenance.target は版を指す参照（`Patient/{id}/_history/{版}`）にした。FHIR R4 は target を「usually version specific」とし、版を区別する必要があるなら参照に版の情報を含めるよう書いている（[Provenance][fhir-provenance]）。JP Core 1.2.0 には Provenance のプロファイルがないので、FHIR 本体の定義で検証した（`jp-core-and-firely-sdk.md` 5節）。
 - 郵便番号の形：JP_Patient の `address.postalCode` の説明には「3桁数字とハイフン1文字と4桁数字からなる半角８文字、または最初の3桁だけの3文字」とある（JP Core 1.2.0 パッケージの `StructureDefinition-jp-patient.json`）。ただし、これは説明文だけで制約にはなっていない。ハイフンなしの7桁でも検証は通った（2.5節）。変換の側で形をそろえる必要がある。
 
@@ -89,7 +91,9 @@ JP Core 1.2.0 には経過記録や Composition（文書の構成）のプロフ
 | 確定日時 | 一致（1、空1） | `date` | **ZERO の約束**。R4 の `DocumentReference.date` は「参照が作られた日時」で、確定日時という意味ではない |
 | 確定者 | 一致（1、空1） | `authenticator` | 標準に近い（「文書が有効であると認めた人」） |
 
-- 検証では、記録2件とも、4つの添付の `contentType` が誤りになった（`text/plain;charset=utf-8` が値セット MimeType にない、という誤り）。FHIR R4 の `Attachment.contentType` の定義には「Includes mime type parameters such as charset where appropriate」とあり（[データ型の定義][fhir-datatypes-def]）、値セット MimeType は「BCP-13 のすべてのコード」を含む（[MimeType][fhir-mimetypes]）。対照（2.5節）では、`text/plain` だけなら通り、登録のない MIME 型は誤りになった。Firely の検証器が、文字コードの指定を付けた形を受け付けていないことになる。これが検証器の不具合なのか、FHIR の値セットの読み方の違いなのかは判断していない【要確認】。HL7 の公式検証器では試していない。
+- 検証は、記録2件とも誤りも警告も0件だった。添付の `contentType` は `text/plain;charset=UTF-8` にした。
+- `contentType` の検査の仕組み：FHIR R4 の `Attachment.contentType` は値セット MimeType に required で束縛され、定義には「Includes mime type parameters such as charset where appropriate」とある（[データ型の定義][fhir-datatypes-def]）。値セット MimeType は「BCP-13 のすべてのコード」を含むと定め、中身は `urn:ietf:bcp:13` のコード体系を丸ごと含む形だけである（[MimeType][fhir-mimetypes]。FHIR 本体のパッケージの `ValueSet-mimetypes.json` の compose も `include: [{system: urn:ietf:bcp:13}]` だけ）。FHIR 本体のパッケージには、このコード体系の定義（CodeSystem）は入っていない。一方、用語集 `jpfhir-terminology.r4` 2.2611.0 の `CodeSystem-jp-codesystem-mimetype.json` は、正規URL `urn:ietf:bcp:13`、`content: complete`、`count: 805` で、このコード体系を閉じた一覧として定義している（タイトルは「JP Core MimeType」）。Firely の検証器（実験では LocalTerminologyService を使った）は、用語集を読み込んだときだけ `contentType` を誤りにし、読み込まないときはコード体系が見つからないという警告だけを出した（2.5節）。このことと下の対照の結果から、**検証器はこの一覧と照らしており、一覧にある文字列と完全に一致するものだけが通る**と判断した（Firely のソースは読んでおらず、振る舞いからの判断）。一覧には `text/plain;charset=UTF-8`・`text/plain;charset=Shift_JIS` があり、`text/plain;charset=utf-8` はない。また MIME 型でない `json`・`xml` も一覧にある。一覧は `caseSensitive: false` と宣言しているが、検証器は大文字の `TEXT/PLAIN` を誤りにした（2.5節）。
+- 最初の版の報告では、`text/plain;charset=utf-8` が誤りになったことを「Firely の検証器が文字コードの指定を付けた形を受け付けない」と書いたが、誤りだった。誤りの文言は FHIR 本体の値セットの名前（MimeType）を出すが、照らしている一覧は JP の用語集のものだった。
 - 署名（電子署名）、訂正の版、取消は、記録の型にまだないので試していない。
 
 ### 2.4 `jp-core-and-firely-sdk.md` の5節の候補がどうなったか
@@ -108,7 +112,7 @@ JP Core 1.2.0 には経過記録や Composition（文書の構成）のプロフ
 | 監査・アクセス記録 | 試していない |
 | 送る側の制約で落ちるもの | JP-CLINS の Patient だけを参考に試した（2.6節）。Bundle の形の制約は試していない |
 | （新たに見つかったもの）同一人物の疑いの印 | 標準の項目では表せず、独自の拡張が要る（2.2節） |
-| （新たに見つかったもの）ZERO の中だけの項目 | 登録の要求ID・重複の確かめ・見せた候補・確かめ終わりは、FHIR の形に載せる先がない。全量書き出しで受け持つ |
+| （新たに見つかったもの）ZERO の中だけの項目 | 登録の要求ID・重複の確かめ・見せた候補・確かめ終わりは、FHIR の標準の項目には載せる先がない。この実験では書き出しておらず、往復は試していない。独自の拡張で運ぶか全量書き出しで受け持つかは設計の選択で、ここでは全量書き出しの側に置いた |
 
 ### 2.5 対照（わざと崩したデータ）
 
@@ -123,9 +127,24 @@ JP Core 1.2.0 には経過記録や Composition（文書の構成）のプロフ
 | 独自の拡張つきの Patient を、拡張の定義を読み込まずに検証 | 誤り0・**警告1**（拡張の定義を解決できない） | 受け手が JP Core だけで検証すれば、ZERO の拡張で受け取りを拒まれることはない（警告にとどまる）。逆に、拡張の中身の誤りは、定義を読み込まないと見つからない |
 | 独自の拡張に、定義にない部分を足す | 誤り1（閉じたスライスに合わない） | 定義を読み込めば、拡張の形を検査できる |
 | 独自の拡張から必須の部分（理由）を除く | 誤り1 | 同上 |
-| contentType を `text/plain`（文字コードの指定なし）にする | 誤りも警告も0 | |
-| contentType を登録のない MIME 型にする | 誤り4 | MimeType の束縛は実際に検査されている |
-| contentType を `text/plain; charset=UTF-8`（空白・大文字）にする | 誤り4 | 文字コードの指定は、書き方によらず誤りになる |
+
+contentType は、同じ値を「用語集あり」（ふだんの構成：FHIR 本体・JP Core 1.2.0・用語集）と「用語集なし」（FHIR 本体と JP Core 1.2.0 だけ）の2つの検証器で試した。記録2件の4つの添付すべてを同じ値にしたので、誤り・警告は4件ずつ出る。
+
+| contentType | 用語集の一覧に | 用語集あり | 用語集なし |
+| --- | --- | --- | --- |
+| `text/plain` | ある | 誤りも警告も0 | 警告4 |
+| `text/plain;charset=UTF-8`（記録の書き出しで使う形） | ある | 誤りも警告も0 | 警告4 |
+| `text/plain;charset=utf-8`（小文字） | ない | 誤り4 | 警告4 |
+| `text/plain; charset=UTF-8`（空白つき） | ない | 誤り4 | 警告4 |
+| `text/plain;charset=Shift_JIS` | ある | 誤りも警告も0 | 警告4 |
+| `TEXT/PLAIN`（大文字） | ない | 誤り4 | 警告4 |
+| `json`（MIME 型ではない） | ある | **誤りも警告も0** | 警告4 |
+| `application/x-zero-nonexistent`（登録のない MIME 型） | ない | 誤り4 | 警告4 |
+
+分かること：
+
+- 用語集ありでは、MimeType の検査は**用語集の一覧との文字列の完全一致**になる。MIME 型として同じ意味の書き方（大文字・小文字、空白）でも、一覧にない形は誤りになる。逆に、一覧にあれば MIME 型でない値（`json`）も通る。
+- 用語集なしでは、`urn:ietf:bcp:13` のコード体系が見つからず（警告の文言は「The ValueSet expander cannot find codesystem 'urn:ietf:bcp:13'」）、どの値も警告だけで検査されない。required の束縛でも、受け手が JP の用語集を読み込んでいなければ `contentType` は実質検査されない。
 
 ### 2.6 参考：JP-CLINS 1.13.0 の JP_Patient_eCS で検証した結果
 
@@ -143,19 +162,23 @@ A段の患者を、`meta.profile` だけ JP_Patient_eCS に差し替えて検証
 
 1. **M4 の往復変換は、患者については、この形（JP_Patient＋版ごとの Patient＋FHIR 本体の Provenance）のまま広げられる**。識別に使う項目は拡張なしで載る。
 2. **独自の拡張・コードが要るのは2つ**：版の種類（連絡先の訂正と識別情報の訂正の区別）と、同一人物の疑いの印。どちらも、取り違えの防止（訂正の後の確かめ、REQ-208・REQ-209）に関わる情報なので、落とすと危ない（推定）。
-3. **ZERO の中だけの項目（4つ）は、FHIR では書き出さず、全量書き出しの独自の形式で受け持つ**。ADR-0003 の「変換で情報が欠けることを許さない」は、FHIR だけでは満たせないことが確かめられた。
+3. **ZERO の中だけの項目（4つ）は、FHIR の標準の項目には載せる先がない**。独自の拡張で運ぶか、全量書き出しで受け持つかは設計の選択で、この実験では全量書き出しの側に置き、FHIR には書き出していない（往復は試していない）。ADR-0003 は初めから「標準で表せない記録・履歴…は、独自の公開形式も含めて全量を書き出せるようにする」としており、FHIR だけで欠けなく運ぶことを前提にしていない。この4項目は、その「標準で表せないもの」に当たる。
 4. **短い記録は DocumentReference で運べるが、欄の見分けと確定日時は ZERO の約束になる**。他のシステムとやり取りするには、JP Core にない約束を文書にして公開するか、JP-CLINS の文書の形（Composition）に合わせるかを、M4 で決めることになる（推定）。
 5. **JP-CLINS に出すなら、氏名の持ち方が効く**。全角空白は書き出しで半角に直せば済む。一方、名（given）は、ZERO が姓と名を分けて持たない限り、空白の位置から推し量るしかない。英字の氏名や3語以上の氏名（架空データの1人）では推し量りが外れうる（推定）。
-6. **Firely の検証器で `contentType` に文字コードの指定を付けると誤りになる**。製品で記録を書き出すときは、`text/plain` だけにして文字コードを約束で UTF-8 に固定するか、検証のこの誤りを既知のものとして扱うかを決める必要がある。
+6. **`contentType` は、JP の用語集の一覧にある書き方（`text/plain;charset=UTF-8`）に合わせれば通る**。この実験の書き出しはそう直した。一方で、用語集を読み込んだ検証は一覧との完全一致なので MIME 型でない `json` も通し、用語集を読み込まない検証は `contentType` を検査しない（警告だけ）。どちらの構成でも、検証器の「誤り0件」は「正しい MIME 型である」ことを意味しない。
 7. 独自の拡張を使うときは、ZERO 自身の検証で拡張の定義を必ず読み込む。読み込まないと、拡張の中身の誤りは警告1件に埋もれる（2.5節）。
 
 ## 4. オーナーへの確認事項
 
-1. **Firely の検証器が `text/plain;charset=utf-8` を誤りとする件を、提供元（Firely）に報告するか**。報告は外部への連絡に当たるため、判断をお願いしたい。`jp-core-and-firely-sdk.md` 7節の4（JP-CLINS の検査結果プロファイルの件）とまとめて判断できる。報告しない場合も、製品の作りは3節の6のどちらかで進められる。
+なし。
+
+最初の版では「Firely に報告するか」を確認事項にしていたが、原因が Firely でないと分かったので取り下げた。報告の先があるとすれば、`urn:ietf:bcp:13` を閉じた一覧として定義している用語集（`jpfhir-terminology.r4`）の側である。ただし、一覧にある書き方に合わせれば製品の作りは進められ（3節の6）、一覧が閉じていることを JP の用語集が意図して決めたのかどうかも確かめていない（5節）。このため、いまオーナーの判断を要する事項にはしない。製品で FHIR の書き出しを作る段（M4）で困ることが出たら、そのとき改めて判断待ちに積む。
 
 ## 5. 未確認のまま残したこと
 
-- `text/plain;charset=utf-8` の誤りが、Firely の不具合なのか、値セットの読み方の違いなのか【要確認】。HL7 の公式検証器（`validator_cli.jar`）では試していない。
+- 用語集 `jpfhir-terminology.r4` が `urn:ietf:bcp:13` を `content: complete` の閉じた一覧として定義しているのが、意図したもの（JP で使う MIME 型を絞る）なのかどうか【要確認】。用語集の説明は「mime type」の1語だけで、意図は書かれていない。
+- 一覧が `caseSensitive: false` と宣言しているのに、Firely の検証器が大文字の `TEXT/PLAIN` を誤りにした理由【要確認】。検証器が caseSensitive を見ていないのか、別の理由かは調べていない。
+- HL7 の公式検証器（`validator_cli.jar`）で同じ値を試すとどうなるか（BCP-13 を外部の用語として扱うか、JP の一覧を使うか）は試していない。
 - 記録の型は【仮の型】で試した。製品の段階3の型ができたら、同じ実験をやり直す必要がある。訂正・追記・取消の版、署名は試していない。
 - 受付の中身（Encounter に何を載せるか）、保険、病名、処方、検査は、型がまだないので試していない。
 - 書き出したものを他のシステム（FHIR サーバーなど）に入れて読み戻すことはしていない。往復は、JSON にして Firely で読み直すところまで。
@@ -168,10 +191,10 @@ A段の患者を、`meta.profile` だけ JP_Patient_eCS に差し替えて検証
 ロードマップの E1 の「その結果で変えること」に当てはめると、**患者は「素直に載る」側、記録と内部の項目は「落ちる」側**だった。次のように変えることを提案する（PM が `docs/status/decisions.md` に記録し、チケットにする）。
 
 1. **M4 の FHIR 往復変換は、患者の部分をこの実験の形のまま広げる**。JP_Patient＋版ごとの Patient＋Provenance を基本にする。独自の拡張とコード体系は2つ（版の種類、同一人物の疑いの印）に限り、定義を公開する。正規URLは製品用に決め直す（今は `.invalid`）。
-2. **M4 の「独自の公開形式での全量書き出し」の範囲に、少なくとも次を入れることを先に決める**：登録の要求ID、重複の確かめの結果、「別人として登録」のときに見せた候補、訂正の後の確かめ終わり、記録の SOAP の欄の区別、確定日時。FHIR の書き出しだけでは ADR-0003 を満たせないので、全量書き出しは FHIR の書き出しと別に要る。
-3. **患者の型に姓・名の区別を足すかを、M3 の前に決める**（担当：architect。ADR-0022 の見直し）。JP-CLINS の given は、空白からの推し量りでは英字・3語以上の氏名で外れうる。足すなら、入力の時点で姓と名を分けて持つ項目を任意で加え、今の1つの文字列はそのまま残す形が、作り直しが少ない（推定）。JP-CLINS への接続を目標にするかはオーナーの判断待ち（`jp-core-and-firely-sdk.md` 7節の1）なので、決めるのは「足せる形にしておくか」までにする。
+2. **M4 の「独自の公開形式での全量書き出し」の範囲に、少なくとも次を入れることを先に決める**（提案）：登録の要求ID、重複の確かめの結果、「別人として登録」のときに見せた候補、訂正の後の確かめ終わり、記録の SOAP の欄の区別、確定日時。どれも FHIR の標準の項目には載せる先がない。独自の拡張で FHIR に載せる道もあるが、他のシステムが読まない ZERO の中だけの情報を拡張にしても受け手の役に立たないので、ADR-0003 の決めどおり独自の公開形式の全量書き出しで受け持つほうが素直と考える（推定）。
+3. **患者の型に姓・名の区別を足すかを、M3 の前に決める**（担当：architect。`docs/specs/patients.md` 4.3節の `name`・`name_kana` の持ち方の見直し。必要なら新しい ADR）。JP-CLINS の given は、空白からの推し量りでは英字・3語以上の氏名で外れうる。足すなら、入力の時点で姓と名を分けて持つ項目を任意で加え、今の1つの文字列はそのまま残す形が、作り直しが少ない（推定）。JP-CLINS への接続を目標にするかはオーナーの判断待ち（`jp-core-and-firely-sdk.md` 7節の1）なので、決めるのは「足せる形にしておくか」までにする。
 4. **短い記録（M2.5 の段階3）の型は、今の仮の型の項目（版の番号、確定した時点の患者の版、受付、確定者・確定日時、作成者・作成日時）を持つ形にする**。どれも DocumentReference の標準の項目か約束に載ることを確かめた。段階3の型ができたら、この実験の記録の部分をやり直す。
-5. **製品の FHIR 検証の試験に、2.5節の対照を入れる**。とくに「拡張の定義を読み込んでいるか」「値セットの展開の上限」「`contentType` の扱い」の3つ。
+5. **製品の FHIR 検証の試験に、2.5節の対照を入れる**。とくに「拡張の定義を読み込んでいるか」「値セットの展開の上限」「`contentType` の扱い」の3つ。`contentType` については、(1) 用語集を読み込まないと検査されない（警告だけ）ので、製品の検証では用語集を必ず読み込み、読み込めていることを試験で確かめる、(2) 用語集を読み込んでも一覧との完全一致なので、MIME 型でない値（`json` など）が通る。製品の書き出しは `contentType` を決まった値（`text/plain;charset=UTF-8`）だけにして、検証器に頼らず変換の側で固定する、の2点を入れる。
 6. **書き出しの変換に、形をそろえる処理を入れる**：郵便番号の「3桁-4桁」（検証では見つからないため）、JP-CLINS 向けには氏名の空白を半角に直すこと。
 
 ## 7. 出典の一覧（確認日はすべて 2026-12-04）
@@ -189,6 +212,11 @@ A段の患者を、`meta.profile` だけ JP_Patient_eCS に差し替えて検証
 - [fhir-provenance]：https://hl7.org/fhir/R4/provenance.html — Provenance.target と版つきの参照
 - [fhir-datatypes-def]：https://hl7.org/fhir/R4/datatypes-definitions.html — Attachment.contentType の定義
 - [fhir-mimetypes]：https://hl7.org/fhir/R4/valueset-mimetypes.html — 値セット MimeType
+- 用語集 2.2611.0 の `package/CodeSystem-jp-codesystem-mimetype.json`（url `urn:ietf:bcp:13`、content `complete`、count 805、caseSensitive false）と、FHIR 本体 4.0.1 の `package/ValueSet-mimetypes.json`（compose は `urn:ietf:bcp:13` を丸ごと含むだけ）：上の各パッケージ
+- [fhir-linkage]：https://hl7.org/fhir/R4/linkage.html — Linkage の目的（同じ現実の出来事・ものを指す記録の結びつけ）
+- [fhir-match-grade]：https://hl7.org/fhir/R4/extension-match-grade.html — 拡張 match-grade（使える場所は Bundle.entry.search）
+- [fhir-match-grade-vs]：https://hl7.org/fhir/R4/valueset-match-grade.html — MatchGrade のコード
+- ADR-0003：`docs/adr/0003-business-model-as-source-of-truth.md`「決定」の4つ目
 - 設計メモ：`docs/research/jp-core-and-firely-sdk.md`（4.5節・5節・7節）
 
 [fhir-patient-def]: https://hl7.org/fhir/R4/patient-definitions.html
@@ -196,3 +224,6 @@ A段の患者を、`meta.profile` だけ JP_Patient_eCS に差し替えて検証
 [fhir-provenance]: https://hl7.org/fhir/R4/provenance.html
 [fhir-datatypes-def]: https://hl7.org/fhir/R4/datatypes-definitions.html
 [fhir-mimetypes]: https://hl7.org/fhir/R4/valueset-mimetypes.html
+[fhir-linkage]: https://hl7.org/fhir/R4/linkage.html
+[fhir-match-grade]: https://hl7.org/fhir/R4/extension-match-grade.html
+[fhir-match-grade-vs]: https://hl7.org/fhir/R4/valueset-match-grade.html

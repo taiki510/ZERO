@@ -31,6 +31,10 @@ var ownDefinitions = OwnDefinitions.Load();
 var validatorStandard = new FhirValidation(packageDir, []);
 var validatorOwn = new FhirValidation(packageDir, ownDefinitions);
 
+// 対照用：用語集（jpfhir-terminology.r4）を読み込まない検証器。MimeType（urn:ietf:bcp:13）の検査が、
+// FHIR 本体・Firely の規則でなく用語集の一覧から来ていることを確かめるために使う。
+var validatorNoTerminology = new FhirValidation(packageDir, FhirValidation.PackageFilesWithoutTerminology, []);
+
 T RoundTripJson<T>(T resource, string name)
     where T : Resource
 {
@@ -113,6 +117,15 @@ Console.WriteLine("| 項目 | A：JP_Patient だけ | B：＋過去の版と Pro
 Console.WriteLine("| --- | --- | --- | --- |");
 foreach (var field in order)
 {
+    if (Comparison.NotExportedFields.Contains(field))
+    {
+        // 書き出さないと決めた項目。戻りは常に空なので、往復の結果（失われる）ではない。どの段でも同じ。
+        var outcomes = table[field][ExportLevel.JpPatientOnly];
+        var note = string.Create(CultureInfo.InvariantCulture, $"書き出していない（往復を試していない。元に値あり{outcomes.Count(o => o != Outcome.BothEmpty)}・空{outcomes.Count(o => o == Outcome.BothEmpty)}）");
+        Console.WriteLine($"| {field} | {note} | {note} | {note} |");
+        continue;
+    }
+
     Console.WriteLine($"| {field} | {Summary(table[field][ExportLevel.JpPatientOnly])} | {Summary(table[field][ExportLevel.WithStandardHistory])} | {Summary(table[field][ExportLevel.WithZeroExtensions])} |");
 }
 
@@ -157,9 +170,15 @@ foreach (var (key, count) in findings)
 Console.WriteLine();
 Console.WriteLine("## 対照（わざと崩したデータで、検証器が検査していることを確かめる）");
 Console.WriteLine();
-foreach (var (label, resource, withOwn, expectation) in ControlCases.Build(patients[0], FictionalData.Records()[0]))
+foreach (var (label, resource, kind, expectation) in ControlCases.Build(patients[0], FictionalData.Records()[0]))
 {
-    var outcome = (withOwn ? validatorOwn : validatorStandard).Validate(resource);
+    var outcome = (kind switch
+    {
+        ControlValidator.Standard => validatorStandard,
+        ControlValidator.WithOwnDefinitions => validatorOwn,
+        ControlValidator.WithoutTerminology => validatorNoTerminology,
+        _ => throw new InvalidOperationException("対照の検証器の種類が不明です。"),
+    }).Validate(resource);
     var errors = outcome.Issue.Where(i => i.Severity is OperationOutcome.IssueSeverity.Error or OperationOutcome.IssueSeverity.Fatal).ToList();
     var warnings = outcome.Issue.Where(i => i.Severity == OperationOutcome.IssueSeverity.Warning).ToList();
     Console.WriteLine($"- {label}（期待：{expectation}）→ 誤り{errors.Count}・警告{warnings.Count}");

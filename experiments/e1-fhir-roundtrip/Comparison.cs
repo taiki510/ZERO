@@ -71,6 +71,20 @@ internal static class Comparison
     /// <summary>読みの鍵（カナから空白を除いたもの。製品の DemographicsInput.KanaKey と同じ決まり）。</summary>
     public static string? KanaKey(string? kana) => kana?.Replace(" ", string.Empty, StringComparison.Ordinal).Replace("　", string.Empty, StringComparison.Ordinal);
 
+    private const string RegistrationRequestIdField = "登録の要求ID（二重送信の防止）";
+    private const string DuplicateCheckField = "重複の確かめの結果（候補なし／別人として登録）";
+    private const string DismissedCandidatesField = "「別人として登録」のときに見せた候補";
+    private const string AcknowledgementsField = "訂正の後の確かめ終わり（誰がいつ）";
+
+    /// <summary>FHIR の形に書き出していない項目（往復を試していない）。表では「失われる」と区別して出す。</summary>
+    public static readonly IReadOnlySet<string> NotExportedFields = new HashSet<string>(StringComparer.Ordinal)
+    {
+        RegistrationRequestIdField,
+        DuplicateCheckField,
+        DismissedCandidatesField,
+        AcknowledgementsField,
+    };
+
     /// <summary>患者の項目の一覧（表の行）。各行は (項目名, 元の値, 戻った値)。</summary>
     public static IEnumerable<(string Field, string Original, string Imported)> PatientFields(ZeroPatient o, ImportedPatient i)
     {
@@ -107,11 +121,13 @@ internal static class Comparison
         var v1 = i.Versions.FirstOrDefault(v => v.Version == 1);
         yield return ("登録日時・登録者（patient の行）", Join([S(o.RegisteredAt), S(o.RegisteredBy)]), v1?.RecordedAt is null || v1.RecordedBy is null ? Empty : Join([S(v1.RecordedAt), S(v1.RecordedBy)]));
 
-        // 以下は FHIR の形に書き出していない（往復の対象にしていない）ZERO の内部の項目。
-        yield return ("登録の要求ID（二重送信の防止）", S(o.RegistrationRequestId), Empty);
-        yield return ("重複の確かめの結果（候補なし／別人として登録）", o.DuplicateCheck, Empty);
-        yield return ("「別人として登録」のときに見せた候補", Join(o.DismissedCandidates.Select(c => S(c))), Empty);
-        yield return ("訂正の後の確かめ終わり（誰がいつ）", Join(o.Acknowledgements.Select(a => Join([S(a.Version), S(a.AcknowledgedAt), S(a.AcknowledgedBy)]))), Empty);
+        // 以下は FHIR の形に書き出していない（往復を試していない）ZERO の内部の項目。戻りは常に空なので、
+        // 結果は「失われる」でなく「書き出していない」として出す（NotExportedFields）。標準の項目には載せる先がないが、
+        // 独自の拡張でなら運べるはずで、運べないことを確かめたわけではない。
+        yield return (RegistrationRequestIdField, S(o.RegistrationRequestId), Empty);
+        yield return (DuplicateCheckField, o.DuplicateCheck, Empty);
+        yield return (DismissedCandidatesField, Join(o.DismissedCandidates.Select(c => S(c))), Empty);
+        yield return (AcknowledgementsField, Join(o.Acknowledgements.Select(a => Join([S(a.Version), S(a.AcknowledgedAt), S(a.AcknowledgedBy)]))), Empty);
 
         var activeO = o.IdentityLinks.Where(l => l.Removal is null).Select(l => S(l.PatientLow == o.Id ? l.PatientHigh : l.PatientLow));
         var activeI = i.IdentityLinks.Where(l => l.RemovedAt is null).Select(l => S(l.Other));

@@ -19,6 +19,13 @@ internal sealed class FhirValidation
         "jpfhir-terminology.r4-2.2611.0.tgz",
     ];
 
+    /// <summary>対照用：用語集を除いたもの（FHIR 本体と JP Core 1.2.0 だけ）。</summary>
+    public static readonly string[] PackageFilesWithoutTerminology =
+    [
+        "hl7.fhir.r4.core-4.0.1.tgz",
+        "jp-core.r4-1.2.0-snap.tgz",
+    ];
+
     /// <summary>JP-CLINS（電子カルテ情報共有サービス）の Patient で試すときのパッケージ。JP Core 1.2.0 でなく 1.1.2-clins を使う。</summary>
     public static readonly string[] ClinsPackageFiles =
     [

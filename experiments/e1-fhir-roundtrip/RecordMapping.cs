@@ -50,7 +50,9 @@ internal static class RecordMapping
             var text = get(record);
             var attachment = new Attachment
             {
-                ContentType = "text/plain;charset=utf-8",
+                // JP の用語集（jpfhir-terminology.r4）の MimeType の一覧にある書き方に合わせる。一覧との完全一致で検査されるため、
+                // "text/plain;charset=utf-8"（小文字）は誤りになる（報告の2.3節・2.5節）。
+                ContentType = "text/plain;charset=UTF-8",
                 Language = "ja",
                 Title = title,
                 CreationElement = new FhirDateTime(record.CreatedAt),
