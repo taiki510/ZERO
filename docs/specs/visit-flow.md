@@ -186,7 +186,21 @@ Patients に足すもの：
 
 共通：すべての表は医療機関で分ける（`tenant_id uuid NOT NULL`、`ENABLE`・`FORCE` の行単位のセキュリティ、ポリシー `tenant_isolation`。ADR-0015）。一意制約と外部キーは `tenant_id` を先頭に含める。外部キーの削除・更新の動作は `NO ACTION` か `RESTRICT`（ADR-0013）。スキーマをまたぐ外部キーは張らない（ADR-0016。患者・職員・受付・記録を他のスキーマから指す列は、公開メソッドで実在を確かめてから書く）。時刻は DB の `now()` で入れ、端末やアプリの時計を使わない（REQ-320 の2）。職員の列（`*_by`）は `StaffId` で、値は `ICurrentUser.StaffId` から取り、要求の本文から取らない。
 
-表の性格（`docs/specs/db-roles.md` 2節）と `zero_app` の権限は各節の表のとおり。UPDATE を与える表は、変える列だけに権限を絞る（`encounter_state` は `status`・`last_sequence`・`updated_at`、`record_draft` は4欄・`clinical_at`・`revision`・`last_drafted_at`・`finalized_version_id`。`patient_link_current` は M2.5 では付け替えないので UPDATE を与えない。試験は `has_column_privilege` で見る。#244・#245・#246。PR #251 の security の推奨4）。性格 `finalized` の表を足すので、`tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs`（関門のファイル）の変更と `gate-change-approved` が要る（基盤担当が変えるか、実装のPRで変更をレビューに出す。`docs/process/workflow.md`「並行作業の決まり」）。
+表の性格（`docs/specs/db-roles.md` 2節）と `zero_app` の権限は各節の表のとおり。権限は表単位で与え、列単位の付与はしない（ADR-0013 の「列単位の付与がないことも調べる」、`db-roles.md` 6.2 の列単位の権限、起動時の確かめ6。列単位の付与があると起動が止まる）。
+
+UPDATE を与える表のうち、行が誰の・どの記録のものかを決める列は、表の所有者（`zero_owner`）が移行ファイルで作る `BEFORE UPDATE` のトリガーで書き換えを拒む（`NEW.<列> IS DISTINCT FROM OLD.<列>` なら例外。PR #251 の security の必須1の案(a)。列単位の UPDATE の付与で守る案は、上の規則とぶつかるので採らない）。対象の列：
+
+| 表 | 書き換えさせない列 | 書き換える列（参考） | チケット |
+| --- | --- | --- | --- |
+| `reception.encounter_state` | `tenant_id`、`encounter_id` | `status`・`last_sequence`・`updated_at` | #244 |
+| `records.record_draft` | `tenant_id`、`record_id`、`version_number`、`patient_id`、`author` | 4欄・`clinical_at`・`revision`・`last_drafted_at`・`finalized_version_id` | #245 |
+
+- `zero_app` は表の所有者でなく、TRIGGER の権限も持たない（起動時の確かめ6が止める）ので、トリガーを外せない（ADR-0013 の P6）。トリガーは所有者の接続にも効くが、移行ファイルはこれらの列を書き換えないので困らない。
+- `patient_link_current` は M2.5 では付け替えないので UPDATE を与えない（表単位の話。M3 の付け替えで表単位の UPDATE を足すときに、`tenant_id`・`patient_id` を同じ形のトリガーで守る。5.3）。
+- トリガーの関数は、そのモジュールのスキーマに所有者が置き（`SECURITY INVOKER` のまま）、`zero_app` に EXECUTE を与えない。トリガーから呼ばれる関数は、発火のときに UPDATE した利用者の EXECUTE を確かめない（確かめるのは `CREATE TRIGGER` のとき。2026-12-04 に PostgreSQL 17 で実験：関数の EXECUTE を持たない利用者の UPDATE で、書き換える列は通り、守る列は例外で止まり、`ALTER TABLE … DISABLE TRIGGER` は「所有者でない」で拒まれた）。CHECK 制約の関数（`patients.damm_is_valid`）とは違い、`DatabasePrivilegeManifest.FunctionExecute` に足すものはない。
+- 試験は 11.1（#244・#245）。関門のファイル（`DatabasePrivilegeRules.cs`）・`DatabaseRoleGuard.cs`・`DatabasePrivilegeAudit.cs` の列単位の確かめは変えない。
+
+性格 `finalized` の表を足すので、`tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs`（関門のファイル）の変更と `gate-change-approved` が要る（基盤担当が変えるか、実装のPRで変更をレビューに出す。`docs/process/workflow.md`「並行作業の決まり」）。
 
 ### 5.1 `reception` スキーマ（#244）
 
@@ -390,7 +404,7 @@ Patients に足すもの：
 | `external_patient_number` | `text` | 非NULL、`UNIQUE (tenant_id, external_patient_number)` |
 
 - 一つの ZERO の患者に一つのレセコンの番号、一つのレセコンの番号に一つの ZERO の患者。打ち間違いで既に使われている番号を入れると一意制約で 409 になる（別の患者の会計に付くことを防ぐ）。
-- M2.5 は作るだけ（付け替えは 409 `patient-link-exists`）。M3 の付け替えは、`patient_link` に新しい行を足し、この行を UPDATE する（理由つき。そのとき `zero_app` に `link_id`・`external_patient_number` の列の UPDATE を足す）。
+- M2.5 は作るだけ（付け替えは 409 `patient-link-exists`）。M3 の付け替えは、`patient_link` に新しい行を足し、この行を UPDATE する（理由つき。そのとき `zero_app` に表単位の UPDATE を足し、`tenant_id`・`patient_id` を書き換えさせないトリガーを所有者が作る。5節の共通の決まり。列単位の UPDATE は与えない）。
 
 `billing_link.submission`（送信の操作。冪等キーの単位。送った内容を型つきの列で持つ）
 
@@ -466,6 +480,7 @@ Patients に足すもの：
 - 外部への呼び出し（レセコン）はトランザクションの中で待たない（6.5）。
 - どの書き込みも、監査の記録を同じトランザクションに積む（8節）。
 - 冪等キー（`requestId`・`idempotencyKey`・`attemptKey`）で「既に処理したか」を確かめるのは、その操作のロック（受付の行、受付の作成では `patient_day` の行）を取った後にする。同じキーの要求が同時に2つ来ても、後の方はロックを待ってから1回目の結果を見つけ、1回目と同じ結果を返す（ロックの前に確かめると、両方が「まだ」と判断し、後の方が 409 や一意制約の違反になる）。それでも一意制約の違反が起きたとき（実装の誤り）は 500 にせず、トランザクションをやり直して同じキーの結果を読み直す。
+- 例外：来院の登録の送信の、同じ患者番号・診療日・診療科の一意の索引（5.3）の違反は、実装の誤りではなく想定した経路（同じ日・同じ診療科の2つの受付を同時に送った。ロックする受付の行が別々なので両方が 6.5 の手順5を通る）。トランザクションをやり直し、6.5 の手順5で 409 `same-day-visit-already-submitted` を返す。誤りとしてのエラーのログには出さない（索引の名前で見分ける）。
 
 ### 6.1 受付の遷移の規則（Reception の中）
 
@@ -496,8 +511,13 @@ Patients に足すもの：
 
 ### 6.3 下書きの作成と保存（#245）
 
-- 作成 `POST /api/encounters/{encounterId}/records`：`IEncounterProgress.LockAsync` で受付をロックし、受付の患者と本文の `patientId` を照らす（違えば 409 `record-context-mismatch`）。取消の受付なら 409 `encounter-cancelled`。同じ職員の、同じ受付・同じ種類の確定していない記録があれば 409 `open-draft-exists`（その記録の ID を返す。二度押しや別のタブで記録が2つにならないように）。記録の行と版1の下書きを足す。`clinical_at` には受付時刻を入れる。受付の状態は変えない（診察の開始は 7.1 の操作）。
-- 保存 `PUT /api/records/{recordId}/draft`：受付のロックは取らない（受付の状態を変えないため）。下書きの行を `FOR UPDATE` で読み、記録の患者・受付と本文を照らし、作成者を確かめ（違えば 403 `not-draft-author`）、`revision` を比べ（違えば 409 `draft-revision-conflict`。今の `revision` と保存した時刻だけを返す）、`clinicalAt` を受付の診療日（`IEncounterDirectory.GetAsync`。受付の行は変わらないのでロックは要らない）と比べ（7.2）、内容を書いて `revision` を1つ増やす。
+- 作成 `POST /api/encounters/{encounterId}/records`：確かめる順は次のとおり。
+  1. `IEncounterProgress.LockAsync` で受付をロックし、受付の患者と本文の `patientId` を照らす（違えば 409 `record-context-mismatch`）。
+  2. 同じ職員の同じ `requestId` の記録（`clinical_record.create_request_id`）が既にあれば：同じ受付・同じ患者・同じ種類なら、その記録の `recordId` と今の下書きの `revision` を 200 で返す（何も足さない）。違えば 409 `request-id-reused`（6.0 の「ロックの後に確かめる」）。この確かめを手順4より先に置くのは、結果が分からない失敗の送り直しが、1回目に自分が作った記録に当たって 409 `open-draft-exists` にならないようにするため（6.2 の手順3と同じ考え方）。
+  3. 取消の受付なら 409 `encounter-cancelled`。
+  4. 同じ職員の、同じ受付・同じ種類の確定していない記録があれば 409 `open-draft-exists`（その記録の ID を返す。二度押しや別のタブで記録が2つにならないように）。
+  5. 記録の行と版1の下書きを足す。`clinical_at` には受付時刻を入れる。受付の状態は変えない（診察の開始は 7.1 の操作）。
+- 保存 `PUT /api/records/{recordId}/draft`：受付のロックは取らない（受付の状態を変えないため）。下書きの行を `FOR UPDATE` で読み、記録の患者・受付と本文を照らし、作成者を確かめ（違えば 403 `not-draft-author`）、`revision` を比べ（違えば 409 `draft-revision-conflict`。今の `revision` と保存した時刻だけを返す）、内容を書いて `revision` を1つ増やす。`clinicalAt` の日付が受付の診療日（`IEncounterDirectory.GetAsync`。受付の行は変わらないのでロックは要らない）と違っても、保存は受け付け、応答の `clinicalAtOutsideServiceDate` を true にする（止めるのは確定だけ。6.2 の手順4、7.2）。保存でも止めると、医師が日付を誤ったまま書き続けたとき、自動の保存（14.6）が本文ごと拒まれ、自動ロックの前の保存も失敗して入力を失うため（PR #251 の code の推奨1）。
 
 ### 6.4 受付の取消（#244）
 
@@ -512,7 +532,7 @@ Patients に足すもの：
   2. 同じ受付の送信（`generation` 1）が既にあれば：同じ `idempotencyKey` なら今の状態を 200 で返す（何もしない）。違う `idempotencyKey` なら 409 `already-submitted`（今の状態を返す。送り直しは 7.3 の操作で行う）。同じ `idempotencyKey` が別の受付で使われていれば 409 `idempotency-key-reused`。
   3. `IEncounterRecordFacts.GetAsync` で確定した医師の記録が1件以上あるか確かめる。なければ 409 `no-finalized-record`（REQ-501 の1）。
   4. 患者の対応（`patient_link_current`）がなければ 409 `patient-link-missing`（REQ-501 の5。送らない）。
-  5. 同じ患者番号・診療日・診療科（`EncounterSummary` の診療科の符号）の来院の登録の送信（`generation` 1）が、別の受付で既にあれば 409 `same-day-visit-already-submitted`（その受付の `encounterId` を返す。同じ患者の受付なので、別の患者の情報は出ない）。何も足さず、部品も呼ばない。同じ日・同じ診療科の2つ目の受付（REQ-103 の4）を送ると、相手が二重登録の疑いで返し、照会が1つ目の受付の来院を見つけて「受理」になるため（5.3 の一意の索引の説明、HZ-107）。2つ目の受付の会計は、レセコンで直接扱う（M2.5。13節の10）。BillingLink の自分の表だけを見る確かめで、2つの受付を同時に送ったときは一意の索引が後の方を止め、6.0 の決まりでやり直して、この 409 を返す。
+  5. 同じ患者番号・診療日・診療科（`EncounterSummary` の診療科の符号）の来院の登録の送信（`generation` 1）が、別の受付で既にあれば 409 `same-day-visit-already-submitted`。見つかった送信の `patient_id` が今の受付の患者と同じときだけ、その受付の `encounterId` を本文に入れる。違えば `encounterId` を入れない（M2.5 では番号を付け替えないので起きないが、M3 の付け替え（5.3）の後は、同じ番号の前の送信が別の患者のものでありうる。別の患者の受付IDを返して、それを開く入口にしないため。PR #251 の security の推奨1。13節の11）。何も足さず、部品も呼ばない。同じ日・同じ診療科の2つ目の受付（REQ-103 の4）を送ると、相手が二重登録の疑いで返し、照会が1つ目の受付の来院を見つけて「受理」になるため（5.3 の一意の索引の説明、HZ-107）。2つ目の受付の会計は、レセコンで直接扱う（M2.5。13節の10）。BillingLink の自分の表だけを見る確かめで、2つの受付を同時に送ったときは一意の索引が後の方を止め、6.0 の決まりでやり直して、この 409 を返す。
   6. 送る内容を組み立てて `submission` を足し、試行1（`send`）を足す。
   7. `IEncounterProgress.BillingSubmittedAsync`（「会計待ち」へ）。
   8. 監査を積み、コミットする。
@@ -560,9 +580,9 @@ Patients に足すもの：
 
 | API | 操作の権限 | 内容 |
 | --- | --- | --- |
-| `POST /api/encounters/{encounterId}/records` | `record.physician.write` | 本文：`requestId`、`patientId`、`recordType`（`physician_soap`）。201 で `recordId`・`revision`。6.3 |
+| `POST /api/encounters/{encounterId}/records` | `record.physician.write` | 本文：`requestId`、`patientId`、`recordType`（`physician_soap`）。201 で `recordId`・`revision`。同じ `requestId` の送り直しで中身が同じなら 200（新しく作らない）、違えば 409 `request-id-reused`。6.3 |
 | `GET /api/encounters/{encounterId}/records` | `record.physician.write.view` | 受付の記録の一覧と中身：確定した版（全員分）と、自分の下書き（他人の下書きは「下書きあり（書き手）」だけを示し中身を返さない。REQ-302 の4）。項目は下の表。患者の情報を返すので、読む前に `IPatientAccessAudit.OpenAsync(患者, 受付が今日か, accessReason)` を呼ぶ |
-| `PUT /api/records/{recordId}/draft` | `record.physician.write` | 本文：`patientId`、`encounterId`、`expectedRevision`、`subjective`、`objective`、`assessment`、`plan`、`clinicalAt`。200 で `revision`・`lastDraftedAt`。内容は返さない。6.3 |
+| `PUT /api/records/{recordId}/draft` | `record.physician.write` | 本文：`patientId`、`encounterId`、`expectedRevision`、`subjective`、`objective`、`assessment`、`plan`、`clinicalAt`。200 で `revision`・`lastDraftedAt`・`clinicalAtOutsideServiceDate`（`clinicalAt` の日付が受付の診療日と違えば true。保存は受け付ける）。内容は返さない。6.3 |
 | `POST /api/records/{recordId}/finalize` | `record.physician.write` | 本文：`requestId`、`patientId`、`encounterId`、`expectedRevision`。200 で版の ID・版の番号・確定日時・受付の状態。6.2 |
 
 `GET /api/encounters/{encounterId}/records` の応答の項目（`encounterId`・`patientId` と、次の3つの配列。並びはどれも記録の作成順）：
@@ -570,14 +590,14 @@ Patients に足すもの：
 | 配列 | 1件の項目 | 含めるもの |
 | --- | --- | --- |
 | `finalizedVersions`（確定した版。全員分） | `recordId`、`versionId`、`versionNumber`、書き手（`StaffId`・表示名）、`finalizedAt`、確定した職員（`StaffId`・表示名）、`clinicalAt`、`lastDraftedAt`、4欄 | 各記録の最新の版だけ（M2.5 は版1だけ。訂正の後の古い版の閲覧は M3。10.3） |
-| `myDrafts`（今の職員の、確定していない下書き） | `recordId`、`versionNumber`、`revision`、`clinicalAt`、`lastDraftedAt`、4欄 | 書き手が今の職員で `finalized_version_id` が NULL の下書き。6.3 の決まりで M2.5 は1受付に最大1件 |
+| `myDrafts`（今の職員の、確定していない下書き） | `recordId`、`versionNumber`、`revision`、`clinicalAt`、`clinicalAtOutsideServiceDate`、`lastDraftedAt`、4欄 | 書き手が今の職員で `finalized_version_id` が NULL の下書き。6.3 の決まりで M2.5 は1受付に最大1件 |
 | `otherDrafts`（他の職員の、確定していない下書き） | `recordId`、書き手（`StaffId`・表示名） | 中身・`revision`・時刻を返さない（REQ-302 の4、NFR-012 の3） |
 
 - 職員の表示名は Records が `IStaffDirectory.GetDisplayNamesAsync` で一度に引く（7.1 と同じ。版の行には `StaffId` だけを持つ）。
 - `draft-revision-conflict` の後に画面が並べて出す「保存されている内容」は、この応答の `myDrafts` を読み直して得る（409 の本文は中身を返さない。下の決まり）。
 - 記録の状態（下書き・確定）は、どの配列に入っているかで表す。状態を文字の列で別に返さない。
 
-- `clinicalAt` は ISO 8601（時差つき）で、サーバーの今より後は 400。日付（`Asia/Tokyo`）が受付の診療日（`service_date`）と違えば 400 `clinical-at-outside-service-date`（保存と確定の両方で確かめる。年や月の打ち間違いが確定して、M3 の過去の記録の並びで別の時期の記録として読まれることを防ぐ。PR #251 の臨床安全の推奨7）。受付は診療所の診療時間の中で作るので、日をまたぐ診療は M2.5 では考えない。
+- `clinicalAt` は ISO 8601（時差つき）で、サーバーの今より後は 400。日付（`Asia/Tokyo`）が受付の診療日（`service_date`）と違えば、確定は 400 `clinical-at-outside-service-date`（年や月の打ち間違いが確定して、M3 の過去の記録の並びで別の時期の記録として読まれることを防ぐ。PR #251 の臨床安全の推奨7）。保存は止めずに受け付け、応答と `myDrafts` の `clinicalAtOutsideServiceDate` を true にして画面に注意を出させる（保存でも止めると自動の保存が本文ごと拒まれ、入力を失いうるため。6.3、PR #251 の code の推奨1）。受付は診療所の診療時間の中で作るので、日をまたぐ診療は M2.5 では考えない。
 - `record.physician.write` は `PhysicianOnlyOperations` に入っている（設定で他の職種に広げられない。REQ-701 の2）。診察の開始も同じ操作にする（医師が診察を始める操作のため）。
 - 記録の中身（4欄）を返すのは `GET` だけ。書き込みの応答・409 は中身を返さない（`patients.md` の「ついでに今の状態を返す応答」の教訓）。
 
@@ -587,7 +607,7 @@ Patients に足すもの：
 | --- | --- | --- |
 | `GET /api/patients/{patientId}/receipt-system-link` | `billing.operate.view` | いまの対応（レセコンの患者番号・対応づけた職員と日時・確かめの有無）。なければ `null` |
 | `POST /api/patients/{patientId}/receipt-system-link` | `billing.operate` | 本文：`externalPatientNumber`、`confirmedPatientNumber`（画面が表示していた ZERO の患者番号。パスの患者の番号と違えば 409 `patient-number-mismatch`）。既にあれば 409 `patient-link-exists`、その番号が別の患者に使われていれば 409 `external-number-in-use`（相手の患者を示さない） |
-| `POST /api/encounters/{encounterId}/billing-submissions` | `billing.operate` | 本文：`idempotencyKey`、`patientId`。6.5。応答：下の「連携の今の状態」。409 `same-day-visit-already-submitted`：同じ患者番号・診療日・診療科の来院を別の受付で既に送っている（その受付の `encounterId` を返す。画面は「同じ日・同じ診療科の別の受付で既に送っています。この受付はレセコンで直接扱ってください」の趣旨を出す。6.5 の手順5） |
+| `POST /api/encounters/{encounterId}/billing-submissions` | `billing.operate` | 本文：`idempotencyKey`、`patientId`。6.5。応答：下の「連携の今の状態」。409 `same-day-visit-already-submitted`：同じ患者番号・診療日・診療科の来院を別の受付で既に送っている（その送信の患者が今の受付の患者と同じときだけ、その受付の `encounterId` を返す。違えば返さない。画面は「同じ日・同じ診療科の別の受付で既に送っています。この受付はレセコンで直接扱ってください」の趣旨を出す。6.5 の手順5） |
 | `GET /api/encounters/{encounterId}/billing-submissions` | `billing.operate.view` | 応答：`state`（下の「連携の今の状態」）と `attempts`（台帳。試行の一覧：送信の ID・試行の番号・種類（`send`・`inquire`）・開始と終了の時刻・結果の分類（結果がなければ `null`）・レセコンの符号）。送った内容のうち患者番号は返さない |
 | `POST /api/billing-submissions/{submissionId}/inquiries` | `billing.operate` | 本文：`attemptKey`、`patientId`、`encounterId`。6.6。応答：下の「連携の今の状態」 |
 | `POST /api/billing-submissions/{submissionId}/resends` | `billing.operate` | 本文：`attemptKey`、`patientId`、`encounterId`。6.6。応答：下の「連携の今の状態」 |
@@ -791,7 +811,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 - `start-examination`：1人目の医師で `startedNow = true`、2人目の医師で `startedNow = false` と1人目の医師の名前・時刻が返り、状態は変わらない。
 - 医事職員と看護師は診察を始められない（403）。
 - `LockedEncounter` を Reception の外で組み立てる呼び出しが、コンパイルできないか例外になる（4.2）。
-- 書き換えられる表の UPDATE の権限が、5節に書いた列だけにある（`has_column_privilege`。#245・#246 も自分の表で同じ）。
+- `zero_app` の接続（所有者の接続ではない）で `reception.encounter_state` の `tenant_id`・`encounter_id` を書き換える UPDATE がトリガーで拒まれ、行が変わらない。同じ接続で `status`・`last_sequence`・`updated_at` の UPDATE（遷移の行を足した後）は通る。`zero_app` の接続で `ALTER TABLE … DISABLE TRIGGER` が拒まれる。トリガーが有効（`pg_trigger.tgenabled = 'O'`）であることも確かめる（移行でトリガーを落とすと当たる）。UPDATE の権限は表単位で、列単位の付与がない（既存の `DatabasePrivilegeAudit` の列単位の確かめと起動時の確かめ6がそのまま通る。5節の共通の決まり）。
 
 #245（記録）：
 
@@ -800,9 +820,11 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 - 確定で受付が「診察終了」になり、受付の遷移と版の行が両方残る。受付の遷移の書き込みを失敗させると、版も残らない（同じトランザクション）。
 - 同じ `requestId` の確定を同時に2つ送っても、版は1つで、両方が 200 で同じ版を返す（6.0 の「ロックの後に確かめる」）。違う `requestId` で同じ下書きを同時に確定しても、版は1つで、後の方は 409。
 - `zero_app` の接続で `records.record_version` と `records.clinical_record` を UPDATE・DELETE・TRUNCATE すると拒まれる。`DatabasePrivilegeRules` の性格の一覧と起動時の確かめに2つの表が入っている。
+- `zero_app` の接続（所有者の接続ではない）で `records.record_draft` の `author`・`patient_id`・`record_id`・`version_number`・`tenant_id` をそれぞれ書き換える UPDATE がトリガーで拒まれ、行が変わらない。同じ接続で4欄・`clinical_at`・`revision`・`last_drafted_at`・`finalized_version_id` の UPDATE は通る。トリガーが有効であること、UPDATE の権限が表単位で列単位の付与がないこと（5節の共通の決まり）。
 - 別の患者・別の受付の `patientId`・`encounterId` を本文に入れた保存・確定が 409 で、何も書かない。
 - 取消と記録の作成を同時に送っても、「記録のある取消の受付」ができない（どちらかが先に終わり、後の方が 409。HZ-105、6.4）。
-- `clinicalAt` の日付が受付の診療日と違う保存・確定が 400 `clinical-at-outside-service-date` で、何も書かない。
+- `clinicalAt` の日付が受付の診療日と違う保存は 200 で内容が残り、応答と `myDrafts` の `clinicalAtOutsideServiceDate` が true。その下書きの確定は 400 `clinical-at-outside-service-date` で、版を足さず受付の状態も変えない。日付を直して保存すると false に戻り、確定できる。
+- 記録の作成を同じ `requestId` で送り直すと、1回目の記録が 200 で返り（409 `open-draft-exists` にならない）、記録は1つのまま。同じ `requestId` で別の受付に送ると 409 `request-id-reused`。違う `requestId` で同じ受付に2つ目を作ろうとすると 409 `open-draft-exists`。
 - 確定した版の `finalized_from_revision` が、確定したときの下書きの `revision` と同じ。同じ `requestId` の送り直しで、`expectedRevision` が版の `finalized_from_revision` と違えば 409 `request-id-reused`。
 - 全部空の確定が 400、空白だけの欄は空とみなす。DB の CHECK も、所有者の接続で全部空の行を入れて拒まれることで確かめる。
 - `GET /api/encounters/{id}/records`：2人の医師が同じ受付に書いたとき、各医師の応答の `myDrafts` に自分の下書きの中身だけがあり、`otherDrafts` に相手の書き手の名前だけがある（相手の4欄の文字が応答の本文のどこにも出ない）。確定した版は両方の医師に `finalizedVersions` で返る。
@@ -816,6 +838,8 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 - 確定した記録のない受付の送信が 409。
 - 同じ患者・同じ日・同じ診療科の2つの受付（理由つきの2つ目）で、1つ目を送って「受理」になった後に2つ目を送ると 409 `same-day-visit-already-submitted` で、模擬の相手に何も届かず、2つ目の連携の状態は「未送信」のまま（「受理」にならない）。2つの受付を同時に送っても、送信は1つだけで、もう一方は 409。所有者の接続で、同じ鍵の来院の登録の送信を2行入れると一意の索引で拒まれる（HZ-107、PR #251 の臨床安全の必須1）。
 - 1つ目の受付の送信が「不明」のまま2つ目を送っても 409 になり、1つ目の照会の `found` は1つ目の送信にだけ結び付く。
+- 409 `same-day-visit-already-submitted` の本文の `encounterId` は、同じ患者の受付のときだけ入る。所有者の接続で `patient_link_current` を付け替えて（患者Aの番号を患者Bに）、患者Aの送信が残る状態を作り、患者Bの同じ日・同じ診療科の受付を送ると、409 の本文に `encounterId` も患者Aの情報も入らない（PR #251 の security の推奨1）。
+- 同じ日・同じ診療科の2つの受付を同時に送ったとき、一意の索引の違反がエラーのログに出ず、後の方が 409 になる（6.0 の例外）。
 - 患者の対応づけで、画面が表示していた患者番号（`confirmedPatientNumber`）がパスの患者と違うと 409 `patient-number-mismatch` で、対応が足されない（HZ-106）。
 - 送信の行の患者・患者番号と対応の記録の組が食い違う行を所有者の接続で入れると、4列の外部キーで拒まれる（HZ-106）。
 - 2つの医療機関で同じ患者番号を送り、模擬の相手の記憶が医療機関ごとに分かれている。部品に渡す医療機関が今の医療機関と違えば渡さない（7.4）。
@@ -862,8 +886,8 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 | 7 | 担当医と記録の書き手が違うこと | 止めない（担当医以外の医師も診察できる）。気づく手がかりとして、`start-examination` の応答に診察を始めた医師と時刻を返す（7.1）。M3 で、一覧の「自分の担当だけ」（REQ-105 の3）と合わせて見直す |
 | 8 | 部品を別のプロセスに出す時期 | ORCA の実接続（M4）の設計で決める（ADR-0002 の見直す条件、ADR-0023） |
 | 9 | 送った後に確定した記録（会計待ちの受付に医師が2件目の記録を確定する） | M2.5 は止めず、印も出さない。M2.5 の送信は来院の登録だけで記録の中身（診療行為・病名）を送らないので、送った後の記録がレセコンの内容と食い違うことはない。M3 で診療行為・病名を送るときに、10.6 の「送った後に変わった」の印と一緒に作る（送信の `requested_at` と `IEncounterRecordFacts` の最後の確定時刻を比べる） |
-| 10 | 同じ日・同じ診療科の2つ目の来院をレセコンへどう送るか | M2.5 は 409 `same-day-visit-already-submitted` で止め、レセコンで直接扱う（6.5 の手順5）。M4 の実接続で、ORCA が同じ日・同じ診療科の2つ目の来院をどう受けるか（別の受付として登録できるか、1つ目にまとめるか）と、その鍵での照会の読み方を一緒に決める。レセコンの側で職員が直接登録した来院を、照会が ZERO の送信の `found` と読む場合も、そのときに扱う |
-| 11 | 誤った患者の対応を付け替えられないこと | M2.5 は付け替えの操作も、管理者の手順もない（画面B は「管理者に知らせて」と出すだけ。14.8）。模擬の相手だけの間は害がない。実接続（M4）の前、本番前に、M3 の付け替え（5.3）と、レセコンの患者情報との照らし合わせ（5）を作る（PR #251 の臨床安全の推奨8） |
+| 10 | 同じ日・同じ診療科の2つ目の来院をレセコンへどう送るか | M2.5 は 409 `same-day-visit-already-submitted` で止め、レセコンで直接扱う（6.5 の手順5）。M4 の実接続で、ORCA が同じ日・同じ診療科の2つ目の来院をどう受けるか（別の受付として登録できるか、1つ目にまとめるか）と、その鍵での照会の読み方を一緒に決める。レセコンの側で職員が直接登録した来院を、照会が ZERO の送信の `found` と読む場合も、そのときに扱う。M3 で診療行為・病名を送るとき（10.5）も、2つ目の受付で確定した記録の内容は、ZERO から来院の登録をしていないので送れない。M3 の診療行為・病名の送信の設計で、2つ目の受付の内容をどう扱うか（レセコンで直接入れるか、1つ目の来院に付けて送るか）を決める（PR #251 の臨床安全の推奨4）。2つ目の受付が受付一覧で普通の「未送信」と見分けられないこと（臨床安全の推奨2）は、#246 の画面で扱う（14節に一覧の表示を足すかは ux-designer が決める） |
+| 11 | 誤った患者の対応を付け替えられないこと | M2.5 は付け替えの操作も、管理者の手順もない（画面B は「管理者に知らせて」と出すだけ。14.8）。模擬の相手だけの間は害がない。実接続（M4）の前、本番前に、M3 の付け替え（5.3）と、レセコンの患者情報との照らし合わせ（5）を作る（PR #251 の臨床安全の推奨8）。付け替えを作るときは、「同じ患者番号は同じ患者」という前提に立つ次の3つを一緒に見直す（PR #251 の臨床安全の推奨3、code の推奨4）：(a) 送信の一意の索引（5.3）。付け替えの前の患者の送信が残ると、正しい患者の送信が索引で止まる。(b) 6.5 の手順5の 409 と、`encounterId` を返す条件（同じ患者のときだけ。6.5）。(c) 照会の `found`（6.6）。付け替えの前の誤った送信の来院を、付け替えの後の患者の来院と読みうる |
 
 ## 14. 画面と操作の流れ
 
@@ -1066,6 +1090,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
   - Tab の順は S → O → A → P（左から右、上から下。UI-7-2）。欄の中の Tab は字下げを入れずに次の欄へ移る。欄の中の Enter は改行（書式の送信にしない。UI-7-5 の「主な操作」は欄の外のボタンに限る）。日本語の変換の Enter で何も送らない（UI-7-8）。
   - 字数の上限（各 20,000 文字。5.2）は、上限の9割を超えたら欄の下に「あと N 文字」と出す。上限を超えて入れられないようにする。
 - **診療の日時**（REQ-303 の3）：見出しの2行目に出し、［直す］で日付と時刻の欄に変わる。既定は受付時刻（6.3）。今より後の日時は、送る前に欄の近くで止める（「今より後の日時は入れられません」。サーバーも 400。7.2）。記録を書いた日時（最後に保存した時刻）は「最後に保存 10:31」として別に出す。
+  - 診療の日時の日付が受付の日と違うとき（保存の応答・`myDrafts` の `clinicalAtOutsideServiceDate` が true。7.2）：保存は止めず、診療の日時の欄のすぐ近くに注意の枠で「要対応：診療の日時（2026/11/04）が受付の日（2026/12/04）と違います。このままでは確定できません。日付を確かめてください」と出し、［直す］にフォーカスを移せるようにする。自動の保存は続ける（入力を失わないため。6.3）。直して保存し、false に戻ったら注意を消す。
 - **記録の状態**（ui-guidelines 4節）：見出しに「記録：下書き」「記録：確定（確定：架空 一郎 2026/12/04 10:40）」を文字で出す。下書きの間は4欄を破線の枠・黄系の淡い背景にし、確定の後は実線の枠・基本の背景にして、欄を読むだけにする（UI-4-1、UI-4-2）。この受付に自分の記録がまだないときは「記録：まだありません（書き始めると下書きを保存します）」。
 - **下書きの保存**（REQ-303 の2・5、UI-4-7、UI-6-3）：
   - **自動の保存**：最後の入力から3秒たったとき、欄を離れたとき、画面を離れるとき（患者を開く・受付一覧に戻る・行き先を選ぶ。UI-3-8 の知らせより先に保存を試みる）に、下書きを保存する。比べた案：［下書きを保存する］だけ。患者と話しながら打つ医師は保存を忘れやすく、自動ロック（10分）・共用の端末での「別の利用者でログインする」で入力を失う（UI-6-3、NFR-012 の4）。
@@ -1110,6 +1135,8 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 - **409 `draft-already-finalized`**：「この記録は、既に確定されています（別の画面で確定した可能性があります）」と出し、記録を読み直して確定した版を出す。
 - **結果が分からない失敗**（応答が届かない、503 `commit-outcome-unknown`。6.2 の最後）：「確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）」と出す。ダイアログは閉じず、［確定されたか確かめる］と［やめる］だけを出し、後ろの4欄も書き換えられないままにする。［確定されたか確かめる］は同じ `requestId`・同じ `expectedRevision` で送り直す（ADR-0012）。内容を直して確定する経路を作らない。［やめる］で閉じたときも4欄は読むだけのままにし、画面の上に「確定できたかどうか分かっていません。［確定されたか確かめる］を押してください」と、同じ操作を残す。
 - **400（4欄がすべて空）**：画面で止めているので通常は起きない。起きたら「4つの欄がすべて空のため、確定できませんでした」。
+- **診療の日時の日付が受付の日と違うとき**：［内容を確かめて確定する］を押せなくし、ボタンの近くに「診療の日時が受付の日と違うため、確定できません（上の注意を見てください）」と出す（14.6 の注意と同じ条件。UI-5-7）。
+- **400 `clinical-at-outside-service-date`**（画面で止めているので通常は起きない。別の画面で日付を直した、など）：確定せずにダイアログを閉じ、14.6 の診療の日時の欄の近くに「診療の日時が受付の日と違うため、確定できませんでした。日付を直してから確定してください」と出し、フォーカスを［直す］に置く。4欄の入力はそのまま残す。
 
 ### 14.8 画面B：会計連携
 
@@ -1180,7 +1207,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
   - `idempotencyKey`（送信）・`attemptKey`（送り直し・照会）は確かめの画面を開くたびに作り、結果が分かるまで作り直さない。
   - 送信の間は「送信しています…（30秒ほどかかることがあります）」と出し、ダイアログの［送信する］と画面の操作を押せなくする（UI-5-6。9.2 の上限 30秒）。応答が届いたらダイアログを閉じ、2 の状態を応答の値に変える。
   - **応答が届かない**（通信の失敗）：「送信できたかどうか確かめられませんでした。［送信されたか確かめる］を押してください（同じ送信としてもう一度送ります。二重には送りません）」と出し、同じ `idempotencyKey`（送り直しは同じ `attemptKey`）で送り直す（6.5 の2・6.6）。新しい鍵で送り直す経路を作らない。
-  - 409 `no-finalized-record`：「確定した記録がないため、送れません。医師に記録の確定を頼んでください」。409 `patient-link-missing`：「レセコンの患者番号が対応づけられていないため、送れません（上の1）」。409 `already-submitted`：「この受付は既に送信されています」と出して状態を読み直す。409 `encounter-cancelled`：「この受付は取り消されています」。409 `record-context-mismatch`：「開いている患者・受付と合いません。受付一覧から開き直してください」。不明・送信中の送り直しの 409：「先に照会が要ります」「送信中です」と出して状態を読み直す（画面で操作を出していないので通常は起きない）。
+  - 409 `no-finalized-record`：「確定した記録がないため、送れません。医師に記録の確定を頼んでください」。409 `patient-link-missing`：「レセコンの患者番号が対応づけられていないため、送れません（上の1）」。409 `already-submitted`：「この受付は既に送信されています」と出して状態を読み直す。409 `encounter-cancelled`：「この受付は取り消されています」。409 `record-context-mismatch`：「開いている患者・受付と合いません。受付一覧から開き直してください」。不明・送信中の送り直しの 409：「先に照会が要ります」「送信中です」と出して状態を読み直す（画面で操作を出していないので通常は起きない）。409 `same-day-visit-already-submitted`（6.5 の手順5）：ダイアログを閉じ、2 の状態の下に注意の枠で「要対応：同じ日・同じ診療科の別の受付（09:02 受付）で、この患者の来院を既にレセコンへ送っています。この受付はレセコンで直接扱ってください（今の版では、同じ日・同じ診療科の2つ目の来院は送れません）」と出す。本文に `encounterId` があるときだけ、その受付を `GET /api/encounters/{id}` で読んで受付時刻を文に入れ、［その受付の会計連携を開く］を置く。`encounterId` がないときは受付時刻とこの操作を出さない（7.3。別の患者の受付を開く入口にしない）。連携の状態は「未送信」のままで、［送信の内容を確かめる…］を押し直しても同じ 409 になるので、この文を画面に残す。
 - **3. 送信の記録**（REQ-501 の4、REQ-503 の6）：`GET /api/encounters/{id}/billing-submissions` の試行を、番号の順に表で出す。種類は「送信」「照会」、結果は分類の文字（「受理」「拒否（業務のエラー）」「拒否（認証の失敗）」「拒否（他端末使用中）」「届かなかった」「不明（時間切れなど）」「見つかった」「見つからなかった」「結果待ち」）。送った内容のうち患者番号は出さない（7.3）。記録がないときは「まだ送信していません」（UI-6-10）。
 - 医師・看護師（`billing.operate` を持たない）は、1〜3 を見られるが、対応づけ・送信・照会・送り直しの操作を出さない（UI-6-6 の「ボタンを隠す」。許可はサーバー）。
 
@@ -1194,7 +1221,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 | 権限なし | 画面ごと「この画面を使う権限がありません。必要なら管理者に頼んでください」（UI-6-6。管理栄養士・管理者）。行き先の列にも出さない | ［受付する］を出さない | 医師以外：一覧の［診察画面を開く］を出さない。URL を直に開いたら画面ごと上の文 | 操作のボタンを出さない（見るだけ）。`billing.operate.view` がなければ画面ごと上の文 |
 | 403 を受けた | まずセッションを問い直す（UI-6-6）。ロック中ならロック画面に移し、患者の情報を消す | 同左 | `not-draft-author` は 14.6。それ以外は同左 | 同左 |
 | 同時に別の人が変えた | 古い一覧のまま操作したときは、各画面の 409 で受け、一覧を読み直す（例：取り消そうとした受付に記録ができていた） | 同じ日・同じ診療科の受付を別の職員が先に作った：409 `same-day-encounter-exists`（14.4） | 自分の別の画面での保存：14.6 の並べる表示。受付が取り消された：409 `encounter-cancelled` で「この受付は取り消されています」 | 別の職員が先に送信した：409 `already-submitted` で状態を読み直す。別の職員が先に対応づけた：409 `patient-link-exists` で読み直す |
-| 入力の誤り | ― | 選んでいない欄：欄の近くに「診療科を選んでください」など、最初の欄にフォーカス（UI-6-4、6-5）。理由の 400：サーバーの文を欄の近くに | 診療の日時が今より後：欄の近くに。字数の上限：欄の下に | レセコンの患者番号の形：「半角の英数字（20文字まで）で入れてください」 |
+| 入力の誤り | ― | 選んでいない欄：欄の近くに「診療科を選んでください」など、最初の欄にフォーカス（UI-6-4、6-5）。理由の 400：サーバーの文を欄の近くに | 診療の日時が今より後：欄の近くに。診療の日時の日付が受付の日と違う：保存はして、欄の近くに注意（14.6）、確定は押せない（14.7）。字数の上限：欄の下に | レセコンの患者番号の形：「半角の英数字（20文字まで）で入れてください」 |
 
 ### 14.10 画面から要る API と、5〜7節での受け方
 
