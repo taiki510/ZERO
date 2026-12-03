@@ -124,12 +124,12 @@ describe('ログイン画面（#93 受入条件1、NFR-001）', () => {
 })
 
 describe('業務画面の患者の領域（#93 受入条件2）', () => {
-  it('ログイン直後（患者を開いていない）は、「患者を開いていない」と出る', async () => {
+  it('ログイン直後（患者を開いていない）は、「患者を開いていません」と出る（#88 で UI-3-3 の文に直した）', async () => {
     stubApi({ loggedIn: true })
     render(<App />)
 
     const region = await screen.findByRole('region', { name: '開いている患者' })
-    expect(region.textContent).toContain('患者を開いていない')
+    expect(region.textContent).toContain('患者を開いていません')
   })
 })
 

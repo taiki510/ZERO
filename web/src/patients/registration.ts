@@ -1,5 +1,5 @@
 // 登録の画面の状態と、送る前の検査（docs/specs/patients-ui.md 4.2〜4.4節）。
-import type { Candidate, Demographics, Registered } from './api'
+import type { Candidate, Demographics, PatientId, Registered } from './api'
 import { normalizeKana, parseBirthDate, type Sex } from './format'
 
 export type RegForm = {
@@ -22,9 +22,9 @@ export type RegState = {
   formError: string | null
   candidates: readonly Candidate[]
   truncated: boolean
-  shownIds: readonly string[]
-  addedIds: readonly string[]
-  checkedDifferent: readonly string[]
+  shownIds: readonly PatientId[]
+  addedIds: readonly PatientId[]
+  checkedDifferent: readonly PatientId[]
   reused: Registered | null
   early: string | null
   earlyKey: string

@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import type { PatientId } from './patientId'
 
 type Row = {
   patientId: string
@@ -261,7 +262,7 @@ describe('開く理由を選ぶ段（patients-ui.md 2.2節）', () => {
     expect(within(dialog).queryByRole('textbox')).toBeNull()
     fireEvent.click(within(dialog).getByRole('button', { name: 'やめる' }))
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(banner().textContent).toContain('患者を開いていない')
+    expect(banner().textContent).toContain('患者を開いていません')
 
     fireEvent.keyDown(screen.getByRole('row', { name: /患者ID 0012340/ }), { key: 'Enter' })
     const again = await screen.findByRole('dialog')
@@ -599,7 +600,7 @@ describe('患者の取り違え：遅れて届いた応答（コード・臨床�
   it('ロックを解いた後の読み直しが、別の患者を開いた後に届いても、後から開いた患者のまま', async () => {
     const gate = deferred<Response | undefined>()
     fakeServer([taro, other], { holdGet: (id, n) => (id === 'p-1' && n === 1 ? gate.promise : undefined) })
-    render(<Workspace session={session} patient={{ patientId: 'p-1', accessReason: null }} onUnauthorized={() => undefined} />)
+    render(<Workspace session={session} patient={{ patientId: 'p-1' as PatientId, accessReason: null }} onUnauthorized={() => undefined} />)
     await openJiro()
 
     gate.resolve(undefined)

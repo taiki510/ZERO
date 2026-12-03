@@ -3,6 +3,7 @@
 // 表示はいつも、業務画面の枠が1回で読んだ詳細（include=versions,identityLinkHistory）から描く。書き込みの後は読み直す。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Can } from '../auth/Can'
+import type { PatientId } from './patientId'
 import {
   acknowledgeReview,
   correctPatient,
@@ -35,7 +36,7 @@ type Props = {
   /** 枠が残す知らせ（「登録しました。患者ID …」など）。 */
   notices: readonly ReactNode[]
   compare: CompareRequest | null
-  onOpenOther: (patientId: string, identity: string) => void
+  onOpenOther: (patientId: PatientId, identity: string, name: string) => void
   onDirtyChange: (dirty: boolean) => void
   onReviewRecorded: () => void
 }
@@ -245,7 +246,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   )
 }
 
-function LinkLine({ link, onOpenOther }: { link: IdentityLink; onOpenOther: (patientId: string, identity: string) => void }) {
+function LinkLine({ link, onOpenOther }: { link: IdentityLink; onOpenOther: (patientId: PatientId, identity: string, name: string) => void }) {
   const o = link.otherPatient
   return (
     <span>
@@ -253,7 +254,7 @@ function LinkLine({ link, onOpenOther }: { link: IdentityLink; onOpenOther: (pat
       {o === null ? (
         '（表示できない患者）'
       ) : (
-        <button type="button" className="link-button" onClick={() => onOpenOther(o.patientId, `患者ID ${formatPatientNumber(o.patientNumber)}  ${o.name}  ${o.nameKana}  ${formatDate(o.birthDate)}`)}>
+        <button type="button" className="link-button" onClick={() => onOpenOther(o.patientId, `患者ID ${formatPatientNumber(o.patientNumber)}  ${o.name}  ${o.nameKana}  ${formatDate(o.birthDate)}`, o.name)}>
           患者ID {formatPatientNumber(o.patientNumber)}
         </button>
       )}
