@@ -53,26 +53,35 @@ internal static class DevelopmentSeed
     public static byte[] SecondFactorSecret() => Encoding.ASCII.GetBytes(SecondFactorText);
 
     /// <summary>
-    /// 入れて終わる。同じDBで2回目以降は、架空の医療機関があれば何もしない（終了コード0）。途中で失敗したときは、
-    /// 作業コピーのDBを消して（scripts/dev-app.sh destroy）入れ直す。
+    /// 入れて終わる。同じDBで2回目以降は、医療機関と利用者がすべてそろっていれば何もしない（終了コード0）。
+    /// 途中で失敗したあとの再実行は、足りない分だけ入れる。ほかの医療機関があるDBには入れない（#180）。
     /// </summary>
     public static async Task<int> RunAsync(IConfiguration configuration, IHostEnvironment environment, TextWriter output, CancellationToken cancellationToken)
     {
         var owner = EnsureAllowed(configuration, environment);
         var code = TenantCode.Parse(TenantCodeText);
 
-        if (await TenancyModule.FindActiveTenantAsync(owner, code, cancellationToken) is not null)
+        // 設定の値だけに頼らない2つ目の守り：ほかの医療機関が1件でもあるDBは、開発用の資格情報で作ったものでも本物のDBかもしれないので入れない。
+        var others = (await TenancyModule.ListTenantCodesAsync(owner, cancellationToken)).Where(c => c.Value != code.Value).ToList();
+        if (others.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"{Command} は、{TenantCodeText} のほかに医療機関があるDBには使えません（{others.Count} 件ある。#180）。作業コピーのDBを消して入れ直してください。");
+        }
+
+        // 医療機関と利用者は、足りない分だけ入れる（途中で失敗したあとの再実行で、足りないまま成功にしない）。
+        var tenant = await TenancyModule.FindActiveTenantAsync(owner, code, cancellationToken)
+            ?? await TenancyModule.CreateTenantAsync(owner, code, TenantDisplayName, cancellationToken);
+        var existing = await AccessModule.ListLoginIdsAsync(owner, tenant, cancellationToken);
+        var missing = Users.Where(u => !existing.Contains(u.LoginId)).ToList();
+        if (missing.Count == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;
         }
 
-        // 医療機関
-        var tenant = await TenancyModule.CreateTenantAsync(owner, code, TenantDisplayName, cancellationToken);
-
-        // 利用者
         var secret = SecondFactorSecret();
-        foreach (var (loginId, displayName, role) in Users)
+        foreach (var (loginId, displayName, role) in missing)
         {
             await AccessModule.CreateDevelopmentUserAsync(owner, tenant, loginId, displayName, Password, [role], secret, cancellationToken);
         }

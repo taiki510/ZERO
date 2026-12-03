@@ -251,15 +251,8 @@ internal sealed partial class AuthService(
         }
 
         var userId = candidate.Id;
-        if (row is null)
-        {
-            // まだ行のない接続元（いちばんよくある失敗）。同時の最初の失敗で一意制約の違反にしないよう、作ってからもう一度ロックして引く。
-            await InsertSourceRowAsync(tenant!.Value, userId, source, cancellationToken);
-            row = await LockSourceRowAsync(userId, source, cancellationToken)
-                  ?? throw new InvalidOperationException("接続元の行を作れませんでした。");
-        }
-
         var user = await db.Users.SingleAsync(u => u.Id == userId, cancellationToken);
+        row ??= await CreateSourceRowUnlessLockedAsync(tenant!.Value, user, source, now, cancellationToken);
         var familiar = row.IsFamiliar(now);
         ReleaseExpiredLocks(user, row, now, clientAddress, AuditAction.AccountLockoutExpired);
 
@@ -268,7 +261,11 @@ internal sealed partial class AuthService(
             // ロック中：正しくても通さず、回数も期限も動かさない（期限を延ばし続けて本人を締め出させない。NFR-005 の2、12.5節）。
             Record("login.failed", now, clientAddress, subject: user.Id);
             Audit(AuditAction.LoginFailed, user.Id, AuditOutcome.Failed);
-            await WriteSourceRowAsync(row, cancellationToken);
+            if (row.Stored)
+            {
+                await WriteSourceRowAsync(row, cancellationToken);
+            }
+
             await SaveAndCommitAsync(cancellationToken);
             LogLoginFailed(logger, tenant!.Value.Value);
             return new LoginOutcome.Failed();
@@ -360,13 +357,8 @@ internal sealed partial class AuthService(
 
         // 失敗のロックはその要求の接続元の行で確かめ、数える（authentication.md 12.5節。すでにログインしているので、
         // なじみのない接続元の合計には入れない）。ロックの確かめはログインと同じ。
-        var row = await LockSourceRowAsync(userId, source, cancellationToken);
-        if (row is null)
-        {
-            await InsertSourceRowAsync(tenantContext.Required, userId, source, cancellationToken);
-            row = await LockSourceRowAsync(userId, source, cancellationToken)
-                  ?? throw new InvalidOperationException("接続元の行を作れませんでした。");
-        }
+        var row = await LockSourceRowAsync(userId, source, cancellationToken)
+                  ?? await CreateSourceRowUnlessLockedAsync(tenantContext.Required, user, source, now, cancellationToken);
 
         ReleaseExpiredLocks(user, row, now, clientAddress, AuditAction.PasswordChangeLockoutExpired);
         if (row.IsLocked(now) || (!row.IsFamiliar(now) && user.UnfamiliarLockedUntil > now))
@@ -375,7 +367,11 @@ internal sealed partial class AuthService(
             // 使用中のセッションは切らない。
             Record("password.change_failed", now, clientAddress, subject: user.Id);
             Audit(AuditAction.PasswordChangeFailed, user.Id, AuditOutcome.Failed);
-            await WriteSourceRowAsync(row, cancellationToken);
+            if (row.Stored)
+            {
+                await WriteSourceRowAsync(row, cancellationToken);
+            }
+
             await SaveAndCommitAsync(cancellationToken);
             return (ChangePasswordResult.CurrentPasswordNotConfirmed, null);
         }
@@ -780,6 +776,9 @@ internal sealed partial class AuthService(
 
         public DateTimeOffset? LastSuccessAt { get; set; }
 
+        /// <summary>DB に行がある（false はメモリ上の空の行。なじみのない接続元のロックで断るときだけ使い、書かない）。</summary>
+        public bool Stored { get; init; } = true;
+
         public bool IsLocked(DateTimeOffset now) => LockedUntil > now;
 
         /// <summary>その利用者がこの接続元からログインに成功したのが30日以内（12.5節）。</summary>
@@ -816,8 +815,33 @@ internal sealed partial class AuthService(
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// 行のない接続元の行を作ってロックして引く（同時の最初の失敗で一意制約の違反にしないよう、作ってからもう一度ロックして引く）。
+    /// ただし、その利用者になじみのない接続元のロックが効いているときは作らず、メモリ上の空の行（回数0、期限なし、時刻なし）を返す
+    /// （#188、login-source-cleanup.md 6.2節、authentication.md 12.9節）。行のない接続元は必ずなじみでなく接続元のロックもないので、
+    /// その試行はなじみのない接続元のロックで断られ、回数も期限も動かない。作っても空の行が残るだけで、接続元を変える攻撃で表が増え続ける。
+    /// 期限の過ぎたロック（<c>unfamiliar_locked_until &lt;= now</c>）なら作る（解除の記録は呼ぶ側の <see cref="ReleaseExpiredLocks"/> が残す）。
+    /// 利用者の行はロック済みであること（同じ利用者の試行は順に並ぶ）。
+    /// </summary>
+    private async Task<SourceRow> CreateSourceRowUnlessLockedAsync(TenantId tenant, UserAccount user, SourceKey source, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (user.UnfamiliarLockedUntil > now)
+        {
+            return new SourceRow(user.Id, source) { Stored = false };
+        }
+
+        await InsertSourceRowAsync(tenant, user.Id, source, cancellationToken);
+        return await LockSourceRowAsync(user.Id, source, cancellationToken)
+               ?? throw new InvalidOperationException("接続元の行を作れませんでした。");
+    }
+
     private async Task WriteSourceRowAsync(SourceRow row, CancellationToken cancellationToken)
     {
+        if (!row.Stored)
+        {
+            throw new InvalidOperationException("DB にない接続元の行は書けません。");
+        }
+
         await using var command = Command(WriteSourceRowSql);
         command.Parameters.AddWithValue("failures", row.ConsecutiveFailures);
         command.Parameters.Add(new NpgsqlParameter("locked", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = (object?)row.LockedUntil ?? DBNull.Value });

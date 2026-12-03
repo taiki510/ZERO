@@ -177,8 +177,9 @@ public static class AccessModule
     /// 本番の構成で呼ばせない確かめ（環境名と、開発用DBの資格情報であること）は、呼び出し側の運用者のコマンド
     /// （Zero.Api の DevelopmentSeed）が、DBに触れる前に行う。所有者の接続（ConnectionStrings:ZeroMigration）で動く。
     /// 同じ利用者IDがあれば <see cref="InvalidOperationException"/>。パスワードの条件（NFR-003）は本番と同じに確かめる。
+    /// internal にして Zero.Api にだけ見せる（InternalsVisibleTo）：ほかのモジュールや外からは呼べない（#180）。
     /// </summary>
-    public static async Task CreateDevelopmentUserAsync(
+    internal static async Task CreateDevelopmentUserAsync(
         string ownerConnectionString, TenantId tenant, string loginId, string displayName, string password, IReadOnlyCollection<StaffRole> roles,
         byte[] secondFactorSecret, CancellationToken cancellationToken = default)
     {
@@ -190,6 +191,23 @@ public static class AccessModule
 
         var id = LoginId.TryParse(loginId, out var parsed) ? parsed : throw new ArgumentException("利用者IDの形式が正しくありません。", nameof(loginId));
         await AccessOperator.CreateUserAsync(ownerConnectionString, tenant, id, displayName, password, roles, secondFactorSecret, requireNoUsers: false, TimeProvider.System, cancellationToken);
+    }
+
+    /// <summary>
+    /// 開発・試験の構成でだけ使う：その医療機関にすでにある利用者IDを返す（開発用データの投入が、足りない分だけ入れるため。#180）。
+    /// 所有者の接続で動く。internal（Zero.Api にだけ見せる）。
+    /// </summary>
+    internal static async Task<IReadOnlySet<string>> ListLoginIdsAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default)
+    {
+        await using var services = AccessOperator.OwnerServices(ownerConnectionString);
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        var ids = await db.Users.AsNoTracking().Select(u => u.LoginId).ToListAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+        return ids.Select(i => i.ToString()).ToHashSet(StringComparer.Ordinal);
     }
 }
 
