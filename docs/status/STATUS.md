@@ -18,7 +18,7 @@ M2（共通中核）。M0・M1 の成果物はそろっている。M0 に残る�
 
 ## 進行中
 
-- #87（患者の登録・検索。リスクA）：設計メモ（patients.md、patients-ui.md、ADR-0022）は取り込み済み。受入テスト（qa）のPRを作成中。次は実装（developer・opus）。受入条件の範囲の整理と、設計レビューの推奨は #87 の本文にある
+- #87（患者の登録・検索。リスクA）：設計メモ（patients.md、patients-ui.md、ADR-0022）は取り込み済み。受入テスト（PR #218、下書き。HTTP の受入テストのみ、残りはクラス単位で Pending。DB・単体の試験は実装PRで足す）が出た。次の周で #218 を code・security・clinical-safety にレビューさせ、実装（developer・opus）を起動する。受入条件の範囲の整理と、設計レビューの推奨は #87 の本文にある
 - #142（PR #144、下書き）：オーナーが取り込みを止めている
 - 消せずに残した作業コピー（未コミットの変更あり）：agent-ac2b22221e8c677ea、agent-a2a7dd507b92af7ed、agent-a44872b2bebb57f03、agent-ae0200ae649f62c13
 
