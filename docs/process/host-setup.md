@@ -210,6 +210,27 @@ PMから独立して、開発が方針どおりに進んでいるかを1日1回�
 
 専用の作業コピー `~/ZERO-audit` を作り、利用者 zero の crontab に2時間ごとの起動を1行足す。起動されるたびに、前回の成功から20時間たっていれば監視を1回行う。PMの作業コピー・サービスには触らず、リポジトリにも書き込まない。結果は GitHub の Issue（`audit-report`・`audit-finding`・`audit-stop`）に書く。記録は `~/.local/state/zero/audit.log` と `~/.local/state/zero/audit-runs/`。間隔や上限は `~/.config/zero/pm.env` で変える（`scripts/host/audit-cycle.sh` の冒頭の説明）。
 
+## オーナーの端末（Windows）で Claude Code を使うとき
+
+オーナーの Windows 端末で、このリポジトリを開いて Claude Code を使うと（オーナーと直接話すセッション。役割は `docs/process/workflow.md` の「オーナーの端末のセッション」）、`.claude/settings.json` の関門のフックがその端末でも動く。フックは bash のスクリプトで、Claude Code が Windows で使う Git Bash の上で動く。フックは jq（JSON を読むコマンド）を前提にしているが、Windows には標準で入っていない。
+
+jq がないと、次のようになる（2026-12-03、仮想マシンで jq を PATH から外してフックを動かし、確かめた。#175）。
+
+| フック | jq がないとき |
+| --- | --- |
+| `guard-credentials.sh`（Bash の前） | すべての Bash のコマンドが止まる（「jq がないため、コマンドを確かめられません」）。フックへの入力に、会話の記録の場所（`C:\Users\<名前>\.claude\projects\…`）が入っていて、その `.claude` が確かめの対象の語に当たるため、`ls` のようなコマンドでも止まる |
+| `guard-webfetch.sh`（WebFetch の前） | すべての WebFetch が止まる |
+| `guard-pm-actions.sh`（Bash の前） | 確かめずに通す。`gh pr merge` と main へのプッシュの検査がかからない |
+| `check-merge-ready.sh`（取り込む前に手で流す） | 「確かめられません：jq がありません」で終わり、判定できない |
+
+止まる側のフックは、jq がないときに通してしまわないよう、わざと止める側に倒してある。フックを外したり、止めないように書き換えたりはしない（関門を弱める変更になる）。端末に jq を入れて対処する。
+
+1. PowerShell で `winget install jqlang.jq` を実行する（winget の公式の一覧の名前。2026-12-03 時点で 1.8 系）
+2. 開いているターミナルと Claude Code をすべて閉じて開き直す（新しい PATH を読ませるため）
+3. Claude Code の中で、Bash の `jq --version` が版を返すことを確かめる。返さないときは、Git Bash で `command -v jq` を見て、winget が jq を置いたフォルダ（`%LOCALAPPDATA%\Microsoft\WinGet\Links` など）が PATH に入っているかを確かめる
+
+jq を入れると、`guard-pm-actions.sh` の取り込みと main へのプッシュの検査もこの端末でかかるようになる。
+
 ## 止め方・戻し方
 
 - 監視役を止める：`crontab -e` で `audit-cycle.sh` の行を消す。監視役の緊急停止（`audit-stop` の Issue）でPMが止まっているときは、その Issue を閉じれば15分以内に再開する
