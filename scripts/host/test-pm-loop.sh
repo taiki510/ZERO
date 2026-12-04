@@ -214,7 +214,8 @@ check "PMを2回起動" '[[ $(count pm) == 2 ]]'
 check "使用量を周ごとに開始・終了の2回確かめる（4回）" '[[ $(count probe) == 4 ]]'
 check "待ちなし（${ELAPSED}秒）" '(( ELAPSED < 5 ))'
 check "問い合わせは空のフォルダで最小のモデル" 'grep -q "probe cwd=/tmp/tmp\.[^ ]*/empty files=0 args=-p OK --model haiku --tools  --setting-sources  " "$F/calls.log"'
-check "run-costs.md に開始→終了の使用率を記録" '[[ $(grep -c "| 10%→10% | 20%→20% |" "$R/docs/status/run-costs.md") == 2 ]]'
+# 偽の周が足す行だけを数える（費用 1.23・API時間 2分は偽の claude の出力。seed に写した本物の記録に同じ使用率の行があっても数えない。#293）
+check "run-costs.md に開始→終了の使用率を記録" '[[ $(grep -c "| 1.23 | 0分 | 2分 | 10%→10% | 20%→20% |" "$R/docs/status/run-costs.md") == 2 ]]'
 check "記録を origin に送った" '[[ -z "$(git -C "$R" rev-list origin/main..HEAD)" ]] && git -C "$T/origin.git" log -1 --format=%s main | grep -q 使用量'
 check "自分を起動し直して2周目" 'grep -q "2周目を始めます" "$F/loop.log"'
 
