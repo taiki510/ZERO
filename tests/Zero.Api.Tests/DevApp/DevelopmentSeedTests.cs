@@ -61,6 +61,20 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
     }
 
     [Fact]
+    [Trait("Req", "#244-seed")]
+    public async Task Issue244_seed_adds_the_fictional_departments_once_and_running_again_adds_none()
+    {
+        _ = NewBrowser();
+        Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing));
+        Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing));
+
+        await using var admin = new Npgsql.NpgsqlConnection(Root.Database.AdminConnectionString);
+        await admin.OpenAsync(Ct);
+        await using var command = new Npgsql.NpgsqlCommand("SELECT string_agg(code || ':' || name || ':' || active, ',' ORDER BY display_order) FROM reception.department", admin);
+        Assert.Equal("01:内科:true,03:糖尿病内科:true", (string?)await command.ExecuteScalarAsync(Ct));
+    }
+
+    [Fact]
     [Trait("Req", "#180-guard")]
     public async Task Issue180_seed_is_refused_when_the_database_has_another_clinic()
     {

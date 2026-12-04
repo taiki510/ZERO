@@ -17,9 +17,8 @@ namespace Zero.Api.Tests.Reception;
 /// Reception の型（IEncounterProgress・EncounterId・LockedEncounter）は Assembly.Load で名前から引く。
 /// 設計メモが決めていなくて推測した点：EncounterId は Guid を1つ取る構築子を持つ。LockAsync が null を返したら 404。
 /// 結果の型（EncounterTransitionResult）の形は決まっていないので、状態・遷移の行・監査の件数だけで確かめる。
-/// 実装前なので Status=Pending。
+/// 実装の PR（#244）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue244ReceptionTransitionTests : ReceptionTestBase
 {
     protected override void ConfigureHost(IWebHostBuilder builder) =>
@@ -80,6 +79,17 @@ public sealed class Issue244ReceptionTransitionTests : ReceptionTestBase
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var json = (await JsonOf(response))!;
         return ((bool)json["threw"]!, await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    /// <summary>
+    /// 拒んだ理由を照らす（#257 のコードレビューの推奨1）。結果の値（例外でないとき）か、例外の型の名前。反射の呼び出しの失敗
+    /// （ArgumentException・MissingMethodException など）や作業の単位の失敗で「拒んだ」ことにしない。
+    /// </summary>
+    private static async Task<string> OutcomeAsync(Browser browser, string op, string encounterId)
+    {
+        var (threw, body) = await ProgressAsync(browser, op, encounterId);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(body)!;
+        return threw ? "threw:" + (string)json["type"]! : "result:" + (string?)json["result"];
     }
 
     private async Task<(Setup S, string Id, string PatientId)> NewEncounterAsync()
@@ -160,7 +170,8 @@ public sealed class Issue244ReceptionTransitionTests : ReceptionTestBase
         Assert.Equal(HttpStatusCode.OK, (await CancelAsync(s.Clerk, id, patientId, "架空の理由")).StatusCode);
         var rows = await RowsOfAsync(id);
 
-        await ProgressAsync(s.Physician, "record-finalized", id); // 拒む（例外か拒否の結果。どちらでも状態は動かない）
+        // 拒む：例外ではなく「取り消された受付」の結果を返す（呼ぶ側の記録の確定が 409 にする。visit-flow.md 4.2・6.1節）
+        Assert.Equal("result:Cancelled", await OutcomeAsync(s.Physician, "record-finalized", id));
 
         Assert.Equal("cancelled", await StatusOfAsync(id));
         Assert.Equal(rows, await RowsOfAsync(id));
@@ -200,7 +211,8 @@ public sealed class Issue244ReceptionTransitionTests : ReceptionTestBase
         await ToStateAsync(s, id, patientId, from);
         var rows = await RowsOfAsync(id);
 
-        await ProgressAsync(s.Clerk, "billing-submitted", id); // 拒む
+        // 拒む：遷移の表にない飛び越しは、決まった型の例外（反射の失敗などの別の例外では通さない）
+        Assert.Equal("threw:EncounterTransitionNotAllowedException", await OutcomeAsync(s.Clerk, "billing-submitted", id));
 
         Assert.Equal(from, await StatusOfAsync(id));
         Assert.Equal(rows, await RowsOfAsync(id));
@@ -215,7 +227,7 @@ public sealed class Issue244ReceptionTransitionTests : ReceptionTestBase
         Assert.Equal(HttpStatusCode.OK, (await CancelAsync(s.Clerk, id, patientId, "架空の理由")).StatusCode);
         var rows = await RowsOfAsync(id);
 
-        await ProgressAsync(s.Clerk, "billing-submitted", id);
+        Assert.Equal("result:Cancelled", await OutcomeAsync(s.Clerk, "billing-submitted", id)); // 拒む（呼ぶ側の送信が 409 encounter-cancelled にする）
 
         Assert.Equal("cancelled", await StatusOfAsync(id));
         Assert.Equal(rows, await RowsOfAsync(id));
@@ -246,16 +258,19 @@ public sealed class Issue244ReceptionTransitionTests : ReceptionTestBase
         var (s, id, _) = await NewEncounterAsync();
         var rows = await RowsOfAsync(id);
 
-        var (threw, body) = await ProgressAsync(s.Physician, "stale-lock", id);
-
-        Assert.True(threw, body); // 前のトランザクションで取ったロックを、ロックの切れた後で使わせない（4.2）
+        // 前のトランザクションで取ったロックを、ロックの切れた後で使わせない（4.2）。LockAsync の失敗・反射の失敗ではなく、手形の確かめで止まったことまで照らす
+        Assert.Equal("threw:EncounterLockNotHeldException", await OutcomeAsync(s.Physician, "stale-lock", id));
         Assert.Equal("accepted", await StatusOfAsync(id));
         Assert.Equal(rows, await RowsOfAsync(id));
+
+        // 同じ手順で、ロックを取ったトランザクションのまま渡せば進む（止まったのは手形の確かめのためで、探り口の不具合ではない）
+        Assert.Equal("result:Advanced", await OutcomeAsync(s.Physician, "record-finalized", id));
+        Assert.Equal("examination_finished", await StatusOfAsync(id));
     }
 
     [Fact]
     [Trait("Req", "REQ-703")]
-    [Trait("Hazard", "ISO")]
+    [Trait("Hazard", "HZ-011")]
     public async Task ISO_another_clinic_cannot_lock_an_encounter_so_it_cannot_be_moved()
     {
         var (a, id, _) = await NewEncounterAsync();

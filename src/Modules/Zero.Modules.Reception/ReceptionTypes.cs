@@ -1,0 +1,247 @@
+using System.Text.Json.Serialization;
+using Zero.Kernel.Identifiers;
+
+namespace Zero.Modules.Reception;
+
+/// <summary>受付ID（REQ-103 の6。医療機関の中で一意）。素の Guid で受け渡さない。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<EncounterId>))]
+public readonly record struct EncounterId : IGuidIdentifier<EncounterId>
+{
+    public EncounterId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(EncounterId));
+
+    public Guid Value { get; }
+
+    public static EncounterId From(Guid value) => new(value);
+
+    public static EncounterId New() => new(Guid.NewGuid());
+
+    /// <summary>パスなどの文字列から変える。空の GUID・GUID でない値は失敗（Minimal API では 400）。</summary>
+    public static bool TryParse(string? text, out EncounterId result) => GuidIdentifier.TryParse(text, out result);
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>診療科ID（reception.department の行）。素の Guid で受け渡さない。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<DepartmentId>))]
+public readonly record struct DepartmentId : IGuidIdentifier<DepartmentId>
+{
+    public DepartmentId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(DepartmentId));
+
+    public Guid Value { get; }
+
+    public static DepartmentId From(Guid value) => new(value);
+
+    public static DepartmentId New() => new(Guid.NewGuid());
+
+    public static bool TryParse(string? text, out DepartmentId result) => GuidIdentifier.TryParse(text, out result);
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>受付の状態（docs/specs/visit-flow.md 5.1節の符号の表）。後ろへは戻らない（手での戻しは M3）。</summary>
+public enum EncounterStatus
+{
+    Accepted,
+    InExamination,
+    ExaminationFinished,
+    AwaitingBilling,
+    Cancelled,
+}
+
+/// <summary>来院の種類（初診・再診。職員が選ぶ。算定の判断はレセコン。visit-flow.md 5.1節、PR #251 の code の推奨4）。</summary>
+public enum VisitKind
+{
+    First,
+    Return,
+}
+
+/// <summary>他のモジュール向けの受付の要約（visit-flow.md 4.2節）。患者の識別情報（氏名など）と職員の表示名は持たない。</summary>
+public sealed record EncounterSummary(
+    EncounterId EncounterId,
+    PatientId PatientId,
+    DateOnly ServiceDate,
+    DateTimeOffset AcceptedAt,
+    DepartmentId DepartmentId,
+    string DepartmentCode,
+    string DepartmentName,
+    StaffId AttendingPhysician,
+    VisitKind VisitKind,
+    EncounterStatus Status);
+
+/// <summary>受付を読む公開の口（読み取りだけ）。別の医療機関の受付は「ない」（null）。作業の単位のトランザクションの中で呼ぶ。</summary>
+public interface IEncounterDirectory
+{
+    Task<EncounterSummary?> GetAsync(EncounterId encounter, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 受付のいまの状態の行をロックした手形（visit-flow.md 4.2節）。Reception の外では作れない（構築子は internal）。
+/// 取ったときの作業の単位とトランザクションの番号を持ち、別のトランザクションで渡されたら <see cref="EncounterLockNotHeldException"/>。
+/// </summary>
+public sealed class LockedEncounter
+{
+    internal LockedEncounter(EncounterId encounterId, PatientId patientId, EncounterStatus status, object unitOfWork, long transactionNumber)
+    {
+        EncounterId = encounterId;
+        PatientId = patientId;
+        Status = status;
+        UnitOfWork = unitOfWork;
+        TransactionNumber = transactionNumber;
+    }
+
+    public EncounterId EncounterId { get; }
+
+    /// <summary>受付が属する患者（記録を作るときに本文の患者と照らす。visit-flow.md 6.1節）。</summary>
+    public PatientId PatientId { get; }
+
+    /// <summary>ロックを取ったときの状態。</summary>
+    public EncounterStatus Status { get; }
+
+    internal object UnitOfWork { get; }
+
+    internal long TransactionNumber { get; }
+}
+
+/// <summary>状態の連動の結果（visit-flow.md 4.2節）。</summary>
+public enum EncounterTransitionResult
+{
+    /// <summary>進めた。</summary>
+    Advanced,
+
+    /// <summary>既に先にいる（変えない）。</summary>
+    AlreadyAhead,
+
+    /// <summary>取り消された受付（拒む。呼ぶ側は 409 にする）。</summary>
+    Cancelled,
+}
+
+/// <summary>
+/// 受付の状態の連動の書き込み（visit-flow.md 4.2節・6.1節）。呼ぶ側と同じ作業の単位のトランザクションの中で呼ぶ。
+/// ロックの順番は「受付のいまの状態の行 → 自分のモジュールの行 → 監査の連鎖」（6.0節）。
+/// </summary>
+public interface IEncounterProgress
+{
+    /// <summary>受付のいまの状態の行をロックして、いまの状態を返す。見えなければ（存在しない・別の医療機関）null。</summary>
+    Task<LockedEncounter?> LockAsync(EncounterId encounter, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 医師の記録の確定による遷移：受付済み・診察中 → 診察終了。既に診察終了・会計待ちなら変えない。取消なら <see cref="EncounterTransitionResult.Cancelled"/>。
+    /// <paramref name="recordVersionId"/> は確定した版のID（Reception は Records の型を参照できないので素の Guid。visit-flow.md 4.2節の例外）。
+    /// </summary>
+    Task<EncounterTransitionResult> RecordFinalizedAsync(LockedEncounter encounter, Guid recordVersionId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 送信の操作による遷移：診察終了 → 会計待ち。既に会計待ちなら変えない。取消なら <see cref="EncounterTransitionResult.Cancelled"/>。
+    /// 診察終了より前（受付済み・診察中）からは進めず <see cref="EncounterTransitionNotAllowedException"/>（送信の側が確定した記録を先に確かめるので、通常は起きない）。
+    /// <paramref name="submissionId"/> は送信の操作のID（BillingLink の型を参照できないので素の Guid）。
+    /// </summary>
+    Task<EncounterTransitionResult> BillingSubmittedAsync(LockedEncounter encounter, Guid submissionId, CancellationToken cancellationToken);
+}
+
+/// <summary>前のトランザクション（または別の作業の単位）で取った <see cref="LockedEncounter"/> を使おうとした（ロックが切れている）。</summary>
+public sealed class EncounterLockNotHeldException : InvalidOperationException
+{
+    public EncounterLockNotHeldException()
+        : base("受付のロックは、取ったときのトランザクションの中でだけ使えます。")
+    {
+    }
+
+    public EncounterLockNotHeldException(string message)
+        : base(message)
+    {
+    }
+
+    public EncounterLockNotHeldException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>遷移の表（visit-flow.md 6.1節）にない遷移を求められた（例：受付済みから会計待ちへの飛び越し）。</summary>
+public sealed class EncounterTransitionNotAllowedException : InvalidOperationException
+{
+    public EncounterTransitionNotAllowedException()
+        : base("受付の状態の遷移の表にない遷移です。")
+    {
+    }
+
+    public EncounterTransitionNotAllowedException(string message)
+        : base(message)
+    {
+    }
+
+    public EncounterTransitionNotAllowedException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// 受付に記録があるか（受付を取り消せるか。visit-flow.md 4.1節）。Records が実装する（#245）。それまでは Zero.Api の仮の実装が「ない」と答える。
+/// 登録がなければ起動を止める。
+/// </summary>
+public interface IEncounterRecordPresence
+{
+    /// <summary>下書きを含め、記録が1件でもあれば true。</summary>
+    Task<bool> HasAnyRecordAsync(EncounterId encounter, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 受付一覧に出す会計連携の状態（visit-flow.md 4.1・4.2節）。BillingLink が実装する（#246）。それまでは Zero.Api の仮の実装が「未送信」と答える。
+/// 登録がなければ起動を止める。
+/// </summary>
+public interface IEncounterBillingStatusSource
+{
+    Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
+}
+
+/// <summary>連携の状態（visit-flow.md 5.3節の5つ）。</summary>
+public enum BillingLinkStatus
+{
+    NotSubmitted,
+    Sending,
+    Accepted,
+    Rejected,
+    Unknown,
+}
+
+/// <summary>拒否の理由の分類（visit-flow.md 4.2節）。</summary>
+public enum BillingRejectionCategory
+{
+    BusinessError,
+    AuthFailure,
+    OtherTerminalInUse,
+}
+
+/// <summary>
+/// 受付一覧の1行の連携の状態（visit-flow.md 4.2節）。組み合わせの決まり（拒否のときだけ分類がある、照会が要るのは不明のときだけ、
+/// 前回届かなかった印は未送信のときだけ）は、生成をこの型の静的メソッドだけにして守る。
+/// </summary>
+public sealed record BillingLinkStatusView
+{
+    private BillingLinkStatusView(BillingLinkStatus status, bool previousAttemptNotDelivered, BillingRejectionCategory? rejectionCategory)
+    {
+        Status = status;
+        PreviousAttemptNotDelivered = previousAttemptNotDelivered;
+        RejectionCategory = rejectionCategory;
+    }
+
+    public BillingLinkStatus Status { get; }
+
+    public bool PreviousAttemptNotDelivered { get; }
+
+    public BillingRejectionCategory? RejectionCategory { get; }
+
+    /// <summary>照会が要る（不明と同じ値。画面が送り直しを出さないための印）。</summary>
+    public bool NeedsInquiry => Status == BillingLinkStatus.Unknown;
+
+    public static BillingLinkStatusView NotSubmitted(bool previousAttemptNotDelivered) => new(BillingLinkStatus.NotSubmitted, previousAttemptNotDelivered, null);
+
+    public static BillingLinkStatusView Sending() => new(BillingLinkStatus.Sending, false, null);
+
+    public static BillingLinkStatusView Accepted() => new(BillingLinkStatus.Accepted, false, null);
+
+    public static BillingLinkStatusView Rejected(BillingRejectionCategory category) => new(BillingLinkStatus.Rejected, false, category);
+
+    public static BillingLinkStatusView Unknown() => new(BillingLinkStatus.Unknown, false, null);
+}

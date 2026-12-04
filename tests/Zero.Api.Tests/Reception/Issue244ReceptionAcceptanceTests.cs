@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.TenantIsolation;
 
 namespace Zero.Api.Tests.Reception;
 
@@ -9,13 +10,12 @@ namespace Zero.Api.Tests.Reception;
 /// 受付の作成・取消・一覧・診察の開始（#244、リスクA）の受入試験。実装より先に、実装者とは別に qa が書いた
 /// （docs/specs/visit-flow.md 5.1・6.1・6.4・7.1・8・9.1・11.1。要求は REQ-103 の2〜7、REQ-105 の1・2・7、REQ-301 の1・2、REQ-703）。
 /// 名前の REQ103_2 などは要求の受入条件の番号。ISO は医療機関の分離（REQ-703）、HZ は docs/requirements/hazards.md の事象。
-/// 実装前なので Status=Pending（CI の対象から外すかは PM が決める）。実装の PR で Pending を外す。
+/// 実装の PR（#244）で Status=Pending を外した。
 /// 入れないもの（#244 の受入条件）：予約、保険、手での状態の戻し、絞り込み、自動の反映。これらの試験は置かない。
 /// この PR にない試験：記録がある受付の取消 409 のうち、記録の作り方（#245 の API）に依存するものは Blocked=#245 の印を付けて置いた。
 /// 診療科の符号の形・同じ日の受付の「診療日」の日跨ぎ（Asia/Tokyo 0時）は、時計を DB の now() に頼るので、ここでは確かめない（設計メモの 11.2 の動作確認で見る）。
 /// 架空のデータだけ（「架空　太郎」など）。乱数は使わない。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 {
     // ---------- REQ-103 の2・3・6：予約なしで受付を作る ----------
@@ -867,11 +867,67 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
         AssertLogsDoNotContain("秘匿理由", "架空　太郎", "カクウ", "架空県", "000-0000-");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-702")]
+    [Trait("Hazard", "HZ-109")]
+    public async Task AUDIT_failure_paths_do_not_copy_the_reason_text_into_the_response_body_or_the_logs()
+    {
+        // 失敗の経路（400・409）でも、理由の文字列を本文・ログに写さない（visit-flow.md 7・9.3節。#257 のセキュリティの推奨）
+        var s = await SetUpReceptionAsync();
+        var p1 = await RegisterOkAsync(s.Clerk, Person(1));
+        var p2 = await RegisterOkAsync(s.Clerk, Person(2));
+        var id = await CreateOkAsync(s.Clerk, CreateBody(p1.Id, s));
+        const string marker = "秘匿理由の目印";
+        var tooLong = marker + new string('あ', 200);
+
+        var responses = new List<HttpResponseMessage>
+        {
+            await CreateAsync(s.Clerk, CreateBody(p1.Id, s, sameDayReason: tooLong)), // 400（長すぎる）
+            await CancelAsync(s.Clerk, id, p1.Id, tooLong), // 400（長すぎる）
+            await CancelAsync(s.Clerk, id, p2.Id, marker), // 409（別の患者）
+        };
+        Assert.Equal(HttpStatusCode.OK, (await CancelAsync(s.Clerk, id, p1.Id, "架空の理由：最初の取消")).StatusCode);
+        responses.Add(await CancelAsync(s.Clerk, id, p1.Id, marker)); // 409（別の理由での二度目）
+
+        Assert.Equal([HttpStatusCode.BadRequest, HttpStatusCode.BadRequest, HttpStatusCode.Conflict, HttpStatusCode.Conflict], responses.Select(r => r.StatusCode));
+        foreach (var response in responses)
+            Assert.DoesNotContain(marker, await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.False(await AuditRowsContainAsync(s.Tenant, marker));
+        AssertLogsDoNotContain(marker);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-103-2")]
+    [Trait("Hazard", "HZ-109")]
+    public async Task stopped_midway_when_the_audit_cannot_be_written_no_encounter_or_transition_is_left()
+    {
+        // 完了の定義の「途中で止まった」：監査を書けないときは、業務の書き込みも残らない（ADR-0012、visit-flow.md 9.1節の最後の行）
+        var s = await SetUpReceptionAsync();
+        var patient = await RegisterOkAsync(s.Clerk, Person(1));
+        var id = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s, s.Internal));
+        var transitions = await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_status_change WHERE encounter_id = @i", ("i", Guid.Parse(id)));
+        await using (var admin = new Npgsql.NpgsqlConnection(Root.Database.AdminConnectionString))
+        {
+            await admin.OpenAsync(Ct);
+            await using var revoke = new Npgsql.NpgsqlCommand("REVOKE INSERT ON audit.audit_entry FROM zero_app", admin);
+            await revoke.ExecuteNonQueryAsync(Ct);
+        }
+
+        var create = await CreateAsync(s.Clerk, CreateBody(patient.Id, s, s.Diabetes));
+        var start = await StartAsync(s.Physician, id, patient.Id);
+        var cancel = await CancelAsync(s.Clerk, id, patient.Id, "架空の理由");
+
+        Assert.All(new[] { create, start, cancel }, r => Assert.True((int)r.StatusCode >= 500, $"{(int)r.StatusCode}"));
+        Assert.Equal(1, await CountEncountersAsync(s.Tenant));
+        Assert.Equal(transitions, await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_status_change WHERE encounter_id = @i", ("i", Guid.Parse(id))));
+        Assert.Equal("accepted", await ScalarAdminAsync("SELECT status FROM reception.encounter_state WHERE encounter_id = @i", ("i", Guid.Parse(id))));
+    }
+
     // ---------- 医療機関の分離（REQ-703） ----------
 
     [Fact]
     [Trait("Req", "REQ-703")]
-    [Trait("Hazard", "ISO")]
+    [Trait("Hazard", "HZ-011")]
     public async Task ISO_another_clinics_user_cannot_read_or_write_an_encounter_and_the_answer_equals_that_of_a_nonexistent_id()
     {
         var a = await SetUpReceptionAsync("kakuu-01", "架空第一クリニック");
@@ -891,9 +947,17 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
         Assert.Equal((await unknown.Content.ReadAsStringAsync(Ct)).Replace(missing, "X", StringComparison.Ordinal),
             (await foreign.Content.ReadAsStringAsync(Ct)).Replace(idA, "X", StringComparison.Ordinal));
 
-        // 書き：開始・取消
-        Assert.Equal(HttpStatusCode.NotFound, (await StartAsync(b.Physician, idA, patientA.Id)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await CancelAsync(b.Clerk, idA, patientA.Id, "架空の理由")).StatusCode);
+        // 書き：開始・取消。存在しない受付IDと本文まで同じ（#257 のレビューの推奨。REQ-703 の2）
+        var foreignStart = await StartAsync(b.Physician, idA, patientA.Id);
+        var unknownStart = await StartAsync(b.Physician, missing, patientA.Id);
+        Assert.Equal(HttpStatusCode.NotFound, foreignStart.StatusCode);
+        Assert.Equal(unknownStart.StatusCode, foreignStart.StatusCode);
+        Assert.True(ApiIsolationAssertions.BodiesEqualIgnoringTraceId(await unknownStart.Content.ReadAsStringAsync(Ct), await foreignStart.Content.ReadAsStringAsync(Ct)));
+        var foreignCancel = await CancelAsync(b.Clerk, idA, patientA.Id, "架空の理由");
+        var unknownCancel = await CancelAsync(b.Clerk, missing, patientA.Id, "架空の理由");
+        Assert.Equal(HttpStatusCode.NotFound, foreignCancel.StatusCode);
+        Assert.Equal(unknownCancel.StatusCode, foreignCancel.StatusCode);
+        Assert.True(ApiIsolationAssertions.BodiesEqualIgnoringTraceId(await unknownCancel.Content.ReadAsStringAsync(Ct), await foreignCancel.Content.ReadAsStringAsync(Ct)));
         Assert.Equal("accepted", (await GetEncounterAsync(a.Clerk, idA))["status"]!.GetValue<string>());
 
         // 書き：Bの利用者がAの患者・Aの診療科・Aの医師で受付を作ろうとしても、作られない
@@ -903,6 +967,15 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
         Assert.False(withForeignDepartment.IsSuccessStatusCode);
         var withForeignPhysician = await CreateAsync(b.Clerk, CreateBody(patientB.Id, b, physician: a.PhysicianStaff.StaffId));
         Assert.False(withForeignPhysician.IsSuccessStatusCode);
+        // 別の医療機関の診療科・医師の応答は、存在しない診療科・医師の応答と状態・本文まで同じ（実在の手がかりを与えない。#257 のセキュリティの推奨）
+        var withUnknownDepartment = await CreateAsync(b.Clerk, CreateBody(patientB.Id, b, department: Guid.NewGuid()));
+        var withUnknownPhysician = await CreateAsync(b.Clerk, CreateBody(patientB.Id, b, physician: Guid.NewGuid()));
+        Assert.Equal(withUnknownDepartment.StatusCode, withForeignDepartment.StatusCode);
+        Assert.True(ApiIsolationAssertions.BodiesEqualIgnoringTraceId(
+            await withUnknownDepartment.Content.ReadAsStringAsync(Ct), await withForeignDepartment.Content.ReadAsStringAsync(Ct)));
+        Assert.Equal(withUnknownPhysician.StatusCode, withForeignPhysician.StatusCode);
+        Assert.True(ApiIsolationAssertions.BodiesEqualIgnoringTraceId(
+            await withUnknownPhysician.Content.ReadAsStringAsync(Ct), await withForeignPhysician.Content.ReadAsStringAsync(Ct)));
         Assert.Equal(countA, await CountEncountersAsync(a.Tenant));
         Assert.Equal(0, await CountEncountersAsync(b.Tenant));
 
@@ -918,7 +991,7 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-703")]
-    [Trait("Hazard", "ISO")]
+    [Trait("Hazard", "HZ-011")]
     public async Task ISO_two_clinics_with_the_same_patient_number_and_same_day_do_not_see_each_others_same_day_conflict()
     {
         var a = await SetUpReceptionAsync("kakuu-01", "架空第一クリニック");

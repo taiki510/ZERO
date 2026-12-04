@@ -7,12 +7,11 @@ namespace Zero.Api.Tests.Reception;
 
 /// <summary>
 /// 受付の表（reception スキーマ。docs/specs/visit-flow.md 5節の共通の決まり・5.1、11.1 の #244 の最後の項目）の、DB での守りと、
-/// 受付の公開の口の形（4.2）の受入試験（#244、リスクA）。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 受付の公開の口の形（4.2）の受入試験（#244、リスクA）。実装より先に qa が書いた。実装の PR（#244）で Status=Pending を外した。
 /// 実行用の接続（zero_app_login。表の所有者ではない）と所有者の接続を、医療機関を設定したトランザクションで使う。
 /// 設計メモが決めていなくて推測した点：5.1 の表のうち、守る列のトリガーの対象は encounter_state だけ（5節の表）。
 /// patient_day・department のトリガーは「入れるか決める」（#253）なので、ここでは試験しない（決まったら足す）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
 {
     private static async Task<T> InTransactionAsync<T>(string connectionString, Guid? tenant, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> body)
@@ -83,7 +82,8 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
         {
             var e = Guid.Parse(id);
             Assert.Equal(expected, await ScalarAdminAsync("SELECT status FROM reception.encounter_state WHERE encounter_id = @i", ("i", e)));
-            Assert.Equal(count, await ScalarAdminAsync("SELECT last_sequence FROM reception.encounter_state WHERE encounter_id = @i", ("i", e)));
+            // last_sequence は設計メモ 5.1 のとおり integer（遷移の行の sequence と複合の外部キーで組むため同じ型）。値で比べる
+            Assert.Equal(count, Convert.ToInt64(await ScalarAdminAsync("SELECT last_sequence FROM reception.encounter_state WHERE encounter_id = @i", ("i", e)), System.Globalization.CultureInfo.InvariantCulture));
             Assert.Equal(expected, await ScalarAdminAsync(
                 "SELECT to_status FROM reception.encounter_status_change WHERE encounter_id = @i ORDER BY sequence DESC LIMIT 1", ("i", e)));
             Assert.Equal(count, await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_status_change WHERE encounter_id = @i", ("i", e)));
@@ -154,6 +154,9 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
         Assert.NotEqual("23503", ex.SqlState);
         Assert.NotEqual("42501", ex.SqlState); // 主キー・外部キー・行単位のセキュリティが先に止めたのではない
         Assert.Contains("PL/pgSQL function reception.", ex.Where ?? string.Empty, StringComparison.Ordinal); // reception スキーマのトリガーの関数が投げた
+        // 実装で決めた符号と関数（#257 のレビューの推奨：SQLSTATE か文言で照らす）。別の reception のトリガー（DELETE を拒むものなど）が先に止めても通さない
+        Assert.Equal("ZR001", ex.SqlState);
+        Assert.Contains("reception.encounter_state_keep_identity()", ex.Where ?? string.Empty, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -181,7 +184,9 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
         // 制約では止まらない形（b の状態の行を消し、b にも番号1・accepted の遷移があるので外部キーは通る）でも、所有者の接続でもトリガーだけが止める
         var ownerAttempt = await Assert.ThrowsAsync<PostgresException>(() => AsOwnerAsync(s.Tenant.Id, async (c, tx) =>
         {
-            await ExecAsync(c, tx, "DELETE FROM reception.encounter_state WHERE tenant_id = @t AND encounter_id = @b", ("t", s.Tenant.Id), ("b", b));
+            // DELETE は例外の外で1行を消したことを確かめる（DELETE の時点の例外で「トリガーが止めた」と取り違えない。#257 の臨床安全・セキュリティの推奨1）
+            var deleted = await ExecAsync(c, tx, "DELETE FROM reception.encounter_state WHERE tenant_id = @t AND encounter_id = @b", ("t", s.Tenant.Id), ("b", b));
+            if (deleted != 1) throw new InvalidOperationException($"相手の状態の行を消せなかった：{deleted}");
             return await ExecAsync(c, tx, "UPDATE reception.encounter_state SET encounter_id = @b WHERE tenant_id = @t AND encounter_id = @a", ("a", a), ("b", b), ("t", s.Tenant.Id));
         }));
         AssertRaisedByGuardTrigger(ownerAttempt);
@@ -237,6 +242,10 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
     [InlineData("DELETE FROM reception.patient_day")]
     [InlineData("DELETE FROM reception.department")]
     [InlineData("TRUNCATE reception.encounter")]
+    [InlineData("TRUNCATE reception.encounter_status_change")]
+    [InlineData("TRUNCATE reception.encounter_state")]
+    [InlineData("TRUNCATE reception.patient_day")]
+    [InlineData("TRUNCATE reception.department")]
     public async Task app_connection_cannot_update_or_delete_the_append_only_tables_and_cannot_delete_the_others(string sql)
     {
         var (s, _, _) = await OneEncounterAsync();
@@ -265,7 +274,7 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-703")]
-    [Trait("Hazard", "ISO")]
+    [Trait("Hazard", "HZ-011")]
     public async Task row_level_security_hides_reception_rows_without_a_tenant_and_from_another_tenant_and_refuses_foreign_writes()
     {
         var a = await SetUpReceptionAsync("kakuu-01", "架空第一クリニック");
@@ -291,7 +300,7 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-703")]
-    [Trait("Hazard", "ISO")]
+    [Trait("Hazard", "HZ-011")]
     public async Task an_encounter_cannot_point_at_a_department_of_another_tenant()
     {
         var a = await SetUpReceptionAsync("kakuu-01", "架空第一クリニック");
@@ -384,6 +393,13 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
                         && !allowedGuidNames.Contains(parameter.Name ?? string.Empty)
                         && (parameter.Name ?? string.Empty).Contains("Id", StringComparison.OrdinalIgnoreCase))
                         offenders.Add($"{type.Name}.{method.Name}({parameter.Name})");
+        // 公開の型の公開のプロパティ（戻り値の形）も、識別子を素の Guid・string で持たない（#257 のコードレビューの推奨7）。
+        // 識別子の型そのものの中身（EncounterId.Value など、名前が Value のもの）は対象にしない。
+        foreach (var type in assembly.GetExportedTypes())
+            foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                if ((property.PropertyType == typeof(Guid) || property.PropertyType == typeof(string) || property.PropertyType == typeof(Guid?))
+                    && property.Name.EndsWith("Id", StringComparison.Ordinal))
+                    offenders.Add($"{type.Name}.{property.Name}");
         Assert.Empty(offenders);
 
         // 来院の種類は列挙（算定に関わる。#251 の code の推奨4）

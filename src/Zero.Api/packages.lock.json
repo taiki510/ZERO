@@ -71,6 +71,18 @@
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )"
         }
       },
+      "zero.modules.reception": {
+        "type": "Project",
+        "dependencies": {
+          "EFCore.NamingConventions": "[10.0.1, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "Zero.Kernel": "[1.0.0, )",
+          "Zero.Modules.Access": "[1.0.0, )",
+          "Zero.Modules.Audit": "[1.0.0, )",
+          "Zero.Modules.Patients": "[1.0.0, )"
+        }
+      },
       "zero.modules.tenancy": {
         "type": "Project",
         "dependencies": {

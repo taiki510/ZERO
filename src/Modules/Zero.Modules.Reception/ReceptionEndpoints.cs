@@ -1,0 +1,504 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Zero.Kernel.Data;
+using Zero.Kernel.Http;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Access;
+using Zero.Modules.Audit;
+using Zero.Modules.Patients;
+
+namespace Zero.Modules.Reception;
+
+/// <summary>
+/// 受付の API（docs/specs/visit-flow.md 7.1節）。判定の順は、認証 → 操作の権限（403）→ 対象の取得（404。別の医療機関の ID は存在しない ID と
+/// 1バイトも違わない応答）→ 入力の検査（400）→ 業務の判断（409）。失敗の本文・ログに要求の値（理由など）を写さない。
+/// 書き込みの本文は操作の対象の患者 patientId を持ち、受付が属する患者と食い違えば 409 record-context-mismatch（本文に実際の患者を入れない）。
+/// 手での状態の戻し・状態の直接の指定の口は作らない（M3）。
+/// </summary>
+internal static class ReceptionEndpoints
+{
+    private const int ReasonMaxLength = 200;
+
+    public static void Map(IEndpointRouteBuilder api)
+    {
+        api.MapGet("/reception/options", OptionsAsync).RequireOperation(Operation.AppointmentManage);
+        api.MapPost("/encounters", CreateAsync).RequireOperation(Operation.AppointmentManage);
+        api.MapGet("/encounters", ListAsync).RequireOperation(Operation.AppointmentManageView);
+        api.MapGet("/encounters/{encounterId}", GetAsync).RequireOperation(Operation.AppointmentManageView);
+        api.MapPost("/encounters/{encounterId}/start-examination", StartExaminationAsync).RequireOperation(Operation.PhysicianRecordWrite);
+        api.MapPost("/encounters/{encounterId}/cancel", CancelAsync).RequireOperation(Operation.AppointmentManage);
+    }
+
+    // ---- 共通 ----
+
+    private static IResult Problem(int status, string type, string title, Dictionary<string, object?>? extra = null)
+    {
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["type"] = "urn:zero:problem:" + type,
+            ["title"] = title,
+            ["status"] = status,
+        };
+        foreach (var (key, value) in extra ?? [])
+        {
+            body[key] = value;
+        }
+
+        return Results.Json(body, contentType: "application/problem+json", statusCode: status);
+    }
+
+    private static IResult Invalid(string field, string message) => Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
+
+    /// <summary>本文の患者が受付の患者と食い違う（古い画面・別のタブ）。本文に受付の実際の患者（ID・氏名）を入れない（7節）。</summary>
+    private static IResult ContextMismatch() =>
+        Problem(StatusCodes.Status409Conflict, "record-context-mismatch", "開いている患者と受付の患者が違います。患者を開き直してください");
+
+    private static bool IsUniqueViolation(DbUpdateException ex) => ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
+
+    private static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// 理由の文を整える（前後の空白を除く）。無い・空白だけ・200文字を超える・NUL を含むものは誤り（null）。誤りの文に入力の値を含めない。
+    /// </summary>
+    private static string? NormalizeReason(string? text, string field, Dictionary<string, string[]> errors)
+    {
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            errors[field] = ["理由を入れてください"];
+            return null;
+        }
+
+        if (trimmed.Length > ReasonMaxLength || trimmed.Contains('\0', StringComparison.Ordinal))
+        {
+            errors[field] = [$"理由は{ReasonMaxLength}文字以内で入れてください"];
+            return null;
+        }
+
+        return trimmed;
+    }
+
+    private static PatientId? ReadPatientId(RequestBody input)
+    {
+        var text = input.String("patientId", "患者の指定が正しくありません");
+        if (PatientId.TryParse(text, out var patient))
+        {
+            return patient;
+        }
+
+        input.Errors["patientId"] = ["患者の指定が正しくありません"];
+        return null;
+    }
+
+    private static async Task<Func<StaffId, object>> StaffRefsAsync(IStaffDirectory staff, IEnumerable<StaffId> ids, CancellationToken ct)
+    {
+        var names = await staff.GetDisplayNamesAsync(ids.Distinct().ToList(), ct);
+        return id => new { staffId = id.Value, displayName = names.TryGetValue(id, out var name) ? name : null };
+    }
+
+    // ---- 選択肢 ----
+
+    private static async Task<IResult> OptionsAsync(EncounterStore store, IStaffDirectory staff, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        await unitOfWork.BeginAsync(ct);
+        var departments = await store.Db.Departments.AsNoTracking().Where(d => d.Active)
+            .OrderBy(d => d.DisplayOrder).ThenBy(d => d.Code)
+            .Select(d => new { id = d.Id, code = d.Code, name = d.Name }).ToListAsync(ct);
+        var physicians = await staff.ListActivePhysiciansAsync(ct);
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new { departments, physicians = physicians.Select(p => new { staffId = p.StaffId.Value, displayName = p.DisplayName }).ToList() });
+    }
+
+    // ---- 受付を作る ----
+
+    private static async Task<IResult> CreateAsync(
+        JsonElement body, HttpContext context, EncounterStore store, IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork,
+        CancellationToken ct)
+    {
+        var input = RequestBody.Read(body, "requestId", "patientId", "departmentId", "attendingPhysician", "visitKind", "sameDayReason", "identityLinkAcknowledged");
+        var patient = ReadPatientId(input);
+
+        // 対象（患者）の取得を、入力の検査より先に行う（7節の判定の順）。別の医療機関の患者は存在しない患者と同じ 404。
+        await unitOfWork.BeginAsync(ct);
+        if (patient is { } p && !await patients.ExistsAsync(p, ct))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        if (!Guid.TryParse(input.String("requestId", "受付の識別子が正しくありません"), out var requestId) || requestId == Guid.Empty)
+        {
+            input.Errors["requestId"] = ["受付の識別子が正しくありません"];
+        }
+
+        // 診療科・担当医：存在しない・別の医療機関・使えない（無効の診療科、医師でない職員）を同じ文にする（存在の手がかりを与えない。REQ-703 の2）。
+        DepartmentId? department = null;
+        if (DepartmentId.TryParse(input.String("departmentId", "診療科が見つからないか、使えません"), out var departmentId)
+            && await store.Db.Departments.AsNoTracking().AnyAsync(d => d.Id == departmentId && d.Active, ct))
+        {
+            department = departmentId;
+        }
+        else
+        {
+            input.Errors["departmentId"] = ["診療科が見つからないか、使えません"];
+        }
+
+        StaffId? physician = null;
+        if (StaffId.TryParse(input.String("attendingPhysician", "担当医が見つからないか、医師ではありません"), out var physicianId)
+            && await staff.IsActivePhysicianAsync(physicianId, ct))
+        {
+            physician = physicianId;
+        }
+        else
+        {
+            input.Errors["attendingPhysician"] = ["担当医が見つからないか、医師ではありません"];
+        }
+
+        if (!VisitKinds.TryParse(input.String("visitKind", "来院の種類を選んでください"), out var visitKind))
+        {
+            input.Errors["visitKind"] = ["来院の種類を選んでください"];
+        }
+
+        string? sameDayReason = null;
+        if (input.Has("sameDayReason"))
+        {
+            sameDayReason = NormalizeReason(input.String("sameDayReason", "理由は文字で入れてください"), "sameDayReason", input.Errors);
+        }
+
+        var acknowledged = input.Bool("identityLinkAcknowledged", "同一人物の疑いの確かめの形が正しくありません");
+        if (input.ErrorResult() is { } invalid || patient is null || department is null || physician is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return input.ErrorResult()!;
+        }
+
+        var request = new CreateRequest(requestId, patient.Value, department.Value, physician.Value, visitKind, sameDayReason, acknowledged);
+        return await CreateLockedAsync(request, context, store, patients, unitOfWork, retried: false, ct);
+    }
+
+    private sealed record CreateRequest(
+        Guid RequestId, PatientId Patient, DepartmentId Department, StaffId Physician, VisitKind VisitKind, string? SameDayReason, bool Acknowledged);
+
+    private static async Task<IResult> CreateLockedAsync(
+        CreateRequest request, HttpContext context, EncounterStore store, IPatientDirectory patients, IUnitOfWork unitOfWork, bool retried, CancellationToken ct)
+    {
+        var staff = store.CurrentStaff;
+        var (_, today) = await store.ClockAsync(ct);
+
+        // 同じ患者・同じ日の受付の作成を1件ずつにする。冪等キーの確かめは、このロックの後に行う（6.0節）。
+        await store.LockPatientDayAsync(request.Patient, today, ct);
+        if (await store.ByRequestIdAsync(staff, request.RequestId, ct) is { } existing)
+        {
+            return await SameRequestAsync(store, unitOfWork, existing, request, ct);
+        }
+
+        // 同一人物の疑いの印（REQ-103 の7）：印があれば、示されたうえで「この患者で受け付ける」と選んだときだけ作る。
+        var banner = await patients.GetBannerAsync(request.Patient, ct) ?? throw new InvalidOperationException("ロックの下で患者が見えなくなりました。");
+        var linked = banner.ActiveIdentityLinks;
+        if (linked.Count > 0 && !request.Acknowledged)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "identity-link-acknowledgement-required", "同一人物の疑いの印がある患者です。どちらの患者で受け付けるか選んでください", new()
+            {
+                ["linkedPatients"] = linked.Select(l => new { patientId = l.PatientId.Value, patientNumber = l.PatientNumber.ToString() }).ToList(),
+            });
+        }
+
+        // 同じ日・同じ診療科の取り消されていない受付（REQ-103 の4）：理由がなければ知らせて止める。
+        if (request.SameDayReason is null && await store.SameDayEncounterAsync(request.Patient, today, request.Department, ct) is { } sameDay)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "same-day-encounter-exists", "同じ日・同じ診療科の受付があります。続けるときは理由を入れてください", new()
+            {
+                ["existingEncounter"] = new { encounterId = sameDay.Id.Value, acceptedAt = sameDay.AcceptedAt },
+            });
+        }
+
+        var encounter = new EncounterRow
+        {
+            Id = EncounterId.New(),
+            PatientId = request.Patient,
+            ServiceDate = today,
+            AcceptedBy = staff,
+            DepartmentId = request.Department,
+            AttendingPhysician = request.Physician,
+            VisitKind = VisitKinds.Code(request.VisitKind),
+            SameDayReason = request.SameDayReason,
+            IdentityLinkAcknowledged = linked.Count > 0 && request.Acknowledged, // 印がなければ false（5.1節）
+            CreateRequestId = request.RequestId,
+        };
+        try
+        {
+            await store.InsertAsync(encounter, ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex) && !retried)
+        {
+            // 同じ requestId を別の患者で同時に送った（ロックの行が別々）。やり直して同じ鍵の結果を読み直す（6.0節）。
+            await unitOfWork.RollbackAsync(ct);
+            await unitOfWork.BeginAsync(ct);
+            return await CreateLockedAsync(request, context, store, patients, unitOfWork, retried: true, ct);
+        }
+
+        await unitOfWork.CommitAsync(ct);
+        context.Response.Headers.Location = $"/api/encounters/{encounter.Id}";
+        return Results.Json(new { encounterId = encounter.Id.Value, status = EncounterStatusCodes.Accepted }, statusCode: StatusCodes.Status201Created);
+    }
+
+    /// <summary>同じ requestId の受付がある。中身が同じなら 200（新しく作らない・監査を足さない）、違えば 409 request-id-reused（1回目の結果を返さない）。</summary>
+    private static async Task<IResult> SameRequestAsync(EncounterStore store, IUnitOfWork unitOfWork, EncounterRow existing, CreateRequest request, CancellationToken ct)
+    {
+        var same = existing.PatientId == request.Patient
+            && existing.DepartmentId == request.Department
+            && existing.AttendingPhysician == request.Physician
+            && existing.VisitKind == VisitKinds.Code(request.VisitKind)
+            && string.Equals(existing.SameDayReason, request.SameDayReason, StringComparison.Ordinal);
+        if (!same)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "request-id-reused", "この受付は既に別の内容で受け付けています");
+        }
+
+        var status = await store.Db.States.AsNoTracking().Where(s => s.EncounterId == existing.Id).Select(s => s.Status).SingleAsync(ct);
+        await unitOfWork.RollbackAsync(ct); // 書いたのはロックの行の回数だけ。残さない
+        return Results.Ok(new { encounterId = existing.Id.Value, status });
+    }
+
+    // ---- 受付一覧 ----
+
+    private static async Task<IResult> ListAsync(
+        string? serviceDate, EncounterStore store, IPatientDirectory patients, IStaffDirectory staff, IEncounterBillingStatusSource billing,
+        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+    {
+        var (now, today) = await store.ClockAsync(ct);
+
+        // M2.5 は今日の受付だけ（過去の日の一覧を順に引き出せないようにする。visit-flow.md 7.1・8節）。
+        if (serviceDate is not null
+            && (!DateOnly.TryParseExact(serviceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var asked) || asked != today))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Invalid("serviceDate", "今日の受付だけを見られます");
+        }
+
+        var rows = await (from e in store.Db.Encounters.AsNoTracking()
+                          join s in store.Db.States.AsNoTracking() on e.Id equals s.EncounterId
+                          join d in store.Db.Departments.AsNoTracking() on e.DepartmentId equals d.Id
+                          where e.ServiceDate == today
+                          orderby e.AcceptedAt, e.Id
+                          select new { e, s.Status, DepartmentCode = d.Code, DepartmentName = d.Name }).ToListAsync(ct);
+
+        // 識別情報は患者ごとの今の版から、患者IDを鍵にして組み合わせる（受付の行に氏名を写していない。並び順で組み合わせない。HZ-010・HZ-108）。
+        var banners = await patients.GetBannersAsync(rows.Select(r => r.e.PatientId).Distinct().ToList(), ct);
+        var physicians = await StaffRefsAsync(staff, rows.Select(r => r.e.AttendingPhysician), ct);
+        var statuses = await billing.GetStatusesAsync(rows.Select(r => r.e.Id).ToList(), ct);
+
+        var items = rows.Select(r =>
+        {
+            var banner = banners.TryGetValue(r.e.PatientId, out var b)
+                ? b
+                : throw new InvalidOperationException("受付の患者の識別情報を読めませんでした。");
+            var link = statuses.TryGetValue(r.e.Id, out var v) ? v : BillingLinkStatusView.NotSubmitted(false);
+            return new
+            {
+                encounterId = r.e.Id.Value,
+                status = r.Status,
+                patientId = banner.PatientId.Value,
+                patientNumber = banner.PatientNumber.ToString(),
+                name = banner.Name,
+                nameKana = banner.NameKana,
+                birthDate = Iso(banner.BirthDate),
+                age = banner.Age,
+                sex = SexCode(banner.Sex),
+                hasSameKana = banner.HasSameKana,
+                hasActiveIdentityLink = banner.ActiveIdentityLinks.Count > 0,
+                acceptedAt = r.e.AcceptedAt,
+                department = new { id = r.e.DepartmentId.Value, code = r.DepartmentCode, name = r.DepartmentName },
+                attendingPhysician = physicians(r.e.AttendingPhysician),
+                visitKind = r.e.VisitKind,
+                billing = BillingJson(link),
+            };
+        }).ToList();
+
+        recorder.Record(new AuditEvent(AuditAction.ReceptionListViewed, AuditOutcome.Succeeded));
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new { serviceDate = Iso(today), serverNow = now, items });
+    }
+
+    private static string SexCode(Sex sex) => sex switch
+    {
+        Sex.Male => "male",
+        Sex.Female => "female",
+        Sex.Other => "other",
+        Sex.Unknown => "unknown",
+        _ => throw new ArgumentOutOfRangeException(nameof(sex), sex, null),
+    };
+
+    private static object BillingJson(BillingLinkStatusView view) => new
+    {
+        status = view.Status switch
+        {
+            BillingLinkStatus.NotSubmitted => "not_submitted",
+            BillingLinkStatus.Sending => "sending",
+            BillingLinkStatus.Accepted => "accepted",
+            BillingLinkStatus.Rejected => "rejected",
+            BillingLinkStatus.Unknown => "unknown",
+            _ => throw new ArgumentOutOfRangeException(nameof(view)),
+        },
+        previousAttemptNotDelivered = view.PreviousAttemptNotDelivered,
+        rejectionCategory = view.RejectionCategory switch
+        {
+            null => null,
+            BillingRejectionCategory.BusinessError => "business_error",
+            BillingRejectionCategory.AuthFailure => "auth_failure",
+            BillingRejectionCategory.OtherTerminalInUse => "other_terminal_in_use",
+            _ => throw new ArgumentOutOfRangeException(nameof(view)),
+        },
+        needsInquiry = view.NeedsInquiry,
+    };
+
+    // ---- 受付1件 ----
+
+    private static async Task<IResult> GetAsync(EncounterId encounterId, EncounterStore store, IStaffDirectory staff, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        var summary = await store.GetAsync(encounterId, ct);
+        if (summary is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        var physicians = await StaffRefsAsync(staff, [summary.AttendingPhysician], ct);
+        await unitOfWork.CommitAsync(ct);
+
+        // 患者の識別情報は返さない（画面は GET /api/patients/{patientId} で開き、閲覧の記録はそこで残る。7.1節）。
+        return Results.Ok(new
+        {
+            encounterId = summary.EncounterId.Value,
+            patientId = summary.PatientId.Value,
+            serviceDate = Iso(summary.ServiceDate),
+            acceptedAt = summary.AcceptedAt,
+            department = new { id = summary.DepartmentId.Value, code = summary.DepartmentCode, name = summary.DepartmentName },
+            attendingPhysician = physicians(summary.AttendingPhysician),
+            visitKind = VisitKinds.Code(summary.VisitKind),
+            status = EncounterStatusCodes.Code(summary.Status),
+        });
+    }
+
+    // ---- 診察を始める（REQ-301 の2） ----
+
+    private static async Task<IResult> StartExaminationAsync(
+        EncounterId encounterId, JsonElement body, EncounterStore store, IStaffDirectory staff, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        var locked = await store.LockRowsAsync(encounterId, ct);
+        if (locked is not { } rows)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        var input = RequestBody.Read(body, "patientId");
+        var patient = ReadPatientId(input);
+        if (input.ErrorResult() is { } invalid || patient is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return input.ErrorResult()!;
+        }
+
+        if (rows.Encounter.PatientId != patient.Value)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return ContextMismatch();
+        }
+
+        var status = EncounterStatusCodes.Parse(rows.State.Status);
+        if (status == EncounterStatus.Cancelled)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "encounter-cancelled", "取り消された受付です");
+        }
+
+        var startedNow = false;
+        if (status == EncounterStatus.Accepted)
+        {
+            await store.TransitionAsync(rows.Encounter.Id, rows.Encounter.PatientId, rows.State, EncounterStatus.InExamination, Causes.ExaminationStarted, null, null, ct);
+            status = EncounterStatus.InExamination;
+            startedNow = true;
+        }
+
+        // 診察を始めた医師と時刻（受付済みから確定で直に診察終了に進んだ受付では、その遷移がないので null。7.1節）。
+        var started = await store.Db.StatusChanges.AsNoTracking()
+            .Where(c => c.EncounterId == rows.Encounter.Id && c.Cause == Causes.ExaminationStarted)
+            .Select(c => new { c.ChangedBy, c.ChangedAt }).SingleOrDefaultAsync(ct);
+        var refs = started is null ? null : await StaffRefsAsync(staff, [started.ChangedBy], ct);
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new
+        {
+            encounterId = rows.Encounter.Id.Value,
+            status = EncounterStatusCodes.Code(status),
+            startedNow,
+            startedBy = started is null ? null : refs!(started.ChangedBy),
+            startedAt = started?.ChangedAt,
+        });
+    }
+
+    // ---- 受付の取消（REQ-103 の5、6.4節） ----
+
+    private static async Task<IResult> CancelAsync(
+        EncounterId encounterId, JsonElement body, EncounterStore store, IEncounterRecordPresence records, IUnitOfWork unitOfWork, IAuditRecorder recorder,
+        CancellationToken ct)
+    {
+        // 受付の行をロックしてから記録の有無を確かめる（記録の作成も同じ行をロックするので、取消と記録の作成が同時に来ても1件ずつ。6.4節）。
+        var locked = await store.LockRowsAsync(encounterId, ct);
+        if (locked is not { } rows)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        var input = RequestBody.Read(body, "patientId", "reason");
+        var patient = ReadPatientId(input);
+        var reason = NormalizeReason(input.String("reason", "理由は文字で入れてください"), "reason", input.Errors);
+        if (input.ErrorResult() is { } invalid || patient is null || reason is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return input.ErrorResult()!;
+        }
+
+        if (rows.Encounter.PatientId != patient.Value)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return ContextMismatch();
+        }
+
+        var status = EncounterStatusCodes.Parse(rows.State.Status);
+        if (status == EncounterStatus.Cancelled)
+        {
+            // 同じ理由・同じ職員の二度押しは変えずに成功。それ以外は 409（最初の理由・職員・時刻を残す。6.1節）。
+            var cancel = await store.Db.StatusChanges.AsNoTracking()
+                .SingleAsync(c => c.EncounterId == rows.Encounter.Id && c.Cause == Causes.Cancelled, ct);
+            await unitOfWork.RollbackAsync(ct);
+            return cancel.ChangedBy == store.CurrentStaff && string.Equals(cancel.Reason, reason, StringComparison.Ordinal)
+                ? Results.Ok(new { encounterId = rows.Encounter.Id.Value, status = EncounterStatusCodes.Cancelled })
+                : Problem(StatusCodes.Status409Conflict, "encounter-already-cancelled", "この受付は既に取り消されています");
+        }
+
+        if (status is EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling || await records.HasAnyRecordAsync(rows.Encounter.Id, ct))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "encounter-has-records", "記録がある受付は取り消せません");
+        }
+
+        await store.TransitionAsync(rows.Encounter.Id, rows.Encounter.PatientId, rows.State, EncounterStatus.Cancelled, Causes.Cancelled, reason, null, ct);
+        recorder.Record(new AuditEvent(AuditAction.ReceptionEncounterCancelled, AuditOutcome.Succeeded)
+        {
+            Patient = rows.Encounter.PatientId,
+            Target = new AuditTarget(AuditTargetType.Encounter, AuditTargetId.From(rows.Encounter.Id.Value)),
+        });
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new { encounterId = rows.Encounter.Id.Value, status = EncounterStatusCodes.Cancelled });
+    }
+}

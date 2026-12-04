@@ -155,7 +155,7 @@ public sealed partial class Issue87PatientsAcceptanceTests : PatientsTestBase
         Assert.Equal(existing.Id, (string)candidate["patientId"]!);
         Assert.Equal(existing.Number, (string)candidate["patientNumber"]!);
         foreach (var field in new[] { "name", "nameKana", "birthDate", "age", "sex" }) Assert.NotNull(candidate[field]);
-        Assert.False((bool)body["visitInfoAvailable"]!); // #87 の範囲：来院の情報はまだない
+        Assert.True((bool)body["visitInfoAvailable"]!); // #244 で受付のモジュールが来院の情報（IPatientVisitInfo）を実装した。#87 の時点では false
         Assert.Null(candidate["lastVisitDate"]);
         Assert.Equal(1, await CountRowsAsync("patients.patient", tenant));
         Assert.Equal(1, await CountAuditAsync(tenant, "patient.searched", null));

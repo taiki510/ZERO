@@ -81,6 +81,12 @@ public sealed partial class AuditAction
     public static readonly AuditAction OutputPrinted = Define("output.printed", ChainKind.Audit, requiresPatient: true, requiresPurpose: true);
     public static readonly AuditAction DataExported = Define("data.exported", ChainKind.Audit, requiresPatient: true, requiresPurpose: true);
 
+    // 受付（#244、docs/specs/visit-flow.md 8節）。患者IDは、書いた行・読んだ行が属する患者の値から取る。reception.list_viewed は患者IDを持たない。
+    public static readonly AuditAction ReceptionEncounterCreated = Define("reception.encounter_created", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ReceptionEncounterCancelled = Define("reception.encounter_cancelled", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ReceptionStatusChanged = Define("reception.status_changed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ReceptionListViewed = Define("reception.list_viewed", ChainKind.Audit);
+
     // ---- 監査ログそのものの操作（NFR-017 の2・3。audit の連鎖） ----
     public static readonly AuditAction AuditViewed = Define("audit.viewed", ChainKind.Audit);
     public static readonly AuditAction AuditExported = Define("audit.exported", ChainKind.Audit);
@@ -154,6 +160,12 @@ public sealed class AuditTargetType
 
     /// <summary>同一人物の疑いの印（patients.identity_link の行。#87）。</summary>
     public static readonly AuditTargetType IdentityLink = new("identity_link");
+
+    /// <summary>受付（reception.encounter の行。#244）。</summary>
+    public static readonly AuditTargetType Encounter = new("encounter");
+
+    /// <summary>受付の状態の遷移（reception.encounter_status_change の行。#244）。</summary>
+    public static readonly AuditTargetType EncounterStatusChange = new("encounter_status_change");
 
     private AuditTargetType(string code) => Code = code;
 

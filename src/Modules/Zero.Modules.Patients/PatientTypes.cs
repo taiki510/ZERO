@@ -214,13 +214,19 @@ public interface IPatientDirectory
 
     Task<PatientBanner?> GetBannerAsync(PatientId id, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// 複数の患者の識別情報を一度に読む（受付一覧。docs/specs/visit-flow.md 4.2節、#244）。項目は <see cref="GetBannerAsync"/> と同じで、
+    /// 患者ごとの今の版から作る。見えない患者（別の医療機関・存在しない）は結果に含めない。
+    /// </summary>
+    Task<IReadOnlyDictionary<PatientId, PatientBanner>> GetBannersAsync(IReadOnlyCollection<PatientId> ids, CancellationToken cancellationToken);
+
     Task<PatientDemographics?> GetDemographicsAsync(PatientId id, int version, CancellationToken cancellationToken);
 
     Task<int?> GetCurrentDemographicsVersionAsync(PatientId id, CancellationToken cancellationToken);
 }
 
 /// <summary>
-/// 来院の情報（受付のモジュールが M3 で実装し、DI に登録する。docs/specs/patients.md 7.2節）。登録がなければ、
+/// 来院の情報（受付のモジュールが実装し、DI に登録する。docs/specs/patients.md 7.2節、#244）。登録がなければ、
 /// Patients は visitInfoAvailable を false、最終来院日を null、「受付なし」として扱う。
 /// </summary>
 public interface IPatientVisitInfo
