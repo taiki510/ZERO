@@ -13,6 +13,10 @@ namespace Zero.Api.Tests.Records;
 /// 作成の応答は recordId・revision。保存の応答は revision・lastDraftedAt・clinicalAtOutsideServiceDate。
 /// 一覧（GET /api/encounters/{id}/records）の配列は finalizedVersions・myDrafts・otherDrafts、項目名は 7.2 の表のとおり（書き手は author{staffId,displayName} と推測）。
 /// 保存の PUT は Browser.SendAsync で送る（Browser に PutAsync がない）。
+/// 保存の本文は clinicalAt を常に送る（7.2 の本文の項目。省けない）。呼び出し側が渡さないときは「今の1分前」を入れる。
+/// 受付時刻（accepted_at）と診療日は DB の now()（実際の時計）で決まるので、「サーバーの今より後は 400」の判定と last_drafted_at も、
+/// 試験のホストの固定の時計（FakeClock）ではなく DB の now() で取る、という前提を置いている。TimeProvider で判定すると、受付時刻が「未来」になって試験は落ちる。
+/// 実装のとき食い違えば、設計メモか試験のどちらかを直す。
 /// </summary>
 public abstract class RecordsTestBase : ReceptionTestBase
 {
@@ -48,7 +52,7 @@ public abstract class RecordsTestBase : ReceptionTestBase
             ["assessment"] = a,
             ["plan"] = p,
         };
-        if (clinicalAt is not null) body["clinicalAt"] = clinicalAt.Value.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        body["clinicalAt"] = (clinicalAt ?? DateTimeOffset.UtcNow.AddMinutes(-1)).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
         return body;
     }
 
@@ -79,6 +83,14 @@ public abstract class RecordsTestBase : ReceptionTestBase
         var response = await ListRecordsAsync(browser, encounterId);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return (await JsonOf(response))!;
+    }
+
+    /// <summary>一覧の応答の生の本文。日本語を含む文字の比べは、JsonNode.ToJsonString()（日本語を \uXXXX に書き換える）でなくこちらで行う。</summary>
+    protected static async Task<string> ListRecordsRawAsync(Browser browser, string encounterId)
+    {
+        var response = await ListRecordsAsync(browser, encounterId);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsStringAsync(Ct);
     }
 
     protected static async Task<string> StatusOfAsync(Browser browser, string encounterId) =>

@@ -72,7 +72,7 @@ public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
 
     [Theory]
     [Trait("Req", "REQ-320-3")]
-    [Trait("Hazard", "HZ-109")]
+    [Trait("Hazard", "HZ-103")]
     [InlineData("UPDATE records.record_version SET subjective = '書き換え'")]
     [InlineData("UPDATE records.record_version SET finalized_by = gen_random_uuid()")]
     [InlineData("UPDATE records.record_version SET finalized_at = now()")]
@@ -142,7 +142,7 @@ public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
     [Theory]
     [Trait("Req", "NFR-012-3")]
     [Trait("Hazard", "HZ-101")]
-    [Trait("Hazard", "HZ-109")]
+    [Trait("Hazard", "HZ-102")]
     [InlineData("author", "gen_random_uuid()")]
     [InlineData("patient_id", "gen_random_uuid()")]
     [InlineData("record_id", "gen_random_uuid()")]
@@ -164,10 +164,11 @@ public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "NFR-012-3")]
-    [Trait("Hazard", "HZ-109")]
+    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-102")]
     public async Task the_owner_connection_cannot_swap_the_draft_to_another_record_by_removing_the_other_row_first()
     {
-        // 制約では止まらない形（相手の下書きを消してから付け替える）でも、トリガーだけが止める
+        // 相手の下書きを消してから付け替える形。2つの下書きは別の患者なので外部キー（23503）でも止まりうるが、AssertRaisedByGuardTrigger が 23503 を落とすのでトリガーが止めたことまで確かめられる
         var s = await SetUpReceptionAsync();
         var p1 = await RegisterOkAsync(s.Clerk, Person(1));
         var p2 = await RegisterOkAsync(s.Clerk, Person(2));
@@ -208,8 +209,8 @@ public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-320-3")]
-    [Trait("Hazard", "HZ-109")]
     [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-102")]
     public async Task app_connection_cannot_disable_the_trigger_cannot_turn_off_triggers_by_session_setting_and_the_trigger_is_enabled()
     {
         var (s, _, _, _, _) = await OneDraftAsync();
@@ -274,14 +275,39 @@ public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-320-5")]
+    [Trait("Hazard", "HZ-104")]
     public async Task a_second_version_1_and_a_reused_finalize_request_id_are_refused_by_unique_constraints()
     {
-        var (s, _, _, recordId, _, _) = await FinalizedAsync();
+        var (s, _, _, recordId, versionId, _) = await FinalizedAsync();
         var requestId = (Guid)(await ScalarAdminAsync("SELECT finalize_request_id FROM records.record_version WHERE record_id = @r", ("r", recordId)))!;
 
-        Assert.Equal("23505", await TryInsertVersionAsync(s, recordId, 1, "x", "", "", "", s.PhysicianStaff.StaffId)); // (記録, 版の番号) は一度だけ
-        Assert.Equal("23505", await TryInsertVersionAsync(s, recordId, 2, "x", "", "", "", s.PhysicianStaff.StaffId, requestId)); // (確定した職員, 確定の requestId) は一度だけ。版2は理由が要るので別の CHECK でも止まる場合があるが、一意の違反が先
+        // 版1をもう一度：他の CHECK は満たす形（前の版・理由なし）。(記録, 版の番号) の一意で 23505
+        Assert.Equal("23505", await TryInsertVersionAsync(s, recordId, 1, "x", "", "", "", s.PhysicianStaff.StaffId));
+
+        // 版2：前の版と理由を正しく付ける（CHECK は先に評価されるので、これを満たさないと一意の検査まで届かない）。
+        // 対照：新しい requestId なら通る（試験の終わりに戻る）。同じ確定の requestId だけが違いのとき、(確定した職員, requestId) の一意で 23505
+        Assert.Null(await TryInsertVersion2Async(s, versionId, Guid.NewGuid()));
+        Assert.Equal("23505", await TryInsertVersion2Async(s, versionId, requestId));
         Assert.Equal(1, await CountVersionsAsync(s.Tenant));
+    }
+
+    private const string InsertVersion2Sql =
+        "INSERT INTO records.record_version (id, tenant_id, record_id, patient_id, version_number, supersedes_version_id, correction_reason, subjective, objective, assessment, plan, " +
+        "clinical_at, last_drafted_at, author, finalized_by, patient_demographics_version, finalized_from_revision, finalize_request_id) " +
+        "SELECT gen_random_uuid(), tenant_id, record_id, patient_id, 2, id, '架空の理由：誤記の訂正', subjective, objective, assessment, plan, clinical_at, last_drafted_at, author, finalized_by, " +
+        "patient_demographics_version, 1, @req FROM records.record_version WHERE id = @v1";
+
+    private async Task<string?> TryInsertVersion2Async(Setup s, Guid version1, Guid requestId)
+    {
+        try
+        {
+            await AsOwnerAsync(s.Tenant.Id, (c, tx) => ExecAsync(c, tx, InsertVersion2Sql, ("req", requestId), ("v1", version1)));
+            return null;
+        }
+        catch (PostgresException ex)
+        {
+            return ex.SqlState;
+        }
     }
 
     [Theory]
@@ -311,6 +337,7 @@ public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-303-1")]
+    [Trait("Hazard", "HZ-104")]
     public async Task two_drafts_cannot_share_the_same_create_request_id_of_the_same_author()
     {
         var (s, _, _, _, _) = await OneDraftAsync();
@@ -334,6 +361,7 @@ public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
         var pa = await RegisterOkAsync(a.Clerk, Person(1));
         var ea = await CreateOkAsync(a.Clerk, CreateBody(pa.Id, a));
         var (recordA, revisionA) = await CreateDraftOkAsync(a.Physician, ea, pa.Id);
+        revisionA = await SaveOkAsync(a.Physician, recordA, pa.Id, ea, revisionA, "Aの訴え", "", "", ""); // 全部空の確定は 400（REQ-303 の1）。1欄は書いてから確定する
         Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(a.Physician, recordA, pa.Id, ea, revisionA)).StatusCode);
         var b = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
         string[] tables = ["clinical_record", "record_draft", "record_version"];
@@ -366,7 +394,9 @@ public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
         var e1 = await CreateOkAsync(s.Clerk, CreateBody(p1.Id, s));
         var e2 = await CreateOkAsync(s.Clerk, CreateBody(p2.Id, s));
         var (r1, rev1) = await CreateDraftOkAsync(s.Physician, e1, p1.Id);
-        var (r2, _) = await CreateDraftOkAsync(s.Physician, e2, p2.Id);
+        rev1 = await SaveOkAsync(s.Physician, r1, p1.Id, e1, rev1, "一人目の訴え", "", "", ""); // 全部空の確定は 400。1欄は書いてから確定する
+        var (r2, rev2) = await CreateDraftOkAsync(s.Physician, e2, p2.Id);
+        await SaveOkAsync(s.Physician, r2, p2.Id, e2, rev2, "二人目の訴え", "", "", ""); // 下で版を足す行が、4欄の CHECK で先に止まらないように
         Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(s.Physician, r1, p1.Id, e1, rev1)).StatusCode);
 
         // 記録 r2 の下書きに、記録 r1 の版を結び付ける
@@ -375,12 +405,18 @@ public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
             "UPDATE records.record_draft SET finalized_version_id = @v WHERE record_id = @r", ("v", version1), ("r", Guid.Parse(r2)))));
         Assert.Equal("23503", bind.SqlState);
 
-        // 患者 p2 の組で、記録 r1 の版を足す
-        var wrongPatient = await Assert.ThrowsAsync<PostgresException>(() => AsOwnerAsync(s.Tenant.Id, (c, tx) => ExecAsync(c, tx,
+        // 記録 r2（患者 p2）の版1を、患者 p1 の組で足す。他の CHECK は満たす形にして、患者の組の食い違いだけを残す
+        // （CHECK は外部キーより先に評価されるので、版の番号・前の版・4欄が正しくないと 23514 で先に止まり、外部キーまで届かない）
+        const string insertVersion1 =
             "INSERT INTO records.record_version (id, tenant_id, record_id, patient_id, version_number, subjective, objective, assessment, plan, clinical_at, last_drafted_at, author, finalized_by, " +
             "patient_demographics_version, finalized_from_revision, finalize_request_id) " +
-            "SELECT gen_random_uuid(), tenant_id, record_id, @p2, 2, 'x', '', '', '', clinical_at, last_drafted_at, author, finalized_by, 1, 1, gen_random_uuid() FROM records.record_version WHERE id = @v",
-            ("p2", Guid.Parse(p2.Id)), ("v", version1))));
+            "SELECT gen_random_uuid(), tenant_id, record_id, @pid, 1, subjective, objective, assessment, plan, clinical_at, last_drafted_at, author, author, 1, 1, gen_random_uuid() " +
+            "FROM records.record_draft WHERE record_id = @r2";
+        var wrongPatient = await Assert.ThrowsAsync<PostgresException>(() => AsOwnerAsync(s.Tenant.Id, (c, tx) => ExecAsync(c, tx, insertVersion1,
+            ("pid", Guid.Parse(p1.Id)), ("r2", Guid.Parse(r2)))));
         Assert.Equal("23503", wrongPatient.SqlState);
+
+        // 対照：同じ文で患者の組が正しければ通る（試験の終わりに戻る）。違いが患者の組だけであることを示す
+        Assert.Equal(1, await AsOwnerAsync(s.Tenant.Id, (c, tx) => ExecAsync(c, tx, insertVersion1, ("pid", Guid.Parse(p2.Id)), ("r2", Guid.Parse(r2)))));
     }
 }

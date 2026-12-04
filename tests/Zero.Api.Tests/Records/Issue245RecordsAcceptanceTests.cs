@@ -35,7 +35,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         Assert.Equal(1, revision);
         Assert.Equal("accepted", await StatusOfAsync(setup.Clerk, encounterId)); // 作っただけでは受付の状態は変わらない（6.3）
 
-        var save = await SaveAsync(setup.Physician, recordId, SaveBody(patient.Id, encounterId, revision, "咳が3日続く", "咽頭に軽い発赤", "上気道炎の疑い", "水分をとる"));
+        var save = await SaveAsync(setup.Physician, recordId, SaveBody(patient.Id, encounterId, revision, "咳が3日続く", "咽頭に軽い発赤", "上気道炎の疑い", "水分をとる", acceptedAt)); // clinicalAt は本文の項目（7.2）。受付時刻のまま送る
         Assert.Equal(HttpStatusCode.OK, save.StatusCode);
         var saved = (await JsonOf(save))!;
         Assert.Equal(2, (int)saved["revision"]!); // 保存のたびに1つ増える
@@ -103,6 +103,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
     [InlineData("plan-over-20000")]
     [InlineData("clinical-at-in-the-future")]
     [InlineData("clinical-at-not-a-date")]
+    [InlineData("missing-clinical-at")] // 7.2：clinicalAt は本文の項目で省けない
     [InlineData("missing-expected-revision")]
     [InlineData("expected-revision-zero")]
     public async Task REQ303_1_invalid_save_input_is_400_and_the_saved_draft_stays(string defect)
@@ -115,6 +116,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
             case "plan-over-20000": body["plan"] = new string('あ', 20001); break;
             case "clinical-at-in-the-future": body["clinicalAt"] = DateTimeOffset.UtcNow.AddDays(30).ToString("O", System.Globalization.CultureInfo.InvariantCulture); break;
             case "clinical-at-not-a-date": body["clinicalAt"] = "きのう"; break;
+            case "missing-clinical-at": body.Remove("clinicalAt"); break;
             case "missing-expected-revision": body.Remove("expectedRevision"); break;
             default: body["expectedRevision"] = 0; break;
         }
@@ -217,13 +219,14 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         await SaveOkAsync(s.Physician, r2, p2.Id, e2, rev2, "二人目の訴え", "", "", "");
 
         var list1 = await ListRecordsOkAsync(s.Physician, e1);
+        var raw1 = await ListRecordsRawAsync(s.Physician, e1);
         var list2 = await ListRecordsOkAsync(s.Physician, e2);
 
         Assert.Equal(p1.Id, (string)list1["patientId"]!);
         Assert.Equal("一人目の訴え", (string)Assert.Single(list1["myDrafts"]!.AsArray())!["subjective"]!);
         Assert.Equal(p2.Id, (string)list2["patientId"]!);
         Assert.Equal("二人目の訴え", (string)Assert.Single(list2["myDrafts"]!.AsArray())!["subjective"]!);
-        Assert.DoesNotContain("二人目", list1.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("二人目", raw1, StringComparison.Ordinal); // 生の本文で比べる（ToJsonString は日本語を \uXXXX にするので必ず通る）
         Assert.Equal(2, await CountRecordsAsync(s.Tenant));
     }
 
@@ -231,7 +234,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-303-2")]
-    [Trait("Hazard", "HZ-105")]
+    [Trait("Hazard", "HZ-104")]
     public async Task create_with_the_same_request_id_returns_the_first_record_and_other_cases_are_refused()
     {
         var s = await SetUpReceptionAsync();
@@ -344,35 +347,23 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
     public async Task REQ320_2_6_finalizing_makes_version_1_by_the_server_and_moves_the_encounter_to_examination_finished()
     {
         var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync("確定する訴え", "確定する所見", "確定する評価", "確定する計画");
-        var body = new JsonObject
-        {
-            ["requestId"] = Guid.NewGuid().ToString(),
-            ["patientId"] = patientId,
-            ["encounterId"] = encounterId,
-            ["expectedRevision"] = revision,
-            ["finalizedAt"] = "2000-01-01T00:00:00Z", // 端末から送られた日時は使わない（REQ-320 の2）
-            ["finalizedBy"] = Guid.NewGuid().ToString(),
-        };
+        var response = await FinalizeAsync(s.Physician, recordId, patientId, encounterId, revision);
 
-        var response = await s.Physician.PostAsync($"{Rec}/{recordId}/finalize", body);
-
-        if (response.StatusCode != HttpStatusCode.OK) Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode); // 知らない項目を断るのも許す
-        else
-        {
-            var json = (await JsonOf(response))!;
-            Assert.Equal(1, (int)json["versionNumber"]!);
-            Assert.True(json["finalizedAt"]!.GetValue<DateTimeOffset>() > new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero));
-            var versionId = Guid.Parse((string)json["versionId"]!);
-            Assert.Equal(s.PhysicianStaff.StaffId, (Guid)(await ScalarAdminAsync("SELECT finalized_by FROM records.record_version WHERE id = @i", ("i", versionId)))!);
-            Assert.Equal(s.PhysicianStaff.StaffId, (Guid)(await ScalarAdminAsync("SELECT author FROM records.record_version WHERE id = @i", ("i", versionId)))!);
-            Assert.Equal(1, Convert.ToInt32(await ScalarAdminAsync("SELECT version_number FROM records.record_version WHERE id = @i", ("i", versionId)), System.Globalization.CultureInfo.InvariantCulture));
-            Assert.Equal(revision, Convert.ToInt32(await ScalarAdminAsync("SELECT finalized_from_revision FROM records.record_version WHERE id = @i", ("i", versionId)), System.Globalization.CultureInfo.InvariantCulture));
-            Assert.Null(await ScalarAdminAsync("SELECT supersedes_version_id FROM records.record_version WHERE id = @i", ("i", versionId)));
-            Assert.Null(await ScalarAdminAsync("SELECT correction_reason FROM records.record_version WHERE id = @i", ("i", versionId)));
-            Assert.True(Convert.ToInt32(await ScalarAdminAsync("SELECT patient_demographics_version FROM records.record_version WHERE id = @i", ("i", versionId)), System.Globalization.CultureInfo.InvariantCulture) >= 1);
-            // 確定日時は診療の日時・記録を書いた日時とは別の項目として残る
-            Assert.Equal(1L, await ScalarAdminAsync("SELECT count(*) FROM records.record_version WHERE id = @i AND finalized_at >= last_drafted_at", ("i", versionId)));
-        }
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var json = (await JsonOf(response))!;
+        Assert.Equal(1, (int)json["versionNumber"]!);
+        var versionId = Guid.Parse((string)json["versionId"]!);
+        // 確定日時はサーバー（DB）の時計。確定の直後に読んだ DB の今との差が1分未満
+        Assert.Equal(true, await ScalarAdminAsync("SELECT abs(extract(epoch FROM (now() - finalized_at))) < 60 FROM records.record_version WHERE id = @i", ("i", versionId)));
+        Assert.Equal(s.PhysicianStaff.StaffId, (Guid)(await ScalarAdminAsync("SELECT finalized_by FROM records.record_version WHERE id = @i", ("i", versionId)))!);
+        Assert.Equal(s.PhysicianStaff.StaffId, (Guid)(await ScalarAdminAsync("SELECT author FROM records.record_version WHERE id = @i", ("i", versionId)))!);
+        Assert.Equal(1, Convert.ToInt32(await ScalarAdminAsync("SELECT version_number FROM records.record_version WHERE id = @i", ("i", versionId)), System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(revision, Convert.ToInt32(await ScalarAdminAsync("SELECT finalized_from_revision FROM records.record_version WHERE id = @i", ("i", versionId)), System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Null(await ScalarAdminAsync("SELECT supersedes_version_id FROM records.record_version WHERE id = @i", ("i", versionId)));
+        Assert.Null(await ScalarAdminAsync("SELECT correction_reason FROM records.record_version WHERE id = @i", ("i", versionId)));
+        Assert.True(Convert.ToInt32(await ScalarAdminAsync("SELECT patient_demographics_version FROM records.record_version WHERE id = @i", ("i", versionId)), System.Globalization.CultureInfo.InvariantCulture) >= 1);
+        // 確定日時は診療の日時・記録を書いた日時とは別の項目として残る
+        Assert.Equal(1L, await ScalarAdminAsync("SELECT count(*) FROM records.record_version WHERE id = @i AND finalized_at >= last_drafted_at", ("i", versionId)));
 
         // 受付の状態は「診察終了」になり、遷移の行が残る（REQ-320 の6、REQ-105）
         Assert.Equal("examination_finished", await StatusOfAsync(s.Clerk, encounterId));
@@ -389,7 +380,40 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         Assert.Equal(1, (int)version["versionNumber"]!);
         Assert.Equal("確定する訴え", (string)version["subjective"]!);
         Assert.Equal("確定する計画", (string)version["plan"]!);
-        Assert.Contains("架空 医師一", version.ToJsonString(), StringComparison.Ordinal);
+        Assert.Contains("架空 医師一", await ListRecordsRawAsync(s.Physician, encounterId), StringComparison.Ordinal); // 生の本文で比べる（書き手・確定した職員の表示名）
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-320-2")]
+    public async Task REQ320_2_a_finalize_body_with_a_client_finalized_time_or_staff_is_either_refused_untouched_or_ignored()
+    {
+        var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync();
+        var body = new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(),
+            ["patientId"] = patientId,
+            ["encounterId"] = encounterId,
+            ["expectedRevision"] = revision,
+            ["finalizedAt"] = "2000-01-01T00:00:00Z", // 端末から送られた日時・職員は使わない（REQ-320 の2）
+            ["finalizedBy"] = Guid.NewGuid().ToString(),
+        };
+
+        var response = await s.Physician.PostAsync($"{Rec}/{recordId}/finalize", body);
+
+        if (response.StatusCode == HttpStatusCode.BadRequest)
+        {
+            // 知らない項目を断る作り：何も変わらない
+            Assert.Equal(0, await CountVersionsAsync(s.Tenant));
+            Assert.Equal("accepted", await StatusOfAsync(s.Clerk, encounterId));
+        }
+        else
+        {
+            // 無視する作り：サーバーの時計と今の職員が入る
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var versionId = Guid.Parse((string)(await JsonOf(response))!["versionId"]!);
+            Assert.Equal(true, await ScalarAdminAsync("SELECT abs(extract(epoch FROM (now() - finalized_at))) < 60 FROM records.record_version WHERE id = @i", ("i", versionId)));
+            Assert.Equal(s.PhysicianStaff.StaffId, (Guid)(await ScalarAdminAsync("SELECT finalized_by FROM records.record_version WHERE id = @i", ("i", versionId)))!);
+        }
     }
 
     [Fact]
@@ -417,7 +441,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-320-5")]
-    [Trait("Hazard", "HZ-109")]
+    [Trait("Hazard", "HZ-104")]
     public async Task REQ320_5_finalize_twice_with_the_same_request_id_returns_the_same_version_and_adds_nothing()
     {
         var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync();
@@ -439,7 +463,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-320-5")]
-    [Trait("Hazard", "HZ-109")]
+    [Trait("Hazard", "HZ-104")]
     public async Task REQ320_5_finalize_sent_at_the_same_time_with_the_same_request_id_makes_one_version_and_both_succeed()
     {
         var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync();
@@ -456,7 +480,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-320-5")]
-    [Trait("Hazard", "HZ-109")]
+    [Trait("Hazard", "HZ-104")]
     public async Task REQ320_5_finalize_with_different_request_ids_at_the_same_time_makes_one_version_and_the_other_is_409()
     {
         var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync();
@@ -492,7 +516,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-320-3")]
-    [Trait("Hazard", "HZ-109")]
+    [Trait("Hazard", "HZ-103")]
     public async Task REQ320_3_after_finalizing_save_is_409_and_no_route_can_change_or_delete_the_finalized_version()
     {
         var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync("確定した訴え", "", "", "");
@@ -530,7 +554,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-320-1")]
-    [Trait("Hazard", "HZ-109")]
+    [Trait("Hazard", "HZ-104")]
     public async Task a_stale_revision_is_409_on_save_and_on_finalize_and_nothing_is_overwritten_or_finalized()
     {
         var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync("最初の訴え", "", "", "");
@@ -559,7 +583,6 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
     [Fact]
     [Trait("Req", "NFR-027")]
     [Trait("Hazard", "HZ-101")]
-    [Trait("Hazard", "HZ-109")]
     public async Task NFR027_a_body_that_names_another_patient_or_encounter_is_409_record_context_mismatch_and_nothing_is_written()
     {
         var s = await SetUpReceptionAsync();
@@ -574,6 +597,9 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         var create = await CreateRecordAsync(s.Physician, e1, p2.Id);
         Assert.Equal(HttpStatusCode.Conflict, create.StatusCode);
         Assert.Equal("urn:zero:problem:record-context-mismatch", await ProblemTypeAsync(create));
+        var createText = await create.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain(p1.Id, createText, StringComparison.Ordinal); // 作成の応答にも、実際の患者・氏名を入れない
+        Assert.DoesNotContain("架空", createText, StringComparison.Ordinal);
 
         // 保存：記録 r1（患者1・受付1）に、患者2・受付2の本文
         foreach (var (patientId, encounterId) in new[] { (p2.Id, e1), (p1.Id, e2), (p2.Id, e2) })
@@ -602,6 +628,32 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "NFR-027")]
+    [Trait("Hazard", "HZ-101")]
+    public async Task NFR027_a_body_that_names_another_encounter_of_the_same_patient_is_409_and_only_the_opened_encounter_can_be_finalized()
+    {
+        // 同じ患者の別の受付（同じ日の内科と糖尿病内科）。本文の受付の患者だけを照らす作りはここで落ちる
+        var s = await SetUpReceptionAsync();
+        var patient = await RegisterOkAsync(s.Clerk, Person(1));
+        var eInternal = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s, s.Internal));
+        var eDiabetes = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s, s.Diabetes));
+        var (record, revision) = await CreateDraftOkAsync(s.Physician, eInternal, patient.Id);
+        revision = await SaveOkAsync(s.Physician, record, patient.Id, eInternal, revision, "内科の訴え", "", "", "");
+
+        var save = await SaveAsync(s.Physician, record, SaveBody(patient.Id, eDiabetes, revision, "糖尿病内科の受付として書いた", "", "", ""));
+        Assert.Equal(HttpStatusCode.Conflict, save.StatusCode);
+        Assert.Equal("urn:zero:problem:record-context-mismatch", await ProblemTypeAsync(save));
+        var finalize = await FinalizeAsync(s.Physician, record, patient.Id, eDiabetes, revision);
+        Assert.Equal(HttpStatusCode.Conflict, finalize.StatusCode);
+        Assert.Equal("urn:zero:problem:record-context-mismatch", await ProblemTypeAsync(finalize));
+
+        Assert.Equal(0, await CountVersionsAsync(s.Tenant));
+        Assert.Equal("accepted", await StatusOfAsync(s.Clerk, eInternal));
+        Assert.Equal("accepted", await StatusOfAsync(s.Clerk, eDiabetes)); // 記録を開いていない方の受付が「診察終了」にならない
+        Assert.Equal("内科の訴え", (string)(await ListRecordsOkAsync(s.Physician, eInternal))["myDrafts"]![0]!["subjective"]!);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-027")]
     public async Task NFR027_a_save_or_finalize_without_the_patient_or_encounter_in_the_body_is_400_and_writes_nothing()
     {
         var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync("訴え", "", "", "");
@@ -624,7 +676,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
     [Fact]
     [Trait("Req", "NFR-012-3")]
     [Trait("Req", "REQ-320-1")]
-    [Trait("Hazard", "HZ-109")]
+    [Trait("Hazard", "HZ-102")]
     public async Task NFR012_3_a_second_physician_cannot_save_or_finalize_the_first_physicians_draft_and_the_denial_is_recorded()
     {
         var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync("一人目の医師の訴え", "一人目の所見", "", "");
@@ -657,8 +709,30 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
     }
 
     [Fact]
+    [Trait("Req", "REQ-320-1")]
+    [Trait("Hazard", "HZ-102")]
+    [Trait("Hazard", "HZ-104")]
+    public async Task a_second_physician_reusing_the_first_physicians_request_id_is_still_refused_and_gets_no_version()
+    {
+        // 冪等の照合（手順3）は同じ職員に限る。限らないと、他の医師が403でなく200で版の ID・確定日時を受け取る
+        var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync();
+        var (second, _) = await LoginStaffAsync(s.Tenant, "test-user-15", "架空 医師二", Role.Physician);
+        var requestId = Guid.NewGuid();
+        var first = await FinalizeAsync(s.Physician, recordId, patientId, encounterId, revision, requestId);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var versionId = (string)(await JsonOf(first))!["versionId"]!;
+
+        var reuse = await FinalizeAsync(second, recordId, patientId, encounterId, revision, requestId);
+
+        Assert.Equal(HttpStatusCode.Forbidden, reuse.StatusCode);
+        Assert.DoesNotContain(versionId, await reuse.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(1, await CountVersionsAsync(s.Tenant));
+    }
+
+    [Fact]
     [Trait("Req", "REQ-302-4")]
     [Trait("Req", "NFR-012-3")]
+    [Trait("Hazard", "HZ-102")]
     public async Task the_list_shows_only_the_own_draft_text_and_the_name_of_the_other_author_and_finalized_versions_to_both_physicians()
     {
         var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync("一人目の秘密の訴え", "", "", "");
@@ -667,19 +741,24 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         secondRevision = await SaveOkAsync(second, secondRecord, patientId, encounterId, secondRevision, "二人目の秘密の訴え", "", "", "");
 
         var forFirst = await ListRecordsOkAsync(s.Physician, encounterId);
+        var rawFirst = await ListRecordsRawAsync(s.Physician, encounterId);
         var forSecond = await ListRecordsOkAsync(second, encounterId);
+        var rawSecond = await ListRecordsRawAsync(second, encounterId);
 
         Assert.Equal("一人目の秘密の訴え", (string)Assert.Single(forFirst["myDrafts"]!.AsArray())!["subjective"]!);
         var other = Assert.Single(forFirst["otherDrafts"]!.AsArray())!;
         Assert.Equal(secondRecord, (string)other["recordId"]!);
-        Assert.Contains("架空 医師二", other.ToJsonString(), StringComparison.Ordinal);
-        Assert.DoesNotContain("二人目の秘密の訴え", forFirst.ToJsonString(), StringComparison.Ordinal); // 相手の4欄の文字が本文のどこにも出ない
-        Assert.Null(other["revision"]);
-        Assert.Null(other["lastDraftedAt"]);
+        Assert.Equal("架空 医師二", (string)other["author"]!["displayName"]!);
+        Assert.DoesNotContain("二人目の秘密の訴え", rawFirst, StringComparison.Ordinal); // 相手の4欄の文字が本文のどこにも出ない（生の本文で比べる）
+        foreach (var field in new[] { "subjective", "objective", "assessment", "plan", "clinicalAt", "revision", "lastDraftedAt" })
+            Assert.Null(other[field]); // 項目ごとに、他人の下書きには載せない（7.2）
 
         Assert.Equal("二人目の秘密の訴え", (string)Assert.Single(forSecond["myDrafts"]!.AsArray())!["subjective"]!);
-        Assert.DoesNotContain("一人目の秘密の訴え", forSecond.ToJsonString(), StringComparison.Ordinal);
-        Assert.Contains("架空 医師一", Assert.Single(forSecond["otherDrafts"]!.AsArray())!.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("一人目の秘密の訴え", rawSecond, StringComparison.Ordinal);
+        var otherForSecond = Assert.Single(forSecond["otherDrafts"]!.AsArray())!;
+        Assert.Equal("架空 医師一", (string)otherForSecond["author"]!["displayName"]!);
+        foreach (var field in new[] { "subjective", "objective", "assessment", "plan", "clinicalAt", "revision", "lastDraftedAt" })
+            Assert.Null(otherForSecond[field]);
 
         // 確定した版は両方の医師に返る（全員分）
         Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(s.Physician, recordId, patientId, encounterId, revision)).StatusCode);
@@ -729,10 +808,13 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
         // 偽造リクエスト対策のトークンなしの書き込みは通らない（ログイン済みでも）
         var noToken = await s.Physician.SendAsync(HttpMethod.Put, $"{Rec}/{recordId}/draft", SaveBody(patientId, encounterId, revision, "x", "", "", ""), withAntiforgery: false);
-        Assert.False(noToken.IsSuccessStatusCode, $"{(int)noToken.StatusCode}");
+        Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode); // 既存の試験（#234、#244）と同じ。口が別の形で作られて 404・405 になっても通らないようにする
         var noTokenFinalize = await s.Physician.SendAsync(HttpMethod.Post, $"{Rec}/{recordId}/finalize", new JsonObject { ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision }, withAntiforgery: false);
-        Assert.False(noTokenFinalize.IsSuccessStatusCode, $"{(int)noTokenFinalize.StatusCode}");
+        Assert.Equal(HttpStatusCode.BadRequest, noTokenFinalize.StatusCode);
+        var noTokenCreate = await s.Physician.SendAsync(HttpMethod.Post, $"{Enc}/{encounterId}/records", new JsonObject { ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["recordType"] = "physician_soap" }, withAntiforgery: false);
+        Assert.Equal(HttpStatusCode.BadRequest, noTokenCreate.StatusCode); // 作成の口にも（口の数だけ置く）
         Assert.Equal(0, await CountVersionsAsync(s.Tenant));
+        Assert.Equal(1, await CountRecordsAsync(s.Tenant));
     }
 
     // ---------- REQ-703：別の医療機関 ----------
@@ -763,8 +845,11 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         Assert.Equal(missingListStatus, listStatus);
         Assert.Equal(missingListBody.Replace(missingEncounter, "X", StringComparison.Ordinal), listBody.Replace(encounterA, "X", StringComparison.Ordinal));
 
-        var (createStatus, _) = await Shape(CreateRecordAsync(b.Physician, encounterA, patientA.Id));
+        var (createStatus, createBody) = await Shape(CreateRecordAsync(b.Physician, encounterA, patientA.Id));
+        var (missingCreateStatus, missingCreateBody) = await Shape(CreateRecordAsync(b.Physician, missingEncounter, patientA.Id));
         Assert.Equal(HttpStatusCode.NotFound, createStatus);
+        Assert.Equal(missingCreateStatus, createStatus);
+        Assert.Equal(missingCreateBody.Replace(missingEncounter, "X", StringComparison.Ordinal), createBody.Replace(encounterA, "X", StringComparison.Ordinal));
 
         var (saveStatus, saveBody) = await Shape(SaveAsync(b.Physician, recordA, SaveBody(patientA.Id, encounterA, revisionA, "Bが書き換え", "", "", "")));
         var (missingSaveStatus, missingSaveBody) = await Shape(SaveAsync(b.Physician, missingRecord, SaveBody(patientA.Id, encounterA, revisionA, "Bが書き換え", "", "", "")));
@@ -789,7 +874,6 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-702")]
-    [Trait("Hazard", "HZ-109")]
     public async Task AUDIT_create_save_finalize_and_list_leave_records_without_the_soap_text_and_logs_stay_clean()
     {
         var s = await SetUpReceptionAsync();
@@ -819,6 +903,8 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
     {
         // 完了の定義の「途中で止まった」：監査を書けないときは、確定の版も受付の遷移も残らない（同じトランザクション。ADR-0012、11.1）
         var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync("確定前の訴え", "", "", "");
+        var otherPatient = await RegisterOkAsync(s.Clerk, Person(2));
+        var otherEncounter = await CreateOkAsync(s.Clerk, CreateBody(otherPatient.Id, s));
         var transitions = await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_status_change WHERE encounter_id = @i", ("i", Guid.Parse(encounterId)));
         await using (var admin = new Npgsql.NpgsqlConnection(Root.Database.AdminConnectionString))
         {
@@ -829,10 +915,9 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
         var finalize = await FinalizeAsync(s.Physician, recordId, patientId, encounterId, revision);
         var save = await SaveAsync(s.Physician, recordId, SaveBody(patientId, encounterId, revision, "監査が書けない中の保存", "", "", ""));
-        var create = await CreateRecordAsync(s.Physician, encounterId, patientId);
+        var create = await CreateRecordAsync(s.Physician, otherEncounter, otherPatient.Id); // 別の受付（同じ受付には下書きがあり、open-draft-exists で先に返る）
 
-        Assert.All(new[] { finalize, save }, r => Assert.True((int)r.StatusCode >= 500, $"{(int)r.StatusCode}"));
-        Assert.True((int)create.StatusCode >= 400, $"{(int)create.StatusCode}"); // 作成は open-draft-exists の 409 でもよい。作られないことが要点
+        Assert.All(new[] { finalize, save, create }, r => Assert.True((int)r.StatusCode >= 500, $"{(int)r.StatusCode}"));
         Assert.Equal(0, await CountVersionsAsync(s.Tenant));
         Assert.Equal(1, await CountRecordsAsync(s.Tenant));
         Assert.Equal(transitions, await ScalarAdminAsync("SELECT count(*) FROM reception.encounter_status_change WHERE encounter_id = @i", ("i", Guid.Parse(encounterId))));
@@ -840,6 +925,31 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         Assert.Equal("確定前の訴え", await ScalarAdminAsync("SELECT subjective FROM records.record_draft WHERE record_id = @r", ("r", Guid.Parse(recordId))));
         Assert.Equal(revision, Convert.ToInt32(await ScalarAdminAsync("SELECT revision FROM records.record_draft WHERE record_id = @r", ("r", Guid.Parse(recordId))), System.Globalization.CultureInfo.InvariantCulture));
         Assert.Null(await ScalarAdminAsync("SELECT finalized_version_id FROM records.record_draft WHERE record_id = @r", ("r", Guid.Parse(recordId))));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-320-6")]
+    [Trait("Hazard", "HZ-109")]
+    [Trait("Hazard", "HZ-104")]
+    public async Task stopped_midway_when_only_the_encounter_transition_cannot_be_written_the_version_is_not_left_either()
+    {
+        // 11.1：受付の遷移の書き込みだけを失敗させると、版も残らない（記録と受付の遷移は同じトランザクション）。
+        // 監査を全体で止める試験では、トランザクションを分けた作りも通る。ここは遷移の表だけを止める
+        var (s, patientId, encounterId, recordId, revision) = await OneDraftAsync("確定前の訴え", "", "", "");
+        await using (var admin = new Npgsql.NpgsqlConnection(Root.Database.AdminConnectionString))
+        {
+            await admin.OpenAsync(Ct);
+            await using var revoke = new Npgsql.NpgsqlCommand("REVOKE INSERT ON reception.encounter_status_change FROM zero_app", admin);
+            await revoke.ExecuteNonQueryAsync(Ct);
+        }
+
+        var finalize = await FinalizeAsync(s.Physician, recordId, patientId, encounterId, revision);
+
+        Assert.True((int)finalize.StatusCode >= 500, $"{(int)finalize.StatusCode}");
+        Assert.Equal(0, await CountVersionsAsync(s.Tenant)); // 版だけが確定済みとして残らない
+        Assert.Null(await ScalarAdminAsync("SELECT finalized_version_id FROM records.record_draft WHERE record_id = @r", ("r", Guid.Parse(recordId))));
+        Assert.Equal("accepted", await ScalarAdminAsync("SELECT status FROM reception.encounter_state WHERE encounter_id = @i", ("i", Guid.Parse(encounterId))));
+        Assert.Equal(0L, await CountAuditAsync(s.Tenant, "record.finalized", patientId)); // 確定の監査も残らない
     }
 
     // ---------- 版番号を持ち、訂正を作り直しなしに足せる形（REQ-320 の5、REQ-321 のための形。ADR-0024） ----------
