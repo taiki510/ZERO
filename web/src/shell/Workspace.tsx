@@ -44,6 +44,9 @@ type Props = {
 type View = 'home' | 'reception' | 'search' | 'register' | 'patient' | 'reviews' | 'links'
 
 /** token：この患者をこの回に開いたことの印。開き直すたび・閉じるたびに変わる（読み直しの応答を、頼んだときの「開いた回」に当てるため）。 */
+/** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
+type LeaveAction = 'move' | 'logout'
+
 type Opened = { ref: PatientRef; detail: PatientDetail; token: number }
 
 type Load = { kind: 'ok'; detail: PatientDetail } | { kind: 'reason' } | { kind: 'failed'; message: string }
@@ -72,7 +75,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [searchFocus, setSearchFocus] = useState(0)
   const [patientDirty, setPatientDirty] = useState(false)
   const [reasonPrompt, setReasonPrompt] = useState<{ identity: string; choose: (r: AccessReason) => void; cancel: () => void } | null>(null)
-  const [leavePrompt, setLeavePrompt] = useState<{ message: string; proceed: () => void } | null>(null)
+  const [leavePrompt, setLeavePrompt] = useState<{ message: string; proceed: () => void; action: LeaveAction } | null>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
   /** ログアウトの要求を送っている間（二度押しで二重に送らない。UI-5-6）。ref で同じ描画の中の二度目の押下も止める。 */
   const [loggingOut, setLoggingOut] = useState(false)
@@ -260,13 +263,19 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /**
    * 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめが要らなければすぐ進む。
    * target：別の患者を開こうとしているときの、開く患者の呼び方（「○○さん」）。知らせに閉じる患者と開く患者の両方を書く（UI-3-8）。
+   * action：押した操作。確かめの見出し・ボタン・文を操作の名前に合わせる（ログアウトなら「ログアウト」と書く。PR #263 の画面のレビューの推奨1）。
    */
   const guard = useCallback(
-    (proceed: () => void, target?: string) => {
+    (proceed: () => void, target?: string, action: LeaveAction = 'move') => {
+      const verb = action === 'logout' ? 'ログアウトしますか' : '移りますか'
       if (reg !== null && reg.phase === 'unknown') {
         const { body } = validateForm(reg.form)
         setLeavePrompt({
-          message: '登録できたかどうか、まだ分かっていません。離れる前に［登録されたか確かめる］を押してください。',
+          action,
+          message:
+            action === 'logout'
+              ? '登録できたかどうか、まだ分かっていません。ログアウトすると、登録を確かめるための案内も消えます。先に［登録されたか確かめる］を押してください。'
+              : '登録できたかどうか、まだ分かっていません。離れる前に［登録されたか確かめる］を押してください。',
           proceed: () => {
             setReg(null)
             setCompare(false)
@@ -280,7 +289,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       if (reg !== null && (hasInput(reg) || compare)) {
         setLeavePrompt({
-          message: compare ? '登録の途中です。入力を捨てて移りますか。' : '入力した内容は登録されていません。入力を捨てて移りますか。',
+          action,
+          message: compare ? `登録の途中です。入力を捨てて${verb}。` : `入力した内容は登録されていません。入力を捨てて${verb}。`,
           proceed: () => {
             setReg(null)
             setCompare(false)
@@ -291,9 +301,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       if (patientDirty && opened !== null) {
         setLeavePrompt({
+          action,
           message:
             target === undefined
-              ? `保存していない入力があります。${opened.detail.name}さんの画面を閉じて移りますか。`
+              ? `保存していない入力があります。${opened.detail.name}さんの画面を閉じて${verb}。`
               : `保存していない入力があります。${opened.detail.name}さんの画面を閉じて${target}を開きますか。`,
           proceed: () => {
             setPatientDirty(false)
@@ -325,7 +336,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setLoggingOut(false)
         setLogoutError('ログアウトできませんでした。この端末はまだあなたの名前で使える状態です。通信を確かめて、もう一度［ログアウト］を押してください。離席するときは［ロック］を押してください。')
       })
-    })
+    }, undefined, 'logout')
   }, [guard, onLogout])
 
   const go = useCallback(
@@ -543,7 +554,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         </div>
         {reasonPrompt !== null && <ReasonDialog identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
         {leavePrompt !== null && (
-          <Dialog title="画面を移る前に確かめてください" onCancel={() => setLeavePrompt(null)} initialFocus={stayRef}>
+          <Dialog title={leavePrompt.action === 'logout' ? 'ログアウトする前に確かめてください' : '画面を移る前に確かめてください'} onCancel={() => setLeavePrompt(null)} initialFocus={stayRef}>
             <p>{leavePrompt.message}</p>
             <div className="dialog-actions">
               <button type="button" ref={stayRef} className="primary" onClick={() => setLeavePrompt(null)}>
@@ -559,7 +570,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   next()
                 }}
               >
-                入力を捨てて移る
+                {leavePrompt.action === 'logout' ? '入力を捨ててログアウトする' : '入力を捨てて移る'}
               </button>
             </div>
           </Dialog>

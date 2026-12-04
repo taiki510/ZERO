@@ -23,6 +23,19 @@ type Call = { method: string; url: string }
 function stubServer(opts: { roles?: string[]; overrides?: Record<string, () => Response | Promise<Response>> } = {}) {
   const calls: Call[] = []
   const session = { ...baseSession, roles: opts.roles ?? ['nurse'] }
+  // 本物のサーバーと同じく、ロックの成功の後はセッションを「ロック中」、ログアウトの成功の後は 401 で返す
+  // （PR #260 のレビューの推奨1。取り直してから画面を決める正しい実装が、古いセッションで落ちないように）。
+  let serverState: 'active' | 'locked' | 'loggedOut' = 'active'
+  const after = (key: string) => {
+    if (key === 'POST /api/auth/lock' && serverState === 'active') serverState = 'locked'
+    if (key === 'POST /api/auth/logout') serverState = 'loggedOut'
+  }
+  const sessionReply = () =>
+    serverState === 'active'
+      ? json(session)
+      : serverState === 'locked'
+        ? json({ locked: true, userId: session.userId, tenantCode: session.tenantCode })
+        : new Response(null, { status: 401 })
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -31,10 +44,17 @@ function stubServer(opts: { roles?: string[]; overrides?: Record<string, () => R
       calls.push({ method, url })
       const key = `${method} ${url}`
       const override = opts.overrides?.[key]
-      if (override) return override()
-      if (key === 'GET /api/auth/session') return json(session)
+      if (override) {
+        const response = await override()
+        if (response.ok) after(key)
+        return response
+      }
+      if (key === 'GET /api/auth/session') return sessionReply()
       if (key === 'GET /api/system/status') return json({ status: 'ok', instanceId: 'i-1', instanceCreatedAt: '2026-12-01T00:00:00Z', applicationVersion: '0.0.0' })
-      if (key === 'POST /api/auth/lock' || key === 'POST /api/auth/logout') return new Response(null, { status: 204 })
+      if (key === 'POST /api/auth/lock' || key === 'POST /api/auth/logout') {
+        after(key)
+        return new Response(null, { status: 204 })
+      }
       return new Response('', { status: 404 })
     }),
   )

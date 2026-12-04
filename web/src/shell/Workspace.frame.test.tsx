@@ -23,16 +23,29 @@ type Call = { method: string; url: string }
 function stubServer(opts: { roles?: string[]; logout?: () => Response | Promise<Response> } = {}) {
   const calls: Call[] = []
   const session = { ...baseSession, roles: opts.roles ?? ['clerk'] }
+  // 本物のサーバーと同じく、ロックの成功の後はセッションを「ロック中」、ログアウトの成功の後は 401 で返す（PR #260 のレビューの推奨1）。
+  let serverState: 'active' | 'locked' | 'loggedOut' = 'active'
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const method = (init?.method ?? 'GET').toUpperCase()
       const url = String(input)
       calls.push({ method, url })
-      if (method === 'GET' && url === '/api/auth/session') return json(session)
+      if (method === 'GET' && url === '/api/auth/session') {
+        if (serverState === 'locked') return json({ locked: true, userId: session.userId, tenantCode: session.tenantCode })
+        if (serverState === 'loggedOut') return new Response(null, { status: 401 })
+        return json(session)
+      }
       if (method === 'GET' && url === '/api/system/status') return json({ status: 'ok', instanceId: 'i-1', instanceCreatedAt: '2026-12-01T00:00:00Z', applicationVersion: '0.0.0' })
-      if (method === 'POST' && url === '/api/auth/logout') return opts.logout ? opts.logout() : new Response(null, { status: 204 })
-      if (method === 'POST' && url === '/api/auth/lock') return new Response(null, { status: 204 })
+      if (method === 'POST' && url === '/api/auth/logout') {
+        const response = opts.logout ? await opts.logout() : new Response(null, { status: 204 })
+        if (response.ok) serverState = 'loggedOut'
+        return response
+      }
+      if (method === 'POST' && url === '/api/auth/lock') {
+        if (serverState === 'active') serverState = 'locked'
+        return new Response(null, { status: 204 })
+      }
       return new Response('', { status: 404 })
     }),
   )
@@ -107,13 +120,16 @@ describe('帯1の「ログアウト」の補足（UI-2-3、UI-3-8、5節）', ()
 
     fireEvent.click(within(banner()).getByRole('button', { name: 'ログアウト' }))
 
-    const dialog = await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
+    // 見出し・文・ボタンは押した操作（ログアウト）の名前で書く（PR #263 の画面のレビューの推奨1）。
+    const dialog = await screen.findByRole('dialog', { name: 'ログアウトする前に確かめてください' })
+    expect(dialog.textContent).toContain('入力を捨ててログアウトしますか')
+    expect(within(dialog).queryByRole('button', { name: '入力を捨てて移る' })).toBeNull()
     fireEvent.click(within(dialog).getByRole('button', { name: 'この画面に残る' }))
     expect(posts(calls, '/api/auth/logout')).toBe(0)
     expect(screen.queryByRole('form', { name: 'ログイン' })).toBeNull()
 
     fireEvent.click(within(banner()).getByRole('button', { name: 'ログアウト' }))
-    fireEvent.click(within(await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })).getByRole('button', { name: '入力を捨てて移る' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'ログアウトする前に確かめてください' })).getByRole('button', { name: '入力を捨ててログアウトする' }))
     expect(await screen.findByRole('form', { name: 'ログイン' })).toBeTruthy()
     expect(posts(calls, '/api/auth/logout')).toBe(1)
   })
