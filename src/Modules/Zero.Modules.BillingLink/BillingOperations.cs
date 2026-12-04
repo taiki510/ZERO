@@ -8,6 +8,7 @@ using Zero.Kernel.Data;
 using Zero.Kernel.Http;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
+using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
@@ -23,7 +24,7 @@ namespace Zero.Modules.BillingLink;
 /// </summary>
 internal sealed class BillingOperations(
     SubmissionLedger ledger, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters, IEncounterRecordFacts facts,
-    IPatientDirectory patients, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant,
+    IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant,
     BillingLinkOptions options, ILogger<BillingOperations> logger)
 {
     private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
@@ -88,8 +89,10 @@ internal sealed class BillingOperations(
             return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "no-finalized-record", "確定した記録がない受付は送れません"), ct);
         }
 
-        // 4. 患者の対応があること（REQ-501 の5）。
-        var link = await ledger.FindCurrentLinkAsync(patient.Value, ct);
+        // 4. 患者の対応があること（REQ-501 の5）。対応と送る中身の患者は、本文でなく受付の行の患者から取る（上の照合が後の手直しで崩れても、
+        // 別の患者の番号で来院を登録しない。守りを二重にする。HZ-106、PR #287 の臨床安全の推奨1）。
+        var encounterPatient = locked.PatientId;
+        var link = await ledger.FindCurrentLinkAsync(encounterPatient, ct);
         if (link is null)
         {
             return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "patient-link-missing", "レセコンの患者番号が対応づけられていません"), ct);
@@ -99,7 +102,7 @@ internal sealed class BillingOperations(
         var same = await ledger.FindSameVisitElsewhereAsync(link.Number, summary.ServiceDate, summary.DepartmentCode, encounterId, ct);
         if (same is not null)
         {
-            var extra = same.Patient == patient.Value ? new Dictionary<string, object?> { ["encounterId"] = same.Encounter.Value } : null;
+            var extra = same.Patient == encounterPatient ? new Dictionary<string, object?> { ["encounterId"] = same.Encounter.Value } : null;
             return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "same-day-visit-already-submitted",
                 "同じ日・同じ診療科の別の受付で既に送っています。この受付はレセコンで直接扱ってください", extra: extra), ct);
         }
@@ -109,7 +112,7 @@ internal sealed class BillingOperations(
             ? code
             : throw new InvalidOperationException("受付の診療科の符号の形が送信の形に合いません。");
         var content = new SubmissionContent(
-            BillingSubmissionId.New(), encounterId, patient.Value, key, link.Number, summary.ServiceDate, department, summary.AttendingPhysician, null,
+            BillingSubmissionId.New(), encounterId, encounterPatient, key, link.Number, summary.ServiceDate, department, summary.AttendingPhysician, null,
             summary.VisitKind == VisitKind.First ? ReceiptVisitKind.First : ReceiptVisitKind.Return, recordFacts.FinalizedPhysicianRecordCount);
         var started = Stopwatch.GetTimestamp();
         TenantId rowTenant;
@@ -379,8 +382,9 @@ internal sealed class BillingOperations(
         }
 
         var link = await ledger.FindCurrentLinkAsync(patientId, ct);
+        var json = link is null ? null : await LinkJsonAsync(link, ct);
         await unitOfWork.RollbackAsync(ct);
-        return link is null ? Results.Text("null", "application/json") : Results.Ok(LinkJson(link));
+        return json is null ? Results.Text("null", "application/json") : Results.Ok(json);
     }
 
     public Task<IResult> LinkAsync(PatientId patientId, JsonElement body, CancellationToken ct) => LinkCoreAsync(patientId, body, retried: false, ct);
@@ -447,8 +451,9 @@ internal sealed class BillingOperations(
             Target = new AuditTarget(AuditTargetType.PatientLink, AuditTargetId.From(linkId)),
         });
         var link = await ledger.FindCurrentLinkAsync(patientId, ct) ?? throw new InvalidOperationException("足した対応が見えません。");
+        var json = await LinkJsonAsync(link, ct);
         await unitOfWork.CommitAsync(ct);
-        return Results.Json(LinkJson(link), statusCode: StatusCodes.Status201Created);
+        return Results.Json(json, statusCode: StatusCodes.Status201Created);
     }
 
     private static IResult LinkExists() =>
@@ -457,13 +462,18 @@ internal sealed class BillingOperations(
     private static IResult NumberInUse() =>
         Problem(StatusCodes.Status409Conflict, "external-number-in-use", "このレセコンの患者番号は既に別の患者に対応づけられています。番号を確かめてください");
 
-    private static object LinkJson(CurrentLink link) => new
+    /// <summary>対応の応答。対応づけた職員は、画面Bの「対応づけ：氏名 日時」のため表示名も返す（visit-flow.md 14.8。受付の担当医と同じ形。#289）。</summary>
+    private async Task<object> LinkJsonAsync(CurrentLink link, CancellationToken ct)
     {
-        externalPatientNumber = link.Number.Value,
-        linkedAt = link.LinkedAt,
-        linkedBy = new { staffId = link.LinkedBy.Value },
-        verification = link.Verification,
-    };
+        var names = await staff.GetDisplayNamesAsync([link.LinkedBy], ct);
+        return new
+        {
+            externalPatientNumber = link.Number.Value,
+            linkedAt = link.LinkedAt,
+            linkedBy = new { staffId = link.LinkedBy.Value, displayName = names.TryGetValue(link.LinkedBy, out var name) ? name : null },
+            verification = link.Verification,
+        };
+    }
 
     // ---- 共通 ----
 

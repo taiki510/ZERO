@@ -18,6 +18,7 @@ import { ReasonDialog } from '../patients/ReasonDialog'
 import { RegisterScreen } from '../patients/RegisterScreen'
 import { hasInput, newRegState, validateForm, type RegState } from '../patients/registration'
 import { SearchScreen } from '../patients/SearchScreen'
+import { BillingScreen } from '../billing/BillingScreen'
 import { ExamScreen } from '../records/ExamScreen'
 import type { EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
@@ -43,7 +44,7 @@ type Props = {
   onLogout: () => Promise<void>
 }
 
-type View = 'home' | 'reception' | 'search' | 'register' | 'patient' | 'reviews' | 'links' | 'exam'
+type View = 'home' | 'reception' | 'search' | 'register' | 'patient' | 'reviews' | 'links' | 'exam' | 'billing'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -60,6 +61,8 @@ const PERM = {
   links: 'patient.duplicate_flag.view',
   /** 受付一覧（画面R1。docs/specs/visit-flow.md 14.2節）。医師・看護師・医事職員。 */
   reception: 'appointment.manage.view',
+  /** 会計連携（画面B。visit-flow.md 14.2節）を見る。医師・看護師・医事職員。操作（billing.operate）は画面の中で出し分ける。 */
+  billing: 'billing.operate.view',
 } as const
 
 export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, onLock, onLogout }: Props) {
@@ -79,6 +82,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 診察画面（画面X。visit-flow.md 14.6節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [exam, setExam] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [examDirty, setExamDirty] = useState(false)
+  /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
+  const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   /** 診察画面の「離れる前の保存」（保存できた・保存するものがなければ true）。 */
   const examFlush = useRef<(() => Promise<boolean>) | null>(null)
   const registerExamFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
@@ -414,6 +419,17 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     }, row.name !== null ? `${row.name}さん` : identityText(row))
   }
 
+  /** 受付一覧の行から会計連携を開く（14.2節）：患者を開く口をそのまま通し、開けたらその受付の会計連携（画面B）にする。 */
+  const openBilling = (row: EncounterRow) => {
+    guard(() => {
+      void openPatient(row.patientId, identityText(row)).then((ok) => {
+        if (!ok) return
+        setBilling({ encounterId: row.encounterId, patientId: row.patientId })
+        setView('billing')
+      })
+    }, row.name !== null ? `${row.name}さん` : identityText(row))
+  }
+
   /** 帯2の「同一人物の疑い」から開く。帯2には相手の氏名を出さないが、開く前の知らせには、印の相手の氏名を書く（UI-3-8）。 */
   const openLinked = (patientId: PatientId, patientNumber: string) => {
     const other = opened?.detail.identityLinks.find((l) => l.otherPatient?.patientId === patientId)?.otherPatient ?? null
@@ -569,6 +585,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   onOpenPatient={(row) => openFromList(row.patientId, identityText(row), row.name)}
                   onSearch={() => go('search')}
                   onOpenExam={openExam}
+                  onOpenBilling={openBilling}
                 />
               ) : (
                 denied
@@ -607,6 +624,21 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 registerFlush={registerExamFlush}
               />
             )}
+            {view === 'billing' &&
+              billing !== null &&
+              opened !== null &&
+              opened.ref.patientId === billing.patientId &&
+              (can(PERM.billing) ? (
+                <BillingScreen
+                  key={`${billing.encounterId}:${opened.token}`}
+                  encounterId={billing.encounterId}
+                  patient={opened.detail}
+                  onBack={() => go('reception')}
+                  onOpenEncounter={(encounterId) => setBilling({ encounterId, patientId: opened.ref.patientId })}
+                />
+              ) : (
+                denied
+              ))}
             {view === 'reviews' && (can(PERM.reviews) ? <ReviewsScreen onOpen={openRow} /> : denied)}
             {view === 'links' && (can(PERM.links) ? <LinksScreen onOpen={openRow} /> : denied)}
           </main>

@@ -63,7 +63,9 @@ export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'>): { te
   const b = row.billing
   switch (b.status) {
     case 'not_submitted':
-      return b.previousAttemptNotDelivered ? { text: '要対応：未送信（前回は届かなかった）', attention: true } : { text: '未送信', attention: false }
+      if (b.previousAttemptNotDelivered) return { text: '要対応：未送信（前回は届かなかった）', attention: true }
+      // 同じ日・同じ診療科の2つ目の受付：送り忘れの未送信と見分ける（HZ-107、billing-link.md 6.4節）。ZERO からは送れず、レセコンで直接扱う。
+      return b.sameDayVisitSubmittedElsewhere ? { text: '未送信（同じ日・同じ診療科は別の受付で送信済み）', attention: false } : { text: '未送信', attention: false }
     case 'sending':
       return { text: '送信中', attention: false }
     case 'accepted':

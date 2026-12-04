@@ -617,7 +617,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 
 | API | 操作の権限 | 内容 |
 | --- | --- | --- |
-| `GET /api/patients/{patientId}/receipt-system-link` | `billing.operate.view` | いまの対応（レセコンの患者番号・対応づけた職員と日時・確かめの有無）。なければ `null` |
+| `GET /api/patients/{patientId}/receipt-system-link` | `billing.operate.view` | いまの対応（レセコンの患者番号・対応づけた職員（`staffId`・表示名。表示名は画面Bの「対応づけ：氏名 日時」のため #289 で足した）と日時・確かめの有無）。なければ `null` |
 | `POST /api/patients/{patientId}/receipt-system-link` | `billing.operate` | 本文：`externalPatientNumber`、`confirmedPatientNumber`（画面が表示していた ZERO の患者番号。パスの患者の番号と違えば 409 `patient-number-mismatch`）。既にあれば 409 `patient-link-exists`、その番号が別の患者に使われていれば 409 `external-number-in-use`（相手の患者を示さない） |
 | `POST /api/encounters/{encounterId}/billing-submissions` | `billing.operate` | 本文：`idempotencyKey`、`patientId`。6.5。応答：下の「連携の今の状態」。409 `same-day-visit-already-submitted`：同じ患者番号・診療日・診療科の来院を別の受付で既に送っている（その送信の患者が今の受付の患者と同じときだけ、その受付の `encounterId` を返す。違えば返さない。画面は「同じ日・同じ診療科の別の受付で既に送っています。この受付はレセコンで直接扱ってください」の趣旨を出す。6.5 の手順5） |
 | `GET /api/encounters/{encounterId}/billing-submissions` | `billing.operate.view` | 応答：`state`（下の「連携の今の状態」）と `attempts`（台帳。試行の一覧：送信の ID・試行の番号・種類（`send`・`inquire`）・開始と終了の時刻・結果の分類（結果がなければ `null`）・レセコンの符号）。送った内容のうち患者番号は返さない |

@@ -566,3 +566,39 @@ fieldset.form-row > legend.label {
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
 }
+
+/* ---- 会計連携（画面B）と確かめ（画面B2）。docs/specs/visit-flow.md 14.8節 ---- */
+.billing-part {
+  margin-top: 0.75rem;
+}
+
+.billing-part h3 {
+  margin: 0.25rem 0;
+}
+
+/* 状態の下の文。注意の枠（billing-attention）を重ねるときに枠と文字が離れるよう内側に余白を取る。 */
+.billing-guide {
+  margin: 0.25rem 0;
+  padding: 0.35rem 0.5rem;
+}
+
+.billing-state-label {
+  padding: 0 0.25rem;
+}
+
+/* 対応づけの確かめでは、レセコンの患者番号を大きく ID の字体で出す（0とO、1とl を見分ける。UI-8-5）。 */
+.billing-number-large {
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.billing-external-number {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+/* 見出しの中の状態の文字は1行の中の要素なので、注意の枠を外側に出して文字に重ねない。 */
+.billing-state-label.billing-attention {
+  outline-offset: 2px;
+}

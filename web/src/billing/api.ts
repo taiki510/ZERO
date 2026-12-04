@@ -1,0 +1,152 @@
+// 会計連携の API（docs/specs/visit-flow.md 7.3節、docs/specs/billing-link.md 7節）を呼ぶ口。API の形の正本はその2つ。
+// 応答は使う項目だけを確かめて型にする。形が違えば UnexpectedResponseError にし、推測で補わない。
+// 書き込みの本文には、いつもこの画面が開いた受付の encounterId と、その受付の患者 patientId を入れる（サーバーが照らす。HZ-106）。
+// 連携の状態は、サーバーが返した state をそのまま使い、試行から組み立て直さない（7.3節）。
+import { UnexpectedResponseError } from '../auth/session'
+import { call, type ApiResult, type StaffRef } from '../patients/api'
+import type { PatientId } from '../patients/patientId'
+import { parseBillingView, type BillingView } from '../reception/api'
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function rec(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw new UnexpectedResponseError('応答の形が違います')
+  return value
+}
+
+function str(value: unknown, what: string): string {
+  if (typeof value !== 'string') throw new UnexpectedResponseError(`${what} の形が違います`)
+  return value
+}
+
+function optStr(value: unknown, what: string): string | null {
+  if (value === null || value === undefined) return null
+  return str(value, what)
+}
+
+function list(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new UnexpectedResponseError('一覧の形が違います')
+  return value
+}
+
+// ---- 型 ----
+
+/** 試行の種類（送信・照会）。 */
+export type AttemptMode = 'send' | 'inquire'
+
+/** 試行の結果の分類（billing-link.md 5.2節。結果がなければ null）。 */
+export type AttemptOutcome = 'accepted' | 'rejected' | 'auth_failure' | 'other_terminal_in_use' | 'not_delivered' | 'unknown' | 'found' | 'not_found'
+
+const outcomes: readonly string[] = ['accepted', 'rejected', 'auth_failure', 'other_terminal_in_use', 'not_delivered', 'unknown', 'found', 'not_found']
+
+export type Attempt = {
+  readonly attemptNumber: number
+  readonly mode: AttemptMode
+  readonly startedAt: string
+  readonly finishedAt: string | null
+  readonly outcome: AttemptOutcome | null
+  readonly errorCode: string | null
+}
+
+function attempt(value: unknown): Attempt {
+  const r = rec(value)
+  if (typeof r.attemptNumber !== 'number' || !Number.isInteger(r.attemptNumber)) throw new UnexpectedResponseError('試行の番号の形が違います')
+  if (r.mode !== 'send' && r.mode !== 'inquire') throw new UnexpectedResponseError('試行の種類の形が違います')
+  const o = r.outcome
+  if (o !== null && o !== undefined && (typeof o !== 'string' || !outcomes.includes(o))) throw new UnexpectedResponseError('試行の結果の形が違います')
+  return {
+    attemptNumber: r.attemptNumber,
+    mode: r.mode,
+    startedAt: str(r.startedAt, '開始の時刻'),
+    finishedAt: optStr(r.finishedAt, '終了の時刻'),
+    outcome: (o ?? null) as AttemptOutcome | null,
+    errorCode: optStr(r.errorCode, 'レセコンの符号'),
+  }
+}
+
+/** 連携の今の状態（visit-flow.md 7.3節の state）。 */
+export type BillingState = BillingView & {
+  readonly submissionId: string | null
+  readonly lastAttempt: Attempt | null
+  readonly externalVisitRef: string | null
+  readonly serverNow: string
+}
+
+export function parseState(value: unknown): BillingState {
+  const r = rec(value)
+  return {
+    ...parseBillingView(r),
+    submissionId: optStr(r.submissionId, '送信の識別子'),
+    lastAttempt: r.lastAttempt === null || r.lastAttempt === undefined ? null : attempt(r.lastAttempt),
+    externalVisitRef: optStr(r.externalVisitRef, 'レセコンの受付'),
+    serverNow: str(r.serverNow, 'サーバーの時刻'),
+  }
+}
+
+export type Ledger = { readonly state: BillingState; readonly attempts: readonly Attempt[] }
+
+/** レセコンの患者番号の対応（visit-flow.md 7.3節。M2.5 は常に not_verified）。 */
+export type PatientLink = {
+  readonly externalPatientNumber: string
+  readonly linkedAt: string
+  readonly linkedBy: StaffRef
+  readonly verified: boolean
+}
+
+function patientLink(value: unknown): PatientLink | null {
+  if (value === null) return null
+  const r = rec(value)
+  const by = rec(r.linkedBy)
+  return {
+    externalPatientNumber: str(r.externalPatientNumber, 'レセコンの患者番号'),
+    linkedAt: str(r.linkedAt, '対応づけた日時'),
+    linkedBy: { staffId: str(by.staffId, '職員ID'), displayName: typeof by.displayName === 'string' ? by.displayName : null },
+    // 「確かめた」と読めるのは verified のときだけ。ほかの値は未確認として出す（取り違えの見逃しを防ぐ側に倒す）。
+    verified: r.verification === 'verified',
+  }
+}
+
+/** レセコンの患者番号の形（billing-link.md 5.1節。半角の英数字1〜20文字）。 */
+export const externalNumberPattern = /^[0-9A-Za-z]{1,20}$/
+
+/** 入力を、全角の英数字は半角にして見せる（visit-flow.md 14.8節）。前後の空白は除く。それ以外は直さない（形の確かめは別）。 */
+export function normalizeExternalNumber(value: string): string {
+  return value.replace(/[０-９Ａ-Ｚａ-ｚ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).trim()
+}
+
+// ---- 呼び出し ----
+
+export function fetchLedger(encounterId: string): Promise<ApiResult<Ledger>> {
+  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/billing-submissions`, (v) => {
+    const r = rec(v)
+    return { state: parseState(r.state), attempts: list(r.attempts).map(attempt) }
+  })
+}
+
+export function fetchLink(patientId: PatientId): Promise<ApiResult<PatientLink | null>> {
+  return call('GET', `/api/patients/${encodeURIComponent(patientId)}/receipt-system-link`, patientLink)
+}
+
+/** 対応づける。confirmedPatientNumber は、確かめの画面に出した ZERO の患者番号（帯2と同じ値。7.3節）。 */
+export function linkPatient(patientId: PatientId, externalPatientNumber: string, confirmedPatientNumber: string): Promise<ApiResult<PatientLink | null>> {
+  return call('POST', `/api/patients/${encodeURIComponent(patientId)}/receipt-system-link`, patientLink, { externalPatientNumber, confirmedPatientNumber })
+}
+
+export function submit(encounterId: string, patientId: PatientId, idempotencyKey: string): Promise<ApiResult<BillingState>> {
+  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/billing-submissions`, parseState, { idempotencyKey, patientId })
+}
+
+export function inquire(submissionId: string, patientId: PatientId, encounterId: string, attemptKey: string): Promise<ApiResult<BillingState>> {
+  return call('POST', `/api/billing-submissions/${encodeURIComponent(submissionId)}/inquiries`, parseState, { attemptKey, patientId, encounterId })
+}
+
+export function resend(submissionId: string, patientId: PatientId, encounterId: string, attemptKey: string): Promise<ApiResult<BillingState>> {
+  return call('POST', `/api/billing-submissions/${encodeURIComponent(submissionId)}/resends`, parseState, { attemptKey, patientId, encounterId })
+}
+
+/** 409 same-day-visit-already-submitted の、同じ患者の別の受付（なければ null。別の患者の受付はサーバーが返さない）。 */
+export function sameDayEncounterOf(body: Record<string, unknown>): string | null {
+  return typeof body.encounterId === 'string' ? body.encounterId : null
+}

@@ -1,0 +1,442 @@
+// 会計連携（画面B・確かめ B2。#289、docs/specs/visit-flow.md 14.8節）を、偽のAPIで確かめる。APIの形は visit-flow.md 7.3節・billing-link.md 7節。
+// 別の患者の会計に付く取り違え（HZ-106）、「不明」を「受理」と読み違えて二重に送ること（HZ-107、REQ-502 の2・REQ-503 の3）、
+// 結果の分からない送信を新しい鍵で送り直すこと（REQ-501 の3）を残す。架空の患者だけを使う。
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Session } from '../auth/session'
+import { Workspace } from '../shell/Workspace'
+import type { Attempt, AttemptOutcome, BillingState } from './api'
+import { guideOf } from './format'
+
+configure({ asyncUtilTimeout: 5000 })
+vi.setConfig({ testTimeout: 20000 })
+
+const doctor = { staffId: 'd-1', displayName: '架空 一郎' }
+const clerkStaff = { staffId: 'c-1', displayName: '架空 医事' }
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function problem(status: number, type: string, extra: Record<string, unknown> = {}) {
+  return json({ type: `urn:zero:problem:${type}`, title: 'x', status, ...extra }, status)
+}
+
+const jiro = { patientId: 'p-2', patientNumber: '789', name: '架空　次郎', nameKana: 'カクウ　ジロウ', birthDate: '1990-02-02', sex: 'male' }
+const taro = { patientId: 'p-1', patientNumber: '1234', name: '架空　太郎', nameKana: 'カクウ　タロウ', birthDate: '1980-01-01', sex: 'male' }
+
+const detail = (p: typeof jiro) => ({
+  ...p,
+  age: 36,
+  hasSameKana: false,
+  hasActiveIdentityLink: false,
+  demographicsVersion: { versionId: `v-${p.patientId}`, version: 1, changeKind: 'registration', recordedAt: '2026-12-01T00:00:00Z', recordedBy: doctor },
+  postalCode: null,
+  address: null,
+  phone: null,
+  registeredAt: '2026-12-01T00:00:00Z',
+  registeredBy: doctor,
+  identityLinks: [],
+  pendingCorrectionReview: false,
+  versions: [],
+  identityLinkHistory: [],
+})
+
+const acceptedAt = '2026-12-04T00:31:00Z' // 09:31（Asia/Tokyo）
+const serverNow = '2026-12-04T01:55:00Z'
+
+const notSubmitted: BillingState = {
+  status: 'not_submitted',
+  previousAttemptNotDelivered: false,
+  rejectionCategory: null,
+  needsInquiry: false,
+  sameDayVisitSubmittedElsewhere: false,
+  submissionId: null,
+  lastAttempt: null,
+  externalVisitRef: null,
+  serverNow,
+}
+
+const attempt = (n: number, mode: 'send' | 'inquire', outcome: AttemptOutcome | null, errorCode: string | null = null): Attempt & Record<string, unknown> => ({
+  submissionId: 's-1',
+  attemptNumber: n,
+  mode,
+  startedAt: '2026-12-04T01:50:00Z',
+  finishedAt: outcome === null ? null : '2026-12-04T01:51:00Z',
+  outcome,
+  errorCode,
+  unknownCause: outcome === 'unknown' ? 'timeout' : null,
+})
+
+const unknownState: BillingState = { ...notSubmitted, status: 'unknown', needsInquiry: true, submissionId: 's-1', lastAttempt: attempt(1, 'send', 'unknown') }
+const acceptedState: BillingState = { ...notSubmitted, status: 'accepted', submissionId: 's-1', lastAttempt: attempt(1, 'send', 'accepted'), externalVisitRef: 'V-0001' }
+
+type Call = { method: string; url: string; body: Record<string, unknown> | null }
+
+type Server = {
+  encounterStatus?: string
+  link?: boolean
+  state?: BillingState
+  attempts?: unknown[]
+  /** 送信・照会・送り直し・対応づけの応答を、順に差し替える（なければ既定の応答）。 */
+  submits?: (() => Response | Promise<Response>)[]
+  inquiries?: (() => Response | Promise<Response>)[]
+  resends?: (() => Response | Promise<Response>)[]
+  links?: (() => Response)[]
+  ledgerFails?: boolean
+}
+
+function fakeServer(server: Server = {}) {
+  const calls: Call[] = []
+  let state: BillingState = server.state ?? notSubmitted
+  let attempts: unknown[] = server.attempts ?? (state.lastAttempt === null ? [] : [state.lastAttempt])
+  let link: unknown = server.link === false ? null : { externalPatientNumber: '12345', linkedAt: '2026-12-01T00:00:00Z', linkedBy: clerkStaff, verification: 'not_verified' }
+  const encStatus = server.encounterStatus ?? 'examination_finished'
+  const row = (p: typeof jiro, encounterId: string) => ({
+    encounterId,
+    status: encStatus,
+    patientId: p.patientId,
+    patientNumber: p.patientNumber,
+    name: p.name,
+    nameKana: p.nameKana,
+    birthDate: p.birthDate,
+    age: 36,
+    sex: p.sex,
+    hasSameKana: false,
+    hasActiveIdentityLink: false,
+    acceptedAt,
+    department: { id: 'dep-1', code: '01', name: '内科' },
+    attendingPhysician: doctor,
+    visitKind: 'first',
+    billing: state,
+  })
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null
+    calls.push({ method, url, body })
+    if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
+    if (url === '/api/system/status') return json({ status: 'ok', instanceId: 'x', instanceCreatedAt: '2026-12-01T00:00:00Z', applicationVersion: '0' })
+    if (url === '/api/encounters' && method === 'GET') return json({ serviceDate: '2026-12-04', serverNow, items: [row(jiro, 'e-2'), row(taro, 'e-1')] })
+    const enc = /^\/api\/encounters\/([^/]+)$/.exec(url)
+    if (enc) {
+      const p = enc[1] === 'e-1' ? 'p-1' : 'p-2'
+      const at = enc[1] === 'e-9' ? '2026-12-04T00:02:00Z' : acceptedAt
+      return json({ encounterId: enc[1], patientId: p, serviceDate: '2026-12-04', acceptedAt: at, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'first', status: encStatus })
+    }
+    if (/^\/api\/encounters\/[^/]+\/billing-submissions$/.test(url) && method === 'GET') {
+      if (server.ledgerFails) throw new TypeError('network')
+      return json({ state, attempts })
+    }
+    if (/^\/api\/encounters\/[^/]+\/billing-submissions$/.test(url) && method === 'POST') {
+      const next = server.submits?.shift()
+      if (next) return next()
+      state = acceptedState
+      attempts = [acceptedState.lastAttempt]
+      return json(state)
+    }
+    if (url === '/api/billing-submissions/s-1/inquiries') {
+      const next = server.inquiries?.shift()
+      if (next) return next()
+      state = acceptedState
+      attempts = [...attempts, attempt(attempts.length + 1, 'inquire', 'found')]
+      return json(state)
+    }
+    if (url === '/api/billing-submissions/s-1/resends') {
+      const next = server.resends?.shift()
+      if (next) return next()
+      state = acceptedState
+      return json(state)
+    }
+    if (/^\/api\/patients\/[^/]+\/receipt-system-link$/.test(url)) {
+      if (method === 'POST') {
+        const next = server.links?.shift()
+        if (next) return next()
+        link = { externalPatientNumber: body?.externalPatientNumber, linkedAt: '2026-12-04T01:00:00Z', linkedBy: clerkStaff, verification: 'not_verified' }
+        return json(link, 201)
+      }
+      return json(link)
+    }
+    const m = /^\/api\/patients\/([^/?]+)(.*)$/.exec(url)
+    if (m && method === 'GET') return json(detail(m[1] === 'p-1' ? taro : jiro))
+    return new Response('', { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return { calls, setState: (s: BillingState) => (state = s) }
+}
+
+const basePermissions = ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view']
+
+const clerk: Session = { userId: 'dev-clerk', displayName: '架空 医事', roles: ['clerk'], permissions: [...basePermissions, 'billing.operate'], idleTimeoutSeconds: 600 }
+const nurse: Session = { userId: 'dev-nurse', displayName: '架空 看護', roles: ['nurse'], permissions: basePermissions, idleTimeoutSeconds: 600 }
+
+async function openBillingOf(name: RegExp, session: Session = clerk) {
+  render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+  fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+  fireEvent.click(await screen.findByRole('row', { name }))
+  fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
+  await screen.findByRole('region', { name: /2\. 会計連携の状態/ })
+}
+
+const stateRegion = () => screen.getByRole('region', { name: /2\. 会計連携の状態/ })
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', () => {
+  it('REQ-501-5・HZ-106：対応づけは確かめの画面で ZERO の患者と番号を見比べてから送り、本文に表示していた患者番号を入れる。全角は半角に直して見せる', async () => {
+    const { calls } = fakeServer({ link: false })
+    await openBillingOf(/架空　次郎/)
+    expect(screen.getByRole('heading', { name: /会計連携　対象：患者ID 0000789/ })).toBeTruthy()
+    const input = screen.getByLabelText('レセコンの患者番号') as HTMLInputElement
+    await waitFor(() => expect(document.activeElement).toBe(input)) // 次にすることの最初の操作（14.11節）
+    expect(within(stateRegion()).getByText('先にレセコンの患者番号を対応づけてください（上の1）')).toBeTruthy()
+    expect((within(stateRegion()).getByRole('button', { name: '送信の内容を確かめる…' }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.change(input, { target: { value: '12-3' } })
+    fireEvent.click(screen.getByRole('button', { name: '対応づける…' }))
+    expect(screen.getByText('半角の英数字（20文字まで）で入れてください')).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    fireEvent.change(input, { target: { value: '９９００３' } })
+    expect(input.value).toBe('99003')
+    fireEvent.click(screen.getByRole('button', { name: '対応づける…' }))
+    const dialog = screen.getByRole('dialog', { name: 'レセコンの患者番号を対応づける' })
+    expect(dialog.textContent).toContain('ZERO の患者：患者ID 0000789')
+    expect(dialog.textContent).toContain('架空　次郎（カクウ　ジロウ）1990/02/02')
+    expect(dialog.textContent).toContain('レセコンの患者番号：99003')
+    expect(dialog.textContent).toContain('今の版では付け替えられません')
+    expect(document.activeElement).toBe(dialog) // 最初のフォーカスは見出し（確かめる内容。UI-5-4）
+    fireEvent.click(within(dialog).getByRole('button', { name: '対応づける' }))
+    await screen.findByText(/を対応づけました/)
+    const post = calls.find((c) => c.method === 'POST' && c.url.endsWith('/receipt-system-link'))!
+    expect(post.url).toBe('/api/patients/p-2/receipt-system-link')
+    expect(post.body).toEqual({ externalPatientNumber: '99003', confirmedPatientNumber: '789' })
+    expect(screen.getByText(/未確認：レセコンの患者情報とは照らしていません/)).toBeTruthy()
+    expect(screen.getByText(/対応づけ：架空 医事/)).toBeTruthy()
+  })
+
+  it('REQ-501-5：別の患者に使われている番号の 409 は相手を出さずに文で知らせ、入力を残す', async () => {
+    fakeServer({ link: false, links: [() => problem(409, 'external-number-in-use')] })
+    await openBillingOf(/架空　次郎/)
+    const input = screen.getByLabelText('レセコンの患者番号') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'ZQ1' } })
+    fireEvent.click(screen.getByRole('button', { name: '対応づける…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '対応づける' }))
+    await screen.findByText('この番号は、既に別の患者に対応づけられています。番号を確かめてください')
+    expect(input.value).toBe('ZQ1')
+  })
+
+  it('REQ-501-1：受付が診察終了より前なら、送信を押せず理由を出す', async () => {
+    fakeServer({ encounterStatus: 'in_examination' })
+    await openBillingOf(/架空　次郎/)
+    expect(within(stateRegion()).getByText('診察が終わり、記録が確定してから送れます')).toBeTruthy()
+    expect((within(stateRegion()).getByRole('button', { name: '送信の内容を確かめる…' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('REQ-501-1：送信の確かめに送る内容の全体と患者を出し、受付と受付の患者を本文に入れて送る。応答の状態をそのまま出す', async () => {
+    const { calls } = fakeServer()
+    await openBillingOf(/架空　次郎/)
+    const open = within(stateRegion()).getByRole('button', { name: '送信の内容を確かめる…' })
+    await waitFor(() => expect(document.activeElement).toBe(open))
+    fireEvent.click(open)
+    const dialog = screen.getByRole('dialog', { name: '会計連携に送信する' })
+    expect(dialog.textContent).toContain('患者ID 0000789　架空　次郎（カクウ　ジロウ）1990/02/02（満36歳）　男')
+    expect(dialog.textContent).toContain('送る内容：レセコンの患者番号 12345（未確認）／診療日 2026/12/04／診療科 内科')
+    expect(dialog.textContent).toContain('担当医 架空 一郎／来院の種類 初診／確定した記録：あり')
+    expect(document.activeElement).toBe(dialog)
+    fireEvent.click(within(dialog).getByRole('button', { name: '送信する' }))
+    await screen.findByText('レセコンが受け付けました（レセコンの受付：V-0001）。レセコンで会計を進めてください')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/encounters/e-2/billing-submissions')!
+    expect(post.body?.patientId).toBe('p-2')
+    expect(typeof post.body?.idempotencyKey).toBe('string')
+    expect(within(stateRegion()).queryByRole('button')).toBeNull() // 受理：操作なし
+  })
+
+  it('REQ-501-3：応答が届かない送信は「確かめられませんでした」と出し、同じ鍵で送り直すだけにする。閉じても新しい鍵の送信を出さない', async () => {
+    const { calls } = fakeServer({ submits: [() => Promise.reject(new TypeError('network')), () => problem(503, 'commit-outcome-unknown')] })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '送信の内容を確かめる…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送信する' }))
+    await screen.findByText(/送信できたかどうか確かめられませんでした。［送信されたか確かめる］を押してください（同じ送信としてもう一度送ります。二重には送りません）/)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送信されたか確かめる' }))
+    await screen.findByRole('button', { name: '送信されたか確かめる' })
+
+    // 閉じても、画面には［送信されたか確かめる］だけが残り、新しい鍵で送る［送信の内容を確かめる…］は出ない。
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'やめる' }))
+    expect(within(stateRegion()).queryByRole('button', { name: '送信の内容を確かめる…' })).toBeNull()
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '送信されたか確かめる' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送信されたか確かめる' }))
+    await screen.findByText(/レセコンが受け付けました/)
+
+    const keys = calls.filter((c) => c.method === 'POST' && c.url.endsWith('/billing-submissions')).map((c) => c.body?.idempotencyKey)
+    expect(keys).toHaveLength(3)
+    expect(new Set(keys).size).toBe(1)
+  })
+
+  it('REQ-502-2・REQ-503-3：「不明」は注意の枠と文字で出し、照会だけを出して送り直しを出さない。照会は確かめずに送り、受理になる', async () => {
+    const { calls } = fakeServer({ state: unknownState })
+    await openBillingOf(/架空　次郎/)
+    const label = within(stateRegion()).getByText('要対応：不明（照会が要る）')
+    expect(label.className).toContain('billing-attention')
+    expect(within(stateRegion()).getByText('要対応：届いたかどうか分かりません（時間切れなど）。二重に登録しないよう、送り直す前に［照会する］を押してください')).toBeTruthy()
+    expect(within(stateRegion()).queryByRole('button', { name: /送り直し|送信の内容/ })).toBeNull()
+    const inquireButton = within(stateRegion()).getByRole('button', { name: '照会する' })
+    await waitFor(() => expect(document.activeElement).toBe(inquireButton))
+    fireEvent.click(inquireButton)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await screen.findByText(/レセコンが受け付けました/)
+    const call = calls.find((c) => c.url === '/api/billing-submissions/s-1/inquiries')!
+    expect(call.body).toMatchObject({ patientId: 'p-2', encounterId: 'e-2' })
+  })
+
+  it('REQ-503-3：照会の応答が届かなければ、同じ鍵でもう一度照会する', async () => {
+    const { calls } = fakeServer({ state: unknownState, inquiries: [() => Promise.reject(new TypeError('network'))] })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '照会する' }))
+    await screen.findByText(/照会できたかどうか確かめられませんでした/)
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '照会する' }))
+    await screen.findByText(/レセコンが受け付けました/)
+    const keys = calls.filter((c) => c.url.endsWith('/inquiries')).map((c) => c.body?.attemptKey)
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toBe(keys[1])
+  })
+
+  it('REQ-503-1：拒否（業務のエラー）は符号を文に入れ、送り直しの確かめに前回の結果を出して、同じ送信に送り直す', async () => {
+    const rejected: BillingState = { ...notSubmitted, status: 'rejected', rejectionCategory: 'business_error', submissionId: 's-1', lastAttempt: attempt(1, 'send', 'rejected', 'E99') }
+    const { calls } = fakeServer({ state: rejected })
+    await openBillingOf(/架空　次郎/)
+    expect(within(stateRegion()).getByText('要対応：レセコンが受け付けませんでした（符号 E99）。レセコンで患者・受付の内容を確かめてから、送り直してください')).toBeTruthy()
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '送り直しの内容を確かめる…' }))
+    const dialog = screen.getByRole('dialog', { name: '会計連携に送り直す' })
+    expect(dialog.textContent).toContain('前回の結果：拒否（業務のエラー）（符号 E99） 10:51。前回と同じ内容を送ります。')
+    fireEvent.click(within(dialog).getByRole('button', { name: '送り直す' }))
+    await screen.findByText(/レセコンが受け付けました/)
+    expect(calls.find((c) => c.url === '/api/billing-submissions/s-1/resends')?.body).toMatchObject({ patientId: 'p-2', encounterId: 'e-2' })
+  })
+
+  it('HZ-107：同じ日・同じ診療科の別の受付で送っていたら、受付時刻を入れた文と、その受付を開く操作を出す', async () => {
+    fakeServer({ submits: [() => problem(409, 'same-day-visit-already-submitted', { encounterId: 'e-9' })] })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '送信の内容を確かめる…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送信する' }))
+    await screen.findByText(/要対応：同じ日・同じ診療科の別の受付（09:02 受付）で、この患者の来院を既にレセコンへ送っています。この受付はレセコンで直接扱ってください/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(within(stateRegion()).getByRole('button', { name: 'その受付の会計連携を開く' })).toBeTruthy()
+  })
+
+  it('HZ-107：409 に受付がない（別の患者の送信）ときは、受付時刻も開く操作も出さない', async () => {
+    fakeServer({ submits: [() => problem(409, 'same-day-visit-already-submitted')] })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '送信の内容を確かめる…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送信する' }))
+    await screen.findByText(/要対応：同じ日・同じ診療科の別の受付で、この患者の来院を既に/)
+    expect(screen.queryByRole('button', { name: 'その受付の会計連携を開く' })).toBeNull()
+    await act(async () => {})
+    expect(screen.queryByText(/受付）で/)).toBeNull()
+  })
+
+  it('REQ-503-6：送信の記録を番号の順に、種類・時刻・結果の分類・符号で出す。患者番号は出さない', async () => {
+    const after: BillingState = { ...acceptedState, lastAttempt: attempt(3, 'send', 'accepted') }
+    fakeServer({ state: after, attempts: [attempt(3, 'send', 'accepted'), attempt(1, 'send', 'unknown'), attempt(2, 'inquire', 'not_found')] })
+    await openBillingOf(/架空　次郎/)
+    const table = screen.getByRole('table', { name: /送信と照会の記録/ })
+    const rows = within(table).getAllByRole('row').slice(1).map((r) => r.textContent)
+    expect(rows).toEqual(['1送信10:5010:51不明（時間切れなど）―', '2照会10:5010:51見つからなかった―', '3送信10:5010:51受理―'])
+  })
+
+  it('REQ-503-6：記録がないときは「まだ送信していません」', async () => {
+    fakeServer()
+    await openBillingOf(/架空　次郎/)
+    expect(screen.getByText('まだ送信していません。')).toBeTruthy()
+  })
+
+  it('REQ-701：医事職員でない職員（billing.operate なし）は、状態と記録を見られるが操作のボタンが出ない', async () => {
+    fakeServer({ state: unknownState, link: false })
+    await openBillingOf(/架空　次郎/, nurse)
+    expect(within(stateRegion()).getByText('要対応：不明（照会が要る）')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /照会する|対応づける|送信の内容|送り直し/ })).toBeNull()
+    expect(screen.queryByLabelText('レセコンの患者番号')).toBeNull()
+    expect(screen.getByText(/この画面は見るだけです/)).toBeTruthy()
+  })
+
+  it('UI-6-10：状態を読めなければ、前の内容を出さずに文を出す', async () => {
+    fakeServer({ ledgerFails: true })
+    render(<Workspace session={clerk} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+    fireEvent.click(await screen.findByRole('row', { name: /架空　次郎/ }))
+    fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
+    await screen.findByText('会計連携の状態を読み込めませんでした。通信を確かめて、もう一度試してください。')
+    expect(screen.queryByRole('region', { name: /2\. 会計連携の状態/ })).toBeNull()
+  })
+})
+
+describe('画面R1：受付一覧から会計連携を開く（visit-flow.md 14.3節）', () => {
+  it('REQ-105：医事職員は行の上の Enter で会計連携を開く。開くのは選んだ行の患者と受付', async () => {
+    const { calls } = fakeServer()
+    render(<Workspace session={clerk} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+    const row = await screen.findByRole('row', { name: /架空　太郎/ })
+    fireEvent.keyDown(row, { key: 'Enter' })
+    await screen.findByRole('heading', { name: /会計連携　対象：患者ID 0001234　架空　太郎/ })
+    expect(calls.some((c) => c.url === '/api/encounters/e-1/billing-submissions')).toBe(true)
+    expect(calls.some((c) => c.url === '/api/encounters/e-2/billing-submissions')).toBe(false)
+  })
+
+  it('HZ-107：同じ日・同じ診療科の2つ目の受付は、一覧で普通の「未送信」と見分けられる（要対応には数えない）', async () => {
+    fakeServer({ state: { ...notSubmitted, sameDayVisitSubmittedElsewhere: true } })
+    render(<Workspace session={clerk} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+    expect((await screen.findAllByText('未送信（同じ日・同じ診療科は別の受付で送信済み）')).length).toBe(2)
+    expect(screen.getByText('会計連携の要対応：0件')).toBeTruthy()
+  })
+})
+
+describe('14.8節の表：状態ごとの文と操作を一つに決める（guideOf）', () => {
+  const finished = { status: 'examination_finished' as const }
+  const cases: [string, BillingState, string, string | null][] = [
+    ['未送信（送れる）', notSubmitted, '', 'send'],
+    ['送信中', { ...notSubmitted, status: 'sending', submissionId: 's-1', lastAttempt: attempt(1, 'send', null) }, '送信しています（10:50 に開始）。少し待ってから［状態を読み直す］を押してください', 'reload'],
+    ['受理', acceptedState, 'レセコンが受け付けました（レセコンの受付：V-0001）。レセコンで会計を進めてください', null],
+    ['不明', unknownState, '要対応：届いたかどうか分かりません（時間切れなど）。二重に登録しないよう、送り直す前に［照会する］を押してください', 'inquire'],
+    [
+      '不明（照会でも分からない）',
+      { ...unknownState, lastAttempt: attempt(2, 'inquire', 'unknown') },
+      '要対応：照会でも分かりませんでした。少し待ってから、もう一度［照会する］を押してください。続くときは管理者に知らせてください',
+      'inquire',
+    ],
+    [
+      '未送信（つながらなかった）',
+      { ...notSubmitted, previousAttemptNotDelivered: true, submissionId: 's-1', lastAttempt: attempt(1, 'send', 'not_delivered') },
+      '要対応：前回の送信はレセコンに届きませんでした（つながらなかった）。送り直せます',
+      'resend',
+    ],
+    [
+      '未送信（照会で見つからなかった）',
+      { ...notSubmitted, previousAttemptNotDelivered: true, submissionId: 's-1', lastAttempt: attempt(2, 'inquire', 'not_found') },
+      '要対応：前回の送信はレセコンに届きませんでした（照会で見つからなかった）。送り直せます',
+      'resend',
+    ],
+    [
+      '拒否（認証の失敗）',
+      { ...notSubmitted, status: 'rejected', rejectionCategory: 'auth_failure', submissionId: 's-1', lastAttempt: attempt(1, 'send', 'auth_failure') },
+      '要対応：レセコンへの接続の設定（認証）に問題があります。管理者に知らせてください。直ったら送り直せます',
+      'resend',
+    ],
+    [
+      '拒否（他端末使用中）',
+      { ...notSubmitted, status: 'rejected', rejectionCategory: 'other_terminal_in_use', submissionId: 's-1', lastAttempt: attempt(1, 'send', 'other_terminal_in_use', '90') },
+      '要対応：レセコンでこの患者を別の端末が開いています。閉じてもらってから送り直してください',
+      'resend',
+    ],
+  ]
+  it.each(cases)('REQ-502-2・REQ-503-3：%s', (_name, state, text, action) => {
+    const g = guideOf(finished, true, state)
+    expect(g.text ?? '').toBe(text)
+    expect(g.action).toBe(action)
+    expect(g.actionDisabled).toBe(false)
+  })
+})
