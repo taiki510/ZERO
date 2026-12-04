@@ -37,6 +37,12 @@ export function Dialog({ title, onCancel, initialFocus, children }: DialogProps)
     ;(firstFocus.current?.current ?? ref.current)?.focus()
     return () => before?.focus()
   }, [])
+  // 開いている間、中のフォーカスが失われたら（押したボタンが押せなくなった・消えた。ブラウザは body に落とす）ダイアログに戻す。
+  // 戻さないと、Tab が後ろの画面へ移り、Esc もダイアログに届かない（UI-7-6）。描画のたびに確かめ、遅れて落ちる分は focusout で拾う。
+  useEffect(() => {
+    const el = ref.current
+    if (el !== null && focusLost(el)) el.focus()
+  })
   return (
     <div className="dialog-backdrop">
       <div
@@ -46,6 +52,13 @@ export function Dialog({ title, onCancel, initialFocus, children }: DialogProps)
         aria-labelledby={id}
         tabIndex={-1}
         className="dialog"
+        onBlur={() => {
+          // 押せなくなったボタンからフォーカスが外れたとき（focusout の先がない）。外れた後の状態を見てから戻す。
+          window.setTimeout(() => {
+            const el = ref.current
+            if (el !== null && el.isConnected && focusLost(el)) el.focus()
+          }, 0)
+        }}
         onKeyDown={(e) => {
           if (e.key === 'Escape' && onCancel) {
             e.stopPropagation()
@@ -56,13 +69,22 @@ export function Dialog({ title, onCancel, initialFocus, children }: DialogProps)
           const items = Array.from(
             ref.current.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), textarea, select, [tabindex="0"]'),
           )
-          if (items.length === 0) return
+          // 押せる操作がない間（送信中など）は、フォーカスをダイアログの中に留める。
+          if (items.length === 0) {
+            e.preventDefault()
+            return
+          }
           const first = items[0]
           const last = items[items.length - 1]
-          if (e.shiftKey && document.activeElement === first) {
+          const active = document.activeElement
+          // ダイアログそのもの・文（tabIndex=-1）にフォーカスがあるときも、外へ出さず中の操作へ移す。
+          if (!(active instanceof HTMLElement) || !items.includes(active)) {
+            e.preventDefault()
+            ;(e.shiftKey ? last : first).focus()
+          } else if (e.shiftKey && active === first) {
             e.preventDefault()
             last.focus()
-          } else if (!e.shiftKey && document.activeElement === last) {
+          } else if (!e.shiftKey && active === last) {
             e.preventDefault()
             first.focus()
           }
@@ -73,6 +95,16 @@ export function Dialog({ title, onCancel, initialFocus, children }: DialogProps)
       </div>
     </div>
   )
+}
+
+/**
+ * ダイアログの中のフォーカスが失われたか（どこにもない・body に落ちた、または中の押せなくなった要素に残っている）。
+ * 別の重なる画面など、外の要素にあるフォーカスは奪わない。
+ */
+function focusLost(dialog: HTMLElement): boolean {
+  const active = document.activeElement
+  if (active === null || active === document.body) return true
+  return dialog.contains(active) && (active as HTMLButtonElement | HTMLInputElement).disabled === true
 }
 
 /** 患者IDを7桁で出す（ID・数値の欄の字体。UI-8-5）。 */

@@ -374,6 +374,96 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
   })
 })
 
+describe('画面B・B2のフォーカス（UI-7-6、visit-flow.md 14.11節）', () => {
+  const active = () => document.activeElement as HTMLElement
+
+  it('UI-7-6：送信の間と結果が分からないとき、フォーカスは確かめの画面の中にあり、Tab で外へ出ない。結果が分からなければ Esc で閉じ、［送信されたか確かめる］に置く', async () => {
+    let fail: (e: Error) => void = () => undefined
+    fakeServer({ submits: [() => new Promise<Response>((_, reject) => (fail = reject))] })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '送信の内容を確かめる…' }))
+    const dialog = screen.getByRole('dialog', { name: '会計連携に送信する' })
+    const send = within(dialog).getByRole('button', { name: '送信する' })
+    send.focus()
+    fireEvent.click(send)
+    // 送信の間：押せなくなったボタンでなく「送信しています…」に置く。押せる操作がないので Tab は止め、Esc では閉じない。
+    await waitFor(() => expect(active().textContent).toContain('送信しています…'))
+    expect(dialog.contains(active())).toBe(true)
+    expect(fireEvent.keyDown(active(), { key: 'Tab' })).toBe(false)
+    fireEvent.keyDown(active(), { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBe(dialog)
+
+    await act(async () => fail(new TypeError('network')))
+    // 結果が分からない：その文に置く（慎重に読ませる）。Tab は中の操作へ移り、後ろの画面へ出ない。
+    await waitFor(() => expect(active().textContent).toContain('送信できたかどうか確かめられませんでした'))
+    expect(dialog.contains(active())).toBe(true)
+    expect(fireEvent.keyDown(active(), { key: 'Tab' })).toBe(false)
+    expect(active()).toBe(within(dialog).getByRole('button', { name: 'やめる' }))
+    fireEvent.keyDown(active(), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(active()).toBe(within(stateRegion()).getByRole('button', { name: '送信されたか確かめる' })))
+  })
+
+  it('UI-7-6・14.11：送信の結果が出て閉じた後は、読み直しの後に次にすることの最初の操作（なければ見出し）に置く', async () => {
+    fakeServer()
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '送信の内容を確かめる…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送信する' }))
+    await screen.findByText(/レセコンが受け付けました/)
+    // 受理：操作がないので見出し。
+    await waitFor(() => expect(active()).toBe(screen.getByRole('heading', { name: /会計連携　対象：患者ID 0000789/ })))
+  })
+
+  it('UI-7-6・14.11：照会で見つからなかったら、読み直しの後に［送り直しの内容を確かめる…］に置く（Enter → Tab でなく、続けて Enter で確かめへ）', async () => {
+    const notFound: BillingState = { ...notSubmitted, previousAttemptNotDelivered: true, submissionId: 's-1', lastAttempt: attempt(2, 'inquire', 'not_found') }
+    const server = fakeServer({ state: unknownState, inquiries: [() => json(notFound)] })
+    await openBillingOf(/架空　次郎/)
+    const inquireButton = within(stateRegion()).getByRole('button', { name: '照会する' })
+    await waitFor(() => expect(active()).toBe(inquireButton))
+    server.setState(notFound)
+    fireEvent.click(inquireButton)
+    const resendButton = await within(stateRegion()).findByRole('button', { name: '送り直しの内容を確かめる…' })
+    await waitFor(() => expect(active()).toBe(resendButton))
+    expect((resendButton as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('UI-7-6・14.11：対応づけの後は［送信の内容を確かめる…］に置く', async () => {
+    fakeServer({ link: false })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.change(screen.getByLabelText('レセコンの患者番号'), { target: { value: '99001' } })
+    fireEvent.click(screen.getByRole('button', { name: '対応づける…' }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '対応づける' }))
+    await screen.findByText(/を対応づけました/)
+    await waitFor(() => expect(active()).toBe(within(stateRegion()).getByRole('button', { name: '送信の内容を確かめる…' })))
+  })
+
+  it('UI-7-6：別の患者に使われている番号の 409 の後は、入力の欄に置く', async () => {
+    fakeServer({ link: false, links: [() => problem(409, 'external-number-in-use')] })
+    await openBillingOf(/架空　次郎/)
+    const input = screen.getByLabelText('レセコンの患者番号')
+    fireEvent.change(input, { target: { value: 'ZQ1' } })
+    fireEvent.click(screen.getByRole('button', { name: '対応づける…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '対応づける' }))
+    await screen.findByText('この番号は、既に別の患者に対応づけられています。番号を確かめてください')
+    await waitFor(() => expect(active()).toBe(input))
+  })
+
+  it('送り直しの結果が分からないまま閉じたら、状態の文（「送り直してください」）を出さず、注意の文と［送り直されたか確かめる］だけにする', async () => {
+    const rejected: BillingState = { ...notSubmitted, status: 'rejected', rejectionCategory: 'business_error', submissionId: 's-1', lastAttempt: attempt(1, 'send', 'rejected', 'E99') }
+    fakeServer({ state: rejected, resends: [() => Promise.reject(new TypeError('network'))] })
+    await openBillingOf(/架空　次郎/)
+    expect(within(stateRegion()).getByText(/要対応：レセコンが受け付けませんでした/)).toBeTruthy()
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '送り直しの内容を確かめる…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送り直す' }))
+    await within(screen.getByRole('dialog')).findByText(/送り直せたかどうか確かめられませんでした/)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'やめる' }))
+    expect(within(stateRegion()).queryByText(/要対応：レセコンが受け付けませんでした/)).toBeNull()
+    expect(within(stateRegion()).getByText(/送り直せたかどうか確かめられませんでした/)).toBeTruthy()
+    await waitFor(() => expect(active()).toBe(within(stateRegion()).getByRole('button', { name: '送り直されたか確かめる' })))
+  })
+})
+
 describe('画面R1：受付一覧から会計連携を開く（visit-flow.md 14.3節）', () => {
   it('REQ-105：医事職員は行の上の Enter で会計連携を開く。開くのは選んだ行の患者と受付', async () => {
     const { calls } = fakeServer()

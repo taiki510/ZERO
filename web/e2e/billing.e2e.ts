@@ -102,6 +102,8 @@ test('REQ-501・REQ-502-1：医事職員が受付一覧から会計連携を開�
   await linkDialog.getByRole('button', { name: '対応づける', exact: true }).click()
   await expect(page.getByText(/未確認：レセコンの患者情報とは照らしていません/)).toBeVisible()
   await expect(page.getByText(/対応づけ：架空 事務/)).toBeVisible()
+  // 対応づけの後は「次にすること」の最初の操作にフォーカスを置く（UI-7-6、14.11節。body に落とさない）。
+  await expect(state.getByRole('button', { name: '送信の内容を確かめる…' })).toBeFocused()
 
   // 送信：送る内容の全体を確かめてから送る。Enter 1回では送らない（UI-5-4）。
   await state.getByRole('button', { name: '送信の内容を確かめる…' }).click()
@@ -110,8 +112,44 @@ test('REQ-501・REQ-502-1：医事職員が受付一覧から会計連携を開�
   await expect(sendDialog).toContainText('確定した記録：あり')
   await page.keyboard.press('Enter')
   await expect(sendDialog).toBeVisible()
+
+  // 応答が届かない送信（UI-7-6）：サーバーには届け、応答だけ落とす。送信の間も結果が分からないときも、フォーカスは確かめの画面の中にあり、
+  // Tab で後ろの画面へ出ない。Esc で閉じると［送信されたか確かめる］に置く（同じ鍵で確かめ直すだけ）。
+  const focusInDialog = () => page.evaluate(() => document.activeElement?.closest('[role="dialog"]') !== null)
+  let release: () => void = () => undefined
+  const held = new Promise<void>((r) => (release = r))
+  const submitUrl = `**/api/encounters/${encounterId}/billing-submissions`
+  await page.route(submitUrl, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const response = await route.fetch()
+    await held
+    expect(response.status()).toBeLessThan(500)
+    await route.abort('connectionreset')
+  })
   await sendDialog.getByRole('button', { name: '送信する' }).click()
+  await expect(sendDialog.getByText(/送信しています…/)).toBeFocused()
+  await page.keyboard.press('Tab')
+  expect(await focusInDialog()).toBe(true)
+  release()
+  await expect(sendDialog).toContainText('送信できたかどうか確かめられませんでした')
+  expect(await focusInDialog()).toBe(true)
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Tab')
+    expect(await focusInDialog()).toBe(true)
+  }
+  await page.keyboard.press('Escape')
+  await expect(sendDialog).toBeHidden()
+  await page.unroute(submitUrl)
+  const check = state.getByRole('button', { name: '送信されたか確かめる' })
+  await expect(check).toBeFocused()
+  await expect(state.getByRole('button', { name: '送信の内容を確かめる…' })).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(sendDialog).toBeVisible()
+  await sendDialog.getByRole('button', { name: '送信されたか確かめる' }).click()
   await expect(state).toContainText(/レセコンが受け付けました（レセコンの受付：.+）。レセコンで会計を進めてください/)
+  // 受理には操作がないので、見出しにフォーカスを置く。送信の記録は1行だけ（同じ鍵で確かめたので二重にならない）。
+  await expect(page.getByRole('heading', { name: /会計連携\s対象/ })).toBeFocused()
+  await expect(page.getByRole('table', { name: /送信と照会の記録/ }).getByRole('row')).toHaveCount(2)
   await expect(page.getByRole('table', { name: /送信と照会の記録/ }).getByRole('row').nth(1)).toContainText('受理')
 
   // 受付一覧に戻ると、会計連携の列が「受理」、状態が「会計待ち」。

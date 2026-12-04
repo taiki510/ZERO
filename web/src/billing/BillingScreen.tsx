@@ -86,7 +86,15 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
   const headingRef = useRef<HTMLHeadingElement>(null)
   const numberRef = useRef<HTMLInputElement>(null)
   const actionRef = useRef<HTMLButtonElement>(null)
+  /** 確かめの画面の「送信しています…」「対応づけています…」と、結果が分からないときの文（押せる操作がない間・慎重に読ませたい間のフォーカスの置き場）。 */
+  const sendingRef = useRef<HTMLParagraphElement>(null)
+  const unknownRef = useRef<HTMLDivElement>(null)
+  const linkSendingRef = useRef<HTMLParagraphElement>(null)
   const focused = useRef(false)
+  /** 操作の結果が出た後に「次にすること」へフォーカスを置く頼み（数が増えたら、読み直しが終わってから置く）。 */
+  const [focusRequest, setFocusRequest] = useState(0)
+  const focusHandled = useRef(0)
+  const requestFocus = useCallback(() => setFocusRequest((n) => n + 1), [])
 
   useEffect(() => {
     alive.current = true
@@ -160,18 +168,48 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
   const state = ledger?.state ?? null
   const guide = encounter !== null && state !== null ? guideOf(encounter, link !== null, state) : null
 
+  /**
+   * 「次にすること」の最初の操作にフォーカスを置く（14.11節）。無ければ見出し。
+   * 番号の入力の欄は、医事職員で・対応がなく・取り消されていない受付のときだけ出る。
+   */
+  const focusNext = useCallback(() => {
+    if (!alive.current) return
+    const input = numberRef.current
+    const action = actionRef.current
+    if (canOperate && input !== null && !input.disabled) input.focus()
+    else if (canOperate && action !== null && !action.disabled) action.focus()
+    else headingRef.current?.focus()
+  }, [canOperate])
+
   // 開いたときのフォーカス（14.11節）：「次にすること」の最初の操作。無ければ見出し。
   useEffect(() => {
     if (focused.current || encounter === null || guide === null) return
     focused.current = true
     // 患者を開いた直後の描画（帯2・前の画面のフォーカスの片付け）の後に移す（診察画面と同じ。ExamScreen）。
-    const timer = window.setTimeout(() => {
-      if (canOperate && link === null && encounter.status !== 'cancelled') numberRef.current?.focus()
-      else if (canOperate && actionRef.current !== null && !actionRef.current.disabled) actionRef.current.focus()
-      else headingRef.current?.focus()
-    }, 0)
+    const timer = window.setTimeout(focusNext, 0)
     return () => window.clearTimeout(timer)
-  }, [encounter, guide, canOperate, link])
+  }, [encounter, guide, focusNext])
+
+  // 確かめの画面を閉じた後・照会の後・対応づけの後（UI-7-6）：開いた元のボタンは読み直しの間に押せなくなるか別の操作に替わるので、
+  // 読み直しが終わってから、開いたときと同じ規則でフォーカスを置く（body に落としたままにしない）。
+  useEffect(() => {
+    if (focusRequest === focusHandled.current) return
+    if (loading || inquiring || confirm !== null || linkConfirm !== null) return
+    focusHandled.current = focusRequest
+    // ダイアログが閉じるときの「開く前の場所に戻す」の後に置く。
+    window.setTimeout(focusNext, 0)
+  }, [focusRequest, loading, inquiring, confirm, linkConfirm, focusNext])
+
+  // 確かめの画面の中：送信の間は「送信しています…」、結果が分からないときはその文にフォーカスを置く（押せなくなったボタンに残さない。UI-7-6）。
+  const confirmPhase = confirm?.phase ?? null
+  useEffect(() => {
+    if (confirmPhase === 'sending') sendingRef.current?.focus()
+    else if (confirmPhase === 'unknown') unknownRef.current?.focus()
+  }, [confirmPhase])
+  const linkSending = linkConfirm?.sending ?? false
+  useEffect(() => {
+    if (linkSending) linkSendingRef.current?.focus()
+  }, [linkSending])
 
   const applyState = (next: BillingState) => {
     setLedger((l) => (l === null ? l : { ...l, state: next }))
@@ -198,6 +236,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
       const r = await linkPatient(patient.patientId, number, patient.patientNumber)
       if (!alive.current) return
       setLinkConfirm(null)
+      requestFocus()
       if (r.ok) {
         setLink(r.value)
         setNumberInput('')
@@ -207,7 +246,6 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
       const p = r.problem
       if (p.status === 409 && p.type === 'external-number-in-use') {
         setNumberError('この番号は、既に別の患者に対応づけられています。番号を確かめてください')
-        numberRef.current?.focus()
       } else if (p.status === 409 && p.type === 'patient-number-mismatch') {
         setLinkMessage({ kind: 'error', text: '開いている患者と合いません。患者を開き直してください。' })
       } else if (p.status === 409 && p.type === 'patient-link-exists') {
@@ -215,7 +253,6 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
         reload()
       } else if (p.status === 400) {
         setNumberError('半角の英数字（20文字まで）で入れてください')
-        numberRef.current?.focus()
       } else if (p.status === 404) {
         setLinkMessage({ kind: 'error', text: 'この患者が見つかりませんでした。受付一覧から開き直してください。' })
       } else {
@@ -225,6 +262,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
     } catch (error) {
       if (!alive.current) return
       setLinkConfirm(null)
+      requestFocus()
       if (error instanceof NetworkError) {
         setLinkMessage({ kind: 'error', text: '対応づけできたかどうか確かめられませんでした。通信を確かめて、［状態を読み直す］で対応を確かめてください。' })
         return
@@ -248,6 +286,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
     setConfirm(null)
     setPending(null)
     setMessage(text)
+    requestFocus()
     if (readAgain) reload()
   }
 
@@ -272,6 +311,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
       if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
         const text = failure(error, '送信できませんでした')
         setConfirm(null)
+        requestFocus()
         if (text !== '') setMessage({ kind: 'error', text })
         return
       }
@@ -345,7 +385,10 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
   const closeConfirm = () => {
     if (confirm === null || confirm.phase === 'sending') return
     // 結果が分からないまま閉じたときは、鍵を残す（画面に［送信されたか確かめる］を出す）。
-    if (confirm.phase === 'unknown') setPending(confirm)
+    if (confirm.phase === 'unknown') {
+      setPending(confirm)
+      requestFocus()
+    }
     setConfirm(null)
   }
 
@@ -390,7 +433,10 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
       const text = failure(error, '照会できませんでした')
       if (text !== '') setMessage({ kind: 'error', text })
     } finally {
-      if (alive.current) setInquiring(false)
+      if (alive.current) {
+        setInquiring(false)
+        requestFocus()
+      }
     }
   }
 
@@ -459,7 +505,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
     )
   } else if (canOperate && guide.action === 'send') {
     actionButton = (
-      <button type="button" ref={actionRef} className="primary" disabled={busy || guide.actionDisabled} aria-describedby={guide.text !== null ? 'billing-guide' : undefined} onClick={() => openConfirm('send')}>
+      <button type="button" ref={actionRef} className="primary" disabled={busy || guide.actionDisabled} aria-describedby={guide.text !== null && pending === null ? 'billing-guide' : undefined} onClick={() => openConfirm('send')}>
         送信の内容を確かめる…
       </button>
     )
@@ -542,7 +588,8 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
         <h3 id="billing-state-title">
           2. 会計連携の状態：<span className={statusText.attention ? 'billing-attention billing-state-label' : 'billing-state-label'}>{statusText.text}</span>
         </h3>
-        {guide.text !== null && (
+        {/* 結果の分からない送信・送り直しがあるときは、操作は［…確かめる］だけなので、状態の文（「送り直せます」など）を出さず下の注意の文だけにする。 */}
+        {guide.text !== null && pending === null && (
           <p id="billing-guide" className={guide.attention ? 'billing-attention billing-guide' : 'billing-guide'}>
             {guide.text}
           </p>
@@ -616,7 +663,11 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
           </p>
           <p>レセコンの画面で、この番号の患者の氏名・生年月日がこの患者と同じかを見比べてください。</p>
           <p>対応づけた後は、今の版では付け替えられません。</p>
-          {linkConfirm.sending && <p role="status">対応づけています…</p>}
+          {linkConfirm.sending && (
+            <p role="status" ref={linkSendingRef} tabIndex={-1}>
+              対応づけています…
+            </p>
+          )}
           <div className="dialog-actions">
             <button type="button" disabled={linkConfirm.sending} onClick={() => setLinkConfirm(null)}>
               やめる
@@ -646,13 +697,19 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
               {state.lastAttempt.errorCode !== null ? `（符号 ${state.lastAttempt.errorCode}）` : ''} {formatTime(state.lastAttempt.finishedAt ?? state.lastAttempt.startedAt)}。前回と同じ内容を送ります。
             </p>
           )}
-          {confirm.phase === 'sending' && <p role="status">送信しています…（30秒ほどかかることがあります）</p>}
+          {confirm.phase === 'sending' && (
+            <p role="status" ref={sendingRef} tabIndex={-1}>
+              送信しています…（30秒ほどかかることがあります）
+            </p>
+          )}
           {confirm.phase === 'unknown' && (
-            <Notice kind="warning">
-              {confirm.op === 'send'
-                ? '送信できたかどうか確かめられませんでした。［送信されたか確かめる］を押してください（同じ送信としてもう一度送ります。二重には送りません）。'
-                : '送り直せたかどうか確かめられませんでした。［送り直されたか確かめる］を押してください（同じ送り直しとしてもう一度送ります。二重には送りません）。'}
-            </Notice>
+            <div ref={unknownRef} tabIndex={-1}>
+              <Notice kind="warning">
+                {confirm.op === 'send'
+                  ? '送信できたかどうか確かめられませんでした。［送信されたか確かめる］を押してください（同じ送信としてもう一度送ります。二重には送りません）。'
+                  : '送り直せたかどうか確かめられませんでした。［送り直されたか確かめる］を押してください（同じ送り直しとしてもう一度送ります。二重には送りません）。'}
+              </Notice>
+            </div>
           )}
           <div className="dialog-actions">
             <button type="button" disabled={confirm.phase === 'sending'} onClick={closeConfirm}>
