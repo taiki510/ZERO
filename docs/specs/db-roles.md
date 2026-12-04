@@ -211,7 +211,7 @@ WHERE <対象のスキーマ>
   1. `scripts/protected-paths.regex` に `DatabasePrivilegeRules` のファイルの道筋が入り、`DatabasePrivilegeManifest` は入らない。
   2. `scripts/gate-guard.sh` が、規則のファイルを変えたPRを検知する（試しのブランチで確かめる）。
 - 依存：T-02a（ファイルの置き場所が決まった後）。T-02a と同じPRに入れない（担当と承認の経路を分けるため）。
-- リスク：A（関門を強める変更でも、関門のファイルの変更なので `gate-change-approved` と独立レビューが要る。`docs/process/authority.md`）
+- リスク：A（関門を強める変更でも、関門のファイルの変更なので `gate-change-approved` と独立レビューが要る。`docs/process/workflow.md` の「並行作業の決まり」）
 - 影響：`scripts/protected-paths.regex`
 - 担当：基盤担当。開発担当は触らない
 
