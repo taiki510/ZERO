@@ -1,4 +1,4 @@
-最終更新：2026-12-05 104周目（#284 の CI 通過、code-reviewer と security-reviewer を起動。#246 は developer が実装中で #287 が出た）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 105周目（動作中の担当の結果待ちのみ。#284 レビュー中、#287 CI待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
