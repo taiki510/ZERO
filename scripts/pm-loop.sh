@@ -8,7 +8,9 @@
 #   運転設定が「停止」 → Claude を起動せず、ZERO_LOOP_STOPPED_WAIT_SEC 待つ
 #   監視役の緊急停止（audit-stop の Issue。ADR-0017） → Claude を起動せず、ZERO_LOOP_STOPPED_WAIT_SEC 待つ
 #   運転設定を確かめられない（main を最新にできない、運転設定の行がない。#169） → Claude を起動せず、ZERO_LOOP_UNKNOWN_WAIT_SEC 待つ
-#   使用量が「区切る」 → 上限を超えた枠のリセット時刻＋ZERO_LOOP_RESET_MARGIN_SEC まで待つ
+#   使用量が「区切る」 → 上限を超えた枠のリセット時刻＋ZERO_LOOP_RESET_MARGIN_SEC まで待つ。ただし
+#     ZERO_LOOP_USAGE_RECHECK_SEC ごとに確かめ直す（手動のリセットや予定より早いリセットで使用率が下がったとき、
+#     pm.env の上限を上げたときに、リセット時刻を待たずに再開するため）
 #   使用量が「測れない」 → ZERO_LOOP_UNKNOWN_WAIT_SEC 待つ
 #   前のサイクルが動いている → ZERO_LOOP_BUSY_WAIT_SEC 待つ
 #   失敗 → ZERO_LOOP_FAIL_WAIT_SEC から、続けて失敗するたびに倍にして待つ（ZERO_LOOP_FAIL_WAIT_MAX_SEC まで）
@@ -53,6 +55,7 @@
 #   ZERO_LOOP_UNKNOWN_WAIT_SEC    既定 600（10分）
 #   ZERO_LOOP_BUSY_WAIT_SEC       既定 600（10分）
 #   ZERO_LOOP_RESET_MARGIN_SEC    既定 300（5分）
+#   ZERO_LOOP_USAGE_RECHECK_SEC   リセットを待つ間に使用量を確かめ直す間隔。既定 3600（1時間）
 #   ZERO_LOOP_FAIL_WAIT_SEC       既定 600（10分）
 #   ZERO_LOOP_FAIL_WAIT_MAX_SEC   既定 10800（3時間）
 #   ZERO_LOOP_CYCLE_TIMEOUT       pm-cycle.sh 全体（git の操作や使用量の確認を含む）の時間の上限
@@ -72,6 +75,8 @@ stopped_wait="${ZERO_LOOP_STOPPED_WAIT_SEC:-900}"
 unknown_wait="${ZERO_LOOP_UNKNOWN_WAIT_SEC:-600}"
 busy_wait="${ZERO_LOOP_BUSY_WAIT_SEC:-600}"
 reset_margin="${ZERO_LOOP_RESET_MARGIN_SEC:-300}"
+usage_recheck="${ZERO_LOOP_USAGE_RECHECK_SEC:-3600}"
+[[ "$usage_recheck" =~ ^[1-9][0-9]*$ ]] || usage_recheck=3600
 fail_wait="${ZERO_LOOP_FAIL_WAIT_SEC:-600}"
 fail_wait_max="${ZERO_LOOP_FAIL_WAIT_MAX_SEC:-10800}"
 cycle_timeout="${ZERO_LOOP_CYCLE_TIMEOUT:-4h}"
@@ -434,7 +439,13 @@ while true; do
       resume_at="$(sed -n 's/^resume_at=//p' "$HOME/.local/state/zero/usage-check.kv" 2>/dev/null | head -n 1)"
       if [[ "$resume_at" =~ ^[0-9]+$ ]] && (( resume_at + reset_margin > now && resume_at <= now + max_pause )); then
         wait=$(( resume_at + reset_margin - now ))
-        log "使用量が上限に近いため、枠のリセットまで待ちます。"
+        if (( wait > usage_recheck )); then
+          # 手動のリセットなどで使用率が下がっていれば、次の周の確認で再開する
+          wait=$usage_recheck
+          log "使用量が上限に近いため、枠のリセット（$(TZ=Asia/Tokyo date -d "@${resume_at}" '+%Y-%m-%d %H:%M')、日本時間）まで待ちます。それまでも ${usage_recheck}秒ごとに確かめ直します。"
+        else
+          log "使用量が上限に近いため、枠のリセットまで待ちます。"
+        fi
       else
         wait=$unknown_wait
         log "使用量が上限に近いが、リセット時刻を読み取れないため、少し待って確かめ直します。"
