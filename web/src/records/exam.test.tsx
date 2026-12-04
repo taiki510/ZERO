@@ -136,8 +136,8 @@ const physician: Session = {
   idleTimeoutSeconds: 600,
 }
 
-async function openExamOf(name: RegExp) {
-  render(<Workspace session={physician} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+async function openExamOf(name: RegExp, onLogout: () => Promise<void> = async () => undefined) {
+  render(<Workspace session={physician} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={onLogout} />)
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name }))
   fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '診察画面を開く' }))
@@ -192,6 +192,29 @@ describe('画面X：診察画面（REQ-303、REQ-320、visit-flow.md 14.6節）'
     expect(dialog.textContent).toContain('下書きとして保存できませんでした')
     fireEvent.click(within(dialog).getByRole('button', { name: 'この画面に残る' }))
     expect(field(/S（患者の訴え）/).value).toBe('保存できない入力')
+  })
+
+  it('HZ-110：帯1の［ログアウト］でも、先に下書きを保存してからログアウトを頼む。保存できなければ「ログアウトすると」と書いて確かめる', async () => {
+    const calls = fakeServer({ saves: [() => problem(500, 'internal-error')] })
+    const onLogout = vi.fn(async () => undefined)
+    await openExamOf(/架空　太郎/, onLogout)
+    await screen.findByRole('heading', { name: /診察　対象/ })
+    fireEvent.change(field(/S（患者の訴え）/), { target: { value: 'ログアウトの前の入力' } })
+    fireEvent.click(screen.getByRole('button', { name: 'ログアウト' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'ログアウトする前に確かめてください' })
+    expect(dialog.textContent).toContain('下書きとして保存できませんでした。ログアウトすると、保存していない入力は失われます。')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'この画面に残る' }))
+    expect(onLogout).not.toHaveBeenCalled()
+    expect(field(/S（患者の訴え）/).value).toBe('ログアウトの前の入力')
+
+    // 2回目の保存は通る：保存してからログアウトを頼み、確かめは出さない。
+    fireEvent.click(screen.getByRole('button', { name: 'ログアウト' }))
+    await vi.waitFor(() => expect(onLogout).toHaveBeenCalledTimes(1))
+    const puts = calls.filter((c) => c.method === 'PUT')
+    expect(puts).toHaveLength(2)
+    expect(puts[1].body).toMatchObject({ subjective: 'ログアウトの前の入力', patientId: 'p-1', encounterId: 'e-1' })
+    expect(screen.queryByRole('dialog', { name: 'ログアウトする前に確かめてください' })).toBeNull()
   })
 
   it('REQ-301-2：受付済みの受付は［診察を始める］を押すまで4欄を書けない', async () => {
