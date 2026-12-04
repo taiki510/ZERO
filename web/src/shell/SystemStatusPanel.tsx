@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
-import { fetchSystemStatus, type SystemStatus } from '../systemStatus'
+import { Notice } from '../patients/ui'
+import { fetchSystemStatus, SystemStatusUnavailableError, systemStatusLabel, type SystemStatus } from '../systemStatus'
 
 type LoadState =
   | { kind: 'loading' }
@@ -26,7 +27,14 @@ export function SystemStatusPanel({ onUnauthorized }: Props) {
           onUnauthorized()
           return
         }
-        setState({ kind: 'failed', message: error instanceof Error ? error.message : String(error) })
+        // 何ができなかったかと次にすることを書く。HTTP の番号・例外の文は出さない（UI-6-2）。
+        setState({
+          kind: 'failed',
+          message:
+            error instanceof SystemStatusUnavailableError
+              ? 'システム状態を読み込めませんでした。サーバーかデータベースが応答していません。時間をおいて画面を開き直し、続くときは管理者に知らせてください。'
+              : 'システム状態を読み込めませんでした。通信を確かめて、画面を開き直してください。',
+        })
       })
     return () => controller.abort()
   }, [onUnauthorized])
@@ -35,11 +43,11 @@ export function SystemStatusPanel({ onUnauthorized }: Props) {
     <section aria-label="システム状態">
       <h2>システム状態</h2>
       {state.kind === 'loading' && <p>確認しています…</p>}
-      {state.kind === 'failed' && <p role="alert">{state.message}</p>}
+      {state.kind === 'failed' && <Notice kind="error">{state.message}</Notice>}
       {state.kind === 'loaded' && (
         <dl>
           <dt>状態</dt>
-          <dd>{state.status.status}</dd>
+          <dd>{systemStatusLabel(state.status.status)}</dd>
           <dt>DBインスタンスID</dt>
           <dd>{state.status.instanceId}</dd>
           <dt>アプリの版</dt>

@@ -3,7 +3,7 @@
 //
 // 【実装前の受入テスト】設計メモがないため、次のAPIと文言を仮定している（#83 の設計と食い違えば直す）。
 //   - GET  /api/auth/session ：ログイン済みなら 200 と
-//       { userId, displayName, permissions: string[], idleTimeoutSeconds: number }、未ログインは 401。
+//       { userId, displayName, roles: string[]（#185 で足した）, permissions: string[], idleTimeoutSeconds: number }、未ログインは 401。
 //   - POST /api/auth/login   ：body { userId, password }。成功 200（session と同じ形）、失敗 401。
 //   - ログイン画面：ラベル「利用者ID」「パスワード」、ボタン「ログイン」。失敗時は role="alert"。
 //   - ロック画面：role="dialog"、アクセシブル名「画面ロック」。パスワード欄とボタン「再認証」を持つ。
@@ -15,6 +15,7 @@ import App from './App'
 const session = {
   userId: 'test-user-01',
   displayName: '試験 花子',
+  roles: ['physician'],
   permissions: ['test.read'],
   idleTimeoutSeconds: 300,
 }

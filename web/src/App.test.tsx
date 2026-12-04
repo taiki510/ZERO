@@ -8,6 +8,7 @@ import App from './App'
 const session = {
   userId: 'test-user-01',
   displayName: '試験 花子',
+  roles: ['physician'],
   permissions: [],
   idleTimeoutSeconds: 300,
 }
@@ -51,11 +52,15 @@ describe('App（ログイン後の業務画面のシステム状態）', () => {
     expect(await screen.findByText('11111111-2222-3333-4444-555555555555')).toBeTruthy()
   })
 
-  it('shows an error message when the status API fails', async () => {
+  // 前は「HTTP 503」が本文に出ることを確かめていたが、UI-6-2（HTTP の番号を本文に出さない）と食い違うため、
+  // 何ができなかったかが書かれ、番号が出ないことを確かめる形に直した（#185）。失敗の知らせが出ることは前と同じく確かめる。
+  it('shows an error message when the status API fails (without the HTTP status number, UI-6-2)', async () => {
     stubApi(() => new Response('', { status: 503 }))
 
     render(<App />)
 
-    expect((await screen.findByRole('alert')).textContent).toContain('HTTP 503')
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('システム状態を読み込めませんでした')
+    expect(alert.textContent).not.toMatch(/HTTP|503/)
   })
 })

@@ -121,12 +121,13 @@ function fakeServer(rows: Row[], options: Options = {}) {
 const session: Session = {
   userId: 'dev-clerk',
   displayName: '架空 事務',
+  roles: ['clerk'],
   permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view'],
   idleTimeoutSeconds: 600,
 }
 
 function renderTab() {
-  return render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} />)
+  return render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
 }
 
 afterEach(() => {
