@@ -87,6 +87,11 @@ public sealed partial class AuditAction
     public static readonly AuditAction ReceptionStatusChanged = Define("reception.status_changed", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction ReceptionListViewed = Define("reception.list_viewed", ChainKind.Audit);
 
+    // 診療録の下書きと確定（#245、docs/specs/visit-flow.md 8節）。患者IDは記録の行の値から取る。本文（4欄）は入れない（REQ-704 の2）。
+    public static readonly AuditAction RecordDraftCreated = Define("record.draft_created", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction RecordDraftSaved = Define("record.draft_saved", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction RecordFinalized = Define("record.finalized", ChainKind.Audit, requiresPatient: true);
+
     // ---- 監査ログそのものの操作（NFR-017 の2・3。audit の連鎖） ----
     public static readonly AuditAction AuditViewed = Define("audit.viewed", ChainKind.Audit);
     public static readonly AuditAction AuditExported = Define("audit.exported", ChainKind.Audit);
@@ -166,6 +171,12 @@ public sealed class AuditTargetType
 
     /// <summary>受付の状態の遷移（reception.encounter_status_change の行。#244）。</summary>
     public static readonly AuditTargetType EncounterStatusChange = new("encounter_status_change");
+
+    /// <summary>診療録の記録（records.clinical_record の行。#245）。</summary>
+    public static readonly AuditTargetType ClinicalRecord = new("clinical_record");
+
+    /// <summary>診療録の確定した版（records.record_version の行。#245）。</summary>
+    public static readonly AuditTargetType RecordVersion = new("record_version");
 
     private AuditTargetType(string code) => Code = code;
 

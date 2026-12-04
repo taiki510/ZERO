@@ -427,13 +427,12 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
         Assert.Equal("cancelled", (await GetEncounterAsync(s.Clerk, id))["status"]!.GetValue<string>());
     }
 
-    [Fact(Skip = "記録の作成の API（POST /api/encounters/{id}/records）は #245 で作る。#245 の実装の PR でこの Skip を外す（#244 の PR に理由を書いた）")]
+    [Fact]
     [Trait("Req", "REQ-103-5")]
     [Trait("Hazard", "HZ-105")]
-    [Trait("Blocked", "#245")]
     public async Task REQ103_5_encounter_with_a_record_cannot_be_cancelled_and_a_cancelled_encounter_cannot_get_a_record()
     {
-        // 記録の作成（7.2 POST /api/encounters/{id}/records）は #245 の API。#245 の実装が入るまでは動かない。
+        // 記録の作成（7.2 POST /api/encounters/{id}/records）は #245 の API。#245 の実装の PR で Skip を外した。
         var s = await SetUpReceptionAsync();
         var patient = await RegisterOkAsync(s.Clerk, Person(1));
         var withRecord = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s, s.Internal));

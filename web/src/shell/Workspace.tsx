@@ -16,6 +16,8 @@ import { ReasonDialog } from '../patients/ReasonDialog'
 import { RegisterScreen } from '../patients/RegisterScreen'
 import { hasInput, newRegState, validateForm, type RegState } from '../patients/registration'
 import { SearchScreen } from '../patients/SearchScreen'
+import { ExamScreen } from '../records/ExamScreen'
+import type { EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
 import { Dialog, Notice } from '../patients/ui'
@@ -32,7 +34,7 @@ type Props = {
   onPatientChange?: (patient: PatientRef | null) => void
 }
 
-type View = 'home' | 'reception' | 'search' | 'register' | 'patient' | 'reviews' | 'links'
+type View = 'home' | 'reception' | 'search' | 'register' | 'patient' | 'reviews' | 'links' | 'exam'
 
 /** token：この患者をこの回に開いたことの印。開き直すたび・閉じるたびに変わる（読み直しの応答を、頼んだときの「開いた回」に当てるため）。 */
 type Opened = { ref: PatientRef; detail: PatientDetail; token: number }
@@ -62,6 +64,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [reviewCount, setReviewCount] = useState<number | 'error' | null>(null)
   const [searchFocus, setSearchFocus] = useState(0)
   const [patientDirty, setPatientDirty] = useState(false)
+  /** 診察画面（画面X。visit-flow.md 14.6節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
+  const [exam, setExam] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
+  const [examDirty, setExamDirty] = useState(false)
+  /** 診察画面の「離れる前の保存」（保存できた・保存するものがなければ true）。 */
+  const examFlush = useRef<(() => Promise<boolean>) | null>(null)
+  const registerExamFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
+    examFlush.current = flush
+  }, [])
   const [reasonPrompt, setReasonPrompt] = useState<{ identity: string; choose: (r: AccessReason) => void; cancel: () => void } | null>(null)
   const [leavePrompt, setLeavePrompt] = useState<{ message: string; proceed: () => void } | null>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
@@ -250,6 +260,25 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    */
   const guard = useCallback(
     (proceed: () => void, target?: string) => {
+      // 診察画面を離れるときは、知らせより先に下書きの保存を試みる（visit-flow.md 14.6節）。保存できなければ確かめる。
+      if (view === 'exam' && examDirty && examFlush.current !== null) {
+        const flush = examFlush.current
+        void flush().then((saved) => {
+          if (saved) {
+            setExamDirty(false)
+            proceed()
+            return
+          }
+          setLeavePrompt({
+            message: '診察の記録の入力を、下書きとして保存できませんでした。離れると、保存していない入力は失われます。',
+            proceed: () => {
+              setExamDirty(false)
+              proceed()
+            },
+          })
+        })
+        return
+      }
       if (reg !== null && reg.phase === 'unknown') {
         const { body } = validateForm(reg.form)
         setLeavePrompt({
@@ -293,7 +322,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setCompare(false)
       proceed()
     },
-    [reg, compare, patientDirty, opened],
+    [reg, compare, patientDirty, opened, view, examDirty],
   )
 
   const go = useCallback(
@@ -325,6 +354,18 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   )
 
   const openRow = (row: IdentityRow) => openFromList(row.patientId, identityText(row), row.name)
+
+  /** 受付一覧の行から診察画面を開く（14.2節）：患者を開く口をそのまま通し、開けたらその受付の診察画面にする。 */
+  const openExam = (row: EncounterRow) => {
+    guard(() => {
+      void openPatient(row.patientId, identityText(row)).then((ok) => {
+        if (!ok) return
+        setExam({ encounterId: row.encounterId, patientId: row.patientId })
+        setExamDirty(false)
+        setView('exam')
+      })
+    }, row.name !== null ? `${row.name}さん` : identityText(row))
+  }
 
   /** 帯2の「同一人物の疑い」から開く。帯2には相手の氏名を出さないが、開く前の知らせには、印の相手の氏名を書く（UI-3-8）。 */
   const openLinked = (patientId: PatientId, patientNumber: string) => {
@@ -457,7 +498,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
             {view === 'reception' &&
               (can(PERM.reception) ? (
-                <ReceptionListScreen onOpenPatient={(row) => openFromList(row.patientId, identityText(row), row.name)} onSearch={() => go('search')} />
+                <ReceptionListScreen
+                  onOpenPatient={(row) => openFromList(row.patientId, identityText(row), row.name)}
+                  onSearch={() => go('search')}
+                  onOpenExam={openExam}
+                />
               ) : (
                 denied
               ))}
@@ -483,6 +528,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 onOpenOther={openFromList}
                 onDirtyChange={setPatientDirty}
                 onReviewRecorded={loadCount}
+              />
+            )}
+            {view === 'exam' && exam !== null && opened !== null && opened.ref.patientId === exam.patientId && (
+              <ExamScreen
+                key={`${exam.encounterId}:${opened.token}`}
+                encounterId={exam.encounterId}
+                patient={opened.detail}
+                onBack={() => go('reception')}
+                onDirtyChange={setExamDirty}
+                registerFlush={registerExamFlush}
               />
             )}
             {view === 'reviews' && (can(PERM.reviews) ? <ReviewsScreen onOpen={openRow} /> : denied)}

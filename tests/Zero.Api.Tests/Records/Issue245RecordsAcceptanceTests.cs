@@ -6,15 +6,13 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Records;
 
 /// <summary>
-/// 短い記録（SOAPの下書き→確定。#245、リスクA）の受入試験。実装より先に qa が書いた（実装前なので全件失敗する。records スキーマ・API がまだない）。
+/// 短い記録（SOAPの下書き→確定。#245、リスクA）の受入試験。実装より先に qa が書いた（#245 の実装の PR で Status=Pending を外した）。
 /// 条件の出どころ：REQ-303 の1〜3・5、REQ-320 の1〜3・5・6、REQ-701（SOAP は医師だけ）、NFR-012 の3（作成者以外が書けない）、NFR-027 の2〜4のサーバー側
 /// （409 record-context-mismatch）、REQ-703（医療機関の分離）、REQ-702（監査）。設計は visit-flow.md の 5.2・6.2・6.3・7.2・8・9.1・11.1 と ADR-0024。
 /// この PR の範囲に入れないもの（チケットの「入れないもの」）：訂正・追記・取消・同時編集・値の引用（REQ-303 の4）・テンプレート・REQ-320 の4（要約値）。
 /// 複数タブの通し試験（NFR-027 の4）は #247。DB の守りは Issue245RecordsDatabaseTests。
-/// 実装の PR（#245）で Status=Pending を外す。#244 の Skip 付きの試験 REQ103_5_encounter_with_a_record_cannot_be_cancelled_… の Skip も、そのとき外す
-/// （同じ内容を、この PR の REQ103_5_… でも確かめている）。
+/// 実装の PR（#245）で Status=Pending と、#244 の試験 REQ103_5_encounter_with_a_record_cannot_be_cancelled_… の Skip を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 {
     // ---------- REQ-303 の1・2・3：下書きの作成・保存・読み出し ----------
@@ -76,6 +74,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         var (s, patientId, encounterId, recordId, _) = await OneDraftAsync("保存した訴え", "保存した所見", "", "");
 
         var again = NewBrowser();
+        Clock.Advance(TimeSpan.FromSeconds(31)); // 同じワンタイムコードを使い回さない（使い回しはログインで拒まれる。Issue234UnlockRequestTokenTests と同じ）
         Assert.Equal(HttpStatusCode.OK, (await again.LoginAsync(s.PhysicianStaff.User, Clock.GetUtcNow())).StatusCode);
         var list = await ListRecordsOkAsync(again, encounterId);
 
@@ -610,7 +609,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         // 保存：記録 r1（患者1・受付1）に、患者2・受付2の本文
         foreach (var (patientId, encounterId) in new[] { (p2.Id, e1), (p1.Id, e2), (p2.Id, e2) })
         {
-            var save = await SaveAsync(s.Physician, r1, SaveBody(patientId, encounterId, rev1, "二人目の訴えとして書いた", "", "", ""));
+            var save = await SaveAsync(s.Physician, r1, SaveBody(patientId, encounterId, rev1, "二人目の訴えとして書いた", "", "", "", RememberedAcceptedAt(e1))); // 古い画面は記録の診療の日時をそのまま送る
             Assert.Equal(HttpStatusCode.Conflict, save.StatusCode);
             Assert.Equal("urn:zero:problem:record-context-mismatch", await ProblemTypeAsync(save));
             var text = await save.Content.ReadAsStringAsync(Ct);
@@ -645,7 +644,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         var (record, revision) = await CreateDraftOkAsync(s.Physician, eInternal, patient.Id);
         revision = await SaveOkAsync(s.Physician, record, patient.Id, eInternal, revision, "内科の訴え", "", "", "");
 
-        var save = await SaveAsync(s.Physician, record, SaveBody(patient.Id, eDiabetes, revision, "糖尿病内科の受付として書いた", "", "", ""));
+        var save = await SaveAsync(s.Physician, record, SaveBody(patient.Id, eDiabetes, revision, "糖尿病内科の受付として書いた", "", "", "", RememberedAcceptedAt(eInternal)));
         Assert.Equal(HttpStatusCode.Conflict, save.StatusCode);
         Assert.Equal("urn:zero:problem:record-context-mismatch", await ProblemTypeAsync(save));
         var finalize = await FinalizeAsync(s.Physician, record, patient.Id, eDiabetes, revision);

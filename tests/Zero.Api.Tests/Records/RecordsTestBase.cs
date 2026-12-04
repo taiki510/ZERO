@@ -13,7 +13,7 @@ namespace Zero.Api.Tests.Records;
 /// 作成の応答は recordId・revision。保存の応答は revision・lastDraftedAt・clinicalAtOutsideServiceDate。
 /// 一覧（GET /api/encounters/{id}/records）の配列は finalizedVersions・myDrafts・otherDrafts、項目名は 7.2 の表のとおり（書き手は author{staffId,displayName} と推測）。
 /// 保存の PUT は Browser.SendAsync で送る（Browser に PutAsync がない）。
-/// 保存の本文は clinicalAt を常に送る（7.2 の本文の項目。省けない）。呼び出し側が渡さないときは、その受付の受付時刻（acceptedAt。下書きを作った補助が読んで覚えておく）を入れる。
+/// 保存の本文は clinicalAt を常に送る（7.2 の本文の項目。省けない）。呼び出し側が渡さないときは、その受付の受付時刻（acceptedAt。下書きを作った補助が読んで覚えておく）を入れる。覚えていなければ例外にする（今の時刻を黙って入れない）。
 /// 画面は読んだ診療の日時をそのまま送り返すので、実際の使い方に近く、日本時間の0時をまたいでも受付と同じ日のままで不安定にならない。
 /// 受付時刻（accepted_at）と診療日は DB の now()（実際の時計）で決まるので、「サーバーの今より後は 400」の判定と last_drafted_at も、
 /// 試験のホストの固定の時計（FakeClock）ではなく DB の now() で取る、という前提を置いている。TimeProvider で判定すると、受付時刻が「未来」になって試験は落ちる。
@@ -44,6 +44,12 @@ public abstract class RecordsTestBase : ReceptionTestBase
         return ((string)json["recordId"]!, (int)json["revision"]!);
     }
 
+    /// <summary>CreateDraftOkAsync が覚えた受付時刻。覚えていなければ例外（今の時刻を黙って使わない）。</summary>
+    protected static DateTimeOffset RememberedAcceptedAt(string encounterId) =>
+        AcceptedAtOf.TryGetValue(encounterId, out var accepted)
+            ? accepted
+            : throw new InvalidOperationException("この受付の受付時刻を覚えていません。CreateDraftOkAsync で下書きを作るか、clinicalAt を渡してください。");
+
     protected static JsonObject SaveBody(string patientId, string encounterId, int expectedRevision,
         string s = "", string o = "", string a = "", string p = "", DateTimeOffset? clinicalAt = null)
     {
@@ -57,7 +63,9 @@ public abstract class RecordsTestBase : ReceptionTestBase
             ["assessment"] = a,
             ["plan"] = p,
         };
-        body["clinicalAt"] = (clinicalAt ?? (AcceptedAtOf.TryGetValue(encounterId, out var accepted) ? accepted : DateTimeOffset.UtcNow)).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        // 受付時刻を覚えていない受付で既定に頼ると、試験の時計（今）で確かめることになり、日本時間0時台に不安定になる。黙って今を入れずに止める（#261 の申し送り）。
+        var at = clinicalAt ?? RememberedAcceptedAt(encounterId);
+        body["clinicalAt"] = at.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
         return body;
     }
 

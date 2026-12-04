@@ -1,0 +1,640 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Zero.Kernel.Data;
+using Zero.Kernel.Http;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Access;
+using Zero.Modules.Audit;
+using Zero.Modules.Patients;
+using Zero.Modules.Reception;
+
+namespace Zero.Modules.Records;
+
+/// <summary>
+/// 記録の API（docs/specs/visit-flow.md 7.2節）。判定の順は、認証 → 操作の権限（403）→ 対象の取得（404。別の医療機関の ID は存在しない ID と
+/// 1バイトも違わない応答）→ 入力の検査（400）→ 業務の判断（409・作成者でない 403）。
+/// 書き込みの本文は操作の対象の患者 patientId（保存・確定は受付 encounterId も）を持ち、記録・受付が属する患者・受付と食い違えば 409 record-context-mismatch
+/// （本文に実際の患者・受付を入れない）。記録の中身（4欄）を返すのは GET だけ。書き込みの応答・失敗の本文・ログに中身を写さない。
+/// 確定した版を変える口（PUT・PATCH・DELETE）は作らない（REQ-320 の3）。
+/// </summary>
+internal static partial class RecordsEndpoints
+{
+    /// <summary>拒否の記録の上限の時間。要求の取り消し（RequestAborted）とは切り離す（接続を切って拒否の記録を避けさせない。lessons #85）。</summary>
+    private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
+
+    public static void Map(IEndpointRouteBuilder api)
+    {
+        api.MapPost("/encounters/{encounterId}/records", CreateAsync).RequireOperation(Operation.PhysicianRecordWrite);
+        api.MapGet("/encounters/{encounterId}/records", ListAsync).RequireOperation(Operation.PhysicianRecordWriteView);
+        api.MapPut("/records/{recordId}/draft", SaveAsync).RequireOperation(Operation.PhysicianRecordWrite);
+        api.MapPost("/records/{recordId}/finalize", FinalizeAsync).RequireOperation(Operation.PhysicianRecordWrite);
+    }
+
+    // ---- 共通 ----
+
+    private static IResult Problem(int status, string type, string title, Dictionary<string, object?>? extra = null)
+    {
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["type"] = "urn:zero:problem:" + type,
+            ["title"] = title,
+            ["status"] = status,
+        };
+        foreach (var (key, value) in extra ?? [])
+        {
+            body[key] = value;
+        }
+
+        return Results.Json(body, contentType: "application/problem+json", statusCode: status);
+    }
+
+    /// <summary>本文の患者・受付が、記録・受付の患者・受付と食い違う（古い画面・別のタブ）。本文に実際の患者・受付（ID・氏名）を入れない（7節）。</summary>
+    private static IResult ContextMismatch() =>
+        Problem(StatusCodes.Status409Conflict, "record-context-mismatch", "開いている患者・受付と記録の患者・受付が違います。受付一覧から開き直してください");
+
+    private static IResult NotDraftAuthor() =>
+        Problem(StatusCodes.Status403Forbidden, "not-draft-author", "この下書きは別の利用者のものなので、保存・確定できません");
+
+    private static bool IsUniqueViolation(DbUpdateException ex) => ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
+
+    private static PatientId? ReadPatientId(RequestBody input)
+    {
+        if (PatientId.TryParse(input.String("patientId", "患者の指定が正しくありません"), out var patient))
+        {
+            return patient;
+        }
+
+        input.Errors["patientId"] = ["患者の指定が正しくありません"];
+        return null;
+    }
+
+    private static EncounterId? ReadEncounterId(RequestBody input)
+    {
+        if (EncounterId.TryParse(input.String("encounterId", "受付の指定が正しくありません"), out var encounter))
+        {
+            return encounter;
+        }
+
+        input.Errors["encounterId"] = ["受付の指定が正しくありません"];
+        return null;
+    }
+
+    private static Guid ReadRequestId(RequestBody input)
+    {
+        if (Guid.TryParse(input.String("requestId", "要求の識別子が正しくありません"), out var requestId) && requestId != Guid.Empty)
+        {
+            return requestId;
+        }
+
+        input.Errors["requestId"] = ["要求の識別子が正しくありません"];
+        return Guid.Empty;
+    }
+
+    /// <summary>画面が読んだ下書きの revision（1以上の整数）。</summary>
+    private static int ReadExpectedRevision(RequestBody input)
+    {
+        if (input.Element("expectedRevision") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt32(out var revision) && revision >= 1)
+        {
+            return revision;
+        }
+
+        input.Errors["expectedRevision"] = ["下書きの版の指定が正しくありません"];
+        return 0;
+    }
+
+    /// <summary>4欄のひとつ。必ず文字列（空は可）、20,000文字以下、NUL を含まない。誤りの文に入力の値を含めない。</summary>
+    private static string ReadField(RequestBody input, string name)
+    {
+        var text = input.Has(name) ? input.String(name, "文字で入れてください") : null;
+        if (text is null)
+        {
+            input.Errors.TryAdd(name, ["欄の内容がありません"]);
+            return string.Empty;
+        }
+
+        if (text.Length > RecordsDbContext.FieldMaxLength)
+        {
+            input.Errors[name] = [$"{RecordsDbContext.FieldMaxLength}文字以内で入れてください"];
+        }
+        else if (text.Contains('\0', StringComparison.Ordinal))
+        {
+            input.Errors[name] = ["使えない文字が含まれています"];
+        }
+
+        return text;
+    }
+
+    /// <summary>ISO 8601 の日時で、時差（Z か ±hh:mm）が付いているもの。</summary>
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})$", RegexOptions.CultureInvariant)]
+    private static partial Regex IsoDateTimeWithOffset();
+
+    private static DateTimeOffset? ReadClinicalAt(RequestBody input, DateTimeOffset now)
+    {
+        var text = input.String("clinicalAt", "診療の日時が正しくありません");
+        if (text is null || !IsoDateTimeWithOffset().IsMatch(text)
+            || !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at))
+        {
+            input.Errors["clinicalAt"] = ["診療の日時が正しくありません"];
+            return null;
+        }
+
+        if (at > now)
+        {
+            input.Errors["clinicalAt"] = ["今より後の日時は入れられません"];
+            return null;
+        }
+
+        return at;
+    }
+
+    private static async Task<IResult> DenyAsync(IAuditRecorder recorder, AuditAction action, ClinicalRecordRow record)
+    {
+        // 作成者でない職員の保存・確定（NFR-012 の3、REQ-320 の1）。拒否の記録を新しいトランザクションで書く（開いていたトランザクションは取り消される）。
+        using var timeout = new CancellationTokenSource(DenialRecordTimeout);
+        await recorder.RecordFailureAsync(
+            new AuditEvent(action, AuditOutcome.Denied)
+            {
+                Patient = record.PatientId,
+                Target = new AuditTarget(AuditTargetType.ClinicalRecord, AuditTargetId.From(record.Id.Value)),
+            },
+            timeout.Token);
+        return NotDraftAuthor();
+    }
+
+    private static async Task<Func<StaffId, object>> StaffRefsAsync(IStaffDirectory staff, IEnumerable<StaffId> ids, CancellationToken ct)
+    {
+        var names = await staff.GetDisplayNamesAsync(ids.Distinct().ToList(), ct);
+        return id => new { staffId = id.Value, displayName = names.TryGetValue(id, out var name) ? name : null };
+    }
+
+    private static string EncounterStatusCode(EncounterStatus status) => status switch
+    {
+        EncounterStatus.Accepted => "accepted",
+        EncounterStatus.InExamination => "in_examination",
+        EncounterStatus.ExaminationFinished => "examination_finished",
+        EncounterStatus.AwaitingBilling => "awaiting_billing",
+        EncounterStatus.Cancelled => "cancelled",
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
+    };
+
+    // ---- 下書きの作成（6.3） ----
+
+    private static async Task<IResult> CreateAsync(
+        EncounterId encounterId, JsonElement body, HttpContext context, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters,
+        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+        await CreateCoreAsync(encounterId, body, context, store, progress, encounters, unitOfWork, recorder, retried: false, ct);
+
+    private static async Task<IResult> CreateCoreAsync(
+        EncounterId encounterId, JsonElement body, HttpContext context, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters,
+        IUnitOfWork unitOfWork, IAuditRecorder recorder, bool retried, CancellationToken ct)
+    {
+        // 1. 受付をロックする（取消・同じ受付への作成と1件ずつ。6.0・6.4節）。見えなければ（存在しない・別の医療機関）404。
+        var locked = await progress.LockAsync(encounterId, ct);
+        if (locked is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        var input = RequestBody.Read(body, "requestId", "patientId", "recordType");
+        var requestId = ReadRequestId(input);
+        var patient = ReadPatientId(input);
+        if (input.String("recordType", "記録の種類が正しくありません") != RecordCodes.PhysicianSoap)
+        {
+            // M2.5 は医師の SOAP だけ（看護・栄養指導の記録は M3。visit-flow.md 10.4節）。
+            input.Errors.TryAdd("recordType", ["記録の種類が正しくありません"]);
+        }
+
+        if (input.ErrorResult() is { } invalid || patient is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return input.ErrorResult()!;
+        }
+
+        if (locked.PatientId != patient.Value)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return ContextMismatch();
+        }
+
+        // 2. 同じ職員の同じ requestId：同じ受付・患者・種類なら1回目の記録を 200 で返す（結果が分からなかった送り直し）。違えば 409（1回目を返さない）。
+        var staff = store.CurrentStaff;
+        var existing = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Author == staff && r.CreateRequestId == requestId, ct);
+        if (existing is not null)
+        {
+            var same = existing.EncounterId == encounterId && existing.PatientId == patient.Value && existing.RecordType == RecordCodes.PhysicianSoap;
+            if (!same)
+            {
+                await unitOfWork.RollbackAsync(ct);
+                return Problem(StatusCodes.Status409Conflict, "request-id-reused", "この要求は既に別の内容で受け付けています");
+            }
+
+            var revision = await store.Db.Drafts.AsNoTracking().Where(d => d.RecordId == existing.Id)
+                .OrderByDescending(d => d.VersionNumber).Select(d => d.Revision).FirstAsync(ct);
+            await unitOfWork.RollbackAsync(ct);
+            return Results.Ok(new { recordId = existing.Id.Value, revision });
+        }
+
+        // 3. 取消の受付には作らない。
+        if (locked.Status == EncounterStatus.Cancelled)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "encounter-cancelled", "取り消された受付です");
+        }
+
+        // 4. 同じ職員の、同じ受付・同じ種類の確定していない記録があれば 409（二度押し・別のタブで記録が2つにならないように）。
+        var open = await (from r in store.Db.Records.AsNoTracking()
+                          join d in store.Db.Drafts.AsNoTracking() on r.Id equals d.RecordId
+                          where r.EncounterId == encounterId && r.Author == staff && r.RecordType == RecordCodes.PhysicianSoap && d.FinalizedVersionId == null
+                          orderby r.CreatedAt, r.Id
+                          select r.Id).FirstOrDefaultAsync(ct);
+        if (open != default)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "open-draft-exists", "この受付には、確定していないあなたの記録があります", new() { ["recordId"] = open.Value });
+        }
+
+        // 5. 記録と版1の下書きを足す。診療の日時は受付時刻（REQ-303 の3）。受付の状態は変えない（診察の開始は受付の操作）。
+        var summary = await encounters.GetAsync(encounterId, ct) ?? throw new InvalidOperationException("ロックの下で受付が見えなくなりました。");
+        var now = await store.NowAsync(ct);
+        var record = new ClinicalRecordRow
+        {
+            Id = RecordId.New(),
+            PatientId = patient.Value,
+            RecordContext = RecordCodes.EncounterContext,
+            EncounterId = encounterId,
+            RecordType = RecordCodes.PhysicianSoap,
+            Author = staff,
+            CreatedAt = now,
+            CreateRequestId = requestId,
+        };
+        store.Db.Records.Add(record);
+        store.Db.Drafts.Add(new RecordDraftRow
+        {
+            RecordId = record.Id,
+            VersionNumber = 1,
+            PatientId = patient.Value,
+            Author = staff,
+            Subjective = string.Empty,
+            Objective = string.Empty,
+            Assessment = string.Empty,
+            Plan = string.Empty,
+            ClinicalAt = summary.AcceptedAt.ToUniversalTime(),
+            Revision = 1,
+            LastDraftedAt = now,
+        });
+        try
+        {
+            await store.Db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex) && !retried)
+        {
+            // 同じ requestId を別の受付で同時に送った（ロックの行が別々）。やり直して同じ鍵の結果を読み直す（6.0節）。
+            await unitOfWork.RollbackAsync(ct);
+            return await CreateCoreAsync(encounterId, body, context, store, progress, encounters, unitOfWork, recorder, retried: true, ct);
+        }
+
+        recorder.Record(new AuditEvent(AuditAction.RecordDraftCreated, AuditOutcome.Succeeded)
+        {
+            Patient = record.PatientId,
+            Target = new AuditTarget(AuditTargetType.ClinicalRecord, AuditTargetId.From(record.Id.Value)),
+        });
+        await unitOfWork.CommitAsync(ct);
+        context.Response.Headers.Location = $"/api/encounters/{encounterId}/records";
+        return Results.Json(new { recordId = record.Id.Value, revision = 1 }, statusCode: StatusCodes.Status201Created);
+    }
+
+    // ---- 下書きの保存（6.3） ----
+
+    private static async Task<IResult> SaveAsync(
+        RecordId recordId, JsonElement body, RecordStore store, IEncounterDirectory encounters, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+    {
+        // 受付のロックは取らない（受付の状態を変えないため）。下書きの行のロックで同じ下書きへの保存・確定を1件ずつにする。
+        var now = await store.NowAsync(ct);
+        var record = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == recordId, ct);
+        if (record is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        var input = RequestBody.Read(body, "patientId", "encounterId", "expectedRevision", "subjective", "objective", "assessment", "plan", "clinicalAt");
+        var patient = ReadPatientId(input);
+        var encounter = ReadEncounterId(input);
+        var expectedRevision = ReadExpectedRevision(input);
+        var subjective = ReadField(input, "subjective");
+        var objective = ReadField(input, "objective");
+        var assessment = ReadField(input, "assessment");
+        var plan = ReadField(input, "plan");
+        var clinicalAt = ReadClinicalAt(input, now);
+        if (input.ErrorResult() is { } invalid || patient is null || encounter is null || clinicalAt is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return input.ErrorResult()!;
+        }
+
+        if (record.PatientId != patient.Value || record.EncounterId != encounter.Value)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return ContextMismatch();
+        }
+
+        var draft = await store.LockLatestDraftAsync(record.Id, ct) ?? throw new InvalidOperationException("記録に下書きがありません。");
+        if (draft.Author != store.CurrentStaff)
+        {
+            return await DenyAsync(recorder, AuditAction.RecordDraftSaved, record);
+        }
+
+        if (draft.FinalizedVersionId is not null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "draft-already-finalized", "この記録は既に確定されています");
+        }
+
+        if (draft.Revision != expectedRevision)
+        {
+            // 今の revision と保存した時刻だけを返す（中身は返さない。画面は一覧を読み直して並べる。7.2節）。
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "draft-revision-conflict", "この下書きは別の画面で保存されています", new()
+            {
+                ["currentRevision"] = draft.Revision,
+                ["lastDraftedAt"] = draft.LastDraftedAt,
+            });
+        }
+
+        // 診療の日時の日付が受付の診療日と違っても、保存は受け付けて印を返す（止めるのは確定だけ。6.3節）。受付の行は変わらないのでロックは要らない。
+        var summary = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
+        var outside = RecordStore.ServiceDateOf(clinicalAt.Value) != summary.ServiceDate;
+        await store.SaveDraftAsync(draft, new DraftContent(subjective, objective, assessment, plan, clinicalAt.Value), ct);
+        recorder.Record(new AuditEvent(AuditAction.RecordDraftSaved, AuditOutcome.Succeeded)
+        {
+            Patient = record.PatientId,
+            Target = new AuditTarget(AuditTargetType.ClinicalRecord, AuditTargetId.From(record.Id.Value)),
+        });
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new { revision = draft.Revision + 1, lastDraftedAt = now, clinicalAtOutsideServiceDate = outside });
+    }
+
+    // ---- 確定（6.2） ----
+
+    private static async Task<IResult> FinalizeAsync(
+        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IPatientDirectory patients,
+        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+        await FinalizeCoreAsync(recordId, body, store, progress, encounters, patients, unitOfWork, recorder, retried: false, ct);
+
+    private static async Task<IResult> FinalizeCoreAsync(
+        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IPatientDirectory patients,
+        IUnitOfWork unitOfWork, IAuditRecorder recorder, bool retried, CancellationToken ct)
+    {
+        // 1. 記録を読む（見えなければ 404）。本文の患者・受付と照らす。
+        var now = await store.NowAsync(ct);
+        var record = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == recordId, ct);
+        if (record is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        // 端末から送られた確定日時・確定した職員は受け付けない（知らない項目は 400。REQ-320 の2）。
+        var input = RequestBody.Read(body, "requestId", "patientId", "encounterId", "expectedRevision");
+        var requestId = ReadRequestId(input);
+        var patient = ReadPatientId(input);
+        var encounter = ReadEncounterId(input);
+        var expectedRevision = ReadExpectedRevision(input);
+        if (input.ErrorResult() is { } invalid || patient is null || encounter is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return input.ErrorResult()!;
+        }
+
+        if (record.PatientId != patient.Value || record.EncounterId != encounter.Value)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return ContextMismatch();
+        }
+
+        // 2. 受付の行をロックする（ロックの順番：受付 → 自分の行 → 監査。6.0節）。
+        var locked = await progress.LockAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
+
+        // 3. 同じ職員の同じ requestId で確定した版があれば：同じ記録・同じ revision ならその版を返す（何も足さない）。違えば 409。
+        var staff = store.CurrentStaff;
+        var done = await store.Db.Versions.AsNoTracking().SingleOrDefaultAsync(v => v.FinalizedBy == staff && v.FinalizeRequestId == requestId, ct);
+        if (done is not null)
+        {
+            if (done.RecordId != record.Id || done.FinalizedFromRevision != expectedRevision)
+            {
+                await unitOfWork.RollbackAsync(ct);
+                return Problem(StatusCodes.Status409Conflict, "request-id-reused", "この要求は既に別の内容で受け付けています");
+            }
+
+            var current = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
+            await unitOfWork.RollbackAsync(ct);
+            return Results.Ok(FinalizedBody(record, done, current.Status));
+        }
+
+        // 4. 下書きを FOR UPDATE で読み、作成者・確定済み・revision・中身・診療の日時を確かめる。
+        var draft = await store.LockLatestDraftAsync(record.Id, ct) ?? throw new InvalidOperationException("記録に下書きがありません。");
+        if (draft.Author != staff)
+        {
+            return await DenyAsync(recorder, AuditAction.RecordFinalized, record);
+        }
+
+        if (draft.FinalizedVersionId is not null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "draft-already-finalized", "この記録は既に確定されています");
+        }
+
+        if (draft.Revision != expectedRevision)
+        {
+            // 医師が画面で見た内容と違う内容を確定させない（NFR-022）。
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "draft-revision-conflict", "確かめている間に、この下書きは別の画面で保存されました", new()
+            {
+                ["currentRevision"] = draft.Revision,
+                ["lastDraftedAt"] = draft.LastDraftedAt,
+            });
+        }
+
+        if (DraftContent.AllBlank(draft.Subjective, draft.Objective, draft.Assessment, draft.Plan))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status400BadRequest, "all-fields-empty", "4つの欄がすべて空のため、確定できません");
+        }
+
+        var summary = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
+        if (RecordStore.ServiceDateOf(draft.ClinicalAt) != summary.ServiceDate)
+        {
+            // 年や月の打ち間違いを確定させない（7.2節、PR #251 の臨床安全の推奨7）。
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status400BadRequest, "clinical-at-outside-service-date", "診療の日時が受付の日と違うため、確定できません");
+        }
+
+        // 5. 確定時点の患者の基本情報の版（ADR-0022）。
+        var demographicsVersion = await patients.GetCurrentDemographicsVersionAsync(record.PatientId, ct)
+            ?? throw new InvalidOperationException("記録の患者の基本情報が見えません。");
+
+        // 6. 版を足し、下書きに結び付ける。7. 同じトランザクションで受付を「診察終了」へ（REQ-320 の6、ADR-0023）。
+        var version = new RecordVersionRow
+        {
+            Id = RecordVersionId.New(),
+            RecordId = record.Id,
+            PatientId = record.PatientId,
+            VersionNumber = draft.VersionNumber,
+            SupersedesVersionId = null,
+            CorrectionReason = null,
+            Subjective = draft.Subjective,
+            Objective = draft.Objective,
+            Assessment = draft.Assessment,
+            Plan = draft.Plan,
+            ClinicalAt = draft.ClinicalAt,
+            LastDraftedAt = draft.LastDraftedAt,
+            Author = draft.Author,
+            FinalizedAt = now,
+            FinalizedBy = staff,
+            PatientDemographicsVersion = demographicsVersion,
+            FinalizedFromRevision = draft.Revision,
+            FinalizeRequestId = requestId,
+        };
+        store.Db.Versions.Add(version);
+        try
+        {
+            await store.Db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex) && !retried)
+        {
+            // ロックの下で起きないはずの一意の違反（実装の誤り）。500 にせず、やり直して同じ鍵の結果を読み直す（6.0節）。
+            await unitOfWork.RollbackAsync(ct);
+            return await FinalizeCoreAsync(recordId, body, store, progress, encounters, patients, unitOfWork, recorder, retried: true, ct);
+        }
+
+        await store.MarkFinalizedAsync(draft, version.Id, ct);
+        if (record.RecordType == RecordCodes.PhysicianSoap
+            && await progress.RecordFinalizedAsync(locked, version.Id.Value, ct) == EncounterTransitionResult.Cancelled)
+        {
+            // 取消は記録があると行えないので、通常は起きない（6.1節）。
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "encounter-cancelled", "取り消された受付です");
+        }
+
+        recorder.Record(new AuditEvent(AuditAction.RecordFinalized, AuditOutcome.Succeeded)
+        {
+            Patient = record.PatientId,
+            Target = new AuditTarget(AuditTargetType.RecordVersion, AuditTargetId.From(version.Id.Value)),
+        });
+        var after = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(FinalizedBody(record, version, after.Status));
+    }
+
+    private static object FinalizedBody(ClinicalRecordRow record, RecordVersionRow version, EncounterStatus status) => new
+    {
+        recordId = record.Id.Value,
+        versionId = version.Id.Value,
+        versionNumber = version.VersionNumber,
+        finalizedAt = version.FinalizedAt,
+        encounterStatus = EncounterStatusCode(status),
+    };
+
+    // ---- 受付の記録の一覧と中身（7.2） ----
+
+    private static async Task<IResult> ListAsync(
+        EncounterId encounterId, string? accessReason, RecordStore store, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
+        IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        var now = await store.NowAsync(ct);
+        var summary = await encounters.GetAsync(encounterId, ct);
+        if (summary is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        // 患者の情報を返すので、読む前に閲覧の記録を積む（受付が今日で取消でなければ「受付あり」。visit-flow.md 7.2節）。
+        var today = RecordStore.ServiceDateOf(now);
+        var hasVisitToday = summary.ServiceDate == today && summary.Status != EncounterStatus.Cancelled;
+        switch (await access.OpenAsync(summary.PatientId, hasVisitToday, accessReason, ct))
+        {
+            case PatientOpenDecision.ReasonRequired:
+                return Problem(StatusCodes.Status403Forbidden, "access-reason-required", "開く理由を選んでください");
+            case PatientOpenDecision.InvalidReason:
+                await unitOfWork.RollbackAsync(ct);
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["accessReason"] = ["開く理由の指定が正しくありません"] });
+        }
+
+        var staff = store.CurrentStaff;
+        var records = await store.Db.Records.AsNoTracking().Where(r => r.EncounterId == encounterId)
+            .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).ToListAsync(ct);
+        var ids = records.Select(r => r.Id).ToList();
+        var versions = await store.Db.Versions.AsNoTracking().Where(v => ids.Contains(v.RecordId)).ToListAsync(ct);
+        var drafts = await store.Db.Drafts.AsNoTracking().Where(d => ids.Contains(d.RecordId) && d.FinalizedVersionId == null).ToListAsync(ct);
+        var names = await StaffRefsAsync(staffDirectory, records.Select(r => r.Author).Concat(drafts.Select(d => d.Author)).Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy })), ct);
+
+        var finalizedVersions = new List<object>();
+        var myDrafts = new List<object>();
+        var otherDrafts = new List<object>();
+        foreach (var record in records)
+        {
+            // 各記録の最新の版だけ（M2.5 は版1だけ。訂正の後の古い版の閲覧は M3。10.3節）。
+            if (versions.Where(v => v.RecordId == record.Id).MaxBy(v => v.VersionNumber) is { } v)
+            {
+                finalizedVersions.Add(new
+                {
+                    recordId = record.Id.Value,
+                    versionId = v.Id.Value,
+                    versionNumber = v.VersionNumber,
+                    author = names(v.Author),
+                    finalizedAt = v.FinalizedAt,
+                    finalizedBy = names(v.FinalizedBy),
+                    clinicalAt = v.ClinicalAt,
+                    lastDraftedAt = v.LastDraftedAt,
+                    subjective = v.Subjective,
+                    objective = v.Objective,
+                    assessment = v.Assessment,
+                    plan = v.Plan,
+                });
+            }
+
+            foreach (var d in drafts.Where(d => d.RecordId == record.Id).OrderBy(d => d.VersionNumber))
+            {
+                if (d.Author == staff)
+                {
+                    myDrafts.Add(new
+                    {
+                        recordId = record.Id.Value,
+                        versionNumber = d.VersionNumber,
+                        revision = d.Revision,
+                        clinicalAt = d.ClinicalAt,
+                        clinicalAtOutsideServiceDate = RecordStore.ServiceDateOf(d.ClinicalAt) != summary.ServiceDate,
+                        lastDraftedAt = d.LastDraftedAt,
+                        subjective = d.Subjective,
+                        objective = d.Objective,
+                        assessment = d.Assessment,
+                        plan = d.Plan,
+                    });
+                }
+                else
+                {
+                    // 他人の下書きは「下書きあり（書き手）」だけ。中身・revision・時刻を返さない（REQ-302 の4、NFR-012 の3）。
+                    otherDrafts.Add(new { recordId = record.Id.Value, author = names(d.Author) });
+                }
+            }
+        }
+
+        await unitOfWork.CommitAsync(ct); // 閲覧の記録を書いてから患者の情報を返す（ADR-0012）
+        return Results.Ok(new
+        {
+            encounterId = summary.EncounterId.Value,
+            patientId = summary.PatientId.Value,
+            finalizedVersions,
+            myDrafts,
+            otherDrafts,
+        });
+    }
+}

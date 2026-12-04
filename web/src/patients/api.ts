@@ -53,14 +53,15 @@ function readErrors(body: Record<string, unknown>): Record<string, string> {
 }
 
 /** API を呼ぶ共通の口（受付の API の口 reception/api.ts も使う）。 */
-export async function call<T>(method: 'GET' | 'POST', url: string, parse: (value: unknown) => T, body?: unknown): Promise<ApiResult<T>> {
+export async function call<T>(method: 'GET' | 'POST' | 'PUT', url: string, parse: (value: unknown) => T, body?: unknown): Promise<ApiResult<T>> {
   let response: Response
+  const writes = method !== 'GET'
   try {
     response = await fetch(url, {
       method,
       credentials: 'same-origin',
-      headers: method === 'POST' ? { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': requestToken() } : {},
-      ...(method === 'POST' ? { body: JSON.stringify(body ?? {}) } : {}),
+      headers: writes ? { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': requestToken() } : {},
+      ...(writes ? { body: JSON.stringify(body ?? {}) } : {}),
     })
   } catch {
     throw new NetworkError()
@@ -69,7 +70,8 @@ export async function call<T>(method: 'GET' | 'POST', url: string, parse: (value
   const json: unknown = await response.json().catch(() => null)
   const record = isRecord(json) ? json : {}
   const type = typeof record.type === 'string' && record.type.startsWith(problemPrefix) ? record.type.slice(problemPrefix.length) : ''
-  if (response.status === 403) throw new ForbiddenError(type === 'access-reason-required')
+  // 他人の下書きへの保存・確定（not-draft-author。docs/specs/visit-flow.md 14.6節）は、セッションを問い直さず、画面が受けて出し分ける。
+  if (response.status === 403 && type !== 'not-draft-author') throw new ForbiddenError(type === 'access-reason-required')
   if (!response.ok) return { ok: false, problem: { status: response.status, type, body: record, errors: readErrors(record) } }
   return { ok: true, status: response.status, value: parse(json) }
 }

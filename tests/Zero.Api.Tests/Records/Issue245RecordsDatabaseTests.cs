@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.Records;
 /// 起動時の確かめ（DatabaseRoleGuard の7）と関門のファイル（DatabasePrivilegeRules）に records.clinical_record・records.record_version を足すことは、
 /// 既存の DatabasePrivilegeRulesGateTests の形が実装の PR で確かめる（関門のファイルなので、この PR では触らない）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
 {
     private static async Task<T> InTransactionAsync<T>(string connectionString, Guid? tenant, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> body)

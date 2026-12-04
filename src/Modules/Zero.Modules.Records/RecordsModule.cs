@@ -1,0 +1,60 @@
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Zero.Kernel;
+using Zero.Kernel.Data;
+using Zero.Modules.Reception;
+
+namespace Zero.Modules.Records;
+
+/// <summary>
+/// 診療録のモジュール（docs/specs/visit-flow.md 4.1節、ADR-0023・ADR-0024）。記録・下書き・確定した版を持つ。M2.5 は医師の SOAP だけ。
+/// 訂正・追記・取消・版の閲覧・同時編集・テンプレート・値の引用・要約値は持たない（M3。visit-flow.md 10.3・10.7節）。
+/// </summary>
+public static class RecordsModule
+{
+    /// <summary>このモジュールが所有するDBスキーマ。</summary>
+    public const string Schema = "records";
+
+    /// <summary>
+    /// record_draft の守る列（tenant_id・record_id・version_number・patient_id・author）の書き換えを拒むトリガーが出す SQLSTATE
+    /// （visit-flow.md 5節の共通の決まり）。受付の同じ形のトリガー（<see cref="ReceptionModule.GuardTriggerSqlState"/>）と同じ意味なので同じ符号にする。
+    /// 主キー・外部キー・行単位のセキュリティの誤り（23505・23503・42501）と見分けるため、独自の符号にする。
+    /// </summary>
+    public const string GuardTriggerSqlState = "ZR001";
+
+    /// <summary>
+    /// 追記だけの表（zero_app に UPDATE・DELETE・TRUNCATE・TRIGGER を与えない）。起動時の確かめ（Zero.Api の DatabaseRoleGuard の条件7）が、
+    /// 監査ログの表と合わせて確かめる（visit-flow.md 5.2節、docs/specs/db-roles.md 7節への答え）。関門のファイルの性格の一覧と同じであることを試験が確かめる。
+    /// </summary>
+    public static readonly IReadOnlyList<string> AppendOnlyTables = ["records.clinical_record", "records.record_version"];
+
+    /// <summary>Kernel の作業の単位の接続を使う。AddReceptionModule の後に呼ぶ。</summary>
+    public static IServiceCollection AddRecordsModule(this IServiceCollection services)
+    {
+        services.AddTenantScopedDbContext<RecordsDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        services.AddScoped<RecordStore>();
+        services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<RecordStore>());
+        services.AddScoped<IEncounterRecordFacts>(sp => sp.GetRequiredService<RecordStore>());
+        return services;
+    }
+
+    /// <summary>記録のAPIを足す（/api の下に）。</summary>
+    public static IEndpointRouteBuilder MapRecordsEndpoints(this IEndpointRouteBuilder api)
+    {
+        RecordsEndpoints.Map(api);
+        return api;
+    }
+
+    /// <summary>このモジュールのDBスキーマを最新にする。移行用の接続（zero_owner）で動く。受付のスキーマの後に呼ぶ。</summary>
+    public static async Task MigrateAsync(string migrationConnectionString, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(migrationConnectionString);
+        var options = new DbContextOptionsBuilder<RecordsDbContext>();
+        RecordsDbContext.Configure(options, migrationConnectionString);
+        await using var db = new RecordsDbContext(options.Options);
+        await db.Database.MigrateAsync(cancellationToken);
+    }
+}

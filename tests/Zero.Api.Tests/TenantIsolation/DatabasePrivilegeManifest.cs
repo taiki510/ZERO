@@ -70,10 +70,16 @@ internal static class DatabasePrivilegeManifest
         ["reception.encounter_status_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["reception.encounter_state"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         ["reception.patient_day"] = new("SELECT", "INSERT", "UPDATE"),
+        // #245（docs/specs/visit-flow.md 5.2節、ADR-0024）。記録と確定した版は追記だけ（SELECT・INSERT。確定した版を書き換え・削除させない。REQ-320 の3）。
+        // 下書きは UPDATE まで（保存のたびに書き換える）。DELETE はどの表にも与えない（下書きの破棄は M3）。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
+        ["records.__ef_migrations_history"] = new(),
+        ["records.clinical_record"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["records.record_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["records.record_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
     };
 
     /// <summary>zero_app に USAGE を与えるスキーマ。ここにないスキーマ（public を含む）には何も与えない。CREATE はどこにも与えない。</summary>
-    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients", "reception" };
+    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients", "reception", "records" };
 
     /// <summary>
     /// EXECUTE を与える関数（schema.name）と、その役割。破棄の関数（NFR-063 の2）ができたら zero_purge だけで足す。

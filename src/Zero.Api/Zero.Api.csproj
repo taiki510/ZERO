@@ -11,6 +11,7 @@
     <ProjectReference Include="..\Modules\Zero.Modules.Patients\Zero.Modules.Patients.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Platform\Zero.Modules.Platform.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Reception\Zero.Modules.Reception.csproj" />
+    <ProjectReference Include="..\Modules\Zero.Modules.Records\Zero.Modules.Records.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Tenancy\Zero.Modules.Tenancy.csproj" />
   </ItemGroup>
 
