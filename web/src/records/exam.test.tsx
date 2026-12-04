@@ -223,6 +223,33 @@ describe('画面X：診察画面（REQ-303、REQ-320、visit-flow.md 14.6節）'
   }, 10000)
 })
 
+describe('画面X：別の画面で保存されたとき（UI-6-7、visit-flow.md 14.6節）', () => {
+  it('HZ-104：409 draft-revision-conflict なら、保存されている内容とこの画面の入力を並べ、選ぶまで自動の保存を止める。［この画面の入力で保存する］は読み直した revision で送る', async () => {
+    const calls = fakeServer({ saves: [() => json({ revision: 2, lastDraftedAt: '2026-12-04T01:31:00Z', clinicalAtOutsideServiceDate: false }), () => problem(409, 'draft-revision-conflict', { currentRevision: 1 })] })
+    await openExamOf(/架空　太郎/)
+    await screen.findByRole('heading', { name: /診察　対象/ })
+    fireEvent.change(field(/S（患者の訴え）/), { target: { value: '最初の入力' } })
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    await screen.findByText(/保存しました/)
+    fireEvent.change(field(/S（患者の訴え）/), { target: { value: 'この画面の入力' } })
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    await screen.findByText(/別の画面であなたが/)
+    expect(screen.getByRole('heading', { name: '保存されている内容' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'この画面の入力' })).toBeTruthy()
+    const puts = calls.filter((c) => c.method === 'PUT').length
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 3300))
+    })
+    expect(calls.filter((c) => c.method === 'PUT').length).toBe(puts) // 選ぶまで送らない
+
+    fireEvent.click(screen.getByRole('button', { name: 'この画面の入力で保存する' }))
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    await act(async () => {})
+    const last = calls.filter((c) => c.method === 'PUT').at(-1)!
+    expect(last.body).toMatchObject({ subjective: 'この画面の入力', expectedRevision: 1 }) // 一覧で読み直した保存済みの revision
+  }, 10000)
+})
+
 describe('画面X2：確定の確かめ（REQ-320、NFR-022、visit-flow.md 14.7節）', () => {
   it('REQ-320-1：確かめのダイアログに患者・4欄の全文を出し、保存できた revision で確定する。空の欄は（空）と出す', async () => {
     const calls = fakeServer()
