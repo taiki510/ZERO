@@ -39,6 +39,12 @@ internal static class DatabasePrivilegeRules
             ["reception.encounter"] = ["finalized", "retention"],
             ["reception.encounter_status_change"] = ["finalized", "retention"],
             ["reception.encounter_state"] = ["retention"],
+
+            // 診療録の記録・下書き・確定した版（#245、docs/specs/visit-flow.md 5.2節、ADR-0024）。記録と確定した版は追記だけ（REQ-320 の3）。
+            // 下書きは書き換えるが消させない。
+            ["records.clinical_record"] = ["finalized", "retention"],
+            ["records.record_draft"] = ["retention"],
+            ["records.record_version"] = ["finalized", "retention"],
         };
 
     /// <summary>どの表（ビューなどを含む）にも、zero_app・zero_app_login・PUBLIC へ与えない権限。</summary>
@@ -166,6 +172,10 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("GRANT UPDATE ON reception.encounter_status_change TO zero_app", "reception.encounter_status_change：zero_app に UPDATE がある")]
     [InlineData("GRANT UPDATE (same_day_reason) ON reception.encounter TO zero_app_login", "reception.encounter：zero_app_login に UPDATE がある")]
     [InlineData("GRANT DELETE ON reception.encounter TO zero_app", "reception.encounter：zero_app に DELETE がある")]
+    // 確定版の表（#245 の記録と確定した版）も同じ調べ方に載っていること。
+    [InlineData("GRANT UPDATE ON records.record_version TO zero_app", "records.record_version：zero_app に UPDATE がある")]
+    [InlineData("GRANT UPDATE (author) ON records.clinical_record TO zero_app_login", "records.clinical_record：zero_app_login に UPDATE がある")]
+    [InlineData("GRANT DELETE ON records.record_version TO PUBLIC", "records.record_version：public に DELETE がある")]
     public async Task NFR017_1_the_gate_check_catches_update_including_column_level_or_delete_on_an_audit_table(string breakIt, string expected)
     {
         await using var db = new TestDatabase();
