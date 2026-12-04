@@ -21,6 +21,7 @@ import { digitsOnly, formatBirth, formatDate, formatDateTime, formatPatientNumbe
 import { AddLinkDialog, RemoveLinkDialog } from './LinkDialogs'
 import { useFailureText } from './env'
 import { Dialog, Notice, PatientNumber } from './ui'
+import { AcceptPanel } from '../reception/AcceptPanel'
 
 export type CompareRequest = {
   /** 登録しようとしている内容（B1 の入力）。 */
@@ -47,6 +48,7 @@ type Message = { kind: 'done' | 'warning' | 'error'; text: string } | null
 
 const PERM_REGISTER = 'patient.register'
 const PERM_FLAG = 'patient.duplicate_flag'
+const PERM_ACCEPT = 'appointment.manage'
 
 function fieldValue(d: Demographics, field: string): string {
   switch (field) {
@@ -64,15 +66,25 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   const [message, setMessage] = useState<Message>(null)
   const [dialog, setDialog] = useState<null | { kind: 'link' } | { kind: 'unlink'; link: IdentityLink } | { kind: 'ack'; version: Version; before: Version | undefined }>(null)
   const [showRemoved, setShowRemoved] = useState(false)
+  /** 受付を作る段（画面R2。visit-flow.md 14.4節）を開いているか、入力があるか、受け付けた後の残る知らせ。 */
+  const [accepting, setAccepting] = useState(false)
+  const [acceptDirty, setAcceptDirty] = useState(false)
+  const [accepted, setAccepted] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const acceptedRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     headingRef.current?.focus()
   }, [detail.patientId])
 
   useEffect(() => {
-    onDirtyChange(mode !== 'view')
-  }, [mode, onDirtyChange])
+    onDirtyChange(mode !== 'view' || (accepting && acceptDirty))
+  }, [mode, accepting, acceptDirty, onDirtyChange])
+
+  // 受け付けた後は、フォーカスを残る知らせに移す（14.4節）。
+  useEffect(() => {
+    if (accepted !== null) acceptedRef.current?.focus()
+  }, [accepted])
 
   const afterWrite = async (text: Message) => {
     setDialog(null)
@@ -89,6 +101,48 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
       <h1 id="patient-title" ref={headingRef} tabIndex={-1}>
         基本情報：{detail.name}（患者ID <PatientNumber value={detail.patientNumber} />）
       </h1>
+      {accepted !== null && (
+        <div ref={acceptedRef} tabIndex={-1}>
+          <Notice kind="done">{accepted}</Notice>
+        </div>
+      )}
+      {compare === null && !accepting && (
+        <Can permission={PERM_ACCEPT}>
+          <div className="form-actions">
+            <button
+              type="button"
+              onClick={() => {
+                setAccepted(null)
+                setAccepting(true)
+              }}
+            >
+              受付する
+            </button>
+          </div>
+        </Can>
+      )}
+      {accepting && (
+        <AcceptPanel
+          target={{
+            patientId: detail.patientId,
+            patientNumber: detail.patientNumber,
+            name: detail.name,
+            nameKana: detail.nameKana,
+            birthDate: detail.birthDate,
+            age: detail.age,
+            linkedPatients: detail.identityLinks.flatMap((l) =>
+              l.otherPatient === null ? [] : [{ patientId: l.otherPatient.patientId, patientNumber: l.otherPatient.patientNumber, name: l.otherPatient.name }],
+            ),
+          }}
+          onCancel={() => setAccepting(false)}
+          onAccepted={(text) => {
+            setAccepting(false)
+            setAccepted(text)
+          }}
+          onOpenOther={(patientId, identity, name) => onOpenOther(patientId, identity, name ?? identity)}
+          onDirtyChange={setAcceptDirty}
+        />
+      )}
       {notices.map((n, i) => (
         <Notice key={i} kind="done">
           {n}

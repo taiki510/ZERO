@@ -16,6 +16,7 @@ import { ReasonDialog } from '../patients/ReasonDialog'
 import { RegisterScreen } from '../patients/RegisterScreen'
 import { hasInput, newRegState, validateForm, type RegState } from '../patients/registration'
 import { SearchScreen } from '../patients/SearchScreen'
+import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
 import { Dialog, Notice } from '../patients/ui'
 import { PatientBanner, type PatientRef } from './PatientBanner'
@@ -31,7 +32,7 @@ type Props = {
   onPatientChange?: (patient: PatientRef | null) => void
 }
 
-type View = 'home' | 'search' | 'register' | 'patient' | 'reviews' | 'links'
+type View = 'home' | 'reception' | 'search' | 'register' | 'patient' | 'reviews' | 'links'
 
 /** token：この患者をこの回に開いたことの印。開き直すたび・閉じるたびに変わる（読み直しの応答を、頼んだときの「開いた回」に当てるため）。 */
 type Opened = { ref: PatientRef; detail: PatientDetail; token: number }
@@ -43,6 +44,8 @@ const PERM = {
   register: 'patient.register',
   reviews: 'patient.register.view',
   links: 'patient.duplicate_flag.view',
+  /** 受付一覧（画面R1。docs/specs/visit-flow.md 14.2節）。医師・看護師・医事職員。 */
+  reception: 'appointment.manage.view',
 } as const
 
 export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange }: Props) {
@@ -437,6 +440,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         <div className="workspace-body">
           <nav aria-label="業務の行き先" className="workspace-nav">
             <ul>
+              {navItem('reception', '受付一覧', PERM.reception)}
               {navItem('search', '患者を探す（F2）', PERM.read)}
               {navItem('register', '新しい患者を登録する', PERM.register)}
               {navItem(
@@ -451,6 +455,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
+            {view === 'reception' &&
+              (can(PERM.reception) ? (
+                <ReceptionListScreen onOpenPatient={(row) => openFromList(row.patientId, identityText(row), row.name)} onSearch={() => go('search')} />
+              ) : (
+                denied
+              ))}
             {view === 'search' && (can(PERM.read) ? <SearchScreen onOpen={openRow} focusKey={searchFocus} notice={searchNotice} /> : denied)}
             {view === 'register' &&
               (!can(PERM.register) ? (

@@ -343,3 +343,103 @@ button.danger {
   border: 2px solid #1a1a1a;
   background: #ffffff;
 }
+
+/* ---- 受付一覧（画面R1）と受付の段（画面R2）・取消のダイアログ（画面R3）。docs/specs/visit-flow.md 14.3〜14.5節 ---- */
+.reception-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+}
+
+.reception-head h1 {
+  margin: 0;
+}
+
+/* 受付の段の選択の欄（fieldset）も、ほかの行と同じく見出しを左に並べる。 */
+fieldset.form-row > legend.label {
+  float: left;
+  min-width: 14rem;
+  padding: 0;
+}
+
+.reception-attention {
+  margin: 0.25rem 0;
+  font-weight: 600;
+}
+
+/* 1366×768 の本体（約 1160px）に12列を収める（14.1節）。患者ID・氏名・生年月日などは折り返さず、会計連携の列だけ折り返してよい（UI-8-6）。 */
+.reception-table {
+  width: 100%;
+  font-size: 0.9375rem;
+}
+
+.reception-table th,
+.reception-table td {
+  padding: 0.2rem 0.35rem;
+  vertical-align: top;
+}
+
+.reception-scroll {
+  max-height: calc(100vh - 22rem);
+  min-height: 8rem;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* 印（同じ読みの患者あり・同一人物の疑い）は、印のある行だけ氏名の下に文字で出す（14.3節、UI-3-4）。 */
+.row-marks {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.selected-row {
+  background: #e8f0fe;
+  outline: 2px solid #1a1a1a;
+}
+
+/* 取消の受付は灰系の背景（ui-guidelines 4節の「取消」。打ち消し線は使わない）。 */
+.cancelled-row {
+  background: #ececec;
+  color: #444444;
+}
+
+.cancelled-row.selected-row {
+  background: #dcdcdc;
+}
+
+/* 会計連携の要対応（拒否・不明・前回届かなかった）は、文字に加えて注意の枠（赤は使わない。UI-6-9・8-4）。 */
+.billing-attention {
+  outline: 2px dashed #1a1a1a;
+  outline-offset: -3px;
+  font-weight: 600;
+}
+
+/* 選んだ行の操作の帯：押す前に、どの患者のどの受付かを大きな文字で読ませる（14.3節）。 */
+.selected-band {
+  position: sticky;
+  bottom: 0;
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border: 2px solid #1a1a1a;
+  background: #ffffff;
+}
+
+.selected-band-identity,
+.dialog-identity {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
