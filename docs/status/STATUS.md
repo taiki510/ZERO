@@ -1,4 +1,4 @@
-最終更新：2026-12-05 134周目（#291 は qa 承認済み・code 待ち、#294 は security と CI 待ち、#288 は担当が動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 135周目（#294 は承認済み・gate-change-approved 付与、Gate guard 結果待ち。#291 は code 待ち、#288 は担当が動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
