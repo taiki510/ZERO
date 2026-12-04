@@ -37,6 +37,7 @@ Claude Code の使用枠はアカウント単位なので、オーナーが別�
 scripts/agents.sh list
 gh pr list --state open --json number,title,headRefName,author,labels,statusCheckRollup
 gh issue list --state open --limit 100 --json number,title,labels,milestone
+gh issue list --label priority:high --state open --json number,title,labels
 gh issue list --label owner-decision --state open --json number,title
 gh issue list --label observation --state open --json number,title
 gh issue list --label audit-finding --state open --json number,title
@@ -111,10 +112,10 @@ gh run list --branch <headRefName> --limit 10 --json databaseId,headSha,workflow
 
 0. チケットを選ぶ・作る前に、`docs/vision/README.md`（方針の正本の写し）、`docs/status/decisions.md`、`docs/adr/README.md`（ADRの一覧）を読み、選ぶ・作るチケットが方針や過去の決定と食い違わないかを確かめる。食い違うなら、チケットを直すか判断待ちにする。
 1. 今の段階は、ROADMAPの順序で未完了の最も早いマイルストーン（M0とM1、M3とM5は並行）。
-2. 着手候補は、`status:ready` のIssueのうち、`status:blocked` でなく、Issue本文の「先に必要なもの」が取り込み済みのもの。そのうち、今の段階のマイルストーンにあるものと、マイルストーンの付いていないもの（基盤・保守・手順・不具合など、段階に属さないもの）を候補にする。先の段階のマイルストーンにあるものは候補にしない。`backlog`（改善候補）か `before-production`（本番前）の付いたIssueは、`status:ready` が付いていても候補にせず、`status:ready` を外す（この2つには `status:ready` を付けない。下の「レビューの推奨と外からの指摘」）。
+2. 着手候補は、`status:ready` のIssueのうち、`status:blocked` でなく、Issue本文の「先に必要なもの」が取り込み済みのもの。そのうち、今の段階のマイルストーンにあるものと、マイルストーンの付いていないもの（基盤・保守・手順・不具合など、段階に属さないもの）を候補にする。先の段階のマイルストーンにあるものは候補にしない（`priority:high` の付いたものは除く。下の段2）。`backlog`（改善候補）か `before-production`（本番前）の付いたIssueは、`status:ready` が付いていても候補にせず、`status:ready` を外す（この2つには `status:ready` を付けない。下の「レビューの推奨と外からの指摘」）。
    - 着手の順番：候補は次の段の順で選ぶ。上の段に着手できる候補があるうちは、下の段を先にしない。並行数（運転設定）とこの手順の5の範囲で、上の段と同時に下の段を動かすのはよい。
      - 段1：main のCIの是正と、監視役の是正の要求（`audit-finding`）。手順1のとおり。
-     - 段2：オーナーが最優先としたもの。`docs/status/STATUS.md` の「次にやること」の先頭にある `最優先（<日付> オーナー判断）` の行と、チケットの `【オーナー判断】` で「最優先」や、ほかより先にする順番が指示されたもの。順番が書かれていれば、そのとおりにする。`【オーナー判断】` があるだけのチケット（作ることを決めた記録）は、中身によってほかの段に入る。時期の指示（例：「M2 の終わりまでに」）があれば、その時期に間に合うように入れる。
+     - 段2：オーナーが最優先としたもの。手順1の `gh issue list --label priority:high` で出た、開いているチケット（`docs/process/workflow.md` の「優先度のラベル」）。このラベルは、マイルストーンの段階によらず着手候補にする（先の段階のマイルストーンにあっても外さない）。ただし `status:ready` と「先に必要なもの」の規則（この手順の2）はそのまま当てはめ、着手できないものは、着手できる状態にする作業（`analyst`・設計の担当の起動）を先にする。`priority:high` のチケット同士の順番は、チケットの本文やコメントの `【オーナー判断】` に書かれた順番（「#〜より先に」など）に従う。PMは `priority:high` を付けも外しもしない。オーナー（`taiki510`）の書き込みで最優先と指示されたのにラベルが付いていないチケットは、その周はこの段として扱い、サイクルの記録に「ラベルなし」と書く（ラベルは付けない）。`【オーナー判断】` があるだけのチケット（作ることを決めた記録）や、ラベルのないチケットは、中身によってほかの段に入る。時期の指示（例：「M2 の終わりまでに」）があれば、その時期に間に合うように入れる。
      - 段3：今のマイルストーンの終了条件を進めるチケット。業務機能（例：M2 の患者の基本情報）と、その設計メモ・受入テスト。今の段階のマイルストーンにあり、ROADMAP の終了条件に直接効くものだけがここに入る。
      - 段4：作業を止めている不具合と不安定な試験（main やほかのPRのCIをときどき落とす試験、担当の作業を止めている不具合）。
      - 段5：それ以外（仕組みの改善、マイルストーンの付いていない改善、ほかの段に当たらない今の段階のチケット）。
@@ -207,7 +208,7 @@ gh run list --branch <headRefName> --limit 10 --json databaseId,headSha,workflow
    - 節は「運転設定」「今の段階」「進行中」「次にやること」「判断待ちと仮の方針」だけにする。
    - 先頭の「最終更新」は、この周の1行だけにする（`最終更新：<日付> <周>（<この周の要点>）`）。前の周の要点（「以前：…」など）は残さない。経緯は `docs/status/cycle-log.md` と git の履歴にある。
    - 「進行中」「次にやること」は、1件1〜2行で、今の状態と次の一手だけを書く。取り込み済みのPRの一覧、前の周の「次の周」のメモ、レビューの指摘の全文は書かない（PRとIssueにある）。
-   - 「次にやること」の先頭にある `最優先（<日付> オーナー判断）` の行は、そのチケットが終わるまで消さない（オーナーの端末のセッションが足した行。`docs/process/workflow.md` の「オーナーの端末のセッション」）。
+   - オーナーが最優先としたものの正本は、チケットの `priority:high` ラベルである。「次にやること」の `最優先（<日付> オーナー判断）` の行は、PM の計画の説明（`priority:high` のチケットの順番など）として残してよいが、ラベルの代わりにはしない。行とラベルが食い違ったら、ラベルに従い、行を直す。
    - 長さは1万バイト以内を目安にする。書き換えた後に `wc -c docs/status/STATUS.md` で確かめ、超えていれば、上の決まりに当たらない記述（経緯、済んだこと）を削る。
 2. `docs/status/cycle-log.md` に1行追記する。「実行」の欄は起動時の引数の実行方法で書く。最終出力を `NEXT_CYCLE=idle` にする周は、「止まった理由・メモ」の欄に、開いているPRごとの止まっている理由と、手順2の「止まっているPRを自分で解く」で確かめたこと・したことを書く（例：`idle前の確かめ：#171 衝突なし・実行なし→update-branch で送った。#168 CONFLICTING→devops に解消を依頼`）。確かめずに idle にしない。使用量と所要時間はPMには分からない。起動スクリプトが終了後に `docs/status/run-costs.md` へ記録する（作業コピーが変更のない main にいて最新にでき、未プッシュのコミットがないときだけ。送れなければ記録のコミットを取り消してやり直すので、手元の main に送れない記録は残らない）ので、週次報告ではそこから数字を取る。
 3. 決めたことを `docs/status/decisions.md` に追記する。レビュー担当が「繰り返し見かける問題」を報告したら、`docs/process/lessons.md` に追記する。担当が報告した「見つけるべきだった工程」で、同じ工程の見逃しが繰り返すときは、その工程で見つけられるように `docs/process/lessons.md` か `docs/process/design-and-verification.md` の目安に戻す（目安の文書はPRを通す）。
