@@ -1,4 +1,4 @@
-最終更新：2026-12-05 108周目（#287 臨床安全は承認。code・security と #284 の再レビュー待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 109周目（#287 は security・臨床安全が承認、code 待ち。#284 再レビュー待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
