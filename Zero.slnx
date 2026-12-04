@@ -9,6 +9,7 @@
     <Project Path="src/Modules/Zero.Modules.Patients/Zero.Modules.Patients.csproj" />
     <Project Path="src/Modules/Zero.Modules.Platform/Zero.Modules.Platform.csproj" />
     <Project Path="src/Modules/Zero.Modules.Reception/Zero.Modules.Reception.csproj" />
+    <Project Path="src/Modules/Zero.Modules.Records/Zero.Modules.Records.csproj" />
     <Project Path="src/Modules/Zero.Modules.Tenancy/Zero.Modules.Tenancy.csproj" />
   </Folder>
   <Folder Name="/tests/">

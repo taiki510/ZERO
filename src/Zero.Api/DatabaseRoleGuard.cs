@@ -94,7 +94,14 @@ internal static class DatabaseRoleGuard
         """;
 
     /// <summary>
-    /// 7：追記だけの表（監査ログ。<see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/>）に、zero_app が UPDATE（列単位を含む）・DELETE・TRUNCATE・TRIGGER のどれかを持つ。
+    /// 条件7で確かめる追記だけの表：監査ログ（<see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/>）と、診療録の記録・確定した版
+    /// （<see cref="Zero.Modules.Records.RecordsModule.AppendOnlyTables"/>。docs/specs/visit-flow.md 5.2節、ADR-0024）。
+    /// </summary>
+    internal static IReadOnlyList<string> AppendOnlyTables { get; } =
+        [.. Zero.Modules.Audit.AuditModule.AppendOnlyTables, .. Zero.Modules.Records.RecordsModule.AppendOnlyTables];
+
+    /// <summary>
+    /// 7：追記だけの表（<see cref="AppendOnlyTables"/>：監査ログと、診療録の記録・確定した版）に、zero_app が UPDATE（列単位を含む）・DELETE・TRUNCATE・TRIGGER のどれかを持つ。
     /// TRUNCATE と TRIGGER は6でも直接の付与を止めるが、ロールの継承で持つ場合も、ここで表ごとに確かめる（PR #140 のコードレビュー 推奨1）。
     /// 表の名前はモジュールのコード（関門の外のテストのコードではない）から渡す（#105 の申し送りを #86 で見直した。docs/specs/audit-integrity-chain.md 12節）。
     /// まだ移行していない表は飛ばす。
@@ -138,7 +145,7 @@ internal static class DatabaseRoleGuard
         var appendOnly = new List<string>();
         await using (var command = new NpgsqlCommand(AppendOnlySql, connection))
         {
-            command.Parameters.AddWithValue("tables", Zero.Modules.Audit.AuditModule.AppendOnlyTables.ToArray());
+            command.Parameters.AddWithValue("tables", AppendOnlyTables.ToArray());
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {

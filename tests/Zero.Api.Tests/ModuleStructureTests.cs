@@ -22,6 +22,8 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         ["Zero.Modules.Patients"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Access"],
         // #244（docs/specs/visit-flow.md 4.1節、ADR-0023）。Tenancy は設計メモの表で許されているが、今は使わない。
         ["Zero.Modules.Reception"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients"],
+        // #245（visit-flow.md 4.1節）。Records は Reception の公開の口（受付のロックと遷移）を使う。
+        ["Zero.Modules.Records"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception"],
     };
 
     /// <summary>医療機関で分けない表（TenantCatalogTests の対象外の一覧と同じ理由。共通フィルタを持たなくてよい）。</summary>

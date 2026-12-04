@@ -5,6 +5,7 @@ using Zero.Modules.Audit;
 using Zero.Modules.Patients;
 using Zero.Modules.Platform;
 using Zero.Modules.Reception;
+using Zero.Modules.Records;
 using Zero.Modules.Tenancy;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -27,9 +28,9 @@ builder.Services.AddTenancyModule();
 builder.Services.AddAccessModule();
 builder.Services.AddPatientsModule();
 builder.Services.AddReceptionModule();
+builder.Services.AddRecordsModule(); // 受付の記録の有無（IEncounterRecordPresence）も登録する（#245）
 
-// 受付が頼る口の、記録・会計連携のモジュールができるまでの仮の実装（visit-flow.md 12節）。#245・#246 が本物に差し替える。
-builder.Services.AddScoped<IEncounterRecordPresence, NoRecordsYet>();
+// 受付が頼る口の、会計連携のモジュールができるまでの仮の実装（visit-flow.md 12節）。#246 が本物に差し替える。
 builder.Services.AddScoped<IEncounterBillingStatusSource, NothingSubmittedYet>();
 
 var app = builder.Build();
@@ -74,6 +75,7 @@ api.MapAccessEndpoints();
 api.MapAuditEndpoints();
 api.MapPatientsEndpoints();
 api.MapReceptionEndpoints();
+api.MapRecordsEndpoints();
 
 // 存在しないAPIは404を返す。それ以外の未知のパスは画面（SPA）に渡す。
 app.MapFallback("/api/{**path}", () => Results.NotFound()).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);

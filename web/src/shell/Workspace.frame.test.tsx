@@ -20,7 +20,7 @@ function json(body: unknown, status = 200) {
 
 type Call = { method: string; url: string }
 
-function stubServer(opts: { roles?: string[]; logout?: () => Response | Promise<Response> } = {}) {
+function stubServer(opts: { roles?: string[]; logout?: () => Response | Promise<Response>; register?: () => Response | Promise<Response> } = {}) {
   const calls: Call[] = []
   const session = { ...baseSession, roles: opts.roles ?? ['clerk'] }
   // 本物のサーバーと同じく、ロックの成功の後はセッションを「ロック中」、ログアウトの成功の後は 401 で返す（PR #260 のレビューの推奨1）。
@@ -42,6 +42,7 @@ function stubServer(opts: { roles?: string[]; logout?: () => Response | Promise<
         if (response.ok) serverState = 'loggedOut'
         return response
       }
+      if (method === 'POST' && url === '/api/patients' && opts.register) return opts.register()
       if (method === 'POST' && url === '/api/auth/lock') {
         if (serverState === 'active') serverState = 'locked'
         return new Response(null, { status: 204 })
@@ -132,6 +133,30 @@ describe('帯1の「ログアウト」の補足（UI-2-3、UI-3-8、5節）', ()
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'ログアウトする前に確かめてください' })).getByRole('button', { name: '入力を捨ててログアウトする' }))
     expect(await screen.findByRole('form', { name: 'ログイン' })).toBeTruthy()
     expect(posts(calls, '/api/auth/logout')).toBe(1)
+  })
+
+  it('登録できたか分からないままログアウトを押すと、ログアウトで案内が消えることを書いた専用の文で確かめる（HZ-112、PR #263 のコードレビューの推奨2）', async () => {
+    const calls = stubServer({ register: () => Promise.reject(new TypeError('offline')) })
+    render(<App />)
+    await screen.findByRole('region', { name: '開いている患者' })
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: '新しい患者を登録する' }))
+    fireEvent.change(await screen.findByLabelText('氏名（漢字またはアルファベット）*'), { target: { value: '架空 太郎' } })
+    fireEvent.change(screen.getByLabelText('氏名（カナ）*'), { target: { value: 'かくう たろう' } })
+    fireEvent.blur(screen.getByLabelText('氏名（カナ）*'))
+    fireEvent.change(screen.getByLabelText('生年月日*'), { target: { value: '19800101' } })
+    fireEvent.click(screen.getByRole('radio', { name: '男' }))
+    fireEvent.click(screen.getByRole('button', { name: '登録する' }))
+    await screen.findByText(/登録できたかどうか確かめられませんでした/)
+
+    fireEvent.click(within(banner()).getByRole('button', { name: 'ログアウト' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'ログアウトする前に確かめてください' })
+    expect(dialog.textContent).toContain('登録できたかどうか、まだ分かっていません。ログアウトすると、登録を確かめるための案内も消えます。先に［登録されたか確かめる］を押してください。')
+    expect(dialog.textContent).not.toContain('離れる前に')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'この画面に残る' }))
+    expect(posts(calls, '/api/auth/logout')).toBe(0)
+    expect(screen.getByRole('button', { name: '登録されたか確かめる' })).toBeTruthy()
   })
 
   it('ログアウトの応答を待つ間も「ロック」は押せ、ロック画面に移る（離席の前に画面を隠せる）', async () => {

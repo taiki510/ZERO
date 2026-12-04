@@ -1,0 +1,70 @@
+using System.Net.Http.Json;
+
+namespace Zero.Api.Tests.TenantIsolation;
+
+// 記録のエンドポイント（#245、docs/specs/visit-flow.md 7.2節）の分離の事例。ApiIsolationHarnessTests がエンドポイントの一覧と照らす。
+// 分離そのものの確かめ（別の医療機関の受付・記録の一覧・作成・保存・確定が、存在しないIDと同じ応答）は、
+// Records/Issue245RecordsAcceptanceTests.cs の ISO_ の試験が実際に要求を送って確かめる。
+// ResourceIds のキー：encounter（Bの受付）、patient（Bの患者）、record（Bの記録）。
+
+internal sealed class CreateRecordCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/records";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/records", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/records", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new { requestId = Guid.NewGuid(), patientId = patient, recordType = "physician_soap" };
+}
+
+internal sealed class ListRecordsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/records";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{b.ResourceIds["encounter"]}/records", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/records", ct);
+}
+
+internal sealed class SaveDraftCase : ITenantIsolationCase
+{
+    public string Method => "PUT";
+
+    public string RoutePattern => "/api/records/{recordId}/draft";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync($"/api/records/{b.ResourceIds["record"]}/draft", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync($"/api/records/{Guid.NewGuid()}/draft", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter) => new
+    {
+        patientId = patient, encounterId = encounter, expectedRevision = 1, subjective = "試験", objective = "", assessment = "", plan = "",
+        clinicalAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+    };
+}
+
+internal sealed class FinalizeRecordCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/records/{recordId}/finalize";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/records/{b.ResourceIds["record"]}/finalize", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/records/{Guid.NewGuid()}/finalize", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter) => new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, expectedRevision = 1 };
+}

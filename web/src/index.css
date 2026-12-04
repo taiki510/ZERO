@@ -486,3 +486,83 @@ fieldset.form-row > legend.label {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* ---- 診察画面（画面X）と確定の確かめ（画面X2）。docs/specs/visit-flow.md 14.6・14.7節 ---- */
+.exam-header p {
+  margin: 0.25rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* 4欄は2列2段（S｜O／A｜P）。1366×768 の本体の高さで各欄が数行見えるようにする。 */
+.soap-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+
+.soap-box label {
+  display: block;
+  font-weight: bold;
+  margin-bottom: 0.25rem;
+}
+
+.soap-box textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 7rem;
+  resize: vertical;
+  font: inherit;
+}
+
+/* 下書きの間は破線の枠・黄系の淡い背景（ui-guidelines 4節、UI-4-1・4-2）。 */
+.soap-draft .soap-box textarea {
+  border: 2px dashed #8a6d00;
+  background: #fffbe6;
+}
+
+.soap-box textarea[readonly] {
+  background: #f3f3f3;
+}
+
+/* 確定の操作は本体の下に留める（14.6節）。 */
+.exam-actions {
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+  padding: 0.5rem 0;
+  border-top: 1px solid #888;
+}
+
+.soap-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.finalized-record {
+  border: 1px solid #444;
+  padding: 0.5rem 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.finalized-record h5,
+.confirm-content h4 {
+  margin: 0.5rem 0 0.125rem;
+}
+
+/* 確かめのダイアログ：4欄が長いときは中身だけがスクロールし、患者・受付の行とボタンは見えたままにする（14.7節）。 */
+.confirm-content {
+  max-height: 45vh;
+  overflow-y: auto;
+  border: 1px solid #888;
+  padding: 0 0.5rem;
+}
+
+.conflict-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}

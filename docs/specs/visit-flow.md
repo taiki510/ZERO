@@ -368,6 +368,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 - `UNIQUE (tenant_id, id)`（M3 の追記・連鎖の表から指すため）、`UNIQUE (tenant_id, id, record_id)`（自分への外部キーと、下書きの `finalized_version_id` の外部キーの参照先）。
 - `CHECK (finalized_by = author)`：M2.5 では書き手本人だけが確定する（REQ-320 の1）。代行入力（REQ-307、M3）で「指示した医師」が確定する形を足すときは、`instructing_physician` の列を足し、この CHECK を「`finalized_by` は書き手か指示した医師」に置き換える（10.4）。
 - 「訂正済み」の状態は列に持たない。ある版を `supersedes_version_id` で指す新しい版があれば、その版は訂正済み（10.3）。
+- #245 の実装で決めたこと：(1) 全部空の CHECK の `btrim` は、半角の空白だけでなく、タブ・改行・復帰・改ページ・垂直タブ・全角の空白も除く（`btrim(x, E' \t\n\r\f\x0B\u3000')`。受入試験が全角の空白・改行・タブだけの欄を空として扱うため）。アプリの判定（`string.IsNullOrWhiteSpace`）はこれより広いので、アプリが先に 400 で止める。(2) 訂正の理由の CHECK は `correction_reason IS NOT NULL AND length(btrim(correction_reason)) BETWEEN 1 AND 500` と書く（NULL の理由では `length` が NULL になり、CHECK が通ってしまうため。受入試験で見つかった）。(3) 4欄の NUL は PostgreSQL の text に入らないので CHECK を置かず、アプリが 400 で止める。(4) 守る列のトリガーの SQLSTATE は受付と同じ `ZR001`、関数は `records.record_draft_keep_identity()`。
 - 起動時の確かめ（`DatabaseRoleGuard` の7）の追記だけの表の一覧に、`records.clinical_record` と `records.record_version` を足す。表の名前は Records のモジュールのコード（`RecordsModule.AppendOnlyTables`）から渡し、関門のファイルの性格の一覧と同じであることを既存の試験の形で確かめる（`docs/specs/db-roles.md` 7節の「T-04 で同じ形を足すかを決める」への答え：足す）。
 
 ### 5.3 `billing_link` スキーマ（#246）
@@ -601,6 +602,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 - `clinicalAt` は ISO 8601（時差つき）で、サーバーの今より後は 400。日付（`Asia/Tokyo`）が受付の診療日（`service_date`）と違えば、確定は 400 `clinical-at-outside-service-date`（年や月の打ち間違いが確定して、M3 の過去の記録の並びで別の時期の記録として読まれることを防ぐ。PR #251 の臨床安全の推奨7）。保存は止めずに受け付け、応答と `myDrafts` の `clinicalAtOutsideServiceDate` を true にして画面に注意を出させる（保存でも止めると自動の保存が本文ごと拒まれ、入力を失いうるため。6.3、PR #251 の code の推奨1）。受付は診療所の診療時間の中で作るので、日をまたぐ診療は M2.5 では考えない。
 - `record.physician.write` は `PhysicianOnlyOperations` に入っている（設定で他の職種に広げられない。REQ-701 の2）。診察の開始も同じ操作にする（医師が診察を始める操作のため）。
 - 記録の中身（4欄）を返すのは `GET` だけ。書き込みの応答・409 は中身を返さない（`patients.md` の「ついでに今の状態を返す応答」の教訓）。
+- #245 の実装で決めた項目名：作成の応答は `recordId`・`revision`。409 `open-draft-exists` の本文に既にある記録の `recordId`。保存・確定の 409 `draft-revision-conflict` の本文に `currentRevision`・`lastDraftedAt`。確定の応答は `recordId`・`versionId`・`versionNumber`・`finalizedAt`・`encounterStatus`（受付の状態の符号）。全部空の確定は 400 `all-fields-empty`。一覧の書き手・確定した職員は `author`・`finalizedBy`（`staffId`・`displayName`）。確定の本文に知らない項目（`finalizedAt`・`finalizedBy` など）があれば 400。作成者でない職員の保存・確定の拒否は、監査の `record.draft_saved`・`record.finalized` の `denied` として残す。
 
 ### 7.3 会計連携（BillingLink、#246）
 

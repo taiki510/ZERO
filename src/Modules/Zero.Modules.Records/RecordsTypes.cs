@@ -1,0 +1,54 @@
+using System.Text.Json.Serialization;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Reception;
+
+namespace Zero.Modules.Records;
+
+/// <summary>記録ID（records.clinical_record の行。docs/specs/visit-flow.md 4.2節）。素の Guid で受け渡さない。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<RecordId>))]
+public readonly record struct RecordId : IGuidIdentifier<RecordId>
+{
+    public RecordId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(RecordId));
+
+    public Guid Value { get; }
+
+    public static RecordId From(Guid value) => new(value);
+
+    public static RecordId New() => new(Guid.NewGuid());
+
+    /// <summary>パスなどの文字列から変える。空の GUID・GUID でない値は失敗（Minimal API では 400）。</summary>
+    public static bool TryParse(string? text, out RecordId result) => GuidIdentifier.TryParse(text, out result);
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>確定した版のID（records.record_version の行。ADR-0024）。素の Guid で受け渡さない。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<RecordVersionId>))]
+public readonly record struct RecordVersionId : IGuidIdentifier<RecordVersionId>
+{
+    public RecordVersionId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(RecordVersionId));
+
+    public Guid Value { get; }
+
+    public static RecordVersionId From(Guid value) => new(value);
+
+    public static RecordVersionId New() => new(Guid.NewGuid());
+
+    public static bool TryParse(string? text, out RecordVersionId result) => GuidIdentifier.TryParse(text, out result);
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>
+/// 受付の記録の事実（visit-flow.md 4.2節。会計連携が「確定した記録があるか」「送った後に変わったか」の判断に使う）。
+/// 記録の中身・書き手は持たない。
+/// </summary>
+/// <param name="FinalizedPhysicianRecordCount">確定した医師の記録の件数（版が1つ以上ある記録の数）。</param>
+/// <param name="LastFinalizedAt">最後に確定した時刻（DB の時刻）。確定した記録がなければ null。</param>
+public sealed record EncounterRecordFacts(int FinalizedPhysicianRecordCount, DateTimeOffset? LastFinalizedAt);
+
+/// <summary>受付の記録の事実を読む公開の口（読み取りだけ。BillingLink が使う。#246）。作業の単位のトランザクションの中で呼ぶ。</summary>
+public interface IEncounterRecordFacts
+{
+    Task<EncounterRecordFacts> GetAsync(EncounterId encounter, CancellationToken cancellationToken);
+}
