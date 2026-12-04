@@ -1,4 +1,4 @@
-最終更新：2026-12-05 144周目（#296 取り込み済み。#291 を update-branch で送った。担当の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 145周目（#281 の PR #298 に code・security レビューを起動。#291 は CI 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
