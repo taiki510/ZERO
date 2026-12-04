@@ -202,6 +202,8 @@ check "code：6桁の数字を出す" '[[ "$code" =~ ^[0-9]{6}$ ]]'
 echo "== 古い環境の片付け（prune、#266） =="
 # 偽の docker（片付け用）：$FAKE_FIX の1行が1つの物（種類|プロジェクト|ID|時刻1|時刻2|作業フォルダ）。
 #   種類 c=コンテナ（作成|起動|作業フォルダ）、n=ネットワーク（作成の秒）、v=ボリューム（作成）、i=イメージ。消すと行が消え、記録に RM が残る。
+#   FAKE_FAIL_INSPECT の ID は、時刻を読む inspect で「見つからない」扱い（本物と同じく、ほかのIDの分は出してから終了コード1）。
+#   FAKE_FAIL_RM の ID は、消すときに失敗する。
 mkdir -p "$work/bin2"
 cat >"$work/bin2/docker" <<'EOF'
 #!/usr/bin/env bash
@@ -219,6 +221,7 @@ rows() { awk -F'|' -v k="$1" '$1 == k' "$FAKE_FIX"; }
 remove_ids() { # $1 = 種類、残り = ID
   local k="$1" id; shift
   for id in "$@"; do
+    [[ " ${FAKE_FAIL_RM:-} " != *" $id "* ]] || { echo "fake: in use: $id" >&2; exit 1; }
     grep -q "^$k|[^|]*|$id|" "$FAKE_FIX" || { echo "no such object: $id" >&2; exit 1; }
     printf 'RM %s %s\n' "$k" "$(awk -F'|' -v k="$k" -v i="$id" '$1 == k && $3 == i { print $2 }' "$FAKE_FIX")" >>"$FAKE_LOG.rm"
     awk -F'|' -v k="$k" -v i="$id" '!($1 == k && $3 == i)' "$FAKE_FIX" >"$FAKE_FIX.tmp" && mv "$FAKE_FIX.tmp" "$FAKE_FIX"
@@ -237,7 +240,9 @@ case "$1" in
     else rows "$k" | cut -d'|' -f2; fi ;;
   inspect)
     shift; fmt="$2"; shift 2
+    st=0
     for id in "$@"; do
+      if [[ "$fmt" != *working_dir* && " ${FAKE_FAIL_INSPECT:-} " == *" $id "* ]]; then echo "Error: No such object: $id" >&2; st=1; continue; fi
       line="$(rows "$k" | awk -F'|' -v i="$id" '$3 == i')"
       [[ -n "$line" ]] || { echo "no such object: $id" >&2; exit 1; }
       IFS='|' read -r _ _ _ t1 t2 wd <<<"$line"
@@ -246,7 +251,8 @@ case "$1" in
         *StartedAt*) printf '%s|%s\n' "$t1" "$t2" ;;
         *) printf '%s\n' "$t1" ;;
       esac
-    done ;;
+    done
+    exit "$st" ;;
   rm)
     shift
     while [[ "${1:-}" == -* ]]; do shift; done
@@ -263,7 +269,7 @@ git -C "$repo" init -q
 wts="$repo/.claude/worktrees"
 mkdir -p "$wts/recent" "$wts/old" "$wts/w-20261204T000000Z-qa-1" "$wts/w-20261204T000001Z-qa-2" \
   "$wts/w-20261204T000002Z-qa-3" "$wts/w-20261204T000000Z-qa-1/.claude/worktrees/agent-nested" "$wts/started" "$wts/netnew" "$wts/badtime" \
-  "$work/other/deploy"
+  "$work/other/deploy" "$wts/ifail" "$wts/nfail" "$wts/vfail" "$wts/notime"
 agents="$work/home/.local/state/zero/agents"
 mkdir -p "$agents/20261204T000000Z-qa-1" "$agents/20261204T000001Z-qa-2" "$agents/20261204T000002Z-qa-3"
 # qa-1 は終わった。qa-2 は動いている（exit がない）。qa-3 は exit があるが、記録の作業コピーが別の場所（同じ名前の別物とみなさない）
@@ -301,12 +307,21 @@ c|$self|cself|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$repo/deploy
 c|zero-wt-main-0000000f|c0f|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$repo/deploy
 c|zero|cz|$(rfc $((99 * h)))|$(rfc $((99 * h)))|$repo/deploy
 n|zero|nz|$(ago $((99 * h)))
+c|zero-wt-ifail-00000011|c11|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/ifail/deploy
+c|zero-wt-ifail-00000011|c11b|$(rfc 60)|$(rfc 60)|$wts/ifail/deploy
+n|zero-wt-ifail-00000011|n11|$(ago $((9 * h)))
+c|zero-wt-nfail-00000012|c12|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/nfail/deploy
+n|zero-wt-nfail-00000012|n12|$(ago 60)
+c|zero-wt-vfail-00000013|c13|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/vfail/deploy
+v|zero-wt-vfail-00000013|v13|$(rfc 60)
+c|zero-wt-notime-00000014|c14|||$wts/notime/deploy
+c|zero-wt-dotend-00000015|c15|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/../deploy
 c|zero-wt-Bad-00000010|cbad|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/gone/deploy
 EOF
 }
 run_prune() { # 引数は dev-app.sh に渡す
   : >"$work/log"; : >"$work/log.rm"
-  PATH="$work/bin2:$work/bin:$PATH" HOME="$work/home" FAKE_LOG="$work/log" FAKE_FIX="$work/fix" "$repo/scripts/dev-app.sh" "$@" >"$work/out" 2>&1
+  FAKE_FAIL_INSPECT="${FAKE_FAIL_INSPECT-c11b n12 v13}" PATH="$work/bin2:$work/bin:$PATH" HOME="$work/home" FAKE_LOG="$work/log" FAKE_FIX="$work/fix" "$repo/scripts/dev-app.sh" "$@" >"$work/out" 2>&1
 }
 removed_projects() { sed -n 's/^RM [a-z] //p' "$work/log.rm" | sort -u | tr '\n' ' '; }
 expected="zero-wt-done-00000004 zero-wt-gone-00000003 zero-wt-main-0000000f zero-wt-nested-00000005 zero-wt-old-00000002 "
@@ -315,6 +330,7 @@ write_fixture
 run_prune prune --dry-run
 check "prune --dry-run：何も消さない" '[[ ! -s "$work/log.rm" ]] && ! grep -q $'"'"'\x1f'"'"'rm'"'"'\x1f'"'"' "$work/log"'
 check "prune --dry-run：消すものと理由を出す" 'grep -q "消す zero-wt-gone-00000003：作業コピーがもう無い" "$work/out" && grep -q "消す zero-wt-done-00000004：作業コピーの担当が終わっている" "$work/out" && grep -q "消す zero-wt-old-00000002：最後の動きから6時間を過ぎた" "$work/out"'
+check "prune --dry-run：inspect の失敗・時刻なしは、残す理由を出す" 'grep -q "残す zero-wt-ifail-00000011：コンテナの時刻を読めない" "$work/out" && grep -q "残す zero-wt-nfail-00000012：ネットワークの時刻を読めない" "$work/out" && grep -q "残す zero-wt-vfail-00000013：ボリュームの時刻を読めない" "$work/out" && grep -q "残す zero-wt-notime-00000014：時刻を1つも読めない" "$work/out"'
 check "prune --dry-run：残すものと理由を出す" 'grep -q "残す zero-wt-running-00000006：最後の動きから6時間以内" "$work/out" && grep -q "残す $self：自分の環境" "$work/out"'
 
 write_fixture
@@ -326,6 +342,9 @@ check "prune：作成が古くても、最近起動したコンテナのある�
 check "prune：最近作られたネットワークのある環境は消さない" '! grep -q "netnew-00000009" "$work/log.rm"'
 check "prune：時刻が読めない環境は消さない" '! grep -q "badtime-0000000a" "$work/log.rm"'
 check "prune：ほかのリポジトリ・.. を含む・作業フォルダが混ざった環境は消さない" '! grep -qE "other-0000000b|dotdot-0000000c|mixed-0000000d" "$work/log.rm"'
+check "prune：時刻を読む inspect が失敗した環境は消さない（コンテナ・ネットワーク・ボリュームのどれでも。一部の時刻が古くても）" '! grep -qE "ifail-00000011|nfail-00000012|vfail-00000013" "$work/log.rm"'
+check "prune：時刻を1つも数えられない（inspect が何も返さない）環境は消さない" '! grep -q "notime-00000014" "$work/log.rm"'
+check "prune：作業フォルダが /.. で終わる環境は消さない" '! grep -q "dotend-00000015" "$work/log.rm"'
 check "prune：コンテナがなく持ち主の分からない環境は消さない" '! grep -q "volonly-0000000e" "$work/log.rm"'
 check "prune：自分の環境・共有の開発用DB（zero）・名前の形が違うものは消さない" '! grep -qE " ($self|zero|zero-wt-Bad-00000010)$" "$work/log.rm"'
 check "prune：コンテナ・ネットワーク・ボリューム・イメージをそろって消す" 'grep -qx "RM c zero-wt-old-00000002" "$work/log.rm" && grep -qx "RM n zero-wt-old-00000002" "$work/log.rm" && grep -qx "RM v zero-wt-old-00000002" "$work/log.rm" && grep -qx "RM i zero-wt-old-00000002" "$work/log.rm" && ! grep -q "zero-wt-old-00000002" "$work/fix"'
@@ -340,6 +359,14 @@ write_fixture
 check "prune：時間の指定が整数でなければ止まる" '! ZERO_DEV_APP_STALE_HOURS=0 run_prune prune && ! ZERO_DEV_APP_STALE_HOURS="1;x" run_prune prune && [[ ! -s "$work/log.rm" ]]'
 check "prune：知らない引数では止まる" '! run_prune prune --force && [[ ! -s "$work/log.rm" ]]'
 check "prune：git の作業コピーの外では止まる" '! PATH="$work/bin2:$PATH" HOME="$work/home" FAKE_LOG="$work/log" FAKE_FIX="$work/fix" "$a/scripts/dev-app.sh" prune >/dev/null 2>&1'
+
+write_fixture
+set +e
+FAKE_FAIL_RM="n02" run_prune prune
+st=$?
+set -e
+check "prune：ネットワークを消せなかったら「消せませんでした」と出し、失敗を数えて終了コードが0でない" '[[ $st -ne 0 ]] && grep -q "古い環境を消せませんでした zero-wt-old-00000002" "$work/out" && ! grep -q "古い環境を消しました zero-wt-old-00000002" "$work/out" && grep -q "1件失敗" "$work/out"'
+check "prune：1つの環境で失敗しても、ほかの古い環境は消す" 'grep -qx "RM c zero-wt-gone-00000003" "$work/log.rm" && grep -qx "RM c zero-wt-main-0000000f" "$work/log.rm"'
 
 write_fixture
 run_prune up || true

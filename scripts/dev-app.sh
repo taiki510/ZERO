@@ -110,7 +110,7 @@ agent_finished_for() { # $1 = 作業コピー。それか、それを含む w-<I
 
 # 判定：1行目に keep か remove、2行目に理由
 prune_decide() { # $1 = プロジェクト名、$2 = 本体の場所
-  local p="$1" repo="$2" ids nets vols line created started wd="" wds last=0 t hours now wt
+  local p="$1" repo="$2" ids nets vols line created started wd="" wds last=0 counted=0 t hours now wt out
   hours="${ZERO_DEV_APP_STALE_HOURS:-6}"
   if [[ ! "$p" =~ ^zero-wt-[a-z0-9-]+-[0-9a-f]{8}$ || "$p" == "zero" ]]; then printf 'keep\n作業コピーの環境の名前ではない\n'; return; fi
   if [[ "$p" == "$project" ]]; then printf 'keep\n自分の環境\n'; return; fi
@@ -125,31 +125,43 @@ prune_decide() { # $1 = プロジェクト名、$2 = 本体の場所
     "$repo/.claude/worktrees/"*/deploy) wt="${wd%/deploy}" ;;
     *) printf 'keep\nこのリポジトリの作業コピーのものではない（%s）\n' "$wd"; return ;;
   esac
-  [[ "$wt" != *"/../"* && "$wt" != *"/./"* ]] || { printf 'keep\n作業フォルダの形が想定外（%s）\n' "$wd"; return; }
+  [[ "$wt" != *"/../"* && "$wt" != *"/./"* && "$wt" != */.. && "$wt" != */. ]] || { printf 'keep\n作業フォルダの形が想定外（%s）\n' "$wd"; return; }
   if [[ ! -d "$wt" ]]; then printf 'remove\n作業コピーがもう無い（%s）\n' "$wt"; return; fi
   if agent_finished_for "$wt"; then printf 'remove\n作業コピーの担当が終わっている（%s）\n' "$wt"; return; fi
-  # shellcheck disable=SC2086
+  # 時刻は、inspect の出力をいったん変数に取ってから数える（プロセス置換では失敗が伝わらず、何も返らないと「古い」と判定してしまう）。
+  # inspect が失敗したとき（判定の途中で持ち主が up し直してIDが変わった、デーモンの一時的な失敗など）は、一部の出力があっても残す。
+  # shellcheck disable=SC2086 # ID の並び（空白区切り）
+  out="$(docker inspect --format '{{.Created}}|{{.State.StartedAt}}' $ids)" || { printf 'keep\nコンテナの時刻を読めない\n'; return; }
   while IFS='|' read -r created started; do
     for t in "$created" "$started"; do
       [[ -n "$t" ]] || continue
-      t="$(to_epoch "$t")"; (( t > last )) && last="$t"
+      t="$(to_epoch "$t")"; counted=$((counted + 1))
+      if (( t > last )); then last="$t"; fi
     done
-  done < <(docker inspect --format '{{.Created}}|{{.State.StartedAt}}' $ids)
-  nets="$(docker network ls -q --filter "label=$PROJECT_LABEL=$p")" || nets=""
+  done <<<"$out"
+  nets="$(docker network ls -q --filter "label=$PROJECT_LABEL=$p")" || { printf 'keep\nネットワークを読めない\n'; return; }
   if [[ -n "$nets" ]]; then
     # shellcheck disable=SC2086
+    out="$(docker network inspect --format '{{.Created.Unix}}' $nets)" || { printf 'keep\nネットワークの時刻を読めない\n'; return; }
     while IFS= read -r line; do
+      [[ -n "$line" ]] || continue
       [[ "$line" =~ ^[0-9]+$ ]] || line="$(date +%s)"
-      (( line > last )) && last="$line"
-    done < <(docker network inspect --format '{{.Created.Unix}}' $nets)
+      counted=$((counted + 1))
+      if (( line > last )); then last="$line"; fi
+    done <<<"$out"
   fi
-  vols="$(docker volume ls -q --filter "label=$PROJECT_LABEL=$p")" || vols=""
+  vols="$(docker volume ls -q --filter "label=$PROJECT_LABEL=$p")" || { printf 'keep\nボリュームを読めない\n'; return; }
   if [[ -n "$vols" ]]; then
     # shellcheck disable=SC2086
+    out="$(docker volume inspect --format '{{.CreatedAt}}' $vols)" || { printf 'keep\nボリュームの時刻を読めない\n'; return; }
     while IFS= read -r line; do
-      t="$(to_epoch "$line")"; (( t > last )) && last="$t"
-    done < <(docker volume inspect --format '{{.CreatedAt}}' $vols)
+      [[ -n "$line" ]] || continue
+      t="$(to_epoch "$line")"; counted=$((counted + 1))
+      if (( t > last )); then last="$t"; fi
+    done <<<"$out"
   fi
+  # 時刻を1つも数えられなければ、古いとは言えないので残す
+  if (( counted == 0 )); then printf 'keep\n時刻を1つも読めない（%s）\n' "$wt"; return; fi
   now="$(date +%s)"
   if (( now - last > hours * 3600 )); then
     printf 'remove\n最後の動きから%s時間を過ぎた（%s）\n' "$hours" "$wt"
@@ -158,21 +170,23 @@ prune_decide() { # $1 = プロジェクト名、$2 = 本体の場所
   fi
 }
 
-prune_remove() { # $1 = プロジェクト名。ラベルで引いて、コンテナ・ネットワーク・ボリューム・イメージを消す
-  local p="$1" ids
+prune_remove() { # $1 = プロジェクト名。ラベルで引いて、コンテナ・ネットワーク・ボリューム・イメージを消す。どれかに失敗したら 1
+  # 呼び出し側は if の条件の中で呼ぶので set -e が効かない。各段の失敗を rc に集めて返す。
+  local p="$1" ids rc=0
   [[ "$p" =~ ^zero-wt-[a-z0-9-]+-[0-9a-f]{8}$ && "$p" != "zero" && "$p" != "$project" ]] || die "消さない名前です: $p"
-  ids="$(docker ps -aq --filter "label=$PROJECT_LABEL=$p")"
+  ids="$(docker ps -aq --filter "label=$PROJECT_LABEL=$p")" || rc=1
   # shellcheck disable=SC2086
-  [[ -z "$ids" ]] || docker rm -f -v $ids >/dev/null
-  ids="$(docker network ls -q --filter "label=$PROJECT_LABEL=$p")"
+  if [[ -n "$ids" ]]; then docker rm -f -v $ids >/dev/null || rc=1; fi
+  ids="$(docker network ls -q --filter "label=$PROJECT_LABEL=$p")" || rc=1
   # shellcheck disable=SC2086
-  [[ -z "$ids" ]] || docker network rm $ids >/dev/null
-  ids="$(docker volume ls -q --filter "label=$PROJECT_LABEL=$p")"
+  if [[ -n "$ids" ]]; then docker network rm $ids >/dev/null || rc=1; fi
+  ids="$(docker volume ls -q --filter "label=$PROJECT_LABEL=$p")" || rc=1
   # shellcheck disable=SC2086
-  [[ -z "$ids" ]] || docker volume rm $ids >/dev/null
-  ids="$(docker image ls -q --filter "label=$PROJECT_LABEL=$p" | sort -u)"
+  if [[ -n "$ids" ]]; then docker volume rm $ids >/dev/null || rc=1; fi
+  ids="$(docker image ls -q --filter "label=$PROJECT_LABEL=$p" | sort -u)" || true
   # shellcheck disable=SC2086 # ほかで使われているイメージは消えない（エラーは無視する）
-  [[ -z "$ids" ]] || docker image rm $ids >/dev/null 2>&1 || true
+  if [[ -n "$ids" ]]; then docker image rm $ids >/dev/null 2>&1 || true; fi
+  return "$rc"
 }
 
 cmd_prune() { # $1 = --dry-run なら消さない
