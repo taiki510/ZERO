@@ -47,8 +47,13 @@ public abstract class ReceptionTestBase : PatientsTestBase
     /// <summary>患者の年齢（満年齢）。サーバーの「今日」（Asia/Tokyo）で数える。</summary>
     protected static int AgeOn(DateOnly birth, DateOnly today) => today.Year - birth.Year - (today < birth.AddYears(today.Year - birth.Year) ? 1 : 0);
 
-    protected static DateOnly TokyoToday() =>
-        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo")).DateTime);
+    /// <summary>
+    /// サーバーの時計（試験のホストでは固定の FakeClock。DI の TimeProvider）の、東京の今日。
+    /// 年齢は PatientBanner が TimeProvider から数えるので、期待値も実際の時計ではなくこちらから出す。
+    /// DB の now() で決まる診療日（lastVisitDate）の期待値には使わない。
+    /// </summary>
+    protected DateOnly ServerClockTokyoToday() =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo")).DateTime);
 
     protected async Task<Guid> SeedDepartmentAsync(TestTenant tenant, string code, string name, int order, bool active = true)
     {

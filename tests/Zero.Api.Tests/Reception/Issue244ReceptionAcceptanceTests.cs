@@ -595,7 +595,7 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
             (p4, "架空　太郎", "カクウ　タロウ", "1980-04-06", "male"),
         };
         var list = await ListAsync(s.Clerk);
-        var today = TokyoToday();
+        var today = ServerClockTokyoToday();
         Assert.Equal(4, list["items"]!.AsArray().Count);
         for (var i = 0; i < expected.Length; i++)
         {
