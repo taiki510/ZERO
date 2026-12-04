@@ -12,6 +12,9 @@
 #   stop     止める（コンテナとDBの中身は残す。up で再開）
 #   down     コンテナを消す（DBの中身は残す）
 #   destroy  コンテナ・DBの中身・この作業コピー用にビルドしたイメージを消す
+#   prune [--dry-run]
+#            このリポジトリの他の作業コピーの、もう使われていない環境を消す（#266）。up も最初にこれを動かす。
+#            --dry-run は消さずに、消すもの・残すものと理由を出す
 #   name     この作業コピーの compose のプロジェクト名を出す
 #   config   重ね合わせた後の compose の構成を JSON で出す（docker compose config。試験と確かめ用）
 #   browse <手順のファイル> [--size 幅x高さ]
@@ -19,6 +22,17 @@
 #            撮影した画像の場所を出す（リポジトリの外。ZERO_SCREENS_ROOT で変えられる）
 #   e2e [引数]  ブラウザの通し試験（web/e2e/*.e2e.ts）を流す。引数は playwright test にそのまま渡す
 #
+# 古い環境の片付け（prune、#266）：環境（ネットワーク2つ・DBのボリューム・イメージ）が残り続けると、Docker のネットワークの
+# 割り当て範囲（既定で約30個）を使い切り、誰も up できなくなる。次の環境を「使われていない」として消す。
+#   - 対象は、プロジェクト名が zero-wt-… で、コンテナの作業フォルダがこのリポジトリの本体（<本体>/deploy）か、その作業コピー
+#     （<本体>/.claude/worktrees/ の下）のものだけ。共有の開発用DB（zero）、自分の環境、ほかのリポジトリ（CIの作業場など）の環境、
+#     コンテナがなく持ち主の分からない環境には触れない。
+#   - 消すのは、(1) 作業コピーのフォルダがもう無い、(2) 作業コピーが scripts/agents.sh の担当のもの（w-<ID>）で、その担当が
+#     終わっている（終わりの記録 exit がある）、(3) 最後の動き（コンテナの作成・起動、ネットワーク・ボリュームの作成）から
+#     ZERO_DEV_APP_STALE_HOURS 時間（既定6）を過ぎた、のどれか。担当は時間の上限（ZERO_AGENT_TIMEOUT、既定4時間）で必ず止まり、
+#     環境を作った担当はその前に起動しているので、(3) で動いている担当の環境は消えない。上限を延ばすときは、この時間も延ばす。
+#   - 消し方は Docker のラベル（com.docker.compose.project）で引く。ほかの作業コピーの compose のファイルは読まない（書きかけの
+#     ファイルを動かさないため）。
 # 作業コピーの分け方：compose のプロジェクト名を、作業コピーの絶対パスから決める（zero-wt-<フォルダ名>-<パスのSHA-256の先頭8桁>）。
 # コンテナ・ネットワーク・DBのボリューム・イメージの名前はプロジェクト名で分かれる。アプリのポートは、ホストの 127.0.0.1 の空いている
 # ポートを Docker が割り当てる（deploy/compose.worktree.yaml）。DBのポートはホストに出さない。
@@ -56,6 +70,164 @@ project="$(project_name "$root")"
 
 compose() {
   docker compose -p "$project" -f "$root/deploy/compose.yaml" -f "$root/deploy/compose.worktree.yaml" --profile app "$@"
+}
+
+# ---- 古い環境の片付け（#266） ----
+
+readonly PROJECT_LABEL="com.docker.compose.project"
+readonly WORKDIR_LABEL="com.docker.compose.project.working_dir"
+readonly AGENT_ID_RE='^[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*-[0-9]+(-[0-9]+)?$'
+
+to_epoch() { # 時刻を秒に。読めなければ今の時刻（残す側に倒す）
+  local t
+  t="$(date -d "$1" +%s 2>/dev/null)" || t=""
+  [[ "$t" =~ ^-?[0-9]+$ ]] || t="$(date +%s)"
+  printf '%s\n' "$t"
+}
+
+repo_root() { # このリポジトリの本体の場所（作業コピーから見ても本体）
+  local common
+  common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [[ "$common" == /* && "$(basename "$common")" == ".git" ]] || return 1
+  (cd "$(dirname "$common")" 2>/dev/null && pwd -P)
+}
+
+agent_finished_for() { # $1 = 作業コピー。それか、それを含む w-<ID> の担当が終わっていれば 0
+  local d="$1" id agents="$HOME/.local/state/zero/agents"
+  while [[ "$d" == /* && "$d" != "/" ]]; do
+    id="$(basename "$d")"
+    if [[ "$id" == w-* ]]; then
+      id="${id#w-}"
+      if [[ "$id" =~ $AGENT_ID_RE && -f "$agents/$id/exit" ]] \
+          && [[ "$(sed -n 's/^worktree=//p' "$agents/$id/meta" 2>/dev/null | tail -n 1)" == "$d" ]]; then
+        return 0
+      fi
+    fi
+    d="$(dirname "$d")"
+  done
+  return 1
+}
+
+# 判定：1行目に keep か remove、2行目に理由
+prune_decide() { # $1 = プロジェクト名、$2 = 本体の場所
+  local p="$1" repo="$2" ids nets vols line created started wd="" wds last=0 counted=0 t hours now wt out
+  hours="${ZERO_DEV_APP_STALE_HOURS:-6}"
+  if [[ ! "$p" =~ ^zero-wt-[a-z0-9-]+-[0-9a-f]{8}$ || "$p" == "zero" ]]; then printf 'keep\n作業コピーの環境の名前ではない\n'; return; fi
+  if [[ "$p" == "$project" ]]; then printf 'keep\n自分の環境\n'; return; fi
+  ids="$(docker ps -aq --filter "label=$PROJECT_LABEL=$p")" || { printf 'keep\nコンテナを読めない\n'; return; }
+  if [[ -z "$ids" ]]; then printf 'keep\nコンテナがなく持ち主が分からない（必要なら docker compose -p %s down --volumes --rmi local）\n' "$p"; return; fi
+  # shellcheck disable=SC2086 # ID の並び（空白区切り）
+  wds="$(docker inspect --format "{{index .Config.Labels \"$WORKDIR_LABEL\"}}" $ids | sort -u)" || { printf 'keep\nコンテナを読めない\n'; return; }
+  [[ "$(printf '%s\n' "$wds" | grep -c .)" == "1" ]] || { printf 'keep\nコンテナの作業フォルダが1つに決まらない\n'; return; }
+  wd="$wds"
+  case "$wd" in
+    "$repo/deploy") wt="$repo" ;;
+    "$repo/.claude/worktrees/"*/deploy) wt="${wd%/deploy}" ;;
+    *) printf 'keep\nこのリポジトリの作業コピーのものではない（%s）\n' "$wd"; return ;;
+  esac
+  [[ "$wt" != *"/../"* && "$wt" != *"/./"* && "$wt" != */.. && "$wt" != */. ]] || { printf 'keep\n作業フォルダの形が想定外（%s）\n' "$wd"; return; }
+  if [[ ! -d "$wt" ]]; then printf 'remove\n作業コピーがもう無い（%s）\n' "$wt"; return; fi
+  if agent_finished_for "$wt"; then printf 'remove\n作業コピーの担当が終わっている（%s）\n' "$wt"; return; fi
+  # 時刻は、inspect の出力をいったん変数に取ってから数える（プロセス置換では失敗が伝わらず、何も返らないと「古い」と判定してしまう）。
+  # inspect が失敗したとき（判定の途中で持ち主が up し直してIDが変わった、デーモンの一時的な失敗など）は、一部の出力があっても残す。
+  # shellcheck disable=SC2086 # ID の並び（空白区切り）
+  out="$(docker inspect --format '{{.Created}}|{{.State.StartedAt}}' $ids)" || { printf 'keep\nコンテナの時刻を読めない\n'; return; }
+  while IFS='|' read -r created started; do
+    for t in "$created" "$started"; do
+      [[ -n "$t" ]] || continue
+      t="$(to_epoch "$t")"; counted=$((counted + 1))
+      if (( t > last )); then last="$t"; fi
+    done
+  done <<<"$out"
+  nets="$(docker network ls -q --filter "label=$PROJECT_LABEL=$p")" || { printf 'keep\nネットワークを読めない\n'; return; }
+  if [[ -n "$nets" ]]; then
+    # shellcheck disable=SC2086
+    out="$(docker network inspect --format '{{.Created.Unix}}' $nets)" || { printf 'keep\nネットワークの時刻を読めない\n'; return; }
+    while IFS= read -r line; do
+      [[ -n "$line" ]] || continue
+      [[ "$line" =~ ^[0-9]+$ ]] || line="$(date +%s)"
+      counted=$((counted + 1))
+      if (( line > last )); then last="$line"; fi
+    done <<<"$out"
+  fi
+  vols="$(docker volume ls -q --filter "label=$PROJECT_LABEL=$p")" || { printf 'keep\nボリュームを読めない\n'; return; }
+  if [[ -n "$vols" ]]; then
+    # shellcheck disable=SC2086
+    out="$(docker volume inspect --format '{{.CreatedAt}}' $vols)" || { printf 'keep\nボリュームの時刻を読めない\n'; return; }
+    while IFS= read -r line; do
+      [[ -n "$line" ]] || continue
+      t="$(to_epoch "$line")"; counted=$((counted + 1))
+      if (( t > last )); then last="$t"; fi
+    done <<<"$out"
+  fi
+  # 時刻を1つも数えられなければ、古いとは言えないので残す
+  if (( counted == 0 )); then printf 'keep\n時刻を1つも読めない（%s）\n' "$wt"; return; fi
+  now="$(date +%s)"
+  if (( now - last > hours * 3600 )); then
+    printf 'remove\n最後の動きから%s時間を過ぎた（%s）\n' "$hours" "$wt"
+  else
+    printf 'keep\n最後の動きから%s時間以内（使っている担当がいるかもしれない。%s）\n' "$hours" "$wt"
+  fi
+}
+
+prune_remove() { # $1 = プロジェクト名。ラベルで引いて、コンテナ・ネットワーク・ボリューム・イメージを消す。どれかに失敗したら 1
+  # 呼び出し側は if の条件の中で呼ぶので set -e が効かない。各段の失敗を rc に集めて返す。
+  local p="$1" ids rc=0
+  [[ "$p" =~ ^zero-wt-[a-z0-9-]+-[0-9a-f]{8}$ && "$p" != "zero" && "$p" != "$project" ]] || die "消さない名前です: $p"
+  ids="$(docker ps -aq --filter "label=$PROJECT_LABEL=$p")" || rc=1
+  # shellcheck disable=SC2086
+  if [[ -n "$ids" ]]; then docker rm -f -v $ids >/dev/null || rc=1; fi
+  ids="$(docker network ls -q --filter "label=$PROJECT_LABEL=$p")" || rc=1
+  # shellcheck disable=SC2086
+  if [[ -n "$ids" ]]; then docker network rm $ids >/dev/null || rc=1; fi
+  ids="$(docker volume ls -q --filter "label=$PROJECT_LABEL=$p")" || rc=1
+  # shellcheck disable=SC2086
+  if [[ -n "$ids" ]]; then docker volume rm $ids >/dev/null || rc=1; fi
+  ids="$(docker image ls -q --filter "label=$PROJECT_LABEL=$p" | sort -u)" || true
+  # shellcheck disable=SC2086 # ほかで使われているイメージは消えない（エラーは無視する）
+  if [[ -n "$ids" ]]; then docker image rm $ids >/dev/null 2>&1 || true; fi
+  return "$rc"
+}
+
+cmd_prune() { # $1 = --dry-run なら消さない
+  local dry=0 repo projects p decision reason removed=0 failed=0
+  case "${1:-}" in
+    "") ;;
+    --dry-run) dry=1 ;;
+    *) die "知らない引数です: $1（prune [--dry-run]）" ;;
+  esac
+  repo="$(repo_root)" || die "git のリポジトリの作業コピーの中で動かしてください（片付けの対象を、このリポジトリの作業コピーに限るため）"
+  local hours="${ZERO_DEV_APP_STALE_HOURS:-6}" listed kind all
+  [[ "$hours" =~ ^[1-9][0-9]{0,3}$ ]] || die "ZERO_DEV_APP_STALE_HOURS は1以上の整数（時間）にしてください: $hours"
+  projects=""
+  for kind in container network volume; do
+    all=()
+    [[ "$kind" != container ]] || all=(-a)
+    listed="$(docker "$kind" ls "${all[@]}" --filter "label=$PROJECT_LABEL" \
+      --format "{{.Label \"$PROJECT_LABEL\"}}")" || die "Docker の環境の一覧を読めません"
+    projects+="$listed"$'\n'
+  done
+  projects="$(printf '%s' "$projects" | grep -E '^zero-wt-' | sort -u || true)"
+  while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    # 消す直前に判定する（一覧を読んでから時間がたっても、その時点の状態で決める）
+    { read -r decision; read -r reason; } < <(prune_decide "$p" "$repo")
+    if [[ "$decision" != "remove" ]]; then
+      (( dry )) && printf 'dev-app: 残す %s：%s\n' "$p" "$reason"
+      continue
+    fi
+    if (( dry )); then
+      printf 'dev-app: 消す %s：%s\n' "$p" "$reason"
+    elif prune_remove "$p"; then
+      printf 'dev-app: 古い環境を消しました %s：%s\n' "$p" "$reason"
+      removed=$((removed + 1))
+    else
+      printf 'dev-app: 古い環境を消せませんでした %s\n' "$p" >&2
+      failed=$((failed + 1))
+    fi
+  done <<<"$projects"
+  (( dry )) || (( removed == 0 && failed == 0 )) || printf 'dev-app: 古い環境の片付け：%s件消した、%s件失敗\n' "$removed" "$failed"
+  (( failed == 0 ))
 }
 
 app_url() {
@@ -98,8 +270,17 @@ EOF
 
 cmd_up() {
   command -v curl >/dev/null 2>&1 || die "curl が要ります"
+  # 使われていない他の作業コピーの環境を先に片付ける（ネットワークの割り当て範囲を空ける。#266）。片付けに失敗しても起動は試す。
+  if [[ "${ZERO_DEV_APP_NO_PRUNE:-}" != "1" ]]; then
+    if repo_root >/dev/null; then
+      cmd_prune || printf 'dev-app: 古い環境の片付けに一部失敗しました（scripts/dev-app.sh prune --dry-run で確かめてください）\n' >&2
+    else
+      printf 'dev-app: git の作業コピーの外なので、古い環境の片付けは省きます\n' >&2
+    fi
+  fi
   printf 'dev-app: ビルドして起動します（プロジェクト %s。初回は数分かかります）\n' "$project"
-  compose up -d --build --quiet-pull app
+  compose up -d --build --quiet-pull app \
+    || die "起動できませんでした。「address pools have been fully subnetted」なら、Docker のネットワークの空きがありません。scripts/dev-app.sh prune --dry-run で残っている環境を確かめてください"
   local url
   url="$(app_url)" || die "アプリのポートが分かりません（scripts/dev-app.sh logs で確かめてください）"
   local i
@@ -246,12 +427,13 @@ case "${1:-}" in
   stop) compose stop ;;
   down) compose down --remove-orphans ;;
   destroy) compose down --volumes --rmi local --remove-orphans ;;
+  prune) shift; cmd_prune "$@" ;;
   name) printf '%s\n' "$project" ;;
   config) compose config --format json ;;
   browse) shift; cmd_browse "$@" ;;
   e2e) shift; cmd_e2e "$@" ;;
   *)
-    sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     [[ -n "${1:-}" ]] && exit 2
     exit 0
     ;;
