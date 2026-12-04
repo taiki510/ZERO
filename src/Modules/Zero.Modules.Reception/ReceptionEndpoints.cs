@@ -294,7 +294,9 @@ internal static class ReceptionEndpoints
         // 識別情報は患者ごとの今の版から、患者IDを鍵にして組み合わせる（受付の行に氏名を写していない。並び順で組み合わせない。HZ-010・HZ-108）。
         var banners = await patients.GetBannersAsync(rows.Select(r => r.e.PatientId).Distinct().ToList(), ct);
         var physicians = await StaffRefsAsync(staff, rows.Select(r => r.e.AttendingPhysician), ct);
-        var statuses = await billing.GetStatusesAsync(rows.Select(r => r.e.Id).ToList(), ct);
+        var summaries = rows.Select(r => new EncounterSummary(r.e.Id, r.e.PatientId, r.e.ServiceDate, r.e.AcceptedAt, r.e.DepartmentId, r.DepartmentCode, r.DepartmentName,
+            r.e.AttendingPhysician, VisitKinds.Parse(r.e.VisitKind), EncounterStatusCodes.Parse(r.Status))).ToList();
+        var statuses = await billing.GetStatusesAsync(summaries, ct);
 
         var items = rows.Select(r =>
         {
@@ -358,6 +360,7 @@ internal static class ReceptionEndpoints
             _ => throw new ArgumentOutOfRangeException(nameof(view)),
         },
         needsInquiry = view.NeedsInquiry,
+        sameDayVisitSubmittedElsewhere = view.SameDayVisitSubmittedElsewhere,
     };
 
     // ---- 受付1件 ----

@@ -92,6 +92,11 @@ public sealed partial class AuditAction
     public static readonly AuditAction RecordDraftSaved = Define("record.draft_saved", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordFinalized = Define("record.finalized", ChainKind.Audit, requiresPatient: true);
 
+    // 会計連携（#246、docs/specs/visit-flow.md 8節）。患者IDは対応・送信の行の値から取る。レセコンの患者番号・送った内容・相手の応答は入れない（REQ-704 の2）。
+    public static readonly AuditAction BillingLinkPatientLinked = Define("billing_link.patient_linked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction BillingLinkAttemptStarted = Define("billing_link.attempt_started", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction BillingLinkAttemptFinished = Define("billing_link.attempt_finished", ChainKind.Audit, requiresPatient: true);
+
     // ---- 監査ログそのものの操作（NFR-017 の2・3。audit の連鎖） ----
     public static readonly AuditAction AuditViewed = Define("audit.viewed", ChainKind.Audit);
     public static readonly AuditAction AuditExported = Define("audit.exported", ChainKind.Audit);
@@ -177,6 +182,12 @@ public sealed class AuditTargetType
 
     /// <summary>診療録の確定した版（records.record_version の行。#245）。</summary>
     public static readonly AuditTargetType RecordVersion = new("record_version");
+
+    /// <summary>レセコンの患者の対応の記録（billing_link.patient_link の行。#246）。</summary>
+    public static readonly AuditTargetType PatientLink = new("patient_link");
+
+    /// <summary>会計連携の試行（billing_link.submission_attempt の行。#246）。</summary>
+    public static readonly AuditTargetType SubmissionAttempt = new("submission_attempt");
 
     private AuditTargetType(string code) => Code = code;
 

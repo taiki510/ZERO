@@ -76,10 +76,18 @@ internal static class DatabasePrivilegeManifest
         ["records.clinical_record"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.record_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         ["records.record_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #246（docs/specs/visit-flow.md 5.3節、billing-link.md 5.3節）。会計連携の台帳と患者の対応は5つとも追記だけ（SELECT・INSERT。REQ-501 の4）。
+        // いまの対応（patient_link_current）の付け替えは M3 で UPDATE を足す。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
+        ["billing_link.__ef_migrations_history"] = new(),
+        ["billing_link.patient_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.patient_link_current"] = new(["SELECT", "INSERT"], [Retention]),
+        ["billing_link.submission"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.submission_attempt"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.submission_attempt_result"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
     };
 
     /// <summary>zero_app に USAGE を与えるスキーマ。ここにないスキーマ（public を含む）には何も与えない。CREATE はどこにも与えない。</summary>
-    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients", "reception", "records" };
+    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients", "reception", "records", "billing_link" };
 
     /// <summary>
     /// EXECUTE を与える関数（schema.name）と、その役割。破棄の関数（NFR-063 の2）ができたら zero_purge だけで足す。

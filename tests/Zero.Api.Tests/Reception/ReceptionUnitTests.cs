@@ -17,12 +17,15 @@ public sealed class ReceptionUnitTests
             BillingLinkStatusView.Accepted(), BillingLinkStatusView.Unknown(),
             BillingLinkStatusView.Rejected(BillingRejectionCategory.BusinessError), BillingLinkStatusView.Rejected(BillingRejectionCategory.AuthFailure),
             BillingLinkStatusView.Rejected(BillingRejectionCategory.OtherTerminalInUse),
+            BillingLinkStatusView.NotSubmittedSameDayVisitSubmittedElsewhere(),
         };
         foreach (var view in all)
         {
             Assert.Equal(view.Status == BillingLinkStatus.Rejected, view.RejectionCategory is not null);
             Assert.Equal(view.Status == BillingLinkStatus.Unknown, view.NeedsInquiry);
             Assert.True(!view.PreviousAttemptNotDelivered || view.Status == BillingLinkStatus.NotSubmitted);
+            // 同じ日・同じ診療科の2つ目の印は、送信のない未送信のときだけ（前回届かなかった印とは同時に立たない。billing-link.md 6.4）
+            Assert.True(!view.SameDayVisitSubmittedElsewhere || (view.Status == BillingLinkStatus.NotSubmitted && !view.PreviousAttemptNotDelivered));
         }
 
         Assert.Empty(typeof(BillingLinkStatusView).GetConstructors()); // 公開の構築子はない（静的メソッドだけで作る）
@@ -63,7 +66,7 @@ public sealed class ReceptionUnitTests
 
     private sealed class FakeBilling : IEncounterBillingStatusSource
     {
-        public Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken cancellationToken) =>
             Task.FromResult<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>>(new Dictionary<EncounterId, BillingLinkStatusView>());
     }
 }

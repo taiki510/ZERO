@@ -45,6 +45,13 @@ internal static class DatabasePrivilegeRules
             ["records.clinical_record"] = ["finalized", "retention"],
             ["records.record_draft"] = ["retention"],
             ["records.record_version"] = ["finalized", "retention"],
+
+            // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
+            ["billing_link.patient_link"] = ["finalized", "retention"],
+            ["billing_link.patient_link_current"] = ["retention"],
+            ["billing_link.submission"] = ["finalized", "retention"],
+            ["billing_link.submission_attempt"] = ["finalized", "retention"],
+            ["billing_link.submission_attempt_result"] = ["finalized", "retention"],
         };
 
     /// <summary>どの表（ビューなどを含む）にも、zero_app・zero_app_login・PUBLIC へ与えない権限。</summary>

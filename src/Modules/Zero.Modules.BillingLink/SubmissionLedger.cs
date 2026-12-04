@@ -1,0 +1,345 @@
+using Npgsql;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
+using Zero.Modules.Reception;
+
+namespace Zero.Modules.BillingLink;
+
+/// <summary>最後の試行（とその結果）。</summary>
+internal sealed record LastAttempt(
+    SubmissionAttemptId Id, int Number, string Mode, DateTimeOffset StartedAt, DateTimeOffset? FinishedAt,
+    string? Outcome, string? UnknownCause, string? ErrorCode, string? ExternalVisitRef);
+
+/// <summary>受付の連携の今の状態（visit-flow.md 7.3 の state）。view は <see cref="BillingStatusRules.Decide"/> の値。</summary>
+internal sealed record LedgerState(EncounterId Encounter, BillingSubmissionId? SubmissionId, LastAttempt? Last, DateTimeOffset DbNow, BillingLinkStatusView View);
+
+/// <summary>送信の行（送った内容）。</summary>
+internal sealed record SubmissionContent(
+    BillingSubmissionId Id, EncounterId Encounter, PatientId Patient, Guid IdempotencyKey, ExternalPatientNumber Number, DateOnly ServiceDate,
+    ReceiptDepartmentCode Department, StaffId AttendingPhysician, string? PhysicianCode, ReceiptVisitKind VisitKind, int FinalizedRecordCount);
+
+/// <summary>同じ鍵の試行。</summary>
+internal sealed record KeyedAttempt(SubmissionAttemptId Id, int Number, string Mode);
+
+/// <summary>同じ来院の鍵の、別の受付の送信。</summary>
+internal sealed record SameVisitSubmission(EncounterId Encounter, PatientId Patient);
+
+/// <summary>患者のいまの対応。</summary>
+internal sealed record CurrentLink(Guid LinkId, ExternalPatientNumber Number, DateTimeOffset LinkedAt, StaffId LinkedBy, string Verification);
+
+/// <summary>
+/// 台帳（docs/specs/visit-flow.md 5.3、billing-link.md 5・6節）の読み書き。どれも作業の単位のトランザクションの中で動き、行単位のセキュリティに加えて
+/// 医療機関の条件を明示する。行は SQL で足す（時刻を DB の既定値に任せる。EF のコマンドの誤りのログに SQL と値が出ないようにする）。
+/// 受付一覧が頼る口（<see cref="IEncounterBillingStatusSource"/>）を実装する：台帳を読むだけで部品を呼ばない（REQ-501 の7）。
+/// </summary>
+internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext tenant, BillingLinkOptions options) : IEncounterBillingStatusSource
+{
+    private const string StatesSql = """
+        WITH enc AS (
+          SELECT * FROM unnest(@ids, @patients, @dates, @departments) AS e(encounter_id, patient_id, service_date, department_code)
+        )
+        SELECT e.encounter_id, s.id, a.id, a.attempt_number, a.mode, a.started_at, r.finished_at, r.outcome, r.unknown_cause, r.error_code,
+               r.external_visit_ref, now(),
+               EXISTS (SELECT 1 FROM billing_link.submission o
+                       WHERE o.tenant_id = @t AND o.patient_id = e.patient_id AND o.service_date = e.service_date
+                         AND o.department_code = e.department_code AND o.kind = 'visit_registration' AND o.generation = 1
+                         AND o.encounter_id <> e.encounter_id)
+        FROM enc e
+        LEFT JOIN LATERAL (SELECT s.id FROM billing_link.submission s
+                           WHERE s.tenant_id = @t AND s.encounter_id = e.encounter_id ORDER BY s.generation DESC LIMIT 1) s ON true
+        LEFT JOIN LATERAL (SELECT a.id, a.attempt_number, a.mode, a.started_at FROM billing_link.submission_attempt a
+                           WHERE a.tenant_id = @t AND a.submission_id = s.id ORDER BY a.attempt_number DESC LIMIT 1) a ON true
+        LEFT JOIN billing_link.submission_attempt_result r ON r.tenant_id = @t AND r.attempt_id = a.id
+        """;
+
+    private const string SubmissionColumns = """
+        id, encounter_id, patient_id, idempotency_key, external_patient_number, service_date, department_code, attending_physician, physician_code,
+        visit_kind, finalized_record_count
+        """;
+
+    private TenantId Tenant => tenant.Required;
+
+    public TimeSpan Deadline => options.AttemptDeadline;
+
+    private async Task<NpgsqlCommand> CommandAsync(string sql, CancellationToken ct)
+    {
+        await unitOfWork.BeginAsync(ct);
+        var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("t", Tenant.Value);
+        return command;
+    }
+
+    // ---- 状態（6.4） ----
+
+    public async Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken cancellationToken)
+    {
+        var states = await ReadStatesAsync(encounters, cancellationToken);
+        return states.ToDictionary(s => s.Encounter, s => s.View);
+    }
+
+    /// <summary>受付の集まりの連携の今の状態を、1回の照会で読む（受付の数だけ往復しない）。</summary>
+    public async Task<IReadOnlyList<LedgerState>> ReadStatesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(encounters);
+        var distinct = encounters.DistinctBy(e => e.EncounterId).ToList();
+        if (distinct.Count == 0)
+        {
+            return [];
+        }
+
+        await using var command = await CommandAsync(StatesSql, ct);
+        command.Parameters.AddWithValue("ids", distinct.Select(e => e.EncounterId.Value).ToArray());
+        command.Parameters.AddWithValue("patients", distinct.Select(e => e.PatientId.Value).ToArray());
+        command.Parameters.AddWithValue("dates", distinct.Select(e => e.ServiceDate).ToArray());
+        command.Parameters.AddWithValue("departments", distinct.Select(e => e.DepartmentCode).ToArray());
+        var states = new List<LedgerState>(distinct.Count);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var encounter = EncounterId.From(reader.GetGuid(0));
+            BillingSubmissionId? submission = reader.IsDBNull(1) ? null : BillingSubmissionId.From(reader.GetGuid(1));
+            LastAttempt? last = reader.IsDBNull(2)
+                ? null
+                : new LastAttempt(
+                    SubmissionAttemptId.From(reader.GetGuid(2)), reader.GetInt32(3), reader.GetString(4), reader.GetFieldValue<DateTimeOffset>(5),
+                    reader.IsDBNull(6) ? null : reader.GetFieldValue<DateTimeOffset>(6), NullableString(reader, 7), NullableString(reader, 8),
+                    NullableString(reader, 9), NullableString(reader, 10));
+            var now = reader.GetFieldValue<DateTimeOffset>(11);
+            var elsewhere = reader.GetBoolean(12);
+            var view = BillingStatusRules.Decide(last?.Mode, last?.Outcome, last?.StartedAt, now, options.AttemptDeadline, submission is null && elsewhere);
+            states.Add(new LedgerState(encounter, submission, last, now, view));
+        }
+
+        return states;
+    }
+
+    public async Task<LedgerState> ReadStateAsync(EncounterSummary encounter, CancellationToken ct) =>
+        (await ReadStatesAsync([encounter], ct)).Single();
+
+    /// <summary>受付の試行の一覧（台帳。古い順）。送った内容（患者番号）は読まない。</summary>
+    public async Task<IReadOnlyList<(BillingSubmissionId Submission, LastAttempt Attempt)>> ReadAttemptsAsync(EncounterId encounter, CancellationToken ct)
+    {
+        const string Sql = """
+            SELECT s.id, a.id, a.attempt_number, a.mode, a.started_at, r.finished_at, r.outcome, r.unknown_cause, r.error_code, r.external_visit_ref
+            FROM billing_link.submission s
+            JOIN billing_link.submission_attempt a ON a.tenant_id = s.tenant_id AND a.submission_id = s.id
+            LEFT JOIN billing_link.submission_attempt_result r ON r.tenant_id = a.tenant_id AND r.attempt_id = a.id
+            WHERE s.tenant_id = @t AND s.encounter_id = @e
+            ORDER BY s.generation, a.attempt_number
+            """;
+        await using var command = await CommandAsync(Sql, ct);
+        command.Parameters.AddWithValue("e", encounter.Value);
+        var rows = new List<(BillingSubmissionId, LastAttempt)>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            rows.Add((BillingSubmissionId.From(reader.GetGuid(0)), new LastAttempt(
+                SubmissionAttemptId.From(reader.GetGuid(1)), reader.GetInt32(2), reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(4),
+                reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5), NullableString(reader, 6), NullableString(reader, 7),
+                NullableString(reader, 8), NullableString(reader, 9))));
+        }
+
+        return rows;
+    }
+
+    private static string? NullableString(NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+
+    // ---- 送信の行 ----
+
+    /// <summary>受付の来院の登録の送信（generation 1）。</summary>
+    public Task<SubmissionContent?> FindByEncounterAsync(EncounterId encounter, CancellationToken ct) =>
+        ReadSubmissionAsync($"SELECT {SubmissionColumns} FROM billing_link.submission WHERE tenant_id = @t AND encounter_id = @x AND kind = 'visit_registration' AND generation = 1", encounter.Value, ct);
+
+    public Task<SubmissionContent?> FindAsync(BillingSubmissionId id, CancellationToken ct) =>
+        ReadSubmissionAsync($"SELECT {SubmissionColumns} FROM billing_link.submission WHERE tenant_id = @t AND id = @x", id.Value, ct);
+
+    private async Task<SubmissionContent?> ReadSubmissionAsync(string sql, Guid key, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(sql, ct);
+        command.Parameters.AddWithValue("x", key);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return null;
+        }
+
+        // 値は DB の CHECK が形を守っている。読めなければ不具合として止める（値を文言に入れない）。
+        var number = ExternalPatientNumber.TryParse(reader.GetString(4), out var n) ? n : throw new InvalidOperationException("送信の行の患者番号の形が誤っています。");
+        var department = ReceiptDepartmentCode.TryParse(reader.GetString(6), out var d) ? d : throw new InvalidOperationException("送信の行の診療科の符号の形が誤っています。");
+        var visitKind = reader.GetString(9) switch
+        {
+            "first" => ReceiptVisitKind.First,
+            "return" => ReceiptVisitKind.Return,
+            _ => throw new InvalidOperationException("送信の行の来院の種類が誤っています。"),
+        };
+        return new SubmissionContent(
+            BillingSubmissionId.From(reader.GetGuid(0)), EncounterId.From(reader.GetGuid(1)), PatientId.From(reader.GetGuid(2)), reader.GetGuid(3),
+            number, reader.GetFieldValue<DateOnly>(5), department, StaffId.From(reader.GetGuid(7)), NullableString(reader, 8), visitKind, reader.GetInt32(10));
+    }
+
+    /// <summary>同じ冪等キーの送信が別の受付にあるか。</summary>
+    public async Task<bool> KeyUsedElsewhereAsync(Guid idempotencyKey, EncounterId encounter, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(
+            "SELECT EXISTS (SELECT 1 FROM billing_link.submission WHERE tenant_id = @t AND idempotency_key = @k AND encounter_id <> @e)", ct);
+        command.Parameters.AddWithValue("k", idempotencyKey);
+        command.Parameters.AddWithValue("e", encounter.Value);
+        return (bool)(await command.ExecuteScalarAsync(ct))!;
+    }
+
+    /// <summary>同じ来院の鍵（患者番号・診療日・診療科）の来院の登録の送信が、別の受付にあるか（visit-flow.md 6.5 の手順5）。</summary>
+    public async Task<SameVisitSubmission?> FindSameVisitElsewhereAsync(ExternalPatientNumber number, DateOnly serviceDate, string departmentCode, EncounterId encounter, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            SELECT encounter_id, patient_id FROM billing_link.submission
+            WHERE tenant_id = @t AND external_patient_number = @n AND service_date = @d AND department_code = @c
+              AND kind = 'visit_registration' AND generation = 1 AND encounter_id <> @e
+            LIMIT 1
+            """, ct);
+        command.Parameters.AddWithValue("n", number.Value);
+        command.Parameters.AddWithValue("d", serviceDate);
+        command.Parameters.AddWithValue("c", departmentCode);
+        command.Parameters.AddWithValue("e", encounter.Value);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? new SameVisitSubmission(EncounterId.From(reader.GetGuid(0)), PatientId.From(reader.GetGuid(1))) : null;
+    }
+
+    /// <summary>送信の行を足し、足した行の医療機関（行単位のセキュリティの内側で入った値）を返す。</summary>
+    public async Task<TenantId> InsertSubmissionAsync(SubmissionContent content, Guid patientLinkId, StaffId requestedBy, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            INSERT INTO billing_link.submission
+              (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, patient_link_id,
+               external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count)
+            VALUES (@id, @t, @e, @p, 'visit_registration', 1, @k, @by, @link, @n, @d, @c, @phys, NULL, @vk, @count)
+            RETURNING tenant_id
+            """, ct);
+        command.Parameters.AddWithValue("id", content.Id.Value);
+        command.Parameters.AddWithValue("e", content.Encounter.Value);
+        command.Parameters.AddWithValue("p", content.Patient.Value);
+        command.Parameters.AddWithValue("k", content.IdempotencyKey);
+        command.Parameters.AddWithValue("by", requestedBy.Value);
+        command.Parameters.AddWithValue("link", patientLinkId);
+        command.Parameters.AddWithValue("n", content.Number.Value);
+        command.Parameters.AddWithValue("d", content.ServiceDate);
+        command.Parameters.AddWithValue("c", content.Department.Value);
+        command.Parameters.AddWithValue("phys", content.AttendingPhysician.Value);
+        command.Parameters.AddWithValue("vk", content.VisitKind == ReceiptVisitKind.First ? "first" : "return");
+        command.Parameters.AddWithValue("count", content.FinalizedRecordCount);
+        return TenantId.From((Guid)(await command.ExecuteScalarAsync(ct))!);
+    }
+
+    // ---- 試行と結果 ----
+
+    /// <summary>同じ送信の、同じ操作の鍵の試行。</summary>
+    public async Task<KeyedAttempt?> FindAttemptByKeyAsync(BillingSubmissionId submission, Guid attemptKey, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(
+            "SELECT id, attempt_number, mode FROM billing_link.submission_attempt WHERE tenant_id = @t AND submission_id = @s AND attempt_key = @k", ct);
+        command.Parameters.AddWithValue("s", submission.Value);
+        command.Parameters.AddWithValue("k", attemptKey);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? new KeyedAttempt(SubmissionAttemptId.From(reader.GetGuid(0)), reader.GetInt32(1), reader.GetString(2)) : null;
+    }
+
+    /// <summary>試行を足す（番号は最大 + 1。受付の行のロックの下で呼ぶ）。開始の時刻は DB の clock_timestamp()（billing-link.md 3.4）。</summary>
+    public async Task<(SubmissionAttemptId Id, int Number)> InsertAttemptAsync(BillingSubmissionId submission, string mode, Guid attemptKey, StaffId startedBy, CancellationToken ct)
+    {
+        var id = SubmissionAttemptId.New();
+        await using var command = await CommandAsync("""
+            INSERT INTO billing_link.submission_attempt (id, tenant_id, submission_id, attempt_number, mode, attempt_key, started_by)
+            SELECT @id, @t, @s, coalesce(max(attempt_number), 0) + 1, @m, @k, @by
+            FROM billing_link.submission_attempt WHERE tenant_id = @t AND submission_id = @s
+            RETURNING attempt_number
+            """, ct);
+        command.Parameters.AddWithValue("id", id.Value);
+        command.Parameters.AddWithValue("s", submission.Value);
+        command.Parameters.AddWithValue("m", mode);
+        command.Parameters.AddWithValue("k", attemptKey);
+        command.Parameters.AddWithValue("by", startedBy.Value);
+        var number = (int)(await command.ExecuteScalarAsync(ct))!;
+        return (id, number);
+    }
+
+    /// <summary>試行の結果を足す（1つの試行に一つ）。終わりの時刻は DB の now()。</summary>
+    public async Task InsertResultAsync(SubmissionAttemptId attempt, string mode, AttemptOutcome outcome, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            INSERT INTO billing_link.submission_attempt_result (attempt_id, tenant_id, mode, outcome, external_visit_ref, error_code, unknown_cause)
+            VALUES (@a, @t, @m, @o, @r, @c, @u)
+            """, ct);
+        command.Parameters.AddWithValue("a", attempt.Value);
+        command.Parameters.AddWithValue("m", mode);
+        command.Parameters.AddWithValue("o", outcome.Outcome);
+        command.Parameters.Add(new NpgsqlParameter<string?>("r", outcome.ExternalVisitRef) { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        command.Parameters.Add(new NpgsqlParameter<string?>("c", outcome.ErrorCode) { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        command.Parameters.Add(new NpgsqlParameter<string?>("u", outcome.UnknownCause) { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>試行に結果があるか、と DB の今の時刻・試行の開始。</summary>
+    public async Task<(bool HasResult, DateTimeOffset StartedAt, DateTimeOffset Now)> AttemptProgressAsync(SubmissionAttemptId attempt, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            SELECT EXISTS (SELECT 1 FROM billing_link.submission_attempt_result r WHERE r.tenant_id = @t AND r.attempt_id = a.id), a.started_at, now()
+            FROM billing_link.submission_attempt a WHERE a.tenant_id = @t AND a.id = @a
+            """, ct);
+        command.Parameters.AddWithValue("a", attempt.Value);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            throw new InvalidOperationException("試行が見えなくなりました。");
+        }
+
+        return (reader.GetBoolean(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetFieldValue<DateTimeOffset>(2));
+    }
+
+    // ---- 患者の対応（6.5） ----
+
+    public async Task<CurrentLink?> FindCurrentLinkAsync(PatientId patient, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            SELECT c.link_id, c.external_patient_number, l.linked_at, l.linked_by, l.verification
+            FROM billing_link.patient_link_current c
+            JOIN billing_link.patient_link l ON l.tenant_id = c.tenant_id AND l.id = c.link_id
+            WHERE c.tenant_id = @t AND c.patient_id = @p
+            """, ct);
+        command.Parameters.AddWithValue("p", patient.Value);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct))
+        {
+            return null;
+        }
+
+        var number = ExternalPatientNumber.TryParse(reader.GetString(1), out var n) ? n : throw new InvalidOperationException("対応の行の患者番号の形が誤っています。");
+        return new CurrentLink(reader.GetGuid(0), number, reader.GetFieldValue<DateTimeOffset>(2), StaffId.From(reader.GetGuid(3)), reader.GetString(4));
+    }
+
+    public async Task<bool> NumberInUseAsync(ExternalPatientNumber number, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(
+            "SELECT EXISTS (SELECT 1 FROM billing_link.patient_link_current WHERE tenant_id = @t AND external_patient_number = @n)", ct);
+        command.Parameters.AddWithValue("n", number.Value);
+        return (bool)(await command.ExecuteScalarAsync(ct))!;
+    }
+
+    /// <summary>対応の記録といまの対応を足す（M2.5 は確かめなし・付け替えなし）。返すのは対応の記録のID。</summary>
+    public async Task<Guid> InsertLinkAsync(PatientId patient, ExternalPatientNumber number, StaffId linkedBy, CancellationToken ct)
+    {
+        var id = Guid.NewGuid();
+        await using var command = await CommandAsync("""
+            WITH link AS (
+              INSERT INTO billing_link.patient_link (id, tenant_id, patient_id, external_patient_number, linked_by, verification)
+              VALUES (@id, @t, @p, @n, @by, 'not_verified') RETURNING id, tenant_id, patient_id, external_patient_number)
+            INSERT INTO billing_link.patient_link_current (tenant_id, patient_id, link_id, external_patient_number)
+            SELECT tenant_id, patient_id, id, external_patient_number FROM link
+            """, ct);
+        command.Parameters.AddWithValue("id", id);
+        command.Parameters.AddWithValue("p", patient.Value);
+        command.Parameters.AddWithValue("n", number.Value);
+        command.Parameters.AddWithValue("by", linkedBy.Value);
+        await command.ExecuteNonQueryAsync(ct);
+        return id;
+    }
+}

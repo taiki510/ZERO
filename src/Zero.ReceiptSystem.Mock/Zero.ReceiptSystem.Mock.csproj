@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Zero.ReceiptSystem.Mock</RootNamespace>
+  </PropertyGroup>
+
+  <!--
+    模擬の相手（docs/specs/visit-flow.md 4.1・7.5節、billing-link.md 10節）。モジュールでなく、表を持たない。
+    参照してよいのは Kernel と BillingLink（公開の型だけ）。模擬の相手を参照してよいのは Zero.Api（組み立て）と試験だけ。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\Modules\Zero.Modules.BillingLink\Zero.Modules.BillingLink.csproj" />
+  </ItemGroup>
+
+</Project>

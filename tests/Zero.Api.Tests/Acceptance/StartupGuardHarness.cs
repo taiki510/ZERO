@@ -13,6 +13,7 @@ internal sealed class StartupFactory(string appConnectionString, string? ownerCo
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Zero", appConnectionString);
+        builder.UseSetting("BillingLink:Adapter", "mock"); // 会計連携の部品（設定がなければ起動を止める。visit-flow.md 7.4）
         if (ownerConnectionString is not null)
         {
             builder.UseSetting("ConnectionStrings:ZeroMigration", ownerConnectionString);

@@ -1,6 +1,7 @@
 using Npgsql;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
+using Zero.Modules.BillingLink;
 using Zero.Modules.Patients;
 using Zero.Modules.Platform;
 using Zero.Modules.Reception;
@@ -12,7 +13,7 @@ namespace Zero.Api;
 internal static class DatabaseMigrator
 {
     /// <summary>移行で作るモジュールのスキーマ。モジュールを追加したら、ここと <see cref="MigrateAllAsync"/> に足す。</summary>
-    private static readonly string[] ModuleSchemas = [PlatformModule.Schema, AuditModule.Schema, TenancyModule.Schema, AccessModule.Schema, PatientsModule.Schema, ReceptionModule.Schema, RecordsModule.Schema];
+    private static readonly string[] ModuleSchemas = [PlatformModule.Schema, AuditModule.Schema, TenancyModule.Schema, AccessModule.Schema, PatientsModule.Schema, ReceptionModule.Schema, RecordsModule.Schema, BillingLinkModule.Schema];
 
     /// <summary>
     /// 全モジュールのDBスキーマを最新にする。移行用の接続（ConnectionStrings:ZeroMigration、zero_owner）で動く（ADR-0013）。
@@ -34,6 +35,7 @@ internal static class DatabaseMigrator
         await PatientsModule.MigrateAsync(connectionString, cancellationToken);
         await ReceptionModule.MigrateAsync(connectionString, cancellationToken);
         await RecordsModule.MigrateAsync(connectionString, cancellationToken);
+        await BillingLinkModule.MigrateAsync(connectionString, cancellationToken);
     }
 
     private static async Task EnsureRunningAsOwnerAsync(string connectionString, CancellationToken cancellationToken)
