@@ -1,0 +1,104 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Zero.Api.Tests.Auth;
+using Zero.Api.Tests.Reception;
+
+namespace Zero.Api.Tests.Records;
+
+/// <summary>
+/// 短い記録（SOAPの下書き→確定。#245、リスクA）の受入試験の共通部分。実装より先に qa が書いた。
+/// 設計メモ docs/specs/visit-flow.md の 5.2（表）・6.2（確定）・6.3（下書き）・7.2（API）・8（権限と監査）・9.1・11.1 と ADR-0024 に沿う。
+/// 設計メモが決めていなくて推測した点（実装のときに食い違えば、設計メモか試験のどちらかを直す）：
+/// 確定の応答の項目名は versionId・versionNumber・finalizedAt。受付の状態の項目名は決まっていないので、状態は受付1件の応答（GET /api/encounters/{id}）の status で見る。
+/// 作成の応答は recordId・revision。保存の応答は revision・lastDraftedAt・clinicalAtOutsideServiceDate。
+/// 一覧（GET /api/encounters/{id}/records）の配列は finalizedVersions・myDrafts・otherDrafts、項目名は 7.2 の表のとおり（書き手は author{staffId,displayName} と推測）。
+/// 保存の PUT は Browser.SendAsync で送る（Browser に PutAsync がない）。
+/// </summary>
+public abstract class RecordsTestBase : ReceptionTestBase
+{
+    protected const string Rec = "/api/records";
+
+    protected static Task<HttpResponseMessage> CreateRecordAsync(Browser browser, string encounterId, string patientId, Guid? requestId = null, string recordType = "physician_soap") =>
+        browser.PostAsync($"{Enc}/{encounterId}/records", new JsonObject
+        {
+            ["requestId"] = (requestId ?? Guid.NewGuid()).ToString(),
+            ["patientId"] = patientId,
+            ["recordType"] = recordType,
+        });
+
+    /// <summary>下書きを作って recordId と revision を返す。</summary>
+    protected static async Task<(string RecordId, int Revision)> CreateDraftOkAsync(Browser browser, string encounterId, string patientId)
+    {
+        var response = await CreateRecordAsync(browser, encounterId, patientId);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var json = (await JsonOf(response))!;
+        return ((string)json["recordId"]!, (int)json["revision"]!);
+    }
+
+    protected static JsonObject SaveBody(string patientId, string encounterId, int expectedRevision,
+        string s = "", string o = "", string a = "", string p = "", DateTimeOffset? clinicalAt = null)
+    {
+        var body = new JsonObject
+        {
+            ["patientId"] = patientId,
+            ["encounterId"] = encounterId,
+            ["expectedRevision"] = expectedRevision,
+            ["subjective"] = s,
+            ["objective"] = o,
+            ["assessment"] = a,
+            ["plan"] = p,
+        };
+        if (clinicalAt is not null) body["clinicalAt"] = clinicalAt.Value.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        return body;
+    }
+
+    protected static Task<HttpResponseMessage> SaveAsync(Browser browser, string recordId, JsonObject body) =>
+        browser.SendAsync(HttpMethod.Put, $"{Rec}/{recordId}/draft", body);
+
+    protected static Task<HttpResponseMessage> FinalizeAsync(Browser browser, string recordId, string patientId, string encounterId, int expectedRevision, Guid? requestId = null) =>
+        browser.PostAsync($"{Rec}/{recordId}/finalize", new JsonObject
+        {
+            ["requestId"] = (requestId ?? Guid.NewGuid()).ToString(),
+            ["patientId"] = patientId,
+            ["encounterId"] = encounterId,
+            ["expectedRevision"] = expectedRevision,
+        });
+
+    protected static async Task<int> SaveOkAsync(Browser browser, string recordId, string patientId, string encounterId, int expectedRevision,
+        string s = "", string o = "", string a = "", string p = "", DateTimeOffset? clinicalAt = null)
+    {
+        var response = await SaveAsync(browser, recordId, SaveBody(patientId, encounterId, expectedRevision, s, o, a, p, clinicalAt));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (int)(await JsonOf(response))!["revision"]!;
+    }
+
+    protected static Task<HttpResponseMessage> ListRecordsAsync(Browser browser, string encounterId) => browser.GetAsync($"{Enc}/{encounterId}/records");
+
+    protected static async Task<JsonNode> ListRecordsOkAsync(Browser browser, string encounterId)
+    {
+        var response = await ListRecordsAsync(browser, encounterId);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await JsonOf(response))!;
+    }
+
+    protected static async Task<string> StatusOfAsync(Browser browser, string encounterId) =>
+        (await GetEncounterAsync(browser, encounterId))["status"]!.GetValue<string>();
+
+    protected async Task<long> CountRecordsAsync(TestTenant tenant) =>
+        Convert.ToInt64(await ScalarAdminAsync("SELECT count(*) FROM records.clinical_record WHERE tenant_id = @t", ("t", tenant.Id)), System.Globalization.CultureInfo.InvariantCulture);
+
+    protected async Task<long> CountVersionsAsync(TestTenant tenant) =>
+        Convert.ToInt64(await ScalarAdminAsync("SELECT count(*) FROM records.record_version WHERE tenant_id = @t", ("t", tenant.Id)), System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>1つの受付と患者、医師の下書き1件（4欄に書いたもの）まで用意する。</summary>
+    protected async Task<(Setup S, string PatientId, string EncounterId, string RecordId, int Revision)> OneDraftAsync(
+        string s = "咳が続く", string o = "胸部に雑音なし", string a = "架空の評価", string p = "架空の計画")
+    {
+        var setup = await SetUpReceptionAsync();
+        var patient = await RegisterOkAsync(setup.Clerk, Person(1));
+        var encounterId = await CreateOkAsync(setup.Clerk, CreateBody(patient.Id, setup));
+        var (recordId, revision) = await CreateDraftOkAsync(setup.Physician, encounterId, patient.Id);
+        revision = await SaveOkAsync(setup.Physician, recordId, patient.Id, encounterId, revision, s, o, a, p);
+        return (setup, patient.Id, encounterId, recordId, revision);
+    }
+}
