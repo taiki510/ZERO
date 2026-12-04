@@ -25,6 +25,10 @@ namespace Zero.Modules.BillingLink.Migrations
 
             modelBuilder.Entity("Zero.Modules.BillingLink.AttemptResultRow", b =>
                 {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
                     b.Property<Guid>("AttemptId")
                         .HasColumnType("uuid")
                         .HasColumnName("attempt_id");
@@ -51,15 +55,11 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasColumnType("text")
                         .HasColumnName("outcome");
 
-                    b.Property<Guid>("TenantId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("tenant_id");
-
                     b.Property<string>("UnknownCause")
                         .HasColumnType("text")
                         .HasColumnName("unknown_cause");
 
-                    b.HasKey("AttemptId")
+                    b.HasKey("TenantId", "AttemptId")
                         .HasName("pk_submission_attempt_result");
 
                     b.HasIndex("TenantId", "AttemptId", "Mode")

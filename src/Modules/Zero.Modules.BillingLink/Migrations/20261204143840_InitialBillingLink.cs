@@ -184,7 +184,7 @@ namespace Zero.Modules.BillingLink.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("pk_submission_attempt_result", x => x.attempt_id);
+                    table.PrimaryKey("pk_submission_attempt_result", x => new { x.tenant_id, x.attempt_id });
                     table.CheckConstraint("ck_attempt_result_cause", "(outcome = 'unknown') = (unknown_cause IS NOT NULL)");
                     table.CheckConstraint("ck_attempt_result_cause_values", "unknown_cause IS NULL OR unknown_cause IN ('timeout','duplicate_suspected','adapter_fault','malformed_response','transport')");
                     table.CheckConstraint("ck_attempt_result_error_code", "error_code IS NULL OR (outcome IN ('rejected','auth_failure','other_terminal_in_use','unknown') AND error_code ~ '^[0-9A-Za-z_-]{1,20}$')");

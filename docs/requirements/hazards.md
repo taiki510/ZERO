@@ -60,6 +60,10 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 帯1受入 | `web/src/shell/Workspace.issue185.test.tsx` |
 | 帯1 | `web/src/shell/Workspace.frame.test.tsx` |
 | 通し（枠） | `web/e2e/shell-frame.e2e.ts`（本物のブラウザと本物のサーバー） |
+| 連携API | `tests/Zero.Api.Tests/BillingLink/Issue246BillingLinkAcceptanceTests.cs` |
+| 連携DB | `tests/Zero.Api.Tests/BillingLink/Issue246BillingLinkDatabaseTests.cs` |
+| 連携障害 | `tests/Zero.Api.Tests/BillingLink/Issue246BillingLinkResilienceTests.cs` |
+| 連携台本 | `tests/Zero.Api.Tests/BillingLink/ReceiptSystemContract/`（振る舞いの台本と模擬の相手の故障） |
 
 ## 出典
 
@@ -245,9 +249,9 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：医事職員がレセコンの患者番号を打ち間違え、別の患者の番号に対応づける。または送る内容を組み立てるときに別の受付の値が混ざる。
 - 害：別人の会計・請求に診療が付く。
 - 対策：REQ-501 の5。患者の対応は一つの番号に一人（`UNIQUE (tenant_id, external_patient_number)`）、対応づけは画面が表示していた ZERO の患者番号と照らし、違えば 409 `patient-number-mismatch`（`visit-flow.md` 5.3・7.3）。送信の行は、患者・患者番号を含む4列の外部キーで対応の記録と結ぶ（5.3）。送る内容は受付の行から一度だけ組み立てて台帳に残し、送り直しも同じ値を使う（5.3）。
-- 確かめている試験：まだない（#246。11.1 の「画面が表示していた患者番号がパスの患者と違うと 409 `patient-number-mismatch`」「送信の行と対応の記録の組が食い違う行は4列の外部キーで拒まれる」「模擬の相手が受け取った値がその受付と患者の対応の値と一致する」）
+- 確かめている試験（#246）：連携API `REQ501_5_linking_conflicts_are_409_and_add_nothing_wrong_confirmation_existing_link_and_a_number_already_used_by_another_patient`・`B01_REQ501_1_what_the_mock_received_and_the_ledger_row_equal_the_encounter_and_the_link_and_extra_body_items_are_ignored`・`B01_REQ501_1_two_patients_sent_in_turn_each_reach_the_mock_with_their_own_values`・`REQ501_a_screen_left_on_another_patient_cannot_submit_inquire_or_resend_409_record_context_mismatch_and_nothing_is_written`／連携DB `REQ501_the_submission_table_refuses_content_that_does_not_fit_and_a_patient_and_number_pair_that_differs_from_the_link`・`REQ501_after_a_number_is_moved_to_another_patient_the_same_day_409_does_not_show_the_other_patients_encounter`
 - まだ確かめていないこと：
-  - すべて。レセコンの患者情報（氏名カナ・生年月日）と照らして対応づけるのは M4（`visit-flow.md` 13節の5）。M2.5 は「未確認」と示すだけ。
+  - レセコンの患者情報（氏名カナ・生年月日）と照らして対応づけるのは M4（`visit-flow.md` 13節の5）。M2.5 は「未確認」と示すだけ。
   - M2.5 では、誤った対応を付け替えられない。画面B は「管理者に知らせて」と出すが、管理者の手順もない（`visit-flow.md` 13節の11、14.8。PR #251 の臨床安全の推奨8）。模擬の相手だけの間は害がないが、誤りは送信のたびに続く。実接続（M4）の前、本番前に、付け替え（M3。5.3）とレセコンの患者情報との照らし合わせを作る。
 
 ### HZ-107 結果の分からない送信を送り直して二重に登録する、または「不明」を「受理」と見誤る
@@ -260,9 +264,10 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - REQ-502 の2、REQ-503 の3・5。「不明」は照会が済むまで送り直せない（409）。部品の例外は「不明」に読み替える（`visit-flow.md` 5.3・6.5・6.6・7.5）。画面は「不明」と「受理」を同じ見た目にしない（14.3）。
   - 来院の登録の送信を、照会の鍵（患者番号・診療日・診療科）ごとに一つにする（DB の一意の索引）。2つ目の受付の送信は 409 `same-day-visit-already-submitted` で止め、部品を呼ばず、レセコンで直接扱う（`visit-flow.md` 5.3・6.5 の手順5・6.6）。これで照会の `found` は、その送信のものと読める。模擬の相手の二重登録の疑いの返し（7.5）は、同じ送信の送り直しのときだけ起きる。
   - 409 `same-day-visit-already-submitted` の本文の `encounterId` は、見つかった送信の患者が今の受付の患者と同じときだけ返し、違えば返さない（`visit-flow.md` 6.5 の手順5。PR #251 の security の推奨1）。M3 で付け替えた後に、別の患者の受付IDを返してそれを開く入口にしないため。
-- 確かめている試験：まだない（#246。11.1 の「『不明』のまま送り直すと 409」「1つ目が受理の後に2つ目を送ると 409 で模擬の相手に何も届かず、2つ目は『未送信』のまま」「2つの受付を同時に送っても送信は1つ」「同じ鍵の2行を所有者の接続で入れると一意の索引で拒まれる」「1つ目が『不明』のまま2つ目を送っても 409」「所有者の接続で患者Aの番号を患者Bに付け替えた後、患者Bの同じ日・同じ診療科の受付を送ると、409 の本文に `encounterId` も患者Aの情報も入らない」）
+- 確かめている試験（#246）：連携API `B05_…`・`B06_…`・`B07_…`（不明 → 照会 → 受理・送り直し、模擬の相手に1件）・`B10_REQ503_3_refused_inquiries_and_resends_give_the_codes_of_the_table_return_the_current_state_and_add_no_attempt`・`B11_…`（4本。同時・鍵の使い回し）・`B04b_…`（3本。2つ目の受付の印と 409、同時の送信）・`B04_REQ502_1_2_every_row_of_the_status_table_gives_the_same_value_in_the_encounter_list_and_in_state`／連携DB `B19_the_result_table_refuses_rows_whose_kind_outcome_ref_and_cause_do_not_fit_together`／連携障害 `B12_…`・`B13_…`・`B16_…`・`B22_…`（2本）・`B25_…`・`REQ503_1_a_part_that_returns_nothing_usable_or_throws_becomes_unknown_with_the_cause_and_the_request_ends_with_200_and_no_secret_in_answer_or_log`／連携台本 `C4_sending_the_same_key_again_is_not_accepted_and_the_inquiry_afterwards_still_points_at_the_one_visit`・`C9_…`（2本）
 - まだ確かめていないこと：
-  - すべて。実際のレセコンが相手の側で遅れて処理する場合（`visit-flow.md` 9.2）は、実接続（M4）で確かめる。
+  - 画面（画面B の「不明」と「受理」の見た目、照会の前に送り直しを出さないこと）は、#246 の API の PR では作っていない（画面B は別のチケット）。2つ目の受付の印は API（`sameDayVisitSubmittedElsewhere`）まで。
+  - 実際のレセコンが相手の側で遅れて処理する場合（`visit-flow.md` 9.2）は、実接続（M4）で確かめる。取り消しの合図に従わない部品は、BillingLink の待ちは切れるが後ろで送り続けうる（`billing-link.md` 13節の8）。
   - 2つ目の来院のレセコンへの送り方と、レセコンで職員が直接登録した来院を照会が `found` と読む場合は M4 で決める（`visit-flow.md` 13節の10）。M3 で診療行為・病名を送るときも、2つ目の受付で確定した記録は来院の登録がないため ZERO から送れず、レセコンで直接扱うことになる（PR #251 の臨床安全の再レビューの推奨4。HZ-111）。
   - 2つ目の受付は、受付一覧の会計連携の列で「未送信」（基本の見た目）のまま残り、普通の未送信と見分けられない（14.3）。医事職員が送るべき行と読んで毎回 409 を見るか、「レセコンで直接扱う分」と覚えて、本当に送り忘れた別の未送信を見落とす。レセコンで直接扱ったかを ZERO に残す手段もない（PR #251 の臨床安全の再レビューの推奨2。直す時期：関連する次の変更（#246・#247 の画面）で、一覧の行を別の文字で出す）。
   - 「鍵ごとに送信は一つ」と、409 の本文に同じ患者の他の受付の `encounterId` を返してよいことは、M2.5 で患者の対応を付け替えられないことを前提にしている。M3 で付け替え（5.3）を作ると、同じ日・同じ診療科に付け替え前と後の送信が同じ患者番号で並びうる。そのとき正しい患者の送信が索引で止まり 409 の `encounterId` が別の患者の受付を指す、照会の `found` が付け替え前の誤った送信の来院を指す、が起きうる（PR #251 の臨床安全の再レビューの推奨3、セキュリティのレビューの推奨1）。409 の本文の `encounterId` は同じ患者のときだけ返す形にした（対策の3つ目）ので、別の患者の受付を指すことはない。索引で正しい患者の送信が止まることと照会の読み方は残るので、付け替えの設計で一緒に見直す（`visit-flow.md` 13節の11）。

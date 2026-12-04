@@ -177,7 +177,8 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_attempt_result_error_code",
                     "error_code IS NULL OR (outcome IN ('rejected','auth_failure','other_terminal_in_use','unknown') AND error_code ~ '^[0-9A-Za-z_-]{1,20}$')");
             });
-            entity.HasKey(x => x.AttemptId);
+            // 1つの試行に結果は一つ（visit-flow.md 5.3 の主キー attempt_id）。一意の索引は tenant_id を先頭にする決まり（5節の共通）に合わせて (tenant_id, attempt_id)。
+            entity.HasKey(x => new { x.TenantId, x.AttemptId });
             entity.Property(x => x.AttemptId).ValueGeneratedNever();
             entity.HasOne<AttemptRow>().WithMany()
                 .HasForeignKey(x => new { x.TenantId, x.AttemptId, x.Mode })
