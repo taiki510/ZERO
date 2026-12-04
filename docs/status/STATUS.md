@@ -1,4 +1,4 @@
-最終更新：2026-12-05 125周目（#284 取り込み済み。#290 は載せ直しの developer を起動、#291 は ux 修正を developer が直し中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 126周目（担当の結果待ち。main のCI失敗は #288 の不安定な試験で、developer が直し中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
