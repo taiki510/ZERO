@@ -234,6 +234,13 @@ check "5時間枠75%以上でPMを起動しない" '[[ $(count pm) == 0 ]]'
 check "リセット3秒＋余裕2秒を待つ（${ELAPSED}秒）" '(( ELAPSED >= 4 && ELAPSED < 9 ))'
 probe 0.10 0.91 allowed allowed 3600 3; run_loop 1
 check "週間枠90%以上でPMを起動せず、週間枠のリセットまで待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "上限に達した枠：週間枠" "$F/loop.log" && (( ELAPSED >= 4 && ELAPSED < 9 ))'
+# 手動のリセットのまね：リセットまで1日ある待ちに入ったら、使用率を0%にする
+probe 0.10 0.96 allowed allowed 3600 86400; pm false "NEXT_CYCLE=idle"
+: >"$F/loop.log"
+( for _ in $(seq 150); do grep -q "それまでも" "$F/loop.log" 2>/dev/null && break; sleep 0.2; done; probe 0.10 0.00 ) &
+EXTRA_ENV="ZERO_LOOP_USAGE_RECHECK_SEC=3" run_loop 2
+wait
+check "リセットが1日先でも3秒ごとに確かめ直し、使用率が下がっていればリセットを待たずにPMを起動する（${ELAPSED}秒）" '[[ $(count pm) == 1 ]] && grep -q "それまでも 3秒ごとに確かめ直します" "$F/loop.log" && (( ELAPSED >= 3 && ELAPSED < 20 ))'
 probe 0.10 0.20 rejected allowed 2; run_loop 1
 check "状態が rejected ならPMを起動しない" '[[ $(count pm) == 0 ]] && grep -q "区切る" "$F/loop.log"'
 probe 0.50 0.20 allowed allowed 2; EXTRA_ENV="ZERO_USAGE_LIMIT_5H=50" run_loop 1
