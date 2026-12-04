@@ -7,11 +7,13 @@
 #  - 画面の確かめ用のブラウザ（browse・e2e、#165）：偽の docker で、作業コピーのプロジェクトの中で動かす、手順のファイルを読み取り専用で
 #    渡す、版が食い違えば動かさない、撮影の置き場をリポジトリの中にしない、を確かめる。本物の構成で、ブラウザのつながる先が外への出口のない
 #    ネットワークだけであること、@playwright/test（web/package-lock.json）とイメージの版がそろっていることを確かめる。
-# 使い方: scripts/test-dev-app.sh（docker compose と python3 が要る）
+#  - 古い環境の片付け（prune、#266）：偽の docker で、消すのは作業コピーが無い・担当が終わった・決まった時間を過ぎた環境だけで、
+#    動いている担当・自分・共有の開発用DB・ほかのリポジトリ・持ち主の分からない環境は消さないこと、up が起動の前に片付けることを確かめる。
+# 使い方: scripts/test-dev-app.sh（docker compose・python3・git が要る。KEEP_WORK=1 で一時フォルダを残す）
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap '[[ -n "${KEEP_WORK:-}" ]] || rm -rf "$work"' EXIT
 
 pass=0
 fail=0
@@ -196,6 +198,155 @@ check "web/package-lock.json の @playwright/test（$lock_version）と、compos
 echo "== ワンタイムコード =="
 code="$("$a/scripts/dev-app.sh" code 2>/dev/null)"
 check "code：6桁の数字を出す" '[[ "$code" =~ ^[0-9]{6}$ ]]'
+
+echo "== 古い環境の片付け（prune、#266） =="
+# 偽の docker（片付け用）：$FAKE_FIX の1行が1つの物（種類|プロジェクト|ID|時刻1|時刻2|作業フォルダ）。
+#   種類 c=コンテナ（作成|起動|作業フォルダ）、n=ネットワーク（作成の秒）、v=ボリューム（作成）、i=イメージ。消すと行が消え、記録に RM が残る。
+mkdir -p "$work/bin2"
+cat >"$work/bin2/docker" <<'EOF'
+#!/usr/bin/env bash
+( IFS=$'\x1f'; printf '%s\n' "$*" ) >>"$FAKE_LOG"
+K="com.docker.compose.project"
+kind_of() { case "$1" in ps|rm|inspect|container) echo c ;; network) echo n ;; volume) echo v ;; image) echo i ;; esac; }
+filter_project() { # 引数から --filter label=K=P の P を出す（なければ空）
+  local a prev=""
+  for a in "$@"; do
+    if [[ "$prev" == "--filter" && "$a" == "label=$K="* ]]; then printf '%s' "${a#label=$K=}"; fi
+    prev="$a"
+  done
+}
+rows() { awk -F'|' -v k="$1" '$1 == k' "$FAKE_FIX"; }
+remove_ids() { # $1 = 種類、残り = ID
+  local k="$1" id; shift
+  for id in "$@"; do
+    grep -q "^$k|[^|]*|$id|" "$FAKE_FIX" || { echo "no such object: $id" >&2; exit 1; }
+    printf 'RM %s %s\n' "$k" "$(awk -F'|' -v k="$k" -v i="$id" '$1 == k && $3 == i { print $2 }' "$FAKE_FIX")" >>"$FAKE_LOG.rm"
+    awk -F'|' -v k="$k" -v i="$id" '!($1 == k && $3 == i)' "$FAKE_FIX" >"$FAKE_FIX.tmp" && mv "$FAKE_FIX.tmp" "$FAKE_FIX"
+  done
+}
+if [[ "$1" == "compose" ]]; then
+  for a in "$@"; do [[ "$a" != "port" ]] || { printf '127.0.0.1:43210\n'; break; }; done
+  exit 0
+fi
+k="$(kind_of "$1")"
+case "$1" in container|network|volume|image) shift ;; esac
+case "$1" in
+  ls|ps)
+    p="$(filter_project "$@")"
+    if [[ -n "$p" ]]; then rows "$k" | awk -F'|' -v p="$p" '$2 == p { print $3 }'
+    else rows "$k" | cut -d'|' -f2; fi ;;
+  inspect)
+    shift; fmt="$2"; shift 2
+    for id in "$@"; do
+      line="$(rows "$k" | awk -F'|' -v i="$id" '$3 == i')"
+      [[ -n "$line" ]] || { echo "no such object: $id" >&2; exit 1; }
+      IFS='|' read -r _ _ _ t1 t2 wd <<<"$line"
+      case "$fmt" in
+        *working_dir*) printf '%s\n' "$wd" ;;
+        *StartedAt*) printf '%s|%s\n' "$t1" "$t2" ;;
+        *) printf '%s\n' "$t1" ;;
+      esac
+    done ;;
+  rm)
+    shift
+    while [[ "${1:-}" == -* ]]; do shift; done
+    remove_ids "$k" "$@" ;;
+  *) echo "fake docker: unexpected $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$work/bin2/docker"
+
+rfc() { date -u -d "@$(( $(date +%s) - $1 ))" +%Y-%m-%dT%H:%M:%S.123456789Z; } # $1 秒前
+ago() { printf '%s\n' "$(( $(date +%s) - $1 ))"; }
+repo="$(make_copy "repo")"
+git -C "$repo" init -q
+wts="$repo/.claude/worktrees"
+mkdir -p "$wts/recent" "$wts/old" "$wts/w-20261204T000000Z-qa-1" "$wts/w-20261204T000001Z-qa-2" \
+  "$wts/w-20261204T000002Z-qa-3" "$wts/w-20261204T000000Z-qa-1/.claude/worktrees/agent-nested" "$wts/started" "$wts/netnew" "$wts/badtime" \
+  "$work/other/deploy"
+agents="$work/home/.local/state/zero/agents"
+mkdir -p "$agents/20261204T000000Z-qa-1" "$agents/20261204T000001Z-qa-2" "$agents/20261204T000002Z-qa-3"
+# qa-1 は終わった。qa-2 は動いている（exit がない）。qa-3 は exit があるが、記録の作業コピーが別の場所（同じ名前の別物とみなさない）
+printf 'worktree=%s\n' "$wts/w-20261204T000000Z-qa-1" >"$agents/20261204T000000Z-qa-1/meta"; echo 0 >"$agents/20261204T000000Z-qa-1/exit"
+printf 'worktree=%s\n' "$wts/w-20261204T000001Z-qa-2" >"$agents/20261204T000001Z-qa-2/meta"
+printf 'worktree=%s\n' "/elsewhere/w-20261204T000002Z-qa-3" >"$agents/20261204T000002Z-qa-3/meta"; echo 0 >"$agents/20261204T000002Z-qa-3/exit"
+self="$("$repo/scripts/dev-app.sh" name)"
+h=3600 never="0001-01-01T00:00:00Z"
+write_fixture() {
+  cat >"$work/fix" <<EOF
+c|zero-wt-recent-00000001|c01|$(rfc $((1 * h)))|$(rfc $((1 * h)))|$wts/recent/deploy
+n|zero-wt-recent-00000001|n01|$(ago $((1 * h)))
+c|zero-wt-old-00000002|c02|$(rfc $((7 * h)))|$(rfc $((7 * h)))|$wts/old/deploy
+c|zero-wt-old-00000002|c02b|$(rfc $((8 * h)))|$never|$wts/old/deploy
+n|zero-wt-old-00000002|n02|$(ago $((7 * h)))
+n|zero-wt-old-00000002|n02b|$(ago $((7 * h)))
+v|zero-wt-old-00000002|v02|$(rfc $((7 * h)))
+i|zero-wt-old-00000002|i02|
+c|zero-wt-gone-00000003|c03|$(rfc 60)|$(rfc 60)|$wts/gone/deploy
+n|zero-wt-gone-00000003|n03|$(ago 60)
+c|zero-wt-done-00000004|c04|$(rfc 60)|$(rfc 60)|$wts/w-20261204T000000Z-qa-1/deploy
+c|zero-wt-nested-00000005|c05|$(rfc 60)|$(rfc 60)|$wts/w-20261204T000000Z-qa-1/.claude/worktrees/agent-nested/deploy
+c|zero-wt-running-00000006|c06|$(rfc 60)|$(rfc 60)|$wts/w-20261204T000001Z-qa-2/deploy
+c|zero-wt-elsewhere-00000007|c07|$(rfc 60)|$(rfc 60)|$wts/w-20261204T000002Z-qa-3/deploy
+c|zero-wt-started-00000008|c08|$(rfc $((9 * h)))|$(rfc $((1 * h)))|$wts/started/deploy
+c|zero-wt-netnew-00000009|c09|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/netnew/deploy
+n|zero-wt-netnew-00000009|n09|$(ago $((1 * h)))
+c|zero-wt-badtime-0000000a|c0a|kowareta|$never|$wts/badtime/deploy
+c|zero-wt-other-0000000b|c0b|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$work/other/deploy
+c|zero-wt-dotdot-0000000c|c0c|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/../../../other/deploy
+c|zero-wt-mixed-0000000d|c0d|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/old/deploy
+c|zero-wt-mixed-0000000d|c0d2|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$work/zz-other/deploy
+v|zero-wt-volonly-0000000e|v0e|$(rfc $((9 * h)))
+c|$self|cself|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$repo/deploy
+c|zero-wt-main-0000000f|c0f|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$repo/deploy
+c|zero|cz|$(rfc $((99 * h)))|$(rfc $((99 * h)))|$repo/deploy
+n|zero|nz|$(ago $((99 * h)))
+c|zero-wt-Bad-00000010|cbad|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/gone/deploy
+EOF
+}
+run_prune() { # 引数は dev-app.sh に渡す
+  : >"$work/log"; : >"$work/log.rm"
+  PATH="$work/bin2:$work/bin:$PATH" HOME="$work/home" FAKE_LOG="$work/log" FAKE_FIX="$work/fix" "$repo/scripts/dev-app.sh" "$@" >"$work/out" 2>&1
+}
+removed_projects() { sed -n 's/^RM [a-z] //p' "$work/log.rm" | sort -u | tr '\n' ' '; }
+expected="zero-wt-done-00000004 zero-wt-gone-00000003 zero-wt-main-0000000f zero-wt-nested-00000005 zero-wt-old-00000002 "
+
+write_fixture
+run_prune prune --dry-run
+check "prune --dry-run：何も消さない" '[[ ! -s "$work/log.rm" ]] && ! grep -q $'"'"'\x1f'"'"'rm'"'"'\x1f'"'"' "$work/log"'
+check "prune --dry-run：消すものと理由を出す" 'grep -q "消す zero-wt-gone-00000003：作業コピーがもう無い" "$work/out" && grep -q "消す zero-wt-done-00000004：作業コピーの担当が終わっている" "$work/out" && grep -q "消す zero-wt-old-00000002：最後の動きから6時間を過ぎた" "$work/out"'
+check "prune --dry-run：残すものと理由を出す" 'grep -q "残す zero-wt-running-00000006：最後の動きから6時間以内" "$work/out" && grep -q "残す $self：自分の環境" "$work/out"'
+
+write_fixture
+run_prune prune
+check "prune：消すのは、作業コピーが無い・担当が終わった（中の作業コピーも）・6時間を過ぎた（本体の作業コピーも）ものだけ" '[[ "$(removed_projects)" == "$expected" ]]'
+check "prune：動いている担当（exit がない）の環境は消さない" '! grep -q "running-00000006" "$work/log.rm"'
+check "prune：exit があっても記録の作業コピーが違う担当の環境は消さない" '! grep -q "elsewhere-00000007" "$work/log.rm"'
+check "prune：作成が古くても、最近起動したコンテナのある環境は消さない" '! grep -q "started-00000008" "$work/log.rm"'
+check "prune：最近作られたネットワークのある環境は消さない" '! grep -q "netnew-00000009" "$work/log.rm"'
+check "prune：時刻が読めない環境は消さない" '! grep -q "badtime-0000000a" "$work/log.rm"'
+check "prune：ほかのリポジトリ・.. を含む・作業フォルダが混ざった環境は消さない" '! grep -qE "other-0000000b|dotdot-0000000c|mixed-0000000d" "$work/log.rm"'
+check "prune：コンテナがなく持ち主の分からない環境は消さない" '! grep -q "volonly-0000000e" "$work/log.rm"'
+check "prune：自分の環境・共有の開発用DB（zero）・名前の形が違うものは消さない" '! grep -qE " ($self|zero|zero-wt-Bad-00000010)$" "$work/log.rm"'
+check "prune：コンテナ・ネットワーク・ボリューム・イメージをそろって消す" 'grep -qx "RM c zero-wt-old-00000002" "$work/log.rm" && grep -qx "RM n zero-wt-old-00000002" "$work/log.rm" && grep -qx "RM v zero-wt-old-00000002" "$work/log.rm" && grep -qx "RM i zero-wt-old-00000002" "$work/log.rm" && ! grep -q "zero-wt-old-00000002" "$work/fix"'
+check "prune：compose のファイルを読まない（ほかの作業コピーの compose を動かさない）" '! grep -q "^compose" "$work/log"'
+run_prune prune
+check "prune：2回目は何も消さない" '[[ ! -s "$work/log.rm" ]]'
+
+write_fixture
+ZERO_DEV_APP_STALE_HOURS=10 run_prune prune
+check "prune：時間を延ばすと、その時間を過ぎていないものは消さない" '[[ "$(removed_projects)" == "zero-wt-done-00000004 zero-wt-gone-00000003 zero-wt-nested-00000005 " ]]'
+write_fixture
+check "prune：時間の指定が整数でなければ止まる" '! ZERO_DEV_APP_STALE_HOURS=0 run_prune prune && ! ZERO_DEV_APP_STALE_HOURS="1;x" run_prune prune && [[ ! -s "$work/log.rm" ]]'
+check "prune：知らない引数では止まる" '! run_prune prune --force && [[ ! -s "$work/log.rm" ]]'
+check "prune：git の作業コピーの外では止まる" '! PATH="$work/bin2:$PATH" HOME="$work/home" FAKE_LOG="$work/log" FAKE_FIX="$work/fix" "$a/scripts/dev-app.sh" prune >/dev/null 2>&1'
+
+write_fixture
+run_prune up || true
+check "up：起動の前に古い環境を片付ける" '[[ "$(removed_projects)" == "$expected" ]] && [[ "$(grep -n "^ps" "$work/log" | head -1 | cut -d: -f1)" -lt "$(grep -n "^compose.*up" "$work/log" | head -1 | cut -d: -f1)" ]]'
+write_fixture
+ZERO_DEV_APP_NO_PRUNE=1 run_prune up || true
+check "up：ZERO_DEV_APP_NO_PRUNE=1 なら片付けない" '[[ ! -s "$work/log.rm" ]] && ! grep -q "^ps" "$work/log"'
 
 echo "== 本物の docker compose で読んだ構成 =="
 command -v docker >/dev/null 2>&1 || { ng "docker がありません"; printf '\n結果：通過 %d、失敗 %d\n' "$pass" "$fail"; exit 1; }
