@@ -1,6 +1,6 @@
 # 現在の状況
 
-最終更新：2026-12-04 53周目（#257 の修正と再レビューで3者承認。#244 の実装を developer（opus）に起動。#258 を取り込み）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-04 54周目（#244 の実装PR #259 が出て5者レビュー。コード・臨床安全・動作確認は承認、セキュリティ・画面は要修正。直しは次の周）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -18,10 +18,11 @@ M2（共通中核）。M0・M1 の成果物はそろっている。M0 に残る�
 
 ## 進行中
 
-- PR #257（#244 の受入テスト、`Refs #244`）：faf664c でコード・セキュリティ・臨床安全の3者が承認。実装前の受入テストでCIは赤（想定どおり）なので単独では取り込まず、#244 の実装のPR（developer、opus、起動済み）が試験ごと取り込む。実装のPRが出たら、リスクAの3者レビューと qa の動作確認、画面に触れば ux-designer
+- PR #259（#244 の実装、Closes #244、bb46e6a。#257 の受入テストを含む）：要修正2件。(1) セキュリティの必須：`reception.encounter`・`encounter_status_change`・`encounter_state` を関門の規則 `tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs` に登録（devops がこのPRに1コミット足す。manifest にも写す。PR本文の「関門のファイルの変更」も直す）。(2) 画面の必須：AcceptPanel で 409（同じ日・同じ診療科）の後に診療科を選び直すと、注意と理由が誤って残る（developer が直し、画面の試験を1件足す）。直した後に該当の役割で再レビュー、Skip 1件があるので gate-change-approved は承認後にPMが付ける。コード・臨床安全・動作確認の承認は bb46e6a のもの（足したコミットへ再確認が要る）
+- PR #257 は #259 に含まれる。#259 取り込み時に閉じる（取り込まずに閉じて作業コピーを片付ける）
+- #245・#246 への申し送り：Skip の試験の解除、`ReceptionPlaceholders.cs`（NoRecordsYet 等）の差し替え・登録の優先順、遷移の順番の制約（last_sequence+1、from_status 一致）、理由の制御文字の拒否、一覧の見出しの固定・行の高さ・取消行が帯に隠れる件（レビューの推奨。#253 に集約）
 - #142（PR #144、下書き）：オーナーが取り込みを止めている
-- 申し送り（#251・#254・#255 のレビューの推奨）は #253（backlog）に集約。#244〜#246 の着手時に拾う
-- 消せずに残した作業コピー（未コミットの変更あり）：agent-ac2b22221e8c677ea、agent-a2a7dd507b92af7ed、agent-a44872b2bebb57f03、agent-ae0200ae649f62c13、agent-a344e3182b8f5b0a0、agent-a0157c079500789fc、agent-ad98c3041ccae7488
+- 消せずに残した作業コピー（未コミットの変更あり）：多数（agent-ac2b2222…ほか。`git worktree list` 参照）
 
 ## 次にやること
 
