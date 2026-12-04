@@ -13,7 +13,8 @@ namespace Zero.Api.Tests.Records;
 /// 作成の応答は recordId・revision。保存の応答は revision・lastDraftedAt・clinicalAtOutsideServiceDate。
 /// 一覧（GET /api/encounters/{id}/records）の配列は finalizedVersions・myDrafts・otherDrafts、項目名は 7.2 の表のとおり（書き手は author{staffId,displayName} と推測）。
 /// 保存の PUT は Browser.SendAsync で送る（Browser に PutAsync がない）。
-/// 保存の本文は clinicalAt を常に送る（7.2 の本文の項目。省けない）。呼び出し側が渡さないときは「今の1分前」を入れる。
+/// 保存の本文は clinicalAt を常に送る（7.2 の本文の項目。省けない）。呼び出し側が渡さないときは、その受付の受付時刻（acceptedAt。下書きを作った補助が読んで覚えておく）を入れる。
+/// 画面は読んだ診療の日時をそのまま送り返すので、実際の使い方に近く、日本時間の0時をまたいでも受付と同じ日のままで不安定にならない。
 /// 受付時刻（accepted_at）と診療日は DB の now()（実際の時計）で決まるので、「サーバーの今より後は 400」の判定と last_drafted_at も、
 /// 試験のホストの固定の時計（FakeClock）ではなく DB の now() で取る、という前提を置いている。TimeProvider で判定すると、受付時刻が「未来」になって試験は落ちる。
 /// 実装のとき食い違えば、設計メモか試験のどちらかを直す。
@@ -21,6 +22,9 @@ namespace Zero.Api.Tests.Records;
 public abstract class RecordsTestBase : ReceptionTestBase
 {
     protected const string Rec = "/api/records";
+
+    // 受付ごとの受付時刻。CreateDraftOkAsync が読んで覚え、SaveBody の既定の clinicalAt に使う（試験ごとに受付IDは別）。
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> AcceptedAtOf = new();
 
     protected static Task<HttpResponseMessage> CreateRecordAsync(Browser browser, string encounterId, string patientId, Guid? requestId = null, string recordType = "physician_soap") =>
         browser.PostAsync($"{Enc}/{encounterId}/records", new JsonObject
@@ -35,6 +39,7 @@ public abstract class RecordsTestBase : ReceptionTestBase
     {
         var response = await CreateRecordAsync(browser, encounterId, patientId);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        AcceptedAtOf[encounterId] = (await GetEncounterAsync(browser, encounterId))["acceptedAt"]!.GetValue<DateTimeOffset>();
         var json = (await JsonOf(response))!;
         return ((string)json["recordId"]!, (int)json["revision"]!);
     }
@@ -52,7 +57,7 @@ public abstract class RecordsTestBase : ReceptionTestBase
             ["assessment"] = a,
             ["plan"] = p,
         };
-        body["clinicalAt"] = (clinicalAt ?? DateTimeOffset.UtcNow.AddMinutes(-1)).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        body["clinicalAt"] = (clinicalAt ?? (AcceptedAtOf.TryGetValue(encounterId, out var accepted) ? accepted : DateTimeOffset.UtcNow)).ToString("O", System.Globalization.CultureInfo.InvariantCulture);
         return body;
     }
 

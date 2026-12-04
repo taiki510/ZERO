@@ -35,6 +35,12 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         Assert.Equal(1, revision);
         Assert.Equal("accepted", await StatusOfAsync(setup.Clerk, encounterId)); // 作っただけでは受付の状態は変わらない（6.3）
 
+        // 作成の直後（保存の前）の診療の日時は、サーバーが受付時刻から入れた値（REQ-303 の3。6.3 の手順5）
+        var created = await ListRecordsOkAsync(setup.Physician, encounterId);
+        var createdDraft = Assert.Single(created["myDrafts"]!.AsArray())!;
+        Assert.Equal(acceptedAt, createdDraft["clinicalAt"]!.GetValue<DateTimeOffset>());
+        Assert.Equal(1, (int)createdDraft["revision"]!);
+
         var save = await SaveAsync(setup.Physician, recordId, SaveBody(patient.Id, encounterId, revision, "咳が3日続く", "咽頭に軽い発赤", "上気道炎の疑い", "水分をとる", acceptedAt)); // clinicalAt は本文の項目（7.2）。受付時刻のまま送る
         Assert.Equal(HttpStatusCode.OK, save.StatusCode);
         var saved = (await JsonOf(save))!;
