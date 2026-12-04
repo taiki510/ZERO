@@ -188,6 +188,8 @@ G init -q "$V" && mkdir -p "$V/scripts"
 cat >"$V/scripts/verify.sh" <<EOF
 #!/usr/bin/env bash
 echo start >>"$F/verify.log"; sleep 2; echo end >>"$F/verify.log"
+# dotnet build のように、終わった後も裏に残るプロセスを起動する（ロックを持ち越さないことの確かめ）
+[[ -f "$F/verify.linger" ]] && { sleep 30 >/dev/null 2>&1 </dev/null & }
 exit "\$(cat "$F/verify.rc" 2>/dev/null || echo 0)"
 EOF
 chmod +x "$V/scripts/verify.sh"
@@ -208,6 +210,11 @@ check "同時に呼ばれて落ちたときも verify は1回で、どちらも�
 rm -f "$F/verify.rc"; echo d >>"$V/a.txt"; : >"$F/verify.log"
 echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh"; r1=$?
 check "状態が変われば流し直す" '[[ $r1 == 0 && $(grep -c start "$F/verify.log") == 1 ]]'
+touch "$F/verify.linger"; echo e >>"$V/a.txt"
+echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh"; r1=$?
+rm -f "$F/verify.linger"; echo f >>"$V/a.txt"; t0=$(date +%s)
+echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh"; r2=$?; t1=$(date +%s)
+check "verify が裏に残したプロセスがあっても、次の確かめは待たされない" '[[ $r1$r2 == 00 && $(( t1 - t0 )) -lt 15 ]]'
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"

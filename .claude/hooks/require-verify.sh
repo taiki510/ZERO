@@ -47,7 +47,9 @@ if [[ -n "$state" && "${failed_state:-}" == "$state" && "${failed_at:-0}" =~ ^[0
 fi
 
 log="$(mktemp)"
-if scripts/verify.sh >"$log" 2>&1; then
+# ロックの記述子8は verify に渡さない（dotnet build が裏に残す MSBuild のノードなどが引き継ぐと、そのプロセスが
+# 終わるまでロックが外れず、次の確かめが待たされるため。scripts/pm-cycle.sh の 9>&- と同じ理由）
+if scripts/verify.sh 8>&- >"$log" 2>&1; then
   rm -f "$counter" "$log" "${prefix}.failed" "${prefix}.failed.log"
   echo "$state" >"${prefix}.passed"
   exit 0
