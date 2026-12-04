@@ -7,6 +7,7 @@ import { login, logout, maxIdleTimeoutSeconds, parseSession, UnexpectedResponseE
 const valid = {
   userId: 'test-user-01',
   displayName: '試験 花子',
+  roles: ['physician'],
   permissions: ['test.read'],
   idleTimeoutSeconds: 300,
 }
@@ -22,6 +23,10 @@ describe('parseSession（#93 NFR-001・NFR-012 の画面側、応答の検証）
     ['利用者IDがない', { ...valid, userId: undefined }],
     ['利用者IDが空', { ...valid, userId: '' }],
     ['表示名が文字列でない', { ...valid, displayName: 1 }],
+    ['職種がない（UI-2-2、#185）', { ...valid, roles: undefined }],
+    ['職種が配列でない（#185）', { ...valid, roles: 'physician' }],
+    ['職種に文字列以外が混じる（#185）', { ...valid, roles: ['physician', 1] }],
+    ['職種に空の名前が混じる（#185）', { ...valid, roles: [''] }],
     ['権限が配列でない', { ...valid, permissions: 'test.read' }],
     ['権限に文字列以外が混じる', { ...valid, permissions: ['test.read', 1] }],
     ['自動ロックの時間がない', { ...valid, idleTimeoutSeconds: undefined }],
@@ -38,6 +43,10 @@ describe('parseSession（#93 NFR-001・NFR-012 の画面側、応答の検証）
 
   it('自動ロックの時間がちょうど上限（60分）なら受け取る', () => {
     expect(parseSession({ ...valid, idleTimeoutSeconds: maxIdleTimeoutSeconds }).idleTimeoutSeconds).toBe(3600)
+  })
+
+  it('職種のない利用者（空の配列）は受け取る（帯1には「職種なし」と出す。#185）', () => {
+    expect(parseSession({ ...valid, roles: [] }).roles).toEqual([])
   })
 
   it('受け取った権限の一覧は、応答の配列と別のもの（後から書き換えられても変わらない）', () => {

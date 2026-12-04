@@ -143,6 +143,9 @@ internal static class AuthEndpoints
                 userId = loginId,
                 displayName = user.FindFirstValue(SessionClaims.DisplayName),
                 tenantCode,
+                // 帯1に出す職種の名前（UI-2-2、#185）。画面が権限の一覧から職種を推し量らないように、サーバーが職種そのものを返す。
+                // 並びは職種の定義の順（医師・看護師・管理栄養士・医事職員・管理者）。職種のない利用者は空。ロック中の応答には含めない。
+                roles = SessionRoleNames(SessionClaims.Roles(user)),
                 // 画面の出し分けの補助（ADR-0005）。サーバーは要求ごとに操作の認可をかける。職種のない利用者は空（NFR-008 の3）。
                 permissions = OperationPolicy.StaticPermissions(SessionClaims.Roles(user)),
                 idleTimeoutSeconds = int.Parse(user.FindFirstValue(SessionClaims.IdleSeconds)!, System.Globalization.CultureInfo.InvariantCulture),
@@ -152,6 +155,10 @@ internal static class AuthEndpoints
             _ => Results.Problem(title: "ログインしていません", statusCode: StatusCodes.Status401Unauthorized),
         };
     }
+
+    /// <summary>セッションの応答の職種の名前（authentication.md 7.1節）。職種の定義の順に並べる。</summary>
+    private static string[] SessionRoleNames(IReadOnlySet<StaffRole> roles) =>
+        StaffRoles.All.Where(roles.Contains).Select(StaffRoles.Name).ToArray();
 
     private static IResult LoginFailed() => Results.Problem(title: "ログインできませんでした", statusCode: StatusCodes.Status401Unauthorized);
 

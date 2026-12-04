@@ -165,12 +165,13 @@ function fakeServer(rows: Row[], options: Options = {}) {
 const session: Session = {
   userId: 'dev-clerk',
   displayName: '架空 事務',
+  roles: ['clerk'],
   permissions: ['patient.basic.read', 'patient.register', 'patient.register.view', 'patient.duplicate_flag', 'patient.duplicate_flag.view'],
   idleTimeoutSeconds: 600,
 }
 
 function renderWorkspace(permissions = session.permissions) {
-  render(<Workspace session={{ ...session, permissions }} patient={null} onUnauthorized={() => undefined} />)
+  render(<Workspace session={{ ...session, permissions }} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
 }
 
 const banner = () => screen.getByRole('region', { name: '開いている患者' })
@@ -600,7 +601,7 @@ describe('患者の取り違え：遅れて届いた応答（コード・臨床�
   it('ロックを解いた後の読み直しが、別の患者を開いた後に届いても、後から開いた患者のまま', async () => {
     const gate = deferred<Response | undefined>()
     fakeServer([taro, other], { holdGet: (id, n) => (id === 'p-1' && n === 1 ? gate.promise : undefined) })
-    render(<Workspace session={session} patient={{ patientId: 'p-1' as PatientId, accessReason: null }} onUnauthorized={() => undefined} />)
+    render(<Workspace session={session} patient={{ patientId: 'p-1' as PatientId, accessReason: null }} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
     await openJiro()
 
     gate.resolve(undefined)

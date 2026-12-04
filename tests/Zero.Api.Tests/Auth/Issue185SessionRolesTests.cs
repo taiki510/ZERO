@@ -6,11 +6,9 @@ namespace Zero.Api.Tests.Auth;
 /// <summary>
 /// 業務画面の帯1に職種を出すための、セッションの応答の `roles`（#185、リスクA。qa が実装より先に書いた）。
 /// 設計：docs/specs/ui-guidelines.md 11節（業務画面に進める状態の応答に `roles`（職種の名前の配列）を足す。ロック中には足さない）、
-/// authentication.md 7.1節（実装の PR で表を直す）、authorization.md 2節（職種は名前の配列。既知の名前は physician・nurse・dietitian・clerk・admin）。
+/// authentication.md 7.1節、authorization.md 2節（職種は名前の配列。既知の名前は physician・nurse・dietitian・clerk・admin）。
 /// 職員の作成とログインは AuthzTestBase の CreateStaffAsync（職種を指定できる）を使い、1職種・複数職種・職種なしの値まで確かめる。
-/// 実装前なので Status=Pending。CI では失敗したままにし、実装の PR がこのブランチの上に作られて試験ごと取り込む（lessons #188・#198）。実装の PR で Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue185SessionRolesTests : AuthzTestBase
 {
     private async Task<(Browser Browser, TestStaff Staff, TestTenant Tenant)> StaffLoggedInAsync(string userId, params Role[] roles)

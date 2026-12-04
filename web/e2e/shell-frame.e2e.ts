@@ -1,6 +1,5 @@
 // 業務画面の枠（帯1・システム状態）を、本物のブラウザと手元で起動したアプリで確かめる通し試験（#185、リスクA。qa が実装より先に書いた）。
 // 根拠：docs/specs/ui-guidelines.md の UI-2-2・UI-2-3・UI-2-7・UI-7-1・10節、docs/specs/authentication.md 3.4・3.5節。
-// 実装前なので、飛ばさず失敗したままにする。実装の PR がこのブランチの上に作られ、試験ごと取り込む（lessons #188・#198）。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e。
 import { expect, test } from './support/test.ts'
 import { loginByScreen, unlockByScreen } from './support/devApp.ts'
@@ -42,6 +41,8 @@ test('UI-2-2：帯1に利用者の氏名と、サーバーが返す職種が出�
   await expect(header).toContainText('架空 看護師')
   // 氏名「架空 看護師」とは別に、職種の「看護師」が出ること（氏名だけで通らないよう、2回出ることを確かめる）
   expect(((await header.innerText()).match(/看護師/g) ?? []).length).toBeGreaterThanOrEqual(2)
+  // 職種は氏名とは別の要素として出る。
+  await expect(header.getByText('職種：看護師', { exact: true })).toBeVisible()
   await expect(header).not.toContainText('医師')
   const session = (await (await page.request.get('/api/auth/session')).json()) as { roles?: string[] }
   expect(session.roles).toEqual(['nurse'])
@@ -94,12 +95,64 @@ for (const size of sizes) {
     // 帯1と帯2（header 全体）の高さは、1366×768 で画面の高さの4分の1以下。
     if (size.width === 1366) expect(h.height).toBeLessThanOrEqual(768 / 4)
 
-    // 下までスクロールしても帯は上に留まる。
+    // 下までスクロールしても帯は上に留まる。ホーム画面は画面の高さに収まることがあり、そのままでは
+    // スクロールが起きず何もしなくても通るので、本体の末尾に高い空の要素を足して、ページが実際に
+    // スクロールできることを先に確かめる（PR #260 のレビューの推奨3）。
+    await main.evaluate((el) => {
+      const spacer = document.createElement('div')
+      spacer.style.height = '3000px'
+      el.appendChild(spacer)
+    })
+    expect(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)).toBe(true)
+    await page.mouse.move(size.width / 2, size.height - 100)
     await page.mouse.wheel(0, 5000)
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
     const after = (await header.boundingBox())!
     expect(Math.abs(after.y)).toBeLessThanOrEqual(1)
   })
 }
+
+const letters = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワ'
+
+function uniqueKana(): string {
+  let given = ''
+  for (let i = 0; i < 5; i++) given += letters[Math.floor(Math.random() * letters.length)]
+  return `カクウ ${given}`
+}
+
+// 帯2がいちばん高くなるのは患者を開いたとき（氏名・かな・生年月日など）なので、その状態でも高さを確かめる（PR #260 のレビューの推奨2）。
+// 架空の患者を登録すると、その患者が開いた状態になる。
+test('UI-2-7・UI-2-1：1366×768 で患者を開いた状態でも、帯1と帯2は画面の高さの4分の1以下で、スクロールしても上に留まる', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+
+  await page.getByRole('navigation', { name: '業務の行き先' }).getByRole('button', { name: '新しい患者を登録する' }).click()
+  await page.getByLabel('氏名（漢字またはアルファベット）*').fill('架空 試験')
+  await page.getByLabel('氏名（カナ）*').fill(uniqueKana())
+  await page.getByLabel('生年月日*').fill('19800101')
+  await page.getByRole('radio', { name: '女' }).check()
+  await page.getByLabel('郵便番号').fill('1000001')
+  await page.getByLabel('住所', { exact: true }).fill('架空県架空市1-2-3')
+  await page.getByLabel('電話番号').fill('000-0000-0000')
+  await page.getByRole('button', { name: '登録する', exact: true }).click()
+  await expect(page.getByText(/登録しました。患者ID/)).toBeVisible()
+  const patientBanner = page.getByRole('region', { name: '開いている患者' })
+  await expect(patientBanner).toContainText('架空 試験')
+
+  const header = page.getByRole('banner')
+  const before = (await header.boundingBox())!
+  expect(before.height).toBeLessThanOrEqual(768 / 4)
+
+  // ページが実際にスクロールできることを先に確かめる（できないと、何もしなくても帯は上に留まって見える）。
+  expect(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)).toBe(true)
+  await page.mouse.move(683, 600)
+  await page.mouse.wheel(0, 5000)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+  const after = (await header.boundingBox())!
+  expect(Math.abs(after.y)).toBeLessThanOrEqual(1)
+  await expect(patientBanner).toBeInViewport()
+})
 
 test('UI-6-2：システム状態の「状態」は日本語で出る', async ({ page }) => {
   await page.goto('/')

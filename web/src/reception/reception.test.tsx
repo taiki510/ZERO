@@ -154,12 +154,13 @@ function fakeServer(server: Server = {}) {
 const clerk: Session = {
   userId: 'dev-clerk',
   displayName: '架空 事務',
+  roles: ['clerk'],
   permissions: ['patient.basic.read', 'patient.register', 'appointment.manage', 'appointment.manage.view'],
   idleTimeoutSeconds: 600,
 }
 
 function renderWorkspace(permissions = clerk.permissions) {
-  render(<Workspace session={{ ...clerk, permissions }} patient={null} onUnauthorized={() => undefined} />)
+  render(<Workspace session={{ ...clerk, permissions }} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
 }
 
 const navigation = () => screen.getByRole('navigation', { name: '業務の行き先' })

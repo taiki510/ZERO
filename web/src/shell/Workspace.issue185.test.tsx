@@ -1,13 +1,9 @@
 // 業務画面の枠（帯1）に利用者の職種・ロック・ログアウトを足す受入テスト（#185、リスクA。qa が実装より先に書いた）。
 // 根拠：docs/specs/ui-guidelines.md の UI-2-2・UI-2-3・UI-5-6・UI-6-2・UI-7-1 と 9節、docs/specs/authentication.md 3.4・3.5節・7.1節。
-// 実装前なので、CI では失敗したままにする（飛ばさない）。実装の PR がこのブランチの上に作られ、試験ごと取り込む（lessons #188・#198）。
-// 実装の PR で、あわせて App.test.tsx の「HTTP 503 が出る」期待は UI-6-2 と食い違うので、実装の PR で直す。
 // 配置（UI-2-7）と再読み込み後のロック画面は jsdom では確かめられないので、web/e2e/shell-frame.e2e.ts が確かめる。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
-
-const suite = describe
 
 const baseSession = {
   userId: 'test-user-01',
@@ -53,7 +49,7 @@ afterEach(() => {
 const count = (calls: Call[], url: string) => calls.filter((c) => c.method === 'POST' && c.url === url).length
 const banner = () => screen.getByRole('banner')
 
-suite('#185 帯1の利用者の氏名と職種（UI-2-2）', () => {
+describe('#185 帯1の利用者の氏名と職種（UI-2-2）', () => {
   it('UI-2-2：帯1に氏名と、セッションの職種の名前（日本語）が出る', async () => {
     stubServer({ roles: ['nurse'] })
     render(<App />)
@@ -77,12 +73,14 @@ suite('#185 帯1の利用者の氏名と職種（UI-2-2）', () => {
     render(<App />)
     await screen.findByRole('region', { name: '開いている患者' })
 
+    // 職種を出さない実装でも通らないよう、応答の職種（看護師）が出ることも確かめる（PR #260 のレビューの推奨4）。
+    expect(within(banner()).getByText(/看護師/)).toBeTruthy()
     expect(within(banner()).queryByText(/医師/)).toBeNull()
     expect(within(banner()).queryByText(/管理者/)).toBeNull()
   })
 })
 
-suite('#185 帯1の「ロック」（UI-2-3、UI-7-1、UI-5-6）', () => {
+describe('#185 帯1の「ロック」（UI-2-3、UI-7-1、UI-5-6）', () => {
   it('UI-2-3：「ロック」を押すと POST /api/auth/lock を呼び、業務画面を消してロック画面を出す', async () => {
     const calls = stubServer()
     render(<App />)
@@ -136,7 +134,7 @@ suite('#185 帯1の「ロック」（UI-2-3、UI-7-1、UI-5-6）', () => {
   })
 })
 
-suite('#185 帯1の「ログアウト」（UI-2-3、authentication.md 3.5節、UI-5-6）', () => {
+describe('#185 帯1の「ログアウト」（UI-2-3、authentication.md 3.5節、UI-5-6）', () => {
   it('UI-2-3：「ログアウト」を押すと POST /api/auth/logout を呼んでからログイン画面を出し、業務画面は残らない', async () => {
     const calls = stubServer()
     render(<App />)
@@ -196,7 +194,7 @@ suite('#185 帯1の「ログアウト」（UI-2-3、authentication.md 3.5節、U
   })
 })
 
-suite('#185 システム状態の表示（UI-6-2、9節）', () => {
+describe('#185 システム状態の表示（UI-6-2、9節）', () => {
   it('UI-6-2：「状態」を日本語で出す（ok のまま出さない）', async () => {
     stubServer()
     render(<App />)

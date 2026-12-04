@@ -10,6 +10,7 @@ const session = {
   userId: 'test-user-01',
   displayName: '試験 太郎',
   tenantCode: 'kakuu-01',
+  roles: ['physician'],
   permissions: [],
   idleTimeoutSeconds: 300,
 }

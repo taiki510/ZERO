@@ -18,7 +18,7 @@ import {
   type Session,
 } from './auth/session'
 import { ChangePasswordScreen } from './shell/ChangePasswordScreen'
-import { LockScreen } from './shell/LockScreen'
+import { LockScreen, type LockReason } from './shell/LockScreen'
 import { LoginScreen } from './shell/LoginScreen'
 import type { PatientRef } from './shell/PatientBanner'
 import { activityReportIntervalMs, useIdleTimer } from './shell/useIdleTimer'
@@ -30,11 +30,12 @@ type AppState =
   | { kind: 'checking' }
   | { kind: 'loggedOut'; notice?: string }
   | { kind: 'active'; session: Session; patient: PatientRef | null }
-  | { kind: 'locked'; user: LockedUser; patient: PatientRef | null }
+  | { kind: 'locked'; user: LockedUser; patient: PatientRef | null; reason: LockReason }
   | { kind: 'passwordChange'; user: PendingUser }
 
 const sessionExpiredNotice = 'セッションが終了しました。もう一度ログインしてください。'
 const userChangedNotice = 'この端末で別の利用者がログインしました。もう一度ログインしてください。'
+const loggedOutNotice = 'ログアウトしました。'
 const serverUnavailableNotice = 'サーバーに接続できませんでした。時間をおいてもう一度試してください。'
 
 function App() {
@@ -47,7 +48,7 @@ function App() {
     fetchSessionState(controller.signal)
       .then((server) => {
         if (server.kind === 'active') setState({ kind: 'active', session: server.session, patient: null })
-        else if (server.kind === 'locked') setState({ kind: 'locked', user: server.user, patient: null })
+        else if (server.kind === 'locked') setState({ kind: 'locked', user: server.user, patient: null, reason: 'server' })
         else setState({ kind: 'passwordChange', user: server.user })
       })
       .catch((error: unknown) => {
@@ -63,10 +64,11 @@ function App() {
     setState({ kind: 'loggedOut', notice: sessionExpiredNotice })
   }, [])
 
-  const handleIdle = useCallback(() => {
+  // 画面をロックする。自動ロック（'idle'）と帯1の「ロック」（'manual'、#185）は同じ経路を通る。
+  const lockScreen = useCallback((reason: 'idle' | 'manual') => {
     setState((current) =>
       current.kind === 'active'
-        ? { kind: 'locked', user: current.session, patient: current.patient }
+        ? { kind: 'locked', user: current.session, patient: current.patient, reason }
         : current,
     )
     if (lockNotified.current) return
@@ -91,6 +93,9 @@ function App() {
         }
       })
   }, [])
+
+  const handleIdle = useCallback(() => lockScreen('idle'), [lockScreen])
+  const handleManualLock = useCallback(() => lockScreen('manual'), [lockScreen])
 
   const idleTimeoutMs = state.kind === 'active' ? state.session.idleTimeoutSeconds * 1000 : 0
 
@@ -142,13 +147,21 @@ function App() {
     setState({ kind: 'loggedOut' })
   }, [])
 
+  // 帯1の「ログアウト」（UI-2-3、authentication.md 3.5節）：サーバーのセッションを終えてからログイン画面に移る。
+  // 失敗したら例外のまま返し、業務画面が知らせる（終えたことを確かめられないままログイン画面に移らない。
+  // 移ると、サーバーには前の利用者のセッションが残り、再読み込みで前の利用者の業務画面に戻る）。
+  const handleLogout = useCallback(async () => {
+    await logout()
+    setState({ kind: 'loggedOut', notice: loggedOutNotice })
+  }, [])
+
   // 業務のAPIが 403 を返した：まずセッションを問い直す（UI-6-6）。ロック中ならロック画面に移し、患者の表示を消す。
   const handleForbidden = useCallback(() => {
     fetchSessionState()
       .then((server) => {
         if (server.kind === 'locked') {
           lockNotified.current = true
-          setState((current) => (current.kind === 'active' ? { kind: 'locked', user: server.user, patient: null } : current))
+          setState((current) => (current.kind === 'active' ? { kind: 'locked', user: server.user, patient: null, reason: 'server' } : current))
         } else if (server.kind === 'passwordChange') setState({ kind: 'passwordChange', user: server.user })
       })
       .catch((error: unknown) => {
@@ -177,7 +190,14 @@ function App() {
         <LoginScreen notice={state.notice} onLoggedIn={handleLoggedIn} onPasswordChangeRequired={handlePasswordChangeRequired} />
       )
     case 'locked':
-      return <LockScreen user={state.user} onUnlocked={handleUnlocked} onSwitchUser={handleSwitchUser} />
+      return (
+        <LockScreen
+          user={state.user}
+          onUnlocked={handleUnlocked}
+          onSwitchUser={handleSwitchUser}
+          reason={state.reason}
+        />
+      )
     case 'passwordChange':
       return (
         <ChangePasswordScreen
@@ -195,6 +215,9 @@ function App() {
           onUnauthorized={handleUnauthorized}
           onForbidden={handleForbidden}
           onPatientChange={handlePatientChange}
+          // 帯1の「ロック」は、自動ロックと同じ経路（画面をロックし、サーバーに1回だけ知らせる。authentication.md 3.4節）。
+          onLock={handleManualLock}
+          onLogout={handleLogout}
         />
       )
   }
