@@ -1,4 +1,4 @@
-最終更新：2026-12-04 100周目（#283 取り込み、#280・#285 閉じた。#246 の developer（opus）を起動。#284 は code-reviewer 動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-04 101周目（担当3件の結果待ち。起動・取り込みなし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
