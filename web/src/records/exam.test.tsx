@@ -1,9 +1,14 @@
 // 診察画面（画面X・確定の確かめ X2。#245、docs/specs/visit-flow.md 14.6・14.7節）を、偽のAPIで確かめる。APIの形は visit-flow.md 7.1・7.2節。
 // 患者・受付の取り違え（HZ-101）、見ていない内容の確定（HZ-104）、結果の分からない確定の送り直し（HZ-104・ADR-0012）を残す。架空の患者だけを使う。
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+
+// CI のランナーが混んでいると、受付一覧 → 患者を開く → 診察画面の往復が既定の待ち（findBy 1秒・試験 5秒）を超える（PR #269 の CI で起きた）。
+// この試験の中身は待ち時間に頼らないので、待ちの上限だけを広げる。
+configure({ asyncUtilTimeout: 5000 })
+vi.setConfig({ testTimeout: 20000 })
 
 const doctor = { staffId: 'd-1', displayName: '架空 一郎' }
 
@@ -220,7 +225,7 @@ describe('画面X：診察画面（REQ-303、REQ-320、visit-flow.md 14.6節）'
       await new Promise((r) => setTimeout(r, 3300))
     })
     expect(calls.filter((c) => c.method === 'PUT').length).toBe(puts)
-  }, 10000)
+  })
 })
 
 describe('画面X：別の画面で保存されたとき（UI-6-7、visit-flow.md 14.6節）', () => {
@@ -247,7 +252,7 @@ describe('画面X：別の画面で保存されたとき（UI-6-7、visit-flow.m
     await act(async () => {})
     const last = calls.filter((c) => c.method === 'PUT').at(-1)!
     expect(last.body).toMatchObject({ subjective: 'この画面の入力', expectedRevision: 1 }) // 一覧で読み直した保存済みの revision
-  }, 10000)
+  })
 })
 
 describe('画面X2：確定の確かめ（REQ-320、NFR-022、visit-flow.md 14.7節）', () => {
