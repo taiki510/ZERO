@@ -47,10 +47,10 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         // - tx1 の終わり：tx1 の接続が空いた（idle になった）時刻（state_change）。正しい実装では、空いている間は照合の時間（1秒前後。
         //   負荷では延びるだけ）続くので、観測の間隔（数十 ms）に対して数十倍の余裕がある。
         // 確かめること：tx2 が tx1 と別のトランザクションで、tx1 の終わりから tx2 の開始までが照合の下限（500 ms）以上あり、
-        // その間に実行用の利用者のトランザクションが長く（200 ms 以上）開いていない。負荷は照合を長くするだけで、この間を縮めない。
+        // その間に実行用の利用者のトランザクションが長く（この試験で測った照合の時間の 3/4 以上）開いていない。負荷は照合を長くするだけで、この間を縮めない。
         // 「長く」に限るのは、接続をプールから借り直すときに Npgsql が tx2 の直前に送る後始末（DISCARD ALL。それだけの短い
         // トランザクションとして動く）を数えないため（#204 の 5b0a60e のレビュー）。照合を包むトランザクションは照合の間（500 ms 以上）
-        // ずっと開いているので、200 ms 以上たったところを観測で見られる。
+        // ずっと開いているので、その長さ以上たったところを観測で見られる。
         // 接続を持ったまま照合すると、tx1 が照合の後まで開いている（空いた観測がないか、間がほぼ0）か、照合の間に別の
         // トランザクションが開いているか、tx2 が tx1 のまま来るかのどれかになって落ちる。
         var (_, user) = await SetUpAsync();
@@ -63,7 +63,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         var browser = NewBrowser();
         await browser.VisitAsync();
 
-        var (status, window) = await ObserveTransactionsAroundVerificationAsync(user, async () =>
+        var (status, window) = await ObserveTransactionsAroundVerificationAsync(user, hashing.Elapsed * 0.75, async () =>
         {
             using var response = await browser.LoginAsync(user, Clock.GetUtcNow(), password: rightPassword ? null : Wrong);
             return response.StatusCode;
@@ -76,7 +76,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         Assert.False(window.Tx2!.SameTransactionAs(window.Tx1!),
             "利用者の行のロックで止まったトランザクションが、医療機関の表のロックで止まったものと同じ（接続・開始時刻が同じ）だった（照合の間に接続を持っている疑い）");
         Assert.True(window.OpenedInBetween.Count == 0,
-            $"医療機関の表のロックを放してから利用者の行のロックで止まるまでに、ほかのトランザクションが 200 ms 以上開いているのを {window.OpenedInBetween.Count} 件見た（照合の間に接続を持っている疑い）");
+            $"医療機関の表のロックを放してから利用者の行のロックで止まるまでに、ほかのトランザクションが 長く開いているのを {window.OpenedInBetween.Count} 件見た（照合の間に接続を持っている疑い）");
         Assert.True(window.Tx1End is not null,
             "医療機関の表のロックで止まったトランザクションの接続が空いているのを、利用者の行のロックで止まるまでに一度も見なかった（照合の前か間に接続を持っている疑い）");
         var gap = window.Tx2.XactStart - window.Tx1End!.Value;
@@ -319,7 +319,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
 
     /// <summary>
     /// 照合の前後のトランザクションの観測の結果。<see cref="Tx1End"/> は tx1 の接続が空いた時刻（DBの記録。空いた観測がなければ null）。
-    /// <see cref="OpenedInBetween"/> は、tx1 を放してから tx2 が止まるまでの間に、開始から 200 ms 以上たって開いているのを見た、
+    /// <see cref="OpenedInBetween"/> は、tx1 を放してから tx2 が止まるまでの間に、開始から「長く」（この試験で測った照合の時間の 3/4 以上。固定の 200 ms は負荷で、照合と関係なく開いている時間にも届いて落ちた）たって開いているのを見た、
     /// tx1・tx2 以外のトランザクション（接続の後始末の DISCARD ALL は数えない）。
     /// </summary>
     private sealed record VerificationWindow(HeldTransaction? Tx1, DateTime? Tx1End, HeldTransaction? Tx2, IReadOnlyCollection<HeldTransaction> OpenedInBetween);
@@ -332,7 +332,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     ///    tx1・tx2 以外に開いていたトランザクションを記録する。tx2 を見つけたらロックを放し、ログインの結果を待つ。
     /// 待ちはどれも、ログインが終わるか試験の取り消しまで（アプリのロックの待ちの上限は lock_timeout の5秒なので、止めている間の観測は数 ms〜数十 ms で済ませる）。
     /// </summary>
-    private async Task<(HttpStatusCode Status, VerificationWindow Window)> ObserveTransactionsAroundVerificationAsync(TestUser user, Func<Task<HttpStatusCode>> send)
+    private async Task<(HttpStatusCode Status, VerificationWindow Window)> ObserveTransactionsAroundVerificationAsync(TestUser user, TimeSpan longInBetween, Func<Task<HttpStatusCode>> send)
     {
         await using var observer = new NpgsqlConnection(Root.Database.AdminConnectionString);
         await observer.OpenAsync(Ct);
@@ -360,6 +360,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         DateTime? tx1End = null;
         var seen = new HashSet<HeldTransaction>();
         var tenantReleased = false;
+        var tx1Moved = false;
         try
         {
             while (tx1 is null && !login.IsCompleted)
@@ -379,8 +380,11 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
                     if (backend.Pid == tx1.Pid && backend.XactStart is null && tx1End is null) tx1End = backend.StateChange;
                     if (backend.XactStart is not { } started) continue;
                     var transaction = new HeldTransaction(backend.Pid, started);
-                    if (backend.WaitingForLock) tx2 = transaction;
-                    else if (!transaction.SameTransactionAs(tx1) && !backend.Housekeeping && backend.Age >= LongInBetween) seen.Add(transaction);
+                    // tx1 のロックを放した直後は、tx1 が待ちから戻る前の「まだ待っている」表示を読むことがある（負荷が高いと長い）。
+                    // tx1 が一度でも待っていない状態になるまでは、tx1 と同じトランザクションの待ちを tx2 とは見ない。
+                    if (transaction.SameTransactionAs(tx1) && !backend.WaitingForLock) tx1Moved = true;
+                    if (backend.WaitingForLock && (tx1Moved || !transaction.SameTransactionAs(tx1))) tx2 = transaction;
+                    else if (!transaction.SameTransactionAs(tx1) && !backend.Housekeeping && backend.Age >= longInBetween) seen.Add(transaction);
                 }
 
                 if (tx2 is null) await Task.Delay(5, Ct);
@@ -478,9 +482,6 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         var share = stalledAt > TimeSpan.Zero ? Math.Min(1.0, lastOpen / stalledAt) : 1.0;
         return new MissingLoginObservation(status, tx1, tx2, otherOpen, share);
     }
-
-    /// <summary>照合の前後の間に開いていたら数えるトランザクションの長さの下限。照合（500 ms 以上）より短く、後始末（数十 µs）より十分に長い。</summary>
-    private static readonly TimeSpan LongInBetween = TimeSpan.FromMilliseconds(200);
 
     private static async Task<IReadOnlyList<AppBackend>> AppBackendsAsync(NpgsqlConnection admin)
     {
