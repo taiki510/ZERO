@@ -229,6 +229,9 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             "POST api/patients/{}/identity-links",
             "POST api/patients/{}/identity-links/{}/removal",
             "GET api/patients/identity-links",
+            // 会計連携の患者の対応（#246、visit-flow.md 7.3）。BillingLink のモジュールが足す。試験は BillingLink/Issue246BillingLinkAcceptanceTests.cs。
+            "GET api/patients/{}/receipt-system-link",
+            "POST api/patients/{}/receipt-system-link",
         ];
 
         var actual = Services.GetServices<EndpointDataSource>()

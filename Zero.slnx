@@ -2,10 +2,12 @@
   <Folder Name="/src/">
     <Project Path="src/Zero.Api/Zero.Api.csproj" />
     <Project Path="src/Zero.Kernel/Zero.Kernel.csproj" />
+    <Project Path="src/Zero.ReceiptSystem.Mock/Zero.ReceiptSystem.Mock.csproj" />
   </Folder>
   <Folder Name="/src/Modules/">
     <Project Path="src/Modules/Zero.Modules.Access/Zero.Modules.Access.csproj" />
     <Project Path="src/Modules/Zero.Modules.Audit/Zero.Modules.Audit.csproj" />
+    <Project Path="src/Modules/Zero.Modules.BillingLink/Zero.Modules.BillingLink.csproj" />
     <Project Path="src/Modules/Zero.Modules.Patients/Zero.Modules.Patients.csproj" />
     <Project Path="src/Modules/Zero.Modules.Platform/Zero.Modules.Platform.csproj" />
     <Project Path="src/Modules/Zero.Modules.Reception/Zero.Modules.Reception.csproj" />

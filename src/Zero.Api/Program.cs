@@ -2,6 +2,7 @@ using Zero.Api;
 using Zero.Kernel;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
+using Zero.Modules.BillingLink;
 using Zero.Modules.Patients;
 using Zero.Modules.Platform;
 using Zero.Modules.Reception;
@@ -29,15 +30,17 @@ builder.Services.AddAccessModule();
 builder.Services.AddPatientsModule();
 builder.Services.AddReceptionModule();
 builder.Services.AddRecordsModule(); // 受付の記録の有無（IEncounterRecordPresence）も登録する（#245）
+builder.Services.AddBillingLinkModule(builder.Configuration); // 受付一覧の連携の状態（IEncounterBillingStatusSource）も登録する（#246）
 
-// 受付が頼る口の、会計連携のモジュールができるまでの仮の実装（visit-flow.md 12節）。#246 が本物に差し替える。
-builder.Services.AddScoped<IEncounterBillingStatusSource, NothingSubmittedYet>();
+// 会計連携の部品（M2.5 は模擬の相手だけ）。設定がない・許さない環境なら、ここで起動を止める（visit-flow.md 7.4）。
+builder.Services.AddReceiptSystemAdapter(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 
 DatabaseRoleGuard.EnsureNoExtraCredentials(app.Configuration, app.Environment);
 DevelopmentCredentialGuard.EnsureNotUsed(app.Configuration, app.Environment);
 ReceptionModule.EnsureDependenciesRegistered(app.Services.GetRequiredService<IServiceProviderIsService>());
+BillingLinkModule.EnsureAdapterRegistered(app.Services.GetRequiredService<IServiceProviderIsService>());
 
 // 本番ではアプリ本体とは別の手順（--migrate）でスキーマを更新する。開発とテストでは起動時に更新してよい（移行用の接続で動く）。
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
@@ -76,6 +79,7 @@ api.MapAuditEndpoints();
 api.MapPatientsEndpoints();
 api.MapReceptionEndpoints();
 api.MapRecordsEndpoints();
+api.MapBillingLinkEndpoints();
 
 // 存在しないAPIは404を返す。それ以外の未知のパスは画面（SPA）に渡す。
 app.MapFallback("/api/{**path}", () => Results.NotFound()).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);
