@@ -135,3 +135,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-04 | 92周目 | ヘッドレス（scripts/pm-cycle.sh） | 使用量は続行（5時間22%・週間15%）。architect-246 を読んで ack。code・clinical-safety・security を PR #282 に再起動（段2） | なし | なし | run-costs.md | idle前の確かめ：#282 MERGEABLE・直し後のレビュー実行中。#280 は devops 実行中。#144 は draft で触らない |
 | 2026-12-04 | 93周目 | ヘッドレス（scripts/pm-cycle.sh） | 使用量は続行（5時間24%・週間15%）。devops-280 を読んで ack。code・security を PR #283 に起動（段2） | なし | なし | run-costs.md | idle前の確かめ：#283 CI実行中・レビュー待ち。#282 3者レビュー動作中。#144 は下書きで触らない |
 | 2026-12-04 | 94周目 | ヘッドレス（scripts/pm-cycle.sh） | 使用量は続行（5時間26%・週間16%）。code・clinical-safety・security の #282 を読んで ack、3者承認で取り込み。qa-246 を起動（#246・段2） | #282 | なし | run-costs.md | idle前の確かめ：#283 レビュー2者実行中。#144 は下書きで触らない |
+| 2026-12-04 | 95周目 | ヘッドレス（scripts/pm-cycle.sh） | #283 security 承認を読んだ（ack）。起動：developer #208（段5）。動作中：code-reviewer #283、qa #246。idle前の確かめ：#283 は code レビュー待ち、#144 は draft で触らない | |
