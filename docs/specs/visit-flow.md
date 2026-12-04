@@ -373,6 +373,8 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 
 ### 5.3 `billing_link` スキーマ（#246）
 
+> #246 の細部（この節から変えるところを含む）は `docs/specs/billing-link.md`。変えたところは同 12節に一覧がある。
+
 | 表 | 性格 | `zero_app` の権限 |
 | --- | --- | --- |
 | `billing_link.patient_link` | 確定版・保存期間あり | SELECT、INSERT |
@@ -527,6 +529,8 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 
 ### 6.5 送信（#246）
 
+> #246 の細部（この節から変えるところを含む）は `docs/specs/billing-link.md`。変えたところは同 12節に一覧がある。
+
 `POST /api/encounters/{encounterId}/billing-submissions`：
 
 - トランザクション1：
@@ -545,6 +549,8 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 受付を「会計待ち」にするのは、送信の操作を台帳に残した時点（トランザクション1）で、結果を待たない。受付の進み具合（会計待ち）と連携の結果（受理・拒否・不明）は別の軸で、一覧には両方を出す（REQ-105 の6）。
 
 ### 6.6 照会と送り直し（#246）
+
+> #246 の細部（この節から変えるところを含む）は `docs/specs/billing-link.md`。変えたところは同 12節に一覧がある。
 
 - 照会 `POST /api/billing-submissions/{submissionId}/inquiries`：最後の試行が「不明」のときだけ受け付ける（送信中なら 409 `submission-in-progress`、それ以外は 409 `inquiry-not-needed`）。受付のロック → 試行（`inquire`）を足してコミット → 外で `FindVisitAsync`（送った行の患者番号・診療日・診療科で探す）→ 結果を書く。`found` なら「受理」になり、送り直さない。`not_found` なら「未送信（前回は届かなかった）」になり、送り直せる。
   - `found` を「この送信が届いた」と読んでよいのは、同じ鍵（患者番号・診療日・診療科）の来院の登録の送信が ZERO の中に一つしかないから（5.3 の一意の索引、6.5 の手順5）。この前提を崩す変更（同じ日・同じ診療科の2つ目の来院の送信を許す、照会の鍵を変える）は、照会の `found` の読み方と一緒に変える。レセコンの側で職員が直接登録した来院を、ZERO の送信の `found` と読む場合は残る（M4。13節の10）。
@@ -606,6 +612,8 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 
 ### 7.3 会計連携（BillingLink、#246）
 
+> #246 の細部（この節から変えるところを含む）は `docs/specs/billing-link.md`。変えたところは同 12節に一覧がある。
+
 | API | 操作の権限 | 内容 |
 | --- | --- | --- |
 | `GET /api/patients/{patientId}/receipt-system-link` | `billing.operate.view` | いまの対応（レセコンの患者番号・対応づけた職員と日時・確かめの有無）。なければ `null` |
@@ -628,6 +636,8 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 - 7.1 の受付一覧の連携の列と、この `state` は、同じ時刻に読めば同じ値になる（5.3 の決め方を一つの関数にする。4.2）。試験で、5.3 の表の各行の条件について両方の値を比べる。
 
 ### 7.4 差し替えられる部品の口（`IReceiptSystemAdapter`）
+
+> #246 の細部（この節から変えるところを含む）は `docs/specs/billing-link.md`。変えたところは同 12節に一覧がある。
 
 ```csharp
 public interface IReceiptSystemAdapter
@@ -654,6 +664,8 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 - 部品の登録は設定 `BillingLink:Adapter`（M2.5 は `mock` だけ）で選ぶ。`mock` は環境が Development・Testing・LocalCompose のときだけ許し、それ以外では起動を止める（実在の患者の会計が、どこにも届かないまま「受理」と出ることを防ぐ）。設定がなければ起動を止める。
 
 ### 7.5 模擬の相手（`Zero.ReceiptSystem.Mock`）
+
+> #246 の細部（この節から変えるところを含む）は `docs/specs/billing-link.md`。変えたところは同 12節に一覧がある。
 
 - 記憶の中に、医療機関ごとの「受け付けた来院」（ZERO の受付ID・患者番号・診療日・診療科・担当医・来院の種類・確定した記録の件数・相手の識別子）を持つ。API の受入テスト（#246・#247。同じプロセスでアプリを動かす形）が、送った値が受付のものと一致することを確かめるため、試験のコードからだけ読める照会（`MockReceiptSystem.Received`。HTTP の API にしない）を持つ。
 - `FinalizedRecordCount` が 0 の送信は業務のエラー（`Rejected`、符号 `E01`）で拒む（ZERO が確定のない受付を送らないこと（REQ-501 の1）の守りが外れたときに、試験で気づくため）。アプリを起動し直すと消える（開発と試験の道具）。
@@ -731,6 +743,8 @@ public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Pa
 | 監査に書けない | 業務の書き込みも取り消し、503 か 500（ADR-0012） |
 
 ### 9.2 時間の上限
+
+> #246 の細部（この節から変えるところを含む）は `docs/specs/billing-link.md`。変えたところは同 12節に一覧がある。
 
 - 部品の呼び出しの上限：30秒（`BillingLink:AdapterTimeout`。システムの構成の値で、医療機関の設定ではない）。
 - 試行の期限（結果のない試行を「不明」とみなすまで）：部品の上限 + 30秒。期限は DB の `now()` と `started_at` の差で決める。期限は部品の上限より長いので、期限を過ぎた試行の呼び出しは ZERO の側で必ず終わっている。ただし相手の側で遅れて処理される可能性は残るので、照会の後の送り直しでも相手の二重登録の確かめ（エラー16 に倣う）を頼りにする。
