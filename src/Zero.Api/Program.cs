@@ -4,6 +4,7 @@ using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.Patients;
 using Zero.Modules.Platform;
+using Zero.Modules.Reception;
 using Zero.Modules.Tenancy;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -25,11 +26,17 @@ builder.Services.AddAuditModule();
 builder.Services.AddTenancyModule();
 builder.Services.AddAccessModule();
 builder.Services.AddPatientsModule();
+builder.Services.AddReceptionModule();
+
+// 受付が頼る口の、記録・会計連携のモジュールができるまでの仮の実装（visit-flow.md 12節）。#245・#246 が本物に差し替える。
+builder.Services.AddScoped<IEncounterRecordPresence, NoRecordsYet>();
+builder.Services.AddScoped<IEncounterBillingStatusSource, NothingSubmittedYet>();
 
 var app = builder.Build();
 
 DatabaseRoleGuard.EnsureNoExtraCredentials(app.Configuration, app.Environment);
 DevelopmentCredentialGuard.EnsureNotUsed(app.Configuration, app.Environment);
+ReceptionModule.EnsureDependenciesRegistered(app.Services.GetRequiredService<IServiceProviderIsService>());
 
 // 本番ではアプリ本体とは別の手順（--migrate）でスキーマを更新する。開発とテストでは起動時に更新してよい（移行用の接続で動く）。
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
@@ -66,6 +73,7 @@ api.MapPlatformEndpoints();
 api.MapAccessEndpoints();
 api.MapAuditEndpoints();
 api.MapPatientsEndpoints();
+api.MapReceptionEndpoints();
 
 // 存在しないAPIは404を返す。それ以外の未知のパスは画面（SPA）に渡す。
 app.MapFallback("/api/{**path}", () => Results.NotFound()).AllowAnonymous().WithMetadata(DoesNotExtendSessionMetadata.Instance);

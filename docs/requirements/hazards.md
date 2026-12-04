@@ -50,6 +50,12 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 帯2 | `web/src/shell/PatientBanner.test.tsx` |
 | 土台 | `web/src/App.shell.test.tsx`・`web/src/App.lock.test.tsx` |
 | 通し | `web/e2e/patients.e2e.ts`（本物のブラウザと本物のサーバー） |
+| 受付API | `tests/Zero.Api.Tests/Reception/Issue244ReceptionAcceptanceTests.cs` |
+| 受付DB | `tests/Zero.Api.Tests/Reception/Issue244ReceptionDatabaseTests.cs` |
+| 受付遷移 | `tests/Zero.Api.Tests/Reception/Issue244ReceptionTransitionTests.cs` |
+| 分離（受付） | `tests/Zero.Api.Tests/TenantIsolation/ReceptionCases.cs` |
+| 受付画面 | `web/src/reception/reception.test.tsx` |
+| 通し（受付） | `web/e2e/reception.e2e.ts`（本物のブラウザと本物のサーバー） |
 
 ## 出典
 
@@ -164,7 +170,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 起こりうること：検索の結果・重複の候補・確かめ待ちの一覧の行を組み立てるときに、別の患者の識別情報が混ざる（照会の結び付けの誤り）。
 - 害：職員は行の識別情報を見て確かめたつもりで、別の患者を開く・別人として登録する。
 - 対策：REQ-203 の3。一覧の行は、患者ごとの今の版から組み立てる（`patients.md` 4.8節）。
-- 確かめている試験：API組 `REQ203_1_every_surface_shows_each_patients_own_number_and_identity_in_all_four_fields`・`REQ202_1_duplicate_candidate_rows_carry_each_candidates_own_number_and_identity`
+- 確かめている試験：API組 `REQ203_1_every_surface_shows_each_patients_own_number_and_identity_in_all_four_fields`・`REQ202_1_duplicate_candidate_rows_carry_each_candidates_own_number_and_identity`／受付API `REQ105_1_every_list_row_carries_its_own_patients_current_identity_even_for_look_alike_patients_and_after_a_correction`・`REQ105_1_list_rows_show_same_kana_and_mark_flags_and_the_current_version_values_after_a_correction`（受付一覧の行。#244）
 - まだ確かめていないこと：
   - 画面の表の側で、行と識別情報の組が崩れないことは、通しで少数の患者を見ただけ。
 
@@ -173,22 +179,22 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 起こりうること：複数の医療機関を1つのシステムで扱うときに、医療機関Aの職員が、Bの同じ読み・生年月日の患者を検索や登録の候補で見る、またはBの患者を印の相手に指す。
 - 害：別の医療機関の患者を自院の患者と取り違える。情報が漏れる。
 - 対策：REQ-203 の4、REQ-209 の7、REQ-703、NFR-015（行単位のセキュリティと照会の共通フィルタ。ADR-0004）。別の医療機関の患者は「存在しない」と同じ応答にする。
-- 確かめている試験：API安全 `ISO_reads_other_tenants_patients_are_invisible_to_open_search_candidates_review_counts_and_the_links_list`・`ISO_writes_correction_acknowledgement_link_and_removal_through_other_tenants_ids_give_404_and_change_nothing`・`ISO_a_request_id_used_in_another_tenant_does_not_return_that_tenants_patient`／API記録 `REQ209_7_a_patient_of_another_tenant_cannot_be_the_other_side_and_the_400_equals_the_one_for_a_nonexistent_id`／分離（全エンドポイントの事例）
+- 確かめている試験：API安全 `ISO_reads_other_tenants_patients_are_invisible_to_open_search_candidates_review_counts_and_the_links_list`・`ISO_writes_correction_acknowledgement_link_and_removal_through_other_tenants_ids_give_404_and_change_nothing`・`ISO_a_request_id_used_in_another_tenant_does_not_return_that_tenants_patient`／API記録 `REQ209_7_a_patient_of_another_tenant_cannot_be_the_other_side_and_the_400_equals_the_one_for_a_nonexistent_id`／分離（全エンドポイントの事例）／受付API `ISO_another_clinics_user_cannot_read_or_write_an_encounter_and_the_answer_equals_that_of_a_nonexistent_id`・`ISO_two_clinics_with_the_same_patient_number_and_same_day_do_not_see_each_others_same_day_conflict`／受付DB `row_level_security_hides_reception_rows_without_a_tenant_and_from_another_tenant_and_refuses_foreign_writes`・`an_encounter_cannot_point_at_a_department_of_another_tenant`／受付遷移 `ISO_another_clinic_cannot_lock_an_encounter_so_it_cannot_be_moved`／分離（受付）（受付の6つの口。#244）
 - まだ確かめていないこと：特になし（M3 で足すエンドポイントは、そのつど分離の事例を足す）。
 
 ---
 
 ## 受付・診療録・会計連携の流れ（HZ-101〜199）
 
-M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き始めた。試験は #244〜#247 で作るので、どの行も「確かめている試験」はまだない。括弧の中は、試験の方針（`visit-flow.md` 11.1）で置く予定の試験。作ったチケットが試験の名前を書き入れる。HZ-111 は M3 で作る機能の行で、M2.5 では対策も試験も置かない。
+M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き始めた。試験は #244〜#247 で作る。#244（受付）の試験は HZ-101・105・108・109 に書き入れた。括弧の中は、試験の方針（`visit-flow.md` 11.1）で置く予定の試験。作ったチケットが試験の名前を書き入れる。HZ-111 は M3 で作る機能の行で、M2.5 では対策も試験も置かない。
 
 ### HZ-101 診察画面が別の患者・別の受付のまま、記録を保存・確定する
 
 - 起こりうること：医師が2つのタブで別々の受付を開き、片方の下書きをもう片方の患者・受付に保存・確定する。または古い画面から、別の受付の記録に書く。
 - 害：別人の診療録に所見や計画が残る。別人の受付が「診察終了」になる。
 - 対策：REQ-301 の1、NFR-027 の3・4。記録の書き込みはすべて本文に `patientId`・`encounterId` を持ち、サーバーが記録・受付の患者と照らして 409 `record-context-mismatch`（`visit-flow.md` 6.2・6.3・7節）。DB は版・下書きを記録と患者の組の外部キーで結ぶ（5.2）。下書き（`records.record_draft`）の `patient_id`・`record_id`・`version_number`・`tenant_id` は、表の所有者が作る `BEFORE UPDATE` のトリガーで書き換えを拒み、`zero_app` からは外せない（`visit-flow.md` 5節の共通の決まり。PR #251 の security の必須1）。受付の状態（`reception.encounter_state`）の `tenant_id`・`encounter_id` も同じ形で守る。
-- 確かめている試験：まだない（#245。`visit-flow.md` 11.1 の「別の患者・別の受付の `patientId`・`encounterId` を本文に入れた保存・確定が 409 で、何も書かない」「`zero_app` の接続で `record_draft` の `patient_id`・`record_id` などを書き換える UPDATE がトリガーで拒まれ、トリガーが有効」。#244 の「`encounter_state` の `tenant_id`・`encounter_id` を書き換える UPDATE が拒まれる」）
-- まだ確かめていないこと：すべて。画面の側の守り（開いている患者の表示）は #88。
+- 確かめている試験：受付DB `app_connection_cannot_rewrite_the_identifying_columns_of_the_state_row_and_the_row_stays`・`app_connection_cannot_disable_the_trigger_cannot_turn_off_triggers_by_session_setting_and_the_trigger_is_enabled`（受付の状態の行の守る列。#244 の PR で、トリガーを作らない移行に変えると両方が落ちることを確かめた）／受付API `REQ301_1_start_with_a_patient_that_does_not_belong_to_the_encounter_is_409_and_nothing_changes`・`REQ103_5_cancel_with_a_different_patient_in_the_body_is_409_context_mismatch_and_changes_nothing`（受付の書き込みの本文の患者の照らし合わせ。#244）
+- まだ確かめていないこと：記録（#245）の側のすべて（`visit-flow.md` 11.1 の「別の患者・別の受付の `patientId`・`encounterId` を本文に入れた保存・確定が 409 で、何も書かない」「`zero_app` の接続で `record_draft` の `patient_id`・`record_id` などを書き換える UPDATE がトリガーで拒まれ、トリガーが有効」）。画面の側の守り（開いている患者の表示）は #88。
 
 ### HZ-102 共用の端末で、前の医師の下書きに別の医師が書き足す・確定する
 
@@ -219,8 +225,11 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：医事職員が誤った受付を取り消すのと同時に、医師がその受付に記録を作る。
 - 害：取り消した受付に記録が残り、会計にも一覧にも出ない。
 - 対策：REQ-103 の5。取消と記録の作成が同じ受付の行をロックし、記録があれば取消を 409 にする（`visit-flow.md` 6.4）。
-- 確かめている試験：まだない（#244・#245。11.1 の「取消で記録があれば 409」「取消と記録の作成を同時に送っても、記録のある取消の受付ができない」）
-- まだ確かめていないこと：すべて。誤った受付に医師が下書きを作ると取り消せない（下書きの破棄は M3。`visit-flow.md` 13節の3。HZ-108）。
+- 確かめている試験：受付遷移 `REQ103_5_after_examination_finished_the_encounter_cannot_be_cancelled`（診察終了・会計待ちの受付の取消は 409 `encounter-has-records`。#244）
+- まだ確かめていないこと：
+  - 記録（下書きを含む）がある受付の取消の 409 と、取り消した受付に記録を作れないこと：受付API `REQ103_5_encounter_with_a_record_cannot_be_cancelled_and_a_cancelled_encounter_cannot_get_a_record` は置いたが、記録の作成の API（#245）がないので Skip にしてある（#245 の実装の PR で Skip を外す）。#244 の時点では記録の有無の口は仮の実装（記録のモジュールがないので常に「ない」）。
+  - 取消と記録の作成を同時に送っても、記録のある取消の受付ができないこと（#245。11.1）。
+  - 誤った受付に医師が下書きを作ると取り消せない（下書きの破棄は M3。`visit-flow.md` 13節の3。HZ-108）。
 
 ### HZ-106 会計連携で別の患者の会計になる
 
@@ -254,9 +263,10 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：医事職員が受付の窓口で、同姓同名・同じ読みの別の患者を選んで受付を作る（HZ-001・002 の選び間違い）。受付の患者が、そのまま記録（`clinical_record.patient_id`）と会計連携の送信の患者になるので、医師はその受付から開いた別人の診察画面に書く。
 - 害：別人の診療録に所見や計画が残り、別人の会計に診療が付く。医師が下書きを作った後に誤りに気づいても、M2.5 では受付を取り消せず下書きも捨てられないので、来院していない患者に「受付あり・最終来院日」（`IPatientVisitInfo`）と下書きが残る。
 - 対策：受付は患者を開いてから作る（患者を開く段の守りは HZ-001・002）。受付一覧の行に生年月日と同じ読みの印を出す（REQ-105 の1、UI-3-10、`visit-flow.md` 14.3、`patients.md` 5節）。受付の段の見出し・帯2・完了の知らせ（「受付しました：患者ID・氏名…」）に患者を出す（`visit-flow.md` 14.4）。診察画面の帯2に開いている患者を出す（HZ-006、#88）。画面を開いただけ・診察を始めただけでは記録を作らない（14.6）ので、医師が書き始める前なら受付を取り消せる。
-- 確かめている試験：まだない（#244。11.1 の「受付一覧の行に生年月日・`hasSameKana`・同一人物の疑いの印が、患者ごとの今の版の値で入る」）
+- 確かめている試験：受付API `REQ105_1_every_list_row_carries_its_own_patients_current_identity_even_for_look_alike_patients_and_after_a_correction`・`REQ105_1_list_rows_show_same_kana_and_mark_flags_and_the_current_version_values_after_a_correction`（一覧の行の識別情報と印）・`REQ103_7_marked_patient_needs_an_explicit_choice_and_the_409_names_the_other_patient`（印のある患者は選ばせる）・`REQ103_4_two_clerks_accepting_the_same_patient_at_the_same_time_yield_one_created_and_one_409`・`REQ103_double_submit_with_the_same_request_id_returns_the_first_result_and_a_different_content_is_409`・`REQ103_concurrent_double_submit_with_the_same_request_id_creates_one`（同時の受付・二重送信。#244 の PR で同じ日のロックを外して流すと、同時の二重送信の試験は落ち、2人の同時の受付の試験は単独で3回流して3回とも落ちた。ただし受入試験をまとめて流した1回では通ったので、2人の同時の受付の検出は要求の重なり方に頼る）・`IPatientVisitInfo_a_cancelled_encounter_is_not_counted_so_the_patient_is_opened_without_appointment_and_has_no_last_visit`（取り消した受付で「来院あり」にしない）
 - まだ確かめていないこと：
-  - すべて。
+  - 画面の側の対策は、受付画面の試験（「REQ-105-1：各行に、その行の患者の識別情報と受付の項目を12列で出し…」「REQ-103-2・3・6：選んだ4項目と開いている患者を送り…」「REQ-103-7：同一人物の疑いの印がある患者は、段を開いた時点から選択を出し…」「REQ-103-7・REQ-204-3：［相手の患者を開く］で…入力した診療科などを引き継がない」）と通し（受付）で確かめた（#244）。偽のAPIと少数の患者で見ただけで、患者が多い日の一覧の行と識別情報の組は、サーバーの試験（上の受付API）に頼る。
+  - 画面が 409 `identity-link-acknowledgement-required` を示さずに `identityLinkAcknowledged=true` を送っても、サーバーでは見分けられない（守りは画面にしかない。#257 の臨床安全の推奨7）。画面は印のある患者で段を開いた時点から選択を出し、選ぶまで送らない（受付画面の試験）。画面を通らない呼び出しの守りはない。
   - 下書きの破棄と、下書きのある取り違えた受付の取消は M2.5 にない（`visit-flow.md` 13節の3）。実患者に使う前に要る（M3 の取消（REQ-323）と一緒に決める）。
   - 受付の後に、別の患者だったと分かったときの付け替えの手順はない（受付を取り消して作り直すだけ）。
 
@@ -265,9 +275,9 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：看護師・医事職員・医師が受付一覧で隣の行を選んだまま［受付を取り消す］や［診察を始める］を押し、待っている患者が「取消」（灰色）や「診察中」になる。M2.5 には状態を戻す操作がない（`visit-flow.md` 10.1）。また、医師が受付一覧で Enter を2回続けると、診察画面を開いた直後のフォーカスが［診察を始める］にあるため、選んだ行のまま診察が始まる（14.11）。
 - 害：一覧を見る職員が、その患者は済んだ・診察室にいると読み違え、呼ばれないまま待たせる。診療の遅れで、記録の取り違えではない（取消の後は新しい受付を作り直せる）。
 - 対策：選んだ行の操作の帯に対象の患者を出す（14.3）。取消は理由つきのダイアログで、最初のフォーカスが理由の欄、Enter 1回では取り消さない（14.5、UI-5-4）。診察画面を開いただけでは「診察中」にしない（14.6）。
-- 確かめている試験：まだない（#244・#247）
+- 確かめている試験：受付API `opening_the_encounter_or_the_patient_does_not_start_the_examination`・`REQ301_2_only_physicians_may_start_an_examination_and_state_stays_accepted`・`REQ103_5_cancel_keeps_who_when_and_why_and_a_second_press_with_the_same_reason_is_not_an_error`・`REQ105_2_status_moves_only_by_the_defined_operations_and_there_is_no_way_to_set_it_by_hand`・`stopped_midway_when_the_audit_cannot_be_written_no_encounter_or_transition_is_left`／受付DB `owner_connection_cannot_change_state_without_a_transition_row_foreign_key_refuses`・`app_connection_cannot_move_the_state_to_a_transition_that_does_not_match`／受付遷移（6.1 の遷移の表の行ごと：`REQ105_2_record_finalized_*`・`REQ105_2_billing_submitted_*`・`REQ105_2_a_lock_taken_in_an_earlier_transaction_cannot_be_used_in_a_later_one`）（#244）
 - まだ確かめていないこと：
-  - すべて。
+  - 画面の側の対策（操作の帯の患者、取消のダイアログの最初のフォーカス、Enter 1回では取り消さない）は、受付画面の試験（「HZ-109：↑↓ で行を選ぶと、選んだ行の操作の帯の患者が変わる…」「REQ-103-5・HZ-109：対象の患者と受付を出し、最初のフォーカスは理由の欄…」）と通し（受付）で確かめた（#244）。［診察を始める］と診察画面の Enter の流れは #245 の画面で確かめる（#244 の受付一覧の既定の操作は、診察画面がまだないので「患者を開く」）。
   - 「開いただけで『診察中』にしない」の効き目は、Enter の2回で弱まる（行を選び間違えたまま Enter を続けると、診察が始まる）（PR #251 の臨床安全の推奨2）。
   - 状態の手での戻し（理由つき）は M3（`visit-flow.md` 10.1）。
 
@@ -297,3 +307,4 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-04：受付・診療録・会計連携の流れの HZ-101〜107 を足した（#243、`docs/specs/visit-flow.md`）。試験はまだない。
 - 2026-12-04：PR #251 のレビューを受けて、HZ-106・107 を直し（2つ目の受付の送信を 409 で止める対策、付け替えられないこと、一覧で普通の未送信に見えること、M3 の付け替えで前提が崩れること）、HZ-108〜111（受付の患者の誤りが記録・会計に伝わる、受付の状態の誤操作、下書きの消失、送った後の確定・訂正の反映）を足した。HZ-001・104・105 に結び付けと置く予定の試験を書き添えた（#243）。
 - 2026-12-04：`visit-flow.md` の改訂（列単位の UPDATE をやめ所有者のトリガーで守る形、日付の違う下書きの保存を受け付ける形、409 の `encounterId` を同じ患者のときだけ返す形、記録の作成の `requestId`）に合わせて、HZ-101・102・104・107・110 の対策と置く予定の試験を直した。HZ-110 の「保存でも 400」の懸念は対策で解決した（#243）。
+- 2026-12-04：受付（#244）の試験を、HZ-010・011・101・105・108・109 の「確かめている試験」に書き入れ、「まだ確かめていないこと」を直した。受付の分離の試験の印（`Hazard`）は `ISO` から HZ-011 に直した（PR #257 の臨床安全の推奨3）。

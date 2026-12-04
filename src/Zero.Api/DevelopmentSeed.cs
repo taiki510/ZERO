@@ -2,6 +2,7 @@ using System.Text;
 using Npgsql;
 using Zero.Kernel.Identifiers;
 using Zero.Modules.Access;
+using Zero.Modules.Reception;
 using Zero.Modules.Tenancy;
 
 namespace Zero.Api;
@@ -72,9 +73,11 @@ internal static class DevelopmentSeed
         // 医療機関と利用者は、足りない分だけ入れる（途中で失敗したあとの再実行で、足りないまま成功にしない）。
         var tenant = await TenancyModule.FindActiveTenantAsync(owner, code, cancellationToken)
             ?? await TenancyModule.CreateTenantAsync(owner, code, TenantDisplayName, cancellationToken);
+        // 診療科（受付で選ぶ。visit-flow.md 5.1節、#244）：足りない符号だけ入れる。
+        var departmentsAdded = await ReceptionModule.SeedDevelopmentDepartmentsAsync(owner, tenant, cancellationToken);
         var existing = await AccessModule.ListLoginIdsAsync(owner, tenant, cancellationToken);
         var missing = Users.Where(u => !existing.Contains(u.LoginId)).ToList();
-        if (missing.Count == 0)
+        if (missing.Count == 0 && departmentsAdded == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;
@@ -87,7 +90,9 @@ internal static class DevelopmentSeed
         }
 
         // 患者：#87（患者のモジュール）と #91（生成器）の後に、ここで生成器を呼ぶ。
-        await output.WriteLineAsync($"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}。患者はまだ入れていません（#87・#91 の後）。");
+        await output.WriteLineAsync(
+            $"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}、" +
+            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}。患者はまだ入れていません（#91 の後）。");
         return 0;
     }
 

@@ -52,7 +52,8 @@ function readErrors(body: Record<string, unknown>): Record<string, string> {
   return result
 }
 
-async function call<T>(method: 'GET' | 'POST', url: string, parse: (value: unknown) => T, body?: unknown): Promise<ApiResult<T>> {
+/** API を呼ぶ共通の口（受付の API の口 reception/api.ts も使う）。 */
+export async function call<T>(method: 'GET' | 'POST', url: string, parse: (value: unknown) => T, body?: unknown): Promise<ApiResult<T>> {
   let response: Response
   try {
     response = await fetch(url, {

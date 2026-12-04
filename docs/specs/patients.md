@@ -60,13 +60,13 @@ Issue #87 は「REQ-201〜203・208・209 の受入条件をすべて満たす�
 
 | 条件 | #87 で作る範囲 | 残り | 移す先 |
 | --- | --- | --- | --- |
-| REQ-202 の1「最終来院日」 | 候補の各行に `lastVisitDate` の欄を置く。来院の情報を持つモジュール（受付、M3）が `IPatientVisitInfo`（7.2節）を実装するまで、欄は `null` で、応答の `visitInfoAvailable` が `false`（「来院なし」と区別する） | 受付のモジュールが `IPatientVisitInfo` を実装し、欄が埋まる | M3 の受付のチケット（T-22 の系統） |
+| REQ-202 の1「最終来院日」 | 候補の各行に `lastVisitDate` の欄を置く。来院の情報を持つモジュール（受付、M3）が `IPatientVisitInfo`（7.2節）を実装するまで、欄は `null` で、応答の `visitInfoAvailable` が `false`（「来院なし」と区別する） | 受付のモジュールが `IPatientVisitInfo` を実装し、欄が埋まる | #244 で実装した（M2.5 の受付。取消の受付は数えない。`visit-flow.md` 4.1節） |
 | REQ-208 の3 | 版を書き換えないこと、版の番号で引けること | 確定した記録・処方箋が、確定時点の版の番号を持ち、その版で読めること | M3 の記録のチケット（T-24）・処方（T-29） |
 | REQ-208 の5「保険」 | 確かめ待ちの一覧の形 | 保険の訂正を一覧に足す | #90 |
 | REQ-209 の3 | 印が患者と版の表を変えないこと | 記録・指示・受付・アレルギー・会計連携が移らないこと | #89、M3 の各チケット（各モジュールの表は患者IDだけで患者を指し、印を読まない） |
 | REQ-209 の4 | `GetBannerAsync` が有効な印の相手の `PatientId` を返す | 相手のアレルギー「あり」の印 | #89（REQ-205 の7） |
 | REQ-209 の5 | `GetBannerAsync` と詳細が印を返す | 受付で示し、どちらのIDで受け付けるかを選ばせる | M3 の受付のチケット |
-| REQ-702 の1「受付がある患者」 | `IPatientVisitInfo` がなければ「受付なし」として監査に渡す | 受付の有無を正しく渡す | M3 の受付のチケット |
+| REQ-702 の1「受付がある患者」 | `IPatientVisitInfo` がなければ「受付なし」として監査に渡す | 受付の有無を正しく渡す | #244 で実装した（今日の取り消されていない受付があれば「受付あり」） |
 
 ## 3. 比べた案と選んだもの
 
@@ -686,7 +686,7 @@ LIMIT 51;  -- 50件を返し、51件目があれば truncated
 
 ### 7.2 Patients が定め、ほかのモジュールが実装するもの
 
-- `IPatientVisitInfo`（受付のモジュールが M3 で実装し、DI に登録する）：
+- `IPatientVisitInfo`（受付のモジュールが実装し、DI に登録する。#244 で実装した）：
   - `Task<IReadOnlyDictionary<PatientId, DateOnly?>> GetLastVisitDatesAsync(IReadOnlyCollection<PatientId> patients, CancellationToken ct)`
   - `Task<bool> HasVisitTodayAsync(PatientId patient, CancellationToken ct)`
 - 登録がなければ、Patients は `visitInfoAvailable: false`、最終来院日 `null`、「受付なし」として扱う（起動は止めない）。依存の向きは受付 → Patients のままで、Patients は受付を参照しない（`ICurrentUser` を Kernel に置いて Access が実装するのと同じ形）。

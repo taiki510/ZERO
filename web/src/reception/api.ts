@@ -1,0 +1,202 @@
+// 受付の API（docs/specs/visit-flow.md 7.1節）を呼ぶ口。API の形の正本は visit-flow.md 7.1節。
+// 応答は使う項目だけを確かめて型にする。形が違えば UnexpectedResponseError にし、推測で補わない。
+// 書き込みの本文には、いつも操作の対象の患者 patientId を入れる（サーバーが受付の患者と照らす。REQ-301 の1）。
+import { UnexpectedResponseError } from '../auth/session'
+import { call, type ApiResult, type IdentityRow, type StaffRef } from '../patients/api'
+import { isSex } from '../patients/format'
+import { parsePatientId, type PatientId } from '../patients/patientId'
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function rec(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) throw new UnexpectedResponseError('応答の形が違います')
+  return value
+}
+
+function str(value: unknown, what: string): string {
+  if (typeof value !== 'string') throw new UnexpectedResponseError(`${what} の形が違います`)
+  return value
+}
+
+function list(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new UnexpectedResponseError('一覧の形が違います')
+  return value
+}
+
+function pid(value: unknown): PatientId {
+  const id = parsePatientId(value)
+  if (id === null) throw new UnexpectedResponseError('患者IDの形が違います')
+  return id
+}
+
+// ---- 型 ----
+
+/** 受付の状態（visit-flow.md 5.1節の符号）。 */
+export type EncounterStatus = 'accepted' | 'in_examination' | 'examination_finished' | 'awaiting_billing' | 'cancelled'
+
+export type VisitKind = 'first' | 'return'
+
+function encounterStatus(value: unknown): EncounterStatus {
+  if (value === 'accepted' || value === 'in_examination' || value === 'examination_finished' || value === 'awaiting_billing' || value === 'cancelled') return value
+  throw new UnexpectedResponseError('受付の状態の形が違います')
+}
+
+function visitKind(value: unknown): VisitKind {
+  if (value === 'first' || value === 'return') return value
+  throw new UnexpectedResponseError('来院の種類の形が違います')
+}
+
+/** 連携の状態（visit-flow.md 4.2節の BillingLinkStatusView）。 */
+export type BillingView = {
+  readonly status: 'not_submitted' | 'sending' | 'accepted' | 'rejected' | 'unknown'
+  readonly previousAttemptNotDelivered: boolean
+  readonly rejectionCategory: 'business_error' | 'auth_failure' | 'other_terminal_in_use' | null
+  readonly needsInquiry: boolean
+}
+
+function billingView(value: unknown): BillingView {
+  const r = rec(value)
+  const s = r.status
+  if (s !== 'not_submitted' && s !== 'sending' && s !== 'accepted' && s !== 'rejected' && s !== 'unknown') throw new UnexpectedResponseError('連携の状態の形が違います')
+  const c = r.rejectionCategory
+  if (c !== null && c !== undefined && c !== 'business_error' && c !== 'auth_failure' && c !== 'other_terminal_in_use') throw new UnexpectedResponseError('拒否の分類の形が違います')
+  return { status: s, previousAttemptNotDelivered: r.previousAttemptNotDelivered === true, rejectionCategory: c ?? null, needsInquiry: r.needsInquiry === true }
+}
+
+export type Department = { readonly id: string; readonly code: string; readonly name: string }
+
+function department(value: unknown): Department {
+  const r = rec(value)
+  return { id: str(r.id, '診療科ID'), code: str(r.code, '診療科の符号'), name: str(r.name, '診療科の名前') }
+}
+
+function staffRef(value: unknown): StaffRef {
+  const r = rec(value)
+  return { staffId: str(r.staffId, '職員ID'), displayName: typeof r.displayName === 'string' ? r.displayName : null }
+}
+
+/** 受付一覧の1行（visit-flow.md 7.1節）。識別情報は、サーバーが患者ごとの今の版から組み立てたもの。 */
+export type EncounterRow = IdentityRow & {
+  readonly encounterId: string
+  readonly status: EncounterStatus
+  readonly acceptedAt: string
+  readonly department: Department
+  readonly attendingPhysician: StaffRef
+  readonly visitKind: VisitKind
+  readonly billing: BillingView
+}
+
+export type EncounterList = { readonly serviceDate: string; readonly serverNow: string; readonly items: readonly EncounterRow[] }
+
+export function parseEncounterRow(value: unknown): EncounterRow {
+  const r = rec(value)
+  if (typeof r.age !== 'number') throw new UnexpectedResponseError('年齢の形が違います')
+  if (!isSex(r.sex)) throw new UnexpectedResponseError('性別の形が違います')
+  return {
+    encounterId: str(r.encounterId, '受付ID'),
+    status: encounterStatus(r.status),
+    patientId: pid(r.patientId),
+    patientNumber: str(r.patientNumber, '患者番号'),
+    name: str(r.name, '氏名'),
+    nameKana: str(r.nameKana, 'カナ'),
+    birthDate: str(r.birthDate, '生年月日'),
+    age: r.age,
+    sex: r.sex,
+    hasSameKana: r.hasSameKana === true,
+    hasActiveIdentityLink: r.hasActiveIdentityLink === true,
+    acceptedAt: str(r.acceptedAt, '受付時刻'),
+    department: department(r.department),
+    attendingPhysician: staffRef(r.attendingPhysician),
+    visitKind: visitKind(r.visitKind),
+    billing: billingView(r.billing),
+  }
+}
+
+export type ReceptionOptions = { readonly departments: readonly Department[]; readonly physicians: readonly StaffRef[] }
+
+/** 1件の受付（visit-flow.md 7.1節）。患者の識別情報は持たない。 */
+export type EncounterDetail = {
+  readonly encounterId: string
+  readonly patientId: PatientId
+  readonly acceptedAt: string
+  readonly department: Department
+  readonly attendingPhysician: StaffRef
+  readonly visitKind: VisitKind
+  readonly status: EncounterStatus
+}
+
+export type CreateBody = {
+  readonly requestId: string
+  readonly patientId: PatientId
+  readonly departmentId: string
+  readonly attendingPhysician: string
+  readonly visitKind: VisitKind
+  readonly sameDayReason?: string
+  readonly identityLinkAcknowledged: boolean
+}
+
+export type Created = { readonly encounterId: string; readonly status: EncounterStatus }
+
+// ---- 呼び出し ----
+
+export function fetchOptions(): Promise<ApiResult<ReceptionOptions>> {
+  return call('GET', '/api/reception/options', (v) => {
+    const r = rec(v)
+    return { departments: list(r.departments).map(department), physicians: list(r.physicians).map(staffRef) }
+  })
+}
+
+/** 今日の受付の一覧（M2.5 は今日だけ。serviceDate を渡さず、サーバーの今日に任せる）。 */
+export function fetchEncounters(): Promise<ApiResult<EncounterList>> {
+  return call('GET', '/api/encounters', (v) => {
+    const r = rec(v)
+    return { serviceDate: str(r.serviceDate, '診療日'), serverNow: str(r.serverNow, 'サーバーの時刻'), items: list(r.items).map(parseEncounterRow) }
+  })
+}
+
+export function fetchEncounter(encounterId: string): Promise<ApiResult<EncounterDetail>> {
+  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}`, (v) => {
+    const r = rec(v)
+    return {
+      encounterId: str(r.encounterId, '受付ID'),
+      patientId: pid(r.patientId),
+      acceptedAt: str(r.acceptedAt, '受付時刻'),
+      department: department(r.department),
+      attendingPhysician: staffRef(r.attendingPhysician),
+      visitKind: visitKind(r.visitKind),
+      status: encounterStatus(r.status),
+    }
+  })
+}
+
+export function createEncounter(body: CreateBody): Promise<ApiResult<Created>> {
+  return call('POST', '/api/encounters', (v) => {
+    const r = rec(v)
+    return { encounterId: str(r.encounterId, '受付ID'), status: encounterStatus(r.status) }
+  }, body)
+}
+
+export function cancelEncounter(encounterId: string, patientId: PatientId, reason: string): Promise<ApiResult<Created>> {
+  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/cancel`, (v) => {
+    const r = rec(v)
+    return { encounterId: str(r.encounterId, '受付ID'), status: encounterStatus(r.status) }
+  }, { patientId, reason })
+}
+
+/** 409 same-day-encounter-exists の、既にある受付の受付時刻（なければ null）。 */
+export function existingAcceptedAt(body: Record<string, unknown>): string | null {
+  const e = body.existingEncounter
+  return isRecord(e) && typeof e.acceptedAt === 'string' ? e.acceptedAt : null
+}
+
+/** 409 identity-link-acknowledgement-required の、印の相手の患者（患者ID・患者番号）。 */
+export function linkedPatientsOf(body: Record<string, unknown>): { patientId: PatientId; patientNumber: string }[] {
+  if (!Array.isArray(body.linkedPatients)) return []
+  return body.linkedPatients.flatMap((l) => {
+    if (!isRecord(l)) return []
+    const id = parsePatientId(l.patientId)
+    return id === null || typeof l.patientNumber !== 'string' ? [] : [{ patientId: id, patientNumber: l.patientNumber }]
+  })
+}

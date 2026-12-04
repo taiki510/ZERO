@@ -60,26 +60,42 @@ internal sealed class PatientDirectory(PatientQueries queries, IUnitOfWork unitO
 
     public async Task<PatientBanner?> GetBannerAsync(PatientId id, CancellationToken cancellationToken)
     {
-        await unitOfWork.BeginAsync(cancellationToken);
-        var rows = await queries.IdentityRowsAsync([id], cancellationToken);
-        if (!rows.TryGetValue(id, out var row))
+        var banners = await GetBannersAsync([id], cancellationToken);
+        return banners.TryGetValue(id, out var banner) ? banner : null;
+    }
+
+    public async Task<IReadOnlyDictionary<PatientId, PatientBanner>> GetBannersAsync(IReadOnlyCollection<PatientId> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var result = new Dictionary<PatientId, PatientBanner>();
+        if (ids.Count == 0)
         {
-            return null;
+            return result;
         }
 
-        var links = await queries.LinkedPatientsAsync([id], cancellationToken);
-        var others = links.TryGetValue(id, out var list) ? list.Select(l => l.Other).ToList() : [];
+        await unitOfWork.BeginAsync(cancellationToken);
+        var rows = await queries.IdentityRowsAsync(ids, cancellationToken);
+        var links = await queries.LinkedPatientsAsync(rows.Keys.ToList(), cancellationToken);
+        var others = links.Values.SelectMany(l => l.Select(x => x.Other)).Distinct().ToList();
         var numbers = await queries.Db.Patients.AsNoTracking().Where(p => others.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.PatientNumber, cancellationToken);
-        return new PatientBanner(
-            id,
-            new PatientNumber(long.Parse(row.PatientNumber, System.Globalization.CultureInfo.InvariantCulture)),
-            row.Name,
-            row.NameKana,
-            DateOnly.ParseExact(row.BirthDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            row.Age,
-            SexCodes.Parse(row.Sex),
-            row.HasSameKana,
-            others.Where(numbers.ContainsKey).Select(o => new LinkedPatient(o, new PatientNumber(numbers[o]))).ToList());
+
+        // 行は患者IDを鍵にして組み立てる（並び順で組み合わせない。受付一覧の行の取り違え HZ-010・HZ-108）。
+        foreach (var (id, row) in rows)
+        {
+            var linked = links.TryGetValue(id, out var list) ? list.Select(l => l.Other).ToList() : [];
+            result[id] = new PatientBanner(
+                id,
+                new PatientNumber(long.Parse(row.PatientNumber, System.Globalization.CultureInfo.InvariantCulture)),
+                row.Name,
+                row.NameKana,
+                DateOnly.ParseExact(row.BirthDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                row.Age,
+                SexCodes.Parse(row.Sex),
+                row.HasSameKana,
+                linked.Where(numbers.ContainsKey).Select(o => new LinkedPatient(o, new PatientNumber(numbers[o]))).ToList());
+        }
+
+        return result;
     }
 
     public async Task<PatientDemographics?> GetDemographicsAsync(PatientId id, int version, CancellationToken cancellationToken)

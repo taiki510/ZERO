@@ -1,0 +1,392 @@
+// 画面R1：受付一覧（docs/specs/visit-flow.md 14.3節）と、画面R3：受付を取り消す（14.5節）。
+// 一覧は今日の受付だけ。自動の反映はしない（#244 に入れない）。読み直すのは、開いたとき・［一覧を読み直す］・取り消した後。
+// 行ごとにボタンを並べず、選んだ行の患者を「選んだ行の操作の帯」に大きく出してから操作させる（隣の行を押す誤りを防ぐ。UI-2-6）。
+// 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useHasPermission } from '../auth/permissions'
+import { UnauthorizedError } from '../auth/session'
+import { ForbiddenError, NetworkError } from '../patients/api'
+import { PatientsEnvContext, rowMarks, useFailureText } from '../patients/env'
+import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
+import { Dialog, Notice, PatientNumber } from '../patients/ui'
+import { cancelEncounter, fetchEncounters, type EncounterList, type EncounterRow } from './api'
+import { attentionSummary, billingCell, formatServiceDate, formatTime, statusLabels, visitKindLabels, waitingText } from './format'
+
+const PERM = { manage: 'appointment.manage', read: 'patient.basic.read' } as const
+
+type Props = {
+  /** 行の患者を開く（patients-ui.md 2.2 の口。経路ごとに別の作りにしない）。 */
+  onOpenPatient: (row: EncounterRow) => void
+  /** ［受付を作る（患者を探す）］：患者を探す画面を開く（F2 と同じ）。 */
+  onSearch: () => void
+}
+
+type Load = { kind: 'loading' } | { kind: 'ok' } | { kind: 'failed'; message: string }
+
+function physicianName(row: EncounterRow): string {
+  return row.attendingPhysician.displayName ?? '（名前のない職員）'
+}
+
+/** 選んだ行・ダイアログの見出しに出す、患者と受付の文。 */
+function rowIdentity(row: EncounterRow): string {
+  return `患者ID ${formatPatientNumber(row.patientNumber)}  ${row.name}（${row.nameKana}）`
+}
+
+export function ReceptionListScreen({ onOpenPatient, onSearch }: Props) {
+  const canManage = useHasPermission(PERM.manage)
+  const canOpen = useHasPermission(PERM.read)
+  const env = useContext(PatientsEnvContext)
+  const [list, setList] = useState<EncounterList | null>(null)
+  const [load, setLoad] = useState<Load>({ kind: 'loading' })
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [cancelTarget, setCancelTarget] = useState<EncounterRow | null>(null)
+  const [done, setDone] = useState<string | null>(null)
+  /** 読む求め。n を進めると読み直す。select はその後に選ぶ受付、focus はその行にフォーカスを移すか。 */
+  const [request, setRequest] = useState<{ n: number; select?: string; focus: boolean }>({ n: 0, focus: true })
+  /** 読み終えた後にフォーカスを移す行（n は求めの番号。同じ行でも求めのたびに移す）。 */
+  const [focusTarget, setFocusTarget] = useState<{ id: string; n: number } | null>(null)
+  const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
+  /** いま選んでいる受付（読み終えたときに、選び直す行を決めるために効果の中から読む）。 */
+  const selectedRef = useRef<string | null>(null)
+  useEffect(() => {
+    selectedRef.current = selectedId
+  }, [selectedId])
+
+  const reload = useCallback((after?: { select?: string; focus?: boolean }) => {
+    setLoad({ kind: 'loading' })
+    setRequest((r) => ({ n: r.n + 1, select: after?.select, focus: after?.focus ?? false }))
+  }, [])
+
+  useEffect(() => {
+    let live = true
+    fetchEncounters()
+      .then((r) => {
+        if (!live) return
+        if (!r.ok) {
+          setLoad({ kind: 'failed', message: '受付一覧を読み込めませんでした。時間をおいて、［一覧を読み直す］を押してください。' })
+          return
+        }
+        const wanted = request.select ?? selectedRef.current
+        const chosen = wanted !== null && r.value.items.some((i) => i.encounterId === wanted) ? wanted : (r.value.items[0]?.encounterId ?? null)
+        setList(r.value)
+        setLoad({ kind: 'ok' })
+        setSelectedId(chosen)
+        if (request.focus && chosen !== null) setFocusTarget({ id: chosen, n: request.n })
+      })
+      .catch((e: unknown) => {
+        if (!live) return
+        if (e instanceof UnauthorizedError) {
+          env.onUnauthorized()
+          return
+        }
+        if (e instanceof ForbiddenError) {
+          env.onForbidden()
+          setLoad({ kind: 'failed', message: 'この画面を使う権限がありません。必要なら管理者に頼んでください。' })
+          return
+        }
+        setLoad({
+          kind: 'failed',
+          message:
+            e instanceof NetworkError
+              ? '受付一覧を読み込めませんでした。通信を確かめて、［一覧を読み直す］を押してください。'
+              : '受付一覧を読み込めませんでした。時間をおいて、［一覧を読み直す］を押してください。',
+        })
+      })
+    return () => {
+      live = false
+    }
+  }, [request, env])
+
+  const items = list?.items ?? []
+  const selected = items.find((i) => i.encounterId === selectedId) ?? null
+  const busy = load.kind === 'loading'
+
+  // 求めがあったときだけ、その行にフォーカスを移す（開いたとき・取り消した後。14.3・14.5節）。
+  useLayoutEffect(() => {
+    if (focusTarget !== null) rowRefs.current.get(focusTarget.id)?.focus()
+  }, [focusTarget])
+
+  const select = (index: number) => {
+    const row = items[Math.max(0, Math.min(items.length - 1, index))]
+    if (row === undefined) return
+    setSelectedId(row.encounterId)
+    rowRefs.current.get(row.encounterId)?.focus()
+  }
+
+  /** 行の上の Enter で働く既定の操作（14.3節）。#244 の時点では患者を開く（診察画面は #245、会計連携の画面は #246）。取消の行では何もしない。 */
+  const defaultAction = (row: EncounterRow) => {
+    if (busy || row.status === 'cancelled' || !canOpen) return
+    onOpenPatient(row)
+  }
+
+  const cancelled = items.filter((i) => i.status === 'cancelled').length
+  const asOf = list === null ? null : formatTime(list.serverNow)
+
+  return (
+    <section aria-labelledby="reception-title">
+      <div className="reception-head">
+        <h1 id="reception-title">受付一覧</h1>
+        {list !== null && (
+          <span>
+            {formatServiceDate(list.serviceDate)}　受付 {items.length}件（うち取消 {cancelled}件）
+          </span>
+        )}
+        <span role="status" className="reception-asof">
+          {busy ? '読み込んでいます…' : asOf === null ? '' : load.kind === 'failed' ? `${asOf} 時点の内容（読み直しに失敗）` : `${asOf} 時点の内容`}
+        </span>
+        <button type="button" onClick={() => reload()} disabled={busy}>
+          一覧を読み直す
+        </button>
+        {canOpen && (
+          <button type="button" onClick={onSearch}>
+            受付を作る（患者を探す）
+          </button>
+        )}
+      </div>
+      {list !== null && <p className="reception-attention">{attentionSummary(items)}</p>}
+      {done !== null && <Notice kind="done">{done}</Notice>}
+      {load.kind === 'failed' && <Notice kind="error">{load.message}</Notice>}
+      {list === null && busy && <p role="status">本日の受付を読み込んでいます…</p>}
+      {list !== null && items.length === 0 && load.kind === 'ok' && <p>本日（{formatServiceDate(list.serviceDate)}）の受付はまだありません。</p>}
+      {items.length > 0 && (
+        <div className="table-scroll reception-scroll">
+          <table className="patient-table reception-table">
+            <caption className="visually-hidden">本日の受付（受付時刻の早い順）。↑↓ で行を選び、Enter で開きます</caption>
+            <thead>
+              <tr>
+                <th scope="col">受付</th>
+                <th scope="col">待ち</th>
+                <th scope="col">患者ID</th>
+                <th scope="col">氏名</th>
+                <th scope="col">カナ</th>
+                <th scope="col">生年月日（年齢）</th>
+                <th scope="col">性別</th>
+                <th scope="col">診療科</th>
+                <th scope="col">担当医</th>
+                <th scope="col">来院</th>
+                <th scope="col">状態</th>
+                <th scope="col">会計連携</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((row, index) => {
+                const billing = billingCell(row)
+                const marks = rowMarks(row)
+                const isSelected = row.encounterId === selectedId
+                return (
+                  <tr
+                    key={row.encounterId}
+                    ref={(el) => {
+                      if (el === null) rowRefs.current.delete(row.encounterId)
+                      else rowRefs.current.set(row.encounterId, el)
+                    }}
+                    tabIndex={isSelected || (selectedId === null && index === 0) ? 0 : -1}
+                    aria-selected={isSelected}
+                    aria-label={`${formatTime(row.acceptedAt)} 受付  ${rowIdentity(row)}  ${row.department.name}  ${statusLabels[row.status]}`}
+                    className={`selectable-row${isSelected ? ' selected-row' : ''}${row.status === 'cancelled' ? ' cancelled-row' : ''}`}
+                    onClick={() => setSelectedId(row.encounterId)}
+                    onFocus={() => setSelectedId(row.encounterId)}
+                    onDoubleClick={() => defaultAction(row)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault()
+                        select(index + 1)
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault()
+                        select(index - 1)
+                      } else if (e.key === 'Enter' && e.target === e.currentTarget) {
+                        e.preventDefault()
+                        defaultAction(row)
+                      }
+                    }}
+                  >
+                    <td className="nowrap">{formatTime(row.acceptedAt)}</td>
+                    <td className="nowrap">{list === null ? '―' : waitingText(row, list.serverNow)}</td>
+                    <td className="nowrap">
+                      <PatientNumber value={row.patientNumber} />
+                    </td>
+                    <td className="nowrap">
+                      {row.name}
+                      {marks !== '―' && <span className="row-marks">{marks}</span>}
+                    </td>
+                    <td className="nowrap">{row.nameKana}</td>
+                    <td className="nowrap">{formatBirth(row.birthDate, row.age)}</td>
+                    <td className="nowrap">{sexLabels[row.sex]}</td>
+                    <td className="nowrap">{row.department.name}</td>
+                    <td className="nowrap">{physicianName(row)}</td>
+                    <td className="nowrap">{visitKindLabels[row.visitKind]}</td>
+                    <td className="nowrap">{statusLabels[row.status]}</td>
+                    <td className={billing.attention ? 'billing-attention' : undefined}>{billing.text}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {selected !== null && (
+        <section aria-label="選んだ行の操作" className="selected-band">
+          <p className="selected-band-identity">
+            選んだ行：患者ID <PatientNumber value={selected.patientNumber} />　{selected.name}（{selected.nameKana}）　{`${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
+          </p>
+          {selected.status === 'cancelled' && <p className="field-hint">取り消した受付です。この行に操作はありません。</p>}
+          <div className="form-actions">
+            {selected.status !== 'cancelled' && canOpen && (
+              <button type="button" disabled={busy} onClick={() => onOpenPatient(selected)}>
+                患者を開く
+              </button>
+            )}
+            <span className="spacer" />
+            {selected.status !== 'cancelled' && canManage && (
+              <>
+                {(selected.status === 'examination_finished' || selected.status === 'awaiting_billing') && (
+                  <span className="field-hint">記録があるため取り消せません</span>
+                )}
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy || selected.status === 'examination_finished' || selected.status === 'awaiting_billing'}
+                  onClick={() => {
+                    setDone(null)
+                    setCancelTarget(selected)
+                  }}
+                >
+                  受付を取り消す
+                </button>
+              </>
+            )}
+          </div>
+        </section>
+      )}
+      {cancelTarget !== null && (
+        <CancelDialog
+          row={cancelTarget}
+          onClose={(reloadList) => {
+            const target = cancelTarget
+            setCancelTarget(null)
+            if (reloadList) reload({ select: target.encounterId, focus: true })
+          }}
+          onDone={() => {
+            const target = cancelTarget
+            setCancelTarget(null)
+            setDone(`受付を取り消しました：${rowIdentity(target)}  ${formatTime(target.acceptedAt)} 受付`)
+            reload({ select: target.encounterId, focus: true })
+          }}
+        />
+      )}
+    </section>
+  )
+}
+
+type CancelProps = {
+  row: EncounterRow
+  /** 閉じる。reloadList が true なら一覧を読み直す（サーバーの状態が画面と違うと分かったとき）。 */
+  onClose: (reloadList: boolean) => void
+  onDone: () => void
+}
+
+const REASON_MAX = 200
+
+/** 画面R3：受付を取り消す（14.5節）。重い操作。最初のフォーカスは理由の欄で、Enter 1回では取り消さない（UI-5-4）。 */
+function CancelDialog({ row, onClose, onDone }: CancelProps) {
+  const [reason, setReason] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [fieldError, setFieldError] = useState<string | null>(null)
+  /** 取り消せないと分かった（記録がある・既に取り消されている）。［閉じる］だけを出す。 */
+  const [final, setFinal] = useState<{ text: string; reloadList: boolean } | null>(null)
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
+  const failureText = useFailureText()
+  const trimmed = reason.trim()
+  const tooLong = trimmed.length > REASON_MAX
+
+  const submit = async () => {
+    if (sending || trimmed === '' || tooLong) return
+    setSending(true)
+    setError(null)
+    setFieldError(null)
+    try {
+      const r = await cancelEncounter(row.encounterId, row.patientId, trimmed)
+      if (r.ok) {
+        onDone()
+        return
+      }
+      const p = r.problem
+      if (p.status === 409 && p.type === 'encounter-has-records') {
+        setFinal({ text: 'この受付には記録（下書きを含む）があるため、取り消せません。記録を書いた医師に知らせてください。', reloadList: true })
+      } else if (p.status === 409 && p.type === 'encounter-already-cancelled') {
+        setFinal({ text: 'この受付は既に取り消されています。', reloadList: true })
+      } else if (p.status === 409 && p.type === 'record-context-mismatch') {
+        setFinal({ text: '一覧の内容が古くなっています。一覧を読み直してから、もう一度選んでください。', reloadList: true })
+      } else if (p.status === 404) {
+        setFinal({ text: 'この受付が見つかりませんでした。一覧を読み直してください。', reloadList: true })
+      } else if (p.status === 400) {
+        setFieldError(p.errors.reason ?? '理由を確かめてください。')
+      } else {
+        setError('取り消せたかどうか確かめられませんでした。通信を確かめて、もう一度［取消にする］を押してください（同じ理由で送り直しても、二重にはなりません）。')
+      }
+    } catch (e) {
+      const text = failureText(e, '取り消せたかどうか確かめられませんでした')
+      if (text !== '') setError(e instanceof NetworkError ? `${text}（同じ理由で送り直しても、二重にはなりません）` : text)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <Dialog title="受付を取り消す" onCancel={() => onClose(final?.reloadList ?? false)} initialFocus={reasonRef}>
+      <p className="dialog-identity">
+        患者ID <PatientNumber value={row.patientNumber} />　{row.name}（{row.nameKana}）　{formatBirth(row.birthDate, row.age)}　{sexLabels[row.sex]}
+      </p>
+      <p>
+        本日 {formatTime(row.acceptedAt)} 受付　{row.department.name}　担当 {physicianName(row)}　{visitKindLabels[row.visitKind]}　状態：{statusLabels[row.status]}
+      </p>
+      {final !== null ? (
+        <>
+          <Notice kind="error">{final.text}</Notice>
+          <div className="dialog-actions">
+            <span className="spacer" />
+            <button type="button" onClick={() => onClose(final.reloadList)}>
+              閉じる
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="form-row">
+            <label htmlFor="cancel-reason">取り消す理由*（{REASON_MAX}文字まで）</label>
+            <textarea
+              id="cancel-reason"
+              ref={reasonRef}
+              rows={2}
+              cols={40}
+              value={reason}
+              disabled={sending}
+              aria-describedby="cancel-reason-hint"
+              onChange={(e) => setReason(e.target.value)}
+              onKeyDown={(e) => {
+                // 理由の欄の Enter では送らない（UI-5-4）。改行も入れない（理由は1行）。
+                if (e.key === 'Enter') e.preventDefault()
+              }}
+            />
+          </div>
+          <p id="cancel-reason-hint" className="field-hint">
+            {trimmed === '' ? '理由を入れると［取消にする］を押せます' : tooLong ? `理由は${REASON_MAX}文字以内で入れてください（いま ${trimmed.length}文字）` : `${trimmed.length}／${REASON_MAX}文字`}
+          </p>
+          {fieldError !== null && <span className="field-error">{fieldError}</span>}
+          <p>取り消した受付は元に戻せません。受付一覧には「取消」として残ります。</p>
+          {error !== null && <Notice kind="error">{error}</Notice>}
+          <div className="dialog-actions">
+            <button type="button" onClick={() => onClose(false)} disabled={sending}>
+              やめる
+            </button>
+            <span className="spacer" />
+            <button type="button" className="danger" disabled={sending || trimmed === '' || tooLong} onClick={() => void submit()}>
+              {sending ? '取り消しています…' : '取消にする'}
+            </button>
+          </div>
+        </>
+      )}
+    </Dialog>
+  )
+}

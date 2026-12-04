@@ -1,0 +1,118 @@
+using Microsoft.AspNetCore.Routing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using Zero.Kernel.Tenancy;
+using Zero.Kernel;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Patients;
+
+namespace Zero.Modules.Reception;
+
+/// <summary>
+/// 受付のモジュール（docs/specs/visit-flow.md 4.1節、ADR-0023）。受付（来院の単位）、診療科の一覧、受付の状態と遷移の規則、受付一覧を持つ。
+/// 予約・保険の選択・手での状態の戻し・絞り込み・自動の反映は持たない（M3。visit-flow.md 10節）。
+/// </summary>
+public static class ReceptionModule
+{
+    /// <summary>このモジュールが所有するDBスキーマ。</summary>
+    public const string Schema = "reception";
+
+    /// <summary>
+    /// encounter_state の守る列（tenant_id・encounter_id）の書き換えを拒むトリガーが出す SQLSTATE（visit-flow.md 5節の共通の決まり）。
+    /// 主キー・外部キー・行単位のセキュリティの誤り（23505・23503・42501）と見分けるため、独自の符号にする。
+    /// </summary>
+    public const string GuardTriggerSqlState = "ZR001";
+
+    /// <summary>Kernel の作業の単位の接続を使う。AddZeroKernel と AddAuditModule・AddAccessModule・AddPatientsModule の後に呼ぶ。</summary>
+    public static IServiceCollection AddReceptionModule(this IServiceCollection services)
+    {
+        // 診療日は Asia/Tokyo の固定（visit-flow.md 13節の1）。引けなければ起動しない（今日の判定を誤るより止める）。
+        _ = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
+        services.AddTenantScopedDbContext<ReceptionDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        services.AddScoped<EncounterStore>();
+        services.AddScoped<IEncounterProgress>(sp => sp.GetRequiredService<EncounterStore>());
+        services.AddScoped<IEncounterDirectory>(sp => sp.GetRequiredService<EncounterStore>());
+        services.AddScoped<IPatientVisitInfo>(sp => sp.GetRequiredService<EncounterStore>());
+        return services;
+    }
+
+    /// <summary>
+    /// 受付が頼る口（記録の有無・会計連携の状態）が DI に登録されているかを確かめる。足りなければ起動を止める（visit-flow.md 4.1節）。
+    /// 記録の有無が分からないまま受付を取り消させないため。
+    /// </summary>
+    public static void EnsureDependenciesRegistered(IServiceProviderIsService services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        foreach (var type in new[] { typeof(IEncounterRecordPresence), typeof(IEncounterBillingStatusSource) })
+        {
+            if (!services.IsService(type))
+            {
+                throw new InvalidOperationException($"受付のモジュールが頼る {type.Name} の実装が登録されていません（visit-flow.md 4.1節）。");
+            }
+        }
+    }
+
+    /// <summary>受付のAPIを足す（/api の下に）。</summary>
+    public static IEndpointRouteBuilder MapReceptionEndpoints(this IEndpointRouteBuilder api)
+    {
+        ReceptionEndpoints.Map(api);
+        return api;
+    }
+
+    /// <summary>このモジュールのDBスキーマを最新にする。移行用の接続（zero_owner）で動く。</summary>
+    public static async Task MigrateAsync(string migrationConnectionString, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(migrationConnectionString);
+        var options = new DbContextOptionsBuilder<ReceptionDbContext>();
+        ReceptionDbContext.Configure(options, migrationConnectionString);
+        await using var db = new ReceptionDbContext(options.Options);
+        await db.Database.MigrateAsync(cancellationToken);
+    }
+
+    /// <summary>開発用の架空の診療科（--seed-dev-data。visit-flow.md 5.1節）。符号・名前・並び順。</summary>
+    internal static readonly IReadOnlyList<(string Code, string Name, int Order)> DevelopmentDepartments =
+    [
+        ("01", "内科", 1),
+        ("03", "糖尿病内科", 2),
+    ];
+
+    /// <summary>
+    /// 開発・試験の構成でだけ使う：医療機関に架空の診療科を入れる。既にある符号は入れ直さない（何度実行しても同じ）。
+    /// 所有者の接続で動き、Kernel の作業の単位と ITenantContext をそのまま使って、行単位のセキュリティの下で1つの医療機関だけを扱う
+    /// （Access の運用者の手順と同じ形。tenant-isolation.md 3.4節）。internal（Zero.Api にだけ見せる）。
+    /// </summary>
+    internal static async Task<int> SeedDevelopmentDepartmentsAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = ownerConnectionString })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddZeroKernel(configuration);
+        services.AddTenantScopedDbContext<ReceptionDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        services.AddLogging();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<ReceptionDbContext>();
+        var existing = await db.Departments.AsNoTracking().Select(d => d.Code).ToListAsync(cancellationToken);
+        var added = 0;
+        foreach (var (code, name, order) in DevelopmentDepartments.Where(d => !existing.Contains(d.Code)))
+        {
+            db.Departments.Add(new DepartmentRow { Id = DepartmentId.New(), Code = code, Name = name, DisplayOrder = order, Active = true });
+            added++;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+        return added;
+    }
+}

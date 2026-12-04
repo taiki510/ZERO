@@ -151,7 +151,7 @@ Reception：
   - `LockedEncounter` は、取ったときのトランザクションの番号（`IUnitOfWork.TransactionNumber`）を持つ。違うトランザクションで渡されたら例外（前のトランザクションで取ったロックを、ロックの切れた後で使わせない）
   - 結果は「進めた」「既に先にいる（変えない）」「取り消された受付（拒む）」のどれか
   - `LockedEncounter` は Reception の外から作れないようにする（コンストラクターを `internal` にし、取った作業の単位を指せる情報を持たせる。手形を自分で組み立てる誤った呼び出しが通らないことを試験で確かめる。#244。PR #251 の security の推奨1）
-  - `RecordFinalizedAsync` の `Guid recordVersionId`・`BillingSubmittedAsync` の `Guid submissionId`（Reception は Records・BillingLink の型を参照できない）と、7.4 の `ReceiptVisitSubmission` の素の値（`SubmissionId`・`DepartmentCode`・`VisitKind`）は、#244・#246 で型を作るときに、Reception の側に遷移の出どころの型を置くか、例外として理由を書くかを決める。`VisitKind` は算定に関わるので少なくとも列挙にする（PR #251 の code の推奨4）
+  - `RecordFinalizedAsync` の `Guid recordVersionId`・`BillingSubmittedAsync` の `Guid submissionId`（Reception は Records・BillingLink の型を参照できない）と、7.4 の `ReceiptVisitSubmission` の素の値（`SubmissionId`・`DepartmentCode`・`VisitKind`）は、#244・#246 で型を作るときに、Reception の側に遷移の出どころの型を置くか、例外として理由を書くかを決める。`VisitKind` は算定に関わるので少なくとも列挙にする（PR #251 の code の推奨4）。#244 で決めた：Reception の `VisitKind` は列挙。`recordVersionId`・`submissionId` は例外として素の `Guid` のままにする（Reception が持つのは遷移の行の `source_id` に写すだけで、値で他の表を引かない。型を Reception に置くと Records・BillingLink が自分の識別子を Reception の型で表すことになり、所有の向きが逆になる）。この2つ以外の公開の識別子が素の `Guid`・`string` でないことは、受入試験 `LockedEncounter_cannot_be_constructed_outside_the_reception_module_and_public_ids_are_not_plain_strings_or_guids` が確かめる
 - `IEncounterRecordPresence`（Records が実装）：`Task<bool> HasAnyRecordAsync(EncounterId, ct)`（下書きを含む）
 - `IEncounterBillingStatusSource`（BillingLink が実装）：`Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterId>, ct)`
 - `BillingLinkStatusView`（受付一覧の1行の連携の状態。5.3 の「連携の状態」の表をそのまま型にしたもの）：
@@ -196,6 +196,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 | `records.record_draft` | `tenant_id`、`record_id`、`version_number`、`patient_id`、`author` | 4欄・`clinical_at`・`revision`・`last_drafted_at`・`finalized_version_id` | #245 |
 
 - `zero_app` は表の所有者でなく、TRIGGER の権限も持たない（起動時の確かめ6が止める）ので、トリガーを外せない（ADR-0013 の P6）。トリガーは所有者の接続にも効くが、移行ファイルはこれらの列を書き換えないので困らない。
+- `reception.patient_day`・`reception.department` には、この守りのトリガーを置かない（#244 で決めた。#253 の申し送り）。`patient_day` の行は同じ患者・同じ日の受付の作成を1件ずつにするロックと回数だけで、受付の患者・日付の正本は `reception.encounter`（追記だけ）にある。行の鍵を書き換えても、ロックの順番が乱れるだけで、受付・記録の取り違えにはならない（同じ日・同じ診療科の確かめは `encounter` を読む）。`department` の `tenant_id` の書き換えは行単位のセキュリティの `WITH CHECK` が、`id` の書き換えは受付からの外部キー（`NO ACTION`）が止める。符号・名前・順番・有効は、M3 で医療機関が一覧を直すときに書き換える列なので守らない（符号を直すと、それ以後の送信の診療科の符号が変わる。M3 の一覧を直す画面で、レセコンの対応表と一緒に扱う。13節の2）。
 - `patient_link_current` は M2.5 では付け替えないので UPDATE を与えない（表単位の話。M3 の付け替えで表単位の UPDATE を足すときに、`tenant_id`・`patient_id` を同じ形のトリガーで守る。5.3）。
 - トリガーの関数は、そのモジュールのスキーマに所有者が置き（`SECURITY INVOKER` のまま）、`zero_app` に EXECUTE を与えない。トリガーから呼ばれる関数は、発火のときに UPDATE した利用者の EXECUTE を確かめない（確かめるのは `CREATE TRIGGER` のとき。2026-12-04 に PostgreSQL 17 で実験：関数の EXECUTE を持たない利用者の UPDATE で、書き換える列は通り、守る列は例外で止まり、`ALTER TABLE … DISABLE TRIGGER` は「所有者でない」で拒まれた）。CHECK 制約の関数（`patients.damm_is_valid`）とは違い、`DatabasePrivilegeManifest.FunctionExecute` に足すものはない。
 - 試験は 11.1（#244・#245）。関門のファイル（`DatabasePrivilegeRules.cs`）・`DatabaseRoleGuard.cs`・`DatabasePrivilegeAudit.cs` の列単位の確かめは変えない。
