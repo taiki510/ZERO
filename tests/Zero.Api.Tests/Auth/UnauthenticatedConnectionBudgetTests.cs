@@ -87,11 +87,17 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     [Fact]
     [Trait("Req", "NFR-005-1")]
     [Trait("Issue", "147-AC1")]
-    public async Task AC1_a_login_for_a_missing_user_or_clinic_does_not_keep_a_transaction_open_for_long()
+    [Trait("Issue", "208")]
+    public async Task AC1_a_login_for_a_missing_user_or_clinic_does_not_keep_a_transaction_open_during_the_dummy_verification()
     {
-        // 医療機関コードがない・利用者IDがない場合の照合（ダミーとの照合）の見張り。ダミーの照合は既定の回数で短い（数十ms）ので、
-        // 今の実装でも通る（Pending にしない）。接続を持ったまま長く照合する変更が入ったら落ちる、という守りだけ。
-        // 照合の最中に接続を持たないことそのものは、回数を上げられる上の試験（実在の利用者）で確かめる。
+        // 医療機関コードがない・利用者IDがない場合の照合（ダミーとの照合）の見張り。ダミーの照合は既定の回数で短い（数十 ms）ので、
+        // 回数は上げられない。固定の長さの閾値（以前は 400 ms）は負荷で誤って落ちたので、次の2つに直した（#208）。
+        // 決まった時点の確かめ：tx1（照合の前）を医療機関の表のロックで止め、tx2（照合の後）を利用者の表の EXCLUSIVE ロック
+        //   （普通の読み取りは通し、FOR UPDATE だけを止める。利用者がいなくても止まる）で止め、止まった時点で、tx2 が tx1 と別の
+        //   トランザクションで、ほかに開いているトランザクションがないことを見る。負荷は止まっている時点の様子を変えない。
+        // 割合の確かめ：tx1 のロックを放してから tx2 が止まるまでの時間のうち、tx1 がまだ開いていた時間の割合（その間のほとんどは
+        //   ダミーの照合）を 1 回ごとに測り、8回の中央値で見る。接続を持ったまま照合すると、ほぼ 1 になる。正しい実装では、
+        //   tx1 は取り消すだけなので小さい。負荷は分子・分母の両方を延ばすので、割合は動きにくく、中央値で1回の外れも吸収する。
         var (_, user) = await SetUpAsync();
         var browser = NewBrowser();
         await browser.VisitAsync();
@@ -100,21 +106,26 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
 
         foreach (var target in new[] { missingUser, missingClinic })
         {
-            var login = Task.Run(async () =>
+            var shares = new List<double>();
+            for (var i = 0; i < 8; i++)
             {
-                var results = new List<HttpStatusCode>();
-                for (var i = 0; i < 8; i++)
+                var observed = await ObserveMissingLoginAsync(async () =>
                 {
                     using var response = await browser.CopyCookies().LoginAsync(target, Clock.GetUtcNow(), password: Wrong);
-                    results.Add(response.StatusCode);
-                }
+                    return response.StatusCode;
+                });
 
-                return results;
-            }, Ct);
-            var longest = await OldestOpenTransactionWhileAsync(login);
+                Assert.Equal(HttpStatusCode.Unauthorized, observed.Status);
+                Assert.True(observed.Tx1 is not null, $"{target.UserId}：照合の前のトランザクション（tx1）が医療機関の表のロックで止まらなかった（試験の前提が崩れている）");
+                Assert.True(observed.Tx2 is not null, $"{target.UserId}：照合の後のトランザクション（tx2）が利用者の表のロックで止まらなかった（試験の前提が崩れている）");
+                Assert.False(observed.Tx2!.SameTransactionAs(observed.Tx1!), $"{target.UserId}：tx2 が tx1 と同じトランザクションだった（照合の間に接続を持っている疑い）");
+                Assert.True(observed.OtherOpen == 0, $"{target.UserId}：tx2 が止まった時点で、ほかに開いているトランザクションが {observed.OtherOpen} 件あった");
+                shares.Add(observed.Tx1OpenShare);
+            }
 
-            Assert.All(await login, s => Assert.Equal(HttpStatusCode.Unauthorized, s));
-            Assert.True(longest < TimeSpan.FromMilliseconds(400), $"{target.UserId}：トランザクションが {longest.TotalMilliseconds:F0} ms 開いたままだった");
+            shares.Sort();
+            var median = (shares[3] + shares[4]) / 2;
+            Assert.True(median < 0.5, $"{target.UserId}：tx1 のロックを放してから tx2 が止まるまでのうち、tx1 が開いていた割合の中央値が {median:F2}（照合の間に接続を持っている疑い）。各回：{string.Join(", ", shares.Select(x => x.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)))}");
         }
     }
 
@@ -384,6 +395,88 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         var status = await login;
         if (tx2 is not null) seen.Remove(tx2); // tx2 の、ロックの文より前（BEGIN と設定）に開いているのを見た分
         return (status, new VerificationWindow(tx1, tx1End, tx2, seen));
+    }
+
+    private sealed record MissingLoginObservation(HttpStatusCode Status, HeldTransaction? Tx1, HeldTransaction? Tx2, int OtherOpen, double Tx1OpenShare);
+
+    /// <summary>
+    /// 利用者・医療機関がないログイン1回の、tx1・tx2 の観測（#208）。医療機関の表を ACCESS EXCLUSIVE、利用者の表を EXCLUSIVE でロックして送り、
+    /// tx1 が止まったら医療機関の表のロックを放し、tx2 が止まるまで 1 ms おきに見て、tx1 がまだ開いていた最後の時刻を記録する。
+    /// tx2 が止まった時点でほかに開いている実行用の利用者のトランザクション（tx2 以外。接続の後始末の DISCARD ALL は除く）を数える。
+    /// </summary>
+    private async Task<MissingLoginObservation> ObserveMissingLoginAsync(Func<Task<HttpStatusCode>> send)
+    {
+        await using var observer = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await observer.OpenAsync(Ct);
+        await using var tenantGate = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await tenantGate.OpenAsync(Ct);
+        await using var userGate = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await userGate.OpenAsync(Ct);
+        await using var tenantLock = await tenantGate.BeginTransactionAsync(Ct);
+        await using (var command = new NpgsqlCommand("LOCK TABLE tenancy.tenant IN ACCESS EXCLUSIVE MODE", tenantGate, tenantLock))
+        {
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using var userLock = await userGate.BeginTransactionAsync(Ct);
+        await using (var command = new NpgsqlCommand("LOCK TABLE access.user_account IN EXCLUSIVE MODE", userGate, userLock))
+        {
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        var login = Task.Run(send, Ct);
+        HeldTransaction? tx1 = null;
+        HeldTransaction? tx2 = null;
+        var otherOpen = 0;
+        var tenantReleased = false;
+        var released = System.Diagnostics.Stopwatch.StartNew();
+        var lastOpen = TimeSpan.Zero;
+        var stalledAt = TimeSpan.Zero;
+        try
+        {
+            while (tx1 is null && !login.IsCompleted)
+            {
+                var waiting = (await AppBackendsAsync(observer)).FirstOrDefault(b => b.WaitingForLock && b.XactStart is not null);
+                if (waiting is not null) tx1 = new HeldTransaction(waiting.Pid, waiting.XactStart!.Value);
+                else await Task.Delay(1, Ct);
+            }
+
+            released.Restart();
+            await tenantLock.CommitAsync(Ct);
+            tenantReleased = true;
+
+            while (tx1 is not null && tx2 is null && !login.IsCompleted)
+            {
+                var at = released.Elapsed;
+                var backends = await AppBackendsAsync(observer);
+                var waiting = backends.FirstOrDefault(b => b.WaitingForLock && b.XactStart is not null
+                    && !new HeldTransaction(b.Pid, b.XactStart!.Value).SameTransactionAs(tx1));
+                if (waiting is not null)
+                {
+                    tx2 = new HeldTransaction(waiting.Pid, waiting.XactStart!.Value);
+                    stalledAt = at;
+                    otherOpen = backends.Count(b => b.XactStart is not null && b.Pid != waiting.Pid && !b.Housekeeping);
+                }
+                else if (backends.Any(b => b.Pid == tx1.Pid && b.XactStart == tx1.XactStart))
+                {
+                    lastOpen = at; // tx1 はまだ開いている（観測の前の時刻で記録するので、開いていた時間を短めに見積もる）
+                    await Task.Delay(1, Ct);
+                }
+                else
+                {
+                    await Task.Delay(1, Ct);
+                }
+            }
+        }
+        finally
+        {
+            if (!tenantReleased) await tenantLock.RollbackAsync(Ct);
+            await userLock.RollbackAsync(Ct);
+        }
+
+        var status = await login;
+        var share = stalledAt > TimeSpan.Zero ? Math.Min(1.0, lastOpen / stalledAt) : 1.0;
+        return new MissingLoginObservation(status, tx1, tx2, otherOpen, share);
     }
 
     /// <summary>照合の前後の間に開いていたら数えるトランザクションの長さの下限。照合（500 ms 以上）より短く、後始末（数十 µs）より十分に長い。</summary>
