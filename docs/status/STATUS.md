@@ -1,4 +1,4 @@
-最終更新：2026-12-05 132周目（devops #293 の PR #294 に code・security レビューを起動。#291 は code・qa レビュー中、#288 は担当が動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 133周目（#294 は code 承認済み・security と CI 待ち。#291 は code・qa レビュー中、#288 は担当が動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
