@@ -33,6 +33,12 @@ internal static class DatabasePrivilegeRules
             ["patients.correction_review_acknowledgement"] = ["finalized", "retention"],
             ["patients.identity_link"] = ["finalized", "retention"],
             ["patients.identity_link_removal"] = ["finalized", "retention"],
+
+            // 受付と状態の遷移（#244、docs/specs/visit-flow.md 5.1節）。受付と遷移は追記だけ（誰がいつ受け付け・取り消したか、その理由を書き換えさせない）。
+            // いまの状態は遷移に合わせて UPDATE するが、消させない。
+            ["reception.encounter"] = ["finalized", "retention"],
+            ["reception.encounter_status_change"] = ["finalized", "retention"],
+            ["reception.encounter_state"] = ["retention"],
         };
 
     /// <summary>どの表（ビューなどを含む）にも、zero_app・zero_app_login・PUBLIC へ与えない権限。</summary>
@@ -156,6 +162,10 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("GRANT DELETE ON audit.audit_entry TO zero_app", "audit.audit_entry：zero_app に DELETE がある")]
     [InlineData("GRANT DELETE ON audit.chain_checkpoint TO PUBLIC", "audit.chain_checkpoint：public に DELETE がある")]
     [InlineData("ALTER TABLE audit.setting_change RENAME TO setting_change_renamed", "audit.setting_change：DBにない表")]
+    // 確定版の表（#244 の受付と遷移）も同じ調べ方に載っていること。
+    [InlineData("GRANT UPDATE ON reception.encounter_status_change TO zero_app", "reception.encounter_status_change：zero_app に UPDATE がある")]
+    [InlineData("GRANT UPDATE (same_day_reason) ON reception.encounter TO zero_app_login", "reception.encounter：zero_app_login に UPDATE がある")]
+    [InlineData("GRANT DELETE ON reception.encounter TO zero_app", "reception.encounter：zero_app に DELETE がある")]
     public async Task NFR017_1_the_gate_check_catches_update_including_column_level_or_delete_on_an_audit_table(string breakIt, string expected)
     {
         await using var db = new TestDatabase();

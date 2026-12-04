@@ -62,13 +62,13 @@ internal static class DatabasePrivilegeManifest
         ["patients.identity_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["patients.identity_link_removal"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #244（docs/specs/visit-flow.md 5.1節）。受付と状態の遷移は追記だけ（SELECT・INSERT）。いまの状態・同じ日のロック・診療科は UPDATE まで。
-        // DELETE はどの表にも与えない。設計メモの性格（encounter・encounter_status_change は「確定版・保存期間あり」、encounter_state は「保存期間あり」）は、
-        // 正本の DatabasePrivilegeRules（関門のファイル）に載るまで、ここに写さない（写すと規則との照合の試験が落ちる）。基盤担当への依頼は #244 の PR に書いた。
+        // DELETE はどの表にも与えない。性格（encounter・encounter_status_change は「確定版・保存期間あり」、encounter_state は「保存期間あり」）の
+        // 正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。同じ日のロック・診療科は「その他」。
         ["reception.__ef_migrations_history"] = new(),
         ["reception.department"] = new("SELECT", "INSERT", "UPDATE"),
-        ["reception.encounter"] = new("SELECT", "INSERT"),
-        ["reception.encounter_status_change"] = new("SELECT", "INSERT"),
-        ["reception.encounter_state"] = new("SELECT", "INSERT", "UPDATE"),
+        ["reception.encounter"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.encounter_status_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.encounter_state"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         ["reception.patient_day"] = new("SELECT", "INSERT", "UPDATE"),
     };
 
