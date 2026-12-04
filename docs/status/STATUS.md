@@ -1,4 +1,4 @@
-最終更新：2026-12-05 116周目（#284 の直し ed10220 に code・security-reviewer を起動。#290 のレビュー、#291 の CI、developer 2件は実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 117周目（#284 は code 承認済み、security-reviewer 待ち。#290 のレビュー、#291 の CI、developer 2件は実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
