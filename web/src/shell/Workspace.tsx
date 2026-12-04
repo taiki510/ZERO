@@ -1,5 +1,6 @@
 // 業務画面の枠（#93）。ログイン後のすべての業務画面は、この枠の中に描く。
 // 枠の上部に、開いている患者を示す領域（REQ-204）を必ず置く。左に業務の行き先の列を置く（#87。docs/specs/patients-ui.md 2.3節）。
+// 帯1には利用者の氏名と職種、「ロック」「ログアウト」を置く（#185。docs/specs/web-shell.md 2.0節、ui-guidelines.md UI-2-2・UI-2-3）。
 // 権限の一覧は PermissionProvider で配り、画面の要素は Can で出し分ける。出し分けは表示の補助で、
 // 許可の判断はサーバーが行う（ADR-0005。src/auth/Can.tsx の説明を参照）。
 //
@@ -7,6 +8,7 @@
 // 開くことが決まってから前の患者を閉じる。開いている患者はこのタブだけが持ち、URL に患者の情報を入れない。
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PermissionProvider } from '../auth/Can'
+import { rolesText } from '../auth/roles'
 import { UnauthorizedError, type Session } from '../auth/session'
 import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type AccessReason, type Candidate, type IdentityRow, type PatientDetail, type PatientId, type Registered } from '../patients/api'
 import { digitsOnly, formatBirth, formatPatientNumber, orNone, sameText } from '../patients/format'
@@ -32,9 +34,19 @@ type Props = {
   /** 403 を受けた：セッションを問い直し、ロック中ならロック画面に移す（UI-6-6）。 */
   onForbidden?: () => void
   onPatientChange?: (patient: PatientRef | null) => void
+  /** 帯1の「ロック」（UI-2-3）。自動ロックと同じ経路で、サーバーにロックを知らせてロック画面に移す（App が行う）。 */
+  onLock: () => void
+  /**
+   * 帯1の「ログアウト」（UI-2-3、authentication.md 3.5節）。サーバーのセッションを終えてからログイン画面に移す（App が行う）。
+   * 終えられなかったら例外で返し、この画面のまま知らせる。
+   */
+  onLogout: () => Promise<void>
 }
 
 type View = 'home' | 'reception' | 'search' | 'register' | 'patient' | 'reviews' | 'links' | 'exam'
+
+/** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
+type LeaveAction = 'move' | 'logout'
 
 /** token：この患者をこの回に開いたことの印。開き直すたび・閉じるたびに変わる（読み直しの応答を、頼んだときの「開いた回」に当てるため）。 */
 type Opened = { ref: PatientRef; detail: PatientDetail; token: number }
@@ -50,7 +62,7 @@ const PERM = {
   reception: 'appointment.manage.view',
 } as const
 
-export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange }: Props) {
+export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, onLock, onLogout }: Props) {
   const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
   const [view, setView] = useState<View>(patient !== null ? 'patient' : 'home')
   const [opened, setOpened] = useState<Opened | null>(null)
@@ -73,8 +85,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     examFlush.current = flush
   }, [])
   const [reasonPrompt, setReasonPrompt] = useState<{ identity: string; choose: (r: AccessReason) => void; cancel: () => void } | null>(null)
-  const [leavePrompt, setLeavePrompt] = useState<{ message: string; proceed: () => void } | null>(null)
+  const [leavePrompt, setLeavePrompt] = useState<{ message: string; proceed: () => void; action: LeaveAction } | null>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
+  /** ログアウトの要求を送っている間（二度押しで二重に送らない。UI-5-6）。ref で同じ描画の中の二度目の押下も止める。 */
+  const [loggingOut, setLoggingOut] = useState(false)
+  const logoutInFlight = useRef(false)
+  const [logoutError, setLogoutError] = useState<string | null>(null)
   /**
    * 開いている患者の世代。患者を開き始めたとき・開いたとき・閉じたときに進める。
    * 読み出しの応答は、頼んだときの世代のままのときだけ当てる。遅れて届いた前の患者の応答で、
@@ -257,9 +273,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /**
    * 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめが要らなければすぐ進む。
    * target：別の患者を開こうとしているときの、開く患者の呼び方（「○○さん」）。知らせに閉じる患者と開く患者の両方を書く（UI-3-8）。
+   * action：押した操作。確かめの見出し・ボタン・文を操作の名前に合わせる（ログアウトなら「ログアウト」と書く。PR #263 の画面のレビューの推奨1）。
    */
   const guard = useCallback(
-    (proceed: () => void, target?: string) => {
+    (proceed: () => void, target?: string, action: LeaveAction = 'move') => {
+      const verb = action === 'logout' ? 'ログアウトしますか' : '移りますか'
       // 診察画面を離れるときは、知らせより先に下書きの保存を試みる（visit-flow.md 14.6節）。保存できなければ確かめる。
       if (view === 'exam' && examDirty && examFlush.current !== null) {
         const flush = examFlush.current
@@ -270,7 +288,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             return
           }
           setLeavePrompt({
-            message: '診察の記録の入力を、下書きとして保存できませんでした。離れると、保存していない入力は失われます。',
+            action,
+            message:
+              action === 'logout'
+                ? '診察の記録の入力を、下書きとして保存できませんでした。ログアウトすると、保存していない入力は失われます。'
+                : '診察の記録の入力を、下書きとして保存できませんでした。離れると、保存していない入力は失われます。',
             proceed: () => {
               setExamDirty(false)
               proceed()
@@ -282,7 +304,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       if (reg !== null && reg.phase === 'unknown') {
         const { body } = validateForm(reg.form)
         setLeavePrompt({
-          message: '登録できたかどうか、まだ分かっていません。離れる前に［登録されたか確かめる］を押してください。',
+          action,
+          message:
+            action === 'logout'
+              ? '登録できたかどうか、まだ分かっていません。ログアウトすると、登録を確かめるための案内も消えます。先に［登録されたか確かめる］を押してください。'
+              : '登録できたかどうか、まだ分かっていません。離れる前に［登録されたか確かめる］を押してください。',
           proceed: () => {
             setReg(null)
             setCompare(false)
@@ -296,7 +322,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       if (reg !== null && (hasInput(reg) || compare)) {
         setLeavePrompt({
-          message: compare ? '登録の途中です。入力を捨てて移りますか。' : '入力した内容は登録されていません。入力を捨てて移りますか。',
+          action,
+          message: compare ? `登録の途中です。入力を捨てて${verb}。` : `入力した内容は登録されていません。入力を捨てて${verb}。`,
           proceed: () => {
             setReg(null)
             setCompare(false)
@@ -307,9 +334,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       if (patientDirty && opened !== null) {
         setLeavePrompt({
+          action,
           message:
             target === undefined
-              ? `保存していない入力があります。${opened.detail.name}さんの画面を閉じて移りますか。`
+              ? `保存していない入力があります。${opened.detail.name}さんの画面を閉じて${verb}。`
               : `保存していない入力があります。${opened.detail.name}さんの画面を閉じて${target}を開きますか。`,
           proceed: () => {
             setPatientDirty(false)
@@ -324,6 +352,25 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     },
     [reg, compare, patientDirty, opened, view, examDirty],
   )
+
+  /**
+   * 帯1の「ログアウト」。保存していない入力があれば、移る前と同じ確かめを出す（UI-3-8・5節の「中くらい」）。
+   * 成功したら App がログイン画面に移す（この画面は消える）。失敗したらこの画面のまま知らせ、もう一度押せるようにする。
+   */
+  const logout = useCallback(() => {
+    if (logoutInFlight.current) return
+    guard(() => {
+      if (logoutInFlight.current) return
+      logoutInFlight.current = true
+      setLoggingOut(true)
+      setLogoutError(null)
+      onLogout().catch(() => {
+        logoutInFlight.current = false
+        setLoggingOut(false)
+        setLogoutError('ログアウトできませんでした。この端末はまだあなたの名前で使える状態です。通信を確かめて、もう一度［ログアウト］を押してください。離席するときは［ロック］を押してください。')
+      })
+    }, undefined, 'logout')
+  }, [guard, onLogout])
 
   const go = useCallback(
     (next: View) => {
@@ -467,8 +514,28 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     <PermissionProvider permissions={session.permissions}>
       <PatientsEnvContext.Provider value={env}>
         <header className="workspace-header">
-          <p className="workspace-title">ZERO（試作・架空データ専用）</p>
-          <p className="workspace-user">利用者：{session.displayName}</p>
+          <div className="workspace-bar">
+            <p className="workspace-title">ZERO（試作・架空データ専用）</p>
+            <p className="workspace-user">
+              <span className="workspace-user-name">利用者：{session.displayName}</span>
+              <span className="workspace-user-roles">職種：{rolesText(session.roles)}</span>
+            </p>
+            <div className="workspace-session-actions">
+              {/* ロックはログアウトの応答を待つ間も押せる（ログアウトが返ってこなくても、離席の前に画面を隠せる）。 */}
+              <button type="button" onClick={onLock}>
+                ロック
+              </button>
+              <button type="button" onClick={logout} disabled={loggingOut} aria-describedby={loggingOut ? 'logout-progress' : undefined}>
+                ログアウト
+              </button>
+              {loggingOut && (
+                <span id="logout-progress" role="status">
+                  ログアウトしています…
+                </span>
+              )}
+            </div>
+          </div>
+          {logoutError !== null && <Notice kind="error">{logoutError}</Notice>}
           <PatientBanner
             patient={bannerPatient}
             registering={view === 'register' && reg !== null}
@@ -546,7 +613,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         </div>
         {reasonPrompt !== null && <ReasonDialog identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
         {leavePrompt !== null && (
-          <Dialog title="画面を移る前に確かめてください" onCancel={() => setLeavePrompt(null)} initialFocus={stayRef}>
+          <Dialog title={leavePrompt.action === 'logout' ? 'ログアウトする前に確かめてください' : '画面を移る前に確かめてください'} onCancel={() => setLeavePrompt(null)} initialFocus={stayRef}>
             <p>{leavePrompt.message}</p>
             <div className="dialog-actions">
               <button type="button" ref={stayRef} className="primary" onClick={() => setLeavePrompt(null)}>
@@ -562,7 +629,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   next()
                 }}
               >
-                入力を捨てて移る
+                {leavePrompt.action === 'logout' ? '入力を捨ててログアウトする' : '入力を捨てて移る'}
               </button>
             </div>
           </Dialog>

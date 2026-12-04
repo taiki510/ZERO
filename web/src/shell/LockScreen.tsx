@@ -18,9 +18,23 @@ type Props = {
   onUnlocked: (session: Session) => void
   /** サーバーのセッションを終える。失敗したら例外にする（ログイン画面に移らない）。 */
   onSwitchUser: () => Promise<void>
+  /**
+   * ロックした理由（#185）。画面の文を分け、自分で押したのに「操作がなかったため」と出さない。
+   * 'idle' は無操作の自動ロック、'manual' は帯1の「ロック」、'server' はサーバーがロック中と答えたとき
+   * （再読み込み・別のタブ・業務の API の 403 の後。どちらの理由でロックしたかは画面には分からない）。
+   */
+  reason: LockReason
 }
 
-export function LockScreen({ user, onUnlocked, onSwitchUser }: Props) {
+export type LockReason = 'idle' | 'manual' | 'server'
+
+const lockMessages: Readonly<Record<LockReason, string>> = {
+  idle: '一定の時間、操作がなかったため、画面をロックしました。続けるには再認証してください。',
+  manual: '画面をロックしました。続けるには再認証してください。',
+  server: 'この画面はロックされています。続けるには再認証してください。',
+}
+
+export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [tenantCode, setTenantCode] = useState(user.tenantCode ?? '')
@@ -69,7 +83,7 @@ export function LockScreen({ user, onUnlocked, onSwitchUser }: Props) {
     <main className="lock-screen">
       <div role="dialog" aria-modal="true" aria-labelledby="lock-title">
         <h1 id="lock-title">画面ロック</h1>
-        <p>一定の時間、操作がなかったため、画面をロックしました。続けるには再認証してください。</p>
+        <p>{lockMessages[reason]}</p>
         <p>
           利用者：{user.displayName !== undefined && user.displayName !== '' ? `${user.displayName}（${user.userId}）` : user.userId}
         </p>

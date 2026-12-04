@@ -93,10 +93,12 @@ GET・HEAD・OPTIONS 以外のAPIは、`/api` のまとまり（`RequireAntiforg
 
 | 状態 | 応答 |
 | --- | --- |
-| 業務画面に進める | 200 `{ userId, displayName, tenantCode, permissions, idleTimeoutSeconds }` |
+| 業務画面に進める | 200 `{ userId, displayName, tenantCode, roles, permissions, idleTimeoutSeconds }` |
 | ロック中 | 200 `{ locked: true, userId, tenantCode }` |
 | 新しいパスワードが要る | 403 `{ passwordChangeRequired: true, userId, tenantCode }` |
 | 未ログイン・失効 | 401 |
+
+- `roles`：利用者の職種の名前の配列（`physician`・`nurse`・`dietitian`・`clerk`・`admin`。`authorization.md` 2節）。並びは職種の定義の順（医師・看護師・管理栄養士・医事職員・管理者）、職種のない利用者は空の配列。画面は帯1に職種を出すのに使い（`ui-guidelines.md` UI-2-2、#185）、権限の一覧から職種を推し量らない。ロック中・新しいパスワードが要る応答には含めない（ロック中に氏名・権限を返さないのと同じ）。ログインの成功（7.2節）の応答も同じ形。画面は `roles` のない応答を誤りとして扱い、業務画面に進まない。
 
 どの場合も、偽造リクエスト対策のトークンを Cookie `XSRF-TOKEN`（画面が読む）で渡す。無操作の時刻は進めない。
 

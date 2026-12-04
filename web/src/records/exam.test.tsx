@@ -131,12 +131,13 @@ function fakeServer(server: Server = {}) {
 const physician: Session = {
   userId: 'dev-doctor',
   displayName: '架空 一郎',
+  roles: ['physician'],
   permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.physician.write', 'record.physician.write.view'],
   idleTimeoutSeconds: 600,
 }
 
 async function openExamOf(name: RegExp) {
-  render(<Workspace session={physician} patient={null} onUnauthorized={() => undefined} />)
+  render(<Workspace session={physician} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name }))
   fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '診察画面を開く' }))

@@ -6,6 +6,7 @@ import App from './App'
 const session = {
   userId: 'test-user-01',
   displayName: '試験 花子',
+  roles: ['physician'],
   permissions: ['test.read'],
   idleTimeoutSeconds: 300,
 }

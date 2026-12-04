@@ -30,9 +30,52 @@ dd {
   border-bottom: 2px solid #1a1a1a;
 }
 
+/* 帯と本体を画面の端からそろえる（UI-2-7、#185）。ブラウザの既定の余白（8px）で、上に留めた帯が画面の上端から離れないように。 */
+body {
+  margin: 0;
+}
+
 .workspace-title,
 .workspace-user {
   margin: 0;
+}
+
+/* 帯1：製品名と環境 | 利用者（氏名・職種） | ロック・ログアウト（ui-guidelines.md 2節、UI-2-2・UI-2-3）。狭い画面では折り返す（UI-8-6）。 */
+.workspace-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.5rem;
+}
+
+.workspace-user {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  font-weight: 600;
+}
+
+.workspace-session-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.workspace-session-actions button {
+  padding: 0.25rem 0.75rem;
+  border: 2px solid #1a1a1a;
+  background: #ffffff;
+  color: #1a1a1a;
+}
+
+.workspace-session-actions button:disabled {
+  border-color: #6b6b6b;
+  color: #4d4d4d;
+}
+
+.workspace-header > .notice {
+  margin-top: 0.5rem;
 }
 
 .patient-banner {

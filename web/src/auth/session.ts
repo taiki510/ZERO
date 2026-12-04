@@ -6,7 +6,7 @@
 // 許可するかどうか・セッションが有効かどうか・ロック中かどうかの判断は、すべてサーバーが行う。
 //
 // API の形（docs/specs/authentication.md 7節）
-//   GET  /api/auth/session ：ログイン済みなら 200 と Session、ロック中は 200 と { locked: true, userId, tenantCode }、
+//   GET  /api/auth/session ：ログイン済みなら 200 と Session（職種の名前 roles を含む）、ロック中は 200 と { locked: true, userId, tenantCode }、
 //                            新しいパスワードが要る（管理者の再設定の後）なら 403 と { passwordChangeRequired: true, userId, tenantCode }、
 //                            未ログイン・失効は 401。偽造リクエスト対策のトークンを Cookie（XSRF-TOKEN）で渡す
 //   POST /api/auth/login   ：body { tenantCode, userId, password, secondFactorCode }。成功は 200 と Session、
@@ -23,6 +23,11 @@ export type Session = {
   readonly displayName: string
   /** ログインした医療機関のコード。ロック画面の再認証に使う。 */
   readonly tenantCode?: string
+  /**
+   * 利用者の職種の名前（physician・nurse・dietitian・clerk・admin。authentication.md 7.1節）。帯1に出す（UI-2-2）。
+   * 権限の一覧から推し量らず、サーバーが返した職種だけを使う。職種のない利用者は空。
+   */
+  readonly roles: readonly string[]
   readonly permissions: readonly string[]
   /** 操作がないときに画面をロックするまでの秒数。医療機関ごとの設定でサーバーが決める。 */
   readonly idleTimeoutSeconds: number
@@ -83,7 +88,7 @@ export const maxIdleTimeoutSeconds = 60 * 60
  */
 export function parseSession(value: unknown): Session {
   if (!isRecord(value)) throw new UnexpectedResponseError('セッションの応答の形が違います')
-  const { userId, displayName, tenantCode, permissions, idleTimeoutSeconds } = value
+  const { userId, displayName, tenantCode, roles, permissions, idleTimeoutSeconds } = value
   if (typeof userId !== 'string' || userId === '') {
     throw new UnexpectedResponseError('セッションの応答に利用者IDがありません')
   }
@@ -92,6 +97,10 @@ export function parseSession(value: unknown): Session {
   }
   if (tenantCode !== undefined && typeof tenantCode !== 'string') {
     throw new UnexpectedResponseError('セッションの応答の医療機関コードの形が違います')
+  }
+  // 職種がない応答は誤りとして扱う（帯1に職種を出せないまま業務画面に進めない。UI-2-2）。空の配列は「職種なし」として受け取る。
+  if (!Array.isArray(roles) || !roles.every((r): r is string => typeof r === 'string' && r !== '')) {
+    throw new UnexpectedResponseError('セッションの応答の職種の形が違います')
   }
   if (!Array.isArray(permissions) || !permissions.every((p): p is string => typeof p === 'string')) {
     throw new UnexpectedResponseError('セッションの応答の権限の形が違います')
@@ -108,6 +117,7 @@ export function parseSession(value: unknown): Session {
     userId,
     displayName,
     ...(tenantCode === undefined ? {} : { tenantCode }),
+    roles: [...roles],
     permissions: [...permissions],
     idleTimeoutSeconds,
   }
