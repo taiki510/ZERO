@@ -193,6 +193,10 @@ run_loop() { # run_loop <周の数>
     ${EXTRA_ENV:-} timeout 120 "$R/scripts/pm-loop.sh" >"$F/loop.log" 2>&1
   ELAPSED=$(( SECONDS - s ))
 }
+# waits：pm-loop.sh が記録した待ち時間（「（N秒後）」）を、周の順に空白区切りで返す。
+#   待ち時間の確かめは、これ（決めた値）と、実際にかかった時間の下限（ELAPSED >= N）で行う。実際にかかった時間の
+#   上限では比べない（main の取り込みなど待ちの前の処理が、ランナーが混むと延びるため。#295）
+waits() { grep -o "（[0-9]*秒後）" "$F/loop.log" | tr -d "（秒後）" | tr "\n" " "; }
 usage_kv() { # usage_kv：使用量の確認だけを --kv で実行し、結果を $F/kv に置く
   : >"$F/calls.log"
   (cd "$R" && timeout 60 scripts/usage-check.sh --kv) >"$F/kv" 2>"$F/loop.log"
@@ -212,7 +216,7 @@ probe 0.10 0.20; pm false "取り込んだPR: なし\nNEXT_CYCLE=continue"
 run_loop 2
 check "PMを2回起動" '[[ $(count pm) == 2 ]]'
 check "使用量を周ごとに開始・終了の2回確かめる（4回）" '[[ $(count probe) == 4 ]]'
-check "待ちなし（${ELAPSED}秒）" '(( ELAPSED < 5 ))'
+check "待ちなし（${ELAPSED}秒）" '[[ -z "$(waits)" ]] && [[ $(grep -c "次の周をすぐ始めます" "$F/loop.log") == 2 ]]'
 check "問い合わせは空のフォルダで最小のモデル" 'grep -q "probe cwd=/tmp/tmp\.[^ ]*/empty files=0 args=-p OK --model haiku --tools  --setting-sources  " "$F/calls.log"'
 # 偽の周が足す行だけを数える（費用 1.23・API時間 2分は偽の claude の出力。seed に写した本物の記録に同じ使用率の行があっても数えない。#293）
 check "run-costs.md に開始→終了の使用率を記録" '[[ $(grep -c "| 1.23 | 0分 | 2分 | 10%→10% | 20%→20% |" "$R/docs/status/run-costs.md") == 2 ]]'
@@ -223,25 +227,28 @@ echo "== 2. 作業なし（20分の代わりに3秒待つ） =="
 probe 0.10 0.20; pm false "CI待ちだけ。\nNEXT_CYCLE=idle"
 run_loop 2
 check "PMを2回起動" '[[ $(count pm) == 2 ]]'
-check "周ごとに3秒待つ（${ELAPSED}秒）" '(( ELAPSED >= 6 && ELAPSED < 12 ))'
+check "周ごとに3秒待つ（${ELAPSED}秒）" '[[ "$(waits)" == "3 3 " ]] && (( ELAPSED >= 6 ))'
 pm false "NEXT_CYCLE を書き忘れた"
 run_loop 1
 check "書かれていなければ作業なしとして待つ（${ELAPSED}秒）" '(( ELAPSED >= 3 )) && grep -q "判断が書かれていない" "$F/loop.log"'
 
 echo "== 3. 区切る（リセット＋余裕まで待つ。Claude のPMは起動しない） =="
+# リセット（3秒後）＋余裕（2秒）までの待ちを1回だけ記録した。値はリセット時刻から逆算するので、問い合わせから
+# 待ちに入るまでにかかった分だけ5秒より短くなる（混んでいると1秒になることもある）。5秒を超えれば誤り
+reset_wait_ok() { [[ "$(waits)" =~ ^[1-5]\ $ ]]; }
 probe 0.80 0.20 allowed allowed 3; pm false "NEXT_CYCLE=continue"
 run_loop 1
 check "5時間枠75%以上でPMを起動しない" '[[ $(count pm) == 0 ]]'
-check "リセット3秒＋余裕2秒を待つ（${ELAPSED}秒）" '(( ELAPSED >= 4 && ELAPSED < 9 ))'
+check "リセット3秒＋余裕2秒を待つ（${ELAPSED}秒）" 'grep -q "枠のリセットまで待ちます" "$F/loop.log" && reset_wait_ok && (( ELAPSED >= 4 ))'
 probe 0.10 0.91 allowed allowed 3600 3; run_loop 1
-check "週間枠90%以上でPMを起動せず、週間枠のリセットまで待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "上限に達した枠：週間枠" "$F/loop.log" && (( ELAPSED >= 4 && ELAPSED < 9 ))'
+check "週間枠90%以上でPMを起動せず、週間枠のリセットまで待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "上限に達した枠：週間枠" "$F/loop.log" && reset_wait_ok && (( ELAPSED >= 4 ))'
 # 手動のリセットのまね：リセットまで1日ある待ちに入ったら、使用率を0%にする
 probe 0.10 0.96 allowed allowed 3600 86400; pm false "NEXT_CYCLE=idle"
 : >"$F/loop.log"
 ( for _ in $(seq 150); do grep -q "それまでも" "$F/loop.log" 2>/dev/null && break; sleep 0.2; done; probe 0.10 0.00 ) &
 EXTRA_ENV="ZERO_LOOP_USAGE_RECHECK_SEC=3" run_loop 2
 wait
-check "リセットが1日先でも3秒ごとに確かめ直し、使用率が下がっていればリセットを待たずにPMを起動する（${ELAPSED}秒）" '[[ $(count pm) == 1 ]] && grep -q "それまでも 3秒ごとに確かめ直します" "$F/loop.log" && (( ELAPSED >= 3 && ELAPSED < 20 ))'
+check "リセットが1日先でも3秒ごとに確かめ直し、使用率が下がっていればリセットを待たずにPMを起動する（${ELAPSED}秒）" '[[ $(count pm) == 1 ]] && grep -q "それまでも 3秒ごとに確かめ直します" "$F/loop.log" && [[ "$(waits)" == "3 3 " ]] && (( ELAPSED >= 3 ))'
 probe 0.10 0.20 rejected allowed 2; run_loop 1
 check "状態が rejected ならPMを起動しない" '[[ $(count pm) == 0 ]] && grep -q "区切る" "$F/loop.log"'
 probe 0.50 0.20 allowed allowed 2; EXTRA_ENV="ZERO_USAGE_LIMIT_5H=50" run_loop 1
@@ -259,7 +266,7 @@ echo "== 4. 測れない（少し待って確かめ直す。続行として扱�
 : >"$F/probe.out"; echo 1 >"$F/probe.rc"
 run_loop 1
 check "問い合わせの失敗でPMを起動しない" '[[ $(count pm) == 0 ]] && grep -q "測れない" "$F/loop.log"'
-check "2秒待つ（${ELAPSED}秒）" '(( ELAPSED >= 2 && ELAPSED < 6 ))'
+check "2秒待つ（${ELAPSED}秒）" '[[ "$(waits)" == "2 " ]] && (( ELAPSED >= 2 ))'
 echo '{"type":"result","is_error":false}' >"$F/probe.out"; echo 0 >"$F/probe.rc"
 run_loop 1
 check "使用量の行がなければPMを起動しない" '[[ $(count pm) == 0 ]] && grep -q "rate_limit_event" "$F/loop.log"'
@@ -268,7 +275,7 @@ run_loop 1
 check "週間枠を読めなければPMを起動しない" '[[ $(count pm) == 0 ]]'
 ms=$(( ($(date +%s) + 3600) * 1000 ))
 probe 0.80 0.20 allowed allowed "=$ms"; run_loop 1
-check "リセット時刻がミリ秒で来たら、区切らず測れないとして2秒待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "ありえない値" "$F/loop.log" && (( ELAPSED < 6 ))'
+check "リセット時刻がミリ秒で来たら、区切らず測れないとして2秒待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "ありえない値" "$F/loop.log" && [[ "$(waits)" == "2 " ]]'
 probe 0.10 0.20 allowed allowed 3600 $(( 9 * 86400 )); usage_kv
 check "リセット時刻が8日より先なら測れない" '[[ $USAGE_RC == 4 ]] && grep -q "^decision=unknown$" "$F/kv"'
 probe 0.10 0.20 allowed allowed -60; usage_kv
@@ -279,7 +286,7 @@ check "上限の設定の誤りは測れない" '[[ $USAGE_RC == 4 ]] && [[ $(co
 echo "== 5. 失敗（続けて失敗するほど長く待つ。上限あり） =="
 probe 0.10 0.20; pm false "" 1
 run_loop 4
-check "待ち時間が 1→2→4→4 秒" '[[ "$(grep -o "（[0-9]*秒後）" "$F/loop.log" | tr -d "（秒後）" | tr "\n" " ")" == "1 2 4 4 " ]]'
+check "待ち時間が 1→2→4→4 秒" '[[ "$(waits)" == "1 2 4 4 " ]]'
 pm true "ログインが切れている" 0
 run_loop 1
 check "is_error なら失敗として待つ" 'grep -q "失敗しました" "$F/loop.log"'
@@ -298,7 +305,7 @@ G -C "$T/seed" commit -qam "停止"
 G -C "$T/seed" push -q origin HEAD:main
 run_loop 1
 check "GitHub 側の停止を取り込んで、claude を一度も呼ばない" '[[ ! -s "$F/calls.log" ]] && grep -q "停止" "$F/loop.log"'
-check "4秒待つ（${ELAPSED}秒）" '(( ELAPSED >= 4 && ELAPSED < 8 ))'
+check "4秒待つ（${ELAPSED}秒）" '[[ "$(waits)" == "4 " ]] && (( ELAPSED >= 4 ))'
 sed -i 's/^- 運転：.*/- 運転：稼働中（試験）/' "$T/seed/docs/status/STATUS.md"
 G -C "$T/seed" commit -qam "再開"
 G -C "$T/seed" push -q origin HEAD:main
