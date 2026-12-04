@@ -1,4 +1,4 @@
-最終更新：2026-12-05 114周目（担当3件の結果待ち。#290 の CI 実行中。main の CI は成功）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 115周目（#290 に code-reviewer を起動。developer 3件と #284・#291 の CI は実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
