@@ -12,7 +12,7 @@ import { Dialog, Notice, PatientNumber } from '../patients/ui'
 import { cancelEncounter, fetchEncounters, type EncounterList, type EncounterRow } from './api'
 import { attentionSummary, billingCell, formatServiceDate, formatTime, statusLabels, visitKindLabels, waitingText } from './format'
 
-const PERM = { manage: 'appointment.manage', read: 'patient.basic.read', exam: 'record.physician.write' } as const
+const PERM = { manage: 'appointment.manage', read: 'patient.basic.read', exam: 'record.physician.write', billing: 'billing.operate.view' } as const
 
 type Props = {
   /** 行の患者を開く（patients-ui.md 2.2 の口。経路ごとに別の作りにしない）。 */
@@ -21,6 +21,8 @@ type Props = {
   onSearch: () => void
   /** ［診察画面を開く］（医師。14.3節）：行の患者を開いてから、その受付の診察画面（画面X）を開く。 */
   onOpenExam: (row: EncounterRow) => void
+  /** ［会計連携を開く］（14.3節）：行の患者を開いてから、その受付の会計連携（画面B）を開く。 */
+  onOpenBilling: (row: EncounterRow) => void
 }
 
 type Load = { kind: 'loading' } | { kind: 'ok' } | { kind: 'failed'; message: string }
@@ -34,9 +36,10 @@ function rowIdentity(row: EncounterRow): string {
   return `患者ID ${formatPatientNumber(row.patientNumber)}  ${row.name}（${row.nameKana}）`
 }
 
-export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam }: Props) {
+export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling }: Props) {
   const canManage = useHasPermission(PERM.manage)
   const canExam = useHasPermission(PERM.exam)
+  const canBilling = useHasPermission(PERM.billing)
   const canOpen = useHasPermission(PERM.read)
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<EncounterList | null>(null)
@@ -116,10 +119,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam }: Pro
     rowRefs.current.get(row.encounterId)?.focus()
   }
 
-  /** 行の上の Enter で働く既定の操作（14.3節）。医師は診察画面を開く。それ以外は患者を開く（会計連携の画面は #246）。取消の行では何もしない。 */
+  /** 行の上の Enter で働く既定の操作（14.3節）。医師は診察画面、それ以外の職種は会計連携を開く（医事職員の主な仕事）。取消の行では何もしない。 */
   const defaultAction = (row: EncounterRow) => {
     if (busy || row.status === 'cancelled' || !canOpen) return
     if (canExam) onOpenExam(row)
+    else if (canBilling) onOpenBilling(row)
     else onOpenPatient(row)
   }
 
@@ -238,6 +242,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam }: Pro
             {selected.status !== 'cancelled' && canOpen && canExam && (
               <button type="button" disabled={busy} onClick={() => onOpenExam(selected)}>
                 診察画面を開く
+              </button>
+            )}
+            {selected.status !== 'cancelled' && canOpen && canBilling && (
+              <button type="button" disabled={busy} onClick={() => onOpenBilling(selected)}>
+                会計連携を開く
               </button>
             )}
             {selected.status !== 'cancelled' && canOpen && (

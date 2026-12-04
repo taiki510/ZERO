@@ -54,15 +54,26 @@ export type BillingView = {
   readonly previousAttemptNotDelivered: boolean
   readonly rejectionCategory: 'business_error' | 'auth_failure' | 'other_terminal_in_use' | null
   readonly needsInquiry: boolean
+  /**
+   * 同じ患者・同じ日・同じ診療科の来院を、別の受付で既に送っている（billing-link.md 6.4節）。この受付は送れず、レセコンで直接扱う。
+   * 送信のない未送信のときだけ true になりうる。
+   */
+  readonly sameDayVisitSubmittedElsewhere: boolean
 }
 
-function billingView(value: unknown): BillingView {
+export function parseBillingView(value: unknown): BillingView {
   const r = rec(value)
   const s = r.status
   if (s !== 'not_submitted' && s !== 'sending' && s !== 'accepted' && s !== 'rejected' && s !== 'unknown') throw new UnexpectedResponseError('連携の状態の形が違います')
   const c = r.rejectionCategory
   if (c !== null && c !== undefined && c !== 'business_error' && c !== 'auth_failure' && c !== 'other_terminal_in_use') throw new UnexpectedResponseError('拒否の分類の形が違います')
-  return { status: s, previousAttemptNotDelivered: r.previousAttemptNotDelivered === true, rejectionCategory: c ?? null, needsInquiry: r.needsInquiry === true }
+  return {
+    status: s,
+    previousAttemptNotDelivered: r.previousAttemptNotDelivered === true,
+    rejectionCategory: c ?? null,
+    needsInquiry: r.needsInquiry === true,
+    sameDayVisitSubmittedElsewhere: r.sameDayVisitSubmittedElsewhere === true,
+  }
 }
 
 export type Department = { readonly id: string; readonly code: string; readonly name: string }
@@ -110,7 +121,7 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     department: department(r.department),
     attendingPhysician: staffRef(r.attendingPhysician),
     visitKind: visitKind(r.visitKind),
-    billing: billingView(r.billing),
+    billing: parseBillingView(r.billing),
   }
 }
 
@@ -120,6 +131,8 @@ export type ReceptionOptions = { readonly departments: readonly Department[]; re
 export type EncounterDetail = {
   readonly encounterId: string
   readonly patientId: PatientId
+  /** 診療日（YYYY-MM-DD。Asia/Tokyo）。 */
+  readonly serviceDate: string
   readonly acceptedAt: string
   readonly department: Department
   readonly attendingPhysician: StaffRef
@@ -162,6 +175,7 @@ export function fetchEncounter(encounterId: string): Promise<ApiResult<Encounter
     return {
       encounterId: str(r.encounterId, '受付ID'),
       patientId: pid(r.patientId),
+      serviceDate: str(r.serviceDate, '診療日'),
       acceptedAt: str(r.acceptedAt, '受付時刻'),
       department: department(r.department),
       attendingPhysician: staffRef(r.attendingPhysician),
