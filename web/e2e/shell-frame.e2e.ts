@@ -1,11 +1,9 @@
 // 業務画面の枠（帯1・システム状態）を、本物のブラウザと手元で起動したアプリで確かめる通し試験（#185、リスクA。qa が実装より先に書いた）。
 // 根拠：docs/specs/ui-guidelines.md の UI-2-2・UI-2-3・UI-2-7・UI-7-1・10節、docs/specs/authentication.md 3.4・3.5節。
-// 実装前なので、環境変数 ZERO_RUN_PENDING_185 があるときだけ動かす（既定では飛ばす。外すかどうかは PM の指示に従う）。実装の PR でこの条件を外す。
+// 実装前なので、飛ばさず失敗したままにする。実装の PR がこのブランチの上に作られ、試験ごと取り込む（lessons #188・#198）。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e。
 import { expect, test } from './support/test.ts'
 import { loginByScreen, unlockByScreen } from './support/devApp.ts'
-
-test.skip(process.env.ZERO_RUN_PENDING_185 === undefined, '#185 の実装前の受入試験（ZERO_RUN_PENDING_185 で動かす）')
 
 const sizes = [
   { width: 1366, height: 768 },
@@ -42,7 +40,8 @@ test('UI-2-2：帯1に利用者の氏名と、サーバーが返す職種が出�
 
   const header = page.getByRole('banner')
   await expect(header).toContainText('架空 看護師')
-  await expect(header).toContainText('看護師')
+  // 氏名「架空 看護師」とは別に、職種の「看護師」が出ること（氏名だけで通らないよう、2回出ることを確かめる）
+  expect(((await header.innerText()).match(/看護師/g) ?? []).length).toBeGreaterThanOrEqual(2)
   await expect(header).not.toContainText('医師')
   const session = (await (await page.request.get('/api/auth/session')).json()) as { roles?: string[] }
   expect(session.roles).toEqual(['nurse'])

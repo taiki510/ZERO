@@ -1,15 +1,13 @@
 // 業務画面の枠（帯1）に利用者の職種・ロック・ログアウトを足す受入テスト（#185、リスクA。qa が実装より先に書いた）。
 // 根拠：docs/specs/ui-guidelines.md の UI-2-2・UI-2-3・UI-5-6・UI-6-2・UI-7-1 と 9節、docs/specs/authentication.md 3.4・3.5節・7.1節。
-// 実装前なので、環境変数 ZERO_RUN_PENDING_185 があるときだけ動かす（通常の web テストと CI からは外れる。外すかどうかは PM の指示に従う）。
-// 実装の PR で、この条件（pending）を外す。あわせて App.test.tsx の「HTTP 503 が出る」期待は UI-6-2 と食い違うので、実装の PR で直す。
+// 実装前なので、CI では失敗したままにする（飛ばさない）。実装の PR がこのブランチの上に作られ、試験ごと取り込む（lessons #188・#198）。
+// 実装の PR で、あわせて App.test.tsx の「HTTP 503 が出る」期待は UI-6-2 と食い違うので、実装の PR で直す。
 // 配置（UI-2-7）と再読み込み後のロック画面は jsdom では確かめられないので、web/e2e/shell-frame.e2e.ts が確かめる。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 
-const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env
-const pending = env?.ZERO_RUN_PENDING_185 === undefined
-const suite = pending ? describe.skip : describe
+const suite = describe
 
 const baseSession = {
   userId: 'test-user-01',
