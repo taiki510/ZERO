@@ -13,9 +13,8 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 /// この型に置いていないもの：読めない応答を Unknown(MalformedResponse) にし、例外を外へ漏らさないこと（PR #282 の code の推奨2。(b)）。
 /// 模擬の相手は応答を読み解かないので当てはまらない。応答を読む部品（M4 の HTTP の部品、#275 の研究用の部品）の派生の型が、この型に足す。
 /// BillingLink の側の読み替え（null・default の戻り値、例外）は Issue246BillingLinkPartMisbehaviourTests が確かめる。
-/// 実装の PR（#246）で Status=Pending を外す。
+/// 実装の PR（#246）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public abstract class ReceiptSystemAdapterContract
 {
     private static int _counter;
@@ -188,7 +187,6 @@ public abstract class ReceiptSystemAdapterContract
 }
 
 /// <summary>組C を、模擬の相手（MockReceiptSystem）に当てる（B-24）。止まる値は 99010（取り消しの合図まで応答しない。10.2）。</summary>
-[Trait("Status", "Pending")]
 public sealed class MockReceiptSystemContractTests : ReceiptSystemAdapterContract
 {
     protected override object CreateAdapter() => MockFactory.Create();

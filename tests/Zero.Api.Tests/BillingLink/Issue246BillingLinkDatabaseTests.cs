@@ -5,13 +5,12 @@ namespace Zero.Api.Tests.BillingLink;
 
 /// <summary>
 /// 会計連携の表（billing_link スキーマ。docs/specs/billing-link.md 5節、visit-flow.md 5.3）の、DB での守りの受入試験（#246、リスクA）。
-/// 実装より先に qa が書いた（実装前なので全件失敗する）。実装の PR（#246）で Status=Pending を外す。
+/// 実装より先に qa が書いた（実装前なので全件失敗する）。実装の PR（#246）で Status=Pending を外した。
 /// 所有者の接続と実行用の接続（zero_app_login。表の所有者ではない）を、医療機関を設定したトランザクションで使い、どの試験も行を残さない（取り消す）。
 /// SQLSTATE は制約の順（NOT NULL・CHECK → 一意 → 外部キー）に合わせて選んだ（lessons 2026-12-04）：
 /// CHECK 違反の行は外部キー・一意にも違反しないように作り、外部キー違反の行は CHECK を満たす値で作る。
 /// 設計メモが決めていなくて推測した点：列名は visit-flow.md 5.3 と billing-link.md 5.1・5.2 のとおり。patient_link の verification は 'not_verified'。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkDatabaseTests : BillingLinkTestBase
 {
     private const string CheckViolation = "23514";

@@ -11,9 +11,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// 設計は docs/specs/billing-link.md（番号 B-01〜B-25 は 11.1 の表の番号）と visit-flow.md の 5.3・6.5・6.6・7.3〜7.5・8・9.1・11.1。
 /// 並びと失敗の場合（動かない場合の試験）：応答しない・拒否・不明・届かなかった・部品の例外・二重に送る・別の患者・別の医療機関・権限がない・入力が不正。
 /// 時間・故障・ログ・型・DB の守りは別のクラス（Issue246BillingLink*Tests）。
-/// 実装の PR（#246）で Status=Pending を外す。
+/// 実装の PR（#246）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkAcceptanceTests : BillingLinkTestBase
 {
     private const string Unusual = "ZQ7731X";

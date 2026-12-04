@@ -10,10 +10,9 @@ namespace Zero.Api.Tests.BillingLink;
 // 模擬の会計連携（#246、リスクA）の受入試験：相手の障害・遅れ・不具合・途中の失敗でも、記録の確定と受付一覧が動き、二重に登録されないこと。
 // 実装より先に qa が書いた（実装前なので全件失敗する）。設計メモ docs/specs/billing-link.md の 6.0・8・10.2・11.1（B-12・B-13・B-16・B-17・B-18・B-22・B-25）。
 // 設定（部品の上限・プールの上限・部品の包み・コミットの差し込み）がクラスごとに違うので、クラスを分けている。
-// 実装の PR（#246）で Status=Pending を外す。
+// 実装の PR（#246）で Status=Pending を外した。
 
 /// <summary>B-12：トランザクション1のコミットの結果が分からない（ADR-0012）。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkCommitUnknownTests : BillingLinkTestBase
 {
     protected override bool UsesCommitFault => true;
@@ -62,7 +61,6 @@ public sealed class Issue246BillingLinkCommitUnknownTests : BillingLinkTestBase
 }
 
 /// <summary>B-13・B-16：結果を書くトランザクション2の失敗、要求を途中で切る。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkResultWriteTests : BillingLinkTestBase
 {
     [Theory]
@@ -158,7 +156,6 @@ public sealed class Issue246BillingLinkResultWriteTests : BillingLinkTestBase
 }
 
 /// <summary>B-17：接続のプールの上限より多い送信が相手で止まっていても、確定と一覧が動く（REQ-501 の7）。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkPoolTests : BillingLinkTestBase
 {
     protected override string? ConnectionStringSuffix => ";Maximum Pool Size=4;Timeout=5";
@@ -205,7 +202,6 @@ public sealed class Issue246BillingLinkPoolTests : BillingLinkTestBase
 }
 
 /// <summary>B-18：相手が続けて失敗する間（つながらない・応答しない）も動く。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkOutageTests : BillingLinkTestBase
 {
     protected override string AdapterTimeout => "00:00:05";
@@ -274,7 +270,6 @@ public sealed class Issue246BillingLinkOutageTests : BillingLinkTestBase
 }
 
 /// <summary>B-22：時間の上限は started_at から数える。ロックの待ちで上限を超えていたら、部品を呼ばずに不明にする。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkDeadlineNotCalledTests : BillingLinkTestBase
 {
     protected override string AdapterTimeout => "00:00:01";
@@ -311,7 +306,6 @@ public sealed class Issue246BillingLinkDeadlineNotCalledTests : BillingLinkTestB
 }
 
 /// <summary>B-22（呼んだ送信）：残りの時間で切る。待った分を引かずにもう一度上限の時間を使わない。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkDeadlineCalledTests : BillingLinkTestBase
 {
     protected override string AdapterTimeout => "00:00:06";
@@ -346,7 +340,6 @@ public sealed class Issue246BillingLinkDeadlineCalledTests : BillingLinkTestBase
 }
 
 /// <summary>B-25：取り消しの合図に従わない部品でも、要求は上限の少し後に終わり、警告のログが出る（6.0 の3）。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkUncooperativePartTests : BillingLinkTestBase
 {
     private static readonly TimeSpan Stubborn = TimeSpan.FromSeconds(12);
@@ -388,7 +381,6 @@ public sealed class Issue246BillingLinkUncooperativePartTests : BillingLinkTestB
 /// 6.0 の4：部品の戻り値・例外の読み替え。BillingLink が malformed_response にするのは、検証を経ていない戻り値（null、default の値の型）だけ。
 /// 例外は adapter_fault。どれも要求は 200 で終わり、結果の書き込みで CHECK 違反（503）にならない（PR #282 の code の推奨2、B-15 の(b)）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkPartMisbehaviourTests : BillingLinkTestBase
 {
     private string _mode = "";

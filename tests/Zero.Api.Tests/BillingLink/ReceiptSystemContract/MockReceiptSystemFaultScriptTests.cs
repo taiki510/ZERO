@@ -4,12 +4,11 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 
 /// <summary>
 /// 組F：模擬の相手だけが起こせる故障（docs/specs/billing-link.md 10.1・10.2・10.3）を、部品の口の高さで確かめる（B-24）。
-/// 実装より先に qa が書いた（実装前なので全件失敗する）。実装の PR（#246）で Status=Pending を外す。
+/// 実装より先に qa が書いた（実装前なので全件失敗する）。実装の PR（#246）で Status=Pending を外した。
 /// 確かめること：10.2 の表の各行、「1回目」を医療機関・患者番号・操作の種類ごとに数えること、「いつも」の値が何度でも同じ故障になること、
 /// PendingCalls の数、Reset(TenantId) がほかの医療機関の記憶と数を消さないこと、医療機関ごとの記憶の分離、模擬の相手の細部（符号・識別子の形・二重登録の疑い）。
 /// 試験ごとに新しい医療機関（並行の試験が互いの「1回目」を消さない）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class MockReceiptSystemFaultScriptTests
 {
     private static int _counter;

@@ -9,10 +9,9 @@ namespace Zero.Api.Tests.BillingLink;
 
 // 模擬の会計連携（#246、リスクA）の受入試験：値の型・ToString・依存の向き・部品の登録・起動を止める分岐・ログに本文を出さないこと。
 // 実装より先に qa が書いた（実装前なので全件失敗する）。設計メモ docs/specs/billing-link.md の 4.2・8・9・10.5・11.1（B-14・B-15・B-21・B-23）。
-// 実装の PR（#246）で Status=Pending を外す。
+// 実装の PR（#246）で Status=Pending を外した。
 
 /// <summary>B-15：値の型・結果の型の ToString が値を出さない。末尾に改行のある値を値の型が拒む（4.2。PR #282 の security の推奨1・2、code の推奨2）。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkTypesTests
 {
     private const string Number = "ZQ7731X";
@@ -152,7 +151,6 @@ public sealed class Issue246BillingLinkTypesTests
 }
 
 /// <summary>依存の向き（ADR-0016、visit-flow.md 4.1・11.1の共通）。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkDependencyTests
 {
     private static readonly string[] AllowedOfBillingLink =
@@ -204,7 +202,6 @@ public sealed class Issue246BillingLinkDependencyTests
 }
 
 /// <summary>B-21・B-14：部品と状態の取り出し口の登録、ログに本文を出さない。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkRegistrationAndLogTests : BillingLinkTestBase
 {
     protected override void ConfigureHost(IWebHostBuilder builder)
@@ -309,7 +306,6 @@ public sealed class Issue246BillingLinkRegistrationAndLogTests : BillingLinkTest
 }
 
 /// <summary>起動時の部品の登録と、起動を止める分岐（B-23。visit-flow.md 7.4、billing-link.md 10.5）。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue246BillingLinkStartupTests : IAsyncLifetime
 {
     private readonly TestDatabase _database = new();

@@ -95,10 +95,11 @@ internal static class DatabaseRoleGuard
 
     /// <summary>
     /// 条件7で確かめる追記だけの表：監査ログ（<see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/>）と、診療録の記録・確定した版
-    /// （<see cref="Zero.Modules.Records.RecordsModule.AppendOnlyTables"/>。docs/specs/visit-flow.md 5.2節、ADR-0024）。
+    /// （<see cref="Zero.Modules.Records.RecordsModule.AppendOnlyTables"/>。docs/specs/visit-flow.md 5.2節、ADR-0024）と、会計連携の台帳の5つの表
+    /// （<see cref="Zero.Modules.BillingLink.BillingLinkModule.AppendOnlyTables"/>。visit-flow.md 5.3節）。
     /// </summary>
     internal static IReadOnlyList<string> AppendOnlyTables { get; } =
-        [.. Zero.Modules.Audit.AuditModule.AppendOnlyTables, .. Zero.Modules.Records.RecordsModule.AppendOnlyTables];
+        [.. Zero.Modules.Audit.AuditModule.AppendOnlyTables, .. Zero.Modules.Records.RecordsModule.AppendOnlyTables, .. Zero.Modules.BillingLink.BillingLinkModule.AppendOnlyTables];
 
     /// <summary>
     /// 7：追記だけの表（<see cref="AppendOnlyTables"/>：監査ログと、診療録の記録・確定した版）に、zero_app が UPDATE（列単位を含む）・DELETE・TRUNCATE・TRIGGER のどれかを持つ。
