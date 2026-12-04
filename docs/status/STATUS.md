@@ -1,4 +1,4 @@
-最終更新：2026-12-05 145周目（#281 の PR #298 に code・security レビューを起動。#291 は CI 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 146周目（#298 は code・security 承認済みで gate-change-approved を付け、Gate guard の結果待ち。#291 は CI 待ち、#290 は code 再レビュー中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
