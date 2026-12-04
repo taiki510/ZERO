@@ -1,4 +1,4 @@
-最終更新：2026-12-05 123周目（#291：code・security・qa 承認、ux 要修正（UI-7-6）を developer が直し中。#284 は security 待ち、#290 は #284 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 124周目（#289：前の担当が直さずに終わったため developer を起動し直した。#284 は security 待ち、#290 は #284 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
