@@ -19,9 +19,19 @@ key="$(printf '%s' "$root" | shasum | cut -c1-16)"
 counter="${TMPDIR:-/tmp}/zero-verify-${key}.count"
 failures="$(cat "$counter" 2>/dev/null || echo 0)"
 
+# 作業コピーの今の状態（HEAD、変更、追跡していないファイルの中身）。前に verify が通った状態と同じなら、もう一度は流さない
+# （別プロセスの担当では、役割の定義と .claude/settings.json の両方からこのフックが呼ばれうるため。ADR-0025）
+passed="${TMPDIR:-/tmp}/zero-verify-${key}.passed"
+state="$({ git rev-parse HEAD; git status --porcelain; git diff HEAD --no-ext-diff --no-textconv
+  git ls-files -o --exclude-standard -z | xargs -0 -r shasum; } 2>/dev/null | shasum | cut -c1-40)"
+if [[ -n "$state" && "$(cat "$passed" 2>/dev/null)" == "$state" ]]; then
+  exit 0
+fi
+
 log="$(mktemp)"
 if scripts/verify.sh >"$log" 2>&1; then
   rm -f "$counter" "$log"
+  echo "$state" >"$passed"
   exit 0
 fi
 
