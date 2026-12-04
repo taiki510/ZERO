@@ -22,7 +22,8 @@
 #        Dependabot のPR ……………………………………………………… 保守
 #        リスクC 以外で、コード（src/ web/ tests/ deploy/ scripts/ など）に触る … コード
 #        リスクC 以外で、それ以外の文書に触る ………………………… コード・セキュリティ・臨床安全・設計・保守のどれか1つ
-#   3. 方針の文書（.claude/hooks/policy-paths.regex：docs/vision/、docs/process/authority.md、policy-paths.regex 自身）に
+#        構想の写し（docs/vision/。Notion の写しで、方針の文書ではない。#280）に触る … 設計かコードのどちらか（リスクCでも）
+#   3. 方針の文書（.claude/hooks/policy-paths.regex：docs/process/authority.md、policy-paths.regex 自身）に
 #      触るPRには、owner-approved ラベル（オーナーだけが付ける）がある
 #      ラベルがあるだけでなく、PR のイベントで、そのラベルを最後に付けた（labeled）のが
 #      オーナーのアカウント（taiki510）で、エージェントが taiki510-agent に切り替えた後（2026-12-02T02:10Z 以降）で
@@ -63,6 +64,8 @@ owner_login="taiki510"
 owner_since="2026-12-02T02:10:00Z"
 code_regex='^(src/|tests/|web/|deploy/|scripts/|[^/]+\.(props|slnx|json)$)'
 record_regex='^(docs/status/|docs/process/lessons\.md$)'
+# 構想の写し（Notion の写し）。方針の文書から外した代わりに、設計かコードの承認を求める（#280）
+vision_regex='^docs/vision/'
 
 info="$(tmo gh pr view "$pr" --json headRefOid,headRefName,isCrossRepository,url,author,labels,files,changedFiles,commits,comments,reviews,closingIssuesReferences,body 2>/dev/null)" \
   || cannot "PR #$pr の情報を読めません（gh pr view）"
@@ -386,6 +389,12 @@ if [[ "$need_any" == true && ${#required[@]} -eq 0 ]]; then
   for role in "${!latest_verdict[@]}"; do not_counted_role "$role" && continue; fresh_approval "$role" && any="$role"; done
   if [[ -n "$any" ]]; then ok+=("文書のレビュー：$any が承認")
   else ng+=("最後の中身のあるコミット $short のハッシュを書いた、どの役割の承認もない"); fi
+fi
+# 構想の写し（docs/vision/）は、オーナーの承認の代わりに、設計かコードの承認を求める（#280）。リスクCでも求める
+if touches "$vision_regex"; then
+  if fresh_approval 設計; then ok+=("構想の写しの変更：設計が承認")
+  elif fresh_approval コード; then ok+=("構想の写しの変更：コードが承認")
+  else ng+=("構想の写し（docs/vision/）に触っているのに、最後の中身のあるコミット $short のハッシュを書いた設計かコードの承認がない（#280）"); fi
 fi
 
 # ---- CI ----
