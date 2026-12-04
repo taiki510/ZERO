@@ -59,8 +59,11 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
   const [acknowledged, setAcknowledged] = useState(false)
   /** サーバーが 409 で返した、印の相手（帯2を読んだ後に付いた印）。 */
   const [serverLinks, setServerLinks] = useState<readonly { patientId: PatientId; patientNumber: string }[] | null>(null)
-  /** 409 same-day-encounter-exists を受けた：既にある受付の受付時刻（分からなければ空）。 */
-  const [sameDay, setSameDay] = useState<{ acceptedAt: string | null } | null>(null)
+  /**
+   * 409 same-day-encounter-exists を受けた：そのとき送った診療科と、既にある受付の受付時刻（分からなければ空）。
+   * 409 は送った診療科についての答えなので、選んでいる診療科が違う間は注意と理由を出さず、理由も送らない。
+   */
+  const [sameDay, setSameDay] = useState<{ departmentId: string; acceptedAt: string | null } | null>(null)
   const [reason, setReason] = useState('')
   const [phase, setPhase] = useState<Phase>('input')
   const [errors, setErrors] = useState<Partial<Record<Field | 'sameDayReason', string>>>({})
@@ -77,6 +80,8 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
 
   const links = serverLinks ?? target.linkedPatients
   const needsAck = links.length > 0
+  /** 選んでいる診療科に、本日すでに受付がある（409 を受けた診療科と同じ）。 */
+  const sameDayActive = sameDay !== null && sameDay.departmentId === departmentId
   const locked = phase !== 'input'
 
   useEffect(() => {
@@ -128,7 +133,7 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
       }
       const p = r.problem
       if (p.status === 409 && p.type === 'same-day-encounter-exists') {
-        setSameDay({ acceptedAt: existingAcceptedAt(p.body) })
+        setSameDay({ departmentId: body.departmentId, acceptedAt: existingAcceptedAt(p.body) })
         setPhase('input')
       } else if (p.status === 409 && p.type === 'identity-link-acknowledgement-required') {
         setServerLinks(linkedPatientsOf(p.body))
@@ -200,13 +205,14 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
     if (missing.attendingPhysician) return physicianRef.current?.focus()
     if (missing.visitKind || visitKind === '') return visitRef.current?.focus()
     let sameDayReason: string | undefined
-    if (sameDay !== null) {
+    if (sameDayActive) {
       const t = reason.trim()
       if (t === '' || t.length > REASON_MAX) return reasonRef.current?.focus()
       sameDayReason = t
-      // 理由を付けた送信は中身が変わるので、新しい requestId で送る（7.1 の request-id-reused を避ける）。
-      requestId.current = crypto.randomUUID()
     }
+    // 409 の後の送信は中身が変わる（理由を付ける、または診療科を変える）ので、
+    // 新しい requestId で送る（7.1 の request-id-reused を避ける）。
+    if (sameDay !== null) requestId.current = crypto.randomUUID()
     void send({
       requestId: requestId.current,
       patientId: target.patientId,
@@ -329,11 +335,11 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
               </span>
             )}
           </fieldset>
-          {sameDay !== null && (
+          {sameDay !== null && sameDayActive && (
             <div className="notice notice-warning" role="status">
               <p>
                 <strong className="notice-label">注意：</strong>
-                この患者には、本日すでに同じ診療科（{options.departments.find((d) => d.id === departmentId)?.name ?? '選んだ診療科'}）の受付があります
+                この患者には、本日すでに同じ診療科（{options.departments.find((d) => d.id === sameDay.departmentId)?.name ?? '選んだ診療科'}）の受付があります
                 {sameDay.acceptedAt !== null ? `（${formatTime(sameDay.acceptedAt)} 受付）` : ''}。
               </p>
               <div className="form-row">
@@ -378,10 +384,10 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
               <button
                 type="button"
                 className="primary"
-                disabled={phase === 'sending' || empty || ackMissing || (sameDay !== null && (reasonTrimmed === '' || reasonTrimmed.length > REASON_MAX))}
+                disabled={phase === 'sending' || empty || ackMissing || (sameDayActive && (reasonTrimmed === '' || reasonTrimmed.length > REASON_MAX))}
                 onClick={submit}
               >
-                {phase === 'sending' ? '受け付けています…' : sameDay !== null ? '理由を付けて受付する' : '受付する'}
+                {phase === 'sending' ? '受け付けています…' : sameDayActive ? '理由を付けて受付する' : '受付する'}
               </button>
             )}
           </div>

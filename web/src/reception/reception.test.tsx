@@ -437,6 +437,43 @@ describe('画面R2：受付を作る（REQ-103 の2〜4・6・7、visit-flow.md 
     expect(sent[1].body?.requestId).not.toBe(sent[0].body?.requestId)
   })
 
+  it('REQ-103-4：同じ日・同じ診療科の 409 の後に診療科を選び直すと、注意と理由の欄を消し、理由を付けずに［受付する］で送る。元の診療科に戻すと注意を出し直す', async () => {
+    const calls = fakeServer({ creates: [() => problem(409, 'same-day-encounter-exists', { existingEncounter: { encounterId: 'e-old', acceptedAt: '2026-12-04T00:12:00Z' } })] })
+    renderWorkspace()
+    await openPatient(taro)
+    fireEvent.click(screen.getByRole('button', { name: '受付する' }))
+    const panel = await screen.findByRole('region', { name: /受付を作る/ })
+    fireEvent.click(await within(panel).findByRole('radio', { name: '内科' }))
+    fireEvent.change(within(panel).getByLabelText('担当医*'), { target: { value: 'd-1' } })
+    fireEvent.click(within(panel).getByRole('radio', { name: '再診' }))
+    fireEvent.click(within(panel).getByRole('button', { name: '受付する' }))
+    expect(await within(panel).findByText(/本日すでに同じ診療科（内科）の受付があります/)).toBeTruthy()
+    fireEvent.change(within(panel).getByLabelText(/二つ目の受付を作るときは/), { target: { value: '架空の理由：入れかけ' } })
+
+    // 診療科の選び間違いに気づいて、糖尿病内科に選び直す。
+    fireEvent.click(within(panel).getByRole('radio', { name: '糖尿病内科' }))
+    expect(within(panel).queryByText(/本日すでに同じ診療科/)).toBeNull()
+    expect(within(panel).queryByLabelText(/二つ目の受付を作るときは/)).toBeNull()
+    expect(within(panel).queryByRole('button', { name: '理由を付けて受付する' })).toBeNull()
+
+    // 元の診療科に戻すと、409 の答えはまだ当てはまるので注意を出し直す。
+    fireEvent.click(within(panel).getByRole('radio', { name: '内科' }))
+    expect(within(panel).getByText(/本日すでに同じ診療科（内科）の受付があります（09:12 受付）/)).toBeTruthy()
+    expect(within(panel).getByRole('button', { name: '理由を付けて受付する' })).toBeTruthy()
+
+    fireEvent.click(within(panel).getByRole('radio', { name: '糖尿病内科' }))
+    const button = within(panel).getByRole('button', { name: '受付する' }) as HTMLButtonElement
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+
+    await screen.findByText(/受付しました/)
+    const sent = calls.filter((c) => c.url === '/api/encounters' && c.method === 'POST')
+    expect(sent.length).toBe(2)
+    expect(sent[1].body).toMatchObject({ departmentId: 'dep-3' })
+    expect(sent[1].body).not.toHaveProperty('sameDayReason')
+    expect(sent[1].body?.requestId).not.toBe(sent[0].body?.requestId)
+  })
+
   it('REQ-103-7：同一人物の疑いの印がある患者は、段を開いた時点から選択を出し、選ぶまで受け付けない。選んだら identityLinkAcknowledged を送る', async () => {
     const calls = fakeServer()
     renderWorkspace()
