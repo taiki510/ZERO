@@ -30,6 +30,7 @@
 | [0022](0022-patient-identifiers-and-demographic-versions.md) | 患者の識別子を内部のIDと職員が使う患者番号に分け、基本情報は追記だけの版で持つ | 提案 | #87（設計メモ `docs/specs/patients.md`） |
 | [0023](0023-visit-flow-modules-and-state-linkage.md) | 受付・診療録・会計連携のモジュールと、モジュールをまたぐ状態の連動（同じトランザクションで公開メソッドを呼ぶ） | 提案 | #243（設計メモ `docs/specs/visit-flow.md`） |
 | [0024](0024-record-drafts-and-finalized-versions.md) | 診療録の下書きと確定した版を別の表に持ち、確定した版を表の権限で守る | 提案 | #243（設計メモ `docs/specs/visit-flow.md` 5.2節） |
+| [0025](0025-agents-out-of-pm-cycle.md) | 担当を、PMの周から切り離した別のプロセスで動かす | 採用 | オーナーの指示（2026-12-04） |
 
 ## 書き方
 

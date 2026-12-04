@@ -22,7 +22,8 @@
 #       STATUS.md に運転設定の行がない、など。手元の古い運転設定では判断しない）
 #
 # 環境変数（~/.config/zero/pm.env に書いてもよい）：
-#   ZERO_PM_BUDGET_USD  1回の使用量の上限（Claude Code がAPIの定価で換算した概算。担当の分も含む。既定 40）
+#   ZERO_PM_BUDGET_USD  1回の使用量の上限（Claude Code がAPIの定価で換算した概算。既定 40。scripts/agents.sh で
+#                       別のプロセスとして起動した担当の分は含まない。担当ごとの上限は scripts/agents.sh を参照）
 #                       サブスクリプションで動かす場合、この額が請求されるわけではない（使用量の枠を消費する）
 #   ZERO_PM_TIMEOUT     1回の時間の上限（timeout コマンドの書き方。既定 3h）。超えたら止めて失敗とする
 #   ZERO_PM_LOG_DIR     実行結果（JSON）の保存先（既定 ~/.local/state/zero/pm-cycles）
@@ -163,12 +164,16 @@ status=0
 # ロックのファイル記述子（9）は Claude に渡さない。Claude が残した子プロセスがロックを持ち続けると、
 # 以後のサイクルが「前のサイクルが動いている」と見なされて起動しなくなるため。
 # Claude のトークンは環境変数ではなく、zero_claude がパイプから渡す（#149。scripts/host/load-env.sh）。
+# ZERO_PM_CYCLE=1 は、PMの周であることの印。この周では Agent ツールで担当を起動させず（.claude/hooks/guard-pm-agent.sh）、
+# 担当は scripts/agents.sh で周から切り離して起動させる（ADR-0025）。
+export ZERO_PM_CYCLE=1
 zero_claude timeout --kill-after=5m "$cycle_timeout" \
   claude -p "$prompt" \
     --permission-mode auto \
     --permission-prompts none \
     --max-budget-usd "$budget" \
     --output-format json </dev/null >"$out" 9>&- || status=$?
+unset ZERO_PM_CYCLE
 elapsed_min=$(( (SECONDS - started) / 60 ))
 
 # JSON の duration_ms は最後の応答の時間だけなので、所要時間はこのスクリプトで測る。

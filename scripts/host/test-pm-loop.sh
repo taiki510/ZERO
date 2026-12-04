@@ -1150,6 +1150,31 @@ check "連続運転は、監視役が送ったものを重ねて送らない（�
 rm -f "$HOME/.config/zero/pm.env" "$F/prs.json"
 reset_alert
 
+echo "== 19. 別のプロセスの担当（scripts/agents.sh。ADR-0025） =="
+# 19-1 PMの周には ZERO_PM_CYCLE=1 の印を付ける（.claude/hooks/guard-pm-agent.sh が Agent ツールを止める）
+echo 'env >"$ZT_FAKE_DIR/pm-env.txt"' >"$F/pm.hook"
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+run_loop 1
+rm -f "$F/pm.hook"
+check "PMの Claude に ZERO_PM_CYCLE=1 を付ける" 'grep -qx "ZERO_PM_CYCLE=1" "$F/pm-env.txt"'
+# 19-2 作業がないとして待つ間に担当が終わったら、待ち終える。終わった担当のうち、PMが読んだ印（acked）のものと、
+#      周が始まる前に終わったものでは待ち終えない
+mkdir -p "$st/agents/old-done" "$st/agents/acked-done"
+echo 0 >"$st/agents/old-done/exit"; touch -d '-1 hour' "$st/agents/old-done/exit"
+echo 0 >"$st/agents/acked-done/exit"; touch "$st/agents/acked-done/acked"
+cat >"$F/pm.hook" <<EOF
+( sleep 3; mkdir -p "$st/agents/new-done" && echo 0 >"$st/agents/new-done/exit" ) >/dev/null 2>&1 &
+EOF
+pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="ZERO_LOOP_IDLE_WAIT_SEC=40 ZERO_LOOP_AGENT_POLL_SEC=1" run_loop 1
+rm -f "$F/pm.hook"
+check "作業がないとして待つ間に担当が終わったら、待ち終える（${ELAPSED}秒）" '(( ELAPSED < 20 )) && grep -q "担当が終わったため、待ち終えて" "$F/loop.log"'
+rm -rf "$st/agents/new-done"
+pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="ZERO_LOOP_IDLE_WAIT_SEC=4 ZERO_LOOP_AGENT_POLL_SEC=1" run_loop 1
+check "前に終わった担当と、読んだ印のある担当では待ち終えない（${ELAPSED}秒）" '(( ELAPSED >= 4 )) && ! grep -q "担当が終わったため" "$F/loop.log"'
+rm -rf "$st/agents"
+
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
 (( failn == 0 ))

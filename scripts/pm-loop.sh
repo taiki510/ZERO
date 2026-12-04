@@ -4,7 +4,8 @@
 #
 # 1周ごとに scripts/pm-cycle.sh を実行し、その終了コードで次の周までの待ち方を決める。
 #   成功して、PMが「次の周をすぐ始めてよい」とした → 待たずに次の周
-#   成功したが、PMが「今は進められる作業がない」とした → ZERO_LOOP_IDLE_WAIT_SEC 待つ
+#   成功したが、PMが「今は進められる作業がない」とした → ZERO_LOOP_IDLE_WAIT_SEC 待つ。ただし、別のプロセスの担当
+#     （scripts/agents.sh。ADR-0025）が終わったら、待ち終わる前でも次の周に入る（ZERO_LOOP_AGENT_POLL_SEC ごとに見る）
 #   運転設定が「停止」 → Claude を起動せず、ZERO_LOOP_STOPPED_WAIT_SEC 待つ
 #   監視役の緊急停止（audit-stop の Issue。ADR-0017） → Claude を起動せず、ZERO_LOOP_STOPPED_WAIT_SEC 待つ
 #   運転設定を確かめられない（main を最新にできない、運転設定の行がない。#169） → Claude を起動せず、ZERO_LOOP_UNKNOWN_WAIT_SEC 待つ
@@ -51,6 +52,7 @@
 #
 # 環境変数（~/.config/zero/pm.env に書く。待ち時間は秒）：
 #   ZERO_LOOP_IDLE_WAIT_SEC       既定 1200（20分）
+#   ZERO_LOOP_AGENT_POLL_SEC      作業がなく待つ間に、担当が終わったかを見る間隔。既定 60（1分）
 #   ZERO_LOOP_STOPPED_WAIT_SEC    既定 900（15分）
 #   ZERO_LOOP_UNKNOWN_WAIT_SEC    既定 600（10分）
 #   ZERO_LOOP_BUSY_WAIT_SEC       既定 600（10分）
@@ -71,6 +73,7 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 export GIT_TERMINAL_PROMPT=0
 
 idle_wait="${ZERO_LOOP_IDLE_WAIT_SEC:-1200}"
+agent_poll="${ZERO_LOOP_AGENT_POLL_SEC:-60}"
 stopped_wait="${ZERO_LOOP_STOPPED_WAIT_SEC:-900}"
 unknown_wait="${ZERO_LOOP_UNKNOWN_WAIT_SEC:-600}"
 busy_wait="${ZERO_LOOP_BUSY_WAIT_SEC:-600}"
@@ -401,8 +404,33 @@ sleep_until() {
   done
 }
 
+# この周が始まった後に終わり、PMがまだ読んだ印（ack）を付けていない担当がいるか（scripts/agents.sh。ADR-0025）。
+# 担当の記録のファイルを見るだけで、作業コピーのスクリプトは動かさない
+agent_finished_since() {
+  local since=$1 d m
+  for d in "$state_dir"/agents/*/; do
+    [[ -f "${d}exit" && ! -e "${d}acked" ]] || continue
+    m="$(stat -c %Y "${d}exit" 2>/dev/null)" || continue
+    (( m >= since )) && return 0
+  done
+  return 1
+}
+
+# 指定の時刻まで待つ。ただし、担当が終わったらそこで待ち終える（作業がないとして待つときだけ使う）
+sleep_until_or_agent_done() {
+  local target=$1 since=$2 now
+  while now=$(date +%s); (( now < target )); do
+    if agent_finished_since "$since"; then
+      log "担当が終わったため、待ち終えて次の周に入ります。"
+      return 0
+    fi
+    sleep $(( target - now < agent_poll ? target - now : agent_poll ))
+  done
+}
+
 while true; do
   iteration=$(( iteration + 1 ))
+  cycle_started=$(date +%s)
   log "${iteration}周目を始めます。"
   recover_wip_locked
   recover_rc=$?
@@ -513,7 +541,11 @@ while true; do
 
   if (( wait > 0 )); then
     log "次の周は $(TZ=Asia/Tokyo date -d "@$(( now + wait ))" '+%Y-%m-%d %H:%M')（日本時間）ごろに始めます（${wait}秒後）。"
-    sleep_until $(( now + wait ))
+    if (( rc == 10 )); then
+      sleep_until_or_agent_done $(( now + wait )) "$cycle_started"
+    else
+      sleep_until $(( now + wait ))
+    fi
   fi
 
   if (( max_iterations > 0 && iteration >= max_iterations )); then
