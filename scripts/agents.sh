@@ -3,13 +3,16 @@
 # PMの周が終わっても担当は止まらず、PMは次の周で状態と最終報告を読む。
 #
 # 使い方：
-#   scripts/agents.sh start <役割> <番号> <指示のファイル> [--model opus|sonnet|haiku] [--worktree <パス>]
+#   scripts/agents.sh start <役割> <番号> [--model opus|sonnet|haiku] <<'EOF'
+#   （指示）
+#   EOF
 #       担当を起動して、担当のIDを出す。<番号> は、担当が受け持つチケットかPRの番号（記録と、同じ担当の重複の
-#       確かめに使う）。<指示のファイル> を - にすると、指示を標準入力から読む（ヒアドキュメントで渡せる）。
-#       作業コピーは、origin の main から新しく作る（.claude/worktrees/w-<ID>）。
-#       --worktree で、残っている作業コピー（.claude/worktrees/ の下）の続きから起動する。
-#       使用量が上限に近い（scripts/usage-check.sh が「続行」以外）、動いている担当が上限の数に達している、
-#       同じ役割・同じチケットの担当が動いている、のどれかなら起動しない。
+#       確かめに使う）。指示は標準入力から読む。作業コピーは、いつも origin の main から新しく作る
+#       （.claude/worktrees/w-<ID>）。担当は、レビューを経た main の .claude/ の設定・フック・役割の定義で起動する
+#       （書きかけの残った作業コピーで起動すると、レビュー前の設定のまま無人で動くため。ADR-0011・ADR-0025）。
+#       次のどれかなら起動しない：連続運転のPMの周（ZERO_PM_CYCLE=1）でも、人が手で使う印（ZERO_AGENTS_MANUAL=1）
+#       でもない、使用量が上限に近い（scripts/usage-check.sh が「続行」以外）、動いている担当が上限の数に達している、
+#       同じ役割・同じ番号の担当が動いている、git の設定が連続運転の基準から変わった、origin の main を確かめられない。
 #   scripts/agents.sh list [--all]
 #       動いている担当と、終わってまだ読んだ印（ack）のない担当を1行ずつ出す。--all は7日以内のすべて。
 #   scripts/agents.sh show <ID>
@@ -19,7 +22,8 @@
 #   scripts/agents.sh stop <ID>
 #       動いている担当を止める。
 #
-# 終了コード（start）：0 起動した、2 引数の誤り、3 使用量が上限に近い・測れない、5 数の上限、6 同じ担当が動いている、1 そのほか
+# 終了コード（start）：0 起動した、2 引数の誤り、3 使用量が上限に近い・測れない、4 PMの周でも手で使う印もない、
+#   5 数の上限、6 同じ担当が動いている、1 そのほか（git の設定の変化、origin の main を確かめられない、など）
 #
 # 環境変数（~/.config/zero/pm.env に書いてもよい）：
 #   ZERO_AGENTS_MAX         同時に動かす担当の数の上限（レビュー担当を含む。既定 8。開発担当の数はPMが運転設定に従って決める）
@@ -171,34 +175,33 @@ cmd_stop() {
 }
 
 cmd_start() {
-  local role="" ticket="" prompt_file="" model="" worktree="" base id d n
+  local role="" ticket="" model="" worktree base id d n
   while (( $# > 0 )); do
     case "$1" in
       --model) model="${2:-}"; shift 2 ;;
-      --worktree) worktree="${2:-}"; shift 2 ;;
-      -?*) echo "知らない指定です：$1" >&2; exit 2 ;;
+      -*) echo "知らない指定です：$1（作業コピーの続きからの起動はできない。続きは新しい作業コピーで、プッシュ済みのブランチから始める）" >&2; exit 2 ;;
       *)
         if [[ -z "$role" ]]; then role=$1
         elif [[ -z "$ticket" ]]; then ticket=$1
-        elif [[ -z "$prompt_file" ]]; then prompt_file=$1
-        else echo "引数が多すぎます：$1" >&2; exit 2; fi
+        else echo "引数が多すぎます：$1（指示は標準入力から渡す）" >&2; exit 2; fi
         shift ;;
     esac
   done
+  # うっかりや暴走で、担当が担当を起動し続けないようにする（境界ではない。印は環境変数なので付け直せる）
+  if [[ "${ZERO_PM_CYCLE:-}" != "1" && "${ZERO_AGENTS_MANUAL:-}" != "1" ]]; then
+    echo "担当を起動できるのは、連続運転のPMの周（ZERO_PM_CYCLE=1）か、人が手で使うとき（ZERO_AGENTS_MANUAL=1 を付ける）だけです。" >&2; exit 4
+  fi
   if ! [[ "$role" =~ ^[a-z][a-z-]*$ && -f "$repo/.claude/agents/$role.md" ]]; then
     echo "役割が正しくありません（.claude/agents/ にある名前）：${role:-（なし）}" >&2; exit 2
   fi
   [[ "$ticket" =~ ^[0-9]+$ ]] || { echo "番号が正しくありません：${ticket:-（なし）}" >&2; exit 2; }
-  if [[ "$prompt_file" == "-" ]]; then
-    stdin_prompt="$(mktemp)"
-    trap 'rm -f "$stdin_prompt"' EXIT
-    cat >"$stdin_prompt"
-    prompt_file="$stdin_prompt"
-  fi
-  if [[ ! -s "$prompt_file" ]] || (( $(wc -c <"$prompt_file") > 65536 )); then
-    echo "指示のファイルが空か、ないか、大きすぎます（64KBまで）：${prompt_file:-（なし）}" >&2; exit 2
-  fi
   case "$model" in ""|opus|sonnet|haiku) ;; *) echo "モデルは opus・sonnet・haiku のどれかです：$model" >&2; exit 2 ;; esac
+  stdin_prompt="$(mktemp)"
+  trap 'rm -f "$stdin_prompt"' EXIT
+  head -c 65537 >"$stdin_prompt"
+  if [[ ! -s "$stdin_prompt" ]] || (( $(wc -c <"$stdin_prompt") > 65536 )); then
+    echo "指示（標準入力）が空か、大きすぎます（64KBまで）。" >&2; exit 2
+  fi
 
   # 同じ役割・同じチケットの担当が動いていれば起動しない。動いている数が上限なら起動しない
   local running=() rid
@@ -212,21 +215,15 @@ cmd_start() {
     echo "動いている担当が上限（${max_agents}）に達しているため、起動しません。" >&2; exit 5
   fi
 
-  if [[ -n "$worktree" ]]; then
-    # 続きから：.claude/worktrees/ の下にある、git の作業コピーとして登録されたフォルダだけ
-    local wt_root
-    worktree="$(cd "$worktree" 2>/dev/null && pwd -P)" || { echo "作業コピーが見つかりません。" >&2; exit 2; }
-    wt_root="$(cd "$worktrees_dir" 2>/dev/null && pwd -P)"
-    if [[ -z "$wt_root" || "$worktree" != "$wt_root/"* ]] \
-        || ! g worktree list --porcelain | grep -qxF "worktree $worktree"; then
-      echo "作業コピーは ${worktrees_dir} の下の、登録された作業コピーを指定してください：$worktree" >&2; exit 2
-    fi
-    for rid in "${running[@]}"; do
-      if [[ "$(meta_get "$rid" worktree)" == "$worktree" ]]; then
-        echo "その作業コピーは、動いている担当 ${rid} が使っています。" >&2; exit 6
-      fi
-    done
+  # 作業コピーの元にする origin の main を、連続運転と同じ守りで決める（ADR-0011。git の設定が基準から変わって
+  # いれば通信しない。手元の FETCH_HEAD や refs/remotes/origin/main は、ほかの操作やセッションで変わりうるので使わない）
+  if ! git_config_ok; then
+    echo "${guard_reason}。担当を起動しません。" >&2; exit 1
   fi
+  if ! fetch_trusted_origin || (( ! trusted_origin_fresh )); then
+    echo "origin の main を確かめられないため、担当を起動しません。${guard_reason}" >&2; exit 1
+  fi
+  base="$trusted_origin"
 
   # 使用量（scripts/usage-check.sh）。「続行」のときだけ起動する（ADR-0011）
   "$repo/scripts/usage-check.sh" >/dev/null 2>&1
@@ -241,16 +238,10 @@ cmd_start() {
     id="${id}-$$"; d="$agents_dir/$id"
     mkdir "$d" || exit 1
   fi
-  if [[ -z "$worktree" ]]; then
-    g_net fetch -q origin main || { echo "origin の main を取り込めません。" >&2; rm -rf "$d"; exit 1; }
-    base="$(g rev-parse --verify -q 'FETCH_HEAD^{commit}')" || { rm -rf "$d"; exit 1; }
-    worktree="$worktrees_dir/w-$id"
-    mkdir -p "$worktrees_dir"
-    g worktree add -q --detach "$worktree" "$base" || { echo "作業コピーを作れません。" >&2; rm -rf "$d"; exit 1; }
-  else
-    base="$(git -C "$worktree" rev-parse HEAD)"
-  fi
-  cp "$prompt_file" "$d/prompt.txt"
+  worktree="$worktrees_dir/w-$id"
+  mkdir -p "$worktrees_dir"
+  g worktree add -q --detach "$worktree" "$base" || { echo "作業コピーを作れません。" >&2; rm -rf "$d"; exit 1; }
+  cp "$stdin_prompt" "$d/prompt.txt"
   printf 'role=%s\nticket=%s\nmodel=%s\nworktree=%s\nbase=%s\nstarted=%s\n' \
     "$role" "$ticket" "$model" "$worktree" "$base" "$(date +%s)" >"$d/meta"
   # PMのセッション（Claude Code の Bash）が終わっても止まらないよう、新しいセッションで起動する
@@ -260,29 +251,33 @@ cmd_start() {
 
 # 担当1人を動かす（start が新しいセッションで起動する。直接は呼ばない）
 cmd_run() {
-  local id=$1 d wt role model prompt rc head base branch
+  local id=$1 d wt role model rc head base branch
   check_id "$id"
   d="$agents_dir/$id"
   echo "$$" >"$d/pid"
   wt="$(meta_get "$id" worktree)"; role="$(meta_get "$id" role)"; model="$(meta_get "$id" model)"
   base="$(meta_get "$id" base)"
-  prompt="$(cat "$d/prompt.txt")"
   cd "$wt" || { echo "finished=$(date +%s)" >>"$d/meta"; echo 1 >"$d/exit"; return; }
   # PMの周の印を外す（.claude/hooks/guard-pm-agent.sh）。役割を、役割ごとのフックに知らせる（.claude/hooks/agent-role.sh）。
-  # 担当がさらに起動した裏の担当（サブエージェント）を、Claude Code が既定の10分で打ち切らず、終わるまで待たせる
-  unset ZERO_PM_CYCLE ZERO_PM_RECOVERED
-  export ZERO_AGENT_ROLE="$role" ZERO_AGENT_ID="$id" CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0
-  local args=(-p "$prompt" --agent "$role" --permission-mode auto --permission-prompts none
+  # 担当がさらに起動した裏の担当（サブエージェント）を、Claude Code が既定の10分で打ち切らないよう、待つ上限を
+  # 担当の時間の上限の既定（4時間）にそろえる（0 の意味を実機で確かめていないので、有限の値にする）
+  unset ZERO_PM_CYCLE ZERO_PM_RECOVERED ZERO_AGENTS_MANUAL
+  export ZERO_AGENT_ROLE="$role" ZERO_AGENT_ID="$id" CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=14400000
+  local args=(-p --agent "$role" --permission-mode auto --permission-prompts none
     --max-budget-usd "$agent_budget" --output-format json)
   [[ -n "$model" ]] && args+=(--model "$model")
-  zero_claude timeout --kill-after=5m "$agent_timeout" claude "${args[@]}" </dev/null >"$d/out.json" 2>"$d/err.log"
+  # 指示は標準入力から渡す（引数にすると、- で始まる指示がオプションとして読まれうるため）
+  zero_claude timeout --kill-after=5m "$agent_timeout" claude "${args[@]}" <"$d/prompt.txt" >"$d/out.json" 2>"$d/err.log"
   rc=$?
   echo "finished=$(date +%s)" >>"$d/meta"
-  # 作業コピーに書きかけがなければ片付ける。ブランチは消さない。ブランチに乗らないコミットがあれば残す
+  # 作業コピーに書きかけがなければ片付ける。ブランチは消さない。ブランチに乗らないコミットがあれば残す。
+  # 中に別の作業コピー（担当が Agent ツールで起動した担当のもの。.claude/worktrees/ は git の追跡の外なので
+  # status に出ない）があれば残す（片付けると、中の書きかけもフォルダごと消えるため）
   head="$(git -C "$wt" rev-parse HEAD 2>/dev/null)"
   branch="$(git -C "$wt" branch --show-current 2>/dev/null)"
   if [[ -z "$(git -C "$wt" -c core.fsmonitor=false status --porcelain 2>/dev/null)" ]] \
-      && [[ -n "$branch" || "$head" == "$base" ]]; then
+      && [[ -n "$branch" || "$head" == "$base" ]] \
+      && ! g worktree list --porcelain | grep -qF "worktree $wt/"; then
     g worktree remove "$wt" >/dev/null 2>&1 || true
   fi
   echo "$rc" >"$d/exit.tmp" && mv "$d/exit.tmp" "$d/exit"
@@ -295,5 +290,5 @@ case "${1:-}" in
   ack) shift; cmd_ack "$@" ;;
   stop) cmd_stop "${2:-}" ;;
   _run) cmd_run "${2:-}" ;;
-  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

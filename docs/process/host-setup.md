@@ -268,7 +268,7 @@ jq がないと、次のようになる（2026-12-03、仮想マシンで jq を
 - 監視役を止める：`crontab -e` で `audit-cycle.sh` の行を消す。監視役の緊急停止（`audit-stop` の Issue）でPMが止まっているときは、その Issue を閉じれば15分以内に再開する
 
 - PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。PMが起動した担当（`scripts/agents.sh`。ADR-0025）は、停止の後も最後まで動く。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルと担当も途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
-- 担当を1人だけ止める：`~/ZERO/scripts/agents.sh list` で ID を確かめ、`~/ZERO/scripts/agents.sh stop <ID>`。担当の記録（指示、最終報告、エラー出力）は `~/.local/state/zero/agents/<ID>/` にある
+- 担当を1人だけ止める：`~/ZERO/scripts/agents.sh list` で ID を確かめ、`~/ZERO/scripts/agents.sh stop <ID>`。担当の記録（指示、最終報告、エラー出力）は `~/.local/state/zero/agents/<ID>/` にある。人が手で担当を起動するときは、`ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh start <役割> <番号> <<'EOF'` のように印を付け、指示を標準入力から渡す
 - CIを GitHub のホストランナーに戻す（仮想マシンが使えないとき）：リポジトリ変数 `CI_RUNS_ON` を消す（GitHub の画面か、オーナーのアカウントで `gh variable delete CI_RUNS_ON --repo taiki510/ZERO`）。ホストランナーは無料枠（月2,000分）を消費する
 
 ## 作り直し方（乗っ取りを疑うとき）
