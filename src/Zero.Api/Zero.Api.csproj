@@ -8,11 +8,13 @@
     <ProjectReference Include="..\Zero.Kernel\Zero.Kernel.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Access\Zero.Modules.Access.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Audit\Zero.Modules.Audit.csproj" />
+    <ProjectReference Include="..\Modules\Zero.Modules.BillingLink\Zero.Modules.BillingLink.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Patients\Zero.Modules.Patients.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Platform\Zero.Modules.Platform.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Reception\Zero.Modules.Reception.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Records\Zero.Modules.Records.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Tenancy\Zero.Modules.Tenancy.csproj" />
+    <ProjectReference Include="..\Zero.ReceiptSystem.Mock\Zero.ReceiptSystem.Mock.csproj" />
   </ItemGroup>
 
   <ItemGroup>

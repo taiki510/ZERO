@@ -187,12 +187,13 @@ public interface IEncounterRecordPresence
 }
 
 /// <summary>
-/// 受付一覧に出す会計連携の状態（visit-flow.md 4.1・4.2節）。BillingLink が実装する（#246）。それまでは Zero.Api の仮の実装が「未送信」と答える。
-/// 登録がなければ起動を止める。
+/// 受付一覧に出す会計連携の状態（visit-flow.md 4.1・4.2節）。BillingLink が実装する（#246）。登録がなければ起動を止める。
+/// 入力は受付の要約（同じ日・同じ診療科の2つ目の受付の印を、BillingLink が受付の表を読まずに決めるため。docs/specs/billing-link.md 6.4・12節）。
+/// 作業の単位のトランザクションの中で呼ぶ。部品（レセコン）を呼ばず、台帳だけを読む（REQ-501 の7）。
 /// </summary>
 public interface IEncounterBillingStatusSource
 {
-    Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
+    Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken cancellationToken);
 }
 
 /// <summary>連携の状態（visit-flow.md 5.3節の5つ）。</summary>
@@ -215,15 +216,16 @@ public enum BillingRejectionCategory
 
 /// <summary>
 /// 受付一覧の1行の連携の状態（visit-flow.md 4.2節）。組み合わせの決まり（拒否のときだけ分類がある、照会が要るのは不明のときだけ、
-/// 前回届かなかった印は未送信のときだけ）は、生成をこの型の静的メソッドだけにして守る。
+/// 前回届かなかった印は未送信のときだけ、同じ日・同じ診療科の2つ目の印は送信のない未送信のときだけ）は、生成をこの型の静的メソッドだけにして守る。
 /// </summary>
 public sealed record BillingLinkStatusView
 {
-    private BillingLinkStatusView(BillingLinkStatus status, bool previousAttemptNotDelivered, BillingRejectionCategory? rejectionCategory)
+    private BillingLinkStatusView(BillingLinkStatus status, bool previousAttemptNotDelivered, BillingRejectionCategory? rejectionCategory, bool sameDayVisitSubmittedElsewhere = false)
     {
         Status = status;
         PreviousAttemptNotDelivered = previousAttemptNotDelivered;
         RejectionCategory = rejectionCategory;
+        SameDayVisitSubmittedElsewhere = sameDayVisitSubmittedElsewhere;
     }
 
     public BillingLinkStatus Status { get; }
@@ -235,7 +237,16 @@ public sealed record BillingLinkStatusView
     /// <summary>照会が要る（不明と同じ値。画面が送り直しを出さないための印）。</summary>
     public bool NeedsInquiry => Status == BillingLinkStatus.Unknown;
 
+    /// <summary>
+    /// この受付に送信はないが、同じ患者・同じ日・同じ診療科の来院の登録を別の受付で送っている（docs/specs/billing-link.md 6.4。HZ-107）。
+    /// 送り忘れた本当の未送信と、レセコンで直接扱う2つ目の受付を見分けるための印。相手の受付は示さない。
+    /// </summary>
+    public bool SameDayVisitSubmittedElsewhere { get; }
+
     public static BillingLinkStatusView NotSubmitted(bool previousAttemptNotDelivered) => new(BillingLinkStatus.NotSubmitted, previousAttemptNotDelivered, null);
+
+    /// <summary>送信のない未送信で、同じ日・同じ診療科の来院の登録を別の受付で送っている（前回届かなかった印は付かない）。</summary>
+    public static BillingLinkStatusView NotSubmittedSameDayVisitSubmittedElsewhere() => new(BillingLinkStatus.NotSubmitted, false, null, sameDayVisitSubmittedElsewhere: true);
 
     public static BillingLinkStatusView Sending() => new(BillingLinkStatus.Sending, false, null);
 

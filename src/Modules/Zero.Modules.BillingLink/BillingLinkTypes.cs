@@ -1,0 +1,276 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Reception;
+
+namespace Zero.Modules.BillingLink;
+
+/// <summary>送信の操作のID（billing_link.submission の行。docs/specs/billing-link.md 4.2）。素の Guid で受け渡さない。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<BillingSubmissionId>))]
+public readonly record struct BillingSubmissionId : IGuidIdentifier<BillingSubmissionId>
+{
+    public BillingSubmissionId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(BillingSubmissionId));
+
+    public Guid Value { get; }
+
+    public static BillingSubmissionId From(Guid value) => new(value);
+
+    public static BillingSubmissionId New() => new(Guid.NewGuid());
+
+    public static bool TryParse(string? text, out BillingSubmissionId result) => GuidIdentifier.TryParse(text, out result);
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>試行のID（billing_link.submission_attempt の行）。素の Guid で受け渡さない。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<SubmissionAttemptId>))]
+public readonly record struct SubmissionAttemptId : IGuidIdentifier<SubmissionAttemptId>
+{
+    public SubmissionAttemptId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(SubmissionAttemptId));
+
+    public Guid Value { get; }
+
+    public static SubmissionAttemptId From(Guid value) => new(value);
+
+    public static SubmissionAttemptId New() => new(Guid.NewGuid());
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>値の型の形の検査（billing-link.md 4.2）。末尾は \z（.NET の $ は末尾の改行の前でも一致するため）。前後の空白を直さずに拒む。</summary>
+internal static partial class ReceiptValueShapes
+{
+    [GeneratedRegex(@"^[0-9A-Za-z]{1,20}\z", RegexOptions.CultureInvariant)]
+    internal static partial Regex PatientNumber();
+
+    [GeneratedRegex(@"^[0-9A-Za-z]{1,10}\z", RegexOptions.CultureInvariant)]
+    internal static partial Regex DepartmentCode();
+
+    [GeneratedRegex(@"^[0-9A-Za-z_-]{1,40}\z", RegexOptions.CultureInvariant)]
+    internal static partial Regex VisitRef();
+
+    [GeneratedRegex(@"^[0-9A-Za-z_-]{1,20}\z", RegexOptions.CultureInvariant)]
+    internal static partial Regex ErrorCode();
+
+    internal static bool Fits(Regex shape, string? text) => text is not null && shape.IsMatch(text);
+}
+
+/// <summary>
+/// レセコンの患者番号（英数字1〜20文字。visit-flow.md 4.2・5.3）。<see cref="ToString"/> は値を出さない（ログに患者番号を出さない。billing-link.md 9節）。
+/// 値は <see cref="Value"/> でだけ読む。<c>default</c> は「検証を経ていない値」（<see cref="Value"/> が null）。
+/// </summary>
+public readonly record struct ExternalPatientNumber
+{
+    private ExternalPatientNumber(string value) => Value = value;
+
+    public string Value { get; }
+
+    public static bool TryParse([NotNullWhen(true)] string? text, out ExternalPatientNumber value)
+    {
+        value = ReceiptValueShapes.Fits(ReceiptValueShapes.PatientNumber(), text) ? new ExternalPatientNumber(text!) : default;
+        return value.Value is not null;
+    }
+
+    public override string ToString() => "ExternalPatientNumber(***)";
+}
+
+/// <summary>レセコンへ送る診療科の符号（英数字1〜10文字。reception.department の code と同じ制約。M3 で対応表の値に替わる）。</summary>
+public readonly record struct ReceiptDepartmentCode
+{
+    private ReceiptDepartmentCode(string value) => Value = value;
+
+    public string Value { get; }
+
+    public static bool TryParse([NotNullWhen(true)] string? text, out ReceiptDepartmentCode value)
+    {
+        value = ReceiptValueShapes.Fits(ReceiptValueShapes.DepartmentCode(), text) ? new ReceiptDepartmentCode(text!) : default;
+        return value.Value is not null;
+    }
+
+    public override string ToString() => "ReceiptDepartmentCode(***)";
+}
+
+/// <summary>相手の受付の識別子（英数字・_・- の1〜40文字）。<see cref="ToString"/> は値を出さない（billing-link.md 9節）。</summary>
+public readonly record struct ExternalVisitRef
+{
+    private ExternalVisitRef(string value) => Value = value;
+
+    public string Value { get; }
+
+    public static bool TryParse([NotNullWhen(true)] string? text, out ExternalVisitRef value)
+    {
+        value = ReceiptValueShapes.Fits(ReceiptValueShapes.VisitRef(), text) ? new ExternalVisitRef(text!) : default;
+        return value.Value is not null;
+    }
+
+    public override string ToString() => "ExternalVisitRef(***)";
+}
+
+/// <summary>レセコンが返した符号（英数字・_・- の1〜20文字）。文言は持たない。患者の情報を含まないので伏せない。</summary>
+public readonly record struct ReceiptErrorCode
+{
+    private ReceiptErrorCode(string value) => Value = value;
+
+    public string Value { get; }
+
+    public static bool TryParse([NotNullWhen(true)] string? text, out ReceiptErrorCode value)
+    {
+        value = ReceiptValueShapes.Fits(ReceiptValueShapes.ErrorCode(), text) ? new ReceiptErrorCode(text!) : default;
+        return value.Value is not null;
+    }
+
+    public override string ToString() => $"ReceiptErrorCode({Value})";
+}
+
+/// <summary>来院の種類。部品の口に Reception の VisitKind を出さない（模擬の相手が Reception の型を使わないため。visit-flow.md 4.1）。</summary>
+public enum ReceiptVisitKind
+{
+    First,
+    Return,
+}
+
+/// <summary>結果が分からない原因（billing-link.md 4.2・5.2）。</summary>
+public enum UnknownCause
+{
+    /// <summary>時間切れ（上限で取り消した、相手が時間切れを返した、残りの時間がなく呼ばなかった）。</summary>
+    Timeout,
+
+    /// <summary>二重登録の疑い（ORCA のエラー16 に倣う）。</summary>
+    DuplicateSuspected,
+
+    /// <summary>部品が例外を投げた（BillingLink が付ける）。</summary>
+    AdapterFault,
+
+    /// <summary>相手の応答が読めない・形に合わない、または部品の戻り値が検証を経ていない。</summary>
+    MalformedResponse,
+
+    /// <summary>通信が途中で切れた（届いた可能性がある）。</summary>
+    Transport,
+}
+
+/// <summary>
+/// レセコンへの来院の登録（visit-flow.md 7.4、billing-link.md 4.2）。値はすべて送信の行（billing_link.submission）から作る（送り直しでも同じ値）。
+/// <see cref="ToString"/> は送信のIDと試行の番号だけを出す（患者番号・診療科・診療日を出さない。billing-link.md 9節）。
+/// </summary>
+public sealed record ReceiptVisitSubmission(
+    TenantId Tenant, BillingSubmissionId SubmissionId, int AttemptNumber, EncounterId Encounter,
+    ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department,
+    StaffId AttendingPhysician, string? PhysicianCode, ReceiptVisitKind VisitKind, int FinalizedRecordCount)
+{
+    /// <summary>
+    /// ZERO の受付IDの中身。部品（模擬の相手）が Reception の型を参照せずに受付IDを記録するための読み口（visit-flow.md 4.1：模擬の相手が参照してよいのは
+    /// Kernel と BillingLink の公開の型だけ）。<see cref="Encounter"/> と同じ値。
+    /// </summary>
+    public Guid EncounterValue => Encounter.Value;
+
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("SubmissionId = ").Append(SubmissionId).Append(", AttemptNumber = ").Append(AttemptNumber);
+        return true;
+    }
+}
+
+/// <summary>レセコンへの照会（visit-flow.md 7.4）。<see cref="ToString"/> は医療機関のIDだけを出す（billing-link.md 9節）。</summary>
+public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("Tenant = ").Append(Tenant); // 医療機関のIDだけ（患者番号・診療日・診療科は出さない）
+        return true;
+    }
+}
+
+/// <summary>
+/// 送信の結果（visit-flow.md 7.4）。決まった失敗は例外にしない。派生の型ごとに PrintMembers を上書きし、ToString に相手の識別子を出さない
+/// （billing-link.md 4.2。派生を足したら試験 B15 の一覧にも足す）。
+/// </summary>
+public abstract record ReceiptSubmitOutcome
+{
+    private protected ReceiptSubmitOutcome()
+    {
+    }
+
+    /// <summary>受け付けた。</summary>
+    public sealed record Accepted(ExternalVisitRef Reference) : ReceiptSubmitOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>業務のエラーで受け付けなかった（符号つき）。</summary>
+    public sealed record Rejected(ReceiptErrorCode Code) : ReceiptSubmitOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>認証・証明書の失敗。</summary>
+    public sealed record AuthFailure(ReceiptErrorCode? Code) : ReceiptSubmitOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>他端末使用中。</summary>
+    public sealed record OtherTerminalInUse(ReceiptErrorCode? Code) : ReceiptSubmitOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>届いていないと言い切れる（接続を拒まれた、名前を引けない）。少しでも届いた可能性があれば <see cref="Unknown"/>。</summary>
+    public sealed record NotDelivered : ReceiptSubmitOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>結果が分からない（照会が要る）。</summary>
+    public sealed record Unknown(UnknownCause Cause, ReceiptErrorCode? Code) : ReceiptSubmitOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append("Cause = ").Append(Cause);
+            return true;
+        }
+    }
+}
+
+/// <summary>照会の結果（visit-flow.md 7.4）。派生の型ごとに PrintMembers を上書きする（<see cref="ReceiptSubmitOutcome"/> と同じ）。</summary>
+public abstract record ReceiptInquiryOutcome
+{
+    private protected ReceiptInquiryOutcome()
+    {
+    }
+
+    /// <summary>相手に来院がある。</summary>
+    public sealed record Found(ExternalVisitRef Reference) : ReceiptInquiryOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>相手に来院がない。</summary>
+    public sealed record NotFound : ReceiptInquiryOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>照会の結果が分からない。</summary>
+    public sealed record Unknown(UnknownCause Cause, ReceiptErrorCode? Code) : ReceiptInquiryOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append("Cause = ").Append(Cause);
+            return true;
+        }
+    }
+}
+
+/// <summary>
+/// 差し替えられる部品の口（visit-flow.md 7.4）。レセコンとのやりとりだけを持ち、台帳・状態・再送の規則は BillingLink が持つ。
+/// 入力と応答の本文をログに出さない。取り消しの合図に従う（billing-link.md 10.3 の C9。M4 の部品の受入条件）。
+/// 医療機関IDを受け取るのはこの口だけの例外（docs/specs/m2-modules.md 4節）。
+/// </summary>
+public interface IReceiptSystemAdapter
+{
+    Task<ReceiptSubmitOutcome> SubmitVisitAsync(ReceiptVisitSubmission submission, CancellationToken cancellationToken);
+
+    Task<ReceiptInquiryOutcome> FindVisitAsync(ReceiptVisitQuery query, CancellationToken cancellationToken);
+}
