@@ -121,6 +121,8 @@ jobs:
         run: scripts/test-check-image-pins.sh
       - name: 連続運転の試験（scripts/pm-loop.sh・pm-cycle.sh・usage-check.sh。本物の claude は呼ばない）
         run: scripts/host/test-pm-loop.sh
+      - name: 別のプロセスの担当の試験（scripts/agents.sh と関わるフック。本物の claude は呼ばない。ADR-0025）
+        run: scripts/host/test-agents.sh
       - name: 関門の変更検知の試験（scripts/gate-guard.sh。使い捨てのリポジトリで検知する・しないを確かめる）
         run: scripts/test-gate-guard.sh
       - name: 作業コピーごとのアプリの起動の試験（scripts/dev-app.sh。偽の docker で共有のDBに向かないこと、compose の構成でポートの公開先を確かめる）
