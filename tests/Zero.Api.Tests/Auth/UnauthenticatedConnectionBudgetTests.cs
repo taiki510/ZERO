@@ -298,7 +298,14 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     /// 実行用の利用者（zero_app_login）のDBの接続1本の、ある時点の様子（pg_stat_activity の1行）。<see cref="Age"/> はトランザクションの
     /// 開始からその時点まで（DBの時計）。<see cref="Housekeeping"/> は、接続をプールから借り直したときの後始末（DISCARD ALL）を実行中。
     /// </summary>
-    private sealed record AppBackend(int Pid, DateTime? XactStart, DateTime? StateChange, bool WaitingForLock, TimeSpan Age, bool Housekeeping);
+    private sealed record AppBackend(int Pid, DateTime? XactStart, DateTime? StateChange, string? WaitEvent, TimeSpan Age, bool Housekeeping)
+    {
+        /// <summary>表のロック（医療機関の表の ACCESS EXCLUSIVE）を待っている。tx1 の止まり方。</summary>
+        public bool WaitingForTableLock => WaitEvent == "relation";
+
+        /// <summary>行のロック（利用者の行の FOR UPDATE）を待っている。tx2 の止まり方。</summary>
+        public bool WaitingForRowLock => WaitEvent is "transactionid" or "tuple";
+    }
 
     /// <summary>ロックで止めた、実行用の利用者のトランザクション（接続と、DBが記録した開始時刻）。</summary>
     private sealed record HeldTransaction(int Pid, DateTime XactStart)
@@ -319,6 +326,9 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     /// 2. 医療機関の表のロックを待つ実行用の接続が出るまで待ち、それを tx1 とする（止まっているので、いつ読んでも同じ値）。ロックを放す。
     /// 3. 利用者の行のロックを待つ実行用の接続が出るまで待ち、それを tx2 とする。その間、tx1 の接続が空いた時刻と、
     ///    tx1・tx2 以外に開いていたトランザクションを記録する。tx2 を見つけたらロックを放し、ログインの結果を待つ。
+    /// tx1 と tx2 は、待っているロックの種類（pg_stat_activity の wait_event。表のロックは relation、行のロックは transactionid か tuple）で区別する（#288）。
+    /// 表のロックを放した直後は、負荷で tx1 の目覚めが遅れると、tx1 がまだ「ロック待ち」に見える。ロックの有無だけで tx2 を探すと、
+    /// それを tx2 と取り違えて「tx2 が tx1 と同じ」と誤って落ちた（main と #287 の CI で3回）。
     /// 待ちはどれも、ログインが終わるか試験の取り消しまで（アプリのロックの待ちの上限は lock_timeout の5秒なので、止めている間の観測は数 ms〜数十 ms で済ませる）。
     /// </summary>
     private async Task<(HttpStatusCode Status, VerificationWindow Window)> ObserveTransactionsAroundVerificationAsync(TestUser user, Func<Task<HttpStatusCode>> send)
@@ -353,7 +363,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         {
             while (tx1 is null && !login.IsCompleted)
             {
-                var waiting = (await AppBackendsAsync(observer)).FirstOrDefault(b => b.WaitingForLock && b.XactStart is not null);
+                var waiting = (await AppBackendsAsync(observer)).FirstOrDefault(b => b.WaitingForTableLock && b.XactStart is not null);
                 if (waiting is not null) tx1 = new HeldTransaction(waiting.Pid, waiting.XactStart!.Value);
                 else await Task.Delay(5, Ct);
             }
@@ -368,8 +378,8 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
                     if (backend.Pid == tx1.Pid && backend.XactStart is null && tx1End is null) tx1End = backend.StateChange;
                     if (backend.XactStart is not { } started) continue;
                     var transaction = new HeldTransaction(backend.Pid, started);
-                    if (backend.WaitingForLock) tx2 = transaction;
-                    else if (!transaction.SameTransactionAs(tx1) && !backend.Housekeeping && backend.Age >= LongInBetween) seen.Add(transaction);
+                    if (backend.WaitingForRowLock) tx2 = transaction;
+                    else if (backend.WaitEvent is null && !transaction.SameTransactionAs(tx1) && !backend.Housekeeping && backend.Age >= LongInBetween) seen.Add(transaction);
                 }
 
                 if (tx2 is null) await Task.Delay(5, Ct);
@@ -393,7 +403,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     {
         // 管理用の接続は自動コミットなので、文ごとに新しい pg_stat_activity を読む（トランザクションの中だと同じ写しを読み続ける）。
         const string Sql = """
-            SELECT pid, xact_start, state_change, coalesce(wait_event_type = 'Lock', false),
+            SELECT pid, xact_start, state_change, CASE WHEN wait_event_type = 'Lock' THEN wait_event END,
                    coalesce(extract(epoch FROM clock_timestamp() - xact_start), 0)::float8,
                    state = 'active' AND upper(btrim(query)) = 'DISCARD ALL'
             FROM pg_stat_activity
@@ -408,7 +418,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
                 reader.GetInt32(0),
                 reader.IsDBNull(1) ? null : reader.GetDateTime(1),
                 reader.IsDBNull(2) ? null : reader.GetDateTime(2),
-                reader.GetBoolean(3),
+                reader.IsDBNull(3) ? null : reader.GetString(3),
                 TimeSpan.FromSeconds(reader.GetDouble(4)),
                 !reader.IsDBNull(5) && reader.GetBoolean(5)));
         }
