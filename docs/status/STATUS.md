@@ -1,4 +1,4 @@
-最終更新：2026-12-06 239周目（#334 は clinical・code の要修正を developer に直させている。#335 は CI 実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 240周目（#334 は developer が直し中。#335 は CI が cancelled だったので1回再実行）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
