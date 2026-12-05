@@ -110,11 +110,19 @@ agent_last_activity() {
 
 # 区切りを頼み済みで、期限が読めて、まだ過ぎていない（期限が読めない・過ぎたものは「頼み済み」として扱わない。
 # 担当が wrapup のファイルを置いて見張りを外すのを防ぐため。設計メモの3.3）
+# 期限が遠すぎるもの（担当が自分で置いたものなど）は頼み済みとみなさない（#339 R1）。PMの wrapup の猶予は1時間まで、
+# 上限の区切りの期限は「起動＋上限＋猶予」なので、期限が「今から1時間（＋時計のずれ1分）」と「起動＋上限＋猶予」の
+# どちらかの内にあるものだけを数える
 agent_wrapup_active() {
-  local f="$zero_agents_dir/$1/wrapup" dl
+  local f="$zero_agents_dir/$1/wrapup" dl now started lim
   [[ -f "$f" ]] || return 1
   dl="$(sed -n 's/^deadline=//p' "$f" 2>/dev/null | tail -n 1)"
-  [[ "$dl" =~ ^[0-9]+$ ]] && (( $(date +%s) < dl ))
+  [[ "$dl" =~ ^[0-9]+$ ]] || return 1
+  now="$(date +%s)"
+  (( now < dl )) || return 1
+  (( dl <= now + 3660 )) && return 0
+  started="$(as_num "$(as_meta "$1" started)")"; lim="$(as_num "$(as_meta "$1" limit_sec)")"
+  (( started > 0 && lim > 0 && dl <= started + lim + $(as_num "$(as_meta "$1" limit_grace_sec)") ))
 }
 
 # 担当の作業から取った文の無害化に使う jq の関数（文字列を受けて文字列を返す）。

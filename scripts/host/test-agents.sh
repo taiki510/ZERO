@@ -115,9 +115,16 @@ agent_n() { # agent_n <ID>：その担当を偽の claude が何回目に動か�
 }
 reset_fake() { rm -f "$F/agent.sleep" "$F/agent.dirty" "$F/agent.nested" "$F/agent.rc" "$F/calls.log" "$F/agent.hookloop" "$F/agent.obey" "$F/agent.script" "$F/agent.noresult"; }
 start() { (cd "$R" && "$A" start "$@" <<<"$prompt"); }
-# out_grep <出力> <grep の引数…>：出力を変数で受けてから探す（pipefail の下で grep -q が先に閉じても、list・show が
-# 書き込みの失敗で落ちたように見えないように）
-out_grep() { local o=$1; shift; grep -q "$@" <<<"$o"; }
+# a_grep <agents.sh の引数…> -- <grep の引数…>：agents.sh を動かし、終了コードが0で、かつ出力に見つかれば成功。
+# 出力を変数で受けてから探す（`"$A" list | grep -q` だと、grep -q が先に閉じたときに list が SIGPIPE で落ちうる）。
+# 終了コードも見るので、list・show が出力は正しいまま1で終わる退行（#339 M1）も見つける
+a_grep() {
+  local args=() o
+  while (( $# )) && [[ "$1" != -- ]]; do args+=("$1"); shift; done
+  shift
+  o="$("$A" "${args[@]}")" || return 1
+  grep -q "$@" <<<"$o"
+}
 
 echo "== 1. 起動・最終報告・片付け =="
 probe 0.10
@@ -130,12 +137,12 @@ check "役割の定義・モデル・権限の指定で claude を起動し、�
 check "PMの周・手で使う印を外し、役割を知らせ、裏の担当を待つ上限を担当の時間にそろえる" '! grep -q "^ZERO_PM_CYCLE=" "$a" && ! grep -q "^ZERO_AGENTS_MANUAL=" "$a" && grep -qx "ZERO_AGENT_ROLE=developer" "$a" && grep -qx "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=14400000" "$a"'
 check "origin に尋ねた main（手元の FETCH_HEAD や origin/main ではない）から作った、専用の作業コピーで動く" 'grep -qx "pwd=$R/.claude/worktrees/w-$ID1" "$a" && grep -qx "head=$origin_head" "$a"'
 check "書きかけのない作業コピーは片付ける" '[[ ! -d "$R/.claude/worktrees/w-$ID1" ]] && ! G -C "$R" worktree list | grep -q "w-$ID1"'
-OUT="$("$A" list)"
-check "list に、成功・費用・未読を出す" 'grep -q "$ID1  developer  #185  成功 .* \$2.5  未読" <<<"$OUT"'
-OUT="$("$A" show "$ID1")"
-check "show に最終報告とモデルを出す" 'grep -q "結果：完了 #1" <<<"$OUT" && grep -q "claude-opus" <<<"$OUT"'
+OUT="$("$A" list)"; RC=$?
+check "list に、成功・費用・未読を出す（終わった担当だけでも終了コード0）" '[[ $RC == 0 ]] && grep -q "$ID1  developer  #185  成功 .* \$2.5  未読" <<<"$OUT"'
+OUT="$("$A" show "$ID1")"; RC=$?
+check "show に最終報告とモデルを出す（終わった担当で終了コード0）" '[[ $RC == 0 ]] && grep -q "結果：完了 #1" <<<"$OUT" && grep -q "claude-opus" <<<"$OUT"'
 "$A" ack "$ID1"
-check "読んだ印を付けると list に出ない。--all には出る" '[[ -z "$("$A" list)" ]] && out_grep "$("$A" list --all)" "$ID1"'
+check "読んだ印を付けると list に出ない。--all には出る（どちらも終了コード0）" 'o="$("$A" list)" && [[ -z "$o" ]] && a_grep list --all -- "$ID1"'
 reset_fake
 ID1b="$(cd "$R" && "$A" start code-reviewer 263 <<'EOF'
 - PR #263 をレビューしてください
@@ -157,7 +164,7 @@ reset_fake; echo 6 >"$F/agent.sleep"
 ID3="$(start developer 187)"
 OUT="$(start developer 187 2>&1)"; RC=$?
 check "同じ役割・同じ番号の担当が動いていれば起動しない" '[[ $RC == 6 ]] && grep -q "$ID3" <<<"$OUT"'
-check "list に実行中を出す" 'out_grep "$("$A" list)" "$ID3  developer  #187  実行中"'
+check "list に実行中を出す" 'a_grep list -- "$ID3  developer  #187  実行中"'
 OUT="$(ZERO_AGENTS_MAX=1 start developer 188 2>&1)"; RC=$?
 check "動いている担当が上限の数なら起動しない" '[[ $RC == 5 ]]'
 OUT="$(ZERO_AGENTS_MANUAL= start developer 188 2>&1)"; RC=$?
@@ -199,7 +206,7 @@ echo "== 5. 中断の扱い =="
 mkdir -p "$st/20260101T000000Z-developer-192"
 printf 'role=developer\nticket=192\nstarted=1\n' >"$st/20260101T000000Z-developer-192/meta"
 echo 999999 >"$st/20260101T000000Z-developer-192/pid"
-check "終わりの記録がなく、プロセスもない担当は中断と出す" 'out_grep "$("$A" list)" "developer-192  developer  #192  中断"'
+check "終わりの記録がなく、プロセスもない担当は中断と出す" 'a_grep list -- "developer-192  developer  #192  中断"'
 
 echo "== 6. フック =="
 hk="$R/.claude/hooks"
@@ -255,8 +262,8 @@ check "担当の標準入力に、PMの指示の後に連絡の受け取り方�
 OUT="$(printf '範囲を変えます。\033[31m全件の試験は流さない\n' | "$A" tell "$ID7" 2>&1)"; RC=$?
 inb=("$st/$ID7"/inbox/*-tell.txt)
 check "tell で受け箱に置く。見出しに合言葉を付け、制御文字を取り除く" '[[ $RC == 0 && -f "${inb[0]}" ]] && head -n 1 "${inb[0]}" | grep -q "^【PMからの連絡 ${nonce7}】（連絡。" && grep -qx "範囲を変えます。\[31m全件の試験は流さない" "${inb[0]}"'
-check "list に未受領の連絡の数を出す" 'out_grep "$("$A" list)" "$ID7  developer  #193  実行中（連絡 未受領1件）"'
-check "show に、送った連絡と未受領を出す" 'out_grep "$("$A" show "$ID7")" "tell  未受領  範囲を変えます。"'
+check "list に未受領の連絡の数を出す" 'a_grep list -- "$ID7  developer  #193  実行中（連絡 未受領1件）"'
+check "show に、送った連絡と未受領を出す" 'a_grep show "$ID7" -- "tell  未受領  範囲を変えます。"'
 # PMのセッション・オーナーの端末・監視役（ZERO_AGENT_ID がない）と、担当の中のサブエージェント（入力に agent_id）には渡さない
 o1="$(echo '{}' | ZERO_AGENT_ID= "$hk/agent-inbox.sh" PostToolUse)"
 o2="$(echo '{"agent_id":"sub-1","agent_type":"developer"}' | ZERO_AGENT_ID="$ID7" "$hk/agent-inbox.sh" PostToolUse)"
@@ -272,7 +279,7 @@ check "同時に呼ばれても、連絡は1回だけ渡す" '[[ $(grep -l "範�
 check "渡すときは PostToolUse の additionalContext で、中身のとおりに渡す" '[[ $(jq -rs "map(select(.hookSpecificOutput.hookEventName == \"PostToolUse\")) | .[0].hookSpecificOutput.additionalContext" "$F"/par-*.out | grep -c "全件の試験は流さない") == 1 ]]'
 o4="$(echo '{}' | ZERO_AGENT_ID="$ID7" "$hk/agent-inbox.sh" PostToolUse)"
 check "渡した連絡は2回目には渡さない" '[[ -z "$o4" ]]'
-check "送った時刻と受け取った時刻を記録し、show に出す" 'grep -q " queued .*-tell.txt tell$" "$st/$ID7/messages.log" && grep -q " delivered .*-tell.txt PostToolUse$" "$st/$ID7/messages.log" && out_grep "$("$A" show "$ID7")" "tell  受け取り .*（PostToolUse）  範囲を変えます。"'
+check "送った時刻と受け取った時刻を記録し、show に出す" 'grep -q " queued .*-tell.txt tell$" "$st/$ID7/messages.log" && grep -q " delivered .*-tell.txt PostToolUse$" "$st/$ID7/messages.log" && a_grep show "$ID7" -- "tell  受け取り .*（PostToolUse）  範囲を変えます。"'
 printf '2件目\n' | "$A" tell "$ID7" >/dev/null; printf '3件目\n' | "$A" tell "$ID7" >/dev/null
 OUT="$(echo '{"stop_hook_active":false}' | ZERO_AGENT_ID="$ID7" "$hk/agent-inbox.sh" Stop)"
 check "終えようとしたとき（Stop）は decision: block で、残っていた連絡を送った順にまとめて渡す" '[[ $(jq -r .decision <<<"$OUT") == block ]] && jq -r .reason <<<"$OUT" | tr "\n" " " | grep -q "2件目.*3件目"'
@@ -297,7 +304,7 @@ check "猶予の誤り（0・1時間を超える・読めない形）と、印�
 OUT="$(ZERO_WRAPUP_POLL_SEC=1 "$A" wrapup "$ID7" 3s 2>&1)"; RC=$?
 inb=("$st/$ID7"/inbox/*-wrapup.txt)
 check "wrapup で定型の「区切って終える」を、合言葉つきで受け箱に置く" '[[ $RC == 0 && -f "${inb[0]}" ]] && head -n 1 "${inb[0]}" | grep -q "^【PMからの連絡 ${nonce7}：区切って終える】" && grep -q "最終報告の初めに「結果：区切った（PMの指示）」" "${inb[0]}"'
-check "list に区切り待ちを出す" 'out_grep "$("$A" list)" "$ID7  developer  #193  実行中（区切り待ち [0-9:]* まで、連絡 未受領1件）"'
+check "list に区切り待ちを出す" 'a_grep list -- "$ID7  developer  #193  実行中（区切り待ち [0-9:]* まで、連絡 未受領1件）"'
 OUT="$("$A" wrapup "$ID7" 2>&1)"; RC=$?
 check "区切りを頼み済みなら送り直さない" '[[ $RC == 0 ]] && grep -q "頼み済み" <<<"$OUT" && [[ $(ls "$st/$ID7"/inbox/ | wc -l) == 1 ]]'
 wait_done "$ID7"; OUT="$("$A" list; "$A" show "$ID7")"
@@ -308,7 +315,7 @@ reset_fake; echo 100 >"$F/agent.hookloop"; touch "$F/agent.obey"
 ID8="$(start developer 194)"
 n8="$(agent_n "$ID8")"
 OUT="$("$A" wrapup "$ID8" 30s 2>&1)"; RC=$?
-check "動いている担当は次の道具の呼び出しで区切りを受け取り、猶予の中で終えれば「区切った」と出す" '[[ $RC == 0 ]] && wait_done "$ID8" && grep -q "区切って終える" "$F/hook-$n8.jsonl" && out_grep "$("$A" list)" "$ID8  developer  #194  区切った"'
+check "動いている担当は次の道具の呼び出しで区切りを受け取り、猶予の中で終えれば「区切った」と出す" '[[ $RC == 0 ]] && wait_done "$ID8" && grep -q "区切って終える" "$F/hook-$n8.jsonl" && a_grep list -- "$ID8  developer  #194  区切った"'
 check "区切った担当は止めない（stopped の印がない）" '[[ ! -e "$st/$ID8/stopped" ]]'
 OUT="$("$A" show "$ID8")"
 check "show に終了コードを出す" 'grep -qx "終了コード：0" <<<"$OUT"'
@@ -404,7 +411,7 @@ OUT="$("$A" show "$ID11h")"
 check "result の行がない（途中で止められた）ときは out.json が空で、今までどおり失敗と最終報告なしを出す" '[[ ! -s "$st/$ID11h/out.json" ]] && grep -q "#315  失敗" <<<"$OUT" && grep -q "（最終報告がありません）" <<<"$OUT"'
 reset_fake; touch "$F/agent.noresult"; echo 124 >"$F/agent.rc"
 ID11i="$(start developer 316)"; wait_done "$ID11i"
-check "result の行がなく終了コード124なら時間切れ" 'out_grep "$("$A" list)" "$ID11i  developer  #316  時間切れ"'
+check "result の行がなく終了コード124なら時間切れ" 'a_grep list -- "$ID11i  developer  #316  時間切れ"'
 reset_fake
 "$A" ack "$ID11" "$ID11b" "$ID11c" "$ID11d" "$ID11e" "$ID11f" "$ID11g" "$ID11h" "$ID11i"
 
@@ -424,7 +431,7 @@ check "上限の区切りの連絡は合言葉つきで、最終報告に「区�
 reset_fake; echo 100 >"$F/agent.hookloop"; touch "$F/agent.obey"
 ID12b="$(fstart developer 321 --timebox 1s)"
 wait_done "$ID12b"
-check "上限の区切りを受け取って終えた担当は「区切った（上限）」と出す（2回目の止まりに数える）" 'out_grep "$("$A" list)" "$ID12b  developer  #321  区切った（上限）" && [[ ! -e "$st/$ID12b/stopped" ]]'
+check "上限の区切りを受け取って終えた担当は「区切った（上限）」と出す（2回目の止まりに数える）" 'a_grep list -- "$ID12b  developer  #321  区切った（上限）" && [[ ! -e "$st/$ID12b/stopped" ]]'
 reset_fake; echo 30 >"$F/agent.sleep"
 ID12c="$(fstart developer 322 --timebox 1s)"
 OUT="$(ZERO_WRAPUP_POLL_SEC=1 "$A" wrapup "$ID12c" 1h 2>&1)"
@@ -544,7 +551,7 @@ check "伏せ字は形で効く（ghs_・github_pat_・sk-ant-、名前に TOKEN
 echo "== 14. 続けさせる（keep。#311） =="
 OUT="$("$A" keep "$A13" "全件の試験を実行中、持ち時間の6割" 2>&1)"; RC=$?
 check "keep は messages.log に1行を足すだけで、担当には何も送らない" '[[ $RC == 0 ]] && grep -q "^[0-9]* keep 全件の試験を実行中、持ち時間の6割$" "$st/$A13/messages.log" && [[ -z "$(ls "$st/$A13/inbox" 2>/dev/null)" ]]'
-check "show に続けさせる記録を出す" 'out_grep "$("$A" show "$A13")" "^続けさせる .*  全件の試験を実行中"'
+check "show に続けさせる記録を出す" 'a_grep show "$A13" -- "^続けさせる .*  全件の試験を実行中"'
 OUT="$("$A" keep "$A13" 2>&1)"; r1=$?
 OUT="$(ZERO_AGENTS_MANUAL= "$A" keep "$A13" x 2>&1)"; r2=$?
 OUT="$("$A" keep "$ID1" x 2>&1)"; r3=$?

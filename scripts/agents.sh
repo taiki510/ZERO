@@ -200,8 +200,10 @@ cmd_list() {
     fi
     summary_line "$id"
     # 動いている担当は、最後の動き・最後のプッシュ・成果・使用量と、直近の道具を続けて出す（#311）
-    [[ "$st" == "実行中" ]] && agent_detail_lines "$id" 3
+    # if 文にする（`[[ … ]] && …` をループの最後に置くと、最後の担当が実行中でないときに list が終了コード1になる。#339 M1）
+    if [[ "$st" == "実行中" ]]; then agent_detail_lines "$id" 3; fi
   done < <(all_ids)
+  return 0
 }
 
 check_id() {
@@ -214,7 +216,7 @@ cmd_show() {
   d="$agents_dir/$id"
   st="$(agent_state "$id")"
   summary_line "$id"
-  [[ "$st" == "実行中" ]] && agent_detail_lines "$id" 10
+  if [[ "$st" == "実行中" ]]; then agent_detail_lines "$id" 10; fi
   echo "持ち時間：$(( $(num "$(meta_get "$id" timebox_sec)") / 60 ))分  成果の種類：$(meta_get "$id" deliver)  時間の上限：$(( $(num "$(meta_get "$id" limit_sec)") / 60 ))分"
   echo "作業コピー：$(meta_get "$id" worktree)$( [[ -d "$(meta_get "$id" worktree)" ]] || echo "（片付け済み）")"
   echo "モデル：$(jq -r '(.modelUsage // {}) | keys | join("、")' "$d/out.json" 2>/dev/null)"

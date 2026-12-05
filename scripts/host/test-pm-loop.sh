@@ -1291,11 +1291,14 @@ sv_agent 20261205T010000Z-developer-512 -1200 3600 pr -700
 printf 'requested=1\ndeadline=%s\n' "$(( $(date +%s) - 10 ))" >"$st/agents/20261205T010000Z-developer-512/wrapup"
 sv_agent 20261205T010000Z-developer-513 -1200 3600 pr -700
 printf 'requested=1\ndeadline=x\n' >"$st/agents/20261205T010000Z-developer-513/wrapup"
+# 期限が遠すぎる区切りの記録（担当が自分で置いたもの。今から1時間より先で、起動＋上限＋猶予より先）は頼み済みとしない（#339 R1）
+sv_agent 20261205T010000Z-developer-515 -1200 3600 pr -700
+printf 'requested=1\ndeadline=%s\n' "$(( $(date +%s) + 9999 ))" >"$st/agents/20261205T010000Z-developer-515/wrapup"
 # stream.jsonl のない担当（この変更の前に起動した担当）：持ち時間の超過・無言・成果の後の出来事を作らない
 sv_agent 20261205T010000Z-developer-514 -1200 60 pr -700; rm -f "$st/agents/20261205T010000Z-developer-514/stream.jsonl"
 EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=3" run_loop 1
 check "区切りを頼み済み（期限の前）の担当では起こさない" '! grep -q "developer-511" "$st/pm-wake.log"'
-check "区切りの期限を過ぎても動いている担当、期限の読めない区切りの記録を置いた担当では、出来事が出る" 'grep -qP "\t無言\t20261205T010000Z-developer-512\t" "$st/pm-wake.log" && grep -qP "\t無言\t20261205T010000Z-developer-513\t" "$st/pm-wake.log"'
+check "区切りの期限を過ぎても動いている担当、期限の読めない・遠すぎる区切りの記録を置いた担当では、出来事が出る" 'grep -qP "\t無言\t20261205T010000Z-developer-512\t" "$st/pm-wake.log" && grep -qP "\t無言\t20261205T010000Z-developer-513\t" "$st/pm-wake.log" && grep -qP "\t無言\t20261205T010000Z-developer-515\t" "$st/pm-wake.log"'
 check "stream.jsonl のない担当では、持ち時間の超過・無言・成果の後の出来事を作らない" '! grep -q "developer-514" "$st/pm-wake.log"'
 # 終わった担当の行は1回だけ書き、PMが ack するまで周ごとに足さない
 for p in "${spids[@]}"; do kill "$p" 2>/dev/null; done; spids=(); rm -rf "$st/agents"/*
