@@ -1,7 +1,7 @@
 # 予約の記録：状態の持ち方と受付との結び付け（構造・データ・API）
 
 - チケット：#306（この設計メモ。実装もこのチケットか、12節の分け方で PM が切るチケット）
-- 版：v0.2（2026-12-06）
+- 版：v0.3（2026-12-06）
 - 関連する要求：REQ-101（予約の登録と一覧。とくに4・7・8）、REQ-103 の1（予約から受付を作る）、REQ-107（栄養指導の予約。権限の決まりだけ）
 - 関連する危険事象：HZ-201・HZ-204（この設計で対策を作る）、HZ-202・HZ-203（M5 の側。この設計は入力の形だけ）、HZ-108（受付の取り違え）、HZ-205（予約の患者の誤りが予約からの受付で伝わる。v0.2 で足した）
 - 関連するADR：ADR-0002（モジュールの境界）、ADR-0003（業務データモデルが正本）、ADR-0012（監査・冪等キー）、ADR-0013（表の性格と権限）、ADR-0015（医療機関の分離）、ADR-0023（状態の連動とロックの順）、ADR-0027（診療支援層は FHIR の口からだけ読む）、ADR-0028（書き出しの範囲の表に列を足すとき）、ADR-0029（氏名の持ち方）。この設計で **ADR-0031**（予約の状態の持ち方、受付との結び付け、「受診あり」の正本）を足す
@@ -171,7 +171,7 @@ ADR-0002・0016 のとおり、中は `internal` にし、次だけを公開す�
 | `tenant_id` | `uuid` | 非NULL |
 | `appointment_id` | `uuid` | 非NULL、`FOREIGN KEY (tenant_id, appointment_id) REFERENCES reception.appointment (tenant_id, id)` |
 | `sequence` | `integer` | 非NULL、`CHECK (sequence >= 1)`、`UNIQUE (tenant_id, appointment_id, sequence)` |
-| `previous_sequence` | `integer` | `CHECK ((sequence = 1 AND previous_sequence IS NULL) OR previous_sequence = sequence - 1)` |
+| `previous_sequence` | `integer` | `CHECK ((sequence = 1 AND previous_sequence IS NULL) OR (sequence > 1 AND previous_sequence IS NOT NULL AND previous_sequence = sequence - 1))`（2つ目の項の `IS NOT NULL` を省かない。表の下の注） |
 | `from_status` | `text` | `CHECK ((previous_sequence IS NULL) = (from_status IS NULL))` |
 | `to_status` | `text` | 非NULL、`CHECK (to_status IN ('booked','arrived','fulfilled','noshow','cancelled'))` |
 | `cause` | `text` | 非NULL。`(cause, from_status, to_status)` の組を 6.1 の表の8つに限る CHECK。書き方は表の下の注のとおり（`from_status` が NULL の1件目を別の項にする） |
@@ -181,8 +181,18 @@ ADR-0002・0016 のとおり、中は `internal` にし、次だけを公開す�
 | `department_id` | `uuid` | 非NULL、`FOREIGN KEY (tenant_id, department_id) REFERENCES reception.department (tenant_id, id)` |
 | `attending_physician` | `uuid` | NULL 可（`StaffId`。入れるときは `IsActivePhysicianAsync` で確かめる） |
 | `kind` | `text` | 非NULL、`CHECK (kind IN ('consultation','test_only','nutrition_guidance'))` |
-| `memo` | `text` | NULL か 1〜500文字 |
+| `memo` | `text` | `CHECK (memo IS NULL OR char_length(memo) BETWEEN 1 AND 500)` |
 | `encounter_id` | `uuid` | `FOREIGN KEY (tenant_id, encounter_id, appointment_id) REFERENCES reception.encounter (tenant_id, id, appointment_id)`。`CHECK ((to_status IN ('arrived','fulfilled')) = (encounter_id IS NOT NULL))` |
+| `cancel_reason_kind` | `text` | `CHECK (cancel_reason_kind IN ('patient_request','clinic','entered_in_error','other'))`。`CHECK ((cause = 'cancelled') = (cancel_reason_kind IS NOT NULL))` |
+| `reason` | `text` | `CHECK (reason IS NULL OR char_length(reason) BETWEEN 1 AND 200)`。`CHECK (reason IS NULL OR cause IN ('cancelled','noshow_reverted','changed'))`。`CHECK (cancel_reason_kind IS DISTINCT FROM 'other' OR reason IS NOT NULL)`（種類 `other` なら非NULL） |
+| `changed_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `changed_by` | `uuid` | 非NULL（`StaffId`） |
+
+`previous_sequence` の CHECK の書き方（v0.3。PR #341 のコードのレビュー（2回目）の必須1）：v0.2 までの `(sequence = 1 AND previous_sequence IS NULL) OR previous_sequence = sequence - 1` は、`sequence >= 2` で `previous_sequence` が NULL の行で「偽 OR NULL」が NULL になり、CHECK は NULL を通す。そうすると `from_status` も NULL にでき（`from_status` の CHECK を満たす）、`cause` の CHECK の1つ目の項（`created`・`booked`）を満たし、つながりの外部キーも `MATCH SIMPLE` で照らされない。来院せずの予約に `sequence = 3`・`previous_sequence = NULL`・`created`・`booked` を足すと、理由つきの戻し（`noshow_reverted`）を通らずに予約済みに戻る（HZ-201 の対策が、アプリの前の番号の入れ忘れで破れる）。2つ目の項に `sequence > 1 AND previous_sequence IS NOT NULL` を入れると、どの項も NULL にならない（`sequence` は非NULL）。この形で、「2件目以降の行は必ず `previous_sequence` と `from_status` を持ち、つながりの外部キーで照らされる」と「1件目の行だけが `from_status` を NULL にでき、`cause` の CHECK の1つ目の項に当たる」が成り立つ。
+
+ほかの CHECK も、NULL になれる列を NULL にした行で結果が NULL にならないか（なっても意図どおりか）を見直した（v0.3）：`from_status`・`encounter_id`・`cancel_reason_kind` の「両方の有無を揃える」CHECK は `IS NULL`・`IS NOT NULL` と非NULLの列の比べだけで NULL にならない。`cancel_reason_kind IN (…)`、`memo`・`reason` の長さは、NULL のとき素通りするのが意図（入れないことを許す）で、入れないことを許さない場面は別の CHECK（`cause = 'cancelled'` との対応、`IS DISTINCT FROM 'other'`）で止める。`reason` の「種類 `other` なら非NULL」は `cancel_reason_kind <> 'other' OR …` と書くと種類が NULL の行で NULL になる（取消でない行なので通ってよいが、意図が読み取りにくい）ので、`IS DISTINCT FROM` で書く。
+
+確かめ（v0.3）：5.2 の `appointment_event` の CHECK（`tenant_id`・時刻・診療科などを除き、上の CHECK とつながりの外部キーをそのまま写したもの）を開発DB（PostgreSQL 17.12）の一時表に当て、次を確かめた。拒まれた：レビューの例（`created`・`marked_noshow` の後の `sequence = 3`・`previous_sequence = NULL`・`created`・`booked`）、`(sequence, previous_sequence)` が `(1, 0)`・`(3, 1)` の行、2件目以降で `from_status` が NULL の行、1件目で `from_status` が入った行、`arrived` で受付が NULL の行、取消で理由の種類が NULL の行、取消でない行の理由の種類、種類 `other` で理由が NULL の行、`created` に理由がある行、空のメモ。通った：`created` → `marked_noshow` → `noshow_reverted`、`created` → `cancelled`（種類 `other` と理由つき、種類 `clinic` で理由なし）。
 
 `cause` の CHECK の書き方（v0.2。PR #341 のコードのレビューの必須1）：行の比べ `(cause, from_status, to_status) IN ((…), …)` に `from_status` が NULL の組（`('created', NULL, 'booked')`）を入れて書かない。`from_status` が NULL の行では比べの結果が NULL になり、CHECK は NULL を通すので、1件目の出来事が `cause` と `to_status` に関係なく素通りする（PostgreSQL 17 の一時表で、`sequence = 1`・`from_status = NULL`・`cause = 'cancelled'`・`to_status = 'cancelled'` が通ることをレビューが確かめた）。1件目を別の項に分けて、次の形で書く：
 
@@ -200,11 +210,8 @@ CHECK (
 )
 ```
 
-2つ目の項の `IN` の中には NULL を含む組がないので、2つ目の項が NULL になるのは `from_status` が NULL のときだけで、そのときは `from_status IS NOT NULL` が偽なので項全体が偽になる。`cause`・`to_status` は非NULL。この形を開発DB（PostgreSQL 17.12）の一時表に当て、1件目の `('cancelled', NULL, 'cancelled')`・`('marked_noshow', NULL, 'noshow')`・`('created', NULL, 'arrived')` が拒まれ、2件目の `('created', 'booked', 'booked')`・`('marked_noshow', 'booked', 'cancelled')` も拒まれ、`created` → `marked_noshow` → `noshow_reverted` の並びが通ることを確かめた（v0.2）。`sequence = 1` と `from_status IS NULL` の対応は、`previous_sequence` と `from_status` の2つの CHECK から従う。M3 で組を足すとき（6.1 の最後の `encounter_reverted`）も、2つ目の項の `IN` に足す。
-| `cancel_reason_kind` | `text` | `CHECK (cancel_reason_kind IN ('patient_request','clinic','entered_in_error','other'))`。`CHECK ((cause = 'cancelled') = (cancel_reason_kind IS NOT NULL))` |
-| `reason` | `text` | NULL か 1〜200文字。`cause IN ('cancelled','noshow_reverted','changed')` のときだけ入れてよい（CHECK）。`cancel_reason_kind = 'other'` なら非NULL（CHECK） |
-| `changed_at` | `timestamptz` | 非NULL、既定 `now()` |
-| `changed_by` | `uuid` | 非NULL（`StaffId`） |
+2つ目の項の `IN` の中には NULL を含む組がないので、2つ目の項が NULL になるのは `from_status` が NULL のときだけで、そのときは `from_status IS NOT NULL` が偽なので項全体が偽になる。`cause`・`to_status` は非NULL。この形を開発DB（PostgreSQL 17.12）の一時表に当て、1件目の `('cancelled', NULL, 'cancelled')`・`('marked_noshow', NULL, 'noshow')`・`('created', NULL, 'arrived')` が拒まれ、2件目の `('created', 'booked', 'booked')`・`('marked_noshow', 'booked', 'cancelled')` も拒まれ、`created` → `marked_noshow` → `noshow_reverted` の並びが通ることを確かめた（v0.2）。`sequence = 1` と `from_status IS NULL` の対応は、`previous_sequence` の CHECK（v0.3 の形）と `from_status` の CHECK の2つから従う（前の注）。M3 で組を足すとき（6.1 の最後の `encounter_reverted`）も、2つ目の項の `IN` に足す。
+
 
 - `FOREIGN KEY (tenant_id, appointment_id, previous_sequence, from_status) REFERENCES reception.appointment_event (tenant_id, appointment_id, sequence, to_status)`：前の出来事の「次の状態」が、この出来事の「前の状態」と一致する。1件目は `previous_sequence` が NULL なので照らされない（`MATCH SIMPLE`）。参照先に `UNIQUE (tenant_id, appointment_id, sequence, to_status)` を置く。
 - `UNIQUE (tenant_id, appointment_id, sequence, to_status, service_date)`（いまの状態の行からの外部キーの参照先）。
@@ -352,7 +359,7 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 | `GET /api/appointments?date=&physician=` | `.view` | その日（既定は今日）の予約の一覧。担当医で絞れる。行ごとに：予約ID、患者ID・患者番号・氏名・カナ・生年月日・年齢・性別・同じ読みの患者の有無・同一人物の疑いの印の有無（`GetBannersAsync`）、開始時刻・長さ、診療科（ID・名前）、担当医（`StaffId`・表示名、なければ NULL）、種類、状態、`overdue`（予約の日が今日より前で `booked`）、結び付いた受付ID（`arrived`・`fulfilled` のとき）、取消の理由の種類（`cancelled` のとき）、メモの有無（中身は返さない）、`lastSequence`。応答に `serverToday`。取り消し・来院せずの行も返す（一覧で見分ける。REQ-101 の4・7） |
 | `GET /api/patients/{patientId}/appointments?from=&to=` | `.view` | その患者の予約（既定は今日から先と、過去90日）。項目は一覧と同じで、患者の識別情報は返さない（画面は開いている患者の帯で見る） |
 | `GET /api/appointments/{appointmentId}?patientId=` | `.view` | 1件の予約と、出来事の一覧（番号・種類・前と次の状態・その時点の中身・理由・職員の表示名・時刻）。メモ・理由の文を返すので、`patientId` が予約の患者と違えば 409 `appointment-patient-mismatch`（開いている患者と違う予約の中身を返さない） |
-| `POST /api/appointments` | 上の権限 | 本文：`requestId`、`patientId`、`serviceDate`、`startTime`（`HH:mm`）、`durationMinutes`、`departmentId`、`attendingPhysician?`、`kind`、`memo?`、`sameDayAcknowledged`、`identityLinkAcknowledged`。201 で `appointmentId`・状態・`lastSequence`。409：`same-day-appointment-exists`（同じ患者・同じ日の取り消し・来院せずでない予約の ID・時刻・種類を返す。`sameDayAcknowledged = true` で送り直す）、`identity-link-acknowledgement-required`（受付と同じ）、`request-id-reused`。422：`appointment-in-past`（予約の日時が今より前）、`physician-not-active`、`department-not-active` |
+| `POST /api/appointments` | 上の権限 | 本文：`requestId`、`patientId`、`serviceDate`、`startTime`（`HH:mm`）、`durationMinutes`、`departmentId`、`attendingPhysician?`、`kind`、`memo?`、`sameDayAcknowledged`、`identityLinkAcknowledged`。201 で `appointmentId`・状態・`lastSequence` と、予約した患者の識別情報（患者ID・患者番号・氏名・カナ・生年月日・年齢・性別・同じ読みの患者の有無・同一人物の疑いの印の有無。一覧の行と同じ項目で、`GetBannerAsync` から作る。v0.3。PR #341 の臨床安全のレビューの推奨1。HZ-205：電話で予約を作った直後に、選んだ患者と同じ読みの別の患者がいることを見せる。見せ方は13節）。409：`same-day-appointment-exists`（同じ患者・同じ日の取り消し・来院せずでない予約の ID・時刻・種類を返す。`sameDayAcknowledged = true` で送り直す）、`identity-link-acknowledgement-required`（受付と同じ）、`request-id-reused`。422：`appointment-in-past`（予約の日時が今より前）、`physician-not-active`、`department-not-active` |
 | `POST /api/appointments/{appointmentId}/change` | 上の権限 | 本文：`patientId`、`expectedSequence`、変える項目（作成と同じ項目のうち、送ったもの）、`reason?`。`booked` のときだけ。予約の日が今日より前（`overdue`）の予約は、どの項目も変えられず 409 `appointment-overdue`（来院せずにしてから新しい予約を作る。来なかった事実を変更で上書きしないため。HZ-201。6.1 の来院せずの取り直しと揃える）。`serviceDate`・`startTime` のどちらかを送ったときだけ、変えた後の日時が今より前なら 422 `appointment-in-past`（送らなければ判定しないので、今日の予約の時刻を過ぎてもメモ・担当医は直せる）。日付を変えたときも同じ日の確かめ（409 `same-day-appointment-exists`）をする（v0.2。PR #341 のコードのレビューの推奨4、臨床安全のレビューの推奨3） |
 | `POST /api/appointments/{appointmentId}/no-show` | 上の権限 | 本文：`patientId`、`expectedSequence`。`booked` で予約の日が今日以前のときだけ（今日より後なら 422 `appointment-not-yet-due`） |
 | `POST /api/appointments/{appointmentId}/revert-no-show` | 上の権限 | 本文：`patientId`、`expectedSequence`、`reason?`。`noshow` のときだけ |
@@ -481,7 +488,8 @@ T-1（予約の表と API）：
 
 - 5つの状態のそれぞれに、6.1 の操作で到達できる。来院せずと取り消しが別の状態として一覧に出る（REQ-101 の7、HZ-201）
 - 6.1 の表にない組の出来事を、所有者でない実行用の利用者で直接 INSERT すると DB が拒む（CHECK・外部キー。番号の飛び、前の「次」と違う「前」も）
-- 1件目の出来事（`sequence = 1`、`from_status` が NULL）で、`cause` が `created` 以外（`cancelled`・`marked_noshow` など）、または `to_status` が `booked` 以外（`cancelled`・`noshow`・`arrived`）の行を直接 INSERT すると、CHECK が拒む（5.2 の注。`IN` に NULL を入れた書き方では素通りする所）。2件目以降で `cause = 'created'` の行も拒む
+- 1件目の出来事（`sequence = 1`、`from_status` が NULL）で、`cause` が `created` 以外（`cancelled`・`marked_noshow` など）、または `to_status` が `booked` 以外（`cancelled`・`noshow`・`arrived`）の行を直接 INSERT すると、CHECK が拒む（5.2 の注。`IN` に NULL を入れた書き方では素通りする所）。2件目以降で `cause = 'created'` の行も拒む。`sequence >= 2` で `previous_sequence` が NULL の行（`from_status` も NULL、`cause = 'created'`、`to_status = 'booked'`）を直接 INSERT すると拒む（5.2 の `previous_sequence` の注。来院せずの後にこの行で予約済みに戻せないこと）
+- 予約の作成の応答に、予約した患者の同じ読みの患者の有無と同一人物の疑いの印の有無が入る（同じ読みの2人の患者で、片方を予約する。7.1、HZ-205）
 - 予約日を過ぎた予約の変更は 409 `appointment-overdue`。日時を送らない変更は、今日の予約の時刻を過ぎていても通り、日時を送って今より前になる変更は 422
 - 二度押し：同じ職員の同じ操作を同じ `expectedSequence` で2回送ると2回目は 200 で出来事は1つ。`expectedSequence` が古い（2つ以上前）なら、同じ職員の同じ操作が最後でも 409
 - 変更・来院せず・戻し・取消のたびに、出来事の行に前の状態・その時点の中身・職員・時刻が残り、1件の予約の API で読める（REQ-101 の4）
@@ -565,3 +573,4 @@ T-2（受付との結び付け）：
 
 - 2026-12-06：v0.1（#306）。
 - 2026-12-06：v0.2。PR #341 のレビューを受けて直した。コードの必須1：`cause` の CHECK で1件目（`from_status` が NULL）が素通りしない書き方を 5.2 に明記し、開発DBの一時表で確かめ、11.1 の T-1 に1件目の試験を足した。臨床安全の必須1：予約の患者の誤りが予約から受付で受付・診療録・会計に伝わる経路を 6.4・10.1・10.2・10.3・13節に書き、hazards.md に HZ-205 を足した。推奨のうち、受付の取消の送り直し（6.4）、二度押しと `expectedSequence` の判定の順（6.1）、管理栄養士の口ごとの扱い（7.1）、変更の `appointment-overdue`・`appointment-in-past`（7.1）、患者ごとの予約の監査（8.2）を決めた。予約の想定外の状態で確定・取消を失敗させるか、受付だけで帰った来院の数え方は14節の8・9に残した。
+- 2026-12-06：v0.3。PR #341 のレビュー（2回目）を受けて直した。コードの必須1：`previous_sequence` の CHECK で2件目以降の行が `previous_sequence = NULL` で素通りしない形に直し（5.2）、ほかの CHECK を NULL の行で見直して `memo`・`reason` の CHECK を式で書き、開発DBの一時表で確かめ、11.1 の T-1 に試験を足した。臨床安全の推奨1：予約の作成の応答に患者の識別情報（同じ読みの患者の有無・同一人物の疑いの印の有無を含む）を足した（7.1。HZ-205・10.1・10.3 の書き方と揃う）。推奨2：5.2 の `appointment_event` の表の途中にあった `cause` の注を表の後ろに動かした。
