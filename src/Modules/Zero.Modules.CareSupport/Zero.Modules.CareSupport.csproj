@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Zero.Modules.CareSupport</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="EFCore.NamingConventions" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!--
+    依存の向き（docs/specs/care-followup.md 4.1節、ADR-0027）：宿主 → Kernel, Audit, Tenancy, Access（基盤の公開の口）と、Core・Fhir。
+    本体の診療のモジュール（Patients・Reception・Records・BillingLink）は参照しない。本体の診療の情報は FHIR R4 の読みの口（連携元）からだけ読む。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Audit\Zero.Modules.Audit.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Tenancy\Zero.Modules.Tenancy.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Access\Zero.Modules.Access.csproj" />
+    <ProjectReference Include="..\..\CareSupport\Zero.CareSupport.Core\Zero.CareSupport.Core.csproj" />
+    <ProjectReference Include="..\..\CareSupport\Zero.CareSupport.Fhir\Zero.CareSupport.Fhir.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Zero.Api" />
+    <InternalsVisibleTo Include="Zero.Api.Tests" />
+  </ItemGroup>
+
+</Project>

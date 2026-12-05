@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 準備は API の通し（CASE-02 の作業を作る）で行い、不正な書き込みは管理用の接続（行単位のセキュリティは越えるが、
 /// 制約・トリガーは越えられない）または実行用の役割 zero_app で試す。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "273")]
 public sealed class CareDatabaseTests : CareTestBase
 {

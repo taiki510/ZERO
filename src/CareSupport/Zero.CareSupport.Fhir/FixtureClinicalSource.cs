@@ -1,0 +1,155 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Hl7.Fhir.Model;
+using Hl7.Fhir.Serialization;
+using Zero.CareSupport.Core;
+
+namespace Zero.CareSupport.Fhir;
+
+/// <summary>
+/// 架空の連携元の置き場所（docs/specs/care-followup.md 4.3節）。医療機関ごとに1つ。アプリの中（メモリ）にだけ持ち、再起動で消える。
+/// 構成の種類 fixture は Development・Testing の環境でだけ選べる（宿主のモジュールが起動時に確かめる）。
+/// </summary>
+public sealed class FixtureClinicalSourceStore
+{
+    private readonly ConcurrentDictionary<string, FixtureClinicalSource> _sources = new(StringComparer.Ordinal);
+
+    /// <summary>医療機関（の構成の名前）ごとの架空の連携元。</summary>
+    public FixtureClinicalSource For(string sourceName) => _sources.GetOrAdd(sourceName, _ => new FixtureClinicalSource());
+}
+
+/// <summary>
+/// 架空の連携元（4.3節）。FHIR の Bundle（JSON）を厳しい読み方で読み直してから手元に持ち（E2 の 2.1 の (2)・(3)）、4.2節の検索を手元でまねる。
+/// 試験と e2e から、リソースの追加・差し替え（同じ種類と論理IDのリソースは差し替える）と、連携元を読めない状態にすることができる。
+/// 読めない状態：<c>available=false</c> なら、どの読みも失敗する。<c>failAfterReads=n</c> なら、口の呼び出しが n 回成功した後の呼び出しが失敗する
+/// （数は <see cref="SetAvailability"/> のたびに 0 から数え直す。抽出の途中で読めなくなる場合を確かめるため。6.1 の4）。
+/// </summary>
+public sealed class FixtureClinicalSource : IClinicalSource
+{
+    /// <summary>受け付けるリソースの種類（4.2節の口が読むものだけ）。</summary>
+    public static readonly IReadOnlySet<string> AcceptedTypes = new HashSet<string>(StringComparer.Ordinal) { "Patient", "Appointment", "Encounter" };
+
+    private static readonly JsonSerializerOptions StrictFhir = new JsonSerializerOptions().ForFhir(ModelInfo.ModelInspector);
+
+    private readonly Lock _lock = new();
+    private readonly Dictionary<(string Type, string Id), Resource> _resources = [];
+    private bool _available = true;
+    private int? _failAfterReads;
+    private int _reads;
+
+    /// <summary>
+    /// Bundle の JSON を厳しい読み方で読み、中のリソースを足す・差し替える。読めない・知らない種類・論理IDのないリソースがあれば、何も変えずに false。
+    /// 誤りの文には入力の値を入れない。
+    /// </summary>
+    public bool TryLoad(string bundleJson, out int count, out string? error)
+    {
+        count = 0;
+        Bundle? bundle;
+        try
+        {
+            bundle = JsonSerializer.Deserialize<Bundle>(bundleJson, StrictFhir);
+        }
+        catch (Exception ex) when (ex is DeserializationFailedException or JsonException or FormatException)
+        {
+            error = "FHIR の Bundle として読めません（知らない要素・形の誤りを含む）。";
+            return false;
+        }
+
+        var resources = bundle?.Entry.Select(e => e.Resource).ToList() ?? [];
+        if (resources.Count == 0 || resources.Any(r => r is null || !AcceptedTypes.Contains(r.TypeName) || string.IsNullOrEmpty(r.Id)))
+        {
+            error = "Patient・Appointment・Encounter（論理IDつき）だけを1件以上入れてください。";
+            return false;
+        }
+
+        lock (_lock)
+        {
+            foreach (var resource in resources)
+            {
+                _resources[(resource!.TypeName, resource.Id!)] = resource;
+            }
+        }
+
+        count = resources.Count;
+        error = null;
+        return true;
+    }
+
+    /// <summary>読めるかどうかを切り替える。数え直す。</summary>
+    public void SetAvailability(bool available, int? failAfterReads)
+    {
+        lock (_lock)
+        {
+            _available = available;
+            _failAfterReads = failAfterReads;
+            _reads = 0;
+        }
+    }
+
+    public Task<SourcePatientLookup> FindPatientAsync(SourcePatientKey key, CancellationToken cancellationToken)
+    {
+        List<Patient> matches;
+        lock (_lock)
+        {
+            CountRead();
+            matches = _resources.Values.OfType<Patient>().Where(p => FhirFacts.HasIdentifier(p, key)).ToList();
+        }
+
+        if (matches.Count == 0)
+        {
+            return System.Threading.Tasks.Task.FromResult(new SourcePatientLookup(SourceState.NotFound, null));
+        }
+
+        if (matches.Count > 1)
+        {
+            return System.Threading.Tasks.Task.FromResult(new SourcePatientLookup(SourceState.Ambiguous, null));
+        }
+
+        var record = FhirFacts.ToRecord(matches[0], key);
+        var state = record.Facts.Deceased ? SourceState.Deceased : !record.Facts.Active ? SourceState.Inactive : SourceState.Readable;
+        return System.Threading.Tasks.Task.FromResult(new SourcePatientLookup(state, record));
+    }
+
+    public Task<IReadOnlyList<AppointmentFact>> ReadAppointmentsAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patient);
+        List<Appointment> appointments;
+        lock (_lock)
+        {
+            CountRead();
+            var reference = "Patient/" + patient.SourceId;
+            appointments = _resources.Values.OfType<Appointment>()
+                .Where(a => a.Participant.Any(p => string.Equals(p.Actor?.Reference, reference, StringComparison.Ordinal)))
+                .ToList();
+        }
+
+        IReadOnlyList<AppointmentFact> facts = appointments.Select(FhirFacts.ToFact).OfType<AppointmentFact>().Where(f => f.StartDate >= since).ToList();
+        return System.Threading.Tasks.Task.FromResult(facts);
+    }
+
+    public Task<IReadOnlyList<EncounterFact>> ReadEncountersAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patient);
+        List<Encounter> encounters;
+        lock (_lock)
+        {
+            CountRead();
+            var reference = "Patient/" + patient.SourceId;
+            encounters = _resources.Values.OfType<Encounter>().Where(e => string.Equals(e.Subject?.Reference, reference, StringComparison.Ordinal)).ToList();
+        }
+
+        IReadOnlyList<EncounterFact> facts = encounters.Select(FhirFacts.ToFact).OfType<EncounterFact>().Where(f => f.StartDate >= since).ToList();
+        return System.Threading.Tasks.Task.FromResult(facts);
+    }
+
+    /// <summary>口の呼び出しを1回数える。読めない状態なら失敗にする（呼び出しの数に入れない）。_lock の中で呼ぶ。</summary>
+    private void CountRead()
+    {
+        if (!_available || (_failAfterReads is { } limit && _reads >= limit))
+        {
+            throw new ClinicalSourceUnavailableException("架空の連携元を読めない状態にしています。");
+        }
+
+        _reads++;
+    }
+}

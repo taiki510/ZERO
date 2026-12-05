@@ -1,0 +1,56 @@
+using Zero.CareSupport.Core;
+
+namespace Zero.CareSupport.Fhir;
+
+/// <summary>
+/// 連携元の口（docs/specs/care-followup.md 4.2節、ADR-0027）。診療支援層が本体（または既存の電子カルテ）から読むものは、この口だけを通す。
+/// FHIR R4 の検索に対応する読み方だけを持つ：患者を鍵で引く（Patient?identifier=）、患者の予定（Appointment?patient=&amp;date=ge）、
+/// 患者の受診（Encounter?patient=&amp;date=ge）。病名・検査値・処方・観察は口に持たない（読めなければ抽出の条件に紛れ込まない。F-23）。
+/// 連携元そのものが読めない（接続できない、時間切れ、応答の形が不正）ときは <see cref="ClinicalSourceUnavailableException"/> を出す。
+/// 読みは DB のトランザクションの外で、書き込みの前に済ませる（4.2節）。
+/// </summary>
+public interface IClinicalSource
+{
+    /// <summary>患者を鍵で引く。一致が0件・2件以上なら、それぞれの状態で返す（例外にしない）。</summary>
+    Task<SourcePatientLookup> FindPatientAsync(SourcePatientKey key, CancellationToken cancellationToken);
+
+    /// <summary>患者の予定のうち、開始が <paramref name="since"/>（日本時間の日付）以後のもの。</summary>
+    Task<IReadOnlyList<AppointmentFact>> ReadAppointmentsAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken);
+
+    /// <summary>患者の受診のうち、開始が <paramref name="since"/>（日本時間の日付）以後のもの。</summary>
+    Task<IReadOnlyList<EncounterFact>> ReadEncountersAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken);
+}
+
+/// <summary>連携元の中で患者を指す値（FHIR の論理ID）。連携元の外へは出さない（保存しない。患者は業務上の識別子で指す。ADR-0027）。</summary>
+public sealed record SourcePatientHandle(string SourceId);
+
+/// <summary>連携元の患者の表示（画面と登録の前の確かめにだけ使う。保存しない。5.3節）。</summary>
+public sealed record SourcePatientDisplay(string? Name, string? Kana, DateOnly? BirthDate, string? Gender, string Number, string? Phone);
+
+/// <summary>連携元で引いた患者。</summary>
+public sealed record SourcePatientRecord(SourcePatientHandle Handle, SourcePatientDisplay Display, PatientFacts Facts);
+
+/// <summary>
+/// 患者を鍵で引いた結果。<see cref="State"/> が Readable・Inactive・Deceased のときだけ <see cref="Patient"/> がある。
+/// NotFound（0件）・Ambiguous（2件以上）・Malformed（形が不正）のときはない。
+/// </summary>
+public sealed record SourcePatientLookup(SourceState State, SourcePatientRecord? Patient);
+
+/// <summary>連携元そのものが読めない（接続できない、時間切れ、応答の形が不正）。抽出は途中まで読めた結果も使わない（6.1 の4）。</summary>
+public sealed class ClinicalSourceUnavailableException : Exception
+{
+    public ClinicalSourceUnavailableException()
+        : base("連携元を読めませんでした。")
+    {
+    }
+
+    public ClinicalSourceUnavailableException(string message)
+        : base(message)
+    {
+    }
+
+    public ClinicalSourceUnavailableException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}

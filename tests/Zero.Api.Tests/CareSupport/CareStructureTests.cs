@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 実装より先に qa が書いた受入試験。実装の PR で Status=Pending を外す。
 /// 既存の ModuleStructureTests の許す参照の一覧への追加（Zero.Modules.CareSupport と Zero.CareSupport.*）は、実装の PR で行う。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "273")]
 public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
 {
@@ -131,7 +130,6 @@ public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
 /// 先に止まるので、診療支援層の確かめの試験には使えない（PR #329 の実装前の確かめ 必須1）。
 /// 「止まったこと」だけでなく、同じ環境で fixture を置かなければ起動すること（対照）と、止まった理由が診療支援層の連携元の設定であることまで比べる。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "273")]
 public sealed class CareStartupTests : IAsyncLifetime
 {

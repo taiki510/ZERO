@@ -10,6 +10,8 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageVersion Include="EFCore.NamingConventions" Version="10.0.1" />
+    <!-- FHIR R4 の読み書き（診療支援層の連携元。#273、ADR-0027。実験 E1・E2 と同じ版） -->
+    <PackageVersion Include="Hl7.Fhir.R4" Version="6.9.0" />
     <!-- テスト -->
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
     <PackageVersion Include="xunit.v3" Version="4.0.3" />

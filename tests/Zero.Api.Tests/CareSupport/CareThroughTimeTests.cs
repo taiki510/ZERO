@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 実装より先に qa が書いた受入試験。実装の PR で Status=Pending を外す。
 /// 試験名の頭に、確かめる受入条件（AC=#273 の範囲・確かめ）・CASE-02 の ID・HZ を入れる。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "273")]
 public sealed class CareThroughTimeTests : CareTestBase
 {
@@ -532,7 +531,7 @@ public sealed class CareThroughTimeTests : CareTestBase
         // T-S7(c) に当たる：保存値を DB で範囲外に書き換えると、使わないに倒れるが、「設定していない」とは別の文で出る（7.1）
         var c = await SetUpCareAsync();
         await SetUpCase02Async(c);
-        await Db("UPDATE access.permission_setting SET value='{\"days\": 99999}'::jsonb WHERE tenant_id=@t AND key='care.extraction.since_last_visit_days'", ("t", c.Tenant.Id));
+        await Db("UPDATE care.setting SET value='{\"days\": 99999}'::jsonb WHERE tenant_id=@t AND key='care.extraction.since_last_visit_days'", ("t", c.Tenant.Id));
         // 設定の保存先が別の表の場合に備え、書き換えた行の数は問わない（保存先が違えば、この試験は実装の PR で直す）
         AdvanceDays(60);
         await ExtractOkAsync(c);

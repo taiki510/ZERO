@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 実装より先に qa が書いた受入試験。実装の PR で Status=Pending を外す。
 /// 拒まれた書き込みは、継続管理の表に何も増やさない（TablesRowCountAsync の前後比較）。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "273")]
 public sealed class CareFailureTests : CareTestBase
 {

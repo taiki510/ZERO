@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// どの場合も共通の不変条件：5xx を返さない、患者ごとに開いた作業は高々1つ、担当の列は最後の割当と一致、作業の患者の鍵は台帳と同じ。
 /// 実装より先に qa が書いた受入試験。実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "273")]
 public sealed class CareOrderIndependenceTests : CareTestBase
 {
