@@ -13,6 +13,8 @@
 #   このスクリプトが材料（.audit-facts/facts.md）に書き出して渡す
 # - 3日続けて成功していなければ、オーナーに知らせる Issue を1件だけ作る（監視役そのものが止まったことに気づくため）
 # - 監視の後に、オーナーの作業が要る Issue（audit-stop・owner-decision）を ntfy で知らせる（scripts/host/owner-notify.sh。#176）
+# - 起動のたびに（監視の間隔とは別に）、連続運転が動いた記録（心拍）が途絶えていないかを見て、途絶えていれば ntfy で
+#   知らせる（scripts/host/stall-watch.sh。#277。連続運転のプロセスが止まると、連続運転の中からは知らせられないため）
 #
 # 終了コード：0＝成功、または今回は動かす必要がない・動かせない（間隔、ロック、使用量）。1＝失敗
 #
@@ -33,6 +35,8 @@ mkdir -p "$state_dir/audit-runs"
 . "$repo/scripts/host/git-guard.sh"
 # shellcheck source=scripts/host/owner-notify.sh
 . "$repo/scripts/host/owner-notify.sh"
+# shellcheck source=scripts/host/stall-watch.sh
+. "$repo/scripts/host/stall-watch.sh"
 
 now_jst() { TZ=Asia/Tokyo date '+%Y-%m-%d %H:%M'; }
 log() { echo "$(now_jst) [audit] $*"; }
@@ -47,6 +51,9 @@ if ! flock -n 9; then
   log "前の監視が動いているため、今回は動かしません。"
   exit 0
 fi
+
+# 連続運転が動いた記録が途絶えていないか（#277）。監視の間隔を待たずに、起動のたびに見る
+stall_watch external
 
 last_file="$state_dir/audit-last-success"
 interval="${ZERO_AUDIT_INTERVAL_SEC:-72000}"

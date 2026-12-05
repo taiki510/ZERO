@@ -27,6 +27,8 @@ unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ZERO_LOOP_FAILS ZERO_LOOP_ITERAT
 unset ZERO_LOOP_ORIGIN_MAIN ZERO_PM_RECOVERED ZERO_USAGE_LIMIT_5H ZERO_USAGE_LIMIT_7D ZERO_PM_RECORD_TRIES
 # 本物のオーナーへの通知のトピック名を引き継がない（#176。送り先は偽の curl だが、試験の記録に残さないため）
 unset ZERO_NTFY_TOPIC zero_ntfy_topic
+# 止まりの知らせ（#277）の長さも、本物の設定を引き継がない
+unset ZERO_STALL_PROGRESS_SEC ZERO_STALL_AGENT_SEC ZERO_STALL_CYCLE_SEC
 F="$T/fake"
 G() { "$real_git" -c user.name=test -c user.email=test@example.invalid "$@"; }
 
@@ -119,6 +121,14 @@ case "$1 $2" in
   "pr list")
     # 開いている PR を $F/prs.json に置く（オーナーへの通知の試験用。#176）
     [[ -s "$F/prs.json" ]] && cat "$F/prs.json" || echo '[]' ;;
+  "api "*)
+    # 止まりの知らせの試験用（#277）：main の先端は $F/main.json、STATUS.md は $F/status.md。なければ失敗する
+    path="$(printf '%s\n' "$@" | grep -m 1 '^repos/')"
+    case "$path" in
+      */commits/main) [[ -f "$F/main.json" ]] || exit 1; jq -r "$jqexpr" "$F/main.json" ;;
+      */contents/docs/status/STATUS.md) [[ -f "$F/status.md" ]] || exit 1; cat "$F/status.md" ;;
+      *) exit 1 ;;
+    esac ;;
   *) exit 1 ;;
 esac
 EOF
@@ -1182,6 +1192,35 @@ pm false "NEXT_CYCLE=idle"
 EXTRA_ENV="ZERO_LOOP_IDLE_WAIT_SEC=4 ZERO_LOOP_AGENT_POLL_SEC=1" run_loop 1
 check "前に終わった担当と、読んだ印のある担当では待ち終えない（${ELAPSED}秒）" '(( ELAPSED >= 4 )) && ! grep -q "担当が終わったため" "$F/loop.log"'
 rm -rf "$st/agents"
+
+echo "== 20. 連続運転の止まりを ntfy で知らせる（scripts/host/stall-watch.sh。#277） =="
+# 判定の細かい場合分けは scripts/host/test-stall-watch.sh で試す。ここでは、連続運転と監視役が本当に呼び、
+# 周を重ねても1回だけ送ることを確かめる
+reset_alert
+rm -f "$F/ntfy.log" "$F/curl-args.log" "$st"/owner-notify-* "$st"/stall-watch-* "$st/pm-loop-heartbeat"
+mkdir -p "$HOME/.config/zero"
+echo "ZERO_NTFY_TOPIC=$topic" >"$HOME/.config/zero/pm.env"
+echo '[]' >"$F/issues.json"
+echo '[{"number":300,"title":"x","url":"https://github.com/example/zero/pull/300","isDraft":false,"headRefOid":"1111111111111111111111111111111111111111"}]' >"$F/prs.json"
+echo 3 >"$F/merge-300.rc"
+printf '{"sha":"%s"}\n' "$(printf '%040d' 7)" >"$F/main.json"
+probe 0.10 0.20; pm false "NEXT_CYCLE=continue"
+run_loop 1
+check "周の初めと終わりに心拍を書き、PMの周を記録し、実質の変化を見る基準を記録する" '[[ -s "$st/pm-loop-heartbeat" && $(wc -l <"$st/stall-watch-pm-cycles") == 1 ]] && grep -q "^since=" "$st/stall-watch-progress" && [[ $(nmsg) == 0 ]]'
+# 実質の変化が100分前から止まっている、のまね
+sed -i "s/^since=.*/since=$(( $(date +%s) - 6000 ))/" "$st/stall-watch-progress"
+run_loop 3
+check "PMの周が回るのに実質の変化がなければ、3周しても1回だけ送る" '[[ $(nmsg) == 1 && $(count pm) == 3 ]] && jq -e ".title == \"ZERO：連続運転が進んでいません\"" "$F/ntfy.log" >/dev/null && grep -q "止まりをオーナーに知らせました（progress）" "$F/loop.log"'
+check "止まりの知らせでも、トピック名は curl の引数・ログに出ない" '! grep -q "$topic" "$F/curl-args.log" "$F/loop.log"'
+# 監視役の起動：連続運転の心拍が3時間より前で止まっている、のまね。監視の間隔の前でも見る
+G -C "$A" pull -q --ff-only origin main 2>/dev/null
+echo "- 運転：稼働中" >"$F/status.md"
+echo $(( $(date +%s) - 11000 )) >"$st/pm-loop-heartbeat"
+date +%s >"$st/audit-last-success"
+run_audit ZERO_AUDIT_SYNCED=1
+run_audit ZERO_AUDIT_SYNCED=1
+check "監視役の起動は、連続運転の心拍が途絶えていれば、監視の間隔の前でも1回だけ送る" '[[ $AUDIT_RC == 0 && $(count pm) == 0 && $(nmsg) == 2 ]] && tail -n 1 "$F/ntfy.log" | jq -e ".title == \"ZERO：連続運転が3時間動いていません\"" >/dev/null'
+rm -f "$HOME/.config/zero/pm.env" "$F/prs.json" "$F/main.json" "$F/status.md" "$F/merge-300.rc"
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
