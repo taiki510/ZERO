@@ -1,4 +1,4 @@
-最終更新：2026-12-06 295周目（#348 は code・security とも承認、gate-change-approved を付けた。CI 通過後に取り込む。#347 は CI 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 296周目（#348 の Gate guard を再実行、#347・#346 の CI を再実行。結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
