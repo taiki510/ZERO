@@ -251,18 +251,27 @@ echo "== 3. 区切る（リセット＋余裕まで待つ。Claude のPMは起�
 # リセットは判定までの処理に左右されない先（1時間後）に置き、待ちは確かめ直しの間隔（3秒）で縮める。
 # 記録した待ちがちょうど3秒で、実際にかかった時間がそれ以上なら、リセットまでの待ちに入っている（#297）
 reset_wait_ok() { [[ "$(waits)" == "3 " ]] && grep -q "それまでも 3秒ごとに確かめ直します" "$F/loop.log" && (( ELAPSED >= 3 )); }
-probe 0.92 0.20; pm false "NEXT_CYCLE=continue"
+# 待つ先が「区切りの理由になった枠のリセット時刻」であることは、時刻を絶対値で渡し、usage-check.sh が記録した
+# resume_at と、pm-loop.sh の記録に出るリセット時刻（日本時間・分まで）が、その枠の時刻と一致するかで確かめる。
+# もう一方の枠のリセットは1時間以上ずらし、取り違えれば記録が変わるようにする（#297 のレビュー）
+reset_target_ok() { # reset_target_ok <その枠のリセット時刻（Unix 時刻）>
+  grep -qx "resume_at=$1" "$HOME/.local/state/zero/usage-check.kv" &&
+    grep -qF "枠のリセット（$(TZ=Asia/Tokyo date -d "@$1" '+%Y-%m-%d %H:%M')、日本時間）まで待ちます。" "$F/loop.log"
+}
+r5=$(( $(date +%s) + 3600 )); probe 0.92 0.20 allowed allowed "=$r5" 86400; pm false "NEXT_CYCLE=continue"
 run_loop 1
 check "5時間枠90%以上でPMを起動しない" '[[ $(count pm) == 0 ]]'
-check "5時間枠のリセットまで待ち、待つ間も確かめ直す（${ELAPSED}秒）" 'grep -q "上限に達した枠：5時間枠" "$F/loop.log" && reset_wait_ok'
-probe 0.10 0.96 allowed allowed 3600 7200; run_loop 1
-check "週間枠95%以上でPMを起動せず、週間枠のリセットまで待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "上限に達した枠：週間枠" "$F/loop.log" && reset_wait_ok'
+check "5時間枠のリセットまで待ち、待つ間も確かめ直す（${ELAPSED}秒）" 'grep -q "上限に達した枠：5時間枠" "$F/loop.log" && reset_wait_ok && reset_target_ok "$r5"'
+r7=$(( $(date +%s) + 7200 )); probe 0.10 0.96 allowed allowed 3600 "=$r7"; run_loop 1
+check "週間枠95%以上でPMを起動せず、週間枠のリセットまで待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "上限に達した枠：週間枠" "$F/loop.log" && reset_wait_ok && reset_target_ok "$r7"'
 # リセットが確かめ直しの間隔より近ければ、リセット＋余裕（2秒）まで待つ。値はリセット時刻から逆算するので、
 # 問い合わせから待ちに入るまでにかかった分だけ短くなる。リセットを20秒後に置くのは、判定までに過去にならない
-# ため（3秒後では、試験を2つ同時に動かすと過去になった。#297）。待ちの上限（22秒）を超えれば誤り
-probe 0.92 0.20 allowed allowed 20; EXTRA_ENV="ZERO_LOOP_USAGE_RECHECK_SEC=3600" run_loop 1
-w=$(waits)
-check "リセットが近ければ、リセット＋余裕2秒まで待つ（記録 ${w% }秒・${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "枠のリセットまで待ちます。" "$F/loop.log" && [[ "$w" =~ ^([0-9]+)\ $ ]] && (( BASH_REMATCH[1] >= 1 && BASH_REMATCH[1] <= 22 && ELAPSED >= BASH_REMATCH[1] ))'
+# ため（3秒後では、試験を2つ同時に動かすと過去になった。#297）。待ちの上限（22秒）を超えれば誤り。
+# 短すぎる側は、終わった時刻がリセット時刻＋余裕（2秒）以降かで確かめる。待ちは「リセット時刻＋余裕−判定の時刻」
+# なので、正しければ混んでいても終わりはその時刻より前にならない（混むほど遅くなるだけ。#297 のレビュー）
+rn=$(( $(date +%s) + 20 )); probe 0.92 0.20 allowed allowed "=$rn"; EXTRA_ENV="ZERO_LOOP_USAGE_RECHECK_SEC=3600" run_loop 1
+end=$(date +%s); w=$(waits)
+check "リセットが近ければ、リセット＋余裕2秒まで待つ（記録 ${w% }秒・${ELAPSED}秒・リセット＋余裕から $(( end - rn - 2 ))秒後に終了）" '[[ $(count pm) == 0 ]] && grep -qx "resume_at=$rn" "$HOME/.local/state/zero/usage-check.kv" && grep -q "枠のリセットまで待ちます。" "$F/loop.log" && [[ "$w" =~ ^([0-9]+)\ $ ]] && (( BASH_REMATCH[1] >= 1 && BASH_REMATCH[1] <= 22 && ELAPSED >= BASH_REMATCH[1] && end >= rn + 2 ))'
 # 手動のリセットのまね：リセットまで1日ある待ちに入ったら、使用率を0%にする
 probe 0.10 0.96 allowed allowed 3600 86400; pm false "NEXT_CYCLE=idle"
 : >"$F/loop.log"
