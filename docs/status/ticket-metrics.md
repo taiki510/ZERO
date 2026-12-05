@@ -97,3 +97,4 @@
 | #289 | 会計連携の画面B（#246 の続き）：送信・照会・送り直しと台帳の表示、一覧の要対応の件数 | feature・B | 2026-12-05 01:42 | 2026-12-05 08:34 | 6.9時間 | 9（code-reviewer2・developer2・qa2・security-reviewer1・ux-designer2） | $19.10 | $3.94 | 1（画面1） | 記録なし | 0 |
 | #293 | main のCIが落ちている：運用のスクリプトの試験「run-costs.md に開始→終了の使用率を記録」 | maintenance・C | 2026-12-05 05:30 | 2026-12-05 06:04 | 0.6時間 | 3（code-reviewer1・devops1・security-reviewer1） | $0.93 | $0.00 | 0 | 記録なし | 0 |
 | #295 | 不安定な試験：連続運転の試験「4秒待つ（10秒）」が負荷で落ちる | maintenance・- | 2026-12-05 07:09 | 2026-12-05 07:59 | 0.8時間 | 3（code-reviewer1・devops1・security-reviewer1） | $1.99 | $0.00 | 0 | 記録なし | 0 |
+| #272 | 架空の代表症例と、同じ仕事を比べる方法を決め、M2.5 の流れで試す | requirements・B | 2026-12-05 11:57 | 2026-12-05 21:34 | 9.6時間 | 16（analyst4・architect4・clinical-safety-reviewer4・code-reviewer2・developer1・ux-designer1） | $17.87 | $5.28 | 5（コード1・臨床安全2・設計2） | 全部満たした（PR #316 取り込み済み） | 0 |
