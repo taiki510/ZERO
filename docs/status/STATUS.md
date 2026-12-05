@@ -1,4 +1,4 @@
-最終更新：2026-12-05 164周目（#301 は security 要修正→devops を起動し直し。#302 は CI 待ち。動作中の担当4件の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 165周目（#302 に code-reviewer を起動。動作中の担当4件の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
