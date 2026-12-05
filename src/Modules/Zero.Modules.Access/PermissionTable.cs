@@ -79,6 +79,12 @@ internal static class PermissionTable
         new(Operation.LabResultConfirm, Operation.LabResultConfirmView, O, X, X, X, X),
         new(Operation.LabResultRespond, Operation.LabResultRespondView, O, O, O, O, X),
 
+        // 継続管理（#273、care-followup.md 8.3節。職種の範囲は【推測】）
+        new(Operation.CareTaskRead, Operation.CareTaskReadView, O, O, O, O, X),
+        new(Operation.CareExtractionRun, Operation.CareExtractionRunView, O, O, O, O, X),
+        new(Operation.CareTaskHandle, Operation.CareTaskHandleView, O, O, O, O, X),
+        new(Operation.CareEnrollmentManage, Operation.CareEnrollmentManageView, O, O, X, X, X),
+
         // 医療機関の管理（管理者だけ）
         new(Operation.StaffRolesUpdate, Operation.StaffRolesRead, X, X, X, X, O),
         new(Operation.SettingsUpdate, Operation.SettingsRead, X, X, X, X, O),

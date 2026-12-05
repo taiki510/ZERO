@@ -22,6 +22,30 @@
           "xunit.v3.mtp-v2": "[4.0.3]"
         }
       },
+      "Fhir.Metrics": {
+        "type": "Transitive",
+        "resolved": "1.4.1",
+        "contentHash": "WM7OjV9WSY8K/qDRAt6ZyZOMMj/CWpw6LzvbsUA3NK5YDQ1nfh4TSKlzc1es5KWTUUVtylEtpYxnZ8/lkDRDJA=="
+      },
+      "Hl7.Fhir.Base": {
+        "type": "Transitive",
+        "resolved": "6.9.0",
+        "contentHash": "I98lYlkmmIOl/EHgHc5+agmgzJjBW6xfxDwV3if/PVseCIZJQT4ApDUMFFPUDq7HEGdwzHzrHKuRDJQsD2a45A==",
+        "dependencies": {
+          "Fhir.Metrics": "1.4.1",
+          "Microsoft.Extensions.Caching.Memory": "10.0.9",
+          "Newtonsoft.Json": "13.0.4",
+          "System.ComponentModel.Annotations": "5.0.0"
+        }
+      },
+      "Hl7.Fhir.Conformance": {
+        "type": "Transitive",
+        "resolved": "6.9.0",
+        "contentHash": "91DWFkaen3iXifjaLHO1eYc+GK4+2A0+eyw7+13uKl9Kzi6SN02QRaFmWitk4bNBxA5d4Hx1PnsjcJ3HvvgYQg==",
+        "dependencies": {
+          "Hl7.Fhir.Base": "6.9.0"
+        }
+      },
       "Microsoft.ApplicationInsights": {
         "type": "Transitive",
         "resolved": "2.23.0",
@@ -397,6 +421,11 @@
         "resolved": "5.0.0",
         "contentHash": "dDoKi0PnDz31yAyETfRntsLArTlVAVzUzCIvvEDsDsucrl33Dl8pIJG06ePTJTI3tGpeyHS9Cq7Foc/s4EeKcg=="
       },
+      "Newtonsoft.Json": {
+        "type": "Transitive",
+        "resolved": "13.0.4",
+        "contentHash": "pdgNNMai3zv51W5aq268sujXUyx7SNdE2bj1wZcWjAQrKMFZV260lbqYop1d2GM67JI1huLRwxo9ZqnfF/lC6A=="
+      },
       "Npgsql": {
         "type": "Transitive",
         "resolved": "10.0.4",
@@ -404,6 +433,11 @@
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "10.0.0"
         }
+      },
+      "System.ComponentModel.Annotations": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "dMkqfy2el8A8/I76n2Hi1oBFEbG1SfxD2l5nhwXV3XjlnOmwxJlQbYpJH4W51odnU9sARCSAgv7S3CyAFMkpYg=="
       },
       "System.Diagnostics.EventLog": {
         "type": "Transitive",
@@ -490,12 +524,23 @@
           "Zero.Modules.Access": "[1.0.0, )",
           "Zero.Modules.Audit": "[1.0.0, )",
           "Zero.Modules.BillingLink": "[1.0.0, )",
+          "Zero.Modules.CareSupport": "[1.0.0, )",
           "Zero.Modules.Patients": "[1.0.0, )",
           "Zero.Modules.Platform": "[1.0.0, )",
           "Zero.Modules.Reception": "[1.0.0, )",
           "Zero.Modules.Records": "[1.0.0, )",
           "Zero.Modules.Tenancy": "[1.0.0, )",
           "Zero.ReceiptSystem.Mock": "[1.0.0, )"
+        }
+      },
+      "zero.caresupport.core": {
+        "type": "Project"
+      },
+      "zero.caresupport.fhir": {
+        "type": "Project",
+        "dependencies": {
+          "Hl7.Fhir.R4": "[6.9.0, )",
+          "Zero.CareSupport.Core": "[1.0.0, )"
         }
       },
       "zero.kernel": {
@@ -537,6 +582,20 @@
           "Zero.Modules.Patients": "[1.0.0, )",
           "Zero.Modules.Reception": "[1.0.0, )",
           "Zero.Modules.Records": "[1.0.0, )"
+        }
+      },
+      "zero.modules.caresupport": {
+        "type": "Project",
+        "dependencies": {
+          "EFCore.NamingConventions": "[10.0.1, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "Zero.CareSupport.Core": "[1.0.0, )",
+          "Zero.CareSupport.Fhir": "[1.0.0, )",
+          "Zero.Kernel": "[1.0.0, )",
+          "Zero.Modules.Access": "[1.0.0, )",
+          "Zero.Modules.Audit": "[1.0.0, )",
+          "Zero.Modules.Tenancy": "[1.0.0, )"
         }
       },
       "zero.modules.patients": {
@@ -608,6 +667,15 @@
           "Microsoft.EntityFrameworkCore": "[10.0.1, 11.0.0)",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.1, 11.0.0)",
           "Microsoft.Extensions.DependencyInjection.Abstractions": "10.0.1"
+        }
+      },
+      "Hl7.Fhir.R4": {
+        "type": "CentralTransitive",
+        "requested": "[6.9.0, )",
+        "resolved": "6.9.0",
+        "contentHash": "BaYIzWXP0cZb+5NGQsQDbTXf3c/jYI/S574HmtKzBpNT3QpvdYPpmIo4YgTo/oJ1MpHQuaKUUBEQCYz5XJmiBQ==",
+        "dependencies": {
+          "Hl7.Fhir.Conformance": "6.9.0"
         }
       },
       "Microsoft.EntityFrameworkCore": {

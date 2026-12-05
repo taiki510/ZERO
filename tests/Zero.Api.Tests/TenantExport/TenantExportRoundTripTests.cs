@@ -85,7 +85,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         var included = manifest["scope"]!["included"]!.AsArray().Select(x => (string?)x).Order().ToArray();
         Assert.Equal(["access", "audit", "patients", "reception", "records"], included);
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(x => (string?)x!["area"]).Order().ToArray();
-        Assert.Equal(["auth_history", "billing_link", "settings"], excluded);
+        Assert.Equal(["auth_history", "billing_link", "care", "settings"], excluded);
         Assert.NotNull(manifest["externalReferences"]); // 会計連携を指す参照は、範囲外の参照として目録に挙げる（4.2節）
 
         // 全部の項目の種類が、1つのファイルになっている。件数が0でも空のファイルを置く

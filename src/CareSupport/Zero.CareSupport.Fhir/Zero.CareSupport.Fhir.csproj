@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    診療支援層の連携元の口（IClinicalSource）の FHIR R4 の実装と、架空の連携元、作業を FHIR の Task の形にする変換とコードの確かめ
+    （docs/specs/care-followup.md 4.1〜4.3・7.3節、ADR-0027）。参照してよいのは Core と Hl7.Fhir.R4 だけ。
+    Hl7.Fhir.R4 は実験 E1・E2 と同じ 6.9.0（ADR-0001 の第一候補）。FHIR の JSON を厳しい読み方で読み直すために使う（標準の System.Text.Json だけでは
+    FHIR の要素の型・知らない要素の拒否を確かめられない）。検証器（Firely.Fhir.Validation.R4）とパッケージの取得は #273 では入れない（9.5節）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Zero.CareSupport.Fhir</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Hl7.Fhir.R4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Zero.CareSupport.Core\Zero.CareSupport.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Zero.Api.Tests" />
+  </ItemGroup>
+
+</Project>

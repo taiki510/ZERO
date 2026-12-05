@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    診療支援層の業務の規則（docs/specs/care-followup.md 4.1節、ADR-0027）。DB・HTTP・FHIR の部品・時刻の取得に依存しない（今日の日付は引数で受け取る）。
+    .NET の標準だけを参照する。Zero.* のどのアセンブリも参照しない（参照の向きは CareStructureTests と ModuleStructureTests が確かめる）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Zero.CareSupport.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Zero.Api.Tests" />
+  </ItemGroup>
+
+</Project>

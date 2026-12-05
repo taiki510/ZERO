@@ -26,6 +26,11 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         ["Zero.Modules.Records"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception"],
         // #246（visit-flow.md 4.1節）。BillingLink は Records の公開の口（確定した記録の事実）と Reception の公開の口（受付のロックと遷移）を使う。
         ["Zero.Modules.BillingLink"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records"],
+        // #273（docs/specs/care-followup.md 4.1節、ADR-0027）。診療支援層：業務の規則（Core）は Zero.* を参照しない。FHIR の変換（Fhir）は Core だけ。
+        // 宿主は基盤（Kernel・Audit・Tenancy・Access）と Core・Fhir だけで、本体の診療のモジュール（Patients・Reception・Records・BillingLink）は参照しない。
+        ["Zero.CareSupport.Core"] = [],
+        ["Zero.CareSupport.Fhir"] = ["Zero.CareSupport.Core"],
+        ["Zero.Modules.CareSupport"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.CareSupport.Core", "Zero.CareSupport.Fhir"],
     };
 
     /// <summary>医療機関で分けない表（TenantCatalogTests の対象外の一覧と同じ理由。共通フィルタを持たなくてよい）。</summary>
@@ -34,7 +39,7 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
     private static List<Assembly> ZeroAssemblies() =>
         Directory.EnumerateFiles(AppContext.BaseDirectory, "Zero.*.dll")
             .Select(Path.GetFileNameWithoutExtension)
-            .Where(name => name is not null && (name == "Zero.Kernel" || name.StartsWith("Zero.Modules.", StringComparison.Ordinal)))
+            .Where(name => name is not null && (name == "Zero.Kernel" || name.StartsWith("Zero.Modules.", StringComparison.Ordinal) || name.StartsWith("Zero.CareSupport.", StringComparison.Ordinal)))
             .Select(name => Assembly.Load(name!))
             .ToList();
 
