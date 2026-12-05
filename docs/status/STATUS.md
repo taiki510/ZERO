@@ -1,4 +1,4 @@
-最終更新：2026-12-05 159周目（#299 の修正が済み先端 7deb5ad、code・security の再レビューを起動。#288・#247・#228 は動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 160周目（#299 は code 承認済み・security の再レビュー待ち。#301 は devops が衝突解消を push 済みで終わり待ち。#288・#247 は動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
