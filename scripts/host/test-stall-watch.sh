@@ -297,6 +297,83 @@ watch_loop
 rm -f "$F/gh-fail"
 check "未来の時刻のプッシュがあっても、起動から90分で送る" '[[ $(nmsg) == 12 ]] && [[ "$(last .title)" == "ZERO：担当が止まっているようです（#290）" ]] && last .message | grep -q "プッシュも最終報告もないまま動いています"'
 
+echo "== 10. 担当の止まりは、まずPMが扱う（#311。docs/specs/agent-supervision.md の3.5） =="
+touch "$F/gh-fail"   # 実質の変化の見張りは、ここでは動かさない
+for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done
+rm -rf "$st/agents"/* "$st/pm-wake.log" "$st/pm-wake.txt"
+date +%s >>"$st/stall-watch-pm-cycles"   # PMの周が回っている
+# sup_agent <ID> <開始（今からの秒数）> [exit]：見張りが様子を読める担当（stream.jsonl と持ち時間がある）
+sup_agent() { add_agent "$@"; echo '{"type":"system"}' >"$st/agents/$1/stream.jsonl"; echo "timebox_sec=3600" >>"$st/agents/$1/meta"; }
+handed() { printf '%s\t無言\t%s\tdeveloper\t#1\tx\n' "$2" "$1" >>"$st/pm-wake.log"; }   # handed <ID> <渡した時刻>
+acted() { mkdir -p "$st/agents/$1"; printf '%s %s\n' "$2" "$3" >>"$st/agents/$1/messages.log"; }   # acted <ID> <時刻> <keep 理由|queued f tell|stopped pm>
+n0=$(nmsg); : >"$F/log"
+sup_agent 20261205T010000Z-developer-401 -6000
+watch_loop 10
+check "見張りが様子を読める担当で、まだPMに渡していない止まりは知らせず、PMに任せたとログに書く（N1：見張りが「プッシュのないまま動いている」としてPMに渡す）" '[[ $(nmsg) == "$n0" ]] && grep -q "担当 20261205T010000Z-developer-401 の止まりはPMに任せました" "$F/log"'
+echo "#	まだ渡していない行" >"$st/pm-wake.txt"; printf '無言\t20261205T010000Z-developer-401\n' >>"$st/pm-wake.txt"
+watch_loop 10
+check "pm-wake.txt に書いただけの出来事は、渡した時刻に数えない（1時間の数え始めは pm-wake.log に移った時刻）" '[[ $(nmsg) == "$n0" ]]'
+handed 20261205T010000Z-developer-401 $(( $(now) - 1800 ))
+watch_loop 10
+check "PMに渡してから1時間たっていなければ知らせない" '[[ $(nmsg) == "$n0" ]]'
+sed -i "s/^[0-9]*\t無言\t20261205T010000Z-developer-401/$(( $(now) - 3700 ))\t無言\t20261205T010000Z-developer-401/" "$st/pm-wake.log"
+watch_loop 10
+check "PMに渡してから1時間、PMが何も手を打っていなければ知らせる（理由を書く）" '[[ $(nmsg) == $(( n0 + 1 )) ]] && [[ "$(last .title)" == "ZERO：担当が止まっているようです（#401）" ]] && last .message | grep -q "知らせた理由：PMに知らせてから61分、PMが手を打っていません"'
+watch_loop 10
+check "同じ止まりは重ねて送らない" '[[ $(nmsg) == $(( n0 + 1 )) ]]'
+j=0
+for kind in keep tell wrapup stop; do
+  j=$(( j + 1 )); aid="20261205T010000Z-developer-41$j"
+  sup_agent "$aid" -6000
+  handed "$aid" $(( $(now) - 3700 ))
+  case "$kind" in
+    keep) acted "$aid" $(( $(now) - 3000 )) "keep 全件の試験を実行中" ;;
+    tell) acted "$aid" $(( $(now) - 3000 )) "queued 1-tell.txt tell" ;;
+    wrapup) acted "$aid" $(( $(now) - 3000 )) "queued 1-wrapup.txt wrapup" ;;
+    stop) acted "$aid" $(( $(now) - 3000 )) "stopped pm" ;;
+  esac
+done
+watch_loop 10
+check "PMが渡された後に keep・tell・wrapup・stop をしていれば知らせない" '[[ $(nmsg) == $(( n0 + 1 )) && $(grep -c "止まりはPMに任せました" "$F/log") -ge 4 ]] && grep -q "developer-414 の止まりはPMに任せました" "$F/log"'
+sup_agent 20261205T010000Z-developer-420 -6000
+acted 20261205T010000Z-developer-420 $(( $(now) - 5000 )) "keep 前の出来事への判断"
+acted 20261205T010000Z-developer-420 $(( $(now) - 4000 )) "queued 1-wrapup-limit.txt wrapup-limit"
+handed 20261205T010000Z-developer-420 $(( $(now) - 3700 ))
+watch_loop 10
+check "手を打った後に新しい出来事を渡したら、そこから数え直す（上限の区切りはPMの手当てに数えない）" '[[ $(nmsg) == $(( n0 + 2 )) ]] && [[ "$(last .title)" == "ZERO：担当が止まっているようです（#420）" ]]'
+# ここまでの担当は終わったことにする（次の場合分けで数えないため）
+for d in "$st"/agents/*/; do [[ -f "$d/exit" ]] || { echo 0 >"$d/exit"; }; done
+# PMの周が回っていない間（運転設定の「停止」11・使用量の待ち12・緊急停止15・失敗）は、1回目の止まりでもすぐ知らせる
+i=0
+for r in 11 12 15 1; do
+  i=$(( i + 1 ))
+  sup_agent "20261205T010000Z-developer-43$i" -6000
+  watch_loop "$r"
+  check "PMの周が回っていない間（終了コード ${r}）の1回目の止まりは知らせる" '[[ $(nmsg) == $(( n0 + 2 + i )) ]] && last .message | grep -q "知らせた理由：PMの周が回っていない"'
+  echo 0 >"$st/agents/20261205T010000Z-developer-43$i/exit"
+done
+echo $(( $(now) - 11000 )) >>"$st/stall-watch-pm-cycles"
+sup_agent 20261205T010000Z-developer-440 -6000
+watch_loop 10
+check "直近のPMの周が ZERO_STALL_CYCLE_SEC より前なら、作業なしの待ちでも知らせる" '[[ $(nmsg) == $(( n0 + 7 )) ]] && [[ "$(last .title)" == "ZERO：担当が止まっているようです（#440）" ]]'
+echo 0 >"$st/agents/20261205T010000Z-developer-440/exit"
+date +%s >>"$st/stall-watch-pm-cycles"
+add_agent 20261205T010000Z-developer-450 -6000   # stream.jsonl のない担当（この変更の前に起動した担当）
+watch_loop 10
+check "見張りが様子を読めない担当（stream.jsonl がない）の止まりは、今のとおり知らせる" '[[ $(nmsg) == $(( n0 + 8 )) ]] && last .message | grep -q "知らせた理由：見張りがこの担当の様子を読めない"'
+echo 0 >"$st/agents/20261205T010000Z-developer-450/exit"
+# 2回目：前の担当が「区切った（上限）」「止めた（区切りの猶予切れ）」なら数え、「区切った（PMの wrapup）」なら数えない
+sup_agent 20261205T000000Z-developer-460 -20000 "" 0; printf 'deadline=1\nby=limit\n' >"$st/agents/20261205T000000Z-developer-460/wrapup"
+sup_agent 20261205T010000Z-developer-460 -6000
+sup_agent 20261205T000000Z-developer-461 -20000 "" 143; touch "$st/agents/20261205T000000Z-developer-461/stopped"; echo wrapup-timeout >"$st/agents/20261205T000000Z-developer-461/stopped_reason"
+sup_agent 20261205T010000Z-developer-461 -6000
+sup_agent 20261205T000000Z-developer-462 -20000 "" 0; printf 'deadline=1\nby=pm\n' >"$st/agents/20261205T000000Z-developer-462/wrapup"
+sup_agent 20261205T010000Z-developer-462 -6000
+watch_loop 10
+check "前の担当が「区切った（上限）」「止めた（区切りの猶予切れ）」なら2回目として知らせる" 'grep -q "\"title\":\"ZERO：同じチケットの担当が再び止まっています（#460、2回目）\"" "$F/ntfy.log" && grep -q "\"title\":\"ZERO：同じチケットの担当が再び止まっています（#461、2回目）\"" "$F/ntfy.log"'
+check "前の担当が「区切った（PMの wrapup）」なら2回目に数えず、PMに任せる" '! grep -q "#462" "$F/ntfy.log" && [[ $(nmsg) == $(( n0 + 10 )) ]]'
+rm -f "$F/gh-fail"
+
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
 (( failn == 0 ))
