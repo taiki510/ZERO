@@ -33,6 +33,7 @@
 | [0025](0025-agents-out-of-pm-cycle.md) | 担当を、PMの周から切り離した別のプロセスで動かす | 採用 | オーナーの指示（2026-12-04） |
 | [0026](0026-verification-weight-by-promises.md) | 確かめの重さを、変更が作る・変える約束で決め、リスクAの実装前の確かめを2段に分けて試す | 採用（試し） | オーナー判断（2026-12-03・12-04、#228。ADR-0019 の一部を変える） |
 | [0027](0027-care-support-layer-placement.md) | 診療支援層の置き場所と、本体の診療の情報を FHIR の口からだけ読む決まり | 提案 | #273（設計メモ `docs/specs/care-followup.md`） |
+| [0028](0028-tenant-export-format-and-scope.md) | 医療機関単位の書き出しの形と、監査ログ・認証のデータの扱い | 提案 | #274（設計メモ `docs/specs/tenant-export.md`） |
 
 ## 書き方
 
