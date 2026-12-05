@@ -1,4 +1,4 @@
-最終更新：2026-12-05 220周目（qa #274 の報告を読み、#331 の臨床安全の再レビューを起動。CIはランナー全台が仕事中で待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 221周目（#329・#331 の臨床安全の実装前の確かめが「足りる」。#273・#274 の実装の developer を起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,10 +31,8 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 220周：#331 は qa #274 が細工 (k)〜(n) を足し済み（be8991a）、clinical-safety-reviewer を起動。CIの待ちはランナー3台が仕事中・負荷が高いため（止まりではない）。#316 は developer #272 が動作中（032a2df の直し後、終わったら code を再起動）。#323 は #328 の後。
-- 219周：#329 は qa #273 が臨床安全の指摘を直し済み（96090ba）。update-branch（Gate guard の古い比較元の誤検知対策）後、clinical-safety-reviewer を起動。#328 はCI後に code・security を再起動し gate-change-approved→#323 を閉じる。#332 はCI後に code-reviewer。#316 は developer #272、#331 は qa #274 が動作中。
-- 218周：#328 は devops が直し済み（5deb00c）。CI後に code・security を再起動し、承認後に gate-change-approved を付け、#323 を閉じる。
-- 217周：#332 は architect 承認済み。update-branch 後の CI が通ったら code-reviewer を起動（ORCA の受付の持ち主を決め直す ADR のチケットを M3 の会計連携より前に作る）。
+- 221周：#329・#331 は臨床安全が「足りる」（対象 8665262・be8991a）。developer #273・#274 を起動（受入テストのブランチの上に実装のPR。実装のPRには code・security・clinical-safety・qa を起動、指示に「#228 の試しの対象」）。#329・#331 は実装のPRを取り込んだ周に閉じる。#328・#332 は CI がランナー待ち（承認後、#328 は code・security を再起動して gate-change-approved→#323 を閉じる、#332 は code-reviewer）。#316 は developer #272 が動作中（終わったら code を再起動）。
+
 - 215周：#333 取り込み済み（推奨は #274 に申し送り済み。#331 に職種の細工の試験 (k)〜(n) は入っている）。#332 は researcher が直し中（直ったら architect を再起動。ORCA の受付の持ち主を決め直す ADR のチケットを M3 の会計連携より前に作る）。#316 は developer #272、#328 は devops #319、#329 は qa #273、#331 は qa #274 が直し中で、終わったら同じ役割のレビューを起動。#323 は #328 の code 承認後に code。
 
 
