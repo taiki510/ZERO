@@ -1,4 +1,4 @@
-最終更新：2026-12-05 168周目（#290 と #310 のレビューを起動、#233 を developer に着手。#276・#301 の devops の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 169周目（#290 のタイトルを直して code 再レビュー、#310 の要修正を analyst に、#303 を devops に起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
