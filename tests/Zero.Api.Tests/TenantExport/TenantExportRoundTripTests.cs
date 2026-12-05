@@ -37,7 +37,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ["audit/chain_checkpoint.ndjson"] = ["chainKind", "chainSeq", "entryHash", "createdAt", "formatVersion"],
     };
 
-    private const string Pending = "Pending";
 
     // ---- 場面（7.3節） ----
 
@@ -68,7 +67,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // ---- 書き出しの形（5節） ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-5.1")]
     public async Task Export_WritesTheManifestAndOneFilePerItemTypeInFormatVersion1()
     {
@@ -112,7 +110,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-5.3")]
     public async Task Export_CarriesEveryItemThatE1AssignsToTheFullExport()
     {
@@ -136,7 +133,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-3.2")]
     public async Task Export_WritesJapaneseAsIsInUtf8WithoutBomAndLfLinesWithRfc3339Microseconds()
     {
@@ -163,7 +159,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-5.3")]
     public async Task Export_OrdersRowsByTheDocumentedKeys()
     {
@@ -188,7 +183,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // ---- 7.1 (2) 目録の網羅 ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.1-2")]
     public async Task ExportCatalog_AssignsEveryColumnOfEveryTableInTheV1Scope()
     {
@@ -215,7 +209,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // ---- 8.1・8.2 書き出しに他の医療機関が混ざらない・参照が閉じている ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-8.1")]
     public async Task Export_ContainsNoRowOfOtherTenant()
     {
@@ -265,7 +258,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     private static string Camel(string snake) => Regex.Replace(snake, "_([a-z])", m => m.Groups[1].Value.ToUpperInvariant());
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-8.2")]
     public async Task Export_ReferencesAreClosedWithinTheExport()
     {
@@ -344,7 +336,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // ---- 書き出さないもの（4節。13.1節） ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-4.1")]
     public async Task Export_DoesNotContainCredentialsSecondFactorSecretsOrSessions()
     {
@@ -386,7 +377,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // ---- 書き出し（6.1節・3.1節・10節） ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-3.2")]
     public async Task Export_SameDataGivesTheSameBytesExceptTheExportIdentityAndTheAuditArchive()
     {
@@ -403,7 +393,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.1")]
     public async Task Export_RecordsTheExportInTheAuditChainWithAnActorKindOfSystemButNotInsideTheArchive()
     {
@@ -420,7 +409,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-3.1")]
     public async Task Export_PrintsOnlyCountsAndIdentifiersAndNoPatientInformation()
     {
@@ -436,7 +424,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-10")]
     public async Task Export_RefusesANonEmptyDestinationAndLeavesItUntouched()
     {
@@ -454,7 +441,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-10")]
     public async Task Export_RefusesAnUnknownOrDeactivatedTenantCodeAndWritesNothing()
     {
@@ -472,7 +458,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-3.1")]
     public async Task Export_CreatesTheFolderReadableOnlyByTheOwner()
     {
@@ -486,7 +471,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.1")]
     public async Task Export_DoesNotChangeAnyRowOfTheSource()
     {
@@ -501,7 +485,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // ---- 取り込み（7.1節の (1)、7.2節の項目） ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.1-1")]
     public async Task Import_RestoresEveryRowOfEveryTableOfTheV1ScopeColumnForColumn()
     {
@@ -515,7 +498,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.2-値")]
     public async Task Import_PreservesTheValuesOfPatientsEncountersAndRecordsIncludingFullWidthSpacesNewlinesAndLongFields()
     {
@@ -537,7 +519,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.2-版")]
     public async Task Import_PreservesTheVersionHistoryOfPatientsRecordsEncountersRolesAndIdentityLinks()
     {
@@ -563,7 +544,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.2-作成者・確定者")]
     public async Task Import_PreservesCreatorsAndFinalizersAndTheirStaffExistInTheTarget()
     {
@@ -597,7 +577,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.2-日時")]
     public async Task Import_PreservesEveryTimestampToTheMicrosecondInsteadOfUsingTheImportTime()
     {
@@ -622,7 +601,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     private static partial Regex TimestampRegex();
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.2-参照")]
     public async Task Import_PreservesReferencesBetweenDataWithoutRenumberingAnyId()
     {
@@ -646,7 +624,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.2-確定した状態")]
     public async Task Import_PreservesTheFinalizedStateAndTheAppCannotUpdateOrDeleteFinalizedVersionsInTheTarget()
     {
@@ -678,7 +655,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-4.2-作り直す")]
     public async Task Import_RebuildsTheEncounterStateAndPatientDayRowsByTheDocumentedRules()
     {
@@ -707,7 +683,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-4.2-患者番号")]
     public async Task Import_KeepsThePatientNumberCounterAtOrAboveTheLargestPatientNumber()
     {
@@ -724,7 +699,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // ---- 7.1 (3) 書き出し直し ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.1-3")]
     public async Task Import_ThenExportAgainGivesTheSameBytesExceptTheExportIdentityAndTheAuditArchive()
     {
@@ -747,7 +721,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // ---- 7.1 (4) 使う形での確かめ ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.1-4")]
     public async Task ImportedTenant_GivesTheSameApiResponsesAsTheOriginalAfterTheAdminsRestoreAPhysician()
     {
@@ -792,7 +765,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // ---- 7.1 (5) 記録庫 と 6.2節の6・7 ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.1-5")]
     public async Task Import_KeepsTheAuditArchiveAsAVerifiableChainAndStartsANewChainWithTheImportAsEntryNumber1()
     {
@@ -828,7 +800,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.2")]
     public async Task Import_ActivatesTheTenantOnlyAfterTheCommitAndPrintsCountsAndTheReissueGuidance()
     {
@@ -847,7 +818,6 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-10")]
     public async Task ActivateTenant_ReactivatesADeactivatedTenantAndRefusesAnUnknownCode()
     {

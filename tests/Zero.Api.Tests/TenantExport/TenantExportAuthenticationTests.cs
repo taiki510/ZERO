@@ -18,7 +18,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// </summary>
 public sealed class TenantExportAuthenticationTests : TenantExportTestBase
 {
-    private const string Pending = "Pending";
 
     private async Task<(TestTenant Tenant, TestStaff A, TestStaff? B, TestStaff P, TargetSite Target)> ImportLightAsync(int admins = 2)
     {
@@ -50,7 +49,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     // ---- 取り込んだ利用者 ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.1")]
     public async Task Import_CreatesImportedUsersAwaitingReissueAndTheyCannotLogIn()
     {
@@ -84,7 +82,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-4.1")]
     public async Task Import_DoesNotCarrySessionsOrPasswordResetRecordsToTheTarget()
     {
@@ -107,7 +104,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     // ---- 取り込んだ管理者を戻す運用者の口（6.3.2） ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.2")]
     public async Task ReissueImportedAdmin_SucceedsOncePerImportedAdmin()
     {
@@ -137,7 +133,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.2")]
     public async Task ReissueImportedAdmin_OnlyOneOfTwoConcurrentCallsForTheSameUserSucceeds()
     {
@@ -156,7 +151,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.2")]
     public async Task ReissueImportedAdmin_FailsOnATenantWithoutImportedUsersAndChangesNothing()
     {
@@ -183,7 +177,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.2")]
     public async Task ReissueImportedAdmin_RejectsAUserWithoutTheAdminRoleAndAnUnknownUserOrTenant()
     {
@@ -202,7 +195,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.2")]
     public async Task ReissueImportedAdmin_RejectsAWeakPasswordWithoutChangingAnything()
     {
@@ -220,7 +212,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.2")]
     public async Task ReissueImportedAdmin_ReplacesAPartialReissueSoTheTemporaryPasswordStopsWorking()
     {
@@ -245,7 +236,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.2")]
     public async Task ReissueImportedAdmin_RecordsTheOperationInTheAuditChainAndPrintsTheChainNumberWithoutAnySecret()
     {
@@ -273,7 +263,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     // ---- 取り込んだ医療機関でも防止が今と同じに働くこと（6.3.3。セキュリティのレビュー S-1） ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.3-S1")]
     public async Task TwoPersonRule_AnImportedAdminCannotRestoreAnotherImportedAdminAlone()
     {
@@ -290,7 +279,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.3-S1")]
     public async Task TwoPersonRule_AnImportedAdminCannotRestoreANonAdminAloneWhileAnotherImportedAdminAwaits()
     {
@@ -304,7 +292,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.3-S1")]
     public async Task TwoPersonRule_AppliesAfterAllImportedAdminsAreRestored()
     {
@@ -324,7 +311,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.3")]
     public async Task ImportedTenantWithASingleAdmin_AdminRestoresANonAdminAloneAndItIsRecorded()
     {
@@ -342,7 +328,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.3")]
     public async Task Import_RejectsAnExportWhoseOnlyAdminsLostTheAdminRoleAndNeverLeavesATenantNobodyCanLogInTo()
     {
@@ -428,7 +413,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     // ---- DB の制約と、再発行された医師の使い始め ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.1")]
     public async Task CredentialStatus_CannotStayAwaitingReissueWithBothCredentials()
     {
@@ -455,7 +439,6 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-6.3.3")]
     public async Task ImportedPhysician_ReissuedByAdmin_CanLogInAndSetANewPassword()
     {

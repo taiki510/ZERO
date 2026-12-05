@@ -47,8 +47,10 @@ internal sealed partial class AuthService(
     // ログインの手順の読み取り（12.7節の2。3つの失敗で同じ文を送る）。どれも行単位のセキュリティの下で、いまの医療機関の行だけを見る。
     // ログインIDで利用者を引く照会は、医療機関を取り違えると別の医療機関の利用者として照合が進むので、アプリの側でも医療機関の条件を入れる
     // （tenant-isolation.md 2節の併用。#183）。医療機関が分からないときは NoTenant を渡し、同じ文で0行を受け取る。
-    private const string FindLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE tenant_id = @tenant AND login_id = @login";
-    private const string LockLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE id = @id FOR UPDATE";
+    // 再発行を待つ利用者（取り込んだ利用者。tenant-export.md 6.3.1節）は、ログインの候補にしない。利用者がいないときと同じく、ダミーと照合して
+    // 同じ 401 にする（応答の中身・時間で状態を探らせない）。失敗の回数とロックは数えない（数える対象のパスワードがない）。
+    private const string FindLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE tenant_id = @tenant AND login_id = @login AND credential_status = 'active'";
+    private const string LockLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE id = @id AND credential_status = 'active' FOR UPDATE";
     private const string LockSourceRowSql = "SELECT consecutive_failures, locked_until, last_failure_at, last_success_at FROM access.login_source_state WHERE user_id = @user AND source = @source FOR UPDATE";
     private const string InsertSourceRowSql = "INSERT INTO access.login_source_state (tenant_id, user_id, source) VALUES (@tenant, @user, @source) ON CONFLICT DO NOTHING";
     private const string WriteSourceRowSql = "UPDATE access.login_source_state SET consecutive_failures = @failures, locked_until = @locked, last_failure_at = @failed, last_success_at = @succeeded WHERE user_id = @user AND source = @source";
@@ -346,13 +348,14 @@ internal sealed partial class AuthService(
     {
         await unitOfWork.BeginAsync(cancellationToken);
         var stored = await db.Users.AsNoTracking().SingleAsync(u => u.Id == userId, cancellationToken);
-        var matches = PasswordPolicy.Verify(stored.PasswordHash, currentPassword, out _);
+        // パスワードのない利用者（再発行を待つ取り込んだ利用者。セッションを持てないので通常は来ない）は、合わないと扱う。
+        var matches = stored.PasswordHash is { } storedHash && PasswordPolicy.Verify(storedHash, currentPassword, out _);
         await LockUserRowAsync(userId, cancellationToken);
         var user = await db.Users.SingleAsync(u => u.Id == userId, cancellationToken);
         var now = clock.GetUtcNow();
         if (user.PasswordHash != stored.PasswordHash)
         {
-            matches = PasswordPolicy.Verify(user.PasswordHash, currentPassword, out _); // 照合とロックの間に変わった（R-4）
+            matches = user.PasswordHash is { } changedHash && PasswordPolicy.Verify(changedHash, currentPassword, out _); // 照合とロックの間に変わった（R-4）
         }
 
         // 失敗のロックはその要求の接続元の行で確かめ、数える（authentication.md 12.5節。すでにログインしているので、
@@ -441,6 +444,7 @@ internal sealed partial class AuthService(
         user.MustChangePassword = true;
         user.TemporaryUntil = expiresAt;
         user.TemporaryIssuedBy = adminId;
+        CredentialStatuses.CompleteReissueIfReady(user); // 取り込んだ利用者：鍵がすでにあれば、そろったので有効にする（6.3.1節）
         if (await ClearLocksAsync(user, now, cancellationToken))
         {
             // 失敗のロックも解ける（すべての接続元と、なじみのない接続元の合計。12.5節）。誰が解いたかを追えるよう、操作した管理者を付けて残す
@@ -494,6 +498,7 @@ internal sealed partial class AuthService(
         user.SecondFactorSecret = secret;
         user.SecondFactorEnrolledBy = adminId;
         user.SecondFactorLastStep = null;
+        CredentialStatuses.CompleteReissueIfReady(user); // 取り込んだ利用者：パスワードがすでにあれば、そろったので有効にする（6.3.1節）
         foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
         {
             End(session, "replaced", now);

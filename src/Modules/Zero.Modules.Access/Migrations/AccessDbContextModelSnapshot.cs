@@ -83,7 +83,7 @@ namespace Zero.Modules.Access.Migrations
 
                     b.ToTable("auth_event", "access", t =>
                         {
-                            t.HasCheckConstraint("ck_auth_event_action", "action IN ('login.succeeded', 'login.failed', 'logout', 'session.locked', 'session.expired', 'account.lockout', 'account.unlock', 'second_factor.enrol', 'second_factor.replace', 'second_factor.remove', 'password.changed', 'password.change_failed', 'password.reset', 'initial_admin.created')");
+                            t.HasCheckConstraint("ck_auth_event_action", "action IN ('login.succeeded', 'login.failed', 'logout', 'session.locked', 'session.expired', 'account.lockout', 'account.unlock', 'second_factor.enrol', 'second_factor.replace', 'second_factor.remove', 'password.changed', 'password.change_failed', 'password.reset', 'initial_admin.created', 'imported_admin.reissued')");
 
                             t.HasCheckConstraint("ck_auth_event_lockout_scope", "lockout_scope IS NULL OR (lockout_scope IN ('source', 'unfamiliar') AND action IN ('account.lockout', 'account.unlock'))");
                         });
@@ -480,6 +480,13 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<string>("CredentialStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("active")
+                        .HasColumnName("credential_status");
+
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasColumnType("text")
@@ -495,7 +502,6 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnName("must_change_password");
 
                     b.Property<string>("PasswordHash")
-                        .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("password_hash");
 
@@ -547,6 +553,12 @@ namespace Zero.Modules.Access.Migrations
 
                     b.ToTable("user_account", "access", t =>
                         {
+                            t.HasCheckConstraint("ck_user_account_active_has_password", "credential_status <> 'active' OR password_hash IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_user_account_awaiting_reissue_incomplete", "credential_status <> 'awaiting_reissue' OR password_hash IS NULL OR second_factor_secret IS NULL");
+
+                            t.HasCheckConstraint("ck_user_account_credential_status", "credential_status IN ('active', 'awaiting_reissue')");
+
                             t.HasCheckConstraint("ck_user_account_display_name", "btrim(display_name) <> '' AND char_length(display_name) <= 100");
 
                             t.HasCheckConstraint("ck_user_account_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");

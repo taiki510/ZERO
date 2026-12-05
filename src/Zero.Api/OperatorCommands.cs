@@ -12,6 +12,10 @@ namespace Zero.Api;
 /// <item><c>--deactivate-tenant &lt;医療機関コード&gt;</c>：医療機関を無効にする（削除はしない）</item>
 /// <item><c>--create-initial-admin &lt;医療機関コード&gt; &lt;利用者ID&gt; &lt;氏名&gt;</c>：医療機関の最初の管理者を作る（NFR-060 の1。
 /// パスワードは標準入力から1行で読む。起動の引数・環境変数では受け取らない。docs/specs/authentication.md 7.6節）</item>
+/// <item><c>--export-tenant &lt;医療機関コード&gt; &lt;書き出し先のフォルダ&gt;</c>・<c>--import-tenant &lt;書き出したフォルダ&gt;</c>・
+/// <c>--activate-tenant &lt;医療機関コード&gt;</c>：医療機関単位の書き出しと、空のDBへの取り込み（docs/specs/tenant-export.md 3.1節、<see cref="TenantPortabilityCommands"/>）</item>
+/// <item><c>--reissue-imported-admin &lt;医療機関コード&gt; &lt;利用者ID&gt;</c>：取り込んだ管理者を1人ずつ、本人と一緒に戻す（同 6.3.2節。
+/// パスワードは標準入力から1行で読む）</item>
 /// <item><c>--seed-dev-data</c>：架空の医療機関と利用者を入れる（開発・試験の構成で、開発用DBにだけ。<see cref="DevelopmentSeed"/>、#164）</item>
 /// </list>
 /// Development・Testing 以外の環境では、開発用DBの資格情報を使う手順を止める（NFR-060 の2、<see cref="DevelopmentCredentialGuard"/>）。
@@ -67,6 +71,41 @@ internal static class OperatorCommands
                 var found = await TenancyModule.DeactivateTenantAsync(Required(configuration, "ZeroMigration"), TenantCode.Parse(deactivate[0]), cancellationToken);
                 await output.WriteLineAsync(found ? "医療機関を無効にしました。" : "その医療機関コードは見つかりません。");
                 return found ? 0 : 1;
+            }
+
+            if (ValuesAfter(args, "--export-tenant", 2) is { } export)
+            {
+                return await TenantPortabilityCommands.ExportAsync(configuration, export[0], export[1], output, cancellationToken);
+            }
+
+            if (ValuesAfter(args, "--import-tenant", 1) is { } import)
+            {
+                return await TenantPortabilityCommands.ImportAsync(configuration, import[0], output, cancellationToken);
+            }
+
+            if (ValuesAfter(args, "--activate-tenant", 1) is { } activate)
+            {
+                return await TenantPortabilityCommands.ActivateAsync(configuration, activate[0], output, cancellationToken);
+            }
+
+            if (ValuesAfter(args, "--reissue-imported-admin", 2) is { } reissue)
+            {
+                var owner = Required(configuration, "ZeroMigration");
+                var code = TenantCode.Parse(reissue[0]);
+                var tenant = await TenancyModule.FindTenantAsync(owner, code, cancellationToken)
+                             ?? throw new InvalidOperationException("その医療機関コードの医療機関は見つかりません。");
+                await output.WriteLineAsync("取り込んだ管理者に設定するパスワードを1行で入力してください（本人と一緒に決めたもの。画面には表示せず、記録にも残しません）：");
+                var password = await ReadSecretLineAsync(input, cancellationToken);
+                var reissued = await AccessModule.ReissueImportedAdminAsync(owner, tenant.Id, code, reissue[1], password, cancellationToken);
+                await output.WriteLineAsync("取り込んだ管理者を戻しました。管理者本人の認証アプリに、次の鍵を登録してください（この表示は一度だけです）。");
+                await output.WriteLineAsync("次の行は2つ目の要素の秘密の鍵です。人に見せず、端末の記録に残さないでください。docker compose run で動かしたときは、"
+                                            + "--rm を付けていないと止まったコンテナの記録に残るので、docker compose rm で消してください：");
+                await output.WriteLineAsync(reissued.OtpAuthUri);
+                await output.WriteLineAsync(
+                    $"監査の記録：連鎖 audit の番号 {reissued.AuditChainSequence.ToString(System.Globalization.CultureInfo.InvariantCulture)}、"
+                    + $"日時 {reissued.AuditOccurredAt.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", System.Globalization.CultureInfo.InvariantCulture)}。"
+                    + "実行した人・端末と一緒に運用の記録に書いてください（tenant-export.md 6.3.2節）。");
+                return 0;
             }
 
             if (ValuesAfter(args, "--create-initial-admin", 3) is { } admin)
@@ -131,7 +170,8 @@ internal static class OperatorCommands
     }
 
     private static bool IsOperatorCommand(string[] args) =>
-        args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command);
+        args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command
+            or "--export-tenant" or "--import-tenant" or "--activate-tenant" or "--reissue-imported-admin");
 
     private static string[]? ValuesAfter(string[] args, string name, int count)
     {

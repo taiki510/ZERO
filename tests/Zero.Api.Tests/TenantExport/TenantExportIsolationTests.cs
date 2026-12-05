@@ -16,12 +16,10 @@ namespace Zero.Api.Tests.TenantExport;
 /// </summary>
 public sealed class TenantExportIsolationTests : TenantExportTestBase
 {
-    private const string Pending = "Pending";
 
     // ---- 8.3 取り込み先に他の医療機関が出ない ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-8.3")]
     public async Task Import_IntoAnEmptyDatabaseShowsOnlyTheImportedTenantAndNoRowOfAnotherTenant()
     {
@@ -59,7 +57,6 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
     // ---- 8.4 既にある医療機関に漏れない・混ざらない ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-8.4")]
     public async Task Import_IntoADatabaseWithAnotherTenant_LeavesItsRowsUnchangedAndDoesNotLeakInEitherDirection()
     {
@@ -106,7 +103,6 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
     // ---- 8.5 細工した書き出しを拒む ----
 
     [Theory]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-8.5")]
     [InlineData("a_encounter_patient_of_a_tenant_already_in_the_target")]
     [InlineData("b_row_with_a_tenantId_field")]
@@ -267,7 +263,6 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
     }
 
     [Theory]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-5.4")]
     [InlineData("a_file_not_in_the_manifest")]
     [InlineData("b_file_in_the_manifest_but_missing")]
@@ -325,7 +320,6 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
     // ---- 二重に送った場合（完了の定義のリスクA） ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-8.5-f")]
     public async Task Import_RejectsTheSameExportImportedTwice()
     {
@@ -346,7 +340,6 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-8.5-f")]
     public async Task Import_TwoConcurrentImportsOfTheSameExportSucceedAtMostOnceAndLeaveOneCompleteCopy()
     {
@@ -364,7 +357,6 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
     // ---- 8.6 書き出しの口は医療機関を引数に取らない ----
 
     [Fact]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-8.6")]
     public void TenantPortableSection_ImplementationsNeverTakeATenantIdParameter()
     {
@@ -399,7 +391,6 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
     // ---- 3.5 操作の順番を乱数（種を固定）で入れ替えても成り立つこと ----
 
     [Theory]
-    [Trait("Status", Pending)]
     [Trait("Req", "#274-7.3-乱数")]
     [InlineData(20261205)]
     [InlineData(42)]
