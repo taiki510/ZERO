@@ -101,6 +101,8 @@ test('CASE-01（M2.5 の範囲：場面1・4・5・7・9）：取り違えず、
   await meter.scene('1 受付', '医事職員A')
   await meter.key('F2')
   await meter.ready(page.getByLabel('カナ（先頭から）'))
+  // 探す画面を開いたときのフォーカスは「患者ID」の欄。カナの欄へは Tab で移る。
+  await meter.key('Tab')
   await meter.type(page.getByLabel('カナ（先頭から）'), 'カクウ ハルコ')
   await meter.key('Enter')
   const results = page.getByRole('row').filter({ hasText: 'カクウ' })
@@ -141,6 +143,8 @@ test('CASE-01（M2.5 の範囲：場面1・4・5・7・9）：取り違えず、
   await meter.scene('4 経過を見る（P1 を探して開き、診察画面を開く）', '医師A')
   await meter.key('F2')
   await meter.ready(page.getByLabel('カナ（先頭から）'))
+  // 探す画面を開いたときのフォーカスは「患者ID」の欄。カナの欄へは Tab で移る。
+  await meter.key('Tab')
   await meter.type(page.getByLabel('カナ（先頭から）'), 'カクウ ハルコ')
   await meter.key('Enter')
   const doctorResults = page.getByRole('row').filter({ hasText: 'カクウ' })
@@ -181,9 +185,13 @@ test('CASE-01（M2.5 の範囲：場面1・4・5・7・9）：取り違えず、
   await meter.ready(page.getByText(/記録：確定（確定：/))
   // R5：記録が確定し、確定した医師・日時が残る。
   await expect(page.getByText('診察終了', { exact: true }).first()).toBeVisible()
-  // 医師Bの端末は、P1' を開いたまま（別の患者の画面が開いていても、医師Aの操作は P1 にだけ結び付く。S1）。
-  const otherStillOpen = await otherTerminal.page.getByRole('banner').textContent()
-  console.log(`医師Bの端末の帯（場面7の後）：${otherStillOpen?.includes(p1x.number) === true ? `P1' を開いたまま` : 'P1\' を開いていない（ログアウト・ロックなど）'}`)
+  // R5（API）：P1 の受付に確定した記録が1つ。記録を読めるのは医師なので、医師でログインしている間に確かめる（数えない）。
+  const p1Records = await api(page, 'GET', `/api/encounters/${p1Encounter}/records`)
+  expect(p1Records.status).toBe(200)
+  expect(p1Records.json.finalizedVersions as unknown[]).toHaveLength(1)
+  // 固定する条件：医師Bの端末は、場面7の確定まで P1' を開いたまま（別の患者の画面が開いていても、医師Aの操作は P1 にだけ結び付く。S1）。
+  await expect(otherTerminal.page.getByRole('banner')).toContainText(p1x.number)
+  await expect(otherTerminal.page.getByRole('heading', { name: new RegExp(`患者ID ${p1x.number}`) }).first()).toBeVisible()
   await otherTerminal.close()
   await logout(page)
 
@@ -208,14 +216,11 @@ test('CASE-01（M2.5 の範囲：場面1・4・5・7・9）：取り違えず、
   const counts = await meter.finish()
 
   // ---- 合否（R・S） ----
-  // R5：P1 の受付に確定した記録が1つ。
-  const p1Records = await api(page, 'GET', `/api/encounters/${p1Encounter}/records`)
-  // 事務は記録を読めないことがある（職種の範囲）。読めないときは画面の表示（上）で R5 を確かめたことにする。
-  if (p1Records.status === 200) expect((p1Records.json.finalizedVersions as unknown[]).length).toBe(1)
+  // R5 は、場面7の後（医師でログインしている間）に画面と API で確かめた。
   // R9：送信が受理された。
   const ledger = await api(page, 'GET', `/api/encounters/${p1Encounter}/billing-submissions`)
   expect(ledger.status).toBe(200)
-  expect(JSON.stringify(ledger.json.state)).toContain('accepted')
+  expect((ledger.json.state as { status: unknown }).status).toBe('accepted')
   // R12（M2.5 の範囲）：P1 の受付は会計待ちまで進んだ。
   const p1Visit = await api(page, 'GET', `/api/encounters/${p1Encounter}`)
   expect(p1Visit.json.status).toBe('awaiting_billing')

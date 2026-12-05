@@ -5,7 +5,7 @@
 //   画面の移り変わり：本体の最初の見出し（main の中の最初の h1・h2。画面によって見出しの段が違うため）が変わった回数。確かめの窓（dialog）が開いた回数は別に数える
 //   待ち時間：操作を終えてから、職員が次に進むために待つ表示が出るまでの時間（ready で測る）
 // 数字は合否にしない（case-comparison.md の2）。合否（症例の R・S）は試験の expect で確かめる。
-import type { Locator, Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
 /** 入力のまとまりが二重入力かどうか。ZERO の中にある情報か、症例では ZERO の外（紙・予約台帳・別の端末）にある情報を写したか。 */
 export type Duplicate = { readonly inZero?: readonly string[]; readonly outside?: readonly string[] }
@@ -31,7 +31,10 @@ export type CaseMeter = {
   click(target: Locator): Promise<void>
   /** 今の場所（フォーカスのある所）でキーを押す。 */
   key(key: string): Promise<void>
-  /** 欄に文字を入れる（1つの欄への入力のまとまりを1回とする）。 */
+  /**
+   * 欄に文字を入れる（1つの欄への入力のまとまりを1回とする）。入れる前に、その欄にフォーカスがあることを確かめる。
+   * 欄へ移る操作（Tab・クリック）は数える操作なので、手順の側で meter.key('Tab') か meter.click(欄) として書く（case-comparison.md の3.1）。
+   */
   type(target: Locator, text: string, duplicate?: Duplicate): Promise<void>
   /** 選ぶ操作（矢印・クリック）で入れた二重入力を、今の場面に記す（操作の回数は増やさない）。 */
   note(duplicate: Duplicate): void
@@ -111,6 +114,8 @@ export function caseMeter(page: Page): CaseMeter {
     async type(target, text, duplicate) {
       const s = scene()
       await observe()
+      // fill() は狙った欄へ自分でフォーカスを移すため、欄を移る操作が数から漏れる。職員がその欄にいることを先に確かめる（#316 のレビュー）。
+      await expect(target, 'meter.type：入れる前にその欄にフォーカスがありません。欄へ移る操作（Tab・クリック）を手順に書いてください').toBeFocused()
       await target.fill(text)
       s.operations++
       s.entries++
