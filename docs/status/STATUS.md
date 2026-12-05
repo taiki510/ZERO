@@ -1,4 +1,4 @@
-最終更新：2026-12-05 221周目（#329・#331 の臨床安全の実装前の確かめが「足りる」。#273・#274 の実装の developer を起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 222周目（#273・#274 の developer が5時間枠の上限で失敗→起動し直し。#316・#332 の code-reviewer を起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -30,6 +30,8 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 - 消せずに残した作業コピー（未コミットの変更あり）：多数（`git worktree list` 参照）
 
 ## 次にやること
+
+- 222周：developer #273（残った作業コピーあり）・#274（ローカルの feat/274-tenant-export）を起動し直し済み。#316 は code 再レビュー中、#332 は code 中（architect は承認済み）。#328 は CI を流し直し（Gate guard の失敗は関門ファイルのため想定どおり、再レビュー後に gate-change-approved）。#323 は #328 の後。#329・#331 の CI の落ちは実装なしのため想定どおり。
 
 - 221周：#329・#331 は臨床安全が「足りる」（対象 8665262・be8991a）。developer #273・#274 を起動（受入テストのブランチの上に実装のPR。実装のPRには code・security・clinical-safety・qa を起動、指示に「#228 の試しの対象」）。#329・#331 は実装のPRを取り込んだ周に閉じる。#328・#332 は CI がランナー待ち（承認後、#328 は code・security を再起動して gate-change-approved→#323 を閉じる、#332 は code-reviewer）。#316 は developer #272 が動作中（終わったら code を再起動）。
 
