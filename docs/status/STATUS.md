@@ -1,4 +1,4 @@
-最終更新：2026-12-06 283周目（#347 の直しを devops-345 に任せた。#344 のCIを再実行）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 284周目（#347 は devops の直しと backend CI 待ち、#344 は CI 待ち。起動なし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
