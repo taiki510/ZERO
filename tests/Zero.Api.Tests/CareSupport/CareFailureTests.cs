@@ -155,6 +155,7 @@ public sealed class CareFailureTests : CareTestBase
             ["patientKey"] = Key("P-0003"), ["expectedVersion"] = 1, ["reason"] = "other", ["note"] = "試験",
         });
         Assert.Equal(HttpStatusCode.Conflict, end.StatusCode);
+        Assert.EndsWith("patient-mismatch", await ProblemCodeAsync(end), StringComparison.Ordinal);
         Assert.Equal("active", await Db("SELECT status FROM care.enrollment WHERE tenant_id=@t AND id=@i", ("t", c.Tenant.Id), ("i", enrollmentId)));
         // 拒んだことは監査に残る（6.5）。氏名・電話番号・メモの本文は載らない（8.4）
         Assert.True(await Count("SELECT count(*) FROM audit.audit_entry WHERE tenant_id=@t", ("t", c.Tenant.Id)) > 0);
@@ -197,8 +198,14 @@ public sealed class CareFailureTests : CareTestBase
         await PutSourceAsync(c, PatientResource("pt-a", "P-0101", active: false), PatientResource("pt-d", "P-0102", deceased: true),
             PatientResource("pt-x1", "P-0103"), PatientResource("pt-x2", "P-0103"));
         var before = await TablesRowCountAsync(c);
+        // 設計メモ 6.5：鍵の患者がちょうど1人いて、active で死亡でなく、生年月日が一致するときだけ登録を作り、そうでなければ
+        // 409 patient-confirmation-mismatch で何も書かない（8.5 にこの場合の別の符号はないので、同じ符号と読んだ）
         foreach (var number in new[] { "P-0101", "P-0102", "P-0103", "P-9999" })
-            Assert.False((await EnrollAsync(c, number)).IsSuccessStatusCode, $"{number} が登録できてしまった");
+        {
+            var response = await EnrollAsync(c, number);
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.EndsWith("patient-confirmation-mismatch", await ProblemCodeAsync(response), StringComparison.Ordinal);
+        }
         Assert.Equal(before, await TablesRowCountAsync(c));
     }
 

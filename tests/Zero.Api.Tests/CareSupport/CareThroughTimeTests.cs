@@ -75,6 +75,14 @@ public sealed class CareThroughTimeTests : CareTestBase
         Assert.Equal(c.NurseB.StaffId, await Db("SELECT assignee_staff_id FROM care.task WHERE tenant_id=@t AND id=@i", ("t", c.Tenant.Id), ("i", taskId)));
         Assert.False(ListHasTask(await ListTasksAsync(c, c.NurseA, "state=open&assignee=" + c.NurseA.StaffId), taskId));
         Assert.True(ListHasTask(await ListTasksAsync(c, c.NurseB, "state=open&assignee=me"), taskId));
+        // 担当が替わっても、前の担当の連絡の結果（不通）とメモ、引継ぎのメモが、看護師Bの作業の詳細に見える（#273「担当が替わっても引き継がれる」。8.1 の GET /tasks/{id}）。
+        // 項目名は設計メモにないので、応答の本文に値が載っていることだけを比べる
+        var detailForB = await (await As(c.NurseB)).GetAsync($"{Care}/tasks/{taskId}");
+        Assert.Equal(HttpStatusCode.OK, detailForB.StatusCode);
+        var detailText = (await JsonOf(detailForB))!.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        Assert.Contains("not_reached", detailText, StringComparison.Ordinal);
+        Assert.Contains("折り返しを依頼", detailText, StringComparison.Ordinal);
+        Assert.Contains("明日以降は看護師Bが担当します", detailText, StringComparison.Ordinal);
 
         // D+45：D+49 の予約が入る。P2' の予約では閉じられない（S2）。P2 の予約で「対応済み（予約あり）」で閉じる（R7・R8）
         AdvanceDays(1);
@@ -319,6 +327,61 @@ public sealed class CareThroughTimeTests : CareTestBase
         // 戻れば、次の抽出は普通に動く
         Assert.True((await (await As(c.NurseA)).SendAsync(HttpMethod.Put, DevSourceAvailability, new JsonObject { ["available"] = true })).IsSuccessStatusCode);
         await ExtractOkAsync(c);
+    }
+
+    [Fact]
+    public async Task AC_source_failing_in_the_middle_of_an_extraction_returns_503_and_uses_none_of_the_partial_reads()
+    {
+        // 設計メモ 6.1 の4：連携元が抽出の途中で読めなくなったら、途中まで読めた結果も使わず source_failed を記録して 503。
+        // 読めなかった患者を「受診あり」「対象外」に数えず、登録の状態・作業の印も更新しない（PR #329 の実装前の確かめ 必須2）。
+        // 途中で失敗させる方法は設計メモにない（G8 の続き：可用の口に「n 回読んだ後に失敗する」を足すと推測。読み＝連携元の口の1回の呼び出し）。
+        // 患者を読む順と、1人の中での読みの順は実装が決めるので、n を 1 から全部を読み終える手前まで動かし、どこで止まっても同じことを確かめる。
+        var c = await SetUpCareAsync();
+        var d0 = Today();
+        await PutSourceAsync(c,
+            PatientResource("pt-2", "P-0002"), EncounterResource("enc-2-0", "pt-2", "finished", d0),
+            PatientResource("pt-11", "P-0011"), EncounterResource("enc-11-0", "pt-11", "finished", d0),
+            PatientResource("pt-12", "P-0012"), EncounterResource("enc-12-0", "pt-12", "finished", d0));
+        await UseC2Async(c);
+        await EnrollOkAsync(c, "P-0002");
+        await EnrollOkAsync(c, "P-0011");
+        await EnrollOkAsync(c, "P-0012");
+        AdvanceDays(42);
+        // P-0002・P-0011 は C2 で拾われるはず。P-0012 は今日受診したので拾われない（読めれば not_matching か対象外に数えられる側）
+        await PutSourceAsync(c, EncounterResource("enc-12-42", "pt-12", "finished", Today()));
+        var before = await TablesRowCountAsync(c);
+        var runsBefore = await Count("SELECT count(*) FROM care.extraction_run WHERE tenant_id=@t", ("t", c.Tenant.Id));
+        // 3人 × 3つの読み（患者・予定・受診。4.2 の表）＝ 9。最後の読みの手前で止まる場合まで試す
+        for (var failAfter = 1; failAfter <= 8; failAfter++)
+        {
+            Assert.True((await (await As(c.NurseA)).SendAsync(HttpMethod.Put, DevSourceAvailability,
+                new JsonObject { ["available"] = true, ["failAfterReads"] = failAfter })).IsSuccessStatusCode);
+            var run = await ExtractAsync(c);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, run.StatusCode);
+            Assert.EndsWith("care-source-unavailable", await ProblemCodeAsync(run), StringComparison.Ordinal);
+            // 継続管理の表の行の数が変わらない（読めた患者の分だけ作業を作らない）
+            Assert.Equal(before, await TablesRowCountAsync(c));
+            Assert.Equal(0, await TaskCountAsync(c, "P-0002"));
+            Assert.Equal(0, await TaskCountAsync(c, "P-0011"));
+            // 失敗の実行が1行だけ増え、source_failed で、どの件数にも数えていない
+            Assert.Equal(runsBefore + failAfter, await Count("SELECT count(*) FROM care.extraction_run WHERE tenant_id=@t", ("t", c.Tenant.Id)));
+            Assert.Equal("source_failed", await Db("SELECT outcome FROM care.extraction_run WHERE tenant_id=@t ORDER BY run_at DESC LIMIT 1", ("t", c.Tenant.Id)));
+            Assert.Equal(0L, await Count("""
+                SELECT created_count + already_open_count + suppressed_count + unreadable_count + out_of_scope_count + not_matching_count
+                FROM care.extraction_run WHERE tenant_id=@t ORDER BY run_at DESC LIMIT 1
+                """, ("t", c.Tenant.Id)));
+            Assert.Equal(0, await Db("SELECT out_of_scope_count FROM care.extraction_run WHERE tenant_id=@t ORDER BY run_at DESC LIMIT 1", ("t", c.Tenant.Id)));
+            // 登録の状態も更新しない（一度も抽出していないので NULL のまま。6.1 の4）
+            Assert.Equal(0L, await Count("SELECT count(*) FROM care.enrollment WHERE tenant_id=@t AND (last_source_state IS NOT NULL OR last_run_id IS NOT NULL)", ("t", c.Tenant.Id)));
+            Clock.Advance(TimeSpan.FromSeconds(1)); // 実行の行の run_at の順を決める
+        }
+
+        // 対照：連携元が最後まで読めれば、同じ日の抽出で2人に作業ができる（上の確かめが、拾う患者のいない空振りでないこと）
+        Assert.True((await (await As(c.NurseA)).SendAsync(HttpMethod.Put, DevSourceAvailability, new JsonObject { ["available"] = true })).IsSuccessStatusCode);
+        await ExtractOkAsync(c);
+        Assert.Equal(1, await OpenTaskCountAsync(c, "P-0002"));
+        Assert.Equal(1, await OpenTaskCountAsync(c, "P-0011"));
+        Assert.Equal(0, await TaskCountAsync(c, "P-0012"));
     }
 
     [Fact]

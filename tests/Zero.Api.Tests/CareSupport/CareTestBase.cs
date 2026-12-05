@@ -22,6 +22,8 @@ namespace Zero.Api.Tests.CareSupport;
 /// G5 JSON の列挙の値は、DB の列の値（open・done・cancelled、appointment_booked、phone、reached など。5.1・5.2）と同じ文字列。
 /// G6 問題の本文の type は、末尾が設計メモ 8.5 の符号と一致する（本体は urn:zero:problem:&lt;符号&gt;）。
 /// G8 連携元を「読めない」状態にする口 PUT /api/dev/care-source/availability（本文 { available: false }）。設計メモ 9.2 は「連携元が読めない日」を試すとだけ書き、方法を決めていない。
+///    抽出の途中で読めなくなる場合（6.1 の4）は、本文 { available: true, failAfterReads: n } で、その医療機関の連携元の口（4.2 の3つの読み）の呼び出しが
+///    n 回成功した後、以降の呼び出しが失敗する（接続できないのと同じ扱い）と推測した。数は PUT のたびに 0 から数え直す。{ available: true } だけなら失敗させない。
 /// G7 設定の値は { "days": n }、使わないは { "off": true }（tenant-settings.md 6節の表）。ClinicalRule の変更は管理者が行う（同 11節の未決のまま）。
 /// 試験の中の「今日」は DI の TimeProvider（FakeClock。AuthTestBase）を進めて動かす。時計は 2026-12-02 18:00（日本時間）から始まる。
 /// 日を進めたら職員はログインし直す（設計メモ 9.2）。同じ日の同じ職員は同じブラウザを使い回す（同じ時刻の二度目のログインの二要素コードの再利用を避ける）。

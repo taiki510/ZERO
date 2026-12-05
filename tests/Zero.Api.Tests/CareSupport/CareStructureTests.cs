@@ -1,4 +1,6 @@
 using System.Reflection;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Zero.Api.Tests.Auth;
@@ -109,35 +111,6 @@ public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
     }
 
     [Fact]
-    public async Task ADR0027_fixture_source_stops_startup_outside_development_and_testing()
-    {
-        await using var root = new ZeroApiFactory();
-        await root.InitializeAsync();
-        using var staging = root.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("environment", "Staging");
-            builder.UseSetting("CareSupport:Sources:kakuu-01:Kind", "fixture");
-            builder.UseSetting("CareSupport:Sources:kakuu-01:PatientIdentifierSystem", "https://example.invalid/fhir/sid/kakuu-patient-number");
-        });
-        Assert.ThrowsAny<Exception>(() => staging.CreateClient());
-    }
-
-    [Fact]
-    public async Task ADR0027_dev_source_endpoint_is_not_registered_outside_development_and_testing()
-    {
-        await using var root = new ZeroApiFactory();
-        await root.InitializeAsync();
-        using var staging = root.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("environment", "Staging");
-            // 連携元の構成を置かない（fixture でない）起動は成り立つ。ここで e2e の口が一覧に載らないこと
-        });
-        using var client = staging.CreateClient();
-        var routes = staging.Services.GetServices<EndpointDataSource>().SelectMany(s => s.Endpoints).OfType<RouteEndpoint>().Select(e => e.RoutePattern.RawText ?? "");
-        Assert.DoesNotContain(routes, r => r.StartsWith("/api/dev/care-source", StringComparison.OrdinalIgnoreCase));
-    }
-
-    [Fact]
     public void AC_range7_task_kind_code_has_one_provisional_definition_and_unknown_codes_are_rejected()
     {
         var fhir = Load("Zero.CareSupport.Fhir");
@@ -148,5 +121,131 @@ public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
         Assert.Contains("https://zero-emr.invalid/fhir/CodeSystem/care-task-kind", constants);
         Assert.Contains("missed-visit-follow-up", constants);
         Assert.Contains("https://zero-emr.invalid/fhir/NamingSystem/care-task", constants);
+    }
+}
+
+/// <summary>
+/// 架空の連携元（fixture）と e2e の口を、開発・試験以外の環境で使わせない（設計メモ 4.3・9.1・9.4、ADR-0027）。
+/// 起動が成り立つ「開発・試験以外の環境」として LocalCompose を使う（会計連携の模擬と開発用DBの資格情報は許されるが、
+/// 設計メモ 4.3 は fixture を Development・Testing だけに許す）。Staging・Production は会計連携の模擬の確かめ（visit-flow.md 7.4）で
+/// 先に止まるので、診療支援層の確かめの試験には使えない（PR #329 の実装前の確かめ 必須1）。
+/// 「止まったこと」だけでなく、同じ環境で fixture を置かなければ起動すること（対照）と、止まった理由が診療支援層の連携元の設定であることまで比べる。
+/// </summary>
+[Trait("Status", "Pending")]
+[Trait("Issue", "273")]
+public sealed class CareStartupTests : IAsyncLifetime
+{
+    private const string SourceKind = "CareSupport:Sources:kakuu-01:Kind";
+    private const string SourceSystem = "CareSupport:Sources:kakuu-01:PatientIdentifierSystem";
+    private const string PatientSystem = "https://example.invalid/fhir/sid/kakuu-patient-number";
+
+    private readonly TestDatabase _database = new();
+
+    public async ValueTask InitializeAsync()
+    {
+        await _database.CreateAsync();
+        using var testing = new Factory(_database, "Testing", None());
+        Assert.Null(testing.TryStart()); // 移行を当てる（LocalCompose の起動は移行の接続文字列を持たない）
+    }
+
+    public async ValueTask DisposeAsync() => await _database.DisposeAsync();
+
+    private sealed class Factory(TestDatabase db, string environment, IReadOnlyDictionary<string, string> settings) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment(environment);
+            builder.UseSetting("ConnectionStrings:Zero", db.ConnectionString);
+            if (environment == "Testing")
+            {
+                builder.UseSetting("ConnectionStrings:ZeroMigration", db.OwnerConnectionString);
+                builder.UseSetting("Database:MigrateOnStartup", "true");
+            }
+            else
+            {
+                builder.UseSetting("Database:MigrateOnStartup", "false"); // 通常の起動は ConnectionStrings:ZeroMigration を持たない
+            }
+
+            builder.UseSetting("Zero:LoginSourceCleanup:Enabled", "false");
+            builder.UseSetting("BillingLink:Adapter", "mock");
+            foreach (var (key, value) in settings) builder.UseSetting(key, value);
+        }
+
+        /// <summary>起動する。止まれば例外の全部の文言（入れ子を含む）を返し、起動できれば null を返す。</summary>
+        public string? TryStart()
+        {
+            try
+            {
+                using var client = CreateClient();
+                return null;
+            }
+            catch (Exception ex)
+            {
+                var text = new System.Text.StringBuilder();
+                for (var e = ex; e is not null; e = e.InnerException!) text.AppendLine(e.Message);
+                return text.ToString();
+            }
+        }
+
+        public List<string> Routes() =>
+            Services.GetServices<EndpointDataSource>().SelectMany(s => s.Endpoints).OfType<RouteEndpoint>().Select(e => e.RoutePattern.RawText ?? "").ToList();
+    }
+
+    private static Dictionary<string, string> None() => [];
+
+    private static Dictionary<string, string> Fixture() => new() { [SourceKind] = "fixture", [SourceSystem] = PatientSystem };
+
+    [Fact]
+    public void ADR0027_local_compose_starts_without_a_fixture_source_so_the_environment_is_usable_for_the_checks_below()
+    {
+        // 対照：この環境が、診療支援層と関係のない理由で止まらないこと。ここが落ちると、下の「止まる」試験は空振りになる。
+        using var factory = new Factory(_database, "LocalCompose", None());
+        Assert.Null(factory.TryStart());
+    }
+
+    [Theory]
+    [InlineData("LocalCompose")]
+    [InlineData("localcompose")] // 環境名の大文字小文字を変えても同じ扱い（ASP.NET Core の環境名の比較）
+    public void ADR0027_fixture_source_stops_startup_outside_development_and_testing(string environment)
+    {
+        using (var withoutFixture = new Factory(_database, environment, None()))
+            Assert.Null(withoutFixture.TryStart()); // 同じ環境で fixture を置かなければ起動する（止まる理由が fixture であることの対照）
+
+        using var factory = new Factory(_database, environment, Fixture());
+        var message = factory.TryStart();
+        Assert.NotNull(message);
+        // 止まった理由が診療支援層の連携元の設定であること（会計連携・資格情報・DBの利用者の確かめで止まったのではない）
+        Assert.Contains("CareSupport", message!, StringComparison.Ordinal);
+        Assert.Contains("fixture", message!, StringComparison.Ordinal);
+        Assert.DoesNotContain("BillingLink", message!, StringComparison.Ordinal);
+        Assert.DoesNotContain("ConnectionStrings", message!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Testing")]
+    public void ADR0027_fixture_source_is_allowed_in_development_and_testing(string environment)
+    {
+        using var factory = new Factory(_database, environment, Fixture());
+        Assert.Null(factory.TryStart());
+    }
+
+    [Fact]
+    public void ADR0027_dev_source_endpoint_is_not_registered_outside_development_and_testing()
+    {
+        using var factory = new Factory(_database, "LocalCompose", None());
+        Assert.Null(factory.TryStart()); // 起動できたうえで、経路の一覧を見る
+        var routes = factory.Routes();
+        Assert.Contains(routes, r => r.StartsWith("/api/care", StringComparison.OrdinalIgnoreCase)); // 診療支援層そのものは載っている（一覧が空の空振りを防ぐ）
+        Assert.DoesNotContain(routes, r => r.StartsWith("/api/dev/care-source", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ADR0027_dev_source_endpoint_is_registered_in_testing_with_a_fixture_source()
+    {
+        // 対照：上の「載らない」が、口をどこにも作っていないことで通る空振りでないこと。
+        using var factory = new Factory(_database, "Testing", Fixture());
+        Assert.Null(factory.TryStart());
+        Assert.Contains(factory.Routes(), r => r.StartsWith("/api/dev/care-source/bundles", StringComparison.OrdinalIgnoreCase));
     }
 }
