@@ -31,6 +31,7 @@
 | --- | --- | --- |
 | HZ-001〜099 | 患者の識別（登録・検索・患者を開く・切り替え・基本情報の訂正・二重登録） | REQ-201〜204・208・209、REQ-205 の7、NFR-014、NFR-015、NFR-027 |
 | HZ-101〜199 | 受付・診療録・会計連携の流れ（受付の作成と取消、診察の記録の下書きと確定、受付の状態、レセコンへの送信） | REQ-103、REQ-105、REQ-301、REQ-303、REQ-320、REQ-501〜503・505、NFR-012 の3・4、NFR-027 の3・4 |
+| HZ-201〜299 | 予約と患者集団の継続管理（予約の状態、受診中断の抽出、担当の割当） | REQ-101、M5 の要求（#273 で書く） |
 
 M3 で足す見込みの領域（処方・検査の指示・検査結果の取り込み。記録・受付の流れは M2.5 で HZ-101〜 として足した。たとえば「記録や処方を別の患者の画面で入れる」「検査結果が別の患者に結び付く」「確定した記録が上書きされる」）は、その設計メモを書くときに行を足す。
 
@@ -204,7 +205,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 対策：REQ-301 の1、NFR-027 の3・4。記録の書き込みはすべて本文に `patientId`・`encounterId` を持ち、サーバーが記録・受付の患者と照らして 409 `record-context-mismatch`（`visit-flow.md` 6.2・6.3・7節）。DB は版・下書きを記録と患者の組の外部キーで結ぶ（5.2）。下書き（`records.record_draft`）の `patient_id`・`record_id`・`version_number`・`tenant_id` は、表の所有者が作る `BEFORE UPDATE` のトリガーで書き換えを拒み、`zero_app` からは外せない（`visit-flow.md` 5節の共通の決まり。PR #251 の security の必須1）。受付の状態（`reception.encounter_state`）の `tenant_id`・`encounter_id` も同じ形で守る。
 - 確かめている試験：受付DB `app_connection_cannot_rewrite_the_identifying_columns_of_the_state_row_and_the_row_stays`・`app_connection_cannot_disable_the_trigger_cannot_turn_off_triggers_by_session_setting_and_the_trigger_is_enabled`（受付の状態の行の守る列。#244 の PR で、トリガーを作らない移行に変えると両方が落ちることを確かめた）／受付API `REQ301_1_start_with_a_patient_that_does_not_belong_to_the_encounter_is_409_and_nothing_changes`・`REQ103_5_cancel_with_a_different_patient_in_the_body_is_409_context_mismatch_and_changes_nothing`（受付の書き込みの本文の患者の照らし合わせ。#244）
 - 確かめている試験（#245）：記録API `NFR027_a_body_that_names_another_patient_or_encounter_is_409_record_context_mismatch_and_nothing_is_written`・`NFR027_a_body_that_names_another_encounter_of_the_same_patient_is_409_and_only_the_opened_encounter_can_be_finalized`・`NFR027_a_save_or_finalize_without_the_patient_or_encounter_in_the_body_is_400_and_writes_nothing`／記録DB `app_connection_cannot_rewrite_the_identifying_columns_of_a_draft_and_the_row_stays`・`the_owner_connection_cannot_swap_the_draft_to_another_record_by_removing_the_other_row_first`・`app_connection_cannot_disable_the_trigger_cannot_turn_off_triggers_by_session_setting_and_the_trigger_is_enabled`・`a_version_or_draft_cannot_point_at_a_record_of_another_patient_or_another_record`／診察画面 `HZ-101：受付の患者が帯2の患者と違えば、4欄を出さない`・`NFR-027：保存が 409 record-context-mismatch なら、入力を残したまま読むだけにし、自動の保存も止める`／記録API（実装）`the_soap_text_does_not_reach_the_logs_or_the_answers_on_refused_and_failed_paths`（409 `record-context-mismatch` の応答とログに SOAP の文・氏名が出ない）
-- まだ確かめていないこと：複数のタブで別の患者を開いたままの保存・確定の通し（NFR-027 の4）は #247。画面の側の守り（開いている患者の表示）は #88。
+- まだ確かめていないこと：複数のタブで別の患者を開いたままの保存・確定の通し（NFR-027 の4）。#247 の受入条件に入っておらず、通し試験（PR #302）にも入らなかったので、#309 で足す。画面の側の守り（開いている患者の表示）は #88。
 
 ### HZ-102 共用の端末で、前の医師の下書きに別の医師が書き足す・確定する
 
@@ -216,7 +217,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 画面の側（#185）：帯1受入「UI-2-2：帯1に氏名と、セッションの職種の名前（日本語）が出る」「UI-2-3：「ロック」を押すと POST /api/auth/lock を呼び、業務画面を消してロック画面を出す」「UI-2-3：「ログアウト」を押すと POST /api/auth/logout を呼んでからログイン画面を出し、業務画面は残らない」／土台「ロック画面で『別の利用者でログインする』を選ぶと、前の利用者の業務画面を出さずにログイン画面になる（NFR-012 の3）」。共用の端末の全体の試験は HZ-112 に並べる。
   - サーバーの照らし（#245）：記録API `NFR012_3_a_second_physician_cannot_save_or_finalize_the_first_physicians_draft_and_the_denial_is_recorded`・`a_second_physician_reusing_the_first_physicians_request_id_is_still_refused_and_gets_no_version`・`the_list_shows_only_the_own_draft_text_and_the_name_of_the_other_author_and_finalized_versions_to_both_physicians`／記録DB `app_connection_cannot_rewrite_the_identifying_columns_of_a_draft_and_the_row_stays`（`author` を含む）・`app_connection_cannot_disable_the_trigger_cannot_turn_off_triggers_by_session_setting_and_the_trigger_is_enabled`・`a_version_finalized_by_someone_other_than_the_author_is_refused_by_the_database_in_this_stage`・`the_owner_connection_cannot_swap_the_draft_to_another_record_by_removing_the_other_row_first`／記録API（実装）`the_soap_text_does_not_reach_the_logs_or_the_answers_on_refused_and_failed_paths`（作成者でない医師の 403 の応答とログに SOAP の文が出ない）
 - まだ確かめていないこと：
-  - ロックの後に別の医師が同じ画面で保存したときの画面の通し（403 `not-draft-author` で読むだけになる）は #247。
+  - ロックの後に別の医師が同じ画面で保存したときの画面の通し（403 `not-draft-author` で読むだけになる）。#247（PR #302）に入らなかったので、#309 で足す。
   - 記録の画面で、ロックの前に下書きとして保存すること（HZ-110、NFR-012 の4）。#245 の診察画面は、画面を移るとき・ログアウトのときは先に下書きを保存するが、手動のロック・自動のロックの前には保存しない（保存していない入力は捨てる。`web-shell.md` 2.0節、PR #263 の臨床安全の推奨1）。#247 で扱う。
 
 ### HZ-103 確定した記録が後から書き換わる
@@ -327,6 +328,34 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 登録できたか分からない状態でログアウトすると、「患者を探して確かめてください」の案内が残らず、次の職員が同じ患者を二重に登録しうる（PR #263 のコード・画面のレビューの推奨1。確かめの文で知らせるようにした（試験：帯1「登録できたか分からないままログアウトを押すと、ログアウトで案内が消えることを書いた専用の文で確かめる…」。#245 の PR で足した）が、案内をログイン画面に持ち越してはいない。同一人物の疑いの一覧で後から拾う。HZ-003）。
   - 実際のブラウザでの見え方の独立の確かめ（PR #263 の動作確認のレビューで、環境の都合で未実施）。
 
+## 予約と患者集団の継続管理（HZ-201〜299）
+
+実験 E2（`docs/research/e2-population-management-fhir.md` 2.4〜2.6節・5節の6。PR #255 の臨床安全のレビューの推奨1）で見つかった、受診中断の抽出から患者が漏れる危険。予約（M3、#306）と継続管理（M5、#273）はまだ作っていないので、対策は要求とチケットの受入条件で、試験はまだない（#271 で足した）。
+
+### HZ-201 来院しなかった予約を「取り消し」と同じ状態にして、受診中断の抽出から漏れる
+
+- 起こりうること：架空の患者が糖尿病の再診の予約日に来なかった。医事職員が予約を「取り消し」にする（または、予約の型に「来院せず」がなく、取り消しか受付の取消に押し込む）。抽出は取り消した予約を対象にしないので、この患者は拾われない（E2 の S09 の B）。
+- 害：受診が途切れた患者に誰も連絡せず、治療の中断に気づくのが遅れる。
+- 対策：予約に「予約済み・来院・受診済み・来院せず・取り消し」を分けて持ち、来院せずを取り消しにも受付の `cancelled` にも押し込まない（REQ-101 の7、#306）。境界で FHIR の Appointment の noshow と cancelled に分けて変換する（#306・#308）。
+- 確かめている試験：まだない（#306・#308 で置く）
+- まだ確かめていないこと：すべて。医事職員が来院しなかった予約を誤って「取り消し」にする操作の誤りは、型を分けても防げない（対策の限界。予約の画面の設計で、取り消しの理由と来院せずの違いを見せるかを #306 で決める）。
+
+### HZ-202 予約を取り消して取り直していない・次の予約がない患者が、抽出の条件の上で拾えない
+
+- 起こりうること：架空の患者が予約を電話で取り消し、取り直さないまま、または診察の後に次の予約を立てないまま、受診が途切れる。抽出の条件が「予定日を過ぎて受診がない」だけだと、過ぎた予定がないので拾えない（E2 の S10・S25）。
+- 害：受診が途切れた患者に誰も連絡しない。
+- 対策：抽出の条件に「最終受診からの期間」を「予定日と受診の有無」と並べて置く（どちらも事務的な条件。値は設定で、既定は使わない。ADR-0014）。どの条件で抽出したかを利用者に見せる（F-23 の非該当側の条件）（#273）。
+- 確かめている試験：まだない（#273 の時間を進める通し試験で置く）
+- まだ確かめていないこと：すべて。期間の条件を使わない設定（既定）のままだと、この患者は拾えない（対策の限界。設定の画面で、使っていない条件を利用者に見せるかを #273 で決める）。予定日の後に別の用件・別の診療科で受診した患者が「受診あり」に数えられて拾えない場合（E2 の 2.6節）も、#273 で受診を診療科で絞るかを決めるまで残る。
+
+### HZ-203 取り消した作業がある予定に新しい作業が作られず、割当済みに見える
+
+- 起こりうること：架空の患者の未受診で作った連絡の作業を、担当の看護師が取り消した（担当の誤りなど）。後で同じ予定についてもう一度割り当てようとすると、条件付きの作成が取り消した作業に一致して何も作らないのに、割当の判定は「割当済み」になる（E2 の S26）。
+- 害：担当が付いていない患者を、付いていると思い込み、誰も連絡しない。
+- 対策：割当は診療支援層の保存先に持つのを基本形にし、閉じた（完了・取消）作業の後の扱いを #273 で決めて動かす。本体へ書き戻す場合は、判定を書き戻しの応答を見てから確定し、作られなかったら「割当なし」と知らせ、取り消した作業がある予定にも新しい作業を作れるようにする（#308 の受入条件、E2 の報告 2.5節）。
+- 確かめている試験：まだない（#273・#308 で置く）
+- まだ確かめていないこと：すべて。完了した作業の後に同じ予定を拾い直すか・いつ拾い直すか（E2 の S27）は #273 で決める。
+
 ---
 
 ## 改訂の記録
@@ -339,3 +368,4 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-04：受付（#244）の試験を、HZ-010・011・101・105・108・109 の「確かめている試験」に書き入れ、「まだ確かめていないこと」を直した。受付の分離の試験の印（`Hazard`）は `ISO` から HZ-011 に直した（PR #257 の臨床安全の推奨3）。
 - 2026-12-04：短い記録（#245）の試験を、HZ-101〜105・109・110 の「確かめている試験」に書き入れ、「まだ確かめていないこと」を直した。
 - 2026-12-04：試験の印（`Hazard`）と一覧を照らし、#245 の試験の漏れを HZ-011・101・102・104・110 に書き入れた。#263 の帯1のログアウトを取り込み、ログアウトの前の下書きの保存（HZ-110）と、登録できたか分からないままのログアウトの文（HZ-112）の試験を足した。
+- 2026-12-05：HZ-101・102 で #247 に任せていた通しの試験が PR #302 に入らなかったので、#309 に付け替えた。予約と患者集団の継続管理の領域（HZ-201〜299）を足し、受診中断の抽出から患者が漏れる危険 HZ-201〜203 を書いた。材料は実験 E2 の報告 5節の6と PR #255 の臨床安全のレビューの推奨1。試験はまだない（#271）。
