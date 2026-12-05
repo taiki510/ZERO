@@ -24,7 +24,9 @@ export ZT_FAKE_DIR="$T/fake" ZT_REAL_GIT="$real_git"
 export GIT_CONFIG_NOSYSTEM=1
 unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ZERO_LOOP_FAILS ZERO_LOOP_ITERATION
 # 連続運転の周の中（PMや担当のセッション）から試験を動かしたとき、本物の連続運転の値を引き継がないようにする
-unset ZERO_LOOP_ORIGIN_MAIN ZERO_PM_RECOVERED ZERO_USAGE_LIMIT_5H ZERO_USAGE_LIMIT_7D ZERO_PM_RECORD_TRIES
+unset ZERO_LOOP_ORIGIN_MAIN ZERO_PM_RECOVERED ZERO_USAGE_LIMIT_5H ZERO_USAGE_LIMIT_7D ZERO_PM_RECORD_TRIES \
+  ZERO_USAGE_STOP_5H ZERO_USAGE_STOP_7D ZERO_AGENTS_LOOP ZERO_LOOP_USAGE_WATCH_SEC ZERO_LOOP_USAGE_WATCH_NEAR_SEC \
+  ZERO_USAGE_WRAPUP_GRACE_SEC ZERO_STOP_WRAPUP_GRACE_SEC ZERO_AUDIT_WRAPUP_GRACE_SEC
 # 本物のオーナーへの通知のトピック名を引き継がない（#176。送り先は偽の curl だが、試験の記録に残さないため）
 unset ZERO_NTFY_TOPIC zero_ntfy_topic
 # 止まりの知らせ（#277）の長さも、本物の設定を引き継がない
@@ -246,12 +248,12 @@ echo "== 3. 区切る（リセット＋余裕まで待つ。Claude のPMは起�
 # リセット（3秒後）＋余裕（2秒）までの待ちを1回だけ記録した。値はリセット時刻から逆算するので、問い合わせから
 # 待ちに入るまでにかかった分だけ5秒より短くなる（混んでいると1秒になることもある）。5秒を超えれば誤り
 reset_wait_ok() { [[ "$(waits)" =~ ^[1-5]\ $ ]]; }
-probe 0.80 0.20 allowed allowed 3; pm false "NEXT_CYCLE=continue"
+probe 0.92 0.20 allowed allowed 3; pm false "NEXT_CYCLE=continue"
 run_loop 1
-check "5時間枠75%以上でPMを起動しない" '[[ $(count pm) == 0 ]]'
+check "5時間枠90%以上でPMを起動しない" '[[ $(count pm) == 0 ]]'
 check "リセット3秒＋余裕2秒を待つ（${ELAPSED}秒）" 'grep -q "枠のリセットまで待ちます" "$F/loop.log" && reset_wait_ok && (( ELAPSED >= 4 ))'
-probe 0.10 0.91 allowed allowed 3600 3; run_loop 1
-check "週間枠90%以上でPMを起動せず、週間枠のリセットまで待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "上限に達した枠：週間枠" "$F/loop.log" && reset_wait_ok && (( ELAPSED >= 4 ))'
+probe 0.10 0.96 allowed allowed 3600 3; run_loop 1
+check "週間枠95%以上でPMを起動せず、週間枠のリセットまで待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "上限に達した枠：週間枠" "$F/loop.log" && reset_wait_ok && (( ELAPSED >= 4 ))'
 # 手動のリセットのまね：リセットまで1日ある待ちに入ったら、使用率を0%にする
 probe 0.10 0.96 allowed allowed 3600 86400; pm false "NEXT_CYCLE=idle"
 : >"$F/loop.log"
@@ -264,13 +266,13 @@ check "状態が rejected ならPMを起動しない" '[[ $(count pm) == 0 ]] &&
 probe 0.50 0.20 allowed allowed 2; EXTRA_ENV="ZERO_USAGE_LIMIT_5H=50" run_loop 1
 check "上限を環境変数で変えられる（50%）" '[[ $(count pm) == 0 ]] && grep -q "上限 50%" "$F/loop.log"'
 mkdir -p "$HOME/.config/zero"; echo "ZERO_USAGE_LIMIT_5H=95" >"$HOME/.config/zero/pm.env"
-probe 0.80 0.20; pm false "NEXT_CYCLE=idle"; run_loop 1
+probe 0.93 0.20; pm false "NEXT_CYCLE=idle"; run_loop 1
 check "pm.env（~/.config/zero）の上限（95%）が効く" '[[ $(count pm) == 1 ]]'
 rm "$HOME/.config/zero/pm.env"
-probe 0.7496 0.20; usage_kv
-check "境界：74.96% は 75.0% に丸めて区切る" '[[ $USAGE_RC == 3 ]] && grep -q "^five_hour_pct=75$" "$F/kv"'
-probe 0.7449 0.20; usage_kv
-check "境界：74.49% は続行" '[[ $USAGE_RC == 0 ]] && grep -q "^decision=continue$" "$F/kv"'
+probe 0.8996 0.20; usage_kv
+check "境界：89.96% は 90.0% に丸めて区切る" '[[ $USAGE_RC == 3 ]] && grep -q "^five_hour_pct=90$" "$F/kv"'
+probe 0.8949 0.20; usage_kv
+check "境界：89.49% は続行" '[[ $USAGE_RC == 0 ]] && grep -q "^decision=continue$" "$F/kv"'
 
 echo "== 4. 測れない（少し待って確かめ直す。続行として扱わない） =="
 : >"$F/probe.out"; echo 1 >"$F/probe.rc"
@@ -451,7 +453,7 @@ check "サイクルが成功したら、知らせを閉じる（手元の記録�
 pm true "ログインが切れている" 0
 EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
 check "失敗が続くときも知らせる。閉じた後の新しい停止は、新しい Issue にする" '[[ $(jq "[.[] | select(.state == \"OPEN\")] | .[0].number" "$F/issues.json") == 101 ]] && grep -q "サイクルが失敗した" "$F/issue-101.body"'
-probe 0.80 0.20 allowed allowed 3
+probe 0.92 0.20 allowed allowed 3
 EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
 check "使用量のリセット待ちは、起動できない状態に数えない" '[[ ! -e "$st/pm-loop-stall-since" ]] && [[ $(grep -c "gh issue create" "$F/gh.log") == 2 ]]'
 probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
@@ -1321,6 +1323,133 @@ run_loop 1
 check "次にPMが最後まで動いた周の後に、pm-wake.log に移して消す" '[[ ! -e "$st/pm-wake.txt" ]] && grep -qP "^[0-9]+\t無言\t20261205T010000Z-developer-530\t" "$st/pm-wake.log"'
 for p in "${spids[@]}"; do kill "$p" 2>/dev/null; done
 rm -rf "$st/agents" "$st/pm-wake.txt" "$st/pm-wake.log" "$st/pm-wake-seen"
+
+echo "== 22. 使用量の段階と、停止・緊急停止を、動いている担当に届ける（#320） =="
+# 段階の判定（usage-check.sh の stage）
+stage_of() { probe "$@"; usage_kv; sed -n 's/^stage=//p' "$F/kv"; }
+ok=1
+for c in "0.50 0.20 ok" "0.80 0.20 near" "0.8996 0.20 wrapup" "0.97 0.20 wrapup" "0.98 0.20 stop" "0.10 0.93 near" "0.10 0.95 wrapup" "0.10 0.98 stop"; do
+  set -- $c
+  got="$(stage_of "$1" "$2")"
+  [[ "$got" == "$3" ]] || { ok=0; echo "      | 5時間枠 $1・週間枠 $2：段階 ${got}（期待 $3）"; }
+done
+check "段階の既定：5時間枠は80%から近い・90%で区切る・98%で止める、週間枠は93%から近い・95%で区切る・98%で止める" '(( ok ))'
+probe 0.10 0.20 rejected allowed 3600; usage_kv
+check "5時間枠の状態が rejected なら段階は止める（担当は上限に当たって進めない）" '[[ $USAGE_RC == 3 ]] && grep -qx "stage=stop" "$F/kv" && grep -qx "stopped_by=five_hour" "$F/kv"'
+probe 0.10 0.20; ZERO_USAGE_STOP_5H=80 usage_kv
+check "止める使用率が上限より低い設定は、測れないとして扱う（区切りの前に止めないため）" '[[ $USAGE_RC == 4 ]] && grep -q "止める使用率" "$F/loop.log"'
+probe 0.95 0.20; ZERO_USAGE_LIMIT_5H=96 ZERO_USAGE_STOP_5H=99 usage_kv
+check "段階の値は環境変数（pm.env）で変えられる" '[[ $USAGE_RC == 0 ]] && grep -qx "stage=near" "$F/kv"'
+probe 0.92 0.20; (cd "$R" && timeout 60 scripts/usage-check.sh) >"$F/loop.log" 2>&1
+check "人が読む形に、区切る上限と止める使用率を出す" 'grep -q "新しい作業を始める上限 90%、担当を止める 98%" "$F/loop.log" && grep -q "新しい作業を始める上限 95%、担当を止める 98%" "$F/loop.log"'
+
+# 偽の担当：_run のまね（子の timeout が、agents.sh stop の止める相手）。区切りは本物の scripts/agents.sh が送る
+rm -rf "$st/agents" "$st/pm-wake.txt" "$st/pm-wake.log" "$st/pm-wake-seen" "$st/usage-watch.kv" "$st/audit-stop-seen"
+mkdir -p "$st/agents" "$T/x/b"
+printf '#!/usr/bin/env bash\ntimeout 600 sleep 600\n' >"$T/x/b/agents.sh"; chmod +x "$T/x/b/agents.sh"
+ua_pids=()
+# ua_agent <ID>：持ち時間1時間、起動1分前、合言葉つきの、動いている担当
+ua_agent() {
+  local d="$st/agents/$1" n; n=$(date +%s)
+  mkdir -p "$d"
+  printf 'role=developer\nticket=%s\nworktree=%s/none\nstarted=%s\ntimebox_sec=3600\ndeliver=pr\nlimit_sec=5400\nlimit_grace_sec=600\nnonce=abcDEF1234\n' \
+    "${1##*-}" "$T" "$(( n - 60 ))" >"$d/meta"
+  echo '{"type":"system","subtype":"init"}' >"$d/stream.jsonl"
+  setsid bash "$T/x/b/agents.sh" _run "$1" </dev/null >/dev/null 2>&1 &
+  ua_pids+=($!); echo "$!" >"$d/pid"
+}
+ua_clean() { for p in "${ua_pids[@]}"; do pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done; ua_pids=(); rm -rf "$st/agents"/* "$st/pm-wake.txt" "$st/pm-wake.log" "$st/pm-wake-seen" "$st/usage-watch.kv" "$st/usage-check.kv" "$st/audit-stop-seen"; }
+UA_ENV="ZERO_LOOP_USAGE_RECHECK_SEC=3 ZERO_LOOP_AGENT_POLL_SEC=1 ZERO_WRAPUP_POLL_SEC=1"
+
+# 22-1 周の初めに90%（使用量の待ち）：PMを起動せず、すぐ全担当に区切りを送る。PMが区切りを頼み済みの担当には送り直さない
+ua_agent 20261206T010000Z-developer-601
+ua_agent 20261206T010000Z-developer-602
+printf 'requested=1\ndeadline=%s\ngrace=1800\nby=pm\n' "$(( $(date +%s) + 1800 ))" >"$st/agents/20261206T010000Z-developer-602/wrapup"
+probe 0.92 0.20 allowed allowed 3600; pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="$UA_ENV" run_loop 1
+a1="$st/agents/20261206T010000Z-developer-601"
+check "5時間枠90%以上ではPMを起動せず、すぐ動いている全担当に「区切って終える」を送る（by=usage、猶予10分）" '[[ $(count pm) == 0 ]] && grep -qx "by=usage" "$a1/wrapup" && grep -qx "grace=600" "$a1/wrapup" && ls "$a1"/inbox/*-wrapup-usage.txt >/dev/null 2>&1 && grep -q "担当 20261206T010000Z-developer-601 に区切りを送りました（使用量で区切らせた（5時間枠92%・週間枠20%）" "$F/loop.log"'
+check "PMが区切りを頼み済みの担当には送り直さない" 'grep -qx "by=pm" "$st/agents/20261206T010000Z-developer-602/wrapup" && ! ls "$st/agents/20261206T010000Z-developer-602"/inbox/*-wrapup-usage.txt >/dev/null 2>&1'
+check "区切らせたことを、PMを起こす理由（pm-wake.txt）に残す（PMの周が回らない間は残し、次の周で渡す）" 'grep -qP "^使用量で区切らせた（5時間枠92%・週間枠20%）\t20261206T010000Z-developer-601\tdeveloper\t#601\t" "$st/pm-wake.txt" && ! grep -q "developer-602" "$st/pm-wake.txt"'
+probes_before=$(count probe)
+EXTRA_ENV="$UA_ENV" run_loop 1
+check "次の周でも同じ担当に送り直さない" '[[ $(ls "$a1"/inbox/*-wrapup-usage.txt | wc -l) == 1 && $(grep -c "developer-601" "$st/pm-wake.txt") == 1 ]]'
+ua_clean
+
+# 22-2 作業なしの待ちの途中で上限を超える：担当が動いている間は数秒ごと（試験の値）に測り、PMの周を待たずに区切りを送る
+ua_agent 20261206T010000Z-developer-611
+probe 0.50 0.20; pm false "NEXT_CYCLE=idle"
+: >"$F/loop.log"
+( for _ in $(seq 100); do grep -q "PMが「今は進められる作業がない」" "$F/loop.log" 2>/dev/null && break; sleep 0.2; done; sleep 2; probe 0.91 0.20 ) &
+bgp=$!
+EXTRA_ENV="$UA_ENV ZERO_LOOP_IDLE_WAIT_SEC=12 ZERO_LOOP_USAGE_WATCH_SEC=2 ZERO_LOOP_USAGE_WATCH_NEAR_SEC=1" run_loop 1
+# 偽の担当のプロセスも子なので、ただの wait にしない
+wait "$bgp"
+a2="$st/agents/20261206T010000Z-developer-611"
+check "作業なしの待ちの途中で上限を超えたら、PMの周を待たずに区切りを送る（担当の記録と pm-wake.txt に残す）" '[[ $(count pm) == 1 ]] && grep -qx "by=usage" "$a2/wrapup" && grep -q " queued .* wrapup-usage$" "$a2/messages.log" && grep -qP "^使用量で区切らせた（5時間枠91%・週間枠20%）\t20261206T010000Z-developer-611\t" "$st/pm-wake.txt" && grep -q "使用量の見張り：5時間枠91%・週間枠20%（段階 wrapup）" "$F/loop.log"'
+ua_clean
+probe 0.50 0.20; pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="$UA_ENV ZERO_LOOP_IDLE_WAIT_SEC=4 ZERO_LOOP_USAGE_WATCH_SEC=1" run_loop 1
+check "担当が動いていなければ、待ちの間に使用量を測らない（周の初めと終わりの2回だけ）" '[[ $(count probe) == 2 ]] && ! grep -q "使用量の見張り" "$F/loop.log"'
+
+# 22-3 98%：まだ終わっていない担当を止める（区切りを頼み済みの担当も）
+ua_agent 20261206T010000Z-developer-621
+ua_agent 20261206T010000Z-developer-622
+printf 'requested=1\ndeadline=%s\ngrace=600\nby=usage\n' "$(( $(date +%s) + 600 ))" >"$st/agents/20261206T010000Z-developer-622/wrapup"
+probe 0.985 0.20 allowed allowed 3600; pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="$UA_ENV" run_loop 1
+ua_stopped_usage() { local d="$st/agents/$1"; [[ -e "$d/stopped" && "$(cat "$d/stopped_reason" 2>/dev/null)" == usage-stop ]] && grep -q "^[0-9]* stopped usage$" "$d/messages.log"; }
+check "5時間枠98%以上なら、まだ終わっていない担当を止める（区切りを頼み済みの担当も。止めた理由と messages.log に残す）" 'ua_stopped_usage 20261206T010000Z-developer-621 && ua_stopped_usage 20261206T010000Z-developer-622'
+check "止めたことを pm-wake.txt に残す" '[[ $(grep -cP "^使用量で止めた（5時間枠98.5%・週間枠20%）\t" "$st/pm-wake.txt") == 2 ]]'
+ua_clean
+ua_agent 20261206T010000Z-developer-623
+probe 0.10 0.985 allowed allowed 3600 3600; pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="$UA_ENV" run_loop 1
+check "週間枠98%以上でも止める" '[[ "$(cat "$st/agents/20261206T010000Z-developer-623/stopped_reason" 2>/dev/null)" == usage-stop ]]'
+ua_clean
+ua_agent 20261206T010000Z-developer-624
+probe 0.10 0.96 allowed allowed 3600 3600; pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="$UA_ENV" run_loop 1
+check "週間枠95%以上なら区切りを送る（止めない）" 'grep -qx "by=usage" "$st/agents/20261206T010000Z-developer-624/wrapup" && [[ ! -e "$st/agents/20261206T010000Z-developer-624/stopped" ]]'
+ua_clean
+
+# 22-4 運転設定の「停止」：全担当に区切りを送る（by=stop）
+ua_agent 20261206T010000Z-developer-631
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+G -C "$T/seed" pull -q origin main
+sed -i 's/^- 運転：.*/- 運転：停止（試験）/' "$T/seed/docs/status/STATUS.md"
+G -C "$T/seed" commit -qam "停止"; G -C "$T/seed" push -q origin HEAD:main
+EXTRA_ENV="$UA_ENV" run_loop 1
+a4="$st/agents/20261206T010000Z-developer-631"
+check "運転設定が「停止」なら、動いている全担当に区切りを送る（by=stop、猶予10分。pm-wake.txt に残す）" '[[ $(count pm) == 0 ]] && grep -qx "by=stop" "$a4/wrapup" && grep -qx "grace=600" "$a4/wrapup" && grep -q "運転設定の停止" "$a4"/inbox/*-wrapup-stop.txt && grep -qP "^運転の停止で区切らせた\t20261206T010000Z-developer-631\t" "$st/pm-wake.txt"'
+sed -i 's/^- 運転：.*/- 運転：稼働中（試験）/' "$T/seed/docs/status/STATUS.md"
+G -C "$T/seed" commit -qam "再開"; G -C "$T/seed" push -q origin HEAD:main
+ua_clean
+
+# 22-5 監視役の緊急停止：短い猶予の区切りを送り、猶予（＋見る間隔）の後も動いている担当を止める
+ua_agent 20261206T010000Z-developer-641
+ua_agent 20261206T010000Z-developer-642
+printf 'requested=1\ndeadline=%s\ngrace=3000\nby=pm\n' "$(( $(date +%s) + 3000 ))" >"$st/agents/20261206T010000Z-developer-642/wrapup"
+echo '[{"number":7,"title":"【監視役】緊急停止：試験","state":"OPEN","labels":["audit-stop"]}]' >"$F/issues.json"
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="$UA_ENV ZERO_AUDIT_WRAPUP_GRACE_SEC=2 ZERO_LOOP_STOPPED_WAIT_SEC=6" run_loop 1
+a5="$st/agents/20261206T010000Z-developer-641"; b5="$st/agents/20261206T010000Z-developer-642"
+check "緊急停止の周では、短い猶予の区切りを送る（by=audit、pm-wake.txt に残す）" '[[ $(count pm) == 0 ]] && grep -qx "by=audit" "$a5/wrapup" && grep -qx "grace=2" "$a5/wrapup" && grep -qP "^緊急停止で区切らせた\t20261206T010000Z-developer-641\t" "$st/pm-wake.txt"'
+check "猶予の後も動いている担当は止める（PMの長い猶予の区切りを頼み済みの担当も、緊急停止の猶予で止める）" '[[ -e "$a5/stopped" && -e "$b5/stopped" ]] && [[ "$(cat "$b5/stopped_reason")" == audit-stop ]] && grep -qP "^緊急停止の猶予の後に止めた\t20261206T010000Z-developer-642\t" "$st/pm-wake.txt"'
+echo '[]' >"$F/issues.json"
+run_loop 1
+check "緊急停止が明けたら、初めに見た時刻の記録を消す" '[[ ! -e "$st/audit-stop-seen" ]]'
+ua_clean
+
+# 22-6 作業コピーがレビューを経た main のままでないときは、作業コピーのスクリプト（usage-check.sh・agents.sh）を動かさない
+ua_agent 20261206T010000Z-developer-651
+probe 0.92 0.20; pm false "NEXT_CYCLE=idle"
+echo "レビュー前" >"$R/scripts/evil.txt"
+EXTRA_ENV="$UA_ENV" run_loop 1
+rm -f "$R/scripts/evil.txt"
+check "作業コピーに書きかけの場所の外の変更があれば、使用量を測らず、区切りも送らない" '[[ $(count probe) == 0 && ! -f "$st/agents/20261206T010000Z-developer-651/wrapup" ]] && grep -q "使用量の見張り：作業コピーがレビューを経た main のままか確かめられない" "$F/loop.log"'
+ua_clean
+rm -rf "$st/agents"
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"

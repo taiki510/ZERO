@@ -129,7 +129,7 @@ Claude Code はフックの設定を起動時に読み、スクリプトのフ�
 ### 3.8 #311・#320 とのつなぎ目
 
 - #311：`start` の持ち時間を `meta` の `timebox_sec=` に書く。8割の知らせは、それがあればそれを使う。PMの手順（`pm-cycle/SKILL.md`）の「動いている担当の監督」に、連絡と区切りの使いどころ（5）を書く。
-- #320：90%の段階で、実行中の全担当に `agents.sh wrapup <ID>` を送る（使用量の段階では、`tell` と同じ印の確かめに、連続運転の本体（`pm-loop.sh`）からの呼び出しを加える。#320 で決める）。98%で残った担当を `stop` する。
+- #320：90%の段階で、実行中の全担当に `agents.sh wrapup <ID>` を送る。98%で残った担当を `stop` する。連続運転の本体（`pm-loop.sh`）からは、印 `ZERO_AGENTS_LOOP=1` を付けて `wrapup|stop --by usage|stop|audit` で呼ぶ（`docs/specs/agent-usage-stages.md` の3.5）。
 
 ## 4. 定型の文
 
