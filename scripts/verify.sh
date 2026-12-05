@@ -34,6 +34,9 @@ scripts/test-gate-guard.sh
 step "作業コピーごとのアプリの起動の試験（偽の docker と、重ね合わせた compose の構成）"
 scripts/test-dev-app.sh
 
+step "チケットごとの総量の記録の試験（偽の gh と偽の担当の記録）"
+scripts/test-ticket-metrics.sh
+
 step "取り込み前の検査とフックの試験"
 .claude/hooks/test-guard-pm-actions.sh
 
