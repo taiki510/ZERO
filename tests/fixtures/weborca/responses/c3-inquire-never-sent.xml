@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xmlio2>
+<acceptres type="record">
+<Information_Date type="string">2026-12-05</Information_Date>
+<Information_Time type="string">17:53:14</Information_Time>
+<Api_Result type="string">60</Api_Result>
+<Api_Result_Message type="string">更新対象の受付がありません。</Api_Result_Message>
+<Reskey type="string">Acceptance_Info</Reskey>
+<Acceptance_Date type="string">2026-12-05</Acceptance_Date>
+<Department_Code type="string">01</Department_Code>
+<Department_WholeName type="string">内科</Department_WholeName>
+<Patient_Information type="record">
+<Patient_ID type="string">00002</Patient_ID>
+<WholeName type="string">試験　花子</WholeName>
+<WholeName_inKana type="string">シケン　ハナコ</WholeName_inKana>
+<BirthDate type="string">1975-08-15</BirthDate>
+<Sex type="string">2</Sex>
+</Patient_Information>
+</acceptres>
+</xmlio2>

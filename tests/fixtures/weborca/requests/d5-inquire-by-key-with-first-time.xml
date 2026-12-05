@@ -1,0 +1,1 @@
+<data><acceptreq type="record"><Request_Number type="string">00</Request_Number><Patient_ID type="string">00001</Patient_ID><Acceptance_Date type="string">2026-12-05</Acceptance_Date><Department_Code type="string">01</Department_Code><Acceptance_Time type="string">09:00:00</Acceptance_Time></acceptreq></data>

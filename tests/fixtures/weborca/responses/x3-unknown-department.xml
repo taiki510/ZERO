@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xmlio2>
+<acceptres type="record">
+<Information_Date type="string">2026-12-05</Information_Date>
+<Information_Time type="string">17:53:15</Information_Time>
+<Api_Result type="string">13</Api_Result>
+<Api_Result_Message type="string">診療科が存在しません</Api_Result_Message>
+<Reskey type="string">Acceptance_Info</Reskey>
+<Acceptance_Date type="string">2026-12-05</Acceptance_Date>
+<Acceptance_Time type="string">09:20:00</Acceptance_Time>
+<Department_Code type="string">03</Department_Code>
+<Physician_Code type="string">10001</Physician_Code>
+<Patient_Information type="record">
+<Patient_ID type="string">00002</Patient_ID>
+</Patient_Information>
+</acceptres>
+</xmlio2>
