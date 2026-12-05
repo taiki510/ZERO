@@ -1,4 +1,4 @@
-最終更新：2026-12-06 254周目（#339 は devops が直しを274ca97で出した。code・security を起動し直した。#335 は developer 実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 255周目（#339 は code 承認、security 実行中。#335 は developer 実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
