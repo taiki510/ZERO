@@ -1,4 +1,4 @@
-最終更新：2026-12-06 280周目（#346 は臨床安全が「足りる」。developer-345 を起動。#344 は backend CI 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 281周目（#344 の取り消されたCIを再実行。developer-345 は実行中で続けさせた）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 281周：#344 は CI の2回目が取り消されていた（backend・運用スクリプトとも取り消し）ので再実行（結果を見て取り込む。承認・ラベルは済み）。developer-345 は実行中（20分／3時間、全件試験の最中）で続けさせた。PRが出たら code・security・clinical と qa を起動。#346 は単独では取り込まない。
 - 280周：#346 は clinical-safety-reviewer が「足りる」（推奨：T-2 の一覧に管理栄養士の予約から受付403を足す＝architect、HZ-201・205 の試験名＝実装のPR）。developer-345 を起動（opus・3時間、test/345-appointments-acceptance の上、PR を出したら終える）。実装のPRが出たら、リスクAの3者（code・security・clinical）と qa を起動。#346 は単独では取り込まない。#344 は backend CI 実行中（20:47開始）、通れば取り込む。
 - 279周：qa-345 は区切りで終了（PR #346 が出ており、読んで ack 済み）。#346 は backend CI の失敗が実装なしによる想定どおりのもの（ビルド・関門・Secrets は通過）。clinical-safety-reviewer-346 を起動（「重要な受入条件が入っているかだけ」）。承認なら developer を test/345-appointments-acceptance の上に opus で起動。#344 は backend CI 実行中（運用のスクリプトは1回目失敗、再実行の結果を見る）、通れば取り込む。
 - 277周：#346（#345 の受入テスト、#228 の試し3件目）は CI 実行中。CI の落ちが実装がないことだけで、ビルドと Gate guard・Secrets が通っていれば clinical-safety-reviewer を1人起動（「重要な受入条件が入っているかだけ」）。足りるなら developer を受入テストのブランチ（test/345-appointments-acceptance）の上に起動。#344 は backend CI が取り消されていたので再実行した（結果を見て取り込む）。qa-345 は成果が出た後の片付け中。
