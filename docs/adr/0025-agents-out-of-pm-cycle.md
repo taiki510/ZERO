@@ -51,7 +51,7 @@
 ## 影響
 
 - 担当の費用は、PMの周の費用（`docs/status/run-costs.md`）に入らなくなる。担当ごとの費用は `scripts/agents.sh list` に出るので、PMがサイクルの記録に書く。使用量の枠そのもの（5時間枠・週間枠の使用率）は、これまでどおり `run-costs.md` に残る。
-- 運転設定を「停止」にしても、動いている担当は最後まで動く（新しい担当は起動されない）。区切らせるときは `scripts/agents.sh wrapup <ID>`、すぐ止めるときは `scripts/agents.sh stop <ID>` か、`sudo systemctl stop zero-pm-loop.service`。
+- 運転設定を「停止」にしても、動いている担当は最後まで動く（新しい担当は起動されない）。区切らせるときは `scripts/agents.sh wrapup <ID>`、すぐ止めるときは `scripts/agents.sh stop <ID>` か、`sudo systemctl stop zero-pm-loop.service`。→ #320（ADR-0030）で改めた：運転設定を「停止」にすると、連続運転が次の周の初めに、動いている全担当に「区切って終える」を送る（猶予10分の後も動いていれば止まる）。監視役の緊急停止でも短い猶予（3分）の区切りを送り、猶予の後に止める。使用量の段階（5時間枠90%で区切り、98%で止める）も動いている担当に届く。
 - 担当の作業コピーは、本体の作業コピー（`~/ZERO`）とは別のフォルダなので、連続運転の「変更のない main」の確かめには影響しない（`.claude/worktrees/` は git の追跡の外）。
 - 担当が作業コピーでPRのブランチに切り替えると、その後に動くフックのスクリプトは、そのブランチの版になる（Claude Code はフックの設定を起動時に読むが、呼ぶスクリプトのファイルは呼ぶたびに読む）。Agent ツールの担当では、フックはPMの作業コピー（main）の版だった。担当はもともと Bash で何でも動かせ、フックは担当の不注意を止めるためのもので境界ではないこと、関門のファイルの変更は独立レビューを経ることから、受け入れる。
 - 2026-12-05 に仮想マシン（Claude Code 2.1.333）で確かめたこと（#319 の試し。`docs/specs/agent-messaging.md` の2.2）：`--agent developer` で主のセッションとして動かすと、`--model` がなければ定義のモデル（sonnet）で動き、`--model opus` を付けると opus で動いた。定義の Stop フック（`require-verify.sh`）は呼ばれず、`.claude/settings.json` の `agent-role.sh stop` だけが呼ばれた（設定からも呼ぶことにしたのは要るものだった）。フックの入力には `agent_type` が入り、`agent_id` は入らない。

@@ -157,20 +157,32 @@ Settings → Actions → Runners で、3台が Idle（待機中）になって�
 
 | 場合 | 待ち方 | 待ち時間を変える環境変数（秒） |
 | --- | --- | --- |
-| 使用量が上限に近い（区切る） | 上限を超えた枠のリセット時刻の5分後まで。ただし1時間ごとに使用量を確かめ直し、上限を下回っていればその時点で再開する（手動のリセット、予定より早いリセット、上限の引き上げに備える） | `ZERO_LOOP_RESET_MARGIN_SEC`（リセット後の余裕、既定 300）、`ZERO_LOOP_USAGE_RECHECK_SEC`（確かめ直す間隔、既定 3600） |
+| 使用量が上限に近い（区切る） | 上限を超えた枠のリセット時刻の5分後まで。ただし1時間ごとに使用量を確かめ直し、上限を下回っていればその時点で再開する（手動のリセット、予定より早いリセット、上限の引き上げに備える）。待ちに入る前に、動いている全担当に「区切って終える」を送る（下の「使用量の段階」） | `ZERO_LOOP_RESET_MARGIN_SEC`（リセット後の余裕、既定 300）、`ZERO_LOOP_USAGE_RECHECK_SEC`（確かめ直す間隔、既定 3600） |
 | 使用量を測れない | 10分 | `ZERO_LOOP_UNKNOWN_WAIT_SEC`（既定 600） |
 | PMが「今は進められる作業がない」とした | 20分。ただし、1分ごとに担当を見て、担当が終わった・持ち時間を超えた・無言が続く・頼んだ成果の後も動いている・プッシュのないまま90分動いている、のどれかがあれば待ち終えて次の周を始める（#311） | `ZERO_LOOP_IDLE_WAIT_SEC`（既定 1200）、`ZERO_LOOP_AGENT_POLL_SEC`（担当を見る間隔、既定 60）、`ZERO_SUPERVISE_QUIET_SEC`（無言の目安、既定 1200）、`ZERO_SUPERVISE_AFTER_OUTPUT_SEC`（成果の後の目安、既定 900） |
-| 運転設定が「停止」 | 15分（Claude は起動しない） | `ZERO_LOOP_STOPPED_WAIT_SEC`（既定 900） |
+| 運転設定が「停止」 | 15分（Claude は起動しない）。動いている全担当に「区切って終える」を送る（猶予10分。過ぎても動いていれば止まる。#320） | `ZERO_LOOP_STOPPED_WAIT_SEC`（既定 900）、`ZERO_STOP_WRAPUP_GRACE_SEC`（区切りの猶予、既定 600） |
+| 監視役の緊急停止（`audit-stop`） | 15分（Claude は起動しない）。動いている全担当に短い猶予の「区切って終える」を送り、猶予の後も動いている担当を止める（#320） | `ZERO_LOOP_STOPPED_WAIT_SEC`（既定 900）、`ZERO_AUDIT_WRAPUP_GRACE_SEC`（区切りの猶予、既定 180） |
 | 運転設定を確かめられない（main を最新にできず、origin にも尋ねられない、または STATUS.md に運転設定の行がない。#169） | 10分（Claude は起動しない。手元の古い運転設定では判断しない） | `ZERO_LOOP_UNKNOWN_WAIT_SEC`（既定 600） |
 | 前のサイクルが動いている | 10分 | `ZERO_LOOP_BUSY_WAIT_SEC`（既定 600） |
 | サイクルが失敗した | 10分から、続けて失敗するたびに倍、3時間まで | `ZERO_LOOP_FAIL_WAIT_SEC`（既定 600）、`ZERO_LOOP_FAIL_WAIT_MAX_SEC`（既定 10800） |
 
-使用量の上限（新しい作業を始めてよい使用率）の既定は、5時間枠75%、週間枠90%。週間枠はオーナー自身が使う分（5%）を残すため低めにしている。1回のサイクルの時間の上限は、Claude が3時間、git の操作などを含む全体が4時間。上限や待ち時間を変えるときは、`~/.config/zero/pm.env` に書く（なければ作る）。次の周から効き、サービスの起動し直しは要らない（使用量のリセットを待っている間は、次に確かめ直すとき、つまり最長1時間後から効く。すぐ効かせたいときは `sudo systemctl restart zero-pm-loop.service`）。
+使用量の段階の既定は次のとおり（#320、`docs/specs/agent-usage-stages.md`）。担当（`scripts/agents.sh`）が動いている間は、連続運転が3分ごと（上限に近いときは1分ごと）に使用量を測り、段階に着いたらPMの周を待たずに区切りを送る・止める。区切らせた・止めたことは、担当の記録（`agents.sh list`・`show` の状態「区切った（使用量）」「止めた（使用量）」など）と、PMを起こす理由（`pm-wake.txt`）に残る。
+
+| 段階 | 5時間枠 | 週間枠 | すること | 変える環境変数 |
+| --- | --- | --- | --- | --- |
+| 上限（区切る） | 90% | 95% | 新しい担当とPMの周を起動しない。動いている全担当に「区切って終える」を送る（猶予10分） | `ZERO_USAGE_LIMIT_5H`・`ZERO_USAGE_LIMIT_7D`、猶予は `ZERO_USAGE_WRAPUP_GRACE_SEC`（既定 600） |
+| 止める | 98% | 98% | まだ終わっていない担当を止める（書きかけは作業コピーに残る） | `ZERO_USAGE_STOP_5H`・`ZERO_USAGE_STOP_7D` |
+
+5時間枠の値は2026-12-05 のオーナー判断、週間枠の95%は2026-12-04 のオーナー判断（オーナー自身が使う分を残すため）。週間枠の98%は設計で決めた値（区切りの猶予の間の増え方は1.3%ほどなので、オーナーの分は2〜3%残る）。測る間隔は `ZERO_LOOP_USAGE_WATCH_SEC`（既定 180）と `ZERO_LOOP_USAGE_WATCH_NEAR_SEC`（既定 60）。同時に動かす担当の数の上限は5（`ZERO_AGENTS_MAX`）。
+
+`~/.config/zero/pm.env` に古い値（`ZERO_USAGE_LIMIT_5H=75` など）が書かれていると、既定より優先される。#320 を取り込んだら、pm.env の `ZERO_USAGE_LIMIT_5H`・`ZERO_USAGE_LIMIT_7D`・`ZERO_AGENTS_MAX` の行を確かめ、上の値に合わせる（行を消せば既定が効く）。1回のサイクルの時間の上限は、Claude が3時間、git の操作などを含む全体が4時間。上限や待ち時間を変えるときは、`~/.config/zero/pm.env` に書く（なければ作る）。次の周から効き、サービスの起動し直しは要らない（使用量のリセットを待っている間は、次に確かめ直すとき、つまり最長1時間後から効く。すぐ効かせたいときは `sudo systemctl restart zero-pm-loop.service`）。
 
 ```bash
 # ~/.config/zero/pm.env の例
-ZERO_USAGE_LIMIT_5H=75     # 5時間枠の上限（%）
-ZERO_USAGE_LIMIT_7D=90     # 週間枠の上限（%）
+ZERO_USAGE_LIMIT_5H=90     # 5時間枠の上限（%）。ここで全担当に区切りを送る
+ZERO_USAGE_LIMIT_7D=95     # 週間枠の上限（%）
+ZERO_USAGE_STOP_5H=98      # 5時間枠で担当を止める使用率（%）
+ZERO_USAGE_STOP_7D=98      # 週間枠で担当を止める使用率（%）
 ZERO_LOOP_IDLE_WAIT_SEC=1200
 ZERO_PM_TIMEOUT=3h         # Claude の時間の上限
 ZERO_LOOP_CYCLE_TIMEOUT=4h # サイクル全体の時間の上限（ZERO_PM_TIMEOUT より長くする）
@@ -283,7 +295,7 @@ jq がないと、次のようになる（2026-12-03、仮想マシンで jq を
 
 - 監視役を止める：`crontab -e` で `audit-cycle.sh` の行を消す。監視役の緊急停止（`audit-stop` の Issue）でPMが止まっているときは、その Issue を閉じれば15分以内に再開する
 
-- PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。PMが起動した担当（`scripts/agents.sh`。ADR-0025）は、停止の後も最後まで動く。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルと担当も途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
+- PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。PMが起動した担当（`scripts/agents.sh`。ADR-0025）には、次の周の初めに連続運転が「区切って終える」を送る（猶予10分。過ぎても動いていれば止まる。#320）。監視役の緊急停止でも同じく区切りを送り、3分の猶予の後に止める。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルと担当も途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
 - 担当を1人だけ区切らせる・止める：`~/ZERO/scripts/agents.sh list` で ID を確かめ、まず `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh wrapup <ID> [猶予]`（担当が書きかけをコミットしてプッシュし、最終報告を書いて終える。猶予は既定10分で、過ぎても動いていれば自動で止まる。#319）。すぐ止めるときは `~/ZERO/scripts/agents.sh stop <ID>`（書きかけのまま切れる）。動いている担当に一言伝えるだけなら `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh tell <ID> <<'EOF'`（連絡を標準入力から渡す。担当が次に道具を使うときに届く）。担当の記録（指示、最終報告、エラー出力、連絡と受け取った時刻（`messages.log`・`delivered/`））は `~/.local/state/zero/agents/<ID>/` にある。人が手で担当を起動するときは、`ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh start <役割> <番号> <<'EOF'` のように印を付け、指示を標準入力から渡す
 - CIを GitHub のホストランナーに戻す（仮想マシンが使えないとき）：リポジトリ変数 `CI_RUNS_ON` を消す（GitHub の画面か、オーナーのアカウントで `gh variable delete CI_RUNS_ON --repo taiki510/ZERO`）。ホストランナーは無料枠（月2,000分）を消費する
 
