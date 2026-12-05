@@ -3,6 +3,7 @@
 手元の WebORCA オンプレ版（開発の仮想マシンの Docker の中。2026-12-05、ミドルウェア 20261122-1、日レセ 20261125-1）に、模擬の相手の台本（`docs/specs/billing-link.md` 10.3 の組C）と「診察後に来院を送る」流れを当てたときの、要求（`requests/`）と応答（`responses/`）。結果の読み方と、模擬とのずれは `docs/research/weborca-mock-comparison.md`。
 
 - データはすべて架空。患者「試験 一郎」など3人、医師「架空 医師甲・乙」、医療機関は WebORCA の初期データ（「医療法人 オルカ医院」、医療機関コード `1234567`）のまま。医療機関ID の申請・商用版の契約はしていない。
+- 患者登録に使った保険者番号 `138057` は、ORCA の患者登録API の説明（https://www.orca.med.or.jp/receipt/tec/api/patientmod.html 、2026-12-05 確認）の例の値。患者・職員の情報ではない。
 - 作り方：`docs/research/weborca-probe/setup-weborca.sh` で WebORCA を立て、`docs/research/weborca-probe/probe.sh` を1回流す（ファイルはすべて書き直される）。応答の `Information_Date`・`Information_Time` と、時刻を送らなかった受付の時刻（x4）は流した時刻になる。
 - 用途：M3・M4 で ORCA の部品（通信の形を読み書きする側）を作るときの、読み取りの試験の材料。模擬の相手（`Zero.ReceiptSystem.Mock`）は応答を読み解かないので、いまの模擬の試験はこの見本を読まない（報告の 3節）。
 - 製品・CI では使わない。ファイルの追加だけで、試験の一覧は変わらない。
