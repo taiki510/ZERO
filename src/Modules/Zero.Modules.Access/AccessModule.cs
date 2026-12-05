@@ -173,6 +173,39 @@ public static class AccessModule
         return new InitialAdmin(OneTimeCode.ToBase32(secret), OneTimeCode.OtpAuthUri(secret, tenantCode.Value, id));
     }
 
+    /// <summary>取り込んだ管理者を戻した結果。鍵は一度だけ表示する。連鎖の番号と日時は、運用の記録との突き合わせに出す（tenant-export.md 6.3.2節）。</summary>
+    public sealed record ReissuedAdmin(string OtpAuthUri, long AuditChainSequence, DateTimeOffset AuditOccurredAt);
+
+    /// <summary>
+    /// 運用者のコマンド：取り込んだ管理者を1人ずつ戻す（docs/specs/tenant-export.md 6.3.2節、ADR-0028 の決定5）。HTTP のAPIにしない。
+    /// 所有者の接続で動き、利用者の作成と同じ勧告ロックを取った1つのトランザクションの中で、指定した利用者が再発行を待つ状態で、
+    /// 結びつく職員がいま管理者の職種を持つことを確かめる（取り込んだ管理者ごとに最大1回。通常の医療機関では一度も成功しない）。
+    /// 反していれば何も変えずに <see cref="InvalidOperationException"/>、パスワードが条件（NFR-003）を満たさなければ <see cref="ArgumentException"/>。
+    /// 失敗の文に、ほかの利用者の利用者IDも患者の情報も出さない。パスワードは結果にもログにも出さない。
+    /// </summary>
+    public static Task<ReissuedAdmin> ReissueImportedAdminAsync(
+        string ownerConnectionString, TenantId tenant, TenantCode tenantCode, string loginId, string password, CancellationToken cancellationToken = default) =>
+        AccessOperator.ReissueImportedAdminAsync(ownerConnectionString, tenant, tenantCode, loginId, password, TimeProvider.System, cancellationToken);
+
+    /// <summary>
+    /// 運用者のコマンド：職種の変更の履歴の番号（access.staff_role_change.id。DB全体で1つの連番）を、取り込む番号の最大より後に進める
+    /// （取り込みは書き出した番号のまま入れるので、進めないと、取り込み先で次に職種を変えたときに番号がぶつかる。tenant-export.md 6.2節）。
+    /// 所有者の接続で動く（連番の持ち主）。取り込みの前に呼ぶ（取り込みが失敗しても、番号が飛ぶだけで害はない）。
+    /// </summary>
+    internal static async Task AdvanceRoleChangeNumbersAsync(string ownerConnectionString, long atLeast, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        await using var connection = new NpgsqlConnection(ownerConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT setval(pg_get_serial_sequence('access.staff_role_change', 'id'),
+                          GREATEST(@atLeast, (SELECT last_value FROM access.staff_role_change_id_seq)), true)
+            """, connection);
+        command.Parameters.AddWithValue("atLeast", Math.Max(atLeast, 1));
+        await command.ExecuteScalarAsync(cancellationToken);
+    }
+
     /// <summary>
     /// 開発・試験の構成でだけ使う：架空の利用者を、呼び出し側が決めた2つ目の要素の鍵で作る（作業コピーごとのアプリの起動、#164）。
     /// 本番の構成で呼ばせない確かめ（環境名と、開発用DBの資格情報であること）は、呼び出し側の運用者のコマンド
@@ -290,6 +323,85 @@ internal static class AccessOperator
 
         await unitOfWork.CommitAsync(cancellationToken);
         return (user.Id, staff.Id);
+    }
+
+    /// <inheritdoc cref="AccessModule.ReissueImportedAdminAsync"/>
+    public static async Task<AccessModule.ReissuedAdmin> ReissueImportedAdminAsync(
+        string ownerConnectionString, TenantId tenant, TenantCode tenantCode, string loginId, string password, TimeProvider clock, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tenantCode);
+        const string NotEligible = "指定した利用者は、再発行を待つ取り込んだ管理者ではありません（取り込んだ管理者ごとに一度だけ戻せます）。";
+        var id = LoginId.TryParse(loginId, out var parsed) ? parsed : throw new InvalidOperationException(NotEligible);
+
+        await using var services = OwnerServices(ownerConnectionString);
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+
+        // 利用者の作成と同じ勧告ロック（同時に呼ばれても1人だけ。6.3.2節）。条件はロックの後に読んだ値で確かめる。
+        await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended('access.user_account:' || @tenant, 0))", (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
+        {
+            command.Parameters.AddWithValue("tenant", tenant.Value.ToString());
+            await command.ExecuteScalarAsync(cancellationToken);
+        }
+
+        var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == id, cancellationToken);
+        var admin = StaffRoles.Name(StaffRole.Admin);
+        if (user is null || user.CredentialStatus != CredentialStatuses.AwaitingReissue
+            || !await db.Staff.AsNoTracking().AnyAsync(s => s.UserId == user.Id && s.Roles.Contains(admin), cancellationToken))
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw new InvalidOperationException(NotEligible);
+        }
+
+        if (PasswordPolicy.Validate(password, user.LoginId, user.DisplayName) is { } reason)
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            throw new ArgumentException(reason, nameof(password));
+        }
+
+        // 再発行の途中（仮のパスワード・鍵）があれば置き換える。鍵は運用者が登録したことを表して登録者を空にする（--create-initial-admin と同じ）。
+        var secret = OneTimeCode.NewSecret();
+        var now = clock.GetUtcNow();
+        user.PasswordHash = PasswordPolicy.Hash(password);
+        user.MustChangePassword = false;
+        user.TemporaryUntil = null;
+        user.TemporaryIssuedBy = null;
+        user.SecondFactorSecret = secret;
+        user.SecondFactorEnrolledBy = null;
+        user.SecondFactorLastStep = null;
+        user.CredentialStatus = CredentialStatuses.Active;
+        db.Events.Add(new AuthEvent { Id = Guid.CreateVersion7(), OccurredAt = now, Action = "imported_admin.reissued", SubjectUserId = user.Id });
+        scope.ServiceProvider.GetRequiredService<IAuditRecorder>().Record(
+            new AuditEvent(AuditAction.ImportedAdminReissued, AuditOutcome.Succeeded) { Target = AuditTarget.OfUser(user.Id) });
+        await db.SaveChangesAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+
+        // 残した監査の記録の連鎖の番号と日時（秘密ではない。運用の記録との突き合わせに出す。6.3.2節）。
+        await unitOfWork.BeginAsync(cancellationToken);
+        long sequence;
+        DateTimeOffset occurredAt;
+        await using (var command = new NpgsqlCommand(
+            "SELECT chain_seq, occurred_at FROM audit.audit_entry WHERE tenant_id = @tenant AND action = @action AND target_id = @user ORDER BY chain_seq DESC LIMIT 1",
+            (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
+        {
+            command.Parameters.AddWithValue("tenant", tenant.Value);
+            command.Parameters.AddWithValue("action", AuditAction.ImportedAdminReissued.Code);
+            command.Parameters.AddWithValue("user", user.Id.Value);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                throw new InvalidOperationException("戻した記録が監査の連鎖に見つかりません。");
+            }
+
+            sequence = reader.GetInt64(0);
+            occurredAt = new DateTimeOffset(reader.GetFieldValue<DateTime>(1), TimeSpan.Zero);
+        }
+
+        await unitOfWork.RollbackAsync(cancellationToken);
+        return new AccessModule.ReissuedAdmin(OneTimeCode.OtpAuthUri(secret, tenantCode.Value, user.LoginId), sequence, occurredAt);
     }
 
     /// <summary>所有者の接続で Kernel と access の DbContext だけを組み立てる。</summary>

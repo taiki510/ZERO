@@ -75,6 +75,11 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_user_account_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
                 t.HasCheckConstraint("ck_user_account_second_factor_enrolled_by", "second_factor_enrolled_by IS NULL OR second_factor_secret IS NOT NULL");
                 t.HasCheckConstraint("ck_user_account_temporary_issued_by", "temporary_issued_by IS NULL OR must_change_password");
+                // 資格情報の状態（docs/specs/tenant-export.md 6.3.1節）。有効ならパスワードを持つ。再発行を待つ間は、パスワードと鍵の両方はそろわない
+                // （そろった操作と同じトランザクションで active にする）。
+                t.HasCheckConstraint("ck_user_account_credential_status", $"credential_status IN ('{CredentialStatuses.Active}', '{CredentialStatuses.AwaitingReissue}')");
+                t.HasCheckConstraint("ck_user_account_active_has_password", $"credential_status <> '{CredentialStatuses.Active}' OR password_hash IS NOT NULL");
+                t.HasCheckConstraint("ck_user_account_awaiting_reissue_incomplete", $"credential_status <> '{CredentialStatuses.AwaitingReissue}' OR password_hash IS NULL OR second_factor_secret IS NULL");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).HasConversion(userId).ValueGeneratedNever();
@@ -82,7 +87,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             entity.Property(x => x.LoginId).IsRequired();
             entity.HasIndex(x => new { x.TenantId, x.LoginId }).IsUnique();
             entity.Property(x => x.DisplayName).IsRequired();
-            entity.Property(x => x.PasswordHash).IsRequired();
+            entity.Property(x => x.CredentialStatus).IsRequired().HasDefaultValue(CredentialStatuses.Active);
             entity.Property(x => x.CreatedAt).IsRequired();
             entity.Property(x => x.SecondFactorEnrolledBy).HasConversion(userId);
             entity.Property(x => x.TemporaryIssuedBy).HasConversion(userId);
@@ -251,6 +256,28 @@ internal sealed class AccessDbContext : TenantScopedDbContext
 }
 
 /// <summary>
+/// 資格情報の状態の符号（docs/specs/tenant-export.md 6.3.1節）。DB の CHECK と同じ一覧。
+/// </summary>
+internal static class CredentialStatuses
+{
+    /// <summary>有効（パスワードを持つ。今までの利用者はすべてこれ）。</summary>
+    public const string Active = "active";
+
+    /// <summary>取り込んだ利用者の、再発行を待つ状態（ログインできない。パスワードと鍵の両方はそろっていない）。</summary>
+    public const string AwaitingReissue = "awaiting_reissue";
+
+    /// <summary>再発行を待つ利用者に、パスワードと鍵の両方がそろったら有効にする（そろえた操作と同じトランザクションで。6.3.1節）。</summary>
+    public static void CompleteReissueIfReady(UserAccount user)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        if (user.CredentialStatus == AwaitingReissue && user.PasswordHash is not null && user.SecondFactorSecret is not null)
+        {
+            user.CredentialStatus = Active;
+        }
+    }
+}
+
+/// <summary>
 /// 利用者（ログインの単位）。access.user_account。行単位のセキュリティがかかる（移行の SQL）。
 /// 利用者IDの一意は医療機関の中だけ（<c>UNIQUE (tenant_id, login_id)</c>）。
 /// 職種と権限は、利用者に結びつく職員（<see cref="StaffRecord"/>）が持つ（#85）。
@@ -266,7 +293,11 @@ internal sealed class UserAccount : ITenantScoped
 
     public required string DisplayName { get; set; }
 
-    public required string PasswordHash { get; set; }
+    /// <summary>パスワードのハッシュ値。取り込んだ利用者は、再発行されるまで持たない（tenant-export.md 6.3.1節）。</summary>
+    public string? PasswordHash { get; set; }
+
+    /// <summary>資格情報の状態（<see cref="CredentialStatuses"/>）。再発行を待つ状態は取り込みだけが作る。</summary>
+    public string CredentialStatus { get; set; } = CredentialStatuses.Active;
 
     /// <summary>管理者が再設定した後、本人が新しいパスワードを決めるまで true（NFR-006 の2）。</summary>
     public bool MustChangePassword { get; set; }
@@ -350,6 +381,7 @@ internal sealed class AuthEvent : ITenantScoped
         "second_factor.enrol", "second_factor.replace", "second_factor.remove",
         "password.changed", "password.change_failed", "password.reset",
         "initial_admin.created",
+        "imported_admin.reissued",
     ];
 
     public Guid Id { get; set; }

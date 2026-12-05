@@ -1,0 +1,360 @@
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using NpgsqlTypes;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Portability;
+using Zero.Kernel.Tenancy;
+
+namespace Zero.Modules.Access;
+
+/// <summary>書き出し・取り込みの登録（運用者の手順が組み立てる。docs/specs/tenant-export.md 3節）。</summary>
+public static class AccessPortability
+{
+    /// <summary>利用者・職員の部分と、職員の時点の職種の確かめの口を登録する。AddZeroKernel の後に呼ぶ。</summary>
+    public static IServiceCollection AddAccessPortability(this IServiceCollection services)
+    {
+        services.AddScoped<ITenantPortableSection, AccessPortableSection>();
+        services.AddScoped<IPortableStaffCheck, PortableStaffCheck>();
+        return services;
+    }
+}
+
+/// <summary>取り込みで確かめる、職員の使われ方（行の作成者・確定者など。tenant-export.md 3.3節）。</summary>
+/// <param name="Staff">職員。</param>
+/// <param name="At">その行の日時（職種はこの時点のもので確かめる）。</param>
+/// <param name="Operation">その時点で許されているべき操作（REQ-701 の表。△は、設定が v1 の範囲外なので許す）。null なら実在だけを確かめる。</param>
+public sealed record PortableStaffUse(StaffId Staff, DateTimeOffset At, Operation? Operation);
+
+/// <summary>確かめた結果。</summary>
+public enum PortableStaffCheckResult
+{
+    /// <summary>いまの医療機関の職員で、その時点に必要な職種を持っていた。</summary>
+    Ok,
+
+    /// <summary>いまの医療機関の職員にいない（別の医療機関の職員も、行単位のセキュリティで見えないのでここ）。</summary>
+    Missing,
+
+    /// <summary>職員はいるが、その時点にその操作を許す職種を持っていなかった。</summary>
+    RoleNotHeld,
+}
+
+/// <summary>
+/// 取り込みの中で、他のモジュールの行の職員を確かめる公開の口（tenant-export.md 3.3節の (A)(B)、ADR-0016）。
+/// 医療機関は ITenantContext から決まる。作業の単位のトランザクションの中で、Access の取り込みの後に呼ぶ。
+/// </summary>
+public interface IPortableStaffCheck
+{
+    /// <summary>使われ方ごとの結果（同じ順）。</summary>
+    Task<IReadOnlyList<PortableStaffCheckResult>> CheckAsync(IReadOnlyList<PortableStaffUse> uses, CancellationToken cancellationToken);
+}
+
+/// <summary>取り込みの各部分が使う、職員の確かめの補助。</summary>
+public static class PortableStaffChecks
+{
+    /// <summary>職員の実在と時点の職種をまとめて確かめ、反した最初の行を拒む（3.3節の (A)(B)。値は出さない）。</summary>
+    public static async Task RequireAllAsync(this IPortableStaffCheck staffCheck, IReadOnlyList<(PortableRow Row, string Field, PortableStaffUse Use)> uses, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(staffCheck);
+        ArgumentNullException.ThrowIfNull(uses);
+        var results = await staffCheck.CheckAsync(uses.Select(u => u.Use).ToList(), cancellationToken);
+        for (var i = 0; i < uses.Count; i++)
+        {
+            if (results[i] != PortableStaffCheckResult.Ok)
+            {
+                throw uses[i].Row.Violation(uses[i].Field, results[i] == PortableStaffCheckResult.Missing ? "reference.missing" : "role.not_held_at_time");
+            }
+        }
+    }
+}
+
+/// <summary>
+/// 時点の職種：その職員の職種の変更の履歴（変更の日時と番号の順）で、その時点より後の最初の変更の「変更前」。なければいまの職種
+/// （tenant-export.md 3.3節の (B)。いまの職種で確かめると、後で職種が変わった職員の過去の行を誤って拒むため）。
+/// </summary>
+internal sealed class StaffRoleTimeline
+{
+    private readonly Dictionary<StaffId, IReadOnlySet<StaffRole>> _current;
+    private readonly Dictionary<StaffId, List<(DateTime At, long Id, IReadOnlySet<StaffRole> Before)>> _changes;
+
+    public StaffRoleTimeline(IEnumerable<(StaffId Staff, IReadOnlySet<StaffRole> Roles)> staff, IEnumerable<(long Id, StaffId Staff, DateTime At, IReadOnlySet<StaffRole> Before)> changes)
+    {
+        _current = staff.ToDictionary(s => s.Staff, s => s.Roles);
+        _changes = changes.GroupBy(c => c.Staff)
+            .ToDictionary(g => g.Key, g => g.OrderBy(c => c.At).ThenBy(c => c.Id).Select(c => (c.At, c.Id, c.Before)).ToList());
+    }
+
+    public bool Exists(StaffId staff) => _current.ContainsKey(staff);
+
+    /// <summary>
+    /// (<paramref name="at"/>, <paramref name="beforeChangeId"/>) の時点の職種。変更の行そのものを確かめるときは、その行の番号を渡す
+    /// （同じ時刻の自分の変更は、まだ効いていないものとして扱う）。ほかの行は、同じ時刻の変更を効いたものとして扱う。
+    /// </summary>
+    public IReadOnlySet<StaffRole>? RolesAt(StaffId staff, DateTime at, long beforeChangeId = long.MaxValue)
+    {
+        if (!_current.TryGetValue(staff, out var current))
+        {
+            return null;
+        }
+
+        if (_changes.TryGetValue(staff, out var changes))
+        {
+            foreach (var change in changes)
+            {
+                if (change.At > at || (change.At == at && change.Id >= beforeChangeId))
+                {
+                    return change.Before;
+                }
+            }
+        }
+
+        return current;
+    }
+
+    public static bool Allows(IReadOnlySet<StaffRole> roles, Operation operation)
+    {
+        if (PermissionTable.Find(operation) is not { } found)
+        {
+            return false;
+        }
+
+        // 見る操作の行は使わない（取り込みで確かめるのは書く操作）。△（医療機関の設定で許せる）は、設定の書き出しが v1 の範囲外なので許す。
+        return !found.IsView && roles.Any(r => found.Row.For(r) is Cell.Yes or Cell.BySetting);
+    }
+}
+
+internal sealed class PortableStaffCheck(IUnitOfWork unitOfWork) : IPortableStaffCheck
+{
+    public async Task<IReadOnlyList<PortableStaffCheckResult>> CheckAsync(IReadOnlyList<PortableStaffUse> uses, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(uses);
+        var timeline = await LoadAsync(unitOfWork, cancellationToken);
+        return uses.Select(u =>
+        {
+            var roles = timeline.RolesAt(u.Staff, u.At.UtcDateTime);
+            if (roles is null)
+            {
+                return PortableStaffCheckResult.Missing;
+            }
+
+            return u.Operation is null || StaffRoleTimeline.Allows(roles, u.Operation) ? PortableStaffCheckResult.Ok : PortableStaffCheckResult.RoleNotHeld;
+        }).ToList();
+    }
+
+    /// <summary>いまの医療機関の職員と職種の変更の履歴を読む（行単位のセキュリティの内側。別の医療機関の職員は見えない）。</summary>
+    internal static async Task<StaffRoleTimeline> LoadAsync(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    {
+        var connection = (NpgsqlConnection)unitOfWork.Connection;
+        var transaction = (NpgsqlTransaction)unitOfWork.Transaction;
+        var staff = new List<(StaffId, IReadOnlySet<StaffRole>)>();
+        await using (var command = new NpgsqlCommand("SELECT id, roles FROM access.staff", connection, transaction))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                staff.Add((new StaffId(reader.GetGuid(0)), StaffRoles.FromStored(reader.GetFieldValue<string[]>(1))));
+            }
+        }
+
+        var changes = new List<(long, StaffId, DateTime, IReadOnlySet<StaffRole>)>();
+        await using (var command = new NpgsqlCommand("SELECT id, staff_id, changed_at, roles_before FROM access.staff_role_change", connection, transaction))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                changes.Add((reader.GetInt64(0), new StaffId(reader.GetGuid(1)), reader.GetFieldValue<DateTime>(2), StaffRoles.FromStored(reader.GetFieldValue<string[]>(3))));
+            }
+        }
+
+        return new StaffRoleTimeline(staff, changes);
+    }
+}
+
+/// <summary>
+/// 利用者の識別・職員・職種の変更の履歴（tenant-export.md 4.2節・5.3節）。パスワードのハッシュ値・二要素認証の秘密などは書き出さず、
+/// 取り込み先では再発行を待つ状態で作る（6.3節、ADR-0028 の決定5）。
+/// </summary>
+internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext) : ITenantPortableSection
+{
+    internal static readonly PortableItemType User = new("access.user", "access/user.ndjson", ["id", "loginId", "displayName", "createdAt"]);
+
+    internal static readonly PortableItemType Staff = new("access.staff", "access/staff.ndjson", ["id", "userId", "roles", "createdAt"]);
+
+    internal static readonly PortableItemType RoleChange = new("access.staff_role_change", "access/staff_role_change.ndjson",
+        ["id", "staffId", "changedBy", "changedAt", "rolesBefore", "rolesAfter", "reason"]);
+
+    public string Section => "access";
+
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [User, Staff, RoleChange];
+
+    public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        await WriteAsync(writer, User, "SELECT id, login_id, display_name, created_at FROM access.user_account WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
+        await WriteAsync(writer, Staff, "SELECT id, user_id, roles, created_at FROM access.staff WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
+        await WriteAsync(writer, RoleChange,
+            "SELECT id, staff_id, changed_by, changed_at, roles_before, roles_after, reason FROM access.staff_role_change WHERE tenant_id = @tenant ORDER BY id",
+            cancellationToken);
+    }
+
+    /// <summary>いま管理者の職種を持つ職員（結びつく利用者がいる）が1人もいない書き出しは拒む（6.3.3節。戻せる人のいない医療機関を作らない）。</summary>
+    public Task ValidateAsync(IPortableReader reader, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        var users = reader.Rows(User).Select(u => u.Uuid("id")).ToHashSet();
+        var admin = StaffRoles.Name(StaffRole.Admin);
+        if (!reader.Rows(Staff).Any(s => s.TextArray("roles").Contains(admin, StringComparer.Ordinal) && users.Contains(s.Uuid("userId"))))
+        {
+            throw new PortableImportException(Staff.Path, null, "roles", "access.no_admin");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task ImportAsync(IPortableReader reader, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        var users = new Dictionary<UserId, (PortableRow Row, LoginId LoginId, string DisplayName, DateTime CreatedAt)>();
+        foreach (var row in reader.Rows(User))
+        {
+            var id = row.Id<UserId>("id");
+            var loginId = LoginId.TryParse(row.Text("loginId"), out var parsed) ? parsed : throw row.Violation("loginId", "value.invalid");
+            if (!users.TryAdd(id, (row, loginId, row.Text("displayName"), row.Timestamp("createdAt"))))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+        }
+
+        var staff = new Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt)>();
+        foreach (var row in reader.Rows(Staff))
+        {
+            var id = row.Id<StaffId>("id");
+            var user = row.Id<UserId>("userId");
+            if (!users.ContainsKey(user))
+            {
+                throw row.Violation("userId", "reference.missing");
+            }
+
+            var roles = row.TextArray("roles");
+            if (!staff.TryAdd(id, (row, user, roles, ParseRoles(row, "roles", roles), row.Timestamp("createdAt"))))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+        }
+
+        var staffOfUser = staff.GroupBy(s => s.Value.User).ToDictionary(g => g.Key, g => g.First().Key);
+        var changes = new List<(PortableRow Row, long Id, StaffId Staff, UserId ChangedBy, DateTime At, string[] Before, string[] After, string Reason)>();
+        foreach (var row in reader.Rows(RoleChange))
+        {
+            var target = row.Id<StaffId>("staffId");
+            if (!staff.ContainsKey(target))
+            {
+                throw row.Violation("staffId", "reference.missing");
+            }
+
+            var changedBy = row.Id<UserId>("changedBy");
+            if (!users.ContainsKey(changedBy))
+            {
+                throw row.Violation("changedBy", "reference.missing");
+            }
+
+            var before = row.TextArray("rolesBefore");
+            var after = row.TextArray("rolesAfter");
+            ParseRoles(row, "rolesBefore", before);
+            ParseRoles(row, "rolesAfter", after);
+            changes.Add((row, row.Number("id"), target, changedBy, row.Timestamp("changedAt"), before, after, row.Text("reason")));
+        }
+
+        // 職種の変更の履歴が、いまの職種とつながっていること（変更の後 ＝ 次の変更の前、最後の変更の後 ＝ いまの職種）。
+        // 時点の職種は履歴から決めるので、食い違った履歴では時点の判断が成り立たない（3.3節の (B)）。
+        foreach (var group in changes.GroupBy(c => c.Staff))
+        {
+            var ordered = group.OrderBy(c => c.At).ThenBy(c => c.Id).ToList();
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                var next = i + 1 < ordered.Count ? ParseRoles(ordered[i + 1].Row, "rolesBefore", ordered[i + 1].Before) : staff[group.Key].RoleSet;
+                if (!ParseRoles(ordered[i].Row, "rolesAfter", ordered[i].After).SetEquals(next))
+                {
+                    throw ordered[i].Row.Violation("rolesAfter", "access.role_history_inconsistent");
+                }
+            }
+        }
+
+        // 職種を変えた利用者は、その時点で管理者の職種を持っていた（通常の書き込みでは操作 staff.roles.update の認可。3.3節の (B)）。
+        var timeline = new StaffRoleTimeline(
+            staff.Select(s => (s.Key, s.Value.RoleSet)),
+            changes.Select(c => (c.Id, c.Staff, c.At, (IReadOnlySet<StaffRole>)ParseRoles(c.Row, "rolesBefore", c.Before))));
+        foreach (var change in changes)
+        {
+            var roles = staffOfUser.TryGetValue(change.ChangedBy, out var changer) ? timeline.RolesAt(changer, change.At, change.Id) : null;
+            if (roles is null || !StaffRoleTimeline.Allows(roles, Operation.StaffRolesUpdate))
+            {
+                throw change.Row.Violation("changedBy", "role.not_held_at_time");
+            }
+        }
+
+        var tenant = tenantContext.Required.Value;
+        foreach (var (id, user) in users)
+        {
+            await ExecuteAsync(
+                $"""
+                INSERT INTO access.user_account (id, tenant_id, login_id, display_name, password_hash, must_change_password, unfamiliar_failure_count, created_at, credential_status)
+                VALUES (@id, @tenant, @login, @name, NULL, false, 0, @created, '{CredentialStatuses.AwaitingReissue}')
+                """,
+                cancellationToken, ("id", id.Value), ("tenant", tenant), ("login", user.LoginId.Value), ("name", user.DisplayName), ("created", user.CreatedAt));
+        }
+
+        foreach (var (id, s) in staff)
+        {
+            await ExecuteAsync("INSERT INTO access.staff (id, tenant_id, user_id, roles, created_at) VALUES (@id, @tenant, @user, @roles, @created)",
+                cancellationToken, ("id", id.Value), ("tenant", tenant), ("user", s.User.Value), ("roles", s.Roles), ("created", s.CreatedAt));
+        }
+
+        foreach (var c in changes)
+        {
+            // 番号（id）も書き出したまま入れる。取り込み先の番号の続きは、運用者の手順が取り込みの前に進めておく（AccessModule.AdvanceRoleChangeNumbersAsync）。
+            await ExecuteAsync(
+                """
+                INSERT INTO access.staff_role_change (id, tenant_id, staff_id, changed_by, changed_at, roles_before, roles_after, reason)
+                OVERRIDING SYSTEM VALUE VALUES (@id, @tenant, @staff, @by, @at, @before, @after, @reason)
+                """,
+                cancellationToken, ("id", c.Id), ("tenant", tenant), ("staff", c.Staff.Value), ("by", c.ChangedBy.Value), ("at", c.At),
+                ("before", c.Before), ("after", c.After), ("reason", c.Reason));
+        }
+    }
+
+    private static HashSet<StaffRole> ParseRoles(PortableRow row, string field, string[] names)
+    {
+        var roles = new HashSet<StaffRole>();
+        foreach (var name in names)
+        {
+            if (!StaffRoles.TryParse(name, out var role) || !roles.Add(role))
+            {
+                throw row.Violation(field, "value.unknown_role");
+            }
+        }
+
+        return roles;
+    }
+
+    private async Task WriteAsync(IPortableWriter writer, PortableItemType itemType, string sql, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("tenant", tenantContext.Required.Value);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await writer.WriteAsync(itemType, reader, cancellationToken);
+    }
+
+    private async Task ExecuteAsync(string sql, CancellationToken cancellationToken, params (string Name, object Value)[] parameters)
+    {
+        await using var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.Add(value is string[] array
+                ? new NpgsqlParameter(name, NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = array }
+                : new NpgsqlParameter(name, value));
+        }
+
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+}
