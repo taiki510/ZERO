@@ -98,3 +98,4 @@
 | #293 | main のCIが落ちている：運用のスクリプトの試験「run-costs.md に開始→終了の使用率を記録」 | maintenance・C | 2026-12-05 05:30 | 2026-12-05 06:04 | 0.6時間 | 3（code-reviewer1・devops1・security-reviewer1） | $0.93 | $0.00 | 0 | 記録なし | 0 |
 | #295 | 不安定な試験：連続運転の試験「4秒待つ（10秒）」が負荷で落ちる | maintenance・- | 2026-12-05 07:09 | 2026-12-05 07:59 | 0.8時間 | 3（code-reviewer1・devops1・security-reviewer1） | $1.99 | $0.00 | 0 | 記録なし | 0 |
 | #272 | 架空の代表症例と、同じ仕事を比べる方法を決め、M2.5 の流れで試す | requirements・B | 2026-12-05 11:57 | 2026-12-05 21:34 | 9.6時間 | 16（analyst4・architect4・clinical-safety-reviewer4・code-reviewer2・developer1・ux-designer1） | $17.87 | $5.28 | 5（コード1・臨床安全2・設計2） | 全部満たした（PR #316 取り込み済み） | 0 |
+| #275 | 模擬の相手を、手元で無料で動く第三者の実装（WebORCA オンプレ版か FHIR サーバー）に一度当てる | research・B | 2026-12-05 17:58 | 2026-12-05 23:00 | 5.0時間 | 7（architect2・code-reviewer2・researcher3） | $9.02 | $1.95 | 2（コード1・設計1） | 全部満たした（PR #332 取り込み、code 承認 a88a03c） | 0 |
