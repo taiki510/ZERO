@@ -50,6 +50,11 @@
 # 1周ごとに、オーナーの作業が要るもの（判断待ち、監視役の緊急停止、owner-approved を待つ PR）を集め、まだ知らせて
 # いないものだけを ntfy でオーナーのスマートフォンに知らせる（scripts/host/owner-notify.sh。#176）。送れなくても周は続ける。
 #
+# 1周ごとと、待っている間の10分ごとに、連続運転が同じ状態で止まっていないか（PMの周は回るのに実質の変化がない、
+# 担当がプッシュも最終報告もないまま動き続けている、PMの周が回っていない）を見て、ntfy で1回だけ知らせる
+# （scripts/host/stall-watch.sh。#277）。待ちの理由（使用量の待ち、作業なしの待ちなど）は、このスクリプトが渡す。
+# 連続運転が動いた時刻（心拍）も記録し、監視役（scripts/host/audit-cycle.sh）が途絶えていないかを見る。
+#
 # 環境変数（~/.config/zero/pm.env に書く。待ち時間は秒）：
 #   ZERO_LOOP_IDLE_WAIT_SEC       既定 1200（20分）
 #   ZERO_LOOP_AGENT_POLL_SEC      作業がなく待つ間に、担当が終わったかを見る間隔。既定 60（1分）
@@ -65,6 +70,7 @@
 #   ZERO_LOOP_ALERT_AFTER_SEC     サイクルを起動できない状態がこの長さ続いたら知らせる（既定 14400（4時間））
 #   ZERO_LOOP_MAX_ITERATIONS      この周の数で終える（試験用。既定 0 は終えない）
 #   ZERO_NTFY_TOPIC               オーナーへの通知を送る ntfy.sh のトピック名（なければ送らない。リポジトリやログに書かない）
+#   ZERO_STALL_PROGRESS_SEC・ZERO_STALL_AGENT_SEC・ZERO_STALL_CYCLE_SEC  止まりを知らせるまでの長さ（scripts/host/stall-watch.sh）
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/host/load-env.sh
@@ -121,6 +127,9 @@ on_clean_main() {
 # 周の途中で作業コピーのファイルが変わっても、この版で送る
 # shellcheck source=scripts/host/owner-notify.sh
 . "$repo/scripts/host/owner-notify.sh"
+# 連続運転の止まりを ntfy で知らせる（scripts/host/stall-watch.sh。#277）。owner-notify.sh と同じく起動時に読み込む
+# shellcheck source=scripts/host/stall-watch.sh
+. "$repo/scripts/host/stall-watch.sh"
 
 # 外に出す文（Issue の本文）に入れる、作業コピーのファイル名を無害にする（#38）。
 #   英数字と _ . / - と空白のほかの文字（改行、`、@、< など）は ? に置き換え、長さを 100文字で区切る
@@ -400,6 +409,7 @@ track_stall() {
 sleep_until() {
   local target=$1 now
   while now=$(date +%s); (( now < target )); do
+    stall_watch_during_wait "$rc" "$recover_rc" "${resume_at:-}"
     sleep $(( target - now < 600 ? target - now : 600 ))
   done
 }
@@ -424,6 +434,7 @@ sleep_until_or_agent_done() {
       log "担当が終わったため、待ち終えて次の周に入ります。"
       return 0
     fi
+    stall_watch_during_wait "$rc" "$recover_rc" "${resume_at:-}"
     sleep $(( target - now < agent_poll ? target - now : agent_poll ))
   done
 }
@@ -431,6 +442,8 @@ sleep_until_or_agent_done() {
 while true; do
   iteration=$(( iteration + 1 ))
   cycle_started=$(date +%s)
+  resume_at=""
+  stall_heartbeat
   log "${iteration}周目を始めます。"
   recover_wip_locked
   recover_rc=$?
@@ -538,6 +551,12 @@ while true; do
   else
     owner_notify
   fi
+
+  # 連続運転が同じ状態で止まっていないかを見て、ntfy で知らせる（#277）。PMの周（Claude のPMが最後まで動いた周）は
+  # 記録しておき、回っていない長さを測る
+  stall_heartbeat
+  if (( rc == 0 || rc == 10 )); then stall_note_pm_cycle; fi
+  stall_watch_cycle "$rc" "$recover_rc" "${resume_at:-}"
 
   if (( wait > 0 )); then
     log "次の周は $(TZ=Asia/Tokyo date -d "@$(( now + wait ))" '+%Y-%m-%d %H:%M')（日本時間）ごろに始めます（${wait}秒後）。"

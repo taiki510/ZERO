@@ -34,6 +34,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     [InlineData(true)]
     [Trait("Req", "NFR-005-1")]
     [Trait("Issue", "147-AC1")]
+    [Trait("Issue", "288")]
     public async Task AC1_the_password_is_verified_while_the_request_holds_no_open_transaction(bool rightPassword)
     {
         // 保存の値を、照合に1秒前後かかる回数のハッシュに差し替え、照合の前のトランザクション（tx1）と後のトランザクション（tx2）を、
@@ -56,6 +57,12 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         // （VerifyOutsideTransaction の、トランザクションの中なら例外）と、間が 500 ms 以上ある確かめで止まる。
         // 接続を持ったまま照合すると、tx1 が照合の後まで開いている（空いた観測がないか、間がほぼ0）か、照合の間に別の
         // トランザクションが開いているか、tx2 が tx1 のまま来るかのどれかになって落ちる。
+        // 全件の並行実行の負荷で時々落ちていた原因（#288）。(1)(2) は #284 で直した形をそのまま使い、(3) をこの直しで足した。
+        // (1) tx1 のロックを放した直後の「まだ待っている」表示を tx2 と取り違えた → tx1 が一度待ちから戻るまで tx1 の待ちを tx2 と見ない（tx1Moved）。
+        // (2) ほかのトランザクションを固定の 200 ms と比べ、負荷で延びた短い開きを拾った → 間に対する割合（半分）で見る。
+        // (3) 空いている接続の中で PostgreSQL が内部で始める短いトランザクション（共有の無効化キューの追いつき）を、アプリのトランザクションと
+        //     数えた（#284 の後の main の CI と、手元の負荷の山で再現）→ 空いている接続はトランザクションを持たないとみなす（AppBackendsAsync）。
+        // 残る時間の比較（照合の下限 500 ms、ハッシュの 600 ms）は、負荷では通る側にしか動かない。
         var (_, user) = await SetUpAsync();
         var hashing = System.Diagnostics.Stopwatch.StartNew();
         var slowHash = SlowHash(user.Password, iterations: 6_000_000);
@@ -89,7 +96,8 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         Assert.True(longOnes.Count == 0,
             $"照合の前のトランザクションの接続が空いてから照合の後のトランザクションが始まるまでの間（{gap.TotalMilliseconds:F0} ms）に、" +
             $"その半分（{minimum.TotalMilliseconds:F0} ms）以上にわたって開いているほかのトランザクションを {longOnes.Count} 件見た（照合の間に接続を持っている疑い）。" +
-            $"見たほかのトランザクションの、間の中で開いていた長さ：{(spans.Count == 0 ? "なし" : string.Join(", ", spans.Select(s => $"{Math.Max(0, s.Open.TotalMilliseconds):F0} ms")))}");
+            $"見たほかのトランザクションの、間の中で開いていた長さ：{(spans.Count == 0 ? "なし" : string.Join(", ", spans.Select(s => $"{Math.Max(0, s.Open.TotalMilliseconds):F0} ms")))}。" +
+            $"その中身（接続、tx1 の接続が空いた時刻からの開始と最後に見た時刻、最後に見た様子）：{string.Join(" / ", window.OthersOpen.Select(o => Describe(o, window)))}");
         Assert.True(gap >= TimeSpan.FromMilliseconds(500),
             $"照合の前のトランザクションの接続が空いた時刻から、照合の後のトランザクションの開始まで（DBの記録の時刻）が {gap.TotalMilliseconds:F0} ms しかなく、照合の下限 500 ms に足りない（照合の間に接続を持っている疑い）");
     }
@@ -317,8 +325,10 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     /// <summary>
     /// 実行用の利用者（zero_app_login）のDBの接続1本の、ある時点の様子（pg_stat_activity の1行）。<see cref="ObservedAt"/> は読んだ時刻（DBの時計）。
     /// <see cref="Housekeeping"/> は、接続をプールから借り直したときの後始末（DISCARD ALL）を実行中。
+    /// <see cref="XactStart"/> は、アプリがトランザクションを持っている（state が idle でない）ときだけ入る（#288。<see cref="AppBackendsAsync"/>）。
+    /// <see cref="Activity"/> は、state・待ち・文の先頭（失敗の文で、何の接続だったかを後から調べるため）。
     /// </summary>
-    private sealed record AppBackend(int Pid, DateTime? XactStart, DateTime? StateChange, bool WaitingForLock, DateTime ObservedAt, bool Housekeeping);
+    private sealed record AppBackend(int Pid, DateTime? XactStart, DateTime? StateChange, bool WaitingForLock, DateTime ObservedAt, bool Housekeeping, string Activity);
 
     /// <summary>ロックで止めた、実行用の利用者のトランザクション（接続と、DBが記録した開始時刻）。</summary>
     private sealed record HeldTransaction(int Pid, DateTime XactStart)
@@ -333,8 +343,20 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     /// </summary>
     private sealed record VerificationWindow(HeldTransaction? Tx1, DateTime? Tx1End, HeldTransaction? Tx2, IReadOnlyCollection<SeenOpen> OthersOpen);
 
-    /// <summary>tx1・tx2 以外に開いているのを見たトランザクションと、それが開いているのを最後に見た時刻（DBの時計）。</summary>
-    private sealed record SeenOpen(HeldTransaction Transaction, DateTime LastSeenOpen);
+    /// <summary>
+    /// tx1・tx2 以外に開いているのを見たトランザクションと、それが開いているのを最後に見た時刻（DBの時計）と、そのときの様子
+    /// （<see cref="AppBackend.Activity"/>。失敗の文で、何のトランザクションだったかを後から調べるため。#288）。
+    /// </summary>
+    private sealed record SeenOpen(HeldTransaction Transaction, DateTime LastSeenOpen, string LastActivity);
+
+    /// <summary>失敗の文に出す、ほかのトランザクション1件の中身（#288）。時刻は tx1 の接続が空いた時刻から（DBの時計、ms）。</summary>
+    private static string Describe(SeenOpen other, VerificationWindow window)
+    {
+        var pid = other.Transaction.Pid == window.Tx1?.Pid ? "tx1 と同じ接続" : other.Transaction.Pid == window.Tx2?.Pid ? "tx2 と同じ接続" : "別の接続";
+        var origin = window.Tx1End ?? other.Transaction.XactStart;
+        return $"{pid}、開始 {(other.Transaction.XactStart - origin).TotalMilliseconds:F0} ms、最後に見た {(other.LastSeenOpen - origin).TotalMilliseconds:F0} ms、" +
+            $"tx1 の開始 {((window.Tx1?.XactStart ?? origin) - origin).TotalMilliseconds:F0} ms、様子「{other.LastActivity}」";
+    }
 
     private static DateTime Earlier(DateTime a, DateTime b) => a < b ? a : b;
 
@@ -374,7 +396,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
         HeldTransaction? tx1 = null;
         HeldTransaction? tx2 = null;
         DateTime? tx1End = null;
-        var seen = new Dictionary<HeldTransaction, DateTime>();
+        var seen = new Dictionary<HeldTransaction, (DateTime At, string Activity)>();
         var tenantReleased = false;
         var tx1Moved = false;
         try
@@ -400,7 +422,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
                     // tx1 が一度でも待っていない状態になるまでは、tx1 と同じトランザクションの待ちを tx2 とは見ない。
                     if (transaction.SameTransactionAs(tx1) && !backend.WaitingForLock) tx1Moved = true;
                     if (backend.WaitingForLock && (tx1Moved || !transaction.SameTransactionAs(tx1))) tx2 = transaction;
-                    else if (!transaction.SameTransactionAs(tx1) && !backend.Housekeeping) seen[transaction] = backend.ObservedAt;
+                    else if (!transaction.SameTransactionAs(tx1) && !backend.Housekeeping) seen[transaction] = (backend.ObservedAt, backend.Activity);
                 }
 
                 if (tx2 is null) await Task.Delay(5, Ct);
@@ -414,7 +436,7 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
 
         var status = await login;
         if (tx2 is not null) seen.Remove(tx2); // tx2 の、ロックの文より前（BEGIN と設定）に開いているのを見た分
-        return (status, new VerificationWindow(tx1, tx1End, tx2, seen.Select(p => new SeenOpen(p.Key, p.Value)).ToList()));
+        return (status, new VerificationWindow(tx1, tx1End, tx2, seen.Select(p => new SeenOpen(p.Key, p.Value.At, p.Value.Activity)).ToList()));
     }
 
     private sealed record MissingLoginObservation(HttpStatusCode Status, HeldTransaction? Tx1, HeldTransaction? Tx2, int OtherOpen, double Tx1OpenShare);
@@ -502,10 +524,16 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
     private static async Task<IReadOnlyList<AppBackend>> AppBackendsAsync(NpgsqlConnection admin)
     {
         // 管理用の接続は自動コミットなので、文ごとに新しい pg_stat_activity を読む（トランザクションの中だと同じ写しを読み続ける）。
+        // 空いている（state が idle の）接続は、xact_start が入っていてもトランザクションを持っていないとみなす（#288）。
+        // ほかの試験がDBを作る・移行するときの多数の変更で、PostgreSQL の共有の無効化キュー（sinval）があふれると、PostgreSQL は空いている
+        // 接続の中で短いトランザクションを内部で始めて追いつく。負荷が高いとそれがロック（SInvalWrite など）の待ちで数秒続き、
+        // state は idle のまま xact_start が入って見える（再現した失敗の様子：「idle LWLock:SInvalWrite ROLLBACK」、tx1 と同じ接続）。
+        // アプリが照合の間にトランザクションを持つと、その接続は idle in transaction（または active）になるので、これで見逃さない。
         const string Sql = """
-            SELECT pid, xact_start, state_change, coalesce(wait_event_type = 'Lock', false),
+            SELECT pid, CASE WHEN state = 'idle' THEN NULL ELSE xact_start END, state_change, coalesce(wait_event_type = 'Lock', false),
                    clock_timestamp(),
-                   state = 'active' AND upper(btrim(query)) = 'DISCARD ALL'
+                   state = 'active' AND upper(btrim(query)) = 'DISCARD ALL',
+                   concat_ws(' ', state, wait_event_type || ':' || wait_event, left(regexp_replace(query, '\s+', ' ', 'g'), 80))
             FROM pg_stat_activity
             WHERE datname = current_database() AND usename = 'zero_app_login'
             """;
@@ -520,7 +548,8 @@ public sealed class UnauthenticatedConnectionBudgetTests : AuthTestBase
                 reader.IsDBNull(2) ? null : reader.GetDateTime(2),
                 reader.GetBoolean(3),
                 reader.GetDateTime(4),
-                !reader.IsDBNull(5) && reader.GetBoolean(5)));
+                !reader.IsDBNull(5) && reader.GetBoolean(5),
+                reader.GetString(6)));
         }
 
         return rows;
