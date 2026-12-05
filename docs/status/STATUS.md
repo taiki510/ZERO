@@ -1,4 +1,4 @@
-最終更新：2026-12-06 290周目（#348 は code 要修正→devops-297 が直し中。#347 は CI 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 291周目（#348 は devops-297 が直し中、security 審査中。#347 は CI 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
