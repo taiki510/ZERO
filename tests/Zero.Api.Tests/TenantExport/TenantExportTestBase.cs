@@ -323,6 +323,9 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         ("reception.encounter_status_change", "reception.encounter_status_change", "reception/encounter_status_change.ndjson", []),
         ("reception.encounter_state", "(rebuilt)", "", []),
         ("reception.patient_day", "(rebuilt)", "", []),
+        ("reception.appointment", "reception.appointment", "reception/appointment.ndjson", []), // #345（appointments.md 5.3）
+        ("reception.appointment_event", "reception.appointment_event", "reception/appointment_event.ndjson", []),
+        ("reception.appointment_state", "(rebuilt)", "", []),
         ("records.clinical_record", "records.clinical_record", "records/clinical_record.ndjson", []),
         ("records.record_draft", "records.record_draft", "records/record_draft.ndjson", []),
         ("records.record_version", "records.record_version", "records/record_version.ndjson", []),
@@ -383,7 +386,7 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
     protected sealed record Scenario(
         Setup Setup, TestTenant Tenant, string Marker, int Slot,
         Browser Admin1, Browser Admin2, TestStaff AdminStaff1, TestStaff AdminStaff2,
-        string[] PatientIds, string[] EncounterIds, string[] RecordIds);
+        string[] PatientIds, string[] EncounterIds, string[] RecordIds, string[]? AppointmentIds = null);
 
     /// <summary>
     /// 7.3節の場面：患者 4 人（連絡先の訂正・識別情報の訂正・訂正後の確かめ終わり・別人として登録（候補つき）・同一人物の疑いの印と外した記録・有効な印）、
@@ -476,8 +479,11 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         var (r4, rev4) = await CreateDraftOkAsync(physician, eExam, p4.Id);
         await SaveOkAsync(physician, r4, p4.Id, eExam, rev4, $"下書きの途中 {marker}", "", "", "");
 
+        // 予約（#345。appointments.md 5.3）：変更した予約済み（p1）、取り消し（p2。理由つき）、来院せず（p3）、来院せずを戻した予約（p4）
+        var appointmentIds = await SeedAppointmentsAsync(setup, [p1.Id, p2.Id, p3.Id, p4.Id], marker);
+
         return new Scenario(setup, tenant, marker, slot, admin1, admin2, admin1Staff, admin2Staff,
-            [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4]);
+            [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4], appointmentIds);
     }
 
     private static async Task<string> WriteAndFinalizeAsync(Setup s, string patientId, string encounterId, string subjective, string objective, string assessment, string plan)
@@ -505,6 +511,64 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
             FROM ins WHERE s.tenant_id = @t AND s.encounter_id = @e
             """;
         Assert.Equal(1, await ExecAsync(Root.Database, Sql, ("t", tenant.Id), ("e", Guid.Parse(encounterId)), ("by", by)));
+    }
+
+    /// <summary>
+    /// 場面の予約（#345）。先の日付の予約は API で作り、変更・取り消す。来院せずは過去の日付の予約にしか付けられず、作成の API では過去の日付を作れないので、
+    /// 1件目の出来事といまの状態を管理用の接続で入れてから API で来院せず・戻しにする（AppointmentTestBase.SeedBookedAsync と同じ形）。
+    /// </summary>
+    private async Task<string[]> SeedAppointmentsAsync(Setup s, string[] patients, string marker)
+    {
+        static JsonObject Body(string patientId, Setup s, string day, string memo) => new()
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["serviceDate"] = day, ["startTime"] = "10:00", ["durationMinutes"] = 15,
+            ["departmentId"] = s.Internal.ToString(), ["attendingPhysician"] = s.PhysicianStaff.StaffId.ToString(), ["kind"] = "consultation", ["memo"] = memo,
+            ["sameDayAcknowledged"] = true, ["identityLinkAcknowledged"] = true,
+        };
+
+        using var list = await s.Clerk.GetAsync("/api/appointments");
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        var today = DateOnly.ParseExact((string)(await JsonOf(list))!["serverToday"]!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var future = today.AddDays(7).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        async Task<string> CreateAsync(string patientId, string memo)
+        {
+            using var created = await s.Clerk.PostAsync("/api/appointments", Body(patientId, s, future, memo));
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+            return (string)(await JsonOf(created))!["appointmentId"]!;
+        }
+
+        async Task PostOkAsync(string path, JsonObject body)
+        {
+            using var response = await s.Clerk.PostAsync(path, body);
+            Assert.True(response.IsSuccessStatusCode, $"{path}：{(int)response.StatusCode}");
+        }
+
+        var changed = await CreateAsync(patients[0], $"来院時に空腹で　{marker}");
+        await PostOkAsync($"/api/appointments/{changed}/change", new JsonObject { ["patientId"] = patients[0], ["expectedSequence"] = 1, ["startTime"] = "11:30", ["reason"] = "患者の都合（試験）" });
+        var cancelled = await CreateAsync(patients[1], "架空のメモ");
+        await PostOkAsync($"/api/appointments/{cancelled}/cancel", new JsonObject { ["patientId"] = patients[1], ["expectedSequence"] = 1, ["cancelReasonKind"] = "other", ["reason"] = "その他の事情（試験）" });
+
+        var past = new List<string>();
+        foreach (var patientId in new[] { patients[2], patients[3] })
+        {
+            var id = Guid.NewGuid();
+            const string Seed = """
+                WITH a AS (INSERT INTO reception.appointment (id, tenant_id, patient_id, created_by, identity_link_acknowledged, create_request_id)
+                           VALUES (@i, @t, @p, @by, false, gen_random_uuid()) RETURNING id),
+                     e AS (INSERT INTO reception.appointment_event (id, tenant_id, appointment_id, sequence, previous_sequence, from_status, to_status, cause, service_date, start_time,
+                                                                   duration_minutes, department_id, attending_physician, kind, memo, changed_by)
+                           SELECT gen_random_uuid(), @t, a.id, 1, NULL, NULL, 'booked', 'created', @d, '09:00', 15, @dep, @ph, 'consultation', NULL, @by FROM a RETURNING appointment_id)
+                INSERT INTO reception.appointment_state (tenant_id, appointment_id, status, service_date, last_sequence, updated_at) SELECT @t, appointment_id, 'booked', @d, 1, now() FROM e
+                """;
+            Assert.Equal(1, await ExecAsync(Root.Database, Seed, ("i", id), ("t", s.Tenant.Id), ("p", Guid.Parse(patientId)), ("by", s.ClerkStaffId), ("d", today.AddDays(-1)),
+                ("dep", s.Internal), ("ph", s.PhysicianStaff.StaffId)));
+            await PostOkAsync($"/api/appointments/{id}/no-show", new JsonObject { ["patientId"] = patientId, ["expectedSequence"] = 1 });
+            past.Add(id.ToString());
+        }
+
+        await PostOkAsync($"/api/appointments/{past[1]}/revert-no-show", new JsonObject { ["patientId"] = patients[3], ["expectedSequence"] = 2, ["reason"] = "遅れて来院（試験）" });
+        return [changed, cancelled, past[0], past[1]];
     }
 
     protected static string[] EveryStatus => ["accepted", "in_examination", "examination_finished", "awaiting_billing", "cancelled"];

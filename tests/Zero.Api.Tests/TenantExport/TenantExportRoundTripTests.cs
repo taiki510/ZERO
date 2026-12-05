@@ -30,6 +30,9 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ["reception/department.ndjson"] = ["id", "code", "name", "displayOrder", "active"],
         ["reception/encounter.ndjson"] = ["id", "patientId", "serviceDate", "acceptedAt", "acceptedBy", "departmentId", "attendingPhysician", "visitKind", "sameDayReason", "identityLinkAcknowledged", "createRequestId"],
         ["reception/encounter_status_change.ndjson"] = ["id", "encounterId", "sequence", "fromStatus", "toStatus", "cause", "reason", "sourceId", "changedAt", "changedBy"],
+        // 予約（#345。appointments.md 5.3 で「書き出す」と決めた2つの表。項目の名前は、ほかの表と同じく列の名前を camelCase にしたもの（推測））
+        ["reception/appointment.ndjson"] = ["id", "patientId", "createdAt", "createdBy", "identityLinkAcknowledged", "createRequestId"],
+        ["reception/appointment_event.ndjson"] = ["id", "appointmentId", "sequence", "previousSequence", "fromStatus", "toStatus", "cause", "serviceDate", "startTime", "durationMinutes", "departmentId", "attendingPhysician", "kind", "memo", "encounterId", "cancelReasonKind", "reason", "changedAt", "changedBy"],
         ["records/clinical_record.ndjson"] = ["id", "patientId", "recordContext", "encounterId", "recordType", "author", "createdAt", "createRequestId"],
         ["records/record_draft.ndjson"] = ["recordId", "versionNumber", "patientId", "author", "subjective", "objective", "assessment", "plan", "clinicalAt", "revision", "lastDraftedAt", "finalizedVersionId"],
         ["records/record_version.ndjson"] = ["id", "recordId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "subjective", "objective", "assessment", "plan", "clinicalAt", "lastDraftedAt", "author", "finalizedAt", "finalizedBy", "patientDemographicsVersion", "finalizedFromRevision", "finalizeRequestId"],
@@ -57,6 +60,8 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         var kinds = await TextsAsync(db, "SELECT DISTINCT change_kind FROM patients.demographics_version WHERE tenant_id = @t", ("t", s.Tenant.Id));
         Assert.Equal(["contact_update", "identity_correction", "registration"], kinds.Order());
         Assert.Equal(["first", "return"], (await TextsAsync(db, "SELECT DISTINCT visit_kind FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id))).Order());
+        // 予約（#345）：T-1 の API で作れる出来事の種類がそろっている（来院・受診済み・受付の取消による戻しは T-2 で足す）
+        Assert.Equal(["cancelled", "changed", "created", "marked_noshow", "noshow_reverted"], (await TextsAsync(db, "SELECT DISTINCT cause FROM reception.appointment_event WHERE tenant_id = @t", ("t", s.Tenant.Id))).Order());
         Assert.True(await CountAsync(db, "SELECT count(*) FROM records.record_draft WHERE tenant_id = @t AND finalized_version_id IS NULL", ("t", s.Tenant.Id)) > 0, "確定前の下書きがない");
         Assert.True(await CountAsync(db, "SELECT count(*) FROM records.record_draft WHERE tenant_id = @t AND finalized_version_id IS NOT NULL", ("t", s.Tenant.Id)) > 0, "確定した後の下書きの行がない");
         Assert.True(await CountAsync(db, "SELECT count(*) FROM patients.patient WHERE tenant_id = @t AND jsonb_typeof(to_jsonb(duplicate_check)) IS NOT NULL", ("t", s.Tenant.Id)) > 0);
@@ -68,14 +73,14 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
     [Fact]
     [Trait("Req", "#274-5.1")]
-    public async Task Export_WritesTheManifestAndOneFilePerItemTypeInFormatVersion1()
+    public async Task Export_WritesTheManifestAndOneFilePerItemTypeInTheCurrentFormatVersion()
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(1, (int?)manifest["formatVersion"]);
+        Assert.Equal(2, (int?)manifest["formatVersion"]); // 予約の表を足して版を上げた（#345。appointments.md 5.3、tenant-export.md 5.4）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);
@@ -231,7 +236,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         foreach (var (table, _, file, _) in InScope.Where(t => t.Table is not "patients.patient_number_counter"))
         {
             var key = table is "records.record_draft" ? "record_id" : table is "patients.identity_link_removal" ? "link_id" : table is "patients.registration_dismissed_candidate" ? "patient_id" : "id";
-            if (table is "reception.encounter_state" or "reception.patient_day") continue;
+            if (table is "reception.encounter_state" or "reception.patient_day" or "reception.appointment_state") continue;
             var otherKeys = await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", other.Id));
             var (uuids, serials) = (otherKeys.Where(k => Guid.TryParse(k, out _)).ToList(), otherKeys.Where(k => !Guid.TryParse(k, out _)).ToList());
             ids.AddRange(uuids);
@@ -588,7 +593,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         var timestamp = TimestampRegex();
         foreach (var (table, rows) in original)
         {
-            if (table is "reception.encounter_state") continue; // 作り直す（最後の遷移の日時）。(1) と 7.2 の作り直しの試験で比べる
+            if (table is "reception.encounter_state" or "reception.appointment_state") continue; // 作り直す（最後の遷移・出来事の日時）。(1) と 7.2 の作り直しの試験で比べる
             var expected = rows.SelectMany(r => timestamp.Matches(r).Select(m => m.Value)).ToList();
             var actual = restored[table].SelectMany(r => timestamp.Matches(r).Select(m => m.Value)).ToList();
             Assert.Equal(expected, actual);
