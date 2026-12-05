@@ -118,6 +118,10 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
     [InlineData("h_demographics_version_of_another_patient")]
     [InlineData("i_attending_physician_without_the_physician_role_at_that_time")]
     [InlineData("j_no_admin_in_the_export")]
+    [InlineData("k_finalizer_without_a_record_writing_role_at_that_time")]
+    [InlineData("l_finalizer_not_in_the_export")]
+    [InlineData("m_finalizer_is_a_staff_of_a_tenant_already_in_the_target")]
+    [InlineData("n_draft_author_without_a_record_writing_role_at_that_time")]
     public async Task Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive(string tamper)
     {
         var a = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
@@ -194,6 +198,45 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
                     return rows;
                 });
                 break;
+            case 'k':
+                {
+                    // 3.3節の (B)：確定した版の確定者を、確定の時点で記録を書ける職種を持たない職員（受付の職種だけの職員）にする。
+                    // 場面の受付の職員は、看護の職種を足して外した後に記録が確定されるので、確定の時点の職種は受付だけ
+                    var clerkOnly = (string)RowsOf(tampered, "access/staff.ndjson")
+                        .Single(s => s["roles"]!.AsArray().Select(r => (string?)r).SequenceEqual(["clerk"]))["id"]!;
+                    Rewrite(tampered, "records/record_version.ndjson", rows => { rows[0]["finalizedBy"] = clerkOnly; return rows; });
+                    break;
+                }
+
+            case 'l':
+                // 3.3節の (A)：確定者を、書き出しのどの職員でもない UUID にする
+                Rewrite(tampered, "records/record_version.ndjson", rows => { rows[0]["finalizedBy"] = "d0000000-0000-4000-8000-0000000000f1"; return rows; });
+                break;
+            case 'm':
+                {
+                    // 3.3節の (A) と医療機関の分離：確定者を、取り込み先に既にある医療機関 C の職員（医師の職種を持つ）にする。
+                    // 職員の実在を行単位のセキュリティの内側で確かめないと、C の医師として通ってしまう
+                    c = await SeedScenarioAsync("kakuu-03", "架空第三クリニック", MarkerC, 40);
+                    await ImportOkAsync(target, await ExportOkAsync(c.Tenant));
+                    cBefore = await SnapshotAsync(target.Database, c.Tenant.Id);
+                    var cPhysician = c.AdminStaff1.StaffId.ToString();
+                    Rewrite(tampered, "records/record_version.ndjson", rows => { rows[0]["finalizedBy"] = cPhysician; return rows; });
+                    break;
+                }
+
+            case 'n':
+                {
+                    // 3.3節の (B)：確定前の下書き（確定した版に結び付かないもの）の作成者を、受付の職種だけの職員にする
+                    var clerkOnly = (string)RowsOf(tampered, "access/staff.ndjson")
+                        .Single(s => s["roles"]!.AsArray().Select(r => (string?)r).SequenceEqual(["clerk"]))["id"]!;
+                    Rewrite(tampered, "records/record_draft.ndjson", rows =>
+                    {
+                        rows.First(r => r["finalizedVersionId"] is null)["author"] = clerkOnly;
+                        return rows;
+                    });
+                    break;
+                }
+
             default:
                 throw new InvalidOperationException(tamper);
         }
