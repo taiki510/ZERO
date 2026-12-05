@@ -6,6 +6,12 @@
 set -uo pipefail
 
 input="$(cat)"
+# PMが区切りを頼んだ担当（scripts/agents.sh wrapup）は引き止めない（#319。agent-role.sh と同じ確かめ。役割の定義の
+# Stop フックから呼ばれた場合のため）
+if [[ "${ZERO_AGENT_ID:-}" =~ ^[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*-[0-9]+(-[0-9]+)?$ \
+    && -f "$HOME/.local/state/zero/agents/$ZERO_AGENT_ID/wrapup" ]]; then
+  exit 0
+fi
 cwd="$(jq -r '.cwd // empty' <<<"$input")"
 cd "${cwd:-.}" 2>/dev/null || exit 0
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0

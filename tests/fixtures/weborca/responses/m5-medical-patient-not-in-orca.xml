@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xmlio2>
+<medicalres type="record">
+<Information_Date type="string">2026-12-05</Information_Date>
+<Information_Time type="string">17:53:18</Information_Time>
+<Api_Result type="string">10</Api_Result>
+<Api_Result_Message type="string">患者番号に該当する患者が存在しません</Api_Result_Message>
+<Reskey type="string">Medical Info</Reskey>
+<Perform_Date type="string">2026-12-05</Perform_Date>
+<Perform_Time type="string">09:50:00</Perform_Time>
+<Department_Code type="string">01</Department_Code>
+<Physician_Code type="string">10001</Physician_Code>
+<Patient_Information type="record">
+<Patient_ID type="string">00099</Patient_ID>
+</Patient_Information>
+</medicalres>
+</xmlio2>
