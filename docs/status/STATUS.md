@@ -1,4 +1,4 @@
-最終更新：2026-12-06 257周目（#339 取り込み、#311 完了。#335 は4者の再レビュー実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 258周目（#335 は clinical 承認、code・security・qa 実行中。#320 の devops を起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
