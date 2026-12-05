@@ -1,4 +1,4 @@
-最終更新：2026-12-06 294周目（#348 は security 承認、code 再レビューと CI 待ち。#347 は CI 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 295周目（#348 は code・security とも承認、gate-change-approved を付けた。CI 通過後に取り込む。#347 は CI 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,7 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 293周：#348 は直し済み（2c3bb84）、code・security が再レビュー中。承認とCI通過後に gate-change-approved を付けて取り込む（main のCIの運用スクリプトの打ち切りもこれで直る）。
+- 295周：#348 は code・security 承認済み、gate-change-approved 付与済み。CI（バックエンド・運用スクリプト・関門の変更検知の再実行）が通ったら取り込む。推奨1件（待ちの2秒未満の誤りを見つけられない）は #296 の推奨①へ申し送る（main のCIの運用スクリプトの打ち切りもこれで直る）。
 - 289周：#347 は c484b01 を push 済み、CI 通過後に code・security・clinical・qa を起動（揺れの繰り返しと verify は未確認なので PR 本文の確かめを見る）。
 - 288周：#348（#297、関門の test-pm-loop.sh）は code・security のレビュー中。承認とCI通過後に gate-change-approved を付けて取り込む。推奨①②（#296）は別チケットか backlog に。
 - 286周：#344（#320）取り込み済み、推奨（`wrapup` の `--by` なし、`cmd_stop` 失敗時の usage-stop 残り、`audit-stop-seen` の未来時刻、`stage=ok` の測り直し）は次の変更で。#347（#345 T-1、リスクA）：devops が関門のファイルと受入テストの誤りを直した（6f3f67a）。残りは並行送信の競合（実装）で developer-345（90分、push）が直し中。直しが入りCIが通ったら code・security・clinical と qa を起動、関門のファイルの変更なので gate-change-approved を付ける。#297 は devops-297 が着手。
