@@ -1,4 +1,4 @@
-最終更新：2026-12-05 223周目（#332 の code が要修正（PR本文の欄だけ）→researcher を起動。#273・#274・#316 は担当が動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 224周目（#332 は researcher が直し済み→code を再起動。#273・#274・#316 は担当が動作中、#328 は CI 実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -30,6 +30,8 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 - 消せずに残した作業コピー（未コミットの変更あり）：多数（`git worktree list` 参照）
 
 ## 次にやること
+
+- 224周：#332 は a88a03c で直り、code-reviewer を再起動（承認なら取り込み）。#328 は CI 実行中（終わったら code・security を再起動して gate-change-approved→#323 を閉じる）。#316 は code 再レビュー中、#273・#274 は developer が動作中。
 
 - 223周：#332 は researcher #275 が本文・推奨を直し中（直ったら code を再起動、architect は承認済み）。#328 は CI 実行中（終わったら code・security を再起動して gate-change-approved→#323 を閉じる）。#316 は code 再レビュー中、#273・#274 は developer が動作中。#329・#331 の CI の落ちは実装なしで想定どおり。
 
