@@ -31,7 +31,7 @@
 #       動いている担当に、定型の「区切って終える」を送る。担当は書きかけをコミットしてプッシュし、済んだこと・残り・
 #       次の一手を最終報告に書いて終える（verify が通らないと終われないフックは引き止めない）。猶予（10・90s・15m・1h の形。
 #       数字だけなら分。既定10分、1時間まで）を過ぎても動いていれば、stop と同じに止める。区切った担当は list・show に
-#       「区切った」と出る。
+#       「区切った」と出る（終了コード0で is_error でないときだけ。ほかは「失敗（区切りの依頼後）」。show は終了コードも出す）。
 #   tell・wrapup は、start と同じく、PMの周（ZERO_PM_CYCLE=1）か手で使う印（ZERO_AGENTS_MANUAL=1）があるときだけ使える。
 #
 # 終了コード（start）：0 起動した、2 引数の誤り、3 使用量が上限に近い・測れない、4 PMの周でも手で使う印もない、
@@ -45,7 +45,7 @@
 #   ZERO_AGENT_BUDGET_USD   担当1人の使用量の上限（APIの定価での換算。既定 30）
 #
 # 担当の記録は ~/.local/state/zero/agents/<ID>/ に置く（meta・prompt.txt・out.json・err.log・exit・acked。連絡は
-# inbox/・delivered/・messages.log、区切りは wrapup・stopped_reason）。
+# inbox/・delivered/・rejected/・messages.log、区切りは wrapup・stopped_reason）。
 set -uo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 # 担当の作業コピーからこのスクリプトを呼んでも、作業コピーは本体（~/ZERO）の .claude/worktrees/ の下に作る
@@ -98,7 +98,13 @@ agent_state() {
       else echo "止めた"; fi
       return
     fi
-    if [[ -f "$d/wrapup" && "$rc" != 124 && "$rc" != 137 ]]; then echo "区切った"; return; fi
+    # 区切りを頼んだ後に終わった担当：正しく終わった（終了コード0で is_error でない）ときだけ「区切った」。
+    # 失敗で終わったものを区切りと取り違えないよう分ける（プッシュされていない書きかけを見落とさないため。#328）
+    if [[ -f "$d/wrapup" && "$rc" != 124 && "$rc" != 137 ]]; then
+      if [[ "$rc" == 0 ]] && ! jq -e '.is_error == true' "$d/out.json" >/dev/null 2>&1; then echo "区切った"
+      else echo "失敗（区切りの依頼後）"; fi
+      return
+    fi
     case "$rc" in
       0) if jq -e '.is_error == true' "$d/out.json" >/dev/null 2>&1; then echo "失敗"; else echo "成功"; fi ;;
       124|137) echo "時間切れ" ;;
@@ -192,6 +198,9 @@ cmd_show() {
   summary_line "$id"
   echo "作業コピー：$(meta_get "$id" worktree)$( [[ -d "$(meta_get "$id" worktree)" ]] || echo "（片付け済み）")"
   echo "モデル：$(jq -r '(.modelUsage // {}) | keys | join("、")' "$d/out.json" 2>/dev/null)"
+  if [[ -f "$d/exit" ]]; then
+    echo "終了コード：$(cat "$d/exit")$(jq -e '.is_error == true' "$d/out.json" >/dev/null 2>&1 && echo "（is_error）")"
+  fi
   show_messages "$id"
   if [[ "$st" == "実行中" ]]; then
     return 0
@@ -221,6 +230,11 @@ show_messages() {
       first="$(sed -n 2p "$d/inbox/$f" 2>/dev/null)"
     fi
     printf '送った %s  %s  %s  %s\n' "$(now_jst "$t")" "$kind" "$got" "${first:0:60}"
+  done <"$d/messages.log"
+  # 受け箱の形に合わず渡さなかったもの（リンク、見出しのないファイルなど。agent-inbox.sh が rejected/ に移す）
+  while read -r t what f kind; do
+    [[ "$what" == rejected && "$t" =~ ^[0-9]+$ ]] || continue
+    printf '渡さなかった %s  %s（%s）\n' "$(now_jst "$t")" "$f" "$kind"
   done <"$d/messages.log"
   line="$(grep -m 1 ' stopped wrapup-timeout' "$d/messages.log")"
   [[ -n "$line" ]] && echo "区切りの猶予を過ぎても動いていたため止めた：$(now_jst "${line%% *}")"
@@ -330,8 +344,9 @@ cmd_wrapup() {
 2. 書きかけをコミットし、今のブランチを origin にプッシュする（verify が通っていなくてよい）。main にはプッシュしない。ブランチがなければ、チケットの決まりの名前でブランチを切ってからプッシュする。PRはまだなければ作らなくてよい。
 3. 最終報告の初めに「結果：区切った（PMの指示）」と書き、済んだこと・残り・次の一手を書く。verify を通していないなら、そう書く。
 WRAPUP
+  # 記録は連絡より先に書く（連絡を受け取った担当が終えるときに、verify のフックが記録を見るため）。置けなければ消す
   enqueue "$id" wrapup "【PMからの連絡 $(meta_get "$id" nonce)：区切って終える】（$(now_jst "$now") に送ったもの。猶予は$(( (grace + 59) / 60 ))分で、$(hm_jst "$deadline") を過ぎると止められます）" "$msg_body" \
-    || { echo "${id} の受け箱に置けませんでした。" >&2; exit 1; }
+    || { rm -f "$agents_dir/$id/wrapup"; echo "${id} の受け箱に置けませんでした。" >&2; exit 1; }
   # 猶予を過ぎても動いていれば止める見張り。PMのセッションが終わっても残るよう、新しいセッションで起動する
   setsid -f "$repo/scripts/agents.sh" _wrapup-timer "$id" </dev/null >/dev/null 2>&1 9>&-
   echo "${id} に区切りを頼みました（$(hm_jst "$deadline") を過ぎても動いていれば止めます）。"
