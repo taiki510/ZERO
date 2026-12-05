@@ -1,7 +1,7 @@
 # 継続管理の通し：受診中断の抽出→割当→連絡→引継ぎ（診療支援層の基本形。構造・データ・API）
 
 - チケット：#273（この設計メモは実装のための設計。チケットは閉じない）
-- 状態：v0.2（2026-12-05。PR #322 のコード・臨床安全のレビューの指摘を反映）
+- 状態：v0.3（2026-12-05。PR #322 のコード・臨床安全・セキュリティのレビューの指摘を反映）
 - リスク区分：A（PM が #273 を `risk:A` に直した。13節）
 - 関連するADR：ADR-0002（モジュールの境界）、ADR-0003（業務データモデルが正本）、ADR-0004（医療機関の分離）、ADR-0007（診療支援層の二段の接続、医療機器に当たりうる機能の分離）、ADR-0012（監査のトランザクション）、ADR-0013（DBの利用者と表の権限）、ADR-0014（医療機関ごとの設定）、ADR-0015（行単位のセキュリティ）、ADR-0016（モジュールの一覧と共通部品）。この設計で **ADR-0027**（診療支援層の置き場所と、本体の情報を FHIR の口からだけ読む決まり）を足す
 - 材料：実験 E2 の報告（`docs/research/e2-population-management-fhir.md`、とくに 2.5・2.6・2.8・5節）、代表症例 CASE-02（`docs/requirements/representative-cases.md`。PR #316 の版）、比べ方（`docs/requirements/case-comparison.md`。PR #316）、危険事象 HZ-201〜204（`docs/requirements/hazards.md`）、医療機器プログラムの仕分け F-22・F-23・F-25（`docs/research/samd-feature-classification.md`）、`docs/status/decisions.md` の 2026-12-05（#271）の E2-1〜E2-7、#256 のオーナー判断（ADR-0007 の「FHIR / JP Core」に JP Core の外の FHIR R4 本体のリソースを含める）
@@ -43,7 +43,8 @@
 | CASE-02-S2、HZ-001 | 連絡・予約・作業が同じ読みの別の患者に結び付かない | 5.1 の連携元の患者の鍵、8節のすべての書き込みが `patientKey` を本文に持ちサーバーが照らす（6.5） |
 | CASE-02-S4・S5 | 条件が見え、検査値・治療の内容を使わない。条件を設定していなければ何も拾わず、そのことが分かる | 6.2（入力に病名・検査値・処方を入れない）、8.1 の `conditions` の「使っていない」と、設定が読めないときの「読めないため使っていない」の区別（6.1 の1、7.1） |
 | 臨床安全レビュー 必須1 | 台帳に載った患者が、連携元で読めない・使われていない・死亡になっても、黙って継続管理から外れない | 5.2 の `care.enrollment.last_source_state`、6.7、8.1 の一覧の「台帳の要確認」の欄 |
-| 臨床安全レビュー 必須2、HZ-001・002 | 台帳の登録で、入力した鍵の別の患者を登録しない | 6.5 の登録の前の確かめ（`GET /source-patients` と、`POST /enrollments` の `confirmedBirthDate` の照らし） |
+| 臨床安全レビュー 必須2、HZ-001・002 | 台帳の登録で、入力した鍵の別の患者を登録しない | 6.5 の登録の前の確かめ（`POST /source-patients/lookup` と、`POST /enrollments` の `confirmedBirthDate` の照らし） |
+| セキュリティレビュー 必須1、REQ-203 の5 と同じ決まり | 患者番号（連携元の患者の鍵）を URL・要求のログに出さない | 8.1 の注（患者の鍵で引く読みの口も POST にし、条件を本文に入れる） |
 | REQ-701〜704、NFR-016 | 操作ごとの認可、医療機関の分離、操作の記録 | 8.3・8.4、5節（`tenant_id` と行単位のセキュリティ） |
 
 入れないもの（このチケットでは作らない）：本体への書き戻し（Task の作成。ADR-0007 の拡張）、本物の FHIR サーバー・既存の電子カルテへの接続（HTTP の連携元。#308 以降）、自動の定期実行（夜間の抽出）、検査漏れ・治療目標の未達の抽出、優先度の点数、患者への連絡の文面の作成と送信、指標の集計、「次回の目安」による抽出（6.2 の注）、診療科での絞り込み、台帳の登録の画面の患者の検索（9.4）、連携元の EpisodeOfCare の取り込み。
@@ -170,6 +171,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | `started_at`、`started_by` | NOT NULL |
 | `ended_at`、`ended_by`、`end_reason`（`transferred`・`deceased`・`other`）、`end_note` | `status='ended'` のときだけ NOT NULL（CHECK） |
 | `last_run_id`、`last_source_state` | `uuid NULL`（外部キー → `care.extraction_run`）、`text NULL`（`readable`・`not_found`・`ambiguous`・`inactive`・`deceased`・`key_system_mismatch`・`malformed`）。抽出のたびに、作業の有無に関係なく `active` のすべての登録について更新する（6.7）。一度も抽出していない登録は NULL |
+| `source_state_since_run_id` | `uuid NULL`（外部キー → `care.extraction_run`）。`last_source_state` が前の値から**変わったとき**（NULL からを含む）だけ、その実行の ID にする。同じ状態が続く間は変えない。「その状態になってから最初の抽出の日」（6.7）は、この実行の `as_of_date` で出す。`last_source_state` が NULL なら NULL（CHECK `(last_source_state IS NULL) = (source_state_since_run_id IS NULL)`） |
 | `version` | `int`（楽観的な排他。抽出による `last_run_id`・`last_source_state` の更新では上げない。6.6） |
 
 - 部分一意：`(tenant_id, patient_key_system, patient_key_value, program) WHERE status='active'`。
@@ -188,7 +190,8 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | `outcome` | `completed`・`source_failed` |
 | `enrolled_count`、`created_count`、`already_open_count`、`suppressed_count`、`unreadable_count`、`out_of_scope_count`、`not_matching_count` | `int NOT NULL DEFAULT 0` |
 
-- `zero_app` には SELECT・INSERT だけ（追記だけ）。
+- `zero_app` には SELECT・INSERT だけ（追記だけ）。件数の列も、あとから UPDATE しない。
+- **この表を指す外部キー**（`care.task.created_by_run_id`・`care.task.last_run_id`・`care.enrollment.last_run_id`・`care.enrollment.source_state_since_run_id`）は **`DEFERRABLE INITIALLY DEFERRED`** にする（v0.3。コードレビュー 推奨1）。抽出の書き込み（6.1 の6）は、作業を `ON CONFLICT DO NOTHING` で入れた結果を見てから件数が決まるので、実行の行はトランザクションの最後に、決まった件数で1度だけ INSERT する。外部キーをすぐ照らすと、実行の行より先に入れた作業で違反になる。遅らせても照らすのはコミットのときで、実行の行のない作業・登録はコミットできない（守りは弱まらない）。比べたもう一つの案「実行の行を先に件数0で入れ、件数の列だけ UPDATE を許す」は、追記だけの表に例外を作り、`zero_app` に列単位の UPDATE を与えることになる（ADR-0013 の表の権限で「追記だけ」と言い切れなくなる）ので選ばなかった。EF Core は遅らせる外部キーを作れないので、移行ファイルに SQL で書き、目録の試験で `condeferrable`・`condeferred` を確かめる（9.1）。
 
 **`care.task`（作業）**
 
@@ -200,7 +203,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | `patient_key_system`、`patient_key_value` | 台帳と同じ値。複合の外部キー `(tenant_id, enrollment_id, patient_key_system, patient_key_value)` → `care.enrollment (tenant_id, id, patient_key_system, patient_key_value)` で、DB が台帳と同じ鍵であることを守る |
 | `status` | `CareTaskStatus` |
 | `assignee_staff_id` | `uuid NULL`（今の担当。`status='open'` で NULL は「担当なし」） |
-| `created_at`、`created_by_run_id` | NOT NULL（外部キー → `care.extraction_run`） |
+| `created_at`、`created_by_run_id` | NOT NULL（外部キー → `care.extraction_run`。遅らせて照らす。`care.extraction_run` の注） |
 | `fact_fingerprint` | `text NOT NULL`（**作ったとき**の事実の指紋。閉じたときには取り直さない。6.4） |
 | `outcome`、`outcome_appointment_ref` | `status='done'` のときだけ `outcome` が NOT NULL。`outcome='appointment_booked'` のときだけ `outcome_appointment_ref` が NOT NULL |
 | `cancel_reason`（`created_in_error`・`duplicate`・`other`） | `status='cancelled'` のときだけ NOT NULL |
@@ -261,7 +264,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 - 種類ごとの列の組（CHECK）：`attempt` は `attempted_at`・`method`・`result` が NOT NULL で `entered_in_error_of` が NULL。`retraction` は `entered_in_error_of`・`note` が NOT NULL で `attempted_at`・`method`・`result` が NULL。
 - `CHECK (entered_in_error_of <> id)`。部分一意 `(tenant_id, entered_in_error_of) WHERE entered_in_error_of IS NOT NULL`（同じ試みに2度印を付けない）。
 - 印の先が `retraction` の行であること（誤記の印の誤記）は、INSERT のトリガーで拒む（外部キーでは種類を照らせないため）。印を誤って付けたときは、同じ試みをもう一度 `attempt` として記録し直す。
-- `zero_app` には SELECT・INSERT だけ。閉じた作業には追記できない（宿主で確かめ、トリガーでも拒む）。
+- `zero_app` には SELECT・INSERT だけ。閉じた作業には `attempt` を追記できない（宿主で確かめ、トリガーでも拒む）。**`retraction`（誤記の印）は閉じた作業にも追記できる**（v0.3。臨床安全レビュー 推奨1）。別の患者の作業に「つながった」と書いて閉じた後に気づいても、理由・操作者・時刻つきで訂正できないと、誤りが正しい記録のまま残る（電子保存の訂正の扱い）。印は作業の行を変えない（状態・結果・`version` はそのまま。閉じた作業を開き直さない決まりは保たれる）。トリガーは「作業が閉じていて、入れる行が `attempt`」のときだけ拒む。閉じた後に付いた印が次の抽出に与える影響は 6.4。
 - 一覧と詳細の「連絡の回数と最後の結果」は、印の付いた試みと印の行を数えない（印の付いた試みは詳細に取り消し線と理由つきで出す）。
 
 ### 5.3 持たないもの
@@ -273,12 +276,12 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 
 ### 6.1 抽出の流れ（`POST /api/care/extraction-runs`）
 
-1. 有効な設定を、値と出どころ（`SettingSource`。`docs/specs/tenant-settings.md` 4.4）の組で読む（7.1）。出どころが `FailSafe` の設定のキーは `failsafe_setting_keys` に残し、応答と `GET /conditions` で「設定が読めないため、いまは〜で拾っていない」と、「設定していない」とは別の文で出す。条件が2つとも「使わない」なら、読みをせずに `outcome=completed`・件数0の実行を記録し、応答に、設定していないなら「条件が設定されていないので拾っていない」、読めないなら「設定が読めないため、何も拾っていない」を返す（CASE-02-S5。読めないことを「設定していない」と見せない）。
+1. 有効な設定を、値と出どころ（`SettingSource`。`docs/specs/tenant-settings.md` 4.4）の組で読む（7.1）。出どころが `FailSafe` の設定のキーは `failsafe_setting_keys` に残し、応答と `GET /conditions` で「設定が読めないため、いまは〜で拾っていない」と、「設定していない」とは別の文で出す。条件が2つとも「使わない」なら、読みをせずに `outcome=completed`・件数0の実行を記録し、応答に、設定していないなら「条件が設定されていないので拾っていない」、読めないなら「設定が読めないため、何も拾っていない」を返す（CASE-02-S5。読めないことを「設定していない」と見せない）。この実行では、台帳の登録の `last_source_state`・`source_state_since_run_id` も作業の `last_match_state` も更新しない（連携元を読んでいないので、状態を決められない。前の状態が残り、「台帳の要確認」の欄から消える側には倒れない）。
 2. 台帳の `active` の登録を読む（DB）。
 3. 登録ごとに、連携元から患者・予定・受診を読む（DB のトランザクションの外。4.2）。患者が「読めない」（0件・2件以上・形が不正、鍵の system が今の構成と違う）なら、その登録は `unreadable` として数え、作業を作らず、閉じもしない。読めない・使われていない・死亡の登録は、作業の有無に関係なく、登録ごとに状態を残して一覧に出す（6.7）。
-4. 連携元そのものが読めない（接続できない、時間切れ、応答の形が不正）なら、**途中まで読めた結果も使わず**、`outcome=source_failed` を記録して 503 を返す。読めなかった患者を「受診あり」や「対象外」に数えない。
+4. 連携元そのものが読めない（接続できない、時間切れ、応答の形が不正）なら、**途中まで読めた結果も使わず**、`outcome=source_failed` を記録して 503 を返す。読めなかった患者を「受診あり」や「対象外」に数えない。登録の状態・作業の印も更新しない（1 と同じ理由）。
 5. Core が登録ごとに判定する（6.2・6.3・6.4）。
-6. 1つの作業の単位（ADR-0012）で：まず 7 のロックを取る。新しい作業を `INSERT … ON CONFLICT DO NOTHING`（部分一意に当たる）で入れ、入らなかったら拾った理由も入れず `already_open` に数える（一意制約の違反を例外で受けると PostgreSQL ではトランザクション全体が止まり、1件当たっただけで抽出全体が失敗するため）。入った作業に拾った理由を INSERT、主担当がいて有効なら `auto` の割当を INSERT、開いた作業の `last_run_id`・`last_match_state` を `WHERE status='open'` つきで更新（`version` は上げない。6.6）、`active` の登録の `last_run_id`・`last_source_state` を更新（6.7）、実行の行を INSERT、監査を書く。
+6. 1つの作業の単位（ADR-0012）で：まず 7 のロックを取る。新しい作業を `INSERT … ON CONFLICT DO NOTHING`（部分一意に当たる）で入れ、入らなかったら拾った理由も入れず `already_open` に数える（一意制約の違反を例外で受けると PostgreSQL ではトランザクション全体が止まり、1件当たっただけで抽出全体が失敗するため）。入った作業に拾った理由を INSERT、主担当がいて有効なら `auto` の割当を INSERT、開いた作業の `last_run_id`・`last_match_state` を `WHERE status='open'` つきで更新（`version` は上げない。6.6）、`active` の登録の `last_run_id`・`last_source_state` を更新し、状態が変わった登録だけ `source_state_since_run_id` も更新（6.7）、最後に件数の決まった実行の行を INSERT（実行の行を指す外部キーは遅らせて照らすので、この順で入る。5.2）、監査を書く。
 7. 同じ医療機関の抽出は同時に1つだけ。6 の書き込みのトランザクションの最初に `pg_try_advisory_xact_lock`（医療機関のIDから作る鍵）を取り、待たずに取れなければ何も書かずに 409 `extraction-in-progress` を返す。ロックを書き込みのトランザクションの中だけで取るのは、連携元の読み（時間がかかりうる）の間に DB の接続とロックを持ち続けないため。同時に2つの抽出が読みまで進んでも、書くのは先にロックを取った方だけで、読みは書き込みをしないので無駄になるだけで害はない。
 
 ### 6.2 判定に使う事実と「受診あり」
@@ -315,6 +318,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | 対応済み（`done`）で、事実の指紋が前の作業を作ったときと**違う**（新しい予定ができた、予定の状態が変わった、新しい受診があった） | 新しい作業を作る。CASE-02-v4（取った予約にまた来なかった）はこれに当たる |
 | 対応済みで、事実の指紋が前の作業を作ったときと**同じ**（電話がつながらないまま閉じた、など） | `care.extraction.repick_after_close_days`（既定は使わない）を使っていて、閉じてからその日数以上たっていれば、新しい作業を作る。使っていないか日数に満たなければ作らず、**「閉じた後も条件に当たり続けている患者」として数え、一覧に別の欄で出す**（S27 を黙って落とさない） |
 
+- **閉じた後に誤記の印が付いた対応済みの作業**（印の `recorded_at` が作業の `closed_at` より後。5.2）は、取消と同じ扱いにする：次の抽出で条件に当たれば、指紋が同じでも、`repick_after_close_days` を待たずに新しい作業を作る（v0.3）。閉じた判断が、誤記だった連絡（例：別の患者に「つながった」）に基づいていたかもしれないため、拾い直す側に倒す。閉じた作業の行と結果は変えない。
 - 割当済みと判定するのは、開いた作業があるときだけ（部分一意。3.5）。
 - 開いた作業がある患者は、条件に当たり続けても新しい作業を作らない（`already_open`）。
 
@@ -322,7 +326,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 
 - 作業・台帳に書き込むすべての API は、本文に `patientKey`（system・value）を持つ。サーバーは、対象の作業・台帳の鍵と一致しなければ 409 `patient-mismatch` で拒み、拒んだことを監査に残す（本体の記録の画面と同じ守り方。`docs/specs/visit-flow.md` 7.2）。二重送信の再送の道（8.2 の `POST /tasks/{id}/contacts` など）も、この照らしを省かない。
 - 連絡の誤記の印は、同じ作業の試みしか指せない（5.2 の複合の外部キー）。URL の作業と本文の鍵が合っていても、別の作業（別の患者）の試みは 404 で拒む。
-- **台帳の登録の前の確かめ（v0.2 で足した）**：連携元の患者番号には、本体の検査用の数字（ADR-0022）のような打ち間違いの守りがあるとは限らない。そこで登録は2段にする。(1) `GET /source-patients?system=&value=`（8.1）で、連携元の鍵の患者を引き、表示（氏名・カナ・生年月日・性別・患者番号）と、すでに台帳にあるかだけを返す。何も書かず、引いたことを監査に残す。(2) `POST /enrollments` は本文に、(1) で見た生年月日を `confirmedBirthDate` として持つ。サーバーは連携元を引き直し、鍵の患者がちょうど1人いて、`active` で死亡でなく、生年月日が `confirmedBirthDate` と一致するときだけ登録を作る。一致しなければ 409 `patient-confirmation-mismatch` で何も書かない。鍵を打ち間違えて別の患者を引いた場合、画面に出た氏名・生年月日で気づけ、気づかずに送っても、(1) と (2) の間に連携元の患者が入れ替わった場合も、ここで止まる（同じ生年月日の別の患者を引いた場合は止まらない。これは確かめの画面の操作で守る。11.1 の申し送り）。登録の応答にも連携元の表示を返す。
+- **台帳の登録の前の確かめ（v0.2 で足した）**：連携元の患者番号には、本体の検査用の数字（ADR-0022）のような打ち間違いの守りがあるとは限らない。そこで登録は2段にする。(1) `POST /source-patients/lookup`（8.1。鍵は本文に入れ、URL に出さない）で、連携元の鍵の患者を引き、表示（氏名・カナ・生年月日・性別・患者番号）と、すでに台帳にあるかだけを返す。何も書かず、引いたことを監査に残す。(2) `POST /enrollments` は本文に、(1) で見た生年月日を `confirmedBirthDate` として持つ。サーバーは連携元を引き直し、鍵の患者がちょうど1人いて、`active` で死亡でなく、生年月日が `confirmedBirthDate` と一致するときだけ登録を作る。一致しなければ 409 `patient-confirmation-mismatch` で何も書かない。鍵を打ち間違えて別の患者を引いた場合、画面に出た氏名・生年月日で気づけ、気づかずに送っても、(1) と (2) の間に連携元の患者が入れ替わった場合も、ここで止まる（同じ生年月日の別の患者を引いた場合は止まらない。これは確かめの画面の操作で守る。11.1 の申し送り）。登録の応答にも連携元の表示を返す。
 - 確かめの画面の手順（(1) の表示を職員が見て確かめてから登録の操作をする流れ）は 12節と、台帳の登録の画面のチケット（10節）で決める。それまでは `POST /enrollments` を、画面からは呼ばず、試験と e2e の準備（数えない）からだけ使う（9.4）。
 - 「対応済み（予約あり）」で閉じるときの予定の参照は、連携元でその予定を読み、(1) 予定の患者が作業の患者と同じ鍵の患者である、(2) 状態が `pending`・`booked`、(3) 開始が今日以後、をすべて満たすときだけ受け付ける。満たさなければ 409 `appointment-not-for-patient` か 422 `appointment-not-bookable`。連携元が読めなければ 503（`other` で閉じる道は残る）。
 - 担当（割当・引継ぎの先）は、同じ医療機関の有効な職員で、作業を扱う操作（8.3）を持つ職員だけ（Access の公開の口 `CanStaffPerformAsync` で確かめる。6.8）。
@@ -347,7 +351,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 台帳に載っている患者が、連携元で読めない（患者番号の患者が0件・2件以上。既存の電子カルテでの患者の統合や番号の付け直し）、使われていない（`active=false`。統合で消える側の記録に多い）、死亡、鍵の system が今の構成と違う、のどれかになると、条件の判定ができないか、対象外になる。開いた作業がなければ作業の印（6.6）にも出ないので、v0.1 では件数（`unreadable_count`）にしか出ず、誰なのかが見えないまま継続管理から外れた。台帳に載せたことが、かえって「管理中」という安心材料になる。
 
 - 抽出のたびに、`active` のすべての登録について `care.enrollment.last_source_state` を更新する（5.2）。作業の有無に関係ない。
-- `readable` 以外の登録は、`GET /tasks` の別の欄「台帳の要確認」に、登録ごとに出す：患者番号（読めないときは氏名を出さない。5.3）、状態（「連携元で患者が見つからない」「連携元で同じ番号の患者が複数いる」「連携元で使われていない記録」「連携元で死亡」「連携元の構成と番号の種類が違う」）、その状態になってから最初の抽出の日、主担当、開いた作業があればその作業。
+- `readable` 以外の登録は、`GET /tasks` の別の欄「台帳の要確認」に、登録ごとに出す：患者番号（読めないときは氏名を出さない。5.3）、状態（「連携元で患者が見つからない」「連携元で同じ番号の患者が複数いる」「連携元で使われていない記録」「連携元で死亡」「連携元の構成と番号の種類が違う」）、その状態になってから最初の抽出の日（`source_state_since_run_id` の実行の `as_of_date`。5.2。何か月も放っておかれた登録を見分けるため）、主担当、開いた作業があればその作業。
 - 職員がする対処：連携元で確かめ、正しい鍵で登録し直して古い登録を終える（`end`。理由 `other`、メモ必須）、死亡なら理由 `deceased` で終える。この欄から登録が消えるのは、登録を終えるか、次の抽出で `readable` に戻ったときだけで、黙って消えない。
 - 責任者（医師）向けの数（8.1 の `GET /conditions` の最後の抽出の件数）にも、この欄の件数を出す。
 - 死亡も出すのは、台帳を終える操作（理由 `deceased`）が要り、連携元の死亡の記録の誤りに気づく機会にもなるため。
@@ -401,21 +405,23 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | `GET /tasks?state=open\|closed&assignee=me\|none\|<staffId>&from=&to=` | 行ごとに：作業のID・`version`、患者（連携元の表示。読めなければ患者番号だけと印）、拾った理由（条件・基準日・条件の値・経過日数。`no_visit_in_lookback` は「400日以内に受診なし」）、最終受診日、最後の予定（日・状態）、担当（無効なら印）、連絡の回数と最後の結果（誤記の印の付いた試みは数えない）、`last_match_state` の印。別の欄に「閉じた後も条件に当たり続けている患者」（6.4）と「台帳の要確認」（6.7） | `care.task.read` |
 | `GET /tasks/{id}` | 上に加えて：電話番号（連携元）、予定の経過（取り消しの理由を含む）、割当・引継ぎの履歴、連絡の試みの全件、閉じた理由 | `care.task.read` |
 | `GET /tasks/{id}/fhir` | 作業を FHIR R4 の Task（`status`・`intent=order`・`code`・`for`＝患者の識別子・`owner`＝職員の表示・`identifier`）で返す（7.3） | `care.task.read` |
-| `GET /enrollments?patientKeySystem=&patientKeyValue=` | 台帳の登録（`last_source_state` を含む） | `care.task.read` |
-| `GET /source-patients?system=&value=` | 台帳の登録の前の確かめ（6.5）：連携元の鍵の患者の表示（氏名・カナ・生年月日・性別・患者番号）、`active`・死亡、ちょうど1人か、すでに台帳に有効な登録があるか。何も書かない | `care.enrollment.manage` |
+| `POST /enrollments/search`（本文に `patientKey`） | 台帳の登録（`last_source_state`・`source_state_since` を含む）。何も書かない | `care.task.read` |
+| `POST /source-patients/lookup`（本文に `patientKey`） | 台帳の登録の前の確かめ（6.5）：連携元の鍵の患者の表示（氏名・カナ・生年月日・性別・患者番号）、`active`・死亡、ちょうど1人か、すでに台帳に有効な登録があるか。何も書かない | `care.enrollment.manage` |
 | `GET /extraction-runs/latest` | 最後の実行 | `care.task.read` |
+
+- **患者番号（連携元の患者の鍵）を URL に入れない**（v0.3。セキュリティレビュー 必須1）。URL は ASP.NET Core の要求のログ、中継の装置のアクセスのログ、ブラウザの履歴に残り、監査のような保護を受けない。そこで、患者の鍵で引く読みの口（`POST /enrollments/search`・`POST /source-patients/lookup`）は、読むだけでも POST にして条件を本文に入れる。本体の患者の検索（`docs/specs/patients.md` 5.3 の `POST /api/patients/search`）と同じ決まりで、POST にしたことで `/api` のまとまりの偽造リクエスト対策（`RequireAntiforgeryForWrites`）の対象にも入る（エンドポイントごとに外さない）。URL の経路に入るのは、作業・台帳・試みの ID（`uuid`）だけにする。
 
 ### 8.2 書き込み（本文はすべて `patientKey` を持つ。作業への書き込みは `expectedVersion` を持つ）
 
 | メソッド・パス | 本文 | 成功 | 操作 |
 | --- | --- | --- | --- |
-| `POST /enrollments` | `patientKey`、`confirmedBirthDate`（`GET /source-patients` で見た生年月日）、`program`、`primaryStaffId?` | 201。連携元の表示を返す。生年月日が連携元と合わなければ 409 `patient-confirmation-mismatch`（6.5） | `care.enrollment.manage` |
+| `POST /enrollments` | `patientKey`、`confirmedBirthDate`（`POST /source-patients/lookup` で見た生年月日）、`program`、`primaryStaffId?` | 201。連携元の表示を返す。生年月日が連携元と合わなければ 409 `patient-confirmation-mismatch`（6.5） | `care.enrollment.manage` |
 | `POST /enrollments/{id}/primary-staff` | `patientKey`、`expectedVersion`、`staffId?` | 200 | `care.enrollment.manage` |
 | `POST /enrollments/{id}/end` | `patientKey`、`expectedVersion`、`reason`、`note?` | 200 | `care.enrollment.manage` |
 | `POST /extraction-runs` | なし | 200（件数と条件の写し） | `care.extraction.run` |
 | `POST /tasks/{id}/assignment` | `patientKey`、`expectedVersion`、`toStaffId`、`memo?` | 200。担当なしからなら `assign`、担当からなら `handoff` | `care.task.handle` |
 | `POST /tasks/{id}/contacts` | `patientKey`、`clientRequestId`、`attemptedAt`、`method`、`result`、`note?` | 201。同じ `clientRequestId` の再送は、前の記録の作業・`patientKey`・種類・中身（`attemptedAt`・`method`・`result`・`note`）がすべて同じときだけ前の結果を 200 で返す。どれかが違えば何も書かず 409 `client-request-id-reused`（別の患者の記録を返さない） | `care.task.handle` |
-| `POST /tasks/{id}/contacts/{attemptId}/retraction` | `patientKey`、`clientRequestId`、`reason`（誤記の理由。必須） | 201。`attemptId` が同じ作業の `attempt` でなければ 404、すでに印があれば 409 `already-retracted`。再送の扱いは上と同じ | `care.task.handle` |
+| `POST /tasks/{id}/contacts/{attemptId}/retraction` | `patientKey`、`clientRequestId`、`reason`（誤記の理由。必須） | 201。`attemptId` が同じ作業の行でなければ（別の作業・別の医療機関・存在しない）404、同じ作業の印の行（`retraction`）なら 422 `not-an-attempt`、すでに印があれば 409 `already-retracted`。閉じた作業にも付けられる（5.2。`expectedVersion` は持たない。作業の行を変えないため）。再送の扱いは上と同じ | `care.task.handle` |
 | `POST /tasks/{id}/close` | `patientKey`、`expectedVersion`、`outcome`、`appointmentRef?`、`note?` | 200 | `care.task.handle` |
 | `POST /tasks/{id}/cancel` | `patientKey`、`expectedVersion`、`reason`、`note?` | 200 | `care.task.handle` |
 
@@ -454,10 +460,11 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | `patientKey` が対象と違う | 409 `patient-mismatch` |
 | 台帳の登録で、`confirmedBirthDate` が連携元の生年月日と違う | 409 `patient-confirmation-mismatch`（何も書かない） |
 | 同じ `clientRequestId` で、作業・`patientKey`・中身のどれかが前の記録と違う | 409 `client-request-id-reused`（何も書かない） |
-| 誤記の印の先が、同じ作業の試みでない | 404 |
-| 誤記の印の先に、すでに印がある・印の行である | 409 `already-retracted`・422 `not-an-attempt` |
+| 誤記の印の先が、同じ作業の行でない（別の作業・別の医療機関・存在しない） | 404 |
+| 誤記の印の先が、同じ作業の印の行（`retraction`）である | 422 `not-an-attempt` |
+| 誤記の印の先に、すでに印がある | 409 `already-retracted` |
 | `expectedVersion` が古い（同時に別の職員が引き継いだ・閉じた） | 409 `version-conflict`。最新の作業を読み直すよう促す |
-| 閉じた作業への書き込み | 409 `task-closed` |
+| 閉じた作業への書き込み（誤記の印を除く。5.2） | 409 `task-closed` |
 | 担当の先が無効な職員・権限のない職員 | 422 `invalid-assignee` |
 | 予定が同じ患者のものでない・予約として有効でない | 409 `appointment-not-for-patient`・422 `appointment-not-bookable` |
 | 試みた日時が未来 | 422 `attempted-at-in-future` |
@@ -473,8 +480,8 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 
 - **Core の判定**：E2 の筋書き S01〜S27 のうち、Appointment の形（E2 の A）に当たるものを、Core の入力（事実）として移し、期待を書く。とくに S09（来院せず→拾う）、S10・S25（C1 だけでは拾わない、C2 で拾う）、S13（誤登録の受診は数えない）、S20（日本時間 0:30 の予定）、S21（`fulfilled` だが受診なし）、S03・S04（境界。「以上」に合わせて期待を書き直す）、S26（取消の後に新しい作業）、S27（同じ事実の指紋なら拾い直さず「当たり続けている」に数える。拾い直しの日数を使えば拾う）。
 - **Core の判定（v0.2 で足した場合）**：遡る期間の中に受診がない患者は、C2 で登録の日に関係なくすぐ拾われ、理由が `no_visit_in_lookback`。事実の指紋を、前の作業を作ったときの指紋と比べる（作ってから閉じるまでに予約を取って取り消した患者は、閉じた直後の抽出で新しい作業になる）。「最後の予定」が開始日時の順で決まり、同じ開始日時なら参照の順で決まる。
-- **DB の制約**：部分一意（開いた作業は患者・種類ごとに1つ）、状態ごとの列の組の CHECK、閉じた作業の更新を拒むトリガー、追記だけの表に UPDATE・DELETE ができないこと（`zero_app` で）、目録の試験と分離の試験に `care` の表が載ること。作業の患者の鍵が台帳と違う行を入れられないこと（複合の外部キー）。連絡の誤記の印が、別の作業の試みを指せないこと（複合の外部キー）、自分を指せないこと、同じ試みに2度付けられないこと、印の行を指せないこと（トリガー）、理由のない印を入れられないこと。拾った理由の `reference_basis` と `reference_ref` の組の CHECK。
-- **API**：8.5 の各応答、別の医療機関のIDで 404、二重送信（`clientRequestId`）、同時の引継ぎで片方が `version-conflict`、患者の鍵の食い違いで 409、`fixture` の連携元が Production で起動を止めること。加えて：患者Aの作業で使った `clientRequestId` を患者Bの作業への送信に使うと 409 `client-request-id-reused` で、Bの作業にも Aの作業にも何も増えない。別の作業の試みに誤記の印を付けようとすると 404。台帳の登録で、`confirmedBirthDate` が違うと 409 で台帳に何も増えない。抽出が `last_match_state` を書き換えても、職員が前に読んだ `version` で引継ぎ・閉じる操作が通る。2つの抽出を同時に流すと、片方が 409 `extraction-in-progress` で、作業が重複しない（`ON CONFLICT DO NOTHING` の道を通り、抽出全体が失敗しない）。
+- **DB の制約**：部分一意（開いた作業は患者・種類ごとに1つ）、状態ごとの列の組の CHECK、閉じた作業の更新を拒むトリガー、追記だけの表に UPDATE・DELETE ができないこと（`zero_app` で）、目録の試験と分離の試験に `care` の表が載ること。作業の患者の鍵が台帳と違う行を入れられないこと（複合の外部キー）。連絡の誤記の印が、別の作業の試みを指せないこと（複合の外部キー）、自分を指せないこと、同じ試みに2度付けられないこと、印の行を指せないこと（トリガー）、理由のない印を入れられないこと。拾った理由の `reference_basis` と `reference_ref` の組の CHECK。`care.extraction_run` を指す外部キーが遅らせて照らす（`condeferrable`・`condeferred`）こと、実行の行のない作業をコミットできないこと。閉じた作業に `attempt` は入らず `retraction` は入ること（トリガー）。`last_source_state` と `source_state_since_run_id` の NULL の組の CHECK。
+- **API**：8.5 の各応答、別の医療機関のIDで 404、二重送信（`clientRequestId`）、同時の引継ぎで片方が `version-conflict`、患者の鍵の食い違いで 409、`fixture` の連携元が Production で起動を止めること。Production では e2e 用の口 `POST /api/dev/care-source/bundles` がエンドポイントの一覧に載らないこと。その口はログインしていない要求を 401、`care.enrollment.manage` を持たない職員を 403 にし、セッションの医療機関の連携元にだけ入れる（本文に医療機関の欄があれば、黙って無視せず 400 にする）こと。加えて：患者Aの作業で使った `clientRequestId` を患者Bの作業への送信に使うと 409 `client-request-id-reused` で、Bの作業にも Aの作業にも何も増えない。別の作業の試みに誤記の印を付けようとすると 404、同じ作業の印の行に付けようとすると 422 `not-an-attempt`。閉じた作業に `attempt` を送ると 409 `task-closed` で、誤記の印は 201 で付き、作業の状態・結果・`version` が変わらない。閉じた後に印の付いた対応済みの作業の患者は、次の抽出で（指紋が同じでも）新しい作業になる（6.4）。患者番号を URL に入れる口がないこと：8節の口の経路と検索の条件に患者の鍵の欄がないことを、エンドポイントの一覧（`EndpointDataSource`）から確かめ、`POST /source-patients/lookup`・`POST /enrollments/search` は偽造リクエスト対策の札なしで 400 になる（`patients.md` 9.2 と同じ確かめ）。台帳の登録で、`confirmedBirthDate` が違うと 409 で台帳に何も増えない。抽出が `last_match_state` を書き換えても、職員が前に読んだ `version` で引継ぎ・閉じる操作が通る。2つの抽出を同時に流すと、片方が 409 `extraction-in-progress` で、作業が重複しない（`ON CONFLICT DO NOTHING` の道を通り、抽出全体が失敗しない）。
 - **設定が読めないとき**：`care.extraction.since_last_visit_days` の保存値を DB で範囲外に書き換えると、抽出が C2 で拾わず、`GET /conditions` の C2 の出どころが `failsafe`、文が「設定が読めないため、いまは使っていない」、`limitations` に読めないことの文が出て、「条件が設定されていない」の文にならず、`care.extraction_run.failsafe_setting_keys` にキーが残る（`tenant-settings.md` の T-S7 の (c) に当たる、この設定の場合）。
 - **構造**：参照の向き（4.1）、`PatientId` を使っていないこと、`IClinicalSource` の読み方に病名・検査・処方がないこと（口の型の一覧を試験で固定する）。
 - **コード**：作業を FHIR の Task にして厳しい読み方で読み直し、作業の種類が戻ること。知らない (system, code) を拒むこと。
@@ -504,22 +511,22 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 - E2 の (b)：C2 を使わない設定では CASE-02 の P2 が拾われず、`GET /conditions` の `limitations` に「取り消して取り直していない患者は拾えない」が出る（CASE-02-S5 と HZ-202 の対策の限界）。
 - E2 の (c)：D+42 の作業を `cancelled` にすると、D+43 の抽出で新しい作業ができる（HZ-203）。
 - 連携元が読めない日：抽出が 503 で、作業が増えも閉じもしない。
-- 台帳の要確認（6.7。臨床安全レビュー 必須1）：開いた作業のない登録患者 P3 を、連携元で (i) 患者番号の患者を消す、(ii) 同じ番号の患者を2人にする、(iii) `active=false` にする、(iv) 死亡にする。それぞれの次の抽出で、P3 が `GET /tasks` の「台帳の要確認」の欄に患者番号と状態つきで出る（件数だけにならない）。連携元を元に戻すと次の抽出で欄から消える。登録を終えても消える。
+- 台帳の要確認（6.7。臨床安全レビュー 必須1）：開いた作業のない登録患者 P3 を、連携元で (i) 患者番号の患者を消す、(ii) 同じ番号の患者を2人にする、(iii) `active=false` にする、(iv) 死亡にする。それぞれの次の抽出で、P3 が `GET /tasks` の「台帳の要確認」の欄に患者番号と状態つきで出る（件数だけにならない）。欄の「その状態になってから最初の抽出の日」は、同じ状態が続く次の日の抽出でも最初の日のまま変わらない。条件を2つとも使わない設定にした日の抽出と、連携元が読めない日の抽出では、欄の状態も日付も変わらない。連携元を元に戻すと次の抽出で欄から消える。登録を終えても消える。
 - E2 の (a) に当たる noshow の場合は、HZ-201 の「確かめている試験」に書く（11.1）。
 
 試験の名前に、確かめる受入条件・CASE の ID・HZ を入れる（`CLAUDE.md` のコードの決まり）。
 
 ### 9.3 実装の後に動かして確かめること（実装者）
 
-- `scripts/dev-app.sh` で起動し、架空の連携元に CASE-02 のデータを入れて、`curl` で 8節の API を一通り呼ぶ（権限のない職員、別の医療機関の職員、患者の鍵の食い違い、二重送信を含む）。応答とログに氏名・電話番号が出ないことを見る。
+- `scripts/dev-app.sh` で起動し、架空の連携元に CASE-02 のデータを入れて、`curl` で 8節の API を一通り呼ぶ（権限のない職員、別の医療機関の職員、患者の鍵の食い違い、二重送信を含む）。応答とログに氏名・電話番号が出ないことを見る。要求のログ（ASP.NET Core の要求の記録）に患者番号（連携元の鍵の値）が出ないことを、登録までの流れ（`POST /source-patients/lookup` → `POST /enrollments`）と台帳の検索を呼んだ後のログを患者番号で検索して見る。
 - `scripts/dev-app.sh psql` で `care` の表と監査の行を見て、R3〜R8 の記録がそろうことを見る。
 - 架空の連携元の Bundle を、E1 の検証器の構成（`experiments/e1-fhir-roundtrip`）で FHIR 本体と JP Core に照らし、誤りがないことを一度確かめる（CI には入れない。9.5）。
 
 ### 9.4 画面と CASE-02 を数えること（#273 確かめ4）
 
-画面は 12節（`ux-designer`）の後に作る。数え方は `case-comparison.md` に従い、`web/e2e/case02.e2e.ts` を足して `case-measurements.md` に記録する。時間をまたぐ症例の扱い：e2e は時計を動かさず、架空の連携元のデータの日付を今日に合わせてずらす（D0＝今日−42日）。場面3〜6は同じ日に続けて操作し、日付の経過で変わる判定（D+43 の再抽出、D+45〜49）は 9.2 の試験で確かめる。本番の時計を外から動かす口は作らない（誤って本番に残ると判定がずれるため）。e2e が架空の連携元にデータを入れる口（`POST /api/dev/care-source/bundles`）は、`fixture` の連携元と同じく Development・Testing のときだけ登録する。比べ方の 6節の未決（時間をまたぐ症例）への答えとして、この扱いを `case-comparison.md` の2節に足すよう申し送る（11.1）。
+画面は 12節（`ux-designer`）の後に作る。数え方は `case-comparison.md` に従い、`web/e2e/case02.e2e.ts` を足して `case-measurements.md` に記録する。時間をまたぐ症例の扱い：e2e は時計を動かさず、架空の連携元のデータの日付を今日に合わせてずらす（D0＝今日−42日）。場面3〜6は同じ日に続けて操作し、日付の経過で変わる判定（D+43 の再抽出、D+45〜49）は 9.2 の試験で確かめる。本番の時計を外から動かす口は作らない（誤って本番に残ると判定がずれるため）。e2e が架空の連携元にデータを入れる口（`POST /api/dev/care-source/bundles`）は、`fixture` の連携元と同じく Development・Testing のときだけ登録する。この口もセッションの認証と偽造リクエスト対策を通し、操作 `care.enrollment.manage` を求め、入れる先はログインした職員のセッションの医療機関の連携元だけにする（本文で医療機関を指定できない。v0.3。セキュリティレビュー 推奨3）。比べ方の 6節の未決（時間をまたぐ症例）への答えとして、この扱いを `case-comparison.md` の2節に足すよう申し送る（11.1）。
 
-台帳の登録の画面の患者の検索は、連携元に患者の検索（氏名・カナ・生年月日）を求めることになるので #273 では作らず、e2e の準備（数えない）で API から登録する（`GET /source-patients` で生年月日を読み、`POST /enrollments` に渡す）。**登録の確かめの画面ができるまで、`POST /enrollments` は画面から呼ばない**（6.5）。CASE-02 の場面に台帳の登録の操作は入っていないので、数えることへの影響はない。
+台帳の登録の画面の患者の検索は、連携元に患者の検索（氏名・カナ・生年月日）を求めることになるので #273 では作らず、e2e の準備（数えない）で API から登録する（`POST /source-patients/lookup` で生年月日を読み、`POST /enrollments` に渡す）。**登録の確かめの画面ができるまで、`POST /enrollments` は画面から呼ばない**（6.5）。CASE-02 の場面に台帳の登録の操作は入っていないので、数えることへの影響はない。
 
 ### 9.5 確かめないこと（理由）
 
@@ -540,7 +547,9 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | HTTP の連携元を別のプロセスに出す形（ADR-0027 の見直す条件） | #308 の設計 |
 | 職種の範囲（8.3）、連絡の方法・結果の一覧、閉じ方の一覧 | M5 の要求（analyst）。#273 は仮の値で作る |
 | 台帳の登録の画面と、連携元の患者の検索。登録の前に職員が患者を確かめる手順（6.5 の (1) の表示の見せ方、同じ生年月日の別の患者を防ぐ方法） | M5 の別のチケット（#308 に患者の検索を足すかと一緒に）。それまで `POST /enrollments` は画面から呼ばない |
-| 連携元の患者の鍵を、登録の前の確かめの監査（`care.source_patient_looked_up`）に載せるか | #308（監査の患者の欄と一緒に） |
+| 連携元の患者の鍵（またはその要約）を、登録の前の確かめの監査（`care.source_patient_looked_up`）に載せる形。「この患者を誰が引いたか」をたどれるようにする | #308（監査の患者の欄と一緒に）。**実在の連携元につなぐ前に決める**（本番前の条件。いまの連携元は架空のデータだけ。臨床安全レビュー 推奨3・セキュリティレビュー 推奨1） |
+| HTTP の連携元で、患者番号・予定の参照を FHIR の検索に入れる前の確かめ（文字の種類と長さ）と逃がし（FHIR の検索の値で意味を持つ、カンマ・縦棒・ドル記号・逆斜線） | HTTP の連携元を作るとき（#308）。境界の型 `SourcePatientKey`・`SourceRef` の検証で文字の種類と長さを限るのは #273 の実装で入れる（セキュリティレビュー 推奨2） |
+| HTTP の連携元の資格情報（接続のトークンなど）の置き場所。`appsettings` には URI と system だけを置き、秘密は環境変数か秘密の保存先から読む | #308 の設計。本番前（セキュリティレビュー 推奨4） |
 
 ## 11. 申し送りと、本体に要る入力の一覧
 
@@ -548,7 +557,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 
 - analyst へ：(1) `hazards.md` に、「受診に数える受診・予定を診療科で絞らないので、予定の日の後に別の用件で受診した患者や、別の用件の先の予約がある患者が拾えない」（6.2）と「C2 の日数が1つなので、受診の間隔が患者ごとに違うと拾う時期がずれる」（6.3）を足す。HZ-202・203 の「確かめている試験」に 9.2 の試験を書き入れる。
   - **新しい危険事象（臨床安全レビュー 必須1）**：「台帳に載った患者が、連携元で読めない（統合・番号の付け直しで0件・複数件）・使われていない・死亡・鍵の種類が合わない状態になり、開いた作業もないため、誰にも気づかれずに継続管理から外れる」。対策は 6.7（登録ごとの状態と「台帳の要確認」の欄）、確かめている試験は 9.2 の台帳の要確認の場合。
-  - **新しい危険事象（臨床安全レビュー 必須2）**：「台帳の登録で、患者番号を打ち間違えて別の患者を登録する（本来の患者は拾われず、関係のない患者に連絡が行く）」。HZ-001・002 と同じ取り違えの新しい入口。対策は 6.5 の登録の前の確かめ（`GET /source-patients` と `confirmedBirthDate` の照らし）と、確かめの画面ができるまで `POST /enrollments` を画面から呼ばないこと。残る危険（同じ生年月日の別の患者）は、登録の画面のチケットの受入条件で守る。**`POST /enrollments` の前に職員が患者を確かめる手順を、M5 の要求（台帳の登録）に入れる**（確かめる項目、表示の仕方、確かめずに登録できないこと）。
+  - **新しい危険事象（臨床安全レビュー 必須2）**：「台帳の登録で、患者番号を打ち間違えて別の患者を登録する（本来の患者は拾われず、関係のない患者に連絡が行く）」。HZ-001・002 と同じ取り違えの新しい入口。対策は 6.5 の登録の前の確かめ（`POST /source-patients/lookup` と `confirmedBirthDate` の照らし）と、確かめの画面ができるまで `POST /enrollments` を画面から呼ばないこと。残る危険（同じ生年月日の別の患者）は、登録の画面のチケットの受入条件で守る。**`POST /enrollments` の前に職員が患者を確かめる手順を、M5 の要求（台帳の登録）に入れる**（確かめる項目、表示の仕方、確かめずに登録できないこと）。
   - 既存の危険事象の直し（臨床安全レビュー 推奨6）：(a) HZ-201 の「確かめている試験」に、9.2 の noshow の場合（E2 の (a)）を書く。(b) HZ-203 の対策の文を「予定ごとに開いた作業は1つ」から、この設計の鍵「患者ごと・作業の種類ごとに開いた作業は1つ」（3.5）に書き換える。(c) HZ-204 で #306 と一緒に決めることになっていた「受診あり」の判定は、この設計で「数える Encounter」（6.2）に決めた。#306 へ、受付から Encounter（`appointment` の参照つき）を出すことと、受付を取り消したら Encounter も数えない状態（`cancelled` か `entered-in-error`）にすることを申し送る。(2) M5 の要求（REQ）を、この設計の台帳・抽出の条件・作業・連絡・引継ぎ・閉じ方から書き起こす（HZ-201〜299 の行が指す要求）。(3) CASE-02 の版を上げ、固定する条件の抽出の条件を「最後の受診から42日以上、先の予定がない」に書き換え、R2（本体の REQ-512）と R1（予約の取り消しの記録。#306）を「入力の側」と注記する。
 - ux-designer へ：12節に画面の節を足す。`case-comparison.md` の2節に時間をまたぐ症例の扱い（9.4）を足す。
 - PM へ：11.2 による #308 の範囲の直し。#273 は `risk:A` に直った（13節）ので、実装の PR には臨床安全とセキュリティのレビューをかける。
@@ -585,3 +594,4 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 
 - 2026-12-05：v0.1。構造・データ・API を書いた（#273）。
 - 2026-12-05：v0.2。PR #322 のレビューを反映した。必須：台帳の登録の連携元での状態と「台帳の要確認」の欄（6.7）、台帳の登録の前の確かめ（6.5、`GET /source-patients`、`confirmedBirthDate`）、誤記の印を同じ作業の試みに限る（5.2、印を別の API に分けた）、`clientRequestId` の再送の照らし（8.2）、設定が読めないとき（`FailSafe`）を「設定していない」と分けて見せる（6.1・7.1・8.1）、リスク区分 A（13節）。推奨：事実の指紋を作ったときのものに揃え「最後の予定」の順を決めた（6.4）、誤記の理由を必須に（5.2）、作業と台帳の鍵を複合の外部キーで守る（5.2）、`limitations` に先の予約の漏れを足した（6.2・8.1）、遡る期間に受診がないときの C2（6.3）、危険事象の申し送りの追加（11.1）、`ON CONFLICT DO NOTHING` と `pg_try_advisory_xact_lock` の取り方（6.1）、抽出の更新で `version` を上げない（6.6）、Access に足す公開の口と #84 への依存（6.8）。
+- 2026-12-05：v0.3。PR #322 のセキュリティのレビューを反映した。必須：患者番号を URL に入れない（`GET /source-patients`・`GET /enrollments` を `POST /source-patients/lookup`・`POST /enrollments/search` にし、条件を本文に入れる。8.1・9.1・9.3）。推奨のうち設計で決めたもの：`care.extraction_run` を指す外部キーを遅らせて照らし、実行の行は追記だけのまま（5.2・6.1）、状態になってから最初の抽出を `source_state_since_run_id` で持ち、読みをしない実行では状態を更新しない（5.2・6.1・6.7）、誤記の印の先が印の行のときは 422 に揃えた（8.2・8.5）、閉じた作業にも誤記の印を付けられ、閉じた後の印は次の抽出で拾い直す（5.2・6.4）、e2e 用の口の認可と医療機関の決め方（9.1・9.4）。実装・#308 に回したもの：監査に患者の鍵を載せる形、FHIR の検索の値の確かめと逃がし、連携元の資格情報の置き場所（10節）。
