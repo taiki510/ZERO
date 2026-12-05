@@ -196,14 +196,15 @@ check "GitHub に問い合わせられないときは、記録を変えず、送
 set_main 12; set_compare docs/status/STATUS.md src/Modules/Zero.Modules.Patients/Patient.cs
 watch_loop
 check "main に PMの周の記録の外のコミットが入ったら、変化とみなして数え直す" '! grep -qx "since=${since}" "$st/stall-watch-progress" && [[ $(nmsg) == 5 ]]'
-since=$(( $(now) - 6000 )); sed -i "s/^since=.*/since=${since}/" "$st/stall-watch-progress"
+# 止まりの始まりは、前の止まりと別の秒にずらす（同じ秒だと同じ止まりのキーになる。速いランナーでは同じ秒に動くため）
+since=$(( $(now) - 6600 )); sed -i "s/^since=.*/since=${since}/" "$st/stall-watch-progress"
 for i in 1 2; do echo $(( since + i * 1200 )) >>"$st/stall-watch-pm-cycles"; done
 watch_loop 0
 check "変化の後に、また止まったら、新しい止まりとして1回送る" '[[ $(nmsg) == 6 ]] && last .message | grep -q "直近の周：続けて次の周"'
 set_prs "300:$(sha 1)" "301:$(sha 3)"
 watch_loop
 check "PR にプッシュされたら、変化とみなす" '! grep -qx "since=${since}" "$st/stall-watch-progress"'
-since=$(( $(now) - 6000 )); sed -i "s/^since=.*/since=${since}/" "$st/stall-watch-progress"
+since=$(( $(now) - 7200 )); sed -i "s/^since=.*/since=${since}/" "$st/stall-watch-progress"
 set_prs "300:$(sha 1)"; set_main 13; set_compare src/x.cs
 watch_loop
 check "PR が取り込まれたら、変化とみなす" '! grep -qx "since=${since}" "$st/stall-watch-progress" && [[ $(nmsg) == 6 ]]'
