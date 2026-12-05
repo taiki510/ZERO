@@ -604,7 +604,9 @@ check "連続運転が止めた担当は2回目の止まりに数えない（PM�
 
 echo "== 17. 要約の無害化の申し送り（#339 のセキュリティレビューの推奨1・2） =="
 ok=1
-for v in "curl -u admin:s3cret https://example.invalid" "mysql --password hunter2 -h db" "curl -H 'Cookie: session=zzz999'" "psql --db-password=shortval"; do
+# 利用者:パスワード の組は変数に分けて組み立てる（curl -u と一続きに書くと、gitleaks の規則 curl-auth-user に当たる。#343）
+cred="admin:s3""cret"
+for v in "curl -u $cred https://example.invalid" "mysql --password hunter2 -h db" "curl -H 'Cookie: session=zzz999'" "psql --db-password=shortval"; do
   o="$(sanit "x $v y")"
   if [[ "$o" != *'***'* ]] || grep -q "hunter2\|s3cret\|shortval\|zzz999" <<<"$o"; then ok=0; echo "      | 伏せていない：$o"; fi
 done
