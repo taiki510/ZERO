@@ -1,9 +1,9 @@
 # 予約の記録：状態の持ち方と受付との結び付け（構造・データ・API）
 
 - チケット：#306（この設計メモ。実装もこのチケットか、12節の分け方で PM が切るチケット）
-- 版：v0.1（2026-12-06）
+- 版：v0.2（2026-12-06）
 - 関連する要求：REQ-101（予約の登録と一覧。とくに4・7・8）、REQ-103 の1（予約から受付を作る）、REQ-107（栄養指導の予約。権限の決まりだけ）
-- 関連する危険事象：HZ-201・HZ-204（この設計で対策を作る）、HZ-202・HZ-203（M5 の側。この設計は入力の形だけ）、HZ-108（受付の取り違え）
+- 関連する危険事象：HZ-201・HZ-204（この設計で対策を作る）、HZ-202・HZ-203（M5 の側。この設計は入力の形だけ）、HZ-108（受付の取り違え）、HZ-205（予約の患者の誤りが予約からの受付で伝わる。v0.2 で足した）
 - 関連するADR：ADR-0002（モジュールの境界）、ADR-0003（業務データモデルが正本）、ADR-0012（監査・冪等キー）、ADR-0013（表の性格と権限）、ADR-0015（医療機関の分離）、ADR-0023（状態の連動とロックの順）、ADR-0027（診療支援層は FHIR の口からだけ読む）、ADR-0028（書き出しの範囲の表に列を足すとき）、ADR-0029（氏名の持ち方）。この設計で **ADR-0031**（予約の状態の持ち方、受付との結び付け、「受診あり」の正本）を足す
 - 根拠の報告：`docs/research/e2-population-management-fhir.md` 2.4節・5節の3と6
 - 対になる設計メモ：`docs/specs/visit-flow.md`（受付。とくに 5.1・6.1・6.4・10.1）、`docs/specs/care-followup.md`（M5。とくに 6.2・11.2）、`docs/specs/tenant-export.md`（書き出しの範囲）
@@ -174,7 +174,7 @@ ADR-0002・0016 のとおり、中は `internal` にし、次だけを公開す�
 | `previous_sequence` | `integer` | `CHECK ((sequence = 1 AND previous_sequence IS NULL) OR previous_sequence = sequence - 1)` |
 | `from_status` | `text` | `CHECK ((previous_sequence IS NULL) = (from_status IS NULL))` |
 | `to_status` | `text` | 非NULL、`CHECK (to_status IN ('booked','arrived','fulfilled','noshow','cancelled'))` |
-| `cause` | `text` | 非NULL。`(cause, from_status, to_status)` の組を 6.1 の表の8つに限る CHECK |
+| `cause` | `text` | 非NULL。`(cause, from_status, to_status)` の組を 6.1 の表の8つに限る CHECK。書き方は表の下の注のとおり（`from_status` が NULL の1件目を別の項にする） |
 | `service_date` | `date` | 非NULL（予約の日。Asia/Tokyo の日付） |
 | `start_time` | `time` | 非NULL、`CHECK (date_part('second', start_time) = 0)` |
 | `duration_minutes` | `integer` | 非NULL、`CHECK (duration_minutes BETWEEN 5 AND 480)` |
@@ -183,6 +183,24 @@ ADR-0002・0016 のとおり、中は `internal` にし、次だけを公開す�
 | `kind` | `text` | 非NULL、`CHECK (kind IN ('consultation','test_only','nutrition_guidance'))` |
 | `memo` | `text` | NULL か 1〜500文字 |
 | `encounter_id` | `uuid` | `FOREIGN KEY (tenant_id, encounter_id, appointment_id) REFERENCES reception.encounter (tenant_id, id, appointment_id)`。`CHECK ((to_status IN ('arrived','fulfilled')) = (encounter_id IS NOT NULL))` |
+
+`cause` の CHECK の書き方（v0.2。PR #341 のコードのレビューの必須1）：行の比べ `(cause, from_status, to_status) IN ((…), …)` に `from_status` が NULL の組（`('created', NULL, 'booked')`）を入れて書かない。`from_status` が NULL の行では比べの結果が NULL になり、CHECK は NULL を通すので、1件目の出来事が `cause` と `to_status` に関係なく素通りする（PostgreSQL 17 の一時表で、`sequence = 1`・`from_status = NULL`・`cause = 'cancelled'`・`to_status = 'cancelled'` が通ることをレビューが確かめた）。1件目を別の項に分けて、次の形で書く：
+
+```sql
+CHECK (
+  (from_status IS NULL AND cause = 'created' AND to_status = 'booked')
+  OR (from_status IS NOT NULL AND (cause, from_status, to_status) IN (
+    ('changed', 'booked', 'booked'),
+    ('arrived', 'booked', 'arrived'),
+    ('fulfilled', 'arrived', 'fulfilled'),
+    ('marked_noshow', 'booked', 'noshow'),
+    ('noshow_reverted', 'noshow', 'booked'),
+    ('cancelled', 'booked', 'cancelled'),
+    ('encounter_cancelled', 'arrived', 'booked')))
+)
+```
+
+2つ目の項の `IN` の中には NULL を含む組がないので、2つ目の項が NULL になるのは `from_status` が NULL のときだけで、そのときは `from_status IS NOT NULL` が偽なので項全体が偽になる。`cause`・`to_status` は非NULL。この形を開発DB（PostgreSQL 17.12）の一時表に当て、1件目の `('cancelled', NULL, 'cancelled')`・`('marked_noshow', NULL, 'noshow')`・`('created', NULL, 'arrived')` が拒まれ、2件目の `('created', 'booked', 'booked')`・`('marked_noshow', 'booked', 'cancelled')` も拒まれ、`created` → `marked_noshow` → `noshow_reverted` の並びが通ることを確かめた（v0.2）。`sequence = 1` と `from_status IS NULL` の対応は、`previous_sequence` と `from_status` の2つの CHECK から従う。M3 で組を足すとき（6.1 の最後の `encounter_reverted`）も、2つ目の項の `IN` に足す。
 | `cancel_reason_kind` | `text` | `CHECK (cancel_reason_kind IN ('patient_request','clinic','entered_in_error','other'))`。`CHECK ((cause = 'cancelled') = (cancel_reason_kind IS NOT NULL))` |
 | `reason` | `text` | NULL か 1〜200文字。`cause IN ('cancelled','noshow_reverted','changed')` のときだけ入れてよい（CHECK）。`cancel_reason_kind = 'other'` なら非NULL（CHECK） |
 | `changed_at` | `timestamptz` | 非NULL、既定 `now()` |
@@ -264,7 +282,7 @@ ADR-0002・0016 のとおり、中は `internal` にし、次だけを公開す�
 - 受付の `cancelled`（受付の誤りの取消）は、予約の状態としては使わない。受付の取消は、予約を `encounter_cancelled` で `booked` に戻すだけ（REQ-101 の7・8）。
 - M3 で受付の手での戻し（`visit-flow.md` 10.1 の `manual`）を足し、「診察終了」から前へ戻せるようにするときは、予約の `fulfilled` → `arrived`（`cause = 'encounter_reverted'`）を同じ CHECK に足す。表の形は変わらない。
 
-既にその状態にあるとき（二度押し）：来院せず・戻し・取消で、いまの状態が既に行き先で、最後の出来事が同じ種類・同じ職員なら、変えずに 200 で同じ応答を返す。違えば 409 `appointment-changed`（7.3）。
+既にその状態にあるとき（二度押し）：来院せず・戻し・取消で、いまの状態が既に行き先で、最後の出来事が同じ種類・同じ職員で、かつ `last_sequence = expectedSequence + 1`（送った番号のすぐ次の出来事がその操作）なら、変えずに 200 で同じ応答を返す。それ以外は 409 `appointment-changed`（7.3）。判定の順は、(1) この二度押しの判定、(2) `expectedSequence` と `last_sequence` の比べ（違えば 409 `appointment-changed`）、(3) 状態による可否、とする。番号でも結ぶので、ずっと前の同じ職員の同じ操作に当たって 200 になる道はない（v0.2。PR #341 のコードのレビューの推奨2）。
 
 ### 6.2 不変条件（DB とアプリで守ること）
 
@@ -299,7 +317,11 @@ ADR-0002・0016 のとおり、中は `internal` にし、次だけを公開す�
 3. 受付の `appointment_id` が NULL でなければ、その予約のいまの状態の行をロックする。状態が `arrived` で最後の出来事の `encounter_id` がこの受付なら、出来事 `encounter_cancelled` を足して `booked` に戻す。それ以外の状態（受付の取消は記録がないときだけなので、`fulfilled` は今の規則では起きない）は不具合として例外にし、全体を取り消す（予約と受付が食い違ったまま残すより、取消を止める側に倒す）。
 4. 監査：`reception.encounter_cancelled` と `reception.appointment_status_changed`。
 
+既に取り消した受付の取消の送り直し（二度押し、`commit-outcome-unknown` の後の送り直し）は、今のコードのとおり手順1の手前で 200 を返し、手順3を通さない（予約に触れない）。その間に同じ予約から別の受付が作られて予約が `arrived` になっていても、送り直しは予約を変えず、例外にもならない。応答の「戻した予約の ID」（7.2）は、予約のいまの状態からでなく、この受付を指す `encounter_cancelled` の出来事から引く（なければ返さない）（v0.2。PR #341 のコードのレビューの推奨1）。
+
 戻した予約は `booked` で、予約の日が今日なら、正しい患者の受付をもう一度予約から作れる。
+
+予約の患者が誤っていた場合（電話で同じ読みの別の患者を選んで予約を作った、など）は、予約から作った受付も同じ誤った患者になり、3の照らしも外部キーも通る（2本の外部キーが守るのは「予約と受付の患者が同じこと」で、「予約の患者が来院した本人であること」ではない）。この誤りを止めるのは、予約を作る段と予約から受付を作る段での本人の確かめ（13節、10.2、hazards.md の HZ-205）で、誤りに気づいたら、この取消で受付を取り消し、予約を取り消して（理由の種類は登録の誤り）正しい患者で受け付け直す。
 
 ### 6.5 記録の確定による「受診済み」
 
@@ -323,7 +345,7 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 
 ### 7.1 予約（Reception）
 
-権限：予約の種類が `consultation`・`test_only` の予約は `appointment.manage`（医師・看護師・医事職員）、`nutrition_guidance` の予約は `appointment.manage` か `appointment.manage.nutrition`（管理栄養士を含む。REQ-107）。見るのは同じく `.view`。管理栄養士の一覧は `nutrition_guidance` の行だけを返す。権限の表（`PermissionTable`）は変えない（既にある2つの操作を使う）。種類を変える変更は、変える前と後の両方の種類の権限が要る。
+権限：予約の種類が `consultation`・`test_only` の予約は `appointment.manage`（医師・看護師・医事職員）、`nutrition_guidance` の予約は `appointment.manage` か `appointment.manage.nutrition`（管理栄養士を含む。REQ-107）。見るのは同じく `.view`。予約の権限のうち `appointment.manage.nutrition` の側だけを持つ職員（管理栄養士）の扱いは口ごとに次のとおり（v0.2。PR #341 のコードのレビューの推奨3）：予約の一覧と患者ごとの予約は `nutrition_guidance` の行だけを返す（ほかの行は数えず、あることも知らせない）。1件の予約と、変更・来院せず・戻し・取消は、予約の種類が `nutrition_guidance` でなければ 403（拒否の記録を残す。中身を返さず、何も書かない）。作成は本文の `kind` が `nutrition_guidance` でなければ 403。予約から受付を作る口（7.2）は受付の権限で決まり、管理栄養士は受付の権限を持たないので 403。権限の表（`PermissionTable`）は変えない（既にある2つの操作を使う）。種類を変える変更は、変える前と後の両方の種類の権限が要る。
 
 | メソッドとパス | 権限 | 内容 |
 | --- | --- | --- |
@@ -331,7 +353,7 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 | `GET /api/patients/{patientId}/appointments?from=&to=` | `.view` | その患者の予約（既定は今日から先と、過去90日）。項目は一覧と同じで、患者の識別情報は返さない（画面は開いている患者の帯で見る） |
 | `GET /api/appointments/{appointmentId}?patientId=` | `.view` | 1件の予約と、出来事の一覧（番号・種類・前と次の状態・その時点の中身・理由・職員の表示名・時刻）。メモ・理由の文を返すので、`patientId` が予約の患者と違えば 409 `appointment-patient-mismatch`（開いている患者と違う予約の中身を返さない） |
 | `POST /api/appointments` | 上の権限 | 本文：`requestId`、`patientId`、`serviceDate`、`startTime`（`HH:mm`）、`durationMinutes`、`departmentId`、`attendingPhysician?`、`kind`、`memo?`、`sameDayAcknowledged`、`identityLinkAcknowledged`。201 で `appointmentId`・状態・`lastSequence`。409：`same-day-appointment-exists`（同じ患者・同じ日の取り消し・来院せずでない予約の ID・時刻・種類を返す。`sameDayAcknowledged = true` で送り直す）、`identity-link-acknowledgement-required`（受付と同じ）、`request-id-reused`。422：`appointment-in-past`（予約の日時が今より前）、`physician-not-active`、`department-not-active` |
-| `POST /api/appointments/{appointmentId}/change` | 上の権限 | 本文：`patientId`、`expectedSequence`、変える項目（作成と同じ項目のうち、送ったもの）、`reason?`。`booked` のときだけ。日付を変えたときも同じ日の確かめ（409 `same-day-appointment-exists`）をする |
+| `POST /api/appointments/{appointmentId}/change` | 上の権限 | 本文：`patientId`、`expectedSequence`、変える項目（作成と同じ項目のうち、送ったもの）、`reason?`。`booked` のときだけ。予約の日が今日より前（`overdue`）の予約は、どの項目も変えられず 409 `appointment-overdue`（来院せずにしてから新しい予約を作る。来なかった事実を変更で上書きしないため。HZ-201。6.1 の来院せずの取り直しと揃える）。`serviceDate`・`startTime` のどちらかを送ったときだけ、変えた後の日時が今より前なら 422 `appointment-in-past`（送らなければ判定しないので、今日の予約の時刻を過ぎてもメモ・担当医は直せる）。日付を変えたときも同じ日の確かめ（409 `same-day-appointment-exists`）をする（v0.2。PR #341 のコードのレビューの推奨4、臨床安全のレビューの推奨3） |
 | `POST /api/appointments/{appointmentId}/no-show` | 上の権限 | 本文：`patientId`、`expectedSequence`。`booked` で予約の日が今日以前のときだけ（今日より後なら 422 `appointment-not-yet-due`） |
 | `POST /api/appointments/{appointmentId}/revert-no-show` | 上の権限 | 本文：`patientId`、`expectedSequence`、`reason?`。`noshow` のときだけ |
 | `POST /api/appointments/{appointmentId}/cancel` | 上の権限 | 本文：`patientId`、`expectedSequence`、`cancelReasonKind`、`reason?`（種類 `other` なら必須）。`booked` のときだけ（`arrived` なら 409 `appointment-arrived`：先に受付を取り消す） |
@@ -348,7 +370,7 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 
 ### 7.3 失敗の応答
 
-`visit-flow.md` 7節と同じ problem+json の形。この設計で足す符号：`appointment-not-found`（404。別の医療機関の予約 ID も同じ）、`appointment-patient-mismatch`、`appointment-changed`、`appointment-not-today`、`appointment-noshow`、`appointment-already-arrived`、`appointment-arrived`、`appointment-cancelled`、`same-day-appointment-exists`（409）、`appointment-in-past`、`appointment-not-yet-due`、`appointment-transition-not-allowed`（今の状態でできない操作。409）。
+`visit-flow.md` 7節と同じ problem+json の形。この設計で足す符号：`appointment-not-found`（404。別の医療機関の予約 ID も同じ）、`appointment-patient-mismatch`、`appointment-changed`、`appointment-not-today`、`appointment-noshow`、`appointment-already-arrived`、`appointment-arrived`、`appointment-cancelled`、`same-day-appointment-exists`（409）、`appointment-overdue`（409。予約日を過ぎた予約の変更）、`appointment-in-past`、`appointment-not-yet-due`、`appointment-transition-not-allowed`（今の状態でできない操作。409）。
 
 ## 8. 権限・監査・ログ
 
@@ -365,6 +387,7 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 | `reception.appointment_status_changed` | 必須 | `appointment_event` | 状態の変化のたび（作成・変更を除く。来院・受診済み・来院せず・戻し・取消・受付の取消による戻し） |
 | `reception.appointment_list_viewed` | なし | なし | 予約の一覧（`reception.list_viewed` と同じ扱い） |
 | `reception.appointment_viewed` | 必須 | `appointment` | 1件の予約（メモ・理由を返すため） |
+| `reception.patient_appointments_viewed` | 必須 | なし | 患者ごとの予約（`GET /api/patients/{patientId}/appointments`）。識別情報は返さないが、患者を指定してその受診予定を読む操作なので記録する（v0.2。PR #341 の臨床安全のレビューの推奨4） |
 
 `docs/specs/audit-integrity-chain.md` 12節の一覧も直す。
 
@@ -421,6 +444,8 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 | 二度押し（作成） | `requestId` で1回分。中身が違えば 409 `request-id-reused` |
 | 二度押し（来院せず・戻し・取消） | 6.1 の最後のとおり、同じ職員・同じ操作なら 200 で同じ応答 |
 | 未来の予約を来院せずにする | 422 `appointment-not-yet-due` |
+| 予約日を過ぎた予約（`overdue`）を変える | 409 `appointment-overdue`。来院せずにしてから新しい予約を作る |
+| 電話の予約で、同じ読みの別の患者を選んで予約を作る | 作成の応答・一覧に同じ読みの患者の有無と同一人物の疑いの印を出す（7.1）。予約から受付を作るときは、その予約の患者で受付ができ、照らしも外部キーも通る（6.4 の最後）。止めるのは画面での本人の確かめ（13節）。気づいたら受付を取り消し、予約を登録の誤りで取り消す（HZ-205） |
 | 来院した予約を取り消す | 409 `appointment-arrived`。先に受付を取り消す（予約は予約済みに戻る） |
 | 受付の取消のときに予約が想定外の状態 | 不具合として例外。受付の取消も取り消す（食い違いを残さない側に倒す） |
 | 監査に書けない | 業務の書き込みも取り消し、503 か 500（ADR-0012） |
@@ -431,6 +456,7 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 - 来院しなかった予約を、職員が誤って「取り消し」にする操作の誤りは、型を分けても防げない（HZ-201）。API は取消に理由の種類を必須にし、来院せずを別の操作にする。画面で2つの違いをどう見せるかは 13節（ux-designer）。
 - 同じ患者の別の予約（別の種類・同じ日の別の時刻）に受付を結び付ける誤りは、患者が同じなので制約で防げない（HZ-204）。予約の日が今日でない予約は 409 で止める（6.3 の4）。画面で結び付ける予約の時刻・種類を見せるかは 13節。
 - 予約なしで受け付けた来院は、予約に結び付かない（3.3）。抽出は受付で判定するので漏れないが、予約一覧では「予約済み」のまま残る。
+- 予約の患者そのものの誤り（電話で、保険証も診察券もない状態で同じ読みの別の患者を選ぶ）は、DB の制約でも API の照らしでも防げない。予約から受付を作ると、その誤りが受付・診療録・会計連携に伝わる（HZ-205、HZ-108 と同じ害）。患者を誤る時点が、窓口で本人を前にする受付から、本人を確かめられない電話の予約に前倒しになる。対策は、予約を作る段で生年月日などで患者を確かめられること、予約から受付を作る段で開いた患者の識別情報（患者番号・生年月日・同じ読みの患者の有無）を見せて来院した本人と照らせることで、どちらも画面で決まる（13節）。
 
 ### 10.3 危険事象の一覧（`docs/requirements/hazards.md`）との対応
 
@@ -440,9 +466,10 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 | HZ-202 | この設計は入力の形だけ（取消は終わりの状態で、取り直しは新しい予約。M5 の C2 が拾う） | #273 |
 | HZ-203 | 対象外（M5 の作業の鍵） | #273 |
 | HZ-204 (a) | 受付 → 予約の外部キーに患者を含める、予約の出来事 → 受付の外部キーに予約を含める（5.2）。API で `patientId` を照らす（6.3 の3、7.1） | T-2 |
+| HZ-205 | 予約の作成の応答と一覧に、同じ読みの患者の有無と同一人物の疑いの印を出す（7.1）。予約から受付を作る段と電話の予約の段での本人の確かめ（13節） | T-3（画面） |
 | HZ-204 (b) | 受付の取消と予約の戻しを同じトランザクションで行う（6.4）。「受診あり」の正本を取り消していない受付にする（3.6、9.2） | T-2、#308 |
 
-一覧の HZ-201・HZ-204 の「対策」に、この設計メモの節を書き入れた。「確かめている試験」は実装のチケットで書き入れる。
+一覧の HZ-201・HZ-204 の「対策」に、この設計メモの節を書き入れ、HZ-205（予約の患者の誤りが予約から受付で伝わる）を足した（v0.2）。「確かめている試験」は実装のチケットで書き入れる。
 
 ## 11. どう確かめるか
 
@@ -454,12 +481,16 @@ T-1（予約の表と API）：
 
 - 5つの状態のそれぞれに、6.1 の操作で到達できる。来院せずと取り消しが別の状態として一覧に出る（REQ-101 の7、HZ-201）
 - 6.1 の表にない組の出来事を、所有者でない実行用の利用者で直接 INSERT すると DB が拒む（CHECK・外部キー。番号の飛び、前の「次」と違う「前」も）
+- 1件目の出来事（`sequence = 1`、`from_status` が NULL）で、`cause` が `created` 以外（`cancelled`・`marked_noshow` など）、または `to_status` が `booked` 以外（`cancelled`・`noshow`・`arrived`）の行を直接 INSERT すると、CHECK が拒む（5.2 の注。`IN` に NULL を入れた書き方では素通りする所）。2件目以降で `cause = 'created'` の行も拒む
+- 予約日を過ぎた予約の変更は 409 `appointment-overdue`。日時を送らない変更は、今日の予約の時刻を過ぎていても通り、日時を送って今より前になる変更は 422
+- 二度押し：同じ職員の同じ操作を同じ `expectedSequence` で2回送ると2回目は 200 で出来事は1つ。`expectedSequence` が古い（2つ以上前）なら、同じ職員の同じ操作が最後でも 409
 - 変更・来院せず・戻し・取消のたびに、出来事の行に前の状態・その時点の中身・職員・時刻が残り、1件の予約の API で読める（REQ-101 の4）
 - 状態だけの出来事で、中身が前の行と同じ
 - 未来の予約の来院せずは 422。取り消し・受診済みからはどこへも進めない。来院した予約は変えられない・取り消せない
 - `patientId` が違う書き込みは 409 で何も書かない。別の医療機関の予約は 404
 - 同じ日の予約の 409 と、`sameDayAcknowledged` での作成
-- 管理栄養士は栄養指導の予約だけを作り・見られる。管理者は見られない
+- 管理栄養士は栄養指導の予約だけを作り・見られる。口ごとに置く（7.1）：一覧と患者ごとの予約に栄養指導でない行が出ない、1件の予約・変更・来院せず・戻し・取消・作成で栄養指導でない予約は 403 で何も書かない、予約から受付は 403。管理者は見られない
+- 患者ごとの予約を読むと `reception.patient_appointments_viewed` が残る
 - 監査の記録と、ログにメモ・理由が出ないこと
 - 書き出しと取り込み：予約の表が書き出され、取り込みで元と同じになる。出来事の並びが壊れたファイルを拒む（5.3）
 
@@ -470,7 +501,8 @@ T-2（受付との結び付け）：
 - 予約の出来事が、その予約から作っていない受付を指すと DB が拒む
 - 同じ予約から同時に2つの受付を作ると、1つだけ通る
 - 結び付いた受付を取り消すと、同じトランザクションで予約が「予約済み」に戻り、出来事 `encounter_cancelled` が残る。戻した予約から正しい患者の受付を作り直せる（HZ-204 (b)）
-- 予約の戻しが失敗する（想定外の状態を試験で作る）と、受付の取消も残らない
+- 予約の戻しが失敗する（想定外の状態を試験で作る）と、受付の取消も残らない（この扱いは14節の8で見直す。決めた方に合わせる）
+- 受付Aを取り消す → 同じ予約から受付Bを作る → Aの取消を送り直す、の並びで、送り直しは 200 で予約は `arrived`（Bを指す）のまま、出来事は増えない（6.4）
 - 記録を確定すると予約が「受診済み」になる。2件目の確定では変わらない
 - 来院せずの予約は `revertNoShow` なしでは 409、ありなら出来事が2つ（戻し・来院）残る
 - 予約なしの受付、M2.5 の既存の受付（`appointment_id` が NULL）の流れが変わらない（既存の受付・記録・会計連携の試験がそのまま通る）
@@ -507,6 +539,8 @@ T-2（受付との結び付け）：
 画面の設計で扱ってほしいこと（この設計の API が前提にしていること）：
 
 - 予約から受付を作るときは、先に予約の患者を開く（`visit-flow.md` 14.4 の「患者を開かずに受付を作る経路は置かない」を保つ）。開いている患者と予約の患者が違えば API は 409 `appointment-patient-mismatch` を返す
+- 予約から受付を作る段で、開いた患者の識別情報（患者番号・生年月日・同じ読みの患者の有無）を見せ、来院した本人と照らせるようにする。API の照らしは「開いた患者 = 予約の患者」しか守らず、予約の患者そのものが誤っていれば、そのまま受付・診療録・会計に伝わる（10.2、HZ-205）
+- 電話で予約を取るときに、患者を生年月日などで確かめられるようにする（患者を開く段の守り HZ-001・002 を、本人が窓口にいない電話の場面でどう使うか）。作成の応答の同じ読みの患者の有無・同一人物の疑いの印をどう見せるか
 - 結び付ける予約の時刻・種類・担当医を、受付の段で見せるか（10.2、HZ-204 の限界）
 - 「来院せず」と「取り消し」の違いを、操作の名前・確かめ・一覧の表示でどう見せるか（10.2、HZ-201 の限界）。取消の理由の種類（患者の都合・医療機関の都合・登録の誤り・その他）を選ばせる
 - 来院せずの予約から受け付けるときの確かめ（`revertNoShow`）
@@ -523,8 +557,11 @@ T-2（受付との結び付け）：
 | 4 | 栄養指導・検査のみの予約の「受診済み」の契機 | 今は医師の記録の確定だけ（3.4）。栄養指導の記録（REQ-107）・検査の流れを作るときに、`cause` を足す |
 | 5 | 同じ患者・同じ日の予約の知らせの同時の抜け | ロックしない（6.6）。止めない知らせなので害は小さい。架空のデータの試しで問題になれば、`patient_day` と別のロックの行を足す |
 | 6 | 「来院せず」を自動で付けるか | 付けない（3.5）。M5 の抽出には影響しない。職員の負担が問題になれば、背景の処理の置き場所（`visit-flow.md` 13節の6）と一緒に決める |
+| 8 | 予約の状態が想定外のときに、記録の確定（6.5）と受付の取消（6.4）をまるごと失敗させるか | 次の変更で決める（T-2 の受入テストを書く前）。PR #341 の臨床安全のレビューの推奨1：正本でない予約の食い違いのために医師が記録を確定できない・誤った受付を取り消せないのは害が大きいので、確定と取消は通して予約は変えずに残し、食い違いを監査・ログ（患者情報は出さない）と一覧の印で知らせる案がある。どちらに決めても、hazards.md に「予約の不具合で記録の確定・受付の取消ができない（または食い違いが残る）」を足す（analyst） |
+| 9 | 受付したが診察を受けずに帰った来院を「受診あり」に数えるか | 次の変更で決める（#308 の Encounter の変換、または #273 の数える状態）。PR #341 の臨床安全のレビューの推奨2。今の 3.6 の正本（取り消していない受付）では数える。hazards.md への新しい危険事象の追加は analyst に頼む |
 | 7 | FHIR の名前空間（予約の識別子、予約の種類のコード体系、診療科のコード体系）の正規URL | #308 で決める（care-followup.md 7.3 と同じ） |
 
 ## 改訂の記録
 
 - 2026-12-06：v0.1（#306）。
+- 2026-12-06：v0.2。PR #341 のレビューを受けて直した。コードの必須1：`cause` の CHECK で1件目（`from_status` が NULL）が素通りしない書き方を 5.2 に明記し、開発DBの一時表で確かめ、11.1 の T-1 に1件目の試験を足した。臨床安全の必須1：予約の患者の誤りが予約から受付で受付・診療録・会計に伝わる経路を 6.4・10.1・10.2・10.3・13節に書き、hazards.md に HZ-205 を足した。推奨のうち、受付の取消の送り直し（6.4）、二度押しと `expectedSequence` の判定の順（6.1）、管理栄養士の口ごとの扱い（7.1）、変更の `appointment-overdue`・`appointment-in-past`（7.1）、患者ごとの予約の監査（8.2）を決めた。予約の想定外の状態で確定・取消を失敗させるか、受付だけで帰った来院の数え方は14節の8・9に残した。
