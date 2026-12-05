@@ -1,4 +1,4 @@
-最終更新：2026-12-06 287周目（developer-345 に区切りを頼んだ。直しのプッシュ後、#347 のCIとレビュー待ち。#297 は devops が PR 作成直前）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 288周目（devops-297 が PR #348 を出した。code・security を起動。developer-345 は区切り待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 288周：#348（#297、関門の test-pm-loop.sh）は code・security のレビュー中。承認とCI通過後に gate-change-approved を付けて取り込む。推奨①②（#296）は別チケットか backlog に。
 - 286周：#344（#320）取り込み済み、推奨（`wrapup` の `--by` なし、`cmd_stop` 失敗時の usage-stop 残り、`audit-stop-seen` の未来時刻、`stage=ok` の測り直し）は次の変更で。#347（#345 T-1、リスクA）：devops が関門のファイルと受入テストの誤りを直した（6f3f67a）。残りは並行送信の競合（実装）で developer-345（90分、push）が直し中。直しが入りCIが通ったら code・security・clinical と qa を起動、関門のファイルの変更なので gate-change-approved を付ける。#297 は devops-297 が着手。
 - #273：PR #335 取り込み済み（2026-12-06、4者承認、gate-change-approved 済み）。#329 は閉じた。推奨は #340（backlog）に記録。lessons へ（未）：1件の崩れと連携元の失敗を分ける、設計メモの状態ごとに作る処理を確かめる、確定版と保存期間は別の性格、重い verify の同時実行で試験用DBの片付けが落ちる。qa-335 は読んで ack 済み。
 - #231（段2）：PR #342 取り込み済み（2026-12-06、code・security 承認、gate-change-approved 済み）。推奨は #320 に申し送り済み（gate-guard のコメントの参照先、ROADMAP・hypotheses が milestone.md を指す件）。authority.md 27行目の移し直しは別PR（owner-approved）。#320 の devops は実行中（scripts 側）。#306（段3）：設計メモ PR #341 は code・clinical が要修正（必須：CHECK の NULL 素通り、別患者の選び間違いの伝わり）。architect が直し中 → 直った後に再レビュー、取り込み後に qa が受入テスト、分け方は T-1〜T-4 案から決める。#297 は #320 の後。
