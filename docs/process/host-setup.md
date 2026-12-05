@@ -216,7 +216,22 @@ ZERO_NTFY_TOPIC=<トピック名>   # 英数字と _ - の64文字まで
 - 設定がなければ送らず、ログに1回だけ「ZERO_NTFY_TOPIC がない」と書く。書いた後に設定すれば、次の周から送る（サービスの起動し直しは要らない）
 - 試しに送るときは、スマートフォンでそのトピックを購読してから、判断待ちの Issue を1件作る（次の周の終わりに届く）
 
-`scripts/pm-loop.sh`・`scripts/pm-cycle.sh`・`scripts/usage-check.sh`・`scripts/host/owner-notify.sh` を直したときは、偽の claude を使う試験 `scripts/host/test-pm-loop.sh` を通す（本物の claude は呼ばない。2分ほど。CIでも毎回動く）。
+#### 止まりの知らせ（ntfy）
+
+連続運転が同じ状態で止まっていることを見つけ、同じ ntfy のトピックに1回だけ知らせる（#277。`scripts/host/stall-watch.sh`）。連続運転が1周ごとと待っている間の10分ごとに、監視役（手順15）が2時間ごとの起動のたびに見る。
+
+| 止まり | 目安（`~/.config/zero/pm.env` で変えられる） | 見る側 |
+| --- | --- | --- |
+| PMの周は回る（2周以上）のに、実質の変化（開いているPRの顔ぶれ・先端のコミットの変化、main への `docs/status/`・`docs/process/lessons.md` の外を変えるコミット）がない | 90分（`ZERO_STALL_PROGRESS_SEC`） | 連続運転 |
+| 担当（`scripts/agents.sh`）が、起動か最後のプッシュから、プッシュも最終報告もないまま動いている。同じ役割・同じチケットの前の担当が中断・時間切れ・止めたで終わったか、止まりとして知らせていれば「N回目」と書く | 90分（`ZERO_STALL_AGENT_SEC`） | 連続運転 |
+| 運転は稼働中なのに、PMの周（Claude のPMが最後まで動いた周）が回っていない。待ちの理由（使用量の待ちと再開の見込み、作業なしの待ち、失敗など）を書く。運転設定の「停止」と監視役の緊急停止の間は知らせない | 3時間（`ZERO_STALL_CYCLE_SEC`） | 連続運転 |
+| 連続運転が動いた記録（`~/.local/state/zero/pm-loop-heartbeat`）が途絶えた（プロセスが止まった、周の中で止まった）。main の運転設定が「停止」なら知らせない | 3時間（同上） | 監視役 |
+
+- 本文は番号・状況・URL だけ（担当のID・役割・チケット番号・経過時間など）。トピック名の扱い、送れなかったときの扱いは上の通知と同じ
+- 知らせたものは `~/.local/state/zero/stall-watch-sent` に記録し、同じ止まりは重ねて送らない（14日で消す）。止まりが解けて、また止まったら、新しい止まりとして送る
+- 担当のプッシュは、担当の作業コピーで git を動かさず、git が書く記録（`~/ZERO/.git/logs/refs/remotes/origin/` の下）から読む
+
+`scripts/pm-loop.sh`・`scripts/pm-cycle.sh`・`scripts/usage-check.sh`・`scripts/host/owner-notify.sh`・`scripts/host/stall-watch.sh` を直したときは、偽の claude を使う試験 `scripts/host/test-pm-loop.sh` と、止まりの判定の試験 `scripts/host/test-stall-watch.sh` を通す（本物の claude・ntfy・GitHub は呼ばない。2分ほど。CIでも毎回動く）。
 
 ### 14. Windows の再起動の後に、仮想マシンを自動で起動する（任意）
 
