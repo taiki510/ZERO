@@ -116,9 +116,7 @@ public sealed class CareFailureTests : CareTestBase
         await using var connection = await new TenantIsolation.IsolationDb(Root).OpenAppAsync();
         foreach (var table in new[] { "care.task", "care.task_trigger", "care.task_assignment", "care.contact_attempt", "care.enrollment", "care.extraction_run" })
         {
-#pragma warning disable CA2100 // 試験の中の定数の表名だけ
             var count = await TenantIsolation.IsolationDb.ScalarAsync(connection, $"SELECT count(*) FROM {table}");
-#pragma warning restore CA2100
             Assert.Equal(0L, count);
         }
     }

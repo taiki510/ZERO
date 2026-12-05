@@ -265,6 +265,14 @@ public abstract class CareTestBase : AuthzTestBase
     protected static bool ListHasTask(JsonNode list, Guid taskId) =>
         list[ItemsField]!.AsArray().Any(r => string.Equals((string?)r!["taskId"], taskId.ToString(), StringComparison.OrdinalIgnoreCase));
 
+    private static readonly System.Text.Json.JsonSerializerOptions RawTextOptions = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>
+    /// 応答の JSON を、日本語を \uXXXX に書き換えずに文字列にする（既定の ToJsonString() は書き換えるので、日本語の文を Contains で探すと必ず見つからず、
+    /// DoesNotContain は必ず通ってしまう。RecordsTestBase の注記と同じ落とし穴）。
+    /// </summary>
+    protected static string RawText(JsonNode node) => node.ToJsonString(RawTextOptions);
+
     protected static async Task<string> ProblemCodeAsync(HttpResponseMessage response) => (string?)(await JsonOf(response))?["type"] ?? "";
 
     // ---- DB（管理用の接続。行単位のセキュリティを越える） ----

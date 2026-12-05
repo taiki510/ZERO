@@ -46,7 +46,7 @@ public sealed class CareThroughTimeTests : CareTestBase
         var taskId = await OpenTaskIdAsync(c, "P-0002");
         Assert.Equal("since_last_visit", await Db("SELECT condition_kind FROM care.task_trigger WHERE tenant_id=@t AND task_id=@i", ("t", c.Tenant.Id), ("i", taskId)));
         Assert.Equal("last_visit", await Db("SELECT reference_basis FROM care.task_trigger WHERE tenant_id=@t AND task_id=@i", ("t", c.Tenant.Id), ("i", taskId)));
-        Assert.Equal(d0, DateOnly.FromDateTime((DateTime)(await Db("SELECT reference_date FROM care.task_trigger WHERE tenant_id=@t AND task_id=@i", ("t", c.Tenant.Id), ("i", taskId)))!));
+        Assert.Equal(d0, (DateOnly)(await Db("SELECT reference_date FROM care.task_trigger WHERE tenant_id=@t AND task_id=@i", ("t", c.Tenant.Id), ("i", taskId)))!); // date 列は Npgsql 10 で DateOnly
         Assert.Equal(42, await Db("SELECT threshold_days FROM care.task_trigger WHERE tenant_id=@t AND task_id=@i", ("t", c.Tenant.Id), ("i", taskId)));
         Assert.Equal(42, await Db("SELECT elapsed_days FROM care.task_trigger WHERE tenant_id=@t AND task_id=@i", ("t", c.Tenant.Id), ("i", taskId)));
         // 担当のない作業は、一覧の「担当なし」に出る
@@ -79,7 +79,7 @@ public sealed class CareThroughTimeTests : CareTestBase
         // 項目名は設計メモにないので、応答の本文に値が載っていることだけを比べる
         var detailForB = await (await As(c.NurseB)).GetAsync($"{Care}/tasks/{taskId}");
         Assert.Equal(HttpStatusCode.OK, detailForB.StatusCode);
-        var detailText = (await JsonOf(detailForB))!.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        var detailText = RawText((await JsonOf(detailForB))!);
         Assert.Contains("not_reached", detailText, StringComparison.Ordinal);
         Assert.Contains("折り返しを依頼", detailText, StringComparison.Ordinal);
         Assert.Contains("明日以降は看護師Bが担当します", detailText, StringComparison.Ordinal);
@@ -89,7 +89,7 @@ public sealed class CareThroughTimeTests : CareTestBase
         await PutSourceAsync(c,
             AppointmentResource("ap-2-49", "pt-2", "booked", d0.AddDays(49)),
             AppointmentResource("ap-3-49", "pt-3", "booked", d0.AddDays(49)));
-        Assert.Equal(HttpStatusCode.OK, (await ContactAsync(c, taskId, "P-0002", c.NurseB, "reached", note: "予約を取ると言った")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await ContactAsync(c, taskId, "P-0002", c.NurseB, "reached", note: "予約を取ると言った")).StatusCode);
         var wrongPatientAppointment = await CloseAsync(c, taskId, "P-0002", c.NurseB, "appointment_booked", appointmentRef: "APPT-ap-3-49");
         Assert.Equal(HttpStatusCode.Conflict, wrongPatientAppointment.StatusCode);
         Assert.EndsWith("appointment-not-for-patient", await ProblemCodeAsync(wrongPatientAppointment), StringComparison.Ordinal);
@@ -160,7 +160,7 @@ public sealed class CareThroughTimeTests : CareTestBase
         Assert.Null(await Db("SELECT since_last_visit_days FROM care.extraction_run WHERE tenant_id=@t ORDER BY run_at DESC LIMIT 1", ("t", c.Tenant.Id)));
         var conditions = await (await As(c.NurseA)).GetAsync($"{Care}/conditions");
         Assert.Equal(HttpStatusCode.OK, conditions.StatusCode);
-        var text = (await JsonOf(conditions))!.ToJsonString();
+        var text = RawText((await JsonOf(conditions))!);
         Assert.Contains("条件が設定されていない", text, StringComparison.Ordinal); // CASE-02-S5：設定していないことが分かる
     }
 
@@ -169,7 +169,7 @@ public sealed class CareThroughTimeTests : CareTestBase
     {
         var c = await SetUpCareAsync();
         await OpenCase02TaskAsync(c);
-        var conditions = (await JsonOf(await (await As(c.NurseA)).GetAsync($"{Care}/conditions")))!.ToJsonString();
+        var conditions = RawText((await JsonOf(await (await As(c.NurseA)).GetAsync($"{Care}/conditions")))!);
         Assert.Contains("42", conditions, StringComparison.Ordinal);
         Assert.Contains("先の予定がない", conditions, StringComparison.Ordinal);
         // 検査値・病名・処方を使わない（F-23）：応答にそれらの語が条件として出ない
@@ -254,7 +254,7 @@ public sealed class CareThroughTimeTests : CareTestBase
     {
         var c = await SetUpCareAsync();
         var taskId = await OpenCase02TaskAsync(c);
-        Assert.Equal(HttpStatusCode.OK, (await ContactAsync(c, taskId, "P-0002", c.NurseA, "wrong_number")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await ContactAsync(c, taskId, "P-0002", c.NurseA, "wrong_number")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await CloseAsync(c, taskId, "P-0002", c.NurseA, "unreachable")).StatusCode);
         AdvanceDays(1);
         await ExtractOkAsync(c);
@@ -537,7 +537,7 @@ public sealed class CareThroughTimeTests : CareTestBase
         AdvanceDays(60);
         await ExtractOkAsync(c);
         Assert.Equal(0, await TaskCountAsync(c, "P-0002"));
-        var text = (await JsonOf(await (await As(c.NurseA)).GetAsync($"{Care}/conditions")))!.ToJsonString();
+        var text = RawText((await JsonOf(await (await As(c.NurseA)).GetAsync($"{Care}/conditions")))!);
         Assert.Contains("設定が読めないため", text, StringComparison.Ordinal);
         Assert.DoesNotContain("条件が設定されていないので", text, StringComparison.Ordinal);
         Assert.Equal(1, await Count("SELECT count(*) FROM care.extraction_run WHERE tenant_id=@t AND 'care.extraction.since_last_visit_days' = ANY(failsafe_setting_keys)", ("t", c.Tenant.Id)));
