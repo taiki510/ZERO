@@ -1,0 +1,266 @@
+#!/usr/bin/env bash
+# チケットごとの総量の記録（scripts/ticket-metrics.sh。#276）を、偽の gh と偽の担当の記録で試す。
+# 本物の GitHub には尋ねない。所要は数秒。
+#
+# 使い方（Linux。bash・jq が要る）：scripts/test-ticket-metrics.sh
+# 終了コード：すべて通れば 0、1つでも通らなければ 1
+set -uo pipefail
+src="$(cd "$(dirname "$0")/.." && pwd)"
+command -v jq >/dev/null 2>&1 || { echo "jq がありません。" >&2; exit 1; }
+
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/bin" "$T/home" "$T/fake"
+export HOME="$T/home"
+export PATH="$T/bin:/usr/local/bin:/usr/bin:/bin"
+F="$T/fake"
+export ZT_FAKE_DIR="$F"
+A="$HOME/.local/state/zero/agents"
+mkdir -p "$A"
+
+pass=0; fail=0
+ok() { echo "  ok   $1"; pass=$(( pass + 1 )); }
+ng() { echo "  NG   $1"; fail=$(( fail + 1 )); }
+# check <説明> <期待する文字列> <対象の文字列>
+has() { if [[ "$3" == *"$2"* ]]; then ok "$1"; else ng "$1（「$2」がない）"; printf '%s\n' "$3" | sed 's/^/       | /'; fi; }
+lacks() { if [[ "$3" != *"$2"* ]]; then ok "$1"; else ng "$1（「$2」がある）"; fi; }
+
+# 偽の gh：引数の形ごとに、$ZT_FAKE_DIR のファイルを返す
+cat >"$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+F="$ZT_FAKE_DIR"
+echo "$*" >>"$F/calls.log"
+case "$1 $2" in
+  "issue view") [[ -f "$F/issue-$3.json" ]] || { echo "not found" >&2; exit 1; }; cat "$F/issue-$3.json" ;;
+  "issue list") cat "$F/issues.json" ;;
+  "pr list")
+    # 検索の番号ごとの答えがあればそれを、なければ共通の答えを返す
+    [[ "$*" =~ --search\ ([0-9]+)\  && -f "$F/prs-${BASH_REMATCH[1]}.json" ]] && { cat "$F/prs-${BASH_REMATCH[1]}.json"; exit 0; }
+    cat "$F/prs.json" ;;
+  api*)
+    path="${*: -1}"
+    if [[ "$path" =~ issues/([0-9]+)/(timeline|comments)$ ]]; then
+      f="$F/${BASH_REMATCH[2]}-${BASH_REMATCH[1]}.json"
+      [[ -e "$F/fail-${BASH_REMATCH[2]}-${BASH_REMATCH[1]}" ]] && { echo "API rate limit exceeded" >&2; exit 1; }
+      if [[ -f "$f" ]]; then cat "$f"; else echo '[]'; fi
+    else exit 1; fi ;;
+  *) echo "偽の gh が知らない呼び方：$*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$T/bin/gh"
+
+# 偽の担当の記録：agent <ID> <開始の ISO 時刻> <終了コード> <使用量> [is_error]
+agent() {
+  local id=$1 d="$A/$1" role ticket
+  role="$(sed -E 's/^[0-9]{8}T[0-9]{6}Z-(.*)-([0-9]+)$/\1/' <<<"$id")"
+  ticket="$(sed -E 's/^.*-([0-9]+)$/\1/' <<<"$id")"
+  mkdir -p "$d"
+  printf 'role=%s\nticket=%s\nmodel=\nworktree=/x\nbase=0\nstarted=%s\nfinished=%s\n' \
+    "$role" "$ticket" "$(date -d "$2" +%s)" "$(( $(date -d "$2" +%s) + 600 ))" >"$d/meta"
+  echo "$3" >"$d/exit"
+  printf '{"total_cost_usd": %s, "is_error": %s}\n' "$4" "${5:-false}" >"$d/out.json"
+}
+
+# ---- 偽の GitHub ----
+issue() { # issue <番号> <state> <stateReason> <closedAt> <本文> <コメントの JSON 配列> [url の種類]
+  jq -n --argjson n "$1" --arg st "$2" --arg sr "$3" --arg ca "$4" --arg body "$5" --argjson c "$6" --arg kind "${7:-issues}" \
+    '{number: $n, title: "架空のチケット \($n) | 縦棒入り", url: "https://github.com/example/zero/\($kind)/\($n)",
+      labels: [{name: "type:feature"}, {name: "risk:A"}, {name: "status:ready"}],
+      state: $st, stateReason: $sr, closedAt: $ca, createdAt: "2026-11-30T00:00:00Z", body: $body, comments: $c}' \
+    >"$F/issue-$1.json"
+}
+issue 50 CLOSED COMPLETED 2026-12-01T05:10:00Z $'## 受入条件\n- [ ] a\n- [ ] b' \
+  '[{"body":"【受入条件】全部満たした","createdAt":"2026-12-01T05:00:00Z"},
+    {"body":"メモ\n【受入条件】残したもの：帳票の出力（#60）\n詳細","createdAt":"2026-12-01T06:00:00Z"}]'
+issue 52 CLOSED NOT_PLANNED 2026-11-25T00:00:00Z '- [ ] a' '[]'
+issue 53 CLOSED COMPLETED 2026-11-25T00:00:00Z $'- [x] a\n- [X] b' '[]'
+issue 54 CLOSED COMPLETED 2026-11-25T00:00:00Z $'- [x] a\n- [ ] b' '[]'
+issue 501 MERGED "" 2026-12-01T05:00:00Z 'Closes #50' '[]' pull
+
+cat >"$F/timeline-50.json" <<'EOF'
+[{"event":"labeled","label":{"name":"status:ready"},"created_at":"2026-11-30T00:00:00Z"},
+ {"event":"labeled","label":{"name":"status:in-progress"},"created_at":"2026-12-01T00:00:00Z"},
+ {"event":"labeled","label":{"name":"status:in-progress"},"created_at":"2026-12-01T03:00:00Z"}]
+EOF
+cat >"$F/prs.json" <<'EOF'
+[{"number":501,"title":"実装（#50）","body":"## 関連チケット\n\nCloses #50\n","mergedAt":"2026-12-01T05:00:00Z","state":"MERGED","createdAt":"2026-12-01T00:20:00Z","closingIssuesReferences":[{"number":50}]},
+ {"number":502,"title":"#50 の受入テスト（実装前）","body":"実装前の受入テスト\n\nRefs #50","mergedAt":null,"state":"CLOSED","createdAt":"2026-12-01T00:15:00Z","closingIssuesReferences":[]},
+ {"number":503,"title":"別の話","body":"例：#50 の話をしただけ","mergedAt":"2026-12-01T09:00:00Z","state":"MERGED","createdAt":"2026-12-01T08:00:00Z","closingIssuesReferences":[]},
+ {"number":504,"title":"#500 の実装","body":"Closes #500","mergedAt":"2026-12-01T09:00:00Z","state":"MERGED","createdAt":"2026-12-01T08:00:00Z","closingIssuesReferences":[{"number":500}]}]
+EOF
+cat >"$F/comments-501.json" <<'EOF'
+[{"created_at":"2026-12-01T01:00:00Z","body":"【レビュー結果】コード：要修正\n対象：abcdef1"},
+ {"created_at":"2026-12-01T01:30:00Z","body":"本文の途中で【レビュー結果】セキュリティ：要修正 と書いた"},
+ {"created_at":"2026-12-01T02:00:00Z","body":"## 【レビュー結果】臨床安全：要修正\n対象：abcdef2"},
+ {"created_at":"2026-12-01T03:00:00Z","body":"【レビュー結果】コード：承認\n対象：abcdef3"}]
+EOF
+cat >"$F/comments-502.json" <<'EOF'
+[{"created_at":"2026-12-01T00:30:00Z","body":"【レビュー結果】コード：要修正"}]
+EOF
+cat >"$F/comments-503.json" <<'EOF'
+[{"created_at":"2026-12-01T08:30:00Z","body":"【レビュー結果】コード：要修正"}]
+EOF
+cat >"$F/issues.json" <<'EOF'
+[{"number":70,"body":"不具合の説明\n\n取り込み後の不具合：#50、#51\n"},
+ {"number":71,"body":"取り込み後の不具合：#500"},
+ {"number":72,"body":"#50 の画面で気づいたこと（印なし）"},
+ {"number":50,"body":"- [ ] a"}]
+EOF
+
+# 担当（#50 のチケットとPR）
+agent 20261201T001000Z-developer-50 2026-12-01T00:10:00Z 0 2.00          # 初回の実装
+agent 20261201T005000Z-code-reviewer-501 2026-12-01T00:50:00Z 0 1.00     # PR 501 の最初の要修正（01:00）より前：初回
+agent 20261201T023000Z-code-reviewer-501 2026-12-01T02:30:00Z 0 0.50     # その後：やり直し
+agent 20261201T011000Z-developer-50 2026-12-01T01:10:00Z 0 3.00          # 2回目の developer。初回（00:10）の後に要修正（00:30・01:00）：やり直し
+agent 20261201T002000Z-qa-502 2026-12-01T00:20:00Z 124 0.25              # 時間切れ：やり直し
+agent 20261201T000500Z-code-reviewer-50 2026-12-01T00:05:00Z 0 0.10 true # is_error：やり直し
+agent 20261201T001500Z-developer-51 2026-12-01T00:15:00Z 0 9.00          # ほかのチケット：数えない
+agent 20261201T001600Z-developer-503 2026-12-01T00:16:00Z 0 4.00         # #50 を参照しないPR：数えない
+mkdir -p "$A/not-an-id"
+
+S="$src/scripts/ticket-metrics.sh"
+echo "1. 1件の行（row）"
+out="$("$S" row 50 2>&1)"; rc=$?
+[[ $rc == 0 ]] && ok "終了コード 0" || ng "終了コード $rc"
+has "着手は status:in-progress が最初に付いた時刻（日本時間）" "| 2026-12-01 09:00 |" "$out"
+has "取り込みはチケットを閉じるPRの取り込み時刻（参照だけのPR 503 は使わない）" "| 2026-12-01 14:00 |" "$out"
+has "所要は着手から取り込みまで" "| 5.0時間 |" "$out"
+has "担当は、チケットとそのPR（Closes・Refs）の番号のものだけ、役割ごとに数える" "| 6（code-reviewer3・developer2・qa1） |" "$out"
+has "使用量はその担当の合計" "| \$6.85 |" "$out"
+has "やり直しは、失敗・時間切れと、要修正の後に起動した担当" "| \$3.85 |" "$out"
+has "レビュー往復は行の頭の要修正だけ（本文の途中・参照だけのPRは数えない）" "| 3（コード2・臨床安全1） |" "$out"
+has "受入条件は最後の【受入条件】のコメントの1行目" "| 残したもの：帳票の出力（#60） |" "$out"
+has "取り込み後の不具合は印のある不具合のチケット（印のないもの・別の番号は数えない）" "| 1（#70） |" "$out"
+has "題の縦棒は表を壊さない形に直す" "架空のチケット 50 ／ 縦棒入り" "$out"
+has "種類・リスク" "| feature・A |" "$out"
+[[ "$(tr -cd '|' <<<"$out" | wc -c)" == 13 ]] && ok "欄の数が見出しと同じ（12）" || ng "欄の数：$(tr -cd '|' <<<"$out" | wc -c)"
+
+echo "1b. 関連として並べた Refs のPRと、役割ごとの最初の起動（code-reviewer の指摘。#246 で起きたこと）"
+# #60：status:in-progress は 12-02 00:00。#601 は別のチケット（#59）の設計メモで、「Refs #60」と関連として並べたもの（題に #60 がない）。
+# #600 はこのチケットの設計メモの下書きで、ラベルより前に作った（Refs、題に #60）。#602 はこのチケットの設計メモ（Refs、題に #60）、
+# #603 は実装のPR（Closes）
+issue 60 CLOSED COMPLETED 2026-12-02T07:00:00Z '本文' '[{"body":"【受入条件】全部満たした"}]'
+cat >"$F/timeline-60.json" <<'EOF'
+[{"event":"labeled","label":{"name":"status:in-progress"},"created_at":"2026-12-02T00:00:00Z"}]
+EOF
+cat >"$F/prs-60.json" <<'EOF'
+[{"number":600,"title":"設計メモの下書き（#60）","body":"Refs #60","mergedAt":null,"state":"CLOSED","createdAt":"2026-12-01T23:00:00Z","closingIssuesReferences":[]},
+ {"number":601,"title":"一本の流れの設計メモ（#59）","body":"## 関連チケット\n\nRefs #59\nRefs #60\nRefs #61","mergedAt":"2026-12-01T21:00:00Z","state":"MERGED","createdAt":"2026-12-01T20:00:00Z","closingIssuesReferences":[]},
+ {"number":602,"title":"設計メモ（#60）","body":"設計メモ\n\nRefs #60","mergedAt":"2026-12-02T02:00:00Z","state":"MERGED","createdAt":"2026-12-02T00:20:00Z","closingIssuesReferences":[]},
+ {"number":603,"title":"実装（#60）","body":"Closes #60","mergedAt":"2026-12-02T07:00:00Z","state":"MERGED","createdAt":"2026-12-02T03:50:00Z","closingIssuesReferences":[{"number":60}]}]
+EOF
+cat >"$F/comments-600.json" <<'EOF'
+[{"created_at":"2026-12-01T23:30:00Z","body":"【レビュー結果】臨床安全：要修正"}]
+EOF
+cat >"$F/comments-601.json" <<'EOF'
+[{"created_at":"2026-12-01T20:30:00Z","body":"【レビュー結果】コード：要修正"},
+ {"created_at":"2026-12-01T20:31:00Z","body":"【レビュー結果】セキュリティ：要修正"}]
+EOF
+cat >"$F/comments-602.json" <<'EOF'
+[{"created_at":"2026-12-02T01:00:00Z","body":"【レビュー結果】セキュリティ：要修正"}]
+EOF
+cat >"$F/comments-603.json" <<'EOF'
+[{"created_at":"2026-12-02T04:30:00Z","body":"【レビュー結果】コード：要修正"}]
+EOF
+agent 20261201T202000Z-code-reviewer-601 2026-12-01T20:20:00Z 0 5.00        # 着手前の別チケットの設計メモ：数えない
+agent 20261202T001000Z-architect-60 2026-12-02T00:10:00Z 0 1.00             # 設計メモの初回
+agent 20261202T005000Z-security-reviewer-602 2026-12-02T00:50:00Z 0 0.20    # 設計メモの初回のレビュー
+agent 20261202T013000Z-architect-60 2026-12-02T01:30:00Z 0 0.40             # 設計メモの要修正（01:00）を受けて直す：やり直し
+agent 20261202T013500Z-security-reviewer-602 2026-12-02T01:35:00Z 0 0.10    # 設計メモの2回目のレビュー：やり直し
+agent 20261202T020000Z-qa-60 2026-12-02T02:00:00Z 0 2.00                    # 受入テストの初回（要修正の後でも、qa の最初）：やり直しでない
+agent 20261202T030000Z-developer-60 2026-12-02T03:00:00Z 0 8.00             # 実装の初回（要修正の後でも、developer の最初）：やり直しでない
+agent 20261202T040000Z-code-reviewer-603 2026-12-02T04:00:00Z 0 1.00        # 実装のPRの初回のレビュー
+agent 20261202T050000Z-developer-60 2026-12-02T05:00:00Z 0 3.00             # 実装のPRの要修正（04:30）を受けて直す：やり直し
+agent 20261202T053000Z-code-reviewer-603 2026-12-02T05:30:00Z 0 0.50        # 実装のPRの2回目のレビュー：やり直し
+# started が数でない記録（算術式で評価されると、中のコマンドが走る）。2回目の developer にして、時刻の比べに入る形にする
+d="$A/20261202T060000Z-developer-60"; mkdir -p "$d"
+printf 'role=developer\nticket=60\nstarted=HOME[$(touch %s)]\n' "$T/pwned" >"$d/meta"; echo 0 >"$d/exit"; echo '{"total_cost_usd": 0.05}' >"$d/out.json"
+out="$("$S" row 60 2>"$T/err60")"; rc=$?
+[[ $rc == 0 ]] && ok "終了コード 0" || ng "終了コード $rc"
+has "着手は、ラベルとチケットのPRを作った時刻の早いほう（ラベルより前の設計メモ #600）" "| 2026-12-02 08:00 |" "$out"
+has "関連として並べた Refs のPR（題に #60 がない）の要修正は往復に数えず、ラベルより前のチケットのPRの要修正は数える" "| 3（コード1・セキュリティ1・臨床安全1） |" "$out"
+has "関連として並べた Refs のPRで起動した担当は数えない" "| 10（architect2・code-reviewer2・developer3・qa1・security-reviewer2） |" "$out"
+has "使用量はその担当の合計" "| \$16.25 |" "$out"
+# やり直し：architect 0.40 ＋ security-reviewer 0.10 ＋ developer 3.00 ＋ code-reviewer 0.50 ＝ 4.00
+# （started が数でない developer は、時刻による判定から外し、ほかの developer の判定も変えない）
+has "役割ごとの最初の起動（設計メモの要修正の後の受入テスト・実装の初回）はやり直しにしない" "| \$4.00 |" "$out"
+[[ ! -e "$T/pwned" ]] && ok "担当の記録の started が数でなくても、中のコマンドを走らせない" || ng "started の中のコマンドが走った"
+[[ ! -s "$T/err60" ]] && ok "started が数でなくても、エラーを出さない" || ng "標準エラー：$(cat "$T/err60")"
+
+echo "1c. GitHub に尋ねられなければ止める（0件として記録しない）"
+touch "$F/fail-timeline-60"
+out="$("$S" row 60 2>&1)"; rc=$?
+[[ $rc == 1 && "$out" == *"ラベルの履歴を読めません"* ]] && ok "ラベルの履歴が読めなければ終了コード 1" || ng "ラベルの履歴：rc=$rc $out"
+rm -f "$F/fail-timeline-60"; touch "$F/fail-comments-603"
+out="$("$S" row 60 2>&1)"; rc=$?
+[[ $rc == 1 && "$out" == *"#603 のコメントを読めません"* ]] && ok "PRのコメントが読めなければ終了コード 1" || ng "PRのコメント：rc=$rc $out"
+rm -f "$F/fail-comments-603"
+jq -n '[range(200) | {number: (1000 + .), body: "#60", mergedAt: null, state: "OPEN", createdAt: "2026-12-02T00:00:00Z", closingIssuesReferences: []}]' >"$F/prs-60.json"
+out="$("$S" row 60 2>&1)"; rc=$?
+[[ $rc == 1 && "$out" == *"数えきれません"* ]] && ok "PRの検索が上限に達したら終了コード 1" || ng "PRの検索の上限：rc=$rc $out"
+# 4（weekly）の期間の担当の合計を変えないよう、#60 の担当の記録を片付ける
+rm -rf "$A"/2026120[12]T*-*-60 "$A"/2026120[12]T*-*-60[0-9]
+
+echo "2. 受入条件の代わりの読み方と、断る場合"
+has "取り込まずに閉じたもの" "取り込まずに閉じた" "$("$S" row 52 2>&1)"
+has "チェック欄が全部付いたもの" "全部満たした（チェック欄）" "$("$S" row 53 2>&1)"
+has "チェック欄が残っていれば記録なし" "| 記録なし | 0 |" "$("$S" row 54 2>&1)"
+has "担当の記録がなければ記録なし" "| 記録なし | 記録なし | 記録なし |" "$("$S" row 54 2>&1)"
+out="$("$S" row 501 2>&1)"; rc=$?
+[[ $rc == 1 && "$out" == *"チケットではありません"* ]] && ok "PRの番号は断る" || ng "PRの番号：rc=$rc $out"
+"$S" row abc >/dev/null 2>&1; [[ $? == 2 ]] && ok "番号でなければ終了コード 2" || ng "番号でないとき"
+"$S" row 999 >/dev/null 2>&1; [[ $? == 1 ]] && ok "読めないチケットは終了コード 1" || ng "読めないチケット"
+
+echo "3. 書き込み（record）と数え直し（update）"
+M="$T/metrics.md"; export ZERO_METRICS_FILE="$M"
+"$S" record 50 >/dev/null 2>&1; [[ $? == 1 ]] && ok "記録のファイルがなければ書かない" || ng "記録のファイルがないとき"
+{ echo "# 記録"; echo; sed -n 's/^header=.\(.*\).$/\1/p' "$S"; sed -n 's/^sep=.\(.*\).$/\1/p' "$S"; echo "| #9 | 前からある行 | x | | | | | | | | | 0 |"; } >"$M"
+"$S" record 50 52 >/dev/null || ng "record が失敗した"
+"$S" record 50 >/dev/null
+[[ "$(grep -c '^| #50 |' "$M")" == 1 ]] && ok "同じチケットを書き直しても1行" || ng "#50 の行の数：$(grep -c '^| #50 |' "$M")"
+grep -q '^| #9 | 前からある行 |' "$M" && ok "ほかの行は残す" || ng "ほかの行が消えた"
+[[ "$(grep -n '^| #' "$M" | cut -d: -f1 | tr '\n' ' ')" == "5 6 7 " ]] && ok "新しい行は末尾に足す" || ng "行の並び：$(cat "$M")"
+jq '. + [{"number":73,"body":"取り込み後の不具合：#9、#50"}]' "$F/issues.json" >"$F/i.tmp" && mv "$F/i.tmp" "$F/issues.json"
+"$S" update || ng "update が失敗した"
+has "update で不具合を数え直す" "| 2（#70・#73） |" "$(grep '^| #50 |' "$M")"
+has "update は前からある行も数え直す" "| 前からある行 | x | | | | | | | | | 1（#73） |" "$(grep '^| #9 |' "$M")"
+lacks "update はほかの欄を変えない" "記録なし | 記録なし | 記録なし" "$(grep '^| #50 |' "$M")"
+"$S" record 501 >/dev/null 2>&1; [[ $? == 1 ]] && ok "PRの番号は書かない" || ng "PRの番号を書いた"
+grep -q '^| #501 |' "$M" && ng "PRの行ができた" || ok "PRの行はできない"
+
+echo "4. 週次報告の形（weekly）"
+R="$T/run-costs.md"; export ZERO_METRICS_RUN_COSTS="$R"
+cat >"$R" <<'EOF'
+| 開始（日本時間） | 実行方法 | 結果 | 使用量の概算（ドル換算） | 所要 | API時間の合計 | 5時間枠（開始→終了） | 週間枠（開始→終了） |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-20 10:00 | ヘッドレス | 成功 | 50 | 1分 | 1分 | 1%→99% | 1%→99% |
+| 2026-12-01 10:00 | ヘッドレス | 成功 | 1 | 1分 | 1分 | 10%→20% | 10%→12% |
+| 2026-12-01 11:00 | ヘッドレス | 失敗 | 1 | 1分 | 1分 | 記録なし | 記録なし |
+| 2026-12-02 10:00 | ヘッドレス | 成功 | 1 | 1分 | 1分 | 20%→70% | 13%→95% |
+| 2026-12-03 10:00 | ヘッドレス | 成功 | 1 | 1分 | 1分 | 5%→9% | 0%→5% |
+| 2026-12-04 10:00 | ヘッドレス | 成功 | 1 | 1分 | 1分 | 9%→8% | 5%→4% |
+| 2026-12-05 10:00 | ヘッドレス | 成功 | 1 | 1分 | 1分 | 8%→10% | 4%→6% |
+EOF
+out="$("$S" weekly --since 2026-12-01 --until 2026-12-07 2>&1)"; rc=$?
+[[ $rc == 0 ]] && ok "終了コード 0" || ng "終了コード $rc"
+has "期間に取り込んだチケットを載せる" "| #50 |" "$out"
+lacks "期間の外に閉じたチケットは載せない" "| #52 |" "$out"
+# 週間枠：10→12（+2）、→13（+1）、→95（+82）、→0（リセット）、→5（+5）、→5、→4（揺れ）、→4、→6（+2）＝92
+has "週間枠の期間の消費は、増分の合計（リセットは足し、2ポイント以内の下がりは揺れとして足さない）" "期間に使った分 約92%" "$out"
+has "週間枠の最後の値" "最後に測った値 6%" "$out"
+# 5時間枠：10→20（+10）→20→70（+50）→5（リセット、+5）→9（+4）→9→8（揺れ）→8→10（+2）＝71
+has "5時間枠の期間の消費と最大" "期間に使った分 約71%、測った値の最大 70%" "$out"
+# ドル換算：PMの周 5（期間の外の 50 は数えない）、担当は期間に起動した全員 2+1+0.5+3+0.25+0.1+9+4＝19.85
+has "ドル換算は補足（PMの周と担当）" "PMの周 \$6.00（6周）、担当 \$19.85（8人）" "$out"
+# 週間枠の目安：92 ÷ (6 + 19.85) × 6.85 ＝ 24.4
+has "チケットの週間枠の目安" "| 約24.4% |" "$out"
+has "使用量とやり直しを並べる" "\$6.85（うちやり直し \$3.85）" "$out"
+has "weekly も不具合を数え直した後の値を出す" "2（#70・#73）" "$out"
+out="$("$S" weekly --since 2026-12-02 --until 2026-12-07 2>&1)"
+lacks "期間の前に取り込んだチケットは載せない" "| #50 |" "$out"
+has "載せるチケットがなければ「なし」" "| なし |" "$out"
+"$S" weekly --since 12/01 >/dev/null 2>&1; [[ $? == 2 ]] && ok "日付の形が違えば終了コード 2" || ng "日付の形"
+
+echo
+echo "通った ${pass}、通らなかった ${fail}"
+(( fail == 0 ))
