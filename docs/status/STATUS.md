@@ -1,4 +1,4 @@
-最終更新：2026-12-06 264周目（#342 は code・security とも要修正→devops を直しに起動。#341 は architect が直し中。#320 実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 265周目（#342・#341 の直しが届いたので code・security／code・clinical を再レビューに起動。#320 実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
