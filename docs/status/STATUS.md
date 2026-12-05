@@ -1,4 +1,4 @@
-最終更新：2026-12-05 217周目（#332 に architect 承認。Gate guard の誤検知を update-branch で送り、CI待ち。ほかは担当が動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 218周目（#328 は直し済みでCI待ち→再レビュー予定。#332 もCI待ち。ほかは担当が動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 218周：#328 は devops が直し済み（5deb00c）。CI後に code・security を再起動し、承認後に gate-change-approved を付け、#323 を閉じる。
 - 217周：#332 は architect 承認済み。update-branch 後の CI が通ったら code-reviewer を起動（ORCA の受付の持ち主を決め直す ADR のチケットを M3 の会計連携より前に作る）。
 - 215周：#333 取り込み済み（推奨は #274 に申し送り済み。#331 に職種の細工の試験 (k)〜(n) は入っている）。#332 は researcher が直し中（直ったら architect を再起動。ORCA の受付の持ち主を決め直す ADR のチケットを M3 の会計連携より前に作る）。#316 は developer #272、#328 は devops #319、#329 は qa #273、#331 は qa #274 が直し中で、終わったら同じ役割のレビューを起動。#323 は #328 の code 承認後に code。
 
