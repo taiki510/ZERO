@@ -38,6 +38,8 @@ for cmd in gh jq; do command -v "$cmd" >/dev/null 2>&1 || die "${cmd} があり�
 epoch() { [[ -n "${1:-}" && "$1" != null ]] && date -d "$1" +%s 2>/dev/null; }
 jst() { [[ -n "${1:-}" ]] && TZ=Asia/Tokyo date -d "@$1" '+%Y-%m-%d %H:%M'; }
 meta_get() { sed -n "s/^$2=//p" "$agents_dir/$1/meta" 2>/dev/null | tail -n 1; }
+# 数でなければ 0（scripts/agents.sh の num と同じ。担当の記録の値を算術式に入れる前に通す）
+num() { if [[ "${1:-}" =~ ^[0-9]+$ ]]; then echo "$1"; else echo 0; fi; }
 # 表の1つの欄に入れられるようにする（| と改行を除く）
 # （tr はバイト単位で置き換えるので、全角の文字には sed を使う）
 cell() { tr '\n' ' ' <<<"$1" | sed 's/|/／/g; s/[[:space:]]\{1,\}/ /g; s/^ //; s/ $//'; }
@@ -70,21 +72,30 @@ compute_row() {
   kind="$(jq -r '[.labels[].name | select(startswith("type:")) | sub("^type:";"")] | join("・")' <<<"$issue")"
   risk="$(jq -r '[.labels[].name | select(startswith("risk:")) | sub("^risk:";"")] | join("・")' <<<"$issue")"
 
-  # このチケットのPR：本文に Closes・Fixes・Resolves・Refs #N があるか、取り込むとこのチケットを閉じるもの
-  prs="$(gh pr list --state all --search "$n in:body" --limit 100 \
-      --json number,body,mergedAt,state,createdAt,closingIssuesReferences)" || die "#${n} のPRを読めません。"
+  # このチケットのPRの候補：本文に Closes・Fixes・Resolves・Refs #N があるか、取り込むとこのチケットを閉じるもの
+  # （検索の上限に達したら、本当のPRが漏れているかもしれないので止める）
+  prs="$(gh pr list --state all --search "$n in:body" --limit 200 \
+      --json number,title,body,mergedAt,state,createdAt,closingIssuesReferences)" || die "#${n} のPRを読めません。"
+  (( $(jq 'length' <<<"$prs") < 200 )) || die "#${n} を本文に含むPRが200件以上あり、数えきれません。"
   prs="$(jq --argjson n "$n" '[.[] | select(
       ((.body // "") | test("(?i)(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)[ \t]*:?[ \t]*#" + ($n|tostring) + "(?![0-9])"))
       or ([.closingIssuesReferences[]?.number] | index($n)))
     | .closes = (([.closingIssuesReferences[]?.number] | index($n)) != null
       or ((.body // "") | test("(?i)(close[sd]?|fix(e[sd])?|resolve[sd]?)[ \t]*:?[ \t]*#" + ($n|tostring) + "(?![0-9])")))]' <<<"$prs")"
+
+  # チケットのPR：閉じるPRと、題に #N がある Refs のPR（このチケットの設計メモ・受入テストなど。PRの題には
+  # チケットの番号を書く決まり）。題に #N がない Refs のPRは、別のチケットのPRが「関連」として並べたもの
+  # （例：#243 の設計メモ #251 が Refs #244〜#247 と並べた）なので数えない
+  prs="$(jq --argjson n "$n" '[.[] | select(.closes or ((.title // "") | test("#" + ($n|tostring) + "(?![0-9])")))]' <<<"$prs")"
   mapfile -t pr_nums < <(jq -r '.[].number' <<<"$prs")
 
-  # 着手：status:in-progress が最初に付いた時刻（付いた記録がなければ、最初のPRを作った時刻）
-  timeline="$(gh api --paginate "repos/{owner}/{repo}/issues/$n/timeline" 2>/dev/null | jq -s 'add // []')" || timeline='[]'
-  started="$(jq -r '[.[] | select(.event == "labeled" and .label.name == "status:in-progress") | .created_at] | sort | first // empty' <<<"$timeline")"
-  [[ -n "$started" ]] || started="$(jq -r '[.[].createdAt] | sort | first // empty' <<<"$prs")"
-  started="$(epoch "$started")"
+  # 着手：status:in-progress が最初に付いた時刻と、チケットのPRを作った最初の時刻の、早いほう
+  # （設計メモや受入テストのPRを、ラベルを付ける前に出すことがあるため。例：#87）
+  # GitHub に尋ねられなければ止める（0件として記録すると、誤った数字が正しい値のように残るため）
+  timeline="$(gh api --paginate "repos/{owner}/{repo}/issues/$n/timeline")" || die "#${n} のラベルの履歴を読めません。"
+  timeline="$(jq -s 'add // []' <<<"$timeline")" || die "#${n} のラベルの履歴を読めません。"
+  started="$(jq -r --argjson prs "$prs" '[(.[] | select(.event == "labeled" and .label.name == "status:in-progress") | .created_at),
+      ($prs[].createdAt) | select(. != null) | fromdateiso8601] | min // empty' <<<"$timeline")"
   # 取り込み：チケットを閉じるPRが取り込まれた最後の時刻（なければ、チケットを閉じた時刻）
   merged="$(jq -r '[.[] | select(.closes and .mergedAt != null) | .mergedAt] | sort | last // empty' <<<"$prs")"
   [[ -n "$merged" ]] || merged="$(jq -r 'if .state == "CLOSED" then .closedAt else empty end' <<<"$issue")"
@@ -97,19 +108,21 @@ compute_row() {
   fi
 
   # レビュー往復：このチケットのPRに付いた「要修正」の数（役割ごとの往復の合計）
-  local p comments rounds=0 first_ng="" by_role=() ngs
+  local p comments rounds=0 by_role=() ngs te ng_times=()
   local -A first_ng_pr=()
   for p in "${pr_nums[@]}"; do
-    comments="$(gh api --paginate "repos/{owner}/{repo}/issues/$p/comments" 2>/dev/null | jq -s 'add // []')" || comments='[]'
+    comments="$(gh api --paginate "repos/{owner}/{repo}/issues/$p/comments")" || die "PR #${p} のコメントを読めません。"
+    comments="$(jq -s 'add // []' <<<"$comments")" || die "PR #${p} のコメントを読めません。"
     ngs="$(jq -r --arg re "$review_re" '.[] | (.body // "") as $b | .created_at as $t
         | [$b | match($re; "g") | select(.captures[1].string == "要修正") | .captures[0].string] | .[] | "\($t)\t\(.)"' \
         <<<"$comments")"
     [[ -n "$ngs" ]] || continue
     while IFS=$'\t' read -r t role; do
+      te="$(num "$(epoch "$t")")"
       rounds=$(( rounds + 1 ))
       by_role+=("$role")
-      [[ -z "$first_ng" || "$t" < "$first_ng" ]] && first_ng="$t"
-      [[ -z "${first_ng_pr[$p]:-}" || "$t" < "${first_ng_pr[$p]}" ]] && first_ng_pr[$p]="$t"
+      ng_times+=("$te")
+      [[ -z "${first_ng_pr[$p]:-}" ]] || (( te < first_ng_pr[$p] )) && first_ng_pr[$p]="$te"
     done <<<"$ngs"
   done
   local rounds_cell="$rounds"
@@ -118,27 +131,45 @@ compute_row() {
   fi
 
   # 担当：起動の記録の番号が、このチケットか、このチケットのPRのもの
-  local nums=" $n ${pr_nums[*]} " id t st c ng_at agents=0 total=0 redo=0 roles=() any_unfinished=0
+  local nums=" $n ${pr_nums[*]} " id t st c s role is_redo agents=0 total=0 redo=0 roles=() any_unfinished=0
+  local -A first_role_start=()
   if [[ -d "$agents_dir" ]]; then
-    for id in $(ls "$agents_dir" 2>/dev/null); do
-      [[ "$id" =~ $id_re ]] || continue
+    # 起動の時刻の順に見る（同じ役割の「最初の起動」を決めるため）。started が数でない記録は 0 として扱う
+    for id in $(for id in $(ls "$agents_dir" 2>/dev/null); do
+                  [[ "$id" =~ $id_re ]] && printf '%s %s\n' "$(num "$(meta_get "$id" started)")" "$id"
+                done | sort -n -k1,1 -k2,2 | awk '{ print $2 }'); do
       t="$(meta_get "$id" ticket)"
       [[ "$nums" == *" $t "* ]] || continue
       agents=$(( agents + 1 ))
-      roles+=("$(meta_get "$id" role)")
+      role="$(meta_get "$id" role)"
+      roles+=("$role")
+      s="$(num "$(meta_get "$id" started)")"
       st="$(agent_end "$id")"
       [[ "$st" == 未完 ]] && any_unfinished=1
       c="$(agent_cost "$id")"
       total="$(awk -v a="$total" -v b="$c" 'BEGIN { printf "%.4f", a + b }')"
-      # やり直し：うまく終わらなかった担当（失敗・時間切れ・止めた・未完のまま中断）と、「要修正」の後に起動した担当。
-      # PRの番号で起動した担当（レビュー・動作確認・PRの修正）は、そのPRに付いた最初の「要修正」の後なら、
-      # チケットの番号で起動した担当（実装・修正）は、どれかのPRに付いた最初の「要修正」の後なら、やり直しとする
-      if [[ "$t" == "$n" ]]; then ng_at="$first_ng"; else ng_at="${first_ng_pr[$t]:-}"; fi
-      ng_at="$(epoch "$ng_at")"
-      if [[ "$st" != 成功 ]] \
-          || { [[ -n "$ng_at" ]] && (( $(meta_get "$id" started) >= ng_at )); }; then
-        redo="$(awk -v a="$redo" -v b="$c" 'BEGIN { printf "%.4f", a + b }')"
+      # やり直し：うまく終わらなかった担当（失敗・時間切れ・止めた・未完のまま中断）と、「要修正」を受けて起動した担当。
+      # - PRの番号で起動した担当（レビュー・動作確認・PRの修正）は、そのPRに付いた最初の「要修正」の後なら。
+      # - チケットの番号で起動した担当（設計・受入テスト・実装・修正）は、同じ役割がこのチケットの番号で前に起動していて、
+      #   その最初の起動から今回の起動までの間に「要修正」が付いたとき。役割ごとの最初の起動はやり直しにしない
+      #   （設計メモや受入テストのPRの要修正の後に、実装を初めて起動するのは、決まった順番どおりの作業のため）。
+      #   起動の時刻が分からない記録（started が数でない）は、時刻による判定をしない（並びの頭に来て、ほかの担当の判定を狂わせないため）。
+      is_redo=0
+      if [[ "$st" != 成功 ]]; then
+        is_redo=1
+      elif (( s == 0 )); then
+        :
+      elif [[ "$t" == "$n" ]]; then
+        if [[ -n "${first_role_start[$role]:-}" ]]; then
+          for te in "${ng_times[@]}"; do
+            (( te >= first_role_start[$role] && te <= s )) && { is_redo=1; break; }
+          done
+        fi
+      elif [[ -n "${first_ng_pr[$t]:-}" ]] && (( s >= first_ng_pr[$t] )); then
+        is_redo=1
       fi
+      [[ "$t" == "$n" && -z "${first_role_start[$role]:-}" ]] && (( s > 0 )) && first_role_start[$role]="$s"
+      (( is_redo )) && redo="$(awk -v a="$redo" -v b="$c" 'BEGIN { printf "%.4f", a + b }')"
     done
   fi
   local agents_cell usage_cell redo_cell
