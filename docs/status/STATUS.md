@@ -1,4 +1,4 @@
-最終更新：2026-12-06 246周目（#338 は security・code が要修正。devops を起動し直した。#335 の3者の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 247周目（#335 は clinical が要修正、code・qa 待ち。#338 の直しを security・code が再確認中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
