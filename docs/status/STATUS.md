@@ -1,4 +1,4 @@
-最終更新：2026-12-06 250周目（#335 は3者要修正、developer を起動し直した。#311 は devops 実装中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 251周目（#311 devops と #335 developer の結果待ち。起動・取り込みなし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
