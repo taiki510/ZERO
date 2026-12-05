@@ -136,6 +136,24 @@ public sealed partial class Operation
     public static readonly Operation LabResultRespond = Define("lab_result.respond", "lab.result.response", OperationAction.Create);
     public static readonly Operation LabResultRespondView = View(LabResultRespond);
 
+    // ---- 継続管理（診療支援層。#273、docs/specs/care-followup.md 8.3節）。職種の範囲は【推測】で、M5 の要求で analyst が確かめる ----
+
+    /// <summary>継続管理の作業の一覧・詳細・条件・台帳の検索を読む。</summary>
+    public static readonly Operation CareTaskRead = Define("care.task.read", "care.task", OperationAction.Read);
+    public static readonly Operation CareTaskReadView = View(CareTaskRead);
+
+    /// <summary>受診中断の抽出を動かす。</summary>
+    public static readonly Operation CareExtractionRun = Define("care.extraction.run", "care.extraction", OperationAction.Create);
+    public static readonly Operation CareExtractionRunView = View(CareExtractionRun);
+
+    /// <summary>作業の割当・引継ぎ・連絡の記録・閉じる・取消。</summary>
+    public static readonly Operation CareTaskHandle = Define("care.task.handle", "care.task", OperationAction.Update);
+    public static readonly Operation CareTaskHandleView = View(CareTaskHandle);
+
+    /// <summary>管理対象の台帳の登録・主担当の変更・終了（管理対象を決めること）。</summary>
+    public static readonly Operation CareEnrollmentManage = Define("care.enrollment.manage", "care.enrollment", OperationAction.Create);
+    public static readonly Operation CareEnrollmentManageView = View(CareEnrollmentManage);
+
     // ---- 医療機関の管理（REQ-701「医療機関の管理者」。表の列にない管理者だけの操作） ----
 
     /// <summary>職員の職種を変える（REQ-701 の3）。</summary>

@@ -22,6 +22,18 @@ public interface IStaffDirectory
 
     /// <summary>いまの医療機関の、医師の職種を持つ職員か（受付を作るときの担当医の確かめ。visit-flow.md 4.2節）。別の医療機関の職員は false。</summary>
     Task<bool> IsActivePhysicianAsync(StaffId staff, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// いまの医療機関の職員で、その操作を持つか（docs/specs/care-followup.md 6.8節。#273 で足した）。別の医療機関の職員・存在しない職員は false。
+    /// 「△」の欄は医療機関の設定を読み、読めなければ広げない（tenant-settings.md 4.4）。利用者の無効化（#84）はまだないので、#84 の後に無効の職員を false にする。
+    /// </summary>
+    Task<bool> CanStaffPerformAsync(StaffId staff, Operation operation, CancellationToken cancellationToken);
+
+    /// <summary>いまの医療機関の、その操作を持つ職員の一覧（担当の候補。care-followup.md 6.8節）。表示名の順。</summary>
+    Task<IReadOnlyList<StaffSummary>> ListStaffWithOperationAsync(Operation operation, CancellationToken cancellationToken);
+
+    /// <summary>職員ごとに、いまの医療機関の職員でその操作を持つか（一覧の「担当が無効」の印。まとめて引く。care-followup.md 6.8節）。</summary>
+    Task<IReadOnlyDictionary<StaffId, bool>> GetStaffOperationStatesAsync(IReadOnlyCollection<StaffId> staff, Operation operation, CancellationToken cancellationToken);
 }
 
 /// <summary>職員IDと表示名。</summary>
@@ -46,6 +58,63 @@ internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork)
     {
         await unitOfWork.BeginAsync(cancellationToken);
         return await db.Staff.AsNoTracking().AnyAsync(s => s.Id == staff && s.Roles.Contains(PhysicianRole), cancellationToken);
+    }
+
+    public async Task<bool> CanStaffPerformAsync(StaffId staff, Operation operation, CancellationToken cancellationToken)
+    {
+        var states = await GetStaffOperationStatesAsync([staff], operation, cancellationToken);
+        return states.TryGetValue(staff, out var allowed) && allowed;
+    }
+
+    public async Task<IReadOnlyList<StaffSummary>> ListStaffWithOperationAsync(Operation operation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        await unitOfWork.BeginAsync(cancellationToken);
+        var rows = await db.Staff.AsNoTracking()
+            .Join(db.Users.AsNoTracking(), s => s.UserId, u => u.Id, (s, u) => new { s.Id, s.Roles, u.DisplayName })
+            .ToListAsync(cancellationToken);
+        var result = new List<StaffSummary>();
+        foreach (var row in rows.OrderBy(r => r.DisplayName, StringComparer.Ordinal).ThenBy(r => r.Id.Value))
+        {
+            if (await IsAllowedAsync(row.Roles, operation, cancellationToken))
+            {
+                result.Add(new StaffSummary(row.Id, row.DisplayName));
+            }
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyDictionary<StaffId, bool>> GetStaffOperationStatesAsync(IReadOnlyCollection<StaffId> staff, Operation operation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(staff);
+        ArgumentNullException.ThrowIfNull(operation);
+        var result = new Dictionary<StaffId, bool>();
+        if (staff.Count == 0)
+        {
+            return result;
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var ids = staff.Distinct().ToList();
+        var rows = await db.Staff.AsNoTracking().Where(s => ids.Contains(s.Id)).Select(s => new { s.Id, s.Roles }).ToListAsync(cancellationToken);
+        foreach (var id in ids)
+        {
+            var row = rows.FirstOrDefault(r => r.Id == id);
+            result[id] = row is not null && await IsAllowedAsync(row.Roles, operation, cancellationToken);
+        }
+
+        return result;
+    }
+
+    /// <summary>職種と操作の表（REQ-701）で判断する。「△」の欄は、同じ作業の単位で医療機関の設定を読む。読めない値は広げない。</summary>
+    private async Task<bool> IsAllowedAsync(IEnumerable<string> storedRoles, Operation operation, CancellationToken cancellationToken) =>
+        await OperationPolicy.IsAllowedAsync(operation, StaffRoles.FromStored(storedRoles), ReadSettingAsync, cancellationToken);
+
+    private async ValueTask<IReadOnlySet<StaffRole>> ReadSettingAsync(PermissionSettingDefinition definition, CancellationToken cancellationToken)
+    {
+        var row = await db.PermissionSettingValues.AsNoTracking().SingleOrDefaultAsync(s => s.Key == definition.Key, cancellationToken);
+        return PermissionSettings.ReadStored(definition, row?.Value) ?? new HashSet<StaffRole>();
     }
 
     public async Task<IReadOnlyDictionary<StaffId, string>> GetDisplayNamesAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken)

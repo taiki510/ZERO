@@ -84,10 +84,23 @@ internal static class DatabasePrivilegeManifest
         ["billing_link.submission"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.submission_attempt"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.submission_attempt_result"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #273（docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み・設定の変更の記録は追記だけ（SELECT・INSERT）。
+        // 台帳・作業・設定のいまの値は UPDATE まで（閉じた作業・終えた台帳の書き換えはトリガーが拒む）。DELETE はどの表にも与えない。
+        // 追記だけの5表の性格は「確定版」（UPDATE・DELETE を与えない。#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。
+        // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
+        ["care.__ef_migrations_history"] = new(),
+        ["care.enrollment"] = new("SELECT", "INSERT", "UPDATE"),
+        ["care.extraction_run"] = new(["SELECT", "INSERT"], [Finalized]),
+        ["care.task"] = new("SELECT", "INSERT", "UPDATE"),
+        ["care.task_trigger"] = new(["SELECT", "INSERT"], [Finalized]),
+        ["care.task_assignment"] = new(["SELECT", "INSERT"], [Finalized]),
+        ["care.contact_attempt"] = new(["SELECT", "INSERT"], [Finalized]),
+        ["care.setting"] = new("SELECT", "INSERT", "UPDATE"),
+        ["care.setting_change"] = new(["SELECT", "INSERT"], [Finalized]),
     };
 
     /// <summary>zero_app に USAGE を与えるスキーマ。ここにないスキーマ（public を含む）には何も与えない。CREATE はどこにも与えない。</summary>
-    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients", "reception", "records", "billing_link" };
+    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients", "reception", "records", "billing_link", "care" };
 
     /// <summary>
     /// EXECUTE を与える関数（schema.name）と、その役割。破棄の関数（NFR-063 の2）ができたら zero_purge だけで足す。

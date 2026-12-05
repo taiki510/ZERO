@@ -97,6 +97,24 @@ public sealed partial class AuditAction
     public static readonly AuditAction BillingLinkAttemptStarted = Define("billing_link.attempt_started", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction BillingLinkAttemptFinished = Define("billing_link.attempt_finished", ChainKind.Audit, requiresPatient: true);
 
+    // 継続管理（診療支援層。#273、docs/specs/care-followup.md 8.4節）。監査の患者の欄は本体の患者IDなので、診療支援層の患者（連携元の患者の鍵）は入れない。
+    // どれも患者IDを持たない種類にし、対象（作業・台帳・抽出の実行のID）から患者の鍵をたどる。氏名・電話番号・メモの本文・患者番号は入れない。
+    public static readonly AuditAction CareTasksListed = Define("care.tasks_listed", ChainKind.Audit);
+    public static readonly AuditAction CareTaskViewed = Define("care.task_viewed", ChainKind.Audit);
+    public static readonly AuditAction CareEnrollmentCreated = Define("care.enrollment_created", ChainKind.Audit);
+    public static readonly AuditAction CareEnrollmentPrimaryStaffChanged = Define("care.enrollment_primary_staff_changed", ChainKind.Audit);
+    public static readonly AuditAction CareEnrollmentEnded = Define("care.enrollment_ended", ChainKind.Audit);
+    public static readonly AuditAction CareEnrollmentsSearched = Define("care.enrollments_searched", ChainKind.Audit);
+    public static readonly AuditAction CareExtractionRun = Define("care.extraction_run", ChainKind.Audit);
+    public static readonly AuditAction CareSourcePatientLookedUp = Define("care.source_patient_looked_up", ChainKind.Audit);
+    public static readonly AuditAction CareTaskAssigned = Define("care.task_assigned", ChainKind.Audit);
+    public static readonly AuditAction CareTaskHandedOff = Define("care.task_handed_off", ChainKind.Audit);
+    public static readonly AuditAction CareContactRecorded = Define("care.contact_recorded", ChainKind.Audit);
+    public static readonly AuditAction CareContactRetracted = Define("care.contact_retracted", ChainKind.Audit);
+    public static readonly AuditAction CareTaskClosed = Define("care.task_closed", ChainKind.Audit);
+    public static readonly AuditAction CareTaskCancelled = Define("care.task_cancelled", ChainKind.Audit);
+    public static readonly AuditAction CarePatientMismatchRejected = Define("care.patient_mismatch_rejected", ChainKind.Audit);
+
     // ---- 監査ログそのものの操作（NFR-017 の2・3。audit の連鎖） ----
     public static readonly AuditAction AuditViewed = Define("audit.viewed", ChainKind.Audit);
     public static readonly AuditAction AuditExported = Define("audit.exported", ChainKind.Audit);
@@ -197,6 +215,18 @@ public sealed class AuditTargetType
 
     /// <summary>会計連携の試行（billing_link.submission_attempt の行。#246）。</summary>
     public static readonly AuditTargetType SubmissionAttempt = new("submission_attempt");
+
+    /// <summary>継続管理の台帳の登録（care.enrollment の行。#273）。</summary>
+    public static readonly AuditTargetType CareEnrollment = new("care_enrollment");
+
+    /// <summary>継続管理の作業（care.task の行。#273）。</summary>
+    public static readonly AuditTargetType CareTask = new("care_task");
+
+    /// <summary>継続管理の抽出の実行（care.extraction_run の行。#273）。</summary>
+    public static readonly AuditTargetType CareExtractionRun = new("care_extraction_run");
+
+    /// <summary>継続管理の設定の変更の記録（care.setting_change の行。#273）。</summary>
+    public static readonly AuditTargetType CareSettingChange = new("care_setting_change");
 
     private AuditTargetType(string code) => Code = code;
 

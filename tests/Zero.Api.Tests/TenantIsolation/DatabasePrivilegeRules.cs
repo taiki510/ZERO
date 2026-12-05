@@ -52,6 +52,14 @@ internal static class DatabasePrivilegeRules
             ["billing_link.submission"] = ["finalized", "retention"],
             ["billing_link.submission_attempt"] = ["finalized", "retention"],
             ["billing_link.submission_attempt_result"] = ["finalized", "retention"],
+
+            // 継続管理の追記だけの記録（#273、docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み（誤記は印で直す）・
+            // 設定の変更の記録は、行を書き換え・削除させない（#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。
+            ["care.extraction_run"] = ["finalized"],
+            ["care.task_trigger"] = ["finalized"],
+            ["care.task_assignment"] = ["finalized"],
+            ["care.contact_attempt"] = ["finalized"],
+            ["care.setting_change"] = ["finalized"],
         };
 
     /// <summary>どの表（ビューなどを含む）にも、zero_app・zero_app_login・PUBLIC へ与えない権限。</summary>
@@ -183,6 +191,9 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("GRANT UPDATE ON records.record_version TO zero_app", "records.record_version：zero_app に UPDATE がある")]
     [InlineData("GRANT UPDATE (author) ON records.clinical_record TO zero_app_login", "records.clinical_record：zero_app_login に UPDATE がある")]
     [InlineData("GRANT DELETE ON records.record_version TO PUBLIC", "records.record_version：public に DELETE がある")]
+    // 確定版の表（#273 の継続管理の追記だけの記録）も同じ調べ方に載っていること。
+    [InlineData("GRANT UPDATE (result) ON care.contact_attempt TO zero_app", "care.contact_attempt：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON care.task_assignment TO zero_app_login", "care.task_assignment：zero_app_login に DELETE がある")]
     public async Task NFR017_1_the_gate_check_catches_update_including_column_level_or_delete_on_an_audit_table(string breakIt, string expected)
     {
         await using var db = new TestDatabase();

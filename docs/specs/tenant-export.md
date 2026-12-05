@@ -237,6 +237,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `records.record_version` | 書き出す | |
 | `audit.audit_entry`、`audit.chain_checkpoint` | 書き出す（記録庫） | `audit.audit_entry`・`audit.chain_checkpoint`。取り込み先の表には入れない（4.1節） |
 | `billing_link.*` | v1 の範囲外 | 会計連携の台帳。#274 の範囲（患者・受付・記録）の外。M3 の区切りで最初に足す（9節） |
+| `care.*` | v1 の範囲外 | 診療支援層の継続管理（#273、`docs/specs/care-followup.md`）の台帳・作業・拾った理由・割当と引継ぎ・連絡の記録・抽出の実行・設定。書き出すか、診療支援層が自分で書き出すかを M5 の区切りで決める（11節）。目録の `excluded` に `care` として載せ、移った先で継続管理の記録が欠けることを利用者と運用者が分かるようにする |
 | `platform.instance` | 書き出さない | システム全体の情報で、医療機関のデータではない |
 
 「作り直す」と決めた列・表も、7節の比較で元の値と一致することを確かめる。一致しないなら規則の誤りである。
@@ -291,7 +292,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
     "excluded": [
       { "area": "billing_link", "reason": "v1 の範囲外" },
       { "area": "settings", "reason": "v1 の範囲外" },
-      { "area": "auth_history", "reason": "v1 の範囲外" }
+      { "area": "auth_history", "reason": "v1 の範囲外" },
+      { "area": "care", "reason": "v1 の範囲外" }
     ],
     "notExported": ["credentials", "sessions", "transient_state"]
   },
@@ -546,7 +548,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 
 #273 は、診療支援層を本体の外に置き、自分の保存先に割当・連絡の結果・引継ぎを持つ（ADR-0007 の基本形）。この設計メモとの関わりは次のとおり。
 
-- 診療支援層の保存先のデータは、この v1 の範囲に入れない。診療支援層の保存先が決まったら、それを「医療機関の書き出し」の別の部分として書き出すか、診療支援層が自分で書き出すかを、M5 の区切りで決める（9節）。
+- 診療支援層の保存先のデータ（`care` スキーマ。#273 で作った）は、この v1 の範囲に入れない。目録の `excluded` に `care` として載せる（4.2節）。診療支援層の保存先が決まったら、それを「医療機関の書き出し」の別の部分として書き出すか、診療支援層が自分で書き出すかを、M5 の区切りで決める（9節）。
 - 本体の内部のID（`PatientId` など）は、書き出しと取り込みでそのまま保つ（2.2節）。診療支援層が本体の患者を内部のID（FHIR の `Patient.id` に当たるもの）で指すなら、移行の後もその参照は有効なまま。#273 の設計がこれと違う前提（移行でIDが変わる、患者番号で指す、など）を置くなら、そろえる。
 - 正規URL・識別子の名前空間（#307）は、この形では使わない（形の名前は `zero.tenant-export` で、URL にしない）。
 

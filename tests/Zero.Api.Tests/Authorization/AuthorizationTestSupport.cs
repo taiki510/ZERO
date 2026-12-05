@@ -132,6 +132,11 @@ public static class Req701Table
         new("lab_result.import", "検査結果の取込・照合", "REQ-601・602", O, O, X, O),
         new("lab_result.confirm", "検査結果の確認", "REQ-604", O, X, X, X),
         new("lab_result.respond", "結果への対応の記録", "REQ-605", O, O, O, O),
+        // 継続管理（#273、docs/specs/care-followup.md 8.3節。職種の範囲は【推測】で、M5 の要求で analyst が確かめる）
+        new("care.task.read", "継続管理の作業の一覧・詳細を読む", "care-followup.md 8.3", O, O, O, O),
+        new("care.extraction.run", "受診中断の抽出を動かす", "care-followup.md 8.3", O, O, O, O),
+        new("care.task.handle", "継続管理の作業の割当・連絡・閉じる", "care-followup.md 8.3", O, O, O, O),
+        new("care.enrollment.manage", "管理対象の台帳の登録・終了", "care-followup.md 8.3", O, O, X, X),
     ];
 
     /// <summary>REQ-701 の2：設定で変えられない、医師だけの操作（tenant-settings.md 6.1節の一覧と同じ中身）。</summary>

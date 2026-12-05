@@ -291,7 +291,8 @@ internal static class TenantPortabilityCommands
                 ["excluded"] = new JsonArray(
                     new JsonObject { ["area"] = "billing_link", ["reason"] = "v1 の範囲外（会計連携の台帳。M3 の区切りで足す）" },
                     new JsonObject { ["area"] = "settings", ["reason"] = "v1 の範囲外（医療機関の設定。M4 で足す）" },
-                    new JsonObject { ["area"] = "auth_history", ["reason"] = "v1 の範囲外（認証と認可の出来事の履歴。M4 で決める）" }),
+                    new JsonObject { ["area"] = "auth_history", ["reason"] = "v1 の範囲外（認証と認可の出来事の履歴。M4 で決める）" },
+                    new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" }),
                 ["notExported"] = new JsonArray("credentials", "sessions", "transient_state"),
             },
             ["externalReferences"] = new JsonArray(new JsonObject
