@@ -32,7 +32,7 @@
 | [0024](0024-record-drafts-and-finalized-versions.md) | 診療録の下書きと確定した版を別の表に持ち、確定した版を表の権限で守る | 提案 | #243（設計メモ `docs/specs/visit-flow.md` 5.2節） |
 | [0025](0025-agents-out-of-pm-cycle.md) | 担当を、PMの周から切り離した別のプロセスで動かす | 採用 | オーナーの指示（2026-12-04） |
 | [0026](0026-verification-weight-by-promises.md) | 確かめの重さを、変更が作る・変える約束で決め、リスクAの実装前の確かめを2段に分けて試す | 採用（試し） | オーナー判断（2026-12-03・12-04、#228。ADR-0019 の一部を変える） |
-| [0027](0027-tenant-export-format-and-scope.md) | 医療機関単位の書き出しの形と、監査ログ・認証のデータの扱い | 提案 | #274（設計メモ `docs/specs/tenant-export.md`） |
+| [0028](0028-tenant-export-format-and-scope.md) | 医療機関単位の書き出しの形と、監査ログ・認証のデータの扱い | 提案 | #274（設計メモ `docs/specs/tenant-export.md`） |
 
 ## 書き方
 
