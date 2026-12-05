@@ -54,7 +54,7 @@ public sealed partial class AuditAction
         return action;
     }
 
-    [GeneratedRegex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")]
+    [GeneratedRegex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$")]
     private static partial Regex CodePattern();
 
     // フィールドの順は定義の順（静的フィールドは書いた順に初期化される）。Defined は上に置く。
@@ -127,6 +127,12 @@ public sealed partial class AuditAction
     public static readonly AuditAction SettingsChanged = Define("settings.changed", ChainKind.Audit);
     public static readonly AuditAction InitialAdminCreated = Define("initial_admin.created", ChainKind.Audit);
 
+    // ---- 医療機関単位の書き出しと取り込み（#274、docs/specs/tenant-export.md 6.1・6.2・6.3.2節。操作した者は system。audit の連鎖） ----
+    // 符号は設計メモの文字列のまま（点を含まない2つは、運用者の手順そのものを表す。12節の一覧にも足した）。対象は書き出しID・利用者。
+    public static readonly AuditAction TenantExport = Define("tenant_export", ChainKind.Audit);
+    public static readonly AuditAction TenantImport = Define("tenant_import", ChainKind.Audit);
+    public static readonly AuditAction ImportedAdminReissued = Define("imported_admin.reissued", ChainKind.Audit);
+
     // ---- アプリの背後の定期処理（操作した者は system。audit の連鎖） ----
     /// <summary>ログインの接続元の記録の古い行の片付け（#188、docs/specs/login-source-cleanup.md 5.2節）。対象は access.login_source_cleanup の行。</summary>
     public static readonly AuditAction LoginSourcesCleaned = Define("login_sources.cleaned", ChainKind.Audit);
@@ -188,6 +194,9 @@ public sealed class AuditTargetType
 
     /// <summary>同一人物の疑いの印（patients.identity_link の行。#87）。</summary>
     public static readonly AuditTargetType IdentityLink = new("identity_link");
+
+    /// <summary>医療機関単位の書き出し（目録の exportId。#274）。</summary>
+    public static readonly AuditTargetType TenantExport = new("tenant_export");
 
     /// <summary>受付（reception.encounter の行。#244）。</summary>
     public static readonly AuditTargetType Encounter = new("encounter");

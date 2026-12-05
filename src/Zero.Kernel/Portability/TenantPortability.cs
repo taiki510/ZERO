@@ -1,0 +1,250 @@
+using System.Data.Common;
+using System.Globalization;
+using System.Net;
+using System.Text.Json.Nodes;
+using Zero.Kernel.Identifiers;
+
+namespace Zero.Kernel.Portability;
+
+/// <summary>
+/// 書き出しの形の項目の種類（docs/specs/tenant-export.md 5.3節）。1つの種類が1つのファイルになる。
+/// <paramref name="Fields"/> は JSON の項目名で、書き出しの照会の列の順と同じ順に並べる（照会の列を左から順にこの名前で書く）。
+/// </summary>
+public sealed record PortableItemType(string Name, string Path, IReadOnlyList<string> Fields);
+
+/// <summary>
+/// 医療機関単位の書き出しと取り込みの口（docs/specs/tenant-export.md 3節、ADR-0028 の決定2・7）。各モジュールが自分の項目の種類を受け持つ。
+/// 医療機関は <see cref="Tenancy.ITenantContext"/> からだけ決まり、どのメソッドも医療機関を引数に取らない（8節の6。試験が確かめる）。
+/// 読み書きは作業の単位（<see cref="Data.IUnitOfWork"/>）の接続とトランザクションで行う（行単位のセキュリティの内側）。
+/// </summary>
+public interface ITenantPortableSection
+{
+    /// <summary>部分の名前（例："patients"）。目録の scope.included に書く。</summary>
+    string Section { get; }
+
+    /// <summary>この部分の項目の種類。</summary>
+    IReadOnlyList<PortableItemType> ItemTypes { get; }
+
+    /// <summary>読み取りだけのトランザクションの中で、項目の種類ごとに行を書く（5.3節の並べ方の順）。</summary>
+    Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 何かを書く前の確かめ（6.2節の1〜3）。DB には触れない。反していれば <see cref="PortableImportException"/>。
+    /// </summary>
+    Task ValidateAsync(IPortableReader reader, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 取り込みのトランザクションの中で、行を型に読んで確かめ（3.3節）、入れる（6.2節の5）。反していれば <see cref="PortableImportException"/>。
+    /// 呼ぶ側がトランザクションを取り消す。
+    /// </summary>
+    Task ImportAsync(IPortableReader reader, CancellationToken cancellationToken);
+}
+
+/// <summary>書き出しの書き手（Zero.Api の運用者の手順が作る）。</summary>
+public interface IPortableWriter
+{
+    /// <summary>
+    /// 照会の結果を、その項目の種類のファイルに1行ずつ書く。列の順は <see cref="PortableItemType.Fields"/> の順。
+    /// 値は 3.2節の決まりで書く（日時は UTC・マイクロ秒の6桁、UUID は小文字、bytea は小文字の16進、配列は文字列の配列）。
+    /// </summary>
+    Task WriteAsync(PortableItemType itemType, DbDataReader rows, CancellationToken cancellationToken);
+
+    /// <summary>目録に、部分ごとの情報を足す（例：監査の記録庫の末尾。5.2節の auditArchive）。</summary>
+    void SetManifestEntry(string name, JsonNode value);
+}
+
+/// <summary>取り込みの読み手。ファイルの行は、目録の確かめと項目の名前の確かめ（5.4節）を通ったもの。</summary>
+public interface IPortableReader
+{
+    /// <summary>その項目の種類の行（ファイルの順）。</summary>
+    IReadOnlyList<PortableRow> Rows(PortableItemType itemType);
+
+    /// <summary>目録の項目（例：auditArchive）。なければ null。</summary>
+    JsonNode? ManifestEntry(string name);
+}
+
+/// <summary>
+/// 取り込みを拒む理由。値は持たず、どのファイルの何行目の、どの項目が、どの規則に反したかだけを持つ（3.1節。患者の情報を出さない）。
+/// </summary>
+public sealed class PortableImportException : Exception
+{
+    public PortableImportException()
+        : this("-", null, null, "unknown")
+    {
+    }
+
+    public PortableImportException(string message)
+        : this("-", null, null, message)
+    {
+    }
+
+    public PortableImportException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+        Path = "-";
+        Rule = message;
+    }
+
+    public PortableImportException(string path, int? line, string? field, string rule)
+        : base(Describe(path, line, field, rule))
+    {
+        Path = path;
+        Line = line;
+        Field = field;
+        Rule = rule;
+    }
+
+    /// <summary>ファイル（目録なら manifest.json）。</summary>
+    public string Path { get; }
+
+    /// <summary>1から数えた行の番号。ファイル全体の規則なら null。</summary>
+    public int? Line { get; }
+
+    /// <summary>項目の名前。行全体の規則なら null。</summary>
+    public string? Field { get; }
+
+    /// <summary>規則の符号（例：reference.missing、role.not_held_at_time）。</summary>
+    public string Rule { get; }
+
+    private static string Describe(string path, int? line, string? field, string rule) =>
+        $"取り込みを拒みました：{path}" + (line is { } l ? $" の {l} 行目" : string.Empty) + (field is null ? string.Empty : $" の項目 {field}") + $" が規則 {rule} に反しています。";
+}
+
+/// <summary>取り込む1行。型に読むときに、形の誤りを <see cref="PortableImportException"/> にする（値は例外に入れない）。</summary>
+public sealed class PortableRow
+{
+    private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'";
+    private readonly JsonObject _values;
+
+    public PortableRow(string path, int line, JsonObject values)
+    {
+        Path = path;
+        Line = line;
+        _values = values ?? throw new ArgumentNullException(nameof(values));
+    }
+
+    public string Path { get; }
+
+    public int Line { get; }
+
+    /// <summary>この行の、この項目の規則の違反。</summary>
+    public PortableImportException Violation(string field, string rule) => new(Path, Line, field, rule);
+
+    public bool IsNull(string field) => _values[field] is null;
+
+    public string Text(string field) => NullableText(field) ?? throw Violation(field, "value.required");
+
+    public string? NullableText(string field) => _values[field] switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<string>(out var s) => s,
+        _ => throw Violation(field, "value.not_text"),
+    };
+
+    public long Number(string field) => NullableNumber(field) ?? throw Violation(field, "value.required");
+
+    public long? NullableNumber(string field) => _values[field] switch
+    {
+        null => null,
+        JsonValue v when v.TryGetValue<long>(out var n) => n,
+        _ => throw Violation(field, "value.not_integer"),
+    };
+
+    public int Number32(string field)
+    {
+        var value = Number(field);
+        return value is >= int.MinValue and <= int.MaxValue ? (int)value : throw Violation(field, "value.out_of_range");
+    }
+
+    public short Number16(string field)
+    {
+        var value = Number(field);
+        return value is >= short.MinValue and <= short.MaxValue ? (short)value : throw Violation(field, "value.out_of_range");
+    }
+
+    public bool Bool(string field) => _values[field] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : throw Violation(field, "value.not_boolean");
+
+    public Guid Uuid(string field) => NullableUuid(field) ?? throw Violation(field, "value.required");
+
+    /// <summary>小文字・ハイフンつきの UUID（3.2節）。空の UUID は拒む。</summary>
+    public Guid? NullableUuid(string field)
+    {
+        var text = NullableText(field);
+        if (text is null)
+        {
+            return null;
+        }
+
+        return System.Guid.TryParseExact(text, "D", out var value) && value != System.Guid.Empty && string.Equals(text, value.ToString("D"), StringComparison.Ordinal)
+            ? value
+            : throw Violation(field, "value.not_uuid");
+    }
+
+    /// <summary>識別子の型に読む（素の Guid のまま DB に渡さない。6.2節の5）。</summary>
+    public T Id<T>(string field)
+        where T : struct, IGuidIdentifier<T> => T.From(Uuid(field));
+
+    public T? NullableId<T>(string field)
+        where T : struct, IGuidIdentifier<T> => NullableUuid(field) is { } value ? T.From(value) : null;
+
+    /// <summary>UTC の RFC 3339 で、秒の小数が6桁（3.2節）。</summary>
+    public DateTime Timestamp(string field) => NullableTimestamp(field) ?? throw Violation(field, "value.required");
+
+    public DateTime? NullableTimestamp(string field)
+    {
+        var text = NullableText(field);
+        if (text is null)
+        {
+            return null;
+        }
+
+        return DateTime.TryParseExact(text, TimestampFormat, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var value)
+            ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+            : throw Violation(field, "value.not_timestamp");
+    }
+
+    public DateOnly Date(string field)
+    {
+        var text = Text(field);
+        return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var value) ? value : throw Violation(field, "value.not_date");
+    }
+
+    public string[] TextArray(string field)
+    {
+        if (_values[field] is not JsonArray array)
+        {
+            throw Violation(field, "value.not_array");
+        }
+
+        var result = new string[array.Count];
+        for (var i = 0; i < array.Count; i++)
+        {
+            result[i] = array[i] is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw Violation(field, "value.not_text");
+        }
+
+        return result;
+    }
+
+    /// <summary>小文字の16進（3.2節）。</summary>
+    public byte[] Hex(string field)
+    {
+        var text = Text(field);
+        if (text.Length % 2 != 0 || text.Any(c => c is not ((>= '0' and <= '9') or (>= 'a' and <= 'f'))))
+        {
+            throw Violation(field, "value.not_hex");
+        }
+
+        return Convert.FromHexString(text);
+    }
+
+    public IPAddress? NullableInet(string field)
+    {
+        var text = NullableText(field);
+        if (text is null)
+        {
+            return null;
+        }
+
+        return IPAddress.TryParse(text, out var address) ? address : throw Violation(field, "value.not_inet");
+    }
+}

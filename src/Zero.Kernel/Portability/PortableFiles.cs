@@ -1,0 +1,481 @@
+using System.Data.Common;
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Zero.Kernel.Portability;
+
+/// <summary>書いたファイル1つの目録の項目（5.2節の files）。</summary>
+public sealed record PortableFileEntry(string Path, string ItemType, long Count, string Sha256);
+
+/// <summary>
+/// 書き出しのフォルダに、項目の種類ごとの NDJSON を書く（docs/specs/tenant-export.md 3.2節の決まりの共通部品）。
+/// 同じ値からは同じバイト列が出る（書き出し直しての比較に使う。7.1節の (3)）。ファイルは所有者だけが読み書きできる権限で作る（3.1節）。
+/// </summary>
+public sealed class PortableFolderWriter : IPortableWriter
+{
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private readonly string _folder;
+    private readonly List<PortableFileEntry> _files = [];
+    private readonly Dictionary<string, JsonNode> _manifest = new(StringComparer.Ordinal);
+
+    public PortableFolderWriter(string folder)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        _folder = folder;
+    }
+
+    public IReadOnlyList<PortableFileEntry> Files => _files;
+
+    public IReadOnlyDictionary<string, JsonNode> ManifestEntries => _manifest;
+
+    public void SetManifestEntry(string name, JsonNode value)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        _manifest[name] = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    public async Task WriteAsync(PortableItemType itemType, DbDataReader rows, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(itemType);
+        ArgumentNullException.ThrowIfNull(rows);
+        if (_files.Any(f => f.ItemType == itemType.Name))
+        {
+            throw new InvalidOperationException($"項目の種類 {itemType.Name} はすでに書きました。");
+        }
+
+        if (rows.FieldCount != itemType.Fields.Count)
+        {
+            throw new InvalidOperationException($"項目の種類 {itemType.Name} の照会の列の数が、項目の数と合いません。");
+        }
+
+        var path = System.IO.Path.Combine(_folder, itemType.Path.Replace('/', System.IO.Path.DirectorySeparatorChar));
+        CreateOwnerOnlyDirectory(System.IO.Path.GetDirectoryName(path)!);
+        long count = 0;
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using (var stream = CreateOwnerOnlyFile(path))
+        {
+            var line = new StringBuilder();
+            while (await rows.ReadAsync(cancellationToken))
+            {
+                line.Clear();
+                line.Append('{');
+                for (var i = 0; i < itemType.Fields.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        line.Append(',');
+                    }
+
+                    PortableJson.AppendString(line, itemType.Fields[i]);
+                    line.Append(':');
+                    AppendValue(line, rows, i);
+                }
+
+                line.Append("}\n");
+                var bytes = Utf8.GetBytes(line.ToString());
+                sha.AppendData(bytes);
+                await stream.WriteAsync(bytes, cancellationToken);
+                count++;
+            }
+        }
+
+        _files.Add(new PortableFileEntry(itemType.Path, itemType.Name, count, Convert.ToHexStringLower(sha.GetHashAndReset())));
+    }
+
+    /// <summary>目録を書く（最後に書く。6.1節の3）。</summary>
+    public async Task WriteManifestAsync(JsonObject manifest, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        var options = new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping, WriteIndented = true, NewLine = "\n" };
+        var bytes = Utf8.GetBytes(manifest.ToJsonString(options) + "\n");
+        await using var stream = CreateOwnerOnlyFile(System.IO.Path.Combine(_folder, "manifest.json"));
+        await stream.WriteAsync(bytes, cancellationToken);
+    }
+
+    /// <summary>所有者だけが読み書きできるフォルダ（0700）を作る。</summary>
+    public static void CreateOwnerOnlyDirectory(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(path);
+            return;
+        }
+
+        Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); // umask に左右されない
+    }
+
+    private static FileStream CreateOwnerOnlyFile(string path)
+    {
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        return new FileStream(path, options);
+    }
+
+    private static void AppendValue(StringBuilder line, DbDataReader rows, int ordinal)
+    {
+        if (rows.IsDBNull(ordinal))
+        {
+            line.Append("null");
+            return;
+        }
+
+        switch (rows.GetDataTypeName(ordinal))
+        {
+            case "uuid":
+                PortableJson.AppendString(line, rows.GetFieldValue<Guid>(ordinal).ToString("D"));
+                break;
+            case "text":
+            case "character varying":
+                PortableJson.AppendString(line, rows.GetString(ordinal));
+                break;
+            case "timestamp with time zone":
+                PortableJson.AppendString(line, PortableJson.Timestamp(rows.GetFieldValue<DateTime>(ordinal)));
+                break;
+            case "date":
+                PortableJson.AppendString(line, rows.GetFieldValue<DateOnly>(ordinal).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                break;
+            case "smallint":
+            case "integer":
+            case "bigint":
+                line.Append(Convert.ToInt64(rows.GetValue(ordinal), CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture));
+                break;
+            case "boolean":
+                line.Append(rows.GetBoolean(ordinal) ? "true" : "false");
+                break;
+            case "text[]":
+                line.Append('[');
+                var items = rows.GetFieldValue<string[]>(ordinal);
+                for (var i = 0; i < items.Length; i++)
+                {
+                    if (i > 0)
+                    {
+                        line.Append(',');
+                    }
+
+                    PortableJson.AppendString(line, items[i]);
+                }
+
+                line.Append(']');
+                break;
+            case "bytea":
+                PortableJson.AppendString(line, Convert.ToHexStringLower(rows.GetFieldValue<byte[]>(ordinal)));
+                break;
+            case "inet":
+                PortableJson.AppendString(line, rows.GetFieldValue<IPAddress>(ordinal).ToString());
+                break;
+            default:
+                throw new InvalidOperationException($"書き出しの形に決まりのない型の列です：{rows.GetDataTypeName(ordinal)}");
+        }
+    }
+}
+
+/// <summary>3.2節の決まりの値の書き方。</summary>
+public static class PortableJson
+{
+    /// <summary>UTC の RFC 3339、秒の小数は6桁。</summary>
+    public static string Timestamp(DateTime value) =>
+        (value.Kind == DateTimeKind.Utc ? value : value.ToUniversalTime()).ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
+
+    /// <summary>UTC の RFC 3339、秒の小数は6桁。</summary>
+    public static string Timestamp(DateTimeOffset value) => Timestamp(value.UtcDateTime);
+
+    /// <summary>
+    /// JSON の文字列。日本語などは \uXXXX に置き換えずにそのまま書き、制御文字と <c>"</c> <c>\</c> だけを JSON の決まりどおりに逃がす（3.2節）。
+    /// </summary>
+    public static void AppendString(StringBuilder builder, string value)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(value);
+        builder.Append('"');
+        foreach (var c in value)
+        {
+            switch (c)
+            {
+                case '"':
+                    builder.Append("\\\"");
+                    break;
+                case '\\':
+                    builder.Append("\\\\");
+                    break;
+                case '\n':
+                    builder.Append("\\n");
+                    break;
+                case '\r':
+                    builder.Append("\\r");
+                    break;
+                case '\t':
+                    builder.Append("\\t");
+                    break;
+                case '\b':
+                    builder.Append("\\b");
+                    break;
+                case '\f':
+                    builder.Append("\\f");
+                    break;
+                default:
+                    if (c < 0x20)
+                    {
+                        builder.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                    }
+                    else
+                    {
+                        builder.Append(c);
+                    }
+
+                    break;
+            }
+        }
+
+        builder.Append('"');
+    }
+}
+
+/// <summary>
+/// 書き出したフォルダを読む（6.2節の1）。目録の形・版・ファイルの一覧・件数・ハッシュ値と、各行の項目の名前（5.4節）を、何かを書く前に確かめる。
+/// 反していれば <see cref="PortableImportException"/>（値は出さない）。
+/// </summary>
+public sealed class PortableFolderReader : IPortableReader
+{
+    public const string Format = "zero.tenant-export";
+
+    /// <summary>読める形の版の一覧（5.4節）。</summary>
+    public static readonly IReadOnlyList<int> ReadableVersions = [1];
+
+    private const string ManifestPath = "manifest.json";
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private readonly Dictionary<string, IReadOnlyList<PortableRow>> _rows;
+    private readonly JsonObject _manifest;
+
+    private PortableFolderReader(JsonObject manifest, Dictionary<string, IReadOnlyList<PortableRow>> rows)
+    {
+        _manifest = manifest;
+        _rows = rows;
+    }
+
+    public JsonObject Manifest => _manifest;
+
+    public IReadOnlyList<PortableRow> Rows(PortableItemType itemType)
+    {
+        ArgumentNullException.ThrowIfNull(itemType);
+        return _rows.TryGetValue(itemType.Name, out var rows) ? rows : throw new InvalidOperationException($"項目の種類 {itemType.Name} を読んでいません。");
+    }
+
+    public JsonNode? ManifestEntry(string name) => _manifest[name];
+
+    /// <summary>フォルダを読み、確かめる。<paramref name="itemTypes"/> は、取り込める項目の種類のすべて（版1の定義）。</summary>
+    public static async Task<PortableFolderReader> OpenAsync(string folder, IReadOnlyList<PortableItemType> itemTypes, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(folder);
+        ArgumentNullException.ThrowIfNull(itemTypes);
+        var manifestFile = System.IO.Path.Combine(folder, ManifestPath);
+        if (!File.Exists(manifestFile))
+        {
+            throw new PortableImportException(ManifestPath, null, null, "manifest.missing");
+        }
+
+        JsonObject manifest;
+        try
+        {
+            manifest = JsonNode.Parse(StrictUtf8.GetString(await File.ReadAllBytesAsync(manifestFile, cancellationToken)))?.AsObject()
+                       ?? throw new PortableImportException(ManifestPath, null, null, "manifest.not_object");
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException or DecoderFallbackException)
+        {
+            throw new PortableImportException(ManifestPath, null, null, "manifest.not_json");
+        }
+
+        if (ManifestText(manifest, "format") != Format)
+        {
+            throw new PortableImportException(ManifestPath, null, "format", "manifest.unknown_format");
+        }
+
+        if (manifest["formatVersion"] is not JsonValue version || !version.TryGetValue<int>(out var formatVersion) || !ReadableVersions.Contains(formatVersion))
+        {
+            throw new PortableImportException(ManifestPath, null, "formatVersion", "manifest.unreadable_version");
+        }
+
+        if (manifest["tenant"] is not JsonObject)
+        {
+            throw new PortableImportException(ManifestPath, null, "tenant", "manifest.tenant_not_single");
+        }
+
+        if (manifest["files"] is not JsonArray files)
+        {
+            throw new PortableImportException(ManifestPath, null, "files", "manifest.files_missing");
+        }
+
+        // 目録の files と、知っている項目の種類と、フォルダの中のファイルが、ちょうど同じであること（5.4節）。
+        var expected = itemTypes.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        var listed = new Dictionary<string, (PortableItemType Type, long Count, string Sha256)>(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            if (file is not JsonObject entry)
+            {
+                throw new PortableImportException(ManifestPath, null, "files", "manifest.file_entry_invalid");
+            }
+
+            var itemType = ManifestText(entry, "itemType");
+            var path = ManifestText(entry, "path");
+            if (itemType is null || !expected.TryGetValue(itemType, out var type))
+            {
+                throw new PortableImportException(ManifestPath, null, "files", "manifest.unknown_item_type");
+            }
+
+            if (path != type.Path || listed.ContainsKey(itemType))
+            {
+                throw new PortableImportException(ManifestPath, null, "files", "manifest.file_path_mismatch");
+            }
+
+            if (entry["count"] is not JsonValue countValue || !countValue.TryGetValue<long>(out var count) || count < 0
+                || ManifestText(entry, "sha256") is not { Length: 64 } sha256)
+            {
+                throw new PortableImportException(ManifestPath, null, "files", "manifest.file_entry_invalid");
+            }
+
+            listed[itemType] = (type, count, sha256);
+        }
+
+        if (expected.Keys.FirstOrDefault(k => !listed.ContainsKey(k)) is { } missingType)
+        {
+            throw new PortableImportException(expected[missingType].Path, null, null, "manifest.item_type_missing");
+        }
+
+        var onDisk = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+            .Select(f => System.IO.Path.GetRelativePath(folder, f).Replace('\\', '/'))
+            .Where(p => p != ManifestPath)
+            .ToHashSet(StringComparer.Ordinal);
+        if (onDisk.Count != listed.Count || listed.Values.Any(l => !onDisk.Contains(l.Type.Path)))
+        {
+            var unexpected = onDisk.FirstOrDefault(p => listed.Values.All(l => l.Type.Path != p));
+            var absent = listed.Values.FirstOrDefault(l => !onDisk.Contains(l.Type.Path)).Type?.Path;
+            throw unexpected is not null
+                ? new PortableImportException("-", null, null, "folder.file_not_in_manifest")
+                : new PortableImportException(absent ?? "-", null, null, "folder.file_missing");
+        }
+
+        var rows = new Dictionary<string, IReadOnlyList<PortableRow>>(StringComparer.Ordinal);
+        foreach (var (type, count, sha256) in listed.Values.OrderBy(l => l.Type.Path, StringComparer.Ordinal))
+        {
+            var bytes = await File.ReadAllBytesAsync(System.IO.Path.Combine(folder, type.Path.Replace('/', System.IO.Path.DirectorySeparatorChar)), cancellationToken);
+            if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), sha256, StringComparison.Ordinal))
+            {
+                throw new PortableImportException(type.Path, null, null, "file.hash_mismatch");
+            }
+
+            rows[type.Name] = ParseLines(type, bytes, count);
+        }
+
+        return new PortableFolderReader(manifest, rows);
+    }
+
+    private static List<PortableRow> ParseLines(PortableItemType type, byte[] bytes, long expectedCount)
+    {
+        string text;
+        try
+        {
+            text = StrictUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw new PortableImportException(type.Path, null, null, "file.not_utf8");
+        }
+
+        if (text.Length > 0 && (text[0] == '﻿' || !text.EndsWith('\n')))
+        {
+            throw new PortableImportException(type.Path, null, null, "file.not_ndjson");
+        }
+
+        var lines = text.Length == 0 ? [] : text[..^1].Split('\n');
+        if (lines.LongLength != expectedCount)
+        {
+            throw new PortableImportException(type.Path, null, null, "file.count_mismatch");
+        }
+
+        var fields = type.Fields.ToHashSet(StringComparer.Ordinal);
+        var result = new List<PortableRow>(lines.Length);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            JsonObject row;
+            try
+            {
+                row = JsonNode.Parse(lines[i]) as JsonObject ?? throw new PortableImportException(type.Path, i + 1, null, "line.not_object");
+                _ = row.Count; // 重なった項目名などは、ここで例外になる
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+            {
+                throw new PortableImportException(type.Path, i + 1, null, "line.not_json");
+            }
+
+            // 知らない項目（名前は出さない。値を項目名に入れた細工でも、値を出力に出さないため）、足りない項目（5.4節）。
+            if (row.Any(p => !fields.Contains(p.Key)))
+            {
+                throw new PortableImportException(type.Path, i + 1, null, "field.unknown");
+            }
+
+            if (type.Fields.FirstOrDefault(f => !row.ContainsKey(f)) is { } missing)
+            {
+                throw new PortableImportException(type.Path, i + 1, missing, "field.missing");
+            }
+
+            result.Add(new PortableRow(type.Path, i + 1, row));
+        }
+
+        return result;
+    }
+
+    private static string? ManifestText(JsonObject node, string name) =>
+        node[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+}
+
+/// <summary>
+/// 各モジュールの書き出し・取り込みの口が、作業の単位の接続とトランザクションで自分の表を読み書きするための補助。
+/// 医療機関は <see cref="Tenancy.ITenantContext"/> から決める（@tenant の値）。
+/// </summary>
+public static class PortableSql
+{
+    /// <summary>照会の結果を、その項目の種類のファイルに書く。照会は @tenant を使ってよい。</summary>
+    public static async Task WriteAsync(Data.IUnitOfWork unitOfWork, Tenancy.ITenantContext tenantContext, IPortableWriter writer, PortableItemType itemType, string sql, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        await using var command = Command(unitOfWork, tenantContext, sql);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await writer.WriteAsync(itemType, reader, cancellationToken);
+    }
+
+    /// <summary>1つの文を実行する。@tenant には、いまの医療機関が入る。null の値は DB の NULL。文字列の配列は text[]。</summary>
+    public static async Task ExecuteAsync(Data.IUnitOfWork unitOfWork, Tenancy.ITenantContext tenantContext, string sql, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters)
+    {
+        ArgumentNullException.ThrowIfNull(parameters);
+        await using var command = Command(unitOfWork, tenantContext, sql);
+        foreach (var (name, value) in parameters)
+        {
+            command.Parameters.Add(value switch
+            {
+                null => new Npgsql.NpgsqlParameter(name, DBNull.Value),
+                string[] array => new Npgsql.NpgsqlParameter(name, NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text) { Value = array },
+                _ => new Npgsql.NpgsqlParameter(name, value),
+            });
+        }
+
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>作業の単位の接続とトランザクションの照会（@tenant に、いまの医療機関を入れる）。</summary>
+    public static Npgsql.NpgsqlCommand Command(Data.IUnitOfWork unitOfWork, Tenancy.ITenantContext tenantContext, string sql)
+    {
+        ArgumentNullException.ThrowIfNull(unitOfWork);
+        ArgumentNullException.ThrowIfNull(tenantContext);
+        var command = new Npgsql.NpgsqlCommand(sql, (Npgsql.NpgsqlConnection)unitOfWork.Connection, (Npgsql.NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("tenant", tenantContext.Required.Value);
+        return command;
+    }
+}

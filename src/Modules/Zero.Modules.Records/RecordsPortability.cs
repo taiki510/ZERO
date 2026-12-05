@@ -1,0 +1,251 @@
+using Microsoft.Extensions.DependencyInjection;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Portability;
+using Zero.Kernel.Tenancy;
+using Zero.Modules.Access;
+using Zero.Modules.Patients;
+using Zero.Modules.Reception;
+
+namespace Zero.Modules.Records;
+
+/// <summary>書き出し・取り込みの登録（運用者の手順が組み立てる。docs/specs/tenant-export.md 3節）。</summary>
+public static class RecordsPortability
+{
+    /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
+    public static IServiceCollection AddRecordsPortability(this IServiceCollection services)
+    {
+        services.AddScoped<ITenantPortableSection, RecordsPortableSection>();
+        return services;
+    }
+}
+
+/// <summary>
+/// 診療録（tenant-export.md 4.2節・5.3節）。確定前の下書きも、確定した後の下書きの行も書き出す。確定した版は書き出したまま入れる
+/// （取り込み先でも zero_app には UPDATE・DELETE がない。ADR-0024）。
+/// 取り込みでは、記録の受付と患者の組み合わせ、確定した時点の患者の基本情報の版、作成者・確定者の時点の職種を確かめる（3.3節の (A)(B)）。
+/// </summary>
+internal sealed class RecordsPortableSection(
+    IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck, IPortableEncounterCheck encounterCheck)
+    : ITenantPortableSection
+{
+    internal static readonly PortableItemType Record = new("records.clinical_record", "records/clinical_record.ndjson",
+        ["id", "patientId", "recordContext", "encounterId", "recordType", "author", "createdAt", "createRequestId"]);
+
+    internal static readonly PortableItemType Draft = new("records.record_draft", "records/record_draft.ndjson",
+        ["recordId", "versionNumber", "patientId", "author", "subjective", "objective", "assessment", "plan", "clinicalAt", "revision", "lastDraftedAt", "finalizedVersionId"]);
+
+    internal static readonly PortableItemType Version = new("records.record_version", "records/record_version.ndjson",
+    [
+        "id", "recordId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "subjective", "objective", "assessment", "plan",
+        "clinicalAt", "lastDraftedAt", "author", "finalizedAt", "finalizedBy", "patientDemographicsVersion", "finalizedFromRevision", "finalizeRequestId",
+    ]);
+
+    private static readonly string[] Content = ["subjective", "objective", "assessment", "plan", "clinicalAt", "lastDraftedAt"];
+
+    public string Section => "records";
+
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [Record, Draft, Version];
+
+    public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
+    {
+        await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Record, """
+            SELECT id, patient_id, record_context, encounter_id, record_type, author, created_at, create_request_id
+            FROM records.clinical_record WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Draft, """
+            SELECT record_id, version_number, patient_id, author, subjective, objective, assessment, plan, clinical_at, revision, last_drafted_at, finalized_version_id
+            FROM records.record_draft WHERE tenant_id = @tenant ORDER BY record_id, version_number
+            """, cancellationToken);
+        await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Version, """
+            SELECT id, record_id, patient_id, version_number, supersedes_version_id, correction_reason, subjective, objective, assessment, plan,
+                   clinical_at, last_drafted_at, author, finalized_at, finalized_by, patient_demographics_version, finalized_from_revision, finalize_request_id
+            FROM records.record_version WHERE tenant_id = @tenant ORDER BY record_id, version_number
+            """, cancellationToken);
+    }
+
+    public Task ValidateAsync(IPortableReader reader, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task ImportAsync(IPortableReader reader, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        var staffUses = new List<(PortableRow Row, string Field, PortableStaffUse Use)>();
+
+        // ---- (A) 記録の受付と患者の組み合わせ ----
+        var records = new Dictionary<RecordId, (PortableRow Row, PatientId Patient, EncounterId? Encounter, StaffId Author)>();
+        foreach (var row in reader.Rows(Record))
+        {
+            var id = row.Id<RecordId>("id");
+            var author = row.Id<StaffId>("author");
+            if (!records.TryAdd(id, (row, row.Id<PatientId>("patientId"), row.NullableId<EncounterId>("encounterId"), author)))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            staffUses.Add((row, "author", new PortableStaffUse(author, At(row.Timestamp("createdAt")), Operation.PhysicianRecordWrite)));
+        }
+
+        var facts = await encounterCheck.GetAsync(records.Values.Where(r => r.Encounter is not null).Select(r => r.Encounter!.Value).ToList(), cancellationToken);
+        foreach (var (_, r) in records)
+        {
+            if (r.Encounter is not { } encounter)
+            {
+                continue; // 受付に結び付かない記録は、DB の CHECK（record_context）が今は許さない
+            }
+
+            if (!facts.TryGetValue(encounter, out var fact))
+            {
+                throw r.Row.Violation("encounterId", "reference.missing");
+            }
+
+            // 記録の患者は、受付の患者と同じ（通常の書き込みは、記録の患者を受付から決める。3.3節の (A)）。
+            if (fact.Patient != r.Patient)
+            {
+                throw r.Row.Violation("patientId", "reference.patient_mismatch");
+            }
+
+            // 取り消した受付には記録を作れず、記録のある受付は取り消せない（visit-flow.md 6.1・6.3節）。
+            if (fact.Cancelled)
+            {
+                throw r.Row.Violation("encounterId", "records.record_on_cancelled_encounter");
+            }
+        }
+
+        var versions = new List<(PortableRow Row, RecordVersionId Id, RecordId Record, int Number, StaffId Author, StaffId FinalizedBy, DateTime FinalizedAt)>();
+        foreach (var row in reader.Rows(Version))
+        {
+            var record = RequireRecord(row, records);
+            if (row.Id<PatientId>("patientId") != records[record].Patient)
+            {
+                throw row.Violation("patientId", "reference.patient_mismatch");
+            }
+
+            var finalizedAt = row.Timestamp("finalizedAt");
+            var author = row.Id<StaffId>("author");
+            var finalizedBy = row.Id<StaffId>("finalizedBy");
+            versions.Add((row, row.Id<RecordVersionId>("id"), record, row.Number32("versionNumber"), author, finalizedBy, finalizedAt));
+            staffUses.Add((row, "finalizedBy", new PortableStaffUse(finalizedBy, At(finalizedAt), Operation.PhysicianRecordWrite)));
+            staffUses.Add((row, "author", new PortableStaffUse(author, At(finalizedAt), Operation.PhysicianRecordWrite)));
+        }
+
+        // 確定した時点の患者の基本情報の版：その患者の版で（別の患者の版でない）、確定の時点以前に記録されたもの（3.3節の (A)、ADR-0022）。
+        var demographics = await patientCheck.CheckDemographicsAsync(
+            versions.Select(v => (records[v.Record].Patient, v.Row.Number32("patientDemographicsVersion"), At(v.FinalizedAt))).ToList(), cancellationToken);
+        for (var i = 0; i < versions.Count; i++)
+        {
+            if (demographics[i] != PortableDemographicsCheckResult.Ok)
+            {
+                throw versions[i].Row.Violation("patientDemographicsVersion",
+                    demographics[i] == PortableDemographicsCheckResult.Missing ? "reference.missing" : "records.demographics_after_finalized");
+            }
+        }
+
+        var drafts = new List<(PortableRow Row, RecordId Record, int Number, StaffId Author, RecordVersionId? Finalized)>();
+        foreach (var row in reader.Rows(Draft))
+        {
+            var record = RequireRecord(row, records);
+            if (row.Id<PatientId>("patientId") != records[record].Patient)
+            {
+                throw row.Violation("patientId", "reference.patient_mismatch");
+            }
+
+            var author = row.Id<StaffId>("author");
+            drafts.Add((row, record, row.Number32("versionNumber"), author, row.NullableId<RecordVersionId>("finalizedVersionId")));
+            staffUses.Add((row, "author", new PortableStaffUse(author, At(row.Timestamp("lastDraftedAt")), Operation.PhysicianRecordWrite)));
+        }
+
+        // ---- (A)(B) 作成者・確定者が、その時点に医師の記録を書ける職種の、いまの医療機関の職員 ----
+        await staffCheck.RequireAllAsync(staffUses, cancellationToken);
+
+        // ---- (B) 同じ記録の中の決まり（通常の書き込みのアプリの判断で、DB の制約にないもの。設計メモ 3.3節の (B) の一覧） ----
+        var versionById = versions.ToDictionary(v => v.Id);
+        foreach (var draft in drafts)
+        {
+            // 下書きを保存・確定できるのは、その記録の作成者だけ（RecordsEndpoints の NotDraftAuthor）。
+            if (draft.Author != records[draft.Record].Author)
+            {
+                throw draft.Row.Violation("author", "records.draft_author_not_record_author");
+            }
+
+            if (draft.Finalized is { } finalized)
+            {
+                // 確定した版は、その下書きの内容・版の番号・revision をそのまま写したもの（RecordsEndpoints の確定）。
+                if (!versionById.TryGetValue(finalized, out var version) || version.Record != draft.Record || version.Number != draft.Number
+                    || version.Row.Number32("finalizedFromRevision") != draft.Row.Number32("revision")
+                    || Content.Any(f => version.Row.NullableText(f) != draft.Row.NullableText(f)))
+                {
+                    throw draft.Row.Violation("finalizedVersionId", "records.version_differs_from_draft");
+                }
+            }
+        }
+
+        foreach (var version in versions)
+        {
+            if (version.FinalizedBy != version.Author || version.Author != records[version.Record].Author)
+            {
+                throw version.Row.Violation("finalizedBy", "records.finalizer_not_author");
+            }
+
+            if (!drafts.Any(d => d.Finalized == version.Id))
+            {
+                throw version.Row.Violation("id", "records.version_without_draft");
+            }
+
+            // 診療の日時は受付の診療日の中（確定の判断 clinical-at-outside-service-date）。
+            if (records[version.Record].Encounter is { } encounter
+                && RecordStore.ServiceDateOf(At(version.Row.Timestamp("clinicalAt"))) != facts[encounter].ServiceDate)
+            {
+                throw version.Row.Violation("clinicalAt", "records.clinical_at_outside_service_date");
+            }
+        }
+
+        // ---- 入れる（版は番号の順。下書きは版の後：確定した版を指す外部キー） ----
+        foreach (var (id, r) in records)
+        {
+            await Exec("""
+                INSERT INTO records.clinical_record (id, tenant_id, patient_id, record_context, encounter_id, record_type, author, created_at, create_request_id)
+                VALUES (@id, @tenant, @patient, @context, @encounter, @type, @author, @at, @request)
+                """, cancellationToken, ("id", id.Value), ("patient", r.Patient.Value), ("context", r.Row.Text("recordContext")), ("encounter", r.Encounter?.Value),
+                ("type", r.Row.Text("recordType")), ("author", r.Author.Value), ("at", r.Row.Timestamp("createdAt")), ("request", r.Row.Uuid("createRequestId")));
+        }
+
+        foreach (var v in versions.OrderBy(v => v.Number))
+        {
+            var row = v.Row;
+            await Exec("""
+                INSERT INTO records.record_version
+                  (id, tenant_id, record_id, patient_id, version_number, supersedes_version_id, correction_reason, subjective, objective, assessment, plan,
+                   clinical_at, last_drafted_at, author, finalized_at, finalized_by, patient_demographics_version, finalized_from_revision, finalize_request_id)
+                VALUES (@id, @tenant, @record, @patient, @number, @supersedes, @reason, @s, @o, @a, @p, @clinical, @drafted, @author, @at, @by, @demographics, @revision, @request)
+                """, cancellationToken, ("id", v.Id.Value), ("record", v.Record.Value), ("patient", records[v.Record].Patient.Value), ("number", v.Number),
+                ("supersedes", row.NullableId<RecordVersionId>("supersedesVersionId")?.Value), ("reason", row.NullableText("correctionReason")),
+                ("s", row.Text("subjective")), ("o", row.Text("objective")), ("a", row.Text("assessment")), ("p", row.Text("plan")),
+                ("clinical", row.Timestamp("clinicalAt")), ("drafted", row.Timestamp("lastDraftedAt")), ("author", v.Author.Value), ("at", v.FinalizedAt),
+                ("by", v.FinalizedBy.Value), ("demographics", row.Number32("patientDemographicsVersion")), ("revision", row.Number32("finalizedFromRevision")),
+                ("request", row.Uuid("finalizeRequestId")));
+        }
+
+        foreach (var d in drafts)
+        {
+            var row = d.Row;
+            await Exec("""
+                INSERT INTO records.record_draft
+                  (tenant_id, record_id, version_number, patient_id, author, subjective, objective, assessment, plan, clinical_at, revision, last_drafted_at, finalized_version_id)
+                VALUES (@tenant, @record, @number, @patient, @author, @s, @o, @a, @p, @clinical, @revision, @drafted, @finalized)
+                """, cancellationToken, ("record", d.Record.Value), ("number", d.Number), ("patient", records[d.Record].Patient.Value), ("author", d.Author.Value),
+                ("s", row.Text("subjective")), ("o", row.Text("objective")), ("a", row.Text("assessment")), ("p", row.Text("plan")),
+                ("clinical", row.Timestamp("clinicalAt")), ("revision", row.Number32("revision")), ("drafted", row.Timestamp("lastDraftedAt")), ("finalized", d.Finalized?.Value));
+        }
+    }
+
+    private static DateTimeOffset At(DateTime utc) => new(utc, TimeSpan.Zero);
+
+    private static RecordId RequireRecord<T>(PortableRow row, Dictionary<RecordId, T> records)
+    {
+        var id = row.Id<RecordId>("recordId");
+        return records.ContainsKey(id) ? id : throw row.Violation("recordId", "reference.missing");
+    }
+
+    private Task Exec(string sql, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters) =>
+        PortableSql.ExecuteAsync(unitOfWork, tenantContext, sql, cancellationToken, parameters);
+}

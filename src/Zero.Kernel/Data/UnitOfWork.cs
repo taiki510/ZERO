@@ -34,6 +34,14 @@ public interface IUnitOfWork
     /// </summary>
     Task BeginAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// 読み取りだけで、全部の照会が同じ時点を見るトランザクション（REPEATABLE READ・READ ONLY）を始め、いまの医療機関を設定する
+    /// （医療機関単位の書き出し。docs/specs/tenant-export.md 6.1節の2）。書き込みの文は DB が拒む。監査の連鎖のロックは取らない。
+    /// すでに開いていれば <see cref="InvalidOperationException"/>（読み書きのトランザクションを、読み取りだけと取り違えないため）。
+    /// 終えるときは <see cref="RollbackAsync"/> で閉じる（書いていないので取り消しで足りる）。
+    /// </summary>
+    Task BeginReadOnlySnapshotAsync(CancellationToken cancellationToken);
+
     /// <summary>コミットの直前に行う処理を登録する（監査の記録など）。</summary>
     void OnBeforeCommit(Func<CancellationToken, Task> action);
 
@@ -151,15 +159,37 @@ internal sealed class UnitOfWork : IUnitOfWork, IAsyncDisposable
             return;
         }
 
+        await StartAsync(IsolationLevel.ReadCommitted, readOnly: false, cancellationToken);
+    }
+
+    public async Task BeginReadOnlySnapshotAsync(CancellationToken cancellationToken)
+    {
+        if (_transaction is not null)
+        {
+            throw new InvalidOperationException("作業の単位のトランザクションがすでに開いています。読み取りだけのトランザクションは、閉じてから始めます。");
+        }
+
+        await StartAsync(IsolationLevel.RepeatableRead, readOnly: true, cancellationToken);
+    }
+
+    private async Task StartAsync(IsolationLevel isolationLevel, bool readOnly, CancellationToken cancellationToken)
+    {
         if (_connection.State != ConnectionState.Open)
         {
             await _connection.OpenAsync(cancellationToken);
         }
 
-        _transaction = await _connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        _transaction = await _connection.BeginTransactionAsync(isolationLevel, cancellationToken);
         TransactionNumber++;
         try
         {
+            if (readOnly)
+            {
+                // 最初の照会より前に送る（PostgreSQL は、照会の後に READ ONLY へ変えることを許さない）。
+                await using var command = new NpgsqlCommand("SET TRANSACTION READ ONLY", _connection, _transaction);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+
             await using (var command = new NpgsqlCommand(SetLockTimeoutSql, _connection, _transaction))
             {
                 command.Parameters.AddWithValue("timeout", $"{(int)LockTimeout.TotalMilliseconds}ms");

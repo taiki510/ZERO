@@ -397,7 +397,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 
 ## 書き出し・取り込み（HZ-301〜399）
 
-医療機関単位の書き出しと空の DB への取り込みの実演（`docs/specs/tenant-export.md`、ADR-0028、#274）で書き始めた。患者の識別（HZ-011）と記録（HZ-103・HZ-108）の危険の、取り込みの経路の版にあたる。通常の書き込みでは、アプリが他の値から決めるので食い違いようがない値（記録の患者は受付から決める、など）が、取り込みではファイルに別々に書かれていて、細工や書き出しの不具合で食い違ったまま入りうる（`tenant-export.md` 3.3節）。受入テストは PR #331（qa、リスクA）で書かれているが、まだ取り込まれていないので、「確かめている試験」は「未作成」と書き、置く予定の試験の名前を括弧で添える。取り込まれた PR で名前を書き入れる。試験のファイルは `tests/Zero.Api.Tests/TenantExport/` に置く予定。
+医療機関単位の書き出しと空の DB への取り込みの実演（`docs/specs/tenant-export.md`、ADR-0028、#274）で書き始めた。患者の識別（HZ-011）と記録（HZ-103・HZ-108）の危険の、取り込みの経路の版にあたる。通常の書き込みでは、アプリが他の値から決めるので食い違いようがない値（記録の患者は受付から決める、など）が、取り込みではファイルに別々に書かれていて、細工や書き出しの不具合で食い違ったまま入りうる（`tenant-export.md` 3.3節）。試験は、受入テスト（PR #331、qa。リスクA）と、#274 の実装の PR で足した補いの試験（拒んだ理由の種類を確かめる `TenantExportRejectionReasonTests`）で、どちらも `tests/Zero.Api.Tests/TenantExport/` にある。取り込みで拒んだ理由は、出力に「ファイル・行・項目・規則の符号」で出る（値は出さない。`tenant-export.md` 3.1節）。
 
 ### HZ-301 取り込みで、受付・記録・記録の版が別の患者に結び付く
 
@@ -408,9 +408,8 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 取り込みで ID を振り直して対応表で付け替える形にすると、付け替えの誤りが新しい取り違えの経路になる。
 - 害：取り込み先で、医師が開いた患者の診療録に別人の所見・計画が出る。別人のアレルギーや処方の根拠を見て判断する（HZ-108 と同じ害が、取り込んだ過去の記録すべてに及ぶ）。
 - 対策：内部の ID と医療機関 ID を書き出しでも取り込みでもそのまま保ち、付け替えをしない（`tenant-export.md` 2.2節の A、ADR-0028）。モジュールをまたぐ参照の実在と組み合わせを、持ち主のモジュールの公開の口で確かめる（受付の患者の実在、記録の受付と患者の組、記録の版の患者と基本情報の版の組と時点。同 3.3節の (A)）。同じモジュールの中の参照は DB の複合の外部キーで守る。どれかに反したら取り込み全体を取り消し、医療機関は無効のまま残す（同 10節）。各行は通常の書き込みと同じ専用の型（`PatientId`、`PatientNumber` の検査用の数字など）に読んでから入れる（同 6.2節の5）。
-- 確かめている試験：未作成（T-1・#274 の実装で結び付ける）。置く予定：`Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive`（`tenant-export.md` 8節の5 の (a) 受付の患者を別の医療機関の患者に、(g) 記録の患者を同じ医療機関の別の患者に、(h) 記録の版の基本情報の版を別の患者の版に書き換えた書き出し）・`Import_PreservesReferencesBetweenDataWithoutRenumberingAnyId`・`Import_RestoresEveryRowOfEveryTableOfTheV1ScopeColumnForColumn`。実装の PR で、組み合わせの確かめを外すと (g) が、版の組の確かめを外すと (h) が落ちることを確かめる（同 8節の最後）。
+- 確かめている試験（#274）：`Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive`（`tenant-export.md` 8節の5 の (a) 受付の患者を別の医療機関の患者に、(g) 記録の患者を同じ医療機関の別の患者に、(h) 記録の版の基本情報の版を別の患者の版に書き換えた書き出し）・`Import_RejectsEachTamperForTheIntendedRule`（(a) は `reference.missing`、(g) は `reference.patient_mismatch`、(h) は `reference.missing`、確定より後に記録された同じ患者の版を指す細工（h2）は `records.demographics_after_finalized` で拒むこと）・`Import_PreservesReferencesBetweenDataWithoutRenumberingAnyId`・`Import_RestoresEveryRowOfEveryTableOfTheV1ScopeColumnForColumn`。実装の PR で、組み合わせの確かめを外すと (g) が、版の組を患者を見ずに番号だけで確かめると (h) が落ちることを確かめた。受付の患者の実在の確かめを外したときは、(a) は記録の受付と患者の組の確かめでも拒まれるので受入試験は落ちず、`Import_RejectsEachTamperForTheIntendedRule` の (a) が落ちる（二重の守り）。
 - まだ確かめていないこと：
-  - すべて（試験がまだ取り込まれていない）。
   - 書き出しの細工のうち、参照の組み合わせが正しいまま中身だけを正規の値の範囲で書き換えたもの（例：受付と記録の患者をそろって別の患者に書き換え、受付の行も合わせる）は、取り込みの確かめでは見つからない。ハッシュ値は運ぶ途中の壊れを見つけるだけで、改ざんを防ぐ署名ではない（`tenant-export.md` 12節の4。暗号化・署名は M4・本番前に必ず決める）。
   - 承継の移行（他の製品から来るデータ。ID を振り直す）は M4 の別の検証で、この行の対策（ID を保つ）が使えない。そのときに付け替えの取り違えの行を足す。
 
@@ -422,9 +421,9 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 書き出しに2つ目の医療機関や、行ごとの `tenantId` を足した細工で、別の医療機関のデータとして入る。
 - 害：取り込み先で、自院の患者として別の医療機関の患者を開く（同じ患者番号・似た氏名の取り違え）。別の医療機関の診療録が漏れる（HZ-011 の取り込み版）。
 - 対策：医療機関の項目は各行に持たせず目録に1つだけ書き、形の上で2つの医療機関を1つの書き出しに入れられない（`tenant-export.md` 2.2節）。書き出しは `ITenantContext` からだけ医療機関を決め、口に `TenantId` の引数を持たせない（同 8節の6）。取り込みは目録の医療機関 ID・コードが既にあれば拒み、知らない項目を拒む（同 6.2節の3、8節の5 の (b)(c)(f)）。取り込み先でも行単位のセキュリティと照会の共通フィルタで分ける（REQ-703、NFR-015、ADR-0004・ADR-0015）。
-- 確かめている試験：未作成（T-1・#274 の実装で結び付ける）。置く予定：`Export_ContainsNoRowOfOtherTenant`（B の UUID と目印の文字列が生のバイト列に出ない）・`Export_ReferencesAreClosedWithinTheExport`・`Import_IntoAnEmptyDatabaseShowsOnlyTheImportedTenantAndNoRowOfAnotherTenant`・`Import_IntoADatabaseWithAnotherTenant_LeavesItsRowsUnchangedAndDoesNotLeakInEitherDirection`・`Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive`（8節の5 の (a)(b)(c)(f)）・`Import_RejectsTheSameExportImportedTwice`・`TenantPortableSection_ImplementationsNeverTakeATenantIdParameter`・`RandomOperationOrder_AcrossTwoTenants_ExportThenImportKeepsRowsBytesAndIsolation`。実装の PR で、共通フィルタと行単位のセキュリティを外した接続で読むと `Export_ContainsNoRowOfOtherTenant` が落ちることを確かめる（`tenant-export.md` 8節の最後）。
+- 確かめている試験（#274）：`Export_ContainsNoRowOfOtherTenant`（B の UUID と目印の文字列が生のバイト列に出ない。職種の変更の履歴の番号は行の `id` 項目で比べ、比べた件数が0でないことも確かめる）・`Export_ReferencesAreClosedWithinTheExport`・`Import_IntoAnEmptyDatabaseShowsOnlyTheImportedTenantAndNoRowOfAnotherTenant`・`Import_IntoADatabaseWithAnotherTenant_LeavesItsRowsUnchangedAndDoesNotLeakInEitherDirection`・`Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive`（8節の5 の (a)(b)(c)(f)）・`Import_RejectsTheSameExportImportedTwice`・`TenantPortableSection_ImplementationsNeverTakeATenantIdParameter`・`RandomOperationOrder_AcrossTwoTenants_ExportThenImportKeepsRowsBytesAndIsolation`。確定者を、取り込み先に既にある医療機関 C の医師に書き換えた細工（8節の5 の (m)）は、職員の実在を行単位のセキュリティの内側で確かめるので「いない職員」として拒む（`Import_RejectsEachTamperForTheIntendedRule` の (m) が `reference.missing` を確かめる）。
 - まだ確かめていないこと：
-  - すべて（試験がまだ取り込まれていない）。
+  - 共通フィルタと行単位のセキュリティを外した接続で読むと `Export_ContainsNoRowOfOtherTenant` が落ちることは、実装の PR で壊して確かめていない（書き出しの照会は各モジュールの SQL に `tenant_id = @tenant` を書き、実行用の利用者の行単位のセキュリティの下で読む。2つを同時に外す壊し方が、モジュールごとの SQL の書き換えになるため）。
   - v1 の範囲の外の表（会計連携の台帳、医療機関の設定、認証と認可の出来事の履歴）は、範囲に足すときに同じ確かめを足す（`tenant-export.md` 9節）。
   - 書き出したファイルを運ぶ途中・置いた場所で、別の医療機関の書き出しと取り違えて取り込む運用の誤りは、目録の医療機関コードを運用者が見ることだけが守り（手順書は M4）。
 
@@ -433,22 +432,37 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：書き出しの不具合や細工で、記録の版の `finalizedBy`・`author`、受付の `attendingPhysician` などが、別の実在の職員を指す。または、その時点で医師の職種を持たない職員（医事職員など）を担当医・確定者として指す。今の職種で確かめる実装だと、後で職種が変わった職員の過去の記録を誤って拒む、または逆に通す。
 - 害：取り込み先で、記録を誰が確定したかが誤って見え、内容の問い合わせ・責任の所在・訂正の判断を別の医師に向ける。医師でない職員が確定した記録に見え、確定の真正性が崩れる。
 - 対策：作成者・確定者の参照の実在を Access の公開の口で確かめる（`tenant-export.md` 3.3節の (A)）。担当医が医師であること、記録の作成者・確定者がその時点で記録を書ける職種であることを、行の日時の時点の職種（職員の職種と職種の変更の履歴から決める）で確かめる（同 3.3節の (B)）。作成者・確定者と日時をそのまま入れ、DB の既定値に任せない（同 6.2節の5）。元と取り込み先で作成者・確定者を比べる（同 7.2節）。
-- 確かめている試験：未作成（T-1・#274 の実装で結び付ける）。置く予定：`Import_PreservesCreatorsAndFinalizersAndTheirStaffExistInTheTarget`・`Import_PreservesEveryTimestampToTheMicrosecondInsteadOfUsingTheImportTime`・`Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive`（8節の5 の (i) 受付の時点で医師でない職員を担当医にした書き出し）。
+- 確かめている試験（#274）：`Import_PreservesCreatorsAndFinalizersAndTheirStaffExistInTheTarget`・`Import_PreservesEveryTimestampToTheMicrosecondInsteadOfUsingTheImportTime`・`Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive`（8節の5 の (i) 担当医を医師でない職員に、(k) 確定者を確定の時点で受付の職種だけの職員に、(l) 確定者を書き出しにない職員に、(m) 確定者を取り込み先の別の医療機関の医師に、(n) 確定前の下書きの作成者を受付の職種だけの職員にした書き出し）・`Import_RejectsEachTamperForTheIntendedRule`（(i)(k)(n) が `role.not_held_at_time`、(l)(m) が `reference.missing` で、確定者・作成者の確かめそのもので拒まれること。知らない項目・欠けなど別の理由で拒まれて通ってしまう取り違いを見分ける。臨床安全のレビューの推奨）。時点の職種の確かめ：医師を、確定より後の日時に「看護から医師へ」変えた細工（p）は、いまの職種（医師）で確かめると通る。(p) は受付の担当医の確かめ（Access の時点の判断）で先に拒まれるので、Records が渡す日時までは確かめない。実装の PR で、Access の時点の判断をいまの職種に置き換えると (p) が落ちることを確かめた（受入試験の (i)(k)(n) は、いまの職種でも拒まれる職員を使うので、時点の確かめを外しても落ちない）。記録の作成（`createdAt`）と確定前の下書きの保存（`lastDraftedAt`）は受付の遷移を作らないので、その時点の職種は Records の確かめにしかない。これは `Import_RejectsEachTamperForTheIntendedRule` の (q)(r) が確かめる。下書きだけの記録を書いた医師に職種の履歴「医師→看護→医師」を足し（履歴はいまの職種とつながる）、(q) は記録の作成の後・下書きの保存の前に看護になって保存の後に戻る形で、下書きの `author` が `role.not_held_at_time` で拒まれること、(r) は記録の作成の直前に看護になって保存の前に戻る形で、記録の `author` が `role.not_held_at_time` で拒まれることを見る。診察の開始の時点では医師なので、受付の確かめでは拒まれない。Records が渡す `createdAt`・`lastDraftedAt` を `DateTimeOffset.MaxValue`（いまの職種で確かめるのと同じ）に変えると (q)(r) が落ちることを確かめた（PR #334 の臨床安全のレビューの必須1）。職種の変更の履歴がいまの職種とつながらない細工（o）は `access.role_history_inconsistent` で拒む。
 - まだ確かめていないこと：
-  - すべて（試験がまだ取り込まれていない）。
   - 確定者を、その時点で確定できる職種を持つ別の実在の医師に書き換えた細工は、実在・職種の確かめを通るので見つからない（HZ-301 と同じ署名の限界。`tenant-export.md` 12節の4）。
-  - 記録の作成者・確定者の時点の職種の確かめ（3.3節の (B) の2行目）を細工した書き出しで落とす試験は、8節の5 に挙がっていない（(i) は担当医だけ）。実装のチケットで足す。
+  - 職種の変更の日時はアプリの時計、記録・受付の日時は DB の時計で書かれる。2つの時計のずれより短い間の職種の変更と確定は、時点の判断を誤りうる（実際の運用では秒より短いずれで、職種の変更と確定が同じ秒に起きることはまれ。`tenant-export.md` 3.3節の (B) の一覧）。
 
 ### HZ-304 取り込みで、確定した記録が書き換わる、または確定していない記録が確定した記録として入る
 
 - 起こりうること：取り込みの口が、確定した版の表に通常の確定の流れを通らずに行を書く。そのため、書き出しの不具合や細工で中身（SOAP の欄）や `finalizedAt` が変わった版、別の版を置き換える `supersedesVersionId` を持つ版、確定していない下書きの中身を持つ版が、確定した記録として入りうる。取り込み先で、実行用の DB の利用者（`zero_app`）に確定した版の表の UPDATE・DELETE の権限が付いたまま動く。
 - 害：診療の判断の根拠が知られずに変わる（HZ-103 の取り込み版）。取り込み先では、元の DB の監査の連鎖が記録庫として別に置かれ、稼働中の連鎖は取り込みの記録から始まるので、取り込みの前の書き換えに気づきにくい。
 - 対策：確定した版は書き出しのまま入れ、作り直さない（`tenant-export.md` 4.2節）。下書きと確定した版の参照（`finalizedVersionId`）と版の連なり（`supersedesVersionId`）は、同じモジュールの中の参照として DB の外部キーに任せる（同 3.3節）。取り込み先でも `zero_app` に INSERT・SELECT だけを与え、起動時の確かめで余分な権限を見つけたら止める（ADR-0024、HZ-103 の対策）。書き出した監査の記録庫を、連鎖の検証の部品で確かめてから取り込む（同 6.2節の2）。元と取り込み先で確定した版の行と中身、版の履歴を比べる（同 7.2節）。
-- 確かめている試験：未作成（T-1・#274 の実装で結び付ける）。置く予定：`Import_PreservesTheFinalizedStateAndTheAppCannotUpdateOrDeleteFinalizedVersionsInTheTarget`・`Import_PreservesTheVersionHistoryOfPatientsRecordsEncountersRolesAndIdentityLinks`・`Import_KeepsTheAuditArchiveAsAVerifiableChainAndStartsANewChainWithTheImportAsEntryNumber1`・`Import_ThenExportAgainGivesTheSameBytesExceptTheExportIdentityAndTheAuditArchive`。
+- 確かめている試験（#274）：`Import_PreservesTheFinalizedStateAndTheAppCannotUpdateOrDeleteFinalizedVersionsInTheTarget`・`Import_PreservesTheVersionHistoryOfPatientsRecordsEncountersRolesAndIdentityLinks`・`Import_KeepsTheAuditArchiveAsAVerifiableChainAndStartsANewChainWithTheImportAsEntryNumber1`・`Import_ThenExportAgainGivesTheSameBytesExceptTheExportIdentityAndTheAuditArchive`・`Import_RejectsAMalformedExportBeforeWritingAnything`（(g) 記録庫の連鎖の破れ、(h) 末尾の不一致）。取り込みでは、確定した版が、結び付いた下書きの中身（4欄・診療の日時・最後の保存の日時）・版の番号・`revision` を写したものであることも確かめる（`records.version_differs_from_draft`。`tenant-export.md` 3.3節の (B) の一覧）。
 - まだ確かめていないこと：
-  - すべて（試験がまだ取り込まれていない）。
+  - 版と下書きの両方の中身をそろえて正規の値の範囲で書き換えた細工は見つからない（下の行）。
   - 書き出しの中の確定した版の中身を正規の値の範囲で書き換えた細工は、記録庫の連鎖とは別の行なので、取り込みの確かめでは見つからない。記録の版のハッシュ値の連鎖（T-25、REQ-320 の4）ができたら、取り込みでその連鎖を検証するかを T-25 の設計で決める（`tenant-export.md` 12節の1）。それまでの守りは書き出したファイルの署名（同 12節の4、M4・本番前）。
   - 取り込み先で過去の監査ログを検索できない（記録庫のまま。同 12節の1、M4）ので、取り込みの後に「いつ誰が確定したか」を監査から確かめる手段は、確定した版の `finalizedBy`・`finalizedAt` だけになる。
+
+### HZ-305 書き出した後に元の環境で続いた記録が、取り込み先にない
+
+- 起こりうること：運用者が引っ越しのために書き出した後も、元の環境で職員が受付・記録を続ける（医療機関を無効にしていない）。書き出しの後の記録は取り込み先に入らず、取り込み先で使い始めると、その間の記録が欠けたまま診療が続く。
+- 害：取り込み先で、直近の受診の記録・確定した所見・訂正が見えず、それを前提に判断する。
+- 対策：書き出しは、実行した時点の一貫した読み取り（REPEATABLE READ）で、目録に書き出しの日時を書き、監査に `tenant_export` を残す（`tenant-export.md` 6.1節）。引っ越しの手順では、書き出しの前に元の医療機関を `--deactivate-tenant` で無効にする（ログインと業務の操作が止まる）ことを手順書（M4）に書く。
+- 確かめている試験：`Export_RecordsTheExportInTheAuditChainWithAnActorKindOfSystemButNotInsideTheArchive`（書き出しの記録が元の監査に残る）。無効の医療機関は書き出せない（`Export_RefusesAnUnknownOrDeactivatedTenantCodeAndWritesNothing`）ので、v1 では「書き出す間だけ有効にする」運用になる。
+- まだ確かめていないこと：無効にしてから書き出す手順がない（書き出しは有効な医療機関だけ）。引っ越しの手順（止める・書き出す・取り込む・元を止めたままにする）と、書き出しの後の元の記録を見つける方法（元の監査の `tenant_export` より後の記録を数える）は、M4 の手順書と全量書き出しで決める。
+
+### HZ-306 会計連携の台帳が範囲の外で、取り込み先で二重に送る・送り漏れる（M3 で足す）
+
+- 起こりうること：v1 の書き出しは会計連携の台帳（`billing_link.*`）を含まない（`tenant-export.md` 4.2節）。取り込み先では、会計連携へ送った受付の状態（会計待ち）と遷移の `sourceId` は残るが、送信の台帳がないので、M3 で再送や照合を作ると、取り込み先で同じ受付をもう一度送る、または送ったはずのものを未送信と見なす。
+- 害：レセコンに同じ会計が二重に入る、または送り漏れて請求が欠ける（患者への請求の誤り）。
+- 対策：v1 では範囲の外の参照として目録の `externalReferences` に挙げる（`Export_WritesTheManifestAndOneFilePerItemTypeInFormatVersion1`・`Export_ReferencesAreClosedWithinTheExport` が確かめる）。M3 の区切りで、会計連携の台帳を範囲に最初に足す（`tenant-export.md` 9節、ROADMAP の M3）。
+- 確かめている試験：目録の範囲外の参照の試験だけ（上）。
+- まだ確かめていないこと：すべて（M3 で台帳を範囲に足すとき、二重に送らないこと・送り漏れないことの試験を置く）。
 
 ---
 
@@ -466,3 +480,5 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-05：HZ-101・102・104 で #309 に任せていた通しの試験（`web/e2e/record-mixups.e2e.ts`）を足し、「確かめている試験」に書き入れて「まだ確かめていないこと」から消した（#309）。
 - 2026-12-05：PR #310 のレビュー（臨床安全・設計の必須）を受けて、閉じた #247 に任せたままだった箇所を付け替えた。ロックの直前の保存（HZ-102・110・112）は作っていない対策として #312 に、本物の通信の途絶での確定の送り直しの通し（HZ-104）は #309 に、受付一覧の2つ目の受付の見せ方（HZ-107）は #253 に。予約の「来院」が別の患者の受付に結び付く・受付の取消の後も残る危険 HZ-204 を足し（対策は #306）、HZ-203 の基本形にも作業の作り方の不変条件を書いた（#271）。
 - 2026-12-05：書き出し・取り込みの領域（HZ-301〜399）を足し、取り込みで記録が別の患者・別の確定者に結び付く、他の医療機関のデータが混ざる、確定した記録が書き換わる危険 HZ-301〜304 を書いた（`tenant-export.md`、ADR-0028）。姓・名の分け目（#330、ADR-0029）で、他の医療機関に渡る姓・名が院内の表示と違う形で渡る HZ-012 を足し、HZ-009（古い画面からの訂正で分け目が外れる）と HZ-003（名・姓の順の英字氏名に分け目を入れると読みの鍵が変わる）に追記した。HZ-011・103・108 に取り込みの行への参照を足した。試験は未作成（PR #331 の受入テストと T-1 の実装で結び付ける）。材料は #274・#330 の臨床安全のレビューの申し送り（#274）。
+- 2026-12-05：#274 の実装で、HZ-301〜304 の試験の名前を書き入れ（受入テスト PR #331 と、拒んだ理由の種類を確かめる補いの試験）、壊して確かめた結果を書いた。HZ-303 の「(i) は担当医だけ」を消して (k)〜(n) と時点の職種の確かめ (p) を足し、HZ-302 に (m) を足した。書き出しの後に元の環境で続いた記録が取り込み先にない HZ-305 と、会計連携の台帳が範囲外で二重送信・送り漏れが起こりうる HZ-306 を足した（PR #333 の申し送り）。
+- 2026-12-06：PR #334 の臨床安全のレビュー（必須1・推奨1）を受けて、HZ-303 に記録の作成者・下書きの作成者の時点の職種を確かめる (q)(r) を足し、(p) の説明を受付の担当医の確かめに限った。HZ-302 の「確かめている試験」を試験の名前に直し、qa が直した `Export_ContainsNoRowOfOtherTenant` の古い記載を消した。
