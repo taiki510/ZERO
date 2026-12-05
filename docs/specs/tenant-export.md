@@ -361,9 +361,14 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 
 #### 6.3.1 再発行を待つ状態の表し方
 
-- `access.user_account` に `credential_status text NOT NULL DEFAULT 'active'`（CHECK：`'active'`・`'awaiting_reissue'`）を足す。`awaiting_reissue` のときは `password_hash` と `second_factor_secret` が NULL であることを CHECK で縛る（`password_hash` は NULL を許す列に変え、CHECK `(credential_status = 'awaiting_reissue') = (password_hash IS NULL)` にする）。
+- `access.user_account` に `credential_status text NOT NULL DEFAULT 'active'`（CHECK：`'active'`・`'awaiting_reissue'`）を足す。`password_hash` は NULL を許す列に変え、次の2つを CHECK で縛る。
+  - `credential_status = 'active'` なら `password_hash IS NOT NULL`（今の利用者の扱いと同じ）。
+  - `credential_status = 'awaiting_reissue'` なら、`password_hash` と `second_factor_secret` の少なくとも片方が NULL（両方がそろった行は `awaiting_reissue` のままでいられない）。
+  - 取り込んだ直後は両方が NULL。再発行の途中（仮のパスワードだけ、または鍵だけを持つ）も `awaiting_reissue` のままにする。途中で `active` にしない理由は 6.3.3 の「防止の判定」。
 - 照合が必ず失敗する値を `password_hash` に入れる案は取らない。下の 6.3.2 の条件と `authorization.md` 7節の条件が「その値かどうか」に頼ることになり、値の取り違え（危ない値を素の文字列で表すこと）になるため。
-- `awaiting_reissue` の行を作るのは取り込みだけ。`active` から `awaiting_reissue` に戻す口は作らない。`awaiting_reissue` から `active` に移るのは、6.3.2 の手順と、管理者の再設定（`authentication.md` 7.4節。仮のパスワードを入れるとき）だけ。
+- `awaiting_reissue` の行を作るのは取り込みだけ。`active` から `awaiting_reissue` に戻す口は作らない（HTTP にも運用者のコマンドにも）。取り込みは、医療機関IDもコードも取り込み先にない医療機関にしか書かない（6.2節の3）ので、今ある医療機関に `awaiting_reissue` の行が入ることもない。
+- `awaiting_reissue` から `active` に移るのは次の2つだけ：6.3.2 の運用者のコマンドと、管理者の再設定（`authentication.md` 7.4節）・2つ目の要素の登録（同 7.5節）のうち、**パスワードと鍵の両方がそろった操作**（2つ目に行った方）。同じトランザクションで `active` にする（CHECK により、そろったのに `awaiting_reissue` のままの行は書けない）。
+- 再発行の途中の利用者の鍵を管理者が外したとき（同 7.5節の解除）は、`awaiting_reissue` のまま（もともと `active` にならない）。
 - ログインの入口（7.2節）は、`awaiting_reissue` の利用者を、パスワードの違いと同じ 401 にする。照合の手間も、利用者がいないときと同じく、ダミーの照合で同じにする（応答の時間で状態を探らせない）。失敗の回数とロックは数えない（数える対象のパスワードがない）。
 
 #### 6.3.2 取り込んだ管理者を戻す運用者の口
@@ -382,6 +387,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 - 行うこと：指定した利用者のパスワードを保存し、二要素認証の新しい鍵を作り（`second_factor_enrolled_by` は NULL。運用者が登録したことを表す。`--create-initial-admin` と同じ）、`credential_status` を `active` にする。新しいパスワードを決め直させる印は付けない（運用者が本人と一緒に決めたパスワードで、`--create-initial-admin` と同じ扱い）。
 - 鍵の `otpauth://` の URI を一度だけ表示する。表示の直前に、`--create-initial-admin` と同じく「この出力は秘密。`docker compose run` は `--rm` を付ける」旨を出す。パスワードは表示にもログにも出さない。
 - 監査：同じトランザクションで、`access.auth_event` に `imported_admin.reissued`（対象の利用者）を、監査の連鎖に `AuditAction.ImportedAdminReissued`（行為者の種類 `system`、対象は利用者、成功）を残す。取り込み先の連鎖では、番号1の `tenant_import`（6.2節の6）の後に並ぶ。監査に残せなければ全体を取り消す。
+- 監査の記録と運用の記録の突き合わせ（実装の PR への申し送り）：行為者の種類は `system` で、誰が実行したかは監査の記録に残らない（`--create-initial-admin` と同じ）。そこで、コマンドの最後に、残した監査の記録の連鎖の番号と記録の日時を標準出力に出す（秘密ではない値。患者の情報も含まない）。運用者は、その番号と日時を、実行した人・端末と一緒に運用の記録に書き、コンテナの実行の記録（`docker compose run` の日時）と突き合わせられるようにする。手順書（M4）にこの書き方を入れる。実装のチケットの受入条件に「出力に連鎖の番号と日時が出ること」を入れる。
 - 「一度だけ」の性質：条件2により、この口が成功するのは医療機関ごとに最大1回。成功した後は `active` の利用者がいるので、2回目は必ず失敗する。`awaiting_reissue` に戻す口がない（6.3.1）ので、通常の医療機関（全員が `active`）では一度も成功しない。
 
 **NFR-060 の1 との関係**：既定のパスワードを持つ利用者を同梱しないこと、最初の資格情報を運用者が設定するまで誰も使い始められないこと、HTTP の口がないこと、一度だけであることは、`--create-initial-admin` と同じに保つ。違いは「利用者がいない医療機関の新しい管理者を作る」か「取り込んだ管理者（元の医療機関で管理者だった人）の資格情報を設定する」かだけ。`authentication.md` 7.6節の約束を緩めるのではなく、取り込んだ医療機関について同じ約束を果たす口を足す。`authentication.md` 9節の「唯一の管理者が使えなくなったときの戻し方がない」は、条件2のため、この口では解かない（通常の医療機関では使えない。#84・#63 のまま）。
@@ -398,9 +404,24 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 
 - 取り込みは、いま管理者の職種を持つ職員（結びつく利用者がいる）が1人もいない書き出しを、何も書かずに拒む（6.2節の1〜3 の検証に足す）。そのまま取り込むと、6.3.2 で戻せる人がおらず、ログインできる人のいない医療機関が残るため。
 - 戻した管理者は、残りの職員を、今の管理者の再設定（`authentication.md` 7.4節）と二要素認証の登録（同 7.5節）で再発行する。
-- `authorization.md` 7節の防止（同じ管理者が同じ利用者の再設定と二要素認証の登録の両方を持つことを、ほかに管理者がいれば 409 で拒む）の「ほかに管理者の職種を持つ職員がいるか」を、「**ほかに、管理者の職種を持ち、`active` で二要素認証の鍵を持つ（ログインできる）職員がいるか**」に変える。理由：取り込んだ直後は、ほかの管理者も再発行を待つ状態で、「別の管理者が行う」ことができない。今の条件のままだと、戻した管理者 A は、ほかの管理者 B の再設定と登録の片方しかできず（もう片方は 409）、医療機関の誰も B を戻せない。取り込みのほかに `awaiting_reissue` の利用者は生まれないので、今ある医療機関での振る舞いは変わらない。
-  - 変えた後の流れ：A が1人目の別の管理者 B を、再設定と登録の両方で戻す（管理者が1人の医療機関と同じ扱いで、操作した管理者つきで記録に残る。監査の条件による抽出 `reset_and_enrol` にも出る）。B が戻った後は、A と B がそろうので、ほかの職員には防止が効く（再設定と登録を別の管理者が行う）。
-  - 手順書（M4）には、A が最初に別の管理者を1人戻すことを書く。取り込んだ管理者が A の1人だけなら、今の「管理者が1人の医療機関」と同じ扱いになる。
+- **防止の判定**：`authorization.md` 7節の防止（同じ管理者が同じ利用者の再設定と2つ目の要素の登録の両方を持つことを、ほかに管理者がいれば 409 で拒む）は、取り込んだ直後には働きすぎる。ほかの管理者も再発行を待つ状態で、「別の管理者が行う」ことができず、今の判定のままだと、戻した管理者 A は、ほかの管理者 B の再設定と登録の片方しかできない（もう片方は 409）。そこで「ほかに管理者がいるか」の数え方だけを次のように変える。
+  - **数え方**：行為者を除き、管理者の職種を持つ職員のうち、結びつく利用者が `active` の者は、今までどおり常に数える（鍵の有無、仮のパスワードの途中かどうかは見ない。今の判定と同じ）。`awaiting_reissue` の者は、**対象が `awaiting_reissue` で、かつ管理者の職種を持つときだけ数えない**。それ以外の対象（`active` の利用者、管理者の職種のない `awaiting_reissue` の利用者）への操作では数える。
+  - **頼る値**：判定をゆるめる条件は `credential_status = 'awaiting_reissue'` だけで、これは取り込みでしか作れない（6.3.1）。管理者が HTTP で作れる状態（2つ目の要素がない、仮のパスワードの途中、作ったばかりで鍵を登録していない）には頼らない。今ある医療機関（`awaiting_reissue` の行がない）では、判定の結果は今と同じになる。
+  - **途中で `active` にしない理由**：A が B を再設定した時点で B を `active` にすると、続く B の登録で B 自身が「ほかの管理者」に数えられ 409 になる。かといって対象を数えから外すと、今ある医療機関で A が B を1人で乗っ取れる。B を、パスワードと鍵の両方がそろうまで `awaiting_reissue` に置けば、どちらも起きない（6.3.1）。
+  - 変えた後の流れ：A が、取り込んだ管理者 B の再設定と登録の両方を1人で行う（対象が `awaiting_reissue` の管理者なので、ほかの `awaiting_reissue` の管理者は数えない。`active` の管理者は A だけなので通る。管理者が1人の医療機関と同じく、操作した管理者つきで記録に残り、監査の条件による抽出 `reset_and_enrol` にも出る）。B が `active` になった後は、A が C（別の取り込んだ管理者）を1人で戻そうとしても B が数えられて片方が 409 になり、医師などほかの職員にも防止が効く（再設定と登録を別の管理者が行う）。
+  - 取り込んだ管理者がほかにいるうちに、A が管理者でない職員 P（`awaiting_reissue`）を1人で戻そうとすると、ほかの `awaiting_reissue` の管理者が数えられて片方が 409 になる。つまり、A は先に別の管理者を1人戻すことになり、管理者のいない職員を A 1人で戻す道はない。取り込んだ管理者が A だけなら、今の「管理者が1人の医療機関」と同じ扱い（止めずに記録する）になる。
+  - **防止の判定が読む値を書き換える口**（すべてを挙げて確かめた）：
+
+    | 判定が読む値 | 書き換える口 | 判定への影響 |
+    | --- | --- | --- |
+    | ほかの職員の `credential_status` | 取り込み（新しい医療機関にだけ `awaiting_reissue` を作る）、`--reissue-imported-admin`・再設定・登録（`awaiting_reissue` → `active` だけ） | `active` へは数えが増える方向にしか動かない。`awaiting_reissue` に戻す口はない |
+    | 対象の `credential_status` | 同上 | 同上。今ある医療機関の利用者を対象にして「数えない」に入る道はない |
+    | 対象・ほかの職員の職種 | 職種の変更 `PUT /api/admin/staff/{staffId}/roles`、運用者の `--create-initial-admin`・開発用の種データ | ほかの管理者から職種を外す道は、今ある既知の限界（`authorization.md` 7.1節）のまま。取り込んだ医療機関では、取り込んだ職員 P に管理者の職種を足してから1人で戻す道もこれに含まれ、同じく職種の変更の記録と認証の記録の突き合わせで見つける（#84 の権限付与の申請と承認で止める） |
+    | ほかの職員の2つ目の要素の有無・仮のパスワードの途中 | 登録・解除 `PUT`/`DELETE /api/auth/second-factor/{userId}`、再設定、本人のパスワードの変更 | 数え方で見ない。鍵を外しても、作ったばかりで鍵がなくても、`active` の管理者は数えられる（今の判定と同じ） |
+    | 対象を、どの管理者が登録・再設定したか（`second_factor_enrolled_by`・`temporary_issued_by`） | 登録・再設定・解除 | 今の判定のまま変えない |
+
+    DB を直接書き換えられる者（移行用の接続の資格情報を持つ運用者）は、この表の外にいる。これは今の防止も同じ（`authentication.md` 9節）。
+  - 手順書（M4）には、A が最初に別の管理者を1人戻すことを書く。
 - 二要素認証の鍵がない利用者への再設定（7.4節）と、その後の登録（7.5節）と、仮のパスワードでのログインから新しいパスワードを決めるまでが通ることを、13.1節の試験で確かめる（12節の3 は、この試験に置き換えた）。
 - `authentication.md` 7.6節・9節と `authorization.md` 7節の本文は、実装のPRで、この節に合わせて直す（このPRでは、それぞれに、この節への参照を足すだけにする）。
 
@@ -510,7 +531,14 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
   - `ReissueImportedAdmin_FailsOnATenantWithActiveUsers`：通常の医療機関（`--create-initial-admin` で作った）では失敗し、何も変わらないこと。
   - `ReissueImportedAdmin_RejectsAUserWithoutTheAdminRole`：管理者の職種のない取り込んだ利用者を指すと失敗すること。
   - `ReissueImportedAdmin_RecordsTheOperationInTheAuditChain`：`imported_admin.reissued` が認証の出来事と監査の連鎖に残り、出力と記録にパスワードが出ないこと。
-  - `ImportedAdmin_CanRestoreASecondAdminAloneThenTheTwoPersonRuleApplies`：戻した管理者 A が、別の取り込んだ管理者 B の再設定と登録の両方を行える（409 にならない）こと。B を戻した後は、A が医師の再設定と登録の両方を行おうとすると片方が 409 になること（`authorization.md` 7節の防止が効き直す）。
+  - `ImportedAdmin_CanRestoreASecondAdminAloneThenTheTwoPersonRuleApplies`：戻した管理者 A が、別の取り込んだ管理者 B の再設定と登録の両方を行える（409 にならない）こと。再設定の後、登録の前の B は `awaiting_reissue` のままで、ログインできないこと。B を戻した後は、A が医師の再設定と登録の両方を行おうとすると片方が 409 になり、3人目の取り込んだ管理者 C についても同じこと（`authorization.md` 7節の防止が効き直す）。
+  - `ImportedAdmin_CannotRestoreANonAdminAloneWhileAnotherImportedAdminAwaits`：取り込んだ管理者が A・B の2人いて B がまだ再発行を待つうちに、A が医師 P の再設定と登録の両方を行おうとすると片方が 409 になること。
+  - 今ある医療機関の防止が弱まらないこと（6.3.3 の「防止の判定が読む値を書き換える口」の表の各行。`awaiting_reissue` の行のない医療機関で確かめる）：
+    - `TwoPersonRule_StillAppliesAfterAnotherAdminsSecondFactorIsRemoved`：管理者 A・B の医療機関で、A が B の2つ目の要素を外した後も、A が医師 P の再設定と登録の両方を行うと片方が 409 になること。
+    - `TwoPersonRule_StillAppliesWhileAnotherAdminHasNotEnrolledASecondFactor`：鍵を登録していない管理者 B がいる医療機関で、同じく片方が 409 になること。
+    - `TwoPersonRule_StillAppliesWhileAnotherAdminIsOnATemporaryPassword`：B が仮のパスワードの途中でも、同じく片方が 409 になること。
+    - `TwoPersonRule_AnAdminCannotRestoreAnotherActiveAdminAlone`：A が `active` の管理者 B の再設定と登録の両方を行うと片方が 409 になること（対象を数えから外していないこと）。
+  - `CredentialStatus_CannotStayAwaitingReissueWithBothCredentials`：`awaiting_reissue` の行にパスワードと鍵の両方を書くと DB の CHECK で拒まれること。
   - `ImportedPhysician_ReissuedByAdmin_CanLogInAndSetANewPassword`：二要素認証の鍵のない利用者への再設定・登録・仮のパスワードでのログイン・新しいパスワードの設定が通ること。
 - 試験は空の DB を試験ごとに作る（`tests/Zero.Api.Tests/TestDatabase.cs` の仕組み）。
 
