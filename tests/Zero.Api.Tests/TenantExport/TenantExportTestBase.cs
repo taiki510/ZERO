@@ -1,0 +1,543 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+using Zero.Api.Tests.Auth;
+using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.Reception;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Access;
+using Zero.Modules.Tenancy;
+
+namespace Zero.Api.Tests.TenantExport;
+
+/// <summary>
+/// 医療機関単位の書き出しと、空の DB への取り込み（#274、リスクA）の受入試験の共通部分。実装より先に qa が書いた（設計メモ docs/specs/tenant-export.md、ADR-0028）。
+/// 書き出し・取り込みは運用者の手順（起動の引数 --export-tenant / --import-tenant / --activate-tenant / --reissue-imported-admin。3.1節・6.3.2）で呼ぶ。
+/// 実装の型はまだないので、運用者の手順の入口（OperatorCommands.TryRunAsync。今ある）・HTTP の API・DB の表と書き出しのファイルだけを使う。
+/// 元の DB は <see cref="AuthTestBase.Root"/>（試験ごとの使い捨て）、取り込み先は <see cref="NewTarget"/> で作る別の使い捨ての DB。
+/// 設計メモが決めていなくて推測した点（実装のとき食い違えば、設計メモか試験のどちらかを直す。最終報告にも書いた）：
+/// (1) 運用者の手順は ConnectionStrings:Zero（実行用）と ConnectionStrings:ZeroMigration（移行用）の両方を設定から読む。
+/// (2) 失敗は終了コード 0 以外で表す（標準エラーの文は捕まえない。値が出ないことは標準出力と書き出したファイルで見る）。
+/// (3) 取り込みの前に、取り込み先は --migrate 済みで、かつ起動はしていない（起動時の移行で空の DB に変わりはない）。
+/// (4) 取り込み先で管理者を戻す --reissue-imported-admin は、パスワードを標準入力の1行で受け、鍵は出力の otpauth:// の行（--create-initial-admin と同じ）。
+/// (5) 監査の記録の行為の名前は tenant_export・tenant_import・imported_admin.reissued（設計メモ 6.1・6.2・6.3.2節の文字列そのまま）。
+/// (6) 目録の項目名は 5.2節の例のまま（format・formatVersion・exportId・tenant・files[path,itemType,count,sha256]・auditArchive.chains）。
+/// 架空のデータだけを使う。
+/// </summary>
+public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLifetime
+{
+    /// <summary>取り込んだ管理者に運用者が設定するパスワード（架空）。</summary>
+    protected const string OperatorPassword = "Kakuu-Pass-Import2026x";
+
+    protected const string MarkerB = "架空B印ZQ7";
+    protected const string MarkerC = "架空C印XK3";
+
+    private readonly List<DirectoryInfo> _temporaryDirectories = [];
+    private readonly List<TargetSite> _targets = [];
+
+    public new ValueTask InitializeAsync() => base.InitializeAsync();
+
+    public new async ValueTask DisposeAsync()
+    {
+        foreach (var target in _targets) await target.DisposeAsync();
+        foreach (var directory in _temporaryDirectories)
+        {
+            try { directory.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        await base.DisposeAsync();
+        GC.SuppressFinalize(this);
+    }
+
+    // ---- 取り込み先 ----
+
+    /// <summary>取り込み先（空の DB。--migrate 済み。アプリは必要になるまで起動しない）。</summary>
+    protected sealed class TargetSite(ZeroApiFactory root, FakeClock clock) : IAsyncDisposable
+    {
+        private WebApplicationFactory<Program>? _app;
+
+        public ZeroApiFactory Root { get; } = root;
+
+        public TestDatabase Database => Root.Database;
+
+        /// <summary>アプリを起動する（起動時の移行は、移行済みの DB には何もしない）。</summary>
+        public WebApplicationFactory<Program> App => _app ??= Root.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton<TimeProvider>(clock);
+            }));
+
+        public Browser NewBrowser() =>
+            new(App.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false }));
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_app is not null) await _app.DisposeAsync();
+            await Root.DisposeAsync();
+        }
+    }
+
+    /// <summary>空の取り込み先を作り、運用者の手順 --migrate で移行まで済ませる。</summary>
+    protected async Task<TargetSite> NewTargetAsync()
+    {
+        var root = new ZeroApiFactory();
+        await root.InitializeAsync();
+        var target = new TargetSite(root, Clock);
+        _targets.Add(target);
+        var (exit, _) = await RunAsync(root.Database, "", "--migrate");
+        Assert.Equal(0, exit);
+        return target;
+    }
+
+    // ---- 運用者の手順 ----
+
+    private static IConfiguration ConfigOf(TestDatabase db) =>
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Zero"] = db.ConnectionString,
+            ["ConnectionStrings:ZeroMigration"] = db.OwnerConnectionString,
+        }).Build();
+
+    /// <summary>運用者の手順を呼ぶ。手順として認識されない（実装がまだない）ときは、その旨で落とす。</summary>
+    protected static async Task<(int Exit, string Output)> RunAsync(TestDatabase db, string standardInput, params string[] args)
+    {
+        var output = new StringWriter();
+        var exit = await OperatorCommands.TryRunAsync(args, ConfigOf(db), TestHostEnvironment.Testing, new StringReader(standardInput), output, Ct);
+        Assert.True(exit.HasValue, $"運用者の手順 {args[0]} が認識されない（通常の起動に回った）");
+        return (exit.Value, output.ToString());
+    }
+
+    protected DirectoryInfo NewTemporaryParent()
+    {
+        var directory = Directory.CreateTempSubdirectory("zero-export-");
+        _temporaryDirectories.Add(directory);
+        return directory;
+    }
+
+    /// <summary>書き出す（成功を確かめる）。書き出し先は、新しい一時フォルダの中の存在しないフォルダ。</summary>
+    protected async Task<string> ExportOkAsync(TestTenant tenant, TestDatabase? from = null)
+    {
+        var destination = Path.Combine(NewTemporaryParent().FullName, "out");
+        var (exit, _) = await RunAsync((from ?? Root.Database), "", "--export-tenant", tenant.Code, destination);
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(Path.Combine(destination, "manifest.json")));
+        return destination;
+    }
+
+    protected static Task<(int Exit, string Output)> ImportAsync(TargetSite target, string folder) =>
+        RunAsync(target.Database, "", "--import-tenant", folder);
+
+    protected static async Task ImportOkAsync(TargetSite target, string folder)
+    {
+        var (exit, _) = await ImportAsync(target, folder);
+        Assert.Equal(0, exit);
+    }
+
+    /// <summary>取り込んだ管理者を運用者の口で戻す。成功なら鍵（バイト列）を返す。</summary>
+    protected static async Task<(int Exit, string Output, byte[]? Secret)> ReissueAsync(TargetSite target, string tenantCode, string userId, string password = OperatorPassword)
+    {
+        var (exit, output) = await RunAsync(target.Database, password + "\n", "--reissue-imported-admin", tenantCode, userId);
+        var uri = output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("otpauth://totp/", StringComparison.Ordinal));
+        byte[]? secret = null;
+        if (uri is not null && Regex.Match(uri, @"[?&]secret=([A-Za-z2-7]+)") is { Success: true } match)
+        {
+            secret = Base32Decode(match.Groups[1].Value);
+        }
+
+        return (exit, output, secret);
+    }
+
+    protected async Task<(Browser Browser, TestUser User)> ReissueAndLoginAsync(TargetSite target, TestTenant tenant, string userId, string displayName)
+    {
+        var (exit, _, secret) = await ReissueAsync(target, tenant.Code, userId);
+        Assert.Equal(0, exit);
+        var user = new TestUser(tenant, userId, displayName, OperatorPassword, secret!, IsAdmin: true);
+        var browser = target.NewBrowser();
+        using var login = await browser.LoginAsync(user, Clock.GetUtcNow());
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        return (browser, user);
+    }
+
+    protected static byte[] Base32Decode(string text)
+    {
+        const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var bytes = new List<byte>();
+        int buffer = 0, bits = 0;
+        foreach (var c in text.ToUpperInvariant())
+        {
+            buffer = (buffer << 5) | Alphabet.IndexOf(c, StringComparison.Ordinal);
+            bits += 5;
+            if (bits >= 8)
+            {
+                bytes.Add((byte)((buffer >> (bits - 8)) & 0xFF));
+                bits -= 8;
+            }
+        }
+
+        return [.. bytes];
+    }
+
+    protected static string Base32Encode(byte[] data)
+    {
+        const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+        var sb = new StringBuilder();
+        int buffer = 0, bits = 0;
+        foreach (var b in data)
+        {
+            buffer = (buffer << 8) | b;
+            bits += 8;
+            while (bits >= 5)
+            {
+                sb.Append(Alphabet[(buffer >> (bits - 5)) & 31]);
+                bits -= 5;
+            }
+        }
+
+        if (bits > 0) sb.Append(Alphabet[(buffer << (5 - bits)) & 31]);
+        return sb.ToString();
+    }
+
+    // ---- 書き出したフォルダの読み書き ----
+
+    protected static readonly JsonSerializerOptions LineOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, WriteIndented = false };
+
+    protected static string[] LinesOf(string folder, string relative) =>
+        File.ReadAllText(Path.Combine(folder, relative), new UTF8Encoding(false)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    protected static List<JsonObject> RowsOf(string folder, string relative) =>
+        [.. LinesOf(folder, relative).Select(l => JsonNode.Parse(l)!.AsObject())];
+
+    protected static JsonObject ManifestOf(string folder) => JsonNode.Parse(File.ReadAllText(Path.Combine(folder, "manifest.json")))!.AsObject();
+
+    /// <summary>フォルダの全ファイルの生のバイト列を、UTF-8 の文字列として1つにつなぐ（漏れの検査用。3.2節の日本語はそのまま書く）。</summary>
+    protected static string RawOf(string folder) =>
+        string.Concat(Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+            .Select(f => Encoding.UTF8.GetString(File.ReadAllBytes(f))));
+
+    protected static IEnumerable<string> FilesOf(string folder) =>
+        Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(folder, f).Replace('\\', '/')).Order(StringComparer.Ordinal);
+
+    /// <summary>書き出したフォルダを別の場所に複写する（細工の前）。</summary>
+    protected string Clone(string folder)
+    {
+        var destination = Path.Combine(NewTemporaryParent().FullName, "tampered");
+        CopyDirectory(folder, destination);
+        return destination;
+    }
+
+    private static void CopyDirectory(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.GetFiles(from)) File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+        foreach (var directory in Directory.GetDirectories(from)) CopyDirectory(directory, Path.Combine(to, Path.GetFileName(directory)));
+    }
+
+    /// <summary>
+    /// ファイルの行を書き換え、目録の件数とハッシュ値を書き直す（目録の確かめを通した上で、中身の確かめを試すため。8節の5）。
+    /// <paramref name="fixManifest"/> が false なら、目録は直さない（ハッシュ値の不一致の試験）。
+    /// </summary>
+    protected static void Rewrite(string folder, string relative, Func<List<JsonObject>, List<JsonObject>> edit, bool fixManifest = true)
+    {
+        var rows = edit(RowsOf(folder, relative));
+        var text = string.Concat(rows.Select(r => r.ToJsonString(LineOptions) + "\n"));
+        var bytes = new UTF8Encoding(false).GetBytes(text);
+        File.WriteAllBytes(Path.Combine(folder, relative), bytes);
+        if (!fixManifest) return;
+        var manifest = ManifestOf(folder);
+        var entry = manifest["files"]!.AsArray().Single(f => (string?)f!["path"] == relative)!;
+        entry["count"] = rows.Count;
+        entry["sha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        File.WriteAllText(Path.Combine(folder, "manifest.json"), manifest.ToJsonString(LineOptions), new UTF8Encoding(false));
+    }
+
+    protected static void RewriteManifest(string folder, Action<JsonObject> edit)
+    {
+        var manifest = ManifestOf(folder);
+        edit(manifest);
+        File.WriteAllText(Path.Combine(folder, "manifest.json"), manifest.ToJsonString(LineOptions), new UTF8Encoding(false));
+    }
+
+    // ---- DB の読み出し（管理用の接続。行単位のセキュリティを越える） ----
+
+    protected static async Task<NpgsqlConnection> OpenAsync(TestDatabase db)
+    {
+        var connection = new NpgsqlConnection(db.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        return connection;
+    }
+
+    protected static async Task<List<string>> TextsAsync(TestDatabase db, string sql, params (string Name, object Value)[] parameters)
+    {
+        await using var connection = await OpenAsync(db);
+        await using var command = new NpgsqlCommand(sql, connection);
+        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+        var list = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct)) list.Add(Convert.ToString(reader.GetValue(0), CultureInfo.InvariantCulture) ?? "");
+        return list;
+    }
+
+    protected static async Task<long> CountAsync(TestDatabase db, string sql, params (string Name, object Value)[] parameters) =>
+        long.Parse((await TextsAsync(db, sql, parameters)).Single(), CultureInfo.InvariantCulture);
+
+    protected static Task<int> ExecAsync(TestDatabase db, string sql, params (string Name, object Value)[] parameters) =>
+        ExecuteAsync(db, sql, parameters);
+
+    private static async Task<int> ExecuteAsync(TestDatabase db, string sql, (string Name, object Value)[] parameters)
+    {
+        await using var connection = await OpenAsync(db);
+        await using var command = new NpgsqlCommand(sql, connection);
+        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+        return await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    /// <summary>設計メモ 4.2節の v1 の範囲の表と、並べ方の鍵と、書き出さない列（列の割り当ての確かめと、行の比較に使う。実装の定数は読まない）。</summary>
+    protected static readonly (string Table, string ItemType, string File, string[] NotExported)[] InScope =
+    [
+        ("access.user_account", "access.user", "access/user.ndjson",
+            ["password_hash", "must_change_password", "temporary_until", "temporary_issued_by", "second_factor_secret", "second_factor_enrolled_by",
+             "second_factor_last_step", "unfamiliar_failure_count", "unfamiliar_window_started_at", "unfamiliar_locked_until", "credential_status"]),
+        ("access.staff", "access.staff", "access/staff.ndjson", []),
+        ("access.staff_role_change", "access.staff_role_change", "access/staff_role_change.ndjson", []),
+        ("patients.patient", "patients.patient", "patients/patient.ndjson", []),
+        ("patients.patient_number_counter", "patients.patient_number_counter", "patients/patient_number_counter.ndjson", []),
+        ("patients.demographics_version", "patients.demographics_version", "patients/demographics_version.ndjson", ["name_kana_key"]),
+        ("patients.registration_dismissed_candidate", "patients.registration_dismissed_candidate", "patients/registration_dismissed_candidate.ndjson", []),
+        ("patients.correction_review_acknowledgement", "patients.correction_review_acknowledgement", "patients/correction_review_acknowledgement.ndjson", ["change_kind"]),
+        ("patients.identity_link", "patients.identity_link", "patients/identity_link.ndjson", []),
+        ("patients.identity_link_removal", "patients.identity_link_removal", "patients/identity_link_removal.ndjson", ["patient_low", "patient_high"]),
+        ("reception.department", "reception.department", "reception/department.ndjson", []),
+        ("reception.encounter", "reception.encounter", "reception/encounter.ndjson", []),
+        ("reception.encounter_status_change", "reception.encounter_status_change", "reception/encounter_status_change.ndjson", []),
+        ("reception.encounter_state", "(rebuilt)", "", []),
+        ("reception.patient_day", "(rebuilt)", "", []),
+        ("records.clinical_record", "records.clinical_record", "records/clinical_record.ndjson", []),
+        ("records.record_draft", "records.record_draft", "records/record_draft.ndjson", []),
+        ("records.record_version", "records.record_version", "records/record_version.ndjson", []),
+    ];
+
+    /// <summary>行の比較（7.1節の (1)）の対象の表の、その医療機関の全行を、全部の列で比べられる文字列にして読む。書き出さない列は除く（作り直した列は含める）。</summary>
+    protected static async Task<SortedDictionary<string, List<string>>> SnapshotAsync(TestDatabase db, Guid tenantId)
+    {
+        var result = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (table, _, _, notExported) in InScope)
+        {
+            var drop = string.Concat(notExported.Where(c => c != "name_kana_key").Select(c => $" - '{c}'"));
+            var sql = $"SELECT (to_jsonb(t) - 'tenant_id'{drop})::text AS j FROM {table} t WHERE t.tenant_id = @t ORDER BY 1";
+            result[table] = await TextsAsync(db, sql, ("t", tenantId));
+        }
+
+        return result;
+    }
+
+    protected static void AssertSnapshotsEqual(SortedDictionary<string, List<string>> expected, SortedDictionary<string, List<string>> actual, string because = "")
+    {
+        Assert.Equal(expected.Keys, actual.Keys);
+        foreach (var (table, rows) in expected)
+        {
+            Assert.True(rows.SequenceEqual(actual[table]), $"{because} 表 {table} の行が元と違う（元 {rows.Count} 行、取り込み先 {actual[table].Count} 行）"
+                + (rows.Count == actual[table].Count ? "：" + FirstDifference(rows, actual[table]) : ""));
+        }
+    }
+
+    private static string FirstDifference(List<string> expected, List<string> actual)
+    {
+        for (var i = 0; i < expected.Count; i++)
+        {
+            if (expected[i] != actual[i])
+            {
+                // 値は出さず、違う列の名前だけを出す
+                var a = JsonNode.Parse(expected[i])!.AsObject();
+                var b = JsonNode.Parse(actual[i])!.AsObject();
+                return $"{i} 行目の列 " + string.Join(",", a.Select(p => p.Key).Where(k => a[k]?.ToJsonString() != b[k]?.ToJsonString()));
+            }
+        }
+
+        return "";
+    }
+
+    protected static async Task<Dictionary<string, long>> CountsAsync(TestDatabase db, Guid tenantId)
+    {
+        var counts = new Dictionary<string, long>();
+        foreach (var (table, _, _, _) in InScope) counts[table] = await CountAsync(db, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenantId));
+        return counts;
+    }
+
+    protected static Task<List<string>> TenantsOfAsync(TestDatabase db) => TextsAsync(db, "SELECT id::text FROM tenancy.tenant ORDER BY 1");
+
+    // ---- 架空の場面（7.3節。通常の API で作る） ----
+
+    /// <summary>場面の中の ID（細工の試験と、使う形での確かめが読む）。</summary>
+    protected sealed record Scenario(
+        Setup Setup, TestTenant Tenant, string Marker, int Slot,
+        Browser Admin1, Browser Admin2, TestStaff AdminStaff1, TestStaff AdminStaff2,
+        string[] PatientIds, string[] EncounterIds, string[] RecordIds);
+
+    /// <summary>
+    /// 7.3節の場面：患者 4 人（連絡先の訂正・識別情報の訂正・訂正後の確かめ終わり・別人として登録（候補つき）・同一人物の疑いの印と外した記録・有効な印）、
+    /// 受付の 5 つの状態（受付済み・診察中（下書きあり）・診察終了（確定した記録）・会計待ち（会計連携へ送った）・取消（理由つき））、同じ患者・同じ日の 2 件目、確定前の下書き、確定した記録。
+    /// 氏名に全角空白、SOAP の欄に改行と全角文字と長い欄。<paramref name="slot"/> は利用者IDの重複を避ける番号（医療機関ごとに違う値）。
+    /// 管理者 2 人は職種に医師も持つ（取り込み先で管理者だけで API を読めるように。6.3.3 の試験で使う）。
+    /// 設計メモが決めていないので推測した点：訂正後の確かめ終わりは医師が行う。有効な印のある患者の受付は identityLinkAcknowledged を true で送る。
+    /// </summary>
+    protected async Task<Scenario> SeedScenarioAsync(string code, string displayName, string marker, int slot)
+    {
+        var tenant = await CreateTenantAsync(code, displayName);
+        var clerkStaff = await CreateStaffAsync(tenant, $"test-user-{slot + 1:D2}", $"架空 事務{marker}", Role.Clerk);
+        var clerk = NewBrowser();
+        Assert.Equal(HttpStatusCode.OK, (await clerk.LoginAsync(clerkStaff.User, Clock.GetUtcNow())).StatusCode);
+        var physicianStaff = await CreateStaffAsync(tenant, $"test-user-{slot + 11:D2}", $"架空 医師{marker}", Role.Physician);
+        var physician = NewBrowser();
+        Assert.Equal(HttpStatusCode.OK, (await physician.LoginAsync(physicianStaff.User, Clock.GetUtcNow())).StatusCode);
+        var admin1Staff = await CreateStaffAsync(tenant, $"test-admin-{slot + 1:D2}", $"試験 管理者一{marker}", Role.Admin, Role.Physician);
+        var admin1 = NewBrowser();
+        Assert.Equal(HttpStatusCode.OK, (await admin1.LoginAsync(admin1Staff.User, Clock.GetUtcNow())).StatusCode);
+        var admin2Staff = await CreateStaffAsync(tenant, $"test-admin-{slot + 2:D2}", $"試験 管理者二{marker}", Role.Admin, Role.Physician);
+        var admin2 = NewBrowser();
+        Assert.Equal(HttpStatusCode.OK, (await admin2.LoginAsync(admin2Staff.User, Clock.GetUtcNow())).StatusCode);
+        var internalId = await SeedDepartmentAsync(tenant, "01", "内科", 1);
+        var diabetesId = await SeedDepartmentAsync(tenant, "03", "糖尿病内科", 2);
+        var setup = new Setup(tenant, clerk, physician, physicianStaff, internalId, diabetesId, clerkStaff.StaffId);
+
+        // 職種の変更の履歴（看護の職種を足して、外す）
+        await PutRolesAsync(admin1, clerkStaff.StaffId, "試験のため（足す）", Role.Clerk, Role.Nurse);
+        await PutRolesAsync(admin1, clerkStaff.StaffId, "試験のため（外す）", Role.Clerk);
+
+        // 患者
+        JsonObject P(int i, string suffix = "")
+        {
+            var p = Person(i);
+            p["name"] = $"架空　太郎{marker}{suffix}";
+            p["address"] = $"架空県架空市1-2-3 {marker}";
+            return p;
+        }
+
+        var p1 = await RegisterOkAsync(clerk, P(1));
+        var p2 = await RegisterOkAsync(clerk, P(2));
+        var p3 = await RegisterOkAsync(clerk, P(3));
+        var distinctBody = P(1); // p1 と同じ人に見える（同じカナ・生年月日・氏名のカナ）
+        distinctBody["phone"] = "000-0000-9999";
+        var p4 = await RegisterOkAsync(clerk, distinctBody, Decision(p1.Id));
+
+        // 連絡先の訂正と識別情報の訂正と、訂正後の確かめ終わり
+        var opened = await OpenAsync(clerk, p1.Id);
+        Assert.Equal(HttpStatusCode.Created, (await CorrectAsync(clerk, p1.Id, opened, phone: "000-0000-7777")).StatusCode);
+        opened = await OpenAsync(clerk, p1.Id);
+        Assert.Equal(HttpStatusCode.Created, (await CorrectAsync(clerk, p1.Id, opened, name: $"架空　太朗{marker}", reason: "聞き間違い（試験の理由）")).StatusCode);
+        var corrected = await OpenAsync(clerk, p1.Id);
+        var versionId = (string)corrected["demographicsVersion"]!["versionId"]!;
+        using (var ack = await physician.PostAsync($"{Api}/{p1.Id}/demographics-versions/{versionId}/review-acknowledgement", new JsonObject()))
+        {
+            Assert.True(ack.IsSuccessStatusCode, $"訂正後の確かめ終わり：{(int)ack.StatusCode}");
+        }
+
+        // 同一人物の疑いの印（p1-p3 は付けて外す。p2-p4 は有効なまま）
+        using (var link = await LinkAsync(clerk, p1.Id, p3.Id, "同一人物の疑い（試験の理由）"))
+        {
+            Assert.Equal(HttpStatusCode.Created, link.StatusCode);
+            var linkId = (string)(await JsonOf(link))!["linkId"]!;
+            using var removal = await clerk.PostAsync($"{Api}/{p1.Id}/identity-links/{linkId}/removal", new JsonObject { ["reason"] = "別人だった（試験の理由）" });
+            Assert.True(removal.IsSuccessStatusCode, $"印を外す：{(int)removal.StatusCode}");
+        }
+
+        using (var link = await LinkAsync(clerk, p2.Id, p4.Id, "同一人物の疑い（有効のまま）"))
+        {
+            Assert.Equal(HttpStatusCode.Created, link.StatusCode);
+        }
+
+        var longText = string.Concat(Enumerable.Repeat("あ", 19_000));
+
+        // 受付：診察終了（p1。確定した記録）、会計待ち（p1 の同じ日の 2 件目）、診察終了（p3。基本情報が 1 版だけの患者の確定）、
+        //      受付済み（p2）、取消（p2 の同じ日の 2 件目）、診察中（p4。下書きだけ）
+        var eFinished1 = await CreateOkAsync(clerk, CreateBody(p1.Id, setup));
+        var r1 = await WriteAndFinalizeAsync(setup, p1.Id, eFinished1, $"咳が続く\n夜に悪化　{marker}", "胸部に雑音なし", longText, "架空の計画");
+        var eBilling = await CreateOkAsync(clerk, CreateBody(p1.Id, setup, department: diabetesId, visitKind: "return", sameDayReason: "別の診療科の受診（試験）"));
+        var r2 = await WriteAndFinalizeAsync(setup, p1.Id, eBilling, "血糖の相談", "架空の所見", "架空の評価", "架空の計画");
+        await ForceBillingSubmittedAsync(tenant, eBilling, physicianStaff.StaffId);
+        var eFinished3 = await CreateOkAsync(clerk, CreateBody(p3.Id, setup));
+        var r3 = await WriteAndFinalizeAsync(setup, p3.Id, eFinished3, "頭痛", "架空の所見", "架空の評価", "架空の計画");
+        var eAccepted = await CreateOkAsync(clerk, CreateBody(p2.Id, setup, acknowledged: true));
+        var eCancelled = await CreateOkAsync(clerk, CreateBody(p2.Id, setup, department: diabetesId, visitKind: "return", sameDayReason: "別の診療科の受診（試験）", acknowledged: true));
+        Assert.Equal(HttpStatusCode.OK, (await CancelAsync(clerk, eCancelled, p2.Id, "患者の都合（試験）")).StatusCode);
+        var eExam = await CreateOkAsync(clerk, CreateBody(p4.Id, setup, acknowledged: true));
+        Assert.Equal(HttpStatusCode.OK, (await StartAsync(physician, eExam, p4.Id)).StatusCode);
+        var (r4, rev4) = await CreateDraftOkAsync(physician, eExam, p4.Id);
+        await SaveOkAsync(physician, r4, p4.Id, eExam, rev4, $"下書きの途中 {marker}", "", "", "");
+
+        return new Scenario(setup, tenant, marker, slot, admin1, admin2, admin1Staff, admin2Staff,
+            [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4]);
+    }
+
+    private static async Task<string> WriteAndFinalizeAsync(Setup s, string patientId, string encounterId, string subjective, string objective, string assessment, string plan)
+    {
+        var (recordId, revision) = await CreateDraftOkAsync(s.Physician, encounterId, patientId);
+        revision = await SaveOkAsync(s.Physician, recordId, patientId, encounterId, revision, subjective, objective, assessment, plan);
+        using var finalized = await FinalizeAsync(s.Physician, recordId, patientId, encounterId, revision);
+        Assert.Equal(HttpStatusCode.OK, finalized.StatusCode);
+        return recordId;
+    }
+
+    /// <summary>
+    /// 会計連携へ送った受付（cause = billing_submitted）を作る。会計連携の台帳は #274 の範囲外で、通常の API の入口がここからは分からないので、
+    /// 遷移の行といまの状態を管理用の接続で足す（受付の状態を 5 つ出すための補助）。
+    /// </summary>
+    private async Task ForceBillingSubmittedAsync(TestTenant tenant, string encounterId, Guid by)
+    {
+        const string Sql = """
+            WITH last AS (SELECT sequence, to_status FROM reception.encounter_status_change WHERE tenant_id = @t AND encounter_id = @e ORDER BY sequence DESC LIMIT 1),
+            ins AS (
+              INSERT INTO reception.encounter_status_change (id, tenant_id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by)
+              SELECT gen_random_uuid(), @t, @e, sequence + 1, to_status, 'awaiting_billing', 'billing_submitted', NULL, gen_random_uuid(), now(), @by FROM last
+              RETURNING sequence, changed_at)
+            UPDATE reception.encounter_state s SET status = 'awaiting_billing', last_sequence = ins.sequence, updated_at = ins.changed_at
+            FROM ins WHERE s.tenant_id = @t AND s.encounter_id = @e
+            """;
+        Assert.Equal(1, await ExecAsync(Root.Database, Sql, ("t", tenant.Id), ("e", Guid.Parse(encounterId)), ("by", by)));
+    }
+
+    protected static string[] EveryStatus => ["accepted", "in_examination", "examination_finished", "awaiting_billing", "cancelled"];
+
+    /// <summary>応答の本文から、トレースIDを除いた文字列（元と取り込み先の API の本文の比べ用）。</summary>
+    protected static string WithoutTrace(string body) => Regex.Replace(body, "\"traceId\"\\s*:\\s*\"[^\"]*\"", "\"traceId\":\"-\"");
+
+    protected static async Task<string> BodyOkAsync(Browser browser, string path)
+    {
+        using var response = await browser.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return WithoutTrace(await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    /// <summary>
+    /// 元の医療機関を書き出し、空の取り込み先に取り込む（成功を確かめる）。
+    /// </summary>
+    protected async Task<(TargetSite Target, string Folder)> RoundTripAsync(TestTenant tenant)
+    {
+        var folder = await ExportOkAsync(tenant);
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+        return (target, folder);
+    }
+
+    /// <summary>管理者を 1〜2 人、医師、医事職員だけの軽い医療機関（6.3節の試験用）。管理者の職種は管理者だけ。</summary>
+    protected async Task<(TestTenant Tenant, TestStaff Admin1, TestStaff? Admin2, TestStaff Physician, TestStaff Clerk)> SeedLightAsync(string code = "kakuu-01", int admins = 2)
+    {
+        var tenant = await CreateTenantAsync(code, "架空第一クリニック");
+        var a1 = await CreateStaffAsync(tenant, "test-admin-01", "試験 管理者一", Role.Admin);
+        var a2 = admins >= 2 ? await CreateStaffAsync(tenant, "test-admin-02", "試験 管理者二", Role.Admin) : null;
+        var physician = await CreateStaffAsync(tenant, "test-user-11", "架空 医師一", Role.Physician);
+        var clerk = await CreateStaffAsync(tenant, "test-user-01", "架空 事務一", Role.Clerk);
+        return (tenant, a1, a2, physician, clerk);
+    }
+}
