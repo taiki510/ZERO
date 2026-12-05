@@ -13,10 +13,8 @@ namespace Zero.Api.Tests.Reception;
 /// 名前の REQ101_4 などは要求の受入条件の番号、HZ は docs/requirements/hazards.md の事象、ISO は医療機関の分離。
 /// T-1 にない試験：予約から受付を作る・受付の取消で戻す・記録の確定で受診済みにする（6.3〜6.5、7.2）は T-2。
 /// 「来院」「受診済み」の予約は、T-1 の API では作れないので、管理用の接続で出来事を足して用意する（SeedProgressAsync。外部キーの照らしを止めて入れる）。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
 [Trait("Issue", "345")]
-[Trait("Status", "Pending")]
 public sealed class Issue345AppointmentAcceptanceTests : AppointmentTestBase
 {
     private static string BirthOf(int i) => new DateOnly(1980, 4, 1).AddDays(i).ToString("yyyy-MM-dd", Inv);

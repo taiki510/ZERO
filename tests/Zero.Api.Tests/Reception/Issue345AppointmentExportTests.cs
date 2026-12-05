@@ -8,10 +8,8 @@ namespace Zero.Api.Tests.Reception;
 /// 場面は TenantExportTestBase.SeedScenarioAsync（#345 で予約を足した：変更した予約済み・取り消し・来院せず・戻した予約）。
 /// 設計メモが決めていなくて推測した点：ファイルの名前（reception/appointment.ndjson・reception/appointment_event.ndjson）と項目の名前は、
 /// ほかの表と同じく、表の名前と列の名前を camelCase にしたもの。取り込みで拒むときの規則の符号は決まっていないので、終了コードと「何も入らない」だけを見る。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
 [Trait("Issue", "345")]
-[Trait("Status", "Pending")]
 public sealed class Issue345AppointmentExportTests : TenantExportTestBase
 {
     private static readonly string[] AppointmentTables = ["reception.appointment", "reception.appointment_event", "reception.appointment_state"];

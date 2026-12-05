@@ -71,6 +71,17 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
     internal static readonly PortableItemType StatusChange = new("reception.encounter_status_change", "reception/encounter_status_change.ndjson",
         ["id", "encounterId", "sequence", "fromStatus", "toStatus", "cause", "reason", "sourceId", "changedAt", "changedBy"]);
 
+    /// <summary>予約（docs/specs/appointments.md 5.3節。形の版2で足した）。</summary>
+    internal static readonly PortableItemType Appointment = new("reception.appointment", "reception/appointment.ndjson",
+        ["id", "patientId", "createdAt", "createdBy", "identityLinkAcknowledged", "createRequestId"], SinceFormatVersion: 2);
+
+    /// <summary>予約の出来事（5.3節。形の版2で足した）。startTime は Asia/Tokyo の「時:分」の文字列。</summary>
+    internal static readonly PortableItemType AppointmentEvent = new("reception.appointment_event", "reception/appointment_event.ndjson",
+    [
+        "id", "appointmentId", "sequence", "previousSequence", "fromStatus", "toStatus", "cause", "serviceDate", "startTime", "durationMinutes",
+        "departmentId", "attendingPhysician", "kind", "memo", "encounterId", "cancelReasonKind", "reason", "changedAt", "changedBy",
+    ], SinceFormatVersion: 2);
+
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 
     /// <summary>
@@ -90,7 +101,7 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
 
     public string Section => "reception";
 
-    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [Department, Encounter, StatusChange];
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [Department, Encounter, StatusChange, Appointment, AppointmentEvent];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
     {
@@ -104,6 +115,15 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, StatusChange, """
             SELECT id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by
             FROM reception.encounter_status_change WHERE tenant_id = @tenant ORDER BY encounter_id, sequence
+            """, cancellationToken);
+        await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Appointment, """
+            SELECT id, patient_id, created_at, created_by, identity_link_acknowledged, create_request_id
+            FROM reception.appointment WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, AppointmentEvent, """
+            SELECT id, appointment_id, sequence, previous_sequence, from_status, to_status, cause, service_date, to_char(start_time, 'HH24:MI') AS start_time,
+                   duration_minutes, department_id, attending_physician, kind, memo, encounter_id, cancel_reason_kind, reason, changed_at, changed_by
+            FROM reception.appointment_event WHERE tenant_id = @tenant ORDER BY appointment_id, sequence
             """, cancellationToken);
     }
 
@@ -198,6 +218,13 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
             throw encounters[withoutHistory].Row.Violation("id", "reception.status_history_missing");
         }
 
+        var appointments = ValidateAppointments(reader, departments, encounters, staffUses, out var appointmentEvents, out var appointmentLast);
+        var appointmentMissing = await patientCheck.FindMissingAsync(appointments.Values.Select(a => a.Patient).ToList(), cancellationToken);
+        if (appointments.Values.FirstOrDefault(a => appointmentMissing.Contains(a.Patient)) is { Row: not null } orphanAppointment)
+        {
+            throw orphanAppointment.Row.Violation("patientId", "reference.missing");
+        }
+
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
         foreach (var row in reader.Rows(Department))
@@ -243,6 +270,127 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
             await Exec("INSERT INTO reception.patient_day (tenant_id, patient_id, service_date, encounter_count) VALUES (@tenant, @patient, @date, @count)",
                 cancellationToken, ("patient", day.Key.Patient.Value), ("date", day.Key.ServiceDate), ("count", day.Count()));
         }
+
+        // 予約（appointments.md 5.3節の取り込みの順：予約 → 受付（上）→ 予約の出来事 → いまの状態の作り直し）。
+        foreach (var (id, a) in appointments)
+        {
+            await Exec("""
+                INSERT INTO reception.appointment (id, tenant_id, patient_id, created_at, created_by, identity_link_acknowledged, create_request_id)
+                VALUES (@id, @tenant, @patient, @at, @by, @ack, @request)
+                """, cancellationToken, ("id", id.Value), ("patient", a.Patient.Value), ("at", a.Row.Timestamp("createdAt")), ("by", a.Row.Id<StaffId>("createdBy").Value),
+                ("ack", a.Row.Bool("identityLinkAcknowledged")), ("request", a.Row.Uuid("createRequestId")));
+        }
+
+        // 番号の順に入れる（つながりの外部キーが前の出来事を指すため）。
+        foreach (var row in appointmentEvents.OrderBy(r => r.Uuid("appointmentId")).ThenBy(r => r.Number32("sequence")))
+        {
+            await Exec("""
+                INSERT INTO reception.appointment_event
+                  (id, tenant_id, appointment_id, sequence, previous_sequence, from_status, to_status, cause, service_date, start_time, duration_minutes,
+                   department_id, attending_physician, kind, memo, encounter_id, cancel_reason_kind, reason, changed_at, changed_by)
+                VALUES (@id, @tenant, @appointment, @sequence, @previous, @from, @to, @cause, @date, @time::time, @duration,
+                        @department, @physician, @kind, @memo, @encounter, @cancelKind, @reason, @at, @by)
+                """, cancellationToken, ("id", row.Uuid("id")), ("appointment", row.Uuid("appointmentId")), ("sequence", row.Number32("sequence")),
+                ("previous", row.NullableNumber("previousSequence") is null ? null : row.Number32("previousSequence")),
+                ("from", row.NullableText("fromStatus")), ("to", row.Text("toStatus")), ("cause", row.Text("cause")), ("date", row.Date("serviceDate")),
+                ("time", row.Text("startTime")), ("duration", row.Number32("durationMinutes")), ("department", row.Uuid("departmentId")),
+                ("physician", row.NullableUuid("attendingPhysician")), ("kind", row.Text("kind")), ("memo", row.NullableText("memo")),
+                ("encounter", row.NullableUuid("encounterId")), ("cancelKind", row.NullableText("cancelReasonKind")), ("reason", row.NullableText("reason")),
+                ("at", row.Timestamp("changedAt")), ("by", row.Id<StaffId>("changedBy").Value));
+        }
+
+        // 作り直す（ADR-0028 の決定6）：いまの状態 ＝ 予約ごとに番号が最大の出来事（状態・予約の日・番号・時刻）。
+        foreach (var (appointment, final) in appointmentLast)
+        {
+            await Exec("""
+                INSERT INTO reception.appointment_state (tenant_id, appointment_id, status, service_date, last_sequence, updated_at)
+                VALUES (@tenant, @appointment, @status, @date, @sequence, @at)
+                """, cancellationToken, ("appointment", appointment.Value), ("status", final.Status), ("date", final.ServiceDate), ("sequence", final.Sequence), ("at", final.At));
+        }
+    }
+
+    /// <summary>
+    /// 予約と出来事の確かめ（appointments.md 5.3節の取り込みで確かめること）。何かを書く前に行う。値は出さない（規則の符号と項目名だけ）。
+    /// 出来事の番号が予約ごとに1から欠けずに続き、前の出来事の「次」がこの出来事の「前」で、組が 6.1節の8つのどれか（DB の CHECK・外部キーでも止まる）。
+    /// 来院・受診済みの出来事の受付は、書き出しの中の同じ患者の受付（T-2 で、その予約から作った受付であることも確かめる）。
+    /// </summary>
+    private static Dictionary<AppointmentId, (PortableRow Row, PatientId Patient)> ValidateAppointments(
+        IPortableReader reader, HashSet<DepartmentId> departments, Dictionary<EncounterId, (PortableRow Row, PatientId Patient, DateOnly ServiceDate)> encounters,
+        List<(PortableRow Row, string Field, PortableStaffUse Use)> staffUses, out List<PortableRow> events,
+        out Dictionary<AppointmentId, (int Sequence, string Status, DateOnly ServiceDate, DateTime At)> lastEvents)
+    {
+        var last = new Dictionary<AppointmentId, (int Sequence, string Status, DateOnly ServiceDate, DateTime At)>();
+        var appointments = new Dictionary<AppointmentId, (PortableRow Row, PatientId Patient)>();
+        foreach (var row in reader.Rows(Appointment))
+        {
+            if (!appointments.TryAdd(row.Id<AppointmentId>("id"), (row, row.Id<PatientId>("patientId"))))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            // 予約は、作った時点で予約の権限（どちらか）を持つ職員が作る。栄養指導の権限は予約を作れる職種のすべてが持つ（PermissionTable）。
+            staffUses.Add((row, "createdBy", new PortableStaffUse(row.Id<StaffId>("createdBy"), new DateTimeOffset(row.Timestamp("createdAt"), TimeSpan.Zero),
+                Operation.NutritionAppointmentManage)));
+        }
+
+        events = reader.Rows(AppointmentEvent).ToList();
+        lastEvents = last;
+        foreach (var row in events.Where(r => !appointments.ContainsKey(r.Id<AppointmentId>("appointmentId"))))
+        {
+            throw row.Violation("appointmentId", "reference.missing");
+        }
+
+        foreach (var group in events.GroupBy(r => r.Id<AppointmentId>("appointmentId")))
+        {
+            string? previous = null;
+            var expected = 1;
+            foreach (var row in group.OrderBy(r => r.Number32("sequence")))
+            {
+                var sequence = row.Number32("sequence");
+                var previousSequence = row.NullableNumber("previousSequence");
+                if (sequence != expected || previousSequence != (expected == 1 ? null : expected - 1))
+                {
+                    throw row.Violation("sequence", "reception.appointment_sequence_broken");
+                }
+
+                var from = row.NullableText("fromStatus");
+                var to = row.Text("toStatus");
+                if (from != previous || !AppointmentCodes.Transitions.Contains((row.Text("cause"), from, to)))
+                {
+                    throw row.Violation("toStatus", "reception.appointment_transition_not_allowed");
+                }
+
+                if (!departments.Contains(row.Id<DepartmentId>("departmentId")))
+                {
+                    throw row.Violation("departmentId", "reference.missing");
+                }
+
+                if (row.NullableUuid("encounterId") is { } encounterId
+                    && (!encounters.TryGetValue(new EncounterId(encounterId), out var encounter) || encounter.Patient != appointments[group.Key].Patient))
+                {
+                    throw row.Violation("encounterId", "reference.missing");
+                }
+
+                var at = new DateTimeOffset(row.Timestamp("changedAt"), TimeSpan.Zero);
+                staffUses.Add((row, "changedBy", new PortableStaffUse(row.Id<StaffId>("changedBy"), at, null)));
+                if (row.NullableId<StaffId>("attendingPhysician") is { } physician)
+                {
+                    // 担当医は、その出来事の時点で医師の職種の職員（作成・変更で IStaffDirectory.IsActivePhysicianAsync が確かめた）。
+                    staffUses.Add((row, "attendingPhysician", new PortableStaffUse(physician, at, Operation.PhysicianRecordWrite)));
+                }
+
+                previous = to;
+                expected++;
+                last[group.Key] = (sequence, to, row.Date("serviceDate"), row.Timestamp("changedAt"));
+            }
+        }
+
+        if (appointments.Keys.FirstOrDefault(a => !last.ContainsKey(a)) is var withoutHistory && withoutHistory != default)
+        {
+            throw appointments[withoutHistory].Row.Violation("id", "reception.appointment_history_missing");
+        }
+
+        return appointments;
     }
 
     private Task Exec(string sql, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters) =>

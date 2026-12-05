@@ -247,8 +247,11 @@ public sealed class PortableFolderReader : IPortableReader
 {
     public const string Format = "zero.tenant-export";
 
-    /// <summary>読める形の版の一覧（5.4節）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1];
+    /// <summary>書き出しが書く今の形の版（5.4節）。2：予約の表を足した（#345、docs/specs/appointments.md 5.3節）。</summary>
+    public const int CurrentVersion = 2;
+
+    /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -313,8 +316,8 @@ public sealed class PortableFolderReader : IPortableReader
             throw new PortableImportException(ManifestPath, null, "files", "manifest.files_missing");
         }
 
-        // 目録の files と、知っている項目の種類と、フォルダの中のファイルが、ちょうど同じであること（5.4節）。
-        var expected = itemTypes.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        // 目録の files と、知っている項目の種類（その版にあるもの）と、フォルダの中のファイルが、ちょうど同じであること（5.4節）。
+        var expected = itemTypes.Where(t => t.SinceFormatVersion <= formatVersion).ToDictionary(t => t.Name, StringComparer.Ordinal);
         var listed = new Dictionary<string, (PortableItemType Type, long Count, string Sha256)>(StringComparer.Ordinal);
         foreach (var file in files)
         {
@@ -363,6 +366,11 @@ public sealed class PortableFolderReader : IPortableReader
         }
 
         var rows = new Dictionary<string, IReadOnlyList<PortableRow>>(StringComparer.Ordinal);
+        foreach (var later in itemTypes.Where(t => t.SinceFormatVersion > formatVersion))
+        {
+            rows[later.Name] = []; // その版の後に足した種類：古い版の書き出しにはないので0件
+        }
+
         foreach (var (type, count, sha256) in listed.Values.OrderBy(l => l.Type.Path, StringComparer.Ordinal))
         {
             var bytes = await File.ReadAllBytesAsync(System.IO.Path.Combine(folder, type.Path.Replace('/', System.IO.Path.DirectorySeparatorChar)), cancellationToken);

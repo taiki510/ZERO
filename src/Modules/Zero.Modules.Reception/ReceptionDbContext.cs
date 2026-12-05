@@ -34,6 +34,12 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
 
     public DbSet<PatientDayRow> PatientDays => Set<PatientDayRow>();
 
+    public DbSet<AppointmentRow> Appointments => Set<AppointmentRow>();
+
+    public DbSet<AppointmentEventRow> AppointmentEvents => Set<AppointmentEventRow>();
+
+    public DbSet<AppointmentStateRow> AppointmentStates => Set<AppointmentStateRow>();
+
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", ReceptionModule.Schema))
@@ -46,6 +52,7 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
         configurationBuilder.Properties<StaffId>().HaveConversion<GuidIdentifierValueConverter<StaffId>>();
         configurationBuilder.Properties<EncounterId>().HaveConversion<GuidIdentifierValueConverter<EncounterId>>();
         configurationBuilder.Properties<DepartmentId>().HaveConversion<GuidIdentifierValueConverter<DepartmentId>>();
+        configurationBuilder.Properties<AppointmentId>().HaveConversion<GuidIdentifierValueConverter<AppointmentId>>();
     }
 
     protected override void BuildModel(ModelBuilder modelBuilder)
@@ -126,6 +133,78 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
             // 書き込みは INSERT … ON CONFLICT DO UPDATE の SQL だけで行う（同じ患者・同じ日の受付の作成を1件ずつにするロック）。
             entity.ToTable("patient_day", t => t.HasCheckConstraint("ck_patient_day_encounter_count", "encounter_count >= 0"));
             entity.HasKey(x => new { x.TenantId, x.PatientId, x.ServiceDate });
+        });
+
+        BuildAppointmentModel(modelBuilder);
+    }
+
+    /// <summary>
+    /// 予約の3つの表（docs/specs/appointments.md 5.2節）。書き込みは AppointmentStore の SQL だけで行う（EF の変更の追跡を使わない）。
+    /// 移行の SQL で足すもの（EF のモデルには出ない）：出来事のつながりの外部キー
+    /// (tenant_id, appointment_id, previous_sequence, from_status) → (tenant_id, appointment_id, sequence, to_status)、
+    /// 出来事 → 受付の外部キー（T-1 では (tenant_id, encounter_id) → reception.encounter。T-2 で予約も含める形に変える）、
+    /// appointment_state の守る列のトリガー、行単位のセキュリティ、権限（appointment・appointment_event は SELECT と INSERT だけ）。
+    /// </summary>
+    private static void BuildAppointmentModel(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<AppointmentRow>(entity =>
+        {
+            entity.ToTable("appointment");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id });
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.PatientId }); // 受付から予約と患者の組で指す（T-2）
+            entity.HasIndex(x => new { x.TenantId, x.CreatedBy, x.CreateRequestId }).IsUnique();
+            entity.HasIndex(x => new { x.TenantId, x.PatientId });
+        });
+
+        modelBuilder.Entity<AppointmentEventRow>(entity =>
+        {
+            entity.ToTable("appointment_event", t =>
+            {
+                t.HasCheckConstraint("ck_appointment_event_sequence", "sequence >= 1");
+                // 2つ目の項の IS NOT NULL を省かない（省くと sequence >= 2 で previous_sequence が NULL の行が NULL で素通りする。5.2節の注）。
+                t.HasCheckConstraint("ck_appointment_event_previous_sequence",
+                    "(sequence = 1 AND previous_sequence IS NULL) OR (sequence > 1 AND previous_sequence IS NOT NULL AND previous_sequence = sequence - 1)");
+                t.HasCheckConstraint("ck_appointment_event_from_status", "(previous_sequence IS NULL) = (from_status IS NULL)");
+                t.HasCheckConstraint("ck_appointment_event_to_status", $"to_status IN ({AppointmentCodes.StatusSqlList})");
+                // 1件目を別の項に分ける（IN に NULL を含む組を書くと、from_status が NULL の行が NULL で素通りする。5.2節の注）。
+                t.HasCheckConstraint("ck_appointment_event_cause", AppointmentCodes.TransitionCheckSql);
+                t.HasCheckConstraint("ck_appointment_event_start_time", "date_part('second', start_time) = 0");
+                t.HasCheckConstraint("ck_appointment_event_duration", "duration_minutes BETWEEN 5 AND 480");
+                t.HasCheckConstraint("ck_appointment_event_kind", $"kind IN ({AppointmentCodes.KindSqlList})");
+                t.HasCheckConstraint("ck_appointment_event_memo", "memo IS NULL OR char_length(memo) BETWEEN 1 AND 500");
+                t.HasCheckConstraint("ck_appointment_event_encounter", "(to_status IN ('arrived','fulfilled')) = (encounter_id IS NOT NULL)");
+                t.HasCheckConstraint("ck_appointment_event_cancel_reason_kind", $"cancel_reason_kind IN ({AppointmentCodes.CancelReasonKindSqlList})");
+                t.HasCheckConstraint("ck_appointment_event_cancel_reason_kind_presence", "(cause = 'cancelled') = (cancel_reason_kind IS NOT NULL)");
+                t.HasCheckConstraint("ck_appointment_event_reason", "reason IS NULL OR char_length(reason) BETWEEN 1 AND 200");
+                t.HasCheckConstraint("ck_appointment_event_reason_cause", "reason IS NULL OR cause IN ('cancelled','noshow_reverted','changed')");
+                t.HasCheckConstraint("ck_appointment_event_other_reason", "cancel_reason_kind IS DISTINCT FROM 'other' OR reason IS NOT NULL");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.ChangedAt).HasDefaultValueSql("now()");
+            entity.HasAlternateKey(x => new { x.TenantId, x.AppointmentId, x.Sequence });
+            entity.HasAlternateKey(x => new { x.TenantId, x.AppointmentId, x.Sequence, x.ToStatus }); // つながりの外部キーの参照先（移行の SQL）
+            entity.HasAlternateKey(x => new { x.TenantId, x.AppointmentId, x.Sequence, x.ToStatus, x.ServiceDate }); // いまの状態の行からの参照先
+            entity.HasOne<AppointmentRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.AppointmentId }).HasPrincipalKey(a => new { a.TenantId, a.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<DepartmentRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.DepartmentId }).HasPrincipalKey(d => new { d.TenantId, d.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<AppointmentStateRow>(entity =>
+        {
+            // 守る列（tenant_id・appointment_id）の書き換えを拒むトリガーは移行の SQL にある（EF のモデルには出ない）。
+            entity.ToTable("appointment_state");
+            entity.HasKey(x => new { x.TenantId, x.AppointmentId });
+            entity.HasIndex(x => new { x.TenantId, x.ServiceDate });
+            entity.HasOne<AppointmentRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.AppointmentId }).HasPrincipalKey(a => new { a.TenantId, a.Id }).OnDelete(DeleteBehavior.Restrict);
+
+            // いまの状態と予約の日は、必ず最後の出来事と一致する（出来事を書かずに状態・日付だけを変えると DB が拒む。5.2節）。
+            entity.HasOne<AppointmentEventRow>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.AppointmentId, x.LastSequence, x.Status, x.ServiceDate })
+                .HasPrincipalKey(e => new { e.TenantId, e.AppointmentId, e.Sequence, e.ToStatus, e.ServiceDate })
+                .OnDelete(DeleteBehavior.Restrict);
         });
     }
 }
@@ -224,6 +303,84 @@ internal sealed class PatientDayRow : ITenantScoped
     public DateOnly ServiceDate { get; set; }
 
     public int EncounterCount { get; set; }
+}
+
+/// <summary>予約の同一性（1件1行、変えない。appointments.md 5.2節）。患者は予約の同一性の一部で、変える操作を置かない。</summary>
+internal sealed class AppointmentRow : ITenantScoped
+{
+    public AppointmentId Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public PatientId PatientId { get; set; }
+
+    public DateTimeOffset CreatedAt { get; set; }
+
+    public StaffId CreatedBy { get; set; }
+
+    public bool IdentityLinkAcknowledged { get; set; }
+
+    public Guid CreateRequestId { get; set; }
+}
+
+/// <summary>予約の出来事（追記だけ。出来事ごとに状態と中身の全写し。appointments.md 5.2節）。</summary>
+internal sealed class AppointmentEventRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public AppointmentId AppointmentId { get; set; }
+
+    public int Sequence { get; set; }
+
+    public int? PreviousSequence { get; set; }
+
+    public string? FromStatus { get; set; }
+
+    public required string ToStatus { get; set; }
+
+    public required string Cause { get; set; }
+
+    public DateOnly ServiceDate { get; set; }
+
+    public TimeOnly StartTime { get; set; }
+
+    public int DurationMinutes { get; set; }
+
+    public DepartmentId DepartmentId { get; set; }
+
+    public StaffId? AttendingPhysician { get; set; }
+
+    public required string Kind { get; set; }
+
+    public string? Memo { get; set; }
+
+    public Guid? EncounterId { get; set; }
+
+    public string? CancelReasonKind { get; set; }
+
+    public string? Reason { get; set; }
+
+    public DateTimeOffset ChangedAt { get; set; }
+
+    public StaffId ChangedBy { get; set; }
+}
+
+/// <summary>予約のいまの状態（予約ごとに1行。ロックの対象。appointments.md 5.2節）。</summary>
+internal sealed class AppointmentStateRow : ITenantScoped
+{
+    public TenantId TenantId { get; private set; }
+
+    public AppointmentId AppointmentId { get; set; }
+
+    public required string Status { get; set; }
+
+    public DateOnly ServiceDate { get; set; }
+
+    public int LastSequence { get; set; }
+
+    public DateTimeOffset UpdatedAt { get; set; }
 }
 
 /// <summary>状態・遷移の契機・来院の種類の符号（visit-flow.md 5.1節）。DB の CHECK と同じ一覧。</summary>

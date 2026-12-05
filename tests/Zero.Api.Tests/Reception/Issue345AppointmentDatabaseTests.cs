@@ -12,10 +12,8 @@ namespace Zero.Api.Tests.Reception;
 /// 拒む理由の SQLSTATE：CHECK は 23514、外部キーは 23503、一意は 23505、権限・行単位のセキュリティは 42501（PostgreSQL は NOT NULL・CHECK → 一意 → 外部キーの順に確かめる）。
 /// 設計メモが決めていなくて推測した点：appointment_state の守る列のトリガーが投げる SQLSTATE（encounter_state は ZR001）は決まっていないので、
 /// 「主キー・外部キー・行単位のセキュリティで止まったのではなく、reception のトリガーの関数が止めた」ことだけを見る。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
 [Trait("Issue", "345")]
-[Trait("Status", "Pending")]
 public sealed class Issue345AppointmentDatabaseTests : AppointmentTestBase
 {
     private static async Task<T> InTransactionAsync<T>(string connectionString, Guid? tenant, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> body)

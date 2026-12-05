@@ -14,10 +14,8 @@ namespace Zero.Api.Tests.Reception;
 ///  (C) 医療機関の分離：別の医療機関の職員の書き込みは、どの順番でも 404 で何も変えない。
 /// どの場合も 5xx を返さない。落ちたら、種と操作の列（種類と順番だけ。氏名などの値は出さない）を失敗の文に出す。
 /// 予約から受付・受付の取消・記録の確定を混ぜる順番の試験は T-2（11.1 の T-2 の最後から2つ目）。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
 [Trait("Issue", "345")]
-[Trait("Status", "Pending")]
 public sealed class Issue345AppointmentOrderIndependenceTests : AppointmentTestBase
 {
     public enum Focus { History, WrongPatient, OtherTenant }
