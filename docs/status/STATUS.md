@@ -1,4 +1,4 @@
-最終更新：2026-12-05 227周目（#332・#328 の cancelled CI を再実行。#273・#274 は developer が動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 228周目（CI待ちのみ。取り込み・起動なし。#273・#274 は developer が動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
