@@ -1,4 +1,4 @@
-最終更新：2026-12-06 266周目（#342 を取り込み、#231・#216 を閉じた。#341 は再レビュー中、#320 実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 267周目（main の gitleaks 検知の原因は #343 の試験の偽の値。devops を起動。#341 は code 要修正・clinical 承認で architect を起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 267周の状況：main の Secrets（gitleaks）が失敗。原因は #343（#320）のコミットの試験の偽の値 `curl -u …`（`--remotes=origin` で枝も走査するため）。devops-320 を起動し直し（偽の値を直す・main の衝突を解く）。直ったら #343 のCI→code・security レビュー→gate-change-approved→取り込み。取り込んだら `pm.env` の古い値（75・8）の確認（フックで PM は触れない。オーナーか devops に頼む案を考える）。#341 は code 要修正（必須：`previous_sequence` の CHECK の NULL 素通り）、clinical は承認。architect-306 が直し中、直ったら code・clinical を再起動。lessons へ（未）：NULL になれる列の CHECK は一時表で NULL の行を当てて確かめる。
 - #273：PR #335 取り込み済み（2026-12-06、4者承認、gate-change-approved 済み）。#329 は閉じた。推奨は #340（backlog）に記録。lessons へ（未）：1件の崩れと連携元の失敗を分ける、設計メモの状態ごとに作る処理を確かめる、確定版と保存期間は別の性格、重い verify の同時実行で試験用DBの片付けが落ちる。qa-335 は読んで ack 済み。
 - #231（段2）：PR #342 取り込み済み（2026-12-06、code・security 承認、gate-change-approved 済み）。推奨は #320 に申し送り済み（gate-guard のコメントの参照先、ROADMAP・hypotheses が milestone.md を指す件）。authority.md 27行目の移し直しは別PR（owner-approved）。#320 の devops は実行中（scripts 側）。#306（段3）：設計メモ PR #341 は code・clinical が要修正（必須：CHECK の NULL 素通り、別患者の選び間違いの伝わり）。architect が直し中 → 直った後に再レビュー、取り込み後に qa が受入テスト、分け方は T-1〜T-4 案から決める。#297 は #320 の後。
 - #311：PR #339 取り込み済み（257周）。推奨は記録する：R1 wrapup 期限の上限＝#320 へ、security の要約の伏せ処理＝#319・#320 へ。lessons へ：最後の文の `[[ ]] && …` は終了コードを壊す、試験の書き換えは原因を絞ってから。取り込み後の最初の数周で本物の担当での表示を見る。#320 は着手可。
