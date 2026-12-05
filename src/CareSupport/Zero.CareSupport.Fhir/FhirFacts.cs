@@ -6,7 +6,7 @@ namespace Zero.CareSupport.Fhir;
 
 /// <summary>
 /// FHIR R4 のリソースを、Core に渡す事務的な事実に変える（docs/specs/care-followup.md 4.2節）。日時は日本時間の日付に直してから渡す（E2 の S20）。
-/// 予定・受診の参照は、業務上の識別子の値があればそれ、なければ「id:」を頭に付けた論理ID。形が崩れたリソースは応答の形が不正として扱う。
+/// 予定・受診の参照は、業務上の識別子の値があればそれ、なければ「id:」を頭に付けた論理ID。形が崩れたリソースは、その患者の記録の形の崩れ（<see cref="ClinicalSourceRecordMalformedException"/>）として扱う（連携元そのものの失敗にしない。6.1 の3）。
 /// </summary>
 public static class FhirFacts
 {
@@ -28,7 +28,7 @@ public static class FhirFacts
         ArgumentNullException.ThrowIfNull(patient);
         if (string.IsNullOrEmpty(patient.Id))
         {
-            throw new ClinicalSourceUnavailableException("連携元の患者に論理IDがありません。");
+            throw new ClinicalSourceRecordMalformedException("連携元の患者に論理IDがありません。");
         }
 
         var deceased = patient.Deceased switch
@@ -66,7 +66,7 @@ public static class FhirFacts
             Appointment.AppointmentStatus.EnteredInError => AppointmentState.EnteredInError,
             Appointment.AppointmentStatus.CheckedIn => AppointmentState.CheckedIn,
             Appointment.AppointmentStatus.Waitlist => AppointmentState.Waitlist,
-            _ => throw new ClinicalSourceUnavailableException("連携元の予定の状態が読めません。"),
+            _ => throw new ClinicalSourceRecordMalformedException("連携元の予定の状態が読めません。"),
         };
         return new AppointmentFact(RefOf(appointment.Identifier, appointment.Id), appointment.Id ?? string.Empty, state, JapanDate(start), start, appointment.CancelationReason?.Text);
     }
@@ -105,6 +105,6 @@ public static class FhirFacts
         var value = identifiers.FirstOrDefault(i => !string.IsNullOrEmpty(i.Value))?.Value ?? (string.IsNullOrEmpty(id) ? null : "id:" + id);
         return SourceRef.TryCreate(value, out var sourceRef)
             ? sourceRef
-            : throw new ClinicalSourceUnavailableException("連携元の予定・受診の参照の形が正しくありません。");
+            : throw new ClinicalSourceRecordMalformedException("連携元の予定・受診の参照の形が正しくありません。");
     }
 }

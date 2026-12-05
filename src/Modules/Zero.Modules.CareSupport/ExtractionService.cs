@@ -26,7 +26,8 @@ internal abstract record ExtractionResult
 /// <summary>
 /// 受診中断の抽出（docs/specs/care-followup.md 6.1節）。職員の操作で動かす（3.4節）。
 /// 1. 有効な設定を値と出どころの組で読む。条件が2つとも使われていなければ、読みをせずに件数0の実行を記録する（登録・作業の状態は更新しない）。
-/// 2・3. 台帳の active の登録ごとに、連携元から患者・予定・受診を読む（DB のトランザクションの外）。
+/// 2・3. 台帳の active の登録ごとに、連携元から患者・予定・受診を読む（DB のトランザクションの外）。1人の患者の記録の形が崩れていれば、
+///    その登録だけを malformed（読めない）として数え、ほかの登録は続ける。
 /// 4. 連携元そのものが読めなければ、途中まで読めた結果も使わず、source_failed を記録する（読めなかった患者を「受診あり」「対象外」に数えない。
 ///    登録の状態・作業の印も更新しない）。
 /// 5. Core が登録ごとに判定する。
@@ -108,16 +109,25 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
                     continue;
                 }
 
-                var lookup = await source.Source.FindPatientAsync(enrollment.Key, timeout.Token);
-                if (lookup.Patient is not { } patient)
+                try
                 {
-                    readings.Add(new Reading(enrollment, lookup.State, null, [], []));
-                    continue;
-                }
+                    var lookup = await source.Source.FindPatientAsync(enrollment.Key, timeout.Token);
+                    if (lookup.Patient is not { } patient)
+                    {
+                        readings.Add(new Reading(enrollment, lookup.State, null, [], []));
+                        continue;
+                    }
 
-                var appointments = await source.Source.ReadAppointmentsAsync(patient.Handle, since, timeout.Token);
-                var encounters = await source.Source.ReadEncountersAsync(patient.Handle, since, timeout.Token);
-                readings.Add(new Reading(enrollment, lookup.State, patient.Facts, appointments, encounters));
+                    var appointments = await source.Source.ReadAppointmentsAsync(patient.Handle, since, timeout.Token);
+                    var encounters = await source.Source.ReadEncountersAsync(patient.Handle, since, timeout.Token);
+                    readings.Add(new Reading(enrollment, lookup.State, patient.Facts, appointments, encounters));
+                }
+                catch (ClinicalSourceRecordMalformedException)
+                {
+                    // この患者の記録（Patient・Appointment・Encounter）の形だけが崩れている。この登録は読めない（malformed）とし、
+                    // ほかの登録の読みは続ける（6.1 の3）。連携元そのものの失敗（ClinicalSourceUnavailableException）はここで受けない。
+                    readings.Add(new Reading(enrollment, SourceState.Malformed, null, [], []));
+                }
             }
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)

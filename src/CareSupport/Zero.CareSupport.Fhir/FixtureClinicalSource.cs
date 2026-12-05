@@ -105,7 +105,16 @@ public sealed class FixtureClinicalSource : IClinicalSource
             return System.Threading.Tasks.Task.FromResult(new SourcePatientLookup(SourceState.Ambiguous, null));
         }
 
-        var record = FhirFacts.ToRecord(matches[0], key);
+        SourcePatientRecord record;
+        try
+        {
+            record = FhirFacts.ToRecord(matches[0], key);
+        }
+        catch (ClinicalSourceRecordMalformedException)
+        {
+            return System.Threading.Tasks.Task.FromResult(new SourcePatientLookup(SourceState.Malformed, null));
+        }
+
         var state = record.Facts.Deceased ? SourceState.Deceased : !record.Facts.Active ? SourceState.Inactive : SourceState.Readable;
         return System.Threading.Tasks.Task.FromResult(new SourcePatientLookup(state, record));
     }

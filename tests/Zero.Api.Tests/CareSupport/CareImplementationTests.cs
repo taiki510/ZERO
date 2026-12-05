@@ -41,6 +41,72 @@ public sealed class CareImplementationTests : CareTestBase
         Assert.Equal("no_longer_matching", await Db("SELECT last_match_state FROM care.task WHERE tenant_id=@t AND id=@i", ("t", c.Tenant.Id), ("i", taskId)));
     }
 
+    [Fact]
+    public async Task AC_6_1_3_one_malformed_record_marks_only_that_enrollment_and_other_patients_are_still_picked()
+    {
+        // 1人の患者の予定の参照の形が崩れていても（FHIR としては正しく、厳しい読み方も通る）、抽出全体は止めない。
+        // その登録だけを malformed（読めない）として数え、開いた作業には unreadable の印を付け、ほかの患者は拾う（6.1 の3、#335 のコードレビュー必須1）。
+        var c = await SetUpCareAsync();
+        var d0 = Today();
+        await PutSourceAsync(c,
+            PatientResource("pt-21", "P-0021"), EncounterResource("enc-21-0", "pt-21", "finished", d0.AddDays(1)),
+            PatientResource("pt-22", "P-0022"), EncounterResource("enc-22-0", "pt-22", "finished", d0));
+        await UseC2Async(c);
+        await EnrollOkAsync(c, "P-0021");
+        await EnrollOkAsync(c, "P-0022");
+        AdvanceDays(42);
+        await ExtractOkAsync(c); // P-0022 だけが42日に当たる
+        var taskB = await OpenTaskIdAsync(c, "P-0022");
+        Assert.Equal(0, await OpenTaskCountAsync(c, "P-0021"));
+
+        // P-0022 の予定の業務上の識別子に「/」（参照の形に合わない）を入れる
+        await PutSourceAsync(c, AppointmentResource("ap-22-x", "pt-22", "noshow", d0.AddDays(40), identifier: "APPT/2026/001"));
+        AdvanceDays(1);
+        var response = await ExtractAsync(c);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        Assert.Equal(1, await OpenTaskCountAsync(c, "P-0021")); // 関係のない P-0021 は拾われる
+        Assert.Equal("malformed", await Db("SELECT last_source_state FROM care.enrollment WHERE tenant_id=@t AND patient_key_value='P-0022'", ("t", c.Tenant.Id)));
+        Assert.Equal("readable", await Db("SELECT last_source_state FROM care.enrollment WHERE tenant_id=@t AND patient_key_value='P-0021'", ("t", c.Tenant.Id)));
+        Assert.Equal("unreadable", await Db("SELECT last_match_state FROM care.task WHERE tenant_id=@t AND id=@i", ("t", c.Tenant.Id), ("i", taskB)));
+        Assert.Equal("open", await TaskStatusAsync(c, taskB)); // 作業は閉じない
+        Assert.Equal("completed/1/1", await Db(
+            "SELECT outcome || '/' || created_count || '/' || unreadable_count FROM care.extraction_run WHERE tenant_id=@t ORDER BY run_at DESC LIMIT 1", ("t", c.Tenant.Id)));
+        var review = RawText((await ListTasksAsync(c, c.NurseA))[NeedsCheckField]!);
+        Assert.Contains("P-0022", review, StringComparison.Ordinal); // どの患者の記録が原因かが「台帳の要確認」で分かる
+        Assert.Contains("連携元の患者の記録の形が正しくない", review, StringComparison.Ordinal);
+        Assert.DoesNotContain("P-0021", review, StringComparison.Ordinal);
+
+        // 対照：連携元そのものが読めないときは、同じ事実でも抽出全体を 503 にし、何も書かない（6.1 の4）
+        var runsBefore = await Count("SELECT count(*) FROM care.extraction_run WHERE tenant_id=@t AND outcome='completed'", ("t", c.Tenant.Id));
+        Assert.True((await (await As(c.NurseA)).SendAsync(HttpMethod.Put, DevSourceAvailability, new JsonObject { ["available"] = false })).IsSuccessStatusCode);
+        AdvanceDays(1);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await ExtractAsync(c)).StatusCode);
+        Assert.Equal(runsBefore, await Count("SELECT count(*) FROM care.extraction_run WHERE tenant_id=@t AND outcome='completed'", ("t", c.Tenant.Id)));
+        Assert.Equal("source_failed", await Db("SELECT outcome FROM care.extraction_run WHERE tenant_id=@t ORDER BY run_at DESC LIMIT 1", ("t", c.Tenant.Id)));
+    }
+
+    [Fact]
+    public void AC_6_1_3_record_level_shape_errors_are_not_reported_as_the_source_being_unavailable()
+    {
+        // 1件の記録の形の崩れは ClinicalSourceRecordMalformedException（その登録だけ読めない）で、連携元そのものの失敗の
+        // ClinicalSourceUnavailableException（抽出全体を止める）とは別の型である。取り違えると、1件で医療機関の抽出全体が止まる。
+        var badRef = new Hl7.Fhir.Model.Appointment
+        {
+            Id = "ap-1",
+            Status = Hl7.Fhir.Model.Appointment.AppointmentStatus.Booked,
+            Start = new DateTimeOffset(2026, 12, 2, 10, 0, 0, TimeSpan.FromHours(9)),
+            Identifier = [new Hl7.Fhir.Model.Identifier(AppointmentSystem, "APPT/2026/001")],
+        };
+        Assert.Throws<ClinicalSourceRecordMalformedException>(() => FhirFacts.ToFact(badRef));
+        var noId = new Hl7.Fhir.Model.Patient { Identifier = [new Hl7.Fhir.Model.Identifier(PatientSystem, "P-0001")] };
+        Assert.Throws<ClinicalSourceRecordMalformedException>(() => FhirFacts.ToRecord(noId, SourcePatientKey.FromStored(PatientSystem, "P-0001")));
+        Assert.False(typeof(ClinicalSourceUnavailableException).IsAssignableFrom(typeof(ClinicalSourceRecordMalformedException)));
+        // 対照：形の正しい予定は読める
+        badRef.Identifier = [new Hl7.Fhir.Model.Identifier(AppointmentSystem, "APPT-2026-001")];
+        Assert.Equal("APPT-2026-001", FhirFacts.ToFact(badRef)!.Ref.Value);
+    }
+
     // ---- Core の判定（9.1節。E2 の筋書きのうち、通し試験で確かめていない境目） ----
 
     private static readonly DateOnly Today0 = new(2026, 12, 2);

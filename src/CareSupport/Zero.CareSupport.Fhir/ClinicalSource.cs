@@ -7,6 +7,8 @@ namespace Zero.CareSupport.Fhir;
 /// FHIR R4 の検索に対応する読み方だけを持つ：患者を鍵で引く（Patient?identifier=）、患者の予定（Appointment?patient=&amp;date=ge）、
 /// 患者の受診（Encounter?patient=&amp;date=ge）。病名・検査値・処方・観察は口に持たない（読めなければ抽出の条件に紛れ込まない。F-23）。
 /// 連携元そのものが読めない（接続できない、時間切れ、応答の形が不正）ときは <see cref="ClinicalSourceUnavailableException"/> を出す。
+/// 1人の患者の記録の形が正しくないときは、<see cref="FindPatientAsync"/> は <see cref="SourceState.Malformed"/> を返し、
+/// 予定・受診の読みは <see cref="ClinicalSourceRecordMalformedException"/> を出す（抽出はその登録だけを読めないとする。6.1 の3）。
 /// 読みは DB のトランザクションの外で、書き込みの前に済ませる（4.2節）。
 /// </summary>
 public interface IClinicalSource
@@ -36,8 +38,26 @@ public sealed record SourcePatientRecord(SourcePatientHandle Handle, SourcePatie
 /// </summary>
 public sealed record SourcePatientLookup(SourceState State, SourcePatientRecord? Patient);
 
+/// <summary>
+/// 連携元の読みの失敗の共通の型。連携元そのものの失敗（<see cref="ClinicalSourceUnavailableException"/>）と、
+/// 1人の患者の記録の形の崩れ（<see cref="ClinicalSourceRecordMalformedException"/>）の2つだけがある。
+/// 画面の表示や登録の確かめのように、1人の患者だけを読む口は、どちらも「読めない」として扱ってよい。抽出は2つを分けて扱う（6.1 の3・4）。
+/// </summary>
+public abstract class ClinicalSourceReadException : Exception
+{
+    protected ClinicalSourceReadException(string message)
+        : base(message)
+    {
+    }
+
+    protected ClinicalSourceReadException(string message, Exception? innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
 /// <summary>連携元そのものが読めない（接続できない、時間切れ、応答の形が不正）。抽出は途中まで読めた結果も使わない（6.1 の4）。</summary>
-public sealed class ClinicalSourceUnavailableException : Exception
+public sealed class ClinicalSourceUnavailableException : ClinicalSourceReadException
 {
     public ClinicalSourceUnavailableException()
         : base("連携元を読めませんでした。")
@@ -50,6 +70,30 @@ public sealed class ClinicalSourceUnavailableException : Exception
     }
 
     public ClinicalSourceUnavailableException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
+
+/// <summary>
+/// 連携元は読めたが、1人の患者の記録（Patient・Appointment・Encounter）の形が正しくない（論理IDがない、参照の値が鍵の形に合わない、状態が読めない）。
+/// 抽出はその登録だけを <see cref="SourceState.Malformed"/>（読めない）として数え、ほかの患者の判定は続ける（6.1 の3）。
+/// 1件の崩れで医療機関の抽出全体を止めると、関係のない患者も拾われなくなるため（#335 のコードレビュー必須1）。
+/// 文には入力の値を入れない。
+/// </summary>
+public sealed class ClinicalSourceRecordMalformedException : ClinicalSourceReadException
+{
+    public ClinicalSourceRecordMalformedException()
+        : base("連携元の患者の記録の形が正しくありません。")
+    {
+    }
+
+    public ClinicalSourceRecordMalformedException(string message)
+        : base(message)
+    {
+    }
+
+    public ClinicalSourceRecordMalformedException(string message, Exception innerException)
         : base(message, innerException)
     {
     }

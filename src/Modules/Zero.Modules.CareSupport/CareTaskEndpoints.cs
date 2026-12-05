@@ -350,7 +350,7 @@ internal static class CareTaskEndpoints
 
             return null;
         }
-        catch (ClinicalSourceUnavailableException)
+        catch (ClinicalSourceReadException)
         {
             return CareInput.SourceUnavailable();
         }

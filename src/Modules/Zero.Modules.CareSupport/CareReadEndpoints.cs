@@ -213,7 +213,7 @@ internal static class CareReadEndpoints
                 display.Phone,
                 appointments);
         }
-        catch (ClinicalSourceUnavailableException)
+        catch (ClinicalSourceReadException)
         {
             return fallback;
         }

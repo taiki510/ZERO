@@ -67,7 +67,7 @@ internal static class CareEnrollmentEndpoints
         {
             lookup = await source.Source.FindPatientAsync(key.Value, ct);
         }
-        catch (ClinicalSourceUnavailableException)
+        catch (ClinicalSourceReadException)
         {
             return CareInput.SourceUnavailable();
         }
@@ -166,7 +166,7 @@ internal static class CareEnrollmentEndpoints
         {
             lookup = await source.Source.FindPatientAsync(key.Value, ct);
         }
-        catch (ClinicalSourceUnavailableException)
+        catch (ClinicalSourceReadException)
         {
             return CareInput.SourceUnavailable();
         }
