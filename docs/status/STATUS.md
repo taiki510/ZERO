@@ -1,4 +1,4 @@
-最終更新：2026-12-05 196周目（#322 は code・security 承認、clinical を再レビューに起動。#321 は再レビュー中。product-reviewer が M2.5 を見直し中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 197周目（#321 は code 承認・security 要修正、architect を起動して S-1 を直させる。#322 は clinical を再レビュー中。product-reviewer が M2.5 を見直し中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -35,6 +35,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 197周：#321 は security 要修正（S-1：取り込んだ管理者の乗っ取り防止）、architect 起動済み。以下は196周の記述。
 - 196周：#322（code・security 承認済み、clinical を再レビュー中。承認後 取り込み）・#321（code・security）を再レビュー中。#315(#276)・#316(#272)・#323(#319) は担当が動作中なので終わってからレビュー。product-reviewer（M2.5）が終わったら台帳の「結果」「見直しの結論」を埋め、decisions.md に ROADMAP M3 の2項目の追加と #228 の試しの続ける・戻すを記録する。#324 の推奨は #327（backlog）に記録済み。
 - 起動済み（188周）：#272 の #316 修正（developer）、#319（devops、先に仮想マシンで連絡が届くかの試し）、#274 設計メモ（architect）。#311・#320 は #319 の後に1件ずつ。
 - 起動済み（187周）：#212（devops）、#273 設計メモ（architect）。次の周の着手（段2、priority:high）：#319（動いている担当への連絡と区切り。先に仮想マシンで届くかを試す設計メモ→devops）→ #311・#320（同じ scripts/agents.sh・pm-loop.sh に触れるので #319 の後に1件ずつ）。#273 は architect の設計メモ（ADR-0002 との関係）、#274 は設計の要否を判断して developer。今周は1周の起動上限6に達した
