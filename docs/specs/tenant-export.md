@@ -358,6 +358,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 取り込みは、読める版を明示した一覧で持ち（v1 の時点では `[1]`）、一覧にない版は、何も書かずに拒む。古い版を読むときは、取り込みの中で今の版の形に直してから入れる。古い版の読みは、リリースした版について残し続ける（試作の間は全部）。
 - 次のどれかがあれば、何も書かずに拒む：知らない項目、足りない項目、知らない項目の種類のファイル、目録にないファイル、目録にあってないファイル、件数かハッシュ値の不一致。
 - マイルストーンの区切りで範囲を足すとき（9節）は、版を上げ、`scope` と5.3節の表を直す。
+- 版の履歴：版1（#274）。版2（#345）：予約の2つの項目の種類 `reception.appointment`（`reception/appointment.ndjson`）・`reception.appointment_event`（`reception/appointment_event.ndjson`。`startTime` は Asia/Tokyo の `HH:mm`）を足し、`reception.appointment_state` は最大の番号の出来事から作り直す（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2]`。版1の書き出しには予約のファイルがないので、取り込みでは0件として読む（項目の種類ごとに足した版を持つ。`PortableItemType.SinceFormatVersion`）。版1を名乗りながら予約のファイルを持つ書き出しは、知らない項目の種類として拒む。
 
 ## 6. 書き出しと取り込みの流れ
 

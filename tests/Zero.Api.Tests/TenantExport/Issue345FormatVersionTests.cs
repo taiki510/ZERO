@@ -1,0 +1,71 @@
+using System.Text.Json.Nodes;
+
+namespace Zero.Api.Tests.TenantExport;
+
+/// <summary>
+/// 書き出しの形の版（docs/specs/tenant-export.md 5.4節）。#345 で予約の表を足して版を2に上げた。古い版（1）の読みは残す
+/// （「古い版の読みは、リリースした版について残し続ける（試作の間は全部）」）。版1の書き出しには予約のファイルがないので、0件として読む。
+/// 実装者（#345 の開発担当）が足した試験（受入テストではない）。
+/// </summary>
+[Trait("Issue", "345")]
+public sealed class Issue345FormatVersionTests : TenantExportTestBase
+{
+    private static readonly string[] AppointmentFiles = ["reception/appointment.ndjson", "reception/appointment_event.ndjson"];
+
+    /// <summary>今の書き出しを、版1の形（予約の2つのファイルと目録の行がない）に直す。</summary>
+    private static void MakeVersion1(string folder, bool keepAppointmentFiles)
+    {
+        if (!keepAppointmentFiles)
+        {
+            foreach (var file in AppointmentFiles)
+                File.Delete(Path.Combine(folder, file));
+        }
+
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 1;
+            if (!keepAppointmentFiles)
+            {
+                var files = m["files"]!.AsArray();
+                foreach (var entry in files.Where(f => AppointmentFiles.Contains((string?)f!["path"])).ToList())
+                    files.Remove(entry);
+            }
+        });
+    }
+
+    [Fact]
+    [Trait("Req", "#274-5.4")]
+    public async Task A_version_1_export_without_appointment_files_is_still_imported_with_no_appointments()
+    {
+        var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var folder = await ExportOkAsync(s.Tenant);
+        Assert.Equal(2, (int?)ManifestOf(folder)["formatVersion"]);
+        var old = Clone(folder);
+        MakeVersion1(old, keepAppointmentFiles: false);
+        var target = await NewTargetAsync();
+
+        var (exit, _) = await ImportAsync(target, old);
+
+        Assert.Equal(0, exit);
+        Assert.True(await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)) > 0);
+        foreach (var table in new[] { "reception.appointment", "reception.appointment_event", "reception.appointment_state" })
+            Assert.Equal(0, await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", s.Tenant.Id)));
+    }
+
+    [Fact]
+    [Trait("Req", "#274-5.4")]
+    public async Task A_version_1_export_that_lists_appointment_files_is_refused_and_imports_nothing()
+    {
+        // 版1には予約の項目の種類がない。版1を名乗りながら予約のファイルを持つ書き出しは、知らない種類として拒む。
+        var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var folder = await ExportOkAsync(s.Tenant);
+        var old = Clone(folder);
+        MakeVersion1(old, keepAppointmentFiles: true);
+        var target = await NewTargetAsync();
+
+        var (exit, _) = await ImportAsync(target, old);
+
+        Assert.NotEqual(0, exit);
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)));
+    }
+}

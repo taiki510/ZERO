@@ -66,6 +66,10 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 連携DB | `tests/Zero.Api.Tests/BillingLink/Issue246BillingLinkDatabaseTests.cs` |
 | 連携障害 | `tests/Zero.Api.Tests/BillingLink/Issue246BillingLinkResilienceTests.cs` |
 | 連携台本 | `tests/Zero.Api.Tests/BillingLink/ReceiptSystemContract/`（振る舞いの台本と模擬の相手の故障） |
+| 予約API | `tests/Zero.Api.Tests/Reception/Issue345AppointmentAcceptanceTests.cs` |
+| 予約DB | `tests/Zero.Api.Tests/Reception/Issue345AppointmentDatabaseTests.cs` |
+| 予約順番 | `tests/Zero.Api.Tests/Reception/Issue345AppointmentOrderIndependenceTests.cs`（操作の順番を乱数（種を固定）で入れ替える） |
+| 予約書出 | `tests/Zero.Api.Tests/Reception/Issue345AppointmentExportTests.cs` |
 
 ## 出典
 
@@ -365,8 +369,9 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：架空の患者が糖尿病の再診の予約日に来なかった。医事職員が予約を「取り消し」にする（または、予約の型に「来院せず」がなく、取り消しか受付の取消に押し込む）。抽出は取り消した予約を対象にしないので、この患者は拾われない（E2 の S09 の B）。
 - 害：受診が途切れた患者に誰も連絡せず、治療の中断に気づくのが遅れる。
 - 対策：予約に「予約済み・来院・受診済み・来院せず・取り消し」を分けて持ち、来院せずを取り消しにも受付の `cancelled` にも押し込まない（REQ-101 の7、#306）。境界で FHIR の Appointment の noshow と cancelled に分けて変換する（#306・#308）。設計：`docs/specs/appointments.md` 5.2・6.1（出来事の種類ごとの前と次の状態の組を DB の CHECK で限る）、9.1（Appointment への対応）、ADR-0031。取消は理由の種類を必須にし、来院せずとは別の操作にする（同 7.1）。
-- 確かめている試験：まだない（#306・#308 で置く）
-- まだ確かめていないこと：すべて。医事職員が来院しなかった予約を誤って「取り消し」にする操作の誤りは、型を分けても防げない（対策の限界。取り消しの理由と来院せずの違いの見せ方は `appointments.md` 13節（画面の設計）に渡した）。予約なしで受け付けた患者の予約が「予約済み」のまま残り、職員が誤って来院せずにしうる（`appointments.md` 10.2。抽出は受付で判定するので漏れない）。予約日を過ぎた予約を変更で先の日付に動かして来なかった事実を上書きする道は、API の 409 `appointment-overdue` で止める（同 7.1。試験は T-1）。
+- 作った対策（#345、T-1）：予約の表（`reception.appointment`・`appointment_event`・`appointment_state`）。出来事の `(cause, from_status, to_status)` を 6.1 の8つの組に限る CHECK（1件目を別の項に分けた形）、`previous_sequence` の CHECK（2件目以降は非NULL）、前の出来事の「次」とこの出来事の「前」を結ぶ外部キー、いまの状態の行を最後の出来事（状態・番号・予約の日）に結ぶ外部キー。来院せず（`POST /api/appointments/{id}/no-show`）と取消（`…/cancel`。理由の種類が必須で、`noshow` は種類にない）を別の口にし、取り消し・来院せずからは戻し以外に進めない。予約日を過ぎた予約の変更は 409 `appointment-overdue`。書き出しで出来事を書き出し、取り込みで組・番号・つながりを確かめる。
+- 確かめている試験：予約API `REQ101_7_HZ201_booked_noshow_and_cancelled_are_reached_by_their_operations_and_the_list_tells_noshow_from_cancelled`・`REQ101_4_noshow_and_revert_keep_who_and_when_and_copy_the_previous_content`・`REQ101_7_a_future_appointment_cannot_be_marked_noshow_422_and_nothing_is_written`・`REQ101_4_cancelled_and_noshow_appointments_go_nowhere_except_revert_from_noshow_and_nothing_is_written`・`REQ101_4_HZ201_an_overdue_appointment_cannot_be_changed_in_any_item_409_appointment_overdue`・`stopped_midway_when_the_audit_cannot_be_written_no_appointment_or_event_is_left`、予約DB `REQ101_4_events_outside_the_transition_table_or_breaking_the_chain_are_refused_by_the_database`・`REQ101_7_HZ201_a_first_event_other_than_created_booked_is_refused_by_the_check`・`REQ101_7_HZ201_a_noshow_appointment_cannot_return_to_booked_through_a_later_event_without_previous_sequence`・`REQ101_7_the_state_row_cannot_differ_from_the_last_event_even_for_the_owner`・`REQ101_4_app_connection_cannot_rewrite_the_identifying_columns_of_the_state_row`、予約順番 `REQ101_4_HZ201_appointment_history_patient_and_tenant_hold_in_any_order_of_operations`、予約書出 `REQ101_4_appointments_and_their_events_are_exported_and_the_import_restores_them_with_the_state_rebuilt_from_the_last_event`・`REQ101_4_import_rejects_a_file_with_a_broken_appointment_history_and_imports_nothing`（#345）。FHIR の Appointment への変換（noshow と cancelled の分け）は #308 で置く
+- まだ確かめていないこと：来院・受診済みへの到達（予約から受付・記録の確定。T-2）と FHIR への変換（#308）。医事職員が来院しなかった予約を誤って「取り消し」にする操作の誤りは、型を分けても防げない（対策の限界。取り消しの理由と来院せずの違いの見せ方は `appointments.md` 13節（画面の設計）に渡した）。予約なしで受け付けた患者の予約が「予約済み」のまま残り、職員が誤って来院せずにしうる（`appointments.md` 10.2。抽出は受付で判定するので漏れない）。予約日を過ぎた予約を変更で先の日付に動かして来なかった事実を上書きする道は、API の 409 `appointment-overdue` で止める（同 7.1。試験は T-1）。
 
 ### HZ-202 予約を取り消して取り直していない・次の予約がない患者が、抽出の条件の上で拾えない
 
@@ -399,8 +404,9 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：医事職員が電話で予約を受けるとき、保険証も診察券も手元になく、同じ読みの別の患者（架空の「ヤマダ ハナコ」が2人いる、など）を選んで予約を作る。当日、本人が来院すると、職員は予約一覧の行から予約の患者を開き、予約から受付を作る。受付は予約の患者で作られ、API の照らし（開いた患者 = 予約の患者）も受付 → 予約の外部キーも、両方が同じ誤った患者なので通る。患者を誤る時点が、窓口で本人を前にする受付から、本人を確かめられない電話の予約に前倒しになる。
 - 害：医師が別の患者の受付で記録を書いて確定し、別人の診療録に所見や計画が残り、会計も別人に付く（HZ-108・HZ-106 と同じ害）。本当の予約の患者には予約が残り、抽出では来院した本人が「受診なし」、取り違えた相手が「受診あり」に見える（HZ-204 と同じ害）。
 - 対策：予約の作成の応答と予約一覧の行に、同じ読みの患者の有無と同一人物の疑いの印を出す（`appointments.md` 7.1）。予約を作る段で生年月日などで患者を確かめられるようにし、予約から受付を作る段で開いた患者の識別情報（患者番号・生年月日・同じ読みの患者の有無）を見せて来院した本人と照らせるようにする（同 13節。画面の設計で決める）。誤りに気づいたら、受付を取り消し（記録を書く前なら取り消せる。HZ-108）、予約を登録の誤りで取り消して、正しい患者で受け付け直す（同 6.4）。
-- 確かめている試験：まだない（一覧の項目は T-1、画面は T-3 で置く）
-- まだ確かめていないこと：すべて。DB の制約と API では防げない（対策の限界。`appointments.md` 10.2）。当日の受付の段での本人の確かめは画面で決まり、まだ設計していない（13節）。記録を書いた後に気づいた場合は、HZ-108 と同じく M2.5 では受付を取り消せない。
+- 作った対策（#345、T-1）：予約の作成の 201（と同じ職員・同じ `requestId` の送り直しの 200）に、本文の患者の識別情報（患者ID・患者番号・氏名・カナ・生年月日・年齢・性別）と、同じ読みの患者の有無・同一人物の疑いの印の有無を返す（`OpenAsync` を呼ばず、`reception.appointment_created` が患者IDつきで閲覧の記録を兼ねる。8.1）。予約一覧の行も同じ項目を、患者IDを鍵にして患者ごとの今の版から組み合わせる。印のある患者は確かめ（`identityLinkAcknowledged`）がないと 409 で作らない。
+- 確かめている試験：予約API `HZ205_create_response_carries_same_kana_and_identity_mark_flags_of_the_booked_patient`・`HZ205_create_response_identity_is_that_of_the_body_patient_not_the_look_alike_without_address_or_phone_and_is_audited_without_opening_the_patient`・`REQ101_3_HZ205_list_rows_carry_their_own_patients_identity_and_flags_time_kind_status_and_memo_presence_only`・`REQ101_1_marked_patient_needs_identity_link_acknowledgement_and_the_409_carries_no_identity_information`・`REQ101_1_resend_with_the_same_request_id_and_content_returns_200_with_the_same_identity_and_writes_nothing`（#345）。画面での見せ方は T-3 で置く
+- まだ確かめていないこと：画面（T-3）と、予約から受付を作る段（T-2・T-3）のすべて。DB の制約と API では防げない（対策の限界。`appointments.md` 10.2）。当日の受付の段での本人の確かめは画面で決まり、まだ設計していない（13節）。記録を書いた後に気づいた場合は、HZ-108 と同じく M2.5 では受付を取り消せない。
 
 ---
 
@@ -493,3 +499,4 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-06：PR #334 の臨床安全のレビュー（必須1・推奨1）を受けて、HZ-303 に記録の作成者・下書きの作成者の時点の職種を確かめる (q)(r) を足し、(p) の説明を受付の担当医の確かめに限った。HZ-302 の「確かめている試験」を試験の名前に直し、qa が直した `Export_ContainsNoRowOfOtherTenant` の古い記載を消した。
 - 2026-12-06：予約の設計メモ（`docs/specs/appointments.md`、#306）の対策の節を HZ-201・HZ-204 の「対策」に書き入れた。試験は実装のチケットで書き入れる。
 - 2026-12-06：PR #341 の臨床安全のレビュー（必須1・推奨5）を受けて、電話の予約で別の患者を選び、その誤りが予約からの受付で受付・診療録・会計に伝わる HZ-205 を足し、HZ-108・HZ-204 から参照した。HZ-201・HZ-204 の「まだ確かめていないこと」を、画面の扱いを設計メモ 13節に渡した後の形に直し、予約なしの受付で予約が残る点と、予約日を過ぎた予約の変更を止めたことを書いた（#306）。予約の不具合で確定・受付の取消ができない危険と、受付だけで帰った来院を「受診あり」に数える危険は、設計メモ14節の8・9で決めるときに足す。
+- 2026-12-06：予約の表と API（#345、T-1）を作り、HZ-201・HZ-205 に作った対策と確かめている試験を書き入れた（PR #346 の臨床安全の実装前の確かめの推奨）。試験の置き場所の表に予約の4つのファイルを足した。HZ-204 は T-2 で書き入れる。
