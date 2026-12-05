@@ -770,7 +770,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 - 手での戻しは、`encounter_status_change` の `cause` に `'manual'` を足し、`reason` を必須にする CHECK を足す。表の形は変わらない。
 - 状態を足す（`pre_examined` など）は、`to_status` の CHECK と Reception の遷移の表と順位に足す。いまの状態の行と複合の外部キーはそのまま。
 - 名前の設定（REQ-105 の4）は、符号を変えずに表示名だけを設定（ADR-0014）で持つ。会計連携が使う符号は消せない、を Reception の遷移の表で守る。
-- 予約からの受付（REQ-103 の1）は、`reception.appointment` を足し、受付に `appointment_id`（NULL 可）を足す。
+- 予約からの受付（REQ-103 の1）は、`reception.appointment` を足し、受付に `appointment_id`（NULL 可）を足す。#306 で決めた（`docs/specs/appointments.md`、ADR-0031）：予約は `reception.appointment`・`appointment_event`・`appointment_state` の3つで持ち、受付の `appointment_id` は受付を作るときだけ入れ、外部キーに患者を含める。受付の取消（6.4）は結び付いた予約を「予約済み」に戻し、記録の確定（6.2）は予約を「受診済み」にする（どちらも Reception の中）。ロックの順は appointments.md 6.6。
 
 ### 10.2 保険の対応（REQ-207 の4）
 
