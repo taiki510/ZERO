@@ -22,9 +22,7 @@ public sealed class CareDatabaseTests : CareTestBase
             ? await new IsolationDb(Root).OpenAppAsync()
             : new NpgsqlConnection(Root.Database.AdminConnectionString);
         if (connection.State != System.Data.ConnectionState.Open) await connection.OpenAsync(Ct);
-#pragma warning disable CA2100 // 試験の中の定数の SQL
         await using var command = new NpgsqlCommand(sql, connection);
-#pragma warning restore CA2100
         foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
         try
         {
@@ -188,12 +186,14 @@ public sealed class CareDatabaseTests : CareTestBase
             WHERE ns.nspname='care' AND con.contype='f' AND con.confrelid = 'care.extraction_run'::regclass AND con.condeferrable AND con.condeferred
             """);
         Assert.True(deferred >= 4, $"遅らせて照らす外部キーが {deferred} 個（task.created_by_run_id・task.last_run_id・enrollment.last_run_id・enrollment.source_state_since_run_id の4つが要る）");
-        // 実行の行のない作業は、コミットできない
+        // 実行の行のない作業は、コミットできない。開いた作業の一意（患者・種類ごとに1つ）に当たらないよう取り消した作業として入れ、
+        // 状態ごとの列の組の CHECK（5.2。cancelled なら cancel_reason・closed_at・closed_by が要る）は満たす。CHECK は行を入れたときに、
+        // 遅らせた外部キーはコミットのときに照らすので、CHECK を満たさないと外部キーの違反まで届かない
         Assert.Equal(ForeignKey, await SqlStateAsync("""
-            INSERT INTO care.task (tenant_id, id, kind, enrollment_id, patient_key_system, patient_key_value, status, created_at, created_by_run_id, fact_fingerprint, version)
-            SELECT tenant_id, gen_random_uuid(), kind, enrollment_id, patient_key_system, patient_key_value, 'cancelled', created_at, gen_random_uuid(), fact_fingerprint, 1
+            INSERT INTO care.task (tenant_id, id, kind, enrollment_id, patient_key_system, patient_key_value, status, created_at, created_by_run_id, fact_fingerprint, version, cancel_reason, closed_at, closed_by)
+            SELECT tenant_id, gen_random_uuid(), kind, enrollment_id, patient_key_system, patient_key_value, 'cancelled', created_at, gen_random_uuid(), fact_fingerprint, 1, 'other', now(), @s
             FROM care.task LIMIT 1
-            """));
+            """, ("s", c.NurseA.StaffId)));
     }
 
     [Fact]
