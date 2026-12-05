@@ -159,7 +159,7 @@ Settings → Actions → Runners で、3台が Idle（待機中）になって�
 | --- | --- | --- |
 | 使用量が上限に近い（区切る） | 上限を超えた枠のリセット時刻の5分後まで。ただし1時間ごとに使用量を確かめ直し、上限を下回っていればその時点で再開する（手動のリセット、予定より早いリセット、上限の引き上げに備える） | `ZERO_LOOP_RESET_MARGIN_SEC`（リセット後の余裕、既定 300）、`ZERO_LOOP_USAGE_RECHECK_SEC`（確かめ直す間隔、既定 3600） |
 | 使用量を測れない | 10分 | `ZERO_LOOP_UNKNOWN_WAIT_SEC`（既定 600） |
-| PMが「今は進められる作業がない」とした | 20分 | `ZERO_LOOP_IDLE_WAIT_SEC`（既定 1200） |
+| PMが「今は進められる作業がない」とした | 20分。ただし、1分ごとに担当を見て、担当が終わった・持ち時間を超えた・無言が続く・頼んだ成果の後も動いている・プッシュのないまま90分動いている、のどれかがあれば待ち終えて次の周を始める（#311） | `ZERO_LOOP_IDLE_WAIT_SEC`（既定 1200）、`ZERO_LOOP_AGENT_POLL_SEC`（担当を見る間隔、既定 60）、`ZERO_SUPERVISE_QUIET_SEC`（無言の目安、既定 1200）、`ZERO_SUPERVISE_AFTER_OUTPUT_SEC`（成果の後の目安、既定 900） |
 | 運転設定が「停止」 | 15分（Claude は起動しない） | `ZERO_LOOP_STOPPED_WAIT_SEC`（既定 900） |
 | 運転設定を確かめられない（main を最新にできず、origin にも尋ねられない、または STATUS.md に運転設定の行がない。#169） | 10分（Claude は起動しない。手元の古い運転設定では判断しない） | `ZERO_LOOP_UNKNOWN_WAIT_SEC`（既定 600） |
 | 前のサイクルが動いている | 10分 | `ZERO_LOOP_BUSY_WAIT_SEC`（既定 600） |
@@ -223,15 +223,16 @@ ZERO_NTFY_TOPIC=<トピック名>   # 英数字と _ - の64文字まで
 | 止まり | 目安（`~/.config/zero/pm.env` で変えられる） | 見る側 |
 | --- | --- | --- |
 | PMの周は回る（2周以上）のに、実質の変化（開いているPRの顔ぶれ・先端のコミットの変化、main への `docs/status/`・`docs/process/lessons.md` の外を変えるコミット）がない。使用量の待ち・運転設定の「停止」・監視役の緊急停止の間は知らせず、明けた後に改めて数える。失敗などで周が回らない間は、下の「PMの周が回っていない」として知らせる | 90分（`ZERO_STALL_PROGRESS_SEC`） | 連続運転 |
-| 担当（`scripts/agents.sh`）が、起動か最後のプッシュから、プッシュも最終報告もないまま動いている。同じ役割・同じチケットの前の担当が中断・時間切れ・止めたで終わったか、止まりとして知らせていれば「N回目」と書く | 90分（`ZERO_STALL_AGENT_SEC`） | 連続運転 |
+| 担当（`scripts/agents.sh`）が、起動か最後のプッシュから、プッシュも最終報告もないまま動いている。まずPMが扱い（連続運転の見張りが「プッシュのないまま動いている」としてPMを起こす。#311）、オーナーに知らせるのは次のどれかのときだけ：同じ役割・同じチケットで2回目（前の担当が中断・時間切れ・止めた・上限で区切ったで終わったか、止まりとして知らせた。「N回目」と書く）、PMの周が回っていない（運転設定の「停止」・使用量の待ち・監視役の緊急停止・失敗の待ちの間、または直近のPMの周が3時間より前）、見張りがその担当の様子を読めない（#311 の前に起動した担当など）、PMにその担当の出来事を渡してから1時間たっても、PMが続けさせる（`keep`）・連絡（`tell`）・区切り（`wrapup`）・停止（`stop`）のどれもしていない。知らせた理由を本文に書く | 90分（`ZERO_STALL_AGENT_SEC`）。PMの手当てを待つ長さは1時間（`ZERO_STALL_PM_GRACE_SEC`） | 連続運転 |
 | 運転は稼働中なのに、PMの周（Claude のPMが最後まで動いた周）が回っていない。待ちの理由（使用量の待ちと再開の見込み、作業なしの待ち、失敗など）を書く。運転設定の「停止」と監視役の緊急停止の間は知らせず、明けた時刻から数える | 3時間（`ZERO_STALL_CYCLE_SEC`） | 連続運転 |
 | 連続運転が動いた記録（`~/.local/state/zero/pm-loop-heartbeat`）が途絶えた（プロセスが止まった、周の中で止まった）。main の運転設定が「停止」なら知らせない | 3時間（同上） | 監視役 |
 
 - 本文は番号・状況・URL だけ（担当のID・役割・チケット番号・経過時間など）。トピック名の扱い、送れなかったときの扱いは上の通知と同じ
 - 知らせたものは `~/.local/state/zero/stall-watch-sent` に記録し、同じ止まりは重ねて送らない（14日で消す）。止まりが解けて、また止まったら、新しい止まりとして送る
 - 担当のプッシュは、担当の作業コピーで git を動かさず、git が書く記録（`~/ZERO/.git/logs/refs/remotes/origin/` の下）から読む
+- 担当の止まりをPMに任せたときは、ログに「止まりはPMに任せました」と書く。PMに渡した出来事は `~/.local/state/zero/pm-wake.log`、PMの手当ては担当の記録の `messages.log` にある
 
-`scripts/pm-loop.sh`・`scripts/pm-cycle.sh`・`scripts/usage-check.sh`・`scripts/host/owner-notify.sh`・`scripts/host/stall-watch.sh` を直したときは、偽の claude を使う試験 `scripts/host/test-pm-loop.sh` と、止まりの判定の試験 `scripts/host/test-stall-watch.sh` を通す（本物の claude・ntfy・GitHub は呼ばない。2分ほど。CIでも毎回動く）。
+`scripts/pm-loop.sh`・`scripts/pm-cycle.sh`・`scripts/usage-check.sh`・`scripts/host/owner-notify.sh`・`scripts/host/stall-watch.sh`・`scripts/host/agent-status.sh` を直したときは、偽の claude を使う試験 `scripts/host/test-pm-loop.sh` と、止まりの判定の試験 `scripts/host/test-stall-watch.sh`（`agents.sh`・`agent-status.sh` なら `scripts/host/test-agents.sh` も）を通す（本物の claude・ntfy・GitHub は呼ばない。2分ほど。CIでも毎回動く）。
 
 ### 14. Windows の再起動の後に、仮想マシンを自動で起動する（任意）
 

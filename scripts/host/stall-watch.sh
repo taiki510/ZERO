@@ -13,8 +13,10 @@
 #                        今に進める（再開した後に、2周回って90分たつまで知らせない）。失敗などで周が回っていない間は
 #                        送らず、nocycle に任せる
 #   agent:<ID>:<基準>    担当（scripts/agents.sh）が、起動か最後のプッシュ（基準）から ZERO_STALL_AGENT_SEC、プッシュも
-#                        最終報告もないまま動いている。同じ役割・同じチケットの前の担当が中断・時間切れ・止めたで
-#                        終わっているか、前の担当も止まりとして知らせていれば、「N回目」として知らせる
+#                        最終報告もないまま動いている。まずPMが扱い（#311）、知らせるのは、同じ役割・同じチケットで2回目
+#                        （前の担当が中断・時間切れ・止めた・上限で区切ったで終わったか、止まりとして知らせた。
+#                        agent_counts_as_stall）、PMの周が回っていない、見張りがその担当の様子を読めない、PMに出来事を
+#                        渡してから ZERO_STALL_PM_GRACE_SEC 手を打っていない、のどれかのときだけ（stall_check_agents）
 #   nocycle:<最後の周>   運転は稼働中なのに、PMの周（Claude のPMが最後まで動いた周）が ZERO_STALL_CYCLE_SEC 回っていない。
 #                        連続運転が知っている待ちの理由（使用量の待ち、作業なしの待ち、失敗など）を書く。運転設定の
 #                        「停止」と監視役の緊急停止（それぞれオーナーが決めたもの・別に知らせるもの）は知らせない。
@@ -34,6 +36,7 @@
 #   stall-watch-started    見張りを始めた時刻か、停止・緊急停止が最後に続いていた時刻（PMの周が回っていない長さの基準。
 #                          最後のPMの周より新しいときに使う）
 #   pm-loop-heartbeat      連続運転が最後に動いた時刻（周の初めと、待っている間の1分〜10分ごとに書く）
+#   pm-wake.log            連続運転の見張りがPMに渡した出来事（行の頭に渡した時刻。scripts/pm-loop.sh が書く。読むだけ）
 #
 # 作業コピー（担当のものを含む）の git のコマンドは動かさない。担当のプッシュは、git が書く記録のファイル
 # （リポジトリの logs/refs/remotes/origin/ の下）を読んで知る。GitHub への問い合わせは状態のフォルダで行う
@@ -43,6 +46,7 @@
 #   ZERO_STALL_PROGRESS_SEC  既定 5400（90分）
 #   ZERO_STALL_AGENT_SEC     既定 5400（90分）
 #   ZERO_STALL_CYCLE_SEC     既定 10800（3時間）
+#   ZERO_STALL_PM_GRACE_SEC  既定 3600（1時間）。担当の止まりの出来事をPMに渡してから、PMが手を打つのを待つ長さ
 
 stall_progress_after="${ZERO_STALL_PROGRESS_SEC:-5400}"
 stall_agent_after="${ZERO_STALL_AGENT_SEC:-5400}"
@@ -50,8 +54,13 @@ stall_cycle_after="${ZERO_STALL_CYCLE_SEC:-10800}"
 [[ "$stall_progress_after" =~ ^[1-9][0-9]*$ ]] || stall_progress_after=5400
 [[ "$stall_agent_after" =~ ^[1-9][0-9]*$ ]] || stall_agent_after=5400
 [[ "$stall_cycle_after" =~ ^[1-9][0-9]*$ ]] || stall_cycle_after=10800
+stall_pm_grace="${ZERO_STALL_PM_GRACE_SEC:-3600}"
+[[ "$stall_pm_grace" =~ ^[1-9][0-9]*$ ]] || stall_pm_grace=3600
 stall_state="$HOME/.local/state/zero"
 stall_last_watch=0
+zero_agents_dir="$stall_state/agents"
+# shellcheck source=scripts/host/agent-status.sh
+. "$(dirname "${BASH_SOURCE[0]}")/agent-status.sh"
 
 # 連続運転が動いていることを記録する（心拍）
 stall_heartbeat() {
@@ -145,67 +154,11 @@ stall_watch() (
 )
 
 # ---- 担当 ----
-# 担当の状態（scripts/agents.sh の agent_state と同じ決め方。agents.sh は読み込めないので写してある）
-stall_agent_state() {
-  local d="$stall_state/agents/$1" rc pid started
-  if [[ -f "$d/exit" ]]; then
-    rc="$(cat "$d/exit" 2>/dev/null)"
-    if [[ -e "$d/stopped" ]]; then echo "止めた"; return; fi
-    case "$rc" in
-      0) echo "終了" ;;
-      124|137) echo "時間切れ" ;;
-      *) echo "失敗" ;;
-    esac
-    return
-  fi
-  pid="$(cat "$d/pid" 2>/dev/null)"
-  started="$(stall_meta "$1" started)"
-  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null \
-      && tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q "agents.sh _run $1"; then
-    echo "実行中"
-  elif [[ ! -f "$d/pid" && "$started" =~ ^[0-9]+$ ]] && (( $(date +%s) - started < 60 )); then
-    echo "実行中"
-  else
-    echo "中断"
-  fi
-}
-stall_meta() { sed -n "s/^$2=//p" "$stall_state/agents/$1/meta" 2>/dev/null | tail -n 1; }
-stall_agent_ids() {
-  local d
-  for d in "$stall_state"/agents/*/; do
-    d="${d%/}"; d="${d##*/}"
-    [[ "$d" =~ ^[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*-[0-9]+(-[0-9]+)?$ ]] && echo "$d"
-  done
-}
-
-# 担当が最後にプッシュした時刻（なければ 0）。担当の作業コピーの HEAD（ブランチ、またはブランチなしのコミット）を
-# ファイルから読み、origin の追跡ブランチの記録（git が push・fetch のたびに書く reflog）から時刻を拾う。
-# 今より先の時刻は捨てる（担当が書き換えられるファイルなので、未来の時刻で知らせを止められないようにする）
-stall_agent_last_push() {
-  local wt gd common head branch logs best=0 ts f
-  wt="$(stall_meta "$1" worktree)"
-  [[ -n "$wt" && -f "$wt/.git" ]] || { echo 0; return; }
-  gd="$(sed -n 's/^gitdir: //p' "$wt/.git" | head -n 1)"
-  [[ -n "$gd" && -f "$gd/HEAD" && -f "$gd/commondir" ]] || { echo 0; return; }
-  [[ "$gd" == /* ]] || gd="$wt/$gd"
-  common="$(cd "$gd" 2>/dev/null && cd "$(head -n 1 commondir)" 2>/dev/null && pwd)" || { echo 0; return; }
-  logs="$common/logs/refs/remotes/origin"
-  [[ -d "$logs" ]] || { echo 0; return; }
-  head="$(head -n 1 "$gd/HEAD")"
-  if [[ "$head" =~ ^ref:\ refs/heads/(.+)$ ]]; then
-    branch="${BASH_REMATCH[1]}"
-    [[ "$branch" != *..* && -f "$logs/$branch" ]] || { echo 0; return; }
-    ts="$(awk -F'\t' -v now="$now" '{ n = split($1, a, " "); if (a[n-1] ~ /^[0-9]+$/ && a[n-1] + 0 <= now + 0) print a[n-1] }' "$logs/$branch" | sort -n | tail -n 1)"
-    [[ "$ts" =~ ^[0-9]+$ ]] && best=$ts
-  elif [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
-    # ブランチなしで「git push origin HEAD:<ブランチ>」とした場合：今の HEAD を新しい値として記録した行を探す
-    while IFS= read -r -d '' f; do
-      ts="$(awk -F'\t' -v h="$head" -v now="$now" '{ n = split($1, a, " "); if (a[2] == h && a[n-1] ~ /^[0-9]+$/ && a[n-1] + 0 <= now + 0) print a[n-1] }' "$f" | sort -n | tail -n 1)"
-      [[ "$ts" =~ ^[0-9]+$ ]] && (( ts > best )) && best=$ts
-    done < <(find "$logs" -type f -print0 2>/dev/null)
-  fi
-  echo "$best"
-}
+# 担当の状態・ID・最後のプッシュは scripts/host/agent-status.sh（agents.sh・pm-loop.sh と同じ決め方）
+stall_meta() { as_meta "$@"; }
+stall_agent_state() { agent_state "$@"; }
+stall_agent_ids() { agent_ids; }
+stall_agent_last_push() { agent_last_push "$@"; }
 
 # 動いている担当の一覧（PMの周の止まりの知らせに添える）：役割 #番号（N分）。5人まで
 stall_running_summary() {
@@ -222,33 +175,79 @@ stall_running_summary() {
   echo "$s"
 }
 
+# PMの周が回っているか：直近の周の終了コードが 0・10 で、人が直す状態でなく、直近のPMの周が ZERO_STALL_CYCLE_SEC より新しい。
+# 運転設定の「停止」・使用量の待ち・緊急停止・失敗の待ちの間はPMを起こさない（pm-loop.sh）ので、回っていないとみなす
+stall_pm_cycling() {
+  local last
+  case "$rc" in 0|10) ;; *) return 1 ;; esac
+  [[ "$manual" == 1 ]] && return 1
+  last="$(tail -n 1 "$stall_state/stall-watch-pm-cycles" 2>/dev/null)"
+  [[ "$last" =~ ^[0-9]+$ ]] && (( now - last < stall_cycle_after ))
+}
+# その担当についての出来事を、PMに最後に渡した時刻（pm-wake.log の行の頭。なければ 0）
+stall_handed_at() {
+  awk -F'\t' -v id="$1" -v now="$now" '$3 == id && $1 ~ /^[0-9]+$/ && $1 + 0 <= now + 0 { if ($1 + 0 > m) m = $1 + 0 } END { print m + 0 }' \
+    "$stall_state/pm-wake.log" 2>/dev/null || echo 0
+}
+# PMがその担当に最後に手を打った時刻（keep・tell・wrapup・stop。担当の messages.log。なければ 0）。上限の区切り
+# （wrapup-limit）は数えない
+stall_pm_action_at() {
+  awk -v now="$now" '$1 ~ /^[0-9]+$/ && $1 + 0 <= now + 0 && ($2 == "keep" || ($2 == "queued" && ($4 == "tell" || $4 == "wrapup")) || ($2 == "stopped" && $3 == "pm")) { if ($1 + 0 > m) m = $1 + 0 } END { print m + 0 }' \
+    "$stall_state/agents/$1/messages.log" 2>/dev/null || echo 0
+}
+
+# 担当の止まり（起動か最後のプッシュから ZERO_STALL_AGENT_SEC、プッシュも最終報告もないまま動いている）。
+# 止まりはまずPMが扱う（#311。docs/specs/agent-supervision.md の3.5）。次のどれかのときだけオーナーに知らせる：
+#   1. 同じ役割・同じチケットで2回目（前の担当が「数える終わり方」で終わったか、止まりとして知らせた）
+#   2. PMの周が回っていない（stall_pm_cycling）
+#   3. 見張りがこの担当の出来事を作れない（stream.jsonl がない＝この変更の前に起動した担当、jq がない）
+#   4. PMに出来事を渡してから ZERO_STALL_PM_GRACE_SEC たっても、その後にPMが手を打っていない
+# 見張りが出来事を作れる担当で、まだPMに渡していないときは知らせない：同じ基準の止まりを、連続運転の見張り
+# （pm-loop.sh の supervise_agents）が「プッシュのないまま動いている」としてPMに渡し、4で数える（code-reviewer の
+# 申し送り N1。道具を使い続けていてほかの出来事のない担当でも、まずPMに渡るようにする）
 stall_check_agents() {
-  local id role ticket started push base n oid ost ostarted title msg
+  local id role ticket started push base n oid ost ostarted title msg why handed acted
   local -a ids=()
-  mapfile -t ids < <(stall_agent_ids)
+  mapfile -t ids < <(agent_ids)
   for id in "${ids[@]}"; do
-    [[ -n "$id" && "$(stall_agent_state "$id")" == "実行中" ]] || continue
-    role="$(stall_meta "$id" role)"; ticket="$(stall_meta "$id" ticket)"; started="$(stall_meta "$id" started)"
+    [[ -n "$id" && "$(agent_state "$id")" == "実行中" ]] || continue
+    role="$(as_meta "$id" role)"; ticket="$(as_meta "$id" ticket)"; started="$(as_meta "$id" started)"
     [[ "$role" =~ ^[a-z][a-z-]*$ && "$ticket" =~ ^[0-9]+$ && "$started" =~ ^[0-9]+$ ]] || continue
-    push="$(stall_agent_last_push "$id")"
+    push="$(agent_last_push "$id")"
     base=$started
     (( push > base )) && base=$push
     (( now - base >= stall_agent_after )) || continue
     key="agent:$id:$base"
     [[ -z "${sent[$key]:-}" ]] || continue
-    # 同じ役割・同じチケットの前の担当（7日以内）が、中断・時間切れ・止めたで終わったか、止まりとして知らせたもの
+    # 同じ役割・同じチケットの前の担当（7日以内）が、数える終わり方で終わったか、止まりとして知らせたもの
     n=1
     for oid in "${ids[@]}"; do
       [[ -n "$oid" && "$oid" != "$id" ]] || continue
-      [[ "$(stall_meta "$oid" role)" == "$role" && "$(stall_meta "$oid" ticket)" == "$ticket" ]] || continue
-      ostarted="$(stall_meta "$oid" started)"
+      [[ "$(as_meta "$oid" role)" == "$role" && "$(as_meta "$oid" ticket)" == "$ticket" ]] || continue
+      ostarted="$(as_meta "$oid" started)"
       [[ "$ostarted" =~ ^[0-9]+$ ]] && (( ostarted < started && ostarted >= now - 7 * 86400 )) || continue
-      ost="$(stall_agent_state "$oid")"
-      if [[ "$ost" == 中断 || "$ost" == 時間切れ || "$ost" == 止めた ]] \
-          || printf '%s\n' "${!sent[@]}" | grep -q "^agent:$oid:"; then
+      ost="$(agent_state "$oid")"
+      if agent_counts_as_stall "$ost" || printf '%s\n' "${!sent[@]}" | grep -q "^agent:$oid:"; then
         n=$(( n + 1 ))
       fi
     done
+    why=""
+    if (( n >= 2 )); then
+      why="同じチケットで${n}回目"
+    elif ! stall_pm_cycling; then
+      why="PMの周が回っていないため、PMは手を打てません"
+    elif ! agent_supervisable "$id"; then
+      why="見張りがこの担当の様子を読めないため、PMに渡せていません"
+    else
+      handed="$(stall_handed_at "$id")"; acted="$(stall_pm_action_at "$id")"
+      if (( handed > 0 && acted < handed && now - handed >= stall_pm_grace )); then
+        why="PMに知らせてから$(( (now - handed) / 60 ))分、PMが手を打っていません"
+      fi
+    fi
+    if [[ -z "$why" ]]; then
+      log "止まりの見張り：担当 ${id} の止まりはPMに任せました。"
+      continue
+    fi
     if (( push > 0 )); then
       msg="担当 ${id}（${role}、#${ticket}）が$(( (now - started) / 60 ))分動いていますが、最後のプッシュ（$(jst "$push")）から$(( (now - push) / 60 ))分、プッシュも最終報告もありません。"
     else
@@ -256,9 +255,10 @@ stall_check_agents() {
     fi
     if (( n >= 2 )); then
       title="ZERO：同じチケットの担当が再び止まっています（#${ticket}、${n}回目）"
-      msg+=$'\n'"同じチケットの前の担当も、中断・時間切れか、止まったまま終わっています（${n}回目）。担当の権限では直せない問題かもしれません。"
+      msg+=$'\n'"同じチケットの前の担当も、中断・時間切れ・止めた・上限で区切ったか、止まったまま終わっています（${n}回目）。担当の権限では直せない問題か、持ち時間の中で終えられない指示かもしれません。"
     else
       title="ZERO：担当が止まっているようです（#${ticket}）"
+      msg+=$'\n'"知らせた理由：${why}"
     fi
     stall_send "$key" "$title" "$msg" "$gh_url/issues/$ticket"
   done

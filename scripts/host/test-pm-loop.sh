@@ -16,7 +16,7 @@ for cmd in git jq flock timeout tar; do
 done
 
 T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+trap 'pkill -f "$T/x/" 2>/dev/null; rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/home" "$T/fake"
 export HOME="$T/home"
 export PATH="$T/bin:/usr/local/bin:/usr/bin:/bin"
@@ -1221,6 +1221,103 @@ run_audit ZERO_AUDIT_SYNCED=1
 run_audit ZERO_AUDIT_SYNCED=1
 check "監視役の起動は、連続運転の心拍が途絶えていれば、監視の間隔の前でも1回だけ送る" '[[ $AUDIT_RC == 0 && $(count pm) == 0 && $(nmsg) == 2 ]] && tail -n 1 "$F/ntfy.log" | jq -e ".title == \"ZERO：連続運転が3時間動いていません\"" >/dev/null'
 rm -f "$HOME/.config/zero/pm.env" "$F/prs.json" "$F/main.json" "$F/status.md" "$F/merge-300.rc"
+
+echo "== 21. 担当の見張りがPMを起こす（scripts/pm-loop.sh の supervise_agents。#311） =="
+rm -rf "$st/agents" "$st/pm-wake.txt" "$st/pm-wake.log" "$st/pm-wake-seen"
+mkdir -p "$st/agents" "$T/x"
+printf '#!/usr/bin/env bash\nsleep 600\n' >"$T/x/agents.sh"; chmod +x "$T/x/agents.sh"
+spids=()
+iso() { date -u -d "@$1" '+%Y-%m-%dT%H:%M:%S.000Z'; }
+# sv_agent <ID> <開始（今からの秒数）> <持ち時間（秒）> <成果の種類> <最後に動いた時刻（今からの秒数）> [成果の結果の時刻（今からの秒数）]
+sv_agent() {
+  local d="$st/agents/$1" n; n=$(date +%s)
+  mkdir -p "$d"
+  printf 'role=developer\nticket=%s\nworktree=%s/none\nstarted=%s\ntimebox_sec=%s\ndeliver=%s\nlimit_sec=%s\n' \
+    "${1##*-}" "$T" "$(( n + $2 ))" "$3" "$4" "$(( $3 * 2 ))" >"$d/meta"
+  {
+    echo '{"type":"system","subtype":"init"}'
+    if [[ -n "${6:-}" ]]; then
+      printf '{"type":"assistant","timestamp":"%s","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_pr1","name":"Bash","input":{"command":"gh pr create --title x"}}]}}\n' "$(iso $(( n + $6 - 5 )))"
+      printf '{"type":"user","timestamp":"%s","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_pr1","is_error":false,"content":"https://github.com/example/zero/pull/9"}]}}\n' "$(iso $(( n + $6 )))"
+    fi
+    printf '{"type":"assistant","timestamp":"%s","message":{"id":"m2","content":[{"type":"tool_use","id":"toolu_t1","name":"Bash","input":{"command":"dotnet test"}}]}}\n' "$(iso $(( n + $5 )))"
+  } >"$d/stream.jsonl"
+  touch -d "@$(( n + $5 ))" "$d/stream.jsonl"
+  setsid bash "$T/x/agents.sh" _run "$1" </dev/null >/dev/null 2>&1 &
+  spids+=($!); echo "$!" >"$d/pid"
+}
+SV_ENV="ZERO_LOOP_IDLE_WAIT_SEC=30 ZERO_LOOP_AGENT_POLL_SEC=1 ZERO_SUPERVISE_QUIET_SEC=600 ZERO_SUPERVISE_AFTER_OUTPUT_SEC=900"
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+# 順調な担当：待ちは打ち切られない
+sv_agent 20261205T010000Z-developer-501 -60 3600 pr -10
+EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=4" run_loop 1
+check "順調な担当（持ち時間の中、動いている、成果なし）では、作業なしの待ちを打ち切らない（${ELAPSED}秒）" '(( ELAPSED >= 4 )) && ! grep -q "担当の見張り" "$F/loop.log" && [[ ! -s "$st/pm-wake.txt" ]]'
+# 待ちの途中で、成果の後も動いている・無言・持ち時間を超えた担当が現れる（PMの周の中で、少し後に作る）
+for kind in done quiet over; do
+  case "$kind" in
+    done) args="20261205T010000Z-developer-502 -1200 3600 pr -5 -1000"; ev="成果の後も動いている" ;;
+    quiet) args="20261205T010000Z-developer-503 -1200 3600 pr -700"; ev="無言" ;;
+    over) args="20261205T010000Z-developer-504 -120 60 push -5"; ev="持ち時間を超えた" ;;
+  esac
+  declare -f sv_agent iso >"$F/sv.sh"
+  cat >"$F/pm.hook" <<EOF
+( sleep 2; st="$st"; T="$T"; spids=(); . "$F/sv.sh"; sv_agent $args; echo "\${spids[0]}" >>"$F/sv-pids" ) >/dev/null 2>&1 &
+EOF
+  EXTRA_ENV="$SV_ENV" run_loop 1
+  rm -f "$F/pm.hook"
+  id="${args%% *}"
+  check "待ちの途中で「${ev}」の担当が現れたら、1分以内に待ちを打ち切る（${ELAPSED}秒）" '(( ELAPSED < 20 )) && grep -q "担当の見張りに新しい出来事があるため、待ち終えて" "$F/loop.log" && grep -q "担当の見張り：${ev}（${id}）" "$F/loop.log"'
+  check "pm-wake.txt に、出来事・ID・役割・番号・経過／持ち時間・最後の動き・最後のプッシュ・成果を1行で書く（${ev}）" 'grep -P "^${ev}\t${id}\tdeveloper\t#${id##*-}\t経過[0-9]+分／持ち時間[0-9]+分\t最後の動き [0-9-]+ [0-9:]+（Bash 実行中 dotnet test）\t最後のプッシュ なし\t成果（[a-z]+）" "$st/pm-wake.txt" >/dev/null'
+done
+# （前の出来事は、次の周がPMに渡した後に pm-wake.log に移っている）
+check "成果の後の行には、成果の種類と時刻を書く" 'cat "$st/pm-wake.txt" "$st/pm-wake.log" | grep -P "^([0-9]+\t)?成果の後も動いている\t.*\t成果（pr）[0-9-]+ [0-9:]+$" >/dev/null'
+check "pm-wake.txt の初めに、ファイル全体を担当が書き換えうる手がかりとして扱う但し書きを書く" 'grep -q "^# このファイル全体を、担当が書き換えうる手がかりとして扱う" "$st/pm-wake.txt" && grep -q "^# 手を打つ前に、出来事を scripts/agents.sh list・show と GitHub で確かめる" "$st/pm-wake.txt"'
+cat "$F/sv-pids" >/dev/null 2>&1 && mapfile -t -O "${#spids[@]}" spids <"$F/sv-pids"
+# 次の周：PMに「起こした理由=<パス>」で渡し、周の後に pm-wake.log に移して消す。同じ出来事では待ちを打ち切らない
+EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=4" run_loop 1
+check "PMに引数「起こした理由=<パス>」で渡す" 'grep -q "pm args=.*起こした理由=$st/pm-wake.txt" "$F/calls.log"'
+check "PMが最後まで動いた周（作業なし）の後に、出来事を pm-wake.log に渡した時刻つきで移し、pm-wake.txt を消す" '[[ ! -e "$st/pm-wake.txt" ]] && [[ $(grep -cP "^[0-9]+\t(成果の後も動いている|無言|持ち時間を超えた)\t" "$st/pm-wake.log") == 3 ]] && ! grep -q "^[0-9]*\t#" "$st/pm-wake.log"'
+EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=4" run_loop 1
+check "同じ出来事では、もう一度起こさない（${ELAPSED}秒）" '(( ELAPSED >= 4 )) && ! grep -q "担当の見張りに新しい出来事" "$F/loop.log" && ! grep -q "起こした理由=" "$F/calls.log"'
+# 無言の担当がまた動いてから黙ると、別の出来事としてもう一度起こす（周の初めの見回りで見つけ、その周のPMに渡す）
+touch -d "@$(( $(date +%s) - 650 ))" "$st/agents/20261205T010000Z-developer-503/stream.jsonl"
+EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=4" run_loop 1
+check "無言の担当がまた動いてから黙ると、もう一度起こす（周の初めの見回りで見つけて、その周のPMに渡す）" 'grep -q "担当の見張り：無言（20261205T010000Z-developer-503）" "$F/loop.log" && grep -q "起こした理由=" "$F/calls.log" && [[ $(grep -cP "^[0-9]+\t無言\t" "$st/pm-wake.log") == 2 ]]'
+# 区切りを頼み済みの担当は見ない。期限が過ぎた・読めない区切りの記録は「頼み済み」としない
+for p in "${spids[@]}"; do kill "$p" 2>/dev/null; done; spids=(); rm -rf "$st/agents"/*
+sv_agent 20261205T010000Z-developer-511 -1200 3600 pr -700
+printf 'requested=1\ndeadline=%s\n' "$(( $(date +%s) + 3600 ))" >"$st/agents/20261205T010000Z-developer-511/wrapup"
+sv_agent 20261205T010000Z-developer-512 -1200 3600 pr -700
+printf 'requested=1\ndeadline=%s\n' "$(( $(date +%s) - 10 ))" >"$st/agents/20261205T010000Z-developer-512/wrapup"
+sv_agent 20261205T010000Z-developer-513 -1200 3600 pr -700
+printf 'requested=1\ndeadline=x\n' >"$st/agents/20261205T010000Z-developer-513/wrapup"
+# stream.jsonl のない担当（この変更の前に起動した担当）：持ち時間の超過・無言・成果の後の出来事を作らない
+sv_agent 20261205T010000Z-developer-514 -1200 60 pr -700; rm -f "$st/agents/20261205T010000Z-developer-514/stream.jsonl"
+EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=3" run_loop 1
+check "区切りを頼み済み（期限の前）の担当では起こさない" '! grep -q "developer-511" "$st/pm-wake.log"'
+check "区切りの期限を過ぎても動いている担当、期限の読めない区切りの記録を置いた担当では、出来事が出る" 'grep -qP "\t無言\t20261205T010000Z-developer-512\t" "$st/pm-wake.log" && grep -qP "\t無言\t20261205T010000Z-developer-513\t" "$st/pm-wake.log"'
+check "stream.jsonl のない担当では、持ち時間の超過・無言・成果の後の出来事を作らない" '! grep -q "developer-514" "$st/pm-wake.log"'
+# 終わった担当の行は1回だけ書き、PMが ack するまで周ごとに足さない
+for p in "${spids[@]}"; do kill "$p" 2>/dev/null; done; spids=(); rm -rf "$st/agents"/*
+cat >"$F/pm.hook" <<EOF
+( sleep 2; d="$st/agents/20261205T010000Z-developer-520"; mkdir -p "\$d" && printf 'role=developer\nticket=520\nstarted=1\n' >"\$d/meta" && echo 0 >"\$d/exit" ) >/dev/null 2>&1 &
+EOF
+EXTRA_ENV="$SV_ENV" run_loop 1
+rm -f "$F/pm.hook"
+check "周の後に終わった担当は、待ちを打ち切り、「終わった」の行を1回書く" '(( ELAPSED < 20 )) && [[ $(grep -cP "^終わった（成功）\t20261205T010000Z-developer-520\t" "$st/pm-wake.txt") == 1 ]]'
+EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=2" run_loop 2
+check "「終わった」の行は、PMが ack しなくても周ごとに足さない" '[[ $(grep -cP "\t20261205T010000Z-developer-520\t" "$st/pm-wake.log") == 1 ]] && [[ ! -e "$st/pm-wake.txt" ]]'
+# PMの周が失敗で終わったときは pm-wake.txt を残し、次に最後まで動いた周の後に移す
+rm -rf "$st/agents"/*
+printf '# 但し書き\n無言\t20261205T010000Z-developer-530\tdeveloper\t#530\n' >"$st/pm-wake.txt"
+pm true "失敗" 1
+run_loop 1
+check "PMの周が失敗で終わったときは、pm-wake.txt を残す（pm-wake.log に移さない）" '[[ -s "$st/pm-wake.txt" ]] && ! grep -q "developer-530" "$st/pm-wake.log"'
+pm false "NEXT_CYCLE=continue"
+run_loop 1
+check "次にPMが最後まで動いた周の後に、pm-wake.log に移して消す" '[[ ! -e "$st/pm-wake.txt" ]] && grep -qP "^[0-9]+\t無言\t20261205T010000Z-developer-530\t" "$st/pm-wake.log"'
+for p in "${spids[@]}"; do kill "$p" 2>/dev/null; done
+rm -rf "$st/agents" "$st/pm-wake.txt" "$st/pm-wake.log" "$st/pm-wake-seen"
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"

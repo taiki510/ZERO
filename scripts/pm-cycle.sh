@@ -29,6 +29,8 @@
 #   ZERO_PM_LOG_DIR     実行結果（JSON）の保存先（既定 ~/.local/state/zero/pm-cycles）
 #   ZERO_PM_RUNNER      実行方法の名前。PMがサイクルの記録に書く（既定「ヘッドレス（scripts/pm-cycle.sh）」）
 #   ZERO_PM_RECOVERED   前の周の書きかけの退避先。scripts/pm-loop.sh が設定し、PMに「退避=<パス>」で渡す
+#   ZERO_PM_WAKE        担当の見張りがPMを起こした理由のファイル（~/.local/state/zero/pm-wake.txt）。scripts/pm-loop.sh が
+#                       設定し、PMに「起こした理由=<パス>」で渡す（#311）
 #   使用量の上限は scripts/usage-check.sh を参照
 # 無人の端末では、claude setup-token で作ったトークンを ~/.config/zero/claude.env に
 # CLAUDE_CODE_OAUTH_TOKEN=... の形で置くと読み込む（docs/process/host-setup.md）。
@@ -153,6 +155,11 @@ runner="${ZERO_PM_RUNNER:-ヘッドレス（scripts/pm-cycle.sh）}"
 prompt="/pm-cycle 実行方法=${runner}"
 if [[ "${ZERO_PM_RECOVERED:-}" =~ ^/[A-Za-z0-9_./-]+$ ]]; then
   prompt+=" 退避=${ZERO_PM_RECOVERED}"
+fi
+# 連続運転の担当の見張りがPMを起こした理由（scripts/pm-loop.sh が設定する。#311）。渡すのはパスだけ。中身は担当にも
+# 書けるので、PMは手がかりとして読み、scripts/agents.sh list・show と GitHub で確かめてから手を打つ
+if [[ "${ZERO_PM_WAKE:-}" =~ ^/[A-Za-z0-9_./-]+$ && -f "${ZERO_PM_WAKE}" ]]; then
+  prompt+=" 起こした理由=${ZERO_PM_WAKE}"
 fi
 log_dir="${ZERO_PM_LOG_DIR:-$state_dir/pm-cycles}"
 mkdir -p "$log_dir"

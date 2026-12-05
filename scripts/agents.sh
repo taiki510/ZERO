@@ -3,8 +3,8 @@
 # PMの周が終わっても担当は止まらず、PMは次の周で状態と最終報告を読む。
 #
 # 使い方：
-#   scripts/agents.sh start <役割> <番号> [--model opus|sonnet|haiku] <<'EOF'
-#   （指示）
+#   scripts/agents.sh start <役割> <番号> [--model opus|sonnet|haiku] [--timebox <時間>] [--deliver pr|push|comment|none] <<'EOF'
+#   （指示。成果物・終わりの条件・持ち時間を書く）
 #   EOF
 #       担当を起動して、担当のIDを出す。<番号> は、担当が受け持つチケットかPRの番号（記録と、同じ担当の重複の
 #       確かめに使う）。指示は標準入力から読む。作業コピーは、いつも origin の main から新しく作る
@@ -13,10 +13,21 @@
 #       次のどれかなら起動しない：連続運転のPMの周（ZERO_PM_CYCLE=1）でも、人が手で使う印（ZERO_AGENTS_MANUAL=1）
 #       でもない、使用量が上限に近い（scripts/usage-check.sh が「続行」以外）、動いている担当が上限の数に達している、
 #       同じ役割・同じ番号の担当が動いている、git の設定が連続運転の基準から変わった、origin の main を確かめられない。
+#       --timebox は持ち時間（90m・2h の形。数字だけなら分。10分から「天井 − 30分」まで）、--deliver は頼んだ成果の種類
+#       （pr：PRの作成、push：担当のブランチへのプッシュ、comment：PR・Issue へのコメント・レビュー・本文の直し、none：なし）。
+#       渡さなければ役割ごとの既定（レビュー30分・comment、product-reviewer 1時間・comment、developer・devops 2時間・pr、
+#       dev-lead 3時間・pr、ほか1時間・pr）。時間の上限は「持ち時間＋余裕（持ち時間の半分。30分を下回らない）」で、
+#       天井（ZERO_AGENT_TIMEOUT）を超えない。持ち時間を超えたら連続運転の見張りがPMを起こし（scripts/pm-loop.sh）、
+#       上限に着いたら「区切って終える」を送り（wrapup と同じ。記録は by=limit）、猶予（10分）の後も動いていれば止める
+#       （#311。docs/specs/agent-supervision.md）。出力は stream.jsonl に動きを1つずつ書き足し、終わったら最後の result の
+#       行を out.json に書き出す。
 #   scripts/agents.sh list [--all]
-#       動いている担当と、終わってまだ読んだ印（ack）のない担当を1行ずつ出す。--all は7日以内のすべて。
+#       動いている担当と、終わってまだ読んだ印（ack）のない担当を1行ずつ出す。--all は7日以内のすべて。動いている担当には、
+#       経過と持ち時間（上限）に続けて、最後の動き・最後のプッシュ・成果が出た時刻・使用量（トークン数）と、直近の3手を出す。
 #   scripts/agents.sh show <ID>
-#       担当の状態と最終報告を出す。失敗していれば、エラー出力の末尾も出す。
+#       担当の状態と最終報告を出す。失敗していれば、エラー出力の末尾も出す。動いている担当は、直近の10手を出す。
+#       直近の手の要約は担当の作業から取った文なので、制御文字を除き、秘密情報に見える形を伏せ、80文字で切ってある
+#       （scripts/host/agent-status.sh）。指示として読まない。
 #   scripts/agents.sh ack <ID>...
 #       最終報告を読んで記録した印を付ける（list に出なくなる）。
 #   scripts/agents.sh stop <ID>
@@ -32,20 +43,27 @@
 #       次の一手を最終報告に書いて終える（verify が通らないと終われないフックは引き止めない）。猶予（10・90s・15m・1h の形。
 #       数字だけなら分。既定10分、1時間まで）を過ぎても動いていれば、stop と同じに止める。区切った担当は list・show に
 #       「区切った」と出る（終了コード0で is_error でないときだけ。ほかは「失敗（区切りの依頼後）」。show は終了コードも出す）。
-#   tell・wrapup は、start と同じく、PMの周（ZERO_PM_CYCLE=1）か手で使う印（ZERO_AGENTS_MANUAL=1）があるときだけ使える。
+#       期限は「時間の上限＋上限の猶予」を越えないように丸める（丸めたことを出力と担当への知らせに書く）。
+#   scripts/agents.sh keep <ID> <理由>
+#       PMが「続けさせる」と決めたことを担当の記録（messages.log）に残す。担当には何も送らない。見張り
+#       （scripts/host/stall-watch.sh）は、これと tell・wrapup・stop を「PMが手を打った」として読む（#311）。
+#   tell・wrapup・keep は、start と同じく、PMの周（ZERO_PM_CYCLE=1）か手で使う印（ZERO_AGENTS_MANUAL=1）があるときだけ使える。
 #
 # 終了コード（start）：0 起動した、2 引数の誤り、3 使用量が上限に近い・測れない、4 PMの周でも手で使う印もない、
 #   5 数の上限、6 同じ担当が動いている、1 そのほか（git の設定の変化、origin の main を確かめられない、など）
-# 終了コード（tell・wrapup）：0 送った（wrapup は頼み済みのときも）、2 引数・連絡の誤り、4 印がない、7 担当が動いていない、
+# 終了コード（tell・wrapup・keep）：0 送った・記録した（wrapup は頼み済みのときも）、2 引数・連絡の誤り、4 印がない、7 担当が動いていない、
 #   8 担当が連絡を受け取れない版で起動された（合言葉がない）、1 そのほか
 #
 # 環境変数（~/.config/zero/pm.env に書いてもよい）：
 #   ZERO_AGENTS_MAX         同時に動かす担当の数の上限（レビュー担当を含む。既定 8。開発担当の数はPMが運転設定に従って決める）
-#   ZERO_AGENT_TIMEOUT      担当1人の時間の上限（timeout コマンドの書き方。既定 4h）
+#   ZERO_AGENT_TIMEOUT      担当1人の時間の上限の天井（timeout コマンドの書き方。既定 4h）。上限は持ち時間から決める
+#   ZERO_AGENT_LIMIT_GRACE_SEC  上限で「区切って終える」を送ってから止めるまでの猶予（秒。既定 600）
+#   ZERO_AGENT_LIMIT_MARGIN_MIN_SEC  上限の余裕の下限と、持ち時間と天井の間の最小の幅（秒。既定 1800。試験で縮める）
+#   ZERO_AGENT_TIMEBOX_MIN_SEC  持ち時間の下限（秒。既定 600。試験で縮める）
 #   ZERO_AGENT_BUDGET_USD   担当1人の使用量の上限（APIの定価での換算。既定 30）
 #
-# 担当の記録は ~/.local/state/zero/agents/<ID>/ に置く（meta・prompt.txt・out.json・err.log・exit・acked。連絡は
-# inbox/・delivered/・rejected/・messages.log、区切りは wrapup・stopped_reason）。
+# 担当の記録は ~/.local/state/zero/agents/<ID>/ に置く（meta・prompt.txt・stream.jsonl・out.json・err.log・exit・acked。
+# 連絡は inbox/・delivered/・rejected/・messages.log（keep・stopped も）、区切りは wrapup（by=pm|limit）・stopped_reason）。
 set -uo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 # 担当の作業コピーからこのスクリプトを呼んでも、作業コピーは本体（~/ZERO）の .claude/worktrees/ の下に作る
@@ -60,13 +78,49 @@ mkdir -p "$agents_dir"
 . "$repo/scripts/host/load-env.sh"
 # shellcheck source=scripts/host/git-guard.sh
 . "$repo/scripts/host/git-guard.sh"
+# 担当の記録の読み方（状態・最後の動き・成果・直近の道具・使用量。pm-loop.sh・stall-watch.sh と共通。#311）
+zero_agents_dir="$agents_dir"
+# shellcheck source=scripts/host/agent-status.sh
+. "$repo/scripts/host/agent-status.sh"
 
 max_agents="${ZERO_AGENTS_MAX:-8}"
 agent_timeout="${ZERO_AGENT_TIMEOUT:-4h}"
 agent_budget="${ZERO_AGENT_BUDGET_USD:-30}"
 id_re='^[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*-[0-9]+(-[0-9]+)?$'
+# 時間の上限の決め方（#311。docs/specs/agent-supervision.md の3.1）：上限 ＝ 持ち時間 ＋ 余裕（持ち時間の半分。
+# limit_margin_min を下回らない）。天井（ZERO_AGENT_TIMEOUT）を超えない。持ち時間は timebox_min から「天井 − limit_margin_min」まで。
+# 上限に着いたら「区切って終える」を送り、limit_grace の後に止める
+limit_grace="${ZERO_AGENT_LIMIT_GRACE_SEC:-600}"
+limit_margin_min="${ZERO_AGENT_LIMIT_MARGIN_MIN_SEC:-1800}"
+timebox_min="${ZERO_AGENT_TIMEBOX_MIN_SEC:-600}"
+[[ "$limit_grace" =~ ^[1-9][0-9]*$ ]] || limit_grace=600
+[[ "$limit_margin_min" =~ ^[1-9][0-9]*$ ]] || limit_margin_min=1800
+[[ "$timebox_min" =~ ^[1-9][0-9]*$ ]] || timebox_min=600
 
 inbox_max=4000
+
+# 役割ごとの既定の持ち時間（分）と成果の種類（設計メモの3.1の表）。PMは作業ごとに --timebox・--deliver で選ぶ
+role_default_timebox() {
+  case "$1" in
+    code-reviewer|security-reviewer|clinical-safety-reviewer) echo 30 ;;
+    developer|devops) echo 120 ;;
+    dev-lead) echo 180 ;;
+    *) echo 60 ;;
+  esac
+}
+role_default_deliver() {
+  case "$1" in
+    code-reviewer|security-reviewer|clinical-safety-reviewer|product-reviewer) echo comment ;;
+    *) echo pr ;;
+  esac
+}
+# 時間の上限（秒）：limit_for <持ち時間（秒）> <天井（秒）>
+limit_for() {
+  local box=$1 ceil=$2 margin
+  margin=$(( box / 2 ))
+  (( margin < limit_margin_min )) && margin=$limit_margin_min
+  if (( box + margin > ceil )); then echo "$ceil"; else echo $(( box + margin )); fi
+}
 now_jst() { TZ=Asia/Tokyo date -d "@$1" '+%m-%d %H:%M'; }
 hm_jst() { TZ=Asia/Tokyo date -d "@$1" '+%H:%M'; }
 # 時間の書き方（90・90s・15m・4h・1d）を秒にする：dur_sec <書き方> [単位のないときの単位]。読めなければ空
@@ -88,57 +142,8 @@ need_mark() {
 meta_get() { sed -n "s/^$2=//p" "$agents_dir/$1/meta" 2>/dev/null | tail -n 1; }
 num() { if [[ "${1:-}" =~ ^[0-9]+$ ]]; then echo "$1"; else echo 0; fi; }
 
-# 担当の状態：実行中・成功・失敗・時間切れ・中断（終わりの記録がないまま、プロセスがない）
-agent_state() {
-  local d="$agents_dir/$1" rc pid
-  if [[ -f "$d/exit" ]]; then
-    rc="$(cat "$d/exit")"
-    if [[ -e "$d/stopped" ]]; then
-      if [[ "$(cat "$d/stopped_reason" 2>/dev/null)" == wrapup-timeout ]]; then echo "止めた（区切りの猶予切れ）"
-      else echo "止めた"; fi
-      return
-    fi
-    # 区切りを頼んだ後に終わった担当：正しく終わった（終了コード0で is_error でない）ときだけ「区切った」。
-    # 失敗で終わったものを区切りと取り違えないよう分ける（プッシュされていない書きかけを見落とさないため。#328）
-    if [[ -f "$d/wrapup" && "$rc" != 124 && "$rc" != 137 ]]; then
-      if [[ "$rc" == 0 ]] && ! jq -e '.is_error == true' "$d/out.json" >/dev/null 2>&1; then echo "区切った"
-      else echo "失敗（区切りの依頼後）"; fi
-      return
-    fi
-    case "$rc" in
-      0) if jq -e '.is_error == true' "$d/out.json" >/dev/null 2>&1; then echo "失敗"; else echo "成功"; fi ;;
-      124|137) echo "時間切れ" ;;
-      *) echo "失敗" ;;
-    esac
-    return
-  fi
-  pid="$(cat "$d/pid" 2>/dev/null)"
-  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null \
-      && tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -q "agents.sh _run $1"; then
-    echo "実行中"
-  elif [[ ! -f "$d/pid" ]] && (( $(date +%s) - $(num "$(meta_get "$1" started)") < 60 )); then
-    # 起動した直後（pid を書く前）
-    echo "実行中"
-  else
-    # 終わりの記録がないまま、プロセスがない（仮想マシンの起動し直し、サービスの停止など）
-    echo "中断"
-  fi
-}
-
-all_ids() {
-  local d
-  for d in "$agents_dir"/*/; do
-    d="${d%/}"; d="${d##*/}"
-    [[ "$d" =~ $id_re ]] && echo "$d"
-  done
-}
-
-running_ids() {
-  local id
-  while read -r id; do
-    [[ -n "$id" && "$(agent_state "$id")" == "実行中" ]] && echo "$id"
-  done < <(all_ids)
-}
+all_ids() { agent_ids; }
+running_ids() { agent_running_ids; }
 
 pending_count() {
   local f n=0
@@ -147,8 +152,10 @@ pending_count() {
 }
 
 summary_line() {
-  local id=$1 st started finished cost mins mark=""
+  local id=$1 st started finished cost mins mark="" box limit
   st="$(agent_state "$id")"
+  box="$(num "$(meta_get "$id" timebox_sec)")"
+  limit="$(num "$(meta_get "$id" limit_sec)")"
   started="$(num "$(meta_get "$id" started)")"
   finished="$(meta_get "$id" finished)"
   [[ "$finished" =~ ^[0-9]+$ ]] || finished="$(date +%s)"
@@ -164,10 +171,19 @@ summary_line() {
     fi
     pending="$(pending_count "$id")"
     (( pending > 0 )) && extra+=("連絡 未受領${pending}件")
+    if (( box > 0 && (finished - started) >= box )); then
+      extra+=("持ち時間を超過（+$(( (finished - started - box) / 60 ))分）")
+    fi
     (( ${#extra[@]} > 0 )) && st="${st}（$(IFS='、'; echo "${extra[*]}")）"
   fi
-  printf '%s  %s  #%s  %s  開始 %s  %s分  $%s%s\n' "$id" "$(meta_get "$id" role)" "$(meta_get "$id" ticket)" \
-    "$st" "$(now_jst "$started")" "$mins" "${cost:--}" "$mark"
+  # 持ち時間のある担当（#311 の後に起動したもの）：経過／持ち時間（上限）
+  local elapsed="${mins}分"
+  if (( box > 0 )); then
+    elapsed="${mins}分／持ち時間$(( box / 60 ))分"
+    (( limit > 0 )) && elapsed+="（上限$(( limit / 60 ))分）"
+  fi
+  printf '%s  %s  #%s  %s  開始 %s  %s  $%s%s\n' "$id" "$(meta_get "$id" role)" "$(meta_get "$id" ticket)" \
+    "$st" "$(now_jst "$started")" "$elapsed" "${cost:--}" "$mark"
 }
 
 cmd_list() {
@@ -183,6 +199,8 @@ cmd_list() {
       continue
     fi
     summary_line "$id"
+    # 動いている担当は、最後の動き・最後のプッシュ・成果・使用量と、直近の道具を続けて出す（#311）
+    [[ "$st" == "実行中" ]] && agent_detail_lines "$id" 3
   done < <(all_ids)
 }
 
@@ -196,6 +214,8 @@ cmd_show() {
   d="$agents_dir/$id"
   st="$(agent_state "$id")"
   summary_line "$id"
+  [[ "$st" == "実行中" ]] && agent_detail_lines "$id" 10
+  echo "持ち時間：$(( $(num "$(meta_get "$id" timebox_sec)") / 60 ))分  成果の種類：$(meta_get "$id" deliver)  時間の上限：$(( $(num "$(meta_get "$id" limit_sec)") / 60 ))分"
   echo "作業コピー：$(meta_get "$id" worktree)$( [[ -d "$(meta_get "$id" worktree)" ]] || echo "（片付け済み）")"
   echo "モデル：$(jq -r '(.modelUsage // {}) | keys | join("、")' "$d/out.json" 2>/dev/null)"
   if [[ -f "$d/exit" ]]; then
@@ -205,8 +225,13 @@ cmd_show() {
   if [[ "$st" == "実行中" ]]; then
     return 0
   fi
+  local usage
+  usage="$(agent_usage "$id")"
+  [[ "$usage" =~ ^([0-9]+)$'\t'([0-9]+)$ ]] \
+    && echo "使用量：入力$(agent_tokens_short "${BASH_REMATCH[1]}")・出力$(agent_tokens_short "${BASH_REMATCH[2]}") トークン"
   echo "---- 最終報告 ----"
-  jq -r '.result // "（最終報告がありません）"' "$d/out.json" 2>/dev/null || echo "（結果を読めません）"
+  if [[ ! -s "$d/out.json" ]]; then echo "（最終報告がありません）"
+  else jq -r '.result // "（最終報告がありません）"' "$d/out.json" 2>/dev/null || echo "（結果を読めません）"; fi
   if [[ "$st" != "成功" ]]; then
     echo "---- エラー出力（末尾） ----"
     tail -n 20 "$d/err.log" 2>/dev/null
@@ -238,6 +263,13 @@ show_messages() {
   done <"$d/messages.log"
   line="$(grep -m 1 ' stopped wrapup-timeout' "$d/messages.log")"
   [[ -n "$line" ]] && echo "区切りの猶予を過ぎても動いていたため止めた：$(now_jst "${line%% *}")"
+  line="$(grep -m 1 ' stopped limit-timeout' "$d/messages.log")"
+  [[ -n "$line" ]] && echo "時間の上限の猶予を過ぎても動いていたため止めた：$(now_jst "${line%% *}")"
+  # PMが「続けさせる」と記録したもの（keep。担当には送っていない）
+  while read -r t what f; do
+    [[ "$what" == keep && "$t" =~ ^[0-9]+$ ]] || continue
+    printf '続けさせる %s  %s\n' "$(now_jst "$t")" "${f:0:100}"
+  done <"$d/messages.log"
   return 0
 }
 
@@ -268,7 +300,27 @@ cmd_stop() {
     echo "${id} は動いていません。"; return 0
   fi
   stop_agent "$id" || exit 1
+  # PMが手を打った記録（scripts/host/stall-watch.sh がオーナーへの知らせを控えるかを決めるのに読む。#311）
+  printf '%s stopped pm\n' "$(date +%s)" >>"$agents_dir/$id/messages.log"
   echo "${id} を止めました。"
+}
+
+# PMが「続けさせる」と決めたことを記録する（担当には何も送らない。見張りがPMの判断を知るため。#311）
+cmd_keep() {
+  local id=${1:-} reason st
+  check_id "$id"
+  need_mark
+  shift || true
+  reason="$(printf '%s ' "$@" | LC_ALL=C tr -d '\000-\037\177')"
+  reason="${reason% }"
+  [[ "$reason" =~ [^[:space:]] ]] || { echo "続けさせる理由を書いてください（scripts/agents.sh keep <ID> <理由>）。" >&2; exit 2; }
+  st="$(agent_state "$id")"
+  if [[ "$st" != "実行中" ]]; then
+    echo "${id} は動いていないため、記録しません（${st}）。" >&2; exit 7
+  fi
+  printf '%s keep %s\n' "$(date +%s)" "${reason:0:200}" >>"$agents_dir/$id/messages.log" \
+    || { echo "記録を書けませんでした。" >&2; exit 1; }
+  echo "${id} を続けさせると記録しました（担当には何も送っていません）。"
 }
 
 # 連絡を担当の受け箱に置く：enqueue <ID> <種類> <見出し> <本文のファイル>。一時ファイルに書いてから mv で置く
@@ -332,24 +384,84 @@ cmd_wrapup() {
     echo "${id} には区切りを頼み済みです（期限 $(hm_jst "$dl")）。送り直しません。"; return 0
   fi
   now="$(date +%s)"; deadline=$(( now + grace ))
-  if ! { printf 'requested=%s\ndeadline=%s\ngrace=%s\n' "$now" "$deadline" "$grace" >"$agents_dir/$id/wrapup.tmp" \
+  # 期限は「時間の上限＋上限の猶予」を越えないように丸める（越えると、担当に知らせた期限より前に止められるため。#311）
+  local hard rounded=""
+  hard="$(limit_hard_end "$id")"
+  if (( hard > 0 && deadline > hard )); then
+    deadline=$(( hard > now ? hard : now + 1 )); grace=$(( deadline - now ))
+    rounded="（時間の上限に合わせて猶予を$(( (grace + 59) / 60 ))分に丸めました）"
+  fi
+  if ! { printf 'requested=%s\ndeadline=%s\ngrace=%s\nby=pm\n' "$now" "$deadline" "$grace" >"$agents_dir/$id/wrapup.tmp" \
       && mv "$agents_dir/$id/wrapup.tmp" "$agents_dir/$id/wrapup"; }; then
     echo "区切りの記録を書けませんでした。" >&2; exit 1
   fi
   msg_body="$(mktemp)"
   trap 'rm -f "$msg_body"' EXIT
-  cat >"$msg_body" <<'WRAPUP'
-今の作業をここで区切って終えてください。残りの手順には進まないでください。
-1. 今の道具の呼び出しが終わったら、新しい作業を始めない。
-2. 書きかけをコミットし、今のブランチを origin にプッシュする（verify が通っていなくてよい）。main にはプッシュしない。ブランチがなければ、チケットの決まりの名前でブランチを切ってからプッシュする。PRはまだなければ作らなくてよい。
-3. 最終報告の初めに「結果：区切った（PMの指示）」と書き、済んだこと・残り・次の一手を書く。verify を通していないなら、そう書く。
-WRAPUP
+  wrapup_text "PMの指示" >"$msg_body"
   # 記録は連絡より先に書く（連絡を受け取った担当が終えるときに、verify のフックが記録を見るため）。置けなければ消す
-  enqueue "$id" wrapup "【PMからの連絡 $(meta_get "$id" nonce)：区切って終える】（$(now_jst "$now") に送ったもの。猶予は$(( (grace + 59) / 60 ))分で、$(hm_jst "$deadline") を過ぎると止められます）" "$msg_body" \
+  enqueue "$id" wrapup "【PMからの連絡 $(meta_get "$id" nonce)：区切って終える】（$(now_jst "$now") に送ったもの。猶予は$(( (grace + 59) / 60 ))分で、$(hm_jst "$deadline") を過ぎると止められます${rounded}）" "$msg_body" \
     || { rm -f "$agents_dir/$id/wrapup"; echo "${id} の受け箱に置けませんでした。" >&2; exit 1; }
   # 猶予を過ぎても動いていれば止める見張り。PMのセッションが終わっても残るよう、新しいセッションで起動する
   setsid -f "$repo/scripts/agents.sh" _wrapup-timer "$id" </dev/null >/dev/null 2>&1 9>&-
-  echo "${id} に区切りを頼みました（$(hm_jst "$deadline") を過ぎても動いていれば止めます）。"
+  echo "${id} に区切りを頼みました（$(hm_jst "$deadline") を過ぎても動いていれば止めます）。${rounded}"
+}
+
+# 定型の「区切って終える」の本文：wrapup_text <最終報告に書く理由>
+wrapup_text() {
+  cat <<WRAPUP
+今の作業をここで区切って終えてください。残りの手順には進まないでください。
+1. 今の道具の呼び出しが終わったら、新しい作業を始めない。
+2. 書きかけをコミットし、今のブランチを origin にプッシュする（verify が通っていなくてよい）。main にはプッシュしない。ブランチがなければ、チケットの決まりの名前でブランチを切ってからプッシュする。PRはまだなければ作らなくてよい。
+3. 最終報告の初めに「結果：区切った（$1）」と書き、済んだこと・残り・次の一手を書く。verify を通していないなら、そう書く。
+WRAPUP
+}
+
+# 時間の上限＋上限の猶予の時刻（meta から。なければ 0）。PMの wrapup の期限を丸めるのに使う（止める時刻そのものは
+# _limit-timer が起動したときの引数で持ち、meta を読み直さない）
+limit_hard_end() {
+  local started lim
+  started="$(num "$(meta_get "$1" started)")"; lim="$(num "$(meta_get "$1" limit_sec)")"
+  (( started > 0 && lim > 0 && $(num "$(meta_get "$1" timebox_sec)") > 0 )) || { echo 0; return; }
+  local gr; gr="$(num "$(meta_get "$1" limit_grace_sec)")"; (( gr > 0 )) || gr=$limit_grace
+  echo $(( started + lim + gr ))
+}
+
+# 時間の上限の見張り（_run が担当の起動と同時に新しいセッションで起動する。直接は呼ばない）：
+#   _limit-timer <ID> <上限の時刻> <猶予（秒）>
+# 上限に着いたら、PMの区切りがなければ「区切って終える」を送り（by=limit）、上限＋猶予を過ぎても動いていれば止める。
+# 上限は引数で受け取り、meta を読み直さない（担当は meta を書けるため）。wrapup のファイルの期限が上限＋猶予より後
+# （担当が置いた偽のファイルを含む）でも、上限＋猶予で止める（設計メモの3.1）
+cmd_limit_timer() {
+  local id=$1 lim=$2 grace=$3 hard now msg
+  check_id "$id"
+  [[ "$lim" =~ ^[0-9]+$ && "$grace" =~ ^[0-9]+$ ]] || return 0
+  hard=$(( lim + grace ))
+  local poll="${ZERO_LIMIT_POLL_SEC:-30}" sent=0
+  while [[ "$(agent_state "$id")" == "実行中" ]]; do
+    now=$(date +%s)
+    if (( now >= hard )); then
+      echo limit-timeout >"$agents_dir/$id/stopped_reason"
+      printf '%s stopped limit-timeout\n' "$now" >>"$agents_dir/$id/messages.log"
+      stop_agent "$id" >/dev/null 2>&1
+      return 0
+    fi
+    if (( now >= lim && ! sent )); then
+      sent=1
+      if [[ ! -f "$agents_dir/$id/wrapup" ]]; then
+        printf 'requested=%s\ndeadline=%s\ngrace=%s\nby=limit\n' "$now" "$hard" "$(( hard - now ))" >"$agents_dir/$id/wrapup.tmp" \
+          && mv "$agents_dir/$id/wrapup.tmp" "$agents_dir/$id/wrapup"
+        msg="$(mktemp)"
+        wrapup_text "時間の上限" >"$msg"
+        enqueue "$id" wrapup-limit "【PMからの連絡 $(meta_get "$id" nonce)：区切って終える】（時間の上限に着いたため、$(now_jst "$now") に送ったもの。$(hm_jst "$hard") を過ぎると止められます）" "$msg"
+        rm -f "$msg"
+      fi
+    fi
+    if (( now < lim )); then
+      sleep $(( lim - now < poll ? lim - now : poll ))
+    else
+      sleep $(( hard - now < poll ? hard - now : poll ))
+    fi
+  done
 }
 
 # 区切りの猶予の見張り（wrapup が新しいセッションで起動する。直接は呼ばない）
@@ -370,10 +482,12 @@ cmd_wrapup_timer() {
 }
 
 cmd_start() {
-  local role="" ticket="" model="" worktree base id d n nonce
+  local role="" ticket="" model="" worktree base id d n nonce timebox="" deliver="" box ceil limit
   while (( $# > 0 )); do
     case "$1" in
-      --model) model="${2:-}"; shift 2 ;;
+      --model) model="${2:-}"; shift $(( $# >= 2 ? 2 : 1 )) ;;
+      --timebox) timebox="${2:-}"; [[ -n "$timebox" ]] || timebox=invalid; shift $(( $# >= 2 ? 2 : 1 )) ;;
+      --deliver) deliver="${2:-}"; [[ -n "$deliver" ]] || deliver=invalid; shift $(( $# >= 2 ? 2 : 1 )) ;;
       -*) echo "知らない指定です：$1（作業コピーの続きからの起動はできない。続きは新しい作業コピーで、プッシュ済みのブランチから始める）" >&2; exit 2 ;;
       *)
         if [[ -z "$role" ]]; then role=$1
@@ -388,6 +502,17 @@ cmd_start() {
   fi
   [[ "$ticket" =~ ^[0-9]+$ ]] || { echo "番号が正しくありません：${ticket:-（なし）}" >&2; exit 2; }
   case "$model" in ""|opus|sonnet|haiku) ;; *) echo "モデルは opus・sonnet・haiku のどれかです：$model" >&2; exit 2 ;; esac
+  # 持ち時間と成果の種類（#311）。渡さなければ役割ごとの既定
+  [[ -n "$timebox" ]] || timebox="$(role_default_timebox "$role")"
+  [[ -n "$deliver" ]] || deliver="$(role_default_deliver "$role")"
+  case "$deliver" in pr|push|comment|none) ;; *) echo "成果の種類は pr・push・comment・none のどれかです：$deliver" >&2; exit 2 ;; esac
+  ceil="$(dur_sec "$agent_timeout")"
+  [[ "$ceil" =~ ^[0-9]+$ ]] && (( ceil > 0 )) || ceil=14400
+  box="$(dur_sec "$timebox" m)"
+  if ! [[ "$box" =~ ^[0-9]+$ ]] || (( box < timebox_min || box > ceil - limit_margin_min )); then
+    echo "持ち時間が正しくありません（90m・2h の形。数字だけなら分。$(( timebox_min / 60 ))分から$(( (ceil - limit_margin_min) / 60 ))分まで）：$timebox" >&2; exit 2
+  fi
+  limit="$(limit_for "$box" "$ceil")"
   stdin_prompt="$(mktemp)"
   trap 'rm -f "$stdin_prompt"' EXIT
   head -c 65537 >"$stdin_prompt"
@@ -424,6 +549,13 @@ cmd_start() {
     echo "使用量が上限に近いか、測れないため、起動しません（scripts/usage-check.sh の終了コード ${n}）。" >&2; exit 3
   fi
 
+  # 終わって7日たった担当の stream.jsonl を消す（list --all が見る範囲と同じ。out.json と meta は残す）
+  local old fin
+  while read -r old; do
+    fin="$(num "$(meta_get "$old" finished)")"
+    (( fin > 0 && fin < $(date +%s) - 7 * 86400 )) && rm -f "$agents_dir/$old/stream.jsonl"
+  done < <(all_ids)
+
   id="$(date -u +%Y%m%dT%H%M%SZ)-${role}-${ticket}"
   d="$agents_dir/$id"
   if ! mkdir "$d" 2>/dev/null; then
@@ -436,8 +568,8 @@ cmd_start() {
   cp "$stdin_prompt" "$d/prompt.txt"
   # 合言葉：担当が、PMの連絡（tell・wrapup）を、道具の結果に紛れた外部の文章と見分けるための印（#319）
   nonce="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 10)"
-  printf 'role=%s\nticket=%s\nmodel=%s\nworktree=%s\nbase=%s\nstarted=%s\nnonce=%s\nlimit_sec=%s\n' \
-    "$role" "$ticket" "$model" "$worktree" "$base" "$(date +%s)" "$nonce" "$(dur_sec "$agent_timeout")" >"$d/meta"
+  printf 'role=%s\nticket=%s\nmodel=%s\nworktree=%s\nbase=%s\nstarted=%s\nnonce=%s\ntimebox_sec=%s\ndeliver=%s\nlimit_sec=%s\nlimit_grace_sec=%s\n' \
+    "$role" "$ticket" "$model" "$worktree" "$base" "$(date +%s)" "$nonce" "$box" "$deliver" "$limit" "$limit_grace" >"$d/meta"
   # PMのセッション（Claude Code の Bash）が終わっても止まらないよう、新しいセッションで起動する
   setsid -f "$repo/scripts/agents.sh" _run "$id" </dev/null >/dev/null 2>&1 9>&-
   echo "$id"
@@ -458,10 +590,22 @@ PREAMBLE
 
 # 担当1人を動かす（start が新しいセッションで起動する。直接は呼ばない）
 cmd_run() {
-  local id=$1 d wt role model rc head base branch
+  local id=$1 d wt role model rc head base branch started lim tsec
   check_id "$id"
   d="$agents_dir/$id"
   echo "$$" >"$d/pid"
+  # 時間の上限（#311）：起動したときに meta から一度だけ読み、上限の見張り（_limit-timer）には引数で渡す。最後の守りの
+  # timeout は「上限＋猶予＋5分」。どちらも、後から担当が meta を書き換えても変わらない。持ち時間のない記録
+  # （この変更の前の形）は、今までどおり天井（ZERO_AGENT_TIMEOUT）の timeout だけ
+  started="$(num "$(meta_get "$id" started)")"; lim="$(num "$(meta_get "$id" limit_sec)")"
+  if (( started > 0 && lim > 0 )) && [[ -n "$(meta_get "$id" timebox_sec)" ]]; then
+    tsec=$(( started + lim + limit_grace + 300 - $(date +%s) ))
+    (( tsec > 0 )) || tsec=1
+    tsec="${tsec}s"
+    setsid -f "$repo/scripts/agents.sh" _limit-timer "$id" "$(( started + lim ))" "$limit_grace" </dev/null >/dev/null 2>&1 9>&-
+  else
+    tsec="$agent_timeout"
+  fi
   wt="$(meta_get "$id" worktree)"; role="$(meta_get "$id" role)"; model="$(meta_get "$id" model)"
   base="$(meta_get "$id" base)"
   cd "$wt" || { echo "finished=$(date +%s)" >>"$d/meta"; echo 1 >"$d/exit"; return; }
@@ -471,12 +615,18 @@ cmd_run() {
   unset ZERO_PM_CYCLE ZERO_PM_RECOVERED ZERO_AGENTS_MANUAL
   export ZERO_AGENT_ROLE="$role" ZERO_AGENT_ID="$id" CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=14400000
   local args=(-p --agent "$role" --permission-mode auto --permission-prompts none
-    --max-budget-usd "$agent_budget" --output-format json)
+    --max-budget-usd "$agent_budget" --output-format stream-json --verbose)
   [[ -n "$model" ]] && args+=(--model "$model")
   # 指示は標準入力から渡す（引数にすると、- で始まる指示がオプションとして読まれうるため）。PMの指示の後に、連絡の
   # 受け取り方と合言葉を足す（#319。prompt.txt はPMの指示のまま残す）
-  zero_claude timeout --kill-after=5m "$agent_timeout" claude "${args[@]}" < <(agent_input "$id") >"$d/out.json" 2>"$d/err.log"
+  # 出力は動きを1つずつ書き足す形（stream-json）で stream.jsonl に書く（#311）。ほかの利用者からは読めなくする
+  ( umask 077; : >"$d/stream.jsonl" )
+  zero_claude timeout --kill-after=5m "$tsec" claude "${args[@]}" < <(agent_input "$id") >>"$d/stream.jsonl" 2>"$d/err.log"
   rc=$?
+  # 最後の result の行を、今までの --output-format json の出力と同じ out.json として書き出す（show・list・終わり方の
+  # 判定は out.json を読む）。result の行がない（途中で止められた）ときは、今までどおり out.json は空
+  grep -F '"result"' "$d/stream.jsonl" 2>/dev/null | jq -cR 'fromjson? | select(type == "object" and .type == "result")' 2>/dev/null \
+    | tail -n 1 >"$d/out.json"
   echo "finished=$(date +%s)" >>"$d/meta"
   # 作業コピーに書きかけがなければ片付ける。ブランチは消さない。ブランチに乗らないコミットがあれば残す。
   # 中に別の作業コピー（担当が Agent ツールで起動した担当のもの。.claude/worktrees/ は git の追跡の外なので
@@ -499,7 +649,9 @@ case "${1:-}" in
   stop) cmd_stop "${2:-}" ;;
   tell) cmd_tell "${2:-}" ;;
   wrapup) shift; cmd_wrapup "$@" ;;
+  keep) shift; cmd_keep "$@" ;;
   _run) cmd_run "${2:-}" ;;
   _wrapup-timer) cmd_wrapup_timer "${2:-}" ;;
+  _limit-timer) cmd_limit_timer "${2:-}" "${3:-}" "${4:-}" ;;
   *) sed -n '2,/^set -uo pipefail$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
