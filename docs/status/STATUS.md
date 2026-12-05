@@ -1,4 +1,4 @@
-最終更新：2026-12-05 180周目（clinical が #314 を要修正にし analyst を再起動。#315 は CI 待ち、#301 は code 再レビュー待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 181周目（analyst が #314 を直し、clinical・architect の再レビューを起動。#315 は CI 待ち、#301 は code 再レビュー待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
