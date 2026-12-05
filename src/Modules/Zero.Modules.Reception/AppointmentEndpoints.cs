@@ -376,6 +376,15 @@ internal static partial class AppointmentEndpoints
 
         if (!request.SameDayAcknowledged && await SameDayConflictAsync(store, request.Patient, content.ServiceDate, null, ct) is { } conflict)
         {
+            // 同じ requestId の同時送信で、先の要求が冪等キーの照らしの後・ここの前にコミットすると、自分の先の予約に当たって 409 になる。
+            // 409 を返す前に冪等キーを照らし直し（READ COMMITTED なので、この文はコミット済みの行を見る）、見えたら初めからやり直して送り直しの扱いにする（6.6節）。
+            if (!retried && await store.ByRequestIdAsync(store.CurrentStaff, request.RequestId, ct) is not null)
+            {
+                await unitOfWork.RollbackAsync(ct);
+                await unitOfWork.BeginAsync(ct);
+                return await CreateCoreAsync(request, context, store, patients, staff, unitOfWork, retried: true, ct);
+            }
+
             await unitOfWork.RollbackAsync(ct);
             return conflict;
         }
