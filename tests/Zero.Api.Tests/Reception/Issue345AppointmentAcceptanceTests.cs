@@ -19,6 +19,42 @@ public sealed class Issue345AppointmentAcceptanceTests : AppointmentTestBase
 {
     private static string BirthOf(int i) => new DateOnly(1980, 4, 1).AddDays(i).ToString("yyyy-MM-dd", Inv);
 
+    /// <summary>
+    /// 応答の本文に患者番号を返していないこと（8.1 の「識別情報を返さない」）。番号は "13" のような短い数字なので、本文の文字の全体から探すと、
+    /// 必ず入る予約ID（乱数の GUID）や日付・時刻に偶然含まれて揺れる。そこで JSON を読み、(1) 患者番号の項目名がない、
+    /// (2) どの文字の値も患者番号と等しくない、(3) GUID・日付・時刻でない文字の値（detail などの文）に、前後が数字でない形で患者番号が入っていない、を確かめる。
+    /// </summary>
+    private static void AssertNoPatientNumber(string text, string patientNumber)
+    {
+        Assert.DoesNotContain("\"" + patientNumber + "\"", text, StringComparison.Ordinal);
+        var token = new System.Text.RegularExpressions.Regex(
+            "(?<![0-9])" + System.Text.RegularExpressions.Regex.Escape(patientNumber) + "(?![0-9])");
+        var stamp = new System.Text.RegularExpressions.Regex(@"^(\d{4}-\d{2}-\d{2}|\d{2}:\d{2}(:\d{2})?)$");
+        void Walk(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonObject obj:
+                    foreach (var (name, child) in obj)
+                    {
+                        Assert.False(name.Contains("number", StringComparison.OrdinalIgnoreCase), $"患者番号の項目 {name} を返している");
+                        Walk(child);
+                    }
+                    break;
+                case JsonArray array:
+                    foreach (var child in array)
+                        Walk(child);
+                    break;
+                case JsonValue value when value.TryGetValue<string>(out var str):
+                    Assert.NotEqual(patientNumber, str);
+                    if (!Guid.TryParse(str, out _) && !stamp.IsMatch(str))
+                        Assert.False(token.IsMatch(str), "文字の値に患者番号が入っている");
+                    break;
+            }
+        }
+        Walk(JsonNode.Parse(text));
+    }
+
     /// <summary>今日の予約済みの予約に、来院（と受診済み）の出来事を管理用の接続で足す。受付は本物（同じ患者の今日の受付）を指す。</summary>
     private async Task SeedProgressAsync(Setup s, string appointmentId, string encounterId, bool fulfilled)
     {
@@ -324,7 +360,7 @@ public sealed class Issue345AppointmentAcceptanceTests : AppointmentTestBase
         Assert.Contains(first.Id, text, StringComparison.Ordinal);
         AssertNoPatientData(text); // 氏名・カナ・住所・電話番号がない
         Assert.DoesNotContain(BirthOf(1), text, StringComparison.Ordinal);
-        Assert.DoesNotContain(p1.Number, text, StringComparison.Ordinal);
+        AssertNoPatientNumber(text, p1.Number);
         Assert.DoesNotContain("\"status\"", text, StringComparison.Ordinal); // 状態も返さない（problem の status は数値なので文字の値として探す）
         Assert.Equal(1, await CountAppointmentsAsync(s.Tenant));
         Assert.Equal(1, await CountEventsAsync(s.Tenant));
@@ -393,7 +429,7 @@ public sealed class Issue345AppointmentAcceptanceTests : AppointmentTestBase
         Assert.DoesNotContain(cancelled.Id, text, StringComparison.Ordinal);
         AssertNoPatientData(text); // 識別情報の項目がない（8.1）
         Assert.DoesNotContain(BirthOf(1), text, StringComparison.Ordinal);
-        Assert.DoesNotContain(patient.Number, text, StringComparison.Ordinal);
+        AssertNoPatientNumber(text, patient.Number);
         Assert.Equal(3, await CountAppointmentsAsync(s.Tenant));
 
         Assert.Equal(HttpStatusCode.Created, (await CreateApptAsync(s.Clerk, ApptBody(patient.Id, s, day, "14:00", kind: "test_only", sameDayAcknowledged: true))).StatusCode);

@@ -28,7 +28,9 @@ public sealed class Issue345AppointmentOrderIndependenceTests : AppointmentTestB
              WHERE a.tenant_id = @t AND NOT EXISTS (SELECT 1 FROM reception.appointment_state s WHERE s.tenant_id = a.tenant_id AND s.appointment_id = a.id))
         + (SELECT count(*) FROM reception.appointment_state s WHERE s.tenant_id = @t AND (
              s.last_sequence <> (SELECT count(*) FROM reception.appointment_event e WHERE e.tenant_id = s.tenant_id AND e.appointment_id = s.appointment_id)
-             OR (s.status, s.service_date) IS DISTINCT FROM (SELECT e.to_status, e.service_date FROM reception.appointment_event e
+             OR s.status IS DISTINCT FROM (SELECT e.to_status FROM reception.appointment_event e
+                  WHERE e.tenant_id = s.tenant_id AND e.appointment_id = s.appointment_id ORDER BY e.sequence DESC LIMIT 1)
+             OR s.service_date IS DISTINCT FROM (SELECT e.service_date FROM reception.appointment_event e
                   WHERE e.tenant_id = s.tenant_id AND e.appointment_id = s.appointment_id ORDER BY e.sequence DESC LIMIT 1)))
         + (SELECT count(*) FROM reception.appointment_event e
              LEFT JOIN reception.appointment_event p ON p.tenant_id = e.tenant_id AND p.appointment_id = e.appointment_id AND p.sequence = e.sequence - 1
