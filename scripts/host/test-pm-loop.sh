@@ -201,13 +201,16 @@ run_loop() { # run_loop <周の数>
   # shellcheck disable=SC2086
   env ZERO_LOOP_IDLE_WAIT_SEC=3 ZERO_LOOP_STOPPED_WAIT_SEC=4 ZERO_LOOP_UNKNOWN_WAIT_SEC=2 ZERO_LOOP_BUSY_WAIT_SEC=2 \
     ZERO_LOOP_RESET_MARGIN_SEC=2 ZERO_LOOP_FAIL_WAIT_SEC=1 ZERO_LOOP_FAIL_WAIT_MAX_SEC=4 ZERO_LOOP_MAX_ITERATIONS="$1" \
-    ZERO_LOOP_ALERT_AFTER_SEC=3600 \
+    ZERO_LOOP_ALERT_AFTER_SEC=3600 ZERO_LOOP_USAGE_RECHECK_SEC=3 \
     ${EXTRA_ENV:-} timeout 120 "$R/scripts/pm-loop.sh" >"$F/loop.log" 2>&1
   ELAPSED=$(( SECONDS - s ))
 }
 # waits：pm-loop.sh が記録した待ち時間（「（N秒後）」）を、周の順に空白区切りで返す。
 #   待ち時間の確かめは、これ（決めた値）と、実際にかかった時間の下限（ELAPSED >= N）で行う。実際にかかった時間の
 #   上限では比べない（main の取り込みなど待ちの前の処理が、ランナーが混むと延びるため。#295）
+#   偽の使用量の応答のリセット時刻は、判定までの処理（main の取り込みなど）に左右されない遠さ（既定は5時間枠
+#   3600秒後・週間枠86400秒後）にする。数秒後にすると、混んだときに判定の時点で過去になり「測れない」に流れる。
+#   リセットを待つ周の待ちは、run_loop の既定の ZERO_LOOP_USAGE_RECHECK_SEC=3 で縮める（#297）
 waits() { grep -o "（[0-9]*秒後）" "$F/loop.log" | tr -d "（秒後）" | tr "\n" " "; }
 usage_kv() { # usage_kv：使用量の確認だけを --kv で実行し、結果を $F/kv に置く
   : >"$F/calls.log"
@@ -245,15 +248,21 @@ run_loop 1
 check "書かれていなければ作業なしとして待つ（${ELAPSED}秒）" '(( ELAPSED >= 3 )) && grep -q "判断が書かれていない" "$F/loop.log"'
 
 echo "== 3. 区切る（リセット＋余裕まで待つ。Claude のPMは起動しない） =="
-# リセット（3秒後）＋余裕（2秒）までの待ちを1回だけ記録した。値はリセット時刻から逆算するので、問い合わせから
-# 待ちに入るまでにかかった分だけ5秒より短くなる（混んでいると1秒になることもある）。5秒を超えれば誤り
-reset_wait_ok() { [[ "$(waits)" =~ ^[1-5]\ $ ]]; }
-probe 0.92 0.20 allowed allowed 3; pm false "NEXT_CYCLE=continue"
+# リセットは判定までの処理に左右されない先（1時間後）に置き、待ちは確かめ直しの間隔（3秒）で縮める。
+# 記録した待ちがちょうど3秒で、実際にかかった時間がそれ以上なら、リセットまでの待ちに入っている（#297）
+reset_wait_ok() { [[ "$(waits)" == "3 " ]] && grep -q "それまでも 3秒ごとに確かめ直します" "$F/loop.log" && (( ELAPSED >= 3 )); }
+probe 0.92 0.20; pm false "NEXT_CYCLE=continue"
 run_loop 1
 check "5時間枠90%以上でPMを起動しない" '[[ $(count pm) == 0 ]]'
-check "リセット3秒＋余裕2秒を待つ（${ELAPSED}秒）" 'grep -q "枠のリセットまで待ちます" "$F/loop.log" && reset_wait_ok && (( ELAPSED >= 4 ))'
-probe 0.10 0.96 allowed allowed 3600 3; run_loop 1
-check "週間枠95%以上でPMを起動せず、週間枠のリセットまで待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "上限に達した枠：週間枠" "$F/loop.log" && reset_wait_ok && (( ELAPSED >= 4 ))'
+check "5時間枠のリセットまで待ち、待つ間も確かめ直す（${ELAPSED}秒）" 'grep -q "上限に達した枠：5時間枠" "$F/loop.log" && reset_wait_ok'
+probe 0.10 0.96 allowed allowed 3600 7200; run_loop 1
+check "週間枠95%以上でPMを起動せず、週間枠のリセットまで待つ（${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "上限に達した枠：週間枠" "$F/loop.log" && reset_wait_ok'
+# リセットが確かめ直しの間隔より近ければ、リセット＋余裕（2秒）まで待つ。値はリセット時刻から逆算するので、
+# 問い合わせから待ちに入るまでにかかった分だけ短くなる。リセットを20秒後に置くのは、判定までに過去にならない
+# ため（3秒後では、試験を2つ同時に動かすと過去になった。#297）。待ちの上限（22秒）を超えれば誤り
+probe 0.92 0.20 allowed allowed 20; EXTRA_ENV="ZERO_LOOP_USAGE_RECHECK_SEC=3600" run_loop 1
+w=$(waits)
+check "リセットが近ければ、リセット＋余裕2秒まで待つ（記録 ${w% }秒・${ELAPSED}秒）" '[[ $(count pm) == 0 ]] && grep -q "枠のリセットまで待ちます。" "$F/loop.log" && [[ "$w" =~ ^([0-9]+)\ $ ]] && (( BASH_REMATCH[1] >= 1 && BASH_REMATCH[1] <= 22 && ELAPSED >= BASH_REMATCH[1] ))'
 # 手動のリセットのまね：リセットまで1日ある待ちに入ったら、使用率を0%にする
 probe 0.10 0.96 allowed allowed 3600 86400; pm false "NEXT_CYCLE=idle"
 : >"$F/loop.log"
@@ -261,9 +270,9 @@ probe 0.10 0.96 allowed allowed 3600 86400; pm false "NEXT_CYCLE=idle"
 EXTRA_ENV="ZERO_LOOP_USAGE_RECHECK_SEC=3" run_loop 2
 wait
 check "リセットが1日先でも3秒ごとに確かめ直し、使用率が下がっていればリセットを待たずにPMを起動する（${ELAPSED}秒）" '[[ $(count pm) == 1 ]] && grep -q "それまでも 3秒ごとに確かめ直します" "$F/loop.log" && [[ "$(waits)" == "3 3 " ]] && (( ELAPSED >= 3 ))'
-probe 0.10 0.20 rejected allowed 2; run_loop 1
+probe 0.10 0.20 rejected allowed; run_loop 1
 check "状態が rejected ならPMを起動しない" '[[ $(count pm) == 0 ]] && grep -q "区切る" "$F/loop.log"'
-probe 0.50 0.20 allowed allowed 2; EXTRA_ENV="ZERO_USAGE_LIMIT_5H=50" run_loop 1
+probe 0.50 0.20; EXTRA_ENV="ZERO_USAGE_LIMIT_5H=50" run_loop 1
 check "上限を環境変数で変えられる（50%）" '[[ $(count pm) == 0 ]] && grep -q "上限 50%" "$F/loop.log"'
 mkdir -p "$HOME/.config/zero"; echo "ZERO_USAGE_LIMIT_5H=95" >"$HOME/.config/zero/pm.env"
 probe 0.93 0.20; pm false "NEXT_CYCLE=idle"; run_loop 1
@@ -453,7 +462,7 @@ check "サイクルが成功したら、知らせを閉じる（手元の記録�
 pm true "ログインが切れている" 0
 EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
 check "失敗が続くときも知らせる。閉じた後の新しい停止は、新しい Issue にする" '[[ $(jq "[.[] | select(.state == \"OPEN\")] | .[0].number" "$F/issues.json") == 101 ]] && grep -q "サイクルが失敗した" "$F/issue-101.body"'
-probe 0.92 0.20 allowed allowed 3
+probe 0.92 0.20
 EXTRA_ENV="ZERO_LOOP_ALERT_AFTER_SEC=0" run_loop 1
 check "使用量のリセット待ちは、起動できない状態に数えない" '[[ ! -e "$st/pm-loop-stall-since" ]] && [[ $(grep -c "gh issue create" "$F/gh.log") == 2 ]]'
 probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
