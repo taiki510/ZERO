@@ -2,7 +2,7 @@
 # 確認の式は check で後から eval するので、単一引用符の中の $ は意図どおり（SC2016）
 # shellcheck disable=SC2016
 # 別のプロセスの担当（scripts/agents.sh）と、それに関わるフック（.claude/hooks/guard-pm-agent.sh・agent-role.sh・
-# require-verify.sh）を、偽の claude で試す（ADR-0025）。本物の claude は呼ばない。
+# require-verify.sh）と、動いている担当への連絡・区切り（tell・wrapup・agent-inbox.sh。#319）を、偽の claude で試す（ADR-0025）。本物の claude は呼ばない。
 # 一時フォルダに偽の origin と作業コピーを作り、HOME と PATH を一時フォルダに向けて動かす。所要は30秒ほど。
 #
 # 使い方（Linux。bash・git・jq・setsid・timeout・pkill・flock が要る）：scripts/host/test-agents.sh
@@ -41,6 +41,16 @@ n=$(( $(cat "$F/agent.n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$F/agent.n"
 echo agent >>"$F/calls.log"
 { echo "pwd=$PWD"; echo "head=$(git rev-parse HEAD)"; printf 'arg=%s\n' "$@"; sed 's/^/stdin=/'
   env | grep -E '^(ZERO_|CLAUDE_CODE_)' ; } >"$F/agent-$n.txt"
+# $F/agent.hookloop があれば、その回数だけ、道具を使ったときのように受け箱のフックを呼び、渡された連絡を $F/hook-<回>.jsonl に
+# 書く。$F/agent.obey があれば、「区切って終える」を受け取ったところで終える（#319）
+if [[ -f "$F/agent.hookloop" ]]; then
+  for (( i = 0; i < $(cat "$F/agent.hookloop"); i++ )); do
+    out="$(echo '{"tool_name":"Bash"}' | "$PWD/.claude/hooks/agent-inbox.sh" PostToolUse)"
+    [[ -n "$out" ]] && echo "$out" >>"$F/hook-$n.jsonl"
+    if [[ -f "$F/agent.obey" ]] && grep -q '区切って終える' <<<"$out"; then break; fi
+    sleep 0.3
+  done
+fi
 sleep "$(cat "$F/agent.sleep" 2>/dev/null || echo 0)"
 [[ -f "$F/agent.dirty" ]] && echo "書きかけ" >"$PWD/wip.txt"
 if [[ -f "$F/agent.nested" ]]; then
@@ -87,7 +97,15 @@ wait_done() { # wait_done <ID>：担当が終わるまで待つ（最大20秒）
   for (( i = 0; i < 40; i++ )); do [[ -f "$st/$1/exit" ]] && return 0; sleep 0.5; done
   return 1
 }
-reset_fake() { rm -f "$F/agent.sleep" "$F/agent.dirty" "$F/agent.nested" "$F/agent.rc" "$F/calls.log"; }
+agent_n() { # agent_n <ID>：その担当を偽の claude が何回目に動かしたか（起動を待つ。最大10秒）
+  local i f
+  for (( i = 0; i < 40; i++ )); do
+    f="$(grep -lx "ZERO_AGENT_ID=$1" "$F"/agent-*.txt 2>/dev/null | head -n 1)"
+    [[ -n "$f" ]] && { f="${f##*/agent-}"; echo "${f%.txt}"; return 0; }
+    sleep 0.25
+  done
+}
+reset_fake() { rm -f "$F/agent.sleep" "$F/agent.dirty" "$F/agent.nested" "$F/agent.rc" "$F/calls.log" "$F/agent.hookloop" "$F/agent.obey"; }
 start() { (cd "$R" && "$A" start "$@" <<<"$prompt"); }
 
 echo "== 1. 起動・最終報告・片付け =="
@@ -215,6 +233,96 @@ echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh"; r1=$?
 rm -f "$F/verify.linger"; echo f >>"$V/a.txt"; t0=$(date +%s)
 echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh"; r2=$?; t1=$(date +%s)
 check "verify が裏に残したプロセスがあっても、次の確かめは待たされない" '[[ $r1$r2 == 00 && $(( t1 - t0 )) -lt 15 ]]'
+
+echo "== 7. 動いている担当への連絡（tell）と受け箱のフック（#319） =="
+reset_fake; echo 20 >"$F/agent.sleep"
+ID7="$(start developer 193)"
+n7="$(agent_n "$ID7")"
+nonce7="$(sed -n 's/^nonce=//p' "$st/$ID7/meta")"
+check "起動のときに合言葉（英数字10文字）と時間の上限（秒）を記録する" '[[ "$nonce7" =~ ^[A-Za-z0-9]{10}$ ]] && grep -qx "limit_sec=14400" "$st/$ID7/meta"'
+check "担当の標準入力に、PMの指示の後に連絡の受け取り方と合言葉を足す。prompt.txt はPMの指示のまま" 'grep -qx "stdin=$prompt" "$F/agent-$n7.txt" && grep -q "^stdin=.*【PMからの連絡 ${nonce7}】" "$F/agent-$n7.txt" && ! grep -q "合言葉" "$st/$ID7/prompt.txt"'
+OUT="$(printf '範囲を変えます。\033[31m全件の試験は流さない\n' | "$A" tell "$ID7" 2>&1)"; RC=$?
+inb=("$st/$ID7"/inbox/*-tell.txt)
+check "tell で受け箱に置く。見出しに合言葉を付け、制御文字を取り除く" '[[ $RC == 0 && -f "${inb[0]}" ]] && head -n 1 "${inb[0]}" | grep -q "^【PMからの連絡 ${nonce7}】（連絡。" && grep -qx "範囲を変えます。\[31m全件の試験は流さない" "${inb[0]}"'
+check "list に未受領の連絡の数を出す" '"$A" list | grep -q "$ID7  developer  #193  実行中（連絡 未受領1件）"'
+check "show に、送った連絡と未受領を出す" '"$A" show "$ID7" | grep -q "tell  未受領  範囲を変えます。"'
+# PMのセッション・オーナーの端末・監視役（ZERO_AGENT_ID がない）と、担当の中のサブエージェント（入力に agent_id）には渡さない
+o1="$(echo '{}' | ZERO_AGENT_ID= "$hk/agent-inbox.sh" PostToolUse)"
+o2="$(echo '{"agent_id":"sub-1","agent_type":"developer"}' | ZERO_AGENT_ID="$ID7" "$hk/agent-inbox.sh" PostToolUse)"
+o3="$(echo '{}' | ZERO_AGENT_ID="../$ID7" "$hk/agent-inbox.sh" PostToolUse)"
+check "担当でないセッション・サブエージェント・形の違うIDには渡さず、受け箱に残す" '[[ -z "$o1$o2$o3" && -f "${inb[0]}" ]]'
+# 同時に5回呼んでも1回だけ渡す（PreToolUse・PostToolUse・並行の道具の呼び出し）
+for k in 1 2 3 4 5; do
+  ( echo '{"tool_name":"Bash"}' | ZERO_AGENT_ID="$ID7" "$hk/agent-inbox.sh" PostToolUse >"$F/par-$k.out" ) &
+done
+wait
+OUT="$(cat "$F"/par-*.out)"
+check "同時に呼ばれても、連絡は1回だけ渡す" '[[ $(grep -l "範囲を変えます" "$F"/par-*.out | wc -l) == 1 ]] && [[ -z "$(ls "$st/$ID7/inbox/")" ]]'
+check "渡すときは PostToolUse の additionalContext で、中身のとおりに渡す" '[[ $(jq -rs "map(select(.hookSpecificOutput.hookEventName == \"PostToolUse\")) | .[0].hookSpecificOutput.additionalContext" "$F"/par-*.out | grep -c "全件の試験は流さない") == 1 ]]'
+o4="$(echo '{}' | ZERO_AGENT_ID="$ID7" "$hk/agent-inbox.sh" PostToolUse)"
+check "渡した連絡は2回目には渡さない" '[[ -z "$o4" ]]'
+check "送った時刻と受け取った時刻を記録し、show に出す" 'grep -q " queued .*-tell.txt tell$" "$st/$ID7/messages.log" && grep -q " delivered .*-tell.txt PostToolUse$" "$st/$ID7/messages.log" && "$A" show "$ID7" | grep -q "tell  受け取り .*（PostToolUse）  範囲を変えます。"'
+printf '2件目\n' | "$A" tell "$ID7" >/dev/null; printf '3件目\n' | "$A" tell "$ID7" >/dev/null
+OUT="$(echo '{"stop_hook_active":false}' | ZERO_AGENT_ID="$ID7" "$hk/agent-inbox.sh" Stop)"
+check "終えようとしたとき（Stop）は decision: block で、残っていた連絡を送った順にまとめて渡す" '[[ $(jq -r .decision <<<"$OUT") == block ]] && jq -r .reason <<<"$OUT" | tr "\n" " " | grep -q "2件目.*3件目"'
+OUT="$(printf 'x\n' | ZERO_AGENTS_MANUAL= "$A" tell "$ID7" 2>&1)"; r1=$?
+OUT="$(printf '  \n' | "$A" tell "$ID7" 2>&1)"; r2=$?
+OUT="$(head -c 4001 /dev/zero | tr '\0' a | "$A" tell "$ID7" 2>&1)"; r3=$?
+OUT="$(printf '\xff\xfe\n' | "$A" tell "$ID7" 2>&1)"; r4=$?
+check "印のないとき・空・4000バイトを超える・UTF-8 でない連絡は断る" '[[ "$r1$r2$r3$r4" == 4222 ]]'
+OUT="$(printf 'x\n' | "$A" tell "$ID1" 2>&1)"; RC=$?
+check "動いていない担当への連絡は断る" '[[ $RC == 7 ]] && grep -q "動いていない" <<<"$OUT"'
+sed -i '/^nonce=/d' "$st/$ID7/meta"
+OUT="$(printf 'x\n' | "$A" tell "$ID7" 2>&1)"; RC=$?
+check "合言葉のない（連絡を受け取れない版で起動した）担当への連絡は断る" '[[ $RC == 8 ]]'
+echo "nonce=$nonce7" >>"$st/$ID7/meta"
+
+echo "== 8. 区切って終える（wrapup） =="
+OUT="$("$A" wrapup "$ID7" 0 2>&1)"; r1=$?
+OUT="$("$A" wrapup "$ID7" 2h 2>&1)"; r2=$?
+OUT="$("$A" wrapup "$ID7" 1x 2>&1)"; r3=$?
+OUT="$(ZERO_AGENTS_MANUAL= "$A" wrapup "$ID7" 2>&1)"; r4=$?
+check "猶予の誤り（0・1時間を超える・読めない形）と、印のないときは断る" '[[ "$r1$r2$r3$r4" == 2224 ]] && [[ ! -f "$st/$ID7/wrapup" ]]'
+OUT="$(ZERO_WRAPUP_POLL_SEC=1 "$A" wrapup "$ID7" 3s 2>&1)"; RC=$?
+inb=("$st/$ID7"/inbox/*-wrapup.txt)
+check "wrapup で定型の「区切って終える」を、合言葉つきで受け箱に置く" '[[ $RC == 0 && -f "${inb[0]}" ]] && head -n 1 "${inb[0]}" | grep -q "^【PMからの連絡 ${nonce7}：区切って終える】" && grep -q "最終報告の初めに「結果：区切った（PMの指示）」" "${inb[0]}"'
+check "list に区切り待ちを出す" '"$A" list | grep -q "$ID7  developer  #193  実行中（区切り待ち [0-9:]* まで、連絡 未受領1件）"'
+OUT="$("$A" wrapup "$ID7" 2>&1)"; RC=$?
+check "区切りを頼み済みなら送り直さない" '[[ $RC == 0 ]] && grep -q "頼み済み" <<<"$OUT" && [[ $(ls "$st/$ID7"/inbox/ | wc -l) == 1 ]]'
+wait_done "$ID7"; OUT="$("$A" list; "$A" show "$ID7")"
+check "猶予を過ぎても動いていれば止め、「止めた（区切りの猶予切れ）」と出す" 'grep -q "$ID7  developer  #193  止めた（区切りの猶予切れ）" <<<"$OUT" && grep -q "区切りの猶予を過ぎても動いていたため止めた" <<<"$OUT"'
+"$A" ack "$ID7"
+# 連絡に従う担当：「区切って終える」を受け取ったら終える
+reset_fake; echo 100 >"$F/agent.hookloop"; touch "$F/agent.obey"
+ID8="$(start developer 194)"
+n8="$(agent_n "$ID8")"
+OUT="$("$A" wrapup "$ID8" 30s 2>&1)"; RC=$?
+check "動いている担当は次の道具の呼び出しで区切りを受け取り、猶予の中で終えれば「区切った」と出す" '[[ $RC == 0 ]] && wait_done "$ID8" && grep -q "区切って終える" "$F/hook-$n8.jsonl" && "$A" list | grep -q "$ID8  developer  #194  区切った"'
+check "区切った担当は止めない（stopped の印がない）" '[[ ! -e "$st/$ID8/stopped" ]]'
+"$A" ack "$ID8"
+
+echo "== 9. 区切りと verify のフック、持ち時間の8割の知らせ =="
+FAKEID="20260101T000000Z-developer-195"
+mkdir -p "$st/$FAKEID"
+printf 'role=developer\nticket=195\nstarted=%s\nnonce=abcDEF1234\nlimit_sec=100\n' "$(( $(date +%s) - 10 ))" >"$st/$FAKEID/meta"
+echo 1 >"$F/verify.rc"; : >"$F/verify.log"; echo g >>"$V/a.txt"
+echo "{\"cwd\":\"$V\"}" | ZERO_AGENT_ROLE=developer ZERO_AGENT_ID="$FAKEID" "$hk/agent-role.sh" stop 2>/dev/null; r1=$?
+check "区切りを頼んでいない developer は、verify が通らないと終われない（今のまま）" '[[ $r1 == 2 && $(grep -c start "$F/verify.log") == 1 ]]'
+printf 'requested=1\ndeadline=2\ngrace=1\n' >"$st/$FAKEID/wrapup"; : >"$F/verify.log"; echo h >>"$V/a.txt"
+echo "{\"cwd\":\"$V\"}" | ZERO_AGENT_ROLE=developer ZERO_AGENT_ID="$FAKEID" "$hk/agent-role.sh" stop 2>/dev/null; r1=$?
+echo "{\"cwd\":\"$V\"}" | ZERO_AGENT_ID="$FAKEID" "$hk/require-verify.sh" 2>/dev/null; r2=$?
+echo "{\"cwd\":\"$V\"}" | ZERO_AGENT_ROLE=developer "$hk/agent-role.sh" stop 2>/dev/null; r3=$?
+check "区切りを頼んだ担当は、verify で引き止めない（agent-role.sh・require-verify.sh とも。担当のIDがなければ今のまま）" '[[ "$r1$r2$r3" == 002 && $(grep -c start "$F/verify.log") == 1 ]]'
+rm -f "$F/verify.rc"
+o1="$(echo '{}' | ZERO_AGENT_ID="$FAKEID" "$hk/agent-inbox.sh" PreToolUse)"
+check "持ち時間の8割より前は知らせない" '[[ -z "$o1" && ! -d "$st/$FAKEID/timebox-notice" ]]'
+sed -i "s/^started=.*/started=$(( $(date +%s) - 81 ))/" "$st/$FAKEID/meta"
+o1="$(echo '{}' | ZERO_AGENT_ID="$FAKEID" "$hk/agent-inbox.sh" PreToolUse)"
+o2="$(echo '{}' | ZERO_AGENT_ID="$FAKEID" "$hk/agent-inbox.sh" PostToolUse)"
+check "時間の上限の8割を過ぎたら、「区切る準備を」を1回だけ渡す" '[[ -z "$o2" ]] && jq -r .hookSpecificOutput.additionalContext <<<"$o1" | grep -q "^【PMからの連絡 abcDEF1234】（持ち時間の知らせ。" && grep -q " delivered .*-timebox.txt PreToolUse$" "$st/$FAKEID/messages.log"'
+rmdir "$st/$FAKEID/timebox-notice"; echo "timebox_sec=1000" >>"$st/$FAKEID/meta"
+o1="$(echo '{}' | ZERO_AGENT_ID="$FAKEID" "$hk/agent-inbox.sh" PreToolUse)"
+check "持ち時間（timebox_sec。#311）があれば、時間の上限ではなく持ち時間の8割で知らせる" '[[ -z "$o1" ]]'
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
