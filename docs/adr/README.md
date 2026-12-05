@@ -36,6 +36,7 @@
 | [0028](0028-tenant-export-format-and-scope.md) | 医療機関単位の書き出しの形と、監査ログ・認証のデータの扱い | 提案 | #274（設計メモ `docs/specs/tenant-export.md`） |
 | [0029](0029-patient-name-parts.md) | 患者の氏名は1つの文字列を正本のまま残し、姓・名の分け目を任意で足して文字列と食い違えないよう DB で縛る | 提案 | #305（設計メモ `docs/specs/patient-name-parts.md`） |
 | [0030](0030-agent-supervision.md) | PMが動いている担当を監督する：任せ方、様子の見える化、見張りがPMを起こす、連絡と区切り、使用量の段階 | 採用 | オーナーの指示（2026-12-05、#311・#319・#320。ADR-0025 の一部を改める） |
+| [0031](0031-appointment-state-and-encounter-link.md) | 予約は Reception に置き、状態と中身を追記だけの出来事で持ち、受付の `appointment_id` と複合の外部キーで同じ患者を守る。「受診あり」の正本は取り消していない受付 | 提案 | #306（設計メモ `docs/specs/appointments.md`） |
 
 ## 書き方
 
