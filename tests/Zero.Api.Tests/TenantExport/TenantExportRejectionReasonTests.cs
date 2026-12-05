@@ -31,6 +31,8 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
     [InlineData("n", "records/record_draft.ndjson", "author", "role.not_held_at_time")]
     [InlineData("o", "access/staff_role_change.ndjson", "rolesAfter", "access.role_history_inconsistent")]
     [InlineData("p", "reception/encounter.ndjson", "attendingPhysician", "role.not_held_at_time")]
+    [InlineData("q", "records/record_draft.ndjson", "author", "role.not_held_at_time")]
+    [InlineData("r", "records/clinical_record.ndjson", "author", "role.not_held_at_time")]
     public async Task Import_RejectsEachTamperForTheIntendedRule(string tamper, string path, string? field, string rule)
     {
         var a = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
@@ -162,6 +164,43 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
                     break;
                 }
 
+            case "q":
+            case "r":
+                {
+                    // 時点の職種（記録の作成者・下書きの作成者。臨床安全の必須1）：下書きだけの記録（診察中の受付）を書いた医師に、
+                    // 職種の履歴「医師→看護→医師」を作る。どちらも履歴がいまの職種（医師）とつながるので、履歴の食い違いでは拒まれない。
+                    // 受付の遷移（診察の開始）の時点では医師なので受付の確かめは通り、Records が渡す日時で確かめたときだけ拒まれる。
+                    //   q：記録の作成の後・下書きの最後の保存の前に看護になり、保存の後に医師に戻る → 下書きの author（lastDraftedAt）で拒む
+                    //   r：記録の作成の直前に看護になり、作成の後・保存の前に医師に戻る → 記録の author（createdAt）で拒む
+                    var draft = RowsOf(tampered, "records/record_draft.ndjson").First(r => r["finalizedVersionId"] is null);
+                    var record = RowsOf(tampered, "records/clinical_record.ndjson").Single(r => (string)r["id"]! == (string)draft["recordId"]!);
+                    var physician = (string)draft["author"]!;
+                    Assert.Equal(physician, (string)record["author"]!);
+                    var admin = (string)RowsOf(tampered, "access/staff.ndjson").First(s => s["roles"]!.AsArray().Any(r => (string?)r == "admin"))["userId"]!;
+                    var createdAt = ParseTimestamp((string)record["createdAt"]!);
+                    var draftedAt = ParseTimestamp((string)draft["lastDraftedAt"]!);
+                    Assert.True(createdAt.AddTicks(20) < draftedAt, "記録の作成と下書きの保存の間に、職種を変える隙間がない");
+                    var middle = createdAt.AddTicks((draftedAt - createdAt).Ticks / 2 / 10 * 10);
+                    var (toNurse, toPhysician) = tamper == "q"
+                        ? (createdAt.AddTicks(10), draftedAt.AddTicks(10))
+                        : (createdAt.AddTicks(-10), middle);
+                    Rewrite(tampered, "access/staff_role_change.ndjson", rows =>
+                    {
+                        rows.Add(new JsonObject
+                        {
+                            ["id"] = 900000, ["staffId"] = physician, ["changedBy"] = admin, ["changedAt"] = FormatTimestamp(toNurse),
+                            ["rolesBefore"] = new JsonArray("physician"), ["rolesAfter"] = new JsonArray("nurse"), ["reason"] = "試験の細工",
+                        });
+                        rows.Add(new JsonObject
+                        {
+                            ["id"] = 900001, ["staffId"] = physician, ["changedBy"] = admin, ["changedAt"] = FormatTimestamp(toPhysician),
+                            ["rolesBefore"] = new JsonArray("nurse"), ["rolesAfter"] = new JsonArray("physician"), ["reason"] = "試験の細工",
+                        });
+                        return rows;
+                    });
+                    break;
+                }
+
             default:
                 throw new InvalidOperationException(tamper);
         }
@@ -174,6 +213,11 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
         if (field is not null) Assert.Contains($"項目 {field} ", output, StringComparison.Ordinal);
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM patients.patient WHERE tenant_id = @t", ("t", a.Tenant.Id)));
     }
+
+    private static DateTime ParseTimestamp(string value) =>
+        DateTime.ParseExact(value, "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
+
+    private static string FormatTimestamp(DateTime value) => value.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
 
     [Fact]
     [Trait("Req", "#274-6.2")]
