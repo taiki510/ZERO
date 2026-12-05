@@ -12,13 +12,22 @@
 #     five_hour_status / seven_day_status       allowed / allowed_warning / rejected など
 #     paused_by                                 区切る理由になった枠（five_hour,seven_day など）
 #     resume_at                                 区切る理由になった枠がすべてリセットされる時刻（Unix 時刻、秒）
+#     stage=ok|near|wrapup|stop                 使用量の段階（#320。docs/specs/agent-usage-stages.md）
+#       ok      続行
+#       near    続行だが上限に近い（5時間枠は上限の10ポイント手前、週間枠は2ポイント手前から）。連続運転は測る間隔を縮める
+#       wrapup  上限に達した（decision=pause と同じ）。新しい担当を起動せず、動いている全担当に「区切って終える」を送る
+#       stop    止める使用率に達したか、5時間枠・週間枠の状態が rejected。まだ終わっていない担当を止める
+#     stopped_by                                止める理由になった枠（stage=stop のとき）
 #     reason                                    測れないときの理由
 #
-# 終了コード：0 続行、3 区切る、4 測れない（そのほかの値も「測れない」として扱うこと）
+# 終了コード：0 続行、3 区切る、4 測れない（そのほかの値も「測れない」として扱うこと）。段階 stop も終了コードは 3
 #
 # 環境変数（~/.config/zero/pm.env に書いてもよい）：
-#   ZERO_USAGE_LIMIT_5H     5時間枠で、新しい作業を始めてよい使用率の上限（%、既定 75）
-#   ZERO_USAGE_LIMIT_7D     週間枠で、同じく上限（%、既定 90。オーナーが自分で使う分を残すため）
+#   ZERO_USAGE_LIMIT_5H     5時間枠で、新しい作業を始めてよい使用率の上限。ここから全担当を区切らせる（%、既定 90。
+#                           2026-12-05 オーナー判断。#320）
+#   ZERO_USAGE_LIMIT_7D     週間枠で、同じく上限（%、既定 95。2026-12-04 オーナー判断。オーナーが自分で使う分を残すため）
+#   ZERO_USAGE_STOP_5H      5時間枠で、まだ終わっていない担当を止める使用率（%、既定 98。2026-12-05 オーナー判断）
+#   ZERO_USAGE_STOP_7D      週間枠で、同じく止める使用率（%、既定 98。#320 の設計で決めた値）
 #   ZERO_USAGE_MODEL        問い合わせに使うモデル（既定 haiku）
 #   ZERO_USAGE_TIMEOUT      問い合わせの時間の上限（timeout コマンドの書き方、既定 2m）
 set -uo pipefail
@@ -33,8 +42,10 @@ case "${1:-}" in
   *) echo "使い方：scripts/usage-check.sh [--kv]" >&2; exit 4 ;;
 esac
 
-limit_5h="${ZERO_USAGE_LIMIT_5H:-75}"
-limit_7d="${ZERO_USAGE_LIMIT_7D:-90}"
+limit_5h="${ZERO_USAGE_LIMIT_5H:-90}"
+limit_7d="${ZERO_USAGE_LIMIT_7D:-95}"
+stop_5h="${ZERO_USAGE_STOP_5H:-98}"
+stop_7d="${ZERO_USAGE_STOP_7D:-98}"
 model="${ZERO_USAGE_MODEL:-haiku}"
 probe_timeout="${ZERO_USAGE_TIMEOUT:-2m}"
 
@@ -48,11 +59,15 @@ unknown() {
   exit 4
 }
 
-for limit in "$limit_5h" "$limit_7d"; do
+for limit in "$limit_5h" "$limit_7d" "$stop_5h" "$stop_7d"; do
   if ! [[ "$limit" =~ ^[0-9]+$ ]] || (( limit < 1 || limit > 100 )); then
-    unknown "上限の設定（ZERO_USAGE_LIMIT_5H / ZERO_USAGE_LIMIT_7D）は 1〜100 の整数で書く"
+    unknown "上限の設定（ZERO_USAGE_LIMIT_5H / ZERO_USAGE_LIMIT_7D / ZERO_USAGE_STOP_5H / ZERO_USAGE_STOP_7D）は 1〜100 の整数で書く"
   fi
 done
+# 止める使用率が、新しい作業を始める上限（区切らせる使用率）より低いと、区切りを送る前に止めてしまう
+if (( stop_5h < limit_5h || stop_7d < limit_7d )); then
+  unknown "止める使用率（ZERO_USAGE_STOP_5H / ZERO_USAGE_STOP_7D）は、上限（ZERO_USAGE_LIMIT_5H / ZERO_USAGE_LIMIT_7D）以上にする"
+fi
 for cmd in claude jq timeout; do
   command -v "$cmd" >/dev/null 2>&1 || unknown "${cmd} が見つからない"
 done
@@ -88,7 +103,10 @@ fi
 # 判定は jq で行う（小数を扱うため）。使用率は 0〜1 の割合で来るので、% にして小数1桁に丸める。
 # リセット時刻（秒）は、今より後で8日以内でなければ、ありえない値（ミリ秒になったなど、形の変化）とみなして
 # 「測れない」にする。そのまま待つと、連続運転が実質的に止まり続けるため。
-kv="$(jq -r --argjson l5 "$limit_5h" --argjson l7 "$limit_7d" --argjson now "$(date +%s)" '
+# 段階（stage）：止める（stop）は、5時間枠・週間枠のどちらかが止める使用率以上か rejected（上限に当たって担当は
+# 進めない）。区切る（wrapup）は decision=pause と同じ。近い（near）は、上限の手前（5時間枠10ポイント・週間枠2ポイント）
+kv="$(jq -r --argjson l5 "$limit_5h" --argjson l7 "$limit_7d" --argjson s5 "$stop_5h" --argjson s7 "$stop_7d" \
+  --argjson now "$(date +%s)" '
   def valid_reset: type == "number" and . > $now and . <= $now + 8 * 86400;
   def pct: if type == "number" then ((. * 1000 | round) / 10) else null end;
   def fmt: if . == null then "" else tostring end;
@@ -96,7 +114,8 @@ kv="$(jq -r --argjson l5 "$limit_5h" --argjson l7 "$limit_7d" --argjson now "$(d
   | [["five_hour", $l5], ["seven_day", $l7]]
   | map(. as [$name, $limit]
         | ($i.unifiedWindows[$name]? // (if $i.rateLimitType == $name then $i else {} end)) as $w
-        | {name: $name, limit: $limit, pct: ($w.utilization | pct),
+        | {name: $name, limit: $limit, stop: (if $name == "five_hour" then $s5 else $s7 end),
+           near: (if $name == "five_hour" then $limit - 10 else $limit - 2 end), pct: ($w.utilization | pct),
            resets: ($w.resetsAt // (if $i.rateLimitType == $name then $i.resetsAt else null end)),
            status: ($w.status // (if $i.rateLimitType == $name then $i.status else null end))})
   | . as $wins
@@ -108,7 +127,12 @@ kv="$(jq -r --argjson l5 "$limit_5h" --argjson l7 "$limit_7d" --argjson now "$(d
      elif ($over | length) == 0 and any($wins[]; .pct == null) then "使用率を読み取れない枠がある"
      else null end) as $reason
   | (if $reason != null then "unknown" elif ($over | length) > 0 then "pause" else "continue" end) as $decision
+  | [$wins[] | select(.status == "rejected" or (.pct != null and .pct >= .stop))] as $stopped
+  | (if $decision == "unknown" then "" elif ($stopped | length) > 0 then "stop" elif $decision == "pause" then "wrapup"
+     elif any($wins[]; .pct != null and .pct >= .near) then "near" else "ok" end) as $stage
   | "decision=\($decision)",
+    "stage=\($stage)",
+    "stopped_by=\(if $stage == "stop" then ($stopped | map(.name) | join(",")) else "" end)",
     ($wins[] | "\(.name)_pct=\(.pct | fmt)", "\(.name)_resets_at=\(.resets | fmt)", "\(.name)_status=\(.status | fmt)"),
     "paused_by=\($over | map(.name) | join(","))",
     "resume_at=\(if $decision == "pause" then ($over | map(.resets) | max) else null end | fmt)",
@@ -118,13 +142,13 @@ kv="$(jq -r --argjson l5 "$limit_5h" --argjson l7 "$limit_7d" --argjson now "$(d
 value() { sed -n "s/^$1=//p" <<<"$kv" | head -n 1; }
 jst() { if [[ "$1" =~ ^[0-9]+$ ]]; then TZ=Asia/Tokyo date -d "@$1" '+%Y-%m-%d %H:%M'; else echo "不明"; fi; }
 describe() {
-  local label=$1 name=$2 limit=$3 pct status
+  local label=$1 name=$2 limit=$3 stop=$4 pct status
   pct="$(value "${name}_pct")"
   status="$(value "${name}_status")"
-  human "${label}：使用率 ${pct:-不明}%（新しい作業を始める上限 ${limit}%）、状態 ${status:-不明}、リセット $(jst "$(value "${name}_resets_at")")（日本時間）"
+  human "${label}：使用率 ${pct:-不明}%（新しい作業を始める上限 ${limit}%、担当を止める ${stop}%）、状態 ${status:-不明}、リセット $(jst "$(value "${name}_resets_at")")（日本時間）"
 }
-describe "5時間枠" five_hour "$limit_5h"
-describe "週間枠" seven_day "$limit_7d"
+describe "5時間枠" five_hour "$limit_5h" "$stop_5h"
+describe "週間枠" seven_day "$limit_7d" "$stop_7d"
 
 decision="$(value decision)"
 case "$decision" in
@@ -134,6 +158,9 @@ case "$decision" in
   pause)
     over="$(value paused_by | sed 's/five_hour/5時間枠/; s/seven_day/週間枠/; s/,/・/g')"
     human "判定：区切る（上限に達した枠：${over}。$(jst "$(value resume_at)") にリセット）"
+    if [[ "$(value stage)" == stop ]]; then
+      human "段階：止める（止める使用率に達したか、上限に当たった枠：$(value stopped_by | sed 's/five_hour/5時間枠/; s/seven_day/週間枠/; s/,/・/g')）"
+    fi
     rc=3 ;;
   *)
     human "判定：測れない（$(value reason)）"

@@ -1,4 +1,4 @@
-最終更新：2026-12-06 275周目（#341 は security・clinical 承認、code 再レビュー中。#344 は CI待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 296周目（#348 の Gate guard を再実行、#347・#346 の CI を再実行。結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -8,7 +8,7 @@ PMはサイクルの始めにこの節を読む。
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
 - 実行場所：オーナーの Windows 端末上の Linux 仮想マシン `zero-vm`（ADR-0010、手順は `docs/process/host-setup.md`）。2026-12-01 に構築した。CIもこの仮想マシンのランナー3台（`zero-vm-1`〜`3`）で動く
-- 起動の仕方：1周終わるたびに次の周を起動する連続運転（ADR-0011、`scripts/pm-loop.sh`）。使用量が上限（5時間枠75%・週間枠95%。週間枠は2026-12-04 オーナーが90%から変更。1周の超過分も見込んだうえで95%とする）に近いとき、進められる作業がないとき、停止のときは待つ。上限と待ち時間は仮想マシンの `~/.config/zero/pm.env` で変える（`docs/process/host-setup.md` の手順13）
+- 起動の仕方：1周終わるたびに次の周を起動する連続運転（ADR-0011、`scripts/pm-loop.sh`）。使用量が上限（5時間枠90%・週間枠95%。5時間枠は2026-12-05 オーナー判断で75%から変更（#320）、週間枠は2026-12-04 オーナーが90%から変更）に近いとき、進められる作業がないとき、停止のときは待つ。上限に着いたら動いている全担当に「区切って終える」を送り、98%（5時間枠・週間枠とも）で終わっていない担当を止める。停止・監視役の緊急停止でも動いている担当に区切りを送る（#320、`docs/specs/agent-usage-stages.md`）。上限と待ち時間は仮想マシンの `~/.config/zero/pm.env` で変える（`docs/process/host-setup.md` の手順13）
 
 ## 今の段階
 
@@ -31,7 +31,10 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 275周：clinical-341 は承認（推奨：HZ-205 の試験名を T-1 で足す）。code-341 待ち。274周：#341 は v0.4 を security が承認、code・clinical を再起動（承認後に取り込み、qa が受入テスト）。#344 は CI待ち（取り込めれば取り込む）。273周：#344 は code（d687295）承認、gate-change-approved 付与、CI結果待ち（取り込める状態になれば取り込む。code 推奨2件：`wrapup` の `--by` なしが通る、`cmd_stop` の失敗時に usage-stop が残る＝次の変更で。lessons へ：偽の値を消した載せ直しは古いブランチも origin から消す）。#341 は architect が v0.4 をプッシュ、security-341 を起動。272周：#344 は security 承認済み（推奨：`audit-stop-seen` の未来の時刻を使わない、`stage=ok` の書き続けで測り直しが止まる件は次の変更で）。code の承認後、Secrets が通れば gate-change-approved を付けて取り込む。271周：#341 は security が要修正（必須：予約作成の201が識別情報を返すのに patients.md 5節の表での扱いが未決）。architect-306 を起動し直し、直った後に security（と必要なら code・clinical）を再起動。lessons へ（未）：応答に識別情報を足す直しをしたら、閲覧の記録の表と監査の一覧も同じ版で直す。270周の続き：#320 は PR #344（#343 を載せ直し。試験の偽の値のコミットを履歴から除くため。古いブランチは消した）。code・security 起動済み、承認後 gate-change-approved を付けて取り込む。main の Secrets は古いブランチ消去で直るはず（再実行済み、次の周で確認。落ちていれば devops）。以下は267周の状況：267周の状況：main の Secrets（gitleaks）が失敗。原因は #343（#320）のコミットの試験の偽の値 `curl -u …`（`--remotes=origin` で枝も走査するため）。devops-320 を起動し直し（偽の値を直す・main の衝突を解く）。直ったら #343 のCI→code・security レビュー→gate-change-approved→取り込み。取り込んだら `pm.env` の古い値（75・8）の確認（フックで PM は触れない。オーナーか devops に頼む案を考える）。#341 は code 要修正（必須：`previous_sequence` の CHECK の NULL 素通り）、clinical は承認。architect-306 が直し中、直ったら code・clinical を再起動。lessons へ（未）：NULL になれる列の CHECK は一時表で NULL の行を当てて確かめる。
+- 295周：#348 は code・security 承認済み、gate-change-approved 付与済み。CI（バックエンド・運用スクリプト・関門の変更検知の再実行）が通ったら取り込む。推奨1件（待ちの2秒未満の誤りを見つけられない）は #296 の推奨①へ申し送る（main のCIの運用スクリプトの打ち切りもこれで直る）。
+- 289周：#347 は c484b01 を push 済み、CI 通過後に code・security・clinical・qa を起動（揺れの繰り返しと verify は未確認なので PR 本文の確かめを見る）。
+- 288周：#348（#297、関門の test-pm-loop.sh）は code・security のレビュー中。承認とCI通過後に gate-change-approved を付けて取り込む。推奨①②（#296）は別チケットか backlog に。
+- 286周：#344（#320）取り込み済み、推奨（`wrapup` の `--by` なし、`cmd_stop` 失敗時の usage-stop 残り、`audit-stop-seen` の未来時刻、`stage=ok` の測り直し）は次の変更で。#347（#345 T-1、リスクA）：devops が関門のファイルと受入テストの誤りを直した（6f3f67a）。残りは並行送信の競合（実装）で developer-345（90分、push）が直し中。直しが入りCIが通ったら code・security・clinical と qa を起動、関門のファイルの変更なので gate-change-approved を付ける。#297 は devops-297 が着手。
 - #273：PR #335 取り込み済み（2026-12-06、4者承認、gate-change-approved 済み）。#329 は閉じた。推奨は #340（backlog）に記録。lessons へ（未）：1件の崩れと連携元の失敗を分ける、設計メモの状態ごとに作る処理を確かめる、確定版と保存期間は別の性格、重い verify の同時実行で試験用DBの片付けが落ちる。qa-335 は読んで ack 済み。
 - #231（段2）：PR #342 取り込み済み（2026-12-06、code・security 承認、gate-change-approved 済み）。推奨は #320 に申し送り済み（gate-guard のコメントの参照先、ROADMAP・hypotheses が milestone.md を指す件）。authority.md 27行目の移し直しは別PR（owner-approved）。#320 の devops は実行中（scripts 側）。#306（段3）：設計メモ PR #341 は code・clinical が要修正（必須：CHECK の NULL 素通り、別患者の選び間違いの伝わり）。architect が直し中 → 直った後に再レビュー、取り込み後に qa が受入テスト、分け方は T-1〜T-4 案から決める。#297 は #320 の後。
 - #311：PR #339 取り込み済み（257周）。推奨は記録する：R1 wrapup 期限の上限＝#320 へ、security の要約の伏せ処理＝#319・#320 へ。lessons へ：最後の文の `[[ ]] && …` は終了コードを壊す、試験の書き換えは原因を絞ってから。取り込み後の最初の数周で本物の担当での表示を見る。#320 は着手可。
