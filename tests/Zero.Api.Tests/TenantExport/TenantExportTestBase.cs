@@ -512,11 +512,17 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
     /// <summary>応答の本文から、トレースIDを除いた文字列（元と取り込み先の API の本文の比べ用）。</summary>
     protected static string WithoutTrace(string body) => Regex.Replace(body, "\"traceId\"\\s*:\\s*\"[^\"]*\"", "\"traceId\":\"-\"");
 
+    /// <summary>
+    /// 応答を作ったときの DB の時刻（<c>serverNow</c>。visit-flow.md の受付一覧）は呼ぶたびに変わるので、値だけを伏せる。
+    /// 名前と位置は残すので、片方の応答にだけある・ないの違いは比べられる。
+    /// </summary>
+    protected static string WithoutServerNow(string body) => Regex.Replace(body, "\"serverNow\"\\s*:\\s*\"[^\"]*\"", "\"serverNow\":\"-\"");
+
     protected static async Task<string> BodyOkAsync(Browser browser, string path)
     {
         using var response = await browser.GetAsync(path);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return WithoutTrace(await response.Content.ReadAsStringAsync(Ct));
+        return WithoutServerNow(WithoutTrace(await response.Content.ReadAsStringAsync(Ct)));
     }
 
     /// <summary>

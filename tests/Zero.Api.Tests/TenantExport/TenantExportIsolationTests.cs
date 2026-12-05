@@ -130,6 +130,8 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
         var tampered = Clone(folder);
         Scenario? c = null;
         SortedDictionary<string, List<string>>? cBefore = null;
+        Guid? sameCode = null;
+        List<string>? sameCodeBefore = null;
 
         switch (tamper[0])
         {
@@ -157,7 +159,9 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
                 RewriteManifest(tampered, m => m["formatVersion"] = 2);
                 break;
             case 'f':
-                Assert.NotEqual(Guid.Empty, (await TenancyModule.CreateTenantAsync(target.Database.OwnerConnectionString, TenantCode.Parse(a.Tenant.Code), "架空 同じコードの別の医療機関", Ct)).Value);
+                sameCode = (await TenancyModule.CreateTenantAsync(target.Database.OwnerConnectionString, TenantCode.Parse(a.Tenant.Code), "架空 同じコードの別の医療機関", Ct)).Value;
+                Assert.NotEqual(Guid.Empty, sameCode.Value);
+                sameCodeBefore = await TextsAsync(target.Database, "SELECT row_to_json(t)::text FROM tenancy.tenant t WHERE id = @t", ("t", sameCode.Value));
                 break;
             case 'g':
                 {
@@ -246,6 +250,8 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
         Assert.NotEqual(0, exit);
         await AssertNothingImportedAsync(target, a.Tenant, output);
         if (c is not null) AssertSnapshotsEqual(cBefore!, await SnapshotAsync(target.Database, c.Tenant.Id), "拒んだ取り込みの後の C");
+        if (sameCode is not null) // (f)：取り込み先に先にあった同じコードの医療機関は、そのまま（有効で、ID・表示名も変わらない）
+            Assert.Equal(sameCodeBefore!, await TextsAsync(target.Database, "SELECT row_to_json(t)::text FROM tenancy.tenant t WHERE id = @t", ("t", sameCode.Value)));
     }
 
     private static async Task AssertNothingImportedAsync(TargetSite target, TestTenant tenant, string output)
@@ -253,7 +259,9 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
         foreach (var (table, _, _, _) in InScope)
             Assert.Equal(0, await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)));
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t", ("t", tenant.Id)));
-        Assert.Null(await TenancyModule.FindActiveTenantAsync(target.Database.OwnerConnectionString, TenantCode.Parse(tenant.Code), Ct)); // 無効のまま（または作られない）
+        // 無効のまま（または作られない）。(f) では試験が同じコードの別の医療機関を取り込み先に作るので、コードではなく取り込む医療機関の ID で確かめる
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
+        Assert.NotEqual(tenant.Id, (await TenancyModule.FindActiveTenantAsync(target.Database.OwnerConnectionString, TenantCode.Parse(tenant.Code), Ct))?.Value);
         foreach (var fragment in new[] { "太郎", "太朗", "カクウ", "架空県", "000-0000-", "咳が続く", "夜に悪化" })
             Assert.DoesNotContain(fragment, output, StringComparison.Ordinal); // 失敗の理由に値を出さない（3.1節）
     }

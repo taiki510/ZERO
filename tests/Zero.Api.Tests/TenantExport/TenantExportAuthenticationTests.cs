@@ -61,7 +61,7 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
             "SELECT credential_status || '|' || (password_hash IS NULL) || '|' || (second_factor_secret IS NULL) || '|' || (temporary_until IS NULL) || '|' || unfamiliar_failure_count FROM access.user_account WHERE tenant_id = @t",
             ("t", tenant.Id));
         Assert.Equal(4, rows.Count);
-        Assert.All(rows, r => Assert.Equal("awaiting_reissue|True|True|True|0", r));
+        Assert.All(rows, r => Assert.Equal("awaiting_reissue|true|true|true|0", r)); // PostgreSQL の boolean を text にすると true / false になる
 
         // ログイン：元のパスワードとワンタイムコードでも 401。応答は、利用者がいないときと区別できない
         var browser = target.NewBrowser();
@@ -239,7 +239,8 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
         Assert.Equal(HttpStatusCode.Unauthorized, withTemporary.StatusCode);
         using var withOperatorPassword = await target.NewBrowser().LoginAsync(user, Clock.GetUtcNow().AddSeconds(31));
         Assert.Equal(HttpStatusCode.OK, withOperatorPassword.StatusCode); // 新しいパスワードを決め直させる印は付けない
-        Assert.Equal(["True|True|True"], await TextsAsync(target.Database,
+        // PostgreSQL の boolean を text にすると true / false になる
+        Assert.Equal(["true|true|true"], await TextsAsync(target.Database,
             "SELECT (temporary_until IS NULL) || '|' || (temporary_issued_by IS NULL) || '|' || (NOT must_change_password) FROM access.user_account WHERE tenant_id = @t AND login_id = @l", ("t", tenant.Id), ("l", UserOf(b!))));
     }
 

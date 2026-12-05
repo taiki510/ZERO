@@ -234,17 +234,35 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         Assert.DoesNotContain(MarkerB, raw, StringComparison.Ordinal);
         Assert.DoesNotContain(MarkerC, raw, StringComparison.Ordinal);
         var ids = new List<string>();
-        foreach (var (table, _, _, _) in InScope.Where(t => t.Table is not "patients.patient_number_counter"))
+        var serialChecked = 0;
+        foreach (var (table, _, file, _) in InScope.Where(t => t.Table is not "patients.patient_number_counter"))
         {
             var key = table is "records.record_draft" ? "record_id" : table is "patients.identity_link_removal" ? "link_id" : table is "patients.registration_dismissed_candidate" ? "patient_id" : "id";
             if (table is "reception.encounter_state" or "reception.patient_day") continue;
-            ids.AddRange(await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", other.Id)));
+            var otherKeys = await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", other.Id));
+            var (uuids, serials) = (otherKeys.Where(k => Guid.TryParse(k, out _)).ToList(), otherKeys.Where(k => !Guid.TryParse(k, out _)).ToList());
+            ids.AddRange(uuids);
+
+            // DB 全体の連番の番号（access.staff_role_change.id など。設計メモ 4節で書き出したまま入れる）は、"3" のような短い数字なので、
+            // 生のバイト列での部分一致では、他の値に含まれるだけで落ちる。その表のファイルの、番号の欄の値として比べる
+            if (serials.Count > 0)
+            {
+                var field = Camel(key);
+                var exportedKeys = RowsOf(folder, file).Select(r => r[field]?.ToString()).ToHashSet();
+                foreach (var serial in serials)
+                    Assert.True(!exportedKeys.Contains(serial), $"{file} に他の医療機関の行（{field}）がある");
+                serialChecked += serials.Count;
+            }
         }
+
+        Assert.True(serialChecked > 0, "他の医療機関の連番の行（職種の変更の履歴）がなく、番号の比べ方を確かめられていない");
 
         ids.AddRange(await TextsAsync(Root.Database, "SELECT entry_id::text FROM audit.audit_entry WHERE tenant_id = @t", ("t", other.Id)));
         Assert.NotEmpty(ids);
         foreach (var id in ids.Distinct()) Assert.DoesNotContain(id, raw, StringComparison.Ordinal);
     }
+
+    private static string Camel(string snake) => Regex.Replace(snake, "_([a-z])", m => m.Groups[1].Value.ToUpperInvariant());
 
     [Fact]
     [Trait("Status", Pending)]
