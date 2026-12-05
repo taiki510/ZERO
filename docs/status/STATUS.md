@@ -1,4 +1,4 @@
-最終更新：2026-12-05 212周目（security #315 承認を読んだ。architect #332 を起動。取り込みなし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 213周目（#315 に gate-change-approved を付けた。#328 は code・security 要修正で devops、#329 は臨床安全「足りない」で qa を起動。#333 に code・security を起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 213周：#315 は code・security 承認済みで gate-change-approved を付けた（Gate guard の再実行を確かめて取り込む）。#328（#323 を含む）は devops 再起動（code 必須＝失敗の表示、security 必須＝受け箱の読み方）。#329 は qa 再起動（空振りの試験、途中失敗の試験）。#333 は臨床安全承認、code・security を起動。architect #332 と developer #272・qa #274 は動作中。
 - 212周：security #315 承認（af4acd6、必須なし）。code #315 の承認後に gate-change-approved を付けて取り込む。architect が #332 を確かめ中。他のレビュー（code #315・#328、security #328、臨床安全 #329・#333）は動作中。#323 は #328 の code 承認後に code を起動。
 - 211周：起動済み＝code・security #315 と #328（承認後に gate-change-approved）、臨床安全 #329（#228 の試し。CIの失敗は実装がないためが主だが DB接続エラー・Gate guard の失敗も混じる、確認を依頼）と #333。未起動：#332（CI成功、architect で確かめ）・#323（設計メモ、#328 と一緒に）。#316 は code 要修正で developer #272 が直し中。#331 は CI 実行中、qa #274 が直し中、終わったら臨床安全を再起動。
 
