@@ -186,6 +186,7 @@ Issue #87 は「REQ-201〜203・208・209 の受入条件をすべて満たす�
 - 索引：`(tenant_id, name_kana_key text_pattern_ops)`（前方一致）、`(tenant_id, birth_date)`、`(tenant_id, phone)`。
 - 今の版：患者ごとに `version` の最も大きい行。表示・検索・重複の確かめはすべて今の版だけを見る（古い氏名では見つからない。10節の未決）。
 - 版1が必ずあること（登録と同じトランザクションで書く）は、アプリと試験で守る。DB の遅延の制約にはしない。
+- 姓・名の分け目（`name_family`・`name_given`・`name_kana_family`・`name_kana_given`。任意）を足すことにした（#305、ADR-0029）。列・制約・API は `docs/specs/patient-name-parts.md` にあり、`name`・`name_kana` の意味と上の値の決まりは変えない。
 
 **値の決まり（アプリが境界で確かめ、DB の CHECK は最後の守り）**：
 
