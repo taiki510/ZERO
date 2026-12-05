@@ -23,7 +23,8 @@ export PATH="$T/bin:/usr/local/bin:/usr/bin:/bin"
 export ZT_FAKE_DIR="$T/fake" GIT_CONFIG_NOSYSTEM=1
 # 本物の連続運転・担当の値を引き継がない
 unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ZERO_PM_CYCLE ZERO_AGENTS_MANUAL ZERO_AGENT_ROLE ZERO_AGENT_ID \
-  ZERO_AGENTS_MAX ZERO_AGENT_TIMEOUT ZERO_AGENT_BUDGET_USD ZERO_USAGE_LIMIT_5H ZERO_USAGE_LIMIT_7D ZERO_NTFY_TOPIC
+  ZERO_AGENTS_MAX ZERO_AGENT_TIMEOUT ZERO_AGENT_BUDGET_USD ZERO_USAGE_LIMIT_5H ZERO_USAGE_LIMIT_7D ZERO_NTFY_TOPIC \
+  ZERO_AGENTS_LOOP ZERO_USAGE_STOP_5H ZERO_USAGE_STOP_7D
 F="$T/fake"
 G() { "$real_git" -c user.name=test -c user.email=test@example.invalid "$@"; }
 
@@ -567,6 +568,68 @@ setsid bash "$T/x/agents.sh" _run "$A15" </dev/null >/dev/null 2>&1 & echo "$!" 
 OUT="$("$A" list; "$A" show "$A15")"
 check "list・show は今のとおりの1行に、様子が読めないことを添える（持ち時間・上限の表示はない）" 'grep -q "$A15  developer  #340  実行中  開始 .*  10分  \$-$" <<<"$OUT" && grep -q "様子は読めません" <<<"$OUT"'
 kill "$(cat "$st/$A15/pid")" 2>/dev/null
+
+echo "== 16. 連続運転の本体が区切らせる・止める（--by。#320） =="
+reset_fake; echo 6 >"$F/agent.sleep"
+ID16="$(start developer 360)"
+OUT="$("$A" wrapup "$ID16" 2s --by usage 2>&1)"; r1=$?
+OUT="$(ZERO_AGENTS_MANUAL= ZERO_AGENTS_LOOP=1 "$A" wrapup "$ID16" 2s --by other 2>&1)"; r2=$?
+OUT="$("$A" stop "$ID16" --by usage 2>&1)"; r3=$?
+OUT="$(ZERO_AGENTS_MANUAL= ZERO_AGENTS_LOOP=1 "$A" stop "$ID16" --by stop 2>&1)"; r4=$?
+OUT="$(ZERO_AGENTS_MANUAL= ZERO_AGENTS_LOOP=1 "$A" tell "$ID16" <<<"連絡" 2>&1)"; r5=$?
+OUT="$(cd "$R" && ZERO_AGENTS_MANUAL= ZERO_AGENTS_LOOP=1 "$A" start developer 361 <<<"$prompt" 2>&1)"; r6=$?
+check "--by は連続運転の印（ZERO_AGENTS_LOOP=1）がないと断り、理由の誤りも断る。連続運転の印では tell・start はできない" '[[ "$r1$r2$r3$r4$r5$r6" == 424244 ]] && [[ ! -f "$st/$ID16/wrapup" && ! -e "$st/$ID16/stopped" ]]'
+OUT="$(ZERO_AGENTS_MANUAL= ZERO_AGENTS_LOOP=1 ZERO_WRAPUP_POLL_SEC=1 "$A" wrapup "$ID16" 2s --by usage 2>&1)"; RC=$?
+f16="$(ls "$st/$ID16"/inbox/*-wrapup-usage.txt 2>/dev/null | head -n 1)"
+check "連続運転の印で、使用量の区切りを送る（by=usage、messages.log の種類 wrapup-usage、理由を見出しと最終報告に書かせる）" '[[ $RC == 0 && -n "$f16" ]] && grep -qx "by=usage" "$st/$ID16/wrapup" && grep -q " queued .*-wrapup-usage.txt wrapup-usage$" "$st/$ID16/messages.log" && head -n 1 "$f16" | grep -q "^【PMからの連絡 [A-Za-z0-9]*：区切って終える】（使用量の上限のため、" && grep -q "「結果：区切った（使用量の上限）」" "$f16"'
+wait_done "$ID16"; OUT="$("$A" list)"
+check "使用量の区切りの猶予を過ぎて止めた担当は「止めた（使用量）」と出し、2回目の止まりに数えない" 'grep -q "$ID16  developer  #360  止めた（使用量）" <<<"$OUT" && ! bash -c ". \"\$1\"; agent_counts_as_stall \"止めた（使用量）\"" _ "$R/scripts/host/agent-status.sh"'
+"$A" ack "$ID16"
+reset_fake; echo 100 >"$F/agent.hookloop"; touch "$F/agent.obey"
+ID16b="$(start developer 362)"
+agent_n "$ID16b" >/dev/null
+OUT="$(ZERO_AGENTS_MANUAL= ZERO_AGENTS_LOOP=1 "$A" wrapup "$ID16b" 30s --by stop 2>&1)"; RC=$?
+check "運転の停止の区切りを受け取って終えた担当は「区切った（運転の停止）」と出し、2回目の止まりに数えない" '[[ $RC == 0 ]] && wait_done "$ID16b" && a_grep list -- "$ID16b  developer  #362  区切った（運転の停止）" && ! bash -c ". \"\$1\"; agent_counts_as_stall \"区切った（運転の停止）\"" _ "$R/scripts/host/agent-status.sh"'
+"$A" ack "$ID16b"
+reset_fake; echo 6 >"$F/agent.sleep"
+ID16c="$(start developer 363)"
+ID16d="$(start developer 364)"
+agent_n "$ID16c" >/dev/null; agent_n "$ID16d" >/dev/null
+OUT="$(ZERO_AGENTS_MANUAL= ZERO_AGENTS_LOOP=1 "$A" stop "$ID16c" --by usage 2>&1)"; r1=$?
+OUT="$(ZERO_AGENTS_MANUAL= ZERO_AGENTS_LOOP=1 "$A" stop "$ID16d" --by audit 2>&1)"; r2=$?
+wait_done "$ID16c"; wait_done "$ID16d"; OUT="$("$A" list)"
+check "連続運転の stop は止めた理由を残し（止めた（使用量）・止めた（緊急停止））、messages.log には「stopped usage|audit」と書く（PMの手当てに数えない）" '[[ "$r1$r2" == 00 ]] && grep -q "$ID16c  developer  #363  止めた（使用量）" <<<"$OUT" && grep -q "$ID16d  developer  #364  止めた（緊急停止）" <<<"$OUT" && grep -q "^[0-9]* stopped usage$" "$st/$ID16c/messages.log" && grep -q "^[0-9]* stopped audit$" "$st/$ID16d/messages.log" && ! grep -q "stopped pm" "$st/$ID16c/messages.log"'
+check "連続運転が止めた担当は2回目の止まりに数えない（PMの区切りの猶予切れ・ただの止めたは今のまま数える）" '! bash -c ". \"\$1\"; agent_counts_as_stall \"止めた（緊急停止）\"" _ "$R/scripts/host/agent-status.sh" && bash -c ". \"\$1\"; agent_counts_as_stall \"止めた（区切りの猶予切れ）\" && agent_counts_as_stall 止めた" _ "$R/scripts/host/agent-status.sh"'
+"$A" ack "$ID16c" "$ID16d"
+
+echo "== 17. 要約の無害化の申し送り（#339 のセキュリティレビューの推奨1・2） =="
+ok=1
+# 利用者:パスワード の組は変数に分けて組み立てる（curl -u と一続きに書くと、gitleaks の規則 curl-auth-user に当たる。#343）
+cred="admin:s3""cret"
+for v in "curl -u $cred https://example.invalid" "mysql --password hunter2 -h db" "curl -H 'Cookie: session=zzz999'" "psql --db-password=shortval"; do
+  o="$(sanit "x $v y")"
+  if [[ "$o" != *'***'* ]] || grep -q "hunter2\|s3cret\|shortval\|zzz999" <<<"$o"; then ok=0; echo "      | 伏せていない：$o"; fi
+done
+for v in "git push -u origin infra/320-usage-stages" "mkdir -p src/x" "dotnet test --filter Category=Unit"; do
+  o="$(sanit "$v")"; [[ "$o" == "$v" ]] || { ok=0; echo "      | 伏せすぎ：$o"; }
+done
+check "「-u 利用者:パスワード」「--password 値」「Cookie:」の値も伏せ、ふつうのコマンド（git push -u、mkdir -p）は伏せない" '(( ok ))'
+# #339 のレビューで失敗を確かめた形（token を2万回、空白なしで並べた10万文字の行）
+long="$(printf 'token%.0s' {1..20000})"
+o="$(sanit "$long")"; rc_long=$?
+o2="$(sanit "x $(printf 'token %.0s' {1..20000})")"
+check "とても長い文（10万文字）でも無害化が失敗せず、切ったことを示す要約を出す（伏せる形は今のとおり効く）" '[[ $rc_long == 0 && "$o" == "…" && "$o2" == "x token *** token ***"* ]] && (( ${#o2} <= 80 ))'
+A17="20261206T000000Z-developer-370"
+mkdir -p "$st/$A17"
+printf 'role=developer\nticket=370\nworktree=%s/none\nstarted=%s\ntimebox_sec=3600\ndeliver=pr\nlimit_sec=5400\nnonce=abcDEF1234\n' "$T" "$(( $(date +%s) - 60 ))" >"$st/$A17/meta"
+{
+  printf '{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo first"}}]}}\n'
+  jq -cn --arg c "$long" '{type:"assistant",message:{id:"m2",content:[{type:"tool_use",id:"t2",name:"Bash",input:{command:$c}}]}}'
+  printf '{"type":"assistant","message":{"id":"m3","content":[{"type":"tool_use","id":"t3","name":"Bash","input":{"command":"ls third"}}]}}\n'
+} >"$st/$A17/stream.jsonl"
+OUT="$(zero_agents_dir="$st" bash -c '. "$1"; agent_recent_tools "$2" 3' _ "$R/scripts/host/agent-status.sh" "$A17")"
+check "とても長い道具の呼び出しがあっても、その後の手が直近の動きから消えない" '[[ $(wc -l <<<"$OUT") == 3 ]] && tail -n 1 <<<"$OUT" | grep -q "ls third"'
+rm -rf "$st/$A17"
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"

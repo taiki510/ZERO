@@ -9,7 +9,9 @@
 # ここで読んだものは手がかりで、境界ではない（ADR-0025・ADR-0030）。
 #
 # 主な関数
-#   agent_state <ID>            実行中・成功・失敗・時間切れ・中断・止めた（…）・区切った（…）・失敗（区切りの依頼後）など
+#   agent_state <ID>            実行中・成功・失敗・時間切れ・中断・止めた（…）・区切った（…）・失敗（区切りの依頼後）など。
+#                               連続運転が使用量・運転の停止・緊急停止で区切らせた・止めたものは、区切った（使用量）・
+#                               止めた（緊急停止）などと出す（#320）
 #   agent_counts_as_stall <状態> 同じチケットの「2回目の止まり」に数える終わり方なら 0（設計メモの3.4「数える終わり方」）
 #   agent_last_activity <ID>    最後に動いた時刻（stream.jsonl の更新時刻。今より先は今に丸める。なければ空）
 #   agent_recent_tools <ID> <数> 最後の数手の道具（時刻<TAB>道具<TAB>要約<TAB>済み|実行中）
@@ -35,16 +37,30 @@ agent_ids() {
   done
 }
 
+# 連続運転が区切らせた理由（wrapup の by=。#320）を、状態に添える言葉にする。PMの wrapup・上限は空
+agent_stage_cause() {
+  case "$1" in
+    usage) echo "使用量" ;;
+    stop) echo "運転の停止" ;;
+    audit) echo "緊急停止" ;;
+  esac
+}
+
 # 担当の状態：実行中・成功・失敗・時間切れ・中断（終わりの記録がないまま、プロセスがない）。止めたものは止めた理由を、
-# 区切りを頼んだ後に終わったものは、誰が区切ったか（PMの wrapup か、時間の上限か）を分けて出す
+# 区切りを頼んだ後に終わったものは、誰が区切ったか（PMの wrapup か、時間の上限か、連続運転の段階か）を分けて出す
 agent_state() {
-  local d="$zero_agents_dir/$1" rc pid reason by
+  local d="$zero_agents_dir/$1" rc pid reason by cause
   if [[ -f "$d/exit" ]]; then
     rc="$(cat "$d/exit")"
+    by="$(sed -n 's/^by=//p' "$d/wrapup" 2>/dev/null | tail -n 1)"
+    cause="$(agent_stage_cause "$by")"
     if [[ -e "$d/stopped" ]]; then
       reason="$(cat "$d/stopped_reason" 2>/dev/null)"
       case "$reason" in
-        wrapup-timeout) echo "止めた（区切りの猶予切れ）" ;;
+        usage-stop) echo "止めた（使用量）" ;;
+        audit-stop) echo "止めた（緊急停止）" ;;
+        # 連続運転の段階で区切らせた後の猶予切れは、その段階の理由で出す（担当の止まりではないため）
+        wrapup-timeout) if [[ -n "$cause" ]]; then echo "止めた（${cause}）"; else echo "止めた（区切りの猶予切れ）"; fi ;;
         limit-timeout) echo "止めた（上限の猶予切れ）" ;;
         *) echo "止めた" ;;
       esac
@@ -53,9 +69,10 @@ agent_state() {
     # 区切りを頼んだ後に終わった担当：正しく終わった（終了コード0で is_error でない）ときだけ「区切った」。
     # 失敗で終わったものを区切りと取り違えないよう分ける（プッシュされていない書きかけを見落とさないため。#328）
     if [[ -f "$d/wrapup" && "$rc" != 124 && "$rc" != 137 ]]; then
-      by="$(sed -n 's/^by=//p' "$d/wrapup" 2>/dev/null | tail -n 1)"
       if [[ "$rc" == 0 ]] && ! jq -e '.is_error == true' "$d/out.json" >/dev/null 2>&1; then
-        if [[ "$by" == limit ]]; then echo "区切った（上限）"; else echo "区切った"; fi
+        if [[ "$by" == limit ]]; then echo "区切った（上限）"
+        elif [[ -n "$cause" ]]; then echo "区切った（${cause}）"
+        else echo "区切った"; fi
       elif [[ "$by" == limit ]]; then echo "失敗（上限の区切りの後）"
       else echo "失敗（区切りの依頼後）"; fi
       return
@@ -80,9 +97,11 @@ agent_state() {
 }
 
 # 同じ役割・同じチケットの「2回目の止まり」に数える終わり方（設計メモの3.4）。PMの wrapup で区切った・成功・
-# 失敗（is_error を含む）は数えない（PMが判断して区切った、担当が自分で終えた）。上限で区切られたものは数える
+# 失敗（is_error を含む）は数えない（PMが判断して区切った、担当が自分で終えた）。上限で区切られたものは数える。
+# 連続運転が使用量・運転の停止・緊急停止で区切らせた・止めたものは数えない（担当の止まりではないため。#320）
 agent_counts_as_stall() {
   case "$1" in
+    止めた（使用量）|止めた（運転の停止）|止めた（緊急停止）) return 1 ;;
     中断|時間切れ|止めた|止めた（*|区切った（上限）|失敗（上限の区切りの後）) return 0 ;;
     *) return 1 ;;
   esac
@@ -126,19 +145,27 @@ agent_wrapup_active() {
 }
 
 # 担当の作業から取った文の無害化に使う jq の関数（文字列を受けて文字列を返す）。
+# 0. 長すぎる文は、初めの2000文字で切り、切り口の語（秘密情報の切れ端かもしれない）を落とす。無害化の正規表現が
+#    とても長い行で失敗し（jq の retry-limit）、その後の手が表示から消えるのを防ぐ。切ったら「…」を付ける。失敗しても「（要約を出せません）」に
+#    する（#339 のセキュリティレビューの推奨1。#320 で直した）
 # 1. 制御文字と行の区切りに見える文字（Cc・Cf・Zl・Zp）を除く
 # 2. 秘密情報に見える形を伏せる（伏せる語を並べるのではなく形で。lessons）：Bearer・Basic・token の後ろの語、
-#    名前に TOKEN・SECRET・PASSWORD・PASSWD・KEY・AUTH・CREDENTIAL を含む「名前=値」「名前: 値」の値、
-#    URL の利用者情報、記号（_・- を除く）で区切った語のうち英数字が20文字以上続くもの
+#    名前に TOKEN・SECRET・PASSWORD・PASSWD・KEY・AUTH・CREDENTIAL・COOKIE を含む「名前=値」「名前: 値」の値と、
+#    同じ語を名前に含む「--名前 値」の値、「-u 利用者:パスワード」、URL の利用者情報、記号（_・- を除く）で区切った語の
+#    うち英数字が20文字以上続くもの（#339 の推奨2の形もここで拾う）
 # 3. 80文字で切る（伏せた後に切る）
-agent_jq_sanitize='def sanitize:
+agent_jq_sanitize='def sanitize_core:
   tostring
+  | (if length > 2000 then (.[0:2000] | sub("[^\\s]*$"; "")) + "…" else . end)
   | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "")
   | gsub("(?i)(?<k>\\b(bearer|basic|token))\\s+[^\\s\"'"'"']+"; "\(.k) ***")
-  | gsub("(?i)(?<k>[A-Za-z0-9_.-]*(token|secret|password|passwd|key|auth|credential)[A-Za-z0-9_.-]*[\"'"'"']?\\s*[=:]\\s*)(\"[^\"]*\"?|'"'"'[^'"'"']*'"'"'?|[^\\s;&|]+)"; "\(.k)***")
+  | gsub("(?i)(?<k>[A-Za-z0-9_.-]*(token|secret|password|passwd|key|auth|credential|cookie)[A-Za-z0-9_.-]*[\"'"'"']?\\s*[=:]\\s*)(\"[^\"]*\"?|'"'"'[^'"'"']*'"'"'?|[^\\s;&|]+)"; "\(.k)***")
+  | gsub("(?i)(?<k>(^|\\s)--?[A-Za-z0-9_-]*(token|secret|password|passwd|key|auth|credential|cookie)[A-Za-z0-9_-]*\\s+)[^\\s-][^\\s]*"; "\(.k)***")
+  | gsub("(?<k>(^|\\s)-u\\s*)[^\\s:]+:[^\\s]+"; "\(.k)***")
   | gsub("(?<k>[A-Za-z][A-Za-z0-9+.-]*://)[^/\\s@]+@"; "\(.k)***@")
   | gsub("[A-Za-z0-9_-]*[A-Za-z0-9]{20,}[A-Za-z0-9_-]*"; "***")
-  | .[0:80];'
+  | .[0:80];
+def sanitize: try sanitize_core catch "（要約を出せません）";'
 
 # 文字列（引数）を無害化して出す
 agent_sanitize() {
