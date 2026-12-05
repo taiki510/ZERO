@@ -8,13 +8,18 @@
 #   progress:<始まり>    PMの周は回っている（始まりから2周以上）のに、実質の変化が ZERO_STALL_PROGRESS_SEC ない。
 #                        実質の変化：開いている PR の顔ぶれ・先端のコミットが変わった（作られた、プッシュされた、
 #                        取り込まれた、閉じられた）か、main に docs/status/・docs/process/lessons.md（PMの周の記録）の
-#                        外を変えるコミットが入った
+#                        外を変えるコミットが入った。PMの周が回っている（直近の周の終了コードが 0・10）ときだけ見る。
+#                        使用量の待ち（12）・運転設定の「停止」（11）・監視役の緊急停止（15）の間は、止まりの始まりを
+#                        今に進める（再開した後に、2周回って90分たつまで知らせない）。失敗などで周が回っていない間は
+#                        送らず、nocycle に任せる
 #   agent:<ID>:<基準>    担当（scripts/agents.sh）が、起動か最後のプッシュ（基準）から ZERO_STALL_AGENT_SEC、プッシュも
 #                        最終報告もないまま動いている。同じ役割・同じチケットの前の担当が中断・時間切れ・止めたで
 #                        終わっているか、前の担当も止まりとして知らせていれば、「N回目」として知らせる
 #   nocycle:<最後の周>   運転は稼働中なのに、PMの周（Claude のPMが最後まで動いた周）が ZERO_STALL_CYCLE_SEC 回っていない。
 #                        連続運転が知っている待ちの理由（使用量の待ち、作業なしの待ち、失敗など）を書く。運転設定の
-#                        「停止」と監視役の緊急停止（それぞれオーナーが決めたもの・別に知らせるもの）は知らせない
+#                        「停止」と監視役の緊急停止（それぞれオーナーが決めたもの・別に知らせるもの）は知らせない。
+#                        その間は stall-watch-started を今に書き直し、停止が明けた時刻を基準にする（最後の周と比べて
+#                        新しいほう。停止の前の周から数えて、再開した直後に知らせないため）
 #   loop-silent:<心拍>   連続運転が ZERO_STALL_CYCLE_SEC、動いた記録（心拍）を残していない（プロセスが止まった、周の
 #                        中で止まった）。連続運転の中からは見つけられないので、監視役の起動（2時間ごと）で見る
 #
@@ -26,7 +31,8 @@
 #   stall-watch-sent       知らせたキー<TAB>送った時刻。14日より古いものは消す
 #   stall-watch-progress   実質の変化を見た時刻（since）と、そのときの main と PR の顔ぶれ
 #   stall-watch-pm-cycles  PMの周が終わった時刻（1行1周。新しい200行だけ残す）
-#   stall-watch-started    見張りを始めた時刻（PMの周の記録がまだないときの基準）
+#   stall-watch-started    見張りを始めた時刻か、停止・緊急停止が最後に続いていた時刻（PMの周が回っていない長さの基準。
+#                          最後のPMの周より新しいときに使う）
 #   pm-loop-heartbeat      連続運転が最後に動いた時刻（周の初めと、待っている間の1分〜10分ごとに書く）
 #
 # 作業コピー（担当のものを含む）の git のコマンドは動かさない。担当のプッシュは、git が書く記録のファイル
@@ -173,7 +179,8 @@ stall_agent_ids() {
 }
 
 # 担当が最後にプッシュした時刻（なければ 0）。担当の作業コピーの HEAD（ブランチ、またはブランチなしのコミット）を
-# ファイルから読み、origin の追跡ブランチの記録（git が push・fetch のたびに書く reflog）から時刻を拾う
+# ファイルから読み、origin の追跡ブランチの記録（git が push・fetch のたびに書く reflog）から時刻を拾う。
+# 今より先の時刻は捨てる（担当が書き換えられるファイルなので、未来の時刻で知らせを止められないようにする）
 stall_agent_last_push() {
   local wt gd common head branch logs best=0 ts f
   wt="$(stall_meta "$1" worktree)"
@@ -188,12 +195,12 @@ stall_agent_last_push() {
   if [[ "$head" =~ ^ref:\ refs/heads/(.+)$ ]]; then
     branch="${BASH_REMATCH[1]}"
     [[ "$branch" != *..* && -f "$logs/$branch" ]] || { echo 0; return; }
-    ts="$(awk -F'\t' '{ n = split($1, a, " "); if (a[n-1] ~ /^[0-9]+$/) print a[n-1] }' "$logs/$branch" | sort -n | tail -n 1)"
+    ts="$(awk -F'\t' -v now="$now" '{ n = split($1, a, " "); if (a[n-1] ~ /^[0-9]+$/ && a[n-1] + 0 <= now + 0) print a[n-1] }' "$logs/$branch" | sort -n | tail -n 1)"
     [[ "$ts" =~ ^[0-9]+$ ]] && best=$ts
   elif [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
     # ブランチなしで「git push origin HEAD:<ブランチ>」とした場合：今の HEAD を新しい値として記録した行を探す
     while IFS= read -r -d '' f; do
-      ts="$(awk -F'\t' -v h="$head" '{ n = split($1, a, " "); if (a[2] == h && a[n-1] ~ /^[0-9]+$/) print a[n-1] }' "$f" | sort -n | tail -n 1)"
+      ts="$(awk -F'\t' -v h="$head" -v now="$now" '{ n = split($1, a, " "); if (a[2] == h && a[n-1] ~ /^[0-9]+$/ && a[n-1] + 0 <= now + 0) print a[n-1] }' "$f" | sort -n | tail -n 1)"
       [[ "$ts" =~ ^[0-9]+$ ]] && (( ts > best )) && best=$ts
     done < <(find "$logs" -type f -print0 2>/dev/null)
   fi
@@ -260,6 +267,18 @@ stall_check_agents() {
 # ---- 実質の変化 ----
 stall_check_progress() {
   local pfile="$stall_state/stall-watch-progress" out main prs since="" old_main="" old_prs="" files changed=0 cycles last_kind
+  # PMの周が回っていない間は、「周は回っているのに進まない」に当たらない（受入条件1）。人が直す状態も同じ
+  [[ "$manual" == 1 ]] && return 0
+  case "$rc" in
+    0|10) ;;
+    11|12|15)
+      # 意図した待ち（停止・使用量の待ち・緊急停止）：止まりの始まりを今に進める。GitHub には問い合わせない
+      if [[ -f "$pfile" ]] && grep -q '^since=' "$pfile"; then
+        sed "s/^since=.*/since=${now}/" "$pfile" >"$pfile.tmp" && mv -f "$pfile.tmp" "$pfile"
+      fi
+      return 0 ;;
+    *) return 0 ;;   # 失敗など：周が回らない止まり（nocycle）として知らせる
+  esac
   out="$(cd "$stall_state" && GH_REPO="$owner_notify_repo" timeout 60 gh pr list --state open --limit 100 \
       --json number,headRefOid 2>/dev/null)" \
     && prs="$(jq -r 'sort_by(.number) | map("\(.number):\(.headRefOid)") | join(",")' <<<"$out" 2>/dev/null)" \
@@ -302,14 +321,15 @@ stall_check_progress() {
 
 # ---- PMの周が回っていない（連続運転の中から） ----
 stall_check_cycle() {
-  local ref reason started_file="$stall_state/stall-watch-started"
-  # 運転設定の「停止」と、監視役の緊急停止（監視役と owner-notify.sh が知らせる）は、意図した止まり
-  [[ "$rc" == 11 || "$rc" == 15 ]] && return 0
+  local ref started reason started_file="$stall_state/stall-watch-started"
+  # 運転設定の「停止」と、監視役の緊急停止（監視役と owner-notify.sh が知らせる）は、意図した止まり。
+  # 停止が明けた時刻を基準にするため、停止の間は基準を今に書き直す
+  if [[ "$rc" == 11 || "$rc" == 15 ]]; then echo "$now" >"$started_file"; return 0; fi
   ref="$(tail -n 1 "$stall_state/stall-watch-pm-cycles" 2>/dev/null)"
-  if ! [[ "$ref" =~ ^[0-9]+$ ]]; then
-    ref="$(head -n 1 "$started_file" 2>/dev/null)"
-    if ! [[ "$ref" =~ ^[0-9]+$ ]]; then echo "$now" >"$started_file"; return 0; fi
-  fi
+  started="$(head -n 1 "$started_file" 2>/dev/null)"
+  if [[ "$started" =~ ^[0-9]+$ ]] && (( started > now )); then echo "$now" >"$started_file"; started=$now; fi
+  if [[ "$started" =~ ^[0-9]+$ ]] && { ! [[ "$ref" =~ ^[0-9]+$ ]] || (( started > ref )); }; then ref=$started; fi
+  if ! [[ "$ref" =~ ^[0-9]+$ ]]; then echo "$now" >"$started_file"; return 0; fi
   (( now - ref >= stall_cycle_after )) || return 0
   if [[ "$manual" == 1 ]]; then
     reason="人が直す状態（作業コピーや git の設定。仮想マシンのログを見てください）"

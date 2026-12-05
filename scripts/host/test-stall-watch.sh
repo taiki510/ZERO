@@ -208,11 +208,31 @@ since=$(( $(now) - 7200 )); sed -i "s/^since=.*/since=${since}/" "$st/stall-watc
 set_prs "300:$(sha 1)"; set_main 13; set_compare src/x.cs
 watch_loop
 check "PR が取り込まれたら、変化とみなす" '! grep -qx "since=${since}" "$st/stall-watch-progress" && [[ $(nmsg) == 6 ]]'
+
+echo "== 5b. 使用量の待ち・停止・緊急停止の間は、実質の変化がなくても送らない（PMの周が回っていないため） =="
+# それぞれ、PMの周が2回回った後に90分を過ぎた止まりを作ってから、待ちの終了コードで見る（止まりの始まりは別の秒にずらす）
+off=7800
+for r in 12 11 15; do
+  since=$(( $(now) - off )); off=$(( off + 600 ))
+  sed -i "s/^since=.*/since=${since}/" "$st/stall-watch-progress"
+  for i in 1 2; do echo $(( since + i * 1200 )) >>"$st/stall-watch-pm-cycles"; done
+  : >"$F/gh.log"
+  watch_loop "$r"
+  check "終了コード ${r} の待ちの間は送らず、GitHub にも問い合わせず、止まりの始まりを今に進める" '[[ $(nmsg) == 6 ]] && ! grep -q "^gh " "$F/gh.log" && s=$(sed -n "s/^since=//p" "$st/stall-watch-progress") && (( s > since ))'
+done
+watch_loop 0
+check "待ちが明けた最初の周では送らない（待ちの前の周を数えない）" '[[ $(nmsg) == 6 ]]'
+since=$(( $(now) - 9600 )); sed -i "s/^since=.*/since=${since}/" "$st/stall-watch-progress"
+for i in 1 2; do echo $(( since + i * 1200 )) >>"$st/stall-watch-pm-cycles"; done
+watch_loop 13
+watch_loop 1 1 ""
+check "失敗・人が直す状態の周でも送らない（周が回らない止まりとして別に知らせる）" '[[ $(nmsg) == 6 ]] && grep -qx "since=${since}" "$st/stall-watch-progress"'
 for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done
 rm -rf "$st/agents"/*
 
 echo "== 6. 運転は稼働中なのに、PMの周が3時間回っていない（連続運転が待ちの理由を渡す） =="
 touch "$F/gh-fail"   # 実質の変化の見張りは、ここでは動かさない
+rm -f "$st/stall-watch-started"   # 5b の停止で、停止が明けた時刻（今）が基準になっているため消す
 echo $(( $(now) - 11000 )) >>"$st/stall-watch-pm-cycles"
 resume=$(( $(now) + 3600 ))
 watch_loop 12 0 "$resume"
@@ -224,8 +244,13 @@ echo $(( $(now) - 20000 )) >>"$st/stall-watch-pm-cycles"
 watch_loop 11 0 ""
 watch_loop 15 0 ""
 check "運転設定の「停止」と、監視役の緊急停止の間は送らない" '[[ $(nmsg) == 7 ]]'
+watch_loop 12 0 ""
+check "停止が明けた最初の周が使用量の待ちでも、すぐには送らない（停止の前の周から数えない）" '[[ $(nmsg) == 7 ]]'
+# 停止が明けてから3時間20分たった、とする
+stop_end=$(( $(now) - 12000 )); echo "$stop_end" >"$st/stall-watch-started"
 watch_loop 10 0 ""
-check "作業なしの待ちであることを書いて送る" '[[ $(nmsg) == 8 ]] && last .message | grep -q "待ちの理由：作業なしの待ち"'
+check "停止が明けてから3時間たてば、作業なしの待ちであることを書いて送る（停止が明けた時刻を書く）" '[[ $(nmsg) == 8 ]] && [[ "$(last .title)" == "ZERO：PMの周が3時間回っていません" ]] && last .message | grep -qF "$(TZ=Asia/Tokyo date -d "@$stop_end" "+%m-%d %H:%M")からPMの周が回っていません" && last .message | grep -q "待ちの理由：作業なしの待ち"'
+rm -f "$st/stall-watch-started"
 echo $(( $(now) - 30000 )) >>"$st/stall-watch-pm-cycles"
 watch_loop 1 1 ""
 check "人が直す状態であることを書いて送る" '[[ $(nmsg) == 9 ]] && last .message | grep -q "待ちの理由：人が直す状態"'
@@ -262,6 +287,15 @@ zero_ntfy_topic='bad topic/../x'
 hb=$(( $(now) - 50000 )); echo "$hb" >"$st/pm-loop-heartbeat"
 stall_watch external
 check "トピック名の形が正しくなければ送らない" '[[ $(nmsg) == 11 ]]'
+
+echo "== 9. 担当の作業コピーの記録にある、今より先の時刻はプッシュとして数えない =="
+zero_ntfy_topic="$topic"
+touch "$F/gh-fail"   # 実質の変化の見張りは、ここでは動かさない
+add_agent 20261204T080000Z-developer-290 -6000 "$wt"
+sed -i -E "s/ [0-9]+ ([+-][0-9]{4})\t/ 99999999999 \1\t/" "$reflog"
+watch_loop
+rm -f "$F/gh-fail"
+check "未来の時刻のプッシュがあっても、起動から90分で送る" '[[ $(nmsg) == 12 ]] && [[ "$(last .title)" == "ZERO：担当が止まっているようです（#290）" ]] && last .message | grep -q "プッシュも最終報告もないまま動いています"'
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
