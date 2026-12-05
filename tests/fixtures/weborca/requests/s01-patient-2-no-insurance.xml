@@ -1,0 +1,1 @@
+<data><patientmodreq type="record"><Mod_Key type="string">2</Mod_Key><Patient_ID type="string">*</Patient_ID><WholeName type="string">試験　花子</WholeName><WholeName_inKana type="string">シケン　ハナコ</WholeName_inKana><BirthDate type="string">1975-08-15</BirthDate><Sex type="string">2</Sex></patientmodreq></data>

@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xmlio2>
+<tmedicalgetres type="record">
+<Information_Date type="string">2026-12-05</Information_Date>
+<Information_Time type="string">17:53:18</Information_Time>
+<Api_Result type="string">00</Api_Result>
+<Api_Result_Message type="string">処理終了</Api_Result_Message>
+<Reskey type="string">Medical Info</Reskey>
+<Perform_Date type="string">2026-12-05</Perform_Date>
+<InOut type="string">2</InOut>
+<Tmedical_List_Information type="array">
+<Tmedical_List_Information_child type="record">
+<Patient_Information type="record">
+<Patient_ID type="string">00001</Patient_ID>
+<WholeName type="string">試験　一郎</WholeName>
+<WholeName_inKana type="string">シケン　イチロウ</WholeName_inKana>
+<BirthDate type="string">1960-04-01</BirthDate>
+<Sex type="string">1</Sex>
+</Patient_Information>
+<Department_Code type="string">01</Department_Code>
+<Department_Name type="string">内科</Department_Name>
+<Physician_Code type="string">10001</Physician_Code>
+<Physician_WholeName type="string">架空　医師甲</Physician_WholeName>
+<Insurance_Combination_Number type="string">0001</Insurance_Combination_Number>
+<HealthInsurance_Information type="record">
+<InsuranceProvider_Class type="string">060</InsuranceProvider_Class>
+<InsuranceProvider_WholeName type="string">国保</InsuranceProvider_WholeName>
+<InsuranceProvider_Number type="string">138057</InsuranceProvider_Number>
+<HealthInsuredPerson_Symbol type="string">９９</HealthInsuredPerson_Symbol>
+<HealthInsuredPerson_Number type="string">９９００００１</HealthInsuredPerson_Number>
+</HealthInsurance_Information>
+<Medical_Uid type="string">07dc9031-ab3a-4450-b679-b9b8c205b9f0</Medical_Uid>
+<Medical_Time type="string">17:53:18</Medical_Time>
+<Medical_Mode type="string">0</Medical_Mode>
+<Medical_Mode2 type="string">0</Medical_Mode2>
+</Tmedical_List_Information_child>
+<Tmedical_List_Information_child type="record">
+<Patient_Information type="record">
+<Patient_ID type="string">00001</Patient_ID>
+<WholeName type="string">試験　一郎</WholeName>
+<WholeName_inKana type="string">シケン　イチロウ</WholeName_inKana>
+<BirthDate type="string">1960-04-01</BirthDate>
+<Sex type="string">1</Sex>
+</Patient_Information>
+<Department_Code type="string">02</Department_Code>
+<Department_Name type="string">外科</Department_Name>
+<Physician_Code type="string">10002</Physician_Code>
+<Physician_WholeName type="string">架空　医師乙</Physician_WholeName>
+<Insurance_Combination_Number type="string">0001</Insurance_Combination_Number>
+<HealthInsurance_Information type="record">
+<InsuranceProvider_Class type="string">060</InsuranceProvider_Class>
+<InsuranceProvider_WholeName type="string">国保</InsuranceProvider_WholeName>
+<InsuranceProvider_Number type="string">138057</InsuranceProvider_Number>
+<HealthInsuredPerson_Symbol type="string">９９</HealthInsuredPerson_Symbol>
+<HealthInsuredPerson_Number type="string">９９００００１</HealthInsuredPerson_Number>
+</HealthInsurance_Information>
+<Medical_Uid type="string">95b9d56d-7074-4e9a-8469-7d38ea259ee4</Medical_Uid>
+<Medical_Time type="string">17:53:18</Medical_Time>
+<Medical_Mode type="string">0</Medical_Mode>
+<Medical_Mode2 type="string">0</Medical_Mode2>
+</Tmedical_List_Information_child>
+<Tmedical_List_Information_child type="record">
+<Patient_Information type="record">
+<Patient_ID type="string">00002</Patient_ID>
+<WholeName type="string">試験　花子</WholeName>
+<WholeName_inKana type="string">シケン　ハナコ</WholeName_inKana>
+<BirthDate type="string">1975-08-15</BirthDate>
+<Sex type="string">2</Sex>
+</Patient_Information>
+<Department_Code type="string">01</Department_Code>
+<Department_Name type="string">内科</Department_Name>
+<Physician_Code type="string">10002</Physician_Code>
+<Physician_WholeName type="string">架空　医師乙</Physician_WholeName>
+<Insurance_Combination_Number type="string">0000</Insurance_Combination_Number>
+<Medical_Uid type="string">7502b483-9dc0-4cbe-ad5c-54746d579c55</Medical_Uid>
+<Medical_Time type="string">17:53:18</Medical_Time>
+<Medical_Mode type="string">0</Medical_Mode>
+<Medical_Mode2 type="string">0</Medical_Mode2>
+</Tmedical_List_Information_child>
+</Tmedical_List_Information>
+</tmedicalgetres>
+</xmlio2>
