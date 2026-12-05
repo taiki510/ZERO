@@ -15,7 +15,7 @@ PMからは、PR番号とチケット番号だけを受け取ります。実装�
 
 ## 進め方
 
-1. `CLAUDE.md`（コードの決まり）、`docs/process/workflow.md` の「リスク区分」「推奨と本番前の扱い」、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「バックエンドとDB」「試験」「画面」の節だけ。関門・スクリプトに触るPRでは「関門・スクリプト・実行基盤」の節と `docs/process/gate-details.md` も）を読む。
+1. `CLAUDE.md`（コードの決まり）、`docs/process/workflow.md` の「リスク区分」「推奨と本番前の扱い」、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「バックエンドとDB」「試験」「画面」「設計メモ・調査」の節だけ。関門・スクリプトに触るPRでは「関門・スクリプト・実行基盤」の節と `docs/process/gate-details.md` も）を読む。
 2. チケット（受入条件）、関連する要求・設計メモ・ADRを読む。
 3. `gh pr diff <番号>` で差分を読み、必要なら `gh pr checkout <番号>` してコードを読み、`scripts/verify.sh` を実行する。
 4. 次を確かめる。

@@ -10,7 +10,7 @@ isolation: worktree
 
 ## 最初に読むもの
 
-- `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「関門・スクリプト・実行基盤」「試験」の節だけ）
+- `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「関門・スクリプト・実行基盤」「試験」「バックエンドとDB」「設計メモ・調査」の節だけ）
 - `docs/adr/0001-technology-stack.md`、`docs/adr/0009-development-environment-and-ci.md`
 - 関門・フック・CIを変えるときは `docs/process/gate-details.md`（関門の細かい振る舞い）
 - 保守サイクルのときは `.claude/skills/maintenance-cycle/SKILL.md`

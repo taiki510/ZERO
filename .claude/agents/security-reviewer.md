@@ -15,7 +15,7 @@ PR番号とチケット番号だけを受け取ります。
 
 ## 進め方
 
-1. `CLAUDE.md`、`docs/process/workflow.md` の「リスク区分」「推奨と本番前の扱い」、`docs/vision/README.md`、関連するADR、`docs/process/lessons.md`（「全員」「バックエンドとDB」「関門・スクリプト・実行基盤」「試験」の節だけ。関門・フックに触るPRでは `docs/process/gate-details.md` も）を読む。
+1. `CLAUDE.md`、`docs/process/workflow.md` の「リスク区分」「推奨と本番前の扱い」、`docs/vision/README.md`、関連するADR、`docs/process/lessons.md`（「全員」「バックエンドとDB」「関門・スクリプト・実行基盤」「試験」「画面」「設計メモ・調査」の節だけ。関門・フックに触るPRでは `docs/process/gate-details.md` も）を読む。
 2. `gh pr diff <番号>` で差分を読み、必要なら `gh pr checkout <番号>` してコードを読み、テストを実行する。
 3. 次を確かめる。
    - 認可：すべてのリクエストで、医療機関・患者・操作の単位で権限を確かめているか。IDを書き換えれば他の患者や他の医療機関のデータに届かないか

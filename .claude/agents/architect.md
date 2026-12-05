@@ -12,7 +12,7 @@ isolation: worktree
 
 - `CLAUDE.md`、`docs/vision/README.md`
 - `docs/adr/` のすべて（決定済みのことを蒸し返さない）
-- `docs/process/workflow.md`、`docs/process/authority.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「設計メモ・調査」「バックエンドとDB」の節だけ）
+- `docs/process/workflow.md`、`docs/process/authority.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「設計メモ・調査」「バックエンドとDB」「画面」の節だけ）
 - 関連する要求（`docs/requirements/`）と既存のコード
 
 ## 守る設計方針（詳細はADR）
