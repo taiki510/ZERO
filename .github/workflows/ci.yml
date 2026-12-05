@@ -114,7 +114,8 @@ jobs:
   ops-scripts:
     name: 運用のスクリプト（偽の claude で連続運転を試す・イメージの固定）
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
-    timeout-minutes: 10
+    # 試験が増えて10分を超え、main でも打ち切られるようになったため20分にした（#297。2026-12-05 時点で約10分）
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: イメージの固定（ワークフローのイメージが deploy/compose.yaml と同じ参照か。検査そのものの試験も含む）
