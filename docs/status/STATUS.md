@@ -1,4 +1,4 @@
-最終更新：2026-12-05 178周目（#314 の再レビューを起動。#315 CI 待ち、#301 code 再レビュー待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-05 179周目（architect が #314 を承認。clinical 再レビュー待ち、#315 CI 待ち、#301 code 再レビュー待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
