@@ -1,4 +1,4 @@
-最終更新：2026-12-07 435周（developer-384 に区切りを依頼：PR #394 は出たが CI のバックエンドが DB の recovery mode で落ち、手元で CI を追い続けていたため。developer-385 は実装中。担当の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-07 436周（developer-384 は区切って終了、PR #394 のバックエンドCIを再実行。developer-385 は実装中。担当の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -28,6 +28,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- #384：PR #394（実装済み、CIのバックエンドは DB の 57P03 で失敗、端末の負荷が疑い。436周に再実行。通ればレビュー：code・security・clinical-safety）。
 - #385（段4・A）・#384（段4・A）：受入テストPR #392（security 承認 0bb195f、434周。developer-385 が実装中、opus、2h）・#393（security 承認済み、432周。developer-384 が実装中）。承認なら developer（opus）で実装をそのブランチの上に作らせる。受入テストのPRができたら3者のうち内容に合う確かめ → developer（opus）が実装。#385 は 357行に合わせる方向で決定（#385 のコメント）
 
 - #390（段4）：PR #391 を418周に取り込み、完了。main のCI（record_version の権限不足）は再発すれば devops
