@@ -124,6 +124,7 @@
 開発担当、基盤担当、テスト担当、コード・セキュリティ・臨床安全のレビュー担当が読む。
 
 - テストはテストごとに使い捨てのDBを作る（`TestDatabase.cs`）。スキーマを壊して戻すテストは、そのテスト専用のDBを使う（PR #14）。複数の作業コピーで同時に `verify.sh` を回すときは `ZERO_TEST_DB` で別のDBを使う（サーバー全体のロールに頼る試験が落ちる）。
+- `ZeroApiFactory` のDBは移行済みのひな形の複製（`TestDatabase.FromMigratedTemplate`）。空のDBからの移行を確かめる試験は `new TestDatabase()` を使う。試験の所要時間が延びたら、1件の時間を単独と全件で比べる。全件でだけ遅いなら、止めたアプリが残っていないかをメモリの増え方と `dotnet-dump` の `gcroot` で見る（ASP.NET Core の回数の制限器のタイマーが止めたアプリを1件ごとに残していた。`RateLimiterTimerRelease.cs`。#357）。
 - xUnit v3 の非同期呼び出しには `TestContext.Current.CancellationToken` を渡す。
 - 変異（わざと壊す）の確かめの後で数を測るときは、元に戻してビルドし直す。`--no-build` のままだと変異を入れたバイナリで測る（#317）。
 - 「起動が止まる」「拒む」ことを確かめる試験は、例外の有無だけでなく、当たった条件（文言の番号）まで照らす（PR #112）。
