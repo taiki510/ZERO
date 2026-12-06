@@ -641,16 +641,34 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
         var appointment = await TodayAppointmentAsync(s, p1.Id, today);
         var encounterId = await ArriveOkAsync(s.Clerk, p1.Id, s, appointment);
         var (recordId, revision) = await DraftAsync(s.Physician, encounterId, p1.Id);
-        // 業務の道では起きない食い違いを管理用の接続で作る（不具合・移行のずれの想定）
+        // 業務の道では起きない食い違いを管理用の接続で作る（不具合・移行のずれの想定）。受付は取り消さず「来院」のまま、予約だけを動かす。
+        // いまの状態は最後の出来事と一致しなければならない（T-1 の外部キー）ので、取消の試験と同じく、出来事を足してから状態を動かす。
+        // 出来事は CHECK（ck_appointment_event_cause）が許す移り変わりだけで作る：予定へ戻る（arrived → booked）、さらに取消（booked → cancelled）。
+        await AdminExecAsync("""
+            INSERT INTO reception.appointment_event (id, tenant_id, appointment_id, sequence, previous_sequence, from_status, to_status, cause, service_date, start_time,
+                duration_minutes, department_id, attending_physician, kind, memo, encounter_id, changed_by)
+            SELECT gen_random_uuid(), tenant_id, appointment_id, 3, 2, 'arrived', 'booked', 'encounter_cancelled', service_date, start_time,
+                duration_minutes, department_id, attending_physician, kind, memo, NULL, changed_by
+              FROM reception.appointment_event WHERE appointment_id = @a AND sequence = 2
+            """, ("a", Guid.Parse(appointment)));
         switch (unexpected)
         {
             case "appointment-went-back-to-booked":
-                await AdminExecAsync("UPDATE reception.appointment_state SET status = 'booked' WHERE appointment_id = @a", ("a", Guid.Parse(appointment)));
+                await AdminExecAsync("UPDATE reception.appointment_state SET status = 'booked', last_sequence = 3 WHERE appointment_id = @a", ("a", Guid.Parse(appointment)));
                 break;
             default: // appointment-cancelled
-                await AdminExecAsync("UPDATE reception.appointment_state SET status = 'cancelled' WHERE appointment_id = @a", ("a", Guid.Parse(appointment)));
+                await AdminExecAsync("""
+                    INSERT INTO reception.appointment_event (id, tenant_id, appointment_id, sequence, previous_sequence, from_status, to_status, cause, service_date, start_time,
+                        duration_minutes, department_id, attending_physician, kind, memo, encounter_id, cancel_reason_kind, changed_by)
+                    SELECT gen_random_uuid(), tenant_id, appointment_id, 4, 3, 'booked', 'cancelled', 'cancelled', service_date, start_time,
+                        duration_minutes, department_id, attending_physician, kind, memo, NULL, 'entered_in_error', changed_by
+                      FROM reception.appointment_event WHERE appointment_id = @a AND sequence = 3
+                    """, ("a", Guid.Parse(appointment)));
+                await AdminExecAsync("UPDATE reception.appointment_state SET status = 'cancelled', last_sequence = 4 WHERE appointment_id = @a", ("a", Guid.Parse(appointment)));
                 break;
         }
+        Assert.NotEqual("cancelled", await EncounterStatusInDbAsync(encounterId)); // 受付は取り消していない（予約だけが想定外の状態）
+        Assert.Equal(unexpected == "appointment-cancelled" ? "cancelled" : "booked", await StatusInDbAsync(appointment)); // 準備が効いている
 
         var snapshot = await AppointmentRowsSnapshotAsync(s.Tenant);
         var mismatches = await CountAuditAsync(s.Tenant, InconsistencyAudit, p1.Id);
