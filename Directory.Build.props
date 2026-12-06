@@ -11,6 +11,11 @@
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
 
+    <!-- API の入口（Minimal API の MapGet・MapPost など）の受け渡しの処理を、起動のたびに式木から作らず、ビルドのときに作る
+         （ASP.NET Core の Request Delegate Generator）。試験はアプリを1件ごとに起動するので、起動のたびの組み立てが
+         試験の処理の CPU の4割を占めていた（#380 の計測）。受け渡しの規則は同じで、作る時機だけが変わる。対応しない書き方の入口は、これまでどおり起動のときに作られる。 -->
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+
     <!-- 依存部品の固定と、既知の脆弱性を含む部品の検出（推移的な依存も対象） -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <NuGetAuditMode>all</NuGetAuditMode>

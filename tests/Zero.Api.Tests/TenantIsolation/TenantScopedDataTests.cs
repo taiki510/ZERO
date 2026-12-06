@@ -14,6 +14,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 /// 設計メモ 7.1節の8〜10・12と、3.2・3.3・3.4・4.2節（Kernel の分離の仕組み）。アプリの側の守り（共通フィルタ・照会の割り込み・保存の前の処理）と、
 /// DB の側の守り（行単位のセキュリティ）を、片方ずつ外した状態とも比べて確かめる。試験用の表 kernel_probe.item を作るので、このクラスのDBは他と共有しない。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class TenantScopedDataTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>, IAsyncLifetime
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

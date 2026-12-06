@@ -119,6 +119,7 @@ public sealed class DatabasePrivilegeRulesGateTests
 /// 調べる役割は zero_app・zero_app_login・PUBLIC。列単位を持てる権限は has_table_privilege に加えて has_any_column_privilege でも見る
 /// （has_table_privilege は GRANT UPDATE (action) ON audit.audit_entry のような列単位の付与を見落とす）。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

@@ -9,6 +9,7 @@ namespace Zero.Api.Tests;
 /// モジュールの構造の試験（docs/specs/m2-modules.md 3節・8節、tenant-isolation.md 7.2節の最後の項）。
 /// アセンブリの参照の向き、DbContext が自分のスキーマだけを持つこと、医療機関で分ける表のエンティティに共通フィルタがあることを確かめる。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     /// <summary>許す参照（m2-modules.md 3節）。モジュールを足したら、ここに向きを足す（足さないと試験が落ちる）。</summary>

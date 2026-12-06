@@ -4,6 +4,7 @@ using static Zero.Api.Tests.TenantIsolation.IsolationDb;
 namespace Zero.Api.Tests.TenantIsolation;
 
 /// <summary>設計メモ 7.3節（#79 と共同）。実行用のDB利用者に行単位のセキュリティが効く前提を確かめる。</summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class DatabaseRoleTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     [Fact]

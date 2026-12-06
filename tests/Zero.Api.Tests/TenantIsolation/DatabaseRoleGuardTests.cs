@@ -10,6 +10,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 /// 行単位のセキュリティが効く前提（ADR-0013・ADR-0015、設計メモ 5節）を、起動・移行・初期化の入口で守ることの試験。
 /// 起動時の確かめの条件ごとの試験は DatabaseRoleGuardConditionTests（並行してよいもの）と DatabaseRoleGuardServerWideTests（並行させないもの）にある（#105）。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class DatabaseRoleGuardTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

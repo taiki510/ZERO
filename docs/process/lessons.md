@@ -126,6 +126,7 @@
 
 - テストはテストごとに使い捨てのDBを作る（`TestDatabase.cs`）。スキーマを壊して戻すテストは、そのテスト専用のDBを使う（PR #14）。複数の作業コピーで同時に `verify.sh` を回すときは `ZERO_TEST_DB` で別のDBを使う（サーバー全体のロールに頼る試験が落ちる）。
 - `ZeroApiFactory` のDBは移行済みのひな形の複製（`TestDatabase.FromMigratedTemplate`）。空のDBからの移行を確かめる試験は `new TestDatabase()` を使う。試験の所要時間が延びたら、1件の時間を単独と全件で比べる。全件でだけ遅いなら、止めたアプリが残っていないかをメモリの増え方と `dotnet-dump` の `gcroot` で見る（ASP.NET Core の回数の制限器のタイマーが止めたアプリを1件ごとに残していた。`RateLimiterTimerRelease.cs`。#357）。
+- 試験はクラスの中も並行に動く（xUnit v3 の `ParallelMode.All`。`TestParallelization.cs`。#380）。クラスの部品（`IClassFixture`）で1つのアプリ・DBを共有するクラスには `[TestClass(DisableParallelization = true)]` を付ける（付け忘れは `TestParallelizationTests` が落とす）。所要時間を測るときは、クラスごとの合計（xUnit の XML）も見る。1つのクラスの列が全体の時間を決めていたことがある（#380）。同じ仮想マシンで他の担当の試験とCIが重なるので、前後の比較は同じ時刻に並べて流す。
 - xUnit v3 の非同期呼び出しには `TestContext.Current.CancellationToken` を渡す。
 - 変異（わざと壊す）の確かめの後で数を測るときは、元に戻してビルドし直す。`--no-build` のままだと変異を入れたバイナリで測る（#317）。
 - 「起動が止まる」「拒む」ことを確かめる試験は、例外の有無だけでなく、当たった条件（文言の番号）まで照らす（PR #112）。
