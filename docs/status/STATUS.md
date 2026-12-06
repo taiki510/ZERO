@@ -1,4 +1,4 @@
-最終更新：2026-12-06 324周目（#364 は code・security 承認、gate-change-approved 付与済みでCI待ち、#362 は code 待ち、#365 はCI待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 325周目（#364 取り込み済み、#362 は code・security 要修正で developer を直しに起動、#365 はバックエンドCIを再実行）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,7 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 324周：#364（#355）は code・security 承認、gate-change-approved 付与済み。関門の検査の再実行が済んだら取り込む（check-merge-ready.sh 364）。#362（#349）は code の結果後に developer を直し（push、1時間）で起動し、security・code を再レビュー。#365（#350）はバックエンドCI後に code の確かめを起動。
+- 325周：#364（#355）取り込み済み。#362（#349）は code・security とも要修正（必須：補助の中の CA2100 抑制で呼び出し側が検出されない）→ developer-362（直し、push、1時間）起動済み、プッシュ後に security・code を再レビュー。#365（#350、設計メモ）はバックエンドCIが取り消されたので再実行済み、通ったら code の確かめを起動。
 - 323周：#361（#354）取り込み済み。#362（#349）は security が必須1件（補助 PortableSql 等に `[ConstantExpected]` を付けるか、文書に外だと書く）で要修正 → code の結果が出たら developer を直し（push、1時間）で起動し、直後に security・code を再レビュー。#364（#355）は security 承認、code 待ち → 承認後 gate-change-approved を付けて取り込む。#365（#350）はCI後に code の確かめを起動。
 - 322周：#364（#355、関門のファイル）は code・security レビュー中、承認後 gate-change-approved を付けて取り込む。#365（#350、設計メモ）はCI後に architect か code の確かめを起動。#361・#362 は前周の記述のとおり。
 - 321周：#361 は画面の通し試験（e2e）が通れば取り込む（gate-change-approved 済み、code・security 承認済み）。#362（#349）は画面CIが試験の5秒時間切れで失敗（C#だけの変更なので揺れと判断、再実行済み）。code・security 起動済み、承認とCI通過後に gate-change-approved を付けて取り込む。#350（developer、段5）・#355（devops、段5）を起動。
