@@ -13,6 +13,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 /// その公開の静的メンバー <c>Characters</c>（<c>IReadOnlyDictionary&lt;string, string[]&gt;</c>。キーは schema.table、値は性格
 /// "audit"・"finalized"・"retention" の部分集合）。性格のない「その他」の表は載せない。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class DatabasePrivilegeRulesTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     private const string RulesTypeName = "Zero.Api.Tests.TenantIsolation.DatabasePrivilegeRules";

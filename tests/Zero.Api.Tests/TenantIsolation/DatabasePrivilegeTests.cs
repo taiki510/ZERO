@@ -11,6 +11,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 /// 実装（DatabasePrivilegeRules）がなくても動く：一覧 <see cref="DatabasePrivilegeManifest"/> はテストのコードにある。
 /// 調べ方は <see cref="DatabasePrivilegeAudit"/>。正しい状態で空になることと、わざと崩した状態で当たることの両方を確かめる。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class DatabasePrivilegeTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

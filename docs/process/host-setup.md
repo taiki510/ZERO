@@ -32,10 +32,12 @@ Ubuntu の公式サイト（ubuntu.com の Download → Ubuntu Server）から�
 
 VMware Workstation Pro で新しい仮想マシンを作り、手順2の ISO から起動する。
 
-- CPU：8コア、メモリ：24GB、ディスク：200GB（必要に応じて増やす）
+- CPU：16コア（プロセッサ数1・コア数16）、メモリ：40GB、ディスク：200GB（必要に応じて増やす）。本体（Core i7-14700F、28スレッド、メモリ64GB）の12スレッド・24GBを Windows 側に残す割り当て。当初は8コア・24GBだったが、CIのバックエンドのテストが単独なら約9分のところ15〜19分かかっていたため、2026-12-06 に増やした
 - ネットワーク：NAT
 - 作った後の設定（仮想マシンの設定 → オプション）：共有フォルダを使わない。ゲストの分離で、ドラッグ＆ドロップとコピー＆ペーストを切る
 - 仮想マシンの `.vmx` ファイルに `rtc.diffFromUTC = "0"` の1行を足す（仮想マシンを止めてから）。VMware は既定で日本時間を仮想マシンの時計に渡すが、Ubuntu はそれを世界標準時として読むため、起動直後の時刻が9時間進む。そのままだと、記録の時刻がずれ、使用量の上限で区切ったときに枠のリセットまで待つ時間の計算もずれる
+- Windows 側で、VMware を省電力の制御から外す。第12世代以降の Intel の CPU では、VMware の画面が背面にある（または画面なしで動かす）と、Windows が仮想マシンを省電力のコアに寄せて遅くする。この端末では Windows の仮想化基盤（Hyper-V）の上で VMware が動くため（VMware の記録に「Hyper-V detected」と出る）、仮想マシンの計算も Windows が割り振り、影響を受けやすい。管理者として開いた PowerShell で `powercfg /powerthrottling disable /path "C:\Program Files\VMware\VMware Workstation\x64\vmware-vmx.exe"` を実行し、電源プランを高パフォーマンスにする（`powercfg /setactive SCHEME_MIN`。使えなければ 設定 → システム → 電源 の「電源モード」を「最適なパフォーマンス」に）
+- 割り当てを後から変えるときは、PMの連続運転と担当を止め（担当は連続運転のサービスの中で動くので、サービスを止めると一緒に止まる）、ゲストをシャットダウンしてから、仮想マシンの設定（または `.vmx` の `numvcpus`・`cpuid.coresPerSocket`・`memsize`）を変えて起動する
 
 ### 4. Ubuntu Server を入れる
 

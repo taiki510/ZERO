@@ -7,6 +7,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 /// 設計メモ 7.1節の1〜7。実行用のDB利用者で、アプリを通さずに直接つなぎ、
 /// 「いまの医療機関」が未設定なら1行も返らず、設定すればその医療機関の行だけが見えることを確かめる。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class TenantRowSecurityTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     private const string Count = "SELECT count(*) FROM isolation_probe.record";
