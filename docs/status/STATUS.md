@@ -1,4 +1,4 @@
-最終更新：2026-12-06 317周目（#347・#361 に gate-change-approved を付け、再実行待ち。#360 は要修正で analyst が直し中。#362 は CI 中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 318周目（#347・#361 は gate-change-approved 済みでCI待ち。#360 は clinical 再レビュー中。#362 はCI中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
