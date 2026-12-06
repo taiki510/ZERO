@@ -796,9 +796,10 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
     [Theory]
     [Trait("Req", "REQ-103-3")]
-    [InlineData(Role.Dietitian)]
     [InlineData(Role.Admin)]
-    public async Task REQ103_3_reception_options_are_refused_to_dietitian_and_admin(Role role)
+    // 管理栄養士は、栄養指導の予約を作る段で診療科の候補を読むため 200 にした（appointments.md 13.11 の11、#376）。
+    // 管理栄養士の 200 と受付の 403 は Issue376AppointmentScreenApiTests.REQ107_dietitian_can_read_reception_options_to_make_a_nutrition_appointment_but_not_create_an_encounter が確かめる。
+    public async Task REQ103_3_reception_options_are_refused_to_staff_without_appointment_permission(Role role)
     {
         var s = await SetUpReceptionAsync();
         var user = await LoginAsync(s.Tenant, "test-user-16", "架空 職員", role);

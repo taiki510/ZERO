@@ -358,8 +358,8 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 
 | メソッドとパス | 権限 | 内容 |
 | --- | --- | --- |
-| `GET /api/appointments?date=&physician=` | `.view` | その日（既定は今日）の予約の一覧。担当医で絞れる。行ごとに：予約ID、患者ID・患者番号・氏名・カナ・生年月日・年齢・性別・同じ読みの患者の有無・同一人物の疑いの印の有無（`GetBannersAsync`）、開始時刻・長さ、診療科（ID・名前）、担当医（`StaffId`・表示名、なければ NULL）、種類、状態、`overdue`（予約の日が今日より前で `booked`）、結び付いた受付ID（`arrived`・`fulfilled` のとき）、取消の理由の種類（`cancelled` のとき）、メモの有無（中身は返さない）、`lastSequence`。応答に `serverToday`。取り消し・来院せずの行も返す（一覧で見分ける。REQ-101 の4・7） |
-| `GET /api/patients/{patientId}/appointments?from=&to=` | `.view` | その患者の予約（既定は今日から先と、過去90日）。項目は一覧と同じで、患者の識別情報は返さない（画面は開いている患者の帯で見る） |
+| `GET /api/appointments?date=&physician=&view=` | `.view` | その日（既定は今日）の予約の一覧。担当医で絞れる。行ごとに：予約ID、患者ID・患者番号・氏名・カナ・生年月日・年齢・性別・同じ読みの患者の有無・同一人物の疑いの印の有無（`GetBannersAsync`）、開始時刻・長さ、診療科（ID・名前）、担当医（`StaffId`・表示名、なければ NULL）、種類、状態、`overdue`（予約の日が今日より前で `booked`）、結び付いた受付ID（`arrived`・`fulfilled` のとき）、取消の理由の種類（`cancelled` のとき）、メモの有無（中身は返さない）、`lastSequence`。応答に `serverToday`。取り消し・来院せずの行も返す（一覧で見分ける。REQ-101 の4・7）。**T-3 で足した（13.11 の1〜3、#376）**：応答に `serverNow`（一覧を読んだサーバーの時刻）・`overdueCount`（予約日を過ぎて未処理＝予約の日が今日より前で予約済みの件数）・`mismatchCount`（予約と受付の食い違いの件数。13.11 の2）。どちらの件数も期間で切らず、担当医では絞らず、管理栄養士には栄養指導の行だけで数える。行に `encounterMismatch`（真偽）と `mismatchEncounterId`（13.11 の2 の (b) の、最後の出来事の受付と違う取り消していない受付。なければ null）。`view=overdue` で、予約日を過ぎて未処理の予約を日をまたいで返す（予約の日の古い順。行の項目は同じ。`date` と一緒には送れない＝400。`physician` は効かない。`view` が `overdue` 以外なら 400）。応答の `view` は `daily` か `overdue`、`date` は overdue では null |
+| `GET /api/patients/{patientId}/appointments?from=&to=` | `.view` | その患者の予約（既定は今日から先と、過去90日）。項目は一覧と同じ（`encounterMismatch`・`mismatchEncounterId` を含む。T-3）で、患者の識別情報は返さない（画面は開いている患者の帯で見る） |
 | `GET /api/appointments/{appointmentId}?patientId=` | `.view` | 1件の予約と、出来事の一覧（番号・種類・前と次の状態・その時点の中身・理由・職員の表示名・時刻）。`patientId` は必須で、ないとき・形が不正なときは 400（v0.4。PR #341 のセキュリティのレビューの推奨1）。メモ・理由の文を返すので、`patientId` が予約の患者と違えば 409 `appointment-patient-mismatch`（開いている患者と違う予約の中身を返さない） |
 | `POST /api/appointments` | 上の権限 | 本文：`requestId`、`patientId`、`serviceDate`、`startTime`（`HH:mm`）、`durationMinutes`、`departmentId`、`attendingPhysician?`、`kind`、`memo?`、`sameDayAcknowledged`、`identityLinkAcknowledged`。201 で `appointmentId`・状態・`lastSequence` と、予約した患者の識別情報（患者ID・患者番号・氏名・カナ・生年月日・年齢・性別・同じ読みの患者の有無・同一人物の疑いの印の有無。一覧の行と同じ項目で、`GetBannerAsync` から作る。v0.3。PR #341 の臨床安全のレビューの推奨1。HZ-205：電話で予約を作った直後に、選んだ患者と同じ読みの別の患者がいることを見せる。見せ方は13節。この識別情報を `OpenAsync` を呼ばずに返す扱いは 8.1）。同じ職員・同じ `requestId` の送り直しで中身が同じなら 200 で、1回目と同じ応答（識別情報を含む。識別情報はそのときの値で作り直す）を返し、何も書かない。409：`same-day-appointment-exists`（同じ患者・同じ日の取り消し・来院せずでない予約の ID・時刻・種類だけを返す。患者の識別情報は返さない。`sameDayAcknowledged = true` で送り直す）、`identity-link-acknowledgement-required`（受付と同じ）、`request-id-reused`（同じ職員の同じ `requestId` で中身が違うとき。先に作った予約の `appointmentId` だけを返し、状態・患者の識別情報は返さない。`create_request_id` の一意制約は職員ごとなので、別の職員の `requestId` に当たることはない）。「中身が同じか」は、予約の行の患者と、**1件目の出来事**（`sequence = 1`）の `serviceDate`・`startTime`・`durationMinutes`・`departmentId`・`attendingPhysician`・`kind`・`memo` と比べる（今の中身とは比べない。1回目の後に変更が入っていても送り直しは 200）。`sameDayAcknowledged`・`identityLinkAcknowledged` は確かめの印で中身に数えない。200 の状態・`lastSequence` は今の値を返す（v0.5。PR #341 のコードのレビューの推奨1）。422：`appointment-in-past`（予約の日時が今より前）、`physician-not-active`、`department-not-active` |
 | `POST /api/appointments/{appointmentId}/change` | 上の権限 | 本文：`patientId`、`expectedSequence`、変える項目（作成と同じ項目のうち、送ったもの）、`reason?`。`booked` のときだけ。予約の日が今日より前（`overdue`）の予約は、どの項目も変えられず 409 `appointment-overdue`（来院せずにしてから新しい予約を作る。来なかった事実を変更で上書きしないため。HZ-201。6.1 の来院せずの取り直しと揃える）。`serviceDate`・`startTime` のどちらかを送ったときだけ、変えた後の日時が今より前なら 422 `appointment-in-past`（送らなければ判定しないので、今日の予約の時刻を過ぎてもメモ・担当医は直せる）。日付を変えたときも同じ日の確かめ（409 `same-day-appointment-exists`）をする（v0.2。PR #341 のコードのレビューの推奨4、臨床安全のレビューの推奨3） |
@@ -371,6 +371,7 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 - 書き込みの本文はすべて `patientId` を持ち、サーバーが予約の患者と照らす（違えば 409 `appointment-patient-mismatch`。何も書かない）。別のタブ・別の患者の画面からの操作を止める（`visit-flow.md` の `record-context-mismatch` と同じ考え）。
 - `expectedSequence` が今の `last_sequence` と違えば 409 `appointment-changed`（今の状態と番号を返す。画面は読み直す）。二度押しの扱いは 6.1 の最後。
 - 予約の日時は Asia/Tokyo の日付と時刻で受け渡す（`visit-flow.md` 13節の1と同じ固定）。FHIR の境界で `+09:00` を付ける（9.1）。
+- `GET /api/reception/options`（受付の選択肢。`visit-flow.md` 7.1）の権限を「`appointment.manage` か `appointment.manage.nutrition` のどちらか」にした（T-3。13.11 の11）。管理栄養士が栄養指導の予約を作る段で診療科の候補を読むため。返すのは有効な診療科と医師の表示名だけ。予約の権限を持たない職種（管理者）は 403 のまま。
 
 ### 7.2 受付（Reception。既存の API に足すもの）
 
@@ -391,7 +392,10 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 | API | 返すもの | `OpenAsync` を呼ばない理由 | 監査の記録 |
 | --- | --- | --- | --- |
 | 予約の一覧（`GET /api/appointments`） | 行ごとの識別情報（番号・氏名・カナ・生年月日・年齢・性別・同じ読みの患者の有無・同一人物の疑いの印の有無）。住所・電話番号・メモ・理由は返さない | 受付一覧と同じ。その日の患者を選ぶための一覧で、患者を開く前の段 | `reception.appointment_list_viewed` |
+| 予約日を過ぎて未処理の一覧（`GET /api/appointments?view=overdue`。T-3、13.11 の1） | 日ごとの一覧の行と同じ項目。予約の日が今日より前で予約済みの予約を、日をまたいで（期間の下限なし）返す | 日ごとの一覧と同じ（片付けるべき予約を選ぶための一覧。患者を開く前の段）。口・権限・管理栄養士の絞り込み・識別情報の組み立ては日ごとの一覧と同じ経路 | `reception.appointment_list_viewed`（日ごとの一覧と同じ記録。下の残りの危険） |
 | 予約の作成の 201 と、同じ職員・同じ `requestId` の送り直しの 200 | 作った予約の患者1人の識別情報（一覧の行と同じ項目）。住所・電話番号は返さない。409（`same-day-appointment-exists`・`request-id-reused`・`identity-link-acknowledgement-required`）は識別情報を返さない | 電話の予約で、患者を選んだ直後に本人を確かめるため（HZ-205）。電話の予約は受付のない患者が多く、`OpenAsync` を呼ぶと閲覧の理由を求める 403 になって予約が取れない。返す項目は、作成の権限を持つ職種（医師・看護師・管理栄養士・医事職員）が `patient.basic.read` の検索で既に読める範囲を超えない | 201 は `reception.appointment_created`（患者ID必須。8.2）が閲覧を兼ねる。患者IDつきで残るので、検索の `patient.searched` より強い。送り直しの 200 は足さない（同じ職員・同じ中身に限り、1回目の記録がある。`patients.md` の登録の送り直しと同じ） |
+
+日をまたいだ一覧の監査（T-3 で決めた。PR #377 のセキュリティのレビューの推奨R1）：`reception.appointment_list_viewed` は一覧の種類（日ごと・overdue）・日付・件数を持たない（`AuditEvent` に自由な欄がなく、足すと監査の形の変更になる）。残りの危険：overdue の一覧は1回で複数の日の患者の識別情報を返すが、監査からは日ごとの一覧と見分けられない。見られるのは予約の権限を持つ職種だけで、返す行は片付けていない予約（予約済みのまま日が過ぎたもの）に限られ、片付ければ減る。監査の項目を足すかは、監査の形を見直すときに決める。
 
 作成の 201 は「作った」と「読んだ」を1つの記録で兼ねる。`patientId` を書き換えて作成を送れば、その患者の識別情報が返るが、そのとき予約の行と `reception.appointment_created`（患者ID つき）が必ず残り、予約一覧にも出る。応答は監査のコミットが成功した後にだけ返す（`patients.md` 5節の共通の決まり）。患者ごとの予約（`GET /api/patients/{patientId}/appointments`）と1件の予約は識別情報を返さないので、表に足さない。`patients.md` 5節の表には、この設計メモと同じ PR（v0.4）で2行を足した。その表を守る試験（`patients.md` 9.2節）には、#306 の実装でこの2つの口を足す。
 
@@ -404,7 +408,7 @@ ADR-0023 の決定5（受付のいまの状態の行 → 自分のモジュー�
 | `reception.appointment_status_changed` | 必須 | `appointment_event` | 状態の変化のたび（作成・変更を除く。来院・受診済み・来院せず・戻し・取消・受付の取消による戻し） |
 | `reception.appointment_list_viewed` | なし | なし | 予約の一覧（`reception.list_viewed` と同じ扱い） |
 | `reception.appointment_viewed` | 必須 | `appointment` | 1件の予約（メモ・理由を返すため） |
-| `reception.appointment_inconsistency_detected` | 必須 | `appointment` | 受付の取消・記録の確定のとき、予約が想定外の状態だった（6.4・6.5）。予約は変えない。中身には状態の名前だけ（メモ・理由は入れない）（v0.6） |
+| `reception.appointment_inconsistency_detected` | 必須 | `appointment` | 受付の取消・記録の確定のとき、予約が想定外の状態だった（6.4・6.5）。予約は変えない。監査に残るのは行為・患者ID・対象（予約）だけで、予約の状態の符号は持たない（`AuditEvent` に中身の欄がないため）。状態の符号・操作の種類・受付の ID は警告のログ（`ReceptionLog`。8.3）にだけ出る。メモ・理由はどちらにも入れない（v0.6。v0.12 で実装に合わせて直した。PR #375 のコードのレビューの推奨1） |
 | `reception.patient_appointments_viewed` | 必須 | なし | 患者ごとの予約（`GET /api/patients/{patientId}/appointments`）。識別情報は返さないが、患者を指定してその受診予定を読む操作なので記録する（v0.2。PR #341 の臨床安全のレビューの推奨4） |
 
 `docs/specs/audit-integrity-chain.md` 12節の一覧も直す。
@@ -534,6 +538,14 @@ T-2（受付との結び付け）：
 - 予約なしの受付、M2.5 の既存の受付（`appointment_id` が NULL）の流れが変わらない（既存の受付・記録・会計連携の試験がそのまま通る）
 - **順番を変えても成り立つ試験**（`design-and-verification.md` 3.5。主な防御：患者の取り違えと、予約と受付の食い違い）：患者2人（同じ読み）・予約数件・受付について、操作（予約の作成・変更・来院せず・戻し・取消、予約から受付、予約なしの受付、受付の取消、診察の開始、記録の確定）を `System.Random(<固定の種>)` で並べて流し、操作ごとに 6.2 の不変条件1〜4と「受付の患者 = 予約の患者」を確かめる。落ちたら種と操作の列（種類と順番だけ）を出す
 - 書き出しと取り込み：受付の `appointmentId` が書き出され、取り込みで外部キーの確かめが働く（患者の不一致・存在しない予約・予約から作っていない受付を指すファイルは拒み、何も入らない）。6.2 の 1(c) に反する予約は拒まずに入れ、出力に予約のIDと規則の符号だけが出る（5.3。v0.7）。通し：管理用の接続で予約を想定外の状態にする → 受付を取り消す → 書き出す → 取り込むと、取り込みは成功し、元と同じ行が入り、出力に予約のIDと規則の符号が出て患者情報は出ない
+
+T-3（画面と、画面が要る API の足し分。#376）：
+
+- 一覧の応答に `serverNow`・`overdueCount`・`mismatchCount` が0件でも入る。`view=overdue` は予約の日が今日より前で予約済みの予約だけを古い順に返し、件数と一致する。行の識別情報は患者IDで組み合わせる。不正な `date`・`view` は 400
+- 管理栄養士は overdue の一覧も、`overdueCount`・`mismatchCount` も栄養指導の行だけ。予約の権限のない職種は 403。別の医療機関の予約を数えない
+- 食い違いの組（13.11 の2 の (a)、(b) の予約済み）で行の `encounterMismatch` と件数が立ち、(b) の `mismatchEncounterId` が食い違った受付を指す。食い違いのない来院には立たない
+- 管理栄養士が `GET /api/reception/options` を読めて栄養指導の予約を作れ、受付は 403。管理者は options も 403
+- 画面（`web/src/appointments/appointments.test.tsx`）：13.17 の 1〜11・13 のうち、偽の API で確かめられるもの
 
 壊して確かめること（主な防御を作るので行う。`design-and-verification.md` 3.5）：受付 → 予約の外部キーから `patient_id` を外す、受付の取消から予約の戻しを外す、予約から受付で `patientId` の照らしを外す、の3つで、それぞれ上の試験が落ちることを PR に書く。
 
@@ -912,6 +924,8 @@ API の形の正本は 5〜7節（突き合わせた版：main の `b20fe49`、�
 | 10 | 409 `appointment-already-arrived` の受付 | R2 | 7.2 `encounterId` | 受けた |
 | 11 | 管理栄養士が、予約を作る段の診療科の候補（作成の `departmentId` は必須。7.1）と、予約一覧の担当医の候補を読む | AP3、AP1 | 7.1 にない。今の `GET /api/reception/options` は `appointment.manage`（`AppointmentManage`）で守られ、管理栄養士は 403 になる（栄養指導の予約を作れない。REQ-107） | **受けた**（architect。T-3 で直す）：`GET /api/reception/options` の権限を「`AppointmentManage` か `NutritionAppointmentManage` のどちらか」にする（返すのは有効な診療科と医師の表示名だけで、患者の情報を含まない）。採らなかった代わりの形：管理栄養士の AP3 を予約を作れないものとして［予約を作る］を出さない（REQ-107 を満たさなくなる） |
 
+- T-3 で決めた数える期間（13.11 の1・2）：`overdueCount` と `view=overdue`、`mismatchCount` は、どれも期間の下限を置かない（architect の推奨 R4。片付けていない予約・不具合で生じた組が、日がたつだけで件数から黙って消えないようにする）。画面の文からは「（過去90日）」を外した（13.3 の見出しの例は当初の案）。行が増えすぎたときの扱い（ページ分け・上限）は、架空のデータで問題になったら決める。
+
 ### 13.12 HZ-206：予約と受付の食い違いに画面で気づく手段
 
 - **食い違いの定義**：13.11 の2 の (a)(b)。6.2 の不変条件1(c)・2・3 のどれかに反する組（6.2 の2 の組は、6.4 の手順3の「それ以外」で起きうる）。
@@ -1035,3 +1049,4 @@ API の形の正本は 5〜7節（突き合わせた版：main の `b20fe49`、�
 - 2026-12-06：v0.9（#376、T-3 の画面の設計。ux-designer）。13節「画面と操作の流れ」を書いた。予約一覧・患者の予約・予約を作る／変える・来院せずにする／戻す・取り消す・予約から受付の画面と、HZ-205（同じ読みの患者で生年月日を照らす）・HZ-201（来院せずと取り消しの見分け）・HZ-204（結び付ける予約の表示）・HZ-206（食い違いの印と、受付の取消で戻らなかったときの知らせ）の画面の対策を決めた。画面から要る API のうち、予約日を過ぎた予約の日をまたいだ一覧と件数、食い違いの印、一覧の `serverNow` を 13.11 で architect に頼んだ。
 - 2026-12-06：v0.10（#376。architect）。PR #377 のレビューを受けて直した。設計の必須M1：管理栄養士が `GET /api/reception/options` を読めない件を 13.11 の11 に足し、権限を `AppointmentManage` か `NutritionAppointmentManage` にすると決めた（13.16・13.17 の11 も合わせた）。臨床安全の必須1：13.8 の取り消しを止めない理由の例を「登録の誤り」「医療機関の都合」に替え、注意の枠に「取り消すと確認の対象から外れる」を足した。architect の答え（13.11 の1〜3）を書き入れた：日をまたいだ一覧は `view=overdue`、件数は `overdueCount`・`mismatchCount`、`serverNow`。食い違いの定義に 6.2 の2 の組を足し（R1）、食い違った受付の ID `mismatchEncounterId` を足し（R2）、予約の日を足す記述を消して U2 を「受けた」にした（R3）。7.1・8.1・`patients.md` 5節と 11.1 は T-3 の実装の PR で直す。U3 は本番前に決めるチケット（番号は PM が付ける）とした。
 - 2026-12-06：v0.11（#376。architect）。PR #377 のセキュリティのレビュー（対象 f698a81）を受けて直した。必須M1：AP2・R2 の予約の読み出しは、遅れて届いた応答を `Workspace` の開いた回の印で頼んだときの回に当てる、と 13.2 に足し、13.17 の13 に確かめを足した。推奨R1（overdue の監査を T-3 で決める）・R2（件数の絞り込みと管理者の 403 の試験）・R3（U4 の判断の材料）と、臨床安全の推奨1（U1 の候補）・3（13.12 の本日でない行の文）・4（HZ-201 に隣の行の誤り）・5（件数を期間で黙って切らない）を1〜2行で足した。
+- 2026-12-06：v0.12（#376、T-3 の実装。developer）。13.11 の1〜3・11 を 7.1・8.1 に書き入れた（一覧の `serverNow`・`overdueCount`・`mismatchCount`、行の `encounterMismatch`・`mismatchEncounterId`、`view=overdue`、`GET /api/reception/options` の権限）。数える期間は下限なしと決めた（13.11 の後ろ）。overdue の一覧の監査は日ごとの一覧と同じ記録とし、残りの危険を 8.1 に書いた（R1）。8.2 の `reception.appointment_inconsistency_detected` の行を実装に合わせた（PR #375 の推奨1）。11.1 に T-3 の試験を足した。

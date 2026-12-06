@@ -551,7 +551,8 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
     public async Task REQ101_8_if_the_appointment_is_in_an_unexpected_state_the_cancel_still_goes_through_the_appointment_stays_and_the_mismatch_is_audited_and_logged_without_patient_data()
     {
         var (s, today, p1, _) = await TwoSameReadingPatientsAsync();
-        var appointment = await TodayAppointmentAsync(s, p1.Id, today);
+        // 予約にメモを入れておく（ログにメモが出ないことの確かめを、メモがある予約で行う。#306 の申し送り、#376）
+        var appointment = await SeedBookedAsync(s, p1.Id, today, "00:00", memo: "架空のメモ：検査の準備");
         var encounterId = await ArriveOkAsync(s.Clerk, p1.Id, s, appointment);
         // 業務の道では起きない食い違いを管理用の接続で作る：記録がないのに予約だけ「受診済み」
         await AdminExecAsync("""
@@ -638,7 +639,8 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
     public async Task REQ101_8_if_the_appointment_is_in_an_unexpected_state_the_finalize_still_goes_through_the_appointment_stays_and_the_mismatch_is_audited_and_logged_without_patient_data(string unexpected)
     {
         var (s, today, p1, _) = await TwoSameReadingPatientsAsync();
-        var appointment = await TodayAppointmentAsync(s, p1.Id, today);
+        // 予約にメモを入れておく（ログにメモが出ないことの確かめを、メモがある予約で行う。#306 の申し送り、#376）
+        var appointment = await SeedBookedAsync(s, p1.Id, today, "00:00", memo: "架空のメモ：検査の準備");
         var encounterId = await ArriveOkAsync(s.Clerk, p1.Id, s, appointment);
         var (recordId, revision) = await DraftAsync(s.Physician, encounterId, p1.Id);
         // 業務の道では起きない食い違いを管理用の接続で作る（不具合・移行のずれの想定）。受付は取り消さず「来院」のまま、予約だけを動かす。
@@ -679,6 +681,9 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
         // 14節の8（344周の決定）：確定は通し（医師の記録を止めない）、予約の行は変えずに残し、食い違いを監査とログで知らせる
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("examination_finished", await EncounterStatusInDbAsync(encounterId));
+        // 記録の版が確定として残った（予約の食い違いのために医師の記録が失われない。HZ-206。#306 の申し送り、#376）
+        Assert.Equal(1L, await CountAsync("SELECT count(*) FROM records.record_version WHERE record_id = @r AND version_number = 1 AND finalized_from_revision = @v",
+            ("r", Guid.Parse(recordId)), ("v", revision)));
         Assert.Equal(snapshot, await AppointmentRowsSnapshotAsync(s.Tenant)); // 別の予約を「受診済み」にもしない
         Assert.Equal(mismatches + 1, await CountAuditAsync(s.Tenant, InconsistencyAudit, p1.Id));
         AssertLogCarriesNoPatientData(logsBefore, appointment, "架空の訴え", "架空の所見", "架空の評価", "架空の計画");

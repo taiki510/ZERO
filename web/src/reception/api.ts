@@ -97,6 +97,8 @@ export type EncounterRow = IdentityRow & {
   readonly attendingPhysician: StaffRef
   readonly visitKind: VisitKind
   readonly billing: BillingView
+  /** 予約から作った受付の予約（予約なしの受付は null。appointments.md 13.10）。 */
+  readonly appointmentId: string | null
 }
 
 export type EncounterList = { readonly serviceDate: string; readonly serverNow: string; readonly items: readonly EncounterRow[] }
@@ -122,6 +124,7 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     attendingPhysician: staffRef(r.attendingPhysician),
     visitKind: visitKind(r.visitKind),
     billing: parseBillingView(r.billing),
+    appointmentId: typeof r.appointmentId === 'string' ? r.appointmentId : null,
   }
 }
 
@@ -148,6 +151,10 @@ export type CreateBody = {
   readonly visitKind: VisitKind
   readonly sameDayReason?: string
   readonly identityLinkAcknowledged: boolean
+  /** 予約から受け付けるときの予約（appointments.md 6.3・7.2）。予約なしでは送らない。 */
+  readonly appointmentId?: string
+  /** 来院せずの予約から受け付けるとき、来院せずを戻してから受け付ける（appointments.md 13.6）。 */
+  readonly revertNoShow?: boolean
 }
 
 export type Created = { readonly encounterId: string; readonly status: EncounterStatus }
@@ -192,10 +199,17 @@ export function createEncounter(body: CreateBody): Promise<ApiResult<Created>> {
   }, body)
 }
 
-export function cancelEncounter(encounterId: string, patientId: PatientId, reason: string): Promise<ApiResult<Created>> {
+/** 受付の取消の応答。restoredAppointmentId は、この取消で予約済みに戻した予約（なければ null。appointments.md 7.2・13.10）。 */
+export type Cancelled = Created & { readonly restoredAppointmentId: string | null }
+
+export function cancelEncounter(encounterId: string, patientId: PatientId, reason: string): Promise<ApiResult<Cancelled>> {
   return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/cancel`, (v) => {
     const r = rec(v)
-    return { encounterId: str(r.encounterId, '受付ID'), status: encounterStatus(r.status) }
+    return {
+      encounterId: str(r.encounterId, '受付ID'),
+      status: encounterStatus(r.status),
+      restoredAppointmentId: typeof r.restoredAppointmentId === 'string' ? r.restoredAppointmentId : null,
+    }
   }, { patientId, reason })
 }
 

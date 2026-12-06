@@ -323,12 +323,12 @@ describe('予約から受付：患者を先に開き、識別情報で照らす�
     const step = await screen.findByRole('region', { name: /受付を作る/ })
     expect(within(step).getByText(/本人の確かめ：/)).toBeTruthy()
     expect(within(step).getByText(/0012340/)).toBeTruthy()
-    expect(within(step).getByText(/架空　太郎/)).toBeTruthy()
+    expect(within(step).getByText(/架空\s太郎/)).toBeTruthy()
     expect(within(step).getByText(/1980\/01\/01（満46歳）/)).toBeTruthy()
     expect(within(step).getByText(/結び付ける予約：本日 10:00〜10:15/)).toBeTruthy()
     expect(screen.getByRole('heading', { name: /基本情報：架空　太郎/ })).toBeTruthy()
     expect(posts(calls).filter((c) => c.url === '/api/encounters')).toHaveLength(0)
-    const open = calls.findIndex((c) => c.url === '/api/patients/p-1')
+    const open = calls.findIndex((c) => /^\/api\/patients\/p-1(\?|$)/.test(c.url))
     expect(open).toBeGreaterThanOrEqual(0)
   })
 
@@ -521,7 +521,7 @@ describe('来院せずと取り消しの区別（13.7・13.8。HZ-201、REQ-101 
 
     await waitFor(() => expect(posts(calls)).toHaveLength(1))
     expect(posts(calls)[0].url).toBe('/api/appointments/a-p-5/cancel')
-    expect(posts(calls)[0].body).toMatchObject({ patientId: 'p-5', cancelReasonKind: 'registration_error' })
+    expect(posts(calls)[0].body).toMatchObject({ patientId: 'p-5', cancelReasonKind: 'entered_in_error' })
   })
 
   it('HZ-201：409 appointment-arrived は取り消せない理由と受付の取消の道を文で出す。409 appointment-changed は今の状態を出して一覧を読み直す', async () => {
@@ -674,7 +674,7 @@ describe('予約と受付の食い違い・受付の取消（13.10・13.12。HZ-
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/予約は『?予約済み』?に戻ります（予約は取り消されません）/)).toBeTruthy()
     fireEvent.change(within(dialog).getByLabelText(/理由/), { target: { value: '架空の理由' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: /^受付を取り消す$|^取り消す$/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /^取消にする$/ }))
 
     expect(await screen.findByText(/結び付いていた予約を予約済みに戻しました/)).toBeTruthy()
   })
@@ -688,7 +688,7 @@ describe('予約と受付の食い違い・受付の取消（13.10・13.12。HZ-
     click('受付を取り消す', band())
     const dialog = await screen.findByRole('dialog')
     fireEvent.change(within(dialog).getByLabelText(/理由/), { target: { value: '架空の理由' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: /^受付を取り消す$|^取り消す$/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /^取消にする$/ }))
 
     expect(await screen.findByText(/要確認：受付は取り消しましたが、結び付いていた予約を予約済みに戻せませんでした/)).toBeTruthy()
     expect(screen.queryByText(/結び付いていた予約を予約済みに戻しました/)).toBeNull()
@@ -706,7 +706,7 @@ describe('予約と受付の食い違い・受付の取消（13.10・13.12。HZ-
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).queryByText(/予約は『?予約済み』?に戻ります/)).toBeNull()
     fireEvent.change(within(dialog).getByLabelText(/理由/), { target: { value: '架空の理由' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: /^受付を取り消す$|^取り消す$/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /^取消にする$/ }))
     await screen.findByText(/取り消しました|取消しました/)
     expect(screen.queryByText(/要確認：受付は取り消しましたが/)).toBeNull()
   })
@@ -816,7 +816,7 @@ describe("選んだ行に操作が向かう（13.14・UI-3-10。HZ-201・HZ-205�
       name: /予約を取り消す/,
     });
     expect(within(dialog).getByText(/0012381/)).toBeTruthy(); // 取り消しのダイアログにも対象の患者を出す
-    expect(within(dialog).getByText(/架空　次郎/)).toBeTruthy();
+    expect(within(dialog).getByText(/架空\s次郎/)).toBeTruthy();
     expect(within(dialog).queryByText(/0012357/)).toBeNull();
     fireEvent.click(within(dialog).getAllByRole("radio")[0]);
     fireEvent.click(within(dialog).getByRole("button", { name: "取り消す" }));
@@ -844,7 +844,7 @@ describe("選んだ行に操作が向かう（13.14・UI-3-10。HZ-201・HZ-205�
     expect(
       within(step).getByText(/結び付ける予約：本日 10:00〜10:15/),
     ).toBeTruthy();
-    expect(calls.some((c) => c.url === "/api/patients/p-1")).toBe(false); // 1行目の患者は開かない
+    expect(calls.some((c) => /^\/api\/patients\/p-1(\?|$)/.test(c.url))).toBe(false); // 1行目の患者は開かない
     fireEvent.click(within(step).getByLabelText("再診"));
     fireEvent.change(within(step).getByLabelText(/来院した方の生年月日/), {
       target: { value: "19750505" },
@@ -1023,3 +1023,78 @@ describe("操作の帯：状態に合わない操作を出さない（13.4・13.
     expect(labels).not.toContain("予約を取り消す");
   });
 });
+
+// ---- 実装のPR（#376）で足した試験：#381 のレビューの推奨と、実装で見つけた誤りの回帰（developer） ----
+
+describe('実装で足した：同じ患者の2行・ダイアログを閉じた後の選び（13.14・UI-3-10。HZ-201）', () => {
+  it('HZ-201：同じ患者に2行あるとき、2行目を選んで［来院せずにする］を押すと、ダイアログと POST が2行目の予約を指す（患者IDで照らしても、1行目と取り違えない）', async () => {
+    const calls = fakeServer({
+      daily: () =>
+        json(
+          listBody([
+            apptRow(taro, { appointmentId: 'a-morning', serviceDate: '2026-12-01', startTime: '09:00', overdue: true, lastSequence: 2 }),
+            apptRow(taro, { appointmentId: 'a-noon', serviceDate: '2026-12-01', startTime: '12:00', overdue: true, lastSequence: 7 }),
+            apptRow(jiro, { appointmentId: 'a-other', serviceDate: '2026-12-01', startTime: '13:00', overdue: true }),
+          ]),
+        ),
+    })
+    renderWorkspace()
+    await openAppointments()
+    selectRow(/12:00〜12:15.*12340/)
+    expect(band().textContent).toContain('12:00〜12:15')
+    expect(band().textContent).not.toContain('09:00〜09:15')
+    click('来院せずにする', band())
+    const dialog = await screen.findByRole('dialog', { name: /来院せずにする/ })
+    expect(within(dialog).getByText(/12:00〜12:15/)).toBeTruthy()
+    expect(within(dialog).queryByText(/09:00〜09:15/)).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: '来院せずにする' }))
+
+    await waitFor(() => expect(posts(calls)).toHaveLength(1))
+    expect(posts(calls)[0].url).toBe('/api/appointments/a-noon/no-show')
+    expect(posts(calls)[0].body).toMatchObject({ patientId: 'p-1', expectedSequence: 7 })
+  })
+
+  it('UI-3-10：初めに選ばれた行（今の時刻に近い行）と別の行をクリックで選び、ダイアログを Esc で閉じても、選びが初めの行に戻らない（閉じた後のフォーカスの戻り先で選びが替わらない）', async () => {
+    fakeServer({
+      daily: () =>
+        json(
+          listBody([
+            apptRow(taro, { appointmentId: 'a-first', startTime: '09:00' }),
+            apptRow(jiro, { appointmentId: 'a-near', startTime: '10:45' }), // serverNow 10:42 に一番近い
+          ]),
+        ),
+    })
+    renderWorkspace()
+    await openAppointments()
+    expect(band().textContent).toContain('0012381') // 初めは近い行
+    selectRow(/09:00〜09:15/)
+    click('来院せずにする', band())
+    const dialog = await screen.findByRole('dialog', { name: /来院せずにする/ })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(band().textContent).toContain('0012340')
+    expect(band().textContent).not.toContain('0012381')
+  })
+})
+
+describe('実装で足した：画面Cの予約の節（13.5・13.12。HZ-206）', () => {
+  it('HZ-206：患者の予約の節でも、食い違いの行は「要確認」の文字で出し、選んでも予約の操作を出さず、管理者に知らせる文を出す', async () => {
+    fakeServer({
+      patientAppointments: () =>
+        json({ serverToday: '2026-12-06', items: [apptRow(taro, { appointmentId: 'a-1', status: 'arrived', encounterId: 'e-1', encounterMismatch: true })] }),
+    })
+    renderWorkspace()
+    nav(/患者を探す/)
+    fireEvent.change(screen.getByLabelText('患者ID'), { target: { value: '12340' } })
+    fireEvent.click(screen.getByRole('button', { name: '探す' }))
+    fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012340/ }), { key: 'Enter' })
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
+
+    const row = await screen.findByRole('row', { name: /要確認：受付と食い違い（予約は来院）/ })
+    fireEvent.click(row)
+    const group = screen.getByRole('group', { name: '選んだ予約の操作' })
+    expect(within(group).queryByRole('button')).toBeNull()
+    expect(within(group).getByText(/この予約は画面からは直せません。管理者に知らせてください/)).toBeTruthy()
+  })
+})

@@ -18,7 +18,6 @@ namespace Zero.Api.Tests.Reception;
 /// 架空のデータだけ。
 /// </summary>
 [Trait("Issue", "376")]
-[Trait("Status", "Pending")]
 public sealed class Issue376AppointmentScreenApiTests : Issue368Base
 {
     private async Task<(Setup S, DateOnly Today, Registered P1)> SetUpWithPatientAsync()
@@ -165,7 +164,13 @@ public sealed class Issue376AppointmentScreenApiTests : Issue368Base
         var normal = await TodayAppointmentAsync(s, p1.Id, today, "01:00");
 
         // (a) 予約は来院のまま、最後の出来事の受付だけが取り消されている（業務の道では起きない形を管理用の接続で作る）
-        await AdminExecAsync("UPDATE reception.encounter_state SET status = 'cancelled' WHERE encounter_id = @e", ("e", Guid.Parse(encounterId)));
+        // 受付のいまの状態は実在する遷移の行き先と一致する外部キーがあるので、取消の遷移の行を足してから状態を変える（予約の出来事は足さない）
+        await AdminExecAsync("""
+            INSERT INTO reception.encounter_status_change (id, tenant_id, encounter_id, sequence, from_status, to_status, cause, reason, changed_by)
+            SELECT gen_random_uuid(), tenant_id, encounter_id, 2, 'accepted', 'cancelled', 'cancelled', '架空の理由', changed_by
+              FROM reception.encounter_status_change WHERE encounter_id = @e AND sequence = 1
+            """, ("e", Guid.Parse(encounterId)));
+        await AdminExecAsync("UPDATE reception.encounter_state SET status = 'cancelled', last_sequence = 2 WHERE encounter_id = @e", ("e", Guid.Parse(encounterId)));
 
         var list = await ListApptOkAsync(s.Clerk);
         var row = ApptRowOf(list, appointment)!;

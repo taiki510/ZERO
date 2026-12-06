@@ -22,6 +22,9 @@ import { AddLinkDialog, RemoveLinkDialog } from './LinkDialogs'
 import { useFailureText } from './env'
 import { Dialog, Notice, PatientNumber } from './ui'
 import { AcceptPanel } from '../reception/AcceptPanel'
+import { useHasPermission } from '../auth/permissions'
+import { fetchPatientAppointments, type AppointmentRow } from '../appointments/api'
+import { PatientAppointmentsSection, type PatientAppointmentsState } from '../appointments/PatientAppointments'
 
 export type CompareRequest = {
   /** 登録しようとしている内容（B1 の入力）。 */
@@ -40,6 +43,15 @@ type Props = {
   onOpenOther: (patientId: PatientId, identity: string, name: string) => void
   onDirtyChange: (dirty: boolean) => void
   onReviewRecorded: () => void
+  /**
+   * 予約一覧の［患者を開いて受け付ける］から開いたときの、結び付ける予約と、そのときのサーバーの今日（appointments.md 13.6）。
+   * この患者を開いた回だけに渡す（枠が開いた回の印で当て、別の患者・別の回には渡さない）。
+   */
+  acceptFrom?: { row: AppointmentRow; today: string } | null
+  /** ［受付一覧で見る］（受付一覧を開き、その受付を選ぶ）。 */
+  onShowEncounter?: (encounterId: string | null) => void
+  /** ［患者を探し直す］（F2 と同じ）。 */
+  onSearch?: () => void
 }
 
 type Mode = 'view' | 'contact' | 'identity'
@@ -61,13 +73,45 @@ function fieldValue(d: Demographics, field: string): string {
   }
 }
 
-export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded }: Props) {
+const PERM_APPOINTMENT_VIEW = 'appointment.manage.view'
+const PERM_APPOINTMENT_NUTRITION_VIEW = 'appointment.manage.nutrition.view'
+
+export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, onShowEncounter, onSearch }: Props) {
+  const canViewAll = useHasPermission(PERM_APPOINTMENT_VIEW)
+  const canViewNutrition = useHasPermission(PERM_APPOINTMENT_NUTRITION_VIEW)
+  const canViewAppointments = canViewAll || canViewNutrition
+  /**
+   * この患者の予約（画面AP2）。画面Cは開いた回ごとに作り直される（枠の key に開いた回の印）ので、前の患者・前の回の応答は live で捨てる（13.2）。
+   * 受付の段（予約から・どの予約で受け付けるか）も、同じ読み出しの結果を使う（13.11 の6）。
+   */
+  const [appointments, setAppointments] = useState<PatientAppointmentsState>({ kind: 'loading' })
+  const [appointmentsRequest, setAppointmentsRequest] = useState(0)
+  useEffect(() => {
+    if (!canViewAppointments) return
+    let live = true
+    fetchPatientAppointments(detail.patientId)
+      .then((r) => {
+        if (!live) return
+        setAppointments(r.ok ? { kind: 'ok', serverToday: r.value.serverToday, items: r.value.items } : { kind: 'failed' })
+      })
+      .catch(() => {
+        if (live) setAppointments({ kind: 'failed' })
+      })
+    return () => {
+      live = false
+    }
+  }, [detail.patientId, canViewAppointments, appointmentsRequest])
+  /** 受付の段の結び付ける予約（予約一覧から、または画面Cの予約の節から）。患者が違う予約は使わない（起きないはずの食い違い）。 */
+  const [acceptAppointment, setAcceptAppointment] = useState<{ row: AppointmentRow; today: string } | null>(
+    acceptFrom !== null && acceptFrom.row.patientId === detail.patientId ? acceptFrom : null,
+  )
+  const [acceptAbort, setAcceptAbort] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>('view')
   const [message, setMessage] = useState<Message>(null)
   const [dialog, setDialog] = useState<null | { kind: 'link' } | { kind: 'unlink'; link: IdentityLink } | { kind: 'ack'; version: Version; before: Version | undefined }>(null)
   const [showRemoved, setShowRemoved] = useState(false)
   /** 受付を作る段（画面R2。visit-flow.md 14.4節）を開いているか、入力があるか、受け付けた後の残る知らせ。 */
-  const [accepting, setAccepting] = useState(false)
+  const [accepting, setAccepting] = useState(acceptFrom !== null && acceptFrom.row.patientId === detail.patientId)
   const [acceptDirty, setAcceptDirty] = useState(false)
   const [accepted, setAccepted] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -106,6 +150,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
           <Notice kind="done">{accepted}</Notice>
         </div>
       )}
+      {acceptAbort !== null && <Notice kind="error">{acceptAbort}</Notice>}
       {compare === null && !accepting && (
         <Can permission={PERM_ACCEPT}>
           <div className="form-actions">
@@ -113,6 +158,8 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
               type="button"
               onClick={() => {
                 setAccepted(null)
+                setAcceptAbort(null)
+                setAcceptAppointment(null)
                 setAccepting(true)
               }}
             >
@@ -123,6 +170,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
       )}
       {accepting && (
         <AcceptPanel
+          key={acceptAppointment?.row.appointmentId ?? 'none'}
           target={{
             patientId: detail.patientId,
             patientNumber: detail.patientNumber,
@@ -130,14 +178,30 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
             nameKana: detail.nameKana,
             birthDate: detail.birthDate,
             age: detail.age,
+            sex: detail.sex,
+            hasSameKana: detail.hasSameKana,
             linkedPatients: detail.identityLinks.flatMap((l) =>
               l.otherPatient === null ? [] : [{ patientId: l.otherPatient.patientId, patientNumber: l.otherPatient.patientNumber, name: l.otherPatient.name }],
             ),
           }}
-          onCancel={() => setAccepting(false)}
+          fromAppointment={acceptAppointment?.row ?? null}
+          todays={!canViewAppointments ? null : appointments.kind === 'ok' ? appointments.items : appointments.kind}
+          today={acceptAppointment?.today ?? (appointments.kind === 'ok' ? appointments.serverToday : null)}
+          onAbort={(text) => {
+            setAccepting(false)
+            setAcceptAppointment(null)
+            setAcceptAbort(text)
+          }}
+          onShowEncounter={onShowEncounter}
+          onCancel={() => {
+            setAccepting(false)
+            setAcceptAppointment(null)
+          }}
           onAccepted={(text) => {
             setAccepting(false)
+            setAcceptAppointment(null)
             setAccepted(text)
+            setAppointmentsRequest((n) => n + 1)
           }}
           onOpenOther={(patientId, identity, name) => onOpenOther(patientId, identity, name ?? identity)}
           onDirtyChange={setAcceptDirty}
@@ -231,6 +295,21 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
         )}
       </section>
 
+      {canViewAppointments && (
+        <PatientAppointmentsSection
+          detail={detail}
+          state={appointments}
+          reload={() => setAppointmentsRequest((n) => n + 1)}
+          onSearch={() => onSearch?.()}
+          onAccept={(row) => {
+            if (appointments.kind !== 'ok') return
+            setAccepted(null)
+            setAcceptAbort(null)
+            setAcceptAppointment({ row, today: appointments.serverToday })
+            setAccepting(true)
+          }}
+        />
+      )}
       <section aria-labelledby="links-title" className="panel">
         <h2 id="links-title">同一人物の疑い</h2>
         {detail.identityLinks.length === 0 ? (

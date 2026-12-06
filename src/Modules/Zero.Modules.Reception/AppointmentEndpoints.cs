@@ -456,7 +456,7 @@ internal static partial class AppointmentEndpoints
         select new Row { Appointment = a, State = s, Last = e, DepartmentCode = d.Code, DepartmentName = d.Name };
 
     /// <summary>行の項目（識別情報を除く）。overdue は予約の日が今日より前で予約済みのもの（13節の見せ方の材料）。メモは有無だけ。</summary>
-    private static Dictionary<string, object?> RowJson(Row r, DateOnly today, Func<StaffId?, object?> physicians) => new(StringComparer.Ordinal)
+    private static Dictionary<string, object?> RowJson(Row r, DateOnly today, Func<StaffId?, object?> physicians, Mismatches mismatches) => new(StringComparer.Ordinal)
     {
         ["appointmentId"] = r.Appointment.Id.Value,
         ["patientId"] = r.Appointment.PatientId.Value,
@@ -472,10 +472,73 @@ internal static partial class AppointmentEndpoints
         ["cancelReasonKind"] = r.State.Status == AppointmentCodes.Cancelled ? r.Last.CancelReasonKind : null,
         ["hasMemo"] = r.Last.Memo is not null,
         ["lastSequence"] = r.State.LastSequence,
+        ["encounterMismatch"] = mismatches.Ids.Contains(r.Appointment.Id),
+        ["mismatchEncounterId"] = mismatches.EncounterOf.TryGetValue(r.Appointment.Id, out var other) ? other : null,
     };
 
+    /// <summary>
+    /// 予約と受付が食い違う予約（HZ-206。13.11 の2・13.12）。6.2 の不変条件に反する組：
+    /// (a) 予約が来院・受診済みで、最後の出来事の受付が取り消されている（6.2 の1(c)）。
+    /// (b) 取り消していない受付がこの予約を指し、その受付が予約の最後の出来事の受付と違う（6.2 の2）か、予約が予約済み・来院せず・取り消し（6.2 の3）。
+    /// 医療機関の絞り込みは外側の appointment_state に共通フィルタがかかり、内側は同じ tenant_id で結ぶ。期間では切らない（不具合で生じる組なので、黙って数えから消さない。13.11 の1・2）。
+    /// </summary>
+    private static IQueryable<AppointmentStateRow> MismatchedStates(AppointmentStore store) =>
+        store.Db.AppointmentStates.FromSql($"""
+            SELECT st.* FROM reception.appointment_state st
+              JOIN reception.appointment_event ev
+                ON ev.tenant_id = st.tenant_id AND ev.appointment_id = st.appointment_id AND ev.sequence = st.last_sequence
+             WHERE (st.status IN ('arrived', 'fulfilled')
+                    AND EXISTS (SELECT 1 FROM reception.encounter_state es
+                                 WHERE es.tenant_id = st.tenant_id AND es.encounter_id = ev.encounter_id AND es.status = 'cancelled'))
+                OR EXISTS (SELECT 1 FROM reception.encounter e
+                             JOIN reception.encounter_state es ON es.tenant_id = e.tenant_id AND es.encounter_id = e.id
+                            WHERE e.tenant_id = st.tenant_id AND e.appointment_id = st.appointment_id AND es.status <> 'cancelled'
+                              AND (st.status IN ('booked', 'noshow', 'cancelled') OR ev.encounter_id IS DISTINCT FROM e.id))
+            """).AsNoTracking();
+
+    /// <summary>行に付ける食い違いの印と、(b) のときの食い違った受付（受付一覧で見る先）。</summary>
+    private sealed record Mismatches(HashSet<AppointmentId> Ids, Dictionary<AppointmentId, Guid> EncounterOf)
+    {
+        public static readonly Mismatches None = new([], []);
+    }
+
+    private static async Task<Mismatches> MismatchesOfAsync(AppointmentStore store, IReadOnlyList<Row> rows, CancellationToken ct)
+    {
+        if (rows.Count == 0)
+        {
+            return Mismatches.None;
+        }
+
+        var listed = rows.Select(r => r.Appointment.Id).ToList();
+        var ids = (await MismatchedStates(store).Where(m => listed.Contains(m.AppointmentId)).Select(m => m.AppointmentId).ToListAsync(ct)).ToHashSet();
+        if (ids.Count == 0)
+        {
+            return new Mismatches(ids, []);
+        }
+
+        var mismatched = ids.Select(id => (AppointmentId?)id).ToList();
+        var live = await (from e in store.Db.Encounters.AsNoTracking()
+                          join s in store.Db.States.AsNoTracking() on e.Id equals s.EncounterId
+                          where s.Status != EncounterStatusCodes.Cancelled && mismatched.Contains(e.AppointmentId)
+                          select new { e.Id, e.AppointmentId, e.AcceptedAt }).ToListAsync(ct);
+        var encounterOf = new Dictionary<AppointmentId, Guid>();
+        foreach (var r in rows.Where(r => ids.Contains(r.Appointment.Id)))
+        {
+            // 最後の出来事の受付と違う、取り消していない受付（予約済み・来院せず・取り消しの予約では、指している受付そのもの）
+            var other = live.Where(x => x.AppointmentId == r.Appointment.Id && x.Id.Value != r.Last.EncounterId).OrderBy(x => x.AcceptedAt).FirstOrDefault();
+            if (other is not null)
+            {
+                encounterOf[r.Appointment.Id] = other.Id.Value;
+            }
+        }
+
+        return new Mismatches(ids, encounterOf);
+    }
+
+    private const string OverdueView = "overdue";
+
     private static async Task<IResult> ListAsync(
-        string? date, string? physician, AppointmentStore store, IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork,
+        string? date, string? physician, string? view, AppointmentStore store, IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork,
         IAuditRecorder recorder, CancellationToken ct)
     {
         var errors = new Dictionary<string, string[]>();
@@ -505,27 +568,54 @@ internal static partial class AppointmentEndpoints
             }
         }
 
+        var overdueView = false;
+        if (view is not null)
+        {
+            if (view == OverdueView)
+            {
+                overdueView = true;
+            }
+            else
+            {
+                errors["view"] = ["一覧の種類が正しくありません"];
+            }
+        }
+
+        if (overdueView && date is not null)
+        {
+            errors["date"] = ["予約日を過ぎて未処理の一覧は、日付を指定できません"];
+        }
+
         if (errors.Count > 0)
         {
             return Results.ValidationProblem(errors);
         }
 
-        var (_, today) = await store.ClockAsync(ct);
+        var (now, today) = await store.ClockAsync(ct);
         var day = asked ?? today;
         var onlyNutrition = !await HasFullAccessAsync(staff, store, Operation.AppointmentManageView, ct);
-        var query = Rows(store).Where(r => r.State.ServiceDate == day);
-        if (byPhysician is { } ph)
+        var visible = Rows(store);
+        if (onlyNutrition)
+        {
+            // 管理栄養士は栄養指導の行だけ（ほかの行は数えず、あることも知らせない。件数も同じ。7.1節・13.11 の1）
+            visible = visible.Where(r => r.Last.Kind == AppointmentCodes.NutritionGuidance);
+        }
+
+        // 予約日を過ぎて未処理：予約の日が今日より前で予約済み。期間で切らない（黙って件数から消さない。13.11 の1、R4）
+        var overdue = visible.Where(r => r.State.Status == AppointmentCodes.Booked && r.State.ServiceDate < today);
+        var query = overdueView ? overdue : visible.Where(r => r.State.ServiceDate == day);
+        if (!overdueView && byPhysician is { } ph)
         {
             query = query.Where(r => r.Last.AttendingPhysician == ph);
         }
 
-        if (onlyNutrition)
-        {
-            // 管理栄養士は栄養指導の行だけ（ほかの行は数えず、あることも知らせない。7.1節）
-            query = query.Where(r => r.Last.Kind == AppointmentCodes.NutritionGuidance);
-        }
+        var rows = (await query.ToListAsync(ct)).OrderBy(r => r.Last.ServiceDate).ThenBy(r => r.Last.StartTime).ThenBy(r => r.Appointment.Id.Value).ToList();
 
-        var rows = (await query.ToListAsync(ct)).OrderBy(r => r.Last.StartTime).ThenBy(r => r.Appointment.Id.Value).ToList();
+        // 件数は、担当医で絞らない（絞ったまま「片付けるべき予約がない」と読み違えないため）。管理栄養士の絞り込みはかける。
+        var overdueCount = await overdue.CountAsync(ct);
+        var mismatched = MismatchedStates(store);
+        var mismatchCount = await visible.Where(r => mismatched.Any(m => m.AppointmentId == r.Appointment.Id)).CountAsync(ct);
+        var mismatches = await MismatchesOfAsync(store, rows, ct);
 
         // 識別情報は患者ごとの今の版から、患者IDを鍵にして組み合わせる（予約の行に氏名を写していない。並び順で組み合わせない。HZ-205）。
         var banners = await patients.GetBannersAsync(rows.Select(r => r.Appointment.PatientId).Distinct().ToList(), ct);
@@ -533,14 +623,24 @@ internal static partial class AppointmentEndpoints
         var items = rows.Select(r =>
         {
             var banner = banners.TryGetValue(r.Appointment.PatientId, out var b) ? b : throw new InvalidOperationException("予約の患者の識別情報を読めませんでした。");
-            var json = RowJson(r, today, physicians);
+            var json = RowJson(r, today, physicians, mismatches);
             AddIdentity(json, banner);
             return json;
         }).ToList();
 
+        // 監査は日ごと・overdue のどちらも同じ出来事（一覧の種類・日付は監査の項目にない。8.1 の残りの危険）
         recorder.Record(new AuditEvent(AuditAction.ReceptionAppointmentListViewed, AuditOutcome.Succeeded));
         await unitOfWork.CommitAsync(ct);
-        return Results.Ok(new { serverToday = Iso(today), date = Iso(day), items });
+        return Results.Ok(new
+        {
+            serverToday = Iso(today),
+            serverNow = now,
+            view = overdueView ? OverdueView : "daily",
+            date = overdueView ? null : Iso(day),
+            overdueCount,
+            mismatchCount,
+            items,
+        });
     }
 
     // ---- 患者ごとの予約（7.1節。識別情報は返さない） ----
@@ -592,7 +692,8 @@ internal static partial class AppointmentEndpoints
 
         var rows = (await query.ToListAsync(ct)).OrderBy(r => r.Last.ServiceDate).ThenBy(r => r.Last.StartTime).ThenBy(r => r.Appointment.Id.Value).ToList();
         var physicians = await StaffRefsAsync(staff, rows.Select(r => r.Last.AttendingPhysician), ct);
-        var items = rows.Select(r => RowJson(r, today, physicians)).ToList();
+        var mismatches = await MismatchesOfAsync(store, rows, ct);
+        var items = rows.Select(r => RowJson(r, today, physicians, mismatches)).ToList();
 
         recorder.Record(new AuditEvent(AuditAction.ReceptionPatientAppointmentsViewed, AuditOutcome.Succeeded)
         {
@@ -640,7 +741,7 @@ internal static partial class AppointmentEndpoints
                             orderby e.Sequence
                             select new { e, d.Code, d.Name }).ToListAsync(ct);
         var refs = await StaffRefsAsync(staff, events.SelectMany(x => new[] { x.e.AttendingPhysician, (StaffId?)x.e.ChangedBy }), ct);
-        var json = RowJson(row, today, refs);
+        var json = RowJson(row, today, refs, await MismatchesOfAsync(store, [row], ct));
         json["memo"] = row.Last.Memo;
         json["reason"] = row.Last.Reason;
         json["createdAt"] = row.Appointment.CreatedAt;
