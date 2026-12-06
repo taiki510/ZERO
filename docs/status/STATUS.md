@@ -1,4 +1,4 @@
-最終更新：2026-12-06 318周目（#347・#361 は gate-change-approved 済みでCI待ち。#360 は clinical 再レビュー中。#362 はCI中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 319周目（#360 は clinical 承認済みでCI待ち。#347・#361 は gate-change-approved 済みでCI待ち。#362 はCI中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 319周：#360 は clinical 承認（9cf2147）、CIが通ったら check-merge-ready を確かめて取り込む。#347（qa 承認も出た：推奨なし）・#361 はCIと Gate guard が通ったら取り込む（#347 の後に #346 を閉じる）。#362（#349）は画面のCIが失敗（ログは実行中で未取得）、全部終わったら原因を見て、通れば code・security を起動して gate-change-approved。
 - 317周：#347・#361 は gate-change-approved 済み、Gate guard とCIが通ったら取り込む（#347 の後に #346 を閉じ、security の推奨：changedBy の権限は T-2 へ、予約一覧の監査は本番前 issue、を記録）。#360 は analyst-360 が直し、後で clinical を再起動。#362（#349）はCI通過後に code・security を起動（関門）。
 - 316周：#347 は code・clinical 承認済み。security（実行中）・qa（実行中）の後、gate-change-approved を付けて取り込む（#346 は閉じる）。#361 は code 承認、security 実行中、承認後 gate-change-approved。#360 は clinical 起動済み。#362（#349）は CI 中、通ったら code・security を起動（関門）。
 - 315周：#347 は clinical 承認済み。code・security の再レビュー（起動済み）の承認後、gate-change-approved を付けて取り込む。qa-347 は成果済みで実行中。#361（#354、関門のコメント1行）は code レビュー中、承認後 security を起動し gate-change-approved。#360（#351、文書）はCI待ち、後で要求の確かめ担当。#362（#349、CA2100）は developer-349 が終えたらCI後に code・security を起動（関門）。#346 は #347 に含まれる。
