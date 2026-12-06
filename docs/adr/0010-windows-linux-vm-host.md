@@ -32,7 +32,7 @@
 - CIの実行先は、リポジトリ変数 `CI_RUNS_ON` で切り替える（例：`["self-hosted","linux","x64","zero"]`）。未設定ならGitHubのホストランナー（`ubuntu-24.04`）で動く。仮想マシンが止まったときは、変数を消せば戻せる。
 - CIのDBのサービスコンテナは、ホスト側の空いているポートに割り当てる（同じ端末で複数のジョブが同時に動いても衝突しないように）。
 - 仮想マシンには、オーナー本人のGitHubのログインを置かない。
-  - リポジトリの取得とエージェントの作業には、このリポジトリだけに権限を絞ったトークン（fine-grained personal access token）を使う。
+  - リポジトリの取得とエージェントの作業には、このリポジトリだけに権限を絞ったトークン（fine-grained personal access token）を使う。（2026-12-02 に、エージェントは専用のアカウント `taiki510-agent` で書き込むように切り替えた（ADR-0017）。fine-grained token は共同作業者として入っている他人のリポジトリには使えないため、`taiki510-agent` の classic token（`repo`・`workflow`・`read:org`）を使い、範囲は `taiki510-agent` をこのリポジトリだけの共同作業者にすることで絞る。手順は `docs/process/host-setup.md` の手順5。#352）
   - ランナーの登録には、GitHub の画面に出る1時間だけ有効な登録用トークンを使う。
   - CIの実行先の切り替えは、オーナーのアカウントで（GitHubの画面か、Macの Claude Code から）行う。
 - Claude Code の認証は Team プランのログインを使う。無人で長く動かすため、`claude setup-token` で作る長期間のトークンを使う。APIキー（従量課金）は使わない。
