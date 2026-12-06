@@ -354,7 +354,7 @@ LIMIT 51;  -- 50件を返し、51件目があれば truncated
 
 1. 入力を検査する（4.3節）。誤りは 400。
 2. 同じ `requestId` の患者がいれば（二重送信）：中身（版1の基本情報と登録した職員）が同じなら、その患者を 200 で返す（新しく作らない、監査も足さない。返すのは下の「登録の応答」の形で、基本情報の項目を含めない）。違えば 409 `request-id-reused`（本文は下の「識別子の再使用」。先に登録された患者の ID だけを返す）。
-3. **ロックの前の確かめ**：今の版で、読みの鍵と生年月日が一致する患者を探す（候補）。候補があり、`duplicateDecision` がない、または `candidatePatientIds` が候補のすべてを含まないときは、監査ログに `patient.searched` を積んでコミットし、409 `duplicate-candidates` と候補の一覧を返す。**何も登録しない**（REQ-202 の1・4）。
+3. **ロックの前の確かめ**：今の版で、読みの鍵と生年月日が一致する患者を探す（候補）。候補があり、`duplicateDecision` がない、または `candidatePatientIds` が候補のすべてを含まないときは、監査ログに `patient.searched` を積んでコミットし、409 `duplicate-candidates` と候補の一覧を返す。**何も登録しない**（REQ-202 の1・4）。ただし候補を返す前に、同じ `requestId` の患者をもう一度探し、あれば手順2と同じ扱いにする（同じ `requestId` の同時の要求が手順2と手順3の照会のあいだにコミットすると、その患者が候補に見えるため。READ COMMITTED は照会ごとに見え方が新しくなる。#380 で見つけた）。
 4. 連番の行をロックして本体を得る（4.2節）。ここから同じ医療機関の登録は1件ずつになる。
 5. **ロックの下でもう一度確かめる**：まず同じ `requestId` の患者をもう一度探す（同じ `requestId` の要求が同時に2つ来て、どちらも手順2を通った場合。先の要求がロックを放した後なら、ここで見える）。あれば、トランザクションを取り消して手順2と同じ扱い（200 か 409 `request-id-reused`）にする。なければ手順3と同じ照会をする（READ COMMITTED なので、ロックを待つ間に別の職員が登録した患者も見える）。手順3にはなかった候補が増えていれば、トランザクションを取り消し、新しいトランザクションで `patient.searched` を記録して（`IAuditRecorder.RecordFailureAsync`）、409 `duplicate-candidates` と新しい一覧を返す。
 6. `patients.patient`（`duplicate_check` は候補がなければ `no_candidates`、あれば `registered_as_distinct`）、版1、候補があれば `patients.registration_dismissed_candidate` を書く。監査ログに `patient.registered` を積む（対象の患者は書いた行の `id` から取る）。

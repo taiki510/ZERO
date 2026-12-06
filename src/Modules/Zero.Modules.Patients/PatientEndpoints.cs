@@ -129,6 +129,13 @@ internal static class PatientEndpoints
         var candidates = await queries.CandidatesAsync(demographics.NameKanaKey, demographics.BirthDate, null, ct);
         if (candidates.Count > 0 && (decided is null || !candidates.All(decided.Contains)))
         {
+            // 同じ requestId の同時の要求が、手順2と手順3の照会のあいだにコミットすると、その患者が候補に見える（READ COMMITTED は
+            // 照会ごとに見え方が新しくなる）。候補を返す前に同じ requestId をもう一度探し、あれば手順2と同じ扱いにする（#380 の CI で見つけた競合）。
+            if (await ByRequestIdAsync(queries, requestId, ct) is { } registeredMeanwhile)
+            {
+                return await SameRequestAsync(queries, registeredMeanwhile, demographics, staff, ct);
+            }
+
             var conflict = await CandidatesProblemAsync(queries, candidates, services, ct);
             recorder.Record(new AuditEvent(AuditAction.PatientSearched, AuditOutcome.Succeeded));
             await unitOfWork.CommitAsync(ct);
