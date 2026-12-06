@@ -34,7 +34,7 @@ public static class ReceptionModule
             npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
             options => options.UseSnakeCaseNamingConvention());
         services.AddScoped<EncounterStore>();
-        services.AddScoped<AppointmentStore>();
+        services.AddScoped<AppointmentStore>(sp => sp.GetRequiredService<EncounterStore>().Appointments);
         services.AddScoped<IEncounterProgress>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<IEncounterDirectory>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<IPatientVisitInfo>(sp => sp.GetRequiredService<EncounterStore>());

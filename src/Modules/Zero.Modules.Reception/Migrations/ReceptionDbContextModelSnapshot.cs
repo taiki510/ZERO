@@ -311,6 +311,10 @@ namespace Zero.Modules.Reception.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("accepted_by");
 
+                    b.Property<Guid?>("AppointmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("appointment_id");
+
                     b.Property<Guid>("AttendingPhysician")
                         .HasColumnType("uuid")
                         .HasColumnName("attending_physician");
@@ -356,6 +360,9 @@ namespace Zero.Modules.Reception.Migrations
 
                     b.HasAlternateKey("TenantId", "Id", "PatientId")
                         .HasName("ak_encounter_tenant_id_id_patient_id");
+
+                    b.HasIndex("TenantId", "AppointmentId")
+                        .HasDatabaseName("ix_encounter_tenant_id_appointment_id");
 
                     b.HasIndex("TenantId", "DepartmentId")
                         .HasDatabaseName("ix_encounter_tenant_id_department_id");

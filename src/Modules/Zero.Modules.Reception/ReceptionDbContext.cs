@@ -89,7 +89,12 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
             entity.HasIndex(x => new { x.TenantId, x.AcceptedBy, x.CreateRequestId }).IsUnique();
             entity.HasIndex(x => new { x.TenantId, x.PatientId, x.ServiceDate });
             entity.HasIndex(x => new { x.TenantId, x.ServiceDate });
+            entity.HasIndex(x => new { x.TenantId, x.AppointmentId });
             entity.HasOne<DepartmentRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.DepartmentId }).HasPrincipalKey(d => new { d.TenantId, d.Id }).OnDelete(DeleteBehavior.Restrict);
+
+            // 予約への結び付き（#368、appointments.md 5.2節）。次の2つは移行の SQL にある（EF のモデルには出ない。列が NULL 可なので EF の代替キーにできない）：
+            // 一意 (tenant_id, id, appointment_id)（予約の出来事からの外部キーの参照先）と、
+            // 外部キー (tenant_id, appointment_id, patient_id) → reception.appointment (tenant_id, id, patient_id)（予約と受付の患者が同じ。HZ-204 の (a)）。
         });
 
         modelBuilder.Entity<StatusChangeRow>(entity =>
@@ -251,6 +256,9 @@ internal sealed class EncounterRow : ITenantScoped
     public bool IdentityLinkAcknowledged { get; set; }
 
     public Guid CreateRequestId { get; set; }
+
+    /// <summary>予約から作った受付なら、その予約（予約なしの受付・M2.5 の受付は null）。予約と受付の患者は同じ（外部キー）。</summary>
+    public AppointmentId? AppointmentId { get; set; }
 }
 
 /// <summary>状態の遷移（追記だけ）。</summary>

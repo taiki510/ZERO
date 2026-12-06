@@ -10,8 +10,17 @@ namespace Zero.Kernel.Portability;
 /// 書き出しの形の項目の種類（docs/specs/tenant-export.md 5.3節）。1つの種類が1つのファイルになる。
 /// <paramref name="Fields"/> は JSON の項目名で、書き出しの照会の列の順と同じ順に並べる（照会の列を左から順にこの名前で書く）。
 /// <paramref name="SinceFormatVersion"/> は、この種類を足した形の版（5.4節）。それより前の版の書き出しにはこのファイルがなく、取り込みでは0件として読む。
+/// <paramref name="FieldsSinceFormatVersion"/> は、後の版で既にある種類に足した項目と、足した形の版（例：#368 で受付に足した appointmentId は版3）。
+/// それより前の版の書き出しの行にはその項目がなく、取り込みでは null として読む（今の版の形に直して入れる。5.4節）。その版より前を名乗る行にその項目があれば、
+/// 知らない項目として拒む。
 /// </summary>
-public sealed record PortableItemType(string Name, string Path, IReadOnlyList<string> Fields, int SinceFormatVersion = 1);
+public sealed record PortableItemType(
+    string Name, string Path, IReadOnlyList<string> Fields, int SinceFormatVersion = 1, IReadOnlyDictionary<string, int>? FieldsSinceFormatVersion = null)
+{
+    /// <summary>その形の版の書き出しの行にある項目。</summary>
+    public IReadOnlyList<string> FieldsIn(int formatVersion) =>
+        FieldsSinceFormatVersion is null ? Fields : Fields.Where(f => !FieldsSinceFormatVersion.TryGetValue(f, out var since) || since <= formatVersion).ToList();
+}
 
 /// <summary>
 /// 医療機関単位の書き出しと取り込みの口（docs/specs/tenant-export.md 3節、ADR-0028 の決定2・7）。各モジュールが自分の項目の種類を受け持つ。
@@ -39,7 +48,16 @@ public interface ITenantPortableSection
     /// 呼ぶ側がトランザクションを取り消す。
     /// </summary>
     Task ImportAsync(IPortableReader reader, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 取り込みで拒まずに入れ、知らせる食い違い（3.1節。例：docs/specs/appointments.md 5.3節の reception.appointment_encounter_cancelled）。
+    /// <see cref="ImportAsync"/> の後に読む。値・患者の情報は持たない（行のIDと規則の符号だけ）。
+    /// </summary>
+    IReadOnlyList<PortableNotice> Notices => [];
 }
+
+/// <summary>取り込みで拒まずに入れた食い違いの知らせ。<paramref name="ItemType"/> の行 <paramref name="Id"/> が、規則 <paramref name="Rule"/> に当たる。値は持たない。</summary>
+public sealed record PortableNotice(string ItemType, Guid Id, string Rule);
 
 /// <summary>書き出しの書き手（Zero.Api の運用者の手順が作る）。</summary>
 public interface IPortableWriter

@@ -220,6 +220,12 @@ internal static class TenantPortabilityCommands
             }
         }
 
+        // 拒まずに入れた食い違い（3.1節）：行のIDと規則の符号だけを出す（値・患者の情報は出さない）。
+        foreach (var notice in sections.SelectMany(s => s.Notices))
+        {
+            await output.WriteLineAsync($"知らせ：{notice.ItemType} の {notice.Id:D} が規則 {notice.Rule} に当たります（拒まずにそのまま入れました）。");
+        }
+
         await output.WriteLineAsync("取り込んだ利用者は、パスワードと二要素認証の再発行を待つ状態で、まだログインできません。"
                                     + $"取り込んだ管理者を全員、本人と一緒に --reissue-imported-admin {tenant.Code} <利用者ID> で1人ずつ戻し、"
                                     + "管理者でない職員は、戻した2人の管理者が再設定と二要素認証の登録を分けて行って再発行してください（tenant-export.md 6.3節）。");

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
@@ -13,10 +14,16 @@ namespace Zero.Modules.Reception;
 /// 受付の API（<see cref="ReceptionEndpoints"/>）もこれを使う。どれも作業の単位のトランザクションの中で動く。
 /// 時刻は DB の now()（トランザクションの開始の時刻）から取り、端末やアプリの時計を使わない（visit-flow.md 5節）。
 /// </summary>
-internal sealed class EncounterStore(ReceptionDbContext db, IUnitOfWork unitOfWork, ICurrentUser user, ITenantContext tenant, IAuditRecorder recorder)
+internal sealed class EncounterStore(
+    ReceptionDbContext db, IUnitOfWork unitOfWork, ICurrentUser user, ITenantContext tenant, IAuditRecorder recorder, ILogger<EncounterStore> logger)
     : IEncounterProgress, IEncounterDirectory, IPatientVisitInfo
 {
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
+
+    private AppointmentStore? _appointments;
+
+    /// <summary>予約の読み書き（同じ DbContext・作業の単位。受付の取消・確定による予約の連動は Reception の中で閉じる。appointments.md 3.1・4.2節）。</summary>
+    public AppointmentStore Appointments => _appointments ??= new AppointmentStore(db, this, tenant, recorder);
 
     public ReceptionDbContext Db => db;
 
@@ -154,7 +161,73 @@ internal sealed class EncounterStore(ReceptionDbContext db, IUnitOfWork unitOfWo
         }
 
         await TransitionAsync(encounter.EncounterId, encounter.PatientId, state, target, cause, null, source, ct);
+        if (cause == Causes.RecordFinalized)
+        {
+            await FulfilAppointmentAsync(encounter.EncounterId, ct);
+        }
+
         return EncounterTransitionResult.Advanced;
+    }
+
+    // ---- 予約との連動（appointments.md 6.4・6.5節。ロックの順は 6.6節：受付のいまの状態の行 →（呼ぶ側のモジュールの行）→ 予約のいまの状態の行） ----
+
+    /// <summary>
+    /// 記録の確定で受付が「診察終了」に進んだとき（6.5節）：予約から作った受付なら、予約のいまの状態の行をロックし、来院で最後の出来事がこの受付なら
+    /// 出来事「受診済み」を足す。既に受診済み（この受付）なら変えない。それ以外は不具合の印として、予約を変えずに確定を通し、監査とログで知らせる（14節の8）。
+    /// </summary>
+    private async Task FulfilAppointmentAsync(EncounterId encounter, CancellationToken ct)
+    {
+        var appointmentId = await db.Encounters.AsNoTracking().Where(e => e.Id == encounter).Select(e => e.AppointmentId).SingleAsync(ct);
+        if (appointmentId is not { } appointment)
+        {
+            return;
+        }
+
+        var locked = await Appointments.LockAsync(appointment, ct) ?? throw new InvalidOperationException("受付が指す予約が見えません（外部キーの下で起きないはずの食い違い）。");
+        var linked = locked.Last.EncounterId == encounter.Value;
+        if (linked && locked.State.Status == AppointmentCodes.Arrived)
+        {
+            await Appointments.AppendAsync(locked, AppointmentCodes.Fulfilled, AppointmentCodes.Causes.Fulfilled, AppointmentStore.Content.Of(locked.Last), null, null, encounter, ct);
+        }
+        else if (!(linked && locked.State.Status == AppointmentCodes.Fulfilled))
+        {
+            ReportInconsistency(locked, encounter, "record_finalized");
+        }
+    }
+
+    /// <summary>
+    /// 受付を取り消したとき（6.4節。受付の遷移と同じトランザクション）：予約から作った受付なら、予約のいまの状態の行をロックし、来院で最後の出来事が
+    /// この受付なら、出来事「受付の取消」を足して予約済みに戻し、その予約を返す。それ以外の状態は不具合の印として、予約を変えずに取消を通し、
+    /// 監査とログで知らせる（14節の8）。予約なしの受付は何もしない（null）。
+    /// </summary>
+    public async Task<AppointmentId?> ReturnAppointmentOnCancelAsync(EncounterRow encounter, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(encounter);
+        if (encounter.AppointmentId is not { } appointment)
+        {
+            return null;
+        }
+
+        var locked = await Appointments.LockAsync(appointment, ct) ?? throw new InvalidOperationException("受付が指す予約が見えません（外部キーの下で起きないはずの食い違い）。");
+        if (locked.State.Status == AppointmentCodes.Arrived && locked.Last.EncounterId == encounter.Id.Value)
+        {
+            await Appointments.AppendAsync(locked, AppointmentCodes.Booked, AppointmentCodes.Causes.EncounterCancelled, AppointmentStore.Content.Of(locked.Last), null, null, ct);
+            return appointment;
+        }
+
+        ReportInconsistency(locked, encounter.Id, "encounter_cancelled");
+        return null;
+    }
+
+    /// <summary>食い違いの監査（患者IDは予約の行から。対象は予約）とログ（予約と受付の ID・予約の状態の符号だけ。8.3節）。</summary>
+    private void ReportInconsistency(AppointmentStore.Locked locked, EncounterId encounter, string operation)
+    {
+        recorder.Record(new AuditEvent(AuditAction.ReceptionAppointmentInconsistencyDetected, AuditOutcome.Succeeded)
+        {
+            Patient = locked.Appointment.PatientId,
+            Target = new AuditTarget(AuditTargetType.Appointment, AuditTargetId.From(locked.Appointment.Id.Value)),
+        });
+        ReceptionLog.AppointmentInconsistency(logger, operation, locked.Appointment.Id.Value, encounter.Value, locked.State.Status);
     }
 
     /// <summary>
@@ -214,7 +287,7 @@ internal sealed class EncounterStore(ReceptionDbContext db, IUnitOfWork unitOfWo
         return row is null
             ? null
             : new EncounterSummary(row.e.Id, row.e.PatientId, row.e.ServiceDate, row.e.AcceptedAt, row.e.DepartmentId, row.Code, row.Name,
-                row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status));
+                row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId);
     }
 
     /// <summary>最終来院日（取り消されていない受付の最も新しい診療日）。取消の受付は数えない（visit-flow.md 4.1節）。</summary>

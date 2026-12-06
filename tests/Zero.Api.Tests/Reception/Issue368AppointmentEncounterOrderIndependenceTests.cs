@@ -14,10 +14,8 @@ namespace Zero.Api.Tests.Reception;
 ///  (B) 患者の取り違えの防止（HZ-204 (a)）：同じ読みの別の患者の画面からの「予約から受付」は、どの順番でも 409 appointment-patient-mismatch で何も書かない。
 ///      受付の患者と予約の患者は、どの順番でも一致する。
 /// どの場合も 5xx を返さない。落ちたら、種と操作の列（種類と順番だけ。氏名などの値は出さない）を失敗の文に出す。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
 [Trait("Issue", "368")]
-[Trait("Status", "Pending")]
 public sealed class Issue368AppointmentEncounterOrderIndependenceTests : Issue368Base
 {
     public enum Focus { Invariants, WrongPatient }

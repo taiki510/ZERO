@@ -66,7 +66,7 @@ internal sealed class AppointmentStore(ReceptionDbContext db, EncounterStore enc
             INSERT INTO reception.appointment (id, tenant_id, patient_id, created_by, identity_link_acknowledged, create_request_id)
             VALUES ({id.Value}, {tenantId}, {patient.Value}, {staff}, {identityLinkAcknowledged}, {requestId})
             """, ct);
-        await InsertEventAsync(id, 1, null, AppointmentCodes.Booked, AppointmentCodes.Causes.Created, content, null, null, ct);
+        await InsertEventAsync(id, 1, null, AppointmentCodes.Booked, AppointmentCodes.Causes.Created, content, null, null, null, ct);
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO reception.appointment_state (tenant_id, appointment_id, status, service_date, last_sequence, updated_at)
             VALUES ({tenantId}, {id.Value}, {AppointmentCodes.Booked}, {content.ServiceDate}, 1, now())
@@ -101,11 +101,19 @@ internal sealed class AppointmentStore(ReceptionDbContext db, EncounterStore enc
     /// 出来事を足し、いまの状態の行を進める（同じトランザクション。5.2節）。更新の条件に読んだ last_sequence を入れ、1行も変わらなければ
     /// 不具合として例外にする（ロックを取っているので通常は起きない）。監査も積む（変更は appointment_changed、ほかは appointment_status_changed）。
     /// </summary>
-    public async Task<int> AppendAsync(Locked locked, string to, string cause, Content content, string? cancelReasonKind, string? reason, CancellationToken ct)
+    public Task<int> AppendAsync(Locked locked, string to, string cause, Content content, string? cancelReasonKind, string? reason, CancellationToken ct) =>
+        AppendAsync(locked, to, cause, content, cancelReasonKind, reason, null, ct);
+
+    /// <summary>
+    /// 受付を指す出来事（来院・受診済み。5.2節の CHECK で、この2つだけが受付を持つ）も足せる形。<paramref name="encounter"/> は、その予約から作った受付
+    /// （DB の外部キー (tenant_id, encounter_id, appointment_id) → 受付でも守る）。
+    /// </summary>
+    public async Task<int> AppendAsync(
+        Locked locked, string to, string cause, Content content, string? cancelReasonKind, string? reason, EncounterId? encounter, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(locked);
         var sequence = locked.State.LastSequence + 1;
-        var eventId = await InsertEventAsync(locked.Appointment.Id, sequence, locked.State.Status, to, cause, content, cancelReasonKind, reason, ct);
+        var eventId = await InsertEventAsync(locked.Appointment.Id, sequence, locked.State.Status, to, cause, content, encounter, cancelReasonKind, reason, ct);
         var tenantId = tenant.Required.Value;
         var updated = await db.Database.ExecuteSqlAsync($"""
             UPDATE reception.appointment_state SET status = {to}, service_date = {content.ServiceDate}, last_sequence = {sequence}, updated_at = now()
@@ -125,9 +133,24 @@ internal sealed class AppointmentStore(ReceptionDbContext db, EncounterStore enc
         return sequence;
     }
 
-    private async Task<Guid> InsertEventAsync(
-        AppointmentId appointment, int sequence, string? from, string to, string cause, Content content, string? cancelReasonKind, string? reason, CancellationToken ct)
+    /// <summary>
+    /// この受付の取消で予約を予約済みに戻した出来事（encounter_cancelled）の予約。出来事 encounter_cancelled は受付を持たない（5.2節の CHECK）ので、
+    /// すぐ前の出来事（来院）がこの受付を指すものを探す。受付の取消の送り直しの応答に使う（6.4節：予約のいまの状態からでなく、出来事から引く）。
+    /// </summary>
+    public async Task<AppointmentId?> RestoredByCancellingAsync(EncounterId encounter, AppointmentId appointment, CancellationToken ct)
     {
+        var found = await (from e in db.AppointmentEvents.AsNoTracking()
+                           join p in db.AppointmentEvents.AsNoTracking() on new { e.AppointmentId, Sequence = e.Sequence - 1 } equals new { p.AppointmentId, p.Sequence }
+                           where e.AppointmentId == appointment && e.Cause == AppointmentCodes.Causes.EncounterCancelled && p.EncounterId == encounter.Value
+                           select e.AppointmentId).AnyAsync(ct);
+        return found ? appointment : null;
+    }
+
+    private async Task<Guid> InsertEventAsync(
+        AppointmentId appointment, int sequence, string? from, string to, string cause, Content content, EncounterId? encounter, string? cancelReasonKind,
+        string? reason, CancellationToken ct)
+    {
+        Guid? encounterId = encounter?.Value;
         var id = Guid.NewGuid();
         var tenantId = tenant.Required.Value;
         int? previous = sequence == 1 ? null : sequence - 1;
@@ -137,7 +160,7 @@ internal sealed class AppointmentStore(ReceptionDbContext db, EncounterStore enc
               (id, tenant_id, appointment_id, sequence, previous_sequence, from_status, to_status, cause, service_date, start_time, duration_minutes,
                department_id, attending_physician, kind, memo, encounter_id, cancel_reason_kind, reason, changed_by)
             VALUES ({id}, {tenantId}, {appointment.Value}, {sequence}, {previous}, {from}, {to}, {cause}, {content.ServiceDate}, {content.StartTime},
-                    {content.DurationMinutes}, {content.Department.Value}, {physician}, {content.Kind}, {content.Memo}, NULL, {cancelReasonKind}, {reason},
+                    {content.DurationMinutes}, {content.Department.Value}, {physician}, {content.Kind}, {content.Memo}, {encounterId}, {cancelReasonKind}, {reason},
                     {CurrentStaff.Value})
             """, ct);
         return id;

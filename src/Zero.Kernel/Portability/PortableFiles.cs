@@ -247,11 +247,14 @@ public sealed class PortableFolderReader : IPortableReader
 {
     public const string Format = "zero.tenant-export";
 
-    /// <summary>書き出しが書く今の形の版（5.4節）。2：予約の表を足した（#345、docs/specs/appointments.md 5.3節）。</summary>
-    public const int CurrentVersion = 2;
+    /// <summary>
+    /// 書き出しが書く今の形の版（5.4節）。2：予約の表を足した（#345、docs/specs/appointments.md 5.3節）。
+    /// 3：受付に予約への結び付き appointmentId を足した（#368、appointments.md 5.3節）。
+    /// </summary>
+    public const int CurrentVersion = 3;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -379,13 +382,13 @@ public sealed class PortableFolderReader : IPortableReader
                 throw new PortableImportException(type.Path, null, null, "file.hash_mismatch");
             }
 
-            rows[type.Name] = ParseLines(type, bytes, count);
+            rows[type.Name] = ParseLines(type, bytes, count, formatVersion);
         }
 
         return new PortableFolderReader(manifest, rows);
     }
 
-    private static List<PortableRow> ParseLines(PortableItemType type, byte[] bytes, long expectedCount)
+    private static List<PortableRow> ParseLines(PortableItemType type, byte[] bytes, long expectedCount, int formatVersion)
     {
         string text;
         try
@@ -408,7 +411,10 @@ public sealed class PortableFolderReader : IPortableReader
             throw new PortableImportException(type.Path, null, null, "file.count_mismatch");
         }
 
-        var fields = type.Fields.ToHashSet(StringComparer.Ordinal);
+        // その版の行にある項目（後の版で足した項目は、古い版の行にないので null として足す。5.4節）。
+        var inVersion = type.FieldsIn(formatVersion);
+        var fields = inVersion.ToHashSet(StringComparer.Ordinal);
+        var later = type.Fields.Where(f => !fields.Contains(f)).ToList();
         var result = new List<PortableRow>(lines.Length);
         for (var i = 0; i < lines.Length; i++)
         {
@@ -429,9 +435,14 @@ public sealed class PortableFolderReader : IPortableReader
                 throw new PortableImportException(type.Path, i + 1, null, "field.unknown");
             }
 
-            if (type.Fields.FirstOrDefault(f => !row.ContainsKey(f)) is { } missing)
+            if (inVersion.FirstOrDefault(f => !row.ContainsKey(f)) is { } missing)
             {
                 throw new PortableImportException(type.Path, i + 1, missing, "field.missing");
+            }
+
+            foreach (var added in later)
+            {
+                row[added] = null;
             }
 
             result.Add(new PortableRow(type.Path, i + 1, row));

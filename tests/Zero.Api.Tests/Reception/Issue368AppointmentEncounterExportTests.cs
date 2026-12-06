@@ -12,10 +12,9 @@ namespace Zero.Api.Tests.Reception;
 /// 設計メモが決めていなくて推測した点：受付のファイル（reception/encounter.ndjson）の項目名は appointmentId（ほかの列と同じ camelCase）。
 /// 取り込みで拒むときの規則の符号は決まっていないので、終了コードと「何も入らない」だけを見る（Issue345AppointmentExportTests と同じ）。
 /// 6.2 の 1(c) に反する予約（来院・受診済みのまま、最後の出来事の受付が取り消し済み）は、v0.7（352周の決定）で拒まずに入れ、出力に予約のIDと規則の符号を出す形にした（5.3、14節の8）。
-/// 実装の PR で Status=Pending を外す。実装の PR は、TenantExportRoundTripTests の「書き出す列の一覧」（reception/encounter.ndjson）に appointmentId を足す。
+/// TenantExportRoundTripTests の「書き出す列の一覧」（reception/encounter.ndjson）に appointmentId を足した（#368 の実装の PR）。
 /// </summary>
 [Trait("Issue", "368")]
-[Trait("Status", "Pending")]
 public sealed class Issue368AppointmentEncounterExportTests : TenantExportTestBase
 {
     private const string EncounterFile = "reception/encounter.ndjson";

@@ -8,10 +8,8 @@ namespace Zero.Api.Tests.Reception;
 /// 設計メモ docs/specs/appointments.md の 5.2（受付に足す列と外部キー）・6.2・10.1・11.1 の T-2 の2・3つ目。
 /// 実行用の接続（zero_app_login。表の所有者ではない）で、アプリの確かめを通らない書き込みも DB が拒むことを確かめる。
 /// どの試験も行を残さない（巻き戻す）。拒む理由の SQLSTATE：外部キーは 23503、権限は 42501。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
 [Trait("Issue", "368")]
-[Trait("Status", "Pending")]
 public sealed class Issue368AppointmentEncounterDatabaseTests : Issue368Base
 {
     private static async Task<T> InTransactionAsync<T>(string connectionString, Guid tenant, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> body)

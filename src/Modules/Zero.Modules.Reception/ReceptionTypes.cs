@@ -55,7 +55,10 @@ public enum VisitKind
     Return,
 }
 
-/// <summary>他のモジュール向けの受付の要約（visit-flow.md 4.2節）。患者の識別情報（氏名など）と職員の表示名は持たない。</summary>
+/// <summary>
+/// 他のモジュール向けの受付の要約（visit-flow.md 4.2節）。患者の識別情報（氏名など）と職員の表示名は持たない。
+/// <paramref name="AppointmentId"/> は、予約から作った受付ならその予約（受付の表の appointment_id。appointments.md 4.2節。#368）。
+/// </summary>
 public sealed record EncounterSummary(
     EncounterId EncounterId,
     PatientId PatientId,
@@ -66,7 +69,8 @@ public sealed record EncounterSummary(
     string DepartmentName,
     StaffId AttendingPhysician,
     VisitKind VisitKind,
-    EncounterStatus Status);
+    EncounterStatus Status,
+    AppointmentId? AppointmentId = null);
 
 /// <summary>受付を読む公開の口（読み取りだけ）。別の医療機関の受付は「ない」（null）。作業の単位のトランザクションの中で呼ぶ。</summary>
 public interface IEncounterDirectory

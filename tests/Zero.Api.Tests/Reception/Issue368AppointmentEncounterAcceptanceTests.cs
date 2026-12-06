@@ -10,10 +10,8 @@ namespace Zero.Api.Tests.Reception;
 /// 予約と受付の結び付け（#368。#306 の T-2、リスクA）の受入試験（API を通すもの）。実装より先に qa が書いた。
 /// 設計メモ docs/specs/appointments.md の 6.3（予約から受付）・6.4（受付の取消による戻し）・6.5（確定で受診済み）・7.2・7.3・8・10.1。
 /// 重点：患者の取り違え（別の患者の予約への結び付け）、取消による戻しの記録、認可、二重・同時、失敗のとき何も書かない。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
 [Trait("Issue", "368")]
-[Trait("Status", "Pending")]
 public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
 {
     private static readonly bool[] AcknowledgedBoth = [false, true];
