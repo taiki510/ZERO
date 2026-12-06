@@ -1,4 +1,4 @@
-最終更新：2026-12-06 312周目（#347：code・security・clinical が要修正＝PR本文だけ、qa は承認。developer-347 に本文を直させ、clinical を再レビュー予定）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 313周目（#347：本文が直り clinical を再レビュー中。#359 を code レビューへ）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,7 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 312周：#347 は3者が本文の直しだけを要求（コードの指摘なし）。developer-347 が本文を直す → clinical 再レビュー → 承認後 gate-change-approved を付けて取り込む。推奨（T-2 で予約の取り込みの権限確認・外部キーの付け替え・tenant-export の表、予約一覧の監査は本番前）は取り込み後に記録。lessons へ：別の担当が実装PRにコミットを足したら本文も直す、試験の SQL は一度流す、短い値を DoesNotContain で探さない。#349・#352 は実行中。
+- 313周：#347 は本文が直った（developer-347）。clinical 再レビュー待ち → 承認後 gate-change-approved を付けて取り込み、推奨を記録。#359（#352、文書）は code レビュー中。#349 は実行中。トークン作り直しの確認は区分3に当たらず週次報告の知らせへ。
 - 311周：#347 は clinical が要修正（必須は PR 本文を 6f3f67a・c484b01 に合わせることだけ。コードの指摘なし）。code・security・qa の結果を待ち、まとめて developer を起動して本文を直させ、再レビューは clinical のみ。承認後 gate-change-approved を付けて取り込む。#349（developer）・#352（devops）を起動（段5）。
 - 310周：#347（#345 T-1、リスクA）は全CI成功（関門の変更検知だけ gate-change-approved 待ち）。code・security・clinical・qa を起動済み。4者承認後に gate-change-approved を付けて取り込む（#346 の中身は #347 に含まれるので、取り込み後に #346 は閉じる）。
 - 308周：#357（段1）：PR #358 取り込み済み（code・security 承認。推奨：ZeroApiFactory.DisposeAsync を try/finally に＝次の変更で。メモリ約4分の1の原因は未調査）。#347・#346 は update-branch で送った。CIが通ったら #346 に qa 済みか確かめ、#347 に code・security・clinical・qa を起動、gate-change-approved を付ける。
