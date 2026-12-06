@@ -1,4 +1,4 @@
-最終更新：2026-12-06 346周目（analyst-368 が PR #373 を出した。clinical を起動。qa-368 は直し中で続行）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 347周目（#373 は clinical 承認。code・security を起動。qa-368 は直しをプッシュ済みで続行）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -29,6 +29,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 347周：#373 は clinical 承認（6ec00d5）。code-reviewer-373・security-reviewer-373 を起動済み、承認後に取り込む（Refs #368。推奨4件：HZ-206 の害に業務で直せないことを足す＝#370かT-3、HZ-204 から HZ-206 を参照、#368 の受入条件の HZ 範囲に HZ-206 を足す＝PMが #368 着手前に直す、M5 の書き方は見送り可）。qa-368 は #370 に push 済み（16:27）、完了後に security・clinical・code を再レビュー。
 - 346周：#373（HZ-206 の追加、文書）は CI 成功、clinical-safety-reviewer-373 が確かめ中、承認後に取り込む（Refs #368 なので #368 は閉じない）。qa-368 は #370 の直し中、プッシュ後に security・clinical・code を再レビュー。申し送り：設計メモ 6.4・6.5 と 10.3 の対応表（HZ-206）を #370 の直しか実装で合わせる。
 - 345周：analyst-368（hazards.md に予約不具合の危険事象を追加、PR）を起動済み。qa-368 のプッシュ後に再レビュー。
 - 344周：#370 は security・clinical・code が要修正。14節の8は「確定・取消は通し、予約は変えず、食い違いを監査・ログで知らせる」に決めた（decisions.md）。qa-368（直し、push、90分）を起動済み。プッシュ後に security・clinical・code を再レビュー。CIの失敗29件は Status=Pending の試験で想定どおり（実装のPRで外す。受入テストのPRは単独では取り込まない）。承認後に developer（opus）を #370 のブランチの上で起動。hazards.md への危険事象の追加（予約の不具合で確定・取消ができない／食い違いが残る）は analyst に頼む（次の周）。
