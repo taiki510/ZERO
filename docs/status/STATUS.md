@@ -1,4 +1,4 @@
-最終更新：2026-12-07 428周（#392・#393 とも security-reviewer の要修正。qa で直し中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-07 429周（#392・#393 は qa が直し中。担当の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
