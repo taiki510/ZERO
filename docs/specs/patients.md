@@ -284,7 +284,7 @@ LIMIT 51;  -- 50件を返し、51件目があれば truncated
 ```
 
 - `@kanaPrefix` は、入力を保存の形と同じ手順で読みの鍵にしてから、`%`・`_`・`\` をエスケープしたもの（読みの鍵の CHECK によりもともと含まないが、受け取った入力の段階で拒む）。
-- `tenant_id` の条件は共通フィルタと行単位のセキュリティが足す。EF Core の LINQ で書けるなら LINQ で書き、生の SQL にするときもパラメータで渡す（CA2100）。
+- `tenant_id` の条件は共通フィルタと行単位のセキュリティが足す。EF Core の LINQ で書けるなら LINQ で書き、生の SQL にするときもパラメータで渡す（CA2100 が `src/` でエラー扱い。`.editorconfig`）。
 - ビューを作るなら `security_invoker = true`（`tenant-isolation.md` 4.4節）。マテリアライズドビューは作らない。
 
 ## 5. API

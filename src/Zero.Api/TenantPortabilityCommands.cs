@@ -326,7 +326,10 @@ internal static class TenantPortabilityCommands
         await connection.OpenAsync(cancellationToken);
         foreach (var schema in MigrationSchemas)
         {
+// CA2100 抑制の理由：schema は固定の配列 MigrationSchemas の要素だけ（外からの入力は入らない）。識別子はパラメータにできないため、補間のまま。
+#pragma warning disable CA2100
             await using var command = new NpgsqlCommand($"SELECT max(migration_id) FROM {schema}.__ef_migrations_history", connection);
+#pragma warning restore CA2100
             result[schema] = await command.ExecuteScalarAsync(cancellationToken) as string;
         }
 

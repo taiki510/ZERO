@@ -205,7 +205,10 @@ internal static class DatabaseRoleGuard
     private static async Task<List<string>> ReadNamesAsync(NpgsqlConnection connection, string sql, CancellationToken cancellationToken)
     {
         var names = new List<string>();
+// CA2100 抑制の理由：sql の呼び出し元は、このクラスの定数 OwnedSql・GrantsSql だけ。外からの入力は入らない。
+#pragma warning disable CA2100
         await using var command = new NpgsqlCommand(sql, connection);
+#pragma warning restore CA2100
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {

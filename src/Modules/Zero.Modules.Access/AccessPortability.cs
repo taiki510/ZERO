@@ -339,7 +339,10 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
 
     private async Task WriteAsync(IPortableWriter writer, PortableItemType itemType, string sql, CancellationToken cancellationToken)
     {
+// CA2100 抑制の理由：sql の呼び出し元は、この区画の固定の文字列（定数 CredentialStatuses だけを埋め込む）だけ。外からの入力は入らない。値はパラメータで渡す。
+#pragma warning disable CA2100
         await using var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+#pragma warning restore CA2100
         command.Parameters.AddWithValue("tenant", tenantContext.Required.Value);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         await writer.WriteAsync(itemType, reader, cancellationToken);
@@ -347,7 +350,10 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
 
     private async Task ExecuteAsync(string sql, CancellationToken cancellationToken, params (string Name, object Value)[] parameters)
     {
+        // CA2100 抑制の理由：sql の呼び出し元は、この区画の固定の文字列（定数 CredentialStatuses だけを埋め込む）だけ。外からの入力は入らない。値はパラメータで渡す。
+#pragma warning disable CA2100
         await using var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+#pragma warning restore CA2100
         foreach (var (name, value) in parameters)
         {
             command.Parameters.Add(value is string[] array

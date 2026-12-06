@@ -292,10 +292,13 @@ public static class HashChain
             await lockCommand.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        // CA2100 抑制の理由：headQuerySql の呼び出し元は Audit の定数 AuditChainFields.HeadQuery だけ（grep で確認）。外からの入力は入らない。値は @tenant・@kind のパラメータで渡す。
+#pragma warning disable CA2100
         await using var headCommand = new NpgsqlCommand(
             $"SELECT h.chain_seq, h.entry_hash, clock_timestamp() FROM (SELECT 1) AS one LEFT JOIN LATERAL ({headQuerySql}) AS h ON true",
             connection,
             transaction);
+#pragma warning restore CA2100
         headCommand.Parameters.AddWithValue("tenant", tenant.Value);
         headCommand.Parameters.AddWithValue("kind", kind.Code);
         await using var reader = await headCommand.ExecuteReaderAsync(cancellationToken);

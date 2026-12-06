@@ -482,7 +482,10 @@ public static class PortableSql
     {
         ArgumentNullException.ThrowIfNull(unitOfWork);
         ArgumentNullException.ThrowIfNull(tenantContext);
+        // CA2100 抑制の理由：sql の呼び出し元は各モジュールの書き出し・取り込みの固定の文字列だけ（grep で確認）。外からの入力は入らない。値は @tenant などのパラメータで渡す。
+#pragma warning disable CA2100
         var command = new Npgsql.NpgsqlCommand(sql, (Npgsql.NpgsqlConnection)unitOfWork.Connection, (Npgsql.NpgsqlTransaction)unitOfWork.Transaction);
+#pragma warning restore CA2100
         command.Parameters.AddWithValue("tenant", tenantContext.Required.Value);
         return command;
     }

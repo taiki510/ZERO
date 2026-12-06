@@ -391,3 +391,8 @@ dotnet_naming_style.s_camelcase.capitalization = camel_case
 # テストコード：テスト名は「何を確かめるか」を文として読めるよう下線区切りを許す
 [tests/**/*.cs]
 dotnet_diagnostic.CA1707.severity = none
+
+# SQLの注入への備え：文字列を連結して組んだSQLを検出する（#349）。ほかのセキュリティ規則へは広げない。
+# 対象は製品のコード（src/）だけ。tests/ の SQL は製品に入らず外からの入力も受けない。
+[src/**.cs]
+dotnet_diagnostic.CA2100.severity = error
