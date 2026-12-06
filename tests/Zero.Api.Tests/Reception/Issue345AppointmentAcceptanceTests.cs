@@ -771,7 +771,7 @@ public sealed class Issue345AppointmentAcceptanceTests : AppointmentTestBase
         var s = await SetUpReceptionAsync();
         var patient = await RegisterOkAsync(s.Clerk, Person(1));
         var today = await ServerTodayAsync(s.Clerk);
-        var todays = await SeedBookedAsync(s, patient.Id, today, "00:00"); // 今日・開始時刻は過ぎている
+        var todays = await SeedBookedAsync(s, patient.Id, today, "00:01"); // 今日。日時を送らない変更は、開始時刻が過ぎていても通る
         var future = await CreateApptOkAsync(s.Clerk, ApptBody(patient.Id, s, today.AddDays(7), sameDayAcknowledged: true));
 
         // 日時を送らない変更（メモ・担当医）は通る
@@ -781,7 +781,7 @@ public sealed class Issue345AppointmentAcceptanceTests : AppointmentTestBase
 
         // 日時を送って今より前になる変更は 422
         var before = await AppointmentRowsSnapshotAsync(s.Tenant);
-        var timeOnly = await ChangeAsync(s.Clerk, todays, patient.Id, 3, new JsonObject { ["startTime"] = "00:05" });
+        var timeOnly = await ChangeAsync(s.Clerk, todays, patient.Id, 3, new JsonObject { ["startTime"] = "00:00" }); // 実行時刻によらず今より前になる唯一の時刻（00:05 だと 0時0分〜5分は未来になり、落ちる。#390）
         Assert.Equal(HttpStatusCode.UnprocessableEntity, timeOnly.StatusCode);
         Assert.Equal("urn:zero:problem:appointment-in-past", await ProblemTypeAsync(timeOnly));
         var dateIntoPast = await ChangeAsync(s.Clerk, future.Id, patient.Id, 1, new JsonObject { ["serviceDate"] = D(today.AddDays(-1)) });
