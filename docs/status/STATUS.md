@@ -1,4 +1,4 @@
-最終更新：2026-12-06 329周目（#365 は code 要修正→developer 直し起動。#362 は code 再レビュー中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 330周目（#365 直し中、#362 code 再レビュー中。動きなし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
