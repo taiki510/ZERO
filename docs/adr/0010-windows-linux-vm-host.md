@@ -34,7 +34,7 @@
 - 仮想マシンには、オーナー本人のGitHubのログインを置かない。
   - リポジトリの取得とエージェントの作業には、このリポジトリだけに権限を絞ったトークン（fine-grained personal access token）を使う。（2026-12-02 に、エージェントは専用のアカウント `taiki510-agent` で書き込むように切り替えた（ADR-0017）。fine-grained token は共同作業者として入っている他人のリポジトリには使えないため、`taiki510-agent` の classic token（`repo`・`workflow`・`read:org`）を使い、範囲は `taiki510-agent` をこのリポジトリだけの共同作業者にすることで絞る。手順は `docs/process/host-setup.md` の手順5。#352）
   - ランナーの登録には、GitHub の画面に出る1時間だけ有効な登録用トークンを使う。
-  - CIの実行先の切り替えは、オーナーのアカウントで（GitHubの画面か、Macの Claude Code から）行う。
+  - CIの実行先の切り替え（リポジトリ変数 `CI_RUNS_ON` を作る・消す）は、オーナー自身が、オーナーのアカウント（`taiki510`）で、GitHubの画面か自分で打つコマンドで行う。Claude Code（オーナーの端末のセッションを含む）には頼まない。（2026-12-06 に、「Macの Claude Code から」行うとしていた書き方を改めた。端末のセッションも `taiki510-agent` で書き込む決まり（`docs/process/workflow.md` の「オーナーの判断として扱うのは」）と食い違い、端末のセッションが `taiki510` で操作すると、オーナーの判断と見分けがつかなくなるため。#353）
 - Claude Code の認証は Team プランのログインを使う。無人で長く動かすため、`claude setup-token` で作る長期間のトークンを使う。APIキー（従量課金）は使わない。
 - 悪意ある部品が入り込む機会を減らすため、Dependabot には公開から7日たった版だけを提案させる（`cooldown`）。npm の部品の導入時スクリプトは実行しない（`web/.npmrc` の `ignore-scripts`）。cooldown より新しい版を担当が入れてよい例外の条件は `docs/process/design-and-verification.md` の6章。
 - 外から来るコード（CIのジョブ）を動かす前の時点で、仮想マシンのスナップショットを取る。乗っ取りを疑うときは、スナップショットに戻し、トークンを作り直し、ランナーを登録し直す。
