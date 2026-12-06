@@ -197,7 +197,11 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             cancellationToken);
     }
 
-    /// <summary>いま管理者の職種を持つ職員（結びつく利用者がいる）が1人もいない書き出しは拒む（6.3.3節。戻せる人のいない医療機関を作らない）。</summary>
+    /// <summary>
+    /// 何も書かずに拒む検証（tenant-export.md 6.2節の1〜3）。いま管理者の職種を持つ職員（結びつく利用者がいる）が1人もいない書き出しは拒む
+    /// （6.3.3節。戻せる人のいない医療機関を作らない）。加えて、利用者・職員・職種の変更の履歴の行を、取り込みと同じに読んで確かめる
+    /// （職種の変更の番号の範囲を含む。#384：番号は DB 全体で共有する連番を進めるのに使うので、連番を進める前に、ここで確かめ終える）。
+    /// </summary>
     public Task ValidateAsync(IPortableReader reader, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
@@ -208,12 +212,51 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             throw new PortableImportException(Staff.Path, null, "roles", "access.no_admin");
         }
 
+        _ = Parse(reader);
         return Task.CompletedTask;
     }
 
     public async Task ImportAsync(IPortableReader reader, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
+        var (users, staff, changes) = Parse(reader);
+
+        var tenant = tenantContext.Required.Value;
+        foreach (var (id, user) in users)
+        {
+            await ExecuteAsync(
+                $"""
+                INSERT INTO access.user_account (id, tenant_id, login_id, display_name, password_hash, must_change_password, unfamiliar_failure_count, created_at, credential_status)
+                VALUES (@id, @tenant, @login, @name, NULL, false, 0, @created, '{CredentialStatuses.AwaitingReissue}')
+                """,
+                cancellationToken, ("id", id.Value), ("tenant", tenant), ("login", user.LoginId.Value), ("name", user.DisplayName), ("created", user.CreatedAt));
+        }
+
+        foreach (var (id, s) in staff)
+        {
+            await ExecuteAsync("INSERT INTO access.staff (id, tenant_id, user_id, roles, created_at) VALUES (@id, @tenant, @user, @roles, @created)",
+                cancellationToken, ("id", id.Value), ("tenant", tenant), ("user", s.User.Value), ("roles", s.Roles), ("created", s.CreatedAt));
+        }
+
+        foreach (var c in changes)
+        {
+            // 番号（id）も書き出したまま入れる。取り込み先の番号の続きは、運用者の手順がこのトランザクションの前に進めておく（AccessModule.AdvanceRoleChangeNumbersAsync。範囲は検証で確かめ済み）。
+            await ExecuteAsync(
+                """
+                INSERT INTO access.staff_role_change (id, tenant_id, staff_id, changed_by, changed_at, roles_before, roles_after, reason)
+                OVERRIDING SYSTEM VALUE VALUES (@id, @tenant, @staff, @by, @at, @before, @after, @reason)
+                """,
+                cancellationToken, ("id", c.Id), ("tenant", tenant), ("staff", c.Staff.Value), ("by", c.ChangedBy.Value), ("at", c.At),
+                ("before", c.Before), ("after", c.After), ("reason", c.Reason));
+        }
+    }
+
+    /// <summary>
+    /// 利用者・職員・職種の変更の履歴の行を読み、書き出しの中だけで決まる決まりをすべて確かめる（DB を読まない）。
+    /// 検証（<see cref="ValidateAsync"/>）と取り込み（<see cref="ImportAsync"/>）の両方が呼ぶ。
+    /// </summary>
+    private static ParsedAccess Parse(IPortableReader reader)
+    {
         var users = new Dictionary<UserId, (PortableRow Row, LoginId LoginId, string DisplayName, DateTime CreatedAt)>();
         foreach (var row in reader.Rows(User))
         {
@@ -262,7 +305,7 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             var after = row.TextArray("rolesAfter");
             ParseRoles(row, "rolesBefore", before);
             ParseRoles(row, "rolesAfter", after);
-            changes.Add((row, row.Number("id"), target, changedBy, row.Timestamp("changedAt"), before, after, row.Text("reason")));
+            changes.Add((row, RoleChangeId(row), target, changedBy, row.Timestamp("changedAt"), before, after, row.Text("reason")));
         }
 
         // 職種の変更の履歴が、いまの職種とつながっていること（変更の後 ＝ 次の変更の前、最後の変更の後 ＝ いまの職種）。
@@ -293,35 +336,25 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             }
         }
 
-        var tenant = tenantContext.Required.Value;
-        foreach (var (id, user) in users)
-        {
-            await ExecuteAsync(
-                $"""
-                INSERT INTO access.user_account (id, tenant_id, login_id, display_name, password_hash, must_change_password, unfamiliar_failure_count, created_at, credential_status)
-                VALUES (@id, @tenant, @login, @name, NULL, false, 0, @created, '{CredentialStatuses.AwaitingReissue}')
-                """,
-                cancellationToken, ("id", id.Value), ("tenant", tenant), ("login", user.LoginId.Value), ("name", user.DisplayName), ("created", user.CreatedAt));
-        }
-
-        foreach (var (id, s) in staff)
-        {
-            await ExecuteAsync("INSERT INTO access.staff (id, tenant_id, user_id, roles, created_at) VALUES (@id, @tenant, @user, @roles, @created)",
-                cancellationToken, ("id", id.Value), ("tenant", tenant), ("user", s.User.Value), ("roles", s.Roles), ("created", s.CreatedAt));
-        }
-
-        foreach (var c in changes)
-        {
-            // 番号（id）も書き出したまま入れる。取り込み先の番号の続きは、運用者の手順が取り込みの前に進めておく（AccessModule.AdvanceRoleChangeNumbersAsync）。
-            await ExecuteAsync(
-                """
-                INSERT INTO access.staff_role_change (id, tenant_id, staff_id, changed_by, changed_at, roles_before, roles_after, reason)
-                OVERRIDING SYSTEM VALUE VALUES (@id, @tenant, @staff, @by, @at, @before, @after, @reason)
-                """,
-                cancellationToken, ("id", c.Id), ("tenant", tenant), ("staff", c.Staff.Value), ("by", c.ChangedBy.Value), ("at", c.At),
-                ("before", c.Before), ("after", c.After), ("reason", c.Reason));
-        }
+        return new ParsedAccess(users, staff, changes);
     }
+
+    /// <summary>
+    /// 職種の変更の番号。1 以上 <see cref="AccessModule.MaxImportedRoleChangeId"/> 以下に限る（#384）。番号は DB 全体で1つの連番を
+    /// 進めるのに使うので、上限がないと、細工した書き出しが連番を上限まで進め、すべての医療機関で職種を変えられなくする。
+    /// 0 以下は、通常の書き込みでは出ない番号（連番は1から）なので拒む（書き出した側に番号を自由に決めさせない）。
+    /// 番号の重なりは、取り込みのトランザクションの中で主キーが拒む。
+    /// </summary>
+    private static long RoleChangeId(PortableRow row)
+    {
+        var id = row.Number("id");
+        return id is >= 1 and <= AccessModule.MaxImportedRoleChangeId ? id : throw row.Violation("id", "value.out_of_range");
+    }
+
+    private sealed record ParsedAccess(
+        Dictionary<UserId, (PortableRow Row, LoginId LoginId, string DisplayName, DateTime CreatedAt)> Users,
+        Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt)> Staff,
+        List<(PortableRow Row, long Id, StaffId Staff, UserId ChangedBy, DateTime At, string[] Before, string[] After, string Reason)> Changes);
 
     private static HashSet<StaffRole> ParseRoles(PortableRow row, string field, string[] names)
     {

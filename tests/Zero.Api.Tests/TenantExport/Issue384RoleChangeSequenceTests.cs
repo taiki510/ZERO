@@ -2,16 +2,19 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Modules.Access;
 
 namespace Zero.Api.Tests.TenantExport;
 
 /// <summary>
 /// #384（リスクA）の受入試験。取り込み（--import-tenant）が、書き出しフォルダの access/staff_role_change.ndjson の id で、
 /// DB 全体で共有する職種変更の連番（access.staff_role_change の id）を進める処理に、上限と順序の防御を置く。
-/// 実装より先に qa が書いた。実装前なので、1〜2 の試験は今は落ちる（連番が上限まで進む）。
+/// 実装より先に qa が書いた（1〜4）。実装のPRで、上限（<see cref="Zero.Modules.Access.AccessModule.MaxImportedRoleChangeId"/>、2^53−1）と
+/// 下限（1）が決まったので、境界の試験（上限の値は通る、上限＋1・0・負の値は拒まれて連番が動かない）を足した（#393 のレビューの申し送り）。
 /// 受入条件 3 は試験の名前を <c>Req=#384-3</c> にした試験（検証の前に進めない）で固め、5（文書とコメント）は試験にしない。
-/// 設計メモ docs/specs/tenant-export.md 8.4・8.5 節、12.4 節。
-/// 設計メモが決めていなくて推測した点：「妥当な範囲」の上限は決まっていないので、境界の値（bigint の最大・その1つ手前）だけで拒むことを確かめる（上限そのものは実装が決める）。
+/// 設計メモ docs/specs/tenant-export.md 3.1節、8.4・8.5 節、12.4 節。
+/// 範囲の外の値は、bigint の最大・その1つ手前に加え、上限のそばではないがまともな上限なら必ず拒む 2^62 でも確かめる
+/// （上限のそばだけを拒む作りを通さないため。#393 のレビュー）。
 /// </summary>
 [Trait("Issue", "384")]
 public sealed class Issue384RoleChangeSequenceTests : TenantExportTestBase
@@ -107,5 +110,48 @@ public sealed class Issue384RoleChangeSequenceTests : TenantExportTestBase
         await PutRolesAsync(cAdmin, c.Setup.ClerkStaffId, "試験のため（取り込みの後）", Role.Clerk, Role.Nurse);
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM (SELECT id FROM access.staff_role_change GROUP BY id HAVING count(*) > 1) d"));
         Assert.True(await CountAsync(target.Database, "SELECT max(id) FROM access.staff_role_change") > importedMax);
+    }
+
+    [Theory]
+    [Trait("Req", "#384-1")]
+    [Trait("Req", "#384-2")]
+    [InlineData(AccessModule.MaxImportedRoleChangeId + 1)] // 上限＋1
+    [InlineData(0L)] // 下限（1）の1つ手前。連番は1から始まるので、通常の書き込みでは出ない
+    [InlineData(-1L)]
+    public async Task Import_RejectsARoleChangeIdJustOutsideTheAllowedRangeAndLeavesTheSharedSequenceAlone(long id)
+    {
+        var a = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var folder = await ExportOkAsync(a.Tenant);
+        var (target, c, cAdmin) = await TargetWithOtherTenantAsync();
+        var tampered = Clone(folder);
+        Rewrite(tampered, RoleChangeFile, rows => { rows[^1]["id"] = JsonValue.Create(id); return rows; });
+        var tenantsBefore = await TenantsOfAsync(target.Database);
+        var sequenceBefore = await SequenceStateAsync(target.Database);
+
+        var (exit, _) = await ImportAsync(target, tampered);
+
+        Assert.Equal(1, exit);
+        Assert.Equal(tenantsBefore, await TenantsOfAsync(target.Database));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM access.staff WHERE tenant_id = @t", ("t", a.Tenant.Id)));
+        Assert.Equal(sequenceBefore, await SequenceStateAsync(target.Database));
+        await PutRolesAsync(cAdmin, c.Setup.ClerkStaffId, "試験のため（取り込みの拒否の後）", Role.Clerk, Role.Nurse);
+    }
+
+    [Fact]
+    [Trait("Req", "#384-1")]
+    [Trait("Req", "#384-4")]
+    public async Task Import_AcceptsARoleChangeIdAtTheUpperBound_AndLaterRoleChangesStillSucceed()
+    {
+        var a = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var folder = await ExportOkAsync(a.Tenant);
+        var (target, c, cAdmin) = await TargetWithOtherTenantAsync();
+        var edited = Clone(folder);
+        Rewrite(edited, RoleChangeFile, rows => { rows[^1]["id"] = JsonValue.Create(AccessModule.MaxImportedRoleChangeId); return rows; });
+
+        await ImportOkAsync(target, edited);
+
+        Assert.Equal($"{AccessModule.MaxImportedRoleChangeId}/true", await SequenceStateAsync(target.Database));
+        await PutRolesAsync(cAdmin, c.Setup.ClerkStaffId, "試験のため（上限の番号の取り込みの後）", Role.Clerk, Role.Nurse);
+        Assert.True(await CountAsync(target.Database, "SELECT max(id) FROM access.staff_role_change") > AccessModule.MaxImportedRoleChangeId);
     }
 }
