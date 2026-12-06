@@ -1,4 +1,4 @@
-最終更新：2026-12-06 380周目（#375 取り込み済み・#368 完了。T-3 は #376、画面の設計メモを ux-designer-376 が作成中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 381周目（#376 の設計メモ PR #377 ができ、architect・clinical-safety-reviewer が確かめ中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -17,15 +17,15 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 進行中
 
-- #306（段3・H1、リスクA、親）：T-1=#345・T-2=#368（PR #375、2026-12-06）取り込み済み。次は T-3=#376（予約の画面）。ux-designer-376 が `appointments.md` 13節の設計メモのPRを作成中（Refs #376）。取り込み後に developer（opus）で実装、T-4（医師の2人目、CASE-01 の数え直し）はその後
+- #306（段3・H1、リスクA、親）：T-1=#345・T-2=#368（PR #375、2026-12-06）取り込み済み。次は T-3=#376（予約の画面）。設計メモは PR #377（`appointments.md` 13節、Refs #376）。architect・clinical-safety-reviewer が確かめ中。取り込み後に developer（opus）で実装、T-4（医師の2人目、CASE-01 の数え直し）はその後
 - #289（#246 の画面B）・#272・#308・#307：担当は動いていない。#306 の流れの後に状態を確かめて着手する
 - #228（段2）：試しの3件は使い切り済み。見直しは #212
 - #142（PR #144、下書き）：オーナーが取り込みを止めている
-- 残した作業コピー（未コミットの変更あり）：多数（`git worktree list` 参照）。`w-20261206T104231Z-code-reviewer-375` は docs/requirements/hazards.md のステージ済みの変更が残っている（#375 は取り込み済みなので不要。確かめて捨ててよい）
+- 残した作業コピー（未コミットの変更あり）：多数（`git worktree list` 参照）。`w-20261206T104231Z-code-reviewer-375` は古い版の hazards.md のステージ済みの変更（main に反映済みで不要）。消す操作が自動の判定に止められたので、そのまま残す
 
 ## 次にやること
 
-- #376 の設計メモの確かめ（architect：構造・API との整合、clinical・code）→ 取り込み → developer（opus）で実装
+- PR #377 の確かめの結果を読む（architect・clinical。必要なら code も）→ 取り込み → developer（opus）で実装。ux-designer の申し送り：13.11 のAPI3件（architect）、U3（食い違いを直す手順）は本番前に決めるチケットにする、U4 は architect・security が決める、共通の決まり（ui-guidelines）への格上げ
 - 申し送り（#306 のコメント）：HZ-206 の記録の版の確かめ、ログのメモの確かめ、appointments.md 8.2 表の inconsistency_detected の行は次の変更で。HZ-206(b) は #376 で作る
 - 本番前（`before-production`）・改善候補（`backlog`）は着手候補にしない。振り分けの基準は `docs/process/workflow.md` の「推奨と本番前の扱い」
 - #232（Mac でのフック）は手が空いたら。M2 の残り：#91・#89・#90・#84
