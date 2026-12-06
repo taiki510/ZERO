@@ -24,14 +24,14 @@ public interface ITenantIsolationCase
     /// <summary>エンドポイントの登録と同じ文字列。例："/api/patients/{patientId}"</summary>
     string RoutePattern { get; }
 
-    /// <summary>Aの利用者のクライアントで、Bの資源のIDを使って送る要求の形。各モジュールの試験が使う。網羅の確かめは呼ばない。</summary>
+    /// <summary>Aの利用者のクライアントで、Bの資源のIDを使って送る要求の形の記録。今はどこからも呼ばれていない（網羅の確かめも呼ばない）。</summary>
     Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct);
 
     /// <summary>同じ要求を、どの医療機関にも存在しないIDで送る。一覧・検索のようにIDを取らないものは null を返す。</summary>
     Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct);
 }
 
-/// <summary>各モジュールの分離の試験（設計メモ 7.4節）が使える、比較の部品。</summary>
+/// <summary>各モジュールの分離の試験が使う比較の部品（設計メモ 7.4節）。BodiesEqualIgnoringTraceId は各モジュールの試験が使っている。BodyHidesOtherTenant は今は ApiIsolationHarnessTests だけが使う。</summary>
 internal static class ApiIsolationAssertions
 {
     /// <summary>本文を JSON として読み、要求ごとの追跡ID（traceId）だけを除いて比べる。JSON でなければ文字列で比べる。</summary>

@@ -242,7 +242,7 @@ PostgreSQL のカタログ（`pg_class`、`pg_policy`、`pg_constraint`、`pg_in
 
 - アプリに登録されたすべてのエンドポイント（`EndpointDataSource` から、方法とパスの組）から、認証なしで応答してよいものの一覧（NFR-001 の3。死活確認など）を除いたものと、事例の集合が一致する。事例のないエンドポイントがあれば、その一覧を出して落ちる。登録のない事例が残っていても落ちる。新しいエンドポイントを足したチケットは、事例を足さないとこの試験を通れない。
 - 要求から医療機関IDを受け取るエンドポイントがない（REQ-703 の5。3.1節）。
-- 要求は送らない。`ITenantIsolationCase` の `SendTargetingOtherTenantAsync`・`SendWithNonexistentIdAsync` は、各モジュールの試験が送る要求の形を書き残したもので、この仕組みは呼ばない。比べる部品（`ApiIsolationAssertions`：`traceId` を除いて本文を比べる、本文にBのIDと目印が出ないことを見る）は、各モジュールの試験が使えるよう置いてある。
+- 要求は送らない。`ITenantIsolationCase` の `SendTargetingOtherTenantAsync`・`SendWithNonexistentIdAsync` は、どこからも呼ばれていない（2026-12-06 時点、`git grep` で確かめた）。エンドポイントごとに「Bの資源のIDで送る要求」と「存在しないIDで送る要求」の形を残した記録で、将来、共通の仕組みで要求を送るときの足がかりとして置いてある。実際に要求を送る分離の試験は、各モジュールの試験が自分の準備で書いている。比べる部品のうち `ApiIsolationAssertions.BodiesEqualIgnoringTraceId`（`traceId` を除いて本文を比べる）は、各モジュールの試験（Auth・Patients・Reception・BillingLink など）が実際に使っている。`BodyHidesOtherTenant`（本文にBのIDと目印が出ないことを見る）は、今のところ `ApiIsolationHarnessTests` の部品の試験だけが使っている。
 
 **事例の形**
 
@@ -267,7 +267,7 @@ public interface ITenantIsolationCase
 1. **存在しないものとして拒む**（REQ-703 の2）：IDを取るエンドポイントごとに、Aの利用者がBの資源のIDで送った応答と、存在しないIDで送った応答の、状態コードと本文が一致する（本文は JSON として読み、`traceId` だけを除いて比べる）。
 2. **結果に出ない**（REQ-703 の3）：応答の本文に、Bの資源のIDとBにしかない目印の文字列が現れない。一覧・検索にも出ない。
 3. **書き込みが届かない**：書き込みを送った後で、Bのデータが送る前と同じである。
-4. 名前と特性：`[Trait("Req", "NFR-015-1")]`、`[Trait("Req", "REQ-703-2")]`、`[Trait("Req", "REQ-703-3")]`。
+4. 名前と特性：新しく書く試験は `[Trait("Req", "NFR-015-1")]`、`[Trait("Req", "REQ-703-2")]`、`[Trait("Req", "REQ-703-3")]` を付ける。今ある各モジュールの分離の試験（`Issue87PatientsSecurityTests` など）は `REQ-703` や `REQ-701` など別の特性で書かれていて、この決まりには合っていない。付け直しは別の作業とし、ここでは直さない。
 
 各チケットの受入条件にある「別の医療機関の利用者からは、この作業で追加したデータに読み書きとも届かないことを自動テストで確かめている」は、**事例を足すだけでは満たしたことにならない**。上の1〜3を、そのチケットのモジュールの試験として実際に要求を送って書き、7.2の目録の試験が新しい表で通ることとあわせて満たす。事例のファイルの冒頭に、その試験の場所を書く（書かれているかはレビューで見る。CIは確かめない）。
 
