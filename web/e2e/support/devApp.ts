@@ -71,7 +71,7 @@ async function waitForNextStep(): Promise<void> {
  * 「ログインできませんでした」と断られたら、別の実行が同じ刻みのコードを使った見込みが高いので、次の刻みで1回だけ入れ直す。
  * 入れ直しても断られたら止める（失敗が続くと利用者がロックされるので、それ以上は試さない）。
  */
-async function submitWithFreshCode(container: Locator, userId: DevUserId, submitName: string): Promise<void> {
+async function submitWithFreshCode(container: Locator, userId: string, submitName: string): Promise<void> {
   const failed = container.getByRole('alert')
   for (let attempt = 1; ; attempt++) {
     await container.getByLabel('パスワード').fill(devPassword)
@@ -90,17 +90,42 @@ async function submitWithFreshCode(container: Locator, userId: DevUserId, submit
   }
 }
 
-/** ログイン画面に入力してログインする（画面の操作として。APIを直接呼ばない）。 */
-export async function loginByScreen(page: Page, userId: DevUserId = 'dev-doctor'): Promise<void> {
-  const form = page.getByRole('form', { name: 'ログイン' })
-  await form.getByLabel('医療機関コード').fill(devTenant)
-  await form.getByLabel('利用者ID').fill(userId)
-  await submitWithFreshCode(form, userId, 'ログイン')
+/**
+ * 医事職員・医師・看護師は、同じ職種の予備の利用者（dev-clerk-02 など。src/Zero.Api/DevelopmentSeed.cs の ExtraUsers）がいる。
+ * 同じ利用者は同じ30秒の刻みのコードを2回使えないので、続けてログインする試験が次の刻みを待たずに済むよう、
+ * ログインのたびに、最後に使った刻みがいちばん古い（まだ使っていないものを先に）利用者を選ぶ（#379）。
+ * 権限は職種で決まるので、確かめる中身は変わらない。利用者IDそのものが要る試験は exact: true で本体の利用者を指す。
+ */
+const poolSizes: Partial<Record<DevUserId, number>> = { 'dev-clerk': 8, 'dev-doctor': 8, 'dev-nurse': 4 }
+function pooledIds(userId: DevUserId, size: number): string[] {
+  return [userId, ...Array.from({ length: size - 1 }, (_, i) => `${userId}-${String(i + 2).padStart(2, '0')}`)]
+}
+function pickUser(userId: DevUserId): string {
+  const size = poolSizes[userId]
+  if (size === undefined) return userId
+  const ids = pooledIds(userId, size)
+  let best = ids[0] as string
+  for (const id of ids) if ((lastStepByUser.get(id) ?? -1) < (lastStepByUser.get(best) ?? -1)) best = id
+  return best
 }
 
-/** ロック画面で再認証する。 */
+/** ページごとに、今ログインしている利用者ID（再認証は同じ利用者で行う）。 */
+const loggedInAs = new WeakMap<Page, string>()
+
+/** ログイン画面に入力してログインする（画面の操作として。APIを直接呼ばない）。 */
+export async function loginByScreen(page: Page, userId: DevUserId = 'dev-doctor', options: { exact?: boolean } = {}): Promise<void> {
+  const actual = options.exact === true ? userId : pickUser(userId)
+  const form = page.getByRole('form', { name: 'ログイン' })
+  await form.getByLabel('医療機関コード').fill(devTenant)
+  await form.getByLabel('利用者ID').fill(actual)
+  await submitWithFreshCode(form, actual, 'ログイン')
+  loggedInAs.set(page, actual)
+}
+
+/** ロック画面で再認証する（そのページでログインした利用者で）。 */
 export async function unlockByScreen(page: Page, userId: DevUserId = 'dev-doctor'): Promise<void> {
-  await submitWithFreshCode(page.getByRole('dialog', { name: '画面ロック' }), userId, '再認証')
+  const actual = loggedInAs.get(page)?.startsWith(userId) === true ? (loggedInAs.get(page) as string) : userId
+  await submitWithFreshCode(page.getByRole('dialog', { name: '画面ロック' }), actual, '再認証')
 }
 
 /**

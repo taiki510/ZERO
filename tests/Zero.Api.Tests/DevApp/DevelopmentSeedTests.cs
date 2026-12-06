@@ -37,8 +37,8 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
 
         Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing));
 
-        Assert.Equal(DevelopmentSeed.Users.Count, await CountUsersAsync());
-        foreach (var user in DevelopmentSeed.Users.Select(DevUser))
+        Assert.Equal(DevelopmentSeed.AllUsers.Count, await CountUsersAsync());
+        foreach (var user in DevelopmentSeed.AllUsers.Select(DevUser))
         {
             var browser = NewBrowser();
             using var response = await browser.LoginAsync(user, Clock.GetUtcNow());
@@ -56,7 +56,7 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
         var output = new StringWriter();
         Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing, output));
 
-        Assert.Equal(DevelopmentSeed.Users.Count, await CountUsersAsync());
+        Assert.Equal(DevelopmentSeed.AllUsers.Count, await CountUsersAsync());
         Assert.Contains("すでに入っています", output.ToString(), StringComparison.Ordinal);
     }
 
@@ -98,7 +98,7 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
         var output = new StringWriter();
         Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing, output));
 
-        Assert.Equal(DevelopmentSeed.Users.Count, await CountUsersAsync());
+        Assert.Equal(DevelopmentSeed.AllUsers.Count, await CountUsersAsync());
         Assert.DoesNotContain("すでに入っています", output.ToString(), StringComparison.Ordinal);
     }
 

@@ -225,7 +225,7 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
   const first = await apiOk(page, 'POST', '/api/patients', patientBody('試験 職員一', uniqueKana()))
   const second = await apiOk(page, 'POST', '/api/patients', patientBody('試験 職員二', uniqueKana()))
   await logout(page)
-  await loginByScreen(page, 'dev-nurse')
+  await loginByScreen(page, 'dev-nurse', { exact: true })
   await apiOk(page, 'POST', `/api/patients/${String(first.patientId)}/identity-links`, { otherPatientId: second.patientId, reason: '試験：職員IDを知るための印（#309）' })
   let nurseStaffId: string | undefined
   for (let offset = 0; nurseStaffId === undefined; offset += 100) {
@@ -255,8 +255,9 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
     const visit = await prepareVisit(page)
     await logout(page)
 
+    // 医師Aは同じ利用者（下書きの作成者）で2回ログインするので、本体の dev-doctor に固定する。
     // 医師A（dev-doctor）：診察を始め、書いて保存する。同じ端末の別のタブにも、同じ画面が開いたまま残っている（共用の端末）。
-    await loginByScreen(page, 'dev-doctor')
+    await loginByScreen(page, 'dev-doctor', { exact: true })
     await openExam(page, visit)
     await startExamination(page)
     await fillSoap(page, ['Aの訴え：数日前からのだるさ', 'Aの所見：特記なし', 'Aの評価：経過をみる', 'Aの計画：1週間後に再診'])
@@ -278,7 +279,7 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
     await expect(lockDialog).toBeVisible()
     await lockDialog.getByRole('button', { name: '別の利用者でログインする' }).click()
     await expect(page.getByRole('form', { name: 'ログイン' })).toBeVisible()
-    await loginByScreen(page, 'dev-nurse')
+    await loginByScreen(page, 'dev-nurse', { exact: true })
     await expect(page.getByRole('banner')).toContainText('医師')
 
     // Bが同じ受付の診察画面を開く：Aの下書きは読めず（書いた医師がいることだけ分かる）、Bが書くと別の記録になる。
@@ -319,7 +320,7 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
     await staleSave.close()
     await staleFinalize.close()
     await logout(page)
-    await loginByScreen(page, 'dev-doctor')
+    await loginByScreen(page, 'dev-doctor', { exact: true })
     const recordsForA = await recordsOf(page, visit.encounterId)
     expect(recordsForA.finalizedVersions).toHaveLength(0)
     expect(recordsForA.myDrafts).toHaveLength(1)
