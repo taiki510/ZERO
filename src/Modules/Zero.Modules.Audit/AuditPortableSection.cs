@@ -178,7 +178,10 @@ internal sealed class AuditPortableSection(IUnitOfWork unitOfWork, ITenantContex
 
     private NpgsqlCommand Command(string sql)
     {
+        // CA2100 抑制の理由：sql の呼び出し元は、この区画の固定の文字列だけ（上の呼び出しを確認。補間なし）。外からの入力は入らない。値は @tenant のパラメータで渡す。
+#pragma warning disable CA2100
         var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+#pragma warning restore CA2100
         command.Parameters.AddWithValue("tenant", tenantContext.Required.Value);
         return command;
     }

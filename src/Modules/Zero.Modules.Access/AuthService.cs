@@ -857,8 +857,11 @@ internal sealed partial class AuthService(
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    // CA2100 抑制の理由：sql の呼び出し元は、このクラスの定数の SQL だけ（Command( を grep で確認）。外からの入力は入らない。値はパラメータで渡す。
+#pragma warning disable CA2100
     private NpgsqlCommand Command(string sql) =>
         new(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+#pragma warning restore CA2100
 
     /// <summary>利用者がいないときの照合（ダミーとの照合。同じ手間をかける）。</summary>
     private PasswordCheck VerifyDummyOutsideTransaction(string? password)

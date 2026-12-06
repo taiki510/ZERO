@@ -65,7 +65,10 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
     private async Task<NpgsqlCommand> CommandAsync(string sql, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
+        // CA2100 抑制の理由：sql の呼び出し元は、このクラスの定数・固定の文字列だけ（CommandAsync( を grep で確認）。外からの入力は入らない。値は @t などのパラメータで渡す。
+#pragma warning disable CA2100
         var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+#pragma warning restore CA2100
         command.Parameters.AddWithValue("t", Tenant.Value);
         return command;
     }
