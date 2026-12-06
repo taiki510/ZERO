@@ -1,4 +1,4 @@
-最終更新：2026-12-06 326周目（#362 は直しをプッシュ済み、security・code の再レビューを起動。#365 はCI待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 327周目（#362 は security 承認、code 再レビュー待ち。#365 は CI 通過、code の確かめを起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 327周：#362 は security 承認済み（e8224a9）、code 再レビュー中。承認後に gate-change-approved を付けて取り込み、推奨（`[ConstantExpected]`＝本番前、文書の添え書き・抑制コメントの直し＝次の変更で）を記録する。#365 は CI 通過、code-reviewer-365 を起動（確かめ）。承認後に取り込む。
 - 326周：#362 は再レビュー中（security・code）。承認とCI通過後に gate-change-approved を付けて取り込む。#365 はCIが通ったら code の確かめを起動。
 - 325周：#364（#355）取り込み済み。#362（#349）は code・security とも要修正（必須：補助の中の CA2100 抑制で呼び出し側が検出されない）→ developer-362（直し、push、1時間）起動済み、プッシュ後に security・code を再レビュー。#365（#350、設計メモ）はバックエンドCIが取り消されたので再実行済み、通ったら code の確かめを起動。
 - 323周：#361（#354）取り込み済み。#362（#349）は security が必須1件（補助 PortableSql 等に `[ConstantExpected]` を付けるか、文書に外だと書く）で要修正 → code の結果が出たら developer を直し（push、1時間）で起動し、直後に security・code を再レビュー。#364（#355）は security 承認、code 待ち → 承認後 gate-change-approved を付けて取り込む。#365（#350）はCI後に code の確かめを起動。
