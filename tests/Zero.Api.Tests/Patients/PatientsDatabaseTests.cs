@@ -9,6 +9,7 @@ namespace Zero.Api.Tests.Patients;
 /// 制約と権限が不変条件を守ることを確かめる。実装の PR（#87）で足した。追記だけの表の UPDATE・DELETE の権限がないことは、
 /// 関門のファイルの DatabasePrivilegeRulesDatabaseGateTests（性格「確定版」の表として）と、ここの実際の文の実行の両方で確かめる。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class PatientsDatabaseTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

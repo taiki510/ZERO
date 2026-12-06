@@ -6,6 +6,7 @@ namespace Zero.Api.Tests;
 /// <summary>
 /// #303：試験で起動するアプリが設定ファイルを監視しない（ホストの inotify の上限を使い切らない）ことを確かめる。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class ConfigurationWatchTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     [Fact]

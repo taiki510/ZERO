@@ -6,6 +6,7 @@ using Zero.Modules.Platform;
 namespace Zero.Api.Tests;
 
 /// <summary>チケット #13：platform.instance が1行だけであることをDBの制約で守る。</summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class InstanceSingleRowTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     private const string MigrationId = "20261201041352_EnforceSingleInstanceRow";

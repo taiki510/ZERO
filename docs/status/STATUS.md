@@ -1,4 +1,4 @@
-最終更新：2026-12-06 387周目（PR #377：architect の直し 09c2364 をプッシュ済み。security・code・clinical の再確認待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 410周（code-reviewer が #388 を承認（6bdf62e）。security-reviewer を再起動。承認後に gate-change-approved を付けて取り込む）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -17,7 +17,9 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 進行中
 
-- #306（段3・H1、リスクA、親）：T-1=#345・T-2=#368（PR #375、2026-12-06）取り込み済み。次は T-3=#376（予約の画面）。設計メモは PR #377（`appointments.md` 13節、Refs #376）。architect が M1 を直した（09c2364）。387周で security・code・clinical を再確認に起動。U3 は #378（before-production）。取り込み後に developer（opus）で実装、T-4（医師の2人目、CASE-01 の数え直し）はその後
+- #379（段2）：PR #383 は code-reviewer が要修正（必須1：変更後のCIの段の時間をPR本文に書く。コードの直しはなし）。バックエンドCIは再実行（2回目）も20分で cancelled（試験の遅さ。#380 の対象）→ 再実行を重ねず #380 の取り込みを待つ。その後CIを流し直し、developer を起動し直し、本文に実測を書かせて code-reviewer を再度起動。developer-379 は区切り済み。#380（段2、devops。408周に risk:A へ直した。security-reviewer 要修正（区分）→ clinical-safety-reviewer 起動、security は要修正（区分）→ 直し済み、clinical-safety は承認（409周）、code・clinical は 6bdf62e で承認済み、security-reviewer を再起動（410周）。承認がそろったら gate-change-approved。#388 を取り込んだら #387・#383 のCIを流し直す）：PR #388 を出した（関門の Directory.Build.props に触れる。取り込み前に code・security の承認と gate-change-approved が要る）。CIは REQ202_2 が1件失敗（409）→ devops-380（直し、90分）を405周に起動。直ったらCIを確かめて code・security-reviewer。どちらも priority:high
+- #381（#376 の受入テストPR）：3者承認済み（dd4a81a）。画面CIは実装前のため落ちる（想定どおり）。developer-376（opus）が実装し PR #387 を出した（398周）。401周：code-reviewer が要修正（必須1：食い違い(b)の組の試験不足）→ developer-387 が 91be3ef で直しをプッシュ済み（403周）。バックエンドCIと運用スクリプトCIが通ったら code-reviewer を再起動。security・clinical は承認済みだが、直しの内容によっては見直す
+- #306（段3・H1、リスクA、親）：T-1=#345・T-2=#368 取り込み済み。T-3=#376（予約の画面）：設計メモ PR #377 を取り込み済み（388周、3者承認）。qa-376 は再起動で中断したがPR #381 は出ている。受入テストのPRができたら3者のうち内容に合う確かめ → developer（opus）が受入テストのブランチの上に実装。U3 は #378（before-production）。T-4（医師の2人目、CASE-01 の数え直し）はその後
 - #289（#246 の画面B）・#272・#308・#307：担当は動いていない。#306 の流れの後に状態を確かめて着手する
 - #228（段2）：試しの3件は使い切り済み。見直しは #212
 - #142（PR #144、下書き）：オーナーが取り込みを止めている
@@ -25,7 +27,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- PR #377 の3役割の再確認の結果を読む → 承認がそろえば取り込み。clinical の推奨：U3 を決めるチケット（before-production）を切り hazards.md HZ-206・HZ-307 の行き先を付け替える（T-3 の実装PRまで）、U1 に診察券IDで照らす案を書く（本番前）、13.12 の帯の文を分ける・HZ-201 に隣の行の取り消しを含める・件数を期間で黙って切らない（次の変更で）。取り込み後に → developer（opus）で実装。ux-designer の申し送り：13.11 のAPI3件（architect）、U3（食い違いを直す手順）は本番前に決めるチケットにする、U4 は architect・security が決める、共通の決まり（ui-guidelines）への格上げ
+- PR #387（#376）：code・security・clinical-safety の3者を398周に起動。バックエンドCIが通ったら qa 動作確認・ux-designer 画面確認を起動。#377 の推奨は #376・#378 に申し送り済み（388周）
 - 申し送り（#306 のコメント）：HZ-206 の記録の版の確かめ、ログのメモの確かめ、appointments.md 8.2 表の inconsistency_detected の行は次の変更で。HZ-206(b) は #376 で作る
 - 本番前（`before-production`）・改善候補（`backlog`）は着手候補にしない。振り分けの基準は `docs/process/workflow.md` の「推奨と本番前の扱い」
 - #232（Mac でのフック）は手が空いたら。M2 の残り：#91・#89・#90・#84
