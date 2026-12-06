@@ -1,4 +1,4 @@
-最終更新：2026-12-06 377周目（#375：clinical 承認。code・security の再承認（2b85dd0 のハッシュ）とCI待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 378周目（#375：code・security・clinical が 2b85dd0 で承認。バックエンド・運用CIの通過待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
