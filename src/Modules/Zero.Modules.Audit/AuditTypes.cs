@@ -96,6 +96,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction ReceptionAppointmentViewed = Define("reception.appointment_viewed", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction ReceptionPatientAppointmentsViewed = Define("reception.patient_appointments_viewed", ChainKind.Audit, requiresPatient: true);
 
+    // 予約と受付の食い違い（#368、appointments.md 6.4・6.5・8.2節）。受付の取消・記録の確定のときに予約が想定外の状態だった。予約は変えない。
+    // 対象は予約。メモ・理由・取消の理由は入れない。
+    public static readonly AuditAction ReceptionAppointmentInconsistencyDetected = Define("reception.appointment_inconsistency_detected", ChainKind.Audit, requiresPatient: true);
+
     // 診療録の下書きと確定（#245、docs/specs/visit-flow.md 8節）。患者IDは記録の行の値から取る。本文（4欄）は入れない（REQ-704 の2）。
     public static readonly AuditAction RecordDraftCreated = Define("record.draft_created", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordDraftSaved = Define("record.draft_saved", ChainKind.Audit, requiresPatient: true);

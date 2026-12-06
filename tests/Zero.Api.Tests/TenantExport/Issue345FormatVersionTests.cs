@@ -3,18 +3,34 @@ using System.Text.Json.Nodes;
 namespace Zero.Api.Tests.TenantExport;
 
 /// <summary>
-/// 書き出しの形の版（docs/specs/tenant-export.md 5.4節）。#345 で予約の表を足して版を2に上げた。古い版（1）の読みは残す
-/// （「古い版の読みは、リリースした版について残し続ける（試作の間は全部）」）。版1の書き出しには予約のファイルがないので、0件として読む。
-/// 実装者（#345 の開発担当）が足した試験（受入テストではない）。
+/// 書き出しの形の版（docs/specs/tenant-export.md 5.4節）。#345 で予約の表を足して版を2に、#368 で受付に appointmentId を足して版を3に上げた。
+/// 古い版（1・2）の読みは残す（「古い版の読みは、リリースした版について残し続ける（試作の間は全部）」）。版1の書き出しには予約のファイルがないので、0件として読む。
+/// 版1・2の受付の行には appointmentId がないので、null（予約なしの受付）として読む。
+/// 実装者（#345・#368 の開発担当）が足した試験（受入テストではない）。
 /// </summary>
 [Trait("Issue", "345")]
 public sealed class Issue345FormatVersionTests : TenantExportTestBase
 {
     private static readonly string[] AppointmentFiles = ["reception/appointment.ndjson", "reception/appointment_event.ndjson"];
 
-    /// <summary>今の書き出しを、版1の形（予約の2つのファイルと目録の行がない）に直す。</summary>
+    private const string EncounterFile = "reception/encounter.ndjson";
+
+    /// <summary>今の書き出しを、版2の形（受付の行に appointmentId がない。#368 より前）に直す。</summary>
+    private static void MakeVersion2(string folder)
+    {
+        Rewrite(folder, EncounterFile, rows =>
+        {
+            foreach (var row in rows)
+                row.Remove("appointmentId");
+            return rows;
+        });
+        RewriteManifest(folder, m => m["formatVersion"] = 2);
+    }
+
+    /// <summary>今の書き出しを、版1の形（予約の2つのファイルと目録の行がなく、受付の行に appointmentId がない）に直す。</summary>
     private static void MakeVersion1(string folder, bool keepAppointmentFiles)
     {
+        MakeVersion2(folder);
         if (!keepAppointmentFiles)
         {
             foreach (var file in AppointmentFiles)
@@ -39,7 +55,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(2, (int?)ManifestOf(folder)["formatVersion"]);
+        Assert.Equal(3, (int?)ManifestOf(folder)["formatVersion"]);
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();
@@ -66,6 +82,39 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         var (exit, _) = await ImportAsync(target, old);
 
         Assert.NotEqual(0, exit);
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)));
+    }
+
+    [Fact]
+    [Trait("Req", "#274-5.4")]
+    public async Task A_version_2_export_without_the_encounters_appointmentId_is_still_imported_with_null_links()
+    {
+        var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var old = Clone(await ExportOkAsync(s.Tenant));
+        MakeVersion2(old);
+        var target = await NewTargetAsync();
+
+        var (exit, _) = await ImportAsync(target, old);
+
+        Assert.Equal(0, exit);
+        Assert.True(await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)) > 0);
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t AND appointment_id IS NOT NULL", ("t", s.Tenant.Id)));
+    }
+
+    [Fact]
+    [Trait("Req", "#274-5.4")]
+    public async Task A_version_2_export_whose_encounters_carry_appointmentId_is_refused_and_imports_nothing()
+    {
+        // 版2の受付には appointmentId がない。版2を名乗りながら受付の行に appointmentId を持つ書き出しは、知らない項目として拒む。
+        var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var old = Clone(await ExportOkAsync(s.Tenant));
+        RewriteManifest(old, m => m["formatVersion"] = 2);
+        var target = await NewTargetAsync();
+
+        var (exit, output) = await ImportAsync(target, old);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("field.unknown", output, StringComparison.Ordinal);
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)));
     }
 }

@@ -130,7 +130,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 - 書き出し先のフォルダは、空か存在しないものに限る。フォルダは所有者だけが読み書きできる権限（0700、ファイルは 0600）で作る。書き出したものは全患者の情報を含む（暗号化は M4。12節の4）。
 - 職種の変更の履歴の番号（`access.staff_role_change.id`。DB 全体で1つの連番）は書き出したまま入れるので、取り込みの前に、移行用の利用者で連番を取り込む番号の最大より後に進める（進めないと、取り込み先で次に職種を変えたときに番号がぶつかる）。番号は医療機関で分けていないので、別の書き出しから来た番号とぶつかったときは取り込みを拒む（v1 は空の DB への取り込みが前提。承継の移行と合わせて M4 で扱う）。
 - 監査の行為の名前は `tenant_export`・`tenant_import`・`imported_admin.reissued`（6.1・6.2・6.3.2節の文字列のまま）。点を含まない2つのために、行為の符号の形を「点で区切った1つ以上の語」に広げた（`AuditAction`）。
-- 出力するのは、項目の種類ごとの件数と、書き出しID・ファイルのハッシュ値だけ。患者の情報を標準出力・ログに出さない。取り込みの失敗の理由は「どのファイルの何行目の、どの項目が、どの規則に反したか」までにし、値を出さない。
+- 出力するのは、項目の種類ごとの件数と、書き出しID・ファイルのハッシュ値だけ。ただし、取り込みが成功したときに、拒まずに入れた食い違い（`docs/specs/appointments.md` 5.3 の、受付を取り消した受診とつながる「受診済み」の予約）があれば、その予約のIDと規則の符号（`reception.appointment_encounter_cancelled`）を出す（値・患者の情報は出さない）。患者の情報を標準出力・ログに出さない。取り込みの失敗の理由は「どのファイルの何行目の、どの項目が、どの規則に反したか」までにし、値を出さない。
 
 ### 3.2 決まった書き方（共通部品）
 
@@ -182,6 +182,9 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | Reception | 同じ日・同じ診療科の取り消されていない受付があれば、2件目は理由が要る | 確かめない。取り消しの時点と作成の時点の前後で決まる判断で、遷移の履歴の日時と DB の時計の精度に頼ることになり、誤って正しい受付を拒みうる。2件目の理由の有無は値として比べる（7.1節の (1)） |
 | Reception | 同一人物の疑いの印のある患者は、確かめてから受け付ける（`identityLinkAcknowledged`） | 確かめない。受付の時点の印の有無は印と外した記録の日時から決まるが、確かめの操作は画面の手順で、取り違えの経路ではないため。値は比べる |
 | Reception | 使っている（有効の）診療科だけを選べる | 確かめない。診療科の有効・無効は履歴がなく、いまの値しかないため |
+| Reception | 予約から作った受付の予約（`appointmentId`）は、書き出しの中の予約で、予約の患者が受付の患者と同じ（`docs/specs/appointments.md` 5.3節。#368） | 確かめる（`reference.missing`。DB の外部キー `(tenant_id, appointment_id, patient_id)` でも止まる） |
+| Reception | 予約の来院・受診済みの出来事の受付は、その予約から作った受付（同じ患者） | 確かめる（`reference.missing`。DB の外部キー `(tenant_id, encounter_id, appointment_id)` でも止まる） |
+| Reception | 予約のいまの状態が来院・受診済みなら、最後の出来事の受付は取り消されていない（`appointments.md` 6.2節の 1(c)） | 拒まずに入れ、成功の出力に予約のIDと規則の符号 `reception.appointment_encounter_cancelled` を出す（3.1節。受付の取消が予約の食い違いを残しうるため。`appointments.md` 14節の8） |
 | Records | 記録の作成・下書きの保存・確定は、その時点で医師の職種の職員（医師だけの操作 `record.physician.write`） | 時点の職種で確かめる（`role.not_held_at_time`。記録は作成の日時、下書きは最後の保存の日時、確定した版は確定の日時） |
 | Records | 下書きの保存・確定は、その記録の作成者だけ。確定者は作成者（DB の CHECK も確定者 ＝ 版の作成者を見る） | 確かめる（`records.draft_author_not_record_author`・`records.finalizer_not_author`） |
 | Records | 取り消した受付には記録を作れず、記録のある受付は取り消せない | 確かめる（`records.record_on_cancelled_encounter`） |
@@ -358,7 +361,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 取り込みは、読める版を明示した一覧で持ち（v1 の時点では `[1]`）、一覧にない版は、何も書かずに拒む。古い版を読むときは、取り込みの中で今の版の形に直してから入れる。古い版の読みは、リリースした版について残し続ける（試作の間は全部）。
 - 次のどれかがあれば、何も書かずに拒む：知らない項目、足りない項目、知らない項目の種類のファイル、目録にないファイル、目録にあってないファイル、件数かハッシュ値の不一致。
 - マイルストーンの区切りで範囲を足すとき（9節）は、版を上げ、`scope` と5.3節の表を直す。
-- 版の履歴：版1（#274）。版2（#345）：予約の2つの項目の種類 `reception.appointment`（`reception/appointment.ndjson`）・`reception.appointment_event`（`reception/appointment_event.ndjson`。`startTime` は Asia/Tokyo の `HH:mm`）を足し、`reception.appointment_state` は最大の番号の出来事から作り直す（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2]`。版1の書き出しには予約のファイルがないので、取り込みでは0件として読む（項目の種類ごとに足した版を持つ。`PortableItemType.SinceFormatVersion`）。版1を名乗りながら予約のファイルを持つ書き出しは、知らない項目の種類として拒む。
+- 版の履歴：版1（#274）。版2（#345）：予約の2つの項目の種類 `reception.appointment`（`reception/appointment.ndjson`）・`reception.appointment_event`（`reception/appointment_event.ndjson`。`startTime` は Asia/Tokyo の `HH:mm`）を足し、`reception.appointment_state` は最大の番号の出来事から作り直す（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2]`。版1の書き出しには予約のファイルがないので、取り込みでは0件として読む（項目の種類ごとに足した版を持つ。`PortableItemType.SinceFormatVersion`）。版1を名乗りながら予約のファイルを持つ書き出しは、知らない項目の種類として拒む。版3（#368）：受付（`reception/encounter.ndjson`）に予約への結び付き `appointmentId`（NULL 可）を足した（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2, 3]`。版1・2の受付の行には `appointmentId` がないので、取り込みでは null（予約なしの受付）として読む（項目ごとに足した版を持つ。`PortableItemType.FieldsSinceFormatVersion`）。版1・2を名乗りながら受付の行に `appointmentId` を持つ書き出しは、知らない項目として拒む。
 
 ## 6. 書き出しと取り込みの流れ
 
@@ -385,7 +388,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
    - 作り直す行（4.2節）を作る。
 6. 同じトランザクションの最後に、監査に「取り込んだ」（行為 `tenant_import`、行為者の種類 `system`、対象は書き出しID）を書く。取り込み先のこの医療機関の連鎖は、この記録が番号1になる。
 7. コミットする。コミットできたら、移行用の利用者で医療機関を有効にする（3節の Tenancy の「有効にする」口）。
-8. 標準出力に、項目の種類ごとの件数と、取り込んだ利用者は再発行を待つ状態であること（6.3節の手順で再発行する）を出す。
+8. 標準出力に、項目の種類ごとの件数と、取り込んだ利用者は再発行を待つ状態であること（6.3節の手順で再発行する）を出す。拒まずに入れた食い違いがあれば、その予約のIDと規則の符号も出す（3.1節）。
 
 ### 6.3 取り込んだ利用者の認証の作り直しと、取り込んだ管理者を戻す手順
 
