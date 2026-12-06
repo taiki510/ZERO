@@ -7,6 +7,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 /// 設計メモ 7.2節の目録の試験。PostgreSQL のカタログを読み、モジュールのスキーマにあるすべての表に、
 /// 医療機関IDの列と行単位のセキュリティが付いていることを確かめる。表を足したチケットが付け忘れると落ちる。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class TenantCatalogTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     /// <summary>医療機関で分けない表（schema.table）。足すPRはセキュリティのレビューで理由を確かめる（設計メモ 7.2節）。</summary>

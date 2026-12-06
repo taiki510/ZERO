@@ -6,6 +6,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 /// <summary>
 /// 設計メモ 7.4節（NFR-015 の1「全APIについての自動テスト」、REQ-703 の2・3）の共通の形の試験。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class ApiIsolationHarnessTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     /// <summary>認証なしで応答してよいエンドポイント（NFR-001 の3。死活確認など。医療機関で分けるデータを返さない）。</summary>

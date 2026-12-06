@@ -10,6 +10,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 /// <summary>
 /// 医療機関の台帳（docs/specs/tenant-isolation.md 3.3・4.1節、m2-modules.md 4節の Tenancy）。架空の医療機関だけを使う。
 /// </summary>
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class TenancyTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

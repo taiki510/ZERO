@@ -14,6 +14,7 @@ namespace Zero.Api.Tests.CareSupport;
 /// 既存の ModuleStructureTests の許す参照の一覧への追加（Zero.Modules.CareSupport と Zero.CareSupport.*）は、実装の PR で行う。
 /// </summary>
 [Trait("Issue", "273")]
+[TestClass(DisableParallelization = true)] // 1つのアプリ・DBをクラスの試験で共有するので、ほかの試験と重ねない（TestParallelization.cs、#380）
 public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
 {
     private static readonly string[] ClinicalModules =
