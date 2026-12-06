@@ -1,4 +1,4 @@
-最終更新：2026-12-06 320周目（#347・#360 取り込み済み。#361 はCI待ち、#362 は画面のCIが失敗で原因確認中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 332周目（#362・#365 ともバックエンドCI待ち。developer-365 は終了待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,15 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 331周：#362 は code・security 承認済み（e8224a9）、gate-change-approved 付与済み、バックエンドCIの時間切れを再実行中。通れば取り込み、推奨（`[ConstantExpected]`＝本番前、抑制コメントの直し＝次の変更で）を記録。#365 は直しプッシュ済み、CI通過後に code 再レビュー。
+- 329周：#365 は code が要修正（必須：ApiIsolationHarness の「各モジュールの試験が使う」が事実と違う）→ developer-365（直し、push、1時間）起動、プッシュ後に code 再レビュー。推奨（7.4節の名前と特性が今の試験に合わない）は同じ直しで、または次の変更で。#362 は code-reviewer-362 が全件verify中、承認とCI通過後に gate-change-approved を付けて取り込む。
+- 328周：developer-362 は区切って終了（push 済み e8224a9、ack）。#362 は code 再レビュー中（security 承認済み）、承認とCI通過後に gate-change-approved を付けて取り込む。#365 は code の確かめ中、承認後に取り込む。
+- 327周：#362 は security 承認済み（e8224a9）、code 再レビュー中。承認後に gate-change-approved を付けて取り込み、推奨（`[ConstantExpected]`＝本番前、文書の添え書き・抑制コメントの直し＝次の変更で）を記録する。#365 は CI 通過、code-reviewer-365 を起動（確かめ）。承認後に取り込む。
+- 326周：#362 は再レビュー中（security・code）。承認とCI通過後に gate-change-approved を付けて取り込む。#365 はCIが通ったら code の確かめを起動。
+- 325周：#364（#355）取り込み済み。#362（#349）は code・security とも要修正（必須：補助の中の CA2100 抑制で呼び出し側が検出されない）→ developer-362（直し、push、1時間）起動済み、プッシュ後に security・code を再レビュー。#365（#350、設計メモ）はバックエンドCIが取り消されたので再実行済み、通ったら code の確かめを起動。
+- 323周：#361（#354）取り込み済み。#362（#349）は security が必須1件（補助 PortableSql 等に `[ConstantExpected]` を付けるか、文書に外だと書く）で要修正 → code の結果が出たら developer を直し（push、1時間）で起動し、直後に security・code を再レビュー。#364（#355）は security 承認、code 待ち → 承認後 gate-change-approved を付けて取り込む。#365（#350）はCI後に code の確かめを起動。
+- 322周：#364（#355、関門のファイル）は code・security レビュー中、承認後 gate-change-approved を付けて取り込む。#365（#350、設計メモ）はCI後に architect か code の確かめを起動。#361・#362 は前周の記述のとおり。
+- 321周：#361 は画面の通し試験（e2e）が通れば取り込む（gate-change-approved 済み、code・security 承認済み）。#362（#349）は画面CIが試験の5秒時間切れで失敗（C#だけの変更なので揺れと判断、再実行済み）。code・security 起動済み、承認とCI通過後に gate-change-approved を付けて取り込む。#350（developer、段5）・#355（devops、段5）を起動。
 - 320周：#347（#345 T-1）・#360 取り込み済み、#346 は閉じた。#345 は T-2 以降が残り（推奨：changedBy の権限は T-2 へ申し送り済み、一覧の監査は本番前 #363）。#361 はバックエンドCIが通ったら取り込む（gate-change-approved 済み）。#362（#349）は画面のCIが失敗（developer-349 が確かめ中）、直ったら code・security を起動して gate-change-approved。
 - 313周：#347 は本文が直った（developer-347）。clinical 再レビュー待ち → 承認後 gate-change-approved を付けて取り込み、推奨を記録。#359（#352、文書）は code レビュー中。#349 は実行中。トークン作り直しの確認は区分3に当たらず週次報告の知らせへ。
 - 311周：#347 は clinical が要修正（必須は PR 本文を 6f3f67a・c484b01 に合わせることだけ。コードの指摘なし）。code・security・qa の結果を待ち、まとめて developer を起動して本文を直させ、再レビューは clinical のみ。承認後 gate-change-approved を付けて取り込む。#349（developer）・#352（devops）を起動（段5）。
