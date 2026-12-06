@@ -1,4 +1,4 @@
-最終更新：2026-12-06 321周目（#361 は e2e 待ちのみ、#362 は画面CIの時間切れを再実行しレビュー起動、#350・#355 を起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 322周目（#355 の PR #364 に code・security を起動、#361・#362 は CI 待ち、#350 は PR #365 が出た）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 322周：#364（#355、関門のファイル）は code・security レビュー中、承認後 gate-change-approved を付けて取り込む。#365（#350、設計メモ）はCI後に architect か code の確かめを起動。#361・#362 は前周の記述のとおり。
 - 321周：#361 は画面の通し試験（e2e）が通れば取り込む（gate-change-approved 済み、code・security 承認済み）。#362（#349）は画面CIが試験の5秒時間切れで失敗（C#だけの変更なので揺れと判断、再実行済み）。code・security 起動済み、承認とCI通過後に gate-change-approved を付けて取り込む。#350（developer、段5）・#355（devops、段5）を起動。
 - 320周：#347（#345 T-1）・#360 取り込み済み、#346 は閉じた。#345 は T-2 以降が残り（推奨：changedBy の権限は T-2 へ申し送り済み、一覧の監査は本番前 #363）。#361 はバックエンドCIが通ったら取り込む（gate-change-approved 済み）。#362（#349）は画面のCIが失敗（developer-349 が確かめ中）、直ったら code・security を起動して gate-change-approved。
 - 313周：#347 は本文が直った（developer-347）。clinical 再レビュー待ち → 承認後 gate-change-approved を付けて取り込み、推奨を記録。#359（#352、文書）は code レビュー中。#349 は実行中。トークン作り直しの確認は区分3に当たらず週次報告の知らせへ。
