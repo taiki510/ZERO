@@ -24,7 +24,7 @@ Claude Security の全体スキャン（2026-12-02）の指摘 F5。無人で動
 
 ## 決定
 
-選択肢2を採る。選択肢3は、仮想マシンへの bubblewrap の導入と AppArmor の設定（sudo）、砂場のネットワークの許可の一覧づくりが要るので、オーナーの判断待ちにする。
+選択肢2を採る。選択肢3は、仮想マシンへの bubblewrap の導入と AppArmor の設定（sudo）、砂場のネットワークの許可の一覧づくりが要るので、オーナーの判断に回した。2026-12-03 にオーナーが #163 で採らないと決めた（推奨のとおり。bubblewrap による砂場は採らず、今の守りのまま進める。`docs/status/decisions.md` の 2026-12-03・45周目）。
 
 - **トークンを環境変数で渡さない**：`scripts/host/load-env.sh` は、`claude.env` から読んだ `CLAUDE_CODE_OAUTH_TOKEN` を環境から外し、シェルの変数にだけ持つ。Claude を起動するとき（`pm-cycle.sh`・`usage-check.sh`・`audit-cycle.sh`）は `zero_claude` を通し、パイプ（ファイル記述子3）から渡す（`CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3`）。パイプは Claude が起動時に読み切るので、後から `/proc/<番号>/fd/3` を開いても空。どのプロセスの起動時の環境にもトークンが入らない
 - **読み取りの拒否**：`.claude/settings.json` の `permissions.deny` に、`~/.config/**`、`~/.claude.json`、`~/.claude/` の資格情報と設定（`.credentials.json`、直下の `*.json`、`backups/`、`session-env/`、`shell-snapshots/`）、`~/.ssh/**`、`~/.gnupg/**`、`~/.git-credentials`、`~/.docker/**`、`~/.npmrc`、`~/.nuget/NuGet/**`、`~/.local/share/**`、`~/.local/bin/**`、`~/.local/state/gh/**`、`~/.local/state/claude/**`、`/proc/**/environ` の Read を足す。Claude Code は、この拒否を Read・Grep・Glob と、Bash の `cat`・`head`・`tail` などにも当てる。`Bash(git credential *)`・`Bash(gh config *)` も拒否する
@@ -47,7 +47,7 @@ Claude Security の全体スキャン（2026-12-02）の指摘 F5。無人で動
 - 担当が一覧にないドメインを調べたいときは止まる。最終報告に書き、基盤担当が `settings.json` に足すPRを出す（関門のファイルなので独立レビューが要る）
 - コミットやPRの本文に置き場所の名前（`~/.config/gh` など）を書くと、コマンドの中にあればフックが止める。本文は Write でファイルに書き、`-F`・`--body-file` で渡す
 - 連続運転は、取り込み後の最初の起動し直しの時点では、前の版が環境に入れたトークンを引き継ぐ（`pm-loop.sh` は周の終わりに自分を起動し直す）。次の起動し直しからは入らない。すぐ消すなら `sudo systemctl restart zero-pm-loop.service`
-- 残る経路：同じ利用者のプロセスは、ファイル（`~/.config/gh/hosts.yml`、`~/.config/zero/claude.env`）を書き方を変えて読める。`gh api` は許可しているので、GitHub の上で別のリポジトリに書き込むことはできる（トークンを外に出さなくても、権限の範囲で悪用はできる）。Bash の `curl` などは auto モードの判定に任せている（WebFetch を絞っても、`python3 -c` で名前を組み立てて `hosts.yml` を読み、`curl` で一覧にない宛先へ送れば同じことができる）。これらは選択肢3と、GitHub のトークンの権限をこのリポジトリだけに絞っていること（ADR-0010）で抑える
+- 残る経路：同じ利用者のプロセスは、ファイル（`~/.config/gh/hosts.yml`、`~/.config/zero/claude.env`）を書き方を変えて読める。`gh api` は許可しているので、GitHub の上で別のリポジトリに書き込むことはできる（トークンを外に出さなくても、権限の範囲で悪用はできる）。Bash の `curl` などは auto モードの判定に任せている（WebFetch を絞っても、`python3 -c` で名前を組み立てて `hosts.yml` を読み、`curl` で一覧にない宛先へ送れば同じことができる）。これらは、GitHub のトークンの権限をこのリポジトリだけに絞っていること（ADR-0010）で抑える。OSの側で塞ぐ選択肢3は、2026-12-03 にオーナーが #163 で採らないと決めたので、この経路は受け入れた危険として残る
 - フックと WebFetch の宛先の一覧は `.claude/settings.json` にあり、担当がこのファイルを書き換えれば宛先を足せる。今は Claude Code の設定ファイルの保護と auto モードの判定に頼っている。`.claude/` の書き換えをフックで止めるかは、別のチケットで検討する
-- オーナーの判断待ち（このADRを取り込むときに PM が `docs/status/STATUS.md` の確認事項に積む）：選択肢3（仮想マシンに bubblewrap を入れ、AppArmor の設定を変え〔sudo が要る〕、`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` と砂場のネットワークの許可の一覧で、Bash の `curl` などで外へ送る経路をOSの側で塞ぐ）を採るか。採るなら、`dotnet restore`・`npm ci`・`docker` が使う宛先の一覧づくりを基盤担当のチケットにする
-- 見直す条件：bubblewrap を入れられるようになったら（選択肢3）。Claude Code が `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` をやめたら（`.claude/hooks/test-guard-credentials.sh` は偽の claude で試すので気づけない。保守サイクルの実機の確かめで見る）
+- オーナーの判断（決定済み）：選択肢3（仮想マシンに bubblewrap を入れ、AppArmor の設定を変え〔sudo が要る〕、`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` と砂場のネットワークの許可の一覧で、Bash の `curl` などで外へ送る経路をOSの側で塞ぐ）を採るかを、このADRの取り込みのときにオーナーの判断に回した（#163）。2026-12-03 にオーナーが #163 で採らないと決めた（推奨のとおり、今の守りのまま進める。`docs/status/decisions.md` の 2026-12-03・45周目）。このため、`dotnet restore`・`npm ci`・`docker` が使う宛先の一覧づくりのチケットは作らない
+- 見直す条件：bubblewrap を入れられるようになり、選択肢3をあらためてオーナーの判断に回すとき（2026-12-03 の #163 の決定を変えることになるので、区分3としてオーナーに尋ねる）。Claude Code が `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` をやめたら（`.claude/hooks/test-guard-credentials.sh` は偽の claude で試すので気づけない。保守サイクルの実機の確かめで見る）
