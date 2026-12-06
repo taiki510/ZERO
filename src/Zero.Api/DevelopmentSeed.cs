@@ -51,6 +51,22 @@ internal static class DevelopmentSeed
         ("dev-clerk", "架空 事務", StaffRole.Clerk),
     ];
 
+    /// <summary>
+    /// 画面の通し試験（web/e2e）が、ワンタイムコードの30秒の刻みを待たずに続けてログインするための、同じ職種の予備の利用者（医事職員・医師・看護師）。
+    /// 同じ利用者は同じ刻みのコードを2回使えない（使い回しの防止）ので、試験は医事職員・医師・看護師のログインを、この利用者に順に分ける（#379）。
+    /// 氏名は、事務は同じ、医師は担当医の選択肢で本体（dev-doctor）が先頭になる並びにする。権限は本体と同じ職種のもの。
+    /// 使い方は web/e2e/support/devApp.ts。ほかの目的には使わない（scripts/dev-app.sh と SKILL.md の「職種ごとに1人」の説明は本体の5人の話）。
+    /// </summary>
+    public static readonly IReadOnlyList<(string LoginId, string DisplayName, StaffRole Role)> ExtraUsers =
+    [
+        .. Enumerable.Range(2, 7).Select(n => ($"dev-clerk-{n:00}", "架空 事務", StaffRole.Clerk)),
+        .. Enumerable.Range(2, 7).Select(n => ($"dev-doctor-{n:00}", $"架空 医師{n:00}", StaffRole.Physician)),
+        .. Enumerable.Range(2, 3).Select(n => ($"dev-nurse-{n:00}", "架空 看護師", StaffRole.Nurse)),
+    ];
+
+    /// <summary>本体の利用者と予備の利用者のすべて（入れるもの）。</summary>
+    public static IReadOnlyList<(string LoginId, string DisplayName, StaffRole Role)> AllUsers { get; } = [.. Users, .. ExtraUsers];
+
     public static byte[] SecondFactorSecret() => Encoding.ASCII.GetBytes(SecondFactorText);
 
     /// <summary>
@@ -76,7 +92,7 @@ internal static class DevelopmentSeed
         // 診療科（受付で選ぶ。visit-flow.md 5.1節、#244）：足りない符号だけ入れる。
         var departmentsAdded = await ReceptionModule.SeedDevelopmentDepartmentsAsync(owner, tenant, cancellationToken);
         var existing = await AccessModule.ListLoginIdsAsync(owner, tenant, cancellationToken);
-        var missing = Users.Where(u => !existing.Contains(u.LoginId)).ToList();
+        var missing = AllUsers.Where(u => !existing.Contains(u.LoginId)).ToList();
         if (missing.Count == 0 && departmentsAdded == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");

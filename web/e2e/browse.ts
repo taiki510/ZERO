@@ -78,7 +78,7 @@ async function main(): Promise<void> {
       context,
       app: appUrl(),
       shot,
-      login: (userId) => loginByScreen(page, userId),
+      login: (userId) => loginByScreen(page, userId, { exact: true }),
       unlock: (userId) => unlockByScreen(page, userId),
       lock: () => forceIdleLock(page),
       code: (userId = 'dev-doctor') => freshCode(userId),
