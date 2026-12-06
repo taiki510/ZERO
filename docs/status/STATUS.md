@@ -1,4 +1,4 @@
-最終更新：2026-12-06 309周目（動いている担当なし。#347・#346 のCI結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 310周目（#347 のCIが通り、code・security・clinical・qa を起動。#346 は受入テストのPRで単独では取り込まない）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 310周：#347（#345 T-1、リスクA）は全CI成功（関門の変更検知だけ gate-change-approved 待ち）。code・security・clinical・qa を起動済み。4者承認後に gate-change-approved を付けて取り込む（#346 の中身は #347 に含まれるので、取り込み後に #346 は閉じる）。
 - 308周：#357（段1）：PR #358 取り込み済み（code・security 承認。推奨：ZeroApiFactory.DisposeAsync を try/finally に＝次の変更で。メモリ約4分の1の原因は未調査）。#347・#346 は update-branch で送った。CIが通ったら #346 に qa 済みか確かめ、#347 に code・security・clinical・qa を起動、gate-change-approved を付ける。
 - 297周：#348 取り込み済み（#297 完了）。#347 は main を取り込んで CI 再実行中、通ったら code・security・clinical・qa を起動。#346 はバックエンドの結果待ち。#348 の推奨1件（待ちの2秒未満の誤りを見つけられない）は #296 の推奨①へ申し送る（main のCIの運用スクリプトの打ち切りもこれで直る）。
 - 289周：#347 は c484b01 を push 済み、CI 通過後に code・security・clinical・qa を起動（揺れの繰り返しと verify は未確認なので PR 本文の確かめを見る）。
