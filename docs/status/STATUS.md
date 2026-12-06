@@ -1,4 +1,4 @@
-最終更新：2026-12-06 383周目（PR #377 の直し f698a81 を確認。architect・clinical を再起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 384周目（PR #377 は architect・clinical が f698a81 を承認。code・security のレビューを起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -17,7 +17,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 進行中
 
-- #306（段3・H1、リスクA、親）：T-1=#345・T-2=#368（PR #375、2026-12-06）取り込み済み。次は T-3=#376（予約の画面）。設計メモは PR #377（`appointments.md` 13節、Refs #376）。architect・clinical が要修正だったが、直し（f698a81）をプッシュ済み。383周で両者の再確認を起動した。U3 は #378（before-production）。取り込み後に developer（opus）で実装、T-4（医師の2人目、CASE-01 の数え直し）はその後
+- #306（段3・H1、リスクA、親）：T-1=#345・T-2=#368（PR #375、2026-12-06）取り込み済み。次は T-3=#376（予約の画面）。設計メモは PR #377（`appointments.md` 13節、Refs #376）。architect・clinical は直し（f698a81）を承認。384周で code-reviewer・security-reviewer を起動（承認がそろえば取り込み）。U3 は #378（before-production）。取り込み後に developer（opus）で実装、T-4（医師の2人目、CASE-01 の数え直し）はその後
 - #289（#246 の画面B）・#272・#308・#307：担当は動いていない。#306 の流れの後に状態を確かめて着手する
 - #228（段2）：試しの3件は使い切り済み。見直しは #212
 - #142（PR #144、下書き）：オーナーが取り込みを止めている
@@ -25,7 +25,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- PR #377 の再確認の結果を読む（architect・clinical）→ 承認がそろえば取り込み → developer（opus）で実装。ux-designer の申し送り：13.11 のAPI3件（architect）、U3（食い違いを直す手順）は本番前に決めるチケットにする、U4 は architect・security が決める、共通の決まり（ui-guidelines）への格上げ
+- PR #377 の code・security のレビュー結果を読む → 承認がそろえば取り込み。clinical の推奨：U3 を決めるチケット（before-production）を切り hazards.md HZ-206・HZ-307 の行き先を付け替える（T-3 の実装PRまで）、U1 に診察券IDで照らす案を書く（本番前）、13.12 の帯の文を分ける・HZ-201 に隣の行の取り消しを含める・件数を期間で黙って切らない（次の変更で）。取り込み後に → developer（opus）で実装。ux-designer の申し送り：13.11 のAPI3件（architect）、U3（食い違いを直す手順）は本番前に決めるチケットにする、U4 は architect・security が決める、共通の決まり（ui-guidelines）への格上げ
 - 申し送り（#306 のコメント）：HZ-206 の記録の版の確かめ、ログのメモの確かめ、appointments.md 8.2 表の inconsistency_detected の行は次の変更で。HZ-206(b) は #376 で作る
 - 本番前（`before-production`）・改善候補（`backlog`）は着手候補にしない。振り分けの基準は `docs/process/workflow.md` の「推奨と本番前の扱い」
 - #232（Mac でのフック）は手が空いたら。M2 の残り：#91・#89・#90・#84
