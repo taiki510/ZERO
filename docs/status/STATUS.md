@@ -1,4 +1,4 @@
-最終更新：2026-12-06 399周目（clinical-safety-reviewer が #387 を承認。code・security の結果とCI待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 400周目（security・clinical-safety が #387 を承認。code-reviewer とバックエンドCI待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
