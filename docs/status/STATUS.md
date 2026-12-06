@@ -1,4 +1,4 @@
-最終更新：2026-12-06 398周目（developer-376 が PR #387 を出した。3者レビューを起動、developer-376 は区切り依頼）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 399周目（clinical-safety-reviewer が #387 を承認。code・security の結果とCI待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
