@@ -1,4 +1,4 @@
-最終更新：2026-12-07 434周（#392 を security が承認。developer-385 を起動。developer-384 は #394 の CI 待ち。担当の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-07 435周（developer-384 に区切りを依頼：PR #394 は出たが CI のバックエンドが DB の recovery mode で落ち、手元で CI を追い続けていたため。developer-385 は実装中。担当の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
