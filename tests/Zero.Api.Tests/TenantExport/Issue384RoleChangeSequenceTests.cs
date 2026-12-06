@@ -39,6 +39,8 @@ public sealed class Issue384RoleChangeSequenceTests : TenantExportTestBase
     [Trait("Req", "#384-2")]
     [InlineData(9223372036854775807L)]
     [InlineData(9223372036854775806L)]
+    // 上限のそばではないが、まともな上限なら必ず拒む値（2^62。連番の半分）。上限のそばだけを拒む作りを通さないため（#393 のレビュー）。
+    [InlineData(4611686018427387904L)]
     public async Task Import_RejectsAnOutOfRangeRoleChangeIdWritesNothingAndLeavesTheSharedSequenceAlone(long id)
     {
         var a = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
