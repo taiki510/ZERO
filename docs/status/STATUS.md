@@ -1,4 +1,4 @@
-最終更新：2026-12-06 384周目（PR #377 は architect・clinical が f698a81 を承認。code・security のレビューを起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 385周目（PR #377：security が要修正 M1。architect を直しに起動。code は承認）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -17,7 +17,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 進行中
 
-- #306（段3・H1、リスクA、親）：T-1=#345・T-2=#368（PR #375、2026-12-06）取り込み済み。次は T-3=#376（予約の画面）。設計メモは PR #377（`appointments.md` 13節、Refs #376）。architect・clinical は直し（f698a81）を承認。384周で code-reviewer・security-reviewer を起動（承認がそろえば取り込み）。U3 は #378（before-production）。取り込み後に developer（opus）で実装、T-4（医師の2人目、CASE-01 の数え直し）はその後
+- #306（段3・H1、リスクA、親）：T-1=#345・T-2=#368（PR #375、2026-12-06）取り込み済み。次は T-3=#376（予約の画面）。設計メモは PR #377（`appointments.md` 13節、Refs #376）。architect・clinical・code は f698a81 を承認、security は要修正（M1：読み出しの応答を開いた回に当てる）。385周で architect を直しに起動（直し後に security を再確認）。U3 は #378（before-production）。取り込み後に developer（opus）で実装、T-4（医師の2人目、CASE-01 の数え直し）はその後
 - #289（#246 の画面B）・#272・#308・#307：担当は動いていない。#306 の流れの後に状態を確かめて着手する
 - #228（段2）：試しの3件は使い切り済み。見直しは #212
 - #142（PR #144、下書き）：オーナーが取り込みを止めている
