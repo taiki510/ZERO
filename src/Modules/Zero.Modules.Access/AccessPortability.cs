@@ -200,7 +200,7 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
     /// <summary>
     /// 何も書かずに拒む検証（tenant-export.md 6.2節の1〜3）。いま管理者の職種を持つ職員（結びつく利用者がいる）が1人もいない書き出しは拒む
     /// （6.3.3節。戻せる人のいない医療機関を作らない）。加えて、利用者・職員・職種の変更の履歴の行を、取り込みと同じに読んで確かめる
-    /// （職種の変更の番号の範囲を含む。#384：番号は DB 全体で共有する連番を進めるのに使うので、連番を進める前に、ここで確かめ終える）。
+    /// （職種の変更の番号の範囲と重なりを含む。#384）。
     /// </summary>
     public Task ValidateAsync(IPortableReader reader, CancellationToken cancellationToken)
     {
@@ -238,15 +238,19 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
                 cancellationToken, ("id", id.Value), ("tenant", tenant), ("user", s.User.Value), ("roles", s.Roles), ("created", s.CreatedAt));
         }
 
-        foreach (var c in changes)
+        // 職種の変更の番号（id）は、取り込み先の連番（IDENTITY）で振り直す（tenant-export.md 3.1節。#384）。書き出しの番号は並びを決めるのにだけ使い、
+        // 書き出しの番号の順に入れる（同じ時点の変更の前後は番号の順で決まる：StaffRoleTimeline、StaffEndpoints の履歴）。番号を書き出したまま入れると、
+        // 書き出した側が DB 全体で共有する連番の進み方を決められ、使い切らせる（細工した書き出しで上限まで進める）か、上限を置けば、
+        // その後に取り込み先で振られた番号が次の取り込みで拒まれるようになる。振り直せば連番は入れた行の数だけしか進まない。
+        // 職種の変更の番号を指す表はない（ほかの表の参照は職員・利用者の UUID だけ）。
+        foreach (var c in changes.OrderBy(c => c.Id))
         {
-            // 番号（id）も書き出したまま入れる。取り込み先の番号の続きは、運用者の手順がこのトランザクションの前に進めておく（AccessModule.AdvanceRoleChangeNumbersAsync。範囲は検証で確かめ済み）。
             await ExecuteAsync(
                 """
-                INSERT INTO access.staff_role_change (id, tenant_id, staff_id, changed_by, changed_at, roles_before, roles_after, reason)
-                OVERRIDING SYSTEM VALUE VALUES (@id, @tenant, @staff, @by, @at, @before, @after, @reason)
+                INSERT INTO access.staff_role_change (tenant_id, staff_id, changed_by, changed_at, roles_before, roles_after, reason)
+                VALUES (@tenant, @staff, @by, @at, @before, @after, @reason)
                 """,
-                cancellationToken, ("id", c.Id), ("tenant", tenant), ("staff", c.Staff.Value), ("by", c.ChangedBy.Value), ("at", c.At),
+                cancellationToken, ("tenant", tenant), ("staff", c.Staff.Value), ("by", c.ChangedBy.Value), ("at", c.At),
                 ("before", c.Before), ("after", c.After), ("reason", c.Reason));
         }
     }
@@ -287,6 +291,7 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
 
         var staffOfUser = staff.GroupBy(s => s.Value.User).ToDictionary(g => g.Key, g => g.First().Key);
         var changes = new List<(PortableRow Row, long Id, StaffId Staff, UserId ChangedBy, DateTime At, string[] Before, string[] After, string Reason)>();
+        var changeIds = new HashSet<long>();
         foreach (var row in reader.Rows(RoleChange))
         {
             var target = row.Id<StaffId>("staffId");
@@ -305,7 +310,14 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             var after = row.TextArray("rolesAfter");
             ParseRoles(row, "rolesBefore", before);
             ParseRoles(row, "rolesAfter", after);
-            changes.Add((row, RoleChangeId(row), target, changedBy, row.Timestamp("changedAt"), before, after, row.Text("reason")));
+            var id = RoleChangeId(row);
+            if (!changeIds.Add(id))
+            {
+                // 番号は並びを決めるのに使うので、重なると同じ時点の変更の前後が決まらない（振り直す前は主キーが拒んでいた）。
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            changes.Add((row, id, target, changedBy, row.Timestamp("changedAt"), before, after, row.Text("reason")));
         }
 
         // 職種の変更の履歴が、いまの職種とつながっていること（変更の後 ＝ 次の変更の前、最後の変更の後 ＝ いまの職種）。
@@ -340,10 +352,9 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
     }
 
     /// <summary>
-    /// 職種の変更の番号。1 以上 <see cref="AccessModule.MaxImportedRoleChangeId"/> 以下に限る（#384）。番号は DB 全体で1つの連番を
-    /// 進めるのに使うので、上限がないと、細工した書き出しが連番を上限まで進め、すべての医療機関で職種を変えられなくする。
-    /// 0 以下は、通常の書き込みでは出ない番号（連番は1から）なので拒む（書き出した側に番号を自由に決めさせない）。
-    /// 番号の重なりは、取り込みのトランザクションの中で主キーが拒む。
+    /// 職種の変更の番号（書き出しの中の並びの順）。1 以上 <see cref="AccessModule.MaxImportedRoleChangeId"/> 以下に限る（#384）。
+    /// 取り込み先では番号を振り直すので、この番号が取り込み先の連番を動かすことはない。範囲は、通常の書き込みでは出ない値
+    /// （0 以下。連番は1から）と、ありえないほど大きな値を、入力の誤りとして拒むためのもの。
     /// </summary>
     private static long RoleChangeId(PortableRow row)
     {

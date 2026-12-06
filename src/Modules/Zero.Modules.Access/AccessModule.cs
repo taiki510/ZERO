@@ -189,34 +189,11 @@ public static class AccessModule
 
     /// <summary>
     /// 取り込める職種の変更の番号の上限（#384）。2^53−1（JavaScript の Number で正確に表せる最大の整数）。
-    /// 番号は DB 全体で1つの連番（bigint、上限 2^63−1）なので、取り込みが連番をここまで進めても、残りは 2^63−2^53 ほどあり、使い切れない。
-    /// 1つの DB で実際に出る番号（職種の変更は医療機関ごとに年に数十件）よりはるかに大きく、正しい書き出しを拒むことはない。
+    /// 取り込みは職種の変更の番号を取り込み先の連番で振り直し、書き出しの番号は並びの順にだけ使う（tenant-export.md 3.1節）。
+    /// そのため、この上限は取り込み先の連番を守るためのものではなく、ありえないほど大きな番号を入力の誤りとして拒むためのもの。
+    /// 取り込みが連番を進めるのは入れた行の数だけなので、通常の書き込みで振られる番号がこの上限に届くことはなく、正しい書き出しを拒むことはない。
     /// </summary>
     internal const long MaxImportedRoleChangeId = 9_007_199_254_740_991;
-
-    /// <summary>
-    /// 運用者のコマンド：職種の変更の履歴の番号（access.staff_role_change.id。DB全体で1つの連番）を、取り込む番号の最大より後に進める
-    /// （取り込みは書き出した番号のまま入れるので、進めないと、取り込み先で次に職種を変えたときに番号がぶつかる。tenant-export.md 3.1節・6.2節）。
-    /// 所有者の接続で動く（連番の持ち主）。連番の変更はトランザクションで取り消せない（setval は戻らない）ので、行の検証（6.2節の1〜3。
-    /// 番号の範囲 1〜<see cref="MaxImportedRoleChangeId"/> を含む）と医療機関の作成が済んだ後、取り込みのトランザクションの前に呼ぶ。
-    /// その後の取り込みが失敗しても、連番は上限までしか進まず、番号が飛ぶだけで済む（番号を書き出し側が決められても、使い切らせられない。#384）。
-    /// 範囲の外の番号は、検証を通らずに呼ばれたときのために、ここでも何も変えずに <see cref="ArgumentOutOfRangeException"/> にする。
-    /// </summary>
-    internal static async Task AdvanceRoleChangeNumbersAsync(string ownerConnectionString, long atLeast, CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
-        ArgumentOutOfRangeException.ThrowIfNegative(atLeast);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(atLeast, MaxImportedRoleChangeId);
-        await using var connection = new NpgsqlConnection(ownerConnectionString);
-        await connection.OpenAsync(cancellationToken);
-        await using var command = new NpgsqlCommand(
-            """
-            SELECT setval(pg_get_serial_sequence('access.staff_role_change', 'id'),
-                          GREATEST(@atLeast, (SELECT last_value FROM access.staff_role_change_id_seq)), true)
-            """, connection);
-        command.Parameters.AddWithValue("atLeast", Math.Max(atLeast, 1));
-        await command.ExecuteScalarAsync(cancellationToken);
-    }
 
     /// <summary>
     /// 開発・試験の構成でだけ使う：架空の利用者を、呼び出し側が決めた2つ目の要素の鍵で作る（作業コピーごとのアプリの起動、#164）。

@@ -241,7 +241,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
             var (uuids, serials) = (otherKeys.Where(k => Guid.TryParse(k, out _)).ToList(), otherKeys.Where(k => !Guid.TryParse(k, out _)).ToList());
             ids.AddRange(uuids);
 
-            // DB 全体の連番の番号（access.staff_role_change.id など。設計メモ 4節で書き出したまま入れる）は、"3" のような短い数字なので、
+            // DB 全体の連番の番号（access.staff_role_change.id など。取り込み先では振り直すが、書き出しには元の番号が出る。設計メモ 3.1節）は、"3" のような短い数字なので、
             // 生のバイト列での部分一致では、他の値に含まれるだけで落ちる。その表のファイルの、番号の欄の値として比べる
             if (serials.Count > 0)
             {

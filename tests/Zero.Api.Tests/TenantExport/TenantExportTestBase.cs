@@ -331,14 +331,24 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         ("records.record_version", "records.record_version", "records/record_version.ndjson", []),
     ];
 
-    /// <summary>行の比較（7.1節の (1)）の対象の表の、その医療機関の全行を、全部の列で比べられる文字列にして読む。書き出さない列は除く（作り直した列は含める）。</summary>
+    /// <summary>
+    /// 取り込み先で番号を振り直す表（設計メモ 3.1節。#384）。DB 全体で1つの連番の番号（id）は、値ではなく、その医療機関の中での並びの順（1から）で比べる。
+    /// 番号を書き出したまま入れると、書き出した側が共有の連番を動かせるため（#394 のレビュー）。
+    /// </summary>
+    protected static readonly IReadOnlySet<string> RenumberedOnImport = new HashSet<string>(StringComparer.Ordinal) { "access.staff_role_change" };
+
+    /// <summary>
+    /// 行の比較（7.1節の (1)）の対象の表の、その医療機関の全行を、全部の列で比べられる文字列にして読む。書き出さない列は除く（作り直した列は含める）。
+    /// 取り込み先で番号を振り直す表（<see cref="RenumberedOnImport"/>）の id は、医療機関の中での番号の順位に置き換える（並びの順まで比べる）。
+    /// </summary>
     protected static async Task<SortedDictionary<string, List<string>>> SnapshotAsync(TestDatabase db, Guid tenantId)
     {
         var result = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var (table, _, _, notExported) in InScope)
         {
             var drop = string.Concat(notExported.Where(c => c != "name_kana_key").Select(c => $" - '{c}'"));
-            var sql = $"SELECT (to_jsonb(t) - 'tenant_id'{drop})::text AS j FROM {table} t WHERE t.tenant_id = @t ORDER BY 1";
+            var rank = RenumberedOnImport.Contains(table) ? " || jsonb_build_object('id', row_number() OVER (ORDER BY t.id))" : "";
+            var sql = $"SELECT ((to_jsonb(t) - 'tenant_id'{drop}){rank})::text AS j FROM {table} t WHERE t.tenant_id = @t ORDER BY 1";
             result[table] = await TextsAsync(db, sql, ("t", tenantId));
         }
 
