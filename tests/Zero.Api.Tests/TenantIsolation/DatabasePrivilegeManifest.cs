@@ -70,6 +70,12 @@ internal static class DatabasePrivilegeManifest
         ["reception.encounter_status_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["reception.encounter_state"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         ["reception.patient_day"] = new("SELECT", "INSERT", "UPDATE"),
+        // #345（docs/specs/appointments.md 5.1節）。予約と予約の出来事は追記だけ（SELECT・INSERT）、いまの状態は UPDATE まで。DELETE はどの表にも与えない。
+        // 性格（appointment・appointment_event は「確定版・保存期間あり」、appointment_state は「保存期間あり」）の正本は
+        // DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
+        ["reception.appointment"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.appointment_event"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.appointment_state"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         // #245（docs/specs/visit-flow.md 5.2節、ADR-0024）。記録と確定した版は追記だけ（SELECT・INSERT。確定した版を書き換え・削除させない。REQ-320 の3）。
         // 下書きは UPDATE まで（保存のたびに書き換える）。DELETE はどの表にも与えない（下書きの破棄は M3）。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["records.__ef_migrations_history"] = new(),

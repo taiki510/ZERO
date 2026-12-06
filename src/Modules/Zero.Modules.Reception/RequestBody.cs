@@ -54,6 +54,26 @@ internal sealed class RequestBody
 
     public bool Has(string name) => _properties.TryGetValue(name, out var value) && value.ValueKind != JsonValueKind.Null;
 
+    /// <summary>項目が送られたか（値が null でも送られたことにする。予約の変更で「担当医を外す」と「担当医を変えない」を分けるため）。</summary>
+    public bool Sent(string name) => _properties.ContainsKey(name);
+
+    /// <summary>整数の項目。無い・null は null。32ビットの整数でなければ誤りにして null。</summary>
+    public int? Int(string name, string message)
+    {
+        if (!_properties.TryGetValue(name, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number))
+        {
+            Errors[name] = [message];
+            return null;
+        }
+
+        return number;
+    }
+
     public JsonElement? Element(string name) => _properties.TryGetValue(name, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
 
     /// <summary>文字列の項目。無い・null は null。文字列でなければ誤りにして null。</summary>

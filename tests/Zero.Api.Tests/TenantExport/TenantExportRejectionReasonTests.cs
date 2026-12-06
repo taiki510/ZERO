@@ -62,7 +62,7 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
                 Rewrite(tampered, "patients/demographics_version.ndjson", rows => { rows[0]["address"] = "架空県の別の住所"; return rows; }, fixManifest: false);
                 break;
             case "e":
-                RewriteManifest(tampered, m => m["formatVersion"] = 2);
+                RewriteManifest(tampered, m => m["formatVersion"] = 99); // 読める版の一覧にない版（#345 で今の版が 2 になったので 2 から変えた）
                 break;
             case "f":
                 await Zero.Modules.Tenancy.TenancyModule.CreateTenantAsync(target.Database.OwnerConnectionString, Zero.Modules.Tenancy.TenantCode.Parse(a.Tenant.Code), "架空 同じコード", Ct);

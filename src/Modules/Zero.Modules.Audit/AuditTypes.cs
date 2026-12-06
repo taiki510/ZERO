@@ -87,6 +87,15 @@ public sealed partial class AuditAction
     public static readonly AuditAction ReceptionStatusChanged = Define("reception.status_changed", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction ReceptionListViewed = Define("reception.list_viewed", ChainKind.Audit);
 
+    // 予約（#345、docs/specs/appointments.md 8.2節）。患者IDは予約の行から取る。メモ・理由の文は入れない（8.3節）。
+    // appointment_created は、作成の応答が患者の識別情報を返すので閲覧の記録を兼ねる（8.1節）。appointment_list_viewed は患者IDを持たない。
+    public static readonly AuditAction ReceptionAppointmentCreated = Define("reception.appointment_created", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ReceptionAppointmentChanged = Define("reception.appointment_changed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ReceptionAppointmentStatusChanged = Define("reception.appointment_status_changed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ReceptionAppointmentListViewed = Define("reception.appointment_list_viewed", ChainKind.Audit);
+    public static readonly AuditAction ReceptionAppointmentViewed = Define("reception.appointment_viewed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ReceptionPatientAppointmentsViewed = Define("reception.patient_appointments_viewed", ChainKind.Audit, requiresPatient: true);
+
     // 診療録の下書きと確定（#245、docs/specs/visit-flow.md 8節）。患者IDは記録の行の値から取る。本文（4欄）は入れない（REQ-704 の2）。
     public static readonly AuditAction RecordDraftCreated = Define("record.draft_created", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordDraftSaved = Define("record.draft_saved", ChainKind.Audit, requiresPatient: true);
@@ -203,6 +212,12 @@ public sealed class AuditTargetType
 
     /// <summary>受付の状態の遷移（reception.encounter_status_change の行。#244）。</summary>
     public static readonly AuditTargetType EncounterStatusChange = new("encounter_status_change");
+
+    /// <summary>予約（reception.appointment の行。#345）。</summary>
+    public static readonly AuditTargetType Appointment = new("appointment");
+
+    /// <summary>予約の出来事（reception.appointment_event の行。#345）。</summary>
+    public static readonly AuditTargetType AppointmentEvent = new("appointment_event");
 
     /// <summary>診療録の記録（records.clinical_record の行。#245）。</summary>
     public static readonly AuditTargetType ClinicalRecord = new("clinical_record");

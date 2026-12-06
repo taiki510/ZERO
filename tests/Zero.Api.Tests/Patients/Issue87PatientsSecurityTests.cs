@@ -232,6 +232,9 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             // 会計連携の患者の対応（#246、visit-flow.md 7.3）。BillingLink のモジュールが足す。試験は BillingLink/Issue246BillingLinkAcceptanceTests.cs。
             "GET api/patients/{}/receipt-system-link",
             "POST api/patients/{}/receipt-system-link",
+            // 患者ごとの予約（#345、appointments.md 7.1）。Reception のモジュールが足す。患者の識別情報は返さない（8.1 の表に載せない口）。
+            // 試験は Reception/Issue345AppointmentAcceptanceTests.cs（AUDIT_patients_appointments_…）。
+            "GET api/patients/{}/appointments",
         ];
 
         var actual = Services.GetServices<EndpointDataSource>()

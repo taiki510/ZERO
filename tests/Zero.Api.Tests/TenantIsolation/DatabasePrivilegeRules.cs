@@ -40,6 +40,12 @@ internal static class DatabasePrivilegeRules
             ["reception.encounter_status_change"] = ["finalized", "retention"],
             ["reception.encounter_state"] = ["retention"],
 
+            // 予約と予約の出来事（#345、docs/specs/appointments.md 5.1節）。予約と出来事は追記だけ（誰がいつ作り・変え・取り消したか、その理由を書き換えさせない）。
+            // いまの状態は出来事に合わせて UPDATE するが、消させない。
+            ["reception.appointment"] = ["finalized", "retention"],
+            ["reception.appointment_event"] = ["finalized", "retention"],
+            ["reception.appointment_state"] = ["retention"],
+
             // 診療録の記録・下書き・確定した版（#245、docs/specs/visit-flow.md 5.2節、ADR-0024）。記録と確定した版は追記だけ（REQ-320 の3）。
             // 下書きは書き換えるが消させない。
             ["records.clinical_record"] = ["finalized", "retention"],

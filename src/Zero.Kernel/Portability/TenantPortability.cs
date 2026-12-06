@@ -9,8 +9,9 @@ namespace Zero.Kernel.Portability;
 /// <summary>
 /// 書き出しの形の項目の種類（docs/specs/tenant-export.md 5.3節）。1つの種類が1つのファイルになる。
 /// <paramref name="Fields"/> は JSON の項目名で、書き出しの照会の列の順と同じ順に並べる（照会の列を左から順にこの名前で書く）。
+/// <paramref name="SinceFormatVersion"/> は、この種類を足した形の版（5.4節）。それより前の版の書き出しにはこのファイルがなく、取り込みでは0件として読む。
 /// </summary>
-public sealed record PortableItemType(string Name, string Path, IReadOnlyList<string> Fields);
+public sealed record PortableItemType(string Name, string Path, IReadOnlyList<string> Fields, int SinceFormatVersion = 1);
 
 /// <summary>
 /// 医療機関単位の書き出しと取り込みの口（docs/specs/tenant-export.md 3節、ADR-0028 の決定2・7）。各モジュールが自分の項目の種類を受け持つ。

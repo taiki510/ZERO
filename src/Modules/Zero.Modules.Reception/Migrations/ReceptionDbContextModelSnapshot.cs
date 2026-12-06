@@ -23,6 +23,232 @@ namespace Zero.Modules.Reception.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Zero.Modules.Reception.AppointmentEventRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AppointmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("appointment_id");
+
+                    b.Property<Guid?>("AttendingPhysician")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attending_physician");
+
+                    b.Property<string>("CancelReasonKind")
+                        .HasColumnType("text")
+                        .HasColumnName("cancel_reason_kind");
+
+                    b.Property<string>("Cause")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("cause");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("department_id");
+
+                    b.Property<int>("DurationMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("duration_minutes");
+
+                    b.Property<Guid?>("EncounterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("encounter_id");
+
+                    b.Property<string>("FromStatus")
+                        .HasColumnType("text")
+                        .HasColumnName("from_status");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Memo")
+                        .HasColumnType("text")
+                        .HasColumnName("memo");
+
+                    b.Property<int?>("PreviousSequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("previous_sequence");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("sequence");
+
+                    b.Property<DateOnly>("ServiceDate")
+                        .HasColumnType("date")
+                        .HasColumnName("service_date");
+
+                    b.Property<TimeOnly>("StartTime")
+                        .HasColumnType("time without time zone")
+                        .HasColumnName("start_time");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("ToStatus")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("to_status");
+
+                    b.HasKey("Id")
+                        .HasName("pk_appointment_event");
+
+                    b.HasAlternateKey("TenantId", "AppointmentId", "Sequence")
+                        .HasName("ak_appointment_event_tenant_id_appointment_id_sequence");
+
+                    b.HasAlternateKey("TenantId", "AppointmentId", "Sequence", "ToStatus")
+                        .HasName("ak_appointment_event_tenant_id_appointment_id_sequence_to_stat");
+
+                    b.HasAlternateKey("TenantId", "AppointmentId", "Sequence", "ToStatus", "ServiceDate")
+                        .HasName("ak_appointment_event_tenant_id_appointment_id_sequence_to_stat1");
+
+                    b.HasIndex("TenantId", "DepartmentId")
+                        .HasDatabaseName("ix_appointment_event_tenant_id_department_id");
+
+                    b.ToTable("appointment_event", "reception", t =>
+                        {
+                            t.HasCheckConstraint("ck_appointment_event_cancel_reason_kind", "cancel_reason_kind IN ('patient_request','clinic','entered_in_error','other')");
+
+                            t.HasCheckConstraint("ck_appointment_event_cancel_reason_kind_presence", "(cause = 'cancelled') = (cancel_reason_kind IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_appointment_event_cause", "(from_status IS NULL AND cause = 'created' AND to_status = 'booked') OR (from_status IS NOT NULL AND (cause, from_status, to_status) IN (('arrived', 'booked', 'arrived'), ('cancelled', 'booked', 'cancelled'), ('changed', 'booked', 'booked'), ('encounter_cancelled', 'arrived', 'booked'), ('fulfilled', 'arrived', 'fulfilled'), ('marked_noshow', 'booked', 'noshow'), ('noshow_reverted', 'noshow', 'booked')))");
+
+                            t.HasCheckConstraint("ck_appointment_event_duration", "duration_minutes BETWEEN 5 AND 480");
+
+                            t.HasCheckConstraint("ck_appointment_event_encounter", "(to_status IN ('arrived','fulfilled')) = (encounter_id IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_appointment_event_from_status", "(previous_sequence IS NULL) = (from_status IS NULL)");
+
+                            t.HasCheckConstraint("ck_appointment_event_kind", "kind IN ('consultation','test_only','nutrition_guidance')");
+
+                            t.HasCheckConstraint("ck_appointment_event_memo", "memo IS NULL OR char_length(memo) BETWEEN 1 AND 500");
+
+                            t.HasCheckConstraint("ck_appointment_event_other_reason", "cancel_reason_kind IS DISTINCT FROM 'other' OR reason IS NOT NULL");
+
+                            t.HasCheckConstraint("ck_appointment_event_previous_sequence", "(sequence = 1 AND previous_sequence IS NULL) OR (sequence > 1 AND previous_sequence IS NOT NULL AND previous_sequence = sequence - 1)");
+
+                            t.HasCheckConstraint("ck_appointment_event_reason", "reason IS NULL OR char_length(reason) BETWEEN 1 AND 200");
+
+                            t.HasCheckConstraint("ck_appointment_event_reason_cause", "reason IS NULL OR cause IN ('cancelled','noshow_reverted','changed')");
+
+                            t.HasCheckConstraint("ck_appointment_event_sequence", "sequence >= 1");
+
+                            t.HasCheckConstraint("ck_appointment_event_start_time", "date_part('second', start_time) = 0");
+
+                            t.HasCheckConstraint("ck_appointment_event_to_status", "to_status IN ('booked','arrived','fulfilled','noshow','cancelled')");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Reception.AppointmentRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CreateRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("create_request_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<bool>("IdentityLinkAcknowledged")
+                        .HasColumnType("boolean")
+                        .HasColumnName("identity_link_acknowledged");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_appointment");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_appointment_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "Id", "PatientId")
+                        .HasName("ak_appointment_tenant_id_id_patient_id");
+
+                    b.HasIndex("TenantId", "PatientId")
+                        .HasDatabaseName("ix_appointment_tenant_id_patient_id");
+
+                    b.HasIndex("TenantId", "CreatedBy", "CreateRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_appointment_tenant_id_created_by_create_request_id");
+
+                    b.ToTable("appointment", "reception");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Reception.AppointmentStateRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("AppointmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("appointment_id");
+
+                    b.Property<int>("LastSequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("last_sequence");
+
+                    b.Property<DateOnly>("ServiceDate")
+                        .HasColumnType("date")
+                        .HasColumnName("service_date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("TenantId", "AppointmentId")
+                        .HasName("pk_appointment_state");
+
+                    b.HasIndex("TenantId", "ServiceDate")
+                        .HasDatabaseName("ix_appointment_state_tenant_id_service_date");
+
+                    b.HasIndex("TenantId", "AppointmentId", "LastSequence", "Status", "ServiceDate")
+                        .HasDatabaseName("ix_appointment_state_tenant_id_appointment_id_last_sequence_st");
+
+                    b.ToTable("appointment_state", "reception");
+                });
+
             modelBuilder.Entity("Zero.Modules.Reception.DepartmentRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -286,6 +512,44 @@ namespace Zero.Modules.Reception.Migrations
 
                             t.HasCheckConstraint("ck_encounter_status_change_to_status", "to_status IN ('accepted','in_examination','examination_finished','awaiting_billing','cancelled')");
                         });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Reception.AppointmentEventRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Reception.AppointmentRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "AppointmentId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_appointment_event_appointment_tenant_id_appointment_id");
+
+                    b.HasOne("Zero.Modules.Reception.DepartmentRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "DepartmentId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_appointment_event_department_tenant_id_department_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Reception.AppointmentStateRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Reception.AppointmentRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "AppointmentId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_appointment_state_appointment_tenant_id_appointment_id");
+
+                    b.HasOne("Zero.Modules.Reception.AppointmentEventRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "AppointmentId", "LastSequence", "Status", "ServiceDate")
+                        .HasPrincipalKey("TenantId", "AppointmentId", "Sequence", "ToStatus", "ServiceDate")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_appointment_state_appointment_event_tenant_id_appointment_i");
                 });
 
             modelBuilder.Entity("Zero.Modules.Reception.EncounterRow", b =>

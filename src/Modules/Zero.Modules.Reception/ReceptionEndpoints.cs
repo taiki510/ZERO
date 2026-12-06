@@ -330,7 +330,7 @@ internal static class ReceptionEndpoints
         return Results.Ok(new { serviceDate = Iso(today), serverNow = now, items });
     }
 
-    private static string SexCode(Sex sex) => sex switch
+    internal static string SexCode(Sex sex) => sex switch
     {
         Sex.Male => "male",
         Sex.Female => "female",

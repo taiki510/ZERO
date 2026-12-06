@@ -24,7 +24,7 @@ namespace Zero.Api;
 /// </summary>
 internal static class TenantPortabilityCommands
 {
-    public const int FormatVersion = 1;
+    public const int FormatVersion = PortableFolderReader.CurrentVersion;
 
     /// <summary>呼ぶ順（ADR-0023 の依存の向き。監査の記録庫は最後）。Tenancy は目録に書く。</summary>
     private static readonly string[] SectionOrder = ["access", "patients", "reception", "records", "audit"];
