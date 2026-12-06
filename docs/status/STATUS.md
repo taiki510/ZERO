@@ -1,4 +1,4 @@
-最終更新：2026-12-07 457周（#397 が再レビューで要修正、developer-396 を直しに起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-07 458周（developer-396 の直しの最中。keep で続けさせた）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
