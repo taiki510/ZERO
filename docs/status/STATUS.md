@@ -1,4 +1,4 @@
-最終更新：2026-12-06 410周（code-reviewer が #388 を承認（6bdf62e）。security-reviewer を再起動。承認後に gate-change-approved を付けて取り込む）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 411周（security-reviewer が #388 を承認。gate-change-approved を付けて #388（#380）を取り込んだ。#387・#383 のCIを流し直し）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -17,8 +17,8 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 進行中
 
-- #379（段2）：PR #383 は code-reviewer が要修正（必須1：変更後のCIの段の時間をPR本文に書く。コードの直しはなし）。バックエンドCIは再実行（2回目）も20分で cancelled（試験の遅さ。#380 の対象）→ 再実行を重ねず #380 の取り込みを待つ。その後CIを流し直し、developer を起動し直し、本文に実測を書かせて code-reviewer を再度起動。developer-379 は区切り済み。#380（段2、devops。408周に risk:A へ直した。security-reviewer 要修正（区分）→ clinical-safety-reviewer 起動、security は要修正（区分）→ 直し済み、clinical-safety は承認（409周）、code・clinical は 6bdf62e で承認済み、security-reviewer を再起動（410周）。承認がそろったら gate-change-approved。#388 を取り込んだら #387・#383 のCIを流し直す）：PR #388 を出した（関門の Directory.Build.props に触れる。取り込み前に code・security の承認と gate-change-approved が要る）。CIは REQ202_2 が1件失敗（409）→ devops-380（直し、90分）を405周に起動。直ったらCIを確かめて code・security-reviewer。どちらも priority:high
-- #381（#376 の受入テストPR）：3者承認済み（dd4a81a）。画面CIは実装前のため落ちる（想定どおり）。developer-376（opus）が実装し PR #387 を出した（398周）。401周：code-reviewer が要修正（必須1：食い違い(b)の組の試験不足）→ developer-387 が 91be3ef で直しをプッシュ済み（403周）。バックエンドCIと運用スクリプトCIが通ったら code-reviewer を再起動。security・clinical は承認済みだが、直しの内容によっては見直す
+- #379（段2）：PR #383 は code-reviewer が要修正（必須1：変更後のCIの段の時間をPR本文に書く）。#380 は取り込み済み（411周、バックエンドの試験は CI で約4分）。#383 を main に更新してCIを流し直し済み。通ったら developer を起動し直し、本文に実測を書かせて code-reviewer を再度起動。priority:high
+- #381（#376 の受入テストPR）：3者承認済み（dd4a81a）。画面CIは実装前のため落ちる（想定どおり）。developer-376（opus）が実装し PR #387 を出した（398周）。401周：code-reviewer が要修正（必須1：食い違い(b)の組の試験不足）→ developer-387 が 91be3ef で直しをプッシュ済み（403周）。#388 取り込み後に main へ更新してCIを流し直し済み（411周）。通ったら code-reviewer を再起動。security・clinical は承認済みだが、直しの内容によっては見直す
 - #306（段3・H1、リスクA、親）：T-1=#345・T-2=#368 取り込み済み。T-3=#376（予約の画面）：設計メモ PR #377 を取り込み済み（388周、3者承認）。qa-376 は再起動で中断したがPR #381 は出ている。受入テストのPRができたら3者のうち内容に合う確かめ → developer（opus）が受入テストのブランチの上に実装。U3 は #378（before-production）。T-4（医師の2人目、CASE-01 の数え直し）はその後
 - #289（#246 の画面B）・#272・#308・#307：担当は動いていない。#306 の流れの後に状態を確かめて着手する
 - #228（段2）：試しの3件は使い切り済み。見直しは #212
