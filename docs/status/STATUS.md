@@ -1,4 +1,4 @@
-最終更新：2026-12-06 394周目（#381 の clinical-safety 承認、developer-376 を起動。#379 は PR #383 が出た、#380 は動作中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 395周目（PR #383 が出た→code-reviewer-383 を起動、developer-379 に区切りを依頼）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -17,7 +17,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 進行中
 
-- #379（段2）：PR #383 が出た。CIが通ったら code-reviewer。#380（段2、devops）：動作中。PRができたら code-reviewer（関門に触れれば security-reviewer も）。どちらも priority:high
+- #379（段2）：PR #383 が出た（バックエンドCI待ち）。code-reviewer-383 を起動済み。developer-379 には区切りを依頼。#380（段2、devops）：動作中。PRができたら code-reviewer（関門に触れれば security-reviewer も）。どちらも priority:high
 - #381（#376 の受入テストPR）：3者承認済み（dd4a81a）。画面CIは実装前のため落ちる（想定どおり）。developer-376（opus）が394周に起動、このブランチの上で実装
 - #306（段3・H1、リスクA、親）：T-1=#345・T-2=#368 取り込み済み。T-3=#376（予約の画面）：設計メモ PR #377 を取り込み済み（388周、3者承認）。qa-376 は再起動で中断したがPR #381 は出ている。受入テストのPRができたら3者のうち内容に合う確かめ → developer（opus）が受入テストのブランチの上に実装。U3 は #378（before-production）。T-4（医師の2人目、CASE-01 の数え直し）はその後
 - #289（#246 の画面B）・#272・#308・#307：担当は動いていない。#306 の流れの後に状態を確かめて着手する
