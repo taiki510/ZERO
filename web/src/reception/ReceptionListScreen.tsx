@@ -23,6 +23,8 @@ type Props = {
   onOpenExam: (row: EncounterRow) => void
   /** ［会計連携を開く］（14.3節）：行の患者を開いてから、その受付の会計連携（画面B）を開く。 */
   onOpenBilling: (row: EncounterRow) => void
+  /** 開いたときに選ぶ受付（予約一覧の［受付一覧で見る］。appointments.md 13.4）。 */
+  initialSelect?: string | null
 }
 
 type Load = { kind: 'loading' } | { kind: 'ok' } | { kind: 'failed'; message: string }
@@ -36,7 +38,7 @@ function rowIdentity(row: EncounterRow): string {
   return `患者ID ${formatPatientNumber(row.patientNumber)}  ${row.name}（${row.nameKana}）`
 }
 
-export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling }: Props) {
+export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, initialSelect = null }: Props) {
   const canManage = useHasPermission(PERM.manage)
   const canExam = useHasPermission(PERM.exam)
   const canBilling = useHasPermission(PERM.billing)
@@ -47,8 +49,10 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [cancelTarget, setCancelTarget] = useState<EncounterRow | null>(null)
   const [done, setDone] = useState<string | null>(null)
+  /** 受付の取消で予約が戻らなかった（予約から作った受付なのに restoredAppointmentId がない。HZ-206。appointments.md 13.10）。 */
+  const [notRestored, setNotRestored] = useState(false)
   /** 読む求め。n を進めると読み直す。select はその後に選ぶ受付、focus はその行にフォーカスを移すか。 */
-  const [request, setRequest] = useState<{ n: number; select?: string; focus: boolean }>({ n: 0, focus: true })
+  const [request, setRequest] = useState<{ n: number; select?: string; focus: boolean }>({ n: 0, focus: true, select: initialSelect ?? undefined })
   /** 読み終えた後にフォーカスを移す行（n は求めの番号。同じ行でも求めのたびに移す）。 */
   const [focusTarget, setFocusTarget] = useState<{ id: string; n: number } | null>(null)
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
@@ -153,6 +157,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
       </div>
       {list !== null && <p className="reception-attention">{attentionSummary(items)}</p>}
       {done !== null && <Notice kind="done">{done}</Notice>}
+      {notRestored && (
+        <Notice kind="warning">
+          要確認：受付は取り消しましたが、結び付いていた予約を予約済みに戻せませんでした（予約の状態が受付と食い違っています）。予約一覧で確かめ、管理者に知らせてください。
+        </Notice>
+      )}
       {load.kind === 'failed' && <Notice kind="error">{load.message}</Notice>}
       {list === null && busy && <p role="status">本日の受付を読み込んでいます…</p>}
       {list !== null && items.length === 0 && load.kind === 'ok' && <p>本日（{formatServiceDate(list.serviceDate)}）の受付はまだありません。</p>}
@@ -208,7 +217,10 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                       }
                     }}
                   >
-                    <td className="nowrap">{formatTime(row.acceptedAt)}</td>
+                    <td className="nowrap">
+                      {formatTime(row.acceptedAt)}
+                      {row.appointmentId !== null && <span className="row-marks-inline">　予約</span>}
+                    </td>
                     <td className="nowrap">{list === null ? '―' : waitingText(row, list.serverNow)}</td>
                     <td className="nowrap">
                       <PatientNumber value={row.patientNumber} />
@@ -266,6 +278,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                   disabled={busy || selected.status === 'examination_finished' || selected.status === 'awaiting_billing'}
                   onClick={() => {
                     setDone(null)
+                    setNotRestored(false)
                     setCancelTarget(selected)
                   }}
                 >
@@ -284,10 +297,13 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             setCancelTarget(null)
             if (reloadList) reload({ select: target.encounterId, focus: true })
           }}
-          onDone={() => {
+          onDone={(restoredAppointmentId) => {
             const target = cancelTarget
             setCancelTarget(null)
-            setDone(`受付を取り消しました：${rowIdentity(target)}  ${formatTime(target.acceptedAt)} 受付`)
+            // 予約から作った受付なら、予約が戻ったかを知らせる（13.10）。戻らなかったときは受付の取消は成功として出し、別に「要確認」を出す（HZ-206）。
+            const restored = restoredAppointmentId !== null ? '　結び付いていた予約を予約済みに戻しました。正しい患者で受け付け直すときは、予約一覧から開いてください。' : ''
+            setNotRestored(target.appointmentId !== null && restoredAppointmentId === null)
+            setDone(`受付を取り消しました：${rowIdentity(target)}  ${formatTime(target.acceptedAt)} 受付${restored}`)
             reload({ select: target.encounterId, focus: true })
           }}
         />
@@ -300,7 +316,8 @@ type CancelProps = {
   row: EncounterRow
   /** 閉じる。reloadList が true なら一覧を読み直す（サーバーの状態が画面と違うと分かったとき）。 */
   onClose: (reloadList: boolean) => void
-  onDone: () => void
+  /** 取り消した。restoredAppointmentId は、この取消で予約済みに戻した予約（なければ null）。 */
+  onDone: (restoredAppointmentId: string | null) => void
 }
 
 const REASON_MAX = 200
@@ -326,7 +343,7 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
     try {
       const r = await cancelEncounter(row.encounterId, row.patientId, trimmed)
       if (r.ok) {
-        onDone()
+        onDone(r.value.restoredAppointmentId)
         return
       }
       const p = r.problem
@@ -392,6 +409,11 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
             {trimmed === '' ? '理由を入れると［取消にする］を押せます' : tooLong ? `理由は${REASON_MAX}文字以内で入れてください（いま ${trimmed.length}文字）` : `${trimmed.length}／${REASON_MAX}文字`}
           </p>
           {fieldError !== null && <span className="field-error">{fieldError}</span>}
+          {row.appointmentId !== null && (
+            <p>
+              この受付は予約から作りました。取り消すと、予約は『予約済み』に戻ります（予約は取り消されません）。予約の患者が誤っていたときは、予約一覧で予約を『登録の誤り』で取り消してください。
+            </p>
+          )}
           <p>取り消した受付は元に戻せません。受付一覧には「取消」として残ります。</p>
           {error !== null && <Notice kind="error">{error}</Notice>}
           <div className="dialog-actions">

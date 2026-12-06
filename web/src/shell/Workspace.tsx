@@ -22,6 +22,8 @@ import { BillingScreen } from '../billing/BillingScreen'
 import { ExamScreen } from '../records/ExamScreen'
 import type { EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
+import type { AppointmentListRow, AppointmentRow } from '../appointments/api'
+import { AppointmentListScreen } from '../appointments/AppointmentListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
 import { Dialog, Notice } from '../patients/ui'
 import { PatientBanner, type PatientRef } from './PatientBanner'
@@ -44,7 +46,7 @@ type Props = {
   onLogout: () => Promise<void>
 }
 
-type View = 'home' | 'reception' | 'search' | 'register' | 'patient' | 'reviews' | 'links' | 'exam' | 'billing'
+type View = 'home' | 'reception' | 'appointments' | 'search' | 'register' | 'patient' | 'reviews' | 'links' | 'exam' | 'billing'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -63,6 +65,9 @@ const PERM = {
   reception: 'appointment.manage.view',
   /** 会計連携（画面B。visit-flow.md 14.2節）を見る。医師・看護師・医事職員。操作（billing.operate）は画面の中で出し分ける。 */
   billing: 'billing.operate.view',
+  /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
+  appointments: 'appointment.manage.view',
+  nutritionAppointments: 'appointment.manage.nutrition.view',
 } as const
 
 export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, onLock, onLogout }: Props) {
@@ -84,6 +89,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [examDirty, setExamDirty] = useState(false)
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
+  /**
+   * 予約一覧の［患者を開いて受け付ける］で開いた回の、結び付ける予約（appointments.md 13.6）。token は開いた回の印で、
+   * 画面Cにはこの回だけに渡す（別の患者・別の回を開いたら当たらない。13.2）。
+   */
+  const [acceptFrom, setAcceptFrom] = useState<{ token: number; row: AppointmentRow; today: string } | null>(null)
+  /** 受付一覧を開いたときに選ぶ受付（予約一覧の［受付一覧で見る］）。 */
+  const [receptionSelect, setReceptionSelect] = useState<{ id: string | null; n: number }>({ id: null, n: 0 })
   /** 診察画面の「離れる前の保存」（保存できた・保存するものがなければ true）。 */
   const examFlush = useRef<(() => Promise<boolean>) | null>(null)
   const registerExamFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
@@ -162,7 +174,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
   const openPatient = useCallback(
-    async (patientId: PatientId, identity: string, after?: { notices?: readonly ReactNode[]; compare?: boolean }): Promise<boolean> => {
+    async (
+      patientId: PatientId,
+      identity: string,
+      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string } },
+    ): Promise<boolean> => {
       const mine = ++generation.current
       pendingOpen.current = mine
       setOpenError(null)
@@ -207,6 +223,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         setNotices(after?.notices ?? [])
         setCompare(after?.compare ?? false)
+        // 結び付ける予約は、開いた患者が予約の患者と同じときだけ渡す（違えば渡さない。サーバーも 409 で止める）。
+        setAcceptFrom(after?.acceptFrom !== undefined && after.acceptFrom.row.patientId === result.detail.patientId ? { token, ...after.acceptFrom } : null)
         setPatientDirty(false)
         setView('patient')
         return true
@@ -430,6 +448,21 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     }, row.name !== null ? `${row.name}さん` : identityText(row))
   }
 
+  /** 予約一覧の［患者を開いて受け付ける］（13.6）：患者を開く口をそのまま通し、開いた回の画面Cで受付の段（予約から）を開く。 */
+  const openAppointmentAccept = (row: AppointmentListRow, today: string) => {
+    guard(() => void openPatient(row.patientId, identityText(row), { acceptFrom: { row, today } }), row.name !== null ? `${row.name}さん` : identityText(row))
+  }
+
+  /** ［受付一覧で見る］：受付一覧を開き、その受付の行を選ぶ。 */
+  const showEncounter = (encounterId: string | null) => {
+    guard(() => {
+      setReceptionSelect((r) => ({ id: encounterId, n: r.n + 1 }))
+      setOpenError(null)
+      setSearchNotice(null)
+      setView('reception')
+    })
+  }
+
   /** 帯2の「同一人物の疑い」から開く。帯2には相手の氏名を出さないが、開く前の知らせには、印の相手の氏名を書く（UI-3-8）。 */
   const openLinked = (patientId: PatientId, patientNumber: string) => {
     const other = opened?.detail.identityLinks.find((l) => l.otherPatient?.patientId === patientId)?.otherPatient ?? null
@@ -565,6 +598,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           <nav aria-label="業務の行き先" className="workspace-nav">
             <ul>
               {navItem('reception', '受付一覧', PERM.reception)}
+              {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
               {navItem('search', '患者を探す（F2）', PERM.read)}
               {navItem('register', '新しい患者を登録する', PERM.register)}
               {navItem(
@@ -582,10 +616,22 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {view === 'reception' &&
               (can(PERM.reception) ? (
                 <ReceptionListScreen
+                  key={receptionSelect.n}
+                  initialSelect={receptionSelect.id}
                   onOpenPatient={(row) => openFromList(row.patientId, identityText(row), row.name)}
                   onSearch={() => go('search')}
                   onOpenExam={openExam}
                   onOpenBilling={openBilling}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'appointments' &&
+              (can(PERM.appointments) || can(PERM.nutritionAppointments) ? (
+                <AppointmentListScreen
+                  onOpenPatient={(row) => openFromList(row.patientId, identityText(row), row.name)}
+                  onAccept={openAppointmentAccept}
+                  onShowEncounter={showEncounter}
                 />
               ) : (
                 denied
@@ -604,7 +650,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ) : null)}
             {view === 'patient' && opened !== null && (
               <PatientScreen
-                key={opened.ref.patientId}
+                key={`${opened.ref.patientId}:${opened.token}`}
+                acceptFrom={acceptFrom !== null && acceptFrom.token === opened.token ? { row: acceptFrom.row, today: acceptFrom.today } : null}
+                onShowEncounter={showEncounter}
+                onSearch={() => go('search')}
                 detail={opened.detail}
                 reload={reload}
                 notices={notices}

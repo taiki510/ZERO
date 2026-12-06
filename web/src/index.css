@@ -602,3 +602,35 @@ fieldset.form-row > legend.label {
 .billing-state-label.billing-attention {
   outline-offset: 2px;
 }
+
+/* 予約一覧の「要対応」「要確認」の行（appointments.md 13.3）。文字に加えて注意の枠を状態の列に付け、行の左端にも印の線を引く（赤は使わない。UI-8-4）。 */
+.attention-row > td:first-child {
+  border-left: 4px solid #1a1a1a;
+}
+
+/* 受付一覧の時刻の横の「予約」（13.10）。 */
+.row-marks-inline {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* 本人の確かめ（HZ-205。13.5・13.6）の枠と、ダイアログの使い分けの文。 */
+.birth-check .form-row {
+  margin-bottom: 0.25rem;
+}
+
+.dialog-notes {
+  margin: 0.25rem 0 0.5rem;
+  padding-left: 1.25rem;
+}
+
+.date-input {
+  width: 8.5rem;
+}
+
+.appointment-attention {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+}

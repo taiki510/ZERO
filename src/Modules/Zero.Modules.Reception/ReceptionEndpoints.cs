@@ -26,7 +26,9 @@ internal static class ReceptionEndpoints
 
     public static void Map(IEndpointRouteBuilder api)
     {
-        api.MapGet("/reception/options", OptionsAsync).RequireOperation(Operation.AppointmentManage);
+        // 予約の権限のどちらか（appointment.manage.nutrition は appointment.manage を持つ職種がすべて持つ）。管理栄養士が栄養指導の予約を作る段で診療科の候補を読む（appointments.md 13.11 の11）。
+        // 返すのは有効な診療科と医師の表示名だけで、患者の情報を含まない。予約の権限を持たない職種（管理者）は 403 のまま。
+        api.MapGet("/reception/options", OptionsAsync).RequireOperation(Operation.NutritionAppointmentManage);
         api.MapPost("/encounters", CreateAsync).RequireOperation(Operation.AppointmentManage);
         api.MapGet("/encounters", ListAsync).RequireOperation(Operation.AppointmentManageView);
         api.MapGet("/encounters/{encounterId}", GetAsync).RequireOperation(Operation.AppointmentManageView);

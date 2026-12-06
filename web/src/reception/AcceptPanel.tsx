@@ -2,10 +2,16 @@
 // 患者を開かずに受付を作る経路は置かない（受付の対象の患者を帯2と同じ患者に限る。UI-3-7）。
 // 3つの欄（診療科・担当医・来院の種類）には既定の値を入れない（前の患者の値や既定の値のまま、見ずに送られることを防ぐ）。
 // requestId は段を開くたびに作り、結果が分からない失敗では入力を変えさせずに同じ requestId・同じ内容で送り直す（7.1節）。
+// 予約から受け付ける形（docs/specs/appointments.md 13.6）：結び付ける予約を見せ、診療科・担当医に予約の値を入れ（14.4 の例外）、
+// 同じ読みの患者・同一人物の疑いの印がある患者では来院した方の生年月日を照らさせる（HZ-205）。本日の予約がある患者を［受付する］から
+// 開いたときは、どの予約で受け付けるか（予約なしを含む）を選ばせる（HZ-204）。
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import type { AppointmentRow } from '../appointments/api'
+import { BirthCheck } from '../appointments/BirthCheck'
+import { appointmentText, checkBirth, kindLabels, timeRange } from '../appointments/format'
 import { NetworkError } from '../patients/api'
 import { useFailureText } from '../patients/env'
-import { formatBirth, formatPatientNumber } from '../patients/format'
+import { formatBirth, formatDate, formatPatientNumber, sexLabels, type Sex } from '../patients/format'
 import type { PatientId } from '../patients/patientId'
 import { Notice, PatientNumber } from '../patients/ui'
 import {
@@ -28,6 +34,9 @@ export type AcceptTarget = {
   readonly nameKana: string
   readonly birthDate: string
   readonly age: number
+  readonly sex?: Sex
+  /** 同じ読みの患者がいる（帯2と同じ情報。予約から受け付けるときの本人の確かめに使う。HZ-205）。 */
+  readonly hasSameKana?: boolean
   /** 有効な同一人物の疑いの印の相手（帯2と同じ情報。REQ-103 の7）。 */
   readonly linkedPatients: readonly { readonly patientId: PatientId; readonly patientNumber: string; readonly name: string | null }[]
 }
@@ -40,6 +49,19 @@ type Props = {
   /** 印の相手の患者を開く（入力は引き継がない）。 */
   onOpenOther: (patientId: PatientId, identity: string, name: string | null) => void
   onDirtyChange: (dirty: boolean) => void
+  /** 予約一覧から開いたときの、結び付ける予約（予約一覧の行の値。患者は target と同じ）。 */
+  fromAppointment?: AppointmentRow | null
+  /**
+   * この患者の本日の予約（画面Cの予約の節で読んだもの。読み込み中は 'loading'、読めなければ 'failed'、予約を見る権限がなければ null）。
+   * 「本日のほかの予約」と「どの予約で受け付けるか」に使う。
+   */
+  todays?: readonly AppointmentRow[] | 'loading' | 'failed' | null
+  /** サーバーの今日（YYYY-MM-DD）。 */
+  today?: string | null
+  /** 段を閉じて、画面Cに誤りを残す（409 appointment-patient-mismatch など）。 */
+  onAbort?: (text: string) => void
+  /** ［受付一覧で見る］（409 appointment-already-arrived）。 */
+  onShowEncounter?: (encounterId: string | null) => void
 }
 
 type Phase = 'input' | 'sending' | 'unknown'
@@ -49,7 +71,36 @@ const REASON_MAX = 200
 const fieldLabels = { departmentId: '診療科', attendingPhysician: '担当医', visitKind: '来院の種類' } as const
 type Field = keyof typeof fieldLabels
 
-export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirtyChange }: Props) {
+/** 受け付けられる本日の予約（予約済み・来院せず。取り消し・受診済み・来院は除く）。 */
+function bookable(rows: readonly AppointmentRow[], today: string | null | undefined): AppointmentRow[] {
+  return rows.filter((r) => r.serviceDate === today && (r.status === 'booked' || r.status === 'noshow') && !r.encounterMismatch)
+}
+
+export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirtyChange, fromAppointment = null, todays = null, today = null, onAbort, onShowEncounter }: Props) {
+  const todaysRows = Array.isArray(todays) ? (todays as readonly AppointmentRow[]) : []
+  /** 画面Cの［受付する］から開き、本日の予約があるときは、どの予約で受け付けるかを選ばせる（最初はどれも選ばない）。 */
+  const choices = fromAppointment === null ? bookable(todaysRows, today) : []
+  /** 選んだ予約（'none' は予約なし、null はまだ選んでいない）。 */
+  const [choice, setChoice] = useState<string | null>(fromAppointment?.appointmentId ?? null)
+  /** 409 appointment-not-today・appointment-cancelled の後に［予約なしで受け付ける］を押した。 */
+  const [withoutAppointment, setWithoutAppointment] = useState(false)
+  const appointment = withoutAppointment
+    ? null
+    : fromAppointment ?? (choice !== null && choice !== 'none' ? (choices.find((c) => c.appointmentId === choice) ?? null) : null)
+  /** 409 appointment-noshow を受けた（段を開いた後に別の職員が来院せずにした）。 */
+  const [noShowNow, setNoShowNow] = useState(false)
+  const revert = appointment !== null && (appointment.status === 'noshow' || noShowNow)
+  const [birth, setBirth] = useState('')
+  const needsBirth = appointment !== null && (target.hasSameKana === true || target.linkedPatients.length > 0)
+  const birthOk = !needsBirth || checkBirth(birth, target.birthDate) === 'match'
+  const appointmentContext = fromAppointment !== null || choices.length > 0
+  const needsChoice = choices.length > 0 && choice === null
+  const todaysLoading = todays === 'loading'
+  const others = appointment === null ? [] : todaysRows.filter((r) => r.appointmentId !== appointment.appointmentId && r.serviceDate === today && r.status !== 'cancelled' && r.status !== 'fulfilled')
+  /** 409 の後に段の中に出す文と次の操作（13.6 の表）。 */
+  const [appointmentProblem, setAppointmentProblem] = useState<{ text: string; next: 'without' | 'show'; encounterId?: string | null } | null>(null)
+  const birthRef = useRef<HTMLInputElement>(null)
+  const choiceRef = useRef<HTMLInputElement>(null)
   const [options, setOptions] = useState<ReceptionOptions | null>(null)
   const [optionsError, setOptionsError] = useState<string | null>(null)
   const [departmentId, setDepartmentId] = useState('')
@@ -84,9 +135,18 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
   const sameDayActive = sameDay !== null && sameDay.departmentId === departmentId
   const locked = phase !== 'input'
 
+  /** 予約の値で入れた診療科・担当医（職員が入れた値ではないので、入力があることに数えない）。 */
+  const [prefilledValues, setPrefilledValues] = useState<{ departmentId: string; physician: string }>({ departmentId: '', physician: '' })
   useEffect(() => {
-    onDirtyChange(departmentId !== '' || physician !== '' || visitKind !== '' || reason !== '' || phase === 'unknown')
-  }, [departmentId, physician, visitKind, reason, phase, onDirtyChange])
+    onDirtyChange(
+      (departmentId !== '' && departmentId !== prefilledValues.departmentId) ||
+        (physician !== '' && physician !== prefilledValues.physician) ||
+        visitKind !== '' ||
+        reason !== '' ||
+        birth !== '' ||
+        phase === 'unknown',
+    )
+  }, [departmentId, physician, visitKind, reason, birth, phase, prefilledValues, onDirtyChange])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
   useEffect(() => {
@@ -112,14 +172,31 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
   useEffect(() => {
     if (options === null || focusedOnce.current) return
     focusedOnce.current = true
-    ;(needsAck ? ackRef.current : firstRef.current)?.focus()
-  }, [options, needsAck])
+    if (needsAck) ackRef.current?.focus()
+    else if (needsBirth) birthRef.current?.focus()
+    else if (choices.length > 0) choiceRef.current?.focus()
+    else if (appointment !== null) visitRef.current?.focus()
+    else firstRef.current?.focus()
+  }, [options, needsAck, needsBirth, choices.length, appointment])
 
   useEffect(() => {
     if (sameDay !== null) reasonRef.current?.focus()
   }, [sameDay])
 
   const empty = options !== null && (options.departments.length === 0 || options.physicians.length === 0)
+
+  // 予約の値を診療科・担当医の初めの値にする（13.6。14.4 の「既定の値を入れない」の例外）。来院の種類は入れない。
+  const prefilled = useRef<string | null>(null)
+  useEffect(() => {
+    if (options === null || appointment === null || prefilled.current === appointment.appointmentId) return
+    prefilled.current = appointment.appointmentId
+    const dept = options.departments.some((d) => d.id === appointment.department.id) ? appointment.department.id : ''
+    const ph = appointment.attendingPhysician
+    const phys = ph !== null && options.physicians.some((s) => s.staffId === ph.staffId) ? ph.staffId : ''
+    setDepartmentId(dept)
+    setPhysician(phys)
+    setPrefilledValues({ departmentId: dept, physician: phys })
+  }, [options, appointment])
 
   const send = async (body: CreateBody) => {
     lastBody.current = body
@@ -132,7 +209,27 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
         return
       }
       const p = r.problem
-      if (p.status === 409 && p.type === 'same-day-encounter-exists') {
+      if (p.status === 409 && p.type === 'appointment-patient-mismatch') {
+        onAbort?.('開いている患者と、予約の患者が違います。受け付けていません。予約一覧から、予約の患者を開き直してください。')
+        return
+      } else if (p.status === 404 && p.type === 'appointment-not-found') {
+        onAbort?.('この予約が見つかりません。予約一覧を読み直してください。')
+        return
+      } else if (p.status === 409 && p.type === 'appointment-not-today') {
+        setAppointmentProblem({ text: 'この予約は本日の予約ではありません。受け付けていません。来院した場合は予約なしで受け付けます。', next: 'without' })
+        setPhase('input')
+      } else if (p.status === 409 && p.type === 'appointment-cancelled') {
+        setAppointmentProblem({ text: 'この予約は取り消されています。受け付けていません。', next: 'without' })
+        setPhase('input')
+      } else if (p.status === 409 && p.type === 'appointment-noshow') {
+        // 送り直す本文が変わる（revertNoShow）ので、新しい requestId にする（7.1 の request-id-reused を避ける）。自動では送り直さない。
+        requestId.current = crypto.randomUUID()
+        setNoShowNow(true)
+        setPhase('input')
+      } else if (p.status === 409 && p.type === 'appointment-already-arrived') {
+        setAppointmentProblem({ text: 'この予約は、既に受け付けられています。', next: 'show', encounterId: typeof p.body.encounterId === 'string' ? p.body.encounterId : null })
+        setPhase('input')
+      } else if (p.status === 409 && p.type === 'same-day-encounter-exists') {
         setSameDay({ departmentId: body.departmentId, acceptedAt: existingAcceptedAt(p.body) })
         setPhase('input')
       } else if (p.status === 409 && p.type === 'identity-link-acknowledgement-required') {
@@ -184,13 +281,23 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
     } catch {
       // 時刻だけを出さない（受付はできている）。
     }
+    const from = body.appointmentId === undefined ? '' : `（予約 ${appointment?.startTime ?? ''} から${body.revertNoShow === true ? '。来院せずを戻しました' : ''}）`
     onAccepted(
-      `受付しました：患者ID ${formatPatientNumber(target.patientNumber)} ${target.name}　${departmentName}　担当 ${physicianName}　${visitKindLabels[body.visitKind]}${time}`,
+      `受付しました：患者ID ${formatPatientNumber(target.patientNumber)} ${target.name}　${departmentName}　担当 ${physicianName}　${visitKindLabels[body.visitKind]}${time}${from}`,
     )
   }
 
   const submit = () => {
-    if (phase !== 'input' || options === null || empty) return
+    if (phase !== 'input' || options === null || empty || todaysLoading) return
+    if (needsChoice) {
+      setFormError('この患者には本日の予約があります。どれで受け付けるか（予約なしを含む）を選んでください。')
+      choiceRef.current?.focus()
+      return
+    }
+    if (!birthOk) {
+      birthRef.current?.focus()
+      return
+    }
     const missing: Partial<Record<Field, string>> = {}
     if (departmentId === '') missing.departmentId = '診療科を選んでください'
     if (physician === '') missing.attendingPhysician = '担当医を選んでください'
@@ -221,7 +328,14 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
       visitKind,
       ...(sameDayReason !== undefined ? { sameDayReason } : {}),
       identityLinkAcknowledged: needsAck && acknowledged,
+      ...(appointment !== null ? { appointmentId: appointment.appointmentId, revertNoShow: revert } : {}),
     })
+  }
+
+  const sendWithout = () => {
+    requestId.current = crypto.randomUUID()
+    setWithoutAppointment(true)
+    setAppointmentProblem(null)
   }
 
   const onEnter = (e: KeyboardEvent) => {
@@ -234,12 +348,79 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
   const reasonTrimmed = reason.trim()
   const ackMissing = needsAck && !acknowledged
 
+  // 選択肢を読み終えるまでは段（region）を出さない（読み込み中の段で、対象の患者と結び付ける予約だけが先に出て、欄のない段を操作させないため）。
+  if (options === null && optionsError === null) return <p role="status">受付の選択肢を読み込んでいます…</p>
+
   return (
     <section aria-labelledby="accept-title" className="panel panel-attention" onKeyDown={locked ? undefined : onEnter}>
       <h2 id="accept-title">
-        受付を作る　対象：患者ID <PatientNumber value={target.patientNumber} />　{target.name}（{target.nameKana}）{formatBirth(target.birthDate, target.age)}
+        {appointment !== null ? '受付を作る（予約から）' : '受付を作る'}　対象：患者ID <PatientNumber value={target.patientNumber} />　{target.name}（{target.nameKana}）
+        {formatBirth(target.birthDate, target.age)}
+        {target.sex !== undefined ? `　${sexLabels[target.sex]}` : ''}
       </h2>
-      {options === null && optionsError === null && <p role="status">受付の選択肢を読み込んでいます…</p>}
+      {appointmentContext && <p>本人の確かめ：来院した方の診察券の患者ID、または氏名と生年月日を、上の対象の患者と照らしてください。</p>}
+      {needsBirth && (
+        <BirthCheck
+          label="来院した方の生年月日"
+          lead="来院した方に生年月日を言ってもらうか、保険証で確かめて入れてください。"
+          mismatchText={`対象の患者の生年月日（${formatDate(target.birthDate)}）と合いません。予約の患者が来院した方と違うかもしれません。受け付けずに、予約の患者を確かめてください。`}
+          remedy="予約の患者が誤っていたときは、予約を「登録の誤り」で取り消し、正しい患者を開いて予約なしで受け付けます。"
+          birthDate={target.birthDate}
+          value={birth}
+          onChange={setBirth}
+          disabled={locked}
+          inputRef={birthRef}
+        />
+      )}
+      {todaysLoading && <p role="status">予約を読み込んでいます…</p>}
+      {todays === 'failed' && fromAppointment === null && (
+        <Notice kind="warning">この患者の本日の予約を読み込めませんでした。予約のある患者は、予約一覧から受け付けてください。</Notice>
+      )}
+      {choices.length > 0 && !withoutAppointment && (
+        <fieldset className="plain form-row">
+          <legend className="label">この患者には本日の予約があります。どれで受け付けますか*</legend>
+          {choices.map((c, i) => (
+            <label key={c.appointmentId} className="choice">
+              <input
+                ref={i === 0 ? choiceRef : undefined}
+                type="radio"
+                name="accept-appointment"
+                checked={choice === c.appointmentId}
+                disabled={locked}
+                onChange={() => {
+                  setChoice(c.appointmentId)
+                  setNoShowNow(false)
+                }}
+              />
+              {`${timeRange(c)} ${c.department.name}${c.attendingPhysician === null ? '' : ` 担当 ${c.attendingPhysician.displayName ?? ''}`} ${kindLabels[c.kind]}${c.status === 'noshow' ? '（来院せず）' : ''} の予約で受け付ける`}
+            </label>
+          ))}
+          <label className="choice">
+            <input type="radio" name="accept-appointment" checked={choice === 'none'} disabled={locked} onChange={() => setChoice('none')} />
+            予約なしで受け付ける
+          </label>
+        </fieldset>
+      )}
+      {appointment !== null && (
+        <div>
+          <p>
+            <strong>結び付ける予約：{appointmentText(appointment, today)}</strong>
+            {appointment.hasMemo ? '（予約のメモあり）' : ''}
+          </p>
+          {others.length > 0 && (
+            <p>
+              この患者の本日のほかの予約：
+              {others.map((o) => `${timeRange(o)} ${kindLabels[o.kind]}（${o.status === 'noshow' ? '来院せず' : o.status === 'arrived' ? '来院' : '予約済み'}）`).join('、')}
+            </p>
+          )}
+          {revert && (
+            <div className="notice notice-warning">
+              <strong className="notice-label">注意：</strong>
+              この予約は「来院せず」になっています。受け付けると、来院せずを戻してから受け付けます（戻したことは予約の履歴に残ります）。
+            </div>
+          )}
+        </div>
+      )}
       {optionsError !== null && <Notice kind="error">{optionsError}</Notice>}
       {empty && <Notice kind="error">受付に使う診療科（または担当医の候補）が登録されていません。管理者に知らせてください。</Notice>}
       {options !== null && (
@@ -282,6 +463,7 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
                 {d.name}
               </label>
             ))}
+            {appointment !== null && departmentId !== '' && departmentId === prefilledValues.departmentId && <span className="field-hint">（予約の値）</span>}
             {errors.departmentId && (
               <span id="accept-dept-error" className="field-error">
                 {errors.departmentId}
@@ -307,6 +489,7 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
                 </option>
               ))}
             </select>
+            {appointment !== null && physician !== '' && physician === prefilledValues.physician && <span className="field-hint">（予約の値）</span>}
             {errors.attendingPhysician && (
               <span id="accept-physician-error" className="field-error">
                 {errors.attendingPhysician}
@@ -364,6 +547,22 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
               {errors.sameDayReason && <span className="field-error">{errors.sameDayReason}</span>}
             </div>
           )}
+          {appointmentProblem !== null && (
+            <div className="notice notice-error" role="alert">
+              <strong className="notice-label">エラー：</strong>
+              {appointmentProblem.text}
+              {appointmentProblem.next === 'without' && (
+                <button type="button" onClick={sendWithout}>
+                  予約なしで受け付ける
+                </button>
+              )}
+              {appointmentProblem.next === 'show' && onShowEncounter !== undefined && (
+                <button type="button" onClick={() => onShowEncounter(appointmentProblem.encounterId ?? null)}>
+                  受付一覧で見る
+                </button>
+              )}
+            </div>
+          )}
           {formError !== null && <Notice kind="error">{formError}</Notice>}
           {phase === 'unknown' && (
             <Notice kind="warning">
@@ -376,6 +575,8 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
             </button>
             <span className="spacer" />
             {ackMissing && <span className="field-hint">先に、この患者で受け付けるかを選んでください</span>}
+            {needsChoice && <span className="field-hint">先に、どの予約で受け付けるかを選んでください</span>}
+            {!birthOk && <span className="field-hint">来院した方の生年月日が対象の患者と合うと押せます</span>}
             {phase === 'unknown' ? (
               <button type="button" className="primary" onClick={() => lastBody.current !== null && void send(lastBody.current)}>
                 受付されたか確かめる
@@ -384,10 +585,26 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
               <button
                 type="button"
                 className="primary"
-                disabled={phase === 'sending' || empty || ackMissing || (sameDayActive && (reasonTrimmed === '' || reasonTrimmed.length > REASON_MAX))}
+                disabled={
+                  phase === 'sending' ||
+                  empty ||
+                  ackMissing ||
+                  needsChoice ||
+                  !birthOk ||
+                  todaysLoading ||
+                  (sameDayActive && (reasonTrimmed === '' || reasonTrimmed.length > REASON_MAX))
+                }
                 onClick={submit}
               >
-                {phase === 'sending' ? '受け付けています…' : sameDayActive ? '理由を付けて受付する' : '受付する'}
+                {phase === 'sending'
+                  ? '受け付けています…'
+                  : sameDayActive
+                    ? '理由を付けて受付する'
+                    : revert
+                      ? '来院せずを戻して受け付ける'
+                      : appointmentContext
+                        ? '受け付ける'
+                        : '受付する'}
               </button>
             )}
           </div>
