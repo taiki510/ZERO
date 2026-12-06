@@ -181,7 +181,14 @@ public sealed class Issue368AppointmentEncounterExportTests : TenantExportTestBa
               FROM reception.appointment_event WHERE appointment_id = @a AND sequence = 2
             """;
         Assert.Equal(1, await ExecAsync(Root.Database, Fulfil, ("a", Guid.Parse(l.AppointmentId))));
-        Assert.Equal(1, await ExecAsync(Root.Database, "UPDATE reception.appointment_state SET status = 'fulfilled', last_sequence = 3 WHERE appointment_id = @a", ("a", Guid.Parse(l.AppointmentId))));
+        // いまの状態は、取り込みの作り直しの決まり（ADR-0028 の決定6：最後の出来事の状態・予約の日・番号・時刻）と同じ値にしておく。
+        // そうしないと、正しい実装でも作り直した updated_at が元と合わず、下の比べが落ちる。
+        const string FulfilState = """
+            UPDATE reception.appointment_state s SET status = 'fulfilled', last_sequence = 3, updated_at = e.changed_at
+              FROM reception.appointment_event e
+             WHERE e.appointment_id = s.appointment_id AND e.sequence = 3 AND s.appointment_id = @a
+            """;
+        Assert.Equal(1, await ExecAsync(Root.Database, FulfilState, ("a", Guid.Parse(l.AppointmentId))));
         Assert.Equal(HttpStatusCode.OK, (await CancelAsync(l.S.Setup.Clerk, l.EncounterId, l.PatientId, "架空の理由")).StatusCode); // 6.4 の3：取消は通す
         Assert.Equal("fulfilled", (await TextsAsync(Root.Database, "SELECT status FROM reception.appointment_state WHERE appointment_id = @a", ("a", Guid.Parse(l.AppointmentId)))).Single());
 
