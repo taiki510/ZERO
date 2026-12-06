@@ -118,8 +118,9 @@ async function prepare(page: Page): Promise<Fixed> {
   const p1Nutrition = await book(p1, nutritionAt, 'nutrition_guidance', 30, null, true)
   const p1xVisit = await book(p1x, otherAt, 'consultation', 15, doctorB?.staffId ?? null, false)
 
-  // 起動した直後の初回の遅れを数に入れない（case-comparison.md の2節「環境」）：場面で読む口を、準備の利用者で1回ずつ読んでおく（何も書かない）。
-  for (const path of ['/api/appointments', `/api/patients/${p1.patientId}/appointments`, '/api/encounters', `/api/patients/${p1.patientId}`]) {
+  // 起動した直後の初回の遅れを数に入れない（case-comparison.md の2節「環境」）：場面で読む一覧と検索の口を、準備の利用者で1回ずつ読んでおく（何も書かない）。
+  // 患者ごとの口（患者の画面・患者の予約）は読むと P1 の操作の記録に閲覧の行が増えるので、ここでは読まない。
+  for (const path of ['/api/appointments', '/api/encounters']) {
     expect((await api(page, 'GET', path)).status).toBe(200)
   }
   expect((await api(page, 'POST', '/api/patients/search', { nameKanaPrefix: 'カクウ ハルコ' })).status).toBe(200)
