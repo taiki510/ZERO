@@ -1,4 +1,4 @@
-最終更新：2026-12-06 364周目（qa-370 は直しを eef749c でプッシュ済みのため区切りを頼んだ。終わったら code-reviewer を起動する）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 365周目（qa-370 は直し eef749c をプッシュして区切り済み。code-reviewer-370 を再レビューで起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -28,6 +28,8 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 - 消せずに残した作業コピー（未コミットの変更あり）：多数（`git worktree list` 参照）
 
 ## 次にやること
+
+- 365周：qa-370 の直し（eef749c、必須1・推奨1）を読んで ack。code-reviewer-370（30分、comment）を再レビューで起動。clinical は承認済み、security は承認済み。code 承認後に developer（opus）を #370 のブランチの上で起動し実装PRを出させる（Pending を外す）。
 
 - 362周：code-reviewer-370 は c3bae58 で要修正（必須1：通しの試験の updated_at が作り直しの値と合わず、正しい実装でも落ちる）。qa-370（直し、push、1時間）を起動。プッシュ後に code を再レビュー（clinical は承認済み、直しが試験の1箇所なので再度は不要）。承認後に developer（opus）を #370 のブランチの上で起動。lessons へ：管理用の接続で想定外の状態を作る試験は、作り直す表の列（updated_at など）を作り直しの決まりと同じ値にする。推奨：tenant-export.md の出力の決まりに取り込み成功時の予約ID・符号の出力を足す（qa の直しで）。
 
