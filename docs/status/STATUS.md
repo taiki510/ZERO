@@ -1,4 +1,4 @@
-最終更新：2026-12-06 385周目（PR #377：security が要修正 M1。architect を直しに起動。code は承認）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 386周目（PR #377：architect の直し待ち。code は承認、推奨4件は取り込み周に記録）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
