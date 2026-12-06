@@ -10,7 +10,8 @@ export const devTenant = 'kakuu-dev'
 export const devPassword = 'Kakuu-Pass-Dev01'
 const devSecondFactorText = 'Kakuu-Pass-Totp00001'
 
-export type DevUserId = 'dev-admin' | 'dev-doctor' | 'dev-nurse' | 'dev-dietitian' | 'dev-clerk'
+/** dev-doctor-b は代表症例の医師B（DevelopmentSeed.CaseUsers。#396）。予備の利用者への振り分けはしない。 */
+export type DevUserId = 'dev-admin' | 'dev-doctor' | 'dev-nurse' | 'dev-dietitian' | 'dev-clerk' | 'dev-doctor-b'
 
 /** 開くアプリのURL（末尾は /）。dev-app.sh が ZERO_APP_URL で渡す。 */
 export function appUrl(): string {

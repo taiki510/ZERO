@@ -261,6 +261,7 @@ print_info() {
   ブラウザで開くURL : $url
   医療機関コード    : $DEV_TENANT
   利用者ID          : ${DEV_USERS// /・}（職種ごとに1人。dev-admin は管理者で、診療の操作はできない）
+                      ほかに医師の2人目 dev-doctor-b（架空 医師B。代表症例の医師B。#396）
   パスワード        : $DEV_PASSWORD（全員共通。開発専用の値）
   ワンタイムコード  : scripts/dev-app.sh code で出す（同じ利用者で続けてログインするときは code --next）
   患者              : まだ入っていない（患者のモジュール #87 と生成器 #91 の後）
