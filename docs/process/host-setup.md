@@ -16,7 +16,7 @@ Windows 11 Home 端末
          └ Docker Engine
 ```
 
-仮想マシンには、オーナー本人の GitHub のログインを置かない。エージェントが使うのは、このリポジトリだけに権限を絞ったトークンだけ。
+仮想マシンには、オーナー本人の GitHub のログインを置かない。エージェントが使うのは、エージェント専用の GitHub のアカウント `taiki510-agent`（このリポジトリだけの共同作業者）のトークンだけ（手順5）。
 
 ## 手順
 
@@ -44,17 +44,21 @@ VMware Workstation Pro で新しい仮想マシンを作り、手順2の ISO か
 - ユーザー名：`zero`（パスワードは sudo のときに使う）
 - OpenSSH server を入れる（Windows のターミナルから `ssh zero@<仮想マシンのIPアドレス>` で入れるようになり、コマンドの貼り付けが楽になる。IPアドレスは仮想マシンの中で `ip -4 addr` で分かる）
 
-### 5. エージェント用の GitHub のトークンを作る
+### 5. エージェント用の GitHub のアカウントとトークンを用意する
 
-GitHub（オーナーのアカウント）の Settings → Developer settings → Personal access tokens → Fine-grained tokens で、新しいトークンを作る。
+エージェントは、オーナーの `taiki510` ではなく、専用のアカウント `taiki510-agent` で GitHub に書き込む（2026-12-02 から。`docs/process/workflow.md` の「オーナーの判断として扱うのは」、ADR-0017）。`owner-approved` を付けたのがオーナー本人かの確かめ（`.claude/hooks/check-merge-ready.sh`）も、「`taiki510` の書き込みだけをオーナーの判断として扱う」決まりも、エージェントのトークンが `taiki510-agent` のものであることを前提にしている。トークンをオーナーのアカウントで作ると、この2つが両方とも効かなくなるので、ここでは必ず `taiki510-agent` で作る。
 
-- Repository access：Only select repositories で `taiki510/ZERO` だけ
-- Permissions（Repository）：
-  - Read and write：Contents、Pull requests、Issues、Workflows
-  - Read-only：Actions、Administration（ランナーの状態を見るため）、Dependabot alerts
-- 有効期限：1年など。期限の前に作り直す
+1. （初めてのときだけ）`taiki510-agent` を、リポジトリの共同作業者にする
+   - オーナーのアカウント（`taiki510`）で、`taiki510/ZERO` の Settings → Collaborators → Add people から `taiki510-agent` を招待する。個人のリポジトリの共同作業者は、書き込みの権限（write）になる。管理の権限（admin）は与えない
+   - `taiki510-agent` でログインし直し、招待を受け入れる（届いたメールのリンクか、`https://github.com/taiki510/ZERO/invitations`）
+   - `taiki510-agent` は、ほかのリポジトリの共同作業者にも、組織（Organization）の一員にもしない。次のトークンは `taiki510-agent` が触れるすべてのリポジトリに効くので、トークンの範囲はこのアカウントが触れる範囲で絞る
+2. `taiki510-agent` でログインした状態で、Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic) で、新しいトークンを作る。作る前に、画面の右上のアイコンで、ログインしているのが `taiki510-agent` であることを確かめる
+   - Scopes：`repo`、`workflow`、`read:org` の3つだけ。2026-12-06 に仮想マシンで使っているトークンと同じ組み合わせ（`gh api -i user` の `X-OAuth-Scopes`）。`workflow` は `.github/workflows/` を変えるPRのプッシュに要る。`gh auth login` の説明は `gist` も最小に挙げるが、エージェントは gist を使わず、今のトークンは `gist` なしで動いている
+   - 有効期限：1年など。期限の前に作り直す
+   - fine-grained token（リポジトリと権限を細かく選べる新しい形式）は使えない。共同作業者として入っている他人のリポジトリ（`taiki510/ZERO` は `taiki510` のもの）に fine-grained token で書き込むことは、GitHub の文書が「まだ埋まっていない機能の差」に挙げている（「Managing your personal access tokens」、2026-12-06 に確認）
+3. 作ったトークンは、1Password の保管庫 Claude に、`taiki510-agent` のものと分かる名前で保存する
 
-作ったトークンは、1Password の保管庫 Claude に保存する。
+`taiki510-agent` は管理の権限を持たないので、このトークンでは、リポジトリの設定、シークレット、リポジトリ変数、ランナーの一覧（`gh api repos/taiki510/ZERO/actions/runners`）は見られず、変えられない。これらはオーナーのアカウントで行う（手順11・12）。
 
 ### 6. リポジトリを取ってくる
 
@@ -63,6 +67,12 @@ GitHub（オーナーのアカウント）の Settings → Developer settings �
 ```bash
 sudo apt-get update && sudo apt-get install -y gh git
 gh auth login --with-token
+gh api user --jq .login
+```
+
+最後のコマンドが `taiki510-agent` と出ることを確かめる。`taiki510` など別の名前が出たら、オーナーのアカウントのトークンを貼り付けている。先に進まず、`gh auth logout` してから、手順5の2のトークンでログインし直す。`taiki510-agent` と出たら、リポジトリを取ってくる。
+
+```bash
 gh repo clone taiki510/ZERO ~/ZERO
 ```
 
@@ -304,21 +314,21 @@ jq がないと、次のようになる（2026-12-03、仮想マシンで jq を
 ランナーは使い回されるので、悪意あるコードが一度でも動くと、以後のCIの結果を偽られうる（ADR-0010）。疑わしいときは次を行う。
 
 1. リポジトリ変数 `CI_RUNS_ON` を消して、CIをホストランナーに戻す
-2. GitHub で、エージェント用のトークンを削除する。Claude のトークンも無効にする（`claude setup-token` で作ったトークンを無効にする方法は【要確認】。新しいトークンを作るだけでは、古いものが有効なまま残るおそれがある）
+2. `taiki510-agent` でログインした GitHub で、エージェント用のトークンを削除する（Settings → Developer settings → Personal access tokens → Tokens (classic)。`gh auth login` をブラウザで済ませていた場合は、Settings → Applications → Authorized OAuth Apps の GitHub CLI を取り消す）。Claude のトークンも無効にする（`claude setup-token` で作ったトークンを無効にする方法は【要確認】。新しいトークンを作るだけでは、古いものが有効なまま残るおそれがある）
 3. Settings → Actions → Runners で、登録済みのランナーをすべて削除する
 4. 仮想マシンを手順10のスナップショット（ランナー登録前）に戻す
-5. 手順5（新しいトークンを作る）、`gh auth login --with-token` での再ログイン、手順8（Claude のトークン）、手順11（ランナー）、手順12（CIの切り替え）、手順13（PMの連続運転）をやり直す
+5. 手順5の2（`taiki510-agent` で新しいトークンを作る。共同作業者の招待はやり直さなくてよい）、手順6の `gh auth login --with-token` での再ログインと、`gh api user --jq .login` が `taiki510-agent` を返すことの確かめ、手順8（Claude のトークン）、手順11（ランナー）、手順12（CIの切り替え）、手順13（PMの連続運転）をやり直す
 
 ## 保守サイクルで確かめること
 
-- ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）
+- ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）。ランナーの一覧は管理の権限が要り、エージェントのトークン（`taiki510-agent`）では見られない（手順5）ので、オーナーのアカウントで確かめる
 - PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）。「作業コピーが main 以外のブランチにあるか、変更か手元のコミットが残っている」が続いていたら、手順13の終わりのとおり直す。止まった状態が4時間続けば `【連続運転】` の判断待ちの Issue が立つが、`gh` のログインが切れているとそれも届かないので、ここでも確かめる。「書きかけを退避し」が頻繁に出ていたら、PMのサイクルが途中で切れていないか（時間の上限など）を見る
 - 担当（ADR-0025）の様子（`~/ZERO/scripts/agents.sh list --all`）。「中断」「時間切れ」「失敗」が続いていないか。Claude Code の更新で `--agent` の扱いが変わると、担当が起動直後に失敗する（`scripts/agents.sh show <ID>` のエラー出力で確かめる）。`.claude/worktrees/` に、動いていない担当の作業コピーが溜まっていないか
 - 監視役の記録（`tail -n 50 ~/.local/state/zero/audit.log`）。毎日「監視が終わりました」が出ているか
 - オーナーへの通知（手順13）。連続運転と監視役の記録に「オーナーへの通知を送れませんでした」が続いていないか、「ZERO_NTFY_TOPIC がない」が出ていないか（`journalctl -u zero-pm-loop.service --since today | grep オーナーへの通知`）
 - `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。1サイクルの消費が上限の余裕（5時間枠25%、週間枠10%）を超えていたら、上限の既定値の見直しをPMに提案する
 - ディスクの使用量（`docker system df`。溜まっていたら `docker system prune`）
-- GitHub のトークンと Claude のトークンの有効期限
+- GitHub のトークンと Claude のトークンの有効期限。GitHub のトークンが `taiki510-agent` のものか（`gh api user --jq .login` が `taiki510-agent` を返すか）
 - Claude のトークンが、どのプロセスの環境にも入っていないか（`for p in $(pgrep -u "$USER"); do tr '\0' '\n' </proc/$p/environ 2>/dev/null | grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' && echo "$p $(cat /proc/$p/comm)"; done`。何も出なければよい。出たら、そのプロセスの起動の仕方を見直す。ADR-0020）
 - Claude Code を更新した後に連続運転が止まった（PMが起動しない、ログインに失敗する）ときは、まず `zero_claude` が使う `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR` を疑う。公式の環境変数の一覧にない名前で、更新でなくなりうる（なくなっても、トークンが渡らず起動しないだけで、漏れる側には倒れない。ADR-0020）。対話で `(. scripts/host/load-env.sh && zero_claude claude -p "ok")` が通るかで確かめる
 - VMware Workstation Pro が最新か（Windows 側の作業なのでオーナーが確かめる。PMは月に1回、週次報告で確認を促す）。仮想マシンを境界にしている以上、仮想化ソフトの更新も守りの一部になる
