@@ -1,4 +1,4 @@
-最終更新：2026-12-06 315周目（#354・#351 の PR #361・#360 ができた。#347 は code・security 再レビュー中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 316周目（#347 は code 承認、security 再レビュー中。#361 は code 承認、security 起動。#360 は要求の確かめを起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 316周：#347 は code・clinical 承認済み。security（実行中）・qa（実行中）の後、gate-change-approved を付けて取り込む（#346 は閉じる）。#361 は code 承認、security 実行中、承認後 gate-change-approved。#360 は clinical 起動済み。#362（#349）は CI 中、通ったら code・security を起動（関門）。
 - 315周：#347 は clinical 承認済み。code・security の再レビュー（起動済み）の承認後、gate-change-approved を付けて取り込む。qa-347 は成果済みで実行中。#361（#354、関門のコメント1行）は code レビュー中、承認後 security を起動し gate-change-approved。#360（#351、文書）はCI待ち、後で要求の確かめ担当。#362（#349、CA2100）は developer-349 が終えたらCI後に code・security を起動（関門）。#346 は #347 に含まれる。
 - 313周：#347 は本文が直った（developer-347）。clinical 再レビュー待ち → 承認後 gate-change-approved を付けて取り込み、推奨を記録。#359（#352、文書）は code レビュー中。#349 は実行中。トークン作り直しの確認は区分3に当たらず週次報告の知らせへ。
 - 311周：#347 は clinical が要修正（必須は PR 本文を 6f3f67a・c484b01 に合わせることだけ。コードの指摘なし）。code・security・qa の結果を待ち、まとめて developer を起動して本文を直させ、再レビューは clinical のみ。承認後 gate-change-approved を付けて取り込む。#349（developer）・#352（devops）を起動（段5）。
