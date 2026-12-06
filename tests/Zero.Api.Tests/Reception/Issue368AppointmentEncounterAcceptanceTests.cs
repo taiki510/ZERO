@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.TenantIsolation;
 
 namespace Zero.Api.Tests.Reception;
 
@@ -90,6 +91,82 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
     }
 
     [Fact]
+    [Trait("Req", "REQ-101-8")]
+    [Trait("Hazard", "HZ-204")]
+    public async Task REQ101_8_the_patient_check_comes_before_the_state_check_so_another_patients_appointment_is_409_mismatch_in_every_state_without_an_encounterId()
+    {
+        // 6.3 の順：予約を探す → 患者の照らし → 今日か → 状態。状態を先に見ると、別の患者の画面に結び付いた受付IDや予約の状態（来院せず・取消・別の日）が漏れる
+        var (s, today, p1, p2) = await TwoSameReadingPatientsAsync();
+        var p3 = await RegisterOkAsync(s.Clerk, Person(3));
+        var booked = await TodayAppointmentAsync(s, p1.Id, today, "00:10");
+        var arrived = await TodayAppointmentAsync(s, p1.Id, today);
+        await ArriveOkAsync(s.Clerk, p1.Id, s, arrived);
+        var fulfilled = await TodayAppointmentAsync(s, p3.Id, today);
+        await FinalizeOkAsync(s.Physician, await ArriveOkAsync(s.Clerk, p3.Id, s, fulfilled), p3.Id);
+        Assert.Equal("fulfilled", await StatusInDbAsync(fulfilled));
+        var noShowToday = await TodayAppointmentAsync(s, p1.Id, today);
+        Assert.Equal(HttpStatusCode.OK, (await NoShowAsync(s.Clerk, noShowToday, p1.Id, 1)).StatusCode);
+        var noShowYesterday = await SeedBookedAsync(s, p1.Id, today.AddDays(-1));
+        Assert.Equal(HttpStatusCode.OK, (await NoShowAsync(s.Clerk, noShowYesterday, p1.Id, 1)).StatusCode);
+        var cancelled = await TodayAppointmentAsync(s, p1.Id, today, "00:30");
+        Assert.Equal(HttpStatusCode.OK, (await CancelApptAsync(s.Clerk, cancelled, p1.Id, 1)).StatusCode);
+        var otherDay = (await CreateApptOkAsync(s.Clerk, ApptBody(p1.Id, s, today.AddDays(3)))).Id;
+        var encounters = await CountEncountersAsync(s.Tenant);
+        var snapshot = await AppointmentRowsSnapshotAsync(s.Tenant);
+        var created = await CountAuditAsync(s.Tenant, "reception.encounter_created", null);
+        var changed = await CountAuditAsync(s.Tenant, "reception.appointment_status_changed", null);
+
+        var baseline = await ArriveAsync(s.Clerk, p2.Id, s, booked);
+        await AssertProblemAsync(baseline, HttpStatusCode.Conflict, "appointment-patient-mismatch");
+        var baselineBody = (await baseline.Content.ReadAsStringAsync(Ct)).Replace(booked, "X", StringComparison.Ordinal);
+
+        foreach (var id in (string[])[arrived, fulfilled, noShowToday, noShowYesterday, cancelled, otherDay])
+        foreach (var revert in AcknowledgedBoth) // revertNoShow あり・なし
+        foreach (var acknowledged in AcknowledgedBoth)
+        {
+            var response = await CreateAsync(s.Clerk, ArriveBody(p2.Id, s, id, revert, acknowledged: acknowledged));
+            await AssertProblemAsync(response, HttpStatusCode.Conflict, "appointment-patient-mismatch");
+            var text = await response.Content.ReadAsStringAsync(Ct);
+            Assert.DoesNotContain("encounterId", text, StringComparison.OrdinalIgnoreCase);
+            Assert.True(ApiIsolationAssertions.BodiesEqualIgnoringTraceId(baselineBody, text.Replace(id, "X", StringComparison.Ordinal)), "本文が予約の状態で変わっている");
+        }
+
+        Assert.Equal(encounters, await CountEncountersAsync(s.Tenant));
+        Assert.Equal(snapshot, await AppointmentRowsSnapshotAsync(s.Tenant));
+        Assert.Equal(created, await CountAuditAsync(s.Tenant, "reception.encounter_created", null));
+        Assert.Equal(changed, await CountAuditAsync(s.Tenant, "reception.appointment_status_changed", null));
+        Assert.Equal(0, await LinkViolationsAsync(s.Tenant));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-101-7")]
+    [Trait("Hazard", "HZ-201")]
+    public async Task REQ101_7_revertNoShow_does_not_skip_the_today_and_patient_checks_so_a_past_no_show_stays_and_another_patients_no_show_stays()
+    {
+        // 来院せずの分岐（6.3 の手順5）が手順3・4より先に効くと、前日に来なかった事実が上書きされ、別の患者の来院せずが戻る（HZ-201・HZ-204）
+        var (s, today, p1, p2) = await TwoSameReadingPatientsAsync();
+        var yesterday = await SeedBookedAsync(s, p1.Id, today.AddDays(-1));
+        Assert.Equal(HttpStatusCode.OK, (await NoShowAsync(s.Clerk, yesterday, p1.Id, 1)).StatusCode);
+        var noShowToday = await TodayAppointmentAsync(s, p1.Id, today);
+        Assert.Equal(HttpStatusCode.OK, (await NoShowAsync(s.Clerk, noShowToday, p1.Id, 1)).StatusCode);
+        var encounters = await CountEncountersAsync(s.Tenant);
+        var snapshot = await AppointmentRowsSnapshotAsync(s.Tenant);
+        var created = await CountAuditAsync(s.Tenant, "reception.encounter_created", null);
+        var changed = await CountAuditAsync(s.Tenant, "reception.appointment_status_changed", null);
+
+        await AssertProblemAsync(await ArriveAsync(s.Clerk, p1.Id, s, yesterday, revertNoShow: true), HttpStatusCode.Conflict, "appointment-not-today");
+        await AssertProblemAsync(await ArriveAsync(s.Clerk, p2.Id, s, noShowToday, revertNoShow: true), HttpStatusCode.Conflict, "appointment-patient-mismatch");
+        await AssertProblemAsync(await ArriveAsync(s.Clerk, p2.Id, s, yesterday, revertNoShow: true), HttpStatusCode.Conflict, "appointment-patient-mismatch");
+
+        Assert.Equal(snapshot, await AppointmentRowsSnapshotAsync(s.Tenant));
+        Assert.Equal("noshow", await StatusInDbAsync(yesterday));
+        Assert.Equal("noshow", await StatusInDbAsync(noShowToday));
+        Assert.Equal(encounters, await CountEncountersAsync(s.Tenant));
+        Assert.Equal(created, await CountAuditAsync(s.Tenant, "reception.encounter_created", null));
+        Assert.Equal(changed, await CountAuditAsync(s.Tenant, "reception.appointment_status_changed", null));
+    }
+
+    [Fact]
     [Trait("Req", "REQ-103-1")]
     [Trait("Hazard", "HZ-204")]
     public async Task REQ103_1_unknown_appointment_and_another_tenants_appointment_are_404_with_the_same_body_and_write_nothing()
@@ -100,11 +177,15 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
         var otherAppointment = await TodayAppointmentAsync(other, otherPatient.Id, today);
         var otherSnapshot = await AppointmentRowsSnapshotAsync(other.Tenant);
 
-        var unknown = await ArriveAsync(s.Clerk, p1.Id, s, Guid.NewGuid().ToString());
+        var unknownId = Guid.NewGuid().ToString();
+        var unknown = await ArriveAsync(s.Clerk, p1.Id, s, unknownId);
         var foreign = await ArriveAsync(s.Clerk, p1.Id, s, otherAppointment);
 
         await AssertProblemAsync(unknown, HttpStatusCode.NotFound, "appointment-not-found");
         await AssertProblemAsync(foreign, HttpStatusCode.NotFound, "appointment-not-found");
+        Assert.True(ApiIsolationAssertions.BodiesEqualIgnoringTraceId(
+            (await unknown.Content.ReadAsStringAsync(Ct)).Replace(unknownId, "X", StringComparison.Ordinal),
+            (await foreign.Content.ReadAsStringAsync(Ct)).Replace(otherAppointment, "X", StringComparison.Ordinal))); // 本文の全体が同じ（別の医療機関の予約の有無が本文から分からない）
         Assert.Equal(0, await CountEncountersAsync(s.Tenant));
         Assert.Equal(otherSnapshot, await AppointmentRowsSnapshotAsync(other.Tenant));
         Assert.Equal(0, await CountEncountersAsync(other.Tenant));
@@ -172,6 +253,7 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
         Assert.Equal("fulfilled", await StatusInDbAsync(fulfilled));
         var again = await ArriveAsync(s.Clerk, p2.Id, s, fulfilled);
         await AssertProblemAsync(again, HttpStatusCode.Conflict, "appointment-already-arrived");
+        Assert.Equal(fulfilledEncounter, (string?)(await JsonOf(again))!["encounterId"]);
 
         // 取り消し
         var cancelled = await TodayAppointmentAsync(s, p1.Id, today, "01:00");
@@ -203,9 +285,11 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
             var results = await Task.WhenAll(a, b);
 
             Assert.Equal(1, results.Count(r => r.StatusCode == HttpStatusCode.Created));
+            var winner = results.Single(r => r.StatusCode == HttpStatusCode.Created);
             var loser = results.Single(r => r.StatusCode != HttpStatusCode.Created);
-            // 同じ患者・同じ日・同じ診療科の確かめ（same-day-encounter-exists）に当たる形もありうるが、結び付けは1つだけ
-            Assert.Equal(HttpStatusCode.Conflict, loser.StatusCode);
+            // 6.3 の1（patient_day のロック）で順に並ぶので、負けた側は手順5で appointment-already-arrived になり、勝った側の受付IDを返す（10.1）
+            await AssertProblemAsync(loser, HttpStatusCode.Conflict, "appointment-already-arrived");
+            Assert.Equal((string)(await JsonOf(winner))!["encounterId"]!, (string?)(await JsonOf(loser))!["encounterId"]);
             Assert.Equal(1, await CountEncountersOfAppointmentAsync(appointment));
             Assert.Equal(2, await CountEventsAsync(appointment));
             Assert.Equal(0, await LinkViolationsAsync(s.Tenant));
@@ -453,6 +537,7 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
         var resend = await CancelAsync(s.Clerk, a, p1.Id, "架空の理由");
 
         Assert.Equal(HttpStatusCode.OK, resend.StatusCode);
+        Assert.Equal(appointment, (string?)(await JsonOf(resend))!["restoredAppointmentId"]); // 予約のいまの状態でなく、この受付を指す encounter_cancelled の出来事から引く（6.4）
         Assert.Equal("arrived", await StatusInDbAsync(appointment));
         Assert.Equal(Guid.Parse(b), (await EventRowsAsync(appointment)).Last()["encounter_id"]);
         Assert.Equal(4, await CountEventsAsync(appointment));
@@ -465,7 +550,7 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
     [Fact]
     [Trait("Req", "REQ-101-8")]
     [Trait("Hazard", "HZ-204")]
-    public async Task REQ101_8_if_the_appointment_is_in_an_unexpected_state_the_cancel_fails_as_a_whole_and_the_encounter_stays_uncancelled()
+    public async Task REQ101_8_if_the_appointment_is_in_an_unexpected_state_the_cancel_still_goes_through_the_appointment_stays_and_the_mismatch_is_audited_and_logged_without_patient_data()
     {
         var (s, today, p1, _) = await TwoSameReadingPatientsAsync();
         var appointment = await TodayAppointmentAsync(s, p1.Id, today);
@@ -480,14 +565,29 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
             """, ("a", Guid.Parse(appointment)));
         await AdminExecAsync("UPDATE reception.appointment_state SET status = 'fulfilled', last_sequence = 3 WHERE appointment_id = @a", ("a", Guid.Parse(appointment)));
         var snapshot = await AppointmentRowsSnapshotAsync(s.Tenant);
-        var audits = await CountAuditAsync(s.Tenant, "reception.encounter_cancelled", null);
+        var mismatches = await CountAuditAsync(s.Tenant, InconsistencyAudit, p1.Id);
 
-        var response = await CancelAsync(s.Clerk, encounterId, p1.Id, "架空の理由");
+        var response = await CancelAsync(s.Clerk, encounterId, p1.Id, "架空の取消の理由");
 
-        Assert.True((int)response.StatusCode >= 500, $"期待：想定外の状態は不具合として失敗（5xx）。実際：{(int)response.StatusCode}");
-        Assert.Equal("accepted", await EncounterStatusInDbAsync(encounterId)); // 受付の取消も残らない
+        // 14節の8（344周の決定）：取消は通し、予約の行は変えずに残し、食い違いを監査とログで知らせる（誤った受付を取り消せない害のほうが大きい）
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Null((await JsonOf(response))!["restoredAppointmentId"]); // 戻していない
+        Assert.Equal("cancelled", await EncounterStatusInDbAsync(encounterId));
         Assert.Equal(snapshot, await AppointmentRowsSnapshotAsync(s.Tenant));
-        Assert.Equal(audits, await CountAuditAsync(s.Tenant, "reception.encounter_cancelled", null));
+        Assert.Equal(1, await CountAuditAsync(s.Tenant, "reception.encounter_cancelled", p1.Id));
+        Assert.Equal(mismatches + 1, await CountAuditAsync(s.Tenant, InconsistencyAudit, p1.Id));
+        AssertLogCarriesNoPatientData(appointment, "架空の取消の理由");
+    }
+
+    private static string InconsistencyAudit => "reception.appointment_inconsistency_detected";
+
+    /// <summary>食い違いを知らせるログに、予約か受付のIDは出るが、氏名・メモ・取消の理由は出ない（8.3）。</summary>
+    private void AssertLogCarriesNoPatientData(string appointmentId, params string[] forbidden)
+    {
+        var lines = Logs.Lines;
+        Assert.Contains(lines, l => l.Contains(appointmentId, StringComparison.OrdinalIgnoreCase));
+        foreach (var fragment in forbidden.Concat(["架空　太郎", "カクウ", "架空のメモ"]))
+            Assert.DoesNotContain(lines, l => l.Contains(fragment, StringComparison.Ordinal));
     }
 
     // ---------- 6.5：記録の確定による「受診済み」 ----------
@@ -525,6 +625,41 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
         // 受診済みになった予約は変えられず、取り消せない
         Assert.Equal(HttpStatusCode.Conflict, (await CancelApptAsync(s.Clerk, appointment, p1.Id, 3)).StatusCode);
         Assert.Equal(3, await CountEventsAsync(appointment));
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-101-8")]
+    [Trait("Hazard", "HZ-204")]
+    [InlineData("appointment-went-back-to-booked")]
+    [InlineData("appointment-cancelled")]
+    public async Task REQ101_8_if_the_appointment_is_in_an_unexpected_state_the_finalize_still_goes_through_the_appointment_stays_and_the_mismatch_is_audited_and_logged_without_patient_data(string unexpected)
+    {
+        var (s, today, p1, _) = await TwoSameReadingPatientsAsync();
+        var appointment = await TodayAppointmentAsync(s, p1.Id, today);
+        var encounterId = await ArriveOkAsync(s.Clerk, p1.Id, s, appointment);
+        var (recordId, revision) = await DraftAsync(s.Physician, encounterId, p1.Id);
+        // 業務の道では起きない食い違いを管理用の接続で作る（不具合・移行のずれの想定）
+        switch (unexpected)
+        {
+            case "appointment-went-back-to-booked":
+                await AdminExecAsync("UPDATE reception.appointment_state SET status = 'booked' WHERE appointment_id = @a", ("a", Guid.Parse(appointment)));
+                break;
+            default: // appointment-cancelled
+                await AdminExecAsync("UPDATE reception.appointment_state SET status = 'cancelled' WHERE appointment_id = @a", ("a", Guid.Parse(appointment)));
+                break;
+        }
+
+        var snapshot = await AppointmentRowsSnapshotAsync(s.Tenant);
+        var mismatches = await CountAuditAsync(s.Tenant, InconsistencyAudit, p1.Id);
+
+        var response = await FinalizeRecordAsync(s.Physician, recordId, p1.Id, encounterId, revision);
+
+        // 14節の8（344周の決定）：確定は通し（医師の記録を止めない）、予約の行は変えずに残し、食い違いを監査とログで知らせる
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("examination_finished", await EncounterStatusInDbAsync(encounterId));
+        Assert.Equal(snapshot, await AppointmentRowsSnapshotAsync(s.Tenant)); // 別の予約を「受診済み」にもしない
+        Assert.Equal(mismatches + 1, await CountAuditAsync(s.Tenant, InconsistencyAudit, p1.Id));
+        AssertLogCarriesNoPatientData(appointment, "架空の訴え", "架空の所見", "架空の評価", "架空の計画");
     }
 
     [Fact]

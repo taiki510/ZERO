@@ -15,8 +15,8 @@ namespace Zero.Api.Tests.Reception;
 /// (4) 受付の1件・一覧の項目名は appointmentId（NULL 可）。
 /// (5) DB の列は reception.encounter.appointment_id。予約の出来事の受付は appointment_event.encounter_id。
 /// (6) 記録の確定の補助はこの試験の中に持つ（Records の補助は別の基底で、継げないため。API は #245 の形のまま）。
-/// 受付の取消のとき予約が想定外の状態だった場合の応答は、設計メモ 14節の8（見直し中）で「受付の取消ごと取り消す」とだけ決まっているので、
-/// 5xx で、受付も予約も何も変わらないことだけを確かめる。
+/// (7) 予約が想定外の状態のときの確定・受付の取消は、14節の8（344周の決定）のとおり、通し、予約の行は変えず、食い違いを監査（reception.appointment_inconsistency_detected。
+///     8.2 に足した名前。推測）とログで知らせる。ログには予約か受付のIDが出て、氏名・メモ・理由・記録の中身は出ない。
 /// 架空のデータだけ。
 /// </summary>
 public abstract class Issue368Base : AppointmentTestBase
