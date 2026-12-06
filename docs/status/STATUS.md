@@ -1,4 +1,4 @@
-最終更新：2026-12-06 298周目（動きなし。#347 のCI実行中、結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 299周目（バックエンドのCIが20分の上限で打ち切られ続けているのを #357 にして devops を起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 299周：#357（段1）：バックエンドの試験が20分で打ち切られ（#347・#346、main の #348 なども cancelled）、devops-357 が測って速くする。直るまで #347 のCIは通らない見込み。通ったら code・security・clinical・qa を起動、gate-change-approved を付ける。
 - 297周：#348 取り込み済み（#297 完了）。#347 は main を取り込んで CI 再実行中、通ったら code・security・clinical・qa を起動。#346 はバックエンドの結果待ち。#348 の推奨1件（待ちの2秒未満の誤りを見つけられない）は #296 の推奨①へ申し送る（main のCIの運用スクリプトの打ち切りもこれで直る）。
 - 289周：#347 は c484b01 を push 済み、CI 通過後に code・security・clinical・qa を起動（揺れの繰り返しと verify は未確認なので PR 本文の確かめを見る）。
 - 288周：#348（#297、関門の test-pm-loop.sh）は code・security のレビュー中。承認とCI通過後に gate-change-approved を付けて取り込む。推奨①②（#296）は別チケットか backlog に。
