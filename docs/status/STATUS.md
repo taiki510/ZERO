@@ -1,4 +1,4 @@
-最終更新：2026-12-06 306周目（#358 のCIが通り、code・security のレビューを起動。取り込みなし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 307周目（#358 は security 承認、code 結果待ち。取り込みなし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,7 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 306周：#357（段1）：PR #358（試験の速度）はCI全部成功。code-reviewer・security-reviewer を起動済み（30分）。承認後に取り込み、その後 #347・#346 のCIを再実行して code・security・clinical・qa を起動、gate-change-approved を付ける。残り：メモリの約4分の1の原因（次の一手の候補）。
+- 307周：#357（段1）：PR #358 は security 承認済み（推奨：ZeroApiFactory.DisposeAsync を try/finally に＝次の変更で）、code 結果待ち。承認後に取り込み、その後 #347・#346 のCIを再実行して code・security・clinical・qa を起動、gate-change-approved を付ける。残り：メモリの約4分の1の原因（次の一手の候補）。
 - 299周：#357（段1）：バックエンドの試験が20分で打ち切られ（#347・#346、main の #348 なども cancelled）、devops-357 が測って速くする。直るまで #347 のCIは通らない見込み。通ったら code・security・clinical・qa を起動、gate-change-approved を付ける。
 - 297周：#348 取り込み済み（#297 完了）。#347 は main を取り込んで CI 再実行中、通ったら code・security・clinical・qa を起動。#346 はバックエンドの結果待ち。#348 の推奨1件（待ちの2秒未満の誤りを見つけられない）は #296 の推奨①へ申し送る（main のCIの運用スクリプトの打ち切りもこれで直る）。
 - 289周：#347 は c484b01 を push 済み、CI 通過後に code・security・clinical・qa を起動（揺れの繰り返しと verify は未確認なので PR 本文の確かめを見る）。
