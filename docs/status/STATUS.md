@@ -1,4 +1,4 @@
-最終更新：2026-12-06 330周目（#365 直し中、#362 code 再レビュー中。動きなし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 331周目（#362 承認済み、CI再実行中。#365 直しをプッシュ済み、CI待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 ## 運転設定
 
@@ -31,6 +31,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 331周：#362 は code・security 承認済み（e8224a9）、gate-change-approved 付与済み、バックエンドCIの時間切れを再実行中。通れば取り込み、推奨（`[ConstantExpected]`＝本番前、抑制コメントの直し＝次の変更で）を記録。#365 は直しプッシュ済み、CI通過後に code 再レビュー。
 - 329周：#365 は code が要修正（必須：ApiIsolationHarness の「各モジュールの試験が使う」が事実と違う）→ developer-365（直し、push、1時間）起動、プッシュ後に code 再レビュー。推奨（7.4節の名前と特性が今の試験に合わない）は同じ直しで、または次の変更で。#362 は code-reviewer-362 が全件verify中、承認とCI通過後に gate-change-approved を付けて取り込む。
 - 328周：developer-362 は区切って終了（push 済み e8224a9、ack）。#362 は code 再レビュー中（security 承認済み）、承認とCI通過後に gate-change-approved を付けて取り込む。#365 は code の確かめ中、承認後に取り込む。
 - 327周：#362 は security 承認済み（e8224a9）、code 再レビュー中。承認後に gate-change-approved を付けて取り込み、推奨（`[ConstantExpected]`＝本番前、文書の添え書き・抑制コメントの直し＝次の変更で）を記録する。#365 は CI 通過、code-reviewer-365 を起動（確かめ）。承認後に取り込む。
