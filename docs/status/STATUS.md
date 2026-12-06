@@ -1,4 +1,4 @@
-最終更新：2026-12-06 366周目（code-reviewer-370 が eef749c を承認し、#370 は3者承認がそろった。実装の developer-368 を起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 367周目（developer-368 は実装中で継続。取り込み・新規起動なし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
