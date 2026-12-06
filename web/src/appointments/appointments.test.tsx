@@ -619,6 +619,50 @@ describe('予約を作る：電話の本人の確かめ（13.5。HZ-205）', () 
 
     expect(await screen.findByText(/予約した患者が、開いている患者と違います。予約を確かめてください/)).toBeTruthy()
   })
+
+  // #387 の画面のレビュー（M2）で足した：API は既にある予約を配列 existingAppointments で返す（AppointmentEndpoints の SameDayConflictAsync）。
+  it('REQ-101-5（#387 で足した）：409 same-day-appointment-exists の知らせに、既にある予約の時刻と種類を全件出し、「注意：」を重ねず、フォーカスを知らせに移す。［それでも予約する］は同じ requestId と sameDayAcknowledged=true で送る', async () => {
+    let n = 0
+    const calls = fakeServer({
+      post: (url) => {
+        if (url !== '/api/appointments') return undefined
+        n += 1
+        return n === 1
+          ? problem(409, 'same-day-appointment-exists', {
+              existingAppointments: [
+                { appointmentId: 'a-x', startTime: '10:00', kind: 'consultation' },
+                { appointmentId: 'a-y', startTime: '14:00', kind: 'nutrition_guidance' },
+              ],
+            })
+          : json({ appointmentId: 'a-new', status: 'booked', lastSequence: 1, patientId: 'p-5', patientNumber: '12381', name: '架空　次郎', nameKana: 'カクウ　ジロウ', birthDate: '1990-02-02', age: 36, sex: 'male', hasSameKana: false, hasActiveIdentityLink: false }, 201)
+      },
+    })
+    renderWorkspace()
+    const step = await openPatientForAppointment(jiro)
+    fireEvent.change(within(step).getByLabelText(/予約の日/), { target: { value: '20261211' } })
+    fireEvent.change(within(step).getByLabelText(/開始/), { target: { value: '16:00' } })
+    fireEvent.change(within(step).getByLabelText(/長さ/), { target: { value: '15' } })
+    fireEvent.click(within(step).getByLabelText('内科'))
+    fireEvent.click(within(step).getByLabelText('検査のみ'))
+    fireEvent.click(within(step).getByRole('button', { name: '予約する' }))
+
+    const notice = await within(step).findByText(/すでに予約があります/)
+    expect(notice.textContent).toContain('この患者には、2026/12/11（金）にすでに予約があります：10:00 診察、14:00 栄養指導。')
+    const box = notice.closest('[tabindex="-1"]')
+    expect(box).not.toBeNull()
+    expect(box?.textContent).not.toContain('注意：注意：')
+    expect(document.activeElement).toBe(box)
+    // 知らせにフォーカスがあるまま Enter を押しても送らない（読まずに［それでも予約する］にしない）
+    fireEvent.keyDown(box as Element, { key: 'Enter' })
+    expect(posts(calls).filter((c) => c.url === '/api/appointments')).toHaveLength(1)
+
+    fireEvent.click(within(step).getByRole('button', { name: 'それでも予約する' }))
+    await waitFor(() => expect(posts(calls).filter((c) => c.url === '/api/appointments')).toHaveLength(2))
+    const [first, second] = posts(calls).filter((c) => c.url === '/api/appointments')
+    expect(first.body).toMatchObject({ sameDayAcknowledged: false })
+    expect(second.body).toMatchObject({ sameDayAcknowledged: true, requestId: first.body?.requestId })
+    expect(await screen.findByText(/予約しました：2026\/12\/11（金） 16:00/)).toBeTruthy()
+  })
 })
 
 describe('予約と受付の食い違い・受付の取消（13.10・13.12。HZ-206）', () => {
@@ -931,7 +975,10 @@ describe("別の患者を開いたら、入力中の段を閉じる（13.2・13.
     });
   }
 
-  it("13.2：患者Aで［予約を作る］の段に入力している途中に患者Bを開くと、予約を作る段が閉じ、Bで開き直した段にAの入力が残らず、予約の POST は0件", async () => {
+  // #387 の画面のレビュー（M1）で直した：もとは知らせなしに切り替わる形で書いていたが、UI-3-8（保存していない入力があれば、切り替える前に知らせる）と
+  // 13.2 に合わせ、知らせが出て答えるまで切り替わらないことを確かめたうえで、［入力を捨てて移る］を選んでから、段が閉じる・入力を引き継がない・POST が0件を確かめる。
+  // 確かめる中身は減らしていない（知らせの確かめが増えた）。
+  it("13.2・UI-3-8：患者Aで［予約を作る］の段に入力している途中に患者Bを開こうとすると、切り替える前に知らせ、捨てて移ると予約を作る段が閉じ、Bで開き直した段にAの入力が残らず、予約の POST は0件", async () => {
     const calls = fakeServer();
     renderWorkspace();
     await openByNumber(taro);
@@ -943,6 +990,20 @@ describe("別の患者を開いたら、入力中の段を閉じる（13.2・13.
     fireEvent.change(within(stepA).getByLabelText(/予約の日/), {
       target: { value: "20261211" },
     });
+
+    nav(/患者を探す/);
+    const prompt = await screen.findByRole("dialog");
+    expect(prompt.textContent).toContain("保存していない入力があります");
+    expect(prompt.textContent).toContain(taro.name);
+    // 答えるまでは切り替わらず、入力も残っている
+    expect(screen.getByRole("region", { name: /予約を作る/ })).toBeTruthy();
+    expect(
+      (within(stepA).getByLabelText(/開始/) as HTMLInputElement).value,
+    ).toBe("10:00");
+    fireEvent.click(
+      within(prompt).getByRole("button", { name: "入力を捨てて移る" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     await openByNumber(jiro);
     expect(screen.queryByRole("region", { name: /予約を作る/ })).toBeNull(); // 段が閉じている
@@ -957,6 +1018,17 @@ describe("別の患者を開いたら、入力中の段を閉じる（13.2・13.
     expect(
       posts(calls).filter((c) => c.url === "/api/appointments"),
     ).toHaveLength(0);
+  });
+
+  it("13.2・UI-3-8（#387 で足した）：［予約を作る］の段を開いただけで何も入れていなければ、知らせを出さずに別の患者に切り替わり、段は閉じる", async () => {
+    fakeServer();
+    renderWorkspace();
+    await openByNumber(taro);
+    click("予約を作る");
+    await screen.findByRole("region", { name: /予約を作る/ });
+    await openByNumber(jiro);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: /予約を作る/ })).toBeNull();
   });
 
   it("13.6：予約一覧から［患者を開いて受け付ける］で出した「予約から」の段は、別の患者を開くと閉じ、Bで［受付する］を押して出る段に Aの予約が「結び付ける予約」として残らない", async () => {

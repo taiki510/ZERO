@@ -113,6 +113,8 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   /** 受付を作る段（画面R2。visit-flow.md 14.4節）を開いているか、入力があるか、受け付けた後の残る知らせ。 */
   const [accepting, setAccepting] = useState(acceptFrom !== null && acceptFrom.row.patientId === detail.patientId)
   const [acceptDirty, setAcceptDirty] = useState(false)
+  /** 予約を作る段（画面AP3）に、職員が入れた入力があるか（UI-3-8・appointments.md 13.2。別の患者を開く前に知らせる）。 */
+  const [createAppointmentDirty, setCreateAppointmentDirty] = useState(false)
   const [accepted, setAccepted] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const acceptedRef = useRef<HTMLDivElement>(null)
@@ -122,8 +124,8 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   }, [detail.patientId])
 
   useEffect(() => {
-    onDirtyChange(mode !== 'view' || (accepting && acceptDirty))
-  }, [mode, accepting, acceptDirty, onDirtyChange])
+    onDirtyChange(mode !== 'view' || (accepting && acceptDirty) || createAppointmentDirty)
+  }, [mode, accepting, acceptDirty, createAppointmentDirty, onDirtyChange])
 
   // 受け付けた後は、フォーカスを残る知らせに移す（14.4節）。
   useEffect(() => {
@@ -301,6 +303,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
           state={appointments}
           reload={() => setAppointmentsRequest((n) => n + 1)}
           onSearch={() => onSearch?.()}
+          onCreateDirtyChange={setCreateAppointmentDirty}
           onAccept={(row) => {
             if (appointments.kind !== 'ok') return
             setAccepted(null)

@@ -27,6 +27,8 @@ type SectionProps = {
   onAccept: (row: AppointmentRow) => void
   /** ［患者を探し直す］（F2 と同じ。入力は引き継がない）。 */
   onSearch: () => void
+  /** 予約を作る段に、職員が入れた入力があるか（UI-3-8・13.2。画面Cが別の患者を開く前の知らせに使う）。 */
+  onCreateDirtyChange: (dirty: boolean) => void
 }
 
 type Action = 'accept' | 'noshow' | 'revert' | 'cancel'
@@ -59,7 +61,7 @@ function actionsOf(row: AppointmentRow, today: string, canAccept: boolean): { le
   }
 }
 
-export function PatientAppointmentsSection({ detail, state, reload, onAccept, onSearch }: SectionProps) {
+export function PatientAppointmentsSection({ detail, state, reload, onAccept, onSearch, onCreateDirtyChange }: SectionProps) {
   const canManageAll = useHasPermission(APPOINTMENT_PERM.manage)
   const canManageNutrition = useHasPermission(APPOINTMENT_PERM.nutritionManage)
   const canWrite = canManageAll || canManageNutrition
@@ -180,6 +182,7 @@ export function PatientAppointmentsSection({ detail, state, reload, onAccept, on
           today={today}
           onCancel={() => setCreating(false)}
           onSearch={onSearch}
+          onDirtyChange={onCreateDirtyChange}
           onCreated={(c) => {
             setCreating(false)
             setCreated(c)
@@ -236,6 +239,7 @@ type CreateProps = {
   onCancel: () => void
   onSearch: () => void
   onCreated: (created: { text: string; patient: IdentityRow; mismatch: boolean }) => void
+  onDirtyChange: (dirty: boolean) => void
 }
 
 type Phase = 'input' | 'sending' | 'unknown'
@@ -245,7 +249,7 @@ const MEMO_MAX = 500
 const kinds: readonly AppointmentKind[] = ['consultation', 'test_only', 'nutrition_guidance']
 
 /** 画面AP3：予約を作る（13.5。確かめの重さは「軽い」で、ダイアログを出さない）。 */
-function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated }: CreateProps) {
+function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, onDirtyChange }: CreateProps) {
   const nutritionOnly = !useHasPermission(APPOINTMENT_PERM.manage)
   const [options, setOptions] = useState<ReceptionOptions | null>(null)
   const [optionsError, setOptionsError] = useState<string | null>(null)
@@ -265,6 +269,7 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated }
   const requestId = useRef(crypto.randomUUID())
   const lastBody = useRef<CreateAppointmentBody | null>(null)
   const heardRef = useRef<HTMLInputElement>(null)
+  const sameDayRef = useRef<HTMLDivElement>(null)
   const dateRef = useRef<HTMLInputElement>(null)
   const startRef = useRef<HTMLInputElement>(null)
   const durationRef = useRef<HTMLInputElement>(null)
@@ -278,6 +283,24 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated }
   const needsAck = links.length > 0
   const locked = phase !== 'input'
   const parsedDate = parseDateInput(date)
+
+  // 職員が入れた欄だけを「保存していない入力」に数える（受付の段と同じ考え。UI-3-8・13.2）。
+  // 栄養指導だけの職員の種類の初めの値（栄養指導）は、職員が入れた値ではないので数えない。何も入れていない段では知らせない。
+  const dirty =
+    heard !== '' ||
+    date !== '' ||
+    start !== '' ||
+    duration !== '' ||
+    departmentId !== '' ||
+    physician !== '' ||
+    (kind !== '' && !nutritionOnly) ||
+    memo !== '' ||
+    acknowledged ||
+    phase === 'unknown'
+  useEffect(() => {
+    onDirtyChange(dirty)
+  }, [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
 
   useEffect(() => {
     let live = true
@@ -303,6 +326,11 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated }
 
   const empty = options !== null && options.departments.length === 0
 
+  // 409 で［予約する］が［それでも予約する］に入れ替わると、フォーカスが失われる。知らせに移して、読んでから選べるようにする（UI-7-6 の考え）。
+  useEffect(() => {
+    if (sameDay !== null) sameDayRef.current?.focus()
+  }, [sameDay])
+
   const send = async (body: CreateAppointmentBody) => {
     lastBody.current = body
     setPhase('sending')
@@ -324,10 +352,19 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated }
       const p = r.problem
       setPhase('input')
       if (p.status === 409 && p.type === 'same-day-appointment-exists') {
-        const existing = p.body.existingAppointment
-        const e = typeof existing === 'object' && existing !== null ? (existing as Record<string, unknown>) : {}
-        const what = typeof e.startTime === 'string' ? `${e.startTime}${typeof e.kind === 'string' && e.kind in kindLabels ? ` ${kindLabels[e.kind as AppointmentKind]}` : ''}` : ''
-        setSameDay(`注意：この患者には、${formatServiceDate(body.serviceDate)}にすでに予約があります${what === '' ? '' : `：${what}`}。もう1件入れるときは［それでも予約する］を押してください。`)
+        // API は同じ日の予約を配列（existingAppointments：ID・時刻・種類）で返す（8.1節）。全件を「10:00 診察、14:00 栄養指導」の形で並べる。
+        const list = Array.isArray(p.body.existingAppointments) ? (p.body.existingAppointments as unknown[]) : []
+        const what = list
+          .flatMap((x) => {
+            if (typeof x !== 'object' || x === null) return []
+            const e = x as Record<string, unknown>
+            if (typeof e.startTime !== 'string') return []
+            const k = typeof e.kind === 'string' && e.kind in kindLabels ? ` ${kindLabels[e.kind as AppointmentKind]}` : ''
+            return [`${e.startTime}${k}`]
+          })
+          .join('、')
+        // 「注意：」は知らせの枠（Notice の warning）が付けるので、文には入れない。
+        setSameDay(`この患者には、${formatServiceDate(body.serviceDate)}にすでに予約があります${what === '' ? '' : `：${what}`}。もう1件入れるときは［それでも予約する］を押してください。`)
       } else if (p.status === 409 && p.type === 'identity-link-acknowledgement-required') {
         setAcknowledged(false)
         setFormError('同一人物の疑いの印がある患者です。この患者で予約するかを選んでください。')
@@ -404,7 +441,8 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated }
   }
 
   const onEnter = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !(e.target instanceof HTMLButtonElement)) {
+    // 知らせにフォーカスがあるときの Enter では送らない（Enter を続けて押して、知らせを読まずに［それでも予約する］にしないため）。
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !(e.target instanceof HTMLButtonElement) && e.target !== sameDayRef.current) {
       e.preventDefault()
       submit(sameDay !== null)
     }
@@ -514,7 +552,11 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated }
             <span className="field-hint">（{MEMO_MAX}文字まで。患者に関わることを書く欄。ログには出ません）</span>
             {err('memo')}
           </div>
-          {sameDay !== null && <Notice kind="warning">{sameDay}</Notice>}
+          {sameDay !== null && (
+            <div ref={sameDayRef} tabIndex={-1}>
+              <Notice kind="warning">{sameDay}</Notice>
+            </div>
+          )}
           {formError !== null && <Notice kind="error">{formError}</Notice>}
           {phase === 'unknown' && (
             <Notice kind="warning">予約できたかどうか確かめられませんでした。［予約されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には予約しません）。</Notice>
