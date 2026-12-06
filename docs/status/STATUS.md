@@ -1,4 +1,4 @@
-最終更新：2026-12-06 359周目（#370 は qa-370 の区切り待ち、CI実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 360周目（qa-370 終了、#370 の clinical・code 再レビューを起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -29,6 +29,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
+- 360周：qa-370 は c3bae58 で区切って終了（CIの失敗は Pending の想定内）。clinical-safety-reviewer-370・code-reviewer-370（各30分、comment）を起動。承認後に developer（opus）を #370 のブランチの上で起動（security は直しが設計メモと試験で小さいので再度は不要と判断）。推奨：落ちた Issue=368 以外の試験がないか実装PRで確かめる。
 - 358周：#374 取り込み済み（Refs #368）。#370 は CI実行中・qa-370 実行中、終了後に clinical・code（security は直しの大きさで）を再レビュー。承認後に developer（opus）を #370 のブランチの上で起動。推奨は #368 に申し送り済み（HZ-307 に不明な予約の試験を足す、tenant-export.md 3.1）。
 - 357周：#374 は clinical 承認（2518a99）。ハッシュ入りの承認が要るので code-reviewer-374・security-reviewer-374 を起動（30分、comment）。承認後に取り込む（#368 は閉じない）。qa-370 の終了後に clinical・code を再レビュー。
 - 356周：#374 は直し 2518a99 のCI成功、clinical-safety-reviewer-374（再レビュー、30分）を起動。承認後に取り込む（code は承認済み、#368 は閉じない）。申し送り：tenant-export.md の 10・3.1・3.3節に「拒まずに入れて知らせる」を足す＝qa-370 の直し。qa-370 の終了後に clinical・code を再レビュー。
