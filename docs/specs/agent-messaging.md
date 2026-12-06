@@ -45,6 +45,7 @@
 4. **区切りの定型文で、担当は済んだこと・残り・次の一手と verify を流していないことを書いて終えた**（B・G）。
 5. ほかに分かったこと（ADR-0025 で「確かめられていない」としていたこと）：
    - `--agent developer` で主のセッションとして動かすと、役割の定義（`.claude/agents/developer.md`）の Stop フック（`require-verify.sh`）は**呼ばれなかった**。呼ばれたのは `.claude/settings.json` の `agent-role.sh stop` だけだった（9回とも）。ADR-0025 が両方から呼ぶことにしたのは正しく、今は `agent-role.sh` の側だけが効いている。定義の PreToolUse（`guard-gate-files.sh`）は、担当が Edit・Write を使わなかったので確かめていない。
+     - 2026-12-06 の確かめ（#356。ADR-0025 の「影響」）では、作業コピーに変更があると、定義の Stop フック（`require-verify.sh`）も呼ばれ、定義の PreToolUse フック（`guard-gate-files.sh`）も効いた。上の試しでは担当がファイルを変えておらず、`require-verify.sh` が何も残さずすぐ終わるため、呼ばれたかどうかを見分けられなかった可能性がある。
    - `--model` を付けないと定義のモデル（developer は sonnet）で動き、`--model opus` を付けると opus で動いた（`modelUsage` で確かめた）。
    - フックへの入力には、`--agent` の主のセッションで `agent_type: "developer"` が入り、`agent_id` は入らない（公式の文書では、サブエージェントの中のフックには `agent_id` が入る）。
 
