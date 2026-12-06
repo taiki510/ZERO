@@ -137,7 +137,7 @@ async function openOtherTerminal(browser: Browser, p1x: Prepared): Promise<{ pag
 
 test('CASE-01（場面1・4・5・7・9）：取り違えず、予約からの受付、記録の確定と会計連携の受理まで完結する（R1、R5・R9 の前半、S1 の書き込む向き）。操作の数を出す', async ({ page, browser }) => {
   // 流している途中で日付をまたぐと、予約の日と受付の日がずれ、23:40 より後は本日の予約を置けない。
-  // 23:30 から後に流し始めたときは、ログインの前に日付が変わるまで待ち（最長30分30秒）、持ち時間をその分延ばす。
+  // 23:38 から後に流し始めたときは、ログインの前に日付が変わるまで待ち（最長22分30秒。CI の e2e ジョブの持ち時間30分に収まる数え方は caseClock.ts の LAST_START_SECONDS）、持ち時間をその分延ばす。
   // サーバーの今の時刻は、ログインの要らない応答の Date の見出しで読む（待つ間にログインの期限が切れないよう、ログインの前に待つ）。
   const dateHeader = (await page.request.get('/')).headers()['date']
   expect(dateHeader, 'サーバーの応答に Date の見出しがない').toBeDefined()
