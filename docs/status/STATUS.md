@@ -1,4 +1,4 @@
-最終更新：2026-12-07 452周（#397 のCIが通り code-reviewer-397 を起動。developer-396 は区切らせた）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-07 453周（#397 は code-reviewer が要修正。直しの developer-396 を再起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -28,7 +28,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- #396（段3・H1/H2、T-4）：PR #397 はCI通過。code-reviewer-397 を452周に起動。承認が付いたら取り込む。developer-396 は wrapup 済み（終わったら show・ack）
+- #396（段3・H1/H2、T-4）：PR #397 は code-reviewer が要修正（必須1：case01.e2e.ts の日本時間23:40以降の失敗）。直しの developer-396（20261206T204206Z、1h／push）を453周に起動。プッシュ後にCIを見て code-reviewer を起動し直す
 - #384：PR #394 を448周に取り込み、完了。推奨は #336・#337 に申し送り済み
 - 申し送り（#306 のコメント）：HZ-206 の記録の版の確かめ、ログのメモの確かめ、appointments.md 8.2 表の inconsistency_detected の行は次の変更で
 - 本番前（`before-production`）・改善候補（`backlog`）は着手候補にしない。振り分けの基準は `docs/process/workflow.md` の「推奨と本番前の扱い」
