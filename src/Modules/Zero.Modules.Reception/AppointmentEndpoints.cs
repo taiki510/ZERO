@@ -374,7 +374,7 @@ internal static partial class AppointmentEndpoints
             return Problem(StatusCodes.Status409Conflict, "identity-link-acknowledgement-required", "同一人物の疑いの印がある患者です。この患者で予約するか確かめてください");
         }
 
-        if (!request.SameDayAcknowledged && await SameDayConflictAsync(store, request.Patient, content.ServiceDate, null, ct) is { } conflict)
+        if (!request.SameDayAcknowledged && await SameDayConflictAsync(store, staff, request.Patient, content.ServiceDate, null, ct) is { } conflict)
         {
             // 同じ requestId の同時送信で、先の要求が冪等キーの照らしの後・ここの前にコミットすると、自分の先の予約に当たって 409 になる。
             // 409 を返す前に冪等キーを照らし直し（READ COMMITTED なので、この文はコミット済みの行を見る）、見えたら初めからやり直して送り直しの扱いにする（6.6節）。
@@ -420,10 +420,16 @@ internal static partial class AppointmentEndpoints
         return json;
     }
 
-    /// <summary>同じ患者・同じ日の、取り消し・来院せずでない予約があれば 409（ID・時刻・種類だけを返す。患者の識別情報は返さない。8.1節）。</summary>
-    private static async Task<IResult?> SameDayConflictAsync(AppointmentStore store, PatientId patient, DateOnly date, AppointmentId? except, CancellationToken ct)
+    /// <summary>
+    /// 同じ患者・同じ日の、取り消し・来院せずでない予約があれば 409（ID・時刻・種類だけを返す。患者の識別情報は返さない。8.1節）。
+    /// appointment.manage を持たない職員（管理栄養士）には、栄養指導の予約だけを数えて返す（一覧と同じく、ほかの種類はあることも知らせない。7.1節。#385）。
+    /// 絞るかどうかは、作る予約の種類ではなく職員の権限で決める。
+    /// </summary>
+    private static async Task<IResult?> SameDayConflictAsync(
+        AppointmentStore store, IStaffDirectory staff, PatientId patient, DateOnly date, AppointmentId? except, CancellationToken ct)
     {
-        var sameDay = await store.SameDayAsync(patient, date, except, ct);
+        var nutritionOnly = !await HasFullAccessAsync(staff, store, Operation.AppointmentManage, ct);
+        var sameDay = await store.SameDayAsync(patient, date, except, nutritionOnly, ct);
         return sameDay.Count == 0
             ? null
             : Problem(StatusCodes.Status409Conflict, "same-day-appointment-exists", "同じ患者の同じ日の予約があります。続けるときは確かめてください", new()
@@ -989,7 +995,7 @@ internal static partial class AppointmentEndpoints
         }
 
         if (next.ServiceDate != old.ServiceDate && !sameDay
-            && await SameDayConflictAsync(store, locked.Appointment.PatientId, next.ServiceDate, appointmentId, ct) is { } conflict)
+            && await SameDayConflictAsync(store, staff, locked.Appointment.PatientId, next.ServiceDate, appointmentId, ct) is { } conflict)
         {
             await unitOfWork.RollbackAsync(ct);
             return conflict;
