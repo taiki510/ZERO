@@ -1,15 +1,20 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Hosting;
 
 namespace Zero.Api.Tests;
 
 /// <summary>
 /// 使い捨てのDBにつないだ状態でアプリ全体を起動する。アプリは実行用の利用者（zero_app_login）で動き、
 /// 起動時の移行は所有者（zero_owner）で動く（docs/specs/db-roles.md 6.1節）。
+/// DBは移行を当て終えたひな形の複製なので、起動時の移行は当て済みを確かめるだけで終わる（#357。<see cref="TestDatabase.FromMigratedTemplate"/>）。
 /// </summary>
 public sealed class ZeroApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    private readonly TestDatabase _database = new();
+    private readonly TestDatabase _database = TestDatabase.FromMigratedTemplate();
+
+    /// <summary>このファクトリー（と WithWebHostBuilder で派生したもの）が起動したアプリの入口。止めた後に回数の制限器を破棄するため（#357）。</summary>
+    private readonly System.Collections.Concurrent.ConcurrentBag<object> _servers = [];
 
     /// <summary>この試験のDB。</summary>
     public TestDatabase Database => _database;
@@ -19,7 +24,28 @@ public sealed class ZeroApiFactory : WebApplicationFactory<Program>, IAsyncLifet
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();
+        foreach (var server in _servers)
+        {
+            await RateLimiterTimerRelease.ReleaseAsync(server);
+        }
+
+        _servers.Clear();
         await _database.DisposeAsync();
+    }
+
+    /// <summary>
+    /// アプリを起動する。WithWebHostBuilder で派生したファクトリーも、ここを通って起動する。起動できたアプリの入口を覚えておき、
+    /// <see cref="DisposeAsync"/> でアプリを止めた後に、回数の制限器のタイマーを止める（<see cref="RateLimiterTimerRelease"/>、#357）。
+    /// </summary>
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        var host = base.CreateHost(builder);
+        if (RateLimiterTimerRelease.CaptureServer(host) is { } server)
+        {
+            _servers.Add(server);
+        }
+
+        return host;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
