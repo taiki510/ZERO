@@ -566,6 +566,7 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
         await AdminExecAsync("UPDATE reception.appointment_state SET status = 'fulfilled', last_sequence = 3 WHERE appointment_id = @a", ("a", Guid.Parse(appointment)));
         var snapshot = await AppointmentRowsSnapshotAsync(s.Tenant);
         var mismatches = await CountAuditAsync(s.Tenant, InconsistencyAudit, p1.Id);
+        var logsBefore = Logs.Lines.Count;
 
         var response = await CancelAsync(s.Clerk, encounterId, p1.Id, "架空の取消の理由");
 
@@ -576,16 +577,20 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
         Assert.Equal(snapshot, await AppointmentRowsSnapshotAsync(s.Tenant));
         Assert.Equal(1, await CountAuditAsync(s.Tenant, "reception.encounter_cancelled", p1.Id));
         Assert.Equal(mismatches + 1, await CountAuditAsync(s.Tenant, InconsistencyAudit, p1.Id));
-        AssertLogCarriesNoPatientData(appointment, "架空の取消の理由");
+        AssertLogCarriesNoPatientData(logsBefore, appointment, "架空の取消の理由");
     }
 
     private static string InconsistencyAudit => "reception.appointment_inconsistency_detected";
 
-    /// <summary>食い違いを知らせるログに、予約か受付のIDは出るが、氏名・メモ・取消の理由は出ない（8.3）。</summary>
-    private void AssertLogCarriesNoPatientData(string appointmentId, params string[] forbidden)
+    /// <summary>
+    /// 食い違いを知らせるログに、予約か受付のIDは出るが、氏名・メモ・取消の理由は出ない（8.3）。
+    /// 予約のIDが出ることは、操作より後の行（logsBefore 行目より後）だけで見る（予約の作成・来院のログに出たIDで通ってしまわないように。PR #370 のコードのレビューの推奨1）。
+    /// 患者情報が出ないことは、試験の始めからのすべての行で見る。
+    /// </summary>
+    private void AssertLogCarriesNoPatientData(int logsBefore, string appointmentId, params string[] forbidden)
     {
         var lines = Logs.Lines;
-        Assert.Contains(lines, l => l.Contains(appointmentId, StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(lines.Skip(logsBefore), l => l.Contains(appointmentId, StringComparison.OrdinalIgnoreCase));
         foreach (var fragment in forbidden.Concat(["架空　太郎", "カクウ", "架空のメモ"]))
             Assert.DoesNotContain(lines, l => l.Contains(fragment, StringComparison.Ordinal));
     }
@@ -651,6 +656,7 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
 
         var snapshot = await AppointmentRowsSnapshotAsync(s.Tenant);
         var mismatches = await CountAuditAsync(s.Tenant, InconsistencyAudit, p1.Id);
+        var logsBefore = Logs.Lines.Count;
 
         var response = await FinalizeRecordAsync(s.Physician, recordId, p1.Id, encounterId, revision);
 
@@ -659,7 +665,7 @@ public sealed class Issue368AppointmentEncounterAcceptanceTests : Issue368Base
         Assert.Equal("examination_finished", await EncounterStatusInDbAsync(encounterId));
         Assert.Equal(snapshot, await AppointmentRowsSnapshotAsync(s.Tenant)); // 別の予約を「受診済み」にもしない
         Assert.Equal(mismatches + 1, await CountAuditAsync(s.Tenant, InconsistencyAudit, p1.Id));
-        AssertLogCarriesNoPatientData(appointment, "架空の訴え", "架空の所見", "架空の評価", "架空の計画");
+        AssertLogCarriesNoPatientData(logsBefore, appointment, "架空の訴え", "架空の所見", "架空の評価", "架空の計画");
     }
 
     [Fact]
