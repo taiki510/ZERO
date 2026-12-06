@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Npgsql;
 using Zero.Api;
 
@@ -9,6 +10,18 @@ namespace Zero.Api.Tests;
 /// DBを作った後に --bootstrap-db と同じ処理を動かす（docs/specs/db-roles.md 6.1節）。ロールの部分はサーバー全体に効くので、
 /// テストの処理全体で1回だけ動かす。パスワードは開発用と同じ値（ロールはサーバー全体で共有されるため）。
 /// </summary>
+/// <remarks>
+/// <para>
+/// 既定（<c>new TestDatabase()</c>）は空のDBを作る。移行を当てるのは、使う側（起動時の移行、DatabaseMigrator の直接の呼び出し）。
+/// </para>
+/// <para>
+/// <see cref="FromMigratedTemplate"/> は、移行を当て終えたDB（ひな形）の複製を作る（#357）。ひな形はテストの処理全体で1回だけ、
+/// 空のDBに DatabaseMigrator.MigrateAllAsync を当てて作る（製品の移行と同じ経路）。それまでは試験1件ごとに9モジュールの移行を
+/// 当て直していて、CI の試験の段が20分の上限を超えた。複製は CREATE DATABASE … TEMPLATE で、表・行単位のセキュリティ・
+/// 移行の履歴をそのまま写す。DB単位の権限（datacl）は写らないので、複製のたびに ConfigureDatabaseAsync を当てる（空のDBと同じ）。
+/// 空のDBからの移行は、ひな形を作るときと、<c>new TestDatabase()</c> を使う試験（起動の関門・権限の検査など）が毎回確かめる。
+/// </para>
+/// </remarks>
 public sealed class TestDatabase : IAsyncDisposable
 {
     public const string OwnerPassword = "zero_owner_dev";
@@ -34,7 +47,22 @@ public sealed class TestDatabase : IAsyncDisposable
     private static string ServerConnectionString =>
         Environment.GetEnvironmentVariable("ZERO_TEST_DB") is { Length: > 0 } fromEnvironment ? fromEnvironment : DefaultServer;
 
+    /// <summary>移行を当て終えたひな形のDB名。テストの処理全体で1回だけ作る（<see cref="FromMigratedTemplate"/>）。</summary>
+    private static readonly Lazy<Task<string>> MigratedTemplate = new(CreateMigratedTemplateAsync);
+
     private readonly string _databaseName = $"zero_test_{Guid.NewGuid():N}";
+    private readonly bool _fromMigratedTemplate;
+
+    /// <summary>空のDBを作る。</summary>
+    public TestDatabase()
+        : this(fromMigratedTemplate: false)
+    {
+    }
+
+    private TestDatabase(bool fromMigratedTemplate) => _fromMigratedTemplate = fromMigratedTemplate;
+
+    /// <summary>移行を当て終えたひな形の複製を作る（#357）。起動時の移行は、当て済みなので何もしない。</summary>
+    public static TestDatabase FromMigratedTemplate() => new(fromMigratedTemplate: true);
 
     /// <summary>管理用（DBの所有者。スーパーユーザー）の接続文字列。</summary>
     public string AdminConnectionString { get; private set; } = string.Empty;
@@ -47,15 +75,56 @@ public sealed class TestDatabase : IAsyncDisposable
 
     public async ValueTask CreateAsync()
     {
-        await ExecuteOnMaintenanceDatabaseAsync($"CREATE DATABASE \"{_databaseName}\"");
-        AdminConnectionString = new NpgsqlConnectionStringBuilder(ServerConnectionString) { Database = _databaseName }.ConnectionString;
+        if (_fromMigratedTemplate)
+        {
+            var template = await MigratedTemplate.Value;
+            await ExecuteOnMaintenanceDatabaseAsync($"CREATE DATABASE \"{_databaseName}\" TEMPLATE \"{template}\"");
+        }
+        else
+        {
+            await RolesReady.Value;
+            await ExecuteOnMaintenanceDatabaseAsync($"CREATE DATABASE \"{_databaseName}\"");
+        }
+
+        AdminConnectionString = AdminConnectionStringFor(_databaseName);
         OwnerConnectionString = With(DatabaseRoleGuard.Owner, OwnerPassword);
         ConnectionString = With("zero_app_login", AppPassword);
 
-        await RolesReady.Value;
         await DatabaseBootstrapper.EnsureDatabaseOwnerIsNotManagedAsync(AdminConnectionString, CancellationToken.None);
         await DatabaseBootstrapper.ConfigureDatabaseAsync(AdminConnectionString, CancellationToken.None);
     }
+
+    /// <summary>
+    /// ひな形を作る：空のDBを作り、DB単位の権限を当て、製品と同じ DatabaseMigrator.MigrateAllAsync で移行を当てる。
+    /// 複製の元には、ほかの接続があってはならない（CREATE DATABASE … TEMPLATE が断る）。ひな形への接続は接続の使い回し（プール）を
+    /// 切って開き、閉じたら残らないようにし、最後に ALLOW_CONNECTIONS false で以後の接続を断る（誤って開いて複製を止めないため）。
+    /// </summary>
+    private static async Task<string> CreateMigratedTemplateAsync()
+    {
+        await RolesReady.Value;
+        var name = $"zero_test_template_{Guid.NewGuid():N}";
+        await ExecuteOnMaintenanceDatabaseAsync($"CREATE DATABASE \"{name}\"");
+        TemplateCleanup.Created(name);
+
+        var admin = new NpgsqlConnectionStringBuilder(AdminConnectionStringFor(name)) { Pooling = false };
+        var owner = new NpgsqlConnectionStringBuilder(admin.ConnectionString) { Username = DatabaseRoleGuard.Owner, Password = OwnerPassword };
+        await DatabaseBootstrapper.EnsureDatabaseOwnerIsNotManagedAsync(admin.ConnectionString, CancellationToken.None);
+        await DatabaseBootstrapper.ConfigureDatabaseAsync(admin.ConnectionString, CancellationToken.None);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:ZeroMigration"] = owner.ConnectionString })
+            .Build();
+        await DatabaseMigrator.MigrateAllAsync(configuration, CancellationToken.None);
+
+        await ExecuteOnMaintenanceDatabaseAsync($"ALTER DATABASE \"{name}\" WITH ALLOW_CONNECTIONS false");
+        return name;
+    }
+
+    /// <summary>ひな形を片付ける。テストの処理の終わりに <see cref="TemplateCleanup"/> が呼ぶ。作っていなければ何もしない。</summary>
+    internal static async Task DropTemplateAsync(string name) =>
+        await ExecuteOnMaintenanceDatabaseAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
+
+    private static string AdminConnectionStringFor(string databaseName) =>
+        new NpgsqlConnectionStringBuilder(ServerConnectionString) { Database = databaseName }.ConnectionString;
 
     /// <summary>
     /// テストの準備はサーバー全体のロール（zero_owner・zero_app_login）のパスワードと所属を書き換える。接続先が開発用・CI用

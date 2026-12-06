@@ -30,24 +30,31 @@
 #       （scripts/host/agent-status.sh）。指示として読まない。
 #   scripts/agents.sh ack <ID>...
 #       最終報告を読んで記録した印を付ける（list に出なくなる）。
-#   scripts/agents.sh stop <ID>
-#       動いている担当を止める（書きかけのまま切れる。区切らせたいときは先に wrapup を使う）。
+#   scripts/agents.sh stop <ID> [--by usage|audit]
+#       動いている担当を止める（書きかけのまま切れる。区切らせたいときは先に wrapup を使う）。--by は連続運転の本体
+#       （ZERO_AGENTS_LOOP=1）だけが使う：使用量が止める使用率に達した（usage）、監視役の緊急停止の猶予が過ぎた（audit）。
+#       記録は stopped_reason（usage-stop・audit-stop）と messages.log の「stopped usage|audit」（PMの手当てには数えない）。
 #   scripts/agents.sh tell <ID> <<'EOF'
 #   （連絡）
 #   EOF
 #       動いている担当に連絡を送る（#319。docs/specs/agent-messaging.md）。連絡は担当の受け箱に置かれ、担当が次に道具を
 #       使うとき（か、終えようとしたとき）に、フック（.claude/hooks/agent-inbox.sh）がPMからの連絡として1回だけ渡す。
 #       4000バイトまで。送った時刻・受け取った時刻・中身は担当の記録に残り、show に出る。
-#   scripts/agents.sh wrapup <ID> [猶予]
+#   scripts/agents.sh wrapup <ID> [猶予] [--by usage|stop|audit]
 #       動いている担当に、定型の「区切って終える」を送る。担当は書きかけをコミットしてプッシュし、済んだこと・残り・
 #       次の一手を最終報告に書いて終える（verify が通らないと終われないフックは引き止めない）。猶予（10・90s・15m・1h の形。
 #       数字だけなら分。既定10分、1時間まで）を過ぎても動いていれば、stop と同じに止める。区切った担当は list・show に
 #       「区切った」と出る（終了コード0で is_error でないときだけ。ほかは「失敗（区切りの依頼後）」。show は終了コードも出す）。
 #       期限は「時間の上限＋上限の猶予」を越えないように丸める（丸めたことを出力と担当への知らせに書く）。
+#       --by は連続運転の本体（ZERO_AGENTS_LOOP=1）だけが使う（#320。docs/specs/agent-usage-stages.md）：使用量が上限に
+#       達した（usage）、運転設定が「停止」（stop）、監視役の緊急停止（audit）。記録は wrapup の by= と、messages.log の
+#       種類 wrapup-usage・wrapup-stop・wrapup-audit（PMの手当てには数えない）。
 #   scripts/agents.sh keep <ID> <理由>
 #       PMが「続けさせる」と決めたことを担当の記録（messages.log）に残す。担当には何も送らない。見張り
 #       （scripts/host/stall-watch.sh）は、これと tell・wrapup・stop を「PMが手を打った」として読む（#311）。
 #   tell・wrapup・keep は、start と同じく、PMの周（ZERO_PM_CYCLE=1）か手で使う印（ZERO_AGENTS_MANUAL=1）があるときだけ使える。
+#   連続運転の本体（scripts/pm-loop.sh）は、使用量の段階と停止・緊急停止で wrapup・stop を呼ぶときに ZERO_AGENTS_LOOP=1 を
+#   付ける（start には使えない）。
 #
 # 終了コード（start）：0 起動した、2 引数の誤り、3 使用量が上限に近い・測れない、4 PMの周でも手で使う印もない、
 #   5 数の上限、6 同じ担当が動いている、1 そのほか（git の設定の変化、origin の main を確かめられない、など）
@@ -55,7 +62,8 @@
 #   8 担当が連絡を受け取れない版で起動された（合言葉がない）、1 そのほか
 #
 # 環境変数（~/.config/zero/pm.env に書いてもよい）：
-#   ZERO_AGENTS_MAX         同時に動かす担当の数の上限（レビュー担当を含む。既定 8。開発担当の数はPMが運転設定に従って決める）
+#   ZERO_AGENTS_MAX         同時に動かす担当の数の上限（レビュー担当を含む。既定 5。開発担当の数はPMが運転設定に従って決める。
+#                           理由は docs/specs/agent-usage-stages.md の5節）
 #   ZERO_AGENT_TIMEOUT      担当1人の時間の上限の天井（timeout コマンドの書き方。既定 4h）。上限は持ち時間から決める
 #   ZERO_AGENT_LIMIT_GRACE_SEC  上限で「区切って終える」を送ってから止めるまでの猶予（秒。既定 600）
 #   ZERO_AGENT_LIMIT_MARGIN_MIN_SEC  上限の余裕の下限と、持ち時間と天井の間の最小の幅（秒。既定 1800。試験で縮める）
@@ -83,7 +91,7 @@ zero_agents_dir="$agents_dir"
 # shellcheck source=scripts/host/agent-status.sh
 . "$repo/scripts/host/agent-status.sh"
 
-max_agents="${ZERO_AGENTS_MAX:-8}"
+max_agents="${ZERO_AGENTS_MAX:-5}"
 agent_timeout="${ZERO_AGENT_TIMEOUT:-4h}"
 agent_budget="${ZERO_AGENT_BUDGET_USD:-30}"
 id_re='^[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*-[0-9]+(-[0-9]+)?$'
@@ -135,9 +143,24 @@ dur_sec() {
 # 担当を起動する・担当に送る操作は、PMの周か手で使う印のあるときだけ（うっかりや暴走で、担当が担当を動かし続けないように。
 # 境界ではない。印は環境変数なので付け直せる）
 need_mark() {
-  if [[ "${ZERO_PM_CYCLE:-}" != "1" && "${ZERO_AGENTS_MANUAL:-}" != "1" ]]; then
+  if [[ "${ZERO_PM_CYCLE:-}" != "1" && "${ZERO_AGENTS_MANUAL:-}" != "1" && ( "${1:-}" != send || "${ZERO_AGENTS_LOOP:-}" != "1" ) ]]; then
     echo "担当を起動したり担当に送ったりできるのは、連続運転のPMの周（ZERO_PM_CYCLE=1）か、人が手で使うとき（ZERO_AGENTS_MANUAL=1 を付ける）だけです。" >&2; exit 4
   fi
+}
+# 連続運転の本体が区切り・止めの理由を付ける（--by）ときの印（#320）。PMの周や手では使わない（PMの手当てと見分けるため）
+need_loop_mark() {
+  if [[ "${ZERO_AGENTS_LOOP:-}" != "1" ]]; then
+    echo "--by は連続運転の本体（scripts/pm-loop.sh。ZERO_AGENTS_LOOP=1）だけが使います。" >&2; exit 4
+  fi
+}
+# --by の理由を、担当への知らせと最終報告に書く言葉にする
+by_label() {
+  case "$1" in
+    usage) echo "使用量の上限" ;;
+    stop) echo "運転設定の停止" ;;
+    audit) echo "監視役の緊急停止" ;;
+    *) echo "PMの指示" ;;
+  esac
 }
 meta_get() { sed -n "s/^$2=//p" "$agents_dir/$1/meta" 2>/dev/null | tail -n 1; }
 num() { if [[ "${1:-}" =~ ^[0-9]+$ ]]; then echo "$1"; else echo 0; fi; }
@@ -296,14 +319,24 @@ stop_agent() {
 }
 
 cmd_stop() {
-  local id=$1
+  local id=${1:-} by=pm
+  if [[ "${2:-}" == --by ]]; then
+    by="${3:-}"
+    case "$by" in usage|audit) ;; *) echo "--by は usage・audit のどちらかです：${by}" >&2; exit 2 ;; esac
+  elif [[ -n "${2:-}" ]]; then
+    echo "知らない指定です：$2" >&2; exit 2
+  fi
   check_id "$id"
+  [[ "$by" == pm ]] || need_loop_mark
   if [[ "$(agent_state "$id")" != "実行中" ]]; then
     echo "${id} は動いていません。"; return 0
   fi
+  # 連続運転が止めたときは、止めた理由を残す（agent_state が「止めた（使用量）」などと出す。#320）
+  [[ "$by" == pm ]] || echo "${by}-stop" >"$agents_dir/$id/stopped_reason"
   stop_agent "$id" || exit 1
-  # PMが手を打った記録（scripts/host/stall-watch.sh がオーナーへの知らせを控えるかを決めるのに読む。#311）
-  printf '%s stopped pm\n' "$(date +%s)" >>"$agents_dir/$id/messages.log"
+  # PMが手を打った記録（scripts/host/stall-watch.sh がオーナーへの知らせを控えるかを決めるのに読む。#311）。
+  # 連続運転が止めたものは「stopped usage|audit」で、PMの手当てには数えない
+  printf '%s stopped %s\n' "$(date +%s)" "$by" >>"$agents_dir/$id/messages.log"
   echo "${id} を止めました。"
 }
 
@@ -341,7 +374,7 @@ enqueue() {
 check_sendable() {
   local id=$1 st
   check_id "$id"
-  need_mark
+  need_mark "${2:-}"
   st="$(agent_state "$id")"
   if [[ "$st" != "実行中" ]]; then
     echo "${id} は動いていないため、送りません（${st}）。" >&2; exit 7
@@ -374,13 +407,26 @@ cmd_tell() {
 }
 
 cmd_wrapup() {
-  local id=${1:-} grace now deadline dl
+  local id="" grace_arg="" by=pm kind=wrapup grace now deadline dl
+  while (( $# > 0 )); do
+    case "$1" in
+      --by)
+        by="${2:-}"; shift $(( $# >= 2 ? 2 : 1 ))
+        case "$by" in usage|stop|audit) ;; *) echo "--by は usage・stop・audit のどれかです：${by}" >&2; exit 2 ;; esac ;;
+      *)
+        if [[ -z "$id" ]]; then id=$1
+        elif [[ -z "$grace_arg" ]]; then grace_arg=$1
+        else echo "引数が多すぎます：$1" >&2; exit 2; fi
+        shift ;;
+    esac
+  done
   check_id "$id"
-  grace="$(dur_sec "${2:-10}" m)"
+  grace="$(dur_sec "${grace_arg:-10}" m)"
   if ! [[ "$grace" =~ ^[0-9]+$ ]] || (( grace < 1 || grace > 3600 )); then
-    echo "猶予が正しくありません（10・90s・15m・1h の形で、1時間まで）：${2:-}" >&2; exit 2
+    echo "猶予が正しくありません（10・90s・15m・1h の形で、1時間まで）：${grace_arg}" >&2; exit 2
   fi
-  check_sendable "$id"
+  if [[ "$by" != pm ]]; then need_loop_mark; kind="wrapup-$by"; fi
+  check_sendable "$id" send
   if [[ -f "$agents_dir/$id/wrapup" ]]; then
     dl="$(num "$(sed -n 's/^deadline=//p' "$agents_dir/$id/wrapup")")"
     echo "${id} には区切りを頼み済みです（期限 $(hm_jst "$dl")）。送り直しません。"; return 0
@@ -393,15 +439,17 @@ cmd_wrapup() {
     deadline=$(( hard > now ? hard : now + 1 )); grace=$(( deadline - now ))
     rounded="（時間の上限に合わせて猶予を$(( (grace + 59) / 60 ))分に丸めました）"
   fi
-  if ! { printf 'requested=%s\ndeadline=%s\ngrace=%s\nby=pm\n' "$now" "$deadline" "$grace" >"$agents_dir/$id/wrapup.tmp" \
+  if ! { printf 'requested=%s\ndeadline=%s\ngrace=%s\nby=%s\n' "$now" "$deadline" "$grace" "$by" >"$agents_dir/$id/wrapup.tmp" \
       && mv "$agents_dir/$id/wrapup.tmp" "$agents_dir/$id/wrapup"; }; then
     echo "区切りの記録を書けませんでした。" >&2; exit 1
   fi
   msg_body="$(mktemp)"
   trap 'rm -f "$msg_body"' EXIT
-  wrapup_text "PMの指示" >"$msg_body"
+  wrapup_text "$(by_label "$by")" >"$msg_body"
+  local cause=""
+  [[ "$by" != pm ]] && cause="$(by_label "$by")のため、"
   # 記録は連絡より先に書く（連絡を受け取った担当が終えるときに、verify のフックが記録を見るため）。置けなければ消す
-  enqueue "$id" wrapup "【PMからの連絡 $(meta_get "$id" nonce)：区切って終える】（$(now_jst "$now") に送ったもの。猶予は$(( (grace + 59) / 60 ))分で、$(hm_jst "$deadline") を過ぎると止められます${rounded}）" "$msg_body" \
+  enqueue "$id" "$kind" "【PMからの連絡 $(meta_get "$id" nonce)：区切って終える】（${cause}$(now_jst "$now") に送ったもの。猶予は$(( (grace + 59) / 60 ))分で、$(hm_jst "$deadline") を過ぎると止められます${rounded}）" "$msg_body" \
     || { rm -f "$agents_dir/$id/wrapup"; echo "${id} の受け箱に置けませんでした。" >&2; exit 1; }
   # 猶予を過ぎても動いていれば止める見張り。PMのセッションが終わっても残るよう、新しいセッションで起動する
   setsid -f "$repo/scripts/agents.sh" _wrapup-timer "$id" </dev/null >/dev/null 2>&1 9>&-
@@ -614,7 +662,7 @@ cmd_run() {
   # PMの周の印を外す（.claude/hooks/guard-pm-agent.sh）。役割を、役割ごとのフックに知らせる（.claude/hooks/agent-role.sh）。
   # 担当がさらに起動した裏の担当（サブエージェント）を、Claude Code が既定の10分で打ち切らないよう、待つ上限を
   # 担当の時間の上限の既定（4時間）にそろえる（0 の意味を実機で確かめていないので、有限の値にする）
-  unset ZERO_PM_CYCLE ZERO_PM_RECOVERED ZERO_AGENTS_MANUAL
+  unset ZERO_PM_CYCLE ZERO_PM_RECOVERED ZERO_AGENTS_MANUAL ZERO_AGENTS_LOOP
   export ZERO_AGENT_ROLE="$role" ZERO_AGENT_ID="$id" CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=14400000
   local args=(-p --agent "$role" --permission-mode auto --permission-prompts none
     --max-budget-usd "$agent_budget" --output-format stream-json --verbose)
@@ -648,7 +696,7 @@ case "${1:-}" in
   list) shift; cmd_list "$@" ;;
   show) cmd_show "${2:-}" ;;
   ack) shift; cmd_ack "$@" ;;
-  stop) cmd_stop "${2:-}" ;;
+  stop) shift; cmd_stop "$@" ;;
   tell) cmd_tell "${2:-}" ;;
   wrapup) shift; cmd_wrapup "$@" ;;
   keep) shift; cmd_keep "$@" ;;
