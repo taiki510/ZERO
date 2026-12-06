@@ -209,6 +209,30 @@ public sealed class Issue376AppointmentScreenApiTests : Issue368Base
 
     [Fact]
     [Trait("Hazard", "HZ-206")]
+    public async Task HZ206_arrived_appointment_also_pointed_to_by_another_live_encounter_is_mismatch_and_names_the_other_encounter_for_the_jump()
+    {
+        // 13.11 の2 の (b) のうち、予約は来院のままで、最後の出来事の受付と別の取り消していない受付がこの予約を指す組（6.2 の2 に反する。実装の後に足した。PR #387 のコードのレビューの必須1）
+        var (s, today, p1) = await SetUpWithPatientAsync();
+        var appointment = await TodayAppointmentAsync(s, p1.Id, today);
+        var arrivedEncounter = await ArriveOkAsync(s.Clerk, p1.Id, s, appointment);
+        var other = await CreateOkAsync(s.Clerk, CreateBody(p1.Id, s, sameDayReason: "架空の理由：検査結果の説明のため再度受付"));
+        // 予約なしで作った2件目の受付を、管理用の接続でこの予約に結び付ける（業務の道では起きない形。予約の出来事は足さない）
+        await AdminExecAsync("UPDATE reception.encounter SET appointment_id = @a WHERE id = @e", ("a", Guid.Parse(appointment)), ("e", Guid.Parse(other)));
+
+        var list = await ListApptOkAsync(s.Clerk);
+        var row = ApptRowOf(list, appointment)!;
+
+        Assert.Equal("arrived", (string?)row["status"]); // 予約の状態は来院のまま（状態だけでは食い違いに気づけない組）
+        Assert.Equal(arrivedEncounter, (string?)row["encounterId"]);
+        Assert.True((bool)row["encounterMismatch"]!);
+        Assert.Equal(other, (string?)row["mismatchEncounterId"]); // 受付一覧で見る先は、最後の出来事の受付でなく、別の受付
+        Assert.Equal(1, (int)list["mismatchCount"]!);
+        var patient = (await JsonOf(await PatientApptsAsync(s.Clerk, p1.Id)))!;
+        Assert.True((bool)ApptRowOf(patient, appointment)!["encounterMismatch"]!); // 患者の予約の節でも同じ
+    }
+
+    [Fact]
+    [Trait("Hazard", "HZ-206")]
     public async Task HZ206_a_consistent_arrival_is_not_marked_and_cancelling_the_encounter_returns_the_appointment_and_reports_it()
     {
         var (s, today, p1) = await SetUpWithPatientAsync();
