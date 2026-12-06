@@ -723,3 +723,303 @@ describe('管理栄養士（13.11 の11、REQ-107）', () => {
     expect(within(band()).queryByRole('button', { name: /受け付ける/ })).toBeNull()
   })
 })
+
+// ---- 臨床安全レビューの必須指摘への足し分（PR #381。テスト担当による試験の直し） ----
+
+describe("選んだ行に操作が向かう（13.14・UI-3-10。HZ-201・HZ-205。複数行・同じ読みの行）", () => {
+  // 同じ読みの2人（taro1Same・taro2）と別の1人（jiro）。2行目（taro2）を選ぶ。先頭行や添字の取り違えを落とすため、行は3つ。
+  const overdue = (p: Patient, id: string, time: string) =>
+    apptRow(p, {
+      appointmentId: id,
+      serviceDate: "2026-12-01",
+      startTime: time,
+      overdue: true,
+      lastSequence: 4,
+    });
+  const todayRows = () => [
+    apptRow(taro1Same, {
+      appointmentId: "a-first",
+      startTime: "09:00",
+      hasSameKana: true,
+    }),
+    apptRow(taro2, { appointmentId: "a-second", startTime: "10:00" }),
+    apptRow(jiro, { appointmentId: "a-third", startTime: "11:00" }),
+  ];
+
+  it("UI-3-10：2行目（同じ読みの別の患者）を選ぶと、操作の帯に2行目の患者ID・氏名・時刻が出て、1行目・3行目の患者は出ない", async () => {
+    fakeServer({
+      patients: [taro1Same, taro2, jiro],
+      daily: () => json(listBody(todayRows())),
+    });
+    renderWorkspace();
+    await openAppointments();
+    selectRow(/12357/);
+
+    const text = band().textContent ?? "";
+    expect(text).toContain("0012357");
+    expect(text).toContain("架空　太朗");
+    expect(text).toContain("10:00");
+    expect(text).not.toContain("0012340");
+    expect(text).not.toContain("0012381");
+  });
+
+  it("HZ-201：2行目を選んで［来院せずにする］を押すと、ダイアログに2行目の患者が出て、POST の URL の appointmentId と本文の patientId が2行目のもの", async () => {
+    const calls = fakeServer({
+      patients: [taro1Same, taro2, jiro],
+      daily: () =>
+        json(
+          listBody([
+            overdue(taro1Same, "a-first", "09:00"),
+            overdue(taro2, "a-second", "10:00"),
+            overdue(jiro, "a-third", "11:00"),
+          ]),
+        ),
+    });
+    renderWorkspace();
+    await openAppointments();
+    selectRow(/12357/);
+    click("来院せずにする", band());
+    const dialog = await screen.findByRole("dialog", {
+      name: /来院せずにする/,
+    });
+    expect(within(dialog).getByText(/0012357/)).toBeTruthy();
+    expect(within(dialog).queryByText(/0012340/)).toBeNull();
+    expect(within(dialog).queryByText(/0012381/)).toBeNull();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "来院せずにする" }),
+    );
+
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0].url).toBe("/api/appointments/a-second/no-show");
+    expect(posts(calls)[0].body).toMatchObject({
+      patientId: "p-2",
+      expectedSequence: 4,
+    });
+  });
+
+  it("HZ-201：最後の行を選んで［予約を取り消す］を押すと、ダイアログに最後の行の患者（患者ID・氏名）が出て、POST の先と本文の patientId が最後の行のもの", async () => {
+    const calls = fakeServer({
+      patients: [taro1Same, taro2, jiro],
+      daily: () =>
+        json(
+          listBody(
+            todayRows().map((r) => ({ ...r, serviceDate: "2026-12-11" })),
+            { date: "2026-12-11" },
+          ),
+        ),
+    });
+    renderWorkspace();
+    await openAppointments();
+    selectRow(/12381/);
+    click("予約を取り消す", band());
+    const dialog = await screen.findByRole("dialog", {
+      name: /予約を取り消す/,
+    });
+    expect(within(dialog).getByText(/0012381/)).toBeTruthy(); // 取り消しのダイアログにも対象の患者を出す
+    expect(within(dialog).getByText(/架空　次郎/)).toBeTruthy();
+    expect(within(dialog).queryByText(/0012357/)).toBeNull();
+    fireEvent.click(within(dialog).getAllByRole("radio")[0]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "取り消す" }));
+
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
+    expect(posts(calls)[0].url).toBe("/api/appointments/a-third/cancel");
+    expect(posts(calls)[0].body).toMatchObject({ patientId: "p-5" });
+  });
+
+  it("HZ-205：2行目を選んで［患者を開いて受け付ける］を押すと、開く患者（帯2・見出し）と /api/encounters の appointmentId・patientId が2行目のもの", async () => {
+    const calls = fakeServer({
+      patients: [taro1Same, taro2, jiro],
+      daily: () => json(listBody(todayRows())),
+    });
+    renderWorkspace();
+    await openAppointments();
+    selectRow(/12357/);
+    click("患者を開いて受け付ける", band());
+    const step = await screen.findByRole("region", { name: /受付を作る/ });
+
+    expect(
+      screen.getByRole("heading", { name: /基本情報：架空　太朗/ }),
+    ).toBeTruthy();
+    expect(within(step).getByText(/0012357/)).toBeTruthy();
+    expect(
+      within(step).getByText(/結び付ける予約：本日 10:00〜10:15/),
+    ).toBeTruthy();
+    expect(calls.some((c) => c.url === "/api/patients/p-1")).toBe(false); // 1行目の患者は開かない
+    fireEvent.click(within(step).getByLabelText("再診"));
+    fireEvent.change(within(step).getByLabelText(/来院した方の生年月日/), {
+      target: { value: "19750505" },
+    });
+    fireEvent.click(within(step).getByRole("button", { name: /^受け付ける$/ }));
+
+    await waitFor(() =>
+      expect(posts(calls).some((c) => c.url === "/api/encounters")).toBe(true),
+    );
+    const body = posts(calls).find((c) => c.url === "/api/encounters")?.body;
+    expect(body?.appointmentId).toBe("a-second");
+    expect(body?.patientId).toBe("p-2");
+  });
+
+  it("UI-3-10：操作の後の読み直しで行の並びが変わり、選んでいた行が無くなっても、選んだ位置（添字）が残って別の予約の操作の帯が出ない", async () => {
+    let reloaded = false;
+    fakeServer({
+      patients: [taro, taro2, jiro],
+      daily: () =>
+        json(
+          listBody(
+            reloaded
+              ? [
+                  overdue(jiro, "a-third", "11:00"),
+                  overdue(taro, "a-first", "09:00"),
+                ]
+              : [
+                  overdue(taro, "a-first", "09:00"),
+                  overdue(taro2, "a-second", "10:00"),
+                  overdue(jiro, "a-third", "11:00"),
+                ],
+          ),
+        ),
+      post: (url) => {
+        if (url.endsWith("/no-show")) {
+          reloaded = true;
+          return json({
+            appointmentId: "a-second",
+            status: "noshow",
+            lastSequence: 5,
+          });
+        }
+        return undefined;
+      },
+    });
+    renderWorkspace();
+    await openAppointments();
+    selectRow(/12357/);
+    click("来院せずにする", band());
+    const dialog = await screen.findByRole("dialog", {
+      name: /来院せずにする/,
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "来院せずにする" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole("row").slice(1)).toHaveLength(2),
+    ); // 読み直した後の一覧
+    const region = screen.queryByRole("region", { name: "選んだ行の操作" });
+    if (region) {
+      // 帯が残るなら、選んでいた予約（太朗）の結果だけを指す。読み直し後の1つ目・2つ目の行（次郎・太郎）の操作にはならない
+      expect(region.textContent).not.toContain("0012381");
+      expect(region.textContent).not.toContain("0012340");
+    }
+  });
+});
+
+describe("別の患者を開いたら、入力中の段を閉じる（13.2・13.6。REQ-204 の3、HZ-205）", () => {
+  async function openByNumber(p: Patient) {
+    nav(/患者を探す/);
+    fireEvent.change(screen.getByLabelText("患者ID"), {
+      target: { value: p.patientNumber },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "探す" }));
+    fireEvent.keyDown(
+      await screen.findByRole("row", {
+        name: new RegExp(`患者ID 00${p.patientNumber}`),
+      }),
+      { key: "Enter" },
+    );
+    await screen.findByRole("heading", {
+      name: new RegExp(`基本情報：${p.name}`),
+    });
+  }
+
+  it("13.2：患者Aで［予約を作る］の段に入力している途中に患者Bを開くと、予約を作る段が閉じ、Bで開き直した段にAの入力が残らず、予約の POST は0件", async () => {
+    const calls = fakeServer();
+    renderWorkspace();
+    await openByNumber(taro);
+    click("予約を作る");
+    const stepA = await screen.findByRole("region", { name: /予約を作る/ });
+    fireEvent.change(within(stepA).getByLabelText(/開始/), {
+      target: { value: "10:00" },
+    });
+    fireEvent.change(within(stepA).getByLabelText(/予約の日/), {
+      target: { value: "20261211" },
+    });
+
+    await openByNumber(jiro);
+    expect(screen.queryByRole("region", { name: /予約を作る/ })).toBeNull(); // 段が閉じている
+    click("予約を作る");
+    const stepB = await screen.findByRole("region", { name: /予約を作る/ });
+    expect(
+      (within(stepB).getByLabelText(/開始/) as HTMLInputElement).value,
+    ).not.toBe("10:00"); // Aの入力を引き継がない
+    expect(
+      (within(stepB).getByLabelText(/予約の日/) as HTMLInputElement).value,
+    ).not.toMatch(/20261211|2026-12-11/);
+    expect(
+      posts(calls).filter((c) => c.url === "/api/appointments"),
+    ).toHaveLength(0);
+  });
+
+  it("13.6：予約一覧から［患者を開いて受け付ける］で出した「予約から」の段は、別の患者を開くと閉じ、Bで［受付する］を押して出る段に Aの予約が「結び付ける予約」として残らない", async () => {
+    fakeServer({
+      daily: () => json(listBody([apptRow(taro, { appointmentId: "a-1" })])),
+    });
+    renderWorkspace();
+    await openAppointments();
+    selectRow(/12340/);
+    click("患者を開いて受け付ける", band());
+    await screen.findByRole("region", { name: /受付を作る/ });
+
+    await openByNumber(jiro);
+    expect(screen.queryByRole("region", { name: /受付を作る/ })).toBeNull();
+    click("受付する");
+    const stepB = await screen.findByRole("region", { name: /受付を作る/ });
+    expect(within(stepB).queryByText(/結び付ける予約/)).toBeNull();
+    expect(within(stepB).queryByText(/0012340/)).toBeNull();
+  });
+});
+
+describe("操作の帯：状態に合わない操作を出さない（13.4・13.10。推奨の指摘3・10）", () => {
+  const names = () =>
+    within(band())
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+
+  it("13.4：状態が来院の行（食い違いなし）の帯に［予約を取り消す］［来院せずにする］を出さない", async () => {
+    fakeServer({
+      daily: () =>
+        json(
+          listBody([apptRow(taro, { status: "arrived", encounterId: "e-1" })]),
+        ),
+    });
+    renderWorkspace();
+    await openAppointments();
+    selectRow(/12340/);
+    expect(names()).not.toContain("予約を取り消す");
+    expect(names()).not.toContain("来院せずにする");
+  });
+
+  it("HZ-206：食い違いの行が「予約済み・本日」（受付が取り消されて予約が戻ったのに別の受付がある形）でも、帯に受付・来院せず・取り消しの操作を出さない（同じ予約に2つ目の受付を作らせない）", async () => {
+    fakeServer({
+      daily: () =>
+        json(
+          listBody(
+            [
+              apptRow(taro, {
+                status: "booked",
+                encounterMismatch: true,
+                mismatchEncounterId: "e-2",
+              }),
+            ],
+            { mismatchCount: 1 },
+          ),
+        ),
+    });
+    renderWorkspace();
+    await openAppointments();
+    selectRow(/12340/);
+    const labels = names().join("|");
+    expect(labels).not.toMatch(/受け付ける/);
+    expect(labels).not.toContain("来院せずにする");
+    expect(labels).not.toContain("予約を取り消す");
+  });
+});
