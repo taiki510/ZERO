@@ -64,8 +64,19 @@ internal static class DevelopmentSeed
         .. Enumerable.Range(2, 3).Select(n => ($"dev-nurse-{n:00}", "架空 看護師", StaffRole.Nurse)),
     ];
 
-    /// <summary>本体の利用者と予備の利用者のすべて（入れるもの）。</summary>
-    public static IReadOnlyList<(string LoginId, string DisplayName, StaffRole Role)> AllUsers { get; } = [.. Users, .. ExtraUsers];
+    /// <summary>
+    /// 代表症例の2人目の医師（医師B。docs/requirements/representative-cases.md の CASE-01・CASE-03 の「出てくる人」、#396）。
+    /// 医師Aは本体の dev-doctor。医師Bを別の職員にして、操作の記録で医師Aと医師Bを職員で分けて安全の条件（CASE-01-S1）を判定する。
+    /// 予備の利用者（<see cref="ExtraUsers"/>）と違い、通し試験のログインの振り分けには入れない（症例の手順が利用者IDで指す）。
+    /// 氏名は架空で、担当医の選択肢では本体（dev-doctor）と予備の医師の後に並ぶ。
+    /// </summary>
+    public static readonly IReadOnlyList<(string LoginId, string DisplayName, StaffRole Role)> CaseUsers =
+    [
+        ("dev-doctor-b", "架空 医師B", StaffRole.Physician),
+    ];
+
+    /// <summary>本体の利用者・予備の利用者・代表症例の利用者のすべて（入れるもの）。</summary>
+    public static IReadOnlyList<(string LoginId, string DisplayName, StaffRole Role)> AllUsers { get; } = [.. Users, .. ExtraUsers, .. CaseUsers];
 
     public static byte[] SecondFactorSecret() => Encoding.ASCII.GetBytes(SecondFactorText);
 
@@ -107,7 +118,8 @@ internal static class DevelopmentSeed
 
         // 患者：#87（患者のモジュール）と #91（生成器）の後に、ここで生成器を呼ぶ。
         await output.WriteLineAsync(
-            $"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}、" +
+            $"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}" +
+            $"（ほかに医師B {string.Join("・", CaseUsers.Select(u => u.LoginId))}）、" +
             $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}。患者はまだ入れていません（#91 の後）。");
         return 0;
     }

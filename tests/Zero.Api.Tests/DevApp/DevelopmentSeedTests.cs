@@ -61,6 +61,43 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
     }
 
     [Fact]
+    [Trait("Req", "#396-AC1")]
+    public async Task Issue396_AC1_seed_adds_a_fictional_second_physician_who_is_a_separate_staff_member_of_the_same_clinic()
+    {
+        _ = NewBrowser();
+        Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing));
+
+        // 医師B は架空の名前（「架空」で始まる）で、医師A（dev-doctor）と別の職員として、同じ医療機関に医師の職種だけで入る。
+        var doctorB = Assert.Single(DevelopmentSeed.CaseUsers);
+        Assert.Equal(("dev-doctor-b", StaffRole.Physician), (doctorB.LoginId, doctorB.Role));
+        Assert.StartsWith("架空 ", doctorB.DisplayName, StringComparison.Ordinal);
+        Assert.DoesNotContain(DevelopmentSeed.Users.Concat(DevelopmentSeed.ExtraUsers), u => u.LoginId == doctorB.LoginId || u.DisplayName == doctorB.DisplayName);
+
+        await using var admin = new Npgsql.NpgsqlConnection(Root.Database.AdminConnectionString);
+        await admin.OpenAsync(Ct);
+        await using var command = new Npgsql.NpgsqlCommand(
+            """
+            SELECT string_agg(u.login_id || ':' || u.display_name || ':' || array_to_string(s.roles, '+') || ':' || t.code, ',' ORDER BY u.login_id),
+                   count(DISTINCT s.id), count(DISTINCT u.tenant_id)
+            FROM access.user_account u
+            JOIN access.staff s ON s.tenant_id = u.tenant_id AND s.user_id = u.id
+            JOIN tenancy.tenant t ON t.id = u.tenant_id
+            WHERE u.login_id IN ('dev-doctor', 'dev-doctor-b')
+            """, admin);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        Assert.True(await reader.ReadAsync(Ct));
+        Assert.Equal($"dev-doctor:架空 医師:physician:{DevelopmentSeed.TenantCodeText},dev-doctor-b:架空 医師B:physician:{DevelopmentSeed.TenantCodeText}", reader.GetString(0));
+        Assert.Equal(2L, reader.GetInt64(1)); // 医師Aと医師Bは別の職員（操作の記録で分けられる）
+        Assert.Equal(1L, reader.GetInt64(2));
+
+        // 医師B でログインでき、医師の職場の画面に入れる。
+        var browser = NewBrowser();
+        var user = DevUser(doctorB);
+        using var response = await browser.LoginAsync(user, Clock.GetUtcNow());
+        await AssertWorkspaceAsync(response, user);
+    }
+
+    [Fact]
     [Trait("Req", "#244-seed")]
     public async Task Issue244_seed_adds_the_fictional_departments_once_and_running_again_adds_none()
     {
