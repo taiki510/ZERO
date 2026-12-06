@@ -1,4 +1,4 @@
-最終更新：2026-12-06 361周目（clinical-safety-reviewer-370 が承認、code-reviewer-370 の結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 362周目（code-reviewer-370 が要修正、qa-370 を直しで起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -28,6 +28,8 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 - 消せずに残した作業コピー（未コミットの変更あり）：多数（`git worktree list` 参照）
 
 ## 次にやること
+
+- 362周：code-reviewer-370 は c3bae58 で要修正（必須1：通しの試験の updated_at が作り直しの値と合わず、正しい実装でも落ちる）。qa-370（直し、push、1時間）を起動。プッシュ後に code を再レビュー（clinical は承認済み、直しが試験の1箇所なので再度は不要）。承認後に developer（opus）を #370 のブランチの上で起動。lessons へ：管理用の接続で想定外の状態を作る試験は、作り直す表の列（updated_at など）を作り直しの決まりと同じ値にする。推奨：tenant-export.md の出力の決まりに取り込み成功時の予約ID・符号の出力を足す（qa の直しで）。
 
 - 361周：#370 は clinical が c3bae58 を承認（必須なし）。code-reviewer-370 の承認後に developer（opus）を #370 のブランチの上で起動。推奨：メモ入り予約で取り込み出力にメモが出ない確かめ（実装のPRで）、HZ-307 の「確かめている試験」に試験名2本を analyst が書き入れる（次の変更で）。
 
