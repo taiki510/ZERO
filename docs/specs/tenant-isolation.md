@@ -174,7 +174,7 @@ PostgreSQL では、次の役割には行単位のセキュリティが効かな
   - スーパーユーザー・`BYPASSRLS` の役割（DB管理者など）：何もしなくてもポリシーを越える。
   - 所有者（`zero_owner`）の資格情報を持つ者（移行の担当、保守AI）：FORCE が効くので、そのままでは0行しか見えない。しかし `ALTER TABLE … NO FORCE ROW LEVEL SECURITY` か `DISABLE ROW LEVEL SECURITY` にする、ポリシーを外す・足す、`set_config('zero.tenant_id', …)` で任意の医療機関を設定する、のどれでも読める。FORCE は所有者の誤操作や設定の誤りへの備えで、所有者の資格情報を持つ者への守りではない。
   - 破棄の関数の実行権限を持つ者（`zero_purge_login`）：引数に渡した医療機関の行を、関数の範囲で扱える。
-- **実行用の利用者で任意のSQLを実行できる者**（SQLの注入に成功した攻撃者など）は、`set_config` で `zero.tenant_id` を書き換えられる。行単位のセキュリティは、照会の書き忘れや誤りは止めるが、アプリの乗っ取りまでは止めない。SQLはパラメータで組み立て（EF Core と `set_config` のパラメータ化。文字列でSQLを組む警告 CA2100 は、`.editorconfig` で製品のコード `src/` に限りエラー扱い。抑制するときは、呼び出し元が固定の文字列だけであることを理由に書く）、レビューで見る。これより強い守り（医療機関ごとのDB利用者、署名付きの医療機関IDを検証する関数など）が要ると判断したら、ADR-0015 の見直す条件に当たる。
+- **実行用の利用者で任意のSQLを実行できる者**（SQLの注入に成功した攻撃者など）は、`set_config` で `zero.tenant_id` を書き換えられる。行単位のセキュリティは、照会の書き忘れや誤りは止めるが、アプリの乗っ取りまでは止めない。SQLはパラメータで組み立て（EF Core と `set_config` のパラメータ化。文字列でSQLを組む警告 CA2100 は、`.editorconfig` で製品のコード `src/` に限りエラー扱い。ただし CA2100 が調べるのは `NpgsqlCommand` を作る場所だけで、SQL の文字列を引数で受け取る共通の部品（`PortableSql`、`HashChain.LockAndReadHeadAsync`、`AuthService.Command`、`SubmissionLedger.CommandAsync`、`AuditPortableSection`、`AccessPortability`、`DatabaseRoleGuard`、`PortableFiles` の抑制した箇所）では、中で抑制しているため、これらの部品を通るSQLは自動では検査されない。呼び出し側が文字列を連結・補間してこの部品に渡しても警告は出ないので、部品に渡すSQLは定数か固定の文字列だけであることを、レビューで呼び出し元を見て確かめる。抑制するときは、呼び出し元が固定の文字列だけであることを理由に書く）、レビューで見る。これより強い守り（医療機関ごとのDB利用者、署名付きの医療機関IDを検証する関数など）が要ると判断したら、ADR-0015 の見直す条件に当たる。
 
 ## 6. 別の医療機関のIDを指定されたときの応答（REQ-703 の2）
 
