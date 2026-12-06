@@ -1,4 +1,4 @@
-最終更新：2026-12-06 370周目（developer-368 が #375 のCI失敗を調査中で継続。取り込み・新規起動なし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 371周目（developer-368 は成功で終了、#375 のCI失敗は受入テスト2件の準備の誤りと分かり、qa-375 に直しを任せた）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -28,6 +28,8 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 - 消せずに残した作業コピー（未コミットの変更あり）：多数（`git worktree list` 参照）
 
 ## 次にやること
+
+- 371周：#375（#368 の実装、リスクA）はバックエンドCIが受入テスト2件（REQ101_8 の InlineData 2行）で失敗。準備が appointment_state の status だけを UPDATE して T-1 の外部キーに拒まれる誤り。qa-375（直し、push、1時間）を起動済み。プッシュ後にCIが通れば code・security・clinical・qa（動作確認）を起動する。#370 は #375 の下に載せる（単独では取り込まない）。
 
 - 365周：qa-370 の直し（eef749c、必須1・推奨1）を読んで ack。code-reviewer-370（30分、comment）を再レビューで起動。clinical は承認済み、security は承認済み。code 承認後に developer（opus）を #370 のブランチの上で起動し実装PRを出させる（Pending を外す）。
 
