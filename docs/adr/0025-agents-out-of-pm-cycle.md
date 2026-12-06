@@ -55,10 +55,19 @@
 - 担当の作業コピーは、本体の作業コピー（`~/ZERO`）とは別のフォルダなので、連続運転の「変更のない main」の確かめには影響しない（`.claude/worktrees/` は git の追跡の外）。
 - 担当が作業コピーでPRのブランチに切り替えると、その後に動くフックのスクリプトは、そのブランチの版になる（Claude Code はフックの設定を起動時に読むが、呼ぶスクリプトのファイルは呼ぶたびに読む）。Agent ツールの担当では、フックはPMの作業コピー（main）の版だった。担当はもともと Bash で何でも動かせ、フックは担当の不注意を止めるためのもので境界ではないこと、関門のファイルの変更は独立レビューを経ることから、受け入れる。
 - 2026-12-05 に仮想マシン（Claude Code 2.1.333）で確かめたこと（#319 の試し。`docs/specs/agent-messaging.md` の2.2）：`--agent developer` で主のセッションとして動かすと、`--model` がなければ定義のモデル（sonnet）で動き、`--model opus` を付けると opus で動いた。定義の Stop フック（`require-verify.sh`）は呼ばれず、`.claude/settings.json` の `agent-role.sh stop` だけが呼ばれた（設定からも呼ぶことにしたのは要るものだった）。フックの入力には `agent_type` が入り、`agent_id` は入らない。
-- 確かめられていないこと：`--agent` で主のセッションとして動かしたときに、定義の PreToolUse フック・道具の制限・`isolation: worktree` がどう扱われるか。`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` が効くか。担当が作業コピーでブランチを切り替えたとき、Claude Code が `.claude/settings.json` のフックの設定を読み直すか。最初に仮想マシンで担当を動かしたときに、`scripts/agents.sh show` のモデルと、`git worktree list` に余計な作業コピーが増えていないかを確かめる。`--agent` が使えない版の Claude Code では、担当は起動直後に失敗し、`agents.sh list` に失敗と出る。
+- 2026-12-06 に仮想マシン（Claude Code 2.1.333）で確かめたこと（#356）：`--agent` で主のセッションとして動かしたときも、役割の定義の道具の制限（`tools`・`disallowedTools`）は効いている。
+  - 確かめ方：使い捨ての作業コピー（main や PR のブランチとは別）で、`agents.sh` と同じ引数（`-p --agent <役割> --permission-mode auto --permission-prompts none`）で起動した。担当の環境からは Claude の本物のログインを使えない（ADR-0020）ので、接続先を手元（127.0.0.1）の偽の API にし、鍵はダミーの値にした。偽の API は、モデルの返事として、決まった順に Write・Edit・NotebookEdit の呼び出しを返す。モデルの判断に頼らず、「モデルが呼んだときに Claude Code が実行するか」だけを見るため。
+  - 結果：`code-reviewer`・`security-reviewer` では、起動の知らせ（stream-json の `init`）の道具が `Read`・`Bash` だけで、API に送られる道具の一覧にも Write・Edit・NotebookEdit がなかった。偽の API が呼び出しを返すと、どれも「No such tool available」の誤りになり、作業コピーは変わらなかった。比べるために `developer` で同じことをすると、Write・Edit が成功してファイルが変わった（偽の API と確かめ方が働いていることの確かめ）。
+  - 道具の制限が効いているので、`agents.sh` から `--disallowedTools` を重ねては渡さない。渡すと、役割の定義と `agents.sh` の2か所に同じ一覧を持つことになり、定義だけを直したときに食い違うため。Claude Code の版を上げて振る舞いが変わったときは、同じ確かめ方で見直す（見直す条件）。
+  - ついでに分かったこと：定義の PreToolUse フックも効く。`ZERO_AGENT_ROLE` を付けずに（`.claude/settings.json` の `agent-role.sh` が何もしない状態で）`developer` に関門のファイル（`scripts/agents.sh`）への Write を返すと、定義の `guard-gate-files.sh` が止めた。定義の Stop フック（`require-verify.sh`）も、作業コピーに変更があるときに呼ばれ、verify を流し始めた（2026-12-05 の試しでは呼ばれなかったと記録した。`docs/specs/agent-messaging.md` の2.2。その試しでは担当がファイルを変えておらず、`require-verify.sh` が何も残さずにすぐ終わったので、呼ばれたかどうかを見分けられなかった可能性がある）。`settings.json` からも呼ぶ今の形は、両方で効いても `require-verify.sh` のロックと状態の記録で verify が2回走らないので、そのままにする。
+  - この版では、`tools` に書いた `Grep`・`Glob` は道具の一覧に出ない（検索は Bash から行う形に変わったとみられる）。定義から外す必要はない。
+- 受け入れた前提（#356）：定義の道具の制限が止めるのは、Write・Edit・NotebookEdit の道具だけである。レビュー担当にも Bash は渡しており、`.claude/settings.json` は `Bash(git *)`・`Bash(gh pr *)`・`Bash(gh api *)` を許しているので、レビュー担当は Bash でファイルを書き換え、`git push` でPRのブランチに書き込み、`gh api` で GitHub に書き込めてしまう。これを定義の制限やフックでは止めない。レビュー担当が `gh pr checkout` やレビュー結果の書き込みに Bash の git・gh を要るため、Bash を外したり細かく絞ったりすると、レビューそのものができなくなる。止めるのは、役割の定義の指示（「コードは直さない」）と、取り込みの前の検査（PRの差分を独立レビューが読むこと、関門のファイルの変更は `gate-guard` と `gate-change-approved` のラベルを要すること、CI）である。フックと定義の制限は、ここでも悪意への境界ではなく不注意を止めるもの、という位置づけのまま変えない。
+- 確かめられていないこと：`--agent` で主のセッションとして動かしたときに、`isolation: worktree` がどう扱われるか。`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` が効くか。担当が作業コピーでブランチを切り替えたとき、Claude Code が `.claude/settings.json` のフックの設定を読み直すか。最初に仮想マシンで担当を動かしたときに、`scripts/agents.sh show` のモデルと、`git worktree list` に余計な作業コピーが増えていないかを確かめる。`--agent` が使えない版の Claude Code では、担当は起動直後に失敗し、`agents.sh list` に失敗と出る。
 - `dev-lead`（epic を任される開発リード）は、担当の中で Agent ツールを使う。担当の中では、裏の担当を4時間まで待つので、そのまま使える。
 
 ## 見直す条件
+
+- Claude Code の版を上げたとき（特に、`--agent`・役割の定義・道具の制限の扱いが変わったと変更履歴にあるとき）。定義の道具の制限が効いているかを、2026-12-06 の確かめ方（偽の API で Write・Edit の呼び出しを返す）で見直す。効かなくなっていれば、`agents.sh` から `--disallowedTools` を渡す。
 
 - Claude Code が、ヘッドレスの実行で裏の担当を確実に待つ方法や、別のプロセスの担当を起動する公式の仕組みを用意したとき。
 - 担当の数や時間・使用量の上限が、記録した消費量から合わないと分かったとき。
