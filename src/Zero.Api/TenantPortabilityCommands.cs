@@ -153,11 +153,6 @@ internal static class TenantPortabilityCommands
             return 1;
         }
 
-        // 職種の変更の履歴の番号を、取り込む番号より後に進めておく（書き出した番号のまま入れるため。取り込みが失敗しても番号が飛ぶだけ）。
-        var lastRoleChange = reader.Rows(sections.Single(s => s.Section == "access").ItemTypes.Single(t => t.Name == "access.staff_role_change"))
-            .Select(r => r.Number("id")).DefaultIfEmpty(0).Max();
-        await AccessModule.AdvanceRoleChangeNumbersAsync(owner, lastRoleChange, cancellationToken);
-
         // 4. 医療機関を、目録のID・コード・作った日時のまま、無効の状態で作る。同じIDかコードが既にあれば拒む（二重の取り込みもここで止まる）。
         try
         {
@@ -168,6 +163,8 @@ internal static class TenantPortabilityCommands
             await output.WriteLineAsync($"取り込みを拒みました：manifest.json の項目 tenant が規則 tenant.already_exists に反しています。{ex.Message}（何も書いていません）");
             return 1;
         }
+
+        // 職種の変更の履歴の番号（DB 全体で1つの連番）は進めない。取り込みはその番号を取り込み先の連番で振り直す（AccessPortableSection。tenant-export.md 3.1節、#384）。
 
         // 5〜7. 1つのトランザクションで依存の順に入れ、同じトランザクションの最後に「取り込んだ」を監査に残し（この医療機関の連鎖の番号1）、コミットする。
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();

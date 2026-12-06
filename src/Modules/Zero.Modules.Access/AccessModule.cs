@@ -188,23 +188,12 @@ public static class AccessModule
         AccessOperator.ReissueImportedAdminAsync(ownerConnectionString, tenant, tenantCode, loginId, password, TimeProvider.System, cancellationToken);
 
     /// <summary>
-    /// 運用者のコマンド：職種の変更の履歴の番号（access.staff_role_change.id。DB全体で1つの連番）を、取り込む番号の最大より後に進める
-    /// （取り込みは書き出した番号のまま入れるので、進めないと、取り込み先で次に職種を変えたときに番号がぶつかる。tenant-export.md 6.2節）。
-    /// 所有者の接続で動く（連番の持ち主）。取り込みの前に呼ぶ（取り込みが失敗しても、番号が飛ぶだけで害はない）。
+    /// 取り込める職種の変更の番号の上限（#384）。2^53−1（JavaScript の Number で正確に表せる最大の整数）。
+    /// 取り込みは職種の変更の番号を取り込み先の連番で振り直し、書き出しの番号は並びの順にだけ使う（tenant-export.md 3.1節）。
+    /// そのため、この上限は取り込み先の連番を守るためのものではなく、ありえないほど大きな番号を入力の誤りとして拒むためのもの。
+    /// 取り込みが連番を進めるのは入れた行の数だけなので、通常の書き込みで振られる番号がこの上限に届くことはなく、正しい書き出しを拒むことはない。
     /// </summary>
-    internal static async Task AdvanceRoleChangeNumbersAsync(string ownerConnectionString, long atLeast, CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
-        await using var connection = new NpgsqlConnection(ownerConnectionString);
-        await connection.OpenAsync(cancellationToken);
-        await using var command = new NpgsqlCommand(
-            """
-            SELECT setval(pg_get_serial_sequence('access.staff_role_change', 'id'),
-                          GREATEST(@atLeast, (SELECT last_value FROM access.staff_role_change_id_seq)), true)
-            """, connection);
-        command.Parameters.AddWithValue("atLeast", Math.Max(atLeast, 1));
-        await command.ExecuteScalarAsync(cancellationToken);
-    }
+    internal const long MaxImportedRoleChangeId = 9_007_199_254_740_991;
 
     /// <summary>
     /// 開発・試験の構成でだけ使う：架空の利用者を、呼び出し側が決めた2つ目の要素の鍵で作る（作業コピーごとのアプリの起動、#164）。
