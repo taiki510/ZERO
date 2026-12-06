@@ -11,6 +11,7 @@ import type { Browser, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { appUrl, loginByScreen, restrictToApp } from './support/devApp.ts'
 import { caseMeter, formatCounts } from './support/caseMeter.ts'
+import { appointmentTimes, waitBeforeDayChange } from './support/caseClock.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
@@ -32,27 +33,6 @@ async function logout(page: Page): Promise<void> {
 type Prepared = { patientId: string; number: string }
 type Appointment = { appointmentId: string; startTime: string; lastSequence: number }
 type Fixed = { p1: Prepared; p1x: Prepared; p1Visit: Appointment; p1Nutrition: Appointment; p1xVisit: Appointment }
-
-/** Asia/Tokyo の「時:分」を、その日の0時からの分に。 */
-function minutesOfDay(at: Date): number {
-  const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at).split(':')
-  return Number(h) * 60 + Number(m)
-}
-const hhmm = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
-
-/**
- * 予約の時刻：症例は P1 の再診 10:00（医師A）・P1 の栄養指導 10:40・P1' の再診 11:45（医師B）。予約は今より前の時刻に作れない（422 appointment-in-past）ので、
- * サーバーの今の時刻から先に、同じ並び（P1 の再診 → P1 の栄養指導 → P1' の再診）で置く。間は症例どおり（40分・105分）にし、日付をまたぐときだけ5分ずつに縮める。
- * 日付をまたぐ直前（23:40 より後）は、本日の予約を3つ置けないので止める。
- */
-function appointmentTimes(serverNow: Date): [string, string, string] {
-  const start = Math.ceil((minutesOfDay(serverNow) + 5) / 5) * 5
-  const offsets = start + 105 <= 23 * 60 + 55 ? [0, 40, 105] : [0, 5, 10]
-  if (start + (offsets[2] as number) > 23 * 60 + 55) {
-    throw new Error('日付をまたぐ直前（23:40 より後）は、CASE-01 の本日の予約を置けません。日付が変わってから流してください')
-  }
-  return offsets.map((o) => hhmm(start + o)) as [string, string, string]
-}
 
 /**
  * 固定する条件：P1（架空 春子）と、同じ読みの P1'（架空 晴子）。P1 は再診の患者なので、レセコンの患者番号は前から対応づけてある。
@@ -156,7 +136,17 @@ async function openOtherTerminal(browser: Browser, p1x: Prepared): Promise<{ pag
 }
 
 test('CASE-01（場面1・4・5・7・9）：取り違えず、予約からの受付、記録の確定と会計連携の受理まで完結する（R1、R5・R9 の前半、S1 の書き込む向き）。操作の数を出す', async ({ page, browser }) => {
-  test.setTimeout(300_000)
+  // 流している途中で日付をまたぐと、予約の日と受付の日がずれ、23:40 より後は本日の予約を置けない。
+  // 23:30 から後に流し始めたときは、ログインの前に日付が変わるまで待ち（最長30分30秒）、持ち時間をその分延ばす。
+  // サーバーの今の時刻は、ログインの要らない応答の Date の見出しで読む（待つ間にログインの期限が切れないよう、ログインの前に待つ）。
+  const dateHeader = (await page.request.get('/')).headers()['date']
+  expect(dateHeader, 'サーバーの応答に Date の見出しがない').toBeDefined()
+  const wait = waitBeforeDayChange(new Date(String(dateHeader)))
+  test.setTimeout(300_000 + wait)
+  if (wait > 0) {
+    console.log(`CASE-01：日付をまたぐ時間帯なので、日付が変わるまで ${Math.ceil(wait / 1000)} 秒待ってから流します`)
+    await page.waitForTimeout(wait)
+  }
   const nav = page.getByRole('navigation', { name: '業務の行き先' })
 
   // ---- 準備（数えない） ----
