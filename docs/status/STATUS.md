@@ -1,4 +1,4 @@
-最終更新：2026-12-07 437周（#394 のCIが通りレビュー3者を起動。#395 の向き先を main に直し、developer-385 に区切りを依頼。結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-07 438周（#394 は clinical 承認、code・security 実行中。#395 は developer-385 の終了待ちでレビュー前。結果待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
