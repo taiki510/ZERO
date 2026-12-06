@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.Reception;
 /// appointment.manage を持つ職員（医師・看護師・医事職員）には、種類で絞らずに返す。作成と変更（日付の変更）の両方の口で確かめる。
 /// </summary>
 [Trait("Issue", "385")]
-[Trait("Status", "Pending")]
 public sealed class Issue385SameDayKindFilterTests : AppointmentTestBase
 {
     private const string ConflictType = "urn:zero:problem:same-day-appointment-exists";

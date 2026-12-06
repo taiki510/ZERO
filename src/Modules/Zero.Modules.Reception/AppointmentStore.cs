@@ -44,15 +44,24 @@ internal sealed class AppointmentStore(ReceptionDbContext db, EncounterStore enc
         return row is null ? null : (row.a, row.e, row.s);
     }
 
-    /// <summary>同じ患者・同じ日の、取り消し・来院せずでない予約（REQ-101 の5）。自分自身（変更のとき）は除く。ロックせずに読む（6.6節）。</summary>
-    public async Task<IReadOnlyList<(AppointmentId Id, TimeOnly StartTime, string Kind)>> SameDayAsync(PatientId patient, DateOnly date, AppointmentId? except, CancellationToken ct)
+    /// <summary>
+    /// 同じ患者・同じ日の、取り消し・来院せずでない予約（REQ-101 の5）。自分自身（変更のとき）は除く。ロックせずに読む（6.6節）。
+    /// nutritionOnly のときは栄養指導の予約だけを読む（appointment.manage を持たない職員に、ほかの種類の予約を知らせない。7.1節。#385）。
+    /// </summary>
+    public async Task<IReadOnlyList<(AppointmentId Id, TimeOnly StartTime, string Kind)>> SameDayAsync(
+        PatientId patient, DateOnly date, AppointmentId? except, bool nutritionOnly, CancellationToken ct)
     {
-        var rows = await (from a in db.Appointments.AsNoTracking()
-                          join s in db.AppointmentStates.AsNoTracking() on a.Id equals s.AppointmentId
-                          join e in db.AppointmentEvents.AsNoTracking() on new { s.AppointmentId, Sequence = s.LastSequence } equals new { e.AppointmentId, e.Sequence }
-                          where a.PatientId == patient && s.ServiceDate == date && s.Status != AppointmentCodes.Cancelled && s.Status != AppointmentCodes.NoShow
-                          orderby e.StartTime, a.Id
-                          select new { a.Id, e.StartTime, e.Kind }).ToListAsync(ct);
+        var query = from a in db.Appointments.AsNoTracking()
+                    join s in db.AppointmentStates.AsNoTracking() on a.Id equals s.AppointmentId
+                    join e in db.AppointmentEvents.AsNoTracking() on new { s.AppointmentId, Sequence = s.LastSequence } equals new { e.AppointmentId, e.Sequence }
+                    where a.PatientId == patient && s.ServiceDate == date && s.Status != AppointmentCodes.Cancelled && s.Status != AppointmentCodes.NoShow
+                    select new { a.Id, e.StartTime, e.Kind };
+        if (nutritionOnly)
+        {
+            query = query.Where(r => r.Kind == AppointmentCodes.NutritionGuidance);
+        }
+
+        var rows = await query.OrderBy(r => r.StartTime).ThenBy(r => r.Id).ToListAsync(ct);
         return rows.Where(r => except is null || r.Id != except.Value).Select(r => (r.Id, r.StartTime, r.Kind)).ToList();
     }
 
