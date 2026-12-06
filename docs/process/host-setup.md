@@ -49,7 +49,7 @@ VMware Workstation Pro で新しい仮想マシンを作り、手順2の ISO か
 エージェントは、オーナーの `taiki510` ではなく、専用のアカウント `taiki510-agent` で GitHub に書き込む（2026-12-02 から。`docs/process/workflow.md` の「オーナーの判断として扱うのは」、ADR-0017）。`owner-approved` を付けたのがオーナー本人かの確かめ（`.claude/hooks/check-merge-ready.sh`）も、「`taiki510` の書き込みだけをオーナーの判断として扱う」決まりも、エージェントのトークンが `taiki510-agent` のものであることを前提にしている。トークンをオーナーのアカウントで作ると、この2つが両方とも効かなくなるので、ここでは必ず `taiki510-agent` で作る。
 
 1. （初めてのときだけ）`taiki510-agent` を、リポジトリの共同作業者にする
-   - オーナーのアカウント（`taiki510`）で、`taiki510/ZERO` の Settings → Collaborators → Add people から `taiki510-agent` を招待する。個人のリポジトリの共同作業者は、書き込みの権限（write）になる。管理の権限（admin）は与えない
+   - オーナーが、`taiki510` でログインしたブラウザで、`taiki510/ZERO` の Settings → Collaborators → Add people から `taiki510-agent` を招待する。個人のリポジトリの共同作業者は、書き込みの権限（write）になる。管理の権限（admin）は与えない
    - `taiki510-agent` でログインし直し、招待を受け入れる（届いたメールのリンクか、`https://github.com/taiki510/ZERO/invitations`）
    - `taiki510-agent` は、ほかのリポジトリの共同作業者にも、組織（Organization）の一員にもしない。次のトークンは `taiki510-agent` が触れるすべてのリポジトリに効くので、トークンの範囲はこのアカウントが触れる範囲で絞る
 2. `taiki510-agent` でログインした状態で、Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic) で、新しいトークンを作る。作る前に、画面の右上のアイコンで、ログインしているのが `taiki510-agent` であることを確かめる
@@ -58,7 +58,7 @@ VMware Workstation Pro で新しい仮想マシンを作り、手順2の ISO か
    - fine-grained token（リポジトリと権限を細かく選べる新しい形式）は使えない。共同作業者として入っている他人のリポジトリ（`taiki510/ZERO` は `taiki510` のもの）に fine-grained token で書き込むことは、GitHub の文書が「まだ埋まっていない機能の差」に挙げている（「Managing your personal access tokens」、2026-12-06 に確認）
 3. 作ったトークンは、1Password の保管庫 Claude に、`taiki510-agent` のものと分かる名前で保存する
 
-`taiki510-agent` は管理の権限を持たないので、このトークンでは、リポジトリの設定、シークレット、リポジトリ変数、ランナーの一覧（`gh api repos/taiki510/ZERO/actions/runners`）は見られず、変えられない。これらはオーナーのアカウントで行う（手順11・12）。
+`taiki510-agent` は管理の権限を持たないので、このトークンでは、リポジトリの設定、シークレット、リポジトリ変数、ランナーの一覧（`gh api repos/taiki510/ZERO/actions/runners`）は見られず、変えられない。これらは、オーナーが自分のアカウント（`taiki510`）で、GitHub の画面か自分で打つコマンドで行う（手順11・12）。Claude Code（オーナーの端末のセッションを含む）には頼まない（`docs/process/workflow.md` の「オーナーの端末のセッション」。#353）。
 
 ### 6. リポジトリを取ってくる
 
@@ -130,7 +130,7 @@ VMware Workstation Pro で、仮想マシンのスナップショットを取る
 
 ### 11. ランナーを登録する
 
-GitHub のリポジトリの Settings → Actions → Runners → New self-hosted runner を開き、Linux・x64 を選ぶ。Configure の欄に出る `./config.sh --url ... --token XXXX` の `XXXX`（登録用トークン。1時間だけ有効）を控えておき、次を実行して、聞かれたら貼り付ける。
+オーナーが `taiki510` でログインしたブラウザで、GitHub のリポジトリの Settings → Actions → Runners → New self-hosted runner を開き（ランナーの管理は `taiki510-agent` にはできず、Claude Code にも頼まない）、Linux・x64 を選ぶ。Configure の欄に出る `./config.sh --url ... --token XXXX` の `XXXX`（登録用トークン。1時間だけ有効）を控えておき、次を実行して、聞かれたら貼り付ける。
 
 ```bash
 ~/ZERO/scripts/host/setup-runner.sh 3
@@ -140,10 +140,20 @@ Settings → Actions → Runners で、3台が Idle（待機中）になって�
 
 ### 12. CIの実行先をこの仮想マシンに切り替える
 
-オーナーのアカウントで、リポジトリ変数 `CI_RUNS_ON` を作る。仮想マシンでは行わない。
+オーナーが自分で、オーナーのアカウント（`taiki510`）でリポジトリ変数 `CI_RUNS_ON` を作る。仮想マシンでは行わない（仮想マシンにはオーナーのログインを置かず、エージェントの `taiki510-agent` にはリポジトリ変数を変える権限がない。手順5）。Claude Code（オーナーの端末のセッションを含む）には頼まない。端末のセッションも `taiki510-agent` で書き込む決まりで、`taiki510` で操作させると、その操作がオーナーの判断と見分けられなくなるため（`docs/process/workflow.md` の「オーナーの端末のセッション」。#353）。
 
-- GitHub の画面で行う場合：Settings → Secrets and variables → Actions → Variables → New repository variable。名前は `CI_RUNS_ON`、値は `["self-hosted","linux","x64","zero"]`
-- Windows 側の Claude Code（オーナーの GitHub のログインがあるもの）に頼む場合：「ランナーが動いたので CI_RUNS_ON を設定して」と伝える
+- GitHub の画面で行う場合（基本）：オーナーの端末のブラウザで、右上のアイコンで `taiki510` でログインしていることを確かめてから、`taiki510/ZERO` の Settings → Secrets and variables → Actions → Variables → New repository variable を開く。名前は `CI_RUNS_ON`、値は `["self-hosted","linux","x64","zero"]`
+- 自分でコマンドを打つ場合（控え）：オーナーの端末のターミナル（Claude Code の中ではなく、オーナーが自分で開いた Git Bash などの bash）で、次の「オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方」に沿って、`gh variable set CI_RUNS_ON --repo taiki510/ZERO --body '["self-hosted","linux","x64","zero"]'` を打つ。PowerShell では値の中の `"` が落ちることがあるので、bash で打つか、画面で行う
+
+オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方（手順12、下の「CIを GitHub のホストランナーに戻す」、保守サイクルのランナーの確かめで共通）：
+
+`gh` の使うアカウントは、シェルごとではなく OS の利用者ごとに1つ記録される（Windows では `%APPDATA%\GitHub CLI\hosts.yml`）。オーナーが自分で開いたシェルで `taiki510` に切り替えると、元に戻すまで、同じ端末で動く Claude Code の `gh` の書き込みも `taiki510` のものになり、オーナーの判断と見分けがつかなくなる（`docs/process/workflow.md` の「オーナーの端末のセッション」。#353）。そこで、打ち終えたら必ず戻す。
+
+1. `gh auth switch --user taiki510` で切り替える（`taiki510` でまだログインしていなければ `gh auth login`）
+2. `gh auth status` の出力で、`Active account: true` が付いているアカウントが `taiki510` であることを確かめる（`gh auth status` はログイン済みのアカウントをすべて並べるので、`taiki510` の名前が並んでいるだけでは確かめにならない）
+3. コマンドを打つ
+4. 打ち終えたら、`gh auth switch --user taiki510-agent` で戻す（端末に `taiki510-agent` のログインがなければ、`gh auth logout --user taiki510` で `taiki510` のログインを消す）
+5. `gh api user --jq .login` が `taiki510-agent` を返す（または、`taiki510` が返らず未ログインになる）ことを確かめてから、ターミナルを閉じる
 
 次にPRが出たとき、GitHub の Actions の画面でランナーの名前（`<仮想マシン名>-1` など）が出れば、切り替わっている。
 
@@ -280,6 +290,8 @@ PMから独立して、開発が方針どおりに進んでいるかを1日1回�
 
 オーナーの Windows 端末で、このリポジトリを開いて Claude Code を使うと（オーナーと直接話すセッション。役割は `docs/process/workflow.md` の「オーナーの端末のセッション」）、`.claude/settings.json` の関門のフックがその端末でも動く。フックは bash のスクリプトで、Claude Code が Windows で使う Git Bash の上で動く。フックは jq（JSON を読むコマンド）を前提にしているが、Windows には標準で入っていない。
 
+このセッションも `taiki510-agent` で書き込み、オーナーのアカウント（`taiki510`）での操作（リポジトリの設定・変数、ランナー、`owner-approved` などのラベル）はしない。そうした操作は、オーナーが GitHub の画面か自分で打つコマンドで行う（`docs/process/workflow.md` の「オーナーの端末のセッション」。#353）。このセッションは、GitHub に書き込む前（チケット・コメント・ラベル・プッシュなど）に `gh api user --jq .login` で `taiki510-agent` であることを確かめ、`taiki510` など別の名前が返ったら書き込まずにオーナーに伝える（オーナーがコマンドを打った後に `taiki510` のまま残っていることがあるため。手順12の「切り替えと戻し方」）。
+
 jq がないと、次のようになる（2026-12-03、仮想マシンで jq を PATH から外してフックを動かし、確かめた。`require-verify.sh` だけはコードを読んでの見込み。#175）。
 
 | フック | jq がないとき |
@@ -307,21 +319,21 @@ jq がないと、次のようになる（2026-12-03、仮想マシンで jq を
 
 - PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。PMが起動した担当（`scripts/agents.sh`。ADR-0025）には、次の周の初めに連続運転が「区切って終える」を送る（猶予10分。過ぎても動いていれば止まる。#320）。監視役の緊急停止でも同じく区切りを送り、3分の猶予の後に止める。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルと担当も途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
 - 担当を1人だけ区切らせる・止める：`~/ZERO/scripts/agents.sh list` で ID を確かめ、まず `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh wrapup <ID> [猶予]`（担当が書きかけをコミットしてプッシュし、最終報告を書いて終える。猶予は既定10分で、過ぎても動いていれば自動で止まる。#319）。すぐ止めるときは `~/ZERO/scripts/agents.sh stop <ID>`（書きかけのまま切れる）。動いている担当に一言伝えるだけなら `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh tell <ID> <<'EOF'`（連絡を標準入力から渡す。担当が次に道具を使うときに届く）。担当の記録（指示、最終報告、エラー出力、連絡と受け取った時刻（`messages.log`・`delivered/`））は `~/.local/state/zero/agents/<ID>/` にある。人が手で担当を起動するときは、`ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh start <役割> <番号> <<'EOF'` のように印を付け、指示を標準入力から渡す
-- CIを GitHub のホストランナーに戻す（仮想マシンが使えないとき）：リポジトリ変数 `CI_RUNS_ON` を消す（GitHub の画面か、オーナーのアカウントで `gh variable delete CI_RUNS_ON --repo taiki510/ZERO`）。ホストランナーは無料枠（月2,000分）を消費する
+- CIを GitHub のホストランナーに戻す（仮想マシンが使えないとき）：オーナーが自分で、オーナーのアカウント（`taiki510`）でリポジトリ変数 `CI_RUNS_ON` を消す。GitHub の画面なら、`taiki510` でログインしたブラウザで `taiki510/ZERO` の Settings → Secrets and variables → Actions → Variables を開き、`CI_RUNS_ON` を削除する。コマンドなら（控え）、オーナーが自分で開いたターミナル（Claude Code の中ではない）で、手順12の「オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方」に沿って `gh variable delete CI_RUNS_ON --repo taiki510/ZERO` を打ち、打ち終えたら `taiki510-agent` に戻して確かめる。エージェントのトークン（`taiki510-agent`）には権限がなく、Claude Code（オーナーの端末のセッションを含む）には頼まない（手順12と同じ理由）。ホストランナーは無料枠（月2,000分）を消費する
 
 ## 作り直し方（乗っ取りを疑うとき）
 
-ランナーは使い回されるので、悪意あるコードが一度でも動くと、以後のCIの結果を偽られうる（ADR-0010）。疑わしいときは次を行う。
+ランナーは使い回されるので、悪意あるコードが一度でも動くと、以後のCIの結果を偽られうる（ADR-0010）。疑わしいときは、オーナーが次を行う。どれも Claude Code（オーナーの端末のセッションを含む）には頼まない。乗っ取りを疑う場面では、仮想マシンの担当が書いた Issue や PR の内容も信用できないため、なおさら端末のセッションにオーナーの権限で操作させない（#353）。
 
-1. リポジトリ変数 `CI_RUNS_ON` を消して、CIをホストランナーに戻す
-2. `taiki510-agent` でログインした GitHub で、エージェント用のトークンを削除する（Settings → Developer settings → Personal access tokens → Tokens (classic)。`gh auth login` をブラウザで済ませていた場合は、Settings → Applications → Authorized OAuth Apps の GitHub CLI を取り消す）。Claude のトークンも無効にする（`claude setup-token` で作ったトークンを無効にする方法は【要確認】。新しいトークンを作るだけでは、古いものが有効なまま残るおそれがある）
-3. Settings → Actions → Runners で、登録済みのランナーをすべて削除する
-4. 仮想マシンを手順10のスナップショット（ランナー登録前）に戻す
-5. 手順5の2（`taiki510-agent` で新しいトークンを作る。共同作業者の招待はやり直さなくてよい）、手順6の `gh auth login --with-token` での再ログインと、`gh api user --jq .login` が `taiki510-agent` を返すことの確かめ、手順8（Claude のトークン）、手順11（ランナー）、手順12（CIの切り替え）、手順13（PMの連続運転）をやり直す
+1. オーナーが `taiki510` で、リポジトリ変数 `CI_RUNS_ON` を消して、CIをホストランナーに戻す（やり方は上の「CIを GitHub のホストランナーに戻す」。ブラウザの画面で行うのが基本。コマンドで行ったときは、打ち終えたら `taiki510-agent` に戻して確かめる）
+2. `taiki510-agent` でログインし直したブラウザで、エージェント用のトークンを削除する（Settings → Developer settings → Personal access tokens → Tokens (classic)。`gh auth login` をブラウザで済ませていた場合は、Settings → Applications → Authorized OAuth Apps の GitHub CLI を取り消す）。Claude のトークンも無効にする（`claude setup-token` で作ったトークンを無効にする方法は【要確認】。新しいトークンを作るだけでは、古いものが有効なまま残るおそれがある）
+3. `taiki510` でログインし直したブラウザで、`taiki510/ZERO` の Settings → Actions → Runners を開き、登録済みのランナーをすべて削除する（ランナーの管理は `taiki510-agent` にはできない）
+4. Windows の端末の VMware Workstation Pro の画面で、仮想マシンを手順10のスナップショット（ランナー登録前）に戻す
+5. 手順5の2（`taiki510-agent` で新しいトークンを作る。共同作業者の招待はやり直さなくてよい）、手順6の `gh auth login --with-token` での再ログインと、`gh api user --jq .login` が `taiki510-agent` を返すことの確かめ、手順8（Claude のトークン）、手順11（ランナー。登録用トークンは `taiki510` でログインしたブラウザの画面で取る）、手順12（CIの切り替え。`taiki510` でログインしたブラウザの画面か、オーナーが自分で打つコマンドで行う。コマンドのときは、打ち終えたら `taiki510-agent` に戻して確かめる）、手順13（PMの連続運転）をやり直す
 
 ## 保守サイクルで確かめること
 
-- ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）。ランナーの一覧は管理の権限が要り、エージェントのトークン（`taiki510-agent`）では見られない（手順5）ので、オーナーのアカウントで確かめる
+- ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）。ランナーの一覧は管理の権限が要り、エージェントのトークン（`taiki510-agent`）では見られない（手順5）ので、オーナーが `taiki510` でログインしたブラウザで `taiki510/ZERO` の Settings → Actions → Runners を開いて確かめる（オーナーが自分で打つ上のコマンドでもよい。そのときは手順12の「オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方」に沿い、打ち終えたら `taiki510-agent` に戻して確かめる。Claude Code には頼まない）
 - PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）。「作業コピーが main 以外のブランチにあるか、変更か手元のコミットが残っている」が続いていたら、手順13の終わりのとおり直す。止まった状態が4時間続けば `【連続運転】` の判断待ちの Issue が立つが、`gh` のログインが切れているとそれも届かないので、ここでも確かめる。「書きかけを退避し」が頻繁に出ていたら、PMのサイクルが途中で切れていないか（時間の上限など）を見る
 - 担当（ADR-0025）の様子（`~/ZERO/scripts/agents.sh list --all`）。「中断」「時間切れ」「失敗」が続いていないか。Claude Code の更新で `--agent` の扱いが変わると、担当が起動直後に失敗する（`scripts/agents.sh show <ID>` のエラー出力で確かめる）。`.claude/worktrees/` に、動いていない担当の作業コピーが溜まっていないか
 - 監視役の記録（`tail -n 50 ~/.local/state/zero/audit.log`）。毎日「監視が終わりました」が出ているか
