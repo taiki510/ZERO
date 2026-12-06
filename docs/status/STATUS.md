@@ -1,4 +1,4 @@
-最終更新：2026-12-06 401周目（code-reviewer が #387 を要修正。developer-387 を直しに起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-06 402周目（#387 の直しは developer-387 が作業中、#380 は devops 作業中。起動なし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
