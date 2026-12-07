@@ -1,4 +1,4 @@
-最終更新：2026-12-08 541周（developer-308 を続けさせる。新規起動なし。経緯は `docs/status/cycle-log.md` と git の履歴にある。）
+最終更新：2026-12-08 542周（developer-308 が中断したので、プッシュ済みのブランチから続きの担当を起動。経緯は `docs/status/cycle-log.md` と git の履歴にある。）
 
 PMはサイクルの始めにこの節を読む。
 
@@ -29,7 +29,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 起動中：developer（20261207T203417Z-developer-308、3時間・pr、opus）が #308（段3・H1、リスクA）を PR #411 のブランチ `test/308-fhir-read-api` の上で実装する。qa は区切って終了（ack 済み。受入テスト74件 Pending、未作成は T-B1・T-B2・T-B3・T-Z3・T-E1。CareFailureTests の1件は設計3.6に合わせて直す）。PR #411 の CI の失敗は実装前のため想定どおりで、単独では取り込まない。architect の申し送り（analyst・ux-designer への依頼、#326 の対策1・3、ADR README・specs README・care-followup.md の「Kernel」の要約の更新）は次の変更で回す。PR #409（#406）は538周に取り込み済み（推奨は #412・#413）
+- 起動中：developer（20261207T210547Z-developer-308、2時間・pr、opus。前の担当は中断し、プッシュ済みの 886a91e から続き）が #308（段3・H1、リスクA）を PR #411 のブランチ `test/308-fhir-read-api` の上で実装する。qa は区切って終了（ack 済み。受入テスト74件 Pending、未作成は T-B1・T-B2・T-B3・T-Z3・T-E1。CareFailureTests の1件は設計3.6に合わせて直す）。PR #411 の CI の失敗は実装前のため想定どおりで、単独では取り込まない。architect の申し送り（analyst・ux-designer への依頼、#326 の対策1・3、ADR README・specs README・care-followup.md の「Kernel」の要約の更新）は次の変更で回す。PR #409（#406）は538周に取り込み済み（推奨は #412・#413）
 - 段3：M3 のマイルストーンに開いているチケットがない。使用量に余裕が出たら、M3（会計連携の入口など）と M2 の残り（#89・#90・#91・#84）から、仮説 H1・H2 に寄与するものを analyst・architect で着手できる形にする（チケットを作る）。#272・#273・#274・#275 は閉じ済み
 - 申し送り：#397 の推奨（`.claude/skills/dev-app/SKILL.md` に医師B `dev-doctor-b` を1行足す）は、医師Bを使う次の症例の変更で（#306 にコメント）
 - #384：PR #394 を448周に取り込み、完了。推奨は #336・#337 に申し送り済み
