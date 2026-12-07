@@ -208,8 +208,15 @@ internal static partial class FhirQueryParser
                 return query with { Error = "date は ge・gt・le・lt と日付（YYYY-MM-DD。日本時間の日付）で指定してください。" };
             }
 
+            // gt の最後の日・lt の最初の日は、翌日・前日が表せない（例外を口の外へ出さず 400 にする）。
+            var prefix = match.Groups["p"].Value;
+            if ((prefix == "gt" && day == DateOnly.MaxValue) || (prefix == "lt" && day == DateOnly.MinValue))
+            {
+                return query with { Error = "date の範囲が日付の表せる範囲を超えます。" };
+            }
+
             // 日付だけの値は日本時間の日付として解釈する（6.6節）。予約・受付の診療日は日本時間の日付なので、そのまま比べる。
-            switch (match.Groups["p"].Value)
+            switch (prefix)
             {
                 case "ge": from = Max(from, day); break;
                 case "gt": from = Max(from, day.AddDays(1)); break;

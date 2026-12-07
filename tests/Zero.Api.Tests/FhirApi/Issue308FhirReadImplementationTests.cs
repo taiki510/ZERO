@@ -117,4 +117,20 @@ public sealed class Issue308FhirReadImplementationTests : FhirApiTestBase
         Assert.False(await AuditRowsContainAsync(s.Tenant, PatientNumberSystem));
         Assert.False(await AuditRowsContainAsync(s.Tenant, "2026-01-01"));
     }
+
+    [Theory]
+    [Trait("Req", "T-R3")]
+    [InlineData("Appointment", "gt9999-12-31")]
+    [InlineData("Appointment", "lt0001-01-01")]
+    [InlineData("Encounter", "gt9999-12-31")]
+    [InlineData("Encounter", "lt0001-01-01")]
+    public async Task AC1_T_R3_date_at_the_edge_of_the_calendar_is_400_and_does_not_throw_out_of_the_port(string resourceType, string date)
+    {
+        var s = await SetUpReceptionAsync();
+        var p1 = await RegisterOkAsync(s.Clerk, Person(1));
+
+        var result = await FhirAsync(s.Clerk, resourceType, null, P("patient", p1.Id), P("date", date));
+
+        Assert.Equal(400, result.Status);
+    }
 }
