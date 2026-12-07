@@ -1,4 +1,4 @@
-最終更新：2026-12-07 476周（#386 の PR #400：画面CIを再実行、code・security レビューを起動）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-07 477周（#400：security-reviewer 承認、code-reviewer 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -17,7 +17,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 進行中
 
-- #386（段5）：PR #400（文書とコメントを実装に合わせる。compose.yaml は関門のファイルで gate-change-approved が要る）。476周に画面CIを再実行（caseClock.test.ts の揺れ）、code-reviewer-400・security-reviewer-400 を起動。承認が出たらラベルを付けて取り込む。#398 の「接続の山の測り直し」は不要と担当が判断（レビューで確かめる）
+- #386（段5）：PR #400（文書とコメントを実装に合わせる。compose.yaml は関門のファイルで gate-change-approved が要る）。security-reviewer 承認済み（477周）、code-reviewer-400 待ち。承認が出たらラベルを付けて取り込む。推奨（DevelopmentCredentialGuard.cs・README の LocalCompose の説明）は取り込み時に backlog へ
 - #379（段2）：完了。PR #383 取り込み済み（通し試験の段 1分50秒、ジョブ全体 2分21秒）。priority:high のラベルは残っているが閉じている
 - #381（#376 の受入テストPR）：425周に、実装 PR #387 に同じファイルが入っているので取り込まずに閉じた。
 - PR #387（#376）：424周に取り込み済み、#376 完了。qa-387 は区切って終了（ack 済み）。作業コピー `w-20261206T114158Z-qa-376`（古い版のステージ済み変更あり）は消さずに残す
