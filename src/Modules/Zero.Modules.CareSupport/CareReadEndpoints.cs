@@ -105,6 +105,12 @@ internal static class CareReadEndpoints
         var needsCheck = await care.Db.Enrollments.AsNoTracking().CountAsync(e => e.Status == Active && e.LastSourceState != null && e.LastSourceState != "readable", ct);
         await care.UnitOfWork.RollbackAsync(ct);
         var (conditions, limitations) = DescribeConditions(settings, settingSources);
+        if (source?.Configuration.Kind == CareSourceConfigurations.ZeroKind)
+        {
+            // 本体には死亡の記録がまだないので、連携元が本体のときは「連携元で死亡」が起きない（fhir-read-api.md 5.3節、15節の順2）。
+            limitations.Add("連携元（本体）には死亡の記録がないため、亡くなった患者も台帳を終えるまで拾われる。亡くなったと分かったら台帳を終えてください");
+        }
+
         return Results.Ok(new
         {
             sourceConfigured = source is not null,

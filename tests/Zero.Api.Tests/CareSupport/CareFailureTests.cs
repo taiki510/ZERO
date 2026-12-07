@@ -233,8 +233,12 @@ public sealed class CareFailureTests : CareTestBase
         Assert.Equal(1, await Count("SELECT count(*) FROM care.enrollment WHERE tenant_id=@t AND patient_key_value='P-0002' AND status='active'", ("t", c.Tenant.Id)));
     }
 
+    /// <summary>
+    /// 登録の前の確かめは、#308 の設計（fhir-read-api.md 3.6・8.2・9節、#326 の対策1）で、確かめの記録の表 care.source_patient_lookup に1行を書くようになった。
+    /// 業務の表（台帳・作業・きっかけ・割当・連絡）には書かないこと、台帳の検索は何も書かないこと、偽造リクエスト対策の札なしでは何も書かないことは、これまでどおり確かめる。
+    /// </summary>
     [Fact]
-    public async Task AC_lookup_and_search_write_nothing_to_care_tables_and_need_the_antiforgery_token()
+    public async Task AC_lookup_writes_only_one_lookup_record_and_search_writes_nothing_to_care_tables_and_both_need_the_antiforgery_token()
     {
         var c = await SetUpCareAsync();
         await PutSourceAsync(c, PatientResource("pt-2", "P-0002"));
@@ -242,15 +246,21 @@ public sealed class CareFailureTests : CareTestBase
         var browser = await As(c.NurseA);
         var lookup = await browser.PostAsync($"{Care}/source-patients/lookup", new JsonObject { ["patientKey"] = Key("P-0002") });
         Assert.Equal(HttpStatusCode.OK, lookup.StatusCode);
+        Assert.Equal(1, await LookupRowCountAsync(c));
         var search = await browser.PostAsync($"{Care}/enrollments/search", new JsonObject { ["patientKey"] = Key("P-0002") });
         Assert.Equal(HttpStatusCode.OK, search.StatusCode);
         Assert.Equal(before, await TablesRowCountAsync(c));
+        Assert.Equal(1, await LookupRowCountAsync(c)); // 台帳の検索は確かめの記録を書かない
         // 偽造リクエスト対策の札なしは 400（patients.md 9.2 と同じ）
         Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync(HttpMethod.Post, $"{Care}/source-patients/lookup", new JsonObject { ["patientKey"] = Key("P-0002") }, withAntiforgery: false)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync(HttpMethod.Post, $"{Care}/enrollments/search", new JsonObject { ["patientKey"] = Key("P-0002") }, withAntiforgery: false)).StatusCode);
         // 書き込みの口も、札なしでは書かない
         Assert.Equal(HttpStatusCode.BadRequest, (await browser.SendAsync(HttpMethod.Post, $"{Care}/extraction-runs", new { }, withAntiforgery: false)).StatusCode);
+        Assert.Equal(before, await TablesRowCountAsync(c));
+        Assert.Equal(1, await LookupRowCountAsync(c));
     }
+
+    private Task<long> LookupRowCountAsync(Ctx c) => Count("SELECT count(*) FROM care.source_patient_lookup WHERE tenant_id=@t", ("t", c.Tenant.Id));
 
     [Fact]
     public async Task AC_care_source_not_configured_tenant_gets_409_and_nothing_is_extracted()

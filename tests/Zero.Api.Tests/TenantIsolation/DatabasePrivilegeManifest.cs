@@ -109,6 +109,7 @@ internal static class DatabasePrivilegeManifest
         ["care.contact_attempt"] = new(["SELECT", "INSERT"], [Finalized]),
         ["care.setting"] = new("SELECT", "INSERT", "UPDATE"),
         ["care.setting_change"] = new(["SELECT", "INSERT"], [Finalized]),
+        ["care.source_patient_lookup"] = new(["SELECT", "INSERT"], [Finalized]), // #308（fhir-read-api.md 9節）。確定版・保存期間あり、追記だけ
     };
 
     /// <summary>zero_app に USAGE を与えるスキーマ。ここにないスキーマ（public を含む）には何も与えない。CREATE はどこにも与えない。</summary>

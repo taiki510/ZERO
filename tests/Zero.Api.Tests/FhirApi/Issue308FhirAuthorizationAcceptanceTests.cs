@@ -10,10 +10,9 @@ namespace Zero.Api.Tests.FhirApi;
 /// <summary>
 /// 本体の標準 API の読みの基本形（#308、リスクA）の受入試験：認可と医療機関の分離（受入条件6。T-Z1〜T-Z11）、本体の側の監査（T-L3 のうち口の側）、
 /// 操作の順番を乱数（種を固定）で入れ替えても、患者の取り違えと医療機関の混ざりが起きないこと（design-and-verification.md 3.5）。
-/// 実装より先に qa が書いた（設計メモ docs/specs/fhir-read-api.md v0.3 の 4.2・4.3・7・8.1・11・12.1）。実装前なので Status=Pending。
+/// 実装より先に qa が書いた（設計メモ docs/specs/fhir-read-api.md v0.3 の 4.2・4.3・7・8.1・11・12.1）。実装の PR（#308）で Status=Pending を外した。
 /// </summary>
 [Trait("Issue", "308")]
-[Trait("Status", "Pending")]
 public sealed class Issue308FhirAuthorizationAcceptanceTests : FhirApiTestBase
 {
     // ---------- 医療機関の分離（T-Z1） ----------

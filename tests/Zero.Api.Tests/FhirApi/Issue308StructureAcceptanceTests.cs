@@ -4,11 +4,10 @@ namespace Zero.Api.Tests.FhirApi;
 
 /// <summary>
 /// 本体の標準 API の読みの基本形（#308、リスクA）の受入試験：構造（T-S1）と、要求の値で医療機関・クライアントを渡す道がないこと（T-Z5）。
-/// 実装より先に qa が書いた（設計メモ docs/specs/fhir-read-api.md v0.3 の 4.1・4.2・12.1、ADR-0033）。実装前なので Status=Pending。
+/// 実装より先に qa が書いた（設計メモ docs/specs/fhir-read-api.md v0.3 の 4.1・4.2・12.1、ADR-0033）。実装の PR（#308）で Status=Pending を外した。
 /// ModuleStructureTests（既存）は名前の決まりの内側だけを調べる。ここでは 4.1 のとおり、名前で絞らずに試験の出力の Zero.* をすべて調べる。
 /// </summary>
 [Trait("Issue", "308")]
-[Trait("Status", "Pending")]
 public sealed class Issue308StructureAcceptanceTests
 {
     private const string Contracts = "Zero.Contracts.FhirRead";

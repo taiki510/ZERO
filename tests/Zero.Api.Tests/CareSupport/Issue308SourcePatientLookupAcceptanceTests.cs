@@ -6,12 +6,11 @@ namespace Zero.Api.Tests.CareSupport;
 
 /// <summary>
 /// 登録の前の確かめの監査に患者の鍵を載せる形（#308、#326 の対策1。T-L1・T-L2・T-S2）の受入試験。実装より先に qa が書いた
-/// （設計メモ docs/specs/fhir-read-api.md v0.3 の 3.6・8.2・9・12.1）。実装前なので Status=Pending。
+/// （設計メモ docs/specs/fhir-read-api.md v0.3 の 3.6・8.2・9・12.1）。実装の PR（#308）で Status=Pending を外した。
 /// 連携元の種類によらず同じ形なので、架空の連携元（fixture）で確かめる。
 /// 設計メモが決めていなくて推測した点：L1 監査の target_id は care.source_patient_lookup の id そのもの（uuid）。
 /// </summary>
 [Trait("Issue", "308")]
-[Trait("Status", "Pending")]
 public sealed class Issue308SourcePatientLookupAcceptanceTests : CareTestBase
 {
     private async Task<List<Dictionary<string, object?>>> LookupRowsAsync(Ctx c)

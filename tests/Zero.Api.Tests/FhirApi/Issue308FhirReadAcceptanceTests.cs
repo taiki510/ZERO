@@ -6,10 +6,9 @@ namespace Zero.Api.Tests.FhirApi;
 /// <summary>
 /// 本体の標準 API の読みの基本形（#308、リスクA）の受入試験：範囲（受入条件1・7。T-R1〜T-R3）、Appointment と Encounter の変換（受入条件4。T-A1〜T-A4）、
 /// 検索の値の確かめ（#326 の対策3。T-E2〜T-E4）、件数の上限（5.1）、Patient の変換（6.1）。
-/// 実装より先に qa が書いた（設計メモ docs/specs/fhir-read-api.md v0.3 の 5・6・11・12.1）。実装前なので Status=Pending。
+/// 実装より先に qa が書いた（設計メモ docs/specs/fhir-read-api.md v0.3 の 5・6・11・12.1）。実装の PR（#308）で Status=Pending を外した。
 /// </summary>
 [Trait("Issue", "308")]
-[Trait("Status", "Pending")]
 public sealed class Issue308FhirReadAcceptanceTests : FhirApiTestBase
 {
     private static readonly string[] InvalidCodes = ["invalid", "not-supported"];
