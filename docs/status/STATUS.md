@@ -1,4 +1,4 @@
-最終更新：2026-12-07 498周（#405 のバックエンドCIが失敗。developer-89 に直しを依頼）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-07 499周（#405 のバックエンドCI失敗を developer-89 が直し中。待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
