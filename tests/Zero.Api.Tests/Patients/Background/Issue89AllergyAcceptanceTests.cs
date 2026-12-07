@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Patients.Background;
 /// 設計メモ docs/specs/patient-background.md の2・5・6・7・10節）。名前の REQ205_N は REQ-205 の受入条件の番号、HZ は危険事象、ISO は REQ-703 の分離。
 /// 実装前なので Status=Pending（CI の対象から外すかどうかは PM の指示に従う。実装の PR で外す）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue89AllergyAcceptanceTests : BackgroundTestBase
 {
     // ---------- 1：未確認と「なし」を区別する ----------

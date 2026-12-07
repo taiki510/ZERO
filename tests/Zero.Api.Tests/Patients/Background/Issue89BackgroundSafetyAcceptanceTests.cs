@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Patients.Background;
 /// （docs/process/design-and-verification.md 3.5。乱数の種は固定し、落ちたときは種と操作の列を失敗の文に出す）。
 /// 設計メモ docs/specs/patient-background.md の5.1・5.2・7.1・8・10.2・10.4節。実装前の受入テスト（Status=Pending。実装の PR で外す）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue89BackgroundSafetyAcceptanceTests : BackgroundTestBase
 {
     // ---------- HZ-402：別の患者 ----------

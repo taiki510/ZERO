@@ -38,6 +38,17 @@ internal sealed class PatientsDbContext : TenantScopedDbContext
 
     public DbSet<IdentityLinkRemovalRow> IdentityLinkRemovals => Set<IdentityLinkRemovalRow>();
 
+    // アレルギー・既往歴・他院の処方薬（#89、docs/specs/patient-background.md 4節）。どれも追記だけ。
+    public DbSet<Background.BackgroundEntryRow> BackgroundEntries => Set<Background.BackgroundEntryRow>();
+
+    public DbSet<Background.AllergyEntryVersionRow> AllergyVersions => Set<Background.AllergyEntryVersionRow>();
+
+    public DbSet<Background.MedicalHistoryEntryVersionRow> MedicalHistoryVersions => Set<Background.MedicalHistoryEntryVersionRow>();
+
+    public DbSet<Background.OutsideMedicationEntryVersionRow> OutsideMedicationVersions => Set<Background.OutsideMedicationEntryVersionRow>();
+
+    public DbSet<Background.SectionEventRow> SectionEvents => Set<Background.SectionEventRow>();
+
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", PatientsModule.Schema))
@@ -153,6 +164,8 @@ internal sealed class PatientsDbContext : TenantScopedDbContext
             entity.HasIndex(x => new { x.TenantId, x.PatientLow });
             entity.HasIndex(x => new { x.TenantId, x.PatientHigh });
         });
+
+        Background.BackgroundModel.Build(modelBuilder);
     }
 }
 

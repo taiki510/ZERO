@@ -103,4 +103,7 @@ internal sealed class CurrentUser(IHttpContextAccessor accessor) : ICurrentUser
 
     /// <summary>利用者に結びつく職員（#85）。職員がいなければ null。</summary>
     public StaffId? StaffId => Principal is { } p && Zero.Kernel.Identifiers.StaffId.TryParse(p.FindFirstValue(SessionClaims.Staff), out var staff) ? staff : null;
+
+    /// <summary>いまのセッションのID（セッションのクッキーの値から。patient-background.md 12節）。</summary>
+    public Guid? SessionId => Principal is { } p && SessionClaims.Read(p) is { } c ? c.Session : null;
 }

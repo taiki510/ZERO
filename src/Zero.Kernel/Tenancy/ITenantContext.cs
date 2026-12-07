@@ -35,6 +35,12 @@ public interface ICurrentUser
     UserId? UserId { get; }
 
     StaffId? StaffId { get; }
+
+    /// <summary>
+    /// いまのセッションのID（業務画面に進めるセッションのときだけ。認証されていなければ null）。読み取りだけ。
+    /// 患者の画面の自動の読み直しの印をセッションに結ぶために使う（docs/specs/patient-background.md 7.1・12節）。
+    /// </summary>
+    Guid? SessionId { get; }
 }
 
 internal sealed class TenantContext : ITenantContext

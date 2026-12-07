@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.Patients.Background;
 /// 既往歴・他院の処方薬の記録（#89、REQ-206、リスクA）の受入試験。実装より先に、実装者とは別に qa が書いた（実装前の受入テスト。
 /// 設計メモ docs/specs/patient-background.md 4.3〜4.5・6・7.2・10.2節）。HZ-406 の表の名前はそのまま使う。実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue89MedicalBackgroundAcceptanceTests : BackgroundTestBase
 {
     // ---------- 1・2：記録と出どころ ----------

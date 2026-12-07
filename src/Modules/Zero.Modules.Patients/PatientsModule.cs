@@ -28,6 +28,8 @@ public static class PatientsModule
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<PatientQueries>();
         services.AddScoped<IPatientDirectory, PatientDirectory>();
+        services.AddScoped<Background.BackgroundOpenToken>();
+        services.AddScoped<Background.BackgroundEndpoints.Deps>();
         return services;
     }
 
@@ -35,6 +37,7 @@ public static class PatientsModule
     public static IEndpointRouteBuilder MapPatientsEndpoints(this IEndpointRouteBuilder api)
     {
         PatientEndpoints.Map(api);
+        Background.BackgroundEndpoints.Map(api);
         return api;
     }
 

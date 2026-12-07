@@ -13,10 +13,16 @@ using Zero.Modules.Audit;
 
 namespace Zero.Modules.Access;
 
-/// <summary>エンドポイントが求める操作（認可の要件）。</summary>
-internal sealed class OperationRequirement(Operation operation) : IAuthorizationRequirement
+/// <summary>
+/// エンドポイントが求める操作（認可の要件）。<see cref="Operations"/> のどれか1つが許されていれば通す
+/// （ふつうは1つ。「どちらか」は <see cref="OperationAuthorization.RequireAnyOperation{TBuilder}"/>）。
+/// </summary>
+internal sealed class OperationRequirement(params Operation[] operations) : IAuthorizationRequirement
 {
-    public Operation Operation { get; } = operation;
+    public IReadOnlyList<Operation> Operations { get; } = operations;
+
+    /// <summary>記録に残す操作の識別子（最初の操作）。</summary>
+    public Operation Operation => Operations[0];
 }
 
 /// <summary>
@@ -37,11 +43,29 @@ public static class OperationAuthorization
         return builder.RequireAuthorization(PolicyFor(operation));
     }
 
-    internal static AuthorizationPolicy PolicyFor(Operation operation) =>
+    /// <summary>
+    /// エンドポイントに、挙げた操作のどれか1つの権限を求める（docs/specs/patient-background.md 5.4節。アレルギーの薬・その他と食物など、
+    /// 職種で見える範囲が分かれる口）。<see cref="RequireOperation{TBuilder}"/> と同じく、拒んだら記録する（記録の操作は最初に挙げたもの）。
+    /// 範囲の中の確かめ（どの分類を読める・書けるか）は、口の中で行う。
+    /// </summary>
+    public static TBuilder RequireAnyOperation<TBuilder>(this TBuilder builder, params Operation[] operations)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(operations);
+        if (operations.Length == 0 || operations.Any(o => o is null))
+        {
+            throw new ArgumentException("操作を1つ以上挙げてください。", nameof(operations));
+        }
+
+        return builder.RequireAuthorization(PolicyFor(operations));
+    }
+
+    internal static AuthorizationPolicy PolicyFor(params Operation[] operations) =>
         new AuthorizationPolicyBuilder()
             .RequireAuthenticatedUser()
             .RequireClaim(SessionClaims.State, SessionClaims.ActiveState)
-            .AddRequirements(new OperationRequirement(operation))
+            .AddRequirements(new OperationRequirement(operations))
             .Build();
 }
 
@@ -61,9 +85,13 @@ internal sealed partial class OperationAuthorizationHandler(IServiceScopeFactory
         }
 
         var cancellationToken = (context.Resource as HttpContext)?.RequestAborted ?? CancellationToken.None;
-        if (await OperationPolicy.IsAllowedAsync(requirement.Operation, roles, (definition, ct) => ReadSettingAsync(session.Tenant, definition, ct), cancellationToken))
+        foreach (var operation in requirement.Operations)
         {
-            context.Succeed(requirement);
+            if (await OperationPolicy.IsAllowedAsync(operation, roles, (definition, ct) => ReadSettingAsync(session.Tenant, definition, ct), cancellationToken))
+            {
+                context.Succeed(requirement);
+                return;
+            }
         }
     }
 
