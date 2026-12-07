@@ -32,9 +32,10 @@ services:
   # アプリは、初期化（app-bootstrap）→ 移行（app-migrate）→ 実行（app）の3つに分ける（ADR-0013、#106）。
   # 各サービスには、その手順に要る接続文字列だけを渡す。実行の app には実行用（zero_app_login）だけを渡し、
   # 移行用・管理用の資格情報は渡さない。3つとも ASPNETCORE_ENVIRONMENT を LocalCompose にする。
-  # この環境名は、開発用の資格情報の確かめ（DevelopmentCredentialGuard）だけが許し、ほかの確かめは本番と同じに効く。
+  # この環境名は、開発用の資格情報の確かめ（DevelopmentCredentialGuard）・模擬のレセコン（ReceiptSystemAdapterRegistration）・開発用データの投入（DevelopmentSeed）だけが許し、ほかの確かめは本番と同じに効く。
   # たとえば app に移行用・管理用の接続文字列が紛れ込むと、起動時の確かめ（DatabaseRoleGuard）で止まる。
-  # Development にはしない（DatabaseRoleGuard が外れ、開発者向けの例外ページが有効になるため。docs/specs/authentication.md 10節）。
+  # Development にはしない（移行用・管理用の接続文字列が紛れ込んでいないかの確かめ（DatabaseRoleGuard の EnsureNoExtraCredentials）が外れ、
+  # 開発者向けの例外ページが有効になるため。DatabaseRoleGuard のほかの確かめはどの環境でも動く。docs/specs/authentication.md 10節）。
   # 3つとも同じ Dockerfile からビルドする。イメージを共有するために `image:` で名前を付けると、
   # scripts/check-image-pins.sh がダイジェストのない参照として落とすので、それぞれに build を書く
   # （2つ目以降はビルドのキャッシュで済む）。YAML のアンカーやマージキーは、その検査が読まないので使わない。

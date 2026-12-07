@@ -184,7 +184,7 @@ GET・HEAD・OPTIONS 以外のAPIは、`/api` のまとまり（`RequireAntiforg
 
 `DevelopmentCredentialGuard`：環境が Development・Testing・LocalCompose 以外のとき、接続文字列（`Zero`・`ZeroMigration`・`ZeroAdmin`）と初期化のパスワード（`ZERO_DB_OWNER_PASSWORD`・`ZERO_DB_APP_PASSWORD`）に `deploy/compose.yaml` の開発用の値があれば、起動と運用者の手順を止める。値は記録に出さない。一覧が compose.yaml と同じであることを試験で確かめる。
 
-**手元の compose（`--profile app`）の扱い**：compose の3つのサービスは、専用の環境名 `LocalCompose` で動かす。この環境名を許すのは `DevelopmentCredentialGuard` だけで、`DatabaseRoleGuard.EnsureNoExtraCredentials`（実行用の起動に移行用・管理用の接続文字列が紛れ込んだら止める。ADR-0013）などのほかの確かめは、本番と同じに効く（`DevelopmentCredentialGuardTests.NFR060_2_the_local_compose_environment_*`）。Development にしないのは、DatabaseRoleGuard が外れることと、開発者向けの例外ページ（スタックトレースや要求の中身を出す）が有効になるため（PR #115 のコードレビュー必須2、セキュリティレビュー R-8）。
+**手元の compose（`--profile app`）の扱い**：compose の3つのサービスは、専用の環境名 `LocalCompose` で動かす。この環境名を許すのは `DevelopmentCredentialGuard`・模擬のレセコンの登録（`ReceiptSystemAdapterRegistration`）・開発用データの投入（`DevelopmentSeed`）だけで、`DatabaseRoleGuard.EnsureNoExtraCredentials`（実行用の起動に移行用・管理用の接続文字列が紛れ込んだら止める。ADR-0013）などのほかの確かめは、本番と同じに効く（`DevelopmentCredentialGuardTests.NFR060_2_the_local_compose_environment_*`）。Development にしないのは、`EnsureNoExtraCredentials`（`DatabaseRoleGuard` のほかの確かめはどの環境でも動く）が外れることと、開発者向けの例外ページ（スタックトレースや要求の中身を出す）が有効になるため（PR #115 のコードレビュー必須2、セキュリティレビュー R-8）。
 
 **取り込みの順序**：`deploy/compose.yaml` は関門のファイルなので、このPRでは変えない。`app-bootstrap`・`app-migrate`・`app` に `ASPNETCORE_ENVIRONMENT: LocalCompose` を足す変更を、別のPR（gate-change-approved の手順）で先に取り込む。その変更は今の main でも害がない（LocalCompose は今の main では本番と同じ扱いで、開発用の値の確かめもまだない）。このPRを先に取り込むと、その間 `--profile app` は3つとも止まる。あわせて compose.yaml の先頭のコメントに「本番の構成のひな形にしない」と書くことを勧める（R-8）。
 
