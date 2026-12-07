@@ -248,6 +248,7 @@
 
 - 書き込みは、1つのトランザクションで `background_entry` → 件の版 → 台帳 の順に INSERT する。どの操作もこの順なので、一意の索引の待ちが逆順にならない（`lock_timeout` 5秒は作業の単位の既定）。
 - 台帳の先頭は `ORDER BY state_version DESC LIMIT 1` で読む。読んだ先頭の次の番号で INSERT し、その間に別の書き込みが入れば一意制約の違反になる（6節）。
+- 読む口（7.1・7.2）は、区分ごとの台帳の先頭と有効な件の今の版を**1つの SQL 文**（CTE でつないだ1つの照会）で読む。作業の単位の既定は READ COMMITTED で、文ごとに見える時点が変わるので、2つの文に分けると、間にコミットされた別の端末の作成・取り消しで台帳と件の数が食い違って見え、正しいデータで 500 になる（PR #403 のコードのレビュー R1）。1つの文は1つの時点を見るので、この食い違いは起きない。相手の印（7.1 の `linkedPatients`）の読み取りも、相手ごとに同じ形の1つの文で読む。
 
 ## 5. API の共通の決まり
 
@@ -258,7 +259,7 @@
 - 書き込みの本文はすべて `patientId` を持つ。パスの患者と違えば 409 `patient-mismatch`（何も書かない。CareSupport の `patient-mismatch` と同じ符号）。
 - 件の ID を指す要求（読む・書く）で、件がない、件がパスの患者のものでない、件が見える範囲の外の区分（5.4節）、件の区分がパスの種類（`allergies` か `medical-background`）と合わない：どれも**同じ 404**（`NotFoundResults.NotFound()` の固定の本文）。中身を返さず、パスの患者の閲覧として監査ログに残さない。
 - `expectedVersionId` がその件の版の行でない、`expectedStateEventId` がパスの患者・その区分の台帳の行でない：同じ 404。
-- 判定の順：認証（401）→ 操作の権限（403。5.4節）→ ID の形（400）→ 患者（404）→ 件・版・台帳の行（404）→ 入力（400）→ `patient-mismatch`（409）→ 二重送信の判定（200）→ 版の照らし（409 `version-conflict`）→ 状態による可否（409）→ 書き込み。
+- 判定の順：認証（401）→ 操作の権限（403。5.4節）→ ID の形（400）→ 患者（404）→ 件・版・台帳の行（404）→ 入力（400。作成・「なし」の本文の分類が値の一覧にないときもここ）→ 作成・「なし」の本文の分類が職種の範囲の外（403。5.4節。入力がすべて正しいときだけここに来る）→ `patient-mismatch`（409）→ 二重送信の判定（200）→ 版の照らし（409 `version-conflict`）→ 状態による可否（409）→ 書き込み。
 
 ### 5.2 版を進める操作と、照らす版（決める事項1）
 
@@ -330,7 +331,7 @@
 - 既往 `POST /api/patients/{patientId}/medical-background/medical-history/entries`：`{ requestId, patientId, conditionName, period?, note?, source }`
 - 他院の薬 `POST /api/patients/{patientId}/medical-background/outside-medications/entries`：`{ requestId, patientId, drugName, dosage?, prescriber: { "kind": "institution", "name": "架空医院" } | { "kind": "otc_supplement" }, source }`
 - `category` は `drug`・`food`・`other`（DB の区分 `allergy_drug` などに写す）。コードの欄（`causeCode`・`code`）は M3 まで本文に置かない（置けば知らない項目で 400）。
-- 二重送信（決める事項：HZ-403 の残りの「件の作成の二重送信」）：同じ `requestId` の件があり、同じ職員・同じ患者・同じ中身なら 200 で既存の件を返す（足さない、監査も足さない）。違えば 409 `request-id-reused`（本文は件の ID を含めない。`patients.md` 5.1節と同じ考え）。同じ `requestId` が同時に2つ届いたときは、`background_entry` の一意制約の違反を読み替えて、先の件を 200 で返す。
+- 二重送信（決める事項：HZ-403 の残りの「件の作成の二重送信」）：同じ `requestId` の件があり、同じ職員・同じ患者・同じ中身なら 200 で既存の件を返す（足さない、監査も足さない）。「同じ中身」は、その件の**版1（作成の版）**と比べる。今の版とは比べない（`commit-outcome-unknown` の後に送り直すまでの間に別の職員がその件を訂正・取り消しても、正しい送り直しを 409 にして画面に `requestId` を作り直させ、同じ件を2件にしないため。PR #403 のコードのレビュー R2）。200 の応答は版1の項目ではなく、今の版の ID・版の番号・状態を返す（画面は R3 で読み直す）。違えば 409 `request-id-reused`（本文は件の ID を含めない。`patients.md` 5.1節と同じ考え）。同じ `requestId` が同時に2つ届いたときは、`background_entry` の一意制約の違反を読み替えて、先の件を 200 で返す。
 - 応答 201：`{ entryId, versionId, version: 1, changeKind: "created", status: "active", recordedAt, recordedBy, stateEventId, stateVersion }`。
 
 ### 6.2 件の訂正
@@ -400,6 +401,16 @@
 
 自動の読み直し用に、同じ応答の `GET /api/patients/{patientId}/allergies/refresh?accessReason=` を置く（8節。セッションの無操作の時刻を進めない `DoesNotExtendSessionMetadata` を付ける。`include` は受け取らない）。
 
+**読み直しの口は、人が開いた患者についてだけ受け付ける**（PR #403 のセキュリティのレビューの必須1。選んだのは (a)）：
+
+- 人の口（7.1・7.2 の `refresh` でない方）の応答に `openToken` を入れる。中身は「医療機関・セッション・職員・患者・口の種類（`allergies` か `medical-background`）・発行の時刻」で、ASP.NET Core の Data Protection（目的の文字列 `Zero.Patients.BackgroundOpenToken.v1`）で暗号化と改ざん検知をした不透明な文字列。患者情報（氏名など）は入れない。DB に何も足さない。
+- `refresh` の口は、要求の見出し `X-Zero-Open-Token` にこの値を求める（URL に入れない。アクセスのログや履歴に残さないため）。サーバーは、復号できること、医療機関・セッション・職員が今のものと同じこと、患者がパスの患者と同じこと、口の種類が同じことをすべて確かめる。どれかが違う・見出しがない・発行からセッションの最長の寿命（ADR-0005 の値。印に別の長さを持たせない）を超えた、のときは 403 `refresh-not-opened` で中身を返さず、`OpenAsync` を呼ばず（閲覧として残さない）、拒否を `authorization.denied`（対象はパスの患者。理由の符号 `refresh_without_open`）に記録する。判定は操作の権限（5.4節）の後、患者の照らしの前に置く（患者があるかどうかを答え分けない）。
+- 印はセッションに結ぶので、ログアウト・失効の後の新しいセッションでは使えない。ロックを解いた後は R1 として人の口で開き直すので、新しい印を受け取る。
+- 結果として、`*_refresh` の閲覧の記録は、必ず「同じセッションで同じ職員が人の口でその患者を開いた（その記録が `patient_allergies`・`patient_medical_background` で残っている）」後にだけ残る。画面の外から開いていない患者を `refresh` で読む道はない。
+- `refresh` の応答には `openToken` を入れない（`null`）。印を延ばす道を作らないため（開き直せば新しい印を受け取る）。
+
+セッションの ID は、Kernel の `ICurrentUser` に読み取りだけの `SessionId` を足して受け取る（Access が実装する。12節）。
+
 ```json
 {
   "patientId": "…",
@@ -430,22 +441,25 @@
     { "category": "other", "status": "unconfirmed", "stateEventId": null, "stateVersion": 0, "noneConfirmation": null, "entries": [] }
   ],
   "linkedPatients": [
-    { "patientId": "…", "patientNumber": "5671", "allergyPresentInVisibleScope": true }
+    { "patientId": "…", "patientNumber": "5671", "allergyInVisibleScope": "present" }
   ],
-  "history": null
+  "history": null,
+  "openToken": "…（人の口の応答だけ。refresh では null）"
 }
 ```
 
 - `categories` は見える分類だけ。見えない分類は `hiddenCategories` に名前だけを出し、状態・件・件数・版を含めない（REQ-205 の13）。`hiddenCategories` は職種だけで決まり、データでは変わらない。
 - `noneConfirmation`（「なし（確認済み）」が効力を持つとき）：`{ stateEventId, confirmedAt, confirmedOn, confirmedBy, source }`。
 - `entries` は有効な件の今の版。古い順（作成の順）。
-- `linkedPatients`（REQ-205 の7、REQ-209 の4）：有効な同一人物の疑いの印の相手ごとに1つ。`allergyPresentInVisibleScope` は、相手の**見える範囲の分類**のどれかに有効な件があるか。相手の「未確認」「なし」、件の中身、件数は返さない。相手ごとに監査ログに残す（9節）。この応答が読めないとき、画面は患者の詳細（`patients.md` 5.4節）の `identityLinks` の相手ごとに「相手（患者ID ○○）のアレルギーを読み込めなかった」と出す（REQ-205 の7。13節）。
+- `linkedPatients`（REQ-205 の7、REQ-209 の4）：有効な同一人物の疑いの印の相手ごとに1つ。`allergyInVisibleScope` は3つの値のどれか：`present`（相手の**見える範囲の分類**のどれかに有効な件がある）、`not_present`（見える範囲に有効な件がない。相手の「未確認」と「なし」を区別しない）、`unreadable`（相手の台帳と件の数が食い違い、相手の状態を決められない）。真偽にしないのは、「読めなかった」を `false`（＝出さない）と取り違えさせないため。相手の「未確認」「なし」、件の中身、件数は返さない。相手ごとに監査ログに残す（9節。`unreadable` でも相手の行を読んだので残す）。
+- **相手の印の読み取りの失敗**（13.12 の問い3への答え）：相手の台帳と件の数の食い違いは、その相手の要素だけを `unreadable` にして、自分の状態と他の相手は返す（応答全体を失敗させない）。相手のデータの食い違いで、こちらの患者の帯がずっと「読み込めなかった」になり、帯を当てにされなくなることを避けるため。食い違いはログに相関IDと操作の種類だけで残す（自分の食い違いの 500 と同じ扱い）。DB の誤り・監査に書けないなど、相手を読む途中で要求そのものが続けられない失敗は、自分の分も含めて応答全体が失敗する（1つのトランザクションのため。503・500）。このとき画面は自分の表示を「読み込めなかった」にし、患者の詳細（`patients.md` 5.4節）の `identityLinks` の相手ごとに「相手（患者ID ○○）のアレルギーを読み込めなかった」と出す（REQ-205 の7。13.3）。
 - `include=history`：見える分類の、件の版（取り消しを含む全版、内容と理由つき）と台帳の行（効力を失った「なし」を含む）を新しい順に並べた `history` 配列。各要素は `kind`（`entry_version`・`state_event`）と、その行の項目。履歴の行数は患者1人あたり多くないので区切らない（200行を超えたら見直す）。
-- 台帳の件数と、件の版の表から数えた有効な件の数が食い違えば、500 `internal-error`（ログには操作の種類と相関IDだけ）。
+- 自分の（パスの患者の）台帳の件数と、件の版の表から数えた有効な件の数が食い違えば、500 `internal-error`（ログには操作の種類と相関IDだけ）。読み方は 4.6節（1つの文で読むので、同時の書き込みでは食い違わない）。
+- **日付**：画面が日付だけで出す値（確認日）は、サーバーが医療機関の地域の日付（M2 は `Asia/Tokyo`。5.3節）にした `…On` で返す（`confirmedOn`）。画面は `…At` を端末の時間帯で日付にしない。日時で出す値（「記録 2026/12/01 10:05」など）は、画面が `…At` を `Asia/Tokyo` で書式にする（端末の時間帯の設定を使わない。`patients.md` 10節の M2 の決まり）。
 
 ### 7.2 既往歴・他院の処方薬 `GET /api/patients/{patientId}/medical-background?accessReason=&include=history`
 
-自動の読み直し用に `GET /api/patients/{patientId}/medical-background/refresh?accessReason=` を置く（7.1と同じ扱い）。
+自動の読み直し用に `GET /api/patients/{patientId}/medical-background/refresh?accessReason=` を置く（7.1と同じ扱い。`openToken` も 7.1 と同じで、口の種類は `medical-background`。アレルギーの印ではこの口を読めない）。
 
 ```json
 {
@@ -457,7 +471,7 @@
     "noneConfirmation": null,
     "entries": [
       { "entryId": "…", "versionId": "…", "version": 2, "conditionName": "架空病A", "period": "2015年頃", "note": null,
-        "source": "self_report", "createdAt": "…", "createdBy": { … }, "recordedAt": "…", "recordedBy": { … }, "lastCheckedAt": "…" }
+        "source": "self_report", "createdAt": "…", "createdBy": { … }, "recordedAt": "…", "recordedBy": { … }, "lastCheckedAt": "…", "lastCheckedOn": "2026-12-01" }
     ]
   },
   "outsideMedications": {
@@ -467,16 +481,18 @@
     "activeEntries": [],
     "discontinuedEntries": [
       { "entryId": "…", "versionId": "…", "version": 2, "drugName": "架空薬B", "dosage": "1日1回", "prescriber": { "kind": "institution", "name": "架空医院" },
-        "source": "medication_notebook", "endedPeriod": "2026年11月", "discontinuedAt": "…", "discontinuedBy": { … }, "recordedAt": "…", "recordedBy": { … } }
+        "source": "medication_notebook", "endedPeriod": "2026年11月", "discontinuedAt": "…", "discontinuedOn": "2026-12-01", "discontinuedBy": { … }, "recordedAt": "…", "recordedBy": { … } }
     ]
   },
-  "history": null
+  "history": null,
+  "openToken": "…（人の口の応答だけ。refresh では null）"
 }
 ```
 
 - `status`：既往は `present`・`none_confirmed`・`unconfirmed`、他院の薬は `active_present`・`none_confirmed`・`unconfirmed`。服用終了の件だけのときは `unconfirmed` で、`discontinuedEntries` に件が並ぶ（REQ-206 の5。画面は服用中の欄を空で出さない）。
-- `lastCheckedAt`（件ごと。REQ-206 の7）：`created`・`corrected`・`reconfirmed` の版の最も新しい時刻。服用終了の件には出さない。
-- `noneConfirmation`：`{ stateEventId, confirmedAt, confirmedBy, source, lastCheckedAt }`（`lastCheckedAt` は台帳の先頭の時刻）。
+- `lastCheckedAt`（件ごと。REQ-206 の7）：`created`・`corrected`・`reconfirmed` の版の最も新しい時刻。服用終了の件には出さない。`lastCheckedOn` はその医療機関の地域の日付。
+- `noneConfirmation`：`{ stateEventId, confirmedAt, confirmedOn, confirmedBy, source, lastCheckedAt, lastCheckedOn }`（`lastCheckedAt` は台帳の先頭の時刻）。
+- **日付**（13.12 の問い1への答え）：7.1 と同じ決まり。「確認日」「最終確認」「服用終了の記録日」は `confirmedOn`・`lastCheckedOn`・`discontinuedOn`（サーバーが医療機関の地域の日付にしたもの）で出し、画面は `…At` から日付を作らない。00:30（日本時間）に記録した確認が、端末の時間帯の設定によって前の日に見え、古い記録を新しく（または新しい記録を古く）見せることを防ぐ（HZ-406）。
 - `include=history`：7.1と同じ形。
 
 ### 7.3 件の内容と履歴 `GET /api/patients/{patientId}/allergies/entries/{entryId}?accessReason=`、`GET /api/patients/{patientId}/medical-background/entries/{entryId}?accessReason=`
@@ -497,15 +513,17 @@
 | R5 ブラウザのタブが見えるようになった・窓が前面に戻ったとき（前の読みから15秒以上たっていれば） | 同上 `refresh` | 隠れている間はタイマーが止まる・間引かれるため、戻った時点で読み直す |
 
 - R4・R5 は、タブが隠れている間・セッションがロック中の間は送らない（ロック中は業務の口が拒むので、送っても読めない）。R4・R5 の口はセッションの無操作の時刻を進めない（自動ロックを読み直しで止めない）。
-- 読み直しが失敗したら、前の内容を出し続けず「読み込めなかった（記録がないのではない）」に替える（REQ-205 の10。前の内容が正しいかは分からないため）。
+- R4・R5 は、その患者の開いた回で最後に受けた人の口（R1・R2・R3）の応答の `openToken` を見出しに付ける（7.1節）。403 `refresh-not-opened` を受けたら、R2 と同じく人の口で読み直す（画面の誤りか、セッションが替わったため）。
+- **要求の時間切れ**（13.12 の問い2、PR #403 の臨床安全のレビューの必須1）：R1〜R5 の読む要求は、送ってから **20秒**で応答がなければ画面が取り消し（`AbortController`）、失敗の応答と同じに扱う。読み直しの間隔（60秒）より短くし、同じ口の要求を重ねて送らない（前の要求が終わる・時間切れになるまで次の R4 を送らない）。20秒は仮の値で、`Workspace` の定数に置く。
+- 読み直しが失敗したら（4xx・5xx・通信の失敗・時間切れ）、前の内容を出し続けず「読み込めなかった（記録がないのではない）」に替える（REQ-205 の10。前の内容が正しいかは分からないため）。
 - 読み直した結果が前と違えば（まとめ・区分の版・件の版のどれかが変わった）、帯の近くに「アレルギーの記録が変わりました（HH:MM）」を一定の間出す（UI-3-6 と同じ考え。見た目は 13節）。
-- **いつ読んだか**：帯のアレルギーの表示に、最後に読めた時刻（画面が応答を受けた時刻。サーバーと端末の時計のずれで誤らないよう、端末の時計で測る）を「HH:MM 時点」で添える。最後に読めてから3分を超えた（R4 が2回続けて届かなかった）ときは、警告の見た目で「読み直せていません（HH:MM 時点）」に替える。
+- **いつ読んだか**：帯のアレルギーの表示に、最後に読めた時刻（画面が応答を受けた時刻。サーバーと端末の時計のずれで誤らないよう、端末の時計で測る）を「HH:MM 時点」で添える。最後に読めてから3分を超えたとき（時間切れがあるので、要求が返らないまま3分になることはない。残るのは、端末の休止・タイマーの間引きで要求そのものが送られなかった場合）は、**前の内容（まとめの文）を出さず**、失敗と同じ誤りの見た目で「読み直せていません（最後に読めたのは HH:MM）」と［読み直す］を出し、同時に読み直しを送る（13.12 の問い2への答え。3分の後も古い「なし（確認済み）」を注意の見た目つきで出し続けると、別の端末で足された件に気づかないため。失敗のときと規則を1つにする）。3分を超えたかは、R4 のタイマーだけでなく、タブが見えるようになったとき・窓が前面に戻ったとき・端末の休止から戻ったときにも端末の時計で確かめる（タイマーが止まっていた間の分を見落とさない）。
 - 処方の確定の前の読み直しと、変わっていたときの知らせは、M3 の処方の設計メモで決める（HZ-408 の「まだ確かめていないこと」のとおり）。
 
 ### 8.2 間隔と監査ログの量
 
 - 読み直しも閲覧なので、1回ごとに監査ログに1件（と相手の印の数）残る（9節）。60秒ごとだと、患者を開いた1つのタブで1時間に60件。端末10台が9時間開き続けても1日5,400件ほどで、監査の連鎖の書き込み（1件の間だけのロック）の負荷として小さい。
-- 自動の読み直しは監査ログの対象の種類（9節の `patient_allergies_refresh` など）で、人が開いた閲覧と見分けられる。`bulk_view` の抽出は別々の患者の数で数えるので、同じ患者の読み直しで増えない。
+- 自動の読み直しは監査ログの対象の種類（9節の `patient_allergies_refresh` など）で、人が開いた閲覧と見分けられる。ただし、監査の検索・出力・抽出（`after_hours`・`bulk_view`・患者ごとの閲覧）では、`*_refresh` も**人の閲覧と同じに数え、除く条件を作らない**。読み直しの口は人が開いた患者についてだけ受け付ける（7.1節の `openToken`）ので、`*_refresh` は必ず同じセッションの人の閲覧の後に続く。見やすくするために、同じセッション・同じ患者の人の閲覧に続く読み直しを1行に畳んで見せるのはよい（畳む形は監査の画面の設計で決める。`after_hours` の抽出の見せ方とあわせ、セキュリティのレビューの推奨3）。`bulk_view` の抽出は別々の患者の数で数えるので、同じ患者の読み直しで増えない。
 - 60秒は仮の値で、`Workspace` の定数に置く。医療機関の設定にはしない（短くする理由が出たら、監査の量と合わせて見直す）。残りの危険：間隔の間（最大60秒と、R5 の15秒）は古い表示が残る（対策の限界）。
 
 ## 9. 監査ログ（REQ-205 の11、REQ-206 の10、NFR-016）
@@ -535,8 +553,8 @@
 
 - 患者IDは、書いた行・読んだ行の `patient_id` から取る。パスや本文の値を写さない（`audit-integrity-chain.md` 12.4節の申し送り）。
 - 監査ログには種類・患者ID・対象のIDだけ。原因・症状・病名・薬名・理由・出どころ・区分は入れない（REQ-704 の2。区分は対象の行から辿れる）。
-- 相手の印のための読み取りは、相手について `OpenAsync` を呼ばない（理由を選ばせない）。返すのは「見える範囲にアレルギーの件があるか」の1つの真偽だけで、相手の患者番号は既に詳細（`patients.md` 5.4節）の印に出ているため。
-- 失敗（400）、二重送信の 200、409 は記録しない。拒否（403、範囲の外の件の 404）は `authorization.denied`。
+- 相手の印のための読み取りは、相手について `OpenAsync` を呼ばない（理由を選ばせない）。返すのは「見える範囲にアレルギーの件があるか」の1つの値（`present`・`not_present`・`unreadable`）だけで、相手の患者番号は既に詳細（`patients.md` 5.4節）の印に出ているため。
+- 失敗（400）、二重送信の 200、409 は記録しない。拒否（403、範囲の外の件の 404、`refresh` の印の拒否 403 `refresh-not-opened`）は `authorization.denied`。
 
 ## 10. どう確かめるか
 
@@ -547,6 +565,8 @@
 - `REQ205_9_summary_follows_rule(drug, food, other)`：引数は `present`・`none`・`unconfirmed` の 3×3×3 の27通りすべて（`[Theory]` の27行）。期待値は 5.3節の表から、試験の中に別に書いた表で引く（規則の実装を写さない）。確認日の「最も古い日」も確かめる。
 - `REQ205_13_summary_with_hidden_categories_never_reports_whole_none(visible)`：見える分類が食物だけ・薬とその他だけのそれぞれで、見える分類がすべて「なし」なら `none_confirmed_in_visible_scope`。
 - 区分の状態の決め方（4.5節の表）：先頭の行の種類と件数の組ごと。
+- 帯のまとめ（画面の単体の試験。10.5節の1つ目と同じもの）で、`linkedPatients` に `unreadable` の相手があるとき、自分のまとめの文は出したまま、その相手に「読み込めなかった」が出て、`not_present` の相手には何も出ない。
+- `openToken` の確かめ：別の医療機関・別のセッション・別の職員・別の患者・別の口の種類・改ざん・寿命の切れた印で、それぞれ拒むこと（`[Theory]`。API の試験の HZ408_refresh_… と同じ組を、DB なしで速く当てる）。
 - 入力の検査：原因・病名・薬名が空・空白だけで 400、使えない文字（U+202E・U+200B・U+FEFF・対になっていないサロゲート・タブ）で 400、理由の改行は通る、上限の長さ＋1で 400、コードの欄を送ると 400、`prescriber.kind = institution` で名前なしは 400。
 
 ### 10.2 API の試験（実DB、`tests/Zero.Api.Tests/Patients/Background/`）
@@ -558,12 +578,13 @@
 - 3：分類・原因が空で 400／件を足すと前の「なし」が `history` に残り、状態は `present`。
 - 4：訂正・取り消しで版が足され `include=history` に前の内容と理由が出る／理由なしの取り消しは 400／最後の件の取り消しで `unconfirmed` に戻る（`none_confirmed` にならない）／`REQ205_4_correction_changing_category_is_rejected_and_writes_nothing`（409 `background-section-immutable`、版・台帳の行数が変わらない）。
 - 6：`REQ205_6_staff_kind_scope_is_enforced(role, operation, category)`（`[Theory]`：職種4 × 操作4（作成・訂正・取り消し・なし）× 分類3 の48行。期待は 5.4節の表から：許す・403・404）。医事職員は書く口すべてで 403。
-- 7：相手に薬の件がある医師の応答で `allergyPresentInVisibleScope: true`／相手が「未確認」「なし」で `false`／相手が2人で2つ／管理栄養士は相手の薬の件では `false`、食物の件で `true`／相手ごとに `patient.linked_allergy_checked` が相手の患者IDで1件。
+- 7：相手に薬の件がある医師の応答で `allergyInVisibleScope: "present"`／相手が「未確認」「なし」で `"not_present"`／相手が2人で2つ／管理栄養士は相手の薬の件では `"not_present"`、食物の件で `"present"`／相手ごとに `patient.linked_allergy_checked` が相手の患者IDで1件／`REQ205_7_linked_patient_inconsistency_marks_only_that_partner_unreadable`：相手の台帳の件数を DB で直接ずらすと、その相手だけ `"unreadable"`、自分の `summary`・`categories` と他の相手は正しく返り、応答は 200。
 - 8：下の HZ-402・HZ-403 の試験。
 - 10：監査に書けないとき 503 で本文に件の中身がない（既存の監査の故障の注入を使う）／台帳の件数を DB で直接ずらした（試験の補助で所有者の権限から）とき 500。
 - 11：各書き込みの監査の患者IDが書いた行の患者と一致／閲覧の対象の種類が 9節の表のとおり／監査ログとアプリのログに架空の原因・症状・薬名の文字列が現れない。
-- 13：`REQ205_13_dietitian_response_is_unchanged_by_drug_and_other(drug, other)`（`[Theory]` の9行：薬・その他を `present`・`none`・`unconfirmed` にして、管理栄養士の 7.1 の応答が `readAt` を除いて1バイトも変わらない）、`REQ205_13_clerk_response_is_unchanged_by_food(food)`（3行）／範囲の外の件の ID の 7.3 が 404 で、存在しない ID の 404 と本文が同じ。
+- 13：`REQ205_13_dietitian_response_is_unchanged_by_drug_and_other(drug, other)`（`[Theory]` の9行：薬・その他を `present`・`none`・`unconfirmed` にして、管理栄養士の 7.1 の応答が `readAt` を除いて1バイトも変わらない）、`REQ205_13_clerk_response_is_unchanged_by_food(food)`（3行）／範囲の外の件の ID の 7.3 が 404 で、存在しない ID の 404 と本文が同じ／`REQ205_13_out_of_scope_categories_do_not_change_other_reads(role, read)`：既定の 7.1 のほかに、`include=history`・`/refresh`・相手の印（相手の範囲の外の分類を変える）でも、範囲の外の分類を変えて応答が `readAt`・`openToken` を除いて1バイトも変わらない（`read` は3つ。セキュリティのレビューの推奨1）。
 - REQ-206 の5〜7：下の HZ-406 の試験。11：管理栄養士の 7.2・7.3・書く口がすべて 403。
+- 日付：`REQ205_2_confirmed_on_is_facility_local_date_near_midnight`・`REQ206_7_checked_and_discontinued_dates_are_facility_local_near_midnight`：日本時間 00:30（UTC の前の日 15:30）に記録した「なし」・件の「変わりない」・服用終了で、`confirmedOn`・`lastCheckedOn`・`discontinuedOn` が日本時間の日付になる（試験の時計を固定する）。
 
 **HZ-402（別の患者）**：
 
@@ -583,12 +604,12 @@
 | `medical_history` | 訂正・取り消し・変わりない（件の版） | 訂正・変わりない・取り消し | 9 |
 | `medical_history` | なし・なしの変わりない（状態の版） | 作成・取り消し・なし・なしの変わりない | 8 |
 | `outside_medication` | 訂正・取り消し・服用終了・変わりない（件の版） | 訂正・変わりない・服用終了・取り消し | 16 |
-| `outside_medication` | なし・なしの変わりない（状態の版） | 作成・取り消し・服用終了・なし・なしの変わりない | 10 |
+| `outside_medication` | なし・なしの変わりない（状態の版） | 作成・取り消し・服用終了・服用終了の件の取り消し・なし・なしの変わりない | 12 |
 
-  （計50行。`staleBy` の後では `operation` がそもそも許されない組（取り消した件の訂正など）も、版の照らしが先なので `version-conflict` を期待する。5.1節の判定の順。）
+  （計52行。`staleBy` の後では `operation` がそもそも許されない組（取り消した件の訂正など）も、版の照らしが先なので `version-conflict` を期待する。5.1節の判定の順。）
 - `HZ403_operation_does_not_advance_state_version(section, operation)`：訂正と件の変わりない（既往・他院の薬）の後で、区分の `stateEventId` が変わらない。
 - `HZ403_concurrent_writes_with_same_version_let_only_one_succeed(scenario)`：同じ版を読んだ2つの要求を同時に送り、片方が 2xx、片方が 409 で、DB に片方だけが残る（同時に20回くり返す）。`scenario` は「なし と 件の作成（同じ分類）」「訂正 と 訂正」「服用終了 と 変わりない」「なし と なし（別の職員）」。台帳・件の版の一意制約を外す変異で落ちることを確かめる。
-- `HZ403_duplicate_create_with_same_request_id_creates_one_entry`：同じ `requestId` を続けて2回、同時に2回送り、件が1件で、2回目が 200。中身を変えると 409 `request-id-reused`。
+- `HZ403_duplicate_create_with_same_request_id_creates_one_entry`：同じ `requestId` を続けて2回、同時に2回送り、件が1件で、2回目が 200。中身を変えると 409 `request-id-reused`。`HZ403_duplicate_create_after_other_staff_corrected_returns_existing_entry`：1回目の後に別の職員がその件を訂正（・取り消し）してから、同じ `requestId`・同じ中身を送ると 200 で件が増えない（版1と比べる。6.1節）。
 
 **HZ-406（他院の処方薬。clinical-safety の推奨の3つを含む）**：
 
@@ -605,9 +626,16 @@
 | `REQ206_7_reconfirm_on_lost_effect_none_confirmation_is_rejected_and_writes_nothing` | 「なし」の後に件を足したとき、今の `stateEventId` での「なしの変わりない」が 409 `none-confirmation-not-effective` |
 | `REQ206_7_last_checked_date_is_shown_for_each_entry_and_none_confirmation` | 変わりないの後に `lastCheckedAt` が進み、内容は変わらない |
 | `REQ206_2_entry_without_source_is_rejected` | 出どころなしの作成が 400 |
-| `HZ403_stale_version_is_rejected_and_writes_nothing(outside_medication, …)` | 上の表の26行（古い画面からの服用終了・変わりないの拒み） |
+| `HZ403_stale_version_is_rejected_and_writes_nothing(outside_medication, …)` | 上の表の28行（古い画面からの服用終了・変わりないの拒み） |
 
 HZ-406 の「確かめている試験」には、上の表の名前を実装の PR で書き入れる（PR #402 の申し送り）。
+
+**自動の読み直しの口（HZ-408 と、監査の抜け道。7.1節の `openToken`）**：
+
+- `HZ408_refresh_without_open_token_is_forbidden_and_recorded(kind)`：人の口で開かずに `refresh` を呼ぶと 403 `refresh-not-opened`、本文に中身がなく、`*_refresh` の閲覧が増えず、`authorization.denied` が1件増える（`kind` は `allergies`・`medical-background`）。
+- `HZ408_refresh_with_mismatched_open_token_is_forbidden_and_recorded(kind, mismatch)`：`mismatch` は「別の患者の印」「別の口の種類の印」「同じ職員の別のセッション（ログインし直し）の印」「別の職員の印」「改ざんした印」「寿命の切れた印（時計を進める）」。どれも上と同じ結果。
+- `HZ408_refresh_after_open_in_same_session_is_recorded_as_refresh(kind)`：人の口で開いた後の `refresh` が 200 で、閲覧が `*_refresh` の対象の種類で1件。応答に `openToken` がない。
+- `HZ408_refresh_does_not_extend_session_idle_time`：`refresh` を無操作の時間より長く呼び続けても、セッションが無操作の時間で失効・ロックする（`DoesNotExtendSessionMetadata` の付け忘れで落ちる。セキュリティのレビューの推奨2）。
 
 **HZ-401・HZ-404・HZ-407 の名前**：HZ-401 は `REQ205_9_summary_follows_rule`・`REQ205_1_…`・`REQ205_13_summary_with_hidden_categories_never_reports_whole_none`・上の REQ-206 の5の3つ、HZ-404 は `REQ205_4_…` と 10.3 の DB の試験、HZ-407 は `REQ205_6_staff_kind_scope_is_enforced`・`REQ205_4_correction_changing_category_is_rejected_and_writes_nothing`・`REQ205_13_…`。
 
@@ -625,16 +653,31 @@ HZ-406 の「確かめている試験」には、上の表の名前を実装の 
 
 ### 10.5 画面の試験と通しの試験
 
-- 帯のまとめの文（`overall` の4つ、`hiddenCategories` あり・なし、読み込めなかった、相手の印あり・相手を読み込めなかった）の単体の試験。
+- 帯のまとめの文（`overall` の4つ、`hiddenCategories` あり・なし、読み込めなかった、相手の印あり・相手を読み込めなかった（`unreadable` の相手だけ／応答全体の失敗で `identityLinks` の相手すべて）、読み直せていません）の単体の試験。
+- 日付の書式：`HZ406_dates_are_rendered_from_server_local_date_fields`：端末の時間帯を `UTC` にした試験の環境で、`confirmedOn`・`lastCheckedOn`・`discontinuedOn` をそのまま出し、`…At` から日付を作らない（日本時間 00:30 の記録が前の日に見えない）。
 - **HZ-408 の通しの試験**（ブラウザの2つの文脈）：`HZ408_banner_updates_on_trigger(trigger)`（`R1`〜`R5` の5行）。文脈1で患者を開き、文脈2で同じ患者に薬の件を足す／取り消す。文脈1の帯が、決めた契機で変わること、変わるまでは「HH:MM 時点」が出ていること。`R4` は時計を進める（Playwright の時計の操作）。
 - `HZ408_banner_shows_stale_warning_when_refresh_fails`：自動の読み直しを失敗させると「読み込めなかった」に替わり、前の状態を出さない。
+- `HZ408_refresh_that_does_not_return_within_timeout_shows_unreadable`：読み直しの応答を止めた（試験のサーバーが返さない）まま20秒を過ぎると、要求が取り消され「読み込めなかった」に替わり、前のまとめの文を出さない。次の R4 は前の要求が終わるまで送られない。
+- `HZ408_banner_hides_summary_when_not_read_for_three_minutes`：要求が送られない（タイマーを止めて時計だけを3分進める・休止から戻ったときを模す）と、まとめの文を出さず「読み直せていません（最後に読めたのは HH:MM）」に替わり、すぐ読み直しが送られる。タブが見えるようになったときにも同じ確かめが走る。
+- `HZ408_refresh_forbidden_rereads_with_human_endpoint`：`refresh` が 403 `refresh-not-opened` を返したら、人の口で読み直し、新しい `openToken` で次の R4 を送る。
+
+**遅れて届いた応答を捨てる守り**（HZ-006・HZ-007。13.3・13.6 の約束。lessons の「開いた回」のとおり、止める要求の種類ごとに試験でなぞる。PR #403 の臨床安全のレビューの必須2）。どれも、患者A（架空。薬のアレルギー「なし（確認済み）」）を開いて要求を出し、応答を試験の側で止めたまま患者B（架空。薬のアレルギー「あり」）を開き、Bの応答が出てから Aの応答を届ける。Bの帯2・節K1（K2）に A の内容が1瞬も出ず、Bの内容と「HH:MM 時点」が変わらないことを確かめる（撮影を続けて見る試験の補助を使う）。
+
+| 試験の名前 | 遅れて届く応答 |
+| --- | --- |
+| `HZ007_late_allergy_open_response_of_previous_patient_is_discarded` | Aの R1（7.1）の応答 |
+| `HZ007_late_refresh_response_of_previous_patient_is_discarded(trigger, outcome)` | 切り替えの前に出た Aの R4・R5 の `refresh`（7.1・7.2）の応答。`trigger` は `R4`・`R5`、`outcome` は成功・失敗（失敗が届いても Bの表示を「読み込めなかった」にしない） |
+| `HZ007_late_reread_after_write_or_conflict_of_previous_patient_is_discarded(cause)` | Aの書き込みの後の R3 と、409 の後の読み直し（`cause` は `write`・`conflict`） |
+| `HZ006_response_with_other_patient_id_in_same_open_session_shows_unreadable(read)` | 開いた回は同じ（Bのまま）で、応答の `patientId` が A（試験のサーバーが差し替える）。表示に使わず「読み込めなかった」になる（`read` は 7.1・7.1 の `refresh`・7.2・7.2 の `refresh`） |
+| `HZ007_late_response_is_discarded_in_visit_screen_section_k2(case)` | 診察画面の節K2 で、上の4つと同じ（`case` は `open`・`refresh`・`reread_after_write`・`other_patient_id`） |
 - HZ-402 の通し（2つのタブで別の患者）は、#309 の形で1本（REQ-205 の8の画面の側：拒まれたときに入力が残り、最新を読み直す）。
 
 ### 10.6 実装の後に動かして確かめること（PR の「確かめたこと」に書く）
 
 - `scripts/dev-app.sh` で起動し、架空の医師・看護師・管理栄養士・医事職員でログインして `curl` で：作成 → 読む → 訂正（分類を変えて 409）→ 取り消し（理由なしで 400）→ 未確認に戻る → なし → 件を足してなしが効力を失う → 古い `stateEventId` のなしが 409。他院の薬で 服用中 → 服用終了 → 未確認 → なし。管理栄養士で薬の件の ID を指して 404、医事職員の書き込みが 403。
 - ブラウザで2つの窓から同じ患者を開き、片方で件を足して、もう片方の帯が60秒以内に変わること、タブを切り替えて戻ると変わること。読み直しで自動ロックの時刻が延びないこと（無操作のまま自動ロックが掛かる）。
-- 監査ログの検索で、閲覧が対象の種類つきで残り、自動の読み直しが `*_refresh` で見分けられること。
+- 監査ログの検索で、閲覧が対象の種類つきで残り、自動の読み直しが `*_refresh` で見分けられること。`curl` で、開いていない患者の `refresh` を印なし・別の患者の印つきで呼ぶと 403 `refresh-not-opened` で中身がなく、`authorization.denied` が残り、`*_refresh` の閲覧が増えないこと。
+- 開発者ツールで回線を止め（オフライン・遅い回線の模擬）、20秒で帯が「読み込めなかった」に替わること。
 - アプリのログに、使った架空の原因・症状・病名・薬名が現れないこと。
 
 ## 11. 失敗したとき・誤って使われたときの扱い
@@ -647,7 +690,11 @@ HZ-406 の「確かめている試験」には、上の表の名前を実装の 
 | 権限がない | 403（拒否を記録）。範囲の外の件を指したときは 404（拒否を記録） |
 | 古い画面からの書き込み | 409 `version-conflict`。画面は入力を残し、読み直して最新を出す |
 | 結果が分からない | 503 `commit-outcome-unknown`。同じ要求の送り直しで結果が分かる |
-| 相手の印のための読み取りが失敗 | 応答全体が失敗する（1つのトランザクション）。画面は自分の状態と、相手ごとの「読み込めなかった」を出す |
+| 相手の印のための読み取りで、相手の台帳と件の数が食い違う | その相手の要素だけ `allergyInVisibleScope: "unreadable"`。自分の状態と他の相手は返す。画面は自分の状態を出し、その相手に「相手（患者ID ○○）のアレルギーを読み込めなかった」を出す（7.1節） |
+| 相手の印のための読み取りで、DB の誤り・監査に書けないなど要求が続けられない | 応答全体が失敗する（1つのトランザクション。503・500）。画面は自分も「読み込めなかった」にし、`identityLinks` の相手ごとに「読み込めなかった」を出す（13.3） |
+| 読む要求が20秒で返らない | 画面が取り消し、失敗と同じに「読み込めなかった」にする（8.1節） |
+| 最後に読めてから3分を超えた（要求が送られなかった） | 前の内容を出さず「読み直せていません（最後に読めたのは HH:MM）」にして、すぐ読み直す（8.1節） |
+| `refresh` に `openToken` がない・合わない | 403 `refresh-not-opened`。中身を返さず、閲覧として残さず、拒否を記録する。画面は人の口で読み直す（7.1節） |
 
 ログ：操作の種類・相関ID・問題の種類だけ。患者ID、件の中身、理由、出どころを出さない。
 
@@ -655,6 +702,7 @@ HZ-406 の「確かめている試験」には、上の表の名前を実装の 
 
 - Patients：この設計の口はすべて HTTP。**他のモジュールに公開するメソッドは足さない**。`IPatientDirectory.GetBannerAsync` など職種を照らさずに患者の情報を返す公開メソッドに、アレルギーの状態を足さない（REQ-205 の13の最後）。M3 の処方の画面は 7.1 の口を画面から呼ぶ。サーバーの中で他のモジュールがアレルギーを読む必要が出たら、そのとき職種の範囲を引数でなく `ICurrentUser` から決める口を設計する。
 - Access：`RequireAnyOperation(params Operation[])`（5.4節）。`authorization.md` 3.1節に一文を足す。
+- Kernel：`ICurrentUser` に読み取りだけの `SessionId`（今のセッションの ID。認証されていなければ null）を足し、Access の `CurrentUser` がセッションのクッキーの値から返す（7.1節の `openToken` をセッションに結ぶため）。Patients は Access のクッキーの中の項目の名前を直接読まない。Data Protection は ASP.NET Core の標準の部品（セッションのクッキーで既に使っている鍵の置き場）で、依存部品は増えない。
 - Audit：`IPatientAccessAudit.OpenAsync` に対象の引数（9節）、`AuditAction` と `AuditTargetType` の追加。`audit-integrity-chain.md` 12.3節の一覧も直す。
 - 書き出し（ADR-0028）：`tenant-export.md` 4.2節に5表を「v1 の範囲外（#89。M2 の区切りで範囲に足す）」として載せる。
 
@@ -721,7 +769,8 @@ HZ-406 の「確かめている試験」には、上の表の名前を実装の 
 - まとめの文の後ろに、小さめの文字（14px 以上。UI-8-1）で「（10:42 時点）」を添える。時刻は端末の時計で、応答を受けた時刻。
 - 自動の読み直し（R4・R5）の間は、前の文と「時点」を出したまま読む（60秒ごとに「読み込んでいます…」で点滅させない）。R1（患者を開いた）だけは前の内容を出さない（上の約束）。R2（画面の切り替え）は同じ患者なので出したまま読む。
 - 読み直しの要求が失敗の応答（4xx・5xx・通信の失敗）を返したら、すぐ「読み込めなかった」に替える（8.1節）。
-- 失敗の応答もなく、最後に読めてから3分を超えた（端末が止まっていた、要求が返らない）ときは、「（10:42 時点）」を「読み直せていません（10:42 時点の内容）」に替え、注意の見た目にする。まとめの文は出したままにする（その時点では読めていた内容で、失敗の応答は受けていないため。13.12 の問い2）。
+- 読む要求は20秒で時間切れにし、失敗の応答と同じに扱う（8.1節）。
+- 最後に読めてから3分を超えた（端末の休止などで要求が送られなかった）ときは、まとめの文を出さず、「読み込めなかった」と同じ誤りの見た目で「アレルギー：読み直せていません（最後に読めたのは 10:42）」と［読み直す］を出し、すぐ読み直す（13.12 の問い2への答え。前の版のこの節は「まとめの文を出したまま注意を添える」だったが、古い「なし（確認済み）」が出続ける道を残すので、失敗のときと同じ規則にそろえた）。
 - ロック中は読み直さない（8.1節）。ロックを解いて患者を開き直したら R1 として読む。
 
 **変わったときの知らせ（8.1節）**：
@@ -733,9 +782,10 @@ HZ-406 の「確かめている試験」には、上の表の名前を実装の 
 
 **相手の印（REQ-205 の7、REQ-209 の4）**：
 
-- 7.1節の `linkedPatients` で `allergyPresentInVisibleScope: true` の相手ごとに、同一人物の疑いの印の後に「相手（患者ID 0005678）にアレルギーの記録あり」。見える範囲が一部の職種では、範囲を文に入れる：管理栄養士「相手（患者ID 0005678）に食物アレルギーの記録あり」、医事職員「相手（患者ID 0005678）に薬・その他のアレルギーの記録あり」（範囲の外を「ない」と読ませないため）。
-- `false` の相手には何も出さない（「相手はなし」と出さない。REQ-205 の7）。
-- 7.1 が読めないとき：自分の表示を「読み込めなかった」にし、詳細（`patients.md` 5.4節）の `identityLinks` の相手ごとに「相手（患者ID 0005678）のアレルギーを読み込めなかった」を出す（7.1節。同一人物の疑いの印はあるのに相手の印の場所が黙ることを防ぐ）。
+- 7.1節の `linkedPatients` で `allergyInVisibleScope: "present"` の相手ごとに、同一人物の疑いの印の後に「相手（患者ID 0005678）にアレルギーの記録あり」。見える範囲が一部の職種では、範囲を文に入れる：管理栄養士「相手（患者ID 0005678）に食物アレルギーの記録あり」、医事職員「相手（患者ID 0005678）に薬・その他のアレルギーの記録あり」（範囲の外を「ない」と読ませないため）。
+- `"not_present"` の相手には何も出さない（「相手はなし」と出さない。REQ-205 の7）。
+- `"unreadable"` の相手：自分のまとめの文は出したまま、その相手に「相手（患者ID 0005678）のアレルギーを読み込めなかった」を誤りの見た目で出す（13.12 の問い3への答え。7.1節）。
+- 7.1 の応答全体が読めないとき：自分の表示を「読み込めなかった」にし、詳細（`patients.md` 5.4節）の `identityLinks` の相手ごとに「相手（患者ID 0005678）のアレルギーを読み込めなかった」を出す（7.1節。同一人物の疑いの印はあるのに相手の印の場所が黙ることを防ぐ）。
 - 相手の氏名は出さない（`patients-ui.md` 3節）。「患者ID 0005678」を押すと相手の患者を開く（既存の動き）。相手が3人以上なら、同一人物の疑いの印と同じく2人まで出し、「ほか N 人（アレルギーの記録あり M 人）」とする。
 
 ### 13.4 節K1：アレルギー
@@ -779,7 +829,7 @@ HZ-406 の「確かめている試験」には、上の表の名前を実装の 
 - 既往歴と他院の処方薬のそれぞれに、状態の行を必ず出す。状態のラベルは既往歴が「あり」「なし（確認済み）」「未確認」、他院の処方薬が「服用中あり」「なし（確認済み）」「未確認」（REQ-206 の5）。
 - **服用中と服用終了を分ける**（REQ-206 の6）：「服用中」と「服用終了」の小見出しで分け、服用終了の件には「服用終了」のラベルと終了の時期（空なら「終了の時期：記録なし」）を出す。服用終了の件に［変わりない］・［服用終了にする］を出さない（REQ-206 の7、HZ-406）。
 - **服用終了の件だけのとき**（REQ-206 の5）：状態の行を「状態：未確認（服用中の薬の記録はありません。服用終了の薬だけがあります）」とし、「服用中」の小見出しを出さない（空の「服用中」の欄を「他院の薬はない」と読ませない。HZ-401）。続けて「服用終了」の一覧を出す。
-- **最後に確かめた日**（REQ-206 の7）：既往の件と服用中の件に「最終確認 YYYY/MM/DD」、効力のある「なし（確認済み）」に「確認日 …・最終確認 …」。古さで色や印を付けない（HZ-406 の「まだ確かめていないこと」。目標・閾値との比較を画面に足さない。ADR-0007）。
+- **最後に確かめた日**（REQ-206 の7）：既往の件と服用中の件に「最終確認 YYYY/MM/DD」、効力のある「なし（確認済み）」に「確認日 …・最終確認 …」。日付は応答の `lastCheckedOn`・`confirmedOn`・`discontinuedOn` をそのまま出し、`…At` から端末の時間帯で作らない（7.2節）。古さで色や印を付けない（HZ-406 の「まだ確かめていないこと」。目標・閾値との比較を画面に足さない。ADR-0007）。
 - **出どころ**は件ごとに文字で出す（REQ-206 の2）。作成の段の出どころは、最初はどれも選んでいない（既定値を押し付けると、確かめずに「本人の申告」のまま残る）。
 - 処方元：「医療機関」と「市販薬・サプリメント」を選び、「医療機関」のときだけ名前の欄を出す（6.1節の `prescriber`）。
 - 管理栄養士：節の場所に「既往歴・他院の処方薬：この職種では表示しない」とだけ出し、読む口を呼ばない（呼べば 403。REQ-206 の11）。「読み込めなかった」「未確認」と別の見た目にする。
@@ -869,17 +919,23 @@ HZ-406 の「確かめている試験」には、上の表の名前を実装の 
 - 帯の文の色の濃さ・帯2の高さが 1366×768 で UI-2-7（4分の1以下）に収まるかは、試作で確かめる。収まらないときは、まとめの文を優先し、他の印（同姓同名など）を折り返す。
 - **ui-guidelines に足すこと**（画面設計担当が ui-guidelines を次に直すときに足す。この PR では ui-guidelines を変えない）：4節の状態の表に「なし（確認済み）」「なし（確認済み）・効力なし」「服用中」「服用終了」「この職種では表示しない」「読み込めなかった（記録がないのではない）」、9節の用語に「なし（確認済み）」「変わりない」「最終確認」「服用終了」（ボタンは「取り消す」、状態は「取消」）。常に出す安全の表示を自動で読み直すときに「HH:MM 時点」を添え、読み直せないときに替える形（13.3）を、帯2の決まり（3節）に足す。
 
-### 13.12 architect への問い
+### 13.12 architect への問い（答えは各項の後。PR #403 の3者のレビューを受けて決めた）
 
 1. **既往歴・他院の薬の日付**：7.2節は `confirmedAt`・`lastCheckedAt`・`discontinuedAt` を時刻で返し、7.1節の `confirmedOn` のような医療機関の地域の日付を返さない。画面は「確認日」「最終確認」を日付で出すので、端末の時間帯で日付にすると、5.3節の「医療機関の地域の日付」と食い違いうる（端末の時間帯の設定が違うとき）。7.2節にも `confirmedOn`・`lastCheckedOn` を足すか、画面が `Asia/Tokyo` で日付にする決まりにするか（`patients.md` 10節の扱いにそろえる）を決めてほしい。
 2. **「読み直せていません」の間の内容**：8.1節は、失敗の応答では前の内容を出さず、3分読めないときは「読み直せていません（HH:MM 時点）」に替えるとある。13.3 では、3分読めない（失敗の応答はない）ときはまとめの文を出したまま警告を添える形に読んだ。前の内容も消すべき（「読み込めなかった」と同じにする）という意図なら知らせてほしい。
 3. **相手の印の読み取りの失敗**：11節の表は「画面は自分の状態と、相手ごとの『読み込めなかった』を出す」とあるが、同じ行で「応答全体が失敗する」ともあり、応答全体が失敗すると画面は自分の状態を出せない。13.3 は「自分も相手も読み込めなかった」と出す形にした。自分の状態を出したいなら、相手ごとの失敗を応答の中で返す形（`linkedPatients` の要素に読めなかった印）が要る。どちらにするかを決めてほしい（API を変えるなら 7.1節と 10節の試験）。
 
+**答え**：
+
+1. サーバーが医療機関の地域の日付で返す。7.2節に `confirmedOn`・`lastCheckedOn`・`discontinuedOn` を足した（7.1節の `confirmedOn` と同じ）。画面は日付を応答の `…On` からだけ出し、`…At` から端末の時間帯で作らない。日時で出すものは `Asia/Tokyo` で書式にする（7.1節の「日付」）。試験は 10.2・10.5 の日付の行。
+2. 前の内容も消す。読む要求に20秒の時間切れを置き（失敗と同じ扱い）、要求が返らないまま古い帯が出続ける道をなくした。それでも3分読めない（要求が送られなかった）ときは、まとめの文を出さず「読み直せていません（最後に読めたのは HH:MM）」にしてすぐ読み直す（8.1節、13.3）。試験は 10.5 の `HZ408_refresh_that_does_not_return_within_timeout_shows_unreadable`・`HZ408_banner_hides_summary_when_not_read_for_three_minutes`。
+3. 自分の状態を出す。相手の台帳と件の食い違いは、その相手の要素を `allergyInVisibleScope: "unreadable"` にして返す（真偽をやめ3つの値にした）。要求そのものが続けられない失敗（DB・監査）だけは応答全体が失敗し、画面は自分も相手も「読み込めなかった」にする（7.1・11節、13.3）。試験は 10.1、10.2 の 7 の `REQ205_7_linked_patient_inconsistency_marks_only_that_partner_unreadable`、10.5 の帯のまとめ。
+
 ### 13.13 実装の後に何を見て確かめるか（画面の確認）
 
 `scripts/dev-app.sh` で起動し、1366×768 と 1920×1080 で、架空の医師・看護師・管理栄養士・医事職員で見る。
 
-1. 帯2：`overall` の4つと `hiddenCategories`（管理栄養士・医事職員）の文、読み込めなかった（サーバーを止める）、「時点」、3分の警告（時計を進める）、相手の印（あり・範囲つき・読み込めなかった）。1366 で文が省略されず折り返す。白黒にした画像で「あり」「未確認」「読み込めなかった」「この職種では表示しない」が文字で見分けられる（UI-4-1）。
+1. 帯2：`overall` の4つと `hiddenCategories`（管理栄養士・医事職員）の文、読み込めなかった（サーバーを止める）、「時点」、3分の「読み直せていません」（時計を進める。まとめの文が消える）、相手の印（あり・範囲つき・読み込めなかった）。1366 で文が省略されず折り返す。白黒にした画像で「あり」「未確認」「読み込めなかった」「この職種では表示しない」が文字で見分けられる（UI-4-1）。
 2. 患者を2人開き替えて、前の患者のアレルギーの表示が1瞬も残らない（撮影を続けて見る。UI-6-1）。
 3. 2つの窓で同じ患者を開き、片方で件を足す → もう片方の帯が60秒以内・タブを戻したときに変わり、「変わりました」が残る。古い窓から「なし（確認済み）」を押すと 409 の知らせが出て、入力（出どころ）が残り、足された件に「変わりました」が付く（HZ-403・HZ-408）。
 4. 節K1・K2：3分類の行、服用終了の件だけのときに「服用中」の空の見出しが出ない、最後の件の取り消し・服用終了で「未確認」に戻る文、「変わりない」で最終確認が進む。
@@ -888,6 +944,12 @@ HZ-406 の「確かめている試験」には、上の表の名前を実装の 
 7. 管理栄養士で節K2 が「この職種では表示しない」で、読む口を呼んでいない（ブラウザの通信の記録で確かめる）。
 
 ## 14. 未決事項
+
+- **analyst への申し送り**（`docs/requirements/hazards.md` の直しは analyst の担当。実装の PR までに）：
+  - HZ-006（別の患者の記録を出す）・HZ-007（遅れて届いた応答）の「対策」と「確かめている試験」に、アレルギーの帯・節K1・K2 の口（7.1・7.2 とその `refresh`、R3・409 の後の読み直し）と、10.5節の「遅れて届いた応答を捨てる守り」の試験の名前（`HZ007_late_…`・`HZ006_response_with_other_patient_id_…`）を足す（PR #403 の臨床安全のレビューの必須2）。
+  - HZ-408 の「対策」に、8節・13.3 の契機（R1〜R5）、「HH:MM 時点」、20秒の時間切れ、3分の「読み直せていません」、失敗のときに前の内容を出さないことを結び付け、残りの危険（60秒の間、R5 の15秒）を「まだ確かめていないこと」に書く（同レビューの推奨1。試験が入る実装の PR で一緒に）。
+  - 13.8 の「3分類まとめての『なし』」を、HZ-401 の起こりうることか新しい危険事象として載せる（同レビューの推奨2）。
+- **自分の台帳と件の数の食い違い（7.1 の 500）を直す運用の手順**：その患者のアレルギーがずっと「読み込めなかった」になる（危ない側には倒れない）。誰がどう直し何を記録するかは、本番の前に運用の手順として書く（同レビューの推奨4）。
 
 - **自動の読み直しの間隔**（60秒）：仮の値。監査ログの量を M4 の性能の確認で見て見直す（8.2節）。
 - **アレルギーの件の出どころ**：REQ-205 は件の出どころを求めていない（「なし」だけ）。既往・他院の薬と同じく件にも持つかは、REQ-205 に次に触るときに analyst が決める（足すなら版の表に NULL 可の列を足す移行）。
