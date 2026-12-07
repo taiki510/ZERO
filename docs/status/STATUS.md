@@ -1,4 +1,4 @@
-最終更新：2026-12-08 505周（developer-89 の直しを待つ。新規起動なし）を付けて起動し直し）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-08 506周（developer-89 の直しを待つ。新規起動なし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
