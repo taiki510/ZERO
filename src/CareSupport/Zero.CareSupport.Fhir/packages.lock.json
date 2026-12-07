@@ -94,6 +94,9 @@
       },
       "zero.caresupport.core": {
         "type": "Project"
+      },
+      "zero.contracts.fhirread": {
+        "type": "Project"
       }
     }
   }

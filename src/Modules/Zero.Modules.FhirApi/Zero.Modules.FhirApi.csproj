@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Zero.Modules.FhirApi</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <!--
+    本体の標準 API の読みの基本形（docs/specs/fhir-read-api.md、ADR-0033）。表・スキーマ・DbContext を持たない。
+    依存の向き（4.1節）：FhirApi → Kernel, Audit, Access, Patients, Reception（公開の読みの口だけ）, Contracts.FhirRead。
+    Hl7.Fhir.R4 は診療支援層と同じ 6.9.0（既にある。ADR-0001）。FHIR R4 の型で組み立て、JSON にする。
+  -->
+  <ItemGroup>
+    <PackageReference Include="Hl7.Fhir.R4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\..\Zero.Contracts.FhirRead\Zero.Contracts.FhirRead.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Audit\Zero.Modules.Audit.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Access\Zero.Modules.Access.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Patients\Zero.Modules.Patients.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Reception\Zero.Modules.Reception.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Zero.Api.Tests" />
+  </ItemGroup>
+
+</Project>

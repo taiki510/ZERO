@@ -73,6 +73,8 @@ internal static class DatabasePrivilegeRules
             ["care.task_assignment"] = ["finalized"],
             ["care.contact_attempt"] = ["finalized"],
             ["care.setting_change"] = ["finalized"],
+            // 登録の前の確かめで連携元の患者を引いた記録（#308、docs/specs/fhir-read-api.md 9節）。追記だけで、性格は「確定版・保存期間あり」。
+            ["care.source_patient_lookup"] = ["finalized", "retention"],
         };
 
     /// <summary>どの表（ビューなどを含む）にも、zero_app・zero_app_login・PUBLIC へ与えない権限。</summary>

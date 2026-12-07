@@ -65,8 +65,12 @@
         "type": "Project",
         "dependencies": {
           "Hl7.Fhir.R4": "[6.9.0, )",
-          "Zero.CareSupport.Core": "[1.0.0, )"
+          "Zero.CareSupport.Core": "[1.0.0, )",
+          "Zero.Contracts.FhirRead": "[1.0.0, )"
         }
+      },
+      "zero.contracts.fhirread": {
+        "type": "Project"
       },
       "zero.kernel": {
         "type": "Project",
@@ -117,10 +121,23 @@
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.CareSupport.Core": "[1.0.0, )",
           "Zero.CareSupport.Fhir": "[1.0.0, )",
+          "Zero.Contracts.FhirRead": "[1.0.0, )",
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.Access": "[1.0.0, )",
           "Zero.Modules.Audit": "[1.0.0, )",
           "Zero.Modules.Tenancy": "[1.0.0, )"
+        }
+      },
+      "zero.modules.fhirapi": {
+        "type": "Project",
+        "dependencies": {
+          "Hl7.Fhir.R4": "[6.9.0, )",
+          "Zero.Contracts.FhirRead": "[1.0.0, )",
+          "Zero.Kernel": "[1.0.0, )",
+          "Zero.Modules.Access": "[1.0.0, )",
+          "Zero.Modules.Audit": "[1.0.0, )",
+          "Zero.Modules.Patients": "[1.0.0, )",
+          "Zero.Modules.Reception": "[1.0.0, )"
         }
       },
       "zero.modules.patients": {

@@ -254,8 +254,12 @@
         "type": "Project",
         "dependencies": {
           "Hl7.Fhir.R4": "[6.9.0, )",
-          "Zero.CareSupport.Core": "[1.0.0, )"
+          "Zero.CareSupport.Core": "[1.0.0, )",
+          "Zero.Contracts.FhirRead": "[1.0.0, )"
         }
+      },
+      "zero.contracts.fhirread": {
+        "type": "Project"
       },
       "zero.kernel": {
         "type": "Project",

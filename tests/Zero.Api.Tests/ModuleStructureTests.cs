@@ -29,18 +29,40 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         ["Zero.Modules.BillingLink"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records"],
         // #273（docs/specs/care-followup.md 4.1節、ADR-0027）。診療支援層：業務の規則（Core）は Zero.* を参照しない。FHIR の変換（Fhir）は Core だけ。
         // 宿主は基盤（Kernel・Audit・Tenancy・Access）と Core・Fhir だけで、本体の診療のモジュール（Patients・Reception・Records・BillingLink）は参照しない。
+        // #308（docs/specs/fhir-read-api.md 4.1節、ADR-0033）。Fhir と宿主は本体の読みの口の契約（Contracts.FhirRead）も参照する（連携元の種類 zero）。
+        // Fhir の Kernel は設計メモの表で許されている（名前空間の定数）が、今は使わない。
         ["Zero.CareSupport.Core"] = [],
-        ["Zero.CareSupport.Fhir"] = ["Zero.CareSupport.Core"],
-        ["Zero.Modules.CareSupport"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.CareSupport.Core", "Zero.CareSupport.Fhir"],
+        ["Zero.CareSupport.Fhir"] = ["Zero.CareSupport.Core", "Zero.Kernel", "Zero.Contracts.FhirRead"],
+        ["Zero.Modules.CareSupport"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.CareSupport.Core", "Zero.CareSupport.Fhir", "Zero.Contracts.FhirRead"],
+
+        // #308（fhir-read-api.md 4.1節）。読みの口の契約は何も参照しない。FhirApi は業務のモジュールの公開の読みの口だけを使う（Tenancy は表で許されているが、今は使わない）。
+        ["Zero.Contracts.FhirRead"] = [],
+        ["Zero.Modules.FhirApi"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Contracts.FhirRead"],
+
+        // 名前の決まりの外の部品も調べる（fhir-read-api.md 4.1節。v0.3 の #410 のセキュリティのレビュー）。模擬の相手は Kernel と BillingLink（csproj の注釈どおり）。
+        // 組み立ての部品 Zero.Api は各モジュールと模擬の相手を参照する。読みの口の契約（Zero.Contracts.FhirRead）は含めない。
+        ["Zero.ReceiptSystem.Mock"] = ["Zero.Kernel", "Zero.Modules.BillingLink"],
+        ["Zero.Api"] =
+        [
+            "Zero.Kernel", "Zero.Modules.Platform", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception",
+            "Zero.Modules.Records", "Zero.Modules.BillingLink", "Zero.Modules.CareSupport", "Zero.Modules.FhirApi", "Zero.ReceiptSystem.Mock",
+        ],
     };
+
+    /// <summary>表・スキーマ・DbContext を持たないモジュール（設計メモで決めたもの。fhir-read-api.md 4.1節）。</summary>
+    private static readonly HashSet<string> ModulesWithoutTables = new(StringComparer.Ordinal) { "Zero.Modules.FhirApi" };
 
     /// <summary>医療機関で分けない表（TenantCatalogTests の対象外の一覧と同じ理由。共通フィルタを持たなくてよい）。</summary>
     private static readonly HashSet<string> NotTenantScopedTables = new(StringComparer.Ordinal) { "platform.instance", "tenancy.tenant" };
 
+    /// <summary>
+    /// 試験の出力にある Zero.* のアセンブリを、試験の部品（名前が .Tests で終わるもの）を除いてすべて。名前の決まりで絞らない
+    /// （fhir-read-api.md 4.1節。名前の決まりの外の部品 Zero.Api・Zero.ReceiptSystem.Mock や、今後足す部品も調べる）。
+    /// </summary>
     private static List<Assembly> ZeroAssemblies() =>
         Directory.EnumerateFiles(AppContext.BaseDirectory, "Zero.*.dll")
             .Select(Path.GetFileNameWithoutExtension)
-            .Where(name => name is not null && (name == "Zero.Kernel" || name.StartsWith("Zero.Modules.", StringComparison.Ordinal) || name.StartsWith("Zero.CareSupport.", StringComparison.Ordinal)))
+            .Where(name => name is not null && !name.EndsWith(".Tests", StringComparison.Ordinal))
             .Select(name => Assembly.Load(name!))
             .ToList();
 
@@ -51,6 +73,8 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         var assemblies = ZeroAssemblies();
         Assert.Contains(assemblies, a => a.GetName().Name == "Zero.Kernel");
         Assert.Contains(assemblies, a => a.GetName().Name == "Zero.Modules.Tenancy");
+        Assert.Contains(assemblies, a => a.GetName().Name == "Zero.Api"); // 集め方が壊れて名前の決まりの外を調べずに通るのを防ぐ
+        Assert.Contains(assemblies, a => a.GetName().Name == "Zero.ReceiptSystem.Mock");
 
         var problems = new List<string>();
         foreach (var assembly in assemblies)
@@ -89,13 +113,20 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
                 .Where(t => t is { IsAbstract: true, IsSealed: true, IsPublic: true } && t.Name.EndsWith("Module", StringComparison.Ordinal))
                 .Select(t => t.GetField("Schema", BindingFlags.Public | BindingFlags.Static)?.GetRawConstantValue() as string)
                 .SingleOrDefault(s => s is not null);
+            var contextTypes = assembly.GetTypes().Where(t => !t.IsAbstract && typeof(DbContext).IsAssignableFrom(t)).ToList();
             if (schema is null)
             {
-                problems.Add($"{assembly.GetName().Name}: モジュールのクラスに Schema の定数がない");
+                // 表・スキーマ・DbContext を持たないと設計で決めたモジュール（FhirApi。fhir-read-api.md 4.1節）だけは Schema を持たない。
+                // DbContext を持つのに Schema がないモジュールは、これまでどおり落とす。
+                if (contextTypes.Count > 0 || !ModulesWithoutTables.Contains(assembly.GetName().Name!))
+                {
+                    problems.Add($"{assembly.GetName().Name}: モジュールのクラスに Schema の定数がない");
+                }
+
                 continue;
             }
 
-            foreach (var contextType in assembly.GetTypes().Where(t => !t.IsAbstract && typeof(DbContext).IsAssignableFrom(t)))
+            foreach (var contextType in contextTypes)
             {
                 if (scope.ServiceProvider.GetService(contextType) is not DbContext context)
                 {
