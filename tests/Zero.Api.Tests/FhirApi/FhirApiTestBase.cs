@@ -223,6 +223,62 @@ public abstract class FhirApiTestBase : Issue368Base
         await tx.CommitAsync(Ct);
     }
 
+    // ---- 試験の前提を正しくする補助（#411 の直し。#414 で受入テストの誤りと分かったもの） ----
+
+    /// <summary>同じ日・同じ診療科の2回目からの受付に付ける理由（REQ-103 の4。理由がないと 409 same-day-encounter-exists）。FHIR の応答には出ない。</summary>
+    protected const string SameDayReason = "架空の同日の理由";
+
+    /// <summary>予約から受付する。その患者・その日・その診療科で2回目からの受付なので、同日の理由を付けて送る。</summary>
+    protected static async Task<string> ArriveSameDayOkAsync(Browser browser, string patientId, Setup s, string appointmentId)
+    {
+        var body = ArriveBody(patientId, s, appointmentId);
+        body["sameDayReason"] = SameDayReason;
+        var response = await CreateAsync(browser, body);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (string)(await JsonOf(response))!["encounterId"]!;
+    }
+
+    /// <summary>
+    /// 患者番号が長く、まれな値になるように、その医療機関の連番を先へ進めてから登録する（T-L3・T-E2）。
+    /// 最初の患者の番号（例「13」）は短く、監査の行やログの GUID・時刻の中に偶然現れて、照合が誤って落ちるため。
+    /// 連番の本体を 4829317064 にすると、登録される患者の本体は 4829317065、番号はそれに検査数字を足した11桁になる。
+    /// </summary>
+    protected async Task<Registered> RegisterWithLongNumberAsync(Setup s, JsonObject person)
+    {
+        await ScalarAdminAsync(
+            "INSERT INTO patients.patient_number_counter (tenant_id, last_body) VALUES (@t, 4829317064) ON CONFLICT (tenant_id) DO UPDATE SET last_body = 4829317064",
+            ("t", s.Tenant.Id));
+        var registered = await RegisterOkAsync(s.Clerk, person);
+        Assert.StartsWith("4829317065", registered.Number, StringComparison.Ordinal);
+        Assert.Equal(11, registered.Number.Length);
+        return registered;
+    }
+
+    /// <summary>
+    /// 患者番号が、識別子として独立した形で現れるかを見る正規表現（PostgreSQL の ARE と .NET の両方で同じ意味）。
+    /// 前後が英数字・「.」「:」「+」「-」でないところに番号がそのまま現れたら当たる（「13」「"13"」「|13」「=13」「 13 」など）。
+    /// GUID（16進と「-」）、時刻（「:」「.」「+」）、日付（「-」）の中に番号の数字が偶然並んだものには当たらない。
+    /// </summary>
+    protected static string StandaloneTokenPattern(string token)
+    {
+        Assert.Matches("^[0-9]+$", token); // 患者番号は数字だけ。正規表現の特別な文字を含まない
+        return "(^|[^0-9A-Za-z.:+-])" + token + "([^0-9A-Za-z.:+-]|$)";
+    }
+
+    /// <summary>その医療機関の監査の行（row_to_json）に、患者番号が識別子として独立した形で現れるか。</summary>
+    protected async Task<bool> AuditRowsContainStandaloneAsync(TestTenant tenant, string number) =>
+        await CountAsync("SELECT count(*) FROM audit.audit_entry e WHERE e.tenant_id = @t AND row_to_json(e)::text ~ @re",
+            ("t", tenant.Id), ("re", StandaloneTokenPattern(number))) > 0;
+
+    /// <summary>集めたログのどの行にも、患者番号が識別子として独立した形で現れないこと。</summary>
+    protected void AssertLogsDoNotContainStandalone(string number)
+    {
+        var pattern = new System.Text.RegularExpressions.Regex(StandaloneTokenPattern(number), System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        Assert.NotEmpty(Logs.Lines); // ログを集められていること（空だと何も確かめていない）
+        foreach (var line in Logs.Lines)
+            Assert.False(pattern.IsMatch(line), $"ログに患者番号が現れた：{line}");
+    }
+
     protected static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }
 

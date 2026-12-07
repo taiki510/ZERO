@@ -188,7 +188,7 @@ public sealed class Issue308FhirReadAcceptanceTests : FhirApiTestBase
         var arrived = await TodayAppointmentAsync(s, p1.Id, today, "00:15");
         await ArriveOkAsync(s.Clerk, p1.Id, s, arrived);
         var fulfilled = await TodayAppointmentAsync(s, p1.Id, today, "00:30");
-        await FinalizeOkAsync(s.Physician, await ArriveOkAsync(s.Clerk, p1.Id, s, fulfilled), p1.Id);
+        await FinalizeOkAsync(s.Physician, await ArriveSameDayOkAsync(s.Clerk, p1.Id, s, fulfilled), p1.Id); // 同じ日・同じ診療科の2回目の受付なので理由を付ける
         var noShow = await TodayAppointmentAsync(s, p1.Id, today, "00:45");
         Assert.Equal(HttpStatusCode.OK, (await NoShowAsync(s.Clerk, noShow, p1.Id, 1)).StatusCode);
         var cancelled = await TodayAppointmentAsync(s, p1.Id, today, "01:00");
@@ -319,9 +319,9 @@ public sealed class Issue308FhirReadAcceptanceTests : FhirApiTestBase
         var a1 = await TodayAppointmentAsync(s, p1.Id, today, "00:00");
         var a2 = await TodayAppointmentAsync(s, p1.Id, today, "00:30");
         var fromA1 = await ArriveOkAsync(s.Clerk, p1.Id, s, a1);
-        var fromA2Cancelled = await ArriveOkAsync(s.Clerk, p1.Id, s, a2);
+        var fromA2Cancelled = await ArriveSameDayOkAsync(s.Clerk, p1.Id, s, a2); // 同じ日・同じ診療科の2回目の受付なので理由を付ける
         Assert.Equal(HttpStatusCode.OK, (await CancelAsync(s.Clerk, fromA2Cancelled, p1.Id, "架空の取消の理由ＥＮＣ")).StatusCode);
-        var walkIn = await CreateOkAsync(s.Clerk, CreateBody(p1.Id, s, s.Diabetes, sameDayReason: "架空の同日の理由", acknowledged: true));
+        var walkIn = await CreateOkAsync(s.Clerk, CreateBody(p1.Id, s, s.Diabetes, sameDayReason: SameDayReason, acknowledged: true));
 
         var appointments = await AppointmentsAsync(s.Clerk, p1.Id, P("date", $"ge{Iso(today)}"));
         foreach (var appointment in appointments.Resources)
@@ -344,8 +344,8 @@ public sealed class Issue308FhirReadAcceptanceTests : FhirApiTestBase
         Assert.Equal($"Appointment/{a2}", (string?)e2["appointment"]![0]!["reference"]);
         var e3 = ResourceWithId(encounters, walkIn);
         Assert.Null(e3["appointment"]);
-        Assert.Equal("03", (string?)e3["serviceType"]![0]!["coding"]![0]!["code"]);
-        foreach (var text in new[] { "架空の取消の理由ＥＮＣ", "架空の同日の理由" })
+        Assert.Equal("03", (string?)e3["serviceType"]!["coding"]![0]!["code"]); // Encounter.serviceType は FHIR R4 では 0..1 の CodeableConcept（配列でない。Appointment は配列）
+        foreach (var text in new[] { "架空の取消の理由ＥＮＣ", SameDayReason })
             Assert.DoesNotContain(text, encounters.Json, StringComparison.Ordinal);
     }
 
@@ -435,12 +435,13 @@ public sealed class Issue308FhirReadAcceptanceTests : FhirApiTestBase
     public async Task AC6_T_E2_patient_number_and_id_never_appear_in_logs_on_successful_reads()
     {
         var s = await SetUpReceptionAsync();
-        var p1 = await RegisterOkAsync(s.Clerk, Person(1));
+        var p1 = await RegisterWithLongNumberAsync(s, Person(1)); // 短い番号は GUID・時刻の中に偶然現れるので、長い番号にする
 
         Assert.Equal(200, (await PatientByNumberAsync(s.Clerk, p1.Number)).Status);
         Assert.Equal(200, (await FhirAsync(s.Clerk, "Patient", p1.Id)).Status);
 
-        AssertLogsDoNotContain(p1.Number, "架空　太郎", "カクウ");
+        AssertLogsDoNotContainStandalone(p1.Number); // 番号は識別子として独立した形で照合する（部分一致にしない）
+        AssertLogsDoNotContain("架空　太郎", "カクウ");
     }
 
     [Theory]

@@ -28,7 +28,7 @@ public sealed class Issue308FhirAuthorizationAcceptanceTests : FhirApiTestBase
         var today = await ServerTodayAsync(b.Clerk);
         await TodayAppointmentAsync(b, pb.Id, today);
         await CreateOkAsync(b.Clerk, CreateBody(pb.Id, b));
-        await RegisterOkAsync(a.Clerk, Person(9));
+        var pa = await RegisterOkAsync(a.Clerk, Person(9));
 
         var otherTenant = await FhirAsync(a.Clerk, "Patient", pb.Id);
         var missing = await FhirAsync(a.Clerk, "Patient", Guid.NewGuid().ToString());
@@ -36,7 +36,13 @@ public sealed class Issue308FhirAuthorizationAcceptanceTests : FhirApiTestBase
         Assert.Equal(404, missing.Status);
         Assert.True(ApiIsolationAssertions.BodiesEqualIgnoringTraceId(missing.Json, otherTenant.Json), $"{missing.Json} / {otherTenant.Json}");
 
-        Assert.Empty((await PatientByNumberAsync(a.Clerk, pb.Number)).Resources); // 患者番号は医療機関ごとなので、A に同じ番号がない前提で
+        // 患者番号は医療機関ごとの連番なので、A と B の最初の患者は同じ番号になる（ADR-0022）。番号が重なっていても、
+        // A で B の患者の番号を引いて返るのは A 自身の患者だけで、B の患者（ID・内容）は返らない。
+        Assert.Equal(pb.Number, pa.Number);
+        var byNumber = await PatientByNumberAsync(a.Clerk, pb.Number);
+        Assert.Equal(200, byNumber.Status);
+        Assert.Equal(pa.Id, (string?)Assert.Single(byNumber.Resources)["id"]);
+        Assert.DoesNotContain(pb.Id, byNumber.Json, StringComparison.Ordinal);
         var appointments = await AppointmentsAsync(a.Clerk, pb.Id);
         Assert.Equal(200, appointments.Status);
         Assert.Empty(appointments.Resources);
@@ -324,7 +330,7 @@ public sealed class Issue308FhirAuthorizationAcceptanceTests : FhirApiTestBase
     public async Task AC6_T_L3_each_read_writes_one_fhir_audit_with_the_patient_and_zero_result_searches_too()
     {
         var s = await SetUpReceptionAsync();
-        var p1 = await RegisterOkAsync(s.Clerk, Person(1));
+        var p1 = await RegisterWithLongNumberAsync(s, Person(1)); // 短い番号は監査の行の GUID・時刻の中に偶然現れるので、長い番号にする
 
         await PatientByNumberAsync(s.Clerk, p1.Number);
         await FhirAsync(s.Clerk, "Patient", p1.Id);
@@ -341,7 +347,7 @@ public sealed class Issue308FhirAuthorizationAcceptanceTests : FhirApiTestBase
         Assert.Equal(1, await CountAsync("SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND action = 'fhir.patient_searched' AND patient_id IS NULL", ("t", s.Tenant.Id)));
         Assert.Equal(5, await CountAllFhirAuditAsync(s.Tenant)); // metadata は記録しない
         Assert.Equal(0, await CountAsync("SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND action LIKE 'fhir.%' AND (actor_kind <> 'staff' OR target_type IS NOT NULL OR target_id IS NOT NULL)", ("t", s.Tenant.Id)));
-        Assert.False(await AuditRowsContainAsync(s.Tenant, p1.Number));
+        Assert.False(await AuditRowsContainStandaloneAsync(s.Tenant, p1.Number)); // 番号は識別子として独立した形で照合する（部分一致にしない）
         Assert.False(await AuditRowsContainAsync(s.Tenant, PatientNumberSystem));
     }
 
