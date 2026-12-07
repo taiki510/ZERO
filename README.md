@@ -59,7 +59,10 @@ scripts/verify.sh
 | 場所 | 中身 |
 | --- | --- |
 | `src/Zero.Api` | ASP.NET Core のアプリ本体（モジュールを組み込み、画面を配信する） |
+| `src/Zero.Kernel` | モジュール共通の基盤（識別子、医療機関の分離、作業の単位、書き出し・取り込みなど） |
 | `src/Modules/` | 業務ごとのモジュール |
+| `src/CareSupport/` | 診療支援（`Zero.CareSupport.Core`：事実と抽出の決まり、`Zero.CareSupport.Fhir`：FHIR の臨床情報の読み取り） |
+| `src/Zero.ReceiptSystem.Mock` | 模擬のレセコン（試験・開発用） |
 | `tests/` | 自動テスト |
 | `web/` | 画面（React + TypeScript） |
 | `deploy/` | コンテナの定義 |

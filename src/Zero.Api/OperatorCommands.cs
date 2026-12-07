@@ -18,7 +18,7 @@ namespace Zero.Api;
 /// パスワードは標準入力から1行で読む）</item>
 /// <item><c>--seed-dev-data</c>：架空の医療機関と利用者を入れる（開発・試験の構成で、開発用DBにだけ。<see cref="DevelopmentSeed"/>、#164）</item>
 /// </list>
-/// Development・Testing 以外の環境では、開発用DBの資格情報を使う手順を止める（NFR-060 の2、<see cref="DevelopmentCredentialGuard"/>）。
+/// Development・Testing・LocalCompose 以外の環境では、開発用DBの資格情報を使う手順を止める（NFR-060 の2、<see cref="DevelopmentCredentialGuard"/>）。
 /// </summary>
 internal static class OperatorCommands
 {
