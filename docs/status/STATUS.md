@@ -1,4 +1,4 @@
-最終更新：2026-12-08 535周（architect-410 が c6fb41f で直し、code・clinical-safety・security の再確認を起動。#409 は CI が動き出し、gate-change-approved を付けた）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-08 536周（#410 は clinical・security 承認、code 待ち。#409 は gate-change-approved を付け直し CI 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
