@@ -358,9 +358,10 @@ internal static class BackgroundModel
                 .HasForeignKey(x => new { x.TenantId, x.PatientId, x.Section, x.PrevStateVersion, x.PrevEventKind, x.ActiveEntriesBefore })
                 .HasPrincipalKey(e => new { e.TenantId, e.PatientId, e.Section, e.StateVersion, e.EventKind, e.ActiveEntriesAfter })
                 .OnDelete(DeleteBehavior.Restrict);
-            entity.HasIndex(x => new { x.TenantId, x.EntryId }).IsUnique().HasFilter("event_kind = 'entry_created'").HasDatabaseName("ux_background_section_event_entry_created");
-            entity.HasIndex(x => new { x.TenantId, x.EntryId }).IsUnique().HasFilter("event_kind IN ('entry_retracted','discontinued_entry_retracted')").HasDatabaseName("ux_background_section_event_entry_retracted");
-            entity.HasIndex(x => new { x.TenantId, x.EntryId }).IsUnique().HasFilter("event_kind = 'entry_discontinued'").HasDatabaseName("ux_background_section_event_entry_discontinued");
+            // 同じ列の組に部分一意索引を3つ重ねるので、名前つきの索引にする（名前がないと EF Core は1つの索引とみなし、最後の設定だけが残る）。
+            entity.HasIndex(x => new { x.TenantId, x.EntryId }, "ux_background_section_event_entry_created").IsUnique().HasFilter("event_kind = 'entry_created'").HasDatabaseName("ux_background_section_event_entry_created");
+            entity.HasIndex(x => new { x.TenantId, x.EntryId }, "ux_background_section_event_entry_retracted").IsUnique().HasFilter("event_kind IN ('entry_retracted','discontinued_entry_retracted')").HasDatabaseName("ux_background_section_event_entry_retracted");
+            entity.HasIndex(x => new { x.TenantId, x.EntryId }, "ux_background_section_event_entry_discontinued").IsUnique().HasFilter("event_kind = 'entry_discontinued'").HasDatabaseName("ux_background_section_event_entry_discontinued");
             entity.HasIndex(x => new { x.TenantId, x.PatientId, x.Section, x.StateVersion }).IsDescending(false, false, false, true).HasDatabaseName("ix_background_section_event_head");
         });
     }

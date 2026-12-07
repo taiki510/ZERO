@@ -572,10 +572,20 @@ namespace Zero.Modules.Patients.Migrations
                     b.HasAlternateKey("TenantId", "PatientId", "Section", "StateVersion", "EventKind", "ActiveEntriesAfter")
                         .HasName("ak_background_section_event_tenant_id_patient_id_section_state1");
 
-                    b.HasIndex("TenantId", "EntryId")
+                    b.HasIndex(new[] { "TenantId", "EntryId" }, "ux_background_section_event_entry_created")
+                        .IsUnique()
+                        .HasDatabaseName("ux_background_section_event_entry_created")
+                        .HasFilter("event_kind = 'entry_created'");
+
+                    b.HasIndex(new[] { "TenantId", "EntryId" }, "ux_background_section_event_entry_discontinued")
                         .IsUnique()
                         .HasDatabaseName("ux_background_section_event_entry_discontinued")
                         .HasFilter("event_kind = 'entry_discontinued'");
+
+                    b.HasIndex(new[] { "TenantId", "EntryId" }, "ux_background_section_event_entry_retracted")
+                        .IsUnique()
+                        .HasDatabaseName("ux_background_section_event_entry_retracted")
+                        .HasFilter("event_kind IN ('entry_retracted','discontinued_entry_retracted')");
 
                     b.HasIndex("TenantId", "EntryId", "PatientId", "Section")
                         .HasDatabaseName("ix_background_section_event_tenant_id_entry_id_patient_id_sect");

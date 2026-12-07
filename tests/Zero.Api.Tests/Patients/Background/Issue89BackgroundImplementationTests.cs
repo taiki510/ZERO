@@ -111,19 +111,77 @@ public sealed class Issue89BackgroundImplementationTests : BackgroundTestBase
         Assert.Equal(PostgresErrorCodes.CheckViolation, await SqlStateOfAsync(admin, EventSql, Event(t, a, outside, 1, "none_confirmed", null, null, null, null, 0, null)));
         // 件を指さない entry_created
         Assert.Equal(PostgresErrorCodes.CheckViolation, await SqlStateOfAsync(admin, EventSql, Event(t, a, outside, 1, "entry_created", null, null, null, null, 1, null)));
-        // 別の患者の件を指す出来事（外部キー）
-        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, await SqlStateOfAsync(admin, EventSql, Event(t, a, outside, 1, "entry_created", Guid.Parse(entryB.EntryId), null, null, null, 1, null)));
         // 正しい行は通る（試験の組み立ての誤りで全部落ちていないことの確かめ）
         Assert.Equal("ok", await SqlStateOfAsync(admin, EventSql, Event(t, a, outside, 1, "none_confirmed", null, null, null, null, 0, "self_report")));
 
         // 件数1の後の「なし」：前の件数を0と偽ると外部キー、正直に1と書くと CHECK。同じ状態の版の2行目は一意。
         var entryA = await CreateOkAsync(s.Doctor, a.ToString(), K.Outside);
+        // 別の患者の件を指す出来事（外部キー）。件Bの entry_created は患者Bの台帳にあり、同じ件の2回目の entry_created は部分一意索引が先に止めるので、
+        // 件Bにまだない服用終了で当てる。
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, await SqlStateOfAsync(admin, EventSql, Event(t, a, outside, 2, "entry_discontinued", Guid.Parse(entryB.EntryId), 1, "entry_created", 1, 0, null)));
         Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, await SqlStateOfAsync(admin, EventSql, Event(t, a, outside, 2, "none_confirmed", null, 1, "entry_created", 0, 0, "self_report")));
         Assert.Equal(PostgresErrorCodes.CheckViolation, await SqlStateOfAsync(admin, EventSql, Event(t, a, outside, 2, "none_confirmed", null, 1, "entry_created", 1, 0, "self_report")));
         Assert.Equal(PostgresErrorCodes.CheckViolation, await SqlStateOfAsync(admin, EventSql, Event(t, a, outside, 2, "none_reconfirmed", null, 1, "entry_created", 1, 0, null)));
         Assert.Equal(PostgresErrorCodes.UniqueViolation, await SqlStateOfAsync(admin, EventSql, Event(t, a, outside, 1, "entry_created", Guid.Parse(entryA.EntryId), null, null, null, 1, null)));
         // 前の版を NULL にした2番目の行（NULL の列で CHECK を素通りしない）
         Assert.Equal(PostgresErrorCodes.CheckViolation, await SqlStateOfAsync(admin, EventSql, Event(t, a, outside, 2, "entry_retracted", Guid.Parse(entryA.EntryId), null, null, null, 0, null)));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-205-2")]
+    [Trait("Req2", "REQ-206-7")]
+    [Trait("Hazard", "HZ-403")]
+    public async Task REQ205_2_the_ledger_records_each_entry_event_only_once_without_the_app()
+    {
+        // 4.5節の部分一意索引3つ（同じ件の作成・取り消し・服用終了は台帳に一度だけ）。版・件数・外部キーはすべて満たした行で当て、
+        // 一意違反（23505）が状態の版の一意ではなく、この索引から出ていることを制約の名前で確かめる。
+        var (tenant, s) = await SetUpStaffAsync();
+        var pid = await NewPatientAsync(s.Clerk, 1);
+        var p = Guid.Parse(pid);
+        var t = tenant.Id;
+        const string outside = "outside_medication";
+        var x = await CreateOkAsync(s.Doctor, pid, K.Outside, "架空薬X"); // 版1：entry_created（件数1）
+        var y = await CreateOkAsync(s.Doctor, pid, K.Outside, "架空薬Y"); // 版2：entry_created（件数2）
+        var ex = Guid.Parse(x.EntryId);
+        var ey = Guid.Parse(y.EntryId);
+        await using var admin = await AdminAsync();
+
+        // 同じ件の2回目の entry_created
+        Assert.Equal("ux_background_section_event_entry_created", await UniqueIndexOfAsync(admin, Event(t, p, outside, 3, "entry_created", ex, 2, "entry_created", 2, 3, null)));
+        Assert.Equal("ok", await SqlStateOfAsync(admin, EventSql, Event(t, p, outside, 3, "entry_retracted", ex, 2, "entry_created", 2, 1, null)));
+
+        Assert.True((await RetractAsync(s.Doctor, pid, K.Outside, x.EntryId, x.VersionId)).IsSuccessStatusCode); // 版3：entry_retracted（件数1）
+        // 同じ件の2回目の取り消し（entry_retracted・discontinued_entry_retracted は同じ索引）
+        Assert.Equal("ux_background_section_event_entry_retracted", await UniqueIndexOfAsync(admin, Event(t, p, outside, 4, "entry_retracted", ex, 3, "entry_retracted", 1, 0, null)));
+        Assert.Equal("ux_background_section_event_entry_retracted", await UniqueIndexOfAsync(admin, Event(t, p, outside, 4, "discontinued_entry_retracted", ex, 3, "entry_retracted", 1, 1, null)));
+        Assert.Equal("ok", await SqlStateOfAsync(admin, EventSql, Event(t, p, outside, 4, "entry_retracted", ey, 3, "entry_retracted", 1, 0, null)));
+
+        Assert.True((await DiscontinueAsync(s.Doctor, pid, y.EntryId, y.VersionId)).IsSuccessStatusCode); // 版4：entry_discontinued（件数0）
+        var z = await CreateOkAsync(s.Doctor, pid, K.Outside, "架空薬W"); // 版5：entry_created（件数1）
+        // 同じ件の2回目の服用終了
+        Assert.Equal("ux_background_section_event_entry_discontinued", await UniqueIndexOfAsync(admin, Event(t, p, outside, 6, "entry_discontinued", ey, 5, "entry_created", 1, 0, null)));
+        Assert.Equal("ok", await SqlStateOfAsync(admin, EventSql, Event(t, p, outside, 6, "entry_discontinued", Guid.Parse(z.EntryId), 5, "entry_created", 1, 0, null)));
+    }
+
+    private static async Task<string> UniqueIndexOfAsync(NpgsqlConnection connection, (string, object)[] parameters)
+    {
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        try
+        {
+            await using var command = new NpgsqlCommand(EventSql, connection, tx);
+            foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+            await command.ExecuteNonQueryAsync(Ct);
+            return "ok";
+        }
+        catch (PostgresException ex)
+        {
+            Assert.Equal(PostgresErrorCodes.UniqueViolation, ex.SqlState);
+            return ex.ConstraintName ?? "";
+        }
+        finally
+        {
+            await tx.RollbackAsync(Ct);
+        }
     }
 
     private const string OutsideVersionSql = """

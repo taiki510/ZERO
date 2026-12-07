@@ -358,12 +358,28 @@ namespace Zero.Modules.Patients.Migrations
                 columns: ColumnsTenantIdPatientIdSectionPrevStateVersionPrevEventKindActiveEntriesBefore);
 
             migrationBuilder.CreateIndex(
+                name: "ux_background_section_event_entry_created",
+                schema: "patients",
+                table: "background_section_event",
+                columns: ColumnsTenantIdEntryId,
+                unique: true,
+                filter: "event_kind = 'entry_created'");
+
+            migrationBuilder.CreateIndex(
                 name: "ux_background_section_event_entry_discontinued",
                 schema: "patients",
                 table: "background_section_event",
                 columns: ColumnsTenantIdEntryId,
                 unique: true,
                 filter: "event_kind = 'entry_discontinued'");
+
+            migrationBuilder.CreateIndex(
+                name: "ux_background_section_event_entry_retracted",
+                schema: "patients",
+                table: "background_section_event",
+                columns: ColumnsTenantIdEntryId,
+                unique: true,
+                filter: "event_kind IN ('entry_retracted','discontinued_entry_retracted')");
 
             migrationBuilder.CreateIndex(
                 name: "ix_medical_history_entry_version_tenant_id_entry_id_patient_id",
