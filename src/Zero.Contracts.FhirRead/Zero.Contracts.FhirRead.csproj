@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    本体の標準 API の読みの口の契約（docs/specs/fhir-read-api.md 4.1・4.2節、ADR-0033）。口と要求・応答の型だけを持ち、業務の判断・表・DI の登録を持たない。
+    どの Zero.* も参照しない。この部品を参照してよいのは Zero.Modules.FhirApi・Zero.CareSupport.Fhir・Zero.Modules.CareSupport の3つだけ
+    （Issue308StructureAcceptanceTests の T-S1 が、参照する部品の集合がちょうどこの3つであることを確かめる）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Zero.Contracts.FhirRead</RootNamespace>
+  </PropertyGroup>
+
+</Project>

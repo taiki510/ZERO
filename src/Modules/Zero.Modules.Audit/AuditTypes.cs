@@ -138,6 +138,14 @@ public sealed partial class AuditAction
     public static readonly AuditAction CareTaskCancelled = Define("care.task_cancelled", ChainKind.Audit);
     public static readonly AuditAction CarePatientMismatchRejected = Define("care.patient_mismatch_rejected", ChainKind.Audit);
 
+    // 本体の標準 API の読み（#308、docs/specs/fhir-read-api.md 8.1節）。患者IDは読んだ患者・検索の patient の患者（いまの医療機関にいるときだけ）。
+    // 対象・検索の引数・件数・名前空間・患者番号は入れない。拒んだ要求で患者がいまの医療機関にいないときは患者の欄を空にする（記録の差で他の医療機関の患者の有無を見せない）ので、
+    // 患者を必須の種類にしない。成功の記録には、FhirApi が必ず患者を入れる（patient_searched の0件だけが患者なし）。
+    public static readonly AuditAction FhirPatientRead = Define("fhir.patient_read", ChainKind.Audit);
+    public static readonly AuditAction FhirPatientSearched = Define("fhir.patient_searched", ChainKind.Audit);
+    public static readonly AuditAction FhirAppointmentsSearched = Define("fhir.appointments_searched", ChainKind.Audit);
+    public static readonly AuditAction FhirEncountersSearched = Define("fhir.encounters_searched", ChainKind.Audit);
+
     // ---- 監査ログそのものの操作（NFR-017 の2・3。audit の連鎖） ----
     public static readonly AuditAction AuditViewed = Define("audit.viewed", ChainKind.Audit);
     public static readonly AuditAction AuditExported = Define("audit.exported", ChainKind.Audit);
@@ -244,6 +252,9 @@ public sealed class AuditTargetType
 
     /// <summary>受付の状態の遷移（reception.encounter_status_change の行。#244）。</summary>
     public static readonly AuditTargetType EncounterStatusChange = new("encounter_status_change");
+
+    /// <summary>登録の前の確かめで連携元の患者を引いた記録（care.source_patient_lookup の行。#308、fhir-read-api.md 3.6・8.2節）。</summary>
+    public static readonly AuditTargetType CareSourcePatientLookup = new("care_source_patient_lookup");
 
     /// <summary>予約（reception.appointment の行。#345）。</summary>
     public static readonly AuditTargetType Appointment = new("appointment");

@@ -54,11 +54,13 @@ internal static class CareEnrollmentEndpoints
         await care.UnitOfWork.RollbackAsync(ct);
         if (source is null)
         {
+            await RecordLookupAsync(care, audit, key.Value, SourcePatientLookupResults.NotConfigured, AuditOutcome.Failed);
             return CareInput.NotConfigured();
         }
 
         if (!SameSystem(source, key.Value))
         {
+            await RecordLookupAsync(care, audit, key.Value, CareCodes.Code(SourceState.KeySystemMismatch), AuditOutcome.Failed);
             return SystemMismatch();
         }
 
@@ -69,13 +71,16 @@ internal static class CareEnrollmentEndpoints
         }
         catch (ClinicalSourceReadException)
         {
+            // 連携元が読めなかったときも、引こうとしたことを残す（fhir-read-api.md 8.2節）。
+            await RecordLookupAsync(care, audit, key.Value, SourcePatientLookupResults.SourceUnavailable, AuditOutcome.Failed);
             return CareInput.SourceUnavailable();
         }
 
         await care.UnitOfWork.BeginAsync(ct);
         var enrolled = await care.Db.Enrollments.AsNoTracking()
             .AnyAsync(e => e.Status == Active && e.PatientKeySystem == key.Value.System && e.PatientKeyValue == key.Value.Value, ct);
-        audit.Record(new AuditEvent(AuditAction.CareSourcePatientLookedUp, AuditOutcome.Succeeded)); // 患者の鍵は監査の決まった列に載らない（10節の未決）
+        AddLookup(care, audit, key.Value, CareCodes.Code(lookup.State), AuditOutcome.Succeeded);
+        await care.Db.SaveChangesAsync(ct);
         await care.UnitOfWork.CommitAsync(ct);
         return Results.Ok(new
         {
@@ -86,6 +91,35 @@ internal static class CareEnrollmentEndpoints
             deceased = lookup.Patient?.Facts.Deceased,
             alreadyEnrolled = enrolled,
         });
+    }
+
+    /// <summary>
+    /// 確かめの記録の行（care.source_patient_lookup）を積み、監査をその行を対象にして同じトランザクションで積む（fhir-read-api.md 3.6・8.2節、#326 の対策1）。
+    /// 監査には患者の鍵を入れない（行を target_id で指すだけ）。
+    /// </summary>
+    private static void AddLookup(CareDb care, IAuditRecorder audit, SourcePatientKey key, string result, AuditOutcome outcome)
+    {
+        var row = new SourcePatientLookupRow
+        {
+            Id = Guid.CreateVersion7(), PatientKeySystem = key.System, PatientKeyValue = key.Value, LookedUpBy = care.CurrentStaff, Result = result,
+        };
+        care.Db.SourcePatientLookups.Add(row);
+        audit.Record(new AuditEvent(AuditAction.CareSourcePatientLookedUp, outcome)
+        {
+            Target = new AuditTarget(AuditTargetType.CareSourcePatientLookup, new AuditTargetId(row.Id)),
+        });
+    }
+
+    /// <summary>
+    /// 失敗した確かめの記録を、自分のトランザクションで書く。要求の取り消しで記録を避けられないよう、要求の CancellationToken は渡さない（lessons #85）。
+    /// </summary>
+    private static async Task RecordLookupAsync(CareDb care, IAuditRecorder audit, SourcePatientKey key, string result, AuditOutcome outcome)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await care.UnitOfWork.BeginAsync(timeout.Token);
+        AddLookup(care, audit, key, result, outcome);
+        await care.Db.SaveChangesAsync(timeout.Token);
+        await care.UnitOfWork.CommitAsync(timeout.Token);
     }
 
     // ---- 台帳の検索（POST /enrollments/search） ----

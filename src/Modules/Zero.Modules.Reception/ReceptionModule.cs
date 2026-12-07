@@ -38,6 +38,7 @@ public static class ReceptionModule
         services.AddScoped<IEncounterProgress>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<IEncounterDirectory>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<IPatientVisitInfo>(sp => sp.GetRequiredService<EncounterStore>());
+        services.AddScoped<IAppointmentDirectory, AppointmentDirectory>();
         return services;
     }
 

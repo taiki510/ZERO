@@ -76,6 +76,13 @@ public sealed record EncounterSummary(
 public interface IEncounterDirectory
 {
     Task<EncounterSummary?> GetAsync(EncounterId encounter, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 患者の受付のうち、診療日（日本時間）が <paramref name="fromDate"/> 以後・<paramref name="toDate"/> 以前（どちらも含む。null は限りなし）のもの。
+    /// 取り消した受付も含める（状態 <see cref="EncounterStatus.Cancelled"/>。数えるかは呼ぶ側が決める。docs/specs/fhir-read-api.md 4.1節）。
+    /// 並びは受付の時刻の古い順、同じなら受付IDの順。<paramref name="limit"/> 件を超えて読まない。別の医療機関の患者は空。
+    /// </summary>
+    Task<IReadOnlyList<EncounterSummary>> ListForPatientAsync(PatientId patient, DateOnly? fromDate, DateOnly? toDate, int limit, CancellationToken cancellationToken);
 }
 
 /// <summary>

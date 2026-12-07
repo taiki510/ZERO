@@ -3,6 +3,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Zero.CareSupport.Core;
 using Zero.CareSupport.Fhir;
+using Zero.Contracts.FhirRead;
+using Zero.Kernel.Fhir;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
 using Zero.Modules.Tenancy;
@@ -11,7 +13,7 @@ namespace Zero.Modules.CareSupport;
 
 /// <summary>連携元の構成（医療機関ごとに1つ。docs/specs/care-followup.md 4.3節）。</summary>
 /// <param name="TenantCode">医療機関コード（構成のキー）。</param>
-/// <param name="Kind">種類。#273 では fixture（架空の連携元）だけ。</param>
+/// <param name="Kind">種類。fixture（架空の連携元）か zero（本体そのもの。#308、fhir-read-api.md 10.1節）。</param>
 /// <param name="PatientIdentifierSystem">患者番号の識別子の system。</param>
 internal sealed record CareSourceConfiguration(string TenantCode, string Kind, string PatientIdentifierSystem);
 
@@ -25,6 +27,9 @@ internal static class CareSourceConfigurations
     public const string Section = "CareSupport:Sources";
     public const string FixtureKind = "fixture";
 
+    /// <summary>本体を連携元にする（本体の標準 API の読みの口から読む。#308、fhir-read-api.md 10.1節）。どの環境でも選べる（架空のデータでない）。</summary>
+    public const string ZeroKind = "zero";
+
     /// <summary>構成を読み、起動してよいかを確かめる。だめなら <see cref="InvalidOperationException"/>（アプリを起動しない）。</summary>
     public static IReadOnlyDictionary<string, CareSourceConfiguration> ReadAndValidate(IConfiguration configuration, IHostEnvironment environment)
     {
@@ -35,10 +40,23 @@ internal static class CareSourceConfigurations
         {
             var kind = source["Kind"];
             var system = source["PatientIdentifierSystem"];
+            if (string.Equals(kind, ZeroKind, StringComparison.Ordinal))
+            {
+                // 患者番号の system は本体の名前空間に決まる。書かれていて違えば起動を止める（10.1節）。資格情報は要らない（同じプロセス）。
+                if (system is not null && !string.Equals(system, ZeroFhirNamespaces.PatientNumber, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(
+                        $"{Section}:<医療機関コード>:PatientIdentifierSystem は、種類 {ZeroKind} では省くか本体の患者番号の名前空間にしてください（docs/specs/fhir-read-api.md 10.1節）。");
+                }
+
+                result[source.Key] = new CareSourceConfiguration(source.Key, ZeroKind, ZeroFhirNamespaces.PatientNumber);
+                continue;
+            }
+
             if (!string.Equals(kind, FixtureKind, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
-                    $"{Section}:<医療機関コード>:Kind に使えない種類が設定されています。#273 で使えるのは {FixtureKind}（架空の連携元）だけです（docs/specs/care-followup.md 4.3節）。");
+                    $"{Section}:<医療機関コード>:Kind に使えない種類が設定されています。使えるのは {FixtureKind}（架空の連携元）と {ZeroKind}（本体）です（docs/specs/care-followup.md 4.3節、fhir-read-api.md 10.1節）。");
             }
 
             if (!AllowsFixture(environment))
@@ -76,7 +94,8 @@ internal sealed record CareSource(CareSourceConfiguration Configuration, IClinic
 /// 構成のない医療機関では null（API は care-source-not-configured を返す）。
 /// </summary>
 internal sealed class CareSourceResolver(
-    IReadOnlyDictionary<string, CareSourceConfiguration> configurations, FixtureClinicalSourceStore fixtures, ITenantContext tenant, ITenantDirectory tenants)
+    IReadOnlyDictionary<string, CareSourceConfiguration> configurations, FixtureClinicalSourceStore fixtures, ITenantContext tenant, ITenantDirectory tenants,
+    IServiceProvider services)
 {
     private static readonly ConcurrentDictionary<TenantId, string> CodeCache = new();
 
@@ -100,6 +119,14 @@ internal sealed class CareSourceResolver(
         if (!configurations.TryGetValue(code, out var configuration))
         {
             return null;
+        }
+
+        if (string.Equals(configuration.Kind, CareSourceConfigurations.ZeroKind, StringComparison.Ordinal))
+        {
+            // 本体の読みの口（内蔵のクライアント zero-care-support に結び付いたもの）。医療機関と職員は口の側が呼んだ側の要求のスコープから読む（fhir-read-api.md 4.2節）。
+            var port = services.GetService(typeof(IFhirReadPort)) as IFhirReadPort
+                       ?? throw new InvalidOperationException("連携元の種類 zero には、本体の読みの口（FhirApi のモジュール）の登録が要ります。");
+            return new CareSource(configuration, new FhirRestClinicalSource(port, configuration.PatientIdentifierSystem), null);
         }
 
         var fixture = fixtures.For(configuration.TenantCode);

@@ -418,6 +418,55 @@ namespace Zero.Modules.CareSupport.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.CareSupport.SourcePatientLookupRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("LookedUpAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("looked_up_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("LookedUpBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("looked_up_by");
+
+                    b.Property<string>("PatientKeySystem")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("patient_key_system");
+
+                    b.Property<string>("PatientKeyValue")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("patient_key_value");
+
+                    b.Property<string>("Result")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("result");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_source_patient_lookup");
+
+                    b.HasIndex("TenantId", "PatientKeySystem", "PatientKeyValue", "LookedUpAt")
+                        .HasDatabaseName("ix_source_patient_lookup_tenant_id_patient_key_system_patient_");
+
+                    b.ToTable("source_patient_lookup", "care", t =>
+                        {
+                            t.HasCheckConstraint("ck_source_patient_lookup_patient_key", "char_length(patient_key_system) BETWEEN 1 AND 200 AND patient_key_value ~ '^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$'");
+
+                            t.HasCheckConstraint("ck_source_patient_lookup_result", "result IN ('readable','not_found','ambiguous','inactive','deceased','key_system_mismatch','malformed','source_unavailable','not_configured')");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.CareSupport.TaskAssignmentRow", b =>
                 {
                     b.Property<Guid>("TenantId")

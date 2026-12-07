@@ -119,4 +119,12 @@ internal sealed class PatientDirectory(PatientQueries queries, IUnitOfWork unitO
         await unitOfWork.BeginAsync(cancellationToken);
         return (await queries.CurrentOfAsync(id, cancellationToken))?.Version;
     }
+
+    public async Task<PatientId?> FindByNumberAsync(PatientNumber number, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var value = number.Value;
+        var ids = await queries.Db.Patients.AsNoTracking().Where(p => p.PatientNumber == value).Select(p => p.Id).ToListAsync(cancellationToken);
+        return ids.Count == 1 ? ids[0] : null; // 医療機関の中で一意（一意の索引）。行単位のセキュリティで、別の医療機関の患者は見えない
+    }
 }

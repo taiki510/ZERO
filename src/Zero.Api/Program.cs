@@ -4,6 +4,7 @@ using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.BillingLink;
 using Zero.Modules.CareSupport;
+using Zero.Modules.FhirApi;
 using Zero.Modules.Patients;
 using Zero.Modules.Platform;
 using Zero.Modules.Reception;
@@ -32,6 +33,9 @@ builder.Services.AddPatientsModule();
 builder.Services.AddReceptionModule();
 builder.Services.AddRecordsModule(); // 受付の記録の有無（IEncounterRecordPresence）も登録する（#245）
 builder.Services.AddBillingLinkModule(builder.Configuration); // 受付一覧の連携の状態（IEncounterBillingStatusSource）も登録する（#246）
+
+// 本体の標準 API の読みの基本形（#308、ADR-0033）。内蔵のクライアント zero-care-support に結び付けた読みの口を登録する（HTTP の口は開けない）。
+builder.Services.AddFhirApiModule();
 
 // 診療支援層（継続管理。#273、ADR-0027）。架空の連携元が Development・Testing 以外で構成されていれば、ここで起動を止める（care-followup.md 4.3節）。
 builder.Services.AddCareSupportModule(builder.Configuration, builder.Environment);

@@ -38,7 +38,8 @@ public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
         Assert.DoesNotContain(Refs(core), r => r.StartsWith("Zero.", StringComparison.Ordinal));
         Assert.DoesNotContain(Refs(core), r => r.StartsWith("Hl7.", StringComparison.Ordinal));
         Assert.DoesNotContain(Refs(core), r => r.StartsWith("Npgsql", StringComparison.Ordinal) || r.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal));
-        Assert.Subset(new HashSet<string> { "Zero.CareSupport.Core" }, Refs(fhir).Where(r => r.StartsWith("Zero.", StringComparison.Ordinal)).ToHashSet());
+        // #308（fhir-read-api.md 4.1節）：Fhir は本体の読みの口の契約（Contracts.FhirRead）と、名前空間の定数のための Kernel を参照してよい。本体の診療のモジュールは下で禁じる。
+        Assert.Subset(new HashSet<string> { "Zero.CareSupport.Core", "Zero.Contracts.FhirRead", "Zero.Kernel" }, Refs(fhir).Where(r => r.StartsWith("Zero.", StringComparison.Ordinal)).ToHashSet());
         foreach (var clinical in ClinicalModules)
         {
             Assert.DoesNotContain(clinical, Refs(host));

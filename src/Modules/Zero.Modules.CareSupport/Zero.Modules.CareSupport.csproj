@@ -19,7 +19,8 @@
   </ItemGroup>
 
   <!--
-    依存の向き（docs/specs/care-followup.md 4.1節、ADR-0027）：宿主 → Kernel, Audit, Tenancy, Access（基盤の公開の口）と、Core・Fhir。
+    依存の向き（docs/specs/care-followup.md 4.1節、ADR-0027）：宿主 → Kernel, Audit, Tenancy, Access（基盤の公開の口）と、Core・Fhir、
+    本体の読みの口の契約 Contracts.FhirRead（連携元の種類 zero。docs/specs/fhir-read-api.md 4.1・10.1節）。
     本体の診療のモジュール（Patients・Reception・Records・BillingLink）は参照しない。本体の診療の情報は FHIR R4 の読みの口（連携元）からだけ読む。
   -->
   <ItemGroup>
@@ -29,6 +30,7 @@
     <ProjectReference Include="..\Zero.Modules.Access\Zero.Modules.Access.csproj" />
     <ProjectReference Include="..\..\CareSupport\Zero.CareSupport.Core\Zero.CareSupport.Core.csproj" />
     <ProjectReference Include="..\..\CareSupport\Zero.CareSupport.Fhir\Zero.CareSupport.Fhir.csproj" />
+    <ProjectReference Include="..\..\Zero.Contracts.FhirRead\Zero.Contracts.FhirRead.csproj" />
   </ItemGroup>
 
   <ItemGroup>

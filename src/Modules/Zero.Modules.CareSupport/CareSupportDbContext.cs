@@ -42,6 +42,8 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
 
     public DbSet<SettingChangeRow> SettingChanges => Set<SettingChangeRow>();
 
+    public DbSet<SourcePatientLookupRow> SourcePatientLookups => Set<SourcePatientLookupRow>();
+
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", CareSupportModule.Schema))
@@ -228,7 +230,52 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
             entity.Property(x => x.Value).HasColumnType("jsonb");
             entity.HasIndex(x => new { x.TenantId, x.Key, x.Revision }).IsUnique();
         });
+
+        // 登録の前の確かめで連携元の患者を引いた記録（#308、fhir-read-api.md 9節）。追記だけ。looked_up_at の既定は DB の時計。
+        modelBuilder.Entity<SourcePatientLookupRow>(entity =>
+        {
+            entity.ToTable("source_patient_lookup", t =>
+            {
+                t.HasCheckConstraint("ck_source_patient_lookup_patient_key", PatientKeyCheck);
+                t.HasCheckConstraint("ck_source_patient_lookup_result", $"result IN ({SourcePatientLookupResults.SqlList})");
+            });
+            entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.LookedUpAt).HasDefaultValueSql("now()");
+            entity.HasIndex(x => new { x.TenantId, x.PatientKeySystem, x.PatientKeyValue, x.LookedUpAt });
+        });
     }
+}
+
+/// <summary>
+/// 登録の前の確かめで連携元の患者を引いた記録（care.source_patient_lookup。#308、#326 の対策1。fhir-read-api.md 3.6・8.2・9節）。追記だけ。
+/// 監査 care.source_patient_looked_up は、この行を対象（care_source_patient_lookup）にして同じトランザクションで積む。
+/// 氏名・生年月日など、引いた結果の表示は保存しない。
+/// </summary>
+internal sealed class SourcePatientLookupRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public required string PatientKeySystem { get; set; }
+
+    public required string PatientKeyValue { get; set; }
+
+    public StaffId LookedUpBy { get; set; }
+
+    public DateTimeOffset LookedUpAt { get; set; }
+
+    public required string Result { get; set; }
+}
+
+/// <summary>確かめの結果の符号（9節。Core の SourceState の符号と、連携元が読めない・構成がない）。</summary>
+internal static class SourcePatientLookupResults
+{
+    public const string SourceUnavailable = "source_unavailable";
+    public const string NotConfigured = "not_configured";
+
+    public static string SqlList => $"{CareCodes.SqlList<SourceState>()},'{SourceUnavailable}','{NotConfigured}'";
 }
 
 /// <summary>管理対象の台帳（5.2節の care.enrollment）。</summary>
