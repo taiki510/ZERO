@@ -1,7 +1,8 @@
 // #89 の画面の試験のうち、受入テスト（Workspace.issue89.test.tsx）が実装に残したもの（docs/specs/patient-background.md 8.1・10.5・13.3節）：
 // R4（60秒ごと・openToken の見出し）、20秒の時間切れ、要求を重ねない、3分で前の内容を出さない、refresh-not-opened の後に人の口で読み直す、
 // 帯の文（見える範囲が一部の職種）、相手の印（present・not_present・unreadable、応答全体の失敗）。
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parsePatientId } from '../patientId'
 import { parseAllergies, type Allergies } from './api'
@@ -41,6 +42,21 @@ function Harness({ open }: { open: OpenRound | null }) {
       {v.phase === 'ok' ? `ok:${summaryText(v.data)}` : v.phase}
       {r.changedAt !== null ? '｜変わりました' : ''}
     </p>
+  )
+}
+
+/** 患者を開くと同時に画面も変わる Workspace と同じく、開いた回の最初の描画の後に R2 を頼む。ボタンで後から R2 も頼める。 */
+function SwitchingHarness({ open }: { open: OpenRound | null }) {
+  const r = useBackgroundRead(open, 'allergies', true, parseAllergies, (a) => JSON.stringify(a.summary), () => undefined)
+  const { reread } = r
+  useEffect(() => {
+    reread('R2')
+  }, [reread])
+  return (
+    <>
+      <p data-testid="out">{r.view.phase === 'ok' ? `ok:${summaryText(r.view.data)}` : r.view.phase}</p>
+      <button type="button" onClick={() => reread('R2')}>切り替え</button>
+    </>
   )
 }
 
@@ -108,6 +124,25 @@ describe('#89 開いたままの画面の読み直し（8.1節）', () => {
     })
     expect(out()).toBe('failed')
     expect(calls[1].signal?.aborted).toBe(true)
+  })
+
+  it('患者を開くと同時の画面の切り替え（R2）は、返っていない R1 を取り消さず、同じ口を2回読まない。R1 の後の R2 は読む', async () => {
+    let release: (r: Response) => void = () => undefined
+    respond = () => new Promise<Response>((r) => (release = r))
+    render(<SwitchingHarness open={{ patientId: pid, accessReason: null, token: 1 }} />)
+    await flush()
+    expect(calls).toHaveLength(1)
+    expect(calls[0].signal?.aborted).toBe(false)
+    expect(out()).toBe('loading')
+    await act(async () => release(json(body())))
+    await flush()
+    expect(out()).toContain('ok:アレルギー：あり（薬）')
+
+    respond = () => json(body())
+    fireEvent.click(screen.getByRole('button', { name: '切り替え' }))
+    await flush()
+    expect(calls).toHaveLength(2)
+    expect(calls[1].url).toBe('/api/patients/p-1/allergies')
   })
 
   it('要求が返る前の次の R4 は送らない（同じ口の要求を重ねない）', async () => {

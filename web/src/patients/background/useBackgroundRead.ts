@@ -59,7 +59,7 @@ export function useBackgroundRead<T extends { readonly patientId: PatientId; rea
   const [changed, setChanged] = useState<{ token: number; at: string } | null>(null)
   const openRef = useRef(open)
   const roundRef = useRef(token)
-  const inFlight = useRef<{ token: number; controller: AbortController } | null>(null)
+  const inFlight = useRef<{ token: number; controller: AbortController; trigger: Trigger } | null>(null)
   const lastReadAt = useRef<number | null>(null)
   const openToken = useRef<string | null>(null)
   const lastSig = useRef<string | null>(null)
@@ -81,12 +81,15 @@ export function useBackgroundRead<T extends { readonly patientId: PatientId; rea
       const mine = current.token
       const automatic = trigger === 'R4' || trigger === 'R5'
       // 同じ口の要求を重ねない。自動の読み直しは、前の要求が終わる・時間切れになるまで送らない。人の口の読みは前の要求を取り消して送る。
+      // 開いた回の最初の読み（R1）がまだ返っていない間の画面の切り替え（R2）は送らない。患者を開くと同時に画面も変わるので、
+      // R2 が R1 を取り消して同じ口を2回読むことになり、開いた直後の読みが不要に重なる（R1 は切り替えの直前に送ったもので十分新しい）。
       if (inFlight.current !== null && inFlight.current.token === mine) {
         if (automatic) return
+        if (trigger === 'R2' && inFlight.current.trigger === 'R1') return
         inFlight.current.controller.abort()
       }
       const controller = new AbortController()
-      inFlight.current = { token: mine, controller }
+      inFlight.current = { token: mine, controller, trigger }
       if (trigger === 'R1') {
         // 開いた回の最初の読み：前の内容・知らせを捨てて「読み込んでいます」にする。
         lastReadAt.current = null
