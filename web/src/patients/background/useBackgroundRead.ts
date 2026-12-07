@@ -111,7 +111,7 @@ export function useBackgroundRead<T extends { readonly patientId: PatientId; rea
             if (result.refreshForbidden) {
               // 印が使えない：人の口で読み直し、新しい印を受け取る（8.1節）。
               openToken.current = null
-              window.setTimeout(() => readRef.current('R2'), 0)
+              readRef.current('R2')
               return
             }
             setInner({ token: mine, view: { phase: 'failed', lastReadAt: lastReadAt.current } })
