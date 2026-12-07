@@ -308,4 +308,25 @@ public sealed class Issue89BackgroundImplementationTests : BackgroundTestBase
         Assert.Equal(HttpStatusCode.Created, (await RetractAsync(s.Doctor, pid, K.Other, e.EntryId, e.VersionId, "1行目\n2行目")).StatusCode);
         Assert.Equal(3, await CountRowsAsync("patients.allergy_entry_version", tenant)); // 200文字の件の版1と、その他の件の版1・版2
     }
+
+    // ---------- 6節：書き込みの応答の形（画面が読む項目の名前） ----------
+
+    [Fact]
+    [Trait("Req", "REQ-205-8")]
+    public async Task REQ205_8_write_responses_name_the_recording_staff_in_camel_case()
+    {
+        var (_, s) = await SetUpStaffAsync();
+        var pid = await NewPatientAsync(s.Clerk, 1);
+        var created = await CreateAsync(s.Nurse, pid, K.Drug);
+        var text = await created.Content.ReadAsStringAsync(Ct);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(text)!;
+        Assert.Equal("架空 看護一", (string)json["recordedBy"]!["displayName"]!);
+        Assert.NotNull(json["recordedBy"]!["staffId"]);
+        Assert.DoesNotContain("\"StaffId\"", text, StringComparison.Ordinal);
+
+        var retracted = await RetractAsync(s.Doctor, pid, K.Drug, (string)json["entryId"]!, (string)json["versionId"]!, "誤り");
+        var r = (await JsonOf(retracted))!;
+        Assert.Equal("架空 医師一", (string)r["recordedBy"]!["displayName"]!);
+        Assert.NotNull(r["stateEventId"]);
+    }
 }

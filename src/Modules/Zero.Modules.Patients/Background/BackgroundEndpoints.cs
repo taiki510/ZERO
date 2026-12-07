@@ -325,9 +325,12 @@ internal static partial class BackgroundEndpoints
         return Results.Json(WithState(meta, ledger), statusCode: StatusCodes.Status201Created);
     }
 
+    /// <summary>応答と同じ名前の付け方（camelCase）。辞書に移すときに、入れ子の項目（recordedBy）の名前が変わらないようにする。</summary>
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+
     private static Dictionary<string, object?> WithState(object meta, SectionEventRow ledger)
     {
-        var dict = JsonSerializer.SerializeToNode(meta)!.AsObject().ToDictionary(p => p.Key, p => (object?)p.Value?.DeepClone(), StringComparer.Ordinal);
+        var dict = JsonSerializer.SerializeToNode(meta, WebJson)!.AsObject().ToDictionary(p => p.Key, p => (object?)p.Value?.DeepClone(), StringComparer.Ordinal);
         dict["stateEventId"] = ledger.Id;
         dict["stateVersion"] = ledger.StateVersion;
         return dict;
