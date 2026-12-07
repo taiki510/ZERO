@@ -45,7 +45,7 @@ B・c・ii・y を採る。
 
 - `Zero.Modules.FhirApi` を新しく置く。表を持たず、Patients・Reception の公開の読みの口だけを使って FHIR R4 を組み立てる。検索の引数の解釈、認可、変換、監査をここに集める。#307 の往復変換もこの部品に足す。
 - 読みだけの口 `IFhirReadPort` を、Kernel でなく契約の部品 `Zero.Contracts.FhirRead`（口と要求・応答の型だけ）に置く。要求は「リソースの種類・ID・検索の引数」、応答は「HTTP と同じ意味の状態コードと FHIR の JSON」。医療機関・職員・クライアントは要求の値で渡さない。医療機関と職員は呼んだ側のセッションから FhirApi が読む。FhirApi は呼ばれるたびに新しいサービスのスコープ（自分の接続とトランザクション）で読み、監査を積んでコミットする。
-- クライアントは呼ぶ側の登録で決める。FhirApi の中の読みの処理はクライアントを引数に取る `internal` の形にし、`IFhirReadPort` は内蔵のクライアント `zero-care-support` に結び付けた実装として DI に登録する。`Zero.Contracts.FhirRead` を参照してよいのは FhirApi・`Zero.CareSupport.Fhir`・`Zero.Modules.CareSupport`（と組み立ての `Zero.Api`）だけとし、`ModuleStructureTests` で固定する。同じプロセスで別のクライアントが要るときは、別のクライアントに結び付けた別の口を足し、`IFhirReadPort` を使える部品を広げない。HTTP の受け口（M6）は、トークンから決めたクライアントで FhirApi の中の読みの処理を直接呼び、`IFhirReadPort` を通さない。
+- クライアントは呼ぶ側の登録で決める。FhirApi の中の読みの処理はクライアントを引数に取る `internal` の形にし、`IFhirReadPort` は内蔵のクライアント `zero-care-support` に結び付けた実装として DI に登録する。`Zero.Contracts.FhirRead` を参照してよいのは FhirApi・`Zero.CareSupport.Fhir`・`Zero.Modules.CareSupport` の3つだけとし（組み立ての `Zero.Api` も例外にしない）、`ModuleStructureTests` で固定する。試験は部品を名前で絞らず、試験の部品を除くすべての `Zero.*` のアセンブリを調べ、口の型を参照する部品の集合がちょうどこの3つと一致することを確かめる。同じプロセスで別のクライアントが要るときは、別のクライアントに結び付けた別の口を足し、`IFhirReadPort` を使える部品を広げない。HTTP の受け口（M6）は、トークンから決めたクライアントで FhirApi の中の読みの処理を直接呼び、`IFhirReadPort` を通さない。
 - 診療支援層は、外の連携元と同じ解釈の部品（`FhirRestClinicalSource`）で JSON を厳しく読み直す。違うのは運び方だけにする。診療支援層の宿主の参照の向き（ADR-0027）は変えない。
 - HTTP の口（`/fhir/r4/...`）は、この時点では開けない。M6 のクライアントの登録・トークン・失効ができるとき、または診療支援層を別のプロセスに出すとき（ADR-0027 の見直す条件）に、FhirApi の中の同じ読みの処理の前に受け口だけを足す。
 - 範囲は SMART App Launch 2.2.0 の書き方（`system/Patient.rs` など）で、クライアントごとにコードの定数で固定する。内蔵のクライアント `zero-care-support` は `system/Patient.rs`・`system/Appointment.rs`・`system/Encounter.rs` だけを持つ。要求のたびに、クライアントの範囲と、操作した職員が診療支援層の操作（`care.*`）のどれかを持つことの両方を確かめる。職員のいない読みは受け付けない。
@@ -65,16 +65,18 @@ B・c・ii・y を採る。
 ## 影響
 
 - 共通部品に `Zero.Contracts.FhirRead`（参照なし）が加わる。ADR-0016 の Kernel の決まりは変えない（Kernel に口を足さない）。
-- `ModuleStructureTests` に `Zero.Contracts.FhirRead`（参照なし）と `Zero.Modules.FhirApi`（Kernel・Audit・Tenancy・Access・Patients・Reception・Contracts.FhirRead）を足し、`Zero.CareSupport.Fhir` に Kernel・Contracts.FhirRead を、`Zero.Modules.CareSupport` に Contracts.FhirRead を足す。調べるアセンブリに `Zero.Contracts.*` を含める。診療支援層が本体の診療のモジュールを参照しないこと（ADR-0027）は変えない。
+- `ModuleStructureTests` に `Zero.Contracts.FhirRead`（参照なし）と `Zero.Modules.FhirApi`（Kernel・Audit・Tenancy・Access・Patients・Reception・Contracts.FhirRead）を足し、`Zero.CareSupport.Fhir` に Kernel・Contracts.FhirRead を、`Zero.Modules.CareSupport` に Contracts.FhirRead を足す。調べるアセンブリを名前で絞らず、試験の部品を除くすべての `Zero.*` にする（今は `Zero.Kernel`・`Zero.Modules.*`・`Zero.CareSupport.*` だけで、`Zero.Api`・`Zero.ReceiptSystem.Mock` や、名前の決まりの外に足す AI の部品を見ていない）。そのため `Zero.ReceiptSystem.Mock`（Kernel・BillingLink）と `Zero.Api`（Contracts.FhirRead を含めない）の行も足す。診療支援層が本体の診療のモジュールを参照しないこと（ADR-0027）は変えない。
 - Patients・Reception に公開の読み（患者番号で患者IDを引く、患者の予約の一覧、患者の受付の一覧）を足す。どれも操作の権限と閲覧の記録を確かめない口で、呼ぶ側（FhirApi）が受け持つ（`appointments.md` 4.2 と同じ）。
 - 抽出のたびに、台帳の患者1人につき3件の監査が積まれる。量は実装の後に測る。
 - 管理栄養士は、診療支援層を通して、台帳の患者の栄養指導以外の予約の日と状態を見られる。M5 の要求で確かめる。
 - 監査の表にクライアントの列がない。外部のクライアントを足す M6 で列を足す。
+- 既知の限界：構造の試験が止めるのはコンパイル時の参照だけで、`IServiceProvider` から型の名前で口を引き、反射で呼ぶ道は残る。わざわざ書かないと通れずレビューで目に付くこと、職員の確かめと読みごとの監査はその道でも効くことから、プロセスを分けるまで受け入れる。
 
 ## 見直す条件
 
 - M6 の外部アプリ向け API の設計が、クライアント・範囲・トークンについて、この形（SMART の範囲、医療機関に結び付いたクライアント、要求の値で医療機関を変えない）と違う形を選ぶとき。
 - 診療支援層を別のプロセスに出すとき（ADR-0027）：運び方を HTTP に替え、`zero-care-support` を M6 のクライアントとして登録し直す。
 - 同じプロセスで2つ目のクライアント（AI の部品など）が本体を読む必要が出たとき：別の口と、その口を使える部品の限りを決める。
+- 反射で口を使う道（影響の「既知の限界」）が実際に使われたとき、または `Zero.Api` からの参照で辿れない部品を実行時に読み込む仕組み（プラグインなど）を足すとき：構造の試験に頼る形を見直し、プロセスを分けるか、口の側で呼び手を確かめる形にする。
 - 職員のいない読み（夜間の自動の抽出）を作るとき：職員の確かめに代わる主体と範囲を決め直す。
 - 抽出の監査の量や読みの回数が、診療所の規模で問題になったとき：まとめた読み（FHIR の `batch`）を検討する。

@@ -1,7 +1,7 @@
 # 本体の標準 API の読みの基本形（FHIR R4。M5 の継続管理に要る範囲。構造・データ・API）
 
 - チケット：#308（この設計メモは実装のための設計。チケットは閉じない）
-- 状態：v0.2（2026-12-08。#410 のセキュリティのレビューを受け、クライアントの決まり方と口を使ってよい部品を決めた）
+- 状態：v0.3（2026-12-08。#410 のセキュリティのレビューを受け、クライアントの決まり方と口を使ってよい部品を決め、構造の試験が名前に関わらずすべての部品を調べる形にした）
 - リスク区分：A（本体の外の部品に患者のデータを読ませる口と、その認可を作るため）
 - 関連するADR：ADR-0002（モジュールの境界）、ADR-0003（業務データモデルが正本、FHIR は境界で変換）、ADR-0005（公開範囲と認証。外部アプリは別の限定された認証で M6）、ADR-0007（診療支援層の二段の接続）、ADR-0012（監査とトランザクション）、ADR-0015（医療機関の分離）、ADR-0016（モジュールの一覧と共通部品）、ADR-0022（患者番号）、ADR-0027（診療支援層は本体の診療の情報を FHIR の口からだけ読む）、ADR-0031（予約の状態、「受診あり」の正本は取り消していない受付）。この設計で **ADR-0033**（標準 API の読みの部品の置き場所、同じプロセスからの呼び方、クライアントと範囲による認可、クライアントを呼ぶ側の登録で決めること）を足す
 - 材料：実験 E2 の報告（`docs/research/e2-population-management-fhir.md` 2.2・2.5・2.8・5節）、`docs/specs/care-followup.md`（#273。とくに 4.2・6.2・6.5・8節・10節・11.2）、`docs/specs/appointments.md`（#306。4.2・9節）、`docs/specs/patients.md`（5節の「患者情報を返す応答と閲覧の記録」）、#326（#322 のレビューの推奨。本番前）、#256 のオーナー判断（基本形の「FHIR / JP Core」に JP Core の外の FHIR R4 本体のリソースを含める）
@@ -113,8 +113,9 @@ c を選ぶ。HTTP の口（`/fhir/r4/...`）は、M6 のクライアントの�
 | `src/CareSupport/Zero.CareSupport.Fhir`（足す） | `FhirRestClinicalSource`（10.1）：`IClinicalSource` を、FHIR の REST の読み（要求の組み立てと、応答の JSON の厳しい読み直し）で実装する。運び方は `IFhirReadPort` | Core、`Hl7.Fhir.R4`、**Kernel・Contracts.FhirRead（足す）** |
 | `src/Modules/Zero.Modules.CareSupport`（足す） | 連携元の種類 `zero`（10.1）、`care.source_patient_lookup`（9節） | Kernel・Audit・Tenancy・Access・Core・Fhir に、**Contracts.FhirRead を足す**（宿主が医療機関ごとに連携元を組み立て、`FhirRestClinicalSource` に口を渡すため）。**FhirApi・Patients・Reception は参照しない** |
 
-- `ModuleStructureTests` の許す参照の一覧に、`Zero.Contracts.FhirRead` = []、`Zero.Modules.FhirApi` = [Kernel, Audit, Tenancy, Access, Patients, Reception, Contracts.FhirRead] を足し、`Zero.CareSupport.Fhir` に Kernel と Contracts.FhirRead、`Zero.Modules.CareSupport` に Contracts.FhirRead を足す。試験が調べるアセンブリの選び方（いまは `Zero.Kernel`・`Zero.Modules.*`・`Zero.CareSupport.*`）に `Zero.Contracts.*` を足す。ADR-0027 の参照の向き（診療支援層は本体の診療のモジュールを参照しない）はそのまま。
-- **`Zero.Contracts.FhirRead` を参照してよいのは、`Zero.Modules.FhirApi`・`Zero.CareSupport.Fhir`・`Zero.Modules.CareSupport` の3つだけ**（ほかに `Zero.Api` が組み立てのために参照するのはよい）。Records・BillingLink・Platform や、今後足す AI の部品が口の型を参照すると、参照の向きの試験が落ちる（12.1 の T-S1）。口を足すモジュールは、この一覧を変える PR でセキュリティのレビューを受ける。
+- `ModuleStructureTests` の許す参照の一覧に、`Zero.Contracts.FhirRead` = []、`Zero.Modules.FhirApi` = [Kernel, Audit, Tenancy, Access, Patients, Reception, Contracts.FhirRead] を足し、`Zero.CareSupport.Fhir` に Kernel と Contracts.FhirRead、`Zero.Modules.CareSupport` に Contracts.FhirRead を足す。試験が調べるアセンブリは、名前で絞らない（いまは `Zero.Kernel`・`Zero.Modules.*`・`Zero.CareSupport.*` だけを調べ、`Zero.Api` や `Zero.ReceiptSystem.Mock` のような名前の決まりの外の部品を見ていない）。試験の出力にある `Zero.*` のアセンブリを、試験の部品（名前が `.Tests` で終わるもの）を除いてすべて調べ、一覧に行のない部品があれば落とす。そのため、`Zero.ReceiptSystem.Mock` = [Kernel, BillingLink]（csproj の注釈どおり）と、`Zero.Api` = [実装の時点で参照する Kernel・各モジュール・`Zero.ReceiptSystem.Mock` など。**Contracts.FhirRead を含めない**] の行も足す。ADR-0027 の参照の向き（診療支援層は本体の診療のモジュールを参照しない）はそのまま。
+- **`Zero.Contracts.FhirRead` を参照してよいのは、`Zero.Modules.FhirApi`・`Zero.CareSupport.Fhir`・`Zero.Modules.CareSupport` の3つだけ**。`Zero.Api` も例外にしない（口の登録は FhirApi の `AddFhirApiModule` が行い、`Zero.Api` は `AddFhirApiModule` を呼ぶだけなので、口の型を使う理由がない）。試験は、上の許す参照の一覧とは別に、「`Zero.Contracts.FhirRead` を参照するアセンブリの集合が、ちょうどこの3つと一致する」を確かめる（足りなくても余分があっても落ちる。12.1 の T-S1）。Records・BillingLink・Platform・`Zero.Api`・`Zero.ReceiptSystem.Mock` や、今後足す AI の部品が、どんな名前であっても口の型を参照すると落ちる。製品のプロセスに入る部品は `Zero.Api` から参照で辿れるので、`Zero.Api` を参照する試験の出力に必ず入る。調べるのはコンパイルされたアセンブリの参照（メタデータ）なので、csproj に直接書かず推移的な参照で口の型を使っても落ちる。口を使う部品を増やすときは、この一覧を変える PR でセキュリティのレビューを受ける。
+- 構造の試験が止めるのはコンパイル時の参照だけで、`IServiceProvider` から型の名前で口を引いて反射で呼ぶ道は残る（ADR-0033 の既知の限界）。わざわざ書かないと通れない道で、レビューで目に付き、職員の確かめ（7.1）と読みごとの監査（8.1）はその道でも効く。プロセスを分けるまでの限界として受け入れる。
 - `Zero.CareSupport.Fhir` が Kernel を参照するのは `ZeroFhirNamespaces` のためだけ。Kernel は本体の診療の型（`PatientId` を含む）も持つので、`Zero.CareSupport.*` と宿主で `PatientId` を使わない既存の反射の試験（`care-followup.md` 4.1）はそのまま効かせる。
 - FhirApi は ADR-0002 の入口3つを持つ：`AddFhirApiModule`、`MapFhirApiEndpoints`（この設計では何も登録しない。HTTP の口は 7.3 の時点で足す）、`MigrateAsync`（表がないので何もしない）。
 - FhirApi は他のモジュールの表を読まない。読むのは 4.1 の表の公開の口だけ（ADR-0002）。
@@ -469,7 +470,7 @@ Appointment（受入条件4）：
 
 構造：
 
-- T-S1：`ModuleStructureTests` が、`Zero.Modules.CareSupport` が FhirApi・Patients・Reception を参照しないこと、`Zero.Modules.FhirApi` の参照が 4.1 の一覧どおりであること、**`Zero.Contracts.FhirRead` を参照するのが FhirApi・`Zero.CareSupport.Fhir`・`Zero.Modules.CareSupport` だけ**であることを確かめる。試験が調べるアセンブリに `Zero.Contracts.*` を含め、一覧にない部品（たとえば Records）が口の型を参照すると落ちることを、変異（一時的に参照を足して落ちるのを見る）で一度確かめ、実装の PR の「確かめたこと」に書く。
+- T-S1：`ModuleStructureTests` が、`Zero.Modules.CareSupport` が FhirApi・Patients・Reception を参照しないこと、`Zero.Modules.FhirApi` の参照が 4.1 の一覧どおりであること、**`Zero.Contracts.FhirRead` を参照するアセンブリの集合が、ちょうど {`Zero.Modules.FhirApi`・`Zero.CareSupport.Fhir`・`Zero.Modules.CareSupport`} と一致する**ことを確かめる。調べるアセンブリは名前で絞らず、試験の出力にある `Zero.*` のアセンブリを試験の部品（`.Tests` で終わるもの）を除いてすべて集める（4.1）。集めた中に `Zero.Api`・`Zero.ReceiptSystem.Mock`・`Zero.Contracts.FhirRead` と3つの部品があることも確かめる（集め方が壊れて何も調べずに通るのを防ぐ）。変異（一時的に参照を足して落ちるのを見る）で、(1) 名前の決まりの外の部品（`Zero.ReceiptSystem.Mock`、または試験のために一時的に足す `Zero.Probe` のような部品）が口の型を使うと落ちること、(2) `Zero.Api` が口の型を使うと落ちることを一度ずつ確かめ、実装の PR の「確かめたこと」に書く。
 - T-S2：`care.source_patient_lookup` に UPDATE・DELETE ができない（`zero_app`）。目録の試験・分離の試験の対象に入る。
 
 ### 12.2 実装の後に動かして確かめること（PR の「確かめたこと」に書く）
@@ -511,7 +512,7 @@ Appointment（受入条件4）：
 
 | 順 | 中身 | 担当 | 区分の案 | 依存 |
 | --- | --- | --- | --- | --- |
-| 1 | 契約の部品 `Zero.Contracts.FhirRead` の口、Kernel の名前空間、Patients・Reception の公開の読み（`FindByNumberAsync`・`IAppointmentDirectory`・`ListForPatientAsync`）、`Zero.Modules.FhirApi`（クライアントと範囲・変換・認可・監査）、12.1 の T-R・T-A・T-Z・T-E2〜T-E4・T-L3・T-S1。受入条件に、読みの種類ごとに職員に求める操作を分けるか（#410 のセキュリティの推奨1。番号の検索は登録の前の確かめと抽出の操作に限る、など）を決めて書く | developer（受入テストを先に qa） | A | この設計メモと ADR-0033 の取り込み |
+| 1 | 契約の部品 `Zero.Contracts.FhirRead` の口、Kernel の名前空間、Patients・Reception の公開の読み（`FindByNumberAsync`・`IAppointmentDirectory`・`ListForPatientAsync`）、`Zero.Modules.FhirApi`（クライアントと範囲・変換・認可・監査）、12.1 の T-R・T-A・T-Z・T-E2〜T-E4・T-L3・T-S1。受入条件に、`ModuleStructureTests` が名前で絞らずすべての `Zero.*`（試験の部品を除く）を調べる形にすることと、許す参照の一覧に `Zero.ReceiptSystem.Mock`（Kernel・BillingLink）と `Zero.Api` の行を足すこと（4.1）を入れる。また、読みの種類ごとに職員に求める操作を分けるか（#410 のセキュリティの推奨1。番号の検索は登録の前の確かめと抽出の操作に限る、など）を決めて書く | developer（受入テストを先に qa） | A | この設計メモと ADR-0033 の取り込み |
 | 2 | 診療支援層：`FhirRestClinicalSource`、連携元の種類 `zero`、検索の値の逃がし、`care.source_patient_lookup` と監査、12.1 の T-B・T-L1・T-L2・T-E1・T-S2。受入条件に、連携元 `zero` が死亡を出さないことを抽出の条件の表示 `limitations`（`care-followup.md` 8.1）に出すことを入れる（5.3） | developer（受入テストを先に qa） | A | 1 |
 | 3 | 作業の詳細の電話番号の表示（10.3） | ux-designer → developer | B | 2 |
 
@@ -521,3 +522,4 @@ Appointment（受入条件4）：
 
 - 2026-12-08：v0.1。構造・データ・API を書いた（#308）。
 - 2026-12-08：v0.2。#410 のセキュリティの必須1を受け、クライアントを要求の値でなく呼ぶ側の登録（同じプロセスでは DI の登録、HTTP ではトークン）で決める形にし（4.2・7.1・7.3）、口を契約の部品 `Zero.Contracts.FhirRead` に移して使ってよい部品を構造の試験で3つに限った（4.1・T-S1）。範囲の足りない試験用のクライアントの試験（T-Z9〜T-Z11）を足した。あわせて推奨のうち、拒否の記録を呼んだ側の取り消しで書き損じないこと（7.1）、日付を日本時間で解釈すること（6.6・T-E4）、続きのページがあれば読めない扱いにすること（10.1・T-B3）、申し送り（14・15節）を足した。
+- 2026-12-08：v0.3。#410 のセキュリティの必須1（30a7ccd 対象）を受け、構造の試験が名前の決まりの外の部品（`Zero.Api`・`Zero.ReceiptSystem.Mock`・今後の AI の部品）を調べない穴を塞いだ。調べる部品を名前で絞らず、口の型を参照する部品の集合が許した3つとちょうど一致することを確かめる形にし、`Zero.Api` の例外を外した（4.1・T-S1）。変異の確かめを、名前の決まりの外の部品と `Zero.Api` に参照を足して落ちることにした。`Zero.ReceiptSystem.Mock` と `Zero.Api` の行を許す参照の一覧に足すことを順1の受入条件にした（15節）。反射で口を使う道が残ることを既知の限界として書いた（4.1、ADR-0033）。
