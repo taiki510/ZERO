@@ -23,6 +23,611 @@ namespace Zero.Modules.Patients.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Zero.Modules.Patients.Background.AllergyEntryVersionRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Cause")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("cause");
+
+                    b.Property<string>("CauseCode")
+                        .HasColumnType("text")
+                        .HasColumnName("cause_code");
+
+                    b.Property<string>("CauseCodeSystem")
+                        .HasColumnType("text")
+                        .HasColumnName("cause_code_system");
+
+                    b.Property<string>("ChangeKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("change_kind");
+
+                    b.Property<Guid>("EntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("entry_id");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<string>("PrevStatus")
+                        .HasColumnType("text")
+                        .HasColumnName("prev_status");
+
+                    b.Property<int?>("PrevVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("prev_version");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by");
+
+                    b.Property<string>("RetractionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("retraction_reason");
+
+                    b.Property<string>("Section")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("section");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<string>("Symptom")
+                        .HasColumnType("text")
+                        .HasColumnName("symptom");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_allergy_entry_version");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_allergy_entry_version_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "EntryId", "Version")
+                        .HasName("ak_allergy_entry_version_tenant_id_entry_id_version");
+
+                    b.HasAlternateKey("TenantId", "EntryId", "Version", "Status")
+                        .HasName("ak_allergy_entry_version_tenant_id_entry_id_version_status");
+
+                    b.HasIndex("TenantId", "PatientId")
+                        .HasDatabaseName("ix_allergy_entry_version_tenant_id_patient_id");
+
+                    b.HasIndex("TenantId", "EntryId", "PatientId", "Section")
+                        .HasDatabaseName("ix_allergy_entry_version_tenant_id_entry_id_patient_id_section");
+
+                    b.HasIndex("TenantId", "EntryId", "PrevVersion", "PrevStatus")
+                        .HasDatabaseName("ix_allergy_entry_version_tenant_id_entry_id_prev_version_prev_");
+
+                    b.ToTable("allergy_entry_version", "patients", t =>
+                        {
+                            t.HasCheckConstraint("ck_allergy_entry_version_cause", "char_length(btrim(cause)) >= 1 AND char_length(cause) <= 200");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_cause_code", "(cause_code_system IS NULL) = (cause_code IS NULL)");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_first", "(version = 1) = (prev_version IS NULL)");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_prev_next", "prev_version IS NULL OR prev_version = version - 1");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_prev_status", "(prev_version IS NULL) = (prev_status IS NULL)");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_retraction_reason", "(status = 'retracted') = (retraction_reason IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_retraction_reason_text", "retraction_reason IS NULL OR char_length(btrim(retraction_reason)) BETWEEN 1 AND 500");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_section", "section IN ('allergy_drug','allergy_food','allergy_other')");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_status", "status IN ('active','retracted')");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_symptom", "symptom IS NULL OR (char_length(btrim(symptom)) >= 1 AND char_length(symptom) <= 1000)");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_transition", "(change_kind, status, coalesce(prev_status, 'none')) IN (('created','active','none'), ('corrected','active','active'), ('retracted','retracted','active'))");
+
+                            t.HasCheckConstraint("ck_allergy_entry_version_version", "version >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Patients.Background.BackgroundEntryRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("request_id");
+
+                    b.Property<string>("Section")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("section");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_background_entry");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_background_entry_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "RequestId")
+                        .HasName("ak_background_entry_tenant_id_request_id");
+
+                    b.HasAlternateKey("TenantId", "Id", "PatientId", "Section")
+                        .HasName("ak_background_entry_tenant_id_id_patient_id_section");
+
+                    b.HasIndex("TenantId", "PatientId", "Section")
+                        .HasDatabaseName("ix_background_entry_tenant_id_patient_id_section");
+
+                    b.ToTable("background_entry", "patients", t =>
+                        {
+                            t.HasCheckConstraint("ck_background_entry_section", "section IN ('allergy_drug','allergy_food','allergy_other','medical_history','outside_medication')");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Patients.Background.MedicalHistoryEntryVersionRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ChangeKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("change_kind");
+
+                    b.Property<string>("Code")
+                        .HasColumnType("text")
+                        .HasColumnName("code");
+
+                    b.Property<string>("CodeSystem")
+                        .HasColumnType("text")
+                        .HasColumnName("code_system");
+
+                    b.Property<string>("ConditionName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("condition_name");
+
+                    b.Property<Guid>("EntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("entry_id");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text")
+                        .HasColumnName("note");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<string>("Period")
+                        .HasColumnType("text")
+                        .HasColumnName("period");
+
+                    b.Property<string>("PrevStatus")
+                        .HasColumnType("text")
+                        .HasColumnName("prev_status");
+
+                    b.Property<int?>("PrevVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("prev_version");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by");
+
+                    b.Property<string>("RetractionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("retraction_reason");
+
+                    b.Property<string>("Section")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("section");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("source");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_medical_history_entry_version");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_medical_history_entry_version_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "EntryId", "Version")
+                        .HasName("ak_medical_history_entry_version_tenant_id_entry_id_version");
+
+                    b.HasAlternateKey("TenantId", "EntryId", "Version", "Status")
+                        .HasName("ak_medical_history_entry_version_tenant_id_entry_id_version_st");
+
+                    b.HasIndex("TenantId", "PatientId")
+                        .HasDatabaseName("ix_medical_history_entry_version_tenant_id_patient_id");
+
+                    b.HasIndex("TenantId", "EntryId", "PatientId", "Section")
+                        .HasDatabaseName("ix_medical_history_entry_version_tenant_id_entry_id_patient_id");
+
+                    b.HasIndex("TenantId", "EntryId", "PrevVersion", "PrevStatus")
+                        .HasDatabaseName("ix_medical_history_entry_version_tenant_id_entry_id_prev_versi");
+
+                    b.ToTable("medical_history_entry_version", "patients", t =>
+                        {
+                            t.HasCheckConstraint("ck_medical_history_entry_version_code", "(code_system IS NULL) = (code IS NULL)");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_condition_name", "char_length(btrim(condition_name)) >= 1 AND char_length(condition_name) <= 200");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_first", "(version = 1) = (prev_version IS NULL)");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_note", "note IS NULL OR (char_length(btrim(note)) >= 1 AND char_length(note) <= 1000)");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_period", "period IS NULL OR (char_length(btrim(period)) >= 1 AND char_length(period) <= 100)");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_prev_next", "prev_version IS NULL OR prev_version = version - 1");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_prev_status", "(prev_version IS NULL) = (prev_status IS NULL)");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_retraction_reason", "(status = 'retracted') = (retraction_reason IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_retraction_reason_text", "retraction_reason IS NULL OR char_length(btrim(retraction_reason)) BETWEEN 1 AND 500");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_section", "section = 'medical_history'");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_source", "source IN ('self_report','family_report','medication_notebook','referral_letter','online_eligibility','other')");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_status", "status IN ('active','retracted')");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_transition", "(change_kind, status, coalesce(prev_status, 'none')) IN (('created','active','none'), ('corrected','active','active'), ('reconfirmed','active','active'), ('retracted','retracted','active'))");
+
+                            t.HasCheckConstraint("ck_medical_history_entry_version_version", "version >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Patients.Background.OutsideMedicationEntryVersionRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ChangeKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("change_kind");
+
+                    b.Property<string>("Code")
+                        .HasColumnType("text")
+                        .HasColumnName("code");
+
+                    b.Property<string>("CodeSystem")
+                        .HasColumnType("text")
+                        .HasColumnName("code_system");
+
+                    b.Property<string>("Dosage")
+                        .HasColumnType("text")
+                        .HasColumnName("dosage");
+
+                    b.Property<string>("DrugName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("drug_name");
+
+                    b.Property<string>("EndedPeriod")
+                        .HasColumnType("text")
+                        .HasColumnName("ended_period");
+
+                    b.Property<Guid>("EntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("entry_id");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<string>("PrescriberKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("prescriber_kind");
+
+                    b.Property<string>("PrescriberName")
+                        .HasColumnType("text")
+                        .HasColumnName("prescriber_name");
+
+                    b.Property<string>("PrevStatus")
+                        .HasColumnType("text")
+                        .HasColumnName("prev_status");
+
+                    b.Property<int?>("PrevVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("prev_version");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by");
+
+                    b.Property<string>("RetractionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("retraction_reason");
+
+                    b.Property<string>("Section")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("section");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("source");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_outside_medication_entry_version");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_outside_medication_entry_version_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "EntryId", "Version")
+                        .HasName("ak_outside_medication_entry_version_tenant_id_entry_id_version");
+
+                    b.HasAlternateKey("TenantId", "EntryId", "Version", "Status")
+                        .HasName("ak_outside_medication_entry_version_tenant_id_entry_id_version1");
+
+                    b.HasIndex("TenantId", "PatientId")
+                        .HasDatabaseName("ix_outside_medication_entry_version_tenant_id_patient_id");
+
+                    b.HasIndex("TenantId", "EntryId", "PatientId", "Section")
+                        .HasDatabaseName("ix_outside_medication_entry_version_tenant_id_entry_id_patient");
+
+                    b.HasIndex("TenantId", "EntryId", "PrevVersion", "PrevStatus")
+                        .HasDatabaseName("ix_outside_medication_entry_version_tenant_id_entry_id_prev_ve");
+
+                    b.ToTable("outside_medication_entry_version", "patients", t =>
+                        {
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_code", "(code_system IS NULL) = (code IS NULL)");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_dosage", "dosage IS NULL OR (char_length(btrim(dosage)) >= 1 AND char_length(dosage) <= 500)");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_drug_name", "char_length(btrim(drug_name)) >= 1 AND char_length(drug_name) <= 200");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_ended_period", "ended_period IS NULL OR (char_length(btrim(ended_period)) >= 1 AND char_length(ended_period) <= 100)");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_ended_period_status", "ended_period IS NULL OR status IN ('discontinued','retracted')");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_first", "(version = 1) = (prev_version IS NULL)");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_prescriber_kind", "prescriber_kind IN ('institution','otc_supplement')");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_prescriber_name", "prescriber_name IS NULL OR (char_length(btrim(prescriber_name)) >= 1 AND char_length(prescriber_name) <= 200)");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_prescriber_name_kind", "(prescriber_kind = 'institution') = (prescriber_name IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_prev_next", "prev_version IS NULL OR prev_version = version - 1");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_prev_status", "(prev_version IS NULL) = (prev_status IS NULL)");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_retraction_reason", "(status = 'retracted') = (retraction_reason IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_retraction_reason_text", "retraction_reason IS NULL OR char_length(btrim(retraction_reason)) BETWEEN 1 AND 500");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_section", "section = 'outside_medication'");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_source", "source IN ('self_report','family_report','medication_notebook','referral_letter','online_eligibility','other')");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_status", "status IN ('active','discontinued','retracted')");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_transition", "(change_kind, status, coalesce(prev_status, 'none')) IN (('created','active','none'), ('corrected','active','active'), ('reconfirmed','active','active'), ('discontinued','discontinued','active'), ('corrected','discontinued','discontinued'), ('retracted','retracted','active'), ('retracted','retracted','discontinued'))");
+
+                            t.HasCheckConstraint("ck_outside_medication_entry_version_version", "version >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Patients.Background.SectionEventRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ActiveEntriesAfter")
+                        .HasColumnType("integer")
+                        .HasColumnName("active_entries_after");
+
+                    b.Property<int?>("ActiveEntriesBefore")
+                        .HasColumnType("integer")
+                        .HasColumnName("active_entries_before");
+
+                    b.Property<Guid?>("EntryId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("entry_id");
+
+                    b.Property<string>("EventKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("event_kind");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<string>("PrevEventKind")
+                        .HasColumnType("text")
+                        .HasColumnName("prev_event_kind");
+
+                    b.Property<int?>("PrevStateVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("prev_state_version");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by");
+
+                    b.Property<string>("Section")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("section");
+
+                    b.Property<string>("Source")
+                        .HasColumnType("text")
+                        .HasColumnName("source");
+
+                    b.Property<int>("StateVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("state_version");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_background_section_event");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_background_section_event_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "PatientId", "Section", "StateVersion")
+                        .HasName("ak_background_section_event_tenant_id_patient_id_section_state");
+
+                    b.HasAlternateKey("TenantId", "PatientId", "Section", "StateVersion", "EventKind", "ActiveEntriesAfter")
+                        .HasName("ak_background_section_event_tenant_id_patient_id_section_state1");
+
+                    b.HasIndex(new[] { "TenantId", "EntryId" }, "ux_background_section_event_entry_created")
+                        .IsUnique()
+                        .HasDatabaseName("ux_background_section_event_entry_created")
+                        .HasFilter("event_kind = 'entry_created'");
+
+                    b.HasIndex(new[] { "TenantId", "EntryId" }, "ux_background_section_event_entry_discontinued")
+                        .IsUnique()
+                        .HasDatabaseName("ux_background_section_event_entry_discontinued")
+                        .HasFilter("event_kind = 'entry_discontinued'");
+
+                    b.HasIndex(new[] { "TenantId", "EntryId" }, "ux_background_section_event_entry_retracted")
+                        .IsUnique()
+                        .HasDatabaseName("ux_background_section_event_entry_retracted")
+                        .HasFilter("event_kind IN ('entry_retracted','discontinued_entry_retracted')");
+
+                    b.HasIndex("TenantId", "EntryId", "PatientId", "Section")
+                        .HasDatabaseName("ix_background_section_event_tenant_id_entry_id_patient_id_sect");
+
+                    b.HasIndex("TenantId", "PatientId", "Section", "StateVersion")
+                        .IsDescending(false, false, false, true)
+                        .HasDatabaseName("ix_background_section_event_head");
+
+                    b.HasIndex("TenantId", "PatientId", "Section", "PrevStateVersion", "PrevEventKind", "ActiveEntriesBefore")
+                        .HasDatabaseName("ix_background_section_event_tenant_id_patient_id_section_prev_");
+
+                    b.ToTable("background_section_event", "patients", t =>
+                        {
+                            t.HasCheckConstraint("ck_background_section_event_active_after", "active_entries_after >= 0");
+
+                            t.HasCheckConstraint("ck_background_section_event_count", "CASE event_kind\n    WHEN 'entry_created' THEN active_entries_after = coalesce(active_entries_before, 0) + 1\n    WHEN 'entry_retracted' THEN active_entries_after = coalesce(active_entries_before, 0) - 1\n    WHEN 'entry_discontinued' THEN active_entries_after = coalesce(active_entries_before, 0) - 1\n    WHEN 'discontinued_entry_retracted' THEN active_entries_after = coalesce(active_entries_before, 0)\n    WHEN 'none_confirmed' THEN coalesce(active_entries_before, 0) = 0 AND active_entries_after = 0\n    WHEN 'none_reconfirmed' THEN active_entries_after = 0 AND coalesce(prev_event_kind, 'none') IN ('none_confirmed','none_reconfirmed')\n    ELSE false\nEND");
+
+                            t.HasCheckConstraint("ck_background_section_event_entry", "(entry_id IS NULL) = (event_kind IN ('none_confirmed','none_reconfirmed'))");
+
+                            t.HasCheckConstraint("ck_background_section_event_event_kind", "event_kind IN ('entry_created','entry_retracted','entry_discontinued','discontinued_entry_retracted','none_confirmed','none_reconfirmed')");
+
+                            t.HasCheckConstraint("ck_background_section_event_first", "(state_version = 1) = (prev_state_version IS NULL)");
+
+                            t.HasCheckConstraint("ck_background_section_event_kind_discontinue_section", "event_kind NOT IN ('entry_discontinued','discontinued_entry_retracted') OR section = 'outside_medication'");
+
+                            t.HasCheckConstraint("ck_background_section_event_kind_reconfirm_section", "event_kind NOT IN ('entry_discontinued','discontinued_entry_retracted','none_reconfirmed') OR section IN ('medical_history','outside_medication')");
+
+                            t.HasCheckConstraint("ck_background_section_event_prev_count", "(prev_state_version IS NULL) = (active_entries_before IS NULL)");
+
+                            t.HasCheckConstraint("ck_background_section_event_prev_kind", "(prev_state_version IS NULL) = (prev_event_kind IS NULL)");
+
+                            t.HasCheckConstraint("ck_background_section_event_prev_next", "prev_state_version IS NULL OR prev_state_version = state_version - 1");
+
+                            t.HasCheckConstraint("ck_background_section_event_section", "section IN ('allergy_drug','allergy_food','allergy_other','medical_history','outside_medication')");
+
+                            t.HasCheckConstraint("ck_background_section_event_source", "(source IS NOT NULL) = (event_kind = 'none_confirmed')");
+
+                            t.HasCheckConstraint("ck_background_section_event_source_section", "source IS NULL OR source <> 'online_eligibility' OR section IN ('medical_history','outside_medication')");
+
+                            t.HasCheckConstraint("ck_background_section_event_source_value", "source IS NULL OR source IN ('self_report','family_report','medication_notebook','referral_letter','online_eligibility','other')");
+
+                            t.HasCheckConstraint("ck_background_section_event_state_version", "state_version >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Patients.DemographicsVersionRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -411,6 +1016,96 @@ namespace Zero.Modules.Patients.Migrations
                         {
                             t.HasCheckConstraint("ck_correction_review_acknowledgement_kind", "change_kind = 'identity_correction'");
                         });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Patients.Background.AllergyEntryVersionRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Patients.Background.BackgroundEntryRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EntryId", "PatientId", "Section")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId", "Section")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_allergy_entry_version_background_entry_tenant_id_entry_id_p");
+
+                    b.HasOne("Zero.Modules.Patients.Background.AllergyEntryVersionRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EntryId", "PrevVersion", "PrevStatus")
+                        .HasPrincipalKey("TenantId", "EntryId", "Version", "Status")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_allergy_entry_version_allergy_entry_version_tenant_id_entry");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Patients.Background.BackgroundEntryRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Patients.PatientRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PatientId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_background_entry_patient_tenant_id_patient_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Patients.Background.MedicalHistoryEntryVersionRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Patients.Background.BackgroundEntryRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EntryId", "PatientId", "Section")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId", "Section")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_medical_history_entry_version_background_entry_tenant_id_en");
+
+                    b.HasOne("Zero.Modules.Patients.Background.MedicalHistoryEntryVersionRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EntryId", "PrevVersion", "PrevStatus")
+                        .HasPrincipalKey("TenantId", "EntryId", "Version", "Status")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_medical_history_entry_version_medical_history_entry_version");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Patients.Background.OutsideMedicationEntryVersionRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Patients.Background.BackgroundEntryRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EntryId", "PatientId", "Section")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId", "Section")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_outside_medication_entry_version_background_entry_tenant_id");
+
+                    b.HasOne("Zero.Modules.Patients.Background.OutsideMedicationEntryVersionRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EntryId", "PrevVersion", "PrevStatus")
+                        .HasPrincipalKey("TenantId", "EntryId", "Version", "Status")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_outside_medication_entry_version_outside_medication_entry_v");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Patients.Background.SectionEventRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Patients.PatientRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PatientId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_background_section_event_patient_tenant_id_patient_id");
+
+                    b.HasOne("Zero.Modules.Patients.Background.BackgroundEntryRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EntryId", "PatientId", "Section")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId", "Section")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_background_section_event_background_entry_tenant_id_entry_i");
+
+                    b.HasOne("Zero.Modules.Patients.Background.SectionEventRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PatientId", "Section", "PrevStateVersion", "PrevEventKind", "ActiveEntriesBefore")
+                        .HasPrincipalKey("TenantId", "PatientId", "Section", "StateVersion", "EventKind", "ActiveEntriesAfter")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_background_section_event_background_section_event_tenant_id");
                 });
 
             modelBuilder.Entity("Zero.Modules.Patients.DemographicsVersionRow", b =>

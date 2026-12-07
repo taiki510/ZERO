@@ -69,6 +69,16 @@ public sealed partial class AuditAction
     public static readonly AuditAction PatientIdentityLinkAdded = Define("patient.identity_link_added", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PatientIdentityLinkRemoved = Define("patient.identity_link_removed", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PatientSearched = Define("patient.searched", ChainKind.Audit);
+    // アレルギー・既往歴・他院の処方薬（#89、docs/specs/patient-background.md 9節）。患者IDは書いた行・読んだ行の値から取る。
+    // 原因・症状・病名・薬名・理由・出どころ・区分は入れない（REQ-704 の2）。linked_allergy_checked の患者IDは相手の患者。
+    public static readonly AuditAction PatientBackgroundEntryCreated = Define("patient.background_entry_created", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientBackgroundEntryCorrected = Define("patient.background_entry_corrected", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientBackgroundEntryRetracted = Define("patient.background_entry_retracted", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientBackgroundEntryReconfirmed = Define("patient.background_entry_reconfirmed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientBackgroundEntryDiscontinued = Define("patient.background_entry_discontinued", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientBackgroundNoneConfirmed = Define("patient.background_none_confirmed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientBackgroundNoneReconfirmed = Define("patient.background_none_reconfirmed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientLinkedAllergyChecked = Define("patient.linked_allergy_checked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordCreated = Define("record.created", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordUpdated = Define("record.updated", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordConfirmed = Define("record.confirmed", ChainKind.Audit, requiresPatient: true);
@@ -207,6 +217,24 @@ public sealed class AuditTargetType
 
     /// <summary>同一人物の疑いの印（patients.identity_link の行。#87）。</summary>
     public static readonly AuditTargetType IdentityLink = new("identity_link");
+
+    /// <summary>患者のアレルギーの閲覧（対象のIDは患者ID。#89、patient-background.md 9節）。</summary>
+    public static readonly AuditTargetType PatientAllergies = new("patient_allergies");
+
+    /// <summary>患者のアレルギーの自動の読み直し（対象のIDは患者ID。#89）。</summary>
+    public static readonly AuditTargetType PatientAllergiesRefresh = new("patient_allergies_refresh");
+
+    /// <summary>患者の既往歴・他院の処方薬の閲覧（対象のIDは患者ID。#89）。</summary>
+    public static readonly AuditTargetType PatientMedicalBackground = new("patient_medical_background");
+
+    /// <summary>患者の既往歴・他院の処方薬の自動の読み直し（対象のIDは患者ID。#89）。</summary>
+    public static readonly AuditTargetType PatientMedicalBackgroundRefresh = new("patient_medical_background_refresh");
+
+    /// <summary>アレルギー・既往・他院の薬の件（patients.background_entry の行。#89）。</summary>
+    public static readonly AuditTargetType BackgroundEntry = new("background_entry");
+
+    /// <summary>区分の台帳の行（patients.background_section_event の行。#89）。</summary>
+    public static readonly AuditTargetType BackgroundSectionEvent = new("background_section_event");
 
     /// <summary>医療機関単位の書き出し（目録の exportId。#274）。</summary>
     public static readonly AuditTargetType TenantExport = new("tenant_export");

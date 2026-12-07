@@ -3,7 +3,7 @@
 // 受付の患者と帯2の患者が違えば、何も出さない（別の患者の記録を書かせない）。別の患者を開いたら、この画面は閉じる（Workspace が閉じる）。
 // 下書きはサーバーに保存し、画面の状態に頼らない（REQ-303 の2・5）。入力が止まって3秒・欄を離れたとき・画面を離れるときに保存する。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
@@ -37,6 +37,8 @@ type Props = {
   onDirtyChange: (dirty: boolean) => void
   /** 画面を離れる前に呼ぶ保存（保存できた・保存するものがなければ true）。 */
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
+  /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。受付の見出しの下・4欄の上に置く。 */
+  background?: ReactNode
 }
 
 const emptySoap: Soap = { subjective: '', objective: '', assessment: '', plan: '' }
@@ -87,7 +89,7 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background }: Props) {
   const env = useContext(PatientsEnvContext)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
   const [records, setRecords] = useState<EncounterRecords | null>(null)
@@ -483,6 +485,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           </Notice>
         )}
       </header>
+      {background}
 
       {finalizedNotice !== null && <Notice kind="done">{finalizedNotice}</Notice>}
       {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}

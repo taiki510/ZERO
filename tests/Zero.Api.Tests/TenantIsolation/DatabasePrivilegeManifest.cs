@@ -61,6 +61,12 @@ internal static class DatabasePrivilegeManifest
         ["patients.correction_review_acknowledgement"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["patients.identity_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["patients.identity_link_removal"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #89（docs/specs/patient-background.md 4節）。アレルギー・既往歴・他院の処方薬の件・版・区分の台帳は追記だけ（REQ-205 の4、REQ-206 の3、HZ-404）。
+        ["patients.background_entry"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["patients.allergy_entry_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["patients.medical_history_entry_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["patients.outside_medication_entry_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["patients.background_section_event"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #244（docs/specs/visit-flow.md 5.1節）。受付と状態の遷移は追記だけ（SELECT・INSERT）。いまの状態・同じ日のロック・診療科は UPDATE まで。
         // DELETE はどの表にも与えない。性格（encounter・encounter_status_change は「確定版・保存期間あり」、encounter_state は「保存期間あり」）の
         // 正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。同じ日のロック・診療科は「その他」。

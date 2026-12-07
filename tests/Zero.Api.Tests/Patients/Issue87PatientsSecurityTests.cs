@@ -235,6 +235,26 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             // 患者ごとの予約（#345、appointments.md 7.1）。Reception のモジュールが足す。患者の識別情報は返さない（8.1 の表に載せない口）。
             // 試験は Reception/Issue345AppointmentAcceptanceTests.cs（AUDIT_patients_appointments_…）。
             "GET api/patients/{}/appointments",
+            // アレルギー・既往歴・他院の処方薬（#89、patient-background.md 6・7節）。読む口は閲覧の記録（OpenAsync）を通す。
+            // 試験は Patients/Background/（REQ205_*・REQ206_*・HZ402_*・HZ403_*・HZ408_*・ISO_*）。
+            "GET api/patients/{}/allergies",
+            "GET api/patients/{}/allergies/refresh",
+            "GET api/patients/{}/allergies/entries/{}",
+            "POST api/patients/{}/allergies/entries",
+            "POST api/patients/{}/allergies/entries/{}/versions",
+            "POST api/patients/{}/allergies/entries/{}/retraction",
+            "POST api/patients/{}/allergies/categories/{}/none-confirmations",
+            "GET api/patients/{}/medical-background",
+            "GET api/patients/{}/medical-background/refresh",
+            "GET api/patients/{}/medical-background/entries/{}",
+            "POST api/patients/{}/medical-background/medical-history/entries",
+            "POST api/patients/{}/medical-background/outside-medications/entries",
+            "POST api/patients/{}/medical-background/entries/{}/versions",
+            "POST api/patients/{}/medical-background/entries/{}/retraction",
+            "POST api/patients/{}/medical-background/entries/{}/discontinuation",
+            "POST api/patients/{}/medical-background/entries/{}/reconfirmation",
+            "POST api/patients/{}/medical-background/sections/{}/none-confirmations",
+            "POST api/patients/{}/medical-background/sections/{}/none-reconfirmations",
         ];
 
         var actual = Services.GetServices<EndpointDataSource>()

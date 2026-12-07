@@ -2,6 +2,7 @@
 // すべての業務画面の決まった位置に置き、患者を開いていないときも領域そのものは消さない（UI-3-3）。
 // #87 では、識別情報5つ（UI-3-1）と同一人物の疑いの印（REQ-209 の2。相手の氏名は出さない）、
 // 新しい患者を登録している間の表示（docs/specs/patients-ui.md 3節）を出す。#88 で、患者IDの専用の型（PatientId）、開いていないときの文（UI-3-3）を足した。アレルギーの印は #89。
+import type { ReactNode } from 'react'
 import { formatBirth, formatPatientNumber, sexLabels, type Sex } from '../patients/format'
 import type { PatientId } from '../patients/patientId'
 
@@ -40,9 +41,11 @@ type Props = {
   notice?: string | null
   onOpenLinked?: (patientId: PatientId, patientNumber: string) => void
   onShowLinks?: () => void
+  /** 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。患者を開いている間は常に出す。 */
+  allergy?: ReactNode
 }
 
-export function PatientBanner({ patient, registering, loading, notice, onOpenLinked, onShowLinks }: Props) {
+export function PatientBanner({ patient, registering, loading, notice, onOpenLinked, onShowLinks, allergy }: Props) {
   const linked = patient?.linkedPatients ?? []
   return (
     <section aria-label="開いている患者" className={`patient-banner${notice ? ' patient-banner-changed' : ''}`}>
@@ -66,8 +69,11 @@ export function PatientBanner({ patient, registering, loading, notice, onOpenLin
             <dt>性別</dt>
             <dd>{sexLabels[patient.sex]}</dd>
           </dl>
-          <p className="patient-banner-marks">
+          {/* 印の行。順は 同姓同名、アレルギー、同一人物の疑い（patients-ui.md 3節、patient-background.md 13.3節）。
+              アレルギーを別の行にすると帯2が1行高くなり、1366×768 で UI-2-7 の目安を超える。 */}
+          <div className="patient-banner-marks">
             {patient.hasSameKana && <span className="tag">同じ読みの患者あり</span>}
+            {allergy}
             {linked.slice(0, 2).map((l) => (
               <span key={l.patientId} className="tag">
                 同一人物の疑い：
@@ -81,7 +87,7 @@ export function PatientBanner({ patient, registering, loading, notice, onOpenLin
                 ほか {linked.length - 2} 人
               </button>
             )}
-          </p>
+          </div>
         </>
       )}
       <p role="status" className="patient-banner-notice">

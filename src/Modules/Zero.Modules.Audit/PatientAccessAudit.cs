@@ -32,6 +32,12 @@ public interface IPatientAccessAudit
     /// </summary>
     /// <param name="accessReason">理由の符号（<see cref="AccessReason"/> の一覧）。選ばせない設定では無くてよい。</param>
     Task<PatientOpenDecision> OpenAsync(PatientId patient, bool hasAppointmentToday, string? accessReason, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <see cref="OpenAsync(PatientId, bool, string?, CancellationToken)"/> と同じ。閲覧の記録の対象に、読んだものの種類（<paramref name="target"/>）を入れる
+    /// （docs/specs/patient-background.md 9節。null なら患者）。記録は1件で、患者IDは <paramref name="patient"/>。
+    /// </summary>
+    Task<PatientOpenDecision> OpenAsync(PatientId patient, bool hasAppointmentToday, string? accessReason, AuditTarget? target, CancellationToken cancellationToken);
 }
 
 internal sealed class PatientAccessAudit(IUnitOfWork unitOfWork, AuditSettingStore settings, IAuditRecorder recorder) : IPatientAccessAudit
@@ -42,8 +48,12 @@ internal sealed class PatientAccessAudit(IUnitOfWork unitOfWork, AuditSettingSto
     /// </summary>
     private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
 
-    public async Task<PatientOpenDecision> OpenAsync(PatientId patient, bool hasAppointmentToday, string? accessReason, CancellationToken cancellationToken)
+    public Task<PatientOpenDecision> OpenAsync(PatientId patient, bool hasAppointmentToday, string? accessReason, CancellationToken cancellationToken) =>
+        OpenAsync(patient, hasAppointmentToday, accessReason, null, cancellationToken);
+
+    public async Task<PatientOpenDecision> OpenAsync(PatientId patient, bool hasAppointmentToday, string? accessReason, AuditTarget? target, CancellationToken cancellationToken)
     {
+        var viewed = target ?? AuditTarget.OfPatient(patient);
         await unitOfWork.BeginAsync(cancellationToken);
         AccessReason? reason = null;
         if (!string.IsNullOrEmpty(accessReason) && !AccessReason.TryParse(accessReason, out reason))
@@ -53,7 +63,7 @@ internal sealed class PatientAccessAudit(IUnitOfWork unitOfWork, AuditSettingSto
 
         if (hasAppointmentToday)
         {
-            recorder.Record(new AuditEvent(AuditAction.PatientViewed, AuditOutcome.Succeeded) { Patient = patient, Target = AuditTarget.OfPatient(patient) });
+            recorder.Record(new AuditEvent(AuditAction.PatientViewed, AuditOutcome.Succeeded) { Patient = patient, Target = viewed });
             return PatientOpenDecision.Allowed;
         }
 
@@ -63,7 +73,7 @@ internal sealed class PatientAccessAudit(IUnitOfWork unitOfWork, AuditSettingSto
             if (await settings.AccessReasonRequiredAsync(timeout.Token))
             {
                 await recorder.RecordFailureAsync(
-                    new AuditEvent(AuditAction.PatientViewedWithoutAppointment, AuditOutcome.Denied) { Patient = patient, Target = AuditTarget.OfPatient(patient) },
+                    new AuditEvent(AuditAction.PatientViewedWithoutAppointment, AuditOutcome.Denied) { Patient = patient, Target = viewed },
                     timeout.Token);
                 return PatientOpenDecision.ReasonRequired;
             }
@@ -71,7 +81,7 @@ internal sealed class PatientAccessAudit(IUnitOfWork unitOfWork, AuditSettingSto
 
         recorder.Record(new AuditEvent(AuditAction.PatientViewedWithoutAppointment, AuditOutcome.Succeeded)
         {
-            Patient = patient, Target = AuditTarget.OfPatient(patient), AccessReason = reason,
+            Patient = patient, Target = viewed, AccessReason = reason,
         });
         return PatientOpenDecision.Allowed;
     }
