@@ -1,4 +1,4 @@
-最終更新：2026-12-08 508周（#405 のCIが1件（NFR017_1）で落ちたまま。developer-89 を直しで起動し直した）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-08 509周（developer-89 の直しの最中で keep。新規起動・取り込みなし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
