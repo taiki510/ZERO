@@ -62,6 +62,8 @@ export function useBackgroundRead<T extends { readonly patientId: PatientId; rea
   const inFlight = useRef<{ token: number; controller: AbortController; trigger: Trigger } | null>(null)
   const lastReadAt = useRef<number | null>(null)
   const openToken = useRef<string | null>(null)
+  /** この開いた回で、refresh-not-opened の後に人の口へ切り替えたか（開いた回ごとに1回だけ。人の口を繰り返し呼ばない）。 */
+  const fellBack = useRef(false)
   const lastSig = useRef<string | null>(null)
   const parseRef = useRef(parse)
   const sigRef = useRef(signature)
@@ -83,6 +85,9 @@ export function useBackgroundRead<T extends { readonly patientId: PatientId; rea
       // 同じ口の要求を重ねない。自動の読み直しは、前の要求が終わる・時間切れになるまで送らない。人の口の読みは前の要求を取り消して送る。
       // 開いた回の最初の読み（R1）がまだ返っていない間の画面の切り替え（R2）は送らない。患者を開くと同時に画面も変わるので、
       // R2 が R1 を取り消して同じ口を2回読むことになり、開いた直後の読みが不要に重なる（R1 は切り替えの直前に送ったもので十分新しい）。
+      // 自動の読み直しは、人の口の応答の印（openToken）があるときだけ送る。印がない（最初の読みが失敗した、印を拒まれた）ときは送らず、
+      // ［読み直す］・画面の切り替え・自分の書き込みの後の人の口の読みを待つ（自動で人の口を繰り返し呼ばない。無操作の時刻を進めない）。
+      if (automatic && openToken.current === null) return
       if (inFlight.current !== null && inFlight.current.token === mine) {
         if (automatic) return
         if (trigger === 'R2' && inFlight.current.trigger === 'R1') return
@@ -94,6 +99,7 @@ export function useBackgroundRead<T extends { readonly patientId: PatientId; rea
         // 開いた回の最初の読み：前の内容・知らせを捨てて「読み込んでいます」にする。
         lastReadAt.current = null
         openToken.current = null
+        fellBack.current = false
         lastSig.current = null
         setChanged(null)
         setInner({ token: mine, view: { phase: 'loading' } })
@@ -112,10 +118,13 @@ export function useBackgroundRead<T extends { readonly patientId: PatientId; rea
           }
           if (!result.ok) {
             if (result.refreshForbidden) {
-              // 印が使えない：人の口で読み直し、新しい印を受け取る（8.1節）。
+              // 印が使えない：人の口で読み直し、新しい印を受け取る（8.1節）。人の口への切り替えは開いた回ごとに1回だけ。
               openToken.current = null
-              readRef.current('R2')
-              return
+              if (!fellBack.current) {
+                fellBack.current = true
+                readRef.current('R2')
+                return
+              }
             }
             setInner({ token: mine, view: { phase: 'failed', lastReadAt: lastReadAt.current } })
             return
@@ -170,7 +179,9 @@ export function useBackgroundRead<T extends { readonly patientId: PatientId; rea
       const last = lastReadAt.current
       if (last === null || Date.now() - last <= staleAfterMs) return false
       setInner((s) => (s.token === mine && s.view.phase === 'ok' ? { token: mine, view: { phase: 'stale', lastReadAt: last } } : s))
-      read('retry')
+      // すぐ読み直す。refresh の口で送る（無操作の時刻を進めない）。送っている要求があれば取り消さずに、その応答か20秒の時間切れを待つ
+      // （応答の遅いサーバーで、取り消しと送り直しを繰り返さない）。印がなければ送らず、［読み直す］を待つ。
+      read('R4')
       return true
     }
     const visible = () => document.visibilityState !== 'hidden'

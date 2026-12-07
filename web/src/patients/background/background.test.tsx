@@ -5,10 +5,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parsePatientId } from '../patientId'
-import { parseAllergies, type Allergies } from './api'
+import { parseAllergies, parseMedical, type Allergies, type ReadKind } from './api'
 import { AllergyBanner } from './AllergyBanner'
 import { summaryText } from './text'
-import { readTimeoutMs, refreshIntervalMs, staleAfterMs, useBackgroundRead, type OpenRound } from './useBackgroundRead'
+import { readTimeoutMs, refreshIntervalMs, resumeMinimumMs, staleAfterMs, useBackgroundRead, type OpenRound } from './useBackgroundRead'
 
 const staff = { staffId: 's-1', displayName: '架空 医師' }
 const pid = parsePatientId('p-1')!
@@ -171,7 +171,9 @@ describe('#89 開いたままの画面の読み直し（8.1節）', () => {
       await vi.advanceTimersByTimeAsync(10_000)
     })
     expect(out()).toBe('stale')
-    expect(calls.at(-1)?.url).toBe('/api/patients/p-1/allergies') // すぐ人の口で読み直す
+    // すぐ読み直す。refresh の口で送る（無操作の時刻を進めない。PR #405 の臨床安全のレビューの推奨1）
+    expect(calls.at(-1)?.url).toBe('/api/patients/p-1/allergies/refresh')
+    expect(calls.at(-1)?.headers['X-Zero-Open-Token']).toBe('token-1')
   })
 
   it('HZ408_refresh_forbidden_rereads_with_human_endpoint：refresh-not-opened を受けたら人の口で読み直す', async () => {
@@ -194,6 +196,234 @@ describe('#89 開いたままの画面の読み直し（8.1節）', () => {
       await vi.advanceTimersByTimeAsync(refreshIntervalMs)
     })
     expect(out()).toContain('変わりました')
+  })
+})
+
+/** 既往歴・他院の処方薬の応答（7.2節）。'none' は両方「なし（確認済み）」、'present' は他院の処方薬に服用中の件がある。 */
+function medicalBody(patientId: string, state: 'none' | 'present', openToken = 'mtoken-1') {
+  const none = { stateEventId: 'm-1', confirmedAt: '2026-11-02T01:00:00Z', confirmedOn: '2026-11-02', confirmedBy: staff, source: 'self_report', lastCheckedOn: null }
+  const entry = {
+    entryId: 'o-1', versionId: 'ov-1', version: 1, conditionName: null, period: null, note: null, drugName: '架空薬D', dosage: null, prescriber: { kind: 'otc_supplement', name: null },
+    source: 'self_report', endedPeriod: null, lastCheckedOn: null, discontinuedOn: null, discontinuedBy: null, recordedAt: '2026-12-01T00:00:00Z', recordedBy: staff,
+  }
+  return {
+    patientId,
+    medicalHistory: state === 'none' ? { status: 'none_confirmed', stateEventId: 'm-1', noneConfirmation: none, entries: [] } : { status: 'unconfirmed', stateEventId: null, noneConfirmation: null, entries: [] },
+    outsideMedications:
+      state === 'none'
+        ? { status: 'none_confirmed', stateEventId: 'm-2', noneConfirmation: none, activeEntries: [], discontinuedEntries: [] }
+        : { status: 'active_present', stateEventId: 'm-3', noneConfirmation: null, activeEntries: [entry], discontinuedEntries: [] },
+    history: null,
+    openToken,
+  }
+}
+
+/** 読む口の種類ごとに、表示の要約（ok:<内容> か段階）を出す。 */
+function KindHarness({ open, kind }: { open: OpenRound | null; kind: ReadKind }) {
+  const r = useBackgroundRead<{ patientId: ReturnType<typeof parsePatientId> & string; openToken: string | null; text: string }>(
+    open,
+    kind,
+    true,
+    (v) => {
+      if (kind === 'allergies') {
+        const a = parseAllergies(v)
+        return { patientId: a.patientId, openToken: a.openToken, text: summaryText(a) }
+      }
+      const m = parseMedical(v)
+      return { patientId: m.patientId, openToken: m.openToken, text: `${m.medicalHistory.status}/${m.outsideMedications.status}` }
+    },
+    (d) => d.text,
+    () => undefined,
+  )
+  return (
+    <>
+      <p data-testid="out">{r.view.phase === 'ok' ? `ok:${r.view.data.patientId}:${r.view.data.text}` : r.view.phase}</p>
+      <button type="button" onClick={() => r.reread('retry')}>
+        読み直す
+      </button>
+    </>
+  )
+}
+
+const pidB = parsePatientId('p-2')!
+const roundA: OpenRound = { patientId: pid, accessReason: null, token: 1 }
+const roundB: OpenRound = { patientId: pidB, accessReason: null, token: 2 }
+
+describe('#89 遅れて届いた refresh の応答を捨てる（HZ-006・HZ-007。10.5節の表）', () => {
+  let calls: Call[]
+  let respond: (url: string) => Promise<Response> | Response
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    calls = []
+    respond = () => json(body())
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const signal = init?.signal ?? undefined
+        calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string>, signal })
+        // 取り消しを無視して応答を届ける（応答が既に送られていた・取り消しが間に合わなかった場合を模す。届いた応答を捨てるのは画面の照らしの役目）
+        return Promise.resolve(respond(url))
+      }),
+    )
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const out = () => screen.getByTestId('out').textContent ?? ''
+  const flush = () => act(async () => {
+    await vi.advanceTimersByTimeAsync(0)
+  })
+  /** 患者A（なし）・患者B（あり）の応答。 */
+  const bodyOf = (kind: ReadKind, patient: 'p-1' | 'p-2') =>
+    kind === 'allergies'
+      ? patient === 'p-1'
+        ? body({ patientId: 'p-1', summary: { overall: 'none_confirmed', presentCategories: [], unconfirmedCategories: [], noneConfirmedCategories: ['drug', 'food', 'other'], oldestConfirmedOn: '2026-11-02' } })
+        : body({ patientId: 'p-2' })
+      : medicalBody(patient, patient === 'p-1' ? 'none' : 'present')
+
+  const cases = (['allergies', 'medical-background'] as const).flatMap((kind) =>
+    (['R4', 'R5'] as const).flatMap((trigger) => (['ok', 'failed'] as const).map((outcome) => ({ kind, trigger, outcome }))),
+  )
+
+  it.each(cases)(
+    'HZ007_late_refresh_response_of_previous_patient_is_discarded($trigger, $outcome)：$kind の口で、Aの refresh の応答が Bを開いた後に届いても、Bの表示を変えない',
+    async ({ kind, trigger, outcome }) => {
+      respond = (url) => json(bodyOf(kind, url.includes('/p-2/') ? 'p-2' : 'p-1'))
+      const view = render(<KindHarness open={roundA} kind={kind} />)
+      await flush()
+      expect(out()).toMatch(/^ok:p-1:/)
+
+      // Aの refresh を止める
+      let releaseA: (r: Response) => void = () => undefined
+      respond = (url) => (url.includes('/p-1/') ? new Promise<Response>((r) => (releaseA = r)) : json(bodyOf(kind, 'p-2')))
+      const sent = calls.length
+      if (trigger === 'R4') {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(refreshIntervalMs)
+        })
+      } else {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(resumeMinimumMs + 1000)
+          window.dispatchEvent(new Event('focus'))
+        })
+      }
+      expect(calls).toHaveLength(sent + 1)
+      expect(calls.at(-1)?.url).toBe(`/api/patients/p-1/${kind}/refresh`)
+
+      // Bを開く（開いた回が変わる）
+      view.rerender(<KindHarness open={roundB} kind={kind} />)
+      await flush()
+      expect(out()).toMatch(/^ok:p-2:/)
+      const before = out()
+
+      await act(async () => releaseA(outcome === 'ok' ? json(bodyOf(kind, 'p-1')) : json({ type: 'urn:zero:problem:internal-error', status: 500 }, 500)))
+      await flush()
+      expect(out()).toBe(before) // Aの内容も、Aの失敗（読み込めなかった）も、Bに出ない
+    },
+  )
+
+  it.each(['allergies', 'medical-background'] as const)(
+    'HZ006_response_with_other_patient_id_in_same_open_session_shows_unreadable(refresh)：%s の refresh の応答の patientId が開いている患者と違えば、表示に使わず「読み込めなかった」にする',
+    async (kind) => {
+      respond = () => json(bodyOf(kind, 'p-1'))
+      render(<KindHarness open={roundA} kind={kind} />)
+      await flush()
+      expect(out()).toMatch(/^ok:p-1:/)
+      respond = (url) => json(bodyOf(kind, url.endsWith('/refresh') ? 'p-2' : 'p-1')) // 開いた回は同じ（A）なのに、Bの応答
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(refreshIntervalMs)
+      })
+      expect(calls.at(-1)?.url).toBe(`/api/patients/p-1/${kind}/refresh`)
+      expect(out()).toBe('failed')
+    },
+  )
+
+  it('HZ006_response_with_other_patient_id_in_same_open_session_shows_unreadable(7.2)：既往歴・他院の処方薬の人の口の応答の patientId が違えば「読み込めなかった」にする', async () => {
+    respond = () => json(medicalBody('p-2', 'none'))
+    render(<KindHarness open={roundA} kind="medical-background" />)
+    await flush()
+    expect(out()).toBe('failed')
+  })
+})
+
+describe('#89 読み直しが続けて失敗しても人の口を繰り返し呼ばない（PR #405 の臨床安全のレビューの推奨1）', () => {
+  let calls: Call[]
+  let respond: (url: string) => Promise<Response> | Response
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    calls = []
+    respond = () => json(body())
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const signal = init?.signal ?? undefined
+        calls.push({ url, headers: (init?.headers ?? {}) as Record<string, string>, signal })
+        return new Promise<Response>((resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+          void Promise.resolve(respond(url)).then(resolve, reject)
+        })
+      }),
+    )
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const out = () => screen.getByTestId('out').textContent ?? ''
+  const minutes = (n: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(n * 60_000)
+    })
+
+  it('最初の読みが失敗したら、印がないので自動の読み直し（R4・3分の確かめ）を送らない。［読み直す］で人の口を1回読む', async () => {
+    respond = () => json({ type: 'urn:zero:problem:internal-error', status: 500 }, 500)
+    render(<Harness open={{ patientId: pid, accessReason: null, token: 1 }} />)
+    await minutes(10)
+    expect(out()).toBe('failed')
+    expect(calls.map((c) => c.url)).toEqual(['/api/patients/p-1/allergies'])
+  })
+
+  it('refresh-not-opened の後の人の口への切り替えは、開いた回ごとに1回だけ', async () => {
+    respond = (url) => (url.endsWith('/refresh') ? json({ type: 'urn:zero:problem:refresh-not-opened', status: 403 }, 403) : json(body({ openToken: 'token-2' })))
+    render(<Harness open={{ patientId: pid, accessReason: null, token: 1 }} />)
+    await minutes(10)
+    // R1 → refresh（403）→ 人の口（1回だけ）→ refresh（403）→ 印を捨てて「読み込めなかった」。その後は送らない
+    expect(calls.map((c) => c.url)).toEqual(['/api/patients/p-1/allergies', '/api/patients/p-1/allergies/refresh', '/api/patients/p-1/allergies', '/api/patients/p-1/allergies/refresh'])
+    expect(out()).toBe('failed')
+  })
+
+  it('3分を超えた後も、送っている読み直しを取り消して送り直さない（応答の遅いサーバーでも回復する）', async () => {
+    render(<KindHarness open={roundA} kind="allergies" />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    respond = () => new Promise<Response>((r) => window.setTimeout(() => r(json(body())), 15_000)) // 15秒で返す
+    vi.setSystemTime(Date.now() + staleAfterMs + 1000)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(out()).toBe('stale')
+    const sent = calls.length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000) // 次の3分の確かめ（10秒ごと）でも取り消さない
+    })
+    expect(calls).toHaveLength(sent)
+    expect(calls.at(-1)?.signal?.aborted).toBe(false)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+    expect(out()).toMatch(/^ok:/)
   })
 })
 

@@ -2,7 +2,7 @@
 // 状態は文字のラベルで出し、「未確認」には「（記録がありません）」を添える。見える範囲の外の分類は「この職種では表示しない」とだけ出す。
 // 読み込み中・読み込めなかった・3分を超えて読み直せていないときは、分類の行・件・「なし」・操作を出さない（13.9）。
 // 操作の出し分けは表示の補助で、許可はサーバーが決める。書き込みの応答（2xx・409）の後は R3 で読み直す。409 のときは入力を残す（13.7）。
-import { useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useHasPermission } from '../../auth/permissions'
 import { UnauthorizedError } from '../../auth/session'
 import { ForbiddenError, NetworkError, type ApiResult, type PatientId } from '../api'
@@ -72,22 +72,38 @@ function conflictText(type: string, status: number): string {
   }
 }
 
-type Outcome = { ok: true } | { ok: false; message: string; errors: Record<string, string> }
+type Outcome = { ok: true } | { ok: false; message: string; errors: Record<string, string>; conflict: boolean }
+
+/** 確かめのダイアログの入力（取り消しの理由・服用終了の時期・「なし」の出どころ）。409 でダイアログを閉じても残す（13.7節）。 */
+export type DialogInputs = { readonly reason: string; readonly ended: string; readonly source: string }
+const noInputs: DialogInputs = { reason: '', ended: '', source: '' }
+
+/** 409 で閉じたダイアログの入力を、同じ操作の対象（件・分類）のダイアログを開き直したときに戻すための鍵。 */
+type Kept = { readonly key: string; readonly inputs: DialogInputs }
+
+/** 知らせを出したら、知らせにフォーカスを置く（13.7節。ダイアログを閉じて元の要素が無くなったとき。UI-7-6）。 */
+function useFocusOnNotice(message: { kind: 'done' | 'error'; text: string; focus?: boolean } | null) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (message?.focus === true) ref.current?.focus()
+  }, [message])
+  return ref
+}
 
 /** 書き込みを送り、結果を Outcome にする。401 は onUnauthorized、通信の失敗は「分からない」として扱う。 */
 async function send(run: () => Promise<ApiResult<WriteMeta>>, onUnauthorized: () => void): Promise<Outcome> {
   try {
     const r = await run()
     if (r.ok) return { ok: true }
-    return { ok: false, message: conflictText(r.problem.type, r.problem.status), errors: r.problem.errors }
+    return { ok: false, message: conflictText(r.problem.type, r.problem.status), errors: r.problem.errors, conflict: r.problem.status === 409 }
   } catch (e) {
     if (e instanceof UnauthorizedError) {
       onUnauthorized()
-      return { ok: false, message: '', errors: {} }
+      return { ok: false, message: '', errors: {}, conflict: false }
     }
-    if (e instanceof ForbiddenError) return { ok: false, message: 'この操作をする権限がありません。', errors: {} }
-    if (e instanceof NetworkError) return { ok: false, message: '記録できたかどうか分かりません。通信を確かめて、もう一度同じ操作をしてください（二重には記録されません）。', errors: {} }
-    return { ok: false, message: '記録できませんでした。時間をおいてもう一度操作してください。', errors: {} }
+    if (e instanceof ForbiddenError) return { ok: false, message: 'この操作をする権限がありません。', errors: {}, conflict: false }
+    if (e instanceof NetworkError) return { ok: false, message: '記録できたかどうか分かりません。通信を確かめて、もう一度同じ操作をしてください（二重には記録されません）。', errors: {}, conflict: false }
+    return { ok: false, message: '記録できませんでした。時間をおいてもう一度操作してください。', errors: {}, conflict: false }
   }
 }
 
@@ -178,6 +194,8 @@ type AllergyDialog =
   | { kind: 'retract'; category: Category; entry: AllergyEntry }
   | { kind: 'none'; category: Category; stateEventId: string | null }
 
+const allergyDialogKey = (d: AllergyDialog) => (d.kind === 'none' ? `none:${d.category}` : `${d.kind}:${d.entry.entryId}`)
+
 export function AllergySection({
   who,
   view,
@@ -199,12 +217,15 @@ export function AllergySection({
   const [adding, setAdding] = useState<{ category: Category; cause: string; symptom: string; requestId: string } | null>(null)
   const [editing, setEditing] = useState<{ category: Category; entry: AllergyEntry; cause: string; symptom: string } | null>(null)
   const [dialog, setDialog] = useState<AllergyDialog | null>(null)
-  const [message, setMessage] = useState<{ kind: 'done' | 'error'; text: string } | null>(null)
+  const [kept, setKept] = useState<Kept | null>(null)
+  const [message, setMessage] = useState<{ kind: 'done' | 'error'; text: string; focus?: boolean } | null>(null)
+  const noticeRef = useFocusOnNotice(message)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<readonly HistoryItem[] | 'loading' | 'failed' | null>(null)
 
-  const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void) => {
+  /** fromDialog：確かめのダイアログから送ったときの、ダイアログの鍵と入力。409 ならダイアログを閉じて入力を残す（13.7節）。 */
+  const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, fromDialog?: Kept) => {
     if (busy) return
     setBusy(true)
     setMessage(null)
@@ -213,14 +234,26 @@ export function AllergySection({
     onWritten()
     if (r.ok) {
       setErrors({})
+      setKept(null)
       setMessage({ kind: 'done', text: done })
       after()
       if (history !== null) void showHistory()
     } else if (r.message !== '') {
       setErrors(r.errors)
-      setMessage({ kind: 'error', text: r.message })
+      if (r.conflict && fromDialog !== undefined) {
+        // ダイアログは開いたときの版を持つので、開いたままにすると同じ古い版で送り直して必ず 409 になり、知らせもダイアログの裏に隠れる。
+        // 閉じて、読み直した最新の内容の上に知らせを出し、入力は開き直したときに戻す。訂正の入力（編集の段）は閉じずに残す。
+        setDialog(null)
+        setKept(fromDialog)
+        setMessage({ kind: 'error', text: r.message, focus: true })
+      } else {
+        setMessage({ kind: 'error', text: r.message })
+      }
     }
   }
+
+  const openDialog = (d: AllergyDialog) => setDialog(d)
+  const initialOf = (d: AllergyDialog): DialogInputs => (kept !== null && kept.key === allergyDialogKey(d) ? kept.inputs : noInputs)
 
   const showHistory = async () => {
     setHistory('loading')
@@ -242,7 +275,11 @@ export function AllergySection({
         <SectionWho id="allergy-who" who={who} />
         {view.phase === 'ok' && <span className="background-time">（{hhmm(view.readAt)} 時点）</span>}
       </div>
-      {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
+      {message !== null && (
+        <div ref={noticeRef} tabIndex={-1}>
+          <Notice kind={message.kind}>{message.text}</Notice>
+        </div>
+      )}
       {view.phase !== 'ok' ? (
         view.phase === 'off' ? null : <Unreadable title="アレルギー" view={view} onReread={onReread} />
       ) : (
@@ -289,7 +326,7 @@ export function AllergySection({
                               症状
                               <input value={editing.symptom} onChange={(ev) => setEditing({ ...editing, symptom: ev.target.value })} />
                             </label>
-                            <button type="button" disabled={editing.cause.trim() === ''} onClick={() => setDialog({ kind: 'correct', ...editing })}>
+                            <button type="button" disabled={editing.cause.trim() === ''} onClick={() => openDialog({ kind: 'correct', category: editing.category, entry: e, cause: editing.cause, symptom: editing.symptom })}>
                               訂正を確かめる
                             </button>
                             <button type="button" onClick={() => setEditing(null)}>
@@ -307,7 +344,7 @@ export function AllergySection({
                                 <button type="button" onClick={() => setEditing({ category, entry: e, cause: e.cause, symptom: e.symptom ?? '' })}>
                                   直す
                                 </button>
-                                <button type="button" onClick={() => setDialog({ kind: 'retract', category, entry: e })}>
+                                <button type="button" onClick={() => openDialog({ kind: 'retract', category, entry: e })}>
                                   取り消す
                                 </button>
                               </span>
@@ -360,7 +397,7 @@ export function AllergySection({
                           {c.entries.length === 0 && (
                             <>
                               <span className="spacer" />
-                              <button type="button" onClick={() => setDialog({ kind: 'none', category, stateEventId: c.stateEventId })}>
+                              <button type="button" onClick={() => openDialog({ kind: 'none', category, stateEventId: c.stateEventId })}>
                                 {c.noneConfirmation !== null ? 'なし（確認済み）を記録し直す' : 'なし（確認済み）を記録する'}
                               </button>
                             </>
@@ -383,15 +420,22 @@ export function AllergySection({
       )}
       {dialog !== null && (
         <AllergyDialogView
+          key={allergyDialogKey(dialog)}
           who={who}
           dialog={dialog}
+          initial={initialOf(dialog)}
           busy={busy}
           onCancel={() => setDialog(null)}
-          onRun={(op, done) =>
-            void run(op, done, () => {
-              setDialog(null)
-              setEditing(null)
-            })
+          onRun={(op, done, inputs) =>
+            void run(
+              op,
+              done,
+              () => {
+                setDialog(null)
+                setEditing(null)
+              },
+              { key: allergyDialogKey(dialog), inputs },
+            )
           }
         />
       )}
@@ -402,18 +446,21 @@ export function AllergySection({
 function AllergyDialogView({
   who,
   dialog,
+  initial,
   busy,
   onCancel,
-  onRun,
+  onRun: runWith,
 }: {
   who: Who
   dialog: AllergyDialog
+  initial: DialogInputs
   busy: boolean
   onCancel: () => void
-  onRun: (op: () => Promise<ApiResult<WriteMeta>>, done: string) => void
+  onRun: (op: () => Promise<ApiResult<WriteMeta>>, done: string, inputs: DialogInputs) => void
 }) {
-  const [reason, setReason] = useState('')
-  const [source, setSource] = useState('')
+  const [reason, setReason] = useState(initial.reason)
+  const [source, setSource] = useState(initial.source)
+  const onRun = (op: () => Promise<ApiResult<WriteMeta>>, done: string) => runWith(op, done, { reason, ended: '', source })
   const first = useRef<HTMLButtonElement>(null)
   const target = `${who.name}（患者ID ${formatPatientNumber(who.patientNumber)}）`
   const label = categoryLabels[dialog.category]
@@ -594,6 +641,8 @@ type MedDialog =
   | { kind: 'discontinue'; entry: MedicalEntry }
   | { kind: 'none'; section: MedicalSection; stateEventId: string | null }
 
+const medDialogKey = (d: MedDialog) => (d.kind === 'none' ? `none:${d.section}` : `${d.kind}:${d.entry.entryId}`)
+
 const sectionLabels: Record<MedicalSection, string> = { medical_history: '既往歴', outside_medication: '他院の処方薬' }
 
 
@@ -620,7 +669,9 @@ export function MedicalSectionView({
   const [adding, setAdding] = useState<{ section: MedicalSection; form: MedForm; requestId: string } | null>(null)
   const [editing, setEditing] = useState<{ section: MedicalSection; entry: MedicalEntry; form: MedForm } | null>(null)
   const [dialog, setDialog] = useState<MedDialog | null>(null)
-  const [message, setMessage] = useState<{ kind: 'done' | 'error'; text: string } | null>(null)
+  const [kept, setKept] = useState<Kept | null>(null)
+  const [message, setMessage] = useState<{ kind: 'done' | 'error'; text: string; focus?: boolean } | null>(null)
+  const noticeRef = useFocusOnNotice(message)
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<readonly HistoryItem[] | 'loading' | 'failed' | null>(null)
 
@@ -635,7 +686,8 @@ export function MedicalSectionView({
     }
   }
 
-  const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void) => {
+  /** fromDialog：確かめのダイアログから送ったときの、ダイアログの鍵と入力。409 ならダイアログを閉じて入力を残す（13.7節。節K1 と同じ）。 */
+  const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, fromDialog?: Kept) => {
     if (busy) return
     setBusy(true)
     setMessage(null)
@@ -643,11 +695,18 @@ export function MedicalSectionView({
     setBusy(false)
     onWritten()
     if (r.ok) {
+      setKept(null)
       setMessage({ kind: 'done', text: done })
       after()
       if (history !== null) void showHistory()
     } else if (r.message !== '') {
-      setMessage({ kind: 'error', text: r.message })
+      if (r.conflict && fromDialog !== undefined) {
+        setDialog(null)
+        setKept(fromDialog)
+        setMessage({ kind: 'error', text: r.message, focus: true })
+      } else {
+        setMessage({ kind: 'error', text: r.message })
+      }
     }
   }
 
@@ -789,7 +848,11 @@ export function MedicalSectionView({
         <SectionWho id="medical-who" who={who} />
         {view.phase === 'ok' && <span className="background-time">（{hhmm(view.readAt)} 時点）</span>}
       </div>
-      {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
+      {message !== null && (
+        <div ref={noticeRef} tabIndex={-1}>
+          <Notice kind={message.kind}>{message.text}</Notice>
+        </div>
+      )}
       {view.phase !== 'ok' ? (
         view.phase === 'off' ? null : <Unreadable title="既往歴・他院の処方薬" view={view} onReread={onReread} />
       ) : collapsible && collapsed ? (
@@ -816,15 +879,50 @@ export function MedicalSectionView({
           {Array.isArray(history) && <HistoryList items={history} groupLabel={(g) => sectionLabels[g as MedicalSection] ?? g} />}
         </>
       )}
-      {dialog !== null && <MedDialogView who={who} dialog={dialog} busy={busy} onCancel={() => setDialog(null)} onRun={(op, done) => void run(op, done, () => { setDialog(null); setEditing(null) })} />}
+      {dialog !== null && (
+        <MedDialogView
+          key={medDialogKey(dialog)}
+          who={who}
+          dialog={dialog}
+          initial={kept !== null && kept.key === medDialogKey(dialog) ? kept.inputs : noInputs}
+          busy={busy}
+          onCancel={() => setDialog(null)}
+          onRun={(op, done, inputs) =>
+            void run(
+              op,
+              done,
+              () => {
+                setDialog(null)
+                setEditing(null)
+              },
+              { key: medDialogKey(dialog), inputs },
+            )
+          }
+        />
+      )}
     </section>
   )
 }
 
-function MedDialogView({ who, dialog, busy, onCancel, onRun }: { who: Who; dialog: MedDialog; busy: boolean; onCancel: () => void; onRun: (op: () => Promise<ApiResult<WriteMeta>>, done: string) => void }) {
-  const [reason, setReason] = useState('')
-  const [ended, setEnded] = useState('')
-  const [source, setSource] = useState('')
+function MedDialogView({
+  who,
+  dialog,
+  initial,
+  busy,
+  onCancel,
+  onRun: runWith,
+}: {
+  who: Who
+  dialog: MedDialog
+  initial: DialogInputs
+  busy: boolean
+  onCancel: () => void
+  onRun: (op: () => Promise<ApiResult<WriteMeta>>, done: string, inputs: DialogInputs) => void
+}) {
+  const [reason, setReason] = useState(initial.reason)
+  const [ended, setEnded] = useState(initial.ended)
+  const [source, setSource] = useState(initial.source)
+  const onRun = (op: () => Promise<ApiResult<WriteMeta>>, done: string) => runWith(op, done, { reason, ended, source })
   const target = `${who.name}（患者ID ${formatPatientNumber(who.patientNumber)}）`
   const actions = (label: string, disabled: boolean, op: () => Promise<ApiResult<WriteMeta>>, done: string, danger = false) => (
     <div className="dialog-actions">
