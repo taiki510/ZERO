@@ -90,7 +90,7 @@ public sealed class Issue89MedicalBackgroundAcceptanceTests : BackgroundTestBase
         Assert.True(c.IsSuccessStatusCode);
         var v2 = (string)(await JsonOf(c))!["versionId"]!;
         Assert.Equal(2, await CountRowsAsync(VersionTable(kind), tenant));
-        Assert.Contains("架空旧名", (await ReadMedicalAsync(s.Doctor, pid, "history"))["history"]!.ToJsonString());
+        Assert.Contains("架空旧名", Text((await ReadMedicalAsync(s.Doctor, pid, "history"))["history"]!));
 
         Assert.Equal(HttpStatusCode.BadRequest, (await RetractAsync(s.Doctor, pid, kind, e.EntryId, v2, "  ")).StatusCode);
         Assert.Equal(2, await CountRowsAsync(VersionTable(kind), tenant));

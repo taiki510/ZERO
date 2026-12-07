@@ -199,7 +199,7 @@ public sealed class Issue89AllergyAcceptanceTests : BackgroundTestBase
         var now = ActiveEntries(await SectionOfAsync(s.Doctor, pid, K.Drug), K.Drug).Single()!;
         Assert.Equal("架空薬A訂正後", (string)now["cause"]!);
         Assert.Equal(2, (int)now["version"]!);
-        var history = (await ReadAllergiesAsync(s.Doctor, pid, "history"))["history"]!.ToJsonString();
+        var history = Text((await ReadAllergiesAsync(s.Doctor, pid, "history"))["history"]!);
         Assert.Contains("架空薬A\"", history); // 前の内容が残る
         Assert.Contains("架空薬A訂正後", history);
     }
@@ -236,7 +236,7 @@ public sealed class Issue89AllergyAcceptanceTests : BackgroundTestBase
         Assert.Equal("unconfirmed", await StatusAsync(s.Doctor, pid, K.Drug));
         Assert.Equal("unconfirmed", (string)(await ReadAllergiesAsync(s.Doctor, pid))["summary"]!["overall"]!);
         // 取り消した理由が履歴に残る
-        Assert.Contains("誤って記録した", (await ReadAllergiesAsync(s.Doctor, pid, "history"))["history"]!.ToJsonString());
+        Assert.Contains("誤って記録した", Text((await ReadAllergiesAsync(s.Doctor, pid, "history"))["history"]!));
     }
 
     [Fact]
@@ -514,7 +514,7 @@ public sealed class Issue89AllergyAcceptanceTests : BackgroundTestBase
         var json = await ReadAllergiesAsync(s.Doctor, a);
         Assert.Equal("present", (string)LinkOf(json, b)["allergyInVisibleScope"]!);
         // 相手の中身・件数・状態の文字は返さない
-        var text = LinkOf(json, b).ToJsonString();
+        var text = Text(LinkOf(json, b));
         Assert.DoesNotContain(Marker, text);
         Assert.True(await CountAuditAsync(tenant, "patient.linked_allergy_checked", b) >= 1); // 相手の患者IDで記録
     }
@@ -612,14 +612,14 @@ public sealed class Issue89AllergyAcceptanceTests : BackgroundTestBase
         var e = await CreateOkAsync(s.Nurse, pid, K.Drug, "架空薬A");
         Assert.True((await CorrectEntryAsync(s.Doctor, pid, K.Drug, e.EntryId, e.VersionId, "架空薬A訂正後")).IsSuccessStatusCode);
         await NoneOkAsync(s.Doctor, pid, K.Food);
-        var viewsBefore = await CountAuditAsync(tenant, "patient.viewed", pid);
+        var viewsBefore = await CountViewsAsync(tenant, pid);
         await ReadAllergiesAsync(s.Doctor, pid);
 
         Assert.Equal(1, await CountAuditAsync(tenant, "patient.background_entry_created", pid));
         Assert.Equal(1, await CountAuditAsync(tenant, "patient.background_entry_corrected", pid));
         Assert.Equal(1, await CountAuditAsync(tenant, "patient.background_none_confirmed", pid));
         Assert.Equal(0, await CountAuditAsync(tenant, "patient.background_entry_created", other));
-        Assert.Equal(viewsBefore + 1, await CountAuditAsync(tenant, "patient.viewed", pid)); // 1回の閲覧は1件
+        Assert.Equal(viewsBefore + 1, await CountViewsAsync(tenant, pid)); // 1回の閲覧は1件
         Assert.False(await AuditRowsContainAsync(tenant, "架空薬A"));
         AssertLogsDoNotContain("架空薬A", "全身の発疹");
     }

@@ -127,13 +127,13 @@ public sealed class Issue89BackgroundSafetyAcceptanceTests : BackgroundTestBase
         var a = await NewPatientAsync(s.Clerk, 1);
         var b = await NewPatientAsync(s.Clerk, 2);
         var eb = await CreateOkAsync(s.Doctor, b, kind, "架空薬B専用");
-        var viewsA = await CountAuditAsync(tenant, "patient.viewed", a);
+        var viewsA = await CountViewsAsync(tenant, a);
 
         var r = await s.Doctor.GetAsync($"{EntriesBase(a, kind)}/{eb.EntryId}");
         Assert.Equal(HttpStatusCode.NotFound, r.StatusCode);
         await AssertBodyHasNoContentAsync(r, "架空薬B専用");
-        Assert.Equal(viewsA, await CountAuditAsync(tenant, "patient.viewed", a));
-        Assert.Equal(0, await CountAuditAsync(tenant, "patient.viewed", b)); // 患者Bを閲覧として残してもいない
+        Assert.Equal(viewsA, await CountViewsAsync(tenant, a));
+        Assert.Equal(0, await CountViewsAsync(tenant, b)); // 患者Bを閲覧として残してもいない
     }
 
     [Fact]
@@ -437,14 +437,14 @@ public sealed class Issue89BackgroundSafetyAcceptanceTests : BackgroundTestBase
         var (tenant, s) = await SetUpStaffAsync();
         var pid = await NewPatientAsync(s.Clerk, 1);
         await CreateOkAsync(s.Doctor, pid, kind == "allergies" ? K.Drug : K.History, "架空薬秘密");
-        var viewed = await CountAuditAsync(tenant, "patient.viewed", null);
+        var viewed = await CountViewsAsync(tenant, null);
         var denied = await CountAuditAsync(tenant, "authorization.denied", null);
 
         var r = await RefreshAsync(s.Doctor, pid, kind, null);
         Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode);
         Assert.Equal(Urn("refresh-not-opened"), ProblemType(await JsonOf(r)));
         await AssertBodyHasNoContentAsync(r, "架空薬秘密");
-        Assert.Equal(viewed, await CountAuditAsync(tenant, "patient.viewed", null)); // 閲覧として残さない
+        Assert.Equal(viewed, await CountViewsAsync(tenant, null)); // 閲覧として残さない
         Assert.Equal(denied + 1, await CountAuditAsync(tenant, "authorization.denied", null));
     }
 
@@ -471,7 +471,7 @@ public sealed class Issue89BackgroundSafetyAcceptanceTests : BackgroundTestBase
             "other-staff" => await OpenTokenAsync(s.Nurse, a, kind),
             _ => (await OpenTokenAsync(s.Doctor, a, kind)) is var t ? t[..^2] + (t.EndsWith("AA", StringComparison.Ordinal) ? "BB" : "AA") : "",
         };
-        var viewed = await CountAuditAsync(tenant, "patient.viewed", null);
+        var viewed = await CountViewsAsync(tenant, null);
         var denied = await CountAuditAsync(tenant, "authorization.denied", null);
         await OpenTokenAsync(s.Doctor, a, kind); // ここで人の閲覧が1件増える
         viewed++;
@@ -479,7 +479,7 @@ public sealed class Issue89BackgroundSafetyAcceptanceTests : BackgroundTestBase
         var r = await RefreshAsync(s.Doctor, a, kind, token);
         Assert.Equal(HttpStatusCode.Forbidden, r.StatusCode);
         Assert.Equal(Urn("refresh-not-opened"), ProblemType(await JsonOf(r)));
-        Assert.Equal(viewed, await CountAuditAsync(tenant, "patient.viewed", null));
+        Assert.Equal(viewed, await CountViewsAsync(tenant, null));
         Assert.Equal(denied + 1, await CountAuditAsync(tenant, "authorization.denied", null));
     }
 
@@ -492,12 +492,12 @@ public sealed class Issue89BackgroundSafetyAcceptanceTests : BackgroundTestBase
         var (tenant, s) = await SetUpStaffAsync();
         var pid = await NewPatientAsync(s.Clerk, 1);
         var token = await OpenTokenAsync(s.Doctor, pid, kind);
-        var viewed = await CountAuditAsync(tenant, "patient.viewed", pid);
+        var viewed = await CountViewsAsync(tenant, pid);
 
         var r = await RefreshAsync(s.Doctor, pid, kind, token);
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         Assert.Null((await JsonOf(r))!["openToken"]); // 印を延ばす道を作らない
-        Assert.Equal(viewed + 1, await CountAuditAsync(tenant, "patient.viewed", pid)); // 読み直しも閲覧として1件
+        Assert.Equal(viewed + 1, await CountViewsAsync(tenant, pid)); // 読み直しも閲覧として1件
     }
 
     // ---------- 順番を乱数で入れ替えても成り立つ（design-and-verification 3.5。種は固定） ----------
@@ -644,7 +644,7 @@ public sealed class Issue89BackgroundSafetyAcceptanceTests : BackgroundTestBase
 
             for (var i = 0; i < 3; i++)
             {
-                var text = (await ReadAllergiesAsync(s.Doctor, pids[i])).ToJsonString() + (await ReadMedicalAsync(s.Doctor, pids[i])).ToJsonString();
+                var text = Text(await ReadAllergiesAsync(s.Doctor, pids[i])) + Text(await ReadMedicalAsync(s.Doctor, pids[i]));
                 for (var j = 0; j < 3; j++)
                     foreach (var t in written[j])
                         Assert.True(text.Contains(t, StringComparison.Ordinal) == (i == j), Fail($"患者{i}の読みに患者{j}の印 {t} の有無が合わない"));
@@ -695,8 +695,8 @@ public sealed class Issue89BackgroundSafetyAcceptanceTests : BackgroundTestBase
                     break;
             }
 
-            var textA = (await ReadAllergiesAsync(sa.Doctor, pidA)).ToJsonString() + (await ReadMedicalAsync(sa.Doctor, pidA)).ToJsonString();
-            var textB = (await ReadAllergiesAsync(sb.Doctor, pidB)).ToJsonString() + (await ReadMedicalAsync(sb.Doctor, pidB)).ToJsonString();
+            var textA = Text(await ReadAllergiesAsync(sa.Doctor, pidA)) + Text(await ReadMedicalAsync(sa.Doctor, pidA));
+            var textB = Text(await ReadAllergiesAsync(sb.Doctor, pidB)) + Text(await ReadMedicalAsync(sb.Doctor, pidB));
             Assert.True(!textA.Contains(tagB, StringComparison.Ordinal) && !textA.Contains(pidB, StringComparison.Ordinal), Fail("Aの読みにBの目印が出た"));
             Assert.True(!textB.Contains(tagA, StringComparison.Ordinal) && !textB.Contains(pidA, StringComparison.Ordinal), Fail("Bの読みにAの目印が出た"));
         }

@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
@@ -188,6 +190,21 @@ public abstract class BackgroundTestBase : PatientsTestBase
         foreach (var t in texts) Assert.DoesNotContain(t, text, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// 閲覧の記録の件数（patientId を渡すとその患者の分）。設計メモ 9節のとおり、記録は既存の patient.viewed（今日の受付がある）か
+    /// patient.viewed_without_appointment（ない）の1件なので、両方を数える。試験の患者には受付がないので、増えるのは後者。
+    /// </summary>
+    protected async Task<long> CountViewsAsync(TestTenant tenant, string? patientId) =>
+        await CountAuditAsync(tenant, "patient.viewed", patientId) + await CountAuditAsync(tenant, "patient.viewed_without_appointment", patientId);
+
+    private static readonly JsonSerializerOptions Unescaped = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>
+    /// 応答の一部を、日本語を \uXXXX にしない文字列にする（文字の有無の照らし用）。既定の ToJsonString() は日本語を逃がすので、
+    /// Contains は正しい実装でも落ち、DoesNotContain は何も確かめない（lessons の「試験」）。
+    /// </summary>
+    protected static string Text(JsonNode node) => node.ToJsonString(Unescaped);
+
     /// <summary>応答から、読むたびに変わる項目（readAt・openToken）を除いた文字列。範囲の外の分類で応答が変わらないことの比較用。</summary>
     protected static string Stable(JsonNode json)
     {
@@ -197,15 +214,16 @@ public abstract class BackgroundTestBase : PatientsTestBase
         return copy.ToJsonString();
     }
 
-    /// <summary>試験の補助：台帳の件数と件の数を食い違わせる（所有者の権限からアレルギーの件の版の行を消す。10.2節の REQ-205 の10・7）。</summary>
+    /// <summary>試験の補助：台帳の件数と件の数を食い違わせる（管理用の接続でアレルギーの件の版の行を消す。10.2節の REQ-205 の10・7）。</summary>
     protected async Task BreakAllergyCountAsync(TestTenant tenant, string patientId)
     {
-        await using var connection = new Npgsql.NpgsqlConnection(Root.Database.OwnerConnectionString);
+        // 表は FORCE ROW LEVEL SECURITY なので、所有者の接続では行が見えず0行しか消えない。管理用の接続で消し、食い違いを作れたことを確かめる。
+        await using var connection = new Npgsql.NpgsqlConnection(Root.Database.AdminConnectionString);
         await connection.OpenAsync(Ct);
         await using var command = new Npgsql.NpgsqlCommand("DELETE FROM patients.allergy_entry_version WHERE tenant_id = @t AND patient_id = @p", connection);
         command.Parameters.AddWithValue("t", tenant.Id);
         command.Parameters.AddWithValue("p", Guid.Parse(patientId));
-        await command.ExecuteNonQueryAsync(Ct);
+        Assert.True(await command.ExecuteNonQueryAsync(Ct) > 0, "食い違いを作れなかった（件の版の行が消えていない）");
     }
 }
 
