@@ -1,4 +1,4 @@
-最終更新：2026-12-08 540周（qa-308 の結果を読み、#308 の実装に developer を起動。経緯は `docs/status/cycle-log.md` と git の履歴にある。）
+最終更新：2026-12-08 541周（developer-308 を続けさせる。新規起動なし。経緯は `docs/status/cycle-log.md` と git の履歴にある。）
 
 PMはサイクルの始めにこの節を読む。
 
