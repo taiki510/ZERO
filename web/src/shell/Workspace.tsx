@@ -27,6 +27,10 @@ import { AppointmentListScreen } from '../appointments/AppointmentListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
 import { Dialog, Notice } from '../patients/ui'
 import { PatientBanner, type PatientRef } from './PatientBanner'
+import { parseAllergies, parseMedical, type Allergies, type MedicalBackground } from '../patients/background/api'
+import { AllergyBanner } from '../patients/background/AllergyBanner'
+import { AllergySection, MedicalSectionView } from '../patients/background/Sections'
+import { useBackgroundRead } from '../patients/background/useBackgroundRead'
 import { SystemStatusPanel } from './SystemStatusPanel'
 
 type Props = {
@@ -68,7 +72,17 @@ const PERM = {
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
   appointments: 'appointment.manage.view',
   nutritionAppointments: 'appointment.manage.nutrition.view',
+  /** アレルギー（薬・その他）と既往歴・他院の処方薬を見る（docs/specs/patient-background.md 5.4節）。 */
+  allergy: 'allergy.record.view',
+  /** 食物アレルギーを見る。 */
+  foodAllergy: 'allergy.record.food.view',
 } as const
+
+/** 読み直しで「変わった」を見分けるための印（まとめ・区分の版・件の版。8.1節）。 */
+const allergySignature = (a: Allergies) =>
+  JSON.stringify([a.summary, a.categories.map((c) => [c.category, c.stateEventId, c.entries.map((e) => e.versionId)]), a.linkedPatients])
+const medicalSignature = (m: MedicalBackground) =>
+  JSON.stringify([m.medicalHistory, m.outsideMedications].map((s) => [s.status, s.stateEventId, s.entries.map((e) => e.versionId), s.discontinuedEntries.map((e) => e.versionId)]))
 
 export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, onLock, onLogout }: Props) {
   const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
@@ -126,6 +140,20 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const openedToken = useRef(0)
 
   const env = useMemo(() => ({ onUnauthorized, onForbidden: onForbidden ?? (() => undefined) }), [onUnauthorized, onForbidden])
+
+  // アレルギー（帯2・節K1）と既往歴・他院の処方薬（節K2）。開いた回ごとに読み、開いたままの画面で読み直す（8.1節）。
+  const round = opened === null ? null : { patientId: opened.ref.patientId, accessReason: opened.ref.accessReason, token: opened.token }
+  const allergy = useBackgroundRead(round, 'allergies', can(PERM.allergy) || can(PERM.foodAllergy), parseAllergies, allergySignature, onUnauthorized)
+  const medicalVisible = view === 'patient' || view === 'exam'
+  const medical = useBackgroundRead(round, 'medical-background', can(PERM.allergy) && medicalVisible, parseMedical, medicalSignature, onUnauthorized)
+  // R2：開いている患者の中で画面を切り替えたとき、帯のアレルギーを読み直す（前の内容は出したまま）。
+  const lastView = useRef(view)
+  const rereadAllergy = allergy.reread
+  useEffect(() => {
+    if (lastView.current === view) return
+    lastView.current = view
+    rereadAllergy('R2')
+  }, [view, rereadAllergy])
 
   useEffect(() => {
     onPatientChange?.(opened?.ref ?? null)
@@ -592,6 +620,27 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             notice={bannerNotice}
             onOpenLinked={openLinked}
             onShowLinks={() => document.getElementById('links-title')?.scrollIntoView()}
+            allergy={
+              bannerPatient === null ? null : (
+                <AllergyBanner
+                  view={allergy.view}
+                  linkedFromDetail={bannerPatient.linkedPatients}
+                  changedAt={allergy.changedAt}
+                  onDismissChanged={allergy.dismissChanged}
+                  onReread={() => allergy.reread('retry')}
+                  onOpenSection={() => {
+                    allergy.dismissChanged()
+                    const focus = () => window.setTimeout(() => document.getElementById('allergy-title')?.focus(), 0)
+                    if (view === 'patient') focus()
+                    else
+                      guard(() => {
+                        setView('patient')
+                        focus()
+                      })
+                  }}
+                />
+              )
+            }
           />
         </header>
         <div className="workspace-body">
@@ -661,6 +710,25 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 onOpenOther={openFromList}
                 onDirtyChange={setPatientDirty}
                 onReviewRecorded={loadCount}
+                background={
+                  <>
+                    <AllergySection
+                      who={{ patientId: opened.ref.patientId, name: opened.detail.name, patientNumber: opened.detail.patientNumber, accessReason: opened.ref.accessReason }}
+                      view={allergy.view}
+                      onWritten={() => allergy.reread('R3')}
+                      onReread={() => allergy.reread('retry')}
+                      onUnauthorized={onUnauthorized}
+                    />
+                    <MedicalSectionView
+                      who={{ patientId: opened.ref.patientId, name: opened.detail.name, patientNumber: opened.detail.patientNumber, accessReason: opened.ref.accessReason }}
+                      view={medical.view}
+                      hidden={!can(PERM.allergy)}
+                      onWritten={() => medical.reread('R3')}
+                      onReread={() => medical.reread('retry')}
+                      onUnauthorized={onUnauthorized}
+                    />
+                  </>
+                }
               />
             )}
             {view === 'exam' && exam !== null && opened !== null && opened.ref.patientId === exam.patientId && (
@@ -671,6 +739,17 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 onBack={() => go('reception')}
                 onDirtyChange={setExamDirty}
                 registerFlush={registerExamFlush}
+                background={
+                  <MedicalSectionView
+                    who={{ patientId: opened.ref.patientId, name: opened.detail.name, patientNumber: opened.detail.patientNumber, accessReason: opened.ref.accessReason }}
+                    view={medical.view}
+                    hidden={!can(PERM.allergy)}
+                    onWritten={() => medical.reread('R3')}
+                    onReread={() => medical.reread('retry')}
+                    onUnauthorized={onUnauthorized}
+                    collapsible
+                  />
+                }
               />
             )}
             {view === 'billing' &&

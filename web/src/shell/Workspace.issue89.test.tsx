@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from './Workspace'
 
-const PENDING = true
+const PENDING = false
 
 type Row = { patientId: string; patientNumber: string; name: string; nameKana: string; birthDate: string; sex: string; address: string }
 const staff = { staffId: 's-1', displayName: '架空 医師' }

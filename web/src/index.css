@@ -634,3 +634,90 @@ fieldset.form-row > legend.label {
   gap: 0.5rem 1rem;
   align-items: center;
 }
+
+/* 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。「あり」は赤系の印、「未確認」は注意の枠、
+   読み込めなかった・読み直せていないは誤りの見た目（「あり」と枠の形を変える）。文は省略せずに折り返す（UI-8-6）。 */
+.allergy-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  margin: 0.25rem 0 0;
+}
+.allergy-banner-button {
+  border: 1px solid transparent;
+  background: none;
+  padding: 0.1rem 0.4rem;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+.allergy-banner-present {
+  color: #9b1c1c;
+  border-color: #9b1c1c;
+  background: #fdecec;
+  font-weight: bold;
+}
+.allergy-banner-unconfirmed {
+  border: 2px dashed #8a5a00;
+}
+.allergy-banner-error {
+  border: 3px double #b00020;
+  padding: 0.2rem 0.5rem;
+  color: #b00020;
+}
+.allergy-banner-time {
+  font-size: 0.875rem;
+}
+.allergy-banner-partner {
+  font-size: 0.875rem;
+}
+.allergy-banner-partner-error {
+  color: #b00020;
+  font-weight: bold;
+}
+.allergy-banner-changed {
+  font-weight: bold;
+}
+
+/* 節K1・K2（13.4・13.5節）。 */
+.background-table {
+  border-collapse: collapse;
+  width: 100%;
+}
+.background-table th,
+.background-table td {
+  border: 1px solid #ccc;
+  padding: 0.25rem 0.5rem;
+  vertical-align: top;
+  text-align: left;
+}
+.background-hidden {
+  color: #555;
+}
+.background-present {
+  color: #9b1c1c;
+}
+.background-time {
+  font-size: 0.875rem;
+  font-weight: normal;
+  margin-left: 0.5rem;
+}
+.background-entry,
+.background-form {
+  margin: 0.25rem 0;
+}
+.background-form label {
+  display: block;
+  margin: 0.25rem 0;
+}
+.background-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-left: 0.5rem;
+}
+.background-actions .spacer {
+  width: 2rem;
+}

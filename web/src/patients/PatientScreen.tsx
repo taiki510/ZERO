@@ -52,6 +52,8 @@ type Props = {
   onShowEncounter?: (encounterId: string | null) => void
   /** ［患者を探し直す］（F2 と同じ）。 */
   onSearch?: () => void
+  /** 節K1（アレルギー）・節K2（既往歴・他院の処方薬）。docs/specs/patient-background.md 13.4・13.5節。 */
+  background?: ReactNode
 }
 
 type Mode = 'view' | 'contact' | 'identity'
@@ -76,7 +78,7 @@ function fieldValue(d: Demographics, field: string): string {
 const PERM_APPOINTMENT_VIEW = 'appointment.manage.view'
 const PERM_APPOINTMENT_NUTRITION_VIEW = 'appointment.manage.nutrition.view'
 
-export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, onShowEncounter, onSearch }: Props) {
+export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, onShowEncounter, onSearch, background }: Props) {
   const canViewAll = useHasPermission(PERM_APPOINTMENT_VIEW)
   const canViewNutrition = useHasPermission(PERM_APPOINTMENT_NUTRITION_VIEW)
   const canViewAppointments = canViewAll || canViewNutrition
@@ -244,6 +246,8 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
           })}
         </section>
       )}
+
+      {background}
 
       <section aria-labelledby="basic-title" className="panel">
         <h2 id="basic-title">基本情報</h2>
