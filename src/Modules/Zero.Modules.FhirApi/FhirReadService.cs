@@ -71,7 +71,17 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
                           && await StaffMayReadAsync(services, client, staff, authorizationToken);
             if (!allowed)
             {
-                await RecordDenialAsync(services, unitOfWork, query, authorizationToken);
+                try
+                {
+                    await RecordDenialAsync(services, unitOfWork, query, authorizationToken);
+                }
+                catch (Exception ex) when (ex is DbException or DbUpdateException or CommitOutcomeUnknownException or TimeoutException
+                                           || (ex is OperationCanceledException && authorizationTimeout.IsCancellationRequested))
+                {
+                    // 拒むこと自体は変えない（403 のまま。OperationDenialRecorder と同じ扱い）。記録に失敗したことだけをログに残す。
+                    LogDenialRecordFailed(logger, query.ResourceType);
+                }
+
                 return Respond(request, 403, "forbidden", "この読みは許されていません。");
             }
 
@@ -257,6 +267,9 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
         resourceType is "metadata" or "Patient" or "Appointment" or "Encounter" ? resourceType : "other";
 
     // アプリのログには、リソースの種類・状態コード・件数だけを出す（要求の引数・患者番号・ID は出さない。6.6節）。相関IDはログの仕組みが付ける。
+    [LoggerMessage(EventId = 9302, Level = LogLevel.Error, Message = "標準 API の読みの拒否を記録できませんでした：{ResourceType}")]
+    private static partial void LogDenialRecordFailed(ILogger logger, string resourceType);
+
     [LoggerMessage(EventId = 9301, Level = LogLevel.Information, Message = "標準 API の読み：{ResourceType} → {StatusCode}（{Count} 件）")]
     private static partial void LogRead(ILogger logger, string resourceType, int statusCode, int count);
 }
