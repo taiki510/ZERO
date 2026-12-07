@@ -6,6 +6,16 @@
 # 同じ出来事のフックを並行に動かすので、作業コピーごとのロックで1つずつにし、同じ状態の確かめを2回しない。
 set -uo pipefail
 
+# 今の時刻（ナノ秒。%N のない date では秒から作る）
+now() { local t; t="$(date +%s%N)"; [[ "$t" =~ ^[0-9]+$ ]] || t="$(( $(date +%s) * 1000000000 ))"; echo "$t"; }
+# 呼ばれた時刻。並行に呼ばれた2つ目かどうかを、この時刻と失敗・終了の記録の時刻で見分けるので、何より先に取る
+started="$(now)"
+# 並行とみなす幅（ナノ秒）。先の方が verify を流さずに数えると、数十ミリ秒で記録を書くので、2つのフックの起動が少しずれる
+# だけで、後の方の呼ばれた時刻が記録より後になる（#409 のレビュー）。担当が止められてから終えようとし直すまでには、
+# 少なくとも1回の応答（秒の単位）がはさまるので、記録から5秒以内に呼ばれたものは同じ停止の並行の呼び出しとみなす。
+# 幅を外れても、し直しが並行とみなされて数えない（＝止める）側に倒れるだけで、早く終われることはない。
+parallel_window=5000000000
+
 input="$(cat)"
 # PMが区切りを頼んだ担当（scripts/agents.sh wrapup）は引き止めない（#319。agent-role.sh と同じ確かめ。役割の定義の
 # Stop フックから呼ばれた場合のため）
@@ -27,10 +37,9 @@ fi
 key="$(printf '%s' "$root" | shasum | cut -c1-16)"
 prefix="${TMPDIR:-/tmp}/zero-verify-${key}"
 counter="${prefix}.count"
-# 今の時刻（ナノ秒。%N のない date では秒から作る）
-now() { local t; t="$(date +%s%N)"; [[ "$t" =~ ^[0-9]+$ ]] || t="$(( $(date +%s) * 1000000000 ))"; echo "$t"; }
-# 呼ばれた時刻（ロックを待つ前）。並行に呼ばれた2つ目かどうかを、失敗・終了の記録がこの時刻より後に書かれたかで見分ける
-started="$(now)"
+# 記録の時刻 $1 が、この呼び出しと同じ停止のもの（並行のもう一方が書いた）か。ロックを待っている間に書かれたか、
+# 呼ばれる少し前（parallel_window 以内）に書かれたもの
+same_stop() { (( $1 >= started || started - $1 < parallel_window )); }
 # 後から来た方は、先の方の verify が終わるのを待ってから状態を見る
 if command -v flock >/dev/null 2>&1; then
   exec 8>"${prefix}.lock"
@@ -48,9 +57,19 @@ fi
 # 並行に呼ばれた先の方が、この呼び出しを待たせている間に3回目として終了を認めたなら、こちらも認める
 read -r released_state released_at < <(cat "${prefix}.released" 2>/dev/null) || true
 if [[ -n "$state" && "${released_state:-}" == "$state" && "${released_at:-}" =~ ^[0-9]+$ ]] \
-    && (( released_at >= started )); then
+    && same_stop "$released_at"; then
   exit 0
 fi
+
+# 止める（担当への知らせは、並行の2つ目でも数えた方でも同じ形にする。$1 は回数の後に添える説明）
+block() {
+  {
+    echo "scripts/verify.sh が通っていません（${failures}回目${1:-}）。直してから終えてください。直せない場合は、3回目で終了が認められるので、最終報告に「失敗」と原因を書いてください。"
+    echo "---- verify の出力（末尾） ----"
+    cat "${prefix}.failed.log" 2>/dev/null
+  } >&2
+  exit 2
+}
 
 # 失敗を1回数え、3回目なら終了を認め、そうでなければ止める
 count_failure() {
@@ -63,24 +82,14 @@ count_failure() {
   fi
   echo "$failures" >"$counter"
   echo "$state $(now)" >"${prefix}.failed"
-  {
-    echo "scripts/verify.sh が通っていません（${failures}回目${1:-}）。直してから終えてください。直せない場合は、3回目で終了が認められるので、最終報告に「失敗」と原因を書いてください。"
-    echo "---- verify の出力（末尾） ----"
-    cat "${prefix}.failed.log" 2>/dev/null
-  } >&2
-  exit 2
+  block "${1:-}"
 }
 
 read -r failed_state failed_at < <(cat "${prefix}.failed" 2>/dev/null) || true
 if [[ -n "$state" && "${failed_state:-}" == "$state" && "${failed_at:-}" =~ ^[0-9]+$ ]]; then
-  # 並行に呼ばれた2つ目（待っている間に先の方が落ちた）：同じ結果を返し、失敗の数は進めない
-  if (( failed_at >= started )); then
-    {
-      echo "scripts/verify.sh が通っていません（${failures}回目。同じ状態の確かめの結果）。直してから終えてください。"
-      echo "---- verify の出力（末尾） ----"
-      cat "${prefix}.failed.log" 2>/dev/null
-    } >&2
-    exit 2
+  # 並行に呼ばれた2つ目（待っている間か、呼ばれる直前に先の方が落ちた）：同じ結果を返し、失敗の数は進めない
+  if same_stop "$failed_at"; then
+    block "。同じ停止で並行に呼ばれた確かめの結果"
   fi
   # 前に落ちた状態のまま終えようとし直した：2分以内なら流し直さず同じ結果とし、失敗を1回数える（#406）
   if (( $(now) - failed_at < 120000000000 )); then

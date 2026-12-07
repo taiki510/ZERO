@@ -245,13 +245,37 @@ echo 1 >"$F/verify.rc"; : >"$F/verify.log"
 both
 check "同時に呼ばれて落ちたときも verify は1回で、どちらも止め、失敗の数は1つだけ進める" '[[ $r1$r2 == 22 && $(grep -c start "$F/verify.log") == 1 && $(cat "$TMPDIR"/zero-verify-*.count) == 1 ]]'
 # #406：作業コピーを変えずに終えようとし直したときも失敗を数え、3回目で終われる（同じ状態の結果を返すだけで数が進まなかった）
+# aged：失敗・終了の記録を10秒前に書かれたことにする（担当がし直すまでの応答の時間を、待たずに試すため。フックは
+#   記録から5秒以内に呼ばれたものを同じ停止の並行の呼び出しとみなす）
+aged() { local f t s; for f in "$TMPDIR"/zero-verify-*.failed "$TMPDIR"/zero-verify-*.released; do
+  [[ -f "$f" ]] || continue; read -r s t <"$f"; echo "$s $(( t - 10000000000 ))" >"$f"; done; }
 : >"$F/verify.log"
+echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh" 2>/dev/null; r1=$?
+check "落ちた直後（5秒以内）に同じ状態で呼ばれたら、同じ停止の並行の呼び出しとみなし、止めて数を進めない（#409）" '[[ $r1 == 2 && $(grep -c start "$F/verify.log") == 0 && $(cat "$TMPDIR"/zero-verify-*.count) == 1 ]]'
+aged
 echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh" 2>"$F/rv2.err"; r1=$?
 check "同じ状態で終えようとし直すと、流し直さずに止め、失敗の数を2に進める（#406）" '[[ $r1 == 2 && $(grep -c start "$F/verify.log") == 0 && $(cat "$TMPDIR"/zero-verify-*.count) == 2 ]] && grep -q "2回目" "$F/rv2.err"'
-both
+aged; both
 check "同じ状態の3回目は、同時に2つ呼ばれても、どちらも終わりを認め、数を片付ける（#406）" '[[ $r1$r2 == 00 && $(grep -c start "$F/verify.log") == 0 ]] && ! ls "$TMPDIR"/zero-verify-*.count >/dev/null 2>&1'
-echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh" 2>/dev/null; r1=$?
+aged; echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh" 2>/dev/null; r1=$?
 check "終わりを認めた後に同じ状態で呼ばれたら、数え直しを1回目から始める（#406）" '[[ $r1 == 2 && $(grep -c start "$F/verify.log") == 1 && $(cat "$TMPDIR"/zero-verify-*.count) == 1 ]]'
+# #409：並行の2つ目の起動が少し遅れ、先の方が流し直さずに数えて記録を書いた後に呼ばれても、同じ停止として数えない
+skewed() { # 2つの Stop フックを、2つ目を $1 秒遅らせて呼び、終了コードを r1・r2 に入れる
+  echo "{\"cwd\":\"$V\"}" | ZERO_AGENT_ROLE=developer "$hk/agent-role.sh" stop 2>/dev/null & p1=$!
+  sleep "$1"; echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh" 2>"$F/rv-skew.err" & p2=$!
+  wait "$p1"; r1=$?; wait "$p2"; r2=$?
+}
+for d in 0.1 0.3; do
+  # 1回目（verify を流して落ちる。0.3 の回は、前の回で終わりを認めた後の数え直し）
+  aged; : >"$F/verify.log"
+  [[ $d == 0.1 ]] || { echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh" 2>/dev/null; aged; }
+  skewed "$d"
+  check "2回目のし直しで、2つ目が${d}秒遅れて呼ばれても、どちらも止め、数はちょうど2（#409）" '[[ $r1$r2 == 22 && $(cat "$TMPDIR"/zero-verify-*.count) == 2 ]] && grep -q "2回目" "$F/rv-skew.err" && grep -q "3回目で終了が認められる" "$F/rv-skew.err"'
+  aged; : >"$F/verify.log"
+  skewed "$d"
+  check "3回目のし直しで、2つ目が${d}秒遅れて呼ばれても、どちらも終わりを認め、verify を流さない（#409）" '[[ $r1$r2 == 00 && $(grep -c start "$F/verify.log") == 0 ]] && ! ls "$TMPDIR"/zero-verify-*.count >/dev/null 2>&1'
+done
+aged
 rm -f "$F/verify.rc"; echo d >>"$V/a.txt"; : >"$F/verify.log"
 echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh"; r1=$?
 check "状態が変われば流し直す" '[[ $r1 == 0 && $(grep -c start "$F/verify.log") == 1 ]]'
