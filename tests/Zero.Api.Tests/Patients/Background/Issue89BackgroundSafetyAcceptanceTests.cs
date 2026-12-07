@@ -9,7 +9,7 @@ namespace Zero.Api.Tests.Patients.Background;
 /// アレルギー・既往・他院の処方薬（#89、リスクA）の受入試験のうち、危険事象の守り：HZ-402（患者の取り違え）、HZ-403（版の照らし合わせ）、
 /// REQ-703（別の医療機関から届かない。ISO）、HZ-408 の自動の読み直しの口（openToken）、未認証、そして操作の順番を乱数で入れ替えても成り立つこと
 /// （docs/process/design-and-verification.md 3.5。乱数の種は固定し、落ちたときは種と操作の列を失敗の文に出す）。
-/// 設計メモ docs/specs/patient-background.md の5.1・5.2・7.1・8・10.2・10.4節。実装前の受入テスト（Status=Pending。実装の PR で外す）。
+/// 設計メモ docs/specs/patient-background.md の5.1・5.2・7.1・8・10.2・10.4節。実装前の受入テスト（実装の PR #89 で Status=Pending を外した）。
 /// </summary>
 public sealed class Issue89BackgroundSafetyAcceptanceTests : BackgroundTestBase
 {

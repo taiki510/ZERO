@@ -8,7 +8,7 @@ namespace Zero.Api.Tests.Patients.Background;
 /// <summary>
 /// アレルギーの記録（#89、REQ-205、リスクA）の受入試験。実装より先に、実装者とは別に qa が書いた（実装前の受入テスト。
 /// 設計メモ docs/specs/patient-background.md の2・5・6・7・10節）。名前の REQ205_N は REQ-205 の受入条件の番号、HZ は危険事象、ISO は REQ-703 の分離。
-/// 実装前なので Status=Pending（CI の対象から外すかどうかは PM の指示に従う。実装の PR で外す）。
+/// 実装の PR（#89）で Status=Pending を外した。
 /// </summary>
 public sealed class Issue89AllergyAcceptanceTests : BackgroundTestBase
 {

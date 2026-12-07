@@ -3,7 +3,7 @@
 // 設計メモが決めていなくて推測した点：帯2の文は 13.3節の例の文字列（「アレルギー：…」「読み込んでいます…」「読み込めなかった」）で見る。
 // アレルギーの読む口は GET /api/patients/{patientId}/allergies（7.1節）。患者を開く口などの偽の API は Workspace.issue88.test.tsx と同じ形。
 // 帯2のアレルギーの表示を出す部品の名前が設計メモにないので、Workspace を通して、帯の領域（role="region" name="開いている患者"）の文字だけを見る。
-// 実装の PR で PENDING を false にする（それまでは skip）。節K1・K2 の「3分たつと内容を出さない」、R4・R5 の読み直し、診察画面の節K2 は、画面の部品が決まってから実装の PR で足す。
+// 実装の PR（#89）で PENDING を false にした。節K1・K2 の「3分たつと内容を出さない」、R4・R5 の読み直し、診察画面の節K2 は、画面の部品が決まってから実装の PR で足す。
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
