@@ -1,4 +1,4 @@
-最終更新：2026-12-07 471周（#399 は code・security とも承認、gate-change-approved を付与。CI の繰り返し確認待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-07 472周（#399 のCI再実行を送った（2回目）。1回目は DB再起動なし。3回目の再実行と結果確認待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -17,7 +17,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 進行中
 
-- #398（段2・priority:high、リスクB）：PR #399 は code・security 承認済み、gate-change-approved 付与済み。バックエンドのCIを再実行で3回以上流し、`exited with exit code 2` が出ないことを確かめてから取り込む。取り込み後、TestParallelization.cs の接続の山の値の測り直しを #386 に申し送る。#386 は #398 の後
+- #398（段2・priority:high、リスクB）：PR #399 は code・security 承認済み、gate-change-approved 付与済み。CIの1回目は成功で、DBのログに `exited with exit code 2` なし。472周に再実行（2回目、run 47763574615 の attempt 2）を送った。終わったら attempt 3 を送り、3回とも出ないことを確かめてから取り込む。取り込み後、TestParallelization.cs の接続の山の値の測り直しを #386 に申し送る。#386 は #398 の後
 - #379（段2）：完了。PR #383 取り込み済み（通し試験の段 1分50秒、ジョブ全体 2分21秒）。priority:high のラベルは残っているが閉じている
 - #381（#376 の受入テストPR）：425周に、実装 PR #387 に同じファイルが入っているので取り込まずに閉じた。
 - PR #387（#376）：424周に取り込み済み、#376 完了。qa-387 は区切って終了（ack 済み）。作業コピー `w-20261206T114158Z-qa-376`（古い版のステージ済み変更あり）は消さずに残す
