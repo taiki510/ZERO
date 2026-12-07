@@ -1,4 +1,4 @@
-最終更新：2026-12-08 549周（qa-411 は起動直後で keep。直し待ち）
+最終更新：2026-12-08 550周（qa-411 は直しをプッシュ済み（3775f25）。動き続けているので wrapup）
 
 PMはサイクルの始めにこの節を読む。
 
@@ -29,7 +29,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 起動中：qa（20261207T223726Z-qa-411、1時間・push、opus）が PR #411 の受入テストの誤り5本（T-A1・T-A4・T-Z1・T-L3・T-E2）を直している。直したら、developer を #414（#411 の上に載せ直し、verify を通す）で起動し直す。developer-308 は区切って終了（ack 済み、書きかけなし、先頭 56bfd0a）。#414 は関門のファイル DatabasePrivilegeRules.cs に守りを強める1行を足した（設計メモ9節に従う）ので、取り込み前に code・security の承認と gate-change-approved が要る。残す方針。旧記述：PR #414（#308 の実装、Closes #308）を出した（06:15）。CI は落ちている（受入テストの誤り5本・画面の検査・関門の変更検知）ので、担当が直すのを待つ。直ったらレビュー（code・security・clinical-safety・qa）へ。#308 を（段3・H1、リスクA）を PR #411 のブランチ `test/308-fhir-read-api` の上で実装する。qa は区切って終了（ack 済み。受入テスト74件 Pending、未作成は T-B1・T-B2・T-B3・T-Z3・T-E1。CareFailureTests の1件は設計3.6に合わせて直す）。PR #411 の CI の失敗は実装前のため想定どおりで、単独では取り込まない。architect の申し送り（analyst・ux-designer への依頼、#326 の対策1・3、ADR README・specs README・care-followup.md の「Kernel」の要約の更新）は次の変更で回す。PR #409（#406）は538周に取り込み済み（推奨は #412・#413）
+- 起動中：qa（20261207T223726Z-qa-411、1時間・push、opus）は #411 の受入テストの誤り5本の直し3775f25 をプッシュ済みで、550周に wrapup（5分）を送った。終わったら（#411 の CI はバックエンドが落ちている。#414 の実装が前提）、developer を #414（#411 の上に載せ直し、verify を通す）で起動し直す。developer-308 は区切って終了（ack 済み、書きかけなし、先頭 56bfd0a）。#414 は関門のファイル DatabasePrivilegeRules.cs に守りを強める1行を足した（設計メモ9節に従う）ので、取り込み前に code・security の承認と gate-change-approved が要る。残す方針。旧記述：PR #414（#308 の実装、Closes #308）を出した（06:15）。CI は落ちている（受入テストの誤り5本・画面の検査・関門の変更検知）ので、担当が直すのを待つ。直ったらレビュー（code・security・clinical-safety・qa）へ。#308 を（段3・H1、リスクA）を PR #411 のブランチ `test/308-fhir-read-api` の上で実装する。qa は区切って終了（ack 済み。受入テスト74件 Pending、未作成は T-B1・T-B2・T-B3・T-Z3・T-E1。CareFailureTests の1件は設計3.6に合わせて直す）。PR #411 の CI の失敗は実装前のため想定どおりで、単独では取り込まない。architect の申し送り（analyst・ux-designer への依頼、#326 の対策1・3、ADR README・specs README・care-followup.md の「Kernel」の要約の更新）は次の変更で回す。PR #409（#406）は538周に取り込み済み（推奨は #412・#413）
 - 段3：M3 のマイルストーンに開いているチケットがない。使用量に余裕が出たら、M3（会計連携の入口など）と M2 の残り（#89・#90・#91・#84）から、仮説 H1・H2 に寄与するものを analyst・architect で着手できる形にする（チケットを作る）。#272・#273・#274・#275 は閉じ済み
 - 申し送り：#397 の推奨（`.claude/skills/dev-app/SKILL.md` に医師B `dev-doctor-b` を1行足す）は、医師Bを使う次の症例の変更で（#306 にコメント）
 - #384：PR #394 を448周に取り込み、完了。推奨は #336・#337 に申し送り済み
