@@ -1,4 +1,4 @@
-最終更新：2026-12-08 521周（#405：code・clinical-safety が要修正。developer-405 が直しに着手。qa は実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-08 522周（#405：developer-405 が直し中、clinical-safety・qa は実行中。取り込みなし）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
