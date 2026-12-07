@@ -34,11 +34,20 @@ jobs:
           POSTGRES_USER: zero
           POSTGRES_PASSWORD: zero_ci
           POSTGRES_DB: zero
+        # 接続の上限を既定の100から300に上げる（#398）。試験を16件同時に流すと、始めの山で100に届き、
+        # remaining connection slots are reserved … で試験が落ちる（測った値は tests/Zero.Api.Tests/TestParallelization.cs）。
+        # 開発用DB（deploy/compose.yaml の db）は作業コピーどうしで共有するので500にしている。
+        command: postgres -c max_connections=300
         # ホスト側のポートは空いているものを自動で割り当てる（同じ端末で複数のジョブが動いても衝突しない）
         ports:
           - 5432
+        # --init と exec は、ヘルスチェックの時間切れでDB全体が再起動するのを防ぐ（#398）。
+        # 時間切れのとき Docker は健康確認のシェルだけを止め、取り残された pg_isready はコンテナの PID 1 に引き取られる。
+        # PID 1 がDBの本体（postmaster）だと、pg_isready が終了コード2で終わったのを接続用プロセスの異常終了と受け取り、
+        # 全部の接続を切ってDBを再起動する。--init で PID 1 を tini（docker-init）にし、exec でシェルを挟まない（どちらか一つでも防げる）。
         options: >-
-          --health-cmd "pg_isready -U zero -d zero"
+          --init
+          --health-cmd "exec pg_isready -U zero -d zero"
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30

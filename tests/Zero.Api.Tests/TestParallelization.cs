@@ -23,8 +23,15 @@ namespace Zero.Api.Tests;
 /// </para>
 /// <para>
 /// 同時に動かす数（<see cref="MaxThreads"/>）は、CPU の数でなく固定の値にする。試験は待ち（DB の応答、ログインの最低応答時間）が
-/// 多いので、CPU が8つの端末でも8より多く動かしてよい。上限は DB の接続の数で決まる：PostgreSQL の既定の max_connections は100で、
-/// 16件を同時に動かしたときの接続は20〜30本だった（#380 の計測）。増やすときは接続の数を測ってから増やす。
+/// 多いので、CPU が8つの端末でも8より多く動かしてよい。上限は DB の接続の数で決まる。増やすときは接続の数を測ってから増やす。
+/// </para>
+/// <para>
+/// 接続の数（#398 の計測。16件同時、全件、0.3秒ごとに pg_stat_activity を数えた）：始めの30秒（ひな形を作る間に、空のDBに移行を
+/// 当てる試験が重なる）に最大98本（管理用 49・移行用 33・実行用 16）で、既定の max_connections（100。管理用でない利用者は97本まで）に
+/// 届いて、試験が1件 remaining connection slots are reserved … で落ちた（CI の 2026-12-06 の main と同じ落ち方）。その後は最大84本、
+/// ふだんは10〜40本。ほとんどは使っていない接続で、試験1件あたり、接続の使い回し（プール）に残る接続が管理用・移行用・実行用で
+/// 合わせて5〜6本ある。そのため CI のDBは max_connections を300に、作業コピーどうしで共有する開発用DBは500にしている
+/// （.github/workflows/ci.yml・deploy/compose.yaml）。<see cref="MaxThreads"/> を増やすときは、この比で山も増えると見込んで測る。
 /// </para>
 /// </remarks>
 internal static class TestParallelization

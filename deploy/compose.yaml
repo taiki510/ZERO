@@ -14,8 +14,17 @@ services:
       - "127.0.0.1:55432:5432"
     volumes:
       - zero-db:/var/lib/postgresql/data
+    # init と CMD（シェルを挟まない）は、ヘルスチェックの時間切れでDB全体が再起動するのを防ぐ（#398）。
+    # 時間切れのとき Docker は健康確認のプロセスだけを止める。シェルを挟むと、取り残された pg_isready がコンテナの PID 1 に
+    # 引き取られ、PID 1 がDBの本体（postmaster）だと、その終了（終了コード2）を接続用プロセスの異常終了と受け取って再起動する。
+    # init で PID 1 を tini（docker-init）にし、CMD でシェルを挟まない（どちらか一つでも防げる。.github/workflows/ci.yml も同じ）。
+    init: true
+    # 接続の上限を既定の100から500に上げる（#398）。試験を16件同時に流すと、1つの作業コピーだけで始めの山が100に届く
+    # （測った値は tests/Zero.Api.Tests/TestParallelization.cs）。このDBは開発担当（同時に最大3人）の試験が共有するので、
+    # CI（.github/workflows/ci.yml の300。1つのジョブに1つのDB）より大きくする。
+    command: ["postgres", "-c", "max_connections=500"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U zero -d zero"]
+      test: ["CMD", "pg_isready", "-U", "zero", "-d", "zero"]
       interval: 2s
       timeout: 3s
       retries: 30
