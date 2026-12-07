@@ -1,4 +1,4 @@
-最終更新：2026-12-08 534周（security-reviewer-410 が要修正、architect-410 を直しに起動。#409 は close→reopen で CI を動かし直した）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-08 535周（architect-410 が c6fb41f で直し、code・clinical-safety・security の再確認を起動。#409 は CI が動き出し、gate-change-approved を付けた）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -29,7 +29,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 起動中：PR #410（#308 の設計メモ・ADR-0033、段3・H1）は security が要修正（必須1：構造の試験 T-S1 が名前の決まりの外の部品を調べない）。architect-410 が直し中（1時間・push）。直しの後、code・clinical-safety・security をハッシュ付きで再確認させ、承認後に取り込み、architect の申し送り（analyst・ux-designer への依頼、#326 の対策1・3を実装の受入条件へ）を回す。PR #409（#406、関門のファイル）は cf0465c に code・security とも承認済み。GitHub の障害は main の Secrets が 19:45 UTC に成功しており復旧とみられる。#409 は close→reopen で CI を動かし直した。CI が付いたら通るのを待ち、gate-change-approved を付けて取り込む。付かなければ update-branch
+- 起動中：PR #410（#308 の設計メモ・ADR-0033、段3・H1）は c6fb41f に直した（T-S1 が名前で絞らず調べる形）。code・clinical-safety・security の再確認が動作中（30分・comment）。承認後に取り込み、architect の申し送り（analyst・ux-designer への依頼、#326 の対策1・3を実装の受入条件へ）を回す。PR #409（#406、関門のファイル）は cf0465c に code・security とも承認済み。CI が動き出したので gate-change-approved を付けた。CI が通ったら取り込む
 - 段3：M3 のマイルストーンに開いているチケットがない。使用量に余裕が出たら、M3（会計連携の入口など）と M2 の残り（#89・#90・#91・#84）から、仮説 H1・H2 に寄与するものを analyst・architect で着手できる形にする（チケットを作る）。#272・#273・#274・#275 は閉じ済み
 - 申し送り：#397 の推奨（`.claude/skills/dev-app/SKILL.md` に医師B `dev-doctor-b` を1行足す）は、医師Bを使う次の症例の変更で（#306 にコメント）
 - #384：PR #394 を448周に取り込み、完了。推奨は #336・#337 に申し送り済み
