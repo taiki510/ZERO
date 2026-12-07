@@ -244,6 +244,14 @@ echo c >>"$V/a.txt"
 echo 1 >"$F/verify.rc"; : >"$F/verify.log"
 both
 check "同時に呼ばれて落ちたときも verify は1回で、どちらも止め、失敗の数は1つだけ進める" '[[ $r1$r2 == 22 && $(grep -c start "$F/verify.log") == 1 && $(cat "$TMPDIR"/zero-verify-*.count) == 1 ]]'
+# #406：作業コピーを変えずに終えようとし直したときも失敗を数え、3回目で終われる（同じ状態の結果を返すだけで数が進まなかった）
+: >"$F/verify.log"
+echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh" 2>"$F/rv2.err"; r1=$?
+check "同じ状態で終えようとし直すと、流し直さずに止め、失敗の数を2に進める（#406）" '[[ $r1 == 2 && $(grep -c start "$F/verify.log") == 0 && $(cat "$TMPDIR"/zero-verify-*.count) == 2 ]] && grep -q "2回目" "$F/rv2.err"'
+both
+check "同じ状態の3回目は、同時に2つ呼ばれても、どちらも終わりを認め、数を片付ける（#406）" '[[ $r1$r2 == 00 && $(grep -c start "$F/verify.log") == 0 ]] && ! ls "$TMPDIR"/zero-verify-*.count >/dev/null 2>&1'
+echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh" 2>/dev/null; r1=$?
+check "終わりを認めた後に同じ状態で呼ばれたら、数え直しを1回目から始める（#406）" '[[ $r1 == 2 && $(grep -c start "$F/verify.log") == 1 && $(cat "$TMPDIR"/zero-verify-*.count) == 1 ]]'
 rm -f "$F/verify.rc"; echo d >>"$V/a.txt"; : >"$F/verify.log"
 echo "{\"cwd\":\"$V\"}" | "$hk/require-verify.sh"; r1=$?
 check "状態が変われば流し直す" '[[ $r1 == 0 && $(grep -c start "$F/verify.log") == 1 ]]'
