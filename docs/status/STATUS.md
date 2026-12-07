@@ -1,4 +1,4 @@
-最終更新：2026-12-08 530周（security-reviewer-409 も要修正。devops-409 に連絡。devops-409・architect-308 は実行中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-08 531周（architect-308 成功、PR #410 の3者レビューを起動。devops-409 は直し中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -29,7 +29,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 起動中：architect-308（#308 の設計メモ、段3・H1）。PR #409（#406、関門のファイル）：code-reviewer が要修正（並行の2つ目の取り違え）、devops-409 が直し中、security-reviewer-409 が確認中。直しの後に同じ役割で再レビューし、承認が出たら gate-change-approved を付けて取り込む。main の Secrets が12-08 04:26・04:27の2回 startup_failure（secrets.yml は変更なし。GitHub 側の一時的な不調の疑い。次の push で確かめる）
+- 起動中：PR #410（#308 の設計メモ・ADR-0033、段3・H1）を code・security・clinical-safety が確認中。承認後に取り込み、architect の申し送り（analyst・ux-designer への依頼、#326 の対策1・3を実装の受入条件へ）を回す。PR #409（#406、関門のファイル）：code-reviewer が要修正（並行の2つ目の取り違え）、devops-409 が直し中、security-reviewer-409 が確認中。直しの後に同じ役割で再レビューし、承認が出たら gate-change-approved を付けて取り込む。main の Secrets が12-08 04:26・04:27の2回 startup_failure（secrets.yml は変更なし。GitHub 側の一時的な不調の疑い。次の push で確かめる）
 - 段3：M3 のマイルストーンに開いているチケットがない。使用量に余裕が出たら、M3（会計連携の入口など）と M2 の残り（#89・#90・#91・#84）から、仮説 H1・H2 に寄与するものを analyst・architect で着手できる形にする（チケットを作る）。#272・#273・#274・#275 は閉じ済み
 - 申し送り：#397 の推奨（`.claude/skills/dev-app/SKILL.md` に医師B `dev-doctor-b` を1行足す）は、医師Bを使う次の症例の変更で（#306 にコメント）
 - #384：PR #394 を448周に取り込み、完了。推奨は #336・#337 に申し送り済み
