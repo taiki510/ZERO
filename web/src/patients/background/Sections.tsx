@@ -114,6 +114,16 @@ function NoneLine({ none, withLastChecked }: { none: NoneConfirmation; withLastC
 }
 
 /** 読めない・読み直せていないときに節の中身の代わりに出す（13.9）。 */
+/** 節の見出しの隣に出す対象の患者（UI-3-7）。見出し（h2）には入れず、節の名前（aria-labelledby）には含める。
+ * 患者画面の見出し（h1）と同じ「患者ID」の見出しを増やさないため。 */
+function SectionWho({ id, who }: { id: string; who: Who }) {
+  return (
+    <span id={id} className="background-who">
+      ：{who.name}（患者ID {formatPatientNumber(who.patientNumber)}）
+    </span>
+  )
+}
+
 function Unreadable({ title, view, onReread }: { title: string; view: ReadView<unknown>; onReread: () => void }) {
   if (view.phase === 'loading') return <p role="status">{title}を読み込んでいます…</p>
   const text = view.phase === 'stale' ? `読み直せていません（最後に読めたのは ${hhmm(view.lastReadAt)}）` : '読み込めなかった（記録がないのではない）'
@@ -223,13 +233,15 @@ export function AllergySection({
     }
   }
 
-  const title = `アレルギー：${who.name}（患者ID ${formatPatientNumber(who.patientNumber)}）`
   return (
-    <section aria-labelledby="allergy-title" className="panel background-section">
-      <h2 id="allergy-title" ref={headingRef} tabIndex={-1}>
-        {title}
+    <section aria-labelledby="allergy-title allergy-who" className="panel background-section">
+      <div className="background-heading">
+        <h2 id="allergy-title" ref={headingRef} tabIndex={-1}>
+          アレルギー
+        </h2>
+        <SectionWho id="allergy-who" who={who} />
         {view.phase === 'ok' && <span className="background-time">（{hhmm(view.readAt)} 時点）</span>}
-      </h2>
+      </div>
       {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
       {view.phase !== 'ok' ? (
         view.phase === 'off' ? null : <Unreadable title="アレルギー" view={view} onReread={onReread} />
@@ -639,7 +651,6 @@ export function MedicalSectionView({
     }
   }
 
-  const title = `既往歴・他院の処方薬：${who.name}（患者ID ${formatPatientNumber(who.patientNumber)}）`
   if (hidden) {
     return (
       <section aria-labelledby="medical-title" className="panel background-section">
@@ -772,11 +783,12 @@ export function MedicalSectionView({
   }
 
   return (
-    <section aria-labelledby="medical-title" className="panel background-section">
-      <h2 id="medical-title">
-        {title}
+    <section aria-labelledby="medical-title medical-who" className="panel background-section">
+      <div className="background-heading">
+        <h2 id="medical-title">既往歴・他院の処方薬</h2>
+        <SectionWho id="medical-who" who={who} />
         {view.phase === 'ok' && <span className="background-time">（{hhmm(view.readAt)} 時点）</span>}
-      </h2>
+      </div>
       {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
       {view.phase !== 'ok' ? (
         view.phase === 'off' ? null : <Unreadable title="既往歴・他院の処方薬" view={view} onReread={onReread} />

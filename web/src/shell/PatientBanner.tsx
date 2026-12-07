@@ -69,8 +69,11 @@ export function PatientBanner({ patient, registering, loading, notice, onOpenLin
             <dt>性別</dt>
             <dd>{sexLabels[patient.sex]}</dd>
           </dl>
-          <p className="patient-banner-marks">
+          {/* 印の行。順は 同姓同名、アレルギー、同一人物の疑い（patients-ui.md 3節、patient-background.md 13.3節）。
+              アレルギーを別の行にすると帯2が1行高くなり、1366×768 で UI-2-7 の目安を超える。 */}
+          <div className="patient-banner-marks">
             {patient.hasSameKana && <span className="tag">同じ読みの患者あり</span>}
+            {allergy}
             {linked.slice(0, 2).map((l) => (
               <span key={l.patientId} className="tag">
                 同一人物の疑い：
@@ -84,8 +87,7 @@ export function PatientBanner({ patient, registering, loading, notice, onOpenLin
                 ほか {linked.length - 2} 人
               </button>
             )}
-          </p>
-          {allergy}
+          </div>
         </>
       )}
       <p role="status" className="patient-banner-notice">

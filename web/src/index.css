@@ -191,6 +191,10 @@ button {
 /* 印の行に段落の既定の余白を付けない（帯2の高さを、開いていないときと大きく変えない。UI-3-3）。 */
 .patient-banner-marks {
   margin: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
 }
 
 .patient-banner-changed {
@@ -638,11 +642,11 @@ fieldset.form-row > legend.label {
 /* 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。「あり」は赤系の印、「未確認」は注意の枠、
    読み込めなかった・読み直せていないは誤りの見た目（「あり」と枠の形を変える）。文は省略せずに折り返す（UI-8-6）。 */
 .allergy-banner {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.25rem 0.75rem;
-  margin: 0.25rem 0 0;
+  margin: 0;
 }
 .allergy-banner-button {
   border: 1px solid transparent;
@@ -698,6 +702,18 @@ fieldset.form-row > legend.label {
 }
 .background-present {
   color: #9b1c1c;
+}
+.background-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+.background-heading h2 {
+  margin-right: 0;
+}
+.background-who {
+  font-size: 1.25rem;
+  font-weight: bold;
 }
 .background-time {
   font-size: 0.875rem;
