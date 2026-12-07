@@ -157,7 +157,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 起こりうること：医事職員が患者A（架空 太郎）の住所を保存した直後に、患者B（架空 太朗）を開く。回線が遅く、Aの読み直しがBを開いた後に届き、画面と帯2がAに戻る。帯2の知らせは「患者を切り替えました：架空 太朗」のまま残る（#224 のコード・臨床安全のレビューの必須1）。
 - 害：職員はBを開いたつもりで、Aの画面で連絡先の変更・訂正・印の付け外しをする。別人の識別情報・連絡先が書き換わる。
 - 対策：画面が、開いている患者の世代・開いた回の印・読み直しの通し番号を持ち、頼んだときと同じ患者のときだけ応答を当てる。古い応答は成功も失敗も捨て、後から開いた患者を閉じない（PR #224 のコミット 25e9dc4・4ad5a5d。`patients-ui.md` 2.2節の「どの経路からでも同じ動き」）。
-- 確かめている試験：画面「患者の取り違え：遅れて届いた応答」の6本（前の患者の読み直しが、別の患者を開いた後に届いても／失敗で届いても／ロックを解いた後の読み直しが…／続けて2人を開いたとき…／住所の変更の保存の応答が、別の患者を開いた後に届いても…／保存が版の食い違い（409）で返り…）。PR #224 で、直しを1つずつ外すと対応する試験が落ちることを確かめた。
+- 確かめている試験：#89 のアレルギー・既往歴・他院の処方薬の読む口（設計メモ `patient-background.md` 10.5節の表）は、`HZ007_late_allergy_open_response_of_previous_patient_is_discarded`・`HZ006_response_with_other_patient_id_in_same_open_session_shows_unreadable`（`web/src/shell/Workspace.issue89.test.tsx`）、`HZ007_late_reread_after_write_or_conflict_of_previous_patient_is_discarded(write/conflict)`・`HZ007_late_medical_open_response_of_previous_patient_is_discarded`・`HZ007_late_response_is_discarded_in_visit_screen_section_k2(open/reread_after_write/other_patient_id)`・`HZ006_…(7.2)`（`Workspace.issue89.late.test.tsx`）、`HZ007_late_refresh_response_of_previous_patient_is_discarded(R4/R5 × 成功/失敗、7.1・7.2)`・`HZ006_…(refresh)`（`web/src/patients/background/background.test.tsx`）。基本情報の画面は、画面「患者の取り違え：遅れて届いた応答」の6本（前の患者の読み直しが、別の患者を開いた後に届いても／失敗で届いても／ロックを解いた後の読み直しが…／続けて2人を開いたとき…／住所の変更の保存の応答が、別の患者を開いた後に届いても…／保存が版の食い違い（409）で返り…）。PR #224 で、直しを1つずつ外すと対応する試験が落ちることを確かめた。
 - まだ確かめていないこと：
   - 本物のブラウザ（通し）では再現していない（特定の要求だけを止める手順を書いていない）。
   - 同じ患者の読み直しが重なったときの通し番号（`reloadSeq`）には試験がない。
@@ -523,7 +523,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 
 ## 患者の安全情報：アレルギー・既往・他院の処方薬（HZ-401〜499）
 
-#89（REQ-205・206 の受入条件の書き足し）で書き始めた。試験はまだない。#89 の実装のPRで「確かめている試験」に試験の名前を書き入れ、「まだ確かめていないこと」から外す。処方とアレルギーの自動照合は作らない（#59（OQ-04））ので、ここに挙げる対策は、記録が正しく残り、正しく見えるところまでである。処方の画面での見え方（REQ-402 の8）は M3 の処方の設計メモで、この行に足す。二重登録で片方のIDにだけアレルギーがある危険は HZ-004 に書いた（対策の REQ-205 の7 は #89 で作る）。
+#89（REQ-205・206 の受入条件の書き足し）で書き始め、#89 の実装の PR #405 で「確かめている試験」に試験の名前を書き入れた。処方とアレルギーの自動照合は作らない（#59（OQ-04））ので、ここに挙げる対策は、記録が正しく残り、正しく見えるところまでである。処方の画面での見え方（REQ-402 の8）は M3 の処方の設計メモで、この行に足す。二重登録で片方のIDにだけアレルギーがある危険は HZ-004 に書いた（対策の REQ-205 の7 は #89 で作る）。
 
 ### HZ-401 「未確認」・読み込めない・一部の分類だけ確かめた状態が「アレルギーなし」に見える
 
@@ -542,7 +542,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：看護師が2つのタブで別々の患者を開き、片方の患者のアレルギーをもう片方の画面で入れる。古い画面から、別の患者の件を訂正・取り消す。
 - 害：本人にアレルギーが記録されず（HZ-401 へ続く）、別人に誤ったアレルギー・服薬が付く。
 - 対策：REQ-205 の8・REQ-206 の8（本文の患者IDをサーバーが要求の先の患者と照らし、食い違えば拒んで何も書かない。訂正・取り消し・服用終了・変わりないことの記録の対象の件が要求の先の患者のものでなければ、存在しない件と同じ形で拒み、何も書かない。件のIDを指定する閲覧も、件が要求の先の患者のものでなければ存在しない件と同じ形で拒み、監査ログには返したデータの患者IDを残す（REQ-205 の8・11）。NFR-027 の3・4）。REQ-204（帯の常時表示、患者の切り替えで前の入力を引き継がない）。誤って記録した件は、理由「別の患者のものだった」で取り消し、正しい患者に記録し直す（付け替えはしない。NFR-027 の2）。
-- 確かめている試験（#89、`tests/Zero.Api.Tests/Patients/Background/`）：`HZ402_write_with_body_patient_differing_from_path_is_rejected_and_writes_nothing`（8操作）、`HZ402_write_to_other_patients_entry_is_not_found_and_writes_nothing`（件だけが別の患者）、`HZ402_state_event_id_of_other_patient_is_not_found`、`HZ402_reading_other_patients_entry_is_not_found_and_not_audited_as_path_patient`、`HZ402_entry_of_another_kind_under_the_wrong_path_is_not_found`、`random_order_writes_always_land_on_the_path_patient_only`。画面の遅れた応答は `Workspace.issue89.test.tsx` の `HZ007_…`・`HZ006_…`。
+- 確かめている試験（#89、`tests/Zero.Api.Tests/Patients/Background/`）：`HZ402_write_with_body_patient_differing_from_path_is_rejected_and_writes_nothing`（8操作）、`HZ402_write_to_other_patients_entry_is_not_found_and_writes_nothing`（件だけが別の患者）、`HZ402_state_event_id_of_other_patient_is_not_found`、`HZ402_reading_other_patients_entry_is_not_found_and_not_audited_as_path_patient`、`HZ402_entry_of_another_kind_under_the_wrong_path_is_not_found`、`random_order_writes_always_land_on_the_path_patient_only`。画面の遅れた応答は HZ-007 の欄（#89 の `HZ007_…`・`HZ006_…`）。
 - まだ確かめていないこと：本物のブラウザで2つのタブを開いて書き込む通しの試験を #89 に入れるか（HZ-101 は #309 で入れた）。
 
 ### HZ-403 同時に・古い画面から書き込み、他の職員が足した件が見えないまま状態が変わる
@@ -550,16 +550,16 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：医師と看護師が同じ患者のアレルギーを開き、看護師が薬の件を足した後に、医師が古い画面から薬の分類に「なし（確認済み）」を記録する、または件を取り消す。
 - 害：足したアレルギーが「なし」に上書きされたように見える、または消える。
 - 対策：REQ-205 の2（取り消していない件がある分類に「なし（確認済み）」を記録できない）、REQ-205 の8・REQ-206 の8（画面が見ていた版を照らし、版が進んでいれば拒んで最新を読み直す。REQ-206 では、件の訂正・取り消し・服用終了・変わりないことの記録、「なし（確認済み）」の記録と、その「変わりない」の記録のすべてに当てる）、REQ-206 の7（効力を失った「なし（確認済み）」への「変わりない」の記録は拒む）、REQ-205 の3（件を足すと前の「なし」は効力を失う）。
-- 確かめている試験（#89、`tests/Zero.Api.Tests/Patients/Background/`）：`HZ403_stale_version_is_rejected_and_writes_nothing`（件の版。訂正・取り消し・服用終了・変わりない）、`HZ403_stale_state_version_is_rejected_and_writes_nothing`（状態の版。「なし」とその「変わりない」）、`HZ403_operation_does_not_advance_state_version`、`HZ403_concurrent_writes_with_same_version_let_only_one_succeed`、`REQ205_8_…`（二重送信・古い画面・同時の「なし」と作成）、`REQ206_7_reconfirm_on_lost_effect_none_confirmation_is_rejected_and_writes_nothing`、DB の守り `REQ205_2_the_ledger_rejects_inconsistent_rows_without_the_app`。
-- まだ確かめていないこと：2つの要求が同時に届いたとき（同じ版を見た2人の書き込み）に、片方だけが通ること（DBの版の照らし合わせの試験。#87 の訂正の試験と同じ形にするかは #89 の設計で決める）。件の作成の二重送信（ボタンの連打、応答が返らずに送り直し）で同じ件が2件できる扱いは、#89 の設計メモで作成の要求の重複防止と一緒に決める（PR #402 の臨床安全のレビューの推奨1）。
+- 確かめている試験（#89、`tests/Zero.Api.Tests/Patients/Background/`）：`HZ403_stale_version_is_rejected_and_writes_nothing`（件の版。訂正・取り消し・服用終了・変わりない）、`HZ403_stale_state_version_is_rejected_and_writes_nothing`（状態の版。「なし」とその「変わりない」）、`HZ403_operation_does_not_advance_state_version`、`HZ403_concurrent_writes_with_same_version_let_only_one_succeed`（同じ版を見た2つの要求が同時に届いたとき、片方だけが通る）、`REQ205_8_…`（作成の二重送信は同じ `requestId` で1件だけ・古い画面・同時の「なし」と作成）、`REQ206_7_reconfirm_on_lost_effect_none_confirmation_is_rejected_and_writes_nothing`、DB の守り `REQ205_2_the_ledger_rejects_inconsistent_rows_without_the_app`・`REQ205_2_the_ledger_records_each_entry_event_only_once_without_the_app`（台帳の部分一意索引3つ。同じ件の作成・取り消し・服用終了は一度だけ）。画面の側（拒まれたら確かめのダイアログを閉じ、入力を残し、読み直した最新の上に知らせを出し、次は読み直した版で送る。設計メモ `patient-background.md` 13.7節）は `web/src/shell/Workspace.issue89.late.test.tsx` の `REQ205_8_retract_dialog_conflict`・`REQ205_8_none_dialog_conflict`・`REQ206_8_discontinue_dialog_conflict`。
+- まだ確かめていないこと：読み直しで変わった件・状態の行に「変わりました（HH:MM 職員）」の文字の印を付けること（13.7節）は作っていない（帯の「アレルギーの記録が変わりました」の知らせだけ）。409 の知らせを「ほかの職員」と「別の画面のあなた」で出し分けていない（画面のセッションが職員IDを持たないため。PR #405 のコードのレビューの推奨5）。2つのタブで別の患者を開いた通しの試験は書いていない。
 
 ### HZ-404 記録したアレルギー・服薬が、跡を残さずに消える・書き換わる
 
 - 起こりうること：職員が件を誤って取り消す・書き換える。アプリの不具合や直接のDBの操作で履歴の行が書き換わる。
 - 害：アレルギーの記録が失われ、なぜ消えたか、前に何が書かれていたかを確かめられない。
 - 対策：REQ-205 の4・REQ-206 の3（版として残し、取り消しは理由が要り、物理的に消す操作がない。履歴の行をアプリとDBの両方で書き換え・削除できない。REQ-320 の3と同じ守り）。REQ-205 の4（取り消しで件がなくなった分類は「なし」ではなく「未確認」に戻る）。REQ-205 の11（監査ログ）。
-- 確かめている試験（#89、`tests/Zero.Api.Tests/Patients/Background/`）：`REQ205_4_the_app_role_cannot_update_or_delete_background_rows`（zero_app の UPDATE・DELETE・TRUNCATE）、`REQ205_4_retracting_the_last_entry_returns_to_unconfirmed_never_to_none_confirmed`、`REQ205_4_history_keeps_previous_content_and_retraction_reason_in_the_raw_body`、`random_order_state_always_matches_the_model_and_rows_never_shrink`。権限の一覧（`DatabasePrivilegeManifest`）に5表を載せた（関門のファイル `DatabasePrivilegeRules.cs` は基盤担当が載せる）。
-- まだ確かめていないこと：特になし（試験が入れば外す）。
+- 確かめている試験（#89、`tests/Zero.Api.Tests/Patients/Background/`）：`REQ205_4_the_app_role_cannot_update_or_delete_background_rows`（zero_app の UPDATE・DELETE・TRUNCATE）、`REQ205_4_retracting_the_last_entry_returns_to_unconfirmed_never_to_none_confirmed`、`REQ205_4_history_keeps_previous_content_and_retraction_reason_in_the_raw_body`、`random_order_state_always_matches_the_model_and_rows_never_shrink`、台帳の部分一意索引3つ `REQ205_2_the_ledger_records_each_entry_event_only_once_without_the_app`（同じ件の作成・取り消しを2回書く行を DB が拒む。台帳の件数が件の版と食い違って、読む口が 500 のまま戻らなくなる道を塞ぐ）。権限の一覧（`DatabasePrivilegeManifest`）と関門の規則（`DatabasePrivilegeRules.cs`、PR #405 の a2ecb65）に5表を「確定版・保存期間あり」として載せた。
+- まだ確かめていないこと：管理用の接続での誤操作や復元の誤りで台帳と件の版が食い違うと、表が追記だけなので、その患者のアレルギーは「読み込めなかった」のまま戻らない。そのときの直し方（訂正の行を足すか、管理の手順か）は決めていない（PR #405 の臨床安全のレビューの推奨5。復元・保守の手順で決める）。
 
 ### HZ-405 原因の自由記述があいまい・誤記で、処方のときに該当に気づかない
 
@@ -589,11 +589,14 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 
 - 起こりうること：医師が9時に患者を開いたまま診察を続け、9時5分に看護師が別の端末で薬のアレルギーの件を足す。医師の帯は「未確認」や「なし（確認済み）」のまま出続ける。管理栄養士が食物の件を取り消して「未確認」に戻っても、別の端末の帯は「あり（食物）」のまま出る。帯は状態を常に出す（REQ-204 の5、REQ-205 の5）ので、古い表示も「確かな表示」として読まれやすい。
 - 害：帯の「なし（確認済み）」や「未確認」を見て、足されたばかりのアレルギーに気づかず、アレルギーのある薬を処方する（処方は M3。REQ-205 の5で処方の画面にも同じものを出すので、そこでも同じことが起きる）。
-- 対策：今ある対策は書き込みの側だけである。古い画面から書き込むと版の照らし合わせで拒まれ、最新を読み直す（REQ-205 の8、HZ-403）。読むだけの画面が古くなることへの対策は、要求ではまだ決めていない（下の「まだ確かめていないこと」）。
-- 確かめている試験（#89）：自動の読み直しの口 `HZ408_refresh_without_open_token_is_forbidden_and_recorded`・`HZ408_refresh_with_mismatched_open_token_is_forbidden_and_recorded`・`HZ408_refresh_after_open_in_same_session_is_recorded_as_refresh_and_has_no_token`（`tests/Zero.Api.Tests/Patients/Background/`）と `HZ408_open_token_is_rejected_when_any_part_differs`（DB なし）。画面の契機ごとの読み直し（R4・R5・3分）と時間切れの画面の試験は未作成（PR の「確かめていないこと」）。
+- 対策：書き込みの側は、古い画面から書き込むと版の照らし合わせで拒まれ、最新を読み直す（REQ-205 の8、HZ-403）。読む側は、設計メモ `patient-background.md` 8節・13.3節で決めた次の形（#89）：開いたままの画面で、R1 患者を開いた／R2 画面の切り替え／R3 自分の書き込みの後／R4 見えている間の60秒ごと／R5 タブが見えるようになった・窓が前面に戻った（前の読みから15秒以上）に読み直す。R4・R5 は人の口の応答の印（`openToken`）を付けた `refresh` の口で読み、印がない・合わないと 403 `refresh-not-opened`（無操作の時刻を進めず、閲覧を `*_refresh` で残す）。帯・節K1・K2 に「HH:MM 時点」を添える。読む要求は20秒で取り消して失敗と同じに扱い、失敗では前の内容を出さず「読み込めなかった」にする。最後に読めてから3分を超えたら、まとめの文・分類の行・件を出さず「読み直せていません（最後に読めたのは HH:MM）」にしてすぐ読み直す。読み直しで変わったら「アレルギーの記録が変わりました（HH:MM）」を出す。
+- 確かめている試験（#89）：自動の読み直しの口 `HZ408_refresh_without_open_token_is_forbidden_and_recorded`・`HZ408_refresh_with_mismatched_open_token_is_forbidden_and_recorded`・`HZ408_refresh_after_open_in_same_session_is_recorded_as_refresh_and_has_no_token`（`tests/Zero.Api.Tests/Patients/Background/`）と `HZ408_open_token_is_rejected_when_any_part_differs`（DB なし）。画面の読み直し（`web/src/patients/background/background.test.tsx`）：`HZ408_R4`（60秒ごとに印を見出しに付けて refresh の口）、`HZ408_refresh_that_does_not_return_within_timeout_shows_unreadable`（20秒・前のまとめを出さない・R4 を重ねない）、`HZ408_banner_hides_summary_when_not_read_for_three_minutes`（3分で「読み直せていません」にして refresh の口で読み直す）、`HZ408_refresh_forbidden_rereads_with_human_endpoint`、読み直しが続けて失敗しても人の口を繰り返し呼ばない試験（PR #405 の臨床安全のレビューの推奨1）、R4 で変わったときの「変わりました」。遅れて届いた読み直しの応答は HZ-007 の欄。
 - まだ確かめていないこと：
-  - どの契機で状態を読み直すか（患者を開く・画面を切り替える・一定の間隔・自分の書き込みの後など）、帯やアレルギーの欄に「いつ読んだか」を添えるか、処方の確定の前に読み直して変わっていれば知らせるか。#89 の設計メモで決める（処方の確定の前の読み直しは M3 の処方の設計メモ）。決めた形は、架空のデータで2つの端末（ブラウザの2つの文脈）から同じ患者を開き、片方で件を足し・取り消したとき、もう片方の帯が決めた契機で変わり、変わるまでは古いことが分かる形で出ることを、通しの試験で確かめる。
-  - 読み直しの間隔の間は古い表示が残る（対策の限界）。間隔をどこまで短くするかは、設計メモで決めるときに、読み直しの監査ログの量（REQ-205 の11）と合わせて決める。
+  - 2つのブラウザ（文脈）から同じ患者を開き、片方で件を足し・取り消したとき、もう片方の帯が決めた契機で変わる通しの試験 `HZ408_banner_updates_on_trigger(trigger)`（設計メモ 10.5節）は書いていない。R4 は PR #405 の動作確認で、Playwright で別の画面から件を足し、70秒で帯が変わることを手で確かめた。
+  - R5（タブが見えるようになったとき）の画面の試験と、節K1・K2 の3分の「読み直せていません」の画面の試験 `HZ408_sections_hide_content_when_not_read_for_three_minutes(section)` は書いていない（帯と同じ読む部品の状態で出し分けている）。
+  - 画面Cと診察画面の切り替え（R2）で、既往歴・他院の処方薬（7.2）を読み直していない（帯のアレルギーだけ。PR #405 のコードのレビューの推奨3。R4 で最大60秒のうちに拾う）。
+  - 読み直しの間隔（60秒）と R5 の15秒の間は古い表示が残る（対策の限界）。
+  - 処方の確定の前に読み直して変わっていれば知らせること（M3 の処方の設計メモ）。
 
 ---
 
@@ -625,3 +628,4 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-07：患者の安全情報の領域（HZ-401〜499）を足し、アレルギー・既往・他院の処方薬の「未確認」が「なし」に見える、別の患者に記録する、古い画面から上書きする、跡なく消える、自由記述の原因に気づかない、他院の処方薬が古い、職種の範囲の外で記録される危険 HZ-401〜407 を書いた。HZ-004 に REQ-205 の7の書き足しを追記した。試験は #89 の実装で書き入れる（Refs #89）。
 - 2026-12-07：PR #402 の臨床安全のレビュー（必須1〜3）を受けて、訂正で分類を変えられないこと（REQ-205 の4）と、訂正・取り消しの職種の範囲を件の分類で確かめることを HZ-401・HZ-407 の対策に、件が要求の先の患者のものかの照らし合わせ（REQ-205 の8）を HZ-402 の対策に書き、開いたままの画面で状態が古いまま出る HZ-408 を足した。HZ-408 の対策（読み直しの契機、読んだ時刻の表示）は #89 の設計メモで決める。作成の二重送信を HZ-403 の「まだ確かめていないこと」に足した（同レビューの推奨1。Refs #89）。
 - 2026-12-07：PR #402 のコード・セキュリティのレビュー（必須）を受けて、他院の処方薬の「件」を服用中の件とし、服用終了の件だけのときの状態と、服用終了・変わりないことの記録への版の照らし合わせを HZ-401・HZ-403・HZ-406 に、件のIDを指定する閲覧の患者の照らし合わせと監査ログの患者IDを HZ-402 に、職種ごとの閲覧の範囲（REQ-205 の13、REQ-206 の11）を HZ-401・HZ-407 に書いた（Refs #89）。
+- 2026-12-08：PR #405（#89 の実装）のコード・臨床安全のレビュー（必須）を受けて、HZ-403・404・408 の「確かめている試験」と「まだ確かめていないこと」を実装に合わせ（同時の書き込み・二重送信は確かめた、台帳の部分一意索引3つ、関門の規則に5表を載せた、ダイアログからの 409）、HZ-408 の対策に設計メモ 8節で決めた読み直しの形を書き、HZ-007 に #89 の遅れた応答の試験を足した。台帳の食い違いが戻らない危険を HZ-404 の残りに書いた。
