@@ -71,6 +71,8 @@ REQ-001〜099 と REQ-800 以降は、将来の業務の領域のために空け
   - [M-標準型] 厚生労働省「業務フロー図（標準型電子カルテα版）＜暫定版＞」（柱3）
   - [M-ORCA] 日レセ操作実務者教習 操作ガイドと、受付画面の改良の記録（柱3）
   - [S-154]・[S-63・138]・[S-111] 日本医療機能評価機構の医療安全情報（柱4）。[S-154] は `hazards.md` の [P-154] と同じ資料
+- 2026-12-07 に足したもの（#89）：
+  - [F-AI] HL7 FHIR R4 の AllergyIntolerance（分類 `category` に food・medication・environment・biologic を持つ）と、その例の「既知のアレルギーなし」（SNOMED CT 716186003）・「既知の薬のアレルギーなし」（同 409137002） https://www.hl7.org/fhir/R4/allergyintolerance.html 、https://www.hl7.org/fhir/R4/allergyintolerance-nka.json.html 。JP Core の AllergyIntolerance のプロファイル（https://jami-fhir-jp-wg.github.io/fhir-jp-core-r4-pages/jpcore-r4b/develop/StructureDefinition-jp-allergyintolerance-definitions.html ）は臨床の状態と確からしさの組の制約を持つ。【要確認：検索で得た要約だけで確かめた。JP Core で「薬のアレルギーなし」をどう表すかの例は見つけていない】
 
 ## 書き方
 
