@@ -1,4 +1,4 @@
-最終更新：2026-12-08 537周（#410 を取り込み。#308 の受入テストに qa を起動。#409 は CI 待ち）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
+最終更新：2026-12-08 538周（PR #409（#406）を取り込み。#308 の受入テスト PR #411 は qa が確かめ中）。経緯は `docs/status/cycle-log.md` と git の履歴にある。
 
 PMはサイクルの始めにこの節を読む。
 
@@ -29,7 +29,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- 起動中：qa（20261207T200321Z-qa-308、1時間・pr）が #308（段3・H1、リスクA）の受入テストを書く。PR #410（設計メモ・ADR-0033）は537周に取り込み済み。受入テストのPRは単独では取り込まず、実装 developer をそのブランチの上に起動する。architect の申し送り（analyst・ux-designer への依頼、#326 の対策1・3を実装の受入条件へ、ADR README・specs README・care-followup.md 547行の「Kernel」の要約を Zero.Contracts.FhirRead に揃える）は次の変更で回す。PR #409（#406、関門のファイル）は gate-change-approved を付け直し、Gate guard は成功。画面ジョブの試験1件（caseClock の5秒時間切れ）は再実行中。通ったら取り込む
+- 起動中：qa（20261207T200321Z-qa-308、1時間・pr）が #308（段3・H1、リスクA）の受入テストを書く。PR #410（設計メモ・ADR-0033）は537周に取り込み済み。受入テストのPRは単独では取り込まず、実装 developer をそのブランチの上に起動する。architect の申し送り（analyst・ux-designer への依頼、#326 の対策1・3を実装の受入条件へ、ADR README・specs README・care-followup.md 547行の「Kernel」の要約を Zero.Contracts.FhirRead に揃える）は次の変更で回す。PR #409（#406）は538周に取り込み済み（推奨は #412 backlog・#413 before-production）。受入テストは PR #411（CI のバックエンドは実装前のため失敗。qa が確かめ中）
 - 段3：M3 のマイルストーンに開いているチケットがない。使用量に余裕が出たら、M3（会計連携の入口など）と M2 の残り（#89・#90・#91・#84）から、仮説 H1・H2 に寄与するものを analyst・architect で着手できる形にする（チケットを作る）。#272・#273・#274・#275 は閉じ済み
 - 申し送り：#397 の推奨（`.claude/skills/dev-app/SKILL.md` に医師B `dev-doctor-b` を1行足す）は、医師Bを使う次の症例の変更で（#306 にコメント）
 - #384：PR #394 を448周に取り込み、完了。推奨は #336・#337 に申し送り済み
