@@ -1,4 +1,4 @@
-最終更新：2026-12-08 659周（qa-454 完了・ack。#454 のレビュー3者を起動。承認後に gate-change-approved→CI→qa・ux の確認）
+最終更新：2026-12-08 660周（clinical-safety-454 承認・ack。code・security の結果待ち）
 
 
 - 運転：稼働中（「停止」に書き換えると、連続運転は Claude を起動せずに待ち、手で起動したPMは記録だけして終える）
@@ -29,7 +29,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 ## 次にやること
 
 - #451（段4）：655周に PR #452 を取り込み、完了。同形の試験は #453（backlog）
-- #422（A）：PR #454（head 90c20e8、バックエンドCI通過）。devops-454・qa-454 の直し済み。659周に code・security・clinical-safety のレビューを起動。承認後に gate-change-approved を付け、残りのCIが通ってから qa・ux の確認
+- #422（A）：PR #454（head 90c20e8、全CI通過・関門の変更検知のみ失敗）。clinical-safety は承認済み（660周）。code・security は実行中。両承認後に gate-change-approved を付け、残りのCIが通ってから qa・ux の確認
 - #421（A）：651周に PR #449 を取り込み、完了（4者承認、gate-change-approved 付与）。#443 は #449 に含まれるので閉じた。推奨は各レビューのとおり次の変更で
 - #422（A）：developer-422（opus）を651周に起動（#445 のブランチの上で実装）。qa-449 は区切りを頼んだ（成果は出済み）
 
