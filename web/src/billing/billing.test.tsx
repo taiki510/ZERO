@@ -89,6 +89,8 @@ type Server = {
   resends?: (() => Response | Promise<Response>)[]
   links?: (() => Response)[]
   ledgerFails?: boolean
+  /** 中途データの送信の状態（サーバーが返す形のまま。受付一覧の行と台帳の両方に載せる。billing-medical-data.md 6.3）。 */
+  medicalData?: Record<string, unknown>
 }
 
 function fakeServer(server: Server = {}) {
@@ -113,7 +115,7 @@ function fakeServer(server: Server = {}) {
     department: { id: 'dep-1', code: '01', name: '内科' },
     attendingPhysician: doctor,
     visitKind: 'first',
-    billing: state,
+    billing: server.medicalData === undefined ? state : { ...state, medicalData: server.medicalData },
   })
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
@@ -131,7 +133,7 @@ function fakeServer(server: Server = {}) {
     }
     if (/^\/api\/encounters\/[^/]+\/billing-submissions$/.test(url) && method === 'GET') {
       if (server.ledgerFails) throw new TypeError('network')
-      return json({ state, attempts })
+      return json(server.medicalData === undefined ? { state, attempts } : { state, attempts, medicalData: server.medicalData })
     }
     if (/^\/api\/encounters\/[^/]+\/billing-submissions$/.test(url) && method === 'POST') {
       const next = server.submits?.shift()
@@ -308,6 +310,20 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     const keys = calls.filter((c) => c.url.endsWith('/inquiries')).map((c) => c.body?.attemptKey)
     expect(keys).toHaveLength(2)
     expect(keys[0]).toBe(keys[1])
+  })
+
+  it('HZ-107：照会で見つからなかった中途データ（未送信・前回は届かなかった）は、画面B と受付一覧で黙らず要対応として出す', async () => {
+    const medicalData = { status: 'not_submitted', previousAttemptNotDelivered: true, needsInquiry: false, warningCode: null, partialRegistered: [], awaitingBillingMark: 'not_tried' }
+    fakeServer({ state: acceptedState, medicalData })
+    await openBillingOf(/架空　次郎/)
+    const line = within(stateRegion()).getByText('中途データ（処方）：要対応：未送信（前回は届かなかった）')
+    expect(line.className).toContain('billing-attention')
+    cleanup()
+    fakeServer({ state: acceptedState, medicalData })
+    render(<Workspace session={clerk} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+    const row = await screen.findByRole('row', { name: /架空　次郎/ })
+    expect(within(row).getByText('受理／中途データ：要対応：未送信（前回は届かなかった）')).toBeTruthy()
   })
 
   it('REQ-503-1：拒否（業務のエラー）は符号を文に入れ、送り直しの確かめに前回の結果を出して、同じ送信に送り直す', async () => {

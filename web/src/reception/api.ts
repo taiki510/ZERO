@@ -87,6 +87,8 @@ const billingStatuses: readonly string[] = ['not_submitted', 'sending', 'accepte
 /** 中途データの送信の状態（billing-medical-data.md 6.3・6.6）。 */
 export type MedicalDataView = {
   readonly status: BillingStatus
+  /** 未送信で、前回の送信・送り直しが届かなかった（照会で見つからなかったを含む。billing-medical-data.md 6.3）。 */
+  readonly previousAttemptNotDelivered: boolean
   readonly needsInquiry: boolean
   readonly warningCode: string | null
   /** 一部だけ登録のときに相手に残った部分（drugs・diseases）。 */
@@ -101,6 +103,7 @@ export function parseMedicalDataView(value: unknown): MedicalDataView | null {
   if (typeof r.status !== 'string' || !billingStatuses.includes(r.status)) throw new UnexpectedResponseError('中途データの状態の形が違います')
   return {
     status: r.status as BillingStatus,
+    previousAttemptNotDelivered: r.previousAttemptNotDelivered === true,
     needsInquiry: r.needsInquiry === true,
     warningCode: typeof r.warningCode === 'string' ? r.warningCode : null,
     partialRegistered: Array.isArray(r.partialRegistered) ? r.partialRegistered.filter((x): x is string => typeof x === 'string') : [],

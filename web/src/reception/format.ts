@@ -64,12 +64,16 @@ export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { re
 }
 
 /**
- * 中途データの状態の文字（billing-medical-data.md 6.3〜6.6）。送信がなければ null（列に足さない）。
+ * 中途データの状態の文字（billing-medical-data.md 6.3〜6.6）。送信がなければ（前回が届かなかった未送信を除き）null（列に足さない）。
  * 「不明」の間は、レセコンで中途データを手で入れないよう示す（6.4 の残る見落とし。手入力を ZERO の受理と読みうるため。HZ-107）。
  */
 export function medicalDataText(md: MedicalDataView | null | undefined): { text: string; attention: boolean } | null {
-  if (md === null || md === undefined || md.status === 'not_submitted') return null
+  if (md === null || md === undefined) return null
   switch (md.status) {
+    case 'not_submitted':
+      // 前回が届かなかった（照会で見つからなかったを含む）未送信は、来院の送信と同じく要対応にする。
+      // 黙ると、照会の前の「不明」が消えて片付いたと読まれ、処方が会計に入らない漏れになる（HZ-107）。
+      return md.previousAttemptNotDelivered ? { text: '要対応：未送信（前回は届かなかった）', attention: true } : null
     case 'sending':
       return { text: '送信中', attention: false }
     case 'accepted':

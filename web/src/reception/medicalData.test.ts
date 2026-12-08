@@ -15,7 +15,7 @@ const base: BillingView = {
 }
 
 function md(status: MedicalDataView['status'], extra: Partial<MedicalDataView> = {}): MedicalDataView {
-  return { status, needsInquiry: status === 'unknown', warningCode: null, partialRegistered: [], awaitingBillingMark: 'not_tried', ...extra }
+  return { status, previousAttemptNotDelivered: false, needsInquiry: status === 'unknown', warningCode: null, partialRegistered: [], awaitingBillingMark: 'not_tried', ...extra }
 }
 
 const row = (billing: BillingView) => ({ status: 'awaiting_billing' as const, billing })
@@ -51,6 +51,27 @@ describe('中途データと警告つき受理（REQ-502 の2・4）', () => {
 
   it('中途データの送信がなければ、列の文字は来院の送信のまま', () => {
     expect(billingCell(row({ ...base, medicalData: md('not_submitted') })).text).toBe('受理')
+  })
+
+  it('HZ-107: 照会で見つからなかった中途データ（未送信・前回は届かなかった）は、来院の送信と同じ文字で要対応にする', () => {
+    const cell = billingCell(row({ ...base, medicalData: md('not_submitted', { previousAttemptNotDelivered: true }) }))
+    expect(cell.text).toBe('受理／中途データ：要対応：未送信（前回は届かなかった）')
+    expect(cell.attention).toBe(true)
+  })
+
+  it('HZ-107: 前回が届かなかった中途データは「会計連携の要対応だけ」の絞り込みに入る', () => {
+    expect(matchesBillingFilter(row({ ...base, medicalData: md('not_submitted', { previousAttemptNotDelivered: true }) }), 'attention')).toBe(true)
+    expect(matchesBillingFilter(row({ ...base, medicalData: md('not_submitted') }), 'attention')).toBe(false)
+  })
+
+  it('HZ-107: サーバーの中途データの previousAttemptNotDelivered を読む', () => {
+    const view = parseBillingView({
+      status: 'accepted',
+      mode: 'submission',
+      linked: true,
+      medicalData: { status: 'not_submitted', previousAttemptNotDelivered: true, needsInquiry: false, partialRegistered: [], awaitingBillingMark: 'not_tried' },
+    })
+    expect(view.medicalData?.previousAttemptNotDelivered).toBe(true)
   })
 
   it('REQ-502-4: 絞り込みは、来院と中途データのどちらかの状態が当たる受付を出す', () => {
