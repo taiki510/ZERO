@@ -6,7 +6,7 @@ namespace Zero.Api.Tests.FhirApi;
 
 /// <summary>
 /// 抽出の読みをまとめる batch の口（#417 順1、リスクA）の受入試験：構造（T-S3。AC7、#415）と、束の口にも医療機関・クライアントを渡す道がないこと（T-BA8）。
-/// 実装より先に qa が書いた（設計メモ docs/specs/fhir-read-batch.md v0.2 の 4.1・4.2・5.1・13.1、ADR-0034）。実装前なので Status=Pending（実装の PR で外す）。
+/// 実装より先に qa が書いた（設計メモ docs/specs/fhir-read-batch.md v0.2 の 4.1・4.2・5.1・13.1、ADR-0034）。
 /// 型の名前空間は設計メモに書かれていないので、型は名前（と置き場所のアセンブリ）だけで探す。
 /// ModuleStructureTests（既存）には足さず、新しい試験のクラスに置いた（既存の試験を変えない。実装の PR で ModuleStructureTests へ移してもよい）。
 /// T-Z5（Issue308StructureAcceptanceTests。口のメソッドが ReadAsync の1つだけ）は ReadBatchAsync を足すと必ず落ちる。広げ方は PR 本文の「関門の変更の案」。
@@ -14,8 +14,6 @@ namespace Zero.Api.Tests.FhirApi;
 [Trait("Issue", "417")]
 public sealed class Issue417BatchStructureAcceptanceTests
 {
-    private const string PendingReason = "Pending";
-
     private static readonly string[] StandardApiTypes = ["IStandardApiPatientReads", "IStandardApiAppointmentReads", "IStandardApiEncounterReads"];
 
     private static List<Assembly> AllProductAssemblies() =>
@@ -56,7 +54,6 @@ public sealed class Issue417BatchStructureAcceptanceTests
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-S3")]
     public void AC7_T_S3_only_fhirapi_references_the_three_standard_api_read_interfaces()
     {
@@ -74,7 +71,6 @@ public sealed class Issue417BatchStructureAcceptanceTests
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-S3")]
     public void AC7_T_S3_the_standard_api_read_interfaces_have_the_methods_of_the_design()
     {
@@ -91,7 +87,6 @@ public sealed class Issue417BatchStructureAcceptanceTests
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-S3")]
     public void AC7_the_single_patient_lookups_that_moved_are_gone_from_the_old_public_directories_and_the_appointment_directory_is_gone()
     {
@@ -103,7 +98,6 @@ public sealed class Issue417BatchStructureAcceptanceTests
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA8")]
     public void AC8_T_BA8_port_has_exactly_read_and_read_batch_and_neither_takes_tenant_client_scope_or_staff()
     {

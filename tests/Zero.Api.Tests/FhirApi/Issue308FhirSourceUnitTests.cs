@@ -24,6 +24,10 @@ public sealed class Issue308FhirSourceUnitTests
             Requests.Add(request);
             return Task.FromResult(new FhirReadResponse(status, json));
         }
+
+        // この単体の試験は1件の読みだけを使う（束の読みは #417 の試験）。
+        public Task<FhirReadResponse> ReadBatchAsync(IReadOnlyList<FhirReadRequest> entries, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     private const string AppointmentEntry = """

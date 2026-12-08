@@ -123,7 +123,7 @@ ADR-0002・0016 のとおり、中は `internal` にし、次だけを公開す�
 - `enum AppointmentKind { Consultation, TestOnly, NutritionGuidance }`（予約の種類。5.2）
 - `enum AppointmentCancelReasonKind { PatientRequest, Clinic, EnteredInError, Other }`
 - `EncounterSummary` に `AppointmentId?` を足す（`IEncounterDirectory.GetAsync` の結果。受付の表の `appointment_id` を返すだけ）
-- `IAppointmentDirectory`（読み取り。#308 の FHIR の変換が使う）：
+- `IAppointmentDirectory`（読み取り。#308 の FHIR の変換が使う）：（#417 で `IStandardApiAppointmentReads` に置き換えた。FhirApi だけが参照してよい型で、患者ごとの読み `ListForPatientAsync` と複数の患者の読み `ListForPatientsAsync` を持つ。`fhir-read-batch.md` 4.2）
   - `Task<AppointmentSnapshot?> GetAsync(AppointmentId, ct)`
   - `Task<IReadOnlyList<AppointmentSnapshot>> ListForPatientAsync(PatientId, DateOnly from, DateOnly? to, ct)`
   - `AppointmentSnapshot` は、9.1 の対応表の左側の項目をそのまま持つ（予約ID・患者ID・いまの状態・診療日・開始時刻・長さ・診療科（ID・符号）・担当医の `StaffId`・種類・取消の理由の種類と文・メモ・作った時刻・最後の出来事の番号と時刻・結び付いた受付）

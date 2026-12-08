@@ -223,12 +223,6 @@ public interface IPatientDirectory
     Task<PatientDemographics?> GetDemographicsAsync(PatientId id, int version, CancellationToken cancellationToken);
 
     Task<int?> GetCurrentDemographicsVersionAsync(PatientId id, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// 患者番号で患者を引く（docs/specs/fhir-read-api.md 4.1節。#308 の FHIR の口が使う）。いまの医療機関にいなければ null（別の医療機関の患者も null）。
-    /// 監査の記録は積まない（呼ぶ側が自分の操作として記録する）。
-    /// </summary>
-    Task<PatientId?> FindByNumberAsync(PatientNumber number, CancellationToken cancellationToken);
 }
 
 /// <summary>

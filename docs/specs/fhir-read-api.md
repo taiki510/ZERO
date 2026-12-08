@@ -108,8 +108,8 @@ c を選ぶ。HTTP の口（`/fhir/r4/...`）は、M6 のクライアントの�
 | `src/Zero.Kernel`（足す） | 本体の識別子とコードの名前空間の定数 `ZeroFhirNamespaces`（6.4） | なし（今のまま） |
 | `src/Zero.Contracts.FhirRead`（新規。アセンブリ `Zero.Contracts.FhirRead`） | 読みの口 `IFhirReadPort`、要求と応答の型（4.2）だけ。業務の判断・表・DI の登録を持たない | なし |
 | `src/Modules/Zero.Modules.FhirApi`（新規） | 検索の引数の解釈と確かめ、認可（7節）、業務の型から FHIR R4 への変換（6節）、監査（8.1）、`IFhirReadPort` の実装（4.2 の「クライアントの決まり方」）、クライアントと範囲の一覧（7.2）、`metadata`（CapabilityStatement）。**表・スキーマ・DbContext を持たない** | Kernel、Audit、Tenancy、Access、Patients、Reception、Contracts.FhirRead、`Hl7.Fhir.R4`（既にある 6.9.0） |
-| `src/Modules/Zero.Modules.Patients`（足す） | 公開の読み：`IPatientDirectory.FindByNumberAsync(PatientNumber, ct) → PatientId?`。ほかは既存の `GetBannerAsync`・`GetDemographicsAsync`・`GetCurrentDemographicsVersionAsync` を使う | 今のまま |
-| `src/Modules/Zero.Modules.Reception`（足す） | 公開の読み：`IAppointmentDirectory`（`appointments.md` 4.2 の設計どおり。まだ実装がない）、`IEncounterDirectory.ListForPatientAsync(PatientId, DateOnly from, ct)`（取り消した受付も含めて返す。`EncounterSummary` に `Cancelled` の状態が入る） | 今のまま |
+| `src/Modules/Zero.Modules.Patients`（足す） | 公開の読み：`IPatientDirectory.FindByNumberAsync(PatientNumber, ct) → PatientId?`（#417 で `IStandardApiPatientReads` に移した。`fhir-read-batch.md` 4.2）。ほかは既存の `GetBannerAsync`・`GetDemographicsAsync`・`GetCurrentDemographicsVersionAsync` を使う | 今のまま |
+| `src/Modules/Zero.Modules.Reception`（足す） | 公開の読み：`IAppointmentDirectory`（`appointments.md` 4.2 の設計どおり。まだ実装がない）、`IEncounterDirectory.ListForPatientAsync(PatientId, DateOnly from, ct)`（取り消した受付も含めて返す。`EncounterSummary` に `Cancelled` の状態が入る）。#417 で `IStandardApiAppointmentReads`・`IStandardApiEncounterReads` に移した（`fhir-read-batch.md` 4.2） | 今のまま |
 | `src/CareSupport/Zero.CareSupport.Fhir`（足す） | `FhirRestClinicalSource`（10.1）：`IClinicalSource` を、FHIR の REST の読み（要求の組み立てと、応答の JSON の厳しい読み直し）で実装する。運び方は `IFhirReadPort` | Core、`Hl7.Fhir.R4`、**Kernel・Contracts.FhirRead（足す）** |
 | `src/Modules/Zero.Modules.CareSupport`（足す） | 連携元の種類 `zero`（10.1）、`care.source_patient_lookup`（9節） | Kernel・Audit・Tenancy・Access・Core・Fhir に、**Contracts.FhirRead を足す**（宿主が医療機関ごとに連携元を組み立て、`FhirRestClinicalSource` に口を渡すため）。**FhirApi・Patients・Reception は参照しない** |
 

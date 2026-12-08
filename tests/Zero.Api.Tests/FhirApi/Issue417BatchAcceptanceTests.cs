@@ -8,14 +8,12 @@ namespace Zero.Api.Tests.FhirApi;
 /// 抽出の読みをまとめる batch の口（#417 順1、リスクA）の受入試験：同値の約束（T-BA1・AC3・AC8）、別の医療機関（T-BA1a）、監査（T-BA2）、認可と拒否の記録（T-BA3）、
 /// 束の大きさの上限（T-BA4）、監査が書けないとき（T-BA5）、範囲ごとの分割と件数の上限（T-BA6）、機能の宣言（T-BA7）、
 /// 操作の順番を乱数（種を固定）で入れ替えても、entry と患者・医療機関が取り違えられないこと（design-and-verification.md 3.5）。
-/// 実装より先に qa が書いた（設計メモ docs/specs/fhir-read-batch.md v0.2 の 5〜7・11・12・13.1）。実装前なので Status=Pending（実装の PR で外す）。
+/// 実装より先に qa が書いた（設計メモ docs/specs/fhir-read-batch.md v0.2 の 5〜7・11・12・13.1）。
 /// 型・メソッドは反射で引く（FhirBatchReflection）。構造の試験（T-BA8・T-S3）は Issue417BatchStructureAcceptanceTests。
 /// </summary>
 [Trait("Issue", "417")]
 public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
 {
-    private const string PendingReason = "Pending";
-
     /// <summary>種類の混ざった束（予定と受診を同じ束に。5.3）。ある・ない・検査用の数字の誤り・別の患者・status・date の範囲が entry で違う・同じ患者の重複を含む。</summary>
     private async Task<(Setup S, List<BatchEntry> Entries)> MixedScenarioAsync()
     {
@@ -56,7 +54,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     // ---------- 同値の約束（T-BA1・AC3・AC8） ----------
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA1")]
     public async Task AC8_T_BA1_every_entry_of_a_mixed_batch_has_the_same_status_and_body_as_the_same_request_read_one_by_one()
     {
@@ -85,7 +82,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA1")]
     public async Task AC8_T_BA1_entries_that_the_single_read_refuses_for_arguments_or_kind_are_refused_the_same_way_and_record_nothing()
     {
@@ -120,7 +116,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA1")]
     [Trait("Req", "AC3")]
     public async Task AC3_T_BA1_the_fhir_audit_set_of_a_batch_equals_the_set_of_reading_the_same_requests_one_by_one()
@@ -144,7 +139,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA2")]
     public async Task AC3_T_BA2_successful_audit_of_a_batch_is_one_record_per_entry_in_the_order_of_the_entries_and_has_the_patient()
     {
@@ -177,7 +171,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     // ---------- 別の医療機関（T-BA1a。AC8。#308 の T-Z1 と同じ場面） ----------
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA1a")]
     public async Task AC8_T_BA1a_other_tenants_patient_with_appointment_and_encounter_and_the_same_patient_number_never_appears_in_a_batch()
     {
@@ -232,7 +225,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA1a")]
     public async Task AC8_T_BA1a_when_a_limited_client_is_refused_the_denial_record_and_the_denied_audit_never_carry_the_other_tenants_patient()
     {
@@ -262,7 +254,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     // ---------- 認可と拒否の記録（T-BA3） ----------
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA3")]
     public async Task AC8_T_BA3_staff_without_the_care_operation_gets_403_for_every_entry_with_a_denial_record_per_entry()
     {
@@ -290,7 +281,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA3")]
     public async Task AC8_T_BA3_client_with_only_the_patient_scope_gets_200_for_patient_entries_and_403_for_appointment_and_encounter_entries_of_the_same_batch()
     {
@@ -315,7 +305,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA3")]
     public async Task AC8_T_BA3_denial_records_stay_even_when_the_callers_cancellation_token_is_already_cancelled_and_no_patient_data_is_returned()
     {
@@ -337,7 +326,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA3")]
     public async Task AC8_T_BA3_call_without_a_staff_user_is_401_login_and_reads_nothing()
     {
@@ -359,7 +347,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     // ---------- 束の大きさの上限（T-BA4） ----------
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA4")]
     public async Task AC8_T_BA4_zero_entries_is_400_and_201_entries_is_422_without_reading_or_auditing_and_200_entries_pass()
     {
@@ -389,7 +376,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     // ---------- 監査が書けないとき（T-BA5。H6） ----------
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA5")]
     public async Task AC8_T_BA5_when_the_audit_cannot_be_written_the_whole_batch_is_503_with_no_entry_and_no_success_audit()
     {
@@ -413,7 +399,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     // ---------- 範囲ごとの分割と件数の上限（T-BA6。H11） ----------
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA6")]
     public async Task AC8_T_BA6_only_the_patient_with_501_appointments_is_422_with_failed_audit_and_the_other_entries_of_the_batch_are_200()
     {
@@ -443,7 +428,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA6")]
     public async Task AC8_T_BA6_appointments_with_different_date_ranges_in_one_batch_are_counted_per_range_not_cut_by_the_widest_range()
     {
@@ -472,7 +456,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA6")]
     public async Task AC8_T_BA6_encounters_with_different_date_ranges_in_one_batch_are_counted_per_range_too()
     {
@@ -499,7 +482,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     }
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA6")]
     public async Task AC8_T_BA6_entries_with_the_same_range_but_different_status_use_the_limit_before_the_status_filter()
     {
@@ -520,7 +502,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     // ---------- 機能の宣言（T-BA7） ----------
 
     [Fact]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA7")]
     public async Task AC8_T_BA7_metadata_declares_batch_but_not_transaction_and_a_metadata_entry_in_a_batch_is_400()
     {
@@ -542,7 +523,6 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
     // ---------- 順番を入れ替えても成り立つこと（design-and-verification.md 3.5。H1） ----------
 
     [Theory]
-    [Trait("Status", PendingReason)]
     [Trait("Req", "T-BA1")]
     [Trait("Req", "T-BA1a")]
     [InlineData(417001)]
