@@ -26,8 +26,8 @@ internal abstract record ExtractionResult
 /// <summary>
 /// 受診中断の抽出（docs/specs/care-followup.md 6.1節）。職員の操作で動かす（3.4節）。
 /// 1. 有効な設定を値と出どころの組で読む。条件が2つとも使われていなければ、読みをせずに件数0の実行を記録する（登録・作業の状態は更新しない）。
-/// 2・3. 台帳の active の登録ごとに、連携元から患者・予定・受診を読む（DB のトランザクションの外）。1人の患者の記録の形が崩れていれば、
-///    その登録だけを malformed（読めない）として数え、ほかの登録は続ける。
+/// 2・3. 台帳の active の登録の患者・予定・受診を、連携元の束の読みでまとめて読む（DB のトランザクションの外。fhir-read-batch.md 8.3節）。
+///    1人の患者の記録の形が崩れていれば、その登録だけを malformed（読めない）として数え、ほかの登録は続ける。
 /// 4. 連携元そのものが読めなければ、途中まで読めた結果も使わず、source_failed を記録する（読めなかった患者を「受診あり」「対象外」に数えない。
 ///    登録の状態・作業の印も更新しない）。
 /// 5. Core が登録ごとに判定する。
@@ -35,8 +35,11 @@ internal abstract record ExtractionResult
 /// </summary>
 internal sealed class ExtractionService(CareDb care, CareSourceResolver sources, CareSettingStore settingsStore, IStaffDirectory staffDirectory, IAuditRecorder audit)
 {
-    /// <summary>連携元の読みの時間の上限（4.2節。設定ではなく宿主の構成）。</summary>
-    internal static readonly TimeSpan SourceTimeout = TimeSpan.FromSeconds(10);
+    /// <summary>
+    /// 抽出の読み全体の時間の上限（docs/specs/fhir-read-batch.md 8.3節、care-followup.md 4.2節。設定ではなく宿主の構成）。
+    /// 1回の口の呼び出しの上限（本体の口の側の 10秒）とは別の段。一覧を開いた職員が待つ時間なので、これ以上は延ばさない。超えたら source_failed。
+    /// </summary>
+    internal static readonly TimeSpan SourceReadDeadline = TimeSpan.FromSeconds(30);
 
     private static readonly string Kind = CareCodes.Code(CareTaskKind.MissedVisitFollowUp);
 
@@ -92,47 +95,100 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
         return rows.Select(r => new EnrollmentInfo(r.Id, SourcePatientKey.FromStored(r.PatientKeySystem, r.PatientKeyValue), r.PrimaryStaffId)).ToList();
     }
 
-    /// <summary>登録ごとに、患者・予定・受診を読む（1人につき3回。患者が読めないときは予定・受診を読まない）。時間の上限を超えたら読めないとする。</summary>
+    /// <summary>
+    /// 台帳の登録の患者・予定・受診を、連携元の束の読みでまとめて読む（docs/specs/fhir-read-batch.md 8.3・8.4節）。
+    /// 1. 鍵の system が構成と違う登録は読まずに KeySystemMismatch（架空の連携元は構成の system を知らないので、ここで決める）。
+    /// 2. 残りの登録の鍵を FindPatientsAsync で全員まとめて引く。
+    /// 3. Patient が返った患者（Readable・Inactive・Deceased。対象外の患者も指紋の計算に予定・受診を使うので Readable に絞らない）を ReadHistoriesAsync で全員まとめて読む。
+    /// 4. 結果を登録へ戻した直後に、登録ごとに、結果が答えた鍵・患者がその登録のものかを照らす（8.4 の (2)。HZ-208）。
+    /// 5. 書き込みの前に、読みの結果が登録とちょうど1つずつあることを確かめる（8.3 の件数の不変条件）。
+    /// どれかが合わない・読み全体が時間の上限（<see cref="SourceReadDeadline"/>）を超えた・連携元が読めないときは <see cref="ClinicalSourceUnavailableException"/>（途中まで読めた結果も使わない。6.1 の4）。
+    /// </summary>
     private static async Task<List<Reading>> ReadSourceAsync(CareSource source, List<EnrollmentInfo> enrollments, DateOnly today, CancellationToken ct)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(SourceTimeout);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(SourceReadDeadline);
         var since = today.AddDays(-ExtractionRules.LookbackDays);
-        var readings = new List<Reading>();
+        var system = source.Configuration.PatientIdentifierSystem;
+        var asked = enrollments.Where(e => string.Equals(e.Key.System, system, StringComparison.Ordinal)).ToList();
+        var lookups = new Dictionary<Guid, SourcePatientKeyedLookup>();
+        var histories = new Dictionary<Guid, SourcePatientHistory>();
         try
         {
-            foreach (var enrollment in enrollments)
+            if (asked.Count > 0)
             {
-                if (!string.Equals(enrollment.Key.System, source.Configuration.PatientIdentifierSystem, StringComparison.Ordinal))
+                var found = await source.Source.FindPatientsAsync(asked.Select(e => e.Key).ToList(), deadline.Token);
+                if (found.Count != asked.Count)
                 {
-                    readings.Add(new Reading(enrollment, SourceState.KeySystemMismatch, null, [], []));
-                    continue;
+                    throw new ClinicalSourceUnavailableException("連携元の患者の引きの結果の数が、台帳の登録の数と合いません。");
                 }
 
-                try
+                for (var i = 0; i < asked.Count; i++)
                 {
-                    var lookup = await source.Source.FindPatientAsync(enrollment.Key, timeout.Token);
-                    if (lookup.Patient is not { } patient)
+                    lookups.Add(asked[i].Id, found[i]);
+                }
+
+                var withPatient = asked.Where(e => lookups[e.Id].Lookup.Patient is not null).ToList();
+                if (withPatient.Count > 0)
+                {
+                    var read = await source.Source.ReadHistoriesAsync(withPatient.Select(e => lookups[e.Id].Lookup.Patient!.Handle).ToList(), since, deadline.Token);
+                    if (read.Count != withPatient.Count)
                     {
-                        readings.Add(new Reading(enrollment, lookup.State, null, [], []));
-                        continue;
+                        throw new ClinicalSourceUnavailableException("連携元の履歴の読みの結果の数が、読んだ患者の数と合いません。");
                     }
 
-                    var appointments = await source.Source.ReadAppointmentsAsync(patient.Handle, since, timeout.Token);
-                    var encounters = await source.Source.ReadEncountersAsync(patient.Handle, since, timeout.Token);
-                    readings.Add(new Reading(enrollment, lookup.State, patient.Facts, appointments, encounters));
-                }
-                catch (ClinicalSourceRecordMalformedException)
-                {
-                    // この患者の記録（Patient・Appointment・Encounter）の形だけが崩れている。この登録は読めない（malformed）とし、
-                    // ほかの登録の読みは続ける（6.1 の3）。連携元そのものの失敗（ClinicalSourceUnavailableException）はここで受けない。
-                    readings.Add(new Reading(enrollment, SourceState.Malformed, null, [], []));
+                    for (var i = 0; i < withPatient.Count; i++)
+                    {
+                        histories.Add(withPatient[i].Id, read[i]);
+                    }
                 }
             }
         }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             throw new ClinicalSourceUnavailableException("連携元の読みが時間の上限を超えました。");
+        }
+
+        var readings = new List<Reading>(enrollments.Count);
+        foreach (var enrollment in enrollments)
+        {
+            if (!string.Equals(enrollment.Key.System, system, StringComparison.Ordinal))
+            {
+                readings.Add(new Reading(enrollment, SourceState.KeySystemMismatch, null, [], []));
+                continue;
+            }
+
+            // 8.4 の (2)：登録へ戻した結果が、この登録の鍵に答えたものか（位置の数え直しをせず、登録と結果を突き合わせるだけ）。
+            if (!lookups.TryGetValue(enrollment.Id, out var keyed) || keyed.Key != enrollment.Key)
+            {
+                throw new ClinicalSourceUnavailableException("連携元の患者の引きの結果が、台帳の登録の鍵に答えていません。");
+            }
+
+            if (keyed.Lookup.Patient is not { } patient)
+            {
+                readings.Add(new Reading(enrollment, keyed.Lookup.State, null, [], []));
+                continue;
+            }
+
+            // 8.4 の (2)：履歴が、この登録の Patient（の handle）に答えたものか。
+            if (!histories.TryGetValue(enrollment.Id, out var history) || history.Patient != patient.Handle)
+            {
+                throw new ClinicalSourceUnavailableException("連携元の履歴の読みの結果が、台帳の登録の患者に答えていません。");
+            }
+
+            readings.Add(history switch
+            {
+                SourcePatientHistory.Read r => new Reading(enrollment, keyed.Lookup.State, patient.Facts, r.Appointments, r.Encounters),
+
+                // この患者の記録（予定・受診）の形だけが崩れている。この登録は読めない（malformed）とし、ほかの登録の判定は続ける（6.1 の3）。
+                _ => new Reading(enrollment, SourceState.Malformed, null, [], []),
+            });
+        }
+
+        // 8.3 の件数の不変条件：読みの結果が台帳の登録とちょうど1つずつ（黙って一部の登録を落として書かない）。
+        if (readings.Count != enrollments.Count || readings.Select(r => r.Enrollment.Id).Distinct().Count() != enrollments.Count)
+        {
+            throw new ClinicalSourceUnavailableException("連携元の読みの結果の数が、台帳の登録の数と合いません。");
         }
 
         return readings;

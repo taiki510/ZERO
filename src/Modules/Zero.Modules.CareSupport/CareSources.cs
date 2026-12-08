@@ -126,10 +126,18 @@ internal sealed class CareSourceResolver(
             // 本体の読みの口（内蔵のクライアント zero-care-support に結び付いたもの）。医療機関と職員は口の側が呼んだ側の要求のスコープから読む（fhir-read-api.md 4.2節）。
             var port = services.GetService(typeof(IFhirReadPort)) as IFhirReadPort
                        ?? throw new InvalidOperationException("連携元の種類 zero には、本体の読みの口（FhirApi のモジュール）の登録が要ります。");
-            return new CareSource(configuration, new FhirRestClinicalSource(port, configuration.PatientIdentifierSystem), null);
+            return new CareSource(configuration, Wrap(new FhirRestClinicalSource(port, configuration.PatientIdentifierSystem)), null);
         }
 
         var fixture = fixtures.For(configuration.TenantCode);
-        return new CareSource(configuration, fixture, fixture);
+        return new CareSource(configuration, Wrap(fixture), fixture);
     }
+
+    /// <summary>
+    /// 連携元の包み（<c>Func&lt;IClinicalSource, IClinicalSource&gt;</c>）が DI にあれば、作った連携元をそれで包む。宿主は登録しない（本番では素通し）。
+    /// 試験が、結果を偽る連携元を抽出に差し込み、抽出の側の照らし（fhir-read-batch.md 8.4 の (2)。T-BB8）を確かめるための口。
+    /// 包みを登録できるのは同じプロセスの DI の構成だけで、要求の値からは差し込めない。
+    /// </summary>
+    private IClinicalSource Wrap(IClinicalSource source) =>
+        services.GetService(typeof(Func<IClinicalSource, IClinicalSource>)) is Func<IClinicalSource, IClinicalSource> wrap ? wrap(source) : source;
 }

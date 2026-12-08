@@ -28,7 +28,7 @@ public interface IStandardApiPatientReads
     /// <summary>患者番号で患者を引く。いまの医療機関にいなければ null（別の医療機関の患者も null）。</summary>
     Task<PatientId?> FindByNumberAsync(PatientNumber number, CancellationToken cancellationToken);
 
-    /// <summary>患者番号ごとの識別情報。見つからない番号は辞書に入らない。</summary>
+    /// <summary>患者番号ごとの識別情報。見つからない番号と、同じ番号の患者が2人以上読める番号（一意の守りが破れたとき）は辞書に入らない。</summary>
     Task<IReadOnlyDictionary<PatientNumber, PatientStandardIdentity>> FindIdentitiesByNumbersAsync(IReadOnlyCollection<PatientNumber> numbers, CancellationToken cancellationToken);
 
     /// <summary>患者IDごとの識別情報。見えない患者は辞書に入らない。</summary>
@@ -59,9 +59,15 @@ internal sealed class StandardApiPatientReads(PatientQueries queries, IUnitOfWor
             return result;
         }
 
-        foreach (var identity in await ReadAsync(queries.Db.Patients.AsNoTracking().Where(p => values.Contains(p.PatientNumber)), cancellationToken))
+        // 番号は医療機関の中で一意（一意の索引）。それでも同じ番号の行が2つ以上読めたとき（一意・分離の守りが破れたとき）は、
+        // どちらか1人を本人として返さず、その番号を辞書に入れない（見つからないと同じ。FindByNumberAsync と同じ扱い。#436 の臨床安全の推奨2）。
+        foreach (var group in (await ReadAsync(queries.Db.Patients.AsNoTracking().Where(p => values.Contains(p.PatientNumber)), cancellationToken)).GroupBy(i => i.PatientNumber))
         {
-            result[identity.PatientNumber] = identity;
+            var identities = group.ToList();
+            if (identities.Count == 1)
+            {
+                result[group.Key] = identities[0];
+            }
         }
 
         return result;

@@ -84,7 +84,10 @@ public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
         var text = string.Join(" ", port!.GetMethods().Select(m => m.Name + " " + m.ReturnType + " " + string.Join(" ", m.GetParameters().Select(p => p.ParameterType + p.Name!))));
         foreach (var forbidden in new[] { "Condition", "Observation", "Medication", "Diagnos", "Lab", "Prescri", "Allergy", "Procedure" })
             Assert.DoesNotContain(forbidden, text, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(3, port.GetMethods().Length); // 患者を鍵で引く・患者の予定・患者の受診（4.2 の表。口の型の一覧を固定する）
+        // 患者を鍵で引く・患者の予定・患者の受診（4.2 の表）と、その束の読み2つ（fhir-read-batch.md 5.2。#417）。口の型の一覧を名前で固定する。
+        Assert.Equal(
+            ["FindPatientAsync", "FindPatientsAsync", "ReadAppointmentsAsync", "ReadEncountersAsync", "ReadHistoriesAsync"],
+            port.GetMethods().Select(m => m.Name).Order(StringComparer.Ordinal).ToArray());
     }
 
     [Fact]

@@ -311,8 +311,13 @@ public class RecordingProxy : System.Reflection.DispatchProxy
 
     protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
     {
-        var request = args![0]!;
-        Calls.Enqueue((string)request.GetType().GetProperty("ResourceType")!.GetValue(request)!);
+        // 束の読み（ReadBatchAsync。#417）では、束の entry ごとにリソースの種類を記録する（T-B2 が束にしても口に来た要求を見られるように）。
+        var requests = args![0] is System.Collections.IEnumerable list && args[0] is not string ? list.Cast<object>().ToList() : [args[0]!];
+        foreach (var request in requests)
+        {
+            Calls.Enqueue((string)request.GetType().GetProperty("ResourceType")!.GetValue(request)!);
+        }
+
         return targetMethod!.Invoke(Inner, args);
     }
 }

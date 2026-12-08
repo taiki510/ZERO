@@ -385,7 +385,7 @@ H1〜H5・H9・H10 は、analyst に hazards.md への追記を頼む（15節）
 | 順 | 中身 | 担当 | 区分の案 | 依存 |
 | --- | --- | --- | --- | --- |
 | 1 | 本体の側：`IFhirReadPort.ReadBatchAsync`、FhirApi の束の処理（5・6・7節）、Patients・Reception の標準 API のための読みの口と1人ずつの口の移し替え（4.2）、`metadata` の `batch`、T-BA1〜T-BA8・T-S3 | developer（受入テストを先に qa） | A | この設計メモと ADR-0034 の取り込み |
-| 2 | 診療支援層の側：`IClinicalSource` の束の読み、`FhirRestClinicalSource` の束と応答の確かめ（8.1・8.2）、1件の読みの読み直しを改める（AC6）、`FixtureClinicalSource`、抽出の流れと時間の上限（8.3）、T-BB1〜T-BB6、AC2 の測定 | developer（受入テストを先に qa） | A | 1 |
+| 2 | 診療支援層の側：`IClinicalSource` の束の読み、`FhirRestClinicalSource` の束と応答の確かめ（8.1・8.2）、1件の読みの読み直しを改める（AC6）、`FixtureClinicalSource`、抽出の流れと時間の上限（8.3）、T-BB1〜T-BB8（T-BB7・T-BB8 は AC9）、AC2 の測定 | developer（受入テストを先に qa） | A | 1 |
 
 - 順1で `IFhirReadPort` に `ReadBatchAsync` を足すと、既存の受入試験 `Issue308StructureAcceptanceTests` の T-Z5（口のメソッドが `ReadAsync` の1つだけであること）が必ず落ちる。T-Z5 を `ReadBatchAsync` にも広げる書き換え（T-BA8）は、既存の試験の期待値の変更なので**関門の変更**に当たる。PM は実装のチケットに、理由の記録・`gate-change-approved` の手配・どう広げたか（医療機関・クライアントの項目がないことの確かめを弱めていないか）の独立レビューを前もって組む。
 
@@ -395,3 +395,4 @@ H1〜H5・H9・H10 は、analyst に hazards.md への追記を頼む（15節）
 
 - 2026-12-08：v0.1。構造・API・監査・失敗の扱い・危険事象・受入条件の案を書いた（#417）。
 - 2026-12-08：v0.2。PR #420 のレビュー（対象 dd44891）を受けて直した。`date` の範囲が違う entry は範囲ごとに分けて読む形だけにし、境目の試験を T-BA6 に足した（6.2・H11）。束の結果に答えた鍵・handle を持たせ、登録へ戻した直後の2か所で照らす形と、束の境目に読めない患者を混ぜた試験を足した（5.2・8.4・H10・AC9・T-BB7・T-BB8）。別の医療機関の患者が予約・受付を持つ場面と、患者番号が重なる場面を束の試験に足した（AC8・T-BA1a）。あわせて、分離レベルの文言（6.1）、Patient が返った患者の範囲（8.3）、AC2 の線と同時の抽出・閲覧の待ちの測定、申し送りの広げ（15節）、T-Z5 の書き換えが関門の変更に当たること（16節）を直した。
+- 2026-12-08：16節の順2の行に、13.1 の T-BB7・T-BB8（AC9）を足した（#417 の実装（順2）の PR。PM の指示）。
