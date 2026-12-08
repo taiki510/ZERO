@@ -39,3 +39,4 @@
 | [care-followup.md](care-followup.md) | 継続管理の通し（診療支援層の基本形）：置き場所と本体との境目（ADR-0027）、FHIR の連携元の口、管理対象の台帳・作業・割当と引継ぎ・連絡の表、抽出の条件と「受診あり」、閉じた作業の後の扱い、患者の鍵の照らし、API、時間を進める通し試験、本体に要る入力の一覧 | #273 |
 | [appointments.md](appointments.md) | 予約の記録：5つの状態（来院せずと取り消しを分ける）と追記だけの出来事、受付の `appointment_id` と患者を含む複合の外部キー、受付の取消で予約を戻す、「受診あり」の正本、FHIR R4 Appointment への対応表、書き出しの範囲 | #306 |
 | [fhir-read-api.md](fhir-read-api.md) | 本体の標準 API の読みの基本形（FHIR R4 の Patient・Appointment・Encounter）：基本形と拡張（Task）の書き分け、#273 の「本体に要る入力」との照合、`Zero.Modules.FhirApi` と Kernel の読みの口、変換（来院せずと取り消しを分ける）、クライアントの範囲と職員の確かめによる認可と M6 との整合、監査（登録の前の確かめに患者の鍵を残す表）、連携元の種類 `zero` | #308 |
+| [fhir-read-batch.md](fhir-read-batch.md) | 抽出の読みをまとめる batch の口：患者ごとの読みを並べた束（FHIR の batch）と1件の読みとの同値の約束、entry ごとの監査、束の上限と全部か無しかの失敗、応答の並び・患者の確かめ、抽出の時間の上限の2段、まとめて読む公開の口を FhirApi だけに限る構造の試験（#415）、危険事象と受入条件の案 | #417 |
