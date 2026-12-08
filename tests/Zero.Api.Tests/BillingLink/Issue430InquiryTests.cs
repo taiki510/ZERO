@@ -1,6 +1,8 @@
 using System.Net;
 using System.Reflection;
 
+using Zero.Api.Tests.TenantIsolation;
+
 namespace Zero.Api.Tests.BillingLink;
 
 /// <summary>
@@ -273,6 +275,101 @@ public sealed class Issue430InquiryTests : Issue430Base
 
         Assert.Equal(finds, _calls["FindMedicalDataAsync"]);
         Assert.Equal(attempts, await AttemptsAsync(r.S.Tenant));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-503-4")]
+    [Trait("Hazard", "HZ-106")]
+    public async Task MD07_another_clinic_marking_inquiring_or_resending_with_this_clinics_submission_id_gets_the_same_answer_as_for_a_missing_id_and_nothing_happens()
+    {
+        var r = await FaultReadyAsync("MedicalDataLostTimeout");
+        var sent = await SendMdOkAsync(r);
+        Assert.Equal("unknown", Status(sent));
+        var id = SubmissionIdOf(sent);
+        var b = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
+        var writtenA = await MdWrittenAsync(r.S.Tenant);
+        var writtenB = await MdWrittenAsync(b.Tenant);
+        var ledgerA = await MdLedgerAsync(id);
+        var receivedA = Md().Received(r.S.Tenant.Id);
+        var finds = _calls["FindMedicalDataAsync"];
+        var submits = _calls["SubmitMedicalDataAsync"];
+        var missingId = Guid.NewGuid().ToString();
+
+        var calls = new (string Name, Func<string, Task<HttpResponseMessage>> Call)[]
+        {
+            ("mark", x => MarkAsync(b.Clerk, x, r.PatientId, r.EncounterId)),
+            ("inquiry", x => InquireAsync(b.Clerk, x, r.PatientId, r.EncounterId)),
+            ("resend", x => ResendAsync(b.Clerk, x, r.PatientId, r.EncounterId)),
+        };
+        foreach (var (name, call) in calls)
+        {
+            var foreign = await call(id);
+            var missing = await call(missingId);
+            Assert.True(foreign.StatusCode is HttpStatusCode.NotFound, $"{name}：別の医療機関の送信ID が 404 でない（{(int)foreign.StatusCode}）");
+            Assert.Equal(missing.StatusCode, foreign.StatusCode);
+            Assert.True(
+                ApiIsolationAssertions.BodiesEqualIgnoringTraceId(await foreign.Content.ReadAsStringAsync(Ct), await missing.Content.ReadAsStringAsync(Ct)),
+                $"{name}：別の医療機関の送信ID と存在しない送信ID で本文が違う");
+        }
+
+        // 何も起きない：どちらの医療機関の DB も、模擬の相手も、部品の呼び出しも変わらない
+        Assert.Equal(writtenA, await MdWrittenAsync(r.S.Tenant));
+        Assert.Equal(writtenB, await MdWrittenAsync(b.Tenant));
+        Assert.Equal(ledgerA, await MdLedgerAsync(id));
+        Assert.Equal(receivedA.Count, Md().Received(r.S.Tenant.Id).Count);
+        Assert.Empty(Md().Received(b.Tenant.Id));
+        Assert.Equal(finds, _calls["FindMedicalDataAsync"]);
+        Assert.Equal(submits, _calls["SubmitMedicalDataAsync"]);
+        // こちらの送信は今のまま不明
+        Assert.Equal("unknown", Status(await ScreenMdStateAsync(r.S.Clerk, r.EncounterId)));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-501-3")]
+    [Trait("Hazard", "HZ-106")]
+    public async Task MD07_two_patients_with_different_prescriptions_sent_one_after_the_other_reach_the_other_side_each_with_their_own_number_claim_code_and_amount_also_after_a_resend()
+    {
+        var s = await SetUpReceptionAsync();
+        await SetOwnerAsync(s, ReceiptSystemOwner);
+        var m = await SeedMastersAsync(s.Tenant);
+        var today = await DbTodayAsync();
+        // 患者1：送信は届かず不明 → 照会で見つからない → 送り直し。患者2：普通に受理
+        var one = await ReadyAsync(ReceiptSystemOwner, setup: s, masters: m, person: 1, number: FaultNumber(s.Tenant.Id, "MedicalDataLostTimeout", today),
+            prescriptions: mm => [[OnceLine(mm, 1)]]);
+        var two = await ReadyAsync(ReceiptSystemOwner, setup: s, masters: m, person: 2, prescriptions: mm => [[TimedLine(mm, 1)]]);
+
+        var sentOne = await SendMdOkAsync(one);
+        Assert.Equal("unknown", Status(sentOne));
+        Assert.Empty(Md().Received(s.Tenant.Id));
+        Assert.Equal("accepted", Status(await SendMdOkAsync(two)));
+        var onlyTwo = Assert.Single(Md().Received(s.Tenant.Id));
+        Assert.Contains(two.Number, onlyTwo);
+        Assert.DoesNotContain(one.Number, onlyTwo);
+        Assert.Contains(ClaimInsulin, onlyTwo);
+        Assert.DoesNotContain(ClaimA, onlyTwo);
+
+        var visitOne = new Visit(one.S, one.PatientId, one.ZeroNumber, one.EncounterId, one.Number, "", 0);
+        Assert.Equal("not_found", Status(await InquireOkAsync(s.Clerk, visitOne, SubmissionIdOf(sentOne))));
+        Assert.Equal("accepted", Status(await ResendOkAsync(s.Clerk, visitOne, SubmissionIdOf(sentOne))));
+
+        var received = Md().Received(s.Tenant.Id);
+        Assert.Equal(2, received.Count);
+        var gotOne = Assert.Single(received, x => x.Contains(one.Number));
+        var gotTwo = Assert.Single(received, x => x.Contains(two.Number));
+        // 患者1（1回量1.5錠×1日3回 → 1日量4.5。請求用コード A）：患者2の薬・量は混ざらない
+        Assert.Contains(ClaimA, gotOne);
+        Assert.Contains("4.5", gotOne);
+        Assert.DoesNotContain(ClaimInsulin, gotOne);
+        Assert.DoesNotContain(two.Number, gotOne);
+        // 患者2（時点ごと 4・6・8 のインスリン）：患者1の薬・量は混ざらない。先に届いた中身は送り直しの後も変わらない
+        Assert.Contains(ClaimInsulin, gotTwo);
+        Assert.DoesNotContain(ClaimA, gotTwo);
+        Assert.DoesNotContain("4.5", gotTwo);
+        Assert.Equal(onlyTwo, gotTwo);
+        // DB の明細も各自の処方の行だけ（送り直しは同じ内容）
+        Assert.All(await DrugItemRowsAsync(one.EncounterId), x => Assert.Equal(ClaimA, x.ClaimCode));
+        Assert.All(await DrugItemRowsAsync(two.EncounterId), x => Assert.Equal(ClaimInsulin, x.ClaimCode));
+        Assert.Equal(2, await MdSubmissionsAsync(s.Tenant));
     }
 
     // ======================= 部分的な成功（MD-08） =======================

@@ -288,6 +288,27 @@ public sealed class Issue430SendTests : Issue430Base
     [Fact]
     [Trait("Req", "REQ-501-8")]
     [Trait("Hazard", "HZ-111")]
+    public async Task MD03_a_prn_usage_line_with_a_daily_dose_is_409_dose_not_convertible_and_nothing_is_written_nor_sent()
+    {
+        // 頓用（1日の回数がない用法）の行に1日量（per=daily）が入っている。1回量にも製剤量にも直せないので、変換できる行（1行目）があっても受付ごと送らない。
+        // 処方の保存・確定がこの形を拒むなら、ReadyAsync の準備で落ちる：その場合は、この試験を保存・確定側の拒否の試験に置き換える。
+        var r = await ReadyAsync(prescriptions: m => [[OnceLine(m, 1), Line(m, 2, DrugA, Uniform("3", "tablet", "daily"), Prn, "5", "times")]]);
+        var before = await MdWrittenAsync(r.S.Tenant);
+
+        var body = await AssertStatusAsync(await SendMdAsync(r), HttpStatusCode.Conflict, "dose-not-convertible");
+
+        Assert.Equal(before, await MdWrittenAsync(r.S.Tenant));
+        Assert.Equal(0, await MdSubmissionsAsync(r.S.Tenant));
+        Assert.Empty(Md().Received(r.S.Tenant.Id));
+        Assert.Equal(0, _calls["FindMedicalDataAsync"]);
+        Assert.Equal(0, _calls["SubmitMedicalDataAsync"]);
+        var lines = body!["lines"]?.AsArray() ?? throw new Xunit.Sdk.XunitException($"本文に lines がない（推測 (3)）：{body.ToJsonString()}");
+        Assert.Equal(2, (int?)Assert.Single(lines)!["lineNo"]);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-501-8")]
+    [Trait("Hazard", "HZ-111")]
     public async Task MD03_a_drug_without_a_claim_code_is_409_drug_claim_code_missing_listing_every_hit_line()
     {
         var r = await ReadyAsync(prescriptions: m => [[NoClaimLine(m, 1), OnceLine(m, 2), NoClaimLine(m, 3)]]);
