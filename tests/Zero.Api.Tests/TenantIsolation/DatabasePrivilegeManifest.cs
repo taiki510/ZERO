@@ -88,6 +88,21 @@ internal static class DatabasePrivilegeManifest
         ["records.clinical_record"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.record_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         ["records.record_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #421（docs/specs/prescriptions.md 5.1節、ADR-0036）。マスタは SELECT だけ（読み込みは所有者の接続。版の行は所有者も書き換えられない）。
+        // 処方・中身・行・時点ごとの量・確定した版は追記だけ（SELECT・INSERT。確定した処方を書き換え・削除させない。REQ-404 の2）。下書きは UPDATE まで（DELETE は与えない）。
+        // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
+        ["orders.__ef_migrations_history"] = new(),
+        ["orders.master_release"] = new("SELECT"),
+        ["orders.master_current"] = new("SELECT"),
+        ["orders.drug"] = new("SELECT"),
+        ["orders.drug_unit"] = new("SELECT"),
+        ["orders.usage"] = new("SELECT"),
+        ["orders.prescription"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.prescription_content"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.prescription_line"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.prescription_line_timing_dose"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.prescription_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["orders.prescription_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #246（docs/specs/visit-flow.md 5.3節、billing-link.md 5.3節）。会計連携の台帳と患者の対応は5つとも追記だけ（SELECT・INSERT。REQ-501 の4）。
         // いまの対応（patient_link_current）の付け替えは M3 で UPDATE を足す。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["billing_link.__ef_migrations_history"] = new(),
@@ -113,7 +128,7 @@ internal static class DatabasePrivilegeManifest
     };
 
     /// <summary>zero_app に USAGE を与えるスキーマ。ここにないスキーマ（public を含む）には何も与えない。CREATE はどこにも与えない。</summary>
-    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients", "reception", "records", "billing_link", "care" };
+    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients", "reception", "records", "orders", "billing_link", "care" };
 
     /// <summary>
     /// EXECUTE を与える関数（schema.name）と、その役割。破棄の関数（NFR-063 の2）ができたら zero_purge だけで足す。

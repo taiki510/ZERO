@@ -20,6 +20,7 @@ import { hasInput, newRegState, validateForm, type RegState } from '../patients/
 import { SearchScreen } from '../patients/SearchScreen'
 import { BillingScreen } from '../billing/BillingScreen'
 import { ExamScreen } from '../records/ExamScreen'
+import { HistoryScreen } from '../records/HistoryScreen'
 import type { EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import type { AppointmentListRow, AppointmentRow } from '../appointments/api'
@@ -30,7 +31,8 @@ import { PatientBanner, type PatientRef } from './PatientBanner'
 import { parseAllergies, parseMedical, type Allergies, type MedicalBackground } from '../patients/background/api'
 import { AllergyBanner } from '../patients/background/AllergyBanner'
 import { AllergySection, MedicalSectionView } from '../patients/background/Sections'
-import { useBackgroundRead } from '../patients/background/useBackgroundRead'
+import { summaryText } from '../patients/background/text'
+import { useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
 import { SystemStatusPanel } from './SystemStatusPanel'
 
 type Props = {
@@ -50,7 +52,7 @@ type Props = {
   onLogout: () => Promise<void>
 }
 
-type View = 'home' | 'reception' | 'appointments' | 'search' | 'register' | 'patient' | 'reviews' | 'links' | 'exam' | 'billing'
+type View = 'home' | 'reception' | 'appointments' | 'search' | 'register' | 'patient' | 'reviews' | 'links' | 'exam' | 'billing' | 'history'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -69,6 +71,8 @@ const PERM = {
   reception: 'appointment.manage.view',
   /** 会計連携（画面B。visit-flow.md 14.2節）を見る。医師・看護師・医事職員。操作（billing.operate）は画面の中で出し分ける。 */
   billing: 'billing.operate.view',
+  /** 過去の記録（画面H。docs/specs/record-history.md）。医師・看護師・管理栄養士。 */
+  history: 'record.history.read.view',
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
   appointments: 'appointment.manage.view',
   nutritionAppointments: 'appointment.manage.nutrition.view',
@@ -76,7 +80,17 @@ const PERM = {
   allergy: 'allergy.record.view',
   /** 食物アレルギーを見る。 */
   foodAllergy: 'allergy.record.food.view',
+  /** 処方を読む・書く（docs/specs/prescriptions.md 7節。医師だけ）。診察画面の処方の面を出す。 */
+  prescription: 'order.confirm.view',
 } as const
+
+/** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。読み込めないときは「ない」と読める文にしない。 */
+function allergyLine(view: ReadView<Allergies>): string {
+  if (view.phase === 'ok') return summaryText(view.data)
+  if (view.phase === 'loading') return 'アレルギー：読み込んでいます…'
+  if (view.phase === 'off') return 'アレルギー：この職種では表示しない'
+  return 'アレルギー：読み込めなかった（記録がないのではない）'
+}
 
 /** 読み直しで「変わった」を見分けるための印（まとめ・区分の版・件の版。8.1節）。 */
 const allergySignature = (a: Allergies) =>
@@ -648,6 +662,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             <ul>
               {navItem('reception', '受付一覧', PERM.reception)}
               {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
+              {opened !== null && navItem('history', '過去の記録（開いている患者）', PERM.history)}
               {navItem('search', '患者を探す（F2）', PERM.read)}
               {navItem('register', '新しい患者を登録する', PERM.register)}
               {navItem(
@@ -703,6 +718,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 acceptFrom={acceptFrom !== null && acceptFrom.token === opened.token ? { row: acceptFrom.row, today: acceptFrom.today } : null}
                 onShowEncounter={showEncounter}
                 onSearch={() => go('search')}
+                onOpenHistory={can(PERM.history) ? () => go('history') : undefined}
                 detail={opened.detail}
                 reload={reload}
                 notices={notices}
@@ -739,6 +755,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 onBack={() => go('reception')}
                 onDirtyChange={setExamDirty}
                 registerFlush={registerExamFlush}
+                canPrescribe={can(PERM.prescription)}
+                allergyText={allergyLine(allergy.view)}
+                onRereadAllergy={() => rereadAllergy('R2')}
                 background={
                   <MedicalSectionView
                     who={{ patientId: opened.ref.patientId, name: opened.detail.name, patientNumber: opened.detail.patientNumber, accessReason: opened.ref.accessReason }}
@@ -764,6 +783,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   onBack={() => go('reception')}
                   onOpenEncounter={(encounterId) => setBilling({ encounterId, patientId: opened.ref.patientId })}
                 />
+              ) : (
+                denied
+              ))}
+            {view === 'history' &&
+              opened !== null &&
+              (can(PERM.history) ? (
+                <HistoryScreen key={`${opened.ref.patientId}:${opened.token}`} patient={opened.detail} accessReason={opened.ref.accessReason} />
               ) : (
                 denied
               ))}

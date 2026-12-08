@@ -38,10 +38,16 @@ public static class FhirSearchValues
 /// 連携元の口を FHIR の REST の読みで実装する（fhir-read-api.md 10.1節）。運び方は <see cref="IFhirReadPort"/>（同じプロセスでは本体の読みの口。
 /// HTTP の連携元を作るときは、同じクラスに HTTP の実装を渡す）。応答の JSON は架空の連携元と同じく厳しい読み方で読み直す（care-followup.md 4.3節）。
 /// 200 でない応答・読み直せない応答・続きのページ（Bundle.link の next）のある searchset は「連携元が読めない」（読めた分も使わない。6.1 の4）。
+/// 結果に求めた患者でないリソースがあれば、黙って除かずに「連携元が読めない」（fhir-read-batch.md 8.2 の5、AC6）。
 /// 1件のリソースの形の崩れは、その患者の記録の形の崩れ（既存の扱い）。
+/// 束の読み（<see cref="FindPatientsAsync"/>・<see cref="ReadHistoriesAsync"/>）は、患者 <see cref="MaxPatientsPerBatch"/> 人ずつの束にして
+/// <see cref="IFhirReadPort.ReadBatchAsync"/> を順に1つずつ呼ぶ（fhir-read-batch.md 8.1節）。束の応答は 8.2 の1〜5をすべて確かめる。
 /// </summary>
 public sealed class FhirRestClinicalSource : IClinicalSource
 {
+    /// <summary>1つの束に入れる患者の数（fhir-read-batch.md 8.1節）。履歴は1人につき予定と受診の2つの entry なので、束あたり最大 200（本体の上限 MaxBatchEntries と同じ）。</summary>
+    public const int MaxPatientsPerBatch = 100;
+
     private static readonly JsonSerializerOptions StrictFhir = new JsonSerializerOptions().ForFhir(ModelInfo.ModelInspector);
 
     private readonly IFhirReadPort _port;
@@ -57,13 +63,175 @@ public sealed class FhirRestClinicalSource : IClinicalSource
 
     public async Task<SourcePatientLookup> FindPatientAsync(SourcePatientKey key, CancellationToken cancellationToken)
     {
-        if (!string.Equals(key.System, _patientIdentifierSystem, StringComparison.Ordinal))
+        if (!SystemMatches(key))
         {
             return new SourcePatientLookup(SourceState.KeySystemMismatch, null);
         }
 
-        var bundle = await SearchAsync("Patient", [new("identifier", FhirSearchValues.Token(key.System, key.Value))], cancellationToken);
-        var matches = Resources<Patient>(bundle).Where(p => FhirFacts.HasIdentifier(p, key)).ToList();
+        var response = await _port.ReadAsync(PatientRequest(key), cancellationToken);
+        return LookupOf(SearchSetOf(response, "Patient"), key);
+    }
+
+    public async Task<IReadOnlyList<AppointmentFact>> ReadAppointmentsAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patient);
+        var response = await _port.ReadAsync(PatientScoped("Appointment", patient, since), cancellationToken);
+        return AppointmentsOf(SearchSetOf(response, "Appointment"), patient, since);
+    }
+
+    public async Task<IReadOnlyList<EncounterFact>> ReadEncountersAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patient);
+        var response = await _port.ReadAsync(PatientScoped("Encounter", patient, since), cancellationToken);
+        return EncountersOf(SearchSetOf(response, "Encounter"), patient, since);
+    }
+
+    /// <summary>
+    /// 束の患者の引き（fhir-read-batch.md 8.1節）。system が構成と違う鍵は束に入れずに KeySystemMismatch。残りを 100人ずつの束にする。
+    /// 元の並びに戻した後、i 番目の結果が i 番目の鍵に答えていることを照らす（8.4 の (1)）。
+    /// </summary>
+    public async Task<IReadOnlyList<SourcePatientKeyedLookup>> FindPatientsAsync(IReadOnlyList<SourcePatientKey> keys, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        var results = new SourcePatientKeyedLookup?[keys.Count];
+        var sent = new List<int>(keys.Count);
+        for (var i = 0; i < keys.Count; i++)
+        {
+            if (SystemMatches(keys[i]))
+            {
+                sent.Add(i);
+            }
+            else
+            {
+                results[i] = new SourcePatientKeyedLookup(keys[i], new SourcePatientLookup(SourceState.KeySystemMismatch, null));
+            }
+        }
+
+        foreach (var chunk in sent.Chunk(MaxPatientsPerBatch))
+        {
+            var requests = chunk.Select(i => PatientRequest(keys[i])).ToList();
+            var bundles = await BatchAsync(requests, cancellationToken);
+            for (var j = 0; j < chunk.Length; j++)
+            {
+                var key = keys[chunk[j]];
+                results[chunk[j]] = new SourcePatientKeyedLookup(key, LookupOf(bundles[j], key));
+            }
+        }
+
+        return EnsureAnswersKeys(keys, results);
+    }
+
+    /// <summary>
+    /// 束の履歴の読み（8.1節）。100人ずつの束にし、1人につき予定と受診の2つの entry を並べる。1人の形の崩れはその人だけ Malformed。
+    /// 元の並びに戻した後、i 番目の結果が i 番目の患者に答えていることを照らす（8.4 の (1)）。
+    /// </summary>
+    public async Task<IReadOnlyList<SourcePatientHistory>> ReadHistoriesAsync(IReadOnlyList<SourcePatientHandle> patients, DateOnly since, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patients);
+        var results = new SourcePatientHistory?[patients.Count];
+        var indexes = Enumerable.Range(0, patients.Count).ToArray();
+        foreach (var chunk in indexes.Chunk(MaxPatientsPerBatch))
+        {
+            var requests = new List<FhirReadRequest>(chunk.Length * 2);
+            foreach (var i in chunk)
+            {
+                ArgumentNullException.ThrowIfNull(patients[i], nameof(patients));
+                requests.Add(PatientScoped("Appointment", patients[i], since));
+                requests.Add(PatientScoped("Encounter", patients[i], since));
+            }
+
+            var bundles = await BatchAsync(requests, cancellationToken);
+            for (var j = 0; j < chunk.Length; j++)
+            {
+                var patient = patients[chunk[j]];
+                SourcePatientHistory history;
+                try
+                {
+                    // 8.2 の5（別の患者のリソース）は ClinicalSourceUnavailableException で、ここでは受けない（束全体が読めない）。
+                    history = new SourcePatientHistory.Read(patient, AppointmentsOf(bundles[2 * j], patient, since), EncountersOf(bundles[(2 * j) + 1], patient, since));
+                }
+                catch (ClinicalSourceRecordMalformedException)
+                {
+                    history = new SourcePatientHistory.Malformed(patient);
+                }
+
+                results[chunk[j]] = history;
+            }
+        }
+
+        return EnsureAnswersPatients(patients, results);
+    }
+
+    /// <summary>
+    /// 8.4 の (1) の照らし（鍵）。並べ替えをした処理とは別に、要求と結果を同じ添字で読むだけで確かめる（位置の数え直しをしない）。
+    /// 数が違う・結果がない・別の鍵に答えた結果があれば、連携元が読めないとする（HZ-208）。
+    /// </summary>
+    private static List<SourcePatientKeyedLookup> EnsureAnswersKeys(IReadOnlyList<SourcePatientKey> keys, SourcePatientKeyedLookup?[] results)
+    {
+        if (results.Length != keys.Count)
+        {
+            throw new ClinicalSourceUnavailableException("束の患者の引きの結果の数が、求めた鍵の数と合いません。");
+        }
+
+        var checkedResults = new List<SourcePatientKeyedLookup>(keys.Count);
+        for (var i = 0; i < keys.Count; i++)
+        {
+            if (results[i] is not { } result || result.Key != keys[i])
+            {
+                throw new ClinicalSourceUnavailableException("束の患者の引きの結果が、求めた鍵に答えていません。");
+            }
+
+            checkedResults.Add(result);
+        }
+
+        return checkedResults;
+    }
+
+    /// <summary>8.4 の (1) の照らし（患者）。<see cref="EnsureAnswersKeys"/> と同じく、同じ添字で読むだけで確かめる。</summary>
+    private static List<SourcePatientHistory> EnsureAnswersPatients(IReadOnlyList<SourcePatientHandle> patients, SourcePatientHistory?[] results)
+    {
+        if (results.Length != patients.Count)
+        {
+            throw new ClinicalSourceUnavailableException("束の履歴の読みの結果の数が、求めた患者の数と合いません。");
+        }
+
+        var checkedResults = new List<SourcePatientHistory>(patients.Count);
+        for (var i = 0; i < patients.Count; i++)
+        {
+            if (results[i] is not { } result || result.Patient != patients[i])
+            {
+                throw new ClinicalSourceUnavailableException("束の履歴の読みの結果が、求めた患者に答えていません。");
+            }
+
+            checkedResults.Add(result);
+        }
+
+        return checkedResults;
+    }
+
+    private bool SystemMatches(SourcePatientKey key) => string.Equals(key.System, _patientIdentifierSystem, StringComparison.Ordinal);
+
+    private static FhirReadRequest PatientRequest(SourcePatientKey key) =>
+        new("Patient", null, [new("identifier", FhirSearchValues.Token(key.System, key.Value))]);
+
+    private static FhirReadRequest PatientScoped(string resourceType, SourcePatientHandle patient, DateOnly since) =>
+        new(resourceType, null,
+        [
+            new("patient", FhirSearchValues.Escape(patient.SourceId)),
+            new("date", "ge" + since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+        ]);
+
+    /// <summary>
+    /// 患者の番号の検索の結果を読む。結果の Patient はすべて求めた鍵の識別子を持たなければならない（持たないものがあれば、黙って除かずに連携元が読めない。8.2 の5、AC6）。
+    /// </summary>
+    private static SourcePatientLookup LookupOf(Bundle bundle, SourcePatientKey key)
+    {
+        var matches = Resources<Patient>(bundle).ToList();
+        if (matches.Any(p => !FhirFacts.HasIdentifier(p, key)))
+        {
+            throw new ClinicalSourceUnavailableException("連携元の患者の検索の結果に、求めた識別子を持たない患者があります。");
+        }
+
         if (matches.Count == 0)
         {
             return new SourcePatientLookup(SourceState.NotFound, null);
@@ -88,51 +256,106 @@ public sealed class FhirRestClinicalSource : IClinicalSource
         return new SourcePatientLookup(state, record);
     }
 
-    public async Task<IReadOnlyList<AppointmentFact>> ReadAppointmentsAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken)
+    /// <summary>患者の予定の検索の結果を読む。すべての予定が participant.actor にその患者の参照を持たなければ、連携元が読めない（8.2 の5、AC6）。</summary>
+    private static List<AppointmentFact> AppointmentsOf(Bundle bundle, SourcePatientHandle patient, DateOnly since)
     {
-        ArgumentNullException.ThrowIfNull(patient);
-        var bundle = await SearchAsync("Appointment", PatientScoped(patient, since), cancellationToken);
         var reference = "Patient/" + patient.SourceId;
-        return Resources<Appointment>(bundle)
-            .Where(a => a.Participant.Any(p => string.Equals(p.Actor?.Reference, reference, StringComparison.Ordinal)))
-            .Select(FhirFacts.ToFact).OfType<AppointmentFact>().Where(f => f.StartDate >= since).ToList();
+        var appointments = Resources<Appointment>(bundle).ToList();
+        if (appointments.Any(a => !a.Participant.Any(p => string.Equals(p.Actor?.Reference, reference, StringComparison.Ordinal))))
+        {
+            throw new ClinicalSourceUnavailableException("連携元の予定の検索の結果に、求めた患者のものでない予定があります。");
+        }
+
+        return appointments.Select(FhirFacts.ToFact).OfType<AppointmentFact>().Where(f => f.StartDate >= since).ToList();
     }
 
-    public async Task<IReadOnlyList<EncounterFact>> ReadEncountersAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken)
+    /// <summary>患者の受診の検索の結果を読む。すべての受診の subject がその患者でなければ、連携元が読めない（8.2 の5、AC6）。</summary>
+    private static List<EncounterFact> EncountersOf(Bundle bundle, SourcePatientHandle patient, DateOnly since)
     {
-        ArgumentNullException.ThrowIfNull(patient);
-        var bundle = await SearchAsync("Encounter", PatientScoped(patient, since), cancellationToken);
         var reference = "Patient/" + patient.SourceId;
-        return Resources<Encounter>(bundle)
-            .Where(e => string.Equals(e.Subject?.Reference, reference, StringComparison.Ordinal))
-            .Select(FhirFacts.ToFact).OfType<EncounterFact>().Where(f => f.StartDate >= since).ToList();
+        var encounters = Resources<Encounter>(bundle).ToList();
+        if (encounters.Any(e => !string.Equals(e.Subject?.Reference, reference, StringComparison.Ordinal)))
+        {
+            throw new ClinicalSourceUnavailableException("連携元の受診の検索の結果に、求めた患者のものでない受診があります。");
+        }
+
+        return encounters.Select(FhirFacts.ToFact).OfType<EncounterFact>().Where(f => f.StartDate >= since).ToList();
     }
 
-    private static List<KeyValuePair<string, string>> PatientScoped(SourcePatientHandle patient, DateOnly since) =>
-    [
-        new("patient", FhirSearchValues.Escape(patient.SourceId)),
-        new("date", "ge" + since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-    ];
-
-    private async Task<Bundle> SearchAsync(string resourceType, IReadOnlyList<KeyValuePair<string, string>> parameters, CancellationToken cancellationToken)
+    /// <summary>
+    /// 束を1回呼び、応答を確かめて entry ごとの searchset を要求の並びで返す（fhir-read-batch.md 8.2 の1〜4）。
+    /// 1. 束全体が 200 で batch-response。2. entry の数が送った数とちょうど同じ（位置で対応させ、並べ替えない）。
+    /// 3. すべての entry の response.status が 200。4. 各 entry の resource が求めた種類の searchset で、続きのページがない。1つでも合わなければ読めない。
+    /// </summary>
+    private async Task<List<Bundle>> BatchAsync(List<FhirReadRequest> requests, CancellationToken cancellationToken)
     {
-        var response = await _port.ReadAsync(new FhirReadRequest(resourceType, null, parameters), cancellationToken);
+        var response = await _port.ReadBatchAsync(requests, cancellationToken);
+        if (response.StatusCode != 200)
+        {
+            throw new ClinicalSourceUnavailableException("連携元が読みの束に成功の応答を返しませんでした。");
+        }
+
+        var bundle = Parse(response.Json);
+        if (bundle.Type != Bundle.BundleType.BatchResponse)
+        {
+            throw new ClinicalSourceUnavailableException("連携元の応答が batch-response の Bundle ではありません。");
+        }
+
+        if (bundle.Entry.Count != requests.Count)
+        {
+            throw new ClinicalSourceUnavailableException("連携元の束の応答の entry の数が、送った entry の数と合いません。");
+        }
+
+        var result = new List<Bundle>(requests.Count);
+        for (var i = 0; i < requests.Count; i++)
+        {
+            var entry = bundle.Entry[i];
+            var status = entry.Response?.Status;
+            if (status is null || !(status == "200" || status.StartsWith("200 ", StringComparison.Ordinal)))
+            {
+                throw new ClinicalSourceUnavailableException("連携元の束の応答に、成功でない entry があります。");
+            }
+
+            if (entry.Resource is not Bundle searchSet)
+            {
+                throw new ClinicalSourceUnavailableException("連携元の束の応答の entry が searchset の Bundle ではありません。");
+            }
+
+            result.Add(EnsureSearchSet(searchSet, requests[i].ResourceType));
+        }
+
+        return result;
+    }
+
+    /// <summary>1件の読みの応答を確かめて searchset を返す（10.1節）。</summary>
+    private static Bundle SearchSetOf(FhirReadResponse response, string resourceType)
+    {
         if (response.StatusCode != 200)
         {
             throw new ClinicalSourceUnavailableException("連携元が読みの要求に成功の応答を返しませんでした。");
         }
 
+        return EnsureSearchSet(Parse(response.Json), resourceType);
+    }
+
+    private static Bundle Parse(string json)
+    {
         Bundle? bundle;
         try
         {
-            bundle = JsonSerializer.Deserialize<Bundle>(response.Json, StrictFhir);
+            bundle = JsonSerializer.Deserialize<Bundle>(json, StrictFhir);
         }
         catch (Exception ex) when (ex is DeserializationFailedException or JsonException or FormatException)
         {
             throw new ClinicalSourceUnavailableException("連携元の応答を FHIR の Bundle として読めません。", ex);
         }
 
-        if (bundle is null || bundle.Type != Bundle.BundleType.Searchset)
+        return bundle ?? throw new ClinicalSourceUnavailableException("連携元の応答が空です。");
+    }
+
+    private static Bundle EnsureSearchSet(Bundle bundle, string resourceType)
+    {
+        if (bundle.Type != Bundle.BundleType.Searchset)
         {
             throw new ClinicalSourceUnavailableException("連携元の応答が searchset の Bundle ではありません。");
         }

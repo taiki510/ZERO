@@ -21,6 +21,33 @@ public interface IClinicalSource
 
     /// <summary>患者の受診のうち、開始が <paramref name="since"/>（日本時間の日付）以後のもの。</summary>
     Task<IReadOnlyList<EncounterFact>> ReadEncountersAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 患者を鍵でまとめて引く（docs/specs/fhir-read-batch.md 5.2・8.1節）。<paramref name="keys"/> と同じ長さ・同じ並びで返し、各結果は答えた鍵（Key）を持つ。
+    /// 各結果は、同じ鍵を <see cref="FindPatientAsync"/> で引いたときと同じ。束に分ける大きさは実装の中で決める（呼ぶ側は全員を1回で渡す）。
+    /// 連携元そのものが読めなければ <see cref="ClinicalSourceUnavailableException"/>（読めた分も返さない）。
+    /// </summary>
+    Task<IReadOnlyList<SourcePatientKeyedLookup>> FindPatientsAsync(IReadOnlyList<SourcePatientKey> keys, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 患者の予定と受診をまとめて読む（5.2・8.1節）。<paramref name="patients"/> と同じ長さ・同じ並びで返し、各結果は答えた患者（Patient）を持つ。
+    /// 1人の記録の形の崩れは、その人の結果を <see cref="SourcePatientHistory.Malformed"/> にし、例外にしない（6.1 の3）。
+    /// 連携元そのものが読めなければ <see cref="ClinicalSourceUnavailableException"/>（読めた分も返さない）。
+    /// </summary>
+    Task<IReadOnlyList<SourcePatientHistory>> ReadHistoriesAsync(IReadOnlyList<SourcePatientHandle> patients, DateOnly since, CancellationToken cancellationToken);
+}
+
+/// <summary>束の患者の引きの結果1つ。どの鍵に答えたか（<see cref="Key"/>）を持つ（位置だけで対応させない。fhir-read-batch.md 8.4節、HZ-208）。</summary>
+public sealed record SourcePatientKeyedLookup(SourcePatientKey Key, SourcePatientLookup Lookup);
+
+/// <summary>束の履歴の読みの結果1つ。どの患者に答えたか（<see cref="Patient"/>）を持つ（8.4節、HZ-208）。</summary>
+public abstract record SourcePatientHistory(SourcePatientHandle Patient)
+{
+    /// <summary>読めた。予定・受診は、1件の読み（ReadAppointmentsAsync・ReadEncountersAsync）と同じもの。</summary>
+    public sealed record Read(SourcePatientHandle Patient, IReadOnlyList<AppointmentFact> Appointments, IReadOnlyList<EncounterFact> Encounters) : SourcePatientHistory(Patient);
+
+    /// <summary>この患者の予定・受診の記録の形が崩れている（6.1 の3。この登録だけを読めないとする）。</summary>
+    public sealed record Malformed(SourcePatientHandle Patient) : SourcePatientHistory(Patient);
 }
 
 /// <summary>連携元の中で患者を指す値（FHIR の論理ID）。連携元の外へは出さない（保存しない。患者は業務上の識別子で指す。ADR-0027）。</summary>

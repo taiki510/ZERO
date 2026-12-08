@@ -52,3 +52,18 @@ public interface IEncounterRecordFacts
 {
     Task<EncounterRecordFacts> GetAsync(EncounterId encounter, CancellationToken cancellationToken);
 }
+
+/// <summary>受付に残っている、確定も破棄もしていない指示の下書き（種類と作成者だけ。中身は持たない）。</summary>
+/// <param name="Kind">指示の種類（今は "prescription" だけ。検査の指示を足すときに増やす）。</param>
+/// <param name="Author">下書きの作成者。</param>
+public sealed record OpenOrderDraft(string Kind, StaffId Author);
+
+/// <summary>
+/// 受付の、確定も破棄もしていない指示の下書きを数える口（docs/specs/prescriptions.md 4.2・6.5節、ADR-0036 の決定3）。Records が定め、Orders が実装する
+/// （Records は Orders を参照できないため）。医師の記録の確定は、1件でもあれば 409 open-prescription-drafts で止まる（処方が下書きのまま受付が「診察終了」にならない）。
+/// 登録がなければ起動を止める（なければ「下書きなし」と読んで記録を確定させてしまうため）。受付の行のロックの下、作業の単位のトランザクションの中で呼ぶ。
+/// </summary>
+public interface IEncounterOpenOrderDrafts
+{
+    Task<IReadOnlyList<OpenOrderDraft>> ListAsync(EncounterId encounter, CancellationToken cancellationToken);
+}

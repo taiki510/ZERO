@@ -124,6 +124,8 @@ A の結果、受付の状態は次のとおり動く（6.5 で試験に書く�
 
 中身は保存のたびに増える（1回の保存で行が薬の数だけ）。診療所の規模では小さいと見込む（11.2 で件数を見る）。
 
+中身と行を別の表に分けたので、行の表の UPDATE・DELETE を止めるだけでは中身を守り切れない（下書きや確定した版が指している中身に、INSERT で行・時点ごとの量を足せてしまう）。そのため、下書きか版が既に指している中身への行・時点ごとの量の INSERT をトリガーで拒む（5.3。#449 のコードのレビューの必須1で足した）。
+
 ## 4. モジュールと責任
 
 ### 4.1 Orders の責任
@@ -145,7 +147,7 @@ Orders が公開するもの（ほかは `internal`）：
 
 | 口 | 定める | 実装する | 変えること | 登録がないとき |
 | --- | --- | --- | --- | --- |
-| `IEncounterRecordPresence`（既存） | Reception | Records と **Orders** | 1つの実装だったものを複数にする。Reception は登録されたすべてに聞き、どれかが「ある」なら取消を拒む。各実装は `Source`（`records`・`orders`）を持ち、起動時に Reception が両方の登録を確かめる（今の `ReceptionModule` の確かめを広げる） | 起動を止める |
+| `IEncounterRecordPresence`（既存） | Reception | Records と **Orders** | 1つの実装だったものを複数にする。Reception は登録されたすべてに聞き、どれかが「ある」なら取消を拒む。各実装は `Source`（`records`・`orders`）を持ち、起動時に Reception が両方の登録を確かめる（今の `ReceptionModule` の確かめを広げる）。**#421 の実装では `Source` と両方の登録の確かめを作っていない**（Reception は登録されたすべてに聞く。13節の11は残る） | 起動を止める |
 | `IEncounterOpenOrderDrafts`（新） | Records | Orders | 記録の確定（visit-flow.md 6.2）の手順4の後に、医師の SOAP のとき呼ぶ。`Task<IReadOnlyList<OpenOrderDraft>> ListAsync(EncounterId, ct)`（`OpenOrderDraft`＝種類 `prescription`・作成者の `StaffId`） | 起動を止める（なければ「下書きなし」と読んで記録を確定させてしまうため） |
 | `IPatientTimelineSource`（record-history.md 3節） | Records | Orders | REQ-302 の5（前回の処方の一覧）を時系列に足す。型は record-history.md 3節が「足す最初のモジュールのチケットで決める」としたもので、#424 が取り込まれてから決める（12節の P-5） | 処方の項目が時系列に出ないだけ（起動は止めない） |
 
@@ -359,6 +361,7 @@ abstract record LineDose
 | `amount` | `numeric(14,4)` | 非NULL、`CHECK (amount > 0)`、`CHECK (amount = round(amount, unit_decimals))` |
 
 - DB で守れないもの（アプリが保存のときに確かめ、試験を置く）：時点が用法の `timings` の中にあり、`complete` の中身では用法の時点がすべて揃っている。`complete` の中身に行が1つ以上ある。
+- **指されている中身には足させない**（REQ-404 の2の「DBでも」）：`prescription_line`・`prescription_line_timing_dose` の INSERT は、同じ医療機関の `prescription_draft.content_id` か `prescription_version.content_id` が既にその中身を指していればトリガー（`orders.prescription_content_sealed`、AFTER INSERT の行のトリガー、SQLSTATE `ZR003`）で拒む。確定した処方に、新しい版も監査もないまま薬・時点が増えるのを防ぐ。正しい流れは「中身 → 行 → 時点ごとの量 → 下書きの差し替え・版」の順に書くので当たらない。AFTER にしたのは、値の CHECK・外部キーの拒否を先に出すため。中身の ID はその場で作る uuid なので、同じ中身への同時の書き込みは考えない（行のロックは中身の表の UPDATE の権限が要るので使わない）。`prescription_version` に `(tenant_id, content_id)` の索引を置く。
 
 `orders.prescription_draft`（下書き。版ごとに1行）
 
@@ -380,7 +383,7 @@ abstract record LineDose
 | `id` | `uuid` | 主キー（`PrescriptionVersionId`） |
 | `tenant_id`・`prescription_id`・`patient_id` | `uuid` | すべて非NULL。処方への複合の外部キー |
 | `version_number` | `integer` | 非NULL、`UNIQUE (tenant_id, prescription_id, version_number)` |
-| `supersedes_version_id`・`correction_reason` | | 記録の版と同じ CHECK（版1は NULL。REQ-405 の口。今は常に NULL） |
+| `supersedes_version_id`・`correction_reason` | | 記録の版と同じ CHECK：`CHECK ((version_number = 1) = (supersedes_version_id IS NULL))`、`CHECK ((version_number = 1 AND correction_reason IS NULL) OR (version_number > 1 AND correction_reason IS NOT NULL AND length(btrim(correction_reason)) BETWEEN 1 AND 500))`（版1は NULL、版2以降は前の版と理由が要る。訂正の理由も前の版もない2つ目の「今の確定版」を DB が拒む。REQ-405 の口。今は常に版1） |
 | `content_id`・`content_complete` | `uuid`・`boolean` | どちらも非NULL。`CHECK (content_complete)`、`FOREIGN KEY (tenant_id, content_id, prescription_id, patient_id, content_complete) REFERENCES orders.prescription_content (tenant_id, id, prescription_id, patient_id, complete)`（**揃った中身だけ・同じ処方の中身だけを確定できる**） |
 | `author`・`finalized_by` | `uuid` | 非NULL、`CHECK (finalized_by = author)`（代行入力で置き換える。記録と同じ） |
 | `finalized_at` | `timestamptz` | 非NULL、既定 `now()` |
@@ -465,6 +468,7 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 
 - 行の薬・単位・用法は本文の符号と、画面が検索した版（`drugReleaseId`・`usageReleaseId`）で受ける。版が今の版でなければ 409 `master-release-changed`（画面はマスタを読み直す）。写した行で古い版のままの行は、変えていなければ古い版のまま受け付ける（6.4 の3）。
 - 量がまだない行（薬だけ選んだ行）は保存できる（中身は `complete = false`）。量の値・単位・基準の**一部だけ**がある行は 400（`dose-incomplete`）。基準・単位のない量の値は、保存でも受け付けない。
+- 用法と日数（回数）は揃えて送る。片方だけの行は 400 `usage-duration-incomplete`（行の CHECK が「用法・日数は全部 NULL か全部ある」なので。#421 の実装で決めた。画面は両方が入るまで送らず、用法だけ選んだ状態は開き直すと消える）。
 
 ## 7. API
 
@@ -614,6 +618,8 @@ DB（実DB、`tests/Zero.Api.Tests/Orders/`）：
 - 複合の外部キーの列の非NULL（5.3 の冒頭。MATCH SIMPLE で確かめが飛ぶ穴を塞ぐ）：実行用の接続で、次の列を1つずつ NULL にした行の INSERT が拒まれる（1列1本。NULL 以外の値は、NULL でなければ外部キーで拒まれる組＝別の患者・別の処方・揃っていない中身にして、NULL のときだけ通る形にならないことを確かめる）。`prescription_content` の `prescription_id`・`patient_id`、`prescription_line` の `content_complete`、`prescription_version` の `prescription_id`・`patient_id`・`content_id`・`content_complete`、`prescription_draft` の `patient_id`・`content_id`。`orders.drug_unit` の `drug_code`・`release_id` は所有者の接続で同じく拒まれる。
 - 写す操作が実行用の接続（`zero_app`）で通る（6.4 の2の勧告ロック。行のロックの句を使うと権限の誤りで落ちる）。H2 の API の試験（写す）がこの役を兼ねる。権限の一覧の試験で、`orders.prescription`・`prescription_version` に UPDATE がないことも確かめる。
 - 版の表・中身・行に実行用の接続で UPDATE・DELETE が拒まれる（権限の一覧の試験と、`DatabaseRoleGuard` の7）。マスタの表に実行用の接続で INSERT・UPDATE が拒まれる。
+- 指されている中身への INSERT（5.3）：実行用の接続で、確定した版の中身と、開いている下書きの中身に、正しい値の行を足すと `ZR003` で拒まれ、版の指紋が変わらない。同じ行は誰も指していない中身には足せる。下書きを差し替えた後に、その中身の行へ時点ごとの量を足すと `ZR003` で拒まれる。
+- 版の CHECK（5.3）：版9で前の版も理由もない版、前の版のない版2、理由のない（空白だけの）版2、前の版を指す版1が CHECK で拒まれ、前の版と理由のある版2は通る。
 - マスタの版の不変（3.2）：所有者の接続でも `master_release`・`drug`・`drug_unit`・`usage` の UPDATE・DELETE がトリガーで拒まれる（`ZR002`）。同じ `(kind, source, version)` で中身を変えたファイル（含量を 250 から 500 に、単位の表示名・用法の名前を変える）を読み込むと止まり、行が変わらない。同じ中身の読み込み直しは何も変えずに成功する。`master_current` の切り替えはできる。
 - 医療機関の分離（既存の共通の形に表を足す）。
 

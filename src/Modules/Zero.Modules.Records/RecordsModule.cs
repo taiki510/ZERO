@@ -41,6 +41,19 @@ public static class RecordsModule
         return services;
     }
 
+    /// <summary>
+    /// 記録のモジュールが頼る口（処方の下書きの有無。<see cref="IEncounterOpenOrderDrafts"/>）の実装が登録されているかを確かめる。なければ起動を止める
+    /// （docs/specs/prescriptions.md 4.2節。なければ「下書きなし」と読んで記録を確定させてしまうため）。
+    /// </summary>
+    public static void EnsureDependenciesRegistered(IServiceProviderIsService services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (!services.IsService(typeof(IEncounterOpenOrderDrafts)))
+        {
+            throw new InvalidOperationException($"記録のモジュールが頼る {nameof(IEncounterOpenOrderDrafts)} の実装が登録されていません（prescriptions.md 4.2節）。");
+        }
+    }
+
     /// <summary>記録のAPIを足す（/api の下に）。</summary>
     public static IEndpointRouteBuilder MapRecordsEndpoints(this IEndpointRouteBuilder api)
     {

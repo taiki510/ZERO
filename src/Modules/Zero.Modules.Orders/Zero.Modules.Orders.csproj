@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Zero.Modules.Orders</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="EFCore.NamingConventions" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- 依存の向き（docs/specs/prescriptions.md 3.1節、ADR-0036）：Orders → Kernel, Audit, Access, Patients, Reception, Records。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Audit\Zero.Modules.Audit.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Access\Zero.Modules.Access.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Patients\Zero.Modules.Patients.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Reception\Zero.Modules.Reception.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Records\Zero.Modules.Records.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Masters\*.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Zero.Api" />
+    <InternalsVisibleTo Include="Zero.Api.Tests" />
+  </ItemGroup>
+
+</Project>

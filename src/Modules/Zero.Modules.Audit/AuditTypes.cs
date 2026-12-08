@@ -115,6 +115,12 @@ public sealed partial class AuditAction
     public static readonly AuditAction RecordDraftSaved = Define("record.draft_saved", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordFinalized = Define("record.finalized", ChainKind.Audit, requiresPatient: true);
 
+    // 処方の下書き・確定・破棄（#421、docs/specs/prescriptions.md 8節）。患者IDは処方の行の値から取る。薬の名前・量・補足は入れない。
+    public static readonly AuditAction PrescriptionDraftCreated = Define("prescription.draft_created", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PrescriptionDraftSaved = Define("prescription.draft_saved", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PrescriptionFinalized = Define("prescription.finalized", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PrescriptionDraftDiscarded = Define("prescription.draft_discarded", ChainKind.Audit, requiresPatient: true);
+
     // 会計連携（#246、docs/specs/visit-flow.md 8節）。患者IDは対応・送信の行の値から取る。レセコンの患者番号・送った内容・相手の応答は入れない（REQ-704 の2）。
     public static readonly AuditAction BillingLinkPatientLinked = Define("billing_link.patient_linked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction BillingLinkAttemptStarted = Define("billing_link.attempt_started", ChainKind.Audit, requiresPatient: true);
@@ -262,11 +268,20 @@ public sealed class AuditTargetType
     /// <summary>予約の出来事（reception.appointment_event の行。#345）。</summary>
     public static readonly AuditTargetType AppointmentEvent = new("appointment_event");
 
+    /// <summary>患者の過去の記録の一覧の閲覧（対象のIDは患者ID。#424）。</summary>
+    public static readonly AuditTargetType PatientRecordHistory = new("patient_record_history");
+
     /// <summary>診療録の記録（records.clinical_record の行。#245）。</summary>
     public static readonly AuditTargetType ClinicalRecord = new("clinical_record");
 
     /// <summary>診療録の確定した版（records.record_version の行。#245）。</summary>
     public static readonly AuditTargetType RecordVersion = new("record_version");
+
+    /// <summary>処方（orders.prescription の行。#421）。</summary>
+    public static readonly AuditTargetType Prescription = new("prescription");
+
+    /// <summary>処方の確定した版（orders.prescription_version の行。#421）。</summary>
+    public static readonly AuditTargetType PrescriptionVersion = new("prescription_version");
 
     /// <summary>レセコンの患者の対応の記録（billing_link.patient_link の行。#246）。</summary>
     public static readonly AuditTargetType PatientLink = new("patient_link");
