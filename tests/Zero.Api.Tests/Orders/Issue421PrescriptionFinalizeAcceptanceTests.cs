@@ -401,9 +401,12 @@ public sealed class Issue421PrescriptionFinalizeAcceptanceTests : OrdersTestBase
     [Trait("Hazard", "HZ-105")]
     public async Task H1_a_cancel_and_a_prescription_create_sent_at_the_same_time_never_leave_a_cancelled_encounter_with_a_prescription()
     {
+        // 医療機関とマスタは1回だけ用意し（同じ医療機関コードを繰り返し作らない）、繰り返しごとに別の患者と受付を作る。
+        var (s, _, _, _) = await OneEncounterAsync();
         for (var i = 0; i < 5; i++)
         {
-            var (s, _, patientId, encounterId) = await OneEncounterAsync();
+            var patientId = (await RegisterOkAsync(s.Clerk, Person(i + 2))).Id;
+            var encounterId = await CreateOkAsync(s.Clerk, CreateBody(patientId, s));
             var create = CreateRxAsync(s.Physician, encounterId, patientId);
             var cancel = CancelAsync(s.Clerk, encounterId, patientId, "試験の同時の取消");
             await Task.WhenAll(create, cancel);

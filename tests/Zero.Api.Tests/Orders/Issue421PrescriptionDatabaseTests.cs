@@ -383,7 +383,7 @@ public sealed class Issue421PrescriptionDatabaseTests : OrdersTestBase
             "too-many-decimals" => LineParams(f, ("dose_amount", 1.25m)),
             "per-timing-with-amount" => LineParams(f, ("dose_mode", "per_timing")),
             "per-timing-daily" => LineParams(f, ("dose_mode", "per_timing"), ("dose_amount", null), ("dose_per", "daily")),
-            "unit-not-for-the-drug" => LineParams(f, ("dose_unit", "unit"), ("dose_unit_decimals", (short)0)),
+            "unit-not-for-the-drug" => LineParams(f, ("dose_unit", "unit"), ("dose_unit_decimals", (short)0), ("dose_amount", 2m)),
             "basis-not-of-the-unit" => LineParams(f, ("dose_substance", "ingredient")),
             "decimals-not-of-the-unit" => LineParams(f, ("dose_unit_decimals", (short)3), ("dose_amount", 1.125m)),
             "drug-not-in-master" => LineParams(f, ("drug_code", "ZX9999")),
