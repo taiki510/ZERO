@@ -46,6 +46,9 @@ internal static class AppointmentCodes
         (Causes.NoShowReverted, NoShow, Booked),
         (Causes.Cancelled, Booked, Cancelled),
         (Causes.EncounterCancelled, Arrived, Booked),
+
+        // 記録がすべて取消された「診察終了」の受付の取消で、受診済みを予約済みに戻す（#422、docs/specs/record-corrections.md 6.6、ADR-0037）。
+        (Causes.EncounterCancelled, Fulfilled, Booked),
     };
 
     /// <summary>

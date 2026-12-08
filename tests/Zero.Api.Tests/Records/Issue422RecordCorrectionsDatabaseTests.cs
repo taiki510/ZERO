@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Records;
 /// 設計メモが決めていなくて推測した点：トリガーの関数名（records スキーマの PL/pgSQL 関数が投げたことまで見る）。
 /// 危険事象：HZ-103（確定した記録の書き換え）・HZ-108（取り違えた記録の取消と書き直し）・HZ-104（同時の確定）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue422RecordCorrectionsDatabaseTests : Issue422TestBase
 {
     private const string Guard = "ZR002";

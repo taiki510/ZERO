@@ -15,6 +15,7 @@ import { formatTime, statusLabels, visitKindLabels } from '../reception/format'
 import {
   allBlank,
   createRecord,
+  discardDraft,
   existingRecordId,
   fetchRecords,
   fieldMaxLength,
@@ -22,12 +23,18 @@ import {
   saveDraft,
   soapFields,
   soapLabels,
+  startCorrection,
   startExamination,
+  voidRecord,
   type EncounterRecords,
+  type FinalizedVersion,
   type MyDraft,
+  type RewriteOf,
   type Soap,
   type SoapField,
 } from './api'
+import { ReasonDialogFrame, ReasonField, RewritePanel, SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
+import { blankReason } from './correctionFormat'
 
 type Props = {
   encounterId: string
@@ -46,6 +53,8 @@ type Props = {
   allergyText?: string
   /** 帯2のアレルギーを読み直す（処方のタブに移ったとき・確定の確かめを開いたとき。R2）。 */
   onRereadAllergy?: () => void
+  /** この患者を開いたときに選んだ理由（版の一覧にそのまま付ける。record-corrections.md 16.8）。 */
+  accessReason?: string | null
 }
 
 const emptySoap: Soap = { subjective: '', objective: '', assessment: '', plan: '' }
@@ -61,12 +70,51 @@ type Block =
   | { kind: 'conflict'; server: MyDraft; at: string }
   | { kind: 'unknown-finalize' }
 
-/** 開いている下書き（まだ記録がなければ recordId が null）。 */
-type Draft = { recordId: string | null; revision: number; saved: Soap; clinicalAt: string; lastDraftedAt: string | null; outside: boolean }
+/**
+ * 開いている下書き（まだ記録がなければ recordId が null）。版の番号・試みの番号は、破棄の本文にこのカードの値をそのまま送る（RC-2）。
+ * 版2以降は訂正の下書きで、理由（savedReason）も下書きの一部として保存する（record-corrections.md 6.2）。
+ */
+type Draft = {
+  recordId: string | null
+  revision: number
+  saved: Soap
+  clinicalAt: string
+  lastDraftedAt: string | null
+  outside: boolean
+  versionNumber: number
+  attemptNumber: number
+  savedReason: string
+  rewriteOf: RewriteOf | null
+}
+
+function draftOf(mine: MyDraft): Draft {
+  return {
+    recordId: mine.recordId,
+    revision: mine.revision,
+    saved: mine,
+    clinicalAt: mine.clinicalAt,
+    lastDraftedAt: mine.lastDraftedAt,
+    outside: mine.clinicalAtOutsideServiceDate,
+    versionNumber: mine.versionNumber,
+    attemptNumber: mine.attemptNumber,
+    savedReason: mine.correctionReason ?? '',
+    rewriteOf: mine.rewriteOf,
+  }
+}
 
 type SaveState = { kind: 'clean' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'failed'; message: string }
 
-type Confirm = { recordId: string; revision: number; soap: Soap; clinicalAt: string; requestId: string; phase: 'confirm' | 'sending' | 'unknown' }
+type Confirm = {
+  recordId: string
+  revision: number
+  soap: Soap
+  clinicalAt: string
+  requestId: string
+  phase: 'confirm' | 'sending' | 'unknown'
+  versionNumber: number
+  reason: string
+  rewriteOf: RewriteOf | null
+}
 
 const tokyoParts = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -96,13 +144,23 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, canPrescribe = false, allergyText = '', onRereadAllergy }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, canPrescribe = false, allergyText = '', onRereadAllergy, accessReason = null }: Props) {
   const env = useContext(PatientsEnvContext)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
   const [records, setRecords] = useState<EncounterRecords | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [form, setForm] = useState<Soap>(emptySoap)
+  /** 訂正の理由の入力（版2以降の下書きだけ。REQ-321 の3）。 */
+  const [reasonInput, setReasonInput] = useState('')
+  /** 取消の確かめ（画面C1）・破棄の確かめ（画面D1）・書き直しの段（段W1）・版の一覧（段V1）。 */
+  const [voidTarget, setVoidTarget] = useState<{ version: FinalizedVersion; index: number; requestId: string; sending: boolean; error: string | null } | null>(null)
+  const [discardOpen, setDiscardOpen] = useState<{ sending: boolean; error: string | null } | null>(null)
+  const [rewriteOpen, setRewriteOpen] = useState(false)
+  const [rewriteSending, setRewriteSending] = useState(false)
+  const rewriteRequestId = useRef(newRequestId())
+  const [versionsOf, setVersionsOf] = useState<string | null>(null)
+  const [correcting, setCorrecting] = useState(false)
   const [clinicalInput, setClinicalInput] = useState<string | null>(null)
   const [save, setSave] = useState<SaveState>({ kind: 'clean' })
   const [block, setBlock] = useState<Block | null>(null)
@@ -127,11 +185,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   }, [])
   // 保存の処理（非同期）が、描いた後の最新の入力・下書き・状態を読むための写し。描く処理の中では書かない。
   const formRef = useRef(form)
+  const reasonRef = useRef(reasonInput)
   const draftRef = useRef(draft)
   const clinicalRef = useRef(clinicalInput)
   const blockRef = useRef(block)
   useLayoutEffect(() => {
     formRef.current = form
+    reasonRef.current = reasonInput
     draftRef.current = draft
     clinicalRef.current = clinicalInput
     blockRef.current = block
@@ -182,10 +242,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const takeDraft = useCallback((mine: MyDraft | undefined, acceptedAt: string) => {
     const next: Draft =
       mine === undefined
-        ? { recordId: null, revision: 0, saved: emptySoap, clinicalAt: acceptedAt, lastDraftedAt: null, outside: false }
-        : { recordId: mine.recordId, revision: mine.revision, saved: mine, clinicalAt: mine.clinicalAt, lastDraftedAt: mine.lastDraftedAt, outside: mine.clinicalAtOutsideServiceDate }
+        ? { recordId: null, revision: 0, saved: emptySoap, clinicalAt: acceptedAt, lastDraftedAt: null, outside: false, versionNumber: 1, attemptNumber: 1, savedReason: '', rewriteOf: null }
+        : draftOf(mine)
     setDraft(next)
     setForm({ subjective: next.saved.subjective, objective: next.saved.objective, assessment: next.saved.assessment, plan: next.saved.plan })
+    setReasonInput(next.savedReason)
     setClinicalInput(null)
     setSave({ kind: 'clean' })
   }, [])
@@ -213,7 +274,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   }
 
   const dirty =
-    draft !== null && (!sameSoap(form, draft.saved) || (clinicalInput !== null && fromTokyoInput(clinicalInput) !== null && clinicalInput !== tokyo(draft.clinicalAt)?.input))
+    draft !== null && (!sameSoap(form, draft.saved) || (draft.versionNumber > 1 && reasonInput !== draft.savedReason) || (clinicalInput !== null && fromTokyoInput(clinicalInput) !== null && clinicalInput !== tokyo(draft.clinicalAt)?.input))
 
   useEffect(() => {
     onDirtyChange(dirty || rxDirty)
@@ -228,6 +289,18 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       }
       if (problem.type === 'not-draft-author') {
         setBlock({ kind: 'not-author' })
+        return
+      }
+      if (problem.type === 'draft-discarded') {
+        setMessage('この下書きは破棄されています（別の画面で破棄した可能性があります）。')
+        const r = await loadAll()
+        if (r !== null && encounter !== null) takeDraft(r.myDrafts[0], encounter.acceptedAt)
+        return
+      }
+      if (problem.type === 'record-voided') {
+        setMessage('この記録は取消されています（別の画面で取消した可能性があります）。')
+        const r = await loadAll()
+        if (r !== null && encounter !== null) takeDraft(r.myDrafts[0], encounter.acceptedAt)
         return
       }
       if (problem.type === 'encounter-cancelled') {
@@ -266,6 +339,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       const d = draftRef.current
       if (d === null || blockRef.current !== null) return null
       const content = formRef.current
+      const reason = reasonRef.current
       const clinicalAt = clinicalAtToSend()
       if (clinicalAt === null) {
         setClinicalMessage('診療の日時を正しく入れてください')
@@ -275,7 +349,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         setClinicalMessage('今より後の日時は入れられません')
         return null
       }
-      if (sameSoap(content, d.saved) && clinicalAt === d.clinicalAt) return d
+      if (sameSoap(content, d.saved) && clinicalAt === d.clinicalAt && (d.versionNumber === 1 || reason === d.savedReason)) return d
       setSave({ kind: 'saving' })
       try {
         let recordId = d.recordId
@@ -298,12 +372,23 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           expectedRevision: revision,
           clinicalAt,
           ...content,
+          // 訂正の理由は版2以降の下書きだけに送る（版1に送ると 400。record-corrections.md 6.2）。
+          ...(d.versionNumber > 1 ? { correctionReason: reason } : {}),
         })
         if (!result.ok) {
           await onProblem(result.problem, '保存できませんでした')
           return null
         }
-        const next: Draft = { recordId, revision: result.value.revision, saved: content, clinicalAt, lastDraftedAt: result.value.lastDraftedAt, outside: result.value.clinicalAtOutsideServiceDate }
+        const next: Draft = {
+          ...d,
+          recordId,
+          revision: result.value.revision,
+          saved: content,
+          clinicalAt,
+          lastDraftedAt: result.value.lastDraftedAt,
+          outside: result.value.clinicalAtOutsideServiceDate,
+          savedReason: d.versionNumber > 1 ? reason : '',
+        }
         draftRef.current = next // 続けて確定の確かめを開くときに、描き直しを待たずに使う
         setDraft(next)
         if (clinicalRef.current !== null && fromTokyoInput(clinicalRef.current) === clinicalAt) setClinicalInput(null)
@@ -344,7 +429,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (!dirty || block !== null || confirm !== null) return
     const timer = window.setTimeout(() => void saveNow(), autosaveDelayMs)
     return () => window.clearTimeout(timer)
-  }, [form, clinicalInput, dirty, block, confirm, saveNow])
+  }, [form, reasonInput, clinicalInput, dirty, block, confirm, saveNow])
 
   const doStart = async () => {
     if (encounter === null) return
@@ -378,7 +463,17 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     // 保存していない変更があれば先に保存し、保存できた内容（その revision）で確かめさせる（NFR-022 の1、UI-5-2）。
     const d = await saveDraftNow()
     if (d === null || d.recordId === null) return
-    setConfirm({ recordId: d.recordId, revision: d.revision, soap: d.saved, clinicalAt: d.clinicalAt, requestId: newRequestId(), phase: 'confirm' })
+    setConfirm({
+      recordId: d.recordId,
+      revision: d.revision,
+      soap: d.saved,
+      clinicalAt: d.clinicalAt,
+      requestId: newRequestId(),
+      phase: 'confirm',
+      versionNumber: d.versionNumber,
+      reason: d.savedReason,
+      rewriteOf: d.rewriteOf,
+    })
   }
 
   const sendFinalize = async (c: Confirm) => {
@@ -390,7 +485,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         setConfirm(null)
         setBlock(null)
         setComposingNew(false)
-        setFinalizedNotice(`確定しました（${formatTime(r.value.finalizedAt)}）。受付の状態：${statusLabels[r.value.encounterStatus]}`)
+        setFinalizedNotice(
+          r.value.versionNumber > 1
+            ? `訂正を確定しました（${formatTime(r.value.finalizedAt)}）。第${r.value.versionNumber - 1}版は［古い版を見る］で読めます`
+            : `確定しました（${formatTime(r.value.finalizedAt)}）。受付の状態：${statusLabels[r.value.encounterStatus]}`,
+        )
         const all = await loadAll()
         if (all !== null && encounter !== null) takeDraft(all.myDrafts[0], encounter.acceptedAt)
         window.setTimeout(() => backRef.current?.focus(), 0)
@@ -413,6 +512,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         setClinicalMessage('診療の日時が受付の日と違うため、確定できませんでした。日付を直してから確定してください。')
       } else if (p.type === 'all-fields-empty') {
         setMessage('4つの欄がすべて空のため、確定できませんでした。')
+      } else if (p.type === 'correction-reason-required') {
+        setMessage('訂正の理由が空のため、確定できませんでした。何を、なぜ直したかを入れてください。')
       } else if (p.type === 'open-prescription-drafts') {
         setMessage(`処方の下書きが ${typeof p.body.count === 'number' ? p.body.count : ''} 件あります。処方を確定するか破棄してから、記録を確定してください。`)
       } else {
@@ -428,6 +529,186 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       }
       setConfirm(null)
       setMessage(failure(error, '確定できませんでした'))
+    }
+  }
+
+  // ---- 訂正・取消・破棄・書き直し（#422。record-corrections.md 16.4〜16.7） ----
+
+  /** 書き手でない・取消した記録など、訂正・取消・書き直しの 409・403 を、職員に見せる文にする。 */
+  const correctionProblemText = (type: string, what: string): string => {
+    switch (type) {
+      case 'not-record-author':
+        return `${what}。この記録を書いた医師だけが、訂正・取消・書き直しをできます。`
+      case 'record-voided':
+      case 'record-already-voided':
+        return `${what}。この記録は既に取消されています。`
+      case 'version-not-latest':
+        return `${what}。この記録には、画面で見ている版より新しい版があります（別の画面で訂正した可能性があります）。一覧を読み直しました。`
+      case 'open-draft-exists':
+        return `${what}。この記録には確定していない下書きがあります。先に確定するか破棄してください。`
+      case 'record-context-mismatch':
+        return 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
+      case 'rewrite-source-already-rewritten':
+        return `${what}。この取消は既に書き直されています。`
+      case 'rewrite-service-date-mismatch':
+        return `${what}。写す元の記録の診療日と、この受付の診療日が違います。別の日の受付には書き直せません。`
+      case 'rewrite-same-patient':
+        return `${what}。同じ患者の記録は、取消からでなく訂正で直してください。`
+      case 'rewrite-source-is-rewrite':
+        return `${what}。書き直しの記録の取消は写す元にできません。元の取消から写してください。`
+      case 'rewrite-source-not-voided':
+        return `${what}。取消していない記録は写せません。`
+      default:
+        return `${what}。受付一覧から開き直して、もう一度試してください。`
+    }
+  }
+
+  const reloadAndTake = async (): Promise<void> => {
+    const all = await loadAll()
+    if (all !== null && encounter !== null) takeDraft(all.myDrafts[0], encounter.acceptedAt)
+  }
+
+  const doStartCorrection = async (v: FinalizedVersion) => {
+    setMessage(null)
+    setFinalizedNotice(null)
+    setCorrecting(true)
+    try {
+      const r = await startCorrection(v.recordId, { requestId: newRequestId(), patientId: patient.patientId, encounterId, baseVersionId: v.versionId })
+      if (!r.ok) {
+        if (r.problem.type === 'record-context-mismatch') setBlock({ kind: 'mismatch' })
+        else setMessage(correctionProblemText(r.problem.type, '訂正を始められませんでした'))
+        await reloadAndTake()
+        return
+      }
+      await reloadAndTake()
+      window.setTimeout(() => firstFieldRef.current?.focus(), 0)
+    } catch (error) {
+      setMessage(failure(error, '訂正を始められませんでした'))
+    } finally {
+      setCorrecting(false)
+    }
+  }
+
+  const sendVoid = async (reason: string) => {
+    if (voidTarget === null) return
+    const t = voidTarget
+    setVoidTarget({ ...t, sending: true, error: null })
+    try {
+      const r = await voidRecord(t.version.recordId, { requestId: t.requestId, patientId: patient.patientId, encounterId, versionId: t.version.versionId, reason })
+      if (!r.ok) {
+        if (r.problem.type === 'record-context-mismatch') {
+          setVoidTarget(null)
+          setBlock({ kind: 'mismatch' })
+          return
+        }
+        if (r.problem.status === 400) {
+          setVoidTarget({ ...t, sending: false, error: '取消の理由を入れてください（500文字まで）。' })
+          return
+        }
+        setVoidTarget(null)
+        setMessage(correctionProblemText(r.problem.type, '取消できませんでした'))
+        await reloadAndTake()
+        return
+      }
+      setVoidTarget(null)
+      setVersionsOf(null) // 開いていた版の一覧は取消の前の状態なので閉じる
+      // 取消は書き直しではないことと、この受付に残る処方を知らせる（11節の「取消を書き直しと思い込む」、10節の4、16.5）。
+      const lines = [
+        `記録${t.index + 1}を取消しました（${formatTime(r.value.voidedAt)}）。正しい患者への書き直しはまだです。書き直すときは、正しい患者の同じ日の受付を開き、［取消した記録を写して書き直す］を押してください。`,
+      ]
+      const rx = canPrescribe ? rxSummary : null
+      const liveRx = rx === null ? null : rx.finalized + rx.drafts
+      if (rx !== null && liveRx !== null && liveRx > 0) {
+        lines.push(`この受付の処方（確定 ${rx.finalized}件・下書き ${rx.drafts}件）は取消されていません。記録の取消では処方は取消されません。別の患者の処方なら、次の受診で写さないでください。`)
+      } else if (rx === null) {
+        lines.push('この受付の処方が残っているかを確かめられませんでした。「処方」のタブで確かめてください（記録の取消では処方は取消されません）。')
+      }
+      if (r.value.encounterRecordsAllVoided) {
+        if (r.value.encounterStatus === 'awaiting_billing') {
+          lines.push('この受付の医師の記録は、すべて取消になりました。会計連携へ送った後のため、受付はここでは取り消せません（レセコンの側の取消が要ります）。医事職員に知らせてください。')
+        } else if (liveRx === 0) {
+          lines.push('この受付の医師の記録は、すべて取消になりました。患者がこの受付で来院していないなら、医事職員に受付の取消を頼んでください（受付一覧に「記録はすべて取消」と出ます）。')
+        } else {
+          lines.push('この受付の医師の記録は、すべて取消になりました。処方が残っていると、受付はまだ取り消せません。')
+        }
+      }
+      setFinalizedNotice(lines.join(' '))
+      await reloadAndTake()
+      window.setTimeout(() => backRef.current?.focus(), 0)
+    } catch (error) {
+      setVoidTarget(null)
+      setMessage(failure(error, '取消できませんでした'))
+    }
+  }
+
+  const sendDiscard = async (reason: string) => {
+    const d = draftRef.current
+    if (d === null || d.recordId === null) return
+    // 保存の途中なら終わるのを待ち、その revision をカードの値として使う（16.6）。
+    while (saving.current !== null) await saving.current
+    const card = draftRef.current ?? d
+    if (card.recordId === null) return
+    setDiscardOpen({ sending: true, error: null })
+    try {
+      const r = await discardDraft(card.recordId, {
+        patientId: patient.patientId,
+        encounterId,
+        versionNumber: card.versionNumber,
+        attemptNumber: card.attemptNumber,
+        expectedRevision: card.revision,
+        reason,
+      })
+      if (!r.ok) {
+        if (r.problem.status === 400) {
+          setDiscardOpen({ sending: false, error: '破棄の理由を入れてください（500文字まで）。' })
+          return
+        }
+        setDiscardOpen(null)
+        if (r.problem.type === 'draft-revision-conflict') {
+          setMessage('この下書きは別の画面で保存されています。何も破棄していません。内容を確かめてから、もう一度［下書きを破棄する］を押してください。')
+          await onProblem(r.problem, '破棄できませんでした')
+          return
+        }
+        if (r.problem.type === 'record-context-mismatch') {
+          setBlock({ kind: 'mismatch' })
+          return
+        }
+        setMessage(correctionProblemText(r.problem.type, '破棄できませんでした'))
+        return
+      }
+      setDiscardOpen(null)
+      setComposingNew(false)
+      setFinalizedNotice(
+        card.versionNumber > 1
+          ? `訂正の下書きを破棄しました（${formatTime(r.value.discardedAt)}）。記録は第${card.versionNumber - 1}版のままです。`
+          : card.rewriteOf !== null
+            ? `書き直しの下書きを破棄しました（${formatTime(r.value.discardedAt)}）。写した元の取消は、もう一度書き直しの候補に出ます。`
+            : `下書きを破棄しました（${formatTime(r.value.discardedAt)}）。`,
+      )
+      await reloadAndTake()
+    } catch (error) {
+      setDiscardOpen(null)
+      setMessage(failure(error, '破棄できませんでした'))
+    }
+  }
+
+  const copyForRewrite = async (sourceRecordId: string) => {
+    setRewriteSending(true)
+    setMessage(null)
+    try {
+      const r = await createRecord(encounterId, patient.patientId, rewriteRequestId.current, sourceRecordId)
+      if (!r.ok) {
+        setMessage(correctionProblemText(r.problem.type, '写せませんでした'))
+        return
+      }
+      setRewriteOpen(false)
+      setComposingNew(true)
+      await reloadAndTake()
+      window.setTimeout(() => firstFieldRef.current?.focus(), 0)
+    } catch (error) {
+      setMessage(failure(error, '写せませんでした'))
+    } finally {
+      setRewriteSending(false)
     }
   }
 
@@ -457,7 +738,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const outsideDate = draft.outside && clinicalInput === null
   const canFinalize = draft.recordId !== null || !allBlank(form)
   const rxDrafts = canPrescribe && rxSummary !== null ? rxSummary.drafts : 0
-  const finalizeBlockedReason = rxDrafts > 0
+  const isCorrection = draft.versionNumber > 1
+  const baseVersion = isCorrection ? records.finalizedVersions.find((v) => v.recordId === draft.recordId) : undefined
+  const finalizeBlockedReason = isCorrection && blankReason(reasonInput)
+    ? '訂正の理由が空のため、確定できません'
+    : rxDrafts > 0
     ? `処方の下書きが ${rxDrafts} 件あります。処方を確定するか破棄してから、記録を確定してください`
     : allBlank(form)
     ? '4つの欄がすべて空のため、確定できません'
@@ -482,7 +767,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         <p>
           記録：
           {!showEditor && lastFinalized !== undefined
-            ? `確定（確定：${staffName(lastFinalized.finalizedBy)} ${formatClinical(lastFinalized.finalizedAt)}）`
+            ? records.finalizedVersions.every((v) => v.voiding !== null)
+              ? 'すべて取消（この受付に有効な記録はありません）'
+              : `確定（確定：${staffName(lastFinalized.finalizedBy)} ${formatClinical(lastFinalized.finalizedAt)}）`
+            : isCorrection
+            ? `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）${draft.lastDraftedAt !== null ? `（最後に保存 ${formatTime(draft.lastDraftedAt)}）` : ''}`
+            : draft.rewriteOf !== null && draft.versionNumber === 1
+            ? `下書き・書き直し（取消した記録から写した。写した元の取消：${draft.rewriteOf.voidedAt === null ? '―' : formatClinical(draft.rewriteOf.voidedAt)}）`
             : draft.recordId === null
             ? 'まだありません（書き始めると下書きを保存します）'
             : `下書き${draft.lastDraftedAt !== null ? `（最後に保存 ${formatTime(draft.lastDraftedAt)}）` : ''}`}
@@ -595,7 +886,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           mine={form}
           onUseMine={() => {
             const server = block.server
-            setDraft({ recordId: server.recordId, revision: server.revision, saved: server, clinicalAt: server.clinicalAt, lastDraftedAt: server.lastDraftedAt, outside: server.clinicalAtOutsideServiceDate })
+            setDraft(draftOf(server))
             setBlock(null)
             setMessage(null)
           }}
@@ -606,6 +897,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           }}
         />
       ) : !showEditor ? null : (
+        <>
+        {draft.rewriteOf !== null && draft.versionNumber === 1 && (
+          <Notice kind="info">
+            取消した記録から写した文章です。この患者（{patient.name}）の診察の内容か確かめ、要るところを直してから確定してください。診療の日時は、写した元のまま（{formatClinical(draft.clinicalAt)}）です。
+          </Notice>
+        )}
         <div className={`soap-grid ${draft.recordId === null && allBlank(form) ? '' : 'soap-draft'}`}>
           {soapFields.map((field, i) => (
             <SoapBox
@@ -616,9 +913,26 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               inputRef={i === 0 ? firstFieldRef : undefined}
               onChange={(v) => setForm((f) => ({ ...f, [field]: v }))}
               onBlur={() => void saveNow()}
+              changed={baseVersion !== undefined && baseVersion[field] !== form[field]}
             />
           ))}
         </div>
+        {isCorrection && (
+          <div className="correction-reason">
+            <ReasonField id="correction-reason" label="訂正の理由*" value={reasonInput} onChange={(v) => setReasonInput(v)} />
+            <p className="field-hint">訂正を確定するには理由が要ります（何を、なぜ直したか）</p>
+            {baseVersion !== undefined && (
+              <details className="base-version">
+                <summary>元の版（第{baseVersion.versionNumber}版）を見る</summary>
+                <p className="version-band">
+                  元の版（第{baseVersion.versionNumber}版。確定：{staffName(baseVersion.finalizedBy)} {formatClinical(baseVersion.finalizedAt)}）。訂正を確定すると「訂正済み」になります
+                </p>
+                <SoapView soap={baseVersion} />
+              </details>
+            )}
+          </div>
+        )}
+        </>
       )}
 
       {showEditor && (
@@ -632,10 +946,15 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           {save.kind === 'saved' && !dirty && `保存しました（${formatTime(save.at)}）`}
           {save.kind === 'failed' && save.message}
         </span>
+        {draft.recordId !== null && (
+          <button type="button" disabled={block !== null || confirm !== null} onClick={() => setDiscardOpen({ sending: false, error: null })}>
+            下書きを破棄する
+          </button>
+        )}
         <span className="spacer" />
         {finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
         <button type="button" className="primary" disabled={readOnly || !canFinalize || finalizeBlockedReason !== null} onClick={() => void openConfirm()}>
-          内容を確かめて確定する
+          {isCorrection ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
         </button>
       </div>
       )}
@@ -649,27 +968,77 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         {records.finalizedVersions.length === 0 ? (
           <p>まだありません。</p>
         ) : (
-          records.finalizedVersions.map((v, i) => (
-            <article key={v.versionId} className="finalized-record">
-              <h4>
-                記録{i + 1}　確定（確定：{staffName(v.finalizedBy)} {formatClinical(v.finalizedAt)}）　診療の日時 {formatClinical(v.clinicalAt)}
-              </h4>
-              {soapFields.map((f) => (
-                <div key={f}>
-                  <h5>{soapLabels[f]}</h5>
-                  <p className="soap-text">{v[f] === '' ? '（空）' : v[f]}</p>
+          records.finalizedVersions.map((v, i) => {
+            const correctingThis = draft.recordId === v.recordId
+            const canAct = v.voiding === null && started && block === null && encounter.status !== 'cancelled' && draft.recordId === null
+            return (
+              <article key={v.versionId} className={v.voiding !== null ? 'finalized-record voided' : 'finalized-record'} data-record-id={v.recordId}>
+                <h4>
+                  記録{i + 1}　
+                  {v.voiding !== null
+                    ? `取消（取消：${staffName(v.voiding.voidedBy)} ${formatClinical(v.voiding.voidedAt)}　理由：${v.voiding.reason}）`
+                    : `${v.versionNumber >= 2 ? '訂正あり' : '確定'}（第${v.versionNumber}版。確定：${staffName(v.finalizedBy)} ${formatClinical(v.finalizedAt)}）`}
+                  {v.rewriteOf !== null && '　書き直し（取消した記録から写した）'}　診療の日時 {formatClinical(v.clinicalAt)}
+                </h4>
+                {v.voiding !== null ? <VoidedContent voiding={v.voiding} soap={v} /> : <SoapView soap={v} />}
+                {correctingThis && <p className="field-hint">この記録の訂正の下書きを、上で書いています。</p>}
+                <div className="form-actions">
+                  {canAct && (
+                    <button type="button" disabled={correcting} onClick={() => void doStartCorrection(v)}>
+                      訂正する
+                    </button>
+                  )}
+                  {(v.versionNumber >= 2 || v.voiding !== null) && (
+                    <button type="button" aria-expanded={versionsOf === v.recordId} onClick={() => setVersionsOf(versionsOf === v.recordId ? null : v.recordId)}>
+                      古い版を見る
+                    </button>
+                  )}
+                  <span className="spacer" />
+                  {canAct && (
+                    <button type="button" className="danger" onClick={() => setVoidTarget({ version: v, index: i, requestId: newRequestId(), sending: false, error: null })}>
+                      取消にする
+                    </button>
+                  )}
+                  {correctingThis && <span className="field-hint">訂正の下書きがあるため取消できません。取消すには、先に訂正の下書きを破棄してください</span>}
                 </div>
-              ))}
-            </article>
-          ))
+                {versionsOf === v.recordId && <VersionsPanel recordId={v.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOf(null)} />}
+              </article>
+            )
+          })
         )}
         {!showEditor && started && block === null && (
           <p>
             <button type="button" onClick={startNewRecord}>
               この受付に新しい記録を書く
             </button>{' '}
-            確定した記録は直せません（訂正はまだ使えません）。書き足すことは新しい記録として残ります。
+            確定した記録は書き換わりません。直すときは［訂正する］、別の患者に書いたときは［取消にする］を使います。
           </p>
+        )}
+        {started && block === null && encounter.status !== 'cancelled' && (
+          <p>
+            <button
+              type="button"
+              disabled={draft.recordId !== null || dirty || rewriteOpen}
+              onClick={() => {
+                rewriteRequestId.current = newRequestId()
+                setRewriteOpen(true)
+              }}
+            >
+              取消した記録を写して書き直す
+            </button>
+            {(draft.recordId !== null || dirty) && <span className="field-hint">書きかけの下書きがあるため写せません。下書きを確定するか破棄してから写してください</span>}
+          </p>
+        )}
+        {rewriteOpen && (
+          <RewritePanel
+            encounterId={encounterId}
+            patient={patient}
+            encounterLine={encounterLine}
+            serviceDate={tokyo(encounter.acceptedAt)?.date ?? ''}
+            sending={rewriteSending}
+            onCopy={(id) => void copyForRewrite(id)}
+            onClose={() => setRewriteOpen(false)}
+          />
         )}
       </section>
 
@@ -691,14 +1060,26 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       )}
 
       {confirm !== null && (
-        <Dialog title="記録を確定する" onCancel={confirm.phase === 'sending' ? undefined : () => setConfirm(null)}>
+        <Dialog title={confirm.versionNumber > 1 ? '訂正を確定する' : '記録を確定する'} onCancel={confirm.phase === 'sending' ? undefined : () => setConfirm(null)}>
           <p>
             患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
           </p>
           <p>
             {encounterLine}　診療の日時 {formatClinical(confirm.clinicalAt)}
           </p>
-          <p>確定すると、この内容は書き換えられません（訂正はまだ使えません）。受付の状態は「診察終了」になります。</p>
+          {confirm.versionNumber > 1 ? (
+            <>
+              <p>
+                第{confirm.versionNumber - 1}版 → 第{confirm.versionNumber}版（第{confirm.versionNumber - 1}版は「訂正済み」として残り、書き換えられません）。受付の状態は変わりません。
+              </p>
+              <p className="soap-text">訂正の理由：{confirm.reason}</p>
+            </>
+          ) : (
+            <p>確定すると、この内容は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は「診察終了」になります。</p>
+          )}
+          {confirm.rewriteOf !== null && (
+            <p>書き直し：取消した記録（{confirm.rewriteOf.voidedAt === null ? '―' : formatClinical(confirm.rewriteOf.voidedAt)} 取消）から写した文章です。</p>
+          )}
           {canPrescribe && rxSummary !== null && (
             <p>
               この受付の処方：{rxSummary.finalized === 0 ? 'なし' : `確定 ${rxSummary.finalized} 件`}。記録を確定すると、この受付に処方を足せなくなります。
@@ -727,11 +1108,61 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               </button>
             ) : (
               <button type="button" className="primary" disabled={confirm.phase === 'sending'} onClick={() => void sendFinalize(confirm)}>
-                確定する
+                {confirm.versionNumber > 1 ? '訂正を確定する' : '確定する'}
               </button>
             )}
           </div>
         </Dialog>
+      )}
+      {voidTarget !== null && (
+        <ReasonDialogFrame
+          title="記録を取消にする"
+          patient={patient}
+          lines={[
+            `${encounterLine}　受付の状態：${statusLabels[encounter.status]}`,
+            `記録${voidTarget.index + 1}　第${voidTarget.version.versionNumber}版（確定：${staffName(voidTarget.version.finalizedBy)} ${formatClinical(voidTarget.version.finalizedAt)}）　診療の日時 ${formatClinical(voidTarget.version.clinicalAt)}`,
+          ]}
+          reasonLabel="取消の理由*"
+          actionLabel="取消にする"
+          sendingLabel="取消しています…"
+          sending={voidTarget.sending}
+          error={voidTarget.error}
+          onCancel={() => setVoidTarget(null)}
+          onSubmit={(reason) => void sendVoid(reason)}
+        >
+          <div className="confirm-content">
+            <SoapView soap={voidTarget.version} />
+          </div>
+          <p>
+            <strong>取消は、正しい患者への書き直しではありません。</strong>
+            別の患者の記録をこの受付に書いたときは、取消の後に、正しい患者の受付（同じ日 {tokyo(encounter.acceptedAt)?.date} の受付）を開き、［取消した記録を写して書き直す］から書き直してください。別の日の受付には書き直せません。
+          </p>
+          <p>取消した記録は消えません。「取消」の印と理由をつけて残り、元に戻せません。</p>
+          {canPrescribe && rxSummary !== null && rxSummary.finalized + rxSummary.drafts > 0 && (
+            <p>
+              この受付の処方（確定 {rxSummary.finalized}件・下書き {rxSummary.drafts}件）は、記録を取消しても取消されません。
+            </p>
+          )}
+          {canPrescribe && rxSummary === null && <p>この受付の処方が残っているかを確かめられませんでした（記録を取消しても、処方は取消されません）。</p>}
+        </ReasonDialogFrame>
+      )}
+      {discardOpen !== null && (
+        <ReasonDialogFrame
+          title="下書きを破棄する"
+          patient={patient}
+          lines={[
+            `${encounterLine}　${isCorrection ? `訂正の下書き（第${draft.versionNumber}版）` : draft.rewriteOf !== null ? '書き直しの下書き' : '下書き'}${draft.lastDraftedAt !== null ? `　最後に保存 ${formatTime(draft.lastDraftedAt)}` : ''}`,
+            '破棄した下書きは戻せません。破棄したことと理由は記録に残ります。保存していない変更も破棄されます。',
+            ...(isCorrection ? [`元の確定した版（第${draft.versionNumber - 1}版）はそのまま残ります。`] : []),
+          ]}
+          reasonLabel="破棄の理由*"
+          actionLabel="破棄する"
+          sendingLabel="破棄しています…"
+          sending={discardOpen.sending}
+          error={discardOpen.error}
+          onCancel={() => setDiscardOpen(null)}
+          onSubmit={(reason) => void sendDiscard(reason)}
+        />
       )}
       {block?.kind === 'unknown-finalize' && confirm === null && unknownFinalize !== null && (
         <button type="button" className="primary" onClick={() => setConfirm(unknownFinalize)}>
@@ -749,6 +1180,7 @@ function SoapBox({
   inputRef,
   onChange,
   onBlur,
+  changed = false,
 }: {
   field: SoapField
   value: string
@@ -756,12 +1188,17 @@ function SoapBox({
   inputRef?: RefObject<HTMLTextAreaElement | null>
   onChange: (value: string) => void
   onBlur: () => void
+  /** 訂正の下書きで、元の版と文字が違う欄か（画面で比べるだけ。16.4）。 */
+  changed?: boolean
 }) {
   const id = `soap-${field}`
   const left = fieldMaxLength - value.length
   return (
     <div className="soap-box">
-      <label htmlFor={id}>{soapLabels[field]}</label>
+      <label htmlFor={id}>
+        {soapLabels[field]}
+        {changed && '（変更あり）'}
+      </label>
       <textarea id={id} ref={inputRef} value={value} readOnly={readOnly} maxLength={fieldMaxLength} rows={6} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
       {left < fieldMaxLength * 0.1 && <p className="field-hint">あと {left} 文字</p>}
     </div>

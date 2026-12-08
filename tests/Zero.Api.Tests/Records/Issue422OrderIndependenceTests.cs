@@ -19,7 +19,6 @@ namespace Zero.Api.Tests.Records;
 /// 落ちたときは、種と操作の列（操作の種類と対象の患者の印だけ。氏名などの値は出さない）を失敗の文に出す。
 /// 「相手の受付の ID で送る」操作は、本文の患者・受付を相手のものに入れ替えて送り、409 で何も変わらないことを確かめる。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue422OrderIndependenceTests : Issue422TestBase
 {
     private const int Steps = 60;

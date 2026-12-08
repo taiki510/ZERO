@@ -181,13 +181,35 @@ public sealed class EncounterTransitionNotAllowedException : InvalidOperationExc
 }
 
 /// <summary>
-/// 受付に記録があるか（受付を取り消せるか。visit-flow.md 4.1節）。Records が実装する（#245）。それまでは Zero.Api の仮の実装が「ない」と答える。
+/// 受付に記録があるか（受付を取り消せるか。visit-flow.md 4.1節）。Records（#245）と Orders（#421）が実装する。
 /// 登録がなければ起動を止める。
 /// </summary>
 public interface IEncounterRecordPresence
 {
-    /// <summary>下書きを含め、記録が1件でもあれば true。</summary>
+    /// <summary>
+    /// 生きている記録が1件でもあれば true。Records の実装は、破棄していない確定前の下書きがあるか、確定した版があり取消していない記録を数え、
+    /// 破棄した下書きしかない記録・取消した記録は数えない（#422、docs/specs/record-corrections.md 4.2）。Orders の実装は自分の規則で答える。
+    /// </summary>
     Task<bool> HasAnyRecordAsync(EncounterId encounter, CancellationToken cancellationToken);
+}
+
+/// <summary>受付の記録の状態（受付一覧の「記録はすべて取消」の印のため。record-corrections.md 4.2・7.5）。</summary>
+/// <param name="HasLiveRecord">生きている記録（<see cref="IEncounterRecordPresence"/> の Records の意味）があるか。</param>
+/// <param name="HasVoidedRecord">取消した記録があるか。</param>
+public sealed record EncounterRecordState(bool HasLiveRecord, bool HasVoidedRecord)
+{
+    /// <summary>取消した記録があり、生きている記録がない（受付一覧の印の条件の、記録の側）。</summary>
+    public bool AllVoided => HasVoidedRecord && !HasLiveRecord;
+}
+
+/// <summary>
+/// 受付ごとの記録の状態を読む口（受付一覧の印。#422、record-corrections.md 4.2）。Reception が定め、Records が実装する。
+/// 登録がなければ起動を止める（印が出ないまま、会計連携の送信の 409 の理由が分からなくなるため。ADR-0023 の決定4）。作業の単位のトランザクションの中で呼ぶ。
+/// 記録のない受付は結果に含めなくてよい（呼ぶ側は「記録なし」と読む）。
+/// </summary>
+public interface IEncounterRecordStateSource
+{
+    Task<IReadOnlyDictionary<EncounterId, EncounterRecordState>> GetAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
 }
 
 /// <summary>

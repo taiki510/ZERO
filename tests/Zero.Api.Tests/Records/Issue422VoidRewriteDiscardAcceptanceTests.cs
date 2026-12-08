@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Records;
 /// P1・P1' は同じ読みの架空の2人（Person(1)・Person(2)：カナが同じで生年月日が違う）。HZ-108 の筋書き：P1 の診察を P1' の受付に書いて確定してしまった。
 /// 推測した点は <see cref="Issue422TestBase"/> の冒頭。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue422VoidRewriteDiscardAcceptanceTests : Issue422TestBase
 {
     /// <summary>P1・P1' と、P1' の受付に誤って確定した記録（P1 の診察の内容）、同じ日の P1 の受付まで。</summary>

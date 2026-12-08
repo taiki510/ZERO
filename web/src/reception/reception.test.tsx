@@ -349,7 +349,7 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
     fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
 
-    expect(await within(dialog).findByText(/記録（下書きを含む）があるため、取り消せません。記録を書いた医師に知らせてください/)).toBeTruthy()
+    expect(await within(dialog).findByText(/有効な記録か処方（下書きを含む）があるため、取り消せません。記録・処方を書いた医師に知らせてください/)).toBeTruthy()
     expect(within(dialog).queryByRole('button', { name: '取消にする' })).toBeNull()
     const before = calls.filter((c) => c.url === '/api/encounters').length
     fireEvent.click(within(dialog).getByRole('button', { name: '閉じる' }))

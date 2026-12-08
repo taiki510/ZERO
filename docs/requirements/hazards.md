@@ -79,6 +79,13 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 処方量 | `tests/Zero.Api.Tests/Orders/Issue421PrescriptionDoseAcceptanceTests.cs`（量・単位・基準・補足の量） |
 | 処方確定 | `tests/Zero.Api.Tests/Orders/Issue421PrescriptionFinalizeAcceptanceTests.cs`（確定と、記録の確定・受付の状態との関係） |
 | 処方DB | `tests/Zero.Api.Tests/Orders/Issue421PrescriptionDatabaseTests.cs` |
+| 訂正受入 | `tests/Zero.Api.Tests/Records/Issue422CorrectionAcceptanceTests.cs` |
+| 取消受入 | `tests/Zero.Api.Tests/Records/Issue422VoidRewriteDiscardAcceptanceTests.cs` |
+| 訂正DB | `tests/Zero.Api.Tests/Records/Issue422RecordCorrectionsDatabaseTests.cs` |
+| 版と履歴 | `tests/Zero.Api.Tests/Records/Issue422VersionsAndHistoryTests.cs` |
+| 受付と会計 | `tests/Zero.Api.Tests/Records/Issue422EncounterAndBillingTests.cs` |
+| 順番 | `tests/Zero.Api.Tests/Records/Issue422OrderIndependenceTests.cs` |
+| 書き出し | `tests/Zero.Api.Tests/TenantExport/Issue422ExportTests.cs` |
 | 処方順番 | `tests/Zero.Api.Tests/Orders/Issue421PrescriptionOrderIndependenceTests.cs`（操作の順番を乱数（種を固定）で入れ替える） |
 | 処方単体 | `tests/Zero.Api.Tests/Orders/Issue421DoseRulesUnitTests.cs`（量の読み取り・換算の規則・補足の量の検出） |
 | 処方画面 | `web/src/prescriptions/prescriptions.test.tsx` |
@@ -272,6 +279,8 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 確かめている試験（#245）：記録API `REQ320_3_after_finalizing_save_is_409_and_no_route_can_change_or_delete_the_finalized_version`／記録DB `REQ320_3_app_connection_cannot_update_delete_or_truncate_the_finalized_version_or_the_record_and_cannot_delete_drafts`・`REQ320_3_app_connection_may_insert_and_select_the_finalized_tables_and_may_not_do_more`／実装の試験 `REQ320_3_the_records_append_only_tables_are_checked_at_startup_and_match_the_finalized_tables_of_the_gate_rules`（起動時の確かめ・関門の性格の一覧との突き合わせ。関門のファイルに記録の表を載せるまで落ちる）
 - 確かめている試験（#421、確定した処方。REQ-404 の2）：処方DB `REQ404_2_the_app_role_cannot_update_delete_or_truncate_finalized_prescription_rows`・`REQ404_2_the_app_role_has_no_update_delete_or_truncate_privilege_on_the_append_only_tables_and_no_write_privilege_on_the_masters`・`REQ404_2_the_app_role_cannot_add_a_line_to_a_content_already_named_by_a_draft_or_a_finalized_version`・`REQ404_2_the_app_role_cannot_add_a_timing_dose_to_a_line_whose_content_is_already_named_by_a_draft_or_a_finalized_version`（中身を別の表に分けたので、指されている中身への INSERT もトリガー `ZR003` で拒む。`prescriptions.md` 5.3）・`REQ404_2_a_version_without_the_supersedes_and_reason_pair_of_the_record_versions_is_refused_by_a_check`（訂正の理由も前の版もない2つ目の「今の確定版」を拒む）。
 - まだ確かめていないこと：DB の所有者・管理者による変更の検出は要約値（REQ-320 の4、T-25）で、M2.5 では作らない。書き出し・取り込み（#274）の経路で確定した記録が書き換わる危険は HZ-304 に書いた。
+- 対策（#422、訂正・取消。`docs/specs/record-corrections.md` 5・6節、ADR-0037）：訂正は新しい版の行で、古い版は書き換えない（REQ-321 の1・2）。版は一つ前の版だけを置き換えられる（版の番号まで含めた複合の外部キー）。訂正の理由は空・空白だけ（全角の空白を含む）では確定できない（アプリ 400 `correction-reason-required` と DB の CHECK。今までの CHECK が全角の空白を通していたのも直した）。取消は追記だけの表 `records.record_voiding` で、版の中身を変えない。取消の後に版・下書きを足すこと、最新でない版の取消、訂正の途中の取消、破棄・確定した下書きの書き換え、確定した下書きの破棄は、所有者のトリガー（SQLSTATE `ZR002`、記録ごとの勧告ロック）が拒む。下書き・版・取消の書き手は記録の書き手に複合の外部キーで縛る。
+- 確かめている試験（#422）：訂正受入 `HZ103_REQ321_1_2_4_a_correction_makes_version_2_the_old_version_row_is_unchanged_and_who_when_why_are_kept`・`HZ103_REQ321_3_a_correction_with_an_empty_or_blank_reason_is_400_and_no_version_is_added`・`HZ103_REQ321_5_another_physician_cannot_start_a_correction_and_nothing_is_written_but_the_denial`・`HZ103_REQ326_a_correction_based_on_a_version_that_is_no_longer_latest_is_409_version_not_latest`／訂正DB `HZ103_REQ321_3_a_correction_version_with_a_blank_or_too_long_reason_is_refused_by_the_check`・`HZ103_REQ321_2_a_version_can_supersede_only_the_previous_version_of_the_same_record`・`HZ103_HZ108_after_a_voiding_no_version_or_draft_can_be_added_to_the_record`・`HZ103_HZ105_a_discarded_draft_cannot_be_updated_a_finalized_draft_cannot_be_rewritten_or_discarded`・`HZ103_concurrent_voiding_then_version_insert_the_version_waits_and_is_refused`・`HZ103_REQ320_3_the_new_tables_allow_only_select_and_insert_to_the_app_and_have_forced_row_security`／順番 `HZ101_HZ103_HZ105_HZ108_invariants_hold_for_a_random_order_of_corrections_voids_discards_and_rewrites`（種 422・4220・42200）／書き出し `HZ103_an_export_with_a_version_added_after_the_voiding_is_refused_by_the_trigger`
 
 ### HZ-104 二度押しや結果の分からない確定で、版が2つできる・違う内容が確定する
 
@@ -281,6 +290,8 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 確かめている試験（#245）：記録API `REQ320_5_finalize_twice_with_the_same_request_id_returns_the_same_version_and_adds_nothing`・`REQ320_5_finalize_sent_at_the_same_time_with_the_same_request_id_makes_one_version_and_both_succeed`・`REQ320_5_finalize_with_different_request_ids_at_the_same_time_makes_one_version_and_the_other_is_409`・`REQ320_5_a_second_finalize_with_a_new_request_id_is_409_and_the_same_request_id_with_another_revision_is_request_id_reused`・`a_stale_revision_is_409_on_save_and_on_finalize_and_nothing_is_overwritten_or_finalized`・`create_with_the_same_request_id_returns_the_first_record_and_other_cases_are_refused`・`stopped_midway_when_only_the_encounter_transition_cannot_be_written_the_version_is_not_left_either`／記録DB `a_second_version_1_and_a_reused_finalize_request_id_are_refused_by_unique_constraints`・`two_drafts_cannot_share_the_same_create_request_id_of_the_same_author`／診察画面 `HZ-104：確定の結果が分からないときは、同じ requestId・同じ revision で送り直す操作だけを出し、4欄は読むだけのまま`・`HZ-104：409 draft-revision-conflict なら、保存されている内容とこの画面の入力を並べ…`／記録API `a_second_physician_reusing_the_first_physicians_request_id_is_still_refused_and_gets_no_version`（別の医師が同じ冪等キーを使い回しても、前の医師の版を返さない）
 - 確かめている試験（#309）：通し試験（本物のブラウザ、1366×768）`web/e2e/record-mixups.e2e.ts` `REQ-320 の5・HZ-104：確定の要求がサーバーに届いて応答だけ落ちたとき、同じ requestId・同じ revision での送り直しだけが出て、送り直しても版は1つのまま`（`route.abort('connectionreset')` で応答だけ落とす。サーバーでは確定済みで、画面は送り直す操作だけを出し4欄は読むだけ。送り直しは同じ requestId・同じ revision で、同じ版を返し、版は1つのまま。送り直しの requestId を変えた作業コピーで落ちることを確かめた）
 - まだ確かめていないこと：2つのタブから同じ下書きを同時に確定する通し（API の `REQ320_5_finalize_with_different_request_ids_at_the_same_time_makes_one_version_and_the_other_is_409` が確かめている）。
+- 対策（#422、同時の訂正。REQ-321 の6・REQ-326）：1つの版に生きている下書きは1つ（試みの番号を主キーに入れ、次の試みは前の試みの破棄の行を外部キーで指す）。訂正の作成・取消・破棄は `requestId` か本文で指した版・試みで送り直しを同じ結果にする（`record-corrections.md` 6.1・6.3・6.5）。
+- 確かめている試験（#422）：訂正受入 `HZ104_REQ321_6_two_corrections_started_at_the_same_time_make_one_draft_and_the_other_is_409`・`HZ104_REQ321_6_finalizing_the_same_correction_from_two_tabs_makes_one_version_and_nothing_is_overwritten`・`HZ104_REQ321_1_sending_the_same_correction_request_twice_returns_the_same_draft_and_a_reused_request_id_is_409`／取消受入 `HZ104_REQ323_1_voids_sent_at_the_same_time_make_one_voiding`・`HZ104_resending_the_discard_of_attempt_1_after_attempt_2_was_started_returns_200_and_does_not_discard_attempt_2`／訂正DB `HZ104_REQ326_a_second_attempt_cannot_be_inserted_while_the_previous_attempt_is_not_discarded`
 
 ### HZ-105 記録のある受付が取り消され、記録が受付から浮く
 
@@ -288,8 +299,11 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：取り消した受付に記録が残り、会計にも一覧にも出ない。
 - 対策：REQ-103 の5。取消と記録の作成が同じ受付の行をロックし、記録があれば取消を 409 にする（`visit-flow.md` 6.4）。
 - 確かめている試験：受付遷移 `REQ103_5_after_examination_finished_the_encounter_cannot_be_cancelled`（診察終了・会計待ちの受付の取消は 409 `encounter-has-records`。#244）／受付API・記録API `REQ103_5_encounter_with_a_record_cannot_be_cancelled_and_a_cancelled_encounter_cannot_get_a_record`（#244 の Skip を #245 で外した。記録の有無の口は Records の本物の実装）・記録API `a_cancel_and_a_record_create_sent_at_the_same_time_never_leave_a_cancelled_encounter_with_a_record`・`REQ320_6_a_second_record_or_a_finalize_after_the_status_moved_on_keeps_the_status_and_cancel_is_then_refused`（#245）
+- 対策（#422）：下書きを理由つきで破棄できる（破棄は行を足す形）。受付の取消の確かめ（`IEncounterRecordPresence`）は生きている記録だけを数える（破棄した下書きしかない記録・取消した記録を数えない）。記録がすべて取消された「診察終了」の受付も取り消せ、予約は「予約済み」に戻る（ADR-0037 の決定3、`record-corrections.md` 3.1・6.6）。会計連携へ送った後の受付は 409 `encounter-billing-submitted`。
+- 確かめている試験（#422）：取消受入 `HZ105_HZ108_a_draft_written_on_the_wrong_encounter_can_be_discarded_with_a_reason_and_then_the_encounter_can_be_cancelled`・`HZ105_after_discarding_a_version_1_draft_a_new_record_can_be_started_on_the_same_encounter`／受付と会計 `HZ105_H1_an_encounter_that_still_has_a_live_record_cannot_be_cancelled_and_is_not_marked`・`HZ105_H1_a_live_correction_draft_blocks_the_cancel_of_the_encounter`・`HZ105_H1_an_in_examination_encounter_whose_only_draft_was_discarded_can_be_cancelled`・`HZ108_H1_voiding_and_cancelling_the_same_encounter_at_the_same_time_never_leaves_a_cancelled_encounter_with_a_live_record`
 - まだ確かめていないこと：
-  - 誤った受付に医師が下書きを作ると取り消せない（下書きの破棄は M3。`visit-flow.md` 13節の3。HZ-108）。
+  - 処方（Orders）の受付の取消の数え方は、破棄した処方も「ある」に数えたまま（`prescriptions.md` 13節の10。`record-corrections.md` 10節の3は数えないことを勧める）。処方の下書きを破棄した受付は、まだ取り消せない。
+  - 書き手の医師が不在だと、誤った受付の下書きを破棄できず受付を取り消せない（HZ-124）。
 
 ### HZ-106 会計連携で別の患者の会計になる
 
@@ -336,7 +350,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - まだ確かめていないこと：
   - 画面の側の対策は、受付画面の試験（「REQ-105-1：各行に、その行の患者の識別情報と受付の項目を12列で出し…」「REQ-103-2・3・6：選んだ4項目と開いている患者を送り…」「REQ-103-7：同一人物の疑いの印がある患者は、段を開いた時点から選択を出し…」「REQ-103-7・REQ-204-3：［相手の患者を開く］で…入力した診療科などを引き継がない」）と通し（受付）で確かめた（#244）。偽のAPIと少数の患者で見ただけで、患者が多い日の一覧の行と識別情報の組は、サーバーの試験（上の受付API）に頼る。
   - 画面が 409 `identity-link-acknowledgement-required` を示さずに `identityLinkAcknowledged=true` を送っても、サーバーでは見分けられない（守りは画面にしかない。#257 の臨床安全の推奨7）。画面は印のある患者で段を開いた時点から選択を出し、選ぶまで送らない（受付画面の試験）。画面を通らない呼び出しの守りはない。
-  - 下書きの破棄と、下書きのある取り違えた受付の取消は M2.5 にない（`visit-flow.md` 13節の3）。実患者に使う前に要る（M3 の取消（REQ-323）と一緒に決める）。
+  - 下書きの破棄と、確定した記録の取消・正しい患者への書き直しは #422 で作った（`record-corrections.md`、ADR-0037。HZ-105・HZ-118〜123）。取消は書き直しを自動で行わず、書き直しは同じ診療日の、別の患者の受付へだけ写せる。取消した記録の行は受付ごとの一覧に残り、過去の記録の一覧では既定で出ない。試験：取消受入 `HZ108_REQ323_1_3_voiding_with_a_reason_adds_a_voiding_row_keeps_the_version_and_does_not_change_the_encounter`・`HZ108_REQ323_4_voiding_does_not_rewrite_automatically_and_the_rewrite_copies_the_voided_version_into_a_new_unfinalized_draft_of_p1`／版と履歴 `HZ108_REQ323_2_a_voided_record_is_hidden_from_the_history_by_default_and_shown_with_the_voiding_when_asked`／受付と会計 `HZ108_H1_when_every_record_of_a_finished_encounter_is_voided_the_status_stays_the_list_marks_it_and_the_encounter_can_be_cancelled`。画面と本物のブラウザの通し（P1・P1'）は #422 の画面の作業で置く（まだない）。
   - 予約から受付を作る経路（#306）では、患者を選ぶ時点が受付の窓口から予約を作る時点（多くは電話）に移り、予約の患者の誤りが受付に伝わる。その経路は HZ-205 に書いた。
   - レセコンの受付から ZERO の受付を作る・結び付ける経路（持ち主が `receipt_system`。ADR-0035、`billing-link-m3.md` 6.4。BL-3 #429）：患者はレセコンの患者番号から患者の対応（`patient_link`）で決まり、受付の窓口で患者を開いてから作る守り（上の対策）を通らない。対応が1件誤っていれば（HZ-106）、別人の ZERO の受付ができる・既存の別人の受付に結び付き、医師はその受付から別人の診察画面を開いて書く。対策（設計で決めた。試験は予定の M3B-12、BL-3 で置く）：作る・結び付ける前に、レセコンの受付が返す患者の識別情報（氏名カナ・生年月日）と ZERO の患者の識別情報を並べて示し、職員の確かめ（`identityConfirmed`）を経る。サーバーは相手の受付を読み直して生年月日とカナの読みの鍵を比べ、合わない・比べられなければ 409 `receipt-patient-identity-mismatch` で止める（職員の確かめでは越えられない）。作る操作は、同一人物の疑いの印のある患者では窓口と同じく選択を求める（REQ-103 の7）。本文の患者と受付の患者が違えば 409 `record-context-mismatch`。応答と完了の知らせに患者を出す。残り：同じ読み・同じ生年月日の別人（双子など）に誤って対応づけていると、比べでは見分けられない（窓口の HZ-001 と同じ限界。画面の並べ表示で性別・住所などを見て確かめる）。
   - 受付の後に、別の患者だったと分かったときの付け替えの手順はない（受付を取り消して作り直すだけ）。
@@ -370,8 +384,9 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：医事職員が会計連携を送った後に、医師が同じ受付で記録を確定する、または確定した記録を訂正・取り消す。会計の席はレセコンの内容が最新だと思って会計を締める。
 - 害：診療行為・病名を送るようになると（M3）、レセコンの会計・請求が記録と食い違う。
 - 対策：M2.5 は来院の登録だけを送り、記録の中身（診療行為・病名）を送らないので、送った後の記録がレセコンの内容と食い違うことはない（`visit-flow.md` 13節の9）。M3 で、送信の `requested_at` と最後の確定・訂正・取消の時刻を比べた「送った後に変わった」の印と、送った後の訂正・取消の送信を作る（REQ-505、`visit-flow.md` 10.6、14.13 の U7）。ADR-0035（#423）の後の置き場：中途データは受付の結び付けがある受付だけに送り（`billing-link-m3.md` 4.2、BL-4）、送った後に変わった印・中途データの削除と送り直し・会計確定後の示し方は BL-5 で作る。持ち主が `receipt_system` のとき、受付の取消でレセコンの受付は ZERO から取り消さず、職員に知らせる（`visit-flow.md` 10.6）。
-- 確かめている試験：まだない（M3 の診療行為・病名の送信の設計で置く）
-- まだ確かめていないこと：すべて（M3 で作る。PR #251 の臨床安全の推奨4）。同じ日・同じ診療科の2つ目の受付で確定した記録は ZERO から送れない（HZ-107）。
+- 対策（#422、口だけ）：`IEncounterRecordFacts` が、版1の確定・訂正・取消の最後の時刻と、その最大の `LastChangedAt` を返す（時刻はどれも DB の now()。下書きの保存・破棄は数えない）。取消した記録は確定した記録の件数に数えないので、記録がすべて取消された受付は送信が 409 `no-finalized-record`。送った後に記録をすべて取消した受付は取り消せず（409 `encounter-billing-submitted`）、受付一覧に「記録はすべて取消」の印が出る（`record-corrections.md` 4.2・6.6・7.5）。
+- 確かめている試験（#422）：受付と会計 `HZ111_H1_facts_report_the_last_finalize_correction_and_voiding_times_and_a_change_after_sending_is_later_than_the_request`・`HZ111_H1_saving_or_discarding_a_correction_draft_does_not_change_the_facts`・`HZ111_H1_after_sending_a_voided_encounter_cannot_be_cancelled_and_stays_marked`・`HZ106_H1_a_finished_encounter_whose_records_are_all_voided_cannot_be_sent_to_billing`
+- まだ確かめていないこと：画面の「送った後に変わった」の印（U7）と、送った後の訂正・取消の送り直しは BL-5（#431）で作る。送った後に取消した受付で、レセコンの側に P1' の来院が残る（HZ-123）。同じ日・同じ診療科の2つ目の受付で確定した記録は ZERO から送れない（HZ-107）。
 
 ### HZ-112 共用の端末で、前の職員の名前のまま患者・受付を操作する
 
@@ -425,6 +440,70 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - まだ確かめていないこと：
   - 同じ出典・版で中身を変えたファイルの読み込みを止めることの自動の試験はない（読み込みの口は開発の種まきだけ。本物のマスタの読み込みのコマンド（OQ-09）のチケットで試験を置く）。
   - 医療機関の削除・保存期間の後の削除でマスタの行を消す流れ（`prescriptions.md` 13節の6）。
+
+### HZ-117 訂正の下書きを、別の患者の画面から書く・確定する
+
+- 起こりうること：2つのタブで P1 と P1' を開き、P1' の記録の訂正の下書きに、P1 の画面から P1 の内容を書いて確定する。
+- 害：別人の記録の訂正として、別の患者の所見が確定する。
+- 対策：訂正の作成・保存・確定・取消・破棄の本文の `patientId`・`encounterId` を記録の患者・受付と照らし、違えば 409 `record-context-mismatch` で何も書かない（`record-corrections.md` 6.0）。訂正の下書きの患者・書き手は記録の患者・書き手に複合の外部キーで縛る。
+- 確かめている試験（#422）：訂正受入 `HZ101_NFR027_starting_a_correction_with_another_patient_or_encounter_in_the_body_is_409_and_nothing_is_written`・`HZ101_NFR027_saving_or_finalizing_a_correction_draft_from_another_patients_screen_is_409_and_nothing_is_written`／取消受入 `HZ101_NFR027_voiding_from_another_patients_screen_is_409_and_nothing_is_written`・`HZ101_NFR027_discarding_from_another_patients_screen_is_409_and_nothing_is_written`
+- まだ確かめていないこと：画面の帯の表示と、409 を受けたときの読むだけの表示（`record-corrections.md` 16.2 の RC-8）の画面の試験は、#422 の画面の作業で置く。
+
+### HZ-118 取消を、正しい患者への書き直しと思い込む
+
+- 起こりうること：医師が P1' の記録を取消しただけで、P1 に書き直したと思い込む。
+- 害：P1 のその日の診療の記録が欠ける。
+- 対策：取消は書き直しを自動で行わない（REQ-323 の4）。取消の応答に `encounterRecordsAllVoided` を返し、画面が「正しい患者への書き直しはまだ」を示す（`record-corrections.md` 16.5）。写す元の候補は、まだ書き直していない取消だけ（書き直し済みを外す）。
+- 確かめている試験（#422）：取消受入 `HZ108_REQ323_4_voiding_does_not_rewrite_automatically_and_the_rewrite_copies_the_voided_version_into_a_new_unfinalized_draft_of_p1`・`HZ108_REQ323_4_a_voiding_already_rewritten_cannot_be_copied_again_to_p1_or_p3_and_leaves_the_candidates`
+- まだ確かめていないこと：画面の知らせの試験（#422 の画面の作業）。診察の日のうちに書き直さなければ候補から消え（同じ診療日だけ）、P1 のその日の記録は欠けたまま（HZ-120）。
+
+### HZ-119 書き直しで、本当に別の患者の記録を写す・1つの取消を重ねて写す
+
+- 起こりうること：写す元の候補から、P1' に正しく書かれた記録を誤って取消して P1 に写す。P1 に書き直した後、同じ取消を P1 の別の受付や P3 の受付へもう一度写す。2つの受付で同時に写す。
+- 害：別人の診療の内容が、別の患者の記録になる。同じ内容が2人の記録に残る。
+- 対策：写せるのは自分が書き、自分が理由つきで取消した記録だけ（取消の行への複合の外部キー）。同じ患者へは写せない（CHECK）。1つの取消に生きている書き直しは1つ（アプリ 409 `rewrite-source-already-rewritten` と、写す元の記録の勧告ロックを取る所有者のトリガー）。書き直しの記録の取消は写す元にしない。候補に写す元の患者（患者番号・氏名・生年月日）を出し、写したことは両方の患者の監査に残る（`record.draft_created`・`record.rewrite_source_copied`）。候補を返した患者ごとに監査を残す（`record.rewrite_sources_listed`）。
+- 確かめている試験（#422）：取消受入 `HZ108_REQ323_4_copying_the_same_voiding_into_two_encounters_at_the_same_time_makes_one_rewrite`・`HZ108_REQ323_4_after_discarding_the_rewritten_draft_or_voiding_the_rewritten_record_the_voiding_can_be_copied_again`・`HZ108_HZ010_each_rewrite_candidate_row_shows_the_patient_number_name_and_birth_date_of_that_records_own_patient`・`HZ108_REQ704_the_candidate_list_audits_each_returned_patient`／訂正DB `HZ108_REQ323_4_a_rewrite_record_must_point_at_a_voiding_of_the_same_author_and_another_patient`・`HZ108_REQ323_4_a_second_live_rewrite_of_the_same_voiding_and_a_rewrite_of_a_rewrite_are_refused_by_the_trigger`・`HZ108_two_concurrent_rewrites_of_the_same_voiding_leave_only_one`
+- まだ確かめていないこと：最初の1回を P3 に写す読み違いは止められない（P3 の記録を取消せば、元の取消から写し直せる）。
+
+### HZ-120 書き直した記録の診療日が、実際の診察の日とずれる
+
+- 起こりうること：翌日以降に誤りに気づいた医師が、今日の P1 の受付を作って書き直し、P1 の診察の所見・計画が今日の記録として確定する。
+- 害：記録の真正性が崩れ、来院していない日の受付・最終来院日・会計連携の来院が P1 に付く。
+- 対策：写す先は写す元と同じ診療日の受付だけ（409 `rewrite-service-date-mismatch`、候補も同じ日だけ）。`clinical_at` は写す元の取消した版の値を引き継ぎ、確定の条件 `clinical-at-outside-service-date` が2つ目の守り（`record-corrections.md` 3.4.1）。
+- 確かめている試験（#422）：取消受入 `HZ108_REQ323_4_rewriting_into_an_encounter_of_another_service_date_is_409_and_not_a_candidate`・`HZ108_REQ323_4_a_record_corrected_before_voiding_is_rewritten_from_the_voided_latest_version_not_version_1`（引き継ぐのは取消したときの版）
+- まだ確かめていないこと：別の日に気づいたときは書き直せず、P1 のその日の記録が欠ける（`record-corrections.md` 15節の8）。医師が書き直しの下書きの `clinical_at` を打ち直すと2つ目の守りは越えられる。2つ目の守りを確かめる受入試験 `HZ108_REQ323_4_a_rewrite_draft_whose_clinical_at_was_moved_to_another_day_is_refused_at_finalize_and_adds_no_version` は、未来の日時を保存しようとして保存の検査（今より後の日時は 400）で落ちる（#422 の実装の PR に書いた。試験の直しが要る）。
+
+### HZ-121 受付ごとの一覧で、取消した別の患者の内容を、この患者の記録として読む
+
+- 起こりうること：P1' の受付を開いた医師が、取消した P1 の所見を P1' の記録として読む。過去の記録の一覧に、取消した記録が普通の記録として出る。
+- 害：別人の所見で次の診療の判断をする。
+- 対策：受付ごとの一覧は取消した記録に `voiding`（職員・日時・理由）を付け、書き直した先（P1）を出さない。画面は取消した記録の4欄を既定で畳む（`record-corrections.md` 7.2・16.2 の RC-5）。過去の記録の一覧は取消した記録を既定で出さず、`includeVoided=true` で印つきで出す（7.4）。
+- 確かめている試験（#422）：取消受入 `HZ108_REQ323_2_the_encounter_record_list_still_shows_the_voided_record_with_the_voiding_and_without_the_rewrite_target`／版と履歴 `HZ108_REQ323_2_a_voided_record_is_hidden_from_the_history_by_default_and_shown_with_the_voiding_when_asked`・`HZ108_REQ323_4_the_history_of_p1_shows_the_rewrite_source_record_but_not_the_other_patient`
+- まだ確かめていないこと：画面で4欄を既定で畳むことの画面の試験と通し（#422 の画面の作業。PR #445 の臨床安全の推奨1）。
+
+### HZ-122 訂正済みの古い版を、最新の内容として読む
+
+- 起こりうること：古い版（第1版）を開いた医師が、訂正の前の値（誤記の HbA1c など）を今の記録として読む。
+- 害：誤った値で次の判断をする。
+- 対策：版の一覧と中身は、版ごとに状態（`current`・`superseded`・`voided`）と置き換えた版を返し、状態は表から読むたびに決める（`record-corrections.md` 7.3）。画面は開いた版の上に、版の番号と状態の帯をいつも出す（16.3・16.8）。過去の記録の一覧の行は最新の版で、版の番号を返す（画面が「訂正あり（第N版）」を出す）。
+- 確かめている試験（#422）：版と履歴 `HZ103_REQ324_1_2_every_version_is_listed_with_status_and_opens_with_the_content_as_finalized`・`HZ108_REQ324_1_a_voided_record_shows_the_voiding_and_only_the_voided_version_is_voided`・`HZ103_REQ302_3_the_history_row_of_a_corrected_record_is_the_latest_version_with_its_number`・`REQ704_opening_the_version_list_and_a_version_is_recorded_as_a_patient_view`
+- まだ確かめていないこと：画面の帯の試験（#422 の画面の作業）。
+
+### HZ-123 送った後に取消した受付で、レセコンの側に別の患者の来院が残る
+
+- 起こりうること：「会計待ち」の P1' の受付の記録を取消しても、レセコンには P1' の来院・会計の元が残る。
+- 害：別人の会計に診療が付く（HZ-106 の害）。
+- 対策：送った後の受付は取り消せない（409 `encounter-billing-submitted`）。受付一覧に「記録はすべて取消」の印を出す。`IEncounterRecordFacts.LastVoidedAt` で「送った後に変わった」を BillingLink が判定できる（BL-5）。
+- 確かめている試験（#422）：受付と会計 `HZ111_H1_after_sending_a_voided_encounter_cannot_be_cancelled_and_stays_marked`
+- まだ確かめていないこと：レセコンの側の取消と、送った後に変わった印は BL-5（#431）で作る。
+
+### HZ-124 書き手の医師が不在で、下書きの破棄・記録の取消ができない
+
+- 起こりうること：書き手の医師が退職・長期の休みで、誤った受付（P1'）の下書きを破棄できず、受付を取り消せない。
+- 害：来院していない患者に受付と最終来院日が残る（HZ-108 が閉じない）。
+- 対策：#422 では書き手だけが訂正・取消・破棄できる（REQ-321 の5・REQ-323 の6 の【推測】。DB の CHECK と外部キーも書き手に縛る）。
+- 確かめている試験：（書き手だけであること）訂正受入 `HZ103_REQ321_5_another_physician_cannot_start_a_correction_and_nothing_is_written_but_the_denial`・取消受入 `HZ108_REQ323_6_another_physician_cannot_void_and_nothing_is_written_but_the_denial`・`HZ102_another_physician_cannot_discard_the_draft_and_nothing_is_written`
+- まだ確かめていないこと：残る危険。本番の前に、少なくとも破棄と取消を医療機関が許した医師に広げるかを決める（`record-corrections.md` 15節の3）。
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
@@ -769,3 +848,4 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-08：抽出の読みをまとめる束の設計メモ（`docs/specs/fhir-read-batch.md`、#417）の15節の申し送りを受けて、束の応答のずれ・一部の束の失敗・切り詰め・一部の entry の失敗で拾わない HZ-207（設計メモ 11節の H1〜H4）、束の結果を台帳の登録へ戻す対応付けのずれ HZ-208（H10。対策は 8.4 の照らしで、8.3 の件数の不変条件は対策に数えない）、一覧が出ない状態が続き抜け道に流れる HZ-209（H5、#416）、抽出の監査の書き込みのあいだ閲覧が遅れる・止まる HZ-210（H9）を足した。日付の範囲が違う読みをまとめて読む HZ-211（H11）も足した（今の抽出では範囲の違う entry が並ばないが、束の口は抽出専用でなく、害が黙って欠ける形で職員から見えないため）。H6〜H8（記録のない閲覧）は患者の害の経路でなく患者情報保護の危険で、設計メモ 11節と実装の PR のセキュリティのレビューで扱うので、この一覧には足さない。試験は #417 の受入テストと実装の PR で書き入れる。
 - 2026-12-08：#423（ADR-0035、`docs/specs/billing-link-m3.md`）で、レセコンの受付の持ち主・受付の結び付け・照会の内容の比べを決め、HZ-106・107・111・306 の対策に M3 の置き場を書き足した。HZ-107 の【未対応・#275 の確かめ】を、決めた対策を指す形に直した（Refs #423）。PR #435 の臨床安全のレビュー（必須1・2、推奨4）を受けて、HZ-107 に `zero` の送る前の確かめ（会計済み・保険組合せ違いの受付で16 にならない経路）と止まらない残りを、HZ-108 にレセコンの受付から作る・結び付ける入口と識別情報の照らし合わせを足し、まだない試験を「予定」と書き分けた。PR #435 の臨床安全の再レビュー（必須1、推奨1・2）を受けて、HZ-107 に1つの受付に送信と結び付けを並べない止め方と、同じ来院のレセコンの受付から別の受付を作る入口の止め方（送る前の確かめで数えない結び付けを `owner = 'zero'` に絞る）と、置く予定の試験を足した。
 - 2026-12-08：#417 の実装（順2）の PR で、HZ-207・208・209・211 の「確かめている試験」に試験の名前を書き入れ、HZ-208 に戻す位置をずらす変異の確かめを書いた。
+- 2026-12-08：#422 の実装（訂正・取消・下書きの破棄・書き直し・版の閲覧。`docs/specs/record-corrections.md`、ADR-0037）の PR で、HZ-103・104・105・108・111 に対策と試験を書き入れ、設計メモ 11節の事象を HZ-117〜124 として足した。画面と通し試験の分は、画面の作業で書き入れる。

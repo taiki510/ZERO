@@ -236,17 +236,20 @@ public sealed class Issue244ReceptionTransitionTests : ReceptionTestBase
     [Theory]
     [Trait("Req", "REQ-103-5")]
     [Trait("Hazard", "HZ-105")]
-    [InlineData("examination_finished")]
     [InlineData("awaiting_billing")]
     public async Task REQ103_5_after_examination_finished_the_encounter_cannot_be_cancelled(string from)
     {
+        // #422（ADR-0037 の決定3、record-corrections.md 6.6）で、「診察終了」は生きている記録・処方がなければ取り消せるようになった
+        // （記録がすべて取消された受付）。この試験の「診察終了」は探り口で記録なしに作るので、取り消せないことは確かめられない。
+        // 「診察終了」で生きている記録があれば 409、なければ取り消せることは Issue422EncounterAndBillingTests が確かめる。
+        // 会計連携へ送った後（会計待ち）は、記録によらず 409 encounter-billing-submitted（レセコンの側の取消と合わせて扱う。BL-5）。
         var (s, id, patientId) = await NewEncounterAsync();
         await ToStateAsync(s, id, patientId, from);
 
         var response = await CancelAsync(s.Clerk, id, patientId, "架空の理由：取り消したい");
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal("urn:zero:problem:encounter-has-records", await ProblemTypeAsync(response));
+        Assert.Equal("urn:zero:problem:encounter-billing-submitted", await ProblemTypeAsync(response));
         Assert.Equal(from, await StatusOfAsync(id));
     }
 

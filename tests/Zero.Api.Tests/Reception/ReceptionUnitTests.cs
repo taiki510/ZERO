@@ -54,9 +54,16 @@ public sealed class ReceptionUnitTests
         var services = new ServiceCollection();
         services.AddScoped<IEncounterRecordPresence, FakeRecords>();
         services.AddScoped<IEncounterBillingStatusSource, FakeBilling>();
+        services.AddScoped<IEncounterRecordStateSource, FakeRecordStates>(); // #422（record-corrections.md 4.2）で足した3つ目の口
         using var provider = services.BuildServiceProvider();
 
         ReceptionModule.EnsureDependenciesRegistered(provider.GetRequiredService<IServiceProviderIsService>());
+    }
+
+    private sealed class FakeRecordStates : IEncounterRecordStateSource
+    {
+        public Task<IReadOnlyDictionary<EncounterId, EncounterRecordState>> GetAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<EncounterId, EncounterRecordState>>(new Dictionary<EncounterId, EncounterRecordState>());
     }
 
     private sealed class FakeRecords : IEncounterRecordPresence

@@ -16,7 +16,6 @@ namespace Zero.Api.Tests.Records;
 /// IEncounterRecordFacts の新しい項目（LastCorrectedAt・LastVoidedAt・LastChangedAt）はまだないので、名前で読む（反射）。型が変わってもこの試験のビルドは通り、実装の前は落ちる。
 /// 推測した点は <see cref="Issue422TestBase"/> の冒頭。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue422EncounterAndBillingTests : Issue422TestBase
 {
     // ---------- 受付の状態（3.1・6.6） ----------

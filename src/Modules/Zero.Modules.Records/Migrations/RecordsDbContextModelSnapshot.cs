@@ -59,6 +59,14 @@ namespace Zero.Modules.Records.Migrations
                         .HasColumnType("text")
                         .HasColumnName("record_type");
 
+                    b.Property<Guid?>("RewriteOfPatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("rewrite_of_patient_id");
+
+                    b.Property<Guid?>("RewriteOfRecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("rewrite_of_record_id");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");
@@ -71,6 +79,9 @@ namespace Zero.Modules.Records.Migrations
 
                     b.HasAlternateKey("TenantId", "Id", "PatientId")
                         .HasName("ak_clinical_record_tenant_id_id_patient_id");
+
+                    b.HasAlternateKey("TenantId", "Id", "PatientId", "Author")
+                        .HasName("ak_clinical_record_tenant_id_id_patient_id_author");
 
                     b.HasIndex("TenantId", "EncounterId")
                         .HasDatabaseName("ix_clinical_record_tenant_id_encounter_id");
@@ -89,6 +100,51 @@ namespace Zero.Modules.Records.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Records.RecordDraftDiscardRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("RecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("record_id");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("version_number");
+
+                    b.Property<short>("AttemptNumber")
+                        .HasColumnType("smallint")
+                        .HasColumnName("attempt_number");
+
+                    b.Property<Guid>("Author")
+                        .HasColumnType("uuid")
+                        .HasColumnName("author");
+
+                    b.Property<DateTimeOffset>("DiscardedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("discarded_at");
+
+                    b.Property<Guid>("DiscardedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("discarded_by");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.HasKey("TenantId", "RecordId", "VersionNumber", "AttemptNumber")
+                        .HasName("pk_record_draft_discard");
+
+                    b.ToTable("record_draft_discard", "records");
+                });
+
             modelBuilder.Entity("Zero.Modules.Records.RecordDraftRow", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -103,6 +159,10 @@ namespace Zero.Modules.Records.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("version_number");
 
+                    b.Property<short>("AttemptNumber")
+                        .HasColumnType("smallint")
+                        .HasColumnName("attempt_number");
+
                     b.Property<string>("Assessment")
                         .IsRequired()
                         .HasColumnType("text")
@@ -112,9 +172,25 @@ namespace Zero.Modules.Records.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("author");
 
+                    b.Property<Guid?>("BaseVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("base_version_id");
+
+                    b.Property<int?>("BaseVersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("base_version_number");
+
                     b.Property<DateTimeOffset>("ClinicalAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("clinical_at");
+
+                    b.Property<string>("CorrectionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("correction_reason");
+
+                    b.Property<Guid?>("CreateRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("create_request_id");
 
                     b.Property<Guid?>("FinalizedVersionId")
                         .HasColumnType("uuid")
@@ -138,6 +214,10 @@ namespace Zero.Modules.Records.Migrations
                         .HasColumnType("text")
                         .HasColumnName("plan");
 
+                    b.Property<short?>("PreviousAttemptNumber")
+                        .HasColumnType("smallint")
+                        .HasColumnName("previous_attempt_number");
+
                     b.Property<int>("Revision")
                         .HasColumnType("integer")
                         .HasColumnName("revision");
@@ -147,7 +227,7 @@ namespace Zero.Modules.Records.Migrations
                         .HasColumnType("text")
                         .HasColumnName("subjective");
 
-                    b.HasKey("TenantId", "RecordId", "VersionNumber")
+                    b.HasKey("TenantId", "RecordId", "VersionNumber", "AttemptNumber")
                         .HasName("pk_record_draft");
 
                     b.HasIndex("TenantId", "FinalizedVersionId", "RecordId")
@@ -240,6 +320,10 @@ namespace Zero.Modules.Records.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("supersedes_version_id");
 
+                    b.Property<int?>("SupersedesVersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("supersedes_version_number");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("tenant_id");
@@ -256,6 +340,9 @@ namespace Zero.Modules.Records.Migrations
 
                     b.HasAlternateKey("TenantId", "Id", "RecordId")
                         .HasName("ak_versions_tenant_id_id_record_id");
+
+                    b.HasAlternateKey("TenantId", "Id", "RecordId", "VersionNumber")
+                        .HasName("ak_record_version_tenant_id_id_record_id_version_number");
 
                     b.HasIndex("TenantId", "FinalizedBy", "FinalizeRequestId")
                         .IsUnique()
@@ -287,6 +374,55 @@ namespace Zero.Modules.Records.Migrations
 
                             t.HasCheckConstraint("ck_record_version_version_number", "version_number >= 1");
                         });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.RecordVoidingRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("RecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("record_id");
+
+                    b.Property<Guid>("Author")
+                        .HasColumnType("uuid")
+                        .HasColumnName("author");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid>("VoidRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("void_request_id");
+
+                    b.Property<DateTimeOffset>("VoidedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("voided_at");
+
+                    b.Property<Guid>("VoidedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("voided_by");
+
+                    b.Property<Guid>("VoidedVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("voided_version_id");
+
+                    b.Property<int>("VoidedVersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("voided_version_number");
+
+                    b.HasKey("TenantId", "RecordId")
+                        .HasName("pk_record_voiding");
+
+                    b.ToTable("record_voiding", "records");
                 });
 
             modelBuilder.Entity("Zero.Modules.Records.RecordDraftRow", b =>

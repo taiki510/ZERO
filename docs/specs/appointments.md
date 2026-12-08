@@ -207,7 +207,8 @@ CHECK (
     ('marked_noshow', 'booked', 'noshow'),
     ('noshow_reverted', 'noshow', 'booked'),
     ('cancelled', 'booked', 'cancelled'),
-    ('encounter_cancelled', 'arrived', 'booked')))
+    ('encounter_cancelled', 'arrived', 'booked'),
+    ('encounter_cancelled', 'fulfilled', 'booked')))  -- #422 で足した（record-corrections.md 6.6）
 )
 ```
 
@@ -283,9 +284,9 @@ CHECK (
 | `marked_noshow` | `booked` → `noshow` | 来院せずにする（予約の日が今日以前のときだけ） | 7.1 | ― |
 | `noshow_reverted` | `noshow` → `booked` | 来院せずを戻す（遅れて来たなど） | 7.1、または 6.3 の `revertNoShow` | 任意 |
 | `cancelled` | `booked` → `cancelled` | 予約を取り消す | 7.1 | 種類は必須、文は種類 `other` のとき必須 |
-| `encounter_cancelled` | `arrived` → `booked` | 結び付いた受付を取り消した | 6.4（受付の取消の中） | ―（受付の取消の理由は受付の遷移に残る） |
+| `encounter_cancelled` | `arrived` → `booked`、`fulfilled` → `booked`（#422） | 結び付いた受付を取り消した（`fulfilled` からは、記録がすべて取消された「診察終了」の受付の取消。`record-corrections.md` 6.6） | 6.4（受付の取消の中） | ―（受付の取消の理由は受付の遷移に残る） |
 
-- 終わりの状態：`fulfilled`・`cancelled` からは進まない。取り消した予約は戻さず、要るなら新しく作る（取り消しの事実を残し、M5 の「取り消して取り直していない」の判定を乱さない）。
+- 終わりの状態：`fulfilled`・`cancelled` からは進まない（#422 で、`fulfilled` は記録がすべて取消された受付の取消のときだけ `encounter_cancelled` で `booked` に戻る。出来事の `encounter_id` は、`arrived` からと同じく持たない）。取り消した予約は戻さず、要るなら新しく作る（取り消しの事実を残し、M5 の「取り消して取り直していない」の判定を乱さない）。
 - `noshow` から進めるのは戻し（`noshow_reverted`）だけ。来院せずの予約を別の日に取り直すときは、変更でなく新しい予約にする（来院せずの事実を、変更で上書きせずに残すため。HZ-201）。
 - `arrived` の予約は変えられない（日時・担当医などを変えるのは `booked` のときだけ）。来院した後に予約の中身を変える業務上の理由がなく、結び付いた受付と予約の日がずれる道を作らないため。
 - 受付の `cancelled`（受付の誤りの取消）は、予約の状態としては使わない。受付の取消は、予約を `encounter_cancelled` で `booked` に戻すだけ（REQ-101 の7・8）。
@@ -319,7 +320,7 @@ CHECK (
 
 ### 6.4 受付の取消による戻し（REQ-101 の8、HZ-204 の (b)）
 
-> #422（ADR-0037）で、記録がすべて取消された「診察終了」の受付も取り消せるようにし、そのとき予約の `fulfilled` を `encounter_cancelled` で `booked` に戻す（`docs/specs/record-corrections.md` 6.6）。手順3と出来事の CHECK は #422 の実装で直す。
+> #422（ADR-0037）で、記録がすべて取消された「診察終了」の受付も取り消せるようにし、そのとき予約の `fulfilled` を `encounter_cancelled` で `booked` に戻す（`docs/specs/record-corrections.md` 6.6）。手順3と出来事の CHECK は #422 の実装の PR で直した（手順3：状態が `arrived` か `fulfilled` で、最後の出来事の受付がこの受付なら戻す）。
 
 `visit-flow.md` 6.4 の受付の取消の手順に、次を足す（同じトランザクション）：
 

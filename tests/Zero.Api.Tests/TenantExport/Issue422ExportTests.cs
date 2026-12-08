@@ -5,7 +5,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 場面（SeedScenarioAsync）に、訂正した記録・破棄した訂正の下書き・取消した記録・取消から写した書き直しを足してある。
 /// 危険事象 HZ-103・HZ-108 の取り込みの版：取消の行を書き出さないと、取り込んだ先で取消した記録（別の患者の内容）が生きた記録として戻る。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue422ExportTests : TenantExportTestBase
 {
     [Fact]

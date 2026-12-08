@@ -200,7 +200,7 @@ internal sealed class EncounterStore(
     /// この受付なら、出来事「受付の取消」を足して予約済みに戻し、その予約を返す。それ以外の状態は不具合の印として、予約を変えずに取消を通し、
     /// 監査とログで知らせる（14節の8）。予約なしの受付は何もしない（null）。
     /// </summary>
-    public async Task<AppointmentId?> ReturnAppointmentOnCancelAsync(EncounterRow encounter, CancellationToken ct)
+    public async Task<AppointmentId?> ReturnAppointmentOnCancelAsync(EncounterRow encounter, EncounterStatus cancelledFrom, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(encounter);
         if (encounter.AppointmentId is not { } appointment)
@@ -209,7 +209,11 @@ internal sealed class EncounterStore(
         }
 
         var locked = await Appointments.LockAsync(appointment, ct) ?? throw new InvalidOperationException("受付が指す予約が見えません（外部キーの下で起きないはずの食い違い）。");
-        if (locked.State.Status == AppointmentCodes.Arrived && locked.Last.EncounterId == encounter.Id.Value)
+        // 来院、または記録がすべて取消された「診察終了」の受付の取消での「受診済み」（#422、record-corrections.md 6.6）で、最後の出来事がこの受付なら戻す。
+        // 診察終了でない受付の「受診済み」は、今までどおり食い違いとして知らせる（14節の8）。
+        var returnable = locked.State.Status == AppointmentCodes.Arrived
+            || (locked.State.Status == AppointmentCodes.Fulfilled && cancelledFrom == EncounterStatus.ExaminationFinished);
+        if (returnable && locked.Last.EncounterId == encounter.Id.Value)
         {
             await Appointments.AppendAsync(locked, AppointmentCodes.Booked, AppointmentCodes.Causes.EncounterCancelled, AppointmentStore.Content.Of(locked.Last), null, null, ct);
             return appointment;

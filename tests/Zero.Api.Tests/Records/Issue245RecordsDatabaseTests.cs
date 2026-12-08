@@ -291,9 +291,10 @@ public sealed class Issue245RecordsDatabaseTests : RecordsTestBase
     }
 
     private const string InsertVersion2Sql =
-        "INSERT INTO records.record_version (id, tenant_id, record_id, patient_id, version_number, supersedes_version_id, correction_reason, subjective, objective, assessment, plan, " +
+        // #422 で置き換えた版の番号の列を足した（版の番号の組の CHECK。record-corrections.md 5.2）
+        "INSERT INTO records.record_version (id, tenant_id, record_id, patient_id, version_number, supersedes_version_id, supersedes_version_number, correction_reason, subjective, objective, assessment, plan, " +
         "clinical_at, last_drafted_at, author, finalized_by, patient_demographics_version, finalized_from_revision, finalize_request_id) " +
-        "SELECT gen_random_uuid(), tenant_id, record_id, patient_id, 2, id, '架空の理由：誤記の訂正', subjective, objective, assessment, plan, clinical_at, last_drafted_at, author, finalized_by, " +
+        "SELECT gen_random_uuid(), tenant_id, record_id, patient_id, 2, id, 1, '架空の理由：誤記の訂正', subjective, objective, assessment, plan, clinical_at, last_drafted_at, author, finalized_by, " +
         "patient_demographics_version, 1, @req FROM records.record_version WHERE id = @v1";
 
     private async Task<string?> TryInsertVersion2Async(Setup s, Guid version1, Guid requestId)

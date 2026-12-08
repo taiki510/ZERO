@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Records;
 /// 設計メモ docs/specs/record-corrections.md の 6.0〜6.2・7.1・9節・12.1。危険事象 HZ-101（別の患者の画面のまま書く）・HZ-103（確定した記録が書き換わる）・HZ-104（二重の確定）。
 /// 推測した点は <see cref="Issue422TestBase"/> の冒頭。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
 {
     // ---------- REQ-321 の1・2・4：版の番号、古い版は書き換わらない、置き換えた版、誰が・いつ・なぜ ----------

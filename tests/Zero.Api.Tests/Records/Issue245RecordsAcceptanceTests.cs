@@ -970,10 +970,11 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         var v1 = Guid.Parse((string)(await JsonOf(finalized))!["versionId"]!);
 
         // 訂正の API は M3。形だけを、所有者の接続で版2の行を足して確かめる（古い版を UPDATE しない。訂正済みは新しい版の有無で決まる）
+        // #422 で置き換えた版の番号の列を足した（前の版を指すときは一つ前の番号。record-corrections.md 5.2）
         const string insert =
-            "INSERT INTO records.record_version (id, tenant_id, record_id, patient_id, version_number, supersedes_version_id, correction_reason, subjective, objective, assessment, plan, " +
+            "INSERT INTO records.record_version (id, tenant_id, record_id, patient_id, version_number, supersedes_version_id, supersedes_version_number, correction_reason, subjective, objective, assessment, plan, " +
             "clinical_at, last_drafted_at, author, finalized_by, patient_demographics_version, finalized_from_revision, finalize_request_id) " +
-            "SELECT gen_random_uuid(), tenant_id, record_id, patient_id, @n, @sup, @reason, '訂正した訴え', objective, assessment, plan, clinical_at, last_drafted_at, author, finalized_by, " +
+            "SELECT gen_random_uuid(), tenant_id, record_id, patient_id, @n, @sup, @supn, @reason, '訂正した訴え', objective, assessment, plan, clinical_at, last_drafted_at, author, finalized_by, " +
             "patient_demographics_version, 1, gen_random_uuid() FROM records.record_version WHERE id = @v1";
 
         async Task<string?> TryAsync(int number, Guid? supersedes, string? reason)
@@ -985,6 +986,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
                 await using var command = new Npgsql.NpgsqlCommand(insert, connection);
                 command.Parameters.AddWithValue("n", number);
                 command.Parameters.AddWithValue("sup", supersedes is null ? DBNull.Value : supersedes);
+                command.Parameters.AddWithValue("supn", NpgsqlTypes.NpgsqlDbType.Integer, supersedes is null ? DBNull.Value : number - 1);
                 command.Parameters.AddWithValue("reason", reason is null ? DBNull.Value : reason);
                 command.Parameters.AddWithValue("v1", v1);
                 await command.ExecuteNonQueryAsync(Ct);

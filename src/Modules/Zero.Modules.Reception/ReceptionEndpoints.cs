@@ -363,7 +363,7 @@ internal static class ReceptionEndpoints
 
     private static async Task<IResult> ListAsync(
         string? serviceDate, EncounterStore store, IPatientDirectory patients, IStaffDirectory staff, IEncounterBillingStatusSource billing,
-        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+        IEncounterRecordStateSource recordStates, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         var (now, today) = await store.ClockAsync(ct);
 
@@ -388,6 +388,7 @@ internal static class ReceptionEndpoints
         var summaries = rows.Select(r => new EncounterSummary(r.e.Id, r.e.PatientId, r.e.ServiceDate, r.e.AcceptedAt, r.e.DepartmentId, r.DepartmentCode, r.DepartmentName,
             r.e.AttendingPhysician, VisitKinds.Parse(r.e.VisitKind), EncounterStatusCodes.Parse(r.Status), r.e.AppointmentId)).ToList();
         var statuses = await billing.GetStatusesAsync(summaries, ct);
+        var records = await recordStates.GetAsync(rows.Select(r => r.e.Id).ToList(), ct);
 
         var items = rows.Select(r =>
         {
@@ -414,6 +415,10 @@ internal static class ReceptionEndpoints
                 visitKind = r.e.VisitKind,
                 appointmentId = r.e.AppointmentId?.Value,
                 billing = BillingJson(link),
+
+                // 記録がすべて取消された「診察終了」「会計待ち」の受付の印（#422、record-corrections.md 7.5）。
+                recordsAllVoided = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling
+                    && records.TryGetValue(r.e.Id, out var rs) && rs.AllVoided,
             };
         }).ToList();
 
@@ -604,7 +609,15 @@ internal static class ReceptionEndpoints
                 : Problem(StatusCodes.Status409Conflict, "encounter-already-cancelled", "この受付は既に取り消されています");
         }
 
-        if (status is EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling || await HasAnyRecordAsync(records, rows.Encounter.Id, ct))
+        // 会計連携へ送った後は、レセコンの側の取消と合わせて扱う（BL-5）。それまでは取り消せない（#422、record-corrections.md 6.6）。
+        if (status == EncounterStatus.AwaitingBilling)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "encounter-billing-submitted", "会計連携へ送った受付は取り消せません");
+        }
+
+        // 「診察終了」でも、生きている記録・処方がなければ取り消せる（記録がすべて取消された受付。終わりの状態へ進む遷移で、後ろへは戻さない。ADR-0037 の決定3）。
+        if (await HasAnyRecordAsync(records, rows.Encounter.Id, ct))
         {
             await unitOfWork.RollbackAsync(ct);
             return Problem(StatusCodes.Status409Conflict, "encounter-has-records", "記録がある受付は取り消せません");
@@ -618,7 +631,7 @@ internal static class ReceptionEndpoints
         });
 
         // 予約から作った受付なら、同じトランザクションで予約を予約済みに戻す（appointments.md 6.4節の3。ロックの順は encounter_state → appointment_state）。
-        var returned = await store.ReturnAppointmentOnCancelAsync(rows.Encounter, ct);
+        var returned = await store.ReturnAppointmentOnCancelAsync(rows.Encounter, status, ct);
         await unitOfWork.CommitAsync(ct);
         return CancelledResult(rows.Encounter.Id, returned);
     }

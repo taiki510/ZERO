@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Records;
 /// 危険事象：HZ-103（確定した中身が後から変わる）・HZ-108（取消した別の患者の内容が普通の記録として出る）・HZ-006（別の患者の記録を見る）。
 /// 推測した点は <see cref="Issue422TestBase"/> の冒頭。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue422VersionsAndHistoryTests : Issue422TestBase
 {
     // ---------- 版の一覧と中身（7.3） ----------

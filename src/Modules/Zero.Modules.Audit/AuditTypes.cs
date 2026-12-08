@@ -115,6 +115,18 @@ public sealed partial class AuditAction
     public static readonly AuditAction RecordDraftSaved = Define("record.draft_saved", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordFinalized = Define("record.finalized", ChainKind.Audit, requiresPatient: true);
 
+    // 記録の訂正・取消・下書きの破棄・書き直し（#422、docs/specs/record-corrections.md 8節）。患者IDは書いた行・読んだ行の患者から取る。理由・本文は入れない。
+    // 訂正の確定は record.finalized と同じ符号（版の番号は対象の行から辿れる）。
+    public static readonly AuditAction RecordCorrectionStarted = Define("record.correction_started", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction RecordVoided = Define("record.voided", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction RecordDraftDiscarded = Define("record.draft_discarded", ChainKind.Audit, requiresPatient: true);
+
+    /// <summary>書き直しで、写す元の患者の記録が別の患者の下書きに写された（写す元の患者の側から辿れるように。対象は写す元の記録）。</summary>
+    public static readonly AuditAction RecordRewriteSourceCopied = Define("record.rewrite_source_copied", ChainKind.Audit, requiresPatient: true);
+
+    /// <summary>書き直しの候補の一覧（返した候補の患者ごとに1行。0件なら患者なしの1行）。</summary>
+    public static readonly AuditAction RecordRewriteSourcesListed = Define("record.rewrite_sources_listed", ChainKind.Audit);
+
     // 処方の下書き・確定・破棄（#421、docs/specs/prescriptions.md 8節）。患者IDは処方の行の値から取る。薬の名前・量・補足は入れない。
     public static readonly AuditAction PrescriptionDraftCreated = Define("prescription.draft_created", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PrescriptionDraftSaved = Define("prescription.draft_saved", ChainKind.Audit, requiresPatient: true);

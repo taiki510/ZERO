@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Reception;
 /// 設計メモ docs/specs/record-corrections.md の 3.1・6.6（fulfilled → booked の出来事 encounter_cancelled）、appointments.md 6.2 の不変条件・6.4。
 /// 予約と受付の補助（Issue368Base）の上に置く（記録の補助とは別の基底なので、取消の API はここで直接呼ぶ）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue422AppointmentRevertTests : Issue368Base
 {
     private static async Task<(string RecordId, string VersionId)> FinalizedAsync(Browser physician, string encounterId, string patientId)

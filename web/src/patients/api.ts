@@ -70,8 +70,9 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT', url: string, parse
   const json: unknown = await response.json().catch(() => null)
   const record = isRecord(json) ? json : {}
   const type = typeof record.type === 'string' && record.type.startsWith(problemPrefix) ? record.type.slice(problemPrefix.length) : ''
-  // 他人の下書きへの保存・確定（not-draft-author。docs/specs/visit-flow.md 14.6節）は、セッションを問い直さず、画面が受けて出し分ける。
-  if (response.status === 403 && type !== 'not-draft-author') throw new ForbiddenError(type === 'access-reason-required')
+  // 他人の下書きへの保存・確定（not-draft-author。docs/specs/visit-flow.md 14.6節）と、書き手でない記録の訂正・取消・書き直し
+  // （not-record-author。record-corrections.md 6.1・6.3・6.4）は、セッションを問い直さず、画面が受けて出し分ける。
+  if (response.status === 403 && type !== 'not-draft-author' && type !== 'not-record-author') throw new ForbiddenError(type === 'access-reason-required')
   if (!response.ok) return { ok: false, problem: { status: response.status, type, body: record, errors: readErrors(record) } }
   return { ok: true, status: response.status, value: parse(json) }
 }

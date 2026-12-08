@@ -235,7 +235,10 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                     <td className="nowrap">{row.department.name}</td>
                     <td className="nowrap">{physicianName(row)}</td>
                     <td className="nowrap">{visitKindLabels[row.visitKind]}</td>
-                    <td className="nowrap">{statusLabels[row.status]}</td>
+                    <td className="nowrap">
+                      {statusLabels[row.status]}
+                      {row.recordsAllVoided && <span className="attention-mark">要対応：記録はすべて取消</span>}
+                    </td>
                     <td className={billing.attention ? 'billing-attention' : undefined}>{billing.text}</td>
                   </tr>
                 )
@@ -348,7 +351,9 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
       }
       const p = r.problem
       if (p.status === 409 && p.type === 'encounter-has-records') {
-        setFinal({ text: 'この受付には記録（下書きを含む）があるため、取り消せません。記録を書いた医師に知らせてください。', reloadList: true })
+        setFinal({ text: 'この受付には有効な記録か処方（下書きを含む）があるため、取り消せません。記録・処方を書いた医師に知らせてください。', reloadList: true })
+      } else if (p.status === 409 && p.type === 'encounter-billing-submitted') {
+        setFinal({ text: '会計連携へ送った後の受付は、ここでは取り消せません（レセコンの側の取消が要ります）。', reloadList: true })
       } else if (p.status === 409 && p.type === 'encounter-already-cancelled') {
         setFinal({ text: 'この受付は既に取り消されています。', reloadList: true })
       } else if (p.status === 409 && p.type === 'record-context-mismatch') {
