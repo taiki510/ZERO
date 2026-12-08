@@ -140,7 +140,7 @@ public sealed record FinalizedDiseaseForBilling(
     bool Suspected,
     bool Primary,
     DiseaseOutcomeOn Outcome,
-    bool IsCurrent,                         // この版が今の版か（後の受付で変えられていれば false）
+    bool IsCurrent,                         // この版が今の版か（読んだ時点の値。後の版で変えられていれば false。4.4 のとおり、後の受付の操作で変わりうる）
     DateTimeOffset FinalizedAt);
 ```
 
@@ -154,7 +154,7 @@ public sealed record FinalizedDiseaseForBilling(
 
 - 作業の単位のトランザクションの中で呼ぶ（BL-4 メモ 6.1 の手順1 の受付のロックの後）。行単位のセキュリティで、今の医療機関の行だけを読む。
 - 患者の確かめ：返す版の `PatientId` は、版を書くときに受付の患者と照らしたもの（6.1）。BillingLink は受け取った各版の `PatientId` を受付の患者と照らし、違えば送らずに 500 にする（起きないはずの食い違い。止める側に倒す。BL-4b の試験に入れる）。
-- `IsCurrent = false` の版（この受付で確定した後、後の受付で転帰・訂正された）を送るかは BL-4b で決める（12節の未決3）。この口は版を返し、判断の材料として `IsCurrent` を渡す。
+- `IsCurrent = false` の版（この受付で確定した後、後の受付で転帰・訂正された）を送るかは BL-4b で決める（12節の未決3）。この口は版を返し、判断の材料として `IsCurrent` を渡す。`IsCurrent` は読んだ時点の値で、受付が `examination_finished` になった後でも、同じ患者の別の受付の操作で true から false に変わる（4.4）。
 - 中身の名前（`Name.Name`、修飾語の `Name`）は送る明細の写しと下見のためで、ログに出さない（8節）。
 
 ### 4.4 受付の状態との関係（不変条件）
@@ -166,7 +166,7 @@ public sealed record FinalizedDiseaseForBilling(
 | 取消の受付で版を作ろうとした | 409 `encounter-cancelled` |
 | 病名の版がある受付を取り消そうとした | 409 `encounter-has-records`（Orders の `IEncounterRecordPresence` が病名の版も数える） |
 
-成り立つこと（11.1 の順番を変える試験の不変条件）：**受付が `examination_finished` 以降になった後、`ListAsync(その受付)` の結果は変わらない。** 理由：版を作る操作（6.2・6.3）は受付の行をロックして状態を確かめ、`accepted`・`in_examination` のときだけ版を足す。状態は後ろへ戻らない（visit-flow.md 6.1）。受付の状態の手での戻し（visit-flow.md 10.1。`in_examination` へ戻す）を足すときは、戻した後に増えた版を「送った後に変わった」（BL-5）で扱う（12節の未決2）。
+成り立つこと（11.1 の順番を変える試験の不変条件）：**受付が `examination_finished` 以降になった後、`ListAsync(その受付)` が返す版の集合（版の ID）と、各版の中身（`IsCurrent` を除く項目。版の指紋）は変わらない。`IsCurrent` は読んだ時点の値で、同じ患者の別の受付（後の版）でその病名が変えられると true から false に変わる（4.3。DZ-15 で確かめる）。** 送る内容を `IsCurrent` で決めると、この不変条件の外に出る（12節の未決3）。理由：版を作る操作（6.2・6.3）は受付の行をロックして状態を確かめ、`accepted`・`in_examination` のときだけ版を足す。状態は後ろへ戻らない（visit-flow.md 6.1）。受付の状態の手での戻し（visit-flow.md 10.1。`in_examination` へ戻す）を足すときは、戻した後に増えた版を「送った後に変わった」（BL-5）で扱う（12節の未決2）。
 
 ## 5. データモデル
 
@@ -300,7 +300,7 @@ public sealed record FinalizedDiseaseForBilling(
 4. 勧告ロック（6.0）。同じ患者の今の版のうち、転帰が `none` で同じ病名（コード化なら同じ `disease_code`、未コード化なら名前の前後の空白を除いて同じ）のものがあり、その病名の ID が本文の `acknowledgedDuplicateOf` に入っていなければ 409 `disease-duplicate`（重なる病名の ID・開始日だけを返す。REQ-401 の4。知らせるだけで、確かめたうえで付けることは止めない）。
 5. 本文の中身を読む（7.2 の入力の検査）。コード化の病名・修飾語は、本文の版（`releaseId`）が今の版（`master_current`）で、マスタの行が `available = true` でなければ 409 `master-entry-unavailable`（どの項目か）。開始日・転帰日が受付の診療日（`EncounterSummary.ServiceDate`）より後なら 400 `date-after-service-date`。
 6. 患者の基本情報の版の番号を読む。
-7. 病名・中身・修飾語・版1（`change_kind = 'added'`、`encounter_id = 受付`）を足す。
+7. 病名・中身・修飾語・版1（`change_kind = 'added'`、`encounter_id = 受付`、`finalize_request_id = create_request_id` と同じ値）を足す。6.3 の手順3 で同じ `requestId` を探すときは版1の行も対象に含む（付けたときと同じ `requestId` で変えると 409 `request-id-reused` になり、一意の違反の 500 にしない）。
 8. 監査 `disease.added`。
 
 ### 6.3 変える（`outcome`・`updated`・`corrected`）
@@ -328,7 +328,12 @@ public sealed record FinalizedDiseaseForBilling(
 - `IEncounterDirectory.GetAsync` で受付を読み、`IPatientAccessAudit.OpenAsync`（閲覧の記録）を通してから返す。パスに患者IDを取らない（受付から患者を決める。処方メモ 6.4 と同じ理由）。
 - 応答の先頭に `encounterId`・`patientId`（受付から決めた値）を置く（画面が遅れた応答を開いた受付と照らすため。処方メモ 7.3）。
 - `current`：患者の今の版すべて（転帰済みを含む。`outcome` で画面が分ける）。1件：`diseaseId`、`versionId`、`versionNumber`、`changeKind`、名前（`coded`・`code`・`claimCode`・`name`・`source`・`version`、未コード化は `coded: false` と `name` だけ）、`modifiers`（`code`・`name`・`position`・`claimCode`）、`displayName`（接頭語＋病名＋接尾語。サーバーで1か所で作る）、`startedOn`、`suspected`、`primary`、`outcome`、`outcomeOn`、`finalizedBy`（`staffId`・`displayName`）、`finalizedAt`、`encounterId`（この版を確定した受付）、`changedInThisEncounter`（この受付で確定した版があるか）、`availability`（`ok`・`disease-unavailable`・`modifier-unavailable`・`release-outdated`。訂正で選び直しが要るかの印）。
-- 版の履歴（置き換え済みの版を辿る閲覧。REQ-324）は、`GET /api/diseases/{diseaseId}/versions?encounterId=`（同じ照合・閲覧の記録。本文でなく問い合わせの `encounterId` から患者を決め、病名の患者と照らす。違えば 409）。
+- 版の履歴（置き換え済みの版を辿る閲覧。REQ-324）は、`GET /api/diseases/{diseaseId}/versions?encounterId=`。一覧と同じく権限は `order.confirm.view`（医師以外は 403。拒否の記録は残す）。手順：
+  1. 問い合わせの `encounterId` で `IEncounterDirectory.GetAsync` を呼び、受付から患者を決める（本文やパスの患者IDを使わない）。見えなければ（別の医療機関を含む）404。
+  2. 病名の行を読む。見えなければ（別の医療機関を含む）404。
+  3. 病名の `patient_id` が受付の患者と違えば 409 `disease-context-mismatch`。応答に病名の中身を含めず、閲覧の記録（`patient.viewed`）を残さない。取り違えの未遂として拒否の記録に残す（8節）。
+  4. 照らし合った後にだけ `IPatientAccessAudit.OpenAsync`（受付の患者で閲覧の記録）を通し、版の履歴を返す。応答の先頭に `encounterId`・`patientId` を置く（一覧と同じ）。
+  - 照らす順は「受付から患者を決める → 病名の患者と照らす → 閲覧の記録 → 返す」で、閲覧の記録が別の患者に付くことと、照らす前に中身を読んで返すことを防ぐ（lessons の「患者の照らし合わせは閲覧にも当てる」）。
 
 ### 6.5 受付の取消との関係
 
@@ -381,7 +386,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 | 既存の `patient.viewed` | 必須 | `patient` | 6.4（`OpenAsync`） |
 
 - 病名の名前・修飾語・日付・訂正の理由は、監査ログとアプリのログに出さない（ID から辿れる）。トリガーの例外の文言には表と列の名前だけを入れる（処方メモ 13節の23）。
-- 409 `disease-context-mismatch` は取り違えの未遂として拒否の記録に残す（処方・記録と同じ扱い）。
+- 409 `disease-context-mismatch` は取り違えの未遂として拒否の記録に残す（処方・記録と同じ扱い。書く操作と版の履歴の口のどちらでも）。
 
 ## 9. 失敗したとき・誤って使われたときの扱い
 
@@ -422,22 +427,22 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 | DZ-03 | DB | 複合の外部キーの列の非NULL：`disease_content` の `disease_id`・`patient_id`、`disease_version` の `disease_id`・`patient_id`・`content_id`、修飾語の `content_id`・`modifier_release_id`・`modifier_code` を1列ずつ NULL にした INSERT が拒まれる（NULL 以外なら外部キーで拒まれる値の組で。処方メモ 11.1 と同じ作り） | 1・5 |
 | DZ-04 | DB | 別の患者の病名を指す中身・版、別の病名の中身を指す版、別の病名の版を前の版に指す版が拒まれる | 1・5 |
 | DZ-05 | DB | 版の連なり：前の版のない版2、版1で前の版あり、番号が飛ぶ版（版1を指す版3）、同じ版を指す2つ目の版（枝分かれ）、`corrected` で理由なし・空白だけ、`outcome` で理由あり、版1が `added` でない、が拒まれる。正しい版2は通る | 5 |
-| DZ-06 | DB | 実行用の接続で4つの表への UPDATE・DELETE が拒まれる（権限の一覧の試験と `DatabaseRoleGuard` の7）。版が指した中身への修飾語の INSERT が `ZR003` で拒まれ、版の内容が変わらない。誰も指していない中身には足せる | 5 |
+| DZ-06 | DB | 実行用の接続で4つの表への UPDATE・DELETE・TRUNCATE が拒まれる（権限の一覧の試験と `DatabaseRoleGuard` の7）。版が指した中身への修飾語の INSERT が `ZR003` で拒まれ、版の内容が変わらない。誰も指していない中身には足せる | 5 |
 | DZ-07 | API | 同じ版を `expectedVersionId` にした2つの変更を並行に送ると、1つだけ通り、もう一方が 409 `disease-version-conflict` | 5 |
 | DZ-08 | DB | マスタの不変：所有者の接続でも病名・修飾語のマスタの UPDATE・DELETE・TRUNCATE が拒まれる。同じ版の中身を変えたファイルの読み込みが止まる | 5 |
 | DZ-10 | API | 付ける：版1ができ、`encounter_id` が受付、`finalized_by` が医師。二度送っても版は1つで確定日時が同じ | 1・2 |
 | DZ-11 | API | 変える：`outcome`・`updated`・`corrected` で版2・3ができ、前の版の中身が変わらない（版の指紋を比べる）。`outcome` で病名を変えると 400、変化なしは 400 | 1・5 |
 | DZ-12 | API | 重複：転帰していない同じ病名は 409 `disease-duplicate`、確かめた ID を付ければ付けられる。転帰済みの同じ病名は知らせない | REQ-401 の4 |
 | DZ-13 | API | 受付の状態：`examination_finished`・`awaiting_billing`・取消の受付で付ける・変えると 409 で何も増えない。版のある受付の取消が 409 | 2・4.4 |
-| DZ-15 | 口 | `ListAsync`：受付 E1 で付けた A・B、E2 で A に転帰、E2 で C を付けて同じ E2 で C を訂正、のとき、E1 は A(版1)・B(版1)、E2 は A(版2)・C(版2) だけを返す。A(版1) の `IsCurrent` は false。別の患者の受付の版は混ざらない。各版の傷病名コードは版が指すマスタの行の値（新しいマスタの版を入れても変わらない）。未コード化は `0000999` と名前 | 3・4 |
-| DZ-20 | API | 患者単位の照合：本文の `patientId` が受付と違う付ける、病名の患者と違う変える、別の患者の受付で前の患者の病名を変える、別の病名の版を `expectedVersionId` にする、がすべて 409 で何も書かれない（`NFR027_…` と同じ形） | 6 |
-| DZ-21 | API | 操作単位の認可：看護師・管理栄養士・医事職員の付ける・変えるが 403 で何も書かれない。マスタ・一覧の読みも医師以外は 403（今の `order.confirm.view`） | 6 |
-| DZ-22 | API | 医療機関の分離：別の医療機関の病名・版・受付の ID は 404、別の医療機関のマスタの版の ID は 409。別の医療機関の作業の単位で `ListAsync` を呼ぶと空 | 6 |
+| DZ-15 | 口 | `ListAsync`：受付 E1 で付けた A・B、E2 で A に転帰、E2 で C を付けて同じ E2 で C を訂正、のとき、E1 は A(版1)・B(版1)、E2 は A(版2)・C(版2) だけを返す。E1 を診察終了にした後で E2 の転帰を付けると、`ListAsync(E1)` の A(版1) の `IsCurrent` は true から false に変わり、版の ID と中身は変わらない（4.4）。別の患者の受付の版は混ざらない。各版の傷病名コードは版が指すマスタの行の値（新しいマスタの版を入れても変わらない）。未コード化は `0000999` と名前 | 3・4 |
+| DZ-20 | API | 患者単位の照合：本文の `patientId` が受付と違う付ける、病名の患者と違う変える、別の患者の受付で前の患者の病名を変える、別の病名の版を `expectedVersionId` にする、がすべて 409 で何も書かれない（`NFR027_…` と同じ形）。閲覧の口：患者 P1 の受付の `encounterId` で患者 P2 の病名の版の履歴（`GET /api/diseases/{P2の病名}/versions?encounterId={P1の受付}`）を読むと 409 `disease-context-mismatch` で、応答に病名の中身がなく、`patient.viewed` が増えず、拒否の記録が1件残る。一覧（6.4）と版の履歴を正しく読むと、`patient.viewed` が受付の患者で1件ずつ残る（病名の患者が別でも受付の患者に付く形を許さない） | 6 |
+| DZ-21 | API | 操作単位の認可：看護師・管理栄養士・医事職員の付ける・変えるが 403 で何も書かれない。マスタ・一覧・版の履歴の読みも医師以外は 403（今の `order.confirm.view`）で、閲覧の記録が増えない | 6 |
+| DZ-22 | API | 医療機関の分離：別の医療機関の病名・版・受付の ID は 404（書く操作に加え、一覧に別の医療機関の受付の ID、版の履歴に別の医療機関の病名の ID・受付の ID を渡したときも 404 で、閲覧の記録が増えない）、別の医療機関のマスタの版の ID は 409。別の医療機関の作業の単位で `ListAsync` を呼ぶと空 | 6 |
 | DZ-23 | DB | 医療機関の分離の共通の試験（全表の行単位のセキュリティ）に6つの表を足す | 6 |
-| DZ-25 | 順番 | 順番を変えても成り立つか（design-and-verification.md 3.5）。患者 P1・P1'（同じ読み）の受付を開き、操作（付ける、転帰、変える、訂正、相手の受付の ID で送る、別の病名の版で送る、記録の確定、同時の変更）を `System.Random(466)` の列で流し、毎回「P1' の病名・版が増えていない（P1' を開いた操作を除く）」「確定した版の中身（指紋）が変わらない」「病名ごとに今の版がちょうど1つ」「`examination_finished` の受付の `ListAsync` の結果が前と同じ」を確かめる。列には「記録の確定 → 付ける」を必ず1回入れる。落ちたら種と操作の列（種類と順だけ）を出す | 1・3・5・6 |
+| DZ-25 | 順番 | 順番を変えても成り立つか（design-and-verification.md 3.5）。患者 P1・P1'（同じ読み）の受付を開き、操作（付ける、転帰、変える、訂正、相手の受付の ID で送る、別の病名の版で送る、記録の確定、同時の変更）を `System.Random(466)` の列で流し、毎回「P1' の病名・版が増えていない（P1' を開いた操作を除く）」「確定した版の中身（指紋）が変わらない」「病名ごとに今の版がちょうど1つ」「`examination_finished` の受付の `ListAsync` が返す版の ID の集合と各版の中身（`IsCurrent` を除く指紋）が前と同じ」を確かめる（`IsCurrent` は比べない。4.4。`IsCurrent` が変わることは DZ-15 で確かめる）。列には「記録の確定 → 付ける」と「診察終了した受付で付けた病名を、同じ患者の別の開いた受付で変える」を必ず1回ずつ入れる。落ちたら種と操作の列（種類と順だけ）を出す | 1・3・5・6 |
 | DZ-26 | ログ | 付ける・変える・一覧・409 の後、アプリのログと監査の補足に架空の病名・訂正の理由の文字が現れない | 6 |
 
-わざと壊す確かめ（design-and-verification.md 3.5。実装のPRに壊した箇所と落ちた試験を書く）：6.1 の照合を外す、`UNIQUE (tenant_id, supersedes_version_id)` を外す、6.3 の手順5 の今の版の確かめを外す、6.2 の手順3 の `examination_finished` の拒否を外す、4.3 の「病名ごとに最新の1つ」を外す、の5つ。
+わざと壊す確かめ（design-and-verification.md 3.5。実装のPRに壊した箇所と落ちた試験を書く）：6.1 の照合を外す、`UNIQUE (tenant_id, supersedes_version_id)` を外す、6.3 の手順5 の今の版の確かめを外す、6.2 の手順3 の `examination_finished` の拒否を外す、4.3 の「病名ごとに最新の1つ」を外す、6.4 の版の履歴の口の照合（病名の患者と受付の患者）を外す、の6つ。
 
 ### 11.2 実装の後に動かして確かめること（PR の「確かめたこと」）
 
@@ -463,7 +468,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 | --- | --- | --- |
 | 1 | 受付の外で病名を整理する（月末の転帰の付け直しなど） | 今は受付で確定するだけ（3.4）。要ると分かったら、受付なしの版を許して「次の受付の送信に含める」か「送らずに知らせる」かを決める（`encounter_id` を NULL 可にする移行と、4.3 の口の意味の変更になるので、そのときも設計メモが要る） |
 | 2 | 受付の状態の手での戻し（visit-flow.md 10.1）の後に増えた版 | 4.4 の不変条件が崩れる。戻しのチケットで、BL-5 の「送った後に変わった」と一緒に扱う |
-| 3 | `IsCurrent = false` の版を送るか | BL-4b で決める。この受付で確定した時点の版を送る（送る内容がその受付の記録と合う）か、送らずに知らせるか |
+| 3 | `IsCurrent = false` の版を送るか | BL-4b で決める。この受付で確定した時点の版を送る（送る内容がその受付の記録と合う）か、送らずに知らせるか。決めるときの条件：`IsCurrent` は読んだ時点の値で、診察終了の後も別の受付の操作で変わる（4.4）。`IsCurrent` で送る・送らないを決めると、送信が失敗した後の送り直しで送る中身が1回目と変わりうる（4.4 の「送った後に送る内容が変わらない」が成り立たない）。そうするなら、1回目に決めた中身を送信の記録に写して送り直しはそれを使うなど、送り直しで中身が変わらない形を BL-4b で決める |
 | 4 | ADR-0036 の決定1 の書き足し（病名を Orders に置く） | 設計担当の確かめ（このPRのレビュー）で、ADR の書き足しが要るか、この設計メモで足りるかを決めてもらう |
 | 5 | 病名の読みの権限 | 今の `order.confirm.view` は医師だけ。看護師・医事職員が病名を見る場面（受付一覧、BL-4b の下見は `billing.operate.view` で BillingLink が返す）に合わせて、処方メモ 13節の15 と一緒に見直す |
 | 6 | 修飾語の数の上限（20）・未コード化の符号（`0000999`）・転帰の値の対応 | 【要確認】。M4 の ORCA の部品で確かめる。値の型と CHECK の1か所ずつを直す |
