@@ -302,7 +302,7 @@ public abstract record SourcePatientHistory(SourcePatientHandle Patient)
 | H10 | 束の結果を台帳の登録へ戻すとき（system の合わない鍵の間引き、束の境目、Patient が返った患者だけの履歴）に位置の数え直しが1つずれ、患者Aの登録に患者Bの結果が付く | 受診の途切れた A を「受診あり」と数えて拾わない（HZ-201〜203 と同じ害）、または来ている B を拾う。件数は合うので職員は気づけない | 結果が答えた鍵・handle を持ち、戻した直後の2か所で登録の鍵・handle と照らし、違えば全体を読めない（8.4） | T-BB7・T-BB8 |
 | H11 | 範囲の違う entry を最も広い範囲でまとめて読み、患者ごとの件数の上限で切る | 狭い範囲の予定・受診が黙って欠ける、または誤って 422 | 範囲ごとに分けて読む（6.2） | T-BA6 |
 
-H1〜H5・H9・H10 は、analyst に hazards.md への追記を頼む（15節）。
+H1〜H5・H9・H10 は、analyst に hazards.md への追記を頼む（15節）。`docs/requirements/hazards.md` に、H1〜H4 を HZ-207、H10 を HZ-208、H5 を HZ-209、H9 を HZ-210、H11 を HZ-211 として足した。
 
 ## 12. 受入条件の案（実装のチケットにそのまま写す）
 
