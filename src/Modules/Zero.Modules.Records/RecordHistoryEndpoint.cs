@@ -1,0 +1,213 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Zero.Kernel.Data;
+using Zero.Kernel.Http;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Access;
+using Zero.Modules.Audit;
+using Zero.Modules.Patients;
+
+namespace Zero.Modules.Records;
+
+/// <summary>
+/// 記録の種類（REQ-302 の1・2）。種類ごとに、書いた職員の職種が決まる（医師の SOAP は医師だけが書くので職種は医師。REQ-701）。
+/// 看護記録・栄養指導の記録（M3）を足すときは、ここに行を足す。画面の「種類」「職種」の選択肢の符号もここから決まる。
+/// </summary>
+internal static class RecordKinds
+{
+    public const string Physician = "physician";
+    public const string Nurse = "nurse";
+    public const string Dietitian = "dietitian";
+
+    /// <summary>いま作ってある記録の種類と、書く職種。</summary>
+    public static readonly IReadOnlyDictionary<string, string> ProfessionByType = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [RecordCodes.PhysicianSoap] = Physician,
+    };
+
+    /// <summary>絞り込みに使える職種の符号（まだ記録がない職種も受ける。結果は空になる）。</summary>
+    public static readonly IReadOnlySet<string> Professions = new HashSet<string>(StringComparer.Ordinal) { Physician, Nurse, Dietitian };
+}
+
+/// <summary>
+/// 患者の過去の記録の時系列（REQ-302 の1・2・4・6、#424。docs/specs/record-history.md）。受付をまたぎ、診療の日時の新しい順に並べる。
+/// 読むだけで、記録・受付・予約を何も変えない。他のモジュールの記録は、各モジュールが公開する口を足して集める（設計メモ）。
+/// </summary>
+internal static partial class RecordsEndpoints
+{
+    /// <summary>1回に返す行の上限（超えたら truncated）。</summary>
+    internal const int HistoryLimit = 200;
+
+    private static IResult HistoryInvalid(string field, string message) =>
+        Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
+
+    private static async Task<IResult> HistoryAsync(
+        PatientId patientId, string? accessReason, string? profession, string? recordType, string? from, string? to,
+        RecordStore store, IPatientDirectory patients, IPatientVisitInfo visit, IStaffDirectory staffDirectory, IPatientAccessAudit access,
+        IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        var now = await store.NowAsync(ct);
+        if (!await patients.ExistsAsync(patientId, ct))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        // 絞り込みの検査（入力の誤りは患者の情報を読む前に返す）。
+        if (profession is not null && !RecordKinds.Professions.Contains(profession))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return HistoryInvalid("profession", "職種の指定が正しくありません");
+        }
+
+        if (recordType is not null && !RecordKinds.ProfessionByType.ContainsKey(recordType))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return HistoryInvalid("recordType", "記録の種類の指定が正しくありません");
+        }
+
+        DateOnly? fromDate = null;
+        DateOnly? toDate = null;
+        if (from is not null)
+        {
+            if (!DateOnly.TryParseExact(from, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var f))
+            {
+                await unitOfWork.RollbackAsync(ct);
+                return HistoryInvalid("from", "期間の始まりの日付が正しくありません");
+            }
+
+            fromDate = f;
+        }
+
+        if (to is not null)
+        {
+            if (!DateOnly.TryParseExact(to, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t))
+            {
+                await unitOfWork.RollbackAsync(ct);
+                return HistoryInvalid("to", "期間の終わりの日付が正しくありません");
+            }
+
+            toDate = t;
+        }
+
+        if (fromDate is { } fd && toDate is { } td && fd > td)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return HistoryInvalid("to", "期間の終わりは、始まりと同じかそれより後の日にしてください");
+        }
+
+        // 患者の情報を返すので、読む前に閲覧の記録を積む（REQ-704 の1。対象は「過去の記録の一覧」、IDは患者ID）。
+        var hasVisitToday = await visit.HasVisitTodayAsync(patientId, ct);
+        switch (await access.OpenAsync(patientId, hasVisitToday, accessReason,
+                    new AuditTarget(AuditTargetType.PatientRecordHistory, AuditTargetId.From(patientId.Value)), ct))
+        {
+            case PatientOpenDecision.ReasonRequired:
+                return Problem(StatusCodes.Status403Forbidden, "access-reason-required", "開く理由を選んでください");
+            case PatientOpenDecision.InvalidReason:
+                await unitOfWork.RollbackAsync(ct);
+                return HistoryInvalid("accessReason", "開く理由の指定が正しくありません");
+        }
+
+        var staff = store.CurrentStaff;
+        var records = await store.Db.Records.AsNoTracking().Where(r => r.PatientId == patientId).ToListAsync(ct);
+        records = records.Where(r => RecordKinds.ProfessionByType.TryGetValue(r.RecordType, out var p)
+            && (recordType is null || r.RecordType == recordType) && (profession is null || p == profession)).ToList();
+        var ids = records.Select(r => r.Id).ToList();
+        var versions = await store.Db.Versions.AsNoTracking().Where(v => v.PatientId == patientId && ids.Contains(v.RecordId)).ToListAsync(ct);
+        var drafts = await store.Db.Drafts.AsNoTracking().Where(d => d.PatientId == patientId && ids.Contains(d.RecordId) && d.FinalizedVersionId == null).ToListAsync(ct);
+        var names = await StaffRefsAsync(
+            staffDirectory,
+            records.Select(r => r.Author).Concat(drafts.Select(d => d.Author)).Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy })),
+            ct);
+
+        var fromAt = fromDate is { } a ? RecordStore.StartOfServiceDate(a) : (DateTimeOffset?)null;
+        var beforeAt = toDate is { } b ? RecordStore.StartOfServiceDate(b.AddDays(1)) : (DateTimeOffset?)null;
+        bool InPeriod(DateTimeOffset at) => (fromAt is null || at >= fromAt) && (beforeAt is null || at < beforeAt);
+
+        var rows = new List<(DateTimeOffset ClinicalAt, Guid Id, object Row)>();
+        var otherDrafts = new List<object>();
+        foreach (var record in records)
+        {
+            var typeCode = record.RecordType;
+            var professionCode = RecordKinds.ProfessionByType[typeCode];
+            if (versions.Where(v => v.RecordId == record.Id).MaxBy(v => v.VersionNumber) is { } v && InPeriod(v.ClinicalAt))
+            {
+                // 各記録の最新の確定した版だけ（訂正の印・古い版は #422。REQ-302 の3）。
+                rows.Add((v.ClinicalAt, record.Id.Value, new
+                {
+                    patientId = record.PatientId.Value,
+                    recordId = record.Id.Value,
+                    versionId = (Guid?)v.Id.Value,
+                    versionNumber = v.VersionNumber,
+                    encounterId = record.EncounterId?.Value,
+                    recordType = typeCode,
+                    profession = professionCode,
+                    status = "finalized",
+                    author = names(v.Author),
+                    clinicalAt = v.ClinicalAt,
+                    finalizedAt = (DateTimeOffset?)v.FinalizedAt,
+                    finalizedBy = names(v.FinalizedBy),
+                    subjective = v.Subjective,
+                    objective = v.Objective,
+                    assessment = v.Assessment,
+                    plan = v.Plan,
+                }));
+            }
+
+            foreach (var d in drafts.Where(d => d.RecordId == record.Id))
+            {
+                if (d.Author == staff)
+                {
+                    if (!InPeriod(d.ClinicalAt))
+                    {
+                        continue;
+                    }
+
+                    rows.Add((d.ClinicalAt, record.Id.Value, new
+                    {
+                        patientId = record.PatientId.Value,
+                        recordId = record.Id.Value,
+                        versionId = (Guid?)null,
+                        versionNumber = d.VersionNumber,
+                        encounterId = record.EncounterId?.Value,
+                        recordType = typeCode,
+                        profession = professionCode,
+                        status = "draft",
+                        author = names(d.Author),
+                        clinicalAt = d.ClinicalAt,
+                        finalizedAt = (DateTimeOffset?)null,
+                        finalizedBy = (object?)null,
+                        subjective = d.Subjective,
+                        objective = d.Objective,
+                        assessment = d.Assessment,
+                        plan = d.Plan,
+                    }));
+                }
+                else
+                {
+                    // 他の職員の下書きは「下書きあり（書き手）」だけ。中身・時刻を返さない（REQ-302 の4）。時刻がないので期間では絞らない。
+                    otherDrafts.Add(new
+                    {
+                        patientId = record.PatientId.Value,
+                        recordId = record.Id.Value,
+                        encounterId = record.EncounterId?.Value,
+                        recordType = typeCode,
+                        profession = professionCode,
+                        author = names(d.Author),
+                    });
+                }
+            }
+        }
+
+        var ordered = rows.OrderByDescending(r => r.ClinicalAt).ThenBy(r => r.Id).ToList();
+        await unitOfWork.CommitAsync(ct); // 閲覧の記録を書いてから患者の情報を返す（ADR-0012）
+        return Results.Ok(new
+        {
+            patientId = patientId.Value,
+            records = ordered.Take(HistoryLimit).Select(r => r.Row).ToList(),
+            truncated = ordered.Count > HistoryLimit,
+            otherDrafts,
+        });
+    }
+}

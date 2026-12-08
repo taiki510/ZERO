@@ -68,3 +68,16 @@ internal sealed class FinalizeRecordCase : ITenantIsolationCase
 
     private static object Body(Guid patient, Guid encounter) => new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, expectedRevision = 1 };
 }
+
+internal sealed class RecordHistoryCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/record-history/{patientId}";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/record-history/{b.ResourceIds["patient"]}", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/record-history/{Guid.NewGuid()}", ct);
+}

@@ -23,6 +23,13 @@ internal sealed class RecordStore(RecordsDbContext db, IUnitOfWork unitOfWork, I
     /// <summary>診療の日時を Asia/Tokyo の日付にする（受付の診療日と比べる。visit-flow.md 13節の1）。</summary>
     public static DateOnly ServiceDateOf(DateTimeOffset at) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, Tokyo).DateTime);
 
+    /// <summary>Asia/Tokyo のその日の始まり（期間の絞り込みの境。診療日は Asia/Tokyo で数える。visit-flow.md 13節の1）。</summary>
+    public static DateTimeOffset StartOfServiceDate(DateOnly date)
+    {
+        var local = date.ToDateTime(TimeOnly.MinValue);
+        return new DateTimeOffset(local, Tokyo.GetUtcOffset(local));
+    }
+
     /// <summary>DB の今の時刻（トランザクションの開始の時刻）。</summary>
     public async Task<DateTimeOffset> NowAsync(CancellationToken ct)
     {

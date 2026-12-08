@@ -268,6 +268,9 @@ public sealed class AuditTargetType
     /// <summary>予約の出来事（reception.appointment_event の行。#345）。</summary>
     public static readonly AuditTargetType AppointmentEvent = new("appointment_event");
 
+    /// <summary>患者の過去の記録の一覧の閲覧（対象のIDは患者ID。#424）。</summary>
+    public static readonly AuditTargetType PatientRecordHistory = new("patient_record_history");
+
     /// <summary>診療録の記録（records.clinical_record の行。#245）。</summary>
     public static readonly AuditTargetType ClinicalRecord = new("clinical_record");
 

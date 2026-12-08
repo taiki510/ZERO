@@ -181,3 +181,92 @@ export function finalizeRecord(recordId: string, body: { requestId: string; pati
 export function existingRecordId(body: Record<string, unknown>): string | null {
   return typeof body.recordId === 'string' ? body.recordId : null
 }
+
+// ---- 過去の記録（受付をまたぐ時系列。REQ-302。docs/specs/record-history.md） ----
+
+/** 記録の種類（いま作ってあるのは医師の SOAP だけ。看護・栄養指導の記録は M3 で足す）。 */
+export type HistoryRecordType = 'physician_soap'
+/** 書いた職員の職種。 */
+export type HistoryProfession = 'physician' | 'nurse' | 'dietitian'
+
+export type HistoryRow = Soap & {
+  /** この行の患者。画面は開いている患者と照らし、違えば出さない（後で写す・引用する操作が、行の患者と記録・版の ID を使う）。 */
+  readonly patientId: string
+  readonly recordId: string
+  /** 確定した版の ID（下書きは null）。 */
+  readonly versionId: string | null
+  readonly versionNumber: number
+  readonly encounterId: string | null
+  readonly recordType: HistoryRecordType
+  readonly profession: HistoryProfession
+  readonly status: 'finalized' | 'draft'
+  readonly author: StaffRef
+  readonly clinicalAt: string
+  readonly finalizedAt: string | null
+  readonly finalizedBy: StaffRef | null
+}
+
+export type HistoryOtherDraft = { readonly patientId: string; readonly recordId: string; readonly encounterId: string | null; readonly author: StaffRef }
+
+export type RecordHistory = {
+  readonly patientId: string
+  readonly records: readonly HistoryRow[]
+  readonly truncated: boolean
+  readonly otherDrafts: readonly HistoryOtherDraft[]
+}
+
+export type HistoryFilter = { readonly profession: HistoryProfession | ''; readonly recordType: HistoryRecordType | ''; readonly from: string; readonly to: string }
+
+export const noHistoryFilter: HistoryFilter = { profession: '', recordType: '', from: '', to: '' }
+
+function historyProfession(value: unknown): HistoryProfession {
+  if (value === 'physician' || value === 'nurse' || value === 'dietitian') return value
+  throw new UnexpectedResponseError('職種の形が違います')
+}
+
+function historyRecordType(value: unknown): HistoryRecordType {
+  if (value === 'physician_soap') return value
+  throw new UnexpectedResponseError('記録の種類の形が違います')
+}
+
+/** 患者の過去の記録を読む（患者IDを必ず指定する。応答の患者IDと各行の患者IDは、呼んだ側が開いている患者と照らす）。 */
+export function fetchRecordHistory(patientId: PatientId, accessReason: string | null, filter: HistoryFilter): Promise<ApiResult<RecordHistory>> {
+  const params = new URLSearchParams()
+  if (accessReason !== null) params.set('accessReason', accessReason)
+  if (filter.profession !== '') params.set('profession', filter.profession)
+  if (filter.recordType !== '') params.set('recordType', filter.recordType)
+  if (filter.from !== '') params.set('from', filter.from)
+  if (filter.to !== '') params.set('to', filter.to)
+  const query = params.toString()
+  return call('GET', `/api/record-history/${encodeURIComponent(patientId)}${query === '' ? '' : `?${query}`}`, (v) => {
+    const r = rec(v)
+    return {
+      patientId: str(r.patientId, '患者ID'),
+      truncated: r.truncated === true,
+      records: list(r.records).map((x): HistoryRow => {
+        const f = rec(x)
+        const status = f.status
+        if (status !== 'finalized' && status !== 'draft') throw new UnexpectedResponseError('記録の状態の形が違います')
+        return {
+          ...soap(f),
+          patientId: str(f.patientId, '患者ID'),
+          recordId: str(f.recordId, '記録ID'),
+          versionId: typeof f.versionId === 'string' ? f.versionId : null,
+          versionNumber: num(f.versionNumber, '版の番号'),
+          encounterId: typeof f.encounterId === 'string' ? f.encounterId : null,
+          recordType: historyRecordType(f.recordType),
+          profession: historyProfession(f.profession),
+          status,
+          author: staffRef(f.author),
+          clinicalAt: str(f.clinicalAt, '診療の日時'),
+          finalizedAt: typeof f.finalizedAt === 'string' ? f.finalizedAt : null,
+          finalizedBy: isRecord(f.finalizedBy) ? staffRef(f.finalizedBy) : null,
+        }
+      }),
+      otherDrafts: list(r.otherDrafts).map((x): HistoryOtherDraft => {
+        const o = rec(x)
+        return { patientId: str(o.patientId, '患者ID'), recordId: str(o.recordId, '記録ID'), encounterId: typeof o.encounterId === 'string' ? o.encounterId : null, author: staffRef(o.author) }
+      }),
+    }
+  })
+}
