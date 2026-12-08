@@ -61,6 +61,8 @@ public sealed class Issue427LinkApiTests : Issue427Base
 
         Assert.All(await LinkCountsAsync(s.Tenant), c => Assert.Equal(0, c));
         Assert.Equal(0, await AuditCountAsync(s.Tenant, "billing_link.physician_linked"));
+        // 拒否は共通の認可の口を通り、拒否の記録が残る（口の数だけ。操作の名前つき。管理者かどうかを手元で見て 403 を返す実装を許さない）
+        Assert.Equal(8, await DenialCountAsync(s.Tenant, "billing.mapping.manage"));
 
         // 閲覧は billing.operate.view を持つ職種（医事・医師・看護師）。管理栄養士は持たない
         foreach (var browser in new[] { s.Clerk, s.Physician, nurse })
@@ -71,6 +73,8 @@ public sealed class Issue427LinkApiTests : Issue427Base
 
         Assert.Equal(HttpStatusCode.Forbidden, (await dietitian.GetAsync(PhysicianLinks)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await dietitian.GetAsync(DepartmentLinks)).StatusCode);
+        Assert.Equal(2, await DenialCountAsync(s.Tenant, "billing.operate.view"));
+        Assert.Equal(8, await DenialCountAsync(s.Tenant, "billing.mapping.manage")); // 閲覧の拒否で増えない
 
         // ログインしていない人は 401
         var anonymous = NewBrowser();
@@ -191,6 +195,25 @@ public sealed class Issue427LinkApiTests : Issue427Base
         Assert.Equal(DoctorCode1, after["physician_code"]);
         Assert.Equal(DiabetesReceiptCode, after["department_code"]);
         Assert.Equal(2, await AuditCountAsync(s.Tenant, "billing_link.physician_linked"));
+
+        // 付け替えの後の新しい送信は、いまの対応（付け替えた後の値）で送られ、いまの対応の記録を指す
+        var v2 = await FinalizedVisitAsync(s, 2, "ZQ8842Z", s.Diabetes);
+        await SubmitOkAsync(s.Clerk, v2);
+        var row2 = await SubmissionRowAsync(v2.EncounterId);
+        Assert.Equal(DoctorCode2, row2["physician_code"]);
+        Assert.Equal("08", row2["department_code"]);
+        var currentPhysicianLink = await AdminValueAsync<Guid>("SELECT link_id FROM billing_link.physician_link_current WHERE tenant_id = @t AND staff_id = @s", ("t", s.Tenant.Id), ("s", s.PhysicianStaff.StaffId));
+        var currentDepartmentLink = await AdminValueAsync<Guid>("SELECT link_id FROM billing_link.department_link_current WHERE tenant_id = @t AND department_id = @d", ("t", s.Tenant.Id), ("d", s.Diabetes));
+        Assert.Equal(currentPhysicianLink, row2["physician_link_id"]);
+        Assert.Equal(currentDepartmentLink, row2["department_link_id"]);
+        Assert.NotEqual(before["physician_link_id"], row2["physician_link_id"]);
+        Assert.NotEqual(before["department_link_id"], row2["department_link_id"]);
+        var receivedAfter = ReceivedItems(s.Tenant.Id);
+        Assert.Equal(2, receivedAfter.Count);
+        Assert.Equal(DoctorCode2, receivedAfter[1][KeyHolding(receivedAfter[0], DoctorCode1)]); // 古い送信で医師コードを持っていた項目が、新しい送信では新しい符号
+        Assert.Equal("08", receivedAfter[1][KeyHolding(receivedAfter[0], DiabetesReceiptCode)]);
+        Assert.DoesNotContain(DoctorCode1, receivedAfter[1].Values);
+        Assert.DoesNotContain(DiabetesReceiptCode, receivedAfter[1].Values);
     }
 
     [Fact]
@@ -371,21 +394,78 @@ public sealed class Issue427LinkApiTests : Issue427Base
     {
         var s = await SetUpReceptionAsync();
         var (admin, _) = await AdminAsync(s);
-        var (_, second) = await LoginStaffAsync(s.Tenant, "test-user-14", "架空 医師二", Role.Physician);
-        await LinkAllAsync(s, admin);
+        var (secondBrowser, second) = await LoginStaffAsync(s.Tenant, "test-user-14", "架空 医師二", Role.Physician);
+        await LinkAllAsync(s, admin); // 医師1 = D0001
         await LinkPhysicianOkAsync(admin, second.StaffId, DoctorCode2);
+        // 担当医の違う2つの受付。受付時刻も違う値にする（所有者の接続で秒の違う値にずらす）
         var a = await FinalizedVisitAsync(s, 1, Unusual, s.Diabetes);
-        var b = await FinalizedVisitAsync(s, 2, "ZQ8842Z", s.Internal);
+        var b = await FinalizedVisitAsync(s, 2, "ZQ8842Z", s.Internal, attendingPhysician: second.StaffId, physicianBrowser: secondBrowser);
+        await AdminRunAsync($"UPDATE reception.encounter SET accepted_at = accepted_at + interval '7 minutes 13 seconds' WHERE id = '{Guid.Parse(b.EncounterId)}'");
+        var timeA = (await AcceptedTimeTokyoAsync(a.EncounterId)).ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        var timeB = (await AcceptedTimeTokyoAsync(b.EncounterId)).ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.NotEqual(timeA, timeB);
 
         await SubmitOkAsync(s.Clerk, a);
         await SubmitOkAsync(s.Clerk, b);
 
         var rowA = await SubmissionRowAsync(a.EncounterId);
         var rowB = await SubmissionRowAsync(b.EncounterId);
-        Assert.Equal((DiabetesReceiptCode, DoctorCode1), ((string)rowA["department_code"]!, (string)rowA["physician_code"]!));
-        Assert.Equal((InternalReceiptCode, DoctorCode1), ((string)rowB["department_code"]!, (string)rowB["physician_code"]!));
-        Assert.Equal(2, ReceivedItems(s.Tenant.Id).Count);
+        Assert.Equal((DiabetesReceiptCode, DoctorCode1, s.PhysicianStaff.StaffId, timeA),
+            ((string)rowA["department_code"]!, (string)rowA["physician_code"]!, (Guid)rowA["attending_physician"]!, (string)rowA["visit_time"]!));
+        Assert.Equal((InternalReceiptCode, DoctorCode2, second.StaffId, timeB),
+            ((string)rowB["department_code"]!, (string)rowB["physician_code"]!, (Guid)rowB["attending_physician"]!, (string)rowB["visit_time"]!));
+        Assert.NotEqual(rowA["physician_link_id"], rowB["physician_link_id"]);
+
+        // 模擬の相手が受け取った値は、項目の名前を合わせて、受付ごとに入れ替わっていないこと（受付 A の医師コードの項目が、B では D0002）
+        var received = ReceivedItems(s.Tenant.Id);
+        Assert.Equal(2, received.Count);
+        var (receivedA, receivedB) = (received.Single(r => r.Values.Contains(DoctorCode1)), received.Single(r => r.Values.Contains(DoctorCode2)));
+        Assert.Equal(DoctorCode2, receivedB[KeyHolding(receivedA, DoctorCode1)]);
+        Assert.Equal(InternalReceiptCode, receivedB[KeyHolding(receivedA, DiabetesReceiptCode)]);
+        Assert.Equal(timeB, receivedB[KeyHolding(receivedA, timeA)]);
+        Assert.DoesNotContain(DoctorCode1, receivedB.Values);
+        Assert.DoesNotContain(timeA, receivedB.Values);
     }
+
+    [Fact]
+    [Trait("Req", "REQ-501-5")]
+    [Trait("Hazard", "HZ-106")]
+    public async Task M3B01_a_second_physicians_encounter_without_that_physicians_link_is_409_even_when_another_physician_is_linked_and_it_is_sent_with_its_own_code_after_linking()
+    {
+        var s = await SetUpReceptionAsync();
+        var (admin, _) = await AdminAsync(s);
+        var (secondBrowser, second) = await LoginStaffAsync(s.Tenant, "test-user-14", "架空 医師二", Role.Physician);
+        await LinkAllAsync(s, admin); // 医師1 だけ対応づけ。医師2 はまだ
+        var a = await FinalizedVisitAsync(s, 1, Unusual, s.Diabetes);
+        var b = await FinalizedVisitAsync(s, 2, "ZQ8842Z", s.Internal, attendingPhysician: second.StaffId, physicianBrowser: secondBrowser);
+        await SubmitOkAsync(s.Clerk, a); // 医師1 の受付は通る
+        var keyB = Guid.NewGuid();
+        var sentBefore = Mock().ReceivedCount(s.Tenant.Id);
+
+        var response = await SubmitAsync(s.Clerk, b.EncounterId, b.PatientId, keyB);
+
+        // 医療機関に医師の対応が1つあっても、担当医の対応がなければ 409。何も書かず、部品も呼ばない
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(Problem("physician-link-missing"), await ProblemTypeAsync(response));
+        Assert.Equal(1, await SubmissionsAsync(s.Tenant));
+        Assert.Equal(sentBefore, Mock().ReceivedCount(s.Tenant.Id));
+        Assert.Equal(0, Mock().PendingCalls(s.Tenant.Id));
+
+        // 医師2 を、医師1 より後に対応づけても、B の受付は D0002 で送られ、A の行は D0001 のまま
+        await LinkPhysicianOkAsync(admin, second.StaffId, DoctorCode2);
+        Assert.Equal("accepted", Status(await StateAsync(await SubmitAsync(s.Clerk, b.EncounterId, b.PatientId, keyB), HttpStatusCode.OK)));
+        Assert.Equal(DoctorCode1, (await SubmissionRowAsync(a.EncounterId))["physician_code"]);
+        var rowB = await SubmissionRowAsync(b.EncounterId);
+        Assert.Equal(DoctorCode2, rowB["physician_code"]);
+        Assert.Equal(second.StaffId, rowB["attending_physician"]);
+    }
+
+    /// <summary>模擬の相手が受け取った1件の中で、ある値を持つ項目の名前（ちょうど1つ。名前を推測せず、値から引く）。</summary>
+    private static string KeyHolding(IReadOnlyDictionary<string, string> received, string value) =>
+        received.Where(kv => kv.Value == value).Select(kv => kv.Key).Distinct().Single();
+
+    private async Task<long> DenialCountAsync(TestTenant tenant, string operation) =>
+        Convert.ToInt64(await ScalarAdminAsync("SELECT count(*) FROM access.authorization_denial WHERE tenant_id = @t AND operation = @o", ("t", tenant.Id), ("o", operation)), System.Globalization.CultureInfo.InvariantCulture);
 
     // ======================= 同じ日・同じ診療科の 409 は対応表の診療科コードで照らす =======================
 

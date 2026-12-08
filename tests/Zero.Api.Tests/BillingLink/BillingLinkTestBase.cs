@@ -125,7 +125,8 @@ public abstract class BillingLinkTestBase : RecordsTestBase
     /// 受付は「診察終了」になっている（送れる状態）。
     /// </summary>
     protected static async Task<Visit> FinalizedVisitAsync(Setup s, int person, string external, Guid? department = null, string visitKind = "first",
-        bool link = true, bool finalize = true, string? sameDayReason = null, string? existingPatientId = null, string? existingZeroNumber = null)
+        bool link = true, bool finalize = true, string? sameDayReason = null, string? existingPatientId = null, string? existingZeroNumber = null,
+        Guid? attendingPhysician = null, Browser? physicianBrowser = null)
     {
         string patientId, zeroNumber;
         if (existingPatientId is null)
@@ -139,10 +140,11 @@ public abstract class BillingLinkTestBase : RecordsTestBase
         }
 
         if (link && existingPatientId is null) await LinkReceiptOkAsync(s.Clerk, patientId, external, zeroNumber);
-        var encounterId = await CreateOkAsync(s.Clerk, CreateBody(patientId, s, department, visitKind, sameDayReason));
-        var (recordId, revision) = await CreateDraftOkAsync(s.Physician, encounterId, patientId);
-        revision = await SaveOkAsync(s.Physician, recordId, patientId, encounterId, revision, "咳が続く", "胸部に雑音なし", "架空の評価", "架空の計画");
-        if (finalize) Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(s.Physician, recordId, patientId, encounterId, revision)).StatusCode);
+        var encounterId = await CreateOkAsync(s.Clerk, CreateBody(patientId, s, department, visitKind, sameDayReason, physician: attendingPhysician));
+        var doctor = physicianBrowser ?? s.Physician; // 担当医を変えるときは、その医師の画面で記録を確定する
+        var (recordId, revision) = await CreateDraftOkAsync(doctor, encounterId, patientId);
+        revision = await SaveOkAsync(doctor, recordId, patientId, encounterId, revision, "咳が続く", "胸部に雑音なし", "架空の評価", "架空の計画");
+        if (finalize) Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(doctor, recordId, patientId, encounterId, revision)).StatusCode);
         return new Visit(s, patientId, zeroNumber, encounterId, external, recordId, revision);
     }
 

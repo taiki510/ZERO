@@ -36,6 +36,7 @@ public sealed class Issue427OrderIndependenceTests : Issue427Base
         var sent = new bool[visits.Length];
         (bool Physician, bool Internal, bool Diabetes) linked = (false, false, false);
         var codeCounter = 0;
+        string? currentCode = null; // いまの対応の医師コード（付け替えの後は新しい符号）
         var trail = new List<string>();
 
         for (var step = 0; step < 24; step++)
@@ -50,6 +51,7 @@ public sealed class Issue427OrderIndependenceTests : Issue427Base
                 case Op.LinkPhysician when !linked.Physician:
                     await LinkPhysicianOkAsync(admin, a.PhysicianStaff.StaffId, DoctorCode1);
                     linked.Physician = true;
+                    currentCode = DoctorCode1;
                     break;
                 case Op.LinkInternal when !linked.Internal:
                     await LinkDepartmentOkAsync(admin, a.Internal, InternalReceiptCode);
@@ -61,7 +63,8 @@ public sealed class Issue427OrderIndependenceTests : Issue427Base
                     break;
                 case Op.ReplacePhysician when linked.Physician:
                     codeCounter++;
-                    await LinkPhysicianOkAsync(admin, a.PhysicianStaff.StaffId, $"D9{codeCounter:D3}", "架空の理由：振り直し");
+                    currentCode = $"D9{codeCounter:D3}";
+                    await LinkPhysicianOkAsync(admin, a.PhysicianStaff.StaffId, currentCode, "架空の理由：振り直し");
                     break;
                 case Op.Submit or Op.Replay:
                 {
@@ -70,6 +73,15 @@ public sealed class Issue427OrderIndependenceTests : Issue427Base
                     if (sent[i] || (linked.Physician && departmentLinked))
                     {
                         Assert.True(HttpStatusCode.OK == response.StatusCode, $"{where}：200 のはずが {(int)response.StatusCode}");
+                        if (!sent[i])
+                        {
+                            // 新しく送った行は、送った時点のいまの対応（付け替えの後の値）と、いまの対応の記録を指す
+                            var row = await SubmissionRowAsync(visits[i].EncounterId);
+                            var currentLinkId = await AdminValueAsync<Guid>("SELECT link_id FROM billing_link.physician_link_current WHERE tenant_id = @t AND staff_id = @s", ("t", a.Tenant.Id), ("s", a.PhysicianStaff.StaffId));
+                            Assert.True(currentCode == (string?)row["physician_code"], $"{where}：医師コードがいまの対応（{currentCode}）でない（{row["physician_code"]}）");
+                            Assert.True(currentLinkId.Equals(row["physician_link_id"]), $"{where}：送信の行がいまの対応の記録を指していない");
+                        }
+
                         sent[i] = true;
                     }
                     else
