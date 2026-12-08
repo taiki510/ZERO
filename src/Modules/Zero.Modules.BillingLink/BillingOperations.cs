@@ -581,11 +581,26 @@ internal sealed class BillingOperations(
 
         var state = await ledger.ReadStateAsync(summary, ct);
         var attempts = await ledger.ReadAttemptsAsync(encounterId, ct);
+
+        // 会計連携の形と結び付けの中身（billing-link-m3-ui.md 6.2・10節の2）。形の決め方は受付一覧と同じ1つの口（GetStatusesAsync）。
+        var view = (await ledger.GetStatusesAsync([summary], ct))[encounterId];
+        var link = await ledger.FindVisitLinkAsync(encounterId, ct);
+        var names = link is { } l ? await staff.GetDisplayNamesAsync([l.LinkedBy], ct) : null;
         await unitOfWork.RollbackAsync(ct);
         return Results.Ok(new
         {
             state = StateJson(state),
             attempts = attempts.Select(a => AttemptJson(a.Attempt, a.Submission)).ToList(),
+            mode = view.Mode == BillingLinkMode.ReceiptVisitLink ? "receipt_visit_link" : "submission",
+            visitLink = link is { } v
+                ? new
+                {
+                    externalVisitRef = v.ExternalVisitRef,
+                    owner = v.Owner,
+                    linkedAt = v.LinkedAt,
+                    linkedBy = new { staffId = v.LinkedBy.Value, displayName = names!.TryGetValue(v.LinkedBy, out var n) ? n : null },
+                }
+                : null,
         });
     }
 

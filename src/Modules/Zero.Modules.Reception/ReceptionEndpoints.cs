@@ -382,6 +382,11 @@ internal static class ReceptionEndpoints
         },
         needsInquiry = view.NeedsInquiry,
         sameDayVisitSubmittedElsewhere = view.SameDayVisitSubmittedElsewhere,
+
+        // 会計連携の形と結び付けの有無、不明の原因（billing-link-m3-ui.md 6.1・10節の2・5）。
+        mode = view.Mode == BillingLinkMode.ReceiptVisitLink ? "receipt_visit_link" : "submission",
+        linked = view.Linked,
+        unknownCause = view.UnknownCause,
     };
 
     // ---- 受付1件 ----

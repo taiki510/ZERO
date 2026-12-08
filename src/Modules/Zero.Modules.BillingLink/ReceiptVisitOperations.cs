@@ -6,6 +6,7 @@ using Zero.Kernel.Data;
 using Zero.Kernel.Http;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
+using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
@@ -19,7 +20,8 @@ namespace Zero.Modules.BillingLink;
 /// </summary>
 internal sealed class ReceiptVisitOperations(
     SubmissionLedger ledger, AdapterInvoker invoker, BillingLinkSettingStore settings, IEncounterProgress progress, IEncounterDirectory encounters,
-    IEncounterCreation creation, IPatientDirectory patients, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant)
+    IEncounterCreation creation, IPatientDirectory patients, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant,
+    IStaffDirectory staff, IDepartmentDirectory departments)
 {
     private const string Match = "match";
     private const string Mismatch = "mismatch";
@@ -78,6 +80,16 @@ internal sealed class ReceiptVisitOperations(
         var keys = await patients.GetIdentityKeysAsync(shownPatients, ct);
         var links = await ledger.VisitLinksOfDayAsync(day, ct);
 
+        // 結び付けの候補と同じ患者のほかの受付（billing-link-m3-ui.md 10節の1。示した患者の、その日の取消でない受付だけ）と、
+        // レセコンの診療科・医師コードの対応（3節の列）。どれも示した患者・その日の範囲で、閲覧の記録は下の患者ごとの記録が覆う。
+        var dayEncounters = await encounters.ListOfPatientsOnDateAsync(shownPatients, day, ct);
+        var (submittedSet, linkedSet) = await ledger.SubmittedOrLinkedAsync([.. dayEncounters.Select(e => e.EncounterId)], ct);
+        var (departmentLinks, physicianLinks) = await ledger.CurrentCodeLinksAsync(ct);
+        var departmentNames = (await departments.ListAsync(ct)).ToDictionary(d => d.DepartmentId, d => d.Name);
+        var staffNames = await staff.GetDisplayNamesAsync(
+            dayEncounters.Select(e => e.AttendingPhysician).Concat(physicianLinks.Values).Distinct().ToList(), ct);
+        var encountersByPatient = dayEncounters.ToLookup(e => e.PatientId);
+
         var rows = items.Select(i =>
         {
             PatientBanner? banner = byNumber.TryGetValue(i.Patient.Value, out var p) && banners.TryGetValue(p, out var b) ? b : null;
@@ -106,6 +118,33 @@ internal sealed class ReceiptVisitOperations(
                     hasSameKana = banner.HasSameKana,
                     hasActiveIdentityLink = banner.ActiveIdentityLinks.Count > 0,
                 },
+                receiptDepartment = new
+                {
+                    code = i.Department.Value,
+                    name = departmentLinks.TryGetValue(i.Department.Value, out var dep) && departmentNames.TryGetValue(dep, out var dn) ? dn : null,
+                },
+                receiptPhysician = i.Facts.Physician is { } pc
+                    ? new
+                    {
+                        code = pc.Value,
+                        staffId = physicianLinks.TryGetValue(pc.Value, out var ps) ? ps.Value : (Guid?)null,
+                        displayName = physicianLinks.TryGetValue(pc.Value, out var ps2) && staffNames.TryGetValue(ps2, out var pn) ? pn : null,
+                    }
+                    : null,
+                zeroEncounters = banner is null
+                    ? null
+                    : encountersByPatient[banner.PatientId].Select(e => new
+                    {
+                        encounterId = e.EncounterId.Value,
+                        acceptedAt = e.AcceptedAt,
+                        department = new { id = e.DepartmentId.Value, code = e.DepartmentCode, name = e.DepartmentName },
+                        attendingPhysician = new { staffId = e.AttendingPhysician.Value, displayName = staffNames.TryGetValue(e.AttendingPhysician, out var an) ? an : null },
+                        visitKind = e.VisitKind == VisitKind.First ? "first" : "return",
+                        status = StatusCode(e.Status),
+                        linked = linkedSet.Contains(e.EncounterId),
+                        submitted = submittedSet.Contains(e.EncounterId),
+                        sameDepartment = departmentLinks.TryGetValue(i.Department.Value, out var d2) && d2 == e.DepartmentId,
+                    }).ToList(),
                 identityMatch = IdentityMatch(i.PatientIdentity, key),
                 linkedEncounterId = linkedToThisPatient ? link.Encounter.Value : (Guid?)null,
                 linkedToOtherPatient = linked && !linkedToThisPatient,
@@ -622,6 +661,16 @@ internal sealed class ReceiptVisitOperations(
 
     private static IResult ContextMismatch() =>
         Problem(StatusCodes.Status409Conflict, "record-context-mismatch", "開いている患者と、受付・レセコンの受付の患者が違います。開き直してください");
+
+    private static string StatusCode(EncounterStatus status) => status switch
+    {
+        EncounterStatus.Accepted => "accepted",
+        EncounterStatus.InExamination => "in_examination",
+        EncounterStatus.ExaminationFinished => "examination_finished",
+        EncounterStatus.AwaitingBilling => "awaiting_billing",
+        EncounterStatus.Cancelled => "cancelled",
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
+    };
 
     private static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 

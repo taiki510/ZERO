@@ -37,7 +37,7 @@ internal static class BillingStatusRules
     /// <param name="sameDayVisitSubmittedElsewhere">同じ患者・同じ日・同じ診療科の来院の登録が別の受付にある。この受付に送信がないときだけ使う。</param>
     public static BillingLinkStatusView Decide(
         string? mode, string? outcome, DateTimeOffset? startedAt, DateTimeOffset now, TimeSpan deadline, bool sameDayVisitSubmittedElsewhere,
-        IReadOnlyList<string>? differentItems = null)
+        IReadOnlyList<string>? differentItems = null, string? unknownCause = null)
     {
         if (mode is null)
         {
@@ -61,7 +61,7 @@ internal static class BillingStatusRules
             (AttemptModes.Send, Outcomes.Rejected) => BillingLinkStatusView.Rejected(BillingRejectionCategory.BusinessError),
             (AttemptModes.Send, Outcomes.AuthFailure) => BillingLinkStatusView.Rejected(BillingRejectionCategory.AuthFailure),
             (AttemptModes.Send, Outcomes.OtherTerminalInUse) => BillingLinkStatusView.Rejected(BillingRejectionCategory.OtherTerminalInUse),
-            (_, Outcomes.Unknown) => BillingLinkStatusView.Unknown(),
+            (_, Outcomes.Unknown) => BillingLinkStatusView.Unknown(unknownCause),
             _ => throw new InvalidOperationException("試行の種類と結果の組が表にありません（DB の CHECK が止めるはずの組）。"),
         };
     }

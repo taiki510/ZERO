@@ -92,6 +92,9 @@ public static class BillingLinkModule
             .RequireOperation(Operation.BillingMappingManage);
         // 持ち主が receipt_system の医療機関の、レセコンの受付の一覧・結び付け・作る（billing-link-m3.md 6.4。#429）。一覧はその日の全患者の識別情報を返すので、
         // 見る操作（billing.operate.view）には広げない。作る口の appointment.manage は Reception の口の中で確かめる（6.4.1）。
+        // 会計連携の設定の今の値（画面の表示の補助。billing-link-m3-ui.md 10節の6）。変えるのは PUT /api/settings/{key}（settings.update）。
+        api.MapGet("/billing/settings", (BillingLinkSettingStore settings, CancellationToken ct) => settings.GetForScreenAsync(ct))
+            .RequireOperation(Operation.BillingOperateView);
         api.MapGet("/billing/receipt-visits", (string? date, string? patientId, ReceiptVisitOperations ops, CancellationToken ct) => ops.ListAsync(date, patientId, ct))
             .RequireOperation(Operation.BillingOperate);
         api.MapPost("/encounters/{encounterId}/receipt-visit-link", (EncounterId encounterId, JsonElement body, ReceiptVisitOperations ops, CancellationToken ct) => ops.LinkAsync(encounterId, body, ct))

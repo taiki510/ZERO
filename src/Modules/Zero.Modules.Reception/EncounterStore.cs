@@ -308,6 +308,26 @@ internal sealed class EncounterStore(
                 row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId);
     }
 
+    public async Task<IReadOnlyList<EncounterSummary>> ListOfPatientsOnDateAsync(IReadOnlyCollection<PatientId> patients, DateOnly serviceDate, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patients);
+        var ids = patients.Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var rows = await (from e in db.Encounters.AsNoTracking()
+                          join s in db.States.AsNoTracking() on e.Id equals s.EncounterId
+                          join d in db.Departments.AsNoTracking() on e.DepartmentId equals d.Id
+                          where e.ServiceDate == serviceDate && ids.Contains(e.PatientId) && s.Status != EncounterStatusCodes.Cancelled
+                          orderby e.AcceptedAt, e.Id
+                          select new { e, s.Status, d.Code, d.Name }).ToListAsync(cancellationToken);
+        return [.. rows.Select(row => new EncounterSummary(row.e.Id, row.e.PatientId, row.e.ServiceDate, row.e.AcceptedAt, row.e.DepartmentId, row.Code, row.Name,
+            row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId))];
+    }
+
     /// <summary>最終来院日（取り消されていない受付の最も新しい診療日）。取消の受付は数えない（visit-flow.md 4.1節）。</summary>
     public async Task<IReadOnlyDictionary<PatientId, DateOnly?>> GetLastVisitDatesAsync(IReadOnlyCollection<PatientId> patients, CancellationToken cancellationToken)
     {

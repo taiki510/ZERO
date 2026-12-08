@@ -20,7 +20,11 @@ internal sealed record VisitLink(
     Guid Id, EncounterId Encounter, PatientId Patient, ExternalPatientNumber Number, DateOnly ServiceDate, string ReceiptDepartmentCode, string ExternalVisitRef, string Owner);
 
 /// <summary>受付の連携の今の状態（visit-flow.md 7.3 の state）。view は <see cref="BillingStatusRules.Decide"/> の値。</summary>
-internal sealed record LedgerState(EncounterId Encounter, BillingSubmissionId? SubmissionId, LastAttempt? Last, DateTimeOffset DbNow, BillingLinkStatusView View);
+internal sealed record LedgerState(EncounterId Encounter, BillingSubmissionId? SubmissionId, LastAttempt? Last, DateTimeOffset DbNow, BillingLinkStatusView View)
+{
+    /// <summary>この受付の結び付けの持ち主（zero・receipt_system）。結び付けがなければ null。</summary>
+    public string? LinkOwner { get; init; }
+}
 
 /// <summary>
 /// 送信の行（送った内容）。<paramref name="Links"/> は M3 の行の受付時刻・医師コード・対応の記録（billing-link-m3.md 4.2）。
@@ -51,7 +55,7 @@ internal sealed record CurrentLink(Guid LinkId, ExternalPatientNumber Number, Da
 /// 医療機関の条件を明示する。行は SQL で足す（時刻を DB の既定値に任せる。EF のコマンドの誤りのログに SQL と値が出ないようにする）。
 /// 受付一覧が頼る口（<see cref="IEncounterBillingStatusSource"/>）を実装する：台帳を読むだけで部品を呼ばない（REQ-501 の7）。
 /// </summary>
-internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext tenant, BillingLinkOptions options) : IEncounterBillingStatusSource
+internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext tenant, BillingLinkOptions options, BillingLinkSettingStore settings) : IEncounterBillingStatusSource
 {
     private const string StatesSql = """
         WITH enc AS (
@@ -64,7 +68,8 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
                          AND (o.department_id = e.department_id OR o.department_code = coalesce(dl.receipt_department_code, e.department_code))
                          AND o.kind = 'visit_registration' AND o.generation = 1
                          AND o.encounter_id <> e.encounter_id),
-               r.different_items
+               r.different_items,
+               (SELECT v.owner FROM billing_link.visit_link v WHERE v.tenant_id = @t AND v.encounter_id = e.encounter_id)
         FROM enc e
         LEFT JOIN billing_link.department_link_current dl ON dl.tenant_id = @t AND dl.department_id = e.department_id
         LEFT JOIN LATERAL (SELECT s.id FROM billing_link.submission s
@@ -99,7 +104,20 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
     public async Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken cancellationToken)
     {
         var states = await ReadStatesAsync(encounters, cancellationToken);
-        return states.ToDictionary(s => s.Encounter, s => s.View);
+        if (states.Count == 0)
+        {
+            return new Dictionary<EncounterId, BillingLinkStatusView>();
+        }
+
+        // 形（billing-link-m3-ui.md 10節の2）：送信の行があれば送信の形、なければ結び付けの持ち主、どちらもなければ今の設定で決める（6.1 の順）。
+        var owner = await settings.ReadOwnerAsync(cancellationToken);
+        return states.ToDictionary(s => s.Encounter, s =>
+        {
+            var mode = s.SubmissionId is not null ? BillingLinkMode.Submission
+                : s.LinkOwner is not null ? (s.LinkOwner == Owners.ReceiptSystem ? BillingLinkMode.ReceiptVisitLink : BillingLinkMode.Submission)
+                : owner == Owners.ReceiptSystem ? BillingLinkMode.ReceiptVisitLink : BillingLinkMode.Submission;
+            return s.View.WithLink(mode, s.LinkOwner is not null);
+        });
     }
 
     /// <summary>受付の集まりの連携の今の状態を、1回の照会で読む（受付の数だけ往復しない）。</summary>
@@ -136,8 +154,8 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
                 };
             var now = reader.GetFieldValue<DateTimeOffset>(11);
             var elsewhere = reader.GetBoolean(12);
-            var view = BillingStatusRules.Decide(last?.Mode, last?.Outcome, last?.StartedAt, now, options.AttemptDeadline, submission is null && elsewhere, last?.DifferentItems);
-            states.Add(new LedgerState(encounter, submission, last, now, view));
+            var view = BillingStatusRules.Decide(last?.Mode, last?.Outcome, last?.StartedAt, now, options.AttemptDeadline, submission is null && elsewhere, last?.DifferentItems, last?.UnknownCause);
+            states.Add(new LedgerState(encounter, submission, last, now, view) { LinkOwner = NullableString(reader, 14) });
         }
 
         return states;
@@ -447,6 +465,57 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
         return (bool)(await command.ExecuteScalarAsync(ct))!;
     }
 
+    /// <summary>受付の集まりのうち、来院の登録の送信の行（どの状態でも）か結び付けがある受付（一覧の結び付けの候補から外す。billing-link-m3-ui.md 10節の1）。</summary>
+    public async Task<(IReadOnlySet<EncounterId> Submitted, IReadOnlySet<EncounterId> Linked)> SubmittedOrLinkedAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken ct)
+    {
+        var submitted = new HashSet<EncounterId>();
+        var linked = new HashSet<EncounterId>();
+        if (encounters.Count == 0)
+        {
+            return (submitted, linked);
+        }
+
+        await using var command = await CommandAsync("""
+            SELECT encounter_id, 's' FROM billing_link.submission WHERE tenant_id = @t AND encounter_id = ANY(@e) AND kind = 'visit_registration'
+            UNION
+            SELECT encounter_id, 'l' FROM billing_link.visit_link WHERE tenant_id = @t AND encounter_id = ANY(@e)
+            """, ct);
+        command.Parameters.AddWithValue("e", encounters.Select(e => e.Value).ToArray());
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            (reader.GetString(1) == "s" ? submitted : linked).Add(EncounterId.From(reader.GetGuid(0)));
+        }
+
+        return (submitted, linked);
+    }
+
+    /// <summary>レセコンの診療科コード・医師コードのいまの対応（一覧の表示のため。billing-link-m3-ui.md 3節の列）。</summary>
+    public async Task<(IReadOnlyDictionary<string, DepartmentId> Departments, IReadOnlyDictionary<string, StaffId> Physicians)> CurrentCodeLinksAsync(CancellationToken ct)
+    {
+        var departments = new Dictionary<string, DepartmentId>(StringComparer.Ordinal);
+        var physicians = new Dictionary<string, StaffId>(StringComparer.Ordinal);
+        await using var command = await CommandAsync("""
+            SELECT 'd', receipt_department_code, department_id FROM billing_link.department_link_current WHERE tenant_id = @t
+            UNION ALL
+            SELECT 'p', receipt_physician_code, staff_id FROM billing_link.physician_link_current WHERE tenant_id = @t
+            """, ct);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            if (reader.GetString(0) == "d")
+            {
+                departments[reader.GetString(1)] = DepartmentId.From(reader.GetGuid(2));
+            }
+            else
+            {
+                physicians[reader.GetString(1)] = StaffId.From(reader.GetGuid(2));
+            }
+        }
+
+        return (departments, physicians);
+    }
+
     /// <summary>同じ送信の前の試行で、相違として見つかった相手の受付の識別子（最も新しいもの。照会の KnownRef。6.6）。</summary>
     public async Task<string?> LatestDifferentRefAsync(BillingSubmissionId submission, CancellationToken ct)
     {
@@ -504,6 +573,18 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
         command.Parameters.AddWithValue("by", linkedBy.Value);
         await command.ExecuteNonQueryAsync(ct);
         return id;
+    }
+
+    /// <summary>受付の結び付け（画面B に出す中身。billing-link-m3-ui.md 6.2・10節の2）。なければ null。</summary>
+    public async Task<(string ExternalVisitRef, string Owner, DateTimeOffset LinkedAt, StaffId LinkedBy)?> FindVisitLinkAsync(EncounterId encounter, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(
+            "SELECT external_visit_ref, owner, linked_at, linked_by FROM billing_link.visit_link WHERE tenant_id = @t AND encounter_id = @e", ct);
+        command.Parameters.AddWithValue("e", encounter.Value);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? (reader.GetString(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2), StaffId.From(reader.GetGuid(3)))
+            : null;
     }
 
     /// <summary>

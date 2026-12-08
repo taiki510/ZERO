@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Zero.Kernel.Data;
@@ -59,6 +60,20 @@ internal sealed class BillingLinkSettingStore(BillingLinkDbContext db, IUnitOfWo
         }
 
         return Owners.Zero;
+    }
+
+    /// <summary>
+    /// 画面に出す設定の今の値（billing-link-m3-ui.md 10節の6。行き先の列に画面L1 を出すかと、設定の画面の案内）。表示の補助だけで、守りはサーバーの 409。
+    /// revision は設定を変えるとき（PUT /api/settings/{key} の expectedRevision）に使う。
+    /// </summary>
+    public async Task<IResult> GetForScreenAsync(CancellationToken cancellationToken)
+    {
+        var owner = await ReadOwnerAsync(cancellationToken);
+        var revision = await db.SettingChanges.AsNoTracking()
+            .Where(s => s.Key == BillingLinkSettingKeys.ReceiptVisitOwner)
+            .MaxAsync(s => (long?)s.Revision, cancellationToken) ?? 0;
+        await unitOfWork.RollbackAsync(cancellationToken);
+        return Results.Ok(new { receiptVisitOwner = owner, receiptVisitOwnerRevision = revision });
     }
 
     private static bool TryParseOwner(string stored, out string owner)
