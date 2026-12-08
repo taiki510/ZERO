@@ -740,3 +740,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 694 | 2026-12-08 23:32 | ヘッドレス（scripts/pm-cycle.sh） | code-reviewer-457・clinical-safety-reviewer-457 を ack（どちらも 3cbaf56 を承認） | なし | なし | security-reviewer-457：経過2分／30分、差分と試験を読んでいる最中なので keep。idle前の確かめ：#457 は security 待ち、#144 は draft で触らない |
 | 695 | 2026-12-08 23:35 | ヘッドレス（scripts/pm-cycle.sh） | security-reviewer-457 を ack（3cbaf56 を承認。これで code・security・clinical の3者が承認。推奨：試験用の型を new する抜け道は実装PRで守りかレビューで見る） | developer-428（opus、3h、pr、#428 段3・H1/H2）を #457 のブランチの上で起動 | なし | idle前の確かめ：#457 は単独で取り込まない（実装PRの土台）、#144 は draft で触らない |
 | 696 | 2026-12-08 23:53 | ヘッドレス（scripts/pm-cycle.sh） | なし | なし | なし | developer-428：経過20分／3h、verify の完了待ちで進行中のため keep。idle前の確かめ：#457 は実装PRの上に載せる前提で単独取り込みしない（CI失敗は想定内）、#144 は draft で触らない。判断待ち・監視役の指摘なし |
+| 697 | 2026-12-09 00:15 | ヘッドレス（scripts/pm-cycle.sh） | なし | なし | なし | developer-428：経過41分／3h、PR #458 を出しCI待ちのため keep。idle前の確かめ：#458 はCI実行中（通ったらレビュー起動）、#457 は単独で取り込まない、#144 は draft で触らない |
