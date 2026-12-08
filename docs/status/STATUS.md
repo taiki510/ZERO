@@ -1,4 +1,4 @@
-最終更新：2026-12-08 565周（#420 を取り込み。#417 の順1の受入テストを qa、hazards.md の追記を analyst に起動。#419 は developer-418 の直しを待つ）
+最終更新：2026-12-08 566周（analyst-417 の PR #425 に clinical-safety レビューを起動。#419 は developer-418 の直し待ち。qa-417・developer-424・architect-423 は実行中）
 
 PMはサイクルの始めにこの節を読む。
 
