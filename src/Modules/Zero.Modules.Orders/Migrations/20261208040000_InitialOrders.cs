@@ -255,9 +255,10 @@ public sealed class InitialOrders : Migration
                 CONSTRAINT ak_prescription_version_number UNIQUE (tenant_id, prescription_id, version_number),
                 CONSTRAINT ak_prescription_version_request UNIQUE (tenant_id, finalized_by, finalize_request_id),
                 CONSTRAINT ck_prescription_version_version_number CHECK (version_number >= 1),
-                CONSTRAINT ck_prescription_version_supersedes CHECK (supersedes_version_id IS NULL OR version_number > 1),
+                CONSTRAINT ck_prescription_version_supersedes CHECK ((version_number = 1) = (supersedes_version_id IS NULL)),
                 CONSTRAINT ck_prescription_version_correction_reason CHECK (
-                    (supersedes_version_id IS NULL) = (correction_reason IS NULL) AND (correction_reason IS NULL OR length(btrim(correction_reason)) BETWEEN 1 AND 500)),
+                    (version_number = 1 AND correction_reason IS NULL)
+                    OR (version_number > 1 AND correction_reason IS NOT NULL AND length(btrim(correction_reason)) BETWEEN 1 AND 500)),
                 CONSTRAINT ck_prescription_version_content_complete CHECK (content_complete),
                 CONSTRAINT ck_prescription_version_finalized_by_author CHECK (finalized_by = author),
                 CONSTRAINT ck_prescription_version_finalized_from_revision CHECK (finalized_from_revision >= 1),
@@ -270,6 +271,7 @@ public sealed class InitialOrders : Migration
                     REFERENCES orders.prescription_version (tenant_id, id, prescription_id) ON DELETE RESTRICT
             );
             CREATE INDEX ix_prescription_version_tenant_id_patient_id ON orders.prescription_version (tenant_id, patient_id);
+            CREATE INDEX ix_prescription_version_tenant_id_content_id ON orders.prescription_version (tenant_id, content_id);
 
             -- 写した元は同じ患者の確定した版だけ（REQ-403 の4・5、CASE-01-S1。別の患者の版を写した処方は DB が拒む）
             ALTER TABLE orders.prescription ADD CONSTRAINT fk_prescription_copied_from FOREIGN KEY (tenant_id, copied_from_version_id, patient_id)
@@ -326,6 +328,30 @@ public sealed class InitialOrders : Migration
             CREATE TRIGGER prescription_draft_keep_identity
             BEFORE UPDATE ON orders.prescription_draft
             FOR EACH ROW EXECUTE FUNCTION orders.prescription_draft_keep_identity();
+            """);
+
+        // 下書きか確定した版が既に指している中身には、行も時点ごとの量も足させない（5.3節。REQ-404 の2の「DBでも」）。
+        // 中身は追記だけだが、行は別の表なので、INSERT だけで確定した処方に薬や時点を足せてしまう（#449 のコードのレビューの必須1）。
+        // 正しい流れは「中身 → 行 → 時点ごとの量 → 下書きの差し替え・版」の順に書くので、この守りに当たらない。文言に行の値を入れない。
+        // AFTER の行のトリガーにして、値の CHECK と外部キー（名前の順で先に動く）の拒否を先に出す（どの守りで止まったかを試験で見分けられるように）。
+        migrationBuilder.Sql($$"""
+            CREATE FUNCTION orders.prescription_content_sealed() RETURNS trigger
+            LANGUAGE plpgsql
+            AS $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM orders.prescription_draft d WHERE d.tenant_id = NEW.tenant_id AND d.content_id = NEW.content_id)
+                   OR EXISTS (SELECT 1 FROM orders.prescription_version v WHERE v.tenant_id = NEW.tenant_id AND v.content_id = NEW.content_id) THEN
+                    RAISE EXCEPTION USING ERRCODE = '{{OrdersModule.ContentSealedSqlState}}', MESSAGE = format('orders.%s：下書きか確定した版が指している中身には足せません（中身を新しく作る）', TG_TABLE_NAME);
+                END IF;
+                RETURN NEW;
+            END
+            $$;
+            CREATE TRIGGER prescription_line_content_sealed
+            AFTER INSERT ON orders.prescription_line
+            FOR EACH ROW EXECUTE FUNCTION orders.prescription_content_sealed();
+            CREATE TRIGGER prescription_line_timing_dose_content_sealed
+            AFTER INSERT ON orders.prescription_line_timing_dose
+            FOR EACH ROW EXECUTE FUNCTION orders.prescription_content_sealed();
             """);
 
         // 読み込んだマスタの版の行は、所有者を含むどの役割からも書き換え・削除・TRUNCATE できない（3.2節、13節の18）。
@@ -386,6 +412,7 @@ public sealed class InitialOrders : Migration
             DROP TABLE IF EXISTS orders.master_release;
             DROP FUNCTION IF EXISTS orders.master_row_immutable();
             DROP FUNCTION IF EXISTS orders.prescription_draft_keep_identity();
+            DROP FUNCTION IF EXISTS orders.prescription_content_sealed();
             """);
     }
 }

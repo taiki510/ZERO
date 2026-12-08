@@ -90,11 +90,16 @@ public sealed class Issue421PrescriptionDatabaseTests : OrdersTestBase
         var (draft, rev) = await CreateRxOkAsync(s.Physician, e1, p1);
         await SaveRxOkAsync(s.Physician, draft, p1, e1, rev, Line(m, 1, DrugA, null, null, null)); // 量のない行（complete = false）
         async Task<Guid> ContentOf(string sql, Guid id) => (Guid)(await ScalarAdminAsync(sql, ("i", id)))!;
+        // 行を足して確かめる先の、揃っていない中身。下書きも版もまだ指していない中身にする（指されている中身には行を足せない。5.3、ZR003）。
+        var unreferenced = (Guid)(await ScalarAdminAsync("""
+            INSERT INTO orders.prescription_content (id, tenant_id, prescription_id, patient_id, dispensing, complete, created_at, created_by)
+            VALUES (gen_random_uuid(), @t, @rx, @p, 'outside', false, now(), @by) RETURNING id
+            """, ("t", s.Tenant.Id), ("rx", Guid.Parse(draft)), ("p", Guid.Parse(p1)), ("by", s.PhysicianStaff.StaffId)))!;
         return new Fixture(s, m, p1, e1, p2, e2,
             Guid.Parse(rx1), Guid.Parse(v1), await ContentOf("SELECT content_id FROM orders.prescription_version WHERE id = @i", Guid.Parse(v1)),
             Guid.Parse(rx2), Guid.Parse(v2), await ContentOf("SELECT content_id FROM orders.prescription_version WHERE id = @i", Guid.Parse(v2)),
             Guid.Parse(draft), await ContentOf("SELECT content_id FROM orders.prescription_draft WHERE prescription_id = @i", Guid.Parse(draft)),
-            await ContentOf("SELECT content_id FROM orders.prescription_draft WHERE prescription_id = @i", Guid.Parse(draft)));
+            unreferenced);
     }
 
     private string App => Root.Database.ConnectionString;
@@ -170,6 +175,91 @@ public sealed class Issue421PrescriptionDatabaseTests : OrdersTestBase
             new Dictionary<string, object?> { ["r"] = f.DraftRx1 }, "ZR001");
     }
 
+    // ---------- 指されている中身には INSERT でも足せない（REQ-404 の2。5.3、ZR003。#449 のコードのレビューの必須1で実装者が足した） ----------
+
+    private const string ContentSealed = "ZR003";
+
+    [Theory]
+    [Trait("Req", "REQ-404-2")]
+    [Trait("Req", "REQ-320-3")]
+    [Trait("Hazard", "HZ-103")]
+    [InlineData("finalized-version")]
+    [InlineData("open-draft")]
+    public async Task REQ404_2_the_app_role_cannot_add_a_line_to_a_content_already_named_by_a_draft_or_a_finalized_version(string target)
+    {
+        var f = await FixtureAsync();
+        var before = await VersionFingerprintAsync(f.Version1.ToString());
+        var parameters = target == "finalized-version"
+            ? LineParams(f, ("content_id", f.Content1), ("content_complete", true), ("line_no", (short)7))
+            : LineParams(f, ("content_id", f.DraftContent1), ("line_no", (short)7));
+        await AssertRejectedAsync(App, f.S.Tenant.Id, LineInsert, parameters, ContentSealed);
+        Assert.Equal(before, await VersionFingerprintAsync(f.Version1.ToString()));
+
+        // 同じ行は、まだ誰も指していない中身になら足せる（拒んだのが行の値でなく「指されている」ことによると確かめる）
+        await AssertAcceptedAsync(App, f.S.Tenant.Id, LineInsert, LineParams(f, ("line_no", (short)7)));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-404-2")]
+    [Trait("Hazard", "HZ-103")]
+    public async Task REQ404_2_the_app_role_cannot_add_a_timing_dose_to_a_line_whose_content_is_already_named_by_a_draft_or_a_finalized_version()
+    {
+        var f = await FixtureAsync();
+        var t = f.S.Tenant.Id;
+        const string InsertTiming = """
+            INSERT INTO orders.prescription_line_timing_dose (tenant_id, content_id, line_no, line_dose_mode, unit_decimals, timing, amount)
+            VALUES (@tenant_id, @content_id, 9, 'per_timing', 0, @timing, 6)
+            """;
+        var line = LineParams(f, ("drug_code", DrugInsulin), ("drug_name", "架空インスリン注"), ("dose_mode", "per_timing"), ("dose_amount", null), ("dose_unit", "unit"), ("dose_unit_decimals", (short)0));
+        PostgresException? error = null;
+        await InTransactionAsync(App, t, async (c, tx) =>
+        {
+            // 中身 → 行 → 朝の量 → 下書きの差し替え、までは正しい流れ。差し替えた後に昼の量を足すのを拒む
+            Assert.Equal(1, await ExecAsync(c, tx, LineInsert, line));
+            Assert.Equal(1, await ExecAsync(c, tx, InsertTiming, ("tenant_id", t), ("content_id", f.IncompleteContent1), ("timing", "morning")));
+            Assert.Equal(1, await ExecAsync(c, tx, "UPDATE orders.prescription_draft SET content_id = @c, revision = revision + 1 WHERE prescription_id = @r",
+                ("c", f.IncompleteContent1), ("r", f.DraftRx1)));
+            try
+            {
+                await ExecAsync(c, tx, InsertTiming, ("tenant_id", t), ("content_id", f.IncompleteContent1), ("timing", "noon"));
+            }
+            catch (PostgresException e)
+            {
+                error = e;
+            }
+        });
+        Assert.Equal(ContentSealed, error?.SqlState);
+    }
+
+    // ---------- 版の番号と supersedes・訂正の理由（記録の版と同じ CHECK。5.3） ----------
+
+    private const string InsertVersionOf = """
+        INSERT INTO orders.prescription_version (id, tenant_id, prescription_id, patient_id, version_number, supersedes_version_id, correction_reason,
+            content_id, content_complete, author, finalized_by, finalized_at, finalized_from_revision, finalize_request_id, patient_demographics_version, acknowledged_note_lines)
+        VALUES (gen_random_uuid(), @t, @rx, @p, @n, @sup, @reason, @c, true, @by, @by, now(), 1, gen_random_uuid(), 1, '{}')
+        """;
+
+    [Theory]
+    [Trait("Req", "REQ-404-2")]
+    [Trait("Hazard", "HZ-103")]
+    [InlineData(9, false, null)] // 訂正の理由も supersedes もない2つ目の「今の確定版」
+    [InlineData(2, false, "訂正")] // supersedes のない版2
+    [InlineData(2, true, null)] // 訂正の理由のない版2
+    [InlineData(2, true, "  ")] // 空白だけの理由
+    [InlineData(1, true, "訂正")] // 版1が前の版を指す
+    public async Task REQ404_2_a_version_without_the_supersedes_and_reason_pair_of_the_record_versions_is_refused_by_a_check(int number, bool supersedes, string? reason)
+    {
+        var f = await FixtureAsync();
+        var by = f.S.PhysicianStaff.StaffId;
+        Dictionary<string, object?> Values(int n, Guid? sup, string? why) =>
+            P(("t", f.S.Tenant.Id), ("rx", f.Rx1), ("p", Guid.Parse(f.P1)), ("n", n), ("sup", sup), ("reason", why), ("c", f.Content1), ("by", by));
+        await AssertRejectedAsync(App, f.S.Tenant.Id, InsertVersionOf, Values(number, supersedes ? f.Version1 : null, reason), Check);
+
+        // 前の版を指し、理由のある版2は CHECK を通る（REQ-405 の訂正の形。拒んだのが組の誤りによると確かめる）
+        await AssertAcceptedAsync(App, f.S.Tenant.Id, InsertVersionOf, Values(2, f.Version1, "訂正"));
+        Assert.Equal(2, await CountRxVersionsAsync(f.S.Tenant));
+    }
+
     // ---------- マスタの版は書き換えない（3.2、ZR002） ----------
 
     [Theory]
@@ -214,7 +304,7 @@ public sealed class Issue421PrescriptionDatabaseTests : OrdersTestBase
     private const string InsertVersion = """
         INSERT INTO orders.prescription_version (id, tenant_id, prescription_id, patient_id, version_number, supersedes_version_id, correction_reason,
             content_id, content_complete, author, finalized_by, finalized_at, finalized_from_revision, finalize_request_id, patient_demographics_version, acknowledged_note_lines)
-        VALUES (gen_random_uuid(), @t, @rx, @p, 9, NULL, NULL, @c, @cc, @by, @by, now(), 1, gen_random_uuid(), 1, '{}')
+        VALUES (gen_random_uuid(), @t, @rx, @p, 1, NULL, NULL, @c, @cc, @by, @by, now(), 1, gen_random_uuid(), 1, '{}')
         """;
 
     private const string InsertPrescription = """
@@ -246,9 +336,10 @@ public sealed class Issue421PrescriptionDatabaseTests : OrdersTestBase
         await AssertAcceptedAsync(App, t, InsertContent, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P1)), ("complete", false), ("by", by)));
         await AssertRejectedAsync(App, t, InsertContent, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P2)), ("complete", false), ("by", by)), ForeignKey);
 
-        // 版：処方 rx1 の版が、P1' の処方の中身を指す／患者だけ P1' にする／揃っていない中身を指す
-        await AssertRejectedAsync(App, t, InsertVersion, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P1)), ("c", f.Content2), ("cc", true), ("by", by)), ForeignKey);
-        await AssertRejectedAsync(App, t, InsertVersion, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P2)), ("c", f.Content1), ("cc", true), ("by", by)), ForeignKey);
+        // 版：P1 の処方の版1が、P1' の処方の中身を指す／患者だけ P1' にする／揃っていない中身を指す
+        // （版のまだない処方 DraftRx1 に版1を入れる形。版の番号と supersedes の CHECK に先に当たらないようにする）
+        await AssertRejectedAsync(App, t, InsertVersion, P(("t", t), ("rx", f.DraftRx1), ("p", Guid.Parse(f.P1)), ("c", f.Content2), ("cc", true), ("by", by)), ForeignKey);
+        await AssertRejectedAsync(App, t, InsertVersion, P(("t", t), ("rx", f.DraftRx1), ("p", Guid.Parse(f.P2)), ("c", f.Content1), ("cc", true), ("by", by)), ForeignKey);
         await AssertRejectedAsync(App, t, InsertVersion, P(("t", t), ("rx", f.DraftRx1), ("p", Guid.Parse(f.P1)), ("c", f.IncompleteContent1), ("cc", true), ("by", by)), ForeignKey);
         await AssertRejectedAsync(App, t, InsertVersion, P(("t", t), ("rx", f.DraftRx1), ("p", Guid.Parse(f.P1)), ("c", f.IncompleteContent1), ("cc", false), ("by", by)), Check, ForeignKey);
 

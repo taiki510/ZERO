@@ -32,6 +32,9 @@ public static class OrdersModule
     /// <summary>読み込んだマスタの版の行の書き換え・削除を拒むトリガーが出す SQLSTATE（3.2節）。</summary>
     public const string MasterImmutableSqlState = "ZR002";
 
+    /// <summary>下書きか確定した版が指している中身に、行・時点ごとの量を足すのを拒むトリガーが出す SQLSTATE（5.3節）。</summary>
+    public const string ContentSealedSqlState = "ZR003";
+
     /// <summary>
     /// 追記だけの表（zero_app に UPDATE・DELETE・TRUNCATE・TRIGGER を与えない）。起動時の確かめ（Zero.Api の DatabaseRoleGuard の条件7）が確かめる（5.1節）。
     /// </summary>
