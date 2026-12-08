@@ -105,8 +105,25 @@ public abstract class Issue429Base : BillingLinkTestBase
 
     // ---------- 持ち主の設定（4.3） ----------
 
-    protected async Task<(Browser Browser, TestStaff Staff)> AdminOfAsync(Setup s) =>
-        await LoginStaffAsync(s.Tenant, "test-user-21", "架空 管理者", Role.Admin);
+    private readonly Dictionary<Guid, (Browser Browser, TestStaff Staff)> _admins = [];
+
+    /// <summary>その医療機関の管理者（同じ利用者を使い回す。呼ぶたびに同じ test-user-21 を作ると2回目以降が重複で落ちる）。</summary>
+    protected async Task<(Browser Browser, TestStaff Staff)> AdminOfAsync(Setup s)
+    {
+        if (!_admins.TryGetValue(s.Tenant.Id, out var admin))
+            _admins[s.Tenant.Id] = admin = await LoginStaffAsync(s.Tenant, "test-user-21", "架空 管理者", Role.Admin);
+        return admin;
+    }
+
+    /// <summary>JSON の中の文字列と数の値を、逃がし書き（\uXXXX）にせず元の文字のまま並べた文字列にする（語が含まれるかを比べるため。全角の空白も逃がされるので ToJsonString は使えない）。</summary>
+    protected static string Plain(JsonNode? node) => node switch
+    {
+        null => "",
+        JsonObject o => string.Join("\n", o.Select(kv => kv.Key + "=" + Plain(kv.Value))),
+        JsonArray a => string.Join("\n", a.Select(Plain)),
+        JsonValue v => v.TryGetValue<string>(out var str) ? str : v.ToJsonString(),
+        _ => node.ToJsonString(),
+    };
 
     protected async Task<HttpResponseMessage> PutOwnerAsync(Browser admin, Setup s, string? owner)
     {

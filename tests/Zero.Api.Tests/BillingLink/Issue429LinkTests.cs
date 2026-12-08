@@ -39,7 +39,7 @@ public sealed class Issue429LinkTests : Issue429Base
         Assert.Equal("match", (string?)item["identityMatch"]);
         Assert.Equal(r.P.PatientId, (string?)item["zeroPatient"]?["patientId"]);
         Assert.Null((string?)item["linkedEncounterId"]);
-        var text = item.ToJsonString();
+        var text = Plain(item);
         Assert.Contains(r.P.NameKana, text, StringComparison.Ordinal); // 2つの識別情報を並べて示す（レセコンの側と ZERO の側）
         // 6.2・6.4：相手の側の患者番号・氏名カナ・生年月日はログに出さない（一覧の成功の経路）
         AssertNoWordInLogs(r.Number, r.P.NameKana, r.P.BirthDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
@@ -332,7 +332,7 @@ public sealed class Issue429LinkTests : Issue429Base
         await SetOwnerAsync(b, ReceiptSystemOwner);
         var items = await ReceiptItemsOkAsync(b.Clerk, r.Today);
         Assert.Empty(items);
-        Assert.DoesNotContain(r.P.NameKana, items.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(r.P.NameKana, Plain(items), StringComparison.Ordinal);
     }
 
     [Fact]
