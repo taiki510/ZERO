@@ -5,7 +5,7 @@
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 import type { PatientId } from '../patients/patientId'
-import { parseBillingView, type BillingView } from '../reception/api'
+import { parseBillingView, parseMedicalDataView, type BillingView, type MedicalDataView } from '../reception/api'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -37,9 +37,9 @@ function list(value: unknown): unknown[] {
 export type AttemptMode = 'send' | 'inquire'
 
 /** 試行の結果の分類（billing-link.md 5.2節。結果がなければ null）。 */
-export type AttemptOutcome = 'accepted' | 'rejected' | 'auth_failure' | 'other_terminal_in_use' | 'not_delivered' | 'unknown' | 'found' | 'found_different' | 'not_found'
+export type AttemptOutcome = 'accepted' | 'accepted_with_warning' | 'partial' | 'rejected' | 'auth_failure' | 'other_terminal_in_use' | 'not_delivered' | 'unknown' | 'found' | 'found_different' | 'not_found'
 
-const outcomes: readonly string[] = ['accepted', 'rejected', 'auth_failure', 'other_terminal_in_use', 'not_delivered', 'unknown', 'found', 'found_different', 'not_found']
+const outcomes: readonly string[] = ['accepted', 'accepted_with_warning', 'partial', 'rejected', 'auth_failure', 'other_terminal_in_use', 'not_delivered', 'unknown', 'found', 'found_different', 'not_found']
 
 export type Attempt = {
   readonly attemptNumber: number
@@ -95,7 +95,13 @@ export function parseState(value: unknown): BillingState {
 /** 受付の結び付け（画面B に出す中身。billing-link-m3-ui.md 6.2・10節の2）。 */
 export type VisitLink = { readonly externalVisitRef: string; readonly owner: 'zero' | 'receipt_system'; readonly linkedAt: string; readonly linkedBy: StaffRef }
 
-export type Ledger = { readonly state: BillingState; readonly attempts: readonly Attempt[]; readonly visitLink: VisitLink | null }
+export type Ledger = {
+  readonly state: BillingState
+  readonly attempts: readonly Attempt[]
+  readonly visitLink: VisitLink | null
+  /** 中途データの送信の状態（billing-medical-data.md 6.3。来院の送信の状態とまとめない）。古い応答では null。 */
+  readonly medicalData?: MedicalDataView | null
+}
 
 function visitLink(value: unknown): VisitLink | null {
   if (value === null || value === undefined) return null
@@ -147,7 +153,7 @@ export function fetchLedger(encounterId: string): Promise<ApiResult<Ledger>> {
     const link = visitLink(r.visitLink)
     // 会計連携の形と結び付けの有無は、台帳の応答の値で決める（サーバーが受付ごとに決める。10節の2）。
     const state = { ...parseState(r.state), mode: r.mode === 'receipt_visit_link' ? ('receipt_visit_link' as const) : ('submission' as const), linked: link !== null }
-    return { state, attempts: list(r.attempts).map(attempt), visitLink: link }
+    return { state, attempts: list(r.attempts).map(attempt), visitLink: link, medicalData: parseMedicalDataView(r.medicalData) }
   })
 }
 

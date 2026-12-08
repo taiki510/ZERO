@@ -1,0 +1,32 @@
+{
+  "comment": "ZERO の架空の医薬品・用法のマスタ（docs/specs/prescriptions.md 3.2節、オーナー判断 #64）。すべて架空。2026.12.2 で請求用コード（claimCode。架空の9桁で 99 から始める。実在の請求用コードと重ならない。billing-medical-data.md 4.5）を足した。実在の製品名・会社名・YJコード・HOT を使わない。量の上限・禁忌などの判定に使う項目は置かない（4.6節）。",
+  "source": "ZERO架空マスタ",
+  "version": "2026.12.2",
+  "publishedOn": "2026-12-01",
+  "drugs": [
+    { "code": "ZX0001", "claimCode": "990000101", "name": "架空薬A錠 250", "nameKana": "カクウヤクエージョウ250", "productUnit": "tablet", "strength": { "amount": "250", "unit": "mg" }, "route": "oral", "available": true,
+      "units": [ { "code": "tablet", "label": "錠", "substance": "product", "decimals": 1 }, { "code": "mg", "label": "mg", "substance": "ingredient", "decimals": 0 } ] },
+    { "code": "ZX0002", "claimCode": "990000102", "name": "架空経口血糖降下薬X錠 50", "nameKana": "カクウケイコウケットウコウカヤクエックスジョウ50", "productUnit": "tablet", "strength": { "amount": "50", "unit": "mg" }, "route": "oral", "available": true,
+      "units": [ { "code": "tablet", "label": "錠", "substance": "product", "decimals": 1 }, { "code": "mg", "label": "mg", "substance": "ingredient", "decimals": 0 } ] },
+    { "code": "ZX0003", "claimCode": "990000103", "name": "架空降圧薬Y錠 5", "nameKana": "カクウコウアツヤクワイジョウ5", "productUnit": "tablet", "strength": { "amount": "5", "unit": "mg" }, "route": "oral", "available": true,
+      "units": [ { "code": "tablet", "label": "錠", "substance": "product", "decimals": 1 }, { "code": "mg", "label": "mg", "substance": "ingredient", "decimals": 1 } ] },
+    { "code": "ZX0004", "claimCode": "990000104", "name": "架空降圧薬Z錠 10", "nameKana": "カクウコウアツヤクゼットジョウ10", "productUnit": "tablet", "strength": { "amount": "10", "unit": "mg" }, "route": "oral", "available": true,
+      "units": [ { "code": "tablet", "label": "錠", "substance": "product", "decimals": 1 }, { "code": "mg", "label": "mg", "substance": "ingredient", "decimals": 1 } ] },
+    { "code": "ZX0005", "claimCode": "990000105", "name": "架空脂質低下薬W錠", "nameKana": "カクウシシツテイカヤクダブリュージョウ", "productUnit": "tablet", "strength": null, "route": "oral", "available": true,
+      "units": [ { "code": "tablet", "label": "錠", "substance": "product", "decimals": 1 } ] },
+    { "code": "ZX0006", "claimCode": "990000106", "name": "架空胃薬Vカプセル", "nameKana": "カクウイグスリブイカプセル", "productUnit": "capsule", "strength": null, "route": "oral", "available": true,
+      "units": [ { "code": "capsule", "label": "カプセル", "substance": "product", "decimals": 0 } ] },
+    { "code": "ZX0101", "claimCode": "990000201", "name": "架空インスリン注U", "nameKana": "カクウインスリンチュウユー", "productUnit": "unit", "strength": null, "route": "injection", "available": true,
+      "units": [ { "code": "unit", "label": "単位", "substance": "product", "decimals": 0 } ] },
+    { "code": "ZX0901", "claimCode": "990000901", "name": "架空旧薬S錠（販売中止）", "nameKana": "カクウキュウヤクエスジョウ", "productUnit": "tablet", "strength": null, "route": "oral", "available": false,
+      "units": [ { "code": "tablet", "label": "錠", "substance": "product", "decimals": 1 } ] }
+  ],
+  "usages": [
+    { "code": "ZU0101", "name": "1日1回 朝食後", "timings": ["morning"], "timesPerDay": 1, "durationKind": "days", "available": true },
+    { "code": "ZU0102", "name": "1日2回 朝夕食後", "timings": ["morning", "evening"], "timesPerDay": 2, "durationKind": "days", "available": true },
+    { "code": "ZU0103", "name": "1日3回 毎食後", "timings": ["morning", "noon", "evening"], "timesPerDay": 3, "durationKind": "days", "available": true },
+    { "code": "ZU0104", "name": "1日1回 寝る前", "timings": ["bedtime"], "timesPerDay": 1, "durationKind": "days", "available": true },
+    { "code": "ZU0201", "name": "1日3回 毎食直前", "timings": ["morning", "noon", "evening"], "timesPerDay": 3, "durationKind": "days", "available": true },
+    { "code": "ZU0900", "name": "頓用 痛いとき", "timings": [], "timesPerDay": null, "durationKind": "times", "available": true }
+  ]
+}

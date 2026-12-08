@@ -45,6 +45,8 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         // 名前の決まりの外の部品も調べる（fhir-read-api.md 4.1節。v0.3 の #410 のセキュリティのレビュー）。模擬の相手は Kernel と BillingLink（csproj の注釈どおり）。
         // 組み立ての部品 Zero.Api は各モジュールと模擬の相手を参照する。読みの口の契約（Zero.Contracts.FhirRead）は含めない。
         ["Zero.ReceiptSystem.Mock"] = ["Zero.Kernel", "Zero.Modules.BillingLink"],
+        // ORCA の部品（#430、billing-medical-data.md 5.1）。今は結果コードの分け方だけで、Kernel と BillingLink（部品の型）だけを参照する。
+        ["Zero.ReceiptSystem.Orca"] = ["Zero.Kernel", "Zero.Modules.BillingLink"],
         ["Zero.Api"] =
         [
             "Zero.Kernel", "Zero.Modules.Platform", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception",

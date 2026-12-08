@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Zero.Api\Zero.Api.csproj" />
+    <!-- ORCA の結果コードの分け方の試験（#430、billing-medical-data.md 5.1。MD-10）。 -->
+    <ProjectReference Include="..\..\src\Zero.ReceiptSystem.Orca\Zero.ReceiptSystem.Orca.csproj" />
   </ItemGroup>
 
   <ItemGroup>

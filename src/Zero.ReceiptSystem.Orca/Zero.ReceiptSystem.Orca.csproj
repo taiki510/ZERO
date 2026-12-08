@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Zero.ReceiptSystem.Orca</RootNamespace>
+  </PropertyGroup>
+
+  <!--
+    ORCA の部品（docs/specs/billing-medical-data.md 3節の10・5.1）。BL-4 では、応答の結果コード（Api_Result）を部品の結果の種類に分ける純粋な関数だけを置く。
+    通信・XML の組み立て・登録は M4。参照してよいのは Kernel と BillingLink（部品の型）だけ。製品の組み立て（Zero.Api）はまだ参照しない（BillingLink:Adapter は mock だけ）。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\Modules\Zero.Modules.BillingLink\Zero.Modules.BillingLink.csproj" />
+  </ItemGroup>
+
+</Project>

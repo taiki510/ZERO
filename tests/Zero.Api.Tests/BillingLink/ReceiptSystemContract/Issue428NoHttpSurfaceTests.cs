@@ -22,10 +22,18 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 public sealed class Issue428NoHttpSurfaceTests : BillingLinkTestBase
 {
     /// <summary>部品の口（billing-link-m3.md 5節）。</summary>
-    private static readonly string[] AdapterMethods = ["SubmitVisitAsync", "FindVisitAsync", "ListVisitsAsync", "MarkAwaitingBillingAsync"];
+    private static readonly string[] AdapterMethods =
+    [
+        "SubmitVisitAsync", "FindVisitAsync", "ListVisitsAsync", "MarkAwaitingBillingAsync",
+        "SubmitMedicalDataAsync", "FindMedicalDataAsync", "DeleteMedicalDataAsync", // #430（billing-medical-data.md 5節の口）
+    ];
 
     /// <summary>main に前からある、試験のコードが使う観察の口（billing-link.md 10.1）。#428 の試験用の手段はここに足さない。</summary>
-    private static readonly string[] ObservationMethods = ["Received", "PendingCalls", "Reset"];
+    private static readonly string[] ObservationMethods =
+    [
+        "Received", "PendingCalls", "Reset",
+        "ReceivedMedicalData", "AwaitingBillingMarks", // #430（billing-medical-data.md 5.2 の観察の口。読むだけ。手で置く・故障の手段は MockReceiptSystemControl）
+    ];
 
     private static readonly string[] ObjectMethods = ["Equals", "GetHashCode", "ToString", "GetType"];
 
@@ -155,7 +163,11 @@ public sealed class Issue428NoHttpSurfaceTests : BillingLinkTestBase
     public void AC8_the_test_means_are_not_on_the_adapter_interface_the_product_resolves()
     {
         var port = BillingReflection.Find("IReceiptSystemAdapter");
-        var allowed = new[] { "SubmitVisitAsync", "FindVisitAsync", "ListVisitsAsync", "MarkAwaitingBillingAsync" }; // billing-link-m3.md 5節の口
+        var allowed = new[]
+        {
+            "SubmitVisitAsync", "FindVisitAsync", "ListVisitsAsync", "MarkAwaitingBillingAsync", // billing-link-m3.md 5節の口
+            "SubmitMedicalDataAsync", "FindMedicalDataAsync", "DeleteMedicalDataAsync", // billing-medical-data.md 5節の口（#430）
+        };
 
         var extra = port.GetMethods().Select(m => m.Name).Where(n => !allowed.Contains(n)).ToList();
 

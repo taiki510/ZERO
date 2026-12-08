@@ -386,8 +386,14 @@ visit-flow.md 9.3 のとおり（出すのは相関ID・操作の種類・送信
 | `OtherInsuranceCombinationVisitAlreadyThere`（保険組合せの違う受付がある） | 受理（16 にしない） | 同上 | M3B-11 |
 | `PatientIdentityMissing`（レセコンの受付の患者の識別情報が欠ける） | （その鍵に受付があるので16） | 一覧の行の識別情報が `null` | M3B-12：`not_comparable` |
 | `PatientKanaOutsideZeroRules`（氏名カナが ZERO の規則に外れる） | （同上） | 一覧の行の氏名カナが半角カナ（模擬はそのまま返す。境目の検証は BL-3 で置く）。生年月日はある。一覧全体は `Listed` のまま | M3B-12：その行は落ちず `not_comparable` |
+| `MedicalDataStoredThenTimeout`（#430。billing-medical-data.md 5.2 の (a)） | 中途データの1回目：記憶に残してから `Unknown(Timeout)` | `FindMedicalDataAsync` で見つかる（登録の時刻は試行の中） | MD-07：不明 → 照会 → 受理 |
+| `MedicalDataLostTimeout`（(b)） | 中途データの1回目：記憶に残さず `Unknown(Timeout)`。2回目から受理 | 見つからない | MD-07：不明 → 照会で見つからない → 送り直して受理 |
+| `MedicalDataAcceptedWithWarning`（(c)） | 中途データを `AcceptedWithWarning`（符号 `W01`） | ふつう | MD-09・MD-11 |
+| `MedicalDataPartialDrugsOnly`（(d)） | 中途データを記憶に残して `Partial(Drugs)`（ORCA の結果 21 の形） | ふつう | MD-08 |
+| `VisitAcceptedWithWarning`（(e)） | 来院の送信を記憶に残して `AcceptedWithWarning`（符号 `K2`。ORCA の acceptmodv2 01 の形） | ふつう | MD-09：警告つき受理でも結び付けができ、中途データを送れる |
+| `AwaitingBillingMarkUnknown`（(f)） | ふつう | ― （`MarkAwaitingBillingAsync` の1回目が `Unknown(Timeout)`。2回目から付く） | MD-11：印が付かなくても受理のまま、付け直せる |
 
-同じ手段の型に、知る符号を入れる（`Know`・`KnowForEveryTenant`）、同じ鍵に受付時刻の違う2つの受付を作る（`AddTwoVisitsOnSameKey`。M3B-06）、レセコンの側で受付を作る（`CreateReceiptSideVisit`。持ち主が `receipt_system` の試験用。BL-3）、レセコンの側を直す（`FixReceiptSide`。M3B-04）、レセコンの側で受付を取り消す（`CancelReceiptSide`）を置く。製品のコードでこの型を使ってよいのは、開発の環境の組み立て（`KnowForEveryTenant` だけ）で、試験 `Issue428ControlUsageTests` がソースで見る。警告つきの成功（`K1`〜`K3`）は模擬に足さない（#275 の報告 3節。BL-4 で ORCA の見本を読んで確かめる）。
+同じ手段の型に、知る符号を入れる（`Know`・`KnowForEveryTenant`）、同じ鍵に受付時刻の違う2つの受付を作る（`AddTwoVisitsOnSameKey`。M3B-06）、レセコンの側で受付を作る（`CreateReceiptSideVisit`。持ち主が `receipt_system` の試験用。BL-3）、レセコンの側を直す（`FixReceiptSide`。M3B-04）、レセコンの側で受付を取り消す（`CancelReceiptSide`）を置く。製品のコードでこの型を使ってよいのは、開発の環境の組み立て（`KnowForEveryTenant` だけ）で、試験 `Issue428ControlUsageTests` がソースで見る。警告つきの成功（`K1`〜`K3`）は模擬に足さない（#275 の報告 3節。BL-4 で ORCA の見本を読んで確かめる）。#430（BL-4）で、中途データの試験の手段（`PlaceMedicalData`・`MarkMedicalDataBilled`・`FailMedicalDataList`・`RestoreMedicalDataList`）を同じ型に足し、上の表の (a)〜(f) を `Arrange` の故障に足した（billing-medical-data.md 5.2）。中途データの模擬の振る舞い（エラー80 を `Unknown(DuplicateSuspected, "80")`、明細が空の送信を `Rejected("E02")`、会計済みの削除を `Rejected("E31")`）は `MockMedicalData.cs` にある。
 
 visit-flow.md 7.5 からの変更：`99001`・`99002` を「すぐ `Unknown(Timeout)` を返す」から「本当に応答しない」に変える（BillingLink の上限と読み替えの経路を通すため。すぐ返す形は `99007` に残す）。`99006`〜`99009` と、範囲の `99010`〜`99029` を足す。
 

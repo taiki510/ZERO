@@ -183,6 +183,11 @@ public enum UnknownCause
     /// BillingLink だけが付ける。部品が返したら検証を経ていない値として malformed_response に読み替える。
     /// </summary>
     EncounterAlreadyLinked,
+
+    /// <summary>
+    /// 相手が警告（ORCA の K で始まる結果）を返したが、その警告の意味を確かめていない（登録されたかどうか分からない。照会に回す。billing-medical-data.md 5.1）。
+    /// </summary>
+    UnrecognizedWarning,
 }
 
 /// <summary>
@@ -238,6 +243,15 @@ public abstract record ReceiptSubmitOutcome
 
     /// <summary>受け付けた。</summary>
     public sealed record Accepted(ExternalVisitRef Reference) : ReceiptSubmitOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>
+    /// 警告つきで受け付けた（billing-medical-data.md 6.5。意味を確かめた警告の符号だけ。ORCA では acceptmodv2 01 の K2）。受理と同じく結び付けを作るが、
+    /// 状態は「警告つき受理」で受理と同じ見た目にしない。
+    /// </summary>
+    public sealed record AcceptedWithWarning(ExternalVisitRef Reference, ReceiptErrorCode Warning) : ReceiptSubmitOutcome
     {
         protected override bool PrintMembers(StringBuilder builder) => false;
     }
@@ -392,4 +406,19 @@ public interface IReceiptSystemAdapter
     /// BL-2（#428）で口に足し、BL-3（#429）の送る前の確かめと照合で使う。
     /// </summary>
     Task<ReceiptVisitListOutcome> ListVisitsAsync(ReceiptVisitListQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 中途データ（処方の明細）の送信（billing-medical-data.md 5節。BL-4）。明細を相手の形に直すときに量を計算しない。表せない明細は
+    /// <c>Rejected(item-not-representable)</c>。同じ日・同じ診療科の2回目（ORCA のエラー80）は <c>Unknown(DuplicateSuspected)</c>。
+    /// </summary>
+    Task<ReceiptMedicalDataOutcome> SubmitMedicalDataAsync(ReceiptMedicalDataSubmission submission, CancellationToken cancellationToken);
+
+    /// <summary>鍵（患者番号・診療日・診療科）の中途データを、開かれたもの・会計まで済んだものも含めてすべて返す。一部だけを返さず、読み切れなければ Unknown。</summary>
+    Task<ReceiptMedicalDataListOutcome> FindMedicalDataAsync(ReceiptMedicalDataQuery query, CancellationToken cancellationToken);
+
+    /// <summary>中途データの削除（口と模擬の実装は BL-4。使うのは BL-5）。</summary>
+    Task<ReceiptMedicalDataDeleteOutcome> DeleteMedicalDataAsync(ReceiptMedicalDataDeletion deletion, CancellationToken cancellationToken);
+
+    /// <summary>レセコンの受付に「会計待ち」の印を付ける（receipt_system の医療機関で、中途データが受理された後。billing-medical-data.md 6.6）。</summary>
+    Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, CancellationToken cancellationToken);
 }

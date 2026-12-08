@@ -12,7 +12,7 @@ import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
 import { Dialog, Notice, PatientNumber } from '../patients/ui'
 import { fetchEncounter, type EncounterDetail } from '../reception/api'
-import { billingCell, formatTime, statusLabels, visitKindLabels } from '../reception/format'
+import { billingCell, formatTime, medicalDataText, statusLabels, visitKindLabels } from '../reception/format'
 import { guideOf, outcomeLabel } from './format'
 import {
   externalNumberPattern,
@@ -631,6 +631,15 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
             {guide.text}
           </p>
         )}
+        {/* 中途データの状態（billing-medical-data.md 6.3〜6.6）。不明の間は、レセコンで中途データを手で入れないよう示す（6.4。HZ-107）。 */}
+        {(() => {
+          const md = medicalDataText(ledger?.medicalData)
+          return md === null ? null : (
+            <p id="billing-medical-data" className={md.attention ? 'billing-attention billing-guide' : 'billing-guide'}>
+              中途データ（処方）：{md.text}
+            </p>
+          )
+        })()}
         {showSameDay !== null && (
           <div className="billing-attention billing-guide">
             <p>{sameDayText(showSameDay)}</p>

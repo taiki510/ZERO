@@ -360,16 +360,7 @@ internal static class ReceptionEndpoints
 
     private static object BillingJson(BillingLinkStatusView view) => new
     {
-        status = view.Status switch
-        {
-            BillingLinkStatus.NotSubmitted => "not_submitted",
-            BillingLinkStatus.Sending => "sending",
-            BillingLinkStatus.Accepted => "accepted",
-            BillingLinkStatus.Rejected => "rejected",
-            BillingLinkStatus.Unknown => "unknown",
-            BillingLinkStatus.Conflict => "conflict",
-            _ => throw new ArgumentOutOfRangeException(nameof(view)),
-        },
+        status = StatusCode(view.Status),
         differentItems = view.DifferentItems,
         previousAttemptNotDelivered = view.PreviousAttemptNotDelivered,
         rejectionCategory = view.RejectionCategory switch
@@ -387,6 +378,36 @@ internal static class ReceptionEndpoints
         mode = view.Mode == BillingLinkMode.ReceiptVisitLink ? "receipt_visit_link" : "submission",
         linked = view.Linked,
         unknownCause = view.UnknownCause,
+
+        // 警告つき受理の符号・一部だけ登録の残った部分と、中途データの状態（billing-medical-data.md 6.3。来院の状態とまとめない）。
+        warningCode = view.WarningCode,
+        partialRegistered = view.PartialRegistered,
+        medicalData = view.MedicalData is { } md ? MedicalDataJson(md) : null,
+    };
+
+    private static object MedicalDataJson(BillingLinkStatusView view) => new
+    {
+        status = StatusCode(view.Status),
+        differentItems = view.DifferentItems,
+        previousAttemptNotDelivered = view.PreviousAttemptNotDelivered,
+        needsInquiry = view.NeedsInquiry,
+        unknownCause = view.UnknownCause,
+        warningCode = view.WarningCode,
+        partialRegistered = view.PartialRegistered,
+        awaitingBillingMark = view.AwaitingBillingMark,
+    };
+
+    private static string StatusCode(BillingLinkStatus status) => status switch
+    {
+        BillingLinkStatus.NotSubmitted => "not_submitted",
+        BillingLinkStatus.Sending => "sending",
+        BillingLinkStatus.Accepted => "accepted",
+        BillingLinkStatus.Rejected => "rejected",
+        BillingLinkStatus.Unknown => "unknown",
+        BillingLinkStatus.Conflict => "conflict",
+        BillingLinkStatus.AcceptedWithWarning => "accepted_with_warning",
+        BillingLinkStatus.Partial => "partial",
+        _ => throw new ArgumentOutOfRangeException(nameof(status)),
     };
 
     // ---- 受付1件 ----

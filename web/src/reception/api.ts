@@ -50,7 +50,7 @@ function visitKind(value: unknown): VisitKind {
 
 /** 連携の状態（visit-flow.md 4.2節の BillingLinkStatusView）。 */
 export type BillingView = {
-  readonly status: 'not_submitted' | 'sending' | 'accepted' | 'rejected' | 'unknown' | 'conflict'
+  readonly status: BillingStatus
   /** 相違（conflict）のときだけ：違う項目（billing-link-m3.md 6.3）。それ以外は空。 */
   readonly differentItems?: readonly DifferentItem[]
   readonly previousAttemptNotDelivered: boolean
@@ -70,16 +70,55 @@ export type BillingView = {
   readonly linked: boolean
   /** 不明のときの原因（encounter_already_linked など。なければ null）。 */
   readonly unknownCause: string | null
+  /** 警告つき受理のときだけ：レセコンの警告の符号（billing-medical-data.md 6.5）。 */
+  readonly warningCode?: string | null
+  /**
+   * 中途データ（処方）の送信の状態（billing-medical-data.md 6.3。来院の送信の状態とまとめない）。受付一覧と画面B の口が返す。
+   * 古い応答・中途データの状態そのものでは null。
+   */
+  readonly medicalData?: MedicalDataView | null
 }
 
-/** 相違の違う項目（担当医・診療科・受付時刻）。 */
-export type DifferentItem = 'physician' | 'department' | 'visit_time'
+/** 連携の状態の値（visit-flow.md 5.3、billing-medical-data.md 6.3 の警告つき受理・一部だけ登録）。 */
+export type BillingStatus = 'not_submitted' | 'sending' | 'accepted' | 'accepted_with_warning' | 'partial' | 'rejected' | 'unknown' | 'conflict'
+
+const billingStatuses: readonly string[] = ['not_submitted', 'sending', 'accepted', 'accepted_with_warning', 'partial', 'rejected', 'unknown', 'conflict']
+
+/** 中途データの送信の状態（billing-medical-data.md 6.3・6.6）。 */
+export type MedicalDataView = {
+  readonly status: BillingStatus
+  /** 未送信で、前回の送信・送り直しが届かなかった（照会で見つからなかったを含む。billing-medical-data.md 6.3）。 */
+  readonly previousAttemptNotDelivered: boolean
+  readonly needsInquiry: boolean
+  readonly warningCode: string | null
+  /** 一部だけ登録のときに相手に残った部分（drugs・diseases）。 */
+  readonly partialRegistered: readonly string[]
+  /** 「会計待ち」の印（marked・failed・not_tried）。 */
+  readonly awaitingBillingMark: string | null
+}
+
+export function parseMedicalDataView(value: unknown): MedicalDataView | null {
+  if (value === null || value === undefined) return null
+  const r = rec(value)
+  if (typeof r.status !== 'string' || !billingStatuses.includes(r.status)) throw new UnexpectedResponseError('中途データの状態の形が違います')
+  return {
+    status: r.status as BillingStatus,
+    previousAttemptNotDelivered: r.previousAttemptNotDelivered === true,
+    needsInquiry: r.needsInquiry === true,
+    warningCode: typeof r.warningCode === 'string' ? r.warningCode : null,
+    partialRegistered: Array.isArray(r.partialRegistered) ? r.partialRegistered.filter((x): x is string => typeof x === 'string') : [],
+    awaitingBillingMark: typeof r.awaitingBillingMark === 'string' ? r.awaitingBillingMark : null,
+  }
+}
+
+/** 相違の違う項目（担当医・診療科・受付時刻。中途データでは登録の時刻）。 */
+export type DifferentItem = 'physician' | 'department' | 'visit_time' | 'registered_at'
 
 function differentItems(value: unknown, status: BillingView['status']): readonly DifferentItem[] {
   if (status !== 'conflict') return []
   if (!Array.isArray(value) || value.length === 0) throw new UnexpectedResponseError('相違の項目の形が違います')
   return value.map((v) => {
-    if (v === 'physician' || v === 'department' || v === 'visit_time') return v
+    if (v === 'physician' || v === 'department' || v === 'visit_time' || v === 'registered_at') return v
     throw new UnexpectedResponseError('相違の項目の形が違います')
   })
 }
@@ -87,14 +126,14 @@ function differentItems(value: unknown, status: BillingView['status']): readonly
 export function parseBillingView(value: unknown): BillingView {
   const r = rec(value)
   const s = r.status
-  if (s !== 'not_submitted' && s !== 'sending' && s !== 'accepted' && s !== 'rejected' && s !== 'unknown' && s !== 'conflict') {
+  if (typeof s !== 'string' || !billingStatuses.includes(s)) {
     throw new UnexpectedResponseError('連携の状態の形が違います')
   }
   const c = r.rejectionCategory
   if (c !== null && c !== undefined && c !== 'business_error' && c !== 'auth_failure' && c !== 'other_terminal_in_use') throw new UnexpectedResponseError('拒否の分類の形が違います')
   return {
-    status: s,
-    differentItems: differentItems(r.differentItems, s),
+    status: s as BillingStatus,
+    differentItems: differentItems(r.differentItems, s as BillingStatus),
     previousAttemptNotDelivered: r.previousAttemptNotDelivered === true,
     rejectionCategory: c ?? null,
     needsInquiry: r.needsInquiry === true,
@@ -102,6 +141,8 @@ export function parseBillingView(value: unknown): BillingView {
     mode: r.mode === 'receipt_visit_link' ? 'receipt_visit_link' : 'submission',
     linked: r.linked === true,
     unknownCause: typeof r.unknownCause === 'string' ? r.unknownCause : null,
+    warningCode: typeof r.warningCode === 'string' ? r.warningCode : null,
+    medicalData: parseMedicalDataView(r.medicalData),
   }
 }
 

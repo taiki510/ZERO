@@ -1,7 +1,7 @@
 // 受付の画面の表示の形（docs/specs/visit-flow.md 14.3〜14.5節）。
 // 時刻は診療日と同じ Asia/Tokyo で出す（診療日はサーバーが Asia/Tokyo で決める。visit-flow.md 5.1節）。
 // 待ち時間は、一覧を読んだときのサーバーの時刻（serverNow）と受付時刻の差で出し、端末の時計を使わない（14.3節）。
-import type { BillingView, EncounterRow, EncounterStatus, VisitKind } from './api'
+import type { BillingView, EncounterRow, EncounterStatus, MedicalDataView, VisitKind } from './api'
 
 const tokyoTime = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -58,6 +58,44 @@ const rejectionLabels: Record<NonNullable<BillingView['rejectionCategory']>, str
 /** 会計連携の列の文字と、注意の枠を付けるか（14.3節の表）。 */
 export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { readonly recordsAllVoided?: boolean }): { text: string; attention: boolean } {
   if (row.status === 'cancelled') return { text: '―', attention: false }
+  const visit = visitBillingCell(row)
+  const medical = medicalDataText(row.billing.medicalData)
+  return medical === null ? visit : { text: `${visit.text}／中途データ：${medical.text}`, attention: visit.attention || medical.attention }
+}
+
+/**
+ * 中途データの状態の文字（billing-medical-data.md 6.3〜6.6）。送信がなければ（前回が届かなかった未送信を除き）null（列に足さない）。
+ * 「不明」の間は、レセコンで中途データを手で入れないよう示す（6.4 の残る見落とし。手入力を ZERO の受理と読みうるため。HZ-107）。
+ */
+export function medicalDataText(md: MedicalDataView | null | undefined): { text: string; attention: boolean } | null {
+  if (md === null || md === undefined) return null
+  switch (md.status) {
+    case 'not_submitted':
+      // 前回が届かなかった（照会で見つからなかったを含む）未送信は、来院の送信と同じく要対応にする。
+      // 黙ると、照会の前の「不明」が消えて片付いたと読まれ、処方が会計に入らない漏れになる（HZ-107）。
+      return md.previousAttemptNotDelivered ? { text: '要対応：未送信（前回は届かなかった）', attention: true } : null
+    case 'sending':
+      return { text: '送信中', attention: false }
+    case 'accepted':
+    case 'accepted_with_warning': {
+      const head = md.status === 'accepted' ? '受理' : `警告つき受理（符号 ${md.warningCode ?? '―'}。レセコンで内容を確かめる）`
+      if (md.awaitingBillingMark === 'failed') return { text: `${head}・要対応：レセコンの受付に会計待ちが付いていない`, attention: true }
+      return { text: head, attention: md.status === 'accepted_with_warning' }
+    }
+    case 'partial':
+      return { text: '要対応：一部だけ登録（送り直さず、レセコンで残りを入れる）', attention: true }
+    case 'rejected':
+      return { text: '要対応：拒否', attention: true }
+    case 'unknown':
+      return { text: '要対応：不明（照会が要る。照会で確かめるまで、レセコンで中途データを手で入れない）', attention: true }
+    case 'conflict':
+      return { text: '要対応：相違（レセコンに内容の違う中途データがある）', attention: true }
+    default:
+      return null
+  }
+}
+
+function visitBillingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { readonly recordsAllVoided?: boolean }): { text: string; attention: boolean } {
   const b = row.billing
   // 不明で、原因が encounter_already_linked：照会では片付かないので、ほかの不明と文字を分ける（billing-link-m3-ui.md 6.1）。
   // 結び付けがあっても「結び付け済み」に隠さない（来院の送信の行と結び付けが同じ受付に並ぶ唯一の組）。
@@ -80,6 +118,11 @@ export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { re
       return { text: '送信中', attention: false }
     case 'accepted':
       return { text: '受理', attention: false }
+    case 'accepted_with_warning':
+      // 受理と同じ見た目にしない（billing-medical-data.md 6.5。REQ-502 の2）。
+      return { text: `警告つき受理（符号 ${b.warningCode ?? '―'}。レセコンで内容を確かめる）`, attention: true }
+    case 'partial':
+      return { text: '要対応：一部だけ登録', attention: true }
     case 'rejected':
       return { text: `要対応：拒否（${b.rejectionCategory === null ? '理由の分類なし' : rejectionLabels[b.rejectionCategory]}）`, attention: true }
     case 'unknown':
@@ -91,7 +134,7 @@ export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { re
 }
 
 /** 会計連携の絞り込みの選択肢（billing-link-m3-ui.md 6.3）。文字は列の文字の「要対応：」を除いたもの。警告つき受理は BL-4 で足す。 */
-export type BillingFilter = 'all' | 'attention' | 'rejected' | 'unknown' | 'conflict' | 'unlinked'
+export type BillingFilter = 'all' | 'attention' | 'rejected' | 'unknown' | 'conflict' | 'unlinked' | 'accepted_with_warning' | 'partial'
 
 export const billingFilterLabels: Record<BillingFilter, string> = {
   all: 'すべて',
@@ -100,6 +143,8 @@ export const billingFilterLabels: Record<BillingFilter, string> = {
   unknown: '不明',
   conflict: '相違',
   unlinked: '未結び付け',
+  accepted_with_warning: '警告つき受理',
+  partial: '一部だけ登録',
 }
 
 /** 行の会計連携の状態を、絞り込みの値で読む（取消の行と、選択肢にない状態は null）。 */
@@ -117,6 +162,12 @@ function billingFilterKey(row: Pick<EncounterRow, 'status' | 'billing'>): Exclud
 export function matchesBillingFilter(row: Pick<EncounterRow, 'status' | 'billing'> & { readonly recordsAllVoided?: boolean }, filter: BillingFilter): boolean {
   if (filter === 'all') return true
   if (filter === 'attention') return billingCell(row).attention
+  // 来院の送信か中途データの送信のどちらかの状態が当たる受付を出す（billing-medical-data.md 6.3。REQ-502 の4）。
+  const md = row.status === 'cancelled' ? null : row.billing.medicalData
+  if (md !== null && md !== undefined && (filter === 'rejected' || filter === 'unknown' || filter === 'conflict' || filter === 'accepted_with_warning' || filter === 'partial')) {
+    if (md.status === filter) return true
+  }
+  if (filter === 'accepted_with_warning' || filter === 'partial') return row.status !== 'cancelled' && row.billing.status === filter
   return billingFilterKey(row) === filter
 }
 

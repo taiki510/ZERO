@@ -48,7 +48,7 @@ internal sealed record VersionRow(Guid Id, Guid PrescriptionId, Guid PatientId, 
 internal sealed record CurrentReleases(ReleaseRow? Drug, ReleaseRow? Usage);
 
 internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext tenant, ICurrentUser user)
-    : IEncounterRecordPresence, IEncounterOpenOrderDrafts, IEncounterPrescriptionFacts
+    : IEncounterRecordPresence, IEncounterOpenOrderDrafts, IEncounterPrescriptionFacts, IEncounterPrescriptionContents
 {
     public StaffId CurrentStaff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が処方の操作を呼びました。");
 
@@ -397,5 +397,65 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
         return new EncounterPrescriptionFacts(
             versions.Select(v => PrescriptionVersionId.From(v.Id)).ToList(),
             versions.Count == 0 ? null : versions.Max(v => v.FinalizedAt));
+    }
+
+    /// <summary>
+    /// 今の確定版の処方の中身（billing-medical-data.md 4.5）。版ごとに、行が指すマスタの版の薬（請求用コード・含量・製剤の単位・単位の桁）と用法（1日の回数）を添える。
+    /// 量の型は行の値から <see cref="MasterIndex.DoseOf"/> で戻す（量を持たない行は確定できないので、戻せなければ不具合として止める）。
+    /// </summary>
+    public async Task<IReadOnlyList<FinalizedPrescriptionForBilling>> ListCurrentFinalizedAsync(EncounterId encounter, CancellationToken cancellationToken)
+    {
+        var prescriptions = (await PrescriptionsOfEncounterAsync(encounter.Value, cancellationToken)).Select(p => p.Id).ToList();
+        if (prescriptions.Count == 0)
+        {
+            return [];
+        }
+
+        var versions = await CurrentVersionsOfPrescriptionsAsync(prescriptions, cancellationToken);
+        if (versions.Count == 0)
+        {
+            return [];
+        }
+
+        var contents = (await ContentsAsync(versions.Select(v => v.ContentId).ToList(), cancellationToken)).ToDictionary(c => c.Id);
+        var lines = await LinesAsync(versions.Select(v => v.ContentId).ToList(), cancellationToken);
+        var allLines = lines.Values.SelectMany(l => l).ToList();
+        var drugs = await DrugsAsync(allLines.Select(l => l.DrugReleaseId).ToList(), allLines.Select(l => l.DrugCode).ToList(), cancellationToken);
+        var usages = await UsagesAsync(
+            allLines.Where(l => l.UsageReleaseId is not null).Select(l => l.UsageReleaseId!.Value).ToList(),
+            allLines.Where(l => l.UsageCode is not null).Select(l => l.UsageCode!).ToList(), cancellationToken);
+        var claims = (await QueryAsync(
+            "SELECT release_id, code, claim_code FROM orders.drug WHERE release_id = ANY(@r) AND code = ANY(@c)",
+            r => (Release: r.GetGuid(0), Code: r.GetString(1), Claim: NullableString(r, 2)), cancellationToken,
+            ("r", allLines.Select(l => l.DrugReleaseId).Distinct().ToArray()), ("c", allLines.Select(l => l.DrugCode).Distinct().ToArray())))
+            .ToDictionary(x => (x.Release, x.Code), x => x.Claim);
+
+        var result = new List<FinalizedPrescriptionForBilling>(versions.Count);
+        foreach (var version in versions)
+        {
+            var items = new List<FinalizedPrescriptionLineForBilling>();
+            foreach (var line in lines[version.ContentId])
+            {
+                var drug = drugs.FirstOrDefault(d => d.ReleaseId == line.DrugReleaseId && d.Code == line.DrugCode)
+                    ?? throw new InvalidOperationException("確定版の行の薬がマスタにありません。");
+                var usage = usages.FirstOrDefault(u => u.ReleaseId == line.UsageReleaseId && u.Code == line.UsageCode)
+                    ?? throw new InvalidOperationException("確定版の行の用法がマスタにありません。");
+                var dose = MasterIndex.DoseOf(line) ?? throw new InvalidOperationException("確定版の行に量がありません。");
+                if (!DrugCode.TryParse(line.DrugCode, out var drugCode) || !UsageCode.TryParse(usage.Code, out var usageCode)
+                    || !DoseUnitCode.TryParse(drug.ProductUnit, out var productUnit) || line.DurationKind is null || line.DurationValue is not int durationValue)
+                {
+                    throw new InvalidOperationException("確定版の行の値を読めません。");
+                }
+
+                items.Add(new FinalizedPrescriptionLineForBilling(
+                    line.LineNo, drugCode, line.DrugName, claims.GetValueOrDefault((line.DrugReleaseId, line.DrugCode)), drug.Route, dose, drug.Strength, productUnit,
+                    drug.Units.ToDictionary(u => u.UnitCode, u => (int)u.Decimals, StringComparer.Ordinal), usageCode, usage.TimesPerDay, line.DurationKind, durationValue));
+            }
+
+            result.Add(new FinalizedPrescriptionForBilling(
+                PrescriptionId.From(version.PrescriptionId), PrescriptionVersionId.From(version.Id), contents[version.ContentId].Dispensing, items));
+        }
+
+        return result;
     }
 }
