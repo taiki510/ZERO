@@ -651,7 +651,9 @@ describe('予約を作る：電話の本人の確かめ（13.5。HZ-205）', () 
     const box = notice.closest('[tabindex="-1"]')
     expect(box).not.toBeNull()
     expect(box?.textContent).not.toContain('注意：注意：')
-    expect(document.activeElement).toBe(box)
+    // フォーカスは知らせを描いた後の effect で移る。findByText は描いた時点（effect の前）で解けることがあるので、
+    // 移った状態を条件として待つ（#451。並行負荷で effect が遅れると、患者の見出しにフォーカスが残ったまま見ていた）。
+    await waitFor(() => expect(document.activeElement).toBe(box))
     // 知らせにフォーカスがあるまま Enter を押しても送らない（読まずに［それでも予約する］にしない）
     fireEvent.keyDown(box as Element, { key: 'Enter' })
     expect(posts(calls).filter((c) => c.url === '/api/appointments')).toHaveLength(1)
