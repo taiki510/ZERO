@@ -1,4 +1,4 @@
-最終更新：2026-12-08 605周（#441 は衝突解消済み、code・security の再確認を起動。clinical は起動数の上限で次周。#443 は qa-421 の受入テスト、CI待ち）
+最終更新：2026-12-08 606周（#441 は code・security が f002f1b で承認、clinical を再確認中。#442 は architect・clinical 承認済みで code を確認中、security は次周。#437 は qa-437 待ち）
 
 PMはサイクルの始めにこの節を読む。
 
