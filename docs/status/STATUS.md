@@ -1,4 +1,4 @@
-最終更新：2026-12-08 572周（#435 は clinical 承認済みだが main と衝突のため architect-435 に解消を依頼。developer-417・424 は継続）
+最終更新：2026-12-08 573周（#435 の衝突解消済み。code・security・clinical-safety-reviewer-435 を起動。developer-417・424 は継続）
 
 PMはサイクルの始めにこの節を読む。
 
