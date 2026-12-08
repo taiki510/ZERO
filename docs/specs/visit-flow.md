@@ -806,6 +806,8 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 
 > #423（ADR-0035）で直した。細部とチケットは `docs/specs/billing-link-m3.md`。
 
+> 中途データの送信の明細の表・部品の口・エラー80・警告つき受理は `docs/specs/billing-medical-data.md`（#430）を正とする（明細は `submission_item` でなく種類ごとの表）。
+
 - `submission.kind` に `'medical_data'` を足し、明細は `billing_link.submission_item`（送信ごとの診療行為・病名の行。量は量の型、REQ-501 の8）を足す。台帳の3つの表と状態の決め方はそのまま（billing-link-m3.md 9節の BL-4）。
 - 中途データは、ZERO の受付とレセコンの受付の結び付け（`billing_link.visit_link`。billing-link-m3.md 4.1）がある受付についてだけ送る。結び付けは、レセコンの受付の持ち主が `zero` の医療機関では来院の送信の受理（または内容の合う照会）で、`receipt_system` の医療機関では医事職員の操作でできる（ADR-0035 決定1〜3）。
 - 部品の口に `SubmitMedicalDataAsync`・`FindMedicalDataAsync`・`DeleteMedicalDataAsync` を足す。部分的な成功（REQ-503 の7）は結果に `partial` を足す。警告つきの成功（ORCA の `K1`〜`K3`）は `accepted_with_warning` にし、状態「警告つき受理」を足す（REQ-502 の2。BL-4）。
