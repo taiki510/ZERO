@@ -1,4 +1,4 @@
-最終更新：2026-12-08 569周（#425 取り込み。#435 は clinical 要修正で architect-423 が直し。#419 の再レビューを起動）
+最終更新：2026-12-08 570周（#419 は code・security とも承認、gate-change-approved を付けCI待ち。qa-417・developer-424・architect-423 は継続）
 
 PMはサイクルの始めにこの節を読む。
 
@@ -30,7 +30,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 ## 次にやること
 
 - #417（#308 の batch 化、リスクA）：設計メモ PR #420 を565周に取り込み済み（3者承認）。実装は2PRに分ける（順1 本体の側→順2 診療支援層）。qa-417 が順1の受入テスト（90分・pr）、analyst-417 が hazards.md の H1〜H5・H9〜H11 の追記（60分・pr）。順1の実装は qa の PR の上に developer（opus）で。T-Z5 の広げは関門の変更（gate-change-approved と独立レビューを前もって組む）。実装のチケットに写すこと：care-followup.md 4.2 の10秒を8.3の2段に直す、#415 を閉じる、16節の順2の行に T-BB7・T-BB8 を足す
-- #418（段4、リスクC）：PR #419。code は承認、security は要修正（web/src/test-setup.ts を protected-paths.regex に足す。PR本文の誤りも直す）。developer-418 を直しで再起動（1時間・push）。直し後、再レビューして gate-change-approved を付ける。バックエンドCIの失敗は原因不明で、再実行で確かめる。推奨：caseClock.test.ts が重い（別チケット）、exam の自動保存で保存ボタンの不具合が隠れる（本番前）
+- #418（段4、リスクC）：PR #419。code・security 承認（eea6c73）。gate-change-approved 付与済み、CI（gate-guard）の結果待ち、通れば取り込む。推奨：3つの試験ファイルの asyncUtilTimeout 重複（次の変更で）、exam の自動保存で保存ボタンの不具合が隠れる（本番前）、caseClock.test.ts が重い（別チケット）
 - 段3（M3）：analyst-0 が #421（処方、A）・#422（訂正・取消、A）・#423（会計連携の ADR、A）・#424（過去の記録の閲覧、B）を作った。#424 は developer-424、#423 は architect-423 が着手（564周）。#421・#422 は設計メモが要るので、#423・#424 の様子を見て architect を起動する。#272〜#275 は閉じ済み。M3 のうちチケットにしていない範囲は analyst の報告（受付一覧の残り、問診、テンプレート、追記、病名、検査、文書出力）
 - 申し送り：#397 の推奨（`.claude/skills/dev-app/SKILL.md` に医師B `dev-doctor-b` を1行足す）は、医師Bを使う次の症例の変更で（#306 にコメント）
 - #384：PR #394 を448周に取り込み、完了。推奨は #336・#337 に申し送り済み
