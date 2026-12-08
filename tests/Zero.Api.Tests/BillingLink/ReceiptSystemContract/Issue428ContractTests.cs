@@ -219,6 +219,53 @@ public abstract class ReceiptSystemAdapterContractM3
     }
 
     [Fact]
+    [Trait("Req", "REQ-703")]
+    [Trait("Hazard", "HZ-108")]
+    public async Task C12_an_inquiry_in_one_clinic_with_a_known_reference_that_exists_only_in_another_clinic_is_not_found()
+    {
+        // 照会の KnownRef は、問い合わせた医療機関の受付の中だけで探す（PR #457 の臨床安全の必須2）。
+        // 医療機関 A にだけ受付があり、B には何もない。B の照会は、医療機関のほかは A の受付と同じ鍵・受付時刻・識別子にする。
+        var adapter = CreateAdapter();
+        var (a, b) = (NewTenant(), NewTenant());
+        PrepareTenant(adapter, a);
+        PrepareTenant(adapter, b);
+        var number = NewNumber(); // 患者番号は医療機関ごとの値なので、同じ文字が別の医療機関の別の患者を指しうる
+        var sentA = await M3Port.SubmitAsync(adapter, M3Port.MakeSubmission(a, number, Day, KnownDepartment, Morning, KnownPhysician), Ct);
+        Assert.True(sentA.IsAccepted, sentA.ToString());
+
+        var inB = await M3Port.FindAsync(adapter, M3Port.MakeQuery(b, number, Day, KnownDepartment, Morning, knownRef: sentA.VisitRef), Ct);
+
+        Assert.False(inB.IsFound, "別の医療機関にだけある受付の識別子で照会して Found になった（医療機関を越えて探した）：" + inB);
+        Assert.True((await M3Port.FindAsync(adapter, M3Port.MakeQuery(a, number, Day, KnownDepartment, Morning, knownRef: sentA.VisitRef), Ct)).IsFound); // A からは見つかる
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-703")]
+    [Trait("Hazard", "HZ-108")]
+    public async Task C12_an_inquiry_with_a_known_reference_returns_the_visit_of_the_clinic_asked_even_when_another_clinic_has_the_same_reference_text()
+    {
+        // 識別子の文字は医療機関をまたいで同じになりうる（模擬は医療機関・診療日ごとの通し番号）。同じ患者番号・鍵で、医師と受付時刻だけを
+        // 医療機関ごとに変えて送り、B の KnownRef の照会が B の受付（B の医師・受付時刻）を返すことを見る。
+        var adapter = CreateAdapter();
+        var (a, b) = (NewTenant(), NewTenant());
+        PrepareTenant(adapter, a);
+        PrepareTenant(adapter, b);
+        var number = NewNumber();
+        var sentA = await M3Port.SubmitAsync(adapter, M3Port.MakeSubmission(a, number, Day, KnownDepartment, Morning, KnownPhysician), Ct);
+        var sentB = await M3Port.SubmitAsync(adapter, M3Port.MakeSubmission(b, number, Day, KnownDepartment, Noon, OtherKnownPhysician), Ct);
+        Assert.True(sentA.IsAccepted && sentB.IsAccepted, $"{sentA} / {sentB}");
+
+        var inB = await M3Port.FindAsync(adapter, M3Port.MakeQuery(b, number, Day, KnownDepartment, Noon, knownRef: sentB.VisitRef), Ct);
+        var inA = await M3Port.FindAsync(adapter, M3Port.MakeQuery(a, number, Day, KnownDepartment, Morning, knownRef: sentA.VisitRef), Ct);
+
+        Assert.True(inB.IsFound, inB.ToString());
+        Assert.Equal(sentB.VisitRef, inB.VisitRef);
+        Assert.Equal(new FactsView(OtherKnownPhysician, KnownDepartment, Noon), inB.Facts); // A の受付（A の医師・朝の時刻）ではない
+        Assert.True(inA.IsFound, inA.ToString());
+        Assert.Equal(new FactsView(KnownPhysician, KnownDepartment, Morning), inA.Facts);
+    }
+
+    [Fact]
     [Trait("Req", "REQ-503-5")]
     public async Task C12_the_list_of_another_day_does_not_include_the_visits_of_this_day()
     {

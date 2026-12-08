@@ -130,7 +130,7 @@ public sealed class Issue428MockFaultTests
     [Fact]
     [Trait("Req", "REQ-503-5")]
     [Trait("Hazard", "HZ-107")]
-    public async Task M3B04_a_different_visit_already_there_makes_every_send_a_suspected_double_registration_16_and_is_not_listed()
+    public async Task M3B04_a_different_visit_already_there_makes_every_send_a_suspected_double_registration_16_and_is_not_listed_before_the_first_send()
     {
         var (adapter, mock, means, tenant) = NewMock();
         var number = means.Arrange(tenant, Issue428Fault.DifferentVisitAlreadyThere, Day, Internal);
@@ -144,6 +144,37 @@ public sealed class Issue428MockFaultTests
         Assert.Equal(("Unknown", "DuplicateSuspected", "16"), (first.Kind, first.Cause, first.ErrorCode));
         Assert.Equal(("Unknown", "DuplicateSuspected", "16"), (second.Kind, second.Cause, second.ErrorCode));
         Assert.DoesNotContain(mock.Received(tenant), r => r.Contains(number)); // ZERO の送信を受け付けていない
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-503-5")]
+    [Trait("Hazard", "HZ-107")]
+    public async Task M3B04_from_the_first_send_on_the_different_visit_is_listed_once_as_the_visit_the_inquiry_returns()
+    {
+        // 設計メモ 7.1 の M3B-04：「相違」からの送り直しは送る前の確かめで 409 receipt-visit-exists-elsewhere（その受付は以後の一覧に出る）。
+        // いつから出すか（この PR で決める。MockTestMeans.Arrange の説明）：最初の送信（16 を返したとき）から以後の一覧に出す。
+        // 字面どおり「いつも一覧に出さない」模擬では、BL-3 の送り直しが送る前の確かめを素通りし、409 で止める経路を試験で起こせない。
+        var (adapter, _, means, tenant) = NewMock();
+        var number = means.Arrange(tenant, Issue428Fault.DifferentVisitAlreadyThere, Day, Internal);
+
+        var first = await M3Port.SubmitAsync(adapter, Send(tenant, number), Ct);
+        var listAfterSend = await M3Port.ListAsync(adapter, tenant, Day, Ct);
+        var found = await M3Port.FindAsync(adapter, Query(tenant, number), Ct);
+        var listAfterInquiry = await M3Port.ListAsync(adapter, tenant, Day, Ct);
+
+        Assert.Equal(("Unknown", "16"), (first.Kind, first.ErrorCode));
+        Assert.True(found.IsFound, found.ToString());
+        foreach (var list in new[] { listAfterSend, listAfterInquiry })
+        {
+            Assert.True(list.IsListed, list.Kind);
+            var row = Assert.Single(list.Items, i => i.Patient == number); // 1件だけ（ZERO の送信は受け付けていないので2件にならない）
+            Assert.Equal(found.VisitRef, row.Ref);                          // 照会が返す「別の受付」と同じ受付
+            Assert.Equal(Day, row.ServiceDate);
+            Assert.Equal(Internal, row.Department);
+            Assert.NotNull(row.Facts);
+            Assert.Equal(found.Facts, row.Facts);                           // 医師・受付時刻も照会と同じ（ZERO が送った値ではない）
+            Assert.NotEqual(Physician, row.Facts!.Physician);
+        }
     }
 
     [Fact]
@@ -171,7 +202,9 @@ public sealed class Issue428MockFaultTests
         var otherNumber = means.Arrange(tenant, Issue428Fault.DifferentVisitAlreadyThere, Day, Internal);
         var unsent = await M3Port.FindAsync(adapter, Query(tenant, otherNumber), Ct);
         Assert.True(unsent.IsFound, unsent.ToString());
-        Assert.NotEqual(Physician, unsent.Facts?.Physician);
+        Assert.NotNull(unsent.Facts);
+        Assert.NotNull(unsent.Facts!.Physician);
+        Assert.NotEqual(Physician, unsent.Facts.Physician);
     }
 
     [Fact]
@@ -414,14 +447,24 @@ public sealed class Issue428MockFaultTests
         var (adapter, _, means, a) = NewMock();
         var b = NewTenant();
         means.Know(b, [Physician], [Internal]);
+        var numberB = NewNumber();
         var sentA = await M3Port.SubmitAsync(adapter, Send(a, NewNumber()), Ct);
-        var sentB = await M3Port.SubmitAsync(adapter, Send(b, NewNumber()), Ct);
+        var sentB = await M3Port.SubmitAsync(adapter, Send(b, numberB), Ct);
         Assert.Equal(sentA.VisitRef, sentB.VisitRef); // 通し番号は医療機関・診療日ごとなので、識別子の文字は同じになる
 
         means.CancelReceiptSide(a, sentA.VisitRef!);
 
         Assert.Empty((await M3Port.ListAsync(adapter, a, Day, Ct)).Items);
         Assert.Equal(sentB.VisitRef, Assert.Single((await M3Port.ListAsync(adapter, b, Day, Ct)).Items).Ref);
+
+        // 照会の KnownRef も医療機関ごとに探す（PR #457 の臨床安全の必須2）：同じ文字の識別子でも、B の照会は B の受付を返し、
+        // 取り消した A の受付は A の照会でも見つからない（B の受付を A の照会に返さない）。
+        var inB = await M3Port.FindAsync(adapter, Query(b, numberB, knownRef: sentB.VisitRef), Ct);
+        var inA = await M3Port.FindAsync(adapter, Query(a, numberB, knownRef: sentB.VisitRef), Ct);
+        Assert.True(inB.IsFound, inB.ToString());
+        Assert.Equal(sentB.VisitRef, inB.VisitRef);
+        Assert.Equal(new FactsView(Physician, Internal, Morning), inB.Facts);
+        Assert.False(inA.IsFound, "A の照会が、同じ文字の識別子を持つ B の受付を Found で返した：" + inA);
     }
 
     [Fact]

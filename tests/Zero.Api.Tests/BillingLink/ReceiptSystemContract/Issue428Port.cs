@@ -196,7 +196,7 @@ public sealed record ListView(string Kind, IReadOnlyList<ListItemView> Items)
 /// <summary>#428 の故障の値・試験用の手段で起こす場面。</summary>
 public enum Issue428Fault
 {
-    /// <summary>相手に別の内容の受付がすでにある（一覧の後・送信の前にできた受付を模す）。送信は16、照会はいつも別の医師・受付時刻の受付、一覧には出さない。</summary>
+    /// <summary>相手に別の内容の受付がすでにある（一覧の後・送信の前にできた受付を模す）。送信は16、照会はいつも別の医師・受付時刻の受付。一覧には、最初の送信（16）の前は出さず、最初の送信から以後は出す（設計メモ 7.1 の M3B-04「その受付は以後の一覧に出る」）。</summary>
     DifferentVisitAlreadyThere,
 
     /// <summary>照会の Found の項目（医師・受付時刻）が欠ける。送信はふつうに受理。</summary>
@@ -241,6 +241,9 @@ public sealed class MockTestMeans(object mock)
     /// 故障の場面を用意し、その場面を起こす患者番号を返す。患者番号の決まった値で起こすもの（billing-link.md 10.2 の流儀）はその値を返すだけでよい。
     /// 一覧に前からある受付として出す必要があるもの（会計済み・保険組合せ違い・識別情報の故障）は、その日・その診療科にレセコンの側の受付を置いてから返す。
     /// 返す番号は、同じ医療機関で呼ぶたびに別の患者になること（並べて使うため）。
+    /// <see cref="Issue428Fault.DifferentVisitAlreadyThere"/> の受付は、送る前の確かめの一覧（最初の送信の前）には出さず、
+    /// その患者番号の最初の送信（16 を返したとき）から以後の一覧に出す（一覧の後・送信の前にできた受付を模すため。M3B-04 の「以後の一覧に出る」）。
+    /// 送らずに照会だけしたときに一覧に出すかは決めない。
     /// </summary>
     public string Arrange(Guid tenant, Issue428Fault fault, DateOnly date, string department) =>
         throw Unbound($"故障の場面 {fault}");
