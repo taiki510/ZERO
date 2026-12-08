@@ -256,13 +256,13 @@ public sealed class Issue422EncounterAndBillingTests : Issue422TestBase
 
     [Fact]
     [Trait("Req", "REQ-103-5")]
-    public void H1_the_encounter_record_state_source_is_defined_by_reception_and_registered()
+    public async Task H1_the_encounter_record_state_source_is_defined_by_reception_and_registered()
     {
         var port = typeof(IEncounterRecordPresence).Assembly.GetType("Zero.Modules.Reception.IEncounterRecordStateSource")
             ?? throw new Xunit.Sdk.XunitException("Reception に IEncounterRecordStateSource がない（record-corrections.md 4.2）");
         Assert.True(port.IsInterface && port.IsPublic);
         Assert.NotNull(typeof(IEncounterRecordPresence).Assembly.GetType("Zero.Modules.Reception.EncounterRecordState"));
-        using var scope = Services.CreateScope();
+        await using var scope = Services.CreateAsyncScope();
         Assert.NotNull(scope.ServiceProvider.GetService(port)); // 登録がなければ起動を止める（4.2）。起動した以上は登録がある
     }
 }

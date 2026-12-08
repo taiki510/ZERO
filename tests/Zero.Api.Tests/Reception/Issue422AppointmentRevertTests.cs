@@ -59,7 +59,7 @@ public sealed class Issue422AppointmentRevertTests : Issue368Base
         Assert.Equal("encounter_cancelled", Cause(last));
         Assert.Equal("fulfilled", last["from_status"]);
         Assert.Equal("booked", last["to_status"]);
-        Assert.Equal(Guid.Parse(encounterId), (Guid)last["encounter_id"]!);
+        Assert.True(last["encounter_id"] is null || last["encounter_id"] is System.DBNull); // appointments.md 6.4・289行：戻す出来事（booked）は受付を持たない（CHECK ck_appointment_event_encounter）。受付との結び付きは restoredAppointmentId と受付の遷移で確かめる
         Assert.Equal(0L, await LinkViolationsAsync(s.Tenant)); // appointments.md 6.2 の不変条件は保たれる
     }
 

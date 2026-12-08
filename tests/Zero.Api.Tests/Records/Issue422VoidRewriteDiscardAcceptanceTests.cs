@@ -371,7 +371,7 @@ public sealed class Issue422VoidRewriteDiscardAcceptanceTests : Issue422TestBase
     {
         // P1' の記録を一度訂正（版2）した後、取消して P1 に書き直す。写すのは取消したときの版（版2）。版1を写すと、訂正の前の誤りが P1 の下書きに入る（6.4 の手順6）
         var m = await MixupAsync();
-        var at2 = (await AcceptedAtInDbAsync(m.P1bEncounter)).AddSeconds(1);
+        var at2 = (await AcceptedAtInDbAsync(m.P1bEncounter)).AddSeconds(-1);
         var v2 = await CorrectAllFieldsOkAsync(m.S.Physician, m.WrongRecord, m.P1b, m.P1bEncounter, m.WrongVersion,
             "架空の理由：数値の誤記", "版2の訴え", "版2の所見：120/80", "版2の評価", "版2の計画", at2);
         var v1 = await VoidVersionContentAsync(m.WrongVersion);
@@ -447,7 +447,7 @@ public sealed class Issue422VoidRewriteDiscardAcceptanceTests : Issue422TestBase
         var m = await MixupAsync();
         await VoidOkAsync(m.S.Physician, m.WrongRecord, m.P1b, m.P1bEncounter, m.WrongVersion);
         var (newRecord, revision) = await RewriteOkAsync(m.S.Physician, m.P1Encounter, m.P1, m.WrongRecord);
-        var otherDay = (await AcceptedAtInDbAsync(m.P1Encounter)).AddDays(3);
+        var otherDay = (await AcceptedAtInDbAsync(m.P1Encounter)).AddDays(-3);
 
         var save = await SaveAsync(m.S.Physician, newRecord, SaveBody(m.P1, m.P1Encounter, revision, "書き直し", "所見", "評価", "計画", otherDay));
         Assert.Equal(HttpStatusCode.OK, save.StatusCode);

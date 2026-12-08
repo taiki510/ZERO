@@ -104,7 +104,7 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
         // 版2で4欄と診療の日時を全部変えた後の訂正の下書きは、最新の版（版2）の写し。版1の写しだと、版2の訂正が気づかれずに戻る（6.1 の手順8）
         var f = await OneFinalizedAsync("版1の訴え");
         var at1 = await AcceptedAtInDbAsync(f.EncounterId);
-        var at2 = at1.AddSeconds(1);
+        var at2 = at1.AddSeconds(-1);
         var v2 = await CorrectAllFieldsOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, f.VersionId,
             "架空の理由：全部直した", "版2の訴え", "版2の所見：120/80", "版2の評価", "版2の計画", at2);
         var v2Json = JsonNode.Parse(await VersionRowAsync(v2))!;
