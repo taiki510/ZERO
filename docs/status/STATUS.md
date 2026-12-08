@@ -1,4 +1,4 @@
-最終更新：2026-12-08 574周（clinical-safety-reviewer-435 が 7182fcb を承認。code・security の承認待ち。developer-417・424 は継続）
+最終更新：2026-12-08 575周（#435 は code・security が要修正。architect-435 を起動して直し。developer-417・424 は継続）
 
 PMはサイクルの始めにこの節を読む。
 
