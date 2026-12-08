@@ -286,6 +286,12 @@ public sealed class Issue430InquiryTests : Issue430Base
         var sent = await SendMdOkAsync(r);
         Assert.Equal("unknown", Status(sent));
         var id = SubmissionIdOf(sent);
+        // 印の付け直しを受ける状態の送信（受理され、印は failed）も同じ医療機関Aに作る
+        var today = await DbTodayAsync();
+        var marked = await ReadyAsync(ReceiptSystemOwner, setup: r.S, masters: r.M, person: 2, number: FaultNumber(r.S.Tenant.Id, "AwaitingBillingMarkUnknown", today));
+        var sentMarked = await SendMdOkAsync(marked);
+        Assert.Equal("failed", (string?)sentMarked["awaitingBillingMark"]);
+        var markedId = SubmissionIdOf(sentMarked);
         var b = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
         var writtenA = await MdWrittenAsync(r.S.Tenant);
         var writtenB = await MdWrittenAsync(b.Tenant);
@@ -293,7 +299,19 @@ public sealed class Issue430InquiryTests : Issue430Base
         var receivedA = Md().Received(r.S.Tenant.Id);
         var finds = _calls["FindMedicalDataAsync"];
         var submits = _calls["SubmitMedicalDataAsync"];
+        var markCalls = _calls["MarkAwaitingBillingAsync"];
+        var marksA = Md().Marks(r.S.Tenant.Id);
+        var ledgerMarked = await MdLedgerAsync(markedId);
         var missingId = Guid.NewGuid().ToString();
+
+        // 付け直しを受ける状態の送信の ID で、Bが付け直しを呼ぶ（Aの patientId・encounterId つき）
+        var foreignMark = await MarkAsync(b.Clerk, markedId, marked.PatientId, marked.EncounterId);
+        var missingMark = await MarkAsync(b.Clerk, missingId, marked.PatientId, marked.EncounterId);
+        Assert.True(foreignMark.StatusCode is HttpStatusCode.NotFound, $"mark（付け直しを受ける状態）：別の医療機関の送信ID が 404 でない（{(int)foreignMark.StatusCode}）");
+        Assert.Equal(missingMark.StatusCode, foreignMark.StatusCode);
+        Assert.True(
+            ApiIsolationAssertions.BodiesEqualIgnoringTraceId(await foreignMark.Content.ReadAsStringAsync(Ct), await missingMark.Content.ReadAsStringAsync(Ct)),
+            "mark（付け直しを受ける状態）：別の医療機関の送信ID と存在しない送信ID で本文が違う");
 
         var calls = new (string Name, Func<string, Task<HttpResponseMessage>> Call)[]
         {
@@ -320,8 +338,13 @@ public sealed class Issue430InquiryTests : Issue430Base
         Assert.Empty(Md().Received(b.Tenant.Id));
         Assert.Equal(finds, _calls["FindMedicalDataAsync"]);
         Assert.Equal(submits, _calls["SubmitMedicalDataAsync"]);
-        // こちらの送信は今のまま不明
+        Assert.Equal(markCalls, _calls["MarkAwaitingBillingAsync"]);
+        Assert.Equal(marksA, Md().Marks(r.S.Tenant.Id));
+        Assert.Equal(0, Md().Marks(b.Tenant.Id));
+        Assert.Equal(ledgerMarked, await MdLedgerAsync(markedId));
+        // こちらの送信は今のまま不明、印が失敗した受理は失敗のまま
         Assert.Equal("unknown", Status(await ScreenMdStateAsync(r.S.Clerk, r.EncounterId)));
+        Assert.Equal("failed", (string?)(await ScreenMdStateAsync(r.S.Clerk, marked.EncounterId))["awaitingBillingMark"]);
     }
 
     [Fact]
