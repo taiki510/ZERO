@@ -1,0 +1,479 @@
+# 確定した記録の訂正・取消・下書きの破棄・版の閲覧（構造・データ・API）
+
+- チケット：#422（リスクA）。この設計メモは実装の前の設計で、実装も #422 で行う
+- 範囲：REQ-321（訂正）、REQ-323 の1〜4・6（取消と書き直し）、REQ-324 の1・2の前半（版の一覧と、確定した時点の中身）、REQ-326（同時の訂正）、下書きの破棄（`visit-flow.md` 13節の3、HZ-105・108）。追記（REQ-322）、版の並べ表示・印刷・出力（REQ-324 の2の後半・3〜5）、代行入力（REQ-307）、REQ-323 の5（結び付いた処方・会計連携の取消へ進める）は入れない（15節）
+- 関連するADR：ADR-0012（作業の単位・冪等キー）、ADR-0013（表の性格と権限）、ADR-0015（医療機関の分離）、ADR-0023（モジュールと状態の連動。決定3：後から変わった印は照会で決める）、ADR-0024（下書きと確定した版の表。訂正は新しい版の行、破棄は行を足す）、ADR-0031（予約の状態）、ADR-0036（PR #438。処方と記録の確定の関係）。この設計で **ADR-0037**（取消・破棄の持ち方と、記録がすべて取消された受付の扱い）を足す
+- 下敷きにする設計メモ：`docs/specs/visit-flow.md`（5.2・6.0〜6.4・7.2・10.3・10.6）、`docs/specs/appointments.md`（6.4・6.5）、`docs/specs/record-history.md`（#424。PR #437）、`docs/specs/prescriptions.md`（#421。PR #438）、`docs/specs/billing-link-m3.md`（BL-5）、`docs/specs/tenant-export.md`
+
+## 1. 目的と利用場面
+
+M2.5 の記録は「下書き → 確定」だけで、確定した記録を直す道と、誤った患者・受付に書いた記録から戻る道がない。この設計で、確定した版を書き換えずに（ADR-0024）、次の4つを足す。
+
+| 誰が | いつ・どんな状況で | 何をする |
+| --- | --- | --- |
+| 医師（記録の書き手。診察室か、診察の後に。ノートPC 1366×768 か 1920×1080、キーボード中心） | 確定した記録に誤り（打ち間違い、数値の誤記）を見つけた | 記録を訂正する。最新の版の写しから訂正の下書きを作り、理由を書いて確定する。古い版は「訂正済み」として残る |
+| 医師（書き手） | 同じ読みの別の患者 P1' の受付に、P1 の診察の記録を書いて確定してしまったと気づいた | P1' の記録を理由つきで取消す。P1 の受付を開き、取消した記録の文章を写した下書きを作って確かめ、確定する（書き直し） |
+| 医師（書き手） | 書きかけの下書きが要らなくなった（誤った受付で書き始めた、訂正をやめた） | 下書きを理由つきで破棄する。確定していない記録しかない受付は、破棄の後に医事職員が取り消せる |
+| 医師・看護師・管理栄養士（過去の記録を読める職種。record-history.md 1節） | 過去の診療を確かめる、監査・開示の求めに応じる | 記録の版の一覧を開き、どの版も確定した時点の中身のまま読む。取消した記録は「取消を表示」で読む |
+| 医事職員 | 受付一覧で、記録がすべて取消された受付に気づく | 印を見て、来院していない患者の受付なら取り消す。会計連携へは送れない（409） |
+
+仮説への寄与：H2（取り違えは止めるだけでなく、起きた後に跡を残して戻せる）と H1（訂正・取消が、受付の状態と会計連携の「送った後に変わった」に作り直しなしにつながるか）。
+
+## 2. 受入条件と、この設計で満たす場所
+
+| #422 の受入条件 | 満たす場所 |
+| --- | --- |
+| 訂正：版番号が一つ大きい下書き → 確定で最新の版。古い版は書き換わらず、置き換えた版が分かる | 5.2（下書きの `base_version_id`、版の `supersedes_version_id`）、6.1・6.2、7.3 の `supersededByVersionId` |
+| 訂正の理由が空・空白だけ（全角の空白を含む）・NULL では確定できない（アプリと DB） | 5.2 の CHECK の置き換え（今の CHECK は全角の空白だけの理由を通す。5.2 の注）、6.2 の手順 |
+| 訂正した職員・日時・理由が残る | `record_version` の `finalized_by`・`finalized_at`・`correction_reason`（既存の列） |
+| 訂正できるのは元の記録の書き手の医師だけ（403、何も書かれない） | 6.1・6.2（`clinical_record.author` と照らす）、5.2 の `CHECK (finalized_by = author)` は今のまま |
+| 同時の訂正で、後から確定した人は 409 | 5.2（版ごとに生きている下書きは1つ。DB で守る）、6.1 の 409 `open-draft-exists`、既存の `UNIQUE (tenant_id, record_id, version_number)` |
+| 訂正の下書きでも、本文の患者・受付が違えば 409 で何も書かれない | 6.0 の照合を訂正の作成・保存・確定・取消・破棄のすべてに当てる |
+| 取消：理由つき、理由が空なら拒む（アプリと DB）。版の中身は変わらない | 5.3 `records.record_voiding`（追記だけ）、6.3 |
+| 取消した記録は時系列で既定では出ず、「取消を表示」で印・職員・日時・理由とともに見られる | 7.4（record-history の `includeVoided`） |
+| 書き直し：別の患者として開いた受付の新しい下書きに写す。写したことと写した元が残る。同じ患者・同じ受付なら拒む | 5.2 の `clinical_record.rewrite_of_record_id`（取消への複合の外部キーと、患者が違う CHECK）、6.4 |
+| 下書きを理由つきで破棄。行を消さず「破棄した」行を足す。破棄の後なら受付を取り消せる | 5.3 `records.record_draft_discard`、6.5、6.6（`IEncounterRecordPresence` の意味の変更） |
+| 取消できるのは書き手の医師だけ | 6.3、5.3 の `CHECK (voided_by = author)` |
+| 記録がすべて取消された受付の状態を決め、試験で確かめる | 3.1（状態はそのまま、印を出す、取り消せるようにする）、6.6、12.1 の H1 |
+| 版の一覧と、確定した時点の中身 | 7.3 |
+| 版を見る操作が閲覧の記録に残る | 7.3、8節 |
+| `IEncounterRecordFacts` が最後の確定・訂正・取消の時刻を返し、BillingLink が送信の時刻と比べられる | 4.2、12.1 の H1 |
+| 危険事象の一覧の書き入れと、訂正・取消に固有の事象の追加 | 11節（足す事象の案。書き入れは実装の PR） |
+| 本物のブラウザの通し試験（P1・P1'） | 12.2 |
+| 書き出し・取り込みの範囲 | 13節（#422 の中で足す） |
+| 画面は ux-designer が設計し、画面の確かめを受ける | 16節（ux-designer が足す） |
+| #424 の引き継ぎ：過去の記録の一覧に印と古い版の操作 | 7.4 |
+
+## 3. 比べた案と選んだもの
+
+### 3.1 記録がすべて取消された受付の状態（H1。ADR-0037 の決定3）
+
+受付 E（P1' の受付）の医師の記録がすべて取消された。E は `examination_finished`（または送った後の `awaiting_billing`）にいる。
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 状態はそのまま。記録の側の事実（生きている記録がない）を照会で読み、受付一覧に印を出す。会計連携への送信は「確定した記録がない」で止まる。`examination_finished` でも、生きている記録・処方がなければ受付を取り消せるようにする | 状態は後ろへ戻らない（`visit-flow.md` 6.1）。Records から Reception へ書き込む連動が増えない（取消は受付の状態を変えない）。来院していない P1' の受付は取消で閉じられ、最終来院日（`IPatientVisitInfo`）にも残らない | 採る |
+| B. 最後の記録の取消で、受付を `in_examination` へ自動で戻す | 「状態は後ろへ戻らない」を崩す。`awaiting_billing`（送った後）では戻せず、場合分けが要る。予約の「受診済み」も戻す連動が要る。P1' が実際に来院していたか（書き直すか、受付を取り消すか）は医師・医事職員にしか分からないのに、機械が先に決める | 採らない |
+| C. 状態を足す（「記録取消」） | 受付の状態の軸に、記録の状態の軸を混ぜる（ADR-0023 の F を採らなかった理由と同じ。`docs/requirements/workflow.md` 4節） | 採らない |
+| D. 状態はそのまま、印だけ（取り消せるようにはしない） | P1' の受付が「診察終了」のまま残り、来院していない患者に最終来院日が残る（HZ-108 の害が閉じない）。手での戻し（`visit-flow.md` 10.1、後のチケット）を待つことになる | 採らない |
+
+A の結果：
+
+| 受付の状態 | 生きている記録・処方 | 取消（受付） | 会計連携の送信 | 受付一覧 |
+| --- | --- | --- | --- | --- |
+| `accepted`・`in_examination` | なし（下書きを破棄した、または取消した） | できる（今までどおり） | ―（診察終了でないので送れない） | 普通の表示 |
+| `examination_finished` | なし（取消だけ） | **できる**（新しく許す。6.6） | 409 `no-finalized-record`（既存。数え方を変える。4.2） | 「記録はすべて取消」の印（7.5） |
+| `awaiting_billing` | なし（取消だけ） | 409 `encounter-billing-submitted`（レセコンの側の受付の取消が要る。BL-5 #431 の受付の取消で扱う） | 送った後なので、送った後に変わった印（BL-5）で扱う | 同じ印 |
+| どれでも | 生きている記録・処方がある | 409 `encounter-has-records`（今までどおり） | 今までどおり | 普通の表示 |
+
+- 「生きている記録」は、破棄していない確定前の下書きがある記録か、確定した版があり取消していない記録（6.6）。処方は Orders の実装が自分の規則で答える（10節）。
+- `examination_finished` からの取消は「後ろへ戻す」ではなく、終わりの状態（`cancelled`）へ進む遷移なので、6.1 の「状態は後ろへ戻らない」と食い違わない。
+- 予約から作った受付では、記録の確定で予約が「受診済み」（`fulfilled`）になっている（`appointments.md` 6.5）。`examination_finished` の受付を取り消すときは、予約の `fulfilled` を `booked` に戻す出来事を足す（6.6。ADR-0031 の「見直す条件」の、受付を前へ戻すときに予約の出来事を足す、と同じ形の追加）。
+
+### 3.2 取消と破棄の持ち方（ADR-0037 の決定1・2）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. どちらも追記だけの表（`records.record_voiding`、`records.record_draft_discard`）。`zero_app` には INSERT・SELECT だけ | 誰が・いつ・なぜ取消・破棄したかを、確定した版と同じ守り（表の権限）で残せる。ADR-0024 の「破棄は行を足す形」と、visit-flow.md 10.3 の `record_voiding` のとおり | 採る |
+| B. 下書きの表に `discarded_at`・`discarded_by`・理由の列を足す（処方の下書きの形。prescriptions.md 5.3） | 下書きの表には UPDATE があるので、破棄した職員・理由を実行用の接続から書き換えられる。「確定と破棄の両方はない」は同じ行の CHECK で書けて簡単 | 採らない（理由つきの破棄の記録を、書き換えられる表に置かない）。処方との違いは 10節の6 |
+| C. 版の表に状態の列（取消）を足す | 版の表に UPDATE が要る（ADR-0024 が避けたもの） | 採らない |
+
+A で「確定と破棄の両方はない」「取消の後に版・下書きが増えない」を DB で守るため、所有者のトリガーを置く（5.4）。
+
+### 3.3 訂正の下書きのやり直し（破棄の後にもう一度訂正する）
+
+今の下書きの主キーは `(tenant_id, record_id, version_number)`。訂正の下書き（版2）を破棄すると、破棄した行が主キーを占め、版2の訂正をもう一度始められない。
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 下書きに `attempt_number`（試みの番号）を足して主キーに入れる。試み2以降は、前の試みの破棄の行を複合の外部キーで指す | 「1つの版に生きている下書きは1つ」を DB で守れる（前の試みが破棄されていなければ次を作れない。主キーで同じ番号の試みも1つ）。版1は試み1だけ（版1の下書きを破棄したら、新しい記録を作る） | 採る |
+| B. 破棄した下書きの行を使い回す（破棄を取り消す） | 破棄の記録（追記だけ）と食い違う | 採らない |
+| C. 下書きに独立の ID を持たせ、生きている下書きの一意はアプリだけで守る | 同時の訂正の守り（REQ-326）が DB に残らない | 採らない |
+
+### 3.4 書き直しの写し（REQ-323 の4）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 正しい患者の受付で、記録を作る操作に「写す元＝取消した記録」を付ける。新しい記録の行に写した元（記録・患者）を持ち、**取消の行への複合の外部キー**と **患者が違う CHECK** を置く | 写せるのは取消した記録だけ・別の患者へだけ、を DB が守る。取消は取り消せない（追記だけ）ので、写す元をロックしなくてよい（ロックの順が増えない） | 採る |
+| B. 取消の操作の中で、正しい患者の受付を指定して下書きまで作る | REQ-323 の4（自動では書き直さない）に反する。誤った受付を指定する機会が、取消の確かめの中に紛れる | 採らない |
+| C. 書き直しは医師が手で写す（クリップボード） | 写した元が記録に残らない（REQ-323 の4） | 採らない |
+
+同じ患者の別の受付への書き直し（例：同じ日の内科と糖尿病内科の受付を取り違えた）は、#422 の【推測】（同じ患者は訂正で直す）に従い拒む。ただし訂正では受付を移せないので、この場合は取消のあと手で書き直すことになる。15節の2に残す。
+
+### 3.5 版を読む権限
+
+版の一覧と中身は、過去の記録の閲覧（#424）と同じ操作 `record.history.read.view`（医師・看護師・管理栄養士）で読む。REQ-302 の3（「訂正あり」から古い版を開く）は過去の記録の閲覧の一部で、別の権限にすると「一覧は見えるが古い版は開けない」職種ができるため。受付ごとの記録の一覧（`GET /api/encounters/{id}/records`、医師だけ）は変えない。
+
+## 4. モジュールと責任
+
+### 4.1 変えるモジュール
+
+| モジュール | 変えること |
+| --- | --- |
+| Records | 表（5節）、訂正・取消・破棄・書き直し・版の閲覧の API（7節）、`IEncounterRecordPresence`・`IEncounterRecordFacts` の意味（4.2）、新しい口 `IEncounterRecordStateSource` の実装、書き出し・取り込み（13節） |
+| Reception | 受付の取消の規則（`examination_finished` からの取消。6.6）、予約の `fulfilled` → `booked`（6.6）、受付一覧の印（7.5）、新しい口 `IEncounterRecordStateSource` の定義と起動時の確かめ |
+| BillingLink | 変えない（`IEncounterRecordFacts` の数え方が変わるので、`no-finalized-record` の試験を足す。12.1） |
+| Orders（#421） | 変えない。10節の整合を守る |
+
+依存の向き（`Kernel ← … ← Reception ← Records ← Orders ← BillingLink`）は変えない。Records から Reception への書き込みは今のまま `IEncounterProgress` だけで、取消・破棄は受付の状態を書かない。
+
+### 4.2 公開する口の変更
+
+- `IEncounterRecordPresence.HasAnyRecordAsync`（Reception が定め、Records と Orders が実装）：Records の実装の意味を「**生きている**記録が1件でもあれば true」に変える。生きている記録＝(a) 破棄していない確定前の下書き（どの版でも）があるか、(b) 確定した版があり取消していない記録。破棄した下書きしかない記録・取消した記録は数えない。名前は変えない（Orders の実装と並ぶため）。xmldoc を直す。
+- `IEncounterRecordFacts.GetAsync`（Records が定め、BillingLink が使う）：
+
+  ```csharp
+  public sealed record EncounterRecordFacts(
+      int FinalizedPhysicianRecordCount, // 確定した版があり、取消していない医師の記録の件数（取消を数えない）
+      DateTimeOffset? LastFinalizedAt,   // 版1の確定の最後の時刻（今の意味のまま）
+      DateTimeOffset? LastCorrectedAt,   // 版2以降の確定の最後の時刻
+      DateTimeOffset? LastVoidedAt)      // 取消の最後の時刻
+  {
+      public DateTimeOffset? LastChangedAt => /* 3つの最大。どれもなければ null */;
+  }
+  ```
+
+  取消した記録の版1・訂正の時刻も、最後の時刻には数える（送った後に確定し、その後取消した、も「変わった」）。下書きの保存・破棄は数えない（確定した内容が変わらないため）。時刻はどれも DB の `now()` で入れた値（REQ-320 の2）。BillingLink の判定（`requested_at < LastChangedAt` なら「送った後に変わった」）は BL-5 で作り、#422 は試験でつながることだけを確かめる（12.1）。
+- 新しい口 `IEncounterRecordStateSource`（Reception が定め、Records が実装。受付一覧の印のため）：`Task<IReadOnlyDictionary<EncounterId, EncounterRecordState>> GetAsync(IReadOnlyCollection<EncounterId>, ct)`、`EncounterRecordState(bool HasLiveRecord, bool HasVoidedRecord)`。受付一覧は、`HasVoidedRecord && !HasLiveRecord` で状態が `examination_finished`・`awaiting_billing` の行に印を出す。登録がなければ起動を止める（印が出ないまま送信の 409 の理由が分からなくなるため。ADR-0023 の決定4）。起動時の確かめは、prescriptions.md 13節の11 の勧め（宿主か各モジュールの側に置く）に合わせて置く。
+- Records の公開の型を足す：`EncounterRecordState` は Reception に置く（口を定める側）。Records の新しい型は `internal`。
+
+## 5. データモデル
+
+`records` スキーマ。共通の決まりは `visit-flow.md` 5節（`tenant_id` を先頭に含む一意・外部キー、行単位のセキュリティ、`NO ACTION`、時刻は DB の `now()`、職員は `ICurrentUser.StaffId`）。
+
+### 5.1 表と権限
+
+| 表 | 性格 | `zero_app` の権限 | 変更 |
+| --- | --- | --- | --- |
+| `records.clinical_record` | 確定版・保存期間あり | SELECT、INSERT | 列を足す（書き直しの元） |
+| `records.record_draft` | 保存期間あり（下書き） | SELECT、INSERT、UPDATE | 列を足し、主キーを変える |
+| `records.record_version` | 確定版・保存期間あり | SELECT、INSERT | 列を足し、CHECK と外部キーを置き換える |
+| `records.record_voiding` | 確定版・保存期間あり | SELECT、INSERT | 新しい |
+| `records.record_draft_discard` | 確定版・保存期間あり | SELECT、INSERT | 新しい |
+
+- 性格 `finalized` の表が2つ増えるので、関門のファイル（`tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs`）の変更と `gate-change-approved` が要る。起動時の確かめ（`DatabaseRoleGuard` の7）の追記だけの表の一覧（`RecordsModule.AppendOnlyTables`）にも2つを足す。
+- 既存の表の変更は所有者の移行ファイルで行う。既存の行（M2.5 の架空のデータ）は、新しい列の既定値（試みの番号 1、ほかは NULL）で新しい CHECK を満たす。移行で版の表の行を書き換えない（列の追加は既定値つきの `ALTER TABLE … ADD COLUMN` で、既存の行の中身を変えない）。
+
+### 5.2 既存の表の変更
+
+`records.clinical_record`（書き直しの元。REQ-323 の4）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `rewrite_of_record_id` | `uuid` | NULL 可 |
+| `rewrite_of_patient_id` | `uuid` | NULL 可。`CHECK ((rewrite_of_record_id IS NULL) = (rewrite_of_patient_id IS NULL))`、`CHECK (rewrite_of_patient_id IS NULL OR rewrite_of_patient_id <> patient_id)`（**同じ患者へは写せない**）、`FOREIGN KEY (tenant_id, rewrite_of_record_id, rewrite_of_patient_id) REFERENCES records.record_voiding (tenant_id, record_id, patient_id)`（**写せるのは取消した記録だけで、写した元の患者はその記録の患者**） |
+
+- 同じ受付へは写せないことは、患者が違えば受付も違う（受付は1人の患者のもの）ので、上の CHECK で足りる。
+
+`records.record_draft`
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `attempt_number` | `smallint` | 非NULL、既定 1、`CHECK (attempt_number >= 1)`、`CHECK (version_number > 1 OR attempt_number = 1)`（版1の下書きはやり直さない。破棄したら新しい記録を作る） |
+| 主キー | | `(tenant_id, record_id, version_number, attempt_number)` に変える |
+| `previous_attempt_number` | `smallint` | `CHECK ((attempt_number = 1) = (previous_attempt_number IS NULL))`、`CHECK (previous_attempt_number IS NULL OR previous_attempt_number = attempt_number - 1)`、`FOREIGN KEY (tenant_id, record_id, version_number, previous_attempt_number) REFERENCES records.record_draft_discard (tenant_id, record_id, version_number, attempt_number)`（**前の試みを破棄していなければ次の試みを作れない**＝1つの版に生きている下書きは1つ） |
+| `base_version_id`・`base_version_number` | `uuid`・`integer` | `CHECK ((version_number = 1) = (base_version_id IS NULL))`、`CHECK ((base_version_id IS NULL) = (base_version_number IS NULL))`、`CHECK (base_version_number IS NULL OR base_version_number = version_number - 1)`、`FOREIGN KEY (tenant_id, base_version_id, record_id, base_version_number) REFERENCES records.record_version (tenant_id, id, record_id, version_number)`（訂正の下書きは、同じ記録の一つ前の版から作る） |
+| `correction_reason` | `text` | `CHECK (version_number > 1 OR correction_reason IS NULL)`、`CHECK (correction_reason IS NULL OR length(correction_reason) <= 500)`。下書きでは空を許す（書きかけ）。空で確定できないのは版の表の CHECK とアプリ（6.2） |
+| `create_request_id` | `uuid` | `CHECK ((version_number = 1) = (create_request_id IS NULL))`、`UNIQUE (tenant_id, author, create_request_id)`（訂正の下書きの作成の冪等キー。版1は今までどおり `clinical_record.create_request_id`） |
+
+- `UNIQUE (tenant_id, record_id, version_number, attempt_number, patient_id, author)`（破棄の行の外部キーの参照先）。
+- 今の下書きを読む照会（`LockLatestDraftAsync`）は `ORDER BY version_number DESC, attempt_number DESC`。
+- 守る列のトリガー（`records.record_draft_keep_identity()`）の守る列に `attempt_number`・`previous_attempt_number`・`base_version_id`・`base_version_number`・`create_request_id` を足す。5.4 の2つの守りも同じ関数に足す。
+
+`records.record_version`
+
+| 変更 | 内容 |
+| --- | --- |
+| `supersedes_version_number`（新しい列、`integer`） | `CHECK ((supersedes_version_id IS NULL) = (supersedes_version_number IS NULL))`、`CHECK (supersedes_version_number IS NULL OR supersedes_version_number = version_number - 1)`。外部キー `(tenant_id, supersedes_version_id, record_id)` を `(tenant_id, supersedes_version_id, record_id, supersedes_version_number) REFERENCES records.record_version (tenant_id, id, record_id, version_number)` に置き換える（**一つ前の版だけを置き換えられる**。今の外部キーは同じ記録のどの版でも指せる） |
+| `UNIQUE (tenant_id, id, record_id, version_number)` | 上と、下書きの `base_version_id` の外部キーの参照先 |
+| `ck_record_version_correction_reason` の置き換え | `(version_number = 1 AND correction_reason IS NULL) OR (version_number > 1 AND correction_reason IS NOT NULL AND length(btrim(correction_reason, E' \t\n\r\f\x0B　')) BETWEEN 1 AND 500)`。**今の CHECK は `btrim` に除く文字を渡していないので、全角の空白だけの理由を通す**（#245 の全部空の CHECK と同じ除き方にそろえる）。既存の行はすべて版1で理由が NULL なので、置き換えで違反する行はない |
+
+- 版の行の `supersedes_version_id`・`supersedes_version_number`・`correction_reason` は、確定した下書きの `base_version_id`・`base_version_number`・`correction_reason` を写す（6.2）。
+
+### 5.3 新しい表
+
+`records.record_voiding`（取消。記録ごとに1行、追記だけ。REQ-323）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`record_id` | `uuid` | 主キー（記録の取消は一度だけ） |
+| `patient_id` | `uuid` | 非NULL |
+| `author` | `uuid` | 非NULL（記録の書き手の写し）。`FOREIGN KEY (tenant_id, record_id, patient_id, author) REFERENCES records.clinical_record (tenant_id, id, patient_id, author)`（`clinical_record` に `UNIQUE (tenant_id, id, patient_id, author)` を足す） |
+| `voided_version_id`・`voided_version_number` | `uuid`・`integer` | 非NULL。`FOREIGN KEY (tenant_id, voided_version_id, record_id, voided_version_number) REFERENCES records.record_version (tenant_id, id, record_id, version_number)`（取消したときの最新の版。医師が見て取消した版） |
+| `reason` | `text` | 非NULL、`CHECK (length(btrim(reason, E' \t\n\r\f\x0B　')) BETWEEN 1 AND 500)` |
+| `voided_by` | `uuid` | 非NULL、`CHECK (voided_by = author)`（書き手だけ。医療機関が許した職員に広げるときは、代行入力の CHECK の置き換えと同じく所有者の移行で置き換える） |
+| `voided_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `void_request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, voided_by, void_request_id)` |
+
+- `UNIQUE (tenant_id, record_id, patient_id)`（書き直しの外部キーの参照先）。
+
+`records.record_draft_discard`（下書きの破棄。下書きの試みごとに1行、追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`record_id`・`version_number`・`attempt_number` | | 主キー |
+| `patient_id`・`author` | `uuid` | 非NULL。`FOREIGN KEY (tenant_id, record_id, version_number, attempt_number, patient_id, author) REFERENCES records.record_draft (…)` |
+| `reason` | `text` | 非NULL、取消と同じ CHECK（全角の空白を含む空白だけを拒む、500文字以下） |
+| `discarded_by` | `uuid` | 非NULL、`CHECK (discarded_by = author)`（下書きの書き手だけ） |
+| `discarded_at` | `timestamptz` | 非NULL、既定 `now()` |
+
+### 5.4 所有者のトリガー（DB での最後の守り）
+
+アプリは 6節の手順で同じことを先に確かめる。トリガーは、アプリの誤りや手順の抜けでも次が起きないための守り。関数は `records` スキーマに所有者が置き（`SECURITY INVOKER`）、`zero_app` に EXECUTE を与えない（`visit-flow.md` 5節の守る列のトリガーと同じ）。SQLSTATE は `ZR001`（既存）と同じ系列で `ZR002` を使う。
+
+| 対象 | いつ | 拒むもの |
+| --- | --- | --- |
+| `record_version` | BEFORE INSERT | その記録に取消の行がある（取消の後に訂正が確定しない） |
+| `record_draft` | BEFORE INSERT | その記録に取消の行がある（取消の後に訂正の下書きができない） |
+| `record_draft` | BEFORE UPDATE | (1) その試みに破棄の行がある（破棄した下書きを保存・確定しない）。(2) `finalized_version_id` が NULL でないものを書き換える（確定は一度だけ。prescriptions.md 13節の12 が挙げた記録の既存の問題をここで閉じる） |
+| `record_draft_discard` | BEFORE INSERT | 対象の下書きを `FOR SHARE` で読み、`finalized_version_id` が NULL でない（確定した下書きは破棄しない） |
+
+- 取消の行の INSERT で「生きている下書きがない」ことはトリガーで見ない（アプリが 6.3 で確かめる）。取消の後に残った下書きが確定しようとしても、上の1行目で止まる。
+- 実行用の接続が `FOR SHARE` を使えるのは `record_draft` に UPDATE があるため（PostgreSQL の決まり）。
+
+## 6. 手順
+
+すべて1つの作業の単位のトランザクション。ロックの順は `visit-flow.md` 6.0（受付のいまの状態の行 → 自分の行 → 予約の行 → 監査）。冪等キーの確かめは受付のロックの後。
+
+### 6.0 照合（すべての操作に共通）
+
+記録をパスに持つ操作（訂正の作成、保存、確定、取消、破棄）は、本文の `patientId`・`encounterId` を記録の患者・受付と照らし、違えば 409 `record-context-mismatch`。何も書かない（今の保存・確定と同じ。NFR-027 の3）。書き直し（6.4）は、パスの受付の患者と本文の `patientId` を照らす（今の作成と同じ）。
+
+### 6.1 訂正の下書きを作る（REQ-321 の1・5・6）
+
+`POST /api/records/{recordId}/corrections`
+
+1. 記録を読む（見えなければ 404）。6.0 の照合。
+2. `IEncounterProgress.LockAsync(受付)`。
+3. 同じ職員の同じ `requestId` の訂正の下書きがあれば：同じ記録・同じ `baseVersionId` なら、その下書きの版の番号・`revision` を 200 で返す。違えば 409 `request-id-reused`。
+4. 記録の書き手が今の職員でなければ 403 `not-record-author`（拒否の記録。中身を返さない）。
+5. 取消した記録なら 409 `record-voided`。
+6. 最新の下書きを `FOR UPDATE` で読む。破棄していない確定前の下書きがあれば 409 `open-draft-exists`（その版の番号と書き手を返す。訂正の途中の下書き、または版1が確定していない）。確定した版がなければ（版1の下書きを破棄した記録）409 `record-not-finalized`。
+7. 本文の `baseVersionId` が最新の確定した版でなければ 409 `version-not-latest`（医師が見ていない版を元に訂正させない。最新の版の ID を返す）。
+8. 下書きを足す：`version_number = 最新 + 1`、`attempt_number` は同じ版の最後の試み + 1（なければ 1。前の試みは破棄済みのはず。5.2 の外部キーが守る）、`base_version_*`、4欄と `clinical_at` は最新の版の写し、`correction_reason` は空、`author` は今の職員、`revision = 1`。
+9. 監査 `record.correction_started`。受付の状態は変えない。
+
+### 6.2 訂正の保存と確定
+
+- 保存は今の `PUT /api/records/{recordId}/draft` に `correctionReason` を足す（版2以降の下書きだけ。版1の下書きに送ったら 400）。理由も `revision` に含まれる中身になり、医師が見た理由で確定する。
+- 確定は今の `POST /api/records/{recordId}/finalize`（`visit-flow.md` 6.2）をそのまま使い、次を足す：
+  - 手順4の後：破棄した下書きなら 409 `draft-discarded`（保存も同じ）。取消した記録なら 409 `record-voided`。版2以降で、理由が空・空白だけ（全角の空白を含む。`string.IsNullOrWhiteSpace` と、DB の CHECK と同じ除き方の両方）なら 400 `correction-reason-required`。
+  - 手順6：版の行の `supersedes_version_id`・`supersedes_version_number`・`correction_reason` に下書きの値を写す。
+  - 手順7：版2以降でも `RecordFinalizedAsync` を呼ぶ（受付は既に `examination_finished` 以降なので「既に先にいる」で変わらない。経路を1つに保つ）。prescriptions.md 6.5 の処方の下書きの確かめも同じく通る（10節の1）。
+- 同時の訂正（REQ-321 の6・REQ-326）：1つの版に生きている下書きは1つ（5.2）なので、2つ目のタブ・2人目の作成は 6.1 の手順6で 409。同じ下書きを2つのタブで確定すると、後の方は `revision` か `draft-already-finalized` で 409。どちらも上書きにならない。
+
+### 6.3 取消（REQ-323 の1・3・6）
+
+`POST /api/records/{recordId}/void`（本文：`requestId`、`patientId`、`encounterId`、`versionId`（画面で見ている最新の版）、`reason`）
+
+1. 記録を読む（404）。6.0 の照合。
+2. `LockAsync(受付)`（取消と、記録の作成・確定・受付の取消を、同じ行で1件ずつにする）。
+3. 取消の行があれば：同じ職員・同じ `requestId` なら 200 で同じ結果を返す。違えば 409 `record-already-voided`。
+4. 書き手でなければ 403 `not-record-author`。
+5. 最新の下書きを `FOR UPDATE` で読む。確定した版がなければ 409 `record-not-finalized`（確定前の下書きは破棄する。6.5）。破棄していない確定前の下書き（訂正の途中）があれば 409 `open-draft-exists`（先に破棄する）。
+6. `versionId` が最新の版でなければ 409 `version-not-latest`。
+7. 理由が空・空白だけ・500文字を超えれば 400 `void-reason-required`・`void-reason-too-long`。
+8. 取消の行を足す。受付の状態・予約は変えない（3.1）。
+9. 監査 `record.voided`。応答：`recordId`、`voidedAt`、`encounterStatus`、`encounterRecordsAllVoided`（この受付の医師の記録に、生きているものがなくなったか。画面が「受付の取消を医事職員に頼む」か「この受付に書き直す」かを示すため）。
+
+### 6.4 書き直し（REQ-323 の4）
+
+今の `POST /api/encounters/{encounterId}/records` に、任意の `rewriteOfRecordId` を足す。
+
+1. `LockAsync(パスの受付)`、受付の患者と本文の `patientId` を照らす（409 `record-context-mismatch`）。
+2. 冪等キー（今の手順2）。同じ `requestId` の記録の `rewrite_of_record_id` も照らす。
+3. 取消の受付なら 409（今のまま）。
+4. 写す元を読む（見えなければ 404。別の医療機関の記録は存在しないのと同じ）。取消していなければ 409 `rewrite-source-not-voided`。写す元の書き手が今の職員でなければ 403 `not-record-author`。写す元の患者がこの受付の患者と同じなら 409 `rewrite-same-patient`（同じ患者は訂正で直す。3.4）。記録の種類が違えば 400。
+5. 今の手順4（`open-draft-exists`）。
+6. 記録の行（`rewrite_of_*` を入れる）と版1の下書きを足す。4欄は**取消したときの版**（`voided_version_id`）の写し、`clinical_at` はこの受付の受付時刻（写す元の日時を使わない）。確定は医師が中身を確かめてから、今までどおりの確定で行う（自動では確定しない）。
+7. 監査：`record.draft_created`（この受付の患者）と `record.rewrite_source_copied`（写す元の患者。対象は写す元の記録）。
+
+写す元の候補：`GET /api/records/rewrite-sources?encounterId=`（7.2）。今の職員が書き手で、取消してから30日以内で、患者がこの受付の患者と違う記録。中身は返さない（写す元の患者の患者番号・氏名・生年月日、診療の日時、取消の日時・理由だけ）。写す元は追記だけの取消の行で決まり、取消は取り消せないので、写す元をロックしない。
+
+### 6.5 下書きの破棄
+
+`POST /api/records/{recordId}/discard`（本文：`patientId`、`encounterId`、`expectedRevision`、`reason`）
+
+1. 記録を読む（404）。6.0 の照合。
+2. `LockAsync(受付)`（破棄で受付を取り消せるようになるので、受付の取消と1件ずつにする）。
+3. 最新の下書きを `FOR UPDATE` で読む。下書きの書き手でなければ 403 `not-draft-author`。既に破棄していれば 200（前の破棄の結果を返す。理由は書き換えない）。確定していれば 409 `draft-already-finalized`。`revision` が違えば 409 `draft-revision-conflict`。
+4. 理由が空・空白だけ・500文字超なら 400。
+5. 破棄の行を足す。下書きの行は消さない・変えない。版1の下書きの破棄なら、記録は「確定していない・生きていない」記録として残る（時系列・一覧に出さない。7.4）。
+6. 監査 `record.draft_discarded`。
+
+記録の作成（`visit-flow.md` 6.3 の手順4）の `open-draft-exists` は、破棄した下書きしかない記録を数えない（破棄の後に、同じ受付で新しい記録を書き始められる）。
+
+### 6.6 受付の取消の変更（Reception。3.1）
+
+`visit-flow.md` 6.1 の「受付を取り消す」の行と 6.4 を次に変える。
+
+| 今の状態 | 生きている記録・処方（`IEncounterRecordPresence` のすべての実装） | 結果 |
+| --- | --- | --- |
+| `accepted`・`in_examination`・`examination_finished` | なし | `cancelled` へ |
+| 同じ | あり | 409 `encounter-has-records` |
+| `awaiting_billing` | どれでも | 409 `encounter-billing-submitted`（BL-5 が、レセコンの側の受付の取消と合わせて扱う） |
+
+- 予約（`appointments.md` 6.4 の手順3）：予約が `fulfilled` で、最後の出来事の受付がこの受付なら、出来事 `encounter_cancelled` を足して `booked` に戻す（`fulfilled` → `booked` を出来事の種類と前後の状態の CHECK に足す）。`arrived` のときは今のまま。それ以外は今のまま不具合の印として通す。`appointments.md` 6.2 の不変条件（予約の「受診済み」は取り消していない受付が結び付いているときだけ）は、同じトランザクションで戻すので保たれる。
+- 記録の取消（6.3）と受付の取消は同じ受付の行をロックするので、「数えた後に生きている記録ができる」は起きない（今の 6.4 と同じ理由）。書き直し（6.4）は別の患者の受付に記録を作るので、取消す受付の数えには入らない。
+
+## 7. API
+
+本文の知らない項目は 400。書き込みの応答と 409 は記録の中身を返さない（`visit-flow.md` 7.2）。
+
+### 7.1 書く操作（権限 `record.physician.write`。医師だけ。書き手かどうかは各手順で確かめる）
+
+| API | 本文 | 応答 |
+| --- | --- | --- |
+| `POST /api/records/{recordId}/corrections` | `requestId`、`patientId`、`encounterId`、`baseVersionId` | 201：`recordId`、`versionNumber`、`revision`。6.1 |
+| `PUT /api/records/{recordId}/draft`（変更） | 今の項目 + `correctionReason`（版2以降だけ） | 今のまま。6.2 |
+| `POST /api/records/{recordId}/finalize`（変更なし） | 今のまま | 今のまま（`versionNumber` が2以上になる）。6.2 |
+| `POST /api/records/{recordId}/void` | `requestId`、`patientId`、`encounterId`、`versionId`、`reason` | 200：`recordId`、`voidedAt`、`encounterStatus`、`encounterRecordsAllVoided`。6.3 |
+| `POST /api/records/{recordId}/discard` | `patientId`、`encounterId`、`expectedRevision`、`reason` | 200：`recordId`、`versionNumber`、`discardedAt`。6.5 |
+| `POST /api/encounters/{encounterId}/records`（変更） | 今の項目 + `rewriteOfRecordId`（任意） | 今のまま。6.4 |
+| `GET /api/records/rewrite-sources?encounterId=` | ― | 6.4 の候補（上限20、取消の新しい順）。`recordId`、`patient`（患者番号・氏名・生年月日）、`clinicalAt`、`voidedAt`、`reason`。読む前の閲覧の記録は 8節 |
+
+### 7.2 受付ごとの記録の一覧（`GET /api/encounters/{encounterId}/records`。変更）
+
+- `finalizedVersions`：取消した記録も含め、各行に `voiding`（`voidedBy`・`voidedAt`・`reason`、なければ `null`）と `rewriteOf`（`recordId`、なければ `null`）を足す。取消した記録を受付ごとの一覧から隠さないのは、この受付に何があったか（なぜ記録がないか）を医師が見るため。見せ方は画面の節で決める。
+- `myDrafts`：訂正の下書きも出す（`versionNumber`・`baseVersionId`・`correctionReason` を足す）。破棄した下書きは出さない。`otherDrafts` も破棄したものを出さない。
+- 今の M2.5 の決まり「各記録の最新の版だけ」はそのまま（古い版は 7.3）。
+
+### 7.3 版の一覧と中身（権限 `record.history.read.view`。3.5）
+
+| API | 応答 |
+| --- | --- |
+| `GET /api/records/{recordId}/versions?accessReason=` | `patientId`、`recordId`、`encounterId`、`recordType`、`author`、`voiding`（上と同じ。なければ `null`）、`rewriteOf`、`versions`（版の番号の大きい順）：`versionId`、`versionNumber`、`status`（`current`＝最新・`superseded`＝訂正済み・`voided`＝取消したときの版）、`supersededByVersionId`、`finalizedAt`、`finalizedBy`、`correctionReason`、`clinicalAt` |
+| `GET /api/records/{recordId}/versions/{versionId}?accessReason=` | 上の1件の項目 + 4欄・`lastDraftedAt`・`patientDemographicsVersion`。確定した版の行をそのまま返す（REQ-324 の2の前半） |
+
+- 状態は版の表と取消の表から読むたびに決める（列に持たない。ADR-0024）。取消した記録の古い版は `superseded` のまま、取消したときの版だけが `voided`。
+- 判定の順は record-history.md 1節と同じ（認証 → 操作の権限 403 → 記録の取得 404（別の医療機関は存在しないのと同じ）→ 閲覧の記録と理由（`IPatientAccessAudit.OpenAsync`）→ 読む）。`versionId` が別の記録の版なら 404。
+- 応答に `patientId` を持つので、画面は開いている患者と照らし、違えば出さない（record-history.md 5節の HZ-007 の試験と同じ形）。
+
+### 7.4 過去の記録の一覧（record-history.md 2節。#424 の引き継ぎ）
+
+- 条件 `includeVoided`（既定 `false`）を足す。`false` では取消した記録の行を返さない。`true` で返し、行に `voiding` を付ける（REQ-323 の2）。
+- 行に `rewriteOf`（`recordId`。写した元の患者のIDは返さない。別の患者の識別情報を P1 の一覧に出さないため。写した元の中身は 7.3 で版を開く権限と閲覧の記録を通して読む）を足す。
+- 行の `versionNumber` が2以上なら「訂正あり（第N版）」（REQ-302 の3）。古い版は、行の `recordId` から 7.3 を開く。
+- 破棄した下書きは返さない（版1を破棄した記録は、どの条件でも出さない）。`otherDrafts` も同じ。
+
+### 7.5 受付一覧（Reception。変更）
+
+行に `recordsAllVoided`（`IEncounterRecordStateSource` の `HasVoidedRecord && !HasLiveRecord` で、状態が `examination_finished`・`awaiting_billing`）を足す。文言・見た目は画面の節。
+
+## 8. 権限と監査
+
+- 操作の権限は今の `PermissionTable` の行を使う（`record.physician.write`、#424 の `record.history.read`）。新しい行は足さない。書き手だけ（訂正・取消・書き直し）、下書きの書き手だけ（保存・確定・破棄）は手順の中で確かめ、拒否は拒否の記録に残す（`denied`）。
+- 監査（`AuditAction` に足す。すべて `audit` の連鎖。患者IDは書いた行・読んだ行の患者から取る。理由・本文は入れない（REQ-704 の2）。対象の ID から辿れる）：
+
+| 符号 | 患者ID | 対象 | いつ |
+| --- | --- | --- | --- |
+| `record.correction_started` | 記録の患者 | `clinical_record` | 6.1 |
+| `record.finalized`（既存） | 同 | `record_version` | 訂正の確定も同じ符号（版の番号は対象の行から辿れる） |
+| `record.voided` | 同 | `clinical_record` | 6.3 |
+| `record.draft_discarded` | 同 | `clinical_record` | 6.5 |
+| `record.draft_created`（既存） | 書き直し先の患者 | `clinical_record` | 6.4（書き直しも同じ符号） |
+| `record.rewrite_source_copied` | **写す元の患者** | `clinical_record`（写す元） | 6.4。写す元の患者の記録が別の患者の下書きに写されたことを、写す元の患者の側からも辿れるように |
+| `record.rewrite_sources_listed` | なし | なし | 7.1 の候補（`patient.searched` と同じ扱い。今の職員が書いた取消済みの記録だけで、条件を変えて他の患者を引き出すことはできない） |
+| 既存の `patient.viewed`・`patient.viewed_without_appointment` | 記録の患者 | `clinical_record`（版の一覧）・`record_version`（版の中身） | 7.3 |
+
+## 9. 失敗したとき・誤って使われたときの扱い
+
+| 場面 | 扱い |
+| --- | --- |
+| 書き手でない医師が訂正・取消・書き直す | 403 `not-record-author`。拒否の記録。何も書かない |
+| 看護師・医事職員が訂正・取消・破棄 | 403（操作の権限） |
+| 別の患者・受付の画面のまま訂正の作成・保存・確定・取消・破棄 | 409 `record-context-mismatch`。何も書かない |
+| 2つのタブ・2人で同じ記録を訂正 | 2つ目の作成は 409 `open-draft-exists`。同じ下書きの確定の競合は 409 `draft-revision-conflict`・`draft-already-finalized` |
+| 画面で見ていた版より新しい版がある（別のタブで訂正した）のに、訂正・取消しようとした | 409 `version-not-latest`（最新の版の ID だけを返す） |
+| 訂正の理由が空・全角の空白だけ | 400 `correction-reason-required`。DB の CHECK も拒む |
+| 取消・破棄の理由が空 | 400。DB の CHECK も拒む |
+| 取消した記録を訂正・取消 | 409 `record-voided`・`record-already-voided`。DB でも取消の後の版・下書きを拒む（5.4） |
+| 訂正の途中の下書きがある記録を取消 | 409 `open-draft-exists`（破棄してから取消） |
+| 確定していない記録を取消 | 409 `record-not-finalized`（破棄を使う） |
+| 書き直しの写す元が取消していない・同じ患者 | 409 `rewrite-source-not-voided`・`rewrite-same-patient`。DB の外部キー・CHECK も拒む |
+| 別の医療機関の記録・版の ID | 404（存在しない ID と同じ本文） |
+| 取消・破棄・訂正の作成の結果が分からない（503 `commit-outcome-unknown`） | 同じ本文で送り直す。取消・訂正の作成は `requestId`、破棄は状態で同じ結果を返す（ADR-0012） |
+| 記録がすべて取消された送った後の受付を取り消そうとした | 409 `encounter-billing-submitted` |
+| 生きている処方が残る受付を取り消そうとした | 409 `encounter-has-records`（処方の取消は REQ-405） |
+
+## 10. 処方（#421、ADR-0036）との整合
+
+1. 記録の確定の手順（prescriptions.md 6.5 の「処方の下書きがあれば 409 `open-prescription-drafts`」）は、訂正の確定でも同じ経路で通る。訂正できる記録は確定済みで、受付は `examination_finished` 以降なので、prescriptions.md 3.3 の不変条件（その状態で処方の下書きはない）により通常は 0件。1件あれば不変条件が崩れた印として 409 にする（prescriptions.md 6.5 の2つ目の点と同じ）。
+2. 受付の取消（6.6）を `examination_finished` から許しても、prescriptions.md 3.3 の不変条件は崩れない（`cancelled` の受付には処方を作れない。prescriptions.md 6.2 の手順3）。取消の可否は `IEncounterRecordPresence` のすべての実装に聞くので、生きている処方があれば取り消せない。
+3. `IEncounterRecordPresence` の Records の実装は「生きている記録」に変える（4.2）。Orders の実装が破棄した処方を数えるかは prescriptions.md 13節の10 で P-4 が決めるが、**記録と同じく数えない**ことを勧める（破棄した下書きのために受付を取り消せないと、HZ-108 の害が処方で残る）。
+4. 記録の取消は、同じ受付の処方を取消さない（REQ-405 は後続）。P1' の受付に確定した処方が残っていれば、受付を取り消せず、その処方は P1' の写す元の候補に出続ける（prescriptions.md 13節の9 と同じ問題）。取消の応答の `encounterRecordsAllVoided` は記録だけを見る。REQ-323 の5（結び付いた処方・会計連携を知らせ、取消へ進める）は REQ-405 と BL-5 のチケットで作る（15節の1）。危険事象の案は 11節。
+5. 書き直し（6.4）は記録の文章だけを写し、処方を写さない。P1 の処方は P1 の受付で新しく作る（別の患者の処方を写すことは、prescriptions.md 5.3 の外部キーが DB で拒む。この設計はそれを緩めない）。
+6. 破棄の持ち方が処方（下書きの列、理由なし）と記録（追記だけの表、理由つき）で違う。記録は #422 の受入条件（理由つき、行を足す）と ADR-0024 の「破棄は行を足す」に従った。処方の主キー `(tenant_id, prescription_id, version_number)` も、訂正（REQ-405）の下書きを破棄した後に同じ版の訂正をやり直せない問題（3.3）を持つ。REQ-405 の設計で、この設計メモの 3.2・3.3 の形にそろえるかを決める（15節の4）。
+
+## 11. 危険事象（hazards.md への書き入れの案）
+
+実装の PR が、HZ-103・104・105・108・111 の「対策」「確かめている試験」「まだ確かめていないこと」に作った範囲を書き入れ、次を足す（番号は空いている HZ-113 以降。analyst か実装者が書く）。
+
+| 案 | 起こりうること | 対策（この設計） |
+| --- | --- | --- |
+| 訂正の下書きを別の患者の画面で書く | 2つのタブで P1 と P1' を開き、P1' の記録の訂正の下書きに P1 の内容を書いて確定する | 6.0 の照合（409）、訂正の下書きの患者は記録の患者に複合の外部キーで縛られる。画面の帯の表示（画面の節） |
+| 取消を書き直しと思い込む | 医師が P1' の記録を取消しただけで、P1 に書き直したと思い込む。P1 の記録が欠ける | 取消は書き直しを自動で行わない（REQ-323 の4）。取消の応答・画面で「正しい患者への書き直しはまだ」を示す（画面の節）。写す元の候補に「まだ書き直していない取消」を出す（6.4） |
+| 書き直しで、本当に別の患者の記録を写す | 写す元の候補から、P1' に正しく書かれた記録を誤って取消し、P1 に写す | 写せるのは自分が書き、自分が理由つきで取消した記録だけ（6.4、5.2 の外部キー）。候補に写す元の患者を出す。写したことは両方の患者の側の監査に残る |
+| 取消した記録の受付に、処方・送信が残る | P1' の記録だけを取消し、P1' の処方・会計連携の送信が残る | 受付の取消は生きている処方があれば止まる（6.6）。送った後は送信の 409 と BL-5。処方の取消・知らせは REQ-405（15節の1） |
+| 記録がすべて取消された「診察終了」の受付を会計へ送る | 医事職員が「診察終了」を見て送る | 送信は 409 `no-finalized-record`（取消を数えない。4.2）。受付一覧の印（7.5） |
+
+## 12. どう確かめるか
+
+### 12.1 自動の試験（実 DB。`tests/Zero.Api.Tests/Records/`。名前は受入条件が分かるように）
+
+- REQ-321：訂正の作成で版の番号が1大きい下書き → 確定で最新、古い版の行が書き換わらない（行の全列を前後で比べる）、`supersededByVersionId`。理由が NULL・空・半角の空白・全角の空白・改行だけで 400、同じ行を実行用の接続で直接 INSERT して CHECK が拒む。書き手でない医師の作成・保存・確定が 403 で、版・下書き・監査の業務の行が増えない（拒否の記録だけ）。2つの作成を同時に送ると 201 と 409。破棄の後にもう一度訂正できる（試み2）。破棄していない試みがあるときに試み2の行を直接 INSERT すると外部キーが拒む。一つ前でない版を指す版の行を直接 INSERT すると拒む。
+- 照合：訂正の作成・保存・確定・取消・破棄に、別の患者・別の受付を本文に入れて 409、何も書かれない（`NFR027_…` と同じ形）。
+- REQ-323：取消で取消の行ができ、版の中身が変わらない。理由が空・全角の空白で 400 と CHECK。書き手でない医師が 403。取消の後の訂正の作成・確定が 409、取消の後に版・下書きの行を直接 INSERT するとトリガーが拒む。書き直し：別の患者の受付で写した下書きができ、写した元が残る。同じ患者の受付へは 409、取消していない記録は 409、他の医師の取消した記録は 403。直接 INSERT で同じ患者・取消していない元を拒む。
+- 破棄：破棄の行ができ、下書きの行が変わらない。破棄の後の保存・確定が 409、直接 UPDATE はトリガーが拒む。確定した下書きの破棄の行を直接 INSERT するとトリガーが拒む。`finalized_version_id` の書き換えをトリガーが拒む。
+- H1（受付の状態）：下書きだけの受付は破棄の後に取り消せる（HZ-105・108）。記録がすべて取消された `examination_finished` の受付は状態が変わらず、受付一覧に印が出て、送信が 409 `no-finalized-record`、取消ができ、予約から作った受付なら予約が `booked` に戻る。`awaiting_billing` は 409 `encounter-billing-submitted`。生きている記録が1件でも残れば 409 `encounter-has-records`。
+- H1（会計連携）：送信の後に訂正・取消すると、`IEncounterRecordFacts` の `LastChangedAt` が台帳の送信の `requested_at` より後になる（BillingLink の試験の中で、口の値と台帳の行を比べる）。取消した記録が `FinalizedPhysicianRecordCount` に数えられない。
+- 版の閲覧：版の一覧の状態（`current`・`superseded`・`voided`）、どの版も確定した時点の中身、閲覧の記録が残る、別の医療機関の記録が 404、別の記録の版の ID が 404、看護師が読めて医事職員が 403。過去の記録の一覧で取消が既定で出ず、`includeVoided=true` で印つきで出る。
+- 権限の一覧の試験：新しい2つの表が `finalized` で、`zero_app` が UPDATE・DELETE・TRUNCATE できない、起動時の確かめに載る。
+- 順番を変えても成り立つか（`design-and-verification.md` 3.5）：P1・P1'（同じ読み）の受付を開き、操作（作成、保存、確定、訂正の作成・保存・確定、取消、破棄、書き直し、受付の取消、相手の受付の ID で送る）を `System.Random(422)` で並べた列を流し、毎回「確定した版の行が変わらない」「取消した記録に版・下書きが増えない」「1つの記録・版に生きている下書きは1つ以下」「取り消した受付に生きている記録がない」「P1' の行が増えるのは P1' を指した操作だけ（書き直しの写す元の読みを除く）」を確かめる。落ちたら種と操作の列を出す。
+- わざと壊す確かめ（PR の「確かめたこと」に書く）：版の理由の CHECK を今の `btrim` に戻す → 全角の空白の試験が落ちる。取消の後の版を拒むトリガーを外す → 直接 INSERT の試験が落ちる。訂正の作成の照合を外す → 照合の試験が落ちる。`IEncounterRecordPresence` で取消を数える → 受付の取消の試験が落ちる。
+
+### 12.2 本物のブラウザの通し試験（`web/e2e/`、1366×768）
+
+同じ読みの P1・P1' の受付を作る。P1' の受付に医師が記録を書いて確定する。P1' の記録を理由つきで取消す。P1 の受付を開き、写す元の候補から取消した記録を選んで書き直し、確かめて確定する。P1' の過去の記録で取消が既定で出ず「取消を表示」で印・職員・日時・理由が出ること、P1 の記録に写した元が出ること、P1' の受付が受付一覧で印つきになり、取り消せることを確かめる。訂正の通し（訂正 → 古い版を開く）は画面の節が決める。
+
+### 12.3 実装の後に動かして確かめること
+
+- 架空のデータの入った DB に移行を当て、既存の版・下書きの行が変わらないこと、新しい CHECK・主キー・外部キーに違反しないこと（版の表の行を移行の前後で比べる）。空の DB にも当てる。
+- API を実際に呼ぶ：上の 9節の各行。応答とログに理由・本文・患者の氏名が出ないこと。
+
+## 13. 書き出し・取り込み（#274 の範囲）
+
+#422 の中で足す。理由：取消の行を書き出さないと、取り込んだ先で取消した記録が生きた記録として戻る（取り違えた患者の記録が正しい記録に見える）。下書きの表の列も変わるので、書き出しの形はどのみち変える。
+
+- `records.record_voiding`・`records.record_draft_discard` を書き出す（tenant-export.md 4.2 の表に足す）。下書き・版・記録の項目に新しい列を足す。
+- 取り込みは、DB の CHECK・外部キー・トリガー（5.4）で守られる。取り込みの順は、版 → 取消、下書き → 破棄 → 次の試みの下書き、取消 → 書き直しの記録（外部キーの向き）。取消の後の版・下書きのように行の順でトリガーに当たる組は、元の DB で起きない形なので、取り込みが止まってよい。
+- 時点の職種の確かめ（tenant-export.md 3.3）に、取消・破棄・訂正の作成の時点で医師であること、取消・破棄の職員が書き手であること（DB の CHECK が守る）を足す。
+
+## 14. 他の設計メモの変える箇所
+
+この PR では、各設計メモに「#422 で変えた。`record-corrections.md` の何節」とだけ書き足す。本文の書き換えは実装の PR が行う。
+
+| 設計メモ | 箇所 | 変えること |
+| --- | --- | --- |
+| `visit-flow.md` | 6.1 の受付の取消の行、6.4 | 6.6 の表 |
+| `visit-flow.md` | 4.1 の口の一覧 | `IEncounterRecordStateSource` |
+| `visit-flow.md` | 4.2 の `IEncounterRecordFacts` | 4.2 の型 |
+| `visit-flow.md` | 5.2 の表 | 5.2・5.3 |
+| `visit-flow.md` | 10.3、13節の3 | この設計メモへの参照 |
+| `appointments.md` | 5節の出来事の CHECK、6.4 の手順3、`fulfilled` が終わりの状態であること | 6.6（`fulfilled` → `booked`） |
+| `record-history.md` | 2節の行、4節の #422 | 7.4 |
+| `tenant-export.md` | 4.2・3.3 | 13節 |
+
+## 15. 未決事項
+
+1. REQ-323 の5（取消した記録に結び付いた処方・会計連携を知らせ、その取消へ進める）：処方の取消（REQ-405）と BL-5（#431）のチケットで作る。それまでは、受付の取消が生きている処方で止まること（6.6）と、送った後の受付の 409 で止める。
+2. 同じ患者の別の受付への書き直し：#422 では拒む（3.4）。架空の流れで、同じ日の2つの診療科の受付を取り違える場面が繰り返し出たら、写す先を「別の患者か、同じ患者の別の受付」に広げるかを決める（DB の CHECK を `rewrite_of_encounter_id <> encounter_id` を含む形に変える）。
+3. 訂正・取消を医療機関が許した職員に広げる設定（REQ-321 の5・REQ-323 の6）：まず書き手だけ（#422 の【推測】）。広げるときは、`CHECK (voided_by = author)` と版の `CHECK (finalized_by = author)` を代行入力（10.4）と一緒に置き換える。
+4. 処方の破棄・訂正の下書きのやり直しの形を記録にそろえるか（10節の6）：REQ-405 の設計で決める。
+5. 受付なしの記録（`record_context = 'no_encounter'`、M3）の取消・訂正のロック：今は受付の行をロックして1件ずつにしている。受付のない記録では受付の行がないので、そのチケットで記録ごとのロックの行（状態の表）を足すかを決める。
+6. 破棄した下書きの中身を誰が読めるか：#422 では、破棄した下書きは一覧・時系列に出さない（監査で辿れるだけ）。開示の求めで要るかは REQ-324 の5（出力）と一緒に決める。
+7. FHIR への変換（ADR-0003）：取消した記録は Composition の `status = entered-in-error`、訂正済みの版は来歴（`relatesTo` の `replaces`）に当てる見込み。往復変換のチケット（#307）で確かめる。
+
+## 16. 画面と操作の流れ
+
+（ux-designer が足す。少なくとも、訂正の下書きの画面（理由の欄と、元の版との区別）、取消の確かめ（理由、取消は書き直しではないこと、書き直しへの入口）、書き直しの写す元の選び方（写す元の患者を見せる）、破棄の確かめ、版の一覧と古い版の表示、過去の記録の一覧の「訂正あり（第N版）」「取消」の印と「取消を表示」、受付一覧の「記録はすべて取消」の印。画面が送る `patientId`・`encounterId`・`baseVersionId`・`versionId`・`expectedRevision` は、画面で開いている患者・受付・版から取る。）
