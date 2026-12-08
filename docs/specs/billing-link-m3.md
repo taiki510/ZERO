@@ -1,6 +1,6 @@
 # M3 の会計連携の残り：レセコンの受付の持ち主、受付の結び付け、送信と照会の形、チケットの切り方
 
-- チケット：#423（リスクA。ADR-0035 の設計メモ。この設計メモそのものは実装しない。実装は 9節のチケット）
+- チケット：#423（リスクA。ADR-0035 の設計メモ。この設計メモそのものは実装しない。実装は 9節のチケット）。#429（BL-3）の着手前の設計として 6.2.1・6.4.1〜6.4.3・6.6 を足した
 - 土台の設計メモ：`docs/specs/visit-flow.md`（5.3・6.5・6.6・7.3〜7.5・10.5・10.6・13節）、`docs/specs/billing-link.md`（#246 の細部）。**この設計メモは、ADR-0035 の決定を当てて両方の設計メモから変えるところと、M3 の会計連携の残りの形を決める。** 食い違ったときは、10節に挙げたものだけがこちらを正とする
 - 関連するADR：ADR-0035（この設計メモの決定）、ADR-0006、ADR-0014、ADR-0023
 - 関連する調査：`docs/research/weborca-mock-comparison.md`（#275。以下「報告」）、`docs/research/orca-weborca-api.md`、見本 `tests/fixtures/weborca/`
@@ -91,7 +91,7 @@ ADR-0035 の選択肢と根拠のとおり。設計メモで決めた細部：
 
 | 列 | 型 | 制約 |
 | --- | --- | --- |
-| `visit_time` | `time(0)` | NULL 可（M2.5 の行）。ZERO の受付の `accepted_at` を `Asia/Tokyo` で表した時刻（秒まで。visit-flow.md 13節の1 の時間帯） |
+| `visit_time` | `time(0)` | NULL 可（M2.5 の行）。ZERO の受付の `accepted_at` を `Asia/Tokyo` で表した時刻（visit-flow.md 13節の1 の時間帯）。秒を0にした分の単位（6.2.1。BL-1 の行は秒まで入っている） |
 | `physician_link_id` | `uuid` | NULL 可（M2.5 の行）。`FOREIGN KEY (tenant_id, physician_link_id, attending_physician, physician_code) REFERENCES billing_link.physician_link (tenant_id, id, staff_id, receipt_physician_code)` |
 | `department_link_id` | `uuid` | NULL 可（M2.5 の行）。`department_id` 列を足し、`FOREIGN KEY (tenant_id, department_link_id, department_id, department_code) REFERENCES billing_link.department_link (tenant_id, id, department_id, receipt_department_code)` |
 | `department_id` | `uuid` | NULL 可（M2.5 の行） |
@@ -149,12 +149,12 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 ```
 
 - `ReceiptPhysicianCode`：`^[0-9A-Za-z]{1,20}\z`、`ToString()` は値を伏せる（billing-link.md 4.2 の値の型と同じ決まり）。
-- 部品は、`KnownRef` があればそれで探し、なければ鍵と `VisitTime` で探す。鍵に複数の受付があって `VisitTime` で1件に絞れないときは、どれかを選んで `Found` にせず、`Unknown(AmbiguousMatch)` を返す（どの受付が ZERO の送信のものか言い切れない）。`UnknownCause` に `AmbiguousMatch` を、結果の表の `unknown_cause` の CHECK に `'ambiguous_match'` を足す。
+- 部品は、`KnownRef` があればそれで探し（照会の鍵と合う受付だけ。6.6）、なければ鍵と `VisitTime`（分の単位。6.2.1）で探す。鍵に複数の受付があって `VisitTime` で1件に絞れないときは、どれかを選んで `Found` にせず、`Unknown(AmbiguousMatch)` を返す（どの受付が ZERO の送信のものか言い切れない）。`UnknownCause` に `AmbiguousMatch` を、結果の表の `unknown_cause` の CHECK に `'ambiguous_match'` を足す。
 - `Found` の `Facts` の項目が相手の応答にないときは `null` で返し、BillingLink は「比べられない項目」を違いとして扱う（`different_items` に入れる）。合っていると推して受理にしない。
 - `ListVisitsAsync` の約束：会計済みの受付も含め、その日の受付をすべて返す（ORCA の部品は受付一覧の class=03。報告 2.4 の d3）。一部だけを返すことはせず、読み切れなければ `Unknown` を返す（6.1 の送る前の確かめは「一覧にない」を「相手に受付がない」と読むので、欠けた一覧を `Listed` にしない）。
 - `ListVisitsAsync` は `ReceiptVisitListQuery.Tenant` の医療機関の受付だけを返す。模擬の相手も医療機関ごとに分けて返し、組C に「別の医療機関の受付を一覧に返さない」台本を置く（BL-2。分けずに返すと、6.1 の送る前の確かめが別の医療機関の受付で 409 になり、6.4 の一覧に別の医療機関の患者の氏名カナ・生年月日が出る。PR #435 のセキュリティのレビューの推奨1）。
 - 取り消された受付は一覧に返さない（ORCA の部品は、受付一覧に取消済みが出るなら除いて返す。7.2 で確かめる）。6.1 の送る前の確かめは、取り消された受付を数えない（数えると、レセコンの側で取り消した後も送り直しが止まり続ける。PR #435 のコードのレビューの推奨2）。
-- 部品は、相手が返す患者の識別情報を境目で検証する。`NameKana` は長さと使える文字を Patients の氏名カナの検証と同じ規則で確かめる。外れた行は落とさず、その行の `NameKana` だけを `null` にして返す（行の受付の識別子・患者番号・診療日・診療科が検証を通っていれば、6.1 の送る前の確かめはその行を数え、6.4 では `not_comparable` で止まるので、安全側は保てる）。外れた値は分類だけをログに出す（値は出さない）。1人のカナが ZERO の規則に合わない（半角カナ・記号など。ORCA と ZERO で使える文字が違えば毎日起きうる）だけで一覧全体を `Unknown` にすると、その日の `zero` の送信がすべて 503 で止まり、職員が ORCA で手入力をしやすくなる（持ち主が2つになる運用を誘う）ため。受付の識別子・患者番号・診療日・診療科のどれかが検証を通らない行が1つでもあれば、今のとおり一覧全体を `Unknown(MalformedResponse)` にする（その行を数えられず、欠けた一覧を `Listed` にしないため）。値がないだけのときも `null` で返す（`not_comparable` になる）（PR #435 のセキュリティのレビューの推奨2、臨床安全の再レビューの推奨2）。検証の規則は、Patients の氏名カナの検証を公開の口として出して使う（写すと規則がずれる。口の形は #429 の計画で決める。PR #435 のセキュリティの再レビューの推奨2）。
+- 部品は、相手が返す患者の識別情報を境目で検証する。`NameKana` は長さと使える文字を Patients の氏名カナの検証と同じ規則で確かめる。外れた行は落とさず、その行の `NameKana` だけを `null` にして返す（行の受付の識別子・患者番号・診療日・診療科が検証を通っていれば、6.1 の送る前の確かめはその行を数え、6.4 では `not_comparable` で止まるので、安全側は保てる）。外れた値は分類だけをログに出す（値は出さない）。1人のカナが ZERO の規則に合わない（半角カナ・記号など。ORCA と ZERO で使える文字が違えば毎日起きうる）だけで一覧全体を `Unknown` にすると、その日の `zero` の送信がすべて 503 で止まり、職員が ORCA で手入力をしやすくなる（持ち主が2つになる運用を誘う）ため。受付の識別子・患者番号・診療日・診療科のどれかが検証を通らない行が1つでもあれば、今のとおり一覧全体を `Unknown(MalformedResponse)` にする（その行を数えられず、欠けた一覧を `Listed` にしないため）。値がないだけのときも `null` で返す（`not_comparable` になる）（PR #435 のセキュリティのレビューの推奨2、臨床安全の再レビューの推奨2）。検証の規則は、Patients の氏名カナの検証を公開の口として出して使う（写すと規則がずれる。PR #435 のセキュリティの再レビューの推奨2）。口の形と、検証を部品の戻り値を受け取る BillingLink の境目で行うことは 6.4.3 で決めた。
 - 口の形を変えるので、模擬の相手と契約の試験（組C）を同じチケット（BL-1・BL-3）で直す。
 
 ## 6. 手順と API
@@ -162,7 +162,7 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 ### 6.1 対応表（BL-1）
 
 - `GET/POST /api/billing/physician-links`、`GET/POST /api/billing/department-links`（作る・理由つきで付け替える）。権限は新しい操作 `billing.mapping.manage`（既定は管理者。REQ-701 の表に行を足す。閲覧は `billing.operate.view` を持つ職種）。監査 `billing_link.physician_linked`・`department_linked`。
-- 来院の送信（visit-flow.md 6.5）のトランザクション1の手順4の後に足す：担当医の対応がなければ 409 `physician-link-missing`、診療科の対応がなければ 409 `department-link-missing`（何も書かず、部品も呼ばない。REQ-501 の5）。手順5（同じ日・同じ診療科）は対応表の診療科コードで照らす。手順6で `visit_time`・`physician_code`・各対応の記録の ID・`owner = 'zero'` を写す。
+- 来院の送信（visit-flow.md 6.5）のトランザクション1の手順4の後に足す：担当医の対応がなければ 409 `physician-link-missing`、診療科の対応がなければ 409 `department-link-missing`（何も書かず、部品も呼ばない。REQ-501 の5）。手順5（同じ日・同じ診療科）は対応表の診療科コードと ZERO の診療科の両方で照らす（6.6 の最後の行。PR #456 の申し送り）。手順6で `visit_time`・`physician_code`・各対応の記録の ID・`owner = 'zero'` を写す。
 - どの持ち主の値で分けるか（ADR-0035 決定2・7）：初めての送信は医療機関の今の設定の値で、送り直し（「拒否」「相違」から）と照会（「不明」「相違」から）は送信の行に写した `owner` の値で分ける。送り直しと照会は今の設定を見ない。
 - 初めての送信で、今の設定が `receipt_system` なら、手順1の後に 409 `visit-registration-not-used`（BL-3）。今の設定が `zero` でも、受付に結び付けがあれば同じ 409（結び付けの形のまま進める。決定2。止める条件は次の項の式と同じ）。
 - 送り直し（「拒否」「相違」から）と照会（「不明」「相違」から）も、受付に結び付けがあれば 409 `visit-registration-not-used` で止め、送る前の確かめも部品も呼ばない（何も書かない）。行に写した `owner` が `zero` でも止める。1つの受付に送信と結び付けを並べないため（ADR-0035 決定2。PR #435 の臨床安全の再レビューの必須1）。止める条件は **「その受付（`encounter_id`）に `visit_link` の行が1つでもあれば止める」** で、`owner` で絞らない。ADR-0035 決定2・7 の同じ条件はこの式を指す。「拒否」「相違」「不明」の送信には自分の受理で足した結び付けがない（結び付けは受理か一致した照会で足す）ので、この単純な式で自分を止めることはない。
@@ -191,6 +191,22 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 - M2.5 の行（`physician_link_id` が NULL。架空のデータだけ）は、照会・送り直しを 409 `legacy-submission` で受けない（部品の口が医師コード・受付時刻を必須にするため。比べずに受理と読む経路を残さない）。連携の状態は今のまま台帳から決めて出す。
 - 照会を受ける条件（billing-link.md 6.2 の手順4）を「今の状態が `unknown` か `conflict`」に広げる。送り直し（同 6.3）の表に「`conflict`：できる」を足す（レセコンの受付を取り消した後に送る場合）。取り消していなければ、送り直しは送る前の確かめ（6.1）で 409 `receipt-visit-exists-elsewhere` になり、部品を呼ばない（16 までは届かない）。照会と送り直しが `zero` の形で進むかは、送信の行に写した `owner` で決める（6.1）。
 
+#### 6.2.1 受付時刻を比べる細かさ（11節の6。#429 で決めた）
+
+**決定：送る受付時刻も、比べる受付時刻も、分の単位にそろえる。** 送信（`ReceiptVisitSubmission.VisitTime`）と送信の行の `visit_time` は、受付の `accepted_at` を `Asia/Tokyo` で表した時刻の秒を0にした値（例 `08:55:17` → `08:55:00`）にする。照会の比べ（6.2 の手順7）と、照会を1件に絞るとき（5節の部品の約束）は、両方の側の時刻の秒を0にしてから比べる。
+
+| 案 | 正しい送信が「相違」になる場合 | 別の受付を同じと読む場合 | 根拠のある経路か |
+| --- | --- | --- | --- |
+| 秒まで送り、秒まで比べる（BL-1 の今） | ORCA が送った秒を落とす・丸めると、毎回「相違」になる（職員が「相違」を見慣れる。PR #435 の臨床安全の推奨2） | ない | 確かめていない（秒つきで送った見本がない） |
+| 秒まで送り、分で比べる | ORCA が秒を丸める（切り捨てでなく）と、秒が30以上の送信で「相違」になる | 同じ患者・日・診療科・医師で、同じ1分の中の2つの受付（実際にはない） | 一部（ORCA が自分で付けた受付時刻は秒を持つ。見本 m7 の `17:53:15`。送った秒を保つかは確かめていない） |
+| **分で送り、分で比べる（採用）** | ない（秒を0にして送った時刻はそのまま返る） | 同上 | ある（見本 o2・o3：送った `08:55:00` がそのまま返る） |
+
+- 失うもの：ORCA の側の受付時刻が ZERO の受付時刻より最大59秒早く見える。会計と請求に受付の秒は使わないので害はない。ZERO の受付の時刻（`accepted_at`）そのものは秒より細かいまま残る。
+- 同じ1分の中に同じ鍵の受付が2つあれば、照会は1件に絞れず `unknown`（`ambiguous_match`）になる（安全側）。
+- 部品の約束（5節）に足す：部品は `VisitTime` を分の単位で照らす。ORCA の部品（M4）も、相手が返す時刻の秒を落としてから照らす。模擬の相手も同じにする。
+- BL-1 の今の作り（`BillingOperations.VisitTimeOf` が秒まで）と試験 M3B-02 の期待値（秒まで）を、BL-3 でこの決定に合わせて変える。期待値を変えるのは設計の変更によるもので、緩めではない。PR に理由（この節）を書き、試験の変更として独立のレビューを受ける（CLAUDE.md の3）。既存の行（開発の架空のデータ）に秒のある `visit_time` が残っても、比べるときに両方の秒を0にするので扱いは変わらない。CHECK は足さない。
+- 見直す条件：7.2 の WebORCA の確かめで、ORCA が送った秒を保つと分かっても、この決定は変えなくてよい（分の細かさで足りる）。ORCA が分の単位でも時刻を変える（例：5分刻みに丸める）と分かったら見直す。
+
 ### 6.3 連携の状態（billing-link.md 6.4 の表に足す）
 
 | 最後の試行 | 結果 | 状態 |
@@ -208,23 +224,136 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 | --- | --- | --- |
 | レセコンの受付の一覧 `GET /api/billing/receipt-visits` | `billing.operate` | 終点の `RequireOperation`。結び付けの作業のための一覧で、その日の全患者の識別情報（レセコンの側と ZERO の側）を患者を1人に絞らずに返すので、見る操作（`billing.operate.view`）には広げない |
 | 既存の ZERO の受付への結び付け `POST /api/encounters/{encounterId}/receipt-visit-link` | `billing.operate` | 終点の `RequireOperation` |
-| レセコンの受付から ZERO の受付を作る | `billing.operate` と `appointment.manage` の両方 | `billing.operate` は終点の `RequireOperation`。`appointment.manage` は、Reception に足す受付を作る公開メソッドの中で、呼び出した職員（引数で受け取る `StaffId`）について `IStaffDirectory.CanStaffPerformAsync` で確かめる。この `StaffId` は、BillingLink の終点が認証済みの職員から取って渡すもので、要求の本文から取らない（本文から取ると、`billing.operate` だけを持つ職員が別の職員の ID を入れて確かめを越えられる。PR #435 のセキュリティの再レビューの推奨1）。ほかのモジュールから呼ばれても受付の窓口（`POST /api/encounters`）と同じ認可を通すため。持たなければ 403 で、拒否の記録（`IAuthorizationDenialLog`）を残し、何も書かない（トランザクションを始める前に確かめる） |
+| レセコンの受付から ZERO の受付を作る | `billing.operate` と `appointment.manage` の両方 | `billing.operate` は終点の `RequireOperation`。`appointment.manage` は、Reception に足す受付を作る公開の口（6.4.1 の `IEncounterCreation.AuthorizeAsync`。作る `CreateAsync` はこの確かめで得た印がないと呼べない）の中で、呼び出した職員（引数で受け取る `StaffId`）について `IStaffDirectory.CanStaffPerformAsync` で確かめる。この `StaffId` は、BillingLink の終点が認証済みの職員から取って渡すもので、要求の本文から取らない（本文から取ると、`billing.operate` だけを持つ職員が別の職員の ID を入れて確かめを越えられる。PR #435 のセキュリティの再レビューの推奨1）。ほかのモジュールから呼ばれても受付の窓口（`POST /api/encounters`）と同じ認可を通すため。持たなければ 403 で、拒否の記録（`IAuthorizationDenialLog`）を残し、何も書かない（トランザクションを始める前に確かめる） |
 
 - どの口も、403 のときは拒否の記録を残し、中身を返さず、部品も呼ばない（今の BillingLink の口と同じ）。
-- 一覧の閲覧の記録：一覧を返すたびに、行に示した ZERO の患者（患者の対応があった行）ごとに患者IDを閲覧の記録に残す（「一覧を見た」だけにしない。lessons の「検索や一覧の監査」）。対応のない行（レセコンの側の識別情報だけを示した行）は件数を残す。
+- 一覧の閲覧の記録：一覧を返すたびに、行に示した ZERO の患者（患者の対応があった行）ごとに患者IDを閲覧の記録に残す（「一覧を見た」だけにしない。lessons の「検索や一覧の監査」）。対応のない行（レセコンの側の識別情報だけを示した行）は件数を残す。どの記録にも、見た日付（本文の `date`）を残す（一覧は過去の日も引けるので（6.4.2）、日付を変えながら過去の受付の識別情報を集めたことを、後から日付ごとに追えるようにする。PR #459 のセキュリティのレビューの推奨2）。
 
 - `GET /api/billing/receipt-visits?date=YYYY-MM-DD`：部品の `ListVisitsAsync` を呼び、その日のレセコンの受付を返す。各行に、相手が返した患者の識別情報（氏名カナ・生年月日）、患者番号から引いた ZERO の患者（患者の対応があるときだけ。患者ID・患者番号・氏名・カナ・生年月日・同じ読みの患者の有無・同一人物の疑いの印の有無。閲覧の記録は上の項のとおり）、2つの識別情報が合うか（`identityMatch`：`match`・`mismatch`・`not_comparable`）、結び付いた ZERO の受付の有無を付ける。保存はしない（一覧は毎回相手から読む。相手が止まっていれば 503 で「取得できなかった」と出し、空の一覧と区別する。REQ-510 の3 と同じ考え）。
 - 患者の識別情報の照らし合わせ（HZ-108。作る・結び付けるの両方に当てる）：
   - 比べるのは生年月日と、カナの読みの鍵（Patients の重複の候補と同じ正規化。REQ-202 の3。Patients の公開の読みに、患者の今の版の読みの鍵と生年月日を返す口を足す）。どちらかが違うときは `mismatch`、比べられないとき（レセコンの側のカナ・生年月日が欠ける、ZERO の患者の側のカナ・生年月日が欠ける、どちらかの側でカナの読みの鍵が作れない）は `not_comparable` とし、どちらも作る・結び付けるを 409 `receipt-patient-identity-mismatch` で止める（何も書かない。職員の確かめでは越えられない。患者の対応の誤りを疑い、対応を直してから行う。付け替えの口は M3 の 5.3）。
   - 合っていても、画面は2つの識別情報を並べて示し、職員が確かめた印 `identityConfirmed: true` を本文に入れて送る。ないときは 400（画面を通らない呼び出しで確かめを省かせない。画面での並べ方は画面設計担当）。
   - サーバーは、トランザクションの外で部品から相手の受付を読み直し（`ListVisitsAsync` の該当の行）、その値で比べる（画面が送った値は使わない）。
-- `POST /api/encounters/{encounterId}/receipt-visit-link`（既存の ZERO の受付に結び付ける。本文：`patientId`、`serviceDate`、`externalVisitRef`、`identityConfirmed`、`idempotencyKey`）：
+- `POST /api/encounters/{encounterId}/receipt-visit-link`（既存の ZERO の受付に結び付ける。本文：`patientId`、`serviceDate`、`externalVisitRef`、`identityConfirmed`。冪等は中身で決める。6.4.2）：
   1. 本文の `patientId` と受付の患者が違えば 409 `record-context-mismatch`（送信・照会と同じ守り。画面が別の患者を開いたまま残っている場合。何も書かない）。
   2. トランザクションの外で相手の受付を読み直し、上の識別情報の照らし合わせを行う。
   3. トランザクションで受付をロックし（`IEncounterProgress.LockAsync`）、その受付に来院の送信の行（`kind = 'visit_registration'`。どの状態でも、`owner` が何でも、M2.5 の行も）が1つでもあれば 409 `visit-registration-exists` で止める（何も書かない。ADR-0035 決定2。1つの受付に送信と結び付けを並べない。PR #435 の臨床安全の再レビューの必須1）。ロックなしの読みで同じ確かめを手順1の前にも行い、素早く断る。続けて、患者番号（患者の対応の今の値）・診療日・診療科（対応表の値）が合うことを確かめて `visit_link` を足す。合わなければ 409 `receipt-visit-mismatch`（何も書かない）。医師の違いは止めず、応答に印を返す。応答には結び付けた ZERO の受付の患者（患者番号・氏名）を返し、画面は完了の知らせに出す（HZ-108 の受付の窓口と同じ）。
-- レセコンの受付から ZERO の受付を作る操作（二重入力を減らす）：BillingLink が Reception の公開メソッド（受付を作る口。Reception に足す）を同じトランザクションで呼び、`visit_link` を足す。患者は患者の対応から決め、対応がなければ作らない（先に対応づけを求める）。本文に画面が開いていた ZERO の患者の `patientId` を入れ、対応から引いた患者と違えば 409 `record-context-mismatch`。上の識別情報の照らし合わせを通す。同一人物の疑いの印のある患者では、受付の窓口と同じく `identityLinkAcknowledged` がなければ 409 `identity-link-acknowledgement-required`（REQ-103 の7。Reception の受付を作る規則を同じ口で通す）。応答と完了の知らせに患者を出す。予約との結び付け（ADR-0031）は Reception の受付を作る規則のまま。BL-3 の設計で口の形を決める。作った受付の結び付けは `owner = 'receipt_system'` なので、同じ患者・日・診療科のほかの受付の `zero` の送信・送り直しは、6.1 の送る前の確かめでこのレセコンの受付を数えて 409 `receipt-visit-exists-elsewhere` になる（送信のある受付と同じ来院から別の受付を作っても、二重の受付にならない。ADR-0035 決定7）。
+- レセコンの受付から ZERO の受付を作る操作（二重入力を減らす）：BillingLink が Reception の公開メソッド（受付を作る口。Reception に足す）を同じトランザクションで呼び、`visit_link` を足す。患者は患者の対応から決め、対応がなければ作らない（先に対応づけを求める）。本文に画面が開いていた ZERO の患者の `patientId` を入れ、対応から引いた患者と違えば 409 `record-context-mismatch`。上の識別情報の照らし合わせを通す。同一人物の疑いの印のある患者では、受付の窓口と同じく `identityLinkAcknowledged` がなければ 409 `identity-link-acknowledgement-required`（REQ-103 の7。Reception の受付を作る規則を同じ口で通す）。応答と完了の知らせに患者を出す。予約との結び付け（ADR-0031）は Reception の受付を作る規則のまま。口の形・予約との結び付け・ロックの順は 6.4.1。作った受付の結び付けは `owner = 'receipt_system'` なので、同じ患者・日・診療科のほかの受付の `zero` の送信・送り直しは、6.1 の送る前の確かめでこのレセコンの受付を数えて 409 `receipt-visit-exists-elsewhere` になる（送信のある受付と同じ来院から別の受付を作っても、二重の受付にならない。ADR-0035 決定7）。
 - 監査：結び付け・作成のたびに `billing_link.receipt_visit_linked`（患者ID、照らし合わせの結果）を残す。止めた 409 `receipt-patient-identity-mismatch` も患者IDつきで残す（誤った対応を管理者が見つける手がかり）。
 - 通知（ORCA の PushAPI）での受け取りは M4 の ORCA の部品で足す。M3 は職員が一覧を開いたときの照会だけ。
+
+#### 6.4.1 レセコンの受付から ZERO の受付を作る口（#429 で決めた）
+
+ZERO の受付を作るのは Reception で、受付の作成の規則（同じ日・同じ診療科、同一人物の疑いの印、予約からの受付、冪等キー）はすべて Reception の中にある。BillingLink はレセコンの受付を読み、患者・診療科を決め、Reception の公開メソッドを同じトランザクションで呼び、`visit_link` を足す。Reception の受付の窓口（`POST /api/encounters`）と同じ規則を、同じコードで通す。
+
+**比べた案**
+
+| 案 | 採るか | 理由 |
+| --- | --- | --- |
+| A. Reception の受付の窓口の HTTP の口を、画面が2回呼ぶ（受付を作る → 結び付ける） | 採らない | 2つの要求の間で止まると、結び付けのない受付が残る。識別情報の照らし合わせと受付の作成が別のトランザクションになり、照らし合わせの後に患者の対応が変わっても気づけない |
+| B. BillingLink が Reception の表に直接書く | 採らない | 他のモジュールの表を触る（ADR-0002）。受付の作成の規則を写すことになり、ずれる |
+| **C. Reception が受付を作る公開メソッドを出し、BillingLink が同じトランザクションで呼ぶ（採用）** | 採る | 受付の作成の規則は Reception の1か所に残る。受付と結び付けが1つのトランザクションで、どちらか一方だけが残ることがない（ADR-0023 決定4・5 の連動の形） |
+
+**Reception に足す公開の口**（`Zero.Modules.Reception` の公開の型。中の作りは `internal`）
+
+```csharp
+public interface IEncounterCreation
+{
+    // 1. 呼び出した職員が受付を作れるか（appointment.manage）を確かめる。呼ぶ側がまだ何も書いていない段で呼ぶ。
+    //    持たなければ、拒否の記録（IAuthorizationDenialLog）を積んでコミットまで行い、null を返す（今の口の 403 と同じ扱い）。
+    Task<EncounterCreationGrant?> AuthorizeAsync(StaffId caller, CancellationToken ct);
+
+    // 2. 受付を作る。呼ぶ側が始めたトランザクションの中で呼ぶ。コミットしない（呼ぶ側がコミットか取り消しをする）。
+    Task<EncounterCreationOutcome> CreateAsync(EncounterCreationGrant grant, EncounterCreationRequest request, CancellationToken ct);
+
+    // 3. 印の職員が同じ requestId で作った受付を引く（ロックなしの読み。冪等の確かめを業務の 409 より先に行うため）。なければ null。
+    Task<CreatedEncounter?> FindCreatedAsync(EncounterCreationGrant grant, Guid requestId, CancellationToken ct);
+}
+
+public sealed record CreatedEncounter(EncounterId Encounter, PatientId Patient, AppointmentId? Appointment);
+
+// Reception の中でだけ作れる印（コンストラクタは internal）。確かめを省いて CreateAsync を呼べないようにする。
+public sealed class EncounterCreationGrant { /* StaffId を持つ。ToString() は値を出さない */ }
+
+public sealed record EncounterCreationRequest(
+    Guid RequestId, PatientId Patient, DepartmentId Department, StaffId AttendingPhysician, VisitKind VisitKind,
+    string? SameDayReason, bool IdentityLinkAcknowledged, AppointmentId? Appointment, bool RevertNoShow);
+
+// 結果：Created(EncounterId, DateTimeOffset AcceptedAt)、SameRequest(EncounterId)（同じ requestId・同じ中身。何も足していない）、RetryRequired（requestId の一意制約に当たった。中で取り消さない）、
+//       Rejected(EncounterCreationRejection Reason, IReadOnlyDictionary<string, object?>? Extra)
+// Rejection：RequestIdReused、DepartmentUnavailable、PhysicianUnavailable、IdentityLinkAcknowledgementRequired、SameDayEncounterExists、
+//            AppointmentNotFound、AppointmentPatientMismatch、AppointmentNotToday、AppointmentNoShow、AppointmentAlreadyArrived、AppointmentCancelled
+```
+
+- `AuthorizeAsync` の `caller` は、BillingLink の終点が認証済みの職員（`ICurrentUser.StaffId`）から取って渡す（本文から取らない。6.4 の権限の表）。Reception は `caller` が今の要求の職員と同じことも確かめ、違えば例外にする（取り違えの守りを二重にする）。`CreateAsync` も、印の職員が今の要求の職員と同じことを確かめる。
+- 確かめを2つの段に分けるのは、403 のときに部品を呼ばないため（6.4 の「どの口も、403 のときは…部品も呼ばない」）。部品の読み直しはトランザクションの外で、受付の作成はトランザクションの中なので、作成の中だけで確かめると、権限のない職員の要求でも部品を呼んでしまう。印（`EncounterCreationGrant`）を Reception の外で作れなくして、確かめを省いた呼び出しを型で防ぐ。
+- 受付の窓口（`POST /api/encounters`）の今の作りは、HTTP の口の確かめ（`RequireOperation`）の後に、同じ中の処理を呼ぶ形に直す（中の処理を1つにする。窓口は `CreateAsync` の結果を今の応答に読み替える）。窓口の応答・符号・判定の順は変えない（今の試験がそのまま通ること）。
+- `CreateAsync` の中の順（今の窓口と同じ）：`patient_day` のロック → 冪等キー（`requestId`。同じ職員）の確かめ → 予約があれば予約のいまの状態の行のロックと確かめ（appointments.md 6.3 の2〜5）→ 同一人物の疑いの印 → 同じ日・同じ診療科 → 受付を足す（予約があれば出来事「来院」を足す）→ 監査 `reception.encounter_created`（と予約の出来事の監査）を積む。診療科（有効か）と担当医（有効な医師か）も中で確かめる。
+- 診療日は今日（`Asia/Tokyo`）だけ（今の受付の作成と同じ）。
+
+**予約との結び付け**：本文に `appointmentId?`・`revertNoShow?` を入れられ、Reception の予約からの受付の規則（appointments.md 6.3、ADR-0031）をそのまま通す。`receipt_system` の医療機関でも、予約のある患者がレセコンの受付画面で受け付けられたら、ZERO の受付を予約から作らないと、予約が「予約済み」のまま残り、後で「来院せず」になる（「受診あり」の正本が崩れる。ADR-0031）。画面は、その患者の今日の予約を初めから選んでおく（画面設計担当）。予約の患者と本文の患者が違えば 409 `appointment-patient-mismatch`（Reception の規則のまま）。
+
+**BillingLink の口** `POST /api/billing/receipt-visits/encounters`
+
+本文：`requestId`（受付の冪等キー）、`serviceDate`、`externalVisitRef`、`patientId`（画面が開いていた ZERO の患者）、`attendingPhysician`、`visitKind`、`appointmentId?`、`revertNoShow?`、`identityConfirmed`、`identityLinkAcknowledged?`。
+
+判定の順（BillingLink の今の口と同じ：認証 → 操作の権限 403 → 対象 404 → 入力 400 → 冪等の確かめ → 業務 409。冪等の確かめを業務の 409 より先に置くのは、visit-flow.md 6.5 の手順2・6.2 の手順3と同じ考え：1回目が成功した後の送り直しが、1回目に自分が作った結び付けに当たって 409 にならないようにする）：
+
+1. `billing.operate`（終点の `RequireOperation`）。持たなければ 403（拒否の記録。今のまま）。
+2. `IEncounterCreation.AuthorizeAsync(認証済みの職員)`。`null` なら 403（拒否の記録は Reception が積んだ）。部品も呼ばず、何も書かない。
+3. 本文の `patientId` の患者が見えなければ 404。本文の形の誤りは 400（`identityConfirmed` が `true` でない、日付・ID の形、など）。
+4. 冪等の確かめ（ロックなしの読み）：`IEncounterCreation.FindCreatedAsync(grant, requestId)`（Reception に足す読みの口。印の職員が同じ `requestId` で作った受付があれば、その `EncounterId`・患者・予約の ID を返す。`create_request_id` の一意制約 `(tenant_id, accepted_by, create_request_id)` の鍵で引く）で、すでに作った受付 E があれば：
+   - E の患者が本文の `patientId` と同じで、E の `visit_link` が同じレセコンの受付（`serviceDate`・`externalVisitRef`）なら、200 で1回目と同じ形の応答を返す（何も足さない、部品も呼ばない。手順5の設定・日付の確かめにも進まない。1回目の後に設定を変えた・日付が変わった後の送り直しでも、1回目の結果を返す）。応答の `physicianDiffers` は `null`（送り直しでは相手を読まないので分からない。画面は「医師の違いは確かめていない」と扱う。表し方は画面設計担当）。
+   - それ以外（患者が違う、E に `visit_link` がない＝受付の窓口で同じ `requestId` を使った、別のレセコンの受付に結び付いている）は 409 `request-id-reused`（何も書かない）。
+   - なければ次へ。
+5. ロックなしの読み（素早く断る）：今の設定 `billing_link.receipt_visit_owner` が `receipt_system` でなければ 409 `receipt-visit-link-not-used`（6.4.2）。`serviceDate` が今日でなければ 409 `receipt-visit-not-today`（別の日のレセコンの受付は、既にある ZERO の受付に結び付ける。11節の3）。そのレセコンの受付（`serviceDate`・`externalVisitRef`）がすでに `visit_link` にあれば 409 `receipt-visit-already-linked`（結び付いた受付の患者が本文の患者と同じときだけ、その `encounterId` を返す。visit-flow.md 6.5 の手順5と同じ考え）。手順4を先に通るので、ここで当たるのは、別の要求（別の `requestId`・別の職員・6.4 の結び付けの口）が結び付けたときだけ。
+6. トランザクションの外で `ListVisitsAsync(serviceDate)` を呼び、該当の行を取る。`Unknown` なら 503 `receipt-visit-list-unavailable`。行がなければ（取り消された・ない）409 `receipt-visit-not-found`。
+7. 行の患者番号から患者の対応（今の値）を引き、患者を決める。対応がなければ 409 `patient-link-missing`（先に対応づけを求める）。決めた患者が本文の `patientId` と違えば 409 `record-context-mismatch`。
+8. 患者の識別情報の照らし合わせ（6.4）。`mismatch`・`not_comparable` なら 409 `receipt-patient-identity-mismatch`（監査は患者IDつきで、別の短いトランザクションでコミットする）。
+9. 行の診療科コードから診療科の対応（今の値。`department_link_current` を符号で引く）を引く。なければ 409 `department-link-missing`。行の医師コードから医師の対応を引き、本文の `attendingPhysician` と違う（対応がない、行に医師コードがないを含む）ときは止めず、応答に `physicianDiffers: true` を返す（6.4 の結び付けと同じく、医師の違いは止めずに示す）。
+10. トランザクション：`IEncounterCreation.CreateAsync`（患者は手順7で決めたもの、診療科は手順9で決めたもの。どちらも本文から取らない）。
+    - `Rejected` なら取り消して、今の受付の窓口と同じ符号・状態で返す（`identity-link-acknowledgement-required`、`same-day-encounter-exists`、予約の 404・409、`request-id-reused`。担当医が使えないものは窓口と同じく 400。診療科が使えない（無効にした）ものは、診療科を本文でなく対応から決めたので 409 `department-unavailable`）。`same-day-encounter-exists` の扱いは下の「同じ日・同じ診療科の受付があるとき」。
+    - `SameRequest(E)`（同じ `requestId` の要求を同時に送り、手順4ではまだ見えず、`patient_day` のロックを待った後に1回目のコミットが見えた場合）なら、E の `visit_link` を読み、同じレセコンの受付なら手順4と同じ 200 を返す（何も足さない）。違う・ないなら 409 `request-id-reused`。
+    - `RetryRequired`（`CreateAsync` の中で `requestId` の一意制約に当たった。下の「`CreateAsync` の中のやり直し」）なら、取り消して手順4からやり直す（1回だけ）。
+    - `Created(E)` なら、そのレセコンの受付がまだ `visit_link` にないことを読み直して確かめ（あれば取り消して 409 `receipt-visit-already-linked`）、`visit_link` を足し、監査 `billing_link.receipt_visit_linked`（患者ID、照らし合わせの結果、`created`）を積んでコミットする。`visit_link` の列：`encounter_id` は E、`patient_id` は手順7で決めた患者（＝E の患者）、`patient_link_id`・`external_patient_number` は**手順7で決めた患者の**患者の対応の今の行（`patient_link_current` を患者で引く。レセコンの受付の患者番号から引き直さない。下の「トランザクションの間に変わったら」）、`owner = 'receipt_system'`、`source_attempt_id` NULL、行の診療日・診療科コード・受付の識別子。
+    - `visit_link` の一意制約に当たったら（同じレセコンの受付を同時に結び付けた）、取り消して1回だけやり直し、手順4・5の読みで返す（別の要求が結び付けたなら手順5の 409 `receipt-visit-already-linked`。エラーのログに出さない。索引の名前で見分ける。visit-flow.md 6.0）。
+11. 応答 201：`encounterId`、患者（`patientId`・患者番号・氏名。完了の知らせに出す。HZ-108）、`physicianDiffers`、`appointmentId`（予約から作ったとき）。
+
+**順を当てて確かめた場合**（同じ職員・同じ `requestId`・同じ中身）：
+- 1回目が成功してコミットされ、応答が届かずに送り直した：手順4で E と同じレセコンの受付の `visit_link` が見つかり 200。手順5の `receipt-visit-already-linked` には届かない。
+- 1回目が手順10の途中で取り消された（`Rejected`・`receipt-visit-mismatch` など）後に送り直した：手順4で何も見つからず、1回目と同じ判定をやり直す（何も残っていないので二重にならない）。
+- 1回目と2回目を同時に送った：両方が手順4・5を通り、後の方は `patient_day` のロックを待ってから `SameRequest(E)` で 200。後の方の手順4と手順5の間に1回目がコミットされたときだけは、手順5で 409 `receipt-visit-already-linked`（同じ患者なので `encounterId` つき）になりうる。画面はその受付を開くので、受付も結び付けも1つのままで害はない。
+- 1回目が成功した後、同じ `requestId` で別の患者・別のレセコンの受付を送った：手順4で 409 `request-id-reused`。
+- 1回目が成功した後、別の `requestId` で同じレセコンの受付を送った（画面を開き直した）：手順4で何も見つからず、手順5で 409 `receipt-visit-already-linked`（同じ患者なので `encounterId` つき。画面はその受付を開く）。
+
+**同じ日・同じ診療科の受付があるとき**（PR #459 の臨床安全のレビューの推奨2）：作る口は `sameDayReason` を受けない（本文から外す）。`receipt_system` の医療機関では、職員が先に ZERO の窓口で受付 E1 を作り（11節の3）、後で同じ来院について「レセコンの受付から作る」を押すことがある。ここで理由を入れて2つ目の受付 E2 を作れると、医師は結び付けのない E1 に記録を書き、会計は結び付けのある E2 から進み、中途データ（BL-4）が漏れるか、空の受付が会計に回る。そこで `Rejected(SameDayEncounterExists)` は、常に 409 `same-day-encounter-exists` で返し、既にある受付の `encounterId`（同じ患者なので返してよい）と、その受付に結び付けがあるか（`existingEncounterLinked`）を付ける。結び付けがなければ、画面は「既にある受付に結び付ける」（6.4 の結び付けの口）へ案内する。結び付けがある（レセコンの側に同じ日・同じ診療科の2つ目の来院がある、本当の2回目の来院）ときは、受付の窓口で理由を入れて受付を作り、結び付けの口で結び付ける（2つの操作に分けて、2つ目の受付を作ることを職員が意識して選ぶ形にする）。案内の表し方は画面設計担当。
+
+**`CreateAsync` の中のやり直し**（PR #459 のコードのレビューの推奨1）：今の受付の窓口（`CreateLockedAsync`）は、`requestId` の一意制約に当たると、自分で `RollbackAsync`・`BeginAsync` をしてやり直している。`CreateAsync` は呼ぶ側のトランザクションの中で呼ぶので、中で取り消すと呼ぶ側が先に書いたものが黙って消える。なので `CreateAsync` は中で取り消さず、結果 `RetryRequired` を返す（PostgreSQL では制約の違反でトランザクションが使えなくなるので、呼ぶ側が取り消す）。呼ぶ側（受付の窓口と BillingLink）が取り消して、1回だけやり直す。窓口の応答は変わらない。あわせて、受付の窓口は今のとおり、診療科・担当医の確かめをロックの前に行い、他の項目の誤りとまとめて 400 で返す形を残す（「窓口の判定の順は変えない」）。`CreateAsync` の中の診療科・担当医の確かめは、窓口から呼んだときは前の確かめを通った後の念のためのもの（その間に無効にされたとき）で、BillingLink から呼んだときの主な確かめになる。
+
+**ロックの順**：`reception.patient_day` →（予約があれば）`reception.appointment_state` → `billing_link.visit_link` への INSERT → 監査の連鎖。
+
+- appointments.md 6.6 の順（`patient_day` → `encounter_state` → 呼ぶ側のモジュールの行 → `appointment_state` → 監査の連鎖）と比べると、BillingLink の書き込みが `appointment_state` の後に来る。`visit_link` への INSERT は、外部キーの参照先（`patient_link`）の行に KEY SHARE のロックをかけるほかは行のロックを取らず、待つのは一意の索引の同じ鍵の未コミットの INSERT だけで、`visit_link` に INSERT する操作（この口、6.4 の結び付け、6.2 のトランザクション2）はどれも、INSERT の後に `patient_day`・`encounter_state`・`appointment_state` を待たない。なので逆順の待ちはできない。
+- この順を保つため、この口では Reception を呼んだ後に BillingLink の行を `FOR UPDATE` でロックしない（患者の対応・診療科の対応はロックなしで読む）。後で BillingLink の行のロックが要るとなったら、`CreateAsync` を呼ぶ前に取る。
+- 外部キーの KEY SHARE のロックで待ちが起きないのは、参照先の `patient_link` が追記だけの表（UPDATE・DELETE をしない。4.1）だから。これも守る条件にする：`visit_link` の外部キーの参照先（`patient_link`、`owner = 'zero'` のときの `submission_attempt_result`）を UPDATE・DELETE するように変えるときは、このロックの順の理由づけを見直す（PR #459 のコードのレビューの推奨2）。
+- 受付のいまの状態の行（`encounter_state`）は新しく作るので待たない（appointments.md 6.6 の予約から受付を作るときと同じ）。
+
+**手順5〜9の読みと、トランザクションの間に変わったら**：患者の対応・診療科の対応が手順7〜9とトランザクションの間に付け替えられても、受付は手順7で決めた患者 P1 で作られる。`visit_link` には、**P1 の**患者の対応の今の行を入れる（患者で引く。レセコンの受付の患者番号から引き直さない）。その行の番号がレセコンの受付の患者番号と違えば、取り消して 409 `receipt-visit-mismatch` にする（トランザクションの中で読み直して照らす。受付も `visit_link` も残らない）。番号から引き直すと、手順7の後に番号が別の患者 P2 へ付け替えられたとき、受付は P1、結び付けは P2 の対応の行になり、BL-4 で P1 の受付の中途データが P2 の会計に付きうる（HZ-106・HZ-108。PR #459 の臨床安全のレビューの推奨1）。`visit_link.patient_id` と作った受付の患者が同じであることは、モジュールをまたぐので外部キーでは守れず、アプリだけが守る（M3B-14 で確かめる）。識別情報の照らし合わせは手順8の値のまま（数秒の間の付け替えは、付け替えの監査で追える）。
+
+#### 6.4.2 結び付けの口と一覧の口の細部（#429 で決めた）
+
+- 持ち主の設定：一覧・結び付け・作るの3つの口は、今の設定が `receipt_system` のときだけ受ける。`zero` なら 409 `receipt-visit-link-not-used`（部品を呼ばない、何も書かない）。`zero` の医療機関で結び付けを作ると、その受付は来院を送れなくなり（6.1）、職員の誤りで `zero` の流れから外れるため。設定を `zero` に戻した後も、前に作った結び付けはそのまま残り、結び付けの形のまま進む（6.1、M3B-08）。
+- 既存の受付への結び付け（6.4 の `POST /api/encounters/{encounterId}/receipt-visit-link`）：
+  - 冪等は中身で決める。ロックの後に、その受付に同じレセコンの受付（`serviceDate`・`externalVisitRef`）の `visit_link` があれば 200 で同じ応答を返す（何も足さない）。別のレセコンの受付の `visit_link` があれば 409 `encounter-already-linked`。本文の `idempotencyKey` は使わない（6.4 の本文から外す。結び付けは同じ中身なら何度送っても同じ結果になり、鍵を残す列を `visit_link` に足すほどの値がない）。
+  - 取り消された受付は 409 `encounter-cancelled`。結び付けの対象の診療日は、受付の診療日（今日に限らない。11節の3 の、先に作った ZERO の受付に後から結び付ける場合のため）。
+  - ロックの順：`encounter_state`（`IEncounterProgress.LockAsync`）→ `billing_link.visit_link` への INSERT → 監査の連鎖。
+  - レセコンの受付がすでに別の受付に結び付いていれば 409 `receipt-visit-already-linked`（一意制約の違反のやり直しも同じ）。
+- 一覧（`GET /api/billing/receipt-visits?date=`）の日付は、今日と過去の日（`receipt_system` の医療機関で、レセコンが止まっていた日の受付を後から結び付けるため）。未来の日は 400。
+
+#### 6.4.3 患者の識別情報の公開の口（Patients。#429 で決めた）
+
+- 5節のカナの検証（部品の境目）と 6.4 の読みの鍵の比べを、Patients の1つの公開の関数にする：`PatientReading.TryCreateKey(string? nameKana, out PatientReadingKey key)`（Patients の氏名カナの検証を通る値だけ鍵を作る。正規化は重複の候補と同じ。REQ-202 の3）。部品の境目の検証はこの関数が鍵を作れるかで決め、6.4 の比べはこの関数で作った鍵どうしを比べる。規則を BillingLink や部品に写さない。
+- 患者の側は `IPatientDirectory` に `GetIdentityKeyAsync(PatientId, ct)`（今の版の読みの鍵と生年月日。どちらも欠けうる。値の `ToString()` は伏せる）を足す。複数の患者を一度に引く形（一覧のため）も同じ口に置く（`GetIdentityKeysAsync`）。
+- 部品（模擬の相手・ORCA の部品）は Patients を参照できない（部品は BillingLink の口だけを知る）ので、境目の検証は BillingLink が部品の戻り値を受け取った所（`AdapterInvoker`）で行い、外れた `NameKana` を `null` にする（5節の「部品は…検証する」を、「部品の戻り値を BillingLink の境目で検証する」と読み替える。部品ごとに検証を書かないので、規則がずれない）。
 
 ### 6.5 失敗したとき
 
@@ -240,7 +369,20 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 | 送信（「拒否」など）のある受付に、レセコンの受付を結び付けようとした | 409 `visit-registration-exists`。結び付けない。その受付は `zero` の形のまま進める（レセコンの側の受付を取り消して送り直す）。`receipt_system` の運用はそれ以後の受付から当てる（ADR-0035 決定2・7） |
 | 結び付けのある受付で、送り直し・照会をしようとした | 409 `visit-registration-not-used`。送る前の確かめも部品も呼ばない（6.1） |
 | 受理を書くときに、その ZERO の受付にすでに結び付けがある | 結び付けを足さず `unknown`（`encounter_already_linked`）。相手にできた受付は照合（BL-6）で見つけ（一覧にこの受付の印が出る）、レセコンの側で取り消す。自動の試し直し（BL-8）の対象にしない（6.2） |
+| 持ち主が `zero` の医療機関で、一覧・結び付け・作るを呼んだ | 409 `receipt-visit-link-not-used`。部品を呼ばず、何も書かない（6.4.2） |
+| レセコンの受付から作ろうとしたが、その受付が今日のものでない・もう結び付いている・一覧にない（取り消された） | 409 `receipt-visit-not-today`・`receipt-visit-already-linked`・`receipt-visit-not-found`。今日でない受付は、既にある ZERO の受付に結び付ける（6.4.1） |
+| 作る口で、受付の作成の規則に当たった（同一人物の疑いの印、同じ日・同じ診療科、予約） | 受付の窓口と同じ符号で止め、受付も `visit_link` も残さない（1つのトランザクション。6.4.1） |
 | 結び付けの後に、レセコンの側で受付が取り消された | M3 は照合（BL-6）で「食い違い」に出す。中途データの送信は相手のエラーで「拒否」になる |
+
+### 6.6 BL-2 から持ち越した申し送り（#429 で決めた）
+
+| 申し送り | 決めた扱い |
+| --- | --- |
+| 開発の初期データからレセコンの側の受付を作れること（#428 の受入条件6の後半） | 模擬の相手は記憶の中だけで、初期データの命令（`--seed-dev-data`）は別のプロセスで走るので、初期データの命令から模擬に受付を足すことはできない。医師・診療科の符号と同じ形（`KnowForEveryTenant`。開発の環境の組み立てが、初期データと同じ値を模擬に入れる）にする：開発の環境（Development・LocalCompose。Testing では置かない）では、模擬の相手が、どの医療機関でも、ある日に初めて触れられたときに、決まったレセコンの側の受付を置く（`MockReceiptSystemControl.PlaceForEveryTenant`。HTTP の口は通らない）。値は `DevelopmentSeed` の定数に置き、開発の手引き（`scripts/dev-app.sh` の説明と `.claude/skills/dev-app/SKILL.md`）に書く：(1) 患者番号 `RS0001`、識別情報（架空の氏名カナ・生年月日）が手引きに書いた患者と合う受付、(2) 患者番号 `RS0002`、識別情報が手引きの患者と合わない受付（7.2 の「識別情報が合わない」を見るため）。どちらも診療科は初期データの対応の `01`、医師コードは `D0001`、受付時刻は秒が0。受付の識別子は日付と番号から決まる値（`dev-RS0001-yyyyMMdd` の形）にし、アプリを起動し直しても、DB に残った `visit_link` が同じ受付を指す。初期データは患者を入れない（#91 の生成器の後）ので、開発者は手引きの氏名カナ・生年月日で患者を画面から登録し、患者番号を対応づける。`zero` のままの医療機関で、この患者番号を対応づけた患者を送ると、送る前の確かめ（6.1）で 409 になる（そのことも手引きに書く）。予約された番号の範囲（`RS` で始まる番号）は、ほかの初期データ・試験で使わない。`PlaceForEveryTenant` を足すと、製品のコードが `MockReceiptSystemControl` を使ってよい所を `KnowForEveryTenant` だけに絞った守りの試験（`Issue428ControlUsageTests` の AC8）が落ちる。直すときは許可の一覧に `PlaceForEveryTenant` を1つだけ足し、禁止の一覧（`forbidden`。`CreateReceiptSideVisit` など）は緩めない。製品のコードから受付を偽って作る道を開かないため（BL-2 の 9節の理由）、この試験の変更は理由を書いて独立のレビューを受ける（関門の試験の変更。PR #459 のセキュリティのレビューの推奨1） |
+| 一覧を `Unknown` にする故障 | #428 では作っていない（PM の申し送り）。BL-3 で模擬に足す：`MockReceiptSystemControl.FailVisitList(TenantId, DateOnly, UnknownCause)` と `RestoreVisitList(TenantId, DateOnly)`。その医療機関・その日の `ListVisitsAsync` だけが `Unknown` を返し、送信・照会は変わらない。試験の工場からだけ使う（BL-2 の決まり）。M3B-11（送る前の確かめの 503）と 6.4 の3つの口の 503 の試験に使う |
+| 照会に `KnownRef` を渡し始める | 照会（6.2 の手順6）で、同じ送信の前の試行の結果に相手の受付の識別子があれば（`found_different` の結果）、その日付と組で `KnownRef` に入れる。部品の約束（5節）に足す：`KnownRef` の受付が、照会の患者番号・診療日・診療科と合うときだけそれを返し、合わない・ない（取り消された）ときは `KnownRef` がないときと同じく鍵と受付時刻で探す。模擬の相手の今の `KnownRef` の探し方（診療科を比べない）はこの約束に合わせて直す。BillingLink の内容の比べ（`Facts.Department`）でも止まるので、守りは二重になる。試験：別の診療科の受付の識別子を `KnownRef` に入れた照会が `found` にならないこと（模擬を直す前の作りでも、内容の比べで `found_different` になることを、変異で確かめる） |
+| 結果の表の CHECK に `ambiguous_match` を足す | BL-3 の移行で、`submission_attempt_result.unknown_cause` の CHECK に `'ambiguous_match'` と `'encounter_already_linked'`（6.2）を足す。`AdapterInvoker.Recordable` の読み替えを外し、部品の `Unknown(AmbiguousMatch)` がそのまま台帳に残ること、CHECK が知らない値を拒むことを直接の試験で確かめる |
+| 同じ日に診療科の対応を付け替えると、同じ日・同じ診療科の 409 が効かない（PR #456 のレビューの推奨2） | 来院の送信の手順5（visit-flow.md 6.5、6.1）と、受付一覧の「同じ日・同じ診療科の2つ目」の印（`sameDayVisitSubmittedElsewhere`）を、1つの述語にそろえる：同じ患者番号・同じ診療日で、**送る診療科コード（レセコンの鍵）が同じか、ZERO の診療科（`department_id`）が同じ**来院の登録の送信（`generation` 1）が別の受付にあれば当たる。前者はレセコンの二重登録の鍵（相手が16 を返す）、後者は ZERO の「同じ日・同じ診療科の2つ目」（REQ-103 の4）で、付け替えの日にどちらか一方だけが当たる形をなくす。M2.5 の行（`department_id` が NULL）は前者だけで当たる。一意の守りも両方に置く：今の `ux_submission_visit_key`（診療科コード）に加え、`(tenant_id, external_patient_number, service_date, department_id) WHERE kind = 'visit_registration' AND generation = 1 AND department_id IS NOT NULL` の一意の索引を足し、違反は今と同じく、やり直して手順5の 409 にする（索引の名前で見分ける）。この索引を足す移行は、PR #456 の不具合（付け替えの日に2つ目が通る）が既に起きた行があると作れない。移行は索引を作る前に条件に反する組を数え、あれば件数と「手で直す」旨だけを出して止める（患者番号などの値は出さない）。送信の行は確定版なので、移行で行を消したり書き換えたりしない。今あるのは開発・試験の架空のデータだけなので、開発の DB は作り直すか手で直す（PR #459 のコードのレビューの推奨3）。試験：付け替えの日に、同じ ZERO の診療科の2つ目の受付の送信が 409 になり、一覧の印と一致すること。外したコードを別の診療科に付けた日の、その診療科の受付の送信も 409 で、一覧の印も出ること |
 
 ## 7. どう確かめるか
 
@@ -259,7 +401,10 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 | M3B-09 | 結果の表の CHECK：`found_different` で `different_items` が NULL・空・知らない値、`found` で `different_items` あり、`send` に `found_different`、をそれぞれ拒む | BL-3 |
 | M3B-11 | 持ち主が `zero` で、模擬の相手に「同じ患者・日・診療科の会計済みの受付がある」「保険組合せの違う受付がある」（どちらも送信は16 にならず受理される）の故障の値を入れて送ると、409 `receipt-visit-exists-elsewhere` で止まり、模擬の相手に送信が届かず台帳に何も残らない。ZERO が結び付けた受付だけのときは止まらない。一覧が `Unknown` なら 503 で何も書かない。確かめを外す変異で落ちることを出す前に確かめる | BL-3 |
 | M3B-12 | 誤った患者の対応（別人のレセコンの患者番号）を入れた患者で、レセコンの受付から作る・結び付けるを行うと 409 `receipt-patient-identity-mismatch` で何も書かない。相手の識別情報が欠けるとき、ZERO の患者の側のカナか生年月日が欠けるときも同じ（`not_comparable`）。相手のカナが ZERO の規則に外れる行（模擬の故障の値）は一覧から落ちず `not_comparable` で出て、その日の `zero` の送る前の確かめはその行を数える（一覧全体は 503 にならない）。一覧の行に `identityMatch` が出る。`identityConfirmed` がないと 400。結び付けの本文の `patientId` が受付の患者と違うと 409 `record-context-mismatch`。同一人物の疑いの印のある患者で作るときは `identityLinkAcknowledged` がないと 409 | BL-3 |
-| M3B-13 | 権限：`billing.operate` を持たない職員（医師・看護師など）が、レセコンの受付の一覧・結び付け・作る、の3つの口で 403 になり、拒否の記録が残り、部品が呼ばれず何も書かない。作る口は、`billing.operate` だけを持ち `appointment.manage` を持たない職員（権限の設定で医療機関が与えた形）で 403、拒否の記録が残り、受付も `visit_link` もできない（billing-link.md の B-02 と同じ形）。一覧の閲覧の記録に、示した ZERO の患者ごとの患者IDが残る | BL-3 |
+| M3B-13 | 権限：`billing.operate` を持たない職員（医師・看護師など）が、レセコンの受付の一覧・結び付け・作る、の3つの口で 403 になり、拒否の記録が残り、部品が呼ばれず何も書かない。作る口は、`billing.operate` だけを持ち `appointment.manage` を持たない職員（権限の設定で医療機関が与えた形）で 403、拒否の記録が残り、受付も `visit_link` もできない（billing-link.md の B-02 と同じ形）。一覧の閲覧の記録に、示した ZERO の患者ごとの患者IDと見た日付が残る（対応のない行の件数の記録にも日付が残る） | BL-3 |
+| M3B-14 | レセコンの受付から作る口（6.4.1）：受付と `visit_link` が1つのトランザクションでできる（`Rejected` のときはどちらも残らない）。予約を指すと予約が「来院」になり、予約の患者が違うと 409 `appointment-patient-mismatch`。冪等（6.4.1 の「順を当てて確かめた場合」）：1回目が成功してコミットされた後の同じ `requestId`・同じ中身の送り直しは 200 で同じ受付を返し（部品を呼ばない。`physicianDiffers` は `null`）、2つ目の受付も `visit_link` もできない。設定を `zero` に戻した後・日付が変わった後の送り直しも 200。同じ `requestId` で別の患者・別のレセコンの受付は 409 `request-id-reused`。受付の窓口で使った `requestId` を作る口で使うと 409 `request-id-reused`。1回目が取り消された後の送り直しは1回目と同じ判定になる。別の `requestId` で同じレセコンの受付は 409 `receipt-visit-already-linked`（`encounterId` つき）。`CreateAsync` の中の一意制約の違反は `RetryRequired` で返り、呼ぶ側が取り消してやり直す（窓口の応答は変わらない）。患者の付け替え：手順7の後・トランザクションの前に、レセコンの受付の患者番号を別の患者 P2 へ付け替えると 409 `receipt-visit-mismatch` で受付も `visit_link` も残らない。`visit_link` の `patient_id`・`patient_link_id` が作った受付の患者（P1）のものであること（番号から引き直す変異で落ちる）。同じ日・同じ診療科の受付があれば、結び付けの有無にかかわらず 409 `same-day-encounter-exists`（`existingEncounter.encounterId` と `existingEncounterLinked` つき。本文に `sameDayReason` を入れても2つ目はできない）。同じレセコンの受付から同時に2回作っても、受付と `visit_link` は1つずつ（`patient_day` のロックか一意制約のやり直し。守りを外す変異で落ちる）。診療科は対応から決まり、本文で変えられない。医師が違うと `physicianDiffers`。`receipt-visit-not-today`・`receipt-visit-already-linked`・`receipt-visit-not-found`・`receipt-visit-link-not-used`、一覧が `Unknown` なら 503。受付の窓口（`POST /api/encounters`）の今の試験がすべてそのまま通る（中の処理を1つにした後も） | BL-3 |
+| M3B-15 | 受付時刻（6.2.1）：送信の行と模擬の相手が受け取る受付時刻は秒が0。秒のある `visit_time` の既存の行（所有者の接続で入れる）を照会しても、秒の違いだけでは「相違」にならない。分が違えば「相違」 | BL-3 |
+| M3B-16 | 申し送り（6.6）：`KnownRef` が照会に渡り、別の診療科の受付の識別子では `found` にならない。`ambiguous_match`・`encounter_already_linked` が台帳にそのまま残り、CHECK が知らない原因を拒む。付け替えの日の同じ日・同じ診療科の 409 と一覧の印が一致する（2つの向き）。開発の環境の模擬の相手が `RS0001`・`RS0002` の受付を置き、Testing・製品の環境では置かない。`MockReceiptSystemControl` の守りの試験は、許可の一覧に `PlaceForEveryTenant` だけを足し、禁止の一覧は変えない（試験の変更として独立のレビュー。6.6） | BL-3 |
 | M3B-10 | 組C（billing-link.md 10.3）を新しい口で通し、C10「鍵が同じで受付時刻の違う2つの受付の照会」と C11「医師コードのない送信・知らない診療科の送信は受理にならない」を足す | BL-2 |
 
 並行と一意の守り（M3B-07）は、守りを外す変異で落ちることを出す前に確かめる（lessons #153・#188）。
@@ -267,7 +412,7 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 ### 7.2 実装の後に動かして確かめること
 
 - BL-1：`scripts/dev-app.sh` で、管理者で医師・診療科を対応づけ、医事職員で送る。`scripts/dev-app.sh psql` で送信の行の受付時刻・医師コードを見る。対応を外した医療機関（初期データの別の医療機関）で 409 の画面を見る。
-- BL-3：設定を `receipt_system` に変え、模擬の相手に試験用の手段でレセコンの受付を作り（開発の初期データに1件入れる）、一覧から結び付けて、受付一覧と画面B の表示を見る。故障の値で「相違」を出し、画面で受理・不明と見分けられることを見る。
+- BL-3：設定を `receipt_system` に変え、開発の手引きの患者を登録して `RS0001`・`RS0002` を対応づけ（模擬の相手が置く受付。6.6）、一覧から結び付けて、受付一覧と画面B の表示を見る。故障の値で「相違」を出し、画面で受理・不明と見分けられることを見る。
 - 手元の WebORCA（`docs/research/weborca-probe/`）に新しい台本の C10・C11 を当て、見本と比べる（調査担当に頼んでよい。製品の連携先は切り替えない）。あわせて、受付一覧 class=03 が会計済みの受付を返すことと、取り消した受付が出るか（出るなら部品で除く。5節）（どちらも 6.1 の送る前の確かめの前提）と、受付時刻を秒つき（例 `08:55:17`）で送ったときに照会の応答が秒を保つか（11節の6）と、受付一覧が返す氏名カナの文字の範囲（半角カナ・記号・長音などが出るか。5節の `NameKana` の検証で外れる行がどれだけ出るか）を見る。
 - BL-3：誤った患者の対応を作った架空の患者で、レセコンの受付の一覧に「識別情報が合わない」が出て、作る・結び付けるができないことを画面で見る。
 
@@ -278,6 +423,10 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 - HZ-106：医師・診療科の対応表（4.1）と送信の行の4列の外部キー。`receipt_system` の結び付けは、レセコンの受付の患者番号と ZERO の患者の対応を照らす（6.4）。
 - HZ-107：持ち主を設定の1つの値にする（ADR-0035 決定2）、`zero` の送る前に会計済みも含めて相手の受付を確かめる（6.1、決定7）、照会の `found` を内容で比べて「相違」にする（6.2・6.3）、受付時刻と受付の識別子で照会を1件に絞る（5節）、結び付けの両向きの一意制約（4.1）、1つの受付に送信と結び付けを並べない（送信のある受付への結び付けと、結び付けのある受付からの送り直し・照会を、受付のロックの後に 409 で止める。受理のときに受付の側の結び付けが重なれば `unknown`。6.1・6.2・6.4、ADR-0035 決定2）、送る前の確かめが数えないのは `owner = 'zero'` の結び付けに載った受付だけにする（同じ来院のレセコンの受付から別の ZERO の受付を作った入口を止める。6.1、決定7）。確かめと送信の間に保険組合せ違い・会計済みの受付ができた場合は止まらず、照合（BL-6）で見つける。
 - HZ-108：レセコンの受付から ZERO の受付を作る・結び付ける経路を新しい入口として足した。相手の患者の識別情報と ZERO の患者を並べて確かめ、合わなければ止める。印のある患者は選ばせる（REQ-103 の7）。完了の知らせに患者を出す（6.4）。
+- BL-3 の実装の PR で書き足す見込み（PR #459 の臨床安全のレビューの推奨3・4。一覧は analyst の担当）：
+  - HZ-108：作る経路の対策に、6.4.1（受付と結び付けを1つのトランザクションで作る、`record-context-mismatch`、予約の患者の照らし、`visit_link` の患者の対応を手順7で決めた患者から引く、同じ日・同じ診療科の受付があれば既にある受付への結び付けへ案内する）と M3B-14 を結び付ける。「まだ確かめていないこと」の、画面を通らない呼び出しの `identityLinkAcknowledged=true` をサーバーで見分けられない行（#257 の推奨7）の対象に、作る口も入れる。
+  - HZ-107：「相違」を見慣れる危険の対策に 6.2.1（受付時刻を分の単位にそろえる）と M3B-15 を、`ambiguous_match` を受理と読まないことに M3B-16 を結び付ける。
+  - HZ-205：予約から受付を作る新しい入口（作る口の `appointmentId`）を足す。この入口では、予約の患者を、患者の対応から決めた患者と照らす（6.4.1 の「予約との結び付け」）。
 - HZ-111：送った後に変わった印と中途データの削除・送り直しは BL-5。中途データは結び付けのある受付だけ送る（4.2）。
 - HZ-306：書き出しの範囲に台帳を足すとき（M3）、受付の結び付け・対応表・持ち主の設定も入れる（BL-7）。
 
@@ -291,7 +440,7 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 | --- | --- | --- | --- | --- | --- | --- |
 | BL-1 | 医師・診療科の対応表と、来院の送信に受付時刻・医師コードを足す | 4.1 の対応表4つ、4.2 の `submission` の列と `NOT VALID` の CHECK、6.1 の API と 409、部品の口の `VisitTime`・`ReceiptPhysicianCode`、M2.5 の行の 409 `legacy-submission`（6.2）。M3B-01〜03 | REQ-501 の1・5 | A | BillingLink、Access（操作の追加）、Reception（診療科の公開の読み）、模擬の相手 | この設計メモで足りる |
 | BL-2 | 模擬の相手を #275 の結果に合わせる | 医師コードのない送信・知らない診療科（医療機関ごとに模擬が知る診療科・医師の一覧。試験の工場と開発の初期データで入れる）の送信を拒む。「相手に別の内容の受付がすでにある」故障の値（一覧の後・送信の前にできた受付を模す：送る前の確かめの一覧には出さず、送信は16、照会はいつも別の医師・時刻の受付を返す）、`Found` の項目が欠ける故障の値、同じ鍵に時刻の違う2つの受付を作る試験用の手段。「同じ患者・日・診療科の会計済みの受付がある」「保険組合せの違う受付がある」故障の値（どちらも送信は16 にせず受理し、`ListVisitsAsync` に出す。M3B-11 で使う）。レセコンの受付に患者の識別情報（氏名カナ・生年月日）を持たせ、欠けさせる故障の値と、ZERO の規則に外れるカナ（半角カナなど）を返す故障の値（M3B-12）。一覧は医療機関ごとに分けて返し、取り消した受付は返さない（組C に「別の医療機関の受付を返さない」台本）。組C に C10・C11。M3B-10。故障の値・試験用の手段（2つの受付を作る、レセコンの側を直す、レセコンの側で受付を作る）は、試験の工場と開発の初期データからだけ使い、製品の HTTP の口にしない（billing-link.md 10.2 の「制御用の API は作らない」と同じ。製品に入ると、認証済みの者がレセコンの受付を偽って作り、結び付けを誘える） | REQ-503 の5、HZ-107 | A | 模擬の相手、契約の試験 | この設計メモで足りる |
-| BL-3 | レセコンの受付の持ち主の設定、受付の結び付け、照会の内容の比べ（「相違」） | 4.3 の設定、4.1 の `visit_link`、4.2 の結果の列、5節の照会の口と `ListVisitsAsync`、6.1 の `zero` の送る前の確かめ、6.2〜6.4、状態 `conflict`。6.4 の作る・結び付けるの前に、レセコンの受付の患者の識別情報と ZERO の患者の識別情報を並べて示し職員の確かめを経る・合わなければ止める・作る操作は REQ-103 の7 の印の扱いに従う・本文の患者と受付の患者の照らし合わせ（HZ-108）。6.4 の3つの口の権限（作る口は Reception の公開メソッドの中で `appointment.manage` を確かめる）と一覧の閲覧の記録（患者ID）。M3B-04〜09・11〜13（M3B-08 の「作る」を通る入口を含む）。画面（受付一覧・画面B の「相違」、レセコンの受付の一覧と結び付け）は ux-designer が設計 | REQ-501 の5、REQ-502 の1・2・4、REQ-503 の3・4、REQ-103 の4・7 | A | BillingLink、Reception（受付を作る公開の口）、Patients（読みの鍵と生年月日の公開の読み）、Tenancy（設定）、模擬の相手、画面 | 要：6.4 の「レセコンの受付から ZERO の受付を作る」口と画面の流れを、着手前に設計メモ（この設計メモへの節の追加）にし、architect の確認を受ける |
+| BL-3 | レセコンの受付の持ち主の設定、受付の結び付け、照会の内容の比べ（「相違」） | 4.3 の設定、4.1 の `visit_link`、4.2 の結果の列、5節の照会の口と `ListVisitsAsync`、6.1 の `zero` の送る前の確かめ、6.2〜6.4、状態 `conflict`。6.4 の作る・結び付けるの前に、レセコンの受付の患者の識別情報と ZERO の患者の識別情報を並べて示し職員の確かめを経る・合わなければ止める・作る操作は REQ-103 の7 の印の扱いに従う・本文の患者と受付の患者の照らし合わせ（HZ-108）。6.4 の3つの口の権限（作る口は Reception の公開メソッドの中で `appointment.manage` を確かめる）と一覧の閲覧の記録（患者ID）。M3B-04〜09・11〜13（M3B-08 の「作る」を通る入口を含む）。画面（受付一覧・画面B の「相違」、レセコンの受付の一覧と結び付け）は ux-designer が設計 | REQ-501 の5、REQ-502 の1・2・4、REQ-503 の3・4、REQ-103 の4・7 | A | BillingLink、Reception（受付を作る公開の口）、Patients（読みの鍵と生年月日の公開の読み）、Tenancy（設定）、模擬の相手、画面 | 要：6.4 の「レセコンの受付から ZERO の受付を作る」口と画面の流れを、着手前に設計メモ（この設計メモへの節の追加）にし、architect の確認を受ける。口・ロックの順・受付時刻の細かさ・申し送りは 6.2.1・6.4.1〜6.4.3・6.6 で決めた（#429）。画面は ux-designer |
 | BL-4 | 診療行為・病名（中途データ）の送信と警告つき受理 | `kind = 'medical_data'` と明細の表（量の型。REQ-501 の8）、結び付けのある受付だけ送る、部分的な成功（REQ-503 の7）、警告つき受理（ORCA の `K1`〜`K3`。結果 `accepted_with_warning` と状態「警告つき受理」、REQ-502 の2・4）を来院の送信にも当てる、`receipt_system` の「会計待ち」の印、同じ日・同じ診療科の2回目（エラー80）の扱い | REQ-501 の1・4・5・8、REQ-502 の2・4、REQ-503 の4・7 | A | BillingLink、Records（確定した指示の読み）、処方・病名のモジュール、模擬の相手 | 要（設計メモ。量の型の受け渡しと明細の表） |
 | BL-5 | 送った後に変わった印、中途データの削除と送り直し、受付の取消でレセコンの受付も取り消す | visit-flow.md 10.6 の1〜3。会計確定後は ZERO から取り消さず、レセコンで直すことを示し、済んだことを記録できる（REQ-505 の3）。受付の取消（REQ-505 の4）は、`zero` では取消の送信、`receipt_system` ではレセコンの受付を取り消さず職員に知らせる（持ち主の側で取り消す）。HZ-111 の試験 | REQ-505 | A | BillingLink、Reception（取消の手順）、Records | 要（設計メモへの節の追加） |
 | BL-6 | 照合 | 日付を指定し、台帳と `ListVisitsAsync`（と中途データの一覧）を比べ、「一致」「食い違い」「ZERO にだけある」「レセコンにだけある」に分けて `reconciliation_run`・`reconciliation_item` に残す。`zero` の医療機関で「レセコンにだけある受付」が出ることを確かめる（持ち主が2つになった兆し）。原因 `encounter_already_linked` の「不明」の受付には、その印を一覧に出す（6.2）。自動の実行（REQ-504 の4）は BL-8 の背景の処理に載せる | REQ-504 | A | BillingLink、模擬の相手 | この設計メモと visit-flow.md 10.6 で足りる（表の列は着手前の計画で） |
@@ -322,8 +471,8 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 | --- | --- | --- |
 | 1 | 既定の持ち主を `zero` のままにするか | 開発と試験の動きを変えないため `zero`。実際の診療所の運用が分かったら見直す（ADR-0035 の見直す条件） |
 | 2 | 保険組合せが二重登録の鍵に入ること（報告 2.4 の #4） | 保険の対応（visit-flow.md 10.2）を作るチケットで、送信と一意の索引に組合せ番号を足すかを決める。M3 の送信は保険を送らない。保険組合せの違う受付がレセコンにすでにあっても、`zero` の送る前の確かめ（6.1）が組合せを見ずに止める |
-| 3 | `receipt_system` で ZERO の受付をレセコンの受付より先に作った場合（レセコンが止まっていた） | 後から結び付ける（6.4）。結び付けるまで中途データは送れない。受付一覧に「未結び付け」を出す方向で BL-3 の画面の設計で決める（出さないと会計の送り漏れに気づけない。PR #435 の臨床安全の推奨3） |
+| 3 | `receipt_system` で ZERO の受付をレセコンの受付より先に作った場合（レセコンが止まっていた） | 後から結び付ける（6.4。過去の日の受付にも結び付けられる。6.4.2）。結び付けるまで中途データは送れない。受付一覧に「未結び付け」を出す方向で BL-3 の画面の設計で決める（出さないと会計の送り漏れに気づけない。PR #435 の臨床安全の推奨3） |
 | 4 | オンライン資格確認の結果を ZERO に取り込むか（REQ-104 の3・4） | どちらの形でも M3 では取り込まない（REQ-104 の補足のとおり）。`receipt_system` では ORCA の受付画面の資格確認の結果を、M4 の部品で受付の通知と一緒に受け取れるかを調べる |
 | 5 | 部品の上限30秒（billing-link.md 13節の2）、患者番号の正規の形（同 13節の10） | 報告で測っていない。M4 のまま |
-| 6 | 受付時刻を比べる細かさ（秒か分か） | 見本 o2・o3 は送った `08:55:00` をそのまま返す（秒を0にして送ったものしかない）。秒つきの時刻を ORCA が秒まで保つかは確かめていない。保たないと正しい送信まで毎回「相違」になり、職員が「相違」を見慣れる。BL-2 の C10 と 7.2 の WebORCA の確かめで見て、保たなければ送る時刻も比べも分の単位にそろえる（BL-3 の着手前に決める。PR #435 の臨床安全の推奨2） |
+| 6 | 受付時刻を比べる細かさ（秒か分か） | 決めた（#429）：送る時刻も比べも分の単位にそろえる（6.2.1）。見本 o2・o3（送った `08:55:00` がそのまま返る）だけに頼る形で、ORCA が秒を保つかに左右されない。ORCA が分の単位でも時刻を変えると分かったら見直す |
 | 7 | 送信（「拒否」など）のある受付を、`receipt_system` の結び付けへ移す操作 | M3 では置かない（ADR-0035 決定2。送信のある受付への結び付けは 409）。その受付はレセコンの側の受付を取り消して送り直す。運用で困ると分かったら、送信を理由つきで「取り下げ」る記録（追記だけ）を足し、取り下げた送信の受付だけを結び付けの対象にする形を、HZ-107 の確かめ（取り下げた後の送り直しを止める）と一緒に設計する |
