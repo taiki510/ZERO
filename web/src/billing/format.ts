@@ -8,6 +8,10 @@ export function outcomeLabel(a: Pick<Attempt, 'outcome'>): string {
   switch (a.outcome) {
     case 'accepted':
       return '受理'
+    case 'accepted_with_warning':
+      return '警告つき受理'
+    case 'partial':
+      return '一部だけ登録'
     case 'rejected':
       return '拒否（業務のエラー）'
     case 'auth_failure':
@@ -45,6 +49,7 @@ const differentLabels: Record<DifferentItem, string> = {
   physician: '担当医',
   department: '診療科',
   visit_time: '受付時刻',
+  registered_at: '登録の時刻',
 }
 
 /** 14.8節の表：受付の状態・対応の有無・連携の状態から、出す文と操作を一つに決める。 */
@@ -99,6 +104,16 @@ export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boo
         action: null,
         actionDisabled: false,
       }
+    case 'accepted_with_warning':
+      // 受理と同じ見た目にしない（billing-medical-data.md 6.5）。警告の符号を示し、レセコンで内容を確かめるよう示す。
+      return {
+        text: `要対応：レセコンが警告つきで受け付けました（符号 ${state.warningCode ?? '―'}、レセコンの受付：${state.externalVisitRef ?? '―'}）。レセコンで受付の内容を確かめてから会計を進めてください`,
+        attention: true,
+        action: null,
+        actionDisabled: false,
+      }
+    case 'partial':
+      return { text: '要対応：レセコンに一部だけ登録されました。送り直さず、レセコンで残りを入れてください', attention: true, action: null, actionDisabled: false }
     case 'unknown':
       return {
         text:
@@ -127,6 +142,15 @@ export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boo
         case 'other_terminal_in_use':
           return { text: '要対応：レセコンでこの患者を別の端末が開いています。閉じてもらってから送り直してください', attention: true, action: 'resend', actionDisabled: false }
         default: {
+          // 患者番号のない受付（ORCA の受付の登録の K3。billing-medical-data.md 5.1・6.7）：レセコンに受付が残るので、消してから送り直すよう示す（HZ-106）。
+          if (last?.errorCode === 'K3') {
+            return {
+              text: '要対応：レセコンが患者番号のない受付として扱いました（符号 K3）。レセコンに残った受付を削除し、患者番号の対応を確かめてから送り直してください',
+              attention: true,
+              action: 'resend',
+              actionDisabled: false,
+            }
+          }
           const code = last?.errorCode ? `（符号 ${last.errorCode}）` : ''
           return { text: `要対応：レセコンが受け付けませんでした${code}。レセコンで患者・受付の内容を確かめてから、送り直してください`, attention: true, action: 'resend', actionDisabled: false }
         }

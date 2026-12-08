@@ -133,6 +133,12 @@ internal sealed class MedicalDataOperations(
             return await SubmitCoreAsync(encounterId, body, retried, new PreSendList(link.Number, link.ServiceDate, plan.Department, listed), ct);
         }
 
+        // 入り直しの後の結び付けの鍵が、抜けている間に読んだ一覧の鍵と違えば（付け替えなど）送らない（PR #465 の security の推奨）。
+        if (!SameKey(preList, link.Number, link.ServiceDate, plan.Department))
+        {
+            return await RollbackAsync(VisitLinkChanged(), ct);
+        }
+
         if (await ForeignCountAsync(preList, link.Number, link.ServiceDate, plan.Department, null, ct) is int foreign and > 0)
         {
             BillingLinkLog.ReceiptVisitExistsElsewhere(logger, encounterId.Value, foreign);
@@ -345,7 +351,7 @@ internal sealed class MedicalDataOperations(
     private async Task<int> ForeignCountAsync(
         PreSendList list, ExternalPatientNumber number, DateOnly serviceDate, ReceiptDepartmentCode department, BillingSubmissionId? except, CancellationToken ct)
     {
-        if (list.Number.Value != number.Value || list.ServiceDate != serviceDate || list.Department.Value != department.Value)
+        if (!SameKey(list, number, serviceDate, department))
         {
             throw new InvalidOperationException("送る前の確かめの一覧の鍵が、送る中途データの鍵と違います。");
         }
@@ -358,6 +364,17 @@ internal sealed class MedicalDataOperations(
         var known = await medical.ZeroDataRefsAsync(except, ct);
         return list.Entries.Count(e => !known.Contains(e.Reference.Value));
     }
+
+    private static bool SameKey(PreSendList list, ExternalPatientNumber number, DateOnly serviceDate, ReceiptDepartmentCode department) =>
+        list.Number.Value == number.Value && list.ServiceDate == serviceDate && list.Department.Value == department.Value;
+
+    /// <summary>
+    /// 受付のロックの後に読んだ結び付けが、送信の行の結び付けと同じか（照会・送り直しの鍵は送信の行の値。結び付けが付け替わっていたら照会しない。PR #465 の security の推奨）。
+    /// </summary>
+    private async Task<bool> VisitLinkStillMatchesAsync(MedicalSubmission submission, CancellationToken ct) =>
+        await ledger.FindVisitLinkOfEncounterAsync(submission.Encounter, ct) is { } link
+        && link.Id == submission.VisitLinkId && link.Number.Value == submission.Number.Value && link.ServiceDate == submission.ServiceDate
+        && link.ReceiptDepartmentCode == submission.Department.Value && link.ExternalVisitRef == submission.Visit.Value;
 
     // ---- 下見（6.1 の GET） ----
 
@@ -450,6 +467,12 @@ internal sealed class MedicalDataOperations(
                 : await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "attempt-key-reused", "この操作の識別子は既に別の操作で使われています"), ct);
         }
 
+        // 3a. 入り直しの後の結び付けの鍵を、送信の行の鍵と比べる（照会・送り直しの鍵は送信の行の値）。
+        if (!await VisitLinkStillMatchesAsync(submission, ct))
+        {
+            return await RollbackAsync(VisitLinkChanged(), ct);
+        }
+
         // 4. 今の状態で、進めるかを決める。
         var state = await ReadStateAsync(summary, ct);
         var refusal = inquiry ? BillingOperations.InquiryRefusal(state.View) : BillingOperations.ResendRefusal(state.View);
@@ -468,6 +491,11 @@ internal sealed class MedicalDataOperations(
                 return listed is null
                     ? ListUnavailable()
                     : await RetryAsync(submissionId, body, mode, new PreSendList(submission.Number, submission.ServiceDate, submission.Department, listed), ct);
+            }
+
+            if (!SameKey(preList, submission.Number, submission.ServiceDate, submission.Department))
+            {
+                return await RollbackAsync(VisitLinkChanged(), ct);
             }
 
             if (await ForeignCountAsync(preList, submission.Number, submission.ServiceDate, submission.Department, null, ct) is int foreign and > 0)
@@ -701,6 +729,10 @@ internal sealed class MedicalDataOperations(
     private static IResult VisitLinkMissing() =>
         BillingOperations.Problem(StatusCodes.Status409Conflict, "visit-link-missing",
             "この受付はレセコンの受付に結び付いていません。来院の送信を受理まで進めるか、レセコンの受付を結び付けてから送ってください");
+
+    private static IResult VisitLinkChanged() =>
+        BillingOperations.Problem(StatusCodes.Status409Conflict, "visit-link-changed",
+            "レセコンの受付の結び付けが変わりました。受付一覧から開き直し、結び付けを確かめてください");
 
     private static IResult ListUnavailable() =>
         BillingOperations.Problem(StatusCodes.Status503ServiceUnavailable, "receipt-medical-data-list-unavailable",
