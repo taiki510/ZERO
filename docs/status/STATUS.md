@@ -1,4 +1,4 @@
-最終更新：2026-12-08 629周（#446 は4者承認・CI待ち。#444 の code・security の再確認を起動。developer-421・qa-445 の結果待ち）
+最終更新：2026-12-08 630周（#446 を取り込み。#444 は code・security・clinical 承認、実装待ち。developer-421・qa-445 の結果待ち。5時間枠85%のため developer-417 の起動は見送り）
 
 PMはサイクルの始めにこの節を読む。
 
@@ -29,9 +29,9 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- #417（#308 の batch 化、リスクA）：順1 は PR #436 を612周に取り込み済み（4者承認、T-Z5 は gate-change-approved 付与）。#426 は #436 に含まれるので閉じた。順2（診療支援層）の受入テストは PR #444（qa-417 が作成。Status=Pending で CI のテストは落ちる想定内）。code・security・clinical のレビューを620周に起動。#445（#422 の受入テスト、qa-422）も出た。レビューは起動数の空きができたら。その後 developer（opus）が実装。実装のチケットに写すこと：care-followup.md 4.2 の10秒を8.3の2段に直す、16節の順2の行に T-BB7・T-BB8 を足す。clinical の推奨（束の Patient の中身の試験、同じ番号の行が2つのときの扱い、H1〜H11 を hazards.md に足す）は順2で
+- #417（#308 の batch 化、リスクA）：順1 は PR #436 を612周に取り込み済み（4者承認、T-Z5 は gate-change-approved 付与）。#426 は #436 に含まれるので閉じた。順2（診療支援層）の受入テストは PR #444（qa-417 が作成。Status=Pending で CI のテストは落ちる想定内）。code・security・clinical は83a117bで承認済み。使用量に余裕が出たら developer（opus）を #444 のブランチの上で起動。#445（#422 の受入テスト、qa-422）も出た。レビューは起動数の空きができたら。その後 developer（opus）が実装。実装のチケットに写すこと：care-followup.md 4.2 の10秒を8.3の2段に直す、16節の順2の行に T-BB7・T-BB8 を足す。clinical の推奨（束の Patient の中身の試験、同じ番号の行が2つのときの扱い、H1〜H11 を hazards.md に足す）は順2で
 - #442：613周に取り込み済み（code・security・clinical・architect 承認、810af1d）。推奨は #421 の実装のPRで扱う
-- #422：受入テスト PR #445（qa-445 が前提3を「myDrafts は attemptNumber を返す」等に直し中）。画面の設計メモ PR #446 は architect・code 承認（588b7427e）、clinical は必須1件（取消の後の知らせ・受付一覧が残る処方を伝えない）で要修正、ux-designer-446 が直し中。直ったら clinical の再確認。推奨：画面X から版の一覧を開くとき accessReason を引き継ぐ（実装で）。その後 developer が実装
+- #422：受入テスト PR #445（qa-445 が前提3を「myDrafts は attemptNumber を返す」等に直し中）。画面の設計メモ PR #446 は630周に取り込み済み（4者承認、15189ef）。推奨：画面X から版の一覧を開くとき accessReason を引き継ぐ（実装で）。その後 developer が実装
 - #421 の受入テスト PR #443：clinical-safety が必須4件で要修正（写す試験の量の基準、アレルギーあり/なし、確認ダイアログの量、患者切替・遅れた応答）。clinical も承認済み（30ee86d）。実装は developer-421（opus）が #443 のブランチの上に作る。実装前なので CI の失敗は想定内（`Status=Pending` の扱いは実装のPRが上に作られるまで外さない）
 - #421 の画面の設計メモ PR #442（ux-designer-421 が出した。security・clinical・設計は cb5e0e8 で承認、code は要修正＝成分量の1回分・1日分の値と画面側の守りの自動試験。ux-designer-442 が直し中）：architect が要修正（4つの問いの答えを書き込む。ux-designer-442 が直し中）。直ったら clinical-safety・architect の再確認。取り込めたら qa の受入テスト（qa-421）の結果と合わせて実装へ
 - #424（段3、A）：完了。PR #437 を620周に取り込み。動作確認の推奨（403 のとき理由を選ばせる）は #422 か次の変更で申し送る。clinical の推奨3は #422 に申し送り済み
