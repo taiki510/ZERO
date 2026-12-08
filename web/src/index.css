@@ -773,3 +773,9 @@ fieldset.form-row > legend.label {
   border: 2px dashed #8a6d00;
   background: #fffbe6;
 }
+
+/* 一覧に当てている絞り込みの条件（UI-6-10）。欄の値と取り違えないよう、一覧の直前に太字で出す。 */
+.history-applied {
+  margin: 0.5rem 0;
+  font-weight: bold;
+}

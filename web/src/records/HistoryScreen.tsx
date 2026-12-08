@@ -7,7 +7,7 @@ import { staffName, type PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
 import { Notice } from '../patients/ui'
-import { professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
+import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
 import {
   fetchRecordHistory,
   noHistoryFilter,
@@ -81,6 +81,9 @@ export function HistoryScreen({ patient, accessReason }: Props) {
     setFilter(draftFilter)
   }, [draftFilter])
 
+  const appliedText = describeHistoryFilter(filter)
+  const pending = JSON.stringify(draftFilter) !== JSON.stringify(filter)
+
   const clear = () => {
     setRangeError(null)
     setDraftFilter(noHistoryFilter)
@@ -138,6 +141,15 @@ export function HistoryScreen({ patient, accessReason }: Props) {
         </button>
       </form>
       {rangeError !== null && <Notice kind="error">{rangeError}</Notice>}
+      {/* 一覧に当てている条件を、欄の値とは別に文字で出す（UI-6-10）。欄を変えて［絞り込む］を押していないときは、そのことも出す。 */}
+      <p className="history-applied" aria-live="polite">
+        一覧の絞り込み：{appliedText ?? 'なし（すべての記録）'}
+      </p>
+      {pending && (
+        <Notice kind="warning">
+          欄の条件は、まだ一覧に当てていません。下の一覧は「{appliedText ?? '絞り込みなし'}」の条件のものです。欄の条件で見るには［絞り込む］を押してください。
+        </Notice>
+      )}
       {current === null && <p role="status">過去の記録を読み込んでいます…</p>}
       {current?.kind === 'failed' && current.message !== '' && (
         <>
@@ -147,12 +159,12 @@ export function HistoryScreen({ patient, accessReason }: Props) {
           </button>
         </>
       )}
-      {current?.kind === 'ok' && <HistoryList history={current.history} filtered={JSON.stringify(filter) !== JSON.stringify(noHistoryFilter)} />}
+      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} />}
     </section>
   )
 }
 
-function HistoryList({ history, filtered }: { history: RecordHistory; filtered: boolean }) {
+function HistoryList({ history, appliedText }: { history: RecordHistory; appliedText: string | null }) {
   return (
     <>
       {history.otherDrafts.length > 0 && (
@@ -161,7 +173,7 @@ function HistoryList({ history, filtered }: { history: RecordHistory; filtered: 
         </Notice>
       )}
       {history.records.length === 0 ? (
-        <p>{filtered ? '条件に合う記録はありません。' : 'この患者の確定した記録はまだありません。'}</p>
+        <p>{appliedText !== null ? `条件（${appliedText}）に合う記録はありません。` : 'この患者の確定した記録はまだありません。'}</p>
       ) : (
         <ol className="history-list" aria-label="記録（診療の日時の新しい順）">
           {history.records.map((row) => (

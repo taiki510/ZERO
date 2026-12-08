@@ -142,9 +142,39 @@ describe('画面H：過去の記録（REQ-302）', () => {
     expect(calls.filter((c) => c.url.includes('record-history'))).toHaveLength(1)
     fireEvent.change(screen.getByLabelText('診療の日（まで）'), { target: { value: '2026-12-10' } })
     fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
-    await screen.findByText('条件に合う記録はありません。')
+    await screen.findByText('条件（職種 医師、記録の種類 医師の記録（SOAP）、診療の日 2026/12/05〜2026/12/10）に合う記録はありません。')
     const last = calls.filter((c) => c.url.includes('record-history')).at(-1)!.url
     expect(last).toBe('/api/record-history/p-1?profession=physician&recordType=physician_soap&from=2026-12-05&to=2026-12-10')
+  })
+
+  it('REQ-302-2・UI-6-10：一覧に当てている条件を一覧の上に出し、欄を変えて［絞り込む］を押していない・期間が逆で当てなかったときは、一覧が前の条件のものだと出す', async () => {
+    fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], records: [] }))
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    await screen.findByText('この患者の確定した記録はまだありません。')
+    expect(screen.getByText('一覧の絞り込み：なし（すべての記録）')).toBeTruthy()
+    expect(screen.queryByText(/まだ一覧に当てていません/)).toBeNull()
+    // 期間を当てる
+    fireEvent.change(screen.getByLabelText('診療の日（から）'), { target: { value: '2026-11-01' } })
+    expect(screen.getByText(/欄の条件は、まだ一覧に当てていません。下の一覧は「絞り込みなし」の条件のものです/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
+    await screen.findByText('条件（診療の日 2026/11/01〜）に合う記録はありません。')
+    expect(screen.getByText('一覧の絞り込み：診療の日 2026/11/01〜')).toBeTruthy()
+    expect(screen.queryByText(/まだ一覧に当てていません/)).toBeNull()
+    // 職種だけ選び直して、押し忘れる
+    fireEvent.change(screen.getByLabelText('職種'), { target: { value: 'nurse' } })
+    expect(screen.getByText('一覧の絞り込み：診療の日 2026/11/01〜')).toBeTruthy()
+    expect(screen.getByText(/下の一覧は「診療の日 2026\/11\/01〜」の条件のものです/)).toBeTruthy()
+    // 期間を逆にして押すと、当てずにエラーを出し、一覧が前の条件のものだと出したまま
+    fireEvent.change(screen.getByLabelText('診療の日（まで）'), { target: { value: '2026-10-01' } })
+    fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
+    await screen.findByText(/期間の終わりは、始まりと同じかそれより後の日に/)
+    expect(screen.getByText('一覧の絞り込み：診療の日 2026/11/01〜')).toBeTruthy()
+    expect(screen.getByText(/下の一覧は「診療の日 2026\/11\/01〜」の条件のものです/)).toBeTruthy()
+    // やめると、条件なしに戻る
+    fireEvent.click(screen.getByRole('button', { name: '絞り込みをやめる' }))
+    await screen.findByText('この患者の確定した記録はまだありません。')
+    expect(screen.getByText('一覧の絞り込み：なし（すべての記録）')).toBeTruthy()
+    expect(screen.queryByText(/まだ一覧に当てていません/)).toBeNull()
   })
 
   it('HZ-006・007：患者を切り替えたとき、遅れて届いた前の患者の応答で一覧が入れ替わらず、前の患者の記録が残らない', async () => {
