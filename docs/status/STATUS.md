@@ -1,4 +1,4 @@
-最終更新：2026-12-08 610周（#436 は code 承認 cc3c66a・security/clinical 動作中、#442 は ux-designer-442 の直し（810af1d）後の code・clinical 再確認を起動、#437 は qa-437 待ち）
+最終更新：2026-12-08 611周（#442 は code・clinical が 810af1d で承認、architect-442 を起動。#443 は clinical-443 を起動。#436 は security・clinical 動作中、#437 は qa-437 待ち）
 
 PMはサイクルの始めにこの節を読む。
 
