@@ -163,8 +163,8 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
                 var text = string.Create(CultureInfo.InvariantCulture, $"{submission.ServiceDate:yyyyMMdd}-{serial:D5}");
                 var reference = ExternalVisitRef.TryParse(text, out var parsed) ? parsed : throw new InvalidOperationException("模擬の相手の識別子の形が誤っています。");
                 _visits[key] = new ReceivedVisit(
-                    submission.EncounterValue, submission.Patient, submission.ServiceDate, submission.Department, submission.AttendingPhysician,
-                    submission.VisitKind, submission.FinalizedRecordCount, reference);
+                    submission.EncounterValue, submission.Patient, submission.ServiceDate, submission.VisitTime, submission.Department, submission.AttendingPhysician,
+                    submission.Physician, submission.VisitKind, submission.FinalizedRecordCount, reference);
                 return reference;
             }
         }
@@ -181,7 +181,8 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
         {
             lock (_gate)
             {
-                return [.. _visits.Values];
+                // 受け取った順に返す（相手の識別子は「診療日-通し番号」なので、その文字の順が受け取った順。辞書の並びに頼らない）。
+                return [.. _visits.Values.OrderBy(v => v.Reference.Value, StringComparer.Ordinal)];
             }
         }
 
@@ -215,13 +216,15 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
 /// ToString は受付のIDだけを出す（患者番号をログに出さない。billing-link.md 9節）。
 /// </summary>
 /// <param name="Encounter">ZERO の受付IDの中身（模擬の相手は Reception の型を参照しない。visit-flow.md 4.1）。</param>
+/// <param name="VisitTime">受け取った受付時刻（billing-link-m3.md 5節）。</param>
+/// <param name="Physician">受け取った医師コード（billing-link-m3.md 5節）。</param>
 public sealed record ReceivedVisit(
-    Guid Encounter, ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department, StaffId AttendingPhysician,
-    ReceiptVisitKind VisitKind, int FinalizedRecordCount, ExternalVisitRef Reference)
+    Guid Encounter, ExternalPatientNumber Patient, DateOnly ServiceDate, TimeOnly VisitTime, ReceiptDepartmentCode Department, StaffId AttendingPhysician,
+    ReceiptPhysicianCode Physician, ReceiptVisitKind VisitKind, int FinalizedRecordCount, ExternalVisitRef Reference)
 {
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append("Encounter = ").Append(Encounter); // 受付のIDだけ（患者番号・診療日・診療科・相手の識別子は出さない）
+        builder.Append("Encounter = ").Append(Encounter); // 受付のIDだけ（患者番号・診療日・受付時刻・診療科・医師コード・相手の識別子は出さない）
         return true;
     }
 }

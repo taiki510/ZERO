@@ -115,6 +115,11 @@ internal static class DatabasePrivilegeManifest
         ["billing_link.submission"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.submission_attempt"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.submission_attempt_result"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 医師・診療科の対応表（#427、docs/specs/billing-link-m3.md 4.1）。記録は追記だけ、いまの対応は付け替えで UPDATE する（守る列はトリガーで止める）が消させない。
+        ["billing_link.physician_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.physician_link_current"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["billing_link.department_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.department_link_current"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         // #273（docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み・設定の変更の記録は追記だけ（SELECT・INSERT）。
         // 台帳・作業・設定のいまの値は UPDATE まで（閉じた作業・終えた台帳の書き換えはトリガーが拒む）。DELETE はどの表にも与えない。
         // 追記だけの5表の性格は「確定版」（UPDATE・DELETE を与えない。#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。

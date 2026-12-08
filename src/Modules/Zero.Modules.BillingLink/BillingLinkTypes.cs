@@ -48,6 +48,9 @@ internal static partial class ReceiptValueShapes
     [GeneratedRegex(@"^[0-9A-Za-z]{1,10}\z", RegexOptions.CultureInvariant)]
     internal static partial Regex DepartmentCode();
 
+    [GeneratedRegex(@"^[0-9A-Za-z]{1,20}\z", RegexOptions.CultureInvariant)]
+    internal static partial Regex PhysicianCode();
+
     [GeneratedRegex(@"^[0-9A-Za-z_-]{1,40}\z", RegexOptions.CultureInvariant)]
     internal static partial Regex VisitRef();
 
@@ -90,6 +93,26 @@ public readonly record struct ReceiptDepartmentCode
     }
 
     public override string ToString() => "ReceiptDepartmentCode(***)";
+}
+
+/// <summary>
+/// レセコンの医師コード（英数字1〜20文字。docs/specs/billing-link-m3.md 5節）。医師・診療科の対応表（billing_link.physician_link）の値で、
+/// 来院の送信に必ず付ける（ORCA は医師コードのない受付登録を拒む。ADR-0035 の決定4）。<see cref="ToString"/> は値を出さない。
+/// 値は <see cref="Value"/> でだけ読む。<c>default</c> は「検証を経ていない値」（<see cref="Value"/> が null）。
+/// </summary>
+public readonly record struct ReceiptPhysicianCode
+{
+    private ReceiptPhysicianCode(string value) => Value = value;
+
+    public string Value { get; }
+
+    public static bool TryParse([NotNullWhen(true)] string? text, out ReceiptPhysicianCode value)
+    {
+        value = ReceiptValueShapes.Fits(ReceiptValueShapes.PhysicianCode(), text) ? new ReceiptPhysicianCode(text!) : default;
+        return value.Value is not null;
+    }
+
+    public override string ToString() => "ReceiptPhysicianCode(***)";
 }
 
 /// <summary>相手の受付の識別子（英数字・_・- の1〜40文字）。<see cref="ToString"/> は値を出さない（billing-link.md 9節）。</summary>
@@ -151,13 +174,15 @@ public enum UnknownCause
 }
 
 /// <summary>
-/// レセコンへの来院の登録（visit-flow.md 7.4、billing-link.md 4.2）。値はすべて送信の行（billing_link.submission）から作る（送り直しでも同じ値）。
-/// <see cref="ToString"/> は送信のIDと試行の番号だけを出す（患者番号・診療科・診療日を出さない。billing-link.md 9節）。
+/// レセコンへの来院の登録（visit-flow.md 7.4、billing-link.md 4.2、billing-link-m3.md 5節）。値はすべて送信の行（billing_link.submission）から作る（送り直しでも同じ値）。
+/// <paramref name="VisitTime"/> は ZERO の受付の <c>accepted_at</c> を Asia/Tokyo で表した時刻（秒まで）。送らないと ORCA は送った時刻を受付時刻にする（ADR-0035 の決定4）。
+/// <paramref name="Physician"/> と <paramref name="Department"/> は医師・診療科の対応表の値（ZERO の符号ではない）。
+/// <see cref="ToString"/> は送信のIDと試行の番号だけを出す（患者番号・診療科・診療日・受付時刻・医師コードを出さない。billing-link.md 9節）。
 /// </summary>
 public sealed record ReceiptVisitSubmission(
     TenantId Tenant, BillingSubmissionId SubmissionId, int AttemptNumber, EncounterId Encounter,
-    ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department,
-    StaffId AttendingPhysician, string? PhysicianCode, ReceiptVisitKind VisitKind, int FinalizedRecordCount)
+    ExternalPatientNumber Patient, DateOnly ServiceDate, TimeOnly VisitTime, ReceiptDepartmentCode Department,
+    StaffId AttendingPhysician, ReceiptPhysicianCode Physician, ReceiptVisitKind VisitKind, int FinalizedRecordCount)
 {
     /// <summary>
     /// ZERO の受付IDの中身。部品（模擬の相手）が Reception の型を参照せずに受付IDを記録するための読み口（visit-flow.md 4.1：模擬の相手が参照してよいのは

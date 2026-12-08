@@ -144,6 +144,98 @@ namespace Zero.Modules.BillingLink.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.BillingLink.DepartmentLinkCurrentRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("department_id");
+
+                    b.Property<Guid>("LinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("link_id");
+
+                    b.Property<string>("ReceiptDepartmentCode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("receipt_department_code");
+
+                    b.HasKey("TenantId", "DepartmentId")
+                        .HasName("pk_department_link_current");
+
+                    b.HasIndex("TenantId", "ReceiptDepartmentCode")
+                        .IsUnique()
+                        .HasDatabaseName("ux_department_link_current_code");
+
+                    b.HasIndex("TenantId", "LinkId", "DepartmentId", "ReceiptDepartmentCode")
+                        .HasDatabaseName("ix_department_link_current_tenant_id_link_id_department_id_rec");
+
+                    b.ToTable("department_link_current", "billing_link", t =>
+                        {
+                            t.HasCheckConstraint("ck_department_link_current_code", "receipt_department_code ~ '^[0-9A-Za-z]{1,10}$'");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.BillingLink.DepartmentLinkRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("DepartmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("department_id");
+
+                    b.Property<DateTimeOffset>("LinkedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("linked_at");
+
+                    b.Property<Guid>("LinkedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("linked_by");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("ReceiptDepartmentCode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("receipt_department_code");
+
+                    b.Property<Guid?>("ReplacesLinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("replaces_link_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_department_link");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_department_link_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "Id", "DepartmentId", "ReceiptDepartmentCode")
+                        .HasName("ak_department_link_tenant_id_id_department_id_receipt_departme");
+
+                    b.HasIndex("TenantId", "ReplacesLinkId")
+                        .HasDatabaseName("ix_department_link_tenant_id_replaces_link_id");
+
+                    b.ToTable("department_link", "billing_link", t =>
+                        {
+                            t.HasCheckConstraint("ck_department_link_code", "receipt_department_code ~ '^[0-9A-Za-z]{1,10}$'");
+
+                            t.HasCheckConstraint("ck_department_link_reason", "reason IS NULL OR (char_length(reason) BETWEEN 1 AND 200 AND btrim(reason) <> '')");
+
+                            t.HasCheckConstraint("ck_department_link_replaces", "(replaces_link_id IS NULL) = (reason IS NULL)");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.BillingLink.PatientLinkCurrentRow", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -238,6 +330,98 @@ namespace Zero.Modules.BillingLink.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.BillingLink.PhysicianLinkCurrentRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("StaffId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("staff_id");
+
+                    b.Property<Guid>("LinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("link_id");
+
+                    b.Property<string>("ReceiptPhysicianCode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("receipt_physician_code");
+
+                    b.HasKey("TenantId", "StaffId")
+                        .HasName("pk_physician_link_current");
+
+                    b.HasIndex("TenantId", "ReceiptPhysicianCode")
+                        .IsUnique()
+                        .HasDatabaseName("ux_physician_link_current_code");
+
+                    b.HasIndex("TenantId", "LinkId", "StaffId", "ReceiptPhysicianCode")
+                        .HasDatabaseName("ix_physician_link_current_tenant_id_link_id_staff_id_receipt_p");
+
+                    b.ToTable("physician_link_current", "billing_link", t =>
+                        {
+                            t.HasCheckConstraint("ck_physician_link_current_code", "receipt_physician_code ~ '^[0-9A-Za-z]{1,20}$'");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.BillingLink.PhysicianLinkRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("LinkedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("linked_at");
+
+                    b.Property<Guid>("LinkedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("linked_by");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("ReceiptPhysicianCode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("receipt_physician_code");
+
+                    b.Property<Guid?>("ReplacesLinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("replaces_link_id");
+
+                    b.Property<Guid>("StaffId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("staff_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_physician_link");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_physician_link_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "Id", "StaffId", "ReceiptPhysicianCode")
+                        .HasName("ak_physician_link_tenant_id_id_staff_id_receipt_physician_code");
+
+                    b.HasIndex("TenantId", "ReplacesLinkId")
+                        .HasDatabaseName("ix_physician_link_tenant_id_replaces_link_id");
+
+                    b.ToTable("physician_link", "billing_link", t =>
+                        {
+                            t.HasCheckConstraint("ck_physician_link_code", "receipt_physician_code ~ '^[0-9A-Za-z]{1,20}$'");
+
+                            t.HasCheckConstraint("ck_physician_link_reason", "reason IS NULL OR (char_length(reason) BETWEEN 1 AND 200 AND btrim(reason) <> '')");
+
+                            t.HasCheckConstraint("ck_physician_link_replaces", "(replaces_link_id IS NULL) = (reason IS NULL)");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.BillingLink.SubmissionRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -252,6 +436,14 @@ namespace Zero.Modules.BillingLink.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("department_code");
+
+                    b.Property<Guid?>("DepartmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("department_id");
+
+                    b.Property<Guid?>("DepartmentLinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("department_link_id");
 
                     b.Property<Guid>("EncounterId")
                         .HasColumnType("uuid")
@@ -279,6 +471,10 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasColumnType("text")
                         .HasColumnName("kind");
 
+                    b.Property<string>("Owner")
+                        .HasColumnType("text")
+                        .HasColumnName("owner");
+
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid")
                         .HasColumnName("patient_id");
@@ -290,6 +486,10 @@ namespace Zero.Modules.BillingLink.Migrations
                     b.Property<string>("PhysicianCode")
                         .HasColumnType("text")
                         .HasColumnName("physician_code");
+
+                    b.Property<Guid?>("PhysicianLinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("physician_link_id");
 
                     b.Property<DateTimeOffset>("RequestedAt")
                         .HasColumnType("timestamp with time zone")
@@ -312,6 +512,10 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasColumnType("text")
                         .HasColumnName("visit_kind");
 
+                    b.Property<TimeOnly?>("VisitTime")
+                        .HasColumnType("time(0)")
+                        .HasColumnName("visit_time");
+
                     b.HasKey("Id")
                         .HasName("pk_submission");
 
@@ -330,6 +534,9 @@ namespace Zero.Modules.BillingLink.Migrations
                         .IsUnique()
                         .HasDatabaseName("ux_submission_requested_by_idempotency_key");
 
+                    b.HasIndex("TenantId", "DepartmentLinkId", "DepartmentId", "DepartmentCode")
+                        .HasDatabaseName("ix_submission_tenant_id_department_link_id_department_id_depar");
+
                     b.HasIndex("TenantId", "EncounterId", "Kind", "Generation")
                         .IsUnique()
                         .HasDatabaseName("ux_submission_encounter_kind_generation");
@@ -345,6 +552,9 @@ namespace Zero.Modules.BillingLink.Migrations
                     b.HasIndex("TenantId", "PatientLinkId", "PatientId", "ExternalPatientNumber")
                         .HasDatabaseName("ix_submission_tenant_id_patient_link_id_patient_id_external_pa");
 
+                    b.HasIndex("TenantId", "PhysicianLinkId", "AttendingPhysician", "PhysicianCode")
+                        .HasDatabaseName("ix_submission_tenant_id_physician_link_id_attending_physician_");
+
                     b.ToTable("submission", "billing_link", t =>
                         {
                             t.HasCheckConstraint("ck_submission_department", "department_code ~ '^[0-9A-Za-z]{1,10}$'");
@@ -357,7 +567,9 @@ namespace Zero.Modules.BillingLink.Migrations
 
                             t.HasCheckConstraint("ck_submission_number", "external_patient_number ~ '^[0-9A-Za-z]{1,20}$'");
 
-                            t.HasCheckConstraint("ck_submission_physician_code", "physician_code IS NULL");
+                            t.HasCheckConstraint("ck_submission_owner", "owner IS NULL OR owner IN ('zero','receipt_system')");
+
+                            t.HasCheckConstraint("ck_submission_physician_code", "physician_code IS NULL OR physician_code ~ '^[0-9A-Za-z]{1,20}$'");
 
                             t.HasCheckConstraint("ck_submission_visit_kind", "visit_kind IN ('first','return')");
                         });
@@ -385,6 +597,27 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasConstraintName("fk_submission_attempt_submission_tenant_id_submission_id");
                 });
 
+            modelBuilder.Entity("Zero.Modules.BillingLink.DepartmentLinkCurrentRow", b =>
+                {
+                    b.HasOne("Zero.Modules.BillingLink.DepartmentLinkRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "LinkId", "DepartmentId", "ReceiptDepartmentCode")
+                        .HasPrincipalKey("TenantId", "Id", "DepartmentId", "ReceiptDepartmentCode")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_department_link_current_department_link_tenant_id_link_id_d");
+                });
+
+            modelBuilder.Entity("Zero.Modules.BillingLink.DepartmentLinkRow", b =>
+                {
+                    b.HasOne("Zero.Modules.BillingLink.DepartmentLinkRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ReplacesLinkId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_department_link_department_link_tenant_id_replaces_link_id");
+                });
+
             modelBuilder.Entity("Zero.Modules.BillingLink.PatientLinkCurrentRow", b =>
                 {
                     b.HasOne("Zero.Modules.BillingLink.PatientLinkRow", null)
@@ -396,8 +629,36 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasConstraintName("fk_patient_link_current_patient_link_tenant_id_link_id_patient");
                 });
 
+            modelBuilder.Entity("Zero.Modules.BillingLink.PhysicianLinkCurrentRow", b =>
+                {
+                    b.HasOne("Zero.Modules.BillingLink.PhysicianLinkRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "LinkId", "StaffId", "ReceiptPhysicianCode")
+                        .HasPrincipalKey("TenantId", "Id", "StaffId", "ReceiptPhysicianCode")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_physician_link_current_physician_link_tenant_id_link_id_sta");
+                });
+
+            modelBuilder.Entity("Zero.Modules.BillingLink.PhysicianLinkRow", b =>
+                {
+                    b.HasOne("Zero.Modules.BillingLink.PhysicianLinkRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ReplacesLinkId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_physician_link_physician_link_tenant_id_replaces_link_id");
+                });
+
             modelBuilder.Entity("Zero.Modules.BillingLink.SubmissionRow", b =>
                 {
+                    b.HasOne("Zero.Modules.BillingLink.DepartmentLinkRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "DepartmentLinkId", "DepartmentId", "DepartmentCode")
+                        .HasPrincipalKey("TenantId", "Id", "DepartmentId", "ReceiptDepartmentCode")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_submission_department_link_tenant_id_department_link_id_dep");
+
                     b.HasOne("Zero.Modules.BillingLink.PatientLinkRow", null)
                         .WithMany()
                         .HasForeignKey("TenantId", "PatientLinkId", "PatientId", "ExternalPatientNumber")
@@ -405,6 +666,13 @@ namespace Zero.Modules.BillingLink.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_submission_patient_link_tenant_id_patient_link_id_patient_i");
+
+                    b.HasOne("Zero.Modules.BillingLink.PhysicianLinkRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PhysicianLinkId", "AttendingPhysician", "PhysicianCode")
+                        .HasPrincipalKey("TenantId", "Id", "StaffId", "ReceiptPhysicianCode")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_submission_physician_link_tenant_id_physician_link_id_atten");
                 });
 #pragma warning restore 612, 618
         }

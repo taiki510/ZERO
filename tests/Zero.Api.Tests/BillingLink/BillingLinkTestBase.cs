@@ -80,6 +80,21 @@ public abstract class BillingLinkTestBase : RecordsTestBase
         }
     }
 
+    // ---------- 医師・診療科の対応表（#427） ----------
+
+    /// <summary>
+    /// 準備（SetUpReceptionAsync）で、医師（D0001）と内科・糖尿病内科（符号は ZERO と同じ 01・03）の対応を入れるか。#427 の後、来院の送信は対応がないと 409 になるので、
+    /// #246・#289 の試験（対応表のない時期に書いた）は既定で入れる。#427 の受入試験（<see cref="Issue427Base"/>）は対応表そのものを確かめるので入れない。
+    /// </summary>
+    protected virtual bool LinksPhysicianAndDepartmentsOnSetUp => this is not Issue427Base;
+
+    protected override async Task OnReceptionSetUpAsync(Setup setup)
+    {
+        ArgumentNullException.ThrowIfNull(setup);
+        if (!LinksPhysicianAndDepartmentsOnSetUp) return;
+        await LinkReceiptCodesForBillingAsync(setup);
+    }
+
     // ---------- 試験の中の、模擬の相手（同じプロセスの中のシングルトン） ----------
 
     /// <summary>アプリが使っている部品（IReceiptSystemAdapter）。模擬の相手であること（MockReceiptSystem）を確かめる。</summary>
@@ -125,7 +140,8 @@ public abstract class BillingLinkTestBase : RecordsTestBase
     /// 受付は「診察終了」になっている（送れる状態）。
     /// </summary>
     protected static async Task<Visit> FinalizedVisitAsync(Setup s, int person, string external, Guid? department = null, string visitKind = "first",
-        bool link = true, bool finalize = true, string? sameDayReason = null, string? existingPatientId = null, string? existingZeroNumber = null)
+        bool link = true, bool finalize = true, string? sameDayReason = null, string? existingPatientId = null, string? existingZeroNumber = null,
+        Guid? attendingPhysician = null, Browser? physicianBrowser = null)
     {
         string patientId, zeroNumber;
         if (existingPatientId is null)
@@ -139,10 +155,11 @@ public abstract class BillingLinkTestBase : RecordsTestBase
         }
 
         if (link && existingPatientId is null) await LinkReceiptOkAsync(s.Clerk, patientId, external, zeroNumber);
-        var encounterId = await CreateOkAsync(s.Clerk, CreateBody(patientId, s, department, visitKind, sameDayReason));
-        var (recordId, revision) = await CreateDraftOkAsync(s.Physician, encounterId, patientId);
-        revision = await SaveOkAsync(s.Physician, recordId, patientId, encounterId, revision, "咳が続く", "胸部に雑音なし", "架空の評価", "架空の計画");
-        if (finalize) Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(s.Physician, recordId, patientId, encounterId, revision)).StatusCode);
+        var encounterId = await CreateOkAsync(s.Clerk, CreateBody(patientId, s, department, visitKind, sameDayReason, physician: attendingPhysician));
+        var doctor = physicianBrowser ?? s.Physician; // 担当医を変えるときは、その医師の画面で記録を確定する
+        var (recordId, revision) = await CreateDraftOkAsync(doctor, encounterId, patientId);
+        revision = await SaveOkAsync(doctor, recordId, patientId, encounterId, revision, "咳が続く", "胸部に雑音なし", "架空の評価", "架空の計画");
+        if (finalize) Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(doctor, recordId, patientId, encounterId, revision)).StatusCode);
         return new Visit(s, patientId, zeroNumber, encounterId, external, recordId, revision);
     }
 

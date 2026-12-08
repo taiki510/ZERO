@@ -37,6 +37,7 @@ public static class ReceptionModule
         services.AddScoped<AppointmentStore>(sp => sp.GetRequiredService<EncounterStore>().Appointments);
         services.AddScoped<IEncounterProgress>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<IEncounterDirectory>(sp => sp.GetRequiredService<EncounterStore>());
+        services.AddScoped<IDepartmentDirectory>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<IPatientVisitInfo>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<StandardApiReceptionReads>();
         services.AddScoped<IStandardApiAppointmentReads>(sp => sp.GetRequiredService<StandardApiReceptionReads>());
@@ -119,5 +120,32 @@ public static class ReceptionModule
         await db.SaveChangesAsync(cancellationToken);
         await unitOfWork.CommitAsync(cancellationToken);
         return added;
+    }
+
+    /// <summary>
+    /// 開発・試験の構成でだけ使う：医療機関の有効な診療科のIDと符号（開発用データの投入が、会計連携の診療科の対応を入れるため。#427）。
+    /// 所有者の接続で、行単位のセキュリティの下で1つの医療機関だけを読む。internal（Zero.Api にだけ見せる）。
+    /// </summary>
+    internal static async Task<IReadOnlyList<(DepartmentId Id, string Code)>> ListActiveDepartmentsAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = ownerConnectionString })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddZeroKernel(configuration);
+        services.AddTenantScopedDbContext<ReceptionDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        services.AddLogging();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<ReceptionDbContext>();
+        var rows = await db.Departments.AsNoTracking().Where(d => d.Active).OrderBy(d => d.DisplayOrder).Select(d => new { d.Id, d.Code }).ToListAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+        return rows.Select(r => (r.Id, r.Code)).ToList();
     }
 }

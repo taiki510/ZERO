@@ -233,6 +233,25 @@ public static class AccessModule
         await unitOfWork.CommitAsync(cancellationToken);
         return ids.Select(i => i.ToString()).ToHashSet(StringComparer.Ordinal);
     }
+
+    /// <summary>
+    /// 開発・試験の構成でだけ使う：その医療機関の利用者IDごとの職員ID（開発用データの投入が、会計連携の医師の対応を入れるため。#427）。
+    /// 所有者の接続で動く。internal（Zero.Api にだけ見せる）。
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<string, StaffId>> ListStaffIdsByLoginIdAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default)
+    {
+        await using var services = AccessOperator.OwnerServices(ownerConnectionString);
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        var rows = await db.Staff.AsNoTracking()
+            .Join(db.Users.AsNoTracking(), s => s.UserId, u => u.Id, (s, u) => new { u.LoginId, s.Id })
+            .ToListAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+        return rows.ToDictionary(r => r.LoginId.ToString(), r => r.Id, StringComparer.Ordinal);
+    }
 }
 
 /// <summary>

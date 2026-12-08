@@ -37,6 +37,15 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
     /// <summary>一つのレセコンの番号に一人の患者。</summary>
     internal const string CurrentLinkNumberIndex = "ux_patient_link_current_number";
 
+    /// <summary>一つのレセコンの医師コードに一人の職員（billing-link-m3.md 4.1）。</summary>
+    internal const string CurrentPhysicianCodeIndex = "ux_physician_link_current_code";
+
+    /// <summary>一つのレセコンの診療科コードに一つの診療科（billing-link-m3.md 4.1）。</summary>
+    internal const string CurrentDepartmentCodeIndex = "ux_department_link_current_code";
+
+    /// <summary>新しい来院の送信の行の必須を縛る NOT VALID の CHECK（billing-link-m3.md 4.2）。EF のモデルに出せない（NOT VALID）ので移行の SQL だけで足す。</summary>
+    internal const string NewVisitRegistrationRequiredCheck = "ck_submission_new_visit_registration_required";
+
     public BillingLinkDbContext(DbContextOptions<BillingLinkDbContext> options, TenantScope scope)
         : base(options, scope)
     {
@@ -51,6 +60,14 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
     public DbSet<PatientLinkRow> PatientLinks => Set<PatientLinkRow>();
 
     public DbSet<PatientLinkCurrentRow> CurrentLinks => Set<PatientLinkCurrentRow>();
+
+    public DbSet<PhysicianLinkRow> PhysicianLinks => Set<PhysicianLinkRow>();
+
+    public DbSet<PhysicianLinkCurrentRow> CurrentPhysicianLinks => Set<PhysicianLinkCurrentRow>();
+
+    public DbSet<DepartmentLinkRow> DepartmentLinks => Set<DepartmentLinkRow>();
+
+    public DbSet<DepartmentLinkCurrentRow> CurrentDepartmentLinks => Set<DepartmentLinkCurrentRow>();
 
     public DbSet<SubmissionRow> Submissions => Set<SubmissionRow>();
 
@@ -71,6 +88,7 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
         configurationBuilder.Properties<EncounterId>().HaveConversion<GuidIdentifierValueConverter<EncounterId>>();
         configurationBuilder.Properties<BillingSubmissionId>().HaveConversion<GuidIdentifierValueConverter<BillingSubmissionId>>();
         configurationBuilder.Properties<SubmissionAttemptId>().HaveConversion<GuidIdentifierValueConverter<SubmissionAttemptId>>();
+        configurationBuilder.Properties<DepartmentId>().HaveConversion<GuidIdentifierValueConverter<DepartmentId>>();
     }
 
     protected override void BuildModel(ModelBuilder modelBuilder)
@@ -105,6 +123,67 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        // 医師・診療科の対応表（billing-link-m3.md 4.1。#427）。記録は追記だけ、いまの対応は付け替えで書き換える（守る列はトリガーで止める）。
+        modelBuilder.Entity<PhysicianLinkRow>(entity =>
+        {
+            entity.ToTable("physician_link", t =>
+            {
+                t.HasCheckConstraint("ck_physician_link_code", "receipt_physician_code ~ '^[0-9A-Za-z]{1,20}$'");
+                t.HasCheckConstraint("ck_physician_link_replaces", "(replaces_link_id IS NULL) = (reason IS NULL)");
+                t.HasCheckConstraint("ck_physician_link_reason", "reason IS NULL OR (char_length(reason) BETWEEN 1 AND 200 AND btrim(reason) <> '')");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id });
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.StaffId, x.ReceiptPhysicianCode });
+            entity.HasOne<PhysicianLinkRow>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.ReplacesLinkId })
+                .HasPrincipalKey(l => new { l.TenantId, l.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<PhysicianLinkCurrentRow>(entity =>
+        {
+            entity.ToTable("physician_link_current", t =>
+                t.HasCheckConstraint("ck_physician_link_current_code", "receipt_physician_code ~ '^[0-9A-Za-z]{1,20}$'"));
+            entity.HasKey(x => new { x.TenantId, x.StaffId });
+            entity.HasIndex(x => new { x.TenantId, x.ReceiptPhysicianCode }).IsUnique().HasDatabaseName(CurrentPhysicianCodeIndex);
+            entity.HasOne<PhysicianLinkRow>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.LinkId, x.StaffId, x.ReceiptPhysicianCode })
+                .HasPrincipalKey(l => new { l.TenantId, l.Id, l.StaffId, l.ReceiptPhysicianCode })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<DepartmentLinkRow>(entity =>
+        {
+            entity.ToTable("department_link", t =>
+            {
+                t.HasCheckConstraint("ck_department_link_code", "receipt_department_code ~ '^[0-9A-Za-z]{1,10}$'");
+                t.HasCheckConstraint("ck_department_link_replaces", "(replaces_link_id IS NULL) = (reason IS NULL)");
+                t.HasCheckConstraint("ck_department_link_reason", "reason IS NULL OR (char_length(reason) BETWEEN 1 AND 200 AND btrim(reason) <> '')");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id });
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.DepartmentId, x.ReceiptDepartmentCode });
+            entity.HasOne<DepartmentLinkRow>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.ReplacesLinkId })
+                .HasPrincipalKey(l => new { l.TenantId, l.Id })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<DepartmentLinkCurrentRow>(entity =>
+        {
+            entity.ToTable("department_link_current", t =>
+                t.HasCheckConstraint("ck_department_link_current_code", "receipt_department_code ~ '^[0-9A-Za-z]{1,10}$'"));
+            entity.HasKey(x => new { x.TenantId, x.DepartmentId });
+            entity.HasIndex(x => new { x.TenantId, x.ReceiptDepartmentCode }).IsUnique().HasDatabaseName(CurrentDepartmentCodeIndex);
+            entity.HasOne<DepartmentLinkRow>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.LinkId, x.DepartmentId, x.ReceiptDepartmentCode })
+                .HasPrincipalKey(l => new { l.TenantId, l.Id, l.DepartmentId, l.ReceiptDepartmentCode })
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<SubmissionRow>(entity =>
         {
             entity.ToTable("submission", t =>
@@ -115,8 +194,10 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_submission_number", "external_patient_number ~ '^[0-9A-Za-z]{1,20}$'");
                 t.HasCheckConstraint("ck_submission_department", "department_code ~ '^[0-9A-Za-z]{1,10}$'");
                 t.HasCheckConstraint("ck_submission_visit_kind", "visit_kind IN ('first','return')");
-                // M2.5 は医師の対応表がないので常に NULL（billing-link.md 5.1）。M3 で値の形の CHECK に置き換える。
-                t.HasCheckConstraint("ck_submission_physician_code", "physician_code IS NULL");
+                // M2.5 の行は NULL、M3 の行は医師の対応表の値（billing-link-m3.md 4.2）。新しい来院の送信の必須は NOT VALID の CHECK
+                // （NewVisitRegistrationRequiredCheck。移行の SQL だけにある）が縛る。
+                t.HasCheckConstraint("ck_submission_physician_code", "physician_code IS NULL OR physician_code ~ '^[0-9A-Za-z]{1,20}$'");
+                t.HasCheckConstraint("ck_submission_owner", "owner IS NULL OR owner IN ('zero','receipt_system')");
                 t.HasCheckConstraint("ck_submission_finalized_record_count", "finalized_record_count >= 1");
             });
             entity.HasKey(x => x.Id);
@@ -136,6 +217,17 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
             entity.HasOne<PatientLinkRow>().WithMany()
                 .HasForeignKey(x => new { x.TenantId, x.PatientLinkId, x.PatientId, x.ExternalPatientNumber })
                 .HasPrincipalKey(l => new { l.TenantId, l.Id, l.PatientId, l.ExternalPatientNumber })
+                .OnDelete(DeleteBehavior.Restrict);
+            // 送ったときの対応の記録を4列で指す（担当医・医師コード・診療科・診療科コードの組が記録と食い違う行を入れさせない。HZ-106）。
+            // M2.5 の行は physician_link_id・department_link_id が NULL で、外部キーは確かめない（MATCH SIMPLE）。
+            entity.Property(x => x.VisitTime).HasColumnType("time(0)");
+            entity.HasOne<PhysicianLinkRow>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.PhysicianLinkId, x.AttendingPhysician, x.PhysicianCode })
+                .HasPrincipalKey(l => new { l.TenantId, l.Id, l.StaffId, l.ReceiptPhysicianCode })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<DepartmentLinkRow>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.DepartmentLinkId, x.DepartmentId, x.DepartmentCode })
+                .HasPrincipalKey(l => new { l.TenantId, l.Id, l.DepartmentId, l.ReceiptDepartmentCode })
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -258,6 +350,85 @@ internal sealed class SubmissionRow : ITenantScoped
     public required string VisitKind { get; set; }
 
     public int FinalizedRecordCount { get; set; }
+
+    /// <summary>受付時刻（Asia/Tokyo、秒まで）。M2.5 の行は NULL。</summary>
+    public TimeOnly? VisitTime { get; set; }
+
+    /// <summary>送ったときの医師の対応の記録。M2.5 の行は NULL。</summary>
+    public Guid? PhysicianLinkId { get; set; }
+
+    /// <summary>送ったときの診療科の対応の記録。M2.5 の行は NULL。</summary>
+    public Guid? DepartmentLinkId { get; set; }
+
+    /// <summary>受付の診療科（ZERO の診療科）。M2.5 の行は NULL。</summary>
+    public DepartmentId? DepartmentId { get; set; }
+
+    /// <summary>送ったときのレセコンの受付の持ち主（ADR-0035 の決定2）。M2.5 の行は NULL。</summary>
+    public string? Owner { get; set; }
+}
+
+/// <summary>医師の対応の記録（追記だけ。billing-link-m3.md 4.1）。</summary>
+internal sealed class PhysicianLinkRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public StaffId StaffId { get; set; }
+
+    public required string ReceiptPhysicianCode { get; set; }
+
+    public DateTimeOffset LinkedAt { get; set; }
+
+    public StaffId LinkedBy { get; set; }
+
+    public Guid? ReplacesLinkId { get; set; }
+
+    public string? Reason { get; set; }
+}
+
+/// <summary>医師のいまの対応（付け替えで書き換える）。</summary>
+internal sealed class PhysicianLinkCurrentRow : ITenantScoped
+{
+    public TenantId TenantId { get; private set; }
+
+    public StaffId StaffId { get; set; }
+
+    public Guid LinkId { get; set; }
+
+    public required string ReceiptPhysicianCode { get; set; }
+}
+
+/// <summary>診療科の対応の記録（追記だけ。billing-link-m3.md 4.1）。</summary>
+internal sealed class DepartmentLinkRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public DepartmentId DepartmentId { get; set; }
+
+    public required string ReceiptDepartmentCode { get; set; }
+
+    public DateTimeOffset LinkedAt { get; set; }
+
+    public StaffId LinkedBy { get; set; }
+
+    public Guid? ReplacesLinkId { get; set; }
+
+    public string? Reason { get; set; }
+}
+
+/// <summary>診療科のいまの対応（付け替えで書き換える）。</summary>
+internal sealed class DepartmentLinkCurrentRow : ITenantScoped
+{
+    public TenantId TenantId { get; private set; }
+
+    public DepartmentId DepartmentId { get; set; }
+
+    public Guid LinkId { get; set; }
+
+    public required string ReceiptDepartmentCode { get; set; }
 }
 
 /// <summary>試行（外へ呼ぶ前にコミットする。追記だけ）。</summary>

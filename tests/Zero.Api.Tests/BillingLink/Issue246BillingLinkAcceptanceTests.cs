@@ -84,7 +84,7 @@ public sealed class Issue246BillingLinkAcceptanceTests : BillingLinkTestBase
         Assert.Equal(s.PhysicianStaff.StaffId.ToString("D"), reader.GetString(5));
         Assert.Equal("return", reader.GetString(6));
         Assert.Equal(1, reader.GetInt32(7));
-        Assert.True(reader.IsDBNull(8)); // 医師の符号は M2.5 では常に NULL
+        Assert.Equal("D0001", reader.GetString(8)); // 医師の符号は担当医の対応表の値（#427 で M2.5 の「常に NULL」から変わった。billing-link-m3.md 4.2）
         Assert.Equal(1, reader.GetInt32(9));
         Assert.Equal("visit_registration", reader.GetString(10));
         Assert.Equal(s.ClerkStaffId.ToString("D"), reader.GetString(11));

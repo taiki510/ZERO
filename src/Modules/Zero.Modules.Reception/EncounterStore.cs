@@ -16,7 +16,7 @@ namespace Zero.Modules.Reception;
 /// </summary>
 internal sealed class EncounterStore(
     ReceptionDbContext db, IUnitOfWork unitOfWork, ICurrentUser user, ITenantContext tenant, IAuditRecorder recorder, ILogger<EncounterStore> logger)
-    : IEncounterProgress, IEncounterDirectory, IPatientVisitInfo
+    : IEncounterProgress, IEncounterDirectory, IPatientVisitInfo, IDepartmentDirectory
 {
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 
@@ -279,6 +279,20 @@ internal sealed class EncounterStore(
     }
 
     // ---- 読み取りの口 ----
+
+    public async Task<DepartmentFacts?> GetAsync(DepartmentId department, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        return await db.Departments.AsNoTracking().Where(d => d.Id == department)
+            .Select(d => new DepartmentFacts(d.Id, d.Code, d.Name, d.Active)).SingleOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<DepartmentFacts>> ListAsync(CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        return await db.Departments.AsNoTracking().OrderBy(d => d.DisplayOrder).ThenBy(d => d.Code)
+            .Select(d => new DepartmentFacts(d.Id, d.Code, d.Name, d.Active)).ToListAsync(cancellationToken);
+    }
 
     public async Task<EncounterSummary?> GetAsync(EncounterId encounter, CancellationToken cancellationToken)
     {

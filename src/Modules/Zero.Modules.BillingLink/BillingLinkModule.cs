@@ -5,7 +5,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Zero.Kernel;
+using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
 using Zero.Modules.Access;
 using Zero.Modules.Reception;
 
@@ -28,7 +30,7 @@ public static class BillingLinkModule
     public static readonly IReadOnlyList<string> AppendOnlyTables =
     [
         "billing_link.patient_link", "billing_link.patient_link_current", "billing_link.submission", "billing_link.submission_attempt",
-        "billing_link.submission_attempt_result",
+        "billing_link.submission_attempt_result", "billing_link.physician_link", "billing_link.department_link",
     ];
 
     /// <summary>
@@ -46,6 +48,7 @@ public static class BillingLinkModule
         services.AddScoped<IEncounterBillingStatusSource>(sp => sp.GetRequiredService<SubmissionLedger>());
         services.AddScoped<AdapterInvoker>();
         services.AddScoped<BillingOperations>();
+        services.AddScoped<MappingOperations>();
         return services;
     }
 
@@ -75,7 +78,87 @@ public static class BillingLinkModule
             .RequireOperation(Operation.BillingOperate);
         api.MapPost("/billing-submissions/{submissionId}/resends", (BillingSubmissionId submissionId, JsonElement body, BillingOperations ops, CancellationToken ct) => ops.ResendAsync(submissionId, body, ct))
             .RequireOperation(Operation.BillingOperate);
+        // 医師・診療科の対応表（billing-link-m3.md 6.1。#427）。作る・付け替えるのは管理者の操作、読むのは会計連携を見られる職種。
+        api.MapGet("/billing/physician-links", (MappingOperations ops, CancellationToken ct) => ops.ListPhysiciansAsync(ct))
+            .RequireOperation(Operation.BillingOperateView);
+        api.MapPost("/billing/physician-links", (JsonElement body, MappingOperations ops, CancellationToken ct) => ops.LinkPhysicianAsync(body, ct))
+            .RequireOperation(Operation.BillingMappingManage);
+        api.MapGet("/billing/department-links", (MappingOperations ops, CancellationToken ct) => ops.ListDepartmentsAsync(ct))
+            .RequireOperation(Operation.BillingOperateView);
+        api.MapPost("/billing/department-links", (JsonElement body, MappingOperations ops, CancellationToken ct) => ops.LinkDepartmentAsync(body, ct))
+            .RequireOperation(Operation.BillingMappingManage);
         return api;
+    }
+
+    /// <summary>
+    /// 開発・試験の構成でだけ使う：医師・診療科の対応を、まだない職員・診療科だけ入れる（--seed-dev-data。billing-link-m3.md 6.1、#427）。
+    /// 来院の送信は対応がないと 409 になるので、開発のアプリと通し試験（#247）で送れるようにする。所有者の接続で、行単位のセキュリティの下で
+    /// 1つの医療機関だけを扱う。符号の重なりは入れない（すでに別の職員・診療科が使っている符号は飛ばす）。足した数を返す。internal（Zero.Api にだけ見せる）。
+    /// </summary>
+    internal static async Task<int> SeedDevelopmentLinksAsync(
+        string ownerConnectionString, TenantId tenant, StaffId linkedBy, IReadOnlyList<(StaffId Staff, string Code)> physicians,
+        IReadOnlyList<(DepartmentId Department, string Code)> departments, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        ArgumentNullException.ThrowIfNull(physicians);
+        ArgumentNullException.ThrowIfNull(departments);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = ownerConnectionString })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddZeroKernel(configuration);
+        services.AddLogging();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var connection = (Npgsql.NpgsqlConnection)unitOfWork.Connection;
+        var tx = (Npgsql.NpgsqlTransaction)unitOfWork.Transaction;
+
+        const string PhysicianSql = """
+            WITH link AS (
+              INSERT INTO billing_link.physician_link (id, tenant_id, staff_id, receipt_physician_code, linked_by)
+              SELECT gen_random_uuid(), @t, @k, @c, @by
+              WHERE NOT EXISTS (SELECT 1 FROM billing_link.physician_link_current WHERE tenant_id = @t AND (staff_id = @k OR receipt_physician_code = @c))
+              RETURNING id, tenant_id, staff_id, receipt_physician_code)
+            INSERT INTO billing_link.physician_link_current (tenant_id, staff_id, link_id, receipt_physician_code)
+            SELECT tenant_id, staff_id, id, receipt_physician_code FROM link
+            """;
+        const string DepartmentSql = """
+            WITH link AS (
+              INSERT INTO billing_link.department_link (id, tenant_id, department_id, receipt_department_code, linked_by)
+              SELECT gen_random_uuid(), @t, @k, @c, @by
+              WHERE NOT EXISTS (SELECT 1 FROM billing_link.department_link_current WHERE tenant_id = @t AND (department_id = @k OR receipt_department_code = @c))
+              RETURNING id, tenant_id, department_id, receipt_department_code)
+            INSERT INTO billing_link.department_link_current (tenant_id, department_id, link_id, receipt_department_code)
+            SELECT tenant_id, department_id, id, receipt_department_code FROM link
+            """;
+        var added = 0;
+        foreach (var (staff, code) in physicians)
+        {
+            await using var command = new Npgsql.NpgsqlCommand(PhysicianSql, connection, tx);
+            AddSeedParameters(command, tenant, staff.Value, code, linkedBy);
+            added += await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var (department, code) in departments)
+        {
+            await using var command = new Npgsql.NpgsqlCommand(DepartmentSql, connection, tx);
+            AddSeedParameters(command, tenant, department.Value, code, linkedBy);
+            added += await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await unitOfWork.CommitAsync(cancellationToken);
+        return added;
+    }
+
+    private static void AddSeedParameters(Npgsql.NpgsqlCommand command, TenantId tenant, Guid key, string code, StaffId linkedBy)
+    {
+        command.Parameters.AddWithValue("t", tenant.Value);
+        command.Parameters.AddWithValue("k", key);
+        command.Parameters.AddWithValue("c", code);
+        command.Parameters.AddWithValue("by", linkedBy.Value);
     }
 
     /// <summary>このモジュールのDBスキーマを最新にする。移行用の接続（zero_owner）で動く。記録のスキーマの後に呼ぶ。</summary>

@@ -98,8 +98,29 @@ internal sealed class BillingOperations(
             return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "patient-link-missing", "レセコンの患者番号が対応づけられていません"), ct);
         }
 
-        // 5. 同じ患者番号・診療日・診療科の来院の登録が別の受付にあれば送らない（HZ-107）。相手の受付IDは同じ患者のときだけ返す。
-        var same = await ledger.FindSameVisitElsewhereAsync(link.Number, summary.ServiceDate, summary.DepartmentCode, encounterId, ct);
+        // 4a. 担当医・診療科の対応があること（REQ-501 の5、billing-link-m3.md 6.1）。担当医は受付の行の担当医で引く（医療機関の対応のどれかではない。HZ-106）。
+        // なければ何も書かず、部品も呼ばない。
+        var physicianLink = await ledger.FindPhysicianLinkAsync(summary.AttendingPhysician, forUpdate: false, ct);
+        if (physicianLink is null)
+        {
+            return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "physician-link-missing",
+                "担当医にレセコンの医師コードが対応づけられていません。管理者に対応づけを頼んでください"), ct);
+        }
+
+        var departmentLink = await ledger.FindDepartmentLinkAsync(summary.DepartmentId, forUpdate: false, ct);
+        if (departmentLink is null)
+        {
+            return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "department-link-missing",
+                "受付の診療科にレセコンの診療科コードが対応づけられていません。管理者に対応づけを頼んでください"), ct);
+        }
+
+        // 値は DB の CHECK が形を守っている。読めなければ不具合として止める（値を文言に入れない）。
+        var physicianCode = ReceiptPhysicianCode.TryParse(physicianLink.ReceiptCode, out var pc) ? pc : throw new InvalidOperationException("医師の対応の符号の形が誤っています。");
+        var department = ReceiptDepartmentCode.TryParse(departmentLink.ReceiptCode, out var dc) ? dc : throw new InvalidOperationException("診療科の対応の符号の形が誤っています。");
+
+        // 5. 同じ患者番号・診療日・診療科の来院の登録が別の受付にあれば送らない（HZ-107）。診療科は送る符号（対応表の値）で照らす（billing-link-m3.md 4.2）。
+        // 相手の受付IDは同じ患者のときだけ返す。
+        var same = await ledger.FindSameVisitElsewhereAsync(link.Number, summary.ServiceDate, department.Value, encounterId, ct);
         if (same is not null)
         {
             var extra = same.Patient == encounterPatient ? new Dictionary<string, object?> { ["encounterId"] = same.Encounter.Value } : null;
@@ -108,12 +129,12 @@ internal sealed class BillingOperations(
         }
 
         // 6. 送る内容を受付・対応・記録の事実からだけ組み立て、送信と試行1を足す。時計は試行の行を足す文の直前から（3.4）。
-        var department = ReceiptDepartmentCode.TryParse(summary.DepartmentCode, out var code)
-            ? code
-            : throw new InvalidOperationException("受付の診療科の符号の形が送信の形に合いません。");
+        // 受付時刻は受付の accepted_at を Asia/Tokyo で表した時刻（秒まで。visit-flow.md 13節の1）。持ち主は M3 の BL-1 では zero だけ（設定は BL-3）。
+        var links = new SubmissionLinks(
+            VisitTimeOf(summary.AcceptedAt), physicianCode, physicianLink.LinkId, departmentLink.LinkId, summary.DepartmentId, Owners.Zero);
         var content = new SubmissionContent(
-            BillingSubmissionId.New(), encounterId, encounterPatient, key, link.Number, summary.ServiceDate, department, summary.AttendingPhysician, null,
-            summary.VisitKind == VisitKind.First ? ReceiptVisitKind.First : ReceiptVisitKind.Return, recordFacts.FinalizedPhysicianRecordCount);
+            BillingSubmissionId.New(), encounterId, encounterPatient, key, link.Number, summary.ServiceDate, department, summary.AttendingPhysician,
+            summary.VisitKind == VisitKind.First ? ReceiptVisitKind.First : ReceiptVisitKind.Return, recordFacts.FinalizedPhysicianRecordCount, links);
         var started = Stopwatch.GetTimestamp();
         TenantId rowTenant;
         (SubmissionAttemptId Id, int Number) attempt;
@@ -184,6 +205,14 @@ internal sealed class BillingOperations(
         if (submission.Patient != patient.Value || submission.Encounter != encounter.Value)
         {
             return await RollbackAsync(ContextMismatch(), ct);
+        }
+
+        // M2.5 の行（医師の対応の記録がない。架空のデータだけ）は照会・送り直しをしない（billing-link-m3.md 6.2）。部品の口が医師コード・受付時刻を
+        // 必須にするため、比べずに受理と読む経路を残さない。何も書かない。
+        if (submission.Links is null)
+        {
+            return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "legacy-submission",
+                "この送信は医師・診療科の対応表より前の形なので、照会・送り直しはできません。レセコンで直接確かめてください"), ct);
         }
 
         // 2. 受付の行をロックする（結果の書き込みと、同じ送信への照会・送り直しを1件ずつにする）。
@@ -321,9 +350,22 @@ internal sealed class BillingOperations(
             Target = new AuditTarget(AuditTargetType.SubmissionAttempt, AuditTargetId.From(attempt.Value)),
         });
 
-    private static ReceiptVisitSubmission ToSubmission(SubmissionContent content, TenantId tenantId, int attemptNumber) => new(
-        tenantId, content.Id, attemptNumber, content.Encounter, content.Number, content.ServiceDate, content.Department, content.AttendingPhysician,
-        content.PhysicianCode, content.VisitKind, content.FinalizedRecordCount);
+    private static ReceiptVisitSubmission ToSubmission(SubmissionContent content, TenantId tenantId, int attemptNumber)
+    {
+        var links = content.Links ?? throw new InvalidOperationException("M2.5 の形の送信を部品に渡そうとしました。");
+        return new(
+            tenantId, content.Id, attemptNumber, content.Encounter, content.Number, content.ServiceDate, links.VisitTime, content.Department,
+            content.AttendingPhysician, links.Physician, content.VisitKind, content.FinalizedRecordCount);
+    }
+
+    private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
+
+    /// <summary>受付の時刻を Asia/Tokyo の時刻（秒まで。端数は切り捨て）にする（billing-link-m3.md 4.2）。</summary>
+    internal static TimeOnly VisitTimeOf(DateTimeOffset acceptedAt)
+    {
+        var local = TimeZoneInfo.ConvertTime(acceptedAt, Tokyo);
+        return new TimeOnly(local.Hour, local.Minute, local.Second);
+    }
 
     // ---- 状態と台帳の読み出し（visit-flow.md 7.3） ----
 

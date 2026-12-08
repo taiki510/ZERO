@@ -130,6 +130,11 @@ public sealed partial class Operation
     public static readonly Operation SpecimenSubmitView = View(SpecimenSubmit);
     public static readonly Operation BillingOperate = Define("billing.operate", "billing", OperationAction.Update);
     public static readonly Operation BillingOperateView = View(BillingOperate);
+
+    /// <summary>
+    /// 会計連携の医師・診療科の対応表を作る・付け替える（docs/specs/billing-link-m3.md 6.1、#427）。既定は管理者だけ。閲覧は <see cref="BillingOperateView"/>。
+    /// </summary>
+    public static readonly Operation BillingMappingManage = Define("billing.mapping.manage", "billing.mapping", OperationAction.Update);
     public static readonly Operation PrescriptionPrint = Define("prescription.print", "order.prescription.document", OperationAction.Create);
     public static readonly Operation PrescriptionPrintView = View(PrescriptionPrint);
     public static readonly Operation LabResultImport = Define("lab_result.import", "lab.result", OperationAction.Create);

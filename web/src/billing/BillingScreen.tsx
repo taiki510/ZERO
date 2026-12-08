@@ -338,6 +338,16 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
         case 'patient-link-missing':
           settle({ kind: 'error', text: 'レセコンの患者番号が対応づけられていないため、送れません（上の1）。' }, true)
           return
+        // 医師・診療科の対応表（#427、billing-link-m3.md 6.5）。対応づけは管理者の操作なので、頼むよう出す。
+        case 'physician-link-missing':
+          settle({ kind: 'error', text: '担当医にレセコンの医師コードが対応づけられていないため、送れません。管理者に医師の対応づけを頼んでください。' }, true)
+          return
+        case 'department-link-missing':
+          settle({ kind: 'error', text: '受付の診療科にレセコンの診療科コードが対応づけられていないため、送れません。管理者に診療科の対応づけを頼んでください。' }, true)
+          return
+        case 'legacy-submission':
+          settle({ kind: 'error', text: 'この送信は医師・診療科の対応表より前の形のため、送り直せません。レセコンで直接確かめてください。' }, true)
+          return
         case 'already-submitted':
           settle({ kind: 'warning', text: 'この受付は既に送信されています。状態を読み直しました。' }, true)
           return
@@ -418,6 +428,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
       inquiryKey.current = null
       if (p.status === 409 && p.type === 'inquiry-not-needed') setMessage({ kind: 'warning', text: '結果が分かっているので、照会は要りません。状態を読み直しました。' })
       else if (p.status === 409 && p.type === 'submission-in-progress') setMessage({ kind: 'warning', text: '送信中です。状態を読み直しました。' })
+      else if (p.status === 409 && p.type === 'legacy-submission') setMessage({ kind: 'error', text: 'この送信は医師・診療科の対応表より前の形のため、照会できません。レセコンで直接確かめてください。' })
       else if (p.status === 409 && p.type === 'record-context-mismatch') {
         setMessage({ kind: 'error', text: '開いている患者・受付と合いません。受付一覧から開き直してください。' })
         return
