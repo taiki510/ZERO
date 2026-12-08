@@ -336,6 +336,8 @@ public sealed class Issue422VoidRewriteDiscardAcceptanceTests : Issue422TestBase
         Assert.Equal(1, await CountVersionsAsync(m.S.Tenant)); // 版は P1' の1つだけ（自動では確定しない）
         var draft = Assert.Single((await ListRecordsOkAsync(m.S.Physician, m.P1Encounter))["myDrafts"]!.AsArray())!;
         Assert.Equal(newRecord, (string)draft["recordId"]!);
+        Assert.Equal(m.WrongRecord, (string)draft["rewriteOf"]!["recordId"]!); // 7.2：写した元（recordId・voidedAt）
+        Assert.NotNull(draft["rewriteOf"]!["voidedAt"]);
         Assert.Equal(voidedVersion.S, (string)draft["subjective"]!);
         Assert.Equal(voidedVersion.O, (string)draft["objective"]!);
         Assert.Equal(voidedVersion.A, (string)draft["assessment"]!);
@@ -415,7 +417,10 @@ public sealed class Issue422VoidRewriteDiscardAcceptanceTests : Issue422TestBase
 
         var response = await RewriteSourcesAsync(s.Physician, e1);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var items = (await JsonOf(response))!["items"]!.AsArray();
+        var envelope = (await JsonOf(response))!;
+        Assert.Equal(e1, (string)envelope["encounterId"]!);
+        Assert.Equal(p1.Id, (string)envelope["patientId"]!);
+        var items = envelope["items"]!.AsArray();
         Assert.Equal(people.Count, items.Count);
         foreach (var person in people)
         {
@@ -423,6 +428,7 @@ public sealed class Issue422VoidRewriteDiscardAcceptanceTests : Issue422TestBase
             Assert.Equal(person.Patient.Number, (string)row["patient"]!["patientNumber"]!);
             Assert.Equal(person.Name, (string)row["patient"]!["name"]!);
             Assert.Equal(person.BirthDate, (string)row["patient"]!["birthDate"]!);
+            Assert.Null(row["patient"]!["patientId"]); // 内部の患者 ID は返さない（7.1）
             // ほかの候補の患者の値を含まない
             var rowText = row.ToJsonString();
             foreach (var other in people.Where(o => o.Record != person.Record))
@@ -835,8 +841,11 @@ public sealed class Issue422VoidRewriteDiscardAcceptanceTests : Issue422TestBase
         var (n, revision) = await StartCorrectionOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, f.VersionId);
         await DiscardOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, n, 1, revision, "架空の理由：一回目");
         await StartCorrectionOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, f.VersionId); // 別のタブで試み2を始めた
+        var secondDraft = Assert.Single((await ListRecordsOkAsync(f.S.Physician, f.EncounterId))["myDrafts"]!.AsArray())!;
+        Assert.Equal(2, (int)secondDraft["attemptNumber"]!); // 7.2：myDrafts は attemptNumber を返す。試み2を始めた後は 2
+        var firstAttempt = 1; // 破棄の本文に送る試みの番号（試み1の送り直し）
 
-        var resent = await DiscardAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, n, 1, revision, "架空の理由：一回目");
+        var resent = await DiscardAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, n, firstAttempt, revision, "架空の理由：一回目");
 
         Assert.Equal(HttpStatusCode.OK, resent.StatusCode);
         Assert.Equal(1L, await CountDiscardsAsync(f.S.Tenant));

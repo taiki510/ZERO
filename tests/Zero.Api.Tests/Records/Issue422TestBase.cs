@@ -10,9 +10,9 @@ namespace Zero.Api.Tests.Records;
 /// 確定した記録の訂正・取消・下書きの破棄・書き直し・版の閲覧（#422、リスクA）の受入試験の共通部分。実装より先に、実装者とは別に qa が書いた。
 /// 設計メモ：docs/specs/record-corrections.md（PR #441。5〜9節・12.1）、ADR-0037。危険事象：docs/requirements/hazards.md の HZ-101・103・104・105・108・111。
 /// API の形は設計メモ 7節のとおり。設計メモが決めていなくて推測した点（実装のときに食い違えば、設計メモか試験のどちらかを直す。PR 本文にも挙げた）：
-/// (1) 書き直しの候補（GET /api/records/rewrite-sources）の応答の配列名は items。行の患者は patient{patientId?,patientNumber,name,birthDate}（7.1 は「患者番号・氏名・生年月日」とだけ書く）。
+/// (1) 書き直しの候補（GET /api/records/rewrite-sources）の応答の配列名は items。応答は {encounterId, patientId, items}、行の患者は patient{patientNumber,name,birthDate} だけ（内部の患者 ID は返さない。7.1）。
 /// (2) 版の一覧（7.3）の書き手・確定した職員は {staffId, displayName}（#245 の一覧の author と同じ形）。voiding は {voidedBy{staffId,displayName}, voidedAt, reason}。rewriteOf は {recordId}。
-/// (3) 受付ごとの記録の一覧（7.2）の myDrafts の行の試みの番号は返さない前提（7.2 に書かれていない）。破棄の本文の attemptNumber は、試験の筋書きで分かっている値を送る。
+/// (3) 受付ごとの記録の一覧（7.2）の myDrafts の行は attemptNumber・rewriteOf を返す（7.1・7.2、PR #446 の16節）。破棄の本文の attemptNumber は、筋書きで分かっている値か myDrafts の値を送る。
 /// (4) 過去の記録の一覧（GET /api/record-history/{patientId}。#424、PR #437 で入る）の取消の条件は ?includeVoided=true。行の voiding・rewriteOf は版の一覧と同じ形。
 /// (5) 問題の本文の種類は urn:zero:problem:&lt;符号&gt;（visit-flow.md 7節）。
 /// 実装の PR で Status=Pending を外す。
