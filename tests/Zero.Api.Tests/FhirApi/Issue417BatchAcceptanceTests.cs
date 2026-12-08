@@ -298,7 +298,7 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
         Assert.Equal(deniedBefore + 2, await CountDenialRowsAsync(s.Tenant));
         Assert.Equal(1, await CountFhirAuditAsync(s.Tenant, "fhir.appointments_searched", p1.Id, "denied"));
         Assert.Equal(1, await CountFhirAuditAsync(s.Tenant, "fhir.encounters_searched", p1.Id, "denied"));
-        Assert.Equal(1, await CountFhirAuditAsync(s.Tenant, "fhir.patient_read", p1.Id, "succeeded"));
+        Assert.Equal(2, await CountFhirAuditAsync(s.Tenant, "fhir.patient_read", p1.Id, "succeeded")); // 番号の検索と Patient/<id> の2件。1件ずつ読んでも2件（仕様 8.1・6.1）
         // 拒んだ entry は1件の読みと同じ本文
         var single = await FhirModeAsync(s.Clerk, "service", "Appointment", null, patientOnly, P("patient", p1.Id));
         AssertSameAsSingle(batch.Entries[1], single, "拒んだ予定の entry");
