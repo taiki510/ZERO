@@ -185,7 +185,8 @@ public sealed class Issue429PreSendCheckTests : Issue429Base
         Assert.Equal("not_comparable", (string?)row!["identityMatch"]);
         Assert.Equal(p.PatientId, (string?)row["zeroPatient"]?["patientId"]);
         // 6.4.3：規則外のカナを落としたことの記録に、値（カナ・患者番号・生年月日）を出さない
-        AssertNoWordInLogs(number, p.NameKana, p.BirthDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        // 照らす値は、模擬がレセコン側に置く値（半角カナ・生年月日 1960-04-01。MockReceiptSystemControl）。ZERO 側の患者の値ではない
+        AssertNoWordInLogs(number, "ｼｹﾝ ﾀﾛｳ", "ｼｹﾝ", "ﾀﾛｳ", "1960-04-01", "04/01/1960", "19600401");
 
         // zero に戻した医療機関の送る前の確かめは、その行を数える（一覧全体を Unknown にしない）
         await SetOwnerAsync(s, ZeroOwner);
