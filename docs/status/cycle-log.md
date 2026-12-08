@@ -778,3 +778,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 732 | 2026-12-09 | ヘッドレス（scripts/pm-cycle.sh） | なし | なし | なし | developer-429 は35分/180分、03:59プッシュ後のCIバックエンド失敗(#462)を手元で調査中のため keep。idle前の確かめ：#462 はCI失敗・developer が直し中、gate-guard はレビュー後にラベル付与、#461 は #462 に含める予定、#144 は下書きで触らない |
 | 733 | 2026-12-09 | ヘッドレス（scripts/pm-cycle.sh） | なし | devops-429（#429、PR #462の直し、段3・H1/H2） | なし | developer-429 は成功（実質は関門のファイルの1行が足りず手元で失敗）で ack。DatabasePrivilegeRules.cs への1行と dev-app SKILL の追記を devops に依頼。idle前の確かめ：#462 はCI失敗・devops が直し中、#461 は #462 に含める、#144 は下書きで触らない |
 | 734 | 2026-12-09 | ヘッドレス（scripts/pm-cycle.sh） | なし | なし | なし | devops-429 は0分/60分、04:23に関門ファイルの直しをプッシュ済みで #462 のCI待ちのため keep。idle前の確かめ：#462 はCI実行中（devops が直し中）、#461 は #462 に含める、#144 は下書きで触らない |
+| 735 | 2026-12-09 | ヘッドレス（scripts/pm-cycle.sh） | なし | なし | なし | devops-429 は成功で ack（関門ファイル1行・手引き追記をプッシュ済み）。idle前の確かめ：#462 はCI実行中（バックエンド等 pending。通れば code・security・clinical・qa のレビューへ、gate-change-approved 付与）、#461 は #462 に含める、#144 は下書きで触らない |
