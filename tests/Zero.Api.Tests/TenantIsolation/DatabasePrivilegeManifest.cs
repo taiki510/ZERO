@@ -123,6 +123,10 @@ internal static class DatabasePrivilegeManifest
         ["billing_link.visit_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.setting_change"] = new(["SELECT", "INSERT"], [Finalized]),
         ["billing_link.receipt_visit_list_view"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 中途データの明細と「会計待ち」の印の試み（#430、docs/specs/billing-medical-data.md 4.3）。追記だけで、確定版・保存期間あり。
+        ["billing_link.submission_drug_item"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.submission_drug_item_timing"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.awaiting_billing_mark"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #273（docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み・設定の変更の記録は追記だけ（SELECT・INSERT）。
         // 台帳・作業・設定のいまの値は UPDATE まで（閉じた作業・終えた台帳の書き換えはトリガーが拒む）。DELETE はどの表にも与えない。
         // 追記だけの5表の性格は「確定版」（UPDATE・DELETE を与えない。#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。

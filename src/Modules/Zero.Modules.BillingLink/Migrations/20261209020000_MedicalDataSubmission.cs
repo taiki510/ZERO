@@ -46,16 +46,16 @@ public sealed class MedicalDataSubmission : Migration
             """);
 
         // ---- 試行と結果の送信の種類（4.2） ----
+        // 既定 'visit_registration' は残す（設計メモ 4.2 は移行の後に外すとしたが、来院の送信の行を直に足す既存の試験（#246 の DB の試験）が列を知らないため）。
+        // 既定で入った値が送信・試行の種類と違えば、種類つきの外部キーが拒む（中途データの試行・結果を既定のまま足すことはできない）。アプリは SQL で種類を写して入れる。
         migrationBuilder.Sql("""
             ALTER TABLE billing_link.submission_attempt ADD COLUMN submission_kind text NOT NULL DEFAULT 'visit_registration';
-            ALTER TABLE billing_link.submission_attempt ALTER COLUMN submission_kind DROP DEFAULT;
             ALTER TABLE billing_link.submission_attempt ADD CONSTRAINT ck_submission_attempt_kind CHECK (submission_kind IN ('visit_registration','medical_data'));
             ALTER TABLE billing_link.submission_attempt ADD CONSTRAINT ux_submission_attempt_tenant_id_kind UNIQUE (tenant_id, id, submission_kind);
             ALTER TABLE billing_link.submission_attempt ADD CONSTRAINT fk_submission_attempt_submission_kind
               FOREIGN KEY (tenant_id, submission_id, submission_kind) REFERENCES billing_link.submission (tenant_id, id, kind) ON DELETE RESTRICT;
 
             ALTER TABLE billing_link.submission_attempt_result ADD COLUMN submission_kind text NOT NULL DEFAULT 'visit_registration';
-            ALTER TABLE billing_link.submission_attempt_result ALTER COLUMN submission_kind DROP DEFAULT;
             ALTER TABLE billing_link.submission_attempt_result ADD COLUMN external_data_ref text NULL;
             ALTER TABLE billing_link.submission_attempt_result ADD COLUMN partial_registered text[] NULL;
             ALTER TABLE billing_link.submission_attempt_result ADD CONSTRAINT ux_attempt_result_tenant_id_kind UNIQUE (tenant_id, attempt_id, submission_kind);

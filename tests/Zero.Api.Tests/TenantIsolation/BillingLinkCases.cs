@@ -91,6 +91,52 @@ internal sealed class ResendBillingCase : ITenantIsolationCase
         clientOfA.PostAsJsonAsync($"/api/billing-submissions/{Guid.NewGuid()}/resends", InquireBillingCase.Body(Guid.NewGuid(), Guid.NewGuid()), ct);
 }
 
+// 中途データ（#430、docs/specs/billing-medical-data.md 6.1・6.6）。分離そのものの確かめは BillingLink/Issue430SendTests.cs の
+// Another_clinic_cannot_send_or_preview_… と Issue430InquiryTests.cs の MD07_another_clinic_marking_inquiring_or_resending_… が実際に要求を送って確かめる。
+
+internal sealed class SubmitMedicalDataCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/medical-data-submissions";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/medical-data-submissions", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/medical-data-submissions", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new { idempotencyKey = Guid.NewGuid(), patientId = patient };
+}
+
+internal sealed class PreviewMedicalDataCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/medical-data-preview";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{b.ResourceIds["encounter"]}/medical-data-preview", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/medical-data-preview", ct);
+}
+
+internal sealed class RetryAwaitingBillingMarkCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/billing-submissions/{submissionId}/awaiting-billing-marks";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/billing-submissions/{b.ResourceIds["submission"]}/awaiting-billing-marks", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/billing-submissions/{Guid.NewGuid()}/awaiting-billing-marks", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter) => new { patientId = patient, encounterId = encounter };
+}
+
 // 医師・診療科の対応表（#427、docs/specs/billing-link-m3.md 6.1）。一覧は ID を取らない（自分の医療機関の対応だけを返す）。
 // 対応づけは本文に職員・診療科の ID を取る。別の医療機関の職員・診療科は、存在しない ID と同じ 400 になる
 // （BillingLink/Issue427LinkApiTests.cs の HZ106_a_staff_who_is_not_an_active_physician_… と REQ703_the_lists_show_only_the_own_clinic_… が確かめる）。

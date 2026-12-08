@@ -125,6 +125,7 @@ public sealed class Issue246BillingLinkTypesTests
     [Theory]
     [Trait("Req", "REQ-501-6")]
     [InlineData("ReceiptSubmitOutcome", "Accepted")]
+    [InlineData("ReceiptSubmitOutcome", "AcceptedWithWarning")] // #430（billing-medical-data.md 6.5）
     [InlineData("ReceiptSubmitOutcome", "Rejected")]
     [InlineData("ReceiptSubmitOutcome", "AuthFailure")]
     [InlineData("ReceiptSubmitOutcome", "OtherTerminalInUse")]
@@ -147,7 +148,7 @@ public sealed class Issue246BillingLinkTypesTests
 
     [Theory]
     [Trait("Req", "REQ-501-6")]
-    [InlineData("ReceiptSubmitOutcome", "Accepted,AuthFailure,NotDelivered,OtherTerminalInUse,Rejected,Unknown")]
+    [InlineData("ReceiptSubmitOutcome", "Accepted,AcceptedWithWarning,AuthFailure,NotDelivered,OtherTerminalInUse,Rejected,Unknown")]
     [InlineData("ReceiptInquiryOutcome", "Found,NotFound,Unknown")]
     public void B15_REQ501_6_the_outcome_types_found_by_reflection_equal_the_list_tested_above_so_a_new_one_cannot_be_forgotten(string baseName, string expected)
     {
@@ -161,10 +162,13 @@ public sealed class Issue246BillingLinkTypesTests
 public sealed class Issue246BillingLinkDependencyTests
 {
     private static readonly string[] AllowedOfBillingLink =
-        ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records"];
+        ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records",
+         "Zero.Modules.Orders"]; // Orders は #430（BL-4）の確定した処方の公開の読み（billing-medical-data.md 4.5。ModuleStructureTests の一覧と同じ）
 
     private static readonly string[] AllowedOfMock = ["Zero.Kernel", "Zero.Modules.BillingLink"];
-    private static readonly string[] AdapterMethods = ["FindVisitAsync", "ListVisitsAsync", "SubmitVisitAsync"]; // ListVisitsAsync は #428（billing-link-m3.md 5節）
+    // ListVisitsAsync は #428（billing-link-m3.md 5節）。中途データの4つの口は #430（billing-medical-data.md 5節）。
+    private static readonly string[] AdapterMethods =
+        ["DeleteMedicalDataAsync", "FindMedicalDataAsync", "FindVisitAsync", "ListVisitsAsync", "MarkAwaitingBillingAsync", "SubmitMedicalDataAsync", "SubmitVisitAsync"];
 
     private static IEnumerable<string> ReferencesOf(string assemblyName) =>
         Assembly.Load(assemblyName).GetReferencedAssemblies().Select(r => r.Name!).Where(n => n.StartsWith("Zero.", StringComparison.Ordinal));
