@@ -83,9 +83,23 @@ public sealed class Issue308StructureAcceptanceTests
             Assert.DoesNotContain("user", member, StringComparison.OrdinalIgnoreCase);
         }
 
-        var method = Assert.Single(port.GetMethods());
-        Assert.Equal("ReadAsync", method.Name);
+        // #417（ADR-0034）で読みの束 ReadBatchAsync を足した。口のメソッドの集合は完全一致で確かめる（足すだけで数えない書き方にしない）。
+        Assert.Equal(["ReadAsync", "ReadBatchAsync"], port.GetMethods().Select(m => m.Name).Order(StringComparer.Ordinal));
+        var method = port.GetMethod("ReadAsync")!;
         Assert.Equal([request, typeof(CancellationToken)], method.GetParameters().Select(p => p.ParameterType));
+        var batch = port.GetMethod("ReadBatchAsync")!;
+        Assert.Equal([typeof(IReadOnlyList<>).MakeGenericType(request), typeof(CancellationToken)], batch.GetParameters().Select(p => p.ParameterType));
+        Assert.Equal(typeof(Task<>).MakeGenericType(FhirReadReflection.ResponseType), batch.ReturnType);
+        // 口のメソッドの引数の名前にも、医療機関・クライアント・職員を表す語を含まない（#417 で広げた確かめ）
+        foreach (var parameter in port.GetMethods().SelectMany(m => m.GetParameters()))
+        {
+            Assert.DoesNotContain("tenant", parameter.Name!, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("client", parameter.Name!, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("scope", parameter.Name!, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("staff", parameter.Name!, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("user", parameter.Name!, StringComparison.OrdinalIgnoreCase);
+        }
+
         // 口は読むだけ（書き込みの口を置かない）
         Assert.Single(port.Assembly.GetExportedTypes(), t => t.IsInterface);
     }

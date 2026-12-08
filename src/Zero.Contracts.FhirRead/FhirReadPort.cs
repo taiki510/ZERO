@@ -9,6 +9,14 @@ namespace Zero.Contracts.FhirRead;
 public interface IFhirReadPort
 {
     Task<FhirReadResponse> ReadAsync(FhirReadRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 読みの束（FHIR R4 の batch のうち、GET の entry だけ。docs/specs/fhir-read-batch.md 5.1節、ADR-0034）。
+    /// <paramref name="entries"/> の i 番目の結果が、応答の Bundle（type = batch-response）の entry の i 番目に入る。entry ごとの状態コード・本文・監査は、
+    /// 同じ要求を <see cref="ReadAsync"/> で1件ずつ読んだときと同じ。束そのものを処理できないとき（entry が 0個・上限を超える・時間切れなど）は、
+    /// 束全体の状態コードと OperationOutcome を返し、entry ごとの結果は返さない（切り詰めない）。読むだけで、書き込みを含む束（transaction）は持たない。
+    /// </summary>
+    Task<FhirReadResponse> ReadBatchAsync(IReadOnlyList<FhirReadRequest> entries, CancellationToken cancellationToken);
 }
 
 /// <summary>

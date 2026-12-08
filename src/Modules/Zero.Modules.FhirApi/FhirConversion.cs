@@ -42,32 +42,29 @@ internal static class FhirConversion
 
     // ---- 6.1 患者 → Patient ----
 
-    public static Patient ToPatient(PatientBanner banner, int? version)
+    public static Patient ToPatient(PatientStandardIdentity identity)
     {
-        ArgumentNullException.ThrowIfNull(banner);
+        ArgumentNullException.ThrowIfNull(identity);
         var patient = new Patient
         {
-            Id = banner.PatientId.Value.ToString(),
-            Identifier = [new Identifier(ZeroFhirNamespaces.PatientNumber, banner.PatientNumber.ToString()) { Use = Identifier.IdentifierUse.Usual }],
+            Id = identity.PatientId.Value.ToString(),
+            Identifier = [new Identifier(ZeroFhirNamespaces.PatientNumber, identity.PatientNumber.ToString()) { Use = Identifier.IdentifierUse.Usual }],
             Active = true, // ZERO に「使われていない記録」の状態はない（統合 OQ-06 を作るときに false と link を出す）
             Name =
             [
-                new HumanName { Use = HumanName.NameUse.Official, Text = banner.Name },
-                new HumanName { Text = banner.NameKana, Extension = [new Extension(NameRepresentationExtension, new Code("SYL"))] },
+                new HumanName { Use = HumanName.NameUse.Official, Text = identity.Name },
+                new HumanName { Text = identity.NameKana, Extension = [new Extension(NameRepresentationExtension, new Code("SYL"))] },
             ],
-            Gender = banner.Sex switch
+            Gender = identity.Sex switch
             {
                 Sex.Male => AdministrativeGender.Male,
                 Sex.Female => AdministrativeGender.Female,
                 Sex.Other => AdministrativeGender.Other,
                 _ => AdministrativeGender.Unknown,
             },
-            BirthDate = banner.BirthDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            BirthDate = identity.BirthDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         };
-        if (version is { } v)
-        {
-            patient.Meta = new Meta { VersionId = v.ToString(CultureInfo.InvariantCulture) };
-        }
+        patient.Meta = new Meta { VersionId = identity.Version.ToString(CultureInfo.InvariantCulture) };
 
         return patient;
     }
@@ -187,6 +184,31 @@ internal static class FhirConversion
         }).ToList(),
     };
 
+    /// <summary>
+    /// 読みの束の応答（FHIR R4 の batch-response。docs/specs/fhir-read-batch.md 5.1節）。entry の並びは要求の並びと同じ。
+    /// 200 の entry は resource に、そうでない entry は response.outcome に OperationOutcome を入れる。
+    /// </summary>
+    public static Bundle BatchResponse(IReadOnlyList<(int Status, Resource Body)> entries) => new()
+    {
+        Type = Bundle.BundleType.BatchResponse,
+        Entry = entries.Select(e => new Bundle.EntryComponent
+        {
+            Resource = e.Status == 200 ? e.Body : null,
+            Response = new Bundle.ResponseComponent { Status = StatusText(e.Status), Outcome = e.Status == 200 ? null : e.Body },
+        }).ToList(),
+    };
+
+    private static string StatusText(int status) => status switch
+    {
+        200 => "200 OK",
+        400 => "400 Bad Request",
+        403 => "403 Forbidden",
+        404 => "404 Not Found",
+        405 => "405 Method Not Allowed",
+        422 => "422 Unprocessable Entity",
+        _ => status.ToString(CultureInfo.InvariantCulture),
+    };
+
     public static OperationOutcome Outcome(string issueCode, string message) => new()
     {
         Issue =
@@ -223,6 +245,15 @@ internal static class FhirConversion
             new CapabilityStatement.RestComponent
             {
                 Mode = CapabilityStatement.RestfulCapabilityMode.Server,
+                // 読みの束（GET の entry だけ。docs/specs/fhir-read-batch.md 5.4節）。書き込みを含む束（transaction）は宣言しない。
+                Interaction =
+                [
+                    new CapabilityStatement.SystemInteractionComponent
+                    {
+                        Code = CapabilityStatement.SystemRestfulInteraction.Batch,
+                        Documentation = $"読みの束。entry は Patient?identifier=・Patient/<id>・Appointment?patient=・Encounter?patient= の GET だけで、1つの束に {FhirReadService.MaxBatchEntries} 個まで。超えると束全体を 422 にし、切り詰めない。",
+                    },
+                ],
                 Resource =
                 [
                     CapabilityResource("Patient", [CapabilityStatement.TypeRestfulInteraction.Read, CapabilityStatement.TypeRestfulInteraction.SearchType],
