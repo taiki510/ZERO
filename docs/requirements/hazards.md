@@ -283,6 +283,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：医事職員がレセコンの患者番号を打ち間違え、別の患者の番号に対応づける。または送る内容を組み立てるときに別の受付の値が混ざる。
 - 害：別人の会計・請求に診療が付く。
 - 対策：REQ-501 の5。患者の対応は一つの番号に一人（`UNIQUE (tenant_id, external_patient_number)`）、対応づけは画面が表示していた ZERO の患者番号と照らし、違えば 409 `patient-number-mismatch`（`visit-flow.md` 5.3・7.3）。送信の行は、患者・患者番号を含む4列の外部キーで対応の記録と結ぶ（5.3）。送る内容は受付の行から一度だけ組み立てて台帳に残し、送り直しも同じ値を使う（5.3）。
+  - M3（ADR-0035、`billing-link-m3.md`。#423）：医師・診療科の対応表を来院の送信の前に要るものにし、送信の行を対応の記録と4列の外部キーで結ぶ（4.1・4.2、BL-1）。レセコンの受付を ZERO の受付に結び付けるとき（持ち主が `receipt_system`）は、レセコンの受付の患者番号・診療日・診療科を ZERO の患者の対応・受付と照らし、違えば結び付けない（6.4、BL-3）。結び付けは ZERO の受付・レセコンの受付のどちらから見ても1つ（一意制約）。
 - 確かめている試験（#246）：連携API `REQ501_5_linking_conflicts_are_409_and_add_nothing_wrong_confirmation_existing_link_and_a_number_already_used_by_another_patient`・`B01_REQ501_1_what_the_mock_received_and_the_ledger_row_equal_the_encounter_and_the_link_and_extra_body_items_are_ignored`・`B01_REQ501_1_two_patients_sent_in_turn_each_reach_the_mock_with_their_own_values`・`REQ501_a_screen_left_on_another_patient_cannot_submit_inquire_or_resend_409_record_context_mismatch_and_nothing_is_written`／連携DB `REQ501_the_submission_table_refuses_content_that_does_not_fit_and_a_patient_and_number_pair_that_differs_from_the_link`・`REQ501_after_a_number_is_moved_to_another_patient_the_same_day_409_does_not_show_the_other_patients_encounter`
 - まだ確かめていないこと：
   - レセコンの患者情報（氏名カナ・生年月日）と照らして対応づけるのは M4（`visit-flow.md` 13節の5）。M2.5 は「未確認」と示すだけ。
@@ -293,12 +294,13 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：
   - レセコンの応答が途切れ、届いたのに届いていないと判断して送り直す。または一覧で「不明」と「受理」が同じに見え、会計を確かめない。
   - 同じ患者・同じ日・同じ診療科の2つ目の受付（REQ-103 の4）を送ると、相手が二重登録の疑いで返して「不明」になり、照会が1つ目の受付の来院を見つけて、届いていない2つ目が「受理」になる（PR #251 の臨床安全の必須1）。
-  - 【未対応・#275 の確かめ】ORCA の受付画面でも受け付ける運用だと、ZERO の来院の送信は16で登録されず、照会は ORCA で作られた受付を見つけて「受理」と読む。ZERO が送った医師と時刻は ORCA に入らず、食い違いが黙って残る（受付の持ち主が2つある場合。`docs/research/weborca-mock-comparison.md` の「受付の持ち主と、送るきっかけ」、見本 `tests/fixtures/weborca/` の o2・o3）。対策は、受付の持ち主を決め直す ADR（M3 の会計連携のチケットより前）で決める。M2.5 の製品は模擬の相手にだけつながっているので、いま起きる危険ではない。
+  - ORCA の受付画面でも受け付ける運用だと、ZERO の来院の送信は16で登録されず、照会は ORCA で作られた受付を見つけて「受理」と読む。ZERO が送った医師と時刻は ORCA に入らず、食い違いが黙って残る（受付の持ち主が2つある場合。#275 で確かめた：`docs/research/weborca-mock-comparison.md` の「受付の持ち主と、送るきっかけ」、見本 `tests/fixtures/weborca/` の o2・o3）。対策は ADR-0035（#423）で決めた（下の対策の4つ目）。M2.5 の製品は模擬の相手にだけつながっているので、いま起きる危険ではない。
 - 害：二重の会計・請求。届いていない会計に気づかない。2つ目の来院の会計が漏れるか、1つ目と取り違えて扱われる。台帳も「受理」と残る。
 - 対策：
   - REQ-502 の2、REQ-503 の3・5。「不明」は照会が済むまで送り直せない（409）。部品の例外は「不明」に読み替える（`visit-flow.md` 5.3・6.5・6.6・7.5）。画面は「不明」と「受理」を同じ見た目にしない（14.3）。
   - 来院の登録の送信を、照会の鍵（患者番号・診療日・診療科）ごとに一つにする（DB の一意の索引）。2つ目の受付の送信は 409 `same-day-visit-already-submitted` で止め、部品を呼ばず、レセコンで直接扱う（`visit-flow.md` 5.3・6.5 の手順5・6.6）。これで照会の `found` は、その送信のものと読める。模擬の相手の二重登録の疑いの返し（7.5）は、同じ送信の送り直しのときだけ起きる。
   - 409 `same-day-visit-already-submitted` の本文の `encounterId` は、見つかった送信の患者が今の受付の患者と同じときだけ返し、違えば返さない（`visit-flow.md` 6.5 の手順5。PR #251 の security の推奨1）。M3 で付け替えた後に、別の患者の受付IDを返してそれを開く入口にしないため。
+  - M3（ADR-0035、`billing-link-m3.md`。#423）：レセコンの受付の持ち主を医療機関ごとの設定の1つの値にする（`zero`・`receipt_system`。決定2）。`receipt_system` では来院の送信を 409 で止める。照会は受付時刻か相手の受付の識別子で1件に絞り、絞れなければ「不明」（`ambiguous_match`）。見つかった受付は医師・診療科・受付時刻を送信と比べ、違えば「相違」（`conflict`）にして受理と読まない（6.2・6.3、BL-3）。照合で「レセコンにだけある受付」を出す（BL-6）。試験は M3B-04〜08（BL-3）、組C の C10・C11（BL-2）。
 - 確かめている試験（#246）：連携API `B05_…`・`B06_…`・`B07_…`（不明 → 照会 → 受理・送り直し、模擬の相手に1件）・`B10_REQ503_3_refused_inquiries_and_resends_give_the_codes_of_the_table_return_the_current_state_and_add_no_attempt`・`B11_…`（4本。同時・鍵の使い回し）・`B04b_…`（3本。2つ目の受付の印と 409、同時の送信）・`B04_REQ502_1_2_every_row_of_the_status_table_gives_the_same_value_in_the_encounter_list_and_in_state`／連携DB `B19_the_result_table_refuses_rows_whose_kind_outcome_ref_and_cause_do_not_fit_together`／連携障害 `B12_…`・`B13_…`・`B16_…`・`B22_…`（2本）・`B25_…`・`REQ503_1_a_part_that_returns_nothing_usable_or_throws_becomes_unknown_with_the_cause_and_the_request_ends_with_200_and_no_secret_in_answer_or_log`／連携台本 `C4_sending_the_same_key_again_is_not_accepted_and_the_inquiry_afterwards_still_points_at_the_one_visit`・`C9_…`（2本）
 - まだ確かめていないこと：
   - 画面（画面B の「不明」と「受理」の見た目、照会の前に送り直しを出さないこと）は、#246 の API の PR では作っていない（画面B は別のチケット）。2つ目の受付の印は API（`sameDayVisitSubmittedElsewhere`）まで。
@@ -348,7 +350,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 
 - 起こりうること：医事職員が会計連携を送った後に、医師が同じ受付で記録を確定する、または確定した記録を訂正・取り消す。会計の席はレセコンの内容が最新だと思って会計を締める。
 - 害：診療行為・病名を送るようになると（M3）、レセコンの会計・請求が記録と食い違う。
-- 対策：M2.5 は来院の登録だけを送り、記録の中身（診療行為・病名）を送らないので、送った後の記録がレセコンの内容と食い違うことはない（`visit-flow.md` 13節の9）。M3 で、送信の `requested_at` と最後の確定・訂正・取消の時刻を比べた「送った後に変わった」の印と、送った後の訂正・取消の送信を作る（REQ-505、`visit-flow.md` 10.6、14.13 の U7）。
+- 対策：M2.5 は来院の登録だけを送り、記録の中身（診療行為・病名）を送らないので、送った後の記録がレセコンの内容と食い違うことはない（`visit-flow.md` 13節の9）。M3 で、送信の `requested_at` と最後の確定・訂正・取消の時刻を比べた「送った後に変わった」の印と、送った後の訂正・取消の送信を作る（REQ-505、`visit-flow.md` 10.6、14.13 の U7）。ADR-0035（#423）の後の置き場：中途データは受付の結び付けがある受付だけに送り（`billing-link-m3.md` 4.2、BL-4）、送った後に変わった印・中途データの削除と送り直し・会計確定後の示し方は BL-5 で作る。持ち主が `receipt_system` のとき、受付の取消でレセコンの受付は ZERO から取り消さず、職員に知らせる（`visit-flow.md` 10.6）。
 - 確かめている試験：まだない（M3 の診療行為・病名の送信の設計で置く）
 - まだ確かめていないこと：すべて（M3 で作る。PR #251 の臨床安全の推奨4）。同じ日・同じ診療科の2つ目の受付で確定した記録は ZERO から送れない（HZ-107）。
 
@@ -504,7 +506,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 
 - 起こりうること：v1 の書き出しは会計連携の台帳（`billing_link.*`）を含まない（`tenant-export.md` 4.2節）。取り込み先では、会計連携へ送った受付の状態（会計待ち）と遷移の `sourceId` は残るが、送信の台帳がないので、M3 で再送や照合を作ると、取り込み先で同じ受付をもう一度送る、または送ったはずのものを未送信と見なす。
 - 害：レセコンに同じ会計が二重に入る、または送り漏れて請求が欠ける（患者への請求の誤り）。
-- 対策：v1 では範囲の外の参照として目録の `externalReferences` に挙げる（`Export_WritesTheManifestAndOneFilePerItemTypeInFormatVersion1`・`Export_ReferencesAreClosedWithinTheExport` が確かめる）。M3 の区切りで、会計連携の台帳を範囲に最初に足す（`tenant-export.md` 9節、ROADMAP の M3）。
+- 対策：v1 では範囲の外の参照として目録の `externalReferences` に挙げる（`Export_WritesTheManifestAndOneFilePerItemTypeInFormatVersion1`・`Export_ReferencesAreClosedWithinTheExport` が確かめる）。M3 の区切りで、会計連携の台帳を範囲に最初に足す（`tenant-export.md` 9節、ROADMAP の M3）。ADR-0035（#423）の後は、台帳に加えて受付の結び付け（`billing_link.visit_link`）・医師と診療科の対応表・レセコンの受付の持ち主の設定も範囲に入れる（`billing-link-m3.md` 9節の BL-7）。結び付けがないと、取り込み先で同じ受付をもう一度送る・別のレセコンの受付に結び付け直す。
 - 確かめている試験：目録の範囲外の参照の試験だけ（上）。
 - まだ確かめていないこと：すべて（M3 で台帳を範囲に足すとき、二重に送らないこと・送り漏れないことの試験を置く）。
 
@@ -629,3 +631,4 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-07：PR #402 の臨床安全のレビュー（必須1〜3）を受けて、訂正で分類を変えられないこと（REQ-205 の4）と、訂正・取り消しの職種の範囲を件の分類で確かめることを HZ-401・HZ-407 の対策に、件が要求の先の患者のものかの照らし合わせ（REQ-205 の8）を HZ-402 の対策に書き、開いたままの画面で状態が古いまま出る HZ-408 を足した。HZ-408 の対策（読み直しの契機、読んだ時刻の表示）は #89 の設計メモで決める。作成の二重送信を HZ-403 の「まだ確かめていないこと」に足した（同レビューの推奨1。Refs #89）。
 - 2026-12-07：PR #402 のコード・セキュリティのレビュー（必須）を受けて、他院の処方薬の「件」を服用中の件とし、服用終了の件だけのときの状態と、服用終了・変わりないことの記録への版の照らし合わせを HZ-401・HZ-403・HZ-406 に、件のIDを指定する閲覧の患者の照らし合わせと監査ログの患者IDを HZ-402 に、職種ごとの閲覧の範囲（REQ-205 の13、REQ-206 の11）を HZ-401・HZ-407 に書いた（Refs #89）。
 - 2026-12-08：PR #405（#89 の実装）のコード・臨床安全のレビュー（必須）を受けて、HZ-403・404・408 の「確かめている試験」と「まだ確かめていないこと」を実装に合わせ（同時の書き込み・二重送信は確かめた、台帳の部分一意索引3つ、関門の規則に5表を載せた、ダイアログからの 409）、HZ-408 の対策に設計メモ 8節で決めた読み直しの形を書き、HZ-007 に #89 の遅れた応答の試験を足した。台帳の食い違いが戻らない危険を HZ-404 の残りに書いた。
+- 2026-12-08：#423（ADR-0035、`docs/specs/billing-link-m3.md`）で、レセコンの受付の持ち主・受付の結び付け・照会の内容の比べを決め、HZ-106・107・111・306 の対策に M3 の置き場を書き足した。HZ-107 の【未対応・#275 の確かめ】を、決めた対策を指す形に直した（Refs #423）。
