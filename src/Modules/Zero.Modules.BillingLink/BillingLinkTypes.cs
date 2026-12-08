@@ -174,10 +174,15 @@ public enum UnknownCause
 
     /// <summary>
     /// 照会で、同じ鍵（患者番号・診療日・診療科）に複数の受付があり、受付時刻で1件に絞れない（どの受付が ZERO の送信のものか言い切れない。
-    /// billing-link-m3.md 5節）。結果の表の <c>unknown_cause</c> に <c>'ambiguous_match'</c> を足すのは BL-3（#429）。それまで BillingLink は
-    /// <see cref="MalformedResponse"/> として書く（<c>AdapterInvoker</c>）。
+    /// billing-link-m3.md 5節）。BillingLink は、相手の受付がすでに別の ZERO の受付に結び付いているときもこの原因で書く（6.2）。
     /// </summary>
     AmbiguousMatch,
+
+    /// <summary>
+    /// 受理・一致した照会を書くときに、ZERO の受付の側にすでに結び付けがあった（結び付けを足さず「不明」にした。billing-link-m3.md 6.2）。
+    /// BillingLink だけが付ける。部品が返したら検証を経ていない値として malformed_response に読み替える。
+    /// </summary>
+    EncounterAlreadyLinked,
 }
 
 /// <summary>

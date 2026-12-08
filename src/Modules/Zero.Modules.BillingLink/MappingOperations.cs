@@ -15,6 +15,7 @@ namespace Zero.Modules.BillingLink;
 internal static class Owners
 {
     public const string Zero = "zero";
+    public const string ReceiptSystem = "receipt_system";
 }
 
 /// <summary>

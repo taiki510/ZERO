@@ -30,7 +30,7 @@ public static class BillingLinkModule
     public static readonly IReadOnlyList<string> AppendOnlyTables =
     [
         "billing_link.patient_link", "billing_link.patient_link_current", "billing_link.submission", "billing_link.submission_attempt",
-        "billing_link.submission_attempt_result", "billing_link.physician_link", "billing_link.department_link",
+        "billing_link.submission_attempt_result", "billing_link.physician_link", "billing_link.department_link", "billing_link.visit_link", "billing_link.setting_change",
     ];
 
     /// <summary>
@@ -49,6 +49,9 @@ public static class BillingLinkModule
         services.AddScoped<AdapterInvoker>();
         services.AddScoped<BillingOperations>();
         services.AddScoped<MappingOperations>();
+        services.AddScoped<ReceiptVisitOperations>();
+        services.AddScoped<BillingLinkSettingStore>();
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<BillingLinkSettingStore>());
         return services;
     }
 
@@ -87,6 +90,14 @@ public static class BillingLinkModule
             .RequireOperation(Operation.BillingOperateView);
         api.MapPost("/billing/department-links", (JsonElement body, MappingOperations ops, CancellationToken ct) => ops.LinkDepartmentAsync(body, ct))
             .RequireOperation(Operation.BillingMappingManage);
+        // 持ち主が receipt_system の医療機関の、レセコンの受付の一覧・結び付け・作る（billing-link-m3.md 6.4。#429）。一覧はその日の全患者の識別情報を返すので、
+        // 見る操作（billing.operate.view）には広げない。作る口の appointment.manage は Reception の口の中で確かめる（6.4.1）。
+        api.MapGet("/billing/receipt-visits", (string? date, string? patientId, ReceiptVisitOperations ops, CancellationToken ct) => ops.ListAsync(date, patientId, ct))
+            .RequireOperation(Operation.BillingOperate);
+        api.MapPost("/encounters/{encounterId}/receipt-visit-link", (EncounterId encounterId, JsonElement body, ReceiptVisitOperations ops, CancellationToken ct) => ops.LinkAsync(encounterId, body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        api.MapPost("/billing/receipt-visits/encounters", (JsonElement body, ReceiptVisitOperations ops, CancellationToken ct) => ops.CreateAsync(body, ct))
+            .RequireOperation(Operation.BillingOperate);
         return api;
     }
 

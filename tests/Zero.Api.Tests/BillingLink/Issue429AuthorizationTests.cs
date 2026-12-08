@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 試験のホストで包んで作る（<see cref="Issue429Base.WithoutAppointmentManage"/>）。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue429AuthorizationTests : Issue429Base
 {
     private sealed record Ready(Setup S, Person429 P, DateOnly Today, string EncounterId, string VisitRef);

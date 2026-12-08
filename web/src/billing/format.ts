@@ -1,5 +1,5 @@
 // 会計連携の画面（画面B。docs/specs/visit-flow.md 14.8節）の文字の決め方。状態ごとの文と操作の表を、画面から切り離して試験できるようにする。
-import type { EncounterDetail } from '../reception/api'
+import type { DifferentItem, EncounterDetail } from '../reception/api'
 import { formatTime } from '../reception/format'
 import type { Attempt, BillingState } from './api'
 
@@ -20,6 +20,8 @@ export function outcomeLabel(a: Pick<Attempt, 'outcome'>): string {
       return '不明（時間切れなど）'
     case 'found':
       return '見つかった'
+    case 'found_different':
+      return '内容が違う（相違）'
     case 'not_found':
       return '見つからなかった'
     case null:
@@ -30,7 +32,20 @@ export function outcomeLabel(a: Pick<Attempt, 'outcome'>): string {
 /** 次にする操作（状態ごとに一つ。14.8節の表）。 */
 export type Action = 'send' | 'resend' | 'inquire' | 'reload'
 
-export type Guide = { text: string | null; attention: boolean; action: Action | null; actionDisabled: boolean }
+export type Guide = {
+  text: string | null
+  attention: boolean
+  action: Action | null
+  actionDisabled: boolean
+  /** 主な操作の右に、間を空けて置く2つ目の操作（相違の［送り直しの内容を確かめる…］。billing-link-m3-ui.md 6.2）。 */
+  secondary?: Action
+}
+
+const differentLabels: Record<DifferentItem, string> = {
+  physician: '担当医',
+  department: '診療科',
+  visit_time: '受付時刻',
+}
 
 /** 14.8節の表：受付の状態・対応の有無・連携の状態から、出す文と操作を一つに決める。 */
 export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boolean, state: BillingState): Guide {
@@ -70,6 +85,17 @@ export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boo
         attention: true,
         action: 'inquire',
         actionDisabled: false,
+      }
+    case 'conflict':
+      return {
+        text:
+          `要対応：レセコンに、この患者・この日・この診療科の受付がありますが、内容が違います（違う項目：${(state.differentItems ?? []).map((i) => differentLabels[i]).join('、')}）。` +
+          'ZERO から送った受付かどうか分からないため、受理と扱っていません。レセコンの受付を確かめ、ZERO の内容に直したら［照会する］、' +
+          '別の来院の受付ならレセコンで取り消してから送り直してください',
+        attention: true,
+        action: 'inquire',
+        actionDisabled: false,
+        secondary: 'resend',
       }
     case 'rejected':
       switch (state.rejectionCategory) {

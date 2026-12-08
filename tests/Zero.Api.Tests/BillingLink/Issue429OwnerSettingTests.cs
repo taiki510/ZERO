@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 並び：設定そのもの（既定・権限・不正な値）→ receipt_system の送信の 409 → 設定を変えても写した持ち主の形のまま進む → 1つの受付に送信と結び付けを並べない。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue429OwnerSettingTests : Issue429Base
 {
     // ======================= 受入条件1：設定（ADR-0014 の安全設定。既定 zero） =======================

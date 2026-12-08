@@ -33,6 +33,10 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("attempt_id");
 
+                    b.PrimitiveCollection<string[]>("DifferentItems")
+                        .HasColumnType("text[]")
+                        .HasColumnName("different_items");
+
                     b.Property<string>("ErrorCode")
                         .HasColumnType("text")
                         .HasColumnName("error_code");
@@ -69,15 +73,19 @@ namespace Zero.Modules.BillingLink.Migrations
                         {
                             t.HasCheckConstraint("ck_attempt_result_cause", "(outcome = 'unknown') = (unknown_cause IS NOT NULL)");
 
-                            t.HasCheckConstraint("ck_attempt_result_cause_values", "unknown_cause IS NULL OR unknown_cause IN ('timeout','duplicate_suspected','adapter_fault','malformed_response','transport')");
+                            t.HasCheckConstraint("ck_attempt_result_cause_values", "unknown_cause IS NULL OR unknown_cause IN ('timeout','duplicate_suspected','adapter_fault','malformed_response','transport','ambiguous_match','encounter_already_linked')");
+
+                            t.HasCheckConstraint("ck_attempt_result_different_items", "(outcome = 'found_different') = (different_items IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_attempt_result_different_items_values", "different_items IS NULL OR (cardinality(different_items) >= 1 AND array_position(different_items, NULL) IS NULL AND different_items <@ ARRAY['physician','department','visit_time']::text[])");
 
                             t.HasCheckConstraint("ck_attempt_result_error_code", "error_code IS NULL OR (outcome IN ('rejected','auth_failure','other_terminal_in_use','unknown') AND error_code ~ '^[0-9A-Za-z_-]{1,20}$')");
 
-                            t.HasCheckConstraint("ck_attempt_result_mode_outcome", "(mode = 'send' AND outcome IN ('accepted','rejected','auth_failure','other_terminal_in_use','not_delivered','unknown')) OR (mode = 'inquire' AND outcome IN ('found','not_found','unknown'))");
+                            t.HasCheckConstraint("ck_attempt_result_mode_outcome", "(mode = 'send' AND outcome IN ('accepted','rejected','auth_failure','other_terminal_in_use','not_delivered','unknown')) OR (mode = 'inquire' AND outcome IN ('found','found_different','not_found','unknown'))");
 
-                            t.HasCheckConstraint("ck_attempt_result_outcome", "outcome IN ('accepted','rejected','auth_failure','other_terminal_in_use','not_delivered','unknown','found','not_found')");
+                            t.HasCheckConstraint("ck_attempt_result_outcome", "outcome IN ('accepted','rejected','auth_failure','other_terminal_in_use','not_delivered','unknown','found','found_different','not_found')");
 
-                            t.HasCheckConstraint("ck_attempt_result_ref", "(outcome IN ('accepted','found')) = (external_visit_ref IS NOT NULL)");
+                            t.HasCheckConstraint("ck_attempt_result_ref", "(outcome IN ('accepted','found','found_different')) = (external_visit_ref IS NOT NULL)");
 
                             t.HasCheckConstraint("ck_attempt_result_ref_shape", "external_visit_ref IS NULL OR external_visit_ref ~ '^[0-9A-Za-z_-]{1,40}$'");
                         });
@@ -422,6 +430,63 @@ namespace Zero.Modules.BillingLink.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.BillingLink.SettingChangeRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<Guid>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("key");
+
+                    b.Property<string>("OldValue")
+                        .HasColumnType("text")
+                        .HasColumnName("old_value");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Value")
+                        .HasColumnType("text")
+                        .HasColumnName("value");
+
+                    b.HasKey("Id")
+                        .HasName("pk_setting_change");
+
+                    b.HasIndex("TenantId", "Key", "Revision")
+                        .IsUnique()
+                        .HasDatabaseName("ux_setting_change_key_revision");
+
+                    b.ToTable("setting_change", "billing_link", t =>
+                        {
+                            t.HasCheckConstraint("ck_setting_change_key", "key ~ '^billing_link\\.[a-z0-9_.]{1,100}$'");
+
+                            t.HasCheckConstraint("ck_setting_change_reason", "char_length(btrim(reason)) BETWEEN 1 AND 500");
+
+                            t.HasCheckConstraint("ck_setting_change_revision", "revision >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.BillingLink.SubmissionRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -546,6 +611,11 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasDatabaseName("ux_submission_visit_key")
                         .HasFilter("kind = 'visit_registration' AND generation = 1");
 
+                    b.HasIndex("TenantId", "ExternalPatientNumber", "ServiceDate", "DepartmentId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_submission_visit_department")
+                        .HasFilter("kind = 'visit_registration' AND generation = 1 AND department_id IS NOT NULL");
+
                     b.HasIndex("TenantId", "PatientId", "ServiceDate", "DepartmentCode")
                         .HasDatabaseName("ix_submission_patient_day_department");
 
@@ -572,6 +642,93 @@ namespace Zero.Modules.BillingLink.Migrations
                             t.HasCheckConstraint("ck_submission_physician_code", "physician_code IS NULL OR physician_code ~ '^[0-9A-Za-z]{1,20}$'");
 
                             t.HasCheckConstraint("ck_submission_visit_kind", "visit_kind IN ('first','return')");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.BillingLink.VisitLinkRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("EncounterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("encounter_id");
+
+                    b.Property<string>("ExternalPatientNumber")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("external_patient_number");
+
+                    b.Property<string>("ExternalVisitRef")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("external_visit_ref");
+
+                    b.Property<DateTimeOffset>("LinkedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("linked_at");
+
+                    b.Property<Guid>("LinkedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("linked_by");
+
+                    b.Property<string>("Owner")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("owner");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<Guid>("PatientLinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_link_id");
+
+                    b.Property<string>("ReceiptDepartmentCode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("receipt_department_code");
+
+                    b.Property<DateOnly>("ServiceDate")
+                        .HasColumnType("date")
+                        .HasColumnName("service_date");
+
+                    b.Property<Guid?>("SourceAttemptId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_attempt_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_visit_link");
+
+                    b.HasIndex("TenantId", "EncounterId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_visit_link_encounter");
+
+                    b.HasIndex("TenantId", "SourceAttemptId")
+                        .HasDatabaseName("ix_visit_link_tenant_id_source_attempt_id");
+
+                    b.HasIndex("TenantId", "ServiceDate", "ExternalVisitRef")
+                        .IsUnique()
+                        .HasDatabaseName("ux_visit_link_receipt_visit");
+
+                    b.HasIndex("TenantId", "PatientLinkId", "PatientId", "ExternalPatientNumber")
+                        .HasDatabaseName("ix_visit_link_tenant_id_patient_link_id_patient_id_external_pa");
+
+                    b.ToTable("visit_link", "billing_link", t =>
+                        {
+                            t.HasCheckConstraint("ck_visit_link_department", "receipt_department_code ~ '^[0-9A-Za-z]{1,10}$'");
+
+                            t.HasCheckConstraint("ck_visit_link_owner", "owner IN ('zero','receipt_system')");
+
+                            t.HasCheckConstraint("ck_visit_link_ref", "external_visit_ref ~ '^[0-9A-Za-z_-]{1,40}$'");
+
+                            t.HasCheckConstraint("ck_visit_link_source_attempt", "(owner = 'zero') = (source_attempt_id IS NOT NULL)");
                         });
                 });
 
@@ -673,6 +830,23 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasPrincipalKey("TenantId", "Id", "StaffId", "ReceiptPhysicianCode")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_submission_physician_link_tenant_id_physician_link_id_atten");
+                });
+
+            modelBuilder.Entity("Zero.Modules.BillingLink.VisitLinkRow", b =>
+                {
+                    b.HasOne("Zero.Modules.BillingLink.AttemptResultRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "SourceAttemptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_visit_link_submission_attempt_result_tenant_id_source_attem");
+
+                    b.HasOne("Zero.Modules.BillingLink.PatientLinkRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PatientLinkId", "PatientId", "ExternalPatientNumber")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId", "ExternalPatientNumber")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_visit_link_patient_link_tenant_id_patient_link_id_patient_i");
                 });
 #pragma warning restore 612, 618
         }

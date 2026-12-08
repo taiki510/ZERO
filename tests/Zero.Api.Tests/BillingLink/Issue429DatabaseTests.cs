@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// DatabasePrivilegeRules（関門のファイル）に visit_link を載せることは、既存の DatabasePrivilegeRulesGateTests が実装の PR で確かめる（この PR では関門のファイルに触らない）。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue429DatabaseTests : Issue429Base
 {
     private const string CheckViolation = "23514";

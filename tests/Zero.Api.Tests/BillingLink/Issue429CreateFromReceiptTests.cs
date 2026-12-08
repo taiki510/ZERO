@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 同じ日・同じ診療科 → 業務の 409（今日でない・結び付け済み・一覧にない・設定）→ 途中で止まる（Rejected で何も残らない）→ 患者の対応の付け替え → 同時。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue429CreateFromReceiptTests : Issue429Base
 {
     private sealed record Ready(Setup S, Person429 P, string Number, DateOnly Today, string VisitRef);

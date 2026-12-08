@@ -156,6 +156,41 @@ internal static class DevelopmentSeed
             Zero.Modules.BillingLink.ReceiptPhysicianCode.TryParse(PhysicianCodeText(i), out var code) ? code : throw new InvalidOperationException("開発の医師コードの形が誤っています。")),
     ];
 
+    /// <summary>
+    /// 開発の環境の模擬の相手が、どの医療機関でも、ある日に初めて触れられたときに置くレセコンの側の受付（billing-link-m3.md 6.6。#429）。
+    /// 患者番号 RS0001 は識別情報が開発の手引きの患者（<see cref="ReceiptPatientKanaMatching"/>・<see cref="ReceiptPatientBirthDate"/>）と合う受付、
+    /// RS0002 は合わない受付（識別情報が合わないときの画面を見るため）。どちらも診療科 01、医師コード D0001、受付時刻は秒が0。架空の値だけ。
+    /// RS で始まる番号は、ほかの初期データ・試験で使わない。
+    /// </summary>
+    internal const string ReceiptPatientNumberMatching = "RS0001";
+
+    internal const string ReceiptPatientNumberNotMatching = "RS0002";
+
+    /// <summary>開発の手引きの患者の氏名カナ（画面から登録して RS0001 を対応づける）。</summary>
+    internal const string ReceiptPatientKanaMatching = "カクウ　レセタロウ";
+
+    internal const string ReceiptPatientBirthDateText = "1960-04-01";
+
+    internal static readonly DateOnly ReceiptPatientBirthDate = new(1960, 4, 1);
+
+    /// <summary>RS0002 の受付が返す識別情報（手引きの患者と合わない値）。</summary>
+    internal const string ReceiptPatientKanaNotMatching = "カクウ　ベツジロウ";
+
+    internal static IReadOnlyList<Zero.ReceiptSystem.Mock.MockPlacedVisit> ReceiptSideVisits()
+    {
+        static Zero.ReceiptSystem.Mock.MockPlacedVisit Visit(string number, string kana, DateOnly birth, TimeOnly time) => new(
+            Zero.Modules.BillingLink.ExternalPatientNumber.TryParse(number, out var n) ? n : throw new InvalidOperationException("開発の患者番号の形が誤っています。"),
+            Zero.Modules.BillingLink.ReceiptDepartmentCode.TryParse("01", out var d) ? d : throw new InvalidOperationException("開発の診療科コードの形が誤っています。"),
+            time,
+            Zero.Modules.BillingLink.ReceiptPhysicianCode.TryParse(PhysicianCodeText(0), out var p) ? p : throw new InvalidOperationException("開発の医師コードの形が誤っています。"),
+            new Zero.Modules.BillingLink.ReceiptPatientIdentity(kana, birth));
+        return
+        [
+            Visit(ReceiptPatientNumberMatching, ReceiptPatientKanaMatching, ReceiptPatientBirthDate, new TimeOnly(9, 0, 0)),
+            Visit(ReceiptPatientNumberNotMatching, ReceiptPatientKanaNotMatching, new DateOnly(1971, 7, 7), new TimeOnly(9, 30, 0)),
+        ];
+    }
+
     /// <summary>開発の初期データが対応表に入れる診療科コード（ZERO の符号と同じ値）。開発の環境の模擬の相手が知る診療科コード（#428）。</summary>
     internal static IReadOnlyList<Zero.Modules.BillingLink.ReceiptDepartmentCode> BillingDepartmentCodes() =>
     [

@@ -1,11 +1,18 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
+using Zero.Modules.Patients;
 
 namespace Zero.Modules.BillingLink;
 
 /// <summary>試行の結果（台帳の結果の行に書く値。符号は visit-flow.md 5.3・billing-link.md 5.2）。</summary>
 internal sealed record AttemptOutcome(string Outcome, string? ExternalVisitRef, string? ErrorCode, string? UnknownCause)
 {
+    /// <summary>照会の Found のとき、相手が返した中身（比べてから found か found_different にする。billing-link-m3.md 6.2）。台帳には書かない。</summary>
+    public ReceiptVisitFacts? Facts { get; init; }
+
+    /// <summary>found_different のときの違う項目。</summary>
+    public IReadOnlyList<string>? DifferentItems { get; init; }
+
     public static AttemptOutcome Unknown(UnknownCause cause, string? errorCode = null) => new(Outcomes.Unknown, null, errorCode, BillingStatusRules.CauseCode(cause));
 }
 
@@ -28,6 +35,86 @@ internal sealed class AdapterInvoker(IReceiptSystemAdapter adapter, BillingLinkO
 
     public Task<AttemptOutcome> FindAsync(ReceiptVisitQuery query, long startedTimestamp, Guid submissionId, Guid attemptId) =>
         InvokeAsync("inquire", ct => adapter.FindVisitAsync(query, ct), ReadInquiry, startedTimestamp, submissionId, attemptId);
+
+    /// <summary>
+    /// その日のレセコンの受付の一覧（billing-link-m3.md 5節・6.4.3）。トランザクションの外で、DB の接続を持たずに呼ぶ。上限は部品の上限と同じ。
+    /// 戻り値を境目で検証する：受付の識別子・患者番号・診療日（問い合わせた日）・診療科のどれかが検証を経ていない行が1つでもあれば一覧全体を Unknown にする
+    /// （欠けた一覧を Listed にしない）。患者の氏名カナが ZERO の規則に合わない行は落とさず、その行のカナだけを null にする（比べられないとして止まる）。
+    /// 外れた値は件数だけをログに出す（値は出さない）。
+    /// </summary>
+    public async Task<ReceiptVisitListOutcome> ListAsync(ReceiptVisitListQuery query)
+    {
+        var started = Stopwatch.GetTimestamp();
+        using var signal = new CancellationTokenSource(options.AdapterTimeout);
+        Task<ReceiptVisitListOutcome>? task = null;
+        ReceiptVisitListOutcome? result;
+        try
+        {
+            task = adapter.ListVisitsAsync(query, signal.Token);
+            if (task is null)
+            {
+                return Unavailable(UnknownCause.MalformedResponse, null);
+            }
+
+            var wait = options.AdapterTimeout - Stopwatch.GetElapsedTime(started) + GraceAfterSignal(options);
+            result = await task.WaitAsync(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, CancellationToken.None);
+        }
+        catch (TimeoutException) when (task is not null && !task.IsCompleted)
+        {
+            _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return Unavailable(UnknownCause.Timeout, null);
+        }
+        catch (OperationCanceledException) when (signal.IsCancellationRequested)
+        {
+            return Unavailable(UnknownCause.Timeout, null);
+        }
+        catch (Exception ex)
+        {
+            return Unavailable(UnknownCause.AdapterFault, ex.GetType().Name); // 型の名前だけ
+        }
+
+        switch (result)
+        {
+            case ReceiptVisitListOutcome.Listed { Items: { } items }:
+                var checkedItems = new List<ReceiptVisitListItem>(items.Count);
+                var kanaOutside = 0;
+                foreach (var item in items)
+                {
+                    if (item is null || item.Ref.Value is null || item.Patient.Value is null || item.Department.Value is null || item.ServiceDate != query.ServiceDate
+                        || item.Facts is null || item.Facts.Department.Value is null || (item.Facts.Physician is { } physician && physician.Value is null))
+                    {
+                        return Unavailable(UnknownCause.MalformedResponse, null);
+                    }
+
+                    var identity = item.PatientIdentity;
+                    if (identity?.NameKana is { } kana && !PatientReading.TryCreateKey(kana, out _))
+                    {
+                        kanaOutside++;
+                        identity = identity with { NameKana = null };
+                    }
+
+                    checkedItems.Add(item with { PatientIdentity = identity });
+                }
+
+                if (kanaOutside > 0)
+                {
+                    BillingLinkLog.ListKanaOutsideRules(logger, kanaOutside);
+                }
+
+                return new ReceiptVisitListOutcome.Listed(checkedItems);
+            case ReceiptVisitListOutcome.Unknown u when Enum.IsDefined(u.Cause):
+                BillingLinkLog.ListUnavailable(logger, BillingStatusRules.CauseCode(u.Cause), null);
+                return u;
+            default:
+                return Unavailable(UnknownCause.MalformedResponse, null);
+        }
+    }
+
+    private ReceiptVisitListOutcome.Unknown Unavailable(UnknownCause cause, string? exceptionType)
+    {
+        BillingLinkLog.ListUnavailable(logger, BillingStatusRules.CauseCode(cause), exceptionType);
+        return new ReceiptVisitListOutcome.Unknown(cause, null);
+    }
 
     private async Task<AttemptOutcome> InvokeAsync<T>(
         string operation, Func<CancellationToken, Task<T>> call, Func<T?, AttemptOutcome> read, long startedTimestamp, Guid submissionId, Guid attemptId)
@@ -81,24 +168,25 @@ internal sealed class AdapterInvoker(IReceiptSystemAdapter adapter, BillingLinkO
         ReceiptSubmitOutcome.AuthFailure a when CodeOk(a.Code) => new(Outcomes.AuthFailure, null, a.Code?.Value, null),
         ReceiptSubmitOutcome.OtherTerminalInUse o when CodeOk(o.Code) => new(Outcomes.OtherTerminalInUse, null, o.Code?.Value, null),
         ReceiptSubmitOutcome.NotDelivered => new(Outcomes.NotDelivered, null, null, null),
-        ReceiptSubmitOutcome.Unknown u when CodeOk(u.Code) && Enum.IsDefined(u.Cause) => AttemptOutcome.Unknown(Recordable(u.Cause), u.Code?.Value),
+        ReceiptSubmitOutcome.Unknown u when CodeOk(u.Code) && FromAdapter(u.Cause) => AttemptOutcome.Unknown(u.Cause, u.Code?.Value),
         _ => AttemptOutcome.Unknown(UnknownCause.MalformedResponse),
     };
 
     /// <summary>照会の戻り値を台帳の値にする。</summary>
     internal static AttemptOutcome ReadInquiry(ReceiptInquiryOutcome? outcome) => outcome switch
     {
-        ReceiptInquiryOutcome.Found { Reference.Value: { } reference } => new(Outcomes.Found, reference, null, null),
+        ReceiptInquiryOutcome.Found { Reference.Value: { } reference, Facts: { Department.Value: not null } facts } when FactsOk(facts) =>
+            new(Outcomes.Found, reference, null, null) { Facts = facts },
         ReceiptInquiryOutcome.NotFound => new(Outcomes.NotFound, null, null, null),
-        ReceiptInquiryOutcome.Unknown u when CodeOk(u.Code) && Enum.IsDefined(u.Cause) => AttemptOutcome.Unknown(Recordable(u.Cause), u.Code?.Value),
+        ReceiptInquiryOutcome.Unknown u when CodeOk(u.Code) && FromAdapter(u.Cause) => AttemptOutcome.Unknown(u.Cause, u.Code?.Value),
         _ => AttemptOutcome.Unknown(UnknownCause.MalformedResponse),
     };
 
-    /// <summary>
-    /// 結果の表に書ける原因にする。<see cref="UnknownCause.AmbiguousMatch"/>（照会で受付を1件に絞れない。billing-link-m3.md 5節）は、
-    /// 結果の表の CHECK に <c>'ambiguous_match'</c> を足す BL-3（#429）まで <see cref="UnknownCause.MalformedResponse"/> として書く（どちらも「不明」で、受理にしない）。
-    /// </summary>
-    internal static UnknownCause Recordable(UnknownCause cause) => cause == UnknownCause.AmbiguousMatch ? UnknownCause.MalformedResponse : cause;
+    /// <summary>部品が返してよい原因（BillingLink だけが付ける encounter_already_linked は除く）。</summary>
+    private static bool FromAdapter(UnknownCause cause) => Enum.IsDefined(cause) && cause != UnknownCause.EncounterAlreadyLinked;
+
+    /// <summary>中身の医師コードは、あれば検証を経た値（default でない）。</summary>
+    private static bool FactsOk(ReceiptVisitFacts facts) => facts.Physician is null || facts.Physician.Value.Value is not null;
 
     /// <summary>符号がない、または検証を経た値（default でない）。</summary>
     private static bool CodeOk(ReceiptErrorCode? code) => code is null || code.Value.Value is not null;

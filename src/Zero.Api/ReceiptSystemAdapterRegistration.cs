@@ -43,7 +43,12 @@ internal static class ReceiptSystemAdapterRegistration
                 // 開発の環境（scripts/dev-app.sh）：模擬の相手は、知らない医師・診療科の送信を拒む（#428）。開発の初期データ（--seed-dev-data）は
                 // 別のプロセスで、アプリの起動の後に対応表を入れるので、その対応表と同じ符号を、どの医療機関でも知るものとして入れる。
                 // 試験（Testing）では入れない（試験の工場が医療機関ごとに入れる）。HTTP の口は通らない。
-                new MockReceiptSystemControl(mock).KnowForEveryTenant(DevelopmentSeed.BillingPhysicianCodes(), DevelopmentSeed.BillingDepartmentCodes());
+                var control = new MockReceiptSystemControl(mock);
+                control.KnowForEveryTenant(DevelopmentSeed.BillingPhysicianCodes(), DevelopmentSeed.BillingDepartmentCodes());
+
+                // 持ち主が receipt_system の流れを開発の環境で見るため、どの医療機関でも、ある日に初めて触れられたときに RS0001・RS0002 の受付を置く
+                // （billing-link-m3.md 6.6。初期データの命令は別のプロセスなので、模擬の記憶に受付を足せない）。
+                control.PlaceForEveryTenant(DevelopmentSeed.ReceiptSideVisits());
             }
 
             return mock;

@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 並びの1つ（送る前の確かめの後・トランザクション1の前に結び付けが入る）は、部品の一覧の呼び出しの後に差し込んで決まった順で作る（ロックの後の確かめを外す変異で落ちる）。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue429OrderTests : Issue429Base
 {
     private Func<Task>? _afterList;

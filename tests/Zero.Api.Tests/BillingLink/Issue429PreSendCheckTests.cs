@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 確かめを外す変異（送る前の一覧を呼ばない・件数を見ない）で、会計済み・保険組合せ違いの2件が落ちる（模擬の相手はどちらも 16 にせず受理するため）。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue429PreSendCheckTests : Issue429Base
 {
     [Theory]

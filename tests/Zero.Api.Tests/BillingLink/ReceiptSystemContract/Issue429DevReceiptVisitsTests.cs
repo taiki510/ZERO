@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 /// 設計メモが決めていなくて推測した点：識別子の yyyyMMdd は受付の診療日。RS0001・RS0002 の識別情報の値は手引きに書くもので、ここでは「両方の受付が識別情報を持つ」ことだけを見る。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue429DevReceiptVisitsTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

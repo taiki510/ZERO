@@ -76,6 +76,9 @@ export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { re
       return { text: `要対応：拒否（${b.rejectionCategory === null ? '理由の分類なし' : rejectionLabels[b.rejectionCategory]}）`, attention: true }
     case 'unknown':
       return { text: '要対応：不明（照会が要る）', attention: true }
+    case 'conflict':
+      // 受理・不明と同じ文字にしない（billing-link-m3.md 6.3、HZ-107。文言は billing-link-m3-ui.md 6.1）。
+      return { text: '要対応：相違（レセコンに内容の違う受付がある）', attention: true }
   }
 }
 
@@ -83,15 +86,22 @@ export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { re
 export function attentionSummary(rows: readonly Pick<EncounterRow, 'status' | 'billing'>[]): string {
   let rejected = 0
   let unknown = 0
+  let conflict = 0
   let notDelivered = 0
   for (const row of rows) {
     if (!billingCell(row).attention) continue
     if (row.billing.status === 'rejected') rejected++
     else if (row.billing.status === 'unknown') unknown++
+    else if (row.billing.status === 'conflict') conflict++
     else notDelivered++
   }
-  const total = rejected + unknown + notDelivered
-  const parts = [rejected > 0 ? `拒否 ${rejected}` : null, unknown > 0 ? `不明 ${unknown}` : null, notDelivered > 0 ? `前回届かなかった ${notDelivered}` : null].filter((p) => p !== null)
+  const total = rejected + unknown + conflict + notDelivered
+  const parts = [
+    rejected > 0 ? `拒否 ${rejected}` : null,
+    unknown > 0 ? `不明 ${unknown}` : null,
+    conflict > 0 ? `相違 ${conflict}` : null,
+    notDelivered > 0 ? `前回届かなかった ${notDelivered}` : null,
+  ].filter((p) => p !== null)
   return parts.length === 0 ? `会計連携の要対応：${total}件` : `会計連携の要対応：${total}件（${parts.join('・')}）`
 }
 

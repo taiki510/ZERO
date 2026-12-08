@@ -25,15 +25,16 @@ namespace Zero.Modules.BillingLink;
 internal sealed class BillingOperations(
     SubmissionLedger ledger, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters, IEncounterRecordFacts facts,
     IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant,
-    BillingLinkOptions options, ILogger<BillingOperations> logger)
+    BillingLinkOptions options, BillingLinkSettingStore settings, ILogger<BillingOperations> logger)
 {
     private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
 
     // ---- 送信（6.1、visit-flow.md 6.5） ----
 
-    public Task<IResult> SubmitAsync(EncounterId encounterId, JsonElement body, CancellationToken ct) => SubmitCoreAsync(encounterId, body, retried: false, ct);
+    public Task<IResult> SubmitAsync(EncounterId encounterId, JsonElement body, CancellationToken ct) => SubmitCoreAsync(encounterId, body, retried: false, null, ct);
 
-    private async Task<IResult> SubmitCoreAsync(EncounterId encounterId, JsonElement body, bool retried, CancellationToken ct)
+    /// <param name="preList">送る前の確かめ（billing-link-m3.md 6.1）で読んだ相手の一覧。null なら、送る手前でトランザクションを取り消して一覧を読み、もう一度判定する。</param>
+    private async Task<IResult> SubmitCoreAsync(EncounterId encounterId, JsonElement body, bool retried, PreSendList? preList, CancellationToken ct)
     {
         // 1. 受付をロックする（同じ受付の操作を1件ずつ。冪等キーの確かめはロックの後。visit-flow.md 6.0）。
         var locked = await progress.LockAsync(encounterId, ct);
@@ -82,6 +83,13 @@ internal sealed class BillingOperations(
             return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "idempotency-key-reused", "この要求は既に別の受付で使われています"), ct);
         }
 
+        // 2a. 初めての送信は医療機関の今の持ち主の設定で分ける（ADR-0035 決定2・7、billing-link-m3.md 6.1）。receipt_system なら来院を送らない。
+        // zero でも、受付に結び付けがあれば結び付けの形のまま進める（送信と結び付けを1つの受付に並べない）。どちらも受付の行のロックの後に確かめる。
+        if (await settings.ReadOwnerAsync(ct) != Owners.Zero || await ledger.HasVisitLinkAsync(encounterId, ct))
+        {
+            return await RollbackAsync(VisitRegistrationNotUsed(), ct);
+        }
+
         // 3. 確定した医師の記録があること（REQ-501 の1）。
         var recordFacts = await facts.GetAsync(encounterId, ct);
         if (recordFacts.FinalizedPhysicianRecordCount < 1)
@@ -120,7 +128,7 @@ internal sealed class BillingOperations(
 
         // 5. 同じ患者番号・診療日・診療科の来院の登録が別の受付にあれば送らない（HZ-107）。診療科は送る符号（対応表の値）で照らす（billing-link-m3.md 4.2）。
         // 相手の受付IDは同じ患者のときだけ返す。
-        var same = await ledger.FindSameVisitElsewhereAsync(link.Number, summary.ServiceDate, department.Value, encounterId, ct);
+        var same = await ledger.FindSameVisitElsewhereAsync(link.Number, summary.ServiceDate, department.Value, summary.DepartmentId, encounterId, ct);
         if (same is not null)
         {
             var extra = same.Patient == encounterPatient ? new Dictionary<string, object?> { ["encounterId"] = same.Encounter.Value } : null;
@@ -128,8 +136,28 @@ internal sealed class BillingOperations(
                 "同じ日・同じ診療科の別の受付で既に送っています。この受付はレセコンで直接扱ってください", extra: extra), ct);
         }
 
+        // 5a. 送る前の確かめ（ADR-0035 決定7、billing-link-m3.md 6.1）。外への呼び出しはトランザクションの外で行うので、まだ読んでいなければ
+        // ここで取り消して一覧を読み、もう一度はじめから判定する（ロックの後の確かめ・結び付けの確かめをやり直す）。
+        if (preList is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            var listed = await ReadPreSendListAsync(summary.ServiceDate, ct);
+            if (listed is null)
+            {
+                return ListUnavailable();
+            }
+
+            return await SubmitCoreAsync(encounterId, body, retried, listed, ct);
+        }
+
+        if (await ElsewhereAsync(preList, link.Number, summary.ServiceDate, department, ct) is { } elsewhere)
+        {
+            BillingLinkLog.ReceiptVisitExistsElsewhere(logger, encounterId.Value, elsewhere.Count);
+            return await RollbackAsync(ExistsElsewhere(elsewhere), ct);
+        }
+
         // 6. 送る内容を受付・対応・記録の事実からだけ組み立て、送信と試行1を足す。時計は試行の行を足す文の直前から（3.4）。
-        // 受付時刻は受付の accepted_at を Asia/Tokyo で表した時刻（秒まで。visit-flow.md 13節の1）。持ち主は M3 の BL-1 では zero だけ（設定は BL-3）。
+        // 受付時刻は受付の accepted_at を Asia/Tokyo で表した時刻の秒を0にした値（billing-link-m3.md 6.2.1）。持ち主は今の設定（zero）。
         var links = new SubmissionLinks(
             VisitTimeOf(summary.AcceptedAt), physicianCode, physicianLink.LinkId, departmentLink.LinkId, summary.DepartmentId, Owners.Zero);
         var content = new SubmissionContent(
@@ -148,7 +176,7 @@ internal sealed class BillingOperations(
             // 同じ日・同じ診療科の2つの受付を同時に送った（来院の鍵の一意の索引）、同じ鍵を別の受付で同時に使った、など。想定した経路なので
             // エラーのログに出さず、やり直して手順2・5の結果を返す（visit-flow.md 6.0）。
             await unitOfWork.RollbackAsync(ct);
-            return await SubmitCoreAsync(encounterId, body, retried: true, ct);
+            return await SubmitCoreAsync(encounterId, body, retried: true, preList, ct);
         }
 
         // 7. 受付を「会計待ち」に（結果を待たない。visit-flow.md 6.5）。
@@ -173,16 +201,66 @@ internal sealed class BillingOperations(
             outcome = await invoker.SubmitAsync(ToSubmission(content, rowTenant, attempt.Number), started, attempt.Id.Value);
         }
 
-        return await FinishAsync("send", summary, content.Id, content.Patient, attempt.Id, AttemptModes.Send, outcome);
+        return await FinishAsync("send", summary, content, attempt.Id, AttemptModes.Send, outcome);
     }
+
+    // ---- 送る前の確かめ（billing-link-m3.md 6.1。ADR-0035 決定7） ----
+
+    /// <summary>送る前の確かめで読んだ相手の一覧（その日）。</summary>
+    private sealed record PreSendList(DateOnly ServiceDate, IReadOnlyList<ReceiptVisitListItem> Items);
+
+    /// <summary>トランザクションの外で、その日の相手の一覧を読む。読めなければ null（503 receipt-visit-list-unavailable）。</summary>
+    private async Task<PreSendList?> ReadPreSendListAsync(DateOnly serviceDate, CancellationToken ct)
+    {
+        var outcome = await invoker.ListAsync(new ReceiptVisitListQuery(tenant.Required, serviceDate));
+        return outcome is ReceiptVisitListOutcome.Listed listed ? new PreSendList(serviceDate, listed.Items) : null;
+    }
+
+    /// <summary>
+    /// 同じ患者番号・診療日・レセコンの診療科コードの相手の受付のうち、owner = zero の結び付け（ZERO の送信の受理か一致した照会で足した行）に載っていないもの。
+    /// owner = receipt_system の結び付け（職員の操作で足した行）に載った受付は数える（6.1。PR #435 の臨床安全の再レビューの必須1）。なければ null。
+    /// </summary>
+    private async Task<IReadOnlyList<string>?> ElsewhereAsync(PreSendList list, ExternalPatientNumber number, DateOnly serviceDate, ReceiptDepartmentCode department, CancellationToken ct)
+    {
+        if (list.ServiceDate != serviceDate)
+        {
+            throw new InvalidOperationException("送る前の確かめの一覧の日付が、送る受付の診療日と違います。");
+        }
+
+        var onKey = list.Items.Where(i => i.Patient.Value == number.Value && i.ServiceDate == serviceDate && i.Department.Value == department.Value).ToList();
+        if (onKey.Count == 0)
+        {
+            return null;
+        }
+
+        var linked = await ledger.VisitLinksOfDayAsync(serviceDate, ct);
+        var elsewhere = onKey
+            .Where(i => !(linked.TryGetValue(i.Ref.Value, out var l) && l.Owner == Owners.Zero))
+            .Select(i => i.Ref.Value)
+            .ToList();
+        return elsewhere.Count == 0 ? null : elsewhere;
+    }
+
+    /// <summary>409 receipt-visit-exists-elsewhere（本文は件数と相手の受付の識別子だけ。患者の情報は返さない）。</summary>
+    private static IResult ExistsElsewhere(IReadOnlyList<string> refs) =>
+        Problem(StatusCodes.Status409Conflict, "receipt-visit-exists-elsewhere",
+            "レセコンの側に、この来院と同じ患者・日・診療科の受付が既にあります。レセコンの側で受付を確かめ、取り消してから送り直してください",
+            extra: new Dictionary<string, object?> { ["count"] = refs.Count, ["externalVisitRefs"] = refs });
+
+    private static IResult ListUnavailable() =>
+        Problem(StatusCodes.Status503ServiceUnavailable, "receipt-visit-list-unavailable", "レセコンの受付の一覧を取得できませんでした。しばらくしてからやり直してください");
+
+    private static IResult VisitRegistrationNotUsed() =>
+        Problem(StatusCodes.Status409Conflict, "visit-registration-not-used",
+            "この受付はレセコンの受付に結び付けて扱います（来院は送りません）。レセコンの受付の画面から結び付けてください");
 
     // ---- 照会（6.2）と送り直し（6.3） ----
 
-    public Task<IResult> InquireAsync(BillingSubmissionId submissionId, JsonElement body, CancellationToken ct) => RetryAsync(submissionId, body, AttemptModes.Inquire, ct);
+    public Task<IResult> InquireAsync(BillingSubmissionId submissionId, JsonElement body, CancellationToken ct) => RetryAsync(submissionId, body, AttemptModes.Inquire, null, ct);
 
-    public Task<IResult> ResendAsync(BillingSubmissionId submissionId, JsonElement body, CancellationToken ct) => RetryAsync(submissionId, body, AttemptModes.Send, ct);
+    public Task<IResult> ResendAsync(BillingSubmissionId submissionId, JsonElement body, CancellationToken ct) => RetryAsync(submissionId, body, AttemptModes.Send, null, ct);
 
-    private async Task<IResult> RetryAsync(BillingSubmissionId submissionId, JsonElement body, string mode, CancellationToken ct)
+    private async Task<IResult> RetryAsync(BillingSubmissionId submissionId, JsonElement body, string mode, PreSendList? preList, CancellationToken ct)
     {
         var inquiry = mode == AttemptModes.Inquire;
 
@@ -215,6 +293,13 @@ internal sealed class BillingOperations(
                 "この送信は医師・診療科の対応表より前の形なので、照会・送り直しはできません。レセコンで直接確かめてください"), ct);
         }
 
+        // 1a. 結び付けのある受付は、行の owner が zero でも送り直し・照会をしない（billing-link-m3.md 6.1。素早く断るロックなしの読み。
+        // 同じ操作の二度押しは手順3で今の状態を返すので、ここでは止めない。この送信自身の受理で足した結び付けは数えない＝受理の後は今のとおり状態で断る）。
+        if (preList is null && await ledger.HasOtherVisitLinkAsync(submission.Encounter, submissionId, ct) && await ledger.FindAttemptByKeyAsync(submissionId, key, ct) is null)
+        {
+            return await RollbackAsync(VisitRegistrationNotUsed(), ct);
+        }
+
         // 2. 受付の行をロックする（結果の書き込みと、同じ送信への照会・送り直しを1件ずつにする）。
         _ = await progress.LockAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
         var summary = await encounters.GetAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
@@ -229,12 +314,43 @@ internal sealed class BillingOperations(
                 : await RollbackAsync(Problem(StatusCodes.Status409Conflict, "attempt-key-reused", "この操作の識別子は既に別の操作で使われています"), ct);
         }
 
+        // 3a. 結び付けの確かめ（ロックの後。6.4 の結び付けも同じ受付の行をロックしてから送信の行を見るので、どちらか一方だけが通る）。
+        if (await ledger.HasOtherVisitLinkAsync(submission.Encounter, submissionId, ct))
+        {
+            return await RollbackAsync(VisitRegistrationNotUsed(), ct);
+        }
+
         // 4. 今の状態で、進めるかを決める。
         var state = await ledger.ReadStateAsync(summary, ct);
         var refusal = inquiry ? InquiryRefusal(state.View) : ResendRefusal(state.View);
         if (refusal is { } problem)
         {
             return await RollbackAsync(Problem(StatusCodes.Status409Conflict, problem.Code, problem.Title, state), ct);
+        }
+
+        // 4a. 送り直しの送る前の確かめ（6.1）。今の設定ではなく、送信の行に写した owner で分ける（ADR-0035 決定7。zero の行は、設定を receipt_system に
+        // 変えた後でも確かめを通る）。外への呼び出しはトランザクションの外なので、まだ読んでいなければ取り消して読み、はじめから判定し直す。
+        if (!inquiry && submission.Links.Owner == Owners.Zero)
+        {
+            if (preList is null)
+            {
+                await unitOfWork.RollbackAsync(ct);
+                var listed = await ReadPreSendListAsync(submission.ServiceDate, ct);
+                return listed is null ? ListUnavailable() : await RetryAsync(submissionId, body, mode, listed, ct);
+            }
+
+            if (await ElsewhereAsync(preList, submission.Number, submission.ServiceDate, submission.Department, ct) is { } elsewhere)
+            {
+                BillingLinkLog.ReceiptVisitExistsElsewhere(logger, submission.Encounter.Value, elsewhere.Count);
+                return await RollbackAsync(ExistsElsewhere(elsewhere), ct);
+            }
+        }
+
+        // 照会の KnownRef：同じ送信の前の試行で相違として見つかった相手の受付の識別子（6.6）。
+        ExternalVisitRef? knownRef = null;
+        if (inquiry && await ledger.LatestDifferentRefAsync(submissionId, ct) is { } previousRef && ExternalVisitRef.TryParse(previousRef, out var parsedRef))
+        {
+            knownRef = parsedRef;
         }
 
         // 5. 試行を足し、監査を積んでコミットする（時計は試行の行を足す文の直前から）。
@@ -246,23 +362,58 @@ internal sealed class BillingOperations(
         // 6. トランザクションの外で呼ぶ。内容は送信の行の値のまま（新しく組み立てない。visit-flow.md 6.6）。
         var current = tenant.Required;
         var outcome = inquiry
-            ? await invoker.FindAsync(new ReceiptVisitQuery(current, submission.Number, submission.ServiceDate, submission.Department, submission.Links?.VisitTime ?? VisitTimeOf(summary.AcceptedAt), null), started, submissionId.Value, attempt.Id.Value)
+            ? await invoker.FindAsync(new ReceiptVisitQuery(current, submission.Number, submission.ServiceDate, submission.Department, MinuteOf(submission.Links.VisitTime), knownRef), started, submissionId.Value, attempt.Id.Value)
             : await invoker.SubmitAsync(ToSubmission(submission, current, attempt.Number), started, attempt.Id.Value);
 
+        // 6a. 照会で見つかったら、送信の行の医師・診療科・受付時刻と比べる（6.2。違えば相違。比べられない項目は違いとして扱う）。
+        if (outcome.Outcome == Outcomes.Found)
+        {
+            outcome = Compare(submission, outcome);
+        }
+
         // 7. 結果を書く。
-        return await FinishAsync(inquiry ? "inquire" : "resend", summary, submissionId, submission.Patient, attempt.Id, mode, outcome);
+        return await FinishAsync(inquiry ? "inquire" : "resend", summary, submission, attempt.Id, mode, outcome);
     }
+
+    /// <summary>照会の Found の中身を送信の行と比べる（billing-link-m3.md 6.2・6.2.1）。受付時刻は両方の秒を0にして比べる。</summary>
+    internal static AttemptOutcome Compare(SubmissionContent submission, AttemptOutcome found)
+    {
+        var links = submission.Links ?? throw new InvalidOperationException("M2.5 の形の送信を比べようとしました。");
+        var facts = found.Facts ?? throw new InvalidOperationException("照会の Found に中身がありません。");
+        var different = new List<string>();
+        if (facts.Physician is not { } physician || physician.Value != links.Physician.Value)
+        {
+            different.Add("physician");
+        }
+
+        if (facts.Department.Value != submission.Department.Value)
+        {
+            different.Add("department");
+        }
+
+        if (facts.VisitTime is not { } time || MinuteOf(time) != MinuteOf(links.VisitTime))
+        {
+            different.Add("visit_time");
+        }
+
+        return different.Count == 0
+            ? found
+            : new AttemptOutcome(Outcomes.FoundDifferent, found.ExternalVisitRef, null, null) { DifferentItems = different };
+    }
+
+    /// <summary>時刻の秒を0にする（billing-link-m3.md 6.2.1）。</summary>
+    internal static TimeOnly MinuteOf(TimeOnly time) => new(time.Hour, time.Minute, 0);
 
     private static (string Code, string Title)? InquiryRefusal(BillingLinkStatusView view) => view.Status switch
     {
-        BillingLinkStatus.Unknown => null,
+        BillingLinkStatus.Unknown or BillingLinkStatus.Conflict => null,
         BillingLinkStatus.Sending => ("submission-in-progress", "送信の結果を待っています。少し待ってから状態を読み直してください"),
         _ => ("inquiry-not-needed", "結果が分かっているので、照会は要りません"),
     };
 
     private static (string Code, string Title)? ResendRefusal(BillingLinkStatusView view) => view.Status switch
     {
-        BillingLinkStatus.Rejected => null,
+        BillingLinkStatus.Rejected or BillingLinkStatus.Conflict => null,
         BillingLinkStatus.NotSubmitted when view.PreviousAttemptNotDelivered => null,
         BillingLinkStatus.Unknown => ("inquiry-required", "届いたかどうか分かりません。送り直す前に照会してください"),
         BillingLinkStatus.Sending => ("submission-in-progress", "送信の結果を待っています。少し待ってから状態を読み直してください"),
@@ -274,33 +425,84 @@ internal sealed class BillingOperations(
 
     /// <summary>
     /// トランザクション2：受付の行をロックしてから結果を書き、今の状態を返す。取り消しの合図は要求の中断とつながない（画面を閉じても最後まで書く）。
+    /// 受理（accepted）か一致した照会（found）なら、同じトランザクションで owner = zero の結び付けを足す（billing-link-m3.md 4.1・6.2）。
+    /// ZERO の受付の側にすでに結び付けがあれば足さず unknown（encounter_already_linked）、相手の受付がすでに別の受付に結び付いていれば unknown（ambiguous_match）。
     /// 失敗したら 503 attempt-result-not-recorded（今の状態は返さない）。試行は結果のないまま残り、期限の後に「不明」になって照会に回る。
     /// </summary>
-    private async Task<IResult> FinishAsync(string operation, EncounterSummary summary, BillingSubmissionId submission, PatientId patient, SubmissionAttemptId attempt, string mode, AttemptOutcome outcome)
+    private async Task<IResult> FinishAsync(string operation, EncounterSummary summary, SubmissionContent submission, SubmissionAttemptId attempt, string mode, AttemptOutcome outcome)
     {
         var none = CancellationToken.None;
-        try
+        var conflict = false; // 一意制約のやり直しで、ZERO の受付の側の重なりと分かった
+        for (var round = 0; ; round++)
         {
-            _ = await progress.LockAsync(summary.EncounterId, none) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
-            await ledger.InsertResultAsync(attempt, mode, outcome, none);
-            recorder.Record(new AuditEvent(AuditAction.BillingLinkAttemptFinished, AuditOutcome.Succeeded)
+            try
             {
-                Patient = patient,
-                Target = new AuditTarget(AuditTargetType.SubmissionAttempt, AuditTargetId.From(attempt.Value)),
-            });
-            var state = await ledger.ReadStateAsync(summary, none);
-            await unitOfWork.CommitAsync(none);
-            BillingLinkLog.AttemptFinished(logger, operation, submission.Value, attempt.Value, outcome.Outcome, outcome.UnknownCause);
-            return Results.Ok(StateJson(state));
-        }
-        catch (Exception ex) when (ex is DbException or CommitOutcomeUnknownException or TimeoutException or IOException)
-        {
-            await RollbackQuietlyAsync();
-            BillingLinkLog.ResultNotRecorded(logger, operation, submission.Value, attempt.Value, outcome.Outcome, ex.GetType().Name);
+                _ = await progress.LockAsync(summary.EncounterId, none) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
+                var linksTheVisit = outcome.Outcome is Outcomes.Accepted or Outcomes.Found;
+                if (conflict || (linksTheVisit && await ledger.HasVisitLinkAsync(summary.EncounterId, none)))
+                {
+                    outcome = EncounterAlreadyLinked(submission, attempt);
+                    linksTheVisit = false;
+                }
 
-            return Problem(StatusCodes.Status503ServiceUnavailable, "attempt-result-not-recorded",
-                "結果を記録できませんでした。しばらくしてから状態を読み直してください");
+                await ledger.InsertResultAsync(attempt, mode, outcome, none);
+                if (linksTheVisit)
+                {
+                    await ledger.InsertZeroVisitLinkAsync(submission.Id, attempt, outcome.ExternalVisitRef!, Staff, none);
+                }
+
+                recorder.Record(new AuditEvent(AuditAction.BillingLinkAttemptFinished, AuditOutcome.Succeeded)
+                {
+                    Patient = submission.Patient,
+                    Target = new AuditTarget(AuditTargetType.SubmissionAttempt, AuditTargetId.From(attempt.Value)),
+                });
+                var state = await ledger.ReadStateAsync(summary, none);
+                await unitOfWork.CommitAsync(none);
+                BillingLinkLog.AttemptFinished(logger, operation, submission.Id.Value, attempt.Value, outcome.Outcome, outcome.UnknownCause);
+                return Results.Ok(StateJson(state));
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && round == 0
+                && ex.ConstraintName is BillingLinkDbContext.VisitLinkEncounterIndex or BillingLinkDbContext.VisitLinkReceiptVisitIndex)
+            {
+                // 先の読みをすり抜けて結び付けが重なった（同時の結び付け）。取り消して、結び付けを足さない「不明」で書き直す（500 にしない。6.2）。
+                await RollbackQuietlyAsync();
+                if (ex.ConstraintName == BillingLinkDbContext.VisitLinkEncounterIndex)
+                {
+                    conflict = true;
+                }
+                else
+                {
+                    outcome = AmbiguousLink(submission, attempt);
+                }
+            }
+            catch (Exception ex) when (ex is DbException or CommitOutcomeUnknownException or TimeoutException or IOException)
+            {
+                await RollbackQuietlyAsync();
+                BillingLinkLog.ResultNotRecorded(logger, operation, submission.Id.Value, attempt.Value, outcome.Outcome, ex.GetType().Name);
+
+                return Problem(StatusCodes.Status503ServiceUnavailable, "attempt-result-not-recorded",
+                    "結果を記録できませんでした。しばらくしてから状態を読み直してください");
+            }
         }
+    }
+
+    /// <summary>ZERO の受付の側にすでに結び付けがある（6.1・6.4 の確かめで起きないはずの組）。分類だけをログに出し、監査に受付・患者を残す。</summary>
+    private AttemptOutcome EncounterAlreadyLinked(SubmissionContent submission, SubmissionAttemptId attempt)
+    {
+        BillingLinkLog.VisitLinkConflict(logger, submission.Id.Value, attempt.Value, "encounter_already_linked");
+        recorder.Record(new AuditEvent(AuditAction.BillingLinkVisitLinkConflict, AuditOutcome.Succeeded)
+        {
+            Patient = submission.Patient,
+            Target = new AuditTarget(AuditTargetType.Encounter, AuditTargetId.From(submission.Encounter.Value)),
+        });
+        return AttemptOutcome.Unknown(UnknownCause.EncounterAlreadyLinked);
+    }
+
+    /// <summary>相手の受付がすでに別の ZERO の受付に結び付いている（ZERO の中では鍵ごとに送信は一つなので起きないはずの組）。分類だけをログに出す。</summary>
+    private AttemptOutcome AmbiguousLink(SubmissionContent submission, SubmissionAttemptId attempt)
+    {
+        BillingLinkLog.VisitLinkConflict(logger, submission.Id.Value, attempt.Value, "receipt_visit_already_linked");
+        return AttemptOutcome.Unknown(UnknownCause.AmbiguousMatch);
     }
 
     private async Task RollbackQuietlyAsync()
@@ -360,11 +562,11 @@ internal sealed class BillingOperations(
 
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 
-    /// <summary>受付の時刻を Asia/Tokyo の時刻（秒まで。端数は切り捨て）にする（billing-link-m3.md 4.2）。</summary>
+    /// <summary>受付の時刻を Asia/Tokyo の時刻の秒を0にした値（分の単位）にする（billing-link-m3.md 6.2.1。送る受付時刻も比べる受付時刻も分にそろえる）。</summary>
     internal static TimeOnly VisitTimeOf(DateTimeOffset acceptedAt)
     {
         var local = TimeZoneInfo.ConvertTime(acceptedAt, Tokyo);
-        return new TimeOnly(local.Hour, local.Minute, local.Second);
+        return new TimeOnly(local.Hour, local.Minute, 0);
     }
 
     // ---- 状態と台帳の読み出し（visit-flow.md 7.3） ----
@@ -397,7 +599,9 @@ internal sealed class BillingOperations(
         sameDayVisitSubmittedElsewhere = state.View.SameDayVisitSubmittedElsewhere,
         submissionId = state.SubmissionId?.Value,
         lastAttempt = state.Last is null ? null : AttemptJson(state.Last, null),
-        externalVisitRef = state.View.Status == BillingLinkStatus.Accepted ? state.Last?.ExternalVisitRef : null,
+        // 相違のときは見つかった別の受付の識別子（職員がレセコンで探すため。結び付けには使わない。billing-link-m3.md 4.2）。
+        externalVisitRef = state.View.Status is BillingLinkStatus.Accepted or BillingLinkStatus.Conflict ? state.Last?.ExternalVisitRef : null,
+        differentItems = state.View.DifferentItems,
         serverNow = state.DbNow,
     };
 

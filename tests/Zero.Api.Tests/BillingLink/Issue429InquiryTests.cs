@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 送る前の確かめ（6.1）で先に止まるため）。差し替えはこのクラスの中だけ（<see cref="BillingLinkTestBase.AdapterBehavior"/>）。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue429InquiryTests : Issue429Base
 {
     private enum SendMode

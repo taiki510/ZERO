@@ -37,9 +37,9 @@ function list(value: unknown): unknown[] {
 export type AttemptMode = 'send' | 'inquire'
 
 /** 試行の結果の分類（billing-link.md 5.2節。結果がなければ null）。 */
-export type AttemptOutcome = 'accepted' | 'rejected' | 'auth_failure' | 'other_terminal_in_use' | 'not_delivered' | 'unknown' | 'found' | 'not_found'
+export type AttemptOutcome = 'accepted' | 'rejected' | 'auth_failure' | 'other_terminal_in_use' | 'not_delivered' | 'unknown' | 'found' | 'found_different' | 'not_found'
 
-const outcomes: readonly string[] = ['accepted', 'rejected', 'auth_failure', 'other_terminal_in_use', 'not_delivered', 'unknown', 'found', 'not_found']
+const outcomes: readonly string[] = ['accepted', 'rejected', 'auth_failure', 'other_terminal_in_use', 'not_delivered', 'unknown', 'found', 'found_different', 'not_found']
 
 export type Attempt = {
   readonly attemptNumber: number

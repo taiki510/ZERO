@@ -245,6 +245,9 @@ public enum BillingLinkStatus
     Accepted,
     Rejected,
     Unknown,
+
+    /// <summary>相違：照会でレセコンに内容の違う受付が見つかった（受理と読まない。billing-link-m3.md 6.3）。</summary>
+    Conflict,
 }
 
 /// <summary>拒否の理由の分類（visit-flow.md 4.2節）。</summary>
@@ -261,13 +264,19 @@ public enum BillingRejectionCategory
 /// </summary>
 public sealed record BillingLinkStatusView
 {
-    private BillingLinkStatusView(BillingLinkStatus status, bool previousAttemptNotDelivered, BillingRejectionCategory? rejectionCategory, bool sameDayVisitSubmittedElsewhere = false)
+    private BillingLinkStatusView(
+        BillingLinkStatus status, bool previousAttemptNotDelivered, BillingRejectionCategory? rejectionCategory, bool sameDayVisitSubmittedElsewhere = false,
+        IReadOnlyList<string>? differentItems = null)
     {
         Status = status;
         PreviousAttemptNotDelivered = previousAttemptNotDelivered;
         RejectionCategory = rejectionCategory;
         SameDayVisitSubmittedElsewhere = sameDayVisitSubmittedElsewhere;
+        DifferentItems = differentItems;
     }
+
+    /// <summary>相違のときだけ：違う項目（physician・department・visit_time）。相手の値そのものは持たない（billing-link-m3.md 6.3）。</summary>
+    public IReadOnlyList<string>? DifferentItems { get; }
 
     public BillingLinkStatus Status { get; }
 
@@ -296,4 +305,16 @@ public sealed record BillingLinkStatusView
     public static BillingLinkStatusView Rejected(BillingRejectionCategory category) => new(BillingLinkStatus.Rejected, false, category);
 
     public static BillingLinkStatusView Unknown() => new(BillingLinkStatus.Unknown, false, null);
+
+    /// <summary>相違（違う項目を1つ以上持つ）。</summary>
+    public static BillingLinkStatusView Conflict(IReadOnlyList<string> differentItems)
+    {
+        ArgumentNullException.ThrowIfNull(differentItems);
+        if (differentItems.Count == 0)
+        {
+            throw new ArgumentException("相違には違う項目が1つ以上要ります。", nameof(differentItems));
+        }
+
+        return new(BillingLinkStatus.Conflict, false, null, differentItems: [.. differentItems]);
+    }
 }

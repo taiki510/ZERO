@@ -22,4 +22,16 @@ internal static partial class BillingLinkLog
 
     [LoggerMessage(EventId = 24605, Level = LogLevel.Error, Message = "部品に渡す医療機関が今の医療機関と違うので呼ばなかった：送信={SubmissionId} 試行={AttemptId}")]
     public static partial void TenantMismatch(ILogger logger, Guid submissionId, Guid attemptId);
+
+    [LoggerMessage(EventId = 24606, Level = LogLevel.Warning, Message = "レセコンの受付の一覧の行で、患者の氏名カナが ZERO の規則に合わないので比べない：件数={Count}")]
+    public static partial void ListKanaOutsideRules(ILogger logger, int count);
+
+    [LoggerMessage(EventId = 24607, Level = LogLevel.Warning, Message = "レセコンの受付の一覧を読めなかった：原因={Cause} 例外の型={ExceptionType}")]
+    public static partial void ListUnavailable(ILogger logger, string cause, string? exceptionType);
+
+    [LoggerMessage(EventId = 24608, Level = LogLevel.Warning, Message = "受理・一致した照会を書くときに結び付けが重なったので不明にした：送信={SubmissionId} 試行={AttemptId} 分類={Kind}")]
+    public static partial void VisitLinkConflict(ILogger logger, Guid submissionId, Guid attemptId, string kind);
+
+    [LoggerMessage(EventId = 24609, Level = LogLevel.Information, Message = "送る前の確かめで、レセコンの側に結び付けのない受付があるので送らなかった：受付={EncounterId} 件数={Count}")]
+    public static partial void ReceiptVisitExistsElsewhere(ILogger logger, Guid encounterId, int count);
 }

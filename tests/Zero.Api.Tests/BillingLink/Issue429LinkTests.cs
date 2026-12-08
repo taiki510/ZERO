@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// → 二重（同じ受付・同じレセコンの受付）→ 取り消した受付 → 一覧の日付・故障・別の医療機関。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue429LinkTests : Issue429Base
 {
     private sealed record Ready(Setup S, Person429 P, string Number, DateOnly Today, string EncounterId, string VisitRef);

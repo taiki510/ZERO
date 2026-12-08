@@ -50,7 +50,9 @@ function visitKind(value: unknown): VisitKind {
 
 /** 連携の状態（visit-flow.md 4.2節の BillingLinkStatusView）。 */
 export type BillingView = {
-  readonly status: 'not_submitted' | 'sending' | 'accepted' | 'rejected' | 'unknown'
+  readonly status: 'not_submitted' | 'sending' | 'accepted' | 'rejected' | 'unknown' | 'conflict'
+  /** 相違（conflict）のときだけ：違う項目（billing-link-m3.md 6.3）。それ以外は空。 */
+  readonly differentItems?: readonly DifferentItem[]
   readonly previousAttemptNotDelivered: boolean
   readonly rejectionCategory: 'business_error' | 'auth_failure' | 'other_terminal_in_use' | null
   readonly needsInquiry: boolean
@@ -61,14 +63,29 @@ export type BillingView = {
   readonly sameDayVisitSubmittedElsewhere: boolean
 }
 
+/** 相違の違う項目（担当医・診療科・受付時刻）。 */
+export type DifferentItem = 'physician' | 'department' | 'visit_time'
+
+function differentItems(value: unknown, status: BillingView['status']): readonly DifferentItem[] {
+  if (status !== 'conflict') return []
+  if (!Array.isArray(value) || value.length === 0) throw new UnexpectedResponseError('相違の項目の形が違います')
+  return value.map((v) => {
+    if (v === 'physician' || v === 'department' || v === 'visit_time') return v
+    throw new UnexpectedResponseError('相違の項目の形が違います')
+  })
+}
+
 export function parseBillingView(value: unknown): BillingView {
   const r = rec(value)
   const s = r.status
-  if (s !== 'not_submitted' && s !== 'sending' && s !== 'accepted' && s !== 'rejected' && s !== 'unknown') throw new UnexpectedResponseError('連携の状態の形が違います')
+  if (s !== 'not_submitted' && s !== 'sending' && s !== 'accepted' && s !== 'rejected' && s !== 'unknown' && s !== 'conflict') {
+    throw new UnexpectedResponseError('連携の状態の形が違います')
+  }
   const c = r.rejectionCategory
   if (c !== null && c !== undefined && c !== 'business_error' && c !== 'auth_failure' && c !== 'other_terminal_in_use') throw new UnexpectedResponseError('拒否の分類の形が違います')
   return {
     status: s,
+    differentItems: differentItems(r.differentItems, s),
     previousAttemptNotDelivered: r.previousAttemptNotDelivered === true,
     rejectionCategory: c ?? null,
     needsInquiry: r.needsInquiry === true,

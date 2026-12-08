@@ -19,6 +19,7 @@ internal static class Outcomes
     public const string NotDelivered = "not_delivered";
     public const string Unknown = "unknown";
     public const string Found = "found";
+    public const string FoundDifferent = "found_different";
     public const string NotFound = "not_found";
 }
 
@@ -35,7 +36,8 @@ internal static class BillingStatusRules
     /// <param name="deadline">試行の期限（部品の上限 + 差）。</param>
     /// <param name="sameDayVisitSubmittedElsewhere">同じ患者・同じ日・同じ診療科の来院の登録が別の受付にある。この受付に送信がないときだけ使う。</param>
     public static BillingLinkStatusView Decide(
-        string? mode, string? outcome, DateTimeOffset? startedAt, DateTimeOffset now, TimeSpan deadline, bool sameDayVisitSubmittedElsewhere)
+        string? mode, string? outcome, DateTimeOffset? startedAt, DateTimeOffset now, TimeSpan deadline, bool sameDayVisitSubmittedElsewhere,
+        IReadOnlyList<string>? differentItems = null)
     {
         if (mode is null)
         {
@@ -53,6 +55,9 @@ internal static class BillingStatusRules
             (_, Outcomes.NotDelivered or Outcomes.NotFound) => BillingLinkStatusView.NotSubmitted(true),
             (AttemptModes.Send, Outcomes.Accepted) => BillingLinkStatusView.Accepted(),
             (AttemptModes.Inquire, Outcomes.Found) => BillingLinkStatusView.Accepted(),
+            // 相違（billing-link-m3.md 6.3）：照会で内容の違う受付が見つかった。受理と読まない。違う項目は DB の CHECK が1つ以上を守る。
+            (AttemptModes.Inquire, Outcomes.FoundDifferent) => BillingLinkStatusView.Conflict(
+                differentItems ?? throw new InvalidOperationException("相違の結果に違う項目がありません（DB の CHECK が止めるはずの組）。")),
             (AttemptModes.Send, Outcomes.Rejected) => BillingLinkStatusView.Rejected(BillingRejectionCategory.BusinessError),
             (AttemptModes.Send, Outcomes.AuthFailure) => BillingLinkStatusView.Rejected(BillingRejectionCategory.AuthFailure),
             (AttemptModes.Send, Outcomes.OtherTerminalInUse) => BillingLinkStatusView.Rejected(BillingRejectionCategory.OtherTerminalInUse),
@@ -68,6 +73,7 @@ internal static class BillingStatusRules
         BillingLinkStatus.Accepted => "accepted",
         BillingLinkStatus.Rejected => "rejected",
         BillingLinkStatus.Unknown => "unknown",
+        BillingLinkStatus.Conflict => "conflict",
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
     };
 
@@ -87,6 +93,8 @@ internal static class BillingStatusRules
         UnknownCause.AdapterFault => "adapter_fault",
         UnknownCause.MalformedResponse => "malformed_response",
         UnknownCause.Transport => "transport",
+        UnknownCause.AmbiguousMatch => "ambiguous_match",
+        UnknownCause.EncounterAlreadyLinked => "encounter_already_linked",
         _ => throw new ArgumentOutOfRangeException(nameof(cause), cause, null),
     };
 }
