@@ -40,6 +40,7 @@
 | [0032](0032-patient-background-ledger-and-reread.md) | アレルギー・既往歴・他院の処方薬を、件の版と区分の台帳の追記だけで持ち、版を行の ID で照らす。開いたままの画面は決めた契機で読み直す | 提案 | #89（設計メモ `docs/specs/patient-background.md`） |
 | [0033](0033-standard-read-api-placement-and-client-scopes.md) | 本体の標準 API（FHIR R4）の読みは `Zero.Modules.FhirApi` に置き、同じプロセスの診療支援層は Kernel の読みの口から FHIR の JSON で読む。HTTP の口は M6 まで開けず、認可はクライアントに固定した範囲（SMART の書き方）と操作した職員の確かめの組 | 提案 | #308（設計メモ `docs/specs/fhir-read-api.md`） |
 | [0034](0034-standard-read-batch-and-audit-unit.md) | 本体の標準 API の読みを、患者ごとの読みを並べた束（FHIR の batch）でまとめ、1件の読みと同じ応答・同じ監査にする。まとめて読む公開の口は FhirApi だけが使える型に分ける | 提案 | #417（設計メモ `docs/specs/fhir-read-batch.md`） |
+| [0035](0035-receipt-visit-ownership-and-send-trigger.md) | レセコンの受付の持ち主を医療機関ごとの設定（`zero`・`receipt_system`）で1つに決め、ZERO の受付とは BillingLink の結び付けで対応させる。照会で見つけた受付は医師・診療科・受付時刻を比べてから受理と読み、違えば「相違」 | 提案 | #423（設計メモ `docs/specs/billing-link-m3.md`。#275 の結果） |
 
 ## 書き方
 
