@@ -120,4 +120,31 @@ internal sealed class PatientDirectory(PatientQueries queries, IUnitOfWork unitO
         await unitOfWork.BeginAsync(cancellationToken);
         return (await queries.CurrentOfAsync(id, cancellationToken))?.Version;
     }
+
+    public async Task<PatientIdentityKey?> GetIdentityKeyAsync(PatientId id, CancellationToken cancellationToken)
+    {
+        var keys = await GetIdentityKeysAsync([id], cancellationToken);
+        return keys.TryGetValue(id, out var key) ? key : null;
+    }
+
+    public async Task<IReadOnlyDictionary<PatientId, PatientIdentityKey>> GetIdentityKeysAsync(IReadOnlyCollection<PatientId> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        var result = new Dictionary<PatientId, PatientIdentityKey>();
+        if (ids.Count == 0)
+        {
+            return result;
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var list = ids.Distinct().ToList();
+        var rows = await queries.Current.Where(v => list.Contains(v.PatientId)).Select(v => new { v.PatientId, v.NameKana, v.BirthDate }).ToListAsync(cancellationToken);
+        foreach (var row in rows)
+        {
+            // 鍵は保存したカナから同じ規則で作り直す（保存の列 name_kana_key と同じ値になる）。
+            result[row.PatientId] = new PatientIdentityKey(PatientReading.TryCreateKey(row.NameKana, out var key) ? key : null, row.BirthDate);
+        }
+
+        return result;
+    }
 }

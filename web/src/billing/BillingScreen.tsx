@@ -166,7 +166,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
   }, [load])
 
   const state = ledger?.state ?? null
-  const guide = encounter !== null && state !== null ? guideOf(encounter, link !== null, state) : null
+  const guide = encounter !== null && state !== null ? guideOf(encounter, link !== null, state, ledger?.visitLink ?? null) : null
 
   /**
    * 「次にすること」の最初の操作にフォーカスを置く（14.11節）。無ければ見出し。
@@ -326,12 +326,29 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
       return
     }
     const p = r.problem
+    if (p.status === 503 && p.type === 'receipt-visit-list-unavailable') {
+      // 送る前の確かめで相手の一覧を読めなかった：何も書いていない（結果が分からない、ではない。billing-link-m3.md 6.1）。
+      settle({ kind: 'error', text: 'レセコンから受付の一覧を読めなかったため、送りませんでした（何も登録していません）。レセコンが動いているか確かめて、もう一度押してください。' }, false)
+      return
+    }
     if (p.status >= 500) {
       unknown()
       return
     }
     if (p.status === 409) {
       switch (p.type) {
+        case 'receipt-visit-exists-elsewhere':
+          settle({
+            kind: 'error',
+            text:
+              '要対応：レセコンに、この患者・この日・この診療科の受付が既にあります（ZERO から送ったものではありません。会計済みのものも含みます）。' +
+              '二重に登録しないよう、送りませんでした（何も登録していません）。レセコンでその受付を確かめ、誤りなら取り消してから送り直してください。' +
+              'レセコンの受付画面で受け付ける運用なら、管理者に設定を確かめてもらってください。',
+          }, false)
+          return
+        case 'visit-registration-not-used':
+          settle({ kind: 'warning', text: 'この受付はレセコンの受付に結び付けて扱うため、ZERO から来院を送りません。' }, true)
+          return
         case 'no-finalized-record':
           settle({ kind: 'error', text: '確定した記録がないため、送れません。医師に記録の確定を頼んでください。' }, true)
           return
@@ -429,6 +446,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
       if (p.status === 409 && p.type === 'inquiry-not-needed') setMessage({ kind: 'warning', text: '結果が分かっているので、照会は要りません。状態を読み直しました。' })
       else if (p.status === 409 && p.type === 'submission-in-progress') setMessage({ kind: 'warning', text: '送信中です。状態を読み直しました。' })
       else if (p.status === 409 && p.type === 'legacy-submission') setMessage({ kind: 'error', text: 'この送信は医師・診療科の対応表より前の形のため、照会できません。レセコンで直接確かめてください。' })
+      else if (p.status === 409 && p.type === 'visit-registration-not-used') setMessage({ kind: 'warning', text: 'この受付はレセコンの受付に結び付いているため、照会・送り直しはしません。' })
       else if (p.status === 409 && p.type === 'record-context-mismatch') {
         setMessage({ kind: 'error', text: '開いている患者・受付と合いません。受付一覧から開き直してください。' })
         return
@@ -528,9 +546,17 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
     )
   } else if (canOperate && guide.action === 'inquire') {
     actionButton = (
-      <button type="button" ref={actionRef} className="primary" disabled={busy} onClick={() => void runInquiry()}>
-        照会する
-      </button>
+      <>
+        <button type="button" ref={actionRef} className="primary" disabled={busy} onClick={() => void runInquiry()}>
+          照会する
+        </button>
+        {guide.secondary === 'resend' && (
+          // 相違：重い方（送り直し）を間を空けて後ろに置く（billing-link-m3-ui.md 6.2、UI-2-6）。
+          <button type="button" className="billing-secondary-action" disabled={busy} onClick={() => openConfirm('resend')}>
+            送り直しの内容を確かめる…
+          </button>
+        )}
+      </>
     )
   }
 

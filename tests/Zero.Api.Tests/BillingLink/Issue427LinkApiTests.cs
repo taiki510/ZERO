@@ -366,7 +366,8 @@ public sealed class Issue427LinkApiTests : Issue427Base
         Assert.Equal("accepted", Status(await SubmitOkAsync(s.Clerk, v)));
 
         var row = await SubmissionRowAsync(v.EncounterId);
-        Assert.Equal(expectedTime.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), (string)row["visit_time"]!); // 秒まで
+        // 受付時刻は分の単位（秒を0）で送る（billing-link-m3.md 6.2.1。#429 で設計を変えたので、BL-1 の「秒まで」から期待値を変えた）。
+        Assert.Equal(expectedTime.ToString("HH:mm:00", System.Globalization.CultureInfo.InvariantCulture), (string)row["visit_time"]!);
         Assert.Equal(DoctorCode1, row["physician_code"]);
         Assert.Equal(DiabetesReceiptCode, row["department_code"]); // 対応表の値。ZERO の符号（03）ではない
         Assert.Equal(s.Diabetes, row["department_id"]);
@@ -383,7 +384,7 @@ public sealed class Issue427LinkApiTests : Issue427Base
         Assert.Contains(DoctorCode1, received.Values);
         Assert.Contains(DiabetesReceiptCode, received.Values);
         Assert.DoesNotContain("03", received.Values);
-        Assert.Contains(expectedTime.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture), received.Values);
+        Assert.Contains(expectedTime.ToString("HH:mm:00", System.Globalization.CultureInfo.InvariantCulture), received.Values); // 分の単位（6.2.1）
     }
 
     [Fact]
@@ -400,8 +401,9 @@ public sealed class Issue427LinkApiTests : Issue427Base
         var a = await FinalizedVisitAsync(s, 1, Unusual, s.Diabetes);
         var b = await FinalizedVisitAsync(s, 2, "ZQ8842Z", s.Internal, attendingPhysician: second.StaffId, physicianBrowser: secondBrowser);
         await AdminRunAsync($"UPDATE reception.encounter SET accepted_at = accepted_at + interval '7 minutes 13 seconds' WHERE id = '{Guid.Parse(b.EncounterId)}'");
-        var timeA = (await AcceptedTimeTokyoAsync(a.EncounterId)).ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
-        var timeB = (await AcceptedTimeTokyoAsync(b.EncounterId)).ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+        // 受付時刻は分の単位（秒を0）で送る（billing-link-m3.md 6.2.1。#429 で「秒まで」から変えた）。ずらしは7分なので分でも違う値になる。
+        var timeA = (await AcceptedTimeTokyoAsync(a.EncounterId)).ToString("HH:mm:00", System.Globalization.CultureInfo.InvariantCulture);
+        var timeB = (await AcceptedTimeTokyoAsync(b.EncounterId)).ToString("HH:mm:00", System.Globalization.CultureInfo.InvariantCulture);
         Assert.NotEqual(timeA, timeB);
 
         await SubmitOkAsync(s.Clerk, a);

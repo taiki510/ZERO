@@ -19,6 +19,11 @@ import { RegisterScreen } from '../patients/RegisterScreen'
 import { hasInput, newRegState, validateForm, type RegState } from '../patients/registration'
 import { SearchScreen } from '../patients/SearchScreen'
 import { BillingScreen } from '../billing/BillingScreen'
+import { BillingSettingsScreen } from '../billing/BillingSettingsScreen'
+import { ReceiptMatchScreen } from '../billing/ReceiptMatchScreen'
+import { ReceiptVisitsScreen } from '../billing/ReceiptVisitsScreen'
+import { fetchBillingSettings, type ReceiptVisitOwner, type ReceiptVisitRow } from '../billing/receiptVisitsApi'
+import { todayIso } from '../billing/receiptFormat'
 import { ExamScreen } from '../records/ExamScreen'
 import { HistoryScreen } from '../records/HistoryScreen'
 import type { EncounterRow } from '../reception/api'
@@ -52,7 +57,21 @@ type Props = {
   onLogout: () => Promise<void>
 }
 
-type View = 'home' | 'reception' | 'appointments' | 'search' | 'register' | 'patient' | 'reviews' | 'links' | 'exam' | 'billing' | 'history'
+type View =
+  | 'home'
+  | 'reception'
+  | 'appointments'
+  | 'search'
+  | 'register'
+  | 'patient'
+  | 'reviews'
+  | 'links'
+  | 'exam'
+  | 'billing'
+  | 'history'
+  | 'receiptVisits'
+  | 'receiptMatch'
+  | 'billingSettings'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -82,6 +101,13 @@ const PERM = {
   foodAllergy: 'allergy.record.food.view',
   /** 処方を読む・書く（docs/specs/prescriptions.md 7節。医師だけ）。診察画面の処方の面を出す。 */
   prescription: 'order.confirm.view',
+  /** レセコンの受付の一覧と照らし合わせ（画面L1・L2。billing-link-m3-ui.md 2節）。医事職員。持ち主の設定が receipt_system のときだけ行き先の列に出す。 */
+  receiptVisits: 'billing.operate',
+  /** レセコンの受付から ZERO の受付を作る（形A。表示の補助で、最後はサーバーの 403）。 */
+  createEncounter: 'appointment.manage',
+  /** 会計連携の設定の画面（#429 の受入条件1）。読むのは管理者、変えるのは settings.update。 */
+  settingsRead: 'settings.read',
+  settingsUpdate: 'settings.update',
 } as const
 
 /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。読み込めないときは「ない」と読める文にしない。 */
@@ -122,6 +148,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 画面Cにはこの回だけに渡す（別の患者・別の回を開いたら当たらない。13.2）。
    */
   const [acceptFrom, setAcceptFrom] = useState<{ token: number; row: AppointmentRow; today: string } | null>(null)
+  /** レセコンの受付の持ち主の設定（行き先の列に画面L1 を出すか。表示の補助。billing-link-m3-ui.md 10節の6）。 */
+  const [receiptOwner, setReceiptOwner] = useState<ReceiptVisitOwner | null>(null)
+  /** 画面L1 を開くときの日付と選ぶ行（画面L2 から戻ったとき）。n は開き直しの印。 */
+  const [receiptList, setReceiptList] = useState<{ date: string | null; select: string | null; n: number }>({ date: null, select: null, n: 0 })
+  /** 画面L2 で照らし合わせているレセコンの受付と、一覧の日付。開くたびに n を進め、確かめの印などを作り直す（4.1）。 */
+  const [receiptMatch, setReceiptMatch] = useState<{ row: ReceiptVisitRow; date: string; n: number } | null>(null)
   /** 受付一覧を開いたときに選ぶ受付（予約一覧の［受付一覧で見る］）。 */
   const [receptionSelect, setReceptionSelect] = useState<{ id: string | null; n: number }>({ id: null, n: 0 })
   /** 診察画面の「離れる前の保存」（保存できた・保存するものがなければ true）。 */
@@ -154,6 +186,23 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const openedToken = useRef(0)
 
   const env = useMemo(() => ({ onUnauthorized, onForbidden: onForbidden ?? (() => undefined) }), [onUnauthorized, onForbidden])
+
+  // 持ち主の設定を読む（画面L1 を行き先の列に出すか）。読めなければ出さない（守りはサーバーの 409）。
+  const canReadBillingSettings = can(PERM.receiptVisits)
+  useEffect(() => {
+    if (!canReadBillingSettings) return
+    let live = true
+    fetchBillingSettings()
+      .then((r) => {
+        if (live && r.ok) setReceiptOwner(r.value.receiptVisitOwner)
+      })
+      .catch((e: unknown) => {
+        if (e instanceof UnauthorizedError) onUnauthorized()
+      })
+    return () => {
+      live = false
+    }
+  }, [canReadBillingSettings, onUnauthorized])
 
   // アレルギー（帯2・節K1）と既往歴・他院の処方薬（節K2）。開いた回ごとに読み、開いたままの画面で読み直す（8.1節）。
   const round = opened === null ? null : { patientId: opened.ref.patientId, accessReason: opened.ref.accessReason, token: opened.token }
@@ -448,6 +497,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         }
         if (next === 'search') setSearchFocus((n) => n + 1)
         if (next !== 'search') setSearchNotice(null)
+        // 行き先の列から画面L1 を開いたときは、今日・選びなしから読み直す（billing-link-m3-ui.md 3節）。
+        if (next === 'receiptVisits') setReceiptList((l) => ({ date: null, select: null, n: l.n + 1 }))
         setView(next)
       })
     },
@@ -488,6 +539,45 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setView('billing')
       })
     }, row.name !== null ? `${row.name}さん` : identityText(row))
+  }
+
+  /**
+   * 画面L1 の［照らし合わせる］（billing-link-m3-ui.md 2節）：患者の対応がある行は患者を開く口をそのまま通し、開けたら画面L2。
+   * 対応のない行（形C）は、前の患者を帯2に残さないよう患者を閉じてから画面L2 を出す（4.4）。
+   */
+  const openReceiptMatch = (row: ReceiptVisitRow, date: string) => {
+    const zp = row.zeroPatient
+    if (zp === null) {
+      guard(() => {
+        closePatient()
+        setReceiptMatch((m) => ({ row, date, n: (m?.n ?? 0) + 1 }))
+        setView('receiptMatch')
+      })
+      return
+    }
+    const identity = `患者ID ${formatPatientNumber(zp.patientNumber)}  ${zp.name}  ${zp.nameKana}  ${formatBirth(zp.birthDate)}`
+    guard(() => {
+      void openPatient(zp.patientId, identity).then((ok) => {
+        if (!ok) return
+        setReceiptMatch((m) => ({ row, date, n: (m?.n ?? 0) + 1 }))
+        setView('receiptMatch')
+      })
+    }, `${zp.name}さん`)
+  }
+
+  /** 画面L1 の［結び付いた受付の会計連携を開く］：行の患者を開き、結び付いた受付の画面B を出す。 */
+  const openReceiptBilling = (row: ReceiptVisitRow) => {
+    const zp = row.zeroPatient
+    const encounterId = row.linkedEncounterId
+    if (zp === null || encounterId === null) return
+    const identity = `患者ID ${formatPatientNumber(zp.patientNumber)}  ${zp.name}  ${zp.nameKana}  ${formatBirth(zp.birthDate)}`
+    guard(() => {
+      void openPatient(zp.patientId, identity).then((ok) => {
+        if (!ok) return
+        setBilling({ encounterId, patientId: zp.patientId })
+        setView('billing')
+      })
+    }, `${zp.name}さん`)
   }
 
   /** 予約一覧の［患者を開いて受け付ける］（13.6）：患者を開く口をそのまま通し、開いた回の画面Cで受付の段（予約から）を開く。 */
@@ -661,6 +751,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           <nav aria-label="業務の行き先" className="workspace-nav">
             <ul>
               {navItem('reception', '受付一覧', PERM.reception)}
+              {receiptOwner === 'receipt_system' && navItem('receiptVisits', 'レセコンの受付', PERM.receiptVisits)}
               {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
               {opened !== null && navItem('history', '過去の記録（開いている患者）', PERM.history)}
               {navItem('search', '患者を探す（F2）', PERM.read)}
@@ -671,6 +762,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 PERM.reviews,
               )}
               {navItem('links', '同一人物の疑いの一覧', PERM.links)}
+              {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
             </ul>
           </nav>
           <main className="workspace-main">
@@ -690,6 +782,44 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ) : (
                 denied
               ))}
+            {view === 'receiptVisits' &&
+              (can(PERM.receiptVisits) ? (
+                <ReceiptVisitsScreen
+                  key={receiptList.n}
+                  initialDate={receiptList.date}
+                  initialSelect={receiptList.select}
+                  onMatch={openReceiptMatch}
+                  onOpenBilling={openReceiptBilling}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'receiptMatch' &&
+              receiptMatch !== null &&
+              (can(PERM.receiptVisits) ? (
+                <ReceiptMatchScreen
+                  key={`${receiptMatch.n}:${receiptMatch.row.externalVisitRef}:${opened?.ref.patientId ?? 'none'}:${opened?.token ?? 0}`}
+                  row={receiptMatch.row}
+                  date={receiptMatch.date}
+                  today={todayIso()}
+                  patient={opened?.detail ?? null}
+                  canCreate={can(PERM.createEncounter)}
+                  onBack={() => {
+                    setReceiptList((l) => ({ date: receiptMatch.date, select: receiptMatch.row.externalVisitRef, n: l.n + 1 }))
+                    setView('receiptVisits')
+                  }}
+                  onOpenBilling={(encounterId) => {
+                    if (opened === null) return
+                    setBilling({ encounterId, patientId: opened.ref.patientId })
+                    setView('billing')
+                  }}
+                  onSearchPatient={() => go('search')}
+                  onOpenPatientScreen={() => setView('patient')}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'billingSettings' && (can(PERM.settingsRead) ? <BillingSettingsScreen canUpdate={can(PERM.settingsUpdate)} /> : denied)}
             {view === 'appointments' &&
               (can(PERM.appointments) || can(PERM.nutritionAppointments) ? (
                 <AppointmentListScreen

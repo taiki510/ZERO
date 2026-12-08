@@ -144,3 +144,67 @@ internal sealed class LinkDepartmentCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PostAsJsonAsync("/api/billing/department-links", new { departmentId = Guid.NewGuid(), receiptDepartmentCode = "91" }, ct);
 }
+
+// 会計連携の設定の今の値（#429、billing-link-m3-ui.md 10節の6）。ID を取らず、自分の医療機関の値だけを返す。
+internal sealed class GetBillingSettingsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/billing/settings";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/billing/settings", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+// レセコンの受付の一覧・結び付け・作る（#429、docs/specs/billing-link-m3.md 6.4）。一覧は ID を取らない（自分の医療機関の受付・患者だけを返す。
+// BillingLink/Issue429LinkTests.cs の AC4_the_list_of_one_clinic_does_not_show_… が確かめる）。結び付けは受付の ID を取り、別の医療機関の受付は
+// 存在しない受付と同じ 404（AC4_a_link_to_an_encounter_of_another_clinic_is_404_…）。作るは本文に患者の ID を取り、別の医療機関の患者は 404。
+
+internal sealed class ListReceiptVisitsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/billing/receipt-visits";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/billing/receipt-visits?date=2026-12-09&patientId={b.ResourceIds["patient"]}", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/billing/receipt-visits?date=2026-12-09&patientId={Guid.NewGuid()}", ct);
+}
+
+internal sealed class LinkReceiptVisitCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/receipt-visit-link";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/receipt-visit-link", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/receipt-visit-link", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new { patientId = patient, serviceDate = "2026-12-09", externalVisitRef = "20261209-00001", identityConfirmed = true };
+}
+
+internal sealed class CreateFromReceiptVisitCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/billing/receipt-visits/encounters";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/billing/receipt-visits/encounters", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/billing/receipt-visits/encounters", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new
+    {
+        requestId = Guid.NewGuid(), serviceDate = "2026-12-09", externalVisitRef = "20261209-00001", patientId = patient,
+        attendingPhysician = Guid.NewGuid(), visitKind = "first", identityConfirmed = true,
+    };
+}

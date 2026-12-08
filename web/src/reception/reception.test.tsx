@@ -34,7 +34,7 @@ const hanako: Patient = {
 }
 const hanako2: Patient = { patientId: 'p-4', patientNumber: '12373', name: '架空　華子', nameKana: 'カクウ　ハナコ', birthDate: '1990-02-03', sex: 'female' }
 
-const notSubmitted: BillingView = { status: 'not_submitted', previousAttemptNotDelivered: false, rejectionCategory: null, needsInquiry: false, sameDayVisitSubmittedElsewhere: false }
+const notSubmitted: BillingView = { status: 'not_submitted', previousAttemptNotDelivered: false, rejectionCategory: null, needsInquiry: false, sameDayVisitSubmittedElsewhere: false, mode: 'submission', linked: false, unknownCause: null }
 
 function row(p: Patient, over: Partial<Record<string, unknown>> = {}) {
   return {

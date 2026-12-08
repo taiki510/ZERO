@@ -7,6 +7,8 @@ import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
 import type { Attempt, AttemptOutcome, BillingState } from './api'
 import { guideOf } from './format'
+import { parseBillingView } from '../reception/api'
+import { attentionSummary, billingCell } from '../reception/format'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
@@ -51,6 +53,9 @@ const notSubmitted: BillingState = {
   rejectionCategory: null,
   needsInquiry: false,
   sameDayVisitSubmittedElsewhere: false,
+  mode: 'submission',
+  linked: false,
+  unknownCause: null,
   submissionId: null,
   lastAttempt: null,
   externalVisitRef: null,
@@ -540,5 +545,39 @@ describe('14.8節の表：状態ごとの文と操作を一つに決める（gui
     expect(g.text ?? '').toBe(text)
     expect(g.action).toBe(action)
     expect(g.actionDisabled).toBe(false)
+  })
+})
+
+describe('#429 相違（conflict）：受理・不明と同じ見た目にしない（billing-link-m3-ui.md 6.1・6.2）', () => {
+  const finished = { status: 'examination_finished' as const }
+  const conflict: BillingState = {
+    ...unknownState,
+    status: 'conflict',
+    differentItems: ['physician', 'visit_time'],
+    lastAttempt: attempt(2, 'inquire', 'found_different'),
+  }
+
+  it('REQ-502-1・HZ-107：画面B は違う項目を文字で出し、［照会する］と［送り直しの内容を確かめる…］を出す', () => {
+    const g = guideOf(finished, true, conflict)
+    expect(g.text).toContain('内容が違います（違う項目：担当医、受付時刻）')
+    expect(g.text).toContain('受理と扱っていません')
+    expect(g.attention).toBe(true)
+    expect(g.action).toBe('inquire')
+    expect(g.secondary).toBe('resend')
+  })
+
+  it('REQ-502-4：受付一覧の列の文字は「相違」で、要対応の件数に「相違」として数える', () => {
+    const row = { status: 'awaiting_billing' as const, billing: { ...conflict } }
+    expect(billingCell(row)).toEqual({ text: '要対応：相違（レセコンに内容の違う受付がある）', attention: true })
+    expect(billingCell(row).text).not.toBe(billingCell({ status: 'awaiting_billing', billing: { ...acceptedState } }).text)
+    expect(billingCell(row).text).not.toBe(billingCell({ status: 'awaiting_billing', billing: { ...unknownState } }).text)
+    expect(attentionSummary([row])).toBe('会計連携の要対応：1件（相違 1）')
+  })
+
+  it('REQ-502-1：応答の differentItems を読み、相違なのに項目がなければ形の誤りにする', () => {
+    expect(parseBillingView({ status: 'conflict', differentItems: ['department'], previousAttemptNotDelivered: false, rejectionCategory: null, needsInquiry: false }).differentItems)
+      .toEqual(['department'])
+    expect(() => parseBillingView({ status: 'conflict', differentItems: [], previousAttemptNotDelivered: false, rejectionCategory: null, needsInquiry: false })).toThrow()
+    expect(() => parseBillingView({ status: 'conflict', differentItems: ['insurance'], previousAttemptNotDelivered: false, rejectionCategory: null, needsInquiry: false })).toThrow()
   })
 })

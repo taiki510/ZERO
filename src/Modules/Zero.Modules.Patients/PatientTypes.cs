@@ -223,6 +223,75 @@ public interface IPatientDirectory
     Task<PatientDemographics?> GetDemographicsAsync(PatientId id, int version, CancellationToken cancellationToken);
 
     Task<int?> GetCurrentDemographicsVersionAsync(PatientId id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 患者の今の版の読みの鍵と生年月日（docs/specs/billing-link-m3.md 6.4.3。レセコンの受付の患者と照らし合わせるため）。見えない患者は null。
+    /// </summary>
+    Task<PatientIdentityKey?> GetIdentityKeyAsync(PatientId id, CancellationToken cancellationToken);
+
+    /// <summary>複数の患者の <see cref="GetIdentityKeyAsync"/> を一度に読む（一覧のため）。見えない患者は結果に含めない。</summary>
+    Task<IReadOnlyDictionary<PatientId, PatientIdentityKey>> GetIdentityKeysAsync(IReadOnlyCollection<PatientId> ids, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// カナの読みの鍵（REQ-202 の3 の正規化。重複の候補と同じ）。<see cref="PatientReading.TryCreateKey"/> でだけ作る。
+/// <see cref="ToString"/> は値を伏せる（患者情報をログ・例外の文に出さない）。
+/// </summary>
+public readonly record struct PatientReadingKey
+{
+    internal PatientReadingKey(string value) => Value = value;
+
+    internal string? Value { get; }
+
+    public override string ToString() => "PatientReadingKey(***)";
+}
+
+/// <summary>患者の識別情報の鍵（今の版の読みの鍵と生年月日。どちらも欠けうる）。<see cref="ToString"/> は値を伏せる。</summary>
+public sealed record PatientIdentityKey(PatientReadingKey? Reading, DateOnly? BirthDate)
+{
+    public override string ToString() => "PatientIdentityKey(***)";
+}
+
+/// <summary>
+/// 患者の氏名カナの検証と読みの鍵（docs/specs/billing-link-m3.md 6.4.3）。部品の戻り値の境目の検証と、識別情報の比べの両方がこの1つを使う
+/// （規則を BillingLink や部品に写さない）。
+/// </summary>
+public static class PatientReading
+{
+    /// <summary>
+    /// 外から受け取ったカナから読みの鍵を作る。Patients の氏名カナの検証を通る値で、かつ保存の形の文字（全角のカタカナ・長音・中黒・空白）だけの値に限る。
+    /// 半角カナのように互換の読み替え（NFKC）を要する値は鍵を作らない（読み替えた結果で別人と合ってしまう余地を残さず、比べられないとして止める側に倒す。
+    /// 画面の入力は読み替えて保存するが、ここは相手の記録の値をそのまま比べる所なので厳しくする）。
+    /// </summary>
+    public static bool TryCreateKey(string? nameKana, out PatientReadingKey key)
+    {
+        key = default;
+        if (string.IsNullOrEmpty(nameKana))
+        {
+            return false;
+        }
+
+        foreach (var c in nameKana)
+        {
+            if (c is not ((>= 'ァ' and <= 'ヺ') or 'ー' or '・' or ' ' or '　'))
+            {
+                return false;
+            }
+        }
+
+        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        if (DemographicsInput.NormalizeKana(nameKana, "nameKana", errors) is not { } normalized)
+        {
+            return false;
+        }
+
+        key = new PatientReadingKey(DemographicsInput.KanaKey(normalized));
+        return true;
+    }
+
+    /// <summary>2つの鍵が同じ読みか（どちらかが検証を経ていなければ false）。</summary>
+    public static bool SameReading(PatientReadingKey a, PatientReadingKey b) =>
+        a.Value is not null && b.Value is not null && string.Equals(a.Value, b.Value, StringComparison.Ordinal);
 }
 
 /// <summary>

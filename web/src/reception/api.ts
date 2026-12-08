@@ -50,7 +50,9 @@ function visitKind(value: unknown): VisitKind {
 
 /** 連携の状態（visit-flow.md 4.2節の BillingLinkStatusView）。 */
 export type BillingView = {
-  readonly status: 'not_submitted' | 'sending' | 'accepted' | 'rejected' | 'unknown'
+  readonly status: 'not_submitted' | 'sending' | 'accepted' | 'rejected' | 'unknown' | 'conflict'
+  /** 相違（conflict）のときだけ：違う項目（billing-link-m3.md 6.3）。それ以外は空。 */
+  readonly differentItems?: readonly DifferentItem[]
   readonly previousAttemptNotDelivered: boolean
   readonly rejectionCategory: 'business_error' | 'auth_failure' | 'other_terminal_in_use' | null
   readonly needsInquiry: boolean
@@ -59,20 +61,47 @@ export type BillingView = {
    * 送信のない未送信のときだけ true になりうる。
    */
   readonly sameDayVisitSubmittedElsewhere: boolean
+  /**
+   * 会計連携の形（billing-link-m3-ui.md 6.1・10節の2）：ZERO から来院を送る形（submission）か、レセコンの受付に結び付ける形（receipt_visit_link）か。
+   * サーバーが受付ごとに決める（画面で設定と組み合わせて推し量らない）。
+   */
+  readonly mode: 'submission' | 'receipt_visit_link'
+  /** レセコンの受付との結び付けがある。 */
+  readonly linked: boolean
+  /** 不明のときの原因（encounter_already_linked など。なければ null）。 */
+  readonly unknownCause: string | null
+}
+
+/** 相違の違う項目（担当医・診療科・受付時刻）。 */
+export type DifferentItem = 'physician' | 'department' | 'visit_time'
+
+function differentItems(value: unknown, status: BillingView['status']): readonly DifferentItem[] {
+  if (status !== 'conflict') return []
+  if (!Array.isArray(value) || value.length === 0) throw new UnexpectedResponseError('相違の項目の形が違います')
+  return value.map((v) => {
+    if (v === 'physician' || v === 'department' || v === 'visit_time') return v
+    throw new UnexpectedResponseError('相違の項目の形が違います')
+  })
 }
 
 export function parseBillingView(value: unknown): BillingView {
   const r = rec(value)
   const s = r.status
-  if (s !== 'not_submitted' && s !== 'sending' && s !== 'accepted' && s !== 'rejected' && s !== 'unknown') throw new UnexpectedResponseError('連携の状態の形が違います')
+  if (s !== 'not_submitted' && s !== 'sending' && s !== 'accepted' && s !== 'rejected' && s !== 'unknown' && s !== 'conflict') {
+    throw new UnexpectedResponseError('連携の状態の形が違います')
+  }
   const c = r.rejectionCategory
   if (c !== null && c !== undefined && c !== 'business_error' && c !== 'auth_failure' && c !== 'other_terminal_in_use') throw new UnexpectedResponseError('拒否の分類の形が違います')
   return {
     status: s,
+    differentItems: differentItems(r.differentItems, s),
     previousAttemptNotDelivered: r.previousAttemptNotDelivered === true,
     rejectionCategory: c ?? null,
     needsInquiry: r.needsInquiry === true,
     sameDayVisitSubmittedElsewhere: r.sameDayVisitSubmittedElsewhere === true,
+    mode: r.mode === 'receipt_visit_link' ? 'receipt_visit_link' : 'submission',
+    linked: r.linked === true,
+    unknownCause: typeof r.unknownCause === 'string' ? r.unknownCause : null,
   }
 }
 

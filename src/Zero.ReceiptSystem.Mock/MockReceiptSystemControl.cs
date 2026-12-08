@@ -41,6 +41,22 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
         _mock.KnowForEveryTenant(Codes(physicians, departments));
 
     /// <summary>
+    /// 知る符号と同じく、開発の環境の組み立てだけが使う：どの医療機関でも、ある日に初めて触れられたときに置くレセコンの側の受付を決める
+    /// （開発の初期データの命令は別のプロセスで走るので、模擬に受付を足せないため。billing-link-m3.md 6.6）。受付の識別子は <c>dev-患者番号-yyyyMMdd</c>。
+    /// </summary>
+    public void PlaceForEveryTenant(IEnumerable<MockPlacedVisit> visits)
+    {
+        ArgumentNullException.ThrowIfNull(visits);
+        _mock.PlaceForEveryTenant([.. visits]);
+    }
+
+    /// <summary>その医療機関・その日の一覧（ListVisitsAsync）だけを Unknown にする（送信・照会は変わらない。試験の工場からだけ使う。6.6）。</summary>
+    public void FailVisitList(TenantId tenant, DateOnly serviceDate, UnknownCause cause) => _mock.For(tenant).FailList(serviceDate, cause);
+
+    /// <summary><see cref="FailVisitList"/> を戻す。</summary>
+    public void RestoreVisitList(TenantId tenant, DateOnly serviceDate) => _mock.For(tenant).RestoreList(serviceDate);
+
+    /// <summary>
     /// 故障の場面を用意し、その場面を起こす患者番号を返す（呼ぶたびに別の番号。英数字で、billing-link.md 10.2 の故障の値と重ならない <c>M</c> で始まる値）。
     /// 一覧に前からある受付として出す必要があるもの（会計済み・保険組合せ違い・識別情報の故障）は、その日・その診療科にレセコンの側の受付を置いてから返す。
     /// </summary>
@@ -101,15 +117,17 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
 
     /// <summary>
     /// レセコンの側で受付を作り（持ち主が receipt_system の試験用。BL-3 で使う）、相手の識別子を返す。
-    /// 同じ鍵に数える受付（取り消されていない、会計前・同じ保険組合せ）があれば作らずに例外（ORCA でも二重登録になるため）。
+    /// 同じ鍵に同じ受付時刻（分）の受付があれば作らずに例外（受付画面の二度押し）。受付時刻の違う2つ目は作れる（レセコンの受付画面では、
+    /// 同じ日・同じ診療科の2回目の来院を受け付けられる。billing-link-m3.md 6.3 の「receipt_system では2つ目のレセコンの受付を2つ目の ZERO の受付に結び付ける」）。
+    /// ZERO からの送信の二重登録の確かめ（16）は、今のとおり同じ鍵の受付を数える。
     /// </summary>
     public ExternalVisitRef CreateReceiptSideVisit(TenantId tenant, MockReceiptSideVisit visit)
     {
         ArgumentNullException.ThrowIfNull(visit);
         var memory = _mock.For(tenant);
-        if (memory.HasCountedVisit(visit.Patient.Value, visit.ServiceDate, visit.Department.Value))
+        if (memory.HasCountedVisitAt(visit.Patient.Value, visit.ServiceDate, visit.Department.Value, visit.VisitTime))
         {
-            throw new InvalidOperationException("同じ鍵に受付があるので、レセコンの側の受付を作れません（二重登録）。");
+            throw new InvalidOperationException("同じ鍵・同じ受付時刻に受付があるので、レセコンの側の受付を作れません（二重登録）。");
         }
 
         return memory.Add(visit.Patient, visit.ServiceDate, visit.Department, visit.Physician, visit.VisitTime, visit.Identity, notCounted: false).Reference;

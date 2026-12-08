@@ -140,6 +140,14 @@ public sealed partial class AuditAction
     // 医師・診療科の対応表（#427、docs/specs/billing-link-m3.md 6.1）。患者を持たない。対象は足した対応の記録（対象の職員・診療科、符号、付け替えの理由は記録の行にある）。
     public static readonly AuditAction BillingLinkPhysicianLinked = Define("billing_link.physician_linked", ChainKind.Audit);
     public static readonly AuditAction BillingLinkDepartmentLinked = Define("billing_link.department_linked", ChainKind.Audit);
+    // 受付の結び付け（#429、docs/specs/billing-link-m3.md 6.2・6.4）。患者IDは結び付けた ZERO の受付の患者。レセコンの患者番号・氏名カナ・生年月日は入れない。
+    public static readonly AuditAction BillingLinkReceiptVisitLinked = Define("billing_link.receipt_visit_linked", ChainKind.Audit, requiresPatient: true);
+    /// <summary>レセコンの受付の患者の識別情報が ZERO の患者と合わない・比べられないので止めた（誤った患者の対応を管理者が見つける手がかり。6.4）。</summary>
+    public static readonly AuditAction BillingLinkReceiptIdentityMismatch = Define("billing_link.receipt_identity_mismatch", ChainKind.Audit, requiresPatient: true);
+    /// <summary>受理・一致した照会を書くときに、ZERO の受付の側にすでに結び付けがあった（結び付けを足さず「不明」にした。6.2）。</summary>
+    public static readonly AuditAction BillingLinkVisitLinkConflict = Define("billing_link.visit_link_conflict", ChainKind.Audit, requiresPatient: true);
+    /// <summary>レセコンの受付の一覧を見た（示した ZERO の患者ごとに1行。対応のない行は件数の1行。6.4）。</summary>
+    public static readonly AuditAction BillingLinkReceiptVisitsListed = Define("billing_link.receipt_visits_listed", ChainKind.Audit);
 
     // 継続管理（診療支援層。#273、docs/specs/care-followup.md 8.4節）。監査の患者の欄は本体の患者IDなので、診療支援層の患者（連携元の患者の鍵）は入れない。
     // どれも患者IDを持たない種類にし、対象（作業・台帳・抽出の実行のID）から患者の鍵をたどる。氏名・電話番号・メモの本文・患者番号は入れない。
@@ -309,6 +317,12 @@ public sealed class AuditTargetType
 
     /// <summary>会計連携の試行（billing_link.submission_attempt の行。#246）。</summary>
     public static readonly AuditTargetType SubmissionAttempt = new("submission_attempt");
+
+    /// <summary>会計連携の設定の変更の記録（billing_link.setting_change の行。#429）。</summary>
+    public static readonly AuditTargetType BillingLinkSettingChange = new("billing_link_setting_change");
+
+    /// <summary>レセコンの受付の一覧を見た記録（billing_link.receipt_visit_list_view の行。見た日付と件数。#429）。</summary>
+    public static readonly AuditTargetType ReceiptVisitListView = new("receipt_visit_list_view");
 
     /// <summary>継続管理の台帳の登録（care.enrollment の行。#273）。</summary>
     public static readonly AuditTargetType CareEnrollment = new("care_enrollment");

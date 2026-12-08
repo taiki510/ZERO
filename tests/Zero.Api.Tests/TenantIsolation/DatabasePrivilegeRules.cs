@@ -84,6 +84,12 @@ internal static class DatabasePrivilegeRules
             ["billing_link.physician_link_current"] = ["retention"],
             ["billing_link.department_link"] = ["finalized", "retention"],
             ["billing_link.department_link_current"] = ["retention"],
+            // 受付の結び付けと、持ち主の設定の変更の記録（#429、docs/specs/billing-link-m3.md 4.1・4.3、ADR-0035 決定1・2）。どちらも追記だけ。
+            // 結び付けは確定版・保存期間あり（設計メモ 3節の表）。設定の変更の記録は care.setting_change と同じく確定版だけ（保存期間は M5 の要求で決める）。
+            ["billing_link.visit_link"] = ["finalized", "retention"],
+            ["billing_link.setting_change"] = ["finalized"],
+            // レセコンの受付の一覧を見た記録（#429、docs/specs/billing-link-m3.md 3節の表・4.1・6.4、M3B-13）。追記だけで、確定版・保存期間あり。
+            ["billing_link.receipt_visit_list_view"] = ["finalized", "retention"],
 
             // 継続管理の追記だけの記録（#273、docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み（誤記は印で直す）・
             // 設定の変更の記録は、行を書き換え・削除させない（#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。

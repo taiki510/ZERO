@@ -197,166 +197,88 @@ internal static class ReceptionEndpoints
             return input.ErrorResult()!;
         }
 
-        var request = new CreateRequest(requestId, patient.Value, department.Value, physician.Value, visitKind, sameDayReason, acknowledged, appointment, revertNoShow);
-        return await CreateLockedAsync(request, context, store, patients, unitOfWork, retried: false, ct);
-    }
-
-    private sealed record CreateRequest(
-        Guid RequestId, PatientId Patient, DepartmentId Department, StaffId Physician, VisitKind VisitKind, string? SameDayReason, bool Acknowledged,
-        AppointmentId? Appointment, bool RevertNoShow);
-
-    private static async Task<IResult> CreateLockedAsync(
-        CreateRequest request, HttpContext context, EncounterStore store, IPatientDirectory patients, IUnitOfWork unitOfWork, bool retried, CancellationToken ct)
-    {
-        var staff = store.CurrentStaff;
-        var (_, today) = await store.ClockAsync(ct);
-
-        // 同じ患者・同じ日の受付の作成を1件ずつにする。冪等キーの確かめは、このロックの後に行う（6.0節）。
-        await store.LockPatientDayAsync(request.Patient, today, ct);
-        if (await store.ByRequestIdAsync(staff, request.RequestId, ct) is { } existing)
-        {
-            return await SameRequestAsync(store, unitOfWork, existing, request, ct);
-        }
-
-        // 予約から作るとき（6.3節の2〜5）：予約のいまの状態の行をロックし（6.6節の順：patient_day → appointment_state）、
-        // 予約があるか → 患者の照らし → 今日か → 状態、の順に確かめる。患者の照らしを先に置き、別の患者の画面に予約の状態や結び付いた受付を漏らさない。
-        AppointmentStore.Locked? appointment = null;
-        if (request.Appointment is { } appointmentId)
-        {
-            var (stop, locked) = await OpenAppointmentAsync(store.Appointments, appointmentId, request, today, ct);
-            if (stop is not null)
-            {
-                await unitOfWork.RollbackAsync(ct);
-                return stop;
-            }
-
-            appointment = locked;
-        }
-
-        // 同一人物の疑いの印（REQ-103 の7）：印があれば、示されたうえで「この患者で受け付ける」と選んだときだけ作る。
-        var banner = await patients.GetBannerAsync(request.Patient, ct) ?? throw new InvalidOperationException("ロックの下で患者が見えなくなりました。");
-        var linked = banner.ActiveIdentityLinks;
-        if (linked.Count > 0 && !request.Acknowledged)
-        {
-            await unitOfWork.RollbackAsync(ct);
-            return Problem(StatusCodes.Status409Conflict, "identity-link-acknowledgement-required", "同一人物の疑いの印がある患者です。どちらの患者で受け付けるか選んでください", new()
-            {
-                ["linkedPatients"] = linked.Select(l => new { patientId = l.PatientId.Value, patientNumber = l.PatientNumber.ToString() }).ToList(),
-            });
-        }
-
-        // 同じ日・同じ診療科の取り消されていない受付（REQ-103 の4）：理由がなければ知らせて止める。
-        if (request.SameDayReason is null && await store.SameDayEncounterAsync(request.Patient, today, request.Department, ct) is { } sameDay)
-        {
-            await unitOfWork.RollbackAsync(ct);
-            return Problem(StatusCodes.Status409Conflict, "same-day-encounter-exists", "同じ日・同じ診療科の受付があります。続けるときは理由を入れてください", new()
-            {
-                ["existingEncounter"] = new { encounterId = sameDay.Id.Value, acceptedAt = sameDay.AcceptedAt },
-            });
-        }
-
-        var encounter = new EncounterRow
-        {
-            Id = EncounterId.New(),
-            PatientId = request.Patient,
-            ServiceDate = today,
-            AcceptedBy = staff,
-            DepartmentId = request.Department,
-            AttendingPhysician = request.Physician,
-            VisitKind = VisitKinds.Code(request.VisitKind),
-            SameDayReason = request.SameDayReason,
-            IdentityLinkAcknowledged = linked.Count > 0 && request.Acknowledged, // 印がなければ false（5.1節）
-            CreateRequestId = request.RequestId,
-            AppointmentId = request.Appointment,
-        };
-        try
-        {
-            await store.InsertAsync(encounter, ct);
-            if (appointment is not null)
-            {
-                // 6.3節の7：予約に出来事「来院」（この受付を指す）を足す。中身は前の行のまま。監査 appointment_status_changed も積む。
-                await store.Appointments.AppendAsync(appointment, AppointmentCodes.Arrived, AppointmentCodes.Causes.Arrived,
-                    AppointmentStore.Content.Of(appointment.Last), null, null, encounter.Id, ct);
-            }
-        }
-        catch (DbUpdateException ex) when (IsUniqueViolation(ex) && !retried)
-        {
-            // 同じ requestId を別の患者で同時に送った（ロックの行が別々）。やり直して同じ鍵の結果を読み直す（6.0節）。
-            await unitOfWork.RollbackAsync(ct);
-            await unitOfWork.BeginAsync(ct);
-            return await CreateLockedAsync(request, context, store, patients, unitOfWork, retried: true, ct);
-        }
-
-        await unitOfWork.CommitAsync(ct);
-        context.Response.Headers.Location = $"/api/encounters/{encounter.Id}";
-        return Results.Json(new { encounterId = encounter.Id.Value, status = EncounterStatusCodes.Accepted }, statusCode: StatusCodes.Status201Created);
+        var request = new EncounterCreationRequest(EncounterRequestId.From(requestId), patient.Value, department.Value, physician.Value, visitKind, sameDayReason, acknowledged, appointment, revertNoShow);
+        return await CreateLockedAsync(request, context, store, patients, staff, unitOfWork, retried: false, ct);
     }
 
     /// <summary>
-    /// 予約から受付を作る前の確かめ（appointments.md 6.3節の2〜5）。止めるときは応答を返す（呼ぶ側がトランザクションを取り消す）。
-    /// 来院せずで revertNoShow があれば、出来事「来院せずを戻す」を足してから続ける（同じトランザクション。後で止まれば一緒に取り消される）。
+    /// 受付を作る中の処理（<see cref="EncounterCreation.CreateCoreAsync"/>。レセコンの受付から作る口と同じコード。billing-link-m3.md 6.4.1）を呼び、
+    /// 結果を今の窓口の応答に読み替える。窓口の応答・符号・判定の順は変えない。
     /// </summary>
-    private static async Task<(IResult? Stop, AppointmentStore.Locked? Locked)> OpenAppointmentAsync(
-        AppointmentStore appointments, AppointmentId appointmentId, CreateRequest request, DateOnly today, CancellationToken ct)
+    private static async Task<IResult> CreateLockedAsync(
+        EncounterCreationRequest request, HttpContext context, EncounterStore store, IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork,
+        bool retried, CancellationToken ct)
     {
-        var locked = await appointments.LockAsync(appointmentId, ct);
-        if (locked is null)
+        var outcome = await EncounterCreation.CreateCoreAsync(store, patients, staff, store.CurrentStaff, request, ct);
+        switch (outcome)
         {
-            // 存在しない予約と別の医療機関の予約は、同じ本文（予約IDを本文に入れない）。
-            return (Problem(StatusCodes.Status404NotFound, "appointment-not-found", "予約が見つかりません"), null);
-        }
-
-        if (locked.Appointment.PatientId != request.Patient)
-        {
-            // 予約の実際の患者・状態・結び付いた受付を本文に入れない（7.1節）。DB の外部キーでも止まるが、理由の分かる応答を先に返す。
-            return (Problem(StatusCodes.Status409Conflict, "appointment-patient-mismatch", "開いている患者と予約の患者が違います。患者を開き直してください"), null);
-        }
-
-        if (locked.State.ServiceDate != today)
-        {
-            return (Problem(StatusCodes.Status409Conflict, "appointment-not-today", "今日の予約ではないので、この予約から受け付けられません"), null);
-        }
-
-        switch (locked.State.Status)
-        {
-            case AppointmentCodes.Booked:
-                return (null, locked);
-            case AppointmentCodes.NoShow when request.RevertNoShow:
-                await appointments.AppendAsync(locked, AppointmentCodes.Booked, AppointmentCodes.Causes.NoShowReverted, AppointmentStore.Content.Of(locked.Last), null, null, ct);
-                return (null, await appointments.LockAsync(appointmentId, ct));
-            case AppointmentCodes.NoShow:
-                return (Problem(StatusCodes.Status409Conflict, "appointment-noshow", "来院せずにした予約です。来院せずを戻して受け付けるか確かめてください"), null);
-            case AppointmentCodes.Arrived or AppointmentCodes.Fulfilled:
-                // 同じ予約から2つ目の受付を作らない。結び付いた受付IDを返す（6.3節の5）。
-                return (Problem(StatusCodes.Status409Conflict, "appointment-already-arrived", "この予約からは既に受け付けています", new()
-                {
-                    ["encounterId"] = locked.Last.EncounterId,
-                }), null);
-            case AppointmentCodes.Cancelled:
-                return (Problem(StatusCodes.Status409Conflict, "appointment-cancelled", "取り消した予約からは受け付けられません"), null);
+            case EncounterCreationOutcome.Created created:
+                await unitOfWork.CommitAsync(ct);
+                context.Response.Headers.Location = $"/api/encounters/{created.Encounter}";
+                return Results.Json(new { encounterId = created.Encounter.Value, status = EncounterStatusCodes.Accepted }, statusCode: StatusCodes.Status201Created);
+            case EncounterCreationOutcome.SameRequest same:
+                // 同じ requestId・同じ中身：200（新しく作らない・監査を足さない）。書いたのはロックの行の回数だけなので残さない。
+                var status = await store.Db.States.AsNoTracking().Where(s => s.EncounterId == same.Encounter).Select(s => s.Status).SingleAsync(ct);
+                await unitOfWork.RollbackAsync(ct);
+                return Results.Ok(new { encounterId = same.Encounter.Value, status });
+            case EncounterCreationOutcome.RetryRequired when !retried:
+                // 同じ requestId を別の患者で同時に送った（ロックの行が別々）。やり直して同じ鍵の結果を読み直す（6.0節）。
+                await unitOfWork.RollbackAsync(ct);
+                await unitOfWork.BeginAsync(ct);
+                return await CreateLockedAsync(request, context, store, patients, staff, unitOfWork, retried: true, ct);
+            case EncounterCreationOutcome.RetryRequired:
+                throw new InvalidOperationException("受付の作成のやり直しでも一意制約に当たりました。");
+            case EncounterCreationOutcome.Rejected rejected:
+                await unitOfWork.RollbackAsync(ct);
+                return RejectionResult(rejected);
             default:
-                throw new InvalidOperationException("予約の状態の符号が想定外です。");
+                throw new InvalidOperationException("受付の作成の結果が想定外です。");
         }
     }
 
-    /// <summary>同じ requestId の受付がある。中身が同じなら 200（新しく作らない・監査を足さない）、違えば 409 request-id-reused（1回目の結果を返さない）。</summary>
-    private static async Task<IResult> SameRequestAsync(EncounterStore store, IUnitOfWork unitOfWork, EncounterRow existing, CreateRequest request, CancellationToken ct)
+    /// <summary>受付を作れなかった理由を、窓口の応答（符号・状態・本文の項目）にする。レセコンの受付から作る口も同じ符号を使う（6.4.1 の手順10）。</summary>
+    internal static IResult RejectionResult(EncounterCreationOutcome.Rejected rejected, IReadOnlyDictionary<string, object?>? more = null)
     {
-        var same = existing.PatientId == request.Patient
-            && existing.AppointmentId == request.Appointment
-            && existing.DepartmentId == request.Department
-            && existing.AttendingPhysician == request.Physician
-            && existing.VisitKind == VisitKinds.Code(request.VisitKind)
-            && string.Equals(existing.SameDayReason, request.SameDayReason, StringComparison.Ordinal);
-        if (!same)
+        ArgumentNullException.ThrowIfNull(rejected);
+        Dictionary<string, object?>? Extra()
         {
-            await unitOfWork.RollbackAsync(ct);
-            return Problem(StatusCodes.Status409Conflict, "request-id-reused", "この受付は既に別の内容で受け付けています");
+            if (rejected.Extra is null && more is null)
+            {
+                return null;
+            }
+
+            var extra = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var (key, value) in rejected.Extra ?? new Dictionary<string, object?>())
+            {
+                extra[key] = value;
+            }
+
+            foreach (var (key, value) in more ?? new Dictionary<string, object?>())
+            {
+                extra[key] = value;
+            }
+
+            return extra;
         }
 
-        var status = await store.Db.States.AsNoTracking().Where(s => s.EncounterId == existing.Id).Select(s => s.Status).SingleAsync(ct);
-        await unitOfWork.RollbackAsync(ct); // 書いたのはロックの行の回数だけ。残さない
-        return Results.Ok(new { encounterId = existing.Id.Value, status });
+        return rejected.Reason switch
+        {
+            EncounterCreationRejection.RequestIdReused => Problem(StatusCodes.Status409Conflict, "request-id-reused", "この受付は既に別の内容で受け付けています"),
+            EncounterCreationRejection.DepartmentUnavailable => Invalid("departmentId", "診療科が見つからないか、使えません"),
+            EncounterCreationRejection.PhysicianUnavailable => Invalid("attendingPhysician", "担当医が見つからないか、医師ではありません"),
+            EncounterCreationRejection.IdentityLinkAcknowledgementRequired => Problem(StatusCodes.Status409Conflict, "identity-link-acknowledgement-required",
+                "同一人物の疑いの印がある患者です。どちらの患者で受け付けるか選んでください", Extra()),
+            EncounterCreationRejection.SameDayEncounterExists => Problem(StatusCodes.Status409Conflict, "same-day-encounter-exists",
+                "同じ日・同じ診療科の受付があります。続けるときは理由を入れてください", Extra()),
+            // 存在しない予約と別の医療機関の予約は、同じ本文（予約IDを本文に入れない）。
+            EncounterCreationRejection.AppointmentNotFound => Problem(StatusCodes.Status404NotFound, "appointment-not-found", "予約が見つかりません"),
+            EncounterCreationRejection.AppointmentPatientMismatch => Problem(StatusCodes.Status409Conflict, "appointment-patient-mismatch", "開いている患者と予約の患者が違います。患者を開き直してください"),
+            EncounterCreationRejection.AppointmentNotToday => Problem(StatusCodes.Status409Conflict, "appointment-not-today", "今日の予約ではないので、この予約から受け付けられません"),
+            EncounterCreationRejection.AppointmentNoShow => Problem(StatusCodes.Status409Conflict, "appointment-noshow", "来院せずにした予約です。来院せずを戻して受け付けるか確かめてください"),
+            EncounterCreationRejection.AppointmentAlreadyArrived => Problem(StatusCodes.Status409Conflict, "appointment-already-arrived", "この予約からは既に受け付けています", Extra()),
+            EncounterCreationRejection.AppointmentCancelled => Problem(StatusCodes.Status409Conflict, "appointment-cancelled", "取り消した予約からは受け付けられません"),
+            _ => throw new InvalidOperationException("受付を作れなかった理由が想定外です。"),
+        };
     }
 
     // ---- 受付一覧 ----
@@ -445,8 +367,10 @@ internal static class ReceptionEndpoints
             BillingLinkStatus.Accepted => "accepted",
             BillingLinkStatus.Rejected => "rejected",
             BillingLinkStatus.Unknown => "unknown",
+            BillingLinkStatus.Conflict => "conflict",
             _ => throw new ArgumentOutOfRangeException(nameof(view)),
         },
+        differentItems = view.DifferentItems,
         previousAttemptNotDelivered = view.PreviousAttemptNotDelivered,
         rejectionCategory = view.RejectionCategory switch
         {
@@ -458,6 +382,11 @@ internal static class ReceptionEndpoints
         },
         needsInquiry = view.NeedsInquiry,
         sameDayVisitSubmittedElsewhere = view.SameDayVisitSubmittedElsewhere,
+
+        // 会計連携の形と結び付けの有無、不明の原因（billing-link-m3-ui.md 6.1・10節の2・5）。
+        mode = view.Mode == BillingLinkMode.ReceiptVisitLink ? "receipt_visit_link" : "submission",
+        linked = view.Linked,
+        unknownCause = view.UnknownCause,
     };
 
     // ---- 受付1件 ----

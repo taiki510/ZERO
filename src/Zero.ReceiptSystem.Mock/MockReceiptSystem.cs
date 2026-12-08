@@ -32,6 +32,9 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
     /// <summary>知る符号を入れていない医療機関が知る符号（開発の環境の組み立てだけが入れる。既定は空＝何も知らない）。</summary>
     private volatile KnownCodes _everyTenant = KnownCodes.None;
 
+    /// <summary>どの医療機関でも、ある日に初めて触れられたときに置く受付（開発の環境の組み立てだけが入れる。既定は空。billing-link-m3.md 6.6）。</summary>
+    private volatile IReadOnlyList<MockPlacedVisit> _placedForEveryTenant = [];
+
     private int _arranged;
 
     public async Task<ReceiptSubmitOutcome> SubmitVisitAsync(ReceiptVisitSubmission submission, CancellationToken cancellationToken)
@@ -40,6 +43,7 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
         cancellationToken.ThrowIfCancellationRequested(); // 合図の後に相手へ新しく送り始めない（10.3 の C9）
         var number = submission.Patient.Value ?? throw new ArgumentException("患者番号が検証を経ていません。", nameof(submission));
         var memory = For(submission.Tenant);
+        memory.Place(submission.ServiceDate, _placedForEveryTenant);
 
         if (InRange(number, "9901"))
         {
@@ -117,6 +121,7 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
         cancellationToken.ThrowIfCancellationRequested();
         var number = query.Patient.Value ?? throw new ArgumentException("患者番号が検証を経ていません。", nameof(query));
         var memory = For(query.Tenant);
+        memory.Place(query.ServiceDate, _placedForEveryTenant);
 
         if (InRange(number, "9901"))
         {
@@ -135,7 +140,14 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
     {
         ArgumentNullException.ThrowIfNull(query);
         cancellationToken.ThrowIfCancellationRequested(); // 合図の後に一覧を読まない（10.3 の C9）
-        return Task.FromResult<ReceiptVisitListOutcome>(new ReceiptVisitListOutcome.Listed(For(query.Tenant).List(query.ServiceDate)));
+        var memory = For(query.Tenant);
+        memory.Place(query.ServiceDate, _placedForEveryTenant);
+        if (memory.ListFailure(query.ServiceDate) is { } cause)
+        {
+            return Task.FromResult<ReceiptVisitListOutcome>(new ReceiptVisitListOutcome.Unknown(cause, null)); // 試験の故障（その医療機関・その日だけ）
+        }
+
+        return Task.FromResult<ReceiptVisitListOutcome>(new ReceiptVisitListOutcome.Listed(memory.List(query.ServiceDate)));
     }
 
     /// <summary>
@@ -156,6 +168,8 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
     // ---- MockReceiptSystemControl から使う（同じアセンブリの中だけ） ----
 
     internal void KnowForEveryTenant(KnownCodes codes) => _everyTenant = codes;
+
+    internal void PlaceForEveryTenant(IReadOnlyList<MockPlacedVisit> visits) => _placedForEveryTenant = visits;
 
     internal void Know(TenantId tenant, KnownCodes codes) => For(tenant).Know(codes);
 
@@ -222,6 +236,8 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
         private readonly HashSet<(string Number, Operation Operation)> _seen = [];
         private readonly HashSet<string> _factsMissing = new(StringComparer.Ordinal);
         private readonly Dictionary<DateOnly, int> _serials = [];
+        private readonly Dictionary<DateOnly, UnknownCause> _listFailures = [];
+        private readonly HashSet<DateOnly> _placed = [];
         private KnownCodes? _known;
         private int _pending;
 
@@ -248,6 +264,58 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
                     : new KnownCodes(
                         new HashSet<string>(_known.Physicians.Concat(codes.Physicians), StringComparer.Ordinal),
                         new HashSet<string>(_known.Departments.Concat(codes.Departments), StringComparer.Ordinal));
+            }
+        }
+
+        /// <summary>その日に初めて触れられたなら、決まった受付を置く（識別子は患者番号と日付から決まる。billing-link-m3.md 6.6）。</summary>
+        public void Place(DateOnly date, IReadOnlyList<MockPlacedVisit> visits)
+        {
+            if (visits.Count == 0)
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                if (!_placed.Add(date))
+                {
+                    return;
+                }
+
+                foreach (var visit in visits)
+                {
+                    var text = string.Create(CultureInfo.InvariantCulture, $"dev-{visit.Patient.Value}-{date:yyyyMMdd}");
+                    var reference = ExternalVisitRef.TryParse(text, out var parsed) ? parsed : throw new InvalidOperationException("模擬の相手の識別子の形が誤っています。");
+                    _entries.Add(new Entry
+                    {
+                        Reference = reference, Patient = visit.Patient, ServiceDate = date, Department = visit.Department, Physician = visit.Physician,
+                        VisitTime = visit.VisitTime, Identity = visit.Identity,
+                    });
+                }
+            }
+        }
+
+        public void FailList(DateOnly date, UnknownCause cause)
+        {
+            lock (_gate)
+            {
+                _listFailures[date] = cause;
+            }
+        }
+
+        public void RestoreList(DateOnly date)
+        {
+            lock (_gate)
+            {
+                _listFailures.Remove(date);
+            }
+        }
+
+        public UnknownCause? ListFailure(DateOnly date)
+        {
+            lock (_gate)
+            {
+                return _listFailures.TryGetValue(date, out var cause) ? cause : null;
             }
         }
 
@@ -317,12 +385,12 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
             }
         }
 
-        /// <summary>同じ鍵に数える受付（取り消されていない、会計前・同じ保険組合せ）があるか。</summary>
-        public bool HasCountedVisit(string number, DateOnly date, string department)
+        /// <summary>同じ鍵・同じ受付時刻（分）に数える受付があるか（レセコンの受付画面の二度押し）。</summary>
+        public bool HasCountedVisitAt(string number, DateOnly date, string department, TimeOnly time)
         {
             lock (_gate)
             {
-                return _entries.Any(e => e.Alive && !e.NotCountedForDuplicates && e.OnKey(number, date, department));
+                return _entries.Any(e => e.Alive && !e.NotCountedForDuplicates && e.OnKey(number, date, department) && Minute(e.VisitTime) == Minute(time));
             }
         }
 
@@ -335,25 +403,27 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
         }
 
         /// <summary>
-        /// 照会（billing-link-m3.md 5節）。識別子があれば、この医療機関の取り消されていない受付の中だけでそれを探す（なければ NotFound）。
-        /// 識別子の受付が別の患者・診療日のものなら、Found にせず Unknown(AmbiguousMatch)（どの受付が ZERO の送信のものか言い切れない）。
-        /// 識別子がなければ鍵で探し、1件ならそれ、複数なら受付時刻で1件に絞る。絞れなければ Unknown(AmbiguousMatch)。
+        /// 照会（billing-link-m3.md 5節・6.6）。識別子があり、この医療機関の取り消されていない受付で、照会の患者番号・診療日・診療科と合えばそれを返す。
+        /// 別の患者・診療日の受付なら Unknown(AmbiguousMatch)。診療科だけが違う・ない（取り消された）ときは、識別子がないときと同じく鍵で探す。鍵の受付が1件ならそれ、複数なら受付時刻（分の単位。6.2.1）で1件に絞る。
+        /// 絞れなければ Unknown(AmbiguousMatch)。
         /// </summary>
         public ReceiptInquiryOutcome Find(string number, DateOnly date, string? department, TimeOnly visitTime, string? knownRef)
         {
             lock (_gate)
             {
-                if (knownRef is not null)
+                if (knownRef is not null && _entries.FirstOrDefault(e => e.Alive && e.Reference.Value == knownRef) is { } byRef)
                 {
-                    var byRef = _entries.FirstOrDefault(e => e.Alive && e.Reference.Value == knownRef);
-                    if (byRef is null)
+                    if (byRef.OnKey(number, date, department))
                     {
-                        return new ReceiptInquiryOutcome.NotFound();
+                        return new ReceiptInquiryOutcome.Found(byRef.Reference, byRef.Facts());
                     }
 
-                    return byRef.Patient.Value == number && byRef.ServiceDate == date
-                        ? new ReceiptInquiryOutcome.Found(byRef.Reference, byRef.Facts())
-                        : new ReceiptInquiryOutcome.Unknown(UnknownCause.AmbiguousMatch, null);
+                    // 別の患者・診療日の受付の識別子なら、Found にせず Unknown（患者の取り違えは内容の比べでは気づけない。PR #457 の臨床安全の推奨1）。
+                    // 同じ患者・診療日で診療科だけが違うなら、識別子がないときと同じく鍵で探す（6.6）。
+                    if (byRef.Patient.Value != number || byRef.ServiceDate != date)
+                    {
+                        return new ReceiptInquiryOutcome.Unknown(UnknownCause.AmbiguousMatch, null);
+                    }
                 }
 
                 var onKey = _entries.Where(e => e.Alive && e.OnKey(number, date, department)).ToList();
@@ -362,12 +432,15 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
                     return new ReceiptInquiryOutcome.NotFound();
                 }
 
-                var chosen = onKey.Count == 1 ? onKey : onKey.Where(e => e.VisitTime == visitTime).ToList();
+                var minute = Minute(visitTime);
+                var chosen = onKey.Count == 1 ? onKey : onKey.Where(e => Minute(e.VisitTime) == minute).ToList();
                 return chosen.Count == 1
                     ? new ReceiptInquiryOutcome.Found(chosen[0].Reference, chosen[0].Facts())
                     : new ReceiptInquiryOutcome.Unknown(UnknownCause.AmbiguousMatch, null);
             }
         }
+
+        private static TimeOnly Minute(TimeOnly time) => new(time.Hour, time.Minute, 0);
 
         /// <summary>その日の取り消されていない受付（会計済みも含む。一覧に出さない故障の受付は除く）。並びは識別子の順（診療日・通し番号の順）。</summary>
         public IReadOnlyList<ReceiptVisitListItem> List(DateOnly date)
@@ -434,6 +507,7 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
                 _received.Clear();
                 _seen.Clear();
                 _factsMissing.Clear();
+                _listFailures.Clear();
             }
         }
 
@@ -453,6 +527,13 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
     }
 }
 
+/// <summary>開発の環境で、どの医療機関にも置くレセコンの側の受付（<see cref="MockReceiptSystemControl.PlaceForEveryTenant"/>）。架空の値だけ。</summary>
+public sealed record MockPlacedVisit(
+    ExternalPatientNumber Patient, ReceiptDepartmentCode Department, TimeOnly VisitTime, ReceiptPhysicianCode Physician, ReceiptPatientIdentity? Identity)
+{
+    public override string ToString() => "MockPlacedVisit(***)";
+}
+
 /// <summary>
 /// 模擬の相手が受け付けた来院（試験が、送った値が受付・対応の値と一致することを確かめるため。visit-flow.md 7.5）。
 /// ToString は受付のIDだけを出す（患者番号をログに出さない。billing-link.md 9節）。
@@ -464,6 +545,9 @@ public sealed record ReceivedVisit(
     Guid Encounter, ExternalPatientNumber Patient, DateOnly ServiceDate, TimeOnly VisitTime, ReceiptDepartmentCode Department, StaffId AttendingPhysician,
     ReceiptPhysicianCode Physician, ReceiptVisitKind VisitKind, int FinalizedRecordCount, ExternalVisitRef Reference)
 {
+    /// <summary>受け取った受付時刻の分までの文字（HH:mm。送る受付時刻は分の単位。billing-link-m3.md 6.2.1）。試験が時刻の型に頼らずに照らすため。</summary>
+    public string VisitMinuteText => VisitTime.ToString("HH:mm", CultureInfo.InvariantCulture);
+
     private bool PrintMembers(StringBuilder builder)
     {
         builder.Append("Encounter = ").Append(Encounter); // 受付のIDだけ（患者番号・診療日・受付時刻・診療科・医師コード・相手の識別子は出さない）

@@ -132,10 +132,11 @@ public sealed class Issue427ImplementationTests : Issue427Base
 
     [Theory]
     [Trait("Req", "REQ-501-1")]
-    [InlineData("2026-12-08T14:59:59.999Z", "23:59:59")] // 東京の 23:59:59（端数は切り捨て）
+    // 受付時刻は分の単位（秒を0）にする（billing-link-m3.md 6.2.1。#429 で「秒まで」から変えた。日付をまたぐ・+9 時間の確かめはそのまま）。
+    [InlineData("2026-12-08T14:59:59.999Z", "23:59:00")] // 東京の 23:59（秒は0）
     [InlineData("2026-12-08T15:00:00Z", "00:00:00")] // 東京では翌日の 0 時
-    [InlineData("2026-12-08T00:00:17.5+09:00", "00:00:17")]
-    [InlineData("2026-06-30T23:55:17Z", "08:55:17")] // 夏でも +9 時間（日本は夏時間がない）
+    [InlineData("2026-12-08T00:00:17.5+09:00", "00:00:00")]
+    [InlineData("2026-06-30T23:55:17Z", "08:55:00")] // 夏でも +9 時間（日本は夏時間がない）
     public void REQ501_1_the_visit_time_is_the_accept_time_in_tokyo_to_the_second_even_across_midnight(string acceptedAt, string expected)
     {
         var accepted = DateTimeOffset.Parse(acceptedAt, System.Globalization.CultureInfo.InvariantCulture);

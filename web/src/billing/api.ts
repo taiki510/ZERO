@@ -37,9 +37,9 @@ function list(value: unknown): unknown[] {
 export type AttemptMode = 'send' | 'inquire'
 
 /** 試行の結果の分類（billing-link.md 5.2節。結果がなければ null）。 */
-export type AttemptOutcome = 'accepted' | 'rejected' | 'auth_failure' | 'other_terminal_in_use' | 'not_delivered' | 'unknown' | 'found' | 'not_found'
+export type AttemptOutcome = 'accepted' | 'rejected' | 'auth_failure' | 'other_terminal_in_use' | 'not_delivered' | 'unknown' | 'found' | 'found_different' | 'not_found'
 
-const outcomes: readonly string[] = ['accepted', 'rejected', 'auth_failure', 'other_terminal_in_use', 'not_delivered', 'unknown', 'found', 'not_found']
+const outcomes: readonly string[] = ['accepted', 'rejected', 'auth_failure', 'other_terminal_in_use', 'not_delivered', 'unknown', 'found', 'found_different', 'not_found']
 
 export type Attempt = {
   readonly attemptNumber: number
@@ -48,6 +48,8 @@ export type Attempt = {
   readonly finishedAt: string | null
   readonly outcome: AttemptOutcome | null
   readonly errorCode: string | null
+  /** 不明の原因（encounter_already_linked など）。 */
+  readonly unknownCause: string | null
 }
 
 function attempt(value: unknown): Attempt {
@@ -63,6 +65,7 @@ function attempt(value: unknown): Attempt {
     finishedAt: optStr(r.finishedAt, '終了の時刻'),
     outcome: (o ?? null) as AttemptOutcome | null,
     errorCode: optStr(r.errorCode, 'レセコンの符号'),
+    unknownCause: optStr(r.unknownCause, '不明の原因'),
   }
 }
 
@@ -76,16 +79,36 @@ export type BillingState = BillingView & {
 
 export function parseState(value: unknown): BillingState {
   const r = rec(value)
+  const last = r.lastAttempt === null || r.lastAttempt === undefined ? null : attempt(r.lastAttempt)
+  const view = parseBillingView(r)
   return {
-    ...parseBillingView(r),
+    ...view,
+    // 不明の原因は状態の最後の試行から読む（billing-link-m3-ui.md 10節の5）。
+    unknownCause: view.status === 'unknown' ? (last?.unknownCause ?? view.unknownCause) : null,
     submissionId: optStr(r.submissionId, '送信の識別子'),
-    lastAttempt: r.lastAttempt === null || r.lastAttempt === undefined ? null : attempt(r.lastAttempt),
+    lastAttempt: last,
     externalVisitRef: optStr(r.externalVisitRef, 'レセコンの受付'),
     serverNow: str(r.serverNow, 'サーバーの時刻'),
   }
 }
 
-export type Ledger = { readonly state: BillingState; readonly attempts: readonly Attempt[] }
+/** 受付の結び付け（画面B に出す中身。billing-link-m3-ui.md 6.2・10節の2）。 */
+export type VisitLink = { readonly externalVisitRef: string; readonly owner: 'zero' | 'receipt_system'; readonly linkedAt: string; readonly linkedBy: StaffRef }
+
+export type Ledger = { readonly state: BillingState; readonly attempts: readonly Attempt[]; readonly visitLink: VisitLink | null }
+
+function visitLink(value: unknown): VisitLink | null {
+  if (value === null || value === undefined) return null
+  const r = rec(value)
+  const by = rec(r.linkedBy)
+  if (r.owner !== 'zero' && r.owner !== 'receipt_system') throw new UnexpectedResponseError('結び付けの持ち主の形が違います')
+  return {
+    externalVisitRef: str(r.externalVisitRef, 'レセコンの受付'),
+    owner: r.owner,
+    linkedAt: str(r.linkedAt, '結び付けた日時'),
+    linkedBy: { staffId: str(by.staffId, '職員ID'), displayName: typeof by.displayName === 'string' ? by.displayName : null },
+  }
+}
 
 /** レセコンの患者番号の対応（visit-flow.md 7.3節。M2.5 は常に not_verified）。 */
 export type PatientLink = {
@@ -121,7 +144,10 @@ export function normalizeExternalNumber(value: string): string {
 export function fetchLedger(encounterId: string): Promise<ApiResult<Ledger>> {
   return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/billing-submissions`, (v) => {
     const r = rec(v)
-    return { state: parseState(r.state), attempts: list(r.attempts).map(attempt) }
+    const link = visitLink(r.visitLink)
+    // 会計連携の形と結び付けの有無は、台帳の応答の値で決める（サーバーが受付ごとに決める。10節の2）。
+    const state = { ...parseState(r.state), mode: r.mode === 'receipt_visit_link' ? ('receipt_visit_link' as const) : ('submission' as const), linked: link !== null }
+    return { state, attempts: list(r.attempts).map(attempt), visitLink: link }
   })
 }
 

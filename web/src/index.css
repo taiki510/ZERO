@@ -295,6 +295,11 @@ fieldset.plain {
   flex: 1;
 }
 
+/* 相違の2つ目の操作（送り直し）。重い方を間を空けて後ろに置く（billing-link-m3-ui.md 6.2、UI-2-6）。 */
+.billing-secondary-action {
+  margin-left: 2rem;
+}
+
 button.primary {
   font-weight: 700;
 }
