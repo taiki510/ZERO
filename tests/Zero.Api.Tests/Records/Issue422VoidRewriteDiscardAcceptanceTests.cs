@@ -365,6 +365,98 @@ public sealed class Issue422VoidRewriteDiscardAcceptanceTests : Issue422TestBase
     [Fact]
     [Trait("Req", "REQ-323-4")]
     [Trait("Hazard", "HZ-108")]
+    [Trait("Hazard", "HZ-103")]
+    public async Task HZ108_REQ323_4_a_record_corrected_before_voiding_is_rewritten_from_the_voided_latest_version_not_version_1()
+    {
+        // P1' の記録を一度訂正（版2）した後、取消して P1 に書き直す。写すのは取消したときの版（版2）。版1を写すと、訂正の前の誤りが P1 の下書きに入る（6.4 の手順6）
+        var m = await MixupAsync();
+        var at2 = (await AcceptedAtInDbAsync(m.P1bEncounter)).AddSeconds(1);
+        var v2 = await CorrectAllFieldsOkAsync(m.S.Physician, m.WrongRecord, m.P1b, m.P1bEncounter, m.WrongVersion,
+            "架空の理由：数値の誤記", "版2の訴え", "版2の所見：120/80", "版2の評価", "版2の計画", at2);
+        var v1 = await VoidVersionContentAsync(m.WrongVersion);
+        var v2Content = await VoidVersionContentAsync(v2);
+        await VoidOkAsync(m.S.Physician, m.WrongRecord, m.P1b, m.P1bEncounter, v2);
+
+        var (newRecord, _) = await RewriteOkAsync(m.S.Physician, m.P1Encounter, m.P1, m.WrongRecord);
+
+        var draft = Assert.Single((await ListRecordsOkAsync(m.S.Physician, m.P1Encounter))["myDrafts"]!.AsArray())!;
+        Assert.Equal(newRecord, (string)draft["recordId"]!);
+        Assert.Equal(v2Content.S, (string)draft["subjective"]!);
+        Assert.Equal(v2Content.O, (string)draft["objective"]!);
+        Assert.Equal(v2Content.A, (string)draft["assessment"]!);
+        Assert.Equal(v2Content.P, (string)draft["plan"]!);
+        Assert.Equal(v2Content.ClinicalAt, draft["clinicalAt"]!.GetValue<DateTimeOffset>());
+        // 版1の値ではない
+        Assert.NotEqual(v1.S, (string)draft["subjective"]!);
+        Assert.NotEqual(v1.O, (string)draft["objective"]!);
+        Assert.NotEqual(v1.ClinicalAt, draft["clinicalAt"]!.GetValue<DateTimeOffset>());
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-323-4")]
+    [Trait("Hazard", "HZ-108")]
+    [Trait("Hazard", "HZ-010")]
+    public async Task HZ108_HZ010_each_rewrite_candidate_row_shows_the_patient_number_name_and_birth_date_of_that_records_own_patient()
+    {
+        // 候補が複数あるとき、行の記録の ID と別の患者の番号・氏名・生年月日が組み合わさって出ると、別人の記録を写してしまう。氏名・生年月日が違う3人で、行ごとに突き合わせる
+        var s = await SetUpReceptionAsync();
+        var p1 = await RegisterOkAsync(s.Clerk, Person(1));
+        var people = new List<(Registered Patient, string Name, string BirthDate, string Record)>();
+        foreach (var (i, name) in new[] { (2, "試験　次郎"), (3, "検証　花子"), (4, "仮想　三郎") })
+        {
+            var body = Person(i);
+            body["name"] = name;
+            var patient = await RegisterOkAsync(s.Clerk, body);
+            var (e, r, v) = await FinalizedRecordOnNewEncounterAsync(s, patient.Id, $"記録{i}");
+            await VoidOkAsync(s.Physician, r, patient.Id, e, v);
+            people.Add((patient, name, (string)body["birthDate"]!, r));
+        }
+        var e1 = await CreateOkAsync(s.Clerk, CreateBody(p1.Id, s));
+
+        var response = await RewriteSourcesAsync(s.Physician, e1);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var items = (await JsonOf(response))!["items"]!.AsArray();
+        Assert.Equal(people.Count, items.Count);
+        foreach (var person in people)
+        {
+            var row = Assert.Single(items, x => (string)x!["recordId"]! == person.Record)!;
+            Assert.Equal(person.Patient.Number, (string)row["patient"]!["patientNumber"]!);
+            Assert.Equal(person.Name, (string)row["patient"]!["name"]!);
+            Assert.Equal(person.BirthDate, (string)row["patient"]!["birthDate"]!);
+            // ほかの候補の患者の値を含まない
+            var rowText = row.ToJsonString();
+            foreach (var other in people.Where(o => o.Record != person.Record))
+            {
+                Assert.DoesNotContain(other.Name, rowText, StringComparison.Ordinal);
+                Assert.NotEqual(other.BirthDate, (string)row["patient"]!["birthDate"]!);
+            }
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-323-4")]
+    [Trait("Hazard", "HZ-108")]
+    public async Task HZ108_REQ323_4_a_rewrite_draft_whose_clinical_at_was_moved_to_another_day_is_refused_at_finalize_and_adds_no_version()
+    {
+        // 書き直しの下書きの診療の日時を別の日に打ち直した場合の2つ目の守り（3.4.1。確定の条件 clinical-at-outside-service-date）
+        var m = await MixupAsync();
+        await VoidOkAsync(m.S.Physician, m.WrongRecord, m.P1b, m.P1bEncounter, m.WrongVersion);
+        var (newRecord, revision) = await RewriteOkAsync(m.S.Physician, m.P1Encounter, m.P1, m.WrongRecord);
+        var otherDay = (await AcceptedAtInDbAsync(m.P1Encounter)).AddDays(3);
+
+        var save = await SaveAsync(m.S.Physician, newRecord, SaveBody(m.P1, m.P1Encounter, revision, "書き直し", "所見", "評価", "計画", otherDay));
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+        revision = (int)(await JsonOf(save))!["revision"]!;
+
+        var refused = await FinalizeAsync(m.S.Physician, newRecord, m.P1, m.P1Encounter, revision);
+        await AssertProblemAsync(refused, HttpStatusCode.BadRequest, "clinical-at-outside-service-date");
+        Assert.Equal(1, await CountVersionsAsync(m.S.Tenant)); // P1' の版1だけ
+        Assert.Equal("accepted", await StatusOfAsync(m.S.Clerk, m.P1Encounter));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-323-4")]
+    [Trait("Hazard", "HZ-108")]
     public async Task HZ108_REQ323_4_rewriting_into_an_encounter_of_the_same_patient_is_409_and_not_a_candidate()
     {
         var m = await MixupAsync();

@@ -121,6 +121,21 @@ public abstract class Issue422TestBase : RecordsTestBase
         return (string)JsonNode.Parse(body)!["versionId"]!;
     }
 
+    /// <summary>訂正を作り、4欄と診療の日時を全部変えて確定し、新しい版の ID を返す（最新の版の写しを確かめる試験用）。</summary>
+    protected async Task<string> CorrectAllFieldsOkAsync(Browser browser, string recordId, string patientId, string encounterId, string baseVersionId,
+        string reason, string s, string o, string a, string p, DateTimeOffset clinicalAt)
+    {
+        var (_, revision) = await StartCorrectionOkAsync(browser, recordId, patientId, encounterId, baseVersionId);
+        var save = await SaveAsync(browser, recordId, await CorrectionSaveBodyAsync(patientId, encounterId, revision, reason, s, o, a, p, clinicalAt));
+        var saved = await save.Content.ReadAsStringAsync(Ct);
+        Assert.True(save.StatusCode == HttpStatusCode.OK, $"訂正の保存が {(int)save.StatusCode}: {saved}");
+        revision = (int)JsonNode.Parse(saved)!["revision"]!;
+        var response = await FinalizeAsync(browser, recordId, patientId, encounterId, revision);
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"訂正の確定が {(int)response.StatusCode}: {body}");
+        return (string)JsonNode.Parse(body)!["versionId"]!;
+    }
+
     // ---------- 取消（6.3） ----------
 
     protected static Task<HttpResponseMessage> VoidAsync(Browser browser, string recordId, string patientId, string encounterId, string versionId, string? reason,

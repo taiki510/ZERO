@@ -97,6 +97,34 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
         Assert.Equal(3L, await CountAdminAsync("SELECT count(*) FROM records.record_version WHERE record_id = @r", ("r", Guid.Parse(f.RecordId))));
     }
 
+    [Fact]
+    [Trait("Req", "REQ-321-1")]
+    [Trait("Hazard", "HZ-103")]
+    public async Task HZ103_REQ321_1_a_correction_draft_after_a_correction_copies_the_latest_version_2_in_every_field_not_version_1()
+    {
+        // 版2で4欄と診療の日時を全部変えた後の訂正の下書きは、最新の版（版2）の写し。版1の写しだと、版2の訂正が気づかれずに戻る（6.1 の手順8）
+        var f = await OneFinalizedAsync("版1の訴え");
+        var at1 = await AcceptedAtInDbAsync(f.EncounterId);
+        var at2 = at1.AddSeconds(1);
+        var v2 = await CorrectAllFieldsOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, f.VersionId,
+            "架空の理由：全部直した", "版2の訴え", "版2の所見：120/80", "版2の評価", "版2の計画", at2);
+        var v2Json = JsonNode.Parse(await VersionRowAsync(v2))!;
+        var v1Json = JsonNode.Parse(await VersionRowAsync(f.VersionId))!;
+        Assert.NotEqual((string)v1Json["objective"]!, (string)v2Json["objective"]!); // 前提：版1と版2は違う
+
+        var (n, _) = await StartCorrectionOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, v2);
+        Assert.Equal(3, n);
+
+        var draft = Assert.Single((await ListRecordsOkAsync(f.S.Physician, f.EncounterId))["myDrafts"]!.AsArray())!;
+        Assert.Equal("版2の訴え", (string)draft["subjective"]!);
+        Assert.Equal("版2の所見：120/80", (string)draft["objective"]!);
+        Assert.Equal("版2の評価", (string)draft["assessment"]!);
+        Assert.Equal("版2の計画", (string)draft["plan"]!);
+        Assert.Equal(v2Json["clinical_at"]!.GetValue<DateTimeOffset>(), draft["clinicalAt"]!.GetValue<DateTimeOffset>());
+        Assert.NotEqual(v1Json["clinical_at"]!.GetValue<DateTimeOffset>(), draft["clinicalAt"]!.GetValue<DateTimeOffset>());
+        Assert.NotEqual((string)v1Json["subjective"]!, (string)draft["subjective"]!);
+    }
+
     // ---------- REQ-321 の3：理由が空・空白だけ・NULL では確定できない ----------
 
     [Theory]
