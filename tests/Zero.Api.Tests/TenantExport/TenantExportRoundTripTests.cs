@@ -33,9 +33,12 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         // 予約（#345。appointments.md 5.3 で「書き出す」と決めた2つの表。項目の名前は、ほかの表と同じく列の名前を camelCase にしたもの（推測））
         ["reception/appointment.ndjson"] = ["id", "patientId", "createdAt", "createdBy", "identityLinkAcknowledged", "createRequestId"],
         ["reception/appointment_event.ndjson"] = ["id", "appointmentId", "sequence", "previousSequence", "fromStatus", "toStatus", "cause", "serviceDate", "startTime", "durationMinutes", "departmentId", "attendingPhysician", "kind", "memo", "encounterId", "cancelReasonKind", "reason", "changedAt", "changedBy"],
-        ["records/clinical_record.ndjson"] = ["id", "patientId", "recordContext", "encounterId", "recordType", "author", "createdAt", "createRequestId"],
-        ["records/record_draft.ndjson"] = ["recordId", "versionNumber", "patientId", "author", "subjective", "objective", "assessment", "plan", "clinicalAt", "revision", "lastDraftedAt", "finalizedVersionId"],
-        ["records/record_version.ndjson"] = ["id", "recordId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "subjective", "objective", "assessment", "plan", "clinicalAt", "lastDraftedAt", "author", "finalizedAt", "finalizedBy", "patientDemographicsVersion", "finalizedFromRevision", "finalizeRequestId"],
+        // #422（record-corrections.md 5.2・5.3・13節）で足した列と表。項目の名前は列の名前を camelCase にしたもの（推測）
+        ["records/clinical_record.ndjson"] = ["id", "patientId", "recordContext", "encounterId", "recordType", "author", "createdAt", "createRequestId", "rewriteOfRecordId", "rewriteOfPatientId"],
+        ["records/record_draft.ndjson"] = ["recordId", "versionNumber", "attemptNumber", "previousAttemptNumber", "patientId", "author", "subjective", "objective", "assessment", "plan", "clinicalAt", "revision", "lastDraftedAt", "finalizedVersionId", "baseVersionId", "baseVersionNumber", "correctionReason", "createRequestId"],
+        ["records/record_version.ndjson"] = ["id", "recordId", "patientId", "versionNumber", "supersedesVersionId", "supersedesVersionNumber", "correctionReason", "subjective", "objective", "assessment", "plan", "clinicalAt", "lastDraftedAt", "author", "finalizedAt", "finalizedBy", "patientDemographicsVersion", "finalizedFromRevision", "finalizeRequestId"],
+        ["records/record_voiding.ndjson"] = ["recordId", "patientId", "author", "voidedVersionId", "voidedVersionNumber", "reason", "voidedBy", "voidedAt", "voidRequestId"],
+        ["records/record_draft_discard.ndjson"] = ["recordId", "versionNumber", "attemptNumber", "patientId", "author", "reason", "discardedBy", "discardedAt"],
         ["audit/audit_entry.ndjson"] = ["chainKind", "chainSeq", "entryId", "occurredAt", "actorKind", "actorUserId", "action", "outcome", "patientId", "targetType", "targetId", "purpose", "accessReason", "clientAddress", "correlationId", "formatVersion", "prevHash", "entryHash"],
         ["audit/chain_checkpoint.ndjson"] = ["chainKind", "chainSeq", "entryHash", "createdAt", "formatVersion"],
     };
@@ -235,7 +238,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         var serialChecked = 0;
         foreach (var (table, _, file, _) in InScope.Where(t => t.Table is not "patients.patient_number_counter"))
         {
-            var key = table is "records.record_draft" ? "record_id" : table is "patients.identity_link_removal" ? "link_id" : table is "patients.registration_dismissed_candidate" ? "patient_id" : "id";
+            var key = table is "records.record_draft" or "records.record_voiding" or "records.record_draft_discard" ? "record_id" : table is "patients.identity_link_removal" ? "link_id" : table is "patients.registration_dismissed_candidate" ? "patient_id" : "id";
             if (table is "reception.encounter_state" or "reception.patient_day" or "reception.appointment_state") continue;
             var otherKeys = await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", other.Id));
             var (uuids, serials) = (otherKeys.Where(k => Guid.TryParse(k, out _)).ToList(), otherKeys.Where(k => !Guid.TryParse(k, out _)).ToList());

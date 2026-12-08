@@ -329,6 +329,9 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         ("records.clinical_record", "records.clinical_record", "records/clinical_record.ndjson", []),
         ("records.record_draft", "records.record_draft", "records/record_draft.ndjson", []),
         ("records.record_version", "records.record_version", "records/record_version.ndjson", []),
+        // #422（record-corrections.md 13節）：取消と下書きの破棄の表も書き出す。ファイル名は他の表と同じ形（推測）
+        ("records.record_voiding", "records.record_voiding", "records/record_voiding.ndjson", []),
+        ("records.record_draft_discard", "records.record_draft_discard", "records/record_draft_discard.ndjson", []),
     ];
 
     /// <summary>
@@ -489,11 +492,62 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         var (r4, rev4) = await CreateDraftOkAsync(physician, eExam, p4.Id);
         await SaveOkAsync(physician, r4, p4.Id, eExam, rev4, $"下書きの途中 {marker}", "", "", "");
 
+        // #422（record-corrections.md 13節）：訂正した記録（r1 の版2）、破棄した訂正の下書き（r3 の版2の試み1）、取消した記録（r3）、
+        // 取消から写した書き直しの下書き（p1 の受付。確定前）。取り込んだ先で取消が生きた記録として戻らないことを、元と比べる試験が確かめる
+        var r5 = await SeedCorrectionsAsync(setup, p1.Id, eFinished1, r1, p3.Id, eFinished3, r3, marker);
+
         // 予約（#345。appointments.md 5.3）：変更した予約済み（p1）、取り消し（p2。理由つき）、来院せず（p3）、来院せずを戻した予約（p4）
         var appointmentIds = await SeedAppointmentsAsync(setup, [p1.Id, p2.Id, p3.Id, p4.Id], marker);
 
         return new Scenario(setup, tenant, marker, slot, admin1, admin2, admin1Staff, admin2Staff,
-            [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4], appointmentIds);
+            [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4, r5], appointmentIds);
+    }
+
+    /// <summary>場面の訂正・破棄・取消・書き直し（#422。API は record-corrections.md 7.1）。書き直しの記録の ID を返す。</summary>
+    private static async Task<string> SeedCorrectionsAsync(Setup s, string p1, string e1, string r1, string p3, string e3, string r3, string marker)
+    {
+        async Task<JsonNode> OkAsync(HttpResponseMessage response)
+        {
+            var text = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.IsSuccessStatusCode, $"{response.RequestMessage?.RequestUri}：{(int)response.StatusCode} {text}");
+            return JsonNode.Parse(text)!;
+        }
+
+        async Task<string> LatestVersionAsync(string encounterId, string recordId) =>
+            (string)(await ListRecordsOkAsync(s.Physician, encounterId))["finalizedVersions"]!.AsArray().Single(r => (string)r!["recordId"]! == recordId)!["versionId"]!;
+
+        JsonObject Correction(string patientId, string encounterId, string baseVersionId) => new()
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["baseVersionId"] = baseVersionId,
+        };
+
+        // r1 を訂正して確定（版2。理由つき）
+        var v1 = await LatestVersionAsync(e1, r1);
+        var started = await OkAsync(await s.Physician.PostAsync($"{Rec}/{r1}/corrections", Correction(p1, e1, v1)));
+        var body = SaveBody(p1, e1, (int)started["revision"]!, $"訂正した訴え {marker}", "胸部に雑音なし", "架空の評価", "架空の計画");
+        body["correctionReason"] = "数値の誤記（試験の理由）";
+        var saved = await OkAsync(await SaveAsync(s.Physician, r1, body));
+        await OkAsync(await FinalizeAsync(s.Physician, r1, p1, e1, (int)saved["revision"]!));
+
+        // r3 の訂正を始めて破棄し、r3 を取消す
+        var v3 = await LatestVersionAsync(e3, r3);
+        var started3 = await OkAsync(await s.Physician.PostAsync($"{Rec}/{r3}/corrections", Correction(p3, e3, v3)));
+        await OkAsync(await s.Physician.PostAsync($"{Rec}/{r3}/discard", new JsonObject
+        {
+            ["patientId"] = p3, ["encounterId"] = e3, ["versionNumber"] = (int)started3["versionNumber"]!, ["attemptNumber"] = 1,
+            ["expectedRevision"] = (int)started3["revision"]!, ["reason"] = "訂正をやめた（試験の理由）",
+        }));
+        await OkAsync(await s.Physician.PostAsync($"{Rec}/{r3}/void", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = p3, ["encounterId"] = e3, ["versionId"] = v3, ["reason"] = "別の患者の受付に書いた（試験の理由）",
+        }));
+
+        // 取消した r3 を、同じ日の p1 の受付へ写す（確定しない）
+        var rewritten = await OkAsync(await s.Physician.PostAsync($"{Enc}/{e1}/records", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = p1, ["recordType"] = "physician_soap", ["rewriteOfRecordId"] = r3,
+        }));
+        return (string)rewritten["recordId"]!;
     }
 
     private static async Task<string> WriteAndFinalizeAsync(Setup s, string patientId, string encounterId, string subjective, string objective, string assessment, string plan)
