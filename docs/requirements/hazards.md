@@ -75,6 +75,14 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 結付DB | `tests/Zero.Api.Tests/Reception/Issue368AppointmentEncounterDatabaseTests.cs` |
 | 結付順番 | `tests/Zero.Api.Tests/Reception/Issue368AppointmentEncounterOrderIndependenceTests.cs`（操作の順番を乱数（種を固定）で入れ替える） |
 | 結付書出 | `tests/Zero.Api.Tests/Reception/Issue368AppointmentEncounterExportTests.cs` |
+| 処方照合 | `tests/Zero.Api.Tests/Orders/Issue421PrescriptionMixupAcceptanceTests.cs`（患者・受付の照合と写す。#421） |
+| 処方量 | `tests/Zero.Api.Tests/Orders/Issue421PrescriptionDoseAcceptanceTests.cs`（量・単位・基準・補足の量） |
+| 処方確定 | `tests/Zero.Api.Tests/Orders/Issue421PrescriptionFinalizeAcceptanceTests.cs`（確定と、記録の確定・受付の状態との関係） |
+| 処方DB | `tests/Zero.Api.Tests/Orders/Issue421PrescriptionDatabaseTests.cs` |
+| 処方順番 | `tests/Zero.Api.Tests/Orders/Issue421PrescriptionOrderIndependenceTests.cs`（操作の順番を乱数（種を固定）で入れ替える） |
+| 処方単体 | `tests/Zero.Api.Tests/Orders/Issue421DoseRulesUnitTests.cs`（量の読み取り・換算の規則・補足の量の検出） |
+| 処方画面 | `web/src/prescriptions/prescriptions.test.tsx` |
+| 通し（処方） | `web/e2e/prescription-mixups.e2e.ts`（本物のブラウザと本物のサーバー） |
 
 ## 出典
 
@@ -151,7 +159,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - まだ確かめていないこと：
   - REQ-204 と NFR-027 の受入条件の全体（帯2の作り直し、架空の患者を2人以上開き替えて表示が切り替わる画面の試験、条件ごとの試験）は #88 で、まだない。
   - 画面の側の患者ID・版の行のID・印のIDが素の `string` で、引数の取り違えを型で止められない（#224 の推奨5、#88 の受入条件。サーバーが 404 で止める）。
-  - 患者に結び付く画面の中にも対象の患者の氏名とIDを出す（UI-3-7）は、記録・指示の画面を作る M3 で確かめる。
+  - 患者に結び付く画面の中にも対象の患者の氏名とIDを出す（UI-3-7）：処方の面（#421）では、同じタブで P1 の処方の面（下書き・写す元の候補・アレルギー「あり」）から P1' に切り替えて、P1' の画面に P1 の処方・候補・アレルギーが出ないことを、通し（処方）「HZ-006・HZ-007・UI-3-7：同じタブで P1 の処方の面…」で確かめた。写す元の候補の見出しに開いている患者を書くことは、処方画面 `PU4_写す元の候補の見出しに開いている患者を書き…` で確かめた。記録の画面での同じ確かめはまだない。
 
 ### HZ-007 遅れて届いた応答で、開いている患者が知らせなしに別の患者に入れ替わる
 
@@ -159,9 +167,10 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 害：職員はBを開いたつもりで、Aの画面で連絡先の変更・訂正・印の付け外しをする。別人の識別情報・連絡先が書き換わる。
 - 対策：画面が、開いている患者の世代・開いた回の印・読み直しの通し番号を持ち、頼んだときと同じ患者のときだけ応答を当てる。古い応答は成功も失敗も捨て、後から開いた患者を閉じない（PR #224 のコミット 25e9dc4・4ad5a5d。`patients-ui.md` 2.2節の「どの経路からでも同じ動き」）。
 - 確かめている試験：#89 のアレルギー・既往歴・他院の処方薬の読む口（設計メモ `patient-background.md` 10.5節の表）は、`HZ007_late_allergy_open_response_of_previous_patient_is_discarded`・`HZ006_response_with_other_patient_id_in_same_open_session_shows_unreadable`（`web/src/shell/Workspace.issue89.test.tsx`）、`HZ007_late_reread_after_write_or_conflict_of_previous_patient_is_discarded(write/conflict)`・`HZ007_late_medical_open_response_of_previous_patient_is_discarded`・`HZ007_late_response_is_discarded_in_visit_screen_section_k2(open/reread_after_write/other_patient_id)`・`HZ006_…(7.2)`（`Workspace.issue89.late.test.tsx`）、`HZ007_late_refresh_response_of_previous_patient_is_discarded(R4/R5 × 成功/失敗、7.1・7.2)`・`HZ006_…(refresh)`（`web/src/patients/background/background.test.tsx`）。基本情報の画面は、画面「患者の取り違え：遅れて届いた応答」の6本（前の患者の読み直しが、別の患者を開いた後に届いても／失敗で届いても／ロックを解いた後の読み直しが…／続けて2人を開いたとき…／住所の変更の保存の応答が、別の患者を開いた後に届いても…／保存が版の食い違い（409）で返り…）。PR #224 で、直しを1つずつ外すと対応する試験が落ちることを確かめた。
+- 確かめている試験（処方。#421）：通し（処方）「HZ-007・PU-3：P1 の処方の一覧・写す元の候補・アレルギーの読みの応答を遅らせ、P1' を開いた後に届かせても、P1' の画面に P1 の内容が出ない」（本物のブラウザで要求を止めて再現した）。処方画面 `PU3_一覧の応答の patientId が別の患者なら…`・`PU3_一覧の応答の encounterId が別の受付なら…`・`PU3_写す元の候補の応答の patientId が別の患者なら…`・`PU3_薬の検索の古い応答が後から届いても…`。
 - 過去の記録の一覧（#424）：`HZ-006・007：患者を切り替えたとき、遅れて届いた前の患者の応答で一覧が入れ替わらず…`（`web/src/records/history.test.tsx`。条件の印を付けた世代で、頼んだときと違う応答は捨てる。患者を切り替えると枠が画面を作り直す）。
 - まだ確かめていないこと：
-  - 本物のブラウザ（通し）では再現していない（特定の要求だけを止める手順を書いていない）。
+  - 患者の基本情報の画面では、本物のブラウザ（通し）で再現していない（処方の面だけ通しで再現した）。
   - 同じ患者の読み直しが重なったときの通し番号（`reloadSeq`）には試験がない。
   - 開くのをやめた・開けなかったときも世代が進み、いまの患者の読み直しが捨てられて古い表示が残る（#88 への申し送りの(4)。取り違えではなく古い表示で、次の保存は版の照合で止まる）。
   - 印を付けるダイアログと検索の画面で、前の条件の応答が後から届くと表に出る（#224 の推奨6。表に患者IDと氏名が出るので読めば気づける）。
@@ -174,7 +183,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 確かめている試験：API受入 `NFR027_3_a_correction_pointing_at_another_patients_version_gives_404_and_changes_neither_patient`・`NFR027_3_an_acknowledgement_for_another_patients_version_gives_404_and_the_review_stays`・`NFR027_3_the_404_for_a_mismatched_version_equals_the_404_for_a_nonexistent_version_byte_for_byte`・`NFR027_3_removing_a_link_through_a_patient_who_is_not_part_of_it_gives_404_and_keeps_the_link`・`Spec8_a_correction_is_audited_with_the_patient_who_was_changed_and_not_the_other`／通し「12節の5・9'：…2つのタブで別の患者を開き、片方の保存がもう片方に書かれない」
 - まだ確かめていないこと：
   - 2つのタブで同じ患者を同時に変更する流れ（`patients-ui.md` 12節の9・11）の通し試験はない。サーバーの版の照合で後の保存が 409 になることは API受入 `Spec5_5_two_staff_correcting_at_once_leave_one_new_version_and_one_409` で確かめた。
-  - 記録・受付での同じ守り（NFR-027 の3・4）は M2.5 で作る（HZ-101、`docs/specs/visit-flow.md`）。処方での守りは M3 で作る。
+  - 記録・受付での同じ守り（NFR-027 の3・4）は M2.5 で作る（HZ-101、`docs/specs/visit-flow.md`）。処方での守りは #421 で作り、HZ-113 に書いた（処方照合・通し（処方）の試験）。
 
 ### HZ-009 基本情報の変更・訂正で、触れていない項目が変わる、または古い値で上書きする
 
@@ -261,6 +270,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：診療の判断の根拠が知られずに変わる。
 - 対策：REQ-320 の3、ADR-0024。確定した版を別の表に置き、`zero_app` に INSERT・SELECT だけを与える。起動時の確かめで UPDATE・DELETE などの権限が付いていれば止める（`visit-flow.md` 5.2）。
 - 確かめている試験（#245）：記録API `REQ320_3_after_finalizing_save_is_409_and_no_route_can_change_or_delete_the_finalized_version`／記録DB `REQ320_3_app_connection_cannot_update_delete_or_truncate_the_finalized_version_or_the_record_and_cannot_delete_drafts`・`REQ320_3_app_connection_may_insert_and_select_the_finalized_tables_and_may_not_do_more`／実装の試験 `REQ320_3_the_records_append_only_tables_are_checked_at_startup_and_match_the_finalized_tables_of_the_gate_rules`（起動時の確かめ・関門の性格の一覧との突き合わせ。関門のファイルに記録の表を載せるまで落ちる）
+- 確かめている試験（#421、確定した処方。REQ-404 の2）：処方DB `REQ404_2_the_app_role_cannot_update_delete_or_truncate_finalized_prescription_rows`・`REQ404_2_the_app_role_has_no_update_delete_or_truncate_privilege_on_the_append_only_tables_and_no_write_privilege_on_the_masters`・`REQ404_2_the_app_role_cannot_add_a_line_to_a_content_already_named_by_a_draft_or_a_finalized_version`・`REQ404_2_the_app_role_cannot_add_a_timing_dose_to_a_line_whose_content_is_already_named_by_a_draft_or_a_finalized_version`（中身を別の表に分けたので、指されている中身への INSERT もトリガー `ZR003` で拒む。`prescriptions.md` 5.3）・`REQ404_2_a_version_without_the_supersedes_and_reason_pair_of_the_record_versions_is_refused_by_a_check`（訂正の理由も前の版もない2つ目の「今の確定版」を拒む）。
 - まだ確かめていないこと：DB の所有者・管理者による変更の検出は要約値（REQ-320 の4、T-25）で、M2.5 では作らない。書き出し・取り込み（#274）の経路で確定した記録が書き換わる危険は HZ-304 に書いた。
 
 ### HZ-104 二度押しや結果の分からない確定で、版が2つできる・違う内容が確定する
@@ -375,6 +385,46 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - ログアウトの後に別の利用者がログインし、前の利用者の氏名や開いていた患者が出ないことを通しで確かめる試験（PR #263 の臨床安全の推奨2。いまはコードの形で守っている。#88 か、次に帯を触る変更で）。
   - 登録できたか分からない状態でログアウトすると、「患者を探して確かめてください」の案内が残らず、次の職員が同じ患者を二重に登録しうる（PR #263 のコード・画面のレビューの推奨1。確かめの文で知らせるようにした（試験：帯1「登録できたか分からないままログアウトを押すと、ログアウトで案内が消えることを書いた専用の文で確かめる…」。#245 の PR で足した）が、案内をログイン画面に持ち越してはいない。同一人物の疑いの一覧で後から拾う。HZ-003）。
   - 実際のブラウザでの見え方の独立の確かめ（PR #263 の動作確認のレビューで、環境の都合で未実施）。
+
+### HZ-113 別の患者・別の受付の画面で処方を入れる・確定する、または別の患者の処方を写す
+
+- 起こりうること：医師が、開いたままの別の患者（同じ読みの P1'）の診察画面や古いタブで処方を入れて確定する。保存・確定の要求が、別の患者・別の受付（同じ患者の別の診療科の受付を含む）を名指ししてしまう。前回の処方を写すときに、同じ読みの別の患者の処方を写す（医療安全情報 No.154、CASE-01-S1 の写す向き）。
+- 害：別人に薬が処方される。本来の患者に処方が出ない。写した処方に別人の薬・量が入る。
+- 対策：REQ-402・REQ-403 の4、NFR-027。処方・中身・下書き・版・写した元は、同じ患者の行しか指せない複合の外部キー（`prescriptions.md` 5.3節。写した元は `(tenant_id, copied_from_version_id, patient_id)`）。作成は受付の行をロックし、受付の患者と本文の患者を照らす。保存・確定・破棄は本文の患者・受付を処方の行と照らし、違えば 409 `prescription-context-mismatch` で何も書かない（6.1節）。写す元は同じ患者の今の確定版だけで、違えば 409 `copy-source-mismatch`（6.4節）。どちらも拒否の記録と監査（denied）に残す（8節）。画面は開いた受付の値だけを要求に入れ（PU-1）、写す元の候補は受付から患者を決める口だけで読み（PU-4）、409 では読むだけにして送り直さない（PU-5）。
+- 確かめている試験：処方照合 `H2_create_save_finalize_or_discard_with_a_body_that_names_another_patient_or_encounter_is_409_prescription_context_mismatch_and_nothing_is_written`・`H2_a_body_that_names_another_encounter_of_the_same_patient_is_409_and_only_the_opened_encounter_gets_the_prescription`・`REQ403_1_4_the_copy_sources_are_only_the_opened_patients_finalized_prescriptions_even_for_a_patient_with_the_same_reading`・`REQ403_4_copying_another_patients_finalized_prescription_by_id_is_409_copy_source_mismatch_and_creates_nothing`／処方DB `H2_a_prescription_copied_from_another_patients_version_is_refused_by_the_foreign_key`・`H2_a_content_draft_or_version_that_names_another_patient_or_another_prescription_is_refused`・`H2_a_null_in_a_composite_foreign_key_column_is_refused_so_the_match_simple_check_is_not_skipped`／処方順番 `ORDER_prescriptions_never_cross_patients_finalized_versions_never_change_and_finished_encounters_have_no_open_drafts_in_any_order`（種 421・4211・42111）／通し（処方）「H2・HZ-101・REQ-404 の5・HZ-401：2つのタブで同じ読みの P1・P1' の診察画面を開き…」／処方画面 `PU1_…`・`PU4_…`。
+- まだ確かめていないこと：
+  - 拒否の記録の確かめは「拒否の記録が1件以上ある」までで、どの拒否か（`order.prescription_context_mismatch`・`order.copy_source_mismatch`）までは試験で照らしていない（#443 の臨床安全の推奨3）。
+  - 別の患者に確定してしまった処方を取り消す操作（REQ-405）はまだなく、写す元の候補に出続ける（`prescriptions.md` 13節の9）。
+
+### HZ-114 量の基準（1回量か1日量か、製剤量か成分量か）・単位を取り違える、写すときに基準・単位・時点ごとの量が変わる、補足に書いた量を見落とす
+
+- 起こりうること：医師が1日量のつもりで1回量として入れる（1日 3錠 が 1回 3錠 × 3回 になる）。成分量の 500mg を製剤量の 500錠 と入れる。その薬に使えない単位・桁を超える値を入れる、全角・「,」の数字を別の値として読まれる。前回の処方を写すときに、基準・単位・時点ごとの量（インスリン 朝6・昼4・夕8）が落ちる・変わる。補足の自由記述に書いた量（「1日2錠まで」）が構造化した量と食い違うのを見落とす。
+- 害：過量・過少の投与（数倍の取り違えになりうる）。
+- 対策：REQ-402 の2・3・4・10〜14、REQ-404 の5、オーナー判断 #57。量は数値・単位・基準を1つの型（`DoseQuantity`）で持ち、基準・単位のない量は型でも DB の CHECK・外部キーでも保存できない（`prescriptions.md` 4.3・5.3節）。単位はその薬に使える単位・その単位の基準と桁だけ（複合の外部キー）。読み取りは丸めずに拒み理由を返し、全角は半角に直して返し、「,」は拒む（4.4節）。1日量・成分量の換算は `DoseRules` の1か所で、変換できないときは値を出さない。写すときは元の行を全列（時点ごとの量を含む）そのまま写す。確定の確かめ（画面P3）に1回量と1日量を基準・単位・製剤量か成分量かつきで並べ、入れた基準の欄に「入れた量」と添える（`prescriptions-ui.md` 5節）。補足に数字と量の単位があれば確かめを求め、確かめた行を版に残す（4.5節）。量の上限などの判定は作らない（REQ-402 の7）。
+- 確かめている試験：処方量 `REQ402_4_12_an_invalid_amount_is_400_with_the_reason_code_and_nothing_is_rounded_or_saved`・`REQ402_12_full_width_digits_are_normalized_to_half_width_saved_and_returned_to_the_screen`・`REQ402_2_10_a_unit_not_allowed_for_the_drug_or_a_basis_that_does_not_match_the_unit_is_400_and_not_saved`・`REQ402_2_10_an_amount_without_its_unit_or_basis_is_400_dose_incomplete_even_in_a_draft`・`REQ402_11_14_review_shows_once_and_daily_and_ingredient_amounts_computed_by_the_rules_and_not_convertible_reasons`・`REQ402_13_14_per_timing_doses_are_saved_structured_read_back_finalized_and_the_daily_amount_is_not_convertible_when_they_vary`・`REQ402_3_a_note_with_a_number_and_a_dose_unit_is_flagged_and_finalize_is_409_until_the_physician_acknowledges_the_line`・`REQ402_10_11_the_dose_types_and_the_single_rules_class_exist_and_a_dose_quantity_cannot_be_built_without_unit_per_and_substance`／処方DB `REQ402_2_10_12_a_line_without_unit_or_basis_with_a_unit_not_allowed_or_beyond_the_decimals_is_refused_by_the_database`・`REQ402_13_a_timing_dose_is_only_accepted_on_a_per_timing_line_with_a_known_timing_and_a_positive_amount_within_the_decimals`／処方照合 `REQ403_1_5_the_copy_keeps_a_reference_to_the_source_version_and_changing_and_finalizing_the_copy_leaves_the_source_unchanged`（写すときの基準・単位・時点ごとの量）／処方確定 `REQ404_5_the_review_before_finalize_lists_drug_amount_unit_basis_once_and_daily_usage_and_days_for_every_line`／処方単体（規則ごと）／通し（処方）「H2・HZ-101・REQ-404 の5・HZ-401：…確定の確かめに量・基準・1日量・用法・日数…」（確定の確かめの表の欄）。
+- まだ確かめていないこと：
+  - 製剤量への換算（成分量 ÷ 含量）は、製剤の単位の数が整数になるときだけ出す（300mg ÷ 250mg は「変換できない」）。半錠の換算を出すかは臨床安全のレビューで見る。
+  - 全量（外用・注射の本数）は扱わない（`prescriptions.md` 13節の2）。
+
+### HZ-115 記録を確定した後に処方の下書きが残り、「診察終了」の受付から処方が漏れる
+
+- 起こりうること：医師が処方を下書きのまま記録を確定する、または記録の確定の後に処方を足す。医事職員は「診察終了」を見て会計連携・処方箋に進む。
+- 害：処方が会計・処方箋から漏れ、患者に薬が出ない。
+- 対策：ADR-0036 の決定3、`prescriptions.md` 3.3・6.5節。医師の SOAP の記録の確定は、同じ受付に確定も破棄もしていない処方の下書き（他の医師の分を含む）があれば 409 `open-prescription-drafts`。記録の確定の後（`examination_finished`・`awaiting_billing`）の受付には処方を作らせない（409 `encounter-examination-finished`）。どちらも受付の行のロックで順に並ぶ。処方の確定は受付の状態を変えない。画面は、下書きがあるうちは記録の［内容を確かめて確定する］を押せなくし、記録の確定の確かめに処方の件数（0件も）を出す（`prescriptions-ui.md` 4.6節）。
+- 確かめている試験：処方確定 `H1_a_record_cannot_be_finalized_while_a_prescription_draft_is_open_and_after_finalizing_or_discarding_it_the_encounter_moves_to_examination_finished`・`H1_another_physicians_open_prescription_draft_also_blocks_the_record_finalize`・`H1_after_the_record_is_finalized_creating_or_copying_a_prescription_is_409_encounter_examination_finished_and_adds_no_row`・`REQ404_1_2_a_physician_finalizes_and_the_server_records_who_and_when_and_the_encounter_status_does_not_change`／処方順番（不変条件 I4。「記録の確定 → 作成」の並びを種によらず差し込む）。
+- まだ確かめていないこと：
+  - 受付の状態を手で戻す・進める操作（`visit-flow.md` 10.1）を作るときに同じ確かめを通すこと（`prescriptions.md` 13節の7）。
+  - 処方のある受付の取消（HZ-105）と処方の作成が同時に来たときの試験 `H1_a_cancel_and_a_prescription_create_sent_at_the_same_time_…` で、受付の行のロックを外すと落ちるか（#443 の臨床安全の推奨6）は確かめていない。
+
+### HZ-116 マスタの版の中身が後から変わり、確定した処方の読み方が医師の確定の後に変わる
+
+- 起こりうること：同じ出典・版のマスタを中身を変えて読み込み直す、または版の行を書き換える。確定した処方の単位の表示名・用法の名前・含量が、確定の後に別の値で読まれる。写した行の薬が販売中止になっているのに、そのまま確定する。
+- 害：確定した処方と処方箋・会計連携の内容が食い違う。使えない薬が処方される。
+- 対策：`prescriptions.md` 3.2節。読み込んだ版の行（`master_release`・`drug`・`drug_unit`・`usage`）は、所有者を含むどの役割からも UPDATE・DELETE・TRUNCATE できない（トリガー、SQLSTATE `ZR002`）。同じ出典・版で中身の要約値が違うファイルは読み込まない。処方の行は版の行を外部キーで指し、行ごとに出典と版が分かる（REQ-402 の9）。写した行の薬・用法が今の版で使えなければ印を付け、確定を 409 `master-entry-unavailable` で止める（REQ-403 の3）。
+- 確かめている試験：処方DB `REQ402_9_even_the_owner_cannot_update_or_delete_a_loaded_master_release_row_ZR002`・`REQ402_9_switching_the_current_master_release_is_allowed_for_the_owner`／処方量 `REQ402_9_each_line_shows_the_master_source_and_version_of_its_drug_and_usage`・`REQ402_9_a_save_naming_a_master_release_that_is_no_longer_current_is_409_master_release_changed`／処方照合 `REQ403_3_a_copied_line_whose_drug_became_unavailable_is_marked_and_cannot_be_finalized_until_the_physician_reselects_it`・`REQ403_3_a_copied_line_from_an_old_master_release_is_marked_release_outdated_when_the_entry_changed_and_blocks_finalize`。
+- まだ確かめていないこと：
+  - 同じ出典・版で中身を変えたファイルの読み込みを止めることの自動の試験はない（読み込みの口は開発の種まきだけ。本物のマスタの読み込みのコマンド（OQ-09）のチケットで試験を置く）。
+  - 医療機関の削除・保存期間の後の削除でマスタの行を消す流れ（`prescriptions.md` 13節の6）。
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
@@ -620,7 +670,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 確かめている試験（#89、`tests/Zero.Api.Tests/Patients/Background/`）：`REQ205_9_summary_follows_rule`（API の27通り）と `REQ205_9_summary_rule_unit_follows_the_table`（単体の27通り）、`REQ205_1_…`、`REQ205_13_summary_with_hidden_categories_never_reports_whole_none`、`REQ205_13_dietitian_sees_food_only_and_never_a_whole_none`・`REQ205_13_clerk_sees_drug_and_other_only_and_never_a_whole_none`、`REQ205_10_ledger_and_entries_disagreeing_gives_500_without_content`、REQ-206 の5の3つ（HZ-406 の欄）。画面の帯の文と失敗の表示は `web/src/shell/Workspace.issue89.test.tsx`。
 - まだ確かめていないこと：
   - 「なし（確認済み）」が古くなっても、確認日を出すだけで確かめ直しを促さない（確かめ直しの間隔は医療機関の設定にする余地があるが、この版では作らない）。
-  - 処方の画面（REQ-402 の8）での見え方は M3。
+  - 処方の画面（REQ-402 の8）での見え方（#421）：処方を入れている間、帯2に「あり（薬）」「なし（確認済み）」「未確認」がその患者の状態どおりに見える位置で出て、確定の確かめ（画面P3）にも同じ文が出ることを、通し（処方）「REQ-402 の8・HZ-401：処方を入れている間、帯2のアレルギーの表示に…」と「H2・HZ-101・REQ-404 の5・HZ-401：2つのタブで…」（タブごとに自分の患者の状態が出る）で確かめた。処方の薬とアレルギーを照らす印は作らない（REQ-402 の7、オーナー判断 #59）。
   - 開いたままの画面の表示が古くなる危険は HZ-408。
   - 問診の「アレルギーあり」は記録を自動では変えない（REQ-102 の5）ので、職員が記録するまでは「未確認」のまま（「なし」には見えないが、問診を読まずに処方すると見落とす）。
 

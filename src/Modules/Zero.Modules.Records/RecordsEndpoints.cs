@@ -386,12 +386,12 @@ internal static partial class RecordsEndpoints
 
     private static async Task<IResult> FinalizeAsync(
         RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IPatientDirectory patients,
-        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
-        await FinalizeCoreAsync(recordId, body, store, progress, encounters, patients, unitOfWork, recorder, retried: false, ct);
+        IEncounterOpenOrderDrafts orderDrafts, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+        await FinalizeCoreAsync(recordId, body, store, progress, encounters, patients, orderDrafts, unitOfWork, recorder, retried: false, ct);
 
     private static async Task<IResult> FinalizeCoreAsync(
         RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IPatientDirectory patients,
-        IUnitOfWork unitOfWork, IAuditRecorder recorder, bool retried, CancellationToken ct)
+        IEncounterOpenOrderDrafts orderDrafts, IUnitOfWork unitOfWork, IAuditRecorder recorder, bool retried, CancellationToken ct)
     {
         // 1. 記録を読む（見えなければ 404）。本文の患者・受付と照らす。
         var now = await store.NowAsync(ct);
@@ -469,6 +469,19 @@ internal static partial class RecordsEndpoints
             return Problem(StatusCodes.Status400BadRequest, "all-fields-empty", "4つの欄がすべて空のため、確定できません");
         }
 
+        // 4の2. 医師の SOAP なら、同じ受付に確定も破棄もしていない処方の下書きがあれば止める（docs/specs/prescriptions.md 6.5節、ADR-0036 の決定3）。
+        // 受付の行は手順2でロック済みで、処方の下書きを作る操作も同じ行をロックするので、数えた後に下書きが増えて記録が確定することはない。
+        // 他の医師の下書きも数える。件数と作成者だけを返し、中身は返さない。
+        if (record.RecordType == RecordCodes.PhysicianSoap && await orderDrafts.ListAsync(encounter.Value, ct) is { Count: > 0 } openDrafts)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "open-prescription-drafts", "確定していない処方の下書きがあるため、記録を確定できません。処方を確定するか、下書きを破棄してください", new()
+            {
+                ["count"] = openDrafts.Count,
+                ["authors"] = openDrafts.Select(d => d.Author.Value).Distinct().ToList(),
+            });
+        }
+
         var summary = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
         if (RecordStore.ServiceDateOf(draft.ClinicalAt) != summary.ServiceDate)
         {
@@ -512,7 +525,7 @@ internal static partial class RecordsEndpoints
         {
             // ロックの下で起きないはずの一意の違反（実装の誤り）。500 にせず、やり直して同じ鍵の結果を読み直す（6.0節）。
             await unitOfWork.RollbackAsync(ct);
-            return await FinalizeCoreAsync(recordId, body, store, progress, encounters, patients, unitOfWork, recorder, retried: true, ct);
+            return await FinalizeCoreAsync(recordId, body, store, progress, encounters, patients, orderDrafts, unitOfWork, recorder, retried: true, ct);
         }
 
         await store.MarkFinalizedAsync(draft, version.Id, ct);

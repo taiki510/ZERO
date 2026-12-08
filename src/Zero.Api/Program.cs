@@ -8,6 +8,7 @@ using Zero.Modules.FhirApi;
 using Zero.Modules.Patients;
 using Zero.Modules.Platform;
 using Zero.Modules.Reception;
+using Zero.Modules.Orders;
 using Zero.Modules.Records;
 using Zero.Modules.Tenancy;
 
@@ -32,6 +33,7 @@ builder.Services.AddAccessModule();
 builder.Services.AddPatientsModule();
 builder.Services.AddReceptionModule();
 builder.Services.AddRecordsModule(); // 受付の記録の有無（IEncounterRecordPresence）も登録する（#245）
+builder.Services.AddOrdersModule(); // 処方（#421）。受付の取消の口（処方がある）と、記録の確定の口（処方の下書きがある。IEncounterOpenOrderDrafts）も登録する
 builder.Services.AddBillingLinkModule(builder.Configuration); // 受付一覧の連携の状態（IEncounterBillingStatusSource）も登録する（#246）
 
 // 本体の標準 API の読みの基本形（#308、ADR-0033）。内蔵のクライアント zero-care-support に結び付けた読みの口を登録する（HTTP の口は開けない）。
@@ -48,6 +50,7 @@ var app = builder.Build();
 DatabaseRoleGuard.EnsureNoExtraCredentials(app.Configuration, app.Environment);
 DevelopmentCredentialGuard.EnsureNotUsed(app.Configuration, app.Environment);
 ReceptionModule.EnsureDependenciesRegistered(app.Services.GetRequiredService<IServiceProviderIsService>());
+RecordsModule.EnsureDependenciesRegistered(app.Services.GetRequiredService<IServiceProviderIsService>());
 BillingLinkModule.EnsureAdapterRegistered(app.Services.GetRequiredService<IServiceProviderIsService>());
 
 // 本番ではアプリ本体とは別の手順（--migrate）でスキーマを更新する。開発とテストでは起動時に更新してよい（移行用の接続で動く）。
@@ -87,6 +90,7 @@ api.MapAuditEndpoints();
 api.MapPatientsEndpoints();
 api.MapReceptionEndpoints();
 api.MapRecordsEndpoints();
+api.MapOrdersEndpoints();
 api.MapBillingLinkEndpoints();
 api.MapCareSupportEndpoints(app.Environment);
 

@@ -9,6 +9,7 @@ import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDe
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Dialog, Notice, PatientNumber } from '../patients/ui'
+import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
 import { fetchEncounter, type EncounterDetail } from '../reception/api'
 import { formatTime, statusLabels, visitKindLabels } from '../reception/format'
 import {
@@ -39,6 +40,12 @@ type Props = {
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
   /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。受付の見出しの下・4欄の上に置く。 */
   background?: ReactNode
+  /** 処方の面（docs/specs/prescriptions-ui.md 2.1節）を出すか（処方を読む権限 order.confirm.view。医師だけ）。表示の補助で、許可はサーバー。 */
+  canPrescribe?: boolean
+  /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。 */
+  allergyText?: string
+  /** 帯2のアレルギーを読み直す（処方のタブに移ったとき・確定の確かめを開いたとき。R2）。 */
+  onRereadAllergy?: () => void
 }
 
 const emptySoap: Soap = { subjective: '', objective: '', assessment: '', plan: '' }
@@ -89,7 +96,7 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, canPrescribe = false, allergyText = '', onRereadAllergy }: Props) {
   const env = useContext(PatientsEnvContext)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
   const [records, setRecords] = useState<EncounterRecords | null>(null)
@@ -110,6 +117,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** 結果が分からない確定（同じ requestId・同じ revision で送り直すだけにする。ADR-0012、14.7節）。 */
   const [unknownFinalize, setUnknownFinalize] = useState<Confirm | null>(null)
   const saving = useRef<Promise<Draft | null> | null>(null)
+  /** 記録と処方のタブ（prescriptions-ui.md 2.1節）。2つの面は同時に作り、切り替えでは隠すだけにする。 */
+  const [tab, setTab] = useState<'record' | 'prescription'>('record')
+  const [rxSummary, setRxSummary] = useState<PrescriptionSummary>(null)
+  const [rxDirty, setRxDirty] = useState(false)
+  const rxFlush = useRef<(() => Promise<boolean>) | null>(null)
+  const registerRxFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
+    rxFlush.current = flush
+  }, [])
   // 保存の処理（非同期）が、描いた後の最新の入力・下書き・状態を読むための写し。描く処理の中では書かない。
   const formRef = useRef(form)
   const draftRef = useRef(draft)
@@ -201,8 +216,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     draft !== null && (!sameSoap(form, draft.saved) || (clinicalInput !== null && fromTokyoInput(clinicalInput) !== null && clinicalInput !== tokyo(draft.clinicalAt)?.input))
 
   useEffect(() => {
-    onDirtyChange(dirty)
-  }, [dirty, onDirtyChange])
+    onDirtyChange(dirty || rxDirty)
+  }, [dirty, rxDirty, onDirtyChange])
 
   /** 失敗の応答を受ける（保存・作成で共通）。 */
   const onProblem = useCallback(
@@ -312,10 +327,17 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
 
   const saveNow = useCallback(async (): Promise<boolean> => (await saveDraftNow()) !== null, [saveDraftNow])
 
+  // 画面を離れる前の保存：記録と処方の両方（処方の面は見えていなくても保存を続ける。prescriptions-ui.md 2.1節）。
+  const saveBoth = useCallback(async (): Promise<boolean> => {
+    const record = await saveNow()
+    const rx = rxFlush.current === null ? true : await rxFlush.current()
+    return record && rx
+  }, [saveNow])
+
   useEffect(() => {
-    registerFlush(saveNow)
+    registerFlush(saveBoth)
     return () => registerFlush(null)
-  }, [registerFlush, saveNow])
+  }, [registerFlush, saveBoth])
 
   // 自動の保存：最後の入力から3秒たったとき（14.6節）。読むだけのとき・確定の確かめの間は止める。
   useEffect(() => {
@@ -391,6 +413,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         setClinicalMessage('診療の日時が受付の日と違うため、確定できませんでした。日付を直してから確定してください。')
       } else if (p.type === 'all-fields-empty') {
         setMessage('4つの欄がすべて空のため、確定できませんでした。')
+      } else if (p.type === 'open-prescription-drafts') {
+        setMessage(`処方の下書きが ${typeof p.body.count === 'number' ? p.body.count : ''} 件あります。処方を確定するか破棄してから、記録を確定してください。`)
       } else {
         await onProblem(p, '確定できませんでした')
       }
@@ -432,7 +456,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const readOnly = !started || block !== null || confirm !== null || encounter.status === 'cancelled'
   const outsideDate = draft.outside && clinicalInput === null
   const canFinalize = draft.recordId !== null || !allBlank(form)
-  const finalizeBlockedReason = allBlank(form)
+  const rxDrafts = canPrescribe && rxSummary !== null ? rxSummary.drafts : 0
+  const finalizeBlockedReason = rxDrafts > 0
+    ? `処方の下書きが ${rxDrafts} 件あります。処方を確定するか破棄してから、記録を確定してください`
+    : allBlank(form)
     ? '4つの欄がすべて空のため、確定できません'
     : outsideDate
       ? '診療の日時が受付の日と違うため、確定できません（上の注意を見てください）'
@@ -486,6 +513,56 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         )}
       </header>
       {background}
+
+      {canPrescribe && (
+        <div role="tablist" aria-label="診察画面の面" className="exam-tabs">
+          <button
+            type="button"
+            role="tab"
+            id="exam-tab-record"
+            aria-controls="exam-panel-record"
+            aria-selected={tab === 'record'}
+            tabIndex={tab === 'record' ? 0 : -1}
+            onClick={() => setTab('record')}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                setTab('prescription')
+                onRereadAllergy?.()
+                document.getElementById('exam-tab-prescription')?.focus()
+              }
+            }}
+          >
+            記録（{draft.recordId === null ? (records.finalizedVersions.length === 0 ? 'まだありません' : '確定') : '下書き'}）
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="exam-tab-prescription"
+            aria-controls="exam-panel-prescription"
+            aria-selected={tab === 'prescription'}
+            tabIndex={tab === 'prescription' ? 0 : -1}
+            onClick={() => {
+              if (tab !== 'prescription') onRereadAllergy?.()
+              setTab('prescription')
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                setTab('record')
+                document.getElementById('exam-tab-record')?.focus()
+              }
+            }}
+          >
+            処方
+            {rxSummary !== null &&
+              `（下書き ${rxSummary.drafts}${rxSummary.others > 0 ? `（うち他の医師 ${rxSummary.others}）` : ''}・確定 ${rxSummary.finalized}）`}
+          </button>
+        </div>
+      )}
+
+      <div
+        {...(canPrescribe ? { role: 'tabpanel', id: 'exam-panel-record', 'aria-labelledby': 'exam-tab-record' } : {})}
+        hidden={canPrescribe && tab !== 'record'}
+      >
 
       {finalizedNotice !== null && <Notice kind="done">{finalizedNotice}</Notice>}
       {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}
@@ -596,6 +673,23 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         )}
       </section>
 
+      </div>
+
+      {canPrescribe && (
+        <div role="tabpanel" id="exam-panel-prescription" aria-labelledby="exam-tab-prescription" hidden={tab !== 'prescription'}>
+          <PrescriptionPanel
+            encounterId={encounterId}
+            patient={patient}
+            encounterStatus={encounter.status}
+            allergyText={allergyText}
+            onRereadAllergy={() => onRereadAllergy?.()}
+            onSummary={setRxSummary}
+            onDirtyChange={setRxDirty}
+            registerFlush={registerRxFlush}
+          />
+        </div>
+      )}
+
       {confirm !== null && (
         <Dialog title="記録を確定する" onCancel={confirm.phase === 'sending' ? undefined : () => setConfirm(null)}>
           <p>
@@ -605,6 +699,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             {encounterLine}　診療の日時 {formatClinical(confirm.clinicalAt)}
           </p>
           <p>確定すると、この内容は書き換えられません（訂正はまだ使えません）。受付の状態は「診察終了」になります。</p>
+          {canPrescribe && rxSummary !== null && (
+            <p>
+              この受付の処方：{rxSummary.finalized === 0 ? 'なし' : `確定 ${rxSummary.finalized} 件`}。記録を確定すると、この受付に処方を足せなくなります。
+            </p>
+          )}
           <div className="confirm-content">
             {soapFields.map((f) => (
               <div key={f}>

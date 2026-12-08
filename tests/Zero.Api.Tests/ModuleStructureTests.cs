@@ -26,7 +26,10 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         // #245（visit-flow.md 4.1節）。Records は Reception の公開の口（受付のロックと遷移）を使う。
         ["Zero.Modules.Records"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception"],
         // #246（visit-flow.md 4.1節）。BillingLink は Records の公開の口（確定した記録の事実）と Reception の公開の口（受付のロックと遷移）を使う。
-        ["Zero.Modules.BillingLink"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records"],
+        // #421（docs/specs/prescriptions.md 3.1節、ADR-0036）。Orders は Records が定める口（処方の下書きの有無）を実装し、Reception の受付のロックを使う。
+        ["Zero.Modules.Orders"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records"],
+        // BillingLink は BL-4 で Orders の公開の読みの口（確定した処方）を使う（prescriptions.md 13節の16。今は参照していない）。
+        ["Zero.Modules.BillingLink"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.Modules.Orders"],
         // #273（docs/specs/care-followup.md 4.1節、ADR-0027）。診療支援層：業務の規則（Core）は Zero.* を参照しない。FHIR の変換（Fhir）は Core だけ。
         // 宿主は基盤（Kernel・Audit・Tenancy・Access）と Core・Fhir だけで、本体の診療のモジュール（Patients・Reception・Records・BillingLink）は参照しない。
         // #308（docs/specs/fhir-read-api.md 4.1節、ADR-0033）。Fhir と宿主は本体の読みの口の契約（Contracts.FhirRead）も参照する（連携元の種類 zero）。
@@ -45,7 +48,7 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         ["Zero.Api"] =
         [
             "Zero.Kernel", "Zero.Modules.Platform", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception",
-            "Zero.Modules.Records", "Zero.Modules.BillingLink", "Zero.Modules.CareSupport", "Zero.Modules.FhirApi", "Zero.ReceiptSystem.Mock",
+            "Zero.Modules.Records", "Zero.Modules.Orders", "Zero.Modules.BillingLink", "Zero.Modules.CareSupport", "Zero.Modules.FhirApi", "Zero.ReceiptSystem.Mock",
         ],
     };
 

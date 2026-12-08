@@ -31,7 +31,8 @@ import { PatientBanner, type PatientRef } from './PatientBanner'
 import { parseAllergies, parseMedical, type Allergies, type MedicalBackground } from '../patients/background/api'
 import { AllergyBanner } from '../patients/background/AllergyBanner'
 import { AllergySection, MedicalSectionView } from '../patients/background/Sections'
-import { useBackgroundRead } from '../patients/background/useBackgroundRead'
+import { summaryText } from '../patients/background/text'
+import { useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
 import { SystemStatusPanel } from './SystemStatusPanel'
 
 type Props = {
@@ -79,7 +80,17 @@ const PERM = {
   allergy: 'allergy.record.view',
   /** 食物アレルギーを見る。 */
   foodAllergy: 'allergy.record.food.view',
+  /** 処方を読む・書く（docs/specs/prescriptions.md 7節。医師だけ）。診察画面の処方の面を出す。 */
+  prescription: 'order.confirm.view',
 } as const
+
+/** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。読み込めないときは「ない」と読める文にしない。 */
+function allergyLine(view: ReadView<Allergies>): string {
+  if (view.phase === 'ok') return summaryText(view.data)
+  if (view.phase === 'loading') return 'アレルギー：読み込んでいます…'
+  if (view.phase === 'off') return 'アレルギー：この職種では表示しない'
+  return 'アレルギー：読み込めなかった（記録がないのではない）'
+}
 
 /** 読み直しで「変わった」を見分けるための印（まとめ・区分の版・件の版。8.1節）。 */
 const allergySignature = (a: Allergies) =>
@@ -744,6 +755,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 onBack={() => go('reception')}
                 onDirtyChange={setExamDirty}
                 registerFlush={registerExamFlush}
+                canPrescribe={can(PERM.prescription)}
+                allergyText={allergyLine(allergy.view)}
+                onRereadAllergy={() => rereadAllergy('R2')}
                 background={
                   <MedicalSectionView
                     who={{ patientId: opened.ref.patientId, name: opened.detail.name, patientNumber: opened.detail.patientNumber, accessReason: opened.ref.accessReason }}

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -542,9 +543,26 @@ internal static class ReceptionEndpoints
 
     // ---- 受付の取消（REQ-103 の5、6.4節） ----
 
+    /// <summary>
+    /// 登録されたすべての実装（記録の Records、処方の Orders。docs/specs/prescriptions.md 4.2節）に聞き、どれかが「ある」なら true。
+    /// 下書き・破棄した処方も「ある」に数える（prescriptions.md 13節の10：取り消すと処方の行が取消の受付に残るため）。
+    /// </summary>
+    private static async Task<bool> HasAnyRecordAsync(IEnumerable<IEncounterRecordPresence> sources, EncounterId encounter, CancellationToken ct)
+    {
+        foreach (var source in sources)
+        {
+            if (await source.HasAnyRecordAsync(encounter, ct))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static async Task<IResult> CancelAsync(
-        EncounterId encounterId, JsonElement body, EncounterStore store, IEncounterRecordPresence records, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        CancellationToken ct)
+        EncounterId encounterId, JsonElement body, EncounterStore store, [FromServices] IEnumerable<IEncounterRecordPresence> records, IUnitOfWork unitOfWork,
+        IAuditRecorder recorder, CancellationToken ct)
     {
         // 受付の行をロックしてから記録の有無を確かめる（記録の作成も同じ行をロックするので、取消と記録の作成が同時に来ても1件ずつ。6.4節）。
         var locked = await store.LockRowsAsync(encounterId, ct);
@@ -586,7 +604,7 @@ internal static class ReceptionEndpoints
                 : Problem(StatusCodes.Status409Conflict, "encounter-already-cancelled", "この受付は既に取り消されています");
         }
 
-        if (status is EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling || await records.HasAnyRecordAsync(rows.Encounter.Id, ct))
+        if (status is EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling || await HasAnyRecordAsync(records, rows.Encounter.Id, ct))
         {
             await unitOfWork.RollbackAsync(ct);
             return Problem(StatusCodes.Status409Conflict, "encounter-has-records", "記録がある受付は取り消せません");
