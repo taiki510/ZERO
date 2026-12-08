@@ -47,6 +47,10 @@ public sealed class Issue430InquiryTests : Issue430Base
     }
 
     /// <summary>receipt_system の医療機関に、故障の患者番号（fault が null なら普通の番号）で、結び付けた受付を用意する。</summary>
+    private static string ItemText(DrugItemRow x) =>
+        (x with { Conversions = [], Timings = new Dictionary<string, decimal>() }).ToString()
+        + "|" + string.Join(",", x.Conversions) + "|" + string.Join(",", x.Timings.OrderBy(t => t.Key, StringComparer.Ordinal).Select(t => $"{t.Key}={t.Value}"));
+
     private async Task<Ready> FaultReadyAsync(string? fault)
     {
         var s = await SetUpReceptionAsync();
@@ -84,7 +88,7 @@ public sealed class Issue430InquiryTests : Issue430Base
     [Fact]
     [Trait("Req", "REQ-503-4")]
     [Trait("Hazard", "HZ-107")]
-    public async Task MD07_a_send_that_did_not_reach_is_unknown_then_not_found_and_the_resend_sends_the_same_items_and_is_accepted()
+    public async Task MD07_a_send_that_did_not_reach_is_unknown_then_not_found_as_not_submitted_and_the_resend_sends_the_same_items_and_is_accepted()
     {
         var r = await FaultReadyAsync("MedicalDataLostTimeout");
         var sent = await SendMdOkAsync(r);
@@ -92,10 +96,16 @@ public sealed class Issue430InquiryTests : Issue430Base
         var visit = new Visit(r.S, r.PatientId, r.ZeroNumber, r.EncounterId, r.Number, "", 0);
         var itemsBefore = await DrugItemRowsAsync(r.EncounterId);
 
-        Assert.Equal("not_found", Status(await InquireOkAsync(r.S.Clerk, visit, SubmissionIdOf(sent))));
+        // 照会で見つからない：台帳の結果は not_found、状態は来院の送信と同じ not_submitted（前回は届かなかった）（設計メモ 6.3、visit-flow.md 5.3）
+        var notFound = await InquireOkAsync(r.S.Clerk, visit, SubmissionIdOf(sent));
+        Assert.Equal("not_submitted", Status(notFound));
+        Assert.True((bool)notFound["previousAttemptNotDelivered"]!);
+        var lastAttempt = (await MdLedgerAsync(SubmissionIdOf(sent)))[^1];
+        Assert.Equal(("inquire", "not_found"), (lastAttempt.Mode, lastAttempt.Outcome));
         Assert.Equal("accepted", Status(await ResendOkAsync(r.S.Clerk, visit, SubmissionIdOf(sent))));
 
-        Assert.Equal(itemsBefore, await DrugItemRowsAsync(r.EncounterId)); // 明細の行はそのまま（送り直しは同じ内容。処方を読み直さない）
+        // 明細の行はそのまま（送り直しは同じ内容。処方を読み直さない）。DrugItemRow は配列・辞書を持ち、レコードの等しさでは中身を比べないので、中身を文字にして比べる
+        Assert.Equal(itemsBefore.Select(ItemText), (await DrugItemRowsAsync(r.EncounterId)).Select(ItemText));
         Assert.Equal(1, Md().LiveCount(r.S.Tenant.Id));
         Assert.Equal(1, await MdSubmissionsAsync(r.S.Tenant));
     }
@@ -143,8 +153,8 @@ public sealed class Issue430InquiryTests : Issue430Base
         Assert.DoesNotContain(r.Number, text, StringComparison.Ordinal);
         AssertNoWordInLogs(placed, r.Number);
 
-        // 別の診療科・別の患者・別の日の中途データは止めない
-        var other = await FaultReadyAsync(null);
+        // 同じ医療機関で、別の診療科・別の患者・別の日の中途データは止めない（医療機関を作り直さず、同じ医療機関の別の患者の受付を使う）
+        var other = await ReadyAsync(ReceiptSystemOwner, setup: r.S, masters: r.M, person: 2);
         Md().Place(other.S.Tenant.Id, other.Number, other.Today, "03", "D0001", DateTimeOffset.UtcNow.AddHours(-1));
         Md().Place(other.S.Tenant.Id, NewNumber(), other.Today, "01", "D0001", DateTimeOffset.UtcNow.AddHours(-1));
         Md().Place(other.S.Tenant.Id, other.Number, other.Today.AddDays(-1), "01", "D0001", DateTimeOffset.UtcNow.AddDays(-1));
@@ -370,7 +380,12 @@ public sealed class Issue430InquiryTests : Issue430Base
         Assert.DoesNotContain(ClaimA, onlyTwo);
 
         var visitOne = new Visit(one.S, one.PatientId, one.ZeroNumber, one.EncounterId, one.Number, "", 0);
-        Assert.Equal("not_found", Status(await InquireOkAsync(s.Clerk, visitOne, SubmissionIdOf(sentOne))));
+        // 照会で見つからない：台帳の結果は not_found、状態は not_submitted（前回は届かなかった）（設計メモ 6.3、visit-flow.md 5.3）
+        var notFoundOne = await InquireOkAsync(s.Clerk, visitOne, SubmissionIdOf(sentOne));
+        Assert.Equal("not_submitted", Status(notFoundOne));
+        Assert.True((bool)notFoundOne["previousAttemptNotDelivered"]!);
+        var lastAttemptOne = (await MdLedgerAsync(SubmissionIdOf(sentOne)))[^1];
+        Assert.Equal(("inquire", "not_found"), (lastAttemptOne.Mode, lastAttemptOne.Outcome));
         Assert.Equal("accepted", Status(await ResendOkAsync(s.Clerk, visitOne, SubmissionIdOf(sentOne))));
 
         var received = Md().Received(s.Tenant.Id);

@@ -4,7 +4,7 @@ namespace Zero.Api.Tests.BillingLink;
 
 /// <summary>
 /// #430（BL-4）の受入試験：DB の守り（設計メモ billing-medical-data.md 4.1〜4.3。MD-04・MD-05・MD-06、表の性格と権限）。HZ-106・HZ-107・HZ-111。
-/// 実際の流れで作った行（受理した中途データの送信・明細・試行・結果）を所有者の接続で一時表に写し、1か所だけ変えて入れ直す（<see cref="Issue430Base.InsertCopyAsync"/>）。
+/// 実際の流れで作った行（受理した中途データの送信・明細・試行・結果）を管理用の接続で一時表に写し、1か所だけ変えて入れ直す（<see cref="Issue430Base.InsertCopyAsync"/>）。
 /// どの試験も、変えない写し（基準）が通ることを先に確かめる（拒まれたのが変えた1か所のためだと言えるように）。トランザクションは必ず取り消す。
 /// CHECK は、NULL になれる列を NULL にした行も当てる（lessons の「DBの CHECK は OR の片方が NULL で素通りする」）。
 /// DatabasePrivilegeRules（関門のファイル）に4つの表を載せることは、既存の DatabasePrivilegeRulesGateTests が実装の PR で確かめる。
@@ -77,7 +77,7 @@ public sealed class Issue430DatabaseTests : Issue430Base
     public async Task MD04_a_drug_item_with_ingredient_basis_a_missing_or_wrong_dose_a_wrong_per_or_a_visit_submission_is_rejected()
     {
         var (r, md, visit) = await AcceptedAsync();
-        var states = await AsOwnerAsync(r.S.Tenant.Id, async (c, tx) =>
+        var states = await AsAdminAsync(r.S.Tenant.Id, async (c, tx) =>
         {
             const string Uni = "submission_id = @s AND item_no = 1";
             const string Timed = "submission_id = @s AND item_no = 2";
@@ -157,33 +157,46 @@ public sealed class Issue430DatabaseTests : Issue430Base
     {
         var (a, md, _) = await AcceptedAsync();
         var b = await ReadyAsync(setup: a.S, masters: a.M, person: 2); // 結び付けがあり、中途データをまだ送っていない受付
-        // b の結び付けに合わせた写し（基準）
-        const string ToB = """
-            id = gen_random_uuid(), idempotency_key = gen_random_uuid(), encounter_id = @e,
-            visit_link_id = (SELECT id FROM billing_link.visit_link WHERE encounter_id = @e),
-            patient_id = (SELECT patient_id FROM billing_link.visit_link WHERE encounter_id = @e),
-            patient_link_id = (SELECT patient_link_id FROM billing_link.visit_link WHERE encounter_id = @e),
-            external_patient_number = (SELECT external_patient_number FROM billing_link.visit_link WHERE encounter_id = @e),
-            service_date = (SELECT service_date FROM billing_link.visit_link WHERE encounter_id = @e),
-            department_code = (SELECT receipt_department_code FROM billing_link.visit_link WHERE encounter_id = @e)
-            """;
-        var states = await AsOwnerAsync(a.S.Tenant.Id, async (c, tx) =>
+        // b の結び付けに合わせた写し（基準）。1か所だけ変える行は、同じ列を2回代入しないよう（42601）、基準の代入のうちその列の分を差し替える。
+        const string Link = "(SELECT {0} FROM billing_link.visit_link WHERE encounter_id = @e)";
+        var toB = new Dictionary<string, string>
+        {
+            ["id"] = "gen_random_uuid()",
+            ["idempotency_key"] = "gen_random_uuid()",
+            ["encounter_id"] = "@e",
+            ["visit_link_id"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, Link, "id"),
+            ["patient_id"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, Link, "patient_id"),
+            ["patient_link_id"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, Link, "patient_link_id"),
+            ["external_patient_number"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, Link, "external_patient_number"),
+            ["service_date"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, Link, "service_date"),
+            ["department_code"] = string.Format(System.Globalization.CultureInfo.InvariantCulture, Link, "receipt_department_code"),
+        };
+        string ToB(params (string Column, string Value)[] changes)
+        {
+            var set = new Dictionary<string, string>(toB);
+            foreach (var (column, value) in changes) set[column] = value;
+            return string.Join(", ", set.Select(x => $"{x.Key} = {x.Value}"));
+        }
+
+        var states = await AsAdminAsync(a.S.Tenant.Id, async (c, tx) =>
         {
             var p = new (string, object?)[] { ("s", Guid.Parse(md)), ("e", Guid.Parse(b.EncounterId)), ("pa", Guid.Parse(a.PatientId)) };
             const string Where = "id = @s";
+            // 基準は最後に入れる（先に入れると残り、患者だけ変えた行が、外部キーより先に ux_submission_medical_data_key の一意（23505）で拒まれるため）
             return new Dictionary<string, string?>
             {
-                ["baseline"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB, p),
-                ["other-number"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB + ", external_patient_number = 'RQA430X'", p),
-                ["other-date"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB + ", service_date = service_date - 1", p),
-                ["other-department"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB + ", department_code = '03'", p),
-                ["other-patient"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB + ", patient_id = @pa", p),
-                ["visit-link-null"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB + ", visit_link_id = NULL", p),
-                ["drug-count-null"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB + ", drug_item_count = NULL", p),
-                ["no-items"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB + ", drug_item_count = 0, disease_item_count = 0", p),
-                ["negative-count"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB + ", drug_item_count = -1, disease_item_count = 2", p),
-                ["owner-null"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB + ", owner = NULL", p),
-                ["kind-unknown"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB + ", kind = 'medical_data_deletion'", p),
+                ["other-number"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB(("external_patient_number", "'RQA430X'")), p),
+                ["other-date"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where,
+                    ToB(("service_date", string.Format(System.Globalization.CultureInfo.InvariantCulture, Link, "service_date") + " - 1")), p),
+                ["other-department"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB(("department_code", "'03'")), p),
+                ["other-patient"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB(("patient_id", "@pa")), p),
+                ["visit-link-null"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB(("visit_link_id", "NULL")), p),
+                ["drug-count-null"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB(("drug_item_count", "NULL")), p),
+                ["no-items"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB(("drug_item_count", "0"), ("disease_item_count", "0")), p),
+                ["negative-count"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB(("drug_item_count", "-1"), ("disease_item_count", "2")), p),
+                ["owner-null"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB(("owner", "NULL")), p),
+                ["kind-unknown"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB(("kind", "'medical_data_deletion'")), p),
+                ["baseline"] = await InsertCopyAsync(c, tx, "billing_link.submission", Where, ToB(), p),
             };
         });
 
@@ -226,7 +239,7 @@ public sealed class Issue430DatabaseTests : Issue430Base
     public async Task MD06_results_reject_a_visit_reference_on_medical_data_a_data_reference_on_a_visit_and_warnings_or_partials_without_their_fields()
     {
         var (r, md, visit) = await AcceptedAsync();
-        var states = await AsOwnerAsync(r.S.Tenant.Id, async (c, tx) =>
+        var states = await AsAdminAsync(r.S.Tenant.Id, async (c, tx) =>
         {
             // 新しい試行（50番から）を写して足し、その試行の結果として、受理した結果の写しを1か所だけ変えて入れる
             var number = 50;
@@ -290,7 +303,7 @@ public sealed class Issue430DatabaseTests : Issue430Base
     {
         var (r, md, visit) = await AcceptedAsync();
         var other = await ReadyAsync(setup: r.S, masters: r.M, person: 2);
-        var states = await AsOwnerAsync(r.S.Tenant.Id, async (c, tx) =>
+        var states = await AsAdminAsync(r.S.Tenant.Id, async (c, tx) =>
         {
             var p = new (string, object?)[] { ("s", Guid.Parse(md)), ("v", Guid.Parse(visit)), ("e", Guid.Parse(other.EncounterId)) };
             return new Dictionary<string, string?>

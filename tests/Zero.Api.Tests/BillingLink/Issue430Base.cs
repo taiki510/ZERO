@@ -380,11 +380,16 @@ public abstract class Issue430Base : Issue429Base
         return rows;
     }
 
-    // ---------- DB の制約を当てる（所有者の接続。必ず取り消す） ----------
+    // ---------- DB の制約を当てる（管理用の接続。必ず取り消す） ----------
 
-    protected async Task<T> AsOwnerAsync<T>(Guid tenant, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> body)
+    /// <summary>
+    /// 管理用（スーパーユーザー）の接続でトランザクションを開き、医療機関を設定して <paramref name="body"/> を流し、必ず取り消す。
+    /// 所有者（zero_owner）には一時表を作る権限（TEMPORARY）がなく、<see cref="InsertCopyAsync"/> の一時表が 42501 で断られるため管理用の接続を使う。
+    /// CHECK・外部キー・一意の制約は接続の利用者によらず当たるので、確かめる中身は変わらない（行の分離（RLS）は当たらないが、写す行は ID で選ぶ）。
+    /// </summary>
+    protected async Task<T> AsAdminAsync<T>(Guid tenant, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> body)
     {
-        await using var connection = new NpgsqlConnection(Root.Database.OwnerConnectionString);
+        await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
         await connection.OpenAsync(Ct);
         await using var tx = await connection.BeginTransactionAsync(Ct);
         await using (var set = new NpgsqlCommand("SELECT set_config('zero.tenant_id', @t, true)", connection, tx))
