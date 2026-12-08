@@ -96,10 +96,12 @@ ADR-0035 の選択肢と根拠のとおり。設計メモで決めた細部：
 | `service_date` | `date` | 非NULL。一覧の要求の `date`（見た日付）。見た時刻（監査の `occurred_at`）とは別 |
 | `patient_filter_id` | `uuid` | NULL 可。患者の絞り込み（`?patientId=`）で引いたときのその患者ID |
 | `shown_patient_count` | `integer` | 非NULL、`CHECK (shown_patient_count >= 0)`。示した ZERO の患者の人数（重なりを除く） |
-| `unmatched_row_count` | `integer` | 非NULL、`CHECK (unmatched_row_count >= 0)`。患者の対応のない行の件数 |
-| `viewed_at`・`viewed_by` | | 非NULL（DB の時計。一覧を返した職員） |
+| `unmatched_row_count` | `integer` | 非NULL、`CHECK (unmatched_row_count >= 0)`。示した行のうち、患者の対応のない行の件数（患者の絞り込みのときは、示した行がその患者の行だけなので 0） |
+| `viewed_at` | `timestamptz` | 非NULL。既定 `now()`（DB の時計。行はアプリが SQL で足し、時刻を入れない） |
+| `viewed_by` | `uuid`（`StaffId`） | 非NULL。一覧を返した職員 |
 
 - 氏名カナ・生年月日・患者番号・レセコンの受付の識別子は持たない（誰を見たかは監査の記録の `patient_id` でたどる。監査に中身を写さない決まりと同じ）。
+- `patient_filter_id` は患者IDの専用の型（`PatientId`）で受け渡す（素の Guid にしない）。
 - 監査の記録の対象の種類は `receipt_visit_list_view`（`target_type`）。6.4 の閲覧の記録のとおり、この行と監査の記録を同じトランザクションで書く。
 
 ### 4.2 既存の表に足す列と制約
@@ -245,10 +247,11 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 
 - どの口も、403 のときは拒否の記録を残し、中身を返さず、部品も呼ばない（今の BillingLink の口と同じ）。
 - 一覧の閲覧の記録：一覧を返すたびに、行に示した ZERO の患者（患者の対応があった行）ごとに患者IDを閲覧の記録に残す（「一覧を見た」だけにしない。lessons の「検索や一覧の監査」）。対応のない行（レセコンの側の識別情報だけを示した行）は件数を残す。どの記録にも、見た日付（本文の `date`）を残す（一覧は過去の日も引けるので（6.4.2）、日付を変えながら過去の受付の識別情報を集めたことを、後から日付ごとに追えるようにする。PR #459 のセキュリティのレビューの推奨2）。
-  - 置き場所（#429 の【設計判断】）：見た日付と件数は監査の表（`audit.audit_entry`）に列を足さず、BillingLink の追記だけの表 `billing_link.receipt_visit_list_view`（4.1）に1回の一覧につき1行置く。監査には、その行を対象（`target_type` = `receipt_visit_list_view`、`target_id` = 行のID）にした `billing_link.receipt_visits_listed` を、示した ZERO の患者ごとに1件（`patient_id` = その患者）と、患者なしの1件（対応のない行の件数と、0件の一覧を見たことの記録。件数は表の行にある）積む。表の行と監査の記録は、一覧の応答を返す前の1つのトランザクションで書く（ADR-0012 の1・2。書けなければ一覧を返さない）。
+  - 置き場所（#429 の【設計判断】）：見た日付と件数は監査の表（`audit.audit_entry`）に列を足さず、BillingLink の追記だけの表 `billing_link.receipt_visit_list_view`（4.1）に1回の一覧につき1行置く。監査には、その行を対象（`target_type` = `receipt_visit_list_view`、`target_id` = 行のID）にした `billing_link.receipt_visits_listed` を、示した ZERO の患者ごとに1件（`patient_id` = その患者）と、患者なしの1件（対応のない行の件数と、0件の一覧を見たことの記録。件数は表の行にある）積む。患者なしの1件は条件をつけず**毎回**積む（示した患者がいて対応のない行がない一覧でも、表の行と患者なしの記録を残す。表から監査へも、監査から表へも、1回の一覧が必ずたどれるようにするため。PR #463 のレビューの推奨1）。表の行と監査の記録は、一覧の応答を返す前の1つのトランザクションで書く（ADR-0012 の1・2。書けなければ一覧を返さない）。
   - 理由：監査の記録には出来事と対象のIDだけを置き、中身は各モジュールの履歴の表に置く決まり（`audit-integrity-chain.md` 3.1・12.2）と、`care.source_patient_lookup`（`fhir-read-api.md` 9節）の前例に合わせる。監査の表に列を足すと、ハッシュ値を計算する並べ方の版（`format_version`）を上げ、連鎖の共通部品・検証・すべてのモジュールの記録に手が入るが、ここで要るのは1つの操作の付帯の値だけなので見合わない。
   - 調べ方：「誰がどの日付の一覧を見たか」は、表を `service_date` で引き、行のIDで監査の記録を照らす。「この患者がどの日付の一覧で示されたか」は、監査の記録を `patient_id` と操作の種類で引き、`target_id` で表の行の `service_date` を読む。
 
+- 画面が要る項目（`billing-link-m3-ui.md` 10節。#429 の実装PRで足した）：一覧の各行に、患者の対応がある行だけ、その患者のその日の取消でない ZERO の受付（`zeroEncounters`：受付ID・受付時刻・診療科・担当医・来院の種類・状態・結び付けの有無 `linked`・来院の送信の有無 `submitted`・レセコンの受付と同じ診療科か `sameDepartment`）を付ける（10節の1。過去の日も返す。見せる範囲は行の ZERO の患者と同じで、閲覧の記録はその患者ごとの記録が覆う）。レセコンの診療科コード・医師コードは、対応から引いた ZERO の診療科（ID・名前）・医師（職員ID・表示名）を添える（`receiptDepartment`・`receiptPhysician`）。受付一覧の会計連携（`BillingLinkStatusView`）と画面B の台帳の応答に、会計連携の形 `mode`（`submission`・`receipt_visit_link`）と結び付けの有無 `linked`、不明の原因 `unknownCause` を足し、画面B には結び付けの中身 `visitLink`（識別子・持ち主・結び付けた日時と職員）を足す（10節の2・5）。形は、送信の行があれば送信の形、なければ結び付けの持ち主、どちらもなければ今の設定で決める（6.1 の順）。持ち主の設定の今の値は `GET /api/billing/settings`（`billing.operate.view` か `settings.read`）で読む（10節の6。表示の補助だけで、守りはサーバーの 409）。
 - `GET /api/billing/receipt-visits?date=YYYY-MM-DD`：部品の `ListVisitsAsync` を呼び、その日のレセコンの受付を返す。各行に、相手が返した患者の識別情報（氏名カナ・生年月日）、患者番号から引いた ZERO の患者（患者の対応があるときだけ。患者ID・患者番号・氏名・カナ・生年月日・同じ読みの患者の有無・同一人物の疑いの印の有無。閲覧の記録は上の項のとおり）、2つの識別情報が合うか（`identityMatch`：`match`・`mismatch`・`not_comparable`）、結び付いた ZERO の受付の有無を付ける。保存はしない（一覧は毎回相手から読む。相手が止まっていれば 503 で「取得できなかった」と出し、空の一覧と区別する。REQ-510 の3 と同じ考え）。
 - 患者の識別情報の照らし合わせ（HZ-108。作る・結び付けるの両方に当てる）：
   - 比べるのは生年月日と、カナの読みの鍵（Patients の重複の候補と同じ正規化。REQ-202 の3。Patients の公開の読みに、患者の今の版の読みの鍵と生年月日を返す口を足す）。どちらかが違うときは `mismatch`、比べられないとき（レセコンの側のカナ・生年月日が欠ける、ZERO の患者の側のカナ・生年月日が欠ける、どちらかの側でカナの読みの鍵が作れない）は `not_comparable` とし、どちらも作る・結び付けるを 409 `receipt-patient-identity-mismatch` で止める（何も書かない。職員の確かめでは越えられない。患者の対応の誤りを疑い、対応を直してから行う。付け替えの口は M3 の 5.3）。
