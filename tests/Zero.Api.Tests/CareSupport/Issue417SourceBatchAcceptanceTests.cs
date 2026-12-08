@@ -521,7 +521,6 @@ internal sealed class FakeSourcePort(string system) : IFhirReadPort
     /// <summary>別の患者のリソースを1件混ぜる（最初に当たった entry だけ）。</summary>
     private void AddForeign(FhirReadRequest request, JsonObject searchset)
     {
-        var entries = (JsonArray)searchset["entry"]!;
         var foreignPatient = Mutation == "foreign-patient-in-entry" && request.ResourceType == "Patient";
         var foreignAppointment = Mutation == "foreign-appointment-in-entry" && request.ResourceType == "Appointment";
         var foreignEncounter = Mutation == "foreign-encounter-in-entry" && request.ResourceType == "Encounter";
@@ -531,6 +530,9 @@ internal sealed class FakeSourcePort(string system) : IFhirReadPort
         JsonObject resource = foreignPatient ? PatientJson(other, "P-9999", system)
             : foreignAppointment ? AppointmentJson("ap-foreign", other, "booked", new DateOnly(2026, 12, 20), null)
             : EncounterJson("enc-foreign", other, "finished", new DateOnly(2026, 11, 30));
+        // 0件の検索は entry を持たない（FHIR では空の配列は不正）ので、無ければ作る
+        var entries = searchset["entry"] as JsonArray ?? new JsonArray();
+        searchset["entry"] = entries;
         entries.Add(new JsonObject { ["resource"] = resource });
     }
 
@@ -566,11 +568,10 @@ internal sealed class FakeSourcePort(string system) : IFhirReadPort
                 return (400, Outcome("invalid"));
         }
 
-        return (200, new JsonObject
-        {
-            ["resourceType"] = "Bundle", ["type"] = "searchset",
-            ["entry"] = new JsonArray(found.Select(r => (JsonNode?)new JsonObject { ["resource"] = r }).ToArray()),
-        });
+        var result = new JsonObject { ["resourceType"] = "Bundle", ["type"] = "searchset" };
+        var hits = found.Select(r => (JsonNode?)new JsonObject { ["resource"] = r }).ToArray();
+        if (hits.Length > 0) result["entry"] = new JsonArray(hits); // 0件のとき entry は省く（空の配列は FHIR の JSON として不正）
+        return (200, result);
     }
 
     private static JsonObject Outcome(string code) => new()
