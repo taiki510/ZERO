@@ -122,22 +122,27 @@ public sealed class Issue429AuthorizationTests : Issue429Base
     public async Task M3B13_the_list_records_a_view_for_each_zero_patient_shown_with_the_date_and_a_count_with_the_date_for_rows_without_a_patient()
     {
         var r = await ReadyAsync();
+        // 監査の行の時刻の列（occurred_at）に日付が入っているので、今日ではなく過去の日で引き、日付が「見た日付」として残ることだけを見る（6.4.2：過去の日は引ける）
+        var past = r.Today.AddDays(-3);
+        var number1 = NewNumber();
+        var p1 = await PatientAsync(r.S, 4, number1);
+        _ = ReceiptSide(r.S.Tenant.Id, number1, past, p1.NameKana, p1.BirthDate, time: new TimeOnly(9, 30, 0));
         var number2 = NewNumber();
         var p2 = await PatientAsync(r.S, 2, number2);
-        _ = ReceiptSide(r.S.Tenant.Id, number2, r.Today, p2.NameKana, p2.BirthDate, time: new TimeOnly(10, 0, 0));
-        _ = ReceiptSide(r.S.Tenant.Id, NewNumber(), r.Today, "シケン　ミタイオウ", new DateOnly(1975, 5, 5), time: new TimeOnly(10, 30, 0)); // 対応のない行
+        _ = ReceiptSide(r.S.Tenant.Id, number2, past, p2.NameKana, p2.BirthDate, time: new TimeOnly(10, 0, 0));
+        _ = ReceiptSide(r.S.Tenant.Id, NewNumber(), past, "シケン　ミタイオウ", new DateOnly(1975, 5, 5), time: new TimeOnly(10, 30, 0)); // 対応のない行
         var notShown = await PatientAsync(r.S, 3, NewNumber()); // 一覧に出ない患者
 
-        var before1 = await AuditRowsOfPatientAsync(r.S.Tenant, r.P.PatientId);
+        var before1 = await AuditRowsOfPatientAsync(r.S.Tenant, p1.PatientId);
         var before2 = await AuditRowsOfPatientAsync(r.S.Tenant, p2.PatientId);
         var before3 = await AuditRowsOfPatientAsync(r.S.Tenant, notShown.PatientId);
-        var date = D(r.Today);
+        var date = D(past);
         var withDateBefore = Convert.ToInt64(await ScalarAdminAsync(
             "SELECT count(*) FROM audit.audit_entry e WHERE e.tenant_id = @t AND row_to_json(e)::text LIKE '%' || @d || '%'", ("t", r.S.Tenant.Id), ("d", date)), System.Globalization.CultureInfo.InvariantCulture);
 
-        Assert.Equal(3, (await ReceiptItemsOkAsync(r.S.Clerk, r.Today)).Count);
+        Assert.Equal(3, (await ReceiptItemsOkAsync(r.S.Clerk, past)).Count);
 
-        Assert.True(await AuditRowsOfPatientAsync(r.S.Tenant, r.P.PatientId) > before1, "示した ZERO の患者ごとに患者IDを閲覧の記録に残す");
+        Assert.True(await AuditRowsOfPatientAsync(r.S.Tenant, p1.PatientId) > before1, "示した ZERO の患者ごとに患者IDを閲覧の記録に残す");
         Assert.True(await AuditRowsOfPatientAsync(r.S.Tenant, p2.PatientId) > before2, "示した ZERO の患者ごとに患者IDを閲覧の記録に残す");
         Assert.Equal(before3, await AuditRowsOfPatientAsync(r.S.Tenant, notShown.PatientId));
         var withDateAfter = Convert.ToInt64(await ScalarAdminAsync(
