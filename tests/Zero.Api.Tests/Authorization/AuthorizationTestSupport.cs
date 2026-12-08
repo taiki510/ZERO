@@ -114,6 +114,7 @@ public static class Req701Table
         new("preinterview.record", "予診の記録", "REQ-106", O, O, X, X),
         new("preinterview.record.height_weight", "予診の身長・体重", "REQ-106", O, O, O, X),
         new("record.physician.write", "医師の記録（SOAP）を書く・確定する", "REQ-303・320", O, X, X, X),
+        new("record.history.read", "患者の過去の記録（時系列）を読む", "REQ-302", O, O, O, X),
         new("record.nursing.write", "看護記録を書く・確定する", "REQ-305", V, O, V, X),
         new("record.nutrition.write", "栄養指導の記録を書く・確定する", "REQ-306", V, V, O, X),
         new("delegated_entry.record", "代行入力（記録）", "REQ-307", N, D, X, D, "staff.delegated_entry.record"),

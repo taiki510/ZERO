@@ -52,6 +52,8 @@ type Props = {
   onShowEncounter?: (encounterId: string | null) => void
   /** ［患者を探し直す］（F2 と同じ）。 */
   onSearch?: () => void
+  /** ［過去の記録を見る］（画面H。権限のない職種には渡さない）。 */
+  onOpenHistory?: () => void
   /** 節K1（アレルギー）・節K2（既往歴・他院の処方薬）。docs/specs/patient-background.md 13.4・13.5節。 */
   background?: ReactNode
 }
@@ -78,7 +80,7 @@ function fieldValue(d: Demographics, field: string): string {
 const PERM_APPOINTMENT_VIEW = 'appointment.manage.view'
 const PERM_APPOINTMENT_NUTRITION_VIEW = 'appointment.manage.nutrition.view'
 
-export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, onShowEncounter, onSearch, background }: Props) {
+export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, onShowEncounter, onSearch, onOpenHistory, background }: Props) {
   const canViewAll = useHasPermission(PERM_APPOINTMENT_VIEW)
   const canViewNutrition = useHasPermission(PERM_APPOINTMENT_NUTRITION_VIEW)
   const canViewAppointments = canViewAll || canViewNutrition
@@ -149,6 +151,13 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
       <h1 id="patient-title" ref={headingRef} tabIndex={-1}>
         基本情報：{detail.name}（患者ID <PatientNumber value={detail.patientNumber} />）
       </h1>
+      {onOpenHistory !== undefined && (
+        <p>
+          <button type="button" onClick={onOpenHistory}>
+            過去の記録を見る
+          </button>
+        </p>
+      )}
       {accepted !== null && (
         <div ref={acceptedRef} tabIndex={-1}>
           <Notice kind="done">{accepted}</Notice>

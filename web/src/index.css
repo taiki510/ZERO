@@ -737,3 +737,39 @@ fieldset.form-row > legend.label {
 .background-actions .spacer {
   width: 2rem;
 }
+
+/* ---- 過去の記録（画面H）。docs/specs/record-history.md ---- */
+.history-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.history-filter label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.history-list h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+}
+
+.history-list h4 {
+  margin: 0.5rem 0 0.125rem;
+}
+
+/* 下書きは破線の枠・黄系の淡い背景（ui-guidelines 4節）。確定は実線の枠のまま。 */
+.history-draft {
+  border: 2px dashed #8a6d00;
+  background: #fffbe6;
+}
