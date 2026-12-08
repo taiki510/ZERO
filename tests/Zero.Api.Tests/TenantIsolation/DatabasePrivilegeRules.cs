@@ -59,6 +59,15 @@ internal static class DatabasePrivilegeRules
             ["records.record_draft"] = ["retention"],
             ["records.record_version"] = ["finalized", "retention"],
 
+            // 処方（#421、docs/specs/prescriptions.md 5.1節、ADR-0036）。処方・中身・行・時点ごとの量・確定した版は追記だけ（REQ-404 の2）。
+            // 下書きは書き換えるが消させない。追記だけの5表は起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。マスタの表は「その他」なので載せない。
+            ["orders.prescription"] = ["finalized", "retention"],
+            ["orders.prescription_content"] = ["finalized", "retention"],
+            ["orders.prescription_line"] = ["finalized", "retention"],
+            ["orders.prescription_line_timing_dose"] = ["finalized", "retention"],
+            ["orders.prescription_draft"] = ["retention"],
+            ["orders.prescription_version"] = ["finalized", "retention"],
+
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],
             ["billing_link.patient_link_current"] = ["retention"],
