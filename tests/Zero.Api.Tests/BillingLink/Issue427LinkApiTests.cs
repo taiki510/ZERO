@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 並び：正常、権限がない、入力が不正、他の職員・他の医療機関、二重・同時、付け替え、途中で止まった（対応がなくて止まる）。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue427LinkApiTests : Issue427Base
 {
     private const string Unusual = "ZQ7731X";

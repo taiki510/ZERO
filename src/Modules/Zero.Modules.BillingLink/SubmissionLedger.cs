@@ -14,10 +14,20 @@ internal sealed record LastAttempt(
 /// <summary>受付の連携の今の状態（visit-flow.md 7.3 の state）。view は <see cref="BillingStatusRules.Decide"/> の値。</summary>
 internal sealed record LedgerState(EncounterId Encounter, BillingSubmissionId? SubmissionId, LastAttempt? Last, DateTimeOffset DbNow, BillingLinkStatusView View);
 
-/// <summary>送信の行（送った内容）。</summary>
+/// <summary>
+/// 送信の行（送った内容）。<paramref name="Links"/> は M3 の行の受付時刻・医師コード・対応の記録（billing-link-m3.md 4.2）。
+/// M2.5 の行（physician_link_id が NULL）は null で、照会・送り直しをしない（409 legacy-submission。6.2）。
+/// </summary>
 internal sealed record SubmissionContent(
     BillingSubmissionId Id, EncounterId Encounter, PatientId Patient, Guid IdempotencyKey, ExternalPatientNumber Number, DateOnly ServiceDate,
-    ReceiptDepartmentCode Department, StaffId AttendingPhysician, string? PhysicianCode, ReceiptVisitKind VisitKind, int FinalizedRecordCount);
+    ReceiptDepartmentCode Department, StaffId AttendingPhysician, ReceiptVisitKind VisitKind, int FinalizedRecordCount, SubmissionLinks? Links);
+
+/// <summary>M3 の来院の送信が持つ、受付時刻・医師コード・対応の記録・診療科・持ち主（billing-link-m3.md 4.2）。</summary>
+internal sealed record SubmissionLinks(
+    TimeOnly VisitTime, ReceiptPhysicianCode Physician, Guid PhysicianLinkId, Guid DepartmentLinkId, DepartmentId DepartmentId, string Owner);
+
+/// <summary>医師・診療科のいまの対応（billing-link-m3.md 4.1）。<paramref name="Key"/> は職員IDか診療科IDの中身。</summary>
+internal sealed record CurrentMapping(Guid Key, Guid LinkId, string ReceiptCode, DateTimeOffset LinkedAt, StaffId LinkedBy);
 
 /// <summary>同じ鍵の試行。</summary>
 internal sealed record KeyedAttempt(SubmissionAttemptId Id, int Number, string Mode);
@@ -37,13 +47,14 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
 {
     private const string StatesSql = """
         WITH enc AS (
-          SELECT * FROM unnest(@ids, @patients, @dates, @departments) AS e(encounter_id, patient_id, service_date, department_code)
+          SELECT * FROM unnest(@ids, @patients, @dates, @departments, @departmentIds) AS e(encounter_id, patient_id, service_date, department_code, department_id)
         )
         SELECT e.encounter_id, s.id, a.id, a.attempt_number, a.mode, a.started_at, r.finished_at, r.outcome, r.unknown_cause, r.error_code,
                r.external_visit_ref, now(),
                EXISTS (SELECT 1 FROM billing_link.submission o
                        WHERE o.tenant_id = @t AND o.patient_id = e.patient_id AND o.service_date = e.service_date
-                         AND o.department_code = e.department_code AND o.kind = 'visit_registration' AND o.generation = 1
+                         AND (o.department_id = e.department_id OR (o.department_id IS NULL AND o.department_code = e.department_code))
+                         AND o.kind = 'visit_registration' AND o.generation = 1
                          AND o.encounter_id <> e.encounter_id)
         FROM enc e
         LEFT JOIN LATERAL (SELECT s.id FROM billing_link.submission s
@@ -55,7 +66,7 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
 
     private const string SubmissionColumns = """
         id, encounter_id, patient_id, idempotency_key, external_patient_number, service_date, department_code, attending_physician, physician_code,
-        visit_kind, finalized_record_count
+        visit_kind, finalized_record_count, visit_time, physician_link_id, department_link_id, department_id, owner
         """;
 
     private TenantId Tenant => tenant.Required;
@@ -96,6 +107,8 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
         command.Parameters.AddWithValue("patients", distinct.Select(e => e.PatientId.Value).ToArray());
         command.Parameters.AddWithValue("dates", distinct.Select(e => e.ServiceDate).ToArray());
         command.Parameters.AddWithValue("departments", distinct.Select(e => e.DepartmentCode).ToArray());
+        // 同じ日・同じ診療科の印は、M3 の行では診療科のID（送る符号は対応表の値で ZERO の符号と違う）、M2.5 の行では ZERO の符号で照らす。
+        command.Parameters.AddWithValue("departmentIds", distinct.Select(e => e.DepartmentId.Value).ToArray());
         var states = new List<LedgerState>(distinct.Count);
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
@@ -176,9 +189,23 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
             "return" => ReceiptVisitKind.Return,
             _ => throw new InvalidOperationException("送信の行の来院の種類が誤っています。"),
         };
+        SubmissionLinks? links = null;
+        if (!reader.IsDBNull(12))
+        {
+            // M3 の行は NOT VALID の CHECK（4.2）が必須の列を守っている。欠けていれば不具合として止める。
+            var physician = ReceiptPhysicianCode.TryParse(NullableString(reader, 8), out var p) ? p : throw new InvalidOperationException("送信の行の医師コードの形が誤っています。");
+            if (reader.IsDBNull(11) || reader.IsDBNull(13) || reader.IsDBNull(14) || reader.IsDBNull(15))
+            {
+                throw new InvalidOperationException("M3 の送信の行に必須の列が欠けています。");
+            }
+
+            links = new SubmissionLinks(
+                reader.GetFieldValue<TimeOnly>(11), physician, reader.GetGuid(12), reader.GetGuid(13), DepartmentId.From(reader.GetGuid(14)), reader.GetString(15));
+        }
+
         return new SubmissionContent(
             BillingSubmissionId.From(reader.GetGuid(0)), EncounterId.From(reader.GetGuid(1)), PatientId.From(reader.GetGuid(2)), reader.GetGuid(3),
-            number, reader.GetFieldValue<DateOnly>(5), department, StaffId.From(reader.GetGuid(7)), NullableString(reader, 8), visitKind, reader.GetInt32(10));
+            number, reader.GetFieldValue<DateOnly>(5), department, StaffId.From(reader.GetGuid(7)), visitKind, reader.GetInt32(10), links);
     }
 
     /// <summary>同じ冪等キーの送信が別の受付にあるか。</summary>
@@ -211,13 +238,22 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
     /// <summary>送信の行を足し、足した行の医療機関（行単位のセキュリティの内側で入った値）を返す。</summary>
     public async Task<TenantId> InsertSubmissionAsync(SubmissionContent content, Guid patientLinkId, StaffId requestedBy, CancellationToken ct)
     {
+        var links = content.Links ?? throw new InvalidOperationException("M3 の来院の送信は受付時刻・医師コード・対応の記録を持ちます。");
         await using var command = await CommandAsync("""
             INSERT INTO billing_link.submission
               (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, patient_link_id,
-               external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count)
-            VALUES (@id, @t, @e, @p, 'visit_registration', 1, @k, @by, @link, @n, @d, @c, @phys, NULL, @vk, @count)
+               external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
+               visit_time, physician_link_id, department_link_id, department_id, owner)
+            VALUES (@id, @t, @e, @p, 'visit_registration', 1, @k, @by, @link, @n, @d, @c, @phys, @pcode, @vk, @count,
+                    @vt, @plink, @dlink, @dept, @owner)
             RETURNING tenant_id
             """, ct);
+        command.Parameters.AddWithValue("pcode", links.Physician.Value);
+        command.Parameters.AddWithValue("vt", links.VisitTime);
+        command.Parameters.AddWithValue("plink", links.PhysicianLinkId);
+        command.Parameters.AddWithValue("dlink", links.DepartmentLinkId);
+        command.Parameters.AddWithValue("dept", links.DepartmentId.Value);
+        command.Parameters.AddWithValue("owner", links.Owner);
         command.Parameters.AddWithValue("id", content.Id.Value);
         command.Parameters.AddWithValue("e", content.Encounter.Value);
         command.Parameters.AddWithValue("p", content.Patient.Value);
@@ -344,5 +380,143 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
         command.Parameters.AddWithValue("by", linkedBy.Value);
         await command.ExecuteNonQueryAsync(ct);
         return id;
+    }
+
+    // ---- 医師・診療科の対応表（billing-link-m3.md 4.1・6.1。#427） ----
+
+    private const string PhysicianCurrentSql = """
+        SELECT c.staff_id, c.link_id, c.receipt_physician_code, l.linked_at, l.linked_by
+        FROM billing_link.physician_link_current c
+        JOIN billing_link.physician_link l ON l.tenant_id = c.tenant_id AND l.id = c.link_id
+        WHERE c.tenant_id = @t
+        """;
+
+    private const string DepartmentCurrentSql = """
+        SELECT c.department_id, c.link_id, c.receipt_department_code, l.linked_at, l.linked_by
+        FROM billing_link.department_link_current c
+        JOIN billing_link.department_link l ON l.tenant_id = c.tenant_id AND l.id = c.link_id
+        WHERE c.tenant_id = @t
+        """;
+
+    /// <summary>医師のいまの対応の一覧（医師コードの順）。</summary>
+    public Task<IReadOnlyList<CurrentMapping>> ListPhysicianLinksAsync(CancellationToken ct) =>
+        ReadMappingsAsync(PhysicianCurrentSql + " ORDER BY c.receipt_physician_code", null, ct);
+
+    /// <summary>診療科のいまの対応の一覧（診療科コードの順）。</summary>
+    public Task<IReadOnlyList<CurrentMapping>> ListDepartmentLinksAsync(CancellationToken ct) =>
+        ReadMappingsAsync(DepartmentCurrentSql + " ORDER BY c.receipt_department_code", null, ct);
+
+    /// <summary>職員のいまの医師の対応。<paramref name="forUpdate"/> なら行をロックする（付け替えを1件ずつにする）。</summary>
+    public async Task<CurrentMapping?> FindPhysicianLinkAsync(StaffId staff, bool forUpdate, CancellationToken ct) =>
+        (await ReadMappingsAsync(PhysicianCurrentSql + " AND c.staff_id = @k" + (forUpdate ? " FOR UPDATE OF c" : ""), staff.Value, ct)).SingleOrDefault();
+
+    /// <summary>診療科のいまの対応。</summary>
+    public async Task<CurrentMapping?> FindDepartmentLinkAsync(DepartmentId department, bool forUpdate, CancellationToken ct) =>
+        (await ReadMappingsAsync(DepartmentCurrentSql + " AND c.department_id = @k" + (forUpdate ? " FOR UPDATE OF c" : ""), department.Value, ct)).SingleOrDefault();
+
+    private async Task<IReadOnlyList<CurrentMapping>> ReadMappingsAsync(string sql, Guid? key, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(sql, ct);
+        if (key is { } k)
+        {
+            command.Parameters.AddWithValue("k", k);
+        }
+
+        var rows = new List<CurrentMapping>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            rows.Add(new CurrentMapping(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetFieldValue<DateTimeOffset>(3), StaffId.From(reader.GetGuid(4))));
+        }
+
+        return rows;
+    }
+
+    /// <summary>その医師コードを、いまほかの職員が使っているか。</summary>
+    public async Task<bool> PhysicianCodeInUseElsewhereAsync(ReceiptPhysicianCode code, StaffId staff, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(
+            "SELECT EXISTS (SELECT 1 FROM billing_link.physician_link_current WHERE tenant_id = @t AND receipt_physician_code = @c AND staff_id <> @s)", ct);
+        command.Parameters.AddWithValue("c", code.Value);
+        command.Parameters.AddWithValue("s", staff.Value);
+        return (bool)(await command.ExecuteScalarAsync(ct))!;
+    }
+
+    /// <summary>その診療科コードを、いまほかの診療科が使っているか。</summary>
+    public async Task<bool> DepartmentCodeInUseElsewhereAsync(ReceiptDepartmentCode code, DepartmentId department, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(
+            "SELECT EXISTS (SELECT 1 FROM billing_link.department_link_current WHERE tenant_id = @t AND receipt_department_code = @c AND department_id <> @d)", ct);
+        command.Parameters.AddWithValue("c", code.Value);
+        command.Parameters.AddWithValue("d", department.Value);
+        return (bool)(await command.ExecuteScalarAsync(ct))!;
+    }
+
+    /// <summary>
+    /// 医師の対応の記録を足し、いまの対応を作る（<paramref name="replaces"/> が null）か付け替える。返すのは足した記録のID。
+    /// 付け替えは、呼ぶ側がいまの対応の行をロックしてから呼ぶ。
+    /// </summary>
+    public async Task<Guid> InsertPhysicianLinkAsync(StaffId staff, ReceiptPhysicianCode code, StaffId linkedBy, Guid? replaces, string? reason, CancellationToken ct)
+    {
+        var id = Guid.NewGuid();
+        await using var command = await CommandAsync(replaces is null ? """
+            WITH link AS (
+              INSERT INTO billing_link.physician_link (id, tenant_id, staff_id, receipt_physician_code, linked_by)
+              VALUES (@id, @t, @s, @c, @by) RETURNING id, tenant_id, staff_id, receipt_physician_code)
+            INSERT INTO billing_link.physician_link_current (tenant_id, staff_id, link_id, receipt_physician_code)
+            SELECT tenant_id, staff_id, id, receipt_physician_code FROM link
+            """ : """
+            WITH link AS (
+              INSERT INTO billing_link.physician_link (id, tenant_id, staff_id, receipt_physician_code, linked_by, replaces_link_id, reason)
+              VALUES (@id, @t, @s, @c, @by, @r, @why) RETURNING id, tenant_id, staff_id, receipt_physician_code)
+            UPDATE billing_link.physician_link_current c SET link_id = link.id, receipt_physician_code = link.receipt_physician_code
+            FROM link WHERE c.tenant_id = link.tenant_id AND c.staff_id = link.staff_id AND c.link_id = @r
+            """, ct);
+        AddLinkParameters(command, id, staff.Value, code.Value, linkedBy, replaces, reason);
+        if (await command.ExecuteNonQueryAsync(ct) != 1)
+        {
+            throw new InvalidOperationException("いまの医師の対応を書けませんでした。");
+        }
+
+        return id;
+    }
+
+    /// <summary>診療科の対応の記録を足し、いまの対応を作るか付け替える（<see cref="InsertPhysicianLinkAsync"/> と同じ形）。</summary>
+    public async Task<Guid> InsertDepartmentLinkAsync(DepartmentId department, ReceiptDepartmentCode code, StaffId linkedBy, Guid? replaces, string? reason, CancellationToken ct)
+    {
+        var id = Guid.NewGuid();
+        await using var command = await CommandAsync(replaces is null ? """
+            WITH link AS (
+              INSERT INTO billing_link.department_link (id, tenant_id, department_id, receipt_department_code, linked_by)
+              VALUES (@id, @t, @s, @c, @by) RETURNING id, tenant_id, department_id, receipt_department_code)
+            INSERT INTO billing_link.department_link_current (tenant_id, department_id, link_id, receipt_department_code)
+            SELECT tenant_id, department_id, id, receipt_department_code FROM link
+            """ : """
+            WITH link AS (
+              INSERT INTO billing_link.department_link (id, tenant_id, department_id, receipt_department_code, linked_by, replaces_link_id, reason)
+              VALUES (@id, @t, @s, @c, @by, @r, @why) RETURNING id, tenant_id, department_id, receipt_department_code)
+            UPDATE billing_link.department_link_current c SET link_id = link.id, receipt_department_code = link.receipt_department_code
+            FROM link WHERE c.tenant_id = link.tenant_id AND c.department_id = link.department_id AND c.link_id = @r
+            """, ct);
+        AddLinkParameters(command, id, department.Value, code.Value, linkedBy, replaces, reason);
+        if (await command.ExecuteNonQueryAsync(ct) != 1)
+        {
+            throw new InvalidOperationException("いまの診療科の対応を書けませんでした。");
+        }
+
+        return id;
+    }
+
+    private static void AddLinkParameters(NpgsqlCommand command, Guid id, Guid key, string code, StaffId linkedBy, Guid? replaces, string? reason)
+    {
+        command.Parameters.AddWithValue("id", id);
+        command.Parameters.AddWithValue("s", key);
+        command.Parameters.AddWithValue("c", code);
+        command.Parameters.AddWithValue("by", linkedBy.Value);
+        if (replaces is { } r)
+        {
+            command.Parameters.AddWithValue("r", r);
+            command.Parameters.AddWithValue("why", reason ?? throw new InvalidOperationException("付け替えには理由が要ります。"));
+        }
     }
 }

@@ -328,6 +328,18 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     expect(within(stateRegion()).getByRole('button', { name: 'その受付の会計連携を開く' })).toBeTruthy()
   })
 
+  it.each([
+    ['physician-link-missing', '担当医にレセコンの医師コードが対応づけられていないため、送れません。管理者に医師の対応づけを頼んでください。'],
+    ['department-link-missing', '受付の診療科にレセコンの診療科コードが対応づけられていないため、送れません。管理者に診療科の対応づけを頼んでください。'],
+  ])('REQ-501-5・#427：医師・診療科の対応がない 409（%s）は、管理者に対応づけを頼む文を出す', async (type, text) => {
+    fakeServer({ submits: [() => problem(409, type)] })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '送信の内容を確かめる…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送信する' }))
+    expect(await screen.findByText(text)).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('HZ-107：409 に受付がない（別の患者の送信）ときは、受付時刻も開く操作も出さない', async () => {
     fakeServer({ submits: [() => problem(409, 'same-day-visit-already-submitted')] })
     await openBillingOf(/架空　次郎/)

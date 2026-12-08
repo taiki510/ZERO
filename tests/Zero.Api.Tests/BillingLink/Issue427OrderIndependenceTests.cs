@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 後の付け替えで書き換わらない、(3) 対応づけをしていない別の医療機関は、この医療機関の対応で送れない（HZ-106・REQ-703）、(4) 同じ鍵の再送は二重に送らない（HZ-107）。
 /// 種は 427・4270・42700 の3つ。失敗したときは種と操作の並びを出す。実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue427OrderIndependenceTests : Issue427Base
 {
     private enum Op { LinkPhysician, LinkInternal, LinkDiabetes, Submit, Replay, SubmitOtherClinic, ReplacePhysician }

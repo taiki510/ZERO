@@ -80,6 +80,21 @@ public abstract class BillingLinkTestBase : RecordsTestBase
         }
     }
 
+    // ---------- 医師・診療科の対応表（#427） ----------
+
+    /// <summary>
+    /// 準備（SetUpReceptionAsync）で、医師（D0001）と内科・糖尿病内科（符号は ZERO と同じ 01・03）の対応を入れるか。#427 の後、来院の送信は対応がないと 409 になるので、
+    /// #246・#289 の試験（対応表のない時期に書いた）は既定で入れる。#427 の受入試験（<see cref="Issue427Base"/>）は対応表そのものを確かめるので入れない。
+    /// </summary>
+    protected virtual bool LinksPhysicianAndDepartmentsOnSetUp => this is not Issue427Base;
+
+    protected override async Task OnReceptionSetUpAsync(Setup setup)
+    {
+        ArgumentNullException.ThrowIfNull(setup);
+        if (!LinksPhysicianAndDepartmentsOnSetUp) return;
+        await LinkReceiptCodesForBillingAsync(setup);
+    }
+
     // ---------- 試験の中の、模擬の相手（同じプロセスの中のシングルトン） ----------
 
     /// <summary>アプリが使っている部品（IReceiptSystemAdapter）。模擬の相手であること（MockReceiptSystem）を確かめる。</summary>

@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 設計メモが決めていなくて推測した点：列名は設計メモ 4.1 のとおり（<c>linked_at</c>・<c>linked_by</c> の型は timestamptz・uuid）。付け替えの行の replaces_link_id は同じ表の id を指す外部キー。
 /// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue427LinkDatabaseTests : Issue427Base
 {
     private const string CheckViolation = "23514";

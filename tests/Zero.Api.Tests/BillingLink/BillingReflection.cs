@@ -157,7 +157,8 @@ public sealed class AdapterHandle(object adapter)
             "DateOnly" => serviceDate,
             "ReceiptDepartmentCode" => BillingReflection.Make(p.ParameterType, department),
             "StaffId" => BillingReflection.MakeId(p.ParameterType, physician ?? Guid.NewGuid()),
-            "String" => null!, // PhysicianCode（M2.5 は常に null）
+            "TimeOnly" => new TimeOnly(9, 15, 0), // VisitTime（#427。受付時刻）
+            "ReceiptPhysicianCode" => BillingReflection.Make(p.ParameterType, "D0001"), // 医師コード（#427。M3 は必ず持つ）
             "ReceiptVisitKind" => Enum.Parse(p.ParameterType, visitKind),
             _ => throw new Xunit.Sdk.XunitException($"ReceiptVisitSubmission の引数 {p.ParameterType.Name} を作れない（設計メモ 4.2 の並びと違う）。"),
         }).ToArray();

@@ -174,6 +174,15 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
   - 確かめと送信の間（数秒）に ORCA で受け付けられた場合：同じ保険組合せ・会計前なら16 →「不明」→ 照会 →「相違」で止まる。保険組合せ違い・会計済みなら止まらず、照合（BL-6）で見つける（ADR-0035 決定6）。
   - 監査には、止めたことと件数だけを残す（相手の受付の識別子はログに出さない）。
 
+#### 6.1.1 対応表の API の細部（#427 の実装で決めた）
+
+- `POST /api/billing/physician-links` の本文は `{staffId, receiptPhysicianCode, reason}`、`POST /api/billing/department-links` は `{departmentId, receiptDepartmentCode, reason}`。成功は 201 で、いまの対応の1行を返す。`GET` は `{items: [...]}`（医師は `staffId`・`displayName`・`receiptPhysicianCode`・`linkedAt`・`linkedBy`、診療科は `departmentId`・`departmentCode`・`departmentName`・`receiptDepartmentCode`・`linkedAt`・`linkedBy`）。
+- 400：符号の形、ID の形、有効な医師でない職員（医師の職種がない・いまの医療機関にいない・存在しない）、実在しない診療科（いまの医療機関にない）、付け替えの理由がない・空白だけ・200文字を超える・制御文字（改行・NUL・タブなど）を含む。最初の対応づけの `reason` は使わない（記録の CHECK が「付け替えでなければ理由は NULL」）。
+- 409：`receipt-physician-code-in-use`・`receipt-department-code-in-use`（符号がいまほかの職員・診療科の対応にある）、`physician-link-unchanged`・`department-link-unchanged`（同じ符号への付け替え）。同時の要求で一意制約に当たったら、1回だけやり直して 400・409 にする（5xx にしない）。
+- 付け替えは、いまの対応の行をロックしてから、前の記録を指す記録（理由つき）を足し、いまの対応の `link_id` と符号を書き換える。いまの対応の `tenant_id`・職員・診療科の書き換えはトリガーが SQLSTATE `ZB001` で拒む。
+- 監査 `billing_link.physician_linked`・`department_linked` は患者を持たず、対象は足した対応の記録（対象の職員・診療科・符号・付け替えの理由は記録の行から辿る）。操作した利用者は監査の行の利用者。
+- 開発の初期データ（`--seed-dev-data`）は、医師の利用者すべてに `D0001` からの医師コードを、有効な診療科すべてに ZERO と同じ符号を対応づける（架空の値）。
+
 ### 6.2 照会と内容の比べ（BL-3）
 
 - 照会（billing-link.md 6.2）の手順6で、送信の行の患者番号・診療日・診療科・受付時刻（と、前の試行で分かった相手の受付の識別子があればそれ）で `FindVisitAsync` を呼ぶ。

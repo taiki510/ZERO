@@ -137,6 +137,9 @@ public sealed partial class AuditAction
     public static readonly AuditAction BillingLinkPatientLinked = Define("billing_link.patient_linked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction BillingLinkAttemptStarted = Define("billing_link.attempt_started", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction BillingLinkAttemptFinished = Define("billing_link.attempt_finished", ChainKind.Audit, requiresPatient: true);
+    // 医師・診療科の対応表（#427、docs/specs/billing-link-m3.md 6.1）。患者を持たない。対象は足した対応の記録（対象の職員・診療科、符号、付け替えの理由は記録の行にある）。
+    public static readonly AuditAction BillingLinkPhysicianLinked = Define("billing_link.physician_linked", ChainKind.Audit);
+    public static readonly AuditAction BillingLinkDepartmentLinked = Define("billing_link.department_linked", ChainKind.Audit);
 
     // 継続管理（診療支援層。#273、docs/specs/care-followup.md 8.4節）。監査の患者の欄は本体の患者IDなので、診療支援層の患者（連携元の患者の鍵）は入れない。
     // どれも患者IDを持たない種類にし、対象（作業・台帳・抽出の実行のID）から患者の鍵をたどる。氏名・電話番号・メモの本文・患者番号は入れない。
@@ -297,6 +300,12 @@ public sealed class AuditTargetType
 
     /// <summary>レセコンの患者の対応の記録（billing_link.patient_link の行。#246）。</summary>
     public static readonly AuditTargetType PatientLink = new("patient_link");
+
+    /// <summary>レセコンの医師の対応の記録（billing_link.physician_link の行。#427）。</summary>
+    public static readonly AuditTargetType PhysicianLink = new("physician_link");
+
+    /// <summary>レセコンの診療科の対応の記録（billing_link.department_link の行。#427）。</summary>
+    public static readonly AuditTargetType DepartmentLink = new("department_link");
 
     /// <summary>会計連携の試行（billing_link.submission_attempt の行。#246）。</summary>
     public static readonly AuditTargetType SubmissionAttempt = new("submission_attempt");

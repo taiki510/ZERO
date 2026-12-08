@@ -114,6 +114,9 @@ public sealed class Issue422EncounterAndBillingTests : Issue422TestBase
 
     // ---------- 会計連携（4.2、12.1 の H1） ----------
 
+    /// <summary>来院の送信は医師・診療科の対応表が要る（#427）ので、準備で入れる。</summary>
+    protected override Task OnReceptionSetUpAsync(Setup setup) => LinkReceiptCodesForBillingAsync(setup);
+
     private static async Task LinkReceiptAsync(Setup s, string patientId, string patientNumber, string external)
     {
         var response = await s.Clerk.PostAsync($"/api/patients/{patientId}/receipt-system-link", new JsonObject

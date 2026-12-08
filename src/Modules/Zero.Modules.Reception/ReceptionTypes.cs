@@ -72,6 +72,21 @@ public sealed record EncounterSummary(
     EncounterStatus Status,
     AppointmentId? AppointmentId = null);
 
+/// <summary>診療科の符号・名前・有効か（<see cref="IDepartmentDirectory"/> の答え）。</summary>
+public sealed record DepartmentFacts(DepartmentId DepartmentId, string Code, string Name, bool Active);
+
+/// <summary>
+/// 診療科を読む公開の口（読み取りだけ。会計連携の診療科の対応表が、診療科が実在するかを確かめるため。docs/specs/billing-link-m3.md 4.1、#427）。
+/// 別の医療機関の診療科は「ない」（null）。作業の単位のトランザクションの中で呼ぶ。
+/// </summary>
+public interface IDepartmentDirectory
+{
+    Task<DepartmentFacts?> GetAsync(DepartmentId department, CancellationToken cancellationToken);
+
+    /// <summary>いまの医療機関の診療科の一覧（表示の順）。</summary>
+    Task<IReadOnlyList<DepartmentFacts>> ListAsync(CancellationToken cancellationToken);
+}
+
 /// <summary>受付を読む公開の口（読み取りだけ）。別の医療機関の受付は「ない」（null）。作業の単位のトランザクションの中で呼ぶ。</summary>
 public interface IEncounterDirectory
 {

@@ -91,6 +91,7 @@ internal static class PermissionTable
         new(Operation.SettingsUpdate, Operation.SettingsRead, X, X, X, X, O),
         new(Operation.UserCredentialsUpdate, null, X, X, X, X, O),
         new(Operation.AuditVerify, Operation.AuditRead, X, X, X, X, O), // 監査ログ（NFR-017 の2。#86）
+        new(Operation.BillingMappingManage, null, X, X, X, X, O), // 会計連携の医師・診療科の対応表（billing-link-m3.md 6.1。#427。閲覧は billing.operate.view）
     ];
 
     private static readonly Dictionary<string, (PermissionRow Row, bool IsView)> ByOperation = Index();

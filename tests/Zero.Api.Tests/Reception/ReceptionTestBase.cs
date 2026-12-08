@@ -32,8 +32,45 @@ public abstract class ReceptionTestBase : PatientsTestBase
         Assert.Equal(HttpStatusCode.OK, (await physician.LoginAsync(staff.User, Clock.GetUtcNow())).StatusCode);
         var internalId = await SeedDepartmentAsync(tenant, "01", "内科", 1);
         var diabetesId = await SeedDepartmentAsync(tenant, "03", "糖尿病内科", 2);
-        return new Setup(tenant, clerk, physician, staff, internalId, diabetesId, clerkStaff.StaffId);
+        var setup = new Setup(tenant, clerk, physician, staff, internalId, diabetesId, clerkStaff.StaffId);
+        await OnReceptionSetUpAsync(setup);
+        return setup;
     }
+
+
+    /// <summary>
+    /// 会計連携の医師・診療科の対応表（#427）に、準備の医師（D0001）と内科・糖尿病内科（符号は ZERO と同じ 01・03）を入れる（来院の送信は対応がないと 409）。
+    /// 試験の準備：所有者の接続で、対応の記録といまの対応を入れる（API の確かめは #427 の受入試験が持つ）。
+    /// </summary>
+    protected async Task LinkReceiptCodesForBillingAsync(Setup setup)
+    {
+        ArgumentNullException.ThrowIfNull(setup);
+        await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand("""
+            WITH p AS (
+              INSERT INTO billing_link.physician_link (id, tenant_id, staff_id, receipt_physician_code, linked_by)
+              VALUES (gen_random_uuid(), @t, @s, 'D0001', @by) RETURNING id, tenant_id, staff_id, receipt_physician_code),
+            pc AS (
+              INSERT INTO billing_link.physician_link_current (tenant_id, staff_id, link_id, receipt_physician_code)
+              SELECT tenant_id, staff_id, id, receipt_physician_code FROM p),
+            d AS (
+              INSERT INTO billing_link.department_link (id, tenant_id, department_id, receipt_department_code, linked_by)
+              VALUES (gen_random_uuid(), @t, @internal, '01', @by), (gen_random_uuid(), @t, @diabetes, '03', @by)
+              RETURNING id, tenant_id, department_id, receipt_department_code)
+            INSERT INTO billing_link.department_link_current (tenant_id, department_id, link_id, receipt_department_code)
+            SELECT tenant_id, department_id, id, receipt_department_code FROM d
+            """, connection);
+        command.Parameters.AddWithValue("t", setup.Tenant.Id);
+        command.Parameters.AddWithValue("s", setup.PhysicianStaff.StaffId);
+        command.Parameters.AddWithValue("by", setup.ClerkStaffId);
+        command.Parameters.AddWithValue("internal", setup.Internal);
+        command.Parameters.AddWithValue("diabetes", setup.Diabetes);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    /// <summary>準備の後に足すもの（会計連携の試験が、医師・診療科の対応表を入れるため。#427）。既定は何もしない。</summary>
+    protected virtual Task OnReceptionSetUpAsync(Setup setup) => Task.CompletedTask;
 
     /// <summary>職員を作ってログインしたブラウザと、職員（StaffId を値で照らすため）を返す。</summary>
     protected async Task<(Browser Browser, TestStaff Staff)> LoginStaffAsync(TestTenant tenant, string userId, string displayName, params Role[] roles)

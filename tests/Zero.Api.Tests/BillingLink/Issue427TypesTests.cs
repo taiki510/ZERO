@@ -7,7 +7,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// <c>ReceiptVisitSubmission</c> は <c>VisitTime</c>（TimeOnly）を持ち、医師コードを string でなく <c>ReceiptPhysicianCode</c> で持つ。
 /// 実装の PR で Status=Pending を外す。既存の <c>BillingReflection.MakeSubmission</c> は、引数の String を null にして医師コードを作っているので、実装の PR で型に合わせて直す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue427TypesTests
 {
     [Fact]

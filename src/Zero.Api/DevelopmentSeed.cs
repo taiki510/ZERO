@@ -106,16 +106,18 @@ internal static class DevelopmentSeed
         var mastersAdded = await Zero.Modules.Orders.OrdersModule.SeedDevelopmentMastersAsync(owner, tenant, cancellationToken);
         var existing = await AccessModule.ListLoginIdsAsync(owner, tenant, cancellationToken);
         var missing = AllUsers.Where(u => !existing.Contains(u.LoginId)).ToList();
-        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0)
-        {
-            await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
-            return 0;
-        }
-
         var secret = SecondFactorSecret();
         foreach (var (loginId, displayName, role) in missing)
         {
             await AccessModule.CreateDevelopmentUserAsync(owner, tenant, loginId, displayName, Password, [role], secret, cancellationToken);
+        }
+
+        // 会計連携の医師・診療科の対応（billing-link-m3.md 6.1、#427）：来院の送信は対応がないと 409 なので、医師の利用者すべてと有効な診療科に入れる。
+        var linksAdded = await SeedBillingLinksAsync(owner, tenant, cancellationToken);
+        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0)
+        {
+            await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
+            return 0;
         }
 
         // 患者：#87（患者のモジュール）と #91（生成器）の後に、ここで生成器を呼ぶ。
@@ -124,6 +126,22 @@ internal static class DevelopmentSeed
             $"（ほかに医師B {string.Join("・", CaseUsers.Select(u => u.LoginId))}）、" +
             $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ。患者はまだ入れていません（#91 の後）。");
         return 0;
+    }
+
+    /// <summary>
+    /// 会計連携の医師・診療科の対応を入れる（足りない分だけ）。医師コードは医師の利用者の並びで D0001 から、診療科コードは ZERO の符号と同じ値
+    /// （架空。実際のレセコンの符号は医療機関ごとに管理者が入れる）。対応づけた職員は開発の管理者。
+    /// </summary>
+    private static async Task<int> SeedBillingLinksAsync(string owner, TenantId tenant, CancellationToken cancellationToken)
+    {
+        var staff = await AccessModule.ListStaffIdsByLoginIdAsync(owner, tenant, cancellationToken);
+        var physicians = AllUsers.Where(u => u.Role == StaffRole.Physician && staff.ContainsKey(u.LoginId))
+            .Select((u, i) => (staff[u.LoginId], string.Create(System.Globalization.CultureInfo.InvariantCulture, $"D{i + 1:D4}")))
+            .ToList();
+        var departments = await ReceptionModule.ListActiveDepartmentsAsync(owner, tenant, cancellationToken);
+        var admin = staff.TryGetValue(Users[0].LoginId, out var a) ? a : throw new InvalidOperationException("開発の管理者の職員が見つかりません。");
+        return await Zero.Modules.BillingLink.BillingLinkModule.SeedDevelopmentLinksAsync(
+            owner, tenant, admin, physicians, [.. departments.Select(d => (d.Id, d.Code))], cancellationToken);
     }
 
     /// <summary>使ってよい構成か確かめ、所有者の接続文字列を返す。だめなら <see cref="InvalidOperationException"/>（DBには触れない）。</summary>

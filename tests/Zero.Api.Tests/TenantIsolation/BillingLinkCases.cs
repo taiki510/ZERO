@@ -90,3 +90,57 @@ internal sealed class ResendBillingCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PostAsJsonAsync($"/api/billing-submissions/{Guid.NewGuid()}/resends", InquireBillingCase.Body(Guid.NewGuid(), Guid.NewGuid()), ct);
 }
+
+// 医師・診療科の対応表（#427、docs/specs/billing-link-m3.md 6.1）。一覧は ID を取らない（自分の医療機関の対応だけを返す）。
+// 対応づけは本文に職員・診療科の ID を取る。別の医療機関の職員・診療科は、存在しない ID と同じ 400 になる
+// （BillingLink/Issue427LinkApiTests.cs の HZ106_a_staff_who_is_not_an_active_physician_… と REQ703_the_lists_show_only_the_own_clinic_… が確かめる）。
+
+internal sealed class ListPhysicianLinksCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/billing/physician-links";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/billing/physician-links", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class LinkPhysicianCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/billing/physician-links";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/billing/physician-links", new { staffId = b.ResourceIds["physician"], receiptPhysicianCode = "D0901" }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/billing/physician-links", new { staffId = Guid.NewGuid(), receiptPhysicianCode = "D0901" }, ct);
+}
+
+internal sealed class ListDepartmentLinksCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/billing/department-links";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/billing/department-links", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class LinkDepartmentCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/billing/department-links";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/billing/department-links", new { departmentId = b.ResourceIds["department"], receiptDepartmentCode = "91" }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/billing/department-links", new { departmentId = Guid.NewGuid(), receiptDepartmentCode = "91" }, ct);
+}

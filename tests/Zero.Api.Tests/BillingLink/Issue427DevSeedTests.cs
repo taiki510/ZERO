@@ -4,7 +4,6 @@ using Zero.Api;
 namespace Zero.Api.Tests.BillingLink;
 
 /// <summary>#427（BL-1）の受入試験：開発の初期データ（<c>--seed-dev-data</c>）に医師2人の対応と診療科の対応が入る（通し試験 #247 が通るため）。他の試験と行を混ぜないよう別のクラスにした。</summary>
-[Trait("Status", "Pending")]
 public sealed class Issue427DevSeedTests : Issue427Base
 {
     [Fact]

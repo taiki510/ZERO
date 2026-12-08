@@ -131,9 +131,11 @@ public sealed class Issue246BillingLinkDatabaseTests : BillingLinkTestBase
     private const string CopySubmission = """
         INSERT INTO billing_link.submission
           (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, patient_link_id,
-           external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count)
+           external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
+           visit_time, physician_link_id, department_link_id, department_id, owner)
         SELECT gen_random_uuid(), tenant_id, {ENCOUNTER}, {PATIENT}, kind, {GENERATION}, gen_random_uuid(), requested_by, patient_link_id,
-               {NUMBER}, service_date, {DEPARTMENT}, attending_physician, {PHYSICIAN}, {KIND}, {COUNT}
+               {NUMBER}, service_date, {DEPARTMENT}, attending_physician, {PHYSICIAN}, {KIND}, {COUNT},
+               visit_time, physician_link_id, department_link_id, department_id, owner
         FROM billing_link.submission WHERE tenant_id = @t
         """;
 
@@ -160,7 +162,8 @@ public sealed class Issue246BillingLinkDatabaseTests : BillingLinkTestBase
             ("患者番号の末尾が改行", Copy(number: "E'ZQ7731X\\n'"), CheckViolation),
             ("診療科の符号が長すぎる（11文字）", Copy(department: "'ABCDEFGHIJK'"), CheckViolation),
             ("来院の種類が知らない値", Copy(kind: "'visit'"), CheckViolation),
-            ("医師の符号に値がある（M2.5 は常に NULL）", Copy(physician: "'D0001'"), CheckViolation),
+            // #427 で「M2.5 は常に NULL」の CHECK を、医師の対応表の値の形の CHECK に置き換えた（billing-link-m3.md 4.2。必須と4列の外部キーは #427 の M3B-03 が確かめる）。
+            ("医師の符号が形に合わない", Copy(physician: "'D 0001'"), CheckViolation),
             ("確定した記録の件数が0", Copy(count: "0"), CheckViolation),
             ("世代が0", Copy(generation: "0"), CheckViolation),
             ("患者番号は形に合うが、対応の記録と違う（4列の外部キー）", Copy(number: "'ZQ0000Y'"), ForeignKeyViolation),
