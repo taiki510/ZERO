@@ -249,7 +249,12 @@ public sealed class Issue421PrescriptionMixupAcceptanceTests : OrdersTestBase
     [Trait("Hazard", "HZ-103")]
     public async Task REQ403_1_5_the_copy_keeps_a_reference_to_the_source_version_and_changing_and_finalizing_the_copy_leaves_the_source_unchanged()
     {
-        // CASE-01 の場面6・7 と R6：前回（別の受付）の P1 自身の処方を写し、1つの量を変えて確定する
+        // CASE-01 の場面6・7 と R6：前回（別の受付）の P1 自身の処方を写し、1つの量を変えて確定する。
+        // 写す元には、基準を取り違えると値が変わる行を入れる（臨床安全のレビューの必須1）：
+        //   行1 降圧薬Z 1回量 1錠（製剤量）     … 写した後に 2錠 へ変える行
+        //   行2 架空薬A 1日量 4.5錠（製剤量）    … per を once に落とすと「1回 4.5錠 × 3回 ＝ 1日 13.5錠」になる
+        //   行3 架空薬A 1回量 500mg（成分量）    … substance を product に落とすと 500錠 になる
+        //   行4 架空インスリン 時点ごと 朝6・昼4・夕8 単位 … 時点ごとの量を落とす・入れ替えると別の量になる
         var s = await SetUpReceptionAsync();
         var m = await SeedMastersAsync(s.Tenant);
         var patient = await RegisterOkAsync(s.Clerk, Person(1));
@@ -257,40 +262,97 @@ public sealed class Issue421PrescriptionMixupAcceptanceTests : OrdersTestBase
         var (sourceRx, rev) = await CreateRxOkAsync(s.Physician, previous, patient.Id);
         rev = await SaveRxOkAsync(s.Physician, sourceRx, patient.Id, previous, rev,
             Line(m, 1, DrugZ, Uniform("1"), Qd, "28"),
-            StandardLine(m, 2, "1.5"));
+            Line(m, 2, DrugA, Uniform("4.5", per: "daily"), Tid, "28"),
+            Line(m, 3, DrugA, Uniform("500", unit: "mg", substance: "ingredient"), Tid, "14", note: "食後すぐに"),
+            Line(m, 4, DrugInsulin, PerTiming("unit", "product", ("morning", "6"), ("noon", "4"), ("evening", "8")), Tid, "28"));
         var sourceVersion = await FinalizeRxOkAsync(s.Physician, sourceRx, patient.Id, previous, rev);
         var sourceFingerprint = await VersionFingerprintAsync(sourceVersion);
+        var sourceContent = (Guid)(await ScalarAdminAsync("SELECT content_id FROM orders.prescription_version WHERE id = @v", ("v", Guid.Parse(sourceVersion))))!;
+        var sourceLines = await ContentLinesFingerprintAsync(sourceContent);
+        Assert.Contains("evening=8", sourceLines); // 指紋に時点ごとの量が入っている（入っていなければ下の比べが空振りする）
         var today = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s, s.Diabetes));
 
-        var (copyRx, copyRev) = await CreateRxOkAsync(s.Physician, today, patient.Id, copyFromVersionId: sourceVersion);
+        var (copyRx, _) = await CreateRxOkAsync(s.Physician, today, patient.Id, copyFromVersionId: sourceVersion);
         Assert.Equal(sourceVersion, (string?)(await ScalarAdminAsync("SELECT copied_from_version_id::text FROM orders.prescription WHERE id = @r", ("r", Guid.Parse(copyRx)))));
-        var copied = Assert.Single((await ListRxOkAsync(s.Physician, today))["myDrafts"]!.AsArray())!;
-        Assert.Equal(sourceVersion, (string)copied["copiedFromVersionId"]!);
-        Assert.Equal(2, copied["lines"]!.AsArray().Count);
-        Assert.Equal(DrugZ, (string)copied["lines"]![0]!["drugCode"]!);
-        Assert.Equal(1m, Dec(copied["lines"]![0]!["dose"]!["amount"]));
-        Assert.Equal(1.5m, Dec(copied["lines"]![1]!["dose"]!["amount"]));
-        Assert.True(copied["complete"]!.GetValue<bool>()); // 写した行がすべて揃っていれば揃った中身（6.4 の4）
-        Assert.Equal("ok", (string)copied["lines"]![0]!["availability"]!);
 
-        // 1つの量を変えて（降圧薬Z 1錠 → 2錠）確定する
-        copyRev = await SaveRxOkAsync(s.Physician, copyRx, patient.Id, today, (int)copied["revision"]!,
+        // DB：写した下書きの中身の行は、元の版の行と、すべての列（量の基準・単位・桁・時点ごとの量・用法・日数・補足）で同じ
+        Assert.Equal(sourceLines, await ContentLinesFingerprintAsync(await DraftContentIdAsync(copyRx)));
+
+        // API：写した下書きの各行を、元の確定した行と1項目ずつ比べ、さらに期待する値そのものとも比べる（読みが両方とも誤っていても気づけるように）
+        var copied = Assert.Single((await ListRxOkAsync(s.Physician, today))["myDrafts"]!.AsArray())!;
+        Assert.Equal(sourceVersion, (string)copied["copiedFrom"]!["versionId"]!); // 7.3（#442 の問い3）
+        var sourceRead = Assert.Single((await ListRxOkAsync(s.Physician, previous))["finalized"]!.AsArray())!;
+        var copiedLines = copied["lines"]!.AsArray();
+        var sourceReadLines = sourceRead["lines"]!.AsArray();
+        Assert.Equal(4, copiedLines.Count);
+        Assert.Equal(4, sourceReadLines.Count);
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(LineFacts(sourceReadLines[i]!), LineFacts(copiedLines[i]!));
+        }
+
+        Assert.Equal("1|ZXZ001|uniform|1|tablet|once|product||ZU0101|days|28|", LineFacts(copiedLines[0]!));
+        Assert.Equal("2|ZXT001|uniform|4.5|tablet|daily|product||ZU0103|days|28|", LineFacts(copiedLines[1]!));
+        Assert.Equal("3|ZXT001|uniform|500|mg|once|ingredient||ZU0103|days|14|食後すぐに", LineFacts(copiedLines[2]!));
+        Assert.Equal("4|ZXI001|per_timing|-|unit|once|product|evening=8;morning=6;noon=4|ZU0103|days|28|", LineFacts(copiedLines[3]!));
+        // 確定前の確認（review）でも、写した行の基準が保たれている：1日量 4.5錠 の行の1回量は 1.5錠、時点ごとの行の1日量は変換できない
+        Assert.Equal(1.5m, Dec(ReviewLine(copied, 2)["once"]!["amount"]));
+        Assert.Equal(4.5m, Dec(ReviewLine(copied, 2)["daily"]!["amount"]));
+        Assert.Equal("varies-by-timing", (string)ReviewLine(copied, 4)["daily"]!["notConvertible"]!);
+        Assert.True(copied["complete"]!.GetValue<bool>()); // 写した行がすべて揃っていれば揃った中身（6.4 の4）
+        Assert.All(copiedLines, l => Assert.Equal("ok", (string)l!["availability"]!));
+
+        // 1つの量を変えて（降圧薬Z 1錠 → 2錠）確定する。ほかの行は写したまま送る
+        var copyRev = await SaveRxOkAsync(s.Physician, copyRx, patient.Id, today, (int)copied["revision"]!,
             Line(m, 1, DrugZ, Uniform("2"), Qd, "28"),
-            StandardLine(m, 2, "1.5"));
+            Line(m, 2, DrugA, Uniform("4.5", per: "daily"), Tid, "28"),
+            Line(m, 3, DrugA, Uniform("500", unit: "mg", substance: "ingredient"), Tid, "14", note: "食後すぐに"),
+            Line(m, 4, DrugInsulin, PerTiming("unit", "product", ("morning", "6"), ("noon", "4"), ("evening", "8")), Tid, "28"));
         var copyVersion = await FinalizeRxOkAsync(s.Physician, copyRx, patient.Id, today, copyRev);
 
-        Assert.Equal(sourceFingerprint, await VersionFingerprintAsync(sourceVersion)); // 写した元の版・中身は変わらない
-        var previousList = await ListRxOkAsync(s.Physician, previous);
-        var sourceRead = Assert.Single(previousList["finalized"]!.AsArray())!;
+        Assert.Equal(sourceFingerprint, await VersionFingerprintAsync(sourceVersion)); // 写した元の版・中身（時点ごとの量を含む）は変わらない
+        sourceRead = Assert.Single((await ListRxOkAsync(s.Physician, previous))["finalized"]!.AsArray())!;
         Assert.Equal(1m, Dec(sourceRead["lines"]![0]!["dose"]!["amount"]));
         var todayList = await ListRxOkAsync(s.Physician, today);
         var copyRead = Assert.Single(todayList["finalized"]!.AsArray())!;
         Assert.Equal(copyVersion, (string)copyRead["versionId"]!);
-        Assert.Equal(sourceVersion, (string)copyRead["copiedFromVersionId"]!);
+        Assert.Equal(sourceVersion, (string)copyRead["copiedFrom"]!["versionId"]!);
         Assert.Equal(2m, Dec(copyRead["lines"]![0]!["dose"]!["amount"]));
+        for (var i = 1; i < 4; i++)
+        {
+            Assert.Equal(LineFacts(sourceRead["lines"]![i]!), LineFacts(copyRead["lines"]![i]!)); // 変えていない行は、確定した後も元と同じ
+        }
+
         Assert.Equal(Guid.Parse(previous), (Guid)(await ScalarAdminAsync("SELECT encounter_id FROM orders.prescription WHERE id = @r", ("r", Guid.Parse(sourceRx))))!);
         Assert.Equal(Guid.Parse(today), (Guid)(await ScalarAdminAsync("SELECT encounter_id FROM orders.prescription WHERE id = @r", ("r", Guid.Parse(copyRx))))!);
         Assert.True(await CountAuditAsync(s.Tenant, "prescription.draft_created", patient.Id) >= 2);
+    }
+
+    /// <summary>
+    /// 読み（7.3 の lines の1件）から、量の取り違えに関わる項目を1つの文字列に並べる：
+    /// 行の番号|薬|量の形|量|単位|基準（per）|製剤量か成分量か|時点ごとの量（時点の名前の順）|用法|日数の種類|日数|補足。
+    /// 量は10進で読んで正規の表記にする（G4）。時点ごとの行は per を本文で受けない（7.2）ので、返らなければ DB と同じ once とみなす（5.3 の CHECK）。
+    /// </summary>
+    private static string LineFacts(JsonNode line)
+    {
+        var dose = line["dose"];
+        static string Amount(JsonNode? n) => n is null ? "-" : Dec(n).ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
+        var doses = dose?["doses"] is JsonArray arr
+            ? string.Join(";", arr.Select(d => $"{(string)d!["timing"]!}={Amount(d["amount"])}").Order(StringComparer.Ordinal))
+            : "";
+        return string.Join("|",
+            (int)line["lineNo"]!,
+            (string)line["drugCode"]!,
+            (string?)dose?["mode"] ?? "-",
+            Amount(dose?["amount"]),
+            (string?)dose?["unit"] ?? "-",
+            (string?)dose?["per"] ?? ((string?)dose?["mode"] == "per_timing" ? "once" : "-"),
+            (string?)dose?["substance"] ?? "-",
+            doses,
+            (string?)line["usageCode"] ?? "-",
+            (string?)line["duration"]?["kind"] ?? "-",
+            line["duration"]?["value"] is JsonNode v ? Amount(v) : "-",
+            (string?)line["note"] ?? "");
     }
 
     [Fact]

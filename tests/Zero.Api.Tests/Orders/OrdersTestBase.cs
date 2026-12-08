@@ -328,21 +328,51 @@ public abstract class OrdersTestBase : RecordsTestBase
             await CountAsync("SELECT count(*) FROM orders.prescription_version v JOIN orders.prescription p ON p.tenant_id = v.tenant_id AND p.id = v.prescription_id WHERE p.encounter_id = @e", ("e", e)));
     }
 
-    /// <summary>版の中身（行）の指紋。確定した版の中身が変わらないことを見る。</summary>
-    protected async Task<string> VersionFingerprintAsync(string versionId) =>
+    /// <summary>
+    /// 中身（content）の行の指紋。行のすべての列（薬の版・コード・名前の写し、量の形・数値・単位・基準・製剤量か成分量か・桁、用法の版・コード、
+    /// 日数の種類と値、補足）と、行ごとの時点ごとの量（prescription_line_timing_dose）を並べる。content_id は含めない（写した下書きの行が
+    /// 元の版の行と同じかを比べるため。臨床安全のレビューの必須1：量の基準・単位・時点ごとの量が写すときに変わらないこと）。
+    /// </summary>
+    protected async Task<string> ContentLinesFingerprintAsync(Guid contentId) =>
         (string?)await ScalarAdminAsync("""
-            SELECT v.content_id::text || '|' || coalesce(string_agg(
-                l.line_no || ':' || l.drug_release_id || ':' || l.drug_code || ':' || coalesce(l.dose_mode, '-') || ':' || coalesce(l.dose_amount::text, '-') || ':' ||
-                coalesce(l.dose_unit, '-') || ':' || coalesce(l.dose_per, '-') || ':' || coalesce(l.dose_substance, '-') || ':' || coalesce(l.usage_code, '-') || ':' ||
-                coalesce(l.duration_value::text, '-') || ':' || l.note, ',' ORDER BY l.line_no), '')
-            FROM orders.prescription_version v
-            LEFT JOIN orders.prescription_line l ON l.tenant_id = v.tenant_id AND l.content_id = v.content_id
-            WHERE v.id = @v
-            GROUP BY v.content_id
-            """, ("v", Guid.Parse(versionId))) ?? throw new InvalidOperationException("版がない");
+            SELECT coalesce(string_agg(
+                l.line_no || ':' || l.drug_release_id || ':' || l.drug_code || ':' || l.drug_name || ':' ||
+                coalesce(l.dose_mode, '-') || ':' || coalesce(l.dose_amount::text, '-') || ':' || coalesce(l.dose_unit, '-') || ':' ||
+                coalesce(l.dose_per, '-') || ':' || coalesce(l.dose_substance, '-') || ':' || coalesce(l.dose_unit_decimals::text, '-') || ':' ||
+                coalesce(l.usage_release_id::text, '-') || ':' || coalesce(l.usage_code, '-') || ':' ||
+                coalesce(l.duration_kind, '-') || ':' || coalesce(l.duration_value::text, '-') || ':' || l.note || ':[' ||
+                coalesce((SELECT string_agg(t.timing || '=' || t.amount::text, ';' ORDER BY t.timing)
+                          FROM orders.prescription_line_timing_dose t
+                          WHERE t.tenant_id = l.tenant_id AND t.content_id = l.content_id AND t.line_no = l.line_no), '') || ']',
+                ',' ORDER BY l.line_no), '')
+            FROM orders.prescription_line l
+            WHERE l.content_id = @c
+            """, ("c", contentId)) ?? "";
 
     /// <summary>
-    /// 1人の患者の受付と、試験のマスタまで用意する。診察を始めた受付（in_examination）にする。
+    /// 確定した版の指紋：版の行（中身・確定した人と時刻・元の下書きの revision・補足の量を確かめた行）と、中身の行の指紋（時点ごとの量を含む）。
+    /// 確定した版の中身が変わらないこと（REQ-404 の2、REQ-403 の5、順番の試験の I3）を見る。
+    /// </summary>
+    protected async Task<string> VersionFingerprintAsync(string versionId)
+    {
+        var head = (string?)await ScalarAdminAsync("""
+            SELECT v.content_id::text || '|' || v.version_number || '|' || v.finalized_by || '|' || v.finalized_at::text || '|' ||
+                   v.finalized_from_revision || '|' || array_to_string(v.acknowledged_note_lines, ';')
+            FROM orders.prescription_version v
+            WHERE v.id = @v
+            """, ("v", Guid.Parse(versionId))) ?? throw new InvalidOperationException("版がない");
+        var contentId = (Guid)(await ScalarAdminAsync("SELECT content_id FROM orders.prescription_version WHERE id = @v", ("v", Guid.Parse(versionId))))!;
+        return head + "|" + await ContentLinesFingerprintAsync(contentId);
+    }
+
+    /// <summary>処方の今の下書き（いちばん新しい版の下書き）の中身の ID。</summary>
+    protected async Task<Guid> DraftContentIdAsync(string prescriptionId) =>
+        (Guid)(await ScalarAdminAsync(
+            "SELECT content_id FROM orders.prescription_draft WHERE prescription_id = @r ORDER BY version_number DESC LIMIT 1",
+            ("r", Guid.Parse(prescriptionId))))!;
+
+    /// <summary>
+    /// 1人の患者の受付と、試験のマスタまで用意する。受付は「受付済み」（accepted）のまま（サーバーは accepted でも処方の作成を許す。設計メモ 3.3・6.2）。
     /// </summary>
     protected async Task<(Setup S, MasterIds M, string PatientId, string EncounterId)> OneEncounterAsync(int person = 1)
     {
