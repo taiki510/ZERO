@@ -1,4 +1,4 @@
-最終更新：2026-12-08 566周（analyst-417 の PR #425 に clinical-safety レビューを起動。#419 は developer-418 の直し待ち。qa-417・developer-424・architect-423 は実行中）
+最終更新：2026-12-08 567周（#425 は clinical 承認、code-reviewer-425 を起動。security は担当の上限で次の周。#426（qa-417 の受入テストPR）が出た。#419 は developer-418 の直し後に再レビュー）
 
 PMはサイクルの始めにこの節を読む。
 
