@@ -23,18 +23,27 @@ type DialogProps = {
   onCancel?: () => void
   /** 最初にフォーカスを置く要素（UI-5-4・7-4）。 */
   initialFocus?: RefObject<HTMLElement | null>
+  /** 最初のフォーカスを見出しに置く（中身を読ませてから操作させる重い確かめ。initialFocus より後に見る）。 */
+  focusTitle?: boolean
+  /** 中身の枠（.confirm-content）を縮めて、見出しから操作のボタンまでを1画面に収める（本文が長ければ枠の中だけスクロール）。 */
+  fit?: boolean
   children: ReactNode
 }
 
 /** 重なる画面（UI-7-6）：Esc で閉じ、開いている間フォーカスを外に出さず、閉じたら開く前の場所に戻す。 */
-export function Dialog({ title, onCancel, initialFocus, children }: DialogProps) {
+export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, children }: DialogProps) {
   const id = useId()
   const ref = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
   // 開いたときに1回だけ（initialFocus は開いた時点のものを使う）。
   const firstFocus = useRef(initialFocus)
+  const firstFocusTitle = useRef(focusTitle === true)
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    ;(firstFocus.current?.current ?? ref.current)?.focus()
+    const target = firstFocus.current?.current ?? (firstFocusTitle.current ? titleRef.current : null) ?? ref.current
+    target?.focus()
+    // 見出しやダイアログ全体に置くときは、中のスクロールを一番上にする（見出し・対象の患者が見える位置で開く。UI-5-1）。
+    if (target === titleRef.current || target === ref.current) ref.current?.scrollTo?.({ top: 0 })
     return () => before?.focus()
   }, [])
   // 開いている間、中のフォーカスが失われたら（押したボタンが押せなくなった・消えた。ブラウザは body に落とす）ダイアログに戻す。
@@ -51,7 +60,7 @@ export function Dialog({ title, onCancel, initialFocus, children }: DialogProps)
         aria-modal="true"
         aria-labelledby={id}
         tabIndex={-1}
-        className="dialog"
+        className={fit === true ? 'dialog dialog-fit' : 'dialog'}
         onBlur={() => {
           // 押せなくなったボタンからフォーカスが外れたとき（focusout の先がない）。外れた後の状態を見てから戻す。
           window.setTimeout(() => {
@@ -90,7 +99,9 @@ export function Dialog({ title, onCancel, initialFocus, children }: DialogProps)
           }
         }}
       >
-        <h2 id={id}>{title}</h2>
+        <h2 id={id} ref={titleRef} tabIndex={focusTitle === true ? -1 : undefined}>
+          {title}
+        </h2>
         {children}
       </div>
     </div>

@@ -565,6 +565,21 @@ fieldset.form-row > legend.label {
   padding: 0 0.5rem;
 }
 
+/* 画面C1・D1：見出し・対象の患者から［やめる］［実行］までを1画面に収める。足りない分は中身の枠だけを縮め、枠の中でスクロールさせる（#422 の画面の確認）。 */
+.dialog-fit {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog-fit > * {
+  flex-shrink: 0;
+}
+
+.dialog-fit > .confirm-content {
+  flex: 0 1 auto;
+  min-height: 5rem;
+}
+
 .conflict-columns {
   display: grid;
   grid-template-columns: 1fr 1fr;

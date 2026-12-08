@@ -100,6 +100,12 @@ test('HZ-108・REQ-323 の1〜4：P1\' の受付に誤って確定した記録�
   // ② 画面から取消す。取消は書き直しではないことを、理由の欄より前に読む。
   await page.getByRole('button', { name: '取消にする' }).click()
   const voidDialog = page.getByRole('dialog', { name: '記録を取消にする' })
+  // 開いた直後に見出しと対象の患者が見え、［やめる］［取消にする］も見える（16.5、16.15.3 の2）。
+  await expect(voidDialog.getByRole('heading', { name: '記録を取消にする' })).toBeFocused()
+  await expect(voidDialog.getByRole('heading', { name: '記録を取消にする' })).toBeInViewport({ ratio: 1 })
+  await expect(voidDialog.getByText(new RegExp(`患者ID ${p1b.number}`))).toBeInViewport({ ratio: 1 })
+  await expect(voidDialog.getByRole('button', { name: 'やめる' })).toBeInViewport({ ratio: 1 })
+  await expect(voidDialog.getByRole('button', { name: '取消にする' })).toBeInViewport({ ratio: 1 })
   await expect(voidDialog).toContainText('取消は、正しい患者への書き直しではありません。')
   await expect(voidDialog.getByRole('button', { name: '取消にする' })).toBeDisabled()
   await voidDialog.getByLabel(/取消の理由/).fill('架空の理由：P1 の診察を P1\' の受付に書いた')
@@ -120,13 +126,22 @@ test('HZ-108・REQ-323 の1〜4：P1\' の受付に誤って確定した記録�
   const wrongRecord = wrong.finalizedVersions[0]!.recordId
 
   // ③ 同じ日の P1 の受付を開き、取消した記録を写して書き直す（写す元の患者は段W1 の表の行に出る）。
+  //   キーボードだけで通す（16.7・16.11）：入口は4欄の上で見え、開いた段は画面に入り、一覧の1行目にフォーカスが来る。
   await openExam(page, p1)
-  await page.getByRole('button', { name: '取消した記録を写して書き直す' }).click()
+  const entry = page.getByRole('button', { name: '取消した記録を写して書き直す' })
+  await expect(entry).toBeInViewport()
+  await entry.focus()
+  await page.keyboard.press('Enter')
   const panel = page.getByRole('region', { name: /取消した記録から書き直す/ })
   await expect(panel).toContainText(`書き直す先（この受付）：患者ID ${p1.number}`)
   await expect(panel.getByRole('row').filter({ hasText: p1b.number })).toHaveCount(1)
-  await panel.getByRole('button', { name: 'この記録を写す' }).click()
-  await expect(page.getByText(/取消した記録から写した文章です/)).toBeVisible()
+  await expect(panel.getByRole('radio').first()).toBeFocused()
+  await expect(panel.getByRole('heading', { name: /取消した記録から書き直す/ })).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Tab')
+  await expect(panel.getByRole('button', { name: 'この記録を写す' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByText(/取消した記録から写した文章です/)).toBeInViewport({ ratio: 1 })
+  await expect(page.getByLabel('S（患者の訴え）')).toBeFocused()
   await expect(page.getByLabel('S（患者の訴え）')).toHaveValue('P1の診察：架空の訴え')
   await finalizeByScreen(page)
 
@@ -145,11 +160,24 @@ test('HZ-108・REQ-323 の1〜4：P1\' の受付に誤って確定した記録�
   expect(withVoided[0]!.voiding).not.toBeNull()
   await logout(page)
 
-  // ④ 医事職員の受付一覧：P1' の受付に「記録はすべて取消」の印が出て、受付を取り消せる。
+  // ④ 医事職員の受付一覧：P1' の受付に「記録はすべて取消」の印が出て、会計連携は「送れない」と出し、画面の［受付を取り消す］で取り消せる（16.9）。
   await loginByScreen(page, 'dev-clerk')
   await nav(page).getByRole('button', { name: '受付一覧' }).click()
-  await expect(page.getByRole('row').filter({ hasText: p1b.number })).toContainText('要対応：記録はすべて取消')
+  const wrongRow = page.getByRole('row').filter({ hasText: p1b.number })
+  await expect(wrongRow).toContainText('要対応：記録はすべて取消')
+  await expect(wrongRow).toContainText('送れない（確定した記録がない）')
   await expect(page.getByRole('row').filter({ hasText: p1.number })).not.toContainText('要対応：記録はすべて取消')
-  const cancel = await api(page, 'POST', `/api/encounters/${p1b.encounterId}/cancel`, { patientId: p1b.patientId, reason: '架空の理由：来院していない患者の受付' })
-  expect(cancel.status).toBe(200)
+  await wrongRow.click()
+  const band = page.getByRole('region', { name: '選んだ行の操作' })
+  await expect(band).toContainText(`患者ID ${p1b.number}`)
+  await expect(band).toContainText('この受付の医師の記録はすべて取消されています。')
+  await band.getByRole('button', { name: '受付を取り消す' }).click()
+  const cancelDialog = page.getByRole('dialog', { name: '受付を取り消す' })
+  await expect(cancelDialog).toContainText(`患者ID ${p1b.number}`)
+  await expect(cancelDialog).toContainText('この受付の医師の記録は、すべて取消されています')
+  await cancelDialog.getByLabel(/取り消す理由/).fill('架空の理由：来院していない患者の受付')
+  await cancelDialog.getByRole('button', { name: '取消にする' }).click()
+  await expect(page.getByText(new RegExp(`受付を取り消しました：患者ID ${p1b.number}`))).toBeVisible()
+  await expect(wrongRow).toContainText('取消')
+  await expect(wrongRow).not.toContainText('要対応：記録はすべて取消')
 })

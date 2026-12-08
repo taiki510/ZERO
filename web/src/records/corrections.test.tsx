@@ -101,6 +101,12 @@ function fakeServer(state: { finalized: Record<string, unknown>[]; myDrafts: Rec
         ]
         return json({ recordId: 'r-1', versionNumber: 2, revision: 1 }, 201)
       }
+      if (url === '/api/records/rewrite-sources?encounterId=e-1')
+        return json({
+          encounterId: 'e-1',
+          patientId: 'p-1',
+          items: [{ recordId: 'r-9', patient: { patientNumber: '12357', name: '架空　太朗', nameKana: 'カクウ　タロウ', birthDate: '1975-05-05' }, clinicalAt: acceptedAt, voidedAt: '2026-12-04T01:20:00Z', reason: '架空の理由：取り違え' }],
+        })
       if (url === '/api/records/r-1/draft' && method === 'PUT') return json({ revision: 2, lastDraftedAt: '2026-12-04T01:46:00Z', clinicalAtOutsideServiceDate: false })
       if (/^\/api\/patients\/p-1/.test(url)) return json(detail)
       return new Response('', { status: 404 })
@@ -158,6 +164,9 @@ describe('画面C1：取消（REQ-323 の1、HZ-118）', () => {
     await openExam()
     fireEvent.click(screen.getByRole('button', { name: '取消にする' }))
     const dialog = await screen.findByRole('dialog', { name: '記録を取消にする' })
+    // 最初のフォーカスは見出し（16.5、UI-5-4）。理由の欄に置くと、開いた直後に下へスクロールし、対象の患者が見えなくなる。
+    expect(document.activeElement).toBe(within(dialog).getByRole('heading', { name: '記録を取消にする' }))
+    expect(dialog.scrollTop).toBe(0)
     expect(dialog.textContent).toContain('取消は、正しい患者への書き直しではありません。')
     expect(dialog.textContent).toContain('確定した訴え') // 取消す版の全文
     const submit = within(dialog).getByRole('button', { name: '取消にする' }) as HTMLButtonElement
@@ -175,6 +184,22 @@ describe('画面C1：取消（REQ-323 の1、HZ-118）', () => {
     const card = screen.getByRole('heading', { name: /記録1/ }).closest('article')!
     expect(card.textContent).toContain('取消（取消：')
     expect(card.textContent).not.toContain('確定した訴え')
+  })
+})
+
+describe('段W1：書き直し（REQ-323 の4、16.7）', () => {
+  it('REQ-323-4：記録がない受付では入口を4欄の上に出し、開いた段の一覧の1行目にフォーカスを置く（キーボードで選べる）。やめるとフォーカスは入口に戻る', async () => {
+    fakeServer({ finalized: [], myDrafts: [] })
+    await openExam()
+    const entry = screen.getByRole('button', { name: '取消した記録を写して書き直す' })
+    const s = screen.getByLabelText(/S（患者の訴え）/)
+    expect(entry.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy() // 4欄より前
+    fireEvent.click(entry)
+    const panel = await screen.findByRole('region', { name: /取消した記録から書き直す/ })
+    const first = await within(panel).findByRole('radio', { name: /患者ID 0012357/ })
+    await vi.waitFor(() => expect(document.activeElement).toBe(first))
+    fireEvent.click(within(panel).getByRole('button', { name: 'やめる' }))
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '取消した記録を写して書き直す' })))
   })
 })
 

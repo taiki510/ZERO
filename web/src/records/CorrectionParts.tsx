@@ -9,6 +9,7 @@ import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { Dialog, Notice } from '../patients/ui'
 import { formatDateTime } from './historyFormat'
+import { revealBelowHeader } from './reveal'
 import { blankReason, reasonMaxLength, versionBand, versionStatusText, voidingBand } from './correctionFormat'
 import {
   fetchRewriteSources,
@@ -210,11 +211,11 @@ export function PatientLine({ patient }: { patient: PatientDetail }) {
 }
 
 /** 理由の欄（取消・破棄・訂正）。Enter では送らない。 */
-export function ReasonField({ id, label, value, onChange, autoFocus }: { id: string; label: string; value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+export function ReasonField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (v: string) => void }) {
   return (
     <div className="reason-field">
       <label htmlFor={id}>{label}（500文字まで）</label>
-      <textarea id={id} rows={2} value={value} maxLength={reasonMaxLength} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} />
+      <textarea id={id} rows={2} value={value} maxLength={reasonMaxLength} onChange={(e) => onChange(e.target.value)} />
       <ReasonHint value={value} />
     </div>
   )
@@ -246,6 +247,20 @@ export function RewritePanel({
   const failure = useFailureText()
   const [sources, setSources] = useState<Sources>({ kind: 'loading' })
   const [selected, setSelected] = useState<string | null>(null)
+  const panelRef = useRef<HTMLElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const firstRowRef = useRef<HTMLInputElement>(null)
+
+  // 開いたら段まで画面を動かし（上に留めた患者の帯の陰に入れない）、読み込みの間は見出しにフォーカスを置く（16.7）。
+  useEffect(() => {
+    revealBelowHeader(panelRef.current)
+    headingRef.current?.focus({ preventScroll: true })
+  }, [])
+  // 候補が出たら、最初のフォーカスは一覧の1行目（16.7）。候補がない・読めないときは見出しのまま（文を読ませる）。
+  const loadedWithItems = sources.kind === 'ok' && sources.items.length > 0
+  useEffect(() => {
+    if (loadedWithItems) firstRowRef.current?.focus({ preventScroll: true })
+  }, [loadedWithItems])
 
   useEffect(() => {
     let live = true
@@ -274,8 +289,8 @@ export function RewritePanel({
 
   const chosen = sources.kind === 'ok' ? sources.items.find((i) => i.recordId === selected) : undefined
   return (
-    <section className="rewrite-panel" aria-labelledby="rewrite-title">
-      <h4 id="rewrite-title">
+    <section className="rewrite-panel" aria-labelledby="rewrite-title" ref={panelRef}>
+      <h4 id="rewrite-title" tabIndex={-1} ref={headingRef}>
         取消した記録から書き直す
         <button type="button" onClick={onClose}>
           やめる
@@ -305,11 +320,11 @@ export function RewritePanel({
               </tr>
             </thead>
             <tbody>
-              {sources.items.map((i) => (
+              {sources.items.map((i, index) => (
                 <tr key={i.recordId}>
                   <td>
                     <label>
-                      <input type="radio" name="rewrite-source" checked={selected === i.recordId} onChange={() => setSelected(i.recordId)} />
+                      <input ref={index === 0 ? firstRowRef : undefined} type="radio" name="rewrite-source" checked={selected === i.recordId} onChange={() => setSelected(i.recordId)} />
                       患者ID {formatPatientNumber(i.patient.patientNumber)} {i.patient.name}（{i.patient.nameKana}）{i.patient.birthDate}
                     </label>
                   </td>
@@ -369,13 +384,14 @@ export function ReasonDialogFrame({
   const [reason, setReason] = useState('')
   const blank = blankReason(reason)
   return (
-    <Dialog title={title} onCancel={sending ? undefined : onCancel}>
+    <Dialog title={title} onCancel={sending ? undefined : onCancel} focusTitle fit>
       <PatientLine patient={patient} />
       {lines.map((l) => (
         <p key={l}>{l}</p>
       ))}
       {children}
-      <ReasonField id="dialog-reason" label={reasonLabel} value={reason} onChange={setReason} autoFocus />
+      {/* 最初のフォーカスは見出し（UI-5-4、16.5）。理由の欄に置くと、開いた直後に下へスクロールし、見出し・対象の患者が見えなくなる。 */}
+      <ReasonField id="dialog-reason" label={reasonLabel} value={reason} onChange={setReason} />
       {blank && <p className="field-hint">理由を入れると［{actionLabel}］を押せます</p>}
       {error !== null && <Notice kind="error">{error}</Notice>}
       {sending && <p role="status">{sendingLabel}</p>}

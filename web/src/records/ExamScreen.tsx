@@ -34,6 +34,7 @@ import {
   type SoapField,
 } from './api'
 import { ReasonDialogFrame, ReasonField, RewritePanel, SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
+import { revealBelowHeader } from './reveal'
 import { blankReason } from './correctionFormat'
 
 type Props = {
@@ -158,6 +159,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [discardOpen, setDiscardOpen] = useState<{ sending: boolean; error: string | null } | null>(null)
   const [rewriteOpen, setRewriteOpen] = useState(false)
   const [rewriteSending, setRewriteSending] = useState(false)
+  const rewriteEntryRef = useRef<HTMLButtonElement>(null)
+  const rewriteNoticeRef = useRef<HTMLDivElement>(null)
   const rewriteRequestId = useRef(newRequestId())
   const [versionsOf, setVersionsOf] = useState<string | null>(null)
   const [correcting, setCorrecting] = useState(false)
@@ -704,7 +707,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       setRewriteOpen(false)
       setComposingNew(true)
       await reloadAndTake()
-      window.setTimeout(() => firstFieldRef.current?.focus(), 0)
+      // 写した文章の知らせを、上に留めた患者の帯の陰に入れずに見せてから、S の欄にフォーカスを置く（16.7）。
+      window.setTimeout(() => {
+        revealBelowHeader(rewriteNoticeRef.current)
+        firstFieldRef.current?.focus({ preventScroll: true })
+      }, 0)
     } catch (error) {
       setMessage(failure(error, '写せませんでした'))
     } finally {
@@ -754,6 +761,42 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const showEditor = draft.recordId !== null || records.finalizedVersions.length === 0 || composingNew
   const lastFinalized = records.finalizedVersions.at(-1)
   const encounterLine = `本日 ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}　担当 ${staffName(encounter.attendingPhysician)}　${visitKindLabels[encounter.visitKind]}`
+  // 書き直しの入口と段W1（16.7）。この受付にまだ記録がない（確定した記録も自分の下書きもない）ときは4欄の上に出し、
+  // P1 の受付を開いた直後に見える位置で押せるようにする。記録があるときは「この受付の確定した記録」の下。
+  const rewriteAtTop = records.finalizedVersions.length === 0 && draft.recordId === null && !composingNew
+  const rewriteBlock =
+    started && block === null && encounter.status !== 'cancelled' ? (
+      <>
+        <p>
+          <button
+            type="button"
+            ref={rewriteEntryRef}
+            disabled={draft.recordId !== null || dirty || rewriteOpen}
+            onClick={() => {
+              rewriteRequestId.current = newRequestId()
+              setRewriteOpen(true)
+            }}
+          >
+            取消した記録を写して書き直す
+          </button>
+          {(draft.recordId !== null || dirty) && <span className="field-hint">書きかけの下書きがあるため写せません。下書きを確定するか破棄してから写してください</span>}
+        </p>
+        {rewriteOpen && (
+          <RewritePanel
+            encounterId={encounterId}
+            patient={patient}
+            encounterLine={encounterLine}
+            serviceDate={tokyo(encounter.acceptedAt)?.date ?? ''}
+            sending={rewriteSending}
+            onCopy={(id) => void copyForRewrite(id)}
+            onClose={() => {
+              setRewriteOpen(false)
+              window.setTimeout(() => rewriteEntryRef.current?.focus(), 0)
+            }}
+          />
+        )}
+      </>
+    ) : null
 
   return (
     <section aria-labelledby="exam-title" className="exam-screen">
@@ -880,6 +923,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         </Notice>
       ))}
 
+      {rewriteAtTop && rewriteBlock}
+
       {block?.kind === 'conflict' ? (
         <ConflictView
           server={block.server}
@@ -899,9 +944,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       ) : !showEditor ? null : (
         <>
         {draft.rewriteOf !== null && draft.versionNumber === 1 && (
-          <Notice kind="info">
-            取消した記録から写した文章です。この患者（{patient.name}）の診察の内容か確かめ、要るところを直してから確定してください。診療の日時は、写した元のまま（{formatClinical(draft.clinicalAt)}）です。
-          </Notice>
+          <div ref={rewriteNoticeRef}>
+            <Notice kind="info">
+              取消した記録から写した文章です。この患者（{patient.name}）の診察の内容か確かめ、要るところを直してから確定してください。診療の日時は、写した元のまま（{formatClinical(draft.clinicalAt)}）です。
+            </Notice>
+          </div>
         )}
         <div className={`soap-grid ${draft.recordId === null && allBlank(form) ? '' : 'soap-draft'}`}>
           {soapFields.map((field, i) => (
@@ -1014,32 +1061,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             確定した記録は書き換わりません。直すときは［訂正する］、別の患者に書いたときは［取消にする］を使います。
           </p>
         )}
-        {started && block === null && encounter.status !== 'cancelled' && (
-          <p>
-            <button
-              type="button"
-              disabled={draft.recordId !== null || dirty || rewriteOpen}
-              onClick={() => {
-                rewriteRequestId.current = newRequestId()
-                setRewriteOpen(true)
-              }}
-            >
-              取消した記録を写して書き直す
-            </button>
-            {(draft.recordId !== null || dirty) && <span className="field-hint">書きかけの下書きがあるため写せません。下書きを確定するか破棄してから写してください</span>}
-          </p>
-        )}
-        {rewriteOpen && (
-          <RewritePanel
-            encounterId={encounterId}
-            patient={patient}
-            encounterLine={encounterLine}
-            serviceDate={tokyo(encounter.acceptedAt)?.date ?? ''}
-            sending={rewriteSending}
-            onCopy={(id) => void copyForRewrite(id)}
-            onClose={() => setRewriteOpen(false)}
-          />
-        )}
+        {!rewriteAtTop && rewriteBlock}
       </section>
 
       </div>
