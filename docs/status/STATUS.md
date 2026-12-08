@@ -1,4 +1,4 @@
-最終更新：2026-12-08 581周（#435 は architect が直しをプッシュ、code・security・clinical の再レビューを起動。developer-417 は PR #436、developer-424 は PR #437 でCI待ち）
+最終更新：2026-12-08 582周（#435 は code・security 承認、clinical 待ち。#437 の code・security・ux レビューを起動、qa は上限のため次周。#436 は developer-417 がCI失敗1件を調査中）
 
 PMはサイクルの始めにこの節を読む。
 
