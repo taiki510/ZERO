@@ -1,0 +1,736 @@
+using System.Data.Common;
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+using Zero.Kernel.Data;
+using Zero.Kernel.Http;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
+using Zero.Modules.Access;
+using Zero.Modules.Audit;
+using Zero.Modules.Orders;
+using Zero.Modules.Reception;
+using Zero.Modules.Records;
+
+namespace Zero.Modules.BillingLink;
+
+/// <summary>
+/// 中途データ（処方）の送信・下見・照会・送り直し・「会計待ち」の印（docs/specs/billing-medical-data.md 6節）。確かめの順は来院の送信（BillingOperations）と同じ：
+/// 患者の照らし合わせ・取消・二重送信の確かめを、相手への照会より前に置く。外への呼び出しはトランザクションの外で行い、結果は別のトランザクションで書く。
+/// どの応答・ログにも、レセコンの患者番号・明細の中身・相手の識別子を入れない（MD-15）。
+/// </summary>
+internal sealed class MedicalDataOperations(
+    SubmissionLedger ledger, MedicalDataLedger medical, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters,
+    IEncounterRecordFacts facts, IEncounterOpenOrderDrafts orderDrafts, IEncounterPrescriptionContents prescriptions, IUnitOfWork unitOfWork,
+    IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, ILogger<MedicalDataOperations> logger)
+{
+    /// <summary>照会の窓に足す時計のずれの余裕（6.4。11節の6：定数で始め、WebORCA で確かめてから見直す）。</summary>
+    internal static readonly TimeSpan ClockSkewAllowance = TimeSpan.FromMinutes(2);
+
+    private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
+
+    // ---- 送信（6.1） ----
+
+    public async Task<IResult> SubmitAsync(EncounterId encounterId, JsonElement body, CancellationToken ct)
+    {
+        // トランザクションの前の素早い確かめ（ロックなしの読み）。受付が見えなければ 404（別の医療機関の受付も同じ応答）、結び付けがなければ 409。相手には照会しない。
+        if (await encounters.GetAsync(encounterId, ct) is null)
+        {
+            return await RollbackAsync(NotFoundResults.NotFound(), ct);
+        }
+
+        var input = RequestBody.ReadIgnoringUnknown(body, "idempotencyKey", "patientId");
+        _ = BillingOperations.ReadKey(input, "idempotencyKey");
+        var patient = BillingOperations.ReadPatientId(input);
+        if (input.ErrorResult() is { } invalid || patient is null)
+        {
+            return await RollbackAsync(input.ErrorResult()!, ct);
+        }
+
+        if (await ledger.FindVisitLinkOfEncounterAsync(encounterId, ct) is null)
+        {
+            return await RollbackAsync(VisitLinkMissing(), ct);
+        }
+
+        await unitOfWork.RollbackAsync(ct);
+        return await SubmitCoreAsync(encounterId, body, retried: false, null, ct);
+    }
+
+    /// <summary>送る前の確かめ（6.1 の手順7a）で読んだ相手の中途データ。</summary>
+    internal sealed record PreSendList(ExternalPatientNumber Number, DateOnly ServiceDate, ReceiptDepartmentCode Department, IReadOnlyList<ReceiptMedicalDataEntry> Entries);
+
+    private async Task<IResult> SubmitCoreAsync(EncounterId encounterId, JsonElement body, bool retried, PreSendList? preList, CancellationToken ct)
+    {
+        // 1. 受付をロックする。取消・患者の照らし合わせ（相手への照会より前）。
+        var locked = await progress.LockAsync(encounterId, ct);
+        if (locked is null)
+        {
+            return await RollbackAsync(NotFoundResults.NotFound(), ct);
+        }
+
+        var input = RequestBody.ReadIgnoringUnknown(body, "idempotencyKey", "patientId");
+        var key = BillingOperations.ReadKey(input, "idempotencyKey");
+        var patient = BillingOperations.ReadPatientId(input);
+        if (input.ErrorResult() is { } invalid || patient is null)
+        {
+            return await RollbackAsync(input.ErrorResult()!, ct);
+        }
+
+        if (locked.Status == EncounterStatus.Cancelled)
+        {
+            return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "encounter-cancelled", "取り消された受付です"), ct);
+        }
+
+        if (locked.PatientId != patient.Value)
+        {
+            return await RollbackAsync(BillingOperations.ContextMismatch(), ct);
+        }
+
+        var summary = await encounters.GetAsync(encounterId, ct) ?? throw new InvalidOperationException("ロックの下で受付が見えなくなりました。");
+
+        // 2. 同じ受付の中途データの送信：同じ鍵なら今の状態（不明のままの送り直しでも、相手に照会しない）、違う鍵なら 409。
+        var existing = await medical.FindByEncounterAsync(encounterId, ct);
+        if (existing is not null)
+        {
+            if (existing.IdempotencyKey == key)
+            {
+                var first = await ledger.FindAttemptByKeyAsync(existing.Id, key, ct);
+                return await StateAfterAttemptAsync(summary, first?.Id, ct);
+            }
+
+            var current = await ReadStateAsync(summary, ct);
+            return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "already-submitted",
+                "この受付の中途データは既に送っています。送り直しは送信の画面から行ってください", current), ct);
+        }
+
+        if (await medical.KeyUsedElsewhereAsync(key, encounterId, ct))
+        {
+            return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "idempotency-key-reused", "この要求は既に別の送信で使われています"), ct);
+        }
+
+        // 3〜9. 結び付け・記録・処方・対応・同じ鍵の確かめと、送る明細（読みだけ。下見と同じ）。
+        var plan = await PlanAsync(locked.PatientId, summary, encounterId, ct);
+        if (plan.Problem is { } stop)
+        {
+            return await RollbackAsync(stop, ct);
+        }
+
+        var link = plan.Link!;
+
+        // 7a. 送る前の確かめ（3節の7）。外への呼び出しはトランザクションの外なので、まだ読んでいなければ取り消して読み、はじめから判定し直す。
+        if (preList is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            var query = new ReceiptMedicalDataQuery(tenant.Required, link.Number, link.ServiceDate, plan.Department);
+            var listed = await invoker.ListMedicalDataAsync(query);
+            if (listed is null)
+            {
+                return ListUnavailable();
+            }
+
+            return await SubmitCoreAsync(encounterId, body, retried, new PreSendList(link.Number, link.ServiceDate, plan.Department, listed), ct);
+        }
+
+        if (await ForeignCountAsync(preList, link.Number, link.ServiceDate, plan.Department, null, ct) is int foreign and > 0)
+        {
+            BillingLinkLog.ReceiptVisitExistsElsewhere(logger, encounterId.Value, foreign);
+            return await RollbackAsync(MedicalDataExists(foreign), ct);
+        }
+
+        // 10. 送信の行・明細・試行1を足す。受付が「診察終了」なら「会計待ち」へ（receipt_system の受付はここで初めて進む）。
+        var id = BillingSubmissionId.New();
+        var started = Stopwatch.GetTimestamp();
+        TenantId rowTenant;
+        (SubmissionAttemptId Id, int Number) attempt;
+        try
+        {
+            rowTenant = await medical.InsertAsync(
+                id, encounterId, locked.PatientId, key, Staff, link, summary.AttendingPhysician, plan.Physician, plan.PhysicianLinkId, plan.DepartmentLinkId,
+                summary.DepartmentId, summary.VisitKind == VisitKind.First ? "first" : "return", plan.FinalizedRecordCount, plan.Drugs, ct);
+            attempt = await ledger.InsertAttemptAsync(id, AttemptModes.Send, key, Staff, ct);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && !retried)
+        {
+            // 同じ受付・同じ鍵の中途データを同時に送った（鍵の一意の索引）。やり直して手順2・7の結果を返す（エラーのログに出さない）。
+            await unitOfWork.RollbackAsync(ct);
+            return await SubmitCoreAsync(encounterId, body, retried: true, preList, ct);
+        }
+
+        if (locked.Status == EncounterStatus.ExaminationFinished
+            && await progress.BillingSubmittedAsync(locked, id.Value, ct) == EncounterTransitionResult.Cancelled)
+        {
+            return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "encounter-cancelled", "取り消された受付です"), ct);
+        }
+
+        recorder.Record(new AuditEvent(AuditAction.BillingLinkMedicalDataSubmitted, AuditOutcome.Succeeded)
+        {
+            Patient = locked.PatientId,
+            Target = new AuditTarget(AuditTargetType.BillingSubmission, AuditTargetId.From(id.Value)),
+        });
+        RecordAttemptStarted(locked.PatientId, attempt.Id);
+        await unitOfWork.CommitAsync(ct);
+
+        var submission = new MedicalSubmission(id, encounterId, locked.PatientId, key, link.Number, link.ServiceDate, plan.Department, plan.Physician, link.Id,
+            plan.VisitRef, link.Owner);
+        AttemptOutcome outcome;
+        if (rowTenant != tenant.Required)
+        {
+            BillingLinkLog.TenantMismatch(logger, id.Value, attempt.Id.Value);
+            outcome = AttemptOutcome.Unknown(UnknownCause.AdapterFault);
+        }
+        else
+        {
+            outcome = await invoker.SubmitMedicalDataAsync(ToSubmission(submission, rowTenant, attempt.Number, [.. plan.Drugs.Select(d => d.Item)]), started, attempt.Id.Value);
+        }
+
+        return await FinishAsync("send", summary, submission, attempt.Id, AttemptModes.Send, outcome);
+    }
+
+    /// <summary>送る前の確かめ・下見の結果（止まる理由か、送る明細）。</summary>
+    private sealed record Plan(IResult? Problem, IReadOnlyList<object> Blockers)
+    {
+        public VisitLink? Link { get; init; }
+        public ReceiptDepartmentCode Department { get; init; }
+        public ExternalVisitRef VisitRef { get; init; }
+        public ReceiptPhysicianCode Physician { get; init; }
+        public Guid PhysicianLinkId { get; init; }
+        public Guid DepartmentLinkId { get; init; }
+        public int FinalizedRecordCount { get; init; }
+        public IReadOnlyList<MedicalDrugRow> Drugs { get; init; } = [];
+    }
+
+    /// <summary>
+    /// 6.1 の手順3〜9（読みだけ）。最初に当たった理由を Problem に、下見のために当たった理由をすべて Blockers に入れる。
+    /// 対応・患者番号・送る中身は、本文でなく受付の行と結び付けから取る（HZ-106）。
+    /// </summary>
+    private async Task<Plan> PlanAsync(PatientId encounterPatient, EncounterSummary summary, EncounterId encounterId, CancellationToken ct)
+    {
+        var blockers = new List<object>();
+        IResult? first = null;
+        void Stop(IResult problem, string code, object? extra = null)
+        {
+            first ??= problem;
+            blockers.Add(extra is null ? new { code } : new { code, lines = extra });
+        }
+
+        // 3. 結び付け（ロックの後の2回目の確かめ）。
+        var link = await ledger.FindVisitLinkOfEncounterAsync(encounterId, ct);
+        if (link is null)
+        {
+            Stop(VisitLinkMissing(), "visit-link-missing");
+            return new Plan(first, blockers);
+        }
+
+        // 4. 確定した医師の記録と、処方の下書きが残っていないこと（REQ-501 の1）。
+        var recordFacts = await facts.GetAsync(encounterId, ct);
+        if (recordFacts.FinalizedPhysicianRecordCount < 1)
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "no-finalized-record", "確定した記録がない受付は送れません"), "no-finalized-record");
+        }
+
+        if ((await orderDrafts.ListAsync(encounterId, ct)).Count > 0)
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "open-order-drafts", "確定していない処方があります。医師に確定を頼んでください"), "open-order-drafts");
+        }
+
+        // 5. 受付が「診察終了」か「会計待ち」。
+        if (summary.Status is not (EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling))
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "encounter-not-finished", "診察が終わっていない受付は送れません"), "encounter-not-finished");
+        }
+
+        // 6. 患者の対応が結び付けの番号のまま（付け替えの後は送らない。HZ-106）。担当医・診療科の対応。
+        var current = await ledger.FindCurrentLinkAsync(encounterPatient, ct);
+        if (current is null || current.Number.Value != link.Number.Value || link.Patient != encounterPatient)
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "patient-link-changed",
+                "結び付けの後に患者番号の対応が変わりました。レセコンの受付の結び付けを確かめ直してください"), "patient-link-changed");
+        }
+
+        var physicianLink = await ledger.FindPhysicianLinkAsync(summary.AttendingPhysician, forUpdate: false, ct);
+        if (physicianLink is null)
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "physician-link-missing",
+                "担当医にレセコンの医師コードが対応づけられていません。管理者に対応づけを頼んでください"), "physician-link-missing");
+        }
+
+        var departmentLink = await ledger.FindDepartmentLinkAsync(summary.DepartmentId, forUpdate: false, ct);
+        if (departmentLink is null || departmentLink.ReceiptCode != link.ReceiptDepartmentCode)
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "department-link-missing",
+                "受付の診療科にレセコンの診療科コードが対応づけられていないか、結び付けの診療科と違います。管理者に対応づけを頼んでください"), "department-link-missing");
+        }
+
+        var department = ReceiptDepartmentCode.TryParse(link.ReceiptDepartmentCode, out var dc) ? dc : throw new InvalidOperationException("結び付けの診療科の符号の形が誤っています。");
+        var visitRef = ExternalVisitRef.TryParse(link.ExternalVisitRef, out var vr) ? vr : throw new InvalidOperationException("結び付けの識別子の形が誤っています。");
+
+        // 7. 同じ鍵の中途データの送信が別の受付にある（M3 ではレセコンで直接入れる）。
+        if (await medical.SameKeyElsewhereAsync(link.Number, link.ServiceDate, department, encounterId, ct) is { } same)
+        {
+            var extra = same.Patient == encounterPatient ? new Dictionary<string, object?> { ["encounterId"] = same.Encounter.Value } : null;
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "same-day-medical-data-submitted",
+                "同じ日・同じ診療科の別の受付で中途データを既に送っています。この受付はレセコンで直接入れてください", extra: extra), "same-day-medical-data-submitted");
+        }
+
+        // 8. 確定した処方を読み、行ごとに送る量を決める（4.4）。請求用コードのない行・変換できない行は、当たった行をすべて返す。
+        var contents = await prescriptions.ListCurrentFinalizedAsync(encounterId, ct);
+        var drugs = new List<MedicalDrugRow>();
+        var missingClaim = new List<object>();
+        var notConvertible = new List<object>();
+        foreach (var rx in contents)
+        {
+            foreach (var line in rx.Lines)
+            {
+                if (!DrugClaimCode.TryParse(line.ClaimCode, out var claim))
+                {
+                    missingClaim.Add(new { prescriptionId = rx.Prescription.Value, versionId = rx.Version.Value, lineNo = line.LineNo, drugName = line.DrugName });
+                    continue;
+                }
+
+                var basis = MedicalDataDoseBasis.Decide(line);
+                if (basis.Dose is null)
+                {
+                    notConvertible.Add(new { prescriptionId = rx.Prescription.Value, versionId = rx.Version.Value, lineNo = line.LineNo, drugName = line.DrugName, reason = basis.Reason });
+                    continue;
+                }
+
+                var item = new MedicalDataDrugItem(drugs.Count + 1, line.Drug, line.DrugName, claim, line.Route, basis.Dose, line.Usage, line.TimesPerDay, line.DurationKind,
+                    line.DurationValue);
+                drugs.Add(new MedicalDrugRow(item, rx.Prescription, rx.Version, line.LineNo, rx.Dispensing, basis.Conversions));
+            }
+        }
+
+        if (missingClaim.Count > 0)
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "drug-claim-code-missing",
+                "請求用コードのない薬があります。レセコンで直接入れてください", extra: new Dictionary<string, object?> { ["lines"] = missingClaim }), "drug-claim-code-missing", missingClaim);
+        }
+
+        if (notConvertible.Count > 0)
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "dose-not-convertible",
+                "レセコンへ送る量に変換できない行があります。医師に処方の書き方を直してもらうか、レセコンで直接入れてください",
+                extra: new Dictionary<string, object?> { ["lines"] = notConvertible }), "dose-not-convertible", notConvertible);
+        }
+
+        // 9. 送るものがない。
+        if (contents.Count == 0 || (drugs.Count == 0 && missingClaim.Count == 0 && notConvertible.Count == 0))
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "medical-data-empty", "送る処方がありません。必要ならレセコンで直接入れてください"), "medical-data-empty");
+        }
+
+        if (drugs.Count > 200)
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "medical-data-too-large", "明細が多すぎて送れません。レセコンで直接入れてください"), "medical-data-too-large");
+        }
+
+        return new Plan(first, blockers)
+        {
+            Link = link,
+            Department = department,
+            VisitRef = visitRef,
+            Physician = physicianLink is not null && ReceiptPhysicianCode.TryParse(physicianLink.ReceiptCode, out var pc) ? pc : default,
+            PhysicianLinkId = physicianLink?.LinkId ?? Guid.Empty,
+            DepartmentLinkId = departmentLink?.LinkId ?? Guid.Empty,
+            FinalizedRecordCount = recordFacts.FinalizedPhysicianRecordCount,
+            Drugs = drugs,
+        };
+    }
+
+    /// <summary>
+    /// 相手の鍵の中途データのうち、この医療機関の中途データの送信の受理・一致に載っていないものの数（6.1 の手順7a。手で入れた・会計済みのものを数える）。
+    /// </summary>
+    private async Task<int> ForeignCountAsync(
+        PreSendList list, ExternalPatientNumber number, DateOnly serviceDate, ReceiptDepartmentCode department, BillingSubmissionId? except, CancellationToken ct)
+    {
+        if (list.Number.Value != number.Value || list.ServiceDate != serviceDate || list.Department.Value != department.Value)
+        {
+            throw new InvalidOperationException("送る前の確かめの一覧の鍵が、送る中途データの鍵と違います。");
+        }
+
+        if (list.Entries.Count == 0)
+        {
+            return 0;
+        }
+
+        var known = await medical.ZeroDataRefsAsync(except, ct);
+        return list.Entries.Count(e => !known.Contains(e.Reference.Value));
+    }
+
+    // ---- 下見（6.1 の GET） ----
+
+    public async Task<IResult> PreviewAsync(EncounterId encounterId, CancellationToken ct)
+    {
+        var summary = await encounters.GetAsync(encounterId, ct);
+        if (summary is null)
+        {
+            return await RollbackAsync(NotFoundResults.NotFound(), ct);
+        }
+
+        var plan = await PlanAsync(summary.PatientId, summary, encounterId, ct);
+        await unitOfWork.RollbackAsync(ct);
+        return Results.Ok(new
+        {
+            patientId = summary.PatientId.Value,
+            encounterId = encounterId.Value,
+            externalPatientNumber = plan.Link?.Number.Value,
+            serviceDate = plan.Link?.ServiceDate,
+            departmentCode = plan.Link?.ReceiptDepartmentCode,
+            owner = plan.Link?.Owner,
+            drugs = plan.Drugs.Select(d => DrugJson(d)).ToList(),
+            blockers = plan.Blockers,
+        });
+    }
+
+    private static object DrugJson(MedicalDrugRow row)
+    {
+        var item = row.Item;
+        return new
+        {
+            itemNo = item.ItemNo,
+            prescriptionId = row.Prescription.Value,
+            versionId = row.Version.Value,
+            lineNo = row.LineNo,
+            drugCode = item.Drug.Value,
+            drugName = item.DrugName,
+            claimCode = item.ClaimCode.Value,
+            mode = item.Dose is TimedDoses ? "per_timing" : "uniform",
+            amount = item.Dose is UniformDose u ? u.Quantity.Amount.ToString() : null,
+            unit = item.Dose switch { UniformDose u2 => u2.Quantity.Unit.Value, TimedDoses t => t.Unit.Value, _ => null },
+            per = item.Dose is UniformDose u3 ? DoseCodes.Of(u3.Quantity.Per) : "once",
+            timings = item.Dose is TimedDoses t2 ? t2.Doses.Select(d => new { timing = DoseCodes.Of(d.Timing), amount = d.Amount.ToString() }).ToList() : null,
+            usageCode = item.Usage.Value,
+            timesPerDay = item.TimesPerDay,
+            durationKind = item.DurationKind,
+            durationValue = item.DurationValue,
+            conversions = row.Conversions,
+        };
+    }
+
+    // ---- 照会と送り直し（6.2・6.4） ----
+
+    internal async Task<IResult> RetryAsync(BillingSubmissionId submissionId, JsonElement body, string mode, PreSendList? preList, CancellationToken ct)
+    {
+        var inquiry = mode == AttemptModes.Inquire;
+
+        // 1. 送信の行を読む。本文の患者・受付が送信と違えば 409（何も書かず、相手に照会しない）。
+        var submission = await medical.FindAsync(submissionId, ct);
+        if (submission is null)
+        {
+            return await RollbackAsync(NotFoundResults.NotFound(), ct);
+        }
+
+        var input = RequestBody.Read(body, "attemptKey", "patientId", "encounterId");
+        var key = BillingOperations.ReadKey(input, "attemptKey");
+        var patient = BillingOperations.ReadPatientId(input);
+        var encounter = BillingOperations.ReadEncounterId(input);
+        if (input.ErrorResult() is { } invalid || patient is null || encounter is null)
+        {
+            return await RollbackAsync(input.ErrorResult()!, ct);
+        }
+
+        if (submission.Patient != patient.Value || submission.Encounter != encounter.Value)
+        {
+            return await RollbackAsync(BillingOperations.ContextMismatch(), ct);
+        }
+
+        // 2. 受付の行をロックする。
+        _ = await progress.LockAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
+        var summary = await encounters.GetAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
+
+        // 3. 同じ鍵の試行：同じ種類の操作なら今の状態、違えば 409。
+        var keyed = await ledger.FindAttemptByKeyAsync(submissionId, key, ct);
+        if (keyed is not null)
+        {
+            var sameOperation = inquiry ? keyed.Mode == AttemptModes.Inquire : keyed.Mode == AttemptModes.Send && keyed.Number > 1;
+            return sameOperation
+                ? await StateAfterAttemptAsync(summary, keyed.Id, ct)
+                : await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "attempt-key-reused", "この操作の識別子は既に別の操作で使われています"), ct);
+        }
+
+        // 4. 今の状態で、進めるかを決める。
+        var state = await ReadStateAsync(summary, ct);
+        var refusal = inquiry ? BillingOperations.InquiryRefusal(state.View) : BillingOperations.ResendRefusal(state.View);
+        if (refusal is { } problem)
+        {
+            return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, problem.Code, problem.Title, state), ct);
+        }
+
+        // 4a. 送り直しの送る前の確かめ（6.1 の手順7a と同じ）。
+        if (!inquiry)
+        {
+            if (preList is null)
+            {
+                await unitOfWork.RollbackAsync(ct);
+                var listed = await invoker.ListMedicalDataAsync(new ReceiptMedicalDataQuery(tenant.Required, submission.Number, submission.ServiceDate, submission.Department));
+                return listed is null
+                    ? ListUnavailable()
+                    : await RetryAsync(submissionId, body, mode, new PreSendList(submission.Number, submission.ServiceDate, submission.Department, listed), ct);
+            }
+
+            if (await ForeignCountAsync(preList, submission.Number, submission.ServiceDate, submission.Department, null, ct) is int foreign and > 0)
+            {
+                BillingLinkLog.ReceiptVisitExistsElsewhere(logger, submission.Encounter.Value, foreign);
+                return await RollbackAsync(MedicalDataExists(foreign), ct);
+            }
+        }
+
+        // 5. 試行を足し、監査を積んでコミットする。
+        var items = inquiry ? [] : await medical.ReadItemsAsync(submissionId, ct);
+        var started = Stopwatch.GetTimestamp();
+        var attempt = await ledger.InsertAttemptAsync(submissionId, mode, key, Staff, ct);
+        RecordAttemptStarted(submission.Patient, attempt.Id);
+        await unitOfWork.CommitAsync(ct);
+
+        // 6. トランザクションの外で呼ぶ。送り直しは明細の行をそのまま送る（処方を読み直さない）。
+        AttemptOutcome outcome;
+        if (inquiry)
+        {
+            var found = await invoker.FindMedicalDataAsync(
+                new ReceiptMedicalDataQuery(tenant.Required, submission.Number, submission.ServiceDate, submission.Department), started, submissionId.Value, attempt.Id.Value);
+            outcome = found.Outcome == Outcomes.Found ? await CompareAsync(submission, attempt.Id, found.MedicalDataEntries ?? []) : found;
+        }
+        else
+        {
+            outcome = await invoker.SubmitMedicalDataAsync(ToSubmission(submission, tenant.Required, attempt.Number, items), started, attempt.Id.Value);
+        }
+
+        return await FinishAsync(inquiry ? "inquire" : "resend", summary, submission, attempt.Id, mode, outcome);
+    }
+
+    /// <summary>
+    /// 照会で返った中途データを読む（6.4 の手順2〜4）。ほかの ZERO の送信のものを除き、0件なら not_found、2件以上なら unknown（ambiguous_match）、
+    /// 1件なら医師・診療科・登録の時刻を比べる。時刻の窓は「届いたかもしれない試行」の開始から期限と余裕まで。
+    /// </summary>
+    private async Task<AttemptOutcome> CompareAsync(MedicalSubmission submission, SubmissionAttemptId current, IReadOnlyList<ReceiptMedicalDataEntry> entries)
+    {
+        // 照会の鍵は送信の行の値（結び付けの付け替えに関わらない。入り直しても変わらない）。返った行の診療科が鍵と違えば比べられない。
+        var none = CancellationToken.None;
+        var others = await medical.ZeroDataRefsAsync(submission.Id, none);
+        var attempts = await medical.SendAttemptsAsync(submission.Id, none);
+        await unitOfWork.RollbackAsync(none);
+        var remaining = entries.Where(e => !others.Contains(e.Reference.Value)).ToList();
+        if (remaining.Count == 0)
+        {
+            return new AttemptOutcome(Outcomes.NotFound, null, null, null);
+        }
+
+        if (remaining.Count > 1)
+        {
+            return AttemptOutcome.Unknown(UnknownCause.AmbiguousMatch);
+        }
+
+        var entry = remaining[0];
+        var different = new List<string>();
+        if (entry.Physician is not { } physician || physician.Value != submission.Physician.Value)
+        {
+            different.Add("physician");
+        }
+
+        if (entry.Department.Value != submission.Department.Value)
+        {
+            different.Add("department");
+        }
+
+        // 届いたかもしれない試行：結果がない（書く前に止まった）か、unknown で原因が時間切れ・通信・部品の故障・確かめていない警告のもの（6.4）。
+        var windows = attempts
+            .Where(a => a.Outcome is null || (a.Outcome == Outcomes.Unknown && a.UnknownCause is "timeout" or "transport" or "adapter_fault" or "unrecognized_warning"))
+            .Select(a => (Start: a.StartedAt, End: a.StartedAt + options.AttemptDeadline + ClockSkewAllowance))
+            .ToList();
+        if (entry.RegisteredAt is not { } registeredAt || !windows.Any(w => registeredAt >= w.Start && registeredAt <= w.End))
+        {
+            different.Add("registered_at");
+        }
+
+        _ = current;
+        return different.Count == 0
+            ? new AttemptOutcome(Outcomes.Found, null, null, null) { ExternalDataRef = entry.Reference.Value }
+            : new AttemptOutcome(Outcomes.FoundDifferent, null, null, null) { ExternalDataRef = entry.Reference.Value, DifferentItems = different };
+    }
+
+    // ---- 結果の書き込みと「会計待ち」の印（6.6） ----
+
+    private async Task<IResult> FinishAsync(string operation, EncounterSummary summary, MedicalSubmission submission, SubmissionAttemptId attempt, string mode, AttemptOutcome outcome)
+    {
+        var none = CancellationToken.None;
+        try
+        {
+            _ = await progress.LockAsync(summary.EncounterId, none) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
+            await ledger.InsertResultAsync(attempt, mode, outcome, none);
+            recorder.Record(new AuditEvent(AuditAction.BillingLinkAttemptFinished, AuditOutcome.Succeeded)
+            {
+                Patient = submission.Patient,
+                Target = new AuditTarget(AuditTargetType.SubmissionAttempt, AuditTargetId.From(attempt.Value)),
+            });
+            await unitOfWork.CommitAsync(none);
+            BillingLinkLog.AttemptFinished(logger, operation, submission.Id.Value, attempt.Value, outcome.Outcome, outcome.UnknownCause);
+        }
+        catch (Exception ex) when (ex is DbException or CommitOutcomeUnknownException or TimeoutException or IOException)
+        {
+            await RollbackQuietlyAsync();
+            BillingLinkLog.ResultNotRecorded(logger, operation, submission.Id.Value, attempt.Value, outcome.Outcome, ex.GetType().Name);
+            return BillingOperations.Problem(StatusCodes.Status503ServiceUnavailable, "attempt-result-not-recorded", "結果を記録できませんでした。しばらくしてから状態を読み直してください");
+        }
+
+        // 受理（警告つき・照会の一致を含む）で、持ち主が receipt_system なら、結び付けたレセコンの受付に「会計待ち」の印を付ける（別のトランザクション）。
+        if (submission.Owner == Owners.ReceiptSystem && outcome.Outcome is Outcomes.Accepted or Outcomes.AcceptedWithWarning or Outcomes.Found)
+        {
+            await MarkCoreAsync(submission);
+        }
+
+        var state = await ReadStateAsync(summary, none);
+        await unitOfWork.RollbackAsync(none);
+        return Results.Ok(BillingOperations.StateJson(state));
+    }
+
+    /// <summary>印を付けて、試みを1行と監査を書く。印が付かなくても中途データの状態は変えない。</summary>
+    private async Task MarkCoreAsync(MedicalSubmission submission)
+    {
+        var none = CancellationToken.None;
+        var (outcome, code) = await invoker.MarkAwaitingBillingAsync(new ReceiptVisitMark(tenant.Required, submission.Number, submission.ServiceDate, submission.Visit), submission.Id.Value);
+        try
+        {
+            var markId = await medical.InsertMarkAsync(submission.Id, submission.VisitLinkId, outcome, ReceiptErrorCode.TryParse(code, out _) ? code : null, Staff, none);
+            recorder.Record(new AuditEvent(AuditAction.BillingLinkAwaitingBillingMarkTried, AuditOutcome.Succeeded)
+            {
+                Patient = submission.Patient,
+                Target = new AuditTarget(AuditTargetType.AwaitingBillingMark, AuditTargetId.From(markId)),
+            });
+            await unitOfWork.CommitAsync(none);
+        }
+        catch (Exception ex) when (ex is DbException or CommitOutcomeUnknownException or TimeoutException or IOException)
+        {
+            await RollbackQuietlyAsync();
+            BillingLinkLog.ResultNotRecorded(logger, "mark", submission.Id.Value, Guid.Empty, outcome, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>「会計待ち」の印の付け直し（6.6）。</summary>
+    public async Task<IResult> RetryMarkAsync(BillingSubmissionId submissionId, JsonElement body, CancellationToken ct)
+    {
+        // 送信の行を種類を問わず読む（来院の送信の ID なら 409 not-applicable。見えなければ 404）。
+        var kind = await ledger.KindOfAsync(submissionId, ct);
+        if (kind is null)
+        {
+            return await RollbackAsync(NotFoundResults.NotFound(), ct);
+        }
+
+        var input = RequestBody.Read(body, "patientId", "encounterId");
+        var patient = BillingOperations.ReadPatientId(input);
+        var encounter = BillingOperations.ReadEncounterId(input);
+        if (input.ErrorResult() is { } invalid || patient is null || encounter is null)
+        {
+            return await RollbackAsync(input.ErrorResult()!, ct);
+        }
+
+        var submission = kind == SubmissionKinds.MedicalData ? await medical.FindAsync(submissionId, ct) : null;
+        var visit = submission is null ? await ledger.FindAsync(submissionId, ct) : null;
+        var (rowPatient, rowEncounter) = submission is not null ? (submission.Patient, submission.Encounter)
+            : visit is not null ? (visit.Patient, visit.Encounter)
+            : throw new InvalidOperationException("送信の行を読めません。");
+        if (rowPatient != patient.Value || rowEncounter != encounter.Value)
+        {
+            return await RollbackAsync(BillingOperations.ContextMismatch(), ct);
+        }
+
+        if (submission is null || submission.Owner != Owners.ReceiptSystem)
+        {
+            return await RollbackAsync(MarkNotApplicable(), ct);
+        }
+
+        _ = await progress.LockAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
+        var summary = await encounters.GetAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
+        var state = await ReadStateAsync(summary, ct);
+        if (state.View.Status is not (BillingLinkStatus.Accepted or BillingLinkStatus.AcceptedWithWarning))
+        {
+            return await RollbackAsync(MarkNotApplicable(), ct);
+        }
+
+        await unitOfWork.RollbackAsync(ct); // 外への呼び出しの間はロックを持たない
+        await MarkCoreAsync(submission);
+        var after = await ReadStateAsync(summary, CancellationToken.None);
+        await unitOfWork.RollbackAsync(CancellationToken.None);
+        return Results.Ok(BillingOperations.StateJson(after));
+    }
+
+    // ---- 共通 ----
+
+    private async Task<LedgerState> ReadStateAsync(EncounterSummary summary, CancellationToken ct)
+    {
+        var state = (await ledger.ReadStatesAsync([summary], SubmissionKinds.MedicalData, ct)).Single();
+        return state with { AwaitingBillingMark = state.AwaitingBillingMark ?? "not_tried" };
+    }
+
+    private async Task<IResult> StateAfterAttemptAsync(EncounterSummary summary, SubmissionAttemptId? attempt, CancellationToken ct)
+    {
+        await unitOfWork.RollbackAsync(ct);
+        if (attempt is { } id)
+        {
+            var limit = options.AdapterTimeout + AdapterInvoker.GraceAfterSignal(options);
+            while (true)
+            {
+                var (hasResult, startedAt, now) = await ledger.AttemptProgressAsync(id, ct);
+                await unitOfWork.RollbackAsync(ct);
+                if (hasResult || now >= startedAt + limit)
+                {
+                    break;
+                }
+
+                await Task.Delay(TimeSpan.FromMilliseconds(100), ct);
+            }
+        }
+
+        var state = await ReadStateAsync(summary, ct);
+        await unitOfWork.RollbackAsync(ct);
+        return Results.Ok(BillingOperations.StateJson(state));
+    }
+
+    private static ReceiptMedicalDataSubmission ToSubmission(MedicalSubmission submission, TenantId tenantId, int attemptNumber, IReadOnlyList<MedicalDataDrugItem> drugs) =>
+        new(tenantId, submission.Id, attemptNumber, submission.Encounter, submission.Number, submission.ServiceDate, submission.Department, submission.Physician,
+            submission.Visit, drugs);
+
+    private void RecordAttemptStarted(PatientId patient, SubmissionAttemptId attempt) =>
+        recorder.Record(new AuditEvent(AuditAction.BillingLinkAttemptStarted, AuditOutcome.Succeeded)
+        {
+            Patient = patient,
+            Target = new AuditTarget(AuditTargetType.SubmissionAttempt, AuditTargetId.From(attempt.Value)),
+        });
+
+    private static IResult VisitLinkMissing() =>
+        BillingOperations.Problem(StatusCodes.Status409Conflict, "visit-link-missing",
+            "この受付はレセコンの受付に結び付いていません。来院の送信を受理まで進めるか、レセコンの受付を結び付けてから送ってください");
+
+    private static IResult ListUnavailable() =>
+        BillingOperations.Problem(StatusCodes.Status503ServiceUnavailable, "receipt-medical-data-list-unavailable",
+            "レセコンの中途データの一覧を取得できませんでした。しばらくしてからやり直してください");
+
+    /// <summary>409 receipt-medical-data-exists（件数だけを返す。相手の識別子・患者の情報は返さない）。</summary>
+    private static IResult MedicalDataExists(int count) =>
+        BillingOperations.Problem(StatusCodes.Status409Conflict, "receipt-medical-data-exists",
+            "レセコンの側に、この受付と同じ患者・日・診療科の中途データが既にあります。レセコンで確かめ、要らなければ削除してから送ってください",
+            extra: new Dictionary<string, object?> { ["count"] = count });
+
+    private static IResult MarkNotApplicable() =>
+        BillingOperations.Problem(StatusCodes.Status409Conflict, "awaiting-billing-mark-not-applicable",
+            "この送信には「会計待ち」の印を付けません（レセコンの受付に結び付けた受付の、受理した中途データだけに付けます）");
+
+    private async Task<IResult> RollbackAsync(IResult result, CancellationToken ct)
+    {
+        await unitOfWork.RollbackAsync(ct);
+        return result;
+    }
+
+    private async Task RollbackQuietlyAsync()
+    {
+        try
+        {
+            await unitOfWork.RollbackAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is DbException or InvalidOperationException)
+        {
+            // 接続が切れているなど。トランザクションはサーバーの側で終わっている。
+        }
+    }
+}

@@ -71,6 +71,12 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
             MockReceiptFault.OtherInsuranceCombinationVisitAlreadyThere => 'I',
             MockReceiptFault.PatientIdentityMissing => 'N',
             MockReceiptFault.PatientKanaOutsideZeroRules => 'K',
+            MockReceiptFault.MedicalDataStoredThenTimeout => 'S',
+            MockReceiptFault.MedicalDataLostTimeout => 'L',
+            MockReceiptFault.MedicalDataAcceptedWithWarning => 'W',
+            MockReceiptFault.MedicalDataPartialDrugsOnly => 'P',
+            MockReceiptFault.VisitAcceptedWithWarning => 'V',
+            MockReceiptFault.AwaitingBillingMarkUnknown => 'A',
             _ => throw new ArgumentOutOfRangeException(nameof(fault), fault, null),
         }));
         var physician = Physician(FaultPhysician);
@@ -94,6 +100,10 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
             case MockReceiptFault.PatientKanaOutsideZeroRules:
                 // 半角カナをそのまま返す（部品の境目の検証は BL-3 で BillingLink に置く。billing-link-m3.md 5節）。
                 memory.Add(number, serviceDate, department, physician, FaultVisitTime, new ReceiptPatientIdentity(HalfWidthKana, new DateOnly(1960, 4, 1)), notCounted: false);
+                break;
+            default:
+                // 中途データ・来院の警告つき受理・「会計待ち」の印の故障（billing-medical-data.md 5.2 の (a)〜(f)）は、患者番号に故障の印を付けるだけ。
+                _mock.Medical(tenant).Arrange(number.Value, fault);
                 break;
         }
 
@@ -151,6 +161,33 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
         }
     }
 
+    // ---- 中途データ（billing-medical-data.md 5.2。試験の工場からだけ使う） ----
+
+    /// <summary>
+    /// レセコンの職員が手で入れた中途データを置き、相手の識別子を返す（ZERO の送信として受け付けたものには数えない＝<see cref="MockReceiptSystem.ReceivedMedicalData"/> に出ない）。
+    /// 照会（FindMedicalDataAsync）と、同じ鍵の2回目（エラー80）には数える。
+    /// </summary>
+    public ExternalMedicalDataRef PlaceMedicalData(
+        TenantId tenant, ExternalPatientNumber patient, DateOnly serviceDate, ReceiptDepartmentCode department, ReceiptPhysicianCode physician, DateTimeOffset registeredAt) =>
+        _mock.Medical(tenant).Place(patient, serviceDate, department, physician, registeredAt);
+
+    /// <summary>中途データに会計済みの印を付ける（会計済みは削除できず、照会には出る）。なければ例外。</summary>
+    public void MarkMedicalDataBilled(TenantId tenant, ExternalMedicalDataRef reference)
+    {
+        if (reference.Value is not { } text || !_mock.Medical(tenant).MarkBilled(text))
+        {
+            throw new InvalidOperationException("会計済みにする中途データがありません。");
+        }
+    }
+
+    /// <summary>その鍵の FindMedicalDataAsync を Unknown にする（送信・削除は変わらない）。</summary>
+    public void FailMedicalDataList(TenantId tenant, ExternalPatientNumber patient, DateOnly serviceDate, ReceiptDepartmentCode department, UnknownCause cause) =>
+        _mock.Medical(tenant).FailList(patient.Value, serviceDate, department.Value, cause);
+
+    /// <summary><see cref="FailMedicalDataList"/> を戻す。</summary>
+    public void RestoreMedicalDataList(TenantId tenant, ExternalPatientNumber patient, DateOnly serviceDate, ReceiptDepartmentCode department) =>
+        _mock.Medical(tenant).RestoreList(patient.Value, serviceDate, department.Value);
+
     private static MockReceiptSystem.KnownCodes Codes(IEnumerable<ReceiptPhysicianCode> physicians, IEnumerable<ReceiptDepartmentCode> departments)
     {
         ArgumentNullException.ThrowIfNull(physicians);
@@ -187,6 +224,24 @@ public enum MockReceiptFault
 
     /// <summary>レセコンの側の受付の氏名カナが ZERO の規則に外れる（半角カナ）。生年月日はある。</summary>
     PatientKanaOutsideZeroRules,
+
+    /// <summary>(a) 中途データの1回目の送信を記憶に残してから Unknown(Timeout)（照会すると見つかり、登録の時刻は試行の中）。</summary>
+    MedicalDataStoredThenTimeout,
+
+    /// <summary>(b) 中途データの1回目の送信を記憶に残さず Unknown(Timeout)（照会では見つからず、送り直すと受理）。</summary>
+    MedicalDataLostTimeout,
+
+    /// <summary>(c) 中途データを警告つきで受理（AcceptedWithWarning。符号 W01）。</summary>
+    MedicalDataAcceptedWithWarning,
+
+    /// <summary>(d) 中途データの一部（薬）だけが登録される（Partial(Drugs)。ORCA の結果 21 の形）。</summary>
+    MedicalDataPartialDrugsOnly,
+
+    /// <summary>(e) 来院の送信を警告つきで受理（AcceptedWithWarning。ORCA の acceptmodv2 01 の K2 の形）。</summary>
+    VisitAcceptedWithWarning,
+
+    /// <summary>(f) 「会計待ち」の印の1回目が Unknown(Timeout)（付け直すと付く）。</summary>
+    AwaitingBillingMarkUnknown,
 }
 
 /// <summary>レセコンの側で作る受付（<see cref="MockReceiptSystemControl.CreateReceiptSideVisit"/>）。架空の値だけ。<see cref="ToString"/> は値を出さない。</summary>

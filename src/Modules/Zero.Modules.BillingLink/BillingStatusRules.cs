@@ -13,6 +13,8 @@ internal static class AttemptModes
 internal static class Outcomes
 {
     public const string Accepted = "accepted";
+    public const string AcceptedWithWarning = "accepted_with_warning";
+    public const string Partial = "partial";
     public const string Rejected = "rejected";
     public const string AuthFailure = "auth_failure";
     public const string OtherTerminalInUse = "other_terminal_in_use";
@@ -37,7 +39,7 @@ internal static class BillingStatusRules
     /// <param name="sameDayVisitSubmittedElsewhere">同じ患者・同じ日・同じ診療科の来院の登録が別の受付にある。この受付に送信がないときだけ使う。</param>
     public static BillingLinkStatusView Decide(
         string? mode, string? outcome, DateTimeOffset? startedAt, DateTimeOffset now, TimeSpan deadline, bool sameDayVisitSubmittedElsewhere,
-        IReadOnlyList<string>? differentItems = null, string? unknownCause = null)
+        IReadOnlyList<string>? differentItems = null, string? unknownCause = null, string? errorCode = null, IReadOnlyList<string>? partialRegistered = null)
     {
         if (mode is null)
         {
@@ -54,6 +56,11 @@ internal static class BillingStatusRules
         {
             (_, Outcomes.NotDelivered or Outcomes.NotFound) => BillingLinkStatusView.NotSubmitted(true),
             (AttemptModes.Send, Outcomes.Accepted) => BillingLinkStatusView.Accepted(),
+            // 警告つき受理・一部だけ登録（billing-medical-data.md 6.3）。符号・残った部分は DB の CHECK が守る。
+            (AttemptModes.Send, Outcomes.AcceptedWithWarning) => BillingLinkStatusView.AcceptedWithWarning(
+                errorCode ?? throw new InvalidOperationException("警告つき受理に警告の符号がありません（DB の CHECK が止めるはずの組）。")),
+            (AttemptModes.Send, Outcomes.Partial) => BillingLinkStatusView.Partial(
+                partialRegistered ?? throw new InvalidOperationException("一部だけ登録に残った部分がありません（DB の CHECK が止めるはずの組）。")),
             (AttemptModes.Inquire, Outcomes.Found) => BillingLinkStatusView.Accepted(),
             // 相違（billing-link-m3.md 6.3）：照会で内容の違う受付が見つかった。受理と読まない。違う項目は DB の CHECK が1つ以上を守る。
             (AttemptModes.Inquire, Outcomes.FoundDifferent) => BillingLinkStatusView.Conflict(
@@ -74,6 +81,8 @@ internal static class BillingStatusRules
         BillingLinkStatus.Rejected => "rejected",
         BillingLinkStatus.Unknown => "unknown",
         BillingLinkStatus.Conflict => "conflict",
+        BillingLinkStatus.AcceptedWithWarning => "accepted_with_warning",
+        BillingLinkStatus.Partial => "partial",
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
     };
 
@@ -95,6 +104,7 @@ internal static class BillingStatusRules
         UnknownCause.Transport => "transport",
         UnknownCause.AmbiguousMatch => "ambiguous_match",
         UnknownCause.EncounterAlreadyLinked => "encounter_already_linked",
+        UnknownCause.UnrecognizedWarning => "unrecognized_warning",
         _ => throw new ArgumentOutOfRangeException(nameof(cause), cause, null),
     };
 }

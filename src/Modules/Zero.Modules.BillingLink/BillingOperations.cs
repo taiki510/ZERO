@@ -256,9 +256,15 @@ internal sealed class BillingOperations(
 
     // ---- 照会（6.2）と送り直し（6.3） ----
 
-    public Task<IResult> InquireAsync(BillingSubmissionId submissionId, JsonElement body, CancellationToken ct) => RetryAsync(submissionId, body, AttemptModes.Inquire, null, ct);
+    public async Task<IResult> InquireAsync(BillingSubmissionId submissionId, JsonElement body, MedicalDataOperations medical, CancellationToken ct) =>
+        await ledger.KindOfAsync(submissionId, ct) == SubmissionKinds.MedicalData
+            ? await medical.RetryAsync(submissionId, body, AttemptModes.Inquire, null, ct)
+            : await RetryAsync(submissionId, body, AttemptModes.Inquire, null, ct);
 
-    public Task<IResult> ResendAsync(BillingSubmissionId submissionId, JsonElement body, CancellationToken ct) => RetryAsync(submissionId, body, AttemptModes.Send, null, ct);
+    public async Task<IResult> ResendAsync(BillingSubmissionId submissionId, JsonElement body, MedicalDataOperations medical, CancellationToken ct) =>
+        await ledger.KindOfAsync(submissionId, ct) == SubmissionKinds.MedicalData
+            ? await medical.RetryAsync(submissionId, body, AttemptModes.Send, null, ct)
+            : await RetryAsync(submissionId, body, AttemptModes.Send, null, ct);
 
     private async Task<IResult> RetryAsync(BillingSubmissionId submissionId, JsonElement body, string mode, PreSendList? preList, CancellationToken ct)
     {
@@ -404,20 +410,26 @@ internal sealed class BillingOperations(
     /// <summary>時刻の秒を0にする（billing-link-m3.md 6.2.1）。</summary>
     internal static TimeOnly MinuteOf(TimeOnly time) => new(time.Hour, time.Minute, 0);
 
-    private static (string Code, string Title)? InquiryRefusal(BillingLinkStatusView view) => view.Status switch
+    internal static (string Code, string Title)? InquiryRefusal(BillingLinkStatusView view) => view.Status switch
     {
         BillingLinkStatus.Unknown or BillingLinkStatus.Conflict => null,
+        BillingLinkStatus.Partial => PartialNeedsManualFix,
         BillingLinkStatus.Sending => ("submission-in-progress", "送信の結果を待っています。少し待ってから状態を読み直してください"),
         _ => ("inquiry-not-needed", "結果が分かっているので、照会は要りません"),
     };
 
-    private static (string Code, string Title)? ResendRefusal(BillingLinkStatusView view) => view.Status switch
+    /// <summary>一部だけ登録は照会も送り直しもしない（相手に一部が残っている。送り直すとエラー80 で止まる。billing-medical-data.md 6.3）。</summary>
+    private static readonly (string Code, string Title) PartialNeedsManualFix =
+        ("partial-needs-manual-fix", "レセコンに一部だけ登録されています。送り直さず、レセコンで残りを入れてください");
+
+    internal static (string Code, string Title)? ResendRefusal(BillingLinkStatusView view) => view.Status switch
     {
         BillingLinkStatus.Rejected or BillingLinkStatus.Conflict => null,
         BillingLinkStatus.NotSubmitted when view.PreviousAttemptNotDelivered => null,
         BillingLinkStatus.Unknown => ("inquiry-required", "届いたかどうか分かりません。送り直す前に照会してください"),
         BillingLinkStatus.Sending => ("submission-in-progress", "送信の結果を待っています。少し待ってから状態を読み直してください"),
-        BillingLinkStatus.Accepted => ("already-accepted", "レセコンが受け付けています。送り直しは要りません"),
+        BillingLinkStatus.Accepted or BillingLinkStatus.AcceptedWithWarning => ("already-accepted", "レセコンが受け付けています。送り直しは要りません"),
+        BillingLinkStatus.Partial => PartialNeedsManualFix,
         _ => throw new InvalidOperationException("送信のある受付の状態が、送信のない未送信になりました。"),
     };
 
@@ -438,7 +450,7 @@ internal sealed class BillingOperations(
             try
             {
                 _ = await progress.LockAsync(summary.EncounterId, none) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
-                var linksTheVisit = outcome.Outcome is Outcomes.Accepted or Outcomes.Found;
+                var linksTheVisit = outcome.Outcome is Outcomes.Accepted or Outcomes.AcceptedWithWarning or Outcomes.Found;
                 if (conflict || (linksTheVisit && await ledger.HasVisitLinkAsync(summary.EncounterId, none)))
                 {
                     outcome = EncounterAlreadyLinked(submission, attempt);
@@ -581,6 +593,7 @@ internal sealed class BillingOperations(
 
         var state = await ledger.ReadStateAsync(summary, ct);
         var attempts = await ledger.ReadAttemptsAsync(encounterId, ct);
+        var medicalData = (await ledger.ReadStatesAsync([summary], SubmissionKinds.MedicalData, ct)).Single();
 
         // 会計連携の形と結び付けの中身（billing-link-m3-ui.md 6.2・10節の2）。形の決め方は受付一覧と同じ1つの口（GetStatusesAsync）。
         var view = (await ledger.GetStatusesAsync([summary], ct))[encounterId];
@@ -590,6 +603,8 @@ internal sealed class BillingOperations(
         return Results.Ok(new
         {
             state = StateJson(state),
+            // 中途データの状態（billing-medical-data.md 6.3。来院の送信の状態とまとめない）。
+            medicalData = StateJson(medicalData with { AwaitingBillingMark = medicalData.AwaitingBillingMark ?? "not_tried" }),
             attempts = attempts.Select(a => AttemptJson(a.Attempt, a.Submission)).ToList(),
             mode = view.Mode == BillingLinkMode.ReceiptVisitLink ? "receipt_visit_link" : "submission",
             visitLink = link is { } v
@@ -615,8 +630,14 @@ internal sealed class BillingOperations(
         submissionId = state.SubmissionId?.Value,
         lastAttempt = state.Last is null ? null : AttemptJson(state.Last, null),
         // 相違のときは見つかった別の受付の識別子（職員がレセコンで探すため。結び付けには使わない。billing-link-m3.md 4.2）。
-        externalVisitRef = state.View.Status is BillingLinkStatus.Accepted or BillingLinkStatus.Conflict ? state.Last?.ExternalVisitRef : null,
+        externalVisitRef = state.View.Status is BillingLinkStatus.Accepted or BillingLinkStatus.AcceptedWithWarning or BillingLinkStatus.Conflict
+            ? state.Last?.ExternalVisitRef : null,
         differentItems = state.View.DifferentItems,
+        unknownCause = state.View.UnknownCause,
+        // 警告つき受理の符号・一部だけ登録の残った部分（billing-medical-data.md 6.3）と、中途データの「会計待ち」の印（6.6。来院の送信では null）。
+        warningCode = state.View.WarningCode,
+        partialRegistered = state.View.PartialRegistered,
+        awaitingBillingMark = state.AwaitingBillingMark,
         serverNow = state.DbNow,
     };
 
@@ -744,7 +765,7 @@ internal sealed class BillingOperations(
         return result;
     }
 
-    private static IResult Problem(int status, string type, string title, LedgerState? state = null, Dictionary<string, object?>? extra = null)
+    internal static IResult Problem(int status, string type, string title, LedgerState? state = null, Dictionary<string, object?>? extra = null)
     {
         var body = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
@@ -766,10 +787,10 @@ internal sealed class BillingOperations(
     }
 
     /// <summary>本文の患者・受付が、送信・受付の患者・受付と食い違う（古い画面・別のタブ）。本文に実際の患者・受付を入れない。</summary>
-    private static IResult ContextMismatch() =>
+    internal static IResult ContextMismatch() =>
         Problem(StatusCodes.Status409Conflict, "record-context-mismatch", "開いている患者・受付と送信の患者・受付が違います。受付一覧から開き直してください");
 
-    private static Guid ReadKey(RequestBody input, string name)
+    internal static Guid ReadKey(RequestBody input, string name)
     {
         if (Guid.TryParse(input.String(name, "操作の識別子が正しくありません"), out var key) && key != Guid.Empty)
         {
@@ -780,7 +801,7 @@ internal sealed class BillingOperations(
         return Guid.Empty;
     }
 
-    private static PatientId? ReadPatientId(RequestBody input)
+    internal static PatientId? ReadPatientId(RequestBody input)
     {
         if (PatientId.TryParse(input.String("patientId", "患者の指定が正しくありません"), out var patient))
         {
@@ -791,7 +812,7 @@ internal sealed class BillingOperations(
         return null;
     }
 
-    private static EncounterId? ReadEncounterId(RequestBody input)
+    internal static EncounterId? ReadEncounterId(RequestBody input)
     {
         if (EncounterId.TryParse(input.String("encounterId", "受付の指定が正しくありません"), out var encounter))
         {

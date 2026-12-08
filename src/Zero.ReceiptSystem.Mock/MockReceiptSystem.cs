@@ -25,7 +25,7 @@ namespace Zero.ReceiptSystem.Mock;
 /// （口の処理が DI からこの型にたどり着いても、試験用の手段を呼べないようにする。#428 の受入条件8）。
 /// 全体を空にする Reset() は作らない（並行に走るほかの試験の記憶と数を消すため。10.1）。
 /// </summary>
-public sealed class MockReceiptSystem : IReceiptSystemAdapter
+public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
 {
     private readonly ConcurrentDictionary<TenantId, TenantMemory> _tenants = new();
 
@@ -110,9 +110,15 @@ public sealed class MockReceiptSystem : IReceiptSystemAdapter
             return new ReceiptSubmitOutcome.Rejected(Code("E01")); // 確定した記録のない送信（ZERO の守りが外れたときに気づくため）
         }
 
-        return memory.Remember(submission) is { } reference
-            ? new ReceiptSubmitOutcome.Accepted(reference)
-            : new ReceiptSubmitOutcome.Unknown(UnknownCause.DuplicateSuspected, Code("16"));
+        if (memory.Remember(submission) is not { } reference)
+        {
+            return new ReceiptSubmitOutcome.Unknown(UnknownCause.DuplicateSuspected, Code("16"));
+        }
+
+        // 来院の警告つき受理（billing-medical-data.md 5.2 の (e)。ORCA の acceptmodv2 01 の K2 の形）。
+        return Medical(submission.Tenant).FaultOf(number) == MockReceiptFault.VisitAcceptedWithWarning
+            ? new ReceiptSubmitOutcome.AcceptedWithWarning(reference, Code("K2"))
+            : new ReceiptSubmitOutcome.Accepted(reference);
     }
 
     public async Task<ReceiptInquiryOutcome> FindVisitAsync(ReceiptVisitQuery query, CancellationToken cancellationToken)

@@ -18,7 +18,7 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- 依存の向き（docs/specs/visit-flow.md 4.1節、ADR-0023）：BillingLink → Kernel, Audit, Access, Patients, Reception, Records。 -->
+  <!-- 依存の向き（docs/specs/visit-flow.md 4.1節、ADR-0023）：BillingLink → Kernel, Audit, Access, Patients, Reception, Records, Orders（BL-4 の確定した処方の公開の読み。billing-medical-data.md 4.5）。 -->
   <ItemGroup>
     <ProjectReference Include="..\..\Zero.Kernel\Zero.Kernel.csproj" />
     <ProjectReference Include="..\Zero.Modules.Audit\Zero.Modules.Audit.csproj" />
@@ -26,6 +26,7 @@
     <ProjectReference Include="..\Zero.Modules.Patients\Zero.Modules.Patients.csproj" />
     <ProjectReference Include="..\Zero.Modules.Reception\Zero.Modules.Reception.csproj" />
     <ProjectReference Include="..\Zero.Modules.Records\Zero.Modules.Records.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Orders\Zero.Modules.Orders.csproj" />
   </ItemGroup>
 
   <ItemGroup>

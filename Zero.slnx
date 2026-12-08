@@ -4,6 +4,7 @@
     <Project Path="src/Zero.Contracts.FhirRead/Zero.Contracts.FhirRead.csproj" />
     <Project Path="src/Zero.Kernel/Zero.Kernel.csproj" />
     <Project Path="src/Zero.ReceiptSystem.Mock/Zero.ReceiptSystem.Mock.csproj" />
+    <Project Path="src/Zero.ReceiptSystem.Orca/Zero.ReceiptSystem.Orca.csproj" />
   </Folder>
   <Folder Name="/src/CareSupport/">
     <Project Path="src/CareSupport/Zero.CareSupport.Core/Zero.CareSupport.Core.csproj" />

@@ -254,6 +254,12 @@ public enum BillingLinkStatus
 
     /// <summary>相違：照会でレセコンに内容の違う受付が見つかった（受理と読まない。billing-link-m3.md 6.3）。</summary>
     Conflict,
+
+    /// <summary>警告つき受理（billing-medical-data.md 6.3・6.5。REQ-502 の2）。受理と同じく次へ進めるが、受理と同じ見た目にしない。</summary>
+    AcceptedWithWarning,
+
+    /// <summary>一部だけ登録（中途データだけ。billing-medical-data.md 6.3。REQ-503 の7）。成功として扱わない。</summary>
+    Partial,
 }
 
 /// <summary>
@@ -318,8 +324,47 @@ public sealed record BillingLinkStatusView
     /// <summary>不明のときだけ：結果の表の原因（例 encounter_already_linked。照会では片付かない不明を見分ける。billing-link-m3-ui.md 6.1）。</summary>
     public string? UnknownCause { get; private init; }
 
+    /// <summary>警告つき受理のときだけ：相手の警告の符号（文言は持たない）。</summary>
+    public string? WarningCode { get; private init; }
+
+    /// <summary>一部だけ登録のときだけ：相手に残った部分（drugs・diseases）。</summary>
+    public IReadOnlyList<string>? PartialRegistered { get; private init; }
+
+    /// <summary>
+    /// 中途データの送信の状態（billing-medical-data.md 6.3。来院の送信の状態とまとめない）。受付一覧と画面Bの口が返す。中途データの状態そのものでは null。
+    /// </summary>
+    public BillingLinkStatusView? MedicalData { get; private init; }
+
+    /// <summary>中途データの「会計待ち」の印（marked・failed・not_tried。billing-medical-data.md 6.6）。中途データの状態でだけ使う。</summary>
+    public string? AwaitingBillingMark { get; private init; }
+
     /// <summary>形と結び付けの有無を足した写し。</summary>
     public BillingLinkStatusView WithLink(BillingLinkMode mode, bool linked) => this with { Mode = mode, Linked = linked };
+
+    /// <summary>中途データの状態を足した写し。</summary>
+    public BillingLinkStatusView WithMedicalData(BillingLinkStatusView medicalData) => this with { MedicalData = medicalData };
+
+    /// <summary>「会計待ち」の印を足した写し。</summary>
+    public BillingLinkStatusView WithAwaitingBillingMark(string mark) => this with { AwaitingBillingMark = mark };
+
+    /// <summary>警告つき受理（警告の符号つき）。</summary>
+    public static BillingLinkStatusView AcceptedWithWarning(string warningCode)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(warningCode);
+        return new(BillingLinkStatus.AcceptedWithWarning, false, null) { WarningCode = warningCode };
+    }
+
+    /// <summary>一部だけ登録（残った部分を1つ以上持つ）。</summary>
+    public static BillingLinkStatusView Partial(IReadOnlyList<string> registered)
+    {
+        ArgumentNullException.ThrowIfNull(registered);
+        if (registered.Count == 0)
+        {
+            throw new ArgumentException("一部だけ登録には残った部分が1つ以上要ります。", nameof(registered));
+        }
+
+        return new(BillingLinkStatus.Partial, false, null) { PartialRegistered = [.. registered] };
+    }
 
     public static BillingLinkStatusView NotSubmitted(bool previousAttemptNotDelivered) => new(BillingLinkStatus.NotSubmitted, previousAttemptNotDelivered, null);
 

@@ -8,9 +8,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// どの試験も、変えない写し（基準）が通ることを先に確かめる（拒まれたのが変えた1か所のためだと言えるように）。トランザクションは必ず取り消す。
 /// CHECK は、NULL になれる列を NULL にした行も当てる（lessons の「DBの CHECK は OR の片方が NULL で素通りする」）。
 /// DatabasePrivilegeRules（関門のファイル）に4つの表を載せることは、既存の DatabasePrivilegeRulesGateTests が実装の PR で確かめる。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue430DatabaseTests : Issue430Base
 {
     /// <summary>zero の医療機関で、1回量の行（item_no 1、uniform）と時点ごとの量の行（item_no 2、per_timing）の中途データを受理まで進める。</summary>

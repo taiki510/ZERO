@@ -585,6 +585,7 @@
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.Access": "[1.0.0, )",
           "Zero.Modules.Audit": "[1.0.0, )",
+          "Zero.Modules.Orders": "[1.0.0, )",
           "Zero.Modules.Patients": "[1.0.0, )",
           "Zero.Modules.Reception": "[1.0.0, )",
           "Zero.Modules.Records": "[1.0.0, )"
@@ -685,6 +686,13 @@
         }
       },
       "zero.receiptsystem.mock": {
+        "type": "Project",
+        "dependencies": {
+          "Zero.Kernel": "[1.0.0, )",
+          "Zero.Modules.BillingLink": "[1.0.0, )"
+        }
+      },
+      "zero.receiptsystem.orca": {
         "type": "Project",
         "dependencies": {
           "Zero.Kernel": "[1.0.0, )",

@@ -148,6 +148,11 @@ public sealed partial class AuditAction
     public static readonly AuditAction BillingLinkVisitLinkConflict = Define("billing_link.visit_link_conflict", ChainKind.Audit, requiresPatient: true);
     /// <summary>レセコンの受付の一覧を見た（示した ZERO の患者ごとに1行。対応のない行は件数の1行。6.4）。</summary>
     public static readonly AuditAction BillingLinkReceiptVisitsListed = Define("billing_link.receipt_visits_listed", ChainKind.Audit);
+    // 中途データ（#430、docs/specs/billing-medical-data.md 6.1・6.6）。患者IDは送信の行の患者。明細の中身（薬の名前・量）・相手の識別子は入れない。
+    /// <summary>中途データの送信の行を足した（対象は送信。明細の件数は台帳の行にある）。</summary>
+    public static readonly AuditAction BillingLinkMedicalDataSubmitted = Define("billing_link.medical_data_submitted", ChainKind.Audit, requiresPatient: true);
+    /// <summary>「会計待ち」の印を付けようとした（試みごとに1行。結果は印の記録の行にある）。</summary>
+    public static readonly AuditAction BillingLinkAwaitingBillingMarkTried = Define("billing_link.awaiting_billing_mark_tried", ChainKind.Audit, requiresPatient: true);
 
     // 継続管理（診療支援層。#273、docs/specs/care-followup.md 8.4節）。監査の患者の欄は本体の患者IDなので、診療支援層の患者（連携元の患者の鍵）は入れない。
     // どれも患者IDを持たない種類にし、対象（作業・台帳・抽出の実行のID）から患者の鍵をたどる。氏名・電話番号・メモの本文・患者番号は入れない。
@@ -317,6 +322,12 @@ public sealed class AuditTargetType
 
     /// <summary>会計連携の試行（billing_link.submission_attempt の行。#246）。</summary>
     public static readonly AuditTargetType SubmissionAttempt = new("submission_attempt");
+
+    /// <summary>会計連携の送信（billing_link.submission。中途データの送信の監査。#430）。</summary>
+    public static readonly AuditTargetType BillingSubmission = new("billing_submission");
+
+    /// <summary>「会計待ち」の印の試み（billing_link.awaiting_billing_mark。#430）。</summary>
+    public static readonly AuditTargetType AwaitingBillingMark = new("awaiting_billing_mark");
 
     /// <summary>会計連携の設定の変更の記録（billing_link.setting_change の行。#429）。</summary>
     public static readonly AuditTargetType BillingLinkSettingChange = new("billing_link_setting_change");

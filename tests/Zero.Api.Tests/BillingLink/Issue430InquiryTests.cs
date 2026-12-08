@@ -11,9 +11,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// 故障は模擬の相手の (a)〜(d)（推測 (5)）。手で入れた中途データは PlaceMedicalData（推測 (6)）。
 /// 「試行の後に職員が手で入れた」形は、部品の送信を本物に回した直後に置く差し込み（<see cref="AfterSubmit"/>）で作る。
 /// 「不明」の間にレセコンで手入力しないよう示す画面の案内（6.4 の(1)）は画面の試験で確かめる（画面設計の後。範囲外）。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue430InquiryTests : Issue430Base
 {
     private readonly CallCounter _calls = new();

@@ -6,6 +6,13 @@ using Zero.Modules.Reception;
 
 namespace Zero.Modules.BillingLink;
 
+/// <summary>送信の種類（DB の kind・submission_kind の符号。billing-medical-data.md 4.1・4.2）。</summary>
+internal static class SubmissionKinds
+{
+    public const string VisitRegistration = "visit_registration";
+    public const string MedicalData = "medical_data";
+}
+
 /// <summary>最後の試行（とその結果）。</summary>
 internal sealed record LastAttempt(
     SubmissionAttemptId Id, int Number, string Mode, DateTimeOffset StartedAt, DateTimeOffset? FinishedAt,
@@ -13,6 +20,12 @@ internal sealed record LastAttempt(
 {
     /// <summary>相違のときの違う項目（billing-link-m3.md 4.2）。</summary>
     public IReadOnlyList<string>? DifferentItems { get; init; }
+
+    /// <summary>中途データの相手の識別子（billing-medical-data.md 4.2）。</summary>
+    public string? ExternalDataRef { get; init; }
+
+    /// <summary>一部だけ登録のとき、相手に残った部分。</summary>
+    public IReadOnlyList<string>? PartialRegistered { get; init; }
 }
 
 /// <summary>受付の結び付けの行（billing-link-m3.md 4.1）。</summary>
@@ -24,6 +37,9 @@ internal sealed record LedgerState(EncounterId Encounter, BillingSubmissionId? S
 {
     /// <summary>この受付の結び付けの持ち主（zero・receipt_system）。結び付けがなければ null。</summary>
     public string? LinkOwner { get; init; }
+
+    /// <summary>中途データの状態のときだけ：「会計待ち」の印（marked・failed・not_tried。billing-medical-data.md 6.6）。</summary>
+    public string? AwaitingBillingMark { get; init; }
 }
 
 /// <summary>
@@ -63,17 +79,20 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
         )
         SELECT e.encounter_id, s.id, a.id, a.attempt_number, a.mode, a.started_at, r.finished_at, r.outcome, r.unknown_cause, r.error_code,
                r.external_visit_ref, now(),
-               EXISTS (SELECT 1 FROM billing_link.submission o
+               @kind = 'visit_registration' AND EXISTS (SELECT 1 FROM billing_link.submission o
                        WHERE o.tenant_id = @t AND o.patient_id = e.patient_id AND o.service_date = e.service_date
                          AND (o.department_id = e.department_id OR o.department_code = coalesce(dl.receipt_department_code, e.department_code))
                          AND o.kind = 'visit_registration' AND o.generation = 1
                          AND o.encounter_id <> e.encounter_id),
                r.different_items,
-               (SELECT v.owner FROM billing_link.visit_link v WHERE v.tenant_id = @t AND v.encounter_id = e.encounter_id)
+               (SELECT v.owner FROM billing_link.visit_link v WHERE v.tenant_id = @t AND v.encounter_id = e.encounter_id),
+               r.external_data_ref, r.partial_registered,
+               (SELECT CASE WHEN count(*) = 0 THEN 'not_tried' WHEN bool_or(m.outcome = 'marked') THEN 'marked' ELSE 'failed' END
+                FROM billing_link.awaiting_billing_mark m WHERE m.tenant_id = @t AND m.submission_id = s.id)
         FROM enc e
         LEFT JOIN billing_link.department_link_current dl ON dl.tenant_id = @t AND dl.department_id = e.department_id
         LEFT JOIN LATERAL (SELECT s.id FROM billing_link.submission s
-                           WHERE s.tenant_id = @t AND s.encounter_id = e.encounter_id ORDER BY s.generation DESC LIMIT 1) s ON true
+                           WHERE s.tenant_id = @t AND s.encounter_id = e.encounter_id AND s.kind = @kind ORDER BY s.generation DESC LIMIT 1) s ON true
         LEFT JOIN LATERAL (SELECT a.id, a.attempt_number, a.mode, a.started_at FROM billing_link.submission_attempt a
                            WHERE a.tenant_id = @t AND a.submission_id = s.id ORDER BY a.attempt_number DESC LIMIT 1) a ON true
         LEFT JOIN billing_link.submission_attempt_result r ON r.tenant_id = @t AND r.attempt_id = a.id
@@ -109,6 +128,9 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
             return new Dictionary<EncounterId, BillingLinkStatusView>();
         }
 
+        // 中途データの状態は来院の送信の状態と別に決め、別の項目で返す（billing-medical-data.md 6.3。まとめない）。
+        var medical = (await ReadStatesAsync(encounters, SubmissionKinds.MedicalData, cancellationToken)).ToDictionary(m => m.Encounter, MedicalView);
+
         // 形（billing-link-m3-ui.md 10節の2）：送信の行があれば送信の形、なければ結び付けの持ち主、どちらもなければ今の設定で決める（6.1 の順）。
         var owner = await settings.ReadOwnerAsync(cancellationToken);
         return states.ToDictionary(s => s.Encounter, s =>
@@ -116,12 +138,19 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
             var mode = s.SubmissionId is not null ? BillingLinkMode.Submission
                 : s.LinkOwner is not null ? (s.LinkOwner == Owners.ReceiptSystem ? BillingLinkMode.ReceiptVisitLink : BillingLinkMode.Submission)
                 : owner == Owners.ReceiptSystem ? BillingLinkMode.ReceiptVisitLink : BillingLinkMode.Submission;
-            return s.View.WithLink(mode, s.LinkOwner is not null);
+            return s.View.WithLink(mode, s.LinkOwner is not null).WithMedicalData(medical[s.Encounter]);
         });
     }
 
+    /// <summary>中途データの状態の表示（「会計待ち」の印を足す）。</summary>
+    internal static BillingLinkStatusView MedicalView(LedgerState state) => state.View.WithAwaitingBillingMark(state.AwaitingBillingMark ?? "not_tried");
+
     /// <summary>受付の集まりの連携の今の状態を、1回の照会で読む（受付の数だけ往復しない）。</summary>
-    public async Task<IReadOnlyList<LedgerState>> ReadStatesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken ct)
+    public Task<IReadOnlyList<LedgerState>> ReadStatesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken ct) =>
+        ReadStatesAsync(encounters, SubmissionKinds.VisitRegistration, ct);
+
+    /// <summary>送信の種類ごとの今の状態（来院の登録・中途データ。billing-medical-data.md 6.3 の「種類ごとに別に決める」）。</summary>
+    public async Task<IReadOnlyList<LedgerState>> ReadStatesAsync(IReadOnlyCollection<EncounterSummary> encounters, string kind, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(encounters);
         var distinct = encounters.DistinctBy(e => e.EncounterId).ToList();
@@ -131,6 +160,7 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
         }
 
         await using var command = await CommandAsync(StatesSql, ct);
+        command.Parameters.AddWithValue("kind", kind);
         command.Parameters.AddWithValue("ids", distinct.Select(e => e.EncounterId.Value).ToArray());
         command.Parameters.AddWithValue("patients", distinct.Select(e => e.PatientId.Value).ToArray());
         command.Parameters.AddWithValue("dates", distinct.Select(e => e.ServiceDate).ToArray());
@@ -151,11 +181,14 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
                     NullableString(reader, 9), NullableString(reader, 10))
                 {
                     DifferentItems = reader.IsDBNull(13) ? null : reader.GetFieldValue<string[]>(13),
+                    ExternalDataRef = NullableString(reader, 15),
+                    PartialRegistered = reader.IsDBNull(16) ? null : reader.GetFieldValue<string[]>(16),
                 };
             var now = reader.GetFieldValue<DateTimeOffset>(11);
             var elsewhere = reader.GetBoolean(12);
-            var view = BillingStatusRules.Decide(last?.Mode, last?.Outcome, last?.StartedAt, now, options.AttemptDeadline, submission is null && elsewhere, last?.DifferentItems, last?.UnknownCause);
-            states.Add(new LedgerState(encounter, submission, last, now, view) { LinkOwner = NullableString(reader, 14) });
+            var view = BillingStatusRules.Decide(last?.Mode, last?.Outcome, last?.StartedAt, now, options.AttemptDeadline, submission is null && elsewhere, last?.DifferentItems,
+                last?.UnknownCause, last?.ErrorCode, last?.PartialRegistered);
+            states.Add(new LedgerState(encounter, submission, last, now, view) { LinkOwner = NullableString(reader, 14), AwaitingBillingMark = NullableString(reader, 17) });
         }
 
         return states;
@@ -172,7 +205,7 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
             FROM billing_link.submission s
             JOIN billing_link.submission_attempt a ON a.tenant_id = s.tenant_id AND a.submission_id = s.id
             LEFT JOIN billing_link.submission_attempt_result r ON r.tenant_id = a.tenant_id AND r.attempt_id = a.id
-            WHERE s.tenant_id = @t AND s.encounter_id = @e
+            WHERE s.tenant_id = @t AND s.encounter_id = @e AND s.kind = 'visit_registration'
             ORDER BY s.generation, a.attempt_number
             """;
         await using var command = await CommandAsync(Sql, ct);
@@ -198,8 +231,17 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
     public Task<SubmissionContent?> FindByEncounterAsync(EncounterId encounter, CancellationToken ct) =>
         ReadSubmissionAsync($"SELECT {SubmissionColumns} FROM billing_link.submission WHERE tenant_id = @t AND encounter_id = @x AND kind = 'visit_registration' AND generation = 1", encounter.Value, ct);
 
+    /// <summary>来院の登録の送信の行（中途データの行は <see cref="MedicalDataLedger"/> で読む。種類は先に <see cref="KindOfAsync"/> で分ける）。</summary>
     public Task<SubmissionContent?> FindAsync(BillingSubmissionId id, CancellationToken ct) =>
-        ReadSubmissionAsync($"SELECT {SubmissionColumns} FROM billing_link.submission WHERE tenant_id = @t AND id = @x", id.Value, ct);
+        ReadSubmissionAsync($"SELECT {SubmissionColumns} FROM billing_link.submission WHERE tenant_id = @t AND id = @x AND kind = 'visit_registration'", id.Value, ct);
+
+    /// <summary>送信の行の種類（行単位のセキュリティの内側。見えなければ null）。</summary>
+    public async Task<string?> KindOfAsync(BillingSubmissionId id, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("SELECT kind FROM billing_link.submission WHERE tenant_id = @t AND id = @x", ct);
+        command.Parameters.AddWithValue("x", id.Value);
+        return await command.ExecuteScalarAsync(ct) as string;
+    }
 
     private async Task<SubmissionContent?> ReadSubmissionAsync(string sql, Guid key, CancellationToken ct)
     {
@@ -324,8 +366,9 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
     {
         var id = SubmissionAttemptId.New();
         await using var command = await CommandAsync("""
-            INSERT INTO billing_link.submission_attempt (id, tenant_id, submission_id, attempt_number, mode, attempt_key, started_by)
-            SELECT @id, @t, @s, coalesce(max(attempt_number), 0) + 1, @m, @k, @by
+            INSERT INTO billing_link.submission_attempt (id, tenant_id, submission_id, attempt_number, mode, attempt_key, started_by, submission_kind)
+            SELECT @id, @t, @s, coalesce(max(attempt_number), 0) + 1, @m, @k, @by,
+                   (SELECT kind FROM billing_link.submission WHERE tenant_id = @t AND id = @s)
             FROM billing_link.submission_attempt WHERE tenant_id = @t AND submission_id = @s
             RETURNING attempt_number
             """, ct);
@@ -342,9 +385,13 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
     public async Task InsertResultAsync(SubmissionAttemptId attempt, string mode, AttemptOutcome outcome, CancellationToken ct)
     {
         await using var command = await CommandAsync("""
-            INSERT INTO billing_link.submission_attempt_result (attempt_id, tenant_id, mode, outcome, external_visit_ref, error_code, unknown_cause, different_items)
-            VALUES (@a, @t, @m, @o, @r, @c, @u, @items)
+            INSERT INTO billing_link.submission_attempt_result
+              (attempt_id, tenant_id, mode, outcome, external_visit_ref, error_code, unknown_cause, different_items, submission_kind, external_data_ref, partial_registered)
+            VALUES (@a, @t, @m, @o, @r, @c, @u, @items,
+                    (SELECT submission_kind FROM billing_link.submission_attempt WHERE tenant_id = @t AND id = @a), @dr, @parts)
             """, ct);
+        command.Parameters.Add(new NpgsqlParameter<string?>("dr", outcome.ExternalDataRef) { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        command.Parameters.Add(new NpgsqlParameter<string[]?>("parts", outcome.PartialRegistered?.ToArray()) { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text });
         command.Parameters.Add(new NpgsqlParameter<string[]?>("items", outcome.DifferentItems?.ToArray()) { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Text });
         command.Parameters.AddWithValue("a", attempt.Value);
         command.Parameters.AddWithValue("m", mode);
@@ -536,9 +583,10 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
     {
         await using var command = await CommandAsync("""
             INSERT INTO billing_link.visit_link (id, tenant_id, encounter_id, patient_id, patient_link_id, external_patient_number, service_date,
-              receipt_department_code, external_visit_ref, owner, source_attempt_id, linked_by)
-            SELECT @id, s.tenant_id, s.encounter_id, s.patient_id, s.patient_link_id, s.external_patient_number, s.service_date, s.department_code, @r, 'zero', @a, @by
-            FROM billing_link.submission s WHERE s.tenant_id = @t AND s.id = @s
+              receipt_department_code, external_visit_ref, owner, source_attempt_id, source_attempt_kind, linked_by)
+            SELECT @id, s.tenant_id, s.encounter_id, s.patient_id, s.patient_link_id, s.external_patient_number, s.service_date, s.department_code, @r, 'zero', @a,
+                   'visit_registration', @by
+            FROM billing_link.submission s WHERE s.tenant_id = @t AND s.id = @s AND s.kind = 'visit_registration'
             """, ct);
         command.Parameters.AddWithValue("id", Guid.NewGuid());
         command.Parameters.AddWithValue("r", externalVisitRef);

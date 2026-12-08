@@ -10,9 +10,7 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 /// 明細（量の型）を試験で組み立てると Orders の型の作り方に寄るので、API で送った実物の送信（ReceiptMedicalDataSubmission）を部品の包みで写し取り、
 /// それを模擬の相手に直接当てる。照会・削除の値は、型で引数を合わせて作る（推測：引数の並びは 5節のとおり）。
 /// M4 の ORCA の部品も同じ台本を通す（C15 の「表せない明細は item-not-representable」は ORCA の部品の受入条件。模擬はすべて表せる）。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue430MockMedicalDataContractTests : Issue430Base
 {
     private object? _captured;

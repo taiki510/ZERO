@@ -51,6 +51,7 @@ public static class OrdersModule
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<PrescriptionStore>());
         services.AddScoped<IEncounterOpenOrderDrafts>(sp => sp.GetRequiredService<PrescriptionStore>());
         services.AddScoped<IEncounterPrescriptionFacts>(sp => sp.GetRequiredService<PrescriptionStore>());
+        services.AddScoped<IEncounterPrescriptionContents>(sp => sp.GetRequiredService<PrescriptionStore>());
         return services;
     }
 
@@ -74,7 +75,7 @@ public static class OrdersModule
     // ---- 架空のマスタの読み込み（3.2節） ----
 
     /// <summary>リポジトリに置いた架空のマスタのファイル（埋め込みの資源）。</summary>
-    internal const string DevelopmentMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-master-2026.12.1.json";
+    internal const string DevelopmentMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-master-2026.12.2.json";
 
     /// <summary>
     /// 開発用の架空のマスタを、所有者の接続で医療機関に読み込み、今の版にする（開発の種まき。ReceptionModule.SeedDevelopmentDepartmentsAsync と同じ形）。
@@ -157,11 +158,12 @@ public static class OrdersModule
                         var code = (string)item!["code"]!;
                         var strength = item["strength"];
                         await Exec("""
-                            INSERT INTO orders.drug (tenant_id, release_id, release_kind, code, name, name_kana, product_unit, strength_amount, strength_unit, route, available)
-                            VALUES (@t, @r, 'drug', @c, @n, @k, @pu, @sa, @su, @route, @av)
+                            INSERT INTO orders.drug (tenant_id, release_id, release_kind, code, name, name_kana, product_unit, strength_amount, strength_unit, route, available, claim_code)
+                            VALUES (@t, @r, 'drug', @c, @n, @k, @pu, @sa, @su, @route, @av, @claim)
                             """, ("t", tenant.Value), ("r", releaseId), ("c", code), ("n", (string)item["name"]!), ("k", (string)item["nameKana"]!),
                             ("pu", (string)item["productUnit"]!), ("sa", strength is null ? null : decimal.Parse((string)strength["amount"]!, CultureInfo.InvariantCulture)),
-                            ("su", strength is null ? null : (string)strength["unit"]!), ("route", (string)item["route"]!), ("av", (bool)item["available"]!));
+                            ("su", strength is null ? null : (string)strength["unit"]!), ("route", (string)item["route"]!), ("av", (bool)item["available"]!),
+                            ("claim", (string?)item["claimCode"])); // 請求用コード（billing-medical-data.md 4.5。ない版は NULL）
                         foreach (var unit in item["units"]!.AsArray())
                         {
                             await Exec("""

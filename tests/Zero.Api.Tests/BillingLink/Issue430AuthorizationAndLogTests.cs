@@ -11,9 +11,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// #430（BL-4）の受入試験：権限（設計メモ billing-medical-data.md 6.1・6.2・6.6。MD-14）と、ログ・監査に明細の中身と相手の識別子を出さないこと（MD-15）。
 /// 送信・照会・送り直し・印の付け直しは billing.operate、下見は billing.operate.view（REQ-701 の表：医師・看護師は閲覧だけ、管理栄養士・管理者はどちらもなし）。
 /// 403 は拒否の記録を残し、部品を呼ばず、何も書かない。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue430AuthorizationAndLogTests : Issue430Base
 {
     private readonly CallCounter _calls = new();

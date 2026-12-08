@@ -12,7 +12,7 @@ namespace Zero.Api.Tests.BillingLink;
 
 /// <summary>
 /// 会計連携 BL-4：処方の中途データの送信、明細の表、エラー80、警告つき受理、「会計待ち」の印（#430、リスクA）の受入試験の共通部分。
-/// 実装より先に、実装者とは別に qa が書いた（実装前なので Status=Pending の試験は落ちる）。
+/// 実装より先に、実装者とは別に qa が書いた（実装の PR で Status=Pending を外した）。
 /// 設計メモ：docs/specs/billing-medical-data.md（4〜7節。試験の番号 MD-01〜MD-15 は 7.1 の表）、docs/specs/billing-link-m3.md、docs/specs/visit-flow.md 10.5。
 /// 危険事象：HZ-106・HZ-107・HZ-111。病名（BL-4b、#467）は範囲外。
 /// <para>

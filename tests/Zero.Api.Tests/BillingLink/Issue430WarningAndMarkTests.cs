@@ -8,9 +8,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// receipt_system の「会計待ち」の印（6.6。MD-11）。受入条件5・6、REQ-502 の2・4。
 /// 受付一覧の絞り込み（REQ-502 の4）は画面で行うので、ここでは受付一覧の行と画面B の口（GET …/billing-submissions）が、
 /// 警告つき受理を受理と別の値で返すことまでを見る。絞り込みの画面の試験は画面設計の後（範囲外）。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue430WarningAndMarkTests : Issue430Base
 {
     private readonly CallCounter _calls = new();

@@ -8,9 +8,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// 受入条件2（確定したものだけ、結び付けがなければ 409）、3（対応・変換できない量）、HZ-106・HZ-111。
 /// 並び：正常（zero・receipt_system、明細の量）→ 結び付けがない → 患者の取り違え・取消 → 確定していない → 対応がない・変換できない
 /// → 二重送信（同じ鍵・別の鍵・同じ日の2つ目・同時）→ 下見。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue430SendTests : Issue430Base
 {
     private readonly CallCounter _calls = new();

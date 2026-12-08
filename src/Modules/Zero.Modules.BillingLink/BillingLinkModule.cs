@@ -48,6 +48,8 @@ public static class BillingLinkModule
         services.AddScoped<IEncounterBillingStatusSource>(sp => sp.GetRequiredService<SubmissionLedger>());
         services.AddScoped<AdapterInvoker>();
         services.AddScoped<BillingOperations>();
+        services.AddScoped<MedicalDataLedger>();
+        services.AddScoped<MedicalDataOperations>();
         services.AddScoped<MappingOperations>();
         services.AddScoped<ReceiptVisitOperations>();
         services.AddScoped<BillingLinkSettingStore>();
@@ -77,9 +79,16 @@ public static class BillingLinkModule
             .RequireOperation(Operation.BillingOperate);
         api.MapGet("/encounters/{encounterId}/billing-submissions", (EncounterId encounterId, BillingOperations ops, CancellationToken ct) => ops.GetLedgerAsync(encounterId, ct))
             .RequireOperation(Operation.BillingOperateView);
-        api.MapPost("/billing-submissions/{submissionId}/inquiries", (BillingSubmissionId submissionId, JsonElement body, BillingOperations ops, CancellationToken ct) => ops.InquireAsync(submissionId, body, ct))
+        api.MapPost("/billing-submissions/{submissionId}/inquiries", (BillingSubmissionId submissionId, JsonElement body, BillingOperations ops, MedicalDataOperations medical, CancellationToken ct) => ops.InquireAsync(submissionId, body, medical, ct))
             .RequireOperation(Operation.BillingOperate);
-        api.MapPost("/billing-submissions/{submissionId}/resends", (BillingSubmissionId submissionId, JsonElement body, BillingOperations ops, CancellationToken ct) => ops.ResendAsync(submissionId, body, ct))
+        api.MapPost("/billing-submissions/{submissionId}/resends", (BillingSubmissionId submissionId, JsonElement body, BillingOperations ops, MedicalDataOperations medical, CancellationToken ct) => ops.ResendAsync(submissionId, body, medical, ct))
+            .RequireOperation(Operation.BillingOperate);
+        // 中途データ（billing-medical-data.md 6.1・6.6。#430）。権限は来院の送信と同じ（新しい操作を足さない）。
+        api.MapPost("/encounters/{encounterId}/medical-data-submissions", (EncounterId encounterId, JsonElement body, MedicalDataOperations ops, CancellationToken ct) => ops.SubmitAsync(encounterId, body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        api.MapGet("/encounters/{encounterId}/medical-data-preview", (EncounterId encounterId, MedicalDataOperations ops, CancellationToken ct) => ops.PreviewAsync(encounterId, ct))
+            .RequireOperation(Operation.BillingOperateView);
+        api.MapPost("/billing-submissions/{submissionId}/awaiting-billing-marks", (BillingSubmissionId submissionId, JsonElement body, MedicalDataOperations ops, CancellationToken ct) => ops.RetryMarkAsync(submissionId, body, ct))
             .RequireOperation(Operation.BillingOperate);
         // 医師・診療科の対応表（billing-link-m3.md 6.1。#427）。作る・付け替えるのは管理者の操作、読むのは会計連携を見られる職種。
         api.MapGet("/billing/physician-links", (MappingOperations ops, CancellationToken ct) => ops.ListPhysiciansAsync(ct))

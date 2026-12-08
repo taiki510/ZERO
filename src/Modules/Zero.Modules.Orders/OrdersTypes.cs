@@ -136,3 +136,28 @@ public interface IEncounterPrescriptionFacts
 {
     Task<EncounterPrescriptionFacts> GetAsync(EncounterId encounter, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// 会計連携へ渡す、今の確定版の処方1件（docs/specs/billing-medical-data.md 4.5）。下書き・破棄・訂正された版は含まない。
+/// </summary>
+/// <param name="Dispensing">院内・院外（outside・inside）。</param>
+public sealed record FinalizedPrescriptionForBilling(
+    PrescriptionId Prescription, PrescriptionVersionId Version, string Dispensing, IReadOnlyList<FinalizedPrescriptionLineForBilling> Lines);
+
+/// <summary>
+/// 確定版の処方の1行（billing-medical-data.md 4.5）。請求用コードは行が指すマスタの版の値（今の版で引き直さない。ない版は null）。
+/// 変換（DoseRules）に渡す含量・製剤の単位・単位ごとの桁は、行が指す版の orders.drug・orders.drug_unit の値（BillingLink は Orders の表を読まない）。
+/// </summary>
+/// <param name="Route">投与経路（oral・injection・external）。</param>
+/// <param name="UnitDecimals">行の薬の単位ごとの小数の桁（単位の符号 → 桁）。</param>
+/// <param name="TimesPerDay">用法の1日の回数（頓用は null）。</param>
+/// <param name="DurationKind">日数の種類（days・times）。</param>
+public sealed record FinalizedPrescriptionLineForBilling(
+    int LineNo, DrugCode Drug, string DrugName, string? ClaimCode, string Route, LineDose Dose, DrugStrength? Strength, DoseUnitCode ProductUnit,
+    IReadOnlyDictionary<string, int> UnitDecimals, UsageCode Usage, int? TimesPerDay, string DurationKind, int DurationValue);
+
+/// <summary>受付の今の確定版の処方の中身を読む公開の口（BillingLink の中途データの送信が使う。billing-medical-data.md 4.5）。作業の単位のトランザクションの中で呼ぶ。</summary>
+public interface IEncounterPrescriptionContents
+{
+    Task<IReadOnlyList<FinalizedPrescriptionForBilling>> ListCurrentFinalizedAsync(EncounterId encounter, CancellationToken cancellationToken);
+}

@@ -12,9 +12,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// I4 明細は、その受付の確定した処方の版の行だけを指す（HZ-111）。
 /// I5 別の医療機関からの操作は何も書かない。
 /// 乱数の種は 430・4300・43000。落ちたら種と操作の列（種類と受付の番号だけ。氏名などは出さない）を出す。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue430OrderTests : Issue430Base
 {
     private sealed record Slot(Ready R, Guid Key);

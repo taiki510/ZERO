@@ -13,6 +13,15 @@ internal sealed record AttemptOutcome(string Outcome, string? ExternalVisitRef, 
     /// <summary>found_different のときの違う項目。</summary>
     public IReadOnlyList<string>? DifferentItems { get; init; }
 
+    /// <summary>中途データの相手の識別子（billing-medical-data.md 4.2。来院の識別子 <see cref="ExternalVisitRef"/> とは別の列に書く）。</summary>
+    public string? ExternalDataRef { get; init; }
+
+    /// <summary>一部だけ登録のとき、相手に残った部分（drugs・diseases）。</summary>
+    public IReadOnlyList<string>? PartialRegistered { get; init; }
+
+    /// <summary>中途データの照会で見つかった相手の中途データ（比べてから found か found_different にする。6.4）。台帳には書かない。</summary>
+    public IReadOnlyList<ReceiptMedicalDataEntry>? MedicalDataEntries { get; init; }
+
     public static AttemptOutcome Unknown(UnknownCause cause, string? errorCode = null) => new(Outcomes.Unknown, null, errorCode, BillingStatusRules.CauseCode(cause));
 }
 
@@ -164,12 +173,70 @@ internal sealed class AdapterInvoker(IReceiptSystemAdapter adapter, BillingLinkO
     internal static AttemptOutcome ReadSubmit(ReceiptSubmitOutcome? outcome) => outcome switch
     {
         ReceiptSubmitOutcome.Accepted { Reference.Value: { } reference } => new(Outcomes.Accepted, reference, null, null),
+        ReceiptSubmitOutcome.AcceptedWithWarning { Reference.Value: { } reference, Warning.Value: { } warning } => new(Outcomes.AcceptedWithWarning, reference, warning, null),
         ReceiptSubmitOutcome.Rejected { Code.Value: { } code } => new(Outcomes.Rejected, null, code, null),
         ReceiptSubmitOutcome.AuthFailure a when CodeOk(a.Code) => new(Outcomes.AuthFailure, null, a.Code?.Value, null),
         ReceiptSubmitOutcome.OtherTerminalInUse o when CodeOk(o.Code) => new(Outcomes.OtherTerminalInUse, null, o.Code?.Value, null),
         ReceiptSubmitOutcome.NotDelivered => new(Outcomes.NotDelivered, null, null, null),
         ReceiptSubmitOutcome.Unknown u when CodeOk(u.Code) && FromAdapter(u.Cause) => AttemptOutcome.Unknown(u.Cause, u.Code?.Value),
         _ => AttemptOutcome.Unknown(UnknownCause.MalformedResponse),
+    };
+
+    // ---- 中途データ（billing-medical-data.md 5節・6.1・6.4・6.6） ----
+
+    public Task<AttemptOutcome> SubmitMedicalDataAsync(ReceiptMedicalDataSubmission submission, long startedTimestamp, Guid attemptId) =>
+        InvokeAsync("send", ct => adapter.SubmitMedicalDataAsync(submission, ct), ReadMedicalSubmit, startedTimestamp, submission.SubmissionId.Value, attemptId);
+
+    /// <summary>中途データの照会（6.4）。Found の中身は呼ぶ側が比べる。一覧は outcome = found（比べる前の仮の値）で返し、件数は <see cref="AttemptOutcome.MedicalDataEntries"/>。</summary>
+    public Task<AttemptOutcome> FindMedicalDataAsync(ReceiptMedicalDataQuery query, long startedTimestamp, Guid submissionId, Guid attemptId) =>
+        InvokeAsync("inquire", ct => adapter.FindMedicalDataAsync(query, ct), ReadMedicalList, startedTimestamp, submissionId, attemptId);
+
+    /// <summary>送る前の確かめの一覧（6.1 の手順7a）。トランザクションの外で呼ぶ。読めなければ null。</summary>
+    public async Task<IReadOnlyList<ReceiptMedicalDataEntry>?> ListMedicalDataAsync(ReceiptMedicalDataQuery query)
+    {
+        var outcome = await InvokeAsync("list", ct => adapter.FindMedicalDataAsync(query, ct), ReadMedicalList, Stopwatch.GetTimestamp(), Guid.Empty, Guid.Empty);
+        return outcome.Outcome == Outcomes.Found ? outcome.MedicalDataEntries : null;
+    }
+
+    /// <summary>「会計待ち」の印（6.6）。トランザクションの外で呼ぶ。結果は印の表の outcome の符号と、あれば符号。</summary>
+    public async Task<(string Outcome, string? Code)> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Guid submissionId)
+    {
+        var outcome = await InvokeAsync("mark", ct => adapter.MarkAwaitingBillingAsync(mark, ct), ReadMark, Stopwatch.GetTimestamp(), submissionId, Guid.Empty);
+        return (outcome.Outcome, outcome.ErrorCode);
+    }
+
+    internal static AttemptOutcome ReadMedicalSubmit(ReceiptMedicalDataOutcome? outcome) => outcome switch
+    {
+        ReceiptMedicalDataOutcome.Accepted { Reference.Value: { } reference } => new(Outcomes.Accepted, null, null, null) { ExternalDataRef = reference },
+        ReceiptMedicalDataOutcome.AcceptedWithWarning { Reference.Value: { } reference, Warning.Value: { } warning } =>
+            new(Outcomes.AcceptedWithWarning, null, warning, null) { ExternalDataRef = reference },
+        ReceiptMedicalDataOutcome.Partial { Reference.Value: { } reference } p when Enum.IsDefined(p.Registered) =>
+            new(Outcomes.Partial, null, null, null) { ExternalDataRef = reference, PartialRegistered = [p.Registered == MedicalDataPart.Drugs ? "drugs" : "diseases"] },
+        ReceiptMedicalDataOutcome.Rejected { Code.Value: { } code } => new(Outcomes.Rejected, null, code, null),
+        ReceiptMedicalDataOutcome.AuthFailure a when CodeOk(a.Code) => new(Outcomes.AuthFailure, null, a.Code?.Value, null),
+        ReceiptMedicalDataOutcome.OtherTerminalInUse o when CodeOk(o.Code) => new(Outcomes.OtherTerminalInUse, null, o.Code?.Value, null),
+        ReceiptMedicalDataOutcome.NotDelivered => new(Outcomes.NotDelivered, null, null, null),
+        ReceiptMedicalDataOutcome.Unknown u when CodeOk(u.Code) && FromAdapter(u.Cause) => AttemptOutcome.Unknown(u.Cause, u.Code?.Value),
+        _ => AttemptOutcome.Unknown(UnknownCause.MalformedResponse),
+    };
+
+    /// <summary>照会の一覧を境目で検証する。識別子・診療科が検証を経ていない行、医師コードが default の行が1つでもあれば Unknown（欠けた一覧を Listed にしない）。</summary>
+    private static AttemptOutcome ReadMedicalList(ReceiptMedicalDataListOutcome? outcome) => outcome switch
+    {
+        ReceiptMedicalDataListOutcome.Listed { Entries: { } entries } when entries.All(e => e is not null && e.Reference.Value is not null
+            && e.Department.Value is not null && (e.Physician is null || e.Physician.Value.Value is not null)) =>
+            new(Outcomes.Found, null, null, null) { MedicalDataEntries = entries },
+        ReceiptMedicalDataListOutcome.Unknown u when CodeOk(u.Code) && FromAdapter(u.Cause) => AttemptOutcome.Unknown(u.Cause, u.Code?.Value),
+        _ => AttemptOutcome.Unknown(UnknownCause.MalformedResponse),
+    };
+
+    private static AttemptOutcome ReadMark(ReceiptMarkOutcome? outcome) => outcome switch
+    {
+        ReceiptMarkOutcome.Marked => new("marked", null, null, null),
+        ReceiptMarkOutcome.Rejected { Code.Value: { } code } => new("rejected", null, code, null),
+        ReceiptMarkOutcome.NotDelivered => new("not_delivered", null, null, null),
+        ReceiptMarkOutcome.Unknown u when CodeOk(u.Code) => new("unknown", null, u.Code?.Value, null),
+        _ => new("unknown", null, null, null),
     };
 
     /// <summary>照会の戻り値を台帳の値にする。</summary>

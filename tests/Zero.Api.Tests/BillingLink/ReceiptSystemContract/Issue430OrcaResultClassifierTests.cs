@@ -16,9 +16,7 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 /// (3) 結果は部品の結果の型（Accepted・AcceptedWithWarning・Rejected・Unknown・Partial と、取消の終了）。種類は型の名前で見る。取消の終了の型の名前は BL-5 で決めるので、
 ///     「Rejected・Unknown・AcceptedWithWarning でない」ことで見る。
 /// </para>
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue430OrcaResultClassifierTests
 {
     private enum Request
