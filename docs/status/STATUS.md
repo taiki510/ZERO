@@ -1,4 +1,4 @@
-最終更新：2026-12-09 771周（#468：clinical・security が fc0cb3d で承認済み。code の再確認待ち。developer-430 に wrapup）
+最終更新：2026-12-09 772周（#468：code が3f86cd8 で要修正（AppendOnlyTables に3表・PR本文）。developer-430 を直しに起動。clinical・security は fc0cb3d で承認済み）
 - 運転：稼働中（「停止」に書き換えると、連続運転は Claude を起動せずに待ち、手で起動したPMは記録だけして終える）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -28,7 +28,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 - #451（段4）：655周に PR #452 を取り込み、完了。同形の試験は #453（backlog）
 - #422（A）：670周に PR #454 を取り込み、完了（4者＋qa 承認）。#445 は #454 に含まれるので閉じた。推奨は各レビューのとおり次の変更で（ux の推奨9件ほか、書き手でない医師にも訂正ボタンが出るのは本番前）
-- #430（段3・H1/H2、A、BL-4）：769周に security 承認（3f86cd8）、developer-430 が fc0cb3d（画面のみ）で直しをプッシュ、clinical-safety-reviewer-468 を再確認に起動。code は確認中。承認がそろいCIが通れば gate-change-approved を付けて取り込む。768周： clinical が必須1件（照会で見つからない中途データが要対応から消える。画面の型が項目を読まない）で要修正。developer-430 が直しを起動。code・security は 3f86cd8 を確認中。直ったら clinical 再確認。推奨2（AppendOnlyTables に3表、本番前）は取り込み後に記録。旧記述：767周に qa-468 の直し（3f86cd8、手元の #430 の試験98件通過）を読み取り、3者（code・security・clinical）の再確認を起動。承認がそろい CI が通れば gate-change-approved を付けて取り込む（関門検知は付与待ちで失敗中）。devops-468 の申し送り（BillingLinkModule.AppendOnlyTables に3表が未掲載）の扱いを確かめる。旧記述：764周に developer-430 の実装が #468 に push 済み（aeaf03f）、verify は8件落ち。qa-468 が受入テストの誤り7件、devops-468 が DatabasePrivilegeRules.cs の3表を直し中。直ったら3者再確認＋gate-change-approved。設計メモ PR #465 を742周に取り込み（3者承認）。blocked を外し ready、本文の受入条件を病名抜けに合わせた。受入テストの PR #468 は 796d430 で code・clinical 承認、security は 847403f で承認（756周）。3者とも 847403f で承認済み。developer-430（opus）を757周に起動（#468 のブランチの上に実装を積む。CI の失敗は実装前なので想定内）。#466（病名の確定、A）は設計メモ PR #469 を752周に取り込み（3者承認）。推奨は #466 に申し送り、病名の取消は #470（before-production）に記録。#467（BL-4b）は #430・#466 の後。#431〜#434 は #430 の後。WebORCA での確かめの調査（設計メモ7.2）は後で判断
+- #430（段3・H1/H2、A、BL-4）：772周に code が必須2件で要修正（BillingLinkModule.AppendOnlyTables に3表を載せる、PR本文を直す）。developer-430（20261208T232309Z）が直し中。直ったら code の再確認（clinical・security は fc0cb3d で承認済み。構成の直しが画面外なら security も再確認）。承認がそろいCIが通れば gate-change-approved を付けて取り込む。
 - #429（段3、A、BL-3）：738周に PR #462 を取り込み、完了（4者＋qa 承認）。#461 は閉じた。本番前の推奨は #464。qa の推奨：模擬の相手に「相違」を出す値を足す（次の変更で）
 - #428（段3、A、BL-2）：702周に PR #458 を取り込み、完了（4者＋qa 承認）。#457 は閉じた。旧記述：受入テスト PR #457 は code・security・clinical が 3cbaf56 で承認。実装PR #458（a68f775）はCI全通過。security・clinical は承認（推奨：BL-3 で医療機関を認証済みの文脈から作る、別患者の識別子の照会の扱いを設計メモと #429 の受入条件に入れる）。qa（動作確認）も承認。code-reviewer は必須1件（先送りの受入条件を #429 に書く。PMが対応済み）で要修正にし、再確認を起動。承認が付けば取り込み、#457 は単独で取り込まず #458 に含めて閉じる。#457 は単独で取り込まない。推奨は実装PRへ申し送り済み（試験用の型を new する抜け道、Received の扱い、seed-dev-data の確かめ ほか）
 - #427（A）：689周に PR #456 を取り込み、完了（4者＋qa 承認、gate-change-approved 付与）。#455 は閉じた。推奨は #428・#429・#433 に申し送り済み。範囲外の気づき：管理者は対応表を作れるが一覧は403（対応表の画面のチケットで扱う）
