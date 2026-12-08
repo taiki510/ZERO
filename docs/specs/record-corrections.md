@@ -382,13 +382,23 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 | `POST /api/records/{recordId}/void` | `requestId`、`patientId`、`encounterId`、`versionId`、`reason` | 200：`recordId`、`voidedAt`、`encounterStatus`、`encounterRecordsAllVoided`。6.3 |
 | `POST /api/records/{recordId}/discard` | `patientId`、`encounterId`、`versionNumber`、`attemptNumber`、`expectedRevision`、`reason` | 200：`recordId`、`versionNumber`、`discardedAt`。6.5 |
 | `POST /api/encounters/{encounterId}/records`（変更） | 今の項目 + `rewriteOfRecordId`（任意） | 今のまま。6.4 |
-| `GET /api/records/rewrite-sources?encounterId=` | ― | 6.4 の候補（同じ診療日・まだ書き直していない取消だけ。上限20、取消の新しい順）。`recordId`、`patient`（患者番号・氏名・生年月日）、`clinicalAt`、`voidedAt`、`reason`。監査は 8節 |
+| `GET /api/records/rewrite-sources?encounterId=` | ― | 先頭に `encounterId`・`patientId`（パスの受付と、その受付の患者＝書き直す先。受付から決めた値。遅れた応答を画面が捨てるため。処方の候補 `prescription-sources` と同じ形。16.14 の2）と `items`。`items` は 6.4 の候補（同じ診療日・まだ書き直していない取消だけ。上限20、取消の新しい順）で、各行に `recordId`、`patient`（写す元の患者の `patientNumber`・氏名・生年月日。内部の患者IDは返さない）、`clinicalAt`、`voidedAt`、`reason`。監査は 8節 |
 
 ### 7.2 受付ごとの記録の一覧（`GET /api/encounters/{encounterId}/records`。変更）
 
-- `finalizedVersions`：取消した記録も含め、各行に `voiding`（`voidedBy`・`voidedAt`・`reason`、なければ `null`）と `rewriteOf`（`recordId`、なければ `null`）を足す。取消した記録を受付ごとの一覧から隠さないのは、この受付に何があったか（なぜ記録がないか）を医師が見るため。
-- 取消した記録の行は、別の患者（P1）の診察の内容でありうる。P1' の受付を開いた医師が、それを P1' の記録として読まないよう、画面は**取消した記録の4欄を既定で畳み**、行の見出しに「取消（理由）」を出す。4欄は明示の操作で開く（PR #441 の臨床安全の推奨1、11節の (c)）。書き直した先（患者）は、この一覧に出さない（P1' の受付の画面に P1 の識別情報を出さないため。書き直した先は写した医師が 6.4 で知っている）。細部は 16節。
-- `myDrafts`：訂正の下書きも出す（`versionNumber`・`baseVersionId`・`correctionReason` を足す）。破棄した下書きは出さない。`otherDrafts` も破棄したものを出さない。
+応答の先頭の `encounterId`・`patientId` は今のまま（`visit-flow.md` 7.2）。各配列の項目は次のとおり（太字が足すもの。ほかは今の応答にある）。
+
+| 配列 | 項目 | どの行を返すか |
+| --- | --- | --- |
+| `finalizedVersions` | `recordId`、`versionId`、`versionNumber`、`author`（記録の書き手。`StaffId`・表示名）、`finalizedAt`、`finalizedBy`、`clinicalAt`、`lastDraftedAt`、4欄、**`voiding`**（`voidedBy`・`voidedAt`・`reason`。なければ `null`）、**`rewriteOf`**（`recordId`・`voidedAt`。なければ `null`） | 各記録の最新の確定した版（取消した記録も含む）。取消した記録では、この版が取消したときの版（5.4 のトリガーが `voided_version_number` を版の番号の最大に限る） |
+| `myDrafts` | `recordId`、`versionNumber`、**`attemptNumber`**、`revision`、`clinicalAt`、`clinicalAtOutsideServiceDate`、`lastDraftedAt`、4欄、**`baseVersionId`**（版1は `null`）、**`correctionReason`**（版1は `null`）、**`rewriteOf`**（`recordId`・`voidedAt`。書き直しでなければ `null`） | 書き手が今の職員で、確定しておらず、破棄していない下書き。1つの記録に最大1件（5.2） |
+| `otherDrafts` | `recordId`、`author` | 他の職員の、確定しておらず破棄していない下書き。中身・`revision`・試みの番号・時刻を返さない（今のまま） |
+
+- **`attemptNumber` を返す**（16.14 の1）。破棄（6.5）の本文に要る値で、画面は操作した下書きのカードの値をそのまま送る（RC-2）。返さないと画面が試みの番号を推し量ることになり、6.5 の「本文で指した試みだけを破棄する」守りが画面の側で崩れる（試み1の破棄の送り直しが、別のタブで始めた試み2に当たる）。
+- **`rewriteOf` は写した元の記録の `recordId` と、その取消の `voidedAt` だけ**（16.14 の3）。写した元の患者（ID・氏名）・取消の理由・中身は返さない（P1 の受付の画面に P1' の識別情報を出さない。RC-7、7.4 と同じ考え）。`voidedAt` は、画面を開き直したときも書き直しの下書き・画面X2 に「写した元の取消：日時」を出すため。`finalizedVersions` の `rewriteOf` も同じ形にそろえる。
+- 取消した記録も `finalizedVersions` に含める。受付ごとの一覧から隠さないのは、この受付に何があったか（なぜ記録がないか）を医師が見るため。
+- 取消した記録の行は、別の患者（P1）の診察の内容でありうる。P1' の受付を開いた医師が、それを P1' の記録として読まないよう、画面は**取消した記録の4欄を既定で畳み**、行の見出しに「取消（理由）」を出す。4欄は明示の操作で開く（PR #441 の臨床安全の推奨1、11節の (c)、16節の RC-5）。書き直した先（患者）は、この一覧に出さない（P1' の受付の画面に P1 の識別情報を出さないため。書き直した先は写した医師が 6.4 で知っている）。
+- `author` の `StaffId` は、画面が［訂正する］［取消にする］を出すか決める表示の補助（16.4・16.5）。許可はサーバーが各手順で確かめる（6.1・6.3）。
 - 今の M2.5 の決まり「各記録の最新の版だけ」はそのまま（古い版は 7.3）。
 
 ### 7.3 版の一覧と中身（権限 `record.history.read.view`。3.5）
@@ -487,6 +497,7 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 - 照合：訂正の作成・保存・確定・取消・破棄に、別の患者・別の受付を本文に入れて 409、何も書かれない（`NFR027_…` と同じ形）。
 - REQ-323：取消で取消の行ができ、版の中身が変わらない。理由が空・全角の空白で 400 と CHECK。書き手でない医師が 403。取消の後の訂正の作成・確定が 409、取消の後に版・下書きの行を直接 INSERT するとトリガーが拒む。書き直し：別の患者の受付で写した下書きができ、写した元が残る。同じ患者の受付へは 409、取消していない記録は 409、他の医師の取消した記録は 403。直接 INSERT で同じ患者・取消していない元を拒む。
 - 破棄：破棄の行ができ、下書きの行が変わらない。破棄の後の保存・確定が 409、直接 UPDATE はトリガーが拒む。確定した下書きの破棄の行を直接 INSERT するとトリガーが拒む。`finalized_version_id` の書き換えをトリガーが拒む。
+- 受付ごとの一覧（7.2）と書き直しの候補（7.1）の形：試み1を破棄して試み2を始めると、`myDrafts` の行が試み2だけで `attemptNumber` が 2。その値で破棄でき、試み1を指す破棄の送り直しは 200 で試み2が残る（6.5）。書き直しの下書きと確定した書き直しの `rewriteOf` が `recordId`・`voidedAt` だけで、写した元の患者の ID・氏名が応答の本文のどこにも出ない。候補の応答の先頭の `encounterId`・`patientId` がパスの受付とその患者。
 - H1（受付の状態）：下書きだけの受付は破棄の後に取り消せる（HZ-105・108）。記録がすべて取消された `examination_finished` の受付は状態が変わらず、受付一覧に印が出て、送信が 409 `no-finalized-record`、取消ができ、予約から作った受付なら予約が `booked` に戻る。`awaiting_billing` は 409 `encounter-billing-submitted`。生きている記録が1件でも残れば 409 `encounter-has-records`。
 - H1（会計連携）：送信の後に訂正・取消すると、`IEncounterRecordFacts` の `LastChangedAt` が台帳の送信の `requested_at` より後になる（BillingLink の試験の中で、口の値と台帳の行を比べる）。取消した記録が `FinalizedPhysicianRecordCount` に数えられない。
 - 版の閲覧：版の一覧の状態（`current`・`superseded`・`voided`）、どの版も確定した時点の中身、閲覧の記録が残る、別の医療機関の記録が 404、別の記録の版の ID が 404、看護師が読めて医事職員が 403。過去の記録の一覧で取消が既定で出ず、`includeVoided=true` で印つきで出る。
@@ -597,7 +608,7 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 | --- | --- | --- |
 | RC-1 | 訂正の作成・保存・確定・取消・破棄・書き直しの要求に入れる `patientId`・`encounterId` は、画面X が開いた受付の値だけ（画面X の既存の値をそのまま使う）。帯2の表示・別のタブ・入力から取らない | 帯2を別の患者に替えた後、前の受付の画面から送る |
 | RC-2 | `baseVersionId`（訂正の作成）・`versionId`（取消）は、**操作したカードに出ている版**の ID。`versionNumber`・`attemptNumber`・`expectedRevision`（破棄）は、**操作した下書きのカードに出ている下書き**の値。画面が「最新の版」「最新の試み」を推し量って入れ直さない（サーバーが 409 `version-not-latest` で止め、画面は読み直して見せ直す。16.10） | 別のタブで訂正した後の、見ていない版を訂正・取消する。送り直しで別の試みを破棄する（6.5） |
-| RC-3 | 記録の一覧（`GET /api/encounters/{id}/records`）・書き直しの候補・版の一覧と中身の読みは、頼んだときの「開いた回」の印と `encounterId`（版は `recordId`）を持たせ、今と違えば捨てる。応答の先頭の `patientId`（版の一覧・中身は 7.3、一覧は既存、候補は 16.14 の問い2）が開いている患者と違えば表示に使わず、「読み込めませんでした」にする | 前の患者の遅れた応答で、版・候補・取消したカードが別の患者のものに入れ替わる（HZ-007。lessons の「開いた回」） |
+| RC-3 | 記録の一覧（`GET /api/encounters/{id}/records`）・書き直しの候補・版の一覧と中身の読みは、頼んだときの「開いた回」の印と `encounterId`（版は `recordId`）を持たせ、今と違えば捨てる。応答の先頭の `patientId`（版の一覧・中身は 7.3、一覧は既存、候補は 7.1）が開いている患者と違えば表示に使わず、「読み込めませんでした」にする | 前の患者の遅れた応答で、版・候補・取消したカードが別の患者のものに入れ替わる（HZ-007。lessons の「開いた回」） |
 | RC-4 | 確かめの画面（画面X2・C1・D1）と段W1 の見出しに、対象の患者（患者ID・氏名・カナ・生年月日と年齢・性別）と受付を出す。記録の番号と版の番号（「記録1　第2版」）も出す（UI-5-1） | 別のタブ・別の患者・別の記録を訂正・取消する |
 | RC-5 | **取消した記録の4欄は既定で畳む**（画面X・画面H の両方）。見出しに「取消」と取消した職員・日時・理由を出し、［取消した内容を開く］で開く。開いた中身の上に帯「取消した記録です。有効な記録ではありません（理由：…）」を出し、背景を灰系にする（打ち消し線は使わない。ui-guidelines 4節）。開いた状態は覚えない（画面を開き直すと畳む） | P1' の受付・時系列を開いた医師が、取消した P1 の所見を P1' の記録として読む（11節の (c)、7.2） |
 | RC-6 | 書き直しの段W1 では、**写す先**（この受付の患者）と**写す元**（取消した記録の患者）を、見出しの語を変えて別の行に出す（「書き直す先（この受付）」「写す元の患者（取消した記録の患者）」）。写す元の患者を、帯2と同じ大きさ・同じ並びにしない（帯2の患者と読み違えないよう、表の行の中の文字にする） | 写す元の患者を開いている患者と読む。写す先を取り違える（11節の「書き直しで、本当に別の患者の記録を写す」） |
@@ -856,14 +867,14 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 
 ### 16.14 architect への問い（7節で受けていないもの）
 
-| 番号 | 画面が要るもの | 使う所 | 今の 7節・PR #445 の前提 |
-| --- | --- | --- | --- |
-| 1 | `myDrafts` の各行に `attemptNumber`（破棄の本文に送る試みの番号。RC-2） | 16.6 | 7.2 は返すと書いていない。PR #445 の前提3は「返さない」。返さないと、画面が試みの番号を推し量ることになり、6.5 の「本文で指した試みを対象にする」守りが画面の側で崩れる。**実装の前に決めたい** |
-| 2 | 書き直しの候補（`rewrite-sources`）の応答の先頭に `encounterId`（と書き直す先の `patientId`） | RC-3 | PR #445 の前提1は `items` の配列だけ。処方の候補（prescriptions-ui.md の問い1）と同じ形にそろえたい |
-| 3 | `myDrafts` の書き直しの下書きに `rewriteOf`（`recordId` と、写した元の取消の `voidedAt`。患者は返さない） | 16.3・16.7 の書き直しの下書きのラベル（開き直したときも出す） | 7.2 は `finalizedVersions` の `rewriteOf` だけ |
-| 4 | 記録の一覧の `finalizedVersions` の各行の `versionNumber` と、書き手（`author`）。取消した記録の版は「取消したときの版」 | 16.3 の「第N版」、16.4・16.5 の出す条件 | 7.2 に明記がない（今の応答にあれば足りる） |
+| 番号 | 画面が要るもの | 使う所 | 今の 7節・PR #445 の前提 | 答え（architect） |
+| --- | --- | --- | --- | --- |
+| 1 | `myDrafts` の各行に `attemptNumber`（破棄の本文に送る試みの番号。RC-2） | 16.6 | 7.2 は返すと書いていない。PR #445 の前提3は「返さない」。返さないと、画面が試みの番号を推し量ることになり、6.5 の「本文で指した試みを対象にする」守りが画面の側で崩れる。**実装の前に決めたい** | 受けた（必須）：7.2 の `myDrafts` に `attemptNumber` を足した。PR #445 の前提3は「返す」に変え、破棄の試験は `myDrafts` の値を送る形にする |
+| 2 | 書き直しの候補（`rewrite-sources`）の応答の先頭に `encounterId`（と書き直す先の `patientId`） | RC-3 | PR #445 の前提1は `items` の配列だけ | 受けた：7.1 の応答を `{ encounterId, patientId, items }` にした（`patientId` は書き直す先＝パスの受付の患者）。`items` の行の `patient` は `patientNumber`・氏名・生年月日で、内部の患者IDは返さない |
+| 3 | `myDrafts` の書き直しの下書きに `rewriteOf`（`recordId` と、写した元の取消の `voidedAt`。患者は返さない） | 16.3・16.7 の書き直しの下書きのラベル（開き直したときも出す） | 7.2 は `finalizedVersions` の `rewriteOf` だけ | 受けた：7.2 の `myDrafts` に `rewriteOf`（`recordId`・`voidedAt`）を足し、`finalizedVersions` の `rewriteOf` も同じ形にそろえた |
+| 4 | 記録の一覧の `finalizedVersions` の各行の `versionNumber` と、書き手（`author`）。取消した記録の版は「取消したときの版」 | 16.3 の「第N版」、16.4・16.5 の出す条件 | 7.2 に明記がない（今の応答にあれば足りる） | 受けた：今の応答にある（`visit-flow.md` 7.2）。7.2 に項目の表を書き、取消した記録の行は取消したときの版であること（5.4 のトリガーが守る）を明記した |
 
-答えを受けたら、7.2・7.1 に書き込み、この表を「受けた」にする。
+7.1・7.2 に反映した（PR #446 で architect）。
 
 ### 16.15 どう確かめるか
 
