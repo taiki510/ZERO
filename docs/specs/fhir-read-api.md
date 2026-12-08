@@ -108,8 +108,8 @@ c を選ぶ。HTTP の口（`/fhir/r4/...`）は、M6 のクライアントの�
 | `src/Zero.Kernel`（足す） | 本体の識別子とコードの名前空間の定数 `ZeroFhirNamespaces`（6.4） | なし（今のまま） |
 | `src/Zero.Contracts.FhirRead`（新規。アセンブリ `Zero.Contracts.FhirRead`） | 読みの口 `IFhirReadPort`、要求と応答の型（4.2）だけ。業務の判断・表・DI の登録を持たない | なし |
 | `src/Modules/Zero.Modules.FhirApi`（新規） | 検索の引数の解釈と確かめ、認可（7節）、業務の型から FHIR R4 への変換（6節）、監査（8.1）、`IFhirReadPort` の実装（4.2 の「クライアントの決まり方」）、クライアントと範囲の一覧（7.2）、`metadata`（CapabilityStatement）。**表・スキーマ・DbContext を持たない** | Kernel、Audit、Tenancy、Access、Patients、Reception、Contracts.FhirRead、`Hl7.Fhir.R4`（既にある 6.9.0） |
-| `src/Modules/Zero.Modules.Patients`（足す） | 公開の読み：`IPatientDirectory.FindByNumberAsync(PatientNumber, ct) → PatientId?`。ほかは既存の `GetBannerAsync`・`GetDemographicsAsync`・`GetCurrentDemographicsVersionAsync` を使う | 今のまま |
-| `src/Modules/Zero.Modules.Reception`（足す） | 公開の読み：`IAppointmentDirectory`（`appointments.md` 4.2 の設計どおり。まだ実装がない）、`IEncounterDirectory.ListForPatientAsync(PatientId, DateOnly from, ct)`（取り消した受付も含めて返す。`EncounterSummary` に `Cancelled` の状態が入る） | 今のまま |
+| `src/Modules/Zero.Modules.Patients`（足す） | 公開の読み：`IPatientDirectory.FindByNumberAsync(PatientNumber, ct) → PatientId?`（#417 で `IStandardApiPatientReads` に移した。`fhir-read-batch.md` 4.2）。ほかは既存の `GetBannerAsync`・`GetDemographicsAsync`・`GetCurrentDemographicsVersionAsync` を使う | 今のまま |
+| `src/Modules/Zero.Modules.Reception`（足す） | 公開の読み：`IAppointmentDirectory`（`appointments.md` 4.2 の設計どおり。まだ実装がない）、`IEncounterDirectory.ListForPatientAsync(PatientId, DateOnly from, ct)`（取り消した受付も含めて返す。`EncounterSummary` に `Cancelled` の状態が入る）。#417 で `IStandardApiAppointmentReads`・`IStandardApiEncounterReads` に移した（`fhir-read-batch.md` 4.2） | 今のまま |
 | `src/CareSupport/Zero.CareSupport.Fhir`（足す） | `FhirRestClinicalSource`（10.1）：`IClinicalSource` を、FHIR の REST の読み（要求の組み立てと、応答の JSON の厳しい読み直し）で実装する。運び方は `IFhirReadPort` | Core、`Hl7.Fhir.R4`、**Kernel・Contracts.FhirRead（足す）** |
 | `src/Modules/Zero.Modules.CareSupport`（足す） | 連携元の種類 `zero`（10.1）、`care.source_patient_lookup`（9節） | Kernel・Audit・Tenancy・Access・Core・Fhir に、**Contracts.FhirRead を足す**（宿主が医療機関ごとに連携元を組み立て、`FhirRestClinicalSource` に口を渡すため）。**FhirApi・Patients・Reception は参照しない** |
 
@@ -493,7 +493,7 @@ Appointment（受入条件4）：
 | 職員のいない読み（夜間の自動の抽出）の主体と範囲 | 夜間の抽出のチケット（`care-followup.md` 10節） |
 | 監査にクライアントの列を足す | M6 の外部アプリ向け API の設計 |
 | HTTP の口、トークン、クライアントの登録と失効、HTTP の連携元の資格情報の置き場所（#326 の対策2） | M6、または診療支援層を別のプロセスに出すとき（ADR-0027 の見直す条件）。資格情報は設定ファイルに置かず、環境変数か秘密の保存先から読む（#326 のまま、本番前） |
-| 抽出の読みをまとめる（FHIR の `batch`、患者ごとの3回を1回に） | 12.2 の測定で重いと分かったとき |
+| 抽出の読みをまとめる（FHIR の `batch`、患者ごとの3回を1回に） | 12.2 の測定（PR #414）で、台帳約600〜750人で上限に届くと分かった。#417 で設計した（`docs/specs/fhir-read-batch.md`、ADR-0034） |
 | 同一人物の疑いの印を `Patient.link`（`seealso`）で出すか | 二重登録の患者の受診が別の番号に付き、台帳の番号の側では「受診なし」になる（多めに拾う側の誤り）。M5 の要求で、診療支援層に見せるかと一緒に |
 | 製品の正規URL、患者番号の system（JP Core の OID の形） | #307 |
 | Practitioner、JP Core のサーバーの宣言のほかのリソース | #307・M6 で使う部品ができたとき |
@@ -543,3 +543,4 @@ Appointment（受入条件4）：
 - 2026-12-08：v0.2。#410 のセキュリティの必須1を受け、クライアントを要求の値でなく呼ぶ側の登録（同じプロセスでは DI の登録、HTTP ではトークン）で決める形にし（4.2・7.1・7.3）、口を契約の部品 `Zero.Contracts.FhirRead` に移して使ってよい部品を構造の試験で3つに限った（4.1・T-S1）。範囲の足りない試験用のクライアントの試験（T-Z9〜T-Z11）を足した。あわせて推奨のうち、拒否の記録を呼んだ側の取り消しで書き損じないこと（7.1）、日付を日本時間で解釈すること（6.6・T-E4）、続きのページがあれば読めない扱いにすること（10.1・T-B3）、申し送り（14・15節）を足した。
 - 2026-12-08：v0.3。#410 のセキュリティの必須1（30a7ccd 対象）を受け、構造の試験が名前の決まりの外の部品（`Zero.Api`・`Zero.ReceiptSystem.Mock`・今後の AI の部品）を調べない穴を塞いだ。調べる部品を名前で絞らず、口の型を参照する部品の集合が許した3つとちょうど一致することを確かめる形にし、`Zero.Api` の例外を外した（4.1・T-S1）。変異の確かめを、名前の決まりの外の部品と `Zero.Api` に参照を足して落ちることにした。`Zero.ReceiptSystem.Mock` と `Zero.Api` の行を許す参照の一覧に足すことを順1の受入条件にした（15節）。反射で口を使う道が残ることを既知の限界として書いた（4.1、ADR-0033）。
 - 2026-12-08：v0.4（#308 の実装。developer）。実装で決めた細部を16節に書いた。
+- 2026-12-08：13節の「抽出の読みをまとめる」の行を、#417 の設計メモ `fhir-read-batch.md` と ADR-0034 を指すようにした。
