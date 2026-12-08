@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { appointmentTimes, waitBeforeDayChange } from './caseClock.ts'
 
 /** Asia/Tokyo の日時（UTC+9）を Date に。 */
+const dateFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' })
+const dateOf = (d: Date): string => dateFormat.format(d)
 const tokyo = (date: string, time: string): Date => new Date(`${date}T${time}+09:00`)
 
 describe('Issue396 CASE-01 の時刻：日付をまたぐ時間帯でも止まらない', () => {
@@ -25,7 +27,6 @@ describe('Issue396 CASE-01 の時刻：日付をまたぐ時間帯でも止ま�
       const times = appointmentTimes(new Date(resumedAt.getTime() + 180_000)) // 止まらない（throw しない）
       expect(times.every((t) => t <= '23:55')).toBe(true)
       // 流し始めてから持ち時間（5分）が過ぎても、流し始めた日と同じ日付のまま。
-      const dateOf = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(d)
       expect(dateOf(new Date(resumedAt.getTime() + 300_000))).toBe(dateOf(resumedAt))
     }
   })
