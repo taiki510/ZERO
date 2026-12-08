@@ -516,7 +516,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 
 「結果が分からない」（503 `commit-outcome-unknown`）のときは、画面は同じ `requestId`・同じ `expectedRevision` で送り直す（ADR-0012）。1回目が保存されていれば手順3で同じ版が返る。
 
-> #421（ADR-0036）で足す：手順4の後に、医師の SOAP なら同じ受付の確定も破棄もしていない処方の下書きを `IEncounterOpenOrderDrafts`（Records が定め、Orders が実装）で数え、1件でもあれば 409 `open-prescription-drafts`。受付の取消（6.4）は処方があっても拒む（`IEncounterRecordPresence` を Records と Orders の複数の実装にする）。細部は `docs/specs/prescriptions.md` 3.3・6.5。
+> #421（ADR-0036）で足す：手順4の後に、医師の SOAP なら同じ受付の確定も破棄もしていない処方の下書きを `IEncounterOpenOrderDrafts`（Records が定め、Orders が実装）で数え、1件でもあれば 409 `open-prescription-drafts`。あわせて、`examination_finished` 以降の受付には処方を作らせない（409 `encounter-examination-finished`。記録の確定の後に下書きができて漏れるのを防ぐ）。受付の取消（6.4）は処方があっても拒む（`IEncounterRecordPresence` を Records と Orders の複数の実装にする）。細部は `docs/specs/prescriptions.md` 3.3・6.5。
 
 ### 6.3 下書きの作成と保存（#245）
 
