@@ -299,7 +299,13 @@ public sealed class Issue427LinkDatabaseTests : Issue427Base
         Assert.Equal(1, notValid);
         var definition = await AdminValueAsync<string>("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'billing_link.submission'::regclass AND contype = 'c' AND NOT convalidated");
         Assert.Contains("visit_time IS NOT NULL", definition, StringComparison.Ordinal);
-        Assert.Contains("IS NOT DISTINCT FROM", definition, StringComparison.Ordinal); // owner = 'zero' と書かない（NULL で素通りする）
+        // owner = 'zero' と書かない（NULL で素通りする）。PostgreSQL は IS NOT DISTINCT FROM を
+        // NOT (… IS DISTINCT FROM …) に書き直して保存するので、どちらの形でも NULL 安全な比較として認める
+        Assert.True(
+            definition.Contains("IS NOT DISTINCT FROM", StringComparison.Ordinal)
+            || System.Text.RegularExpressions.Regex.IsMatch(definition, @"NOT \(\(?owner\)?(::\w+)? IS DISTINCT FROM", System.Text.RegularExpressions.RegexOptions.CultureInvariant),
+            $"owner の比較が NULL 安全でない：{definition}");
+        Assert.DoesNotMatch(@"owner\)?(::\w+)? = ", definition); // 素の等号の比較は無い
 
         // 古い「physician_code IS NULL」の CHECK は置き換わっている（医師コードのある行が入る。基準の複写が成功する）
         var state = await AsOwnerAsync(s.Tenant.Id, (conn, tx) => SqlStateOfAsync(conn, tx, CopyNew(), ("t", s.Tenant.Id)));
