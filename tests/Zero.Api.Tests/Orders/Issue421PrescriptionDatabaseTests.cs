@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Orders;
 /// 設計メモが決めていなくて推測した点：中身の created_at・created_by は既定なしとして明示で入れる。下書きの守る列のトリガーは ZR001（5.1）、マスタは ZR002（3.2）。
 /// 起動時の確かめ（DatabaseRoleGuard の7）と関門のファイル（DatabasePrivilegeRules）への表の追加は、既存の DatabasePrivilegeRulesGateTests の形が実装の PR で確かめる（関門のファイルなので、この PR では触らない）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue421PrescriptionDatabaseTests : OrdersTestBase
 {
     private static async Task InTransactionAsync(string connectionString, Guid? tenant, Func<NpgsqlConnection, NpgsqlTransaction, Task> body)

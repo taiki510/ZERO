@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.Orders;
 /// NoteQuantityDetector を直接呼ぶもの）は実装者が P-1 で書く（11.1）。ここでは、その型が設計メモの名前で Orders にあり、基準のない量の値を作る口がないことまで見る。
 /// 危険事象：実装の PR で hazards.md に足す「量の基準・単位の取り違え」の事象と結び付ける。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue421PrescriptionDoseAcceptanceTests : OrdersTestBase
 {
     private async Task<(Setup S, MasterIds M, string PatientId, string EncounterId, string Rx, int Revision)> EmptyDraftAsync()

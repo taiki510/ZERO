@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Orders;
 ///  I4 受付が examination_finished・awaiting_billing のとき、その受付に確定も破棄もしていない処方の下書きはない（3.3 の不変条件）。
 /// 「記録の確定 → 作成（写すときも）」の並びは、種によらず列の途中に必ず差し込む（11.1）。落ちたら種と操作の列を出す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue421PrescriptionOrderIndependenceTests : OrdersTestBase
 {
     private enum Op

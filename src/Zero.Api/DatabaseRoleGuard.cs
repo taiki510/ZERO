@@ -99,7 +99,7 @@ internal static class DatabaseRoleGuard
     /// （<see cref="Zero.Modules.BillingLink.BillingLinkModule.AppendOnlyTables"/>。visit-flow.md 5.3節）。
     /// </summary>
     internal static IReadOnlyList<string> AppendOnlyTables { get; } =
-        [.. Zero.Modules.Audit.AuditModule.AppendOnlyTables, .. Zero.Modules.Records.RecordsModule.AppendOnlyTables, .. Zero.Modules.BillingLink.BillingLinkModule.AppendOnlyTables];
+        [.. Zero.Modules.Audit.AuditModule.AppendOnlyTables, .. Zero.Modules.Records.RecordsModule.AppendOnlyTables, .. Zero.Modules.Orders.OrdersModule.AppendOnlyTables, .. Zero.Modules.BillingLink.BillingLinkModule.AppendOnlyTables];
 
     /// <summary>
     /// 7：追記だけの表（<see cref="AppendOnlyTables"/>：監査ログと、診療録の記録・確定した版）に、zero_app が UPDATE（列単位を含む）・DELETE・TRUNCATE・TRIGGER のどれかを持つ。

@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.Orders;
 /// 危険事象：HZ-101・HZ-008（別のタブ・別の患者の画面から書き込む）、HZ-001（同じ読みの別の患者。P1 と P1' は Person(1)・Person(2) で同じ読み）、HZ-011（別の医療機関）。
 /// 実装の PR で hazards.md に足す「別の患者・別の受付の画面で処方を入れる・確定する（写す元の取り違えを含む）」の事象は、このクラスの試験と結び付ける。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue421PrescriptionMixupAcceptanceTests : OrdersTestBase
 {
     // ---------- 本文の患者・受付と、開いている受付（URL）の照合（6.1） ----------

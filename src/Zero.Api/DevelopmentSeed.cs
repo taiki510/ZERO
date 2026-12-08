@@ -102,9 +102,11 @@ internal static class DevelopmentSeed
             ?? await TenancyModule.CreateTenantAsync(owner, code, TenantDisplayName, cancellationToken);
         // 診療科（受付で選ぶ。visit-flow.md 5.1節、#244）：足りない符号だけ入れる。
         var departmentsAdded = await ReceptionModule.SeedDevelopmentDepartmentsAsync(owner, tenant, cancellationToken);
+        // 架空の医薬品・用法のマスタ（処方で選ぶ。prescriptions.md 3.2節、#421）：同じ版がなければ読み込む。
+        var mastersAdded = await Zero.Modules.Orders.OrdersModule.SeedDevelopmentMastersAsync(owner, tenant, cancellationToken);
         var existing = await AccessModule.ListLoginIdsAsync(owner, tenant, cancellationToken);
         var missing = AllUsers.Where(u => !existing.Contains(u.LoginId)).ToList();
-        if (missing.Count == 0 && departmentsAdded == 0)
+        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;
@@ -120,7 +122,7 @@ internal static class DevelopmentSeed
         await output.WriteLineAsync(
             $"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}" +
             $"（ほかに医師B {string.Join("・", CaseUsers.Select(u => u.LoginId))}）、" +
-            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}。患者はまだ入れていません（#91 の後）。");
+            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ。患者はまだ入れていません（#91 の後）。");
         return 0;
     }
 

@@ -1,0 +1,210 @@
+// 処方の面（面P1。#421、docs/specs/prescriptions-ui.md 3節の PU-1・PU-3、13.1節）を、偽のAPIで確かめる。APIの形は prescriptions.md 7節。
+// 画面の守り：応答の先頭の encounterId・patientId が開いた受付と違えば「読み込めませんでした」にし、別の患者の処方を出さない（PU-3・HZ-007）。
+// 遅れて届いたマスタ（薬の検索）の応答で、後から打った検索の候補を上書きしない。書き込みの本文には開いた受付の値だけを入れる（PU-1）。
+// 臨床安全のレビュー（PR #443）の推奨8：マスタの読みを遅らせる試験と、応答の患者・受付が違うときの「読み込めませんでした」の試験（一覧・写す元の候補）。架空の患者だけを使う。
+import { act, cleanup, configure, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { PatientDetail } from '../patients/api'
+import { PrescriptionPanel } from './PrescriptionPanel'
+
+configure({ asyncUtilTimeout: 3000 })
+
+const doctor = { staffId: 'd-1', displayName: '架空 一郎' }
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+const patient = {
+  patientId: 'p-1',
+  patientNumber: '12340',
+  name: '架空　太郎',
+  nameKana: 'カクウ　タロウ',
+  birthDate: '1980-01-01',
+  sex: 'male',
+  age: 46,
+} as unknown as PatientDetail
+
+const line = (drugName: string) => ({
+  lineNo: 1,
+  drugReleaseId: 'r-1',
+  drugCode: 'ZX0001',
+  drugName,
+  drugSource: 'ZERO架空マスタ',
+  drugVersion: '2026.12.1',
+  dose: { mode: 'uniform', amount: '1', unit: 'tablet', per: 'once', substance: 'product' },
+  unitLabel: '錠',
+  usageReleaseId: 'u-1',
+  usageCode: 'ZU0103',
+  usageName: '1日3回 毎食後',
+  duration: { kind: 'days', value: '28' },
+  note: '',
+})
+
+const finalized = (drugName: string) => ({
+  prescriptionId: 'rx-9',
+  versionId: 'v-9',
+  versionNumber: 1,
+  finalizedAt: '2026-11-06T01:00:00Z',
+  finalizedBy: doctor,
+  author: doctor,
+  dispensing: 'outside',
+  copiedFrom: null,
+  lines: [{ ...line(drugName), availability: 'ok' }],
+  acknowledgedNoteLines: [],
+})
+
+const usages = { items: [{ releaseId: 'u-1', source: 'ZERO架空マスタ', version: '2026.12.1', code: 'ZU0103', name: '1日3回 毎食後', timings: ['morning', 'noon', 'evening'], timesPerDay: 3, durationKind: 'days' }] }
+
+const drug = (code: string, name: string) => ({
+  releaseId: 'r-1',
+  source: 'ZERO架空マスタ',
+  version: '2026.12.1',
+  code,
+  name,
+  productUnit: 'tablet',
+  strength: null,
+  route: 'oral',
+  units: [{ code: 'tablet', label: '錠', substance: 'product', decimals: 1 }],
+})
+
+type Handler = (url: string, method: string, body: Record<string, unknown> | null) => Response | Promise<Response> | undefined
+
+function serve(handler: Handler) {
+  const calls: { url: string; method: string; body: Record<string, unknown> | null }[] = []
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const method = init?.method ?? 'GET'
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : null
+    calls.push({ url, method, body })
+    const r = await handler(url, method, body)
+    if (r !== undefined) return r
+    if (url === '/api/order-masters/usages') return json(usages)
+    return json({ type: 'about:blank', status: 404 }, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return calls
+}
+
+function show(status: 'in_examination' | 'accepted' = 'in_examination') {
+  return render(
+    <PrescriptionPanel
+      encounterId="e-1"
+      patient={patient}
+      encounterStatus={status}
+      allergyText="アレルギー：未確認"
+      onRereadAllergy={() => undefined}
+      onSummary={() => undefined}
+      onDirtyChange={() => undefined}
+      registerFlush={() => undefined}
+    />,
+  )
+}
+
+const emptyList = (encounterId = 'e-1', patientId = 'p-1', extra: Record<string, unknown> = {}) => json({ encounterId, patientId, finalized: [], myDrafts: [], otherDrafts: [], ...extra })
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('PU-3・HZ-007：応答の患者・受付が開いた受付と違えば表示に使わない', () => {
+  it('PU3_一覧の応答の patientId が別の患者なら「処方を読み込めませんでした」で、その処方の薬を出さない', async () => {
+    serve((url) => (url === '/api/encounters/e-1/prescriptions' ? emptyList('e-1', 'p-2', { finalized: [finalized('別人の架空薬')] }) : undefined))
+    show()
+    expect(await screen.findByText(/処方を読み込めませんでした/)).toBeTruthy()
+    expect(screen.queryByText(/別人の架空薬/)).toBeNull()
+  })
+
+  it('PU3_一覧の応答の encounterId が別の受付なら「処方を読み込めませんでした」', async () => {
+    serve((url) => (url === '/api/encounters/e-1/prescriptions' ? emptyList('e-9', 'p-1', { finalized: [finalized('別の受付の架空薬')] }) : undefined))
+    show()
+    expect(await screen.findByText(/処方を読み込めませんでした/)).toBeTruthy()
+    expect(screen.queryByText(/別の受付の架空薬/)).toBeNull()
+  })
+
+  it('PU3_写す元の候補の応答の patientId が別の患者なら「写す元を読み込めませんでした」で、候補を出さない', async () => {
+    serve((url) => {
+      if (url === '/api/encounters/e-1/prescriptions') return emptyList()
+      if (url === '/api/encounters/e-1/prescription-sources') return json({ encounterId: 'e-1', patientId: 'p-2', items: [finalized('別人の架空薬')] })
+      return undefined
+    })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: '前回の処方を写す' }))
+    expect(await screen.findByText(/写す元を読み込めませんでした/)).toBeTruthy()
+    expect(screen.queryByText(/別人の架空薬/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'この処方を写す' })).toBeNull()
+  })
+
+  it('PU4_写す元の候補の見出しに開いている患者を書き、受付からだけ読む（患者IDを問い合わせに入れない）', async () => {
+    const calls = serve((url) => {
+      if (url === '/api/encounters/e-1/prescriptions') return emptyList()
+      if (url === '/api/encounters/e-1/prescription-sources') return json({ encounterId: 'e-1', patientId: 'p-1', items: [finalized('架空薬A錠 250')] })
+      return undefined
+    })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: '前回の処方を写す' }))
+    expect(await screen.findByText(/患者ID .*さんの処方/)).toBeTruthy()
+    expect(screen.getByText(/架空薬A錠 250/)).toBeTruthy()
+    expect(calls.filter((c) => c.url.includes('prescription-sources')).every((c) => !c.url.includes('patientId'))).toBe(true)
+  })
+})
+
+describe('PU-3：遅れて届いたマスタの応答', () => {
+  it('PU3_薬の検索の古い応答が後から届いても、後から打った検索の候補を上書きしない', async () => {
+    let releaseOld: (() => void) | null = null
+    serve((url, method) => {
+      if (url === '/api/encounters/e-1/prescriptions' && method === 'GET')
+        return emptyList('e-1', 'p-1', {
+          myDrafts: [{ prescriptionId: 'rx-1', versionNumber: 1, revision: 1, lastDraftedAt: '2026-12-04T01:00:00Z', copiedFrom: null, dispensing: 'outside', complete: false, lines: [], review: [] }],
+        })
+      if (url.startsWith('/api/order-masters/drugs?q=%E6%9E%B6%E7%A9%BA%E5%8F%A4')) {
+        // 「架空古」の検索：試験が放すまで止める
+        return new Promise<Response>((resolve) => {
+          releaseOld = () => resolve(json({ items: [drug('ZX0901', '架空古い薬')] }))
+        })
+      }
+      if (url.startsWith('/api/order-masters/drugs?q=')) return json({ items: [drug('ZX0002', '架空新しい薬')] })
+      return undefined
+    })
+    show()
+    const box = await screen.findByRole('combobox', { name: '薬' })
+    fireEvent.change(box, { target: { value: '架空古' } })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 300))
+    })
+    fireEvent.change(box, { target: { value: '架空新' } })
+    expect(await screen.findByRole('option', { name: /架空新しい薬/ })).toBeTruthy()
+    await act(async () => {
+      releaseOld?.()
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    expect(screen.queryByRole('option', { name: /架空古い薬/ })).toBeNull()
+    expect(screen.getByRole('option', { name: /架空新しい薬/ })).toBeTruthy()
+  })
+})
+
+describe('PU-1：書き込みの本文には開いた受付の値だけ', () => {
+  it('PU1_新しい処方の作成の本文の patientId は開いた受付の患者、URL は開いた受付', async () => {
+    const calls = serve((url, method) => {
+      if (url === '/api/encounters/e-1/prescriptions' && method === 'GET') return emptyList()
+      if (url === '/api/encounters/e-1/prescriptions' && method === 'POST') return json({ prescriptionId: 'rx-1', revision: 1 }, 201)
+      return undefined
+    })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: '新しい処方を書く' }))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50))
+    })
+    const post = calls.find((c) => c.method === 'POST')
+    expect(post?.url).toBe('/api/encounters/e-1/prescriptions')
+    expect(post?.body?.patientId).toBe('p-1')
+  })
+
+  it('PU1_受付済みの受付では、新しい処方を書く操作を押せない（写す元の候補は見られる）', async () => {
+    serve((url) => (url === '/api/encounters/e-1/prescriptions' ? emptyList() : undefined))
+    show('accepted')
+    expect((await screen.findByRole('button', { name: '新しい処方を書く' })).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: '前回の処方を写す' }).hasAttribute('disabled')).toBe(false)
+  })
+})

@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.Orders;
 /// 危険事象：HZ-104（二度押し）、HZ-105（処方のある受付の取消）、HZ-109（途中で止まる）。アレルギーの状態（REQ-402 の8、HZ-401）は画面の条件なので通し試験（web/e2e/prescription-mixups.e2e.ts）で見る。
 /// 実装の PR で hazards.md に足す「記録の確定の後の処方の下書きが『診察終了』のまま漏れる」の事象は、H1_… の試験と結び付ける。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue421PrescriptionFinalizeAcceptanceTests : OrdersTestBase
 {
     private async Task ForceAwaitingBillingAsync(Setup s, string encounterId)
