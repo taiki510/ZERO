@@ -336,10 +336,13 @@ public sealed class Issue421PrescriptionDatabaseTests : OrdersTestBase
         await AssertAcceptedAsync(App, t, InsertContent, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P1)), ("complete", false), ("by", by)));
         await AssertRejectedAsync(App, t, InsertContent, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P2)), ("complete", false), ("by", by)), ForeignKey);
 
-        // 版：P1 の処方の版1が、P1' の処方の中身を指す／患者だけ P1' にする／揃っていない中身を指す
+        // 版：P1 の処方の版1が、P1' の処方の中身を指す／揃っていない中身を指す
         // （版のまだない処方 DraftRx1 に版1を入れる形。版の番号と supersedes の CHECK に先に当たらないようにする）
         await AssertRejectedAsync(App, t, InsertVersion, P(("t", t), ("rx", f.DraftRx1), ("p", Guid.Parse(f.P1)), ("c", f.Content2), ("cc", true), ("by", by)), ForeignKey);
-        await AssertRejectedAsync(App, t, InsertVersion, P(("t", t), ("rx", f.DraftRx1), ("p", Guid.Parse(f.P2)), ("c", f.Content1), ("cc", true), ("by", by)), ForeignKey);
+        // 版：患者だけ P1' にする。処方 rx1 の版2（前の版 Version1、理由「訂正」、中身 Content1）で、患者のほかは
+        // 受け付けられる形と同じにする（REQ404_2_a_version_without_the_supersedes_and_reason_pair... の受け付けられる形）。
+        // 処方と中身の組は正しいので、拒まれるのは患者の照合による。
+        await AssertRejectedAsync(App, t, InsertVersionOf, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P2)), ("n", 2), ("sup", f.Version1), ("reason", "訂正"), ("c", f.Content1), ("by", by)), ForeignKey);
         await AssertRejectedAsync(App, t, InsertVersion, P(("t", t), ("rx", f.DraftRx1), ("p", Guid.Parse(f.P1)), ("c", f.IncompleteContent1), ("cc", true), ("by", by)), ForeignKey);
         await AssertRejectedAsync(App, t, InsertVersion, P(("t", t), ("rx", f.DraftRx1), ("p", Guid.Parse(f.P1)), ("c", f.IncompleteContent1), ("cc", false), ("by", by)), Check, ForeignKey);
 
