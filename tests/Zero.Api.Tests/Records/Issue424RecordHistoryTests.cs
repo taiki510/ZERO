@@ -6,7 +6,7 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Records;
 
 /// <summary>
-/// 過去の記録の閲覧（#424、リスクB。REQ-302 の1・2・4・6、REQ-701、REQ-704）の試験。
+/// 過去の記録の閲覧（#424、リスクA。REQ-302 の1・2・4・6、REQ-701、REQ-704）の試験。
 /// 一覧は GET /api/record-history/{patientId}。設計は docs/specs/record-history.md。
 /// P1・P1' は代表症例（docs/requirements/representative-cases.md）の同じ読みの架空の2人（Person(1)・Person(2)：カナが同じで生年月日が違う）。
 /// </summary>
@@ -67,7 +67,10 @@ public sealed class Issue424RecordHistoryTests : RecordsTestBase
         var rows2 = h2["records"]!.AsArray();
         Assert.Equal([other], rows2.Select(r => (string)r!["recordId"]!).ToArray());
         Assert.All(rows2, r => Assert.Equal(p1b.Id, (string)r!["patientId"]!));
-        Assert.DoesNotContain("P1の", h2.ToJsonString(), StringComparison.Ordinal);
+        // 漏れは生の本文で確かめる（ToJsonString は日本語を \uXXXX にするため、混ざっても落ちない。lessons.md の「試験」）
+        var raw2 = await (await HistoryAsync(s.Physician, p1b.Id)).Content.ReadAsStringAsync(Ct);
+        Assert.Contains("P1'の記録", raw2, StringComparison.Ordinal);
+        Assert.DoesNotContain("P1の", raw2, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -175,6 +178,57 @@ public sealed class Issue424RecordHistoryTests : RecordsTestBase
         var row = Assert.Single(h["records"]!.AsArray())!;
         Assert.Equal("秘匿の確定SOAP", (string)row["subjective"]!);
         Assert.Equal(RowFields, row.AsObject().Select(kv => kv.Key).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-702-2")]
+    [Trait("Req", "REQ-704")]
+    public async Task REQ702_2_patient_without_visit_today_needs_a_reason_403_without_content_200_with_reason_audited_and_400_for_bad_reason()
+    {
+        var s = await SetUpReceptionAsync();
+        var p = await RegisterOkAsync(s.Clerk, Person(1));
+        var (recordId, encounterId) = await FinalizedAsync(s, p.Id, "秘匿の過去SOAP");
+        // 受付を30日前の受付にして、今日の受付のない患者にする（準備。管理者の接続）
+        Assert.Equal(1L, await ScalarAdminAsync(
+            "WITH u AS (UPDATE reception.encounter SET service_date = service_date - 30 WHERE id = @e RETURNING 1) SELECT count(*) FROM u", ("e", Guid.Parse(encounterId))));
+        await EnableAccessReasonRequiredAsync(s.Tenant);
+        var (nurse, _) = await LoginStaffAsync(s.Tenant, "test-user-24", "架空 看護師", Role.Nurse);
+        const string Target = "AND target_type = 'patient_record_history' AND target_id = @p AND patient_id = @p";
+        async Task<long> CountAsync(string action, string outcome) => Convert.ToInt64(
+            await ScalarAdminAsync(
+                $"SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = @a AND outcome = @o {Target}",
+                ("t", s.Tenant.Id), ("a", action), ("o", outcome), ("p", Guid.Parse(p.Id))),
+            System.Globalization.CultureInfo.InvariantCulture);
+        var deniedBefore = await CountAsync("patient.viewed_without_appointment", "denied");
+        var viewedBefore = await CountAsync("patient.viewed_without_appointment", "succeeded");
+        var viewedWithVisitBefore = await CountAsync("patient.viewed", "succeeded");
+
+        // (a) 理由なし：403 access-reason-required。本文に記録の中身がなく、拒否の記録が残る
+        var noReason = await HistoryAsync(nurse, p.Id);
+        var noReasonText = await noReason.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, noReason.StatusCode);
+        Assert.Equal("urn:zero:problem:access-reason-required", (string)JsonNode.Parse(noReasonText)!["type"]!);
+        Assert.DoesNotContain("秘匿の過去SOAP", noReasonText, StringComparison.Ordinal);
+        Assert.DoesNotContain(recordId, noReasonText, StringComparison.Ordinal);
+        Assert.Equal(deniedBefore + 1, await CountAsync("patient.viewed_without_appointment", "denied"));
+        Assert.Equal(viewedBefore, await CountAsync("patient.viewed_without_appointment", "succeeded"));
+
+        // (c) 不正な理由：400。中身は返らず、閲覧の成功の記録も増えない
+        var bad = await HistoryAsync(nurse, p.Id, "?accessReason=curiosity");
+        var badText = await bad.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.DoesNotContain("秘匿の過去SOAP", badText, StringComparison.Ordinal);
+        Assert.Equal(viewedBefore, await CountAsync("patient.viewed_without_appointment", "succeeded"));
+
+        // (b) 正しい理由つき：200。受付なしの閲覧として、理由と対象（過去の記録の一覧・その患者）が1件残る
+        var ok = await HistoryOkAsync(nurse, p.Id, "?accessReason=result_followup");
+        Assert.Equal([recordId], ok["records"]!.AsArray().Select(r => (string)r!["recordId"]!).ToArray());
+        Assert.Equal(viewedBefore + 1, await CountAsync("patient.viewed_without_appointment", "succeeded"));
+        Assert.Equal(viewedWithVisitBefore, await CountAsync("patient.viewed", "succeeded"));
+        Assert.Equal(1L, await ScalarAdminAsync(
+            $"SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND action = 'patient.viewed_without_appointment' AND outcome = 'succeeded' AND access_reason = 'result_followup' {Target}",
+            ("t", s.Tenant.Id), ("p", Guid.Parse(p.Id))));
+        Assert.False(await AuditRowsContainAsync(s.Tenant, "秘匿の過去SOAP"));
     }
 
     [Fact]

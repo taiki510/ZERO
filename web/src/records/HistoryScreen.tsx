@@ -1,8 +1,10 @@
 // 画面H：過去の記録（受付をまたぐ時系列。REQ-302 の1・2・4・6。docs/specs/record-history.md）。
 // 開いている患者（帯2と同じ患者）の記録だけを読む。要求には患者IDを入れ、応答の患者IDと各行の患者IDが開いている患者と違えば、何も出さない
 // （取り違えを防ぐ。HZ-006・007）。患者を切り替えたら Workspace がこの画面を作り直し（key に患者と開いた回の印）、
-// 遅れて届いた前の応答は、世代の印で捨てる。読むだけで、記録を変えない。表示は記録の内容を変えず、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
-import { useCallback, useEffect, useRef, useState } from 'react'
+// 遅れて届いた前の応答は、他の画面（ListScreens・ExamScreen）と同じ effect の live の印で捨て、描画のときも頼んだ条件の印で照らす。
+// 開いている患者の共通の読み（useBackgroundRead）は使わない：60秒ごとの自動の読み直しと refresh の口が前提で、ここで使うと
+// 読むたびに閲覧の記録（REQ-704）が増えるか、サーバーに新しい口が要る。読むだけで、記録を変えない。表示は記録の内容を変えず、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
+import { useCallback, useEffect, useState } from 'react'
 import { staffName, type PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
@@ -40,15 +42,13 @@ export function HistoryScreen({ patient, accessReason }: Props) {
   const [rangeError, setRangeError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const requestKey = JSON.stringify([patient.patientId, accessReason, filter, reload])
-  /** 読みの世代。絞り込みを変えた・やり直したとき、後から頼んだものの応答だけを当てる。 */
-  const generation = useRef(0)
 
   useEffect(() => {
-    const mine = ++generation.current
+    // 絞り込みを変えた・やり直した・患者が変わったときは、この effect の後始末で live が false になり、前に頼んだ応答を捨てる。
     let live = true
     fetchRecordHistory(patient.patientId, accessReason, filter)
       .then((r) => {
-        if (!live || generation.current !== mine) return
+        if (!live) return
         if (!r.ok) {
           setState({ for: requestKey, result: { kind: 'failed', message: r.problem.status === 404 ? 'この患者の記録を開けませんでした。患者を探し直してください。' : '過去の記録を読み込めませんでした。時間をおいてもう一度試してください。' } })
           return
@@ -62,7 +62,7 @@ export function HistoryScreen({ patient, accessReason }: Props) {
         setState({ for: requestKey, result: { kind: 'ok', history: h } })
       })
       .catch((error: unknown) => {
-        if (!live || generation.current !== mine) return
+        if (!live) return
         setState({ for: requestKey, result: { kind: 'failed', message: failure(error, '過去の記録を読み込めませんでした') } })
       })
     return () => {

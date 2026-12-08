@@ -196,6 +196,24 @@ describe('画面H：過去の記録（REQ-302）', () => {
     expect(screen.getByText('花子の記録')).toBeTruthy()
   })
 
+  it('REQ-302-2：絞り込みを変えた後に、前の条件の応答が遅れて届いても、一覧は後の条件のまま', async () => {
+    let releaseFirst: (r: Response) => void = () => undefined
+    const first = new Promise<Response>((resolve) => {
+      releaseFirst = resolve
+    })
+    fakeServer((id, url) => (url.includes('profession=') ? json({ patientId: id, truncated: false, otherDrafts: [], records: [] }) : first))
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    fireEvent.change(screen.getByLabelText('職種'), { target: { value: 'nurse' } })
+    fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
+    await screen.findByText('条件（職種 看護師）に合う記録はありません。')
+    await act(async () => {
+      releaseFirst(json({ patientId: 'p-1', truncated: false, otherDrafts: [], records: [finalized('p-1', 'r-10', '前の条件の記録', '2026-12-01T01:00:00Z')] }))
+      await first
+    })
+    expect(screen.queryByText('前の条件の記録')).toBeNull()
+    expect(screen.getByText('一覧の絞り込み：職種 看護師')).toBeTruthy()
+  })
+
   it('HZ-006：応答の患者ID・行の患者IDが開いている患者と違えば、何も出さない', async () => {
     fakeServer(() => json({ patientId: 'p-1', truncated: false, otherDrafts: [], records: [finalized('p-2', 'r-20', '別の患者の記録', '2026-12-03T01:00:00Z')] }))
     render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
