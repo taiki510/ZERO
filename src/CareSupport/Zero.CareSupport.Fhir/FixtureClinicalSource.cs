@@ -151,6 +151,46 @@ public sealed class FixtureClinicalSource : IClinicalSource
         return System.Threading.Tasks.Task.FromResult(facts);
     }
 
+    /// <summary>
+    /// 束の患者の引き（fhir-read-batch.md 5.2節）。手元の Bundle を読むだけで速さは要らないので、1件の読みを並びの順に繰り返す。
+    /// 読めない状態の数え方（failAfterReads）も、1件の読みと同じく鍵1つを1回と数える。
+    /// </summary>
+    public async Task<IReadOnlyList<SourcePatientKeyedLookup>> FindPatientsAsync(IReadOnlyList<SourcePatientKey> keys, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        var results = new List<SourcePatientKeyedLookup>(keys.Count);
+        foreach (var key in keys)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            results.Add(new SourcePatientKeyedLookup(key, await FindPatientAsync(key, cancellationToken)));
+        }
+
+        return results;
+    }
+
+    /// <summary>束の履歴の読み（5.2節）。1件の読みを並びの順に繰り返し、1人の形の崩れはその人だけを Malformed にする。</summary>
+    public async Task<IReadOnlyList<SourcePatientHistory>> ReadHistoriesAsync(IReadOnlyList<SourcePatientHandle> patients, DateOnly since, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patients);
+        var results = new List<SourcePatientHistory>(patients.Count);
+        foreach (var patient in patients)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var appointments = await ReadAppointmentsAsync(patient, since, cancellationToken);
+                var encounters = await ReadEncountersAsync(patient, since, cancellationToken);
+                results.Add(new SourcePatientHistory.Read(patient, appointments, encounters));
+            }
+            catch (ClinicalSourceRecordMalformedException)
+            {
+                results.Add(new SourcePatientHistory.Malformed(patient));
+            }
+        }
+
+        return results;
+    }
+
     /// <summary>口の呼び出しを1回数える。読めない状態なら失敗にする（呼び出しの数に入れない）。_lock の中で呼ぶ。</summary>
     private void CountRead()
     {

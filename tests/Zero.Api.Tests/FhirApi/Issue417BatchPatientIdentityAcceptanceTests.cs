@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// 架空のデータだけ（「架空　太郎」「試験　花子」、医療機関「架空第一クリニック」）。
 /// </summary>
 [Trait("Issue", "417")]
-[Trait("Status", "Pending")]
 public sealed class Issue417BatchPatientIdentityAcceptanceTests : Issue417BatchTestBase
 {
     private static JsonObject Hanako() => new()

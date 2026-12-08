@@ -19,7 +19,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 架空のデータだけ（「架空　患者S02」、番号 P-xxxx、system は example.invalid）。
 /// </summary>
 [Trait("Issue", "417")]
-[Trait("Status", "Pending")]
 public sealed class Issue417FixtureExtractionBatchAcceptanceTests : CareTestBase
 {
     private readonly TamperControl _tamper = new();

@@ -28,7 +28,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// 架空のデータだけ（「架空　太郎」、医療機関「架空第一クリニック」）。
 /// </summary>
 [Trait("Issue", "417")]
-[Trait("Status", "Pending")]
 public sealed class Issue417ZeroExtractionBatchAcceptanceTests : FhirApiTestBase
 {
     private const string Care = "/api/care";
