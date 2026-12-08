@@ -1,4 +1,4 @@
-最終更新：2026-12-08 601周（#441 は clinical・security 承認、code を起動。#442 は architect が要修正、ux-designer が直し中）
+最終更新：2026-12-08 602周（#437 は code 承認、security・clinical・画面を再確認中。#436 は期待値直しでCI待ち。#442 は直し済み、architect 再確認は次周）
 
 PMはサイクルの始めにこの節を読む。
 
