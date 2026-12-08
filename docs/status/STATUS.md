@@ -1,4 +1,4 @@
-最終更新：2026-12-08 638周（#449 に risk:A とレビュー3者、#450 に code レビューを起動。承認後 #449 に gate-change-approved）
+最終更新：2026-12-08 639周（#449 の clinical 承認。code・security・#450 code のレビュー待ち。承認後 #449 に gate-change-approved）
 
 
 - 運転：稼働中（「停止」に書き換えると、連続運転は Claude を起動せずに待ち、手で起動したPMは記録だけして終える）
