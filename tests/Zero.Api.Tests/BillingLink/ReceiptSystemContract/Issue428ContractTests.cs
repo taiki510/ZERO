@@ -1,14 +1,13 @@
 namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 
 /// <summary>
-/// 組C に足す台本（#428、BL-2、M3B-10。docs/specs/billing-link-m3.md 5節・7.1、billing-link.md 10.3）。実装より先に qa が書いた（実装前なので全件失敗する。Status=Pending）。
+/// 組C に足す台本（#428、BL-2、M3B-10。docs/specs/billing-link-m3.md 5節・7.1、billing-link.md 10.3）。実装より先に qa が書いた（実装の PR #428 で Status=Pending を外した）。
 /// C10：鍵が同じで受付時刻の違う2つの受付の照会。C11：医師コードのない送信・知らない医師コード・知らない診療科の送信は受理にならない。
 /// C12：一覧（ListVisitsAsync）は、問い合わせた医療機関の受付だけを返す（5節。PR #435 のセキュリティの推奨1）。
 /// 既存の <see cref="ReceiptSystemAdapterContract"/> と同じく、相手ごとに違ってよい細部（符号、識別子の形）は縛らない。
 /// 実装の PR で、この型の台本を <see cref="ReceiptSystemAdapterContract"/> に移してもよい（そのときは <see cref="PrepareTenant"/> も移し、既存の C1〜C9 の前にも呼ぶ。
 /// 模擬が知らない医師・診療科を拒むようになると、既存の台本は医療機関ごとに知る符号を入れないと通らない）。
 /// </summary>
-[Trait("Status", "Pending")]
 public abstract class ReceiptSystemAdapterContractM3
 {
     private static int _counter;
@@ -299,7 +298,6 @@ public abstract class ReceiptSystemAdapterContractM3
 }
 
 /// <summary>#428 の組C の追加を、模擬の相手に当てる（M3B-10）。知る符号と2つの受付は、模擬の相手の試験用の手段（<see cref="MockTestMeans"/>）で入れる。</summary>
-[Trait("Status", "Pending")]
 public sealed class MockReceiptSystemContractM3Tests : ReceiptSystemAdapterContractM3
 {
     protected override object CreateAdapter() => MockFactory.Create();

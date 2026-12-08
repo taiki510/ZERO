@@ -2,11 +2,10 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 
 /// <summary>
 /// #428（BL-2、リスクA）の受入試験：模擬の相手だけが起こせる故障と試験用の手段（組F に足すもの。docs/specs/billing-link-m3.md 5節・7.1・9節の BL-2、
-/// billing-link.md 10.2、docs/research/weborca-mock-comparison.md 3節、ADR-0035）。実装より先に qa が書いた（実装前なので全件失敗する。Status=Pending）。
+/// billing-link.md 10.2、docs/research/weborca-mock-comparison.md 3節、ADR-0035）。実装より先に qa が書いた（実装の PR #428 で Status=Pending を外した）。
 /// 試験の名前の先頭は、使う側の試験の番号（M3B-04〜06・11・12）か受入条件。故障の値・手段は <see cref="MockTestMeans"/> を通す（名前と値は設計メモにないため、実装の PR で結ぶ）。
 /// 試験ごとに新しい医療機関（並行の試験が互いの記憶と数を消さない。billing-link.md 10.1）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue428MockFaultTests
 {
     private static int _counter;

@@ -105,6 +105,11 @@ public sealed class Issue246BillingLinkTypesTests
                 "ExternalVisitRef" => BillingReflection.Make(parameterType, VisitRef),
                 "ReceiptErrorCode" => BillingReflection.Make(parameterType, "E99"),
                 "UnknownCause" => Enum.GetValues(parameterType).GetValue(0)!,
+                "ReceiptVisitFacts" => MakeOutcome(parameterType), // 照会の Found の事実（#428。billing-link-m3.md 5節）
+                "ReceiptPhysicianCode" => BillingReflection.Make(parameterType, "D0001"),
+                "ReceiptDepartmentCode" => BillingReflection.Make(parameterType, "01"),
+                "TimeOnly" => new TimeOnly(9, 15, 0),
+                "IReadOnlyList`1" => Array.CreateInstance(parameterType.GetGenericArguments()[0], 0), // 一覧の行（#428）
                 _ => throw new Xunit.Sdk.XunitException($"{type.Name} の引数 {parameterType.Name} を試験が作れない（設計メモ 4.2 にない項目）。"),
             };
         }).ToArray();
@@ -128,6 +133,8 @@ public sealed class Issue246BillingLinkTypesTests
     [InlineData("ReceiptInquiryOutcome", "Found")]
     [InlineData("ReceiptInquiryOutcome", "NotFound")]
     [InlineData("ReceiptInquiryOutcome", "Unknown")]
+    [InlineData("ReceiptVisitListOutcome", "Listed")]
+    [InlineData("ReceiptVisitListOutcome", "Unknown")]
     public void B15_REQ501_6_each_outcome_type_does_not_show_the_visit_reference_in_ToString_and_shows_its_classification(string baseName, string derivedName)
     {
         var type = Assert.Single(Derived(baseName), t => t.Name == derivedName);
@@ -157,7 +164,7 @@ public sealed class Issue246BillingLinkDependencyTests
         ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records"];
 
     private static readonly string[] AllowedOfMock = ["Zero.Kernel", "Zero.Modules.BillingLink"];
-    private static readonly string[] AdapterMethods = ["FindVisitAsync", "SubmitVisitAsync"];
+    private static readonly string[] AdapterMethods = ["FindVisitAsync", "ListVisitsAsync", "SubmitVisitAsync"]; // ListVisitsAsync は #428（billing-link-m3.md 5節）
 
     private static IEnumerable<string> ReferencesOf(string assemblyName) =>
         Assembly.Load(assemblyName).GetReferencedAssemblies().Select(r => r.Name!).Where(n => n.StartsWith("Zero.", StringComparison.Ordinal));

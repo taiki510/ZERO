@@ -1,5 +1,7 @@
 using System.Reflection;
 using Zero.Kernel.Identifiers;
+using Zero.Modules.BillingLink;
+using Zero.ReceiptSystem.Mock;
 
 namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 
@@ -221,21 +223,28 @@ public sealed record ReceiptSideVisit(string Patient, DateOnly ServiceDate, stri
 /// <summary>
 /// 模擬の相手の、試験のコードと開発の初期データからだけ使う手段（#428 の受入条件。製品の HTTP の口にしない）への結び口。
 /// <para>
-/// <b>設計メモ（billing-link-m3.md 5節・9節の BL-2、billing-link.md 10節）は、この手段の名前・引数の形も、故障を起こす患者番号の値も決めていない。</b>
-/// 推測で名前を当てず、ここでは意味だけを決める。<b>実装の PR で、各メソッドの中身を模擬の相手の実際の手段に結ぶ</b>（ここ以外の試験は変えない）。
-/// 結ぶまでは全件が「結び付けがない」で落ちる（Status=Pending）。
+/// 設計メモ（billing-link-m3.md 5節・9節の BL-2、billing-link.md 10節）は、この手段の名前・引数の形も、故障を起こす患者番号の値も決めていないので、
+/// 受入試験（qa）は意味だけを決め、実装の PR（#428）で、各メソッドを模擬の相手の手段 <see cref="MockReceiptSystemControl"/>（DI に登録しない型）に1対1で結んだ。
+/// 故障を起こす患者番号は <see cref="MockReceiptSystemControl.Arrange"/> が医療機関ごとに割り当てる。
 /// </para>
 /// </summary>
 public sealed class MockTestMeans(object mock)
 {
     public object Mock { get; } = mock;
 
-    private Xunit.Sdk.XunitException Unbound(string what) =>
-        new($"模擬の相手（{Mock.GetType().Name}）の試験用の手段「{what}」が試験に結ばれていない（#428。実装の PR で MockTestMeans を模擬の相手の手段に結ぶ）。");
+    private MockReceiptSystemControl Control => new((MockReceiptSystem)Mock);
+
+    private static ExternalPatientNumber Number(string text) => ExternalPatientNumber.TryParse(text, out var v) ? v : throw new Xunit.Sdk.XunitException($"患者番号 '{text}' の形が誤っている。");
+
+    private static ReceiptDepartmentCode Department(string text) => ReceiptDepartmentCode.TryParse(text, out var v) ? v : throw new Xunit.Sdk.XunitException($"診療科コード '{text}' の形が誤っている。");
+
+    private static ReceiptPhysicianCode Physician(string text) => ReceiptPhysicianCode.TryParse(text, out var v) ? v : throw new Xunit.Sdk.XunitException($"医師コード '{text}' の形が誤っている。");
+
+    private static ExternalVisitRef VisitRef(string text) => ExternalVisitRef.TryParse(text, out var v) ? v : throw new Xunit.Sdk.XunitException($"識別子 '{text}' の形が誤っている。");
 
     /// <summary>その医療機関で模擬が知る医師コード・診療科コードを入れる（試験の工場と開発の初期データが使う。#428 の受入条件1）。</summary>
     public void Know(Guid tenant, IReadOnlyCollection<string> physicianCodes, IReadOnlyCollection<string> departmentCodes) =>
-        throw Unbound("模擬が知る医師・診療科を入れる");
+        Control.Know(new TenantId(tenant), physicianCodes.Select(Physician), departmentCodes.Select(Department));
 
     /// <summary>
     /// 故障の場面を用意し、その場面を起こす患者番号を返す。患者番号の決まった値で起こすもの（billing-link.md 10.2 の流儀）はその値を返すだけでよい。
@@ -246,21 +255,35 @@ public sealed class MockTestMeans(object mock)
     /// 送らずに照会だけしたときに一覧に出すかは決めない。
     /// </summary>
     public string Arrange(Guid tenant, Issue428Fault fault, DateOnly date, string department) =>
-        throw Unbound($"故障の場面 {fault}");
+        Control.Arrange(new TenantId(tenant), fault switch
+        {
+            Issue428Fault.DifferentVisitAlreadyThere => MockReceiptFault.DifferentVisitAlreadyThere,
+            Issue428Fault.FoundFactsMissing => MockReceiptFault.FoundFactsMissing,
+            Issue428Fault.BilledVisitAlreadyThere => MockReceiptFault.BilledVisitAlreadyThere,
+            Issue428Fault.OtherInsuranceCombinationVisitAlreadyThere => MockReceiptFault.OtherInsuranceCombinationVisitAlreadyThere,
+            Issue428Fault.PatientIdentityMissing => MockReceiptFault.PatientIdentityMissing,
+            Issue428Fault.PatientKanaOutsideZeroRules => MockReceiptFault.PatientKanaOutsideZeroRules,
+            _ => throw new ArgumentOutOfRangeException(nameof(fault), fault, null),
+        }, date, Department(department)).Value;
 
     /// <summary>同じ鍵（患者番号・診療日・診療科）に、受付時刻の違う2つの受付を作り、それぞれの相手の識別子を返す（M3B-06 で使う）。</summary>
-    public (string First, string Second) AddTwoVisitsOnSameKey(Guid tenant, string patient, DateOnly date, string department, TimeOnly first, TimeOnly second, string physician) =>
-        throw Unbound("同じ鍵に2つの受付を作る");
+    public (string First, string Second) AddTwoVisitsOnSameKey(Guid tenant, string patient, DateOnly date, string department, TimeOnly first, TimeOnly second, string physician)
+    {
+        var (a, b) = Control.AddTwoVisitsOnSameKey(new TenantId(tenant), Number(patient), date, Department(department), first, second, Physician(physician));
+        return (a.Value, b.Value);
+    }
 
     /// <summary>レセコンの側で受付を作り（持ち主が receipt_system の試験用）、相手の識別子を返す（BL-3 で使う）。</summary>
     public string CreateReceiptSideVisit(Guid tenant, ReceiptSideVisit visit) =>
-        throw Unbound("レセコンの側で受付を作る");
+        Control.CreateReceiptSideVisit(new TenantId(tenant), new MockReceiptSideVisit(
+            Number(visit.Patient), visit.ServiceDate, Department(visit.Department), visit.VisitTime, Physician(visit.Physician),
+            visit.NameKana is null && visit.BirthDate is null ? null : new ReceiptPatientIdentity(visit.NameKana, visit.BirthDate))).Value;
 
     /// <summary>レセコンの側を直す：その鍵の受付の医師・受付時刻を、指定の値にする（M3B-04 の「レセコンの側を直した後の照会で受理」）。</summary>
     public void FixReceiptSide(Guid tenant, string patient, DateOnly date, string department, TimeOnly visitTime, string physician) =>
-        throw Unbound("レセコンの側を直す");
+        Control.FixReceiptSide(new TenantId(tenant), Number(patient), date, Department(department), visitTime, Physician(physician));
 
     /// <summary>レセコンの側で受付を取り消す（相手の識別子で指す）。取り消した受付は一覧に出ない。</summary>
     public void CancelReceiptSide(Guid tenant, string visitRef) =>
-        throw Unbound("レセコンの側で受付を取り消す");
+        Control.CancelReceiptSide(new TenantId(tenant), VisitRef(visitRef));
 }

@@ -189,7 +189,7 @@ public abstract class ReceiptSystemAdapterContract
 /// <summary>組C を、模擬の相手（MockReceiptSystem）に当てる（B-24）。止まる値は 99010（取り消しの合図まで応答しない。10.2）。</summary>
 public sealed class MockReceiptSystemContractTests : ReceiptSystemAdapterContract
 {
-    protected override object CreateAdapter() => MockFactory.Create();
+    protected override object CreateAdapter() => MockFactory.CreateKnowingTestCodes();
 
     protected override string? StallingPatientNumber => "99010";
 }
@@ -202,5 +202,16 @@ internal static class MockFactory
         var type = BillingReflection.Find("MockReceiptSystem");
         var services = new ServiceCollection().AddLogging().AddSingleton(TimeProvider.System).BuildServiceProvider();
         return ActivatorUtilities.CreateInstance(services, type);
+    }
+
+    /// <summary>試験の医師コード（D0001。<see cref="AdapterHandle.MakeSubmission"/> の値）と診療科（01・03）を、どの医療機関でも知る模擬の相手（#428 の後、組C・組F の台本のため）。</summary>
+    public static object CreateKnowingTestCodes()
+    {
+        var mock = (Zero.ReceiptSystem.Mock.MockReceiptSystem)Create();
+        string[] departments = ["01", "03"];
+        new Zero.ReceiptSystem.Mock.MockReceiptSystemControl(mock).KnowForEveryTenant(
+            [Zero.Modules.BillingLink.ReceiptPhysicianCode.TryParse("D0001", out var physician) ? physician : default],
+            departments.Select(c => Zero.Modules.BillingLink.ReceiptDepartmentCode.TryParse(c, out var d) ? d : default));
+        return mock;
     }
 }

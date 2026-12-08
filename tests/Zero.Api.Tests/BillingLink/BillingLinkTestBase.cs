@@ -88,9 +88,26 @@ public abstract class BillingLinkTestBase : RecordsTestBase
     /// </summary>
     protected virtual bool LinksPhysicianAndDepartmentsOnSetUp => this is not Issue427Base;
 
+    /// <summary>
+    /// 準備で模擬の相手に入れる、その医療機関で模擬が知る医師コード・診療科コード（#428：模擬は知らない符号の送信を 03・13・14 で拒む）。
+    /// 準備の対応（D0001、01・03）と、#427 の試験が API で対応づける符号（D0002・D0003・D0009、07・08）。
+    /// </summary>
+    protected static readonly string[] MockKnownPhysicians = ["D0001", "D0002", "D0003", "D0009"];
+
+    protected static readonly string[] MockKnownDepartments = ["01", "03", "07", "08"];
+
+    /// <summary>その医療機関で模擬の相手が知る符号を入れる（試験の工場。模擬の相手の試験用の手段 MockReceiptSystemControl を通す。HTTP の口ではない）。</summary>
+    protected void KnowReceiptCodes(Guid tenant, IReadOnlyCollection<string>? physicians = null, IReadOnlyCollection<string>? departments = null)
+    {
+        var adapterType = BillingReflection.Find("IReceiptSystemAdapter");
+        var resolved = Services.GetService(adapterType) ?? throw new Xunit.Sdk.XunitException("IReceiptSystemAdapter が登録されていない。");
+        new ReceiptSystemContract.MockTestMeans(InnerAdapter ?? resolved).Know(tenant, physicians ?? MockKnownPhysicians, departments ?? MockKnownDepartments);
+    }
+
     protected override async Task OnReceptionSetUpAsync(Setup setup)
     {
         ArgumentNullException.ThrowIfNull(setup);
+        KnowReceiptCodes(setup.Tenant.Id);
         if (!LinksPhysicianAndDepartmentsOnSetUp) return;
         await LinkReceiptCodesForBillingAsync(setup);
     }

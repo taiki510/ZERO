@@ -63,6 +63,7 @@ public sealed class Issue427OrderIndependenceTests : Issue427Base
                 case Op.ReplacePhysician when linked.Physician:
                     codeCounter++;
                     currentCode = $"D9{codeCounter:D3}";
+                    KnowReceiptCodes(a.Tenant.Id, [currentCode], []); // 模擬の相手（レセコン）にも、振り直した医師コードを登録しておく（#428 の後、模擬は知らない医師コードを 14 で拒む）
                     await LinkPhysicianOkAsync(admin, a.PhysicianStaff.StaffId, currentCode, "架空の理由：振り直し");
                     break;
                 case Op.Submit or Op.Replay:

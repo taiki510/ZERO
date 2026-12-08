@@ -81,7 +81,7 @@ internal sealed class AdapterInvoker(IReceiptSystemAdapter adapter, BillingLinkO
         ReceiptSubmitOutcome.AuthFailure a when CodeOk(a.Code) => new(Outcomes.AuthFailure, null, a.Code?.Value, null),
         ReceiptSubmitOutcome.OtherTerminalInUse o when CodeOk(o.Code) => new(Outcomes.OtherTerminalInUse, null, o.Code?.Value, null),
         ReceiptSubmitOutcome.NotDelivered => new(Outcomes.NotDelivered, null, null, null),
-        ReceiptSubmitOutcome.Unknown u when CodeOk(u.Code) && Enum.IsDefined(u.Cause) => AttemptOutcome.Unknown(u.Cause, u.Code?.Value),
+        ReceiptSubmitOutcome.Unknown u when CodeOk(u.Code) && Enum.IsDefined(u.Cause) => AttemptOutcome.Unknown(Recordable(u.Cause), u.Code?.Value),
         _ => AttemptOutcome.Unknown(UnknownCause.MalformedResponse),
     };
 
@@ -90,9 +90,15 @@ internal sealed class AdapterInvoker(IReceiptSystemAdapter adapter, BillingLinkO
     {
         ReceiptInquiryOutcome.Found { Reference.Value: { } reference } => new(Outcomes.Found, reference, null, null),
         ReceiptInquiryOutcome.NotFound => new(Outcomes.NotFound, null, null, null),
-        ReceiptInquiryOutcome.Unknown u when CodeOk(u.Code) && Enum.IsDefined(u.Cause) => AttemptOutcome.Unknown(u.Cause, u.Code?.Value),
+        ReceiptInquiryOutcome.Unknown u when CodeOk(u.Code) && Enum.IsDefined(u.Cause) => AttemptOutcome.Unknown(Recordable(u.Cause), u.Code?.Value),
         _ => AttemptOutcome.Unknown(UnknownCause.MalformedResponse),
     };
+
+    /// <summary>
+    /// 結果の表に書ける原因にする。<see cref="UnknownCause.AmbiguousMatch"/>（照会で受付を1件に絞れない。billing-link-m3.md 5節）は、
+    /// 結果の表の CHECK に <c>'ambiguous_match'</c> を足す BL-3（#429）まで <see cref="UnknownCause.MalformedResponse"/> として書く（どちらも「不明」で、受理にしない）。
+    /// </summary>
+    internal static UnknownCause Recordable(UnknownCause cause) => cause == UnknownCause.AmbiguousMatch ? UnknownCause.MalformedResponse : cause;
 
     /// <summary>符号がない、または検証を経た値（default でない）。</summary>
     private static bool CodeOk(ReceiptErrorCode? code) => code is null || code.Value.Value is not null;

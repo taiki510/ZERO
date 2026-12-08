@@ -4,9 +4,8 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 /// #428（BL-2）の、操作の順番を乱数（種を固定）で入れ替えても成り立つべきことの試験（docs/process/design-and-verification.md の 3.5）。
 /// 守るもの：(1) 一覧は問い合わせた医療機関の受付だけを返す（HZ-108・REQ-703）、(2) 一覧は取り消した受付を返さず、生きている受付をすべて返す（5節の約束。欠けた一覧を Listed にしない）、
 /// (3) 同じ鍵に生きている受付があれば送信は受理にならず、なければ受理になる（HZ-107）、(4) 相手の識別子で照会すると、その医療機関のその受付を指す。
-/// 種は 428・4280・42800 の3つ。失敗したときは種と操作の並びを出す。実装前なので Status=Pending。
+/// 種は 428・4280・42800 の3つ。失敗したときは種と操作の並びを出す。実装の PR #428 で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue428OrderIndependenceTests
 {
     private static int _counter;

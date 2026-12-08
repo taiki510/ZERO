@@ -34,7 +34,20 @@ internal static class ReceiptSystemAdapterRegistration
                 $"{AdapterKey}={Mock}（模擬の会計連携。BillingLink）は Development・Testing・LocalCompose の環境でだけ使えます（実在の患者の会計が届かないまま受理と出ることを防ぐ。visit-flow.md 7.4）。");
         }
 
-        services.AddSingleton<MockReceiptSystem>();
+        var developmentCodes = environment.IsDevelopment() || environment.IsEnvironment(DevelopmentCredentialGuard.LocalComposeEnvironment);
+        services.AddSingleton(_ =>
+        {
+            var mock = new MockReceiptSystem();
+            if (developmentCodes)
+            {
+                // 開発の環境（scripts/dev-app.sh）：模擬の相手は、知らない医師・診療科の送信を拒む（#428）。開発の初期データ（--seed-dev-data）は
+                // 別のプロセスで、アプリの起動の後に対応表を入れるので、その対応表と同じ符号を、どの医療機関でも知るものとして入れる。
+                // 試験（Testing）では入れない（試験の工場が医療機関ごとに入れる）。HTTP の口は通らない。
+                new MockReceiptSystemControl(mock).KnowForEveryTenant(DevelopmentSeed.BillingPhysicianCodes(), DevelopmentSeed.BillingDepartmentCodes());
+            }
+
+            return mock;
+        });
         services.AddSingleton<IReceiptSystemAdapter>(sp => sp.GetRequiredService<MockReceiptSystem>());
         return services;
     }

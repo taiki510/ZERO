@@ -7,9 +7,8 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 /// （docs/specs/billing-link-m3.md 5節の <c>ReceiptPatientIdentity</c>「ToString() は値を伏せる」。CLAUDE.md「ログに患者情報を出さない」）。
 /// 受入条件5 で初めて生まれる型なので、伏せる上書きのない record のまま入ると、一覧の行や結果を例外の文・ログに含めた時点で
 /// 氏名カナと生年月日が出る（PR #457 のセキュリティの必須2）。既存の <c>Issue427TypesTests</c> の値の型を伏せる試験と同じ流儀。
-/// 実装より先に qa が書いた（実装前なので全件失敗する。Status=Pending）。値は架空。
+/// 実装より先に qa が書いた（実装の PR #428 で Status=Pending を外した）。値は架空。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue428IdentityRedactionTests
 {
     private const string Kana = "シケン タロウ";
