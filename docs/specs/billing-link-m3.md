@@ -57,6 +57,7 @@ ADR-0035 の選択肢と根拠のとおり。設計メモで決めた細部：
 | `billing_link.department_link` | 確定版・保存期間あり（追記だけ） | SELECT、INSERT | BL-1 |
 | `billing_link.department_link_current` | 保存期間あり（いまの対応） | SELECT、INSERT、UPDATE（同上、`department_id`） | BL-1 |
 | `billing_link.visit_link` | 確定版・保存期間あり（追記だけ） | SELECT、INSERT | BL-3 |
+| `billing_link.receipt_visit_list_view` | 確定版・保存期間あり（追記だけ） | SELECT、INSERT | BL-3 |
 
 `physician_link`（医師の対応の記録。`patient_link` と同じ形）：`id`、`tenant_id`、`staff_id`（`StaffId`。非NULL）、`receipt_physician_code`（非NULL、`^[0-9A-Za-z]{1,20}$`）、`linked_at`・`linked_by`、`replaces_link_id`（付け替えなら前の行。NULL 可）、`reason`（`replaces_link_id` があれば非NULL：`CHECK ((replaces_link_id IS NULL) = (reason IS NULL))`）。`UNIQUE (tenant_id, id, staff_id, receipt_physician_code)`（送信の4列の外部キーの参照先）。
 
@@ -85,6 +86,21 @@ ADR-0035 の選択肢と根拠のとおり。設計メモで決めた細部：
 
 - M3 では結び付けを外す・付け替える操作を作らない（両向きの一意制約で足りる）。レセコンの側で受付が取り消された・変えられたことは照合（REQ-504。BL-6）で見つける。外す操作が要るとなったら、`visit_link_current` を足して患者の対応と同じ形にする。
 - `zero` の結び付けは、結果の行（`accepted`、または比べて一致した `found`）を書くトランザクション2で同時に足す（BillingLink の中だけ）。
+
+`receipt_visit_list_view`（レセコンの受付の一覧を見た記録。6.4 の閲覧の記録の中身。追記だけ。#429 の【設計判断】）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー `(tenant_id, id)`。監査の記録の `target_id` になる |
+| `tenant_id` | `uuid` | 非NULL |
+| `service_date` | `date` | 非NULL。一覧の要求の `date`（見た日付）。見た時刻（監査の `occurred_at`）とは別 |
+| `patient_filter_id` | `uuid` | NULL 可。患者の絞り込み（`?patientId=`）で引いたときのその患者ID |
+| `shown_patient_count` | `integer` | 非NULL、`CHECK (shown_patient_count >= 0)`。示した ZERO の患者の人数（重なりを除く） |
+| `unmatched_row_count` | `integer` | 非NULL、`CHECK (unmatched_row_count >= 0)`。患者の対応のない行の件数 |
+| `viewed_at`・`viewed_by` | | 非NULL（DB の時計。一覧を返した職員） |
+
+- 氏名カナ・生年月日・患者番号・レセコンの受付の識別子は持たない（誰を見たかは監査の記録の `patient_id` でたどる。監査に中身を写さない決まりと同じ）。
+- 監査の記録の対象の種類は `receipt_visit_list_view`（`target_type`）。6.4 の閲覧の記録のとおり、この行と監査の記録を同じトランザクションで書く。
 
 ### 4.2 既存の表に足す列と制約
 
@@ -229,6 +245,9 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 
 - どの口も、403 のときは拒否の記録を残し、中身を返さず、部品も呼ばない（今の BillingLink の口と同じ）。
 - 一覧の閲覧の記録：一覧を返すたびに、行に示した ZERO の患者（患者の対応があった行）ごとに患者IDを閲覧の記録に残す（「一覧を見た」だけにしない。lessons の「検索や一覧の監査」）。対応のない行（レセコンの側の識別情報だけを示した行）は件数を残す。どの記録にも、見た日付（本文の `date`）を残す（一覧は過去の日も引けるので（6.4.2）、日付を変えながら過去の受付の識別情報を集めたことを、後から日付ごとに追えるようにする。PR #459 のセキュリティのレビューの推奨2）。
+  - 置き場所（#429 の【設計判断】）：見た日付と件数は監査の表（`audit.audit_entry`）に列を足さず、BillingLink の追記だけの表 `billing_link.receipt_visit_list_view`（4.1）に1回の一覧につき1行置く。監査には、その行を対象（`target_type` = `receipt_visit_list_view`、`target_id` = 行のID）にした `billing_link.receipt_visits_listed` を、示した ZERO の患者ごとに1件（`patient_id` = その患者）と、患者なしの1件（対応のない行の件数と、0件の一覧を見たことの記録。件数は表の行にある）積む。表の行と監査の記録は、一覧の応答を返す前の1つのトランザクションで書く（ADR-0012 の1・2。書けなければ一覧を返さない）。
+  - 理由：監査の記録には出来事と対象のIDだけを置き、中身は各モジュールの履歴の表に置く決まり（`audit-integrity-chain.md` 3.1・12.2）と、`care.source_patient_lookup`（`fhir-read-api.md` 9節）の前例に合わせる。監査の表に列を足すと、ハッシュ値を計算する並べ方の版（`format_version`）を上げ、連鎖の共通部品・検証・すべてのモジュールの記録に手が入るが、ここで要るのは1つの操作の付帯の値だけなので見合わない。
+  - 調べ方：「誰がどの日付の一覧を見たか」は、表を `service_date` で引き、行のIDで監査の記録を照らす。「この患者がどの日付の一覧で示されたか」は、監査の記録を `patient_id` と操作の種類で引き、`target_id` で表の行の `service_date` を読む。
 
 - `GET /api/billing/receipt-visits?date=YYYY-MM-DD`：部品の `ListVisitsAsync` を呼び、その日のレセコンの受付を返す。各行に、相手が返した患者の識別情報（氏名カナ・生年月日）、患者番号から引いた ZERO の患者（患者の対応があるときだけ。患者ID・患者番号・氏名・カナ・生年月日・同じ読みの患者の有無・同一人物の疑いの印の有無。閲覧の記録は上の項のとおり）、2つの識別情報が合うか（`identityMatch`：`match`・`mismatch`・`not_comparable`）、結び付いた ZERO の受付の有無を付ける。保存はしない（一覧は毎回相手から読む。相手が止まっていれば 503 で「取得できなかった」と出し、空の一覧と区別する。REQ-510 の3 と同じ考え）。
 - 患者の識別情報の照らし合わせ（HZ-108。作る・結び付けるの両方に当てる）：
@@ -402,7 +421,7 @@ public sealed record EncounterCreationRequest(
 | M3B-09 | 結果の表の CHECK：`found_different` で `different_items` が NULL・空・知らない値、`found` で `different_items` あり、`send` に `found_different`、をそれぞれ拒む | BL-3 |
 | M3B-11 | 持ち主が `zero` で、模擬の相手に「同じ患者・日・診療科の会計済みの受付がある」「保険組合せの違う受付がある」（どちらも送信は16 にならず受理される）の故障の値を入れて送ると、409 `receipt-visit-exists-elsewhere` で止まり、模擬の相手に送信が届かず台帳に何も残らない。ZERO が結び付けた受付だけのときは止まらない。一覧が `Unknown` なら 503 で何も書かない。確かめを外す変異で落ちることを出す前に確かめる | BL-3 |
 | M3B-12 | 誤った患者の対応（別人のレセコンの患者番号）を入れた患者で、レセコンの受付から作る・結び付けるを行うと 409 `receipt-patient-identity-mismatch` で何も書かない。相手の識別情報が欠けるとき、ZERO の患者の側のカナか生年月日が欠けるときも同じ（`not_comparable`）。相手のカナが ZERO の規則に外れる行（模擬の故障の値）は一覧から落ちず `not_comparable` で出て、その日の `zero` の送る前の確かめはその行を数える（一覧全体は 503 にならない）。一覧の行に `identityMatch` が出る。`identityConfirmed` がないと 400。結び付けの本文の `patientId` が受付の患者と違うと 409 `record-context-mismatch`。同一人物の疑いの印のある患者で作るときは `identityLinkAcknowledged` がないと 409 | BL-3 |
-| M3B-13 | 権限：`billing.operate` を持たない職員（医師・看護師など）が、レセコンの受付の一覧・結び付け・作る、の3つの口で 403 になり、拒否の記録が残り、部品が呼ばれず何も書かない。作る口は、`billing.operate` だけを持ち `appointment.manage` を持たない職員（権限の設定で医療機関が与えた形）で 403、拒否の記録が残り、受付も `visit_link` もできない（billing-link.md の B-02 と同じ形）。一覧の閲覧の記録に、示した ZERO の患者ごとの患者IDと見た日付が残る（対応のない行の件数の記録にも日付が残る） | BL-3 |
+| M3B-13 | 権限：`billing.operate` を持たない職員（医師・看護師など）が、レセコンの受付の一覧・結び付け・作る、の3つの口で 403 になり、拒否の記録が残り、部品が呼ばれず何も書かない。作る口は、`billing.operate` だけを持ち `appointment.manage` を持たない職員（権限の設定で医療機関が与えた形）で 403、拒否の記録が残り、受付も `visit_link` もできない（billing-link.md の B-02 と同じ形）。一覧の閲覧の記録に、示した ZERO の患者ごとの患者IDと見た日付が残る（対応のない行の件数の記録にも日付が残る）。日付と件数は、監査の記録の `target_id` が指す `billing_link.receipt_visit_list_view` の行で確かめる（監査の表そのものに日付は入れない。6.4）。患者ごとの記録と患者なしの記録が同じ行を指し、その行の `service_date` が要求の日付、`unmatched_row_count` が対応のない行の件数であること | BL-3 |
 | M3B-14 | レセコンの受付から作る口（6.4.1）：受付と `visit_link` が1つのトランザクションでできる（`Rejected` のときはどちらも残らない）。予約を指すと予約が「来院」になり、予約の患者が違うと 409 `appointment-patient-mismatch`。冪等（6.4.1 の「順を当てて確かめた場合」）：1回目が成功してコミットされた後の同じ `requestId`・同じ中身の送り直しは 200 で同じ受付を返し（部品を呼ばない。`physicianDiffers` は `null`）、2つ目の受付も `visit_link` もできない。設定を `zero` に戻した後・日付が変わった後の送り直しも 200。同じ `requestId` で別の患者・別のレセコンの受付は 409 `request-id-reused`。受付の窓口で使った `requestId` を作る口で使うと 409 `request-id-reused`。1回目が取り消された後の送り直しは1回目と同じ判定になる。別の `requestId` で同じレセコンの受付は 409 `receipt-visit-already-linked`（`encounterId` つき）。`CreateAsync` の中の一意制約の違反は `RetryRequired` で返り、呼ぶ側が取り消してやり直す（窓口の応答は変わらない）。患者の付け替え：手順7の後・トランザクションの前に、レセコンの受付の患者番号を別の患者 P2 へ付け替えると 409 `receipt-visit-mismatch` で受付も `visit_link` も残らない。`visit_link` の `patient_id`・`patient_link_id` が作った受付の患者（P1）のものであること（番号から引き直す変異で落ちる）。同じ日・同じ診療科の受付があれば、結び付けの有無にかかわらず 409 `same-day-encounter-exists`（`existingEncounter.encounterId` と `existingEncounterLinked` つき。本文に `sameDayReason` を入れても2つ目はできない）。同じレセコンの受付から同時に2回作っても、受付と `visit_link` は1つずつ（`patient_day` のロックか一意制約のやり直し。守りを外す変異で落ちる）。診療科は対応から決まり、本文で変えられない。医師が違うと `physicianDiffers`。`receipt-visit-not-today`・`receipt-visit-already-linked`・`receipt-visit-not-found`・`receipt-visit-link-not-used`、一覧が `Unknown` なら 503。受付の窓口（`POST /api/encounters`）の今の試験がすべてそのまま通る（中の処理を1つにした後も） | BL-3 |
 | M3B-15 | 受付時刻（6.2.1）：送信の行と模擬の相手が受け取る受付時刻は秒が0。秒のある `visit_time` の既存の行（所有者の接続で入れる）を照会しても、秒の違いだけでは「相違」にならない。分が違えば「相違」 | BL-3 |
 | M3B-16 | 申し送り（6.6）：`KnownRef` が照会に渡り、別の診療科の受付の識別子では `found` にならない。`ambiguous_match`・`encounter_already_linked` が台帳にそのまま残り、CHECK が知らない原因を拒む。付け替えの日の同じ日・同じ診療科の 409 と一覧の印が一致する（2つの向き）。開発の環境の模擬の相手が `RS0001`・`RS0002` の受付を置き、Testing・製品の環境では置かない。`MockReceiptSystemControl` の守りの試験は、許可の一覧に `PlaceForEveryTenant` だけを足し、禁止の一覧は変えない（試験の変更として独立のレビュー。6.6） | BL-3 |
