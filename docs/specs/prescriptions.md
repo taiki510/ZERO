@@ -468,7 +468,9 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 
 ## 7. API
 
-権限：書く操作は `order.confirm`、読む操作は `order.confirm.view`（どちらも今の `PermissionTable` の行のまま。医師だけ）。患者の情報を返す読みは、記録と同じく `IPatientAccessAudit.OpenAsync` を呼ぶ。本文の知らない項目は 400。書き込みの応答・409 は処方の中身を返さない（記録と同じ）。
+権限：書く操作は `order.confirm`、読む操作は `order.confirm.view`（どちらも今の `PermissionTable` の行のまま。医師だけ）。患者の情報を返す読みは、記録と同じく `IPatientAccessAudit.OpenAsync` を呼ぶ。本文の知らない項目は 400。書き込みの応答・409 は処方の中身を返さない（記録と同じ）。ただし保存（`PUT …/draft`）の 200 は、保存した `revision` の `review` と行ごとの `availability` を返す（その要求の本文とマスタから作る値で、他の処方や他の人の書いた中身を含まない）。409 は今までどおり中身を返さない。
+
+保存の応答に `review` を返す理由（#442 の問い2）：返さないと、画面は保存（自動の保存は3秒ごと）のたびに一覧（7.3）を読み直し、そのたびに `IPatientAccessAudit.OpenAsync` が `patient.viewed` を残す。閲覧の監査が保存の回数で膨らみ、「誰がいつ患者を開いたか」が読みにくくなる。処方のためだけに閲覧の監査を省く例外を作ることもしない（`patient-background.md`・`visit-flow.md` 7.2 の閲覧の監査の口を崩さない）。保存は照合（6.1）と作成者の確かめを通った後に応答し、監査 `prescription.draft_saved` を既に残すので、新しい監査は要らない。
 
 ### 7.1 マスタ
 
@@ -482,7 +484,7 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 | API | 本文 | 応答 |
 | --- | --- | --- |
 | `POST /api/encounters/{encounterId}/prescriptions` | `requestId`、`patientId`、`dispensing`（省略で `outside`）、`copyFromVersionId`（任意） | 201：`prescriptionId`、`revision`。6.2・6.4 |
-| `PUT /api/prescriptions/{prescriptionId}/draft` | `patientId`、`encounterId`、`expectedRevision`、`dispensing`、`lines`（下） | 200：`revision`、`lastDraftedAt`、`normalized`（全角を直した量・日数の文字列を行ごとに。REQ-402 の12） |
+| `PUT /api/prescriptions/{prescriptionId}/draft` | `patientId`、`encounterId`、`expectedRevision`、`dispensing`、`lines`（下） | 200：`revision`、`lastDraftedAt`、`normalized`（全角を直した量・日数の文字列を行ごとに。REQ-402 の12）、`review`（保存した `revision` のもの。7.3 と同じ形）、`availability`（行ごとに。`lineNo` と 7.3 の値） |
 | `POST /api/prescriptions/{prescriptionId}/finalize` | `requestId`、`patientId`、`encounterId`、`expectedRevision`、`acknowledgedNoteLines` | 200：`prescriptionId`、`versionId`、`versionNumber`、`finalizedAt`、`encounterStatus` |
 | `POST /api/prescriptions/{prescriptionId}/discard` | `patientId`、`encounterId`、`expectedRevision` | 200 |
 
@@ -506,15 +508,21 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 
 ### 7.3 受付の処方の一覧
 
-`GET /api/encounters/{encounterId}/prescriptions`（記録の一覧と同じ形）：
+`GET /api/encounters/{encounterId}/prescriptions`（記録の一覧と同じ形）：応答の先頭に `encounterId`・`patientId` を置き、その下に次の配列を置く。`encounterId`・`patientId` は `IEncounterDirectory.GetAsync` で読んだ受付の値（6.1 で正とするもの）。今の記録の一覧（`RecordsEndpoints.ListAsync`）が既に先頭に返している形にそろえる（画面が、遅れた応答やサーバーの誤りを開いた受付と照らすため。#442 の問い1）。
 
 | 配列 | 1件 |
 | --- | --- |
-| `finalized` | `prescriptionId`、`versionId`、`versionNumber`、`author`・`finalizedBy`（`staffId`・`displayName`）、`finalizedAt`、`copiedFromVersionId`、`dispensing`、`lines`（下）、`acknowledgedNoteLines` |
-| `myDrafts` | `prescriptionId`、`versionNumber`、`revision`、`lastDraftedAt`、`copiedFromVersionId`、`dispensing`、`complete`、`lines`、`review`（下） |
+| `finalized` | `prescriptionId`、`versionId`、`versionNumber`、`author`・`finalizedBy`（`staffId`・`displayName`）、`finalizedAt`、`copiedFrom`（下）、`dispensing`、`lines`（下）、`acknowledgedNoteLines` |
+| `myDrafts` | `prescriptionId`、`versionNumber`、`revision`、`lastDraftedAt`、`copiedFrom`（下。元の `lines` も含む）、`dispensing`、`complete`、`lines`、`review`（下） |
 | `otherDrafts` | `prescriptionId`、`author`（中身を返さない。REQ-302 の4 と同じ） |
 
 `lines` の1件（読み）：書いた値（7.2 と同じ形。量は保存した文字列ではなく正規の10進の表記）に加えて、`drugName`、`drugSource`・`drugVersion`、`usageName`、`usageSource`・`usageVersion`、`unitLabel`、`availability`（`ok`・`drug-unavailable`・`usage-unavailable`・`release-outdated`。下書きと写す元の候補の行にだけ付け、確定した版の行には付けない）。
+
+`copiedFrom`（写した元の要約。写していなければ `null`。#442 の問い3）：`versionId`、`versionNumber`、`finalizedAt`、`finalizedBy`（`staffId`・`displayName`）、`dispensing`。`myDrafts` の `copiedFrom` にだけ、元の版の `lines`（`finalized` の行と同じ形。`availability` は付けない）を足す。
+
+- 写した元は、複合の外部キー `(tenant_id, copied_from_version_id, patient_id)`（3.4・5.3）で同じ患者の版に限られる。同じ一覧の読み（`OpenAsync` を通した後）で返すので、別の患者の情報が混ざる道はない。
+- 元の行を下書きの一覧に付ける理由：写す元の候補（7.4）から引く形では、元が候補の上限（20件）より古いときと、REQ-405 の後に元が訂正・取消されたときに引けない。元の版は変わらない（REQ-403 の5）ので、下書きに付ければいつでも同じものを見比べられる。下書きは1受付に数件で行も少なく、応答の重さは問題にならない。
+- `finalized` の側は要約だけにする（行まで付けると、版を辿る閲覧（REQ-405 の後）と役目が重なる）。
 
 `review`（確定前の確認に使う。REQ-404 の5、REQ-402 の14。サーバーが 4.4 の規則で作り、画面は計算しない）：行ごとに
 
@@ -524,11 +532,13 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 - `noteHasQuantity`：補足に量が書かれている（4.5）
 - `blocking`：確定を止める理由の一覧（`incomplete`・`master-entry-unavailable`）
 
+`review` は一覧と保存の応答（7.2）で同じ関数（4.4 の `DoseRules` の結果）から作り、別の計算をしない。
+
 確定の要求の `expectedRevision` に、この `review` を読んだときの `revision` を入れる（医師が見た確認の一覧と確定した中身が同じであることを `revision` と `content_id` で保つ）。
 
 ### 7.4 写す元の候補と前回の処方
 
-`GET /api/encounters/{encounterId}/prescription-sources?limit=`：受付の患者の、今の確定版（`CurrentFinalizedVersions`）を新しい順に（上限20）。項目は 7.3 の `finalized` と同じで、各行に `availability` を付ける（写したときに印が付くかを前もって見せる）。この受付の処方も含む。訂正済み・取消の版は出さない（REQ-403 の6。REQ-405 の後、履歴として出すときは別の項目にし、写す操作の対象にしない）。
+`GET /api/encounters/{encounterId}/prescription-sources?limit=`：受付の患者の、今の確定版（`CurrentFinalizedVersions`）を新しい順に（上限20）。応答の先頭に、7.3 と同じく `encounterId`・`patientId`（受付から決めた値）を置く（#442 の問い1）。項目は 7.3 の `finalized` と同じ（`copiedFrom` も要約だけで、元の `lines` は付けない）で、各行に `availability` を付ける（写したときに印が付くかを前もって見せる）。この受付の処方も含む。訂正済み・取消の版は出さない（REQ-403 の6。REQ-405 の後、履歴として出すときは別の項目にし、写す操作の対象にしない）。
 
 前回の処方の一覧（REQ-302 の5）は、#424 の時系列に `IPatientTimelineSource` で足す（4.2。12節の P-5）。項目は今の確定版だけで、訂正済み・取消は印つき（#424 の引き継ぎの受入条件）。
 
@@ -679,4 +689,4 @@ API（受入条件ごと）：
 
 ## 14. 画面と操作の流れ
 
-`docs/specs/prescriptions-ui.md` に書いた（診察画面の中の「処方」の面、写す元の選び方、量と基準の見せ方、確定の確かめ、記録の確定との関係の見せ方）。画面が要るのにこの設計メモで受けていないものは、その 11節の「architect への問い」に並べた。
+`docs/specs/prescriptions-ui.md` に書いた（診察画面の中の「処方」の面、写す元の選び方、量と基準の見せ方、確定の確かめ、記録の確定との関係の見せ方）。画面が要るのにこの設計メモで受けていなかったものは、その 11節の「architect への問い」に並べ、4つとも 7〜7.4 で受けた（#442 の確かめ。問い4はサーバーを変えない決着）。
