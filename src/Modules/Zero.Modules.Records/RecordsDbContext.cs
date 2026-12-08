@@ -40,6 +40,10 @@ internal sealed class RecordsDbContext : TenantScopedDbContext
 
     public DbSet<RecordVersionRow> Versions => Set<RecordVersionRow>();
 
+    public DbSet<RecordVoidingRow> Voidings => Set<RecordVoidingRow>();
+
+    public DbSet<RecordDraftDiscardRow> Discards => Set<RecordDraftDiscardRow>();
+
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", RecordsModule.Schema))
@@ -75,7 +79,9 @@ internal sealed class RecordsDbContext : TenantScopedDbContext
             entity.Property(x => x.Id).ValueGeneratedNever();
             entity.HasAlternateKey(x => new { x.TenantId, x.Id });
             entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.PatientId });
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.PatientId, x.Author }); // 取消・下書き・版の書き手の外部キーの参照先（record-corrections.md 5.3）
             entity.HasIndex(x => new { x.TenantId, x.Author, x.CreateRequestId }).IsUnique();
+            // 書き直しの元（record-corrections.md 5.2）。CHECK・取消の行への複合の外部キー・所有者のトリガーは移行の SQL にある（EF のモデルには出ない）。
             entity.HasIndex(x => new { x.TenantId, x.EncounterId });
         });
 
@@ -90,7 +96,9 @@ internal sealed class RecordsDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_record_draft_fields",
                     $"{FieldChecks("subjective")} AND {FieldChecks("objective")} AND {FieldChecks("assessment")} AND {FieldChecks("plan")}");
             });
-            entity.HasKey(x => new { x.TenantId, x.RecordId, x.VersionNumber });
+            // 試みの番号を主キーに入れる（破棄の後に同じ版の訂正をやり直す。record-corrections.md 3.3・5.2）。試み・訂正の元・理由・作成の冪等キーの
+            // CHECK と外部キー（前の試みの破棄、一つ前の版、書き手）は移行の SQL にある。
+            entity.HasKey(x => new { x.TenantId, x.RecordId, x.VersionNumber, x.AttemptNumber });
             entity.HasOne<ClinicalRecordRow>().WithMany()
                 .HasForeignKey(x => new { x.TenantId, x.RecordId, x.PatientId })
                 .HasPrincipalKey(r => new { r.TenantId, r.Id, r.PatientId })
@@ -131,6 +139,7 @@ internal sealed class RecordsDbContext : TenantScopedDbContext
             entity.Property(x => x.Id).ValueGeneratedNever();
             entity.HasAlternateKey(x => new { x.TenantId, x.Id });
             entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.RecordId });
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.RecordId, x.VersionNumber }); // 版の番号まで含めた参照先（record-corrections.md 5.2）
             entity.HasIndex(x => new { x.TenantId, x.RecordId, x.VersionNumber }).IsUnique(); // REQ-320 の5
             entity.HasIndex(x => new { x.TenantId, x.FinalizedBy, x.FinalizeRequestId }).IsUnique(); // 確定の冪等キー（ADR-0012）
             entity.HasOne<ClinicalRecordRow>().WithMany()
@@ -142,6 +151,19 @@ internal sealed class RecordsDbContext : TenantScopedDbContext
                 .HasPrincipalKey(v => new { v.TenantId, v.Id, v.RecordId })
                 .IsRequired(false)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // 取消と下書きの破棄（record-corrections.md 5.3、ADR-0037）。追記だけ。CHECK・外部キー・所有者のトリガーは移行の SQL にある。
+        modelBuilder.Entity<RecordVoidingRow>(entity =>
+        {
+            entity.ToTable("record_voiding");
+            entity.HasKey(x => new { x.TenantId, x.RecordId });
+        });
+
+        modelBuilder.Entity<RecordDraftDiscardRow>(entity =>
+        {
+            entity.ToTable("record_draft_discard");
+            entity.HasKey(x => new { x.TenantId, x.RecordId, x.VersionNumber, x.AttemptNumber });
         });
     }
 }
@@ -167,6 +189,12 @@ internal sealed class ClinicalRecordRow : ITenantScoped
     public DateTimeOffset CreatedAt { get; set; }
 
     public Guid CreateRequestId { get; set; }
+
+    /// <summary>書き直しの写す元の記録（取消した記録。record-corrections.md 5.2）。書き直しでなければ null。</summary>
+    public RecordId? RewriteOfRecordId { get; set; }
+
+    /// <summary>写す元の記録の患者（この記録の患者とは違う。DB の CHECK）。</summary>
+    public PatientId? RewriteOfPatientId { get; set; }
 }
 
 /// <summary>下書き（版ごとに1行）。確定した後は保存を受け付けない（アプリが 409）。正式な内容は確定した版の表だけにある。</summary>
@@ -178,6 +206,23 @@ internal sealed class RecordDraftRow : ITenantScoped
 
     /// <summary>この下書きが確定するとなる版の番号。</summary>
     public int VersionNumber { get; set; }
+
+    /// <summary>同じ版の下書きの試みの番号（破棄の後のやり直しで1つ増える。record-corrections.md 3.3）。</summary>
+    public short AttemptNumber { get; set; } = 1;
+
+    /// <summary>前の試み（破棄の行を指す）。試み1は null。</summary>
+    public short? PreviousAttemptNumber { get; set; }
+
+    /// <summary>訂正の下書きの元の版（一つ前の版）。版1は null。</summary>
+    public RecordVersionId? BaseVersionId { get; set; }
+
+    public int? BaseVersionNumber { get; set; }
+
+    /// <summary>訂正の理由（版2以降だけ。下書きでは空を許す）。</summary>
+    public string? CorrectionReason { get; set; }
+
+    /// <summary>訂正の下書きの作成の冪等キー（版2以降だけ）。</summary>
+    public Guid? CreateRequestId { get; set; }
 
     public PatientId PatientId { get; set; }
 
@@ -218,6 +263,9 @@ internal sealed class RecordVersionRow : ITenantScoped
 
     public RecordVersionId? SupersedesVersionId { get; set; }
 
+    /// <summary>置き換えた版の番号（一つ前だけ。record-corrections.md 5.2）。</summary>
+    public int? SupersedesVersionNumber { get; set; }
+
     public string? CorrectionReason { get; set; }
 
     public required string Subjective { get; set; }
@@ -246,6 +294,55 @@ internal sealed class RecordVersionRow : ITenantScoped
     public int FinalizedFromRevision { get; set; }
 
     public Guid FinalizeRequestId { get; set; }
+}
+
+/// <summary>記録の取消（記録ごとに1行、追記だけ。REQ-323、record-corrections.md 5.3）。</summary>
+internal sealed class RecordVoidingRow : ITenantScoped
+{
+    public TenantId TenantId { get; private set; }
+
+    public RecordId RecordId { get; set; }
+
+    public PatientId PatientId { get; set; }
+
+    /// <summary>記録の書き手の写し（取消した職員はこの職員だけ。DB の CHECK）。</summary>
+    public StaffId Author { get; set; }
+
+    /// <summary>取消したときの最新の版。</summary>
+    public RecordVersionId VoidedVersionId { get; set; }
+
+    public int VoidedVersionNumber { get; set; }
+
+    public required string Reason { get; set; }
+
+    public StaffId VoidedBy { get; set; }
+
+    /// <summary>取消した時刻（DB の now()）。</summary>
+    public DateTimeOffset VoidedAt { get; set; }
+
+    public Guid VoidRequestId { get; set; }
+}
+
+/// <summary>下書きの破棄（試みごとに1行、追記だけ。record-corrections.md 5.3）。下書きの行は消さない・変えない。</summary>
+internal sealed class RecordDraftDiscardRow : ITenantScoped
+{
+    public TenantId TenantId { get; private set; }
+
+    public RecordId RecordId { get; set; }
+
+    public int VersionNumber { get; set; }
+
+    public short AttemptNumber { get; set; }
+
+    public PatientId PatientId { get; set; }
+
+    public StaffId Author { get; set; }
+
+    public required string Reason { get; set; }
+
+    public StaffId DiscardedBy { get; set; }
+
+    public DateTimeOffset DiscardedAt { get; set; }
 }
 
 /// <summary>記録の文脈・種類の符号（visit-flow.md 5.2節）。DB の CHECK と同じ一覧。</summary>

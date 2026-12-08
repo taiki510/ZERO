@@ -10,11 +10,10 @@ import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
 import { Notice } from '../patients/ui'
 import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
+import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
 import {
   fetchRecordHistory,
   noHistoryFilter,
-  soapFields,
-  soapLabels,
   type HistoryFilter,
   type HistoryProfession,
   type HistoryRecordType,
@@ -133,6 +132,10 @@ export function HistoryScreen({ patient, accessReason }: Props) {
           診療の日（まで）
           <input type="date" value={draftFilter.to} onChange={(e) => setDraftFilter({ ...draftFilter, to: e.target.value })} />
         </label>
+        <label>
+          <input type="checkbox" checked={draftFilter.includeVoided === true} onChange={(e) => setDraftFilter({ ...draftFilter, includeVoided: e.target.checked })} />
+          取消を表示
+        </label>
         <button type="submit" className="primary">
           絞り込む
         </button>
@@ -159,12 +162,12 @@ export function HistoryScreen({ patient, accessReason }: Props) {
           </button>
         </>
       )}
-      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} />}
+      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} />}
     </section>
   )
 }
 
-function HistoryList({ history, appliedText }: { history: RecordHistory; appliedText: string | null }) {
+function HistoryList({ history, appliedText, patient, accessReason }: { history: RecordHistory; appliedText: string | null; patient: PatientDetail; accessReason: string | null }) {
   return (
     <>
       {history.otherDrafts.length > 0 && (
@@ -178,7 +181,7 @@ function HistoryList({ history, appliedText }: { history: RecordHistory; applied
         <ol className="history-list" aria-label="記録（診療の日時の新しい順）">
           {history.records.map((row) => (
             <li key={`${row.recordId}:${row.versionId ?? 'draft'}`}>
-              <HistoryItem row={row} />
+              <HistoryItem row={row} patient={patient} accessReason={accessReason} />
             </li>
           ))}
         </ol>
@@ -188,24 +191,38 @@ function HistoryList({ history, appliedText }: { history: RecordHistory; applied
   )
 }
 
-function HistoryItem({ row }: { row: HistoryRow }) {
+function statusLabel(row: HistoryRow): string {
+  if (row.status === 'draft') return row.versionNumber >= 2 ? `訂正の下書き（第${row.versionNumber}版・あなたの下書き・未確定）` : '下書き（あなたの下書き・未確定）'
+  if (row.voiding !== null) return `取消（取消：${staffName(row.voiding.voidedBy)} ${formatDateTime(row.voiding.voidedAt)}　理由：${row.voiding.reason}）`
+  return row.versionNumber >= 2 ? `訂正あり（第${row.versionNumber}版）` : '確定'
+}
+
+function HistoryItem({ row, patient, accessReason }: { row: HistoryRow; patient: PatientDetail; accessReason: string | null }) {
   const draft = row.status === 'draft'
+  const [versionsOpen, setVersionsOpen] = useState(false)
   return (
-    <article className={draft ? 'finalized-record history-draft' : 'finalized-record'} data-record-id={row.recordId} data-patient-id={row.patientId} data-version-id={row.versionId ?? ''}>
+    <article
+      className={draft ? 'finalized-record history-draft' : row.voiding !== null ? 'finalized-record voided' : 'finalized-record'}
+      data-record-id={row.recordId}
+      data-patient-id={row.patientId}
+      data-version-id={row.versionId ?? ''}
+    >
       <h3>
         診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels[row.recordType]}　
-        <span className="history-status">{draft ? '下書き（あなたの下書き・未確定）' : '確定'}</span>
+        <span className="history-status">{statusLabel(row)}</span>
+        {row.rewriteOf !== null && '　書き直し（取消した記録から写した）'}
       </h3>
       <p>
         書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）
         {row.finalizedBy !== null && row.finalizedAt !== null && <>　確定：{staffName(row.finalizedBy)} {formatDateTime(row.finalizedAt)}</>}
       </p>
-      {soapFields.map((f) => (
-        <div key={f}>
-          <h4>{soapLabels[f]}</h4>
-          <p className="soap-text">{row[f] === '' ? '（空）' : row[f]}</p>
-        </div>
-      ))}
+      {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} /> : <SoapView soap={row} />}
+      {!draft && (row.versionNumber >= 2 || row.voiding !== null) && (
+        <button type="button" aria-expanded={versionsOpen} onClick={() => setVersionsOpen((o) => !o)}>
+          古い版を見る
+        </button>
+      )}
+      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} />}
     </article>
   )
 }

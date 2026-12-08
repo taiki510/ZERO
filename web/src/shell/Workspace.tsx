@@ -758,6 +758,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 canPrescribe={can(PERM.prescription)}
                 allergyText={allergyLine(allergy.view)}
                 onRereadAllergy={() => rereadAllergy('R2')}
+                accessReason={opened.ref.accessReason}
                 background={
                   <MedicalSectionView
                     who={{ patientId: opened.ref.patientId, name: opened.detail.name, patientNumber: opened.detail.patientNumber, accessReason: opened.ref.accessReason }}

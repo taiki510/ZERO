@@ -131,7 +131,7 @@ namespace Zero.Modules.Reception.Migrations
 
                             t.HasCheckConstraint("ck_appointment_event_cancel_reason_kind_presence", "(cause = 'cancelled') = (cancel_reason_kind IS NOT NULL)");
 
-                            t.HasCheckConstraint("ck_appointment_event_cause", "(from_status IS NULL AND cause = 'created' AND to_status = 'booked') OR (from_status IS NOT NULL AND (cause, from_status, to_status) IN (('arrived', 'booked', 'arrived'), ('cancelled', 'booked', 'cancelled'), ('changed', 'booked', 'booked'), ('encounter_cancelled', 'arrived', 'booked'), ('fulfilled', 'arrived', 'fulfilled'), ('marked_noshow', 'booked', 'noshow'), ('noshow_reverted', 'noshow', 'booked')))");
+                            t.HasCheckConstraint("ck_appointment_event_cause", "(from_status IS NULL AND cause = 'created' AND to_status = 'booked') OR (from_status IS NOT NULL AND (cause, from_status, to_status) IN (('arrived', 'booked', 'arrived'), ('cancelled', 'booked', 'cancelled'), ('changed', 'booked', 'booked'), ('encounter_cancelled', 'arrived', 'booked'), ('encounter_cancelled', 'fulfilled', 'booked'), ('fulfilled', 'arrived', 'fulfilled'), ('marked_noshow', 'booked', 'noshow'), ('noshow_reverted', 'noshow', 'booked')))");
 
                             t.HasCheckConstraint("ck_appointment_event_duration", "duration_minutes BETWEEN 5 AND 480");
 

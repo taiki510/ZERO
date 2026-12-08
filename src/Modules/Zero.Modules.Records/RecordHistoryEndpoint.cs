@@ -43,7 +43,7 @@ internal static partial class RecordsEndpoints
         Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 
     private static async Task<IResult> HistoryAsync(
-        PatientId patientId, string? accessReason, string? profession, string? recordType, string? from, string? to,
+        PatientId patientId, string? accessReason, string? profession, string? recordType, string? from, string? to, string? includeVoided,
         RecordStore store, IPatientDirectory patients, IPatientVisitInfo visit, IStaffDirectory staffDirectory, IPatientAccessAudit access,
         IUnitOfWork unitOfWork, CancellationToken ct)
     {
@@ -65,6 +65,21 @@ internal static partial class RecordsEndpoints
         {
             await unitOfWork.RollbackAsync(ct);
             return HistoryInvalid("recordType", "記録の種類の指定が正しくありません");
+        }
+
+        // 取消した記録を出すか（既定は出さない。record-corrections.md 7.4、REQ-323 の2）。
+        bool withVoided;
+        switch (includeVoided)
+        {
+            case null or "false":
+                withVoided = false;
+                break;
+            case "true":
+                withVoided = true;
+                break;
+            default:
+                await unitOfWork.RollbackAsync(ct);
+                return HistoryInvalid("includeVoided", "取消を表示するかの指定が正しくありません");
         }
 
         DateOnly? fromDate = null;
@@ -115,10 +130,12 @@ internal static partial class RecordsEndpoints
             && (recordType is null || r.RecordType == recordType) && (profession is null || p == profession)).ToList();
         var ids = records.Select(r => r.Id).ToList();
         var versions = await store.Db.Versions.AsNoTracking().Where(v => v.PatientId == patientId && ids.Contains(v.RecordId)).ToListAsync(ct);
-        var drafts = await store.Db.Drafts.AsNoTracking().Where(d => d.PatientId == patientId && ids.Contains(d.RecordId) && d.FinalizedVersionId == null).ToListAsync(ct);
+        var drafts = await store.LiveDrafts.Where(d => d.PatientId == patientId && ids.Contains(d.RecordId)).ToListAsync(ct);
+        var voidings = await store.Db.Voidings.AsNoTracking().Where(x => x.PatientId == patientId && ids.Contains(x.RecordId)).ToListAsync(ct);
         var names = await StaffRefsAsync(
             staffDirectory,
-            records.Select(r => r.Author).Concat(drafts.Select(d => d.Author)).Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy })),
+            records.Select(r => r.Author).Concat(drafts.Select(d => d.Author)).Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }))
+                .Concat(voidings.Select(x => x.VoidedBy)),
             ct);
 
         var fromAt = fromDate is { } a ? RecordStore.StartOfServiceDate(a) : (DateTimeOffset?)null;
@@ -131,9 +148,18 @@ internal static partial class RecordsEndpoints
         {
             var typeCode = record.RecordType;
             var professionCode = RecordKinds.ProfessionByType[typeCode];
+            var voiding = voidings.SingleOrDefault(x => x.RecordId == record.Id);
+            if (voiding is not null && !withVoided)
+            {
+                // 取消した記録は既定では出さない（別の患者の内容でありうるので、普通の記録として出さない。REQ-323 の2）。
+                continue;
+            }
+
+            // 写した元は記録の ID だけ（写した元の患者は返さない。7.4）。
+            var rewriteOf = record.RewriteOfRecordId is { } src ? new { recordId = src.Value } : null;
             if (versions.Where(v => v.RecordId == record.Id).MaxBy(v => v.VersionNumber) is { } v && InPeriod(v.ClinicalAt))
             {
-                // 各記録の最新の確定した版だけ（訂正の印・古い版は #422。REQ-302 の3）。
+                // 各記録の最新の確定した版だけ。versionNumber が2以上なら画面が「訂正あり（第N版）」を出し、古い版は版の一覧から開く（REQ-302 の3、#422）。
                 rows.Add((v.ClinicalAt, record.Id.Value, new
                 {
                     patientId = record.PatientId.Value,
@@ -152,6 +178,8 @@ internal static partial class RecordsEndpoints
                     objective = v.Objective,
                     assessment = v.Assessment,
                     plan = v.Plan,
+                    voiding = voiding is null ? null : new { voidedBy = names(voiding.VoidedBy), voidedAt = voiding.VoidedAt, reason = voiding.Reason },
+                    rewriteOf,
                 }));
             }
 
@@ -182,6 +210,8 @@ internal static partial class RecordsEndpoints
                         objective = d.Objective,
                         assessment = d.Assessment,
                         plan = d.Plan,
+                        voiding = (object?)null,
+                        rewriteOf,
                     }));
                 }
                 else

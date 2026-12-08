@@ -88,6 +88,10 @@ internal static class DatabasePrivilegeManifest
         ["records.clinical_record"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.record_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         ["records.record_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #422（docs/specs/record-corrections.md 5.1節、ADR-0037）。取消と下書きの破棄は行を足すだけ（SELECT・INSERT。下書きは消さず、破棄の行を足す）。
+        // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
+        ["records.record_voiding"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["records.record_draft_discard"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #421（docs/specs/prescriptions.md 5.1節、ADR-0036）。マスタは SELECT だけ（読み込みは所有者の接続。版の行は所有者も書き換えられない）。
         // 処方・中身・行・時点ごとの量・確定した版は追記だけ（SELECT・INSERT。確定した処方を書き換え・削除させない。REQ-404 の2）。下書きは UPDATE まで（DELETE は与えない）。
         // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。

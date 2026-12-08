@@ -565,6 +565,21 @@ fieldset.form-row > legend.label {
   padding: 0 0.5rem;
 }
 
+/* 画面C1・D1：見出し・対象の患者から［やめる］［実行］までを1画面に収める。足りない分は中身の枠だけを縮め、枠の中でスクロールさせる（#422 の画面の確認）。 */
+.dialog-fit {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog-fit > * {
+  flex-shrink: 0;
+}
+
+.dialog-fit > .confirm-content {
+  flex: 0 1 auto;
+  min-height: 5rem;
+}
+
 .conflict-columns {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -778,4 +793,71 @@ fieldset.form-row > legend.label {
 .history-applied {
   margin: 0.5rem 0;
   font-weight: bold;
+}
+
+/* ---- 記録の訂正・取消・書き直し・版（#422。docs/specs/record-corrections.md 16.3） ---- */
+
+/* 取消・訂正済みは灰系の背景と本文の上の帯で示す。打ち消し線は使わない（ui-guidelines 4節）。 */
+.finalized-record.voided,
+.voided-content,
+.old-version {
+  background: #ececec;
+}
+
+.voided-band,
+.version-band {
+  margin: 0.25rem 0;
+  padding: 0.25rem 0.5rem;
+  border-left: 4px solid #555;
+  background: #ddd;
+  font-weight: bold;
+}
+
+/* 訂正の下書きの元の版：入力欄と形を変え、灰系・読むだけで出す（16.4）。 */
+.base-version {
+  margin: 0.5rem 0;
+  padding: 0.25rem 0.5rem;
+  background: #ececec;
+  border: 1px solid #888;
+}
+
+.versions-panel,
+.rewrite-panel {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #444;
+}
+
+.versions-table,
+.rewrite-sources {
+  border-collapse: collapse;
+}
+
+.versions-table th,
+.versions-table td,
+.rewrite-sources th,
+.rewrite-sources td {
+  border: 1px solid #888;
+  padding: 0.125rem 0.375rem;
+  text-align: left;
+}
+
+.rewrite-chosen {
+  margin-top: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-left: 4px solid #8a6d00;
+}
+
+/* 受付一覧の「要対応：記録はすべて取消」（注意の枠。赤は使わない。UI-8-4）。 */
+.attention-mark {
+  display: block;
+  margin-top: 0.125rem;
+  padding: 0 0.25rem;
+  border: 2px solid #8a6d00;
+  font-size: 0.875rem;
+}
+
+.reason-field textarea {
+  width: 100%;
+  font: inherit;
 }

@@ -56,13 +56,15 @@ const rejectionLabels: Record<NonNullable<BillingView['rejectionCategory']>, str
 }
 
 /** 会計連携の列の文字と、注意の枠を付けるか（14.3節の表）。 */
-export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'>): { text: string; attention: boolean } {
+export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { readonly recordsAllVoided?: boolean }): { text: string; attention: boolean } {
   if (row.status === 'cancelled') return { text: '―', attention: false }
   // 診察終了より前の行は送れないので「未送信」と出さない（送るべき行と、まだ送れない行を見分ける）。
   if (row.status === 'accepted' || row.status === 'in_examination') return { text: '―（診察の後）', attention: false }
   const b = row.billing
   switch (b.status) {
     case 'not_submitted':
+      // 記録がすべて取消された「診察終了」の受付は送れない（409 no-finalized-record。record-corrections.md 16.9）。送るべき行と見分ける。
+      if (row.status === 'examination_finished' && row.recordsAllVoided === true) return { text: '送れない（確定した記録がない）', attention: false }
       if (b.previousAttemptNotDelivered) return { text: '要対応：未送信（前回は届かなかった）', attention: true }
       // 同じ日・同じ診療科の2つ目の受付：送り忘れの未送信と見分ける（HZ-107、billing-link.md 6.4節）。ZERO からは送れず、レセコンで直接扱う。
       return b.sameDayVisitSubmittedElsewhere ? { text: '未送信（同じ日・同じ診療科は別の受付で送信済み）', attention: false } : { text: '未送信', attention: false }
@@ -91,4 +93,25 @@ export function attentionSummary(rows: readonly Pick<EncounterRow, 'status' | 'b
   const total = rejected + unknown + notDelivered
   const parts = [rejected > 0 ? `拒否 ${rejected}` : null, unknown > 0 ? `不明 ${unknown}` : null, notDelivered > 0 ? `前回届かなかった ${notDelivered}` : null].filter((p) => p !== null)
   return parts.length === 0 ? `会計連携の要対応：${total}件` : `会計連携の要対応：${total}件（${parts.join('・')}）`
+}
+
+/**
+ * 画面R1 の［受付を取り消す］を押せるか（record-corrections.md 16.9 の表、6.6）。
+ * 「診察終了」は記録がすべて取消されているときだけ押せる。「会計待ち」は押せない（BL-5 #431）。
+ */
+export function canCancelEncounter(row: Pick<EncounterRow, 'status' | 'recordsAllVoided'>): boolean {
+  if (row.status === 'cancelled' || row.status === 'awaiting_billing') return false
+  if (row.status === 'examination_finished') return row.recordsAllVoided
+  return true
+}
+
+/** 画面R1 の操作の帯に出す、［受付を取り消す］の近くの文（16.9 の表）。出す文がなければ null。 */
+export function cancelHint(row: Pick<EncounterRow, 'status' | 'recordsAllVoided'>): string | null {
+  if (row.status === 'awaiting_billing') return '会計連携へ送った後のため、ここでは取り消せません（レセコンの側の受付の取消が要ります）'
+  if (row.status === 'examination_finished') {
+    return row.recordsAllVoided
+      ? 'この受付の医師の記録はすべて取消されています。処方が残っていなければ、来院していない患者の受付は取り消せます（記録の取消では処方は取消されません）'
+      : '記録があるため取り消せません'
+  }
+  return null
 }

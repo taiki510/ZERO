@@ -51,7 +51,7 @@ public static class ReceptionModule
     public static void EnsureDependenciesRegistered(IServiceProviderIsService services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        foreach (var type in new[] { typeof(IEncounterRecordPresence), typeof(IEncounterBillingStatusSource) })
+        foreach (var type in new[] { typeof(IEncounterRecordPresence), typeof(IEncounterBillingStatusSource), typeof(IEncounterRecordStateSource) })
         {
             if (!services.IsService(type))
             {

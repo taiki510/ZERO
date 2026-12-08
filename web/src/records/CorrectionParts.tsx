@@ -1,0 +1,409 @@
+// 記録の訂正・取消・下書きの破棄・書き直し・版の閲覧の画面の部品（#422。docs/specs/record-corrections.md 16節）。
+// 画面X（ExamScreen）と画面H（HistoryScreen）が使う。要求の patientId・encounterId は呼ぶ側が開いた受付の値だけを渡す（RC-1）。
+// 版・試み・revision は、操作したカードの値をそのまま送る（RC-2）。読んだ応答の patientId が開いている患者と違えば出さない（RC-3）。
+// 出し分けは表示の補助で、許可はサーバーが決める（ADR-0005）。
+import { useEffect, useRef, useState } from 'react'
+import { ForbiddenError, staffName, type AccessReason, type PatientDetail } from '../patients/api'
+import { useFailureText } from '../patients/env'
+import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
+import { ReasonDialog } from '../patients/ReasonDialog'
+import { Dialog, Notice } from '../patients/ui'
+import { formatDateTime } from './historyFormat'
+import { revealBelowHeader } from './reveal'
+import { blankReason, reasonMaxLength, versionBand, versionStatusText, voidingBand } from './correctionFormat'
+import {
+  fetchRewriteSources,
+  fetchVersion,
+  fetchVersions,
+  soapFields,
+  soapLabels,
+  type RecordVersions,
+  type RewriteSource,
+  type Soap,
+  type VersionContent,
+  type VersionRow,
+  type Voiding,
+} from './api'
+
+export function ReasonHint({ value }: { value: string }) {
+  const left = reasonMaxLength - value.length
+  return left < reasonMaxLength * 0.1 ? <p className="field-hint">あと {left} 文字</p> : null
+}
+
+export function SoapView({ soap }: { soap: Soap }) {
+  return (
+    <>
+      {soapFields.map((f) => (
+        <div key={f}>
+          <h5>{soapLabels[f]}</h5>
+          <p className="soap-text">{soap[f] === '' ? '（空）' : soap[f]}</p>
+        </div>
+      ))}
+    </>
+  )
+}
+
+/**
+ * 取消した記録の4欄（RC-5）。既定で畳み、［取消した内容を開く］で開く。開いた状態は覚えない（画面を開き直すと畳む）。
+ * 開いた中身の上に帯を出し、背景を灰系にする（打ち消し線は使わない）。
+ */
+export function VoidedContent({ voiding, soap }: { voiding: Voiding; soap: Soap }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="voided-record">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? '取消した内容を閉じる' : '取消した内容を開く'}
+      </button>
+      {open && (
+        <div className="voided-content">
+          <p className="voided-band">{voidingBand(voiding)}</p>
+          <SoapView soap={soap} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+type VersionsState =
+  | { kind: 'loading' }
+  | { kind: 'reason' }
+  | { kind: 'failed'; message: string }
+  | { kind: 'ok'; data: RecordVersions; reason: string | null }
+
+/**
+ * 段V1：版の一覧と、1つの版の中身（REQ-324 の1・2の前半。16.8）。開いた画面の accessReason をそのまま付ける。
+ * それでも 403 access-reason-required なら、開く理由を選ばせて読み直す（16.10。PR #449 のレビューの申し送り）。
+ */
+export function VersionsPanel({ recordId, patient, accessReason, onClose }: { recordId: string; patient: PatientDetail; accessReason: string | null; onClose: () => void }) {
+  const failure = useFailureText()
+  const [reason, setReason] = useState<string | null>(accessReason)
+  const [state, setState] = useState<VersionsState>({ kind: 'loading' })
+  const [opened, setOpened] = useState<{ versionId: string; content: VersionContent | null; message: string | null } | null>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    let live = true
+    fetchVersions(recordId, reason)
+      .then((r) => {
+        if (!live) return
+        if (!r.ok) {
+          setState({ kind: 'failed', message: '版の一覧を読み込めませんでした。' })
+          return
+        }
+        // 開いている患者と違う記録の版は出さない（RC-3）。
+        if (r.value.patientId !== patient.patientId || r.value.recordId !== recordId) {
+          setState({ kind: 'failed', message: '読み込めませんでした（開いている患者の記録ではありません）。' })
+          return
+        }
+        setState({ kind: 'ok', data: r.value, reason })
+      })
+      .catch((error: unknown) => {
+        if (!live) return
+        if (error instanceof ForbiddenError && error.reasonRequired) {
+          setState({ kind: 'reason' })
+          return
+        }
+        setState({ kind: 'failed', message: failure(error, '版の一覧を読み込めませんでした') })
+      })
+    return () => {
+      live = false
+    }
+  }, [recordId, reason, patient.patientId, failure])
+
+  useEffect(() => {
+    headingRef.current?.focus()
+  }, [])
+
+  const open = async (v: VersionRow, usedReason: string | null) => {
+    setOpened({ versionId: v.versionId, content: null, message: null })
+    try {
+      const r = await fetchVersion(recordId, v.versionId, usedReason)
+      if (!r.ok || r.value.patientId !== patient.patientId || r.value.versionId !== v.versionId) {
+        setOpened({ versionId: v.versionId, content: null, message: '読み込めませんでした。' })
+        return
+      }
+      setOpened({ versionId: v.versionId, content: r.value, message: null })
+    } catch (error) {
+      setOpened({ versionId: v.versionId, content: null, message: failure(error, '版を読み込めませんでした') })
+    }
+  }
+
+  return (
+    <section className="versions-panel" aria-labelledby={`versions-${recordId}`}>
+      <h5 id={`versions-${recordId}`} tabIndex={-1} ref={headingRef}>
+        版の一覧
+        {state.kind === 'ok' && `：記録（書いた職員：${staffName(state.data.author)}）`}
+        <button type="button" onClick={onClose}>
+          閉じる
+        </button>
+      </h5>
+      {state.kind === 'loading' && <p role="status">版の一覧を読み込んでいます…</p>}
+      {state.kind === 'failed' && state.message !== '' && <Notice kind="error">{state.message}</Notice>}
+      {state.kind === 'reason' && (
+        <ReasonDialog
+          identity={`患者ID ${formatPatientNumber(patient.patientNumber)}　${patient.name}`}
+          onChoose={(r: AccessReason) => {
+            setState({ kind: 'loading' })
+            setReason(r)
+          }}
+          onCancel={onClose}
+        />
+      )}
+      {state.kind === 'ok' && (
+        <>
+          {state.data.voiding !== null && <p className="voided-band">{voidingBand(state.data.voiding)}</p>}
+          <table className="versions-table">
+            <thead>
+              <tr>
+                <th scope="col">版</th>
+                <th scope="col">状態</th>
+                <th scope="col">確定</th>
+                <th scope="col">訂正の理由</th>
+                <th scope="col">
+                  <span className="visually-hidden">操作</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {state.data.versions.map((v) => (
+                <tr key={v.versionId}>
+                  <td>第{v.versionNumber}版</td>
+                  <td>{versionStatusText(v, state.data.versions)}</td>
+                  <td>
+                    {staffName(v.finalizedBy)} {formatDateTime(v.finalizedAt)}
+                  </td>
+                  <td>{v.correctionReason ?? '―'}</td>
+                  <td>
+                    <button type="button" onClick={() => void open(v, state.reason)}>
+                      この版を開く
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {opened !== null && (
+            <div className={opened.content?.status === 'current' ? 'version-content' : 'version-content old-version'}>
+              {opened.message !== null && <Notice kind="error">{opened.message}</Notice>}
+              {opened.content === null && opened.message === null && <p role="status">版を読み込んでいます…</p>}
+              {opened.content !== null && (
+                <>
+                  <p className="version-band">{versionBand(opened.content, state.data.versions)}</p>
+                  <p>診療の日時 {formatDateTime(opened.content.clinicalAt)}</p>
+                  <SoapView soap={opened.content} />
+                </>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+/** 確かめの画面の見出しに出す、対象の患者の1行（RC-4）。 */
+export function PatientLine({ patient }: { patient: PatientDetail }) {
+  return (
+    <p>
+      患者ID {formatPatientNumber(patient.patientNumber)}　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
+    </p>
+  )
+}
+
+/** 理由の欄（取消・破棄・訂正）。Enter では送らない。 */
+export function ReasonField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="reason-field">
+      <label htmlFor={id}>{label}（500文字まで）</label>
+      <textarea id={id} rows={2} value={value} maxLength={reasonMaxLength} onChange={(e) => onChange(e.target.value)} />
+      <ReasonHint value={value} />
+    </div>
+  )
+}
+
+type Sources = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ok'; items: readonly RewriteSource[] }
+
+/**
+ * 段W1：書き直しの写す元を選ぶ（REQ-323 の4。16.7）。候補は開いたときにだけ読む（返した患者ごとに監査が残る）。
+ * 写す先（この受付の患者）と写す元（取消した記録の患者）は語を変えて別の行に出す（RC-6）。候補の中身（4欄）は出さない。
+ */
+export function RewritePanel({
+  encounterId,
+  patient,
+  encounterLine,
+  serviceDate,
+  sending,
+  onCopy,
+  onClose,
+}: {
+  encounterId: string
+  patient: PatientDetail
+  encounterLine: string
+  serviceDate: string
+  sending: boolean
+  onCopy: (recordId: string) => void
+  onClose: () => void
+}) {
+  const failure = useFailureText()
+  const [sources, setSources] = useState<Sources>({ kind: 'loading' })
+  const [selected, setSelected] = useState<string | null>(null)
+  const panelRef = useRef<HTMLElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const firstRowRef = useRef<HTMLInputElement>(null)
+
+  // 開いたら段まで画面を動かし（上に留めた患者の帯の陰に入れない）、読み込みの間は見出しにフォーカスを置く（16.7）。
+  useEffect(() => {
+    revealBelowHeader(panelRef.current)
+    headingRef.current?.focus({ preventScroll: true })
+  }, [])
+  // 候補が出たら、最初のフォーカスは一覧の1行目（16.7）。候補がない・読めないときは見出しのまま（文を読ませる）。
+  const loadedWithItems = sources.kind === 'ok' && sources.items.length > 0
+  useEffect(() => {
+    if (loadedWithItems) firstRowRef.current?.focus({ preventScroll: true })
+  }, [loadedWithItems])
+
+  useEffect(() => {
+    let live = true
+    fetchRewriteSources(encounterId)
+      .then((r) => {
+        if (!live) return
+        if (!r.ok) {
+          setSources({ kind: 'failed', message: '書き直しの候補を読み込めませんでした。' })
+          return
+        }
+        // 応答の受付・患者が、この画面の受付・患者と違えば使わない（RC-3）。
+        if (r.value.encounterId !== encounterId || r.value.patientId !== patient.patientId) {
+          setSources({ kind: 'failed', message: '書き直しの候補を読み込めませんでした（この受付の応答ではありません）。' })
+          return
+        }
+        setSources({ kind: 'ok', items: r.value.items })
+        setSelected(r.value.items[0]?.recordId ?? null)
+      })
+      .catch((error: unknown) => {
+        if (live) setSources({ kind: 'failed', message: failure(error, '書き直しの候補を読み込めませんでした') })
+      })
+    return () => {
+      live = false
+    }
+  }, [encounterId, patient.patientId, failure])
+
+  const chosen = sources.kind === 'ok' ? sources.items.find((i) => i.recordId === selected) : undefined
+  return (
+    <section className="rewrite-panel" aria-labelledby="rewrite-title" ref={panelRef}>
+      <h4 id="rewrite-title" tabIndex={-1} ref={headingRef}>
+        取消した記録から書き直す
+        <button type="button" onClick={onClose}>
+          やめる
+        </button>
+      </h4>
+      <p>
+        書き直す先（この受付）：患者ID {formatPatientNumber(patient.patientNumber)}　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
+        {encounterLine}
+      </p>
+      {sources.kind === 'loading' && <p role="status">候補を読み込んでいます…</p>}
+      {sources.kind === 'failed' && sources.message !== '' && <Notice kind="error">{sources.message}</Notice>}
+      {sources.kind === 'ok' && sources.items.length === 0 && (
+        <p>
+          この受付と同じ診療日（{serviceDate}）に、あなたが取消し、まだ書き直していない記録はありません。別の日に取消した記録は、ここでは書き直せません。
+        </p>
+      )}
+      {sources.kind === 'ok' && sources.items.length > 0 && (
+        <>
+          <p>あなたが取消し、まだ書き直していない記録（この受付と同じ診療日 {serviceDate} のものだけ）</p>
+          <table className="rewrite-sources">
+            <thead>
+              <tr>
+                <th scope="col">写す元の患者（取消した記録の患者）</th>
+                <th scope="col">診療の日時</th>
+                <th scope="col">取消の日時</th>
+                <th scope="col">取消の理由</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sources.items.map((i, index) => (
+                <tr key={i.recordId}>
+                  <td>
+                    <label>
+                      <input ref={index === 0 ? firstRowRef : undefined} type="radio" name="rewrite-source" checked={selected === i.recordId} onChange={() => setSelected(i.recordId)} />
+                      患者ID {formatPatientNumber(i.patient.patientNumber)} {i.patient.name}（{i.patient.nameKana}）{i.patient.birthDate}
+                    </label>
+                  </td>
+                  <td>{formatDateTime(i.clinicalAt)}</td>
+                  <td>{formatDateTime(i.voidedAt)}</td>
+                  <td>{i.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {chosen !== undefined && (
+            <div className="rewrite-chosen">
+              <p>
+                選んだ記録：患者ID {formatPatientNumber(chosen.patient.patientNumber)} {chosen.patient.name} さんの、{formatDateTime(chosen.clinicalAt)} の記録（
+                {formatDateTime(chosen.voidedAt)} 取消）
+              </p>
+              <p>
+                この記録の文章を、患者ID {formatPatientNumber(patient.patientNumber)} {patient.name} さんの新しい下書きに写します。写した下書きは、確かめて確定するまで記録になりません。写したことは両方の患者の記録に残ります。
+              </p>
+              <button type="button" className="primary" disabled={sending} onClick={() => onCopy(chosen.recordId)}>
+                この記録を写す
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+/** 理由つきの確かめのダイアログ（画面C1・D1）。理由が空の間は実行を押せず、押せない理由を欄の近くに出す（UI-5-7）。 */
+export function ReasonDialogFrame({
+  title,
+  patient,
+  lines,
+  reasonLabel,
+  actionLabel,
+  sendingLabel,
+  sending,
+  error,
+  onCancel,
+  onSubmit,
+  children,
+}: {
+  title: string
+  patient: PatientDetail
+  lines: readonly string[]
+  reasonLabel: string
+  actionLabel: string
+  sendingLabel: string
+  sending: boolean
+  error: string | null
+  onCancel: () => void
+  onSubmit: (reason: string) => void
+  children?: React.ReactNode
+}) {
+  const [reason, setReason] = useState('')
+  const blank = blankReason(reason)
+  return (
+    <Dialog title={title} onCancel={sending ? undefined : onCancel} focusTitle fit>
+      <PatientLine patient={patient} />
+      {lines.map((l) => (
+        <p key={l}>{l}</p>
+      ))}
+      {children}
+      {/* 最初のフォーカスは見出し（UI-5-4、16.5）。理由の欄に置くと、開いた直後に下へスクロールし、見出し・対象の患者が見えなくなる。 */}
+      <ReasonField id="dialog-reason" label={reasonLabel} value={reason} onChange={setReason} />
+      {blank && <p className="field-hint">理由を入れると［{actionLabel}］を押せます</p>}
+      {error !== null && <Notice kind="error">{error}</Notice>}
+      {sending && <p role="status">{sendingLabel}</p>}
+      <div className="dialog-actions">
+        <button type="button" disabled={sending} onClick={onCancel}>
+          やめる
+        </button>
+        <span className="spacer" />
+        <button type="button" className="danger" disabled={sending || blank} onClick={() => onSubmit(reason)}>
+          {actionLabel}
+        </button>
+      </div>
+    </Dialog>
+  )
+}

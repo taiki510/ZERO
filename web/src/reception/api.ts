@@ -97,6 +97,8 @@ export type EncounterRow = IdentityRow & {
   readonly attendingPhysician: StaffRef
   readonly visitKind: VisitKind
   readonly billing: BillingView
+  /** 記録がすべて取消された「診察終了」「会計待ち」の受付か（#422、record-corrections.md 7.5）。 */
+  readonly recordsAllVoided: boolean
   /** 予約から作った受付の予約（予約なしの受付は null。appointments.md 13.10）。 */
   readonly appointmentId: string | null
 }
@@ -124,6 +126,7 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     attendingPhysician: staffRef(r.attendingPhysician),
     visitKind: visitKind(r.visitKind),
     billing: parseBillingView(r.billing),
+    recordsAllVoided: r.recordsAllVoided === true,
     appointmentId: typeof r.appointmentId === 'string' ? r.appointmentId : null,
   }
 }

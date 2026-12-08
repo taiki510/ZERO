@@ -65,7 +65,27 @@ function soap(r: Record<string, unknown>): Soap {
   return { subjective: str(r.subjective, 'S'), objective: str(r.objective, 'O'), assessment: str(r.assessment, 'A'), plan: str(r.plan, 'P') }
 }
 
+/** 取消（record-corrections.md 7.2・7.3）。 */
+export type Voiding = { readonly voidedBy: StaffRef; readonly voidedAt: string; readonly reason: string }
+
+/** 書き直しの元（写した元の記録の ID と、その取消の時刻だけ。写した元の患者は返らない。7.2）。 */
+export type RewriteOf = { readonly recordId: string; readonly voidedAt: string | null }
+
+function voiding(value: unknown): Voiding | null {
+  if (value === null || value === undefined) return null
+  const r = rec(value)
+  return { voidedBy: staffRef(r.voidedBy), voidedAt: str(r.voidedAt, '取消の日時'), reason: str(r.reason, '取消の理由') }
+}
+
+function rewriteOf(value: unknown): RewriteOf | null {
+  if (value === null || value === undefined) return null
+  const r = rec(value)
+  return { recordId: str(r.recordId, '写した元の記録ID'), voidedAt: typeof r.voidedAt === 'string' ? r.voidedAt : null }
+}
+
 export type FinalizedVersion = Soap & {
+  readonly voiding: Voiding | null
+  readonly rewriteOf: RewriteOf | null
   readonly recordId: string
   readonly versionId: string
   readonly versionNumber: number
@@ -79,6 +99,12 @@ export type FinalizedVersion = Soap & {
 export type MyDraft = Soap & {
   readonly recordId: string
   readonly versionNumber: number
+  /** 下書きの試みの番号（破棄の本文に、このカードの値をそのまま送る。RC-2）。 */
+  readonly attemptNumber: number
+  /** 訂正の下書きの元の版（版1は null）。 */
+  readonly baseVersionId: string | null
+  readonly correctionReason: string | null
+  readonly rewriteOf: RewriteOf | null
   readonly revision: number
   readonly clinicalAt: string
   readonly clinicalAtOutsideServiceDate: boolean
@@ -113,6 +139,8 @@ export function fetchRecords(encounterId: string): Promise<ApiResult<EncounterRe
           finalizedBy: staffRef(f.finalizedBy),
           clinicalAt: str(f.clinicalAt, '診療の日時'),
           lastDraftedAt: str(f.lastDraftedAt, '記録を書いた日時'),
+          voiding: voiding(f.voiding),
+          rewriteOf: rewriteOf(f.rewriteOf),
         }
       }),
       myDrafts: list(r.myDrafts).map((x) => {
@@ -121,6 +149,10 @@ export function fetchRecords(encounterId: string): Promise<ApiResult<EncounterRe
           ...soap(d),
           recordId: str(d.recordId, '記録ID'),
           versionNumber: num(d.versionNumber, '版の番号'),
+          attemptNumber: typeof d.attemptNumber === 'number' ? num(d.attemptNumber, '試みの番号') : 1,
+          baseVersionId: typeof d.baseVersionId === 'string' ? d.baseVersionId : null,
+          correctionReason: typeof d.correctionReason === 'string' ? d.correctionReason : null,
+          rewriteOf: rewriteOf(d.rewriteOf),
           revision: num(d.revision, '下書きの版'),
           clinicalAt: str(d.clinicalAt, '診療の日時'),
           clinicalAtOutsideServiceDate: d.clinicalAtOutsideServiceDate === true,
@@ -152,16 +184,19 @@ export function startExamination(encounterId: string, patientId: PatientId): Pro
 
 export type Created = { readonly recordId: string; readonly revision: number }
 
-export function createRecord(encounterId: string, patientId: PatientId, requestId: string): Promise<ApiResult<Created>> {
+export function createRecord(encounterId: string, patientId: PatientId, requestId: string, rewriteOfRecordId?: string): Promise<ApiResult<Created>> {
   return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/records`, (v) => {
     const r = rec(v)
     return { recordId: str(r.recordId, '記録ID'), revision: num(r.revision, '下書きの版') }
-  }, { requestId, patientId, recordType: 'physician_soap' })
+  }, { requestId, patientId, recordType: 'physician_soap', ...(rewriteOfRecordId === undefined ? {} : { rewriteOfRecordId }) })
 }
 
 export type Saved = { readonly revision: number; readonly lastDraftedAt: string; readonly clinicalAtOutsideServiceDate: boolean }
 
-export function saveDraft(recordId: string, body: Soap & { patientId: PatientId; encounterId: string; expectedRevision: number; clinicalAt: string }): Promise<ApiResult<Saved>> {
+export function saveDraft(
+  recordId: string,
+  body: Soap & { patientId: PatientId; encounterId: string; expectedRevision: number; clinicalAt: string; correctionReason?: string },
+): Promise<ApiResult<Saved>> {
   return call('PUT', `/api/records/${encodeURIComponent(recordId)}/draft`, (v) => {
     const r = rec(v)
     return { revision: num(r.revision, '下書きの版'), lastDraftedAt: str(r.lastDraftedAt, '保存した時刻'), clinicalAtOutsideServiceDate: r.clinicalAtOutsideServiceDate === true }
@@ -175,6 +210,139 @@ export function finalizeRecord(recordId: string, body: { requestId: string; pati
     const r = rec(v)
     return { versionId: str(r.versionId, '版ID'), versionNumber: num(r.versionNumber, '版の番号'), finalizedAt: str(r.finalizedAt, '確定日時'), encounterStatus: encounterStatus(r.encounterStatus) }
   }, body)
+}
+
+// ---- 訂正・取消・破棄・書き直し・版（#422。docs/specs/record-corrections.md 7節） ----
+
+/** 訂正の下書きを作る（baseVersionId は操作したカードの版。RC-2）。 */
+export function startCorrection(
+  recordId: string,
+  body: { requestId: string; patientId: PatientId; encounterId: string; baseVersionId: string },
+): Promise<ApiResult<{ readonly versionNumber: number; readonly revision: number }>> {
+  return call('POST', `/api/records/${encodeURIComponent(recordId)}/corrections`, (v) => {
+    const r = rec(v)
+    return { versionNumber: num(r.versionNumber, '版の番号'), revision: num(r.revision, '下書きの版') }
+  }, body)
+}
+
+export type Voided = { readonly voidedAt: string; readonly encounterStatus: EncounterStatus; readonly encounterRecordsAllVoided: boolean }
+
+/** 記録を取消す（versionId は操作したカードの版。RC-2）。 */
+export function voidRecord(
+  recordId: string,
+  body: { requestId: string; patientId: PatientId; encounterId: string; versionId: string; reason: string },
+): Promise<ApiResult<Voided>> {
+  return call('POST', `/api/records/${encodeURIComponent(recordId)}/void`, (v) => {
+    const r = rec(v)
+    return { voidedAt: str(r.voidedAt, '取消の日時'), encounterStatus: encounterStatus(r.encounterStatus), encounterRecordsAllVoided: r.encounterRecordsAllVoided === true }
+  }, body)
+}
+
+/** 下書きを破棄する（版・試み・revision は操作した下書きのカードの値。RC-2）。 */
+export function discardDraft(
+  recordId: string,
+  body: { patientId: PatientId; encounterId: string; versionNumber: number; attemptNumber: number; expectedRevision: number; reason: string },
+): Promise<ApiResult<{ readonly discardedAt: string }>> {
+  return call('POST', `/api/records/${encodeURIComponent(recordId)}/discard`, (v) => ({ discardedAt: str(rec(v).discardedAt, '破棄した日時') }), body)
+}
+
+export type RewriteSource = {
+  readonly recordId: string
+  readonly patient: { readonly patientNumber: string; readonly name: string; readonly nameKana: string; readonly birthDate: string }
+  readonly clinicalAt: string
+  readonly voidedAt: string
+  readonly reason: string
+}
+
+export type RewriteSources = { readonly encounterId: string; readonly patientId: string; readonly items: readonly RewriteSource[] }
+
+/** 書き直しの写す元の候補（押したときにだけ読む。返した患者ごとに監査が残る。16.7）。 */
+export function fetchRewriteSources(encounterId: string): Promise<ApiResult<RewriteSources>> {
+  return call('GET', `/api/records/rewrite-sources?encounterId=${encodeURIComponent(encounterId)}`, (v) => {
+    const r = rec(v)
+    return {
+      encounterId: str(r.encounterId, '受付ID'),
+      patientId: str(r.patientId, '患者ID'),
+      items: list(r.items).map((x) => {
+        const i = rec(x)
+        const p = rec(i.patient)
+        return {
+          recordId: str(i.recordId, '記録ID'),
+          patient: { patientNumber: str(p.patientNumber, '患者番号'), name: str(p.name, '氏名'), nameKana: typeof p.nameKana === 'string' ? p.nameKana : '', birthDate: str(p.birthDate, '生年月日') },
+          clinicalAt: str(i.clinicalAt, '診療の日時'),
+          voidedAt: str(i.voidedAt, '取消の日時'),
+          reason: str(i.reason, '取消の理由'),
+        }
+      }),
+    }
+  })
+}
+
+export type VersionStatus = 'current' | 'superseded' | 'voided'
+
+export type VersionRow = {
+  readonly versionId: string
+  readonly versionNumber: number
+  readonly status: VersionStatus
+  readonly supersededByVersionId: string | null
+  readonly finalizedAt: string
+  readonly finalizedBy: StaffRef
+  readonly correctionReason: string | null
+  readonly clinicalAt: string
+}
+
+export type RecordVersions = {
+  readonly patientId: string
+  readonly recordId: string
+  readonly author: StaffRef
+  readonly voiding: Voiding | null
+  readonly versions: readonly VersionRow[]
+}
+
+function versionStatus(value: unknown): VersionStatus {
+  if (value === 'current' || value === 'superseded' || value === 'voided') return value
+  throw new UnexpectedResponseError('版の状態の形が違います')
+}
+
+function versionRow(r: Record<string, unknown>): VersionRow {
+  return {
+    versionId: str(r.versionId, '版ID'),
+    versionNumber: num(r.versionNumber, '版の番号'),
+    status: versionStatus(r.status),
+    supersededByVersionId: typeof r.supersededByVersionId === 'string' ? r.supersededByVersionId : null,
+    finalizedAt: str(r.finalizedAt, '確定日時'),
+    finalizedBy: staffRef(r.finalizedBy),
+    correctionReason: typeof r.correctionReason === 'string' ? r.correctionReason : null,
+    clinicalAt: str(r.clinicalAt, '診療の日時'),
+  }
+}
+
+function reasonQuery(accessReason: string | null): string {
+  return accessReason === null ? '' : `?accessReason=${encodeURIComponent(accessReason)}`
+}
+
+/** 記録の版の一覧（7.3。画面を開いたときの accessReason をそのまま付ける。16.8）。 */
+export function fetchVersions(recordId: string, accessReason: string | null): Promise<ApiResult<RecordVersions>> {
+  return call('GET', `/api/records/${encodeURIComponent(recordId)}/versions${reasonQuery(accessReason)}`, (v) => {
+    const r = rec(v)
+    return {
+      patientId: str(r.patientId, '患者ID'),
+      recordId: str(r.recordId, '記録ID'),
+      author: staffRef(r.author),
+      voiding: voiding(r.voiding),
+      versions: list(r.versions).map((x) => versionRow(rec(x))),
+    }
+  })
+}
+
+export type VersionContent = Soap & VersionRow & { readonly patientId: string; readonly recordId: string }
+
+/** 1つの版の中身（確定した時点のまま。7.3）。 */
+export function fetchVersion(recordId: string, versionId: string, accessReason: string | null): Promise<ApiResult<VersionContent>> {
+  return call('GET', `/api/records/${encodeURIComponent(recordId)}/versions/${encodeURIComponent(versionId)}${reasonQuery(accessReason)}`, (v) => {
+    const r = rec(v)
+    return { ...soap(r), ...versionRow(r), patientId: str(r.patientId, '患者ID'), recordId: str(r.recordId, '記録ID') }
+  })
 }
 
 /** 409 open-draft-exists の、既にある記録の ID。 */
@@ -204,6 +372,9 @@ export type HistoryRow = Soap & {
   readonly clinicalAt: string
   readonly finalizedAt: string | null
   readonly finalizedBy: StaffRef | null
+  /** 取消（取消を表示したときだけ返る行）。 */
+  readonly voiding: Voiding | null
+  readonly rewriteOf: RewriteOf | null
 }
 
 export type HistoryOtherDraft = { readonly patientId: string; readonly recordId: string; readonly encounterId: string | null; readonly author: StaffRef }
@@ -215,9 +386,16 @@ export type RecordHistory = {
   readonly otherDrafts: readonly HistoryOtherDraft[]
 }
 
-export type HistoryFilter = { readonly profession: HistoryProfession | ''; readonly recordType: HistoryRecordType | ''; readonly from: string; readonly to: string }
+export type HistoryFilter = {
+  readonly profession: HistoryProfession | ''
+  readonly recordType: HistoryRecordType | ''
+  readonly from: string
+  readonly to: string
+  /** 取消を表示する（既定は出さない。REQ-323 の2、record-corrections.md 7.4）。 */
+  readonly includeVoided?: boolean
+}
 
-export const noHistoryFilter: HistoryFilter = { profession: '', recordType: '', from: '', to: '' }
+export const noHistoryFilter: HistoryFilter = { profession: '', recordType: '', from: '', to: '', includeVoided: false }
 
 function historyProfession(value: unknown): HistoryProfession {
   if (value === 'physician' || value === 'nurse' || value === 'dietitian') return value
@@ -237,6 +415,7 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
   if (filter.recordType !== '') params.set('recordType', filter.recordType)
   if (filter.from !== '') params.set('from', filter.from)
   if (filter.to !== '') params.set('to', filter.to)
+  if (filter.includeVoided === true) params.set('includeVoided', 'true')
   const query = params.toString()
   return call('GET', `/api/record-history/${encodeURIComponent(patientId)}${query === '' ? '' : `?${query}`}`, (v) => {
     const r = rec(v)
@@ -261,6 +440,8 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
           clinicalAt: str(f.clinicalAt, '診療の日時'),
           finalizedAt: typeof f.finalizedAt === 'string' ? f.finalizedAt : null,
           finalizedBy: isRecord(f.finalizedBy) ? staffRef(f.finalizedBy) : null,
+          voiding: voiding(f.voiding),
+          rewriteOf: rewriteOf(f.rewriteOf),
         }
       }),
       otherDrafts: list(r.otherDrafts).map((x): HistoryOtherDraft => {

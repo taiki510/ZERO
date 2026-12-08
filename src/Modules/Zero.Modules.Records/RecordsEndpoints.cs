@@ -35,6 +35,7 @@ internal static partial class RecordsEndpoints
         api.MapGet("/record-history/{patientId}", HistoryAsync).RequireOperation(Operation.RecordHistoryReadView);
         api.MapPut("/records/{recordId}/draft", SaveAsync).RequireOperation(Operation.PhysicianRecordWrite);
         api.MapPost("/records/{recordId}/finalize", FinalizeAsync).RequireOperation(Operation.PhysicianRecordWrite);
+        MapCorrections(api);
     }
 
     // ---- 共通 ----
@@ -154,7 +155,10 @@ internal static partial class RecordsEndpoints
         return at;
     }
 
-    private static async Task<IResult> DenyAsync(IAuditRecorder recorder, AuditAction action, ClinicalRecordRow record)
+    private static Task<IResult> DenyAsync(IAuditRecorder recorder, AuditAction action, ClinicalRecordRow record) =>
+        DenyAsync(recorder, action, record, NotDraftAuthor());
+
+    private static async Task<IResult> DenyAsync(IAuditRecorder recorder, AuditAction action, ClinicalRecordRow record, IResult result)
     {
         // 作成者でない職員の保存・確定（NFR-012 の3、REQ-320 の1）。拒否の記録を新しいトランザクションで書く（開いていたトランザクションは取り消される）。
         using var timeout = new CancellationTokenSource(DenialRecordTimeout);
@@ -165,7 +169,7 @@ internal static partial class RecordsEndpoints
                 Target = new AuditTarget(AuditTargetType.ClinicalRecord, AuditTargetId.From(record.Id.Value)),
             },
             timeout.Token);
-        return NotDraftAuthor();
+        return result;
     }
 
     private static async Task<Func<StaffId, object>> StaffRefsAsync(IStaffDirectory staff, IEnumerable<StaffId> ids, CancellationToken ct)
@@ -203,9 +207,23 @@ internal static partial class RecordsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        var input = RequestBody.Read(body, "requestId", "patientId", "recordType");
+        var input = RequestBody.Read(body, "requestId", "patientId", "recordType", "rewriteOfRecordId");
         var requestId = ReadRequestId(input);
         var patient = ReadPatientId(input);
+        RecordId? rewriteOf = null;
+        if (input.Has("rewriteOfRecordId"))
+        {
+            // 書き直し（record-corrections.md 6.4）。写す元は取消した記録の ID。
+            if (RecordId.TryParse(input.String("rewriteOfRecordId", "写す元の記録の指定が正しくありません"), out var source))
+            {
+                rewriteOf = source;
+            }
+            else
+            {
+                input.Errors.TryAdd("rewriteOfRecordId", ["写す元の記録の指定が正しくありません"]);
+            }
+        }
+
         if (input.String("recordType", "記録の種類が正しくありません") != RecordCodes.PhysicianSoap)
         {
             // M2.5 は医師の SOAP だけ（看護・栄養指導の記録は M3。visit-flow.md 10.4節）。
@@ -229,7 +247,8 @@ internal static partial class RecordsEndpoints
         var existing = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Author == staff && r.CreateRequestId == requestId, ct);
         if (existing is not null)
         {
-            var same = existing.EncounterId == encounterId && existing.PatientId == patient.Value && existing.RecordType == RecordCodes.PhysicianSoap;
+            var same = existing.EncounterId == encounterId && existing.PatientId == patient.Value && existing.RecordType == RecordCodes.PhysicianSoap
+                && existing.RewriteOfRecordId == rewriteOf;
             if (!same)
             {
                 await unitOfWork.RollbackAsync(ct);
@@ -237,7 +256,7 @@ internal static partial class RecordsEndpoints
             }
 
             var revision = await store.Db.Drafts.AsNoTracking().Where(d => d.RecordId == existing.Id)
-                .OrderByDescending(d => d.VersionNumber).Select(d => d.Revision).FirstAsync(ct);
+                .OrderByDescending(d => d.VersionNumber).ThenByDescending(d => d.AttemptNumber).Select(d => d.Revision).FirstAsync(ct);
             await unitOfWork.RollbackAsync(ct);
             return Results.Ok(new { recordId = existing.Id.Value, revision });
         }
@@ -249,10 +268,24 @@ internal static partial class RecordsEndpoints
             return Problem(StatusCodes.Status409Conflict, "encounter-cancelled", "取り消された受付です");
         }
 
-        // 4. 同じ職員の、同じ受付・同じ種類の確定していない記録があれば 409（二度押し・別のタブで記録が2つにならないように）。
+        // 3の2. 書き直しなら、写す元を確かめる（record-corrections.md 6.4 の手順4）。
+        var summary = await encounters.GetAsync(encounterId, ct) ?? throw new InvalidOperationException("ロックの下で受付が見えなくなりました。");
+        RewriteSource? copied = null;
+        if (rewriteOf is { } sourceId)
+        {
+            var checkedSource = await CheckRewriteSourceAsync(sourceId, summary, store, encounters, recorder, unitOfWork, ct);
+            if (checkedSource.Refused is { } refused)
+            {
+                return refused;
+            }
+
+            copied = checkedSource.Source;
+        }
+
+        // 4. 同じ職員の、同じ受付・同じ種類の確定していない（破棄していない）記録があれば 409（二度押し・別のタブで記録が2つにならないように）。
         var open = await (from r in store.Db.Records.AsNoTracking()
-                          join d in store.Db.Drafts.AsNoTracking() on r.Id equals d.RecordId
-                          where r.EncounterId == encounterId && r.Author == staff && r.RecordType == RecordCodes.PhysicianSoap && d.FinalizedVersionId == null
+                          join d in store.LiveDrafts on r.Id equals d.RecordId
+                          where r.EncounterId == encounterId && r.Author == staff && r.RecordType == RecordCodes.PhysicianSoap
                           orderby r.CreatedAt, r.Id
                           select r.Id).FirstOrDefaultAsync(ct);
         if (open != default)
@@ -262,7 +295,7 @@ internal static partial class RecordsEndpoints
         }
 
         // 5. 記録と版1の下書きを足す。診療の日時は受付時刻（REQ-303 の3）。受付の状態は変えない（診察の開始は受付の操作）。
-        var summary = await encounters.GetAsync(encounterId, ct) ?? throw new InvalidOperationException("ロックの下で受付が見えなくなりました。");
+        // 書き直しなら、4欄と診療の日時は取消したときの版の写し（診療日は実際の診察の日のまま。record-corrections.md 3.4.1）。自動では確定しない。
         var now = await store.NowAsync(ct);
         var record = new ClinicalRecordRow
         {
@@ -274,6 +307,8 @@ internal static partial class RecordsEndpoints
             Author = staff,
             CreatedAt = now,
             CreateRequestId = requestId,
+            RewriteOfRecordId = copied?.Record.Id,
+            RewriteOfPatientId = copied?.Record.PatientId,
         };
         store.Db.Records.Add(record);
         store.Db.Drafts.Add(new RecordDraftRow
@@ -282,11 +317,11 @@ internal static partial class RecordsEndpoints
             VersionNumber = 1,
             PatientId = patient.Value,
             Author = staff,
-            Subjective = string.Empty,
-            Objective = string.Empty,
-            Assessment = string.Empty,
-            Plan = string.Empty,
-            ClinicalAt = summary.AcceptedAt.ToUniversalTime(),
+            Subjective = copied?.Version.Subjective ?? string.Empty,
+            Objective = copied?.Version.Objective ?? string.Empty,
+            Assessment = copied?.Version.Assessment ?? string.Empty,
+            Plan = copied?.Version.Plan ?? string.Empty,
+            ClinicalAt = copied?.Version.ClinicalAt ?? summary.AcceptedAt.ToUniversalTime(),
             Revision = 1,
             LastDraftedAt = now,
         });
@@ -306,6 +341,16 @@ internal static partial class RecordsEndpoints
             Patient = record.PatientId,
             Target = new AuditTarget(AuditTargetType.ClinicalRecord, AuditTargetId.From(record.Id.Value)),
         });
+        if (copied is not null)
+        {
+            // 写す元の患者の側からも、記録が別の患者の下書きに写されたことを辿れるように（record-corrections.md 8節）。
+            recorder.Record(new AuditEvent(AuditAction.RecordRewriteSourceCopied, AuditOutcome.Succeeded)
+            {
+                Patient = copied.Record.PatientId,
+                Target = new AuditTarget(AuditTargetType.ClinicalRecord, AuditTargetId.From(copied.Record.Id.Value)),
+            });
+        }
+
         await unitOfWork.CommitAsync(ct);
         context.Response.Headers.Location = $"/api/encounters/{encounterId}/records";
         return Results.Json(new { recordId = record.Id.Value, revision = 1 }, statusCode: StatusCodes.Status201Created);
@@ -325,7 +370,7 @@ internal static partial class RecordsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        var input = RequestBody.Read(body, "patientId", "encounterId", "expectedRevision", "subjective", "objective", "assessment", "plan", "clinicalAt");
+        var input = RequestBody.Read(body, "patientId", "encounterId", "expectedRevision", "subjective", "objective", "assessment", "plan", "clinicalAt", "correctionReason");
         var patient = ReadPatientId(input);
         var encounter = ReadEncounterId(input);
         var expectedRevision = ReadExpectedRevision(input);
@@ -334,6 +379,8 @@ internal static partial class RecordsEndpoints
         var assessment = ReadField(input, "assessment");
         var plan = ReadField(input, "plan");
         var clinicalAt = ReadClinicalAt(input, now);
+        var hasCorrectionReason = input.Has("correctionReason");
+        var correctionReason = ReadCorrectionReason(input);
         if (input.ErrorResult() is { } invalid || patient is null || encounter is null || clinicalAt is null)
         {
             await unitOfWork.RollbackAsync(ct);
@@ -350,6 +397,19 @@ internal static partial class RecordsEndpoints
         if (draft.Author != store.CurrentStaff)
         {
             return await DenyAsync(recorder, AuditAction.RecordDraftSaved, record);
+        }
+
+        if (await store.DiscardOfAsync(draft, ct) is not null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return DraftDiscarded();
+        }
+
+        if (draft.VersionNumber == 1 && hasCorrectionReason)
+        {
+            // 訂正の理由は版2以降の下書きだけ（record-corrections.md 6.2）。
+            await unitOfWork.RollbackAsync(ct);
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["correctionReason"] = ["訂正でない下書きに訂正の理由は入れられません"] });
         }
 
         if (draft.FinalizedVersionId is not null)
@@ -372,7 +432,7 @@ internal static partial class RecordsEndpoints
         // 診療の日時の日付が受付の診療日と違っても、保存は受け付けて印を返す（止めるのは確定だけ。6.3節）。受付の行は変わらないのでロックは要らない。
         var summary = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
         var outside = RecordStore.ServiceDateOf(clinicalAt.Value) != summary.ServiceDate;
-        await store.SaveDraftAsync(draft, new DraftContent(subjective, objective, assessment, plan, clinicalAt.Value), ct);
+        await store.SaveDraftAsync(draft, new DraftContent(subjective, objective, assessment, plan, clinicalAt.Value, draft.VersionNumber > 1 ? correctionReason : null), ct);
         recorder.Record(new AuditEvent(AuditAction.RecordDraftSaved, AuditOutcome.Succeeded)
         {
             Patient = record.PatientId,
@@ -446,6 +506,19 @@ internal static partial class RecordsEndpoints
             return await DenyAsync(recorder, AuditAction.RecordFinalized, record);
         }
 
+        // 4の0. 取消した記録・破棄した下書きは確定しない（record-corrections.md 6.2）。
+        if (await store.VoidingOfAsync(record.Id, ct) is not null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return RecordVoided();
+        }
+
+        if (await store.DiscardOfAsync(draft, ct) is not null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return DraftDiscarded();
+        }
+
         if (draft.FinalizedVersionId is not null)
         {
             await unitOfWork.RollbackAsync(ct);
@@ -467,6 +540,13 @@ internal static partial class RecordsEndpoints
         {
             await unitOfWork.RollbackAsync(ct);
             return Problem(StatusCodes.Status400BadRequest, "all-fields-empty", "4つの欄がすべて空のため、確定できません");
+        }
+
+        if (draft.VersionNumber > 1 && IsBlankReason(draft.CorrectionReason))
+        {
+            // 訂正の理由が空・空白だけ（全角の空白を含む）では確定しない（REQ-321 の3。DB の CHECK も拒む）。
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status400BadRequest, "correction-reason-required", "訂正の理由を入れてください");
         }
 
         // 4の2. 医師の SOAP なら、同じ受付に確定も破棄もしていない処方の下書きがあれば止める（docs/specs/prescriptions.md 6.5節、ADR-0036 の決定3）。
@@ -501,8 +581,9 @@ internal static partial class RecordsEndpoints
             RecordId = record.Id,
             PatientId = record.PatientId,
             VersionNumber = draft.VersionNumber,
-            SupersedesVersionId = null,
-            CorrectionReason = null,
+            SupersedesVersionId = draft.BaseVersionId,
+            SupersedesVersionNumber = draft.BaseVersionNumber,
+            CorrectionReason = draft.VersionNumber > 1 ? draft.CorrectionReason : null,
             Subjective = draft.Subjective,
             Objective = draft.Objective,
             Assessment = draft.Assessment,
@@ -587,15 +668,24 @@ internal static partial class RecordsEndpoints
             .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).ToListAsync(ct);
         var ids = records.Select(r => r.Id).ToList();
         var versions = await store.Db.Versions.AsNoTracking().Where(v => ids.Contains(v.RecordId)).ToListAsync(ct);
-        var drafts = await store.Db.Drafts.AsNoTracking().Where(d => ids.Contains(d.RecordId) && d.FinalizedVersionId == null).ToListAsync(ct);
-        var names = await StaffRefsAsync(staffDirectory, records.Select(r => r.Author).Concat(drafts.Select(d => d.Author)).Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy })), ct);
+        var drafts = await store.LiveDrafts.Where(d => ids.Contains(d.RecordId)).ToListAsync(ct);
+        var voidings = await store.Db.Voidings.AsNoTracking().Where(x => ids.Contains(x.RecordId)).ToListAsync(ct);
+        var rewriteSources = records.Where(r => r.RewriteOfRecordId is not null).Select(r => r.RewriteOfRecordId!.Value).ToList();
+        var sourceVoidings = await store.Db.Voidings.AsNoTracking().Where(x => rewriteSources.Contains(x.RecordId)).ToListAsync(ct);
+        var names = await StaffRefsAsync(staffDirectory, records.Select(r => r.Author).Concat(drafts.Select(d => d.Author))
+            .Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy })).Concat(voidings.Select(x => x.VoidedBy)), ct);
+
+        // 写した元は記録の ID と、その取消の時刻だけ（写した元の患者・理由・中身は返さない。record-corrections.md 7.2）。
+        object? RewriteOf(ClinicalRecordRow r) => r.RewriteOfRecordId is { } src
+            ? new { recordId = src.Value, voidedAt = sourceVoidings.SingleOrDefault(x => x.RecordId == src)?.VoidedAt }
+            : null;
 
         var finalizedVersions = new List<object>();
         var myDrafts = new List<object>();
         var otherDrafts = new List<object>();
         foreach (var record in records)
         {
-            // 各記録の最新の版だけ（M2.5 は版1だけ。訂正の後の古い版の閲覧は M3。10.3節）。
+            // 各記録の最新の確定した版だけ（取消した記録も含む。古い版は版の一覧から開く。record-corrections.md 7.2・7.3）。
             if (versions.Where(v => v.RecordId == record.Id).MaxBy(v => v.VersionNumber) is { } v)
             {
                 finalizedVersions.Add(new
@@ -612,6 +702,8 @@ internal static partial class RecordsEndpoints
                     objective = v.Objective,
                     assessment = v.Assessment,
                     plan = v.Plan,
+                    voiding = VoidingJson(voidings.SingleOrDefault(x => x.RecordId == record.Id), names),
+                    rewriteOf = RewriteOf(record),
                 });
             }
 
@@ -623,6 +715,7 @@ internal static partial class RecordsEndpoints
                     {
                         recordId = record.Id.Value,
                         versionNumber = d.VersionNumber,
+                        attemptNumber = (int)d.AttemptNumber,
                         revision = d.Revision,
                         clinicalAt = d.ClinicalAt,
                         clinicalAtOutsideServiceDate = RecordStore.ServiceDateOf(d.ClinicalAt) != summary.ServiceDate,
@@ -631,6 +724,9 @@ internal static partial class RecordsEndpoints
                         objective = d.Objective,
                         assessment = d.Assessment,
                         plan = d.Plan,
+                        baseVersionId = d.BaseVersionId?.Value,
+                        correctionReason = d.CorrectionReason,
+                        rewriteOf = RewriteOf(record),
                     });
                 }
                 else

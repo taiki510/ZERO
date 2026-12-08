@@ -172,7 +172,10 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
                     // 受付の遷移（診察の開始）の時点では医師なので受付の確かめは通り、Records が渡す日時で確かめたときだけ拒まれる。
                     //   q：記録の作成の後・下書きの最後の保存の前に看護になり、保存の後に医師に戻る → 下書きの author（lastDraftedAt）で拒む
                     //   r：記録の作成の直前に看護になり、作成の後・保存の前に医師に戻る → 記録の author（createdAt）で拒む
-                    var draft = RowsOf(tampered, "records/record_draft.ndjson").First(r => r["finalizedVersionId"] is null);
+                    // #422 で場面に、作っただけで保存していない下書き（書き直し）と訂正の下書きが加わったので、保存した版1の下書き（r4）を名指しで選ぶ
+                    var rewrites = RowsOf(tampered, "records/clinical_record.ndjson").Where(r => r["rewriteOfRecordId"] is not null).Select(r => (string)r["id"]!).ToHashSet();
+                    var draft = RowsOf(tampered, "records/record_draft.ndjson")
+                        .First(r => r["finalizedVersionId"] is null && (int)r["versionNumber"]! == 1 && !rewrites.Contains((string)r["recordId"]!));
                     var record = RowsOf(tampered, "records/clinical_record.ndjson").Single(r => (string)r["id"]! == (string)draft["recordId"]!);
                     var physician = (string)draft["author"]!;
                     Assert.Equal(physician, (string)record["author"]!);

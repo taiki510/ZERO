@@ -10,7 +10,7 @@ import { PatientsEnvContext, rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { Dialog, Notice, PatientNumber } from '../patients/ui'
 import { cancelEncounter, fetchEncounters, type EncounterList, type EncounterRow } from './api'
-import { attentionSummary, billingCell, formatServiceDate, formatTime, statusLabels, visitKindLabels, waitingText } from './format'
+import { attentionSummary, billingCell, cancelHint, canCancelEncounter, formatServiceDate, formatTime, statusLabels, visitKindLabels, waitingText } from './format'
 
 const PERM = { manage: 'appointment.manage', read: 'patient.basic.read', exam: 'record.physician.write', billing: 'billing.operate.view' } as const
 
@@ -235,7 +235,10 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                     <td className="nowrap">{row.department.name}</td>
                     <td className="nowrap">{physicianName(row)}</td>
                     <td className="nowrap">{visitKindLabels[row.visitKind]}</td>
-                    <td className="nowrap">{statusLabels[row.status]}</td>
+                    <td className="nowrap">
+                      {statusLabels[row.status]}
+                      {row.recordsAllVoided && <span className="attention-mark">要対応：記録はすべて取消</span>}
+                    </td>
                     <td className={billing.attention ? 'billing-attention' : undefined}>{billing.text}</td>
                   </tr>
                 )
@@ -269,13 +272,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             <span className="spacer" />
             {selected.status !== 'cancelled' && canManage && (
               <>
-                {(selected.status === 'examination_finished' || selected.status === 'awaiting_billing') && (
-                  <span className="field-hint">記録があるため取り消せません</span>
-                )}
+                {cancelHint(selected) !== null && <span className="field-hint">{cancelHint(selected)}</span>}
                 <button
                   type="button"
                   className="danger"
-                  disabled={busy || selected.status === 'examination_finished' || selected.status === 'awaiting_billing'}
+                  disabled={busy || !canCancelEncounter(selected)}
                   onClick={() => {
                     setDone(null)
                     setNotRestored(false)
@@ -348,7 +349,14 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
       }
       const p = r.problem
       if (p.status === 409 && p.type === 'encounter-has-records') {
-        setFinal({ text: 'この受付には記録（下書きを含む）があるため、取り消せません。記録を書いた医師に知らせてください。', reloadList: true })
+        // 16.9：「下書きなら破棄」だけを示さない（記録をすべて取消した受付で残るのが確定した処方なら、医師に破棄する下書きはない）。
+        const lead = row.recordsAllVoided ? 'この受付の医師の記録はすべて取消されていますが、処方が残っている可能性があります。' : ''
+        setFinal({
+          text: `${lead}この受付には、記録か処方（確定したもの・下書き）が残っているため、取り消せません。記録をすべて取消しても、処方は取消されません。どれが残っているかを、診察した医師に確かめてもらってください（下書きなら、書いた医師が破棄すると取り消せます）。`,
+          reloadList: true,
+        })
+      } else if (p.status === 409 && p.type === 'encounter-billing-submitted') {
+        setFinal({ text: '会計連携へ送った後の受付は、ここでは取り消せません（レセコンの側の取消が要ります）。', reloadList: true })
       } else if (p.status === 409 && p.type === 'encounter-already-cancelled') {
         setFinal({ text: 'この受付は既に取り消されています。', reloadList: true })
       } else if (p.status === 409 && p.type === 'record-context-mismatch') {
@@ -376,6 +384,7 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
       <p>
         本日 {formatTime(row.acceptedAt)} 受付　{row.department.name}　担当 {physicianName(row)}　{visitKindLabels[row.visitKind]}　状態：{statusLabels[row.status]}
       </p>
+      {row.recordsAllVoided && <p>この受付の医師の記録は、すべて取消されています（取消した記録は消えずに残ります）。</p>}
       {final !== null ? (
         <>
           <Notice kind="error">{final.text}</Notice>

@@ -59,6 +59,11 @@ internal static class DatabasePrivilegeRules
             ["records.record_draft"] = ["retention"],
             ["records.record_version"] = ["finalized", "retention"],
 
+            // 記録の取消と下書きの破棄（#422、docs/specs/record-corrections.md 5.1節、ADR-0037）。どちらも追記だけ（誰がいつ何の理由で取消・破棄したかを書き換えさせない）。
+            // 起動時の確かめの一覧 RecordsModule.AppendOnlyTables と同じ。
+            ["records.record_voiding"] = ["finalized", "retention"],
+            ["records.record_draft_discard"] = ["finalized", "retention"],
+
             // 処方（#421、docs/specs/prescriptions.md 5.1節、ADR-0036）。処方・中身・行・時点ごとの量・確定した版は追記だけ（REQ-404 の2）。
             // 下書きは書き換えるが消させない。追記だけの5表は起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。マスタの表は「その他」なので載せない。
             ["orders.prescription"] = ["finalized", "retention"],

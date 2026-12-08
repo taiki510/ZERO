@@ -257,6 +257,7 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
     expect(billingCell(r('awaiting_billing', { status: 'sending' }))).toEqual({ text: '送信中', attention: false })
     expect(billingCell(r('in_examination', {}))).toEqual({ text: '―（診察の後）', attention: false })
     expect(billingCell(r('cancelled', { status: 'unknown' }))).toEqual({ text: '―', attention: false })
+    expect(billingCell({ ...r('examination_finished', {}), recordsAllVoided: true })).toEqual({ text: '送れない（確定した記録がない）', attention: false })
     expect(attentionSummary([r('examination_finished', {})])).toBe('会計連携の要対応：0件')
     expect(attentionSummary([r('awaiting_billing', { status: 'rejected', rejectionCategory: 'auth_failure' }), r('awaiting_billing', { status: 'unknown' }), r('awaiting_billing', { status: 'accepted' })])).toBe(
       '会計連携の要対応：2件（拒否 1・不明 1）',
@@ -301,12 +302,55 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
     expect(screen.queryByRole('button', { name: '受付する' })).toBeNull()
   })
 
-  it('REQ-103-5：診察終了・会計待ちの行は取消を押せず、理由を文字で出す', async () => {
-    fakeServer({ lists: [() => json(listBody([row(taro, { status: 'awaiting_billing' })]))] })
+  it('REQ-103-5：診察終了（記録が生きている）・会計待ちの行は取消を押せず、理由を文字で出す（会計待ちは record-corrections.md 16.9 の文）', async () => {
+    fakeServer({ lists: [() => json(listBody([row(taro, { status: 'awaiting_billing', recordsAllVoided: true })]))] })
+    renderWorkspace()
+    await openReception()
+    expect((within(band()).getByRole('button', { name: '受付を取り消す' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(band()).getByText('会計連携へ送った後のため、ここでは取り消せません（レセコンの側の受付の取消が要ります）')).toBeTruthy()
+    cleanup()
+
+    fakeServer({ lists: [() => json(listBody([row(taro, { status: 'examination_finished' })]))] })
     renderWorkspace()
     await openReception()
     expect((within(band()).getByRole('button', { name: '受付を取り消す' }) as HTMLButtonElement).disabled).toBe(true)
     expect(within(band()).getByText('記録があるため取り消せません')).toBeTruthy()
+    expect(screen.getByText('未送信', { selector: 'td' })).toBeTruthy()
+  })
+
+  it('REQ-323・HZ-105（16.9）：記録がすべて取消された「診察終了」の行は、印・送れない会計連携・押せる［受付を取り消す］を出し、画面から取り消せる', async () => {
+    const voided = row(taro, { status: 'examination_finished', recordsAllVoided: true })
+    const calls = fakeServer({ lists: [() => json(listBody([voided])), () => json(listBody([{ ...voided, status: 'cancelled' }]))] })
+    renderWorkspace()
+    await openReception()
+    expect(screen.getByText('要対応：記録はすべて取消')).toBeTruthy()
+    expect(screen.getByText('送れない（確定した記録がない）', { selector: 'td' })).toBeTruthy()
+    expect(screen.queryByText('未送信', { selector: 'td' })).toBeNull()
+    expect(band().textContent).toContain('この受付の医師の記録はすべて取消されています。処方が残っていなければ、来院していない患者の受付は取り消せます（記録の取消では処方は取消されません）')
+    const cancel = within(band()).getByRole('button', { name: '受付を取り消す' }) as HTMLButtonElement
+    expect(cancel.disabled).toBe(false)
+    fireEvent.click(cancel)
+
+    const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
+    expect(dialog.textContent).toContain('状態：診察終了')
+    expect(dialog.textContent).toContain('この受付の医師の記録は、すべて取消されています（取消した記録は消えずに残ります）。')
+    fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由：患者の取り違え' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
+    await screen.findByText(/受付を取り消しました/)
+    expect(calls.filter((c) => c.url.endsWith('/cancel'))).toEqual([{ method: 'POST', url: `/api/encounters/${voided.encounterId}/cancel`, body: { patientId: 'p-1', reason: '架空の理由：患者の取り違え' } }])
+  })
+
+  it('16.9：記録がすべて取消された受付で 409 encounter-has-records なら、処方が残る可能性を先頭に出し、「下書きなら破棄」だけの文にしない', async () => {
+    fakeServer({ lists: [() => json(listBody([row(taro, { status: 'examination_finished', recordsAllVoided: true })]))], cancels: [() => problem(409, 'encounter-has-records')] })
+    renderWorkspace()
+    await openReception()
+    fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
+    const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
+    fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
+    const notice = await within(dialog).findByText(/取り消せません/)
+    expect(notice.textContent).toContain('この受付の医師の記録はすべて取消されていますが、処方が残っている可能性があります。この受付には、記録か処方（確定したもの・下書き）が残っているため、取り消せません。記録をすべて取消しても、処方は取消されません。')
+    expect(notice.textContent).toContain('（下書きなら、書いた医師が破棄すると取り消せます）')
   })
 })
 
@@ -349,7 +393,8 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
     fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
 
-    expect(await within(dialog).findByText(/記録（下書きを含む）があるため、取り消せません。記録を書いた医師に知らせてください/)).toBeTruthy()
+    const notice = await within(dialog).findByText(/記録か処方（確定したもの・下書き）が残っているため、取り消せません。記録をすべて取消しても、処方は取消されません。どれが残っているかを、診察した医師に確かめてもらってください/)
+    expect(notice.textContent).not.toContain('処方が残っている可能性があります')
     expect(within(dialog).queryByRole('button', { name: '取消にする' })).toBeNull()
     const before = calls.filter((c) => c.url === '/api/encounters').length
     fireEvent.click(within(dialog).getByRole('button', { name: '閉じる' }))

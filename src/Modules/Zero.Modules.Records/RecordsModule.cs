@@ -9,7 +9,7 @@ namespace Zero.Modules.Records;
 
 /// <summary>
 /// 診療録のモジュール（docs/specs/visit-flow.md 4.1節、ADR-0023・ADR-0024）。記録・下書き・確定した版を持つ。M2.5 は医師の SOAP だけ。
-/// 訂正・追記・取消・版の閲覧・同時編集・テンプレート・値の引用・要約値は持たない（M3。visit-flow.md 10.3・10.7節）。
+/// 訂正・取消・下書きの破棄・書き直し・版の閲覧は #422（docs/specs/record-corrections.md、ADR-0037）。追記・テンプレート・値の引用・要約値は持たない（M3）。
 /// </summary>
 public static class RecordsModule
 {
@@ -27,7 +27,16 @@ public static class RecordsModule
     /// 追記だけの表（zero_app に UPDATE・DELETE・TRUNCATE・TRIGGER を与えない）。起動時の確かめ（Zero.Api の DatabaseRoleGuard の条件7）が、
     /// 監査ログの表と合わせて確かめる（visit-flow.md 5.2節、docs/specs/db-roles.md 7節への答え）。関門のファイルの性格の一覧と同じであることを試験が確かめる。
     /// </summary>
-    public static readonly IReadOnlyList<string> AppendOnlyTables = ["records.clinical_record", "records.record_version"];
+    public static readonly IReadOnlyList<string> AppendOnlyTables =
+        ["records.clinical_record", "records.record_version", "records.record_voiding", "records.record_draft_discard"];
+
+    /// <summary>
+    /// 所有者のトリガー（取消・版・下書き・書き直しの守り。docs/specs/record-corrections.md 5.4）が出す SQLSTATE。
+    /// </summary>
+    public const string CorrectionGuardSqlState = "ZR002";
+
+    /// <summary>記録ごとの勧告ロックの鍵の種（hashtextextended の第2引数。移行のトリガーと同じ値。record-corrections.md 5.4）。</summary>
+    internal const long RecordLockSeed = 422;
 
     /// <summary>Kernel の作業の単位の接続を使う。AddReceptionModule の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsModule(this IServiceCollection services)
@@ -38,6 +47,7 @@ public static class RecordsModule
         services.AddScoped<RecordStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<RecordStore>());
         services.AddScoped<IEncounterRecordFacts>(sp => sp.GetRequiredService<RecordStore>());
+        services.AddScoped<IEncounterRecordStateSource>(sp => sp.GetRequiredService<RecordStore>());
         return services;
     }
 

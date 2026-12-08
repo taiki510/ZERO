@@ -296,7 +296,7 @@ describe('画面X2：確定の確かめ（REQ-320、NFR-022、visit-flow.md 14.7
     await screen.findByText(/確定しました/)
     const finalize = calls.find((c) => c.url === '/api/records/r-1/finalize')!
     expect(finalize.body).toMatchObject({ patientId: 'p-1', encounterId: 'e-1', expectedRevision: 2 })
-    expect(screen.getByRole('heading', { name: /記録1/ }).textContent).toContain('確定（確定：架空 一郎')
+    expect(screen.getByRole('heading', { name: /記録1/ }).textContent).toContain('確定（第1版。確定：架空 一郎') // #422（record-corrections.md 16.3）で版の番号を足した
     // 確定の後は4欄を出さない。2つ目の記録は［この受付に新しい記録を書く］を押してから（気づかずに別の記録を作らせない。14.6節）
     expect(screen.queryByLabelText(/S（患者の訴え）/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'この受付に新しい記録を書く' }))
