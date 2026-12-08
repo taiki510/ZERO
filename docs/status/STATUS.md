@@ -1,4 +1,4 @@
-最終更新：2026-12-08 621周（#444 の clinical 承認。#445 に clinical のレビューを起動。code・security-444、developer-421、ux-designer-422 は動作中）
+最終更新：2026-12-08 622周（#444 に security の要修正。qa-444 が直し中。code-444・developer-421・ux-designer-422・clinical-445 は動作中）
 
 PMはサイクルの始めにこの節を読む。
 
