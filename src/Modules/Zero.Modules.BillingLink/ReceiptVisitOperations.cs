@@ -112,18 +112,19 @@ internal sealed class ReceiptVisitOperations(
             };
         }).ToList();
 
-        // 閲覧の記録：示した ZERO の患者ごとに患者IDを残す（「一覧を見た」だけにしない）。対応のない行は件数の1行（6.4）。
-        // 見た日付（本文の date）を監査の行に残す口は監査にまだない（最終報告・PR に書いた）。
+        // 閲覧の記録（6.4、#429 の【設計判断】）：見た日付と件数を追記だけの表に1行置き、監査はその行を対象として、
+        // 示した ZERO の患者ごとに1件（患者ID）と、患者なしの1件（対応のない行の件数・0件の一覧を見たことは表の行にある）を毎回積む。
+        // 件数は示した行のうちで数える（患者の絞り込みのときは、その患者の行だけが示した行）。表と監査は応答の前の1つのトランザクションで書く。
+        var unmatched = items.Count(i => !byNumber.ContainsKey(i.Patient.Value));
         await unitOfWork.BeginAsync(ct);
+        var view = await ledger.InsertReceiptVisitListViewAsync(day, onlyPatient, shownPatients.Count, unmatched, Staff, ct);
+        var target = new AuditTarget(AuditTargetType.ReceiptVisitListView, new AuditTargetId(view));
         foreach (var shown in shownPatients)
         {
-            recorder.Record(new AuditEvent(AuditAction.BillingLinkReceiptVisitsListed, AuditOutcome.Succeeded) { Patient = shown });
+            recorder.Record(new AuditEvent(AuditAction.BillingLinkReceiptVisitsListed, AuditOutcome.Succeeded) { Patient = shown, Target = target });
         }
 
-        if (items.Any(i => !byNumber.ContainsKey(i.Patient.Value)) || shownPatients.Count == 0)
-        {
-            recorder.Record(new AuditEvent(AuditAction.BillingLinkReceiptVisitsListed, AuditOutcome.Succeeded));
-        }
+        recorder.Record(new AuditEvent(AuditAction.BillingLinkReceiptVisitsListed, AuditOutcome.Succeeded) { Target = target });
 
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new { date = Iso(day), items = rows });

@@ -117,11 +117,11 @@ public sealed class Issue429AuthorizationTests : Issue429Base
 
     [Fact]
     [Trait("Req", "REQ-702")]
-    [Trait("Hazard", "HZ-108")]
     public async Task M3B13_the_list_records_a_view_for_each_zero_patient_shown_with_the_date_and_a_count_with_the_date_for_rows_without_a_patient()
     {
         var r = await ReadyAsync();
-        // 監査の行の時刻の列（occurred_at）に日付が入っているので、今日ではなく過去の日で引き、日付が「見た日付」として残ることだけを見る（6.4.2：過去の日は引ける）
+        // 見た日付と件数は監査の表に列を足さず、監査の記録の target_id が指す billing_link.receipt_visit_list_view の行に置く（設計メモ 4.1・6.4。#429 の【設計判断】）。
+        // 見た時刻（監査の occurred_at）と取り違えないよう、今日ではなく過去の日で引く（6.4.2：過去の日は引ける）
         var past = r.Today.AddDays(-3);
         var number1 = NewNumber();
         var p1 = await PatientAsync(r.S, 4, number1);
@@ -131,23 +131,76 @@ public sealed class Issue429AuthorizationTests : Issue429Base
         _ = ReceiptSide(r.S.Tenant.Id, number2, past, p2.NameKana, p2.BirthDate, time: new TimeOnly(10, 0, 0));
         _ = ReceiptSide(r.S.Tenant.Id, NewNumber(), past, "シケン　ミタイオウ", new DateOnly(1975, 5, 5), time: new TimeOnly(10, 30, 0)); // 対応のない行
         var notShown = await PatientAsync(r.S, 3, NewNumber()); // 一覧に出ない患者
-
-        var before1 = await AuditRowsOfPatientAsync(r.S.Tenant, p1.PatientId);
-        var before2 = await AuditRowsOfPatientAsync(r.S.Tenant, p2.PatientId);
         var before3 = await AuditRowsOfPatientAsync(r.S.Tenant, notShown.PatientId);
-        var date = D(past);
-        var withDateBefore = Convert.ToInt64(await ScalarAdminAsync(
-            "SELECT count(*) FROM audit.audit_entry e WHERE e.tenant_id = @t AND row_to_json(e)::text LIKE '%' || @d || '%'", ("t", r.S.Tenant.Id), ("d", date)), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(0L, await ViewRowsOfDateAsync(r.S.Tenant, past));
 
         Assert.Equal(3, (await ReceiptItemsOkAsync(r.S.Clerk, past)).Count);
 
-        Assert.True(await AuditRowsOfPatientAsync(r.S.Tenant, p1.PatientId) > before1, "示した ZERO の患者ごとに患者IDを閲覧の記録に残す");
-        Assert.True(await AuditRowsOfPatientAsync(r.S.Tenant, p2.PatientId) > before2, "示した ZERO の患者ごとに患者IDを閲覧の記録に残す");
+        // 表の行：1回の一覧に1行。日付は要求の日付、示した患者は2人、対応のない行は1件、絞り込みなし
+        Assert.Equal(1L, await ViewRowsOfDateAsync(r.S.Tenant, past));
+        var view = (Guid)(await ScalarAdminAsync(
+            "SELECT id FROM billing_link.receipt_visit_list_view WHERE tenant_id = @t AND service_date = @d", ("t", r.S.Tenant.Id), ("d", past)))!;
+        await AssertViewRowAsync(r.S.Tenant, view, past, patientFilter: null, shown: 2, unmatched: 1);
+
+        // 監査から表へ：患者ごとの記録と患者なしの記録が、どれも同じ行を指す
+        Assert.Equal(1L, await ListedAuditsAsync(r.S.Tenant, view, p1.PatientId));
+        Assert.Equal(1L, await ListedAuditsAsync(r.S.Tenant, view, p2.PatientId));
+        Assert.Equal(1L, await ListedAuditsAsync(r.S.Tenant, view, patientId: null));
+        Assert.Equal(3L, await ListedAuditsAsync(r.S.Tenant, view));
         Assert.Equal(before3, await AuditRowsOfPatientAsync(r.S.Tenant, notShown.PatientId));
-        var withDateAfter = Convert.ToInt64(await ScalarAdminAsync(
-            "SELECT count(*) FROM audit.audit_entry e WHERE e.tenant_id = @t AND row_to_json(e)::text LIKE '%' || @d || '%'", ("t", r.S.Tenant.Id), ("d", date)), System.Globalization.CultureInfo.InvariantCulture);
-        Assert.True(withDateAfter >= withDateBefore + 3, "患者ごとの2件と、対応のない行の件数の記録の1件に、見た日付が残る");
-        // 監査の行に氏名カナ・生年月日・患者番号を写さない（患者IDで辿る）
+
+        // 表から監査へ（逆の向き）：患者の記録の target_id で引いた表の行の日付が、要求の日付
+        Assert.Equal(past, (DateOnly)(await ScalarAdminAsync("""
+            SELECT v.service_date FROM audit.audit_entry e
+            JOIN billing_link.receipt_visit_list_view v ON v.tenant_id = e.tenant_id AND v.id = e.target_id
+            WHERE e.tenant_id = @t AND e.action = 'billing_link.receipt_visits_listed' AND e.target_type = 'receipt_visit_list_view' AND e.patient_id = @p
+            """, ("t", r.S.Tenant.Id), ("p", Guid.Parse(p2.PatientId))))!);
+
+        // 患者の絞り込み：示した行はその患者の行だけなので、示した患者は1人、対応のない行は0件。絞り込みの患者が残る
+        var filtered = await r.S.Clerk.GetAsync($"{ReceiptVisits}?date={D(past)}&patientId={p1.PatientId}");
+        Assert.Equal(HttpStatusCode.OK, filtered.StatusCode);
+        Assert.Equal(2L, await ViewRowsOfDateAsync(r.S.Tenant, past));
+        var filteredView = (Guid)(await ScalarAdminAsync(
+            "SELECT id FROM billing_link.receipt_visit_list_view WHERE tenant_id = @t AND service_date = @d AND id <> @v", ("t", r.S.Tenant.Id), ("d", past), ("v", view)))!;
+        await AssertViewRowAsync(r.S.Tenant, filteredView, past, patientFilter: Guid.Parse(p1.PatientId), shown: 1, unmatched: 0);
+        Assert.Equal(1L, await ListedAuditsAsync(r.S.Tenant, filteredView, p1.PatientId));
+        Assert.Equal(0L, await ListedAuditsAsync(r.S.Tenant, filteredView, p2.PatientId));
+        Assert.Equal(1L, await ListedAuditsAsync(r.S.Tenant, filteredView, patientId: null));
+
+        // 監査の行にも表の行にも、氏名カナ・生年月日・患者番号を写さない（患者IDで辿る）
         Assert.False(await AuditRowsContainAsync(r.S.Tenant, "ミタイオウ"));
+        Assert.Equal(0L, Convert.ToInt64(await ScalarAdminAsync(
+            "SELECT count(*) FROM billing_link.receipt_visit_list_view v WHERE v.tenant_id = @t AND (row_to_json(v)::text LIKE '%' || @n1 || '%' OR row_to_json(v)::text LIKE '%' || @n2 || '%')",
+            ("t", r.S.Tenant.Id), ("n1", number1), ("n2", number2)), System.Globalization.CultureInfo.InvariantCulture));
     }
+
+    private async Task<long> ViewRowsOfDateAsync(TestTenant tenant, DateOnly date) =>
+        Convert.ToInt64(await ScalarAdminAsync("SELECT count(*) FROM billing_link.receipt_visit_list_view WHERE tenant_id = @t AND service_date = @d",
+            ("t", tenant.Id), ("d", date)), System.Globalization.CultureInfo.InvariantCulture);
+
+    private async Task AssertViewRowAsync(TestTenant tenant, Guid view, DateOnly date, Guid? patientFilter, int shown, int unmatched)
+    {
+        Assert.Equal(date, (DateOnly)(await ScalarAdminAsync("SELECT service_date FROM billing_link.receipt_visit_list_view WHERE tenant_id = @t AND id = @v", ("t", tenant.Id), ("v", view)))!);
+        var filter = await ScalarAdminAsync("SELECT patient_filter_id FROM billing_link.receipt_visit_list_view WHERE tenant_id = @t AND id = @v", ("t", tenant.Id), ("v", view));
+        Assert.Equal(patientFilter, filter is DBNull or null ? null : (Guid?)(Guid)filter);
+        Assert.Equal(shown, (int)(await ScalarAdminAsync("SELECT shown_patient_count FROM billing_link.receipt_visit_list_view WHERE tenant_id = @t AND id = @v", ("t", tenant.Id), ("v", view)))!);
+        Assert.Equal(unmatched, (int)(await ScalarAdminAsync("SELECT unmatched_row_count FROM billing_link.receipt_visit_list_view WHERE tenant_id = @t AND id = @v", ("t", tenant.Id), ("v", view)))!);
+    }
+
+    private async Task<long> ListedAuditsAsync(TestTenant tenant, Guid view) =>
+        Convert.ToInt64(await ScalarAdminAsync("""
+            SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = 'billing_link.receipt_visits_listed'
+              AND target_type = 'receipt_visit_list_view' AND target_id = @v
+            """, ("t", tenant.Id), ("v", view)), System.Globalization.CultureInfo.InvariantCulture);
+
+    private async Task<long> ListedAuditsAsync(TestTenant tenant, Guid view, string? patientId) =>
+        Convert.ToInt64(patientId is null
+            ? await ScalarAdminAsync("""
+                SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = 'billing_link.receipt_visits_listed'
+                  AND target_type = 'receipt_visit_list_view' AND target_id = @v AND patient_id IS NULL
+                """, ("t", tenant.Id), ("v", view))
+            : await ScalarAdminAsync("""
+                SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = 'billing_link.receipt_visits_listed'
+                  AND target_type = 'receipt_visit_list_view' AND target_id = @v AND patient_id = @p
+                """, ("t", tenant.Id), ("v", view), ("p", Guid.Parse(patientId))), System.Globalization.CultureInfo.InvariantCulture);
 }

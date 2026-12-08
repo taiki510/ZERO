@@ -430,6 +430,51 @@ namespace Zero.Modules.BillingLink.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.BillingLink.ReceiptVisitListViewRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("PatientFilterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_filter_id");
+
+                    b.Property<DateOnly>("ServiceDate")
+                        .HasColumnType("date")
+                        .HasColumnName("service_date");
+
+                    b.Property<int>("ShownPatientCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("shown_patient_count");
+
+                    b.Property<int>("UnmatchedRowCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("unmatched_row_count");
+
+                    b.Property<DateTimeOffset>("ViewedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("viewed_at");
+
+                    b.Property<Guid>("ViewedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("viewed_by");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_receipt_visit_list_view");
+
+                    b.ToTable("receipt_visit_list_view", "billing_link", t =>
+                        {
+                            t.HasCheckConstraint("ck_receipt_visit_list_view_shown", "shown_patient_count >= 0");
+
+                            t.HasCheckConstraint("ck_receipt_visit_list_view_unmatched", "unmatched_row_count >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.BillingLink.SettingChangeRow", b =>
                 {
                     b.Property<Guid>("Id")

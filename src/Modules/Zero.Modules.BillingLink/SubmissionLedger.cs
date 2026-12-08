@@ -506,6 +506,27 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
         return id;
     }
 
+    /// <summary>
+    /// レセコンの受付の一覧を見た記録を1行足す（billing-link-m3.md 4.1・6.4）。見た時刻は DB の時計。返すのは足した行のID（監査の対象）。
+    /// </summary>
+    public async Task<Guid> InsertReceiptVisitListViewAsync(
+        DateOnly serviceDate, PatientId? patientFilter, int shownPatientCount, int unmatchedRowCount, StaffId viewedBy, CancellationToken ct)
+    {
+        var id = Guid.CreateVersion7();
+        await using var command = await CommandAsync("""
+            INSERT INTO billing_link.receipt_visit_list_view (id, tenant_id, service_date, patient_filter_id, shown_patient_count, unmatched_row_count, viewed_by)
+            VALUES (@id, @t, @d, @f, @s, @u, @by)
+            """, ct);
+        command.Parameters.AddWithValue("id", id);
+        command.Parameters.AddWithValue("d", serviceDate);
+        command.Parameters.Add(new NpgsqlParameter("f", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = patientFilter is { } f ? f.Value : DBNull.Value });
+        command.Parameters.AddWithValue("s", shownPatientCount);
+        command.Parameters.AddWithValue("u", unmatchedRowCount);
+        command.Parameters.AddWithValue("by", viewedBy.Value);
+        await command.ExecuteNonQueryAsync(ct);
+        return id;
+    }
+
     /// <summary>患者番号のいまの対応（患者と対応の記録）。なければ null。</summary>
     public async Task<(PatientId Patient, Guid LinkId)?> FindPatientByNumberAsync(ExternalPatientNumber number, CancellationToken ct)
     {

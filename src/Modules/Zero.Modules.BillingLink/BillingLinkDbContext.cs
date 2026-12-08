@@ -89,6 +89,8 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
 
     public DbSet<VisitLinkRow> VisitLinks => Set<VisitLinkRow>();
 
+    public DbSet<ReceiptVisitListViewRow> ReceiptVisitListViews => Set<ReceiptVisitListViewRow>();
+
     public DbSet<SettingChangeRow> SettingChanges => Set<SettingChangeRow>();
 
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
@@ -344,6 +346,19 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
                 .HasPrincipalKey(r => new { r.TenantId, r.AttemptId })
                 .OnDelete(DeleteBehavior.Restrict);
         });
+
+        // レセコンの受付の一覧を見た記録（billing-link-m3.md 4.1・6.4。#429 の【設計判断】）。追記だけ。
+        // 見た日付と件数を置き、監査の記録はこの行を対象として指す（監査の表に列を足さない）。氏名カナ・生年月日・患者番号・受付の識別子は持たない。
+        modelBuilder.Entity<ReceiptVisitListViewRow>(entity =>
+        {
+            entity.ToTable("receipt_visit_list_view", t =>
+            {
+                t.HasCheckConstraint("ck_receipt_visit_list_view_shown", "shown_patient_count >= 0");
+                t.HasCheckConstraint("ck_receipt_visit_list_view_unmatched", "unmatched_row_count >= 0");
+            });
+            entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.Property(x => x.Id).ValueGeneratedNever();
+        });
     }
 }
 
@@ -595,6 +610,31 @@ internal sealed class VisitLinkRow : ITenantScoped
     public DateTimeOffset LinkedAt { get; set; }
 
     public StaffId LinkedBy { get; set; }
+}
+
+/// <summary>レセコンの受付の一覧を見た記録（1回の一覧につき1行。追記だけ。billing-link-m3.md 4.1）。</summary>
+internal sealed class ReceiptVisitListViewRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    /// <summary>一覧の要求の日付（見た日付）。見た時刻（監査の occurred_at・viewed_at）とは別。</summary>
+    public DateOnly ServiceDate { get; set; }
+
+    /// <summary>患者の絞り込み（?patientId=）で引いたときのその患者。絞り込みなしは null。</summary>
+    public PatientId? PatientFilterId { get; set; }
+
+    /// <summary>示した ZERO の患者の人数（重なりを除く）。</summary>
+    public int ShownPatientCount { get; set; }
+
+    /// <summary>示した行のうち、患者の対応のない行の件数。</summary>
+    public int UnmatchedRowCount { get; set; }
+
+    /// <summary>DB の時計（行は SQL で足し、時刻を入れない）。</summary>
+    public DateTimeOffset ViewedAt { get; set; }
+
+    public StaffId ViewedBy { get; set; }
 }
 
 /// <summary>dotnet ef で移行ファイルを作るときだけ使う。実際のDBには接続しない。</summary>

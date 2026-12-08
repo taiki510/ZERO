@@ -321,6 +321,9 @@ public sealed class AuditTargetType
     /// <summary>会計連携の設定の変更の記録（billing_link.setting_change の行。#429）。</summary>
     public static readonly AuditTargetType BillingLinkSettingChange = new("billing_link_setting_change");
 
+    /// <summary>レセコンの受付の一覧を見た記録（billing_link.receipt_visit_list_view の行。見た日付と件数。#429）。</summary>
+    public static readonly AuditTargetType ReceiptVisitListView = new("receipt_visit_list_view");
+
     /// <summary>継続管理の台帳の登録（care.enrollment の行。#273）。</summary>
     public static readonly AuditTargetType CareEnrollment = new("care_enrollment");
 
