@@ -41,6 +41,7 @@
 | [0033](0033-standard-read-api-placement-and-client-scopes.md) | 本体の標準 API（FHIR R4）の読みは `Zero.Modules.FhirApi` に置き、同じプロセスの診療支援層は Kernel の読みの口から FHIR の JSON で読む。HTTP の口は M6 まで開けず、認可はクライアントに固定した範囲（SMART の書き方）と操作した職員の確かめの組 | 提案 | #308（設計メモ `docs/specs/fhir-read-api.md`） |
 | [0034](0034-standard-read-batch-and-audit-unit.md) | 本体の標準 API の読みを、患者ごとの読みを並べた束（FHIR の batch）でまとめ、1件の読みと同じ応答・同じ監査にする。まとめて読む公開の口は FhirApi だけが使える型に分ける | 提案 | #417（設計メモ `docs/specs/fhir-read-batch.md`） |
 | [0035](0035-receipt-visit-ownership-and-send-trigger.md) | レセコンの受付の持ち主を医療機関ごとの設定（`zero`・`receipt_system`）で1つに決め、ZERO の受付とは BillingLink の結び付けで対応させる。照会で見つけた受付は医師・診療科・受付時刻を比べてから受理と読み、違えば「相違」 | 提案 | #423（設計メモ `docs/specs/billing-link-m3.md`。#275 の結果） |
+| [0036](0036-orders-module-masters-and-record-finalize-link.md) | 処方を指示のモジュール（Orders）に置き、医薬品・用法のマスタを医療機関ごとの版で持ち（アプリは読むだけ）、処方の下書きが残る受付の記録の確定を止める | 提案 | #421（設計メモ `docs/specs/prescriptions.md`） |
 
 ## 書き方
 
