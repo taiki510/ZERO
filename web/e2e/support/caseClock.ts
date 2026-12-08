@@ -1,11 +1,12 @@
 // CASE-01 の時刻の扱い（#396）。壁の時計で決まる部分を、時刻を引数に取る関数にまとめ、単体の試験（caseClock.test.ts）で確かめる。
 // 時刻は Asia/Tokyo で読む（開発用の医療機関の時間帯。サーバーの serverToday もこの日付）。
 
+// Intl.DateTimeFormat は作るのが重い（1回数十μs〜）ので、1度だけ作って使い回す。試験が1日分（86400回）呼んでも、混んだ状態で時間切れにならない（#439）。
+const tokyoClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
+
 /** Asia/Tokyo の「時:分:秒」を、その日の0時からの秒に。 */
 function secondsOfDay(at: Date): number {
-  const [h, m, s] = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
-    .format(at)
-    .split(':')
+  const [h, m, s] = tokyoClock.format(at).split(':')
   return Number(h) * 3600 + Number(m) * 60 + Number(s)
 }
 
