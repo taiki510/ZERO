@@ -147,6 +147,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 害：別の患者に記録・変更が入る。
 - 対策：REQ-204 の1・3（帯2に識別情報を常に出す、保存していない入力を新しい患者に引き継がない、切り替える前に知らせる）、UI-3-1・3-3・3-6〜3-8。患者を開く口と閉じる口を1つずつにし、画面Cを患者ごとに作り直し、読み込みの間は前の患者の内容を出さない（`patients-ui.md` 2.2節）。登録の画面では前の患者を閉じ、帯2に「新しい患者を登録しています」と出す（同3節）。ロックで業務画面ごと消し、ロックを解いて開き直すのは同じ利用者のときだけ。
 - 確かめている試験：帯2「新しい患者の登録中は、前の患者を出さずに『新しい患者を登録しています』と出す」／画面「REQ-202（臨床安全の必須1）：…別の人なら B2 に戻る」（閉じる口で知らせも消える）「入力のある登録の画面を離れるときは確かめ、既定は『この画面に残る』」「住所の変更の保存の応答が、別の患者を開いた後に届いても…」（離れる前の確かめを含む）／土台「設定した時間、操作がないと、業務画面の内容が消え、ロック画面が出る」「ロック画面で『別の利用者でログインする』を選ぶと、前の利用者の業務画面を出さずにログイン画面になる（NFR-012 の3）」
+- 過去の記録の一覧（#424、`web/src/records/history.test.tsx`）：`REQ-302-1`（患者IDを要求に入れ、行に患者ID・記録ID・版IDを持たせる）。応答の患者・行の患者が開いている患者と違えば何も出さない（`HZ-006：応答の患者ID・行の患者IDが…`）。通し（`web/e2e/record-history.e2e.ts`）：2つのタブで P1・P1' の過去の記録を開き、それぞれに自分の患者の記録だけが出る。
 - まだ確かめていないこと：
   - REQ-204 と NFR-027 の受入条件の全体（帯2の作り直し、架空の患者を2人以上開き替えて表示が切り替わる画面の試験、条件ごとの試験）は #88 で、まだない。
   - 画面の側の患者ID・版の行のID・印のIDが素の `string` で、引数の取り違えを型で止められない（#224 の推奨5、#88 の受入条件。サーバーが 404 で止める）。
@@ -158,6 +159,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 害：職員はBを開いたつもりで、Aの画面で連絡先の変更・訂正・印の付け外しをする。別人の識別情報・連絡先が書き換わる。
 - 対策：画面が、開いている患者の世代・開いた回の印・読み直しの通し番号を持ち、頼んだときと同じ患者のときだけ応答を当てる。古い応答は成功も失敗も捨て、後から開いた患者を閉じない（PR #224 のコミット 25e9dc4・4ad5a5d。`patients-ui.md` 2.2節の「どの経路からでも同じ動き」）。
 - 確かめている試験：#89 のアレルギー・既往歴・他院の処方薬の読む口（設計メモ `patient-background.md` 10.5節の表）は、`HZ007_late_allergy_open_response_of_previous_patient_is_discarded`・`HZ006_response_with_other_patient_id_in_same_open_session_shows_unreadable`（`web/src/shell/Workspace.issue89.test.tsx`）、`HZ007_late_reread_after_write_or_conflict_of_previous_patient_is_discarded(write/conflict)`・`HZ007_late_medical_open_response_of_previous_patient_is_discarded`・`HZ007_late_response_is_discarded_in_visit_screen_section_k2(open/reread_after_write/other_patient_id)`・`HZ006_…(7.2)`（`Workspace.issue89.late.test.tsx`）、`HZ007_late_refresh_response_of_previous_patient_is_discarded(R4/R5 × 成功/失敗、7.1・7.2)`・`HZ006_…(refresh)`（`web/src/patients/background/background.test.tsx`）。基本情報の画面は、画面「患者の取り違え：遅れて届いた応答」の6本（前の患者の読み直しが、別の患者を開いた後に届いても／失敗で届いても／ロックを解いた後の読み直しが…／続けて2人を開いたとき…／住所の変更の保存の応答が、別の患者を開いた後に届いても…／保存が版の食い違い（409）で返り…）。PR #224 で、直しを1つずつ外すと対応する試験が落ちることを確かめた。
+- 過去の記録の一覧（#424）：`HZ-006・007：患者を切り替えたとき、遅れて届いた前の患者の応答で一覧が入れ替わらず…`（`web/src/records/history.test.tsx`。条件の印を付けた世代で、頼んだときと違う応答は捨てる。患者を切り替えると枠が画面を作り直す）。
 - まだ確かめていないこと：
   - 本物のブラウザ（通し）では再現していない（特定の要求だけを止める手順を書いていない）。
   - 同じ患者の読み直しが重なったときの通し番号（`reloadSeq`）には試験がない。
@@ -192,6 +194,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 害：職員は行の識別情報を見て確かめたつもりで、別の患者を開く・別人として登録する。
 - 対策：REQ-203 の3。一覧の行は、患者ごとの今の版から組み立てる（`patients.md` 4.8節）。
 - 確かめている試験：API組 `REQ203_1_every_surface_shows_each_patients_own_number_and_identity_in_all_four_fields`・`REQ202_1_duplicate_candidate_rows_carry_each_candidates_own_number_and_identity`／受付API `REQ105_1_every_list_row_carries_its_own_patients_current_identity_even_for_look_alike_patients_and_after_a_correction`・`REQ105_1_list_rows_show_same_kana_and_mark_flags_and_the_current_version_values_after_a_correction`（受付一覧の行。#244）
+- 過去の記録の一覧（#424、`tests/Zero.Api.Tests/Records/Issue424RecordHistoryTests.cs`）：`REQ302_1_history_of_each_patient_has_only_that_patients_records_…`（同じ読みの別の患者 P1・P1' で、応答の各行が要求した患者の記録だけ）。
 - まだ確かめていないこと：
   - 画面の表の側で、行と識別情報の組が崩れないことは、通しで少数の患者を見ただけ。
 

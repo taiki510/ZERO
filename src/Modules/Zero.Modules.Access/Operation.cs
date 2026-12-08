@@ -99,6 +99,9 @@ public sealed partial class Operation
     public static readonly Operation PreinterviewHeightWeightRecordView = View(PreinterviewHeightWeightRecord);
     public static readonly Operation PhysicianRecordWrite = Define("record.physician.write", "record.physician", OperationAction.Confirm);
     public static readonly Operation PhysicianRecordWriteView = View(PhysicianRecordWrite);
+    /// <summary>患者の過去の記録（受付をまたぐ時系列）を読む（REQ-302。#424）。書く操作はない（読むだけの行）。</summary>
+    public static readonly Operation RecordHistoryRead = Define("record.history.read", "record.history", OperationAction.Read);
+    public static readonly Operation RecordHistoryReadView = View(RecordHistoryRead);
     public static readonly Operation NursingRecordWrite = Define("record.nursing.write", "record.nursing", OperationAction.Confirm);
     public static readonly Operation NursingRecordWriteView = View(NursingRecordWrite);
     public static readonly Operation NutritionRecordWrite = Define("record.nutrition.write", "record.nutrition", OperationAction.Confirm);

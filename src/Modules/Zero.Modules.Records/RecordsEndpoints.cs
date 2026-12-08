@@ -32,6 +32,7 @@ internal static partial class RecordsEndpoints
     {
         api.MapPost("/encounters/{encounterId}/records", CreateAsync).RequireOperation(Operation.PhysicianRecordWrite);
         api.MapGet("/encounters/{encounterId}/records", ListAsync).RequireOperation(Operation.PhysicianRecordWriteView);
+        api.MapGet("/record-history/{patientId}", HistoryAsync).RequireOperation(Operation.RecordHistoryReadView);
         api.MapPut("/records/{recordId}/draft", SaveAsync).RequireOperation(Operation.PhysicianRecordWrite);
         api.MapPost("/records/{recordId}/finalize", FinalizeAsync).RequireOperation(Operation.PhysicianRecordWrite);
     }

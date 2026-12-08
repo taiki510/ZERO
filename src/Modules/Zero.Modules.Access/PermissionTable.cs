@@ -60,6 +60,7 @@ internal static class PermissionTable
         new(Operation.PreinterviewRecord, Operation.PreinterviewRecordView, O, O, X, X, X),
         new(Operation.PreinterviewHeightWeightRecord, Operation.PreinterviewHeightWeightRecordView, O, O, O, X, X),
         new(Operation.PhysicianRecordWrite, Operation.PhysicianRecordWriteView, O, X, X, X, X),
+        new(Operation.RecordHistoryRead, Operation.RecordHistoryReadView, O, O, O, X, X), // 過去の記録の閲覧（REQ-302。#424。医事職員・管理者は読めない【推測】）
         new(Operation.NursingRecordWrite, Operation.NursingRecordWriteView, V, O, V, X, X),
         new(Operation.NutritionRecordWrite, Operation.NutritionRecordWriteView, V, V, O, X, X),
         new(Operation.DelegatedEntryRecord, Operation.DelegatedEntryRecordView, X, D, X, D, X), // 医師は「―」
