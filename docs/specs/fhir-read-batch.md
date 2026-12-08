@@ -1,7 +1,7 @@
 # 抽出の読みをまとめる batch の口（本体の標準 API の読みの束。構造・データ・API）
 
 - チケット：#417（この設計メモは実装のための設計。チケットは閉じない）
-- 状態：v0.1（2026-12-08）
+- 状態：v0.2（2026-12-08）
 - リスク区分：A（同じプロセスの読みの口 `IFhirReadPort` と連携元の口 `IClinicalSource` の形、読みの監査の書き方を変えるため）
 - 関連するADR：ADR-0002（モジュールの境界）、ADR-0003（FHIR は境界で変換）、ADR-0012（監査とトランザクション、連鎖のロック）、ADR-0015（医療機関の分離）、ADR-0027（診療支援層は本体を FHIR の口からだけ読む）、ADR-0033（標準 API の読みの置き場所・呼び方・認可）。この設計で **ADR-0034**（読みの束を「患者ごとの読みの並び」として足し、監査の単位を変えない）を足す
 - 出発点：`docs/specs/fhir-read-api.md`（#308）の 8.1（監査の量）・12.2（測定）・13節（「抽出の読みをまとめる」）、取り込み済みの PR #414 の本文の測定と、そのセキュリティのレビューの推奨1・2（#415・#416）
@@ -127,18 +127,23 @@ public interface IFhirReadPort
 ### 5.2 `IClinicalSource` に足す束の読み
 
 ```
-// keys と同じ長さ・同じ並びで返す。
-Task<IReadOnlyList<SourcePatientLookup>> FindPatientsAsync(IReadOnlyList<SourcePatientKey> keys, CancellationToken cancellationToken);
+// keys と同じ長さ・同じ並びで返す。各結果は、答えた鍵（Key）を持つ。
+Task<IReadOnlyList<SourcePatientKeyedLookup>> FindPatientsAsync(IReadOnlyList<SourcePatientKey> keys, CancellationToken cancellationToken);
 
-// patients と同じ長さ・同じ並びで返す。1人の記録の形の崩れは、その人の結果を Malformed にし、例外にしない。
+// patients と同じ長さ・同じ並びで返す。各結果は、答えた患者（Patient）を持つ。1人の記録の形の崩れは、その人の結果を Malformed にし、例外にしない。
 Task<IReadOnlyList<SourcePatientHistory>> ReadHistoriesAsync(IReadOnlyList<SourcePatientHandle> patients, DateOnly since, CancellationToken cancellationToken);
 
-public abstract record SourcePatientHistory
+// 束の結果は、どの要求に答えたかを持つ（位置だけで対応させない。8.4）。
+public sealed record SourcePatientKeyedLookup(SourcePatientKey Key, SourcePatientLookup Lookup);
+
+public abstract record SourcePatientHistory(SourcePatientHandle Patient)
 {
-    public sealed record Read(IReadOnlyList<AppointmentFact> Appointments, IReadOnlyList<EncounterFact> Encounters) : SourcePatientHistory;
-    public sealed record Malformed : SourcePatientHistory;
+    public sealed record Read(SourcePatientHandle Patient, IReadOnlyList<AppointmentFact> Appointments, IReadOnlyList<EncounterFact> Encounters) : SourcePatientHistory(Patient);
+    public sealed record Malformed(SourcePatientHandle Patient) : SourcePatientHistory(Patient);
 }
 ```
+
+- 結果に「答えた鍵・患者」を持たせるのは、束の結果を台帳の登録へ戻すとき（8.4）に、位置の数え直しのずれを確かめで捕まえるため（11節の H10）。今の1件の口の型（`SourcePatientLookup`）は変えない（1件の読みには並べ替えがない）。型の名前は実装で変えてよいが、束の結果が答えた相手を持つことは変えない。
 
 - 今の1人ずつの読み（`FindPatientAsync`・`ReadAppointmentsAsync`・`ReadEncountersAsync`）は残す。作業の詳細・登録の前の確かめ・閉じるときの予定の確かめは1人の患者だけを読むので、そのまま使う。
 - 連携元そのものが読めないときは、今と同じく `ClinicalSourceUnavailableException`（読めた分も返さない）。
@@ -168,7 +173,7 @@ public abstract record SourcePatientHistory
 **束の i 番目の entry の応答（状態コードと本文）と、積まれる監査・拒否の記録は、同じ要求を1件の読みで呼んだときと同じ**にする（searchset の Bundle の `id`・`meta.lastUpdated` のような、応答ごとに変わる値を除く）。違ってよいのは次の3つだけ：
 
 1. 速さ（スコープ・トランザクション・職員の確かめが束で1回）。
-2. 束の entry はすべて同じ時点の DB を読む（1つのトランザクション。1件の読みを続けて呼ぶより食い違いが少ない）。
+2. 束の entry はすべて同じトランザクションで読む。分離レベルは今と同じ READ COMMITTED（`UnitOfWork.BeginAsync`）なので、見える時点は問い合わせ（文）ごとに変わり、**束の全 entry が同じ時点を読むことは約束しない**。この設計の安全の判断は、同じ時点を読むことに頼らない（1件の読みを続けて呼ぶときと同じく、読みの途中で入った受付が一部の entry にだけ見えることがある）。
 3. 束全体の失敗（5.4）では、どの entry の結果も返らず、成功の監査も残らない（読んでいないので）。
 
 この約束を試験（T-BA1）で確かめ、実装は「1件の読みの判断（引数の解釈・認可・変換・監査の種類と患者の欄の決め方）を、そのまま関数として共有する」形にする。束のために判断を書き直さない。
@@ -184,7 +189,7 @@ public abstract record SourcePatientHistory
 | `Appointment?patient=` | `ExistingAsync` で患者のいる・いないを決め、いる患者を `ListForPatientsAsync`（`limitPerPatient = 501`） | 患者IDごと。いない患者は 0件（記録しない）。501件目がある患者の entry は 422（監査 `failed`） |
 | `Encounter?patient=` | 同上 | 同上 |
 
-- `date` の範囲が entry ごとに違うときは、範囲ごとに分けて読むか、最も広い範囲で読んで entry ごとに絞るかを実装で決める（どちらでも、500件の上限の判定は entry の範囲の中の件数で行う。`fhir-read-api.md` 16節の「上限の判定の後に status で絞る」も同じ）。診療支援層の束は全員が同じ `date=ge<基準日−400日>` なので、ふつうは1回で済む。
+- `date` の範囲が entry ごとに違うときは、**範囲（`from`・`to` の組）ごとに分けて読む**。同じ範囲の entry の患者だけを集めて `ListForPatientsAsync(患者の集合, from, to, 501)` を1回ずつ呼び、その結果をその範囲の entry にだけ使う。最も広い範囲でまとめて読んで entry ごとに絞る形は**採らない**：患者ごとに 501 件で切った広い範囲の読みからは、狭い範囲の中の件数が分からず、狭い範囲の行が黙って欠ける（古い順に 501 件で切ると新しい側の行が落ちる）か、狭い範囲では 500 件以下なのに 422 になる（同値の約束が破れる）。`date` の範囲が同じ entry の中で `status` だけが違うときは、同じ読みの結果を entry ごとに使い、上限の判定の後に `status` で絞る（`fhir-read-api.md` 16節のまま。上限の判定は `status` で絞る前の件数で行う1件の読みと同じ）。診療支援層の束は全員が同じ `date=ge<基準日−400日>` なので、ふつうは種類ごとに1回で済む。範囲の数だけ問い合わせが増えるが、束の entry は 200 個までなので、最悪でも 200 回で1件の読みより多くはならない。
 - 同じ患者の entry が束の中に2つあっても、それぞれに応答と監査を作る（同値の約束）。
 - 並びは entry ごとに今と同じ（`start` の古い順、同じなら ID の順）。
 
@@ -219,6 +224,7 @@ public abstract record SourcePatientHistory
 - `FindPatientsAsync`：鍵の system が構成と違うものは束に入れずに `KeySystemMismatch`。残りを **100人ずつ**（`MaxPatientsPerBatch`）の束にして `Patient?identifier=` を並べる。
 - `ReadHistoriesAsync`：100人ずつの束にし、1人につき `Appointment?patient=` と `Encounter?patient=` の2つの entry を並べる（束あたり最大 200）。
 - 束は順に1つずつ呼ぶ（並行にしない。3.1 の B と同じ理由）。
+- 応答を `keys`・`patients` の並びに戻すとき（system の合わない鍵を抜いた位置と、100人ずつの束の境目を数え直す）、戻した直後に、各結果の `Key`・`Patient` が、その位置の要求の鍵・handle と一致することを確かめる（8.4）。
 
 ### 8.2 応答の厳しい読み直し（取り違え・取りこぼしを防ぐ）
 
@@ -236,13 +242,26 @@ public abstract record SourcePatientHistory
 
 ### 8.3 抽出（`ExtractionService`）と時間の上限
 
-- 読みの流れ：台帳の active の登録 → `FindPatientsAsync`（全員）→ 読めた患者の `ReadHistoriesAsync`（全員）→ 登録ごとの読みの結果。
+- 読みの流れ：台帳の active の登録 → `FindPatientsAsync`（全員）→ **Patient が返った患者（状態が `Readable`・`Inactive`・`Deceased`。今のコードと同じ）**の `ReadHistoriesAsync`（全員）→ 登録ごとの読みの結果。`Readable` だけに絞らない：`ExtractionRules` は対象外の患者（`Inactive`・`Deceased`）でも予定・受診から指紋（fingerprint）を計算し、閉じた後の拾い直しの判定に使うため、読む範囲を変えると束にする前と判定が食い違う。
 - **件数の不変条件**：書き込みに進む前に、読みの結果が台帳の登録の数とちょうど同じで、登録ごとに1つずつあることを確かめる。合わなければ連携元が読めないとして `source_failed`（黙って一部の登録を落として書かない）。
 - **時間の上限**を2段にする（`care-followup.md` 4.2 の「読みに時間の上限（既定 10 秒）」を改める）：
   - 1回の口の呼び出し：10秒（FhirApi の側。今のまま）。
   - 抽出の読み全体：**30秒**（`ExtractionService.SourceReadDeadline`。設定ではなく宿主の構成。今は全体で10秒）。
   - 理由：束にすると、ふだんの負荷の 3000人で数秒の見込み（12.2 で測る）。全体の上限を延ばすのは、混んだときの伸び（PR #414 の測定で約2.5倍）を吸うため。一覧を開いた職員が待つ時間なので、これ以上は延ばさない。超えたら今と同じく `source_failed` で、画面は「読めない」と出す（黙って漏らさない）。
-- 時間切れ・束の失敗・件数の不変条件の違反のどれでも、途中まで読めた結果は使わず、登録の状態・作業の印を更新しない（今の 6.1 の4のまま）。
+- 時間切れ・束の失敗・件数の不変条件の違反・対応付けの確かめ（8.4）の違反のどれでも、途中まで読めた結果は使わず、登録の状態・作業の印を更新しない（今の 6.1 の4のまま）。
+
+### 8.4 束の結果を台帳の登録へ戻す対応付け
+
+束にすると、結果の並べ替えが2か所で新しく生まれる。どちらも応答を読んだ**後**なので、8.2 の確かめでは捕まらず、件数の不変条件（8.3）も数しか見ないので、ずれても数は合う。
+
+1. `FhirRestClinicalSource.FindPatientsAsync`・`ReadHistoriesAsync`：system の合わない鍵を抜いた位置と、100人ずつの束の境目を数え直して、元の並びに戻す。
+2. `ExtractionService`：`ReadHistoriesAsync` には Patient が返った患者（台帳の一部）だけを渡すので、返った履歴を登録へ戻すときに、もう一度位置を数え直す。
+
+どちらかが1つずれると、患者Aの登録に患者Bの予定・受診が付く（11節の H10）。そこで：
+
+- 束の結果は、答えた相手（`SourcePatientKeyedLookup.Key`、`SourcePatientHistory.Patient`）を持つ（5.2）。`FhirRestClinicalSource` では、`Key` は束の entry の要求から、`Patient` は束に入れた handle から付ける（応答の中身から推測しない。応答の中身が求めた患者のものかは 8.2 の5で確かめ済み）。
+- **2か所で照らす**：(1) `FhirRestClinicalSource` が並びを戻した直後に、i 番目の結果の `Key`・`Patient` が、i 番目の要求の鍵・handle と等しい。(2) `ExtractionService` が登録へ戻した直後に、登録ごとに、結果の `Key` がその登録の鍵と、履歴の `Patient` がその登録の Patient の handle と等しい。1つでも違えば `ClinicalSourceUnavailableException`（抽出は `source_failed`。書き込まない）。
+- 照らしは、並べ替えを行った関数とは別の箇所（戻した結果を受け取る側）で書く。並べ替えの誤りと同じ誤りを照らしが繰り返さないように、照らしは位置の数え直しをせず、要求と結果を同じ添字で読むだけにする。
 
 ## 9. データモデル
 
@@ -279,20 +298,23 @@ public abstract record SourcePatientHistory
 | H6 | 束の監査がまとめて書けないのに、読めた分を返す | 記録のない閲覧 | 束の読みと監査は1つのトランザクション。監査が書けなければ束全体を 503（7節） | T-BA5 |
 | H7 | 束の監査を1件にまとめて、患者ごとの閲覧の跡が消える | 患者ごとの閲覧の一覧から抽出の読みが消える | entry ごとに1件（3.2・7節） | T-BA1・T-BA2 |
 | H8 | まとめて読める公開の口を、FhirApi 以外（Records・BillingLink・AI の部品）が使い、認可と監査なしに多くの患者の予約・受付を読む | 記録のない閲覧が大量にできる | 4.2 の口を別の型にし、参照してよい部品を FhirApi だけに構造の試験で限る | T-S3 |
-| H9 | 200件の監査の書き込みのあいだ連鎖のロックを持ち、同じ医療機関の職員のカルテを開く操作の監査が待たされる | 閲覧が遅れる・時間切れになる（ADR-0012 決定2で閲覧が止まる） | 束の上限を 200 にし、監査は最後にまとめて書く（5.4・7節）。ロックを持つ時間を測る | 12.2 の測定 |
+| H9 | 200件の監査の書き込みのあいだ連鎖のロックを持ち、同じ医療機関の職員のカルテを開く操作の監査が待たされる | 閲覧が遅れる・時間切れになる（ADR-0012 決定2で閲覧が止まる） | 束の上限を 200 にし、監査は最後にまとめて書く（5.4・7節）。ロックを持つ時間と、抽出の最中にカルテを開く操作の待ちを測り、線を超えたら上限を見直す（AC2） | AC2 の測定 |
+| H10 | 束の結果を台帳の登録へ戻すとき（system の合わない鍵の間引き、束の境目、Patient が返った患者だけの履歴）に位置の数え直しが1つずれ、患者Aの登録に患者Bの結果が付く | 受診の途切れた A を「受診あり」と数えて拾わない（HZ-201〜203 と同じ害）、または来ている B を拾う。件数は合うので職員は気づけない | 結果が答えた鍵・handle を持ち、戻した直後の2か所で登録の鍵・handle と照らし、違えば全体を読めない（8.4） | T-BB7・T-BB8 |
+| H11 | 範囲の違う entry を最も広い範囲でまとめて読み、患者ごとの件数の上限で切る | 狭い範囲の予定・受診が黙って欠ける、または誤って 422 | 範囲ごとに分けて読む（6.2） | T-BA6 |
 
-H1〜H4 は、analyst に hazards.md への追記を頼む（15節）。
+H1〜H5・H9・H10 は、analyst に hazards.md への追記を頼む（15節）。
 
 ## 12. 受入条件の案（実装のチケットにそのまま写す）
 
 - **AC1（503 にならない）**：連携元 `zero` で、台帳 205人（100人ずつの束の境目をまたぐ数。架空）の抽出が `completed` になり、本体の口の呼び出しが `ReadBatchAsync` だけで、回数が 2×⌈205/100⌉ = 6回である（1件の読み `ReadAsync` を呼ばない）。
-- **AC2（規模の測定）**：台帳 3000人（架空）で、ふだんの負荷で抽出1回の時間を3回測り、全体の上限 30秒の3分の1（10秒）以内に収まることを PR の「確かめたこと」に書く。あわせて台帳 300人を機械が混んだ状態（PR #414 と同じく load average 10 以上）で3回測り、`completed` になることと、束1回で監査の連鎖のロックを持つ時間を書く。収まらなければ、上限を延ばさず PM に報告する（設計を見直す）。
+- **AC2（規模の測定）**：台帳 3000人（架空）で、ふだんの負荷で抽出1回の時間を3回測り、全体の上限 30秒の3分の1（10秒）以内に収まることを PR の「確かめたこと」に書く。あわせて台帳 300人を機械が混んだ状態（PR #414 と同じく load average 10 以上）で3回測り、`completed` になることと、束1回で監査の連鎖のロックを持つ時間を書く。さらに、(1) 同じ医療機関で2人が同時に一覧を開く（抽出が2本重なる）場面の抽出の時間とロックの待ち、(2) 3000人の抽出の最中に、同じ医療機関の別の職員が患者のカルテを開く操作（閲覧の監査を書く）の応答の時間を測って書く。線：(2) の待ちによる遅れが **1秒** を超えた、または (1) で抽出が 30秒を超えたなら、束の上限 200 を下げるか、読みの前に医療機関ごとの抽出のロックを試す形（取れなければ読まずに `InProgress`）を検討するため PM に報告する。収まらなければ、上限を延ばさず PM に報告する（設計を見直す）。
 - **AC3（監査は患者単位）**：束の読みで積まれる `fhir.*` の監査の集合（種類・成否・患者）が、同じ要求を1件ずつ読んだときの集合と同じ。成功の記録は `fhir.patient_searched` の0件を除き、すべて患者IDを持つ。
 - **AC4（黙って漏らさない：束の失敗）**：100人ずつの束のうち1つが 503・時間切れ・entry の 422 になると、抽出全体が `source_failed` になり、登録の状態・作業・作業の印が何も変わらない。
 - **AC5（黙って漏らさない：応答のずれ）**：応答の entry の数が違う、並びが入れ替わっている、entry の中に別の患者のリソースがある、のどれでも、抽出全体が `source_failed` になる。
 - **AC6（1件の読みの読み直し）**：1件の読みでも、求めた患者でないリソースが結果にあれば「読めない」になる（黙って除かない）。
 - **AC7（#415：呼んでよい部品）**：`IStandardApiPatientReads`・`IStandardApiAppointmentReads`・`IStandardApiEncounterReads` を参照するアセンブリの集合が、ちょうど {`Zero.Modules.FhirApi`}。`IPatientDirectory` の患者番号で引く口と `IEncounterDirectory` の患者の受付の一覧の口がなくなり、`IAppointmentDirectory` がなくなっている（4.1）。#415 をこの実装の PR で閉じる。
-- **AC8（同値の約束と認可）**：12.1 の T-BA の試験が通る。とくに、束の中の別の医療機関の患者は1件の読みと同じ 404・0件、職員が操作を持たないと全 entry が 403 で entry ごとに拒否の記録が残り、呼んだ側の取り消しでも拒否の記録が残る。
+- **AC8（同値の約束と認可）**：12.1 の T-BA の試験が通る。とくに、束の中の別の医療機関の患者は1件の読みと同じ 404・0件、職員が操作を持たないと全 entry が 403 で entry ごとに拒否の記録が残り、呼んだ側の取り消しでも拒否の記録が残る。別の医療機関の患者は、**予約と受付（確定した診察）を持つ患者**と、**今の医療機関の患者と同じ患者番号の患者**の両方で確かめる（`fhir-read-api.md` 12.1 の T-Z1 と同じ場面。T-BA1a）。応答の生の本文・今の医療機関の監査・拒否の記録の患者の欄・別の医療機関の監査のどれにも、別の医療機関の患者が出ない。
+- **AC9（結果と登録の対応付け）**：束の境目（99・100・101番目とその前後）に読めない患者（`NotFound`・`KeySystemMismatch`・`Ambiguous`・`Malformed`・`Inactive`・`Deceased`）を混ぜ、隣り合う患者の「受診あり／なし」が交互になる台帳で、束の抽出の登録ごとの結果（`last_source_state`、作業の有無と理由）が、同じ台帳を1人ずつ読んだ結果とすべて一致する。種を固定した乱数で台帳の状態の並びを作る形も数本置く（`design-and-verification.md` 3.5）。結果の鍵・handle が登録と合わなければ `source_failed`（8.4）。実装の PR の「確かめたこと」に、戻す位置を1つずらす変異で T-BB7 が落ちること（照らし（8.4）を外した場合も含む）を書く。
 
 ## 13. どう確かめるか
 
@@ -303,11 +325,12 @@ H1〜H4 は、analyst に hazards.md への追記を頼む（15節）。
 本体の束（FhirApi）：
 
 - T-BA1（同値）：Patient の番号の検索（ある・ない・検査用の数字の誤り）、`Patient/<id>`（ある・別の医療機関）、予定・受診の検索（0件・数件・`status` つき・`date` の範囲が entry で違う）を混ぜた束の各 entry の状態コードと本文が、同じ要求の1件の読みと同じ（応答ごとに変わる値を除く）。積まれる監査の集合も同じ（AC3）。
+- T-BA1a（AC8。別の医療機関。#308 の T-Z1 と同じ場面）：医療機関 B に、予約と受付（確定した診察）を持つ患者 pb を作る。医療機関 A に、pb と同じ患者番号の患者 pa を作る（番号は医療機関ごとの連番。ADR-0022）。A の職員の束に `Patient?identifier=<共通の番号>`、`Patient/<pb>`、`Appointment?patient=<pb>`、`Encounter?patient=<pb>`、`Appointment?patient=<pa>` を混ぜる。番号の entry は pa だけを返す。pb の entry は 404・0件で、本文は「いない患者」と同じ（`BodiesEqualIgnoringTraceId`）。応答の生の本文に pb の ID・氏名が出ない。A の監査に pb の患者IDがない。B の `fhir.*` の監査は0件。範囲の足りない試験用のクライアントで pb の entry を拒んだときも、拒否の記録・監査の `denied` の患者の欄に pb が入らない（`ExistingAsync` の束の版）。実装の PR の「確かめたこと」に、束の新しい問い合わせからアプリ側の医療機関の条件を外す変異でこの試験が落ちること（RLS だけに頼る作りなら、その旨）を書く（lessons「バックエンドとDB」#188）。
 - T-BA2：束の成功の監査が entry の並びの順に連続して並び、`fhir.patient_searched` の0件を除いてすべて患者IDを持つ。
 - T-BA3：職員が操作を持たないと全 entry が 403、拒否の記録が entry ごと。範囲を減らした試験用のクライアント（`system/Patient.rs` だけ）では、同じ束の Patient の entry は 200、予定・受診の entry は 403。呼んだ側の `CancellationToken` を取り消しても拒否の記録が残る。
 - T-BA4：entry 0個は 400、201個は 422 で、どの entry も読まれず監査も残らない。200個はちょうど通る。
 - T-BA5：監査の書き込みを失敗させると束全体が 503 で、成功の監査も応答の entry もない。
-- T-BA6：501件の予約を持つ患者の entry だけが 422（監査 `failed`）で、同じ束のほかの entry は 200。
+- T-BA6：501件の予約を持つ患者の entry だけが 422（監査 `failed`）で、同じ束のほかの entry は 200。あわせて範囲の境目（6.2・H11）：同じ患者 P の `Appointment?patient=P&date=ge<広い>` と `Appointment?patient=P&date=ge<狭い>` を同じ束に入れ、P は広い範囲に 600件、そのうち新しい側の狭い範囲に 300件の予約を持つ。広い entry は 422、狭い entry は 300件すべての 200 で、どちらも1件の読みと同じ。別の患者 Q で、広い範囲で 501件を超え狭い範囲で 500件以下の entry だけを持つ場合も、狭い entry が 200（誤って 422 にならない）。受診（`Encounter?patient=`）でも1組置く。
 - T-BA7：`metadata` が `batch` を宣言し、`transaction` を宣言しない。`metadata` を entry に入れると、その entry が 400。
 - T-BA8：`IFhirReadPort.ReadBatchAsync` の引数に医療機関・クライアントの項目がない（T-Z5 を広げる）。
 
@@ -319,6 +342,8 @@ H1〜H4 は、analyst に hazards.md への追記を頼む（15節）。
 - T-BB4（AC4）：3つの束の2つ目だけを 503 にすると、抽出が `source_failed` で、登録の `last_source_state`・作業・作業の印が抽出の前と同じ。
 - T-BB5：抽出の読み全体の時間の上限を試験で短くし（時計か上限の差し替え）、2つ目の束で超えさせると `source_failed` で、途中の結果を書かない。
 - T-BB6：1人の予約の形が崩れていると、その登録だけ `malformed` で、同じ束のほかの登録は判定される（今の 6.1 の3）。
+- T-BB7（AC9。H10）：台帳 205人で、読めない患者（`NotFound`・`KeySystemMismatch`・`Ambiguous`・`Malformed`・`Inactive`・`Deceased`）を 99・100・101番目とその前後、先頭・末尾に混ぜ、隣り合う患者の「受診あり／なし」（先の予定の有無も）を交互にする。束の抽出の登録ごとの `last_source_state`・作業の有無と理由が、同じ台帳を1人ずつの読み（今の口）で抽出したときとすべて一致する。種を固定した乱数で状態の並びを作る形を3本以上（種は試験の名前か引数に出す）。`zero` と `fixture` の両方で。
+- T-BB8（H10）：試験用の連携元の実装で、`FindPatientsAsync`・`ReadHistoriesAsync` の結果の `Key`・`Patient` を1つだけ別の登録のものにして返すと、抽出が `source_failed` で、登録・作業・作業の印が変わらない（8.4 の (2) の照らし）。
 
 構造：
 
@@ -327,7 +352,7 @@ H1〜H4 は、analyst に hazards.md への追記を頼む（15節）。
 ### 13.2 実装の後に動かして確かめること（PR の「確かめたこと」に書く）
 
 - 12節の AC2 の測定（3000人・ふだんの負荷、300人・混んだ負荷、連鎖のロックを持つ時間）。測り方は PR #414 と同じく、本体の API で患者・受付・診察の確定を作り、診療支援層の API で台帳に登録し、医事職員で `POST /api/care/extraction-runs` を呼ぶ。3000人は作るのに時間がかかるので、患者と受付の作成は試験の中で DB に直接入れてよい（測るのは抽出だけ）。
-- 架空の医療機関で連携元を `zero` にして一覧を開き、拾われた患者と件数が、束にする前の main（同じデータ）と同じであることを確かめる。
+- 架空の医療機関で連携元を `zero` にして一覧を開き、拾われた患者と件数が、束にする前の main（同じデータ）と同じであることを確かめる。データは T-BB7 と同じ形（束の境目に読めない患者を混ぜ、受診あり／なしを交互にした 205人以上）にする。
 - アプリのログを取り込み、束1回につき1行で、架空の患者番号・氏名・患者IDが出ていないことを確かめる。
 
 ### 13.3 確かめないこと（理由）
@@ -346,8 +371,12 @@ H1〜H4 は、analyst に hazards.md への追記を頼む（15節）。
 
 ## 15. 申し送り
 
-- PM へ：(1) この実装の PR で #415 を閉じる（AC7）。#416 は、実装の PR の AC2 の測定が収まったら閉じてよい（本番前の確かめの中身がこの測定のため）。(2) `care-followup.md` 4.2 の「読みに時間の上限（既定 10 秒）」を 8.3 の2段に直すのは実装の PR で行う。
-- analyst へ：`hazards.md` の HZ-2xx に「抽出の読みを束にしたとき、応答の並びのずれ・一部の束の失敗・切り詰めで、受診の途切れた患者を拾わない」（11節の H1〜H4）を足し、対策と試験（T-BB3〜T-BB5、T-BA4）を書く。
+- PM へ：(1) この実装の PR で #415 を閉じる（AC7）。#416 は、実装の PR の AC2 の測定が収まったら閉じてよい（本番前の確かめの中身がこの測定のため）。(2) `care-followup.md` 4.2 の「読みに時間の上限（既定 10 秒）」を 8.3 の2段に直すのは実装の PR で行う。(3) **実装のチケットを切るときは、12節の AC1〜AC9 に加えて、次も受入条件に写す**：`care-followup.md` 4.2 の 10秒の記述を 8.3 の2段に直す、#415 を閉じる、analyst への申し送り（下）が済んでいるか実装の PR で確かめる。
+- analyst へ：`hazards.md` の HZ-2xx に次を足し、対策と試験を書く。
+  - 「抽出の読みを束にしたとき、応答の並びのずれ・一部の束の失敗・切り詰め・一部の entry の失敗で、受診の途切れた患者を拾わない」（11節の H1〜H4。試験は T-BB3〜T-BB5、T-BA4）。
+  - 「束の結果を台帳の登録へ戻す対応付けがずれ、別の患者の予定・受診で判定する」（H10。試験は T-BB7・T-BB8）。8.3 の件数の不変条件は数の一致しか確かめないので、**この道の対策として書かない**（対策は 8.4 の照らし）。
+  - 「一覧が出ない状態が続き、職員が連携元の設定を外す・手で回す抜け道に流れる」（H5。今の hazards.md に連携元が読めない状態が続く危険の項がない。確かめは AC2 の測定）。
+  - 「抽出の監査の書き込みのあいだ、同じ医療機関のカルテの閲覧が遅れる・止まる」（H9。確かめは AC2 の測定）。
 - security（実装の PR のレビュー）へ：4.2 の型の参照の試験（T-S3）が、#415 の推奨の答えとして足りるか。束が1件の読みより広く読めないこと（6.1 の同値の約束、T-BA1・T-BA3）。
 - `fhir-read-api.md` 13節の「抽出の読みをまとめる」の行は、この設計メモを指すように直した（このPR）。
 
@@ -358,8 +387,11 @@ H1〜H4 は、analyst に hazards.md への追記を頼む（15節）。
 | 1 | 本体の側：`IFhirReadPort.ReadBatchAsync`、FhirApi の束の処理（5・6・7節）、Patients・Reception の標準 API のための読みの口と1人ずつの口の移し替え（4.2）、`metadata` の `batch`、T-BA1〜T-BA8・T-S3 | developer（受入テストを先に qa） | A | この設計メモと ADR-0034 の取り込み |
 | 2 | 診療支援層の側：`IClinicalSource` の束の読み、`FhirRestClinicalSource` の束と応答の確かめ（8.1・8.2）、1件の読みの読み直しを改める（AC6）、`FixtureClinicalSource`、抽出の流れと時間の上限（8.3）、T-BB1〜T-BB6、AC2 の測定 | developer（受入テストを先に qa） | A | 1 |
 
+- 順1で `IFhirReadPort` に `ReadBatchAsync` を足すと、既存の受入試験 `Issue308StructureAcceptanceTests` の T-Z5（口のメソッドが `ReadAsync` の1つだけであること）が必ず落ちる。T-Z5 を `ReadBatchAsync` にも広げる書き換え（T-BA8）は、既存の試験の期待値の変更なので**関門の変更**に当たる。PM は実装のチケットに、理由の記録・`gate-change-approved` の手配・どう広げたか（医療機関・クライアントの項目がないことの確かめを弱めていないか）の独立レビューを前もって組む。
+
 1・2 を1つの PR にするか分けるかは PM が決める（#417 は1枚のチケット。分けるなら 1 を先に取り込む）。実装の PR には、臨床安全とセキュリティのレビューをかける（`design-and-verification.md` 2.2）。
 
 ## 改訂の記録
 
 - 2026-12-08：v0.1。構造・API・監査・失敗の扱い・危険事象・受入条件の案を書いた（#417）。
+- 2026-12-08：v0.2。PR #420 のレビュー（対象 dd44891）を受けて直した。`date` の範囲が違う entry は範囲ごとに分けて読む形だけにし、境目の試験を T-BA6 に足した（6.2・H11）。束の結果に答えた鍵・handle を持たせ、登録へ戻した直後の2か所で照らす形と、束の境目に読めない患者を混ぜた試験を足した（5.2・8.4・H10・AC9・T-BB7・T-BB8）。別の医療機関の患者が予約・受付を持つ場面と、患者番号が重なる場面を束の試験に足した（AC8・T-BA1a）。あわせて、分離レベルの文言（6.1）、Patient が返った患者の範囲（8.3）、AC2 の線と同時の抽出・閲覧の待ちの測定、申し送りの広げ（15節）、T-Z5 の書き換えが関門の変更に当たること（16節）を直した。
