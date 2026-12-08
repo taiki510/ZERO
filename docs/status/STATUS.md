@@ -1,4 +1,4 @@
-最終更新：2026-12-08 627周（ux-designer-446 が #446 を直した。clinical-safety の再確認を起動。developer-421・qa-444・qa-445 の結果待ち）
+最終更新：2026-12-08 628周（clinical-446 承認。#446 の code・security の再確認を起動。developer-421・qa-444・qa-445 の結果待ち）
 
 PMはサイクルの始めにこの節を読む。
 
