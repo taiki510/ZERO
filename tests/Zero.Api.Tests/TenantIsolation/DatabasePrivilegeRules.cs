@@ -79,6 +79,11 @@ internal static class DatabasePrivilegeRules
             ["billing_link.submission"] = ["finalized", "retention"],
             ["billing_link.submission_attempt"] = ["finalized", "retention"],
             ["billing_link.submission_attempt_result"] = ["finalized", "retention"],
+            // 医師・診療科の対応表（#427）。履歴は追記だけ、いまの対応は付け替える（UPDATE）が消させない。
+            ["billing_link.physician_link"] = ["finalized", "retention"],
+            ["billing_link.physician_link_current"] = ["retention"],
+            ["billing_link.department_link"] = ["finalized", "retention"],
+            ["billing_link.department_link_current"] = ["retention"],
 
             // 継続管理の追記だけの記録（#273、docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み（誤記は印で直す）・
             // 設定の変更の記録は、行を書き換え・削除させない（#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。
