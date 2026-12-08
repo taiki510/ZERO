@@ -58,9 +58,17 @@ const rejectionLabels: Record<NonNullable<BillingView['rejectionCategory']>, str
 /** 会計連携の列の文字と、注意の枠を付けるか（14.3節の表）。 */
 export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { readonly recordsAllVoided?: boolean }): { text: string; attention: boolean } {
   if (row.status === 'cancelled') return { text: '―', attention: false }
+  const b = row.billing
+  // 不明で、原因が encounter_already_linked：照会では片付かないので、ほかの不明と文字を分ける（billing-link-m3-ui.md 6.1）。
+  // 結び付けがあっても「結び付け済み」に隠さない（来院の送信の行と結び付けが同じ受付に並ぶ唯一の組）。
+  if (b.status === 'unknown' && b.unknownCause === 'encounter_already_linked') return { text: '要対応：不明（レセコンに余分な受付ができた）', attention: true }
+  // 結び付けの形（6.1）：来院は ZERO から送らない。結び付けがなければ、診察終了より前は「未結び付け」、以降は要対応。
+  if (b.mode === 'receipt_visit_link') {
+    if (b.linked) return { text: '結び付け済み', attention: false }
+    return row.status === 'accepted' || row.status === 'in_examination' ? { text: '未結び付け', attention: false } : { text: '要対応：未結び付け', attention: true }
+  }
   // 診察終了より前の行は送れないので「未送信」と出さない（送るべき行と、まだ送れない行を見分ける）。
   if (row.status === 'accepted' || row.status === 'in_examination') return { text: '―（診察の後）', attention: false }
-  const b = row.billing
   switch (b.status) {
     case 'not_submitted':
       // 記録がすべて取消された「診察終了」の受付は送れない（409 no-finalized-record。record-corrections.md 16.9）。送るべき行と見分ける。
@@ -82,24 +90,68 @@ export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { re
   }
 }
 
+/** 会計連携の絞り込みの選択肢（billing-link-m3-ui.md 6.3）。文字は列の文字の「要対応：」を除いたもの。警告つき受理は BL-4 で足す。 */
+export type BillingFilter = 'all' | 'attention' | 'rejected' | 'unknown' | 'conflict' | 'unlinked'
+
+export const billingFilterLabels: Record<BillingFilter, string> = {
+  all: 'すべて',
+  attention: '会計連携の要対応だけ',
+  rejected: '拒否',
+  unknown: '不明',
+  conflict: '相違',
+  unlinked: '未結び付け',
+}
+
+/** 行の会計連携の状態を、絞り込みの値で読む（取消の行と、選択肢にない状態は null）。 */
+function billingFilterKey(row: Pick<EncounterRow, 'status' | 'billing'>): Exclude<BillingFilter, 'all' | 'attention'> | null {
+  if (row.status === 'cancelled') return null
+  const b = row.billing
+  if (b.status === 'unknown') return 'unknown'
+  if (b.mode === 'receipt_visit_link') return b.linked ? null : 'unlinked'
+  if (b.status === 'rejected') return 'rejected'
+  if (b.status === 'conflict') return 'conflict'
+  return null
+}
+
+/** 絞り込みに行が当たるか（6.3）。「要対応だけ」は見出しの件数と同じ数え方（列の注意の枠）。 */
+export function matchesBillingFilter(row: Pick<EncounterRow, 'status' | 'billing'> & { readonly recordsAllVoided?: boolean }, filter: BillingFilter): boolean {
+  if (filter === 'all') return true
+  if (filter === 'attention') return billingCell(row).attention
+  return billingFilterKey(row) === filter
+}
+
 /** 見出しの「会計連携の要対応：N件（内訳）」（14.3節）。0件でも出す。 */
 export function attentionSummary(rows: readonly Pick<EncounterRow, 'status' | 'billing'>[]): string {
   let rejected = 0
   let unknown = 0
   let conflict = 0
+  let unlinked = 0
   let notDelivered = 0
   for (const row of rows) {
     if (!billingCell(row).attention) continue
-    if (row.billing.status === 'rejected') rejected++
-    else if (row.billing.status === 'unknown') unknown++
-    else if (row.billing.status === 'conflict') conflict++
-    else notDelivered++
+    switch (billingFilterKey(row)) {
+      case 'rejected':
+        rejected++
+        break
+      case 'unknown':
+        unknown++
+        break
+      case 'conflict':
+        conflict++
+        break
+      case 'unlinked':
+        unlinked++
+        break
+      default:
+        notDelivered++
+    }
   }
-  const total = rejected + unknown + conflict + notDelivered
+  const total = rejected + unknown + conflict + unlinked + notDelivered
   const parts = [
     rejected > 0 ? `拒否 ${rejected}` : null,
     unknown > 0 ? `不明 ${unknown}` : null,
     conflict > 0 ? `相違 ${conflict}` : null,
+    unlinked > 0 ? `未結び付け ${unlinked}` : null,
     notDelivered > 0 ? `前回届かなかった ${notDelivered}` : null,
   ].filter((p) => p !== null)
   return parts.length === 0 ? `会計連携の要対応：${total}件` : `会計連携の要対応：${total}件（${parts.join('・')}）`

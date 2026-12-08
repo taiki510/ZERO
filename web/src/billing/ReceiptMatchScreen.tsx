@@ -1,0 +1,592 @@
+// 画面L2：レセコンの受付を照らし合わせる（docs/specs/billing-link-m3-ui.md 4節・5節）。
+// 対象のレセコンの受付1件と、帯2の患者1人を同じ行に左右に並べて確かめ（並べる段）、確かめの欄を入れてから、作る（形A）か結び付ける（形B）。
+// 確かめの段そのものを確かめの画面にし、ダイアログを重ねない（9節。UI-5-8）。欄の中の Enter では実行しない（UI-5-4）。
+// 確かめの印・入力・requestId は、組（レセコンの受付の識別子と ZERO の患者ID）ごとに作り直す：呼ぶ側がこの部品を組を鍵にして描き直す（4.1）。
+// 照らし合わせの結果はサーバーの値だけを出し、画面で比べ直さない。完了の知らせの患者は応答の値で出す（HZ-108）。
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import type { AppointmentRow } from '../appointments/api'
+import { fetchPatientAppointments } from '../appointments/api'
+import { kindLabels, timeRange } from '../appointments/format'
+import type { PatientDetail } from '../patients/api'
+import { useFailureText } from '../patients/env'
+import { formatBirth, formatDate, formatPatientNumber, orNone, sexLabels } from '../patients/format'
+import { Notice, PatientNumber } from '../patients/ui'
+import { existingAcceptedAt, fetchOptions, type ReceptionOptions, type VisitKind } from '../reception/api'
+import { formatServiceDate, formatTime, statusLabels, visitKindLabels } from '../reception/format'
+import { linkCandidates, otherEncounters, preselectedAppointment, problemText, receiptDepartmentText, receiptPhysicianText } from './receiptFormat'
+import { createFromReceiptVisit, linkReceiptVisit, type LinkAnswer, type ReceiptVisitRow, type ZeroEncounter } from './receiptVisitsApi'
+import type { ApiResult, Problem } from '../patients/api'
+
+type Props = {
+  row: ReceiptVisitRow
+  /** 一覧の日付（YYYY-MM-DD）。 */
+  date: string
+  /** 今日（YYYY-MM-DD）。 */
+  today: string
+  /** 帯2の患者（形C では null）。 */
+  patient: PatientDetail | null
+  /** ZERO の受付を作れる（appointment.manage。表示の補助で、最後はサーバーの 403）。 */
+  canCreate: boolean
+  /** ［レセコンの受付に戻る］。 */
+  onBack: () => void
+  /** 受付の会計連携（画面B）を開く。 */
+  onOpenBilling: (encounterId: string) => void
+  /** 形C：患者を探す画面へ。 */
+  onSearchPatient: () => void
+  /** 5.2：患者の画面（画面C）を開き、受付を作る。 */
+  onOpenPatientScreen: () => void
+}
+
+type Phase = 'input' | 'sending' | 'unknown'
+type Action = { kind: 'create' } | { kind: 'link'; encounterId: string }
+type SameDay = { encounterId: string; acceptedAt: string | null; linked: boolean }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function sameDayOf(p: Problem): SameDay | null {
+  const e = p.body.existingEncounter
+  if (!isRecord(e) || typeof e.encounterId !== 'string') return null
+  return { encounterId: e.encounterId, acceptedAt: existingAcceptedAt(p.body), linked: p.body.existingEncounterLinked === true }
+}
+
+
+/** 受け付けられる本日の予約（予約済み・来院せず）。 */
+function bookable(rows: readonly AppointmentRow[], today: string): AppointmentRow[] {
+  return rows.filter((r) => r.serviceDate === today && (r.status === 'booked' || r.status === 'noshow') && !r.encounterMismatch)
+}
+
+
+function encounterLine(e: ZeroEncounter): string {
+  return `${formatTime(e.acceptedAt)} 受付　${e.departmentName}　担当 ${e.attendingPhysician.displayName ?? '（名前のない職員）'}　${visitKindLabels[e.visitKind]}　受付の状態：${statusLabels[e.status]}`
+}
+
+export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBack, onOpenBilling, onSearchPatient, onOpenPatientScreen }: Props) {
+  const failureText = useFailureText()
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const [requestId] = useState(() => crypto.randomUUID())
+  const [confirmed, setConfirmed] = useState(false)
+  const candidates = linkCandidates(row)
+  const others = otherEncounters(row)
+  const [chosen, setChosen] = useState<string | null>(candidates.length === 1 ? candidates[0]!.encounterId : null)
+  const [options, setOptions] = useState<ReceptionOptions | 'loading' | 'failed'>('loading')
+  const [physician, setPhysician] = useState<string>('')
+  const [visitKind, setVisitKind] = useState<VisitKind | null>(null)
+  const [appointments, setAppointments] = useState<AppointmentRow[] | 'loading' | 'failed'>('loading')
+  /** 予約の選択：予約ID、'none'（予約なし）、null（まだ選んでいない）。 */
+  const [appointment, setAppointment] = useState<string | null>(null)
+  const [acknowledged, setAcknowledged] = useState(false)
+  const [phase, setPhase] = useState<Phase>('input')
+  const [lastAction, setLastAction] = useState<Action | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [identityStop, setIdentityStop] = useState(false)
+  const [sameDay, setSameDay] = useState<SameDay | null>(null)
+  const [done, setDone] = useState<{ text: string; notes: string[]; encounterId: string } | null>(null)
+  const [missing, setMissing] = useState<string | null>(null)
+  const doneRef = useRef<HTMLDivElement>(null)
+
+  const zp = row.zeroPatient
+  const samePatient = zp !== null && patient !== null && patient.patientId === zp.patientId
+  const form: 'A' | 'B' | 'past' | null = candidates.length > 0 ? 'B' : date === today ? 'A' : 'past'
+  const needsCreateInputs = samePatient && row.identityMatch === 'match' && form === 'A' && canCreate
+
+  useEffect(() => {
+    headingRef.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    if (done !== null) doneRef.current?.focus()
+  }, [done])
+
+  useEffect(() => {
+    if (!needsCreateInputs) return
+    let live = true
+    fetchOptions()
+      .then((r) => {
+        if (!live) return
+        if (!r.ok) {
+          setOptions('failed')
+          return
+        }
+        setOptions(r.value)
+        // 担当医の初めの値は、レセコンの受付の医師コードを対応から引いた医師（4.2。選べる医師のときだけ）。
+        const initial = row.receiptPhysician?.staffId ?? null
+        if (initial !== null && r.value.physicians.some((p) => p.staffId === initial)) setPhysician(initial)
+      })
+      .catch(() => live && setOptions('failed'))
+    fetchPatientAppointments(zp.patientId)
+      .then((r) => {
+        if (!live) return
+        if (!r.ok) {
+          setAppointments('failed')
+          return
+        }
+        const rows = bookable(r.value.items, today)
+        setAppointments(rows)
+        const pre = preselectedAppointment(rows, row.receiptDepartment.departmentId)
+        setAppointment(rows.length === 0 ? 'none' : pre)
+      })
+      .catch(() => live && setAppointments('failed'))
+    return () => {
+      live = false
+    }
+    // 組が変われば呼ぶ側が描き直すので、最初の1回だけ読む。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const blockEnter = (e: KeyboardEvent) => {
+    if (e.key === 'Enter') e.preventDefault()
+  }
+
+  const finish = (answer: LinkAnswer, action: Action) => {
+    const who = `患者ID ${formatPatientNumber(answer.patient.patientNumber)} ${answer.patient.name}`
+    const receiptTime = row.visitTime ?? '時刻なし'
+    const notes: string[] = []
+    if (answer.physicianDiffers === true) {
+      notes.push(`担当医が、レセコンの受付（${receiptPhysicianText(row)}）と ZERO の受付で違います。どちらが正しいか確かめ、誤っている側を直してください。`)
+    } else if (answer.physicianDiffers === null) {
+      notes.push('担当医の照らし合わせは、この確かめではしていません。')
+    }
+    if (action.kind === 'create') {
+      const physicianName = options !== 'loading' && options !== 'failed' ? (options.physicians.find((p) => p.staffId === physician)?.displayName ?? '') : ''
+      const kind = visitKind === null ? '' : `　${visitKindLabels[visitKind]}`
+      const appt = Array.isArray(appointments) ? appointments.find((a) => a.appointmentId === answer.appointmentId) : undefined
+      setDone({
+        text: `ZERO の受付を作り、レセコンの受付（${receiptTime}）に結び付けました：${who}　${receiptDepartmentText(row)}　担当 ${physicianName}${kind}${appt === undefined ? '' : `　予約 ${appt.startTime} から`}`,
+        notes,
+        encounterId: answer.encounterId,
+      })
+    } else {
+      const linked = row.zeroEncounters.find((e) => e.encounterId === answer.encounterId)
+      const at = linked === undefined ? (sameDay?.acceptedAt ?? null) : linked.acceptedAt
+      setDone({
+        text: `ZERO の受付${at === null ? '' : `（${formatTime(at)}）`}を、レセコンの受付（${receiptTime}）に結び付けました：${who}`,
+        notes,
+        encounterId: answer.encounterId,
+      })
+    }
+  }
+
+  const send = async (action: Action) => {
+    if (phase === 'sending' || !confirmed || zp === null) return
+    setPhase('sending')
+    setLastAction(action)
+    setError(null)
+    setMissing(null)
+    try {
+      let r: ApiResult<LinkAnswer>
+      if (action.kind === 'link') {
+        r = await linkReceiptVisit(action.encounterId, zp.patientId, row.serviceDate, row.externalVisitRef)
+      } else {
+        const chosenAppointment = appointment !== null && appointment !== 'none' && Array.isArray(appointments) ? appointments.find((a) => a.appointmentId === appointment) : undefined
+        r = await createFromReceiptVisit({
+          requestId,
+          serviceDate: row.serviceDate,
+          externalVisitRef: row.externalVisitRef,
+          patientId: zp.patientId,
+          attendingPhysician: physician,
+          visitKind: visitKind!,
+          identityConfirmed: true,
+          ...(chosenAppointment === undefined ? {} : { appointmentId: chosenAppointment.appointmentId, ...(chosenAppointment.status === 'noshow' ? { revertNoShow: true } : {}) }),
+          ...(zp.hasActiveIdentityLink ? { identityLinkAcknowledged: acknowledged } : {}),
+        })
+      }
+      if (r.ok) {
+        setPhase('input')
+        finish(r.value, action)
+        return
+      }
+      const p = r.problem
+      if (p.status === 409 && p.type === 'receipt-patient-identity-mismatch') {
+        setIdentityStop(true)
+        setPhase('input')
+        return
+      }
+      if (p.status === 409 && p.type === 'same-day-encounter-exists') {
+        setSameDay(sameDayOf(p))
+        setPhase('input')
+        return
+      }
+      const text = problemText(p, action.kind)
+      // 応答の分からない失敗（500 系・503 の commit-outcome-unknown）は、入力を変えられないまま同じ内容で送り直す（4.2）。
+      const unknown = p.status >= 500 && p.type !== 'receipt-visit-list-unavailable'
+      setPhase(unknown ? 'unknown' : 'input')
+      setError(text)
+    } catch (e) {
+      const text = failureText(e, action.kind === 'create' ? 'ZERO の受付ができたかどうか確かめられませんでした' : '結び付けられたかどうか確かめられませんでした')
+      setPhase('unknown')
+      if (text !== '') setError(`${text}（同じ内容でもう一度送ります。二重には作りません）`)
+    }
+  }
+
+  const heading = (
+    <div className="reception-head">
+      <h1 id="receipt-match-title" ref={headingRef} tabIndex={-1}>
+        レセコンの受付を照らし合わせる
+      </h1>
+      <span>
+        {formatServiceDate(row.serviceDate)} {row.visitTime ?? ''} のレセコンの受付
+      </span>
+      <button type="button" onClick={onBack}>
+        レセコンの受付に戻る
+      </button>
+    </div>
+  )
+
+  if (done !== null) {
+    return (
+      <section aria-labelledby="receipt-match-title">
+        {heading}
+        <div ref={doneRef} tabIndex={-1}>
+          <Notice kind="done">{done.text}</Notice>
+          {done.notes.map((n) => (
+            <Notice key={n} kind="warning">
+              {n}
+            </Notice>
+          ))}
+        </div>
+        <div className="form-actions">
+          <button type="button" onClick={onBack}>
+            レセコンの受付に戻る
+          </button>
+          <button type="button" onClick={() => onOpenBilling(done.encounterId)}>
+            この受付の会計連携を開く
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  // 形C：患者番号の対応がない（4.4）。帯2には患者を開いていない。
+  if (zp === null) {
+    return (
+      <section aria-labelledby="receipt-match-title">
+        {heading}
+        <p>レセコンの患者番号 <PatientNumber value={row.externalPatientNumber} /> は、ZERO の患者に対応づけられていません。</p>
+        <p>
+          レセコンの患者：{row.receiptIdentity.nameKana ?? '（カナなし）'} {row.receiptIdentity.birthDate === null ? '（生年月日なし）' : formatDate(row.receiptIdentity.birthDate)}
+        </p>
+        <ol>
+          <li>［ZERO の患者を探す］で、上のカナ・生年月日の患者を探して開きます（いない患者なら、先に患者を登録します）。</li>
+          <li>開いた患者の会計連携の画面で、レセコンの患者番号 {row.externalPatientNumber} を対応づけます（重い操作で、付け替えは管理者）。</li>
+          <li>レセコンの受付に戻り、一覧を読み直して、この行から照らし合わせ直します。</li>
+        </ol>
+        <div className="form-actions">
+          <button type="button" onClick={onSearchPatient}>
+            ZERO の患者を探す
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  // 帯2の患者が、行の ZERO の患者と違うときは並べる段を出さない（4.1 の最後。record-context-mismatch と同じ文）。
+  if (!samePatient) {
+    return (
+      <section aria-labelledby="receipt-match-title">
+        {heading}
+        <Notice kind="error">開いている患者と、レセコンの患者番号から決まる患者が違います。レセコンの受付の一覧から開き直してください。</Notice>
+      </section>
+    )
+  }
+
+  const compareRow = (label: string, left: ReactNode, right: ReactNode) => (
+    <tr>
+      <th scope="row">{label}</th>
+      <td>{left}</td>
+      <td>{right}</td>
+    </tr>
+  )
+  const notReturned = '―（レセコンの受付は返さない）'
+  const mismatch = identityStop || row.identityMatch !== 'match'
+  const busy = phase === 'sending'
+  const locked = busy || phase === 'unknown'
+  const physicianLabel = receiptPhysicianText(row)
+  const selectedPhysicianDiffers = physician !== '' && row.receiptPhysician?.staffId !== null && row.receiptPhysician?.staffId !== physician
+  const createReady = confirmed && physician !== '' && visitKind !== null && appointment !== null && (!zp.hasActiveIdentityLink || acknowledged)
+  const chosenAppt = Array.isArray(appointments) && appointment !== null && appointment !== 'none' ? appointments.find((a) => a.appointmentId === appointment) : undefined
+
+  return (
+    <section aria-labelledby="receipt-match-title">
+      {heading}
+      <table className="patient-table compare-table">
+        <caption className="visually-hidden">レセコンの受付の患者と、開いている ZERO の患者を並べた表</caption>
+        <thead>
+          <tr>
+            <th scope="col" />
+            <th scope="col">レセコンの受付</th>
+            <th scope="col">ZERO の患者（開いている患者）</th>
+          </tr>
+        </thead>
+        <tbody>
+          {compareRow(
+            '患者番号／患者ID',
+            <PatientNumber value={row.externalPatientNumber} />,
+            <>
+              <PatientNumber value={patient.patientNumber} />（レセコンの患者番号 {row.externalPatientNumber} に対応づけ済み）
+            </>,
+          )}
+          {compareRow('氏名', '―（レセコンは氏名カナだけ）', patient.name)}
+          {compareRow('氏名カナ', row.receiptIdentity.nameKana ?? '（なし）', patient.nameKana)}
+          {compareRow('生年月日', row.receiptIdentity.birthDate === null ? '（なし）' : formatDate(row.receiptIdentity.birthDate), formatBirth(patient.birthDate, patient.age))}
+          {compareRow('性別', notReturned, sexLabels[patient.sex])}
+          {compareRow('住所', notReturned, patient.address === null || patient.address === '' ? '（登録なし）' : orNone(patient.address))}
+          {compareRow(
+            '照らし合わせ',
+            identityStop ? '合わない（直前にサーバーが比べ直した結果）' : row.identityMatch === 'match' ? '合う（生年月日と読みが同じ）' : row.identityMatch === 'mismatch' ? '合わない' : '比べられない',
+            '',
+          )}
+          {compareRow('診療科', `${row.receiptDepartment.code} → ${receiptDepartmentText(row)}`, '')}
+          {compareRow('担当医', row.receiptPhysician === null ? '（なし）' : `${row.receiptPhysician.code} → ${physicianLabel}`, '')}
+          {compareRow('受付時刻', row.visitTime ?? '（なし）', '')}
+        </tbody>
+      </table>
+
+      {mismatch ? (
+        // 形D（4.5）：確かめの欄も実行のボタンも出さない。職員の確かめでは越えられない。
+        <Notice kind="warning">
+          <p>
+            要対応：レセコンの受付の患者と、ZERO の患者の識別情報が{row.identityMatch === 'not_comparable' && !identityStop ? '比べられません（カナか生年月日が欠けているか、読みの形が違います）' : '合いません（生年月日か読みが違います）'}。
+          </p>
+          <p>ZERO の受付を作ることも、結び付けることもできません。レセコンの患者番号 {row.externalPatientNumber} の対応づけが誤っているかもしれません。</p>
+          <ol>
+            <li>レセコンの画面で、{row.externalPatientNumber} の患者の氏名・生年月日を確かめてください</li>
+            <li>
+              {row.identityMatch === 'not_comparable' && !identityStop
+                ? '欠けている側（レセコンの患者情報か、ZERO の患者の情報）に、カナと生年月日を入れてください'
+                : '対応づけが誤っていれば、管理者に付け替えを頼んでください。ZERO の患者の登録が誤っていれば、患者の情報を訂正してください'}
+            </li>
+            <li>直した後、［レセコンの受付に戻る］から一覧を読み直し、照らし合わせ直してください</li>
+          </ol>
+        </Notice>
+      ) : (
+        <>
+          <div className="form-row">
+            <input
+              id="receipt-match-confirm"
+              type="checkbox"
+              checked={confirmed}
+              disabled={locked}
+              onChange={(e) => setConfirmed(e.target.checked)}
+              onKeyDown={blockEnter}
+            />
+            <label htmlFor="receipt-match-confirm">
+              レセコンの受付の患者と、開いている患者（{patient.name} {formatPatientNumber(patient.patientNumber)}）が同じ人であることを、上の表で確かめました*
+            </label>
+          </div>
+          {!confirmed && <p className="field-hint">確かめの欄を入れると、下のボタンを押せます</p>}
+
+          {sameDay !== null ? (
+            sameDay.linked ? (
+              // 5.2：既にある受付に結び付けがある（同じ日・同じ診療科の本当の2回目の来院）。理由の欄はここに出さない。
+              <section aria-label="同じ日・同じ診療科の受付">
+                <Notice kind="warning">
+                  <p>注意：この患者には、本日すでに同じ診療科の ZERO の受付{sameDay.acceptedAt === null ? '' : `（${formatTime(sameDay.acceptedAt)} 受付）`}があり、レセコンの別の受付に結び付いています。</p>
+                  <p>このレセコンの受付が同じ日の2回目の来院なら、次の2つの操作で受け付けてください：</p>
+                  <ol>
+                    <li>患者の画面の［受付する］で、理由を付けて2つ目の ZERO の受付を作る</li>
+                    <li>この一覧に戻り、このレセコンの受付を、作った受付に結び付ける</li>
+                  </ol>
+                  <p>レセコンで同じ来院を二重に受け付けていたなら、レセコンの側の受付を取り消してください。</p>
+                </Notice>
+                <div className="form-actions">
+                  <button type="button" onClick={onBack}>
+                    やめる
+                  </button>
+                  <span className="spacer" />
+                  <button type="button" onClick={onOpenPatientScreen}>
+                    患者の画面で受付を作る
+                  </button>
+                </div>
+              </section>
+            ) : (
+              // 5.1：既にある受付に結び付けがない。新しく作らず、その受付に結び付ける（確かめ直させない）。
+              <section aria-label="同じ日・同じ診療科の受付">
+                <Notice kind="warning">
+                  <p>
+                    注意：この患者には、本日すでに同じ診療科の ZERO の受付があります{sameDay.acceptedAt === null ? '' : `（${formatTime(sameDay.acceptedAt)} 受付、結び付けなし）`}。
+                  </p>
+                  <p>同じ来院なら、新しく作らずに、その受付をこのレセコンの受付に結び付けてください。</p>
+                </Notice>
+                {error !== null && <Notice kind="error">{error}</Notice>}
+                <div className="form-actions">
+                  <button type="button" onClick={onBack} disabled={busy}>
+                    やめる
+                  </button>
+                  <span className="spacer" />
+                  <button type="button" disabled={busy || !confirmed} onClick={() => void send({ kind: 'link', encounterId: sameDay.encounterId })}>
+                    {sameDay.acceptedAt === null ? '既にある受付に結び付ける' : `${formatTime(sameDay.acceptedAt)} の受付に結び付ける`}
+                  </button>
+                </div>
+              </section>
+            )
+          ) : form === 'B' ? (
+            // 形B（4.3）：結び付けの候補がある。
+            <fieldset>
+              <legend>この患者には、{date === today ? '本日' : formatServiceDate(date)}このレセコンの受付と同じ診療科の ZERO の受付があります。その受付に結び付けてください</legend>
+              {candidates.map((c) => (
+                <div className="form-row" key={c.encounterId}>
+                  <input
+                    type="radio"
+                    id={`candidate-${c.encounterId}`}
+                    name="receipt-match-candidate"
+                    checked={chosen === c.encounterId}
+                    disabled={locked}
+                    onChange={() => setChosen(c.encounterId)}
+                    onKeyDown={blockEnter}
+                  />
+                  <label htmlFor={`candidate-${c.encounterId}`}>
+                    {encounterLine(c)}（結び付けなし）
+                    {row.receiptPhysician?.staffId !== null && row.receiptPhysician !== null && c.attendingPhysician.staffId !== row.receiptPhysician.staffId && (
+                      <span className="attention-mark">担当医がレセコンの受付（{physicianLabel}）と違います</span>
+                    )}
+                  </label>
+                </div>
+              ))}
+              {others.length > 0 && (
+                <p>
+                  この患者のこの日のほかの受付：
+                  {others.map((o) => `${formatTime(o.acceptedAt)} ${o.departmentName}（${o.linked ? '結び付け済み' : o.submitted ? 'ZERO から送信済み' : '別の診療科'}）`).join('、')}
+                </p>
+              )}
+              {error !== null && <Notice kind="error">{error}</Notice>}
+              <div className="form-actions">
+                <button type="button" onClick={onBack} disabled={busy}>
+                  やめる
+                </button>
+                <span className="spacer" />
+                <button
+                  type="button"
+                  disabled={busy || !confirmed || chosen === null}
+                  onClick={() => {
+                    if (phase === 'unknown' && lastAction !== null) void send(lastAction)
+                    else if (chosen !== null) void send({ kind: 'link', encounterId: chosen })
+                  }}
+                >
+                  {busy ? '結び付けています…' : phase === 'unknown' ? '結び付けられたか確かめる' : 'この受付に結び付ける'}
+                </button>
+              </div>
+            </fieldset>
+          ) : form === 'past' ? (
+            // 5.3：過去の日で、ZERO の受付がない。
+            <Notice kind="info">
+              この日の ZERO の受付はありません。過去の日の ZERO の受付は作れないため、結び付けはできません。この来院の記録が ZERO にあるはずなら、受付一覧で日付と患者を確かめてください。
+            </Notice>
+          ) : !canCreate ? (
+            <Notice kind="info">ZERO の受付を作る権限がありません。既にある ZERO の受付への結び付けだけができます。必要なら管理者に頼んでください。</Notice>
+          ) : (
+            // 形A（4.2）：ZERO の受付を作る。
+            <fieldset>
+              <legend>ZERO の受付を作る（作ると同時に、このレセコンの受付に結び付けます）</legend>
+              {appointments === 'loading' && <p role="status">本日の予約を読み込んでいます…</p>}
+              {appointments === 'failed' && <Notice kind="error">本日の予約を読み込めませんでした。［レセコンの受付に戻る］から開き直してください。</Notice>}
+              {Array.isArray(appointments) && appointments.length > 0 && (
+                <div role="radiogroup" aria-label="どの予約で受け付けるか">
+                  <p>この患者には本日の予約があります。どれで受け付けますか*</p>
+                  {appointments.map((a) => (
+                    <div className="form-row" key={a.appointmentId}>
+                      <input
+                        type="radio"
+                        id={`appt-${a.appointmentId}`}
+                        name="receipt-match-appointment"
+                        checked={appointment === a.appointmentId}
+                        disabled={locked}
+                        onChange={() => setAppointment(a.appointmentId)}
+                        onKeyDown={blockEnter}
+                      />
+                      <label htmlFor={`appt-${a.appointmentId}`}>
+                        {timeRange(a)} {a.department.name} {a.attendingPhysician === null ? '' : `担当 ${a.attendingPhysician.displayName ?? ''}`} {kindLabels[a.kind]} の予約で受け付ける
+                        {a.status === 'noshow' && '（来院せず）'}
+                        {a.department.id === row.receiptDepartment.departmentId && '（レセコンの受付と同じ診療科）'}
+                      </label>
+                    </div>
+                  ))}
+                  <div className="form-row">
+                    <input
+                      type="radio"
+                      id="appt-none"
+                      name="receipt-match-appointment"
+                      checked={appointment === 'none'}
+                      disabled={locked}
+                      onChange={() => setAppointment('none')}
+                      onKeyDown={blockEnter}
+                    />
+                    <label htmlFor="appt-none">予約なしで受け付ける</label>
+                  </div>
+                </div>
+              )}
+              <p>診療科　{receiptDepartmentText(row)}（レセコンの受付の診療科から決まります。ここでは変えられません）</p>
+              <div className="form-row">
+                <label htmlFor="receipt-match-physician">担当医*</label>
+                <select id="receipt-match-physician" value={physician} disabled={locked || options === 'loading'} onChange={(e) => setPhysician(e.target.value)} onKeyDown={blockEnter}>
+                  <option value="">選んでください</option>
+                  {options !== 'loading' &&
+                    options !== 'failed' &&
+                    options.physicians.map((p) => (
+                      <option key={p.staffId} value={p.staffId}>
+                        {p.displayName ?? '（名前のない職員）'}
+                        {p.staffId === row.receiptPhysician?.staffId ? '（レセコンの受付の値）' : ''}
+                      </option>
+                    ))}
+                </select>
+                {row.receiptPhysician !== null && row.receiptPhysician.staffId === null && (
+                  <span className="field-hint">レセコンの担当医（{row.receiptPhysician.code}）は ZERO の医師に対応づけられていません</span>
+                )}
+                {selectedPhysicianDiffers && row.receiptPhysician !== null && row.receiptPhysician.staffId !== null && (
+                  <span className="attention-mark">レセコンの受付の担当医（{physicianLabel}）と違います</span>
+                )}
+                {chosenAppt?.attendingPhysician != null && physician !== '' && chosenAppt.attendingPhysician.staffId !== physician && (
+                  <span className="attention-mark">予約の担当医（{chosenAppt.attendingPhysician.displayName ?? ''}）と違います</span>
+                )}
+              </div>
+              {options === 'failed' && <Notice kind="error">担当医の一覧を読み込めませんでした。［レセコンの受付に戻る］から開き直してください。</Notice>}
+              <div role="radiogroup" aria-label="来院の種類" className="form-row">
+                <span>来院の種類*</span>
+                {(['first', 'return'] as const).map((k) => (
+                  <label key={k}>
+                    <input type="radio" name="receipt-match-visit-kind" checked={visitKind === k} disabled={locked} onChange={() => setVisitKind(k)} onKeyDown={blockEnter} />
+                    {visitKindLabels[k]}
+                  </label>
+                ))}
+              </div>
+              {zp.hasActiveIdentityLink && (
+                <div className="form-row">
+                  <input id="receipt-match-ack" type="checkbox" checked={acknowledged} disabled={locked} onChange={(e) => setAcknowledged(e.target.checked)} onKeyDown={blockEnter} />
+                  <label htmlFor="receipt-match-ack">
+                    この患者には同一人物の疑いの印があります。この患者（患者ID {formatPatientNumber(patient.patientNumber)}）で受け付けます*
+                  </label>
+                </div>
+              )}
+              {missing !== null && <span className="field-error">{missing}</span>}
+              {error !== null && <Notice kind={phase === 'unknown' ? 'warning' : 'error'}>{error}</Notice>}
+              <div className="form-actions">
+                <button type="button" onClick={onBack} disabled={busy}>
+                  やめる
+                </button>
+                <span className="spacer" />
+                <button
+                  type="button"
+                  disabled={busy || !confirmed}
+                  onClick={() => {
+                    if (phase === 'unknown') {
+                      void send({ kind: 'create' })
+                      return
+                    }
+                    if (!createReady) {
+                      setMissing(physician === '' ? '担当医を選んでください' : visitKind === null ? '来院の種類を選んでください' : appointment === null ? 'どの予約で受け付けるかを選んでください' : '同一人物の疑いの印の確かめを選んでください')
+                      return
+                    }
+                    void send({ kind: 'create' })
+                  }}
+                >
+                  {busy ? '作っています…' : phase === 'unknown' ? '作られたか確かめる' : chosenAppt?.status === 'noshow' ? '来院せずを戻して ZERO の受付を作る' : 'ZERO の受付を作る'}
+                </button>
+              </div>
+            </fieldset>
+          )}
+        </>
+      )}
+    </section>
+  )
+}

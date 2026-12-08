@@ -61,6 +61,15 @@ export type BillingView = {
    * 送信のない未送信のときだけ true になりうる。
    */
   readonly sameDayVisitSubmittedElsewhere: boolean
+  /**
+   * 会計連携の形（billing-link-m3-ui.md 6.1・10節の2）：ZERO から来院を送る形（submission）か、レセコンの受付に結び付ける形（receipt_visit_link）か。
+   * サーバーが受付ごとに決める（画面で設定と組み合わせて推し量らない）。
+   */
+  readonly mode: 'submission' | 'receipt_visit_link'
+  /** レセコンの受付との結び付けがある。 */
+  readonly linked: boolean
+  /** 不明のときの原因（encounter_already_linked など。なければ null）。 */
+  readonly unknownCause: string | null
 }
 
 /** 相違の違う項目（担当医・診療科・受付時刻）。 */
@@ -90,6 +99,9 @@ export function parseBillingView(value: unknown): BillingView {
     rejectionCategory: c ?? null,
     needsInquiry: r.needsInquiry === true,
     sameDayVisitSubmittedElsewhere: r.sameDayVisitSubmittedElsewhere === true,
+    mode: r.mode === 'receipt_visit_link' ? 'receipt_visit_link' : 'submission',
+    linked: r.linked === true,
+    unknownCause: typeof r.unknownCause === 'string' ? r.unknownCause : null,
   }
 }
 

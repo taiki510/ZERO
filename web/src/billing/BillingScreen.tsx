@@ -166,7 +166,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
   }, [load])
 
   const state = ledger?.state ?? null
-  const guide = encounter !== null && state !== null ? guideOf(encounter, link !== null, state) : null
+  const guide = encounter !== null && state !== null ? guideOf(encounter, link !== null, state, ledger?.visitLink ?? null) : null
 
   /**
    * 「次にすること」の最初の操作にフォーカスを置く（14.11節）。無ければ見出し。

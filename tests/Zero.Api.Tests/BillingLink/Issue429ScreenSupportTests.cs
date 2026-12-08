@@ -69,6 +69,18 @@ public sealed class Issue429ScreenSupportTests : Issue429Base
         Assert.Equal("receipt_visit_link", (string?)row["billing"]!["mode"]);
     }
 
+    [Fact]
+    [Trait("Req", "REQ-701")]
+    public async Task UI10_6_the_setting_is_readable_by_the_administrator_for_the_settings_screen_and_not_by_a_nutritionist()
+    {
+        var s = await SetUpReceptionAsync();
+        var (admin, _) = await AdminOfAsync(s);
+        var settings = await AssertStatusAsync(await admin.GetAsync("/api/billing/settings"), HttpStatusCode.OK);
+        Assert.Equal("zero", (string?)settings!["receiptVisitOwner"]);
+        var nutritionist = await LoginAsync(s.Tenant, "test-user-30", "架空 栄養", Zero.Api.Tests.Authorization.Role.Dietitian);
+        Assert.Equal(HttpStatusCode.Forbidden, (await nutritionist.GetAsync("/api/billing/settings")).StatusCode);
+    }
+
     private static async Task<JsonNode> EncounterRowAsync(Setup s, string encounterId)
     {
         var list = await AssertStatusAsync(await s.Clerk.GetAsync("/api/encounters"), HttpStatusCode.OK);

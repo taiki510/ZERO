@@ -10,7 +10,20 @@ import { PatientsEnvContext, rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { Dialog, Notice, PatientNumber } from '../patients/ui'
 import { cancelEncounter, fetchEncounters, type EncounterList, type EncounterRow } from './api'
-import { attentionSummary, billingCell, cancelHint, canCancelEncounter, formatServiceDate, formatTime, statusLabels, visitKindLabels, waitingText } from './format'
+import {
+  attentionSummary,
+  billingCell,
+  billingFilterLabels,
+  cancelHint,
+  canCancelEncounter,
+  formatServiceDate,
+  formatTime,
+  matchesBillingFilter,
+  statusLabels,
+  visitKindLabels,
+  waitingText,
+  type BillingFilter,
+} from './format'
 
 const PERM = { manage: 'appointment.manage', read: 'patient.basic.read', exam: 'record.physician.write', billing: 'billing.operate.view' } as const
 
@@ -47,6 +60,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const [list, setList] = useState<EncounterList | null>(null)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  /**
+   * 会計連携の絞り込み（billing-link-m3-ui.md 6.3）。画面の中だけで絞り、API は変えない。タブの中に持ち、読み直しでは保つ。
+   * 画面を開き直したら「すべて」に戻す（この部品を作り直すので、初めの値に戻る）。
+   */
+  const [filter, setFilter] = useState<BillingFilter>('all')
   const [cancelTarget, setCancelTarget] = useState<EncounterRow | null>(null)
   const [done, setDone] = useState<string | null>(null)
   /** 受付の取消で予約が戻らなかった（予約から作った受付なのに restoredAppointmentId がない。HZ-206。appointments.md 13.10）。 */
@@ -107,7 +125,9 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     }
   }, [request, env])
 
-  const items = list?.items ?? []
+  const allItems = list?.items ?? []
+  const items = allItems.filter((i) => matchesBillingFilter(i, filter))
+  // 絞り込みで隠れた行は選ばない（隠れた行を選んだまま、操作の帯から別の患者の操作をしない。6.3）。
   const selected = items.find((i) => i.encounterId === selectedId) ?? null
   const busy = load.kind === 'loading'
 
@@ -131,7 +151,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     else onOpenPatient(row)
   }
 
-  const cancelled = items.filter((i) => i.status === 'cancelled').length
+  const cancelled = allItems.filter((i) => i.status === 'cancelled').length
   const asOf = list === null ? null : formatTime(list.serverNow)
 
   return (
@@ -140,7 +160,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         <h1 id="reception-title">受付一覧</h1>
         {list !== null && (
           <span>
-            {formatServiceDate(list.serviceDate)}　受付 {items.length}件（うち取消 {cancelled}件）
+            {formatServiceDate(list.serviceDate)}　受付 {allItems.length}件（うち取消 {cancelled}件）
           </span>
         )}
         <span role="status" className="reception-asof">
@@ -155,7 +175,34 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
           </button>
         )}
       </div>
-      {list !== null && <p className="reception-attention">{attentionSummary(items)}</p>}
+      {list !== null && (
+        <div className="reception-attention">
+          <span>{attentionSummary(allItems)}</span>
+          <label htmlFor="reception-billing-filter">　会計連携で絞る</label>{' '}
+          <select
+            id="reception-billing-filter"
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value as BillingFilter)
+              setDone(null)
+            }}
+          >
+            {(Object.keys(billingFilterLabels) as BillingFilter[]).map((f) => (
+              <option key={f} value={f}>
+                {billingFilterLabels[f]}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {list !== null && filter !== 'all' && (
+        <p role="status">
+          絞り込み中：{billingFilterLabels[filter]} {items.length}件／全 {allItems.length}件{' '}
+          <button type="button" onClick={() => setFilter('all')}>
+            絞り込みを外す
+          </button>
+        </p>
+      )}
       {done !== null && <Notice kind="done">{done}</Notice>}
       {notRestored && (
         <Notice kind="warning">
@@ -164,7 +211,12 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
       )}
       {load.kind === 'failed' && <Notice kind="error">{load.message}</Notice>}
       {list === null && busy && <p role="status">本日の受付を読み込んでいます…</p>}
-      {list !== null && items.length === 0 && load.kind === 'ok' && <p>本日（{formatServiceDate(list.serviceDate)}）の受付はまだありません。</p>}
+      {list !== null && allItems.length === 0 && load.kind === 'ok' && <p>本日（{formatServiceDate(list.serviceDate)}）の受付はまだありません。</p>}
+      {list !== null && allItems.length > 0 && items.length === 0 && (
+        <p>
+          {billingFilterLabels[filter]}の受付はありません（絞り込み中。全 {allItems.length}件）。
+        </p>
+      )}
       {items.length > 0 && (
         <div className="table-scroll reception-scroll">
           <table className="patient-table reception-table">

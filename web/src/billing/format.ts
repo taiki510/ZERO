@@ -1,7 +1,7 @@
 // 会計連携の画面（画面B。docs/specs/visit-flow.md 14.8節）の文字の決め方。状態ごとの文と操作の表を、画面から切り離して試験できるようにする。
 import type { DifferentItem, EncounterDetail } from '../reception/api'
 import { formatTime } from '../reception/format'
-import type { Attempt, BillingState } from './api'
+import type { Attempt, BillingState, VisitLink } from './api'
 
 /** 台帳の結果の文字（14.8節の 3）。 */
 export function outcomeLabel(a: Pick<Attempt, 'outcome'>): string {
@@ -48,8 +48,31 @@ const differentLabels: Record<DifferentItem, string> = {
 }
 
 /** 14.8節の表：受付の状態・対応の有無・連携の状態から、出す文と操作を一つに決める。 */
-export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boolean, state: BillingState): Guide {
+export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boolean, state: BillingState, visitLink: VisitLink | null = null): Guide {
   if (encounter.status === 'cancelled') return { text: 'この受付は取り消されています。送れません。', attention: false, action: null, actionDisabled: false }
+  // 不明で原因が encounter_already_linked（billing-link-m3-ui.md 6.2）：照会・送り直しでは片付かない。
+  if (state.status === 'unknown' && state.unknownCause === 'encounter_already_linked') {
+    return {
+      text: '要対応：この受付は、既にレセコンの別の受付に結び付いています。今回の送信でレセコンに余分な受付ができています。レセコンでその受付を取り消してください。照会・送り直しはできません',
+      attention: true,
+      action: null,
+      actionDisabled: false,
+    }
+  }
+  // 結び付けの形（6.2）：来院は ZERO から送らない（送信の操作を出さない。409 visit-registration-not-used を画面で先に避ける）。
+  if (state.mode === 'receipt_visit_link') {
+    if (state.linked) {
+      const who = visitLink === null ? '' : `（レセコンの受付 ${visitLink.externalVisitRef}、結び付け：${visitLink.linkedBy.displayName ?? '（名前のない職員）'} ${formatTime(visitLink.linkedAt)}）`
+      return { text: `レセコンの受付画面で受け付けた来院です${who}。来院は ZERO から送りません`, attention: false, action: null, actionDisabled: false }
+    }
+    const late = encounter.status !== 'accepted' && encounter.status !== 'in_examination'
+    return {
+      text: `${late ? '要対応：' : ''}この受付は、まだレセコンの受付に結び付いていません。結び付けるまで、診療行為・病名をレセコンへ送れません。行き先の列の［レセコンの受付］で、このレセコンの受付の行から結び付けてください`,
+      attention: late,
+      action: null,
+      actionDisabled: false,
+    }
+  }
   if (encounter.status === 'accepted' || encounter.status === 'in_examination') {
     return { text: '診察が終わり、記録が確定してから送れます', attention: false, action: 'send', actionDisabled: true }
   }

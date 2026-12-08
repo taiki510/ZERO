@@ -121,6 +121,7 @@ internal sealed class ReceiptVisitOperations(
                 receiptDepartment = new
                 {
                     code = i.Department.Value,
+                    departmentId = departmentLinks.TryGetValue(i.Department.Value, out var dep0) ? dep0.Value : (Guid?)null,
                     name = departmentLinks.TryGetValue(i.Department.Value, out var dep) && departmentNames.TryGetValue(dep, out var dn) ? dn : null,
                 },
                 receiptPhysician = i.Facts.Physician is { } pc
