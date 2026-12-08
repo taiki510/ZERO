@@ -257,6 +257,8 @@ public sealed class Issue429CreateFromReceiptTests : Issue429Base
         await AssertStatusAsync(await CreateFromReceiptAsync(s.Clerk, CreateFromBody(s, p.PatientId, today, visitRef)), HttpStatusCode.Conflict, "receipt-patient-identity-mismatch");
         Assert.Equal(before, await WrittenAsync(s.Tenant));
         Assert.Equal(0, await CountAuditAsync(s.Tenant, "reception.encounter_created", p.PatientId));
+        // 6.2：相手の識別情報（患者番号・カナ・生年月日）はログに出さない
+        AssertNoWordInLogs(number, "ベツジン", "ハナコ", p.BirthDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), p.BirthDate.AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Theory]

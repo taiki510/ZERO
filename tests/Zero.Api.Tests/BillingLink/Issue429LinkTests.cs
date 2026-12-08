@@ -42,6 +42,8 @@ public sealed class Issue429LinkTests : Issue429Base
         Assert.Null((string?)item["linkedEncounterId"]);
         var text = item.ToJsonString();
         Assert.Contains(r.P.NameKana, text, StringComparison.Ordinal); // 2つの識別情報を並べて示す（レセコンの側と ZERO の側）
+        // 6.2・6.4：相手の側の患者番号・氏名カナ・生年月日はログに出さない（一覧の成功の経路）
+        AssertNoWordInLogs(r.Number, r.P.NameKana, r.P.BirthDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
 
         var body = await AssertStatusAsync(await LinkVisitAsync(r.S.Clerk, r.EncounterId, r.P.PatientId, r.Today, r.VisitRef), HttpStatusCode.OK);
         Assert.Equal(r.P.PatientId, (string?)body!["patient"]?["patientId"]);
@@ -148,6 +150,8 @@ public sealed class Issue429LinkTests : Issue429Base
         await AssertStatusAsync(await LinkVisitAsync(s.Clerk, e, p.PatientId, today, visitRef), HttpStatusCode.Conflict, "receipt-patient-identity-mismatch");
         Assert.Equal(0, await VisitLinksAsync(s.Tenant));
         Assert.True(await AuditRowsOfPatientAsync(s.Tenant, p.PatientId) > auditBefore, "止めた 409 も患者IDつきで監査に残す（6.4）");
+        // 6.2：食い違いの原因を調べやすくするために、相手の識別情報をログに出さない
+        AssertNoWordInLogs(number, "ベツジン", "ハナコ", p.BirthDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), p.BirthDate.AddYears(-3).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]

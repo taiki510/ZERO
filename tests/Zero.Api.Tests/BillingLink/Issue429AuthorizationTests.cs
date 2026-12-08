@@ -88,12 +88,14 @@ public sealed class Issue429AuthorizationTests : Issue429Base
         var r = await ReadyAsync();
         var (clerk2, staff2) = await LoginStaffAsync(r.S.Tenant, "test-user-17", "架空 事務二", Role.Clerk);
         WithoutAppointmentManage.Add(staff2.StaffId);
+        var written = await WrittenAsync(r.S.Tenant);
         var body = CreateFromBody(r.S, r.P.PatientId, r.Today, r.VisitRef);
         body["staffId"] = r.S.ClerkStaffId.ToString();
         body["caller"] = r.S.ClerkStaffId.ToString();
         var response = await CreateFromReceiptAsync(clerk2, body);
         Assert.True(response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.BadRequest, $"本文の職員で確かめを越えない：{(int)response.StatusCode}");
         Assert.Equal(0, await VisitLinksAsync(r.S.Tenant));
+        Assert.Equal(written, await WrittenAsync(r.S.Tenant)); // 結び付けの前に受付だけ作る作りも落とす（6.4.1）
     }
 
     [Fact]

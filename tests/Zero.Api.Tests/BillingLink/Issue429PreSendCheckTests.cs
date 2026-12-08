@@ -184,6 +184,8 @@ public sealed class Issue429PreSendCheckTests : Issue429Base
         var row = Assert.Single(items, i => (string?)i!["externalPatientNumber"] == number);
         Assert.Equal("not_comparable", (string?)row!["identityMatch"]);
         Assert.Equal(p.PatientId, (string?)row["zeroPatient"]?["patientId"]);
+        // 6.4.3：規則外のカナを落としたことの記録に、値（カナ・患者番号・生年月日）を出さない
+        AssertNoWordInLogs(number, p.NameKana, p.BirthDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
 
         // zero に戻した医療機関の送る前の確かめは、その行を数える（一覧全体を Unknown にしない）
         await SetOwnerAsync(s, ZeroOwner);
