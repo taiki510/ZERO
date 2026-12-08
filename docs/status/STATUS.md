@@ -1,4 +1,4 @@
-最終更新：2026-12-08 611周（#442 は code・clinical が 810af1d で承認、architect-442 を起動。#443 は clinical-443 を起動。#436 は security・clinical 動作中、#437 は qa-437 待ち）
+最終更新：2026-12-08 612周（#436 を取り込み（#417 順1 完了、#415 閉じた）。#417 順2 の受入テストに qa-417 を起動。#442 は security の再確認 security-442 を起動。#437 は qa-437、#443 は clinical-443 が動作中）
 
 PMはサイクルの始めにこの節を読む。
 
@@ -29,9 +29,8 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 次にやること
 
-- #417（#308 の batch 化、リスクA）：597周：developer-417 は失敗で終了（PR #436 の CI の失敗は T-BA3 の期待値の誤り1件のみ）。qa-436 が期待値を #436 のブランチで直している。直ったら code・security・clinical・qa のレビューを回す（T-Z5 の広げは関門の変更なので gate-change-approved も要る）。以前の記述：設計メモ PR #420 を565周に取り込み済み（3者承認）。実装は2PRに分ける（順1 本体の側→順2 診療支援層）。受入テスト PR #426（qa、実装前なので CI の失敗36件は想定内。うち12件は qa の試験以外で、実装のPRで切り分け）。hazards は #425 で取り込み済み。順1の実装は developer-417（opus、3時間・pr）が #426 のブランチの上に作る。T-Z5 の広げは関門の変更（実装のPRが出たら gate-change-approved と独立レビューを組む）。実装のチケットに写すこと：care-followup.md 4.2 の10秒を8.3の2段に直す、#415 を閉じる、16節の順2の行に T-BB7・T-BB8 を足す
-- #442：810af1d で直し済み（必須2件）。code-442・clinical-442 が再確認中。architect の再確認（処方メモ 7.3 の ingredient の解釈の足し）は起動数の空きで次周
-- #436：code 承認（cc3c66a）。PR本文の古い記述は PM が直した。security・clinical が動いている。承認後に gate-change-approved（T-Z5）を付ける。推奨：batch の件数の数え方の説明（次の変更で）
+- #417（#308 の batch 化、リスクA）：順1 は PR #436 を612周に取り込み済み（4者承認、T-Z5 は gate-change-approved 付与）。#426 は #436 に含まれるので閉じた。順2（診療支援層）は qa-417 が受入テストのPRを作る（実装前の確かめ）。その後 developer（opus）が実装。実装のチケットに写すこと：care-followup.md 4.2 の10秒を8.3の2段に直す、16節の順2の行に T-BB7・T-BB8 を足す。clinical の推奨（束の Patient の中身の試験、同じ番号の行が2つのときの扱い、H1〜H11 を hazards.md に足す）は順2で
+- #442：code・clinical・architect が 810af1d で承認。security がハッシュ付きの承認をまだ出していないので security-442 が再確認中。承認されたら取り込む
 - #421 の受入テスト PR #443（qa-421。実装前なので CI の失敗162件は想定内。`Status=Pending` を CI から外すかの問いは、実装のPRがこのブランチの上に作られるまで外さない。clinical-safety の確かめは起動数の空きで次周）
 - #421 の画面の設計メモ PR #442（ux-designer-421 が出した。security・clinical・設計は cb5e0e8 で承認、code は要修正＝成分量の1回分・1日分の値と画面側の守りの自動試験。ux-designer-442 が直し中）：architect が要修正（4つの問いの答えを書き込む。ux-designer-442 が直し中）。直ったら clinical-safety・architect の再確認。取り込めたら qa の受入テスト（qa-421）の結果と合わせて実装へ
 - #424（段3、A）：PR #437 は 588c1f4 で code・security・clinical・画面が承認、CI通過。qa-437（動作確認）が動いている。承認されたら取り込む。clinical の推奨3は #422 に申し送り済み
