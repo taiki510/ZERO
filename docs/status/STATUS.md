@@ -1,4 +1,4 @@
-最終更新：2026-12-08 576周（#435 は 2f18ed8 に直した。code・security・clinical の再レビューを起動。developer-417・424 は継続）
+最終更新：2026-12-08 577周（#435 は code・security が承認、clinical 待ち。developer-417・424 は継続）
 
 PMはサイクルの始めにこの節を読む。
 
