@@ -22,7 +22,7 @@ RUN dotnet restore src/Zero.Api/Zero.Api.csproj --locked-mode
 RUN dotnet publish src/Zero.Api/Zero.Api.csproj -c Release -o /app --no-restore
 COPY --from=web /src/web/dist /app/wwwroot
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21 AS dotnet-runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS dotnet-runtime
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 RUN apt-get update \
