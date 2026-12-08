@@ -1,4 +1,4 @@
-最終更新：2026-12-08 577周（#435 は code・security が承認、clinical 待ち。developer-417・424 は継続）
+最終更新：2026-12-08 578周（#435 は clinical が要修正→architect-423 を起動。developer-417 は PR #436 を出した、developer-424 は継続）
 
 PMはサイクルの始めにこの節を読む。
 
