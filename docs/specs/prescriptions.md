@@ -3,7 +3,7 @@
 - チケット：#421（リスクA）。この設計メモは実装の前の設計で、#421 を閉じない
 - ADR：ADR-0036（この設計メモで決めた、モジュール・マスタの持ち方・記録の確定との関係）
 - 関連する設計メモ：`docs/specs/visit-flow.md`（受付・記録の照合の形、状態の連動、ロックの順。この設計メモはその形を処方に当てる）、`docs/specs/record-history.md`（#424。患者の時系列に各モジュールが読む口で足す形）、`docs/specs/billing-link-m3.md`（BL-4：確定した処方を中途データとして送る）、`docs/specs/patient-background.md`（アレルギーの状態）、`docs/specs/tenant-export.md`（#274）
-- 画面と操作の流れは範囲の外。画面設計担当（`ux-designer`）がこの設計メモに 14節として足す。ここでは画面が使う API とデータの形だけを決める
+- 画面と操作の流れは範囲の外で、`docs/specs/prescriptions-ui.md`（画面設計担当 `ux-designer`）に書く（14節）。ここでは画面が使う API とデータの形だけを決める
 
 ## 1. 目的と利用場面
 
@@ -400,7 +400,7 @@ abstract record LineDose
 
 - 受付をパスに持つ操作（作成・一覧・写す元の候補）：`LockAsync` か `IEncounterDirectory.GetAsync` で読んだ受付の患者を正とする。作成の本文の `patientId` がそれと違えば 409 `prescription-context-mismatch`。
 - 処方をパスに持つ操作（保存・確定・破棄）：本文の `patientId`・`encounterId` を処方の行の患者・受付と照らし、違えば 409 `prescription-context-mismatch`。何も書かない（拒否の記録は残す）。
-- 画面は、本文の `patientId`・`encounterId` を、開いている受付（画面の URL の受付）から入れる（記録と同じ。14節で ux-designer が書く）。
+- 画面は、本文の `patientId`・`encounterId` を、開いている受付（画面の URL の受付）から入れる（記録と同じ。画面の側は `prescriptions-ui.md` 3節）。
 
 ### 6.2 作成（写さない）
 
@@ -468,7 +468,9 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 
 ## 7. API
 
-権限：書く操作は `order.confirm`、読む操作は `order.confirm.view`（どちらも今の `PermissionTable` の行のまま。医師だけ）。患者の情報を返す読みは、記録と同じく `IPatientAccessAudit.OpenAsync` を呼ぶ。本文の知らない項目は 400。書き込みの応答・409 は処方の中身を返さない（記録と同じ）。
+権限：書く操作は `order.confirm`、読む操作は `order.confirm.view`（どちらも今の `PermissionTable` の行のまま。医師だけ）。患者の情報を返す読みは、記録と同じく `IPatientAccessAudit.OpenAsync` を呼ぶ。本文の知らない項目は 400。書き込みの応答・409 は処方の中身を返さない（記録と同じ）。ただし保存（`PUT …/draft`）の 200 は、保存した `revision` の `review` と行ごとの `availability` を返す（その要求の本文とマスタから作る値で、他の処方や他の人の書いた中身を含まない）。409 は今までどおり中身を返さない。
+
+保存の応答に `review` を返す理由（#442 の問い2）：返さないと、画面は保存（自動の保存は3秒ごと）のたびに一覧（7.3）を読み直し、そのたびに `IPatientAccessAudit.OpenAsync` が `patient.viewed` を残す。閲覧の監査が保存の回数で膨らみ、「誰がいつ患者を開いたか」が読みにくくなる。処方のためだけに閲覧の監査を省く例外を作ることもしない（`patient-background.md`・`visit-flow.md` 7.2 の閲覧の監査の口を崩さない）。保存は照合（6.1）と作成者の確かめを通った後に応答し、監査 `prescription.draft_saved` を既に残すので、新しい監査は要らない。
 
 ### 7.1 マスタ
 
@@ -482,7 +484,7 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 | API | 本文 | 応答 |
 | --- | --- | --- |
 | `POST /api/encounters/{encounterId}/prescriptions` | `requestId`、`patientId`、`dispensing`（省略で `outside`）、`copyFromVersionId`（任意） | 201：`prescriptionId`、`revision`。6.2・6.4 |
-| `PUT /api/prescriptions/{prescriptionId}/draft` | `patientId`、`encounterId`、`expectedRevision`、`dispensing`、`lines`（下） | 200：`revision`、`lastDraftedAt`、`normalized`（全角を直した量・日数の文字列を行ごとに。REQ-402 の12） |
+| `PUT /api/prescriptions/{prescriptionId}/draft` | `patientId`、`encounterId`、`expectedRevision`、`dispensing`、`lines`（下） | 200：`revision`、`lastDraftedAt`、`normalized`（全角を直した量・日数の文字列を行ごとに。REQ-402 の12）、`review`（保存した `revision` のもの。7.3 と同じ形）、`availability`（行ごとに。`lineNo` と 7.3 の値） |
 | `POST /api/prescriptions/{prescriptionId}/finalize` | `requestId`、`patientId`、`encounterId`、`expectedRevision`、`acknowledgedNoteLines` | 200：`prescriptionId`、`versionId`、`versionNumber`、`finalizedAt`、`encounterStatus` |
 | `POST /api/prescriptions/{prescriptionId}/discard` | `patientId`、`encounterId`、`expectedRevision` | 200 |
 
@@ -506,35 +508,43 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 
 ### 7.3 受付の処方の一覧
 
-`GET /api/encounters/{encounterId}/prescriptions`（記録の一覧と同じ形）：
+`GET /api/encounters/{encounterId}/prescriptions`（記録の一覧と同じ形）：応答の先頭に `encounterId`・`patientId` を置き、その下に次の配列を置く。`encounterId`・`patientId` は `IEncounterDirectory.GetAsync` で読んだ受付の値（6.1 で正とするもの）。今の記録の一覧（`RecordsEndpoints.ListAsync`）が既に先頭に返している形にそろえる（画面が、遅れた応答やサーバーの誤りを開いた受付と照らすため。#442 の問い1）。
 
 | 配列 | 1件 |
 | --- | --- |
-| `finalized` | `prescriptionId`、`versionId`、`versionNumber`、`author`・`finalizedBy`（`staffId`・`displayName`）、`finalizedAt`、`copiedFromVersionId`、`dispensing`、`lines`（下）、`acknowledgedNoteLines` |
-| `myDrafts` | `prescriptionId`、`versionNumber`、`revision`、`lastDraftedAt`、`copiedFromVersionId`、`dispensing`、`complete`、`lines`、`review`（下） |
+| `finalized` | `prescriptionId`、`versionId`、`versionNumber`、`author`・`finalizedBy`（`staffId`・`displayName`）、`finalizedAt`、`copiedFrom`（下）、`dispensing`、`lines`（下）、`acknowledgedNoteLines` |
+| `myDrafts` | `prescriptionId`、`versionNumber`、`revision`、`lastDraftedAt`、`copiedFrom`（下。元の `lines` も含む）、`dispensing`、`complete`、`lines`、`review`（下） |
 | `otherDrafts` | `prescriptionId`、`author`（中身を返さない。REQ-302 の4 と同じ） |
 
 `lines` の1件（読み）：書いた値（7.2 と同じ形。量は保存した文字列ではなく正規の10進の表記）に加えて、`drugName`、`drugSource`・`drugVersion`、`usageName`、`usageSource`・`usageVersion`、`unitLabel`、`availability`（`ok`・`drug-unavailable`・`usage-unavailable`・`release-outdated`。下書きと写す元の候補の行にだけ付け、確定した版の行には付けない）。
+
+`copiedFrom`（写した元の要約。写していなければ `null`。#442 の問い3）：`versionId`、`versionNumber`、`finalizedAt`、`finalizedBy`（`staffId`・`displayName`）、`dispensing`。`myDrafts` の `copiedFrom` にだけ、元の版の `lines`（`finalized` の行と同じ形。`availability` は付けない）を足す。
+
+- 写した元は、複合の外部キー `(tenant_id, copied_from_version_id, patient_id)`（3.4・5.3）で同じ患者の版に限られる。同じ一覧の読み（`OpenAsync` を通した後）で返すので、別の患者の情報が混ざる道はない。
+- 元の行を下書きの一覧に付ける理由：写す元の候補（7.4）から引く形では、元が候補の上限（20件）より古いときと、REQ-405 の後に元が訂正・取消されたときに引けない。元の版は変わらない（REQ-403 の5）ので、下書きに付ければいつでも同じものを見比べられる。下書きは1受付に数件で行も少なく、応答の重さは問題にならない。
+- `finalized` の側は要約だけにする（行まで付けると、版を辿る閲覧（REQ-405 の後）と役目が重なる）。
 
 `review`（確定前の確認に使う。REQ-404 の5、REQ-402 の14。サーバーが 4.4 の規則で作り、画面は計算しない）：行ごとに
 
 - `once`：1回量（`amount`・`unitLabel`・`per`・`substance`）か、`notConvertible`（理由）。時点ごとの量のときは `timed`（時点と量の並び）
 - `daily`：1日量か `notConvertible`（`varies-by-timing` など）
-- `ingredient`：製剤量で入れた行の成分量か `notConvertible`（`no-strength`）。成分量で入れた行は製剤量
+- `ingredient`：製剤量で入れた行の成分量か `notConvertible`（`no-strength`）。成分量で入れた行は製剤量。**入れた基準のまま**換算した値で、`once` と同じ形（`per` つき）で返す：1回量で入れた行は1回分、1日量で入れた行は1日分、時点ごとに入れた行は時点ごとの並び（`timed`）。もう一方の基準（1回分から1日分など）の成分量は返さず、画面も掛け算・割り算で作らない（4.4 の `DoseRules` を一か所に保つ。#442 のレビューの必須1）
 - `noteHasQuantity`：補足に量が書かれている（4.5）
 - `blocking`：確定を止める理由の一覧（`incomplete`・`master-entry-unavailable`）
+
+`review` は一覧と保存の応答（7.2）で同じ関数（4.4 の `DoseRules` の結果）から作り、別の計算をしない。
 
 確定の要求の `expectedRevision` に、この `review` を読んだときの `revision` を入れる（医師が見た確認の一覧と確定した中身が同じであることを `revision` と `content_id` で保つ）。
 
 ### 7.4 写す元の候補と前回の処方
 
-`GET /api/encounters/{encounterId}/prescription-sources?limit=`：受付の患者の、今の確定版（`CurrentFinalizedVersions`）を新しい順に（上限20）。項目は 7.3 の `finalized` と同じで、各行に `availability` を付ける（写したときに印が付くかを前もって見せる）。この受付の処方も含む。訂正済み・取消の版は出さない（REQ-403 の6。REQ-405 の後、履歴として出すときは別の項目にし、写す操作の対象にしない）。
+`GET /api/encounters/{encounterId}/prescription-sources?limit=`：受付の患者の、今の確定版（`CurrentFinalizedVersions`）を新しい順に（上限20）。応答の先頭に、7.3 と同じく `encounterId`・`patientId`（受付から決めた値）を置く（#442 の問い1）。項目は 7.3 の `finalized` と同じ（`copiedFrom` も要約だけで、元の `lines` は付けない）で、各行に `availability` を付ける（写したときに印が付くかを前もって見せる）。この受付の処方も含む。訂正済み・取消の版は出さない（REQ-403 の6。REQ-405 の後、履歴として出すときは別の項目にし、写す操作の対象にしない）。
 
 前回の処方の一覧（REQ-302 の5）は、#424 の時系列に `IPatientTimelineSource` で足す（4.2。12節の P-5）。項目は今の確定版だけで、訂正済み・取消は印つき（#424 の引き継ぎの受入条件）。
 
 ### 7.5 アレルギーの状態（REQ-402 の8）
 
-処方の側にアレルギーの状態を写さない。画面は、既存の患者の帯の印（REQ-204 の5）と `patient-background.md` 7.1 の読む口を、受付の患者の ID で使う。「未確認」と「なし」の見分け（HZ-401）は、その読む口の3つの値をそのまま使う（ux-designer が 14節で処方の画面での置き方を書く）。
+処方の側にアレルギーの状態を写さない。画面は、既存の患者の帯の印（REQ-204 の5）と `patient-background.md` 7.1 の読む口を、受付の患者の ID で使う。「未確認」と「なし」の見分け（HZ-401）は、その読む口の3つの値をそのまま使う（処方の画面での置き方は `prescriptions-ui.md` 2.1・5節に書いた）。
 
 ## 8. 監査
 
@@ -616,7 +626,7 @@ API（受入条件ごと）：
 - 順番を変える試験の操作の列には「記録の確定 → 作成」の並びが必ず入るようにし（種を変えても入るよう、列の中に一度は差し込む）、3.3 の不変条件が設計どおりの実装で成り立つことを確かめる。
 - わざと壊す確かめ：6.1 の照合を外す、5.3 の写した元の外部キーから `patient_id` を外す、6.5 の呼び出しを外す、6.2 の手順3の `examination_finished` の拒否を外す、の4つで試験が落ちることを実装のPRに書く。
 
-画面（ブラウザの通し試験）：`web/e2e/record-mixups.e2e.ts` と同じ形で、2つのタブで P1・P1' の診察画面を開き、P1' のタブで処方を確定しても P1 に処方ができない（逆も）。画面の形は 14節の後に決まる。
+画面（ブラウザの通し試験）：`web/e2e/record-mixups.e2e.ts` と同じ形で、2つのタブで P1・P1' の診察画面を開き、P1' のタブで処方を確定しても P1 に処方ができない（逆も）。画面の側の守り（遅れた応答・409 の後の自動の保存・アレルギーの読み直し・確定の止め方）の試験は `prescriptions-ui.md` 13.1 に並べた。
 
 ### 11.2 実装の後に動かして確かめること（PR の「確かめたこと」）
 
@@ -642,7 +652,7 @@ API（受入条件ごと）：
 - P-3 写す（6.4）
 - P-4 Records・Reception の変更（6.5、取消の口）と H1 の試験
 - P-5 時系列に足す（#424 の取り込みの後。`IPatientTimelineSource` の型を決める）と書き出し（#274）：書き出しは別のチケットを起こすことを勧める。形は「処方・中身・行・時点の量・下書き・版を書き出し、マスタは書き出さず、行の版は出典と版の文字で書く。取り込む先に同じ出典と版のマスタがなければ取り込みを止める」
-- 画面（ux-designer の 14節の後）と通し試験
+- 画面（`prescriptions-ui.md`）と通し試験（その 13.1）
 
 ## 13. 未決事項
 
@@ -656,7 +666,7 @@ API（受入条件ごと）：
 
 レビュー（#438）の推奨の申し送り（関連する次の変更で扱う）：
 
-8. 同じ受付の他の処方（確定したもの・自分の下書き）を確定前の確認に並べて見せる（重複の判定はしない。F-13 にしない）：ux-designer の 14節と P-2。
+8. 同じ受付の他の処方（確定したもの・自分の下書き）を確定前の確認に並べて見せる（重複の判定はしない。F-13 にしない）：`prescriptions-ui.md` 5節（「この受付の他の処方」）と P-2。
 9. REQ-405 を、BL-4 の送信と架空の通しで写す操作を当たり前に使い始める前に置く（別の患者に確定した処方が写す元に出続けるため）：REQ-405 のチケットの順で。
 10. 受付の取消を止める「処方がある」（`IEncounterRecordPresence`）に、破棄しただけの処方を数えるかを1行決め、試験に入れる：P-4。
 11. `IEncounterRecordPresence` の両方の登録の確かめを、Reception ではなく宿主（`Zero.Api`）か各モジュールの側に置く（Reception が右のモジュールの名前を知らないように）：P-4。
@@ -676,3 +686,7 @@ API（受入条件ごと）：
 22. 確定の要求の `acknowledgedNoteLines` は、補足の量が当たった行の番号のうち重複のないものだけを受け、それ以外は 400 にする（確かめていない行の番号や大量の値が、変えられない版に「医師が確かめた行」として残らないように。17 の CHECK の見送りとは別に、アプリの境界で確かめる）：P-2。
 23. トリガーの例外の文言（`ZR001`・`ZR002`）には表と列の名前だけを入れ、行の値を入れない（Npgsql が伏せるのは DETAIL だけで、RAISE の文言はアプリのログに出る）：P-1・P-2。
 24. 本物のマスタの読み込みのコマンド（OQ-09、M4 の前）は外から来るファイルを受ける境界として設計する：項目ごとの検証（符号の書式、名前・表示名の長さと制御文字、含量の範囲）、アプリの処理と分けた実行（所有者の接続を使うため）、読み込みの監査：そのチケットの設計で。
+
+## 14. 画面と操作の流れ
+
+`docs/specs/prescriptions-ui.md` に書いた（診察画面の中の「処方」の面、写す元の選び方、量と基準の見せ方、確定の確かめ、記録の確定との関係の見せ方）。画面が要るのにこの設計メモで受けていなかったものは、その 11節の「architect への問い」に並べ、4つとも 7〜7.4 で受けた（#442 の確かめ。問い4はサーバーを変えない決着）。
