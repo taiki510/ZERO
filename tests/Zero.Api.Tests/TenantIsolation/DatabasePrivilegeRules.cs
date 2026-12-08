@@ -90,6 +90,11 @@ internal static class DatabasePrivilegeRules
             ["billing_link.setting_change"] = ["finalized"],
             // レセコンの受付の一覧を見た記録（#429、docs/specs/billing-link-m3.md 3節の表・4.1・6.4、M3B-13）。追記だけで、確定版・保存期間あり。
             ["billing_link.receipt_visit_list_view"] = ["finalized", "retention"],
+            // 中途データ（処方）の送った薬の明細・時点ごとの量と、「会計待ち」の印の試み（#430、docs/specs/billing-medical-data.md 4.3 の表）。
+            // どれも追記だけで、確定版・保存期間あり（移行 20261209020000_MedicalDataSubmission が zero_app に SELECT・INSERT だけを与える）。
+            ["billing_link.submission_drug_item"] = ["finalized", "retention"],
+            ["billing_link.submission_drug_item_timing"] = ["finalized", "retention"],
+            ["billing_link.awaiting_billing_mark"] = ["finalized", "retention"],
 
             // 継続管理の追記だけの記録（#273、docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み（誤記は印で直す）・
             // 設定の変更の記録は、行を書き換え・削除させない（#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。
