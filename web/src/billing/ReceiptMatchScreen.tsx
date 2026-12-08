@@ -263,7 +263,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
     return (
       <section aria-labelledby="receipt-match-title">
         {heading}
-        <p>レセコンの患者番号 <PatientNumber value={row.externalPatientNumber} /> は、ZERO の患者に対応づけられていません。</p>
+        <p>レセコンの患者番号 <span className="patient-number">{row.externalPatientNumber}</span> は、ZERO の患者に対応づけられていません。</p>
         <p>
           レセコンの患者：{row.receiptIdentity.nameKana ?? '（カナなし）'} {row.receiptIdentity.birthDate === null ? '（生年月日なし）' : formatDate(row.receiptIdentity.birthDate)}
         </p>
@@ -322,7 +322,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
         <tbody>
           {compareRow(
             '患者番号／患者ID',
-            <PatientNumber value={row.externalPatientNumber} />,
+            <span className="patient-number">{row.externalPatientNumber}</span>,
             <>
               <PatientNumber value={patient.patientNumber} />（レセコンの患者番号 {row.externalPatientNumber} に対応づけ済み）
             </>,

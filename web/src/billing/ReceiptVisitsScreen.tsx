@@ -7,7 +7,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, formatDate, formatPatientNumber } from '../patients/format'
-import { Notice, PatientNumber } from '../patients/ui'
+import { Notice } from '../patients/ui'
 import { formatServiceDate } from '../reception/format'
 import { identityCell, receiptAttentionSummary, receiptDepartmentText, receiptPhysicianText, receiptRowText, todayIso, zeroEncounterCell } from './receiptFormat'
 import { fetchReceiptVisits, type ReceiptVisitList, type ReceiptVisitRow } from './receiptVisitsApi'
@@ -240,7 +240,7 @@ export function ReceiptVisitsScreen({ initialDate = null, initialSelect = null, 
                   >
                     <td className="nowrap">{row.visitTime ?? '―'}</td>
                     <td className="nowrap">
-                      <PatientNumber value={row.externalPatientNumber} />
+                      <span className="patient-number">{row.externalPatientNumber}</span>
                     </td>
                     <td className="nowrap">
                       {row.receiptIdentity.nameKana ?? '（なし）'}／{row.receiptIdentity.birthDate === null ? '（なし）' : formatDate(row.receiptIdentity.birthDate)}
