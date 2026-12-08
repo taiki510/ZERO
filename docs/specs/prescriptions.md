@@ -272,7 +272,7 @@ abstract record LineDose
 
 | 列 | 型 | 制約 |
 | --- | --- | --- |
-| `tenant_id`・`release_id`・`drug_code` | | `FOREIGN KEY (tenant_id, release_id, drug_code) REFERENCES orders.drug` |
+| `tenant_id`・`release_id`・`drug_code` | `uuid`・`uuid`・`text` | すべて非NULL（主キーの一部）。`FOREIGN KEY (tenant_id, release_id, drug_code) REFERENCES orders.drug` |
 | `unit_code` | `text` | 非NULL（`DoseUnitCode`。例 `tablet`・`mg`・`unit`） |
 | `unit_label` | `text` | 非NULL（表示名。例 `錠`・`mg`・`単位`） |
 | `substance` | `text` | 非NULL、`CHECK (substance IN ('product','ingredient'))`（この単位で書いた量が製剤量か成分量か） |
@@ -296,6 +296,8 @@ abstract record LineDose
 
 ### 5.3 処方
 
+**複合の外部キーの列は非NULL にする（この節のすべての表と 5.2 のマスタ）。** 外部キーは MATCH SIMPLE で、列が1つでも NULL なら確かめを飛ばし、`CHECK (content_complete)` も NULL を通す（#438 のセキュリティ確認で、`content_complete = NULL` の版が別の患者の中身を指せることを一時の DB で確かめた）。同一性（処方・患者・中身）や「揃った中身」を運ぶ列は、表の中で「非NULL」と書いたとおり `NOT NULL` にし、EF のモデルでも NULL を許す型（`bool?`・`Guid?`）にしない。NULL 可の外部キーは、意味として「ない」を表す `copied_from_version_id`・`finalized_version_id`・`supersedes_version_id` と、量・用法の「まだない」（中身が `complete` でないときだけ。上の量の組の CHECK で、`content_complete` の行では非NULL を求める）に限る。
+
 `orders.prescription`（処方。1件1行、変えない）
 
 | 列 | 型 | 制約 |
@@ -316,7 +318,7 @@ abstract record LineDose
 | 列 | 型 | 制約 |
 | --- | --- | --- |
 | `id` | `uuid` | 主キー |
-| `tenant_id`・`prescription_id`・`patient_id` | | `FOREIGN KEY (tenant_id, prescription_id, patient_id) REFERENCES orders.prescription (tenant_id, id, patient_id)` |
+| `tenant_id`・`prescription_id`・`patient_id` | `uuid` | すべて非NULL。`FOREIGN KEY (tenant_id, prescription_id, patient_id) REFERENCES orders.prescription (tenant_id, id, patient_id)` |
 | `dispensing` | `text` | 非NULL、`CHECK (dispensing IN ('outside','inside'))`（院外・院内。REQ-402 の6） |
 | `complete` | `boolean` | 非NULL（すべての行が揃い、行が1つ以上ある。アプリが決める。true の中身だけを確定できる） |
 | `created_at`・`created_by` | | 非NULL |
@@ -327,7 +329,7 @@ abstract record LineDose
 
 | 列 | 型 | 制約 |
 | --- | --- | --- |
-| `tenant_id`・`content_id`・`content_complete` | | `FOREIGN KEY (tenant_id, content_id, content_complete) REFERENCES orders.prescription_content (tenant_id, id, complete)` |
+| `tenant_id`・`content_id`・`content_complete` | `uuid`・`uuid`・`boolean` | すべて非NULL。`FOREIGN KEY (tenant_id, content_id, content_complete) REFERENCES orders.prescription_content (tenant_id, id, complete)` |
 | `line_no` | `smallint` | 主キー `(tenant_id, content_id, line_no)`、`CHECK (line_no BETWEEN 1 AND 50)` |
 | `drug_release_id`・`drug_code` | | 非NULL。`FOREIGN KEY (tenant_id, drug_release_id, drug_code) REFERENCES orders.drug`（マスタにない薬は入らない。REQ-402 の1。行ごとの出典と版。REQ-402 の9） |
 | `drug_name` | `text` | 非NULL（選んだときの名前の写し。マスタが変わっても版の中身が読める） |
@@ -376,10 +378,10 @@ abstract record LineDose
 | 列 | 型 | 制約 |
 | --- | --- | --- |
 | `id` | `uuid` | 主キー（`PrescriptionVersionId`） |
-| `tenant_id`・`prescription_id`・`patient_id` | | 処方への複合の外部キー |
+| `tenant_id`・`prescription_id`・`patient_id` | `uuid` | すべて非NULL。処方への複合の外部キー |
 | `version_number` | `integer` | 非NULL、`UNIQUE (tenant_id, prescription_id, version_number)` |
 | `supersedes_version_id`・`correction_reason` | | 記録の版と同じ CHECK（版1は NULL。REQ-405 の口。今は常に NULL） |
-| `content_id`・`content_complete` | | `CHECK (content_complete)`、`FOREIGN KEY (tenant_id, content_id, prescription_id, patient_id, content_complete) REFERENCES orders.prescription_content (tenant_id, id, prescription_id, patient_id, complete)`（**揃った中身だけ・同じ処方の中身だけを確定できる**） |
+| `content_id`・`content_complete` | `uuid`・`boolean` | どちらも非NULL。`CHECK (content_complete)`、`FOREIGN KEY (tenant_id, content_id, prescription_id, patient_id, content_complete) REFERENCES orders.prescription_content (tenant_id, id, prescription_id, patient_id, complete)`（**揃った中身だけ・同じ処方の中身だけを確定できる**） |
 | `author`・`finalized_by` | `uuid` | 非NULL、`CHECK (finalized_by = author)`（代行入力で置き換える。記録と同じ） |
 | `finalized_at` | `timestamptz` | 非NULL、既定 `now()` |
 | `finalized_from_revision` | `integer` | 非NULL |
@@ -435,7 +437,10 @@ abstract record LineDose
 作成の本文に `copyFromVersionId` を入れる。6.2 の手順1〜3の後に：
 
 1. 写す元の版を読む。見えなければ 404 `copy-source-not-found`。元の処方の患者が受付の患者と違えば 409 `copy-source-mismatch`（中身を返さない。REQ-403 の4）。DB の外部キー（5.3）も同じことを拒む。
-2. 元の処方の行を `FOR SHARE` でロックし（REQ-405 の訂正・取消は同じ行を `FOR UPDATE` で取る。写す側は今の受付 → 元の処方、訂正の側は元の受付 → 元の処方の順で、逆順にならない）、元が今の確定版か（`CurrentFinalizedVersions`）を確かめる。違えば 409 `copy-source-not-current`（REQ-403 の6・7）。
+2. 元の処方ごとの勧告ロック `pg_advisory_xact_lock(hashtextextended('orders.prescription:' || tenant_id || ':' || 元の prescription_id, 0))` を取ってから、元が今の確定版か（`CurrentFinalizedVersions`）を確かめる。違えば 409 `copy-source-not-current`（REQ-403 の6・7）。
+   - 行のロック（`FOR SHARE`・`FOR UPDATE`）は使わない。PostgreSQL の行ロックの句には表の UPDATE の権限が要り、`zero_app` は `orders.prescription` と版の表に SELECT・INSERT しか持たない（visit-flow.md 5節の「INSERT・SELECT だけの表の行はロックできない」と同じ理由。#438 のセキュリティ確認で一時の DB に当てて確かめた）。**`orders.prescription`・`prescription_version` は SELECT・INSERT のままにし、ロックのために UPDATE を与えない**（与えると、アプリの接続から処方の `patient_id`・`encounter_id`・`copied_from_version_id` を書き換えられる形になる）。勧告ロックは表の権限が要らず、`StaffEndpoints` の `access.staff.roles` と同じ形。
+   - REQ-405 の訂正・取消は、**同じ鍵の勧告ロック**を取ってから版・取消の行を足す（行のロックは使わない）。写す側は今の受付 → 元の処方の勧告ロック、訂正の側は元の受付 → 元の処方の勧告ロックの順で、どちらも「受付 → 処方の勧告ロック」の順なので逆順にならない（visit-flow.md 6.0 の「受付の行 → 自分の行」の「自分の行」を勧告ロックで置き換える）。トランザクションの終わりで自動で外れる `_xact_` の版だけを使う。
+   - 鍵の衝突（別の処方が同じ 64 ビットの値になる）は、無関係の処方の操作を余分に待たせるだけで、誤りにはならない。
 3. 元の中身の行を、新しい中身に写す。行ごとに、薬の行と単位の行、用法の行が、今の版に**同じ内容で**あれば（コード・名前・製剤の単位・含量・`available = true`・単位の基準と桁が同じ）、今の版を指して写す。同じでなければ、元の版を指したまま写す（DB の外部キーは古い版の行で満たされる）。この行は一覧で印（`availability`）が付き、5の確かめで確定できない（REQ-403 の3）。医師が選び直すと今の版になる。
 4. 新しい中身の `complete` は、写した行がすべて揃っていれば true（ただし今の版でない行があれば確定は手順5で止まる）。`dispensing` は元のものを写す。
 5. 処方の `copied_from_version_id` に元の版を入れる。元の版・中身は変えない（REQ-403 の1・5）。
@@ -596,6 +601,8 @@ DB（実DB、`tests/Zero.Api.Tests/Orders/`）：
 
 - 量の組の CHECK：基準なし・単位なし・桁超え・0 の行を所有者でなく実行用の接続で直接 INSERT して拒まれる。薬に使えない単位、単位と違う基準・桁の行が外部キーで拒まれる。
 - 別の患者の版を `copied_from_version_id` に入れた処方、別の処方の中身を指す下書き・版、`complete = false` の中身を指す版が拒まれる。
+- 複合の外部キーの列の非NULL（5.3 の冒頭。MATCH SIMPLE で確かめが飛ぶ穴を塞ぐ）：実行用の接続で、次の列を1つずつ NULL にした行の INSERT が拒まれる（1列1本。NULL 以外の値は、NULL でなければ外部キーで拒まれる組＝別の患者・別の処方・揃っていない中身にして、NULL のときだけ通る形にならないことを確かめる）。`prescription_content` の `prescription_id`・`patient_id`、`prescription_line` の `content_complete`、`prescription_version` の `prescription_id`・`patient_id`・`content_id`・`content_complete`、`prescription_draft` の `patient_id`・`content_id`。`orders.drug_unit` の `drug_code`・`release_id` は所有者の接続で同じく拒まれる。
+- 写す操作が実行用の接続（`zero_app`）で通る（6.4 の2の勧告ロック。行のロックの句を使うと権限の誤りで落ちる）。H2 の API の試験（写す）がこの役を兼ねる。権限の一覧の試験で、`orders.prescription`・`prescription_version` に UPDATE がないことも確かめる。
 - 版の表・中身・行に実行用の接続で UPDATE・DELETE が拒まれる（権限の一覧の試験と、`DatabaseRoleGuard` の7）。マスタの表に実行用の接続で INSERT・UPDATE が拒まれる。
 - マスタの版の不変（3.2）：所有者の接続でも `master_release`・`drug`・`drug_unit`・`usage` の UPDATE・DELETE がトリガーで拒まれる（`ZR002`）。同じ `(kind, source, version)` で中身を変えたファイル（含量を 250 から 500 に、単位の表示名・用法の名前を変える）を読み込むと止まり、行が変わらない。同じ中身の読み込み直しは何も変えずに成功する。`master_current` の切り替えはできる。
 - 医療機関の分離（既存の共通の形に表を足す）。
@@ -621,7 +628,7 @@ API（受入条件ごと）：
 
 | 後のもの | 受け方 |
 | --- | --- |
-| 訂正・取消（REQ-405） | 版の `supersedes_version_id`・`correction_reason`（記録と同じ CHECK）、取消は追記だけの表を足す。写す側との競合は 6.4 の2のロック |
+| 訂正・取消（REQ-405） | 版の `supersedes_version_id`・`correction_reason`（記録と同じ CHECK）、取消は追記だけの表を足す。写す側との競合は 6.4 の2と同じ鍵の勧告ロック（行のロックは使わず、処方と版の表に UPDATE を与えない） |
 | 処方箋（REQ-511） | 確定した版の中身と `DoseRules` の併記をそのまま使う。全量（外用・注射の本数）の項目は 13節の2 |
 | 会計連携（BL-4） | `IEncounterPrescriptionFacts` で確定した版を読む。量は 4.3 の型で渡す |
 | 代行入力（REQ-307） | 版に `instructing_physician` を足し、`CHECK (finalized_by = author)` を置き換える（記録と同じ） |
@@ -659,3 +666,13 @@ API（受入条件ごと）：
 15. 読みの権限（`order.confirm.view` が医師だけ）を、看護師・医事職員が処方を見る場面に合わせて見直す：P-5・REQ-511。
 16. `ModuleStructureTests.AllowedReferences` に、依存の向きどおりに `Zero.Modules.Orders` の行を足し、`BillingLink`・`Zero.Api` の許可に `Orders` を足す（関門を広げる変更ではない）：P-1・P-4。
 17. `acknowledged_note_lines` の要素の範囲（1〜50）の CHECK：見送ってよい（行の番号の取り違えは 409 の照合で先に止まる）。
+
+セキュリティ確認（#438、対象 744f9b0）の推奨の申し送り：
+
+18. マスタの版の表（`master_release`・`drug`・`drug_unit`・`usage`）に `BEFORE TRUNCATE … FOR EACH STATEMENT` のトリガーを足し、所有者の `TRUNCATE`（`CASCADE` つきで処方まで消えるもの）も拒む。行単位のトリガーは TRUNCATE で動かないため、3.2 の「どの役割からも書き換え・削除できない」はそれで初めて成り立つ：P-1。
+19. `NoteQuantityDetector` で、マスタの単位の表示名を正規表現に組み込むなら `Regex.Escape` を通し、`matchTimeout` を付ける（正規表現を使わない比べ方でもよい）。本物のマスタの表示名がそのまま検出の式になるため：P-1。
+20. 境界の書式の検査をそろえる：4.4 と値の型（`DrugCode` など）の正規表現の末尾を `\z` にする（`$` は末尾の改行の前でも当たる。PR #282）。量・日数の文字列と `q` に長さの上限を置く。マスタの符号の列（`drug.code`・`usage.code`・`drug_unit.unit_code`）に値の型と同じ書式の CHECK を置く：P-1。
+21. `orders.usage` の時点と回数の CHECK を `cardinality(timings) = 0 OR (times_per_day IS NOT NULL AND times_per_day = cardinality(timings))` にする（`times_per_day` が NULL だと今の式は通る）：P-1。
+22. 確定の要求の `acknowledgedNoteLines` は、補足の量が当たった行の番号のうち重複のないものだけを受け、それ以外は 400 にする（確かめていない行の番号や大量の値が、変えられない版に「医師が確かめた行」として残らないように。17 の CHECK の見送りとは別に、アプリの境界で確かめる）：P-2。
+23. トリガーの例外の文言（`ZR001`・`ZR002`）には表と列の名前だけを入れ、行の値を入れない（Npgsql が伏せるのは DETAIL だけで、RAISE の文言はアプリのログに出る）：P-1・P-2。
+24. 本物のマスタの読み込みのコマンド（OQ-09、M4 の前）は外から来るファイルを受ける境界として設計する：項目ごとの検証（符号の書式、名前・表示名の長さと制御文字、含量の範囲）、アプリの処理と分けた実行（所有者の接続を使うため）、読み込みの監査：そのチケットの設計で。
