@@ -265,6 +265,10 @@ print_info() {
   パスワード        : $DEV_PASSWORD（全員共通。開発専用の値）
   ワンタイムコード  : scripts/dev-app.sh code で出す（同じ利用者で続けてログインするときは code --next）
   患者              : まだ入っていない（患者のモジュール #87 と生成器 #91 の後）
+  レセコンの受付    : 模擬の相手が、どの医療機関でも、その日に初めて触れたときに2件置く（#429。billing-link-m3.md 6.6）
+                      RS0001（カクウ　レセタロウ・1960-04-01 と合う）、RS0002（合わない）。診療科 01・医師 D0001
+                      上の氏名カナ・生年月日で患者を画面から登録し、RS0001 を対応づけると、持ち主が receipt_system の流れを試せる
+                      （持ち主が zero のままこの患者を送ると、送る前の確かめで 409 receipt-visit-exists-elsewhere になる）
 止める: scripts/dev-app.sh stop ／ 消す: scripts/dev-app.sh destroy
 EOF
 }
