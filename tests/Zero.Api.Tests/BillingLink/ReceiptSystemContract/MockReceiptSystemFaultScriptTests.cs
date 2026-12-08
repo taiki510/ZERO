@@ -23,7 +23,7 @@ public sealed class MockReceiptSystemFaultScriptTests
 
     private static (MockHandle Mock, AdapterHandle Adapter) NewMock()
     {
-        var mock = new MockHandle(MockFactory.Create());
+        var mock = new MockHandle(MockFactory.CreateKnowingTestCodes());
         return (mock, mock.Adapter);
     }
 

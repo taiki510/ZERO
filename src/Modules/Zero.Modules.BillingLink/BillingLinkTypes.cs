@@ -171,6 +171,13 @@ public enum UnknownCause
 
     /// <summary>通信が途中で切れた（届いた可能性がある）。</summary>
     Transport,
+
+    /// <summary>
+    /// 照会で、同じ鍵（患者番号・診療日・診療科）に複数の受付があり、受付時刻で1件に絞れない（どの受付が ZERO の送信のものか言い切れない。
+    /// billing-link-m3.md 5節）。結果の表の <c>unknown_cause</c> に <c>'ambiguous_match'</c> を足すのは BL-3（#429）。それまで BillingLink は
+    /// <see cref="MalformedResponse"/> として書く（<c>AdapterInvoker</c>）。
+    /// </summary>
+    AmbiguousMatch,
 }
 
 /// <summary>
@@ -197,8 +204,15 @@ public sealed record ReceiptVisitSubmission(
     }
 }
 
-/// <summary>レセコンへの照会（visit-flow.md 7.4）。<see cref="ToString"/> は医療機関のIDだけを出す（billing-link.md 9節）。</summary>
-public sealed record ReceiptVisitQuery(TenantId Tenant, ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department)
+/// <summary>
+/// レセコンへの照会（visit-flow.md 7.4、billing-link-m3.md 5節）。部品は、<paramref name="KnownRef"/> があればそれで（問い合わせた医療機関の受付の中だけを）探し、
+/// なければ鍵（患者番号・診療日・診療科）と <paramref name="VisitTime"/> で探す。鍵に複数の受付があって受付時刻で1件に絞れなければ、
+/// どれかを選んで <c>Found</c> にせず <c>Unknown(AmbiguousMatch)</c> を返す。<see cref="ToString"/> は医療機関のIDだけを出す（billing-link.md 9節）。
+/// </summary>
+/// <param name="VisitTime">送った受付時刻（送信の行の値。M2.5 の形の行は受付の時刻から求める）。</param>
+/// <param name="KnownRef">ZERO が知っている相手の受付の識別子（なければ null）。</param>
+public sealed record ReceiptVisitQuery(
+    TenantId Tenant, ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department, TimeOnly VisitTime, ExternalVisitRef? KnownRef)
 {
     private bool PrintMembers(StringBuilder builder)
     {
@@ -265,8 +279,8 @@ public abstract record ReceiptInquiryOutcome
     {
     }
 
-    /// <summary>相手に来院がある。</summary>
-    public sealed record Found(ExternalVisitRef Reference) : ReceiptInquiryOutcome
+    /// <summary>相手に来院がある。<paramref name="Facts"/> は相手が返した医師・診療科・受付時刻（応答にない項目は null。billing-link-m3.md 5節）。</summary>
+    public sealed record Found(ExternalVisitRef Reference, ReceiptVisitFacts Facts) : ReceiptInquiryOutcome
     {
         protected override bool PrintMembers(StringBuilder builder) => false;
     }
@@ -289,6 +303,75 @@ public abstract record ReceiptInquiryOutcome
 }
 
 /// <summary>
+/// 相手の受付の中身（照会の <c>Found</c> と一覧の行。billing-link-m3.md 5節）。相手の応答にない項目は null で返す（合っていると推した値で埋めない）。
+/// <see cref="ToString"/> は値を出さない（医師コード・受付時刻をログに出さない。billing-link.md 9節）。
+/// </summary>
+public sealed record ReceiptVisitFacts(ReceiptPhysicianCode? Physician, ReceiptDepartmentCode Department, TimeOnly? VisitTime)
+{
+    public override string ToString() => "ReceiptVisitFacts(***)";
+}
+
+/// <summary>
+/// 相手が返す患者の識別情報（氏名カナ・生年月日。billing-link-m3.md 5節・6.4）。値がない項目は null。
+/// <see cref="ToString"/> は値を伏せる（患者情報をログ・例外の文に出さない）。
+/// </summary>
+public sealed record ReceiptPatientIdentity(string? NameKana, DateOnly? BirthDate)
+{
+    public override string ToString() => "ReceiptPatientIdentity(***)";
+}
+
+/// <summary>日ごとのレセコンの受付の一覧の問い合わせ（billing-link-m3.md 5節）。部品は <paramref name="Tenant"/> の医療機関の受付だけを返す。</summary>
+public sealed record ReceiptVisitListQuery(TenantId Tenant, DateOnly ServiceDate)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("Tenant = ").Append(Tenant); // 医療機関のIDだけ
+        return true;
+    }
+}
+
+/// <summary>
+/// 一覧の1行（相手の受付。billing-link-m3.md 5節）。<see cref="ToString"/> は値を出さない（患者番号・識別情報をログに出さない）。
+/// </summary>
+public sealed record ReceiptVisitListItem(
+    ExternalVisitRef Ref, ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department,
+    ReceiptVisitFacts Facts, ReceiptPatientIdentity? PatientIdentity)
+{
+    public override string ToString() => "ReceiptVisitListItem(***)";
+}
+
+/// <summary>
+/// 一覧の結果（billing-link-m3.md 5節）。<see cref="Listed"/> は会計済みも含め、その日の取り消されていない受付をすべて持つ。
+/// 読み切れなければ一部を <see cref="Listed"/> にせず <see cref="Unknown"/> を返す（送る前の確かめは「一覧にない」を「受付がない」と読むため）。
+/// </summary>
+public abstract record ReceiptVisitListOutcome
+{
+    private protected ReceiptVisitListOutcome()
+    {
+    }
+
+    /// <summary>その日の受付の一覧。<see cref="ToString"/> は件数だけを出す。</summary>
+    public sealed record Listed(IReadOnlyList<ReceiptVisitListItem> Items) : ReceiptVisitListOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append("Count = ").Append(Items?.Count ?? 0);
+            return true;
+        }
+    }
+
+    /// <summary>一覧を読み切れない。</summary>
+    public sealed record Unknown(UnknownCause Cause, ReceiptErrorCode? Code) : ReceiptVisitListOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append("Cause = ").Append(Cause);
+            return true;
+        }
+    }
+}
+
+/// <summary>
 /// 差し替えられる部品の口（visit-flow.md 7.4）。レセコンとのやりとりだけを持ち、台帳・状態・再送の規則は BillingLink が持つ。
 /// 入力と応答の本文をログに出さない。取り消しの合図に従う（billing-link.md 10.3 の C9。M4 の部品の受入条件）。
 /// 医療機関IDを受け取るのはこの口だけの例外（docs/specs/m2-modules.md 4節）。
@@ -298,4 +381,10 @@ public interface IReceiptSystemAdapter
     Task<ReceiptSubmitOutcome> SubmitVisitAsync(ReceiptVisitSubmission submission, CancellationToken cancellationToken);
 
     Task<ReceiptInquiryOutcome> FindVisitAsync(ReceiptVisitQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 日ごとのレセコンの受付の一覧（会計済みも含む、取り消されていない全受付。問い合わせた医療機関の受付だけ。billing-link-m3.md 5節）。
+    /// BL-2（#428）で口に足し、BL-3（#429）の送る前の確かめと照合で使う。
+    /// </summary>
+    Task<ReceiptVisitListOutcome> ListVisitsAsync(ReceiptVisitListQuery query, CancellationToken cancellationToken);
 }

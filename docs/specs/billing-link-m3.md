@@ -124,19 +124,19 @@ ADR-0035 の選択肢と根拠のとおり。設計メモで決めた細部：
 ```csharp
 public sealed record ReceiptVisitSubmission(
     TenantId Tenant, BillingSubmissionId SubmissionId, int AttemptNumber, EncounterId Encounter,
-    ExternalPatientNumber Patient, DateOnly ServiceDate, TimeOnly VisitTime,          // 足す（BL-3）
+    ExternalPatientNumber Patient, DateOnly ServiceDate, TimeOnly VisitTime,          // 足した（BL-1。#427）
     ReceiptDepartmentCode Department, StaffId AttendingPhysician,
     ReceiptPhysicianCode Physician,                                                    // string? から型に（BL-1）
     ReceiptVisitKind VisitKind, int FinalizedRecordCount);
 
 public sealed record ReceiptVisitQuery(
     TenantId Tenant, ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department,
-    TimeOnly VisitTime, ExternalVisitRef? KnownRef);                                   // 足す（BL-3）
+    TimeOnly VisitTime, ExternalVisitRef? KnownRef);                                   // 足す（BL-2。#428）
 
 // 照会の結果：Found(ExternalVisitRef Ref, ReceiptVisitFacts Facts)、NotFound、Unknown(...)
 public sealed record ReceiptVisitFacts(ReceiptPhysicianCode? Physician, ReceiptDepartmentCode Department, TimeOnly? VisitTime);
 
-// BL-3（receipt_system の形、zero の送る前の確かめ、照合）で足す
+// BL-2（#428。模擬の相手と組C）で口に足し、BL-3（receipt_system の形、zero の送る前の確かめ、照合）で使う
 Task<ReceiptVisitListOutcome> ListVisitsAsync(ReceiptVisitListQuery query, CancellationToken ct); // 日ごとのレセコンの受付の一覧（会計済みも含む全受付）
 // ReceiptVisitListOutcome：Listed(IReadOnlyList<ReceiptVisitListItem> Items)、Unknown(...)
 public sealed record ReceiptVisitListItem(

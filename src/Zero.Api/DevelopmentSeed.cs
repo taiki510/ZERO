@@ -136,13 +136,32 @@ internal static class DevelopmentSeed
     {
         var staff = await AccessModule.ListStaffIdsByLoginIdAsync(owner, tenant, cancellationToken);
         var physicians = AllUsers.Where(u => u.Role == StaffRole.Physician && staff.ContainsKey(u.LoginId))
-            .Select((u, i) => (staff[u.LoginId], string.Create(System.Globalization.CultureInfo.InvariantCulture, $"D{i + 1:D4}")))
+            .Select((u, i) => (staff[u.LoginId], PhysicianCodeText(i)))
             .ToList();
         var departments = await ReceptionModule.ListActiveDepartmentsAsync(owner, tenant, cancellationToken);
         var admin = staff.TryGetValue(Users[0].LoginId, out var a) ? a : throw new InvalidOperationException("開発の管理者の職員が見つかりません。");
         return await Zero.Modules.BillingLink.BillingLinkModule.SeedDevelopmentLinksAsync(
             owner, tenant, admin, physicians, [.. departments.Select(d => (d.Id, d.Code))], cancellationToken);
     }
+
+    private static string PhysicianCodeText(int index) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"D{index + 1:D4}");
+
+    /// <summary>
+    /// 開発の初期データが対応表に入れうる医師コード（医師の利用者の数だけ D0001 から）。開発の環境の模擬の相手が知る医師コード（#428。
+    /// <see cref="ReceiptSystemAdapterRegistration"/>）。
+    /// </summary>
+    internal static IReadOnlyList<Zero.Modules.BillingLink.ReceiptPhysicianCode> BillingPhysicianCodes() =>
+    [
+        .. AllUsers.Where(u => u.Role == StaffRole.Physician).Select((_, i) =>
+            Zero.Modules.BillingLink.ReceiptPhysicianCode.TryParse(PhysicianCodeText(i), out var code) ? code : throw new InvalidOperationException("開発の医師コードの形が誤っています。")),
+    ];
+
+    /// <summary>開発の初期データが対応表に入れる診療科コード（ZERO の符号と同じ値）。開発の環境の模擬の相手が知る診療科コード（#428）。</summary>
+    internal static IReadOnlyList<Zero.Modules.BillingLink.ReceiptDepartmentCode> BillingDepartmentCodes() =>
+    [
+        .. ReceptionModule.DevelopmentDepartments.Select(d =>
+            Zero.Modules.BillingLink.ReceiptDepartmentCode.TryParse(d.Code, out var code) ? code : throw new InvalidOperationException("開発の診療科コードの形が誤っています。")),
+    ];
 
     /// <summary>使ってよい構成か確かめ、所有者の接続文字列を返す。だめなら <see cref="InvalidOperationException"/>（DBには触れない）。</summary>
     internal static string EnsureAllowed(IConfiguration configuration, IHostEnvironment environment)

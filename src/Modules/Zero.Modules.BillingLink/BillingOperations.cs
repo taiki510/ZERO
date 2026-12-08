@@ -246,7 +246,7 @@ internal sealed class BillingOperations(
         // 6. トランザクションの外で呼ぶ。内容は送信の行の値のまま（新しく組み立てない。visit-flow.md 6.6）。
         var current = tenant.Required;
         var outcome = inquiry
-            ? await invoker.FindAsync(new ReceiptVisitQuery(current, submission.Number, submission.ServiceDate, submission.Department), started, submissionId.Value, attempt.Id.Value)
+            ? await invoker.FindAsync(new ReceiptVisitQuery(current, submission.Number, submission.ServiceDate, submission.Department, submission.Links?.VisitTime ?? VisitTimeOf(summary.AcceptedAt), null), started, submissionId.Value, attempt.Id.Value)
             : await invoker.SubmitAsync(ToSubmission(submission, current, attempt.Number), started, attempt.Id.Value);
 
         // 7. 結果を書く。

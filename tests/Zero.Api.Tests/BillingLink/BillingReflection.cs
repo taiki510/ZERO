@@ -170,10 +170,12 @@ public sealed class AdapterHandle(object adapter)
         var ctor = Query.GetConstructors().OrderByDescending(c => c.GetParameters().Length).First();
         var args = ctor.GetParameters().Select(p => p.ParameterType.Name switch
         {
-            "TenantId" => (object)new TenantId(tenant),
+            "TenantId" => (object?)new TenantId(tenant),
             "ExternalPatientNumber" => BillingReflection.Make(p.ParameterType, patient),
             "DateOnly" => serviceDate,
             "ReceiptDepartmentCode" => BillingReflection.Make(p.ParameterType, department),
+            "TimeOnly" => new TimeOnly(9, 15, 0), // VisitTime（#428。送信の受付時刻と同じ値）
+            _ when Nullable.GetUnderlyingType(p.ParameterType)?.Name == "ExternalVisitRef" => null, // KnownRef（#428。鍵で探す）
             _ => throw new Xunit.Sdk.XunitException($"ReceiptVisitQuery の引数 {p.ParameterType.Name} を作れない（設計メモ 4.2 の並びと違う）。"),
         }).ToArray();
         return ctor.Invoke(args);

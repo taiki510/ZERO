@@ -1,0 +1,179 @@
+using Zero.Kernel.Identifiers;
+using Zero.Modules.BillingLink;
+
+namespace Zero.ReceiptSystem.Mock;
+
+/// <summary>
+/// 模擬の相手の、試験のコードと開発の環境の組み立てからだけ使う手段（#428、billing-link-m3.md 9節の BL-2）。
+/// 知る符号を入れる、故障の場面を用意する、同じ鍵に2つの受付を作る、レセコンの側で受付を作る・直す・取り消す。
+/// <para>
+/// <b>製品の HTTP の口にしない</b>（billing-link.md 10.2 の「制御用の API は作らない」。製品に入ると、認証済みの者がレセコンの受付を偽って作り、結び付けを誘える）。
+/// この型は DI に登録しない（口の処理が DI から模擬の相手にたどり着いても、この手段は呼べない。受入条件8 の試験 <c>Issue428NoHttpSurfaceTests</c>）。
+/// 製品のコードでこの型を使ってよいのは、開発の環境の組み立て（<c>ReceiptSystemAdapterRegistration</c> の、どの医療機関でも知る符号）だけ
+/// （試験 <c>Issue428ControlUsageTests</c> が見る）。
+/// </para>
+/// </summary>
+public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
+{
+    /// <summary>故障で置く受付の医師コード（ZERO の試験と開発の対応表が使わない値。「別の医師」を返すため）。</summary>
+    private const string FaultPhysician = "Z9428";
+
+    /// <summary>故障で置く受付の受付時刻（診療の時間の前。「別の受付時刻」を返すため）。</summary>
+    private static readonly TimeOnly FaultVisitTime = new(7, 7, 0);
+
+    /// <summary>故障で置く受付の患者の識別情報（架空）。</summary>
+    private static readonly ReceiptPatientIdentity FaultIdentity = new("シケン ジュシン", new DateOnly(1960, 4, 1));
+
+    /// <summary>規則に外れるカナの故障で返すカナ（半角カナ。架空）。</summary>
+    private const string HalfWidthKana = "ｼｹﾝ ﾀﾛｳ";
+
+    private readonly MockReceiptSystem _mock = mock ?? throw new ArgumentNullException(nameof(mock));
+
+    /// <summary>その医療機関で模擬が知る医師コード・診療科コードを足す（試験の工場が使う。#428 の受入条件1）。</summary>
+    public void Know(TenantId tenant, IEnumerable<ReceiptPhysicianCode> physicians, IEnumerable<ReceiptDepartmentCode> departments) =>
+        _mock.Know(tenant, Codes(physicians, departments));
+
+    /// <summary>
+    /// 知る符号を入れていない医療機関が知る符号を決める（開発の環境の組み立てが、開発の初期データ <c>--seed-dev-data</c> の対応表と同じ符号を入れる。
+    /// 初期データの命令は別のプロセスで、アプリの起動の後に走るため、医療機関ごとには入れられない）。<see cref="Know"/> で入れた医療機関には効かない。
+    /// </summary>
+    public void KnowForEveryTenant(IEnumerable<ReceiptPhysicianCode> physicians, IEnumerable<ReceiptDepartmentCode> departments) =>
+        _mock.KnowForEveryTenant(Codes(physicians, departments));
+
+    /// <summary>
+    /// 故障の場面を用意し、その場面を起こす患者番号を返す（呼ぶたびに別の番号。英数字で、billing-link.md 10.2 の故障の値と重ならない <c>M</c> で始まる値）。
+    /// 一覧に前からある受付として出す必要があるもの（会計済み・保険組合せ違い・識別情報の故障）は、その日・その診療科にレセコンの側の受付を置いてから返す。
+    /// </summary>
+    public ExternalPatientNumber Arrange(TenantId tenant, MockReceiptFault fault, DateOnly serviceDate, ReceiptDepartmentCode department)
+    {
+        var memory = _mock.For(tenant);
+        var number = Number(_mock.NextArrangedNumber(fault switch
+        {
+            MockReceiptFault.DifferentVisitAlreadyThere => 'D',
+            MockReceiptFault.FoundFactsMissing => 'F',
+            MockReceiptFault.BilledVisitAlreadyThere => 'B',
+            MockReceiptFault.OtherInsuranceCombinationVisitAlreadyThere => 'I',
+            MockReceiptFault.PatientIdentityMissing => 'N',
+            MockReceiptFault.PatientKanaOutsideZeroRules => 'K',
+            _ => throw new ArgumentOutOfRangeException(nameof(fault), fault, null),
+        }));
+        var physician = Physician(FaultPhysician);
+        switch (fault)
+        {
+            case MockReceiptFault.DifferentVisitAlreadyThere:
+                // 一覧の後・送信の前にできた受付を模す：最初の送信（16）までは一覧に出さない。照会はいつもこの受付（別の医師・受付時刻）を返す。
+                memory.Add(number, serviceDate, department, physician, FaultVisitTime, FaultIdentity, notCounted: false, hiddenFromList: true);
+                break;
+            case MockReceiptFault.FoundFactsMissing:
+                memory.MarkFactsMissing(number.Value); // この患者番号の受付は、照会・一覧で医師・受付時刻を返さない
+                break;
+            case MockReceiptFault.BilledVisitAlreadyThere:
+            case MockReceiptFault.OtherInsuranceCombinationVisitAlreadyThere:
+                // ORCA の二重登録の確かめは会計前・同じ保険組合せの受付しか見ない（#275 の報告 2.4 の #4・d3）ので、送信は16 にせず受理する。
+                memory.Add(number, serviceDate, department, physician, FaultVisitTime, FaultIdentity, notCounted: true);
+                break;
+            case MockReceiptFault.PatientIdentityMissing:
+                memory.Add(number, serviceDate, department, physician, FaultVisitTime, identity: null, notCounted: false);
+                break;
+            case MockReceiptFault.PatientKanaOutsideZeroRules:
+                // 半角カナをそのまま返す（部品の境目の検証は BL-3 で BillingLink に置く。billing-link-m3.md 5節）。
+                memory.Add(number, serviceDate, department, physician, FaultVisitTime, new ReceiptPatientIdentity(HalfWidthKana, new DateOnly(1960, 4, 1)), notCounted: false);
+                break;
+        }
+
+        return number;
+    }
+
+    /// <summary>同じ鍵（患者番号・診療日・診療科）に、受付時刻の違う2つの受付を作り、それぞれの相手の識別子を返す（M3B-06 で使う）。患者の識別情報は持たない。</summary>
+    public (ExternalVisitRef First, ExternalVisitRef Second) AddTwoVisitsOnSameKey(
+        TenantId tenant, ExternalPatientNumber patient, DateOnly serviceDate, ReceiptDepartmentCode department, TimeOnly first, TimeOnly second, ReceiptPhysicianCode physician)
+    {
+        if (first == second)
+        {
+            throw new ArgumentException("2つの受付の受付時刻が同じです。", nameof(second));
+        }
+
+        var memory = _mock.For(tenant);
+        var a = memory.Add(patient, serviceDate, department, physician, first, identity: null, notCounted: false);
+        var b = memory.Add(patient, serviceDate, department, physician, second, identity: null, notCounted: false);
+        return (a.Reference, b.Reference);
+    }
+
+    /// <summary>
+    /// レセコンの側で受付を作り（持ち主が receipt_system の試験用。BL-3 で使う）、相手の識別子を返す。
+    /// 同じ鍵に数える受付（取り消されていない、会計前・同じ保険組合せ）があれば作らずに例外（ORCA でも二重登録になるため）。
+    /// </summary>
+    public ExternalVisitRef CreateReceiptSideVisit(TenantId tenant, MockReceiptSideVisit visit)
+    {
+        ArgumentNullException.ThrowIfNull(visit);
+        var memory = _mock.For(tenant);
+        if (memory.HasCountedVisit(visit.Patient.Value, visit.ServiceDate, visit.Department.Value))
+        {
+            throw new InvalidOperationException("同じ鍵に受付があるので、レセコンの側の受付を作れません（二重登録）。");
+        }
+
+        return memory.Add(visit.Patient, visit.ServiceDate, visit.Department, visit.Physician, visit.VisitTime, visit.Identity, notCounted: false).Reference;
+    }
+
+    /// <summary>レセコンの側を直す：その鍵の取り消されていない受付（1件だけのとき）の医師・受付時刻を、指定の値にする（M3B-04）。1件でなければ例外。</summary>
+    public void FixReceiptSide(TenantId tenant, ExternalPatientNumber patient, DateOnly serviceDate, ReceiptDepartmentCode department, TimeOnly visitTime, ReceiptPhysicianCode physician)
+    {
+        if (!_mock.For(tenant).Fix(patient.Value, serviceDate, department.Value, physician, visitTime))
+        {
+            throw new InvalidOperationException("直す受付がないか、同じ鍵に複数あります。");
+        }
+    }
+
+    /// <summary>レセコンの側で受付を取り消す（この医療機関の受付を相手の識別子で指す）。取り消した受付は一覧・照会・二重登録の確かめに出ない。なければ例外。</summary>
+    public void CancelReceiptSide(TenantId tenant, ExternalVisitRef visit)
+    {
+        if (visit.Value is not { } text || !_mock.For(tenant).Cancel(text))
+        {
+            throw new InvalidOperationException("取り消す受付がありません。");
+        }
+    }
+
+    private static MockReceiptSystem.KnownCodes Codes(IEnumerable<ReceiptPhysicianCode> physicians, IEnumerable<ReceiptDepartmentCode> departments)
+    {
+        ArgumentNullException.ThrowIfNull(physicians);
+        ArgumentNullException.ThrowIfNull(departments);
+        return new(
+            new HashSet<string>(physicians.Select(p => p.Value ?? throw new ArgumentException("医師コードが検証を経ていません。", nameof(physicians))), StringComparer.Ordinal),
+            new HashSet<string>(departments.Select(d => d.Value ?? throw new ArgumentException("診療科コードが検証を経ていません。", nameof(departments))), StringComparer.Ordinal));
+    }
+
+    private static ExternalPatientNumber Number(string text) =>
+        ExternalPatientNumber.TryParse(text, out var value) ? value : throw new InvalidOperationException("模擬の相手の患者番号の形が誤っています。");
+
+    private static ReceiptPhysicianCode Physician(string text) =>
+        ReceiptPhysicianCode.TryParse(text, out var value) ? value : throw new InvalidOperationException("模擬の相手の医師コードの形が誤っています。");
+}
+
+/// <summary>#428 の故障の場面（<see cref="MockReceiptSystemControl.Arrange"/>。billing-link-m3.md 9節の BL-2、7.1 の M3B-04・05・11・12）。</summary>
+public enum MockReceiptFault
+{
+    /// <summary>相手に別の内容の受付がすでにある（一覧の後・送信の前にできた受付を模す）。送信は16、照会はいつも別の医師・受付時刻の受付。一覧には最初の送信から出す。</summary>
+    DifferentVisitAlreadyThere,
+
+    /// <summary>照会・一覧で、受付の医師・受付時刻が欠ける。送信はふつうに受理。</summary>
+    FoundFactsMissing,
+
+    /// <summary>同じ患者・日・診療科の会計済みの受付がある。送信は16 にせず受理。一覧には相手の受付として出す。</summary>
+    BilledVisitAlreadyThere,
+
+    /// <summary>保険組合せの違う受付がある。送信は16 にせず受理。一覧には相手の受付として出す。</summary>
+    OtherInsuranceCombinationVisitAlreadyThere,
+
+    /// <summary>レセコンの側の受付の患者の識別情報（氏名カナ・生年月日）が欠ける。</summary>
+    PatientIdentityMissing,
+
+    /// <summary>レセコンの側の受付の氏名カナが ZERO の規則に外れる（半角カナ）。生年月日はある。</summary>
+    PatientKanaOutsideZeroRules,
+}
+
+/// <summary>レセコンの側で作る受付（<see cref="MockReceiptSystemControl.CreateReceiptSideVisit"/>）。架空の値だけ。<see cref="ToString"/> は値を出さない。</summary>
+public sealed record MockReceiptSideVisit(
+    ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department, TimeOnly VisitTime, ReceiptPhysicianCode Physician, ReceiptPatientIdentity? Identity)
+{
+    public override string ToString() => "MockReceiptSideVisit(***)";
+}
