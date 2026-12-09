@@ -1,5 +1,5 @@
 // 処方の画面の文（docs/specs/prescriptions-ui.md 4.3・4.5・5・6節）。量はいつも「基準・数値・単位」を並べて出す。
-import type { Availability, ReviewQuantity, Timing } from './api'
+import type { Availability, ReviewQuantity, RxLine, Timing } from './api'
 import { timingLabels } from './api'
 
 export const perLabels = { once: '1回量', daily: '1日量' } as const
@@ -68,4 +68,10 @@ export function quantityText(q: ReviewQuantity): string {
 
 export function durationText(kind: 'days' | 'times', value: string): string {
   return kind === 'days' ? `${value}日分` : `${value}回分`
+}
+
+/** 処方の1行を1つの文にする（薬・量・用法・日数）。 */
+export function lineSummary(l: RxLine): string {
+  const dose = l.dose === null ? '量なし' : l.dose.mode === 'uniform' ? `${perLabels[l.dose.per]} ${l.dose.amount}${l.unitLabel ?? l.dose.unit}` : `時点ごと ${timedText(l.dose.doses, l.unitLabel ?? l.dose.unit)}`
+  return `${l.drugName} ${dose} ${l.usageName ?? ''} ${l.duration === null ? '' : durationText(l.duration.kind, l.duration.value)}`.trim()
 }

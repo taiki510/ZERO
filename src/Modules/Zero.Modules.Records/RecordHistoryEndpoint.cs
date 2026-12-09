@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Zero.Kernel.Data;
 using Zero.Kernel.Http;
@@ -45,7 +46,7 @@ internal static partial class RecordsEndpoints
     private static async Task<IResult> HistoryAsync(
         PatientId patientId, string? accessReason, string? profession, string? recordType, string? from, string? to, string? includeVoided,
         RecordStore store, IPatientDirectory patients, IPatientVisitInfo visit, IStaffDirectory staffDirectory, IPatientAccessAudit access,
-        IUnitOfWork unitOfWork, CancellationToken ct)
+        IUnitOfWork unitOfWork, [FromServices] IEnumerable<IPatientTimelineSource> sources, CancellationToken ct)
     {
         var now = await store.NowAsync(ct);
         if (!await patients.ExistsAsync(patientId, ct))
@@ -61,7 +62,8 @@ internal static partial class RecordsEndpoints
             return HistoryInvalid("profession", "職種の指定が正しくありません");
         }
 
-        if (recordType is not null && !RecordKinds.ProfessionByType.ContainsKey(recordType))
+        var sourceList = sources.ToList();
+        if (recordType is not null && !RecordKinds.ProfessionByType.ContainsKey(recordType) && !sourceList.Any(x => x.ItemTypes.ContainsKey(recordType)))
         {
             await unitOfWork.RollbackAsync(ct);
             return HistoryInvalid("recordType", "記録の種類の指定が正しくありません");
@@ -230,12 +232,32 @@ internal static partial class RecordsEndpoints
             }
         }
 
-        var ordered = rows.OrderByDescending(r => r.ClinicalAt).ThenBy(r => r.Id).ToList();
+        // 他のモジュールの項目（処方など）は、各モジュールの口から集めて、同じ順に並べる（record-history.md 3節）。
+        var other = new List<(DateTimeOffset ClinicalAt, Guid Id, IReadOnlyDictionary<string, object?> Row)>();
+        var query = new PatientTimelineQuery(patientId, profession, recordType, fromAt, beforeAt, HistoryLimit + 1);
+        foreach (var source in sourceList)
+        {
+            foreach (var item in await source.ListAsync(query, ct))
+            {
+                if (item.Patient != patientId)
+                {
+                    throw new InvalidOperationException("時系列の口が別の患者の項目を返しました。");
+                }
+
+                other.Add((item.At, item.ItemId, item.Row));
+            }
+        }
+
+        var ordered = rows.Select(r => (r.ClinicalAt, r.Id, Row: (object)r.Row)).Concat(other.Select(o => (o.ClinicalAt, o.Id, Row: (object)o.Row)))
+            .OrderByDescending(r => r.ClinicalAt).ThenBy(r => r.Id).ToList();
+        var shown = ordered.Take(HistoryLimit).ToList();
         await unitOfWork.CommitAsync(ct); // 閲覧の記録を書いてから患者の情報を返す（ADR-0012）
         return Results.Ok(new
         {
             patientId = patientId.Value,
-            records = ordered.Take(HistoryLimit).Select(r => r.Row).ToList(),
+            records = shown.Where(r => r.Row is not IReadOnlyDictionary<string, object?>).Select(r => r.Row).ToList(),
+            // 他のモジュールの項目は別の配列で返す（診療の日時の新しい順）。画面が records と合わせて並べる。
+            otherItems = shown.Where(r => r.Row is IReadOnlyDictionary<string, object?>).Select(r => r.Row).ToList(),
             truncated = ordered.Count > HistoryLimit,
             otherDrafts,
         });

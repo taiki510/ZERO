@@ -10,6 +10,7 @@ import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
 import { Notice } from '../patients/ui'
 import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
+import { lineSummary } from '../prescriptions/format'
 import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
 import {
   fetchRecordHistory,
@@ -17,6 +18,7 @@ import {
   type HistoryFilter,
   type HistoryProfession,
   type HistoryRecordType,
+  type HistoryPrescription,
   type HistoryRow,
   type RecordHistory,
 } from './api'
@@ -54,7 +56,7 @@ export function HistoryScreen({ patient, accessReason }: Props) {
         }
         // 開いている患者と違う記録が混ざっていたら、何も出さない（取り違えを防ぐ）。
         const h = r.value
-        if (h.patientId !== patient.patientId || h.records.some((x) => x.patientId !== patient.patientId) || h.otherDrafts.some((x) => x.patientId !== patient.patientId)) {
+        if (h.patientId !== patient.patientId || h.records.some((x) => x.patientId !== patient.patientId) || h.prescriptions.some((x) => x.patientId !== patient.patientId) || h.otherDrafts.some((x) => x.patientId !== patient.patientId)) {
           setState({ for: requestKey, result: { kind: 'failed', message: '開いている患者と違う記録が返ったため、表示しません。患者を開き直してください。' } })
           return
         }
@@ -167,7 +169,19 @@ export function HistoryScreen({ patient, accessReason }: Props) {
   )
 }
 
+type Entry = { readonly kind: 'record'; readonly row: HistoryRow } | { readonly kind: 'prescription'; readonly row: HistoryPrescription }
+
+/** 記録と処方を、診療の日時の新しい順に並べ合わせる（サーバーの並びと同じ。同じ時刻は、並べ合わせる前の順のまま）。 */
+function mergeEntries(history: RecordHistory): Entry[] {
+  const all: Entry[] = [
+    ...history.records.map((row): Entry => ({ kind: 'record', row })),
+    ...history.prescriptions.map((row): Entry => ({ kind: 'prescription', row })),
+  ]
+  return all.sort((a, b) => Date.parse(b.row.clinicalAt) - Date.parse(a.row.clinicalAt))
+}
+
 function HistoryList({ history, appliedText, patient, accessReason }: { history: RecordHistory; appliedText: string | null; patient: PatientDetail; accessReason: string | null }) {
+  const entries = mergeEntries(history)
   return (
     <>
       {history.otherDrafts.length > 0 && (
@@ -175,15 +189,21 @@ function HistoryList({ history, appliedText, patient, accessReason }: { history:
           他の職員の下書き（未確定）があります：{history.otherDrafts.map((d) => staffName(d.author)).join('、')}。中身は書いた職員だけが見られます。
         </Notice>
       )}
-      {history.records.length === 0 ? (
+      {entries.length === 0 ? (
         <p>{appliedText !== null ? `条件（${appliedText}）に合う記録はありません。` : 'この患者の確定した記録はまだありません。'}</p>
       ) : (
         <ol className="history-list" aria-label="記録（診療の日時の新しい順）">
-          {history.records.map((row) => (
-            <li key={`${row.recordId}:${row.versionId ?? 'draft'}`}>
-              <HistoryItem row={row} patient={patient} accessReason={accessReason} />
-            </li>
-          ))}
+          {entries.map((e) =>
+            e.kind === 'prescription' ? (
+              <li key={`rx:${e.row.versionId}`}>
+                <PrescriptionItem row={e.row} />
+              </li>
+            ) : (
+              <li key={`${e.row.recordId}:${e.row.versionId ?? 'draft'}`}>
+                <HistoryItem row={e.row} patient={patient} accessReason={accessReason} />
+              </li>
+            ),
+          )}
         </ol>
       )}
       {history.truncated && <Notice kind="warning">記録が多いため、新しいほうから一部だけを出しています。期間を絞ってください。</Notice>}
@@ -223,6 +243,29 @@ function HistoryItem({ row, patient, accessReason }: { row: HistoryRow; patient:
         </button>
       )}
       {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} />}
+    </article>
+  )
+}
+
+/** 前回の処方（確定した今の版）。内容は処方の画面と同じ文で出し、目標値との比較・判断・推奨を足さない（REQ-302 の6）。 */
+function PrescriptionItem({ row }: { row: HistoryPrescription }) {
+  return (
+    <article className="finalized-record" data-prescription-id={row.prescriptionId} data-patient-id={row.patientId} data-version-id={row.versionId}>
+      <h3>
+        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels.prescription}　
+        <span className="history-status">{row.versionNumber >= 2 ? `訂正あり（第${row.versionNumber}版）` : '確定'}</span>
+      </h3>
+      <p>
+        {row.dispensing === 'inside' ? '院内処方' : '院外処方'}　書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）　確定：{staffName(row.finalizedBy)} {formatDateTime(row.clinicalAt)}
+      </p>
+      <ul>
+        {row.lines.map((l) => (
+          <li key={l.lineNo}>
+            {lineSummary(l)}
+            {l.note !== '' && `　補足：${l.note}`}
+          </li>
+        ))}
+      </ul>
     </article>
   )
 }

@@ -102,6 +102,7 @@ describe('画面H：過去の記録（REQ-302）', () => {
         patientId: id,
         truncated: false,
         otherDrafts: [{ patientId: id, recordId: 'r-9', encounterId: 'enc-9', author: other }],
+        otherItems: [],
         records: [draft(id, 'r-3', '自分の下書きの訴え'), finalized(id, 'r-2', '新しい訴え', '2026-12-04T01:00:00Z'), finalized(id, 'r-1', '古い訴え', '2026-11-20T01:00:00Z')],
       }),
     )
@@ -130,7 +131,7 @@ describe('画面H：過去の記録（REQ-302）', () => {
   })
 
   it('REQ-302-2：職種・種類・期間を選んで絞り込むと、その条件を付けて読み直す。始まりが終わりより後なら送らない', async () => {
-    const calls = fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], records: [] }))
+    const calls = fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: [] }))
     render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
     await screen.findByText('この患者の確定した記録はまだありません。')
     fireEvent.change(screen.getByLabelText('職種'), { target: { value: 'physician' } })
@@ -148,7 +149,7 @@ describe('画面H：過去の記録（REQ-302）', () => {
   })
 
   it('REQ-302-2・UI-6-10：一覧に当てている条件を一覧の上に出し、欄を変えて［絞り込む］を押していない・期間が逆で当てなかったときは、一覧が前の条件のものだと出す', async () => {
-    fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], records: [] }))
+    fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: [] }))
     render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
     await screen.findByText('この患者の確定した記録はまだありません。')
     expect(screen.getByText('一覧の絞り込み：なし（すべての記録）')).toBeTruthy()
@@ -183,13 +184,13 @@ describe('画面H：過去の記録（REQ-302）', () => {
       releaseFirst = resolve
     })
     fakeServer((id) =>
-      id === 'p-1' ? first : json({ patientId: 'p-2', truncated: false, otherDrafts: [], records: [finalized('p-2', 'r-20', '花子の記録', '2026-12-03T01:00:00Z')] }),
+      id === 'p-1' ? first : json({ patientId: 'p-2', truncated: false, otherDrafts: [], otherItems: [], records: [finalized('p-2', 'r-20', '花子の記録', '2026-12-03T01:00:00Z')] }),
     )
     const { rerender } = render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
     rerender(<HistoryScreen patient={patientDetail(hanako)} accessReason={null} />)
     await screen.findByText('花子の記録')
     await act(async () => {
-      releaseFirst(json({ patientId: 'p-1', truncated: false, otherDrafts: [], records: [finalized('p-1', 'r-10', '太郎の記録', '2026-12-01T01:00:00Z')] }))
+      releaseFirst(json({ patientId: 'p-1', truncated: false, otherDrafts: [], otherItems: [], records: [finalized('p-1', 'r-10', '太郎の記録', '2026-12-01T01:00:00Z')] }))
       await first
     })
     expect(screen.queryByText('太郎の記録')).toBeNull()
@@ -201,13 +202,13 @@ describe('画面H：過去の記録（REQ-302）', () => {
     const first = new Promise<Response>((resolve) => {
       releaseFirst = resolve
     })
-    fakeServer((id, url) => (url.includes('profession=') ? json({ patientId: id, truncated: false, otherDrafts: [], records: [] }) : first))
+    fakeServer((id, url) => (url.includes('profession=') ? json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: [] }) : first))
     render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
     fireEvent.change(screen.getByLabelText('職種'), { target: { value: 'nurse' } })
     fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
     await screen.findByText('条件（職種 看護師）に合う記録はありません。')
     await act(async () => {
-      releaseFirst(json({ patientId: 'p-1', truncated: false, otherDrafts: [], records: [finalized('p-1', 'r-10', '前の条件の記録', '2026-12-01T01:00:00Z')] }))
+      releaseFirst(json({ patientId: 'p-1', truncated: false, otherDrafts: [], otherItems: [], records: [finalized('p-1', 'r-10', '前の条件の記録', '2026-12-01T01:00:00Z')] }))
       await first
     })
     expect(screen.queryByText('前の条件の記録')).toBeNull()
@@ -215,16 +216,95 @@ describe('画面H：過去の記録（REQ-302）', () => {
   })
 
   it('HZ-006：応答の患者ID・行の患者IDが開いている患者と違えば、何も出さない', async () => {
-    fakeServer(() => json({ patientId: 'p-1', truncated: false, otherDrafts: [], records: [finalized('p-2', 'r-20', '別の患者の記録', '2026-12-03T01:00:00Z')] }))
+    fakeServer(() => json({ patientId: 'p-1', truncated: false, otherDrafts: [], otherItems: [], records: [finalized('p-2', 'r-20', '別の患者の記録', '2026-12-03T01:00:00Z')] }))
     render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
     await screen.findByText(/開いている患者と違う記録が返ったため、表示しません/)
     expect(screen.queryByText('別の患者の記録')).toBeNull()
   })
 
   it('REQ-701：医事職員など、過去の記録を読む権限のない職種には、行き先も患者の画面のボタンも出ない', async () => {
-    fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], records: [] }))
+    fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: [] }))
     render(<Workspace session={session(['clerk'], ['patient.basic.read', 'appointment.manage.view'])} patient={{ patientId: 'p-1' as never, accessReason: null }} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
     await screen.findByRole('heading', { level: 1, name: /基本情報：/ })
     expect(screen.queryByRole('button', { name: /過去の記録/ })).toBeNull()
+  })
+})
+
+const rx = (patientId: string, prescriptionId: string, clinicalAt: string, versionNumber = 1) => ({
+  patientId,
+  prescriptionId,
+  versionId: `ver-${prescriptionId}`,
+  versionNumber,
+  encounterId: `enc-${prescriptionId}`,
+  recordType: 'prescription',
+  profession: 'physician',
+  status: 'finalized',
+  author: doctor,
+  clinicalAt,
+  finalizedAt: clinicalAt,
+  finalizedBy: doctor,
+  dispensing: 'outside',
+  lines: [
+    {
+      lineNo: 1,
+      drugReleaseId: 'rel-1',
+      drugCode: 'drug_a',
+      drugName: '架空薬A錠',
+      drugSource: null,
+      drugVersion: null,
+      dose: { mode: 'uniform', amount: '1.5', unit: 'tablet', per: 'once', substance: 'product' },
+      unitLabel: '錠',
+      usageReleaseId: 'rel-2',
+      usageCode: 'tid',
+      usageName: '1日3回毎食後',
+      duration: { kind: 'days', value: '14' },
+      note: '',
+    },
+  ],
+})
+
+describe('画面H：前回の処方（REQ-302 の5。#448）', () => {
+  it('REQ-302-5：処方が記録と診療の日時の新しい順に並び、薬・量・用法・日数、訂正あり（第N版）の印、行のIDが出る', async () => {
+    fakeServer((id) =>
+      json({
+        patientId: id,
+        truncated: false,
+        otherDrafts: [],
+        records: [finalized(id, 'r-1', '古い訴え', '2026-11-20T01:00:00Z'), finalized(id, 'r-2', '新しい訴え', '2026-12-04T01:00:00Z')],
+        otherItems: [rx(id, 'rx-2', '2026-12-04T05:00:00Z', 2), rx(id, 'rx-1', '2026-12-01T01:00:00Z')],
+      }),
+    )
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    const list = await screen.findByRole('list', { name: /診療の日時の新しい順/ })
+    const items = Array.from(list.children)
+    expect(items).toHaveLength(4)
+    expect(items[0].textContent).toContain('処方')
+    expect(items[0].textContent).toContain('訂正あり（第2版）')
+    expect(items[0].textContent).toContain('架空薬A錠 1回量 1.5錠 1日3回毎食後 14日分')
+    expect(items[1].textContent).toContain('新しい訴え')
+    expect(items[2].textContent).toContain('架空薬A錠')
+    expect(items[2].textContent).toContain('確定')
+    expect(items[3].textContent).toContain('古い訴え')
+    const article = items[2].querySelector('article')!
+    expect(article.getAttribute('data-patient-id')).toBe('p-1')
+    expect(article.getAttribute('data-prescription-id')).toBe('rx-1')
+    expect(screen.queryByText(/目標|推奨|異常|基準範囲/)).toBeNull()
+  })
+
+  it('HZ-113：処方の行の患者IDが開いている患者と違えば、何も出さない', async () => {
+    fakeServer(() => json({ patientId: 'p-1', truncated: false, otherDrafts: [], records: [], otherItems: [rx('p-2', 'rx-9', '2026-12-03T01:00:00Z')] }))
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    await screen.findByText(/開いている患者と違う記録が返ったため、表示しません/)
+    expect(screen.queryByText('架空薬A錠', { exact: false })).toBeNull()
+  })
+
+  it('REQ-302-2：種類の選択肢に「処方」があり、選ぶと recordType=prescription で読み直す', async () => {
+    const calls = fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: [] }))
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    await screen.findByText('この患者の確定した記録はまだありません。')
+    fireEvent.change(screen.getByLabelText('記録の種類'), { target: { value: 'prescription' } })
+    fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
+    await screen.findByText(/一覧の絞り込み：記録の種類 処方/)
+    expect(calls.some((c) => c.url.includes('recordType=prescription'))).toBe(true)
   })
 })
