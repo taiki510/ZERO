@@ -1,4 +1,4 @@
-最終更新：2026-12-09 797周（#477 は clinical-safety が承認。code・security のレビュー待ち。developer-431 は実装中）
+最終更新：2026-12-09 798周（#477 は clinical・security が承認。code のレビュー待ち、承認後に gate-change-approved。developer-431 は実装中）
 - 運転：稼働中（「停止」に書き換えると、連続運転は Claude を起動せずに待ち、手で起動したPMは記録だけして終える）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
