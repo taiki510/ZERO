@@ -284,7 +284,7 @@ BL-4 では、ORCA の部品のうち、応答の `Api_Result` を部品の結�
 
 - 照会を受ける状態、送り直しを受ける状態は来院の送信と同じ（照会：`unknown`・`conflict`。送り直し：`rejected` 系・`not_delivered`・`not_found`・`conflict`）。`partial` は照会も送り直しも 409 `partial-needs-manual-fix`（6.3）。`accepted_with_warning` は `accepted` と同じく 409 `inquiry-not-needed`・`already-accepted`。
 - 確かめの順は今の `RetryAsync` のとおり：(1) 送信の行を読み、本文の `patientId`・`encounterId` が送信の行と違えば 409 `record-context-mismatch`（何も書かず、相手に照会しない）、(2) 結び付けの有無、(3) 受付のロック、同じ鍵の試行（同じ種類の操作なら今の状態）、今の状態で進めるか、(4) 送り直しのときだけ、送る前の確かめ（6.1 の手順7a と同じく、一覧を読むときはトランザクションを抜けて読み、`PreSendList` を持って入り直す）。
-- 送り直しは、上の確かめを通してから、明細の行をそのまま送る。処方を読み直さない（読み直すのは BL-5 の送り直しの世代）。
+- 送り直しは、上の確かめを通してから、明細の行をそのまま送る。処方を読み直さない（読み直すのは BL-5 の送り直しの世代）。BL-5 で、送った後に中身が変わっていれば同じ世代の送り直しを 409 にする確かめと、削除・新しい世代を足した（`billing-link-m3.md` 12.4）。
 - 送り直し・照会の持ち主は送信の行に写した `owner` で決める（m3 6.1 と同じ）。
 
 ### 6.3 状態（visit-flow.md 5.3 の表、m3 6.3 に足す）
