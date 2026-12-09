@@ -30,7 +30,7 @@ public static class BillingLinkPortability
 /// </summary>
 internal sealed partial class BillingLinkPortableSection(
     IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck,
-    IPortableEncounterCheck encounterCheck, IPortableDepartmentCheck departmentCheck)
+    IPortableEncounterCheck encounterCheck, IPortableDepartmentCheck departmentCheck, IPortablePrescriptionCheck prescriptionCheck)
     : ITenantPortableSection
 {
     /// <summary>会計連携の項目の種類を足した形の版（tenant-export.md 14.6、5.4節）。</summary>
@@ -56,6 +56,12 @@ internal sealed partial class BillingLinkPortableSection(
 
     /// <summary>確定と同時の送信（auto_on_finalize）の送信に、同じ受付の仕事と、仕事の冪等キーが対応しない（15.3、#434 の PM の記録の推奨2）。</summary>
     internal const string AutoSubmissionWithoutRequestRule = "billing_link.auto_submission_without_request";
+
+    /// <summary>明細・「直した」の記録が指す処方の版が、送信・記録の患者・受付や行・薬のコードと合わない（tenant-export.md 15.5 の (C)、#447）。</summary>
+    internal const string DrugItemPrescriptionMismatchRule = "billing_link.drug_item_prescription_mismatch";
+
+    /// <summary>形の版6以下の書き出しで、明細・「直した」の記録が処方を指している（処方は書き出しにない。15.5 の最後）。件数だけを知らせる。</summary>
+    internal const string PrescriptionNotInExportRule = "billing_link.prescription_not_in_export";
 
     /// <summary>取り込みが足す、止まった送り直しの記録の符号（15.3）。</summary>
     internal const string TenantImportedStopCode = "tenant-imported";
@@ -632,6 +638,8 @@ internal sealed partial class BillingLinkPortableSection(
             Staff(row, "resolvedBy", "resolvedAt", Operation.BillingOperate);
         }
 
+        await ValidatePrescriptionReferencesAsync(reader, submissions, resolutions.Values, formatVersion, cancellationToken);
+
         var settings = await ValidateSettingsAsync(reader, staffUses, cancellationToken);
 
         var itemsByRun = reader.Rows(ReconciliationItem).GroupBy(r => r.Uuid("runId")).ToDictionary(g => g.Key, g => g.ToList());
@@ -901,6 +909,69 @@ internal sealed partial class BillingLinkPortableSection(
 
     /// <summary>Reception の遷移のファイル（拒んだ理由の出力に使う。値は出さない）。</summary>
     private const string ReceptionStatusChangePath = "reception/encounter_status_change.ndjson";
+
+    /// <summary>
+    /// 明細と「直した」の記録が指す処方の版（tenant-export.md 15.5 の (C)、#447。HZ-308・HZ-306）。版が取り込む医療機関の中に見えない（書き出しにない版、
+    /// 別の医療機関の版）なら reference.missing、見えるが処方・患者・受付・行・薬のコードのどれかが違えば billing_link.drug_item_prescription_mismatch。
+    /// 符号を分けるのは、Orders の口が医療機関の分離を守っていることを細工の試験の符号で確かめるため。形の版6以下の書き出し（処方がない）は確かめず、
+    /// 処方を指す行の件数だけを知らせる（明細の処方は範囲の外の参照のまま入る）。
+    /// </summary>
+    private async Task ValidatePrescriptionReferencesAsync(
+        IPortableReader reader, Dictionary<Guid, PortableRow> submissions, IEnumerable<PortableRow> resolutions, int formatVersion, CancellationToken cancellationToken)
+    {
+        var drugItems = reader.Rows(DrugItem);
+        var resolutionRows = resolutions.Where(r => r.NullableUuidArray("prescriptionVersions") is { Length: > 0 }).ToList();
+        if (formatVersion < OrdersPortability.SinceFormatVersion)
+        {
+            var count = drugItems.Count + resolutionRows.Count;
+            if (count > 0)
+            {
+                _notices.Add(new PortableNotice(DrugItem.Name, null, PrescriptionNotInExportRule, count));
+            }
+
+            return;
+        }
+
+        var versionIds = drugItems.Select(r => r.Id<PrescriptionVersionId>("prescriptionVersionId"))
+            .Concat(resolutionRows.SelectMany(r => r.NullableUuidArray("prescriptionVersions")!.Select(PrescriptionVersionId.From)))
+            .ToHashSet();
+        var facts = await prescriptionCheck.GetVersionsAsync(versionIds, cancellationToken);
+        foreach (var row in drugItems)
+        {
+            if (!facts.TryGetValue(row.Id<PrescriptionVersionId>("prescriptionVersionId"), out var version))
+            {
+                throw row.Violation("prescriptionVersionId", "reference.missing");
+            }
+
+            if (!submissions.TryGetValue(row.Uuid("submissionId"), out var submission))
+            {
+                throw row.Violation("submissionId", "reference.missing");
+            }
+
+            if (version.Prescription != row.Id<PrescriptionId>("prescriptionId") || version.Patient != submission.Id<PatientId>("patientId")
+                || version.Encounter != submission.Id<EncounterId>("encounterId")
+                || !version.LineDrugCodes.TryGetValue(row.Number16("lineNo"), out var drugCode) || drugCode != row.Text("drugCode"))
+            {
+                throw row.Violation("prescriptionVersionId", DrugItemPrescriptionMismatchRule);
+            }
+        }
+
+        foreach (var row in resolutionRows)
+        {
+            foreach (var id in row.NullableUuidArray("prescriptionVersions")!)
+            {
+                if (!facts.TryGetValue(PrescriptionVersionId.From(id), out var version))
+                {
+                    throw row.Violation("prescriptionVersions", "reference.missing");
+                }
+
+                if (version.Patient != row.Id<PatientId>("patientId") || version.Encounter != row.Id<EncounterId>("encounterId"))
+                {
+                    throw row.Violation("prescriptionVersions", DrugItemPrescriptionMismatchRule);
+                }
+            }
+        }
+    }
 
     private static int FormatVersionOf(IPortableReader reader) =>
         reader.ManifestEntry("formatVersion") is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<int>(out var version) ? version : PortableFolderReader.CurrentVersion;

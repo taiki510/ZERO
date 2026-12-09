@@ -91,7 +91,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(6, (int?)manifest["formatVersion"]); // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）を足して版を上げた（tenant-export.md 5.4・14.6、billing-automation.md 15.3）
+        Assert.Equal(7, (int?)manifest["formatVersion"]); // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);
@@ -99,10 +99,10 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         Assert.Equal(s.Tenant.DisplayName, (string?)manifest["tenant"]!["displayName"]);
         Assert.NotNull(manifest["producer"]);
         var included = manifest["scope"]!["included"]!.AsArray().Select(x => (string?)x).Order().ToArray();
-        Assert.Equal(["access", "audit", "billing_link", "patients", "reception", "records"], included); // 会計連携は #433 で範囲に足した（14.6）
+        Assert.Equal(["access", "audit", "billing_link", "orders", "patients", "reception", "records"], included); // 会計連携は #433 で、処方（orders）は #447 で範囲に足した（14.6・15.6）
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(x => (string?)x!["area"]).Order().ToArray();
-        Assert.Equal(["auth_history", "care", "settings"], excluded);
-        Assert.NotNull(manifest["externalReferences"]); // 範囲の外（Orders）を指す参照は、目録に挙げる（14.6）
+        Assert.Equal(["auth_history", "care", "orders_disease", "settings"], excluded); // 病名（Orders の病名の表）は範囲の外のまま（#447、15.6）
+        Assert.NotNull(manifest["externalReferences"]); // 範囲の外（Orders の病名）を指す参照は、目録に挙げる（14.6・15.6）
 
         // 全部の項目の種類が、1つのファイルになっている。件数が0でも空のファイルを置く
         var listed = manifest["files"]!.AsArray().Select(f => (string)f!["path"]!).Order(StringComparer.Ordinal).ToArray();
@@ -355,10 +355,16 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
             Assert.True(submissions.TryGetValue((string)row["sourceId"]!, out var encounter) && encounter == (string)row["encounterId"]!, "billing_submitted の sourceId が、書き出しの中の同じ受付の送信を指していない");
         }
 
-        // 範囲の外の参照（Orders が範囲の外の間の、処方・病名の版）は、目録に挙げてある。遷移の sourceId はもう挙げない
+        // 範囲の外の参照（病名が範囲の外の間の、病名の版）は、目録に挙げてある。遷移の sourceId はもう挙げない。
+        // 処方の版は #447 で範囲の中の参照になった（取り込みで確かめる。tenant-export.md 15.5 の (C)・15.6）ので、挙げない
         var manifest = ManifestOf(folder);
-        Assert.DoesNotContain(manifest["externalReferences"]!.AsArray(), r => (string?)r!["itemType"] == "reception.encounter_status_change");
-        Assert.Contains(manifest["externalReferences"]!.AsArray(), r => (string?)r!["itemType"] == "billing_link.submission_drug_item" && (string?)r["field"] == "prescriptionVersionId");
+        var external = manifest["externalReferences"]!.AsArray();
+        Assert.DoesNotContain(external, r => (string?)r!["itemType"] == "reception.encounter_status_change");
+        Assert.DoesNotContain(external, r => (string?)r!["itemType"] == "billing_link.submission_drug_item" && (string?)r["field"] is "prescriptionVersionId" or "prescriptionId");
+        Assert.DoesNotContain(external, r => (string?)r!["itemType"] == "billing_link.manual_resolution" && (string?)r["field"] == "prescriptionVersions");
+        Assert.Contains(external, r => (string?)r!["itemType"] == "billing_link.submission_disease_item" && (string?)r["field"] == "diseaseVersionId");
+        Assert.Contains(external, r => (string?)r!["itemType"] == "billing_link.submission_disease_item" && (string?)r["field"] == "diseaseId");
+        Assert.Contains(external, r => (string?)r!["itemType"] == "billing_link.manual_resolution" && (string?)r["field"] == "diseaseVersions");
     }
 
     // ---- 書き出さないもの（4節。13.1節） ----

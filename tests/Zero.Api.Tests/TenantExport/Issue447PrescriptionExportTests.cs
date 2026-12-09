@@ -41,7 +41,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "447")]
-[Trait("Status", "Pending")]
 public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
 {
     private const string Timestamp = "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'";
@@ -1093,8 +1092,10 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         "disease|ZERO架空マスタ|2026.12.1|d5ce17c2f246bd4e4d47c0df53755528de52f6bbd2bad70f9d126f0698b71ada",
         "drug|ZERO架空マスタ|2026.12.1|4023a27dc041e6bf46669939c93b022c0954d3000262843d0427a09cd8789430",
         "drug|ZERO架空マスタ|2026.12.2|64d38cae2cf7bf7be6c0721b864b550d24ff096e029789108487c1adb03cb036",
+        "drug|ZERO架空マスタ|2026.12.3|d22f12aaaf058498b53eaccdc1ab567b15fcea9667e022fb04fdb5449eb967de", // #447 の実装で足した版（15.3）
         "usage|ZERO架空マスタ|2026.12.1|2d5e2b2fa6fe09ca884b11f6e90173c8e367487c4e651dec535f027650d87bf4",
         "usage|ZERO架空マスタ|2026.12.2|ec4a813e9509102f5be466d068268e1a501f296ffa2a0440751b94e39f4ce57d",
+        "usage|ZERO架空マスタ|2026.12.3|219a615e70456c73481a84d31e9542dd5400db6f7fcd29d1ec3d80c1cefa76c3", // #447 の実装で足した版（15.3）
     ];
 
     [Fact]

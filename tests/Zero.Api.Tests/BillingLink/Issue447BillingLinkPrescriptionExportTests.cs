@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 拒んだときの出力の形は Issue447PrescriptionExportTests の Q1 と同じ推測。架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "447")]
-[Trait("Status", "Pending")]
 public sealed class Issue447BillingLinkPrescriptionExportTests : Issue432Base, IAsyncLifetime
 {
     private const string DrugItems = "billing_link/submission_drug_item.ndjson";

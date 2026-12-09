@@ -56,8 +56,12 @@ public interface ITenantPortableSection
     IReadOnlyList<PortableNotice> Notices => [];
 }
 
-/// <summary>取り込みで拒まずに入れた食い違いの知らせ。<paramref name="ItemType"/> の行 <paramref name="Id"/> が、規則 <paramref name="Rule"/> に当たる。値は持たない。</summary>
-public sealed record PortableNotice(string ItemType, Guid Id, string Rule);
+/// <summary>
+/// 取り込みで拒まずに入れた食い違いの知らせ。<paramref name="ItemType"/> の行 <paramref name="Id"/> が、規則 <paramref name="Rule"/> に当たる。値は持たない。
+/// 行に結び付かない知らせ（書き出し全体についての知らせ。例：古い版の書き出しに処方がない。tenant-export.md 15.5 の最後）は <paramref name="Id"/> が null で、
+/// 当たった行の件数だけを <paramref name="Count"/> に持つことがある。
+/// </summary>
+public sealed record PortableNotice(string ItemType, Guid? Id, string Rule, long? Count = null);
 
 /// <summary>書き出しの書き手（Zero.Api の運用者の手順が作る）。</summary>
 public interface IPortableWriter
@@ -262,6 +266,23 @@ public sealed class PortableRow
     {
         var text = Text(field);
         return DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var value) ? value : throw Violation(field, "value.not_date");
+    }
+
+    /// <summary>整数の配列（例：処方の確定の acknowledgedNoteLines。tenant-export.md 15.4）。JSON の整数でない要素は拒む。</summary>
+    public long[] NumberArray(string field)
+    {
+        if (_values[field] is not JsonArray array)
+        {
+            throw Violation(field, "value.not_array");
+        }
+
+        var result = new long[array.Count];
+        for (var i = 0; i < array.Count; i++)
+        {
+            result[i] = array[i] is JsonValue v && v.TryGetValue<long>(out var n) ? n : throw Violation(field, "value.not_integer");
+        }
+
+        return result;
     }
 
     public string[] TextArray(string field)

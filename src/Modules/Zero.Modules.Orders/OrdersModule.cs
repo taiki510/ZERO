@@ -108,10 +108,17 @@ public static class OrdersModule
         return loaded;
     }
 
-    /// <summary>マスタのファイル（JSON）を読み込む。読み込んだ版の数を返す（同じ中身の読み込み直しは 0）。</summary>
-    internal static async Task<int> LoadMasterAsync(string ownerConnectionString, TenantId tenant, string json, CancellationToken cancellationToken)
+    /// <summary>マスタのファイル（JSON）を読み込む。読み込んだ版の数を返す（同じ中身の読み込み直しは 0）。読み込んだ版をその種類の今の版にする。</summary>
+    internal static Task<int> LoadMasterAsync(string ownerConnectionString, TenantId tenant, string json, CancellationToken cancellationToken) =>
+        LoadMasterAsync(ownerConnectionString, tenant, json, onlyKind: null, makeCurrent: true, cancellationToken);
+
+    /// <summary>
+    /// マスタのファイルの中の版ごとの (種類, 出典, 版, 公開日, 要約値, 中身)。要約値は正規化した JSON の SHA-256（docs/specs/tenant-export.md 15.10 の4）。
+    /// 医薬品・用法のファイルは種類 drug と usage の2つ、病名のファイル（diseases と modifiers を持つ）は種類 disease の1つ（diseases.md 5.2節）。
+    /// 読み込み（<see cref="LoadMasterAsync(string, TenantId, string, CancellationToken)"/>）とマスタの目録（<see cref="OrderMasterCatalog"/>）が同じ計算を使う。
+    /// </summary>
+    internal static IReadOnlyList<(string Kind, string Source, string Version, DateOnly PublishedOn, string Sha256, JsonNode Items)> MasterReleasesOf(string json)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
         var root = JsonNode.Parse(json)?.AsObject() ?? throw new InvalidOperationException("マスタのファイルの形が正しくありません。");
         var source = (string?)root["source"] ?? throw new InvalidOperationException("マスタの出典がありません。");
         var version = (string?)root["version"] ?? throw new InvalidOperationException("マスタの版がありません。");
@@ -121,15 +128,31 @@ public static class OrdersModule
         // 病名のマスタのファイル（diseases と modifiers を持つ）は、1つの版（kind = 'disease'）が病名と修飾語の両方を持つ（diseases.md 5.2節）。
         var diseaseFile = root["diseases"] is not null;
         var diseaseItems = new JsonObject { ["diseases"] = root["diseases"]?.DeepClone() ?? new JsonArray(), ["modifiers"] = root["modifiers"]?.DeepClone() ?? new JsonArray() };
+        var kinds = diseaseFile ? new[] { ("disease", (JsonNode)diseaseItems) } : new[] { ("drug", (JsonNode)drugs), ("usage", (JsonNode)usages) };
+        var result = new List<(string, string, string, DateOnly, string, JsonNode)>();
+        foreach (var (kind, items) in kinds)
+        {
+            // 中身の要約値（正規化した JSON の SHA-256）。同じ出典・版で要約値が違えば止める。正規化を変えると、古い書き出しの取り込みが止まる（15.10 の4）。
+            var canonical = JsonSerializer.Serialize(new { kind, source, version, publishedOn = publishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), items });
+            var sha = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+            result.Add((kind, source, version, publishedOn, sha, items));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// マスタのファイル（JSON）を読み込む。<paramref name="onlyKind"/> を渡すと、その種類の版だけを読み込む。<paramref name="makeCurrent"/> が false なら今の版を変えない
+    /// （取り込みの手順4b。今の版は全部を読み込んだ後に書き出しのとおりに合わせる。tenant-export.md 15.7）。
+    /// </summary>
+    internal static async Task<int> LoadMasterAsync(
+        string ownerConnectionString, TenantId tenant, string json, string? onlyKind, bool makeCurrent, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        var releases = MasterReleasesOf(json);
 
         // 医療機関は Kernel の作業の単位で渡す（医療機関の設定を書くのは Kernel だけ。NFR-015 の2）。所有者の接続で動く。
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = ownerConnectionString })
-            .Build();
-        var services = new ServiceCollection();
-        services.AddZeroKernel(configuration);
-        services.AddLogging();
-        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var provider = OwnerServices(ownerConnectionString);
         await using var scope = provider.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -149,12 +172,8 @@ public static class OrdersModule
         }
 
         var loaded = 0;
-        var kinds = diseaseFile ? new[] { ("disease", (JsonNode)diseaseItems) } : new[] { ("drug", (JsonNode)drugs), ("usage", (JsonNode)usages) };
-        foreach (var (kind, items) in kinds)
+        foreach (var (kind, source, version, publishedOn, sha, items) in releases.Where(r => onlyKind is null || r.Kind == onlyKind))
         {
-            // 中身の要約値（正規化した JSON の SHA-256）。同じ出典・版で要約値が違えば止める。
-            var canonical = JsonSerializer.Serialize(new { kind, source, version, publishedOn = publishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), items });
-            var sha = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
             var existing = await Scalar("SELECT content_sha256 FROM orders.master_release WHERE kind = @k AND source = @s AND version = @v",
                 ("k", kind), ("s", source), ("v", version)) as string;
             Guid releaseId;
@@ -169,14 +188,14 @@ public static class OrdersModule
             }
             else
             {
-                releaseId = Guid.NewGuid();
+                releaseId = MasterReleaseIdOf(tenant, kind, source, version);
                 await Exec("""
                     INSERT INTO orders.master_release (id, tenant_id, kind, source, version, published_on, content_sha256)
                     VALUES (@id, @t, @k, @s, @v, @p, @sha)
                     """, ("id", releaseId), ("t", tenant.Value), ("k", kind), ("s", source), ("v", version), ("p", publishedOn), ("sha", sha));
                 if (kind == "disease")
                 {
-                    await LoadDiseaseItemsAsync(Exec, tenant, releaseId, diseaseItems);
+                    await LoadDiseaseItemsAsync(Exec, tenant, releaseId, items.AsObject());
                 }
 
                 foreach (var item in kind == "disease" ? new JsonArray() : items.AsArray())
@@ -215,14 +234,71 @@ public static class OrdersModule
                 loaded++;
             }
 
-            await Exec("""
-                INSERT INTO orders.master_current (tenant_id, kind, release_id) VALUES (@t, @k, @r)
-                ON CONFLICT (tenant_id, kind) DO UPDATE SET release_id = EXCLUDED.release_id WHERE orders.master_current.release_id IS DISTINCT FROM EXCLUDED.release_id
-                """, ("t", tenant.Value), ("k", kind), ("r", releaseId));
+            if (makeCurrent)
+            {
+                await Exec("""
+                    INSERT INTO orders.master_current (tenant_id, kind, release_id) VALUES (@t, @k, @r)
+                    ON CONFLICT (tenant_id, kind) DO UPDATE SET release_id = EXCLUDED.release_id WHERE orders.master_current.release_id IS DISTINCT FROM EXCLUDED.release_id
+                    """, ("t", tenant.Value), ("k", kind), ("r", releaseId));
+            }
         }
 
         await unitOfWork.CommitAsync(cancellationToken);
         return loaded;
+    }
+
+    /// <summary>
+    /// 版の ID（master_release.id）。医療機関・種類・出典・版から決まる UUID（RFC 9562 の版8。SHA-256 の先頭16バイト）にする。
+    /// 版の ID は書き出さず、取り込み先で読み込んだときに振り直す（tenant-export.md 15.2）が、同じ医療機関に同じ版を読み込めば同じ ID になるので、
+    /// 取り込み先でも行が指す版の ID と、画面・API が返す releaseId が元と変わらない（#447）。(tenant_id, kind, source, version) は一意なので ID も重ならない。
+    /// </summary>
+    internal static Guid MasterReleaseIdOf(TenantId tenant, string kind, string source, string version)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"zero.orders.master_release\n{tenant.Value:D}\n{kind}\n{source}\n{version}"));
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x80); // 版8
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // RFC 9562 の変種
+        return new Guid(bytes, bigEndian: true);
+    }
+
+    /// <summary>
+    /// 種類ごとの今の版を、(種類, 出典, 版) で決めた版にする（所有者の接続。取り込みの手順4b の最後。tenant-export.md 15.7）。版はすでに読み込んであること。
+    /// </summary>
+    internal static async Task SetCurrentReleasesAsync(
+        string ownerConnectionString, TenantId tenant, IReadOnlyCollection<(string Kind, string Source, string Version)> currents, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        ArgumentNullException.ThrowIfNull(currents);
+        await using var provider = OwnerServices(ownerConnectionString);
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        foreach (var (kind, source, version) in currents)
+        {
+            await using var batch = PrescriptionStore.Batch((NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction, """
+                INSERT INTO orders.master_current (tenant_id, kind, release_id)
+                SELECT r.tenant_id, r.kind, r.id FROM orders.master_release r WHERE r.tenant_id = @t AND r.kind = @k AND r.source = @s AND r.version = @v
+                ON CONFLICT (tenant_id, kind) DO UPDATE SET release_id = EXCLUDED.release_id
+                """, [("t", tenant.Value), ("k", kind), ("s", source), ("v", version)]);
+            if (await batch.ExecuteNonQueryAsync(cancellationToken) != 1)
+            {
+                throw new InvalidOperationException("今の版にする版が読み込まれていません。");
+            }
+        }
+
+        await unitOfWork.CommitAsync(cancellationToken);
+    }
+
+    private static ServiceProvider OwnerServices(string ownerConnectionString)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = ownerConnectionString })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddZeroKernel(configuration);
+        services.AddLogging();
+        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
 
     /// <summary>
