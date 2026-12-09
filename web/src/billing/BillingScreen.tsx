@@ -454,13 +454,14 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
       reload()
     } catch (error) {
       if (!alive.current) return
-      if (error instanceof NetworkError) {
-        setMessage({ kind: 'warning', text: '照会できたかどうか確かめられませんでした。通信を確かめて、もう一度［照会する］を押してください（同じ照会としてもう一度送ります）。' })
+      if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
+        inquiryKey.current = null
+        const text = failure(error, '照会できませんでした')
+        if (text !== '') setMessage({ kind: 'error', text })
         return
       }
-      inquiryKey.current = null
-      const text = failure(error, '照会できませんでした')
-      if (text !== '') setMessage({ kind: 'error', text })
+      // 応答が届かない・形が読めない：結果が分からない（送信と同じに、同じ鍵で確かめ直す。6.5 の2・6.6）。
+      setMessage({ kind: 'warning', text: '照会できたかどうか確かめられませんでした。通信を確かめて、もう一度［照会する］を押してください（同じ照会としてもう一度送ります）。' })
     } finally {
       if (alive.current) {
         setInquiring(false)
