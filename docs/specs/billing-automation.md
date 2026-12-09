@@ -394,6 +394,7 @@ Reception の公開の型 `BillingLinkStatusView`（来院・中途データの�
 | visit-flow.md 5.3・billing-link.md 5.1 の送信・試行の表 | 主体の種類の列（8.2） |
 | visit-flow.md 5.1 `reception.encounter_status_change`、4.2 の `IEncounterProgress` | 遷移の主体の種類 `changed_by_kind`、`BillingSubmittedAsync` が主体を引数で受ける（8.2 の「受付の遷移の主体」） |
 | tenant-export.md 5.4・14節・3.3節の表（Reception の遷移の書き手） | 形の版5（15.3。BL-7 が先に入ったので BL-8 が足す）。`status_changed_by_mismatch` の版5の規則、取り込みで自動の処理を止める行 |
+| tenant-export.md 4.2節の表（表ごとの割り当て） | `reception.encounter_status_change` は `changed_by_kind` を足して書き出す（版5）。`billing_link` の3つの表（`auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）は書き出す。取り込みが足す行（終わりのない仕事・仕事のない診察終了の受付への `imported`、「他端末使用中」の送信への `tenant-imported` の止まった記録）は、4.2節の「作り直す行」と同じ扱い（取り込みの同じトランザクションで、決まった規則で足す。15.3）。#434 の PM の記録の推奨3 |
 
 ## 14. 危険事象の一覧への書き足し（BL-8 の実装の PR で analyst に頼む）
 
@@ -462,6 +463,7 @@ PR #486 の `BL8_09_an_automatic_and_a_staff_visit_send_racing_on_the_encounter_
   - `auto_send_outcome`：`requestId` が書き出しの仕事を指す。`blocked` と符号・種類の組は 8.2 の CHECK と同じ。**終わりと送信の組**：`submitted` なら、その受付に、仕事の `medicalDataIdempotencyKey` を冪等キーとする中途データの送信（世代1）が書き出しにある。`superseded` なら、その受付に、別の鍵の中途データの送信（世代1）がある。合わなければ `billing_link.auto_send_outcome_mismatch` で拒む（組の合わない行が入ると、送っていない受付が画面で「自動で送った」と出て、職員が手で送らない。HZ-306・HZ-107 の漏れの側。`tenant-export.md` 14節の `visit_link_missing` と同じ考え）。`imported` の行も書き出しにあれば受け付ける（取り込んだ医療機関をまた書き出したとき）。
   - `auto_resend_stop`：`submissionId` が書き出しの送信を指し、`afterAttemptNumber` がその送信の試行の番号のどれか。
   - **設定の変更の記録（`setting_change`）**：新しい5つのキーを `BillingLinkSettingKeys.IsKnown` に足すだけでは通らない。今の `ValidateSettingsAsync` は、キーを問わず `value`・`oldValue` を持ち主の設定の読み（`TryParseOwner`）で確かめているので、`send_trigger` などの値は `value.invalid` で拒まれる（HZ-307）。版5では、値を**キーごとに、PUT の口（`PUT /api/settings/{key}`）と同じ検証**（4節の型と範囲、15.1 の (2) の JSON の形）で確かめる。検証は PUT の口と取り込みで1つの部品を共有し、二重に書かない。範囲の外・型違いは `value.invalid` で拒む（PUT の口が受けない値は、正しい書き出しには現れないので）。
+- 実装で足したこと（#434 の実装の PR）：自動の送信の受理で `visit_link`（`zero` の結び付け）と `awaiting_billing_mark`（「会計待ち」の印の試み）の行もできるので、8.2 の4つの表と同じ形で、主体の種類の列 `linked_by_kind`・`tried_by_kind` を足し、`linked_by`・`tried_by` を NULL 可にした（`staff` のときだけ職員）。書き出しでは `linkedByKind`・`triedByKind`（`FieldsSinceFormatVersion` = 5）。種類の列は既定値 `staff` を残す（職員の行を書く既存の口は書かなくてよく、自動の行は CHECK が種類と職員なしの組を求める）。取り込みでは、確定と同時の送信（`auto_on_finalize`）の送信に、同じ受付の仕事があり、その種類の冪等キーが仕事の鍵と同じことも確かめる（`billing_link.auto_submission_without_request`。#434 の PM の記録の推奨2）。主体の種類の範囲・組の食い違いは `billing_link.actor_kind_invalid`、Reception の遷移は `reception.changed_by_kind_invalid` で拒む。
 - 取り込みが足す行（`tenant-export.md` 4.2節の「作り直す行」と同じ扱い。取り込みの同じトランザクションの中で、BillingLink の取り込みの口が書く。監査は取り込みの記録（6.2節の6）に含め、行ごとには書かない）：
   - 書き出しの中で終わり（`auto_send_outcome`）のない仕事すべてに、`outcome = 'imported'` の終わりを足す（`decided_at` は取り込みの DB の時刻）。
   - 書き出しの設定で `send_trigger` が `on_physician_finalize` のとき（取り込む設定の最新の値）、今の状態が「診察終了」（取消でない）で仕事のない受付すべてに、仕事の行（冪等キーは新しく作る。`owner` は取り込む設定の持ち主、`detected_at` は取り込みの DB の時刻）と `imported` の終わりを足す。書き出しの直前に確定し、まだ仕事のできていなかった受付を、取り込み先の見つける段（8.1。`since` は設定を変えた時刻と今日の0時の遅い方で、取り込みの時刻を知らない）が拾って送らないため。受付の今の状態は、Reception の取り込みの口から読む（遷移を読む口 `PortableBillingSubmittedTransition` と同じ形で足す）。

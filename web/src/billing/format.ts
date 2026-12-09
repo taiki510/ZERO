@@ -67,7 +67,7 @@ export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boo
   // 結び付けの形（6.2）：来院は ZERO から送らない（送信の操作を出さない。409 visit-registration-not-used を画面で先に避ける）。
   if (state.mode === 'receipt_visit_link') {
     if (state.linked) {
-      const who = visitLink === null ? '' : `（レセコンの受付 ${visitLink.externalVisitRef}、結び付け：${visitLink.linkedBy.displayName ?? '（名前のない職員）'} ${formatTime(visitLink.linkedAt)}）`
+      const who = visitLink === null ? '' : `（レセコンの受付 ${visitLink.externalVisitRef}、結び付け：${visitLink.linkedBy === null ? '自動（会計連携）' : visitLink.linkedBy.displayName ?? '（名前のない職員）'} ${formatTime(visitLink.linkedAt)}）`
       return { text: `レセコンの受付画面で受け付けた来院です${who}。来院は ZERO から送りません`, attention: false, action: null, actionDisabled: false }
     }
     const late = encounter.status !== 'accepted' && encounter.status !== 'in_examination'

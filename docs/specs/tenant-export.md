@@ -232,7 +232,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `patients.identity_link_removal` | 書き出す。`patient_low`・`patient_high` は書かない | 外した印（`link_id`）から決まる。取り込みで印から入れ、複合の外部キーで一致を DB が確かめる |
 | `reception.department` | 書き出す | 受付が参照する |
 | `reception.encounter` | 書き出す | |
-| `reception.encounter_status_change` | 書き出す | `source_id` のうち会計連携（`cause = 'billing_submitted'`）を指すものは、範囲外の参照として値のまま保つ（目録の `externalReferences`） |
+| `reception.encounter_status_change` | 書き出す | `source_id` のうち会計連携（`cause = 'billing_submitted'`）を指すものは、範囲外の参照として値のまま保つ（目録の `externalReferences`）。遷移の主体の種類 `changed_by_kind`（`staff`・`system`）は形の版5で足した。版4以下の行は `staff` として読む（`docs/specs/billing-automation.md` 15.3） |
 | `reception.encounter_state` | 作り直す | 受付ごとに、遷移の番号が最大の行から：`status` ＝ その `to_status`、`last_sequence` ＝ その `sequence`、`updated_at` ＝ その `changed_at` |
 | `reception.patient_day` | 作り直す | `encounter_count` ＝ 同じ患者・同じ受診日の受付の件数（取り消した受付も含む。今の書き込みが作成のたびに1足すのと同じ数え方） |
 | `records.clinical_record` | 書き出す | |

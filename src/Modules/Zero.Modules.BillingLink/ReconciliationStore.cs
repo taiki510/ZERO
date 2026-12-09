@@ -22,7 +22,11 @@ internal sealed record ReconMedicalKey(Guid SubmissionId, string Number, string 
 }
 
 /// <summary>照合の実行の行（reconciliation_run）。</summary>
-internal sealed record ReconRun(Guid Id, DateOnly ServiceDate, string Owner, string Outcome, string? UnknownCause, int ItemCount, DateTimeOffset ReconciledAt, StaffId ReconciledBy);
+internal sealed record ReconRun(Guid Id, DateOnly ServiceDate, string Owner, string Outcome, string? UnknownCause, int ItemCount, DateTimeOffset ReconciledAt, StaffId? ReconciledBy)
+{
+    /// <summary>実行した主体（staff・scheduled。billing-automation.md 10.2）。</summary>
+    public string Initiator { get; init; } = BillingActorKinds.Staff;
+}
 
 /// <summary>
 /// 照合の表（billing_link.reconciliation_run・reconciliation_item。docs/specs/billing-link-m3.md 13.2）と、照合が読む台帳の読み。
@@ -105,13 +109,13 @@ internal sealed class ReconciliationStore(IUnitOfWork unitOfWork, ITenantContext
     }
 
     /// <summary>照合の実行と行を足す（同じトランザクション）。照合した時刻は DB の時計。返すのは足した実行の行。</summary>
-    public async Task<ReconRun> InsertAsync(DateOnly serviceDate, string owner, string outcome, string? unknownCause, IReadOnlyList<ReconItem> items, StaffId by, CancellationToken ct)
+    public async Task<ReconRun> InsertAsync(DateOnly serviceDate, string owner, string outcome, string? unknownCause, IReadOnlyList<ReconItem> items, BillingActor by, CancellationToken ct)
     {
         var id = Guid.CreateVersion7();
         DateTimeOffset at;
         await using (var command = await CommandAsync("""
-            INSERT INTO billing_link.reconciliation_run (id, tenant_id, service_date, owner, outcome, unknown_cause, item_count, reconciled_by)
-            VALUES (@id, @t, @d, @o, @r, @c, @n, @by)
+            INSERT INTO billing_link.reconciliation_run (id, tenant_id, service_date, owner, outcome, unknown_cause, item_count, reconciled_by, initiator)
+            VALUES (@id, @t, @d, @o, @r, @c, @n, @by, @initiator)
             RETURNING reconciled_at
             """, ct))
         {
@@ -121,7 +125,8 @@ internal sealed class ReconciliationStore(IUnitOfWork unitOfWork, ITenantContext
             command.Parameters.AddWithValue("r", outcome);
             command.Parameters.Add(new NpgsqlParameter<string?>("c", unknownCause) { NpgsqlDbType = NpgsqlDbType.Text });
             command.Parameters.AddWithValue("n", items.Count);
-            command.Parameters.AddWithValue("by", by.Value);
+            command.Parameters.Add(new NpgsqlParameter("by", NpgsqlDbType.Uuid) { Value = by.DbStaff });
+            command.Parameters.AddWithValue("initiator", by.Kind);
             await using var reader = await command.ExecuteReaderAsync(ct);
             _ = await reader.ReadAsync(ct);
             at = reader.GetFieldValue<DateTimeOffset>(0);
@@ -157,7 +162,7 @@ internal sealed class ReconciliationStore(IUnitOfWork unitOfWork, ITenantContext
             await command.ExecuteNonQueryAsync(ct);
         }
 
-        return new ReconRun(id, serviceDate, owner, outcome, unknownCause, items.Count, at, by);
+        return new ReconRun(id, serviceDate, owner, outcome, unknownCause, items.Count, at, by.Staff) { Initiator = by.Kind };
     }
 
     /// <summary>照合の実行と行（なければ null。別の医療機関の実行は行単位のセキュリティと医療機関の条件で見えない）。</summary>
@@ -165,7 +170,7 @@ internal sealed class ReconciliationStore(IUnitOfWork unitOfWork, ITenantContext
     {
         ReconRun run;
         await using (var command = await CommandAsync("""
-            SELECT id, service_date, owner, outcome, unknown_cause, item_count, reconciled_at, reconciled_by
+            SELECT id, service_date, owner, outcome, unknown_cause, item_count, reconciled_at, reconciled_by, initiator
             FROM billing_link.reconciliation_run WHERE tenant_id = @t AND id = @id
             """, ct))
         {
@@ -177,7 +182,7 @@ internal sealed class ReconciliationStore(IUnitOfWork unitOfWork, ITenantContext
             }
 
             run = new ReconRun(reader.GetGuid(0), reader.GetFieldValue<DateOnly>(1), reader.GetString(2), reader.GetString(3), NullableString(reader, 4), reader.GetInt32(5),
-                reader.GetFieldValue<DateTimeOffset>(6), StaffId.From(reader.GetGuid(7)));
+                reader.GetFieldValue<DateTimeOffset>(6), NullableGuid(reader, 7) is { } by ? StaffId.From(by) : null) { Initiator = reader.GetString(8) };
         }
 
         var items = new List<ReconItem>();
@@ -202,6 +207,19 @@ internal sealed class ReconciliationStore(IUnitOfWork unitOfWork, ITenantContext
         }
 
         return (run, items);
+    }
+
+    /// <summary>その日の定時の照合の実行（billing-automation.md 10.1 の2）：件数、completed があるか、最後の実行の時刻。</summary>
+    public async Task<(int Count, bool Completed, DateTimeOffset? LastAt)> ScheduledRunsAsync(DateOnly serviceDate, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            SELECT count(*)::int, coalesce(bool_or(outcome = 'completed'), false), max(reconciled_at)
+            FROM billing_link.reconciliation_run WHERE tenant_id = @t AND service_date = @d AND initiator = 'scheduled'
+            """, ct);
+        command.Parameters.AddWithValue("d", serviceDate);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        _ = await reader.ReadAsync(ct);
+        return (reader.GetInt32(0), reader.GetBoolean(1), reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2));
     }
 
     private static NpgsqlParameter Uuid(string name, Guid? value) => new(name, NpgsqlDbType.Uuid) { Value = value is { } v ? v : DBNull.Value };

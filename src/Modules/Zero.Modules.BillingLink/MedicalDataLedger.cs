@@ -170,17 +170,17 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
 
     /// <summary>中途データの送信の行・明細・時点ごとの量を足す（6.1 の手順10。送信の行と同じトランザクション）。足した行の医療機関を返す。</summary>
     public async Task<TenantId> InsertAsync(
-        BillingSubmissionId id, EncounterId encounter, PatientId patient, Guid idempotencyKey, StaffId requestedBy, VisitLink link,
+        BillingSubmissionId id, EncounterId encounter, PatientId patient, Guid idempotencyKey, BillingActor requestedBy, VisitLink link,
         StaffId attendingPhysician, ReceiptPhysicianCode physician, Guid physicianLinkId, Guid departmentLinkId, DepartmentId departmentId, string visitKind,
         int finalizedRecordCount, IReadOnlyList<MedicalDrugRow> drugs, int generation, BillingSubmissionId? previousGeneration, int recordChangeCount, CancellationToken ct)
     {
         TenantId rowTenant;
         await using (var command = await CommandAsync("""
             INSERT INTO billing_link.submission
-              (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, patient_link_id,
+              (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, requested_by_kind, patient_link_id,
                external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
                visit_time, physician_link_id, department_link_id, department_id, owner, visit_link_id, drug_item_count, disease_item_count, previous_generation_id, record_change_count)
-            VALUES (@id, @t, @e, @p, 'medical_data', @gen, @k, @by,
+            VALUES (@id, @t, @e, @p, 'medical_data', @gen, @k, @by, @byKind,
                     (SELECT patient_link_id FROM billing_link.visit_link WHERE tenant_id = @t AND id = @vl), @n, @d, @c, @phys, @pcode, @vk, @count,
                     NULL, @phlink, @dlink, @dept, @owner, @vl, @drugs, 0, @prev, @changes)
             RETURNING tenant_id
@@ -190,7 +190,8 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
             command.Parameters.AddWithValue("e", encounter.Value);
             command.Parameters.AddWithValue("p", patient.Value);
             command.Parameters.AddWithValue("k", idempotencyKey);
-            command.Parameters.AddWithValue("by", requestedBy.Value);
+            command.Parameters.Add(new NpgsqlParameter("by", NpgsqlDbType.Uuid) { Value = requestedBy.DbStaff });
+            command.Parameters.AddWithValue("byKind", requestedBy.Kind);
             command.Parameters.AddWithValue("n", link.Number.Value);
             command.Parameters.AddWithValue("d", link.ServiceDate);
             command.Parameters.AddWithValue("c", link.ReceiptDepartmentCode);
@@ -323,19 +324,20 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
         DoseAmount.TryCreate(value / 1.000000000000000000000000000000000m, 4, out var amount) ? amount : throw new InvalidOperationException("明細の量が誤っています。");
 
     /// <summary>「会計待ち」の印の試みを1行足す（6.6）。返すのは足した行のID。</summary>
-    public async Task<Guid> InsertMarkAsync(BillingSubmissionId submission, Guid visitLinkId, string outcome, string? errorCode, StaffId triedBy, CancellationToken ct)
+    public async Task<Guid> InsertMarkAsync(BillingSubmissionId submission, Guid visitLinkId, string outcome, string? errorCode, BillingActor triedBy, CancellationToken ct)
     {
         var id = Guid.CreateVersion7();
         await using var command = await CommandAsync("""
-            INSERT INTO billing_link.awaiting_billing_mark (id, tenant_id, submission_id, submission_kind, visit_link_id, outcome, error_code, tried_by)
-            VALUES (@id, @t, @s, 'medical_data', @v, @o, @c, @by)
+            INSERT INTO billing_link.awaiting_billing_mark (id, tenant_id, submission_id, submission_kind, visit_link_id, outcome, error_code, tried_by, tried_by_kind)
+            VALUES (@id, @t, @s, 'medical_data', @v, @o, @c, @by, @byKind)
             """, ct);
         command.Parameters.AddWithValue("id", id);
         command.Parameters.AddWithValue("s", submission.Value);
         command.Parameters.AddWithValue("v", visitLinkId);
         command.Parameters.AddWithValue("o", outcome);
         command.Parameters.Add(new NpgsqlParameter<string?>("c", errorCode) { NpgsqlDbType = NpgsqlDbType.Text });
-        command.Parameters.AddWithValue("by", triedBy.Value);
+        command.Parameters.Add(new NpgsqlParameter("by", NpgsqlDbType.Uuid) { Value = triedBy.DbStaff });
+        command.Parameters.AddWithValue("byKind", triedBy.Kind);
         await command.ExecuteNonQueryAsync(ct);
         return id;
     }

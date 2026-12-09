@@ -29,10 +29,14 @@ public sealed record PortableEncounterFacts(PatientId Patient, DateOnly ServiceD
 
 /// <summary>
 /// 取り込んだ受付の遷移のうち、会計連携へ送った遷移（cause = billing_submitted）。<paramref name="Submission"/> は遷移の sourceId で、その送信の ID を指す（14.5節の (A)）。
-/// <paramref name="ChangedBy"/> は遷移を行った職員で、会計連携の取り込みが送信の requestedBy と同じかを確かめる（3.3節・14.5節の (B)）。
+/// <paramref name="ChangedBy"/> は遷移を行った職員（<paramref name="ChangedByKind"/> が staff のときだけ値を持つ。system は背景の処理の自動の送信。billing-automation.md 8.2・15.3）で、
+/// 会計連携の取り込みが、送信の主体の種類と対応すること・staff なら送信の requestedBy と同じことを確かめる（3.3節・14.5節の (B)）。
 /// 送信の ID の型は会計連携のモジュールにあるので、素の Guid で渡す（<see cref="IEncounterProgress.BillingSubmittedAsync"/> の submissionId と同じ例外。#244 の設計メモ 4.2）。
 /// </summary>
-public sealed record PortableBillingSubmittedTransition(EncounterId Encounter, int Sequence, Guid? Submission, StaffId ChangedBy);
+public sealed record PortableBillingSubmittedTransition(EncounterId Encounter, int Sequence, Guid? Submission, StaffId? ChangedBy, string ChangedByKind);
+
+/// <summary>取り込んだ受付のうち、いまの状態が診察終了のもの（billing-automation.md 15.3。取り込みで確定と同時の送信を止める行を足すために会計連携が読む）。</summary>
+public sealed record PortableExaminationFinishedEncounter(EncounterId Encounter, PatientId Patient, DateOnly ServiceDate);
 
 /// <summary>取り込みの中で、他のモジュールの行の受付を確かめる公開の口（ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
 public interface IPortableEncounterCheck
@@ -45,6 +49,9 @@ public interface IPortableEncounterCheck
     /// 会計連携の取り込みが確かめるために読む（tenant-export.md 14.5節の (A)）。
     /// </summary>
     Task<IReadOnlyList<PortableBillingSubmittedTransition>> GetBillingSubmittedTransitionsAsync(CancellationToken cancellationToken);
+
+    /// <summary>いまの医療機関の受付のうち、いまの状態が診察終了のもの（受付の ID の順。billing-automation.md 15.3）。</summary>
+    Task<IReadOnlyList<PortableExaminationFinishedEncounter>> GetExaminationFinishedAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>取り込みの中で、他のモジュールの行の診療科を確かめる公開の口（tenant-export.md 14.5節の (A)、ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
@@ -99,7 +106,7 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
     {
         var result = new List<PortableBillingSubmittedTransition>();
         await using var command = PortableSql.Command(unitOfWork, tenantContext, """
-            SELECT encounter_id, sequence, source_id, changed_by FROM reception.encounter_status_change
+            SELECT encounter_id, sequence, source_id, changed_by, changed_by_kind FROM reception.encounter_status_change
             WHERE tenant_id = @tenant AND cause = @cause ORDER BY encounter_id, sequence
             """);
         command.Parameters.AddWithValue("cause", Causes.BillingSubmitted);
@@ -107,7 +114,25 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
         while (await reader.ReadAsync(cancellationToken))
         {
             result.Add(new PortableBillingSubmittedTransition(new EncounterId(reader.GetGuid(0)), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetGuid(2),
-                new StaffId(reader.GetGuid(3))));
+                reader.IsDBNull(3) ? null : new StaffId(reader.GetGuid(3)), reader.GetString(4)));
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyList<PortableExaminationFinishedEncounter>> GetExaminationFinishedAsync(CancellationToken cancellationToken)
+    {
+        var result = new List<PortableExaminationFinishedEncounter>();
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, """
+            SELECT e.id, e.patient_id, e.service_date FROM reception.encounter e
+            JOIN reception.encounter_state s ON s.tenant_id = e.tenant_id AND s.encounter_id = e.id
+            WHERE e.tenant_id = @tenant AND s.status = @status ORDER BY e.id
+            """);
+        command.Parameters.AddWithValue("status", EncounterStatusCodes.ExaminationFinished);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(new PortableExaminationFinishedEncounter(new EncounterId(reader.GetGuid(0)), new PatientId(reader.GetGuid(1)), reader.GetFieldValue<DateOnly>(2)));
         }
 
         return result;
@@ -137,8 +162,35 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
 
     private readonly List<PortableNotice> _notices = [];
 
+    /// <summary>
+    /// 受付の状態の遷移。changedByKind（遷移の主体の種類。staff・system）は形の版5で足した（#434、billing-automation.md 15.3）。版1〜4の行は staff として読む。
+    /// changedBy は staff のときだけ値を持つ。
+    /// </summary>
     internal static readonly PortableItemType StatusChange = new("reception.encounter_status_change", "reception/encounter_status_change.ndjson",
-        ["id", "encounterId", "sequence", "fromStatus", "toStatus", "cause", "reason", "sourceId", "changedAt", "changedBy"]);
+        ["id", "encounterId", "sequence", "fromStatus", "toStatus", "cause", "reason", "sourceId", "changedAt", "changedBy", "changedByKind"],
+        FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal) { ["changedByKind"] = ChangedByKindSinceVersion });
+
+    /// <summary>遷移の主体の種類を足した形の版。</summary>
+    internal const int ChangedByKindSinceVersion = 5;
+
+    /// <summary>遷移の主体の種類が範囲の外か、CHECK の組（system は原因 billing_submitted だけ・system なら changedBy が null・staff なら changedBy がある）に合わない。</summary>
+    internal const string ChangedByKindRule = "reception.changed_by_kind_invalid";
+
+    /// <summary>遷移の主体の種類（版4以下は staff。版5は必須）。範囲と CHECK の組を確かめる（billing-automation.md 8.2・15.3）。</summary>
+    private static string ChangedByKindOf(PortableRow row, int formatVersion)
+    {
+        var kind = formatVersion >= ChangedByKindSinceVersion ? row.Text("changedByKind") : "staff";
+        var valid = kind switch
+        {
+            "staff" => !row.IsNull("changedBy"),
+            "system" => row.IsNull("changedBy") && row.NullableText("cause") == Causes.BillingSubmitted,
+            _ => false,
+        };
+        return valid ? kind : throw row.Violation("changedByKind", ChangedByKindRule);
+    }
+
+    private static int FormatVersionOf(IPortableReader reader) =>
+        reader.ManifestEntry("formatVersion") is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<int>(out var version) ? version : PortableFolderReader.CurrentVersion;
 
     /// <summary>予約（docs/specs/appointments.md 5.3節。形の版2で足した）。</summary>
     internal static readonly PortableItemType Appointment = new("reception.appointment", "reception/appointment.ndjson",
@@ -189,7 +241,7 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
             FROM reception.encounter WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, StatusChange, """
-            SELECT id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by
+            SELECT id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by, changed_by_kind
             FROM reception.encounter_status_change WHERE tenant_id = @tenant ORDER BY encounter_id, sequence
             """, cancellationToken);
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Appointment, """
@@ -208,6 +260,7 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
     public async Task ImportAsync(IPortableReader reader, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
+        var formatVersion = FormatVersionOf(reader);
         var staffUses = new List<(PortableRow Row, string Field, PortableStaffUse Use)>();
         var departments = reader.Rows(Department).Select(d => d.Id<DepartmentId>("id")).ToHashSet();
 
@@ -282,7 +335,12 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
                     Causes.Accepted or Causes.Cancelled => Operation.AppointmentManage,
                     _ => null, // 会計連携へ送った遷移：ここでは職員の実在だけを確かめる。会計連携の取り込みが、sourceId が同じ受付の送信を指すことと、changedBy がその送信の requestedBy（時点の billing.operate を確かめた職員）と同じことを確かめる（3.3節・14.5節）
                 };
-                staffUses.Add((row, "changedBy", new PortableStaffUse(row.Id<StaffId>("changedBy"), new DateTimeOffset(at, TimeSpan.Zero), operation)));
+                // 背景の処理の自動の送信の遷移（system）は職員を持たない。staff の行だけ職員の実在を確かめる（billing-automation.md 15.3）。
+                if (ChangedByKindOf(row, formatVersion) == "staff")
+                {
+                    staffUses.Add((row, "changedBy", new PortableStaffUse(row.Id<StaffId>("changedBy"), new DateTimeOffset(at, TimeSpan.Zero), operation)));
+                }
+
                 previous = to;
                 expected++;
                 last[group.Key] = (sequence, to, at);
@@ -356,11 +414,12 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
         foreach (var (row, encounter, sequence) in changes)
         {
             await Exec("""
-                INSERT INTO reception.encounter_status_change (id, tenant_id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by)
-                VALUES (@id, @tenant, @encounter, @sequence, @from, @to, @cause, @reason, @source, @at, @by)
+                INSERT INTO reception.encounter_status_change
+                  (id, tenant_id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by, changed_by_kind)
+                VALUES (@id, @tenant, @encounter, @sequence, @from, @to, @cause, @reason, @source, @at, @by, @byKind)
                 """, cancellationToken, ("id", row.Uuid("id")), ("encounter", encounter.Value), ("sequence", sequence), ("from", row.NullableText("fromStatus")),
                 ("to", row.Text("toStatus")), ("cause", row.Text("cause")), ("reason", row.NullableText("reason")), ("source", row.NullableUuid("sourceId")),
-                ("at", row.Timestamp("changedAt")), ("by", row.Id<StaffId>("changedBy").Value));
+                ("at", row.Timestamp("changedAt")), ("by", row.NullableUuid("changedBy")), ("byKind", ChangedByKindOf(row, formatVersion)));
         }
 
         // 作り直す（4.2節）：いまの状態 ＝ 遷移の番号が最大の行。同じ患者・同じ日の件数 ＝ 受付の件数（取り消した受付も含む）。

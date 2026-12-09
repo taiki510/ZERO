@@ -39,6 +39,24 @@ internal sealed partial class BillingLinkPortableSection(
     internal const string LegacySubmissionRule = "billing_link.legacy_submission_present";
     internal const string SubmittedWithoutLedgerRule = "billing_link.submitted_without_ledger";
 
+    /// <summary>自動の処理の行と主体の種類を足した形の版（billing-automation.md 15.3）。</summary>
+    internal const int AutomationSinceVersion = 5;
+
+    /// <summary>主体の種類が範囲の外か、種類と職員の列の組が合わない（staff だけが職員を持つ。billing-automation.md 8.2・15.3）。</summary>
+    internal const string ActorKindRule = "billing_link.actor_kind_invalid";
+
+    /// <summary>受付の遷移 billing_submitted の主体が、sourceId の送信の主体と対応しない（15.3 の版5の規則）。</summary>
+    internal const string StatusChangedByMismatchRule = "billing_link.status_changed_by_mismatch";
+
+    /// <summary>確定と同時の送信の仕事の終わりと、書き出しの中の送信の組が合わない（15.3）。</summary>
+    internal const string AutoSendOutcomeMismatchRule = "billing_link.auto_send_outcome_mismatch";
+
+    /// <summary>確定と同時の送信（auto_on_finalize）の送信に、同じ受付の仕事と、仕事の冪等キーが対応しない（15.3、#434 の PM の記録の推奨2）。</summary>
+    internal const string AutoSubmissionWithoutRequestRule = "billing_link.auto_submission_without_request";
+
+    /// <summary>取り込みが足す、止まった送り直しの記録の符号（15.3）。</summary>
+    internal const string TenantImportedStopCode = "tenant-imported";
+
     private const string VisitRegistration = "visit_registration";
     private const string MedicalData = "medical_data";
     private const string MedicalDataDeletion = "medical_data_deletion";
@@ -61,11 +79,11 @@ internal sealed partial class BillingLinkPortableSection(
         "id", "encounterId", "patientId", "kind", "generation", "idempotencyKey", "requestedAt", "requestedBy", "patientLinkId", "externalPatientNumber",
         "serviceDate", "departmentCode", "departmentId", "departmentLinkId", "attendingPhysician", "physicianCode", "physicianLinkId", "visitKind", "visitTime",
         "owner", "finalizedRecordCount", "recordChangeCount", "visitLinkId", "drugItemCount", "diseaseItemCount", "targetSubmissionId", "targetKind",
-        "previousGenerationId", "cancellationReason",
-    ]);
+        "previousGenerationId", "cancellationReason", "requestedByKind",
+    ], "requestedByKind");
 
     internal static readonly PortableItemType Attempt = Type("submission_attempt",
-        ["id", "submissionId", "submissionKind", "attemptNumber", "mode", "attemptKey", "startedAt", "startedBy"]);
+        ["id", "submissionId", "submissionKind", "attemptNumber", "mode", "attemptKey", "startedAt", "startedBy", "startedByKind"], "startedByKind");
 
     internal static readonly PortableItemType AttemptResult = Type("submission_attempt_result",
     [
@@ -85,11 +103,11 @@ internal sealed partial class BillingLinkPortableSection(
     internal static readonly PortableItemType VisitLink = Type("visit_link",
     [
         "id", "encounterId", "patientId", "patientLinkId", "externalPatientNumber", "serviceDate", "receiptDepartmentCode", "externalVisitRef", "owner",
-        "sourceAttemptId", "sourceAttemptKind", "linkedAt", "linkedBy",
-    ]);
+        "sourceAttemptId", "sourceAttemptKind", "linkedAt", "linkedBy", "linkedByKind",
+    ], "linkedByKind");
 
     internal static readonly PortableItemType AwaitingBillingMark = Type("awaiting_billing_mark",
-        ["id", "submissionId", "submissionKind", "visitLinkId", "outcome", "errorCode", "triedAt", "triedBy"]);
+        ["id", "submissionId", "submissionKind", "visitLinkId", "outcome", "errorCode", "triedAt", "triedBy", "triedByKind"], "triedByKind");
 
     internal static readonly PortableItemType ManualResolution = Type("manual_resolution",
     [
@@ -101,7 +119,7 @@ internal sealed partial class BillingLinkPortableSection(
         ["id", "key", "revision", "oldValue", "value", "reason", "changedBy", "changedAt"]);
 
     internal static readonly PortableItemType ReconciliationRun = Type("reconciliation_run",
-        ["id", "serviceDate", "owner", "outcome", "unknownCause", "itemCount", "reconciledAt", "reconciledBy"]);
+        ["id", "serviceDate", "owner", "outcome", "unknownCause", "itemCount", "reconciledAt", "reconciledBy", "initiator"], "initiator");
 
     internal static readonly PortableItemType ReconciliationItem = Type("reconciliation_item",
     [
@@ -113,6 +131,19 @@ internal sealed partial class BillingLinkPortableSection(
     internal static readonly PortableItemType ReceiptVisitListView = Type("receipt_visit_list_view",
         ["id", "serviceDate", "patientFilterId", "shownPatientCount", "unmatchedRowCount", "viewedAt", "viewedBy"]);
 
+    /// <summary>確定と同時の送信の仕事（形の版5。billing-automation.md 8.2・15.3）。</summary>
+    internal static readonly PortableItemType AutoSendRequest = new("billing_link.auto_send_request", "billing_link/auto_send_request.ndjson",
+        ["id", "encounterId", "patientId", "serviceDate", "owner", "visitIdempotencyKey", "medicalDataIdempotencyKey", "detectedAt"],
+        SinceFormatVersion: AutomationSinceVersion);
+
+    /// <summary>仕事の終わり（形の版5）。</summary>
+    internal static readonly PortableItemType AutoSendOutcome = new("billing_link.auto_send_outcome", "billing_link/auto_send_outcome.ndjson",
+        ["requestId", "outcome", "blockedCode", "blockedKind", "decidedAt"], SinceFormatVersion: AutomationSinceVersion);
+
+    /// <summary>自動の送り直しが止まった記録（形の版5）。</summary>
+    internal static readonly PortableItemType AutoResendStop = new("billing_link.auto_resend_stop", "billing_link/auto_resend_stop.ndjson",
+        ["submissionId", "afterAttemptNumber", "stopCode", "stoppedAt"], SinceFormatVersion: AutomationSinceVersion);
+
     /// <summary>manual_resolution.seq の範囲（access.staff_role_change.id と同じ。JSON の数を2進の浮動小数で読む読み手でも丸まらない範囲。3.1節、#384）。</summary>
     private const long MaxImportedSeq = (1L << 53) - 1;
 
@@ -123,13 +154,15 @@ internal sealed partial class BillingLinkPortableSection(
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
     [
         PatientLink, PhysicianLink, DepartmentLink, Submission, Attempt, AttemptResult, DrugItem, DrugItemTiming, VisitLink, AwaitingBillingMark,
-        ManualResolution, SettingChange, ReconciliationRun, ReconciliationItem, ReceiptVisitListView,
+        ManualResolution, SettingChange, ReconciliationRun, ReconciliationItem, ReceiptVisitListView, AutoSendRequest, AutoSendOutcome, AutoResendStop,
     ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
-    private static PortableItemType Type(string table, IReadOnlyList<string> fields) =>
-        new($"billing_link.{table}", $"billing_link/{table}.ndjson", fields, SinceFormatVersion: SinceVersion);
+    /// <param name="actorKindField">形の版5で足した主体の種類の項目（版4の行にはない。15.3）。</param>
+    private static PortableItemType Type(string table, IReadOnlyList<string> fields, string? actorKindField = null) =>
+        new($"billing_link.{table}", $"billing_link/{table}.ndjson", fields, SinceFormatVersion: SinceVersion,
+            FieldsSinceFormatVersion: actorKindField is null ? null : new Dictionary<string, int>(StringComparer.Ordinal) { [actorKindField] = AutomationSinceVersion });
 
     // ---- 書き出し ----
 
@@ -158,11 +191,11 @@ internal sealed partial class BillingLinkPortableSection(
             SELECT id, encounter_id, patient_id, kind, generation, idempotency_key, requested_at, requested_by, patient_link_id, external_patient_number,
                    service_date, department_code, department_id, department_link_id, attending_physician, physician_code, physician_link_id, visit_kind,
                    visit_time::text, owner, finalized_record_count, record_change_count, visit_link_id, drug_item_count, disease_item_count,
-                   target_submission_id, target_kind, previous_generation_id, cancellation_reason
+                   target_submission_id, target_kind, previous_generation_id, cancellation_reason, requested_by_kind
             FROM billing_link.submission WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, Attempt, """
-            SELECT id, submission_id, submission_kind, attempt_number, mode, attempt_key, started_at, started_by
+            SELECT id, submission_id, submission_kind, attempt_number, mode, attempt_key, started_at, started_by, started_by_kind
             FROM billing_link.submission_attempt WHERE tenant_id = @tenant ORDER BY submission_id, attempt_number
             """, cancellationToken);
         await Write(writer, AttemptResult, """
@@ -181,11 +214,11 @@ internal sealed partial class BillingLinkPortableSection(
             """, cancellationToken);
         await Write(writer, VisitLink, """
             SELECT id, encounter_id, patient_id, patient_link_id, external_patient_number, service_date, receipt_department_code, external_visit_ref, owner,
-                   source_attempt_id, source_attempt_kind, linked_at, linked_by
+                   source_attempt_id, source_attempt_kind, linked_at, linked_by, linked_by_kind
             FROM billing_link.visit_link WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, AwaitingBillingMark, """
-            SELECT id, submission_id, submission_kind, visit_link_id, outcome, error_code, tried_at, tried_by
+            SELECT id, submission_id, submission_kind, visit_link_id, outcome, error_code, tried_at, tried_by, tried_by_kind
             FROM billing_link.awaiting_billing_mark WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, ManualResolution, """
@@ -198,7 +231,7 @@ internal sealed partial class BillingLinkPortableSection(
             FROM billing_link.setting_change WHERE tenant_id = @tenant ORDER BY key, revision
             """, cancellationToken);
         await Write(writer, ReconciliationRun, """
-            SELECT id, service_date, owner, outcome, unknown_cause, item_count, reconciled_at, reconciled_by
+            SELECT id, service_date, owner, outcome, unknown_cause, item_count, reconciled_at, reconciled_by, initiator
             FROM billing_link.reconciliation_run WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, ReconciliationItem, """
@@ -210,6 +243,18 @@ internal sealed partial class BillingLinkPortableSection(
         await Write(writer, ReceiptVisitListView, """
             SELECT id, service_date, patient_filter_id, shown_patient_count, unmatched_row_count, viewed_at, viewed_by
             FROM billing_link.receipt_visit_list_view WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await Write(writer, AutoSendRequest, """
+            SELECT id, encounter_id, patient_id, service_date, owner, visit_idempotency_key, medical_data_idempotency_key, detected_at
+            FROM billing_link.auto_send_request WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await Write(writer, AutoSendOutcome, """
+            SELECT request_id, outcome, blocked_code, blocked_kind, decided_at
+            FROM billing_link.auto_send_outcome WHERE tenant_id = @tenant ORDER BY request_id
+            """, cancellationToken);
+        await Write(writer, AutoResendStop, """
+            SELECT submission_id, after_attempt_number, stop_code, stopped_at
+            FROM billing_link.auto_resend_stop WHERE tenant_id = @tenant ORDER BY submission_id, after_attempt_number
             """, cancellationToken);
     }
 
@@ -293,9 +338,35 @@ internal sealed partial class BillingLinkPortableSection(
             return;
         }
 
+        var formatVersion = FormatVersionOf(reader);
         var staffUses = new List<(PortableRow Row, string Field, PortableStaffUse Use)>();
         void Staff(PortableRow row, string field, string atField, Operation? operation) =>
             staffUses.Add((row, field, new PortableStaffUse(row.Id<StaffId>(field), new DateTimeOffset(row.Timestamp(atField), TimeSpan.Zero), operation)));
+
+        // 主体の種類（版4以下は staff。15.3）。staff の行だけ職員を持ち、職員の実在と時点の権限を確かめる。自動の種類の行は職員の列が null。
+        string Actor(PortableRow row, string kindField, string byField, string atField, Operation? operation, params string[] allowed)
+        {
+            var kind = formatVersion >= AutomationSinceVersion ? row.Text(kindField) : BillingActorKinds.Staff;
+            if (!allowed.Contains(kind, StringComparer.Ordinal))
+            {
+                throw row.Violation(kindField, ActorKindRule);
+            }
+
+            var staff = kind == BillingActorKinds.Staff;
+            if (staff == row.IsNull(byField))
+            {
+                throw row.Violation(byField, ActorKindRule);
+            }
+
+            if (staff)
+            {
+                Staff(row, byField, atField, operation);
+            }
+
+            return kind;
+        }
+
+        string[] linkKinds = [BillingActorKinds.Staff, BillingActorKinds.AutoOnFinalize, BillingActorKinds.AutoTerminalBusyResend];
 
         // 1. 患者の対応（患者ごとに1行。付け替えは CHECK で常に NULL）。
         var patientLinks = reader.Rows(PatientLink);
@@ -345,7 +416,7 @@ internal sealed partial class BillingLinkPortableSection(
                 throw row.Violation("id", "value.duplicate");
             }
 
-            Staff(row, "requestedBy", "requestedAt", Operation.BillingOperate);
+            _ = Actor(row, "requestedByKind", "requestedBy", "requestedAt", Operation.BillingOperate, BillingActorKinds.Staff, BillingActorKinds.AutoOnFinalize);
         }
 
         var attempts = new Dictionary<Guid, PortableRow>();
@@ -369,7 +440,12 @@ internal sealed partial class BillingLinkPortableSection(
                     throw row.Violation("id", "value.duplicate");
                 }
 
-                Staff(row, "startedBy", "startedAt", Operation.BillingOperate);
+                // 自動の送り直しは2回目以後の送る試行だけ（DB の CHECK と同じ。8.2）。
+                if (Actor(row, "startedByKind", "startedBy", "startedAt", Operation.BillingOperate, linkKinds) == BillingActorKinds.AutoTerminalBusyResend
+                    && (row.Text("mode") != "send" || row.Number32("attemptNumber") < 2))
+                {
+                    throw row.Violation("startedByKind", ActorKindRule);
+                }
             }
         }
 
@@ -391,7 +467,11 @@ internal sealed partial class BillingLinkPortableSection(
         var visitLinks = reader.Rows(VisitLink);
         foreach (var row in visitLinks)
         {
-            Staff(row, "linkedBy", "linkedAt", Operation.BillingOperate);
+            // 自動の主体の結び付けは zero の来院の受理でだけできる（DB の CHECK と同じ）。
+            if (Actor(row, "linkedByKind", "linkedBy", "linkedAt", Operation.BillingOperate, linkKinds) != BillingActorKinds.Staff && row.Text("owner") != Owners.Zero)
+            {
+                throw row.Violation("linkedByKind", ActorKindRule);
+            }
         }
 
         // 受付の事実（14.5 の (A)）。会計連携の行が指す受付を、まとめて1回で読む。
@@ -402,6 +482,7 @@ internal sealed partial class BillingLinkPortableSection(
             .Concat(reader.Rows(ReconciliationItem).SelectMany(r => new[] { r.NullableId<EncounterId>("encounterId"), r.NullableId<EncounterId>("relatedEncounterId") })
                 .Where(e => e is not null).Select(e => e!.Value))
             .Concat(transitions.Select(t => t.Encounter))
+            .Concat(reader.Rows(AutoSendRequest).Select(r => r.Id<EncounterId>("encounterId")))
             .ToHashSet();
         var encounters = await encounterCheck.GetAsync(encounterIds, cancellationToken);
 
@@ -515,7 +596,7 @@ internal sealed partial class BillingLinkPortableSection(
         // 4. 印・「直した」・設定・照合・閲覧の記録。
         foreach (var row in reader.Rows(AwaitingBillingMark))
         {
-            Staff(row, "triedBy", "triedAt", Operation.BillingOperate);
+            _ = Actor(row, "triedByKind", "triedBy", "triedAt", Operation.BillingOperate, linkKinds);
         }
 
         var resolutions = new SortedDictionary<long, PortableRow>();
@@ -550,7 +631,7 @@ internal sealed partial class BillingLinkPortableSection(
                 throw row.Violation("itemCount", "billing_link.reconciliation_count_mismatch");
             }
 
-            Staff(row, "reconciledBy", "reconciledAt", Operation.BillingOperate);
+            _ = Actor(row, "initiator", "reconciledBy", "reconciledAt", Operation.BillingOperate, BillingActorKinds.Staff, BillingActorKinds.Scheduled);
         }
 
         foreach (var row in reader.Rows(ReconciliationItem))
@@ -593,13 +674,22 @@ internal sealed partial class BillingLinkPortableSection(
         // 受付の遷移 billing_submitted を行った職員は、sourceId の送信を依頼した職員（通常の書き込みでは、送信と遷移を同じトランザクションで同じ職員が書く。
         // visit-flow.md 6.5）。送信の requestedBy はすぐ上で時点の billing.operate を確かめたので、これで遷移の書き手の権限も確かめたことになる（3.3節・14.5 の (B)）。
         // 送信の職員の確かめ（role.not_held_at_time）を先に出すため、職員の確かめの後に置く。sourceId は上で送信を指すことを確かめてある。
+        // 版5の規則（billing-automation.md 15.3）：送信の主体の種類で先に分ける。送信が staff なら遷移も staff で、changedBy が送信の requestedBy と同じ。
+        // 送信が自動の種類（auto_on_finalize）なら遷移は system（changedBy は null）。食い違えば拒む（自動の送信の遷移を「職員なし同士」で黙って通さない）。
         foreach (var transition in transitions)
         {
-            if (transition.ChangedBy != submissions[transition.Submission!.Value].Id<StaffId>("requestedBy"))
+            var submission = submissions[transition.Submission!.Value];
+            var staffSubmission = (formatVersion >= AutomationSinceVersion ? submission.Text("requestedByKind") : BillingActorKinds.Staff) == BillingActorKinds.Staff;
+            var matches = staffSubmission
+                ? transition.ChangedByKind == "staff" && transition.ChangedBy is { } by && by == submission.Id<StaffId>("requestedBy")
+                : transition.ChangedByKind == "system" && transition.ChangedBy is null;
+            if (!matches)
             {
-                throw new PortableImportException(ReceptionStatusChangePath, null, "changedBy", "billing_link.status_changed_by_mismatch");
+                throw new PortableImportException(ReceptionStatusChangePath, null, "changedBy", StatusChangedByMismatchRule);
             }
         }
+
+        var automation = ValidateAutomation(reader, formatVersion, submissions, attempts, row => Encounter(row));
 
         // ---- 入れる（親から子へ。14.5 の冒頭の順） ----
 
@@ -660,22 +750,22 @@ internal sealed partial class BillingLinkPortableSection(
         var visitSubmissions = submissions.Values.Where(r => r.Text("kind") == VisitRegistration).ToList();
         var otherSubmissions = submissions.Values.Where(r => r.Text("kind") != VisitRegistration)
             .OrderBy(r => KindOrder(r.Text("kind"))).ThenBy(r => r.Number32("generation")).ToList();
-        await InsertSubmissionsAsync(visitSubmissions, attempts, results, cancellationToken);
+        await InsertSubmissionsAsync(visitSubmissions, attempts, results, formatVersion, cancellationToken);
         foreach (var row in visitLinks)
         {
             await Exec("""
                 INSERT INTO billing_link.visit_link
                   (id, tenant_id, encounter_id, patient_id, patient_link_id, external_patient_number, service_date, receipt_department_code, external_visit_ref, owner,
-                   source_attempt_id, source_attempt_kind, linked_at, linked_by)
-                VALUES (@id, @tenant, @encounter, @patient, @link, @number, @date, @code, @ref, @owner, @source, @sourceKind, @at, @by)
+                   source_attempt_id, source_attempt_kind, linked_at, linked_by, linked_by_kind)
+                VALUES (@id, @tenant, @encounter, @patient, @link, @number, @date, @code, @ref, @owner, @source, @sourceKind, @at, @by, @byKind)
                 """, cancellationToken, ("id", row.Uuid("id")), ("encounter", row.Uuid("encounterId")), ("patient", row.Uuid("patientId")),
                 ("link", row.Uuid("patientLinkId")), ("number", row.Text("externalPatientNumber")), ("date", row.Date("serviceDate")),
                 ("code", row.Text("receiptDepartmentCode")), ("ref", row.Text("externalVisitRef")), ("owner", row.Text("owner")),
                 ("source", row.NullableUuid("sourceAttemptId")), ("sourceKind", row.NullableText("sourceAttemptKind")), ("at", row.Timestamp("linkedAt")),
-                ("by", row.Uuid("linkedBy")));
+                ("by", row.NullableUuid("linkedBy")), ("byKind", KindOf(row, "linkedByKind", formatVersion)));
         }
 
-        await InsertSubmissionsAsync(otherSubmissions, attempts, results, cancellationToken);
+        await InsertSubmissionsAsync(otherSubmissions, attempts, results, formatVersion, cancellationToken);
 
         foreach (var row in reader.Rows(DrugItem))
         {
@@ -706,11 +796,12 @@ internal sealed partial class BillingLinkPortableSection(
         foreach (var row in reader.Rows(AwaitingBillingMark))
         {
             await Exec("""
-                INSERT INTO billing_link.awaiting_billing_mark (id, tenant_id, submission_id, submission_kind, visit_link_id, outcome, error_code, tried_at, tried_by)
-                VALUES (@id, @tenant, @submission, @kind, @link, @outcome, @code, @at, @by)
+                INSERT INTO billing_link.awaiting_billing_mark
+                  (id, tenant_id, submission_id, submission_kind, visit_link_id, outcome, error_code, tried_at, tried_by, tried_by_kind)
+                VALUES (@id, @tenant, @submission, @kind, @link, @outcome, @code, @at, @by, @byKind)
                 """, cancellationToken, ("id", row.Uuid("id")), ("submission", row.Uuid("submissionId")), ("kind", row.Text("submissionKind")),
                 ("link", row.Uuid("visitLinkId")), ("outcome", row.Text("outcome")), ("code", row.NullableText("errorCode")), ("at", row.Timestamp("triedAt")),
-                ("by", row.Uuid("triedBy")));
+                ("by", row.NullableUuid("triedBy")), ("byKind", KindOf(row, "triedByKind", formatVersion)));
         }
 
         // 「直した」の記録は、書き出しの seq の順に入れ、取り込み先の連番で振り直す（14.4。access.staff_role_change と同じ。#384）。
@@ -740,10 +831,12 @@ internal sealed partial class BillingLinkPortableSection(
         foreach (var row in reader.Rows(ReconciliationRun))
         {
             await Exec("""
-                INSERT INTO billing_link.reconciliation_run (id, tenant_id, service_date, owner, outcome, unknown_cause, item_count, reconciled_at, reconciled_by)
-                VALUES (@id, @tenant, @date, @owner, @outcome, @cause, @count, @at, @by)
+                INSERT INTO billing_link.reconciliation_run
+                  (id, tenant_id, service_date, owner, outcome, unknown_cause, item_count, reconciled_at, reconciled_by, initiator)
+                VALUES (@id, @tenant, @date, @owner, @outcome, @cause, @count, @at, @by, @initiator)
                 """, cancellationToken, ("id", row.Uuid("id")), ("date", row.Date("serviceDate")), ("owner", row.Text("owner")), ("outcome", row.Text("outcome")),
-                ("cause", row.NullableText("unknownCause")), ("count", row.Number32("itemCount")), ("at", row.Timestamp("reconciledAt")), ("by", row.Uuid("reconciledBy")));
+                ("cause", row.NullableText("unknownCause")), ("count", row.Number32("itemCount")), ("at", row.Timestamp("reconciledAt")), ("by", row.NullableUuid("reconciledBy")),
+                ("initiator", KindOf(row, "initiator", formatVersion)));
         }
 
         foreach (var row in reader.Rows(ReconciliationItem))
@@ -773,6 +866,8 @@ internal sealed partial class BillingLinkPortableSection(
                 ("shown", row.Number32("shownPatientCount")), ("unmatched", row.Number32("unmatchedRowCount")), ("at", row.Timestamp("viewedAt")),
                 ("by", row.Uuid("viewedBy")));
         }
+
+        await InsertAutomationAsync(automation, settings, submissions, attempts, results, cancellationToken);
     }
 
     /// <summary>Reception の遷移のファイル（拒んだ理由の出力に使う。値は出さない）。</summary>
@@ -845,9 +940,10 @@ internal sealed partial class BillingLinkPortableSection(
                 throw row.Violation("key", "value.unknown_setting_key");
             }
 
+            // 値はキーごとに、PUT の口と同じ検証（BillingLinkSettingRules。二重に書かない。billing-automation.md 15.3、HZ-307）で確かめる。
             foreach (var field in new[] { "value", "oldValue" })
             {
-                if (row.NullableText(field) is { } stored && !BillingLinkSettingStore.TryParseOwner(stored, out _))
+                if (row.NullableText(field) is { } stored && !BillingLinkSettingRules.TryParseStored(row.Text("key"), stored, out _))
                 {
                     throw row.Violation(field, "value.invalid");
                 }
@@ -892,7 +988,7 @@ internal sealed partial class BillingLinkPortableSection(
     }
 
     private async Task InsertSubmissionsAsync(
-        List<PortableRow> rows, Dictionary<Guid, PortableRow> attempts, Dictionary<Guid, PortableRow> results, CancellationToken cancellationToken)
+        List<PortableRow> rows, Dictionary<Guid, PortableRow> attempts, Dictionary<Guid, PortableRow> results, int formatVersion, CancellationToken cancellationToken)
     {
         foreach (var row in rows)
         {
@@ -902,30 +998,32 @@ internal sealed partial class BillingLinkPortableSection(
                   (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_at, requested_by, patient_link_id, external_patient_number,
                    service_date, department_code, department_id, department_link_id, attending_physician, physician_code, physician_link_id, visit_kind, visit_time,
                    owner, finalized_record_count, record_change_count, visit_link_id, drug_item_count, disease_item_count, target_submission_id, target_kind,
-                   previous_generation_id, cancellation_reason)
+                   previous_generation_id, cancellation_reason, requested_by_kind)
                 VALUES (@id, @tenant, @encounter, @patient, @kind, @generation, @key, @at, @by, @link, @number, @date, @code, @department, @departmentLink,
                         @physician, @physicianCode, @physicianLink, @visitKind, @time, @owner, @records, @changes, @visitLink, @drugs, @diseases, @target,
-                        @targetKind, @previous, @reason)
+                        @targetKind, @previous, @reason, @byKind)
                 """, cancellationToken, ("id", row.Uuid("id")), ("encounter", row.Uuid("encounterId")), ("patient", row.Uuid("patientId")),
                 ("kind", row.Text("kind")), ("generation", row.Number32("generation")), ("key", row.Uuid("idempotencyKey")), ("at", row.Timestamp("requestedAt")),
-                ("by", row.Uuid("requestedBy")), ("link", row.Uuid("patientLinkId")), ("number", row.Text("externalPatientNumber")), ("date", row.Date("serviceDate")),
+                ("by", row.NullableUuid("requestedBy")), ("link", row.Uuid("patientLinkId")), ("number", row.Text("externalPatientNumber")), ("date", row.Date("serviceDate")),
                 ("code", row.Text("departmentCode")), ("department", row.NullableUuid("departmentId")), ("departmentLink", row.NullableUuid("departmentLinkId")),
                 ("physician", row.Uuid("attendingPhysician")), ("physicianCode", row.NullableText("physicianCode")), ("physicianLink", row.NullableUuid("physicianLinkId")),
                 ("visitKind", row.Text("visitKind")), ("time", row.NullableTime("visitTime")), ("owner", row.NullableText("owner")),
                 ("records", row.Number32("finalizedRecordCount")), ("changes", NullableInt(row, "recordChangeCount")), ("visitLink", row.NullableUuid("visitLinkId")),
                 ("drugs", NullableInt(row, "drugItemCount")), ("diseases", NullableInt(row, "diseaseItemCount")), ("target", row.NullableUuid("targetSubmissionId")),
-                ("targetKind", row.NullableText("targetKind")), ("previous", row.NullableUuid("previousGenerationId")), ("reason", row.NullableText("cancellationReason")));
+                ("targetKind", row.NullableText("targetKind")), ("previous", row.NullableUuid("previousGenerationId")), ("reason", row.NullableText("cancellationReason")),
+                ("byKind", KindOf(row, "requestedByKind", formatVersion)));
         }
 
         var ids = rows.Select(r => r.Uuid("id")).ToHashSet();
         foreach (var attempt in attempts.Values.Where(a => ids.Contains(a.Uuid("submissionId"))).OrderBy(a => a.Uuid("submissionId")).ThenBy(a => a.Number32("attemptNumber")))
         {
             await Exec("""
-                INSERT INTO billing_link.submission_attempt (id, tenant_id, submission_id, submission_kind, attempt_number, mode, attempt_key, started_at, started_by)
-                VALUES (@id, @tenant, @submission, @kind, @number, @mode, @key, @at, @by)
+                INSERT INTO billing_link.submission_attempt
+                  (id, tenant_id, submission_id, submission_kind, attempt_number, mode, attempt_key, started_at, started_by, started_by_kind)
+                VALUES (@id, @tenant, @submission, @kind, @number, @mode, @key, @at, @by, @byKind)
                 """, cancellationToken, ("id", attempt.Uuid("id")), ("submission", attempt.Uuid("submissionId")), ("kind", attempt.Text("submissionKind")),
                 ("number", attempt.Number32("attemptNumber")), ("mode", attempt.Text("mode")), ("key", attempt.Uuid("attemptKey")),
-                ("at", attempt.Timestamp("startedAt")), ("by", attempt.Uuid("startedBy")));
+                ("at", attempt.Timestamp("startedAt")), ("by", attempt.NullableUuid("startedBy")), ("byKind", KindOf(attempt, "startedByKind", formatVersion)));
             if (results.TryGetValue(attempt.Uuid("id"), out var result))
             {
                 await Exec("""
@@ -942,6 +1040,256 @@ internal sealed partial class BillingLinkPortableSection(
     }
 
     private static int? NullableInt(PortableRow row, string field) => row.IsNull(field) ? null : row.Number32(field);
+
+    /// <summary>確かめた自動の処理の行（入れる順）。</summary>
+    private sealed record AutomationRows(IReadOnlyList<PortableRow> Requests, IReadOnlyList<PortableRow> Outcomes, IReadOnlyList<PortableRow> Stops);
+
+    /// <summary>
+    /// 自動の処理の行の確かめ（billing-automation.md 15.3。DB に触れない）。仕事は受付が書き出しにあり、患者と診療日が受付と同じで、受付ごとに1つ。
+    /// 終わりは仕事を指し、submitted・superseded は送信の組と合う。止まった記録は送信とその試行の番号を指す。確定と同時の送信（auto_on_finalize）の
+    /// 送信は、同じ受付の仕事の冪等キーで送ったもの。
+    /// </summary>
+    private static AutomationRows ValidateAutomation(
+        IPortableReader reader, int formatVersion, Dictionary<Guid, PortableRow> submissions, Dictionary<Guid, PortableRow> attempts,
+        Func<PortableRow, PortableEncounterFacts> encounterOf)
+    {
+        var requests = new Dictionary<Guid, PortableRow>();
+        var requestOfEncounter = new Dictionary<EncounterId, PortableRow>();
+        foreach (var row in reader.Rows(AutoSendRequest))
+        {
+            var facts = encounterOf(row);
+            if (row.Id<PatientId>("patientId") != facts.Patient)
+            {
+                throw row.Violation("patientId", "billing_link.encounter_mismatch");
+            }
+
+            if (row.Date("serviceDate") != facts.ServiceDate)
+            {
+                throw row.Violation("serviceDate", "billing_link.encounter_mismatch");
+            }
+
+            if (row.Text("owner") is not (Owners.Zero or Owners.ReceiptSystem))
+            {
+                throw row.Violation("owner", "value.invalid");
+            }
+
+            if (!requests.TryAdd(row.Uuid("id"), row))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            if (!requestOfEncounter.TryAdd(row.Id<EncounterId>("encounterId"), row))
+            {
+                throw row.Violation("encounterId", "value.duplicate");
+            }
+        }
+
+        // 中途データの送信（世代1）の冪等キー、受付ごと。
+        var firstMedicalData = submissions.Values
+            .Where(r => r.Text("kind") == MedicalData && r.Number32("generation") == 1)
+            .ToDictionary(r => r.Id<EncounterId>("encounterId"), r => r.Uuid("idempotencyKey"));
+
+        var outcomes = new List<PortableRow>();
+        var decided = new HashSet<Guid>();
+        foreach (var row in reader.Rows(AutoSendOutcome))
+        {
+            if (!requests.TryGetValue(row.Uuid("requestId"), out var request))
+            {
+                throw row.Violation("requestId", "reference.missing");
+            }
+
+            if (!decided.Add(row.Uuid("requestId")))
+            {
+                throw row.Violation("requestId", "value.duplicate");
+            }
+
+            var outcome = row.Text("outcome");
+            if (outcome is not (AutoSendOutcomes.Submitted or AutoSendOutcomes.Superseded or AutoSendOutcomes.Blocked or AutoSendOutcomes.Expired
+                or AutoSendOutcomes.Withdrawn or AutoSendOutcomes.Imported))
+            {
+                throw row.Violation("outcome", "value.invalid");
+            }
+
+            var blocked = outcome == AutoSendOutcomes.Blocked;
+            if (blocked == row.IsNull("blockedCode") || blocked == row.IsNull("blockedKind")
+                || (blocked && (row.Text("blockedKind") is not (VisitRegistration or MedicalData) || !StopCodePattern().IsMatch(row.Text("blockedCode")))))
+            {
+                throw row.Violation("blockedCode", "value.invalid");
+            }
+
+            // 終わりと送信の組（送っていない受付が「自動で送った」と出ると、職員が手で送らない。HZ-306・HZ-107）。
+            var sent = firstMedicalData.TryGetValue(request.Id<EncounterId>("encounterId"), out var key) ? key : (Guid?)null;
+            var matches = outcome switch
+            {
+                AutoSendOutcomes.Submitted => sent == request.Uuid("medicalDataIdempotencyKey"),
+                AutoSendOutcomes.Superseded => sent is { } other && other != request.Uuid("medicalDataIdempotencyKey"),
+                _ => true,
+            };
+            if (!matches)
+            {
+                throw row.Violation("outcome", AutoSendOutcomeMismatchRule);
+            }
+
+            outcomes.Add(row);
+        }
+
+        // 確定と同時の送信の送信は、同じ受付の仕事の、その種類の冪等キーで送ったもの（#434 の PM の記録の推奨2）。
+        if (formatVersion >= AutomationSinceVersion)
+        {
+            foreach (var submission in submissions.Values.Where(r => r.Text("requestedByKind") == BillingActorKinds.AutoOnFinalize))
+            {
+                var expected = !requestOfEncounter.TryGetValue(submission.Id<EncounterId>("encounterId"), out var request) ? (Guid?)null
+                    : submission.Text("kind") switch
+                    {
+                        VisitRegistration => request.Uuid("visitIdempotencyKey"),
+                        MedicalData => request.Uuid("medicalDataIdempotencyKey"),
+                        _ => null,
+                    };
+                if (expected != submission.Uuid("idempotencyKey"))
+                {
+                    throw submission.Violation("requestedByKind", AutoSubmissionWithoutRequestRule);
+                }
+            }
+        }
+
+        var attemptNumbers = attempts.Values.Select(a => (a.Uuid("submissionId"), a.Number32("attemptNumber"))).ToHashSet();
+        var stops = new List<PortableRow>();
+        var stopped = new HashSet<(Guid, int)>();
+        foreach (var row in reader.Rows(AutoResendStop))
+        {
+            var key = (row.Uuid("submissionId"), row.Number32("afterAttemptNumber"));
+            if (!submissions.ContainsKey(key.Item1))
+            {
+                throw row.Violation("submissionId", "reference.missing");
+            }
+
+            if (!attemptNumbers.Contains(key))
+            {
+                throw row.Violation("afterAttemptNumber", "reference.missing");
+            }
+
+            if (!StopCodePattern().IsMatch(row.Text("stopCode")))
+            {
+                throw row.Violation("stopCode", "value.invalid");
+            }
+
+            if (!stopped.Add(key))
+            {
+                throw row.Violation("afterAttemptNumber", "value.duplicate");
+            }
+
+            stops.Add(row);
+        }
+
+        return new AutomationRows([.. requests.Values], outcomes, stops);
+    }
+
+    [GeneratedRegex("^[a-z0-9-]{1,64}$", RegexOptions.CultureInvariant)]
+    private static partial Regex StopCodePattern();
+
+    /// <summary>
+    /// 自動の処理の行を入れ、取り込み先で自動の処理が二重に動かないための行を足す（billing-automation.md 15.3 の「取り込みが足す行」。
+    /// 監査は取り込みの記録に含め、行ごとには書かない）。
+    /// </summary>
+    private async Task InsertAutomationAsync(
+        AutomationRows automation, List<PortableRow> settings, Dictionary<Guid, PortableRow> submissions,
+        Dictionary<Guid, PortableRow> attempts, Dictionary<Guid, PortableRow> results, CancellationToken cancellationToken)
+    {
+        foreach (var row in automation.Requests)
+        {
+            await Exec("""
+                INSERT INTO billing_link.auto_send_request
+                  (tenant_id, id, encounter_id, patient_id, service_date, owner, visit_idempotency_key, medical_data_idempotency_key, detected_at)
+                VALUES (@tenant, @id, @encounter, @patient, @date, @owner, @visitKey, @dataKey, @at)
+                """, cancellationToken, ("id", row.Uuid("id")), ("encounter", row.Uuid("encounterId")), ("patient", row.Uuid("patientId")),
+                ("date", row.Date("serviceDate")), ("owner", row.Text("owner")), ("visitKey", row.Uuid("visitIdempotencyKey")),
+                ("dataKey", row.Uuid("medicalDataIdempotencyKey")), ("at", row.Timestamp("detectedAt")));
+        }
+
+        foreach (var row in automation.Outcomes)
+        {
+            await Exec("""
+                INSERT INTO billing_link.auto_send_outcome (tenant_id, request_id, outcome, blocked_code, blocked_kind, decided_at)
+                VALUES (@tenant, @request, @outcome, @code, @kind, @at)
+                """, cancellationToken, ("request", row.Uuid("requestId")), ("outcome", row.Text("outcome")), ("code", row.NullableText("blockedCode")),
+                ("kind", row.NullableText("blockedKind")), ("at", row.Timestamp("decidedAt")));
+        }
+
+        foreach (var row in automation.Stops)
+        {
+            await Exec("""
+                INSERT INTO billing_link.auto_resend_stop (tenant_id, submission_id, after_attempt_number, stop_code, stopped_at)
+                VALUES (@tenant, @submission, @number, @code, @at)
+                """, cancellationToken, ("submission", row.Uuid("submissionId")), ("number", row.Number32("afterAttemptNumber")),
+                ("code", row.Text("stopCode")), ("at", row.Timestamp("stoppedAt")));
+        }
+
+        // 1. 終わりのない仕事すべてに imported の終わり（decided_at は取り込みの DB の時刻＝列の既定値）。
+        var decided = automation.Outcomes.Select(o => o.Uuid("requestId")).ToHashSet();
+        foreach (var row in automation.Requests.Where(r => !decided.Contains(r.Uuid("id"))))
+        {
+            await Exec("INSERT INTO billing_link.auto_send_outcome (tenant_id, request_id, outcome) VALUES (@tenant, @request, 'imported')",
+                cancellationToken, ("request", row.Uuid("id")));
+        }
+
+        // 2. 取り込む設定の送信のきっかけが on_physician_finalize なら、いま診察終了で仕事のない受付すべてに、仕事と imported の終わり
+        //    （取り込み先の見つける段が、書き出しの直前に確定した受付を拾って送らないため）。
+        if (LatestSetting(settings, BillingLinkSettingKeys.SendTrigger) == SendTriggers.OnPhysicianFinalize)
+        {
+            var owner = LatestSetting(settings, BillingLinkSettingKeys.ReceiptVisitOwner) ?? Owners.Zero;
+            var withJob = automation.Requests.Select(r => r.Id<EncounterId>("encounterId")).ToHashSet();
+            foreach (var encounter in await encounterCheck.GetExaminationFinishedAsync(cancellationToken))
+            {
+                if (withJob.Contains(encounter.Encounter))
+                {
+                    continue;
+                }
+
+                var id = Guid.CreateVersion7();
+                await Exec("""
+                    INSERT INTO billing_link.auto_send_request
+                      (tenant_id, id, encounter_id, patient_id, service_date, owner, visit_idempotency_key, medical_data_idempotency_key)
+                    VALUES (@tenant, @id, @encounter, @patient, @date, @owner, @visitKey, @dataKey)
+                    """, cancellationToken, ("id", id), ("encounter", encounter.Encounter.Value), ("patient", encounter.Patient.Value),
+                    ("date", encounter.ServiceDate), ("owner", owner), ("visitKey", Guid.NewGuid()), ("dataKey", Guid.NewGuid()));
+                await Exec("INSERT INTO billing_link.auto_send_outcome (tenant_id, request_id, outcome) VALUES (@tenant, @request, 'imported')",
+                    cancellationToken, ("request", id));
+            }
+        }
+
+        // 3. 自動の送り直しの対象になりうる送信（その受付のその種類の最大の世代で、最後の試行の結果が「他端末使用中」、最後の試行の後に止まった記録がない）
+        //    すべてに、止まった記録 tenant-imported（24時間の条件は見ない）。
+        var stopped = automation.Stops.Select(r => (r.Uuid("submissionId"), r.Number32("afterAttemptNumber"))).ToHashSet();
+        var latest = submissions.Values
+            .GroupBy(r => (r.Id<EncounterId>("encounterId"), r.Text("kind")))
+            .Select(g => g.MaxBy(r => r.Number32("generation"))!);
+        foreach (var submission in latest)
+        {
+            var id = submission.Uuid("id");
+            var last = attempts.Values.Where(a => a.Uuid("submissionId") == id).MaxBy(a => a.Number32("attemptNumber"));
+            if (last is null || !results.TryGetValue(last.Uuid("id"), out var result) || result.Text("outcome") != "other_terminal_in_use"
+                || stopped.Contains((id, last.Number32("attemptNumber"))))
+            {
+                continue;
+            }
+
+            await Exec("""
+                INSERT INTO billing_link.auto_resend_stop (tenant_id, submission_id, after_attempt_number, stop_code) VALUES (@tenant, @submission, @number, @code)
+                """, cancellationToken, ("submission", id), ("number", last.Number32("attemptNumber")), ("code", TenantImportedStopCode));
+        }
+    }
+
+    /// <summary>取り込む設定のそのキーの最新の値（既定値に戻した記録・記録なしは null。値は ValidateSettingsAsync で確かめてある）。</summary>
+    private static string? LatestSetting(List<PortableRow> settings, string key) =>
+        settings.LastOrDefault(r => r.Text("key") == key)?.NullableText("value") is { } stored
+        && BillingLinkSettingRules.TryParseStored(key, stored, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    /// <summary>主体の種類（版4以下は staff。版5の値は取り込みの確かめ（Actor）で範囲を確かめてある）。</summary>
+    private static string KindOf(PortableRow row, string field, int formatVersion) =>
+        formatVersion >= AutomationSinceVersion ? row.Text(field) : BillingActorKinds.Staff;
+
 
     /// <summary>量（numeric(14,4)）。4桁の10進の文字列を、量の専用の型（Orders の DoseAmount と同じ範囲・桁）に読んでから入れる（14.4）。</summary>
     private static decimal? Amount(PortableRow row, string field)

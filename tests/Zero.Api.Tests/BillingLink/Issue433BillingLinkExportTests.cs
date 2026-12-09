@@ -686,7 +686,9 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         var otherIds = new List<string>();
         foreach (var (table, file, _, _) in BillingLinkExportCatalog.Tables.Where(x => x.File.Length > 0))
         {
-            var key = table.EndsWith("_attempt_result", StringComparison.Ordinal) ? "attempt_id" : table.Contains("drug_item", StringComparison.Ordinal) ? "submission_id" : "id";
+            var key = table.EndsWith("_attempt_result", StringComparison.Ordinal) ? "attempt_id"
+                : table.Contains("drug_item", StringComparison.Ordinal) || table.EndsWith("auto_resend_stop", StringComparison.Ordinal) ? "submission_id"
+                : table.EndsWith("auto_send_outcome", StringComparison.Ordinal) ? "request_id" : "id"; // 版5の2つの表は id の列を持たない（#434）
             otherIds.AddRange(await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", b.S.Tenant.Id)));
         }
 
@@ -785,6 +787,28 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
                related_encounter_id)
             VALUES {string.Join(",\n", items)};
             """, ("run", run), ("t", t), ("d", l.Today), ("by", by), ("e", encounter), ("p", patient));
+
+        // 形の版5の表（#434、billing-automation.md 15.3）：確定と同時の送信の仕事と終わり（submitted は中途データの世代1の鍵、blocked）、止まった送り直しの記録。
+        // 取り込みが足す行が出ない形にする（送信のきっかけは既定の staff_operation のまま。「他端末使用中」で終わった最新の世代には止まった記録を置く）。
+        await ExecAdminAsync("""
+            INSERT INTO billing_link.auto_send_request (tenant_id, id, encounter_id, patient_id, service_date, owner, visit_idempotency_key, medical_data_idempotency_key)
+            SELECT e.tenant_id, gen_random_uuid(), e.id, e.patient_id, e.service_date, 'zero', gen_random_uuid(),
+                   coalesce((SELECT s.idempotency_key FROM billing_link.submission s WHERE s.tenant_id = e.tenant_id AND s.encounter_id = e.id AND s.kind = 'medical_data' AND s.generation = 1), gen_random_uuid())
+            FROM reception.encounter e WHERE e.tenant_id = @t AND e.id IN (@submitted, @blocked);
+            INSERT INTO billing_link.auto_send_outcome (tenant_id, request_id, outcome, blocked_code, blocked_kind)
+            SELECT tenant_id, id, CASE WHEN encounter_id = @submitted THEN 'submitted' ELSE 'blocked' END,
+                   CASE WHEN encounter_id = @submitted THEN NULL ELSE 'medical-data-not-convertible' END,
+                   CASE WHEN encounter_id = @submitted THEN NULL ELSE 'medical_data' END
+            FROM billing_link.auto_send_request WHERE tenant_id = @t;
+            INSERT INTO billing_link.auto_resend_stop (tenant_id, submission_id, after_attempt_number, stop_code)
+            SELECT s.tenant_id, s.id, a.attempt_number, 'attempt-key-reused'
+            FROM billing_link.submission s
+            JOIN LATERAL (SELECT attempt_number, id FROM billing_link.submission_attempt WHERE tenant_id = s.tenant_id AND submission_id = s.id ORDER BY attempt_number DESC LIMIT 1) a ON true
+            JOIN billing_link.submission_attempt_result r ON r.tenant_id = s.tenant_id AND r.attempt_id = a.id AND r.outcome = 'other_terminal_in_use'
+            WHERE s.tenant_id = @t AND s.generation = (SELECT max(generation) FROM billing_link.submission x WHERE x.tenant_id = s.tenant_id AND x.encounter_id = s.encounter_id AND x.kind = s.kind);
+            INSERT INTO billing_link.auto_resend_stop (tenant_id, submission_id, after_attempt_number, stop_code)
+            VALUES (@t, @md1, 1, 'attempt-key-reused') ON CONFLICT DO NOTHING;
+            """, ("t", t), ("submitted", Guid.Parse(l.Accepted.EncounterId)), ("blocked", Guid.Parse(l.Unsent.EncounterId)), ("md1", Sub(l.MdGeneration1)));
     }
 
     private async Task<Guid> SubmissionOfAsync(string encounterId, string kind) =>

@@ -97,6 +97,31 @@ public interface IEncounterDirectory
     /// 結び付けの候補を示すため。billing-link-m3-ui.md 10節の1）。
     /// </summary>
     Task<IReadOnlyList<EncounterSummary>> ListOfPatientsOnDateAsync(IReadOnlyCollection<PatientId> patients, DateOnly serviceDate, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// いまの状態が「診察終了」で、診療日が <paramref name="serviceDate"/>、原因 record_finalized の「診察終了」への変化の時刻が <paramref name="since"/> 以後の受付（取消を除く）。
+    /// 件数の上限を置かず、当たる受付をすべて返す（並びは変化の時刻・受付IDの順）。会計連携の「医師の確定と同時の送信」の背景の処理が、確定を見つけるために読む
+    /// （docs/specs/billing-automation.md 8.1。確定のトランザクションには何も足さない）。
+    /// </summary>
+    Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly serviceDate, DateTimeOffset since, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 受付の遷移を書かせる主体（ADR-0038 決定4、docs/specs/billing-automation.md 8.2「受付の遷移の主体」）。職員（<see cref="Staff"/>）か、
+/// 職員のいない背景の処理（<see cref="System"/>）の2つだけ。呼ぶ側のモジュールの自動の種類は持ち込まない（どの自動の種類かは遷移の source_id から辿る）。
+/// </summary>
+public sealed record EncounterTransitionActor
+{
+    private EncounterTransitionActor(StaffId? staff) => StaffId = staff;
+
+    /// <summary>職員のとき、その職員。<see cref="System"/> のとき null。</summary>
+    public StaffId? StaffId { get; }
+
+    /// <summary>職員が書かせる遷移（今の要求の職員と同じでなければ口が拒む）。</summary>
+    public static EncounterTransitionActor Staff(StaffId staff) => new(staff);
+
+    /// <summary>職員のいない背景の処理が書かせる遷移（背景の処理の範囲の外では口が拒む）。</summary>
+    public static EncounterTransitionActor System { get; } = new((StaffId?)null);
 }
 
 /// <summary>
@@ -159,8 +184,11 @@ public interface IEncounterProgress
     /// 送信の操作による遷移：診察終了 → 会計待ち。既に会計待ちなら変えない。取消なら <see cref="EncounterTransitionResult.Cancelled"/>。
     /// 診察終了より前（受付済み・診察中）からは進めず <see cref="EncounterTransitionNotAllowedException"/>（送信の側が確定した記録を先に確かめるので、通常は起きない）。
     /// <paramref name="submissionId"/> は送信の操作のID（BillingLink の型を参照できないので素の Guid）。
+    /// <paramref name="actor"/> は送信の行に書いた主体と同じもの（ADR-0038 決定4）。<see cref="EncounterTransitionActor.Staff"/> は今の利用者の職員と同じとき、
+    /// <see cref="EncounterTransitionActor.System"/> は背景の処理の範囲（<see cref="Zero.Kernel.Tenancy.BackgroundExecution"/>）で職員がいないときだけ受け、
+    /// ほかは <see cref="InvalidOperationException"/>（不具合）。
     /// </summary>
-    Task<EncounterTransitionResult> BillingSubmittedAsync(LockedEncounter encounter, Guid submissionId, CancellationToken cancellationToken);
+    Task<EncounterTransitionResult> BillingSubmittedAsync(LockedEncounter encounter, Guid submissionId, EncounterTransitionActor actor, CancellationToken cancellationToken);
 }
 
 /// <summary>前のトランザクション（または別の作業の単位）で取った <see cref="LockedEncounter"/> を使おうとした（ロックが切れている）。</summary>
@@ -284,6 +312,18 @@ public enum BillingRejectionCategory
 }
 
 /// <summary>
+/// 「他端末使用中」の自動の送り直しの状態（docs/specs/billing-automation.md 9節）。<paramref name="State"/> は waiting・exhausted・stopped・off。
+/// <paramref name="NextAt"/> は waiting のときの次の時機、<paramref name="StopCode"/> は stopped のときの符号。
+/// </summary>
+public sealed record BillingAutomaticResend(string State, int Used, int Max, DateTimeOffset? NextAt, string? StopCode);
+
+/// <summary>
+/// 医師の確定と同時の送信の仕事の状態（docs/specs/billing-automation.md 9節）。<paramref name="State"/> は pending・submitted・superseded・blocked・expired・withdrawn・imported。
+/// 符号と種類は blocked のときだけ。
+/// </summary>
+public sealed record BillingAutomaticSend(string State, string? BlockedCode, string? BlockedKind);
+
+/// <summary>
 /// 受付一覧の1行の連携の状態（visit-flow.md 4.2節）。組み合わせの決まり（拒否のときだけ分類がある、照会が要るのは不明のときだけ、
 /// 前回届かなかった印は未送信のときだけ、同じ日・同じ診療科の2つ目の印は送信のない未送信のときだけ）は、生成をこの型の静的メソッドだけにして守る。
 /// </summary>
@@ -361,6 +401,21 @@ public sealed record BillingLinkStatusView
 
     /// <summary>中途データの状態でだけ：最大の世代の削除の状態（deleting・deleted・rejected・unknown・still_present・not_delivered。12.4）。削除がなければ null。</summary>
     public string? Deletion { get; private init; }
+
+    /// <summary>
+    /// 「他端末使用中」の自動の送り直しの状態（docs/specs/billing-automation.md 9節）。最後の試行が「他端末使用中」のときだけ値を持つ。
+    /// 来院・中途データのそれぞれの層に置く（送信ごとに決まる）。
+    /// </summary>
+    public BillingAutomaticResend? AutomaticResend { get; private init; }
+
+    /// <summary>医師の確定と同時の送信の仕事の状態（9節）。受付ごとに1つなので来院（外側）の層にだけ置き、中途データの層では常に null。</summary>
+    public BillingAutomaticSend? AutomaticSend { get; private init; }
+
+    /// <summary>自動の送り直しの状態を足した写し。</summary>
+    public BillingLinkStatusView WithAutomaticResend(BillingAutomaticResend? resend) => this with { AutomaticResend = resend };
+
+    /// <summary>確定と同時の送信の状態を足した写し。</summary>
+    public BillingLinkStatusView WithAutomaticSend(BillingAutomaticSend? send) => this with { AutomaticSend = send };
 
     /// <summary>印を足した写し。</summary>
     public BillingLinkStatusView WithChangedAfterSubmission(BillingChangedAfterSubmission? changed) => this with { ChangedAfterSubmission = changed };

@@ -15,12 +15,55 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
 
     private const string EncounterFile = "reception/encounter.ndjson";
 
+    /// <summary>版5で足した会計連携の自動の処理のファイル（#434、billing-automation.md 15.3）。</summary>
+    internal static readonly string[] AutomationFiles =
+        ["billing_link/auto_send_request.ndjson", "billing_link/auto_send_outcome.ndjson", "billing_link/auto_resend_stop.ndjson"];
+
+    /// <summary>版5で足した主体の種類の項目（ファイルごと）。</summary>
+    internal static readonly (string File, string Field)[] ActorKindFields =
+    [
+        ("reception/encounter_status_change.ndjson", "changedByKind"),
+        ("billing_link/submission.ndjson", "requestedByKind"),
+        ("billing_link/submission_attempt.ndjson", "startedByKind"),
+        ("billing_link/visit_link.ndjson", "linkedByKind"),
+        ("billing_link/awaiting_billing_mark.ndjson", "triedByKind"),
+        ("billing_link/reconciliation_run.ndjson", "initiator"),
+    ];
+
+    /// <summary>
+    /// 今の書き出しを、版4の形（自動の処理のファイルと目録の行、主体の種類の項目がない。#434 より前）に直す。職員の操作だけの場面で使う
+    /// （自動の主体の行を版4に直すと、職員の列が null の行が残り、版4の規則で拒まれる）。
+    /// </summary>
+    internal static void MakeVersion4(string folder)
+    {
+        foreach (var path in AutomationFiles)
+            File.Delete(Path.Combine(folder, path));
+        foreach (var (file, field) in ActorKindFields.Where(f => File.Exists(Path.Combine(folder, f.File))))
+        {
+            Rewrite(folder, file, rows =>
+            {
+                foreach (var row in rows)
+                    row.Remove(field);
+                return rows;
+            });
+        }
+
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 4;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => AutomationFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>
     /// 今の書き出しを、版3の形（会計連携の台帳のファイルと目録の行がない。#433 より前）に直す。版1・版2の試験は、版3から作る
     /// （版4の会計連携のファイルを残したまま古い版を名乗ると、知らない項目の種類として先に拒まれ、確かめたいことに届かないため）。
     /// </summary>
     internal static void MakeVersion3(string folder)
     {
+        MakeVersion4(folder);
         foreach (var path in BillingLinkExportCatalog.Keys.Keys)
             File.Delete(Path.Combine(folder, path));
         Directory.Delete(Path.Combine(folder, "billing_link"));
@@ -74,7 +117,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(4, (int?)ManifestOf(folder)["formatVersion"]);
+        Assert.Equal(5, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

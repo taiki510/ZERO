@@ -157,6 +157,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction BillingLinkReceiptVisitsListed = Define("billing_link.receipt_visits_listed", ChainKind.Audit);
     /// <summary>台帳とレセコンを照合した（#432、billing-link-m3.md 13.5）。行に出た ZERO の患者ごとに1行と、患者なしの1行。対象は照合の実行。</summary>
     public static readonly AuditAction BillingLinkReconciled = Define("billing_link.reconciled", ChainKind.Audit);
+    /// <summary>
+    /// 医師の確定と同時の送信の仕事を作った（#434、billing-automation.md 8.3 の2）。背景の処理が書くので操作した者は system。患者IDはその受付の患者。対象は仕事の行。
+    /// </summary>
+    public static readonly AuditAction BillingLinkAutoSendRequested = Define("billing_link.auto_send_requested", ChainKind.Audit, requiresPatient: true);
     /// <summary>照合の結果を開いた（#432、13.5）。行に出た ZERO の患者ごとに1行と、患者なしの1行。対象は照合の実行。</summary>
     public static readonly AuditAction BillingLinkReconciliationViewed = Define("billing_link.reconciliation_viewed", ChainKind.Audit);
     // 中途データ（#430、docs/specs/billing-medical-data.md 6.1・6.6）。患者IDは送信の行の患者。明細の中身（薬の名前・量）・相手の識別子は入れない。
@@ -363,6 +367,9 @@ public sealed class AuditTargetType
 
     /// <summary>台帳とレセコンの照合の実行（billing_link.reconciliation_run の行。#432）。</summary>
     public static readonly AuditTargetType ReconciliationRun = new("reconciliation_run");
+
+    /// <summary>医師の確定と同時の送信の仕事（billing_link.auto_send_request の行。#434）。</summary>
+    public static readonly AuditTargetType AutoSendRequest = new("auto_send_request");
 
     /// <summary>継続管理の台帳の登録（care.enrollment の行。#273）。</summary>
     public static readonly AuditTargetType CareEnrollment = new("care_enrollment");

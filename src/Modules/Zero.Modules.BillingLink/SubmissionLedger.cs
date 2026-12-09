@@ -75,7 +75,8 @@ internal sealed record CurrentLink(Guid LinkId, ExternalPatientNumber Number, Da
 /// </summary>
 internal sealed class SubmissionLedger(
     IUnitOfWork unitOfWork, ITenantContext tenant, BillingLinkOptions options, BillingLinkSettingStore settings, EncounterLedgerReader snapshots,
-    Zero.Modules.Records.IEncounterRecordFacts recordFacts, Zero.Modules.Orders.IEncounterPrescriptionFacts prescriptionFacts) : IEncounterBillingStatusSource
+    Zero.Modules.Records.IEncounterRecordFacts recordFacts, Zero.Modules.Orders.IEncounterPrescriptionFacts prescriptionFacts, BillingAutomationStore automation)
+    : IEncounterBillingStatusSource
 {
     private const string StatesSql = """
         WITH enc AS (
@@ -145,6 +146,14 @@ internal sealed class SubmissionLedger(
         var records = await recordFacts.GetManyAsync(ids, cancellationToken);
         var prescriptions = await prescriptionFacts.GetManyAsync(ids, cancellationToken);
         var statuses = encounters.DistinctBy(e => e.EncounterId).ToDictionary(e => e.EncounterId, e => e.Status);
+
+        // 自動の送り直し・確定と同時の送信の状態（billing-automation.md 9節）。台帳から決め、部品を呼ばない。
+        var automationSettings = await settings.ReadAutomationAsync(cancellationToken);
+        var busy = (await automation.BusyOfEncountersAsync(ids, cancellationToken)).ToDictionary(b => (b.Encounter, b.Kind));
+        var jobs = (await automation.JobsOfEncountersAsync(ids, cancellationToken)).ToDictionary(j => j.Encounter);
+        var dbNow = states[0].DbNow;
+        BillingAutomaticResend? ResendOf(EncounterId encounter, string kind) =>
+            busy.TryGetValue((encounter, kind), out var b) ? AutomaticResendOf(b, automationSettings, dbNow) : null;
         return states.ToDictionary(s => s.Encounter, s =>
         {
             var mode = s.SubmissionId is not null ? BillingLinkMode.Submission
@@ -152,13 +161,30 @@ internal sealed class SubmissionLedger(
                 : owner == Owners.ReceiptSystem ? BillingLinkMode.ReceiptVisitLink : BillingLinkMode.Submission;
             var ledger = ledgers[s.Encounter];
             var status = statuses[s.Encounter];
-            var md = medical[s.Encounter].WithDeletion(ledger.LatestMedicalData is { } latest ? ledger.DeletionStatus(latest) : null);
+            var md = medical[s.Encounter].WithDeletion(ledger.LatestMedicalData is { } latest ? ledger.DeletionStatus(latest) : null)
+                .WithAutomaticResend(ResendOf(s.Encounter, SubmissionKinds.MedicalData));
             return s.View.WithLink(mode, s.LinkOwner is not null).WithMedicalData(md)
+                .WithAutomaticResend(ResendOf(s.Encounter, SubmissionKinds.VisitRegistration))
+                .WithAutomaticSend(jobs.TryGetValue(s.Encounter, out var job) ? AutomaticSendOf(job) : null)
                 .WithChangedAfterSubmission(ledger.ChangedAfterSubmission(status, records[s.Encounter], prescriptions[s.Encounter]))
                 .WithReceiptVisitCancellation(ledger.ReceiptVisitCancellationNotice(status))
                 .WithVisitCancellation(ledger.CancellationStatus);
         });
     }
+
+    /// <summary>
+    /// 自動の送り直しの状態（9節）：止まった記録があれば stopped、回数が0なら off、使い切ったら exhausted、ほかは waiting（次の時機）。
+    /// 最後の試行が24時間より前なら、背景の処理は送り直さない（7.1）ので、待っているように見せず stopped（符号 busy-result-too-old）にする。
+    /// </summary>
+    internal static BillingAutomaticResend AutomaticResendOf(BusySubmission busy, AutomationSettings settings, DateTimeOffset dbNow) =>
+        busy.StopCode is { } code ? new("stopped", busy.Used, settings.ResendMax, null, code)
+        : settings.ResendMax == 0 ? new("off", busy.Used, 0, null, null)
+        : busy.Used >= settings.ResendMax ? new("exhausted", busy.Used, settings.ResendMax, null, null)
+        : busy.LastFinishedAt < dbNow - BillingAutomation.BusyResultLifetime ? new("stopped", busy.Used, settings.ResendMax, null, BillingAutomation.BusyResultTooOldCode)
+        : new("waiting", busy.Used, settings.ResendMax, busy.LastFinishedAt.AddSeconds(settings.ResendIntervalSeconds), null);
+
+    /// <summary>確定と同時の送信の状態（9節）：終わりがなければ pending。</summary>
+    internal static BillingAutomaticSend AutomaticSendOf(AutoSendJob job) => new(job.Outcome ?? "pending", job.BlockedCode, job.BlockedKind);
 
     /// <summary>中途データの状態の表示（「会計待ち」の印を足す）。</summary>
     internal static BillingLinkStatusView MedicalView(LedgerState state) => state.View.WithAwaitingBillingMark(state.AwaitingBillingMark ?? "not_tried");
@@ -338,15 +364,15 @@ internal sealed class SubmissionLedger(
     }
 
     /// <summary>送信の行を足し、足した行の医療機関（行単位のセキュリティの内側で入った値）を返す。</summary>
-    public async Task<TenantId> InsertSubmissionAsync(SubmissionContent content, Guid patientLinkId, StaffId requestedBy, int recordChangeCount, CancellationToken ct)
+    public async Task<TenantId> InsertSubmissionAsync(SubmissionContent content, Guid patientLinkId, BillingActor requestedBy, int recordChangeCount, CancellationToken ct)
     {
         var links = content.Links ?? throw new InvalidOperationException("M3 の来院の送信は受付時刻・医師コード・対応の記録を持ちます。");
         await using var command = await CommandAsync("""
             INSERT INTO billing_link.submission
-              (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, patient_link_id,
+              (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, requested_by_kind, patient_link_id,
                external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
                visit_time, physician_link_id, department_link_id, department_id, owner, record_change_count)
-            VALUES (@id, @t, @e, @p, 'visit_registration', 1, @k, @by, @link, @n, @d, @c, @phys, @pcode, @vk, @count,
+            VALUES (@id, @t, @e, @p, 'visit_registration', 1, @k, @by, @byKind, @link, @n, @d, @c, @phys, @pcode, @vk, @count,
                     @vt, @plink, @dlink, @dept, @owner, @changes)
             RETURNING tenant_id
             """, ct);
@@ -360,7 +386,8 @@ internal sealed class SubmissionLedger(
         command.Parameters.AddWithValue("e", content.Encounter.Value);
         command.Parameters.AddWithValue("p", content.Patient.Value);
         command.Parameters.AddWithValue("k", content.IdempotencyKey);
-        command.Parameters.AddWithValue("by", requestedBy.Value);
+        command.Parameters.Add(new NpgsqlParameter("by", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = requestedBy.DbStaff });
+        command.Parameters.AddWithValue("byKind", requestedBy.Kind);
         command.Parameters.AddWithValue("link", patientLinkId);
         command.Parameters.AddWithValue("n", content.Number.Value);
         command.Parameters.AddWithValue("d", content.ServiceDate);
@@ -385,13 +412,35 @@ internal sealed class SubmissionLedger(
         return await reader.ReadAsync(ct) ? new KeyedAttempt(SubmissionAttemptId.From(reader.GetGuid(0)), reader.GetInt32(1), reader.GetString(2)) : null;
     }
 
+    /// <summary>
+    /// その受付のその種類の最大の世代の送信と、その最後の試行の番号・結果（自動の送り直しの前提の確かめ直し。billing-automation.md 7.2）。送信がなければ null。
+    /// </summary>
+    public async Task<(BillingSubmissionId Submission, int AttemptNumber, string? Outcome)?> LatestOfKindAsync(EncounterId encounter, string kind, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            SELECT s.id, a.attempt_number, r.outcome
+            FROM billing_link.submission s
+            LEFT JOIN LATERAL (SELECT a.id, a.attempt_number FROM billing_link.submission_attempt a
+                               WHERE a.tenant_id = @t AND a.submission_id = s.id ORDER BY a.attempt_number DESC LIMIT 1) a ON true
+            LEFT JOIN billing_link.submission_attempt_result r ON r.tenant_id = @t AND r.attempt_id = a.id
+            WHERE s.tenant_id = @t AND s.encounter_id = @e AND s.kind = @k
+            ORDER BY s.generation DESC LIMIT 1
+            """, ct);
+        command.Parameters.AddWithValue("e", encounter.Value);
+        command.Parameters.AddWithValue("k", kind);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? (BillingSubmissionId.From(reader.GetGuid(0)), reader.IsDBNull(1) ? 0 : reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2))
+            : null;
+    }
+
     /// <summary>試行を足す（番号は最大 + 1。受付の行のロックの下で呼ぶ）。開始の時刻は DB の clock_timestamp()（billing-link.md 3.4）。</summary>
-    public async Task<(SubmissionAttemptId Id, int Number)> InsertAttemptAsync(BillingSubmissionId submission, string mode, Guid attemptKey, StaffId startedBy, CancellationToken ct)
+    public async Task<(SubmissionAttemptId Id, int Number)> InsertAttemptAsync(BillingSubmissionId submission, string mode, Guid attemptKey, BillingActor startedBy, CancellationToken ct)
     {
         var id = SubmissionAttemptId.New();
         await using var command = await CommandAsync("""
-            INSERT INTO billing_link.submission_attempt (id, tenant_id, submission_id, attempt_number, mode, attempt_key, started_by, submission_kind)
-            SELECT @id, @t, @s, coalesce(max(attempt_number), 0) + 1, @m, @k, @by,
+            INSERT INTO billing_link.submission_attempt (id, tenant_id, submission_id, attempt_number, mode, attempt_key, started_by, started_by_kind, submission_kind)
+            SELECT @id, @t, @s, coalesce(max(attempt_number), 0) + 1, @m, @k, @by, @byKind,
                    (SELECT kind FROM billing_link.submission WHERE tenant_id = @t AND id = @s)
             FROM billing_link.submission_attempt WHERE tenant_id = @t AND submission_id = @s
             RETURNING attempt_number
@@ -400,7 +449,8 @@ internal sealed class SubmissionLedger(
         command.Parameters.AddWithValue("s", submission.Value);
         command.Parameters.AddWithValue("m", mode);
         command.Parameters.AddWithValue("k", attemptKey);
-        command.Parameters.AddWithValue("by", startedBy.Value);
+        command.Parameters.Add(new NpgsqlParameter("by", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = startedBy.DbStaff });
+        command.Parameters.AddWithValue("byKind", startedBy.Kind);
         var number = (int)(await command.ExecuteScalarAsync(ct))!;
         return (id, number);
     }
@@ -603,19 +653,20 @@ internal sealed class SubmissionLedger(
     /// <summary>
     /// owner = zero の結び付けを足す（受理か一致した照会の結果と同じトランザクション。billing-link-m3.md 4.1）。患者・患者の対応・診療日・診療科は送信の行の値。
     /// </summary>
-    public async Task InsertZeroVisitLinkAsync(BillingSubmissionId submission, SubmissionAttemptId attempt, string externalVisitRef, StaffId linkedBy, CancellationToken ct)
+    public async Task InsertZeroVisitLinkAsync(BillingSubmissionId submission, SubmissionAttemptId attempt, string externalVisitRef, BillingActor linkedBy, CancellationToken ct)
     {
         await using var command = await CommandAsync("""
             INSERT INTO billing_link.visit_link (id, tenant_id, encounter_id, patient_id, patient_link_id, external_patient_number, service_date,
-              receipt_department_code, external_visit_ref, owner, source_attempt_id, source_attempt_kind, linked_by)
+              receipt_department_code, external_visit_ref, owner, source_attempt_id, source_attempt_kind, linked_by, linked_by_kind)
             SELECT @id, s.tenant_id, s.encounter_id, s.patient_id, s.patient_link_id, s.external_patient_number, s.service_date, s.department_code, @r, 'zero', @a,
-                   'visit_registration', @by
+                   'visit_registration', @by, @byKind
             FROM billing_link.submission s WHERE s.tenant_id = @t AND s.id = @s AND s.kind = 'visit_registration'
             """, ct);
         command.Parameters.AddWithValue("id", Guid.NewGuid());
         command.Parameters.AddWithValue("r", externalVisitRef);
         command.Parameters.AddWithValue("a", attempt.Value);
-        command.Parameters.AddWithValue("by", linkedBy.Value);
+        command.Parameters.Add(new NpgsqlParameter("by", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = linkedBy.DbStaff });
+        command.Parameters.AddWithValue("byKind", linkedBy.Kind);
         command.Parameters.AddWithValue("s", submission.Value);
         if (await command.ExecuteNonQueryAsync(ct) != 1)
         {
@@ -631,8 +682,8 @@ internal sealed class SubmissionLedger(
         var id = Guid.NewGuid();
         await using var command = await CommandAsync("""
             INSERT INTO billing_link.visit_link (id, tenant_id, encounter_id, patient_id, patient_link_id, external_patient_number, service_date,
-              receipt_department_code, external_visit_ref, owner, source_attempt_id, linked_by)
-            VALUES (@id, @t, @e, @p, @l, @n, @d, @c, @r, 'receipt_system', NULL, @by)
+              receipt_department_code, external_visit_ref, owner, source_attempt_id, linked_by, linked_by_kind)
+            VALUES (@id, @t, @e, @p, @l, @n, @d, @c, @r, 'receipt_system', NULL, @by, 'staff')
             """, ct);
         command.Parameters.AddWithValue("id", id);
         command.Parameters.AddWithValue("e", encounter.Value);
@@ -648,14 +699,14 @@ internal sealed class SubmissionLedger(
     }
 
     /// <summary>受付の結び付け（画面B に出す中身。billing-link-m3-ui.md 6.2・10節の2）。なければ null。</summary>
-    public async Task<(string ExternalVisitRef, string Owner, DateTimeOffset LinkedAt, StaffId LinkedBy)?> FindVisitLinkAsync(EncounterId encounter, CancellationToken ct)
+    public async Task<(string ExternalVisitRef, string Owner, DateTimeOffset LinkedAt, StaffId? LinkedBy, string LinkedByKind)?> FindVisitLinkAsync(EncounterId encounter, CancellationToken ct)
     {
         await using var command = await CommandAsync(
-            "SELECT external_visit_ref, owner, linked_at, linked_by FROM billing_link.visit_link WHERE tenant_id = @t AND encounter_id = @e", ct);
+            "SELECT external_visit_ref, owner, linked_at, linked_by, linked_by_kind FROM billing_link.visit_link WHERE tenant_id = @t AND encounter_id = @e", ct);
         command.Parameters.AddWithValue("e", encounter.Value);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
-            ? (reader.GetString(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2), StaffId.From(reader.GetGuid(3)))
+            ? (reader.GetString(0), reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2), reader.IsDBNull(3) ? null : StaffId.From(reader.GetGuid(3)), reader.GetString(4))
             : null;
     }
 

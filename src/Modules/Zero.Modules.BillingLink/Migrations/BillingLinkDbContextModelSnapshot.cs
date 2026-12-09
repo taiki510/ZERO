@@ -114,9 +114,14 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("started_at");
 
-                    b.Property<Guid>("StartedBy")
+                    b.Property<Guid?>("StartedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("started_by");
+
+                    b.Property<string>("StartedByKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("started_by_kind");
 
                     b.Property<Guid>("SubmissionId")
                         .HasColumnType("uuid")
@@ -149,6 +154,10 @@ namespace Zero.Modules.BillingLink.Migrations
                             t.HasCheckConstraint("ck_submission_attempt_mode", "mode IN ('send','inquire')");
 
                             t.HasCheckConstraint("ck_submission_attempt_number", "attempt_number >= 1");
+
+                            t.HasCheckConstraint("ck_submission_attempt_started_by", "(started_by_kind = 'staff') = (started_by IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_submission_attempt_started_by_kind", "started_by_kind IN ('staff','auto_on_finalize','auto_terminal_busy_resend') AND (started_by_kind <> 'auto_terminal_busy_resend' OR (mode = 'send' AND attempt_number >= 2))");
                         });
                 });
 
@@ -605,9 +614,14 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("requested_at");
 
-                    b.Property<Guid>("RequestedBy")
+                    b.Property<Guid?>("RequestedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("requested_by");
+
+                    b.Property<string>("RequestedByKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("requested_by_kind");
 
                     b.Property<DateOnly>("ServiceDate")
                         .HasColumnType("date")
@@ -686,6 +700,10 @@ namespace Zero.Modules.BillingLink.Migrations
 
                             t.HasCheckConstraint("ck_submission_physician_code", "physician_code IS NULL OR physician_code ~ '^[0-9A-Za-z]{1,20}$'");
 
+                            t.HasCheckConstraint("ck_submission_requested_by", "(requested_by_kind = 'staff') = (requested_by IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_submission_requested_by_kind", "requested_by_kind IN ('staff','auto_on_finalize')");
+
                             t.HasCheckConstraint("ck_submission_visit_kind", "visit_kind IN ('first','return')");
                         });
                 });
@@ -714,9 +732,14 @@ namespace Zero.Modules.BillingLink.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("linked_at");
 
-                    b.Property<Guid>("LinkedBy")
+                    b.Property<Guid?>("LinkedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("linked_by");
+
+                    b.Property<string>("LinkedByKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("linked_by_kind");
 
                     b.Property<string>("Owner")
                         .IsRequired()
@@ -768,6 +791,10 @@ namespace Zero.Modules.BillingLink.Migrations
                     b.ToTable("visit_link", "billing_link", t =>
                         {
                             t.HasCheckConstraint("ck_visit_link_department", "receipt_department_code ~ '^[0-9A-Za-z]{1,10}$'");
+
+                            t.HasCheckConstraint("ck_visit_link_linked_by", "(linked_by_kind = 'staff') = (linked_by IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_visit_link_linked_by_kind", "linked_by_kind IN ('staff','auto_on_finalize','auto_terminal_busy_resend') AND (linked_by_kind = 'staff' OR owner = 'zero')");
 
                             t.HasCheckConstraint("ck_visit_link_owner", "owner IN ('zero','receipt_system')");
 

@@ -57,6 +57,8 @@ public sealed class ZeroApiFactory : WebApplicationFactory<Program>, IAsyncLifet
         // ログインの接続元の記録の片付け（#188）を背後で動かさない。試験の止まった時計と DB の now() が食い違うため（#188 のコメントの推奨3）。
         // 片付けを確かめる試験は、片付けの口を直接呼ぶ。
         builder.UseSetting("Zero:LoginSourceCleanup:Enabled", "false");
+        // 会計連携の背景の処理（#434）も背後で動かさない（同じ理由。billing-automation.md 3節）。確かめる試験は医療機関ごとの一回りを直接呼ぶ。
+        builder.UseSetting("BillingLink:Automation:Enabled", "false");
         // 会計連携の部品は模擬の相手（visit-flow.md 7.4。設定がなければ起動を止める）。
         builder.UseSetting("BillingLink:Adapter", "mock");
     }

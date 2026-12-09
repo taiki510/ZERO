@@ -2,7 +2,7 @@ namespace Zero.Api.Tests.TenantExport;
 
 /// <summary>
 /// 会計連携の項目の種類ごとの項目（JSON の名前）と、表の割り当て（#433、docs/specs/tenant-export.md 14.4）。設計メモの表を試験のデータとして書き写したもの
-/// （実装の定数は読まない）。書き出しの形の試験（TenantExportRoundTripTests）と、会計連携の往復の試験（Issue433BillingLinkExportTests）が使う。
+/// （実装の定数は読まない。形の版5の項目は billing-automation.md 15.3 から。visit_link・awaiting_billing_mark の主体の種類は #434 の実装で足した列）。書き出しの形の試験（TenantExportRoundTripTests）と、会計連携の往復の試験（Issue433BillingLinkExportTests）が使う。
 /// </summary>
 internal static class BillingLinkExportCatalog
 {
@@ -16,9 +16,9 @@ internal static class BillingLinkExportCatalog
             "id", "encounterId", "patientId", "kind", "generation", "idempotencyKey", "requestedAt", "requestedBy", "patientLinkId", "externalPatientNumber", "serviceDate",
             "departmentCode", "departmentId", "departmentLinkId", "attendingPhysician", "physicianCode", "physicianLinkId", "visitKind", "visitTime", "owner",
             "finalizedRecordCount", "recordChangeCount", "visitLinkId", "drugItemCount", "diseaseItemCount", "targetSubmissionId", "targetKind", "previousGenerationId",
-            "cancellationReason",
+            "cancellationReason", "requestedByKind",
         ],
-        ["billing_link/submission_attempt.ndjson"] = ["id", "submissionId", "submissionKind", "attemptNumber", "mode", "attemptKey", "startedAt", "startedBy"],
+        ["billing_link/submission_attempt.ndjson"] = ["id", "submissionId", "submissionKind", "attemptNumber", "mode", "attemptKey", "startedAt", "startedBy", "startedByKind"],
         ["billing_link/submission_attempt_result.ndjson"] =
             ["attemptId", "submissionKind", "mode", "outcome", "externalVisitRef", "externalDataRef", "errorCode", "unknownCause", "differentItems", "partialRegistered", "finishedAt"],
         ["billing_link/submission_drug_item.ndjson"] =
@@ -30,16 +30,16 @@ internal static class BillingLinkExportCatalog
         ["billing_link/visit_link.ndjson"] =
         [
             "id", "encounterId", "patientId", "patientLinkId", "externalPatientNumber", "serviceDate", "receiptDepartmentCode", "externalVisitRef", "owner",
-            "sourceAttemptId", "sourceAttemptKind", "linkedAt", "linkedBy",
+            "sourceAttemptId", "sourceAttemptKind", "linkedAt", "linkedBy", "linkedByKind",
         ],
-        ["billing_link/awaiting_billing_mark.ndjson"] = ["id", "submissionId", "submissionKind", "visitLinkId", "outcome", "errorCode", "triedAt", "triedBy"],
+        ["billing_link/awaiting_billing_mark.ndjson"] = ["id", "submissionId", "submissionKind", "visitLinkId", "outcome", "errorCode", "triedAt", "triedBy", "triedByKind"],
         ["billing_link/manual_resolution.ndjson"] =
         [
             "id", "seq", "encounterId", "patientId", "kind", "submissionId", "visitLinkId", "recordChangeCount", "prescriptionVersions", "diseaseVersions", "note",
             "idempotencyKey", "resolvedAt", "resolvedBy",
         ],
         ["billing_link/setting_change.ndjson"] = ["id", "key", "revision", "oldValue", "value", "reason", "changedBy", "changedAt"],
-        ["billing_link/reconciliation_run.ndjson"] = ["id", "serviceDate", "owner", "outcome", "unknownCause", "itemCount", "reconciledAt", "reconciledBy"],
+        ["billing_link/reconciliation_run.ndjson"] = ["id", "serviceDate", "owner", "outcome", "unknownCause", "itemCount", "reconciledAt", "reconciledBy", "initiator"],
         ["billing_link/reconciliation_item.ndjson"] =
         [
             "id", "runId", "seq", "kind", "encounterId", "patientId", "submissionId", "visitLinkId", "externalVisitRef", "zeroVisitState", "zeroEncounterCancelled",
@@ -47,6 +47,12 @@ internal static class BillingLinkExportCatalog
             "relatedEncounterId",
         ],
         ["billing_link/receipt_visit_list_view.ndjson"] = ["id", "serviceDate", "patientFilterId", "shownPatientCount", "unmatchedRowCount", "viewedAt", "viewedBy"],
+
+        // 形の版5（#434、billing-automation.md 15.3）。主体の種類の項目は上の各行の末尾に足した。
+        ["billing_link/auto_send_request.ndjson"] =
+            ["id", "encounterId", "patientId", "serviceDate", "owner", "visitIdempotencyKey", "medicalDataIdempotencyKey", "detectedAt"],
+        ["billing_link/auto_send_outcome.ndjson"] = ["requestId", "outcome", "blockedCode", "blockedKind", "decidedAt"],
+        ["billing_link/auto_resend_stop.ndjson"] = ["submissionId", "afterAttemptNumber", "stopCode", "stoppedAt"],
     };
 
     /// <summary>
@@ -73,5 +79,8 @@ internal static class BillingLinkExportCatalog
         ("billing_link.reconciliation_run", "billing_link/reconciliation_run.ndjson", [], false),
         ("billing_link.reconciliation_item", "billing_link/reconciliation_item.ndjson", [], false),
         ("billing_link.receipt_visit_list_view", "billing_link/receipt_visit_list_view.ndjson", [], false),
+        ("billing_link.auto_send_request", "billing_link/auto_send_request.ndjson", [], false),
+        ("billing_link.auto_send_outcome", "billing_link/auto_send_outcome.ndjson", [], false),
+        ("billing_link.auto_resend_stop", "billing_link/auto_resend_stop.ndjson", [], false),
     ];
 }

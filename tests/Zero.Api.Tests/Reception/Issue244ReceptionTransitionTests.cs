@@ -61,8 +61,18 @@ public sealed class Issue244ReceptionTransitionTests : ReceptionTestBase
                 await unit.BeginAsync(ct); // 別のトランザクション
             }
 
-            var method = op == "billing-submitted" ? "BillingSubmittedAsync" : "RecordFinalizedAsync";
-            var result = await CallAsync(progress, progressType, method, locked, sourceId, ct);
+            object? result;
+            if (op == "billing-submitted")
+            {
+                // #434 で送信による遷移は主体を引数で受ける（billing-automation.md 8.2）。職員の要求の中なので、ログインした職員を主体にする。
+                var staff = http.RequestServices.GetRequiredService<Zero.Kernel.Tenancy.ICurrentUser>().StaffId;
+                var actor = ReceptionType("EncounterTransitionActor").GetMethod("Staff")!.Invoke(null, [staff!.Value]);
+                result = await CallAsync(progress, progressType, "BillingSubmittedAsync", locked, sourceId, actor, ct);
+            }
+            else
+            {
+                result = await CallAsync(progress, progressType, "RecordFinalizedAsync", locked, sourceId, ct);
+            }
             await unit.CommitAsync(ct);
             return Results.Ok(new { threw = false, result = result?.ToString() });
         }

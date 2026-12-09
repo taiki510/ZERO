@@ -15,7 +15,7 @@ namespace Zero.Modules.Reception;
 /// 時刻は DB の now()（トランザクションの開始の時刻）から取り、端末やアプリの時計を使わない（visit-flow.md 5節）。
 /// </summary>
 internal sealed class EncounterStore(
-    ReceptionDbContext db, IUnitOfWork unitOfWork, ICurrentUser user, ITenantContext tenant, IAuditRecorder recorder, ILogger<EncounterStore> logger)
+    ReceptionDbContext db, IUnitOfWork unitOfWork, ICurrentUser user, ITenantContext tenant, IAuditRecorder recorder, BackgroundExecution background, ILogger<EncounterStore> logger)
     : IEncounterProgress, IEncounterDirectory, IPatientVisitInfo, IDepartmentDirectory
 {
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
@@ -122,13 +122,43 @@ internal sealed class EncounterStore(
     }
 
     public Task<EncounterTransitionResult> RecordFinalizedAsync(LockedEncounter encounter, Guid recordVersionId, CancellationToken cancellationToken) =>
-        ProgressAsync(encounter, recordVersionId, Causes.RecordFinalized, cancellationToken);
+        ProgressAsync(encounter, recordVersionId, Causes.RecordFinalized, null, cancellationToken);
 
-    public Task<EncounterTransitionResult> BillingSubmittedAsync(LockedEncounter encounter, Guid submissionId, CancellationToken cancellationToken) =>
-        ProgressAsync(encounter, submissionId, Causes.BillingSubmitted, cancellationToken);
-
-    private async Task<EncounterTransitionResult> ProgressAsync(LockedEncounter encounter, Guid source, string cause, CancellationToken ct)
+    public Task<EncounterTransitionResult> BillingSubmittedAsync(LockedEncounter encounter, Guid submissionId, EncounterTransitionActor actor, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(actor);
+        return ProgressAsync(encounter, submissionId, Causes.BillingSubmitted, actor, cancellationToken);
+    }
+
+    /// <summary>
+    /// 遷移を書かせる主体を、今の範囲と照らして確かめる（ADR-0038 決定4、billing-automation.md 8.2）。職員の要求の中で system と書く道、
+    /// 背景の処理が職員として書く道を作らない。食い違いは不具合なので例外にする。
+    /// </summary>
+    private void EnsureActorMatchesScope(EncounterTransitionActor actor)
+    {
+        if (actor.StaffId is { } staff)
+        {
+            if (background.IsActive || user.StaffId != staff)
+            {
+                throw new InvalidOperationException("遷移の主体の職員が、今の利用者の職員と違います。");
+            }
+
+            return;
+        }
+
+        if (!background.IsActive || user.IsAuthenticated || user.StaffId is not null)
+        {
+            throw new InvalidOperationException("背景の処理の範囲の外で、職員のいない遷移を書こうとしました。");
+        }
+    }
+
+    private async Task<EncounterTransitionResult> ProgressAsync(LockedEncounter encounter, Guid source, string cause, EncounterTransitionActor? actor, CancellationToken ct)
+    {
+        if (actor is not null)
+        {
+            EnsureActorMatchesScope(actor);
+        }
+
         ArgumentNullException.ThrowIfNull(encounter);
         if (source == Guid.Empty)
         {
@@ -160,7 +190,7 @@ internal sealed class EncounterStore(
             throw new EncounterTransitionNotAllowedException("診察終了より前の受付は、送信で会計待ちに進めません。");
         }
 
-        await TransitionAsync(encounter.EncounterId, encounter.PatientId, state, target, cause, null, source, ct);
+        await TransitionAsync(encounter.EncounterId, encounter.PatientId, state, target, cause, null, source, ct, actor);
         if (cause == Causes.RecordFinalized)
         {
             await FulfilAppointmentAsync(encounter.EncounterId, ct);
@@ -240,8 +270,11 @@ internal sealed class EncounterStore(
     /// 1行も変わらなければ不具合として例外にする（ロックを取っているので通常は起きない）。監査は取消のときは積まない（呼ぶ側が積む）。
     /// </summary>
     public async Task<StatusChangeRow> TransitionAsync(
-        EncounterId encounter, PatientId patient, StateRow state, EncounterStatus to, string cause, string? reason, Guid? source, CancellationToken ct)
+        EncounterId encounter, PatientId patient, StateRow state, EncounterStatus to, string cause, string? reason, Guid? source, CancellationToken ct,
+        EncounterTransitionActor? actor = null)
     {
+        // 主体を渡さない遷移（受付・診察の開始・記録の確定・取消）は今の職員（ADR-0038 決定4 の範囲の外）。
+        var changedBy = actor is null ? CurrentStaff : actor.StaffId;
         var change = new StatusChangeRow
         {
             Id = Guid.NewGuid(),
@@ -252,7 +285,8 @@ internal sealed class EncounterStore(
             Cause = cause,
             Reason = reason,
             SourceId = source,
-            ChangedBy = CurrentStaff,
+            ChangedBy = changedBy,
+            ChangedByKind = changedBy is null ? "system" : "staff",
         };
         db.StatusChanges.Add(change);
         await db.SaveChangesAsync(ct);
@@ -324,6 +358,24 @@ internal sealed class EncounterStore(
                           join d in db.Departments.AsNoTracking() on e.DepartmentId equals d.Id
                           where e.ServiceDate == serviceDate && ids.Contains(e.PatientId) && s.Status != EncounterStatusCodes.Cancelled
                           orderby e.AcceptedAt, e.Id
+                          select new { e, s.Status, d.Code, d.Name }).ToListAsync(cancellationToken);
+        return [.. rows.Select(row => new EncounterSummary(row.e.Id, row.e.PatientId, row.e.ServiceDate, row.e.AcceptedAt, row.e.DepartmentId, row.Code, row.Name,
+            row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId))];
+    }
+
+    public async Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly serviceDate, DateTimeOffset since, CancellationToken cancellationToken)
+    {
+        since = since.ToUniversalTime(); // Npgsql は timestamptz に UTC の値だけを書ける
+        await unitOfWork.BeginAsync(cancellationToken);
+        var rows = await (from e in db.Encounters.AsNoTracking()
+                          join s in db.States.AsNoTracking() on e.Id equals s.EncounterId
+                          join d in db.Departments.AsNoTracking() on e.DepartmentId equals d.Id
+                          where e.ServiceDate == serviceDate && s.Status == EncounterStatusCodes.ExaminationFinished
+                          let finalizedAt = db.StatusChanges.Where(c => c.EncounterId == e.Id && c.Cause == Causes.RecordFinalized
+                                                                         && c.ToStatus == EncounterStatusCodes.ExaminationFinished)
+                                                            .Max(c => (DateTimeOffset?)c.ChangedAt)
+                          where finalizedAt != null && finalizedAt >= since
+                          orderby finalizedAt, e.Id
                           select new { e, s.Status, d.Code, d.Name }).ToListAsync(cancellationToken);
         return [.. rows.Select(row => new EncounterSummary(row.e.Id, row.e.PatientId, row.e.ServiceDate, row.e.AcceptedAt, row.e.DepartmentId, row.Code, row.Name,
             row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId))];
