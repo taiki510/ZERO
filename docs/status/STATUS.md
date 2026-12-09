@@ -1,4 +1,4 @@
-最終更新：2026-12-09 873周（#491 の直し e67cbf2 がプッシュされ、qa・code・security・clinical-safety の再確認を起動。CI待ち）
+最終更新：2026-12-09 874周（#491：security・clinical-safety が e67cbf2 を承認。qa・code の再確認待ち）
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -14,7 +14,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 
 ## 進行中
 
-- #434（段3・H1、A、BL-8）：PR #491。code・security・clinical-safety は承認。qa の動作確認が要修正（DbNowAsync の InvalidCastException で背景処理が毎回止まる）→ 直し e67cbf2 済み。再確認4件（qa・code・security・clinical-safety）を起動済み（873周）。承認とCIがそろったら gate-change-approved を付けて取り込む。移行手順は #490（本番前）
+- #434（段3・H1、A、BL-8）：PR #491。code・security・clinical-safety は承認。qa の動作確認が要修正（DbNowAsync の InvalidCastException で背景処理が毎回止まる）→ 直し e67cbf2 済み。再確認：security・clinical-safety は承認済み、qa・code は実行中（874周）。code・qa の承認とCIがそろったら gate-change-approved を付けて取り込む。移行手順は #490（本番前）
 - PR #486（#434 の受入テスト）：実装の上に作るまで取り込まない（Pending 試験でCIが落ちるのは想定内）
 - PR #144（#142）：下書き。オーナーが取り込みを止めている。触らない
 - 作業コピーの残りは `git worktree list` 参照。消す操作が自動の判定に止められたものはそのまま残す
