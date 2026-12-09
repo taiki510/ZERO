@@ -118,13 +118,16 @@ function renderTab() {
 describe.skipIf(PENDING)('#89 帯2のアレルギーの表示（13.3節）', () => {
   it('REQ-205-5：患者を開くと、読み込み中は「読み込んでいます…」を出し、前の内容も空も出さない', async () => {
     let release: (r: Response) => void = () => undefined
-    fakeServer([taro], () => new Promise<Response>((resolve) => (release = resolve)))
+    let started = false
+    fakeServer([taro], () => new Promise<Response>((resolve) => ((release = resolve), (started = true))))
     renderTab()
     await openByNumber('12340', /基本情報：試験　太郎/)
 
     expect(banner().textContent).toContain('アレルギー：読み込んでいます…')
     expect(banner().textContent).not.toContain('なし')
     expect(banner().textContent).not.toContain('未確認')
+    // 読み込みは effect の中で始まる。始まる前に release を呼ぶと何も起きず、後の waitFor が時間切れになる（#501）。
+    await waitFor(() => expect(started).toBe(true))
     await act(async () => release(json(allergyBody('p-1', 'present'))))
     await waitFor(() => expect(banner().textContent).toContain('アレルギー：あり（薬）'))
   })
@@ -177,7 +180,8 @@ describe.skipIf(PENDING)('#89 遅れて届いた応答を捨てる（HZ-006・HZ
 
   it('REQ-205-5：患者を切り替えたら、前の患者のアレルギーの表示を1瞬も残さず「読み込んでいます…」にする', async () => {
     let releaseB: (r: Response) => void = () => undefined
-    fakeServer([taro, jiro], (id) => (id === 'p-2' ? new Promise<Response>((resolve) => (releaseB = resolve)) : json(allergyBody(id, 'present'))))
+    let startedB = false
+    fakeServer([taro, jiro], (id) => (id === 'p-2' ? new Promise<Response>((resolve) => ((releaseB = resolve), (startedB = true))) : json(allergyBody(id, 'present'))))
     renderTab()
     await openByNumber('12340', /基本情報：試験　太郎/)
     await waitFor(() => expect(banner().textContent).toContain('アレルギー：あり（薬）'))
@@ -185,6 +189,7 @@ describe.skipIf(PENDING)('#89 遅れて届いた応答を捨てる（HZ-006・HZ
     await openByNumber('12357', /基本情報：試験　次郎/)
     expect(banner().textContent).toContain('アレルギー：読み込んでいます…')
     expect(banner().textContent).not.toContain('あり（薬）')
+    await waitFor(() => expect(startedB).toBe(true))
     await act(async () => releaseB(json(allergyBody('p-2', 'none'))))
   })
 })
