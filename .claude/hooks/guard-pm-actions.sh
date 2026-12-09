@@ -12,7 +12,10 @@
 #   - コマンド置換（$( … ) と ` … `。二重引用符の中のもの、区切りを引用符で囲まないヒアドキュメント <<EOF の
 #     本文のものも）の中身も、別のコマンドとして同じに見る。<<'EOF' の本文と一重引用符の中は動かないので見ない
 #   - 見落としうる形（引用符や注釈の中の <<EOF で後ろの行を読み飛ばしたもの、区切りの行がないヒアドキュメント、
-#     case を含むコマンド置換）は、止める側に倒す
+#     case を含むコマンド置換、閉じていない引用符）は、止める側に倒す
+# オーナーの Mac の端末では macOS 標準の bash 3.2 で動くので、bash 3.2 でも動く書き方にする（空の配列は
+# ${a[@]+"${a[@]}"} で展開する、mapfile・連想配列・${x,,} を使わない、case の模様の esac は引用符で囲む）。
+# CI が bash 3.2 のコンテナで試す（.claude/hooks/test-old-bash.sh。#232）
 # GitHub の無料の非公開リポジトリでは main を保護できないため、その代わりにエージェントの側で止める。
 # うっかりの取り込みを防ぐためのもので、わざと回り道をする操作（gh api での取り込み、eval、ヒアドキュメントを
 # 渡したシェル、サブシェルを抜けた後の cd の巻き戻りなど）までは見ない（docs/process/workflow.md）。
@@ -24,7 +27,7 @@ case "$input" in
   *merge*|*push*) ;;
   *) exit 0 ;;
 esac
-# jq がない環境（オーナーの Windows 端末など）では確かめずに通す。仮想マシンには必ずある（他のフックも使う）
+# jq がない環境（jq を入れていないオーナーの端末など）では確かめずに通す。仮想マシンには必ずある（他のフックも使う）
 command -v jq >/dev/null 2>&1 || exit 0
 
 block() { printf '%s\n' "$@" >&2; exit 2; }
@@ -194,7 +197,7 @@ tokenize() { # tokenize <文字列> → TOK・TDYN（呼び出し側で local �
     elif [[ "$s" == '"'* ]]; then
       # 二重引用符：中の $( … ) と ` … ` は中身を取り出して、別のコマンドとして見る
       SUB_AT=${#TOK[@]}
-      if ! scan_dquote "$s"; then cur+="$s"; have=true; dyn=true; break; fi
+      if ! scan_dquote "$s"; then cur+="$s"; have=true; dyn=true; TOK_OPEN=true; break; fi
       cur+="$DQ_TEXT"; have=true
       [[ "$DQ_TEXT" == *[\$\`]* ]] && dyn=true
       s="${s:DQ_LEN}"; continue
@@ -222,8 +225,8 @@ tokenize() { # tokenize <文字列> → TOK・TDYN（呼び出し側で local �
       fi
       cur+="$m"; have=true
       s="${s:${#m}}"; continue
-    else # 閉じていない引用符など：残りをまとめて1語にし、中身を決められないものとして扱う
-      cur+="$s"; have=true; dyn=true; break
+    else # 閉じていない引用符など：残りをまとめて1語にし、中身を決められないものとして扱う（analyze で受け皿にかける）
+      cur+="$s"; have=true; dyn=true; TOK_OPEN=true; break
     fi
     s="${s:${#BASH_REMATCH[0]}}"
   done
@@ -278,7 +281,7 @@ merge_target() { # merge_target <語...>（gh pr merge の後ろ）→ PR番号�
 
 push_targets() { # push_targets <フォルダ> <語...>（git push の後ろ）→ pushes に足す
   local gdir="$1"; shift
-  local -a w=("$@") d=("${pdyn[@]}")
+  local -a w=("$@") d=(${pdyn[@]+"${pdyn[@]}"})   # 引数のない git push では空（bash 3.2 の set -u でも落ちない書き方。#232）
   local i n=${#w[@]} t all=false del=false force=false pos=() src dst branch pushref
   local forcemsg="?main への強制プッシュ（+ や --force・--force-with-lease・-f）。main のコミットを消しうるため、フックでは通さない"
   if [[ -z "$gdir" ]]; then pushes+=("?プッシュする作業コピーを決められない（cd や -C の先が変数・存在しないフォルダなど）"); return; fi
@@ -337,7 +340,8 @@ segment() { # segment：wseg・wdyn（1つのコマンドの語）を見る
   # 中のコマンドは do や ) の後ろの別のコマンドとして見る
   while (( i < n )); do
     case "${w[i]}" in
-      if|then|else|elif|do|while|until|'!'|'{'|'}'|done|fi|esac) ((++i)) ;;
+      # esac は引用符で囲む（bash 3.2 は case の模様に裸の esac があると構文の誤りにする。#232）
+      if|then|else|elif|do|while|until|'!'|'{'|'}'|done|fi|'esac') ((++i)) ;;
       env|command|time|nohup|sudo|exec) ((++i)) ;;
       timeout) ((++i)); while (( i < n )) && [[ "${w[i]}" == -* ]]; do ((++i)); done; ((++i)) ;;
       *) [[ "${w[i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && ((++i)) || break ;;
@@ -420,8 +424,16 @@ segment_cmd() { # segment_cmd：segment が前置きを飛ばした後の w・d�
 
 analyze() { # analyze <コマンドの文字列>
   local -a TOK=() TDYN=() wseg=() wdyn=() SUBS=() SUBIDX=()
-  local k q start=0 saved SUB_CASE=false
+  local k q start=0 saved SUB_CASE=false TOK_OPEN=false
   tokenize "$1"
+  # 閉じていない引用符で残りを1語にまとめたときは、後ろのコマンドを見落としうる（引用符の中の "… <<EOF" の
+  # 区切りが閉じる " まで食い、後ろの && gh pr merge 8 が引用符の中に見えるなど。#232 で見つけた）。
+  # 元の文字列に gh … pr … merge や git … push の並びがあれば、書き方を確かめられないものとして、その場で止める
+  # （取り込みの件数で先に止まって、理由が分からなくならないように）
+  if [[ "$TOK_OPEN" == true ]] && [[ "$1" =~ $re_loose_merge || "$1" =~ $re_loose_push ]]; then
+    block "書き方を確かめられません（閉じていない引用符がある、または引用符の中に <<EOF\" のような書き方がある）。gh pr merge や git push を含むコマンドとして確かめられないので止めます。" \
+      "引用符を閉じてください。<< を含む文章は、一重引用符で区切ったヒアドキュメント（<<'EOF' … EOF）で渡してください。"
+  fi
   # 置換の中に case があれば、置換の終わりを取り違えて中身を見落としうる。元の文字列に
   # gh … pr … merge や git … push の並びがあれば、書き方を確かめられないものとして止める
   if [[ "$SUB_CASE" == true ]]; then
@@ -484,7 +496,8 @@ if (( ${#merges[@]} == 1 )); then
 fi
 
 # ---- main へのプッシュ ----
-for p in "${pushes[@]}"; do
+# 空の配列の展開は ${a[@]+"${a[@]}"} と書く（bash 4.4 より前は set -u のもとで "${a[@]}" が空だと落ちる。#232）
+for p in ${pushes[@]+"${pushes[@]}"}; do
   if [[ "$p" == \?* ]]; then
     block "main へのプッシュかどうかを確かめられません：${p#\?}" \
       "git -C <作業コピーの絶対パス> push origin <ブランチ名> のように、行き先とブランチ名をそのまま書いてください。"

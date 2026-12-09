@@ -19,14 +19,18 @@ command -v jq >/dev/null 2>&1 || block "jq がないため、WebFetch の宛先�
 url="$(jq -r '.tool_input.url // empty' <<<"$input" 2>/dev/null)" || block "フックへの入力を読めないため止めます。"
 project="${CLAUDE_PROJECT_DIR:-$(jq -r '.cwd // empty' <<<"$input")}"
 settings="${ZERO_WEBFETCH_SETTINGS:-$project/.claude/settings.json}"
-mapfile -t allowed < <(jq -r '.permissions.allow[]? | select(type == "string")
+# macOS 標準の bash 3.2 でも動くように、mapfile と ${x,,} は使わない（#232。mapfile がないと一覧が空になり、すべて止まる）
+allowed=()
+while IFS= read -r line; do allowed+=("$line"); done < <(jq -r '.permissions.allow[]? | select(type == "string")
   | capture("^WebFetch\\(domain:(?<d>[^)]+)\\)$")? | .d | ascii_downcase' "$settings" 2>/dev/null)
+# lower <文字列> → LOWER（ASCII の英字だけを小文字にする。末尾の改行も消さないよう、点を足してから外す）
+lower() { LOWER="$(printf '%s.' "$1" | LC_ALL=C tr 'A-Z' 'a-z')"; LOWER="${LOWER%.}"; }
 (( ${#allowed[@]} > 0 )) || block "WebFetch の宛先の一覧（${settings} の permissions.allow）を読めないため止めます。"
 
 # URL から宛先のホスト名を取り出す
 rest="${url#*://}"
 scheme="${url%%://*}"
-scheme="${scheme,,}"
+lower "$scheme"; scheme="$LOWER"
 [[ "$rest" != "$url" && ( "$scheme" == "http" || "$scheme" == "https" ) ]] \
   || block "WebFetch の宛先（${url}）が http・https の URL ではないため止めます。"
 authority="${rest%%[/?#\\]*}"
@@ -35,7 +39,7 @@ if [[ "$host" == \[* ]]; then
   block "WebFetch の宛先（${url}）が IP アドレスのため止めます。"
 fi
 host="${host%%:*}"
-host="${host,,}"
+lower "$host"; host="$LOWER"
 host="${host%.}"
 [[ "$host" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
   || block "WebFetch の宛先（${url}）のホスト名を読み取れないため止めます。"

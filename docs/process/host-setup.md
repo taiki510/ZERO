@@ -1,6 +1,6 @@
 # Windows 端末（Linux 仮想マシン）の準備
 
-自律開発（Claude Code の PMと担当）と、GitHub Actions のセルフホストランナーを、オーナーの Windows 11 Home 端末の上の Linux 仮想マシンで動かすための手順。方針と理由は ADR-0010 にある。
+自律開発（Claude Code の PMと担当）と、GitHub Actions のセルフホストランナーを、オーナーの Windows 11 Home 端末の上の Linux 仮想マシンで動かすための手順。方針と理由は ADR-0010 にある。自律開発はこの仮想マシンの中だけで行う。オーナーの Mac は、オーナーと直接話すセッション（オーナー起点の変更）にだけ使う（末尾の「オーナーの端末」。#232）。
 
 この手順は、2026-12-01 に仮想マシン `zero-vm` で最後まで通した。Windows の再起動の後に仮想マシンが自動で起動するか（手順14）だけは、まだ確かめていない。うまくいかないときは、手順7の後に仮想マシンの中で Claude Code（`claude`）を起動し、この文書を読ませて一緒に進めると早い。
 
@@ -288,9 +288,9 @@ PMから独立して、開発が方針どおりに進んでいるかを1日1回�
 
 専用の作業コピー `~/ZERO-audit` を作り、利用者 zero の crontab に2時間ごとの起動を1行足す。起動されるたびに、前回の成功から20時間たっていれば監視を1回行う。PMの作業コピー・サービスには触らず、リポジトリにも書き込まない。結果は GitHub の Issue（`audit-report`・`audit-finding`・`audit-stop`）に書く。記録は `~/.local/state/zero/audit.log` と `~/.local/state/zero/audit-runs/`。間隔や上限は `~/.config/zero/pm.env` で変える（`scripts/host/audit-cycle.sh` の冒頭の説明）。
 
-## オーナーの端末（Windows）で Claude Code を使うとき
+## オーナーの端末（Windows・Mac）で Claude Code を使うとき
 
-オーナーの Windows 端末で、このリポジトリを開いて Claude Code を使うと（オーナーと直接話すセッション。役割は `docs/process/workflow.md` の「オーナーの端末のセッション」）、`.claude/settings.json` の関門のフックがその端末でも動く。フックは bash のスクリプトで、Claude Code が Windows で使う Git Bash の上で動く。フックは jq（JSON を読むコマンド）を前提にしているが、Windows には標準で入っていない。
+オーナーの端末（Windows の端末か Mac）で、このリポジトリを開いて Claude Code を使うと（オーナーと直接話すセッション。役割は `docs/process/workflow.md` の「オーナーの端末のセッション」）、`.claude/settings.json` の関門のフックがその端末でも動く。フックは bash のスクリプトで、Windows では Claude Code が使う Git Bash の上で、Mac では `/usr/bin/env bash` が見つける bash（標準では `/bin/bash` の 3.2）の上で動く。フックは jq（JSON を読むコマンド）を前提にしているが、Windows にも Mac にも標準では入っていない。Mac のときの準備は、この節の終わりの「Mac のとき」。
 
 このセッションも `taiki510-agent` で書き込み、オーナーのアカウント（`taiki510`）での操作（リポジトリの設定・変数、ランナー、`owner-approved` などのラベル）はしない。そうした操作は、オーナーが GitHub の画面か自分で打つコマンドで行う（`docs/process/workflow.md` の「オーナーの端末のセッション」。#353）。このセッションは、GitHub に書き込む前（チケット・コメント・ラベル・プッシュなど）に `gh api user --jq .login` で `taiki510-agent` であることを確かめ、`taiki510` など別の名前が返ったら書き込まずにオーナーに伝える（オーナーがコマンドを打った後に `taiki510` のまま残っていることがあるため。手順12の「切り替えと戻し方」）。
 
@@ -314,6 +314,17 @@ jq がないと、次のようになる（2026-12-03、仮想マシンで jq を
    - `printf '"a"' | jq -r . | od -c` の出力に `\r` が出ない（`a  \n` だけになる）。`\r` が出たら、jq が改行を Windows 式の CR+LF で出している。この状態では、下の注意のとおりフックの照合が外れうるので、端末から main へのプッシュと取り込みはしない
 
 注意（確かめていない）：Windows 向けの jq（jq.exe）は、MSYS2・Cygwin の上の bash（Git Bash もこれに当たる）から使うと、`--binary`（`-b`）を付けない限り、出力の改行を CR+LF に変えると jq の公式マニュアル（v1.8 の `--binary` の項）に書かれている。フックは `-b` を付けていないので、読み出したコマンドの末尾に `\r` が残りうる。そうなると、たとえば `guard-pm-actions.sh` は `git push origin HEAD:main` の送り先を `main\r` と読み、main へのプッシュと見なさずに通しうる（通す側に倒れる）。ほかのフックも影響を受けうる。jq を入れればこの端末でも取り込みと main へのプッシュの検査がかかるかは、Windows の端末で確かめていない。フックの側の対処（`-b` を付ける、`\r` を外す、jq がないときに `guard-pm-actions.sh` も止める側に倒す）は、関門のファイルの変更なので、基盤担当の別のチケットで行う。
+
+### Mac のとき
+
+Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発（PM・担当・監視役・CI のランナー）には使わない。自律開発は Windows 端末の仮想マシンの中だけで行う（2026-12-03 オーナー判断。#232）。
+
+1. jq を Homebrew で入れる：`brew install jq`。入れた後に Claude Code を開き直し、Claude Code の中の Bash で `jq --version` が版を返すことを確かめる。jq がないときの振る舞いは、上の表と同じ（`guard-credentials.sh` と `guard-webfetch.sh` は止め、`guard-pm-actions.sh` は確かめずに通す）
+2. Mac の標準の bash は 3.2（`/bin/bash`。macOS は新しい bash を入れない）。フックは `#!/usr/bin/env bash` で、PATH の先頭の bash で動く。次のフックは bash 3.2 でも動くように書き、CI で bash 3.2 のコンテナで試している（`.claude/hooks/test-old-bash.sh`。#232）：`guard-pm-actions.sh`・`guard-credentials.sh`・`guard-webfetch.sh`・`guard-pm-agent.sh`・`agent-role.sh`・`agent-inbox.sh`（後ろの3つは担当・PMの周でないセッションでは何もしない）
+3. `check-merge-ready.sh`（`gh pr merge` のときに `guard-pm-actions.sh` が呼ぶ）は bash 4.4 以降が要る。bash 3.2 では「確かめられません：bash 4.4 以降が要ります」で止まり、Mac の端末からの `gh pr merge` は止まる（取り込んでよいと答えない側に倒す）。取り込みはふだん仮想マシンの PM が行うので、端末のセッションでは要らない。復旧などで Mac から取り込むときは、Homebrew の bash（`brew install bash`）を入れ、その場所（Apple シリコンでは `/opt/homebrew/bin`、Intel では `/usr/local/bin`）を PATH で `/bin` より前に置いてから Claude Code を開き直し、Claude Code の中の Bash で `bash --version` が 5 系を返すことを確かめる
+4. `scripts/` のスクリプト（`verify.sh`・`agents.sh`・`pm-loop.sh` など）は、仮想マシンと CI（Linux の bash 5）で動かすもので、bash 4 以降の機能（`mapfile`・連想配列など）と GNU の道具（`date -d`・`stat -c` など）を使う。Mac では動かさない。どうしても Mac で動かすときは、上の Homebrew の bash を PATH の先頭に置く。GNU の道具の違いまでは確かめていない
+
+注意（確かめていない）：bash 3.2 での確かめは、Linux のコンテナ（bash 3.2.57、Alpine の BusyBox の awk）で行ったもので、Mac の実機では動かしていない。Mac の awk（BSD 系）での `guard-pm-actions.sh` のヒアドキュメントの読み取りは確かめていない。
 
 ## 止め方・戻し方
 

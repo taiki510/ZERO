@@ -145,6 +145,8 @@ jobs:
         run: .claude/hooks/test-guard-pm-actions.sh
       - name: トークンを外へ送らせない設定とフックの試験（.claude/settings.json・guard-credentials.sh・guard-webfetch.sh・load-env.sh）
         run: .claude/hooks/test-guard-credentials.sh
+      - name: フックを古い bash（macOS 標準の 3.2）で試す（.claude/hooks/test-old-bash.sh。deploy/compose.yaml の oldbash のイメージで。#232）
+        run: .claude/hooks/test-old-bash.sh
 
   container:
     name: コンテナ（ビルド・部品表）

@@ -121,6 +121,7 @@ WANT="http・https" expect 2 "http・https 以外を止める" fetch "file:///et
 WANT="http・https" expect 2 "スキームのない宛先を止める" fetch "github.com/x"
 WANT="読み取れない" expect 2 "ホスト名にふつうでない文字があれば止める" fetch "https://git%68ub.com/"
 WANT="http・https" expect 2 "URL がなければ止める" fetch ""
+WANT="読み取れない" expect 2 "#232：ホスト名の末尾の改行を落として一覧の宛先と取り違えない（小文字にする処理を変えても）" fetch $'https://github.com\n/x'
 WANT="読めない" expect 2 "一覧を読めなければ止める" env ZERO_WEBFETCH_SETTINGS=/nonexistent "$hooks/guard-webfetch.sh" \
   <<<'{"tool_input":{"url":"https://github.com/"}}'
 

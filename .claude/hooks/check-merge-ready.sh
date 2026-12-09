@@ -50,6 +50,12 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 
 cannot() { echo "確かめられません：$1" >&2; exit 3; }
+# 連想配列（declare -A）と mapfile を使うので bash 4.4 以降が要る。macOS 標準の bash 3.2 では declare -A が失敗したまま
+# 先へ進み、「取り込んでよい」と答えうる（#232 で確かめた）。古い bash では、何も確かめずに「確かめられない」で止める。
+# Mac で取り込むときは Homebrew の bash を PATH の先頭に置く（docs/process/host-setup.md の「オーナーの端末」）
+if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
+  cannot "bash 4.4 以降が要ります（いまは ${BASH_VERSION}）。Mac では Homebrew の bash を PATH の先頭に置いてください（docs/process/host-setup.md）"
+fi
 command -v jq >/dev/null 2>&1 || cannot "jq がありません"
 command -v gh >/dev/null 2>&1 || cannot "gh がありません"
 # 問い合わせに時間の上限をかける（フックが打ち切られると止める側に倒れる保証がないため、先に自分で終える）

@@ -112,6 +112,15 @@ services:
     working_dir: /repo
     command: ["git", "--redact", "--exit-code", "1", "."]
 
+  # 古い bash（macOS 標準の bash 3.2）でのフックの試験（#232）。オーナーの Mac の端末では、フックが /bin/bash の 3.2 で動く。
+  # 直接は使わない。.claude/hooks/test-old-bash.sh が、ここに書いた参照を読んで docker run する（CI の ops-scripts も同じ）。
+  # ここに置くのは、Dependabot に更新を提案させ、scripts/check-image-pins.sh にダイジェストでの固定を確かめさせるため。
+  # 版は 3.2 系に固定する（.github/dependabot.yml で 3.2 より新しい版の提案を止める。macOS の /bin/bash は 3.2.57 のまま）。
+  oldbash:
+    profiles: ["tools"]
+    image: bash:3.2.57@sha256:5a8d2385dd24f9adc3de52a068bfbb249d974a6df1e75e238a05dbe70fe25202
+    restart: "no"
+
   # 画面の確かめ用のブラウザ（#165、ADR-0019）。Playwright の公式イメージ（Chromium と日本語のフォント入り）。
   # 版は web/package-lock.json の @playwright/test と同じにする（scripts/dev-app.sh と scripts/test-dev-app.sh が確かめる）。
   # Dependabot がどちらか片方だけを上げたPRは、その確かめで落ちるので、同じPRでもう片方もそろえる。
