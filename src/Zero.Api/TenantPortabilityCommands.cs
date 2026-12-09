@@ -10,6 +10,7 @@ using Zero.Kernel.Tenancy;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.BillingLink;
+using Zero.Modules.Orders;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
 using Zero.Modules.Records;
@@ -29,10 +30,11 @@ internal static class TenantPortabilityCommands
 
     /// <summary>
     /// 呼ぶ順（ADR-0023 の依存の向き。監査の記録庫は最後）。Tenancy は目録に書く。会計連携は Reception・Records を参照するので、その後（tenant-export.md 14.3）。
+    /// 処方（Orders）は Records の後、会計連携の前（会計連携は Orders の公開の口で処方の版を確かめる。15.3）。
     /// </summary>
-    private static readonly string[] SectionOrder = ["access", "patients", "reception", "records", "billing_link", "audit"];
+    private static readonly string[] SectionOrder = ["access", "patients", "reception", "records", "orders", "billing_link", "audit"];
 
-    private static readonly string[] MigrationSchemas = ["tenancy", "access", "patients", "reception", "records", "billing_link", "audit"];
+    private static readonly string[] MigrationSchemas = ["tenancy", "access", "patients", "reception", "records", "orders", "billing_link", "audit"];
 
     // ---- 書き出し（6.1節） ----
 
@@ -174,6 +176,23 @@ internal static class TenantPortabilityCommands
             return 1;
         }
 
+        // 4b. 書き出しが参照するマスタの版を、マスタの目録から作った医療機関へ読み込み、今の版を書き出しのとおりにする（所有者の接続。tenant-export.md 15.7）。
+        // マスタの表は実行用の利用者では書けないので、5 のトランザクションには入れられない（ADR-0028 の決定7の例外。ADR-0039）。失敗しても読み込んだ版は残る。
+        int masterReferences;
+        try
+        {
+            masterReferences = await OrdersPortability.LoadImportedMastersAsync(owner, tenant.Id, reader, cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NpgsqlException or IOException)
+        {
+            // 値（種類・出典・版の文字や DB の本文）は出さない（15.8）。
+            await output.WriteLineAsync($"取り込みを拒みました：orders/master_reference.ndjson が規則 {OrdersPortability.MasterLoadFailedRule} に反しています（マスタの版を読み込めませんでした）。"
+                                        + "医療機関は無効のまま、処方などのデータは0行です（途中まで読み込んだマスタの版は、無効の医療機関に残ります）。取り込み先の DB を作り直してやり直してください。");
+            return 1;
+        }
+
+        var zeroRows = masterReferences > 0 ? "処方などのデータは0行です（読み込んだマスタの版は、無効の医療機関に残ります）" : "データは0行です";
+
         // 職種の変更の履歴の番号（DB 全体で1つの連番）は進めない。取り込みはその番号を取り込み先の連番で振り直す（AccessPortableSection。tenant-export.md 3.1節、#384）。
 
         // 5〜7. 1つのトランザクションで依存の順に入れ、同じトランザクションの最後に「取り込んだ」を監査に残し（この医療機関の連鎖の番号1）、コミットする。
@@ -195,7 +214,7 @@ internal static class TenantPortabilityCommands
         catch (PortableImportException ex)
         {
             await unitOfWork.RollbackAsync(CancellationToken.None);
-            await output.WriteLineAsync(ex.Message + "（取り消しました。医療機関は無効のまま、データは0行です。取り込み先の DB を作り直してやり直してください）");
+            await output.WriteLineAsync(ex.Message + $"（取り消しました。医療機関は無効のまま、{zeroRows}。取り込み先の DB を作り直してやり直してください）");
             return 1;
         }
         catch (PostgresException ex)
@@ -203,7 +222,7 @@ internal static class TenantPortabilityCommands
             // 値を含みうる本文（Detail）は出さない。制約と表の名前だけ。
             await unitOfWork.RollbackAsync(CancellationToken.None);
             await output.WriteLineAsync($"取り込みを拒みました：DB の制約に反しました（SQLSTATE {ex.SqlState}、表 {ex.SchemaName}.{ex.TableName}、制約 {ex.ConstraintName}）。"
-                                        + "取り消しました。医療機関は無効のまま、データは0行です。");
+                                        + $"取り消しました。医療機関は無効のまま、{zeroRows}。");
             return 1;
         }
         catch (CommitOutcomeUnknownException)
@@ -228,9 +247,12 @@ internal static class TenantPortabilityCommands
         }
 
         // 拒まずに入れた食い違い（3.1節）：行のIDと規則の符号だけを出す（値・患者の情報は出さない）。
+        // 行に結び付かない知らせ（古い版の書き出しに処方がない、など。tenant-export.md 15.5 の最後）は、規則の符号と件数だけを出す。
         foreach (var notice in sections.SelectMany(s => s.Notices))
         {
-            await output.WriteLineAsync($"知らせ：{notice.ItemType} の {notice.Id:D} が規則 {notice.Rule} に当たります（拒まずにそのまま入れました）。");
+            await output.WriteLineAsync(notice.Id is { } id
+                ? $"知らせ：{notice.ItemType} の {id:D} が規則 {notice.Rule} に当たります（拒まずにそのまま入れました）。"
+                : $"知らせ：{notice.ItemType} が規則 {notice.Rule} に当たります" + (notice.Count is { } count ? $"（{count} 件）" : string.Empty) + "（拒まずにそのまま入れました）。");
         }
 
         await output.WriteLineAsync("取り込んだ利用者は、パスワードと二要素認証の再発行を待つ状態で、まだログインできません。"
@@ -262,6 +284,7 @@ internal static class TenantPortabilityCommands
         services.AddPatientsPortability();
         services.AddReceptionPortability();
         services.AddRecordsPortability();
+        services.AddOrdersPortability(); // 会計連携の前（会計連携が処方の版の口を使う。tenant-export.md 15.3）
         services.AddBillingLinkPortability();
         services.AddAuditPortability();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
@@ -305,17 +328,16 @@ internal static class TenantPortabilityCommands
                 ["excluded"] = new JsonArray(
                     new JsonObject { ["area"] = "settings", ["reason"] = "Access の権限・認証の設定（M4 で足す。会計連携の設定は billing_link に含む）" },
                     new JsonObject { ["area"] = "auth_history", ["reason"] = "v1 の範囲外（認証と認可の出来事の履歴。M4 で決める）" },
-                    new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" }),
-                ["notExported"] = new JsonArray("credentials", "sessions", "transient_state"),
+                    new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" },
+                    new JsonObject { ["area"] = "orders_disease", ["reason"] = "病名（Orders の病名の表）。別のチケットで足す" }),
+                // order_masters：医薬品・用法・病名のマスタの行。版の参照（orders/master_reference.ndjson）だけを書く（tenant-export.md 15.2、ADR-0039）。
+                ["notExported"] = new JsonArray("credentials", "sessions", "transient_state", "order_masters"),
             },
             // 範囲の外の参照（tenant-export.md 14.6）。受付の遷移 billing_submitted の sourceId は会計連携を範囲に足して範囲の中の参照になった（14.5 で確かめる）。
-            // Orders が範囲の外の間は、会計連携の行が指す処方・病名の版を挙げる（#447 で確かめる参照に変える）。
+            // 処方の版は #447 で範囲の中の参照になった（15.5 の (C) で確かめる）。病名が範囲の外の間は、会計連携の行が指す病名の版を挙げる（15.6）。
             ["externalReferences"] = new JsonArray(
-                new JsonObject { ["itemType"] = "billing_link.submission_drug_item", ["field"] = "prescriptionId", ["target"] = "orders.prescription" },
-                new JsonObject { ["itemType"] = "billing_link.submission_drug_item", ["field"] = "prescriptionVersionId", ["target"] = "orders.prescription_version" },
                 new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseId", ["target"] = "orders.disease" },
                 new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseVersionId", ["target"] = "orders.disease_version" },
-                new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "prescriptionVersions", ["target"] = "orders.prescription_version" },
                 new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "diseaseVersions", ["target"] = "orders.disease_version" }),
         };
         foreach (var (name, value) in writer.ManifestEntries)

@@ -58,80 +58,20 @@ public abstract class Issue430Base : Issue429Base
     protected sealed record Masters(Guid DrugRelease, Guid UsageRelease);
 
     /// <summary>
-    /// 医療機関に試験のマスタの版を入れ、今の版にする（所有者の接続。OrdersTestBase.SeedMastersAsync と同じ形に、4.5 の <c>orders.drug.claim_code</c> を足した）。
+    /// 医療機関に試験のマスタの版を入れ、今の版にする。#447（tenant-export.md 15.3・15.9 の (i)）から、埋め込みのマスタの目録の架空の版 2026.12.3 を
+    /// <see cref="Zero.Modules.Orders.OrdersModule.LoadMasterAsync"/>（所有者の接続）で読み込み、(種類, 出典, 版) で版の ID を引く（目録にない出典「ZERO試験マスタ」で入れたマスタは、
+    /// 書き出すと取り込みが (M) で止まるため。書き出しをしない試験も同じ道にする）。2026.12.3 には、下の4つの薬が、符号・名前・読み・単位・含量・経路・
+    /// 使えるか・請求用コードを1字も変えずに写してある（15.3 の (4)）：
     /// ZXT001 架空薬A錠 250（錠・小数1桁、含量 250mg/錠、請求用コード 990000011）、ZXN001 架空薬N錠（含量なし、990000029）、
-    /// ZXI001 架空インスリン注（単位・小数0桁、注射、990000037）、ZXC001 架空薬C錠（請求用コードなし＝NULL）。
+    /// ZXI001 架空インスリン注（単位・小数0桁、注射、990000037）、ZXC001 架空薬C錠（請求用コードなし＝NULL）。用法 ZU0103・ZU0101・ZU0900 は 2026.12.2 と同じ。
+    /// 同じ医療機関でもう一度呼んでも行は増えない（同じ中身の読み込み直し）。
     /// </summary>
-    protected async Task<Masters> SeedMastersAsync(TestTenant tenant, string version = "2026.12.2")
+    protected async Task<Masters> SeedMastersAsync(TestTenant tenant)
     {
-        var drugRelease = Guid.NewGuid();
-        var usageRelease = Guid.NewGuid();
-        await using var connection = new NpgsqlConnection(Root.Database.OwnerConnectionString);
-        await connection.OpenAsync(Ct);
-        await using var tx = await connection.BeginTransactionAsync(Ct);
-        async Task Exec(string sql, params (string Name, object? Value)[] parameters)
-        {
-            await using var command = new NpgsqlCommand(sql, connection, tx);
-            foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
-            await command.ExecuteNonQueryAsync(Ct);
-        }
-
-        await Exec("SELECT set_config('zero.tenant_id', @t, true)", ("t", tenant.Id.ToString()));
-        foreach (var (id, kind) in new[] { (drugRelease, "drug"), (usageRelease, "usage") })
-        {
-            await Exec("""
-                INSERT INTO orders.master_release (id, tenant_id, kind, source, version, published_on, content_sha256)
-                VALUES (@id, @t, @k, 'ZERO試験マスタ', @v, DATE '2026-12-01', @sha)
-                """, ("id", id), ("t", tenant.Id), ("k", kind), ("v", version), ("sha", Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(id.ToByteArray()))));
-        }
-
-        var drugs = new (string Code, string Name, string Kana, string ProductUnit, decimal? Strength, string? StrengthUnit, string Route, string? Claim, (string Code, string Label, string Substance, short Decimals)[] Units)[]
-        {
-            (DrugA, DrugAName, "カクウヤクエージョウ", "tablet", 250m, "mg", "oral", ClaimA, [("tablet", "錠", "product", 1), ("mg", "mg", "ingredient", 0)]),
-            (DrugNoStrength, "架空薬N錠", "カクウヤクエヌジョウ", "tablet", null, null, "oral", ClaimN, [("tablet", "錠", "product", 1)]),
-            (DrugInsulin, "架空インスリン注", "カクウインスリンチュウ", "unit", null, null, "injection", ClaimInsulin, [("unit", "単位", "product", 0)]),
-            (DrugNoClaim, DrugNoClaimName, "カクウヤクシージョウ", "tablet", null, null, "oral", null, [("tablet", "錠", "product", 1)]),
-        };
-        foreach (var d in drugs)
-        {
-            await Exec("""
-                INSERT INTO orders.drug (tenant_id, release_id, release_kind, code, name, name_kana, product_unit, strength_amount, strength_unit, route, available, claim_code)
-                VALUES (@t, @r, 'drug', @c, @n, @k, @pu, @sa, @su, @route, true, @claim)
-                """, ("t", tenant.Id), ("r", drugRelease), ("c", d.Code), ("n", d.Name), ("k", d.Kana), ("pu", d.ProductUnit), ("sa", d.Strength), ("su", d.StrengthUnit),
-                ("route", d.Route), ("claim", d.Claim));
-            foreach (var u in d.Units)
-            {
-                await Exec("""
-                    INSERT INTO orders.drug_unit (tenant_id, release_id, drug_code, unit_code, unit_label, substance, decimals)
-                    VALUES (@t, @r, @c, @u, @l, @s, @d)
-                    """, ("t", tenant.Id), ("r", drugRelease), ("c", d.Code), ("u", u.Code), ("l", u.Label), ("s", u.Substance), ("d", u.Decimals));
-            }
-        }
-
-        var usages = new (string Code, string Name, string[] Timings, short? Times, string Kind)[]
-        {
-            (Tid, "1日3回 毎食後", ["morning", "noon", "evening"], 3, "days"),
-            (Qd, "1日1回 朝食後", ["morning"], 1, "days"),
-            (Prn, "頓用 痛いとき", [], null, "times"),
-        };
-        foreach (var u in usages)
-        {
-            await Exec("""
-                INSERT INTO orders.usage (tenant_id, release_id, release_kind, code, name, timings, times_per_day, duration_kind, available)
-                VALUES (@t, @r, 'usage', @c, @n, @tm, @x, @k, true)
-                """, ("t", tenant.Id), ("r", usageRelease), ("c", u.Code), ("n", u.Name), ("tm", u.Timings), ("x", u.Times), ("k", u.Kind));
-        }
-
-        foreach (var (id, kind) in new[] { (drugRelease, "drug"), (usageRelease, "usage") })
-        {
-            await Exec("""
-                INSERT INTO orders.master_current (tenant_id, kind, release_id) VALUES (@t, @k, @r)
-                ON CONFLICT (tenant_id, kind) DO UPDATE SET release_id = EXCLUDED.release_id
-                """, ("t", tenant.Id), ("k", kind), ("r", id));
-        }
-
-        await tx.CommitAsync(Ct);
-        return new Masters(drugRelease, usageRelease);
+        await Zero.Modules.Orders.OrdersModule.LoadMasterAsync(Root.Database.OwnerConnectionString, new TenantId(tenant.Id),
+            TenantExport.TenantExportTestBase.CatalogMasterJson(TenantExport.TenantExportTestBase.CatalogDrugVersion3), Ct);
+        var release = await TenantExport.TenantExportTestBase.CatalogReleaseOfAsync(Root.Database, tenant.Id, TenantExport.TenantExportTestBase.CatalogDrugVersion3);
+        return new Masters(release.DrugRelease, release.UsageRelease);
     }
 
     // ---------- 処方の行（prescriptions.md 7.2 の本文） ----------

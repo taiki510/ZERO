@@ -34,11 +34,45 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     internal static readonly string[] DiseaseItemFiles = ["billing_link/submission_disease_item.ndjson"];
 
     /// <summary>
+    /// 今の書き出しを、版6の形（処方とマスタの版の参照のファイル orders/ と、目録の版7の項目がない。#447 より前。tenant-export.md 15.6・15.9 の (i)）に直す。
+    /// 古い版を名乗りながら orders/ を持つ書き出しは拒まれる（15.6）ので、除いてから版を下げる。externalReferences は版6の形（処方の版の行あり）に戻す。
+    /// #447 の受入試験として qa が足した（実装の前は、除くものがなく版の数字だけが変わる）。
+    /// </summary>
+    internal static void MakeVersion6(string folder)
+    {
+        var orders = Path.Combine(folder, "orders");
+        if (Directory.Exists(orders)) Directory.Delete(orders, recursive: true);
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 6;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => ((string?)f!["path"] ?? "").StartsWith("orders/", StringComparison.Ordinal)).ToList())
+                files.Remove(entry);
+            var scope = m["scope"]!.AsObject();
+            var included = scope["included"]!.AsArray();
+            foreach (var x in included.Where(x => (string?)x == "orders").ToList()) included.Remove(x);
+            var excluded = scope["excluded"]!.AsArray();
+            foreach (var x in excluded.Where(x => (string?)x!["area"] == "orders_disease").ToList()) excluded.Remove(x);
+            var notExported = scope["notExported"]!.AsArray();
+            foreach (var x in notExported.Where(x => (string?)x == "order_masters").ToList()) notExported.Remove(x);
+            if (m["producer"]?["migrations"] is JsonObject migrations) migrations.Remove("orders");
+            m["externalReferences"] = new JsonArray(
+                new JsonObject { ["itemType"] = "billing_link.submission_drug_item", ["field"] = "prescriptionId", ["target"] = "orders.prescription" },
+                new JsonObject { ["itemType"] = "billing_link.submission_drug_item", ["field"] = "prescriptionVersionId", ["target"] = "orders.prescription_version" },
+                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseId", ["target"] = "orders.disease" },
+                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseVersionId", ["target"] = "orders.disease_version" },
+                new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "prescriptionVersions", ["target"] = "orders.prescription_version" },
+                new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "diseaseVersions", ["target"] = "orders.disease_version" });
+        });
+    }
+
+    /// <summary>
     /// 今の書き出しを、版5の形（送った病名の明細のファイルと目録の行がない。#467 より前）に直す。病名を送っていない場面で使う
     /// （病名の明細があると、版5では送信の行の病名の件数と明細が合わなくなる）。
     /// </summary>
     internal static void MakeVersion5(string folder)
     {
+        MakeVersion6(folder);
         foreach (var path in DiseaseItemFiles.Where(p => File.Exists(Path.Combine(folder, p))))
             File.Delete(Path.Combine(folder, path));
         RewriteManifest(folder, m =>
@@ -138,7 +172,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(6, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6に上げた
+        Assert.Equal(7, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6、#447 で版7に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

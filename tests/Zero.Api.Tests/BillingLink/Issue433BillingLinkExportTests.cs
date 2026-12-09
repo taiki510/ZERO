@@ -368,27 +368,6 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         return browser;
     }
 
-    private static string WithoutChangedMark(string body)
-    {
-        static void Strip(JsonNode? node)
-        {
-            switch (node)
-            {
-                case JsonObject o:
-                    o.Remove("changedAfterSubmission");
-                    foreach (var (_, v) in o) Strip(v);
-                    break;
-                case JsonArray a:
-                    foreach (var v in a) Strip(v);
-                    break;
-            }
-        }
-
-        var root = JsonNode.Parse(body);
-        Strip(root);
-        return root!.ToJsonString();
-    }
-
     private static int ReceivedIn(TargetSite target, Guid tenant) =>
         new MockHandle(target.App.Services.GetRequiredService(BillingReflection.Find("IReceiptSystemAdapter"))).ReceivedCount(tenant);
 
@@ -406,18 +385,18 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         var tenant = l.S.Tenant.Id;
 
         // 受理・不明・拒否・取消の送信の状態（API の state と試行の一覧）が、元と同じ（受付一覧の連携の状態も同じ。7.3 の最後の項目）。
-        // 送った後に変わった印だけは、処方（Orders）を書き出しの範囲に入れていない間は比べない（下で別に確かめる。tenant-export.md 14.2）
+        // 処方（Orders）は #447 で書き出しの範囲に入ったので、送った後に変わった印も含めて元と比べる（tenant-export.md 15.9 の (ii)。この5つの受付は病名の明細を持たない。
+        // 病名は範囲の外のままなので、病名の明細を持つ受付なら病名の部分だけ除くことになる。HZ-306）
         foreach (var r in new[] { l.Accepted, l.Unknown, l.Rejected, l.Cancelled, l.LinkedOnly })
         {
-            Assert.Equal(WithoutChangedMark(await BodyOkAsync(l.S.Clerk, $"{Enc}/{r.EncounterId}/billing-submissions")),
-                WithoutChangedMark(await BodyOkAsync(clerk, $"{Enc}/{r.EncounterId}/billing-submissions")));
+            Assert.Equal(await BodyOkAsync(l.S.Clerk, $"{Enc}/{r.EncounterId}/billing-submissions"), await BodyOkAsync(clerk, $"{Enc}/{r.EncounterId}/billing-submissions"));
             await AssertListAndStateAgreeAsync(clerk, r.EncounterId);
         }
 
-        // 処方が見えない取り込み先では、送った処方の印は「変わった」に出るが、受理した中途データの削除は送れない（削除の後に送り直せず、レセコンの中途データだけが消えるため）
+        // 処方が取り込み先にあるので、受理した受付の送った処方の印は「変わった」に出ない（処方が見えない版6の書き出しの取り込みは、
+        // BillingLink_Import_OldFormatWithoutPrescriptionsCannotDeleteAcceptedMedicalData が見る。15.9 の (ii)）
         var acceptedState = await GetBillingOkAsync(clerk, l.Accepted.EncounterId);
-        Assert.Contains("prescriptions", acceptedState["state"]!["changedAfterSubmission"]!["parts"]!.AsArray().Select(x => (string?)x));
-        await AssertStatusAsync(await DeleteMdAsync(clerk, l.MdGeneration2, l.Accepted.PatientId, l.Accepted.EncounterId), HttpStatusCode.Conflict, "no-prescriptions-to-resend");
+        Assert.DoesNotContain("prescriptions", acceptedState["state"]!["changedAfterSubmission"]?["parts"]?.AsArray().Select(x => (string?)x) ?? []);
 
         Assert.Equal("accepted", Status((await GetBillingOkAsync(clerk, l.Accepted.EncounterId))["state"]!));
         Assert.Equal("unknown", Status((await GetBillingOkAsync(clerk, l.Unknown.EncounterId))["state"]!));
@@ -436,6 +415,32 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         Assert.Equal("unknown", Status(inFlight["state"]!));
         using var inquiry = await InquireAsync(clerk, SubmissionIdOf(inFlight["state"]!), l.InFlight.PatientId, l.InFlight.EncounterId);
         Assert.Equal(HttpStatusCode.OK, inquiry.StatusCode);
+    }
+
+    /// <summary>
+    /// 処方が見えない取り込み先（処方を含まない版6の書き出しの取り込み）では、送った処方の印は「変わった」に出るが、受理した中途データの削除は送れない
+    /// （削除の後に送り直せず、レセコンの中途データだけが消えるため。#433）。#447 で処方が範囲に入り、上の試験から外した期待を、版6の書き出しの場面へ移した
+    /// （tenant-export.md 15.9 の (ii)）。模擬の相手は呼ばれない。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Req", "#447-1")]
+    [Trait("Hazard", "HZ-306")]
+    public async Task BillingLink_Import_OldFormatWithoutPrescriptionsCannotDeleteAcceptedMedicalData()
+    {
+        var l = await SeedLedgerAsync(finalOwner: ZeroOwner);
+        var folder = await ExportOkAsync(l.S.Tenant);
+        TenantExport.Issue345FormatVersionTests.MakeVersion6(folder);
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+        var clerk = await RestoreClerkAsync(target, l);
+        var tenant = l.S.Tenant.Id;
+
+        var acceptedState = await GetBillingOkAsync(clerk, l.Accepted.EncounterId);
+        Assert.Contains("prescriptions", acceptedState["state"]!["changedAfterSubmission"]!["parts"]!.AsArray().Select(x => (string?)x));
+        await AssertStatusAsync(await DeleteMdAsync(clerk, l.MdGeneration2, l.Accepted.PatientId, l.Accepted.EncounterId), HttpStatusCode.Conflict, "no-prescriptions-to-resend");
+        Assert.Equal("accepted", Status((await GetBillingOkAsync(clerk, l.Accepted.EncounterId))["state"]!));
+        Assert.Equal(0, ReceivedIn(target, tenant));
     }
 
     [Fact]
@@ -778,9 +783,13 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
             await CopyAsync("billing_link.awaiting_billing_mark", "tenant_id = @t AND outcome = 'marked'", "id = gen_random_uuid(), outcome = @o, error_code = @c", ("t", t), ("o", outcome), ("c", (object?)code ?? DBNull.Value));
         }
 
-        // 明細：院内・外用（既存の明細を写す。行の番号と明細の番号を足して一意をよける）
-        await CopyAsync("billing_link.submission_drug_item", "tenant_id = @t AND submission_id = @s AND dose_mode = 'uniform' AND item_no = (SELECT min(item_no) FROM billing_link.submission_drug_item WHERE tenant_id = @t AND submission_id = @s AND dose_mode = 'uniform')",
-            "item_no = 150, line_no = 150, dispensing = 'inside', route = 'external'", ("t", t), ("s", Sub(l.MdGeneration2)));
+        // 明細：院内・外用（既存の明細の符号を書き換える）。#447 から、明細の処方の版の行の番号は、版の中身にある行でないと取り込みで拒まれる
+        // （tenant-export.md 15.5 の (C)）ので、版にない行の番号（150）の明細を写して足す形をやめた（同じ送信の版と行の組は一意なので、写すと足せない）
+        await ExecAdminAsync("""
+            UPDATE billing_link.submission_drug_item SET dispensing = 'inside', route = 'external'
+            WHERE tenant_id = @t AND submission_id = @s AND dose_mode = 'uniform'
+              AND item_no = (SELECT min(item_no) FROM billing_link.submission_drug_item WHERE tenant_id = @t AND submission_id = @s AND dose_mode = 'uniform')
+            """, ("t", t), ("s", Sub(l.MdGeneration2)));
         // 時点：寝る前（時点ごとの量の明細に足す）
         await CopyAsync("billing_link.submission_drug_item_timing", "tenant_id = @t AND submission_id = @s AND timing = 'morning'", "timing = 'bedtime', amount = 0.2500", ("t", t), ("s", Sub(l.MdGeneration2)));
 

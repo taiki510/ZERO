@@ -23,9 +23,10 @@ public static class ReceptionPortability
 
 /// <summary>
 /// 取り込みで他のモジュールが確かめる、受付の事実（tenant-export.md 3.3節の (A)(B)）。担当医と診療科は、会計連携の送信の行が受付から写した値と
-/// 同じかを確かめるために足した（14.5節の (A)。#433）。
+/// 同じかを確かめるために足した（14.5節の (A)。#433）。<paramref name="Status"/> は受付のいまの状態の符号（accepted・in_examination・examination_finished・
+/// awaiting_billing・cancelled）で、処方の取り込みが「記録の確定の後の受付に開いた下書きがない」を確かめるために足した（15.5 の (B)。#447）。
 /// </summary>
-public sealed record PortableEncounterFacts(PatientId Patient, DateOnly ServiceDate, bool Cancelled, StaffId AttendingPhysician, DepartmentId Department);
+public sealed record PortableEncounterFacts(PatientId Patient, DateOnly ServiceDate, bool Cancelled, StaffId AttendingPhysician, DepartmentId Department, string Status);
 
 /// <summary>
 /// 取り込んだ受付の遷移のうち、会計連携へ送った遷移（cause = billing_submitted）。<paramref name="Submission"/> は遷移の sourceId で、その送信の ID を指す（14.5節の (A)）。
@@ -96,7 +97,7 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
         {
             result[new EncounterId(reader.GetGuid(0))] = new PortableEncounterFacts(
                 new PatientId(reader.GetGuid(1)), reader.GetFieldValue<DateOnly>(2), reader.GetString(3) == EncounterStatusCodes.Cancelled,
-                new StaffId(reader.GetGuid(4)), new DepartmentId(reader.GetGuid(5)));
+                new StaffId(reader.GetGuid(4)), new DepartmentId(reader.GetGuid(5)), reader.GetString(3));
         }
 
         return result;

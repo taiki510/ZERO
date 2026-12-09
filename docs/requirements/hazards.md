@@ -775,10 +775,10 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：v1 の書き出しは会計連携の台帳（`billing_link.*`）を含まない（`tenant-export.md` 4.2節）。取り込み先では、会計連携へ送った受付の状態（会計待ち）と遷移の `sourceId` は残るが、送信の台帳がないので、M3 で再送や照合を作ると、取り込み先で同じ受付をもう一度送る、または送ったはずのものを未送信と見なす。
 - 害：レセコンに同じ会計が二重に入る、または送り漏れて請求が欠ける（患者への請求の誤り）。
 - 対策：v1 では範囲の外の参照として目録の `externalReferences` に挙げる（`Export_WritesTheManifestAndOneFilePerItemTypeInFormatVersion1`・`Export_ReferencesAreClosedWithinTheExport` が確かめる）。M3 の区切りで、会計連携の台帳を範囲に最初に足す（`tenant-export.md` 9節、ROADMAP の M3）。ADR-0035（#423）の後は、台帳に加えて受付の結び付け（`billing_link.visit_link`）・医師と診療科の対応表・レセコンの受付の持ち主の設定も範囲に入れる（`billing-link-m3.md` 9節の BL-7）。結び付けがないと、取り込み先で同じ受付をもう一度送る・別のレセコンの受付に結び付け直す。
-- 作った対策（#433、BL-7）：形の版4で、会計連携の台帳（送信・試行・結果・受付の結び付け・医師と診療科の対応表・持ち主の設定・照合・閲覧の記録など15の項目の種類）を書き出しの範囲に入れ、1つのトランザクションで取り込む（`tenant-export.md` 14節）。取り込みは、送信の患者・受付の食い違い、結び付けの出どころ・診療科・欠け（受理の結果があるのに結び付けがない）、遷移 `billing_submitted` の `sourceId` と逆向きの欠け、対応表の付け替えの鎖、試行の番号、設定の変更、照合の件数、時点の職種を確かめ、1つでも反すれば何も入れない。M2.5 の形の送信の行は、書き出しで何も書き出さずに拒む（取り込みでも拒む）。医師・診療科の付け替えが同じ職員・同じ診療科の前の行を指すことを DB の外部キーで縛った（移行 `MappingReplacesSameOwner`）。処方（Orders）が範囲の外の間、取り込み先では送った後に変わった印が「変わった」に出るので、ZERO に送り直す処方がない受付では中途データの削除を送らない（409 `no-prescriptions-to-resend`。`tenant-export.md` 14.2 の (b)）。
+- 作った対策（#433、BL-7）：形の版4で、会計連携の台帳（送信・試行・結果・受付の結び付け・医師と診療科の対応表・持ち主の設定・照合・閲覧の記録など15の項目の種類）を書き出しの範囲に入れ、1つのトランザクションで取り込む（`tenant-export.md` 14節）。取り込みは、送信の患者・受付の食い違い、結び付けの出どころ・診療科・欠け（受理の結果があるのに結び付けがない）、遷移 `billing_submitted` の `sourceId` と逆向きの欠け、対応表の付け替えの鎖、試行の番号、設定の変更、照合の件数、時点の職種を確かめ、1つでも反すれば何も入れない。M2.5 の形の送信の行は、書き出しで何も書き出さずに拒む（取り込みでも拒む）。医師・診療科の付け替えが同じ職員・同じ診療科の前の行を指すことを DB の外部キーで縛った（移行 `MappingReplacesSameOwner`）。処方（Orders）を含まない版6以下の書き出しから取り込んだ場合、取り込み先では送った後に変わった印が「変わった」に出るので、ZERO に送り直す処方がない受付では中途データの削除を送らない（409 `no-prescriptions-to-resend`。`tenant-export.md` 14.2 の (b)）。形の版7（#447）からは処方も範囲に入り、取り込み先の処方は元と同じなので、処方の印は出ない（`tenant-export.md` 15節）。
 - 確かめている試験（`tests/Zero.Api.Tests/BillingLink/Issue433BillingLinkExportTests.cs`）：
   - 往復：`BillingLink_RoundTrip_AllItemTypesAndCodesSurviveExportAndImport`（全部の表と状態・原因の符号の行を作り、書き出し→取り込みで行が元と同じ。書き出し直すとファイルがバイトで一致）。
-  - 二重に送らない・未送信と見なさない：`BillingLink_Import_AcceptedVisitCannotBeSentAgainInTargetAndUnsettledOnesAreNotUnsent`（取り込み先で受理・不明・送信中の受付を送ると 409 `already-submitted` で相手は呼ばれない。送信中は期限の後に「不明」になり照会を受ける。状態の本文が元と同じ。処方の見えない受付の削除は 409）・`BillingLink_Import_LinkedEncounterCannotBeLinkedAgainAndTheSameKeysCannotBeSentAgainInTarget`（取り込んだ行に結び付けと送信の一意の索引が効く）・`BillingLink_Import_ReceiptSystemOwnerIsKept`（持ち主 `receipt_system` が既定に戻らない）。
+  - 二重に送らない・未送信と見なさない：`BillingLink_Import_AcceptedVisitCannotBeSentAgainInTargetAndUnsettledOnesAreNotUnsent`（取り込み先で受理・不明・送信中の受付を送ると 409 `already-submitted` で相手は呼ばれない。送信中は期限の後に「不明」になり照会を受ける。状態の本文が、送った後に変わった印も含めて元と同じ（試験の受付は病名の明細を持たない）。受理した受付に処方の印が出ない（#447 から））・`BillingLink_Import_OldFormatWithoutPrescriptionsCannotDeleteAcceptedMedicalData`（版6の書き出しを取り込むと、処方の見えない受理済みの受付に処方の印が出て、中途データの削除が 409 `no-prescriptions-to-resend` で相手は呼ばれない。#447 で上の試験から移した）・`BillingLink_Import_LinkedEncounterCannotBeLinkedAgainAndTheSameKeysCannotBeSentAgainInTarget`（取り込んだ行に結び付けと送信の一意の索引が効く）・`BillingLink_Import_ReceiptSystemOwnerIsKept`（持ち主 `receipt_system` が既定に戻らない）。
   - M2.5 の形：`BillingLink_Export_RefusesATenantWithALegacySubmissionAndWritesNothing`・`BillingLink_Import_RejectsALegacySubmissionRowAndImportsNothing`。
   - 細工：`BillingLink_Import_RefusesTamperedLedgersAndWritesNothing`（19の場合。患者・診療日・診療科の食い違い、結び付けの出どころと欠け、鎖、遷移の `sourceId` と欠け、設定、seq、時点の職種、試行の番号、照合の件数、患者の対応の重なり）。
   - 古い版・分離：`BillingLink_Import_OldFormatWithBillingSubmittedReportsTheEncounters`・`BillingLink_Export_ContainsNoLedgerRowOfOtherTenantAndImportDoesNotTouchOtherTenants`。
@@ -809,19 +809,20 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 会計連携の明細・「直した」の記録が、別の患者の処方の版や C の処方の版を指す。
 - 害：取り込み先で、医師が開いた患者の処方の一覧に別人の薬・量が出る。前回の処方を写すと、別人の薬・量が入る（HZ-113 と同じ害が、取り込んだ過去の処方すべてに及ぶ）。「誰が確定したか」が別の医師になる（HZ-303 と同じ害）。
 - 対策：`tenant-export.md` 15.5 の (A)（処方の受付と患者の組を受付の持ち主の口で確かめる、版の患者と基本情報の版の組、職員の実在）、(H)（写した元は書き出しの中の確定した版で、同じ患者の版。アプリの確かめ `orders.copy_source_patient_mismatch` と DB の複合の外部キー `fk_prescription_copied_from` の二重）、(B) の `orders.writer_not_author`（書き手は処方の作成者）、(C)（会計連携の明細の処方の版の患者・受付を、Orders の公開の口 `IPortablePrescriptionCheck` で確かめる）。どれも行単位のセキュリティの内側で引き、別の医療機関の行は見えない。反したら取り込み全体を取り消す（同 10節）。
-- 確かめている試験：（#447 の受入テストと実装の PR で書き入れる。`tenant-export.md` 15.9 の 3、4 の (o1)(o11)(o12)(o14)(o19)、(p1)〜(p3)、口を直接呼ぶ `PortablePrescriptionCheck_ReturnsNothingForAnotherTenantsVersion`、6）
+- 確かめている試験：`Issue447PrescriptionExportTests` の `Orders_Import_RejectsAPrescriptionCopiedFromAnotherPatientsVersion`（15.9 の3）、`Orders_Import_RejectsEachTamperForTheIntendedRule`（(o1)(o7)(o8)(o12)(o14)(o19)(o21)・(p1)(p2)）、`PortablePrescriptionCheck_ReturnsNothingForAnotherTenantsVersion`、`Orders_Export_ContainsNoPrescriptionOrMasterReferenceOfOtherTenantAndImportDoesNotTouchOtherTenants`（6）、`Orders_RoundTrip_RandomOperationOrderNeverBindsAPrescriptionToAnotherPatientOrTenant`（順番を乱数で入れ替える）、`Issue447BillingLinkPrescriptionExportTests.BillingLink_Import_RefusesPrescriptionReferencesOfAnotherPatientOrTenant`（(o11)(p3)）（#447）
 - まだ確かめていないこと：
-  - 試験の名前の書き入れ（#447 の実装の PR）。
   - 改ざんへの守りは、拒む規則の範囲まで。正規の形のまま別の正しい値に書き換えた細工（同じ患者の別の処方の版を写した元にする、など）は通る。署名は M4・本番前（`tenant-export.md` 12節の4。HZ-301 と同じ）。
+  - その一つとして、処方の `encounterId` を、同じ患者の取り消していない別の受付に付け替えた細工は、今のどの規則も通る。医師が見る「どの受診日の処方か」が変わる（#447 の臨床安全のレビューの推奨3）。守れるのは署名だけ。
+  - 会計連携の明細が、同じ患者の別の受付の処方の版を指す細工、`lineNo` はそのままで `drugCode` だけ変えた細工は、`billing_link.drug_item_prescription_mismatch` で拒む実装だが、受付だけ・薬のコードだけを変えた細工の試験はまだない（今の (o11) は患者と受付が両方変わる。#447 の臨床安全のレビューの推奨1。qa が実装の PR で足す）。
 
 ### HZ-309 取り込み先のマスタの中身が元と違い、または確定した処方の値を書き換えたまま入り、確定した処方の読み方が変わる
 
 - 起こりうること：処方を含む書き出しを取り込む。取り込み先の ZERO が持つマスタの、同じ出典・版のファイルの中身が元と違う。取り込み先で、元と違う版が「今の版」になる。または、細工で確定した版の行の値（1回量・1日量の基準 `dosePer`、日数 `durationValue`、量）を、正規の値の範囲で書き換える。
 - 害：確定した処方の単位の表示名・用法の名前・含量が、医師の確定の後に別の値で読まれる。写した行の「今の版でない」の印と確定の可否が元と変わる。基準や量の書き換えは、1回量と1日量の取り違え（数倍の過量・過少。HZ-114 と同じ害）になる。
 - 対策：ADR-0039。マスタの行は書き出さず、取り込み先の ZERO が持つマスタの目録から読み込み、書き出しの要約値と照らす（`tenant-export.md` 15.5 の (M)。目録にない・要約値や公開日の違う版は、医療機関を作る前に止める）。行の版を別の版に付け替えない。今の版は書き出しのとおりにする（15.7 の 4b）。確定した版の行は、指す版の中で使える薬・用法であること（15.5 の (B)）、`drugName` が同じ版の薬の名前と同じこと、時点ごとの量の時点が用法の時点の中にあることを確かめる。
-- 確かめている試験：（#447 の受入テストと実装の PR で書き入れる。`tenant-export.md` 15.9 の 1・2、4 の (o3)(o15)(o16)(o18)）
+- 確かめている試験：`Issue447PrescriptionExportTests` の `Orders_RoundTrip_AllPrescriptionItemTypesSurviveExportAndImport`（1）、`Orders_Export_WritesNoMasterRowsAndNamesEachLineMasterBySourceAndVersion`・`Orders_Import_StopsBeforeWritingWhenTheMasterContentHashDiffers`・`Orders_Import_KeepsTheCurrentMasterReleaseOfTheSource`（2）、`Orders_Import_RejectsEachTamperForTheIntendedRule` の (o3)(o4)(o5)(o9)(o10)(o13)(o15)(o16)(o17)(o18)(o20)（#447）
 - まだ確かめていないこと：
-  - 試験の名前の書き入れ（#447 の実装の PR）。
+  - 確定した版の行の `drugCode`・`drugName`・単位を、同じ版の別の使える薬にそろえて書き換えた細工は、今のどの規則も通る。医師の確定と違う薬として読まれ、`dosePer` の書き換えより重い（#447 の臨床安全のレビューの推奨3）。守れるのは署名（M4・本番前）だけ。
   - 要約値が結び付けるのはマスタのファイルで、読み込んだ DB の行ではない。読み込みのコードが新しい項目を読むように変わると、同じファイル（同じ要約値）からでも、元と取り込み先で行の中身が違いうる（`tenant-export.md` 15.10 の4）。今の架空のマスタでは起きていない。
   - 細工の限界：行の `dosePer`・`durationValue`・量を正規の値の範囲で書き換えると、どの確かめも通る。HZ-114 と同じ害が取り込みの経路で起き、守りは署名（`tenant-export.md` 12節の4。M4・本番前）だけになる。
 
@@ -830,12 +831,11 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：本物のマスタ（M4 で外から読み込む）を使っていた医療機関、または取り込み先の ZERO の版が新しく、元のマスタの版のファイルを持たない。運用者が書き出しを取り込むと、`orders.master_release_unavailable` で止まる。
 - 害：移った先・復元した先で、その医療機関の全患者の診療録・処方を読めず、書けない（HZ-307 と同じ「復元の道がなくなる」形）。
 - 対策：止める側に倒す（`tenant-export.md` 15.1・15.8、ADR-0039 の決定2）。行の版を別の版に付け替えて入れると、確定した処方が医師の確定していない中身で読まれる（HZ-309）ので、付け替えない。埋め込みのマスタのファイルは、一度出した版を消さない（15.3）。外から目録を足す道は、本物のマスタの読み込みのコマンド（OQ-09）のチケットで決める（15.10 の3）。
-- 確かめている試験：（#447 の受入テストで書き入れる。`tenant-export.md` 15.9 の 2 の「目録にない版で止まる」）
+- 確かめている試験：`Issue447PrescriptionExportTests` の `Orders_Import_StopsBeforeWritingWhenTheTargetHasNoMasterOfTheSameSourceAndVersion`（目録にない版で止まる）、`OrderMasterCatalog_EmbeddedReleasesAreNeverChangedOrRemoved`（埋め込みのマスタを変えない・消さない）、`Orders_Import_OldFormatReportsPrescriptionsNotInExport`・`Issue447BillingLinkPrescriptionExportTests.BillingLink_Import_OldFormatWithDrugItemsReportsPrescriptionsNotInExportWithOnlyACount`（古い版の知らせ）（#447）
 - まだ確かめていないこと：
   - 外から目録を足す道（OQ-09、M4 の前）がまだないので、本物のマスタを使った医療機関の移行はできない。
   - 形の版6以下の書き出しは処方を含まない。取り込みは成功し、出力に「処方は書き出しにない」を出す（15.5 の最後）が、処方の履歴は取り込み先にない（HZ-305 と同じ害）。
   - 元の DB の時計が、動いている間に大きく戻った（時刻合わせの大きな補正）と、正しい処方でも時刻の前後が逆の行ができ、取り込みが `orders.time_out_of_order` などの時刻の規則で止まる。今ある時刻の規則（`role.not_held_at_time` など）と同じ扱いで、拒む側にした（`tenant-export.md` 15.5 の (B)）。この場面を直す道（運用者が理由を書いて時刻の規則だけを外す、など）はまだない。
-  - 埋め込みのマスタのファイルを「変えない・消さない」（15.3）は、15.9 の7の試験で確かめる（実装の PR で試験の名前を書き入れる）。
 
 ## 患者の安全情報：アレルギー・既往・他院の処方薬（HZ-401〜499）
 
