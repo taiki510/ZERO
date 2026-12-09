@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 乱数の種は 467・4670・46700。病名の付け方・変え方の列と、送信・押し直し・取り違え・下見の列の両方を種で決める。
 /// 落ちたら種と操作の列（種類と受付の番号だけ。氏名などは出さない）を出す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue467OrderTests : Issue467Base
 {
     private sealed record Slot(Ready467 R, Guid Key, HashSet<string> UnfinalizedNames);

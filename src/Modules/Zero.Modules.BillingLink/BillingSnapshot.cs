@@ -11,10 +11,18 @@ namespace Zero.Modules.BillingLink;
 /// <summary>受付の送信の1行と、その最後の試行（docs/specs/billing-link-m3.md 12節の判定に使う）。</summary>
 internal sealed record SnapSubmission(
     Guid Id, string Kind, int Generation, int? RecordChangeCount, DateTimeOffset RequestedAt, Guid? TargetId, Guid IdempotencyKey,
-    string? LastMode, string? LastOutcome, DateTimeOffset? LastStartedAt, bool EverCancelled, IReadOnlyList<Guid> DrugVersions);
+    string? LastMode, string? LastOutcome, DateTimeOffset? LastStartedAt, bool EverCancelled, IReadOnlyList<Guid> DrugVersions)
+{
+    /// <summary>送った病名の版の集まり（submission_disease_item。BL-4b。12.3 の病名の写し）。</summary>
+    public IReadOnlyList<Guid> DiseaseVersions { get; init; } = [];
+}
 
 /// <summary>「レセコンで直した」の記録（12.5）。</summary>
-internal sealed record SnapResolution(Guid Id, string Kind, Guid? SubmissionId, long Seq, int? RecordChangeCount, IReadOnlyList<Guid>? PrescriptionVersions, Guid IdempotencyKey);
+internal sealed record SnapResolution(Guid Id, string Kind, Guid? SubmissionId, long Seq, int? RecordChangeCount, IReadOnlyList<Guid>? PrescriptionVersions, Guid IdempotencyKey)
+{
+    /// <summary>記録の時点の病名の版の集まり（BL-4b より前の記録は null。そのときは送った明細の写しと比べる）。</summary>
+    public IReadOnlyList<Guid>? DiseaseVersions { get; init; }
+}
 
 /// <summary>
 /// 受付ごとの台帳の写し（読むだけ。ロックを取らない）。印（12.3）、受付の取消の答え（12.6）、削除・取消の状態（12.4・12.6）をここで決める。
@@ -102,8 +110,11 @@ internal sealed class EncounterLedger
 
     /// <summary>
     /// 送った後に変わった印（12.3）。<paramref name="status"/> は受付の状態（取消の受付には出さない）。
+    /// <paramref name="diseaseVersions"/> は、その受付で確定した病名の版の集まり（IEncounterDiseasesForBilling.ListAsync。IsCurrent は比べない。12.8）。
+    /// 処方・病名の基準 M がなければ読まなくてよい（<see cref="PrescriptionBasis"/> が null なら null を渡せる）。
     /// </summary>
-    public BillingChangedAfterSubmission? ChangedAfterSubmission(EncounterStatus status, EncounterRecordFacts records, EncounterPrescriptionFacts prescriptions)
+    public BillingChangedAfterSubmission? ChangedAfterSubmission(
+        EncounterStatus status, EncounterRecordFacts records, EncounterPrescriptionFacts prescriptions, IReadOnlyCollection<Guid>? diseaseVersions)
     {
         if (status == EncounterStatus.Cancelled || !VisitPresentAtReceipt || ReceiptVisitCancelled || RecordBasis is not { } basis)
         {
@@ -130,6 +141,12 @@ internal sealed class EncounterLedger
             if (!sent.SetEquals(prescriptions.CurrentVersions.Select(v => v.Value)))
             {
                 parts.Add("prescriptions");
+            }
+
+            var sentDiseases = (resolution?.DiseaseVersions ?? md.DiseaseVersions).ToHashSet();
+            if (!sentDiseases.SetEquals(diseaseVersions ?? throw new InvalidOperationException("病名の版の集まりを読まずに印を決めようとしました。")))
+            {
+                parts.Add("diseases");
             }
         }
 
@@ -221,14 +238,15 @@ internal sealed class EncounterLedgerReader(IUnitOfWork unitOfWork, ITenantConte
                    EXISTS (SELECT 1 FROM billing_link.submission_attempt aa JOIN billing_link.submission_attempt_result rr ON rr.tenant_id = aa.tenant_id AND rr.attempt_id = aa.id
                            WHERE aa.tenant_id = @t AND aa.submission_id = s.id AND rr.outcome = 'cancelled'),
                    (SELECT coalesce(array_agg(DISTINCT i.prescription_version_id), '{}') FROM billing_link.submission_drug_item i WHERE i.tenant_id = @t AND i.submission_id = s.id),
-                   now()
+                   now(),
+                   (SELECT coalesce(array_agg(DISTINCT d.disease_version_id), '{}') FROM billing_link.submission_disease_item d WHERE d.tenant_id = @t AND d.submission_id = s.id)
             FROM billing_link.submission s
             LEFT JOIN LATERAL (SELECT a.id, a.mode, a.started_at FROM billing_link.submission_attempt a
                                WHERE a.tenant_id = @t AND a.submission_id = s.id ORDER BY a.attempt_number DESC LIMIT 1) a ON true
             LEFT JOIN billing_link.submission_attempt_result r ON r.tenant_id = @t AND r.attempt_id = a.id
             WHERE s.tenant_id = @t AND s.encounter_id = ANY(@e)
             UNION ALL
-            SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, now()
+            SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, now(), NULL
             """, ct))
         {
             command.Parameters.AddWithValue("e", ids);
@@ -246,7 +264,7 @@ internal sealed class EncounterLedgerReader(IUnitOfWork unitOfWork, ITenantConte
                     reader.GetGuid(1), reader.GetString(2), reader.GetInt32(3), reader.IsDBNull(4) ? null : reader.GetInt32(4), reader.GetFieldValue<DateTimeOffset>(5),
                     reader.IsDBNull(6) ? null : reader.GetGuid(6), reader.GetGuid(7), reader.IsDBNull(8) ? null : reader.GetString(8),
                     reader.IsDBNull(9) ? null : reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10), reader.GetBoolean(11),
-                    reader.GetFieldValue<Guid[]>(12))));
+                    reader.GetFieldValue<Guid[]>(12)) { DiseaseVersions = reader.GetFieldValue<Guid[]>(14) }));
             }
         }
 
@@ -263,7 +281,7 @@ internal sealed class EncounterLedgerReader(IUnitOfWork unitOfWork, ITenantConte
 
         var resolutions = new List<(Guid Encounter, SnapResolution Row)>();
         await using (var command = await CommandAsync("""
-            SELECT encounter_id, id, kind, submission_id, seq, record_change_count, prescription_versions, idempotency_key
+            SELECT encounter_id, id, kind, submission_id, seq, record_change_count, prescription_versions, idempotency_key, disease_versions
             FROM billing_link.manual_resolution WHERE tenant_id = @t AND encounter_id = ANY(@e) ORDER BY seq
             """, ct))
         {
@@ -272,7 +290,10 @@ internal sealed class EncounterLedgerReader(IUnitOfWork unitOfWork, ITenantConte
             while (await reader.ReadAsync(ct))
             {
                 resolutions.Add((reader.GetGuid(0), new SnapResolution(reader.GetGuid(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetGuid(3), reader.GetInt64(4),
-                    reader.IsDBNull(5) ? null : reader.GetInt32(5), reader.IsDBNull(6) ? null : reader.GetFieldValue<Guid[]>(6), reader.GetGuid(7))));
+                    reader.IsDBNull(5) ? null : reader.GetInt32(5), reader.IsDBNull(6) ? null : reader.GetFieldValue<Guid[]>(6), reader.GetGuid(7))
+                {
+                    DiseaseVersions = reader.IsDBNull(8) ? null : reader.GetFieldValue<Guid[]>(8),
+                }));
             }
         }
 

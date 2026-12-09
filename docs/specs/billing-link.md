@@ -390,6 +390,7 @@ visit-flow.md 9.3 のとおり（出すのは相関ID・操作の種類・送信
 | `MedicalDataLostTimeout`（(b)） | 中途データの1回目：記憶に残さず `Unknown(Timeout)`。2回目から受理 | 見つからない | MD-07：不明 → 照会で見つからない → 送り直して受理 |
 | `MedicalDataAcceptedWithWarning`（(c)） | 中途データを `AcceptedWithWarning`（符号 `W01`） | ふつう | MD-09・MD-11 |
 | `MedicalDataPartialDrugsOnly`（(d)） | 中途データを記憶に残して `Partial(Drugs)`（ORCA の結果 21 の形） | ふつう | MD-08 |
+| `MedicalDataPartialDiseasesOnly`（(d)。#467、BL-4b） | 中途データを記憶に残して `Partial(Diseases)`（病名だけ残る。ORCA の結果 20 の形） | ふつう | #467 の `BL4b_AC4_…partial…`：状態 `partial`・`partialRegistered = ["diseases"]` で送り直さない |
 | `VisitAcceptedWithWarning`（(e)） | 来院の送信を記憶に残して `AcceptedWithWarning`（符号 `K2`。ORCA の acceptmodv2 01 の形） | ふつう | MD-09：警告つき受理でも結び付けができ、中途データを送れる |
 | `AwaitingBillingMarkUnknown`（(f)） | ふつう | ― （`MarkAwaitingBillingAsync` の1回目が `Unknown(Timeout)`。2回目から付く） | MD-11：印が付かなくても受理のまま、付け直せる |
 

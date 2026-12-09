@@ -31,7 +31,8 @@ public static class BillingLinkModule
     [
         "billing_link.patient_link", "billing_link.patient_link_current", "billing_link.submission", "billing_link.submission_attempt",
         "billing_link.submission_attempt_result", "billing_link.physician_link", "billing_link.department_link", "billing_link.visit_link", "billing_link.setting_change",
-        "billing_link.receipt_visit_list_view", "billing_link.submission_drug_item", "billing_link.submission_drug_item_timing", "billing_link.awaiting_billing_mark",
+        "billing_link.receipt_visit_list_view", "billing_link.submission_drug_item", "billing_link.submission_drug_item_timing", "billing_link.submission_disease_item",
+        "billing_link.awaiting_billing_mark",
         "billing_link.manual_resolution", "billing_link.reconciliation_run", "billing_link.reconciliation_item",
         "billing_link.auto_send_request", "billing_link.auto_send_outcome", "billing_link.auto_resend_stop",
     ];

@@ -9,7 +9,7 @@ namespace Zero.ReceiptSystem.Mock;
 /// 模擬の相手の中途データ（docs/specs/billing-medical-data.md 5.2）。医療機関ごとに「受け付けた中途データ」を記憶に持つ。
 /// <list type="bullet">
 /// <item>同じ患者番号・診療日・診療科の中途データ（削除済みを除く。会計済み・手で入れたものも含む）があれば <c>Unknown(DuplicateSuspected, "80")</c>（エラー80）。</item>
-/// <item>明細が空の送信は <c>Rejected("E02")</c>（ZERO が空の中途データを送らないことの守りが外れたら気づくため）。</item>
+/// <item>明細（薬と病名）がどちらも空の送信は <c>Rejected("E02")</c>（ZERO が空の中途データを送らないことの守りが外れたら気づくため）。病名だけの送信は受け付ける（BL-4b）。</item>
 /// <item>明細は量の型のまま記憶する（基準・単位を変えない。組C の C15）。模擬はどの明細も表せる。</item>
 /// <item>故障は患者番号で起こす（<see cref="MockReceiptSystemControl.Arrange"/> の (a)〜(f)）。「1回目」は医療機関・患者番号・操作ごとに数える。</item>
 /// </list>
@@ -28,7 +28,7 @@ public sealed partial class MockReceiptSystem
         var memory = Medical(submission.Tenant);
         var fault = memory.FaultOf(number);
 
-        if (submission.Drugs is null || submission.Drugs.Count == 0)
+        if ((submission.Drugs is null || submission.Drugs.Count == 0) && (submission.Diseases is null || submission.Diseases.Count == 0))
         {
             return Task.FromResult<ReceiptMedicalDataOutcome>(new ReceiptMedicalDataOutcome.Rejected(Code("E02")));
         }
@@ -65,6 +65,7 @@ public sealed partial class MockReceiptSystem
             (true, MockReceiptFault.MedicalDataStoredThenTimeout) => new ReceiptMedicalDataOutcome.Unknown(UnknownCause.Timeout, null), // 届いたのに応答がない
             (_, MockReceiptFault.MedicalDataAcceptedWithWarning) => new ReceiptMedicalDataOutcome.AcceptedWithWarning(reference, Code("W01")),
             (_, MockReceiptFault.MedicalDataPartialDrugsOnly) => new ReceiptMedicalDataOutcome.Partial(reference, MedicalDataPart.Drugs),
+            (_, MockReceiptFault.MedicalDataPartialDiseasesOnly) => new ReceiptMedicalDataOutcome.Partial(reference, MedicalDataPart.Diseases),
             _ => new ReceiptMedicalDataOutcome.Accepted(reference),
         };
         return Task.FromResult(outcome);
@@ -181,7 +182,7 @@ public sealed partial class MockReceiptSystem
                 var reference = NewReference();
                 _entries.Add(new ReceivedMedicalData(
                     submission.EncounterValue, submission.SubmissionId, submission.AttemptNumber, submission.Patient, submission.ServiceDate, submission.Department,
-                    submission.Physician, submission.Visit, [.. submission.Drugs], reference, DateTimeOffset.UtcNow)
+                    submission.Physician, submission.Visit, [.. submission.Drugs ?? []], [.. submission.Diseases ?? []], reference, DateTimeOffset.UtcNow)
                 { FromZero = true });
                 return reference;
             }
@@ -192,7 +193,7 @@ public sealed partial class MockReceiptSystem
             lock (_gate)
             {
                 var reference = NewReference();
-                _entries.Add(new ReceivedMedicalData(Guid.Empty, null, 0, patient, date, department, physician, null, [], reference, registeredAt));
+                _entries.Add(new ReceivedMedicalData(Guid.Empty, null, 0, patient, date, department, physician, null, [], [], reference, registeredAt));
                 return reference;
             }
         }
@@ -299,13 +300,14 @@ public sealed partial class MockReceiptSystem
 }
 
 /// <summary>
-/// 模擬の相手が記憶する中途データ（ZERO の送信として受け付けたものと、試験が手で置いたもの）。明細は量の型のまま持つ。
-/// ToString は受付のIDだけを出す（患者番号・薬・量をログに出さない）。
+/// 模擬の相手が記憶する中途データ（ZERO の送信として受け付けたものと、試験が手で置いたもの）。明細は量の型のまま、病名は送った型のまま持つ（組C の C15）。
+/// ToString は受付のIDだけを出す（患者番号・薬・量・病名をログに出さない）。
 /// </summary>
 /// <param name="Visit">結び付けたレセコンの受付（手で置いたものは null）。</param>
 public sealed record ReceivedMedicalData(
     Guid Encounter, BillingSubmissionId? SubmissionId, int AttemptNumber, ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department,
-    ReceiptPhysicianCode Physician, ExternalVisitRef? Visit, IReadOnlyList<MedicalDataDrugItem> Drugs, ExternalMedicalDataRef Reference, DateTimeOffset RegisteredAt)
+    ReceiptPhysicianCode Physician, ExternalVisitRef? Visit, IReadOnlyList<MedicalDataDrugItem> Drugs, IReadOnlyList<MedicalDataDiseaseItem> Diseases,
+    ExternalMedicalDataRef Reference, DateTimeOffset RegisteredAt)
 {
     /// <summary>削除済み（DeleteMedicalDataAsync の後）。</summary>
     public bool Deleted { get; init; }

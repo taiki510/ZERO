@@ -313,6 +313,8 @@ internal static class TenantPortabilityCommands
             ["externalReferences"] = new JsonArray(
                 new JsonObject { ["itemType"] = "billing_link.submission_drug_item", ["field"] = "prescriptionId", ["target"] = "orders.prescription" },
                 new JsonObject { ["itemType"] = "billing_link.submission_drug_item", ["field"] = "prescriptionVersionId", ["target"] = "orders.prescription_version" },
+                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseId", ["target"] = "orders.disease" },
+                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseVersionId", ["target"] = "orders.disease_version" },
                 new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "prescriptionVersions", ["target"] = "orders.prescription_version" },
                 new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "diseaseVersions", ["target"] = "orders.disease_version" }),
         };

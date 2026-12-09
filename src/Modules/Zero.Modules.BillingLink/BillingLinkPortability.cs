@@ -42,6 +42,9 @@ internal sealed partial class BillingLinkPortableSection(
     /// <summary>自動の処理の行と主体の種類を足した形の版（billing-automation.md 15.3）。</summary>
     internal const int AutomationSinceVersion = 5;
 
+    /// <summary>送った病名の明細（submission_disease_item）を足した形の版（BL-4b、#467。tenant-export.md 5.4・14.4）。</summary>
+    internal const int DiseaseItemSinceVersion = 6;
+
     /// <summary>主体の種類が範囲の外か、種類と職員の列の組が合わない（staff だけが職員を持つ。billing-automation.md 8.2・15.3）。</summary>
     internal const string ActorKindRule = "billing_link.actor_kind_invalid";
 
@@ -100,6 +103,13 @@ internal sealed partial class BillingLinkPortableSection(
     internal static readonly PortableItemType DrugItemTiming = Type("submission_drug_item_timing",
         ["submissionId", "itemNo", "itemDoseMode", "timing", "amount"]);
 
+    /// <summary>送った病名の明細（形の版6。billing-medical-data.md 4.3）。版5以下の書き出しにはなく、0件として読む（その版の病名の件数はいつも0）。</summary>
+    internal static readonly PortableItemType DiseaseItem = new("billing_link.submission_disease_item", "billing_link/submission_disease_item.ndjson",
+    [
+        "submissionId", "submissionKind", "itemNo", "diseaseId", "diseaseVersionId", "diseaseClaimCode", "diseaseName", "modifierCodes", "startedOn", "suspected",
+        "isPrimary", "outcome", "outcomeOn",
+    ], SinceFormatVersion: DiseaseItemSinceVersion);
+
     internal static readonly PortableItemType VisitLink = Type("visit_link",
     [
         "id", "encounterId", "patientId", "patientLinkId", "externalPatientNumber", "serviceDate", "receiptDepartmentCode", "externalVisitRef", "owner",
@@ -153,7 +163,7 @@ internal sealed partial class BillingLinkPortableSection(
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
     [
-        PatientLink, PhysicianLink, DepartmentLink, Submission, Attempt, AttemptResult, DrugItem, DrugItemTiming, VisitLink, AwaitingBillingMark,
+        PatientLink, PhysicianLink, DepartmentLink, Submission, Attempt, AttemptResult, DrugItem, DrugItemTiming, DiseaseItem, VisitLink, AwaitingBillingMark,
         ManualResolution, SettingChange, ReconciliationRun, ReconciliationItem, ReceiptVisitListView, AutoSendRequest, AutoSendOutcome, AutoResendStop,
     ];
 
@@ -211,6 +221,11 @@ internal sealed partial class BillingLinkPortableSection(
         await Write(writer, DrugItemTiming, """
             SELECT submission_id, item_no, item_dose_mode, timing, amount::text
             FROM billing_link.submission_drug_item_timing WHERE tenant_id = @tenant ORDER BY submission_id, item_no, timing
+            """, cancellationToken);
+        await Write(writer, DiseaseItem, """
+            SELECT submission_id, submission_kind, item_no, disease_id, disease_version_id, disease_claim_code, disease_name, modifier_codes, started_on, suspected,
+                   is_primary, outcome, outcome_on
+            FROM billing_link.submission_disease_item WHERE tenant_id = @tenant ORDER BY submission_id, item_no
             """, cancellationToken);
         await Write(writer, VisitLink, """
             SELECT id, encounter_id, patient_id, patient_link_id, external_patient_number, service_date, receipt_department_code, external_visit_ref, owner,
@@ -791,6 +806,20 @@ internal sealed partial class BillingLinkPortableSection(
                 VALUES (@tenant, @submission, @item, @mode, @timing, @amount)
                 """, cancellationToken, ("submission", row.Uuid("submissionId")), ("item", row.Number16("itemNo")), ("mode", row.Text("itemDoseMode")),
                 ("timing", row.Text("timing")), ("amount", Amount(row, "amount") ?? throw row.Violation("amount", "value.required")));
+        }
+
+        foreach (var row in reader.Rows(DiseaseItem))
+        {
+            await Exec("""
+                INSERT INTO billing_link.submission_disease_item
+                  (tenant_id, submission_id, submission_kind, item_no, disease_id, disease_version_id, disease_claim_code, disease_name, modifier_codes,
+                   started_on, suspected, is_primary, outcome, outcome_on)
+                VALUES (@tenant, @submission, @kind, @item, @disease, @version, @claim, @name, @modifiers, @started, @suspected, @primary, @outcome, @outcomeOn)
+                """, cancellationToken, ("submission", row.Uuid("submissionId")), ("kind", row.Text("submissionKind")), ("item", row.Number16("itemNo")),
+                ("disease", row.Uuid("diseaseId")), ("version", row.Uuid("diseaseVersionId")), ("claim", row.Text("diseaseClaimCode")),
+                ("name", row.NullableText("diseaseName")), ("modifiers", row.TextArray("modifierCodes")), ("started", row.Date("startedOn")),
+                ("suspected", row.Bool("suspected")), ("primary", row.Bool("isPrimary")), ("outcome", row.Text("outcome")),
+                ("outcomeOn", row.IsNull("outcomeOn") ? null : row.Date("outcomeOn")));
         }
 
         foreach (var row in reader.Rows(AwaitingBillingMark))

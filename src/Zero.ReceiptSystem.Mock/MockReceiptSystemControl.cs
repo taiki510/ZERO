@@ -75,6 +75,7 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
             MockReceiptFault.MedicalDataLostTimeout => 'L',
             MockReceiptFault.MedicalDataAcceptedWithWarning => 'W',
             MockReceiptFault.MedicalDataPartialDrugsOnly => 'P',
+            MockReceiptFault.MedicalDataPartialDiseasesOnly => 'Q',
             MockReceiptFault.VisitAcceptedWithWarning => 'V',
             MockReceiptFault.AwaitingBillingMarkUnknown => 'A',
             _ => throw new ArgumentOutOfRangeException(nameof(fault), fault, null),
@@ -236,6 +237,9 @@ public enum MockReceiptFault
 
     /// <summary>(d) 中途データの一部（薬）だけが登録される（Partial(Drugs)。ORCA の結果 21 の形）。</summary>
     MedicalDataPartialDrugsOnly,
+
+    /// <summary>(d) 中途データの一部（病名）だけが登録される（Partial(Diseases)。ORCA の結果 20 の形。BL-4b）。</summary>
+    MedicalDataPartialDiseasesOnly,
 
     /// <summary>(e) 来院の送信を警告つきで受理（AcceptedWithWarning。ORCA の acceptmodv2 01 の K2 の形）。</summary>
     VisitAcceptedWithWarning,

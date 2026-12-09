@@ -12,9 +12,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// PM の申し送り (i)〜(iii)（<see cref="Issue467Base"/>）。HZ-106・HZ-107・HZ-111。
 /// 並び：正常（zero・receipt_system・病名だけ）→ 確定した版だけ → 1回の送信 → 患者・医療機関の取り違え → 送り直しで中身が変わらない
 /// → 送った後に変わった印 → 削除と新しい世代 → 下見 → 権限・ログ → 一部だけ登録。
-/// 実装前の受入試験なので Status=Pending（実装の PR で外す）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue467SendTests : Issue467Base
 {
     // ======================= 正常（受入条件1・3） =======================

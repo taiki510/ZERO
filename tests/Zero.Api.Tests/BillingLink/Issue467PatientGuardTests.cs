@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 起きないはずの食い違いで、止める側に倒す。BL-4b の試験に入れると決めたもの）。HZ-106。
 /// Orders の口を、患者の ID だけを別の患者に差し替える包みで置き換えて作る（設計メモが決めていない符号は問わない。推測 (P4)）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue467PatientGuardTests : Issue467Base
 {
     private volatile bool _swap;

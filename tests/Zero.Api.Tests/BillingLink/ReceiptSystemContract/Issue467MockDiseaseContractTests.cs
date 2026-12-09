@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 /// #430 の台本の試験と同じく、API で送った実物の送信（ReceiptMedicalDataSubmission）を部品の包みで写し取り、それを模擬の相手に直接当てる。
 /// 部品の口の送信の値は、5節のとおり病名を <c>Diseases</c>（<c>IReadOnlyList&lt;MedicalDataDiseaseItem&gt;</c>）で持つ。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue467MockDiseaseContractTests : Issue467Base
 {
     private object? _captured;

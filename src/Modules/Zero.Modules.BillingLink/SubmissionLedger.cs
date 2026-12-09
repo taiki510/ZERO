@@ -75,7 +75,8 @@ internal sealed record CurrentLink(Guid LinkId, ExternalPatientNumber Number, Da
 /// </summary>
 internal sealed class SubmissionLedger(
     IUnitOfWork unitOfWork, ITenantContext tenant, BillingLinkOptions options, BillingLinkSettingStore settings, EncounterLedgerReader snapshots,
-    Zero.Modules.Records.IEncounterRecordFacts recordFacts, Zero.Modules.Orders.IEncounterPrescriptionFacts prescriptionFacts, BillingAutomationStore automation)
+    Zero.Modules.Records.IEncounterRecordFacts recordFacts, Zero.Modules.Orders.IEncounterPrescriptionFacts prescriptionFacts,
+    Zero.Modules.Orders.IEncounterDiseasesForBilling diseases, BillingAutomationStore automation)
     : IEncounterBillingStatusSource
 {
     private const string StatesSql = """
@@ -145,6 +146,7 @@ internal sealed class SubmissionLedger(
         var ledgers = await snapshots.ReadAsync(ids, cancellationToken);
         var records = await recordFacts.GetManyAsync(ids, cancellationToken);
         var prescriptions = await prescriptionFacts.GetManyAsync(ids, cancellationToken);
+        var diseaseVersions = await DiseaseVersionsAsync(diseases, ledgers.Values, cancellationToken);
         var statuses = encounters.DistinctBy(e => e.EncounterId).ToDictionary(e => e.EncounterId, e => e.Status);
 
         // 自動の送り直し・確定と同時の送信の状態（billing-automation.md 9節）。台帳から決め、部品を呼ばない。
@@ -166,10 +168,26 @@ internal sealed class SubmissionLedger(
             return s.View.WithLink(mode, s.LinkOwner is not null).WithMedicalData(md)
                 .WithAutomaticResend(ResendOf(s.Encounter, SubmissionKinds.VisitRegistration))
                 .WithAutomaticSend(jobs.TryGetValue(s.Encounter, out var job) ? AutomaticSendOf(job) : null)
-                .WithChangedAfterSubmission(ledger.ChangedAfterSubmission(status, records[s.Encounter], prescriptions[s.Encounter]))
+                .WithChangedAfterSubmission(ledger.ChangedAfterSubmission(status, records[s.Encounter], prescriptions[s.Encounter], diseaseVersions.GetValueOrDefault(s.Encounter)))
                 .WithReceiptVisitCancellation(ledger.ReceiptVisitCancellationNotice(status))
                 .WithVisitCancellation(ledger.CancellationStatus);
         });
+    }
+
+    /// <summary>
+    /// 病名の印（12.3）に使う、受付で確定した病名の版の集まり（ListAsync。IsCurrent は比べない。12.8）。処方・病名の基準 M がある受付（中途データがレセコンにある・ありうる）
+    /// だけを読む（一覧の受付ごとに読まない。M がなければ病名の部分は比べない）。
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<EncounterId, IReadOnlyCollection<Guid>>> DiseaseVersionsAsync(
+        Zero.Modules.Orders.IEncounterDiseasesForBilling diseases, IEnumerable<EncounterLedger> ledgers, CancellationToken ct)
+    {
+        var result = new Dictionary<EncounterId, IReadOnlyCollection<Guid>>();
+        foreach (var ledger in ledgers.Where(l => l.PrescriptionBasis is not null))
+        {
+            result[ledger.Encounter] = (await diseases.ListAsync(ledger.Encounter, ct)).Select(d => d.VersionId.Value).ToList();
+        }
+
+        return result;
     }
 
     /// <summary>

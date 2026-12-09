@@ -81,13 +81,33 @@ public sealed record MedicalDataDrugItem(
 }
 
 /// <summary>
+/// 中途データの病名の1行（BL-4b。billing-medical-data.md 4.3 の <c>submission_disease_item</c>、diseases.md 4.3）。その受付で確定した病名の版の値の写し。
+/// 傷病名コード・修飾語コードは版が指すマスタの行の値（今の版で引き直さない）。<paramref name="UncodedName"/> は未コード化の病名（傷病名コードが
+/// <see cref="DiseaseClaimCode.Uncoded"/>）のときだけ名前を持ち、コード化した病名では null（名前はコードで決まるため送らない）。
+/// 病名の名前・コードはログに出さない（<see cref="ToString"/> は番号だけ）。
+/// </summary>
+/// <param name="ItemNo">送信の中の病名の通し番号（1から。並びは diseases.md 4.3 の4）。</param>
+/// <param name="Modifiers">修飾語コード（並びの番号の順）。</param>
+public sealed record MedicalDataDiseaseItem(
+    int ItemNo, DiseaseClaimCode ClaimCode, string? UncodedName, IReadOnlyList<DiseaseModifierClaimCode> Modifiers, DateOnly StartedOn,
+    bool Suspected, bool Primary, DiseaseOutcomeOn Outcome)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("ItemNo = ").Append(ItemNo); // 病名はログに出さない（diseases.md 8節）
+        return true;
+    }
+}
+
+/// <summary>
 /// レセコンへの中途データの送信（billing-medical-data.md 5節）。値はすべて送信の行と明細の行から作る（送り直しでも同じ値）。
-/// <paramref name="Visit"/> は結び付けたレセコンの受付。病名（BL-4b）はまだ持たない。<see cref="ToString"/> は送信のIDと試行の番号だけを出す。
+/// 1つの受付の中途データ（処方と病名）は1つの値にまとめる（3節の1：別々に送ると ORCA のエラー80 になる）。
+/// <paramref name="Visit"/> は結び付けたレセコンの受付。<see cref="ToString"/> は送信のIDと試行の番号だけを出す。
 /// </summary>
 public sealed record ReceiptMedicalDataSubmission(
     TenantId Tenant, BillingSubmissionId SubmissionId, int AttemptNumber, EncounterId Encounter,
     ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department,
-    ReceiptPhysicianCode Physician, ExternalVisitRef Visit, IReadOnlyList<MedicalDataDrugItem> Drugs)
+    ReceiptPhysicianCode Physician, ExternalVisitRef Visit, IReadOnlyList<MedicalDataDrugItem> Drugs, IReadOnlyList<MedicalDataDiseaseItem> Diseases)
 {
     /// <summary>ZERO の受付IDの中身（模擬の相手が Reception の型を参照せずに記録するため）。</summary>
     public Guid EncounterValue => Encounter.Value;
@@ -300,5 +320,33 @@ public abstract record ReceiptMarkOutcome
             builder.Append("Cause = ").Append(Cause);
             return true;
         }
+    }
+}
+
+/// <summary>送った病名の転帰の DB の値（billing_link.submission_disease_item.outcome。orders の値と同じ並び）。</summary>
+internal static class DiseaseOutcomeCodes
+{
+    public static string Of(DiseaseOutcome outcome) => outcome switch
+    {
+        DiseaseOutcome.None => "none",
+        DiseaseOutcome.Cured => "cured",
+        DiseaseOutcome.Died => "died",
+        DiseaseOutcome.Discontinued => "discontinued",
+        DiseaseOutcome.Transferred => "transferred",
+        _ => throw new InvalidOperationException("知らない転帰です。"),
+    };
+
+    public static bool TryParse(string? code, out DiseaseOutcome outcome)
+    {
+        outcome = code switch
+        {
+            "none" => DiseaseOutcome.None,
+            "cured" => DiseaseOutcome.Cured,
+            "died" => DiseaseOutcome.Died,
+            "discontinued" => DiseaseOutcome.Discontinued,
+            "transferred" => DiseaseOutcome.Transferred,
+            _ => (DiseaseOutcome)(-1),
+        };
+        return Enum.IsDefined(outcome);
     }
 }

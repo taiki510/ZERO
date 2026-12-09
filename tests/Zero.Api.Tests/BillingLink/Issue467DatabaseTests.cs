@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 変えない写し（item_no だけ空いている番号にしたもの）が通ることを先に確かめる。CHECK は NULL を当てた行も確かめる（lessons の「DBの CHECK は OR の片方が NULL で素通りする」）。
 /// 表を DatabasePrivilegeRules（関門のファイル）に載せることは、既存の DatabasePrivilegeRulesGateTests が実装の PR で確かめる。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue467DatabaseTests : Issue467Base
 {
     private const string Table = "billing_link.submission_disease_item";

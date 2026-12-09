@@ -30,12 +30,33 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         ("billing_link/reconciliation_run.ndjson", "initiator"),
     ];
 
+    /// <summary>版6で足した会計連携の送った病名の明細のファイル（#467、billing-medical-data.md 4.3）。</summary>
+    internal static readonly string[] DiseaseItemFiles = ["billing_link/submission_disease_item.ndjson"];
+
+    /// <summary>
+    /// 今の書き出しを、版5の形（送った病名の明細のファイルと目録の行がない。#467 より前）に直す。病名を送っていない場面で使う
+    /// （病名の明細があると、版5では送信の行の病名の件数と明細が合わなくなる）。
+    /// </summary>
+    internal static void MakeVersion5(string folder)
+    {
+        foreach (var path in DiseaseItemFiles.Where(p => File.Exists(Path.Combine(folder, p))))
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 5;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => DiseaseItemFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>
     /// 今の書き出しを、版4の形（自動の処理のファイルと目録の行、主体の種類の項目がない。#434 より前）に直す。職員の操作だけの場面で使う
-    /// （自動の主体の行を版4に直すと、職員の列が null の行が残り、版4の規則で拒まれる）。
+    /// （自動の主体の行を版4に直すと、職員の列が null の行が残り、版4の規則で拒まれる）。版6のファイルも先に除く（<see cref="MakeVersion5"/>）。
     /// </summary>
     internal static void MakeVersion4(string folder)
     {
+        MakeVersion5(folder);
         foreach (var path in AutomationFiles)
             File.Delete(Path.Combine(folder, path));
         foreach (var (file, field) in ActorKindFields.Where(f => File.Exists(Path.Combine(folder, f.File))))
@@ -117,7 +138,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(5, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5に上げた
+        Assert.Equal(6, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();
