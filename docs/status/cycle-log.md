@@ -932,3 +932,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-09 | 885周 | ヘッドレス（scripts/pm-cycle.sh） | devops #497 の最終報告を読み ack（PR #500、関門の強化）。code-reviewer・security-reviewer(#500) を起動（段4）。idle前の確かめ：#500・#498・#499 は CI 実行中/待ち、#144 下書き・触らない |
 | 2026-12-09 | 886周 | ヘッドレス（scripts/pm-cycle.sh） | code-reviewer・security-reviewer(#500) の最終報告を読み ack（ともに承認、必須0。推奨は「見送ってよい」のため記録なし）。#500 に gate-change-approved を付けた。idle前の確かめ：#500・#499 は CI が QUEUED（ランナー待ち）、通れば次周で取り込み／devops に保守処理。#144 下書き・触らない |
 | 2026-12-09 | 887周 | ヘッドレス（scripts/pm-cycle.sh） | #500 は gate 検知が再実行で通り、コンテナ・通し試験の CI 待ち。devops(#499) を起動（段5、Dependabot の npm 更新で billing.test.tsx が落ちた切り分け、0分／1時間）。idle前の確かめ：#500・#498 は CI 実行中、#144 下書き・触らない |
+| 2026-12-09 | 888周 | ヘッドレス（scripts/pm-cycle.sh） | devops(#499) の最終報告を読み ack（原因は試験の待ち方、PR #502、#501 を切り出し）。code-reviewer(#502) を起動（段5、0分／30分）。#500 は CI 待ち。idle前の確かめ：#500・#502・#498・#499 は CI 実行中/待ち、#144 下書き・触らない |
