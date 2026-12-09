@@ -110,18 +110,19 @@ internal static class BillingAutomation
         return new DateTimeOffset(local, Tokyo.GetUtcOffset(local));
     }
 
-    /// <summary>RFC 9562 の版5（SHA-1 の名前からの UUID）。</summary>
+    /// <summary>
+    /// 名前から決まる UUID（RFC 9562 の版8。SHA-256 の先頭16バイト）。設計メモ 6.2 は版5と書くが、版5が使う古いハッシュは認証の一度だけの符号の外で
+    /// 使わない決まり（ADR-0005、AuthDesignTests）なので、同じ性質（名前空間と名前から必ず同じ値になる）の版8にした。暗号の用途ではない。
+    /// </summary>
     internal static Guid NameBased(Guid space, string name)
     {
         var ns = space.ToByteArray(bigEndian: true);
         var bytes = new byte[ns.Length + Encoding.UTF8.GetByteCount(name)];
         ns.CopyTo(bytes, 0);
         Encoding.UTF8.GetBytes(name, 0, name.Length, bytes, ns.Length);
-#pragma warning disable CA5350 // UUID の版5 は規格で SHA-1 を使う（暗号の用途ではない。鍵を決まった値にするだけ）。
-        var hash = SHA1.HashData(bytes);
-#pragma warning restore CA5350
+        var hash = SHA256.HashData(bytes);
         var result = hash.AsSpan(0, 16).ToArray();
-        result[6] = (byte)((result[6] & 0x0F) | 0x50);
+        result[6] = (byte)((result[6] & 0x0F) | 0x80);
         result[8] = (byte)((result[8] & 0x3F) | 0x80);
         return new Guid(result, bigEndian: true);
     }
