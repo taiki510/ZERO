@@ -915,3 +915,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-09 | 868周 | ヘッドレス（scripts/pm-cycle.sh） | security-reviewer が #491 を要修正（必須は本文の食い違い1件のみ、コードは問題なし）。本文直しの devops を起動（30分、コミットは足さない）。code・qa は実行中（keep：試験を実行中、持ち時間の1割） | 取り込みなし | idle前の確かめ：#491 本文直し待ち→security 再承認、#486 実装待ち、#144 下書き |
 | 2026-12-09 | 869周 | ヘッドレス | #491 code要修正を読み、devops の本文直しを確認。code・security の再レビューを起動。qa 続行（動作確認中） | | |
 | 2026-12-09 | 870周 | ヘッドレス（scripts/pm-cycle.sh） | code・security の再レビューは承認。qa が要修正（DbNowAsync の InvalidCastException）→ developer を起動（#491 直し、段3・H1/H2）。qa に wrapup。#486 は実装待ち、#144 は下書きで触らない | | 次は直しの結果待ち |
+| 2026-12-09 | 871周 | ヘッドレス（scripts/pm-cycle.sh） | qa(#491)の最終報告を読み ack（要修正、developer が直し中）。developer 20261209T114837Z-developer-491 は開始5分・調査中で続行（keep）。idle前の確かめ：#491 は直し待ち（CIのgate-guardは直し後にラベル）、#486 は実装待ち、#144 は下書きで触らない | | idle |
