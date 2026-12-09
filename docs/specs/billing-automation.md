@@ -215,7 +215,7 @@ Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly ser
 | 列 | 型 | 制約 |
 | --- | --- | --- |
 | `tenant_id`・`request_id` | `uuid` | 主キー `(tenant_id, request_id)`（仕事ごとに終わりは1つ）。`auto_send_request` への外部キー（`ON DELETE RESTRICT`） |
-| `outcome` | `text` | 非NULL、`submitted`・`superseded`・`blocked`・`expired`・`withdrawn`（設定を職員の操作に戻したので、自動では送らない） |
+| `outcome` | `text` | 非NULL、`submitted`・`superseded`・`blocked`・`expired`・`withdrawn`（設定を職員の操作に戻したので、自動では送らない）・`imported`（取り込んだ医療機関なので、自動では送らない。取り込みだけが書く。15.3） |
 | `blocked_code` | `text` | `blocked` のときだけ非NULL（CHECK）。409 の符号（`^[a-z0-9-]{1,64}$`） |
 | `blocked_kind` | `text` | `blocked` のときだけ非NULL、`visit_registration`・`medical_data` |
 | `decided_at` | `timestamptz` | 非NULL、DB の `now()` |
@@ -225,7 +225,7 @@ Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly ser
 | 列 | 型 | 制約 |
 | --- | --- | --- |
 | `tenant_id`・`submission_id`・`after_attempt_number` | | 主キー `(tenant_id, submission_id, after_attempt_number)`。送信への外部キー |
-| `stop_code` | `text` | 非NULL、409 の符号（`^[a-z0-9-]{1,64}$`） |
+| `stop_code` | `text` | 非NULL、409 の符号か、取り込みが書く `tenant-imported`（15.3）（`^[a-z0-9-]{1,64}$`） |
 | `stopped_at` | `timestamptz` | 非NULL、DB の `now()` |
 
 既存の表に足す列（ADR-0038 決定4）：
@@ -235,6 +235,16 @@ Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly ser
 | `submission` | `requested_by_kind text NOT NULL`（既存の行は `staff`）、`requested_by` を NULL 可に | `requested_by_kind IN ('staff','auto_on_finalize')`、`(requested_by_kind = 'staff') = (requested_by IS NOT NULL)` |
 | `submission_attempt` | `started_by_kind text NOT NULL`（既存の行は `staff`）、`started_by` を NULL 可に | `started_by_kind IN ('staff','auto_on_finalize','auto_terminal_busy_resend')`、`(started_by_kind = 'staff') = (started_by IS NOT NULL)`。`auto_terminal_busy_resend` は `mode = 'send'` かつ `attempt_number >= 2` のときだけ（CHECK） |
 | `reconciliation_run` | `initiator text NOT NULL`（既存の行は `staff`）、`reconciled_by` を NULL 可に | `initiator IN ('staff','scheduled')`、`(initiator = 'staff') = (reconciled_by IS NOT NULL)` |
+| `reception.encounter_status_change`（Reception の表。Reception の移行で足す） | `changed_by_kind text NOT NULL`（既存の行は `staff`）、`changed_by` を NULL 可に | `changed_by_kind IN ('staff','system')`、`(changed_by_kind = 'staff') = (changed_by IS NOT NULL)`、`changed_by_kind = 'staff' OR cause = 'billing_submitted'`（`system` は会計連携の送信が受付を「会計待ち」に進めた行だけ） |
+
+**受付の遷移の主体（ADR-0038 決定4 の最後の項目）**：自動の送信（確定と同時の送信の来院、`receipt_system` の医療機関での最初の中途データ）は、職員の送信と同じ手順の中心の中で `IEncounterProgress.BillingSubmittedAsync` を呼び、Reception に遷移 `billing_submitted` を書かせる。今の Reception は遷移の書き手を `EncounterStore.CurrentStaff`（職員がいないと `InvalidOperationException`）から入れ、`changed_by` は NOT NULL なので、このままでは背景の処理が例外で止まる。次のとおりにする。
+
+- Reception の公開の口を、主体を引数で受ける形に変える：`BillingSubmittedAsync(LockedEncounter encounter, Guid submissionId, EncounterTransitionActor actor, CancellationToken cancellationToken)`。`EncounterTransitionActor` は Reception の公開の型で、`Staff(StaffId)` と `System` の2つだけ（BillingLink の自動の種類を Reception に持ち込まない。どの自動の種類かは、遷移の `source_id` が指す送信の `requested_by_kind` で辿る）。
+- 手順の中心は、送信の行に書いた主体と同じものを渡す（`staff` なら同じ職員、自動の種類なら `System`）。送り直し（`auto_terminal_busy_resend`）は送信を作らず遷移を書かないので、ここに関わらない。
+- Reception は口の中で確かめる：`Staff(x)` は今の利用者の職員が x と同じとき、`System` は今の範囲に職員がいないとき（背景の処理の範囲）だけ受け、ほかは `InvalidOperationException`（不具合。職員の要求の中で `system` と書く道、背景の処理が職員として書く道を作らない。A3 を口の形で防ぐ）。
+- ほかの遷移（受付・診察の開始・記録の確定・取消）は今までどおり `CurrentStaff` で書き、`changed_by_kind = 'staff'`。`RecordFinalizedAsync` は変えない。
+- 監査 `reception.status_changed` の操作した者は `system`（背景の処理の範囲には利用者がいないので、今の記録の仕組みのまま `system` になる。実装で確かめる）。
+- 遷移の `changed_by` を読んで職員を示す今の箇所（`ReceptionEndpoints` の診察の開始・取消の行の読み）は、原因が `examination_started`・`cancelled` の行だけを読むので `system` の行に当たらない。型は `StaffId?` に変わるので、コンパイラが当たる箇所をすべて示す。受付の履歴などで遷移の書き手を示す画面を後で作るときは、`system` を「自動（会計連携）」として示す。
 
 - 確定版の表の列を足すので、移行は列の既定値で既存の行を埋めてから既定値を外す（既存の行の書き換えではなく列の追加。ADR-0015 の「データを書き換える移行」の手順は要らない）。`zero_app` は今のまま UPDATE を持たない。
 - 送信の一意の索引 `(tenant_id, requested_by, idempotency_key)` は、`requested_by` が NULL の行を縛らない（PostgreSQL の一意の索引は NULL を別の値と見る）。自動の送信は `(tenant_id, encounter_id, idempotency_key)` の一意の索引と `(tenant_id, encounter_id, kind, generation)` の一意の索引で縛られる（どちらも今ある）ので、新しい索引は足さない。
@@ -284,12 +294,12 @@ Reception の公開の型 `BillingLinkStatusView`（来院・中途データの�
 | 項目 | 値 | 決め方 |
 | --- | --- | --- |
 | `automaticResend` | `null`（対象外）か `{state, used, max, nextAt, stopCode}` | 最後の試行が `other_terminal_in_use` のときだけ値を持つ。`state`：`waiting`（回数が残り、次の時機 `nextAt` を待つ）、`exhausted`（使い切った）、`stopped`（7.3 の止まった記録がある。`stopCode`）、`off`（設定の回数が0） |
-| `automaticSend`（受付ごと。外側（来院）の層にだけ置き、`MedicalData` の中では常に `null`。`ChangedAfterSubmission` と同じ置き方） | `null`（仕事がない）か `{state, blockedCode, blockedKind}` | `pending`（終わりのない仕事。前提を待っている）、`submitted`、`superseded`、`blocked`（符号と種類）、`expired`、`withdrawn`（設定を職員の操作に戻した。医事職員が手で送る） |
+| `automaticSend`（受付ごと。外側（来院）の層にだけ置き、`MedicalData` の中では常に `null`。`ChangedAfterSubmission` と同じ置き方） | `null`（仕事がない）か `{state, blockedCode, blockedKind}` | `pending`（終わりのない仕事。前提を待っている）、`submitted`、`superseded`、`blocked`（符号と種類）、`expired`、`withdrawn`（設定を職員の操作に戻した。医事職員が手で送る）、`imported`（取り込みで自動の送信を止めた。医事職員が手で送る。15.3） |
 
 - REQ-502 の4 の絞り込み（「拒否」「不明」…）に、「自動の送り直しを使い切った・止まった」「自動の送信が止まった・期限切れ・設定を戻したので送らない」を足す。`rejected`（`other_terminal_in_use`）で `waiting` のものは、職員がすぐ手を出さなくてよいことが分かるように出す。
 - 文言・見た目・並べ方は画面設計担当（`billing-link-m3-ui.md` に節を足す）。API と状態の形はこの節を正とする。
 - `automaticResend` は来院・中途データのそれぞれの層に置く（送信ごとに決まる）。`automaticSend` は受付ごとに1つなので外側の層だけに置く。
-- `exhausted`・`stopped`・`blocked`・`expired`・`withdrawn` は、受理・「他端末使用中で待っている」と同じ見た目にしない（成功と失敗を一つにまとめない。REQ-502）。
+- `exhausted`・`stopped`・`blocked`・`expired`・`withdrawn`・`imported` は、受理・「他端末使用中で待っている」と同じ見た目にしない（成功と失敗を一つにまとめない。REQ-502）。
 
 ## 10. 照合の定時実行（REQ-504 の4）
 
@@ -330,7 +340,8 @@ Reception の公開の型 `BillingLinkStatusView`（来院・中途データの�
 | 5 | 医療機関の数が多いときの一回りの時間 | 医療機関を順に回し、件数の上限で区切る（5節の4）。一回りが間隔を超えるようになったら、医療機関ごとに並べて動かす（ADR-0038 の見直す条件） |
 | 6 | 確定と同時の送信の `receipt_system` で、医事職員がレセコンの受付を結び付けるのが日をまたいだ場合 | 仕事は日の終わりに `expired`（8.3 の4）。過去の日の受付を結び付けた後は、医事職員が手で送る |
 | 7 | `on_physician_finalize` の医療機関で、診察終了なのに仕事のない受付（背景の処理が止まっている・設定が読めない）を「まだ見つけていない」と分けて見せる | BL-8 では作らない。`automaticSend = null` のままなので区別がつかない。診察終了から一回りの間隔の数倍を過ぎても仕事がない受付を絞り込める形を、14節の新しい危険事象の対策として analyst と画面設計担当に渡す |
-| 8 | 書き出した日のうちに取り込み先を有効にしたとき、移行元と取り込み先の両方で自動の処理が同じ受付を進める | BL-8 では仕組みを足さない（15.3）。会計連携を使う医療機関の引っ越しでは「移行元の医療機関を無効にしてから書き出す」を手順に書くよう、`tenant-export.md` の運用の節の直しを PM に渡す（その直しでチケットを起こす） |
+| 8 | 書き出した後も移行元が動いていると、移行元の自動の処理が送った分は書き出しにない（取り込み先では「未送信」に見える） | 取り込み先の側は、取り込みで自動の処理を止めるので二重に動かない（15.3）。移行元の側は、HZ-306 の「書き出しの後に元の環境で送った分」と同じ形で、職員の手を経ずに起きる点だけが違う。会計連携を使う医療機関の引っ越しでは「書き出しの前に、移行元で自動の処理を止める（`send_trigger` を `staff_operation`、`terminal_busy_resend_max` を 0、`reconciliation_schedule` を false）か、医療機関を無効にする」を手順に書くよう、`tenant-export.md` の運用の節の直しを PM に渡す（その直しでチケットを起こす）。14節で analyst に HZ-306 への書き足しを頼む |
+| 9 | 見つける段（8.3 の2）の1件ごとのトランザクションが、同じ受付で毎回例外になる場合 | BL-8 では扱いを決めない。その段は受付をロックして状態を確かめ、仕事の行を1行足すだけで外を呼ばず、受付の中身に左右される確かめがないので、1件だけが毎回失敗する形は今のところ見当たらない。起きると、その医療機関の一回りが毎回その段で取り消される（14節の「自動の処理が知らせなく止まる」の一つ）。実装で見つける段も順に回す形にできるなら、そうしてよい |
 
 ## 12. どう確かめるか
 
@@ -354,11 +365,12 @@ Reception の公開の型 `BillingLinkStatusView`（来院・中途データの�
 | BL8-14 | DB の CHECK：主体の種類と職員の列の組（`staff` で職員が NULL、自動で職員がある行を拒む）、`auto_terminal_busy_resend` は試行1にならない、`auto_send_outcome` の `blocked` と符号の組、`outcome` の値の範囲（`withdrawn` を含む）。NULL にできる列を NULL にした行を当てて拒まれることを確かめる | 主体 |
 | BL8-15 | 設定の検証（範囲の外・型違いを拒む）と、読めないときの値（安全設定は厳しい方） | 2・3・4 |
 | BL8-16 | ログに患者ID・受付ID・患者番号・相手の識別子が出ない（背景の処理のログを集めて照らす。billing-link.md 9節と同じ形） | REQ-501 の6 |
-| BL8-17 | 件数の上限で送信が抜けない：`MaxItemsPerTenant` を2にする。(1) `receipt_system` で結び付けを待つ「診察終了」の受付を3件残したまま、後から別の受付を確定すると、次の一回りでその受付に仕事ができ、結び付けの後に送られる。(2) `zero` で3件を確定すると、数回の一回りで3件すべてに仕事ができ、すべて送られる。(3) 503 を返し続ける仕事が3件あるとき、どの仕事も2回の一回りのうちに一度は手順の中心を呼ばれる（順に回す）。(4) 変化の時刻が、すでに仕事のある受付より前の受付（遅れてコミットした確定を模す）にも仕事ができる | 3、HZ-107 |
+| BL8-17 | 件数の上限で送信が抜けない：`MaxItemsPerTenant` を2にする。(5) 手順の中心が毎回例外を投げる候補（故障を差し込む）が1件あっても、同じ医療機関のほかの候補が数回の一回りのうちに進む（15.1 の (1) の続き：順に回す位置は呼ぶ前に進める）。(1) `receipt_system` で結び付けを待つ「診察終了」の受付を3件残したまま、後から別の受付を確定すると、次の一回りでその受付に仕事ができ、結び付けの後に送られる。(2) `zero` で3件を確定すると、数回の一回りで3件すべてに仕事ができ、すべて送られる。(3) 503 を返し続ける仕事が3件あるとき、どの仕事も2回の一回りのうちに一度は手順の中心を呼ばれる（順に回す）。(4) 変化の時刻が、すでに仕事のある受付より前の受付（遅れてコミットした確定を模す）にも仕事ができる | 3、HZ-107 |
 | BL8-18 | 設定を `staff_operation` に戻すと、その一回りで終わりのない仕事がすべて `withdrawn` になり、状態に `withdrawn` が出る。`on_physician_finalize` に戻しても進めない | 3 |
 | BL8-19 | 確定と同時の送信の照らし合わせは仕事の行の `patient_id`、自動の送り直しは送信の行の `patient_id` を使う：仕事を作った後に受付の患者の組を変えると、409 で `blocked` になり送られない（受付の要約から取り直していない） | 3、HZ-106 |
 | BL8-20 | 見つけた後に持ち主の設定を `receipt_system` から `zero` に変えると、結び付けのない仕事は来院を `visit_idempotency_key` で送る。結び付けがある仕事は、持ち主を問わず来院を送らずに中途データを送る | 3、ADR-0035 決定2 |
-| BL8-21 | 書き出し・取り込み：自動の処理の行（仕事・終わり・止まった記録・主体の種類・定時の照合）が往復で同じになり、版4の行は `staff` として読み、組の合わない行を拒む（15.3） | 2・3・4、HZ-306 |
+| BL8-21 | 書き出し・取り込み：自動の処理の行（仕事・終わり・止まった記録・主体の種類・定時の照合・受付の遷移の主体・新しい設定のキー）が往復で同じになり（取り込みが足す行を除く）、版4の行は `staff` として読み、取り込みで自動の処理が止まり、組の合わない行・範囲の外の設定の値を拒む。細目は 15.3 の最後 | 2・3・4、HZ-306・HZ-307 |
+| BL8-22 | 受付の遷移の主体：確定と同時の送信（`zero` の来院、`receipt_system` の最初の中途データ）で受付が「会計待ち」になり、その遷移は `changed_by_kind = 'system'`・`changed_by` NULL、監査 `reception.status_changed` の操作した者は `system`。職員の送信の遷移は `staff` で送信の `requested_by` と同じ職員。DB の CHECK が、`system` で職員のある行、`staff` で職員のない行、原因 `billing_submitted` 以外の `system` の行を拒む。口の確かめ：職員の要求の範囲で `System` を、職員のいない範囲で `Staff` を渡すと例外になる（8.2 の「受付の遷移の主体」） | 3、主体 |
 
 - 試験のホストは背景の処理を止め（3節）、医療機関ごとの一回りを直接呼ぶ。時機の判断は `dbNow` を渡して確かめ、実時間を待たない。
 - 関門を弱めない：既存の試験の期待値を変えるのは、台帳の列が増えて応答に `initiator` などが足される分だけ（緩めではない。PR に理由を書く）。
@@ -380,7 +392,8 @@ Reception の公開の型 `BillingLinkStatusView`（来院・中途データの�
 | billing-link-m3.md 9節 BL-8、13.7 | 照合の主体の列（10.2）、所要時間（10.3） |
 | billing-link-m3.md 13.2・13.5 | `reconciliation_run` に `initiator`、`reconciled_by` を NULL 可（10.2） |
 | visit-flow.md 5.3・billing-link.md 5.1 の送信・試行の表 | 主体の種類の列（8.2） |
-| tenant-export.md 5.4・14節 | 形の版5（15.3。BL-7 が先に入ったので BL-8 が足す） |
+| visit-flow.md 5.1 `reception.encounter_status_change`、4.2 の `IEncounterProgress` | 遷移の主体の種類 `changed_by_kind`、`BillingSubmittedAsync` が主体を引数で受ける（8.2 の「受付の遷移の主体」） |
+| tenant-export.md 5.4・14節・3.3節の表（Reception の遷移の書き手） | 形の版5（15.3。BL-7 が先に入ったので BL-8 が足す）。`status_changed_by_mismatch` の版5の規則、取り込みで自動の処理を止める行 |
 
 ## 14. 危険事象の一覧への書き足し（BL-8 の実装の PR で analyst に頼む）
 
@@ -388,18 +401,20 @@ Reception の公開の型 `BillingLinkStatusView`（来院・中途データの�
 - HZ-111（訂正前の内容の会計）：確定と同時の送信は世代1だけを作り、送った後の変化は BL-5 の印と職員の判断に残す（8.4）。
 - HZ-106・HZ-111：「医師の確定と同時に送る」では、医事職員の下見（送る前に中途データを見る）を通らない。人が見る対策の1段が設定しだいで外れることを書く（1節）。照らし合わせの値は見つけたときに残した値（6.1、BL8-19）。
 - 新しい形として「自動の処理が知らせなく止まる」（背景の処理が止まっている・設定が読めない）：状態の `automaticResend`・`automaticSend` に出ない限り職員は気づけない。背景の処理を止めたときの警告のログ（3節）と、照合の一覧の「今日の定時の結果がない」で気づく。必須の直しの前の設計（8.1 の案 a）では、背景の処理が正常に動いたまま件数の上限で送信が抜ける形もあった（直した。BL8-17）。危険事象として足すかを analyst に判断してもらう。対策の候補として、11節の7（診察終了なのに仕事のない受付を分けて見せる）を渡す。
+- HZ-306（取り込み先での二重の送信・送り漏れ）：対策に「取り込みで、終わりのない仕事を `imported` で終え、『他端末使用中』の送り直しを止める（15.3）」を足す。「まだ確かめていないこと」の「書き出しの後に元の環境で送った分」に、移行元の自動の処理が職員の手を経ずに送る形（11節の8）と、運用の手順の直しのチケットを結び付ける。置く予定の試験として BL8-21 を書く。
+- HZ-307（取り込めない）：自動で送った受付（遷移の主体が `system`）と、新しい設定のキーを既定でない値にした医療機関の書き出しが取り込めること（15.3、BL8-21）を、置く予定の試験として書く。
 - 新しい形として「設定を戻した後の仕事」：`withdrawn` で終えて状態に出す（8.3 の1、BL8-18）。足すかを analyst に判断してもらう。
 
 ## 15. 受入テスト（PR #486）との照合と、実装の前に決めた細部
 
-PR #486（実装前の受入テスト。`tests/Zero.Api.Tests/BillingLink/Issue434*.cs`）は、この設計メモが決めていなかった細部を推測して書いている（`Issue434Base.cs` の冒頭と PR 本文の「推測した点」）。実装者が迷わないよう、ここで決める。どれも1〜14節の決定を変えない（名前・形・範囲を決めるだけ）。ADR-0038 も変えない。
+PR #486（実装前の受入テスト。`tests/Zero.Api.Tests/BillingLink/Issue434*.cs`）は、この設計メモが決めていなかった細部を推測して書いている（`Issue434Base.cs` の冒頭と PR 本文の「推測した点」）。実装者が迷わないよう、ここで決める。15.1・15.2 は名前・形・範囲を決めるだけで、1〜14節の決定を変えない。15.3 を決める中で、自動の送信が書かせる受付の遷移の書き手が決まっていない（PR #484 からの漏れ）と分かったので、8.2 に「受付の遷移の主体」を足し、ADR-0038 決定4 に同じ形を足した（覆すのではなく、主体の種類を残す行の範囲を広げる）。
 
 ### 15.1 推測した点への答え
 
 | PR #486 の推測 | 決めたこと | 受入テストとの関係 |
 | --- | --- | --- |
 | (1) 背景の処理の入口 | 名前は3節の仮の名前のまま確定する：`BillingAutomationWorker`（送り直しと確定と同時の送信）、`ScheduledReconciliationWorker`（照合の定時実行）。どちらも `internal sealed`、`BackgroundService` を継ぎ、`AddHostedService` で登録する（`LoginSourceStateCleanup` と同じ。構成 `Enabled = false` でも DI に実体はある）。入口は `internal Task RunTenantOnceAsync(TenantId tenant, DateTimeOffset? dbNow, CancellationToken cancellationToken)` と `internal Task RunOnceAsync(DateTimeOffset? dbNow, CancellationToken cancellationToken)`。`dbNow` が null なら、その医療機関の一回りのはじめのトランザクションで DB の `now()` を読む（6.4）。null でない値を渡すのは試験だけ。`RunOnceAsync` は5節の1 の一覧を読み、医療機関ごとに `RunTenantOnceAsync` を呼ぶ。順に回す位置（5節の4）は実体のフィールドに持つ | 推測どおり。`InternalsVisibleTo` は `Zero.Api.Tests` にあるので、実装の PR で反射をやめて直接呼ぶ形に直せる（PM の申し送りの「入口を反射で探す箇所を直す」） |
-| (1) の続き：例外の出し方（`Issue434Base.InvokeAsync` の `tolerateErrors` のコメント「決めていない」） | `RunTenantOnceAsync` が、その医療機関の分の例外を受け止める：やりかけのトランザクションを取り消し、5節の6 の形でログを出し、例外を外に出さずに戻る。外に出すのは、アプリの停止の合図による `OperationCanceledException` だけ。したがって `RunOnceAsync` も医療機関の失敗では例外を出さない（5節の6・3節の「例外は背景の処理の外に出さない」） | `tolerateErrors: true` の試験はそのまま通る。BL8-16 の「例外の経路のログも見る」は、`RunTenantOnceAsync` が出すログを照らすことになる（意図どおり）。BL8-12 の「片方の失敗が他方を止めない」は `RunOnceAsync` で確かめられる |
+| (1) の続き：例外の出し方（`Issue434Base.InvokeAsync` の `tolerateErrors` のコメント「決めていない」） | `RunTenantOnceAsync` が、その医療機関の分の例外を受け止める：やりかけのトランザクションを取り消し、5節の6 の形でログ（Error）を出し、例外を外に出さずに戻る。外に出すのは、アプリの停止の合図による `OperationCanceledException` だけ。したがって `RunOnceAsync` も医療機関の失敗では例外を出さない（5節の6・3節の「例外は背景の処理の外に出さない」）。**ただし失敗を黙らせない**：`RunTenantOnceAsync` は `Task<BillingAutomationTenantRun>`（`internal`。受け止めた例外の型の名前を持つ。なければ null）を返し、`RunOnceAsync` は医療機関ごとの結果の一覧を返す。背景の処理の本体は戻り値を使わない（ログだけ）。試験は戻り値で失敗を見る。**順に回す位置**（5節の4）は、手順の中心を呼ぶ前に、その候補まで進める。1件の候補が毎回例外を投げても、次の一回りはその次の候補から始まるので、同じ医療機関のほかの候補が止まり続けない（いわゆる毒の1件。BL8-17 の (5)）。見つける段（8.3 の2）の1件ごとのトランザクションが毎回失敗する場合は、まだ扱いを決めていない（11節の9） | `tolerateErrors: true` の試験はそのまま通る。**`tolerateErrors: false` は、例外が外に出なくなるので今のままでは意味を失う**。実装の PR で `Issue434Base` を、`tolerateErrors: false` の一回りの後に戻り値の失敗が null であること（あわせて、背景の処理のカテゴリーで Error のログが出ていないこと。土台の `LevelLog`）を確かめる形に直す（受入テストの基盤の直し。期待値を強める側で、緩めではない）。BL8-16 の「例外の経路のログも見る」は、`RunTenantOnceAsync` が出すログを照らすことになる（意図どおり）。BL8-12 の「片方の失敗が他方を止めない」は `RunOnceAsync` で確かめられる |
 | (2) 設定の値の JSON の形 | 推測どおり：`send_trigger` は文字列、`terminal_busy_resend_max`（回）・`terminal_busy_resend_interval`（秒）・`reconciliation_time`（分）は JSON の整数（小数・文字列の数は型違いで 400）、`reconciliation_schedule` は真偽。口は今の仮の置き場所 `PUT /api/settings/{key}`（billing-link-m3.md 4.3）。範囲の外・型違いは 400 で、記録を足さない | 推測どおり |
 | (3) 状態の置き場所 | 9節のとおり。`automaticResend` は来院の層（GET …/billing-submissions の `state`、受付一覧の行の `billing`）と中途データの層（`medicalData`）のそれぞれ。`automaticSend` は外側だけ（中途データの層では常に null） | 推測どおり |
 | (4) 構成の値の形 | `Tick`・`ReconciliationTick` は TimeSpan（`"00:00:30"` の形）、`Enabled` は真偽、`MaxItemsPerTenant` は整数で範囲 1〜200（既定20。設計メモが範囲を決めていなかった）。範囲の外は起動を止め、エラーの文に構成のキーの名前（`BillingLink:Automation:Tick` など）を入れる（値そのものは入れてよい。患者の情報ではない） | 推測どおり。`MaxItemsPerTenant` の範囲の外の起動の試験は、実装の PR で足す（`AutomationStartupTests` に 0 と 201） |
@@ -416,8 +431,8 @@ PR #486 の `BL8_09_an_automatic_and_a_staff_visit_send_racing_on_the_encounter_
 
 - この設計が約束するのは、受付のロックで後になった側の扱い（6.3 の表）と、「来院の送信は1つ、中途データの送信は1つ」まで。どちらがロックを先に取るかは約束しない（PostgreSQL の行のロックを待つ順に頼らない。ADR-0038 決定3 は別のロックを足さず、受付の行のロックに並ぶだけ）。
 - したがって、期待値は「どちらが先か」で固定せず、組で絞る：
-  - 職員が 200 なら、来院の送信の `requested_by_kind` は `staff`、仕事は終わらずに（8.4 の「409 `already-submitted`（来院）」）、結び付けの後の一回りで中途データを `auto_on_finalize` で送り、仕事は `submitted`。
-  - 職員が 409 `already-submitted` なら、来院の送信の `requested_by_kind` は `auto_on_finalize`、中途データも `auto_on_finalize`、仕事は `submitted`。
+  - 職員が 200 なら、来院の送信の `requested_by_kind` は `staff`。途中の経路によらず（背景の処理が来院の手順で 409 `already-submitted` を受けて終えずに待つ場合も、検出の段で後になり来院を呼ばずに b へ進む場合もある）、最後には中途データが `auto_on_finalize` で送られ、仕事は `submitted`。試験は途中の 409 を当てにせず、最後の状態だけを確かめる。
+  - 職員が 409 `already-submitted` なら、来院の送信の `requested_by_kind` は `auto_on_finalize`、中途データも `auto_on_finalize`、仕事は `submitted`。受付の遷移 `billing_submitted` の主体は、来院の送信と同じ（200 なら `staff` でその職員、409 なら `system`。8.2 の「受付の遷移の主体」）。
   - どちらでも、職員の要求は 200 か 409 `already-submitted` のどちらかだけ（ほかの 409・500 にならない）。
 - 実装の PR で、この組の形に絞る（試験の期待値を強めるだけで、緩めではない）。
 
@@ -439,18 +454,31 @@ PR #486 の `BL8_09_an_automatic_and_a_staff_visit_send_racing_on_the_encounter_
 | `billing_link.auto_send_outcome` | `requestId`, `outcome`, `blockedCode`, `blockedKind`, `decidedAt` | `requestId` |
 | `billing_link.auto_resend_stop` | `submissionId`, `afterAttemptNumber`, `stopCode`, `stoppedAt` | `submissionId`, `afterAttemptNumber` |
 
+- Reception の項目を1つ足す（`FieldsSinceFormatVersion` = 5）：`reception.encounter_status_change` に `changedByKind`（`staff`・`system`）。`changedBy` は `staff` のときだけ値を持ち、ほかは null。版1〜4の行にはないので `staff` として読む。版4以下を名乗りながらこの項目を持つ書き出しは、知らない項目として拒む。Reception の取り込みは、値の範囲と 8.2 の CHECK の組（`system` は原因 `billing_submitted` の行だけ、`system` なら `changedBy` が null）を確かめ、`staff` の行だけ職員の実在を確かめる（`tenant-export.md` 3.3節の表の Reception の行）。`PortableBillingSubmittedTransition` は `ChangedBy` を `StaffId?` にし、`ChangedByKind` を足す。
 - 取り込みで確かめること（`tenant-export.md` 14.5 に足す）：
   - 主体の種類が `staff` の行だけ、今までどおり職員の実在と時点の `billing.operate` を確かめる。自動の種類の行は、職員の列が null であること（DB の CHECK も止めるが、取り込みの確かめで規則の符号を付けて先に拒む）。値の範囲は 8.2 の CHECK と同じ。
-  - `auto_send_request`：受付が書き出しにあり、`patientId` がその受付の患者と同じ（送信の行と同じ組み合わせの確かめ。3.3節の (A)）。1つの受付に2行以上あれば拒む。
-  - `auto_send_outcome`：`requestId` が書き出しの仕事を指す。`blocked` と符号・種類の組は 8.2 の CHECK と同じ。
+  - **受付の遷移の書き手（`billing_link.status_changed_by_mismatch` の版5の規則）**：遷移 `billing_submitted` の主体の種類と、`sourceId` の送信の主体の種類が対応すること：送信が `staff` なら遷移も `staff` で `changedBy` が送信の `requestedBy` と同じ（今の規則）。送信が自動の種類（`auto_on_finalize`）なら遷移は `system`（`changedBy` は null）。どちらかが食い違えば `billing_link.status_changed_by_mismatch` で拒む。今のコードの `Id<StaffId>("requestedBy")` は null を読めないので、送信の主体の種類で先に分ける（緩めではない。自動の送信の遷移を「職員なし同士」で黙って通すのでなく、種類の対応を確かめる）。
+  - `auto_send_request`：受付が書き出しにあり、`patientId` がその受付の患者と同じ、`serviceDate` がその受付の診療日と同じ（送信・結び付けの行と同じ組み合わせの確かめ。`tenant-export.md` 3.3節の (A)、14節の (s2) と同じ形。食い違った日付の仕事は期限切れにならずに残りうるため）。1つの受付に2行以上あれば拒む。受付の状態（診察終了以後か）は確かめない：仕事は取り込みで必ず終わりを持ち（下の「取り込み先で自動の処理が二重に動かないこと」）、取り込み先で進むことがないので、状態の確かめで防ぐ害がない（14.5 (B) の「害のない判断は確かめない」）。
+  - `auto_send_outcome`：`requestId` が書き出しの仕事を指す。`blocked` と符号・種類の組は 8.2 の CHECK と同じ。**終わりと送信の組**：`submitted` なら、その受付に、仕事の `medicalDataIdempotencyKey` を冪等キーとする中途データの送信（世代1）が書き出しにある。`superseded` なら、その受付に、別の鍵の中途データの送信（世代1）がある。合わなければ `billing_link.auto_send_outcome_mismatch` で拒む（組の合わない行が入ると、送っていない受付が画面で「自動で送った」と出て、職員が手で送らない。HZ-306・HZ-107 の漏れの側。`tenant-export.md` 14節の `visit_link_missing` と同じ考え）。`imported` の行も書き出しにあれば受け付ける（取り込んだ医療機関をまた書き出したとき）。
   - `auto_resend_stop`：`submissionId` が書き出しの送信を指し、`afterAttemptNumber` がその送信の試行の番号のどれか。
-  - 設定の変更の記録（`setting_change`）の新しいキーは、`BillingLinkSettingKeys.IsKnown` に足すので、今の取り込みの確かめ（知らないキーを拒む）をそのまま通る。
-- 取り込み先で自動の処理が二重に動かないこと：取り込んだ医療機関は無効のまま作られ（`tenant-export.md` 6.2）、5節の1 の一覧に入らない。有効にした後も、終わりのある仕事は進まず、終わりのない過去の日の仕事は `expired` になり、止まった記録のある送り直しは止まったまま、24時間より古い「他端末使用中」は送り直さない（7.1）。どれもこの設計の規則だけで決まり、取り込みに特別な処理は要らない。ただし、書き出した日のうちに取り込み先を有効にすると、終わりのない今日の仕事と、24時間以内の「他端末使用中」は取り込み先でも進みうる。移行元が同じ医療機関をまだ動かしていれば、両方が同じ受付を送る（二重の受付。HZ-107・HZ-306）。移行元の医療機関を無効にしてから書き出す運用は `tenant-export.md` に書かれていないので、11節の8 に置く。
-- 試験 BL8-21（12.1 の表に足す。受入条件2・3・4、HZ-306）：確定と同時の送信（`submitted`・`blocked`）、自動の送り直しの試行、止まった記録、定時の照合の実行を作って書き出し、空の DB に取り込み、行が同じであること。版4の書き出し（BL-7 の試験の書き出し）を取り込むと主体の種類が `staff` になること。自動の種類の行で職員の列に値を入れた書き出し、存在しない仕事を指す終わりの行は、何も書かずに拒むこと。
+  - **設定の変更の記録（`setting_change`）**：新しい5つのキーを `BillingLinkSettingKeys.IsKnown` に足すだけでは通らない。今の `ValidateSettingsAsync` は、キーを問わず `value`・`oldValue` を持ち主の設定の読み（`TryParseOwner`）で確かめているので、`send_trigger` などの値は `value.invalid` で拒まれる（HZ-307）。版5では、値を**キーごとに、PUT の口（`PUT /api/settings/{key}`）と同じ検証**（4節の型と範囲、15.1 の (2) の JSON の形）で確かめる。検証は PUT の口と取り込みで1つの部品を共有し、二重に書かない。範囲の外・型違いは `value.invalid` で拒む（PUT の口が受けない値は、正しい書き出しには現れないので）。
+- 取り込みが足す行（`tenant-export.md` 4.2節の「作り直す行」と同じ扱い。取り込みの同じトランザクションの中で、BillingLink の取り込みの口が書く。監査は取り込みの記録（6.2節の6）に含め、行ごとには書かない）：
+  - 書き出しの中で終わり（`auto_send_outcome`）のない仕事すべてに、`outcome = 'imported'` の終わりを足す（`decided_at` は取り込みの DB の時刻）。
+  - 書き出しの設定で `send_trigger` が `on_physician_finalize` のとき（取り込む設定の最新の値）、今の状態が「診察終了」（取消でない）で仕事のない受付すべてに、仕事の行（冪等キーは新しく作る。`owner` は取り込む設定の持ち主、`detected_at` は取り込みの DB の時刻）と `imported` の終わりを足す。書き出しの直前に確定し、まだ仕事のできていなかった受付を、取り込み先の見つける段（8.1。`since` は設定を変えた時刻と今日の0時の遅い方で、取り込みの時刻を知らない）が拾って送らないため。受付の今の状態は、Reception の取り込みの口から読む（遷移を読む口 `PortableBillingSubmittedTransition` と同じ形で足す）。
+  - 書き出しの中の送信のうち、7.1 の対象になりうるもの（その受付のその種類の最大の世代で、最後の試行の結果が `other_terminal_in_use`、最後の試行の後に止まった記録がない）すべてに、`auto_resend_stop`（`after_attempt_number` は最後の試行の番号、`stop_code = 'tenant-imported'`）を足す。24時間の条件は見ない（日時によらず決まる形にする）。
+- 取り込み先で自動の処理が二重に動かないこと：取り込みは、コミットできたら医療機関を有効にして終わる（`tenant-export.md` 6.2節の手順7）。運用者が改めて有効にする操作はなく、取り込みの次の一回りから、取り込んだ医療機関は5節の1 の一覧に入る。取り込んだ利用者は再発行を待つ状態でログインできない（6.3節）ので、取り込みの直後は職員が誰も画面を見られない。この間に、書き出した日のうちに取り込んだ医療機関の今日の仕事や、24時間以内の「他端末使用中」が取り込み先から自動で送られると、職員の知らないうちに外へ送られ、移行元がまだ動いていれば同じ受付を両方から送る（HZ-107・HZ-306）。そこで、上の「取り込みが足す行」で、取り込んだ時点で終わっていない自動の送信と送り直しをすべて止める。
+  - 比べた案：(i) 取り込みで止める（**採る**。取り込みの同じトランザクションで決まり、日時・移行元の状態・運用の手順に頼らない。止めた理由が台帳と画面（`imported`・`stopped` の `tenant-imported`）に残り、医事職員は手で送れる）。(ii) 最初の職員がログインするまで自動の処理を動かさない（採らない。BillingLink が Access のログインの事実を読む新しい口が要り、ログインした職員が会計連携の画面を見る前に送られうるのは変わらない）。(iii) 手引きだけ（採らない。取り込みの後に有効にする操作がないので、運用者が守る機会がない）。
+  - 取り込み先でも、取り込んだ後に新しく診察終了になった受付と、新しく「他端末使用中」になった送信は、取り込み先の設定のとおり自動で進む（取り込み先の通常の動き）。定時の照合は読むだけなので止めない。
+  - 移行元の側（書き出しの後に移行元が自動で送った分）は、この仕組みでは防げない。11節の8。
+- 試験 BL8-21（12.1 の表。受入条件2・3・4、HZ-306・HZ-307）：
+  1. 往復：確定と同時の送信（`submitted`・`blocked`・`superseded`）、自動の送り直しの試行、止まった記録、定時の照合の実行を作り、新しい5つの設定のキーを既定でない値に変えて書き出し、空の DB に取り込む。取り込みが足す行を除いて行が同じであること。自動で送った受付（`zero` の来院、`receipt_system` の中途データ）の遷移 `billing_submitted` が `system` のまま往復すること。
+  2. 取り込みで止まること：終わりのない今日の仕事と、仕事のまだない「診察終了」の受付（`on_physician_finalize`）と、24時間以内の「他端末使用中」の送信を持つ書き出しを取り込み、取り込み先の一回り（`RunTenantOnceAsync`）を回しても部品が呼ばれないこと。仕事の状態は `imported`、送り直しの状態は `stopped`（`tenant-imported`）。
+  3. 古い版：版4の書き出し（BL-7 の試験の書き出し）を取り込むと、送信・試行・照合の実行・受付の遷移の主体の種類が `staff` になること。
+  4. 拒むこと（何も書かずに）：自動の種類の行で職員の列に値を入れた、存在しない仕事を指す終わりの行、遷移が `staff` で送信が `auto_on_finalize`（とその逆）、`system` の遷移の原因が `billing_submitted` でない、仕事の `serviceDate` が受付の診療日と違う、`submitted` の終わりに仕事の鍵の中途データの送信がない、新しいキーの値が範囲の外（例：`terminal_busy_resend_max` が 11）・型違い。
 
 ### 15.4 画面に関わるところ
 
-9節（状態の項目）と 10.2（照合の実行の主体）は API とデータの形だけを決めている。文言・見た目・並べ方（自動の送り直しを使い切った・止まったことの知らせ、確定と同時の送信が止まった・期限切れ・設定を戻したことの示し方、定時の照合の結果の示し方、設定の画面の説明）は、画面設計担当（ux-designer）が `billing-link-m3-ui.md` に節を足して書く。その節は、ここで決めた形（9節・10.2・15.1 の (3)・(5)）に合わせる。
+9節（状態の項目）と 10.2（照合の実行の主体）は API とデータの形だけを決めている。文言・見た目・並べ方（自動の送り直しを使い切った・止まったこと（取り込みで止めた `tenant-imported` を含む）の知らせ、確定と同時の送信が止まった・期限切れ・設定を戻した・取り込みで止めた（`imported`）ことの示し方、定時の照合の結果の示し方、設定の画面の説明）は、画面設計担当（ux-designer）が `billing-link-m3-ui.md` に節を足して書く。その節は、ここで決めた形（9節・10.2・15.1 の (3)・(5)）に合わせる。
 
 ### 15.5 既存の背景の処理の先例
 
