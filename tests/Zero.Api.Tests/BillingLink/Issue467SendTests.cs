@@ -259,7 +259,10 @@ public sealed class Issue467SendTests : Issue467Base
         var (htn, htn1) = r.Diseases[0];
         Respond("SubmitMedicalDataAsync", "NotDelivered");
         var state = await SendMdOkAsync(r.R);
-        Assert.Equal("not_delivered", Status(state));
+        // 届かなかった送信は「未送信（前回届かなかった）」で表す（REQ-503-1。"not_delivered" は状態ではなく試みの結果）
+        Assert.Equal("not_submitted", Status(state));
+        Assert.True((bool)state["previousAttemptNotDelivered"]!);
+        Assert.Equal("not_delivered", (string)state["lastAttempt"]!["outcome"]!);
         var submissionId = SubmissionIdOf(state);
         var rowsBefore = await DiseaseItemRowsAsync(r.EncounterId);
 
