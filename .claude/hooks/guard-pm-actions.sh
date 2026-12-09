@@ -180,7 +180,14 @@ hd_split() { # hd_split <strip_heredocs の出力> → HD_TEXT（除いた文字
 tokenize() { # tokenize <文字列> → TOK・TDYN（呼び出し側で local にする）
   local LC_ALL=C   # 1バイトずつ数えて速くする（日本語の長い本文で遅くならないように）
   local s cur="" have=false dyn=false m
-  hd_split "$(strip_heredocs "${#HD_BODY[@]}" <<<"$1")"
+  # awk が失敗した、または中身のある入力なのに出力が空のときは、何も確かめずに通さず止める（#497。BSD 系の awk など）
+  local hd_out
+  hd_out="$(strip_heredocs "${#HD_BODY[@]}" <<<"$1")" \
+    || block "ヒアドキュメントの処理（awk）が失敗したため、コマンドを確かめられません。止めます。"
+  if [[ -z "$hd_out" && "$1" == *[![:space:]]* ]]; then
+    block "ヒアドキュメントの処理（awk）の出力が空のため、コマンドを確かめられません。止めます。"
+  fi
+  hd_split "$hd_out"
   s="$HD_TEXT"
   flush() { if [[ "$have" == true ]]; then TOK+=("$cur"); TDYN+=("$dyn"); fi; cur=""; have=false; dyn=false; }
   while [[ -n "$s" ]]; do
