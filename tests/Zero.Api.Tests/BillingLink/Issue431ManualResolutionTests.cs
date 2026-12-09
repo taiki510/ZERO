@@ -157,6 +157,40 @@ public sealed class Issue431ManualResolutionTests : Issue431Base
     }
 
     [Fact]
+    [Trait("Req", "REQ-505-2")]
+    [Trait("Req", "REQ-505-3")]
+    [Trait("Hazard", "HZ-111")]
+    [Trait("Hazard", "HZ-107")]
+    public async Task M3B18_a_resolution_on_a_deleted_generation_before_the_new_generation_is_409_writes_nothing_and_keeps_the_mark_and_the_resend_needed()
+    {
+        // #431 のPMの記録（PR #474 の臨床安全の推奨）：削除済みの世代（今の R）を指す「直した」は受けない。
+        // 受けると印が消えて新しい世代の送り忘れ（HZ-111）か、レセコンの手入力と新しい世代の二重（HZ-107）になりうる。エラーの code は設計メモに決まりがないので見ない
+        var r = await Ready431Async();
+        var md = await SendMdIdAsync(r);
+        await CorrectRecordAsync(r, r.RecordVersionId);
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(r, md)).StatusCode);
+        Assert.Equal("deleted", await DeletionStatusAsync(r));
+        AssertParts(await ChangedPartsAsync(r), "削除の後（記録の部分の印は残る）", "records");
+        var before = await Written431Async(r.S.Tenant);
+        var attempts = await AttemptsAsync(r.S.Tenant);
+        var audits = await CountAuditAsync(r.S.Tenant, "billing_link.manual_resolution_recorded", r.PatientId);
+
+        var response = await FixedAtReceiptAsync(r, md, "架空のメモ：レセコンで直した");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(before, await Written431Async(r.S.Tenant));
+        Assert.Equal(0, await ManualResolutionsAsync(r.S.Tenant));
+        Assert.Equal(attempts, await AttemptsAsync(r.S.Tenant));
+        Assert.Equal(audits, await CountAuditAsync(r.S.Tenant, "billing_link.manual_resolution_recorded", r.PatientId));
+        AssertParts(await ChangedPartsAsync(r), "拒まれた「直した」の後も、印はそのまま", "records");
+        Assert.Equal("deleted", await DeletionStatusAsync(r)); // 「削除済み・送り直しが要る」の示しも残る
+
+        // 対照：新しい世代を送れば、その世代が R になり印は消える（409 が口のないための素通りでないことは、ほかの試験の記録の 200 で確かめている）
+        Assert.Equal(HttpStatusCode.OK, (await ReplaceMdAsync(r, md)).StatusCode);
+        AssertParts(await ChangedPartsAsync(r), "新しい世代の後");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-505-3")]
     [Trait("Req", "REQ-505-4")]
     [Trait("Hazard", "HZ-111")]

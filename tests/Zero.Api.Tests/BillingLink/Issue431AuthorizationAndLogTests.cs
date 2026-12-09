@@ -285,6 +285,140 @@ public sealed class Issue431AuthorizationAndLogTests : Issue431Base
         Assert.Equal(HttpStatusCode.Conflict, (await CancelReceiptVisitAsync(a)).StatusCode); // 中途データが生きている・記録がある
     }
 
+    /// <summary>
+    /// 照会・送り直しを待つ送信を4つ作る（12.6 の取消の入口の照会・送り直しと、12.4 の削除の照会・送り直し）：
+    /// 取消の不明（相手では取消済み。照会すれば ZERO の受付が取消になる形）、取消の届かなかった（送り直せば取り消す形）、削除の不明（相手では削除済み）、削除の届かなかった。
+    /// </summary>
+    private async Task<Pending431> PendingInquiriesAndResendsAsync(Setup s)
+    {
+        var masters = await SeedMastersAsync(s.Tenant);
+        var unknownVisit = await Ready431Async(setup: s, masters: masters, prescriptions: _ => [], person: 1, withAppointment: true);
+        await VoidRecordAsync(unknownVisit, unknownVisit.RecordVersionId);
+        ForwardThenRespond("CancelVisitAsync", "Unknown", "Timeout", null);
+        Assert.Equal(HttpStatusCode.OK, (await CancelReceiptVisitAsync(unknownVisit)).StatusCode);
+        var unknownCancellation = (await CancellationOfAsync(unknownVisit.EncounterId))!;
+        Assert.Equal(("send", "unknown"), await LastAttemptAsync(unknownCancellation));
+        Assert.False(await ReceiptVisitAliveAsync(unknownVisit)); // 照らし合わせがなければ、照会で ZERO の受付が取消になる形
+
+        var notDeliveredVisit = await Ready431Async(setup: s, masters: masters, prescriptions: _ => [], person: 2, withAppointment: true);
+        await VoidRecordAsync(notDeliveredVisit, notDeliveredVisit.RecordVersionId);
+        Respond("CancelVisitAsync", "NotDelivered");
+        Assert.Equal(HttpStatusCode.OK, (await CancelReceiptVisitAsync(notDeliveredVisit)).StatusCode);
+        var notDeliveredCancellation = (await CancellationOfAsync(notDeliveredVisit.EncounterId))!;
+
+        var unknownMd = await Ready431Async(setup: s, masters: masters, person: 3);
+        var md3 = await SendMdIdAsync(unknownMd);
+        ForwardThenRespond("DeleteMedicalDataAsync", "Unknown", "Timeout", null);
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(unknownMd, md3)).StatusCode);
+        var unknownDeletion = (await DeletionOfAsync(md3))!;
+
+        var notDeliveredMd = await Ready431Async(setup: s, masters: masters, person: 4);
+        var md4 = await SendMdIdAsync(notDeliveredMd);
+        Respond("DeleteMedicalDataAsync", "NotDelivered");
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(notDeliveredMd, md4)).StatusCode);
+        var notDeliveredDeletion = (await DeletionOfAsync(md4))!;
+        Assert.Equal(1, Md().LiveCount(s.Tenant.Id)); // 届かなかった削除の分だけ相手に残る
+        ClearScripts();
+
+        return new Pending431([
+            ("visit_cancellation/unknown", unknownVisit, unknownCancellation),
+            ("visit_cancellation/not_delivered", notDeliveredVisit, notDeliveredCancellation),
+            ("medical_data_deletion/unknown", unknownMd, unknownDeletion),
+            ("medical_data_deletion/not_delivered", notDeliveredMd, notDeliveredDeletion),
+        ]);
+    }
+
+    private sealed record Pending431(IReadOnlyList<(string Name, Ready431 R, string SubmissionId)> Items);
+
+    private async Task AssertPendingUntouchedAsync(Pending431 pending, string what)
+    {
+        foreach (var (name, r, id) in pending.Items)
+        {
+            Assert.True(await EncounterStatusAsync(r.EncounterId) != "cancelled", $"{what}：{name} の受付が取消になった");
+            var last = await LastAttemptAsync(id);
+            Assert.True(last.Mode == "send" && last.Outcome is "unknown" or "not_delivered", $"{what}：{name} の台帳の最後の試行が ({last.Mode}, {last.Outcome})");
+        }
+
+        Assert.True(await ReceiptVisitAliveAsync(pending.Items[1].R), $"{what}：届かなかった取消の受付がレセコンで取り消された");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-505-2")]
+    [Trait("Req", "REQ-505-4")]
+    [Trait("Hazard", "HZ-106")]
+    [Trait("Hazard", "HZ-123")]
+    public async Task M3B25_inquiries_and_resends_of_visit_cancellations_and_deletions_with_another_patient_or_encounter_are_409_record_context_mismatch_and_nothing_is_asked_written_or_cancelled()
+    {
+        // 12.6：照会・送り直しは ZERO の受付を取り消しうる入口。本文の患者・受付を送信の行と照らす前に、部品を呼ぶ・印を取る・取消にする作りで落ちる
+        var s = await SetUpReceptionAsync();
+        var pending = await PendingInquiriesAndResendsAsync(s);
+        var stranger = await Ready431Async(setup: s, masters: pending.Items[0].R.R.M, prescriptions: _ => [], person: 5);
+        var before = await Written431Async(s.Tenant);
+        var calls = AdapterCalls;
+
+        foreach (var (name, r, id) in pending.Items)
+        {
+            foreach (var (how, patient, encounter) in new[]
+            {
+                ("別の患者", stranger.PatientId, r.EncounterId),
+                ("別の受付", r.PatientId, stranger.EncounterId),
+                ("別の患者と受付", stranger.PatientId, stranger.EncounterId),
+            })
+            {
+                // 状態として受けられる操作で確かめる（不明は照会、届かなかったは送り直し。状態の確かめと照らし合わせの順に頼らない）
+                var response = name.EndsWith("/unknown", StringComparison.Ordinal)
+                    ? await InquireAsync(s.Clerk, id, patient, encounter)
+                    : await ResendAsync(s.Clerk, id, patient, encounter);
+                await AssertStatusAsync(response, HttpStatusCode.Conflict, "record-context-mismatch");
+                Assert.True(calls == AdapterCalls, $"{name}・{how}：部品が呼ばれた");
+                Assert.True(before == await Written431Async(s.Tenant), $"{name}・{how}：何かが書かれた");
+            }
+        }
+
+        await AssertPendingUntouchedAsync(pending, "取り違えの後");
+        Assert.NotEqual("cancelled", await EncounterStatusAsync(stranger.EncounterId));
+
+        // 対照：正しい患者・受付なら、取消の不明の照会で ZERO の受付が取消になる（409 が口のない・照会が効かないための素通りでないことを確かめる）
+        Assert.Equal(HttpStatusCode.OK, (await InquireAsync(s.Clerk, pending.Items[0].SubmissionId, pending.Items[0].R.PatientId, pending.Items[0].R.EncounterId)).StatusCode);
+        Assert.Equal("cancelled", await EncounterStatusAsync(pending.Items[0].R.EncounterId));
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-505-2")]
+    [Trait("Req", "REQ-505-4")]
+    [Trait("Hazard", "HZ-106")]
+    [Trait("Hazard", "HZ-123")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task M3B25_another_clinic_gets_404_not_403_on_inquiries_and_resends_of_visit_cancellations_and_deletions_and_nothing_is_asked_written_or_cancelled(bool otherHasAppointmentManage)
+    {
+        // 12.6：種類を見て分ける最初の読みを医療機関で絞らないと、別の医療機関の職員が取消を照会して ZERO の受付を取り消せる。
+        // appointment.manage を持たない別の医療機関の職員にも 403 でなく 404（送信があることを漏らさない）
+        var s = await SetUpReceptionAsync();
+        var pending = await PendingInquiriesAndResendsAsync(s);
+        var other = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
+        if (!otherHasAppointmentManage) WithoutAppointmentManage.Add(other.ClerkStaffId);
+        var before = await Written431Async(s.Tenant);
+        var otherBefore = await Written431Async(other.Tenant);
+        var calls = AdapterCalls;
+
+        foreach (var (name, r, id) in pending.Items)
+        {
+            Assert.True(HttpStatusCode.NotFound == (await InquireAsync(other.Clerk, id, r.PatientId, r.EncounterId)).StatusCode, $"{name}：別の医療機関の照会");
+            Assert.True(HttpStatusCode.NotFound == (await ResendAsync(other.Clerk, id, r.PatientId, r.EncounterId)).StatusCode, $"{name}：別の医療機関の送り直し");
+            Assert.True(calls == AdapterCalls, $"{name}：部品が呼ばれた");
+        }
+
+        Assert.Equal(before, await Written431Async(s.Tenant));
+        Assert.Equal(otherBefore, await Written431Async(other.Tenant));
+        await AssertPendingUntouchedAsync(pending, "別の医療機関の後");
+
+        // 対照：自分の医療機関からなら照会・送り直しの口がある
+        WithoutAppointmentManage.Remove(other.ClerkStaffId);
+        Assert.Equal(HttpStatusCode.OK, (await ResendAsync(s.Clerk, pending.Items[1].SubmissionId, pending.Items[1].R.PatientId, pending.Items[1].R.EncounterId)).StatusCode);
+        Assert.Equal("cancelled", await EncounterStatusAsync(pending.Items[1].R.EncounterId));
+    }
+
     [Fact]
     [Trait("Req", "REQ-702")]
     public async Task M3B25_unauthenticated_requests_are_401_and_requests_without_the_forgery_token_are_400()
@@ -365,8 +499,9 @@ public sealed class Issue431AuthorizationAndLogTests : Issue431Base
         var md = await SendMdIdAsync(a);
         var dataRef = (await MdLedgerAsync(md))[0].DataRef!;
         await CorrectRecordAsync(a, a.RecordVersionId);
-        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(a, md)).StatusCode);
+        // 「直した」は削除の前に記録する（削除済みの世代への記録は受けない。#431 のPMの記録）
         await FixedAtReceiptOkAsync(a, md, Note);
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(a, md)).StatusCode);
         Assert.Equal("accepted", Status(await StateAsync(await ReplaceMdAsync(a, md), HttpStatusCode.OK)));
 
         var c = await CancellableAsync(s, 2);

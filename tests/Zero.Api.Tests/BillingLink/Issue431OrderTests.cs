@@ -8,7 +8,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// J1 印は、送った時点の写しと今の中身が違うときだけ、違う部分に出る（HZ-111）。期待は試験の中の小さな模型（記録の数・処方の版の集まり・基準の写し）で決め、実装の読み方に頼らない。
 /// J2 模擬の相手に生きている中途データは、削除していない最新の世代の分だけ（二重の会計にしない。HZ-107）。
 /// J3 削除の送信は同じ受付・同じ世代の中途データだけを指し、2つ目以降の世代の前の世代は削除済み（12.4 の(a)）。
-/// J4 取り違えた患者・別の医療機関の操作は何も書かない（HZ-106）。
+/// J4 取り違えた患者・別の医療機関の操作は何も書かない（HZ-106）。削除済みの世代（新しい世代を送る前）を指す「直した」は 409 で何も書かない（#431 のPMの記録）。
 /// K1 zero の受付は、レセコンの受付が生きている間は ZERO で取消にならない（HZ-123・HZ-106）。取消の結果が cancelled ならレセコンの受付はない。
 /// 乱数の種は 431・4310・43100（J）と 4311・43110・431100（K）。落ちたら種と操作の列（種類と受付の番号だけ。氏名などは出さない）を出す。
 /// 実装の PR で Status=Pending を外す。
@@ -144,8 +144,15 @@ public sealed class Issue431OrderTests : Issue431Base
                     break;
                 case 5:
                     log.Add($"fixed-at-receipt({i})");
+                    var beforeFix = await Written431Async(s.Tenant);
                     response = await FixedAtReceiptAsync(m.R, m.LatestMd ?? m.R.R.VisitSubmissionId!);
-                    if (m.Expected().Length > 0)
+                    if (m.Deleted)
+                    {
+                        // 削除済みの世代（今の R）を指す「直した」は受けない（#431 のPMの記録。12.5）。印は消さない
+                        Assert.True(response.StatusCode == HttpStatusCode.Conflict, $"{where()}：削除済みの世代への「直した」が {(int)response.StatusCode}");
+                        Assert.True(beforeFix == await Written431Async(s.Tenant), $"{where()}：削除済みの世代への「直した」が何かを書いた");
+                    }
+                    else if (m.Expected().Length > 0)
                     {
                         Assert.True(response.IsSuccessStatusCode, $"{where()}：印のある受付への「直した」が {(int)response.StatusCode}");
                         m.TakeBasis();
@@ -236,6 +243,8 @@ public sealed class Issue431OrderTests : Issue431Base
             encounters.Add(r);
         }
 
+        var other = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
+        var otherBefore = await Written431Async(other.Tenant);
         string[] outcomes = ["forward", "Rejected", "Unknown-reached", "Unknown-lost", "NotDelivered"];
         var random = new Random(seed);
         var log = new List<string>();
@@ -262,7 +271,7 @@ public sealed class Issue431OrderTests : Issue431Base
             }
 
             HttpResponseMessage response;
-            switch (random.Next(5))
+            switch (random.Next(6))
             {
                 case 0:
                     log.Add($"cancel({i})");
@@ -293,6 +302,40 @@ public sealed class Issue431OrderTests : Issue431Base
                 case 3:
                     log.Add($"reception-cancel({i})");
                     response = await CancelAsync(s.Clerk, r.EncounterId, r.PatientId, "架空の理由：別の患者で受け付けた");
+                    break;
+                case 4:
+                    if (cancellation is null || encounterCancelled || last is not ("unknown" or "rejected" or "still_present" or "not_delivered"))
+                    {
+                        log.Add($"skip({i})");
+                        continue;
+                    }
+
+                    {
+                        // J4（取消）：取り違えた患者・受付は 409、別の医療機関は 404。部品を呼ばず、何も書かず、受付は取消にならない（12.6 の入口の照会・送り直し）
+                        var o = encounters[(i + 1) % encounters.Count];
+                        var how = random.Next(4);
+                        var inquire = last == "unknown"; // 状態として受けられる操作で確かめる（状態の確かめと照らし合わせの順に頼らない）
+                        log.Add($"{(inquire ? "inquire" : "resend")}-{how switch { 0 => "other-patient", 1 => "other-encounter", 2 => "other-clinic", _ => "other-clinic-without-appointment-manage" }}({i})");
+                        var (browser, patient, encounter) = how switch
+                        {
+                            0 => (s.Clerk, o.PatientId, r.EncounterId),
+                            1 => (s.Clerk, r.PatientId, o.EncounterId),
+                            _ => (other.Clerk, r.PatientId, r.EncounterId),
+                        };
+                        if (how == 3) WithoutAppointmentManage.Add(other.ClerkStaffId);
+                        var beforeSwap = await Written431Async(s.Tenant);
+                        var calls = CallsOf("FindVisitAsync") + CallsOf("CancelVisitAsync");
+                        response = inquire
+                            ? await InquireAsync(browser, cancellation, patient, encounter)
+                            : await ResendAsync(browser, cancellation, patient, encounter);
+                        WithoutAppointmentManage.Remove(other.ClerkStaffId);
+                        var expectedStatus = how < 2 ? HttpStatusCode.Conflict : HttpStatusCode.NotFound;
+                        Assert.True(response.StatusCode == expectedStatus, $"{where()}：取り違え・別の医療機関の取消の照会・送り直しが {(int)response.StatusCode}");
+                        Assert.True(beforeSwap == await Written431Async(s.Tenant), $"{where()}：取り違え・別の医療機関の取消の照会・送り直しが何かを書いた");
+                        Assert.True(calls == CallsOf("FindVisitAsync") + CallsOf("CancelVisitAsync"), $"{where()}：取り違え・別の医療機関の取消の照会・送り直しが部品を呼んだ");
+                        Assert.True(otherBefore == await Written431Async(other.Tenant), $"{where()}：別の医療機関に何かが書かれた");
+                    }
+
                     break;
                 default:
                     log.Add($"hand-cancel-at-receipt({i})");
