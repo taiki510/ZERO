@@ -873,3 +873,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-09 827周 | ヘッドレス（scripts/pm-cycle.sh） | #482 取り込み（#432・#481 完了）。起動：architect-433・architect-434（段3・H1/H2）。qa-482 ack。idle前の確かめ：開いているPRなし | 担当の結果待ち |
 | 2026-12-09 828周 | ヘッドレス（scripts/pm-cycle.sh） | architect-433 を ack（PR #483 設計メモ、Refs #433）。起動：code・security・clinical-safety-reviewer-483（30分／comment、#433・段3・H1）。architect-434 は動作中（8分／60分、プッシュ済み・直近は文書編集で続けさせる）。取り込みなし | idle前の確かめ：#483 は CI 実行中・レビュー待ち、#144 は draft で触らない |
 | 2026-12-09 828周（続き） | ヘッドレス | architect-434 を ack（PR #484）。code・security-reviewer-484 を起動（起動数の上限5のため clinical・architect確認は次周） | 担当の結果待ち |
+| 2026-12-09 829周 | ヘッドレス（scripts/pm-cycle.sh） | security-483（要修正・必須1：14.5(A) の visit_link の診療日確認）・clinical-483（承認、推奨4）を ack。code-483・code-484・security-484 は動作中（2分／30分、続けさせる）。code-483 が終わったら architect で直しを起動（3者の指摘をまとめる）。取り込みなし | idle前の確かめ：#483 CI通過・レビュー待ち、#484 CI通過・レビュー待ち、#144 は draft で触らない |
