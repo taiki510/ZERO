@@ -167,7 +167,72 @@ public sealed class Issue432ReviewFollowUpTests : Issue432Base
         var item = ItemOfEncounter(await RunOkAsync(r.S.Clerk, r.R.Today), r.EncounterId);
 
         Assert.Equal("mismatch", KindOf(item!));
-        Assert.Equal(["medical_data_fixed_at_receipt"], Reasons(item));
+        // 削除が拒まれた古い世代がレセコンに残っている（臨床安全の必須1。PR #482）うえに、「直した」と言っているだけ
+        Assert.Equal(["medical_data_deletion_not_done", "medical_data_fixed_at_receipt"], Reasons(item));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-504-1")]
+    [Trait("Hazard", "HZ-111")]
+    public async Task HZ111_medical_data_whose_deletion_was_rejected_and_not_fixed_is_a_mismatch_not_a_match()
+    {
+        // 会計済みで削除がレセコンに拒まれ、職員はまだ直していない・「直した」とも記録していない（PR #482 の臨床安全の必須1）。
+        // 訂正前の処方がレセコンに残っているので、元の世代の受理で「一致」にしない
+        var r = await Ready431Async();
+        var md = await SendMdIdAsync(r);
+        Md().MarkBilled(r.S.Tenant.Id, (await MdLedgerAsync(md))[0].DataRef!);
+        await CorrectRecordAsync(r, r.RecordVersionId);
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(r, md)).StatusCode);
+        Assert.Equal("rejected", await DeletionStatusAsync(r));
+
+        var item = ItemOfEncounter(await RunOkAsync(r.S.Clerk, r.R.Today), r.EncounterId);
+
+        Assert.Equal("mismatch", KindOf(item!));
+        Assert.Equal(["medical_data_deletion_not_done"], Reasons(item));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-504-1")]
+    [Trait("Hazard", "HZ-111")]
+    public async Task HZ111_medical_data_whose_deletion_was_found_still_present_is_a_mismatch_until_the_resend_deletes_it()
+    {
+        // 削除の応答が途切れ、照会で「まだ残っている」と分かった（12.4）。消したいのに残っているので食い違い
+        var r = await Ready431Async();
+        var md = await SendMdIdAsync(r);
+        await CorrectRecordAsync(r, r.RecordVersionId);
+        Respond("DeleteMedicalDataAsync", "Unknown", "Timeout", null);
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(r, md)).StatusCode);
+        var deletion = (await DeletionOfAsync(md))!;
+        Assert.Equal(HttpStatusCode.OK, (await InquireAsync(r.S.Clerk, deletion, r.PatientId, r.EncounterId)).StatusCode);
+        Assert.Equal("still_present", await DeletionStatusAsync(r));
+
+        var item = ItemOfEncounter(await RunOkAsync(r.S.Clerk, r.R.Today), r.EncounterId);
+
+        Assert.Equal("mismatch", KindOf(item!));
+        Assert.Equal(["medical_data_deletion_not_done"], Reasons(item));
+
+        // 対照：削除を送り直して消えれば一致
+        Assert.Equal(HttpStatusCode.OK, (await ResendAsync(r.S.Clerk, deletion, r.PatientId, r.EncounterId)).StatusCode);
+        Assert.Equal("deleted", await DeletionStatusAsync(r));
+        Assert.Equal("match", KindOf(ItemOfEncounter(await RunOkAsync(r.S.Clerk, r.R.Today), r.EncounterId)!));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-504-1")]
+    [Trait("Hazard", "HZ-111")]
+    public async Task HZ111_medical_data_whose_deletion_was_not_delivered_is_a_mismatch()
+    {
+        var r = await Ready431Async();
+        var md = await SendMdIdAsync(r);
+        await CorrectRecordAsync(r, r.RecordVersionId);
+        Respond("DeleteMedicalDataAsync", "NotDelivered");
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(r, md)).StatusCode);
+        Assert.Equal("not_delivered", await DeletionStatusAsync(r));
+
+        var item = ItemOfEncounter(await RunOkAsync(r.S.Clerk, r.R.Today), r.EncounterId);
+
+        Assert.Equal("mismatch", KindOf(item!));
+        Assert.Equal(["medical_data_deletion_not_done"], Reasons(item));
     }
 
     [Fact]

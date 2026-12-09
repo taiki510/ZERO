@@ -36,6 +36,9 @@ internal static class ReconciliationReasons
     public const string MedicalDataLeft = "medical_data_left";
     public const string MedicalDataUnsettled = "medical_data_unsettled";
     public const string MedicalDataFixedAtReceipt = "medical_data_fixed_at_receipt";
+
+    /// <summary>削除を送ったが消えていない（拒否・まだ残っている・届かなかったなど）中途データが、レセコンに残っている（HZ-111。PR #482 の臨床安全の必須1）。</summary>
+    public const string MedicalDataDeletionNotDone = "medical_data_deletion_not_done";
 }
 
 /// <summary>
@@ -72,6 +75,12 @@ internal enum MedicalExpectation
 
     /// <summary>決められない（送信中・不明・一部だけ・相違・削除の途中）。一致とは数えない。</summary>
     Unsettled,
+
+    /// <summary>
+    /// 削除を送ったが消えていない（削除の結果が拒否・まだ残っている・届かなかった・認証の失敗・他端末で使用中）。ZERO は消したいので、
+    /// レセコンにないはずの扱いで比べ、残っていれば <see cref="ReconciliationReasons.MedicalDataDeletionNotDone"/>。元の世代の受理で「あるはず」としない。
+    /// </summary>
+    DeletionNotDone,
 }
 
 /// <summary>
@@ -201,7 +210,12 @@ internal static class ReconciliationRules
             return MedicalExpectation.Absent;
         }
 
-        if (deletion is not null && deletion is not (Outcomes.Rejected or Outcomes.StillPresent or Outcomes.NotDelivered or Outcomes.AuthFailure or Outcomes.OtherTerminalInUse))
+        if (deletion is Outcomes.Rejected or Outcomes.StillPresent or Outcomes.NotDelivered or Outcomes.AuthFailure or Outcomes.OtherTerminalInUse)
+        {
+            return MedicalExpectation.DeletionNotDone;
+        }
+
+        if (deletion is not null)
         {
             return MedicalExpectation.Unsettled; // 削除の送信中・不明
         }
@@ -240,6 +254,13 @@ internal static class ReconciliationRules
                 if (entries.Count > 0)
                 {
                     reasons.Add(ReconciliationReasons.MedicalDataLeft);
+                }
+
+                break;
+            case MedicalExpectation.DeletionNotDone:
+                if (entries.Count > 0)
+                {
+                    reasons.Add(ReconciliationReasons.MedicalDataDeletionNotDone);
                 }
 
                 break;

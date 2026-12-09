@@ -93,7 +93,8 @@ public sealed class Reconciliation : Migration
                 CONSTRAINT ck_reconciliation_item_reasons CHECK ((kind = 'mismatch') = (cardinality(reasons) > 0)
                   AND array_position(reasons, NULL) IS NULL
                   AND reasons <@ ARRAY['patient_number','department','physician','visit_time','receipt_visit_missing','zero_encounter_cancelled',
-                       'medical_data_missing','medical_data_extra','medical_data_left','medical_data_unsettled','medical_data_fixed_at_receipt']::text[]),
+                       'medical_data_missing','medical_data_extra','medical_data_left','medical_data_unsettled','medical_data_fixed_at_receipt',
+                       'medical_data_deletion_not_done']::text[]),
                 CONSTRAINT ck_reconciliation_item_signs CHECK ((NOT owner_split_sign OR kind = 'receipt_only')
                   AND (NOT encounter_already_linked_unknown OR encounter_id IS NOT NULL)
                   AND (related_encounter_id IS NULL OR kind = 'receipt_only'))

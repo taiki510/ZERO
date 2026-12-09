@@ -63,7 +63,17 @@ internal sealed class ReconciliationOperations(
         var rows = await store.ReadLedgerAsync(day, ct);
         var ids = rows.Select(r => r.Encounter).ToList();
         var snaps = await snapshots.ReadAsync(ids, ct);
-        var live = (await encounters.ListOfPatientsOnDateAsync(rows.Select(r => r.Patient).Distinct().ToList(), day, ct)).Select(e => e.EncounterId).ToHashSet();
+        // 受付の取消は、状態が Cancelled と読めたときだけ（読めなかった受付を取消の側に倒さない。取消の側に倒すと、
+        // レセコンに受付がないときに「両方で取り消した」の一致になる。PR #482 の臨床安全の推奨3）。
+        var cancelled = new HashSet<EncounterId>();
+        foreach (var id in ids.Distinct())
+        {
+            if (await encounters.GetAsync(id, ct) is { Status: EncounterStatus.Cancelled })
+            {
+                cancelled.Add(id);
+            }
+        }
+
         var medicalTargets = rows.Where(r => r.LinkRef is not null && snaps[r.Encounter].LatestMedicalData is not null)
             .Select(r => (Row: r, Md: snaps[r.Encounter].LatestMedicalData!)).ToList();
         var medicalKeys = await store.ReadMedicalKeysAsync(medicalTargets.Select(m => m.Md.Id).ToList(), ct);
@@ -106,7 +116,7 @@ internal sealed class ReconciliationOperations(
             var state = snap.Visit is { } v ? snap.StateOf(v) : r.LinkOwner == Owners.ReceiptSystem ? "linked" : null;
             return new ReconZeroVisit(r.Encounter, r.Patient, r.SubmissionId, r.SubmissionNumber, r.SubmissionDepartment, r.PhysicianCode, r.VisitTime, r.LinkId, r.LinkRef,
                 r.LinkOwner, r.LinkNumber, r.LinkDepartment, state, r.LastUnknownCause == BillingStatusRules.CauseCode(UnknownCause.EncounterAlreadyLinked),
-                !live.Contains(r.Encounter))
+                cancelled.Contains(r.Encounter))
             {
                 MedicalReasons = medicalReasons.TryGetValue(r.Encounter, out var m) ? m : [],
             };
