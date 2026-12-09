@@ -930,3 +930,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-09 | 883周 | ヘッドレス（scripts/pm-cycle.sh） | #495 を取り込み（#232 完了。作業コピー w-…-code-reviewer-495 は未コミット変更ありで残す）。#496 は CI 通過、code-reviewer(#496) 起動。#497（段4）に devops 起動。idle前の確かめ：#144 下書きで触らない、#496 レビュー待ち |
 | 2026-12-09 | 884周 | ヘッドレス（scripts/pm-cycle.sh） | code-reviewer(#496) の最終報告を読み ack（承認、必須0・推奨0）。#496 を取り込み、#289 を閉じて ticket-metrics に記録。devops #497 は実行中（開始直後、0分／120分）で keep。idle前の確かめ：#498 Dependabot は CI 待ち（QUEUED）、#144 下書き・触らない |
 | 2026-12-09 | 885周 | ヘッドレス（scripts/pm-cycle.sh） | devops #497 の最終報告を読み ack（PR #500、関門の強化）。code-reviewer・security-reviewer(#500) を起動（段4）。idle前の確かめ：#500・#498・#499 は CI 実行中/待ち、#144 下書き・触らない |
+| 2026-12-09 | 886周 | ヘッドレス（scripts/pm-cycle.sh） | code-reviewer・security-reviewer(#500) の最終報告を読み ack（ともに承認、必須0。推奨は「見送ってよい」のため記録なし）。#500 に gate-change-approved を付けた。idle前の確かめ：#500・#499 は CI が QUEUED（ランナー待ち）、通れば次周で取り込み／devops に保守処理。#144 下書き・触らない |
