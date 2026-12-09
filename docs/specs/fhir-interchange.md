@@ -1,7 +1,7 @@
 # FHIR / JP Core の往復変換（患者・確定した記録）と製品の検証の試験（構造・データ・変換）
 
 - チケット：#307（この設計メモは実装のための設計。チケットは閉じない）
-- 状態：v0.2（2026-12-10。PR #523 のレビューを受けて直した）
+- 状態：v0.3（2026-12-10。PR #523 の再レビューを受けて直した）
 - リスク区分：A（書き出しと取り込みの変換で、落ちる項目が患者の取り違えや記録の欠けにつながりうるため）
 - 関連するADR：ADR-0001（技術構成。Firely SDK）、ADR-0002（モジュールの境界）、ADR-0003（業務データモデルが正本、FHIR は境界で変換）、ADR-0004（単一のコード）、ADR-0012（監査）、ADR-0016（共通部品）、ADR-0022（患者の識別子と基本情報の版）、ADR-0024（確定した版）、ADR-0028（独自の公開形式の全量書き出し）、ADR-0029（氏名の分け目）、ADR-0033・0034（`Zero.Modules.FhirApi` と、FhirApi だけが使う公開の読みの口）、ADR-0037（記録の取消）。この設計で **ADR-0040**（往復変換の置き場所、検証器を試験だけの依存にすること、正規URLの1か所の定数、独自の拡張・コード体系を2つに限ること、記録の版と取消の FHIR での表し方）を足す
 - 材料：実験 E1 の報告（`docs/research/e1-fhir-jpcore-roundtrip.md`。とくに 2.2・2.3・2.5・3・6節）、`docs/research/jp-core-and-firely-sdk.md`（4.1・4.2・4.5節）、`docs/research/e2-population-management-fhir.md`（5節の5）、`docs/specs/fhir-read-api.md`（6.1・6.4・13・14節）、`docs/specs/patients.md`（4.3〜4.7節）、`docs/specs/patient-name-parts.md`、`docs/specs/record-corrections.md`、`docs/specs/tenant-export.md`（3.1・6.1節）、`docs/status/decisions.md` の 2026-12-05（#271）の行 E1-1・E1-4・E1-5・E1-6・E2-5
@@ -48,7 +48,7 @@ ZERO 本体の患者（基本情報の版と同一人物の疑いの印を含む
 
 B を採る。ただし、読みの口（`IFhirReadPort` の実装。今の版の識別情報だけを出す）と往復変換（全部の版・住所・電話・印を出す）は、FhirApi の中で名前空間とクラスを分け、互いの変換を呼ばない（`fhir-read-api.md` 14節の申し送りのとおり）。読みの口が誤って住所や版の一覧を出す道を作らないため。
 
-この分離は、モジュールの分け方では守れない（同じアセンブリ・同じ DI の容器にあるので、`IFhirReadPort` の実装のコンストラクタに `IFhirInterchangePatientReads` を足せばそのまま動く。ADR-0002）。往復変換の読みの口は「操作の権限と閲覧の記録を確かめない口」（4.4）で、医療機関の全患者の住所・電話・全部の版・印を順に読めるので、診療支援層（`IFhirReadPort` を使う側。AI に近い）から届くと vision の終了条件「AIから全患者情報…ができない」を崩す。そこで、名前空間を単位にした構造の試験で固定する（T-U3 の (c)〜(e)。4.1）。
+この分離は、モジュールの分け方では守れない（同じアセンブリ・同じ DI の容器にあるので、`IFhirReadPort` の実装のコンストラクタに `IFhirInterchangePatientReads` を足せばそのまま動く。ADR-0002）。往復変換の読みの口は「操作の権限と閲覧の記録を確かめない口」（4.4）で、医療機関の全患者の住所・電話・全部の版・印を順に読めるので、診療支援層（`IFhirReadPort` を使う側。AI に近い）から届くと vision の終了条件「AIから全患者情報…ができない」を崩す。そこで、二重に守る（4.1）。(1) 往復変換の読みの口を、サーバー（診療支援層が動くプロセス）の DI の容器に**登録しない**。`--export-fhir` の手順が自分だけの容器を組み立てて登録する（医療機関の書き出し `TenantPortabilityCommands` と同じ形）。サーバーの中では、どのコードが容器に求めても取り出せない。(2) FhirApi の中で、名前空間を単位に、**メソッドの本体の中の参照まで**見る構造の試験で、この口と往復変換の型に届く道を固定する（T-U3 の (c)・(d)）。今の `FhirReadService` は、コンストラクタで `IServiceScopeFactory` を受け取り、本体で `GetRequiredService<…>()` で口を取り出す作りなので（`FhirReadService.cs` 28行・246行・266行など）、型の外形（コンストラクタ・フィールド・引数）だけを見る試験ではこの道を塞げない。
 
 ### 3.2 Firely .NET SDK を製品の依存に入れるか
 
@@ -113,22 +113,25 @@ b を採る。製品の部品が検証器を参照しないことを構造の試
 | プロジェクト | 持つもの（この設計で足す・変える） | 参照してよいもの |
 | --- | --- | --- |
 | `src/Zero.Kernel` | `Fhir/ZeroFhirCanonical.cs`（正規URLの正本の定数 `Base` と、URL を組み立てる関数。4.2）。`ZeroFhirNamespaces` の各定数を `Base` から組み立てる形に直す（値は変えない） | なし（今のまま） |
-| `src/Modules/Zero.Modules.Patients` | 公開の読みの口 `IFhirInterchangePatientReads`（4.4）。FhirApi だけが使う | 今のまま |
-| `src/Modules/Zero.Modules.Records` | 公開の読みの口 `IFhirInterchangeRecordReads`（4.4）。FhirApi だけが使う | 今のまま |
-| `src/Modules/Zero.Modules.FhirApi` | 名前空間 `Zero.Modules.FhirApi.Interchange`：書き出しの変換（5節）、厳しい読み直し（8節）、比べる処理（5.4）、独自の定義の読み込み（4.3）、運用者の手順の本体 `FhirExport`（6節）。**表を持たない**（今のまま） | 今のもの（Kernel・Audit・Tenancy・Access・Patients・Reception・Contracts.FhirRead、`Hl7.Fhir.R4`）に **Records を足す** |
+| `src/Modules/Zero.Modules.Patients` | 公開の読みの口 `IFhirInterchangePatientReads`（4.4）と、それを登録する `AddPatientsFhirInterchange()`（`AddPatientsModule()` には入れない。4.4）。FhirApi の `Interchange` だけが使う | 今のまま |
+| `src/Modules/Zero.Modules.Records` | 公開の読みの口 `IFhirInterchangeRecordReads`（4.4）と、それを登録する `AddRecordsFhirInterchange()`（`AddRecordsModule()` には入れない）。FhirApi の `Interchange` だけが使う | 今のまま |
+| `src/Modules/Zero.Modules.FhirApi` | 名前空間 `Zero.Modules.FhirApi.Interchange`：書き出しの変換（5節）、厳しい読み直し（8節）、比べる処理（5.4）、独自の定義の読み込み（4.3）、運用者の手順の本体 `FhirExport`（6節。自分だけの DI の容器を組み立てる）。**表を持たない**（今のまま）。`AddFhirApiModule()` は往復変換の型を登録しない | 今のもの（Kernel・Audit・Tenancy・Access・Patients・Reception・Contracts.FhirRead、`Hl7.Fhir.R4`）に **Records を足す** |
 | `src/CareSupport/Zero.CareSupport.Fhir` | `CareSupportCodeSystems` の3つの定数を `ZeroFhirCanonical` から組み立てる形に直す（値は変えない） | 今のまま（Kernel は ADR-0033 で参照済み） |
-| `src/Zero.Api` | `OperatorCommands` に `--export-fhir` を足し、FhirApi の `FhirExport` を呼ぶ | 今のまま（FhirApi は既に参照している。`Contracts.FhirRead` は参照しない：ADR-0033） |
+| `src/Zero.Api` | `OperatorCommands` に `--export-fhir` を足し、FhirApi の `FhirExport` を呼ぶ。`FhirExport` を呼んでよいのは `OperatorCommands` だけ（HTTP の口から書き出しを起動させない。ADR-0033。T-U3 の (f)）。`Program.cs`（サーバーの容器）は `Add*FhirInterchange()` を呼ばない | 今のまま（FhirApi は既に参照している。`Contracts.FhirRead` は参照しない：ADR-0033） |
 | `tests/Zero.Api.Tests` | 検証器（`Firely.Fhir.Validation.R4`・`Firely.Fhir.Packages`）を使う製品の検証の試験（7節）と往復の試験（9節）。**検証器を参照してよいのは試験の部品だけ** | |
 
 `ModuleStructureTests` に、FhirApi → Records の参照を足す。あわせて次を足す（T-U3）：
 
 - 試験の部品を除くすべての `Zero.*` のアセンブリが `Firely.Fhir.Validation*`・`Firely.Fhir.Packages` を参照しない。
 - `IFhirInterchangePatientReads`・`IFhirInterchangeRecordReads` を参照する部品が、定めたモジュール（Patients・Records）と FhirApi だけである（ADR-0034 の `IStandardApi*Reads` と同じ形）。
-- FhirApi の中で、名前空間を単位に次を確かめる（3.1 の分離を試験で固定する。アセンブリの単位の参照だけでは、同じ FhirApi の `IFhirReadPort` の実装がこの口を使っても落ちないため）。型の一覧はリフレクションで FhirApi のアセンブリのすべての型（入れ子の型・コンパイラが作る型を含む）から取り、見るのはコンストラクタの引数・フィールド・プロパティ・メソッドの引数と戻り値・基底の型と実装する口（総称型の引数の中も辿る）。
-  - (c) `IFhirInterchangePatientReads`・`IFhirInterchangeRecordReads`（と、その戻りの型）を参照する FhirApi の型は、名前空間 `Zero.Modules.FhirApi.Interchange`（とその下）の型だけである。
-  - (d) `Interchange` の外の FhirApi の型（とくに `IFhirReadPort` の実装 `ZeroCareSupportReadPort` と `FhirReadService`）は `Interchange` の型を参照しない。逆に、`Interchange` の型は `Interchange` の外の FhirApi の型（読みの口の変換）を参照しない（共通に使ってよいのは Kernel の `ZeroFhirCanonical`・`ZeroFhirNamespaces` だけ）。
-  - (e) `Interchange` の外の FhirApi の型は、コンストラクタ・フィールドで `IServiceProvider`・`IServiceScopeFactory` を受け取らない（容器から実行時に口を取り出して (c) をすり抜ける道を塞ぐ。今ある型で要るものがあれば、実装の PR で名指しの一覧に理由を書いて許す）。
-- 名前空間の単位の試験はメソッドの本体の中の参照（`new` や静的な呼び出し）までは見ない。往復変換の読みの口は DI からコンストラクタで受け取る形でしか手に入らない（実装は Patients・Records の `internal` の型）ので、(c)〜(e) で道は塞がる。
+- FhirApi の中で、名前空間を単位に次を確かめる（3.1 の分離を試験で固定する。アセンブリの単位の参照だけでは、同じ FhirApi の `IFhirReadPort` の実装がこの口を使っても落ちないため）。型の一覧はリフレクションで FhirApi のアセンブリのすべての型（入れ子の型・コンパイラが作る型を含む。非同期のメソッドの状態機械とラムダの型は、元の型の入れ子なので元の型と同じ名前空間に数える）から取る。見るのは、**型の外形**（コンストラクタの引数・フィールド・プロパティ・メソッドの引数と戻り値・基底の型と実装する口）と、**メソッドの本体**（すべてのメソッド・コンストラクタ・静的コンストラクタの IL）の両方。本体は、標準の `MethodBody.GetILAsByteArray()` で命令を読み、型・メソッド・フィールドを指す命令（`call`・`callvirt`・`newobj`・`ldfld`・`stfld`・`ldsfld`・`ldtoken`・`ldftn`・`castclass`・`isinst`・`box` など。命令の表は `System.Reflection.Emit.OpCodes` から作る）の指す先を `Module.ResolveMember` で引き、その宣言の型・戻りと引数の型・フィールドの型・**総称メソッドの型引数**（`GetRequiredService<T>` の `T`、`typeof(T)`）を、総称型の引数の中まで辿る。依存部品は足さない。
+  - (c) `IFhirInterchangePatientReads`・`IFhirInterchangeRecordReads`（と、その戻りの型）を外形か本体で参照する FhirApi の型は、名前空間 `Zero.Modules.FhirApi.Interchange`（とその下）の型だけである。
+  - (d) `Interchange` の外の FhirApi の型（とくに `IFhirReadPort` の実装 `ZeroCareSupportReadPort` と `FhirReadService`）は、外形でも本体でも `Interchange` の型を参照しない。逆に、`Interchange` の型は `Interchange` の外の FhirApi の型（読みの口の変換）を参照しない（共通に使ってよいのは Kernel の `ZeroFhirCanonical`・`ZeroFhirNamespaces` だけ）。
+  - (e) 対照：同じ走査で、`FhirReadService`（の非同期の状態機械）の本体に `GetRequiredService<IStandardApiPatientReads>()` が見つかること（今の main のコードにある参照。走査が本体を読めていない・総称メソッドの型引数を辿れていないと、(c)・(d) が何も見ずに通るため。E1 2.5 の「誤り0件は何も検査していないことがある」と同じ考え方）。
+- `Zero.*` の製品の部品のすべて（試験の部品を除く）で、同じ本体の走査により次を確かめる。
+  - (f) `AddPatientsFhirInterchange`・`AddRecordsFhirInterchange` を呼ぶ型は FhirApi の `Interchange` の型だけ（`Program.cs` などサーバーの組み立てで呼ばない）。`FhirExport` を参照する型は、FhirApi の `Interchange` の型と `Zero.Api` の `OperatorCommands`（とその入れ子の型）だけ（HTTP の口を足して全患者の書き出しを利用者の範囲の確かめなしに起動できる形にしない。ADR-0033）。
+- サーバーの容器（試験の `WebApplicationFactory` が組み立てる、本番と同じ `Program.cs` の容器）で、`IServiceProviderIsService.IsService(typeof(IFhirInterchangePatientReads))`・`IsService(typeof(IFhirInterchangeRecordReads))` が false で、要求のスコープからの `GetService` が null である（T-U4）。
+- 二重にする理由：容器に登録しない形（3.1）は、誰かが FhirApi の外（診療支援層の側の別のモジュールなど）から容器に求めても取り出せないことを、コードの書き方に関わらず守る。本体の走査は、誰かがサーバーの容器に登録を足す変更（(f) で落ちる）と、`Interchange` の外の型が往復変換の型を `new` したり呼んだりする道（(c)・(d) で落ちる）を守る。片方だけでは、前者は登録を足す1行で、後者は文字列で型を引くリフレクションで、すり抜けられる。両方をすり抜ける道（文字列のリフレクションで `internal` の実装を組み立てるなど）は、試験では守れず、レビューだけが守る（10節）。
 
 ### 4.2 正規URL（`ZeroFhirCanonical`。Kernel の1か所）
 
@@ -224,6 +227,7 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 - 型の名前・持ち方は実装で調整してよいが、**素の string・Guid で患者ID・職員・版の種類・性別・記録の種類を渡さない**（CLAUDE.md の決まり）。性別は Patients の既存の `Sex` を使う。`DemographicsChangeKind`・`ClinicalRecordType` と、氏名の分け目の型（`PatientNameParts`。ADR-0029 の実装 #305 の後続で足す型。まだなければこの実装で足す）は、今の型がなければ足す（列の CHECK の値と同じ符号の enum・値の型）。氏名の分け目の列がまだ DB にない間は、分け目は常に null として扱い、列ができたときに T-C2 がこの口への追加を求める。
 - 受付なしの記録（M3。`record_context = 'no_encounter'`）を足すときは、`EncounterId` を null 可にし、5.3 の `context.encounter` を出さない形にする（その時のチケットで）。
 - 読みは呼ぶ側のトランザクション（6節の読み取りだけ・一貫した時点）の中で行う。
+- 登録：Patients は `public static IServiceCollection AddPatientsFhirInterchange(this IServiceCollection services)`、Records は `AddRecordsFhirInterchange` で、この口（実装は `internal`）と、読みに要る自分の DbContext を登録する。`AddPatientsModule()`・`AddRecordsModule()`・`Add*Portability()` からは呼ばない。呼ぶのは 6節の `FhirExport` が組み立てる容器だけ（4.1 の (f)・T-U4）。サーバーの容器には、この口は最初から存在しない。
 
 ## 5. 変換（ZERO → FHIR。読み直しは 8節）
 
@@ -346,6 +350,7 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 
 医療機関の書き出し（`tenant-export.md` 3.1・6.1）と同じ守りにする。
 
+0. `OperatorCommands` が `FhirExport`（FhirApi の `Interchange`）を呼ぶ。`FhirExport` は、医療機関の書き出しの `TenantPortabilityCommands.BuildServices` と同じ形で、自分だけの DI の容器を組み立てる（`AddZeroKernel`・`AddLogging`・`AddAuditModule`・`AddPatientsFhirInterchange`・`AddRecordsFhirInterchange` など、書き出しに要るものだけ）。サーバーの容器は使わない（3.1・4.1）。
 1. 医療機関コードから有効な医療機関を引き、`ITenantContext` に1回だけ設定する。
 2. 読み取りだけ・一貫した時点の作業の単位（`BeginReadOnlySnapshotAsync`）を1つ始め、`IFhirInterchangePatientReads.ListPatientIdsAsync` でページごとに患者を読み、患者ごとに `GetAsync` と `IFhirInterchangeRecordReads.ListForPatientAsync` を呼んで Bundle を作る。
 3. 書き出し先と同じ親フォルダの一時フォルダ（0700。ファイルは 0600）に、`bundles/<PatientId>.json`（患者ごとの Bundle。`type=collection`、`timestamp`＝書き出しの時点）、`definitions/`（4.3 の2つ。URL を置き換えたもの）、`summary.json`（書き出しID、`ZeroFhirCanonical.Base`、JP Core と FHIR の版、患者・Patient・Provenance・DocumentReference の件数、受け手への注意の文）を書く。注意の文には少なくとも次を書く：(1) Patient は `meta.versionId` が最大の版が今の版で、それより前の版を照合・登録に使わない（5.1）、(2) `status` が `current` でない DocumentReference を診療に使わない、(3) `entered-in-error` の記録は本文を含まず、取り消した事実だけを伝える（5.3）。同じ文を `definitions/` の2つの定義の `description` にも書く。
@@ -421,13 +426,14 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 | T-D3 | 知らない `Base` の拡張・知らないコード体系の符号を足した Bundle は読み直しで拒まれる |
 | T-U1 | `src/` の中で `Base` の値の文字列が `ZeroFhirCanonical.cs` 以外に現れない。読みの口（#308）・診療支援層の名前空間の値が、直す前と同じ（範囲と形の3） |
 | T-U2 | `ZeroFhirCanonical.Base` のホスト名が `.invalid` で終わる（範囲と形の3。#77 まで） |
-| T-U3 | 試験の部品を除く `Zero.*` が検証器・パッケージの部品を参照しない。`IFhirInterchange*Reads` を使う部品が FhirApi だけ。FhirApi の中で、名前空間の単位の (c)〜(e)（4.1）：この口を参照する型が `Interchange` の名前空間だけ、`Interchange` の外（`IFhirReadPort` の実装と `FhirReadService`）と中が互いに参照しない、外の型が容器を受け取らない（3.1・3.2・4.1） |
+| T-U3 | 試験の部品を除く `Zero.*` が検証器・パッケージの部品を参照しない。`IFhirInterchange*Reads` を使う部品が Patients・Records・FhirApi だけ。FhirApi の中で、外形とメソッドの本体（IL）の両方を見る名前空間の単位の (c)・(d)（4.1）：この口を参照する型が `Interchange` の名前空間だけ、`Interchange` の外（`IFhirReadPort` の実装と `FhirReadService`）と中が互いに参照しない。対照の (e)：同じ走査で `FhirReadService` の本体の `GetRequiredService<IStandardApiPatientReads>()` が見つかる。製品の全部品の (f)：`Add*FhirInterchange` を呼ぶのは `Interchange` だけ、`FhirExport` を参照するのは `Interchange` と `OperatorCommands` だけ（3.1・3.2・4.1） |
+| T-U4 | サーバーの容器（`WebApplicationFactory`）で `IFhirInterchangePatientReads`・`IFhirInterchangeRecordReads` が登録されていない（`IServiceProviderIsService` が false、要求のスコープからの `GetService` が null）。`--export-fhir` の容器では取り出せる（T-X1 が通ること自体で確かめる）（3.1・4.1・4.4） |
 | T-L1 | JP-CLINS 向けの患者は、氏名・カナの全角空白が半角になり、`family`・`given` がある。**`text`・`family`・`given` を、試験の中で書いた期待値の文字列と直接比べる**：架空の `架空　太郎　次郎`（姓 `架空　太郎`・名 `次郎`）が `text`＝`架空 太郎 次郎`・`family`＝`架空 太郎`・`given`＝`次郎` になり、部品の中の空白が半角1つ（消えない・2つにならない・全角が残らない）。英字の氏名で姓・名が入れ替わらない（範囲と形の5、HZ-012 の (b)(c)） |
 | T-L2 | 分け目のない患者は JP-CLINS 向けに書き出されず `name-parts-missing` が返る。推し量った分け目が出ない |
 | T-X1 | 運用者の手順 `--export-fhir`：別の医療機関の患者が出ない（医療機関の分離）。書き出し先が空でなければ失敗し、何も書かない。監査に `fhir_export` が1件残る。監査に残せないと一時フォルダが残らない。標準出力に氏名などの値が出ない。読み直しをわざと失敗させても、標準出力と標準エラーに架空の氏名・住所の文字列が現れない（8節の例外の扱い）。別の医療機関の `PatientId` を読みの口に直接渡すと、`GetAsync` は null、`ListForPatientAsync` は空になる（行単位のセキュリティが口ごとに効く） |
 | T-V1〜T-V4 | 7.3 の対照（検証の試験の1） |
 
-主な防御（患者の取り違え・記録の欠け）を作る試験なので、実装の PR で、わざとコードを壊して落ちるかを確かめる（`design-and-verification.md` 3.5）：(a) 版の種類の2つ目の符号を出さない → T-P2・T-C1 が落ちる、(b) 印の外した記録を出さない → T-P3・T-C1、(c) 取消を `current` のまま出す → T-R4、(d) 検証器の展開の上限を既定に戻す → T-V2、(e) 製品の検証器から独自の定義を外す → T-V1、(f) 変換で `family` と `given` を入れ替える（往復変換と JP-CLINS 向けの両方）→ T-P6・T-L1 が落ちる（読み直しも同じ対応表を使うので T-C1 は落ちないことも確かめて書く）、(g) `ZeroCareSupportReadPort` のコンストラクタに `IFhirInterchangePatientReads` を足す → T-U3 が落ちる（DI では動いてしまうことも書く）、(h) 取消した記録の添付に `data` を付ける → T-R4・T-C1 が落ちる、(i) entry の Patient の並びを降順にする → T-P1 が落ちる。壊した箇所と落ちた試験を PR 本文の「確かめたこと」に書く。
+主な防御（患者の取り違え・記録の欠け）を作る試験なので、実装の PR で、わざとコードを壊して落ちるかを確かめる（`design-and-verification.md` 3.5）：(a) 版の種類の2つ目の符号を出さない → T-P2・T-C1 が落ちる、(b) 印の外した記録を出さない → T-P3・T-C1、(c) 取消を `current` のまま出す → T-R4、(d) 検証器の展開の上限を既定に戻す → T-V2、(e) 製品の検証器から独自の定義を外す → T-V1、(f) 変換で `family` と `given` を入れ替える（往復変換と JP-CLINS 向けの両方）→ T-P6・T-L1 が落ちる（読み直しも同じ対応表を使うので T-C1 は落ちないことも確かめて書く）、(g) `ZeroCareSupportReadPort` のコンストラクタに `IFhirInterchangePatientReads` を足す → T-U3 が落ちる（サーバーの容器に登録がないので、動かすと DI の解決で失敗することも書く）、(g2) `FhirReadService` の本体（`ReadCoreAsync`）で `services.GetRequiredService<IFhirInterchangePatientReads>()` を呼ぶ → T-U3 の (c) が落ちる（型の外形は変わらないので、外形だけの走査では落ちないことも、走査を外形だけに絞って確かめて書く）、(g3) `Program.cs` に `AddPatientsFhirInterchange()` を足す → T-U3 の (f) と T-U4 が落ちる、(g4) `Zero.Api` の `OperatorCommands` でない型（試しの HTTP の口）から `FhirExport` を呼ぶ → T-U3 の (f) が落ちる、(g5) 走査の命令の表から `call` を抜く → 対照の (e) が落ちる、(h) 取消した記録の添付に `data` を付ける → T-R4・T-C1 が落ちる、(i) entry の Patient の並びを降順にする → T-P1 が落ちる。壊した箇所と落ちた試験を PR 本文の「確かめたこと」に書く。
 
 ### 9.2 実装の後に動かして確かめること（PR の「確かめたこと」に書く）
 
@@ -456,6 +462,7 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 | 受け手が、同じ `id` の Patient の過去の版を今の版として取り込む（最初の entry を取る、任意の1件を取る） | entry を版の昇順に並べ（5.1。順に更新すると今の版が残る）、`summary.json` と定義の説明に「`meta.versionId` が最大の版が今の版。それより前の版を照合・登録に使わない」と書く。読み直しで並びを確かめる（T-P1）。最初の entry を取る受け手は ZERO の側では防げない（受け手の側の限界）。HZ-312 |
 | 職員が書いた自由な文（訂正・取消の理由、印の理由）に別の患者の情報が書かれ、患者ごとの Bundle に入る | 理由は受け手が訂正・取消・印を理解するのに要るので出す。今の用途は医療機関の全患者の移行（両方の患者が同じ書き出しに入る）なので害は小さい。**Bundle を患者ごとに切り出して他所に渡さない**（運用者の手順書に書く）。患者を1人ずつ他の医療機関に渡す用途は JP-CLINS 向け（5.5。拡張も記録も出さない）で作り、往復変換の Bundle を使わない |
 | 往復の比べ（6節の4）が一致したことを、変換の正しさの根拠にする | 往復の比べは、書き出しと読み直しが同じように誤る不具合（姓・名の入れ替え、空白をそろえる処理の誤り）を見つけられない。変換の正しさは T-P*・T-R*・T-L1 の、試験の中で書いた期待値との比べで確かめる（9.1）。危険事象の一覧でも、往復の比べを変換の不具合の対策に数えない |
+| 診療支援層の側（`IFhirReadPort` の実装・`FhirReadService`）から、往復変換の読みの口（権限と閲覧の記録を確かめず全患者を読める口）に届くよう誤って変える | 二重に守る（3.1・4.1）。サーバーの容器にこの口を登録しないので、どのコードが容器に求めても取り出せない（T-U4）。登録を足す変更・`Interchange` の外から口や往復変換の型を参照する変更は、メソッドの本体まで見る構造の試験で落ちる（T-U3。壊して確かめる (g)〜(g5)）。**試験で守れない残り**：文字列で型を引くリフレクション（`Type.GetType("…")`・`Activator`）で `internal` の実装を組み立てる、`dynamic` で呼ぶ、`Interchange` の型を別のアセンブリに写して呼ぶ、といった道は、本体の走査にも容器にも現れない。製品のコードでこれらを使う理由は今なく、レビューで止める（code-reviewer・security-reviewer の見る点。走査が見るのは FhirApi・Zero.Api を含む製品の部品の IL まで） |
 | 受け手が ZERO の拡張を知らない | 受け手が JP Core だけで検証しても、拡張は警告にとどまり拒まれない（E1 2.5）。印の情報は受け手に伝わらない（受け手の側の限界） |
 | 正規URLが `.invalid` のまま他のシステムに渡る | 研究開発の段階の仮の値として受け入れる。`summary.json` に `Base` を書き、後で置き換えた値と照らせるようにする。製品の名前と公開が決まったら（#77）、`Base` を変え、変えた後の書き出しで受け手の対応を作り直す |
 
@@ -491,3 +498,4 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 
 - v0.1（2026-12-10）：最初の版（#307）。
 - v0.2（2026-12-10）：PR #523 のレビューを受けて直した。取消した記録の本文を書き出さない（3.5 の甲2・5.3・5.4・T-R4・T-C1）、Bundle の entry の並びを決めて読み直しで確かめる（5.1・8節・T-P1）、姓・名を期待値の文字列と直接比べる（T-P6・T-L1）、FhirApi の中の読みの口と往復変換の分離を名前空間の単位の構造の試験で固定する（3.1・4.1・T-U3）、壊して確かめる (f)〜(i) を足す、記録の Provenance の `id` の決め方、往復の読み直しで空白をそろえない、5.4 の列の抜け、4.2 の食い違い（`Sid`・`NamingSystem`・`.invalid` の言い方・`AuditTargetType`）、10節・12節の追記。
+- v0.3（2026-12-10）：PR #523 の再レビュー（S1-2）を受けて直した。今の `FhirReadService` が本体で容器から口を取り出す作りなので、型の外形だけの試験（旧 (c)〜(e)）では道を塞げない。往復変換の読みの口をサーバーの容器に登録せず `FhirExport` の容器だけに置く形（3.1・4.1・4.4・6節・T-U4）と、メソッドの本体（IL）まで見る走査（4.1 の (c)・(d)、対照の (e)）を併用し、`Add*FhirInterchange` と `FhirExport` を呼べる型を固定した（(f)。レビューの推奨 R7 を取り込んだ）。旧 (e)（容器を受け取らない）は今の `FhirReadService` と両立しないので外した。壊して確かめる (g2)〜(g5) と、試験で守れない残りを 10節に足した。

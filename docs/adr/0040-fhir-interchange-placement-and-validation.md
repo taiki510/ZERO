@@ -26,7 +26,7 @@
 
 B・b・ア・甲を採る。
 
-- 往復変換は `Zero.Modules.FhirApi` の `Interchange` の名前空間に置き、読みの口（`IFhirReadPort` の実装）の変換とは分けて互いに呼ばない。Patients・Records は FhirApi だけが使う公開の読みの口（`IFhirInterchangePatientReads`・`IFhirInterchangeRecordReads`）でデータを渡し、使える部品を構造の試験で固定する。この口は操作の権限と閲覧の記録を確かめず医療機関の全患者を読めるので、FhirApi の中でも `Interchange` の名前空間の型だけが参照でき、`IFhirReadPort` の実装（診療支援層が使う側）とは互いに参照しないことを、名前空間の単位の構造の試験で固定する（アセンブリの単位の試験では同じ FhirApi の中の誤用を見つけられないため）。
+- 往復変換は `Zero.Modules.FhirApi` の `Interchange` の名前空間に置き、読みの口（`IFhirReadPort` の実装）の変換とは分けて互いに呼ばない。Patients・Records は FhirApi だけが使う公開の読みの口（`IFhirInterchangePatientReads`・`IFhirInterchangeRecordReads`）でデータを渡し、使える部品を構造の試験で固定する。この口は操作の権限と閲覧の記録を確かめず医療機関の全患者を読めるので、二重に守る。(1) この口はサーバー（診療支援層が動くプロセス）の DI の容器に登録せず、運用者の手順 `FhirExport` が自分だけの容器を組み立てて登録する（医療機関の書き出しと同じ形）。(2) FhirApi の中でも `Interchange` の名前空間の型だけがこの口を参照でき、`IFhirReadPort` の実装（診療支援層が使う側）とは互いに参照しないことを、型の外形と**メソッドの本体（IL）**の両方を見る名前空間の単位の構造の試験で固定する（アセンブリの単位の試験では同じ FhirApi の中の誤用を見つけられず、外形だけの試験では、本体で容器から口を取り出す今の `FhirReadService` の作りを見逃すため）。この口を登録する関数を呼べる型と、`FhirExport` を呼べる型（`Zero.Api` の `OperatorCommands` だけ）も同じ試験で固定する。文字列で型を引くリフレクションなど、両方をすり抜ける道は試験で守れず、レビューが守る。
 - 製品の依存は `Hl7.Fhir.R4` だけにし、検証器とパッケージの読み込みは試験の部品だけが参照する。製品の部品が参照しないことを構造の試験で固定する。FHIR 本体・JP Core・JP の用語集のパッケージはリポジトリにもコンテナにも入れず、試験の前に SHA-256 を照合して取得する。製品の書き出しの正しさは、変換の側の決まった値（`contentType` など）と、厳しい読み直しと元との比べで守る。
 - 製品の試験の検証器は、独自の定義・用語集を読み込み、値セットの展開の上限を 200,000 にする。それぞれについて「読み込まない・上限が既定だと見逃す」対照を試験に置く。
 - 正規URLは Kernel の定数 `ZeroFhirCanonical.Base` を正本にし、識別子の名前空間・コード体系・拡張の URL はすべてそこから組み立てる。定義ファイルは `{canonicalBase}` の印で書き、読み込むときに置き換える。製品のコードで値の文字列を書いてよいのはこの1か所だけにする。値は #77 まで `.invalid` の仮の値とし、そのことを試験で固定する。
@@ -44,7 +44,8 @@ B・b・ア・甲を採る。
 
 ## 影響
 
-- `Zero.Modules.FhirApi` が Records を参照する。`ModuleStructureTests` に、この参照、検証器を参照しない決まり、`IFhirInterchange*Reads` を使える部品の限りを足す。
+- `Zero.Modules.FhirApi` が Records を参照する。`ModuleStructureTests` に、この参照、検証器を参照しない決まり、`IFhirInterchange*Reads` を使える部品の限り（メソッドの本体の IL を読む走査を含む。標準のリフレクションで書き、依存部品は足さない）を足す。サーバーの容器にこの口がないことを確かめる試験を足す。
+- Patients・Records は、この口の登録を `Add*Module()` と分けた関数（`AddPatientsFhirInterchange`・`AddRecordsFhirInterchange`）で持つ。
 - `ZeroFhirNamespaces`・`CareSupportCodeSystems` の定数は、値を変えずに `ZeroFhirCanonical` から組み立てる形に直す。試験の中の URL の文字列も定数から組み立てる形に直す。
 - `scripts/verify.sh` にパッケージの取得を足すので、関門の変更（`gate-change-approved` と独立レビュー）が要る。CI の仮想マシンから取得先に届く必要がある。パッケージがないとき検証の試験は飛ばさずに失敗する。
 - 監査の行為に `fhir_export` が加わる。
