@@ -723,6 +723,14 @@ WANT="origin/main の後に続いていない" expect 2 "origin/main より古�
 G -C "$R" rebase -q origin/main 2>/dev/null
 expect 0 "origin/main の上に積み直した記録だけのブランチは、main に送れる" hook "git push origin old-status:main"
 
+# awk が失敗する環境（BSD 系の awk など）でも、何も確かめずに通さず止める（#497）。失敗する偽の awk を PATH の先頭に置く
+mkdir -p "$T/badawk"
+printf '#!/bin/sh\nexit 2\n' >"$T/badawk/awk"; chmod +x "$T/badawk/awk"
+WANT="awk" expect 2 "awk が失敗するときは、gh pr merge を通さず止める" env PATH="$T/badawk:$PATH" bash -c 'echo "{\"tool_input\":{\"command\":\"gh pr merge 7\"},\"cwd\":\"$PWD\"}" | "$0"' "$hooks/guard-pm-actions.sh"
+WANT="awk" expect 2 "awk が失敗するときは、main へのプッシュを通さず止める" env PATH="$T/badawk:$PATH" bash -c 'echo "{\"tool_input\":{\"command\":\"git push origin main\"},\"cwd\":\"$PWD\"}" | "$0"' "$hooks/guard-pm-actions.sh"
+printf '#!/bin/sh\ncat >/dev/null\nexit 0\n' >"$T/badawk/awk"
+WANT="awk" expect 2 "awk が何も出さずに成功しても、止める" env PATH="$T/badawk:$PATH" bash -c 'echo "{\"tool_input\":{\"command\":\"git push origin main\"},\"cwd\":\"$PWD\"}" | "$0"' "$hooks/guard-pm-actions.sh"
+
 echo
 echo "結果：通過 $pass、失敗 $fail"
 [[ "$fail" -eq 0 ]]
