@@ -368,8 +368,12 @@ public sealed class Issue431VisitCancellationTests : Issue431Base
         var cancelling = CancelReceiptVisitAsync(r);
         await held.EnteredAsync(cancelling);
 
-        // 間に、処方を確定し、記録を書いて確定する（中途データを送れる中身を作る）
-        await FinalizedRxAsync(r.S, r.EncounterId, r.PatientId, OnceLine(r.R.M));
+        // 間に、記録を書いて確定する。
+        // 【直しの意図（テスト担当、PR #478 の CI 失敗の調べを受けて）】以前はここで処方も確定していたが、取消できる状態の受付は
+        // examination_finished で、処方は作れない（prescriptions.md 3.3、409 encounter-examination-finished）。生きている処方があると
+        // 取消の口も encounter-has-records で止まるので、この経路で処方を先に作る形もとれない。処方の段は仕様の上で起こりえないため外した。
+        // 代わりに、送信の 409 の符号を visit-cancellation-unsettled（12.6・手順1a）と確かめる。符号を見ないままだと、手順1a を外しても
+        // 後ろの medical-data-empty の 409 で通ってしまい、この試験が防御を守らないため（期待値を強める向きの直し）。
         var (recordId, revision) = await CreateDraftOkAsync(r.S.Physician, r.EncounterId, r.PatientId);
         revision = await SaveOkAsync(r.S.Physician, recordId, r.PatientId, r.EncounterId, revision, "架空の訴え", "架空の所見", "架空の評価", "架空の計画");
         Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(r.S.Physician, recordId, r.PatientId, r.EncounterId, revision)).StatusCode);
@@ -377,7 +381,7 @@ public sealed class Issue431VisitCancellationTests : Issue431Base
 
         var send = await SendMdAsync(r.S.Clerk, r.EncounterId, r.PatientId);
 
-        Assert.Equal(HttpStatusCode.Conflict, send.StatusCode); // 符号は設計メモにない（推測 (7)）
+        await AssertStatusAsync(send, HttpStatusCode.Conflict, "visit-cancellation-unsettled");
         Assert.Equal(before, await MdSubmissionsAsync(r.S.Tenant));
         Assert.Equal(0, CallsOf("SubmitMedicalDataAsync"));
         held.Release();
