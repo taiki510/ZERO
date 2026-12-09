@@ -170,12 +170,21 @@ internal sealed class EncounterLedger
         return LinkOwner == Owners.ReceiptSystem ? EncounterReceiptCancellationAnswer.ReceiptSystemOwned : EncounterReceiptCancellationAnswer.None;
     }
 
-    /// <summary>取消の受付で、レセコンの側で受付の取消が要る（receipt_system の結び付けがあり、「レセコンで取り消した」の記録がない）。</summary>
-    public string? ReceiptVisitCancellationNotice(EncounterStatus status) =>
-        status == EncounterStatus.Cancelled && LinkOwner == Owners.ReceiptSystem
-        && !Resolutions.Any(r => r.Kind == ManualResolutionKinds.ReceiptVisitCancelledAtReceipt)
-            ? "at_receipt_required"
-            : null;
+    /// <summary>
+    /// レセコンの側の受付の取消の示し。取消の受付で、レセコンの側で受付の取消が要る（receipt_system の結び付けがあり、「レセコンで取り消した」の記録がない）なら
+    /// "at_receipt_required"。ZERO が送った取消が cancelled なのに ZERO の受付が取消でない（12.6 の最後の形）なら "cancelled_at_receipt"。
+    /// </summary>
+    public string? ReceiptVisitCancellationNotice(EncounterStatus status)
+    {
+        if (status == EncounterStatus.Cancelled)
+        {
+            return LinkOwner == Owners.ReceiptSystem && !Resolutions.Any(r => r.Kind == ManualResolutionKinds.ReceiptVisitCancelledAtReceipt)
+                ? "at_receipt_required"
+                : null;
+        }
+
+        return ReceiptVisitCancelled ? "cancelled_at_receipt" : null;
+    }
 }
 
 /// <summary>「レセコンで直した」の種類（12.5）。</summary>

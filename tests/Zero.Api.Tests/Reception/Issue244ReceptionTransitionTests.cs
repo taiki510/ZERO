@@ -237,7 +237,7 @@ public sealed class Issue244ReceptionTransitionTests : ReceptionTestBase
     [Trait("Req", "REQ-103-5")]
     [Trait("Hazard", "HZ-105")]
     [InlineData("awaiting_billing")]
-    public async Task REQ103_5_after_examination_finished_the_encounter_cannot_be_cancelled(string from)
+    public async Task REQ103_5_an_awaiting_billing_encounter_with_nothing_at_the_receipt_system_and_no_records_can_be_cancelled(string from)
     {
         // #422（ADR-0037 の決定3、record-corrections.md 6.6）で、「診察終了」は生きている記録・処方がなければ取り消せるようになった
         // （記録がすべて取消された受付）。この試験の「診察終了」は探り口で記録なしに作るので、取り消せないことは確かめられない。
@@ -245,6 +245,7 @@ public sealed class Issue244ReceptionTransitionTests : ReceptionTestBase
         // 会計連携へ送った後（会計待ち）の止めは、#431（billing-link-m3.md 12.6・12.8）で、状態でなく会計連携の台帳の答え（IEncounterReceiptCancellationCheck）に置き換えた。
         // この試験の「会計待ち」は探り口で台帳の行なしに作るので、レセコンに何もない（答え None）と読まれ、記録・処方がなければ取り消せる。
         // レセコンの受付・中途データ・送信中があれば止まることは Issue431VisitCancellationTests が確かめる（期待の置き換え。#431 の PR に理由を書いた）。
+        // 名前は #431 で中身（取り消せる）に合わせて替えた（旧名 REQ103_5_after_examination_finished_the_encounter_cannot_be_cancelled。PR #478 のコードレビューの必須1）。
         var (s, id, patientId) = await NewEncounterAsync();
         await ToStateAsync(s, id, patientId, from);
 

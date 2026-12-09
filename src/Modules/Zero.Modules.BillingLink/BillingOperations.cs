@@ -626,6 +626,17 @@ internal sealed class BillingOperations(
         medicalData = medicalData with { View = view.MedicalData ?? medicalData.View };
         var link = await ledger.FindVisitLinkAsync(encounterId, ct);
         var names = link is { } l ? await staff.GetDisplayNamesAsync([l.LinkedBy], ct) : null;
+
+        // 取消・削除の送信の ID・状態・最後の試行（billing-link-m3.md 12.4・12.6）。画面を開き直した後も、照会・送り直しの送信を API から見つけられるようにする
+        // （#478 の臨床安全の必須1。「billing.operate だけを持つ職員は visit_cancellation の送信の状態を見ることはできる」）。
+        var snapshot = await snapshots.ReadAsync(encounterId, ct);
+        var cancellation = snapshot.Cancellation is { } c
+            ? FollowUpJson(c, snapshot.CancellationStatus!, await ledger.ReadAttemptsAsync(encounterId, SubmissionKinds.VisitCancellation, ct))
+            : null;
+        var deletionRow = snapshot.LatestMedicalData is { } latest ? snapshot.DeletionOf(latest.Id) : null;
+        var deletion = deletionRow is { } d
+            ? FollowUpJson(d, snapshot.DeletionStatus(snapshot.LatestMedicalData!)!, await ledger.ReadAttemptsAsync(encounterId, SubmissionKinds.MedicalDataDeletion, ct))
+            : null;
         await unitOfWork.RollbackAsync(ct);
         return Results.Ok(new
         {
@@ -643,7 +654,23 @@ internal sealed class BillingOperations(
                     linkedBy = new { staffId = v.LinkedBy.Value, displayName = names!.TryGetValue(v.LinkedBy, out var n) ? n : null },
                 }
                 : null,
+            visitCancellation = cancellation,
+            medicalDataDeletion = deletion,
         });
+    }
+
+    /// <summary>取消・削除の送信（後追いの送信）の ID・状態・対象・最後の試行。送った中身（患者番号・理由）は入れない。</summary>
+    private static object FollowUpJson(SnapSubmission row, string status, IReadOnlyList<(BillingSubmissionId Submission, LastAttempt Attempt)> attempts)
+    {
+        var last = attempts.Where(a => a.Submission.Value == row.Id).Select(a => a.Attempt).LastOrDefault();
+        return new
+        {
+            submissionId = row.Id,
+            targetSubmissionId = row.TargetId,
+            status,
+            needsInquiry = status == Outcomes.Unknown,
+            lastAttempt = last is null ? null : AttemptJson(last, BillingSubmissionId.From(row.Id)),
+        };
     }
 
     /// <summary>連携の今の状態（visit-flow.md 7.3 の state）。患者番号・送った内容は入れない（相手の識別子と符号だけは画面が出すために返す）。</summary>
@@ -668,6 +695,7 @@ internal sealed class BillingOperations(
         // 送った後に変わった印・レセコンの側の受付の取消の示し・中途データの削除の状態（billing-link-m3.md 12.3〜12.6。受付一覧と同じ値）。
         changedAfterSubmission = state.View.ChangedAfterSubmission is { } changed ? new { parts = changed.Parts, lastChangedAt = changed.LastChangedAt } : null,
         receiptVisitCancellation = state.View.ReceiptVisitCancellation,
+        visitCancellation = state.View.VisitCancellation,
         deletion = state.View.Deletion,
         serverNow = state.DbNow,
     };

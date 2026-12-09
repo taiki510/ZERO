@@ -387,6 +387,7 @@ internal static class ReceptionEndpoints
         // 送った後に変わった印と、レセコンの側の受付の取消の示し（billing-link-m3.md 12.3・12.6。#431）。
         changedAfterSubmission = view.ChangedAfterSubmission is { } changed ? new { parts = changed.Parts, lastChangedAt = changed.LastChangedAt } : null,
         receiptVisitCancellation = view.ReceiptVisitCancellation,
+        visitCancellation = view.VisitCancellation,
     };
 
     private static object MedicalDataJson(BillingLinkStatusView view) => new

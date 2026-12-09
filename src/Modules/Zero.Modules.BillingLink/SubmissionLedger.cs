@@ -155,7 +155,8 @@ internal sealed class SubmissionLedger(
             var md = medical[s.Encounter].WithDeletion(ledger.LatestMedicalData is { } latest ? ledger.DeletionStatus(latest) : null);
             return s.View.WithLink(mode, s.LinkOwner is not null).WithMedicalData(md)
                 .WithChangedAfterSubmission(ledger.ChangedAfterSubmission(status, records[s.Encounter], prescriptions[s.Encounter]))
-                .WithReceiptVisitCancellation(ledger.ReceiptVisitCancellationNotice(status));
+                .WithReceiptVisitCancellation(ledger.ReceiptVisitCancellationNotice(status))
+                .WithVisitCancellation(ledger.CancellationStatus);
         });
     }
 
@@ -215,18 +216,23 @@ internal sealed class SubmissionLedger(
         (await ReadStatesAsync([encounter], ct)).Single();
 
     /// <summary>受付の試行の一覧（台帳。古い順）。送った内容（患者番号）は読まない。</summary>
-    public async Task<IReadOnlyList<(BillingSubmissionId Submission, LastAttempt Attempt)>> ReadAttemptsAsync(EncounterId encounter, CancellationToken ct)
+    public Task<IReadOnlyList<(BillingSubmissionId Submission, LastAttempt Attempt)>> ReadAttemptsAsync(EncounterId encounter, CancellationToken ct) =>
+        ReadAttemptsAsync(encounter, SubmissionKinds.VisitRegistration, ct);
+
+    /// <summary>受付の、ある種類の送信の試行の一覧（古い順。取消・削除の送信の最後の試行を画面Bに返すためにも使う）。</summary>
+    public async Task<IReadOnlyList<(BillingSubmissionId Submission, LastAttempt Attempt)>> ReadAttemptsAsync(EncounterId encounter, string kind, CancellationToken ct)
     {
         const string Sql = """
             SELECT s.id, a.id, a.attempt_number, a.mode, a.started_at, r.finished_at, r.outcome, r.unknown_cause, r.error_code, r.external_visit_ref
             FROM billing_link.submission s
             JOIN billing_link.submission_attempt a ON a.tenant_id = s.tenant_id AND a.submission_id = s.id
             LEFT JOIN billing_link.submission_attempt_result r ON r.tenant_id = a.tenant_id AND r.attempt_id = a.id
-            WHERE s.tenant_id = @t AND s.encounter_id = @e AND s.kind = 'visit_registration'
+            WHERE s.tenant_id = @t AND s.encounter_id = @e AND s.kind = @kind
             ORDER BY s.generation, a.attempt_number
             """;
         await using var command = await CommandAsync(Sql, ct);
         command.Parameters.AddWithValue("e", encounter.Value);
+        command.Parameters.AddWithValue("kind", kind);
         var rows = new List<(BillingSubmissionId, LastAttempt)>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))

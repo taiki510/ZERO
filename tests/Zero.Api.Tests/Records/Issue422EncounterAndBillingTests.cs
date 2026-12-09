@@ -160,7 +160,7 @@ public sealed class Issue422EncounterAndBillingTests : Issue422TestBase
     // 止めは状態でなく会計連携の台帳の答え（IEncounterReceiptCancellationCheck）に替わった。この試験の来院の送信は、模擬の相手が医師コードを知らないので拒まれ（rejected）、
     // レセコンに何もないので、記録をすべて取消した受付は取り消せる（それまでは「記録はすべて取消」の印が出る）。
     // レセコンの受付が生きている受付が 409 receipt-visit-cancellation-required で止まり、レセコンの受付を取り消した後に取消になることは
-    // Issue431VisitCancellationTests.M3B21_HZ123_reception_cancel_… と M3B21_the_receipt_visit_cancellation_cancels_… が確かめる。
+    // Issue431VisitCancellationTests.M3B21_HZ123_reception_cancel_of_an_encounter_whose_visit_was_accepted_on_a_zero_clinic_is_409_receipt_visit_cancellation_required_and_writes_nothing と M3B21_the_receipt_visit_cancellation_cancels_the_mock_visit_then_the_encounter_in_the_same_transaction_and_the_appointment_goes_back_to_booked が確かめる。
     public async Task HZ111_H1_after_a_rejected_send_a_voided_encounter_stays_marked_and_can_be_cancelled_because_nothing_is_at_the_receipt_system()
     {
         var s = await SetUpReceptionAsync();

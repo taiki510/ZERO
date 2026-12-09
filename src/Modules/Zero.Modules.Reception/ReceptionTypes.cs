@@ -347,8 +347,17 @@ public sealed record BillingLinkStatusView
     /// </summary>
     public BillingChangedAfterSubmission? ChangedAfterSubmission { get; private init; }
 
-    /// <summary>レセコンの側で受付の取消が要る（"at_receipt_required"。取消の受付で、「レセコンで取り消した」の記録がまだない。12.6）。なければ null。</summary>
+    /// <summary>
+    /// レセコンの側の受付の取消の示し（12.6）。"at_receipt_required"：取消の受付で、レセコンの側で受付の取消が要る（「レセコンで取り消した」の記録がまだない）。
+    /// "cancelled_at_receipt"：ZERO が送ったレセコンの受付の取消は取消済み（cancelled）なのに、ZERO の受付が取消でなく残っている（12.6 の最後の形。#478 の臨床安全の必須1）。なければ null。
+    /// </summary>
     public string? ReceiptVisitCancellation { get; private init; }
+
+    /// <summary>
+    /// ZERO が送ったレセコンの受付の取消（visit_cancellation）の送信の状態（cancelling・cancelled・rejected・still_present・not_delivered・unknown など。12.6）。
+    /// 取消の送信がなければ null。画面を開き直した後も、照会・送り直しが要る取消を見つけられるようにする（#478 の臨床安全の必須1）。
+    /// </summary>
+    public string? VisitCancellation { get; private init; }
 
     /// <summary>中途データの状態でだけ：最大の世代の削除の状態（deleting・deleted・rejected・unknown・still_present・not_delivered。12.4）。削除がなければ null。</summary>
     public string? Deletion { get; private init; }
@@ -358,6 +367,9 @@ public sealed record BillingLinkStatusView
 
     /// <summary>レセコンの側の受付の取消の示しを足した写し。</summary>
     public BillingLinkStatusView WithReceiptVisitCancellation(string? receiptVisitCancellation) => this with { ReceiptVisitCancellation = receiptVisitCancellation };
+
+    /// <summary>レセコンの受付の取消の送信の状態を足した写し。</summary>
+    public BillingLinkStatusView WithVisitCancellation(string? visitCancellation) => this with { VisitCancellation = visitCancellation };
 
     /// <summary>削除の状態を足した写し。</summary>
     public BillingLinkStatusView WithDeletion(string? deletion) => this with { Deletion = deletion };
