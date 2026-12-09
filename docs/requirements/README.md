@@ -71,6 +71,10 @@ REQ-001〜099 と REQ-800 以降は、将来の業務の領域のために空け
   - [M-標準型] 厚生労働省「業務フロー図（標準型電子カルテα版）＜暫定版＞」（柱3）
   - [M-ORCA] 日レセ操作実務者教習 操作ガイドと、受付画面の改良の記録（柱3）
   - [S-154]・[S-63・138]・[S-111] 日本医療機能評価機構の医療安全情報（柱4）。[S-154] は `hazards.md` の [P-154] と同じ資料
+- 2026-12-10 に足したもの（#507。`open-questions.md` 4.1節の仮置きの値の出典）：
+  - [G-CKD] 日本腎臓学会『エビデンスに基づく CKD 診療ガイドライン2024』（糖尿病の人には少なくとも半年に1回、尿アルブミン定量を行う） https://jsn.or.jp/data/gl2024_ckd_ch04.pdf （柱1）【要確認：検索で得た要約だけで確かめた】
+  - [P-口頭指示] 米国の病院の参加条件 42 CFR 482.24(c)(2)（口頭指示を含むすべての指示は、指示した者が速やかに日時を付けて追認する。2007〜2012年は、州法に定めがなければ48時間以内としていた） https://www.ecfr.gov/current/title-42/chapter-IV/subchapter-G/part-482/subpart-C/section-482.24 、https://www.govinfo.gov/content/pkg/FR-2012-05-16/html/2012-11548.htm 。日本の制度ではなく、期限を置く例として使う【要確認：検索で得た要約だけで確かめた】
+  - [P-役割分担] 厚生労働省医政局長通知「医師及び医療関係職と事務職員等との間等での役割分担の推進について」（医政発第1228001号、2007年12月28日）。診断書・診療録・処方箋は、医師の補助として事務職員が代わって記載できるとする。関連の資料： https://www.mhlw.go.jp/shingi/2009/05/dl/s0520-4b_0065.pdf 【要確認：検索で得た要約だけで確かめた。通知の本文は読んでいない】
 - 2026-12-07 に足したもの（#89）：
   - [F-AI] HL7 FHIR R4 の AllergyIntolerance（分類 `category` に food・medication・environment・biologic を持つ）と、その例の「既知のアレルギーなし」（SNOMED CT 716186003）・「既知の薬のアレルギーなし」（同 409137002） https://www.hl7.org/fhir/R4/allergyintolerance.html 、https://www.hl7.org/fhir/R4/allergyintolerance-nka.json.html 。JP Core の AllergyIntolerance のプロファイル（https://jami-fhir-jp-wg.github.io/fhir-jp-core-r4-pages/jpcore-r4b/develop/StructureDefinition-jp-allergyintolerance-definitions.html ）は臨床の状態と確からしさの組の制約を持つ。【要確認：検索で得た要約だけで確かめた。JP Core で「薬のアレルギーなし」をどう表すかの例は見つけていない】
 
