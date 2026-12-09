@@ -29,9 +29,10 @@ public sealed record PortableEncounterFacts(PatientId Patient, DateOnly ServiceD
 
 /// <summary>
 /// 取り込んだ受付の遷移のうち、会計連携へ送った遷移（cause = billing_submitted）。<paramref name="Submission"/> は遷移の sourceId で、その送信の ID を指す（14.5節の (A)）。
+/// <paramref name="ChangedBy"/> は遷移を行った職員で、会計連携の取り込みが送信の requestedBy と同じかを確かめる（3.3節・14.5節の (B)）。
 /// 送信の ID の型は会計連携のモジュールにあるので、素の Guid で渡す（<see cref="IEncounterProgress.BillingSubmittedAsync"/> の submissionId と同じ例外。#244 の設計メモ 4.2）。
 /// </summary>
-public sealed record PortableBillingSubmittedTransition(EncounterId Encounter, int Sequence, Guid? Submission);
+public sealed record PortableBillingSubmittedTransition(EncounterId Encounter, int Sequence, Guid? Submission, StaffId ChangedBy);
 
 /// <summary>取り込みの中で、他のモジュールの行の受付を確かめる公開の口（ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
 public interface IPortableEncounterCheck
@@ -98,14 +99,15 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
     {
         var result = new List<PortableBillingSubmittedTransition>();
         await using var command = PortableSql.Command(unitOfWork, tenantContext, """
-            SELECT encounter_id, sequence, source_id FROM reception.encounter_status_change
+            SELECT encounter_id, sequence, source_id, changed_by FROM reception.encounter_status_change
             WHERE tenant_id = @tenant AND cause = @cause ORDER BY encounter_id, sequence
             """);
         command.Parameters.AddWithValue("cause", Causes.BillingSubmitted);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            result.Add(new PortableBillingSubmittedTransition(new EncounterId(reader.GetGuid(0)), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetGuid(2)));
+            result.Add(new PortableBillingSubmittedTransition(new EncounterId(reader.GetGuid(0)), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetGuid(2),
+                new StaffId(reader.GetGuid(3))));
         }
 
         return result;
@@ -278,7 +280,7 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
                 {
                     Causes.ExaminationStarted or Causes.RecordFinalized => Operation.PhysicianRecordWrite,
                     Causes.Accepted or Causes.Cancelled => Operation.AppointmentManage,
-                    _ => null, // 会計連携へ送った遷移：職員の実在だけを確かめる。送った職員の権限と、sourceId が同じ受付の送信を指すことは会計連携の取り込みが確かめる（14.5節）
+                    _ => null, // 会計連携へ送った遷移：ここでは職員の実在だけを確かめる。会計連携の取り込みが、sourceId が同じ受付の送信を指すことと、changedBy がその送信の requestedBy（時点の billing.operate を確かめた職員）と同じことを確かめる（3.3節・14.5節）
                 };
                 staffUses.Add((row, "changedBy", new PortableStaffUse(row.Id<StaffId>("changedBy"), new DateTimeOffset(at, TimeSpan.Zero), operation)));
                 previous = to;

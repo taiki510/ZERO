@@ -494,7 +494,9 @@ public static class PortableSql
     {
         ArgumentNullException.ThrowIfNull(unitOfWork);
         ArgumentNullException.ThrowIfNull(tenantContext);
-        // CA2100 抑制の理由：sql の呼び出し元は各モジュールの書き出し・取り込みの固定の文字列だけ（grep で確認）。外からの入力は入らない。値は @tenant などのパラメータで渡す。
+        // CA2100 抑制の理由：sql の呼び出し元は各モジュールの書き出し・取り込みの固定の文字列だけ（grep で確認）。例外は1つで、会計連携の書き出しの
+        // CountLegacySubmissionsAsync は、DB のカタログから読んだ CHECK 制約の式を補間して渡す。式は DB の所有者が移行で付けた定義で、外からの入力ではない
+        // （書き換えられる者はすでに DB の所有者）。どちらも外からの入力は入らない。値は @tenant などのパラメータで渡す。
 #pragma warning disable CA2100
         var command = new Npgsql.NpgsqlCommand(sql, (Npgsql.NpgsqlConnection)unitOfWork.Connection, (Npgsql.NpgsqlTransaction)unitOfWork.Transaction);
 #pragma warning restore CA2100

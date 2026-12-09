@@ -590,6 +590,17 @@ internal sealed partial class BillingLinkPortableSection(
 
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
+        // 受付の遷移 billing_submitted を行った職員は、sourceId の送信を依頼した職員（通常の書き込みでは、送信と遷移を同じトランザクションで同じ職員が書く。
+        // visit-flow.md 6.5）。送信の requestedBy はすぐ上で時点の billing.operate を確かめたので、これで遷移の書き手の権限も確かめたことになる（3.3節・14.5 の (B)）。
+        // 送信の職員の確かめ（role.not_held_at_time）を先に出すため、職員の確かめの後に置く。sourceId は上で送信を指すことを確かめてある。
+        foreach (var transition in transitions)
+        {
+            if (transition.ChangedBy != submissions[transition.Submission!.Value].Id<StaffId>("requestedBy"))
+            {
+                throw new PortableImportException(ReceptionStatusChangePath, null, "changedBy", "billing_link.status_changed_by_mismatch");
+            }
+        }
+
         // ---- 入れる（親から子へ。14.5 の冒頭の順） ----
 
         foreach (var row in patientLinks)

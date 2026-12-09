@@ -595,6 +595,7 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
             }), "billing_link.link_chain_broken"),
             ("(w) 遷移の sourceId を書き出しにない UUID にした", "reception/encounter_status_change.ndjson", rows => Each(rows, x => (string?)x["encounterId"] == l.Accepted.EncounterId && (string?)x["cause"] == "billing_submitted", x => x["sourceId"] = Guid.NewGuid().ToString()), "billing_link.status_source_mismatch"),
             ("(w) 遷移の sourceId を別の受付の送信にした", "reception/encounter_status_change.ndjson", rows => Each(rows, x => (string?)x["encounterId"] == l.Accepted.EncounterId && (string?)x["cause"] == "billing_submitted", x => x["sourceId"] = Visit(l.Unknown)), "billing_link.status_source_mismatch"),
+            ("(w) 遷移 billing_submitted の changedBy を billing.operate を持たない医師にした", "reception/encounter_status_change.ndjson", rows => Each(rows, x => (string?)x["encounterId"] == l.Accepted.EncounterId && (string?)x["cause"] == "billing_submitted", x => x["changedBy"] = physician), "billing_link.status_changed_by_mismatch"),
             ("(w) 来院の送信のある受付の遷移を消した", "reception/encounter_status_change.ndjson", rows => [.. rows.Where(x => !((string?)x["encounterId"] == l.LinkedOnly.EncounterId && (string?)x["cause"] == "billing_submitted"))], "billing_link.status_transition_missing"),
             ("(x) 設定の変更に知らないキーの行を足した", "billing_link/setting_change.ndjson", rows =>
             {

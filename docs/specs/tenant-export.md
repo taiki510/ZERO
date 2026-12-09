@@ -178,7 +178,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | Reception | 受付を作ったのは、その時点で操作 `appointment.manage` を持つ職員。担当医は医師の職種の職員（`IsActivePhysicianAsync`） | どちらも時点の職種で確かめる（`role.not_held_at_time`）。担当医は医師だけの操作 `record.physician.write` を持つことで確かめる |
 | Reception | 診療日は、受け付けた時刻の Asia/Tokyo の日付（同じトランザクションの `now()`） | 確かめる（`reception.service_date_mismatch`） |
 | Reception | 状態の遷移は、番号が1から欠けずに続き、決まった遷移（受付→診察中→診察終了→会計待ち、受付・診察中→診察終了、受付・診察中→取消）だけで、前の遷移の「後」が次の「前」 | 確かめる（`reception.status_sequence_broken`・`reception.transition_not_allowed`）。遷移のない受付は、いまの状態を作り直せないので拒む（`reception.status_history_missing`） |
-| Reception | 遷移を行ったのは、診察の開始・記録の確定なら医師、受付・取消なら `appointment.manage` を持つ職員 | 時点の職種で確かめる。会計連携へ送った遷移は、会計連携が v1 の範囲外なので職員の実在だけを確かめる（会計連携を範囲に足した版からは、`sourceId` の送信を会計連携の側で確かめる。14.5） |
+| Reception | 遷移を行ったのは、診察の開始・記録の確定なら医師、受付・取消なら `appointment.manage` を持つ職員 | 時点の職種で確かめる。会計連携へ送った遷移は、Reception の取り込みでは職員の実在だけを確かめ、会計連携の取り込みが、`sourceId` が同じ受付の送信を指すこと（`billing_link.status_source_mismatch`）と、`changedBy` がその送信の `requestedBy` と同じこと（`billing_link.status_changed_by_mismatch`）を確かめる。`requestedBy` は時点の `billing.operate` を確かめてあるので、遷移の書き手の権限もこれで確かめたことになる。通常の書き込みでは、送信と遷移を同じトランザクションで同じ職員が書く（visit-flow.md 6.5。14.5） |
 | Reception | 同じ日・同じ診療科の取り消されていない受付があれば、2件目は理由が要る | 確かめない。取り消しの時点と作成の時点の前後で決まる判断で、遷移の履歴の日時と DB の時計の精度に頼ることになり、誤って正しい受付を拒みうる。2件目の理由の有無は値として比べる（7.1節の (1)） |
 | Reception | 同一人物の疑いの印のある患者は、確かめてから受け付ける（`identityLinkAcknowledged`） | 確かめない。受付の時点の印の有無は印と外した記録の日時から決まるが、確かめの操作は画面の手順で、取り違えの経路ではないため。値は比べる |
 | Reception | 使っている（有効の）診療科だけを選べる | 確かめない。診療科の有効・無効は履歴がなく、いまの値しかないため |
@@ -741,7 +741,7 @@ DB の制約（同じモジュールの中の複合の外部キー、一意の�
 | `receipt_visit_list_view` | `patientFilterId` | NULL でなければ患者が実在する | Patients |
 | 各行の職員（`linkedBy`、`requestedBy`、`attendingPhysician`、`startedBy`、`triedBy`、`resolvedBy`、`changedBy`、`reconciledBy`、`viewedBy`） | `StaffId` | 職員が実在する | Access |
 | `submission_drug_item`（`prescriptionId`・`prescriptionVersionId`）・`manual_resolution`（`prescriptionVersions`・`diseaseVersions`） | Orders | Orders が範囲の外の間は確かめない（範囲の外の参照。14.2）。Orders を範囲に足したら、実在と、処方の患者・受付が送信の患者・受付と同じことを確かめる | Orders（#447 で足す口） |
-| 受付の遷移 `cause = 'billing_submitted'` の `sourceId`（Reception が先に入れたもの） | 送信 | 書き出しの中の送信で、同じ受付のもの（`kind` は `visit_registration` か `medical_data`。`receipt_system` では最初の中途データの送信が受付を「会計待ち」にする。`MedicalDataOperations`）。範囲の外の参照から、確かめる参照に変える（14.6） | Reception（足す口）から読み、BillingLink が確かめる（`billing_link.status_source_mismatch`） |
+| 受付の遷移 `cause = 'billing_submitted'` の `sourceId`（Reception が先に入れたもの） | 送信 | 書き出しの中の送信で、同じ受付のもの（`kind` は `visit_registration` か `medical_data`。`receipt_system` では最初の中途データの送信が受付を「会計待ち」にする。`MedicalDataOperations`）。範囲の外の参照から、確かめる参照に変える（14.6） | Reception（足す口）から読み、BillingLink が確かめる（`billing_link.status_source_mismatch`）。遷移の `changedBy` が送信の `requestedBy` と同じことも確かめる（`billing_link.status_changed_by_mismatch`。3.3節） |
 
 **(B) 通常の書き込みでアプリが確かめていて、DB の制約にない判断**（3.3節の (B) と同じ考え方。下は設計の時点の一覧で、実装で BillingLink の書き込みの口（`BillingOperations`、`MedicalDataOperations`、`CorrectionOperations`、`MappingOperations`、`ReceiptVisitOperations`、`ReconciliationOperations`、`BillingLinkSettingStore`）を1つずつ見て、足りない行を足し、確かめない行には理由を書く）
 
