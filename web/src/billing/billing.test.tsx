@@ -312,6 +312,18 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     expect(keys[0]).toBe(keys[1])
   })
 
+  it('REQ-503-3：照会が200で中身が読めなくても結果が分からない扱いにし、同じ鍵でもう一度照会する（送信と同じ）', async () => {
+    const { calls } = fakeServer({ state: unknownState, inquiries: [() => json({ unexpected: true })] })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '照会する' }))
+    await screen.findByText(/照会できたかどうか確かめられませんでした/)
+    fireEvent.click(within(stateRegion()).getByRole('button', { name: '照会する' }))
+    await screen.findByText(/レセコンが受け付けました/)
+    const keys = calls.filter((c) => c.url.endsWith('/inquiries')).map((c) => c.body?.attemptKey)
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toBe(keys[1])
+  })
+
   it('HZ-107：照会で見つからなかった中途データ（未送信・前回は届かなかった）は、画面B と受付一覧で黙らず要対応として出す', async () => {
     const medicalData = { status: 'not_submitted', previousAttemptNotDelivered: true, needsInquiry: false, warningCode: null, partialRegistered: [], awaitingBillingMark: 'not_tried' }
     fakeServer({ state: acceptedState, medicalData })
@@ -505,6 +517,8 @@ describe('画面R1：受付一覧から会計連携を開く（visit-flow.md 14.
     const row = await screen.findByRole('row', { name: /架空　太郎/ })
     fireEvent.keyDown(row, { key: 'Enter' })
     await screen.findByRole('heading', { name: /会計連携　対象：患者ID 0001234　架空　太郎/ })
+    // 見出しは開いた直後に出るが、台帳の読み込みはその後の effect で始まる。読み込みが終わって状態の欄が出るまで待ってから、どの受付を読んだかを確かめる（ほかの試験の openBillingOf と同じ待ち方）。
+    await screen.findByRole('region', { name: /2\. 会計連携の状態/ })
     expect(calls.some((c) => c.url === '/api/encounters/e-1/billing-submissions')).toBe(true)
     expect(calls.some((c) => c.url === '/api/encounters/e-2/billing-submissions')).toBe(false)
   })

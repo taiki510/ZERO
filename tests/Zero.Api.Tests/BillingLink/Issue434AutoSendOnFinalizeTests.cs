@@ -385,7 +385,7 @@ public sealed class Issue434AutoSendOnFinalizeTests : Issue434Base
         var visit = Assert.Single(await SubmissionsOfAsync(r.EncounterId));
         await MakeAttemptsOldAsync(s.Tenant, visit.Id.ToString());
         await RoundAsync(s);
-        await RoundAsync(s, (await DbNowAsync()).AddHours(1));
+        await RoundAsync(s, TokyoAt(r.R.Today, 23 * 60 + 59)); // 同じ日の終わり。現在時刻+1時間だと東京の0時をまたいで期限切れになり、ときどき落ちた（#503）
 
         Assert.Single(await AttemptsOfAsync(visit.Id.ToString()));
         Assert.Equal(1, CallsOf("SubmitVisitAsync"));
@@ -412,7 +412,7 @@ public sealed class Issue434AutoSendOnFinalizeTests : Issue434Base
         await RoundAsync(s);
         var md = Assert.Single(await SubmissionsOfAsync(r.EncounterId));
         await MakeAttemptsOldAsync(s.Tenant, md.Id.ToString());
-        await RoundAsync(s, (await DbNowAsync()).AddHours(1));
+        await RoundAsync(s, TokyoAt(r.R.Today, 23 * 60 + 59)); // 同じ日の終わり。現在時刻+1時間だと東京の0時をまたいで期限切れになり、ときどき落ちた（#503）
 
         Assert.Equal("submitted", (await JobOutcomeAsync(r.EncounterId))?.Outcome);
         Assert.Single(await AttemptsOfAsync(md.Id.ToString()));
