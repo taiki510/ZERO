@@ -517,6 +517,8 @@ describe('画面R1：受付一覧から会計連携を開く（visit-flow.md 14.
     const row = await screen.findByRole('row', { name: /架空　太郎/ })
     fireEvent.keyDown(row, { key: 'Enter' })
     await screen.findByRole('heading', { name: /会計連携　対象：患者ID 0001234　架空　太郎/ })
+    // 見出しは開いた直後に出るが、台帳の読み込みはその後の effect で始まる。読み込みが終わって状態の欄が出るまで待ってから、どの受付を読んだかを確かめる（ほかの試験の openBillingOf と同じ待ち方）。
+    await screen.findByRole('region', { name: /2\. 会計連携の状態/ })
     expect(calls.some((c) => c.url === '/api/encounters/e-1/billing-submissions')).toBe(true)
     expect(calls.some((c) => c.url === '/api/encounters/e-2/billing-submissions')).toBe(false)
   })
