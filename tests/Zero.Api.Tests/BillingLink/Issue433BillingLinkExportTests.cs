@@ -1,0 +1,831 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using Zero.Api.Tests.Auth;
+using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.TenantExport;
+using static Zero.Api.Tests.TenantExport.TenantExportTestBase;
+
+namespace Zero.Api.Tests.BillingLink;
+
+/// <summary>
+/// 会計連携の台帳を、医療機関単位の書き出し・取り込みの範囲に足す（#433、BL-7、リスクA、HZ-306）。設計メモ docs/specs/tenant-export.md 14節。
+/// 元の DB の台帳は、通常の API と模擬の相手（故障の値・応答の差し替え）で作る（7.3節の決まり）。API で作れない符号（結果・印・照合の行の値）は、
+/// 通常の書き込みが作る行と同じ形の行を、管理用の接続で既存の行から写して足す（<see cref="TopUpCodesAsync"/>。取り込みの確かめを通る形に限る）。
+/// 受入テストを実装より先に書くテスト担当のPRがなかったので、実装者が書いた（PR本文の「確かめていないこと」に書く）。
+/// 架空のデータだけを使う。
+/// </summary>
+public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetime
+{
+    private const string ImportPassword = "Kakuu-Pass-Import2026x";
+    private static readonly string[] AllDifferentItems = ["physician", "department", "visit_time", "registered_at"];
+    private static readonly string[] PartialDrugs = ["drugs"];
+    private static readonly string[] PartialDiseases = ["diseases"];
+    private readonly List<TargetSite> _targets = [];
+    private readonly List<DirectoryInfo> _directories = [];
+
+    public new ValueTask InitializeAsync() => base.InitializeAsync();
+
+    public new async ValueTask DisposeAsync()
+    {
+        foreach (var target in _targets) await target.DisposeAsync();
+        foreach (var directory in _directories)
+        {
+            try { directory.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        await base.DisposeAsync();
+    }
+
+    /// <summary>準備の医師・診療科の対応表を、対応表の権限（billing.mapping.manage）を持つ管理者が作ったものにする（取り込みは時点の権限を確かめる。14.5 の (B)）。</summary>
+    protected override async Task OnReceptionSetUpAsync(Setup setup)
+    {
+        await base.OnReceptionSetUpAsync(setup);
+        var (_, admin) = await AdminOfAsync(setup);
+        await ScalarAdminAsync("UPDATE billing_link.physician_link SET linked_by = @a WHERE tenant_id = @t", ("a", admin.StaffId), ("t", setup.Tenant.Id));
+        await ScalarAdminAsync("UPDATE billing_link.department_link SET linked_by = @a WHERE tenant_id = @t", ("a", admin.StaffId), ("t", setup.Tenant.Id));
+    }
+
+    // ======================= 元の台帳（7.3節） =======================
+
+    private sealed record Ledger(
+        Setup S, TestStaff Admin1, TestStaff Admin2, DateOnly Today, Ready431 Accepted, string MdGeneration1, string MdGeneration2, Ready431 Unknown, Ready431 Rejected,
+        Ready431 InFlight, Ready431 Cancelled, Ready431 ReceiptOwned, Ready431 Unsent, Ready431 LinkedOnly, Ready431 ReceiptLinkedOnly);
+
+    /// <summary>
+    /// 会計連携の全部の項目の種類が1件以上ある医療機関（14.9 の1）。医師・診療科の付け替え（鎖の長さ2）、持ち主の設定の変更（zero → receipt_system → 既定に戻す（NULL）
+    /// → 最後の持ち主 <paramref name="finalOwner"/> の revision 4）、受理・不明・拒否・結果のない試行（送信中）、中途データの世代・削除・「直した」の記録、時点ごとの量と小数の量の明細、
+    /// レセコンの受付の取消（zero）と、受付の取消をレセコンで行った記録（receipt_system）、照合と一覧の閲覧。
+    /// LinkedOnly・ReceiptLinkedOnly は、中途データの送信・印・照合の行が指していない結び付け（細工の試験で、DB の外部キーでなく取り込みの確かめが止めることを見るため。#483 のレビュー）。
+    /// </summary>
+    private async Task<Ledger> SeedLedgerAsync(string code = "kakuu-01", string name = "架空第一クリニック", int people = 0, string finalOwner = ReceiptSystemOwner)
+    {
+        var s = await SetUpReceptionAsync(code, name);
+        var (adminBrowser, admin1) = await AdminOfAsync(s);
+        var (_, admin2) = await LoginStaffAsync(s.Tenant, "test-user-22", "架空 管理者二", Role.Admin);
+
+        // 医師・診療科の付け替え（対応表の権限を持つ管理者の API）。付け替えた後の符号も模擬の相手が知る（D0002・08）
+        await OkAsync(await adminBrowser.PostAsync("/api/billing/physician-links", new JsonObject
+        {
+            ["staffId"] = s.PhysicianStaff.StaffId.ToString(), ["receiptPhysicianCode"] = "D0002", ["reason"] = "架空の理由：医師コードの付け替え",
+        }));
+        await OkAsync(await adminBrowser.PostAsync("/api/billing/department-links", new JsonObject
+        {
+            ["departmentId"] = s.Diabetes.ToString(), ["receiptDepartmentCode"] = "08", ["reason"] = "架空の理由：診療科コードの付け替え",
+        }));
+        await OwnerAsync(adminBrowser, ZeroOwner, 0);
+
+        // zero：来院の受理と結び付け、中途データ（時点ごとの量・小数の量・成分量からの換算・回数の処方）、訂正の後の「直した」、削除、新しい世代
+        var accepted = await Ready431Async(setup: s, person: people + 1, prescriptions: m =>
+            [[TimedLine(m), Line(m, 2, DrugA, Uniform("0.5"))], [PrnLine(m), IngredientDailyLine(m, 2)]]);
+        var md1 = await SendMdIdAsync(accepted);
+        await CorrectRecordAsync(accepted, accepted.RecordVersionId);
+        await FixedAtReceiptOkAsync(accepted, md1, "架空のメモ：レセコンで数量を直した");
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(accepted, md1)).StatusCode);
+        var md2 = SubmissionIdOf(await StateAsync(await ReplaceMdAsync(accepted, md1), HttpStatusCode.OK));
+
+        // 不明（応答なし）・拒否・結果のない試行（結果の書き込みを止めて送る）
+        var unknown = await UnsentUnknownAsync(s, people + 2);
+        var rejected = await Ready431Async(setup: s, person: people + 3, link: false);
+        Respond("SubmitVisitAsync", "Rejected", "90");
+        Assert.Equal("rejected", Status(await StateAsync(await SubmitAsync(s.Clerk, rejected.EncounterId, rejected.PatientId), HttpStatusCode.OK)));
+        var inFlight = await Ready431Async(setup: s, person: people + 4, link: false);
+        await BlockResultInsertsAsync(true);
+        try
+        {
+            using var _ = await SubmitAsync(s.Clerk, inFlight.EncounterId, inFlight.PatientId);
+        }
+        finally
+        {
+            await BlockResultInsertsAsync(false);
+        }
+
+        // レセコンの受付の取消（記録を取り消してから。#431）
+        var cancelled = await Ready431Async(setup: s, person: people + 5, prescriptions: _ => []);
+        await VoidRecordAsync(cancelled, cancelled.RecordVersionId);
+        await OkAsync(await CancelReceiptVisitAsync(cancelled));
+
+        // 送っていない受付（取り込み先で持ち主の設定を確かめる）
+        var unsent = await Ready431Async(setup: s, person: people + 6, link: false);
+
+        var today = await DbTodayAsync();
+        await RunOkAsync(s.Clerk, today);
+
+        // receipt_system：レセコンの受付の結び付けと中途データ（会計待ちの印）、レセコンで受付を取り消した記録
+        await OwnerAsync(adminBrowser, ReceiptSystemOwner, 1);
+        await ReceiptItemsOkAsync(s.Clerk, today); // レセコンの受付の一覧を見た記録（receipt_system だけで使う）
+        var receiptOwned = await Ready431Async(ReceiptSystemOwner, setup: s, person: people + 7);
+        await OkAsync(await SendMdAsync(receiptOwned.R));
+        var receiptCancelled = await Ready431Async(ReceiptSystemOwner, setup: s, person: people + 8, prescriptions: _ => []);
+        await VoidRecordAsync(receiptCancelled, receiptCancelled.RecordVersionId);
+        await OkAsync(await CancelAsync(s.Clerk, receiptCancelled.EncounterId, receiptCancelled.PatientId, "架空の理由：別の患者で受け付けた"));
+        await OkAsync(await ResolveAsync(s.Clerk, receiptCancelled.EncounterId, receiptCancelled.PatientId, "receipt_visit_cancelled_at_receipt", null));
+        await RunOkAsync(s.Clerk, today);
+        var receiptLinkedOnly = await Ready431Async(ReceiptSystemOwner, setup: s, person: people + 9, prescriptions: _ => []);
+
+        // 既定に戻して（値が NULL の記録。既定は zero）から、zero の受理と結び付けだけの受付を作り、最後の持ち主にする
+        await OwnerAsync(adminBrowser, null, 2);
+        var linkedOnly = await Ready431Async(setup: s, person: people + 10, prescriptions: _ => []);
+        await OwnerAsync(adminBrowser, finalOwner, 3);
+
+        return new Ledger(s, admin1, admin2, today, accepted, md1, md2, unknown, rejected, inFlight, cancelled, receiptOwned, unsent, linkedOnly, receiptLinkedOnly);
+    }
+
+    /// <summary>持ち主の設定を変える（null なら既定に戻す。値を送らない）。revision は変える前の revision。</summary>
+    private static async Task OwnerAsync(Browser admin, string? owner, long revision)
+    {
+        var body = new JsonObject { ["useDefault"] = owner is null, ["expectedRevision"] = revision, ["reason"] = "架空の理由：試験の設定の変更" };
+        if (owner is not null) body["value"] = owner;
+        await OkAsync(await admin.SendAsync(HttpMethod.Put, AuthzApi.Setting(OwnerKey), body));
+    }
+
+    private static async Task OkAsync(HttpResponseMessage response)
+    {
+        using (response)
+        {
+            Assert.True(response.IsSuccessStatusCode, $"{response.RequestMessage?.Method} {response.RequestMessage?.RequestUri}：{(int)response.StatusCode} {await response.Content.ReadAsStringAsync(Ct)}");
+        }
+    }
+
+    // ======================= 書き出し・取り込みの補助 =======================
+
+    private DirectoryInfo NewDirectory()
+    {
+        var directory = Directory.CreateTempSubdirectory("zero-export-433-");
+        _directories.Add(directory);
+        return directory;
+    }
+
+    private async Task<string> ExportOkAsync(TestTenant tenant, TestDatabase? from = null)
+    {
+        var destination = Path.Combine(NewDirectory().FullName, "out");
+        var (exit, output) = await TenantExportTestBase.RunAsync(from ?? Root.Database, "", "--export-tenant", tenant.Code, destination);
+        Assert.True(exit == 0, $"書き出しが失敗：{output}");
+        return destination;
+    }
+
+    private string Clone(string folder)
+    {
+        var destination = Path.Combine(NewDirectory().FullName, "tampered");
+        Copy(folder, destination);
+        return destination;
+
+        static void Copy(string from, string to)
+        {
+            Directory.CreateDirectory(to);
+            foreach (var file in Directory.GetFiles(from)) File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+            foreach (var directory in Directory.GetDirectories(from)) Copy(directory, Path.Combine(to, Path.GetFileName(directory)));
+        }
+    }
+
+    private async Task<TargetSite> NewTargetAsync()
+    {
+        var root = new ZeroApiFactory();
+        await root.InitializeAsync();
+        var target = new TargetSite(root, Clock);
+        _targets.Add(target);
+        Assert.Equal(0, (await TenantExportTestBase.RunAsync(root.Database, "", "--migrate")).Exit);
+        return target;
+    }
+
+    private static async Task ImportOkAsync(TargetSite target, string folder)
+    {
+        var (exit, output) = await ImportAsync(target, folder);
+        Assert.True(exit == 0, $"取り込みが失敗：{output}");
+    }
+
+    /// <summary>billing_link の全部の表の、その医療機関の全行（tenant_id を除く全部の列）。manual_resolution の seq は医療機関の中の順位に置き換える（14.4）。</summary>
+    private static async Task<SortedDictionary<string, List<string>>> LedgerSnapshotAsync(TestDatabase db, Guid tenant)
+    {
+        var result = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (table, _, _, ranked) in BillingLinkExportCatalog.Tables)
+        {
+            var rank = ranked ? " || jsonb_build_object('seq', row_number() OVER (ORDER BY t.seq))" : "";
+            result[table] = await TextsAsync(db, $"SELECT ((to_jsonb(t) - 'tenant_id'){rank})::text FROM {table} t WHERE t.tenant_id = @t ORDER BY 1", ("t", tenant));
+        }
+
+        return result;
+    }
+
+    private static async Task<long> LedgerRowsAsync(TestDatabase db)
+    {
+        long total = 0;
+        foreach (var (table, _, _, _) in BillingLinkExportCatalog.Tables)
+            total += long.Parse((await TextsAsync(db, $"SELECT count(*) FROM {table}")).Single(), System.Globalization.CultureInfo.InvariantCulture);
+        return total;
+    }
+
+    // ======================= 往復（受入条件4、14.9 の1） =======================
+
+    [Fact]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Hazard", "HZ-306")]
+    public async Task BillingLink_RoundTrip_AllItemTypesAndCodesSurviveExportAndImport()
+    {
+        var l = await SeedLedgerAsync();
+        await TopUpCodesAsync(l);
+        var tenant = l.S.Tenant.Id;
+
+        // 場面の作り方の誤りは先に落とす：全部の表に行があり、DB の CHECK の符号がそろっている
+        var before = await LedgerSnapshotAsync(Root.Database, tenant);
+        foreach (var (table, rows) in before) Assert.True(rows.Count > 0, $"場面に {table} の行がない");
+        await AssertEveryCodeAsync(tenant);
+
+        var folder = await ExportOkAsync(l.S.Tenant);
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+
+        // (1) 行の比較（作り直した *_current と previous_generation も、manual_resolution.seq は順位で）
+        var after = await LedgerSnapshotAsync(target.Database, tenant);
+        foreach (var (table, rows) in before)
+            Assert.True(rows.SequenceEqual(after[table]), $"表 {table} の行が元と違う（元 {rows.Count} 行、取り込み先 {after[table].Count} 行）");
+
+        // (2) 目録の網羅：billing_link の全部の表の全部の列が、書き出すか作り直すかに割り当てられている
+        var tables = await TextsAsync(Root.Database, "SELECT table_schema || '.' || table_name FROM information_schema.tables WHERE table_schema = 'billing_link' AND table_name <> '__ef_migrations_history'");
+        Assert.Equal(tables.Order(StringComparer.Ordinal), BillingLinkExportCatalog.Tables.Select(t => t.Table).Order(StringComparer.Ordinal));
+        foreach (var (table, file, notExported, _) in BillingLinkExportCatalog.Tables.Where(t => t.File.Length > 0))
+        {
+            var parts = table.Split('.');
+            var columns = await TextsAsync(Root.Database, "SELECT column_name FROM information_schema.columns WHERE table_schema = @s AND table_name = @n", ("s", parts[0]), ("n", parts[1]));
+            var exported = RowsOf(folder, file).First().Select(p => System.Text.RegularExpressions.Regex.Replace(p.Key, "([A-Z])", m => "_" + m.Value.ToLowerInvariant())).ToList();
+            var unassigned = columns.Where(c => c != "tenant_id" && !notExported.Contains(c) && !exported.Contains(c)).ToList();
+            Assert.True(unassigned.Count == 0, $"{table} の列 {string.Join(",", unassigned)} が書き出しに割り当てられていない");
+            foreach (var row in RowsOf(folder, file))
+                Assert.Equal(BillingLinkExportCatalog.Keys[file].Order(StringComparer.Ordinal), row.Select(p => p.Key).Order(StringComparer.Ordinal));
+        }
+
+        // 量は JSON の数でなく、小数点以下4桁の10進の文字列（14.4）
+        var amounts = RowsOf(folder, "billing_link/submission_drug_item.ndjson").Where(r => r["doseAmount"] is not null).Select(r => (string)r["doseAmount"]!).ToList();
+        Assert.All(amounts, a => Assert.Matches(@"^\d+\.\d{4}$", a));
+        Assert.Contains(amounts, a => !a.EndsWith(".0000", StringComparison.Ordinal)); // 小数の量（0.5 錠を1日3回の 1.5 など）が丸まらずに文字列で出る
+        Assert.All(RowsOf(folder, "billing_link/submission_drug_item_timing.ndjson"), r => Assert.Matches(@"^\d+\.\d{4}$", (string)r["amount"]!));
+
+        // (3) 取り込み先から書き出し直すと、会計連携のファイルはバイトで一致する
+        var again = await ExportOkAsync(l.S.Tenant, target.Database);
+        foreach (var path in BillingLinkExportCatalog.Keys.Keys)
+            Assert.True(File.ReadAllBytes(Path.Combine(folder, path)).SequenceEqual(File.ReadAllBytes(Path.Combine(again, path))), $"{path} が書き出し直しで変わった");
+    }
+
+    /// <summary>DB の CHECK の符号の一覧の値が、元の台帳に1回以上出ている（14.9 の1。出ていなければ、往復の比較がその符号を見逃す）。</summary>
+    private async Task AssertEveryCodeAsync(Guid tenant)
+    {
+        async Task Has(string what, string sql, params string[] expected)
+        {
+            var actual = (await TextsAsync(Root.Database, sql, ("t", tenant))).ToHashSet(StringComparer.Ordinal);
+            var missing = expected.Where(e => !actual.Contains(e)).ToList();
+            Assert.True(missing.Count == 0, $"{what} の符号 {string.Join(",", missing)} が場面にない");
+        }
+
+        await Has("送信の種類", "SELECT DISTINCT kind FROM billing_link.submission WHERE tenant_id = @t", "visit_registration", "medical_data", "medical_data_deletion", "visit_cancellation");
+        await Has("試行の種類", "SELECT DISTINCT submission_kind || '/' || mode FROM billing_link.submission_attempt WHERE tenant_id = @t",
+            "visit_registration/send", "visit_registration/inquire", "medical_data/send", "medical_data/inquire", "medical_data_deletion/send", "medical_data_deletion/inquire",
+            "visit_cancellation/send", "visit_cancellation/inquire");
+        await Has("結果", "SELECT DISTINCT outcome FROM billing_link.submission_attempt_result WHERE tenant_id = @t",
+            "accepted", "accepted_with_warning", "partial", "rejected", "auth_failure", "other_terminal_in_use", "not_delivered", "unknown", "found", "found_different",
+            "not_found", "deleted", "still_present", "cancelled");
+        await Has("不明の原因", "SELECT DISTINCT unknown_cause FROM billing_link.submission_attempt_result WHERE tenant_id = @t AND unknown_cause IS NOT NULL",
+            "timeout", "duplicate_suspected", "adapter_fault", "malformed_response", "transport", "ambiguous_match", "encounter_already_linked", "unrecognized_warning");
+        await Has("相違の項目", "SELECT DISTINCT unnest(different_items) FROM billing_link.submission_attempt_result WHERE tenant_id = @t",
+            "physician", "department", "visit_time", "registered_at");
+        await Has("一部だけの部分", "SELECT DISTINCT unnest(partial_registered) FROM billing_link.submission_attempt_result WHERE tenant_id = @t", "drugs", "diseases");
+        await Has("印の結果", "SELECT DISTINCT outcome FROM billing_link.awaiting_billing_mark WHERE tenant_id = @t", "marked", "rejected", "not_delivered", "unknown");
+        await Has("「直した」の種類", "SELECT DISTINCT kind FROM billing_link.manual_resolution WHERE tenant_id = @t", "fixed_at_receipt", "receipt_visit_cancelled_at_receipt");
+        await Has("照合の結果", "SELECT DISTINCT outcome FROM billing_link.reconciliation_run WHERE tenant_id = @t", "completed", "could_not_reconcile");
+        await Has("照合の種類", "SELECT DISTINCT kind FROM billing_link.reconciliation_item WHERE tenant_id = @t", "match", "mismatch", "zero_only", "receipt_only");
+        await Has("照合の理由", "SELECT DISTINCT unnest(reasons) FROM billing_link.reconciliation_item WHERE tenant_id = @t",
+            "patient_number", "department", "physician", "visit_time", "receipt_visit_missing", "zero_encounter_cancelled", "medical_data_missing", "medical_data_extra",
+            "medical_data_left", "medical_data_unsettled", "medical_data_fixed_at_receipt", "medical_data_deletion_not_done");
+        await Has("照合の ZERO の状態", "SELECT DISTINCT zero_visit_state FROM billing_link.reconciliation_item WHERE tenant_id = @t AND zero_visit_state IS NOT NULL",
+            "none", "sending", "accepted", "accepted_with_warning", "partial", "rejected", "auth_failure", "other_terminal_in_use", "not_delivered", "unknown", "found",
+            "found_different", "not_found", "linked");
+        await Has("持ち主（結び付け）", "SELECT DISTINCT owner FROM billing_link.visit_link WHERE tenant_id = @t", "zero", "receipt_system");
+        await Has("持ち主（照合）", "SELECT DISTINCT owner FROM billing_link.reconciliation_run WHERE tenant_id = @t", "zero", "receipt_system");
+        await Has("持ち主の設定の値", "SELECT DISTINCT coalesce(value, 'NULL') FROM billing_link.setting_change WHERE tenant_id = @t", "\"zero\"", "\"receipt_system\"", "NULL");
+        await Has("明細の量の形", "SELECT DISTINCT dose_mode FROM billing_link.submission_drug_item WHERE tenant_id = @t", "uniform", "per_timing");
+        await Has("明細の量の単位", "SELECT DISTINCT dose_per FROM billing_link.submission_drug_item WHERE tenant_id = @t", "once", "daily");
+        await Has("明細の日数・回数", "SELECT DISTINCT duration_kind FROM billing_link.submission_drug_item WHERE tenant_id = @t", "days", "times");
+        await Has("明細の換算", "SELECT DISTINCT unnest(conversions) FROM billing_link.submission_drug_item WHERE tenant_id = @t", "daily_from_once", "product_from_ingredient");
+        await Has("明細の院内・院外", "SELECT DISTINCT dispensing FROM billing_link.submission_drug_item WHERE tenant_id = @t", "outside", "inside");
+        await Has("明細の経路", "SELECT DISTINCT route FROM billing_link.submission_drug_item WHERE tenant_id = @t", "oral", "injection", "external");
+        await Has("時点", "SELECT DISTINCT timing FROM billing_link.submission_drug_item_timing WHERE tenant_id = @t", "morning", "noon", "evening", "bedtime");
+        await Has("鎖の長さ2", "SELECT 'physician' FROM billing_link.physician_link WHERE tenant_id = @t AND replaces_link_id IS NOT NULL UNION SELECT 'department' FROM billing_link.department_link WHERE tenant_id = @t AND replaces_link_id IS NOT NULL",
+            "physician", "department");
+        await Has("結果のない試行", "SELECT 'in_flight' FROM billing_link.submission_attempt a WHERE tenant_id = @t AND NOT EXISTS (SELECT 1 FROM billing_link.submission_attempt_result r WHERE r.tenant_id = a.tenant_id AND r.attempt_id = a.id)",
+            "in_flight");
+    }
+
+    // ======================= 取り込み先で二重に送らない（受入条件2、14.9 の2） =======================
+
+    /// <summary>
+    /// 取り込み先で、取り込んだ管理者2人を運用者の口で戻し、医事職員（billing.operate を持つ）を再設定と二要素の登録（別々の管理者）で再発行してログインする
+    /// （tenant-export.md 6.3節の手順）。
+    /// </summary>
+    private async Task<Browser> RestoreClerkAsync(TargetSite target, Ledger l)
+    {
+        var admin1 = await ReissueLoginAsync(target, l.Admin1);
+        var admin2 = await ReissueLoginAsync(target, l.Admin2);
+        using var reset = await admin1.PostAsync(AuthApi.AdminResetPassword("test-user-01"), new { identityVerificationMethod = "窓口で確認（試験）" });
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        var resetCode = (await JsonOf(reset))!["resetCode"]!.GetValue<string>();
+        using var enrol = await admin2.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/test-user-01", new { });
+        Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
+        var user = new TestUser(l.S.Tenant, "test-user-01", "架空 事務一", resetCode, Base32Decode((string)(await JsonOf(enrol))!["secret"]!), IsAdmin: false);
+        var clerk = target.NewBrowser();
+        using (var first = await clerk.LoginAsync(user, Clock.GetUtcNow(), password: resetCode))
+            Assert.Equal(HttpStatusCode.Forbidden, first.StatusCode); // 仮のパスワード：変えるまで使えない
+        using (var choose = await clerk.PostAsync(AuthApi.ChangePassword, new { currentPassword = resetCode, newPassword = NewOne }))
+            Assert.Equal(HttpStatusCode.NoContent, choose.StatusCode);
+        return clerk;
+    }
+
+    private async Task<Browser> ReissueLoginAsync(TargetSite target, TestStaff admin)
+    {
+        var (exit, output, secret) = await ReissueAsync(target, admin.User.Tenant.Code, admin.User.UserId, ImportPassword);
+        Assert.True(exit == 0, output);
+        var browser = target.NewBrowser();
+        using var login = await browser.LoginAsync(admin.User with { Password = ImportPassword, SecondFactorSecret = secret! }, Clock.GetUtcNow());
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        return browser;
+    }
+
+    private static string WithoutChangedMark(string body)
+    {
+        static void Strip(JsonNode? node)
+        {
+            switch (node)
+            {
+                case JsonObject o:
+                    o.Remove("changedAfterSubmission");
+                    foreach (var (_, v) in o) Strip(v);
+                    break;
+                case JsonArray a:
+                    foreach (var v in a) Strip(v);
+                    break;
+            }
+        }
+
+        var root = JsonNode.Parse(body);
+        Strip(root);
+        return root!.ToJsonString();
+    }
+
+    private static int ReceivedIn(TargetSite target, Guid tenant) =>
+        new MockHandle(target.App.Services.GetRequiredService(BillingReflection.Find("IReceiptSystemAdapter"))).ReceivedCount(tenant);
+
+    [Fact]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Hazard", "HZ-306")]
+    [Trait("Hazard", "HZ-107")]
+    public async Task BillingLink_Import_AcceptedVisitCannotBeSentAgainInTargetAndUnsettledOnesAreNotUnsent()
+    {
+        var l = await SeedLedgerAsync(finalOwner: ZeroOwner);
+        var folder = await ExportOkAsync(l.S.Tenant);
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+        var clerk = await RestoreClerkAsync(target, l);
+        var tenant = l.S.Tenant.Id;
+
+        // 受理・不明・拒否・取消の送信の状態（API の state と試行の一覧）が、元と同じ（受付一覧の連携の状態も同じ。7.3 の最後の項目）。
+        // 送った後に変わった印だけは、処方（Orders）を書き出しの範囲に入れていない間は比べない（下で別に確かめる。tenant-export.md 14.2）
+        foreach (var r in new[] { l.Accepted, l.Unknown, l.Rejected, l.Cancelled, l.LinkedOnly })
+        {
+            Assert.Equal(WithoutChangedMark(await BodyOkAsync(l.S.Clerk, $"{Enc}/{r.EncounterId}/billing-submissions")),
+                WithoutChangedMark(await BodyOkAsync(clerk, $"{Enc}/{r.EncounterId}/billing-submissions")));
+            await AssertListAndStateAgreeAsync(clerk, r.EncounterId);
+        }
+
+        // 処方が見えない取り込み先では、送った処方の印は「変わった」に出るが、受理した中途データの削除は送れない（削除の後に送り直せず、レセコンの中途データだけが消えるため）
+        var acceptedState = await GetBillingOkAsync(clerk, l.Accepted.EncounterId);
+        Assert.Contains("prescriptions", acceptedState["state"]!["changedAfterSubmission"]!["parts"]!.AsArray().Select(x => (string?)x));
+        await AssertStatusAsync(await DeleteMdAsync(clerk, l.MdGeneration2, l.Accepted.PatientId, l.Accepted.EncounterId), HttpStatusCode.Conflict, "no-prescriptions-to-resend");
+
+        Assert.Equal("accepted", Status((await GetBillingOkAsync(clerk, l.Accepted.EncounterId))["state"]!));
+        Assert.Equal("unknown", Status((await GetBillingOkAsync(clerk, l.Unknown.EncounterId))["state"]!));
+
+        // 送ったはずの受付は、取り込み先で送れない（送信のある受付への 409）。模擬の相手は呼ばれない
+        await AssertStatusAsync(await SubmitAsync(clerk, l.Accepted.EncounterId, l.Accepted.PatientId), HttpStatusCode.Conflict, "already-submitted");
+        await AssertStatusAsync(await SubmitAsync(clerk, l.Unknown.EncounterId, l.Unknown.PatientId), HttpStatusCode.Conflict, "already-submitted");
+        await AssertStatusAsync(await SubmitAsync(clerk, l.InFlight.EncounterId, l.InFlight.PatientId), HttpStatusCode.Conflict, "already-submitted");
+        Assert.Equal(0, ReceivedIn(target, tenant));
+
+        // 結果のない試行：期限の前は「送信中」、期限の後は「不明」で、どちらも「未送信」でない。照会を受け付ける
+        Assert.Equal("sending", Status((await GetBillingOkAsync(clerk, l.InFlight.EncounterId))["state"]!));
+        Assert.True(await ExecOnAsync(target.Database, "UPDATE billing_link.submission_attempt SET started_at = started_at - interval '1 hour' WHERE tenant_id = @t AND submission_id = @s",
+            ("t", tenant), ("s", await SubmissionOfAsync(l.InFlight.EncounterId, "visit_registration"))) >= 1);
+        var inFlight = await GetBillingOkAsync(clerk, l.InFlight.EncounterId);
+        Assert.Equal("unknown", Status(inFlight["state"]!));
+        using var inquiry = await InquireAsync(clerk, SubmissionIdOf(inFlight["state"]!), l.InFlight.PatientId, l.InFlight.EncounterId);
+        Assert.Equal(HttpStatusCode.OK, inquiry.StatusCode);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Hazard", "HZ-306")]
+    public async Task BillingLink_Import_LinkedEncounterCannotBeLinkedAgainAndTheSameKeysCannotBeSentAgainInTarget()
+    {
+        var l = await SeedLedgerAsync(finalOwner: ZeroOwner);
+        var folder = await ExportOkAsync(l.S.Tenant);
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+        var t = l.S.Tenant.Id;
+
+        // 取り込んだ行に、元と同じ一意の索引が効く（管理用の接続で、取り込んだ行を写した2つ目の行を入れて確かめる）
+        async Task<string?> RefusedAsync(string table, string where, string set, params (string Name, object Value)[] p)
+        {
+            try
+            {
+                await ExecOnAsync(target.Database, $"""
+                    CREATE TEMP TABLE qa433_copy AS SELECT * FROM {table} WHERE {where};
+                    UPDATE pg_temp.qa433_copy SET {set};
+                    INSERT INTO {table} SELECT * FROM pg_temp.qa433_copy;
+                    """, p);
+                return null;
+            }
+            catch (PostgresException ex)
+            {
+                return ex.ConstraintName;
+            }
+        }
+
+        var accepted = Guid.Parse(l.Accepted.EncounterId);
+        var other = Guid.Parse(l.Unsent.EncounterId);
+        // 結び付けた受付を、別のレセコンの受付に結び付けられない（zero・receipt_system の両方）
+        Assert.Equal("ux_visit_link_encounter", await RefusedAsync("billing_link.visit_link", "tenant_id = @t AND encounter_id = @e", "id = gen_random_uuid(), external_visit_ref = 'RVOTHER1'", ("t", t), ("e", accepted)));
+        Assert.Equal("ux_visit_link_encounter", await RefusedAsync("billing_link.visit_link", "tenant_id = @t AND encounter_id = @e", "id = gen_random_uuid(), external_visit_ref = 'RVOTHER2'",
+            ("t", t), ("e", Guid.Parse(l.ReceiptLinkedOnly.EncounterId))));
+        // 同じレセコンの受付を、別の ZERO の受付に結び付けられない
+        Assert.Equal("ux_visit_link_receipt_visit", await RefusedAsync("billing_link.visit_link", "tenant_id = @t AND encounter_id = @e", "id = gen_random_uuid(), encounter_id = @o", ("t", t), ("e", accepted), ("o", other)));
+        // 同じ患者・日・診療科の来院を、別の受付から送れない（来院の鍵）
+        Assert.StartsWith("ux_submission_visit_", await RefusedAsync("billing_link.submission", "tenant_id = @t AND encounter_id = @e AND kind = 'visit_registration'",
+            "id = gen_random_uuid(), encounter_id = @o, idempotency_key = gen_random_uuid()", ("t", t), ("e", accepted), ("o", other)) ?? "", StringComparison.Ordinal);
+        // 中途データの同じ世代をもう一度送れない（世代の一意と中途データの鍵）
+        Assert.NotNull(await RefusedAsync("billing_link.submission", "tenant_id = @t AND id = @s", "id = gen_random_uuid(), idempotency_key = gen_random_uuid()", ("t", t), ("s", Guid.Parse(l.MdGeneration2))));
+        Assert.Equal("ux_submission_medical_data_key", await RefusedAsync("billing_link.submission", "tenant_id = @t AND id = @s",
+            "id = gen_random_uuid(), idempotency_key = gen_random_uuid(), encounter_id = @o", ("t", t), ("s", Guid.Parse(l.MdGeneration1)), ("o", other)));
+
+        // 医師の対応の付け替えは、同じ職員の前の行だけを指し、1つの行は1回だけ置き換えられる（14.7。移行 MappingReplacesSameOwner）
+        const string Latest = "tenant_id = @t AND id NOT IN (SELECT replaces_link_id FROM billing_link.physician_link WHERE tenant_id = @t AND replaces_link_id IS NOT NULL) AND replaces_link_id IS NOT NULL";
+        Assert.Equal("fk_physician_link_replaces_same_staff", await RefusedAsync("billing_link.physician_link", Latest,
+            "replaces_link_id = id, id = gen_random_uuid(), staff_id = @o", ("t", t), ("o", l.Admin1.StaffId)));
+        Assert.Equal("ux_physician_link_replaced_once", await RefusedAsync("billing_link.physician_link", Latest, "id = gen_random_uuid()", ("t", t)));
+
+        // 世代・削除・取消の送信と、その結果がそろって移っている（12.4 の判定が使う行）
+        Assert.Equal(
+            await TextsAsync(Root.Database, "SELECT kind || '/' || generation || '/' || coalesce(previous_generation::text, '-') FROM billing_link.submission WHERE tenant_id = @t ORDER BY 1", ("t", t)),
+            await TextsAsync(target.Database, "SELECT kind || '/' || generation || '/' || coalesce(previous_generation::text, '-') FROM billing_link.submission WHERE tenant_id = @t ORDER BY 1", ("t", t)));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Hazard", "HZ-306")]
+    public async Task BillingLink_Import_ReceiptSystemOwnerIsKept()
+    {
+        var l = await SeedLedgerAsync(finalOwner: ReceiptSystemOwner);
+        var folder = await ExportOkAsync(l.S.Tenant);
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+        var clerk = await RestoreClerkAsync(target, l);
+
+        // 既定の zero に戻らない：取り込み先で、送っていない受付から来院を送ろうとすると receipt_system の 409（ADR-0035 決定2）
+        await AssertStatusAsync(await SubmitAsync(clerk, l.Unsent.EncounterId, l.Unsent.PatientId), HttpStatusCode.Conflict, "visit-registration-not-used");
+        Assert.Equal(0, ReceivedIn(target, l.S.Tenant.Id));
+    }
+
+    // ======================= M2.5 の形の送信の行（受入条件3、14.9 の3） =======================
+
+    /// <summary>
+    /// 送信の行を M2.5 の形にする（来院：受付時刻・医師の対応・診療科の対応・持ち主が NULL。中途データ：記録の変化の数が NULL）。所有者の接続で NOT VALID の CHECK を
+    /// 一度外し、同じ定義（NOT VALID）で付け直す（Issue427LinkApiTests.MakeSubmissionsLegacyShapedAsync と同じ作り方。BL-1・BL-5 より前の DB の形）。
+    /// </summary>
+    private Task MakeLegacyAsync(Guid tenant, Guid visitSubmission, Guid medicalDataSubmission) =>
+        ExecAdminAsync($"""
+            DO $$
+            DECLARE d text;
+            BEGIN
+              SELECT pg_get_constraintdef(oid) INTO d FROM pg_constraint WHERE conrelid = 'billing_link.submission'::regclass AND conname = 'ck_submission_new_visit_registration_required';
+              ALTER TABLE billing_link.submission DROP CONSTRAINT ck_submission_new_visit_registration_required;
+              UPDATE billing_link.submission SET visit_time = NULL, physician_link_id = NULL, department_link_id = NULL, department_id = NULL, owner = NULL, physician_code = NULL
+               WHERE tenant_id = '{tenant:D}' AND id = '{visitSubmission:D}';
+              UPDATE billing_link.submission SET record_change_count = NULL WHERE tenant_id = '{tenant:D}' AND id = '{medicalDataSubmission:D}';
+              EXECUTE 'ALTER TABLE billing_link.submission ADD CONSTRAINT ck_submission_new_visit_registration_required ' || d;
+            END $$;
+            """);
+
+    [Fact]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Hazard", "HZ-306")]
+    public async Task BillingLink_Export_RefusesATenantWithALegacySubmissionAndWritesNothing()
+    {
+        var s = await SetUpReceptionAsync();
+        var r = await Ready431Async(setup: s, person: 1);
+        var md = await SendMdIdAsync(r);
+        await MakeLegacyAsync(s.Tenant.Id, await SubmissionOfAsync(r.EncounterId, "visit_registration"), Guid.Parse(md));
+        var parent = NewDirectory().FullName;
+        var destination = Path.Combine(parent, "out");
+        var audits = await ScalarAdminAsync("SELECT count(*) FROM audit.audit_entry WHERE action = 'tenant_export'");
+
+        var (exit, output) = await TenantExportTestBase.RunAsync(Root.Database, "", "--export-tenant", s.Tenant.Code, destination);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("billing_link.legacy_submission_present", output, StringComparison.Ordinal);
+        Assert.Contains("2 件", output, StringComparison.Ordinal); // 来院の行と中途データの行の両方を数える
+        Assert.DoesNotContain(r.PatientId, output, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(parent)); // 書き出し先も一時フォルダも残さない
+        Assert.Equal(audits, await ScalarAdminAsync("SELECT count(*) FROM audit.audit_entry WHERE action = 'tenant_export'"));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Hazard", "HZ-306")]
+    public async Task BillingLink_Import_RejectsALegacySubmissionRowAndImportsNothing()
+    {
+        var s = await SetUpReceptionAsync();
+        var r = await Ready431Async(setup: s, person: 1);
+        var folder = await ExportOkAsync(s.Tenant);
+        var target = await NewTargetAsync();
+        var tampered = Clone(folder);
+        Rewrite(tampered, "billing_link/submission.ndjson", rows =>
+        {
+            foreach (var row in rows.Where(x => (string?)x["kind"] == "visit_registration")) row["physicianLinkId"] = null;
+            return rows;
+        });
+
+        var (exit, output) = await ImportAsync(target, tampered);
+
+        Assert.NotEqual(0, exit);
+        Assert.Contains("billing_link.legacy_submission_present", output, StringComparison.Ordinal);
+        Assert.Empty(await TextsAsync(target.Database, "SELECT id::text FROM tenancy.tenant"));
+        Assert.Equal(0, await LedgerRowsAsync(target.Database));
+    }
+
+    // ======================= 細工した書き出しを拒む（14.9 の4） =======================
+
+    [Fact]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Hazard", "HZ-306")]
+    [Trait("Hazard", "HZ-107")]
+    public async Task BillingLink_Import_RefusesTamperedLedgersAndWritesNothing()
+    {
+        var l = await SeedLedgerAsync(finalOwner: ZeroOwner);
+        var folder = await ExportOkAsync(l.S.Tenant);
+
+        string Visit(Ready431 r) => RowsOf(folder, "billing_link/submission.ndjson").Single(x => (string?)x["encounterId"] == r.EncounterId && (string?)x["kind"] == "visit_registration")["id"]!.ToString();
+        string FirstAttempt(string submission) => RowsOf(folder, "billing_link/submission_attempt.ndjson").Single(x => (string?)x["submissionId"] == submission && (long)x["attemptNumber"]! == 1)["id"]!.ToString();
+        const string Submissions = "billing_link/submission.ndjson";
+        const string VisitLinks = "billing_link/visit_link.ndjson";
+        var physician = l.S.PhysicianStaff.StaffId.ToString();
+        var cases = new (string Name, string File, Func<List<JsonObject>, List<JsonObject>> Edit, string Rule)[]
+        {
+            ("(r) 送信の患者を同じ医療機関の別の患者にした", Submissions, rows => Each(rows, x => (string?)x["id"] == Visit(l.Accepted), x => x["patientId"] = l.Rejected.PatientId), "billing_link.encounter_mismatch"),
+            ("(s) zero の結び付けの試行を別の受付の送信の試行にした", VisitLinks, rows => Each(rows, x => (string?)x["encounterId"] == l.LinkedOnly.EncounterId, x => x["sourceAttemptId"] = FirstAttempt(Visit(l.Unknown))), "billing_link.visit_link_source_mismatch"),
+            ("(s2) zero の結び付けの診療日を別の日にした", VisitLinks, rows => Each(rows, x => (string?)x["encounterId"] == l.LinkedOnly.EncounterId, x => x["serviceDate"] = D(l.Today.AddDays(-1))), "billing_link.encounter_mismatch"),
+            ("(s2) receipt_system の結び付けの診療日と識別子を別の日のものにした", VisitLinks, rows => Each(rows, x => (string?)x["encounterId"] == l.ReceiptLinkedOnly.EncounterId, x =>
+            {
+                x["serviceDate"] = D(l.Today.AddDays(-1));
+                x["externalVisitRef"] = "RVYESTERDAY";
+            }), "billing_link.encounter_mismatch"),
+            ("(s3) receipt_system の結び付けの診療科の符号を別の診療科の対応の符号にした", VisitLinks, rows => Each(rows, x => (string?)x["encounterId"] == l.ReceiptLinkedOnly.EncounterId, x => x["receiptDepartmentCode"] = "08"), "billing_link.visit_link_department_mismatch"),
+            ("(t) 受理の結果があるのに結び付けの行を消した", VisitLinks, rows => [.. rows.Where(x => (string?)x["encounterId"] != l.LinkedOnly.EncounterId)], "billing_link.visit_link_missing"),
+            ("(u) 医師の対応の付け替え元を書き出しにない行にした", "billing_link/physician_link.ndjson", rows => Each(rows, x => x["replacesLinkId"] is not null, x => x["replacesLinkId"] = Guid.NewGuid().ToString()), "billing_link.link_chain_broken"),
+            ("(v) 医師の対応の鎖の根を同じ職員に2つ作った", "billing_link/physician_link.ndjson", rows => Each(rows, x => x["replacesLinkId"] is not null, x =>
+            {
+                x["replacesLinkId"] = null;
+                x["reason"] = null;
+            }), "billing_link.link_chain_broken"),
+            ("(w) 遷移の sourceId を書き出しにない UUID にした", "reception/encounter_status_change.ndjson", rows => Each(rows, x => (string?)x["encounterId"] == l.Accepted.EncounterId && (string?)x["cause"] == "billing_submitted", x => x["sourceId"] = Guid.NewGuid().ToString()), "billing_link.status_source_mismatch"),
+            ("(w) 遷移の sourceId を別の受付の送信にした", "reception/encounter_status_change.ndjson", rows => Each(rows, x => (string?)x["encounterId"] == l.Accepted.EncounterId && (string?)x["cause"] == "billing_submitted", x => x["sourceId"] = Visit(l.Unknown)), "billing_link.status_source_mismatch"),
+            ("(w) 遷移 billing_submitted の changedBy を billing.operate を持たない医師にした", "reception/encounter_status_change.ndjson", rows => Each(rows, x => (string?)x["encounterId"] == l.Accepted.EncounterId && (string?)x["cause"] == "billing_submitted", x => x["changedBy"] = physician), "billing_link.status_changed_by_mismatch"),
+            ("(w) 来院の送信のある受付の遷移を消した", "reception/encounter_status_change.ndjson", rows => [.. rows.Where(x => !((string?)x["encounterId"] == l.LinkedOnly.EncounterId && (string?)x["cause"] == "billing_submitted"))], "billing_link.status_transition_missing"),
+            ("(x) 設定の変更に知らないキーの行を足した", "billing_link/setting_change.ndjson", rows =>
+            {
+                var added = rows[0].DeepClone().AsObject();
+                added["id"] = Guid.NewGuid().ToString();
+                added["key"] = "billing_link.unknown_key";
+                added["revision"] = 1;
+                added["oldValue"] = null;
+                return [.. rows, added];
+            }, "value.unknown_setting_key"),
+            ("(x) 設定の値を読めない文字列にした", "billing_link/setting_change.ndjson", rows => Each(rows, x => (long)x["revision"]! == 1, x => x["value"] = "\"other_owner\""), "value.invalid"),
+            ("(x) 設定の revision を欠けさせた", "billing_link/setting_change.ndjson", rows => [.. rows.Where(x => (long)x["revision"]! != 2)], "billing_link.setting_revision_broken"),
+            ("(y) 「直した」の記録の seq を範囲の外にした", "billing_link/manual_resolution.ndjson", rows => Each(rows, _ => true, x => x["seq"] = 1L << 53), "value.out_of_range"),
+            ("(z) 送信の職員を、その時点で billing.operate を持たない職員にした", Submissions, rows => Each(rows, x => (string?)x["id"] == Visit(l.Accepted), x => x["requestedBy"] = physician), "role.not_held_at_time"),
+            ("試行の番号を欠けさせた", "billing_link/submission_attempt.ndjson", rows => Each(rows, x => (string?)x["submissionId"] == Visit(l.Unknown), x => x["attemptNumber"] = (long)x["attemptNumber"]! + 1), "billing_link.attempt_sequence_broken"),
+            ("照合の実行の件数を行の数と違えた", "billing_link/reconciliation_run.ndjson", rows => Each(rows, x => (long)x["itemCount"]! > 0, x => x["itemCount"] = (long)x["itemCount"]! + 1), "billing_link.reconciliation_count_mismatch"),
+            ("患者の対応を同じ患者に2行にした", "billing_link/patient_link.ndjson", rows =>
+            {
+                var added = rows[0].DeepClone().AsObject();
+                added["id"] = Guid.NewGuid().ToString();
+                added["externalPatientNumber"] = "ZQDUP01";
+                return [.. rows, added];
+            }, "billing_link.patient_link_duplicate"),
+        };
+
+        // 取り込みの段（トランザクションの中）で拒むと、医療機関の行は無効のまま残る（tenant-export.md 5.4。取り込み先を作り直してやり直す）ので、場合ごとに新しい取り込み先を使う
+        foreach (var (name, file, edit, rule) in cases)
+        {
+            var target = await NewTargetAsync();
+            var tampered = Clone(folder);
+            Rewrite(tampered, file, edit);
+
+            var (exit, output) = await ImportAsync(target, tampered);
+
+            Assert.True(exit != 0, $"{name}：拒まれなかった");
+            Assert.True(output.Contains(rule, StringComparison.Ordinal), $"{name}：規則 {rule} で拒まれなかった（出力：{output}）");
+            Assert.True((await TextsAsync(target.Database, "SELECT id::text FROM tenancy.tenant WHERE status = 'active'")).Count == 0, $"{name}：医療機関が有効になった");
+            Assert.True(await LedgerRowsAsync(target.Database) == 0, $"{name}：会計連携の行が残った");
+            Assert.True((await TextsAsync(target.Database, "SELECT id::text FROM patients.patient")).Count == 0, $"{name}：患者の行が残った");
+            Assert.True(!output.Contains(l.Accepted.PatientId, StringComparison.Ordinal) && !output.Contains("ZQ7731X", StringComparison.Ordinal), $"{name}：出力に値が出た");
+        }
+    }
+
+    private static List<JsonObject> Each(List<JsonObject> rows, Func<JsonObject, bool> when, Action<JsonObject> edit)
+    {
+        var hit = rows.Where(when).ToList();
+        Assert.NotEmpty(hit); // 細工の対象がない（場面の作り方の誤り）
+        foreach (var row in hit) edit(row);
+        return rows;
+    }
+
+    // ======================= 古い版（14.6、14.9 の5） =======================
+
+    [Fact]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Hazard", "HZ-306")]
+    [Trait("Hazard", "HZ-307")]
+    public async Task BillingLink_Import_OldFormatWithBillingSubmittedReportsTheEncounters()
+    {
+        var l = await SeedLedgerAsync(finalOwner: ZeroOwner);
+        var old = Clone(await ExportOkAsync(l.S.Tenant));
+        Issue345FormatVersionTests.MakeVersion3(old);
+        var target = await NewTargetAsync();
+
+        var (exit, output) = await ImportAsync(target, old);
+
+        Assert.True(exit == 0, output);
+        Assert.Equal(0, await LedgerRowsAsync(target.Database));
+        var expected = await TextsAsync(Root.Database, "SELECT DISTINCT encounter_id::text FROM reception.encounter_status_change WHERE tenant_id = @t AND cause = 'billing_submitted'", ("t", l.S.Tenant.Id));
+        Assert.NotEmpty(expected);
+        foreach (var encounter in expected)
+            Assert.Contains($"{encounter} が規則 billing_link.submitted_without_ledger", output, StringComparison.Ordinal);
+        Assert.DoesNotContain(l.Accepted.PatientId, output, StringComparison.Ordinal); // 受付のIDと規則の符号だけ
+    }
+
+    // ======================= 分離（14.9 の6） =======================
+
+    [Fact]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Hazard", "HZ-306")]
+    public async Task BillingLink_Export_ContainsNoLedgerRowOfOtherTenantAndImportDoesNotTouchOtherTenants()
+    {
+        var a = await SeedLedgerAsync("kakuu-01", "架空第一クリニック", 0, ZeroOwner);
+        var b = await SeedLedgerAsync("kakuu-02", "架空第二クリニック", 20, ZeroOwner);
+
+        var folderA = await ExportOkAsync(a.S.Tenant);
+        var raw = string.Concat(BillingLinkExportCatalog.Keys.Keys.Select(p => File.ReadAllText(Path.Combine(folderA, p))));
+        var otherIds = new List<string>();
+        foreach (var (table, file, _, _) in BillingLinkExportCatalog.Tables.Where(x => x.File.Length > 0))
+        {
+            var key = table.EndsWith("_attempt_result", StringComparison.Ordinal) ? "attempt_id" : table.Contains("drug_item", StringComparison.Ordinal) ? "submission_id" : "id";
+            otherIds.AddRange(await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", b.S.Tenant.Id)));
+        }
+
+        Assert.NotEmpty(otherIds);
+        foreach (var id in otherIds.Distinct()) Assert.DoesNotContain(id, raw, StringComparison.Ordinal);
+
+        // B を入れた取り込み先に A を取り込んでも、B の台帳は変わらない（一意の索引は医療機関ごと）
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, await ExportOkAsync(b.S.Tenant));
+        var beforeB = await LedgerSnapshotAsync(target.Database, b.S.Tenant.Id);
+        await ImportOkAsync(target, folderA);
+        var afterB = await LedgerSnapshotAsync(target.Database, b.S.Tenant.Id);
+        foreach (var (table, rows) in beforeB) Assert.True(rows.SequenceEqual(afterB[table]), $"A の取り込みで B の {table} が変わった");
+        Assert.Equal(await LedgerSnapshotAsync(Root.Database, a.S.Tenant.Id), await LedgerSnapshotAsync(target.Database, a.S.Tenant.Id));
+    }
+
+    // ======================= API で作れない符号を足す（通常の書き込みと同じ形の行） =======================
+
+    /// <summary>
+    /// 通常の API で作るには場面が大きくなりすぎる符号を、既存の行から写した行で足す（管理用の接続）。足すのは、取り込みの確かめを通る形だけ：
+    /// 試行は送信ごとの番号の続き、zero の来院の「受理・一致」は結び付けのある受付だけ、照合の実行は行の数と seq をそろえる。
+    /// </summary>
+    private async Task TopUpCodesAsync(Ledger l)
+    {
+        var t = l.S.Tenant.Id;
+        static Guid Sub(string id) => Guid.Parse(id);
+        var visitOfUnknown = await SubmissionOfAsync(l.Unknown.EncounterId, "visit_registration");
+        var visitOfAccepted = await SubmissionOfAsync(l.Accepted.EncounterId, "visit_registration");
+        var acceptedRef = await VisitRefOfAsync(l.Accepted);
+        var deletion = await SubmissionOfAsync(l.Accepted.EncounterId, "medical_data_deletion");
+        var cancellation = await SubmissionOfAsync(l.Cancelled.EncounterId, "visit_cancellation");
+
+        // 来院（結び付けのない不明の送信）：拒否・認証・他端末・届かず・不明の各原因・照会の相違（4項目）と見つからず
+        await AddAttemptsAsync(t, visitOfUnknown, "visit_registration",
+        [
+            ("send", "rejected", null, null, "90", null, null, null), ("send", "auth_failure", null, null, null, null, null, null),
+            ("send", "other_terminal_in_use", null, null, null, null, null, null), ("send", "not_delivered", null, null, null, null, null, null),
+            ("send", "unknown", null, null, null, "duplicate_suspected", null, null), ("send", "unknown", null, null, null, "adapter_fault", null, null),
+            ("send", "unknown", null, null, null, "malformed_response", null, null), ("send", "unknown", null, null, null, "transport", null, null),
+            ("inquire", "unknown", null, null, null, "ambiguous_match", null, null), ("inquire", "unknown", null, null, null, "encounter_already_linked", null, null),
+            ("send", "unknown", null, null, "W01", "unrecognized_warning", null, null),
+            ("inquire", "found_different", "RVDIFF01", null, null, null, AllDifferentItems, null),
+            ("inquire", "not_found", null, null, null, null, null, null),
+        ]);
+
+        // 来院（結び付けのある受理の送信）：警告つきの受理と一致の照会（同じレセコンの受付）
+        await AddAttemptsAsync(t, visitOfAccepted, "visit_registration",
+        [
+            ("send", "accepted_with_warning", acceptedRef, null, "W01", null, null, null), ("inquire", "found", acceptedRef, null, null, null, null, null),
+        ]);
+
+        // 中途データ：一部だけ（薬・病名）と照会の3つ
+        await AddAttemptsAsync(t, Sub(l.MdGeneration2), "medical_data",
+        [
+            ("send", "partial", null, "MD-PARTIAL-1", null, null, null, PartialDrugs), ("send", "partial", null, "MD-PARTIAL-2", null, null, null, PartialDiseases),
+            ("inquire", "found", null, "MD-FOUND-1", null, null, null, null), ("inquire", "found_different", null, "MD-DIFF-1", null, null, AllDifferentItems, null),
+            ("inquire", "not_found", null, null, null, null, null, null),
+        ]);
+
+        // 削除と取消：照会（まだある）
+        await AddAttemptsAsync(t, deletion, "medical_data_deletion", [("inquire", "still_present", null, null, null, null, null, null)]);
+        await AddAttemptsAsync(t, cancellation, "visit_cancellation", [("inquire", "still_present", null, null, null, null, null, null)]);
+
+        // 印の結果（receipt_system の中途データの印を写す）
+        foreach (var (outcome, code) in new[] { ("rejected", "90"), ("not_delivered", (string?)null), ("unknown", null) })
+        {
+            await CopyAsync("billing_link.awaiting_billing_mark", "tenant_id = @t AND outcome = 'marked'", "id = gen_random_uuid(), outcome = @o, error_code = @c", ("t", t), ("o", outcome), ("c", (object?)code ?? DBNull.Value));
+        }
+
+        // 明細：院内・外用（既存の明細を写す。行の番号と明細の番号を足して一意をよける）
+        await CopyAsync("billing_link.submission_drug_item", "tenant_id = @t AND submission_id = @s AND dose_mode = 'uniform' AND item_no = (SELECT min(item_no) FROM billing_link.submission_drug_item WHERE tenant_id = @t AND submission_id = @s AND dose_mode = 'uniform')",
+            "item_no = 150, line_no = 150, dispensing = 'inside', route = 'external'", ("t", t), ("s", Sub(l.MdGeneration2)));
+        // 時点：寝る前（時点ごとの量の明細に足す）
+        await CopyAsync("billing_link.submission_drug_item_timing", "tenant_id = @t AND submission_id = @s AND timing = 'morning'", "timing = 'bedtime', amount = 0.2500", ("t", t), ("s", Sub(l.MdGeneration2)));
+
+        // 照合：取り込みの確かめに合わせ、1回の実行に全部の種類・理由・状態の行を置く（行の数と seq をそろえる）。照合できなかった実行（行は0）も足す
+        var run = Guid.NewGuid();
+        var states = new[] { "none", "sending", "accepted", "accepted_with_warning", "partial", "rejected", "auth_failure", "other_terminal_in_use", "not_delivered", "unknown", "found", "found_different", "not_found", "linked" };
+        string[] reasons = ["patient_number", "department", "physician", "visit_time", "receipt_visit_missing", "zero_encounter_cancelled", "medical_data_missing", "medical_data_extra", "medical_data_left", "medical_data_unsettled", "medical_data_fixed_at_receipt", "medical_data_deletion_not_done"];
+        var encounter = Guid.Parse(l.Accepted.EncounterId);
+        var patient = Guid.Parse(l.Accepted.PatientId);
+        var by = l.S.ClerkStaffId;
+        var items = new List<string>();
+        var seq = 0;
+        foreach (var state in states)
+            items.Add($"(gen_random_uuid(), @t, @run, {++seq}, 'match', @e, @p, NULL, NULL, 'RV{seq:D4}', '{state}', false, '{{}}', false, false, NULL, NULL, NULL, NULL, NULL)");
+        items.Add($"(gen_random_uuid(), @t, @run, {++seq}, 'mismatch', @e, @p, NULL, NULL, 'RVMIS', 'accepted', true, '{{{string.Join(",", reasons)}}}', false, true, 'ZQ1', '01', 'D0001', '09:30', NULL)");
+        items.Add($"(gen_random_uuid(), @t, @run, {++seq}, 'zero_only', @e, @p, NULL, NULL, NULL, 'none', false, '{{}}', false, false, NULL, NULL, NULL, NULL, NULL)");
+        items.Add($"(gen_random_uuid(), @t, @run, {++seq}, 'receipt_only', NULL, NULL, NULL, NULL, 'RVONLY', NULL, false, '{{}}', true, false, 'ZQ2', '01', 'D0001', '10:15:30', @e)");
+        await ExecAdminAsync($"""
+            INSERT INTO billing_link.reconciliation_run (id, tenant_id, service_date, owner, outcome, unknown_cause, item_count, reconciled_by)
+            VALUES (@run, @t, @d, 'zero', 'completed', NULL, {seq}, @by), (gen_random_uuid(), @t, @d, 'zero', 'could_not_reconcile', 'transport', 0, @by);
+            INSERT INTO billing_link.reconciliation_item
+              (id, tenant_id, run_id, seq, kind, encounter_id, patient_id, submission_id, visit_link_id, external_visit_ref, zero_visit_state, zero_encounter_cancelled,
+               reasons, owner_split_sign, encounter_already_linked_unknown, receipt_patient_number, receipt_department_code, receipt_physician_code, receipt_visit_time,
+               related_encounter_id)
+            VALUES {string.Join(",\n", items)};
+            """, ("run", run), ("t", t), ("d", l.Today), ("by", by), ("e", encounter), ("p", patient));
+    }
+
+    private async Task<Guid> SubmissionOfAsync(string encounterId, string kind) =>
+        (Guid)(await ScalarAdminAsync("SELECT id FROM billing_link.submission WHERE encounter_id = @e AND kind = @k ORDER BY generation DESC LIMIT 1", ("e", Guid.Parse(encounterId)), ("k", kind)))!;
+
+    /// <summary>送信に、番号の続きの試行と結果を足す（試行の職員は最初の試行と同じ。時刻は DB の時計）。</summary>
+    private async Task AddAttemptsAsync(Guid tenant, Guid submission, string kind,
+        (string Mode, string Outcome, string? VisitRef, string? DataRef, string? Code, string? Cause, string[]? Different, string[]? Partial)[] attempts)
+    {
+        foreach (var a in attempts)
+        {
+            await ExecAdminAsync("""
+                WITH n AS (SELECT max(attempt_number) + 1 AS number, (array_agg(started_by ORDER BY attempt_number))[1] AS by
+                           FROM billing_link.submission_attempt WHERE tenant_id = @t AND submission_id = @s),
+                     a AS (INSERT INTO billing_link.submission_attempt (id, tenant_id, submission_id, submission_kind, attempt_number, mode, attempt_key, started_by)
+                           SELECT gen_random_uuid(), @t, @s, @k, n.number, @m, gen_random_uuid(), n.by FROM n RETURNING id)
+                INSERT INTO billing_link.submission_attempt_result
+                  (attempt_id, tenant_id, submission_kind, mode, outcome, external_visit_ref, external_data_ref, error_code, unknown_cause, different_items, partial_registered)
+                SELECT a.id, @t, @k, @m, @o, @vr, @dr, @c, @u, @di, @pr FROM a
+                """, ("t", tenant), ("s", submission), ("k", kind), ("m", a.Mode), ("o", a.Outcome), ("vr", (object?)a.VisitRef ?? DBNull.Value),
+                ("dr", (object?)a.DataRef ?? DBNull.Value), ("c", (object?)a.Code ?? DBNull.Value), ("u", (object?)a.Cause ?? DBNull.Value),
+                ("di", (object?)a.Different ?? DBNull.Value), ("pr", (object?)a.Partial ?? DBNull.Value));
+        }
+    }
+
+    private Task CopyAsync(string table, string where, string set, params (string Name, object Value)[] parameters) =>
+        ExecAdminAsync($"""
+            CREATE TEMP TABLE qa433_copy AS SELECT * FROM {table} WHERE {where};
+            UPDATE pg_temp.qa433_copy SET {set};
+            INSERT INTO {table} SELECT * FROM pg_temp.qa433_copy;
+            DROP TABLE pg_temp.qa433_copy;
+            """, parameters);
+
+    private async Task ExecAdminAsync(string sql, params (string Name, object Value)[] parameters) => await ExecOnAsync(Root.Database, sql, parameters);
+
+    private static async Task<int> ExecOnAsync(TestDatabase db, string sql, params (string Name, object Value)[] parameters)
+    {
+        await using var connection = new NpgsqlConnection(db.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value);
+        return await command.ExecuteNonQueryAsync(Ct);
+    }
+}

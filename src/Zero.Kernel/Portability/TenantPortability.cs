@@ -129,6 +129,42 @@ public sealed class PortableImportException : Exception
         $"取り込みを拒みました：{path}" + (line is { } l ? $" の {l} 行目" : string.Empty) + (field is null ? string.Empty : $" の項目 {field}") + $" が規則 {rule} に反しています。";
 }
 
+/// <summary>
+/// 書き出しを拒む理由（tenant-export.md 14.2・14.8。例：作れないはずの M2.5 の形の送信の行がある）。値は持たず、規則の符号と件数だけを持つ。
+/// 投げると、呼ぶ側は何も書き出さずに（一時フォルダを消し、監査に書き出しを残さずに）失敗する。
+/// </summary>
+public sealed class PortableExportRefusedException : Exception
+{
+    public PortableExportRefusedException()
+        : this("unknown", 0)
+    {
+    }
+
+    public PortableExportRefusedException(string message)
+        : this(message, 0)
+    {
+    }
+
+    public PortableExportRefusedException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+        Rule = message;
+    }
+
+    public PortableExportRefusedException(string rule, long count)
+        : base($"書き出しを拒みました：規則 {rule} に当たる行が {count} 件あります。")
+    {
+        Rule = rule;
+        Count = count;
+    }
+
+    /// <summary>規則の符号（例：billing_link.legacy_submission_present）。</summary>
+    public string Rule { get; }
+
+    /// <summary>当たった行の数。</summary>
+    public long Count { get; }
+}
+
 /// <summary>取り込む1行。型に読むときに、形の誤りを <see cref="PortableImportException"/> にする（値は例外に入れない）。</summary>
 public sealed class PortableRow
 {
@@ -242,6 +278,65 @@ public sealed class PortableRow
         }
 
         return result;
+    }
+
+    /// <summary>文字列の配列。null は null のまま（空の配列と区別する。tenant-export.md 14.4）。</summary>
+    public string[]? NullableTextArray(string field) => _values[field] is null ? null : TextArray(field);
+
+    /// <summary>UUID の配列（小文字・ハイフンつき）。null は null のまま（空の配列と区別する。tenant-export.md 14.4）。</summary>
+    public Guid[]? NullableUuidArray(string field)
+    {
+        if (_values[field] is null)
+        {
+            return null;
+        }
+
+        var texts = TextArray(field);
+        var result = new Guid[texts.Length];
+        for (var i = 0; i < texts.Length; i++)
+        {
+            result[i] = System.Guid.TryParseExact(texts[i], "D", out var value) && value != System.Guid.Empty && string.Equals(texts[i], value.ToString("D"), StringComparison.Ordinal)
+                ? value
+                : throw Violation(field, "value.not_uuid");
+        }
+
+        return result;
+    }
+
+    /// <summary>時刻だけの値 <c>HH:mm:ss</c>（tenant-export.md 14.4。DB の値に秒の小数があれば、その桁も読む）。</summary>
+    public TimeOnly? NullableTime(string field)
+    {
+        var text = NullableText(field);
+        if (text is null)
+        {
+            return null;
+        }
+
+        // DB の time の文字列の形（秒の小数は、あるときだけ1〜6桁）。
+        return TimeOnly.TryParseExact(text, ["HH:mm:ss", "HH:mm:ss.FFFFFF"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var value) && !text.EndsWith('.')
+            ? value
+            : throw Violation(field, "value.not_time");
+    }
+
+    /// <summary>
+    /// 小数点以下4桁の10進の文字列（例："0.5000"。tenant-export.md 14.4）。JSON の数は受けない（読み手が2進の浮動小数に丸めうるため）。
+    /// 整数部は1〜10桁。形を確かめるだけで、範囲は呼ぶ側の専用の型が確かめる。
+    /// </summary>
+    public decimal? NullableDecimal4(string field)
+    {
+        var text = NullableText(field);
+        if (text is null)
+        {
+            return null;
+        }
+
+        var dot = text.IndexOf('.', StringComparison.Ordinal);
+        if (dot is < 1 or > 10 || text.Length != dot + 5 || !text.Where((c, i) => i != dot).All(char.IsAsciiDigit))
+        {
+            throw Violation(field, "value.not_decimal");
+        }
+
+        return decimal.Parse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
     }
 
     /// <summary>小文字の16進（3.2節）。</summary>

@@ -62,7 +62,7 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
     // ---- 取り込み先 ----
 
     /// <summary>取り込み先（空の DB。--migrate 済み。アプリは必要になるまで起動しない）。</summary>
-    protected sealed class TargetSite(ZeroApiFactory root, FakeClock clock) : IAsyncDisposable
+    protected internal sealed class TargetSite(ZeroApiFactory root, FakeClock clock) : IAsyncDisposable
     {
         private WebApplicationFactory<Program>? _app;
 
@@ -110,7 +110,7 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         }).Build();
 
     /// <summary>運用者の手順を呼ぶ。手順として認識されない（実装がまだない）ときは、その旨で落とす。</summary>
-    protected static async Task<(int Exit, string Output)> RunAsync(TestDatabase db, string standardInput, params string[] args)
+    protected internal static async Task<(int Exit, string Output)> RunAsync(TestDatabase db, string standardInput, params string[] args)
     {
         var output = new StringWriter();
         var exit = await OperatorCommands.TryRunAsync(args, ConfigOf(db), TestHostEnvironment.Testing, new StringReader(standardInput), output, Ct);
@@ -135,7 +135,7 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         return destination;
     }
 
-    protected static Task<(int Exit, string Output)> ImportAsync(TargetSite target, string folder) =>
+    protected internal static Task<(int Exit, string Output)> ImportAsync(TargetSite target, string folder) =>
         RunAsync(target.Database, "", "--import-tenant", folder);
 
     protected static async Task ImportOkAsync(TargetSite target, string folder)
@@ -145,7 +145,7 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
     }
 
     /// <summary>取り込んだ管理者を運用者の口で戻す。成功なら鍵（バイト列）を返す。</summary>
-    protected static async Task<(int Exit, string Output, byte[]? Secret)> ReissueAsync(TargetSite target, string tenantCode, string userId, string password = OperatorPassword)
+    protected internal static async Task<(int Exit, string Output, byte[]? Secret)> ReissueAsync(TargetSite target, string tenantCode, string userId, string password = OperatorPassword)
     {
         var (exit, output) = await RunAsync(target.Database, password + "\n", "--reissue-imported-admin", tenantCode, userId);
         var uri = output.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith("otpauth://totp/", StringComparison.Ordinal));
@@ -169,7 +169,7 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         return (browser, user);
     }
 
-    protected static byte[] Base32Decode(string text)
+    protected internal static byte[] Base32Decode(string text)
     {
         const string Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
         var bytes = new List<byte>();
@@ -210,18 +210,18 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
 
     // ---- 書き出したフォルダの読み書き ----
 
-    protected static readonly JsonSerializerOptions LineOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, WriteIndented = false };
+    protected internal static readonly JsonSerializerOptions LineOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, WriteIndented = false };
 
-    protected static string[] LinesOf(string folder, string relative) =>
+    protected internal static string[] LinesOf(string folder, string relative) =>
         File.ReadAllText(Path.Combine(folder, relative), new UTF8Encoding(false)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
-    protected static List<JsonObject> RowsOf(string folder, string relative) =>
+    protected internal static List<JsonObject> RowsOf(string folder, string relative) =>
         [.. LinesOf(folder, relative).Select(l => JsonNode.Parse(l)!.AsObject())];
 
-    protected static JsonObject ManifestOf(string folder) => JsonNode.Parse(File.ReadAllText(Path.Combine(folder, "manifest.json")))!.AsObject();
+    protected internal static JsonObject ManifestOf(string folder) => JsonNode.Parse(File.ReadAllText(Path.Combine(folder, "manifest.json")))!.AsObject();
 
     /// <summary>フォルダの全ファイルの生のバイト列を、UTF-8 の文字列として1つにつなぐ（漏れの検査用。3.2節の日本語はそのまま書く）。</summary>
-    protected static string RawOf(string folder) =>
+    protected internal static string RawOf(string folder) =>
         string.Concat(Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
             .Select(f => Encoding.UTF8.GetString(File.ReadAllBytes(f))));
 
@@ -248,7 +248,7 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
     /// ファイルの行を書き換え、目録の件数とハッシュ値を書き直す（目録の確かめを通した上で、中身の確かめを試すため。8節の5）。
     /// <paramref name="fixManifest"/> が false なら、目録は直さない（ハッシュ値の不一致の試験）。
     /// </summary>
-    protected static void Rewrite(string folder, string relative, Func<List<JsonObject>, List<JsonObject>> edit, bool fixManifest = true)
+    protected internal static void Rewrite(string folder, string relative, Func<List<JsonObject>, List<JsonObject>> edit, bool fixManifest = true)
     {
         var rows = edit(RowsOf(folder, relative));
         var text = string.Concat(rows.Select(r => r.ToJsonString(LineOptions) + "\n"));
@@ -262,7 +262,7 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         File.WriteAllText(Path.Combine(folder, "manifest.json"), manifest.ToJsonString(LineOptions), new UTF8Encoding(false));
     }
 
-    protected static void RewriteManifest(string folder, Action<JsonObject> edit)
+    protected internal static void RewriteManifest(string folder, Action<JsonObject> edit)
     {
         var manifest = ManifestOf(folder);
         edit(manifest);
@@ -271,14 +271,14 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
 
     // ---- DB の読み出し（管理用の接続。行単位のセキュリティを越える） ----
 
-    protected static async Task<NpgsqlConnection> OpenAsync(TestDatabase db)
+    protected internal static async Task<NpgsqlConnection> OpenAsync(TestDatabase db)
     {
         var connection = new NpgsqlConnection(db.AdminConnectionString);
         await connection.OpenAsync(Ct);
         return connection;
     }
 
-    protected static async Task<List<string>> TextsAsync(TestDatabase db, string sql, params (string Name, object Value)[] parameters)
+    protected internal static async Task<List<string>> TextsAsync(TestDatabase db, string sql, params (string Name, object Value)[] parameters)
     {
         await using var connection = await OpenAsync(db);
         await using var command = new NpgsqlCommand(sql, connection);
@@ -481,7 +481,7 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         var r1 = await WriteAndFinalizeAsync(setup, p1.Id, eFinished1, $"咳が続く\n夜に悪化　{marker}", "胸部に雑音なし", longText, "架空の計画");
         var eBilling = await CreateOkAsync(clerk, CreateBody(p1.Id, setup, department: diabetesId, visitKind: "return", sameDayReason: "別の診療科の受診（試験）"));
         var r2 = await WriteAndFinalizeAsync(setup, p1.Id, eBilling, "血糖の相談", "架空の所見", "架空の評価", "架空の計画");
-        await ForceBillingSubmittedAsync(tenant, eBilling, physicianStaff.StaffId);
+        await SubmitBillingAsync(setup, admin1Staff, p1.Id, p1.Number, eBilling);
         var eFinished3 = await CreateOkAsync(clerk, CreateBody(p3.Id, setup));
         var r3 = await WriteAndFinalizeAsync(setup, p3.Id, eFinished3, "頭痛", "架空の所見", "架空の評価", "架空の計画");
         var eAccepted = await CreateOkAsync(clerk, CreateBody(p2.Id, setup, acknowledged: true));
@@ -560,21 +560,29 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
     }
 
     /// <summary>
-    /// 会計連携へ送った受付（cause = billing_submitted）を作る。会計連携の台帳は #274 の範囲外で、通常の API の入口がここからは分からないので、
-    /// 遷移の行といまの状態を管理用の接続で足す（受付の状態を 5 つ出すための補助）。
+    /// 会計連携へ送った受付（cause = billing_submitted）を、通常の API の来院の送信（模擬の相手が受理）で作る。#433 で会計連携の台帳を書き出しの範囲に
+    /// 足したので、遷移の sourceId が書き出しの中の送信を指していないと取り込みが拒む（tenant-export.md 14.5 の (A)。#274 の時点では遷移だけを管理用の接続で足していた）。
+    /// 医師・診療科の対応表は、対応表の権限（billing.mapping.manage）を持つ管理者が作ったものとして入れる（取り込みが時点の権限を確かめる）。
+    /// レセコンの患者番号は医療機関ごとに一意なので、どの医療機関でも同じ値にする（分離の試験で、同じ値でも混ざらないことを見るため）。
     /// </summary>
-    private async Task ForceBillingSubmittedAsync(TestTenant tenant, string encounterId, Guid by)
+    private async Task SubmitBillingAsync(Setup setup, TestStaff admin, string patientId, string patientNumber, string encounterId)
     {
-        const string Sql = """
-            WITH last AS (SELECT sequence, to_status FROM reception.encounter_status_change WHERE tenant_id = @t AND encounter_id = @e ORDER BY sequence DESC LIMIT 1),
-            ins AS (
-              INSERT INTO reception.encounter_status_change (id, tenant_id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by)
-              SELECT gen_random_uuid(), @t, @e, sequence + 1, to_status, 'awaiting_billing', 'billing_submitted', NULL, gen_random_uuid(), now(), @by FROM last
-              RETURNING sequence, changed_at)
-            UPDATE reception.encounter_state s SET status = 'awaiting_billing', last_sequence = ins.sequence, updated_at = ins.changed_at
-            FROM ins WHERE s.tenant_id = @t AND s.encounter_id = @e
-            """;
-        Assert.Equal(1, await ExecAsync(Root.Database, Sql, ("t", tenant.Id), ("e", Guid.Parse(encounterId)), ("by", by)));
+        await LinkReceiptCodesForBillingAsync(setup, admin.StaffId);
+        var adapter = Services.GetService(BillingLink.BillingReflection.Find("IReceiptSystemAdapter")) ?? throw new Xunit.Sdk.XunitException("IReceiptSystemAdapter が登録されていない。");
+        new BillingLink.ReceiptSystemContract.MockTestMeans(adapter).Know(setup.Tenant.Id, ["D0001"], ["01", "03"]);
+        using (var link = await setup.Clerk.PostAsync($"/api/patients/{patientId}/receipt-system-link", new JsonObject
+               {
+                   ["externalPatientNumber"] = "ZQ7731X", ["confirmedPatientNumber"] = patientNumber,
+               }))
+        {
+            Assert.True(link.IsSuccessStatusCode, $"患者の対応づけ：{(int)link.StatusCode}");
+        }
+
+        using var sent = await setup.Clerk.PostAsync($"{Enc}/{encounterId}/billing-submissions", new JsonObject
+        {
+            ["idempotencyKey"] = Guid.NewGuid().ToString(), ["patientId"] = patientId,
+        });
+        Assert.True(sent.StatusCode == HttpStatusCode.OK, $"来院の送信：{(int)sent.StatusCode} {await sent.Content.ReadAsStringAsync(Ct)}");
     }
 
     /// <summary>
@@ -638,15 +646,15 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
     protected static string[] EveryStatus => ["accepted", "in_examination", "examination_finished", "awaiting_billing", "cancelled"];
 
     /// <summary>応答の本文から、トレースIDを除いた文字列（元と取り込み先の API の本文の比べ用）。</summary>
-    protected static string WithoutTrace(string body) => Regex.Replace(body, "\"traceId\"\\s*:\\s*\"[^\"]*\"", "\"traceId\":\"-\"");
+    protected internal static string WithoutTrace(string body) => Regex.Replace(body, "\"traceId\"\\s*:\\s*\"[^\"]*\"", "\"traceId\":\"-\"");
 
     /// <summary>
     /// 応答を作ったときの DB の時刻（<c>serverNow</c>。visit-flow.md の受付一覧）は呼ぶたびに変わるので、値だけを伏せる。
     /// 名前と位置は残すので、片方の応答にだけある・ないの違いは比べられる。
     /// </summary>
-    protected static string WithoutServerNow(string body) => Regex.Replace(body, "\"serverNow\"\\s*:\\s*\"[^\"]*\"", "\"serverNow\":\"-\"");
+    protected internal static string WithoutServerNow(string body) => Regex.Replace(body, "\"serverNow\"\\s*:\\s*\"[^\"]*\"", "\"serverNow\":\"-\"");
 
-    protected static async Task<string> BodyOkAsync(Browser browser, string path)
+    protected internal static async Task<string> BodyOkAsync(Browser browser, string path)
     {
         using var response = await browser.GetAsync(path);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

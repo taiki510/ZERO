@@ -105,6 +105,15 @@ internal sealed class CorrectionOperations(
                     "レセコンにこの中途データはありません。削除は要りません"), ct);
         }
 
+        // 削除の後に送り直す処方が ZERO に1つもなければ、削除を送らない（tenant-export.md 14.2。#433）。Orders を書き出しの範囲に入れていない間の取り込み先では、
+        // 処方が見えないため送った後に変わった印が「変わった」に出るが、削除すると送り直しは medical-data-empty で止まり、レセコンの中途データだけが消える。
+        // 処方を全部やめた受付も同じ扱いにし、レセコンで直接直して「レセコンで直した」を記録してもらう。
+        if ((await prescriptionFacts.GetAsync(md.Encounter, ct)).CurrentVersions.Count == 0)
+        {
+            return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "no-prescriptions-to-resend",
+                "ZERO に送り直す処方がないため、削除を送れません。レセコンで直接直し、「レセコンで直した」を記録してください"), ct);
+        }
+
         var dataRef = await AcceptedDataRefAsync(md.Id, ct) ?? throw new InvalidOperationException("受理した中途データの相手の識別子がありません。");
         var deletionId = BillingSubmissionId.New();
         var started = Stopwatch.GetTimestamp();

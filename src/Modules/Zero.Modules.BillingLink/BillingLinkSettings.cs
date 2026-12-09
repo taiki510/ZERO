@@ -76,7 +76,8 @@ internal sealed class BillingLinkSettingStore(BillingLinkDbContext db, IUnitOfWo
         return Results.Ok(new { receiptVisitOwner = owner, receiptVisitOwnerRevision = revision });
     }
 
-    private static bool TryParseOwner(string stored, out string owner)
+    /// <summary>保存されている値（JSON の文字列を表す文字列）を持ち主として読む。取り込みの確かめ（tenant-export.md 14.5節）も使う。</summary>
+    internal static bool TryParseOwner(string stored, out string owner)
     {
         owner = Owners.Zero;
         try

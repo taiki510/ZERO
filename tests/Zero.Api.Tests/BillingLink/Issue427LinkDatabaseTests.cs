@@ -158,10 +158,22 @@ public sealed class Issue427LinkDatabaseTests : Issue427Base
     // ---------- 追記の表の列の制約（4.1） ----------
 
     private const string InsertPhysicianLink =
+        $"INSERT INTO billing_link.physician_link (id, tenant_id, staff_id, receipt_physician_code, linked_at, linked_by, replaces_link_id, reason) VALUES (gen_random_uuid(), @t, {StaffOfReplaced}, @c, now(), gen_random_uuid(), @r, @why)";
+
+    // 付け替えは同じ職員（診療科）の前の行だけを指す（#433 の移行 MappingReplacesSameOwner。tenant-export.md 14.7）。付け替えの場合は前の行の職員（診療科）で入れ、
+    // 別の職員の行を指す場合は下の InsertPhysicianLinkOfOtherStaff で確かめる。
+    private const string StaffOfReplaced = "coalesce((SELECT staff_id FROM billing_link.physician_link WHERE tenant_id = @t AND id = @r), gen_random_uuid())";
+
+    private const string DepartmentOfReplaced = "coalesce((SELECT department_id FROM billing_link.department_link WHERE tenant_id = @t AND id = @r), gen_random_uuid())";
+
+    private const string InsertPhysicianLinkOfOtherStaff =
         "INSERT INTO billing_link.physician_link (id, tenant_id, staff_id, receipt_physician_code, linked_at, linked_by, replaces_link_id, reason) VALUES (gen_random_uuid(), @t, gen_random_uuid(), @c, now(), gen_random_uuid(), @r, @why)";
 
-    private const string InsertDepartmentLink =
+    private const string InsertDepartmentLinkOfOtherDepartment =
         "INSERT INTO billing_link.department_link (id, tenant_id, department_id, receipt_department_code, linked_at, linked_by, replaces_link_id, reason) VALUES (gen_random_uuid(), @t, gen_random_uuid(), @c, now(), gen_random_uuid(), @r, @why)";
+
+    private const string InsertDepartmentLink =
+        $"INSERT INTO billing_link.department_link (id, tenant_id, department_id, receipt_department_code, linked_at, linked_by, replaces_link_id, reason) VALUES (gen_random_uuid(), @t, {DepartmentOfReplaced}, @c, now(), gen_random_uuid(), @r, @why)";
 
     [Fact]
     [Trait("Req", "REQ-501-1")]
@@ -183,12 +195,15 @@ public sealed class Issue427LinkDatabaseTests : Issue427Base
             ("医師：付け替えなのに理由がない", InsertPhysicianLink, "D7003", existingPhysician, null, CheckViolation),
             ("医師：最初の対応づけなのに理由がある", InsertPhysicianLink, "D7004", null, "架空の理由", CheckViolation),
             ("医師：付け替えの前の行が存在しない", InsertPhysicianLink, "D7005", Guid.NewGuid(), "架空の理由", ForeignKeyViolation),
+            ("医師：付け替えの前の行が別の職員の行", InsertPhysicianLinkOfOtherStaff, "D7006", existingPhysician, "架空の理由", ForeignKeyViolation),
             ("診療科：基準は入る", InsertDepartmentLink, "71", null, null, null),
             ("診療科：符号が11文字", InsertDepartmentLink, "ABCDEFGHIJK", null, null, CheckViolation),
             ("診療科：符号の末尾が改行", InsertDepartmentLink, "71\n", null, null, CheckViolation),
             ("診療科：符号が空", InsertDepartmentLink, "", null, null, CheckViolation),
             ("診療科：付け替えなのに理由がない", InsertDepartmentLink, "72", existingDepartment, null, CheckViolation),
             ("診療科：最初の対応づけなのに理由がある", InsertDepartmentLink, "73", null, "架空の理由", CheckViolation),
+            ("診療科：付け替えは、前の行と理由があれば入る", InsertDepartmentLink, "74", existingDepartment, "架空の理由", null),
+            ("診療科：付け替えの前の行が別の診療科の行", InsertDepartmentLinkOfOtherDepartment, "75", existingDepartment, "架空の理由", ForeignKeyViolation),
         };
 
         foreach (var c in cases)
