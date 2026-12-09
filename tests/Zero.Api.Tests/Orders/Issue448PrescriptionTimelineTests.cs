@@ -69,7 +69,7 @@ public sealed class Issue448PrescriptionTimelineTests : OrdersTestBase
 
     [Fact]
     [Trait("Req", "REQ-701")]
-    public async Task REQ701_timeline_does_not_widen_prescription_read_nurse_sees_records_but_no_prescriptions()
+    public async Task REQ701_timeline_does_not_widen_prescription_read_nurse_gets_no_prescriptions_and_is_told_they_are_omitted()
     {
         var (s, m, p1, e1, _, _) = await TwoPatientsAsync();
         var (rx, _) = await FinalizedRxAsync(s, m, p1, e1);
