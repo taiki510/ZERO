@@ -45,6 +45,7 @@
 | [0037](0037-record-voiding-discard-and-encounter-after-voiding.md) | 記録の取消・下書きの破棄を追記だけの表に持ち、記録がすべて取消された受付は状態を変えずに印を出し、取り消せるようにする | 提案 | #422（設計メモ `docs/specs/record-corrections.md`） |
 | [0038](0038-background-jobs-in-process-per-tenant.md) | 背景の処理は同じプロセスの中で、医療機関ごとに作業の単位を分けて動かし、職員の操作と同じ手順・同じロックの順を通す。自動の操作の主体は台帳に種類で残す | 提案 | #434（設計メモ `docs/specs/billing-automation.md`） |
 | [0039](0039-order-masters-referenced-not-exported.md) | 医療機関の書き出しでは処方のマスタを書き出さず、版を出典と版で参照し、取り込み先の ZERO が持つマスタから読み込む | 提案 | #447（設計メモ `docs/specs/tenant-export.md` 15節） |
+| [0040](0040-fhir-interchange-placement-and-validation.md) | FHIR / JP Core の往復変換は `Zero.Modules.FhirApi` に置き、検証器は試験の部品だけの依存にする。正規URLは Kernel の1つの定数から組み立て、独自の拡張・コード体系は版の種類と同一人物の疑いの印の2つに限る。記録は版ごとの DocumentReference と Provenance で、取消は `entered-in-error` と NULLIFY で表す | 提案 | #307（設計メモ `docs/specs/fhir-interchange.md`） |
 
 ## 書き方
 
