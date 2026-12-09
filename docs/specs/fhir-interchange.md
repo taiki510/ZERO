@@ -1,7 +1,7 @@
 # FHIR / JP Core の往復変換（患者・確定した記録）と製品の検証の試験（構造・データ・変換）
 
 - チケット：#307（この設計メモは実装のための設計。チケットは閉じない）
-- 状態：v0.1（2026-12-10）
+- 状態：v0.2（2026-12-10。PR #523 のレビューを受けて直した）
 - リスク区分：A（書き出しと取り込みの変換で、落ちる項目が患者の取り違えや記録の欠けにつながりうるため）
 - 関連するADR：ADR-0001（技術構成。Firely SDK）、ADR-0002（モジュールの境界）、ADR-0003（業務データモデルが正本、FHIR は境界で変換）、ADR-0004（単一のコード）、ADR-0012（監査）、ADR-0016（共通部品）、ADR-0022（患者の識別子と基本情報の版）、ADR-0024（確定した版）、ADR-0028（独自の公開形式の全量書き出し）、ADR-0029（氏名の分け目）、ADR-0033・0034（`Zero.Modules.FhirApi` と、FhirApi だけが使う公開の読みの口）、ADR-0037（記録の取消）。この設計で **ADR-0040**（往復変換の置き場所、検証器を試験だけの依存にすること、正規URLの1か所の定数、独自の拡張・コード体系を2つに限ること、記録の版と取消の FHIR での表し方）を足す
 - 材料：実験 E1 の報告（`docs/research/e1-fhir-jpcore-roundtrip.md`。とくに 2.2・2.3・2.5・3・6節）、`docs/research/jp-core-and-firely-sdk.md`（4.1・4.2・4.5節）、`docs/research/e2-population-management-fhir.md`（5節の5）、`docs/specs/fhir-read-api.md`（6.1・6.4・13・14節）、`docs/specs/patients.md`（4.3〜4.7節）、`docs/specs/patient-name-parts.md`、`docs/specs/record-corrections.md`、`docs/specs/tenant-export.md`（3.1・6.1節）、`docs/status/decisions.md` の 2026-12-05（#271）の行 E1-1・E1-4・E1-5・E1-6・E2-5
@@ -48,6 +48,8 @@ ZERO 本体の患者（基本情報の版と同一人物の疑いの印を含む
 
 B を採る。ただし、読みの口（`IFhirReadPort` の実装。今の版の識別情報だけを出す）と往復変換（全部の版・住所・電話・印を出す）は、FhirApi の中で名前空間とクラスを分け、互いの変換を呼ばない（`fhir-read-api.md` 14節の申し送りのとおり）。読みの口が誤って住所や版の一覧を出す道を作らないため。
 
+この分離は、モジュールの分け方では守れない（同じアセンブリ・同じ DI の容器にあるので、`IFhirReadPort` の実装のコンストラクタに `IFhirInterchangePatientReads` を足せばそのまま動く。ADR-0002）。往復変換の読みの口は「操作の権限と閲覧の記録を確かめない口」（4.4）で、医療機関の全患者の住所・電話・全部の版・印を順に読めるので、診療支援層（`IFhirReadPort` を使う側。AI に近い）から届くと vision の終了条件「AIから全患者情報…ができない」を崩す。そこで、名前空間を単位にした構造の試験で固定する（T-U3 の (c)〜(e)。4.1）。
+
 ### 3.2 Firely .NET SDK を製品の依存に入れるか
 
 `Hl7.Fhir.R4`（FHIR のモデルと JSON の読み書き）は、#273・#308 で製品の依存に入っている（6.9.0、BSD 3条項）。決めるのは検証器（`Firely.Fhir.Validation.R4`）と FHIR パッケージの読み込み（`Firely.Fhir.Packages`）である。
@@ -85,7 +87,16 @@ b を採る。製品の部品が検証器を参照しないことを構造の試
 | 乙 | 最新の版だけを書き出す | 訂正の前の中身と理由が FHIR から消える。訂正の履歴（REQ-321）を他のシステムで辿れない |
 | 丙 | 取消した記録は書き出さない | 他のシステムに先に渡った版を取り消したことが伝わらない。取消した事実は渡すべき情報 |
 
-甲を採る。下書き（`record_draft`）は確定した記録でないので書き出さない。書き直し（ADR-0037 の4。別の患者の記録への写し）の結び付きは、別の患者の記録を指すことになるので FHIR には出さず、全量書き出しが受け持つ（5.4）。
+取消した記録の**本文**を出すかは、甲の中で次の2つを比べた。
+
+| 案 | 内容 | 評価 |
+| --- | --- | --- |
+| 甲1 | 取消した記録も、全版の S/O/A/P の本文を `entered-in-error` 付きで出す | 取消のよくある理由は「別の患者・受付に書いた」こと（ADR-0037、REQ-323）。患者Bの所見を誤って患者Aに書いて確定し取り消すと、Aの Bundle にBの本文が入って院外に出る。受け手が `status` を見なければBの所見をAの記録として読み（HZ-121 と同じ形が院外で起きる）、見たとしてもBの診療情報がAの書き出しで外に出る |
+| **甲2（選ぶ）** | 取消した記録は、全版の DocumentReference（`entered-in-error`）・版ごとの Provenance・取消の Provenance を出すが、**添付に `data` を付けない**（`content` は 1..1 なので、title・contentType だけの添付を4つ残す） | 取り消した事実・取り消した版・理由・誰がいつは伝わる（丙の欠点がない）。別の患者の本文は出ない。取り消した記録の本文が要る場面（移行・復元）は、独自の公開形式の全量書き出し（ADR-0028）が受け持つ。受け手が先に受け取った本文は、受け手の側で `entered-in-error` によって無効になる |
+
+甲2を採る。訂正の理由・取消の理由は職員が書く短い文で、出す（取消の理由は受け手が取消を理解するのに要る）。これらの自由な文に別の患者の情報が書かれうることは残る危険として10節に書く。
+
+甲（本文は甲2）を採る。下書き（`record_draft`）は確定した記録でないので書き出さない。書き直し（ADR-0037 の4。別の患者の記録への写し）の結び付きは、別の患者の記録を指すことになるので FHIR には出さず、全量書き出しが受け持つ（5.4）。
 
 ### 3.6 書き出しの単位と入口
 
@@ -113,6 +124,11 @@ b を採る。製品の部品が検証器を参照しないことを構造の試
 
 - 試験の部品を除くすべての `Zero.*` のアセンブリが `Firely.Fhir.Validation*`・`Firely.Fhir.Packages` を参照しない。
 - `IFhirInterchangePatientReads`・`IFhirInterchangeRecordReads` を参照する部品が、定めたモジュール（Patients・Records）と FhirApi だけである（ADR-0034 の `IStandardApi*Reads` と同じ形）。
+- FhirApi の中で、名前空間を単位に次を確かめる（3.1 の分離を試験で固定する。アセンブリの単位の参照だけでは、同じ FhirApi の `IFhirReadPort` の実装がこの口を使っても落ちないため）。型の一覧はリフレクションで FhirApi のアセンブリのすべての型（入れ子の型・コンパイラが作る型を含む）から取り、見るのはコンストラクタの引数・フィールド・プロパティ・メソッドの引数と戻り値・基底の型と実装する口（総称型の引数の中も辿る）。
+  - (c) `IFhirInterchangePatientReads`・`IFhirInterchangeRecordReads`（と、その戻りの型）を参照する FhirApi の型は、名前空間 `Zero.Modules.FhirApi.Interchange`（とその下）の型だけである。
+  - (d) `Interchange` の外の FhirApi の型（とくに `IFhirReadPort` の実装 `ZeroCareSupportReadPort` と `FhirReadService`）は `Interchange` の型を参照しない。逆に、`Interchange` の型は `Interchange` の外の FhirApi の型（読みの口の変換）を参照しない（共通に使ってよいのは Kernel の `ZeroFhirCanonical`・`ZeroFhirNamespaces` だけ）。
+  - (e) `Interchange` の外の FhirApi の型は、コンストラクタ・フィールドで `IServiceProvider`・`IServiceScopeFactory` を受け取らない（容器から実行時に口を取り出して (c) をすり抜ける道を塞ぐ。今ある型で要るものがあれば、実装の PR で名指しの一覧に理由を書いて許す）。
+- 名前空間の単位の試験はメソッドの本体の中の参照（`new` や静的な呼び出し）までは見ない。往復変換の読みの口は DI からコンストラクタで受け取る形でしか手に入らない（実装は Patients・Records の `internal` の型）ので、(c)〜(e) で道は塞がる。
 
 ### 4.2 正規URL（`ZeroFhirCanonical`。Kernel の1か所）
 
@@ -121,7 +137,8 @@ public static class ZeroFhirCanonical
 {
     // 製品の名前とリポジトリの公開（区分3。#77）が決まるまでの仮の値。.invalid のまま公開しない。
     public const string Base = "https://zero-emr.invalid/fhir";
-    public static string NamingSystem(string path) => Base + "/sid/" + path;     // 実装では const の連結で書いてよい
+    public static string Sid(string name) => Base + "/sid/" + name;                       // 識別子の名前空間。実装では const の連結で書いてよい
+    public static string NamingSystem(string name) => Base + "/NamingSystem/" + name;     // 作業の識別子（今の値の形を保つため。4.2 の表）
     public static string CodeSystem(string name) => Base + "/CodeSystem/" + name;
     public static string StructureDefinition(string name) => Base + "/StructureDefinition/" + name;
 }
@@ -129,17 +146,17 @@ public static class ZeroFhirCanonical
 
 | 使う所 | URL（`Base` からの残り） | 今の置き場所 |
 | --- | --- | --- |
-| 患者番号（Patient.identifier.system） | `/sid/patient-number` | `ZeroFhirNamespaces.PatientNumber`（値は変えない） |
+| 患者番号（Patient.identifier.system） | `/sid/patient-number`（`Sid("patient-number")`） | `ZeroFhirNamespaces.PatientNumber`（値は変えない） |
 | 予約ID・受付ID | `/sid/appointment`・`/sid/encounter` | 同上 |
 | 予約の種類・診療科 | `/CodeSystem/appointment-kind`・`/CodeSystem/department` | 同上 |
 | 作業の種類のコード（M5） | `/CodeSystem/care-task-kind` | `CareSupportCodeSystems.TaskKindSystem`（値は変えない） |
-| 作業の識別子の名前空間（M5） | `/NamingSystem/care-task` | `CareSupportCodeSystems.TaskIdentifierSystem`（値は変えない。`/sid/` にそろえるのは、値が変わり読みの口の利用者に影響するので、正規URLを決め直すとき（#77 の後）に一緒に行う） |
+| 作業の識別子の名前空間（M5） | `/NamingSystem/care-task`（`NamingSystem("care-task")`） | `CareSupportCodeSystems.TaskIdentifierSystem`（値は変えない。`/sid/` にそろえるのは、値が変わり読みの口の利用者に影響するので、正規URLを決め直すとき（#77 の後）に一緒に行う） |
 | **版の種類のコード体系（新）** | `/CodeSystem/demographics-change-kind` | `ZeroFhirNamespaces.DemographicsChangeKind` |
 | **同一人物の疑いの印の拡張（新）** | `/StructureDefinition/identity-link-suspicion` | `ZeroFhirNamespaces.IdentityLinkSuspicion` |
 | Bundle の各項目の `fullUrl` の土台 | `/Patient/{id}` など | 変換の中で `Base` から組み立てる |
 
 - 製品のコード（`src/`）の中で `Base` の値の文字列を書いてよいのは `ZeroFhirCanonical.cs` だけにする（T-U1。`src/` を走査する試験）。定義ファイル（4.3）は `{canonicalBase}` で書く。
-- 試験は、期待値を `ZeroFhirCanonical` から組み立てる。例外として、**`Base` が `.invalid` で終わることを確かめる試験を1本だけ置く**（T-U2）。この試験は、#77 で公開と名前が決まるまで仮の値のまま公開しないという受入条件を守るもので、`Base` を変えるときはこの試験を同時に直すことになる（変更がレビューで必ず目に付くようにするため。関門を弱める変更には当たらない：期待値を新しい決定に合わせる変更で、オーナーの判断（#77）を根拠に書く）。今の試験の中の URL の文字列（`FhirApiTestBase` など）は、この PR の実装で定数から組み立てる形に直す。
+- 試験は、期待値を `ZeroFhirCanonical` から組み立てる。例外として、**`Base` のホスト名が `.invalid` で終わることを確かめる試験を1本だけ置く**（T-U2。`Base` の文字列そのものは `/fhir` で終わる）。この試験は、#77 で公開と名前が決まるまで仮の値のまま公開しないという受入条件を守るもので、`Base` を変えるときはこの試験を同時に直すことになる（変更がレビューで必ず目に付くようにするため。関門を弱める変更には当たらない：期待値を新しい決定に合わせる変更で、オーナーの判断（#77）を根拠に書く）。今の試験の中の URL の文字列（`FhirApiTestBase` など）は、この PR の実装で定数から組み立てる形に直す。
 
 ### 4.3 独自の定義（拡張とコード体系の2つだけ）
 
@@ -229,6 +246,13 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 
 **今の版の Patient にだけ**、印（その患者が片方に入る印の行。外した記録を含む）ごとに拡張 `identity-link-suspicion` を1つ付ける（4.3）。印は版に属さない（基本情報を訂正しても印は変わらない）ので、過去の版には付けない。
 
+**Bundle の entry の並び**（同じ `id` の Patient が版の数だけ並ぶので、並びを決める）：
+
+1. 患者の版ごとに「Patient（版 k）→ その版の Provenance」の組を、版の番号の**昇順**に並べる。最後の Patient が今の版。
+2. 続けて記録ごと（記録の作成の順。同じ時刻なら記録IDの順）に、「DocumentReference（版 k）→ その版の Provenance」の組を版の昇順に並べ、取消した記録はその後に取消の Provenance を置く。
+
+昇順を選んだ理由：entry を先頭から順に「更新」として取り込む受け手は、最後に今の版が残る（FHIR の履歴の順とも同じ）。逆に「最初の Patient を患者とする」受け手は最も古い版を取るので、並びだけでは守れない。そこで `summary.json` と公開する定義の説明（4.3・6節）に「Patient は `meta.versionId` が最大の版が今の版。それより前の版を照合・登録に使わない」と書く。受け手がそれに従うかは ZERO の側では確かめられない（10節）。読み直し（8節）はこの並びを確かめ、違えば拒む。
+
 ### 5.2 版ごとの Provenance（来歴）
 
 版ごとに Provenance を1件（`id`＝版の行のID、`fullUrl`＝`{Base}/Provenance/{id}`）。JP Core 1.2.0 に Provenance のプロファイルはないので FHIR 本体の定義に従う（E1 と同じ）。
@@ -260,8 +284,11 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 確定日時 | `date` | **ZERO の約束**（R4 の `date` は「参照が作られた日時」。版ごとの参照は確定で作られるので、この意味で使う）。同じ値を Provenance の `recorded` にも出す |
 | S・O・A・P | `content` を4つ、この順に。`attachment.title`＝`S`・`O`・`A`・`P`、`contentType`＝`text/plain;charset=UTF-8`（**この値だけ**）、`data`＝UTF-8 の本文。空の欄は `data` を付けない | **ZERO の約束**（欄を title で見分ける） |
 
-版ごとの Provenance（`target`＝`DocumentReference/{RecordId}/_history/{版}`、`recorded`＝確定日時、`agent`＝確定者、`activity`＝版1は `CREATE`・版2以降は `UPDATE`、`reason[0].text`＝訂正の理由）。取消した記録には、取消の Provenance を1件足す（`target`＝取消した版、`recorded`＝取消の日時、`agent`＝取消した職員、`activity`＝v3-DataOperation の `NULLIFY`【要確認：Provenance.activity の値セット（extensible）での扱いを実装の検証で確かめる。通らなければ `DELETE` にし、この表を直す】、`reason[0].text`＝取消の理由）。
+版ごとの Provenance（`id` は下の決め方、`target`＝`DocumentReference/{RecordId}/_history/{版}`、`recorded`＝確定日時、`agent`＝確定者、`activity`＝版1は `CREATE`・版2以降は `UPDATE`、`reason[0].text`＝訂正の理由）。取消した記録には、取消の Provenance を1件足す（`id` は下の決め方、`target`＝取消した版、`recorded`＝取消の日時、`agent`＝取消した職員、`activity`＝v3-DataOperation の `NULLIFY`【要確認：Provenance.activity の値セット（extensible）での扱いを実装の検証で確かめる。通らなければ `DELETE` にし、この表を直す】、`reason[0].text`＝取消の理由）。
 
+- **記録の Provenance の `id`**：書き出すたびに同じ値になるよう、名前から作る UUID（RFC 9562 の版5。SHA-1）にする。名前空間の UUID は変換の中の定数1つ（`FhirInterchangeConstants.ProvenanceIdNamespace`。実装で乱数で1回作って固定する）、名前は版ごとの Provenance が `record-version/{RecordId}/{版の番号}`、取消の Provenance が `record-voiding/{RecordId}`。`record_version.id` は使わない（5.4 で「書き出さない」とした内部の行のIDを外に出さないため）。乱数で作ると、書き出すたびに ID が変わり、受け手が同じ来歴を2件と数える。`fullUrl`＝`{Base}/Provenance/{id}`。患者の版の Provenance は 5.2 のとおり版の行のID（5.4 で「一致」とした値）。
+- **取消した記録の本文（3.5 の甲2）**：取消した記録は、すべての版の4つの添付に `data` を付けない（`title`・`contentType` だけ。`content` の 1..1 を満たすため添付は残す）。`creation` は付ける。版ごとの Provenance・取消の Provenance・`docStatus`・`relatesTo`・`context`・`author`・`authenticator`・`date` は取消していない記録と同じに出す。
+- **院内の版の状態と FHIR の `status` の違い**：院内では、取消した記録の版は「取消した版だけが `voided`、それより前は `superseded`」だが（ADR-0037、`record-corrections.md`）、FHIR では取消した記録の**すべての版**を `entered-in-error` にする。FHIR の `entered-in-error` は「作られたこと自体が誤り」の意味で、別の患者に書いた記録の前の版も同じく誤りだから、受け手には院内の状態より安全な側に寄せた表し方になる。後で「院内の状態にそろえる」と前の版が `superseded` のまま出て、受け手がそれを有効な記録と読むので、そろえない（T-R4 が落ちる）。読み直しでは、取消した版を取消の Provenance の `target` から戻し、前の版の院内の状態は「取消した版より前」から決める。
 - `contentType` は変換の中の定数1つ（`FhirInterchangeConstants.SoapContentType`）だけから書く。検証器に頼らない（E1 6節の5の(2)）。読み直しは、この文字列と完全に一致しない添付を拒む（8節）。
 
 ### 5.4 項目ごとの扱い（一致・落ちる）
@@ -286,11 +313,17 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 
 | 項目 | 扱い |
 | --- | --- |
-| 記録ID・患者・受付・記録の種類・作成者・作成日時 | 一致 |
-| 確定した版の、版の番号・S/O/A/P・診療日時・確定日時・確定者・確定時点の患者の版・訂正の理由・置き換えた版 | 一致 |
+| 記録ID・患者・受付・記録の種類・作成者・作成日時（`clinical_record` の `id`・`patient_id`・`encounter_id`・`record_type`・`author`・`created_at`） | 一致 |
+| 記録の文脈（`clinical_record.record_context`。今は `encounter` だけ） | 一致（`context.encounter` があることから戻す。受付なしの記録を足すとき（4.4）に表し方を決める） |
+| 医療機関（各表の `tenant_id`） | 書き出さない（書き出しは1つの医療機関の中だけ。`summary.json` にも出さない） |
+| 確定した版の、版の番号・S/O/A/P・診療日時・確定日時・確定者・確定時点の患者の版・訂正の理由・置き換えた版の番号（`supersedes_version_number`） | 一致。ただし**取消した記録の S/O/A/P は書き出さない**（3.5 の甲2。全量書き出しが受け持つ） |
+| 版の行の `record_id`・`patient_id`・`author` | 一致（記録の行と同じ値の写し。複合の外部キーのため。読み直しでは記録の行の値から作り、記録の行と食い違わないことを確かめる） |
+| 置き換えた版の行のID（`supersedes_version_id`） | 書き出さない（版の行のIDと同じ理由。置き換えた版は番号で指す） |
 | 確定した版の行のID（`record_version.id`） | 書き出さない（FHIR では記録ID＋版の番号で版を指す。読み直しでは比べない） |
-| 取消（取消した版・理由・日時・取消した職員） | 一致 |
-| 最後の下書きの保存日時（`last_drafted_at`）、確定の元の下書きの改訂の番号（`finalized_from_revision`）、確定の冪等キー、作成の冪等キー | 書き出さない（ZERO の中だけ） |
+| 取消（取消した版の番号 `voided_version_number`・理由・日時・取消した職員） | 一致 |
+| 取消の行の `record_id`・`patient_id`・`author` | 一致（記録の行の値の写し。上と同じ） |
+| 取消した版の行のID（`voided_version_id`）、取消の冪等キー（`void_request_id`） | 書き出さない（内部の行のIDと、ZERO の中だけの冪等キー） |
+| 最後の下書きの保存日時（`record_version.last_drafted_at`）、確定の元の下書きの改訂の番号（`finalized_from_revision`）、確定の冪等キー（`finalize_request_id`）、作成の冪等キー（`clinical_record.create_request_id`） | 書き出さない（ZERO の中だけ） |
 | 書き直しの元（`rewrite_of_record_id`・`rewrite_of_patient_id`） | 書き出さない（別の患者の記録を指すため。3.5） |
 | 下書き（`record_draft`）と下書きの破棄（`record_draft_discard`） | 書き出さない（確定した記録でない） |
 
@@ -315,14 +348,14 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 
 1. 医療機関コードから有効な医療機関を引き、`ITenantContext` に1回だけ設定する。
 2. 読み取りだけ・一貫した時点の作業の単位（`BeginReadOnlySnapshotAsync`）を1つ始め、`IFhirInterchangePatientReads.ListPatientIdsAsync` でページごとに患者を読み、患者ごとに `GetAsync` と `IFhirInterchangeRecordReads.ListForPatientAsync` を呼んで Bundle を作る。
-3. 書き出し先と同じ親フォルダの一時フォルダ（0700。ファイルは 0600）に、`bundles/<PatientId>.json`（患者ごとの Bundle。`type=collection`、`timestamp`＝書き出しの時点）、`definitions/`（4.3 の2つ。URL を置き換えたもの）、`summary.json`（書き出しID、`ZeroFhirCanonical.Base`、JP Core と FHIR の版、患者・Patient・Provenance・DocumentReference の件数）を書く。
+3. 書き出し先と同じ親フォルダの一時フォルダ（0700。ファイルは 0600）に、`bundles/<PatientId>.json`（患者ごとの Bundle。`type=collection`、`timestamp`＝書き出しの時点）、`definitions/`（4.3 の2つ。URL を置き換えたもの）、`summary.json`（書き出しID、`ZeroFhirCanonical.Base`、JP Core と FHIR の版、患者・Patient・Provenance・DocumentReference の件数、受け手への注意の文）を書く。注意の文には少なくとも次を書く：(1) Patient は `meta.versionId` が最大の版が今の版で、それより前の版を照合・登録に使わない（5.1）、(2) `status` が `current` でない DocumentReference を診療に使わない、(3) `entered-in-error` の記録は本文を含まず、取り消した事実だけを伝える（5.3）。同じ文を `definitions/` の2つの定義の `description` にも書く。
 4. 書き出した Bundle を、その場で8節の読み直しにかけ、元と比べる（5.4 の「一致」の項目）。1件でも食い違えば、一時フォルダを消して失敗にする（食い違う書き出しを渡さない）。
-5. 別のトランザクションで監査に「FHIR で書き出した」（行為 `fhir_export`、行為者の種類 `system`、対象は書き出しID、件数）を残す。残せなければ一時フォルダを消して失敗にする（ADR-0012、`tenant-export.md` 6.1 の4と同じ）。
+5. 別のトランザクションで監査に「FHIR で書き出した」（行為 `fhir_export`、行為者の種類 `system`、対象の種類と ID は書き出しID、件数）を残す。残せなければ一時フォルダを消して失敗にする（ADR-0012、`tenant-export.md` 6.1 の4と同じ）。
 6. 一時フォルダを書き出し先の名前に変える。
 
 - 書き出し先は空か存在しないフォルダに限る。
 - 標準出力に出すのは、件数・書き出しID・失敗した規則の符号と患者ID（内部のID）だけ。氏名などの値を出さない。
-- `AuditAction` に `fhir_export`（連鎖 `audit`）を足し、`audit-integrity-chain.md` 12.3 の一覧も直す。
+- `AuditAction` に `fhir_export`（連鎖 `audit`）を、`AuditTargetType` に書き出しIDの種類（`fhir_export`。`tenant_export` と同じ形）を足し、`audit-integrity-chain.md` 12.3 の一覧も直す。
 
 ## 7. 製品の検証の試験（試験の部品だけ）
 
@@ -352,12 +385,13 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 
 `FhirInterchangeReader.Read(bundleJson)` は、`Hl7.Fhir.R4` の厳しい読み方（`ForFhir` の既定。#273・#308 と同じ）で JSON を読み、次を確かめて `PatientInterchangeSnapshot` と `RecordInterchangeSnapshot` の一覧に戻す。1つでも反すれば、何も返さずに問題の一覧（Bundle の中の項目の番号・FHIR の場所・規則の符号。値は入れない）を返す。
 
-- Bundle は `collection`。中のリソースは Patient・Provenance・DocumentReference だけ。患者は1人（`id` が1つ）。
+- Bundle は `collection`。中のリソースは Patient・Provenance・DocumentReference だけ。患者は1人（`id` が1つ）。entry の並びが 5.1 の決まりどおり（患者の版の組が昇順で先、記録の組が後、取消の Provenance は記録の最後）で、違えば拒む。
 - 患者番号：system が `ZeroFhirNamespaces.PatientNumber` のものがちょうど1つで、検査用の数字が合う。
 - 版：Patient の `meta.versionId` が1から欠けなく続き、版ごとに Provenance がちょうど1つ `target` で指す。版の種類の符号は既知の3つだけで、v3-DataOperation の符号と組が合う（版1 ⇔ 登録 ⇔ CREATE）。識別情報の訂正には理由がある。DB の CHECK（`patients.md` 4.3）と同じ決まりを読み直しでも確かめる。
-- 氏名・カナ・郵便番号（`^\d{3}-\d{4}$` だけを受け、ハイフンを除く）・電話・住所の値の決まりは、Patients の公開の値の型・検査の関数（登録の入力と同じもの）を通す。分け目があれば文字列と食い違わない（ADR-0029）。半角空白の氏名（JP-CLINS の形）は全角1つにそろえる（`patients.md` 4.3 の保存の形）。
+- 氏名・カナ・郵便番号（`^\d{3}-\d{4}$` だけを受け、ハイフンを除く）・電話・住所の値の決まりは、Patients の公開の値の型・検査の関数（登録の入力と同じもの）を通す。分け目があれば文字列と食い違わない（ADR-0029）。往復の読み直し（6節の4と T-C1。この関数の既定）は空白をそろえず、保存の形（全角）と完全に一致する文字列だけを受ける。そろえると、書き出しが誤って半角で出しても読み直しで全角に戻って一致に見え、5.1 の約束を確かめられないため。半角空白の氏名（JP-CLINS の形）を全角1つにそろえて読むのは、他のシステムからの取り込みを作るとき（11節）の別の入口にする。
 - 拡張：`Base` で始まる拡張は `identity-link-suspicion` だけを受け付け、今の版の Patient にだけあり、部分の拡張の必須と「外した記録の3つは全部か無しか」を確かめる。知らない `Base` の拡張・知らない `Base` のコード体系は拒む（黙って捨てない）。`Base` で始まらない拡張は、JP Core の氏名の表記（`iso21090-EN-representation`）だけを受け、ほかは拒む。
-- 記録：DocumentReference の `meta.versionId` が1から欠けなく続き、版ごとに Provenance がある。添付はちょうど4つで、title が `S`・`O`・`A`・`P` の順、`contentType` が `text/plain;charset=UTF-8` と完全一致、`data` は UTF-8 として正しい。`docStatus`・`status`・`relatesTo` が 5.3 の決まりと合う（取消の Provenance があるときだけ `entered-in-error`）。`subject` の患者が Bundle の患者と同じ（別の患者の記録を受け付けない）。
+- 記録：DocumentReference の `meta.versionId` が1から欠けなく続き、版ごとに Provenance がある。添付はちょうど4つで、title が `S`・`O`・`A`・`P` の順、`contentType` が `text/plain;charset=UTF-8` と完全一致、`data` は UTF-8 として正しい。`docStatus`・`status`・`relatesTo` が 5.3 の決まりと合う（取消の Provenance があるときだけ `entered-in-error`）。`entered-in-error` の記録の添付には `data` がない（あれば拒む）。Provenance の `id` が 5.3 の決め方で作った値と同じ。`subject` の患者が Bundle の患者と同じ（別の患者の記録を受け付けない）。
+- 読み直しの中で起きた例外（Firely の厳しい読み方の例外、Patients の値の型・検査の例外）は外に投げず、規則の符号に直して問題の一覧に入れる。例外の文言には元の値（氏名・住所）が入りうるので、標準出力・標準エラー・ログに出さない（`OperatorCommands` は今 `ex.Message` をそのまま標準エラーに書くため）。
 - 読み直しの関数は、運用者の手順（6節の4）と試験が使う。他のシステムからの取り込みの口には、まだ使わない（11節）。
 
 ## 9. どう確かめるか
@@ -368,18 +402,18 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 
 | 番号 | 確かめること（受入条件） |
 | --- | --- |
-| T-P1 | 患者の Bundle に、版の数だけ JP_Patient と Provenance があり、`meta.versionId`・`target` が版と合う（範囲と形の1） |
+| T-P1 | 患者の Bundle に、版の数だけ JP_Patient と Provenance があり、`meta.versionId`・`target` が版と合う。entry の並びが 5.1 の決まりどおり（最後の Patient が今の版）で、Patient の並びを入れ替えた Bundle・Patient と Provenance の組をずらした Bundle は読み直しで拒まれる（範囲と形の1） |
 | T-P2 | 登録だけ・連絡先の訂正・識別情報の訂正の版の種類が、Provenance の2つの符号で区別されて戻る（範囲と形の1・2） |
 | T-P3 | 印（有効・外した・付け直した）が今の版の Patient にだけ付き、外した記録を含めて戻る（範囲と形の2） |
 | T-P4 | 書き出した Bundle が、製品の検証器（7.2）で誤り0件・警告0件（範囲と形の1、検証の試験） |
 | T-P5 | 郵便番号が「3桁-4桁」で書かれ、ハイフンなし・桁違いの郵便番号は読み直しで拒まれる（範囲と形の5） |
-| T-P6 | 氏名・カナの分け目がある患者は `family`・`given` に載り、ない患者は `text` だけで、どちらも戻る |
+| T-P6 | 氏名・カナの分け目がある患者は `family`・`given` に載り、ない患者は `text` だけで、どちらも戻る。**書き出した JSON の `name[0].family`・`name[0].given[0]`・`name[1].family`・`name[1].given[0]` を、架空の患者を作ったときの分け目（姓・名）の文字列と直接比べる**（変換を通した値どうしでなく、試験の中で書いた期待値と比べる。姓と名の入れ替わり HZ-012 の (b) は往復では打ち消し合って見えないため）。3語の氏名（架空の `架空　太郎　次郎` を姓 `架空　太郎`・名 `次郎`）で境が正しい位置にあり、英字の氏名でも姓・名が入れ替わらないことを見る。`name[0].text`・`name[1].text` は保存された文字列と完全に同じ（全角空白のまま。半角に直っていない） |
 | T-R1 | 確定した版ごとに JP_DocumentReference があり、版の番号・S/O/A/P・診療日時・確定日時・確定者・作成者・作成日時・確定時点の患者の版・受付が戻る（範囲と形の4） |
 | T-R2 | 訂正の版は `docStatus=amended`・`relatesTo replaces` で一つ前の版を指し、理由が Provenance で戻る。前の版は `status=superseded` |
 | T-R3 | どの添付の `contentType` も `text/plain;charset=UTF-8` と完全一致する。読み直しは、それ以外（`text/plain;charset=utf-8`・`json` を含む）を拒む（範囲と形の6） |
-| T-R4 | 取消した記録は、すべての版が `entered-in-error` で、取消の Provenance（理由・日時・職員）が戻る。取消していない記録に `entered-in-error` がある Bundle は読み直しで拒まれる |
+| T-R4 | 取消した記録は、すべての版が `entered-in-error` で、取消の Provenance（理由・日時・職員）が戻る。取消した記録のどの版の添付にも `data` がなく、その記録の S/O/A/P の本文（架空の患者 P1 の所見として試験で書いた文字列）が Bundle の JSON のどこにも現れない（3.5 の甲2）。取消していない記録に `entered-in-error` がある Bundle、`entered-in-error` の記録の添付に `data` がある Bundle は読み直しで拒まれる |
 | T-R5 | 下書きだけの記録は書き出されない。別の患者の記録を `subject` に持つ DocumentReference を混ぜた Bundle は読み直しで拒まれる |
-| T-C1 | 往復：書き出し → 読み直しで、5.4 の「一致」の項目がすべて一致し、「書き出さない」の項目は Bundle のどこにも出ない（登録の要求ID・冪等キーの値が JSON の文字列に現れないことも確かめる）（検証の試験の2） |
+| T-C1 | 往復：書き出し → 読み直しで、5.4 の「一致」の項目がすべて一致し、「書き出さない」の項目は Bundle のどこにも出ない（登録の要求ID・冪等キー・取消した記録の S/O/A/P の値が JSON の文字列に現れないことも確かめる）。同じ DB から2回書き出すと、Provenance を含むすべての `id` と entry の並びが同じ（検証の試験の2）。往復の比べは、書き出しと読み直しが同じように誤る不具合（姓・名の入れ替えなど）を見つけられないので、変換の正しさの根拠には T-P*・T-R*・T-L1 の期待値の比べを使う |
 | T-C2 | `patients`・`records` の表のすべての列が、5.4 の一覧に「一致」か「書き出さない」で載っている（検証の試験の2。黙って落ちる項目を作らない） |
 | T-S1 | 順番を変えても成り立つか（`design-and-verification.md` 3.5）：固定した種（試験の名前に書く）で、患者の訂正・印・外す・記録の確定・訂正・取消を乱数で並べた列を流し、操作のたびに往復（T-C1 の比べ）が成り立ち、検証が誤り0件であること。落ちたら種と操作の列を出す（値は出さない） |
 | T-D1 | 書き出したすべてのリソースで、`Base` で始まる拡張・コード体系の URL が 4.2 の表のものだけ（独自のものは2つ）（範囲と形の2） |
@@ -387,13 +421,13 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 | T-D3 | 知らない `Base` の拡張・知らないコード体系の符号を足した Bundle は読み直しで拒まれる |
 | T-U1 | `src/` の中で `Base` の値の文字列が `ZeroFhirCanonical.cs` 以外に現れない。読みの口（#308）・診療支援層の名前空間の値が、直す前と同じ（範囲と形の3） |
 | T-U2 | `ZeroFhirCanonical.Base` のホスト名が `.invalid` で終わる（範囲と形の3。#77 まで） |
-| T-U3 | 試験の部品を除く `Zero.*` が検証器・パッケージの部品を参照しない。`IFhirInterchange*Reads` を使う部品が FhirApi だけ（3.2・4.1） |
-| T-L1 | JP-CLINS 向けの患者は、氏名・カナの全角空白が半角になり、`family`・`given` がある（範囲と形の5） |
+| T-U3 | 試験の部品を除く `Zero.*` が検証器・パッケージの部品を参照しない。`IFhirInterchange*Reads` を使う部品が FhirApi だけ。FhirApi の中で、名前空間の単位の (c)〜(e)（4.1）：この口を参照する型が `Interchange` の名前空間だけ、`Interchange` の外（`IFhirReadPort` の実装と `FhirReadService`）と中が互いに参照しない、外の型が容器を受け取らない（3.1・3.2・4.1） |
+| T-L1 | JP-CLINS 向けの患者は、氏名・カナの全角空白が半角になり、`family`・`given` がある。**`text`・`family`・`given` を、試験の中で書いた期待値の文字列と直接比べる**：架空の `架空　太郎　次郎`（姓 `架空　太郎`・名 `次郎`）が `text`＝`架空 太郎 次郎`・`family`＝`架空 太郎`・`given`＝`次郎` になり、部品の中の空白が半角1つ（消えない・2つにならない・全角が残らない）。英字の氏名で姓・名が入れ替わらない（範囲と形の5、HZ-012 の (b)(c)） |
 | T-L2 | 分け目のない患者は JP-CLINS 向けに書き出されず `name-parts-missing` が返る。推し量った分け目が出ない |
-| T-X1 | 運用者の手順 `--export-fhir`：別の医療機関の患者が出ない（医療機関の分離）。書き出し先が空でなければ失敗し、何も書かない。監査に `fhir_export` が1件残る。監査に残せないと一時フォルダが残らない。標準出力に氏名などの値が出ない |
+| T-X1 | 運用者の手順 `--export-fhir`：別の医療機関の患者が出ない（医療機関の分離）。書き出し先が空でなければ失敗し、何も書かない。監査に `fhir_export` が1件残る。監査に残せないと一時フォルダが残らない。標準出力に氏名などの値が出ない。読み直しをわざと失敗させても、標準出力と標準エラーに架空の氏名・住所の文字列が現れない（8節の例外の扱い）。別の医療機関の `PatientId` を読みの口に直接渡すと、`GetAsync` は null、`ListForPatientAsync` は空になる（行単位のセキュリティが口ごとに効く） |
 | T-V1〜T-V4 | 7.3 の対照（検証の試験の1） |
 
-主な防御（患者の取り違え・記録の欠け）を作る試験なので、実装の PR で、わざとコードを壊して落ちるかを確かめる（`design-and-verification.md` 3.5）：(a) 版の種類の2つ目の符号を出さない → T-P2・T-C1 が落ちる、(b) 印の外した記録を出さない → T-P3・T-C1、(c) 取消を `current` のまま出す → T-R4、(d) 検証器の展開の上限を既定に戻す → T-V2、(e) 製品の検証器から独自の定義を外す → T-V1。壊した箇所と落ちた試験を PR 本文の「確かめたこと」に書く。
+主な防御（患者の取り違え・記録の欠け）を作る試験なので、実装の PR で、わざとコードを壊して落ちるかを確かめる（`design-and-verification.md` 3.5）：(a) 版の種類の2つ目の符号を出さない → T-P2・T-C1 が落ちる、(b) 印の外した記録を出さない → T-P3・T-C1、(c) 取消を `current` のまま出す → T-R4、(d) 検証器の展開の上限を既定に戻す → T-V2、(e) 製品の検証器から独自の定義を外す → T-V1、(f) 変換で `family` と `given` を入れ替える（往復変換と JP-CLINS 向けの両方）→ T-P6・T-L1 が落ちる（読み直しも同じ対応表を使うので T-C1 は落ちないことも確かめて書く）、(g) `ZeroCareSupportReadPort` のコンストラクタに `IFhirInterchangePatientReads` を足す → T-U3 が落ちる（DI では動いてしまうことも書く）、(h) 取消した記録の添付に `data` を付ける → T-R4・T-C1 が落ちる、(i) entry の Patient の並びを降順にする → T-P1 が落ちる。壊した箇所と落ちた試験を PR 本文の「確かめたこと」に書く。
 
 ### 9.2 実装の後に動かして確かめること（PR の「確かめたこと」に書く）
 
@@ -417,7 +451,11 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 | 書き出し先が空でない | 何も書かずに失敗 |
 | 別の医療機関の患者が混ざる | 作業の単位の医療機関と行単位のセキュリティで読めない（ADR-0015）。T-X1 で確かめる |
 | 書き出したフォルダの持ち出し | 全患者の情報を含む。権限 0700・0600 と監査で追えるようにする。暗号化は医療機関の書き出しと同じく M4 の残り（`tenant-export.md` 12節） |
-| 受け手が `status`（取消・置き換え）を見ずに読む | ZERO では防げない。書き出しの `summary.json` と、公開する定義の説明に「`status` が `current` でない版を診療に使わない」と書く。危険事象の一覧への追記を analyst に申し送る（12節） |
+| 受け手が `status`（取消・置き換え）を見ずに読む | ZERO では防げない。書き出しの `summary.json` と、公開する定義の説明に「`status` が `current` でない版を診療に使わない」と書く（6節の3）。危険事象の一覧 HZ-311 に書いた |
+| 取消した記録が、本当は別の患者の記録（別の患者に書いて取り消したもの）で、その本文が受け手でこの患者の記録として読まれる | 取消した記録の本文を書き出さない（3.5 の甲2、5.3）。受け手に渡るのは取り消した事実・版・理由・誰がいつだけ。T-R4・T-C1 で本文が JSON に現れないことを確かめる。受け手が以前に受け取った本文を `entered-in-error` で無効にするかは受け手の側の限界。HZ-311 |
+| 受け手が、同じ `id` の Patient の過去の版を今の版として取り込む（最初の entry を取る、任意の1件を取る） | entry を版の昇順に並べ（5.1。順に更新すると今の版が残る）、`summary.json` と定義の説明に「`meta.versionId` が最大の版が今の版。それより前の版を照合・登録に使わない」と書く。読み直しで並びを確かめる（T-P1）。最初の entry を取る受け手は ZERO の側では防げない（受け手の側の限界）。HZ-312 |
+| 職員が書いた自由な文（訂正・取消の理由、印の理由）に別の患者の情報が書かれ、患者ごとの Bundle に入る | 理由は受け手が訂正・取消・印を理解するのに要るので出す。今の用途は医療機関の全患者の移行（両方の患者が同じ書き出しに入る）なので害は小さい。**Bundle を患者ごとに切り出して他所に渡さない**（運用者の手順書に書く）。患者を1人ずつ他の医療機関に渡す用途は JP-CLINS 向け（5.5。拡張も記録も出さない）で作り、往復変換の Bundle を使わない |
+| 往復の比べ（6節の4）が一致したことを、変換の正しさの根拠にする | 往復の比べは、書き出しと読み直しが同じように誤る不具合（姓・名の入れ替え、空白をそろえる処理の誤り）を見つけられない。変換の正しさは T-P*・T-R*・T-L1 の、試験の中で書いた期待値との比べで確かめる（9.1）。危険事象の一覧でも、往復の比べを変換の不具合の対策に数えない |
 | 受け手が ZERO の拡張を知らない | 受け手が JP Core だけで検証しても、拡張は警告にとどまり拒まれない（E1 2.5）。印の情報は受け手に伝わらない（受け手の側の限界） |
 | 正規URLが `.invalid` のまま他のシステムに渡る | 研究開発の段階の仮の値として受け入れる。`summary.json` に `Base` を書き、後で置き換えた値と照らせるようにする。製品の名前と公開が決まったら（#77）、`Base` を変え、変えた後の書き出しで受け手の対応を作り直す |
 
@@ -435,7 +473,8 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 ## 12. 申し送り
 
 - PM へ：(1) `scripts/verify.sh` にパッケージの取得を足すのは関門の変更なので、実装の PR に `gate-change-approved` と独立レビューが要ることを、実装のチケットに書く。CI の仮想マシンから `jpfhir.jp`・`packages.fhir.org` に届くことを、実装の最初に確かめる（届かなければ、取得したパッケージを仮想マシンの置き場所に先に入れる手順を `docs/process/host-setup.md` に足す）。(2) #91 ができたら、この試験の作り手を替えるよう #91 の受入条件に入れる。
-- analyst へ：`hazards.md` に「FHIR で書き出した記録を、受け手が `status`（取消・置き換え）を見ずに使い、取り消した・訂正前の記録で診療する」を足す（対策は 5.3 の `status`・`docStatus` と、10節の説明。ZERO の側で防げる範囲はそこまで）。
+- analyst へ：この PR で `hazards.md` に HZ-311（受け手が取消・置き換えの `status` を見ずに使う。重い場合として、取消した記録が別の患者の記録であること）と HZ-312（受け手が過去の版の Patient を今の版として取り込む）を足し、HZ-012 の「まだ確かめていないこと」を T-P6・T-L1 に結び付けた。試験の名前は実装の PR（2つ目）で書き入れる。対策は ZERO の側で防げる範囲（entry の並び・説明の文・`entered-in-error`・本文を出さないこと）までで、受け手の振る舞いは「まだ確かめていないこと」（対策の限界）に置いた。内容を見直すときは analyst が直してよい。
+- 実装の PR への申し送り（レビューの推奨のうち、実装で決めるもの）：(1) T-C2 で列の一覧を作るときに、5.4 にない列（`patients` スキーマの列を含む）が出たら設計メモに戻して分け方を書く。(2) `Firely.Fhir.Validation.R4`・`Firely.Fhir.Packages` を足すときに、ライセンスを nuspec か LICENSE で確かめて PR に書く（3.2 の BSD 3条項の出典）。(3) 監査の行為者が `system` だけなので、`--reissue-imported-admin` と同じく監査の連鎖の番号と日時を標準出力に出し、運用の記録に書かせる（`tenant-export.md` 6.3.2 と同じ形。本番前までに）。(4) 書き出したフォルダの暗号化は `tenant-export.md` 12節の残りと一緒に M4 で扱う。(5) NULLIFY が検証で通らないときの `DELETE` への切り替え（5.3）は、`status=entered-in-error` が主な信号なので、検証の結果に従ってよい。(6) 印の拡張の `other` は別の患者の内部IDを含む。患者を1人ずつ渡す用途を作るときに見直す（10節）。
 - #73 の担当へ：JP-CLINS の患者は 5.5 の `ToJpClinsPatient` を使い、分け目のない患者の扱い（書き出さずに知らせる）を引き継ぐ。
 - `fhir-read-api.md` の 6.4 と 13節の「製品の正規URL、患者番号の system」の行は、この設計を指す形に実装の PR で直す。
 
@@ -451,3 +490,4 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 ## 改訂の記録
 
 - v0.1（2026-12-10）：最初の版（#307）。
+- v0.2（2026-12-10）：PR #523 のレビューを受けて直した。取消した記録の本文を書き出さない（3.5 の甲2・5.3・5.4・T-R4・T-C1）、Bundle の entry の並びを決めて読み直しで確かめる（5.1・8節・T-P1）、姓・名を期待値の文字列と直接比べる（T-P6・T-L1）、FhirApi の中の読みの口と往復変換の分離を名前空間の単位の構造の試験で固定する（3.1・4.1・T-U3）、壊して確かめる (f)〜(i) を足す、記録の Provenance の `id` の決め方、往復の読み直しで空白をそろえない、5.4 の列の抜け、4.2 の食い違い（`Sid`・`NamingSystem`・`.invalid` の言い方・`AuditTargetType`）、10節・12節の追記。
