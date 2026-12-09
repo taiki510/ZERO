@@ -952,7 +952,7 @@ DB の制約が確かめることは DB に任せる（中身・下書き・版�
 | `orders.prescription_version` | (`patientId`, `patientDemographicsVersion`) | その患者の基本情報の版が実在し（**別の患者の版でない**）、その版の `recordedAt` が `finalizedAt` 以前 | Patients（`CheckDemographicsAsync`。記録の版と同じ） | 版がない・別の患者の版は `reference.missing`、時刻の前後は `orders.demographics_after_finalized`（Records の `records.demographics_after_finalized` と同じ確かめ） |
 | 各行の職員（`author`、`createdBy`、`finalizedBy`、`discardedBy`） | `StaffId` | 職員が実在する（書き出しにない UUID は拒む。8節の (l)） | Access | `reference.missing`（別の医療機関の職員も、見えないのでこれになる） |
 
-(A)(H)(B)(C) の確かめは、どれも手順5のトランザクションの中で、アプリの接続（行単位のセキュリティの内側）で引く。Orders の新しい口（`IPortablePrescriptionCheck` と Orders の中の参照の確かめ）も、版や受付の ID だけで引かず、取り込む医療機関の中でだけ引く。所有者の接続はマスタの読み込み（15.7 の 4b）だけに使う。別の医療機関 C の行を指す細工は、行が見えないので `reference.missing` などで拒まれる（8節の (a)・(m) と同じ守り。15.9 の4 の (p1)〜(p3) と「壊して確かめる」で確かめる）。
+(A)(H)(B)(C) の確かめは、どれも手順5のトランザクションの中で、アプリの接続（行単位のセキュリティの内側）で引く。Orders の新しい口（`IPortablePrescriptionCheck` と Orders の中の参照の確かめ）も、版や受付の ID だけで引かず、取り込む医療機関の中でだけ引く。所有者の接続はマスタの読み込み（15.7 の 4b）だけに使う。別の医療機関 C の行を指す細工は、行が見えないので `reference.missing` などで拒まれる（8節の (a)・(m) と同じ守り。15.9 の4 の (p1)〜(p3)、口を直接呼ぶ試験と「壊して確かめる」で確かめる）。
 
 **(H) 写した元**（受入条件3。HZ-113）
 
@@ -986,9 +986,11 @@ DB の制約が確かめることは DB に任せる（中身・下書き・版�
 
 | 項目の種類 | 参照 | 確かめること | 使う口 |
 | --- | --- | --- | --- |
-| `billing_link.submission_drug_item` | `prescriptionId`・`prescriptionVersionId`・`lineNo`・`drugCode` | 版が実在し、版の処方が `prescriptionId`。**処方の患者・受付が、送信の `patientId`・`encounterId` と同じ**。版の中身に `lineNo` の行があり、その薬のコードが `drugCode` と同じ | Orders（`IPortablePrescriptionCheck`）。規則の符号 `billing_link.drug_item_prescription_mismatch` |
-| `billing_link.manual_resolution` | `prescriptionVersions` | 各版が実在し、版の処方の患者・受付が、行の `patientId`・`encounterId` と同じ | 同上 |
+| `billing_link.submission_drug_item` | `prescriptionId`・`prescriptionVersionId`・`lineNo`・`drugCode` | 版が実在し、版の処方が `prescriptionId`。**処方の患者・受付が、送信の `patientId`・`encounterId` と同じ**。版の中身に `lineNo` の行があり、その薬のコードが `drugCode` と同じ | Orders（`IPortablePrescriptionCheck`）。規則の符号は、版が取り込む医療機関の中に見えない（書き出しにない版、別の医療機関の版）なら `reference.missing`、見えるが処方・患者・受付・行・薬のコードのどれかが違えば `billing_link.drug_item_prescription_mismatch` |
+| `billing_link.manual_resolution` | `prescriptionVersions` | 各版が実在し、版の処方の患者・受付が、行の `patientId`・`encounterId` と同じ | 同上（見えない版は `reference.missing`、見えるが患者・受付が違えば `billing_link.drug_item_prescription_mismatch`） |
 | `billing_link.submission_disease_item`、`manual_resolution.diseaseVersions` | 病名 | 病名が範囲の外の間は確かめない（範囲の外の参照のまま。15.6） | — |
+
+「見えない」と「見えるが違う」で符号を分けるのは、口が医療機関の分離を守っていることを、細工の試験の符号で確かめるため。符号が1つだと、口が別の医療機関の版を返してしまっても、患者・受付の照合で同じ符号になって拒まれ、分離が破れたことに試験が気づかない（15.9 の4(p3) と「壊して確かめる」）。`IPortablePrescriptionCheck` は、見えない版について何も返さない（「見えない」と「実在しない」を区別しない。別の医療機関の版があることを漏らさない）。BillingLink は、返らなかった版を `reference.missing` にする。
 
 送った明細のほかの項目（量・用法・換算）は、送った時点の `DoseRules` の結果の写しなので、版の行との一致までは確かめない（行と薬のコードまで）。
 
@@ -1089,9 +1091,10 @@ DB の制約が確かめることは DB に任せる（中身・下書き・版�
    - 医療機関の分離（8節の5の (a)・(m) と同じく、別の医療機関 C の入った DB に、A の書き出しを細工して取り込む。C の処方・受付・患者・職員の ID は、C を作った後に読んで細工に使う）：
      - (p1) 処方（と子の行）の (`encounterId`, `patientId`) を、C の受付・患者にした（`reference.missing`）
      - (p2) 版の `author`・`finalizedBy` と処方の `author` を、C の医師にした（`reference.missing`）
-     - (p3) 会計連携の明細の `prescriptionId`・`prescriptionVersionId` と、「直した」の記録の `prescriptionVersions` を、C の処方の版にした（スキーマをまたぐ外部キーはないので、Orders の公開の口 `IPortablePrescriptionCheck` の確かめだけが止める。C の版は見えないので `billing_link.drug_item_prescription_mismatch`）
+     - (p3) 会計連携の明細の `prescriptionId`・`prescriptionVersionId` と、「直した」の記録の `prescriptionVersions` を、C の処方の版にした（スキーマをまたぐ外部キーはないので、Orders の公開の口 `IPortablePrescriptionCheck` の確かめだけが止める。C の版は見えないので `reference.missing`。口が C の版を返してしまうと、患者・受付の照合で `billing_link.drug_item_prescription_mismatch` に変わって落ちる。明細と「直した」の記録は別々の細工にし、それぞれ符号と行の番号を照らす）
 
      どれも拒み、規則の符号を照らし、C の行（処方・会計連携の台帳・マスタ）が変わらないことも確かめる。
+   - 口を直接呼ぶ（取り込みを通さずに、口そのものが分離を守ることを確かめる。後から別の呼び手がこの口を使っても関門で止まるように。ADR-0002 の、守りは行単位のセキュリティにあるという考え方）：`PortablePrescriptionCheck_ReturnsNothingForAnotherTenantsVersion`。医療機関 A と C に確定した処方を作り、A の医療機関の接続（アプリの接続で、A に限ったもの）で、A の版の ID と C の版の ID を一緒に渡して `IPortablePrescriptionCheck` を呼ぶ。A の版の事実だけが返り、C の版については何も返らない（処方・患者・受付・行の薬のコードのどれも返らない）ことを確かめる。A の版が返ることも見て、空を返すだけの実装では通らないようにする。
 5. 古い版：`Orders_Import_OldFormatReportsPrescriptionsNotInExport`：(i) 版6の書き出し（会計連携の明細なし）を取り込むと成功し、出力に `orders.not_in_export` が出る。(ii) 会計連携の明細を含む版6の書き出しでは、さらに `billing_link.prescription_not_in_export` と件数だけが出る。
 6. 分離（8節の1〜4に足す）：医療機関 B の処方とマスタの版の参照が A の書き出しに1つも出ないこと。C の入った DB に A を取り込んでも、C のマスタの版・今の版・処方が変わらないこと（同じ出典・版のマスタが C にもあっても、A の医療機関へ別の行として読み込まれる）。
 7. 埋め込みのマスタを変えない・消さない（15.3、ADR-0039 の決定2。HZ-310）：`OrderMasterCatalog_EmbeddedReleasesAreNeverChangedOrRemoved`。試験の中に、埋め込みの全部のファイルの (種類, 出典, 版, 要約値) の一覧を固定値で持ち、目録（`OrderMasterCatalog`）が返す一覧と比べる。既にある版の要約値が変わった・版がなくなったら落ちる。新しいファイルを足したときは、この一覧に行を足す（足すだけで、既にある行は変えない。既にある行を変えるのは関門に当たる期待の変更になる）。要約値は 15.10 の4のとおりファイルから計算するので、正規化を変えたときもこの試験が落ちて気づける。
@@ -1103,7 +1106,7 @@ DB の制約が確かめることは DB に任せる（中身・下書き・版�
 - 壊して確かめる（8節の後半）：
   - (H) のアプリの確かめを外す → 3 の試験は DB の外部キーで落ち続けるが、規則の符号の照らしで落ちる（2つ目の守りが効いていることも見る）。
   - 処方の受付と患者の組の確かめを外し、実在だけを見る → 4(o1) が落ちる。
-  - `IPortablePrescriptionCheck` を行単位のセキュリティの外で引く（所有者の接続にする、または医療機関を限らずに版の ID だけで引く）→ 4(p3) が落ちる。主な防御（医療機関の分離）を新しい口で作るので、必ず行う。
+  - `IPortablePrescriptionCheck` を行単位のセキュリティの外で引く（所有者の接続にする、または医療機関を限らずに版の ID だけで引く）→ 4(p3) が `reference.missing` でなく `billing_link.drug_item_prescription_mismatch` になって落ち、4 の `PortablePrescriptionCheck_ReturnsNothingForAnotherTenantsVersion` が C の版を返して落ちる。両方が落ちることを見る。主な防御（医療機関の分離）を新しい口で作るので、必ず行う。
   - `orders.writer_not_author` の確かめを外す → 4(o12) が落ちる。
   - マスタの要約値の確かめを外す → 2 の要約値の試験が落ちる。
   - 今の版を書き出しのとおりにせず、目録の新しい版か最後に読み込んだ版にする → 2 の今の版の試験の (ii) が落ちる。
