@@ -523,7 +523,7 @@ public sealed record EncounterCreationRequest(
 
 | 論点 | 採用 | 採らなかった案と理由 |
 | --- | --- | --- |
-| 1. 印の決め方 | **送った時点の中身の写し（スナップショット）と今の中身を比べる**。記録は「確定した版と取消の行の数」（12.3）、処方・病名は「今の確定版の ID の集まり」。送信の行に記録の数を写し、処方・病名の集まりは送った明細（BL-4 メモ 4.3）から引く。最後に変わった時刻（`IEncounterRecordFacts.LastChangedAt`）は画面に示すためだけに使う | 送信の `requested_at` と `LastChangedAt` の前後で決める（visit-flow.md 10.6・record-corrections.md 4.2 の当初の案）：どちらの時刻も DB の `now()`（トランザクションの始まりの時刻）なので、訂正のトランザクションが送信より先に始まり、受付のロックを送信の後に取って版を足すと、版の時刻が `requested_at` より前になり、印が出ない（HZ-111 の見落とし）。受付のロックを最初の文で取る作りなら起きないが、その前提を全部の書き手に課すのは脆い。数と集まりは、送信のトランザクション1が受付をロックしたうえで読むので、ロックの後に足された行は必ず後から数えられる（版・取消の表は追記だけで、数は減らない） |
+| 1. 印の決め方 | **送った時点の中身の写し（スナップショット）と今の中身を比べる**。記録は「確定した版と取消の行の数」（12.3）を受付で1つの基準の送信 R（最後に記録の数を写した送信）とだけ比べ、処方・病名は「今の確定版の ID の集まり」。送信の行に記録の数を写し、処方・病名の集まりは送った明細（BL-4 メモ 4.3）から引く。最後に変わった時刻（`IEncounterRecordFacts.LastChangedAt`）は画面に示すためだけに使う | 送信の `requested_at` と `LastChangedAt` の前後で決める（visit-flow.md 10.6・record-corrections.md 4.2 の当初の案）：どちらの時刻も DB の `now()`（トランザクションの始まりの時刻）なので、訂正のトランザクションが送信より先に始まり、受付のロックを送信の後に取って版を足すと、版の時刻が `requested_at` より前になり、印が出ない（HZ-111 の見落とし）。受付のロックを最初の文で取る作りなら起きないが、その前提を全部の書き手に課すのは脆い。数と集まりは、送信のトランザクション1が受付をロックしたうえで読むので、ロックの後に足された行は必ず後から数えられる（版・取消の表は追記だけで、数は減らない） |
 | 2. 印をどこに持つか | 持たない。BillingLink が状態を読むたびに決める（visit-flow.md 10.6、ADR-0023 決定3） | 記録の確定・訂正の手順から BillingLink に書き込む：Records が BillingLink を知ることになり、ADR-0023 決定3 に反する |
 | 3. 削除と送り直しの台帳 | 削除は新しい送信 `kind = 'medical_data_deletion'`（消す中途データと同じ `generation`）。送り直しは `kind = 'medical_data'` の `generation` を1つ増やした新しい送信（中身を読み直し、明細を新しく作る） | 中途データの行に「削除済み」の列を足して書き換える：台帳は追記だけ（ADR-0012 の考え。表に UPDATE を与えていない）。同じ `generation` のまま明細を差し替える：送った中身と台帳が食い違う |
 | 4. 受付の取消（`zero`）の順 | **レセコンの受付を先に取り消し、取り消せたと分かったトランザクション（結果を書くトランザクション2）で ZERO の受付を取消にする**。操作は BillingLink の口が受け持ち、ZERO の受付の取消は Reception の公開メソッドを呼ぶ（6.4.1 の「作る口」と同じ形） | ZERO の受付を先に取り消し、後でレセコンへ取消を送る：送れなかったとき、ZERO では取消なのにレセコンでは受付が生きていて、会計が進みうる（HZ-111・HZ-106 の害）。取消の受付は一覧で目立たないので、失敗の知らせを見落としやすい。Reception の取消の手順の中で外へ送る：外への呼び出しをトランザクションの外に置く決まり（ADR-0023 決定6）と、外への呼び出しの共通の決まり（billing-link.md 6.0）を Reception に持ち込むことになる |
@@ -537,7 +537,7 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 
 | 部分 | 今の値の読み方（公開の口） | 送った時点の値 | 当てる送信 |
 | --- | --- | --- | --- |
-| 記録（`records`） | `IEncounterRecordFacts` に足す `ChangeCount`：その受付の記録の、確定した版の行の数と取消の行の数の和（下書きの保存・破棄は数えない。`LastChangedAt` と同じ範囲） | 送信の行に足す `record_change_count`（送信のトランザクション1で、受付のロックの後に読んだ値） | 来院の送信・中途データの送信 |
+| 記録（`records`） | `IEncounterRecordFacts` に足す `ChangeCount`：その受付の記録の、確定した版の行の数と取消の行の数の和（下書きの保存・破棄は数えない。`LastChangedAt` と同じ範囲） | 送信の行に足す `record_change_count`（送信のトランザクション1で、受付のロックの後に読んだ値） | 受付で1つだけ：記録の基準の送信 R（下の「印の付け方」の2） |
 | 処方（`prescriptions`） | `IEncounterPrescriptionFacts.CurrentVersions`（今の確定版の ID。REQ-405 の取消を足したら取消した版を除く。prescriptions.md 5節の `CurrentFinalizedVersions`） | 送った明細 `submission_drug_item.prescription_version_id` の重なりを除いた集まり | 中途データの送信 |
 | 病名（`diseases`） | `IEncounterDiseasesForBilling.ListAsync` が返す版の ID の集まり（`IsCurrent` は比べない。12.8） | 送った明細 `submission_disease_item` の版の ID（BL-4b で足す） | 中途データの送信（BL-4b の後） |
 
@@ -547,13 +547,17 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 
 **印の付け方**
 
-1. 印を考える送信 S は、受付ごとに、来院の送信と中途データの送信それぞれの最大の `generation` の行のうち、レセコンに中身がある・ありうるもの（状態が `accepted`・`accepted_with_warning`・`partial`・`unknown`、送信中（結果のない試行）を含む）で、削除（12.4）が `deleted` になっていないもの。`rejected` 系・`not_delivered`・`not_found`・`conflict` の送信はレセコンに ZERO の中身がないので印の対象にしない（その送り直しは 12.4 の4 の確かめで止まる）。
-2. S の部分（上の表の「当てる送信」）ごとに、送った時点の値と今の値を比べる。記録は数が違えば、処方・病名は集まりが違えば「変わった」。
-3. S の後に「レセコンで直した」の記録（12.5）があれば、その記録の写しと今の値を比べる（記録の後にさらに変われば印が戻る）。
+1. 印を考える送信は、受付ごとに次の2つ。どちらも、来院の送信 V（`generation` 1）がレセコンに中身がある・ありうる状態（`accepted`・`accepted_with_warning`・`unknown`、送信中（結果のない試行）を含む）で、`zero` の取消の送信（12.6）が `cancelled` でないときだけ考える。V がそうでなければ、受付に印を出さない（レセコンに来院がないので、ZERO の中身が会計に入る道がない）。
+   - 処方・病名の基準 M：中途データの送信の最大の `generation` の行で、レセコンに中身がある・ありうる（`accepted`・`accepted_with_warning`・`partial`・`unknown`・送信中）もの、かつ削除（12.4）が `deleted` でないもの。なければ処方・病名の部分は比べない（`rejected` 系・`not_delivered`・`not_found`・`conflict` はレセコンに ZERO の中途データがない。その送り直しは 12.4 の(b) の確かめで止まる。削除済みは中途データの状態「削除済み・送り直しが要る」で示す）。
+2. 記録の基準 R は、受付で1つだけ決める：**中途データの送信があれば、その最大の `generation` の行（状態を問わない）、なければ V**。中途データは来院の受理の後にしか送れない（BL-4 メモ 6.1 の手順3）ので、R は受付で最後に記録の数を写した送信である。記録の部分は R の写しとだけ比べ、V の写しは R が V のときだけ使う。
+   - 来院だけを送った受付：記録を訂正すると印が出る（V の写しと比べる）。消す道は、中途データを送る（R が新しい中途データになり、今の数を写す）か、12.5 の記録。
+   - 来院の後に訂正し、その後に中途データを送った受付：R は中途データなので、今の中身に合っていれば印は出ない（来院の送信の中身（患者・日・診療科・医師・受付時刻）は記録の訂正で変わらないので、V の古い数と比べる理由がない）。
+   - 削除して新しい世代で送り直した受付：R は新しい世代に移るので、受理されれば印が消える。削除の後・新しい世代の前は、R は削除した世代のまま（状態を問わない）で、その写しの後に変わっていれば記録の印も出る（送り直しが今の中身を読むので、送り直せば消える）。
+   - 記録がすべて取消された受付（#422 の「記録はすべて取消」の印）：取消の行が R の写しより増えるので、R がどれでも印が付く（HZ-123 の入口。職員は 12.6 の受付の取消へ進む）。
+3. 部分ごとに、基準の写しと今の値を比べる。記録は数が違えば、処方・病名は集まりが違えば「変わった」。ただし、受付に 12.5 の `fixed_at_receipt` の記録があり、その `submission_id` が今の R（中途データがなければ V）であれば、その記録のうち最後のもの（`seq` が最大。12.5）の写しと比べる（記録の後にさらに変われば印が戻る。R が新しい世代に移れば、古い R への記録は使わない）。
 4. 1つでも「変わった」部分があれば、`BillingLinkStatusView` の `changedAfterSubmission` に `{parts: ['records'|'prescriptions'|'diseases', ...], lastChangedAt}` を入れる（なければ `null`）。`lastChangedAt` は記録・処方の最後の時刻の大きい方で、示すためだけに使う。受付一覧・画面B・REQ-502 の4 の絞り込みに出す（文言・並べ方は画面設計担当が `billing-link-m3-ui.md` に節を足す）。
 5. 取消の受付では印を出さない（受付の取消の状態（12.6）を出す）。
 
-- 記録がすべて取消された受付（#422 の「記録はすべて取消」の印）は、記録の数が増えるので、来院の送信にも印が付く。職員は 12.6 の受付の取消へ進む。
 - 印は送信を止めない。止めるのは 12.4 の送り直しの確かめだけ。
 
 ### 12.4 中途データの削除と送り直し（REQ-505 の2）
@@ -571,17 +575,17 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 | --- | --- | --- | --- |
 | `Deleted` | `deleted` | 削除済み | 「削除済み・送り直しが要る」 |
 | `NotFound`（相手にその識別子の中途データがない） | `deleted` | 削除済み（すでにない） | 同上（相手で先に消されていても、送り直しの送る前の確かめが残りを数える） |
-| `Rejected(Code)` | `rejected` | 削除できず | 「レセコンで訂正が要る」。12.5 の記録ができる |
+| `Rejected(Code)` | `rejected` | 削除できず | 「レセコンで訂正が要る」。12.5 の記録ができる。レセコンの側で拒否の理由を除いた（会計を戻したなど）後は、同じ削除の送信を送り直せる（`/resends`。試行を増やす。削除の送信は送る中身を持たないので、ZERO の側で直すものがない）。照会もできる（`deleted` なら削除済み） |
 | `AuthFailure`・`OtherTerminalInUse`・`NotDelivered` | 今の分類のまま | 送り直せる | 今のまま |
 | `Unknown`・例外・時間切れ | `unknown` | 不明 → 照会 | 「削除の結果が不明」 |
 
 - 削除の照会（`/inquiries` を `kind` で分ける）：`FindMedicalDataAsync`（送信の鍵）を呼び、消す中途データの `external_data_ref` が返った中にあれば `still_present`（削除できていない。削除を送り直せる）、なければ `deleted`、`Unknown` なら `unknown`。照会の結果の値は「見つかった＝受理」の来院・中途データの照会と意味が逆になるので、`found`・`not_found` を使い回さず、別の値（`deleted`・`still_present`）にする（読み違いを型と CHECK で止める）。
-- 削除の送信の行：消す中途データの行を指す `target_submission_id`。`FOREIGN KEY (tenant_id, target_submission_id, encounter_id, target_kind, generation) REFERENCES billing_link.submission (tenant_id, id, encounter_id, kind, generation)`（`target_kind text CHECK (target_kind = 'medical_data')`。参照先に同じ列の `UNIQUE` を足す）。`CHECK ((kind = 'medical_data_deletion') = (target_submission_id IS NOT NULL))`。受付・患者・鍵の列は消す中途データの行と同じ値を写す（外部キーの `encounter_id` で受付を縛る。鍵の列は `visit_link_id` の外部キーで BL-4 メモ 4.1 と同じく縛る）。明細の表は持たない。
+- 削除の送信の行：消す中途データの行を指す `target_submission_id`。`FOREIGN KEY (tenant_id, target_submission_id, encounter_id, target_kind, generation) REFERENCES billing_link.submission (tenant_id, id, encounter_id, kind, generation)`（参照先に同じ列の `UNIQUE` を足す）。外部キーは既定の MATCH SIMPLE で、列の1つでも NULL なら何も確かめないので、外部キーに入る列はどれも削除の行で NULL にならないよう縛る：`tenant_id`・`encounter_id`・`generation` は今のまま NOT NULL、`target_submission_id`・`target_kind` は `CHECK ((kind = 'medical_data_deletion' AND target_submission_id IS NOT NULL AND target_kind IS NOT DISTINCT FROM 'medical_data') OR (kind <> 'medical_data_deletion' AND target_submission_id IS NULL AND target_kind IS NULL))`（`kind` は NOT NULL なので、どちらの項も NULL にならない。lessons の「DBの CHECK は OR の片方の項が NULL になると素通りする」）。`previous_generation_id` の外部キー（下）も同じで、`generation` が 2 以上の行では `CHECK ((generation = 1) = (previous_generation_id IS NULL))` が非NULL を強いる。受付・患者・鍵の列は消す中途データの行と同じ値を写す（外部キーの `encounter_id` で受付を縛る。鍵の列は `visit_link_id` の外部キーで BL-4 メモ 4.1 と同じく縛る）。明細の表は持たない。
 - 1つの中途データの `generation` に削除の送信は1つ：今の `UNIQUE (tenant_id, encounter_id, kind, generation)` で守られる（試し直しは試行で増やす）。
 
 **送り直し（新しい世代）**：今の送信の口 `POST /api/encounters/{encounterId}/medical-data-submissions` の本文に `replacesSubmissionId`（NULL 可）を足す。
 
-- `replacesSubmissionId` があれば、トランザクション1の手順2（BL-4 メモ 6.1）を次に置き換える：指した送信がその受付の中途データの最大の `generation` n でなければ 409 `not-latest-generation`。次のどちらかのときだけ `generation` n+1 を作る。(a) n の削除が `deleted`。(b) n の状態が `rejected` 系・`not_delivered`・`not_found`・`conflict`（レセコンに ZERO の中身がない）で、12.3 の比べで n の後に中身が変わっている。どちらでもなければ 409 `replace-not-allowed`（`accepted` 系・`partial` で削除していない、`unknown`、削除が `deleted` でない）。
+- `replacesSubmissionId` があれば、トランザクション1の手順2（BL-4 メモ 6.1）を次に置き換える：指した送信がその受付の中途データの最大の `generation` n でなければ 409 `not-latest-generation`。次のどちらかのときだけ `generation` n+1 を作る。(a) n の削除が `deleted`。(b) n の状態が `rejected` 系・`not_delivered`・`not_found`・`conflict`（レセコンに ZERO の中身がない）で、n の写し（記録の数・処方と病名の集まり）と今の値を 12.3 の3 と同じく比べて、n の後に中身が変わっている。どちらでもなければ 409 `replace-not-allowed`（`accepted` 系・`partial` で削除していない、`unknown`、削除が `deleted` でない）。
 - 新しい世代は、手順3〜10 をそのまま通る（処方を読み直し、明細を新しく作る。`record_change_count` も読み直す）。送る前の確かめ（手順7a）は、相手の中途データのうち、**削除済みでない** ZERO の中途データの送信の結果に載ったものだけを除く。削除済みの世代の識別子が相手の一覧に残っていれば数えて 409 `receipt-medical-data-exists`（削除を受理と読んだのに相手に残っている形で、二重に送らない）。照会（BL-4 メモ 6.4 の手順2）も同じく、削除済みの世代の識別子を除かない。
 - 世代の行の結び付け：`previous_generation_id uuid`。`CHECK ((generation = 1) = (previous_generation_id IS NULL))`、`previous_generation integer GENERATED ALWAYS AS (generation - 1) STORED`、`FOREIGN KEY (tenant_id, previous_generation_id, encounter_id, kind, previous_generation) REFERENCES billing_link.submission (tenant_id, id, encounter_id, kind, generation)`。同じ受付・同じ種類のすぐ前の世代だけを指せる。
 - 鍵ごとの一意の索引（`ux_submission_medical_data_key`、`generation = 1`）は変えない（同じ受付の2つ目の世代は同じ鍵で当たらないように `generation = 1` に絞ってある。別の受付は手順7 が `generation` 1 の行で止める）。
@@ -597,12 +601,15 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 
 | `kind` | 受ける条件（受付のロックの後に確かめる） | 意味 |
 | --- | --- | --- |
-| `fixed_at_receipt` | 受付に 12.3 の印が出ている（`submissionId` は印の元の送信 S）。または `submissionId` の削除が `rejected` | レセコンの画面で訂正した。印を、この記録の時点の中身まで消す |
+| `fixed_at_receipt` | `submissionId` が受付の今の記録の基準 R（12.3 の2。中途データの最大の `generation`、なければ来院の送信）で、受付に 12.3 の印が出ているか、R の削除が `rejected`。R でなければ 409 `not-latest-submission` | レセコンの画面で訂正した。受付の印を、この記録の時点の中身まで消す |
 | `receipt_visit_cancelled_at_receipt` | 受付が取消で、`receipt_system` の結び付けがある（12.6）。`submissionId` は NULL | レセコンの側で受付を取り消した |
 
-表 `billing_link.manual_resolution`（確定版・保存期間あり。追記だけ。`zero_app` は SELECT・INSERT）：`id`、`tenant_id`、`encounter_id`、`patient_id`、`kind`（CHECK）、`submission_id`（`fixed_at_receipt` では非NULL。`FOREIGN KEY (tenant_id, submission_id, encounter_id) REFERENCES billing_link.submission (tenant_id, id, encounter_id)`。`CHECK ((kind = 'fixed_at_receipt') = (submission_id IS NOT NULL))`）、`visit_link_id`（`receipt_visit_cancelled_at_receipt` では非NULL。`visit_link` への受付つきの外部キー。同じ形の CHECK）、写し `record_change_count`・`prescription_versions uuid[]`・`disease_versions uuid[]`（`fixed_at_receipt` では前の2つを非NULL、病名は BL-4b の後に非NULL。12.3 の3 で比べる）、`note`（NULL 可。200文字まで、制御文字なし。患者の情報を書かない旨を画面に出す。ログに出さない）、`resolved_at`（DB の `now()`）・`resolved_by`。監査 `billing_link.manual_resolution_recorded`（受付・患者・種類）。
+表 `billing_link.manual_resolution`（確定版・保存期間あり。追記だけ。`zero_app` は SELECT・INSERT）：`id`、`seq`（`bigint GENERATED ALWAYS AS IDENTITY`。同じ R の記録の順を決める。上の最後の項）、`tenant_id`、`encounter_id`、`patient_id`、`kind`（CHECK）、`submission_id`（`fixed_at_receipt` では非NULL。`FOREIGN KEY (tenant_id, submission_id, encounter_id) REFERENCES billing_link.submission (tenant_id, id, encounter_id)`。`CHECK ((kind = 'fixed_at_receipt') = (submission_id IS NOT NULL))`）、`visit_link_id`（`receipt_visit_cancelled_at_receipt` では非NULL。`visit_link` への受付つきの外部キー。同じ形の CHECK）、写し `record_change_count`・`prescription_versions uuid[]`・`disease_versions uuid[]`（`fixed_at_receipt` では前の2つを非NULL、病名は BL-4b の後に非NULL。12.3 の3 で比べる）、`note`（NULL 可。200文字まで、制御文字なし。患者の情報を書かない旨を画面に出す。ログに出さない）、`resolved_at`（DB の `now()`）・`resolved_by`。監査 `billing_link.manual_resolution_recorded`（受付・患者・種類）。
 
 - 「直した」を記録しても、台帳の送信の状態は変えない（受理のまま・削除できずのまま）。印と「訂正が要る」の示しだけが消える。
+- 「直した」は「レセコンの中途データを今の中身に合わせた」の意味で、中途データはレセコンに残っている。このため、削除が `rejected` の中途データに `fixed_at_receipt` を記録しても、受付の取消の確かめ（12.6 の `MedicalDataLive`）からは外れない（意図した止め方。受付を取り消すなら、レセコンの側で拒否の理由を除いてから削除を送り直すか照会し、`deleted` にする）。
+- 1回の記録で、その時点の受付の印（記録・処方・病名のすべての部分）を消す。部分ごとには記録しない（写しを全部の部分について持つので、記録の後に変わった部分だけが印に戻る）。
+- 同じ R に `fixed_at_receipt` が2つ以上あれば、`seq` が最大の記録（最後の記録）の写しと比べる。`resolved_at` は DB の `now()`（トランザクションの始まり）で、受付のロックを取った順と前後が逆になりうるので、順の決めには使わない（12.2 の1 と同じ理由）。`seq` は受付のロックの下で INSERT するときに振られるので、ロックの順と一致する。
 - 照合（BL-6）は、この記録を「職員が直したと言っている」として扱い、一致とは数えない（レセコンの中身を ZERO は確かめていない）。
 
 ### 12.6 受付の取消（REQ-505 の4）と、ロックの順
@@ -623,20 +630,27 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 - 当てはまる答えが2つ以上あれば、`Unsettled` → `MedicalDataLive` → `ZeroOwnedLive` → `ReceiptSystemOwned` → `None` の順に先のものを返す（照会・削除が済むまで、ほかの判断をしない）。
 - 記録・処方のある受付は今のとおり 409 `encounter-has-records`（HZ-105。記録をすべて取消してから）。口の確かめと記録の確かめは同じトランザクションで受付のロックの下に行う。
 
-**`zero` のレセコンの受付の取消**：`POST /api/encounters/{encounterId}/receipt-visit-cancellations`。本文 `{patientId, reason, idempotencyKey}`。権限は `billing.operate`。ZERO の受付の取消の権限（`appointment.manage`）は、Reception の公開メソッドの中で確かめる（6.4.1 の作る口と同じ。持たなければ 403 と拒否の記録で、部品を呼ばない。トランザクション1の前に確かめる）。
+**`zero` のレセコンの受付の取消**：`POST /api/encounters/{encounterId}/receipt-visit-cancellations`。本文 `{patientId, reason, idempotencyKey}`。権限は `billing.operate` と、ZERO の受付の取消の権限 `appointment.manage` の両方（下の「取消の権限の印」）。
+
+**取消の権限の印**（6.4.1 の作る口と同じ形）：ZERO の受付を取り消しうる入口は、この取消の口だけでなく、`visit_cancellation` の送信への照会（`/inquiries`）と送り直し（`/resends`）もある（どちらも結果が `cancelled` ならトランザクション2で ZERO の受付を取消にする）。権限の確かめを口ごとの書き忘れに頼らないよう、型で強いる。
+
+- Reception に `IEncounterCancellation.AuthorizeAsync(StaffId caller, ct)` を置く。`caller` は認証済みの職員から取った値だけを渡す（本文から取らない）。`appointment.manage` を確かめ、持たなければ拒否の記録（Reception の取消の口の 403 と同じ監査）を**それだけのトランザクションでコミット**して `null` を返す。持てば `EncounterCancellationGrant`（Reception の中でしか作れない封じた型。職員を持つ）を返す。
+- `CanCancelLockedAsync(grant, …)`・`CancelLockedAsync(grant, …)` は印を引数に取る。印がなければ呼べないので、BillingLink のどの入口も権限の確かめを飛ばせない。取消の職員として記録するのは印の職員。
+- 印を取る場所：取消の口、`visit_cancellation` の照会、`visit_cancellation` の送り直しの3つとも、**トランザクション1の前**（照会・送り直しは送信の行を読んで種類が `visit_cancellation` と分かった直後、受付のロックの前）。`null` なら 403 `forbidden` で、部品を呼ばず、台帳に何も書かない（拒否の記録だけが残る）。`/inquiries`・`/resends` の終点の権限 `billing.operate` はそのまま（来院・中途データ・削除の照会・送り直しは今のとおり `billing.operate` だけ）。
+- `billing.operate` だけを持つ職員は、`visit_cancellation` の送信の状態を見ることはできるが、照会・送り直しはできない。画面はそのボタンを出さない（権限は応答の `allowedActions` で返す。画面の節で扱う）。
 
 - トランザクションの前（ロックなし）：結び付けが `owner = 'zero'` でなければ 409 `receipt-visit-cancellation-not-used`（`receipt_system` は Reception の取消を使う）。
 - トランザクション1：
   1. `IEncounterProgress.LockAsync`。取消なら 409 `encounter-cancelled`。本文の `patientId` が受付の患者と違えば 409 `record-context-mismatch`。
   2. 同じ受付の取消の送信（`kind = 'visit_cancellation'`、`generation` 1）があれば、同じ鍵なら今の状態、違えば 409 `already-cancelling`。
   3. 結び付けを読み直す（`owner = 'zero'` でなければ 409）。中途データが `MedicalDataLive`・`Unsettled` なら上の表と同じ 409。
-  4. Reception の公開メソッド `IEncounterCancellation.CanCancelLockedAsync`（記録・処方の有無と権限。書き込まない）が否なら、その理由の 409（`encounter-has-records` など）。外へ送る前に ZERO の側で取り消せることを確かめる（レセコンだけ取り消して ZERO が残る形を減らす）。
+  4. Reception の公開メソッド `IEncounterCancellation.CanCancelLockedAsync(grant, …)`（記録・処方の有無。書き込まない。権限はトランザクションの前に印で確かめ済み）が否なら、その理由の 409（`encounter-has-records` など）。外へ送る前に ZERO の側で取り消せることを確かめる（レセコンだけ取り消して ZERO が残る形を減らす）。
   5. 取消の送信（`visit_link_id` を持つ。受付・患者・鍵の列は結び付けの値を写し、BL-4 メモ 4.1 の `visit_link` への外部キーで縛る。`cancellation_reason`（非NULL、Reception の理由と同じ検査）を持つ）と試行1を足す。監査 `billing_link.visit_cancellation_requested`。コミット。
 - トランザクションの外：部品に足す `CancelVisitAsync(ReceiptVisitCancellation)`（結び付けの `external_visit_ref`。ORCA では `acceptmodv2` の取消。報告 2.4 の #8、見本 r1）。
 - トランザクション2（billing-link.md 6.0 の5）：
   1. `IEncounterProgress.LockAsync`（受付の行）。
   2. 結果の行と監査を書く。
-  3. 結果が `cancelled`（レセコンの受付を取り消せた）なら、同じトランザクションで `IEncounterCancellation.CancelLockedAsync(encounter, patient, reason)` を呼ぶ（Reception の取消の手順の中身。予約を予約済みに戻すことを含む）。Reception は記録・処方の有無を確かめ直し、取消にする。
+  3. 結果が `cancelled`（レセコンの受付を取り消せた）なら、同じトランザクションで `IEncounterCancellation.CancelLockedAsync(grant, encounter, patient, reason)` を呼ぶ（Reception の取消の手順の中身。予約を予約済みに戻すことを含む）。Reception は記録・処方の有無を確かめ直し、取消にする。
   4. コミット。
 - 応答：取消の送信の状態と、ZERO の受付の状態。
 
@@ -658,11 +672,11 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 | --- | --- | --- | --- |
 | `Cancelled` | `cancelled` | 取消にする（3） | ― |
 | `NotFound`（相手にその受付がない。取消済み） | `cancelled` | 取消にする | ― |
-| `Rejected(Code)`（中途データがある・会計済みなど） | `rejected` | 取り消さない | 「レセコンの受付を取り消せませんでした」（REQ-505 の4）。レセコンの側を確かめる |
-| `AuthFailure`・`OtherTerminalInUse`・`NotDelivered` | 今の分類 | 取り消さない | 取消を送り直せる |
+| `Rejected(Code)`（中途データがある・会計済みなど） | `rejected` | 取り消さない | 「レセコンの受付を取り消せませんでした」（REQ-505 の4）。レセコンの側を確かめる。拒否の理由をレセコンの側で除いた後は、同じ取消の送信を送り直せる（`/resends`。印が要る）。職員がレセコンの側で手で受付を取り消したときは、照会（`NotFound` → `cancelled`）で ZERO の受付も取消になる |
+| `AuthFailure`・`OtherTerminalInUse`・`NotDelivered` | 今の分類 | 取り消さない | 取消を送り直せる（印が要る） |
 | `Unknown` | `unknown` | 取り消さない | 照会する |
 
-- 取消の照会：`FindVisitAsync`（`KnownRef` に結び付けの受付の識別子）が `NotFound` なら `cancelled`（照会のトランザクション2で上の3と同じく ZERO の受付を取消にする。理由は送信の行の `cancellation_reason`、取消の職員は照会した職員）。`Found` なら `still_present`（取消を送り直せる）。`KnownRef` の受付が取り消されて鍵と時刻の探し方に落ち、別の受付を見つけた場合も `still_present`（取り消せたと言い切れないので安全側）。
+- 取消の照会：`FindVisitAsync`（`KnownRef` に結び付けの受付の識別子）が `NotFound` なら `cancelled`（照会のトランザクション2で上の3と同じく ZERO の受付を取消にする。理由は送信の行の `cancellation_reason`、取消の職員は照会した職員で、照会の前に取った印の職員）。`Found` なら `still_present`（取消を送り直せる）。取消の送信の状態は、最後の試行の結果で書き分ける：`rejected`（拒まれた。理由を除いて送り直す・照会する）、`still_present`（照会でまだあった。送り直す）、`not_delivered` 系（届かなかった。送り直す）、`unknown`（照会する）。削除の送信（12.4）も同じく、`rejected`・`still_present`・`not_delivered` 系・`unknown` を書き分け、どれからも送り直し・照会で `deleted` へ進める。`KnownRef` の受付が取り消されて鍵と時刻の探し方に落ち、別の受付を見つけた場合も `still_present`（取り消せたと言い切れないので安全側）。
 - トランザクション2の 3 で Reception が取消を拒んだ（トランザクション1の後に記録の下書きができた）とき：結果 `cancelled` は書き、ZERO の受付は取消にしない（結果を書かずに捨てると、レセコンで取り消した事実が台帳から消える）。応答は 409 `encounter-has-records`（`receiptVisitCancelled: true`）。受付は「レセコンの受付は取消済み」の状態で残り、来院の送り直し・中途データの送信・送り直しは 409 `receipt-visit-cancelled`（取り消したレセコンの受付に送らない。結び付けは残るので、ほかの確かめより先に止める）。職員は下書きを破棄・記録を取消してから Reception の取消を行う（口の答えが `None` になる）。同じ受付で診療を続けることはできない（結び付けは外さない。4.1。続けるなら新しい受付を作る）。まれな形として、外す操作は作らない（11節の8）。
 
 ### 12.7 部品の口と模擬の相手に足すもの
@@ -683,9 +697,9 @@ public sealed record ReceiptVisitCancellation(
 
 | 相手 | 関係 |
 | --- | --- |
-| #430（BL-4、取り込み済み） | 明細が元の処方の版を指すこと（BL-4 メモ 4.3）を 12.3 の処方の写しにそのまま使う（新しい列を足さない）。BL-4 メモ 6.2 の「送り直しは明細をそのまま送る」に、中身が変わっていたら 409 の確かめを足す（12.4）。「一部だけ登録」の削除と送り直し（BL-4 メモ 6.3 の最後の項）を 12.4 で満たす。送る前の確かめと照会で、削除済みの世代の識別子を除かない（12.4）。`kind` の CHECK に `'medical_data_deletion'`・`'visit_cancellation'`、試行・結果の `submission_kind` の CHECK に同じ値を足す。結果の `outcome` に `deleted`・`still_present`・`cancelled` を足し、`submission_kind` との組を CHECK で縛る（来院・中途データの送信に `deleted`・`cancelled` を書けない。削除・取消に `accepted`・`found` を書けない） |
+| #430（BL-4、取り込み済み） | 明細が元の処方の版を指すこと（BL-4 メモ 4.3）を 12.3 の処方の写しにそのまま使う（新しい列を足さない）。BL-4 メモ 6.2 の「送り直しは明細をそのまま送る」に、中身が変わっていたら 409 の確かめを足す（12.4）。「一部だけ登録」の削除と送り直し（BL-4 メモ 6.3 の最後の項）を 12.4 で満たす。送る前の確かめと照会で、削除済みの世代の識別子を除かない（12.4）。`kind` の CHECK に `'medical_data_deletion'`・`'visit_cancellation'`、試行・結果の `submission_kind` の CHECK に同じ値を足す。結果の `outcome` に `deleted`・`still_present`・`cancelled` を足し、`submission_kind` との組を CHECK で縛る（来院・中途データの送信に `deleted`・`cancelled` を書けない。削除・取消に `accepted`・`found` を書けない）。BL-4 の移行（`20261209020000_MedicalDataSubmission.cs`）のうち、書き換える制約は次のとおり（緩めすぎないよう、種類ごとの条件に分けて書く）：`ck_submission_kind`（2つの種類を足す）、`ck_submission_visit_link`（今は `(kind = 'medical_data') = (visit_link_id IS NOT NULL)`。削除・取消の行も `visit_link_id` を持つので `(kind IN ('medical_data','medical_data_deletion','visit_cancellation')) = (visit_link_id IS NOT NULL)` にする）、`ck_submission_attempt_kind`、`ck_attempt_result_outcome`、`ck_attempt_result_mode_outcome`（照会に `deleted`・`still_present`・`cancelled`、送信に `deleted`・`cancelled` を、`submission_kind` との組で足す）、`ck_attempt_result_ref`（削除・取消の結果は相手の識別子を持たない）。`ck_submission_drug_item_count`・`ck_submission_disease_item_count`・`ck_submission_medical_data_items`・`ck_submission_medical_data_owner` は `kind = 'medical_data'` だけを縛る形なので変えない（削除・取消の行は件数が NULL で通る）。足す制約は 12.3（`record_change_count`）・12.4（`target_*`・`previous_generation_id`）・12.6（`cancellation_reason`） |
 | #466（病名。diseases.md 12節の未決2） | 病名の印は「その受付で確定した版の ID の集まり」（4.3 の `ListAsync`）で比べ、`IsCurrent` を比べない。diseases.md 4.4 の不変条件（「診察終了」の後に集まりが変わらない）が成り立つ間は、病名で印は付かない。後の受付で病名を変えても、前の受付の印にはならない（後の受付の中途データで送る。`IsCurrent` で送るかは diseases.md 12節の未決3、BL-4b）。不変条件が崩れる2つの将来の変更は、この比べで自動的に印になる：(1) 受付の状態の手での戻し（visit-flow.md 10.1）の後に増えた版は、その受付の集まりに入るので印が付く（未決2 の「BL-5 の『送った後に変わった』と一緒に扱う」をこれで満たす。戻しのチケットに「送った受付を戻して版を足すと印が付く」試験を受入条件として足す）。(2) 病名の取消（#470。12節の表の「病名の取消」）は `ListAsync` が取消した病名を返さなくなるので集まりが変わり、印が付く。病名の写しは BL-4b（#467）が `submission_disease_item` に版の ID を持つことで揃う。BL-5 が BL-4b より先に入るときは、病名の部分を比べない（病名の明細がまだ送られないため）。BL-4b の受入条件に「送った病名の版の集まり＝送った時点の `ListAsync` の集まり」と「病名の部分を 12.3 の比べに足す」を足す（PM に知らせる） |
-| #422（記録の訂正・取消） | `IEncounterRecordFacts` に `ChangeCount` とまとめて読むメソッドを足す（Records の公開の型の変更。12.3）。#422 の仮の止め（`awaiting_billing` の取消を 409 `encounter-billing-submitted`）を 12.6 の口に置き換える。試験 `HZ111_H1_after_sending_a_voided_encounter_cannot_be_cancelled_and_stays_marked` は、設計の変更（送った受付も、レセコンの受付を取り消してから取り消せる）で期待が変わる。緩めではなく置き換えなので、PR に理由（この節）を書き、試験の変更として独立のレビューを受ける（CLAUDE.md の3）。新しい試験は「レセコンの受付を取り消さないと 409、取り消した後は取消になる」を確かめる |
+| #422（記録の訂正・取消） | `IEncounterRecordFacts` に `ChangeCount` とまとめて読むメソッドを足す（Records の公開の型の変更。12.3）。#422 の仮の止め（`awaiting_billing` の取消を 409 `encounter-billing-submitted`）を 12.6 の口に置き換える。試験 `HZ111_H1_after_sending_a_voided_encounter_cannot_be_cancelled_and_stays_marked` は、設計の変更（送った受付も、レセコンの受付を取り消してから取り消せる）で期待が変わる。緩めではなく置き換えなので、PR に理由（この節）を書き、試験の変更として独立のレビューを受ける（CLAUDE.md の3）。新しい試験は「レセコンの受付を取り消さないと 409、取り消した後は取消になる」を確かめる。`RecordsTypes.cs` の `LastChangedAt` の説明（「送信の時刻と比べて『送った後に変わった』を決める」）は、実装の PR で「示すためだけに使う」に直す。record-corrections.md 4.2・6.6 には、この節を指す1行を足した |
 | REQ-405（処方の訂正・取消。チケットはまだない） | 処方の訂正は新しい版、取消は追記だけの表（prescriptions.md 5節）で、`CurrentVersions` が変わるので 12.3 の印が付く。BL-5 の試験は、処方の版を所有者の接続で足して作る（prescriptions.md 11.1 の H2 と同じ作り方）。処方のある受付は今は取り消せない（`IEncounterRecordPresence`）ので、中途データのある受付の取消（12.6 の `MedicalDataLive`）は、REQ-405 の後に通しで確かめる |
 
 ### 12.9 失敗したとき
@@ -698,7 +712,9 @@ public sealed record ReceiptVisitCancellation(
 | 削除の結果が不明 | 照会する。`still_present` なら削除を送り直す |
 | 削除を受理と読んだのに、相手に残っていた | 新しい世代の送る前の確かめで 409 `receipt-medical-data-exists`（12.4）。レセコンで確かめる |
 | `zero` で受付を取り消そうとしたが、レセコンの受付が生きている | Reception の取消は 409 `receipt-visit-cancellation-required`。レセコンの受付の取消の口から行う |
-| レセコンの受付を取り消せなかった | ZERO の受付は取り消さない。「レセコンの受付を取り消せませんでした」と示す（REQ-505 の4） |
+| レセコンの受付を取り消せなかった | ZERO の受付は取り消さない。「レセコンの受付を取り消せませんでした」と示す（REQ-505 の4）。レセコンの側で理由を除いて送り直すか、手で取り消して照会する（12.6） |
+| 削除がレセコンに拒まれ、その後に受付を取り消したい | `fixed_at_receipt` では `MedicalDataLive` から外れない（中途データはレセコンに残る）。レセコンの側で理由を除いて削除を送り直すか照会し、`deleted` にしてから取り消す（12.5） |
+| `appointment.manage` のない職員が、取消の送信を照会・送り直そうとした | 403。部品を呼ばず、台帳に書かず、拒否の記録だけ残す（12.6 の取消の権限の印） |
 | レセコンの受付は取り消せたが、ZERO の受付を取り消せなかった（その間に記録ができた） | 結果は `cancelled` で残し、受付は「レセコンの受付は取消済み」。以後の送信は 409 `receipt-visit-cancelled`。記録を片付けてから Reception の取消を行う |
 | `receipt_system` で受付を取り消した | ZERO の受付は取消。レセコンの側で取り消すよう示し、12.5 の記録まで一覧に出す。取り残しは照合（BL-6）でも見つかる |
 | 中途データがレセコンにある受付を取り消そうとした | 409 `medical-data-deletion-required`（先に削除） |
@@ -710,11 +726,11 @@ public sealed record ReceiptVisitCancellation(
 
 | 番号 | 確かめること |
 | --- | --- |
-| M3B-17 | 印：中途データを送った後に、記録の訂正・取消・2件目の記録の確定、処方の版の追加（所有者の接続で入れる）をそれぞれ行うと `changedAfterSubmission` の `parts` に出る。下書きの保存・破棄では出ない。送った明細の版の集まりが送った時点の `CurrentVersions` と一致する（不変条件）。**時計の見落とし**：訂正のトランザクションを送信のトランザクション1より先に始め（`now()` が早い）、送信のコミットの後に版を足しても印が出る（`requested_at` と時刻で比べる変異で落ちる）。来院の送信だけの受付では、処方の変化で印が出ない。`rejected` の送信には印が出ない |
-| M3B-18 | 12.5：「レセコンで直した」を記録すると印が消え、その後にさらに訂正すると印が戻る。印がない・削除が `rejected` でない送信への記録は 409。`note` の検査 |
-| M3B-19 | 削除：受理・警告つき受理・一部だけ登録の中途データを削除すると、削除の送信が台帳に増え、模擬の相手から消える。`unknown`・`conflict` などは 409。削除の照会（`deleted`・`still_present`）。同じ世代に2つ目の削除はできない（同時でも）。所有者の接続で、削除の送信が別の受付・別の世代・来院の送信を指す行、削除に `accepted` を書く行、中途データに `deleted` を書く行が拒まれる（NULL を当てた行も） |
+| M3B-17 | 印：中途データを送った後に、記録の訂正・取消・2件目の記録の確定、処方の版の追加（所有者の接続で入れる）をそれぞれ行うと `changedAfterSubmission` の `parts` に出る。下書きの保存・破棄では出ない。送った明細の版の集まりが送った時点の `CurrentVersions` と一致する（不変条件）。**時計の見落とし**：訂正のトランザクションを送信のトランザクション1より先に始め（`now()` が早い）、送信のコミットの後に版を足しても印が出る（`requested_at` と時刻で比べる変異で落ちる）。来院の送信だけの受付では、処方の変化で印が出ず、記録の訂正で印が出て、12.5 で消える。**記録の基準 R**：来院の後に訂正し、その後に中途データを送ると印が出ない（来院の送信の古い数と比べる変異で落ちる）。削除 → 新しい世代の受理で印が消える。記録をすべて取消すと、R が来院でも中途データでも印が出る。来院の送信が `rejected` の受付には印が出ない |
+| M3B-18 | 12.5：「レセコンで直した」を記録すると受付の印（記録・処方の両方）が消え、その後にさらに訂正すると、変わった部分だけ印が戻る。同じ R に2回記録すると、2回目の写しと比べる（最初の記録と比べる変異で落ちる）。R でない送信（来院の送信、前の世代）への記録は 409 `not-latest-submission`。印がない・削除が `rejected` でない送信への記録は 409。削除が `rejected` で記録した受付は、受付の取消で 409 `medical-data-deletion-required` のまま。`note` の検査 |
+| M3B-19 | 削除：受理・警告つき受理・一部だけ登録の中途データを削除すると、削除の送信が台帳に増え、模擬の相手から消える。`unknown`・`conflict` などは 409。削除の照会（`deleted`・`still_present`）。同じ世代に2つ目の削除はできない（同時でも）。削除が `rejected` の後に、模擬の相手で拒否の理由を除くと、削除の送り直しで `deleted` になる。所有者の接続で、削除の送信が別の受付・別の世代・来院の送信を指す行、削除に `accepted` を書く行、中途データに `deleted` を書く行が拒まれる。NULL を当てた行も：`target_kind` を NULL にした削除の行（別の受付の来院の送信を指す）、`target_submission_id` を NULL にした削除の行、来院・中途データの行に `target_*` を入れた行 |
 | M3B-20 | 新しい世代：削除の後に `replacesSubmissionId` で送ると、処方を読み直した明細で `generation` 2 が受理される。削除の前・`unknown` のときは 409 `replace-not-allowed`。`rejected` で中身が変わったときは新しい世代を作れ、中身が変わっていなければ 409。同じ世代の送り直しは中身が変われば 409 `source-changed-since-submission` で、模擬に届かない（確かめを外す変異で落ちる）。削除を受理と読んだが相手に残っている（模擬の故障の値）と、新しい世代の送る前の確かめが 409 `receipt-medical-data-exists`（削除済みの世代を除く変異で落ちる）。`previous_generation_id` の外部キーが、別の受付・2つ前の世代を指す行を拒む |
-| M3B-21 | 受付の取消（`zero`）：来院が受理された受付の Reception の取消は 409 `receipt-visit-cancellation-required` で何も書かない。取消の口で、模擬の相手の受付が取り消され、同じトランザクションで ZERO の受付が取消になり、予約が予約済みに戻る。相手が拒むと ZERO の受付は残り、取り消せなかったことが示される。`unknown` → 照会 → `NotFound` で ZERO の受付が取消になる。トランザクション1と2の間に下書きを作ると、結果は `cancelled`・受付は残り、以後の送信・中途データは 409 `receipt-visit-cancelled`。中途データがあれば 409 `medical-data-deletion-required`、送信中・不明なら 409 `billing-state-unsettled`（送信のトランザクション1の後、2の前に取り消しを試す順番の試験。口を外す変異で、受理の結果が取消の受付に書かれることを確かめる）。`appointment.manage` のない職員は 403 で部品が呼ばれない |
+| M3B-21 | 受付の取消（`zero`）：来院が受理された受付の Reception の取消は 409 `receipt-visit-cancellation-required` で何も書かない。取消の口で、模擬の相手の受付が取り消され、同じトランザクションで ZERO の受付が取消になり、予約が予約済みに戻る。相手が拒むと ZERO の受付は残り、取り消せなかったことが示される。`unknown` → 照会 → `NotFound` で ZERO の受付が取消になる。相手が拒んだ後に、模擬の相手で理由を除いて送り直すと取消になる。トランザクション1と2の間に下書きを作ると、結果は `cancelled`・受付は残り、以後の送信・中途データは 409 `receipt-visit-cancelled`。中途データがあれば 409 `medical-data-deletion-required`、送信中・不明なら 409 `billing-state-unsettled`（送信のトランザクション1の後、2の前に取り消しを試す順番の試験。口を外す変異で、受理の結果が取消の受付に書かれることを確かめる）。`appointment.manage` のない職員は 403 で部品が呼ばれない。**取消の権限の印**：`billing.operate` だけを持つ職員が、`unknown` の取消の送信を照会しても、`not_delivered` の取消の送信を送り直しても 403 で、部品が呼ばれず、ZERO の受付は取消にならず、拒否の記録が残る（照会・送り直しの入口で印を取らない変異で落ちる） |
 | M3B-22 | 受付の取消（`receipt_system`）：結び付けのある受付を Reception の取消で取り消せ、応答に `at_receipt_required` が出て、模擬の相手には何も届かない。12.5 の記録まで一覧に「レセコンで受付の取消が要る」が出る |
 | M3B-23 | `IEncounterReceiptCancellationCheck` の登録がなければ起動が止まる。Reception の取消の口と `CancelLockedAsync` が同じ試験を通る |
 | M3B-24 | 組C の C16・C17 |
@@ -733,8 +749,10 @@ public sealed record ReceiptVisitCancellation(
 - HZ-111：送った時点の写し（記録の数・処方と病名の版の集まり）と今の中身の比べで印を付ける（時計の前後に頼らない。12.3）。中身が変わった中途データを同じ世代で送り直さない（12.4）。削除してから新しい世代で送る。削除できないときは「レセコンで訂正が要る」と示し、直したことを記録できる（12.5）。試験 M3B-17〜20。「まだ確かめていないこと」から、送った後の訂正・取消の送り直し（BL-5）を外し、REQ-405 の後の通しの確かめ（12.8）と、病名の部分（BL-4b）を残す。
 - HZ-107：削除を受理と読んだのに相手に残っていても、新しい世代の送る前の確かめで止める（12.4。M3B-20）。
 - HZ-106・HZ-105：`zero` では、レセコンの受付を取り消せたトランザクションで ZERO の受付を取り消し、レセコンの受付が生きたまま ZERO の受付だけが取消になる形を作らない（12.6。M3B-21）。`receipt_system` の取り残しは示しと照合で見つける。
-- HZ-123（送った後に取消した受付で、レセコンに来院が残る）：12.6 の取消の口で閉じる（`zero`）。`receipt_system` は示しと 12.5 の記録、照合（BL-6）。
+- HZ-123（送った後に取消した受付で、レセコンに来院が残る）：12.6 の取消の口で閉じる（`zero`）。`receipt_system` は示しと 12.5 の記録、照合（BL-6）。対策の「送った後の受付は取り消せない」（409 `encounter-billing-submitted`）を「レセコンの受付を取り消してから取り消す」に差し替え、試験 `HZ111_H1_after_sending_a_voided_encounter_cannot_be_cancelled_and_stays_marked` を M3B-21 の試験に差し替える（12.8）。
+- HZ-105：「対策（#422）」の 409 `encounter-billing-submitted` を、`IEncounterReceiptCancellationCheck`（12.6）に置き換える。
+- 新しい危険事象の案：(a) 印が消えない・誤って付くことで印を見慣れる（12.3 の記録の基準 R で、普段の流れで消える形にした。M3B-17）。(b) `zero` の取消・削除が拒まれた後に受付を閉じられない（12.4・12.6 の送り直し・照会の道。M3B-19・21）。(c) ZERO の受付が「レセコンの受付は取消済み」のまま残り、記録を確定しても会計に届かない（12.6 の最後の形。画面の節で、受付一覧・診察画面に示すかを決める）。
 
 ### 12.12 画面
 
-画面設計担当（`ux-designer`）が `billing-link-m3-ui.md` に節を足す：印（どの部分が変わったか・最後に変わった時刻）、削除と新しい世代の送り直しの流れ（削除の前に「レセコンから中途データを消す」ことを確かめさせる）、「レセコンで訂正が要る」と直した記録、受付の取消のダイアログ（画面R3）の `zero`・`receipt_system` の分かれと 409 の示し。約束に当たる点：削除・取消の確かめの画面に、患者・受付・レセコンの受付（診療日・診療科）を出し、応答の `patientId`・`encounterId` を開いている受付と照らす（#224 の共通の仕組み）。
+画面設計担当（`ux-designer`）が `billing-link-m3-ui.md` に節を足す：印（どの部分が変わったか・最後に変わった時刻）、削除と新しい世代の送り直しの流れ（削除の前に「レセコンから中途データを消す」ことを確かめさせる）、「レセコンで訂正が要る」と直した記録、受付の取消のダイアログ（画面R3）の `zero`・`receipt_system` の分かれと 409 の示し。「レセコンで直した」の記録の履歴（職員・日時・どの送信か）を画面B に消さずに出す（セキュリティの推奨）。「レセコンの受付は取消済み」で残った受付（12.6 の最後の形）を、受付一覧に加えて診察画面・記録の確定の場面にも示すか。`visit_cancellation` の照会・送り直しは `appointment.manage` のない職員には出さない（12.6）。約束に当たる点：削除・取消の確かめの画面に、患者・受付・レセコンの受付（診療日・診療科）を出し、応答の `patientId`・`encounterId` を開いている受付と照らす（#224 の共通の仕組み）。

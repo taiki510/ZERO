@@ -160,6 +160,7 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
   ```
 
   取消した記録の版1・訂正の時刻も、最後の時刻には数える（送った後に確定し、その後取消した、も「変わった」）。下書きの保存・破棄は数えない（確定した内容が変わらないため）。時刻はどれも DB の `now()` で入れた値（REQ-320 の2）。BillingLink の判定（`requested_at < LastChangedAt` なら「送った後に変わった」）は BL-5 で作り、#422 は試験でつながることだけを確かめる（12.1）。
+  （BL-5 #431 で変更：「送った後に変わった」は時刻の前後でなく、送った時点の写し（確定した版と取消の行の数 `ChangeCount` など）と今の値の比べで決める。`LastChangedAt` は示すためだけに使う。`billing-link-m3.md` 12.2 の1・12.3 を正とする。）
 - 新しい口 `IEncounterRecordStateSource`（Reception が定め、Records が実装。受付一覧の印のため）：`Task<IReadOnlyDictionary<EncounterId, EncounterRecordState>> GetAsync(IReadOnlyCollection<EncounterId>, ct)`、`EncounterRecordState(bool HasLiveRecord, bool HasVoidedRecord)`。受付一覧は、`HasVoidedRecord && !HasLiveRecord` で状態が `examination_finished`・`awaiting_billing` の行に印を出す。登録がなければ起動を止める（印が出ないまま送信の 409 の理由が分からなくなるため。ADR-0023 の決定4）。起動時の確かめは、prescriptions.md 13節の11 の勧め（宿主か各モジュールの側に置く）に合わせて置く。
 - Records の公開の型を足す：`EncounterRecordState` は Reception に置く（口を定める側）。Records の新しい型は `internal`。
 
@@ -364,6 +365,8 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 | `accepted`・`in_examination`・`examination_finished` | なし | `cancelled` へ |
 | 同じ | あり | 409 `encounter-has-records` |
 | `awaiting_billing` | どれでも | 409 `encounter-billing-submitted`（BL-5 が、レセコンの側の受付の取消と合わせて扱う） |
+
+（BL-5 #431 で変更：`awaiting_billing` の 409 `encounter-billing-submitted` は、BillingLink が実装する口 `IEncounterReceiptCancellationCheck` の答えに置き換える。`billing-link-m3.md` 12.6 を正とする。）
 
 - 予約（`appointments.md` 6.4 の手順3）：予約が `fulfilled` で、最後の出来事の受付がこの受付なら、出来事 `encounter_cancelled` を足して `booked` に戻す（`fulfilled` → `booked` を出来事の種類と前後の状態の CHECK に足す）。`arrived` のときは今のまま。それ以外は今のまま不具合の印として通す。`appointments.md` 6.2 の不変条件（予約の「受診済み」は取り消していない受付が結び付いているときだけ）は、同じトランザクションで戻すので保たれる。
 - 記録の取消（6.3）と受付の取消は同じ受付の行をロックするので、「数えた後に生きている記録ができる」は起きない（今の 6.4 と同じ理由）。書き直し（6.4）は別の患者の受付に記録を作るので、取消す受付の数えには入らない。
