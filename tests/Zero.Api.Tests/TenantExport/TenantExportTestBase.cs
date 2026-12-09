@@ -34,7 +34,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// (6) 目録の項目名は 5.2節の例のまま（format・formatVersion・exportId・tenant・files[path,itemType,count,sha256]・auditArchive.chains）。
 /// 架空のデータだけを使う。
 /// </summary>
-public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLifetime
+public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IAsyncLifetime
 {
     /// <summary>取り込んだ管理者に運用者が設定するパスワード（架空）。</summary>
     protected const string OperatorPassword = "Kakuu-Pass-Import2026x";
@@ -332,6 +332,8 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         // #422（record-corrections.md 13節）：取消と下書きの破棄の表も書き出す。ファイル名は他の表と同じ形（推測）
         ("records.record_voiding", "records.record_voiding", "records/record_voiding.ndjson", []),
         ("records.record_draft_discard", "records.record_draft_discard", "records/record_draft_discard.ndjson", []),
+        // #447（tenant-export.md 15.4）：処方の6つの表。書き出さない列は OrdersExportCatalog に1つだけ置く
+        .. OrdersExportCatalog.Tables,
     ];
 
     /// <summary>
@@ -349,7 +351,8 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         var result = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var (table, _, _, notExported) in InScope)
         {
-            var drop = string.Concat(notExported.Where(c => c != "name_kana_key").Select(c => $" - '{c}'"));
+            // 書き出さないが取り込みで同じ値に入れ直す列（name_kana_key、処方の content_complete など。#447）は落とさずに比べる
+            var drop = string.Concat(notExported.Where(c => c != "name_kana_key" && !OrdersExportCatalog.RebuiltColumns.Contains(c)).Select(c => $" - '{c}'"));
             var rank = RenumberedOnImport.Contains(table) ? " || jsonb_build_object('id', row_number() OVER (ORDER BY t.id))" : "";
             var sql = $"SELECT ((to_jsonb(t) - 'tenant_id'{drop}){rank})::text AS j FROM {table} t WHERE t.tenant_id = @t ORDER BY 1";
             result[table] = await TextsAsync(db, sql, ("t", tenantId));
@@ -478,6 +481,10 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         // 受付：診察終了（p1。確定した記録）、会計待ち（p1 の同じ日の 2 件目）、診察終了（p3。基本情報が 1 版だけの患者の確定）、
         //      受付済み（p2）、取消（p2 の同じ日の 2 件目）、診察中（p4。下書きだけ）
         var eFinished1 = await CreateOkAsync(clerk, CreateBody(p1.Id, setup));
+        // #447（tenant-export.md 15.9 の1）：処方。マスタは埋め込みの目録のファイル（2026.12.2）を読み込む。診察終了の受付（p1）に確定した処方（時点ごとの量の行つき）、
+        // 診察中の受付（p4）に下書きの処方（記録の確定の前に作る。記録の確定の後の受付には処方を作れない）
+        var masters = await LoadCatalogMasterAsync(tenant, CatalogDrugVersion2);
+        await FinalizedPrescriptionAsync(physician, eFinished1, p1.Id, [], CatalogLine(masters, 1, CatalogDrugA, CatalogUniform("1.5")), CatalogLine(masters, 2, CatalogInsulin, CatalogPerTiming(("morning", "4"), ("noon", "6"), ("evening", "8")), days: "14"));
         var r1 = await WriteAndFinalizeAsync(setup, p1.Id, eFinished1, $"咳が続く\n夜に悪化　{marker}", "胸部に雑音なし", longText, "架空の計画");
         var eBilling = await CreateOkAsync(clerk, CreateBody(p1.Id, setup, department: diabetesId, visitKind: "return", sameDayReason: "別の診療科の受診（試験）"));
         var r2 = await WriteAndFinalizeAsync(setup, p1.Id, eBilling, "血糖の相談", "架空の所見", "架空の評価", "架空の計画");
@@ -491,6 +498,7 @@ public abstract class TenantExportTestBase : Records.RecordsTestBase, IAsyncLife
         Assert.Equal(HttpStatusCode.OK, (await StartAsync(physician, eExam, p4.Id)).StatusCode);
         var (r4, rev4) = await CreateDraftOkAsync(physician, eExam, p4.Id);
         await SaveOkAsync(physician, r4, p4.Id, eExam, rev4, $"下書きの途中 {marker}", "", "", "");
+        await DraftPrescriptionAsync(physician, eExam, p4.Id, CatalogLine(masters, 1, CatalogDrugA, CatalogUniform("1.5"), days: "28"));
 
         // #422（record-corrections.md 13節）：訂正した記録（r1 の版2）、破棄した訂正の下書き（r3 の版2の試み1）、取消した記録（r3）、
         // 取消から写した書き直しの下書き（p1 の受付。確定前）。取り込んだ先で取消が生きた記録として戻らないことを、元と比べる試験が確かめる

@@ -43,10 +43,11 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ["audit/chain_checkpoint.ndjson"] = ["chainKind", "chainSeq", "entryHash", "createdAt", "formatVersion"],
     });
 
-    /// <summary>会計連携の項目の種類（#433、tenant-export.md 14.4）を足す。表は <see cref="BillingLinkExportCatalog"/> に1つだけ置く。</summary>
+    /// <summary>会計連携の項目の種類（#433、tenant-export.md 14.4）と処方の項目の種類（#447、15.4）を足す。表は <see cref="BillingLinkExportCatalog"/>・<see cref="OrdersExportCatalog"/> に1つだけ置く。</summary>
     private static Dictionary<string, string[]> WithBillingLink(Dictionary<string, string[]> keys)
     {
         foreach (var (path, fields) in BillingLinkExportCatalog.Keys) keys.Add(path, fields);
+        foreach (var (path, fields) in OrdersExportCatalog.Keys) keys.Add(path, fields); // 処方とマスタの版の参照（#447、tenant-export.md 15.4）
         return keys;
     }
 
@@ -245,7 +246,8 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         var serialChecked = 0;
         foreach (var (table, _, file, _) in InScope.Where(t => t.Table is not "patients.patient_number_counter"))
         {
-            var key = table is "records.record_draft" or "records.record_voiding" or "records.record_draft_discard" ? "record_id" : table is "patients.identity_link_removal" ? "link_id" : table is "patients.registration_dismissed_candidate" ? "patient_id" : "id";
+            var key = table is "records.record_draft" or "records.record_voiding" or "records.record_draft_discard" ? "record_id" : table is "patients.identity_link_removal" ? "link_id" : table is "patients.registration_dismissed_candidate" ? "patient_id"
+                : table is "orders.prescription_line" or "orders.prescription_line_timing_dose" ? "content_id" : table is "orders.prescription_draft" ? "prescription_id" : "id"; // 処方の id の列のない表（#447）
             if (table is "reception.encounter_state" or "reception.patient_day" or "reception.appointment_state") continue;
             var otherKeys = await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", other.Id));
             var (uuids, serials) = (otherKeys.Where(k => Guid.TryParse(k, out _)).ToList(), otherKeys.Where(k => !Guid.TryParse(k, out _)).ToList());
