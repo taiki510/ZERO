@@ -254,3 +254,52 @@ internal sealed class CreateFromReceiptVisitCase : ITenantIsolationCase
         attendingPhysician = Guid.NewGuid(), visitKind = "first", identityConfirmed = true,
     };
 }
+
+// 送った後の訂正（#431、docs/specs/billing-link-m3.md 12.4〜12.6）。別の医療機関の送信・受付は、存在しない ID と同じ 404。
+// 分離そのものは BillingLink/Issue431AuthorizationAndLogTests.cs の M3B25_another_clinic_gets_404_… が実際に要求を送って確かめる。
+
+internal sealed class DeleteMedicalDataCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/billing-submissions/{submissionId}/deletions";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/billing-submissions/{b.ResourceIds["submission"]}/deletions", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/billing-submissions/{Guid.NewGuid()}/deletions", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter) => new { patientId = patient, encounterId = encounter, idempotencyKey = Guid.NewGuid() };
+}
+
+internal sealed class RecordManualResolutionCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/billing-manual-resolutions";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/billing-manual-resolutions", Body(b.ResourceIds["patient"], b.ResourceIds["submission"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/billing-manual-resolutions", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid submission) =>
+        new { patientId = patient, kind = "fixed_at_receipt", submissionId = submission, idempotencyKey = Guid.NewGuid() };
+}
+
+internal sealed class CancelReceiptVisitCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/receipt-visit-cancellations";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/receipt-visit-cancellations", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/receipt-visit-cancellations", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new { patientId = patient, reason = "架空の理由", idempotencyKey = Guid.NewGuid() };
+}
