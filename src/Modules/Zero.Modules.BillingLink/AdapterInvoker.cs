@@ -239,6 +239,38 @@ internal sealed class AdapterInvoker(IReceiptSystemAdapter adapter, BillingLinkO
         _ => new("unknown", null, null, null),
     };
 
+    // ---- 削除と受付の取消（billing-link-m3.md 12.4・12.6・12.7。#431） ----
+
+    public Task<AttemptOutcome> DeleteMedicalDataAsync(ReceiptMedicalDataDeletion deletion, long startedTimestamp, Guid attemptId) =>
+        InvokeAsync("delete", ct => adapter.DeleteMedicalDataAsync(deletion, ct), ReadDelete, startedTimestamp, deletion.SubmissionId.Value, attemptId);
+
+    public Task<AttemptOutcome> CancelVisitAsync(ReceiptVisitCancellation cancellation, long startedTimestamp, Guid attemptId) =>
+        InvokeAsync("cancel", ct => adapter.CancelVisitAsync(cancellation, ct), ReadCancel, startedTimestamp, cancellation.SubmissionId.Value, attemptId);
+
+    /// <summary>削除の戻り値（12.4 の表）。相手にない（NotFound）は削除済みと読む（送り直しの送る前の確かめが残りを数える）。</summary>
+    internal static AttemptOutcome ReadDelete(ReceiptMedicalDataDeleteOutcome? outcome) => outcome switch
+    {
+        ReceiptMedicalDataDeleteOutcome.Deleted or ReceiptMedicalDataDeleteOutcome.NotFound => new(Outcomes.Deleted, null, null, null),
+        ReceiptMedicalDataDeleteOutcome.Rejected { Code.Value: { } code } => new(Outcomes.Rejected, null, code, null),
+        ReceiptMedicalDataDeleteOutcome.AuthFailure a when CodeOk(a.Code) => new(Outcomes.AuthFailure, null, a.Code?.Value, null),
+        ReceiptMedicalDataDeleteOutcome.OtherTerminalInUse o when CodeOk(o.Code) => new(Outcomes.OtherTerminalInUse, null, o.Code?.Value, null),
+        ReceiptMedicalDataDeleteOutcome.NotDelivered => new(Outcomes.NotDelivered, null, null, null),
+        ReceiptMedicalDataDeleteOutcome.Unknown u when CodeOk(u.Code) && FromAdapter(u.Cause) => AttemptOutcome.Unknown(u.Cause, u.Code?.Value),
+        _ => AttemptOutcome.Unknown(UnknownCause.MalformedResponse),
+    };
+
+    /// <summary>受付の取消の戻り値（12.6 の表）。相手にない（NotFound）は取り消せたと読む。</summary>
+    internal static AttemptOutcome ReadCancel(ReceiptVisitCancelOutcome? outcome) => outcome switch
+    {
+        ReceiptVisitCancelOutcome.Cancelled or ReceiptVisitCancelOutcome.NotFound => new(Outcomes.Cancelled, null, null, null),
+        ReceiptVisitCancelOutcome.Rejected { Code.Value: { } code } => new(Outcomes.Rejected, null, code, null),
+        ReceiptVisitCancelOutcome.AuthFailure a when CodeOk(a.Code) => new(Outcomes.AuthFailure, null, a.Code?.Value, null),
+        ReceiptVisitCancelOutcome.OtherTerminalInUse o when CodeOk(o.Code) => new(Outcomes.OtherTerminalInUse, null, o.Code?.Value, null),
+        ReceiptVisitCancelOutcome.NotDelivered => new(Outcomes.NotDelivered, null, null, null),
+        ReceiptVisitCancelOutcome.Unknown u when CodeOk(u.Code) && FromAdapter(u.Cause) => AttemptOutcome.Unknown(u.Cause, u.Code?.Value),
+        _ => AttemptOutcome.Unknown(UnknownCause.MalformedResponse),
+    };
+
     /// <summary>照会の戻り値を台帳の値にする。</summary>
     internal static AttemptOutcome ReadInquiry(ReceiptInquiryOutcome? outcome) => outcome switch
     {

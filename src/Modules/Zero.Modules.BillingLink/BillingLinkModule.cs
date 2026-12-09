@@ -32,6 +32,7 @@ public static class BillingLinkModule
         "billing_link.patient_link", "billing_link.patient_link_current", "billing_link.submission", "billing_link.submission_attempt",
         "billing_link.submission_attempt_result", "billing_link.physician_link", "billing_link.department_link", "billing_link.visit_link", "billing_link.setting_change",
         "billing_link.receipt_visit_list_view", "billing_link.submission_drug_item", "billing_link.submission_drug_item_timing", "billing_link.awaiting_billing_mark",
+        "billing_link.manual_resolution",
     ];
 
     /// <summary>
@@ -46,6 +47,9 @@ public static class BillingLinkModule
             npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
             o => o.UseSnakeCaseNamingConvention());
         services.AddScoped<SubmissionLedger>();
+        services.AddScoped<EncounterLedgerReader>();
+        services.AddScoped<IEncounterReceiptCancellationCheck, ReceiptCancellationCheck>();
+        services.AddScoped<CorrectionOperations>();
         services.AddScoped<IEncounterBillingStatusSource>(sp => sp.GetRequiredService<SubmissionLedger>());
         services.AddScoped<AdapterInvoker>();
         services.AddScoped<BillingOperations>();
@@ -80,12 +84,19 @@ public static class BillingLinkModule
             .RequireOperation(Operation.BillingOperate);
         api.MapGet("/encounters/{encounterId}/billing-submissions", (EncounterId encounterId, BillingOperations ops, CancellationToken ct) => ops.GetLedgerAsync(encounterId, ct))
             .RequireOperation(Operation.BillingOperateView);
-        api.MapPost("/billing-submissions/{submissionId}/inquiries", (BillingSubmissionId submissionId, JsonElement body, BillingOperations ops, MedicalDataOperations medical, CancellationToken ct) => ops.InquireAsync(submissionId, body, medical, ct))
+        api.MapPost("/billing-submissions/{submissionId}/inquiries", (BillingSubmissionId submissionId, JsonElement body, BillingOperations ops, MedicalDataOperations medical, CorrectionOperations corrections, CancellationToken ct) => ops.InquireAsync(submissionId, body, medical, corrections, ct))
             .RequireOperation(Operation.BillingOperate);
-        api.MapPost("/billing-submissions/{submissionId}/resends", (BillingSubmissionId submissionId, JsonElement body, BillingOperations ops, MedicalDataOperations medical, CancellationToken ct) => ops.ResendAsync(submissionId, body, medical, ct))
+        api.MapPost("/billing-submissions/{submissionId}/resends", (BillingSubmissionId submissionId, JsonElement body, BillingOperations ops, MedicalDataOperations medical, CorrectionOperations corrections, CancellationToken ct) => ops.ResendAsync(submissionId, body, medical, corrections, ct))
             .RequireOperation(Operation.BillingOperate);
         // 中途データ（billing-medical-data.md 6.1・6.6。#430）。権限は来院の送信と同じ（新しい操作を足さない）。
         api.MapPost("/encounters/{encounterId}/medical-data-submissions", (EncounterId encounterId, JsonElement body, MedicalDataOperations ops, CancellationToken ct) => ops.SubmitAsync(encounterId, body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        // 送った後の訂正（billing-link-m3.md 12.4〜12.6。#431）。レセコンの受付の取消の appointment.manage は、口の中で取消の権限の印として確かめる。
+        api.MapPost("/billing-submissions/{submissionId}/deletions", (BillingSubmissionId submissionId, JsonElement body, CorrectionOperations ops, CancellationToken ct) => ops.DeleteAsync(submissionId, body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        api.MapPost("/encounters/{encounterId}/billing-manual-resolutions", (EncounterId encounterId, JsonElement body, CorrectionOperations ops, CancellationToken ct) => ops.ResolveAsync(encounterId, body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        api.MapPost("/encounters/{encounterId}/receipt-visit-cancellations", (EncounterId encounterId, JsonElement body, CorrectionOperations ops, CancellationToken ct) => ops.CancelReceiptVisitAsync(encounterId, body, ct))
             .RequireOperation(Operation.BillingOperate);
         api.MapGet("/encounters/{encounterId}/medical-data-preview", (EncounterId encounterId, MedicalDataOperations ops, CancellationToken ct) => ops.PreviewAsync(encounterId, ct))
             .RequireOperation(Operation.BillingOperateView);

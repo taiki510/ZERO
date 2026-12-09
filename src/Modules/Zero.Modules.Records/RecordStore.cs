@@ -145,23 +145,38 @@ internal sealed class RecordStore(RecordsDbContext db, IUnitOfWork unitOfWork, I
     /// 受付の医師の記録の事実（visit-flow.md 4.2節、record-corrections.md 4.2）：取消していない確定した記録の件数と、版1の確定・訂正の確定・取消の最後の時刻。
     /// 取消した記録の版の時刻も最後の時刻に数える。時刻はどれも DB の now() で入れた値。
     /// </summary>
-    public async Task<EncounterRecordFacts> GetAsync(EncounterId encounter, CancellationToken cancellationToken)
+    public async Task<EncounterRecordFacts> GetAsync(EncounterId encounter, CancellationToken cancellationToken) =>
+        (await GetManyAsync([encounter], cancellationToken))[encounter];
+
+    /// <summary>受付の集まりの記録の事実（<see cref="GetAsync(EncounterId, CancellationToken)"/> と同じ決まり。記録のない受付は値0）。</summary>
+    public async Task<IReadOnlyDictionary<EncounterId, EncounterRecordFacts>> GetManyAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(encounters);
         await unitOfWork.BeginAsync(cancellationToken);
+        var ids = encounters.Distinct().Select(e => (EncounterId?)e).ToList();
         var versions = await (from r in db.Records.AsNoTracking()
                               join v in db.Versions.AsNoTracking() on r.Id equals v.RecordId
-                              where r.EncounterId == encounter && r.RecordType == RecordCodes.PhysicianSoap
-                              select new { v.RecordId, v.VersionNumber, v.FinalizedAt }).ToListAsync(cancellationToken);
+                              where ids.Contains(r.EncounterId) && r.RecordType == RecordCodes.PhysicianSoap
+                              select new { r.EncounterId, v.RecordId, v.VersionNumber, v.FinalizedAt }).ToListAsync(cancellationToken);
         var voidings = await (from r in db.Records.AsNoTracking()
                               join x in db.Voidings.AsNoTracking() on r.Id equals x.RecordId
-                              where r.EncounterId == encounter && r.RecordType == RecordCodes.PhysicianSoap
-                              select new { x.RecordId, x.VoidedAt }).ToListAsync(cancellationToken);
-        var voided = voidings.Select(x => x.RecordId).ToHashSet();
-        return new EncounterRecordFacts(
-            versions.Select(v => v.RecordId).Distinct().Count(id => !voided.Contains(id)),
-            versions.Where(v => v.VersionNumber == 1).Select(v => (DateTimeOffset?)v.FinalizedAt).Max(),
-            versions.Where(v => v.VersionNumber > 1).Select(v => (DateTimeOffset?)v.FinalizedAt).Max(),
-            voidings.Select(x => (DateTimeOffset?)x.VoidedAt).Max());
+                              where ids.Contains(r.EncounterId) && r.RecordType == RecordCodes.PhysicianSoap
+                              select new { r.EncounterId, x.RecordId, x.VoidedAt }).ToListAsync(cancellationToken);
+        var result = new Dictionary<EncounterId, EncounterRecordFacts>();
+        foreach (var id in ids)
+        {
+            var mine = versions.Where(v => v.EncounterId == id).ToList();
+            var myVoidings = voidings.Where(x => x.EncounterId == id).ToList();
+            var voided = myVoidings.Select(x => x.RecordId).ToHashSet();
+            result[id!.Value] = new EncounterRecordFacts(
+                mine.Select(v => v.RecordId).Distinct().Count(rid => !voided.Contains(rid)),
+                mine.Where(v => v.VersionNumber == 1).Select(v => (DateTimeOffset?)v.FinalizedAt).Max(),
+                mine.Where(v => v.VersionNumber > 1).Select(v => (DateTimeOffset?)v.FinalizedAt).Max(),
+                myVoidings.Select(x => (DateTimeOffset?)x.VoidedAt).Max(),
+                mine.Count + myVoidings.Count);
+        }
+
+        return result;
     }
 
     /// <summary>受付ごとの記録の状態（受付一覧の「記録はすべて取消」の印。record-corrections.md 4.2・7.5）。記録のない受付は返さない。</summary>

@@ -1,0 +1,290 @@
+using Npgsql;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
+using Zero.Modules.Orders;
+using Zero.Modules.Reception;
+using Zero.Modules.Records;
+
+namespace Zero.Modules.BillingLink;
+
+/// <summary>受付の送信の1行と、その最後の試行（docs/specs/billing-link-m3.md 12節の判定に使う）。</summary>
+internal sealed record SnapSubmission(
+    Guid Id, string Kind, int Generation, int? RecordChangeCount, DateTimeOffset RequestedAt, Guid? TargetId, Guid IdempotencyKey,
+    string? LastMode, string? LastOutcome, DateTimeOffset? LastStartedAt, bool EverCancelled, IReadOnlyList<Guid> DrugVersions);
+
+/// <summary>「レセコンで直した」の記録（12.5）。</summary>
+internal sealed record SnapResolution(Guid Id, string Kind, Guid? SubmissionId, long Seq, int? RecordChangeCount, IReadOnlyList<Guid>? PrescriptionVersions, Guid IdempotencyKey);
+
+/// <summary>
+/// 受付ごとの台帳の写し（読むだけ。ロックを取らない）。印（12.3）、受付の取消の答え（12.6）、削除・取消の状態（12.4・12.6）をここで決める。
+/// 受付一覧・画面B・各操作の確かめが同じ決め方を使う（食い違わない）。
+/// </summary>
+internal sealed class EncounterLedger
+{
+    public required EncounterId Encounter { get; init; }
+
+    public required IReadOnlyList<SnapSubmission> Submissions { get; init; }
+
+    public required string? LinkOwner { get; init; }
+
+    public required Guid? LinkId { get; init; }
+
+    public required IReadOnlyList<SnapResolution> Resolutions { get; init; }
+
+    public required DateTimeOffset Now { get; init; }
+
+    public required TimeSpan Deadline { get; init; }
+
+    public SnapSubmission? Visit => Submissions.FirstOrDefault(s => s.Kind == SubmissionKinds.VisitRegistration && s.Generation == 1);
+
+    public IEnumerable<SnapSubmission> MedicalDataGenerations => Submissions.Where(s => s.Kind == SubmissionKinds.MedicalData).OrderBy(s => s.Generation);
+
+    /// <summary>中途データの最大の世代（なければ null）。</summary>
+    public SnapSubmission? LatestMedicalData => MedicalDataGenerations.LastOrDefault();
+
+    public SnapSubmission? Cancellation => Submissions.FirstOrDefault(s => s.Kind == SubmissionKinds.VisitCancellation);
+
+    public SnapSubmission? DeletionOf(Guid medicalData) => Submissions.FirstOrDefault(s => s.Kind == SubmissionKinds.MedicalDataDeletion && s.TargetId == medicalData);
+
+    /// <summary>最後の試行の状態：none（試行なし）・sending（結果なし・期限の中）・unknown（結果なし・期限の後か unknown）・結果の符号。</summary>
+    public string StateOf(SnapSubmission submission)
+    {
+        if (submission.LastMode is null)
+        {
+            return "none";
+        }
+
+        if (submission.LastOutcome is null)
+        {
+            return submission.LastStartedAt is { } started && Now < started + Deadline ? "sending" : Outcomes.Unknown;
+        }
+
+        return submission.LastOutcome;
+    }
+
+    /// <summary>来院の送信 V がレセコンに中身がある・ありうる（12.3 の1）。receipt_system には V がないので、結び付けがあることで読む（推測 (8)）。</summary>
+    public bool VisitPresentAtReceipt => Visit is { } v
+        ? StateOf(v) is Outcomes.Accepted or Outcomes.AcceptedWithWarning or Outcomes.Found or Outcomes.Unknown or "sending"
+        : LinkOwner == Owners.ReceiptSystem;
+
+    /// <summary>zero のレセコンの受付の取消の結果に cancelled があった（レセコンの受付はない）。</summary>
+    public bool ReceiptVisitCancelled => Cancellation?.EverCancelled == true;
+
+    /// <summary>中途データの送信がレセコンに中身がある・ありうる状態か。</summary>
+    public bool MedicalDataPresent(SnapSubmission md) =>
+        StateOf(md) is Outcomes.Accepted or Outcomes.AcceptedWithWarning or Outcomes.Found or Outcomes.Partial or Outcomes.Unknown or "sending";
+
+    /// <summary>削除の状態（12.4）。削除がなければ null。</summary>
+    public string? DeletionStatus(SnapSubmission md) => DeletionOf(md.Id) is { } d ? StatusOfFollowUp(d, "deleting") : null;
+
+    /// <summary>取消の送信の状態（12.6）。なければ null。</summary>
+    public string? CancellationStatus => Cancellation is { } c ? StatusOfFollowUp(c, "cancelling") : null;
+
+    private string StatusOfFollowUp(SnapSubmission submission, string inFlight) => StateOf(submission) switch
+    {
+        "sending" or "none" => inFlight,
+        var state => state,
+    };
+
+    /// <summary>レセコンに ZERO の中途データがある・ありうる（最大の世代で、削除が deleted でない。12.6 の MedicalDataLive）。</summary>
+    public bool MedicalDataLive => LatestMedicalData is { } md && MedicalDataPresent(md) && DeletionStatus(md) != Outcomes.Deleted;
+
+    /// <summary>記録の基準の送信 R（12.3 の2）：中途データがあればその最大の世代（状態を問わない）、なければ来院の送信。</summary>
+    public SnapSubmission? RecordBasis => LatestMedicalData ?? Visit;
+
+    /// <summary>処方・病名の基準 M（12.3 の1）。</summary>
+    public SnapSubmission? PrescriptionBasis => LatestMedicalData is { } md && MedicalDataPresent(md) && DeletionStatus(md) != Outcomes.Deleted ? md : null;
+
+    /// <summary>R に当てた最後の「レセコンで直した」（seq が最大。12.5）。</summary>
+    public SnapResolution? LatestResolutionOn(Guid submission) =>
+        Resolutions.Where(r => r.Kind == ManualResolutionKinds.FixedAtReceipt && r.SubmissionId == submission).MaxBy(r => r.Seq);
+
+    /// <summary>
+    /// 送った後に変わった印（12.3）。<paramref name="status"/> は受付の状態（取消の受付には出さない）。
+    /// </summary>
+    public BillingChangedAfterSubmission? ChangedAfterSubmission(EncounterStatus status, EncounterRecordFacts records, EncounterPrescriptionFacts prescriptions)
+    {
+        if (status == EncounterStatus.Cancelled || !VisitPresentAtReceipt || ReceiptVisitCancelled || RecordBasis is not { } basis)
+        {
+            return null;
+        }
+
+        var resolution = LatestResolutionOn(basis.Id);
+        var parts = new List<string>();
+        if ((resolution?.RecordChangeCount ?? basis.RecordChangeCount) is int count)
+        {
+            if (records.ChangeCount != count)
+            {
+                parts.Add("records");
+            }
+        }
+        else if (records.LastChangedAt is { } changed && changed > basis.RequestedAt)
+        {
+            parts.Add("records"); // BL-5 より前の行（写しがない。架空のデータだけ）は当初の案の時刻で比べる
+        }
+
+        if (PrescriptionBasis is { } md)
+        {
+            var sent = (resolution?.PrescriptionVersions ?? md.DrugVersions).ToHashSet();
+            if (!sent.SetEquals(prescriptions.CurrentVersions.Select(v => v.Value)))
+            {
+                parts.Add("prescriptions");
+            }
+        }
+
+        if (parts.Count == 0)
+        {
+            return null;
+        }
+
+        var last = new[] { records.LastChangedAt, prescriptions.LastFinalizedAt }.Max();
+        return new BillingChangedAfterSubmission(parts, last);
+    }
+
+    /// <summary>受付の取消の答え（12.6 の表。先のものを返す）。</summary>
+    public EncounterReceiptCancellationAnswer CancellationAnswer()
+    {
+        var visitState = Visit is { } v ? StateOf(v) : null;
+        var cancellationState = Cancellation is { } c ? StateOf(c) : null;
+        if (visitState is Outcomes.Unknown or "sending" || cancellationState is Outcomes.Unknown or "sending")
+        {
+            return EncounterReceiptCancellationAnswer.Unsettled;
+        }
+
+        if (MedicalDataLive)
+        {
+            return EncounterReceiptCancellationAnswer.MedicalDataLive;
+        }
+
+        if (LinkOwner == Owners.Zero && !ReceiptVisitCancelled)
+        {
+            return EncounterReceiptCancellationAnswer.ZeroOwnedLive;
+        }
+
+        if (LinkOwner is null && visitState == Outcomes.FoundDifferent)
+        {
+            return EncounterReceiptCancellationAnswer.ReceiptVisitConflict;
+        }
+
+        return LinkOwner == Owners.ReceiptSystem ? EncounterReceiptCancellationAnswer.ReceiptSystemOwned : EncounterReceiptCancellationAnswer.None;
+    }
+
+    /// <summary>
+    /// レセコンの側の受付の取消の示し。取消の受付で、レセコンの側で受付の取消が要る（receipt_system の結び付けがあり、「レセコンで取り消した」の記録がない）なら
+    /// "at_receipt_required"。ZERO が送った取消が cancelled なのに ZERO の受付が取消でない（12.6 の最後の形）なら "cancelled_at_receipt"。
+    /// </summary>
+    public string? ReceiptVisitCancellationNotice(EncounterStatus status)
+    {
+        if (status == EncounterStatus.Cancelled)
+        {
+            return LinkOwner == Owners.ReceiptSystem && !Resolutions.Any(r => r.Kind == ManualResolutionKinds.ReceiptVisitCancelledAtReceipt)
+                ? "at_receipt_required"
+                : null;
+        }
+
+        return ReceiptVisitCancelled ? "cancelled_at_receipt" : null;
+    }
+}
+
+/// <summary>「レセコンで直した」の種類（12.5）。</summary>
+internal static class ManualResolutionKinds
+{
+    public const string FixedAtReceipt = "fixed_at_receipt";
+    public const string ReceiptVisitCancelledAtReceipt = "receipt_visit_cancelled_at_receipt";
+}
+
+/// <summary>受付の集まりの台帳の写しを読む（1回の照会ずつ。受付ごとに往復しない）。作業の単位のトランザクションの中で呼ぶ。</summary>
+internal sealed class EncounterLedgerReader(IUnitOfWork unitOfWork, ITenantContext tenant, BillingLinkOptions options)
+{
+    private async Task<NpgsqlCommand> CommandAsync(string sql, CancellationToken ct)
+    {
+        await unitOfWork.BeginAsync(ct);
+        // CA2100 抑制の理由：sql はこのクラスの定数だけ。値はパラメータで渡す。
+#pragma warning disable CA2100
+        var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+#pragma warning restore CA2100
+        command.Parameters.AddWithValue("t", tenant.Required.Value);
+        return command;
+    }
+
+    public async Task<EncounterLedger> ReadAsync(EncounterId encounter, CancellationToken ct) => (await ReadAsync([encounter], ct))[encounter];
+
+    public async Task<IReadOnlyDictionary<EncounterId, EncounterLedger>> ReadAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken ct)
+    {
+        var ids = encounters.Distinct().Select(e => e.Value).ToArray();
+        var submissions = new List<(Guid Encounter, SnapSubmission Row)>();
+        DateTimeOffset now;
+        await using (var command = await CommandAsync("""
+            SELECT s.encounter_id, s.id, s.kind, s.generation, s.record_change_count, s.requested_at, s.target_submission_id, s.idempotency_key,
+                   a.mode, r.outcome, a.started_at,
+                   EXISTS (SELECT 1 FROM billing_link.submission_attempt aa JOIN billing_link.submission_attempt_result rr ON rr.tenant_id = aa.tenant_id AND rr.attempt_id = aa.id
+                           WHERE aa.tenant_id = @t AND aa.submission_id = s.id AND rr.outcome = 'cancelled'),
+                   (SELECT coalesce(array_agg(DISTINCT i.prescription_version_id), '{}') FROM billing_link.submission_drug_item i WHERE i.tenant_id = @t AND i.submission_id = s.id),
+                   now()
+            FROM billing_link.submission s
+            LEFT JOIN LATERAL (SELECT a.id, a.mode, a.started_at FROM billing_link.submission_attempt a
+                               WHERE a.tenant_id = @t AND a.submission_id = s.id ORDER BY a.attempt_number DESC LIMIT 1) a ON true
+            LEFT JOIN billing_link.submission_attempt_result r ON r.tenant_id = @t AND r.attempt_id = a.id
+            WHERE s.tenant_id = @t AND s.encounter_id = ANY(@e)
+            UNION ALL
+            SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, now()
+            """, ct))
+        {
+            command.Parameters.AddWithValue("e", ids);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            now = default;
+            while (await reader.ReadAsync(ct))
+            {
+                now = reader.GetFieldValue<DateTimeOffset>(13);
+                if (reader.IsDBNull(0))
+                {
+                    continue;
+                }
+
+                submissions.Add((reader.GetGuid(0), new SnapSubmission(
+                    reader.GetGuid(1), reader.GetString(2), reader.GetInt32(3), reader.IsDBNull(4) ? null : reader.GetInt32(4), reader.GetFieldValue<DateTimeOffset>(5),
+                    reader.IsDBNull(6) ? null : reader.GetGuid(6), reader.GetGuid(7), reader.IsDBNull(8) ? null : reader.GetString(8),
+                    reader.IsDBNull(9) ? null : reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10), reader.GetBoolean(11),
+                    reader.GetFieldValue<Guid[]>(12))));
+            }
+        }
+
+        var links = new Dictionary<Guid, (Guid Id, string Owner)>();
+        await using (var command = await CommandAsync("SELECT encounter_id, id, owner FROM billing_link.visit_link WHERE tenant_id = @t AND encounter_id = ANY(@e)", ct))
+        {
+            command.Parameters.AddWithValue("e", ids);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                links[reader.GetGuid(0)] = (reader.GetGuid(1), reader.GetString(2));
+            }
+        }
+
+        var resolutions = new List<(Guid Encounter, SnapResolution Row)>();
+        await using (var command = await CommandAsync("""
+            SELECT encounter_id, id, kind, submission_id, seq, record_change_count, prescription_versions, idempotency_key
+            FROM billing_link.manual_resolution WHERE tenant_id = @t AND encounter_id = ANY(@e) ORDER BY seq
+            """, ct))
+        {
+            command.Parameters.AddWithValue("e", ids);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                resolutions.Add((reader.GetGuid(0), new SnapResolution(reader.GetGuid(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetGuid(3), reader.GetInt64(4),
+                    reader.IsDBNull(5) ? null : reader.GetInt32(5), reader.IsDBNull(6) ? null : reader.GetFieldValue<Guid[]>(6), reader.GetGuid(7))));
+            }
+        }
+
+        return ids.ToDictionary(EncounterId.From, id => new EncounterLedger
+        {
+            Encounter = EncounterId.From(id),
+            Submissions = submissions.Where(x => x.Encounter == id).Select(x => x.Row).ToList(),
+            LinkOwner = links.TryGetValue(id, out var l) ? l.Owner : null,
+            LinkId = links.TryGetValue(id, out var l2) ? l2.Id : null,
+            Resolutions = resolutions.Where(x => x.Encounter == id).Select(x => x.Row).ToList(),
+            Now = now,
+            Deadline = options.AttemptDeadline,
+        });
+    }
+}

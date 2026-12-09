@@ -11,7 +11,11 @@ namespace Zero.Modules.BillingLink;
 /// <summary>中途データの送信の行（billing-medical-data.md 4.1）。<paramref name="Visit"/> は結び付けたレセコンの受付（visit_link の識別子）。</summary>
 internal sealed record MedicalSubmission(
     BillingSubmissionId Id, EncounterId Encounter, PatientId Patient, Guid IdempotencyKey, ExternalPatientNumber Number, DateOnly ServiceDate,
-    ReceiptDepartmentCode Department, ReceiptPhysicianCode Physician, Guid VisitLinkId, ExternalVisitRef Visit, string Owner);
+    ReceiptDepartmentCode Department, ReceiptPhysicianCode Physician, Guid VisitLinkId, ExternalVisitRef Visit, string Owner)
+{
+    /// <summary>世代（1 から。新しい世代の送り直しで増える。billing-link-m3.md 12.4）。</summary>
+    public int Generation { get; init; } = 1;
+}
 
 /// <summary>送る明細の行（元の処方の版と行、院内・院外を添える）。</summary>
 internal sealed record MedicalDrugRow(MedicalDataDrugItem Item, PrescriptionId Prescription, PrescriptionVersionId Version, int LineNo, string Dispensing, IReadOnlyList<string> Conversions);
@@ -27,7 +31,7 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
 {
     private const string Columns = """
         s.id, s.encounter_id, s.patient_id, s.idempotency_key, s.external_patient_number, s.service_date, s.department_code, s.physician_code,
-        s.visit_link_id, v.external_visit_ref, s.owner
+        s.visit_link_id, v.external_visit_ref, s.owner, s.generation
         """;
 
     private const string From = """
@@ -45,9 +49,19 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
         return command;
     }
 
-    /// <summary>受付の中途データの送信（generation 1）。</summary>
-    public Task<MedicalSubmission?> FindByEncounterAsync(EncounterId encounter, CancellationToken ct) =>
-        ReadAsync($"SELECT {Columns} {From} WHERE s.tenant_id = @t AND s.encounter_id = @x AND s.kind = 'medical_data' AND s.generation = 1", encounter.Value, ct);
+    /// <summary>受付の中途データの最大の世代の送信（billing-link-m3.md 12.4）。</summary>
+    public Task<MedicalSubmission?> FindLatestByEncounterAsync(EncounterId encounter, CancellationToken ct) =>
+        ReadAsync($"SELECT {Columns} {From} WHERE s.tenant_id = @t AND s.encounter_id = @x AND s.kind = 'medical_data' ORDER BY s.generation DESC LIMIT 1", encounter.Value, ct);
+
+    /// <summary>受付の中途データの送信のうち、冪等キーが <paramref name="key"/> のもの（どの世代でも）。</summary>
+    public async Task<MedicalSubmission?> FindByKeyAsync(EncounterId encounter, Guid key, CancellationToken ct)
+    {
+        await using var command = await CommandAsync(
+            "SELECT id FROM billing_link.submission WHERE tenant_id = @t AND encounter_id = @e AND kind = 'medical_data' AND idempotency_key = @k", ct);
+        command.Parameters.AddWithValue("e", encounter.Value);
+        command.Parameters.AddWithValue("k", key);
+        return await command.ExecuteScalarAsync(ct) is Guid id ? await FindAsync(BillingSubmissionId.From(id), ct) : null;
+    }
 
     public Task<MedicalSubmission?> FindAsync(BillingSubmissionId id, CancellationToken ct) =>
         ReadAsync($"SELECT {Columns} {From} WHERE s.tenant_id = @t AND s.id = @x AND s.kind = 'medical_data'", id.Value, ct);
@@ -72,7 +86,7 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
 
         return new MedicalSubmission(
             BillingSubmissionId.From(reader.GetGuid(0)), EncounterId.From(reader.GetGuid(1)), PatientId.From(reader.GetGuid(2)), reader.GetGuid(3), number,
-            reader.GetFieldValue<DateOnly>(5), department, physician, reader.GetGuid(8), visit, reader.GetString(10));
+            reader.GetFieldValue<DateOnly>(5), department, physician, reader.GetGuid(8), visit, reader.GetString(10)) { Generation = reader.GetInt32(11) };
     }
 
     /// <summary>同じ冪等キーの送信が、別の受付か同じ受付の別の種類の送信にあるか。</summary>
@@ -117,6 +131,12 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
             WHERE r.tenant_id = @t AND r.submission_kind = 'medical_data' AND r.external_data_ref IS NOT NULL
               AND r.outcome IN ('accepted','accepted_with_warning','found','partial')
               AND (@x::uuid IS NULL OR a.submission_id <> @x::uuid)
+              -- 削除済み（削除の送信の結果が deleted）の世代の識別子は除かない＝相手に残っていれば数える（二重に送らない。billing-link-m3.md 12.4。HZ-107）
+              AND NOT EXISTS (
+                SELECT 1 FROM billing_link.submission d
+                JOIN billing_link.submission_attempt da ON da.tenant_id = d.tenant_id AND da.submission_id = d.id
+                JOIN billing_link.submission_attempt_result dr ON dr.tenant_id = da.tenant_id AND dr.attempt_id = da.id
+                WHERE d.tenant_id = @t AND d.kind = 'medical_data_deletion' AND d.target_submission_id = a.submission_id AND dr.outcome = 'deleted')
             """, ct);
         command.Parameters.Add(new NpgsqlParameter("x", NpgsqlDbType.Uuid) { Value = except is { } e ? e.Value : DBNull.Value });
         var refs = new HashSet<string>(StringComparer.Ordinal);
@@ -152,17 +172,17 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
     public async Task<TenantId> InsertAsync(
         BillingSubmissionId id, EncounterId encounter, PatientId patient, Guid idempotencyKey, StaffId requestedBy, VisitLink link,
         StaffId attendingPhysician, ReceiptPhysicianCode physician, Guid physicianLinkId, Guid departmentLinkId, DepartmentId departmentId, string visitKind,
-        int finalizedRecordCount, IReadOnlyList<MedicalDrugRow> drugs, CancellationToken ct)
+        int finalizedRecordCount, IReadOnlyList<MedicalDrugRow> drugs, int generation, BillingSubmissionId? previousGeneration, int recordChangeCount, CancellationToken ct)
     {
         TenantId rowTenant;
         await using (var command = await CommandAsync("""
             INSERT INTO billing_link.submission
               (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, patient_link_id,
                external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
-               visit_time, physician_link_id, department_link_id, department_id, owner, visit_link_id, drug_item_count, disease_item_count)
-            VALUES (@id, @t, @e, @p, 'medical_data', 1, @k, @by,
+               visit_time, physician_link_id, department_link_id, department_id, owner, visit_link_id, drug_item_count, disease_item_count, previous_generation_id, record_change_count)
+            VALUES (@id, @t, @e, @p, 'medical_data', @gen, @k, @by,
                     (SELECT patient_link_id FROM billing_link.visit_link WHERE tenant_id = @t AND id = @vl), @n, @d, @c, @phys, @pcode, @vk, @count,
-                    NULL, @phlink, @dlink, @dept, @owner, @vl, @drugs, 0)
+                    NULL, @phlink, @dlink, @dept, @owner, @vl, @drugs, 0, @prev, @changes)
             RETURNING tenant_id
             """, ct))
         {
@@ -184,6 +204,9 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
             command.Parameters.AddWithValue("owner", link.Owner);
             command.Parameters.AddWithValue("vl", link.Id);
             command.Parameters.AddWithValue("drugs", drugs.Count);
+            command.Parameters.AddWithValue("gen", generation);
+            command.Parameters.Add(new NpgsqlParameter("prev", NpgsqlDbType.Uuid) { Value = previousGeneration is { } prev ? prev.Value : DBNull.Value });
+            command.Parameters.AddWithValue("changes", recordChangeCount); // 送った時点の記録の数の写し（受付のロックの後に読んだ値。12.3）
             rowTenant = TenantId.From((Guid)(await command.ExecuteScalarAsync(ct))!);
         }
 

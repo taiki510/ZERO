@@ -383,6 +383,11 @@ internal static class ReceptionEndpoints
         warningCode = view.WarningCode,
         partialRegistered = view.PartialRegistered,
         medicalData = view.MedicalData is { } md ? MedicalDataJson(md) : null,
+
+        // 送った後に変わった印と、レセコンの側の受付の取消の示し（billing-link-m3.md 12.3・12.6。#431）。
+        changedAfterSubmission = view.ChangedAfterSubmission is { } changed ? new { parts = changed.Parts, lastChangedAt = changed.LastChangedAt } : null,
+        receiptVisitCancellation = view.ReceiptVisitCancellation,
+        visitCancellation = view.VisitCancellation,
     };
 
     private static object MedicalDataJson(BillingLinkStatusView view) => new
@@ -395,6 +400,7 @@ internal static class ReceptionEndpoints
         warningCode = view.WarningCode,
         partialRegistered = view.PartialRegistered,
         awaitingBillingMark = view.AwaitingBillingMark,
+        deletion = view.Deletion,
     };
 
     private static string StatusCode(BillingLinkStatus status) => status switch
@@ -502,7 +508,7 @@ internal static class ReceptionEndpoints
     /// 登録されたすべての実装（記録の Records、処方の Orders。docs/specs/prescriptions.md 4.2節）に聞き、どれかが「ある」なら true。
     /// 下書き・破棄した処方も「ある」に数える（prescriptions.md 13節の10：取り消すと処方の行が取消の受付に残るため）。
     /// </summary>
-    private static async Task<bool> HasAnyRecordAsync(IEnumerable<IEncounterRecordPresence> sources, EncounterId encounter, CancellationToken ct)
+    internal static async Task<bool> HasAnyRecordAsync(IEnumerable<IEncounterRecordPresence> sources, EncounterId encounter, CancellationToken ct)
     {
         foreach (var source in sources)
         {
@@ -516,8 +522,8 @@ internal static class ReceptionEndpoints
     }
 
     private static async Task<IResult> CancelAsync(
-        EncounterId encounterId, JsonElement body, EncounterStore store, [FromServices] IEnumerable<IEncounterRecordPresence> records, IUnitOfWork unitOfWork,
-        IAuditRecorder recorder, CancellationToken ct)
+        EncounterId encounterId, JsonElement body, EncounterStore store, [FromServices] IEnumerable<IEncounterRecordPresence> records,
+        IEncounterReceiptCancellationCheck receipt, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         // 受付の行をロックしてから記録の有無を確かめる（記録の作成も同じ行をロックするので、取消と記録の作成が同時に来ても1件ずつ。6.4節）。
         var locked = await store.LockRowsAsync(encounterId, ct);
@@ -559,11 +565,13 @@ internal static class ReceptionEndpoints
                 : Problem(StatusCodes.Status409Conflict, "encounter-already-cancelled", "この受付は既に取り消されています");
         }
 
-        // 会計連携へ送った後は、レセコンの側の取消と合わせて扱う（BL-5）。それまでは取り消せない（#422、record-corrections.md 6.6）。
-        if (status == EncounterStatus.AwaitingBilling)
+        // レセコンの側（billing-link-m3.md 12.6。#431）：#422 の仮の止め（会計待ちなら 409 encounter-billing-submitted）を、BillingLink の台帳の答えに置き換える。
+        // 受付の行のロックの後、記録の有無の確かめの前に聞く（照会・削除が済むまで、ほかの判断をしない）。
+        var answer = await receipt.CheckAsync(rows.Encounter.Id, ct);
+        if (ReceiptCancellationProblem(answer) is { } stop)
         {
             await unitOfWork.RollbackAsync(ct);
-            return Problem(StatusCodes.Status409Conflict, "encounter-billing-submitted", "会計連携へ送った受付は取り消せません");
+            return stop;
         }
 
         // 「診察終了」でも、生きている記録・処方がなければ取り消せる（記録がすべて取消された受付。終わりの状態へ進む遷移で、後ろへは戻さない。ADR-0037 の決定3）。
@@ -573,20 +581,28 @@ internal static class ReceptionEndpoints
             return Problem(StatusCodes.Status409Conflict, "encounter-has-records", "記録がある受付は取り消せません");
         }
 
-        await store.TransitionAsync(rows.Encounter.Id, rows.Encounter.PatientId, rows.State, EncounterStatus.Cancelled, Causes.Cancelled, reason, null, ct);
-        recorder.Record(new AuditEvent(AuditAction.ReceptionEncounterCancelled, AuditOutcome.Succeeded)
-        {
-            Patient = rows.Encounter.PatientId,
-            Target = new AuditTarget(AuditTargetType.Encounter, AuditTargetId.From(rows.Encounter.Id.Value)),
-        });
-
-        // 予約から作った受付なら、同じトランザクションで予約を予約済みに戻す（appointments.md 6.4節の3。ロックの順は encounter_state → appointment_state）。
-        var returned = await store.ReturnAppointmentOnCancelAsync(rows.Encounter, status, ct);
+        var returned = await EncounterCancellation.CancelCoreAsync(store, recorder, rows.Encounter, rows.State, reason, ct);
         await unitOfWork.CommitAsync(ct);
-        return CancelledResult(rows.Encounter.Id, returned);
+        return CancelledResult(rows.Encounter.Id, returned, answer == EncounterReceiptCancellationAnswer.ReceiptSystemOwned ? "at_receipt_required" : null);
     }
 
+    /// <summary>レセコンの側の答えの 409（12.6 の表）。取り消してよければ null。</summary>
+    internal static IResult? ReceiptCancellationProblem(EncounterReceiptCancellationAnswer answer) => answer switch
+    {
+        EncounterReceiptCancellationAnswer.None or EncounterReceiptCancellationAnswer.ReceiptSystemOwned => null,
+        EncounterReceiptCancellationAnswer.Unsettled => Problem(StatusCodes.Status409Conflict, "billing-state-unsettled",
+            "会計連携の送信の結果を待っているか、結果が分かりません。先に照会してください"),
+        EncounterReceiptCancellationAnswer.MedicalDataLive => Problem(StatusCodes.Status409Conflict, "medical-data-deletion-required",
+            "レセコンに中途データがあります。先に中途データを削除してください"),
+        EncounterReceiptCancellationAnswer.ZeroOwnedLive => Problem(StatusCodes.Status409Conflict, "receipt-visit-cancellation-required",
+            "レセコンの受付が残っています。会計連携の画面からレセコンの受付を取り消してください"),
+        EncounterReceiptCancellationAnswer.ReceiptVisitConflict => Problem(StatusCodes.Status409Conflict, "receipt-visit-conflict",
+            "レセコンに内容の違う受付があります。レセコンの側を確かめ、照会し直してから取り消してください"),
+        _ => throw new ArgumentOutOfRangeException(nameof(answer), answer, null),
+    };
+
     /// <summary>取消の応答。restoredAppointmentId は、この取消で予約済みに戻した予約（なければ null。画面が「予約を予約済みに戻しました」と知らせる。7.2節）。</summary>
-    private static IResult CancelledResult(EncounterId encounter, AppointmentId? restored) =>
-        Results.Ok(new { encounterId = encounter.Value, status = EncounterStatusCodes.Cancelled, restoredAppointmentId = restored?.Value });
+    /// receiptVisitCancellation は、レセコンの側で受付の取消が要るとき "at_receipt_required"（receipt_system の結び付け。billing-link-m3.md 12.6）。
+    private static IResult CancelledResult(EncounterId encounter, AppointmentId? restored, string? receiptVisitCancellation = null) =>
+        Results.Ok(new { encounterId = encounter.Value, status = EncounterStatusCodes.Cancelled, restoredAppointmentId = restored?.Value, receiptVisitCancellation });
 }

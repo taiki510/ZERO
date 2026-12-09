@@ -243,6 +243,9 @@ public interface IEncounterBillingStatusSource
     Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken cancellationToken);
 }
 
+/// <summary>送った後に変わった印の中身（billing-link-m3.md 12.3 の4）。<paramref name="LastChangedAt"/> は示すためだけに使う（判定に使わない）。</summary>
+public sealed record BillingChangedAfterSubmission(IReadOnlyList<string> Parts, DateTimeOffset? LastChangedAt);
+
 /// <summary>連携の状態（visit-flow.md 5.3節の5つ）。</summary>
 public enum BillingLinkStatus
 {
@@ -337,6 +340,39 @@ public sealed record BillingLinkStatusView
 
     /// <summary>中途データの「会計待ち」の印（marked・failed・not_tried。billing-medical-data.md 6.6）。中途データの状態でだけ使う。</summary>
     public string? AwaitingBillingMark { get; private init; }
+
+    /// <summary>
+    /// 送った後に変わった印（billing-link-m3.md 12.3。#431）：変わった部分（records・prescriptions・diseases）と、示すためだけの最後に変わった時刻。印がなければ null。
+    /// 来院の送信の状態（受付の会計連携の状態）にだけ置く。
+    /// </summary>
+    public BillingChangedAfterSubmission? ChangedAfterSubmission { get; private init; }
+
+    /// <summary>
+    /// レセコンの側の受付の取消の示し（12.6）。"at_receipt_required"：取消の受付で、レセコンの側で受付の取消が要る（「レセコンで取り消した」の記録がまだない）。
+    /// "cancelled_at_receipt"：ZERO が送ったレセコンの受付の取消は取消済み（cancelled）なのに、ZERO の受付が取消でなく残っている（12.6 の最後の形。#478 の臨床安全の必須1）。なければ null。
+    /// </summary>
+    public string? ReceiptVisitCancellation { get; private init; }
+
+    /// <summary>
+    /// ZERO が送ったレセコンの受付の取消（visit_cancellation）の送信の状態（cancelling・cancelled・rejected・still_present・not_delivered・unknown など。12.6）。
+    /// 取消の送信がなければ null。画面を開き直した後も、照会・送り直しが要る取消を見つけられるようにする（#478 の臨床安全の必須1）。
+    /// </summary>
+    public string? VisitCancellation { get; private init; }
+
+    /// <summary>中途データの状態でだけ：最大の世代の削除の状態（deleting・deleted・rejected・unknown・still_present・not_delivered。12.4）。削除がなければ null。</summary>
+    public string? Deletion { get; private init; }
+
+    /// <summary>印を足した写し。</summary>
+    public BillingLinkStatusView WithChangedAfterSubmission(BillingChangedAfterSubmission? changed) => this with { ChangedAfterSubmission = changed };
+
+    /// <summary>レセコンの側の受付の取消の示しを足した写し。</summary>
+    public BillingLinkStatusView WithReceiptVisitCancellation(string? receiptVisitCancellation) => this with { ReceiptVisitCancellation = receiptVisitCancellation };
+
+    /// <summary>レセコンの受付の取消の送信の状態を足した写し。</summary>
+    public BillingLinkStatusView WithVisitCancellation(string? visitCancellation) => this with { VisitCancellation = visitCancellation };
+
+    /// <summary>削除の状態を足した写し。</summary>
+    public BillingLinkStatusView WithDeletion(string? deletion) => this with { Deletion = deletion };
 
     /// <summary>形と結び付けの有無を足した写し。</summary>
     public BillingLinkStatusView WithLink(BillingLinkMode mode, bool linked) => this with { Mode = mode, Linked = linked };

@@ -25,7 +25,7 @@ namespace Zero.Modules.BillingLink;
 internal sealed class BillingOperations(
     SubmissionLedger ledger, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters, IEncounterRecordFacts facts,
     IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant,
-    BillingLinkOptions options, BillingLinkSettingStore settings, ILogger<BillingOperations> logger)
+    BillingLinkOptions options, BillingLinkSettingStore settings, EncounterLedgerReader snapshots, ILogger<BillingOperations> logger)
 {
     private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
 
@@ -63,6 +63,12 @@ internal sealed class BillingOperations(
         }
 
         var summary = await encounters.GetAsync(encounterId, ct) ?? throw new InvalidOperationException("ロックの下で受付が見えなくなりました。");
+
+        // 1a. レセコンの受付を取り消した受付には送らない（billing-link-m3.md 12.6 の最後の形。ほかの確かめより先に止める）。
+        if ((await snapshots.ReadAsync(encounterId, ct)).ReceiptVisitCancelled)
+        {
+            return await RollbackAsync(ReceiptVisitCancelled(), ct);
+        }
 
         // 2. 同じ受付の送信が既にある：同じ鍵なら今の状態（二度押し・結果が分からなかった送り直し）、違う鍵なら 409。
         var existing = await ledger.FindByEncounterAsync(encounterId, ct);
@@ -168,7 +174,7 @@ internal sealed class BillingOperations(
         (SubmissionAttemptId Id, int Number) attempt;
         try
         {
-            rowTenant = await ledger.InsertSubmissionAsync(content, link.LinkId, Staff, ct);
+            rowTenant = await ledger.InsertSubmissionAsync(content, link.LinkId, Staff, recordFacts.ChangeCount, ct);
             attempt = await ledger.InsertAttemptAsync(content.Id, AttemptModes.Send, key, Staff, ct);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && !retried)
@@ -256,15 +262,28 @@ internal sealed class BillingOperations(
 
     // ---- 照会（6.2）と送り直し（6.3） ----
 
-    public async Task<IResult> InquireAsync(BillingSubmissionId submissionId, JsonElement body, MedicalDataOperations medical, CancellationToken ct) =>
-        await ledger.KindOfAsync(submissionId, ct) == SubmissionKinds.MedicalData
-            ? await medical.RetryAsync(submissionId, body, AttemptModes.Inquire, null, ct)
-            : await RetryAsync(submissionId, body, AttemptModes.Inquire, null, ct);
+    public Task<IResult> InquireAsync(BillingSubmissionId submissionId, JsonElement body, MedicalDataOperations medical, CorrectionOperations corrections, CancellationToken ct) =>
+        DispatchAsync(submissionId, body, AttemptModes.Inquire, medical, corrections, ct);
 
-    public async Task<IResult> ResendAsync(BillingSubmissionId submissionId, JsonElement body, MedicalDataOperations medical, CancellationToken ct) =>
-        await ledger.KindOfAsync(submissionId, ct) == SubmissionKinds.MedicalData
-            ? await medical.RetryAsync(submissionId, body, AttemptModes.Send, null, ct)
-            : await RetryAsync(submissionId, body, AttemptModes.Send, null, ct);
+    public Task<IResult> ResendAsync(BillingSubmissionId submissionId, JsonElement body, MedicalDataOperations medical, CorrectionOperations corrections, CancellationToken ct) =>
+        DispatchAsync(submissionId, body, AttemptModes.Send, medical, corrections, ct);
+
+    /// <summary>
+    /// 送信の種類で分ける。種類は行単位のセキュリティの内側で読む（別の医療機関の送信は見えず、どの種類でも 404。billing-link-m3.md 12.6）。
+    /// 削除・取消の照会・送り直しは <see cref="CorrectionOperations"/>（取消の送信には、受付の取消の権限の印が要る）。
+    /// </summary>
+    private async Task<IResult> DispatchAsync(BillingSubmissionId submissionId, JsonElement body, string mode, MedicalDataOperations medical, CorrectionOperations corrections, CancellationToken ct) =>
+        await ledger.KindOfAsync(submissionId, ct) switch
+        {
+            SubmissionKinds.MedicalData => await medical.RetryAsync(submissionId, body, mode, null, ct),
+            SubmissionKinds.MedicalDataDeletion or SubmissionKinds.VisitCancellation => await corrections.RetryAsync(submissionId, body, mode, ct),
+            _ => await RetryAsync(submissionId, body, mode, null, ct),
+        };
+
+    /// <summary>409 receipt-visit-cancelled（レセコンの受付は取消済み。取り消したレセコンの受付に送らない。12.6）。</summary>
+    internal static IResult ReceiptVisitCancelled() =>
+        Problem(StatusCodes.Status409Conflict, "receipt-visit-cancelled",
+            "レセコンの受付は取消済みです。この受付からは送れません。記録を片付けてから受付を取り消すか、新しい受付を作ってください");
 
     private async Task<IResult> RetryAsync(BillingSubmissionId submissionId, JsonElement body, string mode, PreSendList? preList, CancellationToken ct)
     {
@@ -309,6 +328,12 @@ internal sealed class BillingOperations(
         // 2. 受付の行をロックする（結果の書き込みと、同じ送信への照会・送り直しを1件ずつにする）。
         _ = await progress.LockAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
         var summary = await encounters.GetAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
+
+        // 2a. レセコンの受付を取り消した受付には送らない・照会しない（12.6 の最後の形）。
+        if ((await snapshots.ReadAsync(submission.Encounter, ct)).ReceiptVisitCancelled)
+        {
+            return await RollbackAsync(ReceiptVisitCancelled(), ct);
+        }
 
         // 3. 同じ鍵の試行：同じ種類の操作なら今の状態を返す（何もしない）。別の種類の操作（試行1は送り直しではない）なら 409。
         var keyed = await ledger.FindAttemptByKeyAsync(submissionId, key, ct);
@@ -597,8 +622,21 @@ internal sealed class BillingOperations(
 
         // 会計連携の形と結び付けの中身（billing-link-m3-ui.md 6.2・10節の2）。形の決め方は受付一覧と同じ1つの口（GetStatusesAsync）。
         var view = (await ledger.GetStatusesAsync([summary], ct))[encounterId];
+        state = state with { View = view };
+        medicalData = medicalData with { View = view.MedicalData ?? medicalData.View };
         var link = await ledger.FindVisitLinkAsync(encounterId, ct);
         var names = link is { } l ? await staff.GetDisplayNamesAsync([l.LinkedBy], ct) : null;
+
+        // 取消・削除の送信の ID・状態・最後の試行（billing-link-m3.md 12.4・12.6）。画面を開き直した後も、照会・送り直しの送信を API から見つけられるようにする
+        // （#478 の臨床安全の必須1。「billing.operate だけを持つ職員は visit_cancellation の送信の状態を見ることはできる」）。
+        var snapshot = await snapshots.ReadAsync(encounterId, ct);
+        var cancellation = snapshot.Cancellation is { } c
+            ? FollowUpJson(c, snapshot.CancellationStatus!, await ledger.ReadAttemptsAsync(encounterId, SubmissionKinds.VisitCancellation, ct))
+            : null;
+        var deletionRow = snapshot.LatestMedicalData is { } latest ? snapshot.DeletionOf(latest.Id) : null;
+        var deletion = deletionRow is { } d
+            ? FollowUpJson(d, snapshot.DeletionStatus(snapshot.LatestMedicalData!)!, await ledger.ReadAttemptsAsync(encounterId, SubmissionKinds.MedicalDataDeletion, ct))
+            : null;
         await unitOfWork.RollbackAsync(ct);
         return Results.Ok(new
         {
@@ -616,7 +654,23 @@ internal sealed class BillingOperations(
                     linkedBy = new { staffId = v.LinkedBy.Value, displayName = names!.TryGetValue(v.LinkedBy, out var n) ? n : null },
                 }
                 : null,
+            visitCancellation = cancellation,
+            medicalDataDeletion = deletion,
         });
+    }
+
+    /// <summary>取消・削除の送信（後追いの送信）の ID・状態・対象・最後の試行。送った中身（患者番号・理由）は入れない。</summary>
+    private static object FollowUpJson(SnapSubmission row, string status, IReadOnlyList<(BillingSubmissionId Submission, LastAttempt Attempt)> attempts)
+    {
+        var last = attempts.Where(a => a.Submission.Value == row.Id).Select(a => a.Attempt).LastOrDefault();
+        return new
+        {
+            submissionId = row.Id,
+            targetSubmissionId = row.TargetId,
+            status,
+            needsInquiry = status == Outcomes.Unknown,
+            lastAttempt = last is null ? null : AttemptJson(last, BillingSubmissionId.From(row.Id)),
+        };
     }
 
     /// <summary>連携の今の状態（visit-flow.md 7.3 の state）。患者番号・送った内容は入れない（相手の識別子と符号だけは画面が出すために返す）。</summary>
@@ -638,6 +692,11 @@ internal sealed class BillingOperations(
         warningCode = state.View.WarningCode,
         partialRegistered = state.View.PartialRegistered,
         awaitingBillingMark = state.AwaitingBillingMark,
+        // 送った後に変わった印・レセコンの側の受付の取消の示し・中途データの削除の状態（billing-link-m3.md 12.3〜12.6。受付一覧と同じ値）。
+        changedAfterSubmission = state.View.ChangedAfterSubmission is { } changed ? new { parts = changed.Parts, lastChangedAt = changed.LastChangedAt } : null,
+        receiptVisitCancellation = state.View.ReceiptVisitCancellation,
+        visitCancellation = state.View.VisitCancellation,
+        deletion = state.View.Deletion,
         serverNow = state.DbNow,
     };
 
