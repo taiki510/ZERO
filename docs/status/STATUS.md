@@ -1,4 +1,4 @@
-最終更新：2026-12-09 825周（#482 は code 再確認待ち。security・clinical は承認済み）
+最終更新：2026-12-09 826周（#482 は3者承認・gate-change-approved 付与・CI通過。qa の動作確認待ち）
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -27,7 +27,7 @@ M2.5 の後の順番（ROADMAP の「順序」）。M2.5 は、終了条件 (1) 
 ## 次にやること
 
 - #466（段3・H1、A）：800周に PR #477 を取り込み、完了（3者承認、#475 は含めて閉じた）。推奨は #479（backlog）に記録
-- #432（段3・H1/H2、A、BL-6）：822周：code・security 承認済み（e292a51）。developer-432 が clinical 必須1の直し中、プッシュ後に3者を再確認し gate-change-approved。推奨（code）：設計メモ13.4に「明細は比べない」・#434 に reconciled_by の申し送り・本番前に照会の逐次呼び出し。820周：clinical が要修正（必須1。ReconciliationRules.Expect が削除未了を元の世代の accepted で判断。推奨5件は PR のコメント。#issuecomment-7542627722）。code・security は動作中。揃ったら developer を直しで起動。旧記述：実装 PR #482（#481 の受入テストを含む）。817周：developer-432 完了。CIの失敗は DatabasePrivilegeRules.cs に照合の2表の2行が足りないため（devops-432 が直し中）。code・security・clinical のレビュー起動済み。承認後に gate-change-approved（関門の2行と CA2100 抑制）を付け、CI通過で取り込む。照合の画面・hazards 書き足しは別チケットで（申し送り）
+- #432（段3・H1/H2、A、BL-6）：826周：PR #482 は code・security・clinical が 0e5c79b で承認、gate-change-approved 付与済み、CI通過。qa-482（動作確認）を起動。承認後に取り込み（#481 は含めて閉じる）。旧記述：822周：code・security 承認済み（e292a51）。developer-432 が clinical 必須1の直し中、プッシュ後に3者を再確認し gate-change-approved。推奨（code）：設計メモ13.4に「明細は比べない」・#434 に reconciled_by の申し送り・本番前に照会の逐次呼び出し。820周：clinical が要修正（必須1。ReconciliationRules.Expect が削除未了を元の世代の accepted で判断。推奨5件は PR のコメント。#issuecomment-7542627722）。code・security は動作中。揃ったら developer を直しで起動。旧記述：実装 PR #482（#481 の受入テストを含む）。817周：developer-432 完了。CIの失敗は DatabasePrivilegeRules.cs に照合の2表の2行が足りないため（devops-432 が直し中）。code・security・clinical のレビュー起動済み。承認後に gate-change-approved（関門の2行と CA2100 抑制）を付け、CI通過で取り込む。照合の画面・hazards 書き足しは別チケットで（申し送り）
 - #431（段3、A、BL-5）：811周に PR #478 を取り込み、完了（3者＋qa 承認）。推奨は #480（backlog）に記録。旧記述：実装 PR #478（受入テスト #476 を含む）。810周：3者が 2479a1b で承認、gate-change-approved 付与、CI全通過。qa-478（動作確認）を起動。承認後に取り込み、#476 を閉じる。推奨（取りこぼさない）：security の RequestAborted で拒否の記録（次の変更）、レセコン直しの二重送信、clinical の cancelled_at_receipt を画面12.12で目立たせる・HZ-111 に残る危険を足す。旧記述（808周）：code も要修正（必須1：PR本文・hazards.md・試験名 #244 の食い違い、文書側のみ。developer-431 に連絡済み）。806周：security 承認、clinical 要修正（必須1。取消・削除の送信の状態を API で読めない）、developer-431 が直し中。code は動作中。直し後に clinical・code を再確認、承認後に gate-change-approved。旧記述：再開したら code・security・clinical-safety のレビューを起動（関門の DatabasePrivilegeRules.cs 変更あり、承認後に gate-change-approved）。qa-431 が試験を直しプッシュ済み（fde32e2、CIの通し試験待ち）。code・security・clinical のレビューを805周に起動。承認後に gate-change-approved。qa の申し送り：Pending の試験をCI対象から外す、設計メモ12.5と推奨の食い違い、削除の行の世代の CHECK の穴
 - #451（段4）：655周に PR #452 を取り込み、完了。同形の試験は #453（backlog）
 - #422（A）：670周に PR #454 を取り込み、完了（4者＋qa 承認）。#445 は #454 に含まれるので閉じた。推奨は各レビューのとおり次の変更で（ux の推奨9件ほか、書き手でない医師にも訂正ボタンが出るのは本番前）
