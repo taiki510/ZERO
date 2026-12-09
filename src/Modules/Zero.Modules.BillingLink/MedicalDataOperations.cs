@@ -24,7 +24,8 @@ namespace Zero.Modules.BillingLink;
 internal sealed class MedicalDataOperations(
     SubmissionLedger ledger, MedicalDataLedger medical, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters,
     IEncounterRecordFacts facts, IEncounterOpenOrderDrafts orderDrafts, IEncounterPrescriptionContents prescriptions, IUnitOfWork unitOfWork,
-    IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, ILogger<MedicalDataOperations> logger)
+    IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, EncounterLedgerReader snapshots,
+    IEncounterPrescriptionFacts prescriptionFacts, ILogger<MedicalDataOperations> logger)
 {
     /// <summary>照会の窓に足す時計のずれの余裕（6.4。11節の6：定数で始め、WebORCA で確かめてから見直す）。</summary>
     internal static readonly TimeSpan ClockSkewAllowance = TimeSpan.FromMinutes(2);
@@ -41,9 +42,10 @@ internal sealed class MedicalDataOperations(
             return await RollbackAsync(NotFoundResults.NotFound(), ct);
         }
 
-        var input = RequestBody.ReadIgnoringUnknown(body, "idempotencyKey", "patientId");
+        var input = RequestBody.ReadIgnoringUnknown(body, "idempotencyKey", "patientId", "replacesSubmissionId");
         _ = BillingOperations.ReadKey(input, "idempotencyKey");
         var patient = BillingOperations.ReadPatientId(input);
+        _ = ReadReplaces(input);
         if (input.ErrorResult() is { } invalid || patient is null)
         {
             return await RollbackAsync(input.ErrorResult()!, ct);
@@ -70,9 +72,10 @@ internal sealed class MedicalDataOperations(
             return await RollbackAsync(NotFoundResults.NotFound(), ct);
         }
 
-        var input = RequestBody.ReadIgnoringUnknown(body, "idempotencyKey", "patientId");
+        var input = RequestBody.ReadIgnoringUnknown(body, "idempotencyKey", "patientId", "replacesSubmissionId");
         var key = BillingOperations.ReadKey(input, "idempotencyKey");
         var patient = BillingOperations.ReadPatientId(input);
+        var replaces = ReadReplaces(input);
         if (input.ErrorResult() is { } invalid || patient is null)
         {
             return await RollbackAsync(input.ErrorResult()!, ct);
@@ -90,16 +93,49 @@ internal sealed class MedicalDataOperations(
 
         var summary = await encounters.GetAsync(encounterId, ct) ?? throw new InvalidOperationException("ロックの下で受付が見えなくなりました。");
 
-        // 2. 同じ受付の中途データの送信：同じ鍵なら今の状態（不明のままの送り直しでも、相手に照会しない）、違う鍵なら 409。
-        var existing = await medical.FindByEncounterAsync(encounterId, ct);
-        if (existing is not null)
+        // 1a. レセコンの受付を取り消した受付には送らない。取消の送信の結果を待つ間・結果が分からない間も送らない（billing-link-m3.md 12.6。#431 の臨床安全の推奨4）。
+        var snapshot = await snapshots.ReadAsync(encounterId, ct);
+        if (snapshot.ReceiptVisitCancelled)
         {
-            if (existing.IdempotencyKey == key)
+            return await RollbackAsync(BillingOperations.ReceiptVisitCancelled(), ct);
+        }
+
+        if (snapshot.CancellationStatus is "cancelling" or Outcomes.Unknown)
+        {
+            return await RollbackAsync(VisitCancellationUnsettled(), ct);
+        }
+
+        // 2. 同じ受付の中途データの送信：同じ鍵なら今の状態（不明のままの送り直しでも、相手に照会しない）、違う鍵なら 409。
+        // 新しい世代（replacesSubmissionId。12.4）は、指した送信が最大の世代で、削除が deleted か、レセコンにない世代の中身が変わったときだけ。
+        if (await medical.FindByKeyAsync(encounterId, key, ct) is { } sameKey)
+        {
+            var first = await ledger.FindAttemptByKeyAsync(sameKey.Id, key, ct);
+            return await StateAfterAttemptAsync(summary, first?.Id, ct);
+        }
+
+        var existing = await medical.FindLatestByEncounterAsync(encounterId, ct);
+        var generation = 1;
+        BillingSubmissionId? previous = null;
+        if (replaces is { } target)
+        {
+            if (existing is null || existing.Id != target)
             {
-                var first = await ledger.FindAttemptByKeyAsync(existing.Id, key, ct);
-                return await StateAfterAttemptAsync(summary, first?.Id, ct);
+                return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "not-latest-generation",
+                    "指した中途データの送信は、この受付の最新の世代ではありません。画面を開き直してください"), ct);
             }
 
+            if (!await ReplaceAllowedAsync(snapshot, existing, encounterId, ct))
+            {
+                return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "replace-not-allowed",
+                    "レセコンに今の中途データが残っているか、結果が分かりません。先に削除するか照会してください（中身が変わっていなければ、同じ世代を送り直してください）",
+                    await ReadStateAsync(summary, ct)), ct);
+            }
+
+            generation = existing.Generation + 1;
+            previous = existing.Id;
+        }
+        else if (existing is not null)
+        {
             var current = await ReadStateAsync(summary, ct);
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "already-submitted",
                 "この受付の中途データは既に送っています。送り直しは送信の画面から行ってください", current), ct);
@@ -154,7 +190,8 @@ internal sealed class MedicalDataOperations(
         {
             rowTenant = await medical.InsertAsync(
                 id, encounterId, locked.PatientId, key, Staff, link, summary.AttendingPhysician, plan.Physician, plan.PhysicianLinkId, plan.DepartmentLinkId,
-                summary.DepartmentId, summary.VisitKind == VisitKind.First ? "first" : "return", plan.FinalizedRecordCount, plan.Drugs, ct);
+                summary.DepartmentId, summary.VisitKind == VisitKind.First ? "first" : "return", plan.FinalizedRecordCount, plan.Drugs, generation, previous,
+                plan.RecordChangeCount, ct);
             attempt = await ledger.InsertAttemptAsync(id, AttemptModes.Send, key, Staff, ct);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && !retried)
@@ -179,7 +216,7 @@ internal sealed class MedicalDataOperations(
         await unitOfWork.CommitAsync(ct);
 
         var submission = new MedicalSubmission(id, encounterId, locked.PatientId, key, link.Number, link.ServiceDate, plan.Department, plan.Physician, link.Id,
-            plan.VisitRef, link.Owner);
+            plan.VisitRef, link.Owner) { Generation = generation };
         AttemptOutcome outcome;
         if (rowTenant != tenant.Required)
         {
@@ -204,6 +241,7 @@ internal sealed class MedicalDataOperations(
         public Guid PhysicianLinkId { get; init; }
         public Guid DepartmentLinkId { get; init; }
         public int FinalizedRecordCount { get; init; }
+        public int RecordChangeCount { get; init; }
         public IReadOnlyList<MedicalDrugRow> Drugs { get; init; } = [];
     }
 
@@ -341,6 +379,7 @@ internal sealed class MedicalDataOperations(
             PhysicianLinkId = physicianLink?.LinkId ?? Guid.Empty,
             DepartmentLinkId = departmentLink?.LinkId ?? Guid.Empty,
             FinalizedRecordCount = recordFacts.FinalizedPhysicianRecordCount,
+            RecordChangeCount = recordFacts.ChangeCount,
             Drugs = drugs,
         };
     }
@@ -375,6 +414,68 @@ internal sealed class MedicalDataOperations(
         await ledger.FindVisitLinkOfEncounterAsync(submission.Encounter, ct) is { } link
         && link.Id == submission.VisitLinkId && link.Number.Value == submission.Number.Value && link.ServiceDate == submission.ServiceDate
         && link.ReceiptDepartmentCode == submission.Department.Value && link.ExternalVisitRef == submission.Visit.Value;
+
+    /// <summary>新しい世代の送り直しの <c>replacesSubmissionId</c>（なければ null。形が誤っていれば 400）。</summary>
+    private static BillingSubmissionId? ReadReplaces(RequestBody input)
+    {
+        if (!input.Has("replacesSubmissionId"))
+        {
+            return null;
+        }
+
+        var text = input.String("replacesSubmissionId", "置き換える送信の指定が正しくありません");
+        if (text is null)
+        {
+            return null;
+        }
+
+        if (BillingSubmissionId.TryParse(text, out var id))
+        {
+            return id;
+        }
+
+        input.Errors["replacesSubmissionId"] = ["置き換える送信の指定が正しくありません"];
+        return null;
+    }
+
+    /// <summary>
+    /// 新しい世代を作れるか（12.4）：(a) 最大の世代の削除が deleted。(b) 最大の世代がレセコンにない（拒否・届かない・相手にない・相違）で、その写しの後に中身が変わった。
+    /// </summary>
+    private async Task<bool> ReplaceAllowedAsync(EncounterLedger snapshot, MedicalSubmission latest, EncounterId encounter, CancellationToken ct)
+    {
+        var row = snapshot.LatestMedicalData ?? throw new InvalidOperationException("中途データの送信が写しにありません。");
+        if (row.Id != latest.Id.Value)
+        {
+            return false;
+        }
+
+        if (snapshot.DeletionStatus(row) is { } deletion)
+        {
+            return deletion == Outcomes.Deleted;
+        }
+
+        return snapshot.StateOf(row) is Outcomes.Rejected or Outcomes.AuthFailure or Outcomes.OtherTerminalInUse or Outcomes.NotDelivered or Outcomes.NotFound
+                or Outcomes.FoundDifferent
+            && await ContentsChangedAsync(row, encounter, ct);
+    }
+
+    /// <summary>送信の写し（記録の数・送った明細の処方の版の集まり）と今の中身が違うか（12.3 の3 と同じ比べ。写しのない古い行は変わったと読まない）。</summary>
+    private async Task<bool> ContentsChangedAsync(SnapSubmission? sent, EncounterId encounter, CancellationToken ct)
+    {
+        if (sent is null)
+        {
+            return false;
+        }
+
+        var records = await facts.GetAsync(encounter, ct);
+        var prescriptions = await prescriptionFacts.GetAsync(encounter, ct);
+        return (sent.RecordChangeCount is int count && count != records.ChangeCount)
+            || !sent.DrugVersions.ToHashSet().SetEquals(prescriptions.CurrentVersions.Select(v => v.Value));
+    }
+
+    private static IResult VisitCancellationUnsettled() =>
+        BillingOperations.Problem(StatusCodes.Status409Conflict, "visit-cancellation-unsettled",
+            "レセコンの受付の取消の結果を待っているか、結果が分かりません。先に取消の照会をしてください");
 
     // ---- 下見（6.1 の GET） ----
 
@@ -473,12 +574,35 @@ internal sealed class MedicalDataOperations(
             return await RollbackAsync(VisitLinkChanged(), ct);
         }
 
+        // 3b. レセコンの受付を取り消した受付には送らない（12.6）。最大の世代でない送信は照会・送り直しをしない（12.4。前の世代を送り直すと二重になる）。
+        var snapshot = await snapshots.ReadAsync(submission.Encounter, ct);
+        if (snapshot.ReceiptVisitCancelled)
+        {
+            return await RollbackAsync(BillingOperations.ReceiptVisitCancelled(), ct);
+        }
+
+        if (snapshot.LatestMedicalData?.Id != submissionId.Value)
+        {
+            return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "not-latest-generation",
+                "この中途データの送信は最新の世代ではありません。画面を開き直してください"), ct);
+        }
+
         // 4. 今の状態で、進めるかを決める。
         var state = await ReadStateAsync(summary, ct);
-        var refusal = inquiry ? BillingOperations.InquiryRefusal(state.View) : BillingOperations.ResendRefusal(state.View);
+        // 中途データの照会は、相手にない・届かなかった後も止めない（送り直しの前に、相手にあるかを確かめるだけで中身を送らない。billing-link-m3.md 12.4）。
+        var refusal = inquiry
+            ? (state.View.Status == BillingLinkStatus.NotSubmitted && state.View.PreviousAttemptNotDelivered ? null : BillingOperations.InquiryRefusal(state.View))
+            : BillingOperations.ResendRefusal(state.View);
         if (refusal is { } problem)
         {
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, problem.Code, problem.Title, state), ct);
+        }
+
+        // 4b. 同じ世代の送り直しは明細をそのまま送るので、送った後に中身（記録の数・処方の版の集まり）が変わっていれば送らない（12.4。HZ-111）。照会は止めない。
+        if (!inquiry && await ContentsChangedAsync(snapshot.LatestMedicalData, submission.Encounter, ct))
+        {
+            return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "source-changed-since-submission",
+                "送った後に記録・処方が変わりました。同じ中身では送り直せません。新しい世代で送り直してください", state), ct);
         }
 
         // 4a. 送り直しの送る前の確かめ（6.1 の手順7a と同じ）。

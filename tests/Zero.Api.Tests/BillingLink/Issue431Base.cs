@@ -11,7 +11,7 @@ namespace Zero.Api.Tests.BillingLink;
 
 /// <summary>
 /// 会計連携 BL-5：送った後に変わった印、中途データの削除と新しい世代の送り直し、「レセコンで直した」の記録、受付の取消（#431、リスクA）の受入試験の共通部分。
-/// 実装より先に、実装者とは別に qa が書いた（実装前なので Status=Pending の試験は落ちる）。
+/// 実装より先に、実装者とは別に qa が書いた（実装の PR（#431）で Status=Pending を外した）。
 /// 設計メモ：docs/specs/billing-link-m3.md 12節（試験の番号 M3B-17〜M3B-25 は 12.10 の表）、docs/specs/visit-flow.md 10.6、ADR-0035、ADR-0023。
 /// 危険事象：HZ-111（主）、HZ-123、HZ-105〜HZ-108。
 /// <para>
@@ -159,6 +159,8 @@ public abstract class Issue431Base : Issue430Base
 
     // ---------- 受付・処方・記録・結び付けの準備 ----------
 
+    private readonly ConcurrentDictionary<Guid, Masters> _masters = new();
+
     /// <summary>BL-4 の Ready に、医師の記録（ID と確定した版）と、受付を作った予約（あれば）を足したもの。</summary>
     protected sealed record Ready431(Ready R, string RecordId, string RecordVersionId, string? AppointmentId)
     {
@@ -180,7 +182,8 @@ public abstract class Issue431Base : Issue430Base
         int person = 1, string? number = null, bool link = true, bool withAppointment = false)
     {
         var s = setup ?? await SetUpReceptionAsync();
-        var m = masters ?? await SeedMastersAsync(s.Tenant);
+        var m = masters ?? (setup is not null && _masters.TryGetValue(s.Tenant.Id, out var seeded) ? seeded : await SeedMastersAsync(s.Tenant));
+        _masters[s.Tenant.Id] = m; // 同じ医療機関で2回目の準備がマスタを入れ直さないように（入れ直すと一意に当たる。試験の手立ての直し）
         if (setup is null && owner == ReceiptSystemOwner) await SetOwnerAsync(s, ReceiptSystemOwner);
         number ??= NewNumber();
         var p = await PatientAsync(s, person, number);
@@ -489,20 +492,8 @@ public abstract class Issue431Base : Issue430Base
     /// <summary>何も書かれていないことの確かめ：BL-4 の数に、削除・取消の送信の数と「直した」の記録の数、受付の状態を足したもの。</summary>
     protected async Task<string> Written431Async(TestTenant tenant) =>
         string.Join(",", await MdWrittenAsync(tenant)) + "|" + await KindCountAsync(tenant, "medical_data_deletion") + "|" + await KindCountAsync(tenant, "visit_cancellation")
-        + "|" + await SafeManualResolutionsAsync(tenant)
+        + "|" + await ManualResolutionsAsync(tenant)
         + "|" + await ScalarAdminAsync("SELECT string_agg(encounter_id::text || '=' || status, ';' ORDER BY encounter_id) FROM reception.encounter_state WHERE tenant_id = @t", ("t", tenant.Id));
-
-    private async Task<string> SafeManualResolutionsAsync(TestTenant tenant)
-    {
-        try
-        {
-            return (await ManualResolutionsAsync(tenant)).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        }
-        catch (PostgresException ex) when (ex.SqlState == "42P01")
-        {
-            return "表なし"; // 実装の前（表がない）。試験はほかの確かめで落ちる
-        }
-    }
 
     protected async Task<string?> EncounterStatusAsync(string encounterId) =>
         (string?)await ScalarAdminAsync("SELECT status FROM reception.encounter_state WHERE encounter_id = @i", ("i", Guid.Parse(encounterId)));

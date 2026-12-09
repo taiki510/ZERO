@@ -210,9 +210,10 @@ internal sealed class EncounterStore(
 
         var locked = await Appointments.LockAsync(appointment, ct) ?? throw new InvalidOperationException("受付が指す予約が見えません（外部キーの下で起きないはずの食い違い）。");
         // 来院、または記録がすべて取消された「診察終了」の受付の取消での「受診済み」（#422、record-corrections.md 6.6）で、最後の出来事がこの受付なら戻す。
-        // 診察終了でない受付の「受診済み」は、今までどおり食い違いとして知らせる（14節の8）。
+        // 会計連携へ送った「会計待ち」の受付も、レセコンの受付を取り消した後（billing-link-m3.md 12.6。#431）なら同じく戻す。
+        // それより前の受付の「受診済み」は、今までどおり食い違いとして知らせる（14節の8）。
         var returnable = locked.State.Status == AppointmentCodes.Arrived
-            || (locked.State.Status == AppointmentCodes.Fulfilled && cancelledFrom == EncounterStatus.ExaminationFinished);
+            || (locked.State.Status == AppointmentCodes.Fulfilled && cancelledFrom is EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling);
         if (returnable && locked.Last.EncounterId == encounter.Id.Value)
         {
             await Appointments.AppendAsync(locked, AppointmentCodes.Booked, AppointmentCodes.Causes.EncounterCancelled, AppointmentStore.Content.Of(locked.Last), null, null, ct);

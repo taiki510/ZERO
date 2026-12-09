@@ -480,6 +480,15 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
             }
         }
 
+        /// <summary>この医療機関に、取り消されていない受付がその識別子であるか。</summary>
+        public bool IsAlive(string? visitRef)
+        {
+            lock (_gate)
+            {
+                return visitRef is not null && _entries.Any(e => e.Alive && e.Reference.Value == visitRef);
+            }
+        }
+
         /// <summary>この医療機関の、取り消されていない受付を識別子で取り消す。なければ false。</summary>
         public bool Cancel(string visitRef)
         {

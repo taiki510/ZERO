@@ -13,9 +13,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// 取消の権限の印（appointment.manage）の照会・送り直しの入口は <see cref="Issue431AuthorizationAndLogTests"/>。
 /// この試験は、#422 の HZ111_H1_after_sending_a_voided_encounter_cannot_be_cancelled_and_stays_marked（送った受付は取り消せない）の期待を置き換える（12.8・12.11）。
 /// その試験の差し替えは、設計どおり実装の PR で理由を書いて行う（qa は既存の試験を変えない）。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#431）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue431VisitCancellationTests : Issue431Base
 {
     /// <summary>zero の医療機関で、予約から受付を作り、処方なしで記録を確定 → 来院を送って受理 → 記録をすべて取消、まで進める（取り消せる受付）。</summary>
@@ -221,6 +220,29 @@ public sealed class Issue431VisitCancellationTests : Issue431Base
         var after = await CancelReceiptVisitAsync(r);
         Assert.Equal(HttpStatusCode.Conflict, after.StatusCode);
         Assert.NotEqual(Problem("medical-data-deletion-required"), (string?)(await JsonOf(after))?["type"]);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-505-4")]
+    [Trait("Hazard", "HZ-123")]
+    [Trait("Hazard", "HZ-111")]
+    public async Task M3B22_a_receipt_system_encounter_with_medical_data_at_the_receipt_system_is_409_medical_data_deletion_required_before_receipt_system_owned()
+    {
+        // 実装の PR で足した（PR #476 のコードの推奨1。設計メモ 12.6 の MedicalDataLive は ReceiptSystemOwned より先）
+        var r = await Ready431Async(ReceiptSystemOwner);
+        var md = await SendMdIdAsync(r);
+        var before = await Written431Async(r.S.Tenant);
+
+        await AssertStatusAsync(await CancelAsync(r.S.Clerk, r.EncounterId, r.PatientId, "架空の理由"), HttpStatusCode.Conflict, "medical-data-deletion-required");
+
+        Assert.Equal(before, await Written431Async(r.S.Tenant));
+        Assert.Equal(1, Md().LiveCount(r.S.Tenant.Id));
+
+        // 削除して deleted になれば、この理由では止まらない（処方があるので、次は記録・処方の 409）
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(r, md)).StatusCode);
+        var after = await CancelAsync(r.S.Clerk, r.EncounterId, r.PatientId, "架空の理由");
+        Assert.Equal(HttpStatusCode.Conflict, after.StatusCode);
+        Assert.Equal(Problem("encounter-has-records"), (string?)(await JsonOf(after))?["type"]);
     }
 
     [Fact]

@@ -6,9 +6,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// #431（BL-5）の受入試験：会計確定の後は ZERO から取り消さず、レセコンで訂正が要ることを示し、済んだことを記録できる（設計メモ billing-link-m3.md 12.4 の削除の結果・12.5。M3B-18）。
 /// 受入条件4（REQ-505 の3）、HZ-111。
 /// 会計済みは、模擬の相手の会計済みの印（MarkMedicalDataBilled。#430）で作る：削除がレセコンに拒まれ（rejected）、ZERO はレセコンの中途データを消さない。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#431）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue431ManualResolutionTests : Issue431Base
 {
     /// <summary>中途データを送り、模擬の相手の側で会計済みにする。(準備, 中途データの送信の ID) を返す。</summary>

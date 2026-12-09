@@ -8,9 +8,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// #431（BL-5）の受入試験：送った後に変わった印（設計メモ billing-link-m3.md 12.3。M3B-17）。受入条件2（REQ-505 の1）、HZ-111・HZ-123。
 /// 印は、送った時点の写し（記録の数・処方の版の集まり）と今の中身の比べで決まり、時計の前後に頼らない。記録の基準 R は受付で1つ（中途データの最大の世代、なければ来院の送信）。
 /// 並び：部分ごとに印が出る → 出ないもの（下書き・送った直後の不変条件）→ 時計の見落とし → 記録の基準 R → 消え方 → 出さない受付。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#431）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue431ChangedMarkTests : Issue431Base
 {
     // ======================= 部分ごとに印が出る =======================

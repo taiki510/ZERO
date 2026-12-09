@@ -9,9 +9,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// どの試験も、変えない写し（基準）が通ることを確かめる（拒まれたのが変えた1か所のためだと言えるように）。トランザクションは必ず取り消す。
 /// CHECK は、NULL になれる列を NULL にした行も当てる（lessons の「DBの CHECK は OR の片方が NULL で素通りする」。外部キーは MATCH SIMPLE で、列の1つでも NULL なら確かめない）。
 /// PostgreSQL は NOT NULL・CHECK → 一意 → 外部キーの順に確かめるので、外部キーを当てる行は一意に当たらない受付（b）に写す。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#431）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue431DatabaseTests : Issue431Base
 {
     private static void AssertRejected(Dictionary<string, string?> states, Dictionary<string, string[]> expected)
@@ -195,16 +194,13 @@ public sealed class Issue431DatabaseTests : Issue431Base
         {
             var p = new (string, object?)[] { ("d", Guid.Parse(aDeletion)), ("a1", Guid.Parse(a1)), ("av", Guid.Parse(a.R.VisitSubmissionId!)) };
             const string Table = "billing_link.submission_attempt_result";
-            // 各送信の最初の試行の結果を、その試行にもう一度（別の値で）書く形は一意に当たるので、結果の行を消してから写す（同じトランザクションで取り消す）
+            // 各送信の最初の試行の結果を、その場で（管理用の接続で）書き換えて CHECK に当てる（同じトランザクションで取り消す）。
+            // 実装の PR で直した試験の手立て：はじめは結果の行を消してから写していたが、来院の送信の結果は結び付け（visit_link.source_attempt_id。#430 の
+            // ON DELETE RESTRICT の外部キー）が指しているので、消す段で外部キーに当たり（23503）、確かめたい CHECK まで届かなかった。確かめる中身は変えていない。
             async Task<string?> Swap(string submission, string set) =>
                 await SqlStateOfAsync(c, tx, $"""
-                    DROP TABLE IF EXISTS pg_temp.qa431_result;
-                    CREATE TEMP TABLE qa431_result ON COMMIT DROP AS
-                      SELECT r.* FROM {Table} r JOIN billing_link.submission_attempt t ON t.tenant_id = r.tenant_id AND t.id = r.attempt_id
-                      WHERE t.submission_id = {submission} AND t.attempt_number = 1;
-                    DELETE FROM {Table} r USING pg_temp.qa431_result x WHERE r.tenant_id = x.tenant_id AND r.attempt_id = x.attempt_id;
-                    UPDATE pg_temp.qa431_result SET {set};
-                    INSERT INTO {Table} SELECT * FROM pg_temp.qa431_result;
+                    UPDATE {Table} SET {set}
+                    WHERE (tenant_id, attempt_id) IN (SELECT t.tenant_id, t.id FROM billing_link.submission_attempt t WHERE t.submission_id = {submission} AND t.attempt_number = 1);
                     """, p);
             return new Dictionary<string, string?>
             {
@@ -310,6 +306,36 @@ public sealed class Issue431DatabaseTests : Issue431Base
             ["visit-link-null"] = Check,
             ["other-patient"] = Fk,
             ["generation-2"] = [CheckViolation, ForeignKeyViolation],
+        });
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-505-4")]
+    [Trait("Hazard", "HZ-123")]
+    public async Task M3B21_rows_other_than_visit_cancellations_cannot_carry_a_cancellation_reason()
+    {
+        // 実装の PR で足した（PR #476 のセキュリティの推奨。取消以外の行に理由（患者の事情を含みうる文）を残さない）
+        var (a, a1, aDeletion, _, _, _) = await TwoEncountersAsync();
+        var states = await AsAdminAsync(a.S.Tenant.Id, async (c, tx) =>
+        {
+            var p = new (string, object?)[] { ("a1", Guid.Parse(a1)), ("d", Guid.Parse(aDeletion)), ("av", Guid.Parse(a.R.VisitSubmissionId!)) };
+            const string Table = "billing_link.submission";
+            const string Fresh = "id = gen_random_uuid(), idempotency_key = gen_random_uuid()";
+            return new Dictionary<string, string?>
+            {
+                ["md-baseline"] = await InsertCopyAsync(c, tx, Table, "id = @a1", Fresh, p),
+                ["md-with-reason"] = await InsertCopyAsync(c, tx, Table, "id = @a1", Fresh + ", cancellation_reason = '架空の理由'", p),
+                ["deletion-with-reason"] = await InsertCopyAsync(c, tx, Table, "id = @d", Fresh + ", cancellation_reason = '架空の理由'", p),
+                ["visit-with-reason"] = await InsertCopyAsync(c, tx, Table, "id = @av", Fresh + ", cancellation_reason = '架空の理由'", p),
+            };
+        });
+
+        AssertRejected(states, new Dictionary<string, string[]>
+        {
+            ["md-baseline"] = [UniqueViolation], // 理由を入れなければ CHECK でなく一意に当たる（基準）
+            ["md-with-reason"] = Check,
+            ["deletion-with-reason"] = Check,
+            ["visit-with-reason"] = Check,
         });
     }
 

@@ -23,6 +23,15 @@ internal static class Outcomes
     public const string Found = "found";
     public const string FoundDifferent = "found_different";
     public const string NotFound = "not_found";
+
+    /// <summary>削除の送信・照会：相手から消えた（billing-link-m3.md 12.4）。</summary>
+    public const string Deleted = "deleted";
+
+    /// <summary>削除・取消の照会：相手にまだある（12.4・12.6）。</summary>
+    public const string StillPresent = "still_present";
+
+    /// <summary>レセコンの受付の取消の送信・照会：相手の受付がない（12.6）。</summary>
+    public const string Cancelled = "cancelled";
 }
 
 /// <summary>

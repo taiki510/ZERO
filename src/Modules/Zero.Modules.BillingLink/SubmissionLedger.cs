@@ -11,6 +11,8 @@ internal static class SubmissionKinds
 {
     public const string VisitRegistration = "visit_registration";
     public const string MedicalData = "medical_data";
+    public const string MedicalDataDeletion = "medical_data_deletion";
+    public const string VisitCancellation = "visit_cancellation";
 }
 
 /// <summary>最後の試行（とその結果）。</summary>
@@ -71,7 +73,9 @@ internal sealed record CurrentLink(Guid LinkId, ExternalPatientNumber Number, Da
 /// 医療機関の条件を明示する。行は SQL で足す（時刻を DB の既定値に任せる。EF のコマンドの誤りのログに SQL と値が出ないようにする）。
 /// 受付一覧が頼る口（<see cref="IEncounterBillingStatusSource"/>）を実装する：台帳を読むだけで部品を呼ばない（REQ-501 の7）。
 /// </summary>
-internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext tenant, BillingLinkOptions options, BillingLinkSettingStore settings) : IEncounterBillingStatusSource
+internal sealed class SubmissionLedger(
+    IUnitOfWork unitOfWork, ITenantContext tenant, BillingLinkOptions options, BillingLinkSettingStore settings, EncounterLedgerReader snapshots,
+    Zero.Modules.Records.IEncounterRecordFacts recordFacts, Zero.Modules.Orders.IEncounterPrescriptionFacts prescriptionFacts) : IEncounterBillingStatusSource
 {
     private const string StatesSql = """
         WITH enc AS (
@@ -122,6 +126,7 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
 
     public async Task<IReadOnlyDictionary<EncounterId, BillingLinkStatusView>> GetStatusesAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(encounters);
         var states = await ReadStatesAsync(encounters, cancellationToken);
         if (states.Count == 0)
         {
@@ -133,12 +138,24 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
 
         // 形（billing-link-m3-ui.md 10節の2）：送信の行があれば送信の形、なければ結び付けの持ち主、どちらもなければ今の設定で決める（6.1 の順）。
         var owner = await settings.ReadOwnerAsync(cancellationToken);
+
+        // 送った後に変わった印・削除の状態・レセコンの側の受付の取消の示し（billing-link-m3.md 12.3〜12.6。#431）。台帳の写しと、記録・処方の今の事実をまとめて読む。
+        var ids = states.Select(s => s.Encounter).ToList();
+        var ledgers = await snapshots.ReadAsync(ids, cancellationToken);
+        var records = await recordFacts.GetManyAsync(ids, cancellationToken);
+        var prescriptions = await prescriptionFacts.GetManyAsync(ids, cancellationToken);
+        var statuses = encounters.DistinctBy(e => e.EncounterId).ToDictionary(e => e.EncounterId, e => e.Status);
         return states.ToDictionary(s => s.Encounter, s =>
         {
             var mode = s.SubmissionId is not null ? BillingLinkMode.Submission
                 : s.LinkOwner is not null ? (s.LinkOwner == Owners.ReceiptSystem ? BillingLinkMode.ReceiptVisitLink : BillingLinkMode.Submission)
                 : owner == Owners.ReceiptSystem ? BillingLinkMode.ReceiptVisitLink : BillingLinkMode.Submission;
-            return s.View.WithLink(mode, s.LinkOwner is not null).WithMedicalData(medical[s.Encounter]);
+            var ledger = ledgers[s.Encounter];
+            var status = statuses[s.Encounter];
+            var md = medical[s.Encounter].WithDeletion(ledger.LatestMedicalData is { } latest ? ledger.DeletionStatus(latest) : null);
+            return s.View.WithLink(mode, s.LinkOwner is not null).WithMedicalData(md)
+                .WithChangedAfterSubmission(ledger.ChangedAfterSubmission(status, records[s.Encounter], prescriptions[s.Encounter]))
+                .WithReceiptVisitCancellation(ledger.ReceiptVisitCancellationNotice(status));
         });
     }
 
@@ -315,16 +332,16 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
     }
 
     /// <summary>送信の行を足し、足した行の医療機関（行単位のセキュリティの内側で入った値）を返す。</summary>
-    public async Task<TenantId> InsertSubmissionAsync(SubmissionContent content, Guid patientLinkId, StaffId requestedBy, CancellationToken ct)
+    public async Task<TenantId> InsertSubmissionAsync(SubmissionContent content, Guid patientLinkId, StaffId requestedBy, int recordChangeCount, CancellationToken ct)
     {
         var links = content.Links ?? throw new InvalidOperationException("M3 の来院の送信は受付時刻・医師コード・対応の記録を持ちます。");
         await using var command = await CommandAsync("""
             INSERT INTO billing_link.submission
               (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, patient_link_id,
                external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
-               visit_time, physician_link_id, department_link_id, department_id, owner)
+               visit_time, physician_link_id, department_link_id, department_id, owner, record_change_count)
             VALUES (@id, @t, @e, @p, 'visit_registration', 1, @k, @by, @link, @n, @d, @c, @phys, @pcode, @vk, @count,
-                    @vt, @plink, @dlink, @dept, @owner)
+                    @vt, @plink, @dlink, @dept, @owner, @changes)
             RETURNING tenant_id
             """, ct);
         command.Parameters.AddWithValue("pcode", links.Physician.Value);
@@ -345,6 +362,7 @@ internal sealed class SubmissionLedger(IUnitOfWork unitOfWork, ITenantContext te
         command.Parameters.AddWithValue("phys", content.AttendingPhysician.Value);
         command.Parameters.AddWithValue("vk", content.VisitKind == ReceiptVisitKind.First ? "first" : "return");
         command.Parameters.AddWithValue("count", content.FinalizedRecordCount);
+        command.Parameters.AddWithValue("changes", recordChangeCount); // 送った時点の記録の数の写し（受付のロックの後に読んだ値。12.3）
         return TenantId.From((Guid)(await command.ExecuteScalarAsync(ct))!);
     }
 

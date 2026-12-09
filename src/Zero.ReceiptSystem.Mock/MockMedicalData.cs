@@ -105,6 +105,30 @@ public sealed partial class MockReceiptSystem
         return Task.FromResult<ReceiptMarkOutcome>(new ReceiptMarkOutcome.Marked());
     }
 
+    /// <summary>
+    /// レセコンの受付の取消（billing-link-m3.md 12.7 の組C の C16）。この医療機関の取り消されていない受付を識別子で取り消す。なければ NotFound。
+    /// その受付の鍵（患者番号・診療日・診療科）に削除していない中途データがあれば Rejected("E41")（ORCA の振る舞いは【要確認】。12.7）。
+    /// </summary>
+    public Task<ReceiptVisitCancelOutcome> CancelVisitAsync(ReceiptVisitCancellation cancellation, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(cancellation);
+        cancellationToken.ThrowIfCancellationRequested();
+        var memory = For(cancellation.Tenant);
+        if (!memory.IsAlive(cancellation.Ref.Value))
+        {
+            return Task.FromResult<ReceiptVisitCancelOutcome>(new ReceiptVisitCancelOutcome.NotFound());
+        }
+
+        if (Medical(cancellation.Tenant).List(cancellation.Patient.Value, cancellation.ServiceDate, cancellation.Department.Value).Count > 0)
+        {
+            return Task.FromResult<ReceiptVisitCancelOutcome>(new ReceiptVisitCancelOutcome.Rejected(Code("E41")));
+        }
+
+        return Task.FromResult<ReceiptVisitCancelOutcome>(memory.Cancel(cancellation.Ref.Value ?? "")
+            ? new ReceiptVisitCancelOutcome.Cancelled()
+            : new ReceiptVisitCancelOutcome.NotFound());
+    }
+
     /// <summary>その医療機関で、ZERO の送信として受け付けた中途データ（手で置いたものは含めない。削除したものは削除済みの印つきで残す。試験のコードからだけ使う）。</summary>
     public IReadOnlyList<ReceivedMedicalData> ReceivedMedicalData(TenantId tenant) => Medical(tenant).Snapshot(fromZeroOnly: true);
 

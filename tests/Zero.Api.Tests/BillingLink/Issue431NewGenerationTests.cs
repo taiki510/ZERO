@@ -6,9 +6,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// #431（BL-5）の受入試験：確定し直した内容の送り直し（新しい世代）と、同じ世代の送り直しの確かめ（設計メモ billing-link-m3.md 12.4 の「送り直し」「同じ世代の送り直しに足す確かめ」。M3B-20）。
 /// 受入条件3（REQ-505 の2）、HZ-111・HZ-107。DB の世代の外部キーは <see cref="Issue431DatabaseTests"/>。
 /// 並び：削除の後の新しい世代 → 作れない場合 → レセコンにない世代からの新しい世代 → 同じ世代の送り直し → 削除を受理と読んだのに相手に残っている → 二重。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#431）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue431NewGenerationTests : Issue431Base
 {
     [Fact]

@@ -47,10 +47,17 @@ public readonly record struct RecordVersionId : IGuidIdentifier<RecordVersionId>
 /// <param name="LastFinalizedAt">版1の確定の最後の時刻（DB の時刻。取消した記録も数える）。確定した記録がなければ null。</param>
 /// <param name="LastCorrectedAt">版2以降（訂正）の確定の最後の時刻。なければ null。</param>
 /// <param name="LastVoidedAt">取消の最後の時刻。なければ null。</param>
+/// <param name="ChangeCount">
+/// 確定した版の行の数と取消の行の数の和（取消した記録の版も数える。下書きの保存・破棄は数えない。<see cref="LastChangedAt"/> と同じ範囲）。
+/// 版・取消の表は追記だけなので、数は減らない。会計連携が送った時点の写しと比べて「送った後に変わった」を決める（billing-link-m3.md 12.3。#431）。
+/// </param>
 public sealed record EncounterRecordFacts(
-    int FinalizedPhysicianRecordCount, DateTimeOffset? LastFinalizedAt, DateTimeOffset? LastCorrectedAt = null, DateTimeOffset? LastVoidedAt = null)
+    int FinalizedPhysicianRecordCount, DateTimeOffset? LastFinalizedAt, DateTimeOffset? LastCorrectedAt = null, DateTimeOffset? LastVoidedAt = null, int ChangeCount = 0)
 {
-    /// <summary>確定・訂正・取消の最後の時刻（会計連携が送信の時刻と比べて「送った後に変わった」を決める。BL-5）。どれもなければ null。下書きの保存・破棄は数えない。</summary>
+    /// <summary>
+    /// 確定・訂正・取消の最後の時刻。どれもなければ null。下書きの保存・破棄は数えない。画面に示すためだけに使う
+    /// （「送った後に変わった」は <see cref="ChangeCount"/> の比べで決め、時刻の前後に頼らない。billing-link-m3.md 12.2 の1）。
+    /// </summary>
     public DateTimeOffset? LastChangedAt => new[] { LastFinalizedAt, LastCorrectedAt, LastVoidedAt }.Max();
 }
 
@@ -58,6 +65,9 @@ public sealed record EncounterRecordFacts(
 public interface IEncounterRecordFacts
 {
     Task<EncounterRecordFacts> GetAsync(EncounterId encounter, CancellationToken cancellationToken);
+
+    /// <summary>受付の集まりの事実をまとめて読む（受付一覧の印のため。受付ごとに往復しない。billing-link-m3.md 12.3）。記録のない受付も、値0で返す。</summary>
+    Task<IReadOnlyDictionary<EncounterId, EncounterRecordFacts>> GetManyAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
 }
 
 /// <summary>受付に残っている、確定も破棄もしていない指示の下書き（種類と作成者だけ。中身は持たない）。</summary>

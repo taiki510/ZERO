@@ -135,6 +135,9 @@ public sealed record EncounterPrescriptionFacts(IReadOnlyList<PrescriptionVersio
 public interface IEncounterPrescriptionFacts
 {
     Task<EncounterPrescriptionFacts> GetAsync(EncounterId encounter, CancellationToken cancellationToken);
+
+    /// <summary>受付の集まりの事実をまとめて読む（受付一覧の「送った後に変わった」の印。billing-link-m3.md 12.3。#431）。処方のない受付も空の集まりで返す。</summary>
+    Task<IReadOnlyDictionary<EncounterId, EncounterPrescriptionFacts>> GetManyAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
 }
 
 /// <summary>

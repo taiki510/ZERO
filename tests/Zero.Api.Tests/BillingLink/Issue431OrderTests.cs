@@ -11,9 +11,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// J4 取り違えた患者・別の医療機関の操作は何も書かない（HZ-106）。削除済みの世代（新しい世代を送る前）を指す「直した」は 409 で何も書かない（#431 のPMの記録）。
 /// K1 zero の受付は、レセコンの受付が生きている間は ZERO で取消にならない（HZ-123・HZ-106）。取消の結果が cancelled ならレセコンの受付はない。
 /// 乱数の種は 431・4310・43100（J）と 4311・43110・431100（K）。落ちたら種と操作の列（種類と受付の番号だけ。氏名などは出さない）を出す。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#431）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue431OrderTests : Issue431Base
 {
     private sealed class Model(Ready431 r)

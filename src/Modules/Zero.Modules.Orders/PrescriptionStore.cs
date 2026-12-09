@@ -399,6 +399,24 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
             versions.Count == 0 ? null : versions.Max(v => v.FinalizedAt));
     }
 
+    /// <summary>受付の集まりの今の確定版（<see cref="GetAsync(EncounterId, CancellationToken)"/> と同じ決まり。1回の照会で読む）。</summary>
+    public async Task<IReadOnlyDictionary<EncounterId, EncounterPrescriptionFacts>> GetManyAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(encounters);
+        var ids = encounters.Distinct().ToList();
+        var rows = await QueryAsync($"""
+            SELECT p.encounter_id, v.id, v.finalized_at FROM orders.prescription_version v
+            JOIN orders.prescription p ON p.tenant_id = v.tenant_id AND p.id = v.prescription_id
+            WHERE p.encounter_id = ANY(@e) AND {CurrentVersionCondition}
+            """, r => (Encounter: r.GetGuid(0), Version: r.GetGuid(1), FinalizedAt: r.GetFieldValue<DateTimeOffset>(2)), cancellationToken,
+            ("e", ids.Select(e => e.Value).ToArray()));
+        return ids.ToDictionary(e => e, e =>
+        {
+            var mine = rows.Where(x => x.Encounter == e.Value).ToList();
+            return new EncounterPrescriptionFacts(mine.Select(x => PrescriptionVersionId.From(x.Version)).ToList(), mine.Count == 0 ? null : mine.Max(x => x.FinalizedAt));
+        });
+    }
+
     /// <summary>
     /// 今の確定版の処方の中身（billing-medical-data.md 4.5）。版ごとに、行が指すマスタの版の薬（請求用コード・含量・製剤の単位・単位の桁）と用法（1日の回数）を添える。
     /// 量の型は行の値から <see cref="MasterIndex.DoseOf"/> で戻す（量を持たない行は確定できないので、戻せなければ不具合として止める）。

@@ -95,6 +95,7 @@ internal static class DatabasePrivilegeRules
             ["billing_link.submission_drug_item"] = ["finalized", "retention"],
             ["billing_link.submission_drug_item_timing"] = ["finalized", "retention"],
             ["billing_link.awaiting_billing_mark"] = ["finalized", "retention"],
+            ["billing_link.manual_resolution"] = ["finalized", "retention"],
 
             // 継続管理の追記だけの記録（#273、docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み（誤記は印で直す）・
             // 設定の変更の記録は、行を書き換え・削除させない（#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。

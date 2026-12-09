@@ -17,9 +17,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// 削除・新しい世代・直した記録・レセコンの受付の取消は billing.operate。レセコンの受付の取消と、visit_cancellation の照会・送り直しは、加えて appointment.manage
 /// （REQ-701 の今の表には「billing.operate を持ち appointment.manage を持たない職種」がないので、#429 と同じく職員の権限を読む口を差し替えて作る：
 /// <see cref="Issue429Base.WithoutAppointmentManage"/>）。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#431）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue431AuthorizationAndLogTests : Issue431Base
 {
     private int AdapterCalls => CallsOf("DeleteMedicalDataAsync") + CallsOf("SubmitMedicalDataAsync") + CallsOf("FindMedicalDataAsync")
@@ -135,6 +134,33 @@ public sealed class Issue431AuthorizationAndLogTests : Issue431Base
         Assert.True(await ReceiptVisitAliveAsync(r));
         Assert.NotEqual("cancelled", await EncounterStatusAsync(r.EncounterId));
         Assert.Equal(denials + 1, await DenialsAsync(r.S.Tenant));
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-701")]
+    [Trait("Hazard", "HZ-123")]
+    [InlineData(Role.Physician)]
+    [InlineData(Role.Nurse)]
+    public async Task M3B21_staff_with_appointment_manage_but_without_billing_operate_get_403_on_visit_cancellation_inquiries_and_resends(Role role)
+    {
+        // 実装の PR で足した（PR #476 のセキュリティの推奨1）：入口の権限を appointment.manage に置き換える書き間違いを止める
+        var s = await SetUpReceptionAsync();
+        var pending = await PendingInquiriesAndResendsAsync(s);
+        var user = await LoginAsync(s.Tenant, "test-user-17", "架空 職員", role);
+        var before = await Written431Async(s.Tenant);
+        var calls = AdapterCalls;
+        var denials = await DenialsAsync(s.Tenant);
+
+        foreach (var (name, r, id) in pending.Items.Where(x => x.Name.StartsWith("visit_cancellation", StringComparison.Ordinal)))
+        {
+            Assert.True(HttpStatusCode.Forbidden == (await InquireAsync(user, id, r.PatientId, r.EncounterId)).StatusCode, $"{name}：照会");
+            Assert.True(HttpStatusCode.Forbidden == (await ResendAsync(user, id, r.PatientId, r.EncounterId)).StatusCode, $"{name}：送り直し");
+        }
+
+        Assert.Equal(calls, AdapterCalls);
+        Assert.Equal(before, await Written431Async(s.Tenant));
+        Assert.Equal(denials + 4, await DenialsAsync(s.Tenant));
+        await AssertPendingUntouchedAsync(pending, $"{role} の後");
     }
 
     [Fact]

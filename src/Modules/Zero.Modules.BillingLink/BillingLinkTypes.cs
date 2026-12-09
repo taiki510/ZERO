@@ -391,6 +391,74 @@ public abstract record ReceiptVisitListOutcome
 }
 
 /// <summary>
+/// レセコンの受付の取消（billing-link-m3.md 12.6・12.7。#431）。持ち主が zero の受付だけを ZERO から取り消す。値は送信の行と結び付けから作る。
+/// <see cref="ToString"/> は送信のIDと試行の番号だけを出す（患者番号・診療日・診療科・相手の識別子を出さない）。
+/// </summary>
+public sealed record ReceiptVisitCancellation(
+    TenantId Tenant, BillingSubmissionId SubmissionId, int AttemptNumber, ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department, ExternalVisitRef Ref)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("SubmissionId = ").Append(SubmissionId).Append(", AttemptNumber = ").Append(AttemptNumber);
+        return true;
+    }
+}
+
+/// <summary>レセコンの受付の取消の結果（12.7）。派生の型ごとに PrintMembers を上書きする（<see cref="ReceiptSubmitOutcome"/> と同じ）。</summary>
+public abstract record ReceiptVisitCancelOutcome
+{
+    private protected ReceiptVisitCancelOutcome()
+    {
+    }
+
+    /// <summary>取り消した。</summary>
+    public sealed record Cancelled : ReceiptVisitCancelOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>相手にその受付がない（取消済み）。ZERO は取り消せたと読む。</summary>
+    public sealed record NotFound : ReceiptVisitCancelOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>業務のエラーで取り消さなかった（中途データがある・会計済みなど）。</summary>
+    public sealed record Rejected(ReceiptErrorCode Code) : ReceiptVisitCancelOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>認証・証明書の失敗。</summary>
+    public sealed record AuthFailure(ReceiptErrorCode? Code) : ReceiptVisitCancelOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>他端末使用中。</summary>
+    public sealed record OtherTerminalInUse(ReceiptErrorCode? Code) : ReceiptVisitCancelOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>届いていないと言い切れる。</summary>
+    public sealed record NotDelivered : ReceiptVisitCancelOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder) => false;
+    }
+
+    /// <summary>結果が分からない（照会が要る）。</summary>
+    public sealed record Unknown(UnknownCause Cause, ReceiptErrorCode? Code) : ReceiptVisitCancelOutcome
+    {
+        protected override bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append("Cause = ").Append(Cause);
+            return true;
+        }
+    }
+}
+
+/// <summary>
 /// 差し替えられる部品の口（visit-flow.md 7.4）。レセコンとのやりとりだけを持ち、台帳・状態・再送の規則は BillingLink が持つ。
 /// 入力と応答の本文をログに出さない。取り消しの合図に従う（billing-link.md 10.3 の C9。M4 の部品の受入条件）。
 /// 医療機関IDを受け取るのはこの口だけの例外（docs/specs/m2-modules.md 4節）。
@@ -421,4 +489,10 @@ public interface IReceiptSystemAdapter
 
     /// <summary>レセコンの受付に「会計待ち」の印を付ける（receipt_system の医療機関で、中途データが受理された後。billing-medical-data.md 6.6）。</summary>
     Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// レセコンの受付の取消（billing-link-m3.md 12.6・12.7。BL-5）。取り消した受付は一覧・照会に出さない。相手にその受付がなければ NotFound。
+    /// 削除していない中途データがある受付・会計済みの受付は Rejected。ORCA では acceptmodv2 の取消。
+    /// </summary>
+    Task<ReceiptVisitCancelOutcome> CancelVisitAsync(ReceiptVisitCancellation cancellation, CancellationToken cancellationToken);
 }

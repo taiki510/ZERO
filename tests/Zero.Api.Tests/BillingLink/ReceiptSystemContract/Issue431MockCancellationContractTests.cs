@@ -8,9 +8,8 @@ namespace Zero.Api.Tests.BillingLink.ReceiptSystemContract;
 /// #431（BL-5）の受入試験：模擬の相手の受付の取消と中途データの削除の台本（設計メモ billing-link-m3.md 12.7 の組C の C16・C17。M3B-24）。
 /// M4 の ORCA の部品も同じ台本を通す（12.7）。部品の口 <c>CancelVisitAsync(ReceiptVisitCancellation)</c> の値は、型で引数を合わせて作る
 /// （並びは 12.7 の (Tenant, SubmissionId, AttemptNumber, Patient, ServiceDate, Department, Ref)。推測：名前でなく型で合わせる）。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#431）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue431MockCancellationContractTests : Issue431Base
 {
     private async Task<object> CallAsync(string method, object argument)

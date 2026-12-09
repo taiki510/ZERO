@@ -6,9 +6,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// #431（BL-5）の受入試験：中途データの削除（設計メモ billing-link-m3.md 12.4 の「削除」・削除の結果・削除の照会。M3B-19 の API の部分）。受入条件3（REQ-505 の2）、HZ-111・HZ-107。
 /// DB の制約の部分は <see cref="Issue431DatabaseTests"/>。
 /// 並び：受ける状態（受理・警告つき受理・一部だけ登録）→ 受けない状態 → 二重（同じ鍵・別の鍵・同時）→ 結果ごとの扱い（相手にない・拒否・不明）と照会・送り直し。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#431）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue431DeletionTests : Issue431Base
 {
     private async Task<(Ready431 R, string Md)> SentAsync(string? fault = null, params string[] expected)

@@ -168,7 +168,7 @@ public sealed class Issue246BillingLinkDependencyTests
     private static readonly string[] AllowedOfMock = ["Zero.Kernel", "Zero.Modules.BillingLink"];
     // ListVisitsAsync は #428（billing-link-m3.md 5節）。中途データの4つの口は #430（billing-medical-data.md 5節）。
     private static readonly string[] AdapterMethods =
-        ["DeleteMedicalDataAsync", "FindMedicalDataAsync", "FindVisitAsync", "ListVisitsAsync", "MarkAwaitingBillingAsync", "SubmitMedicalDataAsync", "SubmitVisitAsync"];
+        ["CancelVisitAsync", "DeleteMedicalDataAsync", "FindMedicalDataAsync", "FindVisitAsync", "ListVisitsAsync", "MarkAwaitingBillingAsync", "SubmitMedicalDataAsync", "SubmitVisitAsync"];
 
     private static IEnumerable<string> ReferencesOf(string assemblyName) =>
         Assembly.Load(assemblyName).GetReferencedAssemblies().Select(r => r.Name!).Where(n => n.StartsWith("Zero.", StringComparison.Ordinal));
