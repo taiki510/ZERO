@@ -58,13 +58,15 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
         o.outcome, o.blocked_code, o.blocked_kind
         """;
 
-    private async Task<NpgsqlCommand> CommandAsync(string sql, CancellationToken ct)
+    /// <summary>
+    /// 作業の単位の接続とトランザクションに、照会を結び付ける（@t にいまの医療機関を入れる）。照会の文は呼び出し側で定数として渡す
+    /// （文を組み立てない。値はパラメータで渡す）。
+    /// </summary>
+    private async Task<NpgsqlCommand> CommandAsync(NpgsqlCommand command, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
-        // CA2100 抑制の理由：sql の呼び出し元は、このクラスの定数と、定数をつないだ文字列だけ。値はパラメータで渡す。
-#pragma warning disable CA2100
-        var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
-#pragma warning restore CA2100
+        command.Connection = (NpgsqlConnection)unitOfWork.Connection;
+        command.Transaction = (NpgsqlTransaction)unitOfWork.Transaction;
         command.Parameters.AddWithValue("t", tenant.Required.Value);
         return command;
     }
@@ -72,7 +74,7 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
     /// <summary>DB の今の時刻（一回りのはじめのトランザクションで読む。6.4）。</summary>
     public async Task<DateTimeOffset> DbNowAsync(CancellationToken ct)
     {
-        await using var command = await CommandAsync("SELECT now()", ct);
+        await using var command = await CommandAsync(new NpgsqlCommand("SELECT now()"), ct);
         return (DateTimeOffset)(await command.ExecuteScalarAsync(ct))!;
     }
 
@@ -81,7 +83,7 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
     /// <summary>送り直しの候補：最後の試行の結果の時刻が <paramref name="notBefore"/> 以後のもの（7.1。並びは最後の試行の時刻・送信のIDの順）。</summary>
     public async Task<IReadOnlyList<BusySubmission>> BusyCandidatesAsync(DateTimeOffset notBefore, CancellationToken ct)
     {
-        await using var command = await CommandAsync(BusySql + " AND r.finished_at >= @since ORDER BY r.finished_at, s.id", ct);
+        await using var command = await CommandAsync(new NpgsqlCommand(BusySql + " AND r.finished_at >= @since ORDER BY r.finished_at, s.id"), ct);
         command.Parameters.AddWithValue("since", notBefore.ToUniversalTime());
         return await ReadBusyAsync(command, ct);
     }
@@ -94,7 +96,7 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
             return [];
         }
 
-        await using var command = await CommandAsync(BusySql + " AND s.encounter_id = ANY(@e)", ct);
+        await using var command = await CommandAsync(new NpgsqlCommand(BusySql + " AND s.encounter_id = ANY(@e)"), ct);
         command.Parameters.AddWithValue("e", encounters.Select(e => e.Value).ToArray());
         return await ReadBusyAsync(command, ct);
     }
@@ -116,10 +118,10 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
     /// <summary>自動の送り直しが止まった記録を1行足す（7.3）。同じ試行の後の記録が既にあれば足さない。</summary>
     public async Task InsertStopAsync(BillingSubmissionId submission, int afterAttemptNumber, string code, CancellationToken ct)
     {
-        await using var command = await CommandAsync("""
+        await using var command = await CommandAsync(new NpgsqlCommand("""
             INSERT INTO billing_link.auto_resend_stop (tenant_id, submission_id, after_attempt_number, stop_code)
             VALUES (@t, @s, @n, @c) ON CONFLICT DO NOTHING
-            """, ct);
+            """), ct);
         command.Parameters.AddWithValue("s", submission.Value);
         command.Parameters.AddWithValue("n", afterAttemptNumber);
         command.Parameters.AddWithValue("c", code);
@@ -136,7 +138,7 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
             return new HashSet<EncounterId>();
         }
 
-        await using var command = await CommandAsync("SELECT encounter_id FROM billing_link.auto_send_request WHERE tenant_id = @t AND encounter_id = ANY(@e)", ct);
+        await using var command = await CommandAsync(new NpgsqlCommand("SELECT encounter_id FROM billing_link.auto_send_request WHERE tenant_id = @t AND encounter_id = ANY(@e)"), ct);
         command.Parameters.AddWithValue("e", encounters.Select(e => e.Value).ToArray());
         var found = new HashSet<EncounterId>();
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -152,10 +154,10 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
     public async Task<Guid?> InsertJobAsync(EncounterId encounter, PatientId patient, DateOnly serviceDate, string owner, CancellationToken ct)
     {
         var id = Guid.CreateVersion7();
-        await using var command = await CommandAsync("""
+        await using var command = await CommandAsync(new NpgsqlCommand("""
             INSERT INTO billing_link.auto_send_request (tenant_id, id, encounter_id, patient_id, service_date, owner, visit_idempotency_key, medical_data_idempotency_key)
             VALUES (@t, @id, @e, @p, @d, @o, @vk, @mk) ON CONFLICT (tenant_id, encounter_id) DO NOTHING
-            """, ct);
+            """), ct);
         command.Parameters.AddWithValue("id", id);
         command.Parameters.AddWithValue("e", encounter.Value);
         command.Parameters.AddWithValue("p", patient.Value);
@@ -169,13 +171,13 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
     /// <summary>終わりのない仕事（並びは見つけた時刻・IDの順）。</summary>
     public async Task<IReadOnlyList<AutoSendJob>> OpenJobsAsync(CancellationToken ct)
     {
-        await using var command = await CommandAsync($"""
+        await using var command = await CommandAsync(new NpgsqlCommand($"""
             SELECT {JobColumns}
             FROM billing_link.auto_send_request q
             LEFT JOIN billing_link.auto_send_outcome o ON o.tenant_id = q.tenant_id AND o.request_id = q.id
             WHERE q.tenant_id = @t AND o.request_id IS NULL
             ORDER BY q.detected_at, q.id
-            """, ct);
+            """), ct);
         return await ReadJobsAsync(command, ct);
     }
 
@@ -187,12 +189,12 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
             return [];
         }
 
-        await using var command = await CommandAsync($"""
+        await using var command = await CommandAsync(new NpgsqlCommand($"""
             SELECT {JobColumns}
             FROM billing_link.auto_send_request q
             LEFT JOIN billing_link.auto_send_outcome o ON o.tenant_id = q.tenant_id AND o.request_id = q.id
             WHERE q.tenant_id = @t AND q.encounter_id = ANY(@e)
-            """, ct);
+            """), ct);
         command.Parameters.AddWithValue("e", encounters.Select(e => e.Value).ToArray());
         return await ReadJobsAsync(command, ct);
     }
@@ -215,11 +217,11 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
     /// <summary>仕事を進めるための受付の事実（8.3 の3。ロックなしの読み。手順の中心がロックの後に確かめ直す）。</summary>
     public async Task<AutoSendFacts> FactsAsync(EncounterId encounter, CancellationToken ct)
     {
-        await using var command = await CommandAsync("""
+        await using var command = await CommandAsync(new NpgsqlCommand("""
             SELECT (SELECT idempotency_key FROM billing_link.submission WHERE tenant_id = @t AND encounter_id = @e AND kind = 'medical_data' AND generation = 1),
                    EXISTS (SELECT 1 FROM billing_link.visit_link WHERE tenant_id = @t AND encounter_id = @e),
                    EXISTS (SELECT 1 FROM billing_link.submission WHERE tenant_id = @t AND encounter_id = @e AND kind = 'visit_registration' AND generation = 1)
-            """, ct);
+            """), ct);
         command.Parameters.AddWithValue("e", encounter.Value);
         await using var reader = await command.ExecuteReaderAsync(ct);
         _ = await reader.ReadAsync(ct);
@@ -229,10 +231,10 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
     /// <summary>仕事の終わりを足す（8.4）。既に終わりがあれば足さない（仕事ごとに終わりは1つ）。</summary>
     public async Task InsertOutcomeAsync(Guid job, string outcome, string? blockedCode, string? blockedKind, CancellationToken ct)
     {
-        await using var command = await CommandAsync("""
+        await using var command = await CommandAsync(new NpgsqlCommand("""
             INSERT INTO billing_link.auto_send_outcome (tenant_id, request_id, outcome, blocked_code, blocked_kind)
             VALUES (@t, @j, @o, @c, @k) ON CONFLICT DO NOTHING
-            """, ct);
+            """), ct);
         command.Parameters.AddWithValue("j", job);
         command.Parameters.AddWithValue("o", outcome);
         command.Parameters.Add(new NpgsqlParameter("c", NpgsqlDbType.Text) { Value = blockedCode is { } c ? c : DBNull.Value });

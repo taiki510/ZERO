@@ -7,7 +7,6 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using Zero.Modules.BillingLink;
 
-#nullable disable
 
 namespace Zero.Modules.BillingLink.Migrations
 {
@@ -18,7 +17,6 @@ namespace Zero.Modules.BillingLink.Migrations
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
-#pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("billing_link")
                 .HasAnnotation("ProductVersion", "10.0.15")
@@ -923,7 +921,6 @@ namespace Zero.Modules.BillingLink.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_visit_link_patient_link_tenant_id_patient_link_id_patient_i");
                 });
-#pragma warning restore 612, 618
         }
     }
 }

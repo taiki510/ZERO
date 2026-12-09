@@ -2,7 +2,6 @@
 using Microsoft.EntityFrameworkCore.Migrations;
 using Zero.Kernel.Data;
 
-#nullable disable
 
 namespace Zero.Modules.BillingLink.Migrations
 {

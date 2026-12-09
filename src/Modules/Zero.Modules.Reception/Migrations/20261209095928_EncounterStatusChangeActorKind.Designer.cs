@@ -7,7 +7,6 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using Zero.Modules.Reception;
 
-#nullable disable
 
 namespace Zero.Modules.Reception.Migrations
 {
@@ -18,7 +17,6 @@ namespace Zero.Modules.Reception.Migrations
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
-#pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("reception")
                 .HasAnnotation("ProductVersion", "10.0.15")
@@ -613,7 +611,6 @@ namespace Zero.Modules.Reception.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_encounter_status_change_encounter_tenant_id_encounter_id");
                 });
-#pragma warning restore 612, 618
         }
     }
 }
