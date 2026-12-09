@@ -4,7 +4,7 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 病名の表（orders.disease・disease_content・disease_content_modifier・disease_version とマスタ。docs/specs/diseases.md 5節・11.1 の DZ-02〜DZ-06・DZ-08・DZ-23）の、
-/// DB での守りの受入試験（#466、リスクA）。実装より先に qa が書いた。実装前なので Status=Pending。
+/// DB での守りの受入試験（#466、リスクA）。実装より先に qa が書いた。実装の PR（#466）で Status=Pending を外した。
 /// 受入条件（#466）：1 病名は患者に属す（中身・版が別の患者・別の病名を指せない）、4 型つきの項目（転帰と転帰日の組、7桁の傷病名コード、マスタにない病名・修飾語は入らない）、
 /// 5 版は書き換えず訂正は新しい版（版の連なりは枝分かれしない、アプリの接続に UPDATE・DELETE がない、版が指した中身に修飾語を足せない ZR003）、6 医療機関の分離。
 /// 受付と病名の患者の組はスキーマをまたぐ外部キーを張らない（5節）ので、API の試験（DZ-20）と順番の試験（DZ-25）が受け持つ。
@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Orders;
 /// 表とエンドポイントの追加は、実装の PR で行う（既存の目録の試験が、足さなければ落ちる）。
 /// 試験の値の組は、拒まれる条件が1つだけになるように作り、同じ文の正しい形が受け付けられること（AssertAcceptedAsync）も見る。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue466DiseaseDatabaseTests : DiseasesTestBase
 {
     private const string NotNull = "23502";
@@ -207,7 +206,7 @@ public sealed class Issue466DiseaseDatabaseTests : DiseasesTestBase
 
     [Theory]
     [Trait("Req", "REQ-401")]
-    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-125")]
     [InlineData("content.disease_id")]
     [InlineData("content.patient_id")]
     [InlineData("version.disease_id")]
@@ -262,7 +261,7 @@ public sealed class Issue466DiseaseDatabaseTests : DiseasesTestBase
 
     [Fact]
     [Trait("Req", "REQ-401")]
-    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-125")]
     public async Task DZ04_AC1_a_content_or_version_that_names_another_patient_or_another_disease_is_refused_by_the_composite_foreign_keys()
     {
         var f = await FixtureAsync();
@@ -341,7 +340,9 @@ public sealed class Issue466DiseaseDatabaseTests : DiseasesTestBase
             ("版1で前の版あり", [("n", 1), ("prev", f.D1V1), ("prevn", 0), ("k", "added")], [Check]),
             ("前の版の ID だけ", [("prevn", null)], [Check]),
             ("番号が飛ぶ（版1を指す版3）", [("prev", f.D1V1), ("prevn", 1)], [Check]),
-            ("番号の偽り（版1を版2と称する）", [("prev", f.D1V1), ("prevn", 2)], [ForeignKey]),
+            // 版2（今の版）を版5と称する版6。版1は既に版2に置き換えられているので、版1を指すと番号より先に「枝分かれしない」の一意（23505）で止まる
+            // （PostgreSQL は一意を外部キーより先に確かめる）。今の版を指して、外部キーの番号の照合だけで止まる形にした（#466 の実装の PR で直した）。
+            ("番号の偽り（版2を版5と称する）", [("n", 6), ("prev", f.D1V2), ("prevn", 5)], [ForeignKey]),
             ("枝分かれ（版1を指す2つ目の版2）", [("n", 2), ("prev", f.D1V1), ("prevn", 1)], [Unique]),
             ("訂正で理由なし", [("k", "corrected")], [Check]),
             ("訂正で空白だけの理由", [("k", "corrected"), ("reason", "   ")], [Check]),
@@ -360,7 +361,7 @@ public sealed class Issue466DiseaseDatabaseTests : DiseasesTestBase
 
     [Theory]
     [Trait("Req", "REQ-320-3")]
-    [Trait("Hazard", "HZ-103")]
+    [Trait("Hazard", "HZ-126")]
     [InlineData("UPDATE orders.disease SET patient_id = gen_random_uuid()")]
     [InlineData("UPDATE orders.disease SET created_encounter_id = gen_random_uuid()")]
     [InlineData("DELETE FROM orders.disease")]

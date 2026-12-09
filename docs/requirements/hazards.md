@@ -90,6 +90,11 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 処方単体 | `tests/Zero.Api.Tests/Orders/Issue421DoseRulesUnitTests.cs`（量の読み取り・換算の規則・補足の量の検出） |
 | 処方画面 | `web/src/prescriptions/prescriptions.test.tsx` |
 | 通し（処方） | `web/e2e/prescription-mixups.e2e.ts`（本物のブラウザと本物のサーバー） |
+| 病名API | `tests/Zero.Api.Tests/Orders/Issue466DiseaseAcceptanceTests.cs`（付ける・変える・一覧・版の履歴の API。#466） |
+| 病名読み | `tests/Zero.Api.Tests/Orders/Issue466DiseaseBillingReadTests.cs`（公開の読み `IEncounterDiseasesForBilling` と公開の型） |
+| 病名DB | `tests/Zero.Api.Tests/Orders/Issue466DiseaseDatabaseTests.cs` |
+| 病名順番 | `tests/Zero.Api.Tests/Orders/Issue466DiseaseOrderIndependenceTests.cs`（操作の順番を乱数（種を固定）で入れ替える） |
+| 病名実装 | `tests/Zero.Api.Tests/Orders/Issue466DiseaseImplementationTests.cs`（実装の PR で足した試験） |
 
 ## 出典
 
@@ -506,6 +511,40 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 対策：#422 では書き手だけが訂正・取消・破棄できる（REQ-321 の5・REQ-323 の6 の【推測】。DB の CHECK と外部キーも書き手に縛る）。
 - 確かめている試験：（書き手だけであること）訂正受入 `HZ103_REQ321_5_another_physician_cannot_start_a_correction_and_nothing_is_written_but_the_denial`・取消受入 `HZ108_REQ323_6_another_physician_cannot_void_and_nothing_is_written_but_the_denial`・`HZ102_another_physician_cannot_discard_the_draft_and_nothing_is_written`
 - まだ確かめていないこと：残る危険。本番の前に、少なくとも破棄と取消を医療機関が許した医師に広げるかを決める（`record-corrections.md` 15節の3）。
+
+### HZ-125 別の患者・別の受付に病名を付ける・変える、別の患者の病名の履歴を読む、または送り直しで別の患者に付いたと見誤る
+
+- 起こりうること：医師が、開いたままの同じ読みの P1' の診察画面や古いタブで、P1 の病名を付ける・転帰を付ける・直す。変える要求が、別の患者の受付・別の病名の版を名指しする。P1 の受付の画面から P1' の病名の版の履歴を開く。画面が患者を切り替えても要求の識別子（`requestId`）を作り直さず、P1 に付けたときと同じ識別子で P1' に付ける要求が届き、P1 の病名の ID が「付いた」として返る。
+- 害：別人に病名が付き、その病名で会計（BL-4b）・診療の判断が進む。本来の患者に病名が付かず、会計から漏れる。別の患者の病名を開く入口になる。
+- 対策：REQ-401、NFR-027、#466 の受入条件1・6。付ける操作は受付の行をロックし、受付の患者と本文の患者を照らす。変える操作は病名の患者・受付の患者・前提の版の病名と患者を本文と照らし、違えば 409 `disease-context-mismatch` で何も書かず、拒否の記録と監査（`disease.context_mismatch`、denied）に残す（`diseases.md` 6.1・8節）。版の履歴は問い合わせの受付から患者を決め、病名の患者と照らした後にだけ閲覧の記録を通す。`encounterId` を省いた・形が違うときは 400（6.4節）。送り直しは「同じ職員・同じ識別子」で探し、付ける操作は同じ受付・同じ患者・同じ中身、変える操作は同じ病名・同じ前提の版・同じ受付・同じ中身のときだけ同じ版を返し、違えば 409 `request-id-reused` で1回目の ID を返さない（6.2 の2・6.3 の3）。中身・版は同じ患者の病名だけを指す複合の外部キー（5.3節）。
+- 確かめている試験：病名API `DZ20_AC6_add_or_change_with_a_body_naming_another_patient_or_encounter_is_409_disease_context_mismatch_and_nothing_is_written`・`DZ20_AC6_reading_another_patients_disease_history_through_this_encounter_is_409_without_content_and_without_patient_viewed`・`DZ20_AC6_reading_disease_history_without_a_valid_encounter_id_is_400_or_404_without_content_and_without_patient_viewed`・`DZ10_DZ20_AC1_AC6_adding_with_a_request_id_already_used_for_another_patient_or_another_encounter_is_409_request_id_reused_without_the_first_ids`・`DZ10_DZ20_AC5_AC6_changing_with_a_request_id_already_used_for_another_disease_or_another_patients_disease_is_409_request_id_reused_and_no_version_is_added`・`DZ10_a_request_id_used_by_another_physician_is_not_matched_and_does_not_return_the_other_physicians_disease`／病名DB `DZ03_AC1_a_null_in_a_composite_foreign_key_column_is_refused`・`DZ04_AC1_a_content_or_version_that_names_another_patient_or_another_disease_is_refused_by_the_composite_foreign_keys`／病名順番 `DZ25_…`（種 466・4661・46611）／病名実装 `DZ20_each_mismatched_add_change_or_history_read_leaves_exactly_one_denial_with_the_disease_context_mismatch_code`・`DZ22_AC6_another_clinics_version_id_as_expected_version_is_answered_like_a_nonexistent_version_and_writes_nothing`。
+- まだ確かめていないこと：
+  - 別の患者に付けてしまった病名を取り消す操作（`diseases.md` 12節の `disease_cancellation`）はまだない。誤って付けた病名は、正しい患者で付け直しても誤った患者の今の版に残り、一覧・重複の知らせ・BL-4b の送信に出続ける。転帰（`discontinued` など）で閉じる・訂正の理由に書く以外の手段がなく、その受付は取り消せない（6.5節）。BL-4b で送る前か、取消のチケットで扱う（#469 の PM の申し送り(1)）。
+  - 画面（病名の欄）は未作成。開いた受付の値だけを要求に入れること、応答の先頭の `encounterId`・`patientId` を開いた受付と照らすこと（14節）は画面のチケットで試験を置く。
+
+### HZ-126 確定した病名が黙って書き換わる（版の枝分かれ、同時の変更の上書き、マスタの行の書き換え）
+
+- 起こりうること：2人の医師が同じ病名を同時に変え、片方の変更（転帰・主病の印）が黙って消える。確定した版・中身・修飾語が後から書き換わる。読み込んだマスタの行（傷病名コード）が書き換わり、確定した病名の送る符号が変わる。
+- 害：転帰の付け忘れ・二重の主病のまま会計・診療が進む。訂正の前の内容が失われ、誰が何を確定したかが分からなくなる（REQ-320・321）。
+- 対策：#466 の受入条件5。版は追記だけ（`zero_app` に UPDATE・DELETE・TRUNCATE を与えない）。版は前の版を指す1本の列で、同じ版を2つの版が置き換えることを一意の制約が拒む。変える操作は患者ごとの勧告ロックの下で前提の版が今の版かを確かめ、違えば 409 `disease-version-conflict`（`diseases.md` 5.3・6.0節）。版が指した中身に修飾語を足すと `ZR003`。病名・修飾語のマスタの行は所有者からも書き換え・削除・TRUNCATE できない（`ZR002`）。送る傷病名コードは版が指すマスタの行の値（今の版で引き直さない。4.3節）。
+- 確かめている試験：病名API `DZ07_AC5_two_changes_sent_at_the_same_time_from_the_same_version_one_wins_and_the_other_is_409_disease_version_conflict`・`DZ07_a_change_based_on_a_superseded_version_is_409_disease_version_conflict_and_does_not_overwrite`・`DZ11_AC5_outcome_updated_and_corrected_make_versions_2_3_4_and_earlier_versions_and_contents_do_not_change`／病名DB `DZ05_AC5_the_version_chain_is_linear_numbered_without_gaps_and_a_correction_needs_a_reason`・`DZ06_AC5_…`・`DZ08_AC5_even_the_owner_cannot_update_or_delete_a_loaded_disease_master_row_ZR002`・`DZ08_AC5_even_the_owner_cannot_truncate_the_disease_master`／病名読み `DZ15_AC3_AC4_ListAsync_returns_only_the_versions_finalized_on_that_encounter_the_latest_per_disease_with_typed_fields`（新しいマスタの版で符号が変わっても版の値）／病名順番 `DZ25_…`（I2・I3）／病名実装 `DZ08_the_fictional_disease_master_loads_once_and_a_file_with_the_same_version_but_changed_content_is_refused`。
+- まだ確かめていないこと：本物のマスタ（MEDIS 標準病名マスタなど。OQ-09）の読み込みの口はまだなく、架空のマスタの開発の種まきだけ。
+
+### HZ-127 「診察終了」の後に病名の版が増える、または受付の外で付けた転帰がレセコンに届かない
+
+- 起こりうること：記録の確定（`examination_finished`）・会計待ちの後の受付で病名を付ける・変え、送った後に送る内容が変わる。月末に受付なしで転帰をまとめて付け直し、その転帰がどの受付の送信にも載らない。
+- 害：レセコンの病名と ZERO の病名が食い違い、請求の誤り・病名漏れになる。
+- 対策：#466 の受入条件2、`diseases.md` 3.4・4.4節。版は必ず受付で確定し（`encounter_id` 非NULL）、受付が `accepted`・`in_examination` のときだけ版を足す（受付の行のロックの下で確かめる）。それ以外は 409 `encounter-examination-finished`・`encounter-cancelled`。病名の版がある受付は取り消せない（409 `encounter-has-records`）。受付なしの確定は作らない。
+- 確かめている試験：病名API `DZ13_AC2_adding_or_changing_on_a_finished_awaiting_billing_or_cancelled_encounter_is_409_and_adds_nothing`・`DZ13_an_encounter_with_a_finalized_disease_version_cannot_be_cancelled_409_encounter_has_records`・`DZ13_a_cancel_and_a_disease_add_sent_at_the_same_time_never_leave_a_cancelled_encounter_with_a_disease_version`／病名順番 `DZ25_…`（I4。「記録の確定 → 付ける」を必ず差し込む）／病名実装 `DZ13_AC2_adding_and_changing_on_an_in_examination_encounter_succeed_and_the_status_stays_in_examination`。
+- まだ確かめていないこと：受付の外で病名を整理する操作（月末の転帰の付け直し）は作っていない（`diseases.md` 12節の未決1）。受付の状態を手で戻す操作を作るときは、戻した後に増えた版を「送った後に変わった」（BL-5）で扱う（12節の未決2）。`IsCurrent = false` の版を送るかは BL-4b で決める（12節の未決3）。
+
+### HZ-128 マスタにない病名（未コード化）を、コード化した病名と気づかずに送る
+
+- 起こりうること：医師がマスタにない病名を自由記述で付け、医事職員が未コード化の符号（`0000999`）のまま送ったことに気づかない。
+- 害：レセコンで病名の確認・返戻になり、請求が遅れる。
+- 対策：REQ-401 の1、`diseases.md` 4.2・7.2節。未コード化の病名は `coded: false` で、一覧・版の履歴でコード化した病名と見分けられる。公開の読みは未コード化の病名を決まった符号と名前で返す（符号は `DiseaseClaimCode.Uncoded` の1か所）。マスタの傷病名コードは未コード化の符号と重なれない（CHECK と読み込みの確かめ）。
+- 確かめている試験：病名API `DZ10_AC1_an_uncoded_disease_is_added_with_the_physicians_text_and_is_marked_as_not_from_the_master`／病名読み `DZ15_AC3_AC4_…`（未コード化は `0000999` と名前）・`DZ01_AC4_the_uncoded_claim_code_is_one_constant_0000999_and_the_public_types_exist`／病名DB `DZ02_AC4_the_disease_master_refuses_a_claim_code_that_is_not_seven_digits_or_is_the_uncoded_code`。
+- まだ確かめていないこと：未コード化の符号 `0000999` は一次資料で確かめていない【要確認】（12節の未決6）。BL-4b の下見で「マスタにない病名」を知らせる表示と、画面の病名の欄の見せ方は後のチケット。表記の揺れ（全角・半角の空白など）で未コード化の病名の重複の知らせがすり抜ける（#469 の PM の申し送り(4)。知らせるだけなので見送り）。
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 

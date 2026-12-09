@@ -49,7 +49,7 @@
 | B. 処方だけの `Zero.Modules.Prescriptions` | 検査の指示で同じ形のモジュールがもう一つ要り、受付・記録との連動の口が倍になる | 採らない |
 | C. Records に入れる | 記録の確定の守り（ADR-0024）は使い回せるが、記録のモジュールが指示・マスタ・量の型まで持ち、大きくなる。ADR-0002 の例も「診療録・処方」を分けている | 採らない |
 
-依存の向き：`… ← Reception ← Records ← Orders ← BillingLink`。Orders は Records を参照してよい（Records が定める口を Orders が実装するため。4.2）。BillingLink は Orders を参照してよい（BL-4 で確定した処方を読むため）。病名（REQ-401）をどこに置くかは病名のチケットで決める（13節の1）。
+依存の向き：`… ← Reception ← Records ← Orders ← BillingLink`。Orders は Records を参照してよい（Records が定める口を Orders が実装するため。4.2）。BillingLink は Orders を参照してよい（BL-4 で確定した処方を読むため）。病名（REQ-401）をどこに置くかは病名のチケットで決める（13節の1）。→ #466 で Orders に置いた（`docs/specs/diseases.md` 3.1節）。
 
 ### 3.2 医薬品・用法のマスタの持ち方と版（ADR-0036 の決定2。T-06 のうち医薬品・用法の部分）
 
@@ -244,7 +244,7 @@ abstract record LineDose
 | --- | --- | --- |
 | `id` | `uuid` | 主キー（`MasterReleaseId`） |
 | `tenant_id` | `uuid` | 非NULL |
-| `kind` | `text` | 非NULL、`CHECK (kind IN ('drug','usage'))` |
+| `kind` | `text` | 非NULL、`CHECK (kind IN ('drug','usage'))`（#466 で `'disease'` を足した。`docs/specs/diseases.md` 5.2節） |
 | `source` | `text` | 非NULL、1〜100文字（出典。例 `ZERO架空マスタ`） |
 | `version` | `text` | 非NULL、1〜50文字 |
 | `published_on` | `date` | 非NULL（出典の公開日） |
@@ -663,7 +663,7 @@ API（受入条件ごと）：
 
 ## 13. 未決事項
 
-1. 病名（REQ-401）のモジュール：Orders に入れるか、別にするか。病名は指示ではなく患者の問題の一覧なので、病名のチケットの設計で決める。病名のマスタは、3.2 の版の表の `kind` に `disease` を足せば同じ形で持てる。
+1. 病名（REQ-401）のモジュール：Orders に入れるか、別にするか。病名は指示ではなく患者の問題の一覧なので、病名のチケットの設計で決める。病名のマスタは、3.2 の版の表の `kind` に `disease` を足せば同じ形で持てる。→ #466 で Orders に置き、マスタも同じ版の表に足した（`docs/specs/diseases.md`）。
 2. 全量（外用の g、注射の本数）と、処方箋・会計連携に要る調剤の量：REQ-511・BL-4 の設計で、行に「全量」の項目（量の型の `DosePer` に `Total` を足すか、別の列か）を決める。BL-4 では全量を送らない（`billing-medical-data.md` 4.4・11節の3）。REQ-511 のチケットで決める。今の架空のマスタは、内服の錠・カプセルと、インスリン製剤の単位（日数で出す）に限る。
 3. 他の医師の処方の下書きが残って記録が確定できないとき：作成者でない医師に破棄を許すか（理由つき）。まず作成者だけで作り、架空の流れで困るかを見る。
 4. 照合の部品の切り出し：検査の指示（REQ-410）を足すときに改めて見る（3.4）。

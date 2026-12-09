@@ -4,12 +4,11 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 病名の確定（#466、リスクA）の受入試験のうち、公開の読み IEncounterDiseasesForBilling.ListAsync（設計メモ 4.3・4.4、11.1 の DZ-15）と、
-/// 公開の型（4.2、DZ-01）。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 公開の型（4.2、DZ-01）。実装より先に qa が書いた。実装の PR（#466）で Status=Pending を外した。
 /// 受入条件（#466）：3 ListAsync(EncounterId) が、その受付で確定した版（付けた・転帰を付けた・直した）だけを返す。
 /// 4 各版が、傷病名コード（7桁。未コード化は決まった符号と名前）、修飾語コード、開始日、疑い、主病、転帰と転帰日を型つきで持つ。
 /// 口は反射で呼ぶ（型がまだないため。DiseasesTestBase の D4）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue466DiseaseBillingReadTests : DiseasesTestBase
 {
     [Fact]

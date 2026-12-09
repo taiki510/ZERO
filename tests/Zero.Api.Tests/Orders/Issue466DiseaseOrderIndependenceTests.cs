@@ -6,7 +6,7 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 病名の主な防御（患者・受付の照合、確定した版を書き換えない、版の列が枝分かれしない、診察終了の後に受付の送る内容が変わらない）が、操作の順番を乱数（種を固定）で
-/// 入れ替えても成り立つことの試験（docs/process/design-and-verification.md の 3.5、docs/specs/diseases.md 11.1 の DZ-25）。#466、リスクA。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 入れ替えても成り立つことの試験（docs/process/design-and-verification.md の 3.5、docs/specs/diseases.md 11.1 の DZ-25）。#466、リスクA。実装より先に qa が書いた。実装の PR（#466）で Status=Pending を外した。
 /// 同じ読みの P1・P1'（Person(1)・Person(2)）の受付を開き、付ける・転帰・変える・訂正・相手の受付や患者を名指しして送る・別の病名の版で送る・記録の確定・同時の変更を、
 /// System.Random(種) の列で流す。毎回の操作の後に確かめる不変条件：
 ///  I1 相手を名指しした操作は 409 で、どの患者の病名・中身・修飾語・版の行も増えない。自分の患者の操作でも、相手の患者の行は増えない。
@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Orders;
 /// 列には「記録の確定 → その受付に付ける（409）」と「診察終了した受付で付けた病名を、同じ患者の別の開いた受付で変える」を、種によらず必ず1回ずつ差し込む（11.1）。
 /// 落ちたら種と操作の列（種類と順だけ。病名の文字は出さない）を出す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
 {
     private enum Op { AddOwn, OutcomeOwn, UpdateOwn, CorrectOwn, AddCross, ChangeCross, ChangeWithOtherDiseaseVersion, FinishRecord, AddOnFinished, ConcurrentChange }
@@ -41,8 +40,8 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
     [Trait("Req", "REQ-401")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Req", "NFR-027")]
-    [Trait("Hazard", "HZ-101")]
-    [Trait("Hazard", "HZ-103")]
+    [Trait("Hazard", "HZ-125")]
+    [Trait("Hazard", "HZ-126")]
     [InlineData(466)]
     [InlineData(4661)]
     [InlineData(46611)]

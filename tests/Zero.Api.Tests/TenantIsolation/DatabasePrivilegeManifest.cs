@@ -107,6 +107,13 @@ internal static class DatabasePrivilegeManifest
         ["orders.prescription_line_timing_dose"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.prescription_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         ["orders.prescription_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #466（docs/specs/diseases.md 5.1節）。病名・修飾語のマスタは SELECT だけ。病名・中身・修飾語・確定した版は追記だけ（UPDATE を与えない。同時の変更は勧告ロック）。
+        ["orders.disease_master"] = new("SELECT"),
+        ["orders.disease_modifier_master"] = new("SELECT"),
+        ["orders.disease"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.disease_content"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.disease_content_modifier"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.disease_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #246（docs/specs/visit-flow.md 5.3節、billing-link.md 5.3節）。会計連携の台帳と患者の対応は5つとも追記だけ（SELECT・INSERT。REQ-501 の4）。
         // いまの対応（patient_link_current）の付け替えは M3 で UPDATE を足す。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["billing_link.__ef_migrations_history"] = new(),

@@ -6,11 +6,10 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 病名の確定（#466、リスクA）の受入試験のうち、API で確かめるもの（設計メモ docs/specs/diseases.md 11.1 の DZ-07・DZ-10〜DZ-13・DZ-20〜DZ-22・DZ-26 と、
-/// 7.2 の入力の検査、途中で止まった場合）。実装より先に qa が書いた。実装前なので Status=Pending（CI では落ちる。実装の PR がこのブランチの上に作られる）。
+/// 7.2 の入力の検査、途中で止まった場合）。実装より先に qa が書いた。実装の PR（#466）で Status=Pending を外した。
 /// 受入条件（#466）：1 患者に属し医師の確定で版ができる、2 版が encounter_id を持つ、5 版は書き換えず訂正は新しい版、6 患者単位・操作単位の認可と医療機関の分離。
 /// 公開の読み（受入条件3・4）は Issue466DiseaseBillingReadTests、DB の守りは Issue466DiseaseDatabaseTests、順番は Issue466DiseaseOrderIndependenceTests。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
 {
     // ---------- DZ-10：付ける（受入条件1・2） ----------
@@ -438,9 +437,8 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
     public async Task DZ07_AC5_two_changes_sent_at_the_same_time_from_the_same_version_one_wins_and_the_other_is_409_disease_version_conflict()
     {
         var (s, m, patientId, encounterId) = await OneDiseaseEncounterAsync();
-        var (_, second) = await LoginStaffAsync(s.Tenant, "test-user-12", "架空 医師二", Role.Physician);
-        var other = NewBrowser();
-        Assert.Equal(HttpStatusCode.OK, (await other.LoginAsync(second.User, Clock.GetUtcNow())).StatusCode);
+        // LoginStaffAsync がログイン済みのブラウザを返す（同じ時刻の2段目の確認の符号では2回目のログインが通らないので、返ったブラウザを使う。#466 の実装の PR で直した）
+        var (other, _) = await LoginStaffAsync(s.Tenant, "test-user-12", "架空 医師二", Role.Physician);
 
         for (var i = 0; i < 5; i++)
         {
@@ -508,7 +506,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
     [Fact]
     [Trait("Req", "REQ-320")]
     [Trait("Req", "NFR-027")]
-    [Trait("Hazard", "HZ-104")]
+    [Trait("Hazard", "HZ-125")]
     public async Task DZ10_DZ20_AC1_AC6_adding_with_a_request_id_already_used_for_another_patient_or_another_encounter_is_409_request_id_reused_without_the_first_ids()
     {
         var (s, m, p1, e1, p2, e2) = await TwoDiseasePatientsAsync();
@@ -555,7 +553,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
     [Fact]
     [Trait("Req", "REQ-320")]
     [Trait("Req", "NFR-027")]
-    [Trait("Hazard", "HZ-104")]
+    [Trait("Hazard", "HZ-125")]
     public async Task DZ10_DZ20_AC5_AC6_changing_with_a_request_id_already_used_for_another_disease_or_another_patients_disease_is_409_request_id_reused_and_no_version_is_added()
     {
         var (s, m, p1, e1, p2, e2) = await TwoDiseasePatientsAsync();
@@ -608,7 +606,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
 
     [Fact]
     [Trait("Req", "REQ-320")]
-    [Trait("Hazard", "HZ-104")]
+    [Trait("Hazard", "HZ-125")]
     public async Task DZ10_a_request_id_used_by_another_physician_is_not_matched_and_does_not_return_the_other_physicians_disease()
     {
         // 送り直しを探す鍵は「同じ職員の同じ requestId」（6.2 の2）。医師 B が医師 A と同じ値を使っても、A の病名を返さない。
@@ -634,7 +632,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
 
     [Fact]
     [Trait("Req", "NFR-027")]
-    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-125")]
     public async Task DZ20_AC6_add_or_change_with_a_body_naming_another_patient_or_encounter_is_409_disease_context_mismatch_and_nothing_is_written()
     {
         var (s, m, p1, e1, p2, e2) = await TwoDiseasePatientsAsync();
@@ -677,7 +675,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
 
     [Fact]
     [Trait("Req", "NFR-027")]
-    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-125")]
     public async Task DZ20_AC6_reading_another_patients_disease_history_through_this_encounter_is_409_without_content_and_without_patient_viewed()
     {
         var (s, m, p1, e1, p2, e2) = await TwoDiseasePatientsAsync();
@@ -715,7 +713,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
 
     [Theory]
     [Trait("Req", "NFR-027")]
-    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-125")]
     [InlineData("")]                        // encounterId を省く
     [InlineData("?encounterId=")]           // 空
     [InlineData("?encounterId=not-a-guid")] // GUID でない形
