@@ -917,3 +917,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-09 | 870周 | ヘッドレス（scripts/pm-cycle.sh） | code・security の再レビューは承認。qa が要修正（DbNowAsync の InvalidCastException）→ developer を起動（#491 直し、段3・H1/H2）。qa に wrapup。#486 は実装待ち、#144 は下書きで触らない | | 次は直しの結果待ち |
 | 2026-12-09 | 871周 | ヘッドレス（scripts/pm-cycle.sh） | qa(#491)の最終報告を読み ack（要修正、developer が直し中）。developer 20261209T114837Z-developer-491 は開始5分・調査中で続行（keep）。idle前の確かめ：#491 は直し待ち（CIのgate-guardは直し後にラベル）、#486 は実装待ち、#144 は下書きで触らない | | idle |
 | 2026-12-09 | 872周 | ヘッドレス（scripts/pm-cycle.sh） | developer ...-491 は経過26分／60分。直しは21:08にプッシュ済み、成果後6分のため続行（keep）。idle前の確かめ：#491 は直しのCI待ち、#486 は実装待ち、#144 は下書きで触らない | | idle |
+| 2026-12-09 | 873周 | ヘッドレス（scripts/pm-cycle.sh） | developer ...-491（成功）を読み ack。直し e67cbf2 の再確認として qa・code-reviewer・security-reviewer・clinical-safety-reviewer を #491 に起動（段3・H1）。idle前の確かめ：#491 は再確認とCI（ブラウザ通し試験）待ち、gate-guard はラベル待ち（承認後に付与）、#486 は実装待ち、#144 は下書きで触らない | | idle |
