@@ -26,5 +26,8 @@ public interface IPatientTimelineSource
     /// <summary>この口が返す項目の種類と、書いた職種（記録の種類 → 職種）。絞り込みの検査に使う。</summary>
     IReadOnlyDictionary<string, string> ItemTypes { get; }
 
+    /// <summary>呼んだ職員がこの口の項目を読めるか。読めないとき、集める側は中身も件数も求めず、除いた種類の名前だけを画面に返す（「ない」と「見せていない」を区別するため）。</summary>
+    Task<bool> CanReadAsync(CancellationToken cancellationToken);
+
     Task<IReadOnlyList<PatientTimelineItem>> ListAsync(PatientTimelineQuery query, CancellationToken cancellationToken);
 }

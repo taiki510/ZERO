@@ -80,5 +80,15 @@ public sealed class Issue448PrescriptionTimelineTests : OrdersTestBase
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Empty(JsonNode.Parse(text)!["otherItems"]!.AsArray());
         Assert.DoesNotContain(rx, text, StringComparison.Ordinal);
+        // 「ない」ではなく「見せていない」と伝えるため、除いた種類の名前だけを返す（中身・件数は返さない）
+        Assert.Equal(["prescription"], JsonNode.Parse(text)!["omittedItemTypes"]!.AsArray().Select(x => (string)x!).ToArray());
+
+        var filtered = await (await HistoryAsync(nurse, p1, "?recordType=prescription")).Content.ReadAsStringAsync(Ct);
+        Assert.Equal(["prescription"], JsonNode.Parse(filtered)!["omittedItemTypes"]!.AsArray().Select(x => (string)x!).ToArray());
+        Assert.DoesNotContain(rx, filtered, StringComparison.Ordinal);
+        // 絞り込みに合わない種類は除いたことにしない
+        Assert.Empty(JsonNode.Parse(await (await HistoryAsync(nurse, p1, "?recordType=physician_soap")).Content.ReadAsStringAsync(Ct))!["omittedItemTypes"]!.AsArray());
+        // 処方を読める医師には出ない
+        Assert.Empty((await HistoryOkAsync(s.Physician, p1))["omittedItemTypes"]!.AsArray());
     }
 }

@@ -235,8 +235,17 @@ internal static partial class RecordsEndpoints
         // 他のモジュールの項目（処方など）は、各モジュールの口から集めて、同じ順に並べる（record-history.md 3節）。
         var other = new List<(DateTimeOffset ClinicalAt, Guid Id, IReadOnlyDictionary<string, object?> Row)>();
         var query = new PatientTimelineQuery(patientId, profession, recordType, fromAt, beforeAt, HistoryLimit + 1);
+        var omittedItemTypes = new List<string>();
         foreach (var source in sourceList)
         {
+            if (!await source.CanReadAsync(ct))
+            {
+                // 権限のため除いた種類の名前だけを返す（中身・件数は返さない）。絞り込みに合う種類だけ。画面が「ない」と読ませないための注意に使う。
+                omittedItemTypes.AddRange(source.ItemTypes
+                    .Where(t => (recordType is null || t.Key == recordType) && (profession is null || t.Value == profession)).Select(t => t.Key));
+                continue;
+            }
+
             foreach (var item in await source.ListAsync(query, ct))
             {
                 if (item.Patient != patientId)
@@ -259,6 +268,7 @@ internal static partial class RecordsEndpoints
             // 他のモジュールの項目は別の配列で返す（診療の日時の新しい順）。画面が records と合わせて並べる。
             otherItems = shown.Where(r => r.Row is IReadOnlyDictionary<string, object?>).Select(r => r.Row).ToList(),
             truncated = ordered.Count > HistoryLimit,
+            omittedItemTypes,
             otherDrafts,
         });
     }

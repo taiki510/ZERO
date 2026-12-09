@@ -18,6 +18,9 @@ internal sealed class PrescriptionTimelineSource(PrescriptionStore store, IStaff
 
     public IReadOnlyDictionary<string, string> ItemTypes { get; } = new Dictionary<string, string>(StringComparer.Ordinal) { [ItemType] = "physician" };
 
+    public Task<bool> CanReadAsync(CancellationToken cancellationToken) =>
+        staff.CanStaffPerformAsync(store.CurrentStaff, Operation.OrderConfirmView, cancellationToken);
+
     public async Task<IReadOnlyList<PatientTimelineItem>> ListAsync(PatientTimelineQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -26,7 +29,7 @@ internal sealed class PrescriptionTimelineSource(PrescriptionStore store, IStaff
             return [];
         }
 
-        if (!await staff.CanStaffPerformAsync(store.CurrentStaff, Operation.OrderConfirmView, cancellationToken))
+        if (!await CanReadAsync(cancellationToken))
         {
             return [];
         }

@@ -400,6 +400,8 @@ export type RecordHistory = {
   readonly records: readonly HistoryRow[]
   /** 他のモジュールの項目（いまは処方）。画面が records と診療の日時で並べ合わせる。処方を読めない職種には空。 */
   readonly prescriptions: readonly HistoryPrescription[]
+  /** 権限のため一覧に出さなかった項目の種類（中身・件数は返らない）。「ない」ではなく「見せていない」を伝えるのに使う。 */
+  readonly omittedItemTypes: readonly HistoryRecordType[]
   readonly truncated: boolean
   readonly otherDrafts: readonly HistoryOtherDraft[]
 }
@@ -439,6 +441,10 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
     const r = rec(v)
     return {
       patientId: str(r.patientId, '患者ID'),
+      omittedItemTypes: r.omittedItemTypes === undefined ? [] : list(r.omittedItemTypes).map((t) => {
+        if (t === 'physician_soap' || t === 'prescription') return t
+        throw new UnexpectedResponseError('記録の種類の形が違います')
+      }),
       truncated: r.truncated === true,
       records: list(r.records).map((x): HistoryRow => {
         const f = rec(x)

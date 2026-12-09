@@ -307,4 +307,17 @@ describe('画面H：前回の処方（REQ-302 の5。#448）', () => {
     await screen.findByText(/一覧の絞り込み：記録の種類 処方/)
     expect(calls.some((c) => c.url.includes('recordType=prescription'))).toBe(true)
   })
+
+  it('REQ-701・UI-6-10：権限のため処方を除いたとき、「処方がないという意味ではありません」と出し、「処方」に絞っても「合う記録はありません」とは出さない', async () => {
+    fakeServer((id, url) =>
+      json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: url.includes('recordType=') ? [] : [finalized(id, 'r-1', '看護の確認', '2026-12-04T01:00:00Z')], omittedItemTypes: ['prescription'] }),
+    )
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    await screen.findByText(/処方は、あなたの職種ではこの一覧に出ません（処方がないという意味ではありません）。/)
+    fireEvent.change(screen.getByLabelText('記録の種類'), { target: { value: 'prescription' } })
+    fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
+    await screen.findByText(/一覧の絞り込み：記録の種類 処方/)
+    expect(screen.getByText(/処方は、あなたの職種ではこの一覧に出ません（処方がないという意味ではありません）。/)).toBeTruthy()
+    expect(screen.queryByText(/に合う記録はありません/)).toBeNull()
+  })
 })

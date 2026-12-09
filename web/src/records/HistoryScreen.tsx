@@ -182,6 +182,7 @@ function mergeEntries(history: RecordHistory): Entry[] {
 
 function HistoryList({ history, appliedText, patient, accessReason }: { history: RecordHistory; appliedText: string | null; patient: PatientDetail; accessReason: string | null }) {
   const entries = mergeEntries(history)
+  const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => recordTypeLabels[t]).join('、')
   return (
     <>
       {history.otherDrafts.length > 0 && (
@@ -189,8 +190,9 @@ function HistoryList({ history, appliedText, patient, accessReason }: { history:
           他の職員の下書き（未確定）があります：{history.otherDrafts.map((d) => staffName(d.author)).join('、')}。中身は書いた職員だけが見られます。
         </Notice>
       )}
+      {omittedText !== null && <Notice kind="warning">{omittedText}は、あなたの職種ではこの一覧に出ません（{omittedText}がないという意味ではありません）。</Notice>}
       {entries.length === 0 ? (
-        <p>{appliedText !== null ? `条件（${appliedText}）に合う記録はありません。` : 'この患者の確定した記録はまだありません。'}</p>
+        omittedText !== null && appliedText !== null ? null : <p>{appliedText !== null ? `条件（${appliedText}）に合う記録はありません。` : 'この患者の確定した記録はまだありません。'}</p>
       ) : (
         <ol className="history-list" aria-label="記録（診療の日時の新しい順）">
           {entries.map((e) =>
@@ -252,7 +254,7 @@ function PrescriptionItem({ row }: { row: HistoryPrescription }) {
   return (
     <article className="finalized-record" data-prescription-id={row.prescriptionId} data-patient-id={row.patientId} data-version-id={row.versionId}>
       <h3>
-        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels.prescription}　
+        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels.prescription}{'　'}
         <span className="history-status">{row.versionNumber >= 2 ? `訂正あり（第${row.versionNumber}版）` : '確定'}</span>
       </h3>
       <p>
