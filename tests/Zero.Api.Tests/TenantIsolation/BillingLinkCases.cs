@@ -303,3 +303,32 @@ internal sealed class CancelReceiptVisitCase : ITenantIsolationCase
 
     private static object Body(Guid patient) => new { patientId = patient, reason = "架空の理由", idempotencyKey = Guid.NewGuid() };
 }
+
+// 台帳とレセコンの照合（#432、docs/specs/billing-link-m3.md 13.5）。実行は ID を取らず、自分の医療機関の台帳とレセコンの受付だけを比べる
+// （BillingLink/Issue432RecordAndGuardTests.cs の AC2_a_run_in_another_clinic_never_shows_this_clinics_visits が確かめる）。
+// 結果の取り出しは実行の ID を取り、別の医療機関の実行は存在しない ID と同じ 404（AC5_a_result_is_not_readable_from_another_clinic_and_a_run_id_there_is_404）。
+
+internal sealed class RunReconciliationCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/billing/reconciliations";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/billing/reconciliations", new { serviceDate = "2026-12-09" }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class GetReconciliationCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/billing/reconciliations/{runId}";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/billing/reconciliations/{b.ResourceIds["reconciliationRun"]}", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/billing/reconciliations/{Guid.NewGuid()}", ct);
+}
