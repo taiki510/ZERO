@@ -93,7 +93,8 @@ export function parseState(value: unknown): BillingState {
 }
 
 /** 受付の結び付け（画面B に出す中身。billing-link-m3-ui.md 6.2・10節の2）。 */
-export type VisitLink = { readonly externalVisitRef: string; readonly owner: 'zero' | 'receipt_system'; readonly linkedAt: string; readonly linkedBy: StaffRef }
+/** linkedBy は、背景の処理の自動の送信の受理が足した結び付けでは null（職員がいない。billing-automation.md、ADR-0038 決定4）。 */
+export type VisitLink = { readonly externalVisitRef: string; readonly owner: 'zero' | 'receipt_system'; readonly linkedAt: string; readonly linkedBy: StaffRef | null }
 
 export type Ledger = {
   readonly state: BillingState
@@ -106,13 +107,13 @@ export type Ledger = {
 function visitLink(value: unknown): VisitLink | null {
   if (value === null || value === undefined) return null
   const r = rec(value)
-  const by = rec(r.linkedBy)
+  const by = r.linkedBy === null || r.linkedBy === undefined ? null : rec(r.linkedBy)
   if (r.owner !== 'zero' && r.owner !== 'receipt_system') throw new UnexpectedResponseError('結び付けの持ち主の形が違います')
   return {
     externalVisitRef: str(r.externalVisitRef, 'レセコンの受付'),
     owner: r.owner,
     linkedAt: str(r.linkedAt, '結び付けた日時'),
-    linkedBy: { staffId: str(by.staffId, '職員ID'), displayName: typeof by.displayName === 'string' ? by.displayName : null },
+    linkedBy: by === null ? null : { staffId: str(by.staffId, '職員ID'), displayName: typeof by.displayName === 'string' ? by.displayName : null },
   }
 }
 

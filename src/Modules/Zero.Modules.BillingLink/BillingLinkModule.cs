@@ -16,7 +16,7 @@ namespace Zero.Modules.BillingLink;
 /// <summary>
 /// 会計連携のモジュール（docs/specs/visit-flow.md 4.1節、billing-link.md、ADR-0006・ADR-0023）。患者の対応、送信の台帳（操作・試行・結果）、
 /// 連携の状態、差し替えられる部品の口（<see cref="IReceiptSystemAdapter"/>）を持つ。部品の実装は持たない（Zero.Api が設定で選んで登録する）。
-/// 送信は職員の操作だけで、自動で送る仕組みは作らない（REQ-501 の2。M2.5）。
+/// 送信は職員の操作のほか、BL-8（#434）から背景の処理（「他端末使用中」の自動の送り直し・医師の確定と同時の送信・照合の定時実行）が同じ手順の中心を呼ぶ（ADR-0038）。
 /// </summary>
 public static class BillingLinkModule
 {
@@ -33,6 +33,7 @@ public static class BillingLinkModule
         "billing_link.submission_attempt_result", "billing_link.physician_link", "billing_link.department_link", "billing_link.visit_link", "billing_link.setting_change",
         "billing_link.receipt_visit_list_view", "billing_link.submission_drug_item", "billing_link.submission_drug_item_timing", "billing_link.awaiting_billing_mark",
         "billing_link.manual_resolution", "billing_link.reconciliation_run", "billing_link.reconciliation_item",
+        "billing_link.auto_send_request", "billing_link.auto_send_outcome", "billing_link.auto_resend_stop",
     ];
 
     /// <summary>
@@ -61,6 +62,13 @@ public static class BillingLinkModule
         services.AddScoped<ReconciliationOperations>();
         services.AddScoped<BillingLinkSettingStore>();
         services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<BillingLinkSettingStore>());
+
+        // 背景の処理（#434、ADR-0038、billing-automation.md 3節）。構成 BillingLink:Automation:Enabled が false でも DI に実体は置く（起動時に警告のログを出す）。
+        services.AddSingleton(BillingAutomationOptions.Read(configuration));
+        services.AddScoped<BillingActorContext>();
+        services.AddScoped<BillingAutomationStore>();
+        services.AddHostedService<BillingAutomationWorker>();
+        services.AddHostedService<ScheduledReconciliationWorker>();
         return services;
     }
 

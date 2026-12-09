@@ -19,12 +19,13 @@ namespace Zero.Modules.BillingLink;
 /// </summary>
 internal sealed class ReconciliationOperations(
     ReconciliationStore store, SubmissionLedger ledger, EncounterLedgerReader snapshots, AdapterInvoker invoker, BillingLinkSettingStore settings,
-    IEncounterDirectory encounters, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant)
+    IEncounterDirectory encounters, IUnitOfWork unitOfWork, IAuditRecorder recorder, BillingActorContext actors, ITenantContext tenant)
 {
     /// <summary>受け付ける最も古い日（打ち間違いの日付で相手に問い合わせない。13.5）。</summary>
     private static readonly DateOnly Earliest = new(2000, 1, 1);
 
-    private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
+    /// <summary>実行した主体（職員の要求では職員、定時の実行では scheduled。billing-automation.md 10.2）。</summary>
+    private BillingActor Actor => actors.Current;
 
     // ---- 照合の実行（13.5） ----
 
@@ -48,6 +49,16 @@ internal sealed class ReconciliationOperations(
             return await RollbackAsync(Invalid("照合できる日付の範囲の外です（2000-01-01 から明日まで）"), ct);
         }
 
+        await unitOfWork.RollbackAsync(ct);
+        return await RunCoreAsync(day, ct);
+    }
+
+    /// <summary>
+    /// 照合の手順の中心（13.6。読むだけで、台帳にも相手にも書かない）。職員の要求と照合の定時実行（billing-automation.md 10節）が共有する。
+    /// 主体は <see cref="BillingActorContext"/> から取る。
+    /// </summary>
+    internal async Task<IResult> RunCoreAsync(DateOnly day, CancellationToken ct)
+    {
         var owner = await settings.ReadOwnerAsync(ct);
         await unitOfWork.RollbackAsync(ct);
 
@@ -123,7 +134,7 @@ internal sealed class ReconciliationOperations(
         }).ToList();
         var items = ReconciliationRules.Classify(zero, listed.Items, owner, byNumber);
         await unitOfWork.BeginAsync(ct);
-        var run = await store.InsertAsync(day, owner, ReconciliationOutcomes.Completed, null, items, Staff, ct);
+        var run = await store.InsertAsync(day, owner, ReconciliationOutcomes.Completed, null, items, Actor, ct);
         RecordAudit(AuditAction.BillingLinkReconciled, run, items);
         await unitOfWork.CommitAsync(ct);
         return Results.Created($"/api/billing/reconciliations/{run.Id}", Json(run, items));
@@ -133,7 +144,7 @@ internal sealed class ReconciliationOperations(
     {
         await unitOfWork.RollbackAsync(ct);
         await unitOfWork.BeginAsync(ct);
-        var run = await store.InsertAsync(day, owner, ReconciliationOutcomes.CouldNotReconcile, cause, [], Staff, ct);
+        var run = await store.InsertAsync(day, owner, ReconciliationOutcomes.CouldNotReconcile, cause, [], Actor, ct);
         RecordAudit(AuditAction.BillingLinkReconciled, run, []);
         await unitOfWork.CommitAsync(ct);
         return Results.Created($"/api/billing/reconciliations/{run.Id}", Json(run, []));
@@ -178,7 +189,8 @@ internal sealed class ReconciliationOperations(
         outcome = run.Outcome,
         unknownCause = run.UnknownCause,
         reconciledAt = run.ReconciledAt,
-        reconciledBy = run.ReconciledBy.Value,
+        initiator = run.Initiator,
+        reconciledBy = run.ReconciledBy?.Value,
         counts = new
         {
             match = items.Count(i => i.Kind == ReconciliationKinds.Match),

@@ -7,9 +7,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// 実際の流れで作った行を管理用の接続で一時表に写し、1か所だけ変えて入れ直す（<see cref="Issue430Base.InsertCopyAsync"/>。#430・#431 と同じ）。
 /// 新しい3つの表は、設計メモ 8.2 の列で直接入れる。NULL にできる列を NULL にした行と、CHECK の組の両側を当てる。
 /// PostgreSQL は NOT NULL・CHECK → 一意 → 外部キーの順に確かめるので、通るはずの行（対照）は「CHECK・NOT NULL で拒まれない」ことを見る。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue434DatabaseTests : Issue434Base
 {
     private static readonly string[] NotByCheck = [CheckViolation, NotNullViolation];
@@ -246,6 +244,50 @@ public sealed class Issue434DatabaseTests : Issue434Base
             Assert.False(await PrivilegeAsync(name, privilege), $"zero_app が {name} を {privilege} できる（追記だけの表）");
         Assert.False((bool)(await ScalarAdminAsync($"SELECT has_any_column_privilege('zero_app', '{name}', 'UPDATE')"))!, $"zero_app が {name} の列を UPDATE できる");
         Assert.Equal(true, await ScalarAdminAsync("SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = @n::regclass", ("n", name)));
+    }
+
+    /// <summary>
+    /// 別の医療機関に切り替えた接続からは、その医療機関の行が1行も読めない（PM の申し送り：行単位のセキュリティを、旗だけでなく読みで確かめる。実装の PR で足した）。
+    /// </summary>
+    [Theory]
+    [InlineData("auto_send_request")]
+    [InlineData("auto_send_outcome")]
+    [InlineData("auto_resend_stop")]
+    [Trait("Req", "REQ-503-2")]
+    [Trait("Hazard", "HZ-107")]
+    public async Task BL8_14_a_connection_switched_to_another_clinic_reads_no_row_of_the_new_tables(string table)
+    {
+        var a = await SetUpReceptionAsync("kakuu-01", "架空第一クリニック");
+        var b = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
+        var (_, busyId) = await BusyVisitAsync(a, 1);
+        await ExecAdminAsync("INSERT INTO billing_link.auto_resend_stop (tenant_id, submission_id, after_attempt_number, stop_code) VALUES (@t, @s, 1, 'qa434-stop')",
+            ("t", a.Tenant.Id), ("s", Guid.Parse(busyId)));
+        await UseOnFinalizeAsync(a);
+        var r = await FinalizedAsync(a, 2);
+        for (var i = 0; i < 4 && await JobOutcomeAsync(r.EncounterId) is null; i++) await RoundAsync(a);
+
+        Assert.True(await AppCountAsync(table, a.Tenant.Id) > 0, $"{table}：第一の医療機関の行が場面にない");
+        Assert.Equal(0, await AppCountAsync(table, b.Tenant.Id));
+        Assert.Equal(0, await AppCountAsync(table, null)); // 医療機関を決めていない接続も読めない
+    }
+
+    /// <summary>アプリの接続（zero_app_login）で、医療機関を決めて（null なら決めずに）表の行を数える。</summary>
+    private async Task<long> AppCountAsync(string table, Guid? tenant)
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(Root.Database.ConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        if (tenant is not null)
+        {
+            await using var set = new Npgsql.NpgsqlCommand("SELECT set_config('zero.tenant_id', @t, true)", connection, tx);
+            set.Parameters.AddWithValue("t", tenant.Value.ToString());
+            await set.ExecuteScalarAsync(Ct);
+        }
+
+        await using var count = new Npgsql.NpgsqlCommand($"SELECT count(*) FROM billing_link.{table}", connection, tx);
+        var result = (long)(await count.ExecuteScalarAsync(Ct))!;
+        await tx.RollbackAsync(Ct);
+        return result;
     }
 
     private async Task<bool> PrivilegeAsync(string table, string privilege) =>

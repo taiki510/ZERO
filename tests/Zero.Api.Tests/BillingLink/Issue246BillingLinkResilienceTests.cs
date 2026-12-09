@@ -366,7 +366,9 @@ public sealed class Issue246BillingLinkUncooperativePartTests : BillingLinkTestB
         Assert.Equal("unknown", Status(state));
         Assert.Equal("timeout", (string)state["lastAttempt"]!["unknownCause"]!);
         Assert.True(watch.Elapsed < Stubborn - TimeSpan.FromSeconds(4), $"部品の応答（{Stubborn}）まで待った：{watch.Elapsed}"); // 待ちは BillingLink の WaitAsync で切る
-        var warnings = LevelLog.Lines.Where(l => l.Level == LogLevel.Warning && l.Category.Contains("BillingLink", StringComparison.OrdinalIgnoreCase)).ToList();
+        // 背景の処理（#434）を試験のホストで止めているという起動時の警告（ADR-0038 決定5）は、この試験の対象の外なので数えない
+        var warnings = LevelLog.Lines.Where(l => l.Level == LogLevel.Warning && l.Category.Contains("BillingLink", StringComparison.OrdinalIgnoreCase)
+                                                 && !l.Category.EndsWith("Worker", StringComparison.Ordinal)).ToList();
         var warning = Assert.Single(warnings);
         Assert.DoesNotContain("ZQ7731X", warning.Text, StringComparison.Ordinal); // 分類だけ（相関ID・試行のID・「合図に従わなかった」）
         AssertNoWordInLogs("ZQ7731X");

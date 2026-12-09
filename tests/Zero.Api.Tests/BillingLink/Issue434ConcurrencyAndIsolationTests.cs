@@ -9,9 +9,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// #434（BL-8）の受入試験：職員の操作との順序（受付のロック）・医療機関の分離・ログ（受入条件1・2・3、ADR-0038 決定2・3。設計メモ billing-automation.md 5節・6節。HZ-107）。
 /// 並び：BL8-03・09 同時の操作（管理用の接続で受付の行をロックし、職員の要求と背景の処理を両方待たせてから放す）→ BL8-12 医療機関の分離 → BL8-16 ログ。
 /// コミットの結果が分からない場合（BL8-11）は、コミットの差し替えが要るので <see cref="Issue434CommitUnknownTests"/> に分けた。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue434ConcurrencyAndIsolationTests : Issue434Base
 {
     // ======================= 受付の行のロックで並べる =======================
@@ -164,6 +162,18 @@ public sealed class Issue434ConcurrencyAndIsolationTests : Issue434Base
         Assert.Equal(1, await VisitLinksOfAsync(r.EncounterId));
         Assert.True(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Conflict, $"職員の送信：{(int)response.StatusCode}");
         Assert.Equal(1, await SubmissionCountAsync(r.EncounterId, "medical_data")); // どちらが先でも、中途データは1つだけ送られる
+
+        // 設計メモ 15.2 の組で絞る（どちらが先かは約束しない。職員の結果と、来院の送信・遷移の主体の組を確かめる。実装の PR で足した）
+        var staffFirst = response.StatusCode == HttpStatusCode.OK;
+        if (!staffFirst) await AssertStatusAsync(response, HttpStatusCode.Conflict, "already-submitted");
+        var visit = Assert.Single(await SubmissionsOfAsync(r.EncounterId), x => x.Kind == "visit_registration");
+        Assert.Equal(staffFirst ? "staff" : "auto_on_finalize", visit.RequestedByKind);
+        Assert.Equal(staffFirst ? s.ClerkStaffId : null, visit.RequestedBy);
+        Assert.Equal("auto_on_finalize", Assert.Single(await SubmissionsOfAsync(r.EncounterId), x => x.Kind == "medical_data").RequestedByKind);
+        Assert.Equal("submitted", (await JobOutcomeAsync(r.EncounterId))?.Outcome);
+        var transition = Assert.Single(await RowsAdminAsync(
+            "SELECT changed_by_kind, changed_by FROM reception.encounter_status_change WHERE encounter_id = @e AND cause = 'billing_submitted'", ("e", Guid.Parse(r.EncounterId))));
+        Assert.Equal((staffFirst ? "staff" : "system", staffFirst ? s.ClerkStaffId : (Guid?)null), ((string?)transition["changed_by_kind"], (Guid?)transition["changed_by"]));
     }
 
     [Fact]
@@ -336,9 +346,7 @@ public sealed class Issue434ConcurrencyAndIsolationTests : Issue434Base
 /// <summary>
 /// #434（BL-8）の受入試験：コミットの結果が分からないまま止まった後の一回りで、同じ鍵で入り直して二つ目を作らない（BL8-11。設計メモ 6.2、ADR-0038 決定3）。
 /// コミットの後に接続が切れた例外を出す差し替え（<see cref="BillingLinkTestBase.UsesCommitFault"/>）を使う。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue434CommitUnknownTests : Issue434Base
 {
     protected override bool UsesCommitFault => true;

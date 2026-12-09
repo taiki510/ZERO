@@ -19,10 +19,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// 危険事象：HZ-107（主）、HZ-106、HZ-111、HZ-123。
 /// <para>
 /// 設計メモが決めていなくて推測した点（実装のときに食い違えば、名前の合わせ込みはこのファイルだけで済むようにしてある。PR 本文にも挙げた）：
-/// (1) 背景の処理の入口：BillingLink のアセンブリの中の <see cref="IHostedService"/> の型で、<c>RunTenantOnceAsync</c> を持つものが2つある
-///     （名前に Reconcil を含むものが照合の定時実行、含まないものが送り直しと確定と同時の送信。設計メモ 3節の仮の名前は BillingAutomationWorker・ScheduledReconciliationWorker）。
-///     引数は型で合わせる（TenantId か Guid、DateTimeOffset の dbNow、CancellationToken）。DI に hosted service として登録された実体を使い、なければ DI から作って試験の中で使い回す
-///     （順に回す位置をメモリに持つので、同じ実体で一回りを重ねる。5節の4）。全医療機関の一回りは同じ型の <c>RunOnceAsync</c>（引数は同じく型で合わせる）。
+/// (1) 背景の処理の入口：設計メモ 15.1 の (1) で決めた BillingAutomationWorker・ScheduledReconciliationWorker の RunTenantOnceAsync・RunOnceAsync を直接呼ぶ
+///     （実装の PR で反射をやめた）。DI に hosted service として登録された実体を試験の中で使い回す（順に回す位置をメモリに持つので、同じ実体で一回りを重ねる。5節の4）。
 /// (2) 設定の値の JSON の形：<c>billing_link.send_trigger</c> は文字列、<c>terminal_busy_resend_max</c>（回）・<c>terminal_busy_resend_interval</c>（秒）・
 ///     <c>reconciliation_time</c>（分）は整数、<c>reconciliation_schedule</c> は真偽。口は今の仮の置き場所 PUT /api/settings/{key}（revision はキーごと）。範囲の外は 400。
 /// (3) 状態の項目：<c>automaticResend</c> は GET …/billing-submissions の <c>state</c> と受付一覧の行の <c>billing</c>（来院の層）、
@@ -97,69 +95,49 @@ public abstract class Issue434Base : Issue432Base
             """, ("t", s.Tenant.Id), ("k", key), ("r", next), ("by", s.ClerkStaffId));
     }
 
-    // ---------- 背景の処理の入口（推測 (1)） ----------
+    // ---------- 背景の処理の入口（設計メモ 15.1 の (1) で決めた名前。反射で探さずに直接呼ぶ） ----------
 
     private readonly Dictionary<Type, object> _workers = [];
 
-    protected static Type WorkerType(bool reconciliation)
-    {
-        var assembly = BillingReflection.Find("IReceiptSystemAdapter").Assembly;
-        Type[] types;
-        try { types = assembly.GetTypes(); } catch (ReflectionTypeLoadException ex) { types = ex.Types.Where(t => t is not null).ToArray()!; }
-        var candidates = types.Where(t => typeof(IHostedService).IsAssignableFrom(t) && !t.IsAbstract
-            && t.GetMethod("RunTenantOnceAsync", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is not null).ToList();
-        var hit = candidates.Where(t => t.Name.Contains("Reconcil", StringComparison.Ordinal) == reconciliation).ToList();
-        Assert.True(hit.Count == 1,
-            $"BillingLink に RunTenantOnceAsync を持つ背景の処理（{(reconciliation ? "照合の定時実行" : "送り直しと確定と同時の送信")}）が1つない（設計メモ 3節。見つかった型：{string.Join(",", candidates.Select(c => c.Name))}）");
-        return hit[0];
-    }
+    protected static Type WorkerType(bool reconciliation) =>
+        reconciliation ? typeof(Zero.Modules.BillingLink.ScheduledReconciliationWorker) : typeof(Zero.Modules.BillingLink.BillingAutomationWorker);
 
-    protected object Worker(bool reconciliation)
+    /// <summary>DI に hosted service として登録された実体（順に回す位置をメモリに持つので、同じ実体で一回りを重ねる。5節の4）。</summary>
+    private Zero.Modules.BillingLink.TenantRoundWorker Worker(bool reconciliation)
     {
         var type = WorkerType(reconciliation);
-        if (_workers.TryGetValue(type, out var cached)) return cached;
+        if (_workers.TryGetValue(type, out var cached)) return (Zero.Modules.BillingLink.TenantRoundWorker)cached;
         var instance = Services.GetServices<IHostedService>().FirstOrDefault(h => h.GetType() == type)
-            ?? (object)ActivatorUtilities.CreateInstance(Services, type);
+            ?? throw new Xunit.Sdk.XunitException($"{type.Name} が hosted service として登録されていない（設計メモ 15.1 の (1)）");
         _workers[type] = instance;
-        return instance;
+        return (Zero.Modules.BillingLink.TenantRoundWorker)instance;
     }
 
-    private static object?[] ArgumentsFor(MethodInfo method, Guid? tenant, DateTimeOffset? dbNow) =>
-        method.GetParameters().Select(p =>
-            p.ParameterType == typeof(TenantId) ? new TenantId(tenant ?? throw new InvalidOperationException("医療機関がない"))
-            : p.ParameterType == typeof(Guid) ? tenant ?? throw new InvalidOperationException("医療機関がない")
-            : p.ParameterType == typeof(DateTimeOffset) ? dbNow ?? throw new InvalidOperationException("dbNow がない")
-            : p.ParameterType == typeof(DateTimeOffset?) ? dbNow
-            : p.ParameterType == typeof(CancellationToken) ? Ct
-            : p.HasDefaultValue ? p.DefaultValue
-            : throw new Xunit.Sdk.XunitException($"{method.DeclaringType!.Name}.{method.Name} の引数 {p.Name}（{p.ParameterType.Name}）の渡し方が分からない（試験の推測 (1)）")).ToArray();
-
-    private static async Task InvokeAsync(object instance, string name, Guid? tenant, DateTimeOffset? dbNow, bool tolerateErrors)
+    /// <summary>
+    /// 医療機関の一回りを回す。背景の処理はその医療機関の例外を受け止めて戻る（15.1 の (1)）ので、故障を差し込まない一回り（<paramref name="tolerateErrors"/> = false）では、
+    /// 戻り値の失敗がなく、背景の処理のカテゴリーで Error のログが出ていないことを確かめる（失敗を黙らせない）。
+    /// </summary>
+    private async Task TenantRoundAsync(bool reconciliation, Guid tenant, DateTimeOffset dbNow, bool tolerateErrors)
     {
-        var method = instance.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-            ?? throw new Xunit.Sdk.XunitException($"{instance.GetType().Name}.{name} がない（試験の推測 (1)）");
-        try
-        {
-            var result = method.Invoke(instance, ArgumentsFor(method, tenant, dbNow));
-            if (result is Task task) await task;
-        }
-        catch (Exception ex) when (tolerateErrors && ex is not Xunit.Sdk.XunitException)
-        {
-            // 故障を差し込んだ一回り：例外がここに出るか、背景の処理の中で受け止めるかは決めていない（設計メモ 3節は「背景の処理の外に出さない」とだけ書く）
-        }
+        var category = WorkerType(reconciliation).FullName;
+        var mark = LevelLog.Lines.Count;
+        var result = await Worker(reconciliation).RunTenantOnceAsync(new TenantId(tenant), dbNow, Ct);
+        if (tolerateErrors) return;
+        Assert.True(result.FailedExceptionType is null, $"背景の処理の一回りが失敗した：{result.FailedExceptionType}");
+        Assert.DoesNotContain(LevelLog.Lines.Skip(mark), l => l.Level == Microsoft.Extensions.Logging.LogLevel.Error && l.Category == category);
     }
 
     /// <summary>送り直しと確定と同時の送信の背景の処理を、その医療機関について1回だけ回す。dbNow を省くと DB の今の時刻。</summary>
     protected async Task RoundAsync(Setup s, DateTimeOffset? dbNow = null, bool tolerateErrors = false) =>
-        await InvokeAsync(Worker(false), "RunTenantOnceAsync", s.Tenant.Id, dbNow ?? await DbNowAsync(), tolerateErrors);
+        await TenantRoundAsync(false, s.Tenant.Id, dbNow ?? await DbNowAsync(), tolerateErrors);
 
     /// <summary>照合の定時実行の背景の処理を、その医療機関について1回だけ回す。</summary>
     protected async Task ReconRoundAsync(Setup s, DateTimeOffset? dbNow = null) =>
-        await InvokeAsync(Worker(true), "RunTenantOnceAsync", s.Tenant.Id, dbNow ?? await DbNowAsync(), false);
+        await TenantRoundAsync(true, s.Tenant.Id, dbNow ?? await DbNowAsync(), false);
 
-    /// <summary>送り直しと確定と同時の送信の背景の処理の一回り（有効な医療機関すべて）。</summary>
-    protected async Task RunOnceAllAsync(DateTimeOffset? dbNow = null) =>
-        await InvokeAsync(Worker(false), "RunOnceAsync", null, dbNow ?? await DbNowAsync(), false);
+    /// <summary>送り直しと確定と同時の送信の背景の処理の一回り（有効な医療機関すべて。医療機関ごとの結果を返す）。</summary>
+    private protected async Task<IReadOnlyList<Zero.Modules.BillingLink.BillingAutomationTenantRun>> RunOnceAllAsync(DateTimeOffset? dbNow = null) =>
+        await Worker(false).RunOnceAsync(dbNow ?? await DbNowAsync(), Ct);
 
     // ---------- 時刻 ----------
 

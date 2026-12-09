@@ -9,9 +9,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// #434（BL-8）の受入試験：照合の定時実行（受入条件4、REQ-504 の4。設計メモ billing-automation.md 10節。#432 の申し送り：実行した主体の列）。
 /// 並び：時刻の前・後・同じ日 → 職員の照合は数えない → 設定が false → 照合できなかった後の試し直しと上限 → 読むだけ → 別の医療機関。
 /// 時刻は設定 reconciliation_time（東京の0時からの分）と、試験が渡す dbNow（東京のその日の時刻）で決める。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue434ScheduledReconciliationTests : Issue434Base
 {
     private const int TenOClock = 600;

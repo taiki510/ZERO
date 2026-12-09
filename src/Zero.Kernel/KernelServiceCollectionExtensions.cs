@@ -43,6 +43,7 @@ public static class KernelServiceCollectionExtensions
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<UnitOfWork>());
         services.AddScoped(sp => new TenantScope(sp.GetRequiredService<TenantContext>(), sp.GetRequiredService<UnitOfWork>()));
         services.AddScoped(sp => new UnitOfWorkScope(sp.GetRequiredService<UnitOfWork>()));
+        services.AddScoped<BackgroundExecution>();
 
         // DB の失敗を、一時的な障害（503）・結果が分からない（503 の別の種類）・不具合（500）に分けて応答する（audit-integrity-chain.md 7節）。
         services.AddExceptionHandler<DatabaseFailureExceptionHandler>();

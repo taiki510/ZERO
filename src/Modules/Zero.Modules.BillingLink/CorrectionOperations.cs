@@ -118,7 +118,7 @@ internal sealed class CorrectionOperations(
         var deletionId = BillingSubmissionId.New();
         var started = Stopwatch.GetTimestamp();
         await InsertDeletionAsync(deletionId, md.Id, key, ct);
-        var attempt = await ledger.InsertAttemptAsync(deletionId, AttemptModes.Send, key, Staff, ct);
+        var attempt = await ledger.InsertAttemptAsync(deletionId, AttemptModes.Send, key, BillingActor.OfStaff(Staff), ct);
         recorder.Record(new AuditEvent(AuditAction.BillingLinkMedicalDataDeletionRequested, AuditOutcome.Succeeded)
         {
             Patient = md.Patient,
@@ -207,7 +207,7 @@ internal sealed class CorrectionOperations(
         }
 
         var started = Stopwatch.GetTimestamp();
-        var attempt = await ledger.InsertAttemptAsync(submissionId, mode, key, Staff, ct);
+        var attempt = await ledger.InsertAttemptAsync(submissionId, mode, key, BillingActor.OfStaff(Staff), ct);
         RecordAttemptStarted(row.Patient, attempt.Id);
         var dataRef = isCancellation ? null : await AcceptedDataRefAsync(BillingSubmissionId.From(row.TargetId!.Value), ct);
         var visitTime = isCancellation ? await VisitTimeAsync(row.Encounter, ct) : null;
@@ -342,7 +342,7 @@ internal sealed class CorrectionOperations(
         var id = BillingSubmissionId.New();
         var started = Stopwatch.GetTimestamp();
         await InsertCancellationAsync(id, encounterId, link.Id, key, reason, ct);
-        var attempt = await ledger.InsertAttemptAsync(id, AttemptModes.Send, key, Staff, ct);
+        var attempt = await ledger.InsertAttemptAsync(id, AttemptModes.Send, key, BillingActor.OfStaff(Staff), ct);
         recorder.Record(new AuditEvent(AuditAction.BillingLinkVisitCancellationRequested, AuditOutcome.Succeeded)
         {
             Patient = locked.PatientId,
@@ -643,10 +643,10 @@ internal sealed class CorrectionOperations(
         // 受付・患者・鍵の列は消す中途データの行の値を写す（外部キーの encounter_id・generation で、同じ受付・同じ世代の中途データだけを指せる）。
         await using var command = await CommandAsync("""
             INSERT INTO billing_link.submission
-              (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, patient_link_id,
+              (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, requested_by_kind, patient_link_id,
                external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
                visit_time, physician_link_id, department_link_id, department_id, owner, visit_link_id, target_submission_id, target_kind)
-            SELECT @id, tenant_id, encounter_id, patient_id, 'medical_data_deletion', generation, @k, @by, patient_link_id,
+            SELECT @id, tenant_id, encounter_id, patient_id, 'medical_data_deletion', generation, @k, @by, 'staff', patient_link_id,
                    external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
                    visit_time, physician_link_id, department_link_id, department_id, owner, visit_link_id, id, 'medical_data'
             FROM billing_link.submission WHERE tenant_id = @t AND id = @target AND kind = 'medical_data'
@@ -666,10 +666,10 @@ internal sealed class CorrectionOperations(
         // 受付・患者・鍵の列は来院の送信の行（結び付けを作った送信）の値を写す（visit_link への外部キーで結び付けの値と縛る）。
         await using var command = await CommandAsync("""
             INSERT INTO billing_link.submission
-              (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, patient_link_id,
+              (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, requested_by_kind, patient_link_id,
                external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
                visit_time, physician_link_id, department_link_id, department_id, owner, visit_link_id, cancellation_reason)
-            SELECT @id, tenant_id, encounter_id, patient_id, 'visit_cancellation', 1, @k, @by, patient_link_id,
+            SELECT @id, tenant_id, encounter_id, patient_id, 'visit_cancellation', 1, @k, @by, 'staff', patient_link_id,
                    external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
                    visit_time, physician_link_id, department_link_id, department_id, owner, @v, @reason
             FROM billing_link.submission WHERE tenant_id = @t AND encounter_id = @e AND kind = 'visit_registration' AND generation = 1

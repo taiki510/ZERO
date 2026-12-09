@@ -461,9 +461,14 @@ namespace Zero.Modules.Reception.Migrations
                         .HasColumnName("changed_at")
                         .HasDefaultValueSql("now()");
 
-                    b.Property<Guid>("ChangedBy")
+                    b.Property<Guid?>("ChangedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("changed_by");
+
+                    b.Property<string>("ChangedByKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("changed_by_kind");
 
                     b.Property<Guid>("EncounterId")
                         .HasColumnType("uuid")
@@ -507,6 +512,10 @@ namespace Zero.Modules.Reception.Migrations
                         {
                             t.HasCheckConstraint("ck_encounter_status_change_cause", "cause IN ('accepted','examination_started','record_finalized','billing_submitted','cancelled')");
 
+                            t.HasCheckConstraint("ck_encounter_status_change_changed_by", "(changed_by_kind = 'staff') = (changed_by IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_encounter_status_change_changed_by_kind", "changed_by_kind IN ('staff','system')");
+
                             t.HasCheckConstraint("ck_encounter_status_change_first", "(sequence = 1) = (from_status IS NULL)");
 
                             t.HasCheckConstraint("ck_encounter_status_change_from_status", "from_status IS NULL OR from_status IN ('accepted','in_examination','examination_finished','awaiting_billing','cancelled')");
@@ -516,6 +525,8 @@ namespace Zero.Modules.Reception.Migrations
                             t.HasCheckConstraint("ck_encounter_status_change_sequence", "sequence >= 1");
 
                             t.HasCheckConstraint("ck_encounter_status_change_source", "(cause IN ('record_finalized','billing_submitted')) = (source_id IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_encounter_status_change_system_cause", "changed_by_kind = 'staff' OR cause = 'billing_submitted'");
 
                             t.HasCheckConstraint("ck_encounter_status_change_to_status", "to_status IN ('accepted','in_examination','examination_finished','awaiting_billing','cancelled')");
                         });

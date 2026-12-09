@@ -12,9 +12,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// D2 医療機関の分離（ADR-0038 決定2）：2つの医療機関で操作と一回りを乱数で並べても、第二（自動の処理を使わない設定）には自動の行が1つもできず、
 ///    第一の一回りは第二の台帳・受付の状態を変えない。
 /// 乱数の種は 434・4340（D1）、4341・43410（D2）。落ちたら種と操作の列（種類と番号だけ）を出す。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue434OrderTests : Issue434Base
 {
     [Theory]

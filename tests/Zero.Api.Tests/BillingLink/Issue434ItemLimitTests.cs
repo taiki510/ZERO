@@ -9,9 +9,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// #434（BL-8）の受入試験：件数の上限で送信が抜けない（BL8-17。設計メモ billing-automation.md 5節の4・8.1。HZ-107）。
 /// 構成 <c>BillingLink:Automation:MaxItemsPerTenant</c> を 2 にする（推測 (4)：整数）。
 /// 上限は「手順の中心を呼んだ件数」だけを数え、見つける読みには掛けない。候補は順に回す。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue434ItemLimitTests : Issue434Base
 {
     private const int Limit = 2;

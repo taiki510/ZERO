@@ -8,9 +8,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// #434（BL-8）の受入試験：医師の確定と同時の送信（受入条件3・5、REQ-501 の2・7。設計メモ billing-automation.md 8節・9節。HZ-107・HZ-106・HZ-111）。
 /// 並び：BL8-06 送る順 → BL8-07 既定と設定の前の受付 → BL8-08 確定は BillingLink に頼らない → BL8-10 止まった・期限切れ → BL8-18 設定を戻す
 /// → BL8-19 照らし合わせの患者 → BL8-20 持ち主の設定を変えた後 → 「不明」を送り直さない。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue434AutoSendOnFinalizeTests : Issue434Base
 {
     // ======================= BL8-06：zero は来院 → 受理 → 中途データ、receipt_system は結び付けを待つ =======================

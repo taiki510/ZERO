@@ -29,7 +29,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ["patients/identity_link_removal.ndjson"] = ["linkId", "reason", "removedAt", "removedBy"],
         ["reception/department.ndjson"] = ["id", "code", "name", "displayOrder", "active"],
         ["reception/encounter.ndjson"] = ["id", "patientId", "serviceDate", "acceptedAt", "acceptedBy", "departmentId", "attendingPhysician", "visitKind", "sameDayReason", "identityLinkAcknowledged", "createRequestId", "appointmentId"],
-        ["reception/encounter_status_change.ndjson"] = ["id", "encounterId", "sequence", "fromStatus", "toStatus", "cause", "reason", "sourceId", "changedAt", "changedBy"],
+        ["reception/encounter_status_change.ndjson"] = ["id", "encounterId", "sequence", "fromStatus", "toStatus", "cause", "reason", "sourceId", "changedAt", "changedBy", "changedByKind"],
         // 予約（#345。appointments.md 5.3 で「書き出す」と決めた2つの表。項目の名前は、ほかの表と同じく列の名前を camelCase にしたもの（推測））
         ["reception/appointment.ndjson"] = ["id", "patientId", "createdAt", "createdBy", "identityLinkAcknowledged", "createRequestId"],
         ["reception/appointment_event.ndjson"] = ["id", "appointmentId", "sequence", "previousSequence", "fromStatus", "toStatus", "cause", "serviceDate", "startTime", "durationMinutes", "departmentId", "attendingPhysician", "kind", "memo", "encounterId", "cancelReasonKind", "reason", "changedAt", "changedBy"],
@@ -90,7 +90,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(4, (int?)manifest["formatVersion"]); // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）を足して版を上げた（tenant-export.md 5.4・14.6）
+        Assert.Equal(5, (int?)manifest["formatVersion"]); // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）を足して版を上げた（tenant-export.md 5.4・14.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);

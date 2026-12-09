@@ -218,6 +218,9 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_submission_physician_code", "physician_code IS NULL OR physician_code ~ '^[0-9A-Za-z]{1,20}$'");
                 t.HasCheckConstraint("ck_submission_owner", "owner IS NULL OR owner IN ('zero','receipt_system')");
                 t.HasCheckConstraint("ck_submission_finalized_record_count", "finalized_record_count >= 1");
+                // 送信の主体（ADR-0038 決定4、billing-automation.md 8.2）：職員の列は主体が staff のときだけ値を持つ。
+                t.HasCheckConstraint("ck_submission_requested_by_kind", "requested_by_kind IN ('staff','auto_on_finalize')");
+                t.HasCheckConstraint("ck_submission_requested_by", "(requested_by_kind = 'staff') = (requested_by IS NOT NULL)");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
@@ -260,6 +263,10 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
             {
                 t.HasCheckConstraint("ck_submission_attempt_number", "attempt_number >= 1");
                 t.HasCheckConstraint("ck_submission_attempt_mode", "mode IN ('send','inquire')");
+                // 試行の主体（ADR-0038 決定4）。自動の送り直しは送り直し（試行2以後の send）だけ（billing-automation.md 8.2）。
+                t.HasCheckConstraint("ck_submission_attempt_started_by_kind",
+                    "started_by_kind IN ('staff','auto_on_finalize','auto_terminal_busy_resend') AND (started_by_kind <> 'auto_terminal_busy_resend' OR (mode = 'send' AND attempt_number >= 2))");
+                t.HasCheckConstraint("ck_submission_attempt_started_by", "(started_by_kind = 'staff') = (started_by IS NOT NULL)");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
@@ -332,6 +339,10 @@ internal sealed class BillingLinkDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_visit_link_owner", "owner IN ('zero','receipt_system')");
                 // owner が NULL の行は列の NOT NULL が拒む。ここは = の両辺が NULL にならない形（lessons の「CHECK は NULL で素通りする」）。
                 t.HasCheckConstraint("ck_visit_link_source_attempt", "(owner = 'zero') = (source_attempt_id IS NOT NULL)");
+                // 結び付けの主体（ADR-0038 決定4 を、自動の試行の受理が足す結び付けに当てたもの。#434）。自動の種類は ZERO の送信の受理（owner = zero）だけ。
+                t.HasCheckConstraint("ck_visit_link_linked_by_kind",
+                    "linked_by_kind IN ('staff','auto_on_finalize','auto_terminal_busy_resend') AND (linked_by_kind = 'staff' OR owner = 'zero')");
+                t.HasCheckConstraint("ck_visit_link_linked_by", "(linked_by_kind = 'staff') = (linked_by IS NOT NULL)");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
@@ -415,7 +426,11 @@ internal sealed class SubmissionRow : ITenantScoped
 
     public DateTimeOffset RequestedAt { get; set; }
 
-    public StaffId RequestedBy { get; set; }
+    /// <summary>送信を求めた職員。主体が自動（<see cref="RequestedByKind"/>）のときは null（ADR-0038 決定4）。</summary>
+    public StaffId? RequestedBy { get; set; }
+
+    /// <summary>送信の主体の種類（staff・auto_on_finalize）。</summary>
+    public string RequestedByKind { get; set; } = BillingActorKinds.Staff;
 
     public Guid PatientLinkId { get; set; }
 
@@ -530,7 +545,11 @@ internal sealed class AttemptRow : ITenantScoped
 
     public DateTimeOffset StartedAt { get; set; }
 
-    public StaffId StartedBy { get; set; }
+    /// <summary>試行を始めた職員。主体が自動のときは null（ADR-0038 決定4）。</summary>
+    public StaffId? StartedBy { get; set; }
+
+    /// <summary>試行の主体の種類（staff・auto_on_finalize・auto_terminal_busy_resend）。</summary>
+    public string StartedByKind { get; set; } = BillingActorKinds.Staff;
 }
 
 /// <summary>試行の結果（外から戻った後に別のトランザクションで書く。1つの試行に一つ。追記だけ）。</summary>
@@ -609,7 +628,11 @@ internal sealed class VisitLinkRow : ITenantScoped
 
     public DateTimeOffset LinkedAt { get; set; }
 
-    public StaffId LinkedBy { get; set; }
+    /// <summary>結び付けた職員。自動の試行の受理が足した結び付けでは null（<see cref="LinkedByKind"/>）。</summary>
+    public StaffId? LinkedBy { get; set; }
+
+    /// <summary>結び付けの主体の種類（staff・auto_on_finalize・auto_terminal_busy_resend）。</summary>
+    public string LinkedByKind { get; set; } = BillingActorKinds.Staff;
 }
 
 /// <summary>レセコンの受付の一覧を見た記録（1回の一覧につき1行。追記だけ。billing-link-m3.md 4.1）。</summary>

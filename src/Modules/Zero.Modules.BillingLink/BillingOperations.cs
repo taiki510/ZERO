@@ -25,9 +25,12 @@ namespace Zero.Modules.BillingLink;
 internal sealed class BillingOperations(
     SubmissionLedger ledger, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters, IEncounterRecordFacts facts,
     IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant,
-    BillingLinkOptions options, BillingLinkSettingStore settings, EncounterLedgerReader snapshots, ILogger<BillingOperations> logger)
+    BillingLinkOptions options, BillingLinkSettingStore settings, EncounterLedgerReader snapshots, BillingActorContext actors, ILogger<BillingOperations> logger)
 {
     private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
+
+    /// <summary>台帳の行の主体（職員の要求では職員、背景の処理では自動の種類。ADR-0038 決定4）。</summary>
+    private BillingActor Actor => actors.Current;
 
     // ---- 送信（6.1、visit-flow.md 6.5） ----
 
@@ -174,8 +177,8 @@ internal sealed class BillingOperations(
         (SubmissionAttemptId Id, int Number) attempt;
         try
         {
-            rowTenant = await ledger.InsertSubmissionAsync(content, link.LinkId, Staff, recordFacts.ChangeCount, ct);
-            attempt = await ledger.InsertAttemptAsync(content.Id, AttemptModes.Send, key, Staff, ct);
+            rowTenant = await ledger.InsertSubmissionAsync(content, link.LinkId, Actor, recordFacts.ChangeCount, ct);
+            attempt = await ledger.InsertAttemptAsync(content.Id, AttemptModes.Send, key, Actor, ct);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && !retried)
         {
@@ -186,7 +189,7 @@ internal sealed class BillingOperations(
         }
 
         // 7. 受付を「会計待ち」に（結果を待たない。visit-flow.md 6.5）。
-        if (await progress.BillingSubmittedAsync(locked, content.Id.Value, ct) == EncounterTransitionResult.Cancelled)
+        if (await progress.BillingSubmittedAsync(locked, content.Id.Value, Actor.Transition, ct) == EncounterTransitionResult.Cancelled)
         {
             return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "encounter-cancelled", "取り消された受付です"), ct);
         }
@@ -329,6 +332,19 @@ internal sealed class BillingOperations(
         _ = await progress.LockAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
         var summary = await encounters.GetAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
 
+        // 2c. 受付の患者が送信の行の患者と違えば 409（何も書かない）。自動の送り直しは本文の患者を送信の行から取るので、受付との照らし合わせはここで効く
+        // （billing-automation.md 6.1 の表・BL8-19。職員の操作にも同じ確かめを掛ける＝厳しくなるだけ）。
+        if (summary.PatientId != submission.Patient)
+        {
+            return await RollbackAsync(ContextMismatch(), ct);
+        }
+
+        // 2b. 背景の処理の自動の送り直しは、自分を動かした前提をロックの後に確かめ直し、変わっていれば何も書かずに手を引く（billing-automation.md 6.3・7.2）。
+        if (await PreconditionChangedAsync(ledger, actors, submissionId, SubmissionKinds.VisitRegistration, submission.Encounter, ct))
+        {
+            return await RollbackAsync(PreconditionChanged(), ct);
+        }
+
         // 2a. レセコンの受付を取り消した受付には送らない・照会しない（12.6 の最後の形）。
         if ((await snapshots.ReadAsync(submission.Encounter, ct)).ReceiptVisitCancelled)
         {
@@ -386,7 +402,7 @@ internal sealed class BillingOperations(
 
         // 5. 試行を足し、監査を積んでコミットする（時計は試行の行を足す文の直前から）。
         var started = Stopwatch.GetTimestamp();
-        var attempt = await ledger.InsertAttemptAsync(submissionId, mode, key, Staff, ct);
+        var attempt = await ledger.InsertAttemptAsync(submissionId, mode, key, Actor, ct);
         RecordAttemptStarted(submission.Patient, attempt.Id);
         await unitOfWork.CommitAsync(ct);
 
@@ -404,6 +420,33 @@ internal sealed class BillingOperations(
 
         // 7. 結果を書く。
         return await FinishAsync(inquiry ? "inquire" : "resend", summary, submission, attempt.Id, mode, outcome);
+    }
+
+    /// <summary>自動の送り直しの前提が変わった（職員が先に操作した）。背景の処理は何も書かずに手を引く。HTTP の応答にはならない。</summary>
+    internal const string PreconditionChangedCode = "automation-precondition-changed";
+
+    internal static IResult PreconditionChanged() =>
+        Problem(StatusCodes.Status409Conflict, PreconditionChangedCode, "自動の送り直しの前提が変わりました");
+
+    /// <summary>
+    /// 自動の送り直しのときだけ、受付のロックの後に前提を確かめる：その種類の最大の世代の送信がこの送信で、最後の試行が読んだときの番号で、結果が「他端末使用中」
+    /// （billing-automation.md 7.2）。外れていれば true。職員の操作では何もしない（false）。
+    /// </summary>
+    internal static async Task<bool> PreconditionChangedAsync(
+        SubmissionLedger ledger, BillingActorContext actors, BillingSubmissionId submissionId, string kind, EncounterId encounter, CancellationToken ct)
+    {
+        if (actors.Expectation is not { } expected)
+        {
+            return false;
+        }
+
+        if (expected.Submission != submissionId)
+        {
+            return true;
+        }
+
+        var last = await ledger.LatestOfKindAsync(encounter, kind, ct);
+        return last is not { } l || l.Submission != submissionId || l.AttemptNumber != expected.AttemptNumber || l.Outcome != Outcomes.OtherTerminalInUse;
     }
 
     /// <summary>照会の Found の中身を送信の行と比べる（billing-link-m3.md 6.2・6.2.1）。受付時刻は両方の秒を0にして比べる。</summary>
@@ -485,7 +528,7 @@ internal sealed class BillingOperations(
                 await ledger.InsertResultAsync(attempt, mode, outcome, none);
                 if (linksTheVisit)
                 {
-                    await ledger.InsertZeroVisitLinkAsync(submission.Id, attempt, outcome.ExternalVisitRef!, Staff, none);
+                    await ledger.InsertZeroVisitLinkAsync(submission.Id, attempt, outcome.ExternalVisitRef!, Actor, none);
                 }
 
                 recorder.Record(new AuditEvent(AuditAction.BillingLinkAttemptFinished, AuditOutcome.Succeeded)
@@ -625,7 +668,7 @@ internal sealed class BillingOperations(
         state = state with { View = view };
         medicalData = medicalData with { View = view.MedicalData ?? medicalData.View };
         var link = await ledger.FindVisitLinkAsync(encounterId, ct);
-        var names = link is { } l ? await staff.GetDisplayNamesAsync([l.LinkedBy], ct) : null;
+        var names = link is { LinkedBy: { } linkedBy } ? await staff.GetDisplayNamesAsync([linkedBy], ct) : null;
 
         // 取消・削除の送信の ID・状態・最後の試行（billing-link-m3.md 12.4・12.6）。画面を開き直した後も、照会・送り直しの送信を API から見つけられるようにする
         // （#478 の臨床安全の必須1。「billing.operate だけを持つ職員は visit_cancellation の送信の状態を見ることはできる」）。
@@ -651,7 +694,9 @@ internal sealed class BillingOperations(
                     externalVisitRef = v.ExternalVisitRef,
                     owner = v.Owner,
                     linkedAt = v.LinkedAt,
-                    linkedBy = new { staffId = v.LinkedBy.Value, displayName = names!.TryGetValue(v.LinkedBy, out var n) ? n : null },
+                    // 自動の試行の受理が足した結び付けは職員がいない（linkedBy は null、linkedByKind が自動の種類。ADR-0038 決定4）。
+                    linkedBy = v.LinkedBy is { } by ? new { staffId = by.Value, displayName = names!.TryGetValue(by, out var n) ? n : null } : null,
+                    linkedByKind = v.LinkedByKind,
                 }
                 : null,
             visitCancellation = cancellation,
@@ -697,6 +742,11 @@ internal sealed class BillingOperations(
         receiptVisitCancellation = state.View.ReceiptVisitCancellation,
         visitCancellation = state.View.VisitCancellation,
         deletion = state.View.Deletion,
+        // 自動の送り直し・確定と同時の送信の状態（billing-automation.md 9節。受付一覧の行と同じ項目・同じ順）。
+        automaticResend = state.View.AutomaticResend is { } resend
+            ? new { state = resend.State, used = resend.Used, max = resend.Max, nextAt = resend.NextAt, stopCode = resend.StopCode }
+            : null,
+        automaticSend = state.View.AutomaticSend is { } send ? new { state = send.State, blockedCode = send.BlockedCode, blockedKind = send.BlockedKind } : null,
         serverNow = state.DbNow,
     };
 

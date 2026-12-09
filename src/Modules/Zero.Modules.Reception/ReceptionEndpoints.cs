@@ -388,6 +388,28 @@ internal static class ReceptionEndpoints
         changedAfterSubmission = view.ChangedAfterSubmission is { } changed ? new { parts = changed.Parts, lastChangedAt = changed.LastChangedAt } : null,
         receiptVisitCancellation = view.ReceiptVisitCancellation,
         visitCancellation = view.VisitCancellation,
+
+        // 自動の送り直し・確定と同時の送信の状態（billing-automation.md 9節。画面B の state と同じ形）。
+        automaticResend = AutomaticResendJson(view.AutomaticResend),
+        automaticSend = AutomaticSendJson(view.AutomaticSend),
+    };
+
+    /// <summary>自動の送り直しの状態の形（会計連携の画面B と同じ項目・同じ順。billing-automation.md 9節）。</summary>
+    internal static object? AutomaticResendJson(BillingAutomaticResend? resend) => resend is null ? null : new
+    {
+        state = resend.State,
+        used = resend.Used,
+        max = resend.Max,
+        nextAt = resend.NextAt,
+        stopCode = resend.StopCode,
+    };
+
+    /// <summary>確定と同時の送信の状態の形（会計連携の画面B と同じ項目・同じ順）。</summary>
+    internal static object? AutomaticSendJson(BillingAutomaticSend? send) => send is null ? null : new
+    {
+        state = send.State,
+        blockedCode = send.BlockedCode,
+        blockedKind = send.BlockedKind,
     };
 
     private static object MedicalDataJson(BillingLinkStatusView view) => new
@@ -401,6 +423,8 @@ internal static class ReceptionEndpoints
         partialRegistered = view.PartialRegistered,
         awaitingBillingMark = view.AwaitingBillingMark,
         deletion = view.Deletion,
+        automaticResend = AutomaticResendJson(view.AutomaticResend),
+        automaticSend = AutomaticSendJson(view.AutomaticSend),
     };
 
     private static string StatusCode(BillingLinkStatus status) => status switch
@@ -489,7 +513,7 @@ internal static class ReceptionEndpoints
         // 診察を始めた医師と時刻（受付済みから確定で直に診察終了に進んだ受付では、その遷移がないので null。7.1節）。
         var started = await store.Db.StatusChanges.AsNoTracking()
             .Where(c => c.EncounterId == rows.Encounter.Id && c.Cause == Causes.ExaminationStarted)
-            .Select(c => new { c.ChangedBy, c.ChangedAt }).SingleOrDefaultAsync(ct);
+            .Select(c => new { ChangedBy = c.ChangedBy!.Value, c.ChangedAt }).SingleOrDefaultAsync(ct); // 診察の開始は職員の遷移だけ（system は billing_submitted だけ。CHECK）
         var refs = started is null ? null : await StaffRefsAsync(staff, [started.ChangedBy], ct);
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new

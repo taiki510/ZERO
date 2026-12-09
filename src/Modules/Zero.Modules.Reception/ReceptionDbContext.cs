@@ -110,6 +110,10 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
                     "(cause = 'cancelled' AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause <> 'cancelled' AND reason IS NULL)");
                 t.HasCheckConstraint("ck_encounter_status_change_source",
                     "(cause IN ('record_finalized','billing_submitted')) = (source_id IS NOT NULL)");
+                // 遷移の主体（ADR-0038 決定4、billing-automation.md 8.2）：system（背景の処理）は職員の列が NULL で、会計連携の送信が進めた行だけ。
+                t.HasCheckConstraint("ck_encounter_status_change_changed_by_kind", "changed_by_kind IN ('staff','system')");
+                t.HasCheckConstraint("ck_encounter_status_change_changed_by", "(changed_by_kind = 'staff') = (changed_by IS NOT NULL)");
+                t.HasCheckConstraint("ck_encounter_status_change_system_cause", "changed_by_kind = 'staff' OR cause = 'billing_submitted'");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
@@ -284,7 +288,11 @@ internal sealed class StatusChangeRow : ITenantScoped
 
     public DateTimeOffset ChangedAt { get; set; }
 
-    public StaffId ChangedBy { get; set; }
+    /// <summary>遷移を書かせた職員。主体の種類が system（背景の処理。ADR-0038 決定4）のときだけ null。</summary>
+    public StaffId? ChangedBy { get; set; }
+
+    /// <summary>主体の種類（staff・system）。system は原因 billing_submitted の行だけ（CHECK）。</summary>
+    public string ChangedByKind { get; set; } = "staff";
 }
 
 /// <summary>受付のいまの状態（受付ごとに1行。ロックの対象）。</summary>

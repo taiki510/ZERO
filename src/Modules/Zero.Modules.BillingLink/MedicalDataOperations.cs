@@ -25,8 +25,11 @@ internal sealed class MedicalDataOperations(
     SubmissionLedger ledger, MedicalDataLedger medical, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters,
     IEncounterRecordFacts facts, IEncounterOpenOrderDrafts orderDrafts, IEncounterPrescriptionContents prescriptions, IUnitOfWork unitOfWork,
     IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, EncounterLedgerReader snapshots,
-    IEncounterPrescriptionFacts prescriptionFacts, ILogger<MedicalDataOperations> logger)
+    IEncounterPrescriptionFacts prescriptionFacts, BillingActorContext actors, ILogger<MedicalDataOperations> logger)
 {
+    /// <summary>台帳の行の主体（職員の要求では職員、背景の処理では自動の種類。ADR-0038 決定4）。</summary>
+    private BillingActor Actor => actors.Current;
+
     /// <summary>照会の窓に足す時計のずれの余裕（6.4。11節の6：定数で始め、WebORCA で確かめてから見直す）。</summary>
     internal static readonly TimeSpan ClockSkewAllowance = TimeSpan.FromMinutes(2);
 
@@ -189,10 +192,10 @@ internal sealed class MedicalDataOperations(
         try
         {
             rowTenant = await medical.InsertAsync(
-                id, encounterId, locked.PatientId, key, Staff, link, summary.AttendingPhysician, plan.Physician, plan.PhysicianLinkId, plan.DepartmentLinkId,
+                id, encounterId, locked.PatientId, key, Actor, link, summary.AttendingPhysician, plan.Physician, plan.PhysicianLinkId, plan.DepartmentLinkId,
                 summary.DepartmentId, summary.VisitKind == VisitKind.First ? "first" : "return", plan.FinalizedRecordCount, plan.Drugs, generation, previous,
                 plan.RecordChangeCount, ct);
-            attempt = await ledger.InsertAttemptAsync(id, AttemptModes.Send, key, Staff, ct);
+            attempt = await ledger.InsertAttemptAsync(id, AttemptModes.Send, key, Actor, ct);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation && !retried)
         {
@@ -202,7 +205,7 @@ internal sealed class MedicalDataOperations(
         }
 
         if (locked.Status == EncounterStatus.ExaminationFinished
-            && await progress.BillingSubmittedAsync(locked, id.Value, ct) == EncounterTransitionResult.Cancelled)
+            && await progress.BillingSubmittedAsync(locked, id.Value, Actor.Transition, ct) == EncounterTransitionResult.Cancelled)
         {
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "encounter-cancelled", "取り消された受付です"), ct);
         }
@@ -558,6 +561,18 @@ internal sealed class MedicalDataOperations(
         _ = await progress.LockAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
         var summary = await encounters.GetAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
 
+        // 受付の患者が送信の行の患者と違えば 409（何も書かない。billing-automation.md 6.1 の表・BL8-19。職員の操作にも同じ確かめを掛ける）。
+        if (summary.PatientId != submission.Patient)
+        {
+            return await RollbackAsync(BillingOperations.ContextMismatch(), ct);
+        }
+
+        // 2b. 背景の処理の自動の送り直しは、前提をロックの後に確かめ直し、変わっていれば何も書かずに手を引く（billing-automation.md 6.3・7.2）。
+        if (await BillingOperations.PreconditionChangedAsync(ledger, actors, submissionId, SubmissionKinds.MedicalData, submission.Encounter, ct))
+        {
+            return await RollbackAsync(BillingOperations.PreconditionChanged(), ct);
+        }
+
         // 3. 同じ鍵の試行：同じ種類の操作なら今の状態、違えば 409。
         var keyed = await ledger.FindAttemptByKeyAsync(submissionId, key, ct);
         if (keyed is not null)
@@ -632,7 +647,7 @@ internal sealed class MedicalDataOperations(
         // 5. 試行を足し、監査を積んでコミットする。
         var items = inquiry ? [] : await medical.ReadItemsAsync(submissionId, ct);
         var started = Stopwatch.GetTimestamp();
-        var attempt = await ledger.InsertAttemptAsync(submissionId, mode, key, Staff, ct);
+        var attempt = await ledger.InsertAttemptAsync(submissionId, mode, key, Actor, ct);
         RecordAttemptStarted(submission.Patient, attempt.Id);
         await unitOfWork.CommitAsync(ct);
 
@@ -744,7 +759,7 @@ internal sealed class MedicalDataOperations(
         var (outcome, code) = await invoker.MarkAwaitingBillingAsync(new ReceiptVisitMark(tenant.Required, submission.Number, submission.ServiceDate, submission.Visit), submission.Id.Value);
         try
         {
-            var markId = await medical.InsertMarkAsync(submission.Id, submission.VisitLinkId, outcome, ReceiptErrorCode.TryParse(code, out _) ? code : null, Staff, none);
+            var markId = await medical.InsertMarkAsync(submission.Id, submission.VisitLinkId, outcome, ReceiptErrorCode.TryParse(code, out _) ? code : null, Actor, none);
             recorder.Record(new AuditEvent(AuditAction.BillingLinkAwaitingBillingMarkTried, AuditOutcome.Succeeded)
             {
                 Patient = submission.Patient,

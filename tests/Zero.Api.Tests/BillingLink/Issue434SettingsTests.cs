@@ -12,9 +12,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// #434（BL-8）の受入試験：医療機関の設定（BL8-15。設計メモ billing-automation.md 4節、ADR-0014）と、背景の処理の構成・止め方（3節、ADR-0038 決定5）。
 /// 並び：値の検証（範囲・型）→ 権限 → 読めないときの値（安全設定は厳しい方、一般は最後に有効だった値）→ 止めたときの警告。
 /// 構成の範囲の外で起動が止まることは <see cref="Issue434AutomationStartupTests"/>（自分の DB でアプリを何度も起動する）。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue434SettingsTests : Issue434Base
 {
     public static TheoryData<string, string> Rejected => new()
@@ -194,9 +192,7 @@ public sealed class Issue434SettingsTests : Issue434Base
 /// <summary>
 /// #434（BL-8）の受入試験：背景の処理の構成の範囲の外では起動を止める（設計メモ billing-automation.md 3節。推測 (4)）。
 /// 自分の DB を作ってアプリを何度も起動する（<see cref="Issue246BillingLinkStartupTests"/> と同じ形）。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue434AutomationStartupTests : IAsyncLifetime
 {
     private readonly TestDatabase _database = new();
@@ -250,6 +246,8 @@ public sealed class Issue434AutomationStartupTests : IAsyncLifetime
     [InlineData("BillingLink:Automation:Tick", "00:05:00")]
     [InlineData("BillingLink:Automation:ReconciliationTick", "00:01:00")]
     [InlineData("BillingLink:Automation:ReconciliationTick", "01:00:00")]
+    [InlineData("BillingLink:Automation:MaxItemsPerTenant", "1")] // 範囲 1〜200 は設計メモ 15.1 の (4)。端の値は実装の PR で足した
+    [InlineData("BillingLink:Automation:MaxItemsPerTenant", "200")]
     [Trait("Req", "REQ-503-2")]
     public void BL8_startup_config_values_at_the_edges_of_the_range_start_the_app(string key, string value) =>
         Assert.Null(Start((key, value)));
@@ -259,6 +257,8 @@ public sealed class Issue434AutomationStartupTests : IAsyncLifetime
     [InlineData("BillingLink:Automation:Tick", "00:05:01")]
     [InlineData("BillingLink:Automation:ReconciliationTick", "00:00:59")]
     [InlineData("BillingLink:Automation:ReconciliationTick", "01:00:01")]
+    [InlineData("BillingLink:Automation:MaxItemsPerTenant", "0")] // 設計メモ 15.1 の (4)：実装の PR で 0 と 201 を足す
+    [InlineData("BillingLink:Automation:MaxItemsPerTenant", "201")]
     [Trait("Req", "REQ-503-2")]
     public void BL8_startup_config_values_outside_the_range_stop_the_app_and_name_the_setting(string key, string value)
     {

@@ -6,9 +6,7 @@ namespace Zero.Api.Tests.BillingLink;
 /// <summary>
 /// #434（BL-8）の受入試験：「他端末使用中」の自動の送り直し（受入条件2・5・6、REQ-503 の2・3。設計メモ billing-automation.md 7節・9節。HZ-107）。
 /// 並び：BL8-01 間隔の後に送り直す → BL8-02 回数 → BL8-03 職員の送り直しとの順序 → BL8-04 「不明」などを送り直さない → BL8-05 止まったとき → BL8-19 照らし合わせの患者。
-/// 実装の PR で Status=Pending を外す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue434TerminalBusyResendTests : Issue434Base
 {
     // ======================= BL8-01：間隔の後に自動で送り直す（来院・中途データ） =======================

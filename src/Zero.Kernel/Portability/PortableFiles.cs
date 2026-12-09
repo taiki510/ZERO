@@ -251,11 +251,12 @@ public sealed class PortableFolderReader : IPortableReader
     /// 書き出しが書く今の形の版（5.4節）。2：予約の表を足した（#345、docs/specs/appointments.md 5.3節）。
     /// 3：受付に予約への結び付き appointmentId を足した（#368、appointments.md 5.3節）。
     /// 4：会計連携の台帳（billing_link/*.ndjson）を足した（#433、tenant-export.md 14節）。
+    /// 5：会計連携の自動の処理の行と主体の種類、受付の遷移の主体の種類を足した（#434、docs/specs/billing-automation.md 15.3）。
     /// </summary>
-    public const int CurrentVersion = 4;
+    public const int CurrentVersion = 5;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
