@@ -75,7 +75,7 @@ public sealed class Issue434ExportTests : Issue434Base, IAsyncLifetime
 
         var before = await SnapshotAsync(Root.Database, s.Tenant.Id);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(5, (int?)ManifestOf(folder)["formatVersion"]);
+        Assert.Equal(6, (int?)ManifestOf(folder)["formatVersion"]); // #467 で版6に上げた（送った病名の明細）。版5の項目はそのまま書く
         var target = await NewTargetAsync();
         await ImportOkAsync(target, folder);
         var after = await SnapshotAsync(target.Database, s.Tenant.Id);

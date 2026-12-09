@@ -27,6 +27,11 @@ internal static class BillingLinkExportCatalog
             "doseMode", "doseAmount", "doseUnit", "doseSubstance", "dosePer", "usageCode", "timesPerDay", "durationKind", "durationValue", "conversions",
         ],
         ["billing_link/submission_drug_item_timing.ndjson"] = ["submissionId", "itemNo", "itemDoseMode", "timing", "amount"],
+        ["billing_link/submission_disease_item.ndjson"] =
+        [
+            "submissionId", "submissionKind", "itemNo", "diseaseId", "diseaseVersionId", "diseaseClaimCode", "diseaseName", "modifierCodes", "startedOn", "suspected",
+            "isPrimary", "outcome", "outcomeOn",
+        ],
         ["billing_link/visit_link.ndjson"] =
         [
             "id", "encounterId", "patientId", "patientLinkId", "externalPatientNumber", "serviceDate", "receiptDepartmentCode", "externalVisitRef", "owner",
@@ -72,6 +77,7 @@ internal static class BillingLinkExportCatalog
         ("billing_link.submission_attempt_result", "billing_link/submission_attempt_result.ndjson", [], false),
         ("billing_link.submission_drug_item", "billing_link/submission_drug_item.ndjson", [], false),
         ("billing_link.submission_drug_item_timing", "billing_link/submission_drug_item_timing.ndjson", [], false),
+        ("billing_link.submission_disease_item", "billing_link/submission_disease_item.ndjson", [], false),
         ("billing_link.visit_link", "billing_link/visit_link.ndjson", [], false),
         ("billing_link.awaiting_billing_mark", "billing_link/awaiting_billing_mark.ndjson", [], false),
         ("billing_link.manual_resolution", "billing_link/manual_resolution.ndjson", [], true),

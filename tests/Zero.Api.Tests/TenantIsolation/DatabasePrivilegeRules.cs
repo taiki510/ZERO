@@ -101,6 +101,9 @@ internal static class DatabasePrivilegeRules
             // どれも追記だけで、確定版・保存期間あり（移行 20261209020000_MedicalDataSubmission が zero_app に SELECT・INSERT だけを与える）。
             ["billing_link.submission_drug_item"] = ["finalized", "retention"],
             ["billing_link.submission_drug_item_timing"] = ["finalized", "retention"],
+            // 中途データの送った病名の明細（#467、BL-4b、docs/specs/billing-medical-data.md 4.3 の表）。追記だけで、確定版・保存期間あり
+            // （移行 20261213090000_MedicalDataDiseases が zero_app に SELECT・INSERT だけを与える。BillingLinkModule.AppendOnlyTables にも載っている）。
+            ["billing_link.submission_disease_item"] = ["finalized", "retention"],
             ["billing_link.awaiting_billing_mark"] = ["finalized", "retention"],
             ["billing_link.manual_resolution"] = ["finalized", "retention"],
             // 台帳とレセコンの照合（#432）。実行と項目はどちらも追記だけで、確定版・保存期間あり。

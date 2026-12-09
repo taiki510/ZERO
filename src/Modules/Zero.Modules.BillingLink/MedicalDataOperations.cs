@@ -17,7 +17,7 @@ using Zero.Modules.Records;
 namespace Zero.Modules.BillingLink;
 
 /// <summary>
-/// 中途データ（処方）の送信・下見・照会・送り直し・「会計待ち」の印（docs/specs/billing-medical-data.md 6節）。確かめの順は来院の送信（BillingOperations）と同じ：
+/// 中途データ（処方と病名。病名は BL-4b、#467）の送信・下見・照会・送り直し・「会計待ち」の印（docs/specs/billing-medical-data.md 6節）。確かめの順は来院の送信（BillingOperations）と同じ：
 /// 患者の照らし合わせ・取消・二重送信の確かめを、相手への照会より前に置く。外への呼び出しはトランザクションの外で行い、結果は別のトランザクションで書く。
 /// どの応答・ログにも、レセコンの患者番号・明細の中身・相手の識別子を入れない（MD-15）。
 /// </summary>
@@ -25,7 +25,7 @@ internal sealed class MedicalDataOperations(
     SubmissionLedger ledger, MedicalDataLedger medical, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters,
     IEncounterRecordFacts facts, IEncounterOpenOrderDrafts orderDrafts, IEncounterPrescriptionContents prescriptions, IUnitOfWork unitOfWork,
     IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, EncounterLedgerReader snapshots,
-    IEncounterPrescriptionFacts prescriptionFacts, BillingActorContext actors, ILogger<MedicalDataOperations> logger)
+    IEncounterPrescriptionFacts prescriptionFacts, IEncounterDiseasesForBilling diseases, BillingActorContext actors, ILogger<MedicalDataOperations> logger)
 {
     /// <summary>台帳の行の主体（職員の要求では職員、背景の処理では自動の種類。ADR-0038 決定4）。</summary>
     private BillingActor Actor => actors.Current;
@@ -193,7 +193,7 @@ internal sealed class MedicalDataOperations(
         {
             rowTenant = await medical.InsertAsync(
                 id, encounterId, locked.PatientId, key, Actor, link, summary.AttendingPhysician, plan.Physician, plan.PhysicianLinkId, plan.DepartmentLinkId,
-                summary.DepartmentId, summary.VisitKind == VisitKind.First ? "first" : "return", plan.FinalizedRecordCount, plan.Drugs, generation, previous,
+                summary.DepartmentId, summary.VisitKind == VisitKind.First ? "first" : "return", plan.FinalizedRecordCount, plan.Drugs, plan.Diseases, generation, previous,
                 plan.RecordChangeCount, ct);
             attempt = await ledger.InsertAttemptAsync(id, AttemptModes.Send, key, Actor, ct);
         }
@@ -228,7 +228,8 @@ internal sealed class MedicalDataOperations(
         }
         else
         {
-            outcome = await invoker.SubmitMedicalDataAsync(ToSubmission(submission, rowTenant, attempt.Number, [.. plan.Drugs.Select(d => d.Item)]), started, attempt.Id.Value);
+            outcome = await invoker.SubmitMedicalDataAsync(
+                ToSubmission(submission, rowTenant, attempt.Number, [.. plan.Drugs.Select(d => d.Item)], [.. plan.Diseases.Select(d => d.Item)]), started, attempt.Id.Value);
         }
 
         return await FinishAsync("send", summary, submission, attempt.Id, AttemptModes.Send, outcome);
@@ -246,7 +247,14 @@ internal sealed class MedicalDataOperations(
         public int FinalizedRecordCount { get; init; }
         public int RecordChangeCount { get; init; }
         public IReadOnlyList<MedicalDrugRow> Drugs { get; init; } = [];
+        public IReadOnlyList<MedicalDiseaseRow> Diseases { get; init; } = [];
+
+        /// <summary>下見に示す病名（送る明細と、名前・版の変わり方）。</summary>
+        public IReadOnlyList<FinalizedDiseaseForBilling> DiseaseSources { get; init; } = [];
     }
+
+    /// <summary>送信の中の病名の上限（submission_disease_item.item_no の CHECK と同じ）。</summary>
+    internal const int MaxDiseaseItems = 50;
 
     /// <summary>
     /// 6.1 の手順3〜9（読みだけ）。最初に当たった理由を Problem に、下見のために当たった理由をすべて Blockers に入れる。
@@ -362,13 +370,28 @@ internal sealed class MedicalDataOperations(
                 extra: new Dictionary<string, object?> { ["lines"] = notConvertible }), "dose-not-convertible", notConvertible);
         }
 
-        // 9. 送るものがない。
-        if (contents.Count == 0 || (drugs.Count == 0 && missingClaim.Count == 0 && notConvertible.Count == 0))
+        // 8b. その受付で確定した病名の版を読む（BL-4b。diseases.md 4.3）。病名ごとにその受付で確定した最新の版だけで、下書き・代行入力の未確定・前の受付の版は返らない
+        // （REQ-501 の1）。IsCurrent（後の受付で変えられたか）では送る・送らないを決めない：その受付の記録と合う版を送り、送り直しでは明細の行をそのまま送る
+        // （diseases.md 12節の未決3 を BL-4b で決めた。送った後に送る内容が変わらない）。
+        var sources = await diseases.ListAsync(encounterId, ct);
+        if (sources.Any(d => d.PatientId != encounterPatient))
         {
-            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "medical-data-empty", "送る処方がありません。必要ならレセコンで直接入れてください"), "medical-data-empty");
+            // 版を書くときに受付の患者と照らしているので起きないはずの食い違い。送らずに止める（diseases.md 4.3 の患者の確かめ。HZ-106）。値はログに出さない。
+            throw new InvalidOperationException("病名の公開の読みが、受付の患者と違う患者の版を返しました。");
         }
 
-        if (drugs.Count > 200)
+        var diseaseRows = sources.Select((d, i) => new MedicalDiseaseRow(
+            new MedicalDataDiseaseItem(i + 1, d.Name.ClaimCodeOrUncoded, d.Name is UncodedDiseaseName uncoded ? uncoded.Name : null,
+                [.. d.Modifiers.Select(m => m.ClaimCode)], d.StartedOn, d.Suspected, d.Primary, d.Outcome),
+            d.DiseaseId, d.VersionId)).ToList();
+
+        // 9. 送るものがない（処方も病名もない）。
+        if (drugs.Count == 0 && missingClaim.Count == 0 && notConvertible.Count == 0 && diseaseRows.Count == 0)
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "medical-data-empty", "送る処方・病名がありません。必要ならレセコンで直接入れてください"), "medical-data-empty");
+        }
+
+        if (drugs.Count > 200 || diseaseRows.Count > MaxDiseaseItems)
         {
             Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "medical-data-too-large", "明細が多すぎて送れません。レセコンで直接入れてください"), "medical-data-too-large");
         }
@@ -384,6 +407,8 @@ internal sealed class MedicalDataOperations(
             FinalizedRecordCount = recordFacts.FinalizedPhysicianRecordCount,
             RecordChangeCount = recordFacts.ChangeCount,
             Drugs = drugs,
+            Diseases = diseaseRows,
+            DiseaseSources = sources,
         };
     }
 
@@ -462,7 +487,7 @@ internal sealed class MedicalDataOperations(
             && await ContentsChangedAsync(row, encounter, ct);
     }
 
-    /// <summary>送信の写し（記録の数・送った明細の処方の版の集まり）と今の中身が違うか（12.3 の3 と同じ比べ。写しのない古い行は変わったと読まない）。</summary>
+    /// <summary>送信の写し（記録の数・送った明細の処方と病名の版の集まり）と今の中身が違うか（12.3 の3 と同じ比べ。写しのない古い行は変わったと読まない）。</summary>
     private async Task<bool> ContentsChangedAsync(SnapSubmission? sent, EncounterId encounter, CancellationToken ct)
     {
         if (sent is null)
@@ -472,8 +497,14 @@ internal sealed class MedicalDataOperations(
 
         var records = await facts.GetAsync(encounter, ct);
         var prescriptions = await prescriptionFacts.GetAsync(encounter, ct);
-        return (sent.RecordChangeCount is int count && count != records.ChangeCount)
-            || !sent.DrugVersions.ToHashSet().SetEquals(prescriptions.CurrentVersions.Select(v => v.Value));
+        if ((sent.RecordChangeCount is int count && count != records.ChangeCount)
+            || !sent.DrugVersions.ToHashSet().SetEquals(prescriptions.CurrentVersions.Select(v => v.Value)))
+        {
+            return true;
+        }
+
+        // 病名はその受付で確定した版の集まり（ListAsync）と比べる。IsCurrent は比べない（billing-link-m3.md 12.8）。
+        return !sent.DiseaseVersions.ToHashSet().SetEquals((await diseases.ListAsync(encounter, ct)).Select(d => d.VersionId.Value));
     }
 
     private static IResult VisitCancellationUnsettled() =>
@@ -501,6 +532,7 @@ internal sealed class MedicalDataOperations(
             departmentCode = plan.Link?.ReceiptDepartmentCode,
             owner = plan.Link?.Owner,
             drugs = plan.Drugs.Select(d => DrugJson(d)).ToList(),
+            diseases = plan.Diseases.Zip(plan.DiseaseSources, DiseaseJson).ToList(),
             blockers = plan.Blockers,
         });
     }
@@ -527,6 +559,43 @@ internal sealed class MedicalDataOperations(
             durationKind = item.DurationKind,
             durationValue = item.DurationValue,
             conversions = row.Conversions,
+        };
+    }
+
+    /// <summary>
+    /// 下見の病名の1行（BL-4b）。送る値（傷病名コード・修飾語コード・開始日・疑い・主病・転帰）に、確かめるための名前と、未コード化かどうか（<c>coded</c>。
+    /// diseases.md 7.2：マスタにない病名を知らせる）、版の変わり方（<c>changeKind</c>。訂正の版は、前に送った病名がレセコンに残りうることを示すため。diseases.md 12節の未決7）を添える。
+    /// </summary>
+    private static object DiseaseJson(MedicalDiseaseRow row, FinalizedDiseaseForBilling source)
+    {
+        var item = row.Item;
+        return new
+        {
+            itemNo = item.ItemNo,
+            diseaseId = row.Disease.Value,
+            versionId = row.Version.Value,
+            versionNumber = source.VersionNumber,
+            changeKind = source.ChangeKind switch
+            {
+                DiseaseChangeKind.Added => "added",
+                DiseaseChangeKind.Outcome => "outcome",
+                DiseaseChangeKind.Updated => "updated",
+                _ => "corrected",
+            },
+            claimCode = item.ClaimCode.Value,
+            coded = source.Name is CodedDiseaseName,
+            name = source.Name switch
+            {
+                CodedDiseaseName coded => coded.Name,
+                UncodedDiseaseName uncoded => uncoded.Name,
+                _ => null,
+            },
+            modifiers = source.Modifiers.Select(m => new { claimCode = m.ClaimCode.Value, name = m.Name, position = m.Position == ModifierPosition.Prefix ? "prefix" : "suffix" }).ToList(),
+            startedOn = item.StartedOn,
+            suspected = item.Suspected,
+            primary = item.Primary,
+            outcome = DiseaseOutcomeCodes.Of(item.Outcome.Outcome),
+            outcomeOn = item.Outcome.On,
         };
     }
 
@@ -646,6 +715,7 @@ internal sealed class MedicalDataOperations(
 
         // 5. 試行を足し、監査を積んでコミットする。
         var items = inquiry ? [] : await medical.ReadItemsAsync(submissionId, ct);
+        var diseaseItems = inquiry ? [] : await medical.ReadDiseaseItemsAsync(submissionId, ct);
         var started = Stopwatch.GetTimestamp();
         var attempt = await ledger.InsertAttemptAsync(submissionId, mode, key, Actor, ct);
         RecordAttemptStarted(submission.Patient, attempt.Id);
@@ -661,7 +731,7 @@ internal sealed class MedicalDataOperations(
         }
         else
         {
-            outcome = await invoker.SubmitMedicalDataAsync(ToSubmission(submission, tenant.Required, attempt.Number, items), started, attempt.Id.Value);
+            outcome = await invoker.SubmitMedicalDataAsync(ToSubmission(submission, tenant.Required, attempt.Number, items, diseaseItems), started, attempt.Id.Value);
         }
 
         return await FinishAsync(inquiry ? "inquire" : "resend", summary, submission, attempt.Id, mode, outcome);
@@ -854,9 +924,10 @@ internal sealed class MedicalDataOperations(
         return Results.Ok(BillingOperations.StateJson(state));
     }
 
-    private static ReceiptMedicalDataSubmission ToSubmission(MedicalSubmission submission, TenantId tenantId, int attemptNumber, IReadOnlyList<MedicalDataDrugItem> drugs) =>
+    private static ReceiptMedicalDataSubmission ToSubmission(
+        MedicalSubmission submission, TenantId tenantId, int attemptNumber, IReadOnlyList<MedicalDataDrugItem> drugs, IReadOnlyList<MedicalDataDiseaseItem> diseaseItems) =>
         new(tenantId, submission.Id, attemptNumber, submission.Encounter, submission.Number, submission.ServiceDate, submission.Department, submission.Physician,
-            submission.Visit, drugs);
+            submission.Visit, drugs, diseaseItems);
 
     private void RecordAttemptStarted(PatientId patient, SubmissionAttemptId attempt) =>
         recorder.Record(new AuditEvent(AuditAction.BillingLinkAttemptStarted, AuditOutcome.Succeeded)

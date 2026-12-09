@@ -20,6 +20,9 @@ internal sealed record MedicalSubmission(
 /// <summary>送る明細の行（元の処方の版と行、院内・院外を添える）。</summary>
 internal sealed record MedicalDrugRow(MedicalDataDrugItem Item, PrescriptionId Prescription, PrescriptionVersionId Version, int LineNo, string Dispensing, IReadOnlyList<string> Conversions);
 
+/// <summary>送る病名の行（元の病名と、その受付で確定した版を添える。BL-4b。billing-link-m3.md 12.3 の病名の写しに使う）。</summary>
+internal sealed record MedicalDiseaseRow(MedicalDataDiseaseItem Item, DiseaseId Disease, DiseaseVersionId Version);
+
 /// <summary>中途データの送信の試行（照会の窓を決めるため。6.4）。</summary>
 internal sealed record MedicalSendAttempt(DateTimeOffset StartedAt, string? Outcome, string? UnknownCause);
 
@@ -168,11 +171,11 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
         return rows;
     }
 
-    /// <summary>中途データの送信の行・明細・時点ごとの量を足す（6.1 の手順10。送信の行と同じトランザクション）。足した行の医療機関を返す。</summary>
+    /// <summary>中途データの送信の行・薬と病名の明細・時点ごとの量を足す（6.1 の手順10。送信の行と同じトランザクション）。足した行の医療機関を返す。</summary>
     public async Task<TenantId> InsertAsync(
         BillingSubmissionId id, EncounterId encounter, PatientId patient, Guid idempotencyKey, BillingActor requestedBy, VisitLink link,
         StaffId attendingPhysician, ReceiptPhysicianCode physician, Guid physicianLinkId, Guid departmentLinkId, DepartmentId departmentId, string visitKind,
-        int finalizedRecordCount, IReadOnlyList<MedicalDrugRow> drugs, int generation, BillingSubmissionId? previousGeneration, int recordChangeCount, CancellationToken ct)
+        int finalizedRecordCount, IReadOnlyList<MedicalDrugRow> drugs, IReadOnlyList<MedicalDiseaseRow> diseases, int generation, BillingSubmissionId? previousGeneration, int recordChangeCount, CancellationToken ct)
     {
         TenantId rowTenant;
         await using (var command = await CommandAsync("""
@@ -182,7 +185,7 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
                visit_time, physician_link_id, department_link_id, department_id, owner, visit_link_id, drug_item_count, disease_item_count, previous_generation_id, record_change_count)
             VALUES (@id, @t, @e, @p, 'medical_data', @gen, @k, @by, @byKind,
                     (SELECT patient_link_id FROM billing_link.visit_link WHERE tenant_id = @t AND id = @vl), @n, @d, @c, @phys, @pcode, @vk, @count,
-                    NULL, @phlink, @dlink, @dept, @owner, @vl, @drugs, 0, @prev, @changes)
+                    NULL, @phlink, @dlink, @dept, @owner, @vl, @drugs, @diseases, @prev, @changes)
             RETURNING tenant_id
             """, ct))
         {
@@ -205,6 +208,7 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
             command.Parameters.AddWithValue("owner", link.Owner);
             command.Parameters.AddWithValue("vl", link.Id);
             command.Parameters.AddWithValue("drugs", drugs.Count);
+            command.Parameters.AddWithValue("diseases", diseases.Count); // 件数と明細の行の数が合う（4.1。下で同じ数の行を足す）
             command.Parameters.AddWithValue("gen", generation);
             command.Parameters.Add(new NpgsqlParameter("prev", NpgsqlDbType.Uuid) { Value = previousGeneration is { } prev ? prev.Value : DBNull.Value });
             command.Parameters.AddWithValue("changes", recordChangeCount); // 送った時点の記録の数の写し（受付のロックの後に読んだ値。12.3）
@@ -267,7 +271,61 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
             }
         }
 
+        foreach (var row in diseases)
+        {
+            var item = row.Item;
+            await using var command = await CommandAsync("""
+                INSERT INTO billing_link.submission_disease_item
+                  (tenant_id, submission_id, submission_kind, item_no, disease_id, disease_version_id, disease_claim_code, disease_name, modifier_codes,
+                   started_on, suspected, is_primary, outcome, outcome_on)
+                VALUES (@t, @s, 'medical_data', @no, @d, @v, @claim, @name, @mods, @started, @suspected, @primary, @outcome, @on)
+                """, ct);
+            command.Parameters.AddWithValue("s", id.Value);
+            command.Parameters.AddWithValue("no", (short)item.ItemNo);
+            command.Parameters.AddWithValue("d", row.Disease.Value);
+            command.Parameters.AddWithValue("v", row.Version.Value);
+            command.Parameters.AddWithValue("claim", item.ClaimCode.Value);
+            command.Parameters.Add(new NpgsqlParameter<string?>("name", item.UncodedName) { NpgsqlDbType = NpgsqlDbType.Text });
+            command.Parameters.Add(new NpgsqlParameter("mods", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = item.Modifiers.Select(m => m.Value).ToArray() });
+            command.Parameters.AddWithValue("started", item.StartedOn);
+            command.Parameters.AddWithValue("suspected", item.Suspected);
+            command.Parameters.AddWithValue("primary", item.Primary);
+            command.Parameters.AddWithValue("outcome", DiseaseOutcomeCodes.Of(item.Outcome.Outcome));
+            command.Parameters.Add(new NpgsqlParameter("on", NpgsqlDbType.Date) { Value = item.Outcome.On is { } on ? on : DBNull.Value });
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
         return rowTenant;
+    }
+
+    /// <summary>送信の病名の明細を型に戻す（送り直しは同じ内容を送る。病名を読み直さない。6.2）。</summary>
+    public async Task<IReadOnlyList<MedicalDataDiseaseItem>> ReadDiseaseItemsAsync(BillingSubmissionId submission, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            SELECT item_no, disease_claim_code, disease_name, modifier_codes, started_on, suspected, is_primary, outcome, outcome_on
+            FROM billing_link.submission_disease_item WHERE tenant_id = @t AND submission_id = @s ORDER BY item_no
+            """, ct);
+        command.Parameters.AddWithValue("s", submission.Value);
+        var items = new List<MedicalDataDiseaseItem>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            // 値は DB の CHECK が形を守っている。読めなければ不具合として止める（値を文言に入れない）。
+            if (!DiseaseClaimCode.TryParse(reader.GetString(1), out var claim)
+                || !DiseaseOutcomeCodes.TryParse(reader.GetString(7), out var outcomeKind)
+                || !DiseaseOutcomeOn.TryCreate(outcomeKind, reader.IsDBNull(8) ? null : reader.GetFieldValue<DateOnly>(8), out var outcome))
+            {
+                throw new InvalidOperationException("病名の明細の行の値の形が誤っています。");
+            }
+
+            var modifiers = reader.GetFieldValue<string[]>(3).Select(text => DiseaseModifierClaimCode.TryParse(text, out var code)
+                ? code
+                : throw new InvalidOperationException("病名の明細の修飾語コードの形が誤っています。")).ToList();
+            items.Add(new MedicalDataDiseaseItem(reader.GetInt16(0), claim, reader.IsDBNull(2) ? null : reader.GetString(2), modifiers,
+                reader.GetFieldValue<DateOnly>(4), reader.GetBoolean(5), reader.GetBoolean(6), outcome));
+        }
+
+        return items;
     }
 
     /// <summary>送信の明細を量の型に戻す（送り直しは同じ内容を送る。処方を読み直さない。6.2）。</summary>

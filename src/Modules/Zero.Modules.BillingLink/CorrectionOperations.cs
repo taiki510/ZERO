@@ -27,7 +27,7 @@ namespace Zero.Modules.BillingLink;
 internal sealed class CorrectionOperations(
     SubmissionLedger ledger, MedicalDataLedger medical, EncounterLedgerReader snapshots, AdapterInvoker invoker, IEncounterProgress progress,
     IEncounterDirectory encounters, IEncounterCancellation cancellation, IEncounterRecordFacts recordFacts, IEncounterPrescriptionFacts prescriptionFacts,
-    IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, ILogger<CorrectionOperations> logger)
+    IEncounterDiseasesForBilling diseases, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, ILogger<CorrectionOperations> logger)
 {
     private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
 
@@ -105,13 +105,14 @@ internal sealed class CorrectionOperations(
                     "レセコンにこの中途データはありません。削除は要りません"), ct);
         }
 
-        // 削除の後に送り直す処方が ZERO に1つもなければ、削除を送らない（tenant-export.md 14.2。#433）。Orders を書き出しの範囲に入れていない間の取り込み先では、
-        // 処方が見えないため送った後に変わった印が「変わった」に出るが、削除すると送り直しは medical-data-empty で止まり、レセコンの中途データだけが消える。
-        // 処方を全部やめた受付も同じ扱いにし、レセコンで直接直して「レセコンで直した」を記録してもらう。
-        if ((await prescriptionFacts.GetAsync(md.Encounter, ct)).CurrentVersions.Count == 0)
+        // 削除の後に送り直す中身（処方・病名）が ZERO に1つもなければ、削除を送らない（tenant-export.md 14.2。#433。病名は BL-4b、#467 の PM の申し送り）。
+        // Orders を書き出しの範囲に入れていない間の取り込み先では、処方・病名が見えないため送った後に変わった印が「変わった」に出るが、削除すると送り直しは
+        // medical-data-empty で止まり、レセコンの中途データだけが消える。処方を全部やめ、病名もない受付も同じ扱いにし、レセコンで直接直して「レセコンで直した」を記録してもらう。
+        // 符号は既存のまま no-prescriptions-to-resend（画面・試験が読む）。
+        if ((await prescriptionFacts.GetAsync(md.Encounter, ct)).CurrentVersions.Count == 0 && (await diseases.ListAsync(md.Encounter, ct)).Count == 0)
         {
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "no-prescriptions-to-resend",
-                "ZERO に送り直す処方がないため、削除を送れません。レセコンで直接直し、「レセコンで直した」を記録してください"), ct);
+                "ZERO に送り直す処方・病名がないため、削除を送れません。レセコンで直接直し、「レセコンで直した」を記録してください"), ct);
         }
 
         var dataRef = await AcceptedDataRefAsync(md.Id, ct) ?? throw new InvalidOperationException("受理した中途データの相手の識別子がありません。");
@@ -452,6 +453,7 @@ internal sealed class CorrectionOperations(
 
         var records = await recordFacts.GetAsync(encounterId, ct);
         var prescriptions = await prescriptionFacts.GetAsync(encounterId, ct);
+        var diseaseVersions = (await diseases.ListAsync(encounterId, ct)).Select(d => d.VersionId.Value).ToArray();
         if (kind == ManualResolutionKinds.FixedAtReceipt)
         {
             var basis = snapshot.RecordBasis;
@@ -469,7 +471,7 @@ internal sealed class CorrectionOperations(
                     "この中途データはレセコンから削除済みです。新しい世代で送り直してください"), ct);
             }
 
-            if (snapshot.ChangedAfterSubmission(locked.Status, records, prescriptions) is null && deletion != Outcomes.Rejected)
+            if (snapshot.ChangedAfterSubmission(locked.Status, records, prescriptions, diseaseVersions) is null && deletion != Outcomes.Rejected)
             {
                 return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "nothing-to-resolve",
                     "送った後の変更も、レセコンで訂正が要る削除もありません"), ct);
@@ -484,8 +486,8 @@ internal sealed class CorrectionOperations(
         var id = Guid.CreateVersion7();
         await using (var command = await CommandAsync("""
             INSERT INTO billing_link.manual_resolution (id, tenant_id, encounter_id, patient_id, kind, submission_id, visit_link_id, record_change_count,
-              prescription_versions, note, idempotency_key, resolved_by)
-            VALUES (@id, @t, @e, @p, @k, @s, @v, @rc, @rx, @note, @key, @by)
+              prescription_versions, disease_versions, note, idempotency_key, resolved_by)
+            VALUES (@id, @t, @e, @p, @k, @s, @v, @rc, @rx, @dx, @note, @key, @by)
             """, ct))
         {
             var fixedAt = kind == ManualResolutionKinds.FixedAtReceipt;
@@ -500,6 +502,8 @@ internal sealed class CorrectionOperations(
             {
                 Value = fixedAt ? prescriptions.CurrentVersions.Select(v => v.Value).ToArray() : DBNull.Value,
             });
+            // 病名の写し（12.5：病名は BL-4b の後に非NULL。その受付で確定した病名の版の集まり）。
+            command.Parameters.Add(new NpgsqlParameter("dx", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = fixedAt ? diseaseVersions : DBNull.Value });
             command.Parameters.Add(new NpgsqlParameter("note", NpgsqlDbType.Text) { Value = (object?)note ?? DBNull.Value });
             command.Parameters.AddWithValue("key", key);
             command.Parameters.AddWithValue("by", Staff.Value);

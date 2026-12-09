@@ -565,7 +565,7 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 **削除**：`POST /api/billing-submissions/{submissionId}/deletions`。本文 `{patientId, encounterId, idempotencyKey}`。権限 `billing.operate`。
 
 - 確かめの順は BL-4 メモ 6.2 と同じ（送信の行を読んで本文の患者・受付と照らす → 受付のロック → 二重送信の確かめ → 状態）。
-- 受けるのは、`submissionId` が中途データの送信で、その受付の中途データの最大の `generation` であり、状態が `accepted`・`accepted_with_warning`・`partial`（レセコンに ZERO の中途データがある）のときだけ。`unknown` は 409 `inquiry-required`（先に照会）、`conflict`・`rejected` 系・`not_delivered`・`not_found` は 409 `nothing-to-delete`。受付に ZERO の処方（いまの版）が1つもなければ 409 `no-prescriptions-to-resend`（削除の後に送り直せず、レセコンの中途データだけが消えるため。レセコンで直接直して「レセコンで直した」を記録する。tenant-export.md 14.2、#433）。同じ `generation` の削除の送信がすでにあれば、同じ鍵なら今の状態、違えば 409 `already-deleting`。
+- 受けるのは、`submissionId` が中途データの送信で、その受付の中途データの最大の `generation` であり、状態が `accepted`・`accepted_with_warning`・`partial`（レセコンに ZERO の中途データがある）のときだけ。`unknown` は 409 `inquiry-required`（先に照会）、`conflict`・`rejected` 系・`not_delivered`・`not_found` は 409 `nothing-to-delete`。受付に ZERO の処方（いまの版）が1つもなく、病名（その受付で確定した版。BL-4b、#467 で足した）もなければ 409 `no-prescriptions-to-resend`（符号は今のまま。削除の後に送り直せず、レセコンの中途データだけが消えるため。レセコンで直接直して「レセコンで直した」を記録する。tenant-export.md 14.2、#433）。同じ `generation` の削除の送信がすでにあれば、同じ鍵なら今の状態、違えば 409 `already-deleting`。
 - 受付が取消なら 409 `encounter-cancelled`。持ち主は送信の行の `owner`（どちらの持ち主でも、ZERO が送った中途データは ZERO が消す。12.6 と同じ「作った側が消す」）。
 - トランザクション1で削除の送信（`kind = 'medical_data_deletion'`）と試行1を足し、監査 `billing_link.medical_data_deletion_requested` を積む。トランザクションの外で `DeleteMedicalDataAsync`（相手の中途データの識別子 `external_data_ref`。結果の行から）。トランザクション2は billing-link.md 6.0 のとおり。
 

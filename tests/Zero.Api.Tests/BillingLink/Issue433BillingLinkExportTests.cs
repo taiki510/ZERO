@@ -115,7 +115,7 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         // receipt_system：レセコンの受付の結び付けと中途データ（会計待ちの印）、レセコンで受付を取り消した記録
         await OwnerAsync(adminBrowser, ReceiptSystemOwner, 1);
         await ReceiptItemsOkAsync(s.Clerk, today); // レセコンの受付の一覧を見た記録（receipt_system だけで使う）
-        var receiptOwned = await Ready431Async(ReceiptSystemOwner, setup: s, person: people + 7);
+        var receiptOwned = await Ready431Async(ReceiptSystemOwner, setup: s, person: people + 7, beforeFinalize: AddUncodedDiseaseAsync); // 病名の明細も1行（形の版6。#467）
         await OkAsync(await SendMdAsync(receiptOwned.R));
         var receiptCancelled = await Ready431Async(ReceiptSystemOwner, setup: s, person: people + 8, prescriptions: _ => []);
         await VoidRecordAsync(receiptCancelled, receiptCancelled.RecordVersionId);
@@ -130,6 +130,25 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         await OwnerAsync(adminBrowser, finalOwner, 3);
 
         return new Ledger(s, admin1, admin2, today, accepted, md1, md2, unknown, rejected, inFlight, cancelled, receiptOwned, unsent, linkedOnly, receiptLinkedOnly);
+    }
+
+    /// <summary>受付に未コード化の病名（転帰と転帰日つき）を付けて確定する（送った病名の明細の書き出し・取り込みを確かめるため。#467）。</summary>
+    private static async Task AddUncodedDiseaseAsync(Setup s, string encounterId, string patientId)
+    {
+        await OkAsync(await s.Physician.PostAsync($"{Enc}/{encounterId}/diseases", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(),
+            ["patientId"] = patientId,
+            ["disease"] = new JsonObject
+            {
+                ["name"] = new JsonObject { ["coded"] = false, ["text"] = "架空の書き出し病名" },
+                ["modifiers"] = new JsonArray(),
+                ["startedOn"] = "2025-06-01",
+                ["suspected"] = true,
+                ["primary"] = false,
+                ["outcome"] = new JsonObject { ["kind"] = "cured", ["on"] = "2025-06-20" },
+            },
+        }));
     }
 
     /// <summary>持ち主の設定を変える（null なら既定に戻す。値を送らない）。revision は変える前の revision。</summary>
@@ -687,7 +706,8 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         foreach (var (table, file, _, _) in BillingLinkExportCatalog.Tables.Where(x => x.File.Length > 0))
         {
             var key = table.EndsWith("_attempt_result", StringComparison.Ordinal) ? "attempt_id"
-                : table.Contains("drug_item", StringComparison.Ordinal) || table.EndsWith("auto_resend_stop", StringComparison.Ordinal) ? "submission_id"
+                : table.Contains("drug_item", StringComparison.Ordinal) || table.Contains("disease_item", StringComparison.Ordinal) // 明細の表は id の列を持たない（#467 で病名を足した）
+                  || table.EndsWith("auto_resend_stop", StringComparison.Ordinal) ? "submission_id"
                 : table.EndsWith("auto_send_outcome", StringComparison.Ordinal) ? "request_id" : "id"; // 版5の2つの表は id の列を持たない（#434）
             otherIds.AddRange(await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", b.S.Tenant.Id)));
         }

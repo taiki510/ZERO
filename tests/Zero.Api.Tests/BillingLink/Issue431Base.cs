@@ -179,7 +179,7 @@ public abstract class Issue431Base : Issue430Base
     /// prescriptions の既定は処方1件（1行）。処方のない受付は <c>_ =&gt; []</c>。
     /// </summary>
     protected async Task<Ready431> Ready431Async(string owner = ZeroOwner, Func<Masters, JsonObject[][]>? prescriptions = null, Setup? setup = null, Masters? masters = null,
-        int person = 1, string? number = null, bool link = true, bool withAppointment = false)
+        int person = 1, string? number = null, bool link = true, bool withAppointment = false, Func<Setup, string, string, Task>? beforeFinalize = null)
     {
         var s = setup ?? await SetUpReceptionAsync();
         var m = masters ?? (setup is not null && _masters.TryGetValue(s.Tenant.Id, out var seeded) ? seeded : await SeedMastersAsync(s.Tenant));
@@ -202,6 +202,7 @@ public abstract class Issue431Base : Issue430Base
         var rxs = new List<Rx430>();
         foreach (var lines in (prescriptions ?? (mm => [[OnceLine(mm)]]))(m))
             rxs.Add(await FinalizedRxAsync(s, e, p.PatientId, lines));
+        if (beforeFinalize is not null) await beforeFinalize(s, e, p.PatientId); // 記録の確定の前に受付の上で行う操作（病名を付けるなど。#467）
         var finalized = await FinalizeAsync(s.Physician, recordId, p.PatientId, e, revision);
         Assert.True(finalized.StatusCode == HttpStatusCode.OK, $"記録の確定が {(int)finalized.StatusCode}: {await finalized.Content.ReadAsStringAsync(Ct)}");
         var versionId = (string)(await JsonOf(finalized))!["versionId"]!;
