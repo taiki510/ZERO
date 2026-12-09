@@ -364,6 +364,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - マイルストーンの区切りで範囲を足すとき（9節）は、版を上げ、`scope` と5.3節の表を直す。
 - 版の履歴：版1（#274）。版2（#345）：予約の2つの項目の種類 `reception.appointment`（`reception/appointment.ndjson`）・`reception.appointment_event`（`reception/appointment_event.ndjson`。`startTime` は Asia/Tokyo の `HH:mm`）を足し、`reception.appointment_state` は最大の番号の出来事から作り直す（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2]`。版1の書き出しには予約のファイルがないので、取り込みでは0件として読む（項目の種類ごとに足した版を持つ。`PortableItemType.SinceFormatVersion`）。版1を名乗りながら予約のファイルを持つ書き出しは、知らない項目の種類として拒む。版3（#368）：受付（`reception/encounter.ndjson`）に予約への結び付き `appointmentId`（NULL 可）を足した（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2, 3]`。版1・2の受付の行には `appointmentId` がないので、取り込みでは null（予約なしの受付）として読む（項目ごとに足した版を持つ。`PortableItemType.FieldsSinceFormatVersion`）。版1・2を名乗りながら受付の行に `appointmentId` を持つ書き出しは、知らない項目として拒む。
 - 版4（#433、BL-7）：会計連携の台帳（`billing_link/*.ndjson`。15の項目の種類）を足した。読める版は `[1, 2, 3, 4]`。版1〜3の書き出しには会計連携のファイルがないので、取り込みでは0件として読み、遷移 `billing_submitted` のある受付を知らせ `billing_link.submitted_without_ledger` で出す。中身と古い版の読み方は 14.6。
+- 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
 
