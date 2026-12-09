@@ -239,6 +239,34 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
         Assert.Equal((0L, 0L, 0L, 0L), await DiseaseRowsOfPatientAsync(patientId));
     }
 
+    [Theory]
+    [Trait("Req", "REQ-320")]
+    [InlineData("finalizedBy")]
+    [InlineData("finalizedAt")]
+    [InlineData("versionNumber")]
+    [InlineData("supersedesVersionId")]
+    public async Task DZ11_AC5_a_change_body_with_an_unknown_field_is_400_and_writes_no_version(string field)
+    {
+        // 本文の知らない項目は 400（7節。付ける口と変える口の両方の約束）。確定した人・時刻・版の番号・前の版をクライアントから偽れない。
+        var (s, m, patientId, encounterId) = await OneDiseaseEncounterAsync();
+        var (diseaseId, v1) = await AddDiseaseOkAsync(s.Physician, encounterId, patientId, Disease(Coded(m, T2dm)));
+        var before = await DiseaseRowsOfPatientAsync(patientId);
+        var fp1 = await DiseaseVersionFingerprintAsync(v1);
+        var body = ChangeBody(patientId, encounterId, v1, "updated", Disease(Coded(m, T2dm), primary: true));
+        body[field] = field switch
+        {
+            "finalizedAt" => "2020-01-01T00:00:00Z",
+            "versionNumber" => 7,
+            _ => Guid.NewGuid().ToString(),
+        };
+
+        var response = await ChangeDiseaseAsync(s.Physician, diseaseId, body);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(before, await DiseaseRowsOfPatientAsync(patientId));
+        Assert.Equal(fp1, await DiseaseVersionFingerprintAsync(v1));
+    }
+
     [Fact]
     [Trait("Req", "REQ-401")]
     public async Task DZ11_master_an_unavailable_disease_or_modifier_or_an_outdated_release_is_409_master_entry_unavailable_and_an_unchanged_old_entry_is_kept_on_change()
@@ -475,6 +503,133 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
         Assert.Equal(2, await CountDiseaseVersionsAsync(s.Tenant));
     }
 
+    // ---------- DZ-10 と DZ-20 の重なり：同じ requestId を別の患者・別の受付・別の病名に使い回す（6.2 の2、6.3 の3） ----------
+
+    [Fact]
+    [Trait("Req", "REQ-320")]
+    [Trait("Req", "NFR-027")]
+    [Trait("Hazard", "HZ-104")]
+    public async Task DZ10_DZ20_AC1_AC6_adding_with_a_request_id_already_used_for_another_patient_or_another_encounter_is_409_request_id_reused_without_the_first_ids()
+    {
+        var (s, m, p1, e1, p2, e2) = await TwoDiseasePatientsAsync();
+        var requestId = Guid.NewGuid();
+        var body = Disease(Coded(m, T2dm), [Mod(m, ModAcute)]);
+        var first = await AddDiseaseAsync(s.Physician, e1, p1, body, requestId);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var firstJson = (await JsonOf(first))!;
+        var d1 = (string)firstJson["diseaseId"]!;
+        var v1 = (string)firstJson["versionId"]!;
+        var p1Before = await DiseaseRowsOfPatientAsync(p1);
+        var fp1 = await DiseaseVersionFingerprintAsync(v1);
+
+        async Task Expect409Reused(Task<HttpResponseMessage> call, string label)
+        {
+            var response = await call;
+            Assert.True(response.StatusCode == HttpStatusCode.Conflict, $"{label}：{(int)response.StatusCode} {await response.Content.ReadAsStringAsync(Ct)}");
+            Assert.Equal(ProblemOf("request-id-reused"), await ProblemTypeAsync(response));
+            var text = await response.Content.ReadAsStringAsync(Ct);
+            Assert.DoesNotContain(d1, text, StringComparison.OrdinalIgnoreCase); // 1回目の病名・版を返さない（別の患者の文脈で P1 の病名を開く入口にしない）
+            Assert.DoesNotContain(v1, text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(T2dmName, text, StringComparison.Ordinal);
+        }
+
+        // 同じ読みの P1' の受付 e2 に、同じ requestId・同じ中身（本文の患者は P1'、受付と合っている）
+        await Expect409Reused(AddDiseaseAsync(s.Physician, e2, p2, body, requestId), "別の患者 P1' の受付");
+        Assert.Equal((0L, 0L, 0L, 0L), await DiseaseRowsOfPatientAsync(p2));
+        Assert.Equal(0, await CountAuditAsync(s.Tenant, "disease.added", p2));
+
+        // 同じ患者 P1 の別の受付に、同じ requestId・同じ中身
+        var e1Next = await NextEncounterAsync(s, p1);
+        await Expect409Reused(AddDiseaseAsync(s.Physician, e1Next, p1, body, requestId), "同じ患者の別の受付");
+        Assert.Equal(p1Before, await DiseaseRowsOfPatientAsync(p1));
+        Assert.Equal(fp1, await DiseaseVersionFingerprintAsync(v1));
+        Assert.Equal(1, await CountAuditAsync(s.Tenant, "disease.added", p1));
+        Assert.Empty((await ListDiseasesOkAsync(s.Physician, e2))["current"]!.AsArray());
+
+        // 元の受付・元の患者・同じ中身なら、今も同じ病名を返す（送り直しは壊れていない）
+        var resend = await AddDiseaseAsync(s.Physician, e1, p1, body, requestId);
+        Assert.Equal(HttpStatusCode.OK, resend.StatusCode);
+        Assert.Equal(d1, (string)(await JsonOf(resend))!["diseaseId"]!);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-320")]
+    [Trait("Req", "NFR-027")]
+    [Trait("Hazard", "HZ-104")]
+    public async Task DZ10_DZ20_AC5_AC6_changing_with_a_request_id_already_used_for_another_disease_or_another_patients_disease_is_409_request_id_reused_and_no_version_is_added()
+    {
+        var (s, m, p1, e1, p2, e2) = await TwoDiseasePatientsAsync();
+        var (d1, d1v1) = await AddDiseaseOkAsync(s.Physician, e1, p1, Disease(Coded(m, T2dm)));
+        var (d1b, d1bV1) = await AddDiseaseOkAsync(s.Physician, e1, p1, Disease(Coded(m, Dyslipidemia)));
+        var (d2, d2v1) = await AddDiseaseOkAsync(s.Physician, e2, p2, Disease(Coded(m, T2dm)));
+
+        // D1 を requestId R で変える（1回目）
+        var r = Guid.NewGuid();
+        var first = await ChangeDiseaseAsync(s.Physician, d1, ChangeBody(p1, e1, d1v1, "updated", Disease(Coded(m, T2dm), primary: true), requestId: r));
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var d1v2 = (string)(await JsonOf(first))!["versionId"]!;
+        var p1Before = await DiseaseRowsOfPatientAsync(p1);
+        var p2Before = await DiseaseRowsOfPatientAsync(p2);
+        var fpD1bV1 = await DiseaseVersionFingerprintAsync(d1bV1);
+        var fpD2v1 = await DiseaseVersionFingerprintAsync(d2v1);
+
+        async Task Expect409Reused(Task<HttpResponseMessage> call, string label)
+        {
+            var response = await call;
+            Assert.True(response.StatusCode == HttpStatusCode.Conflict, $"{label}：{(int)response.StatusCode} {await response.Content.ReadAsStringAsync(Ct)}");
+            Assert.Equal(ProblemOf("request-id-reused"), await ProblemTypeAsync(response));
+            var text = await response.Content.ReadAsStringAsync(Ct);
+            Assert.DoesNotContain(d1v2, text, StringComparison.OrdinalIgnoreCase); // 1回目（D1）の版を返さない
+            Assert.DoesNotContain(d1, text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(T2dmName, text, StringComparison.Ordinal);
+        }
+
+        // 同じ患者の別の病名 D1b に、同じ R（本文の患者・受付・版は D1b に合っている。中身も D1 の変更と同じ「主病名にする」）
+        await Expect409Reused(ChangeDiseaseAsync(s.Physician, d1b,
+            ChangeBody(p1, e1, d1bV1, "updated", Disease(Coded(m, Dyslipidemia), primary: true), requestId: r)), "同じ患者の別の病名");
+        // 別の患者 P1' の病名 D2 に、同じ R・同じ中身（本文は P1' の患者・P1' の受付・D2 の今の版）
+        await Expect409Reused(ChangeDiseaseAsync(s.Physician, d2,
+            ChangeBody(p2, e2, d2v1, "updated", Disease(Coded(m, T2dm), primary: true), requestId: r)), "別の患者の病名");
+        // 同じ病名 D1 でも、expectedVersionId が違えば 409（6.3 の3）
+        await Expect409Reused(ChangeDiseaseAsync(s.Physician, d1,
+            ChangeBody(p1, e1, d1v2, "updated", Disease(Coded(m, T2dm), primary: true), requestId: r)), "同じ病名で前提の版が違う");
+
+        Assert.Equal(p1Before, await DiseaseRowsOfPatientAsync(p1));
+        Assert.Equal(p2Before, await DiseaseRowsOfPatientAsync(p2));
+        Assert.Equal(fpD1bV1, await DiseaseVersionFingerprintAsync(d1bV1));
+        Assert.Equal(fpD2v1, await DiseaseVersionFingerprintAsync(d2v1));
+        Assert.Equal(1, await CountAsync("SELECT count(*) FROM orders.disease_version WHERE disease_id = @d", ("d", Guid.Parse(d1b))));
+        Assert.Equal(1, await CountAsync("SELECT count(*) FROM orders.disease_version WHERE disease_id = @d", ("d", Guid.Parse(d2))));
+        Assert.Equal(0, await CountAuditAsync(s.Tenant, "disease.version_finalized", p2));
+        var p2Row = Assert.Single((await ListDiseasesOkAsync(s.Physician, e2))["current"]!.AsArray())!;
+        Assert.Equal(d2v1, (string)p2Row["versionId"]!);
+        Assert.False((bool)p2Row["primary"]!);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-320")]
+    [Trait("Hazard", "HZ-104")]
+    public async Task DZ10_a_request_id_used_by_another_physician_is_not_matched_and_does_not_return_the_other_physicians_disease()
+    {
+        // 送り直しを探す鍵は「同じ職員の同じ requestId」（6.2 の2）。医師 B が医師 A と同じ値を使っても、A の病名を返さない。
+        var (s, m, patientId, encounterId) = await OneDiseaseEncounterAsync();
+        var r = Guid.NewGuid();
+        var byA = await AddDiseaseAsync(s.Physician, encounterId, patientId, Disease(Coded(m, T2dm)), r);
+        Assert.Equal(HttpStatusCode.Created, byA.StatusCode);
+        var aJson = (await JsonOf(byA))!;
+        var physicianB = await LoginAsync(s.Tenant, "test-user-24", "試験 医師B", Role.Physician);
+
+        var byB = await AddDiseaseAsync(physicianB, encounterId, patientId, Disease(Coded(m, Htn)), r);
+
+        Assert.Equal(HttpStatusCode.Created, byB.StatusCode);
+        var bJson = (await JsonOf(byB))!;
+        Assert.NotEqual((string)aJson["diseaseId"]!, (string)bJson["diseaseId"]!);
+        Assert.NotEqual((string)aJson["versionId"]!, (string)bJson["versionId"]!);
+        Assert.Equal(2, await CountDiseaseVersionsAsync(s.Tenant));
+        Assert.Equal(s.PhysicianStaff.StaffId, (Guid)(await ScalarAdminAsync("SELECT finalized_by FROM orders.disease_version WHERE id = @v",
+            ("v", Guid.Parse((string)aJson["versionId"]!))))!);
+    }
+
     // ---------- DZ-20：患者単位の照合（受入条件6、H2 の形） ----------
 
     [Fact]
@@ -556,6 +711,38 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
         var listText = await list.Content.ReadAsStringAsync(Ct);
         Assert.DoesNotContain(d2, listText, StringComparison.Ordinal);
         Assert.DoesNotContain(HtnName, listText, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [Trait("Req", "NFR-027")]
+    [Trait("Hazard", "HZ-101")]
+    [InlineData("")]                        // encounterId を省く
+    [InlineData("?encounterId=")]           // 空
+    [InlineData("?encounterId=not-a-guid")] // GUID でない形
+    [InlineData("?encounterId=00000000-0000-0000-0000-000000000000")]
+    public async Task DZ20_AC6_reading_disease_history_without_a_valid_encounter_id_is_400_or_404_without_content_and_without_patient_viewed(string query)
+    {
+        // 版の履歴の照合（6.4 の手順1〜3）は問い合わせの受付から患者を決めて初めて働く。受付がなければ病名の患者で読む形にしない。
+        var (s, m, p1, e1, p2, e2) = await TwoDiseasePatientsAsync();
+        var (d2, v2) = await AddDiseaseOkAsync(s.Physician, e2, p2, Disease(Coded(m, Htn)));
+        _ = e1;
+        var viewedP1 = await CountAuditAsync(s.Tenant, "patient.viewed", p1);
+        var viewedP2 = await CountAuditAsync(s.Tenant, "patient.viewed", p2);
+        var p2Before = await DiseaseRowsOfPatientAsync(p2);
+
+        var response = await s.Physician.GetAsync($"{Dz}/{d2}/versions{query}");
+
+        Assert.True(response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound,
+            $"{query}：{(int)response.StatusCode}");
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain(HtnName, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("9000002", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(Started, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(v2, text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(p2, text, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(viewedP1, await CountAuditAsync(s.Tenant, "patient.viewed", p1));
+        Assert.Equal(viewedP2, await CountAuditAsync(s.Tenant, "patient.viewed", p2));
+        Assert.Equal(p2Before, await DiseaseRowsOfPatientAsync(p2));
     }
 
     // ---------- DZ-21：操作単位の認可（受入条件6） ----------

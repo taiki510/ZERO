@@ -439,17 +439,43 @@ public sealed class Issue466DiseaseDatabaseTests : DiseasesTestBase
     [Trait("Req", "REQ-401")]
     [InlineData("UPDATE orders.disease_master SET claim_code = '9000099'")]
     [InlineData("UPDATE orders.disease_master SET available = false")]
-    [InlineData("DELETE FROM orders.disease_master")]
-    [InlineData("TRUNCATE orders.disease_master CASCADE")]
+    [InlineData("UPDATE orders.disease_master SET name = '架空の書き換え' WHERE code = 'ZD9004'")]
+    [InlineData("DELETE FROM orders.disease_master WHERE code = 'ZD9004'")]
+    [InlineData("DELETE FROM orders.disease_master WHERE code IN ('ZD9003', 'ZD9004')")]
     [InlineData("UPDATE orders.disease_modifier_master SET claim_code = '9199'")]
-    [InlineData("DELETE FROM orders.disease_modifier_master")]
-    [InlineData("TRUNCATE orders.disease_modifier_master CASCADE")]
-    public async Task DZ08_AC5_even_the_owner_cannot_update_delete_or_truncate_a_loaded_disease_master_row(string sql)
+    [InlineData("UPDATE orders.disease_modifier_master SET available = false WHERE code = 'ZM9003'")]
+    [InlineData("DELETE FROM orders.disease_modifier_master WHERE code = 'ZM9003'")]
+    [InlineData("DELETE FROM orders.disease_modifier_master WHERE code IN ('ZM9002', 'ZM9003')")]
+    public async Task DZ08_AC5_even_the_owner_cannot_update_or_delete_a_loaded_disease_master_row_ZR002(string sql)
     {
         var f = await FixtureAsync();
-        // 所有者の接続：ZR002（行の UPDATE・DELETE）、TRUNCATE を拒むトリガー（SQLSTATE は設計メモにないので ZR002 か P0001 のどちらか）
-        await AssertRejectedAsync(Owner, f.S.Tenant.Id, sql, new Dictionary<string, object?>(), sql, MasterImmutable, "P0001", ForeignKey);
+        await SeedDiseaseMasterAsync(f.S.Tenant, "2026.12.2"); // 今の版でない古い版の行も守る（処方の REQ402_9 と同じ）
+        // DELETE の対象は、どの病名の版の中身からも指されていない行（ZD9003・ZD9004、ZM9002・ZM9003。FixtureAsync は ZD9001・ZD9002・ZM9001 だけを使う）。
+        // 外部キー（23503）では止まらないので、マスタの行の不変のトリガー（ZR002）がなければこの試験は落ちる。
+        Assert.Equal(0L, (long)(await ScalarAdminAsync("""
+            SELECT count(*) FROM orders.disease_content c
+            WHERE c.tenant_id = @t AND (c.disease_code IN ('ZD9003', 'ZD9004')
+               OR EXISTS (SELECT 1 FROM orders.disease_content_modifier m WHERE m.content_id = c.id AND m.modifier_code IN ('ZM9002', 'ZM9003')))
+            """, ("t", f.S.Tenant.Id)))!);
+        await AssertRejectedAsync(Owner, f.S.Tenant.Id, sql, new Dictionary<string, object?>(), sql, MasterImmutable);
         await AssertRejectedAsync(App, f.S.Tenant.Id, sql, new Dictionary<string, object?>(), sql, Privilege);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-401")]
+    [InlineData("TRUNCATE orders.disease_master CASCADE")]
+    [InlineData("TRUNCATE orders.disease_modifier_master CASCADE")]
+    public async Task DZ08_AC5_even_the_owner_cannot_truncate_the_disease_master(string sql)
+    {
+        var f = await FixtureAsync();
+        // TRUNCATE ... CASCADE は外部キー（23503）では止まらず、指している表まで消す。TRUNCATE を拒むトリガーだけで止まること
+        // （SQLSTATE は設計メモにないので ZR002 か P0001 のどちらか）。止まった後、病名の版は1行も失われていない。
+        var versions = (long)(await ScalarAdminAsync("SELECT count(*) FROM orders.disease_version WHERE tenant_id = @t", ("t", f.S.Tenant.Id)))!;
+        await AssertRejectedAsync(Owner, f.S.Tenant.Id, sql, new Dictionary<string, object?>(), sql, MasterImmutable, "P0001");
+        await AssertRejectedAsync(App, f.S.Tenant.Id, sql, new Dictionary<string, object?>(), sql, Privilege);
+        Assert.Equal(versions, (long)(await ScalarAdminAsync("SELECT count(*) FROM orders.disease_version WHERE tenant_id = @t", ("t", f.S.Tenant.Id)))!);
+        Assert.Equal((long)TestDiseases.Length, (long)(await ScalarAdminAsync(
+            "SELECT count(*) FROM orders.disease_master WHERE release_id = @r", ("r", f.M.Release)))!);
     }
 
     [Fact]
