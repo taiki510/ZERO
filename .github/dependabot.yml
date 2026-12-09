@@ -55,6 +55,10 @@ updates:
       # PostgreSQL は 17 系に固定する（次のメジャー版への移行は設計判断として別に扱う）
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]
+      # 古い bash でのフックの試験（oldbash。#232）は、macOS の /bin/bash と同じ 3.2.57 に固定する。
+      # 新しい版の提案は止め、同じタグのダイジェストの更新（土台の Alpine の更新）だけを受ける
+      - dependency-name: "bash"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
   - package-ecosystem: dotnet-sdk
     directory: /
     schedule:

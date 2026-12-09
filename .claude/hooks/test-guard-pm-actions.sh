@@ -46,6 +46,11 @@ git init -q "$T/nogit"
 export ZERO_GIT_DIR="$T/nogit"
 
 pass=0; fail=0
+# フックは #!/usr/bin/env bash で動くので、PATH の先頭の bash の版を見る。4.4 より前（macOS 標準の 3.2 など）なら、
+# check-merge-ready.sh は「確かめられない」で止まる（#232）。CI は bash 3.2 のコンテナでもこの試験を回す（.github/workflows/ci.yml）
+OLD_BASH_VERSION="$(bash -c 'echo "$BASH_VERSION"')"
+if bash -c '(( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) ))'; then OLD_BASH=true; else OLD_BASH=false; fi
+echo "bash の版：$OLD_BASH_VERSION（古い bash として試す：$OLD_BASH）"
 # expect <期待する終了コード> <説明> <コマンド...>
 # 環境変数 WANT を渡すと、出力にその文字列が含まれることも確かめる（終了コードだけでなく、止めた理由も照合する）
 expect() {
@@ -54,6 +59,13 @@ expect() {
   out="$("$@" 2>&1)"; rc=$?
   if [[ "$rc" == "$want" && ( -z "${WANT:-}" || "$out" == *"$WANT"* ) ]]; then pass=$((pass + 1)); echo "  通過：$desc"
   else fail=$((fail + 1)); echo "  失敗：$desc（期待 $want${WANT:+・「$WANT」}、実際 $rc）"; sed 's/^/      /' <<<"$out"; fi
+}
+
+# merge_ok <説明> <コマンド...>：取り込める PR の gh pr merge が通ること。古い bash では check-merge-ready.sh が
+# 「確かめられない」で止めるので、止まって、その理由が出ることを確かめる
+merge_ok() {
+  if [[ "$OLD_BASH" == true ]]; then WANT="bash 4.4 以降が要ります" expect 2 "$1（古い bash では止まる）" "${@:2}"
+  else expect 0 "$@"; fi
 }
 
 C0="2026-12-01T10:00:00Z"   # 最後のコミット
@@ -100,8 +112,15 @@ runs() {
 }
 checks_pass() { runs CI completed success "$AFTER" "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"; }
 check() { "$hooks/check-merge-ready.sh" 7; }
+# 試験の中の git（作者を決めて動かす。古い bash で check-merge-ready.sh の試験を飛ばすときも、後ろの試験が使う）
+G() { git -c user.name=test -c user.email=test@example.invalid "$@"; }
 
 echo "== check-merge-ready.sh"
+if [[ "$OLD_BASH" == true ]]; then
+  # 古い bash（macOS 標準の 3.2 など）では、連想配列を使えないので、何も確かめずに「確かめられない」で止めることだけを確かめる（#232）
+  view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+  WANT="bash 4.4 以降が要ります" expect 3 "古い bash（$OLD_BASH_VERSION）では、取り込める PR でも「確かめられない」で止める（取り込んでよいと答えない）" check
+else
 : >"$F/issue-labels.txt"; checks_pass
 
 view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
@@ -238,7 +257,6 @@ WANT="PR に gate-change-approved ラベルがない（PRが閉じるIssueに付
 : >"$F/issue-labels.txt"; rm -f "$F/events-7.json"
 
 # 承認の後の、main を取り込むマージコミット：衝突なしの自動マージは数えず、手で衝突を直したものは数える
-G() { git -c user.name=test -c user.email=test@example.invalid "$@"; }
 G init -q --bare -b main "$T/morigin.git"
 G clone -q "$T/morigin.git" "$T/m" 2>/dev/null
 M="$T/m"
@@ -508,6 +526,7 @@ expect 0 "Dependabot のPRは、保守とコードの承認があれば取り込
 touch "$F/view.fail"
 expect 3 "PRの情報を読めなければ「確かめられない」" check
 rm -f "$F/view.fail"
+fi   # 古い bash でなければ（check-merge-ready.sh の試験の終わり）
 
 echo "== guard-pm-actions.sh"
 G init -q --bare -b main "$T/origin.git"
@@ -519,12 +538,16 @@ hook() { # hook <コマンド>（フックに渡す作業フォルダは HOOK_CW
   jq -n --arg c "$1" --arg cwd "${HOOK_CWD:-$R}" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $cwd}' | "$hooks/guard-pm-actions.sh"
 }
 expect 0 "関係のないコマンドはそのまま通す" hook "ls -la && git status"
+# #232：取り込みもプッシュもないコマンド（取り込みとプッシュの一覧が空）で落ちない。macOS の bash 3.2 では、
+# set -u のもとで空の配列を "${a[@]}" と展開すると落ち、読み取りだけの gh pr list まで止めていた
+expect 0 "#232：読み取りだけの gh pr list（mergedAt を含む）は通す" hook "gh pr list --state merged --json number,mergedAt --limit 5"
+expect 0 "#232：git push の語を含むが、プッシュしないコマンド（git log の push）は通す" hook "git log --oneline -1 --grep push"
 
 # PR 7 は取り込める、PR 8 はレビューがない
 view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
 OUT=view-8.json view "src/A.cs" "risk:B"
-expect 0 "取り込める PR の gh pr merge は通す" hook "gh pr merge 7 --squash --delete-branch"
-expect 0 "リダイレクトやパイプが続いても、取り込める PR なら通す" hook "gh pr merge 7 --squash --delete-branch 2>&1 | tail -3"
+merge_ok "取り込める PR の gh pr merge は通す" hook "gh pr merge 7 --squash --delete-branch"
+merge_ok "リダイレクトやパイプが続いても、取り込める PR なら通す" hook "gh pr merge 7 --squash --delete-branch 2>&1 | tail -3"
 WANT="PR #8 はまだ取り込めません" expect 2 "取り込めない PR の gh pr merge は止める" hook "gh pr merge 8 --squash --delete-branch"
 WANT="PR番号がない" expect 2 "番号のない gh pr merge は止める" hook "gh pr merge --squash"
 WANT="1件ずつ" expect 2 "1回のコマンドに gh pr merge が2つ（&& でつなぐ）あれば止める" \
@@ -557,13 +580,13 @@ WANT="PR #8 はまだ取り込めません" expect 2 "! を前に置いた gh pr
 WANT="PR #8 はまだ取り込めません" expect 2 "while … do の中の gh pr merge も確かめる" hook "while true; do gh pr merge 8 --squash; break; done"
 WANT="PR #8 はまだ取り込めません" expect 2 "case の枝の gh pr merge も確かめる" hook 'case x in x) gh pr merge 8 --squash;; esac'
 WANT="PR #8 はまだ取り込めません" expect 2 "until … do の中の gh pr merge も確かめる" hook "until false; do gh pr merge 8; done"
-expect 0 "if … then の中でも、取り込める PR なら通す" hook "if true; then gh pr merge 7 --squash; fi"
+merge_ok "if … then の中でも、取り込める PR なら通す" hook "if true; then gh pr merge 7 --squash; fi"
 WANT="PR #8 はまだ取り込めません" expect 2 "パスで呼んだ gh（/usr/bin/gh pr merge）も確かめる" hook "/usr/bin/gh pr merge 8 --squash"
 WANT="書き方を確かめられません" expect 2 "xargs gh pr merge は、番号を確かめられないので止める" hook "echo 7 | xargs gh pr merge --squash"
 WANT="書き方を確かめられません" expect 2 "xargs -n1 gh pr merge も止める" hook "printf '7 8' | xargs -n1 gh pr merge"
 WANT="PR #8 はまだ取り込めません" expect 2 "行の継続（\\ と改行）で折り返した gh pr merge も確かめる" \
   hook $'gh pr merge 8 \\\n  --squash --delete-branch'
-expect 0 "行の継続で折り返しても、取り込める PR なら通す（改行を引数と取り違えない）" \
+merge_ok "行の継続で折り返しても、取り込める PR なら通す（改行を引数と取り違えない）" \
   hook $'gh pr merge 7 \\\n  --squash --delete-branch'
 expect 0 "gh pr の別の操作（view）は、語に merge があっても通す" hook "gh pr view 8 --json mergeable"
 # コマンド置換（$( … ) と ` … `）の中身も同じに見る。二重引用符の中のものも
@@ -580,8 +603,8 @@ WANT="PR #8 はまだ取り込めません" expect 2 "コマンド置換の中�
   hook 'out="$(gh pr merge 8 --squash --subject "fix (x)")"'
 WANT="PR #8 はまだ取り込めません" expect 2 "PRの本文に \`gh pr merge 8\` と書いても、二重引用符の中のバッククオートは実行されるので確かめる" \
   hook 'gh pr comment 8 --body "次は `gh pr merge 8` で取り込む"'
-expect 0 "コマンド置換の中でも、取り込める PR なら通す" hook 'out="$(gh pr merge 7 --squash --delete-branch 2>&1)"; echo "$out"'
-expect 0 "入れ子のコマンド置換の1件を2件と数えない" hook 'echo "$(echo "$(gh pr merge 7)")"'
+merge_ok "コマンド置換の中でも、取り込める PR なら通す" hook 'out="$(gh pr merge 7 --squash --delete-branch 2>&1)"; echo "$out"'
+merge_ok "入れ子のコマンド置換の1件を2件と数えない" hook 'echo "$(echo "$(gh pr merge 7)")"'
 expect 0 "一重引用符の中のバッククオートはコマンドではないので通す" hook "gh pr comment 8 --body '次は \`gh pr merge 8\` で取り込む'"
 expect 0 "\$(cat <<'EOF' … EOF) で渡した本文の gh pr merge は、取り込みとみなさない" \
   hook $'gh pr comment 8 --body "$(cat <<\'EOF\'\n`gh pr merge 8` は承認の後で\nEOF\n)"'
@@ -602,7 +625,7 @@ WANT="PR #8 はまだ取り込めません" expect 2 "<<EOF のヒアドキュ�
   hook $'cat >/tmp/memo.md <<EOF\n取り込みます\nEOF\ngh pr merge 8 --squash'
 WANT="1件ずつ" expect 2 "<<EOF の本文と外に gh pr merge が1件ずつあれば2件として止める" \
   hook $'cat <<EOF\n$(gh pr merge 7)\nEOF\ngh pr merge 8'
-expect 0 "<<EOF の本文でも、取り込める PR のコマンド置換なら通す" hook $'cat <<EOF\n$(gh pr merge 7 --squash)\nEOF'
+merge_ok "<<EOF の本文でも、取り込める PR のコマンド置換なら通す" hook $'cat <<EOF\n$(gh pr merge 7 --squash)\nEOF'
 expect 0 "<<EOF の本文にそのまま書いた gh pr merge（置換でないもの）は、取り込みとみなさない" \
   hook $'gh pr comment 12 --body-file - <<EOF\ngh pr merge 8 は承認の後で\nEOF'
 expect 0 "<<EOF の本文の \\\$( と \\\` は置換にならないので通す" \
@@ -617,7 +640,15 @@ WANT="書き方を確かめられません" expect 2 "引用符の中の <<EOF�
   hook $'echo \'a <<EOF\'\ngh pr merge 8'
 WANT="書き方を確かめられません" expect 2 "注釈の中の <<EOF の後ろの行を読み飛ばさない" \
   hook $'echo a # <<EOF\ngh pr merge 8'
-expect 0 "1行だけのコマンドの引用符の中の <<EOF は、読み飛ばす行がないので通す" hook 'git commit --allow-empty -q -m "use <<EOF" && gh pr merge 7'
+# #232：引用符の中の "… <<EOF" は、区切りが閉じる " まで食うので、後ろが閉じていない引用符に見える。後ろの gh pr merge・
+# git push を見落とさないよう、閉じていない引用符があれば、元の文字列の語の並びで止める（前は取り込めない PR 8 でも通っていた）
+WANT="書き方を確かめられません（閉じていない引用符" expect 2 "#232：1行だけのコマンドの引用符の中の <<EOF の後ろの gh pr merge 8 を見落とさない" \
+  hook 'git commit --allow-empty -q -m "use <<EOF" && gh pr merge 8'
+WANT="書き方を確かめられません（閉じていない引用符" expect 2 "#232：引用符の中の <<EOF の後ろの git push origin main を見落とさない" \
+  hook 'echo "a <<EOF" && git push origin main'
+WANT="書き方を確かめられません（閉じていない引用符" expect 2 "#232：閉じていない引用符の前の gh pr merge 8 も止める" \
+  hook 'gh pr merge 8 --subject "unterminated'
+expect 0 "#232：閉じていない引用符があっても、gh pr merge・git push の語の並びがなければ通す" hook 'echo "use <<EOF" && gh pr view 8 --json mergeable'
 # 二重引用符の中の \ は、bash と同じく $ ` " \ の前では外す（bash -c の中を正しく見るため）
 WANT="PR #8 はまだ取り込めません" expect 2 "bash -c \"echo \\\`gh pr merge 8\\\`\" も確かめる" hook 'bash -c "echo \`gh pr merge 8\`"'
 # 置換の中の case の枝の ) は、置換の終わりと取り違えうるので、元の文字列を受け皿にかける
@@ -663,6 +694,7 @@ WANT="書き方を確かめられません" expect 2 "二重引用符の中の \
 G -C "$R" switch -q -c feat/1-x
 echo y >"$R/src/B.cs"; G -C "$R" add -A; G -C "$R" commit -q -m code
 expect 0 "作業ブランチのプッシュは通す" hook "git push -u origin HEAD"
+expect 0 "#232：作業ブランチで引数のない git push は通す（引数の一覧が空でも落ちない）" hook "git push"
 HOOK_CWD="$T/elsewhere" expect 0 "別のフォルダから git -C で作業ブランチをプッシュするのは通す" hook "git -C $R push -u origin feat/1-x"
 WANT="src/B.cs" expect 2 "作業ブランチから main を指定したプッシュは止める" hook "git push origin HEAD:main"
 WANT="src/B.cs" expect 2 "作業ブランチから refs/heads/main を指定したプッシュは止める" hook "git push origin HEAD:refs/heads/main"
