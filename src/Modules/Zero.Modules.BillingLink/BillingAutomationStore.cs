@@ -74,8 +74,12 @@ internal sealed class BillingAutomationStore(IUnitOfWork unitOfWork, ITenantCont
     /// <summary>DB の今の時刻（一回りのはじめのトランザクションで読む。6.4）。</summary>
     public async Task<DateTimeOffset> DbNowAsync(CancellationToken ct)
     {
+        // Npgsql は timestamptz のスカラーを既定で DateTime（UTC）として返すため、箱から DateTimeOffset へは取り出せない。
+        // 型を指定して読む（#491 の動作確認の指摘）。
         await using var command = await CommandAsync(new NpgsqlCommand("SELECT now()"), ct);
-        return (DateTimeOffset)(await command.ExecuteScalarAsync(ct))!;
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        await reader.ReadAsync(ct);
+        return reader.GetFieldValue<DateTimeOffset>(0);
     }
 
     // ---- 「他端末使用中」の送り直し（7節） ----

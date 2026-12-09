@@ -117,7 +117,7 @@ public abstract class Issue434Base : Issue432Base
     /// 医療機関の一回りを回す。背景の処理はその医療機関の例外を受け止めて戻る（15.1 の (1)）ので、故障を差し込まない一回り（<paramref name="tolerateErrors"/> = false）では、
     /// 戻り値の失敗がなく、背景の処理のカテゴリーで Error のログが出ていないことを確かめる（失敗を黙らせない）。
     /// </summary>
-    private async Task TenantRoundAsync(bool reconciliation, Guid tenant, DateTimeOffset dbNow, bool tolerateErrors)
+    private async Task TenantRoundAsync(bool reconciliation, Guid tenant, DateTimeOffset? dbNow, bool tolerateErrors)
     {
         var category = WorkerType(reconciliation).FullName;
         var mark = LevelLog.Lines.Count;
@@ -134,6 +134,19 @@ public abstract class Issue434Base : Issue432Base
     /// <summary>照合の定時実行の背景の処理を、その医療機関について1回だけ回す。</summary>
     protected async Task ReconRoundAsync(Setup s, DateTimeOffset? dbNow = null) =>
         await TenantRoundAsync(true, s.Tenant.Id, dbNow ?? await DbNowAsync(), false);
+
+    /// <summary>
+    /// 送り直しと確定と同時の送信の背景の処理を、dbNow を渡さずに1回だけ回す（実際の背景の処理と同じく、DB の今の時刻を処理の中で読む道を通す。#491 の動作確認の指摘）。
+    /// 故障を差し込まないので、失敗がなく Error のログが出ないことも確かめる（設計メモ 12.1）。
+    /// </summary>
+    protected Task RealClockRoundAsync(Setup s) => TenantRoundAsync(false, s.Tenant.Id, null, false);
+
+    /// <summary>照合の定時実行の背景の処理を、dbNow を渡さずに1回だけ回す（<see cref="RealClockRoundAsync"/> と同じ）。</summary>
+    protected Task RealClockReconRoundAsync(Setup s) => TenantRoundAsync(true, s.Tenant.Id, null, false);
+
+    /// <summary>背景の処理の一回り（有効な医療機関すべて）を、dbNow を渡さずに回す（実際の背景の処理が呼ぶ形そのもの）。</summary>
+    private protected Task<IReadOnlyList<Zero.Modules.BillingLink.BillingAutomationTenantRun>> RealClockRunOnceAllAsync(bool reconciliation) =>
+        Worker(reconciliation).RunOnceAsync(null, Ct);
 
     /// <summary>送り直しと確定と同時の送信の背景の処理の一回り（有効な医療機関すべて。医療機関ごとの結果を返す）。</summary>
     private protected async Task<IReadOnlyList<Zero.Modules.BillingLink.BillingAutomationTenantRun>> RunOnceAllAsync(DateTimeOffset? dbNow = null) =>
