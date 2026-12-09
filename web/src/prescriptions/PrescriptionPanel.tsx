@@ -37,7 +37,7 @@ import {
   type Timing,
   type Usage,
 } from './api'
-import { availabilityLabels, durationText, lineErrorText, perLabels, quantityText, substanceLabels, timedText } from './format'
+import { availabilityLabels, durationText, lineErrorText, lineSummary, perLabels, quantityText, substanceLabels, timedText } from './format'
 
 export type PrescriptionSummary = { drafts: number; others: number; finalized: number } | null
 
@@ -745,11 +745,6 @@ export function PrescriptionPanel({ encounterId, patient, encounterStatus, aller
       )}
     </div>
   )
-}
-
-function lineSummary(l: RxLine): string {
-  const dose = l.dose === null ? '量なし' : l.dose.mode === 'uniform' ? `${perLabels[l.dose.per]} ${l.dose.amount}${l.unitLabel ?? l.dose.unit}` : `時点ごと ${timedText(l.dose.doses, l.unitLabel ?? l.dose.unit)}`
-  return `${l.drugName} ${dose} ${l.usageName ?? ''} ${l.duration === null ? '' : durationText(l.duration.kind, l.duration.value)}`.trim()
 }
 
 function FinalizedCard({ index, rx }: { index: number; rx: FinalizedRx }) {

@@ -156,7 +156,7 @@ function availability(value: unknown): Availability | null {
   return null
 }
 
-function line(value: unknown): RxLine {
+export function parseRxLine(value: unknown): RxLine {
   const r = rec(value)
   const duration = r.duration === null || r.duration === undefined ? null : rec(r.duration)
   return {
@@ -215,7 +215,7 @@ function copiedFrom(value: unknown): CopiedFrom | null {
     finalizedAt: str(r.finalizedAt, '確定日時'),
     finalizedBy: staffRef(r.finalizedBy),
     dispensing: str(r.dispensing, '院外・院内'),
-    lines: Array.isArray(r.lines) ? r.lines.map(line) : null,
+    lines: Array.isArray(r.lines) ? r.lines.map(parseRxLine) : null,
   }
 }
 
@@ -229,7 +229,7 @@ function finalized(value: unknown): FinalizedRx {
     finalizedBy: staffRef(r.finalizedBy),
     dispensing: str(r.dispensing, '院外・院内'),
     copiedFrom: copiedFrom(r.copiedFrom),
-    lines: list(r.lines).map(line),
+    lines: list(r.lines).map(parseRxLine),
   }
 }
 
@@ -248,7 +248,7 @@ export function parseEncounterPrescriptions(value: unknown): EncounterPrescripti
         dispensing: str(d.dispensing, '院外・院内'),
         complete: d.complete === true,
         copiedFrom: copiedFrom(d.copiedFrom),
-        lines: list(d.lines).map(line),
+        lines: list(d.lines).map(parseRxLine),
         review: parseReview(d.review),
       }
     }),

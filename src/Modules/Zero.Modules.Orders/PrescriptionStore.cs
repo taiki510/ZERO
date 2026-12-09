@@ -275,10 +275,16 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
             MapVersion, ct, ("p", prescriptions.ToArray()));
 
     public Task<List<VersionRow>> CurrentVersionsOfPatientAsync(Guid patient, int limit, CancellationToken ct) =>
+        CurrentVersionsOfPatientAsync(patient, null, null, limit, ct);
+
+    /// <summary>今の確定版（患者の）。確定の時刻が <paramref name="from"/> 以上・<paramref name="before"/> 未満のものだけ（null なら絞らない）。新しい順。</summary>
+    public Task<List<VersionRow>> CurrentVersionsOfPatientAsync(Guid patient, DateTimeOffset? from, DateTimeOffset? before, int limit, CancellationToken ct) =>
         QueryAsync($"""
-            SELECT {VersionColumns} FROM orders.prescription_version v WHERE v.patient_id = @p AND {CurrentVersionCondition}
+            SELECT {VersionColumns} FROM orders.prescription_version v
+            WHERE v.patient_id = @p AND {CurrentVersionCondition}
+              AND (@from::timestamptz IS NULL OR v.finalized_at >= @from) AND (@before::timestamptz IS NULL OR v.finalized_at < @before)
             ORDER BY v.finalized_at DESC, v.id LIMIT {limit}
-            """, MapVersion, ct, ("p", patient));
+            """, MapVersion, ct, ("p", patient), ("from", from?.UtcDateTime), ("before", before?.UtcDateTime));
 
     public async Task<bool> IsCurrentVersionAsync(Guid version, CancellationToken ct) =>
         (await QueryAsync($"SELECT count(*) FROM orders.prescription_version v WHERE v.id = @v AND {CurrentVersionCondition}", r => r.GetInt64(0), ct, ("v", version)))
