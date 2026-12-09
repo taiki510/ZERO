@@ -32,7 +32,7 @@ public static class BillingLinkModule
         "billing_link.patient_link", "billing_link.patient_link_current", "billing_link.submission", "billing_link.submission_attempt",
         "billing_link.submission_attempt_result", "billing_link.physician_link", "billing_link.department_link", "billing_link.visit_link", "billing_link.setting_change",
         "billing_link.receipt_visit_list_view", "billing_link.submission_drug_item", "billing_link.submission_drug_item_timing", "billing_link.awaiting_billing_mark",
-        "billing_link.manual_resolution",
+        "billing_link.manual_resolution", "billing_link.reconciliation_run", "billing_link.reconciliation_item",
     ];
 
     /// <summary>
@@ -57,6 +57,8 @@ public static class BillingLinkModule
         services.AddScoped<MedicalDataOperations>();
         services.AddScoped<MappingOperations>();
         services.AddScoped<ReceiptVisitOperations>();
+        services.AddScoped<ReconciliationStore>();
+        services.AddScoped<ReconciliationOperations>();
         services.AddScoped<BillingLinkSettingStore>();
         services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<BillingLinkSettingStore>());
         return services;
@@ -122,6 +124,12 @@ public static class BillingLinkModule
         api.MapPost("/encounters/{encounterId}/receipt-visit-link", (EncounterId encounterId, JsonElement body, ReceiptVisitOperations ops, CancellationToken ct) => ops.LinkAsync(encounterId, body, ct))
             .RequireOperation(Operation.BillingOperate);
         api.MapPost("/billing/receipt-visits/encounters", (JsonElement body, ReceiptVisitOperations ops, CancellationToken ct) => ops.CreateAsync(body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        // 台帳とレセコンの照合（billing-link-m3.md 13節。#432）。結果は日ごとの全受付の患者に結び付くので、来院の送信と同じ billing.operate に限る
+        // （見る操作 billing.operate.view には広げない。13.5）。照合は読むだけで、台帳にも相手にも書かない。
+        api.MapPost("/billing/reconciliations", (JsonElement body, ReconciliationOperations ops, CancellationToken ct) => ops.RunAsync(body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        api.MapGet("/billing/reconciliations/{runId}", (string runId, ReconciliationOperations ops, CancellationToken ct) => ops.GetAsync(runId, ct))
             .RequireOperation(Operation.BillingOperate);
         return api;
     }

@@ -467,7 +467,7 @@ public sealed record EncounterCreationRequest(
 | BL-3 | レセコンの受付の持ち主の設定、受付の結び付け、照会の内容の比べ（「相違」） | 4.3 の設定、4.1 の `visit_link`、4.2 の結果の列、5節の照会の口と `ListVisitsAsync`、6.1 の `zero` の送る前の確かめ、6.2〜6.4、状態 `conflict`。6.4 の作る・結び付けるの前に、レセコンの受付の患者の識別情報と ZERO の患者の識別情報を並べて示し職員の確かめを経る・合わなければ止める・作る操作は REQ-103 の7 の印の扱いに従う・本文の患者と受付の患者の照らし合わせ（HZ-108）。6.4 の3つの口の権限（作る口は Reception の公開メソッドの中で `appointment.manage` を確かめる）と一覧の閲覧の記録（患者ID）。M3B-04〜09・11〜13（M3B-08 の「作る」を通る入口を含む）。画面（受付一覧・画面B の「相違」、レセコンの受付の一覧と結び付け）は ux-designer が設計 | REQ-501 の5、REQ-502 の1・2・4、REQ-503 の3・4、REQ-103 の4・7 | A | BillingLink、Reception（受付を作る公開の口）、Patients（読みの鍵と生年月日の公開の読み）、Tenancy（設定）、模擬の相手、画面 | 要：6.4 の「レセコンの受付から ZERO の受付を作る」口と画面の流れを、着手前に設計メモ（この設計メモへの節の追加）にし、architect の確認を受ける。口・ロックの順・受付時刻の細かさ・申し送りは 6.2.1・6.4.1〜6.4.3・6.6 で決めた（#429）。画面は ux-designer |
 | BL-4 | 診療行為・病名（中途データ）の送信と警告つき受理 | `kind = 'medical_data'` と明細の表（量の型。REQ-501 の8）、結び付けのある受付だけ送る、部分的な成功（REQ-503 の7）、警告つき受理（ORCA の `K1`〜`K3`。結果 `accepted_with_warning` と状態「警告つき受理」、REQ-502 の2・4）を来院の送信にも当てる、`receipt_system` の「会計待ち」の印、同じ日・同じ診療科の2回目（エラー80）の扱い | REQ-501 の1・4・5・8、REQ-502 の2・4、REQ-503 の4・7 | A | BillingLink、Records（確定した指示の読み）、処方・病名のモジュール、模擬の相手 | 要（設計メモ。量の型の受け渡しと明細の表）→ `docs/specs/billing-medical-data.md`（#430。病名は BL-4b に分けた。同 9節） |
 | BL-5 | 送った後に変わった印、中途データの削除と送り直し、受付の取消でレセコンの受付も取り消す | visit-flow.md 10.6 の1〜3。会計確定後は ZERO から取り消さず、レセコンで直すことを示し、済んだことを記録できる（REQ-505 の3）。受付の取消（REQ-505 の4）は、`zero` では取消の送信、`receipt_system` ではレセコンの受付を取り消さず職員に知らせる（持ち主の側で取り消す）。HZ-111 の試験 | REQ-505 | A | BillingLink、Reception（取消の手順）、Records、Orders（読みの口）、模擬の相手、画面 | 要（設計メモへの節の追加）→ 12節（#431）。画面は ux-designer |
-| BL-6 | 照合 | 日付を指定し、台帳と `ListVisitsAsync`（と中途データの一覧）を比べ、「一致」「食い違い」「ZERO にだけある」「レセコンにだけある」に分けて `reconciliation_run`・`reconciliation_item` に残す。`zero` の医療機関で「レセコンにだけある受付」が出ることを確かめる（持ち主が2つになった兆し）。原因 `encounter_already_linked` の「不明」の受付には、その印を一覧に出す（6.2）。自動の実行（REQ-504 の4）は BL-8 の背景の処理に載せる | REQ-504 | A | BillingLink、模擬の相手 | この設計メモと visit-flow.md 10.6 で足りる（表の列は着手前の計画で） |
+| BL-6 | 照合 | 日付を指定し、台帳と `ListVisitsAsync`（と中途データの一覧）を比べ、「一致」「食い違い」「ZERO にだけある」「レセコンにだけある」に分けて `reconciliation_run`・`reconciliation_item` に残す。`zero` の医療機関で「レセコンにだけある受付」が出ることを確かめる（持ち主が2つになった兆し）。原因 `encounter_already_linked` の「不明」の受付には、その印を一覧に出す（6.2）。自動の実行（REQ-504 の4）は BL-8 の背景の処理に載せる | REQ-504 | A | BillingLink、模擬の相手 | この設計メモと visit-flow.md 10.6 で足りる（表の列は着手前の計画で → 13節に決めた。#432） |
 | BL-7 | 会計連携の台帳を書き出し・取り込みの範囲に足す | HZ-306。台帳・受付の結び付け・対応表・持ち主の設定を `tenant-export.md` の形式に足し、取り込み先で同じ受付を二重に送らない・結び付け直さないことの試験。M2.5 の形の送信の行（`physician_link_id` が NULL。4.2 の `NOT VALID` の CHECK を満たさず、取り込み先の INSERT で拒まれる）の扱い（範囲から外すか、取り込みでの扱い）を決める | REQ-501 の4、HZ-306 | A | BillingLink、書き出し | 要（`tenant-export.md` に節を足す） |
 | BL-8 | 自動の再送（他端末使用中）と、確定と同時の送信の設定 | 背景の処理の置き場所（visit-flow.md 13節の6、billing-link.md 13節の1）、回数・間隔の設定（ADR-0014）、超えたら知らせる。REQ-501 の2 の「医師の確定と同時に送る」を医療機関の設定で選べる（既定は医事職員の操作）。原因 `encounter_already_linked` の「不明」は自動の再送・照会の試し直しの対象にしない（6.2） | REQ-503 の2、REQ-501 の2、REQ-504 の4 | A | BillingLink、Platform（背景の処理） | 要（背景の処理の置き場所。ADR が要るかもしれない） |
 
@@ -771,3 +771,102 @@ public sealed record ReceiptVisitCancellation(
 9. **予約の戻し**：レセコンの受付を取り消した後の「会計待ち」の受付の取消でも、予約を予約済みに戻す（`ReturnAppointmentOnCancelAsync` の戻せる状態に会計待ちを足した。#422 の「診察終了」と同じ扱い）。
 10. **取消・削除の送信の読み出し**（PR #478 の臨床安全の必須1）：12.6 の「`billing.operate` だけを持つ職員は `visit_cancellation` の送信の状態を見ることはできる」を、画面Bの台帳の応答（`GET /api/encounters/{id}/billing-submissions`。権限は今のまま）で満たす。応答に `visitCancellation`（取消の送信）と `medicalDataDeletion`（中途データの最大の世代の削除の送信）を足し、どちらも `{submissionId, targetSubmissionId, status, needsInquiry, lastAttempt}`（なければ `null`。`status` は 12.4・12.6 の状態、`needsInquiry` は `unknown` のとき。理由・相手の識別子は入れない）。受付一覧の行の `billing` と画面Bの `state` にも取消の送信の状態 `visitCancellation`（なければ `null`）を足す。`receiptVisitCancellation` に値 `cancelled_at_receipt`（取消の送信が `cancelled` なのに ZERO の受付が取消でない。12.6 の最後の形）を足す。画面を開き直した後も、照会・送り直しに要る送信の ID を API から読めるようにするため（送った直後の応答の鍵だけに頼ると、取消・削除が閉じない）。照会・送り直しのボタンの出し分け（`allowedActions`）は画面の節（12.12）で決める。
 11. **取消の照会・送り直しで印を取る位置**（PR #478 のコードレビューの推奨1）：12.6 は「種類が `visit_cancellation` と分かった直後」に印を取るとしたが、実装は、本文の患者・受付と送信の行の照らし合わせ（409 `record-context-mismatch`。何も書かず部品も呼ばない）の後に印を取る。照らし合わせで止まるものは台帳にも外にも何も残さないので、印の前に行っても権限の確かめの漏れにはならない。
+
+## 13. 台帳とレセコンの照合（BL-6。#432 で決めた）
+
+#432 の受入条件1（着手前の計画）。土台は visit-flow.md 10.6、ADR-0035（決定2・6・7）、ADR-0006（差分の照合）、この設計メモの 5節（`ListVisitsAsync` の約束）・6.2（`encounter_already_linked`）・12.5（「直した」は一致と数えない）・12.9（取り残しは照合で見つける）。危険事象は HZ-107（主）、HZ-123、HZ-111。受入テストの PR #481 のレビュー（コード・セキュリティ・臨床安全）の必須を、この節の決め方に入れた。
+
+### 13.1 目的と利用場面
+
+医事職員が日付を指定して照合を手で実行し（自動の実行は BL-8）、ZERO の台帳とレセコンの受付・中途データの食い違いを一覧で見る。照合は読むだけで、台帳・試行・結果・結び付けにも、相手の送信・取消にも書かない。見つけた食い違いをどうするか（照会・送り直し・レセコンの側の取消・「直した」の記録）は職員が決める。結果と、照合した職員・日時は追記だけの表に残る（REQ-504 の3）。
+
+### 13.2 表（どちらも確定版・保存期間あり・追記だけ。`zero_app` は SELECT・INSERT）
+
+`billing_link.reconciliation_run`（照合の実行。1回の照合に1行）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー `(tenant_id, id)`。監査の対象のID |
+| `tenant_id` | `uuid` | 非NULL |
+| `service_date` | `date` | 非NULL。照合の対象の日 |
+| `owner` | `text` | 非NULL、`zero`・`receipt_system`。照合したときの持ち主の設定（兆しの印を決めた値） |
+| `outcome` | `text` | 非NULL、`completed`・`could_not_reconcile` |
+| `unknown_cause` | `text` | `could_not_reconcile` のときだけ非NULL（受付の一覧の不明の原因の符号か `medical_data_list_unavailable`） |
+| `item_count` | `integer` | 非NULL、0以上。`could_not_reconcile` なら 0 |
+| `reconciled_at` | `timestamptz` | 非NULL、DB の `now()`（アプリは時刻を入れない） |
+| `reconciled_by` | `uuid` | 非NULL。照合した職員（`StaffId`） |
+
+`billing_link.reconciliation_item`（照合の行。実行ごとに `seq` が1から）
+
+| 列 | 中身 |
+| --- | --- |
+| `run_id`・`seq` | 実行への外部キー（`ON DELETE RESTRICT`）、`UNIQUE (tenant_id, run_id, seq)` |
+| `kind` | `match`・`mismatch`・`zero_only`・`receipt_only` |
+| `encounter_id`・`patient_id` | ZERO の受付と患者。`receipt_only` だけが受付を持たない。`receipt_only` の `patient_id` は、患者番号のいまの対応があれば入る |
+| `submission_id` | 来院の送信（`(tenant_id, submission_id, encounter_id)` で送信に外部キー）。receipt_system の結び付けだけの受付は NULL |
+| `visit_link_id` | 受付の結び付け（`(tenant_id, visit_link_id, encounter_id)` で外部キー） |
+| `external_visit_ref` | レセコンの受付の識別子（結び付けの値か、一覧の値）。`zero_only` だけが NULL |
+| `zero_visit_state` | 来院の送信の最後の試行の状態（`unknown`・`rejected` など。送信中は `sending`、試行なしは `none`）。receipt_system の結び付けだけの受付は `linked`。`receipt_only` は NULL |
+| `zero_encounter_cancelled` | ZERO の受付が取消か |
+| `reasons` | 食い違いの理由（`text[]`、非NULL）。`mismatch` だけが1つ以上持つ。値は 13.3・13.4 の表の符号だけ |
+| `owner_split_sign` | 持ち主が `zero` の医療機関の `receipt_only` の行（ORCA の受付画面でも受け付けた兆し）。`receipt_only` 以外は false |
+| `encounter_already_linked_unknown` | 来院の送信の最後の結果が原因 `encounter_already_linked` の「不明」（6.2）。受付のある行だけ |
+| `receipt_patient_number`・`receipt_department_code`・`receipt_physician_code`・`receipt_visit_time` | 一覧で見たレセコンの受付の中身。一覧に受付がなかった行と `zero_only` は NULL。`receipt_only` は患者番号・診療科を必ず持つ。氏名カナ・生年月日は持たない |
+| `related_encounter_id` | `receipt_only` の行だけ：同じ患者番号・診療科で、送信が受理にならなかった（結び付けがないか `encounter_already_linked` の）ZERO の受付がちょうど1つあれば、その受付（13.3 の最後の項） |
+
+CHECK は列の組（受付の有無と種類、識別子の有無と種類、レセコンの中身のそろい方、印と種類、理由と種類、実行の結果と原因・件数）を縛り、NULL になれる列を NULL にした行も当てて拒まれることを試験で確かめた（`Issue432DatabaseTests`）。関門の規則（`DatabasePrivilegeRules.cs`）に2つの表の性格（finalized・retention）を足す（このPRでは関門のファイルに触れず、PMに依頼する）。
+
+### 13.3 分け方（受付）
+
+ZERO の側は「その日の来院の送信（どの状態でも）か受付の結び付け（どの持ち主でも）がある受付」。まだ送っていない・結び付けていない受付は、台帳にないので照合の対象にしない（受付一覧の連携の状態で見る）。レセコンの側は `ListVisitsAsync`（その日、取消を除く全受付。5節）。結び付けとレセコンの受付は、その医療機関・その日の識別子だけで突き合わせる。
+
+| ZERO の側 | レセコンの一覧 | 種類 | 理由 |
+| --- | --- | --- | --- |
+| 結び付けなし（送信が受理になっていない） | — | `zero_only` | （`zero_visit_state` で不明・拒否などを示す） |
+| 結び付けあり・受付は生きている | 結び付けた受付がない | `mismatch` | `receipt_visit_missing`（レセコンで取り消された・消えた。6.5 の表） |
+| 結び付けあり・受付は取消 | 結び付けた受付がない | `match` | 両方で取り消してある |
+| 結び付けあり・受付は取消 | 結び付けた受付がある | `mismatch` | `zero_encounter_cancelled`（取り残し。HZ-123。「レセコンで取り消した」の記録があっても、一覧にあれば食い違い） |
+| 結び付けあり | 結び付けた受付がある | 中身が合えば `match`、違えば `mismatch` | `patient_number`・`department`（結び付けの値と）、`physician`・`visit_time`（持ち主 `zero` の結び付けで、ZERO が送った値と。分の単位。相手が値を返さなければ違い） |
+| — | 結び付けのない受付 | `receipt_only` | 持ち主が `zero` なら `owner_split_sign` |
+
+- 中途データの理由（13.4）は、結び付けのある受付の理由に足す。理由が1つでもあれば `mismatch`。
+- 応答だけが途切れた送信（相手に受付ができたが ZERO は「不明」）は、`zero_only`（`zero_visit_state = unknown`）と `receipt_only`（`related_encounter_id` がその受付）の2行に出る。職員は `related_encounter_id` を手がかりに照会する（レセコンの受付を取り消す前に）。`encounter_already_linked` の「不明」で相手にできた受付も、同じく `related_encounter_id` で示す（取り消す相手を別の患者の受付と取り違えないため。PR #481 の臨床安全の推奨2・3）。同じ患者番号・診療科の候補が2つ以上なら決めない。
+
+### 13.4 中途データ
+
+結び付けのある受付で、中途データの送信があるものだけ、最大の世代 R について `FindMedicalDataAsync`（患者番号・診療日・診療科は R の行の値）を呼んで比べる。
+
+| R の状態 | ZERO が考えるレセコンの形 |
+| --- | --- |
+| R の削除が `deleted` | ない |
+| R の削除が送信中・不明 | 決められない |
+| R が `accepted`・`accepted_with_warning`・`found`（相手の識別子あり） | R の識別子の1件がある |
+| R が `rejected`・`not_delivered`・`auth_failure`・`other_terminal_in_use`・`not_found`、試行なし | ない |
+| それ以外（送信中・不明・一部だけ・相違） | 決められない |
+
+理由：あるはずの識別子が一覧にない `medical_data_missing`、ほかの識別子がある `medical_data_extra`、ないはずなのにある `medical_data_left`、決められない `medical_data_unsettled`。R に「レセコンで直した」の記録（`fixed_at_receipt`）があれば `medical_data_fixed_at_receipt` を足す（12.5 の最後の項：職員が直したと言っているだけで、一致とは数えない）。中途データの一覧が1件でも読めなければ、実行全体を `could_not_reconcile`（`medical_data_list_unavailable`）にし、行を残さない（「食い違いなし」と取り違えない。受入条件6）。
+
+### 13.5 API・権限・監査
+
+- `POST /api/billing/reconciliations`、本文 `{serviceDate}`（`YYYY-MM-DD`、2000-01-01 から明日まで。明日を受けるのは日付の境目で ZERO と相手の時計がずれる場合のため）。成功は 201 で、実行と行を返す。受付の一覧が読めなければ、実行の行（`could_not_reconcile`、原因の符号）を残して 201 で返す（照合を試みたことも記録に残す）。400：日付がない・形が違う・範囲の外（何も書かず、相手も呼ばない）。
+- `GET /api/billing/reconciliations/{runId}`：実行と行。存在しない・別の医療機関・ID の形でないものは 404。
+- 応答：`{runId, serviceDate, owner, outcome, unknownCause, reconciledAt, reconciledBy, counts:{match, mismatch, zeroOnly, receiptOnly}, items:[{seq, kind, encounterId, patientId, submissionId, externalVisitRef, zeroVisitState, zeroEncounterCancelled, reasons, ownerSplitSign, encounterAlreadyLinkedUnknown, receipt:{patientNumber, departmentCode, physicianCode, visitTime}|null, relatedEncounterId}]}`。行から、送信の台帳（`GET /api/encounters/{id}/billing-submissions`）・送る処方（`GET /api/encounters/{id}/medical-data-preview`）・記録（`GET /api/encounters/{id}/records`。記録を見られる職種）を開ける（REQ-504 の2）。
+- 権限：どちらも `billing.operate`（来院の送信と同じ）。結果はその日の全受付の患者に結び付くので、`billing.operate.view`（医師・看護師も持つ）には広げない（PR #481 のセキュリティの推奨6。画面で医師に見せる要求が出たら見直す）。
+- 監査：`billing_link.reconciled`（実行）・`billing_link.reconciliation_viewed`（開いた）。対象は `reconciliation_run`。行に出た ZERO の患者ごとに1行と、患者なしの1行（6.4 の一覧と同じ形）。レセコンの患者番号・受付の識別子は監査にもログにも出さない。
+
+### 13.6 手順と、照合の間に台帳が動いたとき
+
+1. 入力を確かめる → 持ち主の設定を読む → トランザクションを閉じる。
+2. `ListVisitsAsync`（トランザクションの外）。読めなければ `could_not_reconcile` を書いて終える。
+3. ZERO の側（台帳・結び付け・受付の取消・中途データの最大の世代）を読む（一覧の後に読む）。
+4. 中途データの照会（トランザクションの外）。
+5. 分けて、実行・行・監査を1つのトランザクションで書く。
+
+一覧と台帳の読みの間（数秒）に受理された送信は、`mismatch`（`receipt_visit_missing`）に出ることがある。照合し直せば消える（照合は何も書き換えないので、繰り返してよい）。同時に2回実行しても、それぞれが別の実行の行として全部の行を持つ（ロックを取らない）。
+
+### 13.7 残したこと
+
+- 画面（照合の一覧、取消を促す文言、行から開く先）：画面設計担当が `billing-link-m3-ui.md` に節を足し、画面のチケットで作る。
+- 自動の実行（REQ-504 の4）：BL-8（#434）。`reconciled_by` は職員を必須にしているので、背景の処理で実行するときに列の扱い（実行した主体の種類）を BL-8 で決める。
+- 過去の実行の一覧の口（日付ごと）：画面と同じチケットで足す。
+- レセコンの受付の取消に気づいた後、ZERO の受付の側の結び付けを外す操作は M3 では作らない（4.1）。

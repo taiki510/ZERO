@@ -9,9 +9,8 @@ namespace Zero.Api.Tests.BillingLink;
 
 /// <summary>
 /// #432（BL-6）の受入試験：照合の結果が追記だけの表に残ること（受入条件5、REQ-504 の3）と、権限・入力・別の医療機関・同時の実行・台帳を書き換えないこと・ログ（HZ-107、REQ-701）。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#432）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue432RecordAndGuardTests : Issue432Base
 {
     // ======================= 結果と職員・日時が追記だけの表に残る（REQ-504 の3） =======================

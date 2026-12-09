@@ -155,6 +155,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction BillingLinkVisitLinkConflict = Define("billing_link.visit_link_conflict", ChainKind.Audit, requiresPatient: true);
     /// <summary>レセコンの受付の一覧を見た（示した ZERO の患者ごとに1行。対応のない行は件数の1行。6.4）。</summary>
     public static readonly AuditAction BillingLinkReceiptVisitsListed = Define("billing_link.receipt_visits_listed", ChainKind.Audit);
+    /// <summary>台帳とレセコンを照合した（#432、billing-link-m3.md 13.5）。行に出た ZERO の患者ごとに1行と、患者なしの1行。対象は照合の実行。</summary>
+    public static readonly AuditAction BillingLinkReconciled = Define("billing_link.reconciled", ChainKind.Audit);
+    /// <summary>照合の結果を開いた（#432、13.5）。行に出た ZERO の患者ごとに1行と、患者なしの1行。対象は照合の実行。</summary>
+    public static readonly AuditAction BillingLinkReconciliationViewed = Define("billing_link.reconciliation_viewed", ChainKind.Audit);
     // 中途データ（#430、docs/specs/billing-medical-data.md 6.1・6.6）。患者IDは送信の行の患者。明細の中身（薬の名前・量）・相手の識別子は入れない。
     /// <summary>中途データの送信の行を足した（対象は送信。明細の件数は台帳の行にある）。</summary>
     public static readonly AuditAction BillingLinkMedicalDataSubmitted = Define("billing_link.medical_data_submitted", ChainKind.Audit, requiresPatient: true);
@@ -356,6 +360,9 @@ public sealed class AuditTargetType
 
     /// <summary>レセコンの受付の一覧を見た記録（billing_link.receipt_visit_list_view の行。見た日付と件数。#429）。</summary>
     public static readonly AuditTargetType ReceiptVisitListView = new("receipt_visit_list_view");
+
+    /// <summary>台帳とレセコンの照合の実行（billing_link.reconciliation_run の行。#432）。</summary>
+    public static readonly AuditTargetType ReconciliationRun = new("reconciliation_run");
 
     /// <summary>継続管理の台帳の登録（care.enrollment の行。#273）。</summary>
     public static readonly AuditTargetType CareEnrollment = new("care_enrollment");

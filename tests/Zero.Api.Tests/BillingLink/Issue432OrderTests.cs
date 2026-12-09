@@ -12,9 +12,8 @@ namespace Zero.Api.Tests.BillingLink;
 ///    ZERO の受付に結び付かない受付は「レセコンにだけ」（持ち主が zero なので兆しの印つき）。
 /// D2 照合は台帳・試行・結果・結び付けに何も書かず、相手に送信・取消を呼ばない。追記だけの表は照合のたびに1行（と行の分）だけ増える。
 /// 乱数の種は 432・4320（D1）、4321・43210（D2）。落ちたら種と操作の列（種類と番号だけ）を出す。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#432）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue432OrderTests : Issue432Base
 {
     private enum VisitState { Live, Fixed, Cancelled }

@@ -6,9 +6,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// <summary>
 /// #432（BL-6）の受入試験：照合の結果の分け方・印・開く先・失敗したとき（受入条件2〜4・6、REQ-504 の1・2。HZ-107）。
 /// 並び：4つに分ける → 持ち主の兆し → encounter_already_linked の印 → 行から開く → 照合できなかった → 書かない・別の日と別の医療機関。
-/// 実装の PR で Status=Pending を外す。
+/// 実装の PR（#432）で Status=Pending を外した。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue432ReconciliationTests : Issue432Base
 {
     [Fact]
