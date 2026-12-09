@@ -1009,3 +1009,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-10 | 962周 | ヘッドレス（scripts/pm-cycle.sh） | architect 末尾235057Z（#307・3往復目、段3・H1）を起動。code 末尾234841Z・clinical-safety 末尾234849Z を ack。security 末尾234845Z も要修正（code と同じ必須）で ack | #523：code 要修正・clinical 承認。idle前の確かめ：#523 は architect の直し待ち、CI通過 | 新しい判断待ちなし |
 | 2026-12-10 | 963周 | ヘッドレス（scripts/pm-cycle.sh） | code-reviewer 末尾235547Z・security-reviewer 末尾235551Z（PR #523 再レビュー、#307、段3・H1）を起動。architect 末尾235057Z は成功（67b150a を push）で ack | #523：CI通過。idle前の確かめ：#523 は再レビュー待ちのみ | 新しい判断待ちなし |
 | 2026-12-10 | 964周 | ヘッドレス | code-reviewer #523 を読んで ack（v0.3 承認）。security-reviewer 末尾235551Z は開始1分、ビルドと構造の確かめ中で続けさせる（keep）。新規起動なし。#523 は security 承認待ち。idle前の確かめ：#523 のみ開いており CI 成功・承認待ち |
+| 2026-12-10 | 965周 | ヘッドレス（scripts/pm-cycle.sh） | security-reviewer 末尾235551Z を読んで ack（#523 承認）。clinical-safety-reviewer 末尾235906Z（#523、#307、段3・H1）を起動（承認にハッシュ 67b150a がないため）。 | idle前の確かめ：#523 は CI 通過、code・security 承認済み、臨床安全の再承認待ち |
