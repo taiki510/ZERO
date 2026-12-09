@@ -112,7 +112,7 @@ public interface ITenantPortableSection
 
 - 呼ぶ順は ADR-0023 の依存の向きに従う：Tenancy → Access → Patients → Reception → Records。Audit の記録庫は最後に検証だけ行う（6.2節）。
 - モジュールをまたぐ参照は、取り込むモジュールが、持ち主のモジュールの公開メソッドで確かめる（ADR-0016）。確かめるのは実在だけではない。参照どうしの組み合わせ（同じ患者を指しているか）も確かめる（3.3節）。取り込みは1つのトランザクションで依存の順に入れるので、先に入れた項目はその中で見える。行単位のセキュリティにより、見えるのは取り込み中の医療機関の行だけになる（8節の5）。件数が多いと1件ずつの確かめは遅いので、まとめて確かめる公開メソッド（例：`IPatientDirectory.ExistAllAsync`、`IEncounterDirectory.GetPatientsAsync`）を足してよい。
-- BillingLink は v1 の範囲外（4節）。
+- BillingLink は v1 の範囲外（4節）。BL-7（#433）で範囲に足す（14節。呼ぶ順は 14.3）。
 
 実装（#274）で決めた名前：口は `Zero.Kernel.Portability.ITenantPortableSection`（`Section`・`ItemTypes`・`ExportAsync`・`ValidateAsync`・`ImportAsync`。`ValidateAsync` は何かを書く前の確かめで、監査の記録庫の検証と管理者の有無を受け持つ）。まとめて確かめる公開の口は `IPortableStaffCheck`（Access。職員の実在と時点の職種）、`IPortablePatientCheck`（Patients。患者の実在、患者と基本情報の版の組と時点）、`IPortableEncounterCheck`（Reception。受付の患者・診療日・取消かどうか）。NDJSON の読み書きは `PortableFolderWriter`・`PortableFolderReader`（Kernel）。
 
@@ -178,7 +178,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | Reception | 受付を作ったのは、その時点で操作 `appointment.manage` を持つ職員。担当医は医師の職種の職員（`IsActivePhysicianAsync`） | どちらも時点の職種で確かめる（`role.not_held_at_time`）。担当医は医師だけの操作 `record.physician.write` を持つことで確かめる |
 | Reception | 診療日は、受け付けた時刻の Asia/Tokyo の日付（同じトランザクションの `now()`） | 確かめる（`reception.service_date_mismatch`） |
 | Reception | 状態の遷移は、番号が1から欠けずに続き、決まった遷移（受付→診察中→診察終了→会計待ち、受付・診察中→診察終了、受付・診察中→取消）だけで、前の遷移の「後」が次の「前」 | 確かめる（`reception.status_sequence_broken`・`reception.transition_not_allowed`）。遷移のない受付は、いまの状態を作り直せないので拒む（`reception.status_history_missing`） |
-| Reception | 遷移を行ったのは、診察の開始・記録の確定なら医師、受付・取消なら `appointment.manage` を持つ職員 | 時点の職種で確かめる。会計連携へ送った遷移は、会計連携が v1 の範囲外なので職員の実在だけを確かめる |
+| Reception | 遷移を行ったのは、診察の開始・記録の確定なら医師、受付・取消なら `appointment.manage` を持つ職員 | 時点の職種で確かめる。会計連携へ送った遷移は、会計連携が v1 の範囲外なので職員の実在だけを確かめる（会計連携を範囲に足した版からは、`sourceId` の送信を会計連携の側で確かめる。14.5） |
 | Reception | 同じ日・同じ診療科の取り消されていない受付があれば、2件目は理由が要る | 確かめない。取り消しの時点と作成の時点の前後で決まる判断で、遷移の履歴の日時と DB の時計の精度に頼ることになり、誤って正しい受付を拒みうる。2件目の理由の有無は値として比べる（7.1節の (1)） |
 | Reception | 同一人物の疑いの印のある患者は、確かめてから受け付ける（`identityLinkAcknowledged`） | 確かめない。受付の時点の印の有無は印と外した記録の日時から決まるが、確かめの操作は画面の手順で、取り違えの経路ではないため。値は比べる |
 | Reception | 使っている（有効の）診療科だけを選べる | 確かめない。診療科の有効・無効は履歴がなく、いまの値しかないため |
@@ -240,7 +240,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `records.record_version` | 書き出す | |
 | `audit.audit_entry`、`audit.chain_checkpoint` | 書き出す（記録庫） | `audit.audit_entry`・`audit.chain_checkpoint`。取り込み先の表には入れない（4.1節） |
 | `patients.background_entry`、`patients.allergy_entry_version`、`patients.medical_history_entry_version`、`patients.outside_medication_entry_version`、`patients.background_section_event` | v1 の範囲外 | アレルギー・既往歴・他院の処方薬の件・版・区分の台帳（#89、`docs/specs/patient-background.md` 4節）。M2 の区切りで範囲に足す（9節） |
-| `billing_link.*` | v1 の範囲外 | 会計連携の台帳。#274 の範囲（患者・受付・記録）の外。M3 の区切りで最初に足す（9節） |
+| `billing_link.*` | v1 の範囲外 → BL-7 で範囲に足す | 会計連携の台帳。#274 の範囲（患者・受付・記録）の外。M3 の区切りで最初に足す（9節）。表ごとの割り当てと項目の種類は 14.4（#433） |
 | `care.*` | v1 の範囲外 | 診療支援層の継続管理（#273、`docs/specs/care-followup.md`）の台帳・作業・拾った理由・割当と引継ぎ・連絡の記録・抽出の実行・設定。書き出すか、診療支援層が自分で書き出すかを M5 の区切りで決める（11節）。目録の `excluded` に `care` として載せ、移った先で継続管理の記録が欠けることを利用者と運用者が分かるようにする |
 | `platform.instance` | 書き出さない | システム全体の情報で、医療機関のデータではない |
 
@@ -363,6 +363,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 次のどれかがあれば、何も書かずに拒む：知らない項目、足りない項目、知らない項目の種類のファイル、目録にないファイル、目録にあってないファイル、件数かハッシュ値の不一致。
 - マイルストーンの区切りで範囲を足すとき（9節）は、版を上げ、`scope` と5.3節の表を直す。
 - 版の履歴：版1（#274）。版2（#345）：予約の2つの項目の種類 `reception.appointment`（`reception/appointment.ndjson`）・`reception.appointment_event`（`reception/appointment_event.ndjson`。`startTime` は Asia/Tokyo の `HH:mm`）を足し、`reception.appointment_state` は最大の番号の出来事から作り直す（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2]`。版1の書き出しには予約のファイルがないので、取り込みでは0件として読む（項目の種類ごとに足した版を持つ。`PortableItemType.SinceFormatVersion`）。版1を名乗りながら予約のファイルを持つ書き出しは、知らない項目の種類として拒む。版3（#368）：受付（`reception/encounter.ndjson`）に予約への結び付き `appointmentId`（NULL 可）を足した（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2, 3]`。版1・2の受付の行には `appointmentId` がないので、取り込みでは null（予約なしの受付）として読む（項目ごとに足した版を持つ。`PortableItemType.FieldsSinceFormatVersion`）。版1・2を名乗りながら受付の行に `appointmentId` を持つ書き出しは、知らない項目として拒む。
+- 次の版（#433、BL-7）：会計連携の台帳（`billing_link/*.ndjson`）を足す。版の番号は実装の時点の main の版に1を足したもの（#447 が先に入れば、その次）。中身と古い版の読み方は 14.6。実装の PR で、ここに版の番号を書き入れる。
 
 ## 6. 書き出しと取り込みの流れ
 
@@ -530,7 +531,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 - 新しい関門（完了の定義、CI の必須の検査の追加）にはしない。実演の試験は、今ある試験のプロジェクト（`tests/Zero.Api.Tests`）の中に置き、今の CI の試験として流れる。
 - 7.1節の (2) 目録の網羅は、v1 の範囲の表（4.2節で「書き出す」「作り直す」とした表）の列だけを見る。新しい表は、範囲に足すまで見ない。範囲の中の表に列を足したときに落ちるのは、実演の「範囲の中は欠けなく」という主張が崩れたことを示すためで、範囲を広げることを迫るものではない（列を4.2節に割り当てれば通る）。
 - マイルストーンの区切りで、そのマイルストーンで増えたデータの種類を範囲に足す（版を上げ、4.2節・5節を直す）。ROADMAP の M3 の行と M4 の行には #271 で書いてある。実装のチケットで、M5 の行（診療支援層の保存先を含めるか。11節）にも同じ書き方があるかを確かめ、なければ足す。
-- 次に足す候補：M3 の区切りで会計連携の台帳（`billing_link.*`）と M3 で増える種類（予約、病名、処方、検査など）。M4 で医療機関の設定、認証と認可の出来事の履歴、監査の記録庫の取り込み先での扱い。
+- 次に足す候補：M3 の区切りで会計連携の台帳（`billing_link.*`。足し方は 14節）と M3 で増える種類（予約、病名、処方、検査など）。M4 で医療機関の設定、認証と認可の出来事の履歴、監査の記録庫の取り込み先での扱い。
 - 新規開業の初期設定と承継の移行は、この実演とは別の検証として ROADMAP の M4 に残す（#271 で書いてある。実装のチケットで、実演の結果と合っているかを確かめる）。
 
 ## 10. 失敗したときの扱い
@@ -601,3 +602,212 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 - 開発用の DB で `--seed-dev-data` の後に CASE-01 の場面を画面で通し、`--export-tenant` で書き出し、新しい空の DB を `--bootstrap-db`・`--migrate` して `--import-tenant` し、`--reissue-imported-admin` で取り込んだ管理者を全員戻し、2人の管理者で医師を再発行し（6.3.3）、医師でログインして同じ患者の記録が同じに見えることを画面で確かめる（手順書の下書きになる）。
 - 書き出したフォルダを目で開き、日本語がそのまま読めること、患者の情報が標準出力に出ていないこと、フォルダの権限が 0700 であることを見る。
 - 8節の壊して確かめる3例を行い、PR 本文に壊した箇所と落ちた試験を書く。
+
+## 14. 会計連携の台帳を範囲に足す（BL-7。#433 で決めた）
+
+#433 の受入条件の1つ目（着手前の設計）。土台は ADR-0028（形と範囲。範囲はマイルストーンの区切りで版を上げて広げる）、ADR-0035（レセコンの受付の持ち主、受付の結び付け）、`docs/specs/billing-link-m3.md`（4節の表、9節の BL-7、12節・13節）、`docs/specs/billing-medical-data.md`（中途データの表）。危険事象は HZ-306（主）、HZ-107、HZ-305。この節は、1〜13節の決まり（2.2 のIDを保つ、3.2 の書き方、3.3 の確かめ、5.4 の版の決まり、6.2 の1つのトランザクション、10節の失敗の扱い）をそのまま当て、会計連携（`billing_link`）に固有のことだけを書く。
+
+### 14.1 目的と利用場面
+
+| 場面 | 守ること |
+| --- | --- |
+| 引っ越し・復元の演習で、会計連携を使っていた医療機関を取り込む | 取り込み先で、送った受付を「未送信」と見なして同じ受付をもう一度送らない。結び付けた受付を別のレセコンの受付に結び付け直さない（HZ-306） |
+| 送った結果が分からないまま書き出した（送信中・不明） | 取り込み先で「不明」として照会を促し、「未送信」にしない |
+| `receipt_system` の医療機関を取り込む | レセコンの受付の持ち主の設定が既定（`zero`）に戻らない。戻ると、取り込み先で ZERO から来院を送り、レセコンに同じ受付が2つできる（ADR-0035 決定2） |
+| 照合・「レセコンで直した」・閲覧の記録を後から確かめる | 追記だけの記録が欠けずに移る（REQ-504 の3、REQ-505 の3） |
+
+### 14.2 比べた案と選んだもの
+
+**範囲**
+
+| 案 | 評価 |
+| --- | --- |
+| A（採用）`billing_link` の全部の表を範囲に入れる。いまの対応の表（`*_current`）だけ作り直す | 送信・試行・結果・結び付けがそろって移り、取り込み先の重複の守り（一意の索引・送信のある受付への 409）がそのまま効く。4.1節の「履歴が正本、いまの状態は作り直す」に合う |
+| B 送信の台帳と結び付けだけを入れ、照合・閲覧の記録・印の試みは外す | 外した記録は保存期間のある追記だけの記録（REQ-504 の3 など）で、移った先で欠ける。外す理由がない（量は小さい） |
+| C 受理した送信だけを入れる | 不明・送信中の送信が消え、取り込み先で「未送信」に見えて二重に送る（受入条件2に反する） |
+
+**M2.5 の形の送信の行**（受入条件3。`billing-link-m3.md` 4.2 の `ck_submission_new_visit_registration_required` は `NOT VALID` で、BL-1 より前に作られた行を検証していない。この CHECK を満たさない行は、取り込み先の INSERT で拒まれる）
+
+対象は、この CHECK を満たさない送信の行全部とする：来院の送信で `visit_time`・`physician_code`・`physician_link_id`・`department_link_id`・`department_id` のどれかが NULL か `owner` が `zero` でない行（M2.5 の行）と、中途データの送信で `record_change_count` が NULL の行（BL-5 の移行より前の BL-4 の行）。
+
+| 案 | 評価 |
+| --- | --- |
+| A（採用）書き出しで、この行が1件でもあれば何も書き出さずに失敗する（規則の符号 `billing_link.legacy_submission_present`、件数だけを出す）。取り込みでも、この形の行を書く前の確かめ（6.2節の1〜3）で拒む | この行ができるのは、BL-1 の移行（2026-12-08）より前に作った DB だけで、どれも架空のデータの開発・試験用の DB である。ZERO はまだ実際の診療に使われておらず、これから作る本番の DB は BL-1 の後の移行から始まるので、`NOT VALID` の CHECK がすべての行に効いており、この行は作れない（`NOT VALID` の CHECK は所有者の接続の新しい行にも効くので、CHECK を外さない限り）。本番で起こらない形のために形式や守りを広げない。起きたら「作れないはずの行がある」ことを知らせて止まる |
+| B 範囲から外す（その行だけ書き出さない） | 取り込み先で、その受付に送信がないことになり「未送信」に見えて、同じ受付をもう一度送れる（受入条件2・HZ-306 に反する）。受付の遷移 `billing_submitted` の `sourceId` も宙に浮く |
+| C 入れられるように CHECK を変える（「M2.5 の行」の印の列を足し、`VALIDATE` する） | 実行用の利用者が新しい M2.5 の行を書ける道が開く。塞ぐには日時の条件などが要り、取り込みが日時を書く以上、守りにならない。本番に存在しない行のために、関門（DB の制約）を緩めることになる |
+| D 取り込みだけ所有者の接続で入れる（`NOT VALID` の CHECK は、所有者でも新しい行には効くので、実際には CHECK を外して入れることになる） | 取り込みが実行用の利用者の権限の外で書く道になる（3.1節の接続の決まりを崩す） |
+
+開発用の DB で失敗したときは、DB を作り直して `--seed-dev-data` から始める（開発用の初期データは対応表だけを入れ、送信の行を作らない。`DevelopmentSeed`）。この形の行を持つ DB を移す必要が出たら（本番でないので起こらない見込み）、そのときに C を、関門の変更として独立のレビューつきで設計する（14.10 の1）。
+
+**取り込み先で二重に送らないこと**（受入条件2）は、新しい仕組みを足さずに、次の3つで守る。
+
+1. 書き出しは、受付（`reception.*`）と会計連携を、同じ `REPEATABLE READ` の時点で読む（6.1節の2）。元の DB では、送信の行・試行・受付の遷移 `billing_submitted` は1つのトランザクションで書かれ（visit-flow.md 6.5）、結果の行と `zero` の結び付けも1つのトランザクションで書かれる（billing-link-m3.md 4.1）。同じ時点で読めば、片方だけが書き出しに入ることはない。
+2. 取り込みは、全部の項目の種類を1つのトランザクションで入れ（6.2節の5）、14.5 の確かめに1つでも反したら全体を取り消す。台帳だけ・結び付けだけが入った状態は作られない。
+3. 取り込んだ行には、元の DB と同じ一意の索引（来院の鍵 `ux_submission_visit_key`・`ux_submission_visit_department`、中途データの鍵 `ux_submission_medical_data_key`、結び付けの `ux_visit_link_encounter`・`ux_visit_link_receipt_visit`）と、送信のある受付への 409 の判定（visit-flow.md 6.5）がそのまま効く。結果のない試行は、開始の時刻から期限までは「送信中」、期限を過ぎれば「不明」と読む（`BillingStatusRules.Decide`）ので、書き出しの時点で送信中だった試行は、取り込み先でも「送信中」か「不明」になり、期限の後は照会を促す（どちらも「未送信」にならない）。
+
+書き出しの後に元の環境で送った分は、取り込み先にない（HZ-305 と同じ形）。持ち主が `zero` なら、取り込み先で送る前の確かめ（billing-link-m3.md 6.1）が、レセコンにすでにある受付を見つけて止める（2つ目の守り）。手順書（M4）では、書き出しの前に元の医療機関の送信を止める（`--deactivate-tenant`。HZ-305）。
+
+**ほかのモジュール（Orders）を指す値**：中途データの明細（`submission_drug_item.prescription_id`・`prescription_version_id`）と「レセコンで直した」の記録（`manual_resolution.prescription_versions`・`disease_versions`）は、処方・病名（Orders）を指す。Orders は、まだ書き出しの範囲にない（#447）。
+
+| 案 | 評価 |
+| --- | --- |
+| A（採用）Orders が範囲の外の間は、範囲の外の参照として目録の `externalReferences` に挙げ、値のまま保つ（今の `billing_submitted` の `sourceId` と同じ扱い）。Orders を範囲に足すチケット（#447）か BL-7 の、後に入る方が、これらを Orders の公開の確かめの口（実在と、患者・受付の組み合わせ）で確かめる参照に変え、`externalReferences` から外す | 明細は送ったときの写し（薬のコード・名前・量・用法）を自分の行に持つので、Orders がなくても「何を送ったか」は欠けない。BL-7 を #447 の後に待たせずに済む |
+| B BL-7 を #447 の後に回す | 受入条件に Orders の依存はなく、待たせる理由が弱い |
+| C 明細の Orders への参照を書き出さない | 送った処方と ZERO の処方の版を結べなくなり、送った後に変わった印（billing-link-m3.md 12.3）の比べが取り込み先でできない |
+
+取り込み先で Orders の行がない間、送った後に変わった印は「変わった」の側に出る（送った版が見えないため）。黙って「変わっていない」にはならないので、安全の側に倒れる。
+
+### 14.3 モジュールと責任
+
+| 部品 | 受け持つこと |
+| --- | --- |
+| `Zero.Modules.BillingLink` | 項目の種類 `billing_link.*`（14.4）の書き出しと取り込み（`ITenantPortableSection` の実装。`BillingLinkPortability` など）。M2.5 の形の行の確かめ（14.2）、いまの対応の作り直し、14.5 の確かめ |
+| `Zero.Modules.Reception` | `IPortableEncounterCheck` の返す事実（`PortableEncounterFacts`）に、担当医（`AttendingPhysician`）と診療科（`DepartmentId`）を足す。診療科の実在をまとめて確かめる口（例：`IPortableDepartmentCheck`）と、取り込んだ受付の遷移のうち `cause = 'billing_submitted'` のものを `(encounterId, sourceId)` で返す口（例：`IPortableEncounterCheck.GetBillingSubmittedSourcesAsync`）を足す。Reception の取り込みの (B) の一覧（3.3節）の「会計連携へ送った遷移」の行は、14.5 のとおり会計連携の側で確かめる形に変える |
+| `Zero.Modules.Access` | 今の `IPortableStaffCheck`（職員の実在、時点の職種）をそのまま使う |
+| `Zero.Modules.Patients` | 今の `IPortablePatientCheck`（患者の実在）をそのまま使う |
+| `Zero.Api`（運用者の手順） | 呼ぶ順に BillingLink を足す（`SectionOrder`）。目録の `scope`・`externalReferences` を直す（14.6） |
+
+呼ぶ順：Tenancy → Access → Patients → Reception → Records →（Orders を範囲に足したら Orders）→ BillingLink。Audit は今のとおり最後に検証だけ。BillingLink は Reception・Records・Orders を参照し、ほかのモジュールは BillingLink を参照しない（ADR-0023 の依存の向き）。
+
+### 14.4 表ごとの割り当てと項目の種類
+
+医療機関ID（`tenant_id`）は各行に書かない（2.2節）。表はすべて 4.2節の割り当てに足す（4.2節の `billing_link.*` の行は、この節を指すように直す）。
+
+| スキーマ.表 | 扱い | 理由・作り直しの規則 |
+| --- | --- | --- |
+| `billing_link.patient_link` | 書き出す | 患者の対応の記録（追記だけ） |
+| `billing_link.patient_link_current` | 作り直す | 患者ごとに、その患者の対応の行（付け替えの列 `replaces_link_id` は CHECK で常に NULL なので、患者ごとに1行）から：`link_id` ＝ その `id`、`external_patient_number` ＝ その値。1人の患者に2行以上あれば拒む（`billing_link.patient_link_duplicate`）。患者番号の重なりは一意の索引 `ux_patient_link_current_number` が止める |
+| `billing_link.physician_link`・`billing_link.department_link` | 書き出す | 医師・診療科の対応の記録（追記だけ） |
+| `billing_link.physician_link_current`・`billing_link.department_link_current` | 作り直す | 職員（診療科）ごとに、付け替えの鎖（`replaces_link_id` でたどる）の先頭（ほかの行から置き換えられていない行）から：`link_id`・`receipt_physician_code`（`receipt_department_code`）。鎖の決まりは 14.5 の (B) |
+| `billing_link.submission` | 書き出す。`previous_generation` は書かない | `previous_generation` は挿入の前のトリガー `submission_previous_generation` が `generation - 1` から入れる（書き出しても上書きされるので、書かずに作り直しとして扱う） |
+| `billing_link.submission_attempt`・`billing_link.submission_attempt_result` | 書き出す | 試行と結果。結果のない試行も書き出す（14.2 の3） |
+| `billing_link.submission_drug_item`・`billing_link.submission_drug_item_timing` | 書き出す | 送った中途データの明細の写し |
+| `billing_link.visit_link` | 書き出す | 受付の結び付け |
+| `billing_link.awaiting_billing_mark` | 書き出す | 「会計待ち」の印の試み（`receipt_system`） |
+| `billing_link.manual_resolution` | 書き出す。`seq` は取り込み先で振り直す | `seq` は DB 全体で1つの連番（`GENERATED BY DEFAULT AS IDENTITY`）。`access.staff_role_change.id` と同じ理由（3.1節、#384）で、書き出しの値は並びの順を決めるのにだけ使い、その順に入れて取り込み先の連番で振り直す（行を指す参照は `id` だけで、`seq` を指す表はない）。範囲（1〜2^53−1）と重なりは同じく確かめる（`value.out_of_range`・`value.duplicate`） |
+| `billing_link.setting_change` | 書き出す | レセコンの受付の持ち主の設定の変更の記録（`billing-link-m3.md` 4.3。値は最新の読める revision から決まる。`BillingLinkSettingStore.ReadOwnerAsync`）。書き出さないと、取り込み先が既定の `zero` で動く（14.1） |
+| `billing_link.reconciliation_run`・`billing_link.reconciliation_item` | 書き出す | 照合の記録（REQ-504 の3） |
+| `billing_link.receipt_visit_list_view` | 書き出す | レセコンの受付の一覧を見た記録（閲覧の記録の中身。監査の記録の `target_id` から指される） |
+| `billing_link.__ef_migrations_history` | 書き出さない | 移行の記録（目録の `producer.migrations` に名前だけ書く） |
+
+項目の種類（5.3節の表に足す。ファイルは `billing_link/<表の名前>.ndjson`）：
+
+| 項目の種類 | 項目（JSON の名前） | 並べ方 |
+| --- | --- | --- |
+| `billing_link.patient_link` | `id`, `patientId`, `externalPatientNumber`, `linkedAt`, `linkedBy`, `verification`, `replacesLinkId`, `reason` | `id` |
+| `billing_link.physician_link` | `id`, `staffId`, `receiptPhysicianCode`, `linkedAt`, `linkedBy`, `replacesLinkId`, `reason` | `id` |
+| `billing_link.department_link` | `id`, `departmentId`, `receiptDepartmentCode`, `linkedAt`, `linkedBy`, `replacesLinkId`, `reason` | `id` |
+| `billing_link.submission` | `id`, `encounterId`, `patientId`, `kind`, `generation`, `idempotencyKey`, `requestedAt`, `requestedBy`, `patientLinkId`, `externalPatientNumber`, `serviceDate`, `departmentCode`, `departmentId`, `departmentLinkId`, `attendingPhysician`, `physicianCode`, `physicianLinkId`, `visitKind`, `visitTime`, `owner`, `finalizedRecordCount`, `recordChangeCount`, `visitLinkId`, `drugItemCount`, `diseaseItemCount`, `targetSubmissionId`, `targetKind`, `previousGenerationId`, `cancellationReason` | `id` |
+| `billing_link.submission_attempt` | `id`, `submissionId`, `submissionKind`, `attemptNumber`, `mode`, `attemptKey`, `startedAt`, `startedBy` | `submissionId`, `attemptNumber` |
+| `billing_link.submission_attempt_result` | `attemptId`, `submissionKind`, `mode`, `outcome`, `externalVisitRef`, `externalDataRef`, `errorCode`, `unknownCause`, `differentItems`, `partialRegistered`, `finishedAt` | `attemptId` |
+| `billing_link.submission_drug_item` | `submissionId`, `submissionKind`, `itemNo`, `prescriptionId`, `prescriptionVersionId`, `lineNo`, `drugCode`, `drugClaimCode`, `drugName`, `dispensing`, `route`, `doseMode`, `doseAmount`, `doseUnit`, `doseSubstance`, `dosePer`, `usageCode`, `timesPerDay`, `durationKind`, `durationValue`, `conversions` | `submissionId`, `itemNo` |
+| `billing_link.submission_drug_item_timing` | `submissionId`, `itemNo`, `itemDoseMode`, `timing`, `amount` | `submissionId`, `itemNo`, `timing` |
+| `billing_link.visit_link` | `id`, `encounterId`, `patientId`, `patientLinkId`, `externalPatientNumber`, `serviceDate`, `receiptDepartmentCode`, `externalVisitRef`, `owner`, `sourceAttemptId`, `sourceAttemptKind`, `linkedAt`, `linkedBy` | `id` |
+| `billing_link.awaiting_billing_mark` | `id`, `submissionId`, `submissionKind`, `visitLinkId`, `outcome`, `errorCode`, `triedAt`, `triedBy` | `id` |
+| `billing_link.manual_resolution` | `id`, `seq`, `encounterId`, `patientId`, `kind`, `submissionId`, `visitLinkId`, `recordChangeCount`, `prescriptionVersions`, `diseaseVersions`, `note`, `idempotencyKey`, `resolvedAt`, `resolvedBy` | `seq` |
+| `billing_link.setting_change` | `id`, `key`, `revision`, `oldValue`, `value`, `reason`, `changedBy`, `changedAt` | `key`, `revision` |
+| `billing_link.reconciliation_run` | `id`, `serviceDate`, `owner`, `outcome`, `unknownCause`, `itemCount`, `reconciledAt`, `reconciledBy` | `id` |
+| `billing_link.reconciliation_item` | `id`, `runId`, `seq`, `kind`, `encounterId`, `patientId`, `submissionId`, `visitLinkId`, `externalVisitRef`, `zeroVisitState`, `zeroEncounterCancelled`, `reasons`, `ownerSplitSign`, `encounterAlreadyLinkedUnknown`, `receiptPatientNumber`, `receiptDepartmentCode`, `receiptPhysicianCode`, `receiptVisitTime`, `relatedEncounterId` | `runId`, `seq` |
+| `billing_link.receipt_visit_list_view` | `id`, `serviceDate`, `patientFilterId`, `shownPatientCount`, `unmatchedRowCount`, `viewedAt`, `viewedBy` | `id` |
+
+書き方（3.2節に足す）：
+
+- 量（`doseAmount`・`amount`。`numeric(14,4)`）は、JSON の数ではなく、小数点以下4桁の10進の文字列で書く（例：`"0.5000"`）。JSON の数は読み手によって2進の浮動小数に丸められ、用量が変わりうるため（CLAUDE.md の「用量」は専用の型）。取り込みは、量の専用の型（Orders の `Dose` の量と同じ範囲・桁）に読んでから入れる。
+- 時刻だけの値（`visitTime`・`receiptVisitTime`。`time`）は `HH:mm:ss`。
+- 文字列の配列（`differentItems`・`partialRegistered`・`conversions`・`reasons`）と UUID の配列（`prescriptionVersions`・`diseaseVersions`）は、保存の順のままの JSON の配列。NULL は `null`、空の配列は `[]`（区別する）。
+- 設定の値（`oldValue`・`value`）は、保存されている文字列（JSON の文字列を表す文字列。`BillingLinkSettingKeys` の注記）のまま書く。
+
+### 14.5 取り込みで確かめること
+
+DB の制約（同じモジュールの中の複合の外部キー、一意の索引、CHECK）が確かめることは DB に任せる。会計連携の表は、外部キーで同じ受付・同じ患者・同じ患者番号を縛っている（`fk_submission_visit_link`、`fk_visit_link_patient_link_*`、`fk_submission_patient_link_*`、`fk_submission_physician_link_*`、`fk_submission_department_link_*`、`fk_submission_target`、`fk_submission_previous_generation`、`fk_manual_resolution_*`、`fk_reconciliation_item_*` など）。入れる順は親から子：患者の対応 → 医師・診療科の対応（鎖の順。根から）→ いまの対応の作り直し → 来院の送信 → その試行 → その結果 → 受付の結び付け → 中途データ・削除・取消の送信（種類と世代の順）→ その試行・結果・明細・時点の量 → 印の試み → 「直した」の記録（書き出しの `seq` の順）→ 設定の変更（`key`・`revision` の順）→ 照合の実行・行 → 閲覧の記録。
+
+**(A) モジュールをまたぐ参照の実在と組み合わせ**
+
+| 項目の種類 | 参照 | 確かめること | 使う口（持ち主） |
+| --- | --- | --- | --- |
+| `patient_link` | `patientId` | 患者が実在する | Patients |
+| `physician_link` | `staffId` | 職員が実在する | Access |
+| `department_link` | `departmentId` | 診療科が実在する | Reception（足す口） |
+| `submission` | (`encounterId`, `patientId`) | 受付が実在し、受付の患者が `patientId` と同じ。`serviceDate` が受付の診療日と同じ。`attendingPhysician` が受付の担当医と同じ。`departmentId` が NULL でなければ受付の診療科と同じ（通常の書き込みは、どれも受付から写す） | Reception（`PortableEncounterFacts` を広げる） |
+| `visit_link` | (`encounterId`, `patientId`) | 受付が実在し、受付の患者が `patientId` と同じ。`serviceDate` が受付の診療日と同じ（`receipt_system` の結び付けは `ReceiptVisitOperations` が受付の診療日と比べてから作り、`zero` の結び付けは受付から写した送信の `service_date` を写す。DB の外部キーと一意の索引 `ux_visit_link_receipt_visit` はこの組み合わせを縛らない。中途データの送信と「会計待ち」の印は結び付けの `serviceDate` を使うので、違う日の結び付けが入ると、ある日の処方が別の日のレセコンの受付に送られる） | Reception（`PortableEncounterFacts`） |
+| `manual_resolution`・`reconciliation_item` | (`encounterId`, `patientId`)、`relatedEncounterId` | 受付が実在し、患者が同じ（`patientId` が NULL でない行）。`relatedEncounterId` は受付が実在する | Reception |
+| `receipt_visit_list_view` | `patientFilterId` | NULL でなければ患者が実在する | Patients |
+| 各行の職員（`linkedBy`、`requestedBy`、`attendingPhysician`、`startedBy`、`triedBy`、`resolvedBy`、`changedBy`、`reconciledBy`、`viewedBy`） | `StaffId` | 職員が実在する | Access |
+| `submission_drug_item`（`prescriptionId`・`prescriptionVersionId`）・`manual_resolution`（`prescriptionVersions`・`diseaseVersions`） | Orders | Orders が範囲の外の間は確かめない（範囲の外の参照。14.2）。Orders を範囲に足したら、実在と、処方の患者・受付が送信の患者・受付と同じことを確かめる | Orders（#447 で足す口） |
+| 受付の遷移 `cause = 'billing_submitted'` の `sourceId`（Reception が先に入れたもの） | 送信 | 書き出しの中の送信で、同じ受付のもの（`kind` は `visit_registration` か `medical_data`。`receipt_system` では最初の中途データの送信が受付を「会計待ち」にする。`MedicalDataOperations`）。範囲の外の参照から、確かめる参照に変える（14.6） | Reception（足す口）から読み、BillingLink が確かめる（`billing_link.status_source_mismatch`） |
+
+**(B) 通常の書き込みでアプリが確かめていて、DB の制約にない判断**（3.3節の (B) と同じ考え方。下は設計の時点の一覧で、実装で BillingLink の書き込みの口（`BillingOperations`、`MedicalDataOperations`、`CorrectionOperations`、`MappingOperations`、`ReceiptVisitOperations`、`ReconciliationOperations`、`BillingLinkSettingStore`）を1つずつ見て、足りない行を足し、確かめない行には理由を書く）
+
+| 通常の書き込みの判断 | 取り込みで |
+| --- | --- |
+| M2.5 の形の送信の行は作れない（`NOT VALID` の CHECK） | 何かを書く前に拒む（`billing_link.legacy_submission_present`。14.2） |
+| 医師の対応の職員は、対応づけた時点で医師（`IsActivePhysicianAsync`） | 時点の職種で確かめる（`role.not_held_at_time`。医師だけの操作 `record.physician.write` を持つこと） |
+| 行を書いた職員は、その時点でその操作の権限を持つ：医師・診療科の対応表（`physician_link`・`department_link`）は `billing.mapping.manage`、患者の対応（`patient_link`。`POST /patients/{id}/receipt-system-link`）・送信・照会・結び付け・印・「直した」・照合・一覧の閲覧は `billing.operate`（実装で操作ごとに確かめる）、設定の変更は `settings.update` | 行の日時の時点の職種で確かめる（`role.not_held_at_time`。「○」と「△」を許す。3.3節の (B) と同じ） |
+| 医師・診療科の付け替えは、同じ職員（診療科）のいまの対応を置き換える（PR #456 のセキュリティの推奨） | DB の制約を足して止める（14.7）。加えて、職員（診療科）ごとに鎖の根（`replacesLinkId` が null）がちょうど1つで、すべての行が根からたどれること（`billing_link.link_chain_broken`。根が2つ以上・輪になっていると、いまの対応を1つに決められない） |
+| 結び付けの診療科の符号は、`zero` では元の送信の診療科の符号を写し（`SubmissionLedger.InsertZeroVisitLinkAsync`）、`receipt_system` では受付の診療科のいまの対応の符号と同じときだけ作る（`ReceiptVisitOperations`） | 確かめる（`billing_link.visit_link_department_mismatch`）。`zero`：結び付けの `receiptDepartmentCode` が、`sourceAttemptId` の試行の送信の `departmentCode` と同じ。`receipt_system`：結び付けの `receiptDepartmentCode` が、受付の診療科の対応の鎖（`department_link`）のどれかの行の符号と同じ。結び付けた時点の対応の行までは決めない（対応の付け替えと結び付けが同時に走ると、行の日時の前後で時点を正しく決められない。3.3節の後の段落の時計の問題と同じ）。受付の診療科は作った後に変わらないので、他の診療科の符号の結び付けはこれで止まる |
+| 試行の番号は送信ごとに1から欠けずに続く | 確かめる（`billing_link.attempt_sequence_broken`） |
+| `zero` の結び付けは、受理か一致した照会の結果（`accepted`・`accepted_with_warning`・`found`）と同じトランザクションで、その送信の受付に作る | 結び付けの `sourceAttemptId` の試行が、同じ受付の来院の送信の試行で、結果が上の3つのどれかで、結果の `externalVisitRef` が結び付けの `externalVisitRef` と同じ（`billing_link.visit_link_source_mismatch`。DB の外部キーは試行の種類までしか縛らない）。逆に、来院の送信に上の3つの結果があり、送信の `owner` が `zero` なら、その受付に `zero` の結び付けがある（`billing_link.visit_link_missing`。「送信の台帳と受付の結び付けがそろって入る」こと。受入条件2） |
+| 設定のキーは定義のあるものだけ、値は定義の型に読める（`value` が NULL の行は既定に戻した記録で、正しい）、`revision` はキーごとに1から欠けずに続き、`oldValue` は1つ前の `value` | 確かめる（`value.unknown_setting_key`・`value.invalid`・`billing_link.setting_revision_broken`）。読めない値を「読めないときの値」に任せず、取り込みで拒む（取り込み先の持ち主の値が元と変わらないことを、書く前に決めるため） |
+| 照合の実行の `itemCount` は行の数、行の `seq` は1から続く | 確かめる（`billing_link.reconciliation_count_mismatch`） |
+| 来院の送信の日・診療科の 409（同じ日・同じ診療科）、送る前の確かめ（6.1）、対応表の 409 | 確かめない。送った時点の相手とアプリの状態で決まる判断で、一意の索引が二重の行を止める |
+| 試行の結果の時刻と試行の開始の前後 | 確かめない。開始は `clock_timestamp()`、結果は `now()` で、時計の差の扱いが 3.3節の後の段落と同じ問題になる |
+
+日時の時計の注意（3.3節の後の段落）はそのまま当てる。会計連携の行の日時は、設定の変更（アプリの時計）を除いて DB の時計で書かれる。
+
+### 14.6 形の版と目録
+
+- 形の版を1つ上げる（5.4節。実装の時点の main の版に1を足した版。#447 が先に入れば、その次）。読める版の一覧に足す。`billing_link.*` の項目の種類は、この版から（`PortableItemType.SinceFormatVersion`）。古い版を名乗りながら `billing_link/` のファイルを持つ書き出しは、知らない項目の種類として拒む。
+- 目録：`scope.included` に `billing_link` を足し、`scope.excluded` から `billing_link` を外す。`settings` の除外の理由を「Access の権限・認証の設定（会計連携の設定は `billing_link` に含む）」に直す。`producer.migrations` に `billing_link` を足す。
+- `externalReferences`：`reception.encounter_status_change` の `sourceId`（`billing_submitted`）の行を外す（範囲の中の参照になり、14.5 で確かめる）。Orders が範囲の外の間は、`billing_link.submission_drug_item` の `prescriptionId`・`prescriptionVersionId`（目標 `orders.prescription`・`orders.prescription_version`）と、`billing_link.manual_resolution` の `prescriptionVersions`・`diseaseVersions`（目標 `orders.prescription_version`・Orders の病名の版）を足す。
+- 古い版の書き出しを取り込むとき：会計連携の項目の種類は0件として読む（5.4節の決まり）。このとき、遷移 `billing_submitted` のある受付があれば、取り込みは拒まずに入れ、成功の出力に、知らせとして受付のIDと規則の符号 `billing_link.submitted_without_ledger` を出す（`ITenantPortableSection.Notices`。値・患者の情報は出さない。3.1節の予約の知らせと同じ形）。その受付は取り込み先で「未送信」に見えるため、運用者が送る前に照会・照合で確かめられるようにする（古い版の書き出しは開発と試験の DB にしかないので、拒むほどではない。持ち主が `zero` なら送る前の確かめ（billing-link-m3.md 6.1）も止める）。持ち主の設定は既定（`zero`）になる。14.2 で M2.5 の形の行を書き出しで拒むのに、ここで古い版を拒まないのは、取り込みでしか判断できないから：M2.5 の形の行は書き出しで拒んでも元の DB が残り、作り直す道がある。古い版の書き出しは、元の DB がもうなく唯一の写しかもしれず、拒むと復元の道がなくなる（HZ-307）。取り込み先では送信のある受付への 409 が効かない（台帳がない）ので、知らせと送る前の確かめで補う。
+
+### 14.7 DB の制約を足す（PR #456 のセキュリティの推奨。チケット #433 のコメント）
+
+`physician_link.replaces_link_id` が同じ職員の前の行を指すことを、いまは DB が縛っていない（外部キーは `(tenant_id, replaces_link_id)` だけ）。取り込みは書き出しの値をそのまま入れるので、BL-7 の移行で次を足す（診療科も同じ形）。
+
+- `UNIQUE (tenant_id, id, staff_id)` を足し、外部キー `(tenant_id, replaces_link_id, staff_id) REFERENCES billing_link.physician_link (tenant_id, id, staff_id)` に置き換える（`replaces_link_id` が NULL の行は外部キーの対象外）。診療科は `department_id` で同じ。
+- `CREATE UNIQUE INDEX … ON billing_link.physician_link (tenant_id, replaces_link_id) WHERE replaces_link_id IS NOT NULL`（1つの行が置き換えられるのは1回だけ。鎖が枝分かれしない）。診療科も同じ。
+- 制約は `NOT VALID` にせず、既存の行も検証する（通常の書き込みは、いまの対応の行をロックして置き換えるので、満たしている見込み。満たさない開発用の DB は作り直す）。
+
+鎖の根が職員ごとに1つであることは、DB の制約で表しにくい（部分の一意の索引 `(tenant_id, staff_id) WHERE replaces_link_id IS NULL` で表せるが、将来「対応を外す・つけ直す」を作るときに外すことになる）。今は 14.5 の取り込みの確かめに置き、部分の一意の索引を足すかは実装で決めてよい（足すなら、移行のコメントに上の理由を書く）。
+
+### 14.8 失敗したときの扱い（10節に足す）
+
+| 場面 | 扱い |
+| --- | --- |
+| 書き出しで M2.5 の形の行が見つかった | 何も書き出さずに失敗（10節の「書き出しの途中で止まった」と同じく、一時フォルダを消し、監査に `tenant_export` を残さない）。出力は規則の符号と件数だけ |
+| 取り込みで 14.5 の確かめに反した | 何も書かずに、またはトランザクションを取り消して失敗（10節と同じ）。どのファイルの何行目の、どの項目が、どの規則に反したかまでを出し、値を出さない |
+| 古い版の書き出しに `billing_submitted` の遷移がある | 拒まずに入れ、知らせを出す（14.6） |
+
+### 14.9 どう確かめるか
+
+**受入テスト（qa が先に書く。リスクA）**。名前は受入条件が分かるように付ける（例は案。HZ-306 の行に、作った試験の名前を書き入れる）。
+
+1. 往復（受入条件4。lessons の「境界の値の後に往復の試験」）：`BillingLink_RoundTrip_AllItemTypesAndCodesSurviveExportAndImport`。元の DB で、会計連携の全部の項目の種類が1件以上あり、DB の CHECK の符号の一覧（送信の種類、試行の種類、結果、不明の原因、相違の項目、一部だけの部分、印の結果、「直した」の種類、照合の種類・理由・状態、持ち主）がすべて1回以上出るデータを、通常の API と模擬の相手の故障の値で作る（7.3節の決まり。最初に、符号がすべて出たことを確かめる）。医師・診療科の付け替え（鎖の長さ2以上）、持ち主の設定の変更（`zero` → `receipt_system` → 既定に戻す（値が NULL）など revision 3以上）、結果のない試行、時点ごとの量の明細（`per_timing`）、小数の量（`0.5000` などの境界の値）を含める。書き出して空の DB に取り込み、7.1節の (1) 行の比較（作り直した `*_current` と `previous_generation` も、`manual_resolution.seq` は順位で）、(2) 目録の網羅（`billing_link` の全部の表と列）、(3) 書き出し直しのバイト一致を確かめる。
+2. 二重に送らない（受入条件2）：
+   - `BillingLink_Import_AcceptedVisitCannotBeSentAgainInTarget`：元で来院を送って受理された受付について、取り込み先で来院の送信を呼ぶと、送信のある受付の扱い（visit-flow.md 6.5）で拒まれ、模擬の相手が呼ばれない。同じ患者・日・診療科の別の受付から送っても、来院の鍵の一意の索引で止まる。
+   - `BillingLink_Import_LinkedEncounterCannotBeLinkedAgainInTarget`：結び付けた受付（`zero`・`receipt_system` の両方）を、取り込み先で別のレセコンの受付に結び付けようとすると 409。同じレセコンの受付を別の ZERO の受付に結び付けようとしても 409。
+   - `BillingLink_Import_InFlightAttemptIsUnknownNotUnsent`：元で結果のない試行（送信中）を残したまま書き出し、取り込み先で、連携の状態が「不明」（`unknown`）で「未送信」でなく、照会を受け付けることを確かめる。試行の開始の時刻は期限より前にして作る（または試験の時計を期限の後まで進める）。書き出してすぐ取り込むと「送信中」のままになるため。あわせて、期限の前では「送信中」で「未送信」でないことも確かめる。
+   - `BillingLink_Import_UnknownAndRejectedOutcomesKeepTheirState`：不明・拒否・相違の送信の状態が、取り込み先でも同じ（受付一覧の連携の状態と API の `state` を元と比べる）。
+   - `BillingLink_Import_ReceiptSystemOwnerIsKept`：持ち主が `receipt_system` の医療機関を取り込み、取り込み先で来院の送信が `receipt_system` の 409 になる（既定の `zero` に戻らない）。
+   - `BillingLink_Import_MedicalDataGenerationsAndDeletionsAreKept`：中途データの世代・削除・受付の取消の送信が移り、取り込み先で同じ世代をもう一度送れない（一意の索引と 12.4 の判定）。
+3. M2.5 の形の行（受入条件3）：
+   - `BillingLink_Export_RefusesATenantWithALegacySubmissionAndWritesNothing`：管理用の接続で CHECK を外して行を M2.5 の形に書き換え、`NOT VALID` で付け直した医療機関（`Issue427LinkApiTests.MakeSubmissionsLegacyShapedAsync` と同じ作り方。`record_change_count` が NULL の中途データの行の医療機関も）を書き出すと、何も書き出さずに失敗し、出力が規則の符号と件数だけ。
+   - `BillingLink_Import_RejectsALegacySubmissionRowAndImportsNothing`：書き出しのファイルの来院の送信の行の `physicianLinkId` を null にした（件数とハッシュ値を書き直した）ものを、何も書かずに拒む。
+4. 細工した書き出しを拒む（8節の5に足す。件数とハッシュ値を書き直して目録の確かめを通した上で試す）：(r) 送信の `patientId` を、同じ医療機関の別の患者にした（受付の患者と違う。患者の対応・結び付けもそろえて書き換えて、DB の外部キーを通す）、(s) `zero` の結び付けの `sourceAttemptId` を、別の受付の送信の試行にした、(s2) 結び付け（`zero`・`receipt_system` の両方）の `serviceDate`（と `externalVisitRef`）を、同じ患者の別の日のレセコンの受付に書き換えた（受付の診療日と違う。一意の索引も外部キーも通る形）、(s3) 結び付けの `receiptDepartmentCode` を、受付の診療科と違う診療科の対応の符号にした、(t) 受理の結果があるのに結び付けの行を消した、(u) 医師の対応の `replacesLinkId` を別の職員の対応の行にした（DB の外部キーで止まる）、(v) 医師の対応の鎖の根を同じ職員に2つ作った、(w) 遷移 `billing_submitted` の `sourceId` を、書き出しにない UUID・別の受付の送信にした、(x) 設定の変更に知らないキーの行を足した・値を読めない文字列にした、(y) 「直した」の記録の `seq` を範囲の外の値にした（連番が動かないこと。#384 と同じ）、(z) 送信の `requestedBy` を、その時点で `billing.operate` を持たない職員にした。どれも、何も書かずに拒み、取り込み先の各表の行が増えず、医療機関は無効のまま（または作られない）。
+5. 古い版（受入条件の補い）：`BillingLink_Import_OldFormatWithBillingSubmittedReportsTheEncounters`：会計連携の前の版の書き出し（`billing_submitted` の遷移を含む）を取り込むと成功し、出力に受付のIDと `billing_link.submitted_without_ledger` だけが出る。
+6. 分離（8節の1〜4 に足す）：医療機関 B の会計連携の行（患者番号・レセコンの受付の識別子は A と同じ値にする）が A の書き出しに1つも出ないこと、C の入った DB に A を取り込んでも C の台帳が変わらず、C の同じ患者番号・同じレセコンの受付の識別子と衝突しないこと（一意の索引は医療機関ごと）。
+
+**実装の後に動かして確かめること（実装者・qa）**
+
+- 13.2節の手順に、会計連携の場面を足す：開発用の DB で、模擬の相手を使って来院の送信（受理・不明・相違）と中途データを送り、照合を1回実行してから書き出し、空の DB に取り込み、取り込み先の受付一覧の連携の状態・画面B の台帳・照合の結果が元と同じに見えること、受理済みの受付で「送る」が出ないことを画面で確かめる。
+- 書き出した `billing_link/` のファイルを目で開き、量が文字列の4桁で、患者の氏名などが入っていない（会計連携の表は氏名を持たない）ことを見る。
+- 壊して確かめる（8節の後半）：14.5 の結び付けと試行の受付の確かめを外す → 4(s) が落ちる。結び付けの診療日の確かめを外す → 4(s2) が落ちる。結び付けの診療科の符号の確かめを外す → 4(s3) が落ちる。送信の受付と患者の組み合わせの確かめを外し、実在だけを見る → 4(r) が落ちる。M2.5 の形の行の書き出しの確かめを外す → 3 の書き出しの試験が落ちる（取り込みの試験は DB の CHECK で落ちるのでどちらも落ちることを見る）。PR 本文に壊した箇所と落ちた試験を書く。
+- HZ-306 の行の「確かめている試験」「まだ確かめていないこと」を、作った試験で直す（受入条件5。analyst に頼むか、実装の PR で直す）。
+
+### 14.10 未決事項
+
+1. **M2.5 の形の行を持つ DB を移す必要が出たとき**：14.2 の C を、関門の変更（DB の制約）として独立のレビューつきで設計する。本番の DB では起こらない見込み。
+2. **取り込み先が別のレセコン（試験用の ORCA など）につながっているとき**：復元の演習で、取り込み先を元と別のレセコンにつなぐと、台帳は「受理」なのに相手に受付がない。照合（BL-6）で「食い違い」に出るが、演習の取り込み先では会計連携を止めておく（接続の設定は DB の外。`BillingLinkOptions`）ことを、手順書（M4）に書く。
+3. **Orders の参照の確かめ**：#447 と BL-7 の後に入る方で、14.5 の Orders の行を確かめる形に変え、14.6 の `externalReferences` を外す。#447 の設計に、この節を指す1行を足す。
+4. **書き出しの後に元で送った分**（HZ-305 と同じ）：手順書（M4）で、書き出しの前に送信を止める。持ち主が `zero` なら送る前の確かめが2つ目の守りになるが、`receipt_system` の中途データには同じ守りがない（中途データの鍵の一意の索引は取り込み先の台帳の中だけ）。照合で見つける。
