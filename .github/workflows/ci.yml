@@ -16,7 +16,11 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # 取り消すのはPRの古い実行だけにする（#517・#518）。main へのプッシュは取り消さず、順に検査し切る。
+  # PMは1周で main に2回続けてプッシュするので、取り消すと main の実行がほぼ毎周止められ、
+  # 止められた git がセルフホストのランナーにロックファイルを残す原因になっていた。
+  # 待ちは同じグループで1件だけ（新しいものが古い待ちに置き換わる）なので、main の実行が積み上がることはない。
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DOTNET_NOLOGO: "true"
@@ -52,6 +56,19 @@ jobs:
           --health-timeout 3s
           --health-retries 30
     steps:
+      # 止められた git が作業フォルダに残したロックファイルを、チェックアウトの前に消す（#517・#518）。
+      # セルフホストのランナーは作業フォルダを使い回す。取り消し（concurrency の cancel-in-progress）が actions/checkout の
+      # git fetch の途中に当たると .git/refs/remotes/origin/*.lock などが残り、そのランナーの以後のチェックアウトが
+      # 「unable to update local ref」で落ち続ける。1台のランナーは一度に1つのジョブしか動かさないので、ジョブの開始時に
+      # 残っているロックは止められた git の残りと見てよい（git は参照の名前が .lock で終わるのを許さないので、消すのはロックだけ）。
+      # 作業フォルダに .git がないとき（GitHub のホストランナー、初回）は何もしない。既定の作業場所（frontend の web）はチェックアウトの前にはないことがあるので、一時フォルダで動かす。
+      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          git_dir="$GITHUB_WORKSPACE/.git"
+          [ -d "$git_dir" ] || exit 0
+          find "$git_dir" -type f -name '*.lock' -print -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -73,6 +90,14 @@ jobs:
       run:
         working-directory: web
     steps:
+      # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
+      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          git_dir="$GITHUB_WORKSPACE/.git"
+          [ -d "$git_dir" ] || exit 0
+          find "$git_dir" -type f -name '*.lock' -print -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -93,6 +118,14 @@ jobs:
     timeout-minutes: 30
     needs: [backend, frontend]
     steps:
+      # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
+      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          git_dir="$GITHUB_WORKSPACE/.git"
+          [ -d "$git_dir" ] || exit 0
+          find "$git_dir" -type f -name '*.lock' -print -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -126,6 +159,14 @@ jobs:
     # 試験が増えて10分を超え、main でも打ち切られるようになったため20分にした（#297。2026-12-05 時点で約10分）
     timeout-minutes: 20
     steps:
+      # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
+      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          git_dir="$GITHUB_WORKSPACE/.git"
+          [ -d "$git_dir" ] || exit 0
+          find "$git_dir" -type f -name '*.lock' -print -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: イメージの固定（ワークフローのイメージが deploy/compose.yaml と同じ参照か。検査そのものの試験も含む）
         run: scripts/test-check-image-pins.sh
@@ -154,6 +195,14 @@ jobs:
     timeout-minutes: 20
     needs: [backend, frontend]
     steps:
+      # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
+      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          git_dir="$GITHUB_WORKSPACE/.git"
+          [ -d "$git_dir" ] || exit 0
+          find "$git_dir" -type f -name '*.lock' -print -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: イメージのビルド
         run: docker build -f deploy/Dockerfile -t "zero:ci-${{ github.run_id }}" .

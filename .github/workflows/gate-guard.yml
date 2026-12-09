@@ -22,6 +22,19 @@ jobs:
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     steps:
+      # 止められた git が作業フォルダに残したロックファイルを、チェックアウトの前に消す（#517・#518）。
+      # セルフホストのランナーは作業フォルダを使い回す。取り消し（concurrency の cancel-in-progress）が actions/checkout の
+      # git fetch の途中に当たると .git/refs/remotes/origin/*.lock などが残り、そのランナーの以後のチェックアウトが
+      # 「unable to update local ref」で落ち続ける。1台のランナーは一度に1つのジョブしか動かさないので、ジョブの開始時に
+      # 残っているロックは止められた git の残りと見てよい（git は参照の名前が .lock で終わるのを許さないので、消すのはロックだけ）。
+      # 作業フォルダに .git がないとき（GitHub のホストランナー、初回）は何もしない。既定の作業場所（frontend の web）はチェックアウトの前にはないことがあるので、一時フォルダで動かす。
+      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          git_dir="$GITHUB_WORKSPACE/.git"
+          [ -d "$git_dir" ] || exit 0
+          find "$git_dir" -type f -name '*.lock' -print -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
