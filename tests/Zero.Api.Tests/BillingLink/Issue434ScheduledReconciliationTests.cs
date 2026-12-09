@@ -42,7 +42,8 @@ public sealed class Issue434ScheduledReconciliationTests : Issue434Base
         Assert.Equal("scheduled", (string?)body["initiator"]);
         Assert.Null(body["reconciledBy"]);
         Assert.Equal("match", KindOf(ItemOfEncounter(body, sent.EncounterId)!)); // 手での照合と同じ中身
-        var audit = Assert.Single(await AuditOfAsync(s.Tenant, "billing_link.reconciled"), a => a.Target == run.Id.ToString("D"));
+        // 照合の監査は BL-6（#432）から「患者ごとに1行と、患者なしの1行」。実行そのものの行（患者なし）を1行だけ確かめる。
+        var audit = Assert.Single(await AuditOfAsync(s.Tenant, "billing_link.reconciled"), a => a.Target == run.Id.ToString("D") && a.Patient is null);
         Assert.Equal("system", audit.ActorKind);
 
         await ReconRoundAsync(s, TokyoAt(today, TenOClock + 30));
@@ -162,7 +163,11 @@ public sealed class Issue434ScheduledReconciliationTests : Issue434Base
         var a = await ScheduledAsync(time: 0, code: "kakuu-01", name: "架空第一クリニック");
         var b = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック"); // 第二は定時の実行を使わない
         var mine = await SentAsync(a, 1);
+        // 模擬のレセコンは受付の識別子を医療機関ごと・日ごとの連番で振るので、そのままでは第二の受付も第一と同じ識別子になる。
+        // 第二に先に別の受付を1件置いて連番をずらし、第二の受付の識別子を第一のどの識別子とも違う値にする（文字列で漏れを確かめるため）。
+        ReceiptSide(b.Tenant.Id, NewNumber(), mine.R.Today, "ﾃｽﾄ", new DateOnly(1980, 1, 1));
         var theirs = await SentAsync(b, 1);
+        Assert.NotEqual(await VisitRefOfAsync(mine), await VisitRefOfAsync(theirs)); // この試験の前提
 
         await ReconRoundAsync(a);
         await ReconRoundAsync(b);

@@ -106,6 +106,12 @@ internal static class DatabasePrivilegeRules
             // 台帳とレセコンの照合（#432）。実行と項目はどちらも追記だけで、確定版・保存期間あり。
             ["billing_link.reconciliation_run"] = ["finalized", "retention"],
             ["billing_link.reconciliation_item"] = ["finalized", "retention"],
+            // 会計連携の背景の処理（#434、docs/specs/billing-automation.md 8節）。確定と同時の送信の仕事・その終わり・自動の送り直しが止まった記録は、
+            // どれも追記だけで、確定版・保存期間あり（移行 20261212090000_BillingAutomation が zero_app に SELECT・INSERT だけを与える）。
+            // 起動時の確かめの一覧 BillingLinkModule.AppendOnlyTables にも載っている。
+            ["billing_link.auto_send_request"] = ["finalized", "retention"],
+            ["billing_link.auto_send_outcome"] = ["finalized", "retention"],
+            ["billing_link.auto_resend_stop"] = ["finalized", "retention"],
 
             // 継続管理の追記だけの記録（#273、docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み（誤記は印で直す）・
             // 設定の変更の記録は、行を書き換え・削除させない（#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。
@@ -251,6 +257,9 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     // 確定版の表（#273 の継続管理の追記だけの記録）も同じ調べ方に載っていること。
     [InlineData("GRANT UPDATE (result) ON care.contact_attempt TO zero_app", "care.contact_attempt：zero_app に UPDATE がある")]
     [InlineData("GRANT DELETE ON care.task_assignment TO zero_app_login", "care.task_assignment：zero_app_login に DELETE がある")]
+    // 確定版の表（#434 の会計連携の背景の処理の記録）も同じ調べ方に載っていること。
+    [InlineData("GRANT UPDATE (outcome) ON billing_link.auto_send_outcome TO zero_app", "billing_link.auto_send_outcome：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON billing_link.auto_resend_stop TO zero_app_login", "billing_link.auto_resend_stop：zero_app_login に DELETE がある")]
     public async Task NFR017_1_the_gate_check_catches_update_including_column_level_or_delete_on_an_audit_table(string breakIt, string expected)
     {
         await using var db = new TestDatabase();

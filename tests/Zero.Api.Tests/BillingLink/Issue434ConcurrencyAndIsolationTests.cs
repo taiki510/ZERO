@@ -302,6 +302,12 @@ public sealed class Issue434ConcurrencyAndIsolationTests : Issue434Base
         await UseOnFinalizeAsync(s);
         await SetSettingAsync(s, ScheduleKey, true);
         await SetSettingAsync(s, ReconTimeKey, 0);
+        // ZERO の患者番号は医療機関ごとの連番で、新しい医療機関では 13・21 のような2桁になる。2桁の値は、ログの所要時間「(13ms)」や
+        // 例外の行番号「line 21」と偶然一致して、患者番号が出ていないことを確かめられない。連番を大きな値から始め、ほかの数と重ならない長さにする。
+        await ExecAdminAsync("""
+            INSERT INTO patients.patient_number_counter (tenant_id, last_body) VALUES (@t, 738204915)
+            ON CONFLICT (tenant_id) DO UPDATE SET last_body = 738204915
+            """, ("t", s.Tenant.Id));
         var blocked = await FinalizedAsync(s, 1, m => [[NotConvertibleLine(m)]]);
         await LinkLaterAsync(blocked, 1);
         var (busy, busyId) = await BusyMdAsync(s, 2, ReceiptSystemOwner);
@@ -326,6 +332,7 @@ public sealed class Issue434ConcurrencyAndIsolationTests : Issue434Base
         await ReconRoundAsync(s);
 
         var words = new List<string> { blocked.PatientId, blocked.EncounterId, blocked.R.ZeroNumber, blocked.R.Number, busy.PatientId, busy.EncounterId, busy.R.ZeroNumber, busy.R.Number };
+        Assert.All(new[] { blocked.R.ZeroNumber, busy.R.ZeroNumber }, n => Assert.True(n.Length >= 10, $"患者番号 {n} が短い（この試験の前提）"));
         var link = await VisitLinkRowAsync(busy.EncounterId);
         if (link?["external_visit_ref"] is string visitRef) words.Add(visitRef);
         foreach (var (_, category, text) in LevelLog.Lines.Skip(mark))
