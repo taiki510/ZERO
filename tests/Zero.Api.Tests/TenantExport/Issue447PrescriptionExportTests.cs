@@ -747,7 +747,7 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
                     Rewrite(f, TimingFile, rows =>
                     {
                         Assert.Contains(rows, r => (string?)r["contentId"] == content && (long)r["lineNo"]! == 2);
-                        rows.Add(new JsonObject { ["contentId"] = content, ["lineNo"] = 2, ["timing"] = "bedtime", ["amount"] = "2.0000" });
+                        rows.Add(new JsonObject { ["contentId"] = content, ["lineNo"] = 2L, ["timing"] = "bedtime", ["amount"] = "2.0000" });
                         return [.. rows.OrderBy(r => (string)r["contentId"]!, StringComparer.Ordinal).ThenBy(r => (long)r["lineNo"]!).ThenBy(r => (string)r["timing"]!, StringComparer.Ordinal)];
                     });
                     var line = RowsOf(f, TimingFile).FindIndex(r => (string?)r["contentId"] == content && (string?)r["timing"] == "bedtime") + 1;
