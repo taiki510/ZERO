@@ -3,9 +3,9 @@
 - チケット：#274（リスクA、データの移行・復元）
 - 関連する要求：Notion 01 の成功の判断基準（全量移行・復元と別環境での運用の実演）、Notion 03 の受入条件（新規開業と承継の移行を別々に検証する）、REQ-703・NFR-015（医療機関ごとの分離）、NFR-016（監査）、NFR-017（改ざんの検出）、NFR-060 の1（初期の管理者）・NFR-006（管理者の再設定）・NFR-003（パスワードの条件）（6.3節）
 - レビュー：6.3節は認証の約束に触れるので、設計・コードのレビューに加えてセキュリティのレビューを受ける
-- 関連する ADR：ADR-0002、ADR-0003（業務データモデルが正本。標準で表せないものも独自の公開形式で全量を書き出す）、ADR-0004、ADR-0012（監査とハッシュ値の連鎖）、ADR-0013（DB の利用者）、ADR-0015（行単位のセキュリティ）、ADR-0016（モジュールをまたぐ実在の確認）、ADR-0022（患者の識別子と版）、ADR-0023（受付・記録のモジュール）、ADR-0024（記録の確定した版）、ADR-0028（この設計メモの判断。新規）
+- 関連する ADR：ADR-0002、ADR-0003（業務データモデルが正本。標準で表せないものも独自の公開形式で全量を書き出す）、ADR-0004、ADR-0012（監査とハッシュ値の連鎖）、ADR-0013（DB の利用者）、ADR-0015（行単位のセキュリティ）、ADR-0016（モジュールをまたぐ実在の確認）、ADR-0022（患者の識別子と版）、ADR-0023（受付・記録のモジュール）、ADR-0024（記録の確定した版）、ADR-0028（この設計メモの判断。新規）、ADR-0036（処方とマスタ）、ADR-0039（処方を範囲に足すときのマスタの参照。15節）
 - 関連する調査：`docs/research/e1-fhir-jpcore-roundtrip.md` 6節の1・2
-- 関わるチケット：#307（FHIR の変換。境界をそろえる）、#273（継続管理の通し。11節）、#272（代表症例）
+- 関わるチケット：#447（処方を範囲に足す。15節）、#307（FHIR の変換。境界をそろえる）、#273（継続管理の通し。11節）、#272（代表症例）
 
 用語：
 
@@ -113,6 +113,7 @@ public interface ITenantPortableSection
 - 呼ぶ順は ADR-0023 の依存の向きに従う：Tenancy → Access → Patients → Reception → Records。Audit の記録庫は最後に検証だけ行う（6.2節）。
 - モジュールをまたぐ参照は、取り込むモジュールが、持ち主のモジュールの公開メソッドで確かめる（ADR-0016）。確かめるのは実在だけではない。参照どうしの組み合わせ（同じ患者を指しているか）も確かめる（3.3節）。取り込みは1つのトランザクションで依存の順に入れるので、先に入れた項目はその中で見える。行単位のセキュリティにより、見えるのは取り込み中の医療機関の行だけになる（8節の5）。件数が多いと1件ずつの確かめは遅いので、まとめて確かめる公開メソッド（例：`IPatientDirectory.ExistAllAsync`、`IEncounterDirectory.GetPatientsAsync`）を足してよい。
 - BillingLink は v1 の範囲外（4節）。BL-7（#433）で範囲に足す（14節。呼ぶ順は 14.3）。
+- Orders（処方）は #447 で範囲に足す（15節。呼ぶ順は Records の後、BillingLink の前。15.3）。
 
 実装（#274）で決めた名前：口は `Zero.Kernel.Portability.ITenantPortableSection`（`Section`・`ItemTypes`・`ExportAsync`・`ValidateAsync`・`ImportAsync`。`ValidateAsync` は何かを書く前の確かめで、監査の記録庫の検証と管理者の有無を受け持つ）。まとめて確かめる公開の口は `IPortableStaffCheck`（Access。職員の実在と時点の職種）、`IPortablePatientCheck`（Patients。患者の実在、患者と基本情報の版の組と時点）、`IPortableEncounterCheck`（Reception。受付の患者・診療日・取消かどうか）。NDJSON の読み書きは `PortableFolderWriter`・`PortableFolderReader`（Kernel）。
 
@@ -240,6 +241,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `records.record_version` | 書き出す | |
 | `audit.audit_entry`、`audit.chain_checkpoint` | 書き出す（記録庫） | `audit.audit_entry`・`audit.chain_checkpoint`。取り込み先の表には入れない（4.1節） |
 | `patients.background_entry`、`patients.allergy_entry_version`、`patients.medical_history_entry_version`、`patients.outside_medication_entry_version`、`patients.background_section_event` | v1 の範囲外 | アレルギー・既往歴・他院の処方薬の件・版・区分の台帳（#89、`docs/specs/patient-background.md` 4節）。M2 の区切りで範囲に足す（9節） |
+| `orders.*` | v1 の範囲外 → #447 で処方を範囲に足す | 処方の6つの表は書き出す。マスタの行は書き出さず、版の参照だけを書く。病名は範囲の外のまま。表ごとの割り当てと項目の種類は 15.4 |
 | `billing_link.*` | v1 の範囲外 → BL-7 で範囲に足す | 会計連携の台帳。#274 の範囲（患者・受付・記録）の外。M3 の区切りで最初に足す（9節）。表ごとの割り当てと項目の種類は 14.4（#433） |
 | `care.*` | v1 の範囲外 | 診療支援層の継続管理（#273、`docs/specs/care-followup.md`）の台帳・作業・拾った理由・割当と引継ぎ・連絡の記録・抽出の実行・設定。書き出すか、診療支援層が自分で書き出すかを M5 の区切りで決める（11節）。目録の `excluded` に `care` として載せ、移った先で継続管理の記録が欠けることを利用者と運用者が分かるようにする |
 | `platform.instance` | 書き出さない | システム全体の情報で、医療機関のデータではない |
@@ -365,6 +367,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版の履歴：版1（#274）。版2（#345）：予約の2つの項目の種類 `reception.appointment`（`reception/appointment.ndjson`）・`reception.appointment_event`（`reception/appointment_event.ndjson`。`startTime` は Asia/Tokyo の `HH:mm`）を足し、`reception.appointment_state` は最大の番号の出来事から作り直す（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2]`。版1の書き出しには予約のファイルがないので、取り込みでは0件として読む（項目の種類ごとに足した版を持つ。`PortableItemType.SinceFormatVersion`）。版1を名乗りながら予約のファイルを持つ書き出しは、知らない項目の種類として拒む。版3（#368）：受付（`reception/encounter.ndjson`）に予約への結び付き `appointmentId`（NULL 可）を足した（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2, 3]`。版1・2の受付の行には `appointmentId` がないので、取り込みでは null（予約なしの受付）として読む（項目ごとに足した版を持つ。`PortableItemType.FieldsSinceFormatVersion`）。版1・2を名乗りながら受付の行に `appointmentId` を持つ書き出しは、知らない項目として拒む。
 - 版4（#433、BL-7）：会計連携の台帳（`billing_link/*.ndjson`。15の項目の種類）を足した。読める版は `[1, 2, 3, 4]`。版1〜3の書き出しには会計連携のファイルがないので、取り込みでは0件として読み、遷移 `billing_submitted` のある受付を知らせ `billing_link.submitted_without_ledger` で出す。中身と古い版の読み方は 14.6。
 - 版6（#467、BL-4b）：会計連携の送った病名の明細の項目の種類 `billing_link.submission_disease_item`（`billing_link/submission_disease_item.ndjson`。項目は表の列と同じ。`billing-medical-data.md` 4.3）を足す。版1〜5の書き出しにはこのファイルがなく、0件として読む（版5までの中途データの送信は病名の件数がいつも0）。病名の ID・版の ID は Orders を指すので、Orders が範囲の外の間は目録の `externalReferences` に挙げる（14.6）。
+- 版7（#447）：処方の項目の種類（`orders/*.ndjson`。マスタの版の参照 `orders.master_reference` と処方の6つ）を足す。マスタの行は書き出さない。読める版は `[1, …, 7]`。版1〜6の書き出しには Orders のファイルがなく、0件として読む。中身と取り込みの確かめは 15節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -384,7 +387,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 1. 目録を読み、`format` と `formatVersion` を確かめる。全ファイルの件数とハッシュ値を確かめる。どれかが合わなければ何も書かずに拒む。
 2. 記録庫（`audit.*`）を、連鎖の共通部品の検証で確かめる（番号の連続、前のハッシュ値、各記録のハッシュ値、要約値、目録の `auditArchive` の末尾と一致すること）。異常があれば拒む。記録庫を取り込み先の表には入れない。
 3. 取り込み先に、目録の医療機関IDと医療機関コードのどちらかが既にあれば拒む（同じ書き出しを二重に取り込んだときも、ここで拒む）。いま管理者の職種を持つ職員が書き出しに1人もいなければ拒む（6.3.3）。
-4. 移行用の利用者で、医療機関を無効の状態で作る（ID・コード・作った日時は目録のまま。3節の Tenancy の新しい口）。
+4. 移行用の利用者で、医療機関を無効の状態で作る（ID・コード・作った日時は目録のまま。3節の Tenancy の新しい口）。形の版7からは、続けて移行用の利用者で、書き出しが参照するマスタの版を取り込み先のマスタの目録から読み込む（15.7 の 4b）。
 5. `ITenantContext` に目録の医療機関を設定し、作業の単位のトランザクション（READ COMMITTED）を1つ始め、Tenancy の後の順（Access → Patients → Reception → Records）に取り込みの口を呼ぶ。各モジュールは：
    - 各行を、通常の書き込みと同じ専用の型（`PatientId`、`StaffId`、`PatientNumber`（検査用の数字を確かめる）、状態の符号の列挙など）に読んでから入れる。素の文字列のまま DB に渡さない。
    - 書き出した日時・作成者・要求ID を、そのまま入れる（DB の既定値 `now()` に任せない）。
@@ -743,7 +746,7 @@ DB の制約（同じモジュールの中の複合の外部キー、一意の�
 | `manual_resolution`・`reconciliation_item` | (`encounterId`, `patientId`)、`relatedEncounterId` | 受付が実在し、患者が同じ（`patientId` が NULL でない行）。`relatedEncounterId` は受付が実在する | Reception |
 | `receipt_visit_list_view` | `patientFilterId` | NULL でなければ患者が実在する | Patients |
 | 各行の職員（`linkedBy`、`requestedBy`、`attendingPhysician`、`startedBy`、`triedBy`、`resolvedBy`、`changedBy`、`reconciledBy`、`viewedBy`） | `StaffId` | 職員が実在する | Access |
-| `submission_drug_item`（`prescriptionId`・`prescriptionVersionId`）・`manual_resolution`（`prescriptionVersions`・`diseaseVersions`） | Orders | Orders が範囲の外の間は確かめない（範囲の外の参照。14.2）。Orders を範囲に足したら、実在と、処方の患者・受付が送信の患者・受付と同じことを確かめる | Orders（#447 で足す口） |
+| `submission_drug_item`（`prescriptionId`・`prescriptionVersionId`）・`manual_resolution`（`prescriptionVersions`・`diseaseVersions`） | Orders | Orders が範囲の外の間は確かめない（範囲の外の参照。14.2）。Orders を範囲に足したら、実在と、処方の患者・受付が送信の患者・受付と同じことを確かめる | Orders（#447 で足す口）。#447 の形は 15.5 の (C) |
 | 受付の遷移 `cause = 'billing_submitted'` の `sourceId`（Reception が先に入れたもの） | 送信 | 書き出しの中の送信で、同じ受付のもの（`kind` は `visit_registration` か `medical_data`。`receipt_system` では最初の中途データの送信が受付を「会計待ち」にする。`MedicalDataOperations`）。範囲の外の参照から、確かめる参照に変える（14.6） | Reception（足す口）から読み、BillingLink が確かめる（`billing_link.status_source_mismatch`）。遷移の `changedBy` が送信の `requestedBy` と同じことも確かめる（`billing_link.status_changed_by_mismatch`。3.3節） |
 
 **(B) 通常の書き込みでアプリが確かめていて、DB の制約にない判断**（3.3節の (B) と同じ考え方。下は設計の時点の一覧で、実装で BillingLink の書き込みの口（`BillingOperations`、`MedicalDataOperations`、`CorrectionOperations`、`MappingOperations`、`ReceiptVisitOperations`、`ReconciliationOperations`、`BillingLinkSettingStore`）を1つずつ見て、足りない行を足し、確かめない行には理由を書く）
@@ -823,5 +826,299 @@ DB の制約（同じモジュールの中の複合の外部キー、一意の�
 
 1. **M2.5 の形の行を持つ DB を移す必要が出たとき**：14.2 の C を、関門の変更（DB の制約）として独立のレビューつきで設計する。本番の DB では起こらない見込み。
 2. **取り込み先が別のレセコン（試験用の ORCA など）につながっているとき**：復元の演習で、取り込み先を元と別のレセコンにつなぐと、台帳は「受理」なのに相手に受付がない。照合（BL-6）で「食い違い」に出るが、演習の取り込み先では会計連携を止めておく（接続の設定は DB の外。`BillingLinkOptions`）ことを、手順書（M4）に書く。
-3. **Orders の参照の確かめ**：#447 と BL-7 の後に入る方で、14.5 の Orders の行を確かめる形に変え、14.6 の `externalReferences` を外す。#447 の設計に、この節を指す1行を足す。
+3. **Orders の参照の確かめ**：#447 と BL-7 の後に入る方で、14.5 の Orders の行を確かめる形に変え、14.6 の `externalReferences` を外す。#447 の設計に、この節を指す1行を足す。→ 15.5 の (C) と 15.6 で決めた（処方は確かめる参照に変え、病名は範囲の外の参照のまま）。
 4. **書き出しの後に元で送った分**（HZ-305 と同じ）：手順書（M4）で、書き出しの前に送信を止める。持ち主が `zero` なら送る前の確かめが2つ目の守りになるが、`receipt_system` の中途データには同じ守りがない（中途データの鍵の一意の索引は取り込み先の台帳の中だけ）。照合で見つける。
+
+## 15. 処方を範囲に足す（#447。`prescriptions.md` 12節の P-5）
+
+#447 の着手前の設計。土台は ADR-0028（形と範囲。範囲はマイルストーンの区切りで版を上げて広げる）、ADR-0036（処方を Orders に置き、マスタを医療機関ごとの版で持つ）、ADR-0039（この節の判断。マスタを書き出さず、出典と版で参照する。新規）、`docs/specs/prescriptions.md`（5節のデータモデル、3.2 のマスタの版、6.4 の写す）。危険事象は HZ-301〜307（書き出し・取り込み）、この節で足した HZ-308（取り込みで処方が別の患者・受付・職員に結び付く）・HZ-309（取り込み先のマスタの中身の違い、確定した処方の値の書き換え）・HZ-310（同じ版のマスタがなく取り込めない）、HZ-113（別の患者の処方を写す）、HZ-116（マスタの版の中身が後から変わる）、HZ-115（下書きが残った診察終了の受付）。この節は、1〜14節の決まり（2.2 のIDを保つ、3.2 の書き方、3.3 の確かめ、5.4 の版の決まり、6.2 の1つのトランザクション、10節の失敗の扱い）をそのまま当て、処方とマスタの参照に固有のことだけを書く。
+
+範囲は処方の6つの表（`orders.prescription`・`prescription_content`・`prescription_line`・`prescription_line_timing_dose`・`prescription_draft`・`prescription_version`）。同じ Orders にある病名（#466。`orders.disease`・`disease_content`・`disease_content_modifier`・`disease_version`）は #447 の受入条件の外で、別のチケットで同じ形（この節の 15.3 のマスタの参照）で足す（15.10 の1）。それまでは目録の `excluded` に挙げる（15.6）。
+
+### 15.1 目的と利用場面
+
+| 場面 | 守ること |
+| --- | --- |
+| 引っ越し・復元の演習で、処方を入れていた医療機関を取り込む | 処方・下書き・確定した版が欠けずに移り、確定した版の中身（薬・量・単位・基準・用法・日数）の読み方が変わらない（HZ-116） |
+| 取り込み先で前回の処方を写す（REQ-403） | 写した元のつながり（`copied_from_version_id`）が保たれ、別の患者の版を指す処方が入らない（HZ-113） |
+| 取り込み先の医療機関に、元と同じ出典・版のマスタがない（取り込み先の ZERO が別の版のマスタしか持たない） | 何も書かずに止める。行の版を別の版に付け替えて入れない（付け替えると、確定した処方が医師の確定していない中身で読まれる） |
+| 下書きのまま書き出された処方 | 取り込み先でも同じ作成者の下書きとして続きを書ける。診察終了の受付に開いた下書きがある書き出しは入れない（HZ-115） |
+
+### 15.2 比べた案と選んだもの
+
+**マスタの扱い**（ADR-0039）
+
+マスタは医療機関ごとの表で（ADR-0036 の決定2）、版の ID（`master_release.id`）は読み込みのたびに振る UUID（`OrdersModule.LoadMasterAsync`）。取り込み先の医療機関は取り込みで作るので（6.2節の4）、取り込みの前にマスタを入れておく先がない。
+
+| 案 | 内容 | 評価 |
+| --- | --- | --- |
+| A（採用） | マスタの行は書き出さない。書き出すのは「どの版を持っていたか」の参照（種類・出典・版・公開日・中身の要約値・今の版かどうか）と、行ごとの版の出典・版の文字だけ。取り込みは、取り込み先の ZERO が持つマスタのファイル（15.3 の「マスタの目録」）から同じ種類・出典・版を探し、中身の要約値が同じことを確かめてから、作った医療機関へ所有者の接続で読み込む。なければ・違えば何も書かずに止める | 確定した処方の読み方は「同じ出典・版で同じ中身のマスタ」にしか結び付かない（要約値で確かめる。HZ-116）。書き出しのファイルがマスタの配り方の経路にならない（本物のマスタは利用の条件があり、患者のデータと一緒に持ち運ぶ形にしない）。マスタの中身を書き出しの側から入れないので、細工したファイルが同じ出典・版で違う中身のマスタを持ち込めない |
+| B | 行が指す版のマスタの行（薬・単位・用法）も書き出し、取り込みで入れる | 受入条件に反する。要約値もマスタの中身も同じ信頼できないファイルにあるので、同じ出典・版で中身を変えたマスタを細工で持ち込める（3.2 の「同じ出典・版で中身が違えば止める」を、書き出しの経路だけ破れる）。本物のマスタの再配布になる |
+| C | 版の ID をそのまま書き出し、運用者が取り込みの前に取り込み先の医療機関へマスタを読み込んでおく | 取り込み先に同じ医療機関があれば拒む（6.2節の3）ので、前もって入れる先がない。版の ID は読み込みのたびに違うので、前もって入れても ID が合わない |
+| D | A と同じく取り込み先で読み込むが、版の ID を書き出しの値のまま使う（行は版の ID で書く） | 付け替えがなくなるが、形の上で行の版が ID でしか分からず、公開の形として読めない（ID を版に引く表が書き出しにない）。M4 でマスタを医療機関に属さない共通の表に見直したとき（`prescriptions.md` 3.2 の B）、医療機関ごとの版の ID は意味を失う。出典と版の文字は、環境によらず同じ版を指す |
+
+版の ID は書き出しの形に入れないので、2.2節の「ID を保つ」の例外ではなく、4.1節の「作り直す」に当たる（取り込み先で読み込んだときに振る）。行の版は、取り込み先の医療機関の中で (種類, 出典, 版) から版の ID を引いて入れる。(種類, 出典, 版) は医療機関の中で一意（`UNIQUE (tenant_id, kind, source, version)`）なので、引き先は1つに決まる。
+
+**写した元が別の患者の版を指す行の拒み方**
+
+| 案 | 評価 |
+| --- | --- |
+| A（採用）取り込みのアプリの確かめ（`orders.copy_source_patient_mismatch`）と DB の複合の外部キー `fk_prescription_copied_from` の二重 | 3.3節の (A) の「患者の取り違えの経路を塞ぐ。必ず確かめる」に当たる。アプリの確かめは、どのファイルの何行目かを出して拒める（DB の拒否は制約の名前しか出ない）。外部キーは、アプリの確かめを外しても残る2つ目の守り（壊して確かめる。15.9） |
+| B DB の外部キーだけに任せる（3.3節の Records の `patientId` と同じ扱い） | 守りとしては足りるが、受入条件が名指しする危険（HZ-113）なので、拒んだ理由を規則の符号で出し、試験で照らせるようにする |
+
+**入れる順**：`prescription.copied_from_version_id` は別の処方の版を指し、版は処方を指す。外部キーは遅らせない（DEFERRABLE でない）ので、処方ごとに「処方 → 中身 → 行 → 時点ごとの量 → 確定した版 → 下書き」を入れ、処方の順は、写した元の処方が先に来るように並べる（写した元のつながりでの順序づけ。時刻の順に頼らない）。つながりに輪があれば拒む（`orders.copy_cycle`。通常の書き込みでは、写した元は写す前に確定しているので輪はできない）。行・時点ごとの量は、中身を下書き・版が指す前に入れる（指された中身に行を足すとトリガー `orders.prescription_content_sealed` が `ZR003` で拒む）。下書きの UPDATE は使わない（最後の状態の行をそのまま INSERT する）。
+
+### 15.3 モジュールと責任
+
+| 部品 | 受け持つこと |
+| --- | --- |
+| `Zero.Modules.Orders` | 項目の種類 `orders.*`（15.4）の書き出しと取り込み（`ITenantPortableSection` の実装。`OrdersPortability` など）。マスタの目録（`OrderMasterCatalog`。取り込み先の ZERO が持つマスタのファイルの一覧で、今はアセンブリに埋め込んだ `Masters/*.json`。(種類, 出典, 版) と要約値を返し、要約値は `LoadMasterAsync` と同じ正規化で計算する）。所有者の接続で、書き出しが参照する版を目録から読み込み、今の版を書き出しのとおりに設定する運用者の口（例：`OrdersModule.LoadImportedMastersAsync(owner, TenantId, references)`。今の `LoadMasterAsync` の、今の版を読み込んだファイルに切り替える動きは使わない）。15.5 の確かめ。BillingLink の取り込みが使う、処方の版の事実をまとめて返す公開の口（例：`IPortablePrescriptionCheck`。版ごとに処方・患者・受付と、行の番号ごとの薬のコード） |
+| `Zero.Modules.Reception` | `PortableEncounterFacts` に受付のいまの状態（`Status`）を足す（15.5 の「診察終了の受付に開いた下書き」の確かめ。取消かどうかは今の `Cancelled`） |
+| `Zero.Modules.Patients` | 今の `IPortablePatientCheck`（患者の実在、患者と基本情報の版の組と時点）をそのまま使う |
+| `Zero.Modules.Access` | 今の `IPortableStaffCheck`（職員の実在、時点の職種）をそのまま使う |
+| `Zero.Modules.BillingLink` | 14.5 の Orders の行を、確かめる形に変える（15.5 の (C)。14.10 の3） |
+| `Zero.Api`（運用者の手順） | 呼ぶ順に Orders を足す（`SectionOrder`：access → patients → reception → records → orders → billing_link → audit）。6.2節の4の後に、マスタの読み込み（15.7 の手順4b）を足す。目録の `scope`・`notExported`・`externalReferences` を直す（15.6） |
+
+**マスタの目録**（ADR-0039 の決定2）：目録は、Orders のアセンブリに埋め込んだ `Masters/*.json` だけにする。設定・環境変数・コマンドの引数で目録を足す口、試験のときだけ目録を差し替える口は作らない（同じ出典・版で中身の違うマスタを持ち込む道になる。`internal` の差し替え口も、`InternalsVisibleTo` で製品のアセンブリ `Zero.Api` から見えるので作らない）。外から足す形は 15.10 の3 で別に決める。一度埋め込んだ版のファイルは、中身を変えず、消さない（古い書き出しの取り込みが止まる。HZ-310）。
+
+**試験の場面のための架空の版**：今の埋め込みの医薬品・用法のマスタ（`2026.12.1` と `2026.12.2`）は、違いが薬の `claimCode` だけで、写すときの付け替え（`PrescriptionViews` の `SameDrug`・`SameUsage`）は `claimCode` を比べない。このままでは「古い版を指したまま写した行（`release-outdated`）」を作れない。#447 の実装の PR で、架空の版 `2026.12.3`（`zero-fictional-master-2026.12.3.json`）を埋め込みに足す。中身は `2026.12.2` を元に、(1) 薬を1つ名前を変え（付け替わらず `release-outdated` になる）、(2) 別の薬を1つ `available = false` にし（`master-entry-unavailable` と 15.5 の (B) の「指す版の中で使える」の細工に使う）、(3) 用法を1つ名前を変え、(4) 会計連携の試験の場面に要る薬を4つ足す（下）。ほかは変えない。
+
+- (1)(2) の薬は `ZX0001`〜`ZX0901` から、(3) の用法は `ZU0102`・`ZU0104`・`ZU0201` から選ぶ。会計連携の試験が使う用法 `ZU0101`・`ZU0103`・`ZU0900` と、(4) の薬は変えない。
+- (4) の薬は、今の `Issue430Base.SeedMastersAsync` が入れている4つと、符号・名前・読み・単位（符号・表示・基準・桁）・含量・経路・使えるか・請求用コードを1字も変えずに写す。`ZXT001`（架空薬A錠 250、請求用コード 990000011）、`ZXN001`（含量なし、990000029）、`ZXI001`（架空インスリン注。単位で小数0桁、990000037）、`ZXC001`（架空薬C錠。`claimCode` を書かない＝請求用コードなし）。請求用コードのない薬は `2026.12.1` にもあり、`LoadMasterAsync` は `claimCode` のない行を NULL で読み込む。
+- (4) の `ZXT001` は `ZX0001` と同じ名前になる。名前の一意の制約はなく、`2026.12.3` は開発の種まきに使わないので、画面の候補に同じ名前が2つ並ぶことはない。
+- 別の版のファイル（会計連携の試験だけのための版）にしない理由：会計連携の試験は、薬と用法を同じ版から今の版にして使う。`2026.12.3` に入れれば、埋め込みに足すファイルは1つで済み、15.9 の1の場面（`2026.12.2` → `2026.12.3`）とも重ならない。開発の種まき（`SeedDevelopmentMastersAsync`）が読み込む版は `2026.12.2` のまま変えない（画面の通しの試験・開発の DB に影響しない）。架空の値だけを使う（`prescriptions.md` 3.2、オーナー判断 #64）。
+
+呼ぶ順は 14.3 のとおり Records → Orders → BillingLink（Orders は Records が定める口を実装し、BillingLink は Orders の公開の口を使う。`ModuleStructureTests.AllowedReferences` の向きのまま）。
+
+### 15.4 表ごとの割り当てと項目の種類
+
+医療機関ID（`tenant_id`）は各行に書かない（2.2節）。4.2節の表に足す。
+
+| スキーマ.表 | 扱い | 理由・作り直しの規則 |
+| --- | --- | --- |
+| `orders.master_release` | 書き出さない。参照だけを `orders.master_reference` に書く | 版の ID と `loaded_at` は取り込み先で読み込んだときに決まる（作り直す）。中身はマスタの目録から読み込む（15.2） |
+| `orders.master_current` | 書き出さない。`orders.master_reference.current` に書く | 取り込み先で、書き出しで今の版だった版を今の版にする（取り込み先の目録に新しい版があっても切り替えない。切り替えると、写した行の「今の版でない」の印と確定の可否（`prescriptions.md` 6.3 の5）が元と変わる） |
+| `orders.drug`・`orders.drug_unit`・`orders.usage` | 書き出さない | マスタの行（受入条件）。取り込み先でマスタの目録から読み込む |
+| `orders.disease_master`・`orders.disease_modifier_master` | 書き出さない | 病名のマスタの行。版は `orders.master_reference`（`kind = 'disease'`）に書き、取り込み先で読み込む（病名のデータを範囲に足す前から、取り込み先で病名を入れられるように） |
+| `orders.prescription` | 書き出す | |
+| `orders.prescription_content` | 書き出す | 下書き・版から指されていない、途中の保存の中身も書き出す（保存の履歴） |
+| `orders.prescription_line` | 書き出す。`content_complete` は書かない。版の ID（`drug_release_id`・`usage_release_id`）は出典と版の文字で書く | `content_complete` は中身の `complete` を写した列で、取り込みで中身から入れる（複合の外部キーで一致を DB が確かめる）。版の ID は取り込み先で (種類, 出典, 版) から引く |
+| `orders.prescription_line_timing_dose` | 書き出す。`line_dose_mode`・`unit_decimals` は書かない | どちらも行の `dose_mode`・`dose_unit_decimals` を写した列で、取り込みで行から入れる（複合の外部キーで一致を DB が確かめる） |
+| `orders.prescription_draft` | 書き出す | 確定した後・破棄した後の下書きの行も書き出す |
+| `orders.prescription_version` | 書き出す。`content_complete` は書かない | CHECK で常に true |
+| `orders.disease`・`disease_content`・`disease_content_modifier`・`disease_version` | 範囲の外（15.10 の1） | 目録の `excluded` に挙げる |
+| `orders.__ef_migrations_history` | 書き出さない | 目録の `producer.migrations` に名前だけ書く |
+
+項目の種類（5.3節の表に足す。ファイルは `orders/<名前>.ndjson`）：
+
+| 項目の種類 | 項目（JSON の名前） | 並べ方 |
+| --- | --- | --- |
+| `orders.master_reference` | `kind`, `source`, `version`, `publishedOn`, `contentSha256`, `current` | `kind`, `source`, `version` |
+| `orders.prescription` | `id`, `patientId`, `encounterId`, `author`, `copiedFromVersionId`, `createdAt`, `createRequestId` | `id` |
+| `orders.prescription_content` | `id`, `prescriptionId`, `patientId`, `dispensing`, `complete`, `createdAt`, `createdBy` | `id` |
+| `orders.prescription_line` | `contentId`, `lineNo`, `drugMasterSource`, `drugMasterVersion`, `drugCode`, `drugName`, `doseMode`, `doseAmount`, `doseUnit`, `doseSubstance`, `doseUnitDecimals`, `dosePer`, `usageMasterSource`, `usageMasterVersion`, `usageCode`, `durationKind`, `durationValue`, `note` | `contentId`, `lineNo` |
+| `orders.prescription_line_timing_dose` | `contentId`, `lineNo`, `timing`, `amount` | `contentId`, `lineNo`, `timing` |
+| `orders.prescription_draft` | `prescriptionId`, `versionNumber`, `patientId`, `author`, `contentId`, `revision`, `lastDraftedAt`, `finalizedVersionId`, `discardedAt`, `discardedBy` | `prescriptionId`, `versionNumber` |
+| `orders.prescription_version` | `id`, `prescriptionId`, `patientId`, `versionNumber`, `supersedesVersionId`, `correctionReason`, `contentId`, `author`, `finalizedBy`, `finalizedAt`, `finalizedFromRevision`, `finalizeRequestId`, `patientDemographicsVersion`, `acknowledgedNoteLines` | `prescriptionId`, `versionNumber` |
+
+書き方（3.2節・14.4 に足す）：
+
+- 量（`doseAmount`・`amount`。`numeric(14,4)`）は、14.4 と同じく小数点以下4桁の10進の文字列（例：`"0.5000"`）。JSON の数で書かれた量は拒む（`value.invalid`）。取り込みは、量の専用の型（Orders の `Dose` の量と同じ範囲・桁）に読んでから入れる。単位の桁（`doseUnitDecimals`）を超える桁は DB の CHECK も拒む。
+- 行の版：`drugMasterSource`・`drugMasterVersion` は非 null。`usageMasterSource`・`usageMasterVersion` は、用法がまだない行（`usageCode` が null）では null、ある行では非 null（`ck_prescription_line_usage_set` と同じ「全部 null か全部ある」）。
+- `contentSha256` は小文字の16進64桁（`master_release.content_sha256` のまま）。`publishedOn` は `YYYY-MM-DD`。`current` は真偽値。
+- `acknowledgedNoteLines` は整数の配列（保存の順のまま。空は `[]`）。
+- 符号（`dispensing`・`doseMode`・`doseSubstance`・`dosePer`・`durationKind`・`timing`・`kind`）は DB の CHECK の値そのもの。
+
+### 15.5 取り込みで確かめること
+
+DB の制約が確かめることは DB に任せる（中身・下書き・版は処方の患者に、行は中身の `complete` に、単位は選んだ薬の使える単位と基準・桁に、時点ごとの量は `per_timing` の行と桁に、写した元は同じ患者の版に、複合の外部キーで縛ってある。`prescriptions.md` 5.3）。そのうえで、次を確かめる。反したら取り込み全体を取り消す（10節）。
+
+**(M) マスタの参照**（何かを書く前。`ValidateAsync`）
+
+| 確かめること | 規則の符号 |
+| --- | --- |
+| `orders.master_reference` の各行の (種類, 出典, 版) が、取り込み先のマスタの目録にある | `orders.master_release_unavailable` |
+| 目録の同じ (種類, 出典, 版) の要約値と公開日が、`contentSha256`・`publishedOn` と同じ | `orders.master_content_mismatch` |
+| 種類ごとに、その種類の行があれば `current = true` の行がちょうど1つ（通常の書き込みでは、版を読み込んだ種類には必ず今の版がある） | 2つ以上は `value.duplicate`、0は `orders.master_current_missing` |
+| 行の (出典, 版) が、`orders.master_reference` の同じ種類（薬は `drug`、用法は `usage`）の行にある | `reference.missing` |
+
+出力は、ほかの規則と同じく、ファイル・行の番号・項目・規則の符号だけにし、種類・出典・版の文字は出さない（8節の「値を出さない」。信頼できないファイルの文字列で、運用者の出力やログの行を偽れないように）。運用者は、行の番号で書き出しのファイルを開いて版を見る。
+
+**(A) モジュールをまたぐ参照の実在と組み合わせ**（3.3節の (A) に足す）
+
+| 項目の種類 | 参照 | 確かめること | 使う口（持ち主） | 規則の符号 |
+| --- | --- | --- | --- | --- |
+| `orders.prescription` | (`encounterId`, `patientId`) | 受付が実在し、**受付の患者が `patientId` と同じ**（通常の書き込みは、ロックした受付の患者と照らしてから書く。スキーマをまたぐ外部キーはない） | Reception（`IPortableEncounterCheck`） | 受付がない・別の医療機関の受付は `reference.missing`、患者が違えば `reference.patient_mismatch`（Records の取り込みと同じ符号） |
+| `orders.prescription_version` | (`patientId`, `patientDemographicsVersion`) | その患者の基本情報の版が実在し（**別の患者の版でない**）、その版の `recordedAt` が `finalizedAt` 以前 | Patients（`CheckDemographicsAsync`。記録の版と同じ） | 版がない・別の患者の版は `reference.missing`、時刻の前後は `orders.demographics_after_finalized`（Records の `records.demographics_after_finalized` と同じ確かめ） |
+| 各行の職員（`author`、`createdBy`、`finalizedBy`、`discardedBy`） | `StaffId` | 職員が実在する（書き出しにない UUID は拒む。8節の (l)） | Access | `reference.missing`（別の医療機関の職員も、見えないのでこれになる） |
+
+(A)(H)(B)(C) の確かめは、どれも手順5のトランザクションの中で、アプリの接続（行単位のセキュリティの内側）で引く。Orders の新しい口（`IPortablePrescriptionCheck` と Orders の中の参照の確かめ）も、版や受付の ID だけで引かず、取り込む医療機関の中でだけ引く。所有者の接続はマスタの読み込み（15.7 の 4b）だけに使う。別の医療機関 C の行を指す細工は、行が見えないので `reference.missing` などで拒まれる（8節の (a)・(m) と同じ守り。15.9 の4 の (p1)〜(p3)、口を直接呼ぶ試験と「壊して確かめる」で確かめる）。
+
+**(H) 写した元**（受入条件3。HZ-113）
+
+| 確かめること | 規則の符号 |
+| --- | --- |
+| `copiedFromVersionId` が null でなければ、書き出しの中の確定した版である | `reference.missing` |
+| その版の処方の `patientId` が、写した処方の `patientId` と同じ（DB の `fk_prescription_copied_from` と同じ守りを、行の番号つきで先に確かめる） | `orders.copy_source_patient_mismatch` |
+| その版の `finalizedAt` が、写した処方の `createdAt` 以前（どちらも DB の時計） | `orders.copy_source_finalized_after_copy` |
+| 写した元のつながりに輪がない（15.2 の入れる順） | `orders.copy_cycle` |
+
+**(B) 通常の書き込みでアプリが確かめていて、DB の制約にない判断**（3.3節の (B) の一覧に足す。下は設計の時点の一覧で、実装で Orders の書き込みの口（`PrescriptionsEndpoints`・`PrescriptionStore`・`PrescriptionInput`）を1つずつ見て、足りない行を足し、確かめない行には理由を書く）
+
+| 通常の書き込みの判断 | 取り込みで |
+| --- | --- |
+| 作成・保存・確定・破棄は、その時点で操作 `order.confirm`（医師だけ。設定で変えられない）を持つ職員 | 時点の職種で確かめる（`role.not_held_at_time`。処方は `createdAt`、中身は `createdAt`、版は `finalizedAt`、破棄は `discardedAt`） |
+| 保存・確定・破棄は下書きの作成者だけで、下書きは処方の作成者が作る。確定者は作成者（DB の CHECK は版の `finalized_by = author` だけ） | 確かめる（`orders.writer_not_author`）：下書きの `author`、中身の `createdBy`、版の `author`、下書きの `discardedBy` が、処方の `author` と同じ |
+| 確定した版は、下書きのその時の中身・`revision`・版の番号を写したもので、下書きはその版を指す | 確かめる（`orders.version_differs_from_draft`・`orders.version_without_draft`）：版を指す下書きがちょうど1つあり、下書きの `contentId`・`revision`・`versionNumber` が版の `contentId`・`finalizedFromRevision`・`versionNumber` と同じ |
+| 取り消した受付には処方を作れず、処方のある受付（破棄した下書きだけの処方も数える。`IEncounterRecordPresence`）は取り消せない | 確かめる（`orders.prescription_on_cancelled_encounter`） |
+| 記録の確定の後（受付が `examination_finished`・`awaiting_billing`）は処方を作れず、確定も破棄もしていない下書きがあれば記録を確定できない（`prescriptions.md` 3.3 の不変条件。順番の試験の I4） | 確かめる（`orders.open_draft_on_finished_encounter`）：いまの状態がこの2つの受付に、確定も破棄もしていない下書きがない（時点の状態ではなく、いまの状態の不変条件なので時計に頼らない）。実装で、この不変条件を破る正しい書き込みの経路が見つかったら、確かめを緩めずに architect に相談する |
+| 中身の `complete` は、行が1つ以上あり、すべての行に量と用法・日数があり、`per_timing` の行は用法の時点がすべて揃っているときだけ true（アプリが決める） | 確かめる（`orders.content_complete_mismatch`。true と false のどちらの食い違いも拒む） |
+| 時点ごとの量の時点は、行の用法の `timings` の中だけ | 確かめる（`orders.timing_not_in_usage`。用法は取り込み先に読み込んだマスタの行） |
+| 行の `drugName` は、選んだときの薬の名前の写し（マスタの版の行は変わらない） | 確かめる（`orders.drug_name_mismatch`。取り込み先に読み込んだ同じ版の薬の名前と同じ） |
+| 確定の `acknowledgedNoteLines` は、その中身の行の番号で、重なりがない（`prescriptions.md` 13節の22） | 確かめる（`orders.acknowledged_line_unknown`・`value.duplicate`） |
+| 確定できるのは、各行の薬・用法が確定の時点の今の版にあり使えるとき（`master-entry-unavailable`。`PrescriptionViews.DrugState`・`UsageState` は、行の版が今の版で、その行が `available` のときだけ通す） | 時刻によらない部分だけを確かめる（`orders.finalized_line_unavailable`）：確定した版の中身の各行の薬・用法が、**行の指す版の中で** `available = true`。版の行は書き換えられない（`ZR002`）ので、これは時刻によらない不変条件になる。時刻に頼る部分（確定の時点に、行の版が今の版だったか）は確かめない。今の版の切り替えの履歴を持たない（`master_current` はいまの値しかない）ので、確定の時点の今の版を決められない。行が指す版の行が取り込み先にあることは外部キーが確かめる |
+| 補足の量の検出に当たった行は、すべて確かめてから確定する（4.5） | 確かめない。検出の規則はコードの版で変わりうるので、取り込みの時点の規則で判定すると正しい版を拒みうる。確かめた行の番号が中身の行であることは上で確かめる |
+| 写す元は、写した時点の今の確定版だけ（`copy-source-not-current`） | 確かめない。今は版1しかなく取消もない（REQ-405 の前）ので、どの版も今の確定版。REQ-405 のチケットで、訂正・取消の行の日時から写した時点の今の版を決めて確かめるかを決める（15.10 の2） |
+| 時刻の前後：中身の `createdAt` は処方の `createdAt` 以後。版の `finalizedAt` は、処方と版の中身の `createdAt` 以後。破棄の `discardedAt` は下書きの `lastDraftedAt` 以後。写した処方の時刻と写した元の版は (H) で見る | 確かめる（`orders.time_out_of_order`。どれも DB の時計の値で、通常の書き込みでは必ず成り立つ）。実装で書き込みの口を1つずつ見るときに、ほかの時刻の前後があれば足す。DB の時計が動いている間に大きく戻ると（時刻合わせの大きな補正）、正しい処方でも前後が逆になり、取り込みが止まりうる。それでも拒む側にする：(1) 今ある時刻に頼る規則（`role.not_held_at_time`、`records.demographics_after_finalized`、(H) の `orders.copy_source_finalized_after_copy`）も同じ場面で止まり、この行だけを知らせにしても復元の道は開かない。(2) 仮想マシンのスナップショットからの戻しは、DB の中身も同じ時点に戻るので、前後の逆の行を作らない。(3) 前後の逆を知らせだけにすると、確定の前の中身を確定した版に見せる細工を通す。時計が戻る場面は HZ-310 の「まだ確かめていないこと」に書く |
+| 保存のたびに中身が1つ増え、`revision` が1つ増える | 確かめない。中身の件数と `revision` の関係を使う判断はなく、途中の中身は履歴として値で比べる（7.1節の (1)） |
+
+**(C) BillingLink の Orders の参照**（14.5 の (A) の Orders の行を置き換える。14.10 の3）
+
+| 項目の種類 | 参照 | 確かめること | 使う口 |
+| --- | --- | --- | --- |
+| `billing_link.submission_drug_item` | `prescriptionId`・`prescriptionVersionId`・`lineNo`・`drugCode` | 版が実在し、版の処方が `prescriptionId`。**処方の患者・受付が、送信の `patientId`・`encounterId` と同じ**。版の中身に `lineNo` の行があり、その薬のコードが `drugCode` と同じ | Orders（`IPortablePrescriptionCheck`）。規則の符号は、版が取り込む医療機関の中に見えない（書き出しにない版、別の医療機関の版）なら `reference.missing`、見えるが処方・患者・受付・行・薬のコードのどれかが違えば `billing_link.drug_item_prescription_mismatch` |
+| `billing_link.manual_resolution` | `prescriptionVersions` | 各版が実在し、版の処方の患者・受付が、行の `patientId`・`encounterId` と同じ | 同上（見えない版は `reference.missing`、見えるが患者・受付が違えば `billing_link.drug_item_prescription_mismatch`） |
+| `billing_link.submission_disease_item`、`manual_resolution.diseaseVersions` | 病名 | 病名が範囲の外の間は確かめない（範囲の外の参照のまま。15.6） | — |
+
+「見えない」と「見えるが違う」で符号を分けるのは、口が医療機関の分離を守っていることを、細工の試験の符号で確かめるため。符号が1つだと、口が別の医療機関の版を返してしまっても、患者・受付の照合で同じ符号になって拒まれ、分離が破れたことに試験が気づかない（15.9 の4(p3) と「壊して確かめる」）。`IPortablePrescriptionCheck` は、見えない版について何も返さない（「見えない」と「実在しない」を区別しない。別の医療機関の版があることを漏らさない）。BillingLink は、返らなかった版を `reference.missing` にする。
+
+送った明細のほかの項目（量・用法・換算）は、送った時点の `DoseRules` の結果の写しなので、版の行との一致までは確かめない（行と薬のコードまで）。
+
+形の版6以下の書き出し（Orders のファイルがない）を取り込むときは、(C) を確かめない（処方が0件として入り、明細の処方は範囲の外の参照のまま）。このとき、次の2つの知らせを出す（14.6 の古い版の知らせと同じ考え方。古い版の書き出しは唯一の写しかもしれず、拒むと復元の道がなくなる。HZ-307）。
+- いつも：規則の符号 `orders.not_in_export`（「処方・病名は書き出しにない」）。会計連携の参照がなくても出す。#421 の後の版6の書き出しは、処方を持っていた医療機関でも処方を含まない。送信のない医療機関を版6から復元すると、処方の履歴が黙って欠け、取り込み先で前回の処方を見られず、写す元の候補も空になる（HZ-305 と同じ害。HZ-310）。書き出しに処方があったかは版6の目録から分からないので、医療機関に処方があったかによらず出す。
+- 明細か「直した」の記録が処方を指していれば、さらに規則の符号 `billing_link.prescription_not_in_export` と件数。
+
+### 15.6 形の版と目録
+
+- 形の版を1つ上げて **7** にする（実装の時点の main の版が6のとき。先に別の変更が版を上げていれば、その次）。読める版の一覧に足す。`orders.*` の項目の種類は、この版から（`PortableItemType.SinceFormatVersion`）。古い版を名乗りながら `orders/` のファイルを持つ書き出しは、知らない項目の種類として拒む。古い版の書き出しは Orders を0件として読み、マスタも読み込まない（取り込み先の医療機関はマスタのない状態で始まる。処方を入れるには、開発の種まきか、M4 のマスタの読み込みのコマンドで読み込む）。
+- 目録：`scope.included` に `orders` を足す。`scope.excluded` に `{ "area": "orders_disease", "reason": "病名（Orders の病名の表）。別のチケットで足す" }` を足す。`scope.notExported` に `order_masters`（マスタの行。版の参照だけを書く）を足す。`producer.migrations` に `orders` を足す。
+- `externalReferences`：`billing_link.submission_drug_item` の `prescriptionId`・`prescriptionVersionId` と、`billing_link.manual_resolution` の `prescriptionVersions` の行を外す（範囲の中の参照になり、15.5 の (C) で確かめる）。病名の行（`submission_disease_item` の `diseaseId`・`diseaseVersionId`、`manual_resolution` の `diseaseVersions`）は残す。
+- 5.4節の版の履歴に版7を足す。
+- main に前からある問題（このチケットで直す）：今の目録の `scope.excluded`（`TenantPortabilityCommands`）は、処方・病名（Orders）を挙げていない。運用者が版6の目録を見ても、処方が範囲の外だと分からない（`externalReferences` に処方の行があるだけ）。版7で `included` に `orders` を入れれば今後は直るが、版6の書き出しには残る。その分は 15.5 の最後の `orders.not_in_export` の知らせで補う。
+
+### 15.7 取り込みの流れ（6.2節に足す）
+
+- 手順1〜3（何も書かない検証）の中で、Orders の `ValidateAsync` が 15.5 の (M) を確かめる。マスタの目録にない版・要約値の違う版があれば、医療機関を作る前に止まる（取り込み先に何も残らない）。
+- 手順4の後に **4b** を足す：移行用の利用者（所有者）の接続で、`orders.master_reference` の全部の版をマスタの目録から作った医療機関へ読み込み（要約値をもう一度確かめる）、`current = true` の版を種類ごとの今の版にする。マスタの表はアプリの接続では書けない（`zero_app` は SELECT だけ。`prescriptions.md` 5.1）ので、5 のトランザクションには入れられない。
+  - これは ADR-0028 の決定7（「取り込みは実行用の DB 利用者で、1つのトランザクションで行う」）の例外で、手順4の医療機関を作る操作と同じ扱いにする（所有者の接続で、作ったばかりの医療機関にだけ書き、失敗しても残る）。患者のデータは今までどおり5の1つのトランザクションで入れる。ADR-0039 にも書く。
+  - 4b は、ファイルごとに別のトランザクションで読み込む（今の `LoadMasterAsync` の形）。途中のファイルで失敗すると、それまでに読み込んだ版は残る。どちらにしても医療機関は無効のまま残り、データは入らない（下の失敗の扱い）。
+  - 今の `LoadMasterAsync` の、今の版を読み込んだファイルに切り替える動きは使わない（読み込む順で今の版が決まってしまう）。今の版は、全部を読み込んだ後に `current = true` の版に合わせる。
+- 手順5の Orders の取り込みは、(種類, 出典, 版) から取り込み先の版の ID を引き、15.2 の入れる順で入れ、15.5 の (A)(H)(B) を確かめる。
+- 5 のトランザクションが失敗したときは、10節のとおり医療機関は無効のまま残り、4b で読み込んだマスタの版も残る（版の行は所有者にも消せない。`ZR002`）。v1 のやり直しは、10節のとおり取り込み先の DB を作り直す（12節の2）。
+- 失敗の文言：今の取り込みは、失敗の出力に「データは0行です」と出す（`TenantPortabilityCommands`）。4b の後の失敗では、マスタの版の行が残るので事実と合わない。4b の後の失敗は「処方などのデータは0行です（読み込んだマスタの版は、無効の医療機関に残ります）」と出す。DB を作り直す案内は変えない。
+
+### 15.8 失敗したときの扱い（10節に足す）
+
+| 場面 | 扱い |
+| --- | --- |
+| マスタの目録に、書き出しが参照する版がない・中身の要約値が違う | 何も書かずに失敗（医療機関も作らない）。出力はファイル・行の番号・項目・規則の符号（種類・出典・版の文字は出さない。15.5 の (M)）。運用者は、取り込み先の ZERO を元と同じマスタを持つ版にするか、M4 のマスタの読み込みの口で足してからやり直す（15.10 の3） |
+| 4b のマスタの読み込みに失敗 | 医療機関は無効のまま残り、データは入らない（10節の「トランザクションの中で失敗」と同じ扱い）。今の `LoadMasterAsync` は `InvalidOperationException`（`master-version-content-changed` など）を投げるが、`ImportAsync` が捕まえるのは `PortableImportException` と `PostgresException` だけなので、4b の失敗は 4b の中で捕まえ、値を含まない文言（規則の符号 `orders.master_load_failed`）と「医療機関は無効のまま」を出して止める。途中まで読み込んだ版は残る（15.7） |
+| 15.5 の (A)(H)(B)(C) に反した | トランザクションを取り消して失敗。どのファイルの何行目の、どの項目が、どの規則に反したかまでを出し、値を出さない |
+| 古い版（版6以下）の書き出し | 拒まずに入れ、`orders.not_in_export` の知らせをいつも出す。会計連携の明細が処方を指せば、`billing_link.prescription_not_in_export` と件数も出す（15.5 の最後） |
+
+### 15.9 どう確かめるか
+
+**受入テスト（qa が先に書く。リスクA）**。名前は受入条件が分かるように付ける（例は案）。
+
+**元のマスタの用意**：書き出す元の医療機関のマスタは、マスタの目録のファイル（15.3 の埋め込みの `2026.12.2`・`2026.12.3`、病名の `2026.12.1`）を `OrdersModule.LoadMasterAsync` で読み込んで用意する。今の Orders の試験の補助（`OrdersTestBase.SeedMastersAsync`、`Issue430Base.SeedMastersAsync`）は、目録にない出典（`ZERO試験マスタ`）と偽の要約値でマスタを直接入れるので、これで作った元を書き出すと、正しい実装でも (M) の `orders.master_release_unavailable` で止まる。この節の試験では使わない（目録にないことで止まる試験の元として使うのはよい）。今の版の切り替えは、所有者の接続で `orders.master_current` を書き換える（`REQ402_9_switching_the_current_master_release_is_allowed_for_the_owner` と同じ形）。
+
+**今ある試験の元と期待（版7で）**：版7では、処方のある医療機関の書き出しに `orders.master_reference` が入る。今ある会計連携の書き出しの試験（`Issue433BillingLinkExportTests`・`Issue434ExportTests`）は、`Issue431Base.Ready431Async` → `Issue430Base.SeedMastersAsync` の目録にないマスタで処方を作るので、このままでは正しい実装でも (M) で止まる。次のとおり直す。試験だけ目録を差し替える口は作らない（15.3、ADR-0039 の決定2）。
+
+(i) 補助だけを変え、期待は変えないもの
+
+| 補助 | 変え方 |
+| --- | --- |
+| `Issue430Base.SeedMastersAsync` | 埋め込みの `2026.12.3` を `OrdersModule.LoadMasterAsync`（所有者の接続）で読み込み、(kind, 出典, 版) で版の ID を引いて、今と同じ `Masters(DrugRelease, UsageRelease)` を返す。薬・用法の符号と名前の定数（`DrugA`・`ClaimA`・`Tid` など）は変えない（15.3 の (4) で、同じ値を `2026.12.3` に写すため）。引数 `version` を渡す呼び出しはないので外す。書き出しをする試験だけでなく、#430〜#434・#467 のこの補助を使う全部の試験を同じ道にする（2つの道を残すと、後から書き出しを足した試験が、また目録にないマスタで落ちる）。書き出しをしない試験の期待は、この変更で変わらないはず。落ちたら、その試験が出典の文字（`ZERO試験マスタ`）か偽の要約値に頼っていたことになるので、期待を直さずに architect に相談する |
+| `Issue345FormatVersionTests.MakeVersion5`（`MakeVersion4`〜`1` はこれを呼ぶ） | 先に版7のものを除く：`orders/` のファイル、目録の `files` の行、`scope.included` の `orders`、`scope.excluded` の `orders_disease`、`scope.notExported` の `order_masters`、`producer.migrations` の `orders`。`externalReferences` は版6の形（処方の行あり）に戻す。版6に直す `MakeVersion6` を新しく作り（15.9 の5で使う）、`MakeVersion5` はこれを呼ぶ。古い版を名乗りながら `orders/` を持つ書き出しは拒まれる（15.6）ので、除かずに古い版にすると、今ある古い版の試験が正しい実装でも落ちる |
+| `TenantExportRoundTripTests` の `ExpectedKeys`・対象の表、`TenantExportTestBase` の `InScope` | 処方の6つの表と `orders/master_reference.ndjson` を足す（15.9 の1） |
+
+- 書き出しを取り込まない試験（#430〜#432 の送信など）は、上の補助の変更のほかは変えない。
+- Orders の試験の補助 `OrdersTestBase.SeedMastersAsync` と、病名の `Issue467Base` の目録にない病名マスタは変えない。どちらも書き出しをする試験から使われていない。書き出しをする試験から使うようになったら、同じように目録のファイルから読み込む形に変える。
+- `Issue433BillingLinkExportTests` の細工の試験（`BillingLink_Import_RefusesTamperedLedgersAndWritesNothing`）は、どの細工も今の規則の符号のまま拒まれる。(r)（送信の患者を変える）は来院の送信の行で、薬の明細を持たないので、15.5 の (C) に当たらない。実装の確かめの順で別の符号が先に出るようになったら、細工の期待を変えずに確かめの順を直す。
+
+(ii) 版7で正しく変わる期待（実装の PR で変える。期待の変更は関門 `gate-guard.sh` に当たるので、PR 本文にこの一覧を理由として書き、独立レビューを受ける）
+
+| 試験 | 今の期待 | 版7の期待 | 理由 |
+| --- | --- | --- | --- |
+| `TenantExportRoundTripTests.Export_WritesTheManifestAndOneFilePerItemTypeInTheCurrentFormatVersion` | `formatVersion` が 6。`included` に `orders` がない。`excluded` が `auth_history`・`care`・`settings` | 7。`included` に `orders`。`excluded` に `orders_disease` を足す。ファイルの一覧に処方とマスタの参照のファイル | 15.6 |
+| `TenantExportRoundTripTests.Export_ReferencesAreClosedWithinTheExport` | `externalReferences` に `billing_link.submission_drug_item` の `prescriptionVersionId` がある | ない（`prescriptionId`・`manual_resolution` の `prescriptionVersions` もない）。病名の行（`diseaseVersionId` など）はある | 15.6 の `externalReferences` |
+| `Issue434ExportTests.BL8_21_1_automation_rows_actor_kinds_system_transitions_and_new_setting_keys_survive_export_and_import` | `formatVersion` が 6 | 7 | 15.6 |
+| `Issue345FormatVersionTests.A_version_1_export_without_appointment_files_is_still_imported_with_no_appointments` | 書き出しの `formatVersion` が 6 | 7 | 15.6 |
+| `Issue433BillingLinkExportTests.BillingLink_Import_AcceptedVisitCannotBeSentAgainInTargetAndUnsettledOnesAreNotUnsent` | 送信の状態を、送った後に変わった印を除いて元と比べる。受理した受付の印に `prescriptions` が出て、中途データの削除が 409 `no-prescriptions-to-resend` | 処方が取り込み先にあるので、印も含めて元と比べる（病名の明細を持つ受付は、病名の部分だけ除く。病名は範囲の外のまま。HZ-306）。受理した受付の印に `prescriptions` が出ない。中途データの削除はこの試験では送らない（同じ試験が、模擬の相手が呼ばれないことを確かめている） | 処方が範囲に入る（15.1）。印の比べ方は強くなる |
+| （新しく足す）`BillingLink_Import_OldFormatWithoutPrescriptionsCannotDeleteAcceptedMedicalData` | — | 上の試験から外した期待を、版6の書き出し（`MakeVersion6`）の取り込みで確かめる：受理した受付の印に `prescriptions` が出て、中途データの削除が 409 `no-prescriptions-to-resend`、模擬の相手は呼ばれない | 処方が見えない取り込み先で、削除の後に送り直せない守り（#433）は、版6の書き出しの取り込みで今も要る。消さずに場面を移す |
+
+- 実装の PR で、ほかに版7で落ちる今の試験が見つかったら、期待を変える前に、この表に足す理由があるか（範囲が広がったことで正しく変わるか）を確かめ、PR 本文に書く。理由がなければ実装を直す。
+
+1. 往復（受入条件1）：`Orders_RoundTrip_AllPrescriptionItemTypesSurviveExportAndImport`。元の DB で、処方の6つの表がすべて1行以上あり、DB の CHECK の符号（院外・院内、`uniform`・`per_timing`、製剤量・成分量、1回量・1日量、日数・回数、4つの時点）がすべて1回以上出るデータを、通常の API で作る（7.3節の決まり。最初に符号がすべて出たことを確かめる）。量のない行（下書き）、用法のない行、破棄した下書き、確定も破棄もしていない下書き（診察中の受付）、写した処方（写した元のつながりの長さ2以上）、古い版のマスタを指したまま写した行、補足の量を確かめた行、小数の量（`0.5000`）を含める。古い版を指したまま写した行は、`2026.12.2` と `2026.12.3` を読み込み、今の版を `2026.12.2` にして、`2026.12.3` で名前を変えた薬の処方を確定し、今の版を `2026.12.3` に切り替えてから写して作る（行は `2026.12.2` を指したまま、印は `release-outdated`。作った後に、行の版と印がそうなったことを確かめる）。書き出して空の DB に取り込み、7.1節の (1) 行の比較、(2) 目録の網羅（処方の6つの表と列。書かない列は 15.4 のとおり）、(3) 書き出し直しのバイト一致を確かめる。行の比較では、版の ID を (種類, 出典, 版) に置き換えて比べ、マスタの版の行（`master_release` の `id`・`loaded_at` を除く列、`master_current`、`drug`・`drug_unit`・`usage` の中身）も元と同じことを確かめる。`TenantExportRoundTripTests` の対象の表に処方の6つの表を足す。
+2. マスタ（受入条件2）：
+   - `Orders_Export_WritesNoMasterRowsAndNamesEachLineMasterBySourceAndVersion`：書き出しに `drug`・`drug_unit`・`usage` の行がなく、行の版が出典と版の文字で、`orders.master_reference` に元の全部の版がある。
+   - `Orders_Import_StopsBeforeWritingWhenTheTargetHasNoMasterOfTheSameSourceAndVersion`：`master_reference` と行の版を、目録にない版の文字に書き換えた（件数とハッシュ値を書き直した）書き出しを、何も書かずに拒み、医療機関も作られない。規則の符号が `orders.master_release_unavailable` で、出力に版の文字が出ない。
+   - `Orders_Import_StopsBeforeWritingWhenTheMasterContentHashDiffers`：`contentSha256` を書き換えた書き出しを同じく拒む（`orders.master_content_mismatch`）。
+   - `Orders_Import_KeepsTheCurrentMasterReleaseOfTheSource`：2つの場合を確かめる。(i) 1 の元（`2026.12.2`・`2026.12.3` を読み込み、今の版は `2026.12.3`）を取り込むと、今の版は `2026.12.3` で、写した行の印（`release-outdated`）と確定の 409 `master-entry-unavailable` が元と同じ。(ii) 同じ元で今の版を `2026.12.2` に戻してから書き出すと、取り込み先の今の版は `2026.12.2`（目録に新しい `2026.12.3` があっても、読み込んだ順でも切り替わらない）。
+3. 写した元（受入条件3）：`Orders_Import_RejectsAPrescriptionCopiedFromAnotherPatientsVersion`：写した処方の `copiedFromVersionId` を、同じ医療機関の別の患者の確定した版にした書き出しを、何も書かずに拒み、規則の符号が `orders.copy_source_patient_mismatch`。あわせて、書き出しにない版を指す（`reference.missing`）、輪にした（`orders.copy_cycle`）書き出しも拒む。
+4. 細工した書き出しを拒む（8節の5に足す。件数とハッシュ値を書き直して目録の確かめを通した上で試す）。**決まり**：15.5 の (M)(A)(H)(B)(C) の規則の符号のそれぞれに、それで拒まれる細工を1つ以上置き、拒んだ理由の規則の符号（とファイル・行の番号）まで照らす。拒まれたことだけを見ると、DB の外部キーや別の規則が先に止めても通ってしまい、目当ての規則の確かめが抜けても気づかない（`docs/process/lessons.md` の「試験」。#274 の `Import_RejectsEachTamperForTheIntendedRule` と同じ形）。どれも、何も書かずに拒み、取り込み先の各表の行が増えず、医療機関は無効のまま（または作られない）。少なくとも次を置く（括弧は目当ての規則の符号）。
+   - (o1) 処方と子の行の `patientId` をそろえて別の患者にした（受付の患者と違う。DB の外部キーは通る形。`reference.patient_mismatch`）
+   - (o2) 版の `patientDemographicsVersion` を、その患者の版がない番号にした（記録の版と同じ (A) の基本情報の版の符号。`reference.missing`）
+   - (o3) 行の `drugName` を書き換えた（`orders.drug_name_mismatch`）
+   - (o4) `acknowledgedNoteLines` に中身にない行の番号を入れた（`orders.acknowledged_line_unknown`）と、同じ番号を2つ入れた（`value.duplicate`）
+   - (o5) 行のない中身の `complete` を true にした（`orders.content_complete_mismatch`。true の向き）
+   - (o6) 診察終了の受付の処方の下書きの `finalizedVersionId` を null にした（開いた下書き。`orders.open_draft_on_finished_encounter`）
+   - (o7) 取消の受付を指す処方（`orders.prescription_on_cancelled_encounter`）
+   - (o8) 版の `finalizedBy`・`author` と処方の `author` を、その時点で医師でない職員にした（`role.not_held_at_time`）
+   - (o9) 版の `contentId` を下書きの中身と違う同じ処方の中身にした（`orders.version_differs_from_draft`）
+   - (o10) 量を JSON の数で書いた（`value.invalid`）
+   - (o11) 会計連携の明細の `prescriptionVersionId` を、同じ医療機関の別の患者の処方の版にした（`billing_link.drug_item_prescription_mismatch`）
+   - (o12) 版の `author`・`finalizedBy` を、同じ医療機関の別の医師 Y（その時点で医師）にした。処方の作成者 X の処方を Y が確定した形（`orders.writer_not_author`。時点の職種の確かめは通る）。下書きの `discardedBy` を別の医師にした破棄も1つ
+   - (o13) 版を指す下書きを消した（`orders.version_without_draft`）
+   - (o14) 写した元の版の `finalizedAt` を、写した処方の `createdAt` より後にした（`orders.copy_source_finalized_after_copy`）
+   - (o15) `per_timing` の行に、用法の時点にない時点の量を足した（`orders.timing_not_in_usage`）
+   - (o16) 確定した版の行の薬を、`2026.12.3` で `available = false` の薬にした（行の版も `2026.12.3`、`drugName` もその版の名前にして、ほかの規則を通す形。`orders.finalized_line_unavailable`）
+   - (o17) 行がそろった中身の `complete` を false にした（`orders.content_complete_mismatch`。false の向き）
+   - (o18) マスタの参照：種類ごとの `current = true` を2つにした（`value.duplicate`）、全部 false にした（`orders.master_current_missing`）、行の版が `master_reference` にない（`reference.missing`）、`publishedOn` を書き換えた（`orders.master_content_mismatch`）
+   - (o19) 処方の `author` を、書き出しにない UUID の職員にした（`reference.missing`。8節の (l)）
+   - (o20) 版の `finalizedAt` を処方の `createdAt` より前にした、破棄の `discardedAt` を `lastDraftedAt` より前にした（`orders.time_out_of_order`）
+   - (o21) 版の `patientDemographicsVersion` を、その患者の基本情報の版のうち `finalizedAt` より後に記録した版にした（`orders.demographics_after_finalized`）
+   - 医療機関の分離（8節の5の (a)・(m) と同じく、別の医療機関 C の入った DB に、A の書き出しを細工して取り込む。C の処方・受付・患者・職員の ID は、C を作った後に読んで細工に使う）：
+     - (p1) 処方（と子の行）の (`encounterId`, `patientId`) を、C の受付・患者にした（`reference.missing`）
+     - (p2) 版の `author`・`finalizedBy` と処方の `author` を、C の医師にした（`reference.missing`）
+     - (p3) 会計連携の明細の `prescriptionId`・`prescriptionVersionId` と、「直した」の記録の `prescriptionVersions` を、C の処方の版にした（スキーマをまたぐ外部キーはないので、Orders の公開の口 `IPortablePrescriptionCheck` の確かめだけが止める。C の版は見えないので `reference.missing`。口が C の版を返してしまうと、患者・受付の照合で `billing_link.drug_item_prescription_mismatch` に変わって落ちる。明細と「直した」の記録は別々の細工にし、それぞれ符号と行の番号を照らす）
+
+     どれも拒み、規則の符号を照らし、C の行（処方・会計連携の台帳・マスタ）が変わらないことも確かめる。
+   - 口を直接呼ぶ（取り込みを通さずに、口そのものが分離を守ることを確かめる。後から別の呼び手がこの口を使っても関門で止まるように。ADR-0002 の、守りは行単位のセキュリティにあるという考え方）：`PortablePrescriptionCheck_ReturnsNothingForAnotherTenantsVersion`。医療機関 A と C に確定した処方を作り、A の医療機関の接続（アプリの接続で、A に限ったもの）で、A の版の ID と C の版の ID を一緒に渡して `IPortablePrescriptionCheck` を呼ぶ。A の版の事実だけが返り、C の版については何も返らない（処方・患者・受付・行の薬のコードのどれも返らない）ことを確かめる。A の版が返ることも見て、空を返すだけの実装では通らないようにする。
+5. 古い版：`Orders_Import_OldFormatReportsPrescriptionsNotInExport`：(i) 版6の書き出し（会計連携の明細なし）を取り込むと成功し、出力に `orders.not_in_export` が出る。(ii) 会計連携の明細を含む版6の書き出しでは、さらに `billing_link.prescription_not_in_export` と件数だけが出る。
+6. 分離（8節の1〜4に足す）：医療機関 B の処方とマスタの版の参照が A の書き出しに1つも出ないこと。C の入った DB に A を取り込んでも、C のマスタの版・今の版・処方が変わらないこと（同じ出典・版のマスタが C にもあっても、A の医療機関へ別の行として読み込まれる）。
+7. 埋め込みのマスタを変えない・消さない（15.3、ADR-0039 の決定2。HZ-310）：`OrderMasterCatalog_EmbeddedReleasesAreNeverChangedOrRemoved`。試験の中に、埋め込みの全部のファイルの (種類, 出典, 版, 要約値) の一覧を固定値で持ち、目録（`OrderMasterCatalog`）が返す一覧と比べる。既にある版の要約値が変わった・版がなくなったら落ちる。新しいファイルを足したときは、この一覧に行を足す（足すだけで、既にある行は変えない。既にある行を変えるのは関門に当たる期待の変更になる）。要約値は 15.10 の4のとおりファイルから計算するので、正規化を変えたときもこの試験が落ちて気づける。
+
+**実装の後に動かして確かめること（実装者・qa）**
+
+- 13.2節の手順に処方の場面を足す：開発用の DB で、画面から処方を作り、写し、確定し、下書きを1つ残してから書き出し、空の DB に取り込む。取り込み先で、受付の処方の一覧・確定した版の中身（量・基準・単位・用法・日数・出典と版）・写す元の候補が元と同じに見えること、残した下書きの続きを保存して確定できることを画面で確かめる。
+- 書き出した `orders/` のファイルを目で開き、量が4桁の文字列で、行の版が出典と版の文字で、マスタの行がないことを見る。
+- 壊して確かめる（8節の後半）：
+  - (H) のアプリの確かめを外す → 3 の試験は DB の外部キーで落ち続けるが、規則の符号の照らしで落ちる（2つ目の守りが効いていることも見る）。
+  - 処方の受付と患者の組の確かめを外し、実在だけを見る → 4(o1) が落ちる。
+  - `IPortablePrescriptionCheck` を行単位のセキュリティの外で引く（所有者の接続にする、または医療機関を限らずに版の ID だけで引く）→ 4(p3) が `reference.missing` でなく `billing_link.drug_item_prescription_mismatch` になって落ち、4 の `PortablePrescriptionCheck_ReturnsNothingForAnotherTenantsVersion` が C の版を返して落ちる。両方が落ちることを見る。主な防御（医療機関の分離）を新しい口で作るので、必ず行う。
+  - `orders.writer_not_author` の確かめを外す → 4(o12) が落ちる。
+  - マスタの要約値の確かめを外す → 2 の要約値の試験が落ちる。
+  - 今の版を書き出しのとおりにせず、目録の新しい版か最後に読み込んだ版にする → 2 の今の版の試験の (ii) が落ちる。
+  - PR 本文に壊した箇所と落ちた試験を書く。
+- 危険事象の一覧の HZ-308〜310（この設計メモの PR で足した）の「確かめている試験」に、作った試験の名前を書き入れ、「まだ確かめていないこと」から試験のできたものを消す（実装の PR で）。
+
+### 15.10 未決事項
+
+1. **病名を範囲に足す**：#466 の病名（`orders.disease` など）は、この節と同じ形（マスタは `orders.master_reference` の `kind = 'disease'` で参照し、病名の版の患者・受付を確かめる）で、別のチケットで足す（形の版をもう1つ上げる）。`diseases.md` の書き出しの行（「処方メモ 12節の P-5 と同じ形」）に沿う。足したら、15.6 の `excluded` の `orders_disease` と、病名の `externalReferences` を外す。
+2. **写した時点の今の確定版の確かめ**：REQ-405（訂正・取消）を作るチケットで、15.5 の (B) の「確かめない」の行を見直す。
+3. **マスタの目録を外から足す**：本物のマスタの読み込みのコマンド（OQ-09、M4 の前）を作るとき、取り込みのマスタの目録に、運用者が渡すマスタのファイルの置き場所（例：`--import-tenant <フォルダ> --masters <フォルダ>`）を足すかを、そのチケットで決める。そのときも、要約値の確かめ（15.5 の (M)）と、外から来るファイルの検証（`prescriptions.md` 13節の24）を通す。
+4. **要約値の計算の決まりと、ファイルから行への写し方**：要約値は `LoadMasterAsync` の正規化（JSON の直列化）で、マスタの**ファイル**から計算する。要約値が結び付けるのはファイルで、読み込んだ DB の行ではない。
+   - 正規化を変えると、同じファイルの要約値が変わり、古い書き出しの取り込みが `orders.master_content_mismatch` で止まる（止める側に倒れる）。
+   - ファイルから行への写し方を変えると（たとえば `claimCode` のように、読み込みのコードが新しい項目を読むようになる）、同じファイル（同じ要約値）からでも、元の DB と取り込み先で行の中身が違いうる。取り込みは要約値だけを照らすので、これは止まらない（HZ-309）。今の架空のマスタでは起きていない（`2026.12.1` には `claimCode` がなく、読み込みのコードもその後に変わっていない）。15.9 の1 の往復の試験は、同じコードの版の中でしか比べないので、これを見つけない。
+   - どちらかを変えるときは、その変更のチケットで、古い正規化・写し方も残すか、要約値に写し方の版を含めるか、形の版を上げるかを決める。
