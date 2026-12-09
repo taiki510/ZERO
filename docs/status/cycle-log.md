@@ -858,3 +858,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 812周 | 2026-12-09 | ヘッドレス（scripts/pm-cycle.sh） | qa-432（成功、PR #481。verify は Pending の試験で落ちるが想定内）を読み ack。#481 に code・security・clinical のレビューと、developer-432（opus、3h、#481 の上に実装、段3・H1/H2）を起動 | idle前の確かめ：#481 は CIのバックエンドが Pending で失敗（想定内）、レビュー待ち。#144 は下書きで触らない | |
 | 813周 | 2026-12-09 | ヘッドレス（scripts/pm-cycle.sh） | code-reviewer-481（要修正・必須4件、ack）を読み developer-432 に tell。security・clinical・developer は動作中（keep：起動直後、2分／持ち時間、確かめ・実装を進めている） | idle前の確かめ：#481 は単独で取り込まない。#144 は下書きで触らない |
 | 814周 | 2026-12-09 | ヘッドレス（scripts/pm-cycle.sh） | clinical-safety-reviewer-481（要修正・必須2件、ack）を読み developer-432 に tell。security・developer は動作中（keep：試験を流して確認中／指摘を読み実装中、持ち時間の1割） | idle前の確かめ：#481 は単独で取り込まない、security 待ち。#144 は下書きで触らない | |
+| 815周 | 2026-12-09 | ヘッドレス（scripts/pm-cycle.sh） | security-reviewer-481（要修正・必須1件、ack）を読み developer-432 に tell（3者の必須指摘がそろった）。developer-432 は keep（実装中、4分／180分） | idle前の確かめ：#481 は単独で取り込まず実装PRに含める、レビュー再起動は実装後。#144 は下書きで触らない | |
