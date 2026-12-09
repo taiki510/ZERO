@@ -773,8 +773,17 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：v1 の書き出しは会計連携の台帳（`billing_link.*`）を含まない（`tenant-export.md` 4.2節）。取り込み先では、会計連携へ送った受付の状態（会計待ち）と遷移の `sourceId` は残るが、送信の台帳がないので、M3 で再送や照合を作ると、取り込み先で同じ受付をもう一度送る、または送ったはずのものを未送信と見なす。
 - 害：レセコンに同じ会計が二重に入る、または送り漏れて請求が欠ける（患者への請求の誤り）。
 - 対策：v1 では範囲の外の参照として目録の `externalReferences` に挙げる（`Export_WritesTheManifestAndOneFilePerItemTypeInFormatVersion1`・`Export_ReferencesAreClosedWithinTheExport` が確かめる）。M3 の区切りで、会計連携の台帳を範囲に最初に足す（`tenant-export.md` 9節、ROADMAP の M3）。ADR-0035（#423）の後は、台帳に加えて受付の結び付け（`billing_link.visit_link`）・医師と診療科の対応表・レセコンの受付の持ち主の設定も範囲に入れる（`billing-link-m3.md` 9節の BL-7）。結び付けがないと、取り込み先で同じ受付をもう一度送る・別のレセコンの受付に結び付け直す。
-- 確かめている試験：目録の範囲外の参照の試験だけ（上）。
-- まだ確かめていないこと：すべて（M3 で台帳を範囲に足すとき、二重に送らないこと・送り漏れないことの試験を置く）。
+- 作った対策（#433、BL-7）：形の版4で、会計連携の台帳（送信・試行・結果・受付の結び付け・医師と診療科の対応表・持ち主の設定・照合・閲覧の記録など15の項目の種類）を書き出しの範囲に入れ、1つのトランザクションで取り込む（`tenant-export.md` 14節）。取り込みは、送信の患者・受付の食い違い、結び付けの出どころ・診療科・欠け（受理の結果があるのに結び付けがない）、遷移 `billing_submitted` の `sourceId` と逆向きの欠け、対応表の付け替えの鎖、試行の番号、設定の変更、照合の件数、時点の職種を確かめ、1つでも反すれば何も入れない。M2.5 の形の送信の行は、書き出しで何も書き出さずに拒む（取り込みでも拒む）。医師・診療科の付け替えが同じ職員・同じ診療科の前の行を指すことを DB の外部キーで縛った（移行 `MappingReplacesSameOwner`）。処方（Orders）が範囲の外の間、取り込み先では送った後に変わった印が「変わった」に出るので、ZERO に送り直す処方がない受付では中途データの削除を送らない（409 `no-prescriptions-to-resend`。`tenant-export.md` 14.2 の (b)）。
+- 確かめている試験（`tests/Zero.Api.Tests/BillingLink/Issue433BillingLinkExportTests.cs`）：
+  - 往復：`BillingLink_RoundTrip_AllItemTypesAndCodesSurviveExportAndImport`（全部の表と状態・原因の符号の行を作り、書き出し→取り込みで行が元と同じ。書き出し直すとファイルがバイトで一致）。
+  - 二重に送らない・未送信と見なさない：`BillingLink_Import_AcceptedVisitCannotBeSentAgainInTargetAndUnsettledOnesAreNotUnsent`（取り込み先で受理・不明・送信中の受付を送ると 409 `already-submitted` で相手は呼ばれない。送信中は期限の後に「不明」になり照会を受ける。状態の本文が元と同じ。処方の見えない受付の削除は 409）・`BillingLink_Import_LinkedEncounterCannotBeLinkedAgainAndTheSameKeysCannotBeSentAgainInTarget`（取り込んだ行に結び付けと送信の一意の索引が効く）・`BillingLink_Import_ReceiptSystemOwnerIsKept`（持ち主 `receipt_system` が既定に戻らない）。
+  - M2.5 の形：`BillingLink_Export_RefusesATenantWithALegacySubmissionAndWritesNothing`・`BillingLink_Import_RejectsALegacySubmissionRowAndImportsNothing`。
+  - 細工：`BillingLink_Import_RefusesTamperedLedgersAndWritesNothing`（19の場合。患者・診療日・診療科の食い違い、結び付けの出どころと欠け、鎖、遷移の `sourceId` と欠け、設定、seq、時点の職種、試行の番号、照合の件数、患者の対応の重なり）。
+  - 古い版・分離：`BillingLink_Import_OldFormatWithBillingSubmittedReportsTheEncounters`・`BillingLink_Export_ContainsNoLedgerRowOfOtherTenantAndImportDoesNotTouchOtherTenants`。
+  - 壊して確かめた（#433 の PR）：`visit_link_missing`・`status_transition_missing` の確かめ、書き出しの拒み、削除の止め方を外すと、それぞれ上の試験が落ちる。
+- まだ確かめていないこと：
+  - 書き出しの後に元の環境で送った分は、取り込み先にない（HZ-305 と同じ形）。持ち主が `zero` なら送る前の確かめ（billing-link-m3.md 6.1）が止めるが、それは模擬の相手でしか確かめていない。手順書（M4）で、書き出しの前に送信を止める。
+  - 処方・病名（Orders）が範囲に入るまで（#447）、取り込み先では送った後に変わった印が実際と違って「変わった」に出る。
 
 ### HZ-307 受付の取消で決定どおりに残した予約の食い違いのために、医療機関の書き出しを取り込めない（復元・移行ができない）
 
@@ -901,3 +910,4 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-08：#423（ADR-0035、`docs/specs/billing-link-m3.md`）で、レセコンの受付の持ち主・受付の結び付け・照会の内容の比べを決め、HZ-106・107・111・306 の対策に M3 の置き場を書き足した。HZ-107 の【未対応・#275 の確かめ】を、決めた対策を指す形に直した（Refs #423）。PR #435 の臨床安全のレビュー（必須1・2、推奨4）を受けて、HZ-107 に `zero` の送る前の確かめ（会計済み・保険組合せ違いの受付で16 にならない経路）と止まらない残りを、HZ-108 にレセコンの受付から作る・結び付ける入口と識別情報の照らし合わせを足し、まだない試験を「予定」と書き分けた。PR #435 の臨床安全の再レビュー（必須1、推奨1・2）を受けて、HZ-107 に1つの受付に送信と結び付けを並べない止め方と、同じ来院のレセコンの受付から別の受付を作る入口の止め方（送る前の確かめで数えない結び付けを `owner = 'zero'` に絞る）と、置く予定の試験を足した。
 - 2026-12-08：#417 の実装（順2）の PR で、HZ-207・208・209・211 の「確かめている試験」に試験の名前を書き入れ、HZ-208 に戻す位置をずらす変異の確かめを書いた。
 - 2026-12-08：#422 の実装（訂正・取消・下書きの破棄・書き直し・版の閲覧。`docs/specs/record-corrections.md`、ADR-0037）の PR で、HZ-103・104・105・108・111 に対策と試験を書き入れ、設計メモ 11節の事象を HZ-117〜124 として足した。画面と通し試験の分は、画面の作業で書き入れる。
+- 2026-12-09：#433（BL-7）の実装で、HZ-306 に作った対策と確かめている試験を書き入れ、「まだ確かめていないこと」を直した。

@@ -9,6 +9,7 @@ using Zero.Kernel.Portability;
 using Zero.Kernel.Tenancy;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
+using Zero.Modules.BillingLink;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
 using Zero.Modules.Records;
@@ -26,10 +27,12 @@ internal static class TenantPortabilityCommands
 {
     public const int FormatVersion = PortableFolderReader.CurrentVersion;
 
-    /// <summary>呼ぶ順（ADR-0023 の依存の向き。監査の記録庫は最後）。Tenancy は目録に書く。</summary>
-    private static readonly string[] SectionOrder = ["access", "patients", "reception", "records", "audit"];
+    /// <summary>
+    /// 呼ぶ順（ADR-0023 の依存の向き。監査の記録庫は最後）。Tenancy は目録に書く。会計連携は Reception・Records を参照するので、その後（tenant-export.md 14.3）。
+    /// </summary>
+    private static readonly string[] SectionOrder = ["access", "patients", "reception", "records", "billing_link", "audit"];
 
-    private static readonly string[] MigrationSchemas = ["tenancy", "access", "patients", "reception", "records", "audit"];
+    private static readonly string[] MigrationSchemas = ["tenancy", "access", "patients", "reception", "records", "billing_link", "audit"];
 
     // ---- 書き出し（6.1節） ----
 
@@ -103,6 +106,13 @@ internal static class TenantPortabilityCommands
             }
 
             Directory.Move(temporary, destination);
+        }
+        catch (PortableExportRefusedException ex)
+        {
+            // 作れないはずの行がある（tenant-export.md 14.2・14.8）。何も書き出さず、監査に書き出しを残さない。出力は規則の符号と件数だけ。
+            TryDelete(temporary);
+            await output.WriteLineAsync(ex.Message + "（何も書き出していません）");
+            return 1;
         }
         catch
         {
@@ -252,6 +262,7 @@ internal static class TenantPortabilityCommands
         services.AddPatientsPortability();
         services.AddReceptionPortability();
         services.AddRecordsPortability();
+        services.AddBillingLinkPortability();
         services.AddAuditPortability();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
@@ -292,19 +303,18 @@ internal static class TenantPortabilityCommands
             {
                 ["included"] = new JsonArray([.. sections.Select(s => (JsonNode?)JsonValue.Create(s.Section))]),
                 ["excluded"] = new JsonArray(
-                    new JsonObject { ["area"] = "billing_link", ["reason"] = "v1 の範囲外（会計連携の台帳。M3 の区切りで足す）" },
-                    new JsonObject { ["area"] = "settings", ["reason"] = "v1 の範囲外（医療機関の設定。M4 で足す）" },
+                    new JsonObject { ["area"] = "settings", ["reason"] = "Access の権限・認証の設定（M4 で足す。会計連携の設定は billing_link に含む）" },
                     new JsonObject { ["area"] = "auth_history", ["reason"] = "v1 の範囲外（認証と認可の出来事の履歴。M4 で決める）" },
                     new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" }),
                 ["notExported"] = new JsonArray("credentials", "sessions", "transient_state"),
             },
-            ["externalReferences"] = new JsonArray(new JsonObject
-            {
-                ["itemType"] = "reception.encounter_status_change",
-                ["field"] = "sourceId",
-                ["when"] = "cause = billing_submitted",
-                ["target"] = "billing_link.submission",
-            }),
+            // 範囲の外の参照（tenant-export.md 14.6）。受付の遷移 billing_submitted の sourceId は会計連携を範囲に足して範囲の中の参照になった（14.5 で確かめる）。
+            // Orders が範囲の外の間は、会計連携の行が指す処方・病名の版を挙げる（#447 で確かめる参照に変える）。
+            ["externalReferences"] = new JsonArray(
+                new JsonObject { ["itemType"] = "billing_link.submission_drug_item", ["field"] = "prescriptionId", ["target"] = "orders.prescription" },
+                new JsonObject { ["itemType"] = "billing_link.submission_drug_item", ["field"] = "prescriptionVersionId", ["target"] = "orders.prescription_version" },
+                new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "prescriptionVersions", ["target"] = "orders.prescription_version" },
+                new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "diseaseVersions", ["target"] = "orders.disease_version" }),
         };
         foreach (var (name, value) in writer.ManifestEntries)
         {

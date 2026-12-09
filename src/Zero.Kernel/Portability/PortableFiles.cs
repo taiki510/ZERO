@@ -250,11 +250,12 @@ public sealed class PortableFolderReader : IPortableReader
     /// <summary>
     /// 書き出しが書く今の形の版（5.4節）。2：予約の表を足した（#345、docs/specs/appointments.md 5.3節）。
     /// 3：受付に予約への結び付き appointmentId を足した（#368、appointments.md 5.3節）。
+    /// 4：会計連携の台帳（billing_link/*.ndjson）を足した（#433、tenant-export.md 14節）。
     /// </summary>
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -493,7 +494,9 @@ public static class PortableSql
     {
         ArgumentNullException.ThrowIfNull(unitOfWork);
         ArgumentNullException.ThrowIfNull(tenantContext);
-        // CA2100 抑制の理由：sql の呼び出し元は各モジュールの書き出し・取り込みの固定の文字列だけ（grep で確認）。外からの入力は入らない。値は @tenant などのパラメータで渡す。
+        // CA2100 抑制の理由：sql の呼び出し元は各モジュールの書き出し・取り込みの固定の文字列だけ（grep で確認）。例外は1つで、会計連携の書き出しの
+        // CountLegacySubmissionsAsync は、DB のカタログから読んだ CHECK 制約の式を補間して渡す。式は DB の所有者が移行で付けた定義で、外からの入力ではない
+        // （書き換えられる者はすでに DB の所有者）。どちらも外からの入力は入らない。値は @tenant などのパラメータで渡す。
 #pragma warning disable CA2100
         var command = new Npgsql.NpgsqlCommand(sql, (Npgsql.NpgsqlConnection)unitOfWork.Connection, (Npgsql.NpgsqlTransaction)unitOfWork.Transaction);
 #pragma warning restore CA2100

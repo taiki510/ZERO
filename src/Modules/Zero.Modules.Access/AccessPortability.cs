@@ -47,6 +47,12 @@ public interface IPortableStaffCheck
 {
     /// <summary>使われ方ごとの結果（同じ順）。</summary>
     Task<IReadOnlyList<PortableStaffCheckResult>> CheckAsync(IReadOnlyList<PortableStaffUse> uses, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 利用者の職員（利用者IDで書かれた行の書き手を、職員の時点の職種で確かめるため。例：会計連携の設定の変更の記録の changed_by。tenant-export.md 14.5節）。
+    /// いまの医療機関に職員のいない利用者は結果に含めない。
+    /// </summary>
+    Task<IReadOnlyDictionary<UserId, StaffId>> StaffOfUsersAsync(IReadOnlyCollection<UserId> users, CancellationToken cancellationToken);
 }
 
 /// <summary>取り込みの各部分が使う、職員の確かめの補助。</summary>
@@ -139,6 +145,22 @@ internal sealed class PortableStaffCheck(IUnitOfWork unitOfWork) : IPortableStaf
 
             return u.Operation is null || StaffRoleTimeline.Allows(roles, u.Operation) ? PortableStaffCheckResult.Ok : PortableStaffCheckResult.RoleNotHeld;
         }).ToList();
+    }
+
+    public async Task<IReadOnlyDictionary<UserId, StaffId>> StaffOfUsersAsync(IReadOnlyCollection<UserId> users, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(users);
+        var result = new Dictionary<UserId, StaffId>();
+        await using var command = new NpgsqlCommand("SELECT user_id, id FROM access.staff WHERE user_id = ANY (@users)",
+            (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("users", users.Select(u => u.Value).Distinct().ToArray());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result[new UserId(reader.GetGuid(0))] = new StaffId(reader.GetGuid(1));
+        }
+
+        return result;
     }
 
     /// <summary>いまの医療機関の職員と職種の変更の履歴を読む（行単位のセキュリティの内側。別の医療機関の職員は見えない）。</summary>

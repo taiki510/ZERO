@@ -42,7 +42,7 @@ public abstract class ReceptionTestBase : PatientsTestBase
     /// 会計連携の医師・診療科の対応表（#427）に、準備の医師（D0001）と内科・糖尿病内科（符号は ZERO と同じ 01・03）を入れる（来院の送信は対応がないと 409）。
     /// 試験の準備：所有者の接続で、対応の記録といまの対応を入れる（API の確かめは #427 の受入試験が持つ）。
     /// </summary>
-    protected async Task LinkReceiptCodesForBillingAsync(Setup setup)
+    protected async Task LinkReceiptCodesForBillingAsync(Setup setup, Guid? linkedBy = null)
     {
         ArgumentNullException.ThrowIfNull(setup);
         await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
@@ -63,7 +63,7 @@ public abstract class ReceptionTestBase : PatientsTestBase
             """, connection);
         command.Parameters.AddWithValue("t", setup.Tenant.Id);
         command.Parameters.AddWithValue("s", setup.PhysicianStaff.StaffId);
-        command.Parameters.AddWithValue("by", setup.ClerkStaffId);
+        command.Parameters.AddWithValue("by", linkedBy ?? setup.ClerkStaffId); // 書き出し・取り込みの試験は、対応表の権限を持つ管理者にする（#433。取り込みが時点の権限を確かめる）
         command.Parameters.AddWithValue("internal", setup.Internal);
         command.Parameters.AddWithValue("diabetes", setup.Diabetes);
         await command.ExecuteNonQueryAsync(Ct);

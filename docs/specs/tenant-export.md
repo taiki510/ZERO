@@ -178,7 +178,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | Reception | 受付を作ったのは、その時点で操作 `appointment.manage` を持つ職員。担当医は医師の職種の職員（`IsActivePhysicianAsync`） | どちらも時点の職種で確かめる（`role.not_held_at_time`）。担当医は医師だけの操作 `record.physician.write` を持つことで確かめる |
 | Reception | 診療日は、受け付けた時刻の Asia/Tokyo の日付（同じトランザクションの `now()`） | 確かめる（`reception.service_date_mismatch`） |
 | Reception | 状態の遷移は、番号が1から欠けずに続き、決まった遷移（受付→診察中→診察終了→会計待ち、受付・診察中→診察終了、受付・診察中→取消）だけで、前の遷移の「後」が次の「前」 | 確かめる（`reception.status_sequence_broken`・`reception.transition_not_allowed`）。遷移のない受付は、いまの状態を作り直せないので拒む（`reception.status_history_missing`） |
-| Reception | 遷移を行ったのは、診察の開始・記録の確定なら医師、受付・取消なら `appointment.manage` を持つ職員 | 時点の職種で確かめる。会計連携へ送った遷移は、会計連携が v1 の範囲外なので職員の実在だけを確かめる（会計連携を範囲に足した版からは、`sourceId` の送信を会計連携の側で確かめる。14.5） |
+| Reception | 遷移を行ったのは、診察の開始・記録の確定なら医師、受付・取消なら `appointment.manage` を持つ職員 | 時点の職種で確かめる。会計連携へ送った遷移は、Reception の取り込みでは職員の実在だけを確かめ、会計連携の取り込みが、`sourceId` が同じ受付の送信を指すこと（`billing_link.status_source_mismatch`）と、`changedBy` がその送信の `requestedBy` と同じこと（`billing_link.status_changed_by_mismatch`）を確かめる。`requestedBy` は時点の `billing.operate` を確かめてあるので、遷移の書き手の権限もこれで確かめたことになる。通常の書き込みでは、送信と遷移を同じトランザクションで同じ職員が書く（visit-flow.md 6.5。14.5） |
 | Reception | 同じ日・同じ診療科の取り消されていない受付があれば、2件目は理由が要る | 確かめない。取り消しの時点と作成の時点の前後で決まる判断で、遷移の履歴の日時と DB の時計の精度に頼ることになり、誤って正しい受付を拒みうる。2件目の理由の有無は値として比べる（7.1節の (1)） |
 | Reception | 同一人物の疑いの印のある患者は、確かめてから受け付ける（`identityLinkAcknowledged`） | 確かめない。受付の時点の印の有無は印と外した記録の日時から決まるが、確かめの操作は画面の手順で、取り違えの経路ではないため。値は比べる |
 | Reception | 使っている（有効の）診療科だけを選べる | 確かめない。診療科の有効・無効は履歴がなく、いまの値しかないため |
@@ -363,7 +363,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 次のどれかがあれば、何も書かずに拒む：知らない項目、足りない項目、知らない項目の種類のファイル、目録にないファイル、目録にあってないファイル、件数かハッシュ値の不一致。
 - マイルストーンの区切りで範囲を足すとき（9節）は、版を上げ、`scope` と5.3節の表を直す。
 - 版の履歴：版1（#274）。版2（#345）：予約の2つの項目の種類 `reception.appointment`（`reception/appointment.ndjson`）・`reception.appointment_event`（`reception/appointment_event.ndjson`。`startTime` は Asia/Tokyo の `HH:mm`）を足し、`reception.appointment_state` は最大の番号の出来事から作り直す（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2]`。版1の書き出しには予約のファイルがないので、取り込みでは0件として読む（項目の種類ごとに足した版を持つ。`PortableItemType.SinceFormatVersion`）。版1を名乗りながら予約のファイルを持つ書き出しは、知らない項目の種類として拒む。版3（#368）：受付（`reception/encounter.ndjson`）に予約への結び付き `appointmentId`（NULL 可）を足した（`docs/specs/appointments.md` 5.3節）。読める版は `[1, 2, 3]`。版1・2の受付の行には `appointmentId` がないので、取り込みでは null（予約なしの受付）として読む（項目ごとに足した版を持つ。`PortableItemType.FieldsSinceFormatVersion`）。版1・2を名乗りながら受付の行に `appointmentId` を持つ書き出しは、知らない項目として拒む。
-- 次の版（#433、BL-7）：会計連携の台帳（`billing_link/*.ndjson`）を足す。版の番号は実装の時点の main の版に1を足したもの（#447 が先に入れば、その次）。中身と古い版の読み方は 14.6。実装の PR で、ここに版の番号を書き入れる。
+- 版4（#433、BL-7）：会計連携の台帳（`billing_link/*.ndjson`。15の項目の種類）を足した。読める版は `[1, 2, 3, 4]`。版1〜3の書き出しには会計連携のファイルがないので、取り込みでは0件として読み、遷移 `billing_submitted` のある受付を知らせ `billing_link.submitted_without_ledger` で出す。中身と古い版の読み方は 14.6。
 
 ## 6. 書き出しと取り込みの流れ
 
@@ -655,7 +655,14 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 | B BL-7 を #447 の後に回す | 受入条件に Orders の依存はなく、待たせる理由が弱い |
 | C 明細の Orders への参照を書き出さない | 送った処方と ZERO の処方の版を結べなくなり、送った後に変わった印（billing-link-m3.md 12.3）の比べが取り込み先でできない |
 
-取り込み先で Orders の行がない間、送った後に変わった印は「変わった」の側に出る（送った版が見えないため）。黙って「変わっていない」にはならないので、安全の側に倒れる。
+取り込み先で Orders の行がない間、送った後に変わった印は「変わった」の側に出る（送った版が見えないため）。これを安全の根拠にはしない（#483 のレビュー）。印を見た医事職員が中途データを削除すると、送り直しは処方がないので `medical-data-empty` で止まり、レセコンの中途データだけが消えるからである。
+
+| 案 | 評価 |
+| --- | --- |
+| (a) 演習の取り込み先では会計連携を止める | 取り込み先が演習か引っ越しかを ZERO は区別できず、止める・戻す仕組み（設定か運用者の口）が新しく要る。引っ越しの先では照会・照合も止まる |
+| (b)（採用。#433）ZERO に送り直す処方がない受付では、中途データの削除を送らない（409 `no-prescriptions-to-resend`。billing-link-m3.md 12.4） | 処方が見えない取り込み先でも、処方を全部やめた受付でも、レセコンの中途データを消してから送り直せない状態に入らない。処方を全部やめた受付は、レセコンで直接直して「レセコンで直した」を記録する（今もある道）。照会・照合・来院の送信は止めない |
+
+Orders を範囲に足したら（#447）、取り込み先でも送った版が見えるので、印の食い違いはなくなる。(b) の止め方はそのまま残す（処方を全部やめた受付の扱いとして意味がある）。
 
 ### 14.3 モジュールと責任
 
@@ -734,7 +741,7 @@ DB の制約（同じモジュールの中の複合の外部キー、一意の�
 | `receipt_visit_list_view` | `patientFilterId` | NULL でなければ患者が実在する | Patients |
 | 各行の職員（`linkedBy`、`requestedBy`、`attendingPhysician`、`startedBy`、`triedBy`、`resolvedBy`、`changedBy`、`reconciledBy`、`viewedBy`） | `StaffId` | 職員が実在する | Access |
 | `submission_drug_item`（`prescriptionId`・`prescriptionVersionId`）・`manual_resolution`（`prescriptionVersions`・`diseaseVersions`） | Orders | Orders が範囲の外の間は確かめない（範囲の外の参照。14.2）。Orders を範囲に足したら、実在と、処方の患者・受付が送信の患者・受付と同じことを確かめる | Orders（#447 で足す口） |
-| 受付の遷移 `cause = 'billing_submitted'` の `sourceId`（Reception が先に入れたもの） | 送信 | 書き出しの中の送信で、同じ受付のもの（`kind` は `visit_registration` か `medical_data`。`receipt_system` では最初の中途データの送信が受付を「会計待ち」にする。`MedicalDataOperations`）。範囲の外の参照から、確かめる参照に変える（14.6） | Reception（足す口）から読み、BillingLink が確かめる（`billing_link.status_source_mismatch`） |
+| 受付の遷移 `cause = 'billing_submitted'` の `sourceId`（Reception が先に入れたもの） | 送信 | 書き出しの中の送信で、同じ受付のもの（`kind` は `visit_registration` か `medical_data`。`receipt_system` では最初の中途データの送信が受付を「会計待ち」にする。`MedicalDataOperations`）。範囲の外の参照から、確かめる参照に変える（14.6） | Reception（足す口）から読み、BillingLink が確かめる（`billing_link.status_source_mismatch`）。遷移の `changedBy` が送信の `requestedBy` と同じことも確かめる（`billing_link.status_changed_by_mismatch`。3.3節） |
 
 **(B) 通常の書き込みでアプリが確かめていて、DB の制約にない判断**（3.3節の (B) と同じ考え方。下は設計の時点の一覧で、実装で BillingLink の書き込みの口（`BillingOperations`、`MedicalDataOperations`、`CorrectionOperations`、`MappingOperations`、`ReceiptVisitOperations`、`ReconciliationOperations`、`BillingLinkSettingStore`）を1つずつ見て、足りない行を足し、確かめない行には理由を書く）
 
@@ -753,6 +760,10 @@ DB の制約（同じモジュールの中の複合の外部キー、一意の�
 | 試行の結果の時刻と試行の開始の前後 | 確かめない。開始は `clock_timestamp()`、結果は `now()` で、時計の差の扱いが 3.3節の後の段落と同じ問題になる |
 
 日時の時計の注意（3.3節の後の段落）はそのまま当てる。会計連携の行の日時は、設定の変更（アプリの時計）を除いて DB の時計で書かれる。
+
+実装（#433）で足した確かめ：逆向きの組（`owner = zero` の来院の送信がある受付には、遷移 `billing_submitted` がある。`billing_link.status_transition_missing`）。来院を送れるのは診察終了の受付だけで、送信と遷移は1つのトランザクションで書き、会計待ちから戻る遷移はないので、通常の書き込みでは必ずそろう。
+
+書き出しで、元の DB だけで判定できる規則（`visit_link_missing` など）を同じ符号で確かめるか（#483 のレビュー）：確かめない（#433）。書き出しが拒むのは、取り込みで入れられず、元の DB でも直せない M2.5 の形の行だけにする。ほかの規則は、通常の書き込みで反する行ができず（同じトランザクションで書く）、もし反していれば取り込み（演習を含む）が同じ符号で拒むので、書き出しの段で重ねても知る時点が少し早まるだけで、確かめの写しが2か所になる。
 
 ### 14.6 形の版と目録
 
