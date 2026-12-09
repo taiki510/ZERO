@@ -43,6 +43,7 @@
 | [0035](0035-receipt-visit-ownership-and-send-trigger.md) | レセコンの受付の持ち主を医療機関ごとの設定（`zero`・`receipt_system`）で1つに決め、ZERO の受付とは BillingLink の結び付けで対応させる。照会で見つけた受付は医師・診療科・受付時刻を比べてから受理と読み、違えば「相違」 | 提案 | #423（設計メモ `docs/specs/billing-link-m3.md`。#275 の結果） |
 | [0036](0036-orders-module-masters-and-record-finalize-link.md) | 処方を指示のモジュール（Orders）に置き、医薬品・用法のマスタを医療機関ごとの版で持ち（アプリは読むだけ）、処方の下書きが残る受付の記録の確定を止める | 提案 | #421（設計メモ `docs/specs/prescriptions.md`） |
 | [0037](0037-record-voiding-discard-and-encounter-after-voiding.md) | 記録の取消・下書きの破棄を追記だけの表に持ち、記録がすべて取消された受付は状態を変えずに印を出し、取り消せるようにする | 提案 | #422（設計メモ `docs/specs/record-corrections.md`） |
+| [0038](0038-background-jobs-in-process-per-tenant.md) | 背景の処理は同じプロセスの中で、医療機関ごとに作業の単位を分けて動かし、職員の操作と同じ手順・同じロックの順を通す。自動の操作の主体は台帳に種類で残す | 提案 | #434（設計メモ `docs/specs/billing-automation.md`） |
 
 ## 書き方
 
