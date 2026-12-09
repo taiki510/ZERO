@@ -16,18 +16,59 @@ public static class ReceptionPortability
     {
         services.AddScoped<ITenantPortableSection, ReceptionPortableSection>();
         services.AddScoped<IPortableEncounterCheck, PortableEncounterCheck>();
+        services.AddScoped<IPortableDepartmentCheck, PortableDepartmentCheck>();
         return services;
     }
 }
 
-/// <summary>取り込みで記録が確かめる、受付の事実（tenant-export.md 3.3節の (A)(B)）。</summary>
-public sealed record PortableEncounterFacts(PatientId Patient, DateOnly ServiceDate, bool Cancelled);
+/// <summary>
+/// 取り込みで他のモジュールが確かめる、受付の事実（tenant-export.md 3.3節の (A)(B)）。担当医と診療科は、会計連携の送信の行が受付から写した値と
+/// 同じかを確かめるために足した（14.5節の (A)。#433）。
+/// </summary>
+public sealed record PortableEncounterFacts(PatientId Patient, DateOnly ServiceDate, bool Cancelled, StaffId AttendingPhysician, DepartmentId Department);
+
+/// <summary>
+/// 取り込んだ受付の遷移のうち、会計連携へ送った遷移（cause = billing_submitted）。<paramref name="Submission"/> は遷移の sourceId で、その送信の ID を指す（14.5節の (A)）。
+/// 送信の ID の型は会計連携のモジュールにあるので、素の Guid で渡す（<see cref="IEncounterProgress.BillingSubmittedAsync"/> の submissionId と同じ例外。#244 の設計メモ 4.2）。
+/// </summary>
+public sealed record PortableBillingSubmittedTransition(EncounterId Encounter, int Sequence, Guid? Submission);
 
 /// <summary>取り込みの中で、他のモジュールの行の受付を確かめる公開の口（ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
 public interface IPortableEncounterCheck
 {
     /// <summary>いまの医療機関の受付の事実。見えない受付（存在しない・別の医療機関）は結果に含めない。</summary>
     Task<IReadOnlyDictionary<EncounterId, PortableEncounterFacts>> GetAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// いまの医療機関の受付の遷移のうち、会計連携へ送った遷移（cause = billing_submitted）のすべて（受付・番号の順）。Reception の取り込みが入れた行を、
+    /// 会計連携の取り込みが確かめるために読む（tenant-export.md 14.5節の (A)）。
+    /// </summary>
+    Task<IReadOnlyList<PortableBillingSubmittedTransition>> GetBillingSubmittedTransitionsAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>取り込みの中で、他のモジュールの行の診療科を確かめる公開の口（tenant-export.md 14.5節の (A)、ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
+public interface IPortableDepartmentCheck
+{
+    /// <summary>いまの医療機関にない診療科（行単位のセキュリティにより、別の医療機関の診療科も「ない」）。</summary>
+    Task<IReadOnlySet<DepartmentId>> FindMissingAsync(IReadOnlyCollection<DepartmentId> departments, CancellationToken cancellationToken);
+}
+
+internal sealed class PortableDepartmentCheck(IUnitOfWork unitOfWork, ITenantContext tenantContext) : IPortableDepartmentCheck
+{
+    public async Task<IReadOnlySet<DepartmentId>> FindMissingAsync(IReadOnlyCollection<DepartmentId> departments, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(departments);
+        var found = new HashSet<Guid>();
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, "SELECT id FROM reception.department WHERE id = ANY (@ids)");
+        command.Parameters.AddWithValue("ids", departments.Select(d => d.Value).Distinct().ToArray());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            found.Add(reader.GetGuid(0));
+        }
+
+        return departments.Where(d => !found.Contains(d.Value)).ToHashSet();
+    }
 }
 
 internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantContext tenantContext) : IPortableEncounterCheck
@@ -37,7 +78,7 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
         ArgumentNullException.ThrowIfNull(encounters);
         var result = new Dictionary<EncounterId, PortableEncounterFacts>();
         await using var command = PortableSql.Command(unitOfWork, tenantContext, """
-            SELECT e.id, e.patient_id, e.service_date, s.status FROM reception.encounter e
+            SELECT e.id, e.patient_id, e.service_date, s.status, e.attending_physician, e.department_id FROM reception.encounter e
             JOIN reception.encounter_state s ON s.tenant_id = e.tenant_id AND s.encounter_id = e.id
             WHERE e.id = ANY (@ids)
             """);
@@ -46,7 +87,25 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
         while (await reader.ReadAsync(cancellationToken))
         {
             result[new EncounterId(reader.GetGuid(0))] = new PortableEncounterFacts(
-                new PatientId(reader.GetGuid(1)), reader.GetFieldValue<DateOnly>(2), reader.GetString(3) == EncounterStatusCodes.Cancelled);
+                new PatientId(reader.GetGuid(1)), reader.GetFieldValue<DateOnly>(2), reader.GetString(3) == EncounterStatusCodes.Cancelled,
+                new StaffId(reader.GetGuid(4)), new DepartmentId(reader.GetGuid(5)));
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyList<PortableBillingSubmittedTransition>> GetBillingSubmittedTransitionsAsync(CancellationToken cancellationToken)
+    {
+        var result = new List<PortableBillingSubmittedTransition>();
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, """
+            SELECT encounter_id, sequence, source_id FROM reception.encounter_status_change
+            WHERE tenant_id = @tenant AND cause = @cause ORDER BY encounter_id, sequence
+            """);
+        command.Parameters.AddWithValue("cause", Causes.BillingSubmitted);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(new PortableBillingSubmittedTransition(new EncounterId(reader.GetGuid(0)), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetGuid(2)));
         }
 
         return result;
@@ -105,6 +164,11 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
         (EncounterStatusCodes.ExaminationFinished, EncounterStatusCodes.AwaitingBilling, Causes.BillingSubmitted),
         (EncounterStatusCodes.Accepted, EncounterStatusCodes.Cancelled, Causes.Cancelled),
         (EncounterStatusCodes.InExamination, EncounterStatusCodes.Cancelled, Causes.Cancelled),
+
+        // 記録を取り消した後の受付の取消（record-corrections.md、EncounterCancellation.CancelCoreAsync）と、レセコンの受付の取消の口（#431。会計待ちの受付を取り消す）。
+        // #433 で会計連携の取消の送信を往復させて見つけた（一覧に無く、取消のある医療機関を取り込めなかった）。
+        (EncounterStatusCodes.ExaminationFinished, EncounterStatusCodes.Cancelled, Causes.Cancelled),
+        (EncounterStatusCodes.AwaitingBilling, EncounterStatusCodes.Cancelled, Causes.Cancelled),
     ];
 
     public string Section => "reception";
@@ -214,7 +278,7 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
                 {
                     Causes.ExaminationStarted or Causes.RecordFinalized => Operation.PhysicianRecordWrite,
                     Causes.Accepted or Causes.Cancelled => Operation.AppointmentManage,
-                    _ => null, // 会計連携へ送った遷移：会計連携は v1 の範囲外（4.2節）。職員の実在だけを確かめる
+                    _ => null, // 会計連携へ送った遷移：職員の実在だけを確かめる。送った職員の権限と、sourceId が同じ受付の送信を指すことは会計連携の取り込みが確かめる（14.5節）
                 };
                 staffUses.Add((row, "changedBy", new PortableStaffUse(row.Id<StaffId>("changedBy"), new DateTimeOffset(at, TimeSpan.Zero), operation)));
                 previous = to;

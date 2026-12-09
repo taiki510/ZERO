@@ -15,9 +15,28 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
 
     private const string EncounterFile = "reception/encounter.ndjson";
 
+    /// <summary>
+    /// 今の書き出しを、版3の形（会計連携の台帳のファイルと目録の行がない。#433 より前）に直す。版1・版2の試験は、版3から作る
+    /// （版4の会計連携のファイルを残したまま古い版を名乗ると、知らない項目の種類として先に拒まれ、確かめたいことに届かないため）。
+    /// </summary>
+    internal static void MakeVersion3(string folder)
+    {
+        foreach (var path in BillingLinkExportCatalog.Keys.Keys)
+            File.Delete(Path.Combine(folder, path));
+        Directory.Delete(Path.Combine(folder, "billing_link"));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 3;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => ((string?)f!["path"])!.StartsWith("billing_link/", StringComparison.Ordinal)).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>今の書き出しを、版2の形（受付の行に appointmentId がない。#368 より前）に直す。</summary>
     private static void MakeVersion2(string folder)
     {
+        MakeVersion3(folder);
         Rewrite(folder, EncounterFile, rows =>
         {
             foreach (var row in rows)
@@ -55,7 +74,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(3, (int?)ManifestOf(folder)["formatVersion"]);
+        Assert.Equal(4, (int?)ManifestOf(folder)["formatVersion"]);
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();
@@ -108,6 +127,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         // 版2の受付には appointmentId がない。版2を名乗りながら受付の行に appointmentId を持つ書き出しは、知らない項目として拒む。
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var old = Clone(await ExportOkAsync(s.Tenant));
+        MakeVersion3(old);
         RewriteManifest(old, m => m["formatVersion"] = 2);
         var target = await NewTargetAsync();
 

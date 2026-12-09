@@ -15,7 +15,7 @@ namespace Zero.Api.Tests.TenantExport;
 public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 {
     // 5.3節の「項目の種類」ごとの項目（JSON の名前）。設計メモの表を試験のデータとして書き写したもの（実装の定数は読まない）。
-    private static readonly Dictionary<string, string[]> ExpectedKeys = new()
+    private static readonly Dictionary<string, string[]> ExpectedKeys = WithBillingLink(new()
     {
         ["access/user.ndjson"] = ["id", "loginId", "displayName", "createdAt"],
         ["access/staff.ndjson"] = ["id", "userId", "roles", "createdAt"],
@@ -41,7 +41,14 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ["records/record_draft_discard.ndjson"] = ["recordId", "versionNumber", "attemptNumber", "patientId", "author", "reason", "discardedBy", "discardedAt"],
         ["audit/audit_entry.ndjson"] = ["chainKind", "chainSeq", "entryId", "occurredAt", "actorKind", "actorUserId", "action", "outcome", "patientId", "targetType", "targetId", "purpose", "accessReason", "clientAddress", "correlationId", "formatVersion", "prevHash", "entryHash"],
         ["audit/chain_checkpoint.ndjson"] = ["chainKind", "chainSeq", "entryHash", "createdAt", "formatVersion"],
-    };
+    });
+
+    /// <summary>会計連携の項目の種類（#433、tenant-export.md 14.4）を足す。表は <see cref="BillingLinkExportCatalog"/> に1つだけ置く。</summary>
+    private static Dictionary<string, string[]> WithBillingLink(Dictionary<string, string[]> keys)
+    {
+        foreach (var (path, fields) in BillingLinkExportCatalog.Keys) keys.Add(path, fields);
+        return keys;
+    }
 
 
     // ---- 場面（7.3節） ----
@@ -83,7 +90,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(3, (int?)manifest["formatVersion"]); // 予約の表（#345）と受付の appointmentId（#368）を足して版を上げた（appointments.md 5.3、tenant-export.md 5.4）
+        Assert.Equal(4, (int?)manifest["formatVersion"]); // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）を足して版を上げた（tenant-export.md 5.4・14.6）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);
@@ -91,10 +98,10 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         Assert.Equal(s.Tenant.DisplayName, (string?)manifest["tenant"]!["displayName"]);
         Assert.NotNull(manifest["producer"]);
         var included = manifest["scope"]!["included"]!.AsArray().Select(x => (string?)x).Order().ToArray();
-        Assert.Equal(["access", "audit", "patients", "reception", "records"], included);
+        Assert.Equal(["access", "audit", "billing_link", "patients", "reception", "records"], included); // 会計連携は #433 で範囲に足した（14.6）
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(x => (string?)x!["area"]).Order().ToArray();
-        Assert.Equal(["auth_history", "billing_link", "care", "settings"], excluded);
-        Assert.NotNull(manifest["externalReferences"]); // 会計連携を指す参照は、範囲外の参照として目録に挙げる（4.2節）
+        Assert.Equal(["auth_history", "care", "settings"], excluded);
+        Assert.NotNull(manifest["externalReferences"]); // 範囲の外（Orders）を指す参照は、目録に挙げる（14.6）
 
         // 全部の項目の種類が、1つのファイルになっている。件数が0でも空のファイルを置く
         var listed = manifest["files"]!.AsArray().Select(f => (string)f!["path"]!).Order(StringComparer.Ordinal).ToArray();
@@ -272,6 +279,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         var a = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(a.Tenant);
 
+        Assert.Contains(RowsOf(folder, "reception/encounter_status_change.ndjson"), r => (string?)r["cause"] == "billing_submitted"); // 下の sourceId の確かめが空振りしない
         AssertReferencesClosed(folder);
     }
 
@@ -336,9 +344,19 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
             Assert.Contains($"{(string)v["patientId"]!}/{(long)v["patientDemographicsVersion"]!}", demographics); // 別の患者の版でない
         }
 
-        // 範囲外の参照は、目録に挙げてある
+        // 会計連携へ送った遷移の sourceId は、#433 で範囲の中の参照になった（tenant-export.md 14.6）：書き出しの中の、同じ受付の送信を指す
+        var submissions = RowsOf(folder, "billing_link/submission.ndjson").ToDictionary(r => (string)r["id"]!, r => (string)r["encounterId"]!);
+        // （送った受付のない書き出しもある。分離の試験の乱数の操作列など。往復の試験は、送った遷移があることを呼ぶ側で確かめる）
+        var sent = RowsOf(folder, "reception/encounter_status_change.ndjson").Where(r => (string?)r["cause"] == "billing_submitted").ToList();
+        foreach (var row in sent)
+        {
+            Assert.True(submissions.TryGetValue((string)row["sourceId"]!, out var encounter) && encounter == (string)row["encounterId"]!, "billing_submitted の sourceId が、書き出しの中の同じ受付の送信を指していない");
+        }
+
+        // 範囲の外の参照（Orders が範囲の外の間の、処方・病名の版）は、目録に挙げてある。遷移の sourceId はもう挙げない
         var manifest = ManifestOf(folder);
-        Assert.Contains(manifest["externalReferences"]!.AsArray(), r => (string?)r!["itemType"] == "reception.encounter_status_change" && (string?)r["field"] == "sourceId");
+        Assert.DoesNotContain(manifest["externalReferences"]!.AsArray(), r => (string?)r!["itemType"] == "reception.encounter_status_change");
+        Assert.Contains(manifest["externalReferences"]!.AsArray(), r => (string?)r!["itemType"] == "billing_link.submission_drug_item" && (string?)r["field"] == "prescriptionVersionId");
     }
 
     // ---- 書き出さないもの（4節。13.1節） ----
