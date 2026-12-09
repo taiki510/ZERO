@@ -19,6 +19,7 @@ namespace Zero.Modules.Orders;
 
 /// <summary>
 /// 指示のモジュール（docs/specs/prescriptions.md、ADR-0036）。処方の下書き・中身・確定した版、写す、破棄と、医薬品・用法のマスタの版、量の型と変換の規則を持つ。
+/// 医師が確定する病名（docs/specs/diseases.md 3.1節、#466）も持つ。病名の表は処方の表を参照しない（参照するのはマスタの表だけ）。
 /// 後に検査・処置の指示（REQ-410〜414）を同じ形で足す。訂正・取消（REQ-405）、処方箋（REQ-511）、会計連携への送信（BL-4）は後のチケット。
 /// </summary>
 public static class OrdersModule
@@ -39,7 +40,10 @@ public static class OrdersModule
     /// 追記だけの表（zero_app に UPDATE・DELETE・TRUNCATE・TRIGGER を与えない）。起動時の確かめ（Zero.Api の DatabaseRoleGuard の条件7）が確かめる（5.1節）。
     /// </summary>
     public static readonly IReadOnlyList<string> AppendOnlyTables =
-        ["orders.prescription", "orders.prescription_content", "orders.prescription_line", "orders.prescription_line_timing_dose", "orders.prescription_version"];
+    [
+        "orders.prescription", "orders.prescription_content", "orders.prescription_line", "orders.prescription_line_timing_dose", "orders.prescription_version",
+        "orders.disease", "orders.disease_content", "orders.disease_content_modifier", "orders.disease_version", // 病名（#466、docs/specs/diseases.md 5.1節）
+    ];
 
     /// <summary>Kernel の作業の単位の接続を使う。AddRecordsModule の後に呼ぶ。受付の取消の口（処方がある）と、記録の確定の口（処方の下書きがある）も登録する。</summary>
     public static IServiceCollection AddOrdersModule(this IServiceCollection services)
@@ -52,6 +56,10 @@ public static class OrdersModule
         services.AddScoped<IEncounterOpenOrderDrafts>(sp => sp.GetRequiredService<PrescriptionStore>());
         services.AddScoped<IEncounterPrescriptionFacts>(sp => sp.GetRequiredService<PrescriptionStore>());
         services.AddScoped<IEncounterPrescriptionContents>(sp => sp.GetRequiredService<PrescriptionStore>());
+        // 病名（#466、docs/specs/diseases.md）：受付の取消の口（その受付で確定した病名の版がある。6.5節）と、会計連携の公開の読み（4.3節）。
+        services.AddScoped<DiseaseStore>();
+        services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<DiseaseStore>());
+        services.AddScoped<IEncounterDiseasesForBilling>(sp => sp.GetRequiredService<DiseaseStore>());
         return services;
     }
 
@@ -59,6 +67,7 @@ public static class OrdersModule
     public static IEndpointRouteBuilder MapOrdersEndpoints(this IEndpointRouteBuilder api)
     {
         PrescriptionsEndpoints.Map(api);
+        DiseasesEndpoints.Map(api);
         return api;
     }
 
@@ -77,16 +86,25 @@ public static class OrdersModule
     /// <summary>リポジトリに置いた架空のマスタのファイル（埋め込みの資源）。</summary>
     internal const string DevelopmentMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-master-2026.12.2.json";
 
+    /// <summary>架空の病名・修飾語のマスタのファイル（diseases.md 5.2節。kind = 'disease'）。</summary>
+    internal const string DevelopmentDiseaseMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-disease-master-2026.12.1.json";
+
     /// <summary>
     /// 開発用の架空のマスタを、所有者の接続で医療機関に読み込み、今の版にする（開発の種まき。ReceptionModule.SeedDevelopmentDepartmentsAsync と同じ形）。
-    /// 読み込んだ版の数（0 か 2）を返す。同じ出典・版で中身が同じなら何もしない。中身が違えば止める（master-version-content-changed。直すときは版を上げる）。
+    /// 読み込んだ版の数（医薬品・用法・病名の 0〜3）を返す。同じ出典・版で中身が同じなら何もしない。中身が違えば止める（master-version-content-changed。直すときは版を上げる）。
     /// </summary>
     internal static async Task<int> SeedDevelopmentMastersAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default)
     {
-        await using var stream = typeof(OrdersModule).Assembly.GetManifestResourceStream(DevelopmentMasterResource)
-            ?? throw new InvalidOperationException("架空のマスタのファイルが見つかりません。");
-        using var reader = new StreamReader(stream, Encoding.UTF8);
-        return await LoadMasterAsync(ownerConnectionString, tenant, await reader.ReadToEndAsync(cancellationToken), cancellationToken);
+        var loaded = 0;
+        foreach (var resource in new[] { DevelopmentMasterResource, DevelopmentDiseaseMasterResource })
+        {
+            await using var stream = typeof(OrdersModule).Assembly.GetManifestResourceStream(resource)
+                ?? throw new InvalidOperationException("架空のマスタのファイルが見つかりません。");
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            loaded += await LoadMasterAsync(ownerConnectionString, tenant, await reader.ReadToEndAsync(cancellationToken), cancellationToken);
+        }
+
+        return loaded;
     }
 
     /// <summary>マスタのファイル（JSON）を読み込む。読み込んだ版の数を返す（同じ中身の読み込み直しは 0）。</summary>
@@ -99,6 +117,9 @@ public static class OrdersModule
         var publishedOn = DateOnly.Parse((string?)root["publishedOn"] ?? "", CultureInfo.InvariantCulture);
         var drugs = root["drugs"]?.AsArray() ?? [];
         var usages = root["usages"]?.AsArray() ?? [];
+        // 病名のマスタのファイル（diseases と modifiers を持つ）は、1つの版（kind = 'disease'）が病名と修飾語の両方を持つ（diseases.md 5.2節）。
+        var diseaseFile = root["diseases"] is not null;
+        var diseaseItems = new JsonObject { ["diseases"] = root["diseases"]?.DeepClone() ?? new JsonArray(), ["modifiers"] = root["modifiers"]?.DeepClone() ?? new JsonArray() };
 
         // 医療機関は Kernel の作業の単位で渡す（医療機関の設定を書くのは Kernel だけ。NFR-015 の2）。所有者の接続で動く。
         var configuration = new ConfigurationBuilder()
@@ -127,7 +148,8 @@ public static class OrdersModule
         }
 
         var loaded = 0;
-        foreach (var (kind, items) in new[] { ("drug", drugs), ("usage", usages) })
+        var kinds = diseaseFile ? new[] { ("disease", (JsonNode)diseaseItems) } : new[] { ("drug", (JsonNode)drugs), ("usage", (JsonNode)usages) };
+        foreach (var (kind, items) in kinds)
         {
             // 中身の要約値（正規化した JSON の SHA-256）。同じ出典・版で要約値が違えば止める。
             var canonical = JsonSerializer.Serialize(new { kind, source, version, publishedOn = publishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), items });
@@ -151,7 +173,12 @@ public static class OrdersModule
                     INSERT INTO orders.master_release (id, tenant_id, kind, source, version, published_on, content_sha256)
                     VALUES (@id, @t, @k, @s, @v, @p, @sha)
                     """, ("id", releaseId), ("t", tenant.Value), ("k", kind), ("s", source), ("v", version), ("p", publishedOn), ("sha", sha));
-                foreach (var item in items)
+                if (kind == "disease")
+                {
+                    await LoadDiseaseItemsAsync(Exec, tenant, releaseId, diseaseItems);
+                }
+
+                foreach (var item in kind == "disease" ? new JsonArray() : items.AsArray())
                 {
                     if (kind == "drug")
                     {
@@ -195,5 +222,41 @@ public static class OrdersModule
 
         await unitOfWork.CommitAsync(cancellationToken);
         return loaded;
+    }
+
+    /// <summary>
+    /// 病名・修飾語のマスタの行を入れる（diseases.md 5.2節）。傷病名コード（7桁）・修飾語コード（4桁）の書式と、未コード化の符号 0000999 と重ならないことは、
+    /// 値の型で確かめてから入れる（DB の CHECK も拒む）。
+    /// </summary>
+    private static async Task LoadDiseaseItemsAsync(Func<string, (string Name, object? Value)[], Task<int>> exec, TenantId tenant, Guid releaseId, JsonObject items)
+    {
+        foreach (var item in items["diseases"]!.AsArray())
+        {
+            var claim = (string?)item!["claimCode"];
+            if (!DiseaseClaimCode.TryParse(claim, out var claimCode) || claimCode == DiseaseClaimCode.Uncoded)
+            {
+                throw new InvalidOperationException("病名のマスタの傷病名コードが7桁の数字でないか、未コード化の符号と重なっています。");
+            }
+
+            await exec("""
+                INSERT INTO orders.disease_master (tenant_id, release_id, release_kind, code, name, name_kana, claim_code, available)
+                VALUES (@t, @r, 'disease', @c, @n, @k, @cc, @av)
+                """, [("t", tenant.Value), ("r", releaseId), ("c", (string)item["code"]!), ("n", (string)item["name"]!), ("k", (string)item["nameKana"]!),
+                ("cc", claimCode.Value), ("av", (bool)item["available"]!)]);
+        }
+
+        foreach (var item in items["modifiers"]!.AsArray())
+        {
+            if (!DiseaseModifierClaimCode.TryParse((string?)item!["claimCode"], out var claimCode))
+            {
+                throw new InvalidOperationException("修飾語のマスタの修飾語コードが4桁の数字ではありません。");
+            }
+
+            await exec("""
+                INSERT INTO orders.disease_modifier_master (tenant_id, release_id, release_kind, code, name, name_kana, position, claim_code, available)
+                VALUES (@t, @r, 'disease', @c, @n, @k, @p, @cc, @av)
+                """, [("t", tenant.Value), ("r", releaseId), ("c", (string)item["code"]!), ("n", (string)item["name"]!), ("k", (string)item["nameKana"]!),
+                ("p", (string)item["position"]!), ("cc", claimCode.Value), ("av", (bool)item["available"]!)]);
+        }
     }
 }

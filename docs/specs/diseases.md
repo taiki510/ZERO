@@ -328,7 +328,7 @@ public sealed record FinalizedDiseaseForBilling(
 - `IEncounterDirectory.GetAsync` で受付を読み、`IPatientAccessAudit.OpenAsync`（閲覧の記録）を通してから返す。パスに患者IDを取らない（受付から患者を決める。処方メモ 6.4 と同じ理由）。
 - 応答の先頭に `encounterId`・`patientId`（受付から決めた値）を置く（画面が遅れた応答を開いた受付と照らすため。処方メモ 7.3）。
 - `current`：患者の今の版すべて（転帰済みを含む。`outcome` で画面が分ける）。1件：`diseaseId`、`versionId`、`versionNumber`、`changeKind`、名前（`coded`・`code`・`claimCode`・`name`・`source`・`version`、未コード化は `coded: false` と `name` だけ）、`modifiers`（`code`・`name`・`position`・`claimCode`）、`displayName`（接頭語＋病名＋接尾語。サーバーで1か所で作る）、`startedOn`、`suspected`、`primary`、`outcome`、`outcomeOn`、`finalizedBy`（`staffId`・`displayName`）、`finalizedAt`、`encounterId`（この版を確定した受付）、`changedInThisEncounter`（この受付で確定した版があるか）、`availability`（`ok`・`disease-unavailable`・`modifier-unavailable`・`release-outdated`。訂正で選び直しが要るかの印）。
-- 版の履歴（置き換え済みの版を辿る閲覧。REQ-324）は、`GET /api/diseases/{diseaseId}/versions?encounterId=`。一覧と同じく権限は `order.confirm.view`（医師以外は 403。拒否の記録は残す）。手順：
+- 版の履歴（置き換え済みの版を辿る閲覧。REQ-324）は、`GET /api/diseases/{diseaseId}/versions?encounterId=`。一覧と同じく権限は `order.confirm.view`（医師以外は 403。拒否の記録は残す）。**`encounterId` は必須。省いた・空・GUID の形でない（空の GUID を含む）ときは 400 で、病名の中身・患者の ID を返さず、閲覧の記録を残さない**（病名の患者で読み直す形にしない。#475 のセキュリティのレビューの推奨で足した）。手順：
   1. 問い合わせの `encounterId` で `IEncounterDirectory.GetAsync` を呼び、受付から患者を決める（本文やパスの患者IDを使わない）。見えなければ（別の医療機関を含む）404。
   2. 病名の行を読む。見えなければ（別の医療機関を含む）404。
   3. 病名の `patient_id` が受付の患者と違えば 409 `disease-context-mismatch`。応答に病名の中身を含めず、閲覧の記録（`patient.viewed`）を残さない。取り違えの未遂として拒否の記録に残す（8節）。
@@ -387,6 +387,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 
 - 病名の名前・修飾語・日付・訂正の理由は、監査ログとアプリのログに出さない（ID から辿れる）。トリガーの例外の文言には表と列の名前だけを入れる（処方メモ 13節の23）。
 - 409 `disease-context-mismatch` は取り違えの未遂として拒否の記録に残す（処方・記録と同じ扱い。書く操作と版の履歴の口のどちらでも）。
+- 実装（#466）では、拒否の記録の操作の符号を `order.disease_context_mismatch` とし、監査には成功の `disease.added`・`disease.version_finalized` と分けた符号 `disease.context_mismatch`（denied、患者は受付・病名の行の値）で残す（成功の記録の数に未遂が混ざらないように）。
 
 ## 9. 失敗したとき・誤って使われたときの扱い
 
@@ -408,7 +409,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 | 使えなくなった（販売中止に当たる「廃止」）マスタの病名を選ぶ | 409 `master-entry-unavailable` |
 | 病名のマスタが読み込まれていない医療機関 | マスタの検索は空。コード化の病名は 409 `master-not-loaded`、未コード化の病名は付けられる |
 
-危険事象の一覧（`docs/requirements/hazards.md`）には、実装のPRで analyst に次を足してもらう（この設計メモでは足さない）：「別の患者・別の受付に病名を付ける・変える」→ 6.1・11.1 の DZ-20〜23、「確定した病名の黙った書き換え（版の枝分かれ・同時の変更の上書き）」→ 5.3・6.0・DZ-05〜08、「受付の外で付けた転帰がレセコンに届かない」→ 3.4・12節の未決1、「マスタにない病名を気づかずに送る」→ 7.2・BL-4b の下見。
+危険事象の一覧（`docs/requirements/hazards.md`）には、実装のPR（#466）で HZ-125〜128 として足した。元の申し送り：「別の患者・別の受付に病名を付ける・変える」→ 6.1・11.1 の DZ-20〜23、「確定した病名の黙った書き換え（版の枝分かれ・同時の変更の上書き）」→ 5.3・6.0・DZ-05〜08、「受付の外で付けた転帰がレセコンに届かない」→ 3.4・12節の未決1、「マスタにない病名を気づかずに送る」→ 7.2・BL-4b の下見。
 
 ## 10. 医療機器プログラムの見通し
 

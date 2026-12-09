@@ -73,6 +73,13 @@ internal static class DatabasePrivilegeRules
             ["orders.prescription_draft"] = ["retention"],
             ["orders.prescription_version"] = ["finalized", "retention"],
 
+            // 病名（#466、docs/specs/diseases.md 5.1節）。病名・中身・修飾語・確定した版は追記だけ（UPDATE・DELETE を許さない）。
+            // 起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。病名マスタ・修飾語マスタの表は「その他」なので載せない。
+            ["orders.disease"] = ["finalized", "retention"],
+            ["orders.disease_content"] = ["finalized", "retention"],
+            ["orders.disease_content_modifier"] = ["finalized", "retention"],
+            ["orders.disease_version"] = ["finalized", "retention"],
+
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],
             ["billing_link.patient_link_current"] = ["retention"],

@@ -117,3 +117,96 @@ internal sealed class DiscardPrescriptionCase : ITenantIsolationCase
 
     private static object Body(Guid patient, Guid encounter) => new { patientId = patient, encounterId = encounter, expectedRevision = 1 };
 }
+
+// 病名のエンドポイント（#466、docs/specs/diseases.md 7節）の分離の事例。分離そのものの確かめ（別の医療機関の受付・病名・版の ID が存在しない ID と同じ応答、
+// 別の医療機関のマスタの版は 409、ListAsync が空）は Orders/Issue466DiseaseAcceptanceTests.cs・Issue466DiseaseBillingReadTests.cs の DZ22 が、
+// DB の分離は Issue466DiseaseDatabaseTests.cs の DZ23 が確かめる。ResourceIds のキー：encounter（Bの受付）、patient（Bの患者）、disease（Bの病名）、diseaseVersion（Bの病名の版）。
+
+internal sealed class SearchDiseaseMasterCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/order-masters/diseases";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/order-masters/diseases?q=ZD", ct); // 医療機関を入力に取らない（今の医療機関のマスタだけ）
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class SearchDiseaseModifierMasterCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/order-masters/disease-modifiers";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/order-masters/disease-modifiers?q=ZM", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class AddDiseaseCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/diseases";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/diseases", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/diseases", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new
+    {
+        requestId = Guid.NewGuid(), patientId = patient,
+        disease = new { name = new { coded = false, text = "架空の病名" }, modifiers = Array.Empty<object>(), startedOn = "2025-04-01", suspected = false, primary = false, outcome = new { kind = "none" } },
+    };
+}
+
+internal sealed class ListDiseasesCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/diseases";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{b.ResourceIds["encounter"]}/diseases", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/diseases", ct);
+}
+
+internal sealed class ChangeDiseaseCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/diseases/{diseaseId}/versions";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/diseases/{b.ResourceIds["disease"]}/versions",
+            Body(b.ResourceIds["patient"], b.ResourceIds["encounter"], b.ResourceIds["diseaseVersion"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/diseases/{Guid.NewGuid()}/versions", Body(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter, Guid version) => new
+    {
+        requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, expectedVersionId = version, changeKind = "updated",
+        disease = new { name = new { coded = false, text = "架空の病名" }, modifiers = Array.Empty<object>(), startedOn = "2025-04-01", suspected = false, primary = true, outcome = new { kind = "none" } },
+    };
+}
+
+internal sealed class DiseaseHistoryCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/diseases/{diseaseId}/versions";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/diseases/{b.ResourceIds["disease"]}/versions?encounterId={b.ResourceIds["encounter"]}", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/diseases/{Guid.NewGuid()}/versions?encounterId={Guid.NewGuid()}", ct);
+}

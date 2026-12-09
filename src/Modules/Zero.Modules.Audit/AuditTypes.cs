@@ -133,6 +133,13 @@ public sealed partial class AuditAction
     public static readonly AuditAction PrescriptionFinalized = Define("prescription.finalized", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PrescriptionDraftDiscarded = Define("prescription.draft_discarded", ChainKind.Audit, requiresPatient: true);
 
+    // 病名の確定（#466、docs/specs/diseases.md 8節）。患者IDは病名の行・受付の値から取る。病名・修飾語・日付・訂正の理由は入れない。
+    public static readonly AuditAction DiseaseAdded = Define("disease.added", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DiseaseVersionFinalized = Define("disease.version_finalized", ChainKind.Audit, requiresPatient: true);
+
+    /// <summary>病名の取り違えの未遂（本文の患者・受付・前提の版が、受付・病名と合わない。書く操作と版の履歴の口。8節）。患者は受付か病名の行の値。</summary>
+    public static readonly AuditAction DiseaseContextMismatch = Define("disease.context_mismatch", ChainKind.Audit, requiresPatient: true);
+
     // 会計連携（#246、docs/specs/visit-flow.md 8節）。患者IDは対応・送信の行の値から取る。レセコンの患者番号・送った内容・相手の応答は入れない（REQ-704 の2）。
     public static readonly AuditAction BillingLinkPatientLinked = Define("billing_link.patient_linked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction BillingLinkAttemptStarted = Define("billing_link.attempt_started", ChainKind.Audit, requiresPatient: true);
@@ -310,6 +317,12 @@ public sealed class AuditTargetType
 
     /// <summary>処方の確定した版（orders.prescription_version の行。#421）。</summary>
     public static readonly AuditTargetType PrescriptionVersion = new("prescription_version");
+
+    /// <summary>病名（orders.disease の行。#466）。</summary>
+    public static readonly AuditTargetType Disease = new("disease");
+
+    /// <summary>病名の確定した版（orders.disease_version の行。#466）。</summary>
+    public static readonly AuditTargetType DiseaseVersion = new("disease_version");
 
     /// <summary>レセコンの患者の対応の記録（billing_link.patient_link の行。#246）。</summary>
     public static readonly AuditTargetType PatientLink = new("patient_link");
