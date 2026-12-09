@@ -4,6 +4,7 @@
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 import type { PatientId } from '../patients/patientId'
+import { parseRxLine, type RxLine } from '../prescriptions/api'
 import type { EncounterStatus } from '../reception/api'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -353,7 +354,7 @@ export function existingRecordId(body: Record<string, unknown>): string | null {
 // ---- 過去の記録（受付をまたぐ時系列。REQ-302。docs/specs/record-history.md） ----
 
 /** 記録の種類（いま作ってあるのは医師の SOAP だけ。看護・栄養指導の記録は M3 で足す）。 */
-export type HistoryRecordType = 'physician_soap'
+export type HistoryRecordType = 'physician_soap' | 'prescription'
 /** 書いた職員の職種。 */
 export type HistoryProfession = 'physician' | 'nurse' | 'dietitian'
 
@@ -365,7 +366,7 @@ export type HistoryRow = Soap & {
   readonly versionId: string | null
   readonly versionNumber: number
   readonly encounterId: string | null
-  readonly recordType: HistoryRecordType
+  readonly recordType: 'physician_soap'
   readonly profession: HistoryProfession
   readonly status: 'finalized' | 'draft'
   readonly author: StaffRef
@@ -377,11 +378,30 @@ export type HistoryRow = Soap & {
   readonly rewriteOf: RewriteOf | null
 }
 
+/** 時系列に足した前回の処方（今の確定版。訂正した版は versionNumber が2以上。REQ-302 の5。#448）。 */
+export type HistoryPrescription = {
+  readonly patientId: string
+  readonly prescriptionId: string
+  readonly versionId: string
+  readonly versionNumber: number
+  readonly encounterId: string
+  readonly profession: HistoryProfession
+  readonly author: StaffRef
+  readonly clinicalAt: string
+  readonly finalizedBy: StaffRef
+  readonly dispensing: string
+  readonly lines: readonly RxLine[]
+}
+
 export type HistoryOtherDraft = { readonly patientId: string; readonly recordId: string; readonly encounterId: string | null; readonly author: StaffRef }
 
 export type RecordHistory = {
   readonly patientId: string
   readonly records: readonly HistoryRow[]
+  /** 他のモジュールの項目（いまは処方）。画面が records と診療の日時で並べ合わせる。処方を読めない職種には空。 */
+  readonly prescriptions: readonly HistoryPrescription[]
+  /** 権限のため一覧に出さなかった項目の種類（中身・件数は返らない）。「ない」ではなく「見せていない」を伝えるのに使う。 */
+  readonly omittedItemTypes: readonly HistoryRecordType[]
   readonly truncated: boolean
   readonly otherDrafts: readonly HistoryOtherDraft[]
 }
@@ -402,7 +422,7 @@ function historyProfession(value: unknown): HistoryProfession {
   throw new UnexpectedResponseError('職種の形が違います')
 }
 
-function historyRecordType(value: unknown): HistoryRecordType {
+function historyRecordType(value: unknown): 'physician_soap' {
   if (value === 'physician_soap') return value
   throw new UnexpectedResponseError('記録の種類の形が違います')
 }
@@ -421,6 +441,10 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
     const r = rec(v)
     return {
       patientId: str(r.patientId, '患者ID'),
+      omittedItemTypes: r.omittedItemTypes === undefined ? [] : list(r.omittedItemTypes).map((t) => {
+        if (t === 'physician_soap' || t === 'prescription') return t
+        throw new UnexpectedResponseError('記録の種類の形が違います')
+      }),
       truncated: r.truncated === true,
       records: list(r.records).map((x): HistoryRow => {
         const f = rec(x)
@@ -442,6 +466,23 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
           finalizedBy: isRecord(f.finalizedBy) ? staffRef(f.finalizedBy) : null,
           voiding: voiding(f.voiding),
           rewriteOf: rewriteOf(f.rewriteOf),
+        }
+      }),
+      prescriptions: list(r.otherItems).map((x): HistoryPrescription => {
+        const f = rec(x)
+        if (f.recordType !== 'prescription') throw new UnexpectedResponseError('記録の種類の形が違います')
+        return {
+          patientId: str(f.patientId, '患者ID'),
+          prescriptionId: str(f.prescriptionId, '処方ID'),
+          versionId: str(f.versionId, '版ID'),
+          versionNumber: num(f.versionNumber, '版の番号'),
+          encounterId: str(f.encounterId, '受付ID'),
+          profession: historyProfession(f.profession),
+          author: staffRef(f.author),
+          clinicalAt: str(f.clinicalAt, '診療の日時'),
+          finalizedBy: staffRef(f.finalizedBy),
+          dispensing: str(f.dispensing, '院内・院外'),
+          lines: list(f.lines).map(parseRxLine),
         }
       }),
       otherDrafts: list(r.otherDrafts).map((x): HistoryOtherDraft => {

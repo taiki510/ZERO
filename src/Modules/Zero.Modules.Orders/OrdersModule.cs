@@ -56,6 +56,7 @@ public static class OrdersModule
         services.AddScoped<IEncounterOpenOrderDrafts>(sp => sp.GetRequiredService<PrescriptionStore>());
         services.AddScoped<IEncounterPrescriptionFacts>(sp => sp.GetRequiredService<PrescriptionStore>());
         services.AddScoped<IEncounterPrescriptionContents>(sp => sp.GetRequiredService<PrescriptionStore>());
+        services.AddScoped<IPatientTimelineSource, PrescriptionTimelineSource>();
         // 病名（#466、docs/specs/diseases.md）：受付の取消の口（その受付で確定した病名の版がある。6.5節）と、会計連携の公開の読み（4.3節）。
         services.AddScoped<DiseaseStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<DiseaseStore>());
