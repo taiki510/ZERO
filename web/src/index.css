@@ -931,8 +931,10 @@ fieldset.form-row > legend.label {
   border-color: #1a56db;
   font-weight: bold;
 }
+/* 印は見た目だけ。代替テキストを空にして、候補の読み上げの名前（accessible name）に「▶」を混ぜない */
 .drug-options [role='option'][aria-selected='true']::before {
   content: '▶';
+  content: '▶' / '';
   position: absolute;
   left: 0.4rem;
 }
