@@ -313,6 +313,12 @@ internal sealed class CorrectionOperations(
             return await RollbackAsync(BillingOperations.ContextMismatch(), ct);
         }
 
+        // 会計済みは、記録をすべて取消していても、レセコンの受付も ZERO の受付も取り消さない（中途データ・送信中の確かめより先。billing-link-m3.md 14.3）。
+        if (locked.Status == EncounterStatus.Settled)
+        {
+            return await RollbackAsync(EncounterSettled(false), ct);
+        }
+
         var snapshot = await snapshots.ReadAsync(encounterId, ct);
         if (snapshot.Cancellation is { } existing)
         {
@@ -374,6 +380,7 @@ internal sealed class CorrectionOperations(
         {
             null => null,
             EncounterCancellationRefusal.HasRecords => EncounterHasRecords(false),
+            EncounterCancellationRefusal.Settled => EncounterSettled(false),
             EncounterCancellationRefusal.AlreadyCancelled => EncounterCancelled(),
             EncounterCancellationRefusal.PatientMismatch => BillingOperations.ContextMismatch(),
             _ => NotFoundResults.NotFound(),
@@ -525,14 +532,14 @@ internal sealed class CorrectionOperations(
 
     /// <summary>
     /// 受付の行をロックしてから結果を書く。取消の送信の結果が cancelled なら、同じトランザクションで ZERO の受付を取り消す（Reception の公開メソッド）。
-    /// Reception が取消を拒んだ（トランザクション1の後に記録ができた）ときも、結果は捨てずに書き、409 encounter-has-records（receiptVisitCancelled: true）。
+    /// Reception が取消を拒んだ（トランザクション1の後に記録ができた・会計済みになった）ときも、結果は捨てずに書き、409 encounter-has-records か encounter-settled（receiptVisitCancelled: true）。
     /// </summary>
     private async Task<IResult> FinishAsync(
         string operation, EncounterId encounter, PatientId patient, BillingSubmissionId submission, SubmissionAttemptId attempt, string mode, AttemptOutcome outcome,
         (EncounterCancellationGrant? Grant, string Reason)? cancel)
     {
         var none = CancellationToken.None;
-        var encounterRefused = false;
+        EncounterCancellationRefusal? encounterRefused = null;
         try
         {
             _ = await progress.LockAsync(encounter, none) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
@@ -546,7 +553,7 @@ internal sealed class CorrectionOperations(
             {
                 var grant = c.Grant ?? throw new InvalidOperationException("取消の権限の印がありません。");
                 var result = await cancellation.CancelLockedAsync(grant, encounter, patient, c.Reason, none);
-                encounterRefused = result is EncounterCancellationOutcome.Refused;
+                encounterRefused = (result as EncounterCancellationOutcome.Refused)?.Reason;
             }
 
             await unitOfWork.CommitAsync(none);
@@ -560,9 +567,9 @@ internal sealed class CorrectionOperations(
                 "結果を記録できませんでした。しばらくしてから状態を読み直してください");
         }
 
-        if (encounterRefused)
+        if (encounterRefused is { } refused)
         {
-            return EncounterHasRecords(true);
+            return refused == EncounterCancellationRefusal.Settled ? EncounterSettled(true) : EncounterHasRecords(true);
         }
 
         return await StateResultAsync(encounter, submission, none);
@@ -752,6 +759,13 @@ internal sealed class CorrectionOperations(
             receiptVisitCancelled
                 ? "レセコンの受付は取り消しましたが、この受付に記録があるので ZERO の受付は取り消していません。記録を片付けてから受付を取り消してください"
                 : "記録がある受付は取り消せません",
+            extra: receiptVisitCancelled ? new Dictionary<string, object?> { ["receiptVisitCancelled"] = true } : null);
+
+    private static IResult EncounterSettled(bool receiptVisitCancelled) =>
+        BillingOperations.Problem(StatusCodes.Status409Conflict, "encounter-settled",
+            receiptVisitCancelled
+                ? "レセコンの受付は取り消しましたが、この受付は会計済みなので ZERO の受付は取り消していません"
+                : "会計済みの受付は取り消せません",
             extra: receiptVisitCancelled ? new Dictionary<string, object?> { ["receiptVisitCancelled"] = true } : null);
 
     private async Task<IResult> RollbackAsync(IResult result, CancellationToken ct)

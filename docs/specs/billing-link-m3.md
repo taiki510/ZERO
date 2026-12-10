@@ -633,6 +633,7 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 
 - 当てはまる答えが2つ以上あれば、`Unsettled` → `MedicalDataLive` → `ZeroOwnedLive` → `ReceiptVisitConflict` → `ReceiptSystemOwned` → `None` の順に先のものを返す（照会・削除が済むまで、ほかの判断をしない）。
 - 記録・処方のある受付は今のとおり 409 `encounter-has-records`（HZ-105。記録をすべて取消してから）。口の確かめと記録の確かめは同じトランザクションで受付のロックの下に行う。
+- 会計済み（`settled`。14.3）の受付は、記録をすべて取り消していても 409 `encounter-settled`（#542 で足した。この表の答えを聞く前に断る）。
 
 **`zero` のレセコンの受付の取消**：`POST /api/encounters/{encounterId}/receipt-visit-cancellations`。本文 `{patientId, reason, idempotencyKey}`。権限は `billing.operate` と、ZERO の受付の取消の権限 `appointment.manage` の両方（下の「取消の権限の印」）。
 
@@ -645,7 +646,7 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 
 - トランザクションの前（ロックなし）：結び付けが `owner = 'zero'` でなければ 409 `receipt-visit-cancellation-not-used`（`receipt_system` は Reception の取消を使う）。
 - トランザクション1：
-  1. `IEncounterProgress.LockAsync`。取消なら 409 `encounter-cancelled`。本文の `patientId` が受付の患者と違えば 409 `record-context-mismatch`。
+  1. `IEncounterProgress.LockAsync`。取消なら 409 `encounter-cancelled`。本文の `patientId` が受付の患者と違えば 409 `record-context-mismatch`。会計済み（`settled`）なら 409 `encounter-settled`（#542 で足した。14.3）。
   2. 同じ受付の取消の送信（`kind = 'visit_cancellation'`、`generation` 1）があれば、同じ鍵なら今の状態、違えば 409 `already-cancelling`。
   3. 結び付けを読み直す（`owner = 'zero'` でなければ 409）。中途データが `MedicalDataLive`・`Unsettled` なら上の表と同じ 409。
   4. Reception の公開メソッド `IEncounterCancellation.CanCancelLockedAsync(grant, …)`（記録・処方の有無。書き込まない。権限はトランザクションの前に印で確かめ済み）が否なら、その理由の 409（`encounter-has-records` など）。外へ送る前に ZERO の側で取り消せることを確かめる（レセコンだけ取り消して ZERO が残る形を減らす）。
@@ -924,7 +925,12 @@ visit-flow.md 10.1 の「状態を足す」の形のとおりに足す。表の�
 | 会計済みにする | BillingLink → `IEncounterProgress.SettlementConfirmedAsync`（14.6） | `examination_finished`・`awaiting_billing` → `settled` | `settled`：変えずに成功（BillingLink の二重送信の確かめで 200 か 409 にする。14.6） | 409 `encounter-cancelled` |
 
   - `examination_finished` からも進めるのは、`receipt_system` の医療機関で中途データを送らずにレセコンで会計した受付（会計待ちを通らない）を止めないため。`accepted`・`in_examination`（記録が確定していない）からは `EncounterTransitionNotAllowedException`（BillingLink が先に確かめて 409 `encounter-not-finished` にするので、通常は起きない）。
-- 既存の遷移で、`settled` を「既に先にいる」に数える：記録の確定（`RecordFinalizedAsync`）と送信の操作（`BillingSubmittedAsync`）は、`settled` でも変えずに成功する（記録の訂正・取消、中途データの削除・送り直しは会計済みの後も止めない。会計確定の後に変わったことは 12.3 の印と 12.5 の記録で扱う）。受付の取消は、`settled` では記録があるので今のとおり 409 `encounter-has-records`。
+- 既存の遷移で、`settled` を「既に先にいる」に数える：記録の確定（`RecordFinalizedAsync`）と送信の操作（`BillingSubmittedAsync`）は、`settled` でも変えずに成功する（記録の訂正・取消、中途データの削除・送り直しは会計済みの後も止めない。会計確定の後に変わったことは 12.3 の印と 12.5 の記録で扱う）。受付の取消は、`settled` では、記録・処方の有無にかかわらず 409 `encounter-settled`（下の「会計済みの受付の取消」）。
+- 会計済みの受付の取消（PR #592 のレビューの必須1で直した。当初は「`settled` では記録があるので 409 `encounter-has-records`」としていたが、記録の取消は会計済みの後も止めないので、記録をすべて取り消すと取消の口を通ってしまった）：
+  - 受付の取消の口（`POST /api/encounters/{id}/cancel`。持ち主が `receipt_system`・`zero` のどちらでも）と、`zero` のレセコンの受付の取消の口（12.6。トランザクション1で、本文の患者の照らしの後、中途データ・送信中・記録の確かめより先）は、`settled` の受付を 409 `encounter-settled`（「会計済みの受付は取り消せません」）にし、何も書かず、部品を呼ばない。Reception の公開メソッド `IEncounterCancellation.CanCancelLockedAsync` も `settled` を `Settled` の理由で断る（12.6 のトランザクション2で、トランザクション1の後に会計済みになった受付を取消にしない。そのときの応答は 409 `encounter-settled`（`receiptVisitCancelled: true`）で、取消の送信の結果は捨てずに書く）。
+  - 理由：書き出し・取り込み（`ReceptionPortability.Transitions`）に `settled` → `cancelled` の遷移はなく、取り消すとその医療機関の書き出しを取り込めなくなる。予約の戻し（`ReturnAppointmentOnCancelAsync`）も `settled` を戻す状態に含まない。会計済みの記録（`settlement_confirmation`）と使った伝票は残るので、受付だけが「取消」になると、日の終わりの見直し（R12）で支払いのあった来院が取消に見える。画面（`canCancelEncounter`）も会計済みを取り消せないとしている。
+  - 誤って会計済みにした受付・別の患者に書いて記録を取り消した受付を取り消したいときは、M3-16 の手での戻し（14.13 の3）で `settled` から戻してから取り消す。それまでは、レセコンの側の取消・返金はレセコンで行い、ZERO の受付は「会計済み」のまま残る。
+  - 模擬の相手が、会計を確定した（伝票を置いた）受付の取消を `Rejected` にすること（12.7 の「会計済みの印のある受付は `Rejected`」）は、まだ入れていない。受入テスト `Issue542ConfirmTests.AC3_when_the_receipt_visit_was_cancelled_after_the_found_inquiry_confirming_is_refused` が、レセコンで会計を確定した受付を模擬の相手で取り消す準備を使っているため（受入テストの準備を直してから入れる。PR #592 の申し送り）。ZERO の側は上の 409 で、会計済みの受付について部品の取消を呼ばない。
 - 状態を `switch` で読む所（`EncounterStatusCodes`、Orders の `FinishedStatuses`、Records・処方の終点の符号の写し、Reception の書き出し・取り込み、受付一覧の並びと絞り込み）に `settled` を足す。足し漏れは 14.11 の M3B-27 で、各モジュールの「診察終了の後」の判定に会計済みの受付を当てて確かめる。
 - 戻す操作（誤って会計済みにした）は、この節では作らない。M3-16（状態の手での戻し。理由つき。visit-flow.md 10.1 の `cause = 'manual'`）で `settled` → `awaiting_billing`（か `examination_finished`）を足す。M3-16 の設計に申し送る（14.13 の3）。
 
@@ -1113,7 +1119,7 @@ public sealed record ReceiptInvoice(
 ```
 
 - 部品の約束：相手の応答にない金額は `null` で返し、0 で埋めない。未収は、相手が「未収のない伝票を一覧に出さない」形（ORCA の `Unpaid_Money_Information`）なら、一覧が途切れていない（`Unpaid_Money_Information_Overflow` が立っていない）ときだけ 0 と読み、途切れていれば `null` にする（ORCA の部品の受入条件。M4）。患者番号は相手の応答の値を入れ、照会の値を写さない（14.4 の3 の照らしを意味のあるものにする）。伝票番号・まとめ伝票番号・診療科の形が外れた伝票が1つでもあれば `Unknown(MalformedResponse)`（その伝票を落とすと、0件を「伝票なし」と読みうる。5節の `ListVisitsAsync` と同じ考え）。
-- 模擬の相手：医療機関ごとに伝票を持つ。来院の受付（模擬の受付）を会計済みにする試験用の手段 `MockReceiptSystemControl.SettleVisit`（伝票番号・まとめ伝票番号・金額を指定。製品の HTTP の口にしない。9節の BL-2 と同じ）と、入金を記録する `RecordPayment`。12.7 の「会計済みの印」は、この手段で付けた伝票のある受付・中途データに付く（12.7 の `Rejected` の振る舞いと同じ印を使う）。
+- 模擬の相手：医療機関ごとに伝票を持つ。来院の受付（模擬の受付）を会計済みにする試験用の手段 `MockReceiptSystemControl.SettleVisit`（伝票番号・まとめ伝票番号・金額を指定。製品の HTTP の口にしない。9節の BL-2 と同じ）と、入金を記録する `RecordPayment`。12.7 の「会計済みの印」は、この手段で付けた伝票のある受付・中途データに付く（12.7 の `Rejected` の振る舞いと同じ印を使う）。受付の取消で伝票を置いた受付を `Rejected` にすることは、受入テストの準備を直すまで入れていない（14.3）。
 - 故障の値：照会が届かない・不明、患者番号の違う応答、患者の識別情報の違う・欠けた応答、まとめ伝票番号の違う2組の伝票、伝票の一覧の途切れ、未収の一覧の途切れ、金額の項目の欠け、形の外れた伝票番号。
 - 模擬の相手の患者の台帳（#542 の実装で決めた）：ZERO の来院の送信は患者の識別情報を送らないので、模擬の相手は患者番号ごとの識別情報（レセコンの患者登録に当たる）を台帳に持ち、照会はその値を返す。台帳には、レセコンの側で作った・置いた受付の識別情報が最初の値で入り、ZERO が持ち主の医療機関の患者は試験用の手段 `MockReceiptSystemControl.RegisterPatient`（医療機関・患者番号・識別情報）で置く。台帳にない患者番号の照会は `PatientNotFound`。
 - 開発の環境・通し試験での動かし方（#570 のセキュリティの申し送り1）：試験用の手段の HTTP の口は作らない（認証のない口も、認証済みの口も）。開発の環境（`Development`）では、既存の故障の値・知る符号と同じく起動の組み立て（`ReceiptSystemAdapterRegistration`）で模擬の相手の設定 `SettleOnInquiryForEveryTenant` を入れ、照会のときに、その患者・その日の会計の済んでいない受付がちょうど1つなら、その受付の会計を確定した伝票（架空の値。請求額と入金額が同じ）を置いてから答える。患者の識別情報は台帳の値で、開発の環境では、置いた受付の患者（6.6 の RS0001・RS0002）だけが台帳に載る。開発の環境で found を見るときは、持ち主を `receipt_system` にして、開発の手引きの患者（RS0001 に対応づけた患者）の受付を RS0001 の受付に結び付ける（`zero` の持ち主で RS0001 へ送ると、置いた受付と合わせて同じ鍵の受付が2つになり `ambiguous`。ほかの患者番号の照会は識別情報を比べられず `patient_mismatch`）。`zero` の持ち主の found の流れは、試験で `RegisterPatient` を使って確かめる。製品の構成（模擬の相手を使わない）には入らない。
@@ -1173,6 +1179,7 @@ public sealed record ReceiptInvoice(
 | 2人が同時に会計済みにする | 受付の行のロックで1件ずつ。後の方は 409 `encounter-already-settled` |
 | 照会と会計済みが同時 | 受付の行のロックで1件ずつ。会計済みが後なら、`inquiryId` が最新でなく 409 `settlement-inquiry-stale`（画面が読み直す） |
 | 自動の設定で、照会のときに受付がまだ診察中 | 照会だけ書き、進めない（応答に `autoSettleSkipped`） |
+| 会計済みにした後に記録をすべて取り消し、受付の取消・レセコンの受付の取消をする | どちらの口も 409 `encounter-settled`。何も書かず部品を呼ばない。戻すのは M3-16 の手での戻し（14.3） |
 
 危険事象（`hazards.md`。実装の PR で analyst に頼む。番号は取り込みの順で振り直してよい）：
 
@@ -1193,6 +1200,7 @@ public sealed record ReceiptInvoice(
 | M3B-30 | 照会が届かない・不明・伝票の一覧の途切れでは `unavailable` で、応答に 0 がない。金額の欠けは `obtained: false`、未収の一覧の途切れは未収だけ `obtained: false`。候補0件（途切れなし）は `not_found` | REQ-510 の3、HZ-130 |
 | M3B-31 | 古い照会の ID で会計済みにすると 409 `settlement-inquiry-stale`。最新が `patient_mismatch` なら古い `found` でも会計済みにできない。結び付けの後に患者の対応を付け替えると照会・会計済みとも 409 `patient-link-changed` | HZ-129、HZ-106 |
 | M3B-32 | 二重送信：同じ鍵・同じ職員・同じ照会は 200 で行も監査も増えず、応答に伝票・金額がない。同じ鍵で別の照会は 409 `idempotency-key-reused`。違う鍵は 409 `encounter-already-settled`（金額がない）。同じ受付への同時の2件は1件だけが通る。2つの受付に同時に同じ鍵を送ると、1件だけが通り、もう一方は 409 `idempotency-key-reused`（部分一意索引）。照会で `found` の後にレセコンの受付を取り消す（取消の送信が `cancelled`）と、会計済みは 409 `receipt-visit-cancelled` | 14.6 の3・4・8 |
+| M3B-37 | 会計済みにした後に記録をすべて取り消しても、受付の取消の口（`zero`・`receipt_system` の両方）とレセコンの受付の取消の口は 409 `encounter-settled` で、受付の状態・遷移の行・送信の行・予約の状態が変わらず、部品を呼ばない。（PR #592 のレビューの必須1） | 14.3 |
 | M3B-33 | 設定：既定では照会しても会計済みにならない。「使う」にすると `found` の照会で会計済みになり（`mode = automatic`、主体は照会した職員）、`not_found`・`ambiguous`・`patient_mismatch`・`unavailable` では進まない。診察中なら照会だけ書く。設定が読めないときは使わない | REQ-510 の4、ADR-0014 |
 | M3B-34 | 権限と分離：医師・看護師は照会・会計済みが 403（拒否の記録）、読みの口は読める（閲覧の記録が残る）。別の医療機関の受付・照会は 404。4つの表に別の医療機関の利用者から読み書きとも届かない | REQ-701、REQ-703 |
 | M3B-35 | DB の制約：`settlement_inquiry` の `cause`・`candidate_count` の CHECK（14.5 の式。結果と原因の組み合わせの外れ、一覧にない原因、`receipt_visits_not_one` の 1、`multiple_*` の 1 以下、`invoice_settled_elsewhere` の数）、`settlement_confirmed_invoice` の `UNIQUE (tenant_id, invoice_number)`、`settlement_confirmation` の `idempotency_key` の部分一意索引、`settlement_confirmation` の `idempotency_key` の CHECK、金額の負の拒否（未収は負を受ける）を、NULL の列を NULL にした行も当てて確かめる。別の受付・別の患者の照会を指す確認の行、別の患者の結び付けを指す照会の行を外部キーが拒む。`to_status = 'settled'` で `source_id` が NULL の遷移を拒む | 4節の冒頭の決まり |
