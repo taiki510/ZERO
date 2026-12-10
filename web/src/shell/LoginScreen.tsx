@@ -1,6 +1,7 @@
 // ログイン画面（NFR-001・NFR-002 の画面側、#93・#83）。認証の処理そのものはサーバー（#83）。
 // 入力は医療機関コード・利用者ID・パスワード・ワンタイムコード（認証アプリの6桁）。
-import { useRef, useState, type FormEvent } from 'react'
+import { Notice } from '../patients/ui'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { login, PasswordChangeRequiredError, type PendingUser, type Session } from '../auth/session'
 import { loginErrorMessage } from './loginMessages'
 
@@ -22,6 +23,11 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
   // 二重送信を防ぐ。state は次の描画まで変わらないので、同じ描画のうちに続けて送られても止まるよう ref でも持つ。
   // 誤ったパスワードが二重に送られると、失敗が続いたときのロック（NFR-003）の数え方が1回の操作で2つ進むため。
   const inFlight = useRef(false)
+  // 開いたときは最初の空いている欄（医療機関コード）にフォーカスを置く（UI-7-4）。
+  const firstField = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    firstField.current?.focus()
+  }, [])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -53,18 +59,21 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
       <h1>ZERO（試作・架空データ専用）</h1>
       <form onSubmit={(event) => void handleSubmit(event)} aria-label="ログイン">
         <h2>ログイン</h2>
-        {notice !== undefined && <p>{notice}</p>}
-        <p>
+        {notice !== undefined && (
+          <Notice kind="info">{notice}</Notice>
+        )}
+        <div className="field">
           <label htmlFor="login-tenant-code">医療機関コード</label>
           <input
             id="login-tenant-code"
+            ref={firstField}
             name="organization"
             autoComplete="organization"
             value={tenantCode}
             onChange={(event) => setTenantCode(event.target.value)}
           />
-        </p>
-        <p>
+        </div>
+        <div className="field">
           <label htmlFor="login-user-id">利用者ID</label>
           <input
             id="login-user-id"
@@ -74,8 +83,8 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
             value={userId}
             onChange={(event) => setUserId(event.target.value)}
           />
-        </p>
-        <p>
+        </div>
+        <div className="field">
           <label htmlFor="login-password">パスワード</label>
           <input
             id="login-password"
@@ -86,8 +95,8 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
             value={password}
             onChange={(event) => setPassword(event.target.value)}
           />
-        </p>
-        <p>
+        </div>
+        <div className="field">
           <label htmlFor="login-code">ワンタイムコード</label>
           <input
             id="login-code"
@@ -97,9 +106,11 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
             value={code}
             onChange={(event) => setCode(event.target.value)}
           />
-        </p>
-        {error !== null && <p role="alert">{error}</p>}
-        <button type="submit" disabled={submitting}>
+        </div>
+        {error !== null && (
+          <Notice kind="error">{error}</Notice>
+        )}
+        <button type="submit" className="primary" disabled={submitting}>
           ログイン
         </button>
       </form>

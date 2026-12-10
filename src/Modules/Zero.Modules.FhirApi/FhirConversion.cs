@@ -147,7 +147,7 @@ internal static class FhirConversion
                 ZeroEncounterStatus.Accepted => Encounter.EncounterStatus.Arrived,
                 ZeroEncounterStatus.InExamination => Encounter.EncounterStatus.InProgress,
                 // 診察が終われば受診は終わったものとし、会計は受診の状態に入れない（6.3節）。
-                ZeroEncounterStatus.ExaminationFinished or ZeroEncounterStatus.AwaitingBilling => Encounter.EncounterStatus.Finished,
+                ZeroEncounterStatus.ExaminationFinished or ZeroEncounterStatus.AwaitingBilling or ZeroEncounterStatus.Settled => Encounter.EncounterStatus.Finished,
                 // 受付の取消は受付の誤り（appointments.md 9.2）。
                 ZeroEncounterStatus.Cancelled => Encounter.EncounterStatus.EnteredInError,
                 _ => throw new InvalidOperationException("受付の状態が一覧にありません。"),

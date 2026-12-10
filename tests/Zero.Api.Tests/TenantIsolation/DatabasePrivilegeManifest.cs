@@ -145,6 +145,11 @@ internal static class DatabasePrivilegeManifest
         ["billing_link.auto_send_request"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.auto_send_outcome"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.auto_resend_stop"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #542（docs/specs/billing-link-m3.md 14.5）。照会・伝票・会計済みの記録・使った伝票は追記だけ（SELECT・INSERT）。
+        ["billing_link.settlement_inquiry"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.settlement_invoice"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.settlement_confirmation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.settlement_confirmed_invoice"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #273（docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み・設定の変更の記録は追記だけ（SELECT・INSERT）。
         // 台帳・作業・設定のいまの値は UPDATE まで（閉じた作業・終えた台帳の書き換えはトリガーが拒む）。DELETE はどの表にも与えない。
         // 追記だけの5表の性格は「確定版」（UPDATE・DELETE を与えない。#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。

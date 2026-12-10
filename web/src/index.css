@@ -627,6 +627,12 @@ fieldset.form-row > legend.label {
   outline-offset: 2px;
 }
 
+/* 会計の結果の伝票（billing-link-m3.md 14.9）。金額の列は右に揃え、桁の幅をそろえる（UI-8-5）。 */
+.settlement-invoices .number-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 予約一覧の「要対応」「要確認」の行（appointments.md 13.3）。文字に加えて注意の枠を状態の列に付け、行の左端にも印の線を引く（赤は使わない。UI-8-4）。 */
 .attention-row > td:first-child {
   border-left: 4px solid #1a1a1a;
@@ -865,4 +871,35 @@ fieldset.form-row > legend.label {
 .reason-field textarea {
   width: 100%;
   font: inherit;
+}
+
+/* ---- ログイン・ロック・パスワード変更（#186。ui-guidelines.md UI-6-9・UI-7-3・UI-8-1・UI-2-6） ---- */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0 0 0.75rem;
+}
+
+.field input:not([type='checkbox']) {
+  font-size: 1rem;
+  padding: 0.5rem 0.625rem;
+  border: 2px solid #555555;
+  border-radius: 4px;
+  max-width: 24rem;
+}
+
+.login-screen button,
+.lock-screen button {
+  font-size: 1rem;
+  min-height: 2.5rem;
+  padding: 0.375rem 1rem;
+}
+
+/* 「別の利用者でログインする」は再認証と離して、文字だけの操作にする（UI-2-6）。 */
+.switch-user {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #999999;
+  text-align: right;
 }

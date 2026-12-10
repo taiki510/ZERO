@@ -1,11 +1,14 @@
 // 新しいパスワードを決める画面（NFR-006 の2、#83）。管理者がパスワードを再設定した後の最初のログインでは、
 // 本人が新しいパスワードを決めるまで、ほかの操作はできない（サーバーが業務のAPIを拒む）。
 // 新しいパスワードは本人だけが入力する。管理者に渡された仮の値は、ここで「いまのパスワード」として入れる。
-import { useRef, useState, type FormEvent } from 'react'
+import { Notice } from '../patients/ui'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { changePassword, fetchSessionState, UnauthorizedError, type PendingUser, type Session } from '../auth/session'
 
-export const changePasswordFailedMessage =
-  '変更できませんでした。いまのパスワードと、新しいパスワードの条件（8文字以上で英字と数字を含む、利用者ID・氏名を含まない）を確かめてください。'
+/** 新しいパスワードの条件（サーバーの PasswordPolicy と同じ。条件の表示と失敗の知らせで同じ文を使う）。 */
+const passwordRule = '8〜128文字で、英字と数字を含み、利用者ID・氏名を含まず、よく使われる単純なものでないこと'
+
+export const changePasswordFailedMessage = `変更できませんでした。いまのパスワードと、新しいパスワードの条件（${passwordRule}）を確かめてください。`
 
 type Props = {
   user: PendingUser
@@ -19,6 +22,12 @@ export function ChangePasswordScreen({ user, onChanged, onUnauthorized }: Props)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const inFlight = useRef(false)
+  // 入れ間違いに気づく手段：入力を表示する切り替え（もう一度入れる欄より、操作が増えず、貼り付けの手間も増えない）。
+  const [reveal, setReveal] = useState(false)
+  const currentField = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    currentField.current?.focus()
+  }, [])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -60,33 +69,50 @@ export function ChangePasswordScreen({ user, onChanged, onUnauthorized }: Props)
 
   return (
     <main className="login-screen">
+      <p className="app-name">ZERO（試作・架空データ専用）</p>
       <form onSubmit={(event) => void handleSubmit(event)} aria-label="パスワードの変更">
-        <h2>新しいパスワードを決めてください</h2>
+        <h1>新しいパスワードを決めてください</h1>
         <p>利用者：{user.userId}</p>
-        <p>
+        <div className="field">
           <label htmlFor="change-current">いまのパスワード（管理者から伝えられた仮の値）</label>
           <input
             id="change-current"
+            ref={currentField}
             type="password"
             autoComplete="current-password"
             required
             value={current}
             onChange={(event) => setCurrent(event.target.value)}
           />
-        </p>
-        <p>
+        </div>
+        <div className="field">
           <label htmlFor="change-next">新しいパスワード</label>
           <input
             id="change-next"
-            type="password"
+            aria-describedby="change-next-rule"
+            type={reveal ? 'text' : 'password'}
+            spellCheck={false}
+            autoCapitalize="none"
+            autoCorrect="off"
             autoComplete="new-password"
             required
             value={next}
             onChange={(event) => setNext(event.target.value)}
           />
-        </p>
-        {error !== null && <p role="alert">{error}</p>}
-        <button type="submit" disabled={submitting}>
+          <span id="change-next-rule" className="field-hint">
+            条件：{passwordRule}。
+          </span>
+        </div>
+        <div className="field">
+          <label>
+            <input type="checkbox" checked={reveal} onChange={(event) => setReveal(event.target.checked)} />{' '}
+            入力を表示する（まわりに人がいないときだけ）
+          </label>
+        </div>
+        {error !== null && (
+          <Notice kind="error">{error}</Notice>
+        )}
+        <button type="submit" className="primary" disabled={submitting}>
           変更する
         </button>
       </form>

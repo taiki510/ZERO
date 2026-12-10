@@ -1,6 +1,6 @@
 // 代表症例 CASE-01（糖尿病の再診）を、今の版で通せる場面（1・4・5・7・9）だけ画面に当てて数える（#272。T-02 で予約からの受付と医師Bを足した。#396）。
 // 症例：docs/requirements/representative-cases.md の CASE-01。数え方と、数えた結果の置き場：docs/requirements/case-comparison.md。
-// 合否で判断するもの（R1、R5 の前半・R9 の前半・S1 の書き込む向き。症例の3節の3）と、参考の R12（会計待ちまで）は expect で確かめる。操作の回数などの数字は合否にせず、最後に表として出す。
+// 合否で判断するもの（R1、R5 の前半・R9 の前半・S1 の書き込む向き。症例の3節の3）と、R12（場面9の後に会計済みまで。#542）は expect で確かめる。操作の回数などの数字は合否にせず、最後に表として出す。
 // R13（操作の記録）・S2（職種の範囲）と、S1 の医師Aと医師Bを分けた判定は、流した後に DB で確かめる（case-comparison.md の4.3）。
 // 医師A＝dev-doctor、医師B＝dev-doctor-b（開発用の初期データの2人目の医師。#396）。操作の記録で職員を分けるため、どちらも利用者IDを固定してログインする。
 //
@@ -135,7 +135,7 @@ async function openOtherTerminal(browser: Browser, p1x: Prepared): Promise<{ pag
   return { page, close: () => context.close() }
 }
 
-test('CASE-01（場面1・4・5・7・9）：取り違えず、予約からの受付、記録の確定と会計連携の受理まで完結する（R1、R5・R9 の前半、S1 の書き込む向き）。操作の数を出す', async ({ page, browser }) => {
+test('CASE-01（場面1・4・5・7・9 と9の後）：取り違えず、予約からの受付、記録の確定、会計連携の受理、会計の結果と会計済みまで完結する（R1、R5・R9 の前半、R12、S1 の書き込む向き）。操作の数を出す', async ({ page, browser }) => {
   // 流している途中で日付をまたぐと、予約の日と受付の日がずれ、23:40 より後は本日の予約を置けない。
   // 23:38 から後に流し始めたときは、ログインの前に日付が変わるまで待ち（最長22分30秒。CI の e2e ジョブの持ち時間30分に収まる数え方は caseClock.ts の LAST_START_SECONDS）、持ち時間をその分延ばす。
   // サーバーの今の時刻は、ログインの要らない応答の Date の見出しで読む（待つ間にログインの期限が切れないよう、ログインの前に待つ）。
@@ -274,6 +274,36 @@ test('CASE-01（場面1・4・5・7・9）：取り違えず、予約からの�
   await expect(sendDialog).toContainText('確定した記録：あり')
   await meter.click(sendDialog.getByRole('button', { name: '送信する' }))
   await meter.ready(state.getByText(/レセコンが受け付けました/))
+
+  // ---- 場面9の後：医事職員A。レセコンで会計を確定した後、会計の結果を照会して金額と照会日時を見て、受付を「会計済み」にする（R12。M3-13、#542） ----
+  // 模擬の相手は、開発の環境では照会のときに会計の済んでいない受付の会計を架空の金額（請求 1,230 円・入金 1,230 円・未収 0 円）で確定させる
+  // （レセコンで会計を確定した場面を模す。試験用の HTTP の口は作らない。billing-link-m3.md 14.7）。P1 の識別情報は開発の環境の模擬の患者の台帳にある。
+  await meter.scene('9の後 会計の結果を照会し、会計済みにする', '医事職員A')
+  const settlement = page.getByRole('region', { name: '4. 会計の結果' })
+  await meter.click(settlement.getByRole('button', { name: '会計の結果を照会する' }))
+  const invoices = settlement.getByRole('table')
+  await meter.ready(invoices)
+  // REQ-510 の1・2：伝票番号・請求額・入金額・未収と照会日時を、レセコンの値のまま出す（合計の行を作らない）。
+  await expect(settlement).toContainText(/照会：\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}（架空 事務）/)
+  await expect(invoices.getByRole('row')).toHaveCount(2)
+  await expect(invoices.getByRole('row').nth(1)).toContainText(/1,230 円\s*1,230 円\s*0 円/)
+  await meter.click(settlement.getByRole('button', { name: '会計済みにする…' }))
+  const settleDialog = page.getByRole('dialog', { name: '受付を会計済みにする' })
+  await meter.ready(settleDialog)
+  await expect(settleDialog).toContainText(`患者ID ${p1.number}`)
+  await expect(settleDialog).toContainText('請求額 1,230 円')
+  await meter.click(settleDialog.getByRole('button', { name: '会計済みにする' }))
+  await meter.ready(settlement.getByText('受付を「会計済み」にしました。'))
+  await expect(page.getByRole('heading', { name: new RegExp(`会計連携\\s対象：患者ID ${p1.number}`) })).toBeVisible()
+  await expect(page.locator('.exam-header')).toContainText('受付の状態：会計済み')
+  // UI-7-6：会計済みにした後（受付の読み直しで状態が変わり、会計の結果をもう一度読み直した後も）、フォーカスは［会計の結果を照会する］
+  // （なければ節の見出し）にあり、body に落ちない。キーボードで操作する職員が、どこにいるかを見失わない。
+  const inquireAgain = settlement.getByRole('button', { name: '会計の結果を照会する' })
+  const afterSettle = (await inquireAgain.count()) > 0 ? inquireAgain : settlement.getByRole('heading', { name: '4. 会計の結果' })
+  await expect(afterSettle).toBeFocused()
+  if ((await inquireAgain.count()) > 0) await expect(inquireAgain).toBeEnabled()
+  await expect(afterSettle).toBeFocused()
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
   const counts = await meter.finish()
 
   // ---- 合否（R・S） ----
@@ -282,15 +312,29 @@ test('CASE-01（場面1・4・5・7・9）：取り違えず、予約からの�
   const ledger = await api(page, 'GET', `/api/encounters/${p1Encounter}/billing-submissions`)
   expect(ledger.status).toBe(200)
   expect((ledger.json.state as { status: unknown }).status).toBe('accepted')
-  // R12（今の版の範囲）：P1 の受付は会計待ちまで進んだ。
+  // R12：P1 の受付は「会計済み」まで進んだ。会計の結果は、照会で見つけた伝票（会計確定済み）と、会計済みにした職員を持つ。
   const p1EncounterState = await api(page, 'GET', `/api/encounters/${p1Encounter}`)
-  expect(p1EncounterState.json.status).toBe('awaiting_billing')
+  expect(p1EncounterState.json.status).toBe('settled')
+  const p1Settlement = await api(page, 'GET', `/api/encounters/${p1Encounter}/settlement`)
+  expect(p1Settlement.status).toBe(200)
+  expect(p1Settlement.json.settlement).toMatchObject({ state: 'found', confirmation: { mode: 'manual', confirmedBy: { displayName: '架空 事務' } } })
   // S1（書き込む向き）：P1' には受付が作られていない（本日の受付一覧に P1' の行がない）。レセコンの患者番号の対応づけもない。
   const today = await api(page, 'GET', '/api/encounters')
   expect(today.status).toBe(200)
   const todayItems = today.json.items as { patientId: string; encounterId: string; appointmentId: string | null }[]
   expect(todayItems.filter((i) => i.patientId === p1x.patientId)).toHaveLength(0)
   expect(todayItems.filter((i) => i.patientId === p1.patientId).map((i) => i.encounterId)).toEqual([p1Encounter])
+  // R12：症例の患者（P1・P1'）の本日の受付は、どれも「会計済み」か「取消」で、途中の状態の受付が残っていない。
+  // 数えるのは症例の患者の受付だけ（同じ環境でほかの通し試験が作った受付は、この症例の日の終わりの見直しの対象でない）。
+  const caseEncounters = (today.json.items as { patientId: string; status: string; billing: { settlement?: { state: string } | null } }[]).filter(
+    (i) => i.patientId === p1.patientId || i.patientId === p1x.patientId,
+  )
+  expect(caseEncounters.length).toBeGreaterThan(0)
+  expect(caseEncounters.filter((i) => i.status !== 'settled' && i.status !== 'cancelled')).toEqual([])
+  // REQ-502 の3：受付一覧の行の会計連携は「会計確定済み」（最新の照会が伝票を見つけた）。金額は一覧に出さない。
+  expect(caseEncounters.find((i) => i.patientId === p1.patientId)?.billing.settlement?.state).toBe('found')
+  expect(JSON.stringify(today.json)).not.toMatch(/invoice|billed|unpaid/)
+  // S1：P1' には受付もレセコンの患者番号の対応もないので、会計の結果は照会されず、P1 の画面に出るのは P1 の受付の伝票だけ（上の照会・会計済みは P1 の受付と患者で行った）。
   // R1：P1 の再診の予約は受診済みになり、P1 の受付に結び付いた。P1 の栄養指導の予約（場面8はまだ作っていない）と P1' の予約は、始まりと同じ「予約済み」のまま、番号も変わらない。
   const appointments = await api(page, 'GET', '/api/appointments')
   expect(appointments.status).toBe(200)

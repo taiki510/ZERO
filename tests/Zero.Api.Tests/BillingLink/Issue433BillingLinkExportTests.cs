@@ -59,7 +59,8 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
     /// レセコンの受付の取消（zero）と、受付の取消をレセコンで行った記録（receipt_system）、照合と一覧の閲覧。
     /// LinkedOnly・ReceiptLinkedOnly は、中途データの送信・印・照合の行が指していない結び付け（細工の試験で、DB の外部キーでなく取り込みの確かめが止めることを見るため。#483 のレビュー）。
     /// </summary>
-    private async Task<Ledger> SeedLedgerAsync(string code = "kakuu-01", string name = "架空第一クリニック", int people = 0, string finalOwner = ReceiptSystemOwner)
+    /// <param name="settle">Accepted の受付を会計済みにする（形の版8の表。#542）。版7より前の形に直す試験は false（会計済みの遷移は版7にない）。</param>
+    private async Task<Ledger> SeedLedgerAsync(string code = "kakuu-01", string name = "架空第一クリニック", int people = 0, string finalOwner = ReceiptSystemOwner, bool settle = true)
     {
         var s = await SetUpReceptionAsync(code, name);
         var (adminBrowser, admin1) = await AdminOfAsync(s);
@@ -84,6 +85,12 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         await FixedAtReceiptOkAsync(accepted, md1, "架空のメモ：レセコンで数量を直した");
         Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(accepted, md1)).StatusCode);
         var md2 = SubmissionIdOf(await StateAsync(await ReplaceMdAsync(accepted, md1), HttpStatusCode.OK));
+
+        // 会計の結果の照会と会計済み（形の版8。#542、billing-link-m3.md 14.11）：レセコンの患者の台帳に識別情報を登録し、会計を確定してから照会し、会計済みにする
+        if (settle)
+        {
+            await SettleAcceptedAsync(s, accepted, people + 1);
+        }
 
         // 不明（応答なし）・拒否・結果のない試行（結果の書き込みを止めて送る）
         var unknown = await UnsentUnknownAsync(s, people + 2);
@@ -130,6 +137,22 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         await OwnerAsync(adminBrowser, finalOwner, 3);
 
         return new Ledger(s, admin1, admin2, today, accepted, md1, md2, unknown, rejected, inFlight, cancelled, receiptOwned, unsent, linkedOnly, receiptLinkedOnly);
+    }
+
+    /// <summary>受付を会計済みにする（レセコンの患者の台帳に識別情報を登録し、会計を確定してから照会し、会計済みにする。#542）。</summary>
+    private async Task SettleAcceptedAsync(Setup s, Ready431 accepted, int person)
+    {
+        var acceptedBody = Distinct(person);
+        SettlementMockMeans.RegisterPatient(AdapterObject(), s.Tenant.Id, accepted.R.Number, (string)acceptedBody["nameKana"]!,
+            DateOnly.ParseExact((string)acceptedBody["birthDate"]!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        SettlementMockMeans.Settle(AdapterObject(), s.Tenant.Id, await VisitRefOfAsync(accepted));
+        var inquiry = await s.Clerk.PostAsync($"{Enc}/{accepted.EncounterId}/settlement-inquiries", new JsonObject { ["patientId"] = accepted.PatientId });
+        var inquiryBody = JsonNode.Parse(await inquiry.Content.ReadAsStringAsync(Ct))!;
+        Assert.True(inquiry.StatusCode == HttpStatusCode.Created && (string?)inquiryBody["settlement"]!["state"] == "found", inquiryBody.ToJsonString());
+        await OkAsync(await s.Clerk.PostAsync($"{Enc}/{accepted.EncounterId}/settlement-confirmations", new JsonObject
+        {
+            ["patientId"] = accepted.PatientId, ["inquiryId"] = (string)inquiryBody["settlement"]!["inquiryId"]!, ["idempotencyKey"] = Guid.NewGuid().ToString(),
+        }));
     }
 
     /// <summary>受付に未コード化の病名（転帰と転帰日つき）を付けて確定する（送った病名の明細の書き出し・取り込みを確かめるため。#467）。</summary>
@@ -428,7 +451,7 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
     [Trait("Hazard", "HZ-306")]
     public async Task BillingLink_Import_OldFormatWithoutPrescriptionsCannotDeleteAcceptedMedicalData()
     {
-        var l = await SeedLedgerAsync(finalOwner: ZeroOwner);
+        var l = await SeedLedgerAsync(finalOwner: ZeroOwner, settle: false); // 版6の形に直す（会計済みの遷移は版8から）
         var folder = await ExportOkAsync(l.S.Tenant);
         TenantExport.Issue345FormatVersionTests.MakeVersion6(folder);
         var target = await NewTargetAsync();
@@ -713,7 +736,9 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
             var key = table.EndsWith("_attempt_result", StringComparison.Ordinal) ? "attempt_id"
                 : table.Contains("drug_item", StringComparison.Ordinal) || table.Contains("disease_item", StringComparison.Ordinal) // 明細の表は id の列を持たない（#467 で病名を足した）
                   || table.EndsWith("auto_resend_stop", StringComparison.Ordinal) ? "submission_id"
-                : table.EndsWith("auto_send_outcome", StringComparison.Ordinal) ? "request_id" : "id"; // 版5の2つの表は id の列を持たない（#434）
+                : table.EndsWith("auto_send_outcome", StringComparison.Ordinal) ? "request_id" // 版5の2つの表は id の列を持たない（#434）
+                : table.EndsWith("settlement_invoice", StringComparison.Ordinal) ? "inquiry_id"
+                : table.EndsWith("settlement_confirmed_invoice", StringComparison.Ordinal) ? "confirmation_id" : "id"; // 版8の伝票の2つの表は id の列を持たない（#542）
             otherIds.AddRange(await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", b.S.Tenant.Id)));
         }
 

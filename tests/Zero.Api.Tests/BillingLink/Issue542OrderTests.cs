@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 乱数の種は 542・5420（D1）、5421・54210（D2）。落ちたら種と操作の列（種類と番号だけ）を出す。
 /// 実装前の受入テスト。Status=Pending。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue542OrderTests : Issue542Base
 {
     private sealed class Model

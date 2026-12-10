@@ -35,6 +35,7 @@ public static class BillingLinkModule
         "billing_link.awaiting_billing_mark",
         "billing_link.manual_resolution", "billing_link.reconciliation_run", "billing_link.reconciliation_item",
         "billing_link.auto_send_request", "billing_link.auto_send_outcome", "billing_link.auto_resend_stop",
+        "billing_link.settlement_inquiry", "billing_link.settlement_invoice", "billing_link.settlement_confirmation", "billing_link.settlement_confirmed_invoice",
     ];
 
     /// <summary>
@@ -58,6 +59,7 @@ public static class BillingLinkModule
         services.AddScoped<MedicalDataLedger>();
         services.AddScoped<MedicalDataOperations>();
         services.AddScoped<MappingOperations>();
+        services.AddScoped<SettlementOperations>();
         services.AddScoped<ReceiptVisitOperations>();
         services.AddScoped<ReconciliationStore>();
         services.AddScoped<ReconciliationOperations>();
@@ -140,6 +142,13 @@ public static class BillingLinkModule
             .RequireOperation(Operation.BillingOperate);
         api.MapGet("/billing/reconciliations/{runId}", (string runId, ReconciliationOperations ops, CancellationToken ct) => ops.GetAsync(runId, ct))
             .RequireOperation(Operation.BillingOperate);
+        // 会計の結果の照会と「会計済み」（billing-link-m3.md 14節。#542）。照会・会計済みは来院の送信と同じ billing.operate、読みは billing.operate.view（14.10）。
+        api.MapPost("/encounters/{encounterId}/settlement-inquiries", (EncounterId encounterId, JsonElement body, SettlementOperations ops, CancellationToken ct) => ops.InquireAsync(encounterId, body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        api.MapPost("/encounters/{encounterId}/settlement-confirmations", (EncounterId encounterId, JsonElement body, SettlementOperations ops, CancellationToken ct) => ops.ConfirmAsync(encounterId, body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        api.MapGet("/encounters/{encounterId}/settlement", (EncounterId encounterId, SettlementOperations ops, CancellationToken ct) => ops.ViewAsync(encounterId, ct))
+            .RequireOperation(Operation.BillingOperateView);
         return api;
     }
 

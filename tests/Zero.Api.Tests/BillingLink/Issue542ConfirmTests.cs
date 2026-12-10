@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 二重に送っても1回／古い照会では進まない／途中で状態が変わったら進まない（HZ-106・HZ-129）。
 /// 実装前の受入テスト。Status=Pending。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue542ConfirmTests : Issue542Base
 {
     // ======================= 会計済みにできる（M3B-27、REQ-510 の4） =======================

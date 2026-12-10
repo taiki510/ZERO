@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 同じ日・同じ診療科の2来院を取り違えない（HZ-106・HZ-129・HZ-130）。
 /// 実装前の受入テスト。Status=Pending。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue542InquiryTests : Issue542Base
 {
     // ======================= REQ-510 の1・2：伝票番号・請求額・入金額・未収・照会日時（M3B-26） =======================

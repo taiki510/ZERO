@@ -3,9 +3,9 @@
 - チケット：#274（リスクA、データの移行・復元）
 - 関連する要求：Notion 01 の成功の判断基準（全量移行・復元と別環境での運用の実演）、Notion 03 の受入条件（新規開業と承継の移行を別々に検証する）、REQ-703・NFR-015（医療機関ごとの分離）、NFR-016（監査）、NFR-017（改ざんの検出）、NFR-060 の1（初期の管理者）・NFR-006（管理者の再設定）・NFR-003（パスワードの条件）（6.3節）
 - レビュー：6.3節は認証の約束に触れるので、設計・コードのレビューに加えてセキュリティのレビューを受ける
-- 関連する ADR：ADR-0002、ADR-0003（業務データモデルが正本。標準で表せないものも独自の公開形式で全量を書き出す）、ADR-0004、ADR-0012（監査とハッシュ値の連鎖）、ADR-0013（DB の利用者）、ADR-0015（行単位のセキュリティ）、ADR-0016（モジュールをまたぐ実在の確認）、ADR-0022（患者の識別子と版）、ADR-0023（受付・記録のモジュール）、ADR-0024（記録の確定した版）、ADR-0028（この設計メモの判断。新規）、ADR-0036（処方とマスタ）、ADR-0039（処方を範囲に足すときのマスタの参照。15節）
+- 関連する ADR：ADR-0002、ADR-0003（業務データモデルが正本。標準で表せないものも独自の公開形式で全量を書き出す）、ADR-0004、ADR-0012（監査とハッシュ値の連鎖）、ADR-0013（DB の利用者）、ADR-0015（行単位のセキュリティ）、ADR-0016（モジュールをまたぐ実在の確認）、ADR-0022（患者の識別子と版）、ADR-0023（受付・記録のモジュール）、ADR-0024（記録の確定した版）、ADR-0028（この設計メモの判断。新規）、ADR-0036（処方とマスタ）、ADR-0039（処方を範囲に足すときのマスタの参照。15節）、ADR-0044（診療支援層の保存先を本体の書き出しの部分にする。17節）
 - 関連する調査：`docs/research/e1-fhir-jpcore-roundtrip.md` 6節の1・2
-- 関わるチケット：#447（処方を範囲に足す。15節）、#307（FHIR の変換。境界をそろえる）、#273（継続管理の通し。11節）、#272（代表症例）
+- 関わるチケット：#447（処方を範囲に足す。15節）、#560（診療支援層の保存先を範囲に足す。17節）、#307（FHIR の変換。境界をそろえる）、#273（継続管理の通し。11節）、#272（代表症例）
 
 用語：
 
@@ -114,6 +114,7 @@ public interface ITenantPortableSection
 - モジュールをまたぐ参照は、取り込むモジュールが、持ち主のモジュールの公開メソッドで確かめる（ADR-0016）。確かめるのは実在だけではない。参照どうしの組み合わせ（同じ患者を指しているか）も確かめる（3.3節）。取り込みは1つのトランザクションで依存の順に入れるので、先に入れた項目はその中で見える。行単位のセキュリティにより、見えるのは取り込み中の医療機関の行だけになる（8節の5）。件数が多いと1件ずつの確かめは遅いので、まとめて確かめる公開メソッド（例：`IPatientDirectory.ExistAllAsync`、`IEncounterDirectory.GetPatientsAsync`）を足してよい。
 - BillingLink は v1 の範囲外（4節）。BL-7（#433）で範囲に足す（14節。呼ぶ順は 14.3）。
 - Orders（処方）は #447 で範囲に足す（15節。呼ぶ順は Records の後、BillingLink の前。15.3）。
+- CareSupport（診療支援層の保存先 `care`）は #560 で範囲に足す（17節。呼ぶ順は BillingLink の後、Audit の前。17.3）。
 
 実装（#274）で決めた名前：口は `Zero.Kernel.Portability.ITenantPortableSection`（`Section`・`ItemTypes`・`ExportAsync`・`ValidateAsync`・`ImportAsync`。`ValidateAsync` は何かを書く前の確かめで、監査の記録庫の検証と管理者の有無を受け持つ）。まとめて確かめる公開の口は `IPortableStaffCheck`（Access。職員の実在と時点の職種）、`IPortablePatientCheck`（Patients。患者の実在、患者と基本情報の版の組と時点）、`IPortableEncounterCheck`（Reception。受付の患者・診療日・取消かどうか）。NDJSON の読み書きは `PortableFolderWriter`・`PortableFolderReader`（Kernel）。
 
@@ -243,7 +244,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `patients.background_entry`、`patients.allergy_entry_version`、`patients.medical_history_entry_version`、`patients.outside_medication_entry_version`、`patients.background_section_event` | v1 の範囲外 | アレルギー・既往歴・他院の処方薬の件・版・区分の台帳（#89、`docs/specs/patient-background.md` 4節）。M2 の区切りで範囲に足す（9節） |
 | `orders.*` | v1 の範囲外 → #447 で処方、#554 で病名を範囲に足す | 処方の6つの表は書き出す。マスタの行は書き出さず、版の参照だけを書く。表ごとの割り当てと項目の種類は 15.4。病名の4つの表は #554 で範囲に足す（16.4） |
 | `billing_link.*` | v1 の範囲外 → BL-7 で範囲に足す | 会計連携の台帳。#274 の範囲（患者・受付・記録）の外。M3 の区切りで最初に足す（9節）。表ごとの割り当てと項目の種類は 14.4（#433） |
-| `care.*` | v1 の範囲外 | 診療支援層の継続管理（#273、`docs/specs/care-followup.md`）の台帳・作業・拾った理由・割当と引継ぎ・連絡の記録・抽出の実行・設定。書き出すか、診療支援層が自分で書き出すかを M5 の区切りで決める（11節）。目録の `excluded` に `care` として載せ、移った先で継続管理の記録が欠けることを利用者と運用者が分かるようにする |
+| `care.*` | v1 の範囲外 → #560 で範囲に足す | 診療支援層の継続管理（#273、`docs/specs/care-followup.md`）の台帳・作業・拾った理由・割当と引継ぎ・連絡の記録・抽出の実行・設定・登録の前の照会の記録。#560 で、本体の書き出しの部分 `care` として書き出すと決めた（ADR-0044）。表ごとの割り当てと項目の種類は 17.4。範囲に足すまでは、目録の `excluded` に `care` として載せ、移った先で継続管理の記録が欠けることを利用者と運用者が分かるようにする |
 | `platform.instance` | 書き出さない | システム全体の情報で、医療機関のデータではない |
 
 「作り直す」と決めた列・表も、7節の比較で元の値と一致することを確かめる。一致しないなら規則の誤りである。
@@ -369,6 +370,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版6（#467、BL-4b）：会計連携の送った病名の明細の項目の種類 `billing_link.submission_disease_item`（`billing_link/submission_disease_item.ndjson`。項目は表の列と同じ。`billing-medical-data.md` 4.3）を足す。版1〜5の書き出しにはこのファイルがなく、0件として読む（版5までの中途データの送信は病名の件数がいつも0）。病名の ID・版の ID は Orders を指すので、Orders が範囲の外の間は目録の `externalReferences` に挙げる（14.6）。
 - 版7（#447）：処方の項目の種類（`orders/*.ndjson`。マスタの版の参照 `orders.master_reference` と処方の6つ）を足した。マスタの行は書き出さない。読める版は `[1, …, 7]`。版1〜6の書き出しには Orders のファイルがなく、0件として読み、知らせ `orders.not_in_export`（明細が処方を指せば `billing_link.prescription_not_in_export` と件数も）を出す。版1〜6を名乗りながら `orders/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 15節。
 - 版8（#554）：病名の4つの項目の種類（`orders/disease.ndjson`・`disease_content.ndjson`・`disease_content_modifier.ndjson`・`disease_version.ndjson`）を足し、会計連携の病名の参照を範囲の中の参照にした。読める版は `[1, …, 8]`。版7以下の書き出しには病名のファイルがなく、0件として読み、版7では知らせ `orders.disease_not_in_export` を出す（明細・「直した」の記録が病名を指せば `billing_link.disease_not_in_export` と件数も）。版7以下を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 16節。
+- 版9（#560。実装の時点の main の版の次）：診療支援層の保存先の9つの項目の種類（`care/*.ndjson`）を足し、`scope.excluded` から `care` を外す。`care.setting` は変更の記録から作り直す。版8以下の書き出しには `care` のファイルがなく、0件として読み、知らせ `care.not_in_export` を出す。版8以下を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 17節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -560,8 +562,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 
 #273 は、診療支援層を本体の外に置き、自分の保存先に割当・連絡の結果・引継ぎを持つ（ADR-0007 の基本形）。この設計メモとの関わりは次のとおり。
 
-- 診療支援層の保存先のデータ（`care` スキーマ。#273 で作った）は、この v1 の範囲に入れない。目録の `excluded` に `care` として載せる（4.2節）。診療支援層の保存先が決まったら、それを「医療機関の書き出し」の別の部分として書き出すか、診療支援層が自分で書き出すかを、M5 の区切りで決める（9節）。
-- 本体の内部のID（`PatientId` など）は、書き出しと取り込みでそのまま保つ（2.2節）。診療支援層が本体の患者を内部のID（FHIR の `Patient.id` に当たるもの）で指すなら、移行の後もその参照は有効なまま。#273 の設計がこれと違う前提（移行でIDが変わる、患者番号で指す、など）を置くなら、そろえる。
+- 診療支援層の保存先のデータ（`care` スキーマ。#273 で作った）は、この v1 の範囲に入れない。目録の `excluded` に `care` として載せる（4.2節）。診療支援層の保存先が決まったら、それを「医療機関の書き出し」の別の部分として書き出すか、診療支援層が自分で書き出すかを、M5 の区切りで決める（9節）。→ #560 で、医療機関の書き出しの部分 `care` として、宿主が自分の項目の種類を書き出すと決めた（17節、ADR-0044）。
+- 本体の内部のID（`PatientId` など）は、書き出しと取り込みでそのまま保つ（2.2節）。診療支援層が本体の患者を内部のID（FHIR の `Patient.id` に当たるもの）で指すなら、移行の後もその参照は有効なまま。#273 の設計がこれと違う前提（移行でIDが変わる、患者番号で指す、など）を置くなら、そろえる。→ #273 は患者番号（連携元の業務上の識別子）で指す（ADR-0027）。患者番号も書き出しと取り込みで保つ（4.2節の `patients.patient`・`patient_number_counter`）ので、同じ書き出しで運べば同じ患者を指したまま。確かめ方は 17.2 の (2) と 17.9 の4。
 - 正規URL・識別子の名前空間（#307）は、この形では使わない（形の名前は `zero.tenant-export` で、URL にしない）。
 
 ## 12. 未決事項
@@ -1374,3 +1376,229 @@ DB の制約が確かめることは DB に任せる（中身・版は病名の�
 
 1. **版7の書き出しを取り込んだ先での、中途データの削除**：版7の書き出しは処方を持ち、病名を持たない。取り込み先で、処方と病名を送って受理された受付の中途データを削除すると、今の守り（`CorrectionOperations` の `no-prescriptions-to-resend`。送り直す処方・病名が1つもなければ削除を送らない）は処方があるので通り、送り直しが病名なしになり、レセコンの病名だけが消える（HZ-306）。16.6 の知らせ（`billing_link.disease_not_in_export`）で運用者に知らせるが、止める守りはない。削除の前に「送った病名の版が取り込み先に見えない」なら止める守りを足すかを、別のチケットで決める（PM にチケットを作るよう知らせる）。版7の書き出しが実際に使われるのは、#447 の取り込みから #554 の取り込みまでの間の書き出しだけで、試作の間は影響が小さい。
 2. **代行入力・病名の取消**（diseases.md 12節）：`disease_draft`・`disease_cancellation` を足すチケットで、形の版を上げてこの節に項目の種類と確かめを足す。取消を足すと「今の版」の決め方が変わるので、16.5 の (V) の「版のない病名」と (C) の確かめを見直す。
+
+## 17. 診療支援層の保存先（`care`）を範囲に足す（#560。M5-06）
+
+#560 の着手前の設計。土台は ADR-0028（形と範囲。範囲はマイルストーンの区切りで版を上げて広げる。決定7「各モジュールが自分の項目の種類を受け持つ」）、ADR-0027（診療支援層の置き場所。本体の診療のモジュールを参照せず、患者を連携元の業務上の識別子で指す）、ADR-0044（この節の判断。新規）、`docs/specs/care-followup.md`（5節のデータモデル、6節の振る舞い、7.1 の設定）。危険事象は HZ-313（この節で足した。取り込みで作業・連絡・割当が別の患者に結び付く）、HZ-203（閉じた作業の後の拾い直し）、HZ-213（台帳に載った患者が連携元で読めない）、HZ-302（医療機関の分離）、HZ-305（書き出しの後に続いた記録）。この節は、1〜16節の決まり（2.2 のIDを保つ、3.2 の書き方、3.3 の確かめ、5.4 の版の決まり、6.2 の1つのトランザクション、10節の失敗の扱い）をそのまま当て、診療支援層に固有のことだけを書く。
+
+### 17.1 目的と利用場面
+
+| 場面 | 守ること |
+| --- | --- |
+| 復元の演習・引っ越しで、継続管理を使っている医療機関を移す | 台帳・作業・拾った理由・割当と引継ぎ・連絡の試み（誤記の印を含む）・抽出の実行・継続管理の設定が欠けずに移り、**どの作業・連絡・割当も、元と同じ患者の鍵に結び付いたまま**になる（HZ-313） |
+| 移した後の最初の抽出 | 閉じた作業と事実の指紋が移るので、元で「対応済み」にした患者に同じ事実のまま新しい作業が作られない（2人目の電話を生まない）。元で「閉じた後も条件に当たり続けている」とした患者は同じ欄に出る（HZ-203） |
+| 移した後に、連携元で患者が読めない台帳の登録 | 黙って消えず、最初の抽出で「台帳の要確認」に出る（care-followup.md 6.7。HZ-213） |
+
+今の目録は `care` を `excluded` に載せ、「移った先で継続管理の記録が欠ける」ことを知らせているだけである（4.2節）。継続管理の記録（誰に何度電話したか、誰に引き継いだか、なぜ閉じたか）は、職員の業務の記録として残す義務のある記録で、欠ければ ADR-0003 の「全量を書き出せる」に反する。設定が欠けると、取り込み先の抽出は条件を「使わない」に倒し、受診が途切れた患者を拾わない（HZ-202 の漏れの経路。画面には「条件が設定されていない」と出るが、設定したつもりの医療機関では気づきにくい）。
+
+### 17.2 比べた案と選んだもの（ADR-0044）
+
+**(1) 本体の書き出しの別の部分にするか、診療支援層が自分で書き出すか**
+
+| 案 | 内容 | 評価 |
+| --- | --- | --- |
+| A（採用） | 医療機関の書き出し（`zero.tenant-export`）の部分の1つにする。宿主 `Zero.Modules.CareSupport` が `ITenantPortableSection`（部分の名前 `care`）を実装し、項目の種類 `care.*` を `care/*.ndjson` に書く | ADR-0028 の決定7の「各モジュールが自分の項目の種類を受け持つ」がそのまま「診療支援層が自分の保存先を書き出す」になっている。宿主が参照するのは Kernel（口の型）と Access（職員の確かめ）だけで、ADR-0027 の決まり（本体の診療のモジュールを参照しない）を崩さない。1つの読み取りのトランザクション（6.1 の2）で本体と同じ時点を読むので、台帳の鍵（患者番号）と本体の患者番号が同じ時点のものになる。監査の記録庫（`audit.*`）は1つの連鎖で、診療支援層の操作の記録も同じ記録庫で運ばれる。職員（担当・記録した人）は同じ書き出しの `access.*` に閉じる。取り込みは1つのトランザクションで、継続管理だけが入った・入らなかった、の中途の状態がない |
+| B | 診療支援層が自分の形・自分の運用者の手順（例：`--export-care`）で書き出す | 書き出しが2つになり、時点が別になる。本体を先に、継続管理を後に書き出す間に登録・連絡が増えると、取り込み先で食い違う（HZ-305 と同じ害が部分の間にも出る）。取り込みも2つのトランザクションになり、職員の実在は本体の取り込みの後でないと確かめられない。2つ目の取り込みを忘れる・別の医療機関の継続管理を取り込む経路ができる（医療機関IDの照らしを、2つの形でそれぞれ作ることになる）。監査の記録庫が2つに分かれるか、片方にしか入らない。目録・版の決まり・拒む規則・分離の試験を二重に作る |
+| C | 書き出さない（`excluded` のまま） | 17.1 の欠けがそのまま残る。M5 の終了条件（ROADMAP。範囲に足している）を満たさない |
+
+B の利点は、診療支援層を別のプロセス・別の DB に出したとき（ADR-0027 の見直す条件）にそのまま使えることだが、今は同じプロセス・同じ DB で、その時点ではない。A でも部分の中身（項目の種類と確かめ）は宿主の中に閉じているので、出すときは、同じ項目の種類を別のプロセスの書き出しとして書く形に移せる（ADR-0044 の見直す条件）。
+
+**(2) 台帳の患者の鍵を、取り込みで本体の患者と照らすか**
+
+| 案 | 評価 |
+| --- | --- |
+| a（採用）照らさない。患者の鍵が連携元で読めるかは、取り込み先の最初の抽出（care-followup.md 6.7）で確かめる。取り込みの出力に、連携元の構成と鍵の system の食い違いの知らせ（17.6）を出す | 鍵は「連携元の患者の業務上の識別子」で、連携元は本体（種類 `zero`）とは限らない（既存の電子カルテ。ADR-0027）。取り込みのトランザクションの中で連携元を読むことはできない（連携元の読みは DB のトランザクションの外。care-followup.md 4.2）。本体のときも、Patients の公開の口で照らすと ADR-0027 の参照の決まりを破る。読めない鍵は、黙って消えず「台帳の要確認」に出る仕組みが既にある |
+| b 宿主が Patients の公開の口で患者番号の実在を確かめる | ADR-0027 の決まり（本体の診療のモジュールを参照しない）を破る。連携元が本体でないときには使えない |
+| c まとめ役（`Zero.Api`）が、取り込みの後に部分をまたいで、鍵と `patients.patient.patientNumber` を照らす | まとめ役が業務の判断を持つことになる（2.5節の A は、確かめを持ち主のモジュールに置く）。実在を確かめても、細工した書き出しが鍵を**同じ医療機関の別の実在する患者番号**に書き換えた場合は通る（守れるのは署名。12節の4）。実在しない番号は a の「台帳の要確認」に出るので、c で足せるのは「取り込みの時点で止める」ことだけで、取り違えへの守りは増えない |
+
+a で同じ患者に結び付くことの根拠は、本体を連携元にする医療機関では、**台帳の鍵（患者番号）と本体の患者番号が同じ書き出し・同じ時点から来て、取り込みでどちらも書き換えない**ことにある（2.2 の ID と患者番号を保つ。患者番号の連番も保つので、取り込み先で同じ番号を別の患者に振り直さない。4.2 の `patients.patient_number_counter`）。これを 17.9 の往復の試験の (4)（使う形の確かめ）で、作業の詳細に出る患者の表示（本体から読む氏名・生年月日・患者番号）が元と同じであることとして確かめる。
+
+**連携元が本体でないとき、この根拠はない（PR #585 の臨床安全レビュー必須1）**。鍵の値は書き換えないが、鍵が同じ人を指すかは、取り込み先の運用者が置く連携元の構成（`CareSupport:Sources:<医療機関コード>`。配置の構成で、書き出さない。17.4）が、元と**同じ実体**（同じ既存の電子カルテの同じ患者の台帳）を指すことに頼る。system（患者番号の種類）が同じでも、接続先が別の実体（既存の電子カルテの検証用の環境、承継した別の院の環境など、番号の振り方が違うもの）なら、鍵は別の実在する患者に当たって読めてしまう。`care.key_system_differs` は system の文字列しか比べず、取り込みは連携元を読まない（トランザクションの外。上の a の評価）ので、**取り込みではこのことを確かめられない**。同じことは、連携元で番号を付け直し・使い回したときにも、取り込みと関係なく起きる。
+
+**(3) 鍵が別の人を指すようになったことに、何で気づくか（必須1の守り）**
+
+| 案 | 評価 |
+| --- | --- |
+| a（採用）登録のときに確かめた生年月日を台帳の登録に残し（`care.enrollment.identity_birth_date`。care-followup.md 5.2・5.3）、連携元を読むたびに比べる。合わなければ「台帳の要確認」に出し、作業の一覧・詳細に別の人の氏名・電話番号を出さない（care-followup.md 6.7） | 取り込み先の構成の誤りも、連携元での番号の使い回しも、取り込みの後の最初の読みで止まる（抽出を待たない）。値は登録の 6.5 で職員が確かめ、サーバーが連携元と照らした値なので、新しい入力は要らない。**後から古い登録へ遡って埋められない**（埋めるには、その時点で鍵が正しい人を指していたことを誰かが確かめ直す必要がある）ので、列を持つかは実装の前に決める。生年月日が同じ別の人では止まらない（17.10 の4） |
+| b 台帳に値を持たず、移行の手順書（M4）で、取り込みの後に数人の作業の詳細を元の画面と比べる手順だけにする | DB の形は変わらないが、比べるのは数人で、比べなかった患者の取り違えは残る。手順を飛ばすと何も止めない。連携元での番号の使い回しには効かない。b を後から a に変えると、それまでの登録は照らしの値を持たない |
+| c 連携元の構成に「実体の識別子」を足し、書き出しの目録に元の値を書いて照らす | 既存の電子カルテが実体の識別子を返す標準の口が決まっていない（#308 の範囲外）。運用者が同じ値を書けば通るので、構成の誤りを止める力は弱い |
+
+a を採り、b の手順（数人の作業の詳細を元の画面と比べる）も手順書（M4）に残す（生年月日が同じ別の人への守りとして）。a は care-followup.md のデータモデルと振る舞いの変更なので、実装は #560 とは別のチケットにし、#560 の実装より先に入れる（17.10 の4）。部分 `care` は、この列を `care.enrollment` の列として運ぶだけで、取り込みでは比べない（連携元を読まないため）。
+
+### 17.3 モジュールと責任
+
+| 部品 | 受け持つこと |
+| --- | --- |
+| `Zero.Modules.CareSupport`（宿主） | 部分 `care` の `ITenantPortableSection` の実装（`CareSupportPortability.cs`。`internal` の型で、ほかの部分と同じく `AddCareSupportPortability()` を設けて登録する。運用者の手順は Web の DI を使わないので、`AddCareSupportModule` には登録しない）。項目の種類 `care.*` の書き出し、`ValidateAsync`、取り込み、17.5 の確かめ、作り直し（`care.setting`）、17.6 の知らせ |
+| `Zero.Modules.Access` | 今の `IPortableStaffCheck`（職員の実在と時点の職種。`StaffOfUsersAsync`）を使わせる。口は足さない |
+| `Zero.Api`（運用者の手順） | `TenantPortabilityCommands` の部品の一覧（`AddAccessPortability()`〜`AddAuditPortability()`）に `AddCareSupportPortability()` を足し、17.6 の知らせ（`care.source_not_configured`・`care.key_system_differs`）が連携元の構成（`CareSupport:Sources`）を読めるよう、その一覧に構成の読み手も渡す。呼ぶ順の一覧（`SectionOrder`）に `care` を足す（部品の一覧に足さずに `SectionOrder` だけ足すと、`Sections()` が「登録が呼ぶ順の一覧と合いません」で止まる）。目録の `scope.excluded` から `care` を外す |
+| `Zero.CareSupport.Core`・`Zero.CareSupport.Fhir` | 変えない（取り込みは連携元を読まない） |
+
+- 呼ぶ順：Tenancy → Access → Patients → Reception → Records → Orders → BillingLink → **CareSupport** → Audit（検証だけ）。CareSupport は職員（Access）のほかに本体のどの部分にも依存しないので、Access の後のどこでもよいが、本体の診療の部分をすべて入れた後に置く（失敗したときの出力が、本体の部分の規則を先に出す）。
+- 参照の向きの試験（`ModuleStructureTests`）は変えない。宿主の許す参照（Kernel・Audit・Tenancy・Access・Core・Fhir）の中で作れることを、実装の PR で試験が通ることとして確かめる。8節の6（部分の口に `TenantId` の引数がない）は、今の試験が `ITenantPortableSection` の実装すべてを見るので、そのまま当たる。
+
+### 17.4 表ごとの割り当てと項目の種類
+
+医療機関ID（`tenant_id`）は各行に書かない（2.2節）。符号は DB の CHECK の値そのまま（5.3節）。並べ方の鍵の昇順で書く（3.2節）。
+
+| スキーマ.表 | 扱い | 項目の種類（`care/<表>.ndjson`）と項目 | 並べ方 |
+| --- | --- | --- | --- |
+| `care.setting_change` | 書き出す | `care.setting_change`：`id`, `key`, `revision`, `oldValue`, `value`, `reason`, `changedAt`, `changedBy`（利用者ID） | `key`, `revision` |
+| `care.setting` | 作り直す | キーごとに、変更の記録の `revision` が最大の行から：`value` ＝ その `value`、`revision` ＝ その `revision`、`updated_at` ＝ その `changedAt`、`updated_by` ＝ その `changedBy`（今の書き込みは、設定の行と変更の記録を同じトランザクションで書く。`CareSettings`） | — |
+| `care.extraction_run` | 書き出す | `care.extraction_run`：表の全部の列（`id`, `runAt`, `asOfDate`, `runBy`, 4つの日数, `failsafeSettingKeys`, `visitClasses`, `outcome`, 7つの件数） | `id` |
+| `care.enrollment` | 書き出す | `care.enrollment`：表の全部の列（`id`, `patientKeySystem`, `patientKeyValue`, `program`, `status`, `primaryStaffId`, `startedAt`, `startedBy`, `endedAt`, `endedBy`, `endReason`, `endNote`, `lastRunId`, `lastSourceState`, `sourceStateSinceRunId`, `stillMatchingClosedTaskId`, `identityBirthDate`, `version`）。`identityBirthDate` は 17.2 の (3) で足す列で、書き換えずに運ぶ（取り込み先の照らしの値になる）。`last_*`・`still_matching_closed_task_id` は「いまの状態」だが、抽出ごとの結果の履歴を持たないので作り直せない。書き出す | `id` |
+| `care.task` | 書き出す | `care.task`：表の全部の列（`id`, `kind`, `enrollmentId`, `patientKeySystem`, `patientKeyValue`, `status`, `assigneeStaffId`, `createdAt`, `createdByRunId`, `factFingerprint`, `outcome`, `outcomeAppointmentRef`, `cancelReason`, `closedAt`, `closedBy`, `closeNote`, `lastRunId`, `lastMatchState`, `version`）。`assigneeStaffId` は割当の履歴から決まるが、履歴に番号の列がないので作り直さず、書き出して履歴と照らす（17.5 の (B)） | `id` |
+| `care.task_trigger` | 書き出す | `care.task_trigger`：`taskId`, `seq`, `conditionKind`, `referenceBasis`, `referenceRef`, `referenceDate`, `thresholdDays`, `elapsedDays`, `asOfDate` | `taskId`, `seq` |
+| `care.task_assignment` | 書き出す | `care.task_assignment`：`id`, `taskId`, `fromStaffId`, `toStaffId`, `kind`, `memo`, `changedAt`, `changedBy` | `taskId`, `changedAt`, `id` |
+| `care.contact_attempt` | 書き出す | `care.contact_attempt`：`id`, `taskId`, `entryKind`, `clientRequestId`, `attemptedAt`, `method`, `result`, `note`, `enteredInErrorOf`, `recordedAt`, `recordedBy` | `taskId`, `recordedAt`, `id` |
+| `care.source_patient_lookup` | 書き出す | `care.source_patient_lookup`：`id`, `patientKeySystem`, `patientKeyValue`, `lookedUpBy`, `lookedUpAt`, `result`。登録の前の確かめで誰がどの鍵を引いたかの記録で、監査の記録庫の `care.source_patient_looked_up` の対象（fhir-read-api.md 3.6）。記録庫の対象のIDが取り込み先でも引けるよう書き出す | `id` |
+
+- 列の名前と数は 2026-12-10 の main の移行ファイル（`InitialCareSupport`・`SourcePatientLookup`）から作った。実装の前に列が増えていたら、この版の定義として足す（5.3 の最後と同じ）。7.1 の (2) 目録の網羅の対象に `care` の全部の表を足す。
+- 連携元の患者の氏名・電話番号などは、もともと `care` に持たない（care-followup.md 5.3）ので、書き出しにも出ない。`patientKeyValue`（患者番号）は患者を指す値なので、ほかの患者の情報と同じく出力・ログに出さない（3.1節）。
+- 連携元の構成（`CareSupport:Sources:<医療機関コード>`。appsettings）は、医療機関のデータではなく配置の構成なので書き出さない（`notExported` には足さない。もともと DB にない）。取り込み先の運用者が、同じ医療機関コードで構成を置く（手順書は M4。17.6 の知らせで気づける）。
+
+### 17.5 取り込みで確かめること
+
+3.3節の (A)・(B) に、診療支援層の行を足す。どの確かめも、取り込み中の医療機関の行（行単位のセキュリティの内側）だけを見る。反したら取り込み全体を取り消し、ファイル・行の番号・項目・規則の符号だけを出す（値・患者の鍵を出さない）。DB の制約で止まるものも、アプリで先に確かめて符号で止める（出力に DB の例外を出さない。16.8 と同じ）。
+
+**(P) 患者の鍵の結び付き**（この節の主。HZ-313）
+
+| 取り込む行 | 確かめること | 規則の符号 | DB の2つ目の守り |
+| --- | --- | --- | --- |
+| `care.task` | `enrollmentId` が書き出しの中の登録で、作業の (`patientKeySystem`, `patientKeyValue`) がその登録の鍵と同じ | `care.task_patient_key_mismatch`（`patientKeyValue`）。登録がなければ `reference.missing` | 複合の外部キー `(tenant_id, enrollment_id, patient_key_system, patient_key_value)` |
+| `care.task_trigger`・`care.task_assignment`・`care.contact_attempt` | `taskId` が書き出しの中の作業 | `reference.missing` | 外部キー `(tenant_id, task_id)` |
+| `care.contact_attempt` の `retraction` | `enteredInErrorOf` が**同じ作業の** `attempt` の行 | 別の作業の行・ない行は `reference.missing`、印の行なら `care.retraction_of_retraction` | 複合の外部キー `(tenant_id, task_id, entered_in_error_of)` と、INSERT のトリガー（ZC006） |
+| `care.enrollment` の `stillMatchingClosedTaskId` | 書き出しの中の、**この登録の**閉じた作業（`enrollmentId` が同じで、`status` が `done`） | `care.still_matching_task_mismatch` | なし（外部キーは `(tenant_id, task_id)` だけ。通常の書き込みは抽出が同じ登録の作業から決める）。**アプリだけの守り** |
+| `care.enrollment` | 同じ (`patientKeySystem`, `patientKeyValue`, `program`) の `active` の登録は1つ | `value.duplicate` | 部分一意 |
+| `care.task` | 同じ (鍵, `kind`) の `open` の作業は1つ | `value.duplicate` | 部分一意 |
+| `care.enrollment`・`care.task`・`care.source_patient_lookup` の鍵 | 鍵の形（system の長さ、value の文字の決まり）。今の型 `SourcePatientKey` に読む | `value.invalid` | 長さ・形の CHECK |
+
+**作業・連絡・割当の行そのものの付け替え**（連絡の行の `taskId` を、同じ医療機関の別の患者の作業に書き換えた、作業の `enrollmentId` と鍵をそろえて別の患者の登録に付け替えた、など）は、上のどの規則も通る。連絡・割当・拾った理由の行は患者の鍵を持たず、作業を指す `taskId` だけで患者が決まるので、確かめに使える2つ目の値が書き出しの中にない（記録の版の `patientId` と受付の患者を照らす 8節の5の (g) にあたるものがない）。子の行に患者の鍵を足して照らす案は、細工する者が両方を書き換えれば通るので守りにならず、書き出しの不具合（結合の誤り）は 17.9 の往復の比較で見つかるので、採らない。守れるのは署名（12節の4。M4・本番前）で、HZ-313 の「まだ確かめていないこと」に書く。
+
+**(A) 職員の参照**（今の `IPortableStaffCheck` で、実在と時点の職種をまとめて確かめる。3.3 の (B) の一覧の書き方）
+
+| 項目 | 確かめること（時点） | 規則の符号 |
+| --- | --- | --- |
+| `care.enrollment.startedBy`・`endedBy` | 実在。`startedAt`・`endedAt` の時点で操作 `care.enrollment.manage` | `reference.missing`・`role.not_held_at_time` |
+| `care.enrollment.primaryStaffId` | 実在だけ（主担当を決めた時点が残らないため。今の職種でも確かめない。辞めた・職種を外した主担当は、取り込み先の一覧で「担当が無効」と出る。care-followup.md 6.6） | `reference.missing` |
+| `care.extraction_run.runBy` | 実在。`runAt` の時点で `care.extraction.run` | 同上 |
+| `care.task_assignment.changedBy` | 実在。`changedAt` の時点で、`kind` が `auto` なら `care.extraction.run`（抽出した職員）、それ以外は `care.task.handle` | 同上 |
+| `care.task_assignment.toStaffId` | 実在。`changedAt` の時点で `care.task.handle`（通常の書き込みの `CanStaffPerformAsync`。care-followup.md 6.5） | 同上 |
+| `care.task_assignment.fromStaffId` | 実在だけ（前の担当で、その時点の職種は前の割当の行で確かめてある） | `reference.missing` |
+| `care.task.assigneeStaffId` | 実在だけ（下の (B) の履歴の照らしで、最後の割当の `toStaffId` と同じであることを見る） | `reference.missing` |
+| `care.task.closedBy` | 実在。`closedAt` の時点で `care.task.handle` | 同上 |
+| `care.contact_attempt.recordedBy` | 実在。`recordedAt` の時点で `care.task.handle` | 同上 |
+| `care.source_patient_lookup.lookedUpBy` | 実在。`lookedUpAt` の時点で `care.enrollment.manage` | 同上 |
+| `care.setting_change.changedBy`（利用者ID） | 利用者が実在し職員に結び付く（`StaffOfUsersAsync`）。`changedAt` の時点で、そのキーの区分の設定を変えられる操作（`tenant-settings.md` の ClinicalRule・Operation の操作） | 同上 |
+
+職員の実在を行単位のセキュリティの内側で確かめるので、取り込み先にある別の医療機関 C の職員を指す行は `reference.missing` になる（8節の5の (m) と同じ）。「△」の扱い・2つの時計のずれ・職員の作成より前の行は 3.3 の (B) の一覧の決まりのとおり。
+
+**(B) 通常の書き込みでアプリが確かめていて、DB の制約にない判断**
+
+| 通常の書き込みの判断 | 取り込みで | 規則の符号 |
+| --- | --- | --- |
+| 担当（`assigneeStaffId`）は、同じトランザクションで割当の履歴の最後の行の `toStaffId` に合わせる（care-followup.md 5.2） | 作業ごとに割当の行を `changedAt`・`id` の順に並べ、最初の行は `fromStaffId` が NULL（`assign`・`auto`）、2行目からは `handoff` で `fromStaffId` が前の行の `toStaffId`。最後の `toStaffId` が作業の `assigneeStaffId`（行がなければ NULL）と同じ | `care.assignment_history_inconsistent` |
+| 閉じた作業には連絡の試み（`attempt`）を追記できない（宿主の確かめとトリガー ZC005） | `status` が `open` でない作業の `attempt` の行は、`recordedAt` が作業の `closedAt` 以前。取り込みは子の行を作業を閉じる前に入れる（17.7）ので、トリガーが効かない。**アプリで確かめる** | `care.attempt_after_close` |
+| 閉じた作業は割当・引継ぎを受け付けない（`WHERE status='open'`） | 閉じた作業の割当の行は、`changedAt` が `closedAt` 以前 | `care.assignment_after_close` |
+| 誤記の印は閉じた作業にも付けられる | 確かめない（`retraction` は `closedAt` の後でもよい）。`recordedAt` が印を付けた試みの `recordedAt` 以後であることだけ確かめる | `care.time_out_of_order` |
+| 作業は抽出で作る（作った実行の `asOfDate` と拾った理由の `asOfDate` が同じ、作業の `createdAt` と実行の `runAt`） | `createdByRunId` が書き出しの中の実行で、拾った理由の `asOfDate` がその実行の `asOfDate` と同じ。拾った理由が1行以上あり、`seq` が1から欠けずに続く | `reference.missing`・`care.trigger_mismatch` |
+| 設定の値は、定義の型・範囲を満たすときだけ保存する（`CareSettings`。`tenant-settings.md`） | 変更の記録の `value`（と `oldValue`）を、取り込み先の今の定義で読み直す。読めなければ拒む（取り込み先で「設定が読めない」の `FailSafe` に黙って倒れないため。care-followup.md 7.1） | `care.setting_invalid` |
+| 設定の変更は、キーごとに `revision` が1つずつ上がり、`oldValue` は前の `value` | キーごとに `revision` が1から欠けずに続き、`oldValue` が前の行の `value`（最初の行は NULL） | `care.setting_history_inconsistent` |
+| 抽出の件数・日数・`failsafeSettingKeys` は実行のときの写し | 確かめない（統計と写しで、患者の取り違えの経路ではない）。値は 7.1 の (1) で比べる | — |
+| 閉じたときの予定の参照（`outcomeAppointmentRef`）は、連携元でその患者の予定であることを確かめた（care-followup.md 6.5） | 確かめない。連携元を読まないため（17.2 の (2)）。値は比べる。同じ医療機関の中での付け替えの細工は署名で守る（HZ-313） | — |
+
+### 17.6 形の版と目録
+
+- 形の版を1つ上げる（実装の時点の main の版の次。#554 の版8の後なら **9**）。読める版の一覧に足す。`care.*` の9つの項目の種類（`care.setting` は作り直すので項目の種類にしない）は、この版から（`PortableItemType.SinceFormatVersion`）。古い版を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む（何も書かない）。
+- 目録：`scope.included` に `care` が加わる（部分の一覧から作る今の作り方のまま）。`scope.excluded` から `care` を外す。`producer.migrations` に `care` の最後の移行の名前が加わる。`externalReferences` は足さない（`care` の行は本体の行を ID で指さない。鍵と連携元の参照は ID ではなく、連携元の値。17.2 の (2)）。
+- 5.4節の版の履歴に、この版を足す。
+- 古い版の書き出しの取り込み：`care` を0件として読み、知らせ `care.not_in_export`（「継続管理の記録は書き出しにない」）を、元の医療機関に継続管理の記録があったかによらずいつも出す（古い目録からは分からない。15.5 の `orders.not_in_export` と同じ考え方）。
+- 取り込みの成功の出力に足す知らせ（拒まない。件数と規則の符号だけで、鍵の値は出さない）：
+  - `care.source_not_configured`：書き出しに `active` の台帳の登録があり、取り込み先に、その医療機関コードの連携元の構成（`CareSupport:Sources:<医療機関コード>`）がない。構成を置くまで、継続管理の API は `care-source-not-configured` を返し、抽出しない（care-followup.md 4.3）。
+  - `care.key_system_differs`（件数）：`active` の登録のうち、鍵の system が取り込み先の構成の system と違うもの。このままだと最初の抽出で「台帳の要確認」（`key_system_mismatch`）に出る。拒まないのは、構成は配置で決まり取り込みの後に直せるためと、読めない登録は黙って消えない仕組みが既にあるため（6.7）。
+  - **この2つの知らせが出ないことは、鍵が同じ人を指すことを意味しない**。system が同じでも、取り込み先の構成が元と別の実体を指していれば、取り込みでは確かめられない（17.2 の (2) の最後）。守りは、取り込み先で連携元を読むたびの本人の照らし（17.2 の (3)。合わない登録は「台帳の要確認」に出て、作業に氏名・電話番号を出さない）と、手順書（M4）の元の画面との比べ。成功の出力に、この旨の文（「連携元の構成が元と同じ実体を指すことは確かめていない。最初の抽出の『台帳の要確認』を確かめること」）を、`active` の登録があるときいつも出す（符号 `care.source_identity_not_verified`）。
+
+### 17.7 取り込みの流れ（6.2節・15.7 に足す）
+
+- 手順1〜3：宿主の `ValidateAsync` が、書き出しの中だけで決まる確かめ（鍵の形、(P) の書き出しの中の参照と鍵の一致、(B) の履歴・時刻・設定の値）を、医療機関を作る前に行う。
+- 手順5：BillingLink の後に、宿主の取り込みが次の順で入れる。今ある DB のトリガーと権限は変えない（取り込みのための抜け道を作らない）。
+  1. `care.setting_change` を入れ、`care.setting` を作り直す。
+  2. `care.extraction_run`、`care.source_patient_lookup` を入れる。
+  3. `care.enrollment` を、書き出しの状態のまま入れる（`enrollment_guard` は UPDATE だけを見る。`stillMatchingClosedTaskId` と実行を指す外部キーは遅らせて照らすので、作業より先に入る）。
+  4. **閉じた作業を1件ずつ**：作業を `status = 'open'`（閉じた項目は NULL、`version` は書き出しの値）で入れ、拾った理由・割当・連絡の試み（`attempt` を先に、`retraction` を後に、それぞれ `recordedAt` の順）を入れ、同じトランザクションで作業を書き出しの閉じた状態に UPDATE する（`task_guard` が許す、開いた作業を閉じる更新）。1件ずつにするのは、同じ患者の閉じた作業を開いたまま2つ並べると、部分一意（開いた作業は1つ）に当たるため。
+  5. 開いた作業を入れ、その子の行を入れる。4 を先にするので、開いた作業と、一時的に開いた閉じた作業が同じ患者で重ならない。
+  6. 職員の参照 (A) を `IPortableStaffCheck` でまとめて確かめる（どこで確かめても、同じトランザクションの中なので結果は同じ。今のほかの部分と同じく、入れる前にまとめて引く）。
+- 抽出の同時実行の鍵（care-followup.md 6.1 の7）は取らない。取り込み中の医療機関は無効で、職員の操作がない。
+- 4 の UPDATE で連絡の試みのトリガー（ZC005）が効かない分を、17.5 の (B) の `care.attempt_after_close` で確かめる。
+
+比べた案（4 の入れ方）：
+
+| 案 | 評価 |
+| --- | --- |
+| a（採用）開いたまま入れて子の行を入れ、閉じる | DB のトリガー・権限を変えない。閉じた後の追記の禁止は、アプリの確かめ（`care.attempt_after_close`・`care.assignment_after_close`）に移る |
+| b トリガーを「`recordedAt` が `closedAt` より後なら拒む」に変える | 実行用の利用者は `recorded_at` を自由に書けるので、過去の時刻を入れれば閉じた作業に追記できるようになる。通常の書き込みへの守りが弱まる |
+| c 取り込みのときだけトリガーを外す設定（セッションの変数など） | 実行用の資格情報を奪った者が同じ変数を立てれば、閉じた作業に追記できる。抜け道になる |
+| d 子の行を作業より先に入れる（作業を指す外部キーを遅らせて照らす形に変える） | 外部キーの定義を変え、通常の書き込みの照らしの時点も変わる。トリガーは作業がないので通るが、そのこと自体がトリガーの穴になる |
+
+### 17.8 失敗したときの扱い（10節に足す）
+
+| 場面 | 扱い |
+| --- | --- |
+| 17.5 の書き出しの中だけで決まる確かめに反した | 何も書かずに失敗（医療機関も作らない）。出力はファイル・行の番号・項目・規則の符号（鍵・メモ・連絡の内容は出さない） |
+| 17.5 の (A)、DB の制約・トリガーに当たった | トランザクションを取り消して失敗。アプリの確かめで先に止め、出力に DB の例外を出さない |
+| 古い版（版8以下）の書き出し | 拒まずに入れ、`care.not_in_export` を出す |
+| 取り込みは成功したが、連携元の構成がない・鍵の system が違う | 拒まずに入れ、17.6 の知らせを出す。運用者が構成を置き、最初の抽出の「台帳の要確認」を確かめる（手順書は M4） |
+| 取り込みは成功し、知らせも出ないが、取り込み先の連携元の構成が元と別の実体を指している | **取り込みでは確かめられない**（17.2 の (2) の最後）。取り込みは成功し、`care.source_identity_not_verified` だけが出る。取り込み先で連携元を読むたびに本人の照らし（17.2 の (3)）が働き、生年月日の合わない登録は「台帳の要確認」（`identity_mismatch`）に出て、作業の一覧・詳細は氏名・電話番号を出さない。運用者は構成を元と同じ実体に直す。生年月日が同じ別の人は止まらないので、手順書（M4）の元の画面との比べで確かめる |
+
+### 17.9 どう確かめるか
+
+**受入テスト（qa が先に書く。リスクA）**。新しい試験のファイル（例 `tests/Zero.Api.Tests/TenantExport/Issue560CareExportTests.cs`）。元のデータは、継続管理の通常の API と架空の連携元（または種類 `zero` の連携元。下の (4)）で作る。
+
+1. **決まった場面**（7.3節に足す）：`care` のすべての項目の種類が1件以上あり、CHECK の符号の一覧の値（作業の状態3つ、閉じ方の結果4つ、取消の理由3つ、割当の種類3つ、連絡の種類2つ・方法・結果、条件2つと基準3つ、台帳の状態2つと終えた理由、連携元の状態、抽出の結果2つ、照会の結果）がすべて1回以上出るデータ。同じ患者に「取り消した作業 → 対応済みの作業 → 開いた作業」の3つ、閉じた後に誤記の印が付いた作業、引継ぎを2回した作業、主担当が `auto` で割り当てた作業、「閉じた後も条件に当たり続けている」登録（`stillMatchingClosedTaskId`）、終えた登録と同じ鍵の新しい登録、設定の変更を2回したキーを含める。試験は符号の一覧の値がすべて出たことを最初に確かめる。
+2. **往復**（7.1 の (1)〜(3)・(5)）：`Care_RoundTrip_RowsAreIdenticalAndReExportIsByteIdentical`。`care` の全部の表の行を全部の列で比べ（作り直した `care.setting` も）、書き出し直しがバイト単位で一致すること。目録の網羅（(2)）に `care` の全部の表の列が割り当てられていること（`CareExportCatalog`）。
+3. **同じ患者に結び付いたまま**（この節の主）：`Care_RoundTrip_EveryTaskContactAndAssignmentStaysWithTheSamePatientKey`。元と取り込み先で、作業ごとに (作業のID → 鍵)、連絡の試み・割当・拾った理由ごとに (行のID → 作業のID → 鍵)、誤記の印ごとに (印 → 試み → 作業 → 鍵)、登録の `stillMatchingClosedTaskId` ごとに (登録の鍵 = 作業の鍵) を作り、すべてが一致すること。
+4. **使う形での確かめ**（7.1 の (4)）：`Care_AfterImport_TaskDetailShowsTheSamePatientFromTheZeroSource`。元と取り込み先の両方で連携元を種類 `zero`（本体そのもの）にし、`GET /api/care/tasks?state=open`・`?state=closed`・`GET /api/care/tasks/{id}`・`POST /api/care/enrollments/search` の本文（連携元から読む患者の表示：氏名・カナ・生年月日・患者番号、連絡の全件、割当の履歴、閉じた理由）が、トレースIDを除いて一致すること。本体の患者番号と台帳の鍵が同じ時点で運ばれ、同じ患者を指すことを、利用者に見える形で確かめる（17.2 の (2)）。連携元を `zero` に限るのは、鍵が同じ人を指すことの根拠（本体の患者番号を同じ書き出しで運ぶこと）があるのが `zero` だけだからである。架空の連携元（`fixture`）では、表示は試験が連携元に入れた値をそのまま返すので、表示が一致しても鍵が一致したことしか言えず、確かめの足しにならない。
+5. **移した後の最初の抽出**：`Care_AfterImport_FirstExtractionDoesNotRecreateClosedTasksWithUnchangedFacts`。時計を固定し、元と取り込み先で同じ日に抽出し、作られる作業・「閉じた後も条件に当たり続けている」・「台帳の要確認」の件数と鍵が同じであること（取り込み先で、対応済みの患者に新しい作業ができない。HZ-203）。
+6. **細工した書き出しを拒む**（8節の5の形。件数とハッシュ値を書き直して目録の確かめを通した上で試す。どれも何も書かず、取り込み先の行が増えず、規則の符号と行の番号を照らす）：`Care_Import_RejectsEachTamperForTheIntendedRule`。
+   - (c1) 作業の `patientKeyValue` を、同じ医療機関の別の登録の患者の鍵にした（登録はそのまま）→ `care.task_patient_key_mismatch`
+   - (c2) 誤記の印の `taskId` を別の患者の作業にした（`enteredInErrorOf` は元の作業の試みのまま）→ `reference.missing`
+   - (c3) 誤記の印の `enteredInErrorOf` を印の行にした → `care.retraction_of_retraction`
+   - (c4) 登録の `stillMatchingClosedTaskId` を、別の患者の登録の閉じた作業にした → `care.still_matching_task_mismatch`（DB に2つ目の守りがない）
+   - (c5) 閉じた作業に、`recordedAt` が `closedAt` より後の `attempt` を足した → `care.attempt_after_close`
+   - (c6) 閉じた作業に、`changedAt` が `closedAt` より後の引継ぎを足した → `care.assignment_after_close`
+   - (c7) 作業の `assigneeStaffId` を、最後の割当の `toStaffId` と違う職員にした。引継ぎの `fromStaffId` を前の担当と違う職員にした → `care.assignment_history_inconsistent`
+   - (c8) 割当の `toStaffId`・連絡の `recordedBy` を、取り込み先にある医療機関 C の職員（`care.task.handle` を持つ）にした → `reference.missing`（C の職員は見えない）
+   - (c9) 割当の `toStaffId` を、`changedAt` の時点で `care.task.handle` を持たない職員（管理者の職種だけ）にした → `role.not_held_at_time`
+   - (c10) 同じ鍵・同じ種類の開いた作業を2つにした → `value.duplicate`
+   - (c11) 設定の変更の `value` を範囲の外の日数（366）にした → `care.setting_invalid`。`revision` を飛ばした → `care.setting_history_inconsistent`
+   - (c12) 拾った理由の `asOfDate` を作った実行の日と違う日にした → `care.trigger_mismatch`
+   - (c13) 版8を名乗りながら `care/` のファイルを持つ → 知らない項目の種類
+   - (c14) 誤記の印の `recordedAt` を、印を付けた試みの `recordedAt` より前にした → `care.time_out_of_order`
+   - (c15) 作業の `createdByRunId` を、書き出しの中にない実行の ID にした → `reference.missing`
+   - (c16) ある作業の拾った理由の `seq` を飛ばした（1・3）。別の作業の拾った理由を0行にした → どちらも `care.trigger_mismatch`
+   - (c17) 設定の変更の `changedBy` を、`changedAt` の時点でそのキーの区分の設定を変えられる操作を持たない職員の利用者にした → `role.not_held_at_time`
+7. **分離**（8節の1〜4）：`Care_Export_ContainsNoRowOfOtherTenantAndImportDoesNotTouchOtherTenants`。医療機関 A と B に、同じ患者番号（同じ鍵）の登録と作業を作り、B だけの目印の文字列（架空）を引継ぎのメモ・連絡のメモ・閉じたメモに入れる。A の書き出しの生のバイト列に B の行の UUID と目印が出ないこと。C の入った DB に A を取り込み、C の `care` の全行が変わらず、C の職員で `GET /api/care/tasks` に A の作業が出ないこと。
+8. **乱数の列**（7.3節の2つ目）：`Care_RoundTrip_RandomOperationOrderNeverBindsATaskToAnotherPatientOrTenant`。A と B の職員の継続管理の操作（登録、抽出、割当、引継ぎ、連絡、誤記の印、閉じる、取り消す、登録を終える、設定の変更）を、種を固定した `System.Random` で並べ、A を書き出して取り込み、2・3・7 が成り立つこと。種と操作の列（種類と順番だけ）を失敗の文に出す。数本。
+9. **古い版**：`Care_Import_OlderFormatIsReadWithoutCareAndSaysSo`。前の版の書き出しが取り込め、出力に `care.not_in_export` が出ること。
+10. **知らせ**：`Care_Import_ReportsMissingSourceConfigurationAndKeySystemDifferences`。取り込み先に構成がないとき `care.source_not_configured`、system が違うとき `care.key_system_differs` と件数だけが出て（鍵の値が出ない）、取り込みは成功し、最初の抽出で該当の登録が「台帳の要確認」に出ること。`active` の登録があるときは、どちらの場合も `care.source_identity_not_verified` が出ること。
+11. **取り込み先の構成が別の実体を指す**：`Care_AfterImport_SourcePointingToAnotherEntityShowsNoOtherPersonAndListsForReview`。元を架空の連携元 X、取り込み先を system が同じで中身の違う架空の連携元 Y（同じ患者番号に、生年月日の違う別の架空の患者）にする。取り込みは成功して `care.source_identity_not_verified` だけが出ること、最初の抽出の前に `GET /api/care/tasks/{id}` を読んでも Y の患者の氏名・電話番号が出ず `unreadableReason=identity-mismatch` であること、最初の抽出で該当の登録が「台帳の要確認」（`identity_mismatch`）に出て作業が作られないこと。本人の照らし（17.2 の (3)）の実装のチケットが入っていることが前提。
+
+**今ある試験で期待が変わるもの**：`Issue345FormatVersionTests` に、前の版に直す関数（`care/` のファイルと目録の `files` の行を除き、`scope.excluded` に `care` を戻す）を足す。目録の `excluded` を照らしている試験は `care` の行が消えることに合わせる（期待の変更は、範囲を広げたことによるもので、関門を弱める変更ではない。PR 本文に一覧を書く）。
+
+**実装の後に動かして確かめること（実装者・qa）**
+
+- 13.2節の手順に継続管理の場面を足す：開発用の DB で、連携元を種類 `zero` にし、CASE-02 の場面（台帳の登録、抽出、割当、連絡、引継ぎ、閉じる）を画面で通してから書き出し、空の DB に取り込み、同じ構成を置いて、対応候補の一覧・作業の詳細が元と同じ患者・同じ連絡の経過に見えることを画面で確かめる。構成を置かずに取り込んだときの出力の知らせも見る。
+- 書き出した `care/*.ndjson` を目で開き、連携元の患者の氏名・電話番号がないことと、設定の行（`care.setting`）のファイルがないこと（作り直すため）を見る。
+- 壊して確かめる（PR 本文に壊した箇所と落ちた試験を書く）：
+  - `stillMatchingClosedTaskId` の確かめを外す → (c4) が通ってしまい落ちる（DB に2つ目の守りがない）。
+  - 閉じた後の追記の確かめを外す → (c5) が通ってしまい落ちる（17.7 の入れ方でトリガーが効かないことの確かめ）。
+  - 職員の確かめを行単位のセキュリティの外で引く → (c8) が通ってしまい落ちる。
+  - 作業の鍵と登録の鍵の照らしを外す → (c1) が DB の複合の外部キーで止まり続けるが、符号の照らしと「出力に DB の例外が出ない」で落ちる（2つ目の守りが効いていることも見る）。
+- 危険事象の一覧の HZ-313 の「確かめている試験」に試験の名前を書き入れる（実装の PR で）。
+
+### 17.10 未決事項
+
+1. **別のプロセスに出したとき**（ADR-0027 の見直す条件）：宿主を別のプロセス・別の DB に出すときは、部分 `care` を同じ項目の種類のまま、そのプロセスの書き出しに移す。そのとき、本体の書き出しと同じ時点で読めなくなるので、2つの書き出しを同じ時点にそろえる方法（本体の書き出しID を継続管理の書き出しの目録に書いて照らす、など）を決める（ADR-0044 の見直す条件）。
+2. **承継の移行（M4）**：他の製品から来た患者に新しい患者番号を振るとき、台帳の鍵（患者番号）も付け替えが要る。ID と患者番号を保つ今の取り込み（2.2）とは別の取り込みの種類で決める（ADR-0028 の見直す条件と同じ）。
+3. **署名**（12節の4）：17.5 の (P) の最後に書いた、作業・連絡・割当の行の付け替えの細工は、署名でしか守れない。12節の4 と同じく本番前に決める。
+4. **取り込み先の連携元が元と同じ実体を指すこと**（PR #585 の臨床安全レビュー必須1。HZ-313）：取り込みでは確かめられない（17.2 の (2) の最後）。決めたこと：本人の照らしの値（登録のときに確かめた生年月日）を台帳に持つ（17.2 の (3)）。その実装（care-followup.md 5.2 の列・移行、6.7 の照らし、12.11 の8 の理由）は別のチケットにし、#560 の実装より先に入れる（PM がチケットを作る）。残ること：生年月日が同じ別の人は止まらない。移行の手順書（M4）に、取り込みの後、数人の作業の詳細（氏名・生年月日・患者番号）を元の画面と比べる手順と、構成を元と同じ実体に向ける確かめを入れる。手順書ができるまで、連携元が `zero` でない医療機関の引っ越しは本番では行わない（本番前の扱い）。

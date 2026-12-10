@@ -49,6 +49,14 @@ internal static class ReceiptSystemAdapterRegistration
                 // 持ち主が receipt_system の流れを開発の環境で見るため、どの医療機関でも、ある日に初めて触れられたときに RS0001・RS0002 の受付を置く
                 // （billing-link-m3.md 6.6。初期データの命令は別のプロセスなので、模擬の記憶に受付を足せない）。
                 control.PlaceForEveryTenant(DevelopmentSeed.ReceiptSideVisits());
+
+                // 会計の結果の照会（billing-link-m3.md 14.7。#542）を開発の環境で見るため、照会のときに、伝票のない受付の会計を架空の金額で確定させる
+                // （レセコンで会計を確定した場面を模す）。試験（Testing）では入れない（試験は SettleVisit で伝票を置く）。
+                control.SettleOnInquiryForEveryTenant();
+
+                // ZERO から送った受付の患者は、模擬の患者の台帳に識別情報がない。開発の環境・通し試験（CASE-01 の P1）で照会が伝票を見つけるよう、
+                // 架空の患者の識別情報を台帳に置く（レセコンでの患者登録を模す。billing-link-m3.md 14.7）。
+                control.RegisterPatientsForEveryTenant(DevelopmentSeed.ReceiptRegisteredPatients());
             }
 
             return mock;

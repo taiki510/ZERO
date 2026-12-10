@@ -45,6 +45,12 @@ internal sealed partial class BillingLinkPortableSection(
     /// <summary>送った病名の明細（submission_disease_item）を足した形の版（BL-4b、#467。tenant-export.md 5.4・14.4）。</summary>
     internal const int DiseaseItemSinceVersion = 6;
 
+    /// <summary>会計の結果の照会と会計済みの4つの表を足した形の版（billing-link-m3.md 14.11、#542）。</summary>
+    internal const int SettlementSinceVersion = 8;
+
+    /// <summary>会計済みの記録と受付の遷移 settlement_confirmed が1対1に対応しない（遷移の sourceId・主体が記録と合わない。14.11）。</summary>
+    internal const string SettlementTransitionMismatchRule = "billing_link.settlement_transition_mismatch";
+
     /// <summary>主体の種類が範囲の外か、種類と職員の列の組が合わない（staff だけが職員を持つ。billing-automation.md 8.2・15.3）。</summary>
     internal const string ActorKindRule = "billing_link.actor_kind_invalid";
 
@@ -160,6 +166,25 @@ internal sealed partial class BillingLinkPortableSection(
     internal static readonly PortableItemType AutoResendStop = new("billing_link.auto_resend_stop", "billing_link/auto_resend_stop.ndjson",
         ["submissionId", "afterAttemptNumber", "stopCode", "stoppedAt"], SinceFormatVersion: AutomationSinceVersion);
 
+    /// <summary>会計の結果の照会（形の版8。14.5）。seq は書き出しの順を表し、取り込み先では seq の順に入れて振り直す（manual_resolution と同じ）。</summary>
+    internal static readonly PortableItemType SettlementInquiry = new("billing_link.settlement_inquiry", "billing_link/settlement_inquiry.ndjson",
+    [
+        "id", "seq", "encounterId", "patientId", "visitLinkId", "externalPatientNumber", "serviceDate", "receiptDepartmentCode", "outcome", "cause",
+        "candidateCount", "inquiredAt", "inquiredBy",
+    ], SinceFormatVersion: SettlementSinceVersion);
+
+    /// <summary>照会で読んだ伝票（形の版8）。</summary>
+    internal static readonly PortableItemType SettlementInvoice = new("billing_link.settlement_invoice", "billing_link/settlement_invoice.ndjson",
+        ["inquiryId", "seq", "invoiceNumber", "groupInvoiceNumber", "billedAmount", "paidAmount", "unpaidAmount"], SinceFormatVersion: SettlementSinceVersion);
+
+    /// <summary>会計済みの記録（形の版8）。受付の遷移 settlement_confirmed の sourceId が指す。</summary>
+    internal static readonly PortableItemType SettlementConfirmation = new("billing_link.settlement_confirmation", "billing_link/settlement_confirmation.ndjson",
+        ["id", "encounterId", "patientId", "inquiryId", "mode", "idempotencyKey", "confirmedAt", "confirmedBy"], SinceFormatVersion: SettlementSinceVersion);
+
+    /// <summary>会計済みに使った伝票（形の版8）。</summary>
+    internal static readonly PortableItemType SettlementConfirmedInvoice = new("billing_link.settlement_confirmed_invoice",
+        "billing_link/settlement_confirmed_invoice.ndjson", ["confirmationId", "invoiceNumber"], SinceFormatVersion: SettlementSinceVersion);
+
     /// <summary>manual_resolution.seq の範囲（access.staff_role_change.id と同じ。JSON の数を2進の浮動小数で読む読み手でも丸まらない範囲。3.1節、#384）。</summary>
     private const long MaxImportedSeq = (1L << 53) - 1;
 
@@ -171,6 +196,7 @@ internal sealed partial class BillingLinkPortableSection(
     [
         PatientLink, PhysicianLink, DepartmentLink, Submission, Attempt, AttemptResult, DrugItem, DrugItemTiming, DiseaseItem, VisitLink, AwaitingBillingMark,
         ManualResolution, SettingChange, ReconciliationRun, ReconciliationItem, ReceiptVisitListView, AutoSendRequest, AutoSendOutcome, AutoResendStop,
+        SettlementInquiry, SettlementInvoice, SettlementConfirmation, SettlementConfirmedInvoice,
     ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
@@ -276,6 +302,22 @@ internal sealed partial class BillingLinkPortableSection(
         await Write(writer, AutoResendStop, """
             SELECT submission_id, after_attempt_number, stop_code, stopped_at
             FROM billing_link.auto_resend_stop WHERE tenant_id = @tenant ORDER BY submission_id, after_attempt_number
+            """, cancellationToken);
+        await Write(writer, SettlementInquiry, """
+            SELECT id, seq, encounter_id, patient_id, visit_link_id, external_patient_number, service_date, receipt_department_code, outcome, cause,
+                   candidate_count, inquired_at, inquired_by
+            FROM billing_link.settlement_inquiry WHERE tenant_id = @tenant ORDER BY seq
+            """, cancellationToken);
+        await Write(writer, SettlementInvoice, """
+            SELECT inquiry_id, seq, invoice_number, group_invoice_number, billed_amount, paid_amount, unpaid_amount
+            FROM billing_link.settlement_invoice WHERE tenant_id = @tenant ORDER BY inquiry_id, seq
+            """, cancellationToken);
+        await Write(writer, SettlementConfirmation, """
+            SELECT id, encounter_id, patient_id, inquiry_id, mode, idempotency_key, confirmed_at, confirmed_by
+            FROM billing_link.settlement_confirmation WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await Write(writer, SettlementConfirmedInvoice, """
+            SELECT confirmation_id, invoice_number FROM billing_link.settlement_confirmed_invoice WHERE tenant_id = @tenant ORDER BY confirmation_id, invoice_number
             """, cancellationToken);
     }
 
@@ -504,6 +546,8 @@ internal sealed partial class BillingLinkPortableSection(
                 .Where(e => e is not null).Select(e => e!.Value))
             .Concat(transitions.Select(t => t.Encounter))
             .Concat(reader.Rows(AutoSendRequest).Select(r => r.Id<EncounterId>("encounterId")))
+            .Concat(reader.Rows(SettlementInquiry).Select(r => r.Id<EncounterId>("encounterId")))
+            .Concat(reader.Rows(SettlementConfirmation).Select(r => r.Id<EncounterId>("encounterId")))
             .ToHashSet();
         var encounters = await encounterCheck.GetAsync(encounterIds, cancellationToken);
 
@@ -691,6 +735,8 @@ internal sealed partial class BillingLinkPortableSection(
         {
             Staff(row, "viewedBy", "viewedAt", Operation.BillingOperate);
         }
+
+        var settlement = await ValidateSettlementAsync(reader, visitLinks, Encounter, SamePatient, Staff, cancellationToken);
 
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
@@ -905,6 +951,145 @@ internal sealed partial class BillingLinkPortableSection(
         }
 
         await InsertAutomationAsync(automation, settings, submissions, attempts, results, cancellationToken);
+        await InsertSettlementAsync(reader, settlement, cancellationToken);
+    }
+
+    /// <summary>
+    /// 会計の結果の照会と会計済みの行の確かめ（billing-link-m3.md 14.11、#542）。照会・会計済みの患者は受付の患者、照会の結び付けは書き出しの中の同じ受付の結び付け、
+    /// 伝票・会計済みに使った伝票は書き出しの中の照会・記録を指す。会計済みの記録と受付の遷移 settlement_confirmed は1対1に対応し、遷移の主体は記録の職員
+    /// （通常の書き込みでは同じトランザクションで同じ職員が書く。14.6）。同じ受付の二重の会計済み・別の受付で使った伝票は DB の一意の制約が止める。
+    /// </summary>
+    private async Task<List<PortableRow>> ValidateSettlementAsync(
+        IPortableReader reader, IReadOnlyList<PortableRow> visitLinks, Func<PortableRow, string, PortableEncounterFacts> encounter,
+        Action<PortableRow, PortableEncounterFacts> samePatient, Action<PortableRow, string, string, Operation?> staff, CancellationToken cancellationToken)
+    {
+        var linkEncounters = visitLinks.ToDictionary(r => r.Uuid("id"), r => r.Id<EncounterId>("encounterId"));
+        var inquiries = new Dictionary<Guid, PortableRow>();
+        var bySeq = new SortedDictionary<long, PortableRow>();
+        foreach (var row in reader.Rows(SettlementInquiry))
+        {
+            var seq = row.Number("seq");
+            if (seq is < 1 or > MaxImportedSeq)
+            {
+                throw row.Violation("seq", "value.out_of_range");
+            }
+
+            if (!inquiries.TryAdd(row.Uuid("id"), row))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            if (!bySeq.TryAdd(seq, row))
+            {
+                throw row.Violation("seq", "value.duplicate");
+            }
+
+            samePatient(row, encounter(row, "encounterId"));
+            if (!linkEncounters.TryGetValue(row.Uuid("visitLinkId"), out var linked) || linked != row.Id<EncounterId>("encounterId"))
+            {
+                throw row.Violation("visitLinkId", "billing_link.encounter_mismatch");
+            }
+
+            staff(row, "inquiredBy", "inquiredAt", Operation.BillingOperate);
+        }
+
+        foreach (var row in reader.Rows(SettlementInvoice))
+        {
+            if (!inquiries.ContainsKey(row.Uuid("inquiryId")))
+            {
+                throw row.Violation("inquiryId", "reference.missing");
+            }
+        }
+
+        var confirmations = new Dictionary<Guid, PortableRow>();
+        foreach (var row in reader.Rows(SettlementConfirmation))
+        {
+            if (!confirmations.TryAdd(row.Uuid("id"), row))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            samePatient(row, encounter(row, "encounterId"));
+            if (!inquiries.TryGetValue(row.Uuid("inquiryId"), out var inquiry) || inquiry.Id<EncounterId>("encounterId") != row.Id<EncounterId>("encounterId"))
+            {
+                throw row.Violation("inquiryId", "billing_link.encounter_mismatch");
+            }
+
+            staff(row, "confirmedBy", "confirmedAt", Operation.BillingOperate);
+        }
+
+        foreach (var row in reader.Rows(SettlementConfirmedInvoice))
+        {
+            if (!confirmations.ContainsKey(row.Uuid("confirmationId")))
+            {
+                throw row.Violation("confirmationId", "reference.missing");
+            }
+        }
+
+        // 受付の遷移 settlement_confirmed と会計済みの記録の1対1（どちらかだけがあると、取り込み先で会計済みの根拠がない受付か、会計済みでない受付の記録になる）。
+        var transitions = await encounterCheck.GetSettlementConfirmedTransitionsAsync(cancellationToken);
+        var matched = new HashSet<Guid>();
+        foreach (var transition in transitions)
+        {
+            if (transition.Confirmation is not { } id || !confirmations.TryGetValue(id, out var confirmation)
+                || confirmation.Id<EncounterId>("encounterId") != transition.Encounter || transition.ChangedBy != confirmation.Id<StaffId>("confirmedBy")
+                || !matched.Add(id))
+            {
+                throw new PortableImportException(ReceptionStatusChangePath, null, "sourceId", SettlementTransitionMismatchRule);
+            }
+        }
+
+        if (confirmations.Values.FirstOrDefault(c => !matched.Contains(c.Uuid("id"))) is { } orphan)
+        {
+            throw orphan.Violation("id", SettlementTransitionMismatchRule);
+        }
+
+        return [.. bySeq.Values];
+    }
+
+    /// <summary>照会は書き出しの seq の順に入れて振り直す。伝票・会計済みの記録・使った伝票はその後に入れる（親から子へ）。</summary>
+    private async Task InsertSettlementAsync(IPortableReader reader, List<PortableRow> inquiries, CancellationToken cancellationToken)
+    {
+        foreach (var row in inquiries)
+        {
+            await Exec("""
+                INSERT INTO billing_link.settlement_inquiry
+                  (id, tenant_id, encounter_id, patient_id, visit_link_id, external_patient_number, service_date, receipt_department_code, outcome, cause,
+                   candidate_count, inquired_at, inquired_by)
+                VALUES (@id, @tenant, @encounter, @patient, @link, @number, @date, @department, @outcome, @cause, @count, @at, @by)
+                """, cancellationToken, ("id", row.Uuid("id")), ("encounter", row.Uuid("encounterId")), ("patient", row.Uuid("patientId")),
+                ("link", row.Uuid("visitLinkId")), ("number", row.Text("externalPatientNumber")), ("date", row.Date("serviceDate")),
+                ("department", row.Text("receiptDepartmentCode")), ("outcome", row.Text("outcome")), ("cause", row.NullableText("cause")),
+                ("count", row.IsNull("candidateCount") ? null : row.Number32("candidateCount")), ("at", row.Timestamp("inquiredAt")), ("by", row.Uuid("inquiredBy")));
+        }
+
+        foreach (var row in reader.Rows(SettlementInvoice))
+        {
+            await Exec("""
+                INSERT INTO billing_link.settlement_invoice
+                  (tenant_id, inquiry_id, seq, invoice_number, group_invoice_number, billed_amount, paid_amount, unpaid_amount)
+                VALUES (@tenant, @inquiry, @seq, @number, @group, @billed, @paid, @unpaid)
+                """, cancellationToken, ("inquiry", row.Uuid("inquiryId")), ("seq", row.Number32("seq")), ("number", row.Text("invoiceNumber")),
+                ("group", row.NullableText("groupInvoiceNumber")), ("billed", row.NullableNumber("billedAmount")), ("paid", row.NullableNumber("paidAmount")),
+                ("unpaid", row.NullableNumber("unpaidAmount")));
+        }
+
+        foreach (var row in reader.Rows(SettlementConfirmation))
+        {
+            await Exec("""
+                INSERT INTO billing_link.settlement_confirmation (id, tenant_id, encounter_id, patient_id, inquiry_id, mode, idempotency_key, confirmed_at, confirmed_by)
+                VALUES (@id, @tenant, @encounter, @patient, @inquiry, @mode, @key, @at, @by)
+                """, cancellationToken, ("id", row.Uuid("id")), ("encounter", row.Uuid("encounterId")), ("patient", row.Uuid("patientId")),
+                ("inquiry", row.Uuid("inquiryId")), ("mode", row.Text("mode")), ("key", row.NullableUuid("idempotencyKey")), ("at", row.Timestamp("confirmedAt")),
+                ("by", row.Uuid("confirmedBy")));
+        }
+
+        foreach (var row in reader.Rows(SettlementConfirmedInvoice))
+        {
+            await Exec("""
+                INSERT INTO billing_link.settlement_confirmed_invoice (tenant_id, confirmation_id, invoice_number) VALUES (@tenant, @confirmation, @number)
+                """, cancellationToken, ("confirmation", row.Uuid("confirmationId")), ("number", row.Text("invoiceNumber")));
+        }
     }
 
     /// <summary>Reception の遷移のファイル（拒んだ理由の出力に使う。値は出さない）。</summary>

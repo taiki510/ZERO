@@ -162,6 +162,58 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
         }
     }
 
+    // ---- 会計の結果（billing-link-m3.md 14.7。#542。試験の工場と開発の環境の組み立てからだけ使う） ----
+
+    /// <summary>
+    /// レセコンの側で、受付（相手の識別子で指す）の会計を確定し、伝票を置く（伝票番号・まとめ伝票番号・金額を指定。金額の null は「相手が返さない」）。
+    /// 伝票は患者番号・診療日・診療科で引かれ、受付の識別子を持たない（収納情報と同じ）。受付がなければ例外。
+    /// </summary>
+    public void SettleVisit(
+        TenantId tenant, ExternalVisitRef visit, ReceiptInvoiceNumber invoice, ReceiptInvoiceNumber? groupInvoice, YenAmount? billed, YenAmount? paid, YenAmount? unpaid)
+    {
+        if (visit.Value is not { } text || invoice.Value is null || (groupInvoice is { } g && g.Value is null)
+            || !_mock.For(tenant).Settle(text, invoice, groupInvoice, billed, paid, unpaid))
+        {
+            throw new InvalidOperationException("会計を確定する受付がありません。");
+        }
+    }
+
+    /// <summary>伝票の入金を記録する（入金額・未収を置き換える）。伝票がなければ例外。</summary>
+    public void RecordPayment(TenantId tenant, ReceiptInvoiceNumber invoice, YenAmount? paid, YenAmount? unpaid)
+    {
+        if (invoice.Value is null || !_mock.For(tenant).RecordPayment(invoice, paid, unpaid))
+        {
+            throw new InvalidOperationException("入金を記録する伝票がありません。");
+        }
+    }
+
+    /// <summary>
+    /// レセコンの患者の台帳に、患者番号の識別情報（氏名カナ・生年月日）を置く（レセコンでの患者登録を模す）。会計の結果の照会は、この識別情報を返す。
+    /// レセコンの側の受付・置いた受付の識別情報は、作ったときに台帳に入る（最初の値）。ZERO から送った受付は識別情報を持たないので、この手段で置く。
+    /// </summary>
+    public void RegisterPatient(TenantId tenant, ExternalPatientNumber patient, ReceiptPatientIdentity identity)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        _mock.For(tenant).RegisterPatient(patient.Value ?? throw new ArgumentException("患者番号が検証を経ていません。", nameof(patient)), identity);
+    }
+
+    /// <summary>
+    /// 開発の環境の組み立てだけが使う：会計の結果の照会のときに、その患者・その日に伝票のない受付がちょうど1つなら、架空の金額（請求 1230 円・入金 1230 円・未収 0 円）で
+    /// 会計を確定させる（開発の初期データの命令は別のプロセスで、模擬の記憶に伝票を足せないため。HTTP の口にしない。billing-link-m3.md 14.7）。
+    /// </summary>
+    public void SettleOnInquiryForEveryTenant() => _mock.SettleOnInquiryForEveryTenant();
+
+    /// <summary>
+    /// 開発の環境の組み立てだけが使う：どの医療機関でも、レセコンの患者の台帳に置く患者（レセコンでの患者登録を模す）。ZERO から送った受付は識別情報を持たないので、
+    /// 開発の環境・通し試験で ZERO が持ち主の受付の会計の結果を照会して見つける（found）には、その患者番号の識別情報が台帳に要る（billing-link-m3.md 14.7）。
+    /// その医療機関の台帳に同じ番号があれば変えない。HTTP の口にしない。
+    /// </summary>
+    public void RegisterPatientsForEveryTenant(IEnumerable<MockRegisteredPatient> patients)
+    {
+        ArgumentNullException.ThrowIfNull(patients);
+        _mock.RegisterPatientsForEveryTenant([.. patients]);
+    }
+
     // ---- 中途データ（billing-medical-data.md 5.2。試験の工場からだけ使う） ----
 
     /// <summary>

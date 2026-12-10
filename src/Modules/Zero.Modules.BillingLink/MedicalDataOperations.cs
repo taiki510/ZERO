@@ -291,7 +291,7 @@ internal sealed class MedicalDataOperations(
         }
 
         // 5. 受付が「診察終了」か「会計待ち」。
-        if (summary.Status is not (EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling))
+        if (summary.Status is not (EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling or EncounterStatus.Settled))
         {
             Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "encounter-not-finished", "診察が終わっていない受付は送れません"), "encounter-not-finished");
         }

@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// #542（M3-13）の受入試験：権限（医事職員だけが変える）、別の医療機関、入力の不正、形の外れた応答、ログと監査に患者情報・金額を出さない
 /// （設計メモ 14.9・14.10・14.11 の M3B-34、REQ-701・REQ-703）。実装前の受入テスト。Status=Pending。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue542AuthorizationAndLogTests : Issue542Base
 {
     [Fact]

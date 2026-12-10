@@ -939,6 +939,23 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 補助の対策（受け手が読むかを ZERO の側で確かめられないもの）：`summary.json` と定義の説明の「`meta.versionId` が最大の版が今の版」の注意の文。`Issue307ExportCommandAcceptanceTests.AC_isolation_T_X1_export_contains_only_the_tenants_patients`・`Issue307JpClinsAndValidationAcceptanceTests.AC2_T_D2_definitions_are_written_with_substituted_urls_and_validate_cleanly`。
 - まだ確かめていないこと：最初の entry を取る受け手は、並びでは守れない（昇順では最も古い版を取る）。受け手がどの版を取るかは ZERO の側では確かめられない（対策の限界）。説明の文だけが守り。
 
+### HZ-313 取り込みで、継続管理の作業・連絡・割当が別の患者に結び付く、または閉じた作業が移らずに同じ患者へ2度目の連絡が行く
+
+- 起こりうること：運用者が復元の演習や引っ越しで、診療支援層の保存先（`care`）を含む書き出し（#560。`tenant-export.md` 17節）を取り込む。書き出しの不具合や細工で、次のような行が入る。
+  - 作業の患者の鍵が、作業が属する台帳の登録の鍵と違う。誤記の印が、別の患者の作業の連絡の試みを指す。「閉じた後も条件に当たり続けている」の印が、別の患者の閉じた作業を指す。
+  - 割当・連絡の記録者が、取り込み先にある別の医療機関の職員、またはその時点で作業を扱えない職員を指す。作業の担当が割当の履歴と食い違う。
+  - 閉じた作業の後に追記された連絡・割当が入る（取り込みは閉じた作業を開いたまま入れてから閉じるので、DB のトリガーが効かない）。
+  - 台帳の鍵（患者番号）と本体の患者番号が別の時点・別の書き出しから来て、同じ番号が別の患者を指す。
+  - 閉じた作業や事実の指紋が移らず、取り込み先の最初の抽出で、元で対応済みにした患者に新しい作業ができる。
+  - 連携元が本体（種類 `zero`）でない医療機関で、運用者が取り込み先に置いた連携元の構成（`CareSupport:Sources:<医療機関コード>`）が、system（患者番号の種類）は同じなのに元と別の実体（既存の電子カルテの検証用の環境、承継した別の院の環境など、番号の振り方が違うもの）を指す。台帳・作業の鍵（患者番号）は書き換わらないまま、取り込み先の連携元で別の実在する患者に当たって読めてしまう。`care.key_system_differs`・`care.source_not_configured` は出ず、鍵のほかに本人を見分ける値がなければ「台帳の要確認」にも出ない（PR #585 の臨床安全レビュー必須1）。
+- 害：取り込み先で、職員が作業を開くと、別の患者の連絡の経過・引継ぎのメモが出る。「つながった・予約あり」で閉じた記録が別の患者のものになり、本来の患者の受診の途切れが見過ごされる（HZ-202 と同じ害）。対応済みの患者に2人目が電話する。連携元の構成が別の実体を指すときは、作業の詳細に連携元から読んだ別の人の氏名・電話番号が、元の患者の連絡の経過・引継ぎのメモと一緒に出て、別の人に受診の勧めの電話をし、元の患者の受診の途切れが見過ごされる。
+- 対策：`tenant-export.md` 17節。継続管理の保存先を本体と同じ書き出しの部分にし、同じ時点で読み、1つのトランザクションで入れる（ADR-0044）。作業の鍵と登録の鍵の照らし（アプリの `care.task_patient_key_mismatch` と DB の複合の外部キーの二重）、誤記の印が同じ作業の試みを指すこと（DB の複合の外部キー）、`care.still_matching_task_mismatch`（アプリだけ）、職員の実在と時点の職種（行単位のセキュリティの内側）、`care.assignment_history_inconsistent`・`care.attempt_after_close`・`care.assignment_after_close`（17.5）。台帳の鍵と本体の患者番号は同じ書き出しで運び、どちらも書き換えない。連携元で読めない鍵は最初の抽出で「台帳の要確認」に出る（HZ-213）。反したら取り込み全体を取り消す。連携元の構成が別の実体を指すことは取り込みでは確かめられないので、登録のときに確かめた生年月日を台帳に残し（`care.enrollment.identity_birth_date`）、連携元を読むたびに比べて、合わない登録を「台帳の要確認」（`identity_mismatch`）に出し、作業に氏名・電話番号を出さない（`tenant-export.md` 17.2 の (3)、care-followup.md 6.7。#587 で実装した。照らしの値は DB のトリガーが書き換えを拒み、照らしに合わない作業を「予約あり」で閉じることもサーバーが 409 `patient-identity-unconfirmed` で拒む）。取り込みの出力に、構成が同じ実体を指すことは確かめていない旨（`care.source_identity_not_verified`）を出す（17.6）。
+- 確かめている試験：取り込みの規則は #560 の実装の PR で書き入れる（`tenant-export.md` 17.9 の3〜8・11）。本人の照らし（#587、`tests/Zero.Api.Tests/CareSupport/Issue587IdentityBirthDateAcceptanceTests.cs`）：`AC3_extraction_marks_identity_mismatch_creates_no_task_and_lists_for_review_without_other_persons_name`、`AC3_extraction_after_mismatch_keeps_open_task_open_and_marks_it_unreadable`、`AC4_task_detail_read_before_any_extraction_after_mismatch_returns_identity_mismatch_and_no_other_persons_data`、`AC4_task_list_row_after_mismatch_returns_identity_mismatch_and_no_other_persons_name_or_dates`、連携元の生年月日がない・一部しかないときの `AC4_source_patient_without_full_birth_date_is_not_readable_before_extraction_and_open_task_is_not_closed`・`AC3_source_patient_without_full_birth_date_creates_no_task_in_extraction`、`AC5_legacy_enrollment_without_identity_birth_date_is_identity_unconfirmed_even_for_the_same_person`、`AC8_identity_birth_date_never_appears_in_responses_logs_or_audit_when_it_differs_from_source`、`AC9_random_operation_order_never_shows_other_persons_data_or_creates_task_for_unconfirmed_identity`。予約ありで閉じるのを止めることと DB の書き換えの拒否は `Issue587IdentityBirthDateImplementationTests.cs`（`Close_with_appointment_is_rejected_…` の3つ、`Db_refuses_to_rewrite_identity_birth_date_including_backfilling_a_legacy_enrollment`）。
+- まだ確かめていないこと：
+  - 連絡・割当・拾った理由の行の `taskId` を同じ医療機関の別の患者の作業に付け替えた細工、作業の `enrollmentId` と鍵をそろえて別の患者の登録に付け替えた細工、台帳の鍵を同じ医療機関の別の実在する患者番号に書き換えた細工は、今のどの規則も通る（照らす2つ目の値が書き出しの中にない）。守れるのは署名（`tenant-export.md` 12節の4。M4・本番前。HZ-301 と同じ）。
+  - 閉じたときの予定の参照（`outcomeAppointmentRef`）と拾った理由の参照は連携元の値で、取り込みでは確かめない（連携元を読まないため）。
+  - 取り込み先の連携元の構成が元と同じ実体を指すことは、取り込みでは確かめられない。本人の照らし（生年月日）は、別の実体で同じ番号に**生年月日が同じ別の人**がいるときは止めない。この残りは、移行の手順書（M4）の「取り込みの後、数人の作業の詳細を元の画面と比べる」手順で確かめる。手順書ができるまで、連携元が本体でない医療機関の引っ越しは本番で行わない（`tenant-export.md` 17.10 の4）。
+
 ## 患者の安全情報：アレルギー・既往・他院の処方薬（HZ-401〜499）
 
 #89（REQ-205・206 の受入条件の書き足し）で書き始め、#89 の実装の PR #405 で「確かめている試験」に試験の名前を書き入れた。処方とアレルギーの自動照合は作らない（#59（OQ-04））ので、ここに挙げる対策は、記録が正しく残り、正しく見えるところまでである。処方の画面での見え方（REQ-402 の8）は M3 の処方の設計メモで、この行に足す。二重登録で片方のIDにだけアレルギーがある危険は HZ-004 に書いた（対策の REQ-205 の7 は #89 で作る）。
@@ -1056,3 +1073,6 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-10：#555（M5-01）で、継続管理の要求（`care.md`、REQ-801〜811）を書き、領域の表の関わる要求を直した。#273 の申し送り（Issue #273 のコメントの (a)〜(f)、`care-followup.md` 11.1）から HZ-212〜218 を足し、HZ-201〜204 の「確かめている試験」に #273 の試験を書き入れた。HZ-203 の対策を、#273 で決めた鍵（患者ごと・作業の種類ごとに開いた作業は1つ）に書き換えた。試験の置き場所の表に継続管理の6つのファイルを足した。(b) の連携元で読めなくなった登録は、設計メモ 11.1 の台帳の要確認と同じものなので HZ-213 にまとめた。
 - 2026-12-10：PR #565 の臨床安全レビューを受けて、HZ-214 の対策と試験を書き分けた（サーバーの生年月日の照らしは (1) と (2) の間の入れ替わりへの守りで、打ち間違いは止めない。打ち間違いへの守りは確かめの画面だけで、その試験はまだない）。HZ-215 の害に同じ限界であることを書いた。「受診を確かめた」で条件に当たる患者を閉じる HZ-219 を足した（推奨1）。HZ-203・HZ-213・HZ-217 の欄に、件数を一覧の上と集計に出す対策を結び付けた（推奨2）。
 - 2026-12-10：#307 の実装の2つ目の PR で、HZ-311・HZ-312・HZ-012 の「確かめている試験」に試験の名前を書き入れた。HZ-311・HZ-312 は、主な根拠（取消した記録の本文を出さない・entry の並び・読み直しで拒む）と、補助の対策（受け手への注意の文）を書き分けた（PR #527 のレビューの推奨）。
+- 2026-12-10：#560（M5-06）で、取り込みで継続管理の作業・連絡・割当が別の患者に結び付く HZ-313 を足した（`tenant-export.md` 17節、ADR-0044）。試験は実装の PR で書き入れる。
+- 2026-12-10：PR #585 の臨床安全レビュー必須1を受けて、HZ-313 に「取り込み先の連携元の構成が元と別の実体を指し、鍵が別の患者に読めてしまう」経路と、その守り（台帳に残す本人の照らしの値）と残り（生年月日が同じ別の人。手順書 M4）を足した。
+- 2026-12-11：#587（本人の照らしの実装）の PR で、HZ-313 の対策に実装したこと（照らしの値の DB での書き換えの拒否、照らしに合わない作業を「予約あり」で閉じることの拒否）と、本人の照らしの「確かめている試験」を書き入れた。
