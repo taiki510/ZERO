@@ -446,6 +446,44 @@ public sealed class Issue542ConfirmTests : Issue542Base
     // ---------- 準備 ----------
 
     /// <summary>receipt_system の医療機関で、受付だけを作り（記録は確定しない）レセコンの受付に結び付け、会計を確定させる。</summary>
+    [Fact]
+    [Trait("Req", "REQ-510-4")]
+    [Trait("Hazard", "HZ-129")]
+    public async Task AC3_confirming_on_a_cancelled_encounter_is_refused_as_encounter_cancelled_and_writes_nothing()
+    {
+        var s = await SetUpReceptionAsync();
+        var (e, p) = await AcceptedOnlyAsync(s, 1);
+        var inquiry = await InquireOkAsync542(s.Clerk, e, p.PatientId);
+        Assert.Equal("found", SettleState(inquiry));
+        var cancel = await CancelReceiptVisitAsync(s.Clerk, e, p.PatientId);
+        Assert.True(cancel.StatusCode == HttpStatusCode.OK, $"受付の取消が {(int)cancel.StatusCode}: {await cancel.Content.ReadAsStringAsync(Ct)}");
+        Assert.Equal("cancelled", await EncounterStatusAsync(e));
+        var written = await Written542Async(s.Tenant);
+
+        await AssertProblemAsync(await ConfirmSettlementAsync(s.Clerk, e, p.PatientId, InquiryIdOf(inquiry)), HttpStatusCode.Conflict, "encounter-cancelled");
+
+        Assert.Equal(0, await ConfirmationsAsync(s.Tenant));
+        Assert.Equal(written, await Written542Async(s.Tenant));
+        Assert.Equal("cancelled", await EncounterStatusAsync(e));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-510-4")]
+    [Trait("Hazard", "HZ-129")]
+    public async Task AC3_inquiring_on_a_cancelled_encounter_is_refused_as_encounter_cancelled_and_writes_no_inquiry()
+    {
+        var s = await SetUpReceptionAsync();
+        var (e, p) = await AcceptedOnlyAsync(s, 1);
+        var cancel = await CancelReceiptVisitAsync(s.Clerk, e, p.PatientId);
+        Assert.True(cancel.StatusCode == HttpStatusCode.OK, $"受付の取消が {(int)cancel.StatusCode}: {await cancel.Content.ReadAsStringAsync(Ct)}");
+        var written = await Written542Async(s.Tenant);
+
+        await AssertProblemAsync(await InquireSettlementAsync(s.Clerk, e, p.PatientId), HttpStatusCode.Conflict, "encounter-cancelled");
+
+        Assert.Equal(written, await Written542Async(s.Tenant)); // 照会の行も伝票の行も書かない
+        Assert.Equal("cancelled", await EncounterStatusAsync(e));
+    }
+
     private async Task<(string EncounterId, Person429 Patient)> AcceptedOnlyAsync(Setup s, int person)
     {
         var number = NewNumber();
