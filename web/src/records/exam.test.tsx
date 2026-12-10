@@ -234,6 +234,7 @@ describe('画面X：診察画面（REQ-303、REQ-320、visit-flow.md 14.6節）'
     const start = await screen.findByRole('button', { name: '診察を始める' })
     expect(field(/S（患者の訴え）/).readOnly).toBe(true)
     expect(screen.getByText('予診済み')).toBeTruthy()
+    expect(screen.getByText(/この受付はまだ「予診済み」です/)).toBeTruthy() // 案内の文も今の状態の名前で出す（PR #593 のブラウザの確かめで「受付済み」と出ていた）
     fireEvent.click(start)
     await act(async () => {})
     expect(calls.find((c) => c.url === '/api/encounters/e-1/start-examination')?.body).toEqual({ patientId: 'p-1' })

@@ -912,7 +912,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         <Notice kind="error">この受付は取り消されています。受付一覧を読み直してください。</Notice>
       ) : !started ? (
         <div className="exam-start">
-          <p>この受付はまだ「受付済み」です。患者を呼んだら［診察を始める］を押してください（受付の状態が「診察中」になります）。</p>
+          <p>この受付はまだ「{statusLabels[encounter.status]}」です。患者を呼んだら［診察を始める］を押してください（受付の状態が「診察中」になります）。</p>
           <button type="button" ref={startRef} className="primary" onClick={() => void doStart()}>
             診察を始める
           </button>

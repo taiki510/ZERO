@@ -8,7 +8,7 @@ import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Probl
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Dialog, Notice, PatientNumber } from '../patients/ui'
-import { formatTime } from '../reception/format'
+import { formatTime, statusLabels } from '../reception/format'
 import type { EncounterStatus } from '../reception/api'
 import {
   createPrescription,
@@ -623,7 +623,7 @@ export function PrescriptionPanel({ encounterId, patient, encounterStatus, aller
       {panelBlock !== null && <Notice kind="error">{panelBlock}</Notice>}
       {message !== null && <Notice kind="error">{message}</Notice>}
       {finished && <Notice kind="info">記録を確定した後の受付には処方を足せません（受付の状態を戻す操作はまだありません）。</Notice>}
-      {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「受付済み」です。処方を書くには、［記録］のタブで［診察を始める］を押してください。</p>}
+      {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。処方を書くには、［記録］のタブで［診察を始める］を押してください。</p>}
       {data.otherDrafts.map((o) => (
         <Notice key={o.prescriptionId} kind="info">
           この受付には、{staffName(o.author)} 医師の処方の下書き（未確定）があります。中身は書いた医師だけが見られます。この下書きが確定か破棄されるまで、記録を確定できません。

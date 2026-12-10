@@ -32,7 +32,7 @@ import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import type { AppointmentListRow, AppointmentRow } from '../appointments/api'
 import { AppointmentListScreen } from '../appointments/AppointmentListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
-import { Dialog, Notice } from '../patients/ui'
+import { Dialog, Notice, PatientNumber } from '../patients/ui'
 import { PatientBanner, type PatientRef } from './PatientBanner'
 import { parseAllergies, parseMedical, type Allergies, type MedicalBackground } from '../patients/background/api'
 import { AllergyBanner } from '../patients/background/AllergyBanner'
@@ -928,7 +928,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               opened.ref.patientId === preinterview.patientId &&
               (can(PERM.preinterviewRecord) ? (
                 <section aria-labelledby="preinterview-title">
-                  <h2 id="preinterview-title">予診　対象：患者ID {opened.detail.patientNumber}　{opened.detail.name}</h2>
+                  <h2 id="preinterview-title">予診　対象：患者ID <PatientNumber value={opened.detail.patientNumber} />　{opened.detail.name}</h2>
                   <PreinterviewPanel
                     key={`${preinterview.encounterId}:${opened.token}`}
                     encounterId={preinterview.encounterId}
