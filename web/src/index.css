@@ -866,3 +866,39 @@ fieldset.form-row > legend.label {
   width: 100%;
   font: inherit;
 }
+
+/* ---- ログイン・ロック・パスワード変更（#186。ui-guidelines.md UI-6-9・UI-7-3・UI-8-1・UI-2-6） ---- */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0 0 0.75rem;
+}
+
+.field input:not([type='checkbox']) {
+  font-size: 1rem;
+  padding: 0.5rem 0.625rem;
+  border: 2px solid #555555;
+  border-radius: 4px;
+  max-width: 24rem;
+}
+
+.login-screen button,
+.lock-screen button {
+  font-size: 1rem;
+  min-height: 2.5rem;
+  padding: 0.375rem 1rem;
+}
+
+.notice-error::before {
+  content: 'エラー：';
+  font-weight: 700;
+}
+
+/* 「別の利用者でログインする」は再認証と離して、文字だけの操作にする（UI-2-6）。 */
+.switch-user {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #999999;
+  text-align: right;
+}

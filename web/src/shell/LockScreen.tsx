@@ -6,7 +6,7 @@
 // この画面に戻る（docs/specs/web-shell.md 2.1節、authentication.md 3.3節）。
 // 「別の利用者でログインする」はログアウトのAPIでサーバーのセッションを終えてからログイン画面に移る（NFR-012 の3）。
 // 終えたことを確かめられなければ、ログイン画面に移らずに知らせる。
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { login, type PendingUser, type Session } from '../auth/session'
 import { loginErrorMessage } from './loginMessages'
 
@@ -45,6 +45,11 @@ export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
   const inFlight = useRef(false)
   // 「別の利用者でログインする」の二度押しで、ログアウトのAPIを二度呼ばない。
   const switching = useRef(false)
+  // 開いたときはパスワードの欄にフォーカスを置く（UI-7-4）。
+  const passwordField = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    passwordField.current?.focus()
+  }, [])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -89,7 +94,7 @@ export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
         </p>
         <form onSubmit={(event) => void handleSubmit(event)}>
           {user.tenantCode === undefined && (
-            <p>
+            <div className="field">
               <label htmlFor="lock-tenant-code">医療機関コード</label>
               <input
                 id="lock-tenant-code"
@@ -98,12 +103,13 @@ export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
                 value={tenantCode}
                 onChange={(event) => setTenantCode(event.target.value)}
               />
-            </p>
+            </div>
           )}
-          <p>
+          <div className="field">
             <label htmlFor="lock-password">パスワード</label>
             <input
               id="lock-password"
+              ref={passwordField}
               name="password"
               type="password"
               autoComplete="current-password"
@@ -111,8 +117,8 @@ export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
-          </p>
-          <p>
+          </div>
+          <div className="field">
             <label htmlFor="lock-code">ワンタイムコード</label>
             <input
               id="lock-code"
@@ -122,17 +128,21 @@ export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
               value={code}
               onChange={(event) => setCode(event.target.value)}
             />
-          </p>
-          {error !== null && <p role="alert">{error}</p>}
-          <button type="submit" disabled={submitting}>
+          </div>
+          {error !== null && (
+            <div className="notice notice-error" role="alert">
+              {error}
+            </div>
+          )}
+          <button type="submit" className="primary" disabled={submitting}>
             再認証
           </button>
         </form>
-        <p>
-          <button type="button" onClick={() => void handleSwitchUser()}>
+        <div className="switch-user">
+          <button type="button" className="link-button" onClick={() => void handleSwitchUser()}>
             別の利用者でログインする
           </button>
-        </p>
+        </div>
       </div>
     </main>
   )
