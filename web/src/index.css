@@ -913,3 +913,26 @@ fieldset.form-row > legend.label {
   padding: 0.5rem 1rem;
   border: 1px solid #555;
 }
+
+/* 候補の一覧：↑↓ で選んでいる行を、背景・枠・「▶」の印で示す（色だけにしない。UI-8-3） */
+.drug-options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.drug-options [role='option'] {
+  padding: 0.25rem 0.5rem 0.25rem 1.5rem;
+  border: 2px solid transparent;
+  position: relative;
+  cursor: pointer;
+}
+.drug-options [role='option'][aria-selected='true'] {
+  background: #e6f0ff;
+  border-color: #1a56db;
+  font-weight: bold;
+}
+.drug-options [role='option'][aria-selected='true']::before {
+  content: '▶';
+  position: absolute;
+  left: 0.4rem;
+}

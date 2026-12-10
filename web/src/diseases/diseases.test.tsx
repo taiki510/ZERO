@@ -427,6 +427,29 @@ describe('5節：入口ごとに送る変え方が決まり、変えない項目
     })
   })
 
+  it('6_転帰を付けて確定すると、転帰済みの表が開き、その行に「確定しました」が出て、フォーカスがその行に移る', async () => {
+    let done = false
+    serve((url, method) => {
+      if (url === '/api/encounters/e-1/diseases' && method === 'GET') {
+        return listOf([done ? row({ diseaseId: 'dz-1', versionId: 'v-2', versionNumber: 2, changeKind: 'outcome', outcome: 'cured', outcomeOn: '2026-12-10' }) : oldRow()])
+      }
+      if (url === '/api/diseases/dz-1/versions' && method === 'POST') {
+        done = true
+        return json({ diseaseId: 'dz-1', versionId: 'v-2', versionNumber: 2, finalizedAt: '2026-12-10T01:40:00Z' }, 201)
+      }
+      return undefined
+    })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: '転帰を付ける' }))
+    fireEvent.change(screen.getByLabelText('転帰'), { target: { value: 'cured' } })
+    confirmOpen()
+    confirmSend()
+    await wait(100)
+    const closedTable = screen.getByRole('table', { name: /転帰済み/ })
+    expect(within(closedTable).getByText(/確定しました/)).toBeTruthy()
+    expect(document.activeElement?.id).toBe('disease-row-dz-1')
+  })
+
   it('5_主病・疑いの段は changeKind updated で、何も変えていない間は確定を押せない', async () => {
     const calls = serve((url, method) => {
       if (url === '/api/encounters/e-1/diseases' && method === 'GET') return listOf([oldRow()])

@@ -235,6 +235,15 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   const [message, setMessage] = useState<string | null>(null)
   const [done, setDone] = useState<{ diseaseId: string; text: string } | null>(null)
   const [showClosed, setShowClosed] = useState(false)
+  // 確定した行にフォーカスを置く（行が描かれた後に置くため、効果で行う）
+  const [focusRow, setFocusRow] = useState<string | null>(null)
+  useEffect(() => {
+    if (focusRow === null) return
+    const el = document.getElementById(`disease-row-${focusRow}`)
+    if (el === null) return
+    el.focus()
+    setFocusRow(null)
+  }, [focusRow, list, showClosed])
   const formRef = useRef<HTMLElement>(null)
   const confirmButtonRef = useRef<HTMLButtonElement>(null)
   const sendingRef = useRef(false)
@@ -399,8 +408,10 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
         setForm(null)
         const at = formatAt(r.value.finalizedAt).slice(-5)
         setDone({ diseaseId: r.value.diseaseId, text: `確定しました（${at}）` })
-        await loadList()
-        window.setTimeout(() => document.getElementById(`disease-row-${r.value.diseaseId}`)?.focus(), 0)
+        const reloaded = await loadList()
+        // 転帰済みの表は畳まれているので、確定した行が転帰済みに入るときは開いてからフォーカスを置く
+        if (reloaded?.current.some((v) => v.diseaseId === r.value.diseaseId && v.outcome !== 'none') === true) setShowClosed(true)
+        setFocusRow(r.value.diseaseId)
         return
       }
       await onSendProblem(c, r.problem)
@@ -540,7 +551,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     if (panelBlock !== null) return <Notice kind="error">{panelBlock}</Notice>
     if (cancelled) return <Notice kind="warning">この受付は取り消されています。受付一覧を読み直してください。</Notice>
     if (finished) return <p>記録を確定した後の受付では、病名を付けたり変えたりできません。</p>
-    if (encounterStatus === 'accepted') return <p>［診察を始める］を押すと、病名を付けたり変えたりできます。</p>
+    if (encounterStatus === 'accepted') return <p>［記録］のタブで［診察を始める］を押すと、病名を付けたり変えたりできます。</p>
     return null
   })()
 
@@ -1092,6 +1103,7 @@ function NamePicker({ value, readOnly, masterNotLoaded, onPick }: { value: Picke
         aria-expanded={open}
         aria-controls={listId}
         aria-autocomplete="list"
+        aria-activedescendant={open && active >= 0 ? `${listId}-opt-${active}` : undefined}
         value={text}
         readOnly={readOnly}
         className={value?.kind === 'uncoded' && typed === null ? 'disease-uncoded' : undefined}
@@ -1120,11 +1132,11 @@ function NamePicker({ value, readOnly, masterNotLoaded, onPick }: { value: Picke
         <ul role="listbox" id={listId} className="drug-options">
           {shown.items.length === 0 && <li>該当する病名はありません</li>}
           {shown.items.map((d, i) => (
-            <li key={`${d.releaseId}:${d.code}`} role="option" aria-selected={i === active} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
+            <li key={`${d.releaseId}:${d.code}`} id={`${listId}-opt-${i}`} role="option" aria-selected={i === active} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)}>
               {d.name}　{d.claimCode}　{d.source} {d.version}
             </li>
           ))}
-          <li role="option" aria-selected={active === shown.items.length} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(shown.items.length)}>
+          <li id={`${listId}-opt-${shown.items.length}`} role="option" aria-selected={active === shown.items.length} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(shown.items.length)}>
             「{q}」をマスタにない病名として付ける
           </li>
         </ul>
@@ -1200,6 +1212,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
           aria-expanded={shown !== null}
           aria-controls={listId}
           aria-autocomplete="list"
+          aria-activedescendant={shown !== null && active >= 0 && active < shown.items.length ? `${listId}-opt-${active}` : undefined}
           value={typed}
           readOnly={readOnly}
           onChange={(e) => setTyped(e.target.value)}
@@ -1222,7 +1235,7 @@ function ModifierEditor({ form, readOnly, onChange }: { form: Form; readOnly: bo
           <ul role="listbox" id={listId} className="drug-options">
             {shown.items.length === 0 && <li>該当する修飾語はありません</li>}
             {shown.items.map((m, i) => (
-              <li key={`${m.releaseId}:${m.code}`} role="option" aria-selected={i === active} onMouseDown={(e) => e.preventDefault()} onClick={() => add(m)}>
+              <li key={`${m.releaseId}:${m.code}`} id={`${listId}-opt-${i}`} role="option" aria-selected={i === active} onMouseDown={(e) => e.preventDefault()} onClick={() => add(m)}>
                 {m.name}（{m.position === 'prefix' ? '接頭語' : '接尾語'}）　{m.claimCode}
               </li>
             ))}
