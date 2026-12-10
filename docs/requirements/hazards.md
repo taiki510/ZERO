@@ -31,7 +31,7 @@
 | --- | --- | --- |
 | HZ-001〜099 | 患者の識別（登録・検索・患者を開く・切り替え・基本情報の訂正・二重登録） | REQ-201〜204・208・209、REQ-205 の7、NFR-014、NFR-015、NFR-027 |
 | HZ-101〜199 | 受付・診療録・会計連携の流れ（受付の作成と取消、診察の記録の下書きと確定、受付の状態、レセコンへの送信） | REQ-103、REQ-105、REQ-301、REQ-303、REQ-320、REQ-501〜503・505、NFR-012 の3・4、NFR-027 の3・4 |
-| HZ-201〜299 | 予約と患者集団の継続管理（予約の状態、受診中断の抽出、担当の割当） | REQ-101、M5 の要求（#273 の設計で受入条件から書き起こす。#273 から analyst に申し送る） |
+| HZ-201〜299 | 予約と患者集団の継続管理（予約の状態、台帳の登録、受診中断の抽出、担当の割当・引継ぎ・閉じ方） | REQ-101、REQ-801〜811（`care.md`。#555 で #273 の設計と実装から書き起こした） |
 | HZ-301〜399 | 書き出し・取り込み（医療機関単位の書き出し、空の DB への取り込み、復元・引っ越し） | REQ-703・NFR-015、NFR-016・NFR-017、`docs/specs/tenant-export.md`（#274）、ADR-0028 |
 | HZ-401〜499 | 患者の安全情報（アレルギー・既往歴・他院の処方薬の記録と表示） | REQ-205・206、REQ-204 の5、REQ-402 の8（M3）、REQ-701 |
 
@@ -95,6 +95,12 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 病名DB | `tests/Zero.Api.Tests/Orders/Issue466DiseaseDatabaseTests.cs` |
 | 病名順番 | `tests/Zero.Api.Tests/Orders/Issue466DiseaseOrderIndependenceTests.cs`（操作の順番を乱数（種を固定）で入れ替える） |
 | 病名実装 | `tests/Zero.Api.Tests/Orders/Issue466DiseaseImplementationTests.cs`（実装の PR で足した試験） |
+| 継続通し | `tests/Zero.Api.Tests/CareSupport/CareThroughTimeTests.cs`（時計を進める通し試験。CASE-02 と E2 の筋書き。#273） |
+| 継続実装 | `tests/Zero.Api.Tests/CareSupport/CareImplementationTests.cs`（抽出の判定の単体と、記録の形が崩れたときの扱い。#273） |
+| 継続DB | `tests/Zero.Api.Tests/CareSupport/CareDatabaseTests.cs`（`care` スキーマの制約。#273） |
+| 継続失敗 | `tests/Zero.Api.Tests/CareSupport/CareFailureTests.cs`（患者の鍵の食い違い・登録の前の確かめ・認可。#273） |
+| 継続構造 | `tests/Zero.Api.Tests/CareSupport/CareStructureTests.cs`（参照の向きと、本体の患者IDを使わないこと。#273） |
+| 継続引き | `tests/Zero.Api.Tests/CareSupport/Issue308SourcePatientLookupAcceptanceTests.cs`（登録の前に連携元の患者を引いた記録。#308） |
 
 ## 出典
 
@@ -561,7 +567,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
-実験 E2（`docs/research/e2-population-management-fhir.md` 2.4〜2.6節・5節の6。PR #255 の臨床安全のレビューの推奨1）で見つかった、受診中断の抽出から患者が漏れる危険。予約（M3、#306）と継続管理（M5、#273）はまだ作っていないので、対策は要求とチケットの受入条件で、試験はまだない（#271 で足した）。
+実験 E2（`docs/research/e2-population-management-fhir.md` 2.4〜2.6節・5節の6。PR #255 の臨床安全のレビューの推奨1）で見つかった、受診中断の抽出から患者が漏れる危険。#271 で足したときは予約（#306）も継続管理（#273）も作っておらず、試験はなかった。その後に作った対策と試験は行ごとに書き入れた。継続管理の要求は `care.md`（REQ-801〜811。#555）にある。HZ-212〜218 は、#273 の申し送り（Issue #273 のコメントの (a)〜(f)、`docs/specs/care-followup.md` 11.1）から #555 で足した。HZ-219 は PR #565 の臨床安全レビューの推奨1から足した。
 
 ### HZ-201 来院しなかった予約を「取り消し」と同じ状態にして、受診中断の抽出から漏れる
 
@@ -572,23 +578,25 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 確かめている試験：予約API `REQ101_7_HZ201_booked_noshow_and_cancelled_are_reached_by_their_operations_and_the_list_tells_noshow_from_cancelled`・`REQ101_4_noshow_and_revert_keep_who_and_when_and_copy_the_previous_content`・`REQ101_7_a_future_appointment_cannot_be_marked_noshow_422_and_nothing_is_written`・`REQ101_4_cancelled_and_noshow_appointments_go_nowhere_except_revert_from_noshow_and_nothing_is_written`・`REQ101_4_HZ201_an_overdue_appointment_cannot_be_changed_in_any_item_409_appointment_overdue`・`stopped_midway_when_the_audit_cannot_be_written_no_appointment_or_event_is_left`、予約DB `REQ101_4_events_outside_the_transition_table_or_breaking_the_chain_are_refused_by_the_database`・`REQ101_7_HZ201_a_first_event_other_than_created_booked_is_refused_by_the_check`・`REQ101_7_HZ201_a_noshow_appointment_cannot_return_to_booked_through_a_later_event_without_previous_sequence`・`REQ101_7_the_state_row_cannot_differ_from_the_last_event_even_for_the_owner`・`REQ101_4_app_connection_cannot_rewrite_the_identifying_columns_of_the_state_row`、予約順番 `REQ101_4_HZ201_appointment_history_patient_and_tenant_hold_in_any_order_of_operations`、予約書出 `REQ101_4_appointments_and_their_events_are_exported_and_the_import_restores_them_with_the_state_rebuilt_from_the_last_event`・`REQ101_4_import_rejects_a_file_with_a_broken_appointment_history_and_imports_nothing`（#345）。来院せずの予約から受付を作るには戻しを明示し（`revertNoShow`）、戻しと来院の両方が出来事に残り、前日に来なかった予約・別の患者の来院せずは戻らない：結付API `REQ101_7_a_no_show_appointment_needs_revertNoShow_and_then_leaves_the_revert_and_the_arrival_in_the_history`・`REQ101_7_revertNoShow_does_not_skip_the_today_and_patient_checks_so_a_past_no_show_stays_and_another_patients_no_show_stays`（#368）。FHIR の Appointment への変換（noshow と cancelled の分け）は #308 で置く
 - 作った対策（#376、T-3。画面）：来院せずと取り消しを、操作の名前（［来院せずにする］／［予約を取り消す］）・別々のダイアログの見出しと本文の1文目・使い分けの文・実行のボタンの文字で分け、取り消しは理由の種類（4つ。既定なし）を選ぶまで押せない。予約の日が今日以前の予約の取り消しでは「来院しなかったのなら来院せず」の注意と［来院せずにするに切り替える］を出す。一覧の状態の列は来院せずを灰にせず、取り消しだけを理由の種類つきの灰系にする。予約日を過ぎて未処理の予約は「要対応」の文字と注意の枠で出し、件数を見出しに出し、［表示する］で日をまたいだ一覧（`GET /api/appointments?view=overdue`。期間で切らない）にする（`appointments.md` 13.3・13.4・13.7・13.8）。隣の行の誤り：行ごとにボタンを並べず、選んだ行の患者と予約を操作の帯に大きく出し、ダイアログにも対象の患者と予約を出す。選んだ行は予約IDで覚え、読み直しで同じ予約がなければ選びを外す。クリックで選んだ行にフォーカスも移し、ダイアログを閉じた後にフォーカスが前の行に戻って選びが替わる誤りを防ぐ（#376 の実装で見つけて直した）。
 - 確かめている試験（T-3）：画面 `web/src/appointments/appointments.test.tsx` の「来院せずと取り消しの区別」の5本（`HZ-201：来院せずにするのダイアログは別の見出し…`・`HZ-201：予約日を過ぎた予約の取り消しでは、注意の枠で…`・`HZ-201：取り消しは理由の種類（4つ。既定なし）を選ぶまで押せず…`・`HZ-201：409 appointment-arrived は…`・`REQ-101-7：二度押しで同じ操作を2回送らない`）、「画面AP1」の `REQ-101-3：…来院せずは灰にせず、取り消しは理由の種類つきで灰系`、「予約日を過ぎて未処理」の3本、「選んだ行に操作が向かう」の5本と、実装で足した `HZ-201：同じ患者に2行あるとき、2行目を選んで…`・`UI-3-10：初めに選ばれた行…ダイアログを Esc で閉じても、選びが初めの行に戻らない`。予約API `HZ201_overdue_view_returns_unprocessed_appointments_before_today_oldest_first_and_the_count_matches`（#376）
+- 確かめている試験（診療支援層の側。#273）：継続通し `HZ201_noshow_appointment_is_not_treated_like_cancelled_and_is_picked_by_C1`（来院せずの予約を C1 で拾い、取り消しと同じに扱わない。E2 の (a)。REQ-803 の3）。予約の側から FHIR の noshow を出す変換は #308
 - まだ確かめていないこと：FHIR への変換（#308）。医事職員が来院しなかった予約を誤って「取り消し」にする操作の誤りは、型を分けても防げない（対策の限界。画面の見せ方は上の T-3 で置いたが、読まずに選べば防げない）。予約の日が過ぎた予約で選べる理由の種類を絞るかは、臨床安全の担当と決める（`appointments.md` 13.8）。予約なしで受け付けた患者の予約が「予約済み」のまま残り、職員が誤って来院せずにしうる（`appointments.md` 10.2。抽出は受付で判定するので漏れない）。予約日を過ぎた予約を変更で先の日付に動かして来なかった事実を上書きする道は、API の 409 `appointment-overdue` で止める（同 7.1。試験は T-1）。
 
 ### HZ-202 予約を取り消して取り直していない・次の予約がない患者が、抽出の条件の上で拾えない
 
 - 起こりうること：架空の患者が予約を電話で取り消し、取り直さないまま、または診察の後に次の予約を立てないまま、受診が途切れる。抽出の条件が「予定日を過ぎて受診がない」だけだと、過ぎた予定がないので拾えない（E2 の S10・S25）。
 - 害：受診が途切れた患者に誰も連絡しない。
-- 対策：抽出の条件に「最終受診からの期間」を「予定日と受診の有無」と並べて置く（どちらも事務的な条件。値は設定で、既定は使わない。ADR-0014）。どの条件で抽出したかを利用者に見せる（F-23 の非該当側の条件）（#273）。
-- 確かめている試験：まだない（#273 の時間を進める通し試験で置く）
-- まだ確かめていないこと：すべて。期間の条件を使わない設定（既定）のままだと、この患者は拾えない（対策の限界。設定の画面で、使っていない条件を利用者に見せるかを #273 で決める）。予定日の後に別の用件・別の診療科で受診した患者が「受診あり」に数えられて拾えない場合（E2 の 2.6節）も、#273 で受診を診療科で絞るかを決めるまで残る。
+- 対策：抽出の条件に「最終受診からの期間」（C2）を「予定の超過」（C1）と並べて置く（どちらも事務的な条件。値は設定で、既定は使わない。ADR-0014）。どの条件で抽出したかを利用者に見せる（F-23 の非該当側の条件）。使っていない条件と、設定が読めないため使っていない条件を、別の文でいつも見せる（REQ-803 の1・2・8、`care-followup.md` 6.3・7.1・8.1。#273）。
+- 確かめている試験（#273）：継続実装 `HZ202_E2_S10_S25_C1_alone_does_not_pick_cancelled_or_unbooked_but_C2_does_with_no_visit_in_lookback`、継続通し `HZ202_C2_off_does_not_pick_cancelled_and_not_rebooked_patient_and_limitation_is_shown`・`AC_range4_conditions_default_to_unused_and_nothing_is_picked_and_user_is_told`・`AC_range4_conditions_show_value_and_which_condition_picked_the_patient_CASE02_S4`・`AC_range4_unreadable_condition_setting_is_shown_as_unreadable_not_as_not_configured`・`AC_boundary_C2_is_picked_at_exactly_42_days_not_at_41_E2_S03_S04`
+- まだ確かめていないこと：C2 を使わない設定（既定）のままだと、この患者は拾えない（対策の限界。使っていないことは条件の表示と `limitations` に出す）。受診を診療科で絞るかは、#273 で「絞らない」と決め、条件の表示に出すことにした（試験は継続通し `HZ_range6_visit_after_the_appointment_for_another_reason_counts_as_a_visit_and_the_limitation_is_shown`）。その結果、予定日の後に別の用件で受診した患者・別の用件の先の予約がある患者が拾えない危険は HZ-216 に分けた。条件の表示を画面に出すこと（M5-02）。
 
 ### HZ-203 取り消した作業がある予定に新しい作業が作られず、割当済みに見える
 
 - 起こりうること：架空の患者の未受診で作った連絡の作業を、担当の看護師が取り消した（担当の誤りなど）。後で同じ予定についてもう一度割り当てようとすると、条件付きの作成が取り消した作業に一致して何も作らないのに、割当の判定は「割当済み」になる（E2 の S26）。
 - 害：担当が付いていない患者を、付いていると思い込み、誰も連絡しない。
 - 対策：割当は診療支援層の保存先に持つのを基本形にし、閉じた（完了・取消）作業の後の扱いを #273 で決めて動かす。基本形でも、次の2つを守る：割当済みと判定するのは、その予定に開いた（完了・取消していない）作業があるときだけにする。取り消した作業がある予定にも新しい作業を作れる（重複を防ぐ鍵を「予定ごとに1つ」にせず、「予定ごとに開いた作業は1つ」にする）。同じ鍵を予定ごとに1つにすると、基本形でも同じ S26 の失敗が起こる（PR #310 の臨床安全のレビューの推奨2）。本体へ書き戻す場合は、判定を書き戻しの応答を見てから確定し、作られなかったら「割当なし」と知らせ、取り消した作業がある予定にも新しい作業を作れるようにする（#308 の受入条件、E2 の報告 2.5節）。
-- 確かめている試験：まだない（#273・#308 で置く）
-- まだ確かめていないこと：すべて。完了した作業の後に同じ予定を拾い直すか・いつ拾い直すか（E2 の S27）は #273 で決める。
+- 対策（#273 で決めた形。上の「予定ごとに開いた作業は1つ」から変えた）：重複を防ぐ鍵を「患者ごと・作業の種類ごとに、開いた作業は1つ」にする（`care-followup.md` 3.5。DB の部分一意制約）。最終受診からの期間の条件には予定がなく、予定ごとの鍵では同じ患者に2つの作業が開いて2人が電話しうるため。割当済みと判定するのは開いた作業があるときだけ。取り消した作業の後は次の抽出ですぐ新しい作業を作る。対応済みで閉じた後は、事実の指紋が変われば新しい作業を作り、変わらなければ拾い直しの日数（設定。既定は使わない）まで作らずに「閉じた後も条件に当たり続けている患者」の欄に出す（S27 を黙って落とさない）。閉じた後に連絡の誤記の印が付いたら、すぐ拾い直す（REQ-804、`care-followup.md` 6.4）。本体への書き戻しは作っていない。
+- 確かめている試験（#273）：継続DB `HZ203_db_allows_only_one_open_task_per_patient_and_kind`・`HZ203_db_allows_a_new_open_task_after_the_previous_one_is_cancelled`、継続実装 `HZ203_S26_cancelled_task_does_not_suppress_a_new_task_even_with_the_same_facts`・`HZ203_S27_done_task_with_the_same_facts_is_suppressed_until_the_repick_days`、継続通し `HZ203_cancelled_task_does_not_block_a_new_task_for_the_same_patient`・`HZ203_S27_done_task_with_same_facts_is_not_repicked_but_shown_as_still_matching_after_close`・`HZ203_S27_done_task_with_same_facts_is_repicked_after_the_configured_days`・`HZ203_retraction_after_close_makes_the_done_task_repickable_without_waiting`・`AC_CASE02_v4_patient_who_missed_the_booked_appointment_gets_a_new_task_when_the_fact_changed`
+- まだ確かめていないこと：本体へ書き戻す場合（#308 の拡張）の判定。事実の指紋が予定の日時を含まないため、日時だけを変えた取り直しで拾い直さない場合は HZ-217 に分けた。「閉じた後も条件に当たり続けている患者」の欄を画面に出すこと（M5-02）。欄の患者には担当がいないので、欄の件数を一覧の上と集計に出して人の目に入るようにする（REQ-805 の4、REQ-811 の1。PR #565 の臨床安全レビュー推奨2）。これも M5-02・M5-04 で確かめる。
 
 ### HZ-204 予約の「来院」が、別の患者の受付に結び付く、または受付を取り消した後も残る
 
@@ -599,6 +607,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 対策（#306 で作る）：予約を受付に結び付けるのは、予約と受付の患者が同じときだけにし、DB の制約で守る（REQ-101 の8）。受付を取り消したら、結び付いた予約の状態を来院の前に戻し、その変更を履歴に残す（REQ-101 の4・8）。抽出が「受診あり」をどちらの記録（予約の状態か、取り消していない受付か）で判定するかを #306 と #273 で決め、2つの記録が食い違わない形にする。設計（#306。`docs/specs/appointments.md`、ADR-0031）：(a) は受付 → 予約の外部キーに患者を含め、予約の出来事 → 受付の外部キーに予約を含める（5.2）。API でも開いている患者と予約の患者を照らす（6.3、7.1）。(b) は受付の取消と予約の戻しを同じトランザクションで行う（6.4）。「受診あり」の正本は取り消していない受付とし、FHIR では取り消した受付を `entered-in-error` で出す（3.6、9.2。`docs/specs/care-followup.md` 6.2 と同じ判定）。予約の日が今日でない予約には結び付けない（6.3 の4）。
 - 作った対策（#368、T-2）：受付に `appointment_id`（NULL 可）を足し、受付 → 予約の外部キーを `(tenant_id, appointment_id, patient_id)` → 予約 `(tenant_id, id, patient_id)` にした（(a)。予約と受付の患者が違う行は所有者でない実行用の利用者でも入らない）。予約の出来事 → 受付の外部キーを `(tenant_id, encounter_id, appointment_id)` → 受付 `(tenant_id, id, appointment_id)` に変えた（来院・受診済みの出来事は、その予約から作った受付だけを指せる）。予約から受付（`POST /api/encounters` の `appointmentId`）は、`patient_day` → 予約のいまの状態の行の順にロックし、予約があるか（404）→ 開いている患者と予約の患者の照らし（409 `appointment-patient-mismatch`。本文に予約の状態・結び付いた受付を入れない）→ 今日か（409 `appointment-not-today`）→ 状態、の順に確かめる。2つ目の受付は 409 `appointment-already-arrived`。(b) は受付の取消と同じトランザクションで、予約が来院で最後の出来事がこの受付なら、出来事 `encounter_cancelled` で予約済みに戻す（`appointments.md` 6.4）。記録の確定で受付が診察終了に進んだら、予約を受診済みにする（6.5）。書き出しに受付の `appointmentId` を足し（形の版3）、取り込みで受付の予約の患者と、来院・受診済みの出来事の受付がその予約から作った受付であることを確かめる（5.3）。
 - 確かめている試験：(a) 結付API `REQ101_8_arriving_with_another_patients_appointment_is_409_mismatch_and_writes_nothing`・`REQ101_8_the_patient_check_comes_before_the_state_check_so_another_patients_appointment_is_409_mismatch_in_every_state_without_an_encounterId`・`REQ103_1_unknown_appointment_and_another_tenants_appointment_are_404_with_the_same_body_and_write_nothing`・`REQ103_1_an_appointment_of_another_day_is_409_not_today_and_nothing_is_written`・`REQ103_1_a_second_encounter_from_an_arrived_or_fulfilled_appointment_is_409_with_the_first_encounter_and_a_cancelled_appointment_is_409`・`REQ103_1_two_encounters_from_the_same_appointment_at_the_same_time_let_only_one_through`・`REQ103_1_dietitian_and_admin_cannot_arrive_from_an_appointment_403_with_a_denied_record_and_nothing_written`、結付DB `an_encounter_for_another_patients_appointment_is_refused_by_the_foreign_key_even_without_the_application_check`・`an_encounter_cannot_point_to_another_tenants_appointment`・`an_appointment_event_cannot_point_to_an_encounter_that_was_not_made_from_that_appointment`・`a_linked_encounter_cannot_be_moved_to_another_appointment_and_an_appointments_patient_cannot_be_changed_even_by_the_owner`・`the_application_user_cannot_update_or_delete_encounters_so_the_link_cannot_be_rewritten`。(b) 結付API `REQ101_8_cancelling_a_linked_encounter_returns_the_appointment_to_booked_and_records_from_status_staff_and_time`・`REQ101_8_resending_the_cancel_after_another_encounter_arrived_changes_nothing_and_keeps_the_appointment_arrived_with_the_new_encounter`・`REQ101_8_finalizing_the_record_of_a_linked_encounter_makes_the_appointment_fulfilled_and_a_second_finalize_changes_nothing`・`REQ101_8_finalizing_the_record_of_an_encounter_without_an_appointment_touches_no_appointment`・`REQ101_8_an_arrived_appointment_cannot_be_cancelled_or_changed_from_the_appointment_side`。両方：結付順番 `REQ101_8_HZ204_appointment_and_encounter_links_hold_in_any_order_of_operations`（操作の順番を変えても 6.2 の不変条件1〜4と「受付の患者 = 予約の患者」が保たれ、別の患者の画面からの結び付けは必ず 409）。書き出し：結付書出 `REQ101_8_the_encounters_appointmentId_is_exported_and_the_import_restores_the_link_and_the_arrived_state`・`REQ101_8_the_import_restores_an_appointment_returned_to_booked_by_cancelling_its_encounter`・`REQ101_8_import_rejects_a_file_whose_encounter_belongs_to_another_patient_than_its_appointment_and_imports_nothing`・`REQ101_8_import_rejects_a_file_whose_encounter_points_to_an_unknown_appointment_and_imports_nothing`・`REQ101_8_import_rejects_an_arrived_appointment_whose_event_points_to_an_encounter_of_another_appointment_and_imports_nothing`（#368）。受付 → 予約の外部キーから患者を外す、受付の取消から予約の戻しを外す、予約から受付で患者の照らしを外す、の3つの変異で、それぞれ上の試験が落ちることを PR #368 の実装の PR で確かめた
+- 診療支援層の側（#273）：#306 と決めることになっていた「受診あり」の判定は、`care-followup.md` 6.2 で「数える Encounter」（取り消し・誤登録を数えない。予約が受診済みでも、それを果たした受診がなければ果たしていないとする）に決めた。試験：継続通し `AC_E2_S21_fulfilled_appointment_without_encounter_is_not_treated_as_attended`・`AC_E2_S13_entered_in_error_encounter_does_not_count_as_a_visit`（REQ-803 の3）
 - まだ確かめていないこと：FHIR の境界（取り消した受付を `entered-in-error` で出す。#308）。同じ患者の別の予約（同じ日の別の時刻・別の種類）に結び付ける誤りは、患者が同じなので制約では防げない（対策の限界。別の日の予約は 409 `appointment-not-today` で止める。結び付ける予約の時刻・種類の見せ方は `appointments.md` 13節（画面の設計）に渡した）。(a) の外部キーが守るのは予約と受付の患者が同じことで、予約の患者そのものの誤りは守らない（HZ-205）。
 
 ### HZ-205 電話の予約で別の患者を選び、その誤りが予約からの受付で受付・診療録・会計に伝わる
@@ -706,6 +715,71 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 対策：範囲（`from`・`to` の組）ごとに分けて読み、その結果をその範囲の entry にだけ使う。最も広い範囲でまとめて読んで絞る形は採らない（設計メモ 6.2）。束の i 番目の entry の応答は、同じ要求の1件の読みと同じにする（設計メモ 6.1 の同値の約束）。
 - 確かめている試験（#417 順1。`tests/Zero.Api.Tests/FhirApi/Issue417BatchAcceptanceTests.cs` ほか）：T-BA6 の `AC8_T_BA6_appointments_with_different_date_ranges_in_one_batch_are_counted_per_range_not_cut_by_the_widest_range`、`AC8_T_BA6_encounters_with_different_date_ranges_in_one_batch_are_counted_per_range_too`、`AC8_T_BA6_entries_with_the_same_range_but_different_status_use_the_limit_before_the_status_filter`、`AC8_T_BA6_only_the_patient_with_501_appointments_is_422_with_failed_audit_and_the_other_entries_of_the_batch_are_200`。
 - まだ確かめていないこと：抽出の条件ごとに遡る期間を変える設計にするときは、この行の T-BA6 が通っていることを前提に、診療支援層の束の組み方（範囲の違う entry を同じ束に並べるか）を決める。
+
+### HZ-212 台帳に登録していない患者は、受診が途切れても拾われない
+
+- 起こりうること：医師・看護師が、糖尿病と診断した架空の患者を、診察の後に継続管理の台帳に登録し忘れる。抽出は台帳の患者だけを見る（`care-followup.md` 3.3、REQ-801）ので、この患者が受診をやめても、対応候補に一度も出ない。
+- 害：受診が途切れた患者に誰も連絡しない。台帳の数が実際より少ないことに気づかず、「継続管理をしている」ことが安心材料になる。
+- 対策：管理の対象は職員が決めて登録する（F-22 の非該当側の条件。病名・処方から自動で載せない。`care.md` の「外れていたら困る前提」の1）。指標の集計（REQ-811 の1）に台帳の数と期間の登録の数を出し、責任者が月ごとに見て、登録の数が少なすぎないかに気づけるようにする。
+- 確かめている試験：まだない（対策は登録の操作と集計で、集計は M5-04）
+- まだ確かめていないこと：登録の漏れを見つける手段（本体で糖尿病の病名がある患者のうち台帳にいない人を、本体の側で一覧にする、など）は作っていない。プログラムが対象を判定する形に寄るので、作るなら区分（F-22・F-23）を見直してから決める。架空の 300 人の台帳での実演（`care.md` の前提1の確かめ方）。
+
+### HZ-213 台帳に載った患者が連携元で読めなくなり、開いた作業もないまま継続管理から外れる
+
+- 起こりうること：既存の電子カルテ（連携元）で、架空の患者の記録が統合され番号が付け直される、使われていない記録になる、死亡になる、記録の形が崩れる。台帳の登録は古い番号のまま残り、抽出はこの患者を判定できない。開いた作業がなければ作業の印（`care-followup.md` 6.6）にも出ず、件数にしか出ない（v0.1 の形）。
+- 害：受診が途切れても誰も気づかない。台帳に載っていることが「管理中」という安心材料になる（HZ-212 より気づきにくい）。
+- 対策：抽出のたびに、有効なすべての登録の連携元での状態を更新し、「読める」以外の登録を、対応候補の一覧の「台帳の要確認」の欄に、登録ごとに患者番号・状態・その状態になってから最初の抽出の日つきで出す。欄から消えるのは登録を終えるか読めるに戻ったときだけ。抽出しなかった日は状態を変えない（REQ-802 の3〜5、`care-followup.md` 6.7。PR #322 の臨床安全レビュー必須1）。1人の記録の形の崩れで抽出全体を止めない（REQ-803 の9）。
+- 確かめている試験（#273、#417）：継続通し `AC_6_7_enrollment_that_becomes_unreadable_in_source_is_listed_not_silently_dropped`、継続実装 `AC_6_1_3_one_malformed_record_marks_only_that_enrollment_and_other_patients_are_still_picked`・`AC_6_1_3_record_level_shape_errors_are_not_reported_as_the_source_being_unavailable`、`tests/Zero.Api.Tests/CareSupport/Issue417FixtureExtractionBatchAcceptanceTests.cs` の `AC9_T_BB7_fixture_all_six_unreadable_states_at_batch_boundaries_do_not_shift_results_between_enrollments`
+- まだ確かめていないこと：「台帳の要確認」の欄を画面に出すこと（M5-02）。欄の件数を一覧の上と集計に出し、人の目に入るようにすること（REQ-805 の4、REQ-811 の1。M5-02・M5-04）。欄に長く残った登録を目立たせる日数は持たない（最初の抽出の日を出すだけ）。
+
+### HZ-214 台帳の登録で患者番号を打ち間違え、別の患者を登録する
+
+- 起こりうること：看護師が、架空の患者Aを台帳に登録するつもりで、患者番号を1桁打ち間違え、連携元の別の患者Bを登録する。連携元の番号には、本体の検査用の数字（ADR-0022）のような打ち間違いの守りがあるとは限らない。
+- 害：Aは台帳にいないので、受診が途切れても拾われない（HZ-212 と同じ害）。Bは管理の対象でないのに拾われ、関係のない患者に連絡が行く。HZ-001・002 と同じ取り違えの、継続管理での新しい入口。
+- 対策（打ち間違いへの守り）：登録の前に、(1) 患者番号で連携元の患者を引き、氏名・カナ・生年月日・性別・患者番号を見せ（何も書かない）、職員がその表示を読んで本人かを確かめる（REQ-801 の1・2）。**打ち間違いを止めるのは、この画面の確かめだけ**。(2) の登録の送信は (1) で見た生年月日を写して送るので、打ち間違えて別の患者Bを引いたときは、Bの生年月日を送ることになり、サーバーの照らしは一致して通る。つまり、サーバーの照らしは打ち間違いを止めない（PR #565 の臨床安全レビュー必須1）。確かめの画面ができるまで、登録の API を画面から呼ばない（REQ-801 の5）。
+- 対策（(1) と (2) の間の入れ替わりへの守り。打ち間違いとは別の入口）：(2) でサーバーが連携元を引き直し、その番号の患者がちょうど1人・使われている・死亡でない・生年月日が送られた値と一致するときだけ登録する（REQ-801 の1、`care-followup.md` 6.5。PR #322 の臨床安全レビュー必須2）。(1) を見た後に連携元でその番号の患者が付け替わった・使われなくなった場合を止める。
+- 確かめている試験：打ち間違いへの守り（画面の確かめ）を確かめる試験は、まだない（M5-03）。(1) と (2) の間の入れ替わり・連携元の状態への守りは（#273、#308）：継続失敗 `HZ001_enrollment_with_a_birth_date_that_differs_from_the_source_patient_is_rejected_and_writes_nothing`・`HZ001_enrollment_of_inactive_deceased_ambiguous_or_missing_source_patient_is_rejected`・`HZ001_enrollment_with_a_key_system_that_differs_from_the_configured_system_is_rejected`、継続引き `AC6_T_L1_lookup_writes_one_lookup_row_and_the_audit_targets_that_row`（引いたことが記録に残る）
+- まだ確かめていないこと：打ち間違いへの守りのすべて。打ち間違いはサーバーでは止まらず、守りは画面の確かめ（REQ-801 の2・3。M5-03）だけ。M5-03 の画面は「サーバーで二重に守られている」前提で軽く作らない。生年月日が同じ別の患者を引いた場合は、画面の確かめも働きにくい（HZ-215）。
+
+### HZ-215 登録の前の確かめで、同じ生年月日の別の患者を本人と取り違える
+
+- 起こりうること：架空の患者Aと同じ生年月日の別の患者Bが連携元にいる。看護師が番号を打ち間違えてBを引き、画面に出たBの生年月日がAと同じなので、氏名を読み飛ばして登録する。サーバーの照らし（生年月日の一致）は通る。
+- 害：HZ-214 と同じ（Aが拾われず、Bに要らない連絡が行く）。サーバーでは止められず、画面の確かめだけが守りになる。これは HZ-214 と同じ限界（打ち間違いはそもそもサーバーの照らしでは止まらない。`care-followup.md` 6.5）で、この行は、その画面の確かめのうち、生年月日が同じで目で見分けにくい場合を分けたもの。
+- 対策：確かめの表示で、生年月日と患者番号を氏名と同じ大きさで出す。連携元に同じ読みか同じ生年月日の別の患者がいるときは、そのことを表示に出す（REQ-801 の2・3）。台帳の登録の後、最初の連絡（REQ-807）で本人に氏名・生年月日を確かめる運用は、要求にしない（連絡の手順は医療機関が決める）。
+- 確かめている試験：まだない（M5-03）
+- まだ確かめていないこと：すべて。同じ読み・同じ生年月日の患者がいることを知らせるには、連携元に氏名・生年月日での検索が要る（`care-followup.md` 11.2 の最後の行。#308 に足すかを M5-03 で決める）。#272 の比べ方で、CASE-02 の前に「同じ生年月日の別の患者がいる患者を登録する」変種を当てる。
+
+### HZ-216 予定の日の後に別の用件の受診や、別の用件の先の予約があると、受診が途切れた患者を拾えない
+
+- 起こりうること：糖尿病で通っていた架空の患者が、再診の予約日に来ず、2週間後に風邪で受診する（同じ診療所の別の用件）。抽出は受診を診療科・用件で絞らない（`care-followup.md` 6.2 の決定）ので、この受診を「受診あり」と数え、C1 にも C2 にも当たらない。別の診療科の先の予約（例：眼科の検査の予約）があるときも「先の予定あり」になる。
+- 害：糖尿病の継続受診が途切れていても、別の受診があるあいだ拾われない。風邪の受診で糖尿病の治療が話題にならなければ、誰も気づかない。
+- 対策：絞らないことと、その限界を、条件の表示（`limitations`）にいつも出す（REQ-803 の8）。絞り込みは、本体の診療科のマスタと #308 の `serviceType` の変換が決まった後に別のチケットで足す（`care-followup.md` 10節）。「次回の目安」による抽出（M5-07）は、目安が糖尿病の再診の予定として残るので、この漏れを一部拾える。
+- 確かめている試験（#273）：継続通し `HZ_range6_visit_after_the_appointment_for_another_reason_counts_as_a_visit_and_the_limitation_is_shown`（漏れることと、限界の文が出ることを確かめる。漏れを防ぐ試験ではない）
+- まだ確かめていないこと：漏れそのもの（対策の限界）。診療科での絞り込み。単科の診療所（一般内科・糖尿病内科）では、診療科で絞っても同じ科の別の用件の受診は区別できない。用件で区別するなら、予約の種類か「次回の目安」（M5-07）を使うことになる。
+
+### HZ-217 同じ予定の記録の日時だけを変えて取り直し、また来なかったとき、新しい作業にならない
+
+- 起こりうること：対応済みで閉じた架空の患者の予約を、連携元で、予約を作り直さずに同じ記録の日時だけ先に変えて取り直す。患者がまた来ず、予約の状態も「予約済み」のまま放っておかれる。事実の指紋は最後の予定の参照と状態だけで、日時を含まない（`care-followup.md` 6.4、`ExtractionRules.Fingerprint`）ので、前の作業を作ったときと同じ指紋になり、新しい作業ができない。
+- 害：受診が途切れた患者が、拾い直しの日数（既定は使わない）がたつまで拾われない。「閉じた後も条件に当たり続けている患者」の欄には出る（REQ-804 の4）ので、黙っては落ちないが、作業の一覧には出ない。
+- 対策：「閉じた後も条件に当たり続けている患者」の欄に出す（S27 を黙って落とさない）。欄の件数を一覧の上と集計に出す（REQ-805 の4、REQ-811 の1）。指紋に予定の開始日時を入れることは、PR #335 の臨床安全レビュー推奨1として #340 に記録してある。#308 で予約の取り直しの表し方（作り直すか、同じ記録を更新するか）を決めるときに直す。ZERO 本体が連携元のときは、予約日を過ぎた予約の変更を 409 `appointment-overdue` で止めている（HZ-201）ので、過ぎた予約の日時を書き換える道は狭い。
+- 確かめている試験：まだない（欄に出ることは継続通し `HZ203_S27_done_task_with_same_facts_is_not_repicked_but_shown_as_still_matching_after_close` で確かめているが、日時だけ変えた場合の試験はない）
+- まだ確かめていないこと：指紋に日時を入れる直し（#340）。既存の電子カルテが連携元のとき、予約の取り直しをどう表すか。
+
+### HZ-218 C2 の日数が医療機関で1つなので、受診の間隔が違う患者を早く・遅く拾う
+
+- 起こりうること：C2 を 42日に設定した診療所で、8週ごと（56日）に通う架空の患者が、毎回の予約の前に拾われる（予定を立てていない場合）。逆に 180日に設定すると、4週ごとに通う患者は5か月近く拾われない。
+- 害：早く拾う側では、要らない連絡が増え、職員が一覧を読み飛ばすようになる（アラート過多。Notion 11）。遅く拾う側では、受診の途切れに気づくのが遅れる。
+- 対策：C1（予定の超過）を主に使い、予定のある患者は予定の日を基準に拾う。C2 は予定を立てていない患者の受け皿にする（REQ-803 の1、`care.md` の「外れていたら困る前提」の2）。値の候補を2つ（42日・180日）出典つきで出し、設定の既定は使わない（ADR-0014）。患者ごとの間隔は「次回の目安」による抽出（M5-07）で扱う。
+- 確かめている試験：まだない（C2 の境界は継続通し `AC_boundary_C2_is_picked_at_exactly_42_days_not_at_41_E2_S03_S04` で確かめているが、間隔の違う集団での拾いすぎ・拾い漏れは確かめていない）
+- まだ確かめていないこと：受診の間隔が違う架空の集団での実演（`care.md` の前提2の確かめ方。M5-05 の報告）。M5-07 の後に同じ集団で比べること。
+
+### HZ-219 まだ条件に当たる患者の作業を、「受診を確かめた」で閉じる
+
+- 起こりうること：看護師が、架空の患者Aの作業を開き、別の患者Bの受診を見てAが受診したと思い込み、「受診を確かめた」で閉じる。Aはまだ条件に当たっている。
+- 害：事実の指紋が変わらないので、拾い直しの日数を使わない既定では、Aの作業は二度と作られない。「閉じた後も条件に当たり続けている患者」の欄に出るだけで、担当はいない（HZ-203 の S27 の形に、取り違えの入口が加わる）。
+- 対策：「受診を確かめた」は、作業に「条件に当たらなくなった」の印（連携元の事実から付く）があるときだけ選べる（REQ-809 の1）。欄の件数を一覧の上と集計に出す（REQ-805 の4、REQ-811 の1）。
+- 確かめている試験：まだない（M5-02。閉じ方を足すときに、印のない作業を「受診を確かめた」で閉じると拒む試験を置く）
+- まだ確かめていないこと：すべて。「その他」で閉じる道は残るので、同じ取り違えは「その他」とメモでは起こりうる（メモ必須で、何を確かめたかが後から読める）。
 
 ---
 
@@ -970,3 +1044,5 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-08：#422 の実装（訂正・取消・下書きの破棄・書き直し・版の閲覧。`docs/specs/record-corrections.md`、ADR-0037）の PR で、HZ-103・104・105・108・111 に対策と試験を書き入れ、設計メモ 11節の事象を HZ-117〜124 として足した。画面と通し試験の分は、画面の作業で書き入れる。
 - 2026-12-09：#433（BL-7）の実装で、HZ-306 に作った対策と確かめている試験を書き入れ、「まだ確かめていないこと」を直した。
 - 2026-12-10：#307 の設計メモ（`docs/specs/fhir-interchange.md`、ADR-0040）の PR #523 の臨床安全のレビュー（必須2）を受けて、FHIR で書き出した記録の `status` を受け手が見ない危険（取消した記録が別の患者の記録である重い場合を含む）HZ-311 と、過去の版の Patient を今の版として取り込む危険 HZ-312 を足した。HZ-012 の (b)(c) の試験の置き場所（T-P6・T-L1）を書いた。試験の名前は #307 の実装の PR で書き入れる。
+- 2026-12-10：#555（M5-01）で、継続管理の要求（`care.md`、REQ-801〜811）を書き、領域の表の関わる要求を直した。#273 の申し送り（Issue #273 のコメントの (a)〜(f)、`care-followup.md` 11.1）から HZ-212〜218 を足し、HZ-201〜204 の「確かめている試験」に #273 の試験を書き入れた。HZ-203 の対策を、#273 で決めた鍵（患者ごと・作業の種類ごとに開いた作業は1つ）に書き換えた。試験の置き場所の表に継続管理の6つのファイルを足した。(b) の連携元で読めなくなった登録は、設計メモ 11.1 の台帳の要確認と同じものなので HZ-213 にまとめた。
+- 2026-12-10：PR #565 の臨床安全レビューを受けて、HZ-214 の対策と試験を書き分けた（サーバーの生年月日の照らしは (1) と (2) の間の入れ替わりへの守りで、打ち間違いは止めない。打ち間違いへの守りは確かめの画面だけで、その試験はまだない）。HZ-215 の害に同じ限界であることを書いた。「受診を確かめた」で条件に当たる患者を閉じる HZ-219 を足した（推奨1）。HZ-203・HZ-213・HZ-217 の欄に、件数を一覧の上と集計に出す対策を結び付けた（推奨2）。
