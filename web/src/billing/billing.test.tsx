@@ -91,7 +91,14 @@ type Server = {
   ledgerFails?: boolean
   /** 中途データの送信の状態（サーバーが返す形のまま。受付一覧の行と台帳の両方に載せる。billing-medical-data.md 6.3）。 */
   medicalData?: Record<string, unknown>
+  /** 会計の結果（GET /settlement の settlement。billing-link-m3.md 14.9）。既定は照会なし。 */
+  settlement?: Record<string, unknown>
+  /** 会計の結果の照会・会計済みの応答を、順に差し替える。 */
+  settlementInquiries?: (() => Response | Promise<Response>)[]
+  settlementConfirms?: (() => Response | Promise<Response>)[]
 }
+
+const noSettlement = { state: 'none', inquiryId: null, inquiredAt: null, inquiredBy: null, cause: null, candidateCount: null, invoices: [], confirmation: null, allowedActions: ['inquire'] }
 
 function fakeServer(server: Server = {}) {
   const calls: Call[] = []
@@ -99,6 +106,7 @@ function fakeServer(server: Server = {}) {
   let attempts: unknown[] = server.attempts ?? (state.lastAttempt === null ? [] : [state.lastAttempt])
   let link: unknown = server.link === false ? null : { externalPatientNumber: '12345', linkedAt: '2026-12-01T00:00:00Z', linkedBy: clerkStaff, verification: 'not_verified' }
   const encStatus = server.encounterStatus ?? 'examination_finished'
+  const settlement = () => server.settlement ?? noSettlement
   const row = (p: typeof jiro, encounterId: string) => ({
     encounterId,
     status: encStatus,
@@ -154,6 +162,17 @@ function fakeServer(server: Server = {}) {
       if (next) return next()
       state = acceptedState
       return json(state)
+    }
+    if (/^\/api\/encounters\/[^/]+\/settlement$/.test(url)) return json({ settlement: settlement() })
+    if (/^\/api\/encounters\/[^/]+\/settlement-inquiries$/.test(url)) {
+      const next = server.settlementInquiries?.shift()
+      if (next) return next()
+      return json({ settlement: settlement() }, 201)
+    }
+    if (/^\/api\/encounters\/[^/]+\/settlement-confirmations$/.test(url)) {
+      const next = server.settlementConfirms?.shift()
+      if (next) return next()
+      return json({ status: 'settled', confirmation: { confirmedAt: serverNow, confirmedBy: clerkStaff, mode: 'manual' } })
     }
     if (/^\/api\/patients\/[^/]+\/receipt-system-link$/.test(url)) {
       if (method === 'POST') {
@@ -609,5 +628,196 @@ describe('#429 相違（conflict）：受理・不明と同じ見た目にしな
       .toEqual(['department'])
     expect(() => parseBillingView({ status: 'conflict', differentItems: [], previousAttemptNotDelivered: false, rejectionCategory: null, needsInquiry: false })).toThrow()
     expect(() => parseBillingView({ status: 'conflict', differentItems: ['insurance'], previousAttemptNotDelivered: false, rejectionCategory: null, needsInquiry: false })).toThrow()
+  })
+})
+
+// ---- 4. 会計の結果（billing-link-m3.md 14.4・14.6・14.9。M3-13、#542） ----
+
+const inquiredAt = '2026-12-04T01:50:00Z' // 10:50（Asia/Tokyo）
+
+const found = (invoices: unknown[], extra: Record<string, unknown> = {}) => ({
+  ...noSettlement,
+  state: 'found',
+  inquiryId: 'q-1',
+  inquiredAt,
+  inquiredBy: clerkStaff,
+  invoices,
+  allowedActions: ['inquire', 'confirm'],
+  ...extra,
+})
+
+const invoice = (n: string, billed: number | null, paid: number | null, unpaid: number | null, group: string | null = null) => ({
+  invoiceNumber: n,
+  groupInvoiceNumber: group,
+  billed: billed === null ? { obtained: false, yen: null } : { obtained: true, yen: billed },
+  paid: paid === null ? { obtained: false, yen: null } : { obtained: true, yen: paid },
+  unpaid: unpaid === null ? { obtained: false, yen: null } : { obtained: true, yen: unpaid },
+})
+
+const settlementRegion = () => screen.getByRole('region', { name: '4. 会計の結果' })
+
+describe('画面B の「4. 会計の結果」（REQ-510、REQ-502 の3、billing-link-m3.md 14.9）', () => {
+  it('REQ-510-1・2：伝票番号・請求額・入金額・未収と照会日時・照会した職員を出し、2伝票は2行のまま合計を出さない', async () => {
+    fakeServer({ state: acceptedState, encounterStatus: 'awaiting_billing', settlement: found([invoice('INV001', 3210, 3000, 210, 'G01'), invoice('INV002', 1000, 1000, 0, 'G01')]) })
+    await openBillingOf(/架空　次郎/)
+    const region = settlementRegion()
+    await within(region).findByText('INV001')
+    expect(region.textContent).toContain('照会：2026/12/04 10:50（架空 医事）')
+    const rows = within(region).getAllByRole('row')
+    expect(rows).toHaveLength(3) // 見出し＋伝票2行（足し合わせた行がない）
+    expect(rows[1].textContent).toBe('INV001G013,210 円3,000 円210 円')
+    expect(rows[2].textContent).toBe('INV002G011,000 円1,000 円0 円')
+    expect(within(region).getByRole('table').textContent).not.toMatch(/合計/)
+    expect(region.textContent).not.toContain('4,210')
+  })
+
+  it('REQ-510-3・HZ-130：取得できなかった金額は「取得できなかった」と出し、0 円と出さない', async () => {
+    fakeServer({ state: acceptedState, encounterStatus: 'awaiting_billing', settlement: found([invoice('INV001', 3210, null, null)]) })
+    await openBillingOf(/架空　次郎/)
+    const region = settlementRegion()
+    await within(region).findByText('INV001')
+    const row = within(region).getAllByRole('row')[1]
+    // 入金額・未収の欄は「取得できなかった」だけで、0 円を出さない。
+    expect(row.textContent).toBe('INV001―3,210 円取得できなかった取得できなかった')
+  })
+
+  it('REQ-510-3・HZ-130：照会できなかった（unavailable）は「取得できなかった」と出し、金額・0円・「伝票はまだありません」を出さない', async () => {
+    fakeServer({ state: acceptedState, settlement: { ...noSettlement, state: 'unavailable', cause: 'timeout', inquiryId: 'q-1', inquiredAt, inquiredBy: clerkStaff } })
+    await openBillingOf(/架空　次郎/)
+    const region = settlementRegion()
+    await within(region).findByText(/取得できなかった（0円ではありません）/)
+    expect(region.textContent).not.toMatch(/\d 円/)
+    expect(region.textContent).not.toContain('伝票はまだありません')
+    expect(within(region).queryByRole('button', { name: '会計済みにする…' })).toBeNull()
+  })
+
+  it('REQ-510-3：伝票がない（not_found）は「伝票はまだありません」と出し、取得できなかったと分ける', async () => {
+    fakeServer({ state: acceptedState, settlement: { ...noSettlement, state: 'not_found', inquiryId: 'q-1', inquiredAt, inquiredBy: clerkStaff } })
+    await openBillingOf(/架空　次郎/)
+    const region = settlementRegion()
+    await within(region).findByText(/伝票はまだありません/)
+    expect(region.textContent).not.toContain('取得できなかった')
+  })
+
+  it('HZ-106：患者が一致しない（patient_mismatch）は「患者が一致しないため表示しません」だけで、伝票・金額を出さず会計済みにできない', async () => {
+    fakeServer({ state: acceptedState, settlement: { ...noSettlement, state: 'patient_mismatch', cause: 'identity_differs', inquiryId: 'q-1', inquiredAt, inquiredBy: clerkStaff } })
+    await openBillingOf(/架空　次郎/)
+    const region = settlementRegion()
+    await within(region).findByText(/患者が一致しないため表示しません/)
+    expect(within(region).queryByRole('table')).toBeNull()
+    expect(region.textContent).not.toMatch(/円/)
+    expect(within(region).queryByRole('button', { name: '会計済みにする…' })).toBeNull()
+  })
+
+  it('HZ-106：応答が patient_mismatch なのに伝票を含んでいたら、形の誤りとして何も出さない', async () => {
+    fakeServer({ state: acceptedState, settlement: { ...found([invoice('INV001', 3210, 3210, 0)]), state: 'patient_mismatch', cause: 'identity_differs' } })
+    await openBillingOf(/架空　次郎/)
+    const region = settlementRegion()
+    await within(region).findByText(/会計の結果を読み込めませんでした/)
+    expect(region.textContent).not.toContain('INV001')
+  })
+
+  it('HZ-129：決められない（ambiguous）は理由と数を出し、伝票・金額を出さず会計済みにできない', async () => {
+    fakeServer({ state: acceptedState, settlement: { ...noSettlement, state: 'ambiguous', cause: 'receipt_visits_not_one', candidateCount: 2, inquiryId: 'q-1', inquiredAt, inquiredBy: clerkStaff } })
+    await openBillingOf(/架空　次郎/)
+    const region = settlementRegion()
+    await within(region).findByText(/伝票が複数あり決められません/)
+    expect(region.textContent).toContain('レセコンに、この患者・この日・この診療科の受付が2件あり')
+    expect(region.textContent).not.toMatch(/円/)
+    expect(within(region).queryByRole('button', { name: '会計済みにする…' })).toBeNull()
+  })
+
+  it('REQ-510-1：照会は開いている受付の患者を本文に入れて送り、応答の結果を出す', async () => {
+    const { calls } = fakeServer({
+      state: acceptedState,
+      settlementInquiries: [() => json({ settlement: found([invoice('INV009', 500, 500, 0)]) }, 201)],
+    })
+    await openBillingOf(/架空　次郎/)
+    const region = settlementRegion()
+    await within(region).findByText(/まだ照会していません/)
+    fireEvent.click(within(region).getByRole('button', { name: '会計の結果を照会する' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/encounters/e-2/settlement-inquiries')).toBe(true))
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/encounters/e-2/settlement-inquiries')!
+    expect(post.body).toEqual({ patientId: 'p-2' })
+  })
+
+  it('REQ-510-4・UI-5-1：会計済みは確かめの画面で患者・受付・伝票と金額を出してから、受付の患者・照会・鍵を本文に入れて送る', async () => {
+    const { calls } = fakeServer({ state: acceptedState, encounterStatus: 'awaiting_billing', settlement: found([invoice('INV001', 3210, 3210, 0)]) })
+    await openBillingOf(/架空　次郎/)
+    const region = settlementRegion()
+    fireEvent.click(await within(region).findByRole('button', { name: '会計済みにする…' }))
+    const dialog = screen.getByRole('dialog', { name: '受付を会計済みにする' })
+    expect(dialog.textContent).toContain('患者ID 0000789　架空　次郎（カクウ　ジロウ）1990/02/02（満36歳）　男')
+    expect(dialog.textContent).toContain('診療日 2026/12/04／内科')
+    expect(dialog.textContent).toContain('伝票番号 INV001：請求額 3,210 円／入金額 3,210 円／未収 0 円')
+    expect(document.activeElement).not.toBe(within(dialog).getByRole('button', { name: '会計済みにする' })) // UI-5-4
+    fireEvent.click(within(dialog).getByRole('button', { name: '会計済みにする' }))
+    await screen.findByText('受付を「会計済み」にしました。')
+    const post = calls.find((c) => c.method === 'POST' && c.url === '/api/encounters/e-2/settlement-confirmations')!
+    expect(post.body).toMatchObject({ patientId: 'p-2', inquiryId: 'q-1' })
+    expect(typeof post.body?.idempotencyKey).toBe('string')
+  })
+
+  it('REQ-510-4：会計済みの結果が分からないときは、同じ鍵で確かめ直す（二重にしない）', async () => {
+    const { calls } = fakeServer({
+      state: acceptedState,
+      encounterStatus: 'awaiting_billing',
+      settlement: found([invoice('INV001', 3210, 3210, 0)]),
+      settlementConfirms: [() => problem(503, 'x')],
+    })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(await within(settlementRegion()).findByRole('button', { name: '会計済みにする…' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '会計済みにする' }))
+    const retry = await within(screen.getByRole('dialog')).findByRole('button', { name: '会計済みになったか確かめる' })
+    fireEvent.click(retry)
+    await screen.findByText('受付を「会計済み」にしました。')
+    const posts = calls.filter((c) => c.method === 'POST' && c.url.endsWith('/settlement-confirmations'))
+    expect(posts).toHaveLength(2)
+    expect(posts[1].body?.idempotencyKey).toBe(posts[0].body?.idempotencyKey)
+  })
+
+  it('REQ-510-4：照会が古くなった（409 settlement-inquiry-stale）ときは会計済みにせず、読み直して知らせる', async () => {
+    const { calls } = fakeServer({
+      state: acceptedState,
+      encounterStatus: 'awaiting_billing',
+      settlement: found([invoice('INV001', 3210, 3210, 0)]),
+      settlementConfirms: [() => problem(409, 'settlement-inquiry-stale')],
+    })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(await within(settlementRegion()).findByRole('button', { name: '会計済みにする…' }))
+    const before = calls.filter((c) => c.url.endsWith('/settlement') && c.method === 'GET').length
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '会計済みにする' }))
+    await screen.findByText(/確かめの画面を開いた後に、この受付の照会か受付が変わりました/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/settlement') && c.method === 'GET').length).toBeGreaterThan(before))
+  })
+
+  it('REQ-510（医師・看護師）：会計の結果は読めるが、照会・会計済みのボタンを出さない', async () => {
+    fakeServer({ state: acceptedState, encounterStatus: 'awaiting_billing', settlement: found([invoice('INV001', 3210, 3210, 0)]) })
+    await openBillingOf(/架空　次郎/, nurse)
+    const region = settlementRegion()
+    await within(region).findByText('INV001')
+    expect(within(region).queryByRole('button', { name: '会計の結果を照会する' })).toBeNull()
+    expect(within(region).queryByRole('button', { name: '会計済みにする…' })).toBeNull()
+  })
+
+  it('REQ-510-4：会計済みの受付は、会計済みにした職員・日時を出し、会計済みのボタンを出さない', async () => {
+    fakeServer({
+      state: acceptedState,
+      encounterStatus: 'settled',
+      settlement: found([invoice('INV001', 3210, 3210, 0)], { allowedActions: ['inquire'], confirmation: { confirmedAt: inquiredAt, confirmedBy: clerkStaff, mode: 'manual' } }),
+    })
+    await openBillingOf(/架空　次郎/)
+    const region = settlementRegion()
+    await waitFor(() => expect(region.textContent).toContain('会計済み：2026/12/04 10:50　架空 医事'))
+    expect(within(region).queryByRole('button', { name: '会計済みにする…' })).toBeNull()
+  })
+
+  it('REQ-502-3：受付一覧の会計連携の列は、最新の照会が伝票を見つけたら「会計確定済み」を足し、受理の文字を消さない', () => {
+    const view = parseBillingView({ ...acceptedState, settlement: { state: 'found', inquiredAt } })
+    expect(billingCell({ status: 'awaiting_billing', billing: view })).toEqual({ text: '受理／会計確定済み', attention: false })
+    const unavailable = parseBillingView({ ...acceptedState, settlement: { state: 'unavailable', inquiredAt } })
+    expect(billingCell({ status: 'awaiting_billing', billing: unavailable }).text).toBe('受理')
+    expect(billingCell({ status: 'cancelled', billing: view }).text).toBe('―')
   })
 })
