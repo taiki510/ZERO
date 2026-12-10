@@ -27,8 +27,7 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
 
     // ---------- T-L1・T-L2：JP-CLINS 向けの患者（範囲と形の5） ----------
 
-    [Theory(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Theory]
     [Trait("Req", "T-L1")]
     [InlineData("架空　太郎　次郎", "カクウ　タロウ　ジロウ", "架空　太郎", "次郎", "カクウ　タロウ", "ジロウ",
         "架空 太郎 次郎", "架空 太郎", "次郎", "カクウ タロウ ジロウ", "カクウ タロウ", "ジロウ")]
@@ -62,8 +61,7 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
         Assert.DoesNotContain(InterchangeReflection.ChangeKindSystem, json, StringComparison.Ordinal);
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-L2")]
     public async Task AC5_T_L2_patient_without_name_parts_is_not_written_for_jp_clins_and_reports_name_parts_missing()
     {
@@ -76,8 +74,7 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
     /// <summary>
     /// 識別情報を訂正した患者では、JP-CLINS 向けは今の版（訂正後の氏名）だけを出す（5.5。最も古い版を取る誤りは HZ-312 と同じ形。臨床安全レビューの推奨 R4）。
     /// </summary>
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-L1")]
     public async Task AC5_T_L1_jp_clins_patient_of_a_corrected_patient_uses_only_the_current_version()
     {
@@ -157,8 +154,7 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
 
     // ---------- T-P4：書き出した Bundle が誤り0件・警告0件 ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-P4")]
     public async Task AC_validation_T_P4_every_exported_bundle_has_no_errors_and_no_unlisted_warnings()
     {
@@ -173,8 +169,7 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
 
     // ---------- T-D2：公開できる形の定義 ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-D2")]
     public async Task AC2_T_D2_definitions_are_written_with_substituted_urls_and_validate_cleanly()
     {
@@ -203,8 +198,7 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
 
     // ---------- T-V1〜T-V4：E1 2.5 の対照（検証の試験の1） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-V1")]
     public async Task AC_validation_T_V1_own_extension_definition_is_loaded_and_catches_errors_that_jp_core_alone_misses()
     {
@@ -258,8 +252,7 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
         Assert.True(defaultLimit.Errors.Count == 0, $"対照（上限 500）でも誤りになる＝この試験は上限を確かめていない：{defaultLimit}");
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-V3")]
     public async Task AC_validation_T_V3_terminology_is_loaded_so_content_type_outside_the_list_is_an_error()
     {
@@ -274,8 +267,7 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
         Assert.True(withoutTerminology.Errors.Count == 0, $"対照（用語集なし）でも誤りになる＝この試験は用語集の読み込みを確かめていない：{withoutTerminology}");
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-V4")]
     public async Task AC_validation_T_V4_content_type_json_passes_the_validator_but_is_rejected_by_the_reader()
     {

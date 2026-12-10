@@ -152,8 +152,7 @@ public sealed class Issue307StructureAcceptanceTests(ZeroApiFactory factory) : I
         Assert.Empty(offending);
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-U3")]
     public void AC_isolation_T_U3_b_only_patients_records_and_fhirapi_reference_the_interchange_read_ports()
     {
@@ -166,8 +165,7 @@ public sealed class Issue307StructureAcceptanceTests(ZeroApiFactory factory) : I
         Assert.Contains("Zero.Modules.FhirApi", users);
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-U3")]
     public void AC_isolation_T_U3_c_only_interchange_namespace_types_reference_the_interchange_read_ports_in_shape_or_body()
     {
@@ -240,8 +238,7 @@ public sealed class Issue307StructureAcceptanceTests(ZeroApiFactory factory) : I
         Assert.Contains(calls, m => m.Name == "ExportAsync" && m.DeclaringType?.Name == "TenantPortabilityCommands");
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-U3")]
     public void AC_isolation_T_U3_f_only_interchange_calls_AddFhirInterchange_and_only_interchange_and_OperatorCommands_reference_FhirExport()
     {
@@ -284,8 +281,7 @@ public sealed class Issue307StructureAcceptanceTests(ZeroApiFactory factory) : I
 
     // ---------- T-U4：サーバーの容器にこの口がない（3.1・4.1・4.4） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
-    [Trait("Status", "Pending")]
+    [Fact]
     [Trait("Req", "T-U4")]
     public void AC_isolation_T_U4_server_container_does_not_register_the_interchange_read_ports()
     {

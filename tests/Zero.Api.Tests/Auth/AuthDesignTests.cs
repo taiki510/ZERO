@@ -420,12 +420,16 @@ public sealed class AuthDesignTests : AuthTestBase
         Assert.NotNull(root);
         var allowed = Path.GetFullPath(Path.Combine(root.FullName, "src", "Modules", "Zero.Modules.Access", "OneTimeCode.cs"));
         Assert.Contains("HashAlgorithmName.SHA1", File.ReadAllText(allowed), StringComparison.Ordinal); // 許した1か所が実在する
+        // #307：記録の Provenance の id を、名前から作る UUID（RFC 9562 の版5。定義が SHA-1）にする（fhir-interchange.md 5.3）。
+        // 書き出すたびに同じ id にするためで、暗号の用途ではない。許すのはこの1ファイルだけ。
+        var allowedUuid5 = Path.GetFullPath(Path.Combine(root.FullName, "src", "Modules", "Zero.Modules.FhirApi", "Interchange", "FhirInterchangeConstants.cs"));
+        Assert.Contains("HashAlgorithmName.SHA1", File.ReadAllText(allowedUuid5), StringComparison.Ordinal); // 許した1か所が実在する
 
         var separator = Path.DirectorySeparatorChar;
         var pattern = new System.Text.RegularExpressions.Regex("SHA-?1|MD5", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         var hits = Directory.EnumerateFiles(Path.Combine(root.FullName, "src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{separator}obj{separator}", StringComparison.Ordinal) && !f.Contains($"{separator}bin{separator}", StringComparison.Ordinal))
-            .Where(f => !string.Equals(Path.GetFullPath(f), allowed, StringComparison.Ordinal))
+            .Where(f => !string.Equals(Path.GetFullPath(f), allowed, StringComparison.Ordinal) && !string.Equals(Path.GetFullPath(f), allowedUuid5, StringComparison.Ordinal))
             .Where(f => pattern.IsMatch(File.ReadAllText(f)))
             .ToList();
 
