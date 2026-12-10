@@ -565,7 +565,7 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 **削除**：`POST /api/billing-submissions/{submissionId}/deletions`。本文 `{patientId, encounterId, idempotencyKey}`。権限 `billing.operate`。
 
 - 確かめの順は BL-4 メモ 6.2 と同じ（送信の行を読んで本文の患者・受付と照らす → 受付のロック → 二重送信の確かめ → 状態）。
-- 受けるのは、`submissionId` が中途データの送信で、その受付の中途データの最大の `generation` であり、状態が `accepted`・`accepted_with_warning`・`partial`（レセコンに ZERO の中途データがある）のときだけ。`unknown` は 409 `inquiry-required`（先に照会）、`conflict`・`rejected` 系・`not_delivered`・`not_found` は 409 `nothing-to-delete`。受付に ZERO の処方（いまの版）が1つもなく、病名（その受付で確定した版。BL-4b、#467 で足した）もなければ 409 `no-prescriptions-to-resend`（符号は今のまま。削除の後に送り直せず、レセコンの中途データだけが消えるため。レセコンで直接直して「レセコンで直した」を記録する。tenant-export.md 14.2、#433）。同じ `generation` の削除の送信がすでにあれば、同じ鍵なら今の状態、違えば 409 `already-deleting`。
+- 受けるのは、`submissionId` が中途データの送信で、その受付の中途データの最大の `generation` であり、状態が `accepted`・`accepted_with_warning`・`partial`（レセコンに ZERO の中途データがある）のときだけ。`unknown` は 409 `inquiry-required`（先に照会）、`conflict`・`rejected` 系・`not_delivered`・`not_found` は 409 `nothing-to-delete`。受付に ZERO の処方（いまの版）が1つもなく、病名（その受付で確定した版。BL-4b、#467 で足した）もなければ 409 `no-prescriptions-to-resend`（符号は今のまま。削除の後に送り直せず、レセコンの中途データだけが消えるため。レセコンで直接直して「レセコンで直した」を記録する。tenant-export.md 14.2、#433）。同じ `generation` の削除の送信がすでにあれば、同じ鍵なら今の状態、違えば 409 `already-deleting`。（#540 で変更：処方をすべて取消した受付は、送った処方の明細の版がすべて取消した処方の版なら削除を受け、削除の後は「送り直すものなし」になる。`no-prescriptions-to-resend` は処方の見えない取り込み先などに絞られる。`prescriptions.md` 15.8 を正とする。）
 - 受付が取消なら 409 `encounter-cancelled`。持ち主は送信の行の `owner`（どちらの持ち主でも、ZERO が送った中途データは ZERO が消す。12.6 と同じ「作った側が消す」）。
 - トランザクション1で削除の送信（`kind = 'medical_data_deletion'`）と試行1を足し、監査 `billing_link.medical_data_deletion_requested` を積む。トランザクションの外で `DeleteMedicalDataAsync`（相手の中途データの識別子 `external_data_ref`。結果の行から）。トランザクション2は billing-link.md 6.0 のとおり。
 
@@ -601,7 +601,7 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 
 | `kind` | 受ける条件（受付のロックの後に確かめる） | 意味 |
 | --- | --- | --- |
-| `fixed_at_receipt` | `submissionId` が受付の今の記録の基準 R（12.3 の2。中途データの最大の `generation`、なければ来院の送信）で、受付に 12.3 の印が出ているか、R の削除が `rejected`。R でなければ 409 `not-latest-submission`。R の削除が `deleted`（削除の後・新しい世代の前）なら 409 `resend-required`（12.13 の1） | レセコンの画面で訂正した。受付の印を、この記録の時点の中身まで消す |
+| `fixed_at_receipt` | `submissionId` が受付の今の記録の基準 R（12.3 の2。中途データの最大の `generation`、なければ来院の送信）で、受付に 12.3 の印が出ているか、R の削除が `rejected`。R でなければ 409 `not-latest-submission`。R の削除が `deleted`（削除の後・新しい世代の前）なら 409 `resend-required`（12.13 の1。#540 で変更：送り直すものがない（`resendRequired = false`）ときは受ける。`prescriptions.md` 15.8 の5） | レセコンの画面で訂正した。受付の印を、この記録の時点の中身まで消す |
 | `receipt_visit_cancelled_at_receipt` | 受付が取消で、`receipt_system` の結び付けがある（12.6）。`submissionId` は NULL | レセコンの側で受付を取り消した |
 
 表 `billing_link.manual_resolution`（確定版・保存期間あり。追記だけ。`zero_app` は SELECT・INSERT）：`id`、`seq`（`bigint GENERATED ALWAYS AS IDENTITY`。同じ R の記録の順を決める。上の最後の項）、`tenant_id`、`encounter_id`、`patient_id`、`kind`（CHECK）、`submission_id`（`fixed_at_receipt` では非NULL。`FOREIGN KEY (tenant_id, submission_id, encounter_id) REFERENCES billing_link.submission (tenant_id, id, encounter_id)`。`CHECK ((kind = 'fixed_at_receipt') = (submission_id IS NOT NULL))`）、`visit_link_id`（`receipt_visit_cancelled_at_receipt` では非NULL。`visit_link` への受付つきの外部キー。同じ形の CHECK）、写し `record_change_count`・`prescription_versions uuid[]`・`disease_versions uuid[]`（`fixed_at_receipt` では前の2つを非NULL、病名は BL-4b の後に非NULL。12.3 の3 で比べる）、`note`（NULL 可。200文字まで、制御文字なし。患者の情報を書かない旨を画面に出す。ログに出さない）、`resolved_at`（DB の `now()`）・`resolved_by`。監査 `billing_link.manual_resolution_recorded`（受付・患者・種類）。

@@ -78,6 +78,8 @@
 | D. 記録の確定は止めず、下書きの処方があることを応答で知らせるだけ | 知らせを見落とすと、処方が下書きのまま会計連携・処方箋に進む | 採らない |
 | E. A と同じだが、記録の確定の後も処方の作成を許し、確定していない下書きを受付の状態とは別の印として受付一覧・BillingLink に出し、送信を止める | 確定の後に処方を足せる。しかし印を受付一覧・医事職員の画面・BillingLink（BL-4 はまだない）のすべてで見る口が要り、どれか1つの見落としで漏れる。「診察終了」の意味も「記録は確定、処方は分からない」に弱まる | 採らない（確定の後に処方を足す必要が架空の流れで繰り返し出たら、REQ-405 か受付の状態を戻す操作と一緒に見直す。13節の7） |
 
+（#540 で変更：この不変条件の「処方の下書き」は、新しい処方（版1）の下書きを指す。訂正の下書き（版2以降）は `examination_finished` 以降でも作れ、記録の確定を止めない。15.3 の3、ADR-0041。）
+
 A の結果、受付の状態は次のとおり動く（6.5 で試験に書く）：
 
 | 起きたこと | 受付の状態 |
@@ -645,7 +647,7 @@ API（受入条件ごと）：
 
 | 後のもの | 受け方 |
 | --- | --- |
-| 訂正・取消（REQ-405） | 版の `supersedes_version_id`・`correction_reason`（記録と同じ CHECK）、取消は追記だけの表を足す。写す側との競合は 6.4 の2と同じ鍵の勧告ロック（行のロックは使わず、処方と版の表に UPDATE を与えない） |
+| 訂正・取消（REQ-405） | 版の `supersedes_version_id`・`correction_reason`（記録と同じ CHECK）、取消は追記だけの表を足す。写す側との競合は 6.4 の2と同じ鍵の勧告ロック（行のロックは使わず、処方と版の表に UPDATE を与えない）。→ #540 で 15節に決めた |
 | 処方箋（REQ-511） | 確定した版の中身と `DoseRules` の併記をそのまま使う。全量（外用・注射の本数）の項目は 13節の2 |
 | 会計連携（BL-4） | `IEncounterPrescriptionFacts` で確定した版を読む。量は 4.3 の型で渡す |
 | 代行入力（REQ-307） | 版に `instructing_physician` を足し、`CHECK (finalized_by = author)` を置き換える（記録と同じ） |
@@ -674,10 +676,10 @@ API（受入条件ごと）：
 レビュー（#438）の推奨の申し送り（関連する次の変更で扱う）：
 
 8. 同じ受付の他の処方（確定したもの・自分の下書き）を確定前の確認に並べて見せる（重複の判定はしない。F-13 にしない）：`prescriptions-ui.md` 5節（「この受付の他の処方」）と P-2。
-9. REQ-405 を、BL-4 の送信と架空の通しで写す操作を当たり前に使い始める前に置く（別の患者に確定した処方が写す元に出続けるため）：REQ-405 のチケットの順で。
-10. 受付の取消を止める「処方がある」（`IEncounterRecordPresence`）に、破棄しただけの処方を数えるかを1行決め、試験に入れる：P-4。
+9. REQ-405 を、BL-4 の送信と架空の通しで写す操作を当たり前に使い始める前に置く（別の患者に確定した処方が写す元に出続けるため）：REQ-405 のチケットの順で。→ #540 で 15節に決めた（取消した処方を `CurrentFinalizedVersions` から外す）。
+10. 受付の取消を止める「処方がある」（`IEncounterRecordPresence`）に、破棄しただけの処方を数えるかを1行決め、試験に入れる：P-4。→ #540 で 15.4 に決めた（破棄だけの処方・取消した処方は数えない）。
 11. `IEncounterRecordPresence` の両方の登録の確かめを、Reception ではなく宿主（`Zero.Api`）か各モジュールの側に置く（Reception が右のモジュールの名前を知らないように）：P-4。
-12. `prescription_draft` の `finalized_version_id`・`discarded_at`・`discarded_by` を、NULL から値へ一度だけ入れられるトリガーにする（記録の `record_draft.finalized_version_id` の既存の問題と一緒に）：P-2。
+12. `prescription_draft` の `finalized_version_id`・`discarded_at`・`discarded_by` を、NULL から値へ一度だけ入れられるトリガーにする（記録の `record_draft.finalized_version_id` の既存の問題と一緒に）：P-2。→ #540 で 15.5 のトリガーに入れた。
 13. 変換の先の単位がその薬の `drug_unit` にないときの扱い（`NotConvertible` の `no-target-unit` にするか、含量の単位の桁を `drug` に持つか）：P-1 の `DoseRules` の単体試験で。
 14. 散剤で両方の基準を同じ単位（`g`）で書く薬を足すときの `drug_unit` の主キー（単位の符号を分けるか、主キーに基準を入れるか）：13節の2と一緒に、散剤をマスタに足すとき。
 15. 読みの権限（`order.confirm.view` が医師だけ）を、看護師・医事職員が処方を見る場面に合わせて見直す：P-5・REQ-511。
@@ -697,3 +699,388 @@ API（受入条件ごと）：
 ## 14. 画面と操作の流れ
 
 `docs/specs/prescriptions-ui.md` に書いた（診察画面の中の「処方」の面、写す元の選び方、量と基準の見せ方、確定の確かめ、記録の確定との関係の見せ方）。画面が要るのにこの設計メモで受けていなかったものは、その 11節の「architect への問い」に並べ、4つとも 7〜7.4 で受けた（#442 の確かめ。問い4はサーバーを変えない決着）。
+
+## 15. 訂正・取消（REQ-405。#540 で決めた）
+
+- チケット：#540（M3-11、リスクA）。この節は実装の前の設計で、#540 を閉じない。元の文書は `docs/requirements/m3-m5-remaining-scope.md` の M3-11
+- ADR：ADR-0041（この節で決めた。訂正の下書きと「診察終了」の関係で ADR-0036 の決定3の不変条件の範囲を狭め、取消・破棄の持ち方と、処方をすべて取消した受付の中途データの削除を決めた）
+- 土台：`docs/specs/record-corrections.md`（#422、ADR-0037。記録の訂正・取消の形。この節はそれを処方に当て、違えるところだけ理由を書く）、`docs/specs/billing-link-m3.md` 12節（#431。送った後に変わった印・中途データの削除と送り直し・受付の取消）、`docs/specs/tenant-export.md` 15節（#447）、#488（削除の 409 の扱いの申し送り）
+- 画面と操作の流れは、画面設計担当（`ux-designer`）が `docs/specs/prescriptions-ui.md` に節を足して書く（U-4）。ここでは画面が使う API とデータの形だけを決める
+
+### 15.1 目的と利用場面
+
+| 誰が | いつ | 何をする | 守ること |
+| --- | --- | --- | --- |
+| 医師 | 確定した処方の誤り（量・日数・薬）に気づく。会計の前・会計連携に送った後・処方箋を印刷した後のどれもありうる | 理由を付けて訂正し、新しい版を確定する（REQ-405 の1） | 医師が見ている最新の版からだけ訂正が始まる。古い版は残り、版を辿れる。訂正の前の内容は書き換わらない |
+| 医師 | 別の患者（P1'）・別の受付に処方を確定してしまった（HZ-108・HZ-113 の後始末） | 理由と「取り違え」の区分を付けて取消す。正しい患者（P1）の処方は、P1 の受付で新しく作る | 取消した処方が、写す元の候補・前回の処方・会計連携・処方箋に「今の処方」として出なくなる（13節の9） |
+| 医師 | 処方が要らなくなった（重複して確定した、など） | 理由を付けて取消す | 同上 |
+| 医事職員 | 会計連携に送った後に、処方が訂正・取消された | 受付一覧の「送った後に変わった」の印を見て、中途データを削除して送り直す（billing-link-m3.md 12.4）。処方をすべて取消した受付では、削除だけをして閉じる（15.8） | 送った中身と今の中身の違いを見落とさない（HZ-111）。処方をすべてやめた受付でも、レセコンの中途データを消す道が止まらない（#488） |
+| 医事職員 | 処方箋を印刷した後に、処方が訂正・取消された（M3-12 で印刷を足した後） | 受付一覧の印を見て、古い処方箋を回収・再発行し、持ち帰った後なら薬局へ連絡する（REQ-405 の2・4。連絡はソフトの外） | 印刷した版が今の版でないことを、受付一覧で知らせる口を用意する（15.9） |
+
+危ないこと：
+
+- 訂正の前の内容：医師の見ていない版（別のタブで既に訂正された版）から訂正を始める、訂正の下書きを別の患者の画面で書く、訂正済みの古い版を今の処方として読む。
+- 会計連携：訂正・取消がレセコンに届かない（HZ-111）。処方をすべて取消した受付で、レセコンにやめた薬の中途データが残り、ZERO の受付も取り消せない（#488）。
+- 取り違え：取消を「正しい患者に出し直した」と思い込む（記録の HZ-118 と同じ形）。取消した P1' の処方が P1' の次の受診で写される。
+- 処方箋：訂正・取消の前の内容の処方箋が薬局に渡る（REQ-405 の2・4。M3-12 で閉じる）。
+
+### 15.2 関連する要求と、満たす場所
+
+| 要求 | 満たす場所 |
+| --- | --- |
+| REQ-405 の1（理由が要る、アプリとDB、古い版が残る） | 15.5 の版の CHECK・取消の表の CHECK、15.6 の手順、15.7 の版の一覧 |
+| REQ-405 の2（処方箋の印刷の後の知らせ） | 15.9（口と項目をこのチケットで置き、印刷の事実は M3-12 が入れる） |
+| REQ-405 の3（会計連携を送った後の印と、取消・送り直しが要ることの示し） | 15.8（billing-link-m3.md 12.3・12.4 の形がそのまま働くことと、#488 の変更） |
+| REQ-405 の4（持ち帰った後の薬局への連絡） | 15.9 の2（M3-12 で交付の記録を足すときに、同じ知らせに含める） |
+| REQ-403 の6（訂正済み・取消を写さない） | 15.5 の `CurrentFinalizedVersions` に取消を足す。6.4 の手順2（勧告ロックの下の確かめ）はそのまま |
+| REQ-302 の5、#448 の引き継ぎ（時系列で訂正済み・取消が正しく出る） | 15.7 の時系列 |
+| REQ-323 の5（記録の取消で、残る処方を知らせて取消へ進める） | 15.7 の受付の処方の一覧と取消の応答（画面は ux-designer） |
+| REQ-505 の1〜4 | 15.8 |
+| #447（書き出し・取り込み） | 15.10 |
+| 共通の【患者の照合】（m3-m5-remaining-scope.md 3節） | 15.6.0 |
+
+### 15.3 比べた案と選んだもの
+
+**1. 取消の持ち方**
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 追記だけの表 `orders.prescription_cancellation`（処方ごとに1行。`zero_app` は SELECT・INSERT） | 誰が・いつ・なぜ取消したかを、確定した版と同じ守り（表の権限）で残せる。記録の `record_voiding`（ADR-0037 の決定1）と同じ形 | 採る |
+| B. 版の表に状態の列を足す | 版の表に UPDATE が要る（ADR-0024 が避けたもの。4.2 の「ロックのために UPDATE を与えない」とも食い違う） | 採らない |
+| C. 取消を「中身が空の新しい版」で表す | 版の CHECK（揃った中身だけ。5.3）を崩し、「今の確定版」が空の処方として残る。BL-4 の明細の不変条件（今の確定版をすべて明細にする）にも例外が要る | 採らない |
+
+**2. 訂正の下書きのやり直しと、下書きの破棄の持ち方**（record-corrections.md 10節の6、ADR-0037 の「処方の破棄の持ち方は訂正の設計で決める」）
+
+今の下書きの主キーは `(tenant_id, prescription_id, version_number)` なので、訂正の下書き（版2）を破棄すると、同じ版の訂正をもう一度始められない（record-corrections.md 3.3 と同じ問題）。
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 破棄は今の列（`discarded_at`・`discarded_by`）のまま。下書きに試みの番号 `attempt_number` を足して主キーに入れ、「処方ごとに生きている下書きは1つ」を**部分の一意の索引**で守る。破棄・確定の列は NULL から値へ一度だけ入れられる、を所有者のトリガーで守る（13節の12 をここで閉じる） | 処方の破棄には理由の要求がない（REQ-404・405 のどちらも求めない）。守りたいこと（生きている下書きは1つ、破棄・確定は戻らない、破棄した職員・時刻が書き換わらない）は、索引とトリガーで DB が守れる。今の版1の破棄の API・画面・書き出しの形を変えずに済む | 採る |
+| B. 記録と同じく、破棄を追記だけの表に移す（ADR-0024 の「破棄は行を足す」、ADR-0037 の決定2） | 2つのモジュールの形がそろう。ただし今の列を表に移す移行と、書き出しの形・取り込みの確かめの作り直しが要る。記録で B を採った理由（理由つきの破棄の記録を、書き換えられる表に置かない）は、理由を持たない処方の破棄には当たらない | 採らない（処方の破棄に理由が要ると決めたときに見直す。ADR-0041） |
+| C. 破棄した下書きの行を使い回す | 破棄の記録と食い違う | 採らない |
+
+**3. 訂正の下書きと「診察終了」の関係**（ADR-0036 の決定3。3.3）
+
+3.3 の不変条件は「`examination_finished`・`awaiting_billing` の受付に処方の下書きはない」。訂正は確定した後に行うので、多くは記録の確定の後（`examination_finished` 以降）に起きる。
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 不変条件の対象を「新しい処方（版1）の下書き」に狭める。訂正の下書き（版2以降）は、取消でない受付ならどの状態でも作れ、記録の確定を止めない（`IEncounterOpenOrderDrafts` は版1の下書きだけを数える）。受付一覧に「処方の訂正中」の印を出す | 3.3 が防いだ害（H1）は「処方が下書きのまま会計連携・処方箋から漏れる」こと。訂正の下書きの間も、元の確定版は今の確定版のままで、送信・処方箋の対象から外れないので、漏れは起きない。訂正を確定すれば、送った後なら変わった印（billing-link-m3.md 12.3）、印刷の後なら再発行の知らせ（15.9）で届く | 採る（ADR-0041） |
+| B. 訂正も `examination_finished` 以降では作らせない | 記録の確定の後に誤りに気づく場面（REQ-405 の「会計の前・処方箋を渡す前・渡した後」）のすべてで訂正できない | 採らない |
+| C. 訂正の下書きも記録の確定（記録の訂正の確定を含む）を止める | 記録の訂正の確定が、無関係の処方の訂正の途中で止まる。確定済みの処方なので漏れの害がなく、止める理由がない | 採らない |
+
+**4. 取り違えた処方の、正しい患者への書き直し**
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 書き直しの写しを作らない。P1' の処方を取消し、P1 の受付で新しく作る（P1 自身の前回の処方から写してよい） | 写す元は同じ患者の確定した版だけ（5.3 の `copied_from_version_id` の複合の外部キー。HZ-113 の主な守り。CASE-01-S1）を例外なく保てる。処方はマスタから選ぶ数行の構造化した中身で、記録の文章と違い手で入れ直す手間が小さい | 採る |
+| B. 記録の書き直し（record-corrections.md 3.4）と同じく、取消した処方から別の患者へ写す | 写す元の患者の一致に例外を作り、その例外の条件（自分が取消した、取り違えの区分、同じ診療日、1つの取消から1つ）をすべて DB で守る仕組みが要る。例外の道が、別の患者の処方を写す（HZ-113）の入口になる | 採らない |
+
+取消の応答と画面は、区分が「取り違え」のとき「正しい患者の処方はまだ出ていません」を示す（記録の HZ-118 の形。画面は ux-designer）。
+
+**5. 処方をすべて取消した受付の中途データの削除**（#488）
+
+今の削除（billing-link-m3.md 12.4）は「ZERO に今の処方・病名が1つもなければ 409 `no-prescriptions-to-resend`」。この止め方は、処方の見えない取り込み先（版6以前の書き出しから取り込んだ医療機関）で、削除の後に送り直せずレセコンの中途データだけが消えるのを防ぐためのもの（#433、tenant-export.md 14.2 の (b)）。REQ-405 の後は、処方をすべて取消した受付も同じ 409 に当たり、(1) レセコンにやめた薬の中途データが残り、(2) 受付の取消（12.6）が `MedicalDataLive` で止まり、(3) 「レセコンで直した」の記録（12.5）でも `MedicalDataLive` は外れない（12.5 の2つ目の点）。取り違えた受付（HZ-108）の後始末が、どの道でも閉じない。
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 「処方が見えない」と「処方をすべて取消した」を分ける。今の処方・病名がなくても、削除する世代の送った処方の明細の版がすべて、Orders が「取消した処方の版」と答える版なら、削除を許す。削除の後は「送り直すものなし」として閉じる（送り直しを求めない） | 取消は ZERO に行として残るので、Orders は「その版の処方を知っていて、取消した」と答えられる。見えない取り込み先では明細の版が Orders に見えないので、今の 409 の守りが残る | 採る（ADR-0041） |
+| B. 今のまま 409 | 上の (1)〜(3) が閉じない | 採らない |
+| C. 今の処方・病名が0なら、いつでも削除を許す | 処方の見えない取り込み先で、送り直せない削除を許す（#433 の守りを崩す） | 採らない |
+
+**6. 処方箋の印刷の後の知らせの置き場所**（REQ-405 の2。M3-12 で使う）
+
+印刷（M3-12）も Orders に置く（m3-m5-remaining-scope.md の M3-12 の「触るモジュール」）。印刷した版と今の確定版の比べは Orders の中で閉じ、受付一覧へは、Reception が定め Orders が実装する読みの口（記録の `IEncounterRecordStateSource` と同じ形。ADR-0023 の決定3：印は持たずに照会で決める）で渡す。訂正・取消の手順から Reception へ書き込む連動は足さない。
+
+### 15.4 モジュールと責任
+
+| モジュール | このチケットで受け持つこと |
+| --- | --- |
+| Orders | 訂正の下書きの作成・保存・確定、取消、下書きの破棄の対象の指定、版の一覧。`CurrentFinalizedVersions` に取消を足す。下の口の実装の変更 |
+| BillingLink | 削除の確かめ（15.8 の3）、削除の後の「送り直すものなし」の状態（15.8 の4）、「レセコンで直した」の確かめ（15.8 の5）。Orders の表は読まず、`IEncounterPrescriptionFacts` だけを使う（ADR-0002） |
+| Reception | 新しい読みの口 `IEncounterOrderStateSource` を定め、受付一覧の行に項目を足す（15.7） |
+| Records | 時系列の要求の型 `PatientTimelineQuery` に `IncludeVoided` を足し、Orders の口に渡す（15.7）。記録の確定は今のまま `IEncounterOpenOrderDrafts` を呼ぶ（数え方は Orders の実装が変える） |
+| 画面 | ux-designer が `prescriptions-ui.md` に節を足す |
+
+口の変更（左が口を定め、右が実装する。ADR-0023 の決定4）：
+
+| 口 | 定める | 実装する | 変えること | 登録がないとき |
+| --- | --- | --- | --- | --- |
+| `IEncounterPrescriptionFacts` | Orders | Orders | `CurrentVersions` から取消した処方の版を除く（`CurrentFinalizedVersions` を使うので自動）。`CancelledVersions`（その受付の、取消した処方のすべての確定版の ID）と `LastCancelledAt` を足す | ― |
+| `IEncounterPrescriptionContents` | Orders | Orders | 取消を除く（同上） | ― |
+| `IEncounterOpenOrderDrafts` | Records | Orders | 版1の、確定も破棄もしていない下書きだけを数える（15.3 の3） | 起動を止める（今のまま） |
+| `IEncounterRecordPresence` | Reception | Orders | 「生きている処方」＝確定も破棄もしていない版1の下書きがある、または確定した版があり取消していない処方。破棄だけの処方・取消した処方は数えない（13節の10 をここで閉じる。record-corrections.md 10節の3 の勧めのとおり） | 起動を止める（今のまま） |
+| `IEncounterOrderStateSource`（新） | Reception | Orders | 受付の集まりについて `EncounterOrderState(HasLivePrescription, HasCancelledPrescription, HasOpenCorrectionDraft, SlipReissueRequired)` を返す。処方のない受付は結果に含めなくてよい | 起動を止める（印が出ないまま、受付の取消・送信の 409 の理由が分からなくなるため。`IEncounterRecordStateSource` と同じ） |
+| `IPatientTimelineSource` | Records | Orders | 要求の `IncludeVoided` が真のときだけ取消した処方を返し、行に `cancellation` を付ける（15.7） | 今のまま |
+
+### 15.5 データモデル
+
+共通の決まりは 5節の冒頭と 5.3 の冒頭（複合の外部キーの列は非NULL）のとおり。既存の表の変更は所有者の移行ファイルで行い、既存の行（架空のデータ）は新しい列の既定値で新しい CHECK を満たす（版の表の行の中身は書き換えない）。
+
+`orders.prescription`（変更）
+
+- `UNIQUE (tenant_id, id, patient_id, author)` を足す（取消・下書き・版の書き手の外部キーの参照先）。
+
+`orders.prescription_draft`（変更）
+
+| 列・制約 | 内容 |
+| --- | --- |
+| `attempt_number` | `smallint`、非NULL、既定 1、`CHECK (attempt_number >= 1)`、`CHECK (version_number > 1 OR attempt_number = 1)`（版1の下書きはやり直さない。破棄したら新しい処方を作る） |
+| 主キー | `(tenant_id, prescription_id, version_number, attempt_number)` に変える |
+| `base_version_id`・`base_version_number` | `uuid`・`integer`。`CHECK ((version_number = 1) = (base_version_id IS NULL))`、`CHECK ((base_version_id IS NULL) = (base_version_number IS NULL))`、`CHECK (base_version_number IS NULL OR base_version_number = version_number - 1)`、`FOREIGN KEY (tenant_id, base_version_id, prescription_id, base_version_number) REFERENCES orders.prescription_version (tenant_id, id, prescription_id, version_number)`（**訂正の下書きは、同じ処方の一つ前の版から作る**） |
+| `correction_reason` | `text`。`CHECK (version_number > 1 OR correction_reason IS NULL)`、`CHECK (correction_reason IS NULL OR char_length(correction_reason) <= 500)`。下書きでは空を許す（書きかけ）。空で確定できないのは版の CHECK とアプリ |
+| `create_request_id` | `uuid`。`CHECK ((version_number = 1) = (create_request_id IS NULL))`、`UNIQUE (tenant_id, author, create_request_id)`（訂正の下書きの作成の冪等キー。版1は今までどおり `prescription.create_request_id`） |
+| 生きている下書きの一意 | `CREATE UNIQUE INDEX … ON orders.prescription_draft (tenant_id, prescription_id) WHERE finalized_version_id IS NULL AND discarded_at IS NULL`（**処方ごとに生きている下書きは1つ**。同時に2つのタブで訂正を始めても2つ目は一意の違反） |
+| 1つの版に破棄していない下書きは1つ | `CREATE UNIQUE INDEX … ON orders.prescription_draft (tenant_id, prescription_id, version_number) WHERE discarded_at IS NULL`（確定した下書きと生きている下書きが同じ版の番号に並ばない） |
+| 処方への外部キー | `FOREIGN KEY (tenant_id, prescription_id, patient_id, author) REFERENCES orders.prescription (tenant_id, id, patient_id, author)` に置き換える（**下書きの書き手は処方の書き手だけ**。訂正の下書きも同じ。今の版1の下書きは書き手が処方の書き手なので満たす） |
+| `finalized_version_id` の外部キー | `FOREIGN KEY (tenant_id, finalized_version_id, prescription_id, version_number) REFERENCES orders.prescription_version (tenant_id, id, prescription_id, version_number)` に置き換える（確定した下書きとその版の番号がずれない。記録の PR #441 の推奨5 と同じ） |
+
+`orders.prescription_version`（変更）
+
+| 変更 | 内容 |
+| --- | --- |
+| `supersedes_version_number`（新しい列、`integer`） | `CHECK ((supersedes_version_id IS NULL) = (supersedes_version_number IS NULL))`、`CHECK (supersedes_version_number IS NULL OR supersedes_version_number = version_number - 1)`。前の版の外部キーを `(tenant_id, supersedes_version_id, prescription_id, supersedes_version_number) REFERENCES orders.prescription_version (tenant_id, id, prescription_id, version_number)` に置き換える（**一つ前の版だけを置き換えられる**） |
+| `UNIQUE (tenant_id, id, prescription_id, version_number)` | 上と、下書きの `base_version_id`・`finalized_version_id`、取消の `cancelled_version_id` の外部キーの参照先 |
+| 処方への外部キー | `FOREIGN KEY (tenant_id, prescription_id, patient_id, author) REFERENCES orders.prescription (tenant_id, id, patient_id, author)` に置き換える（**版の書き手は処方の書き手だけ**。`CHECK (finalized_by = author)` と合わせて、訂正を確定できるのも書き手だけ） |
+| 訂正の理由の CHECK の置き換え | record-corrections.md 5.2 の `ck_record_version_correction_reason` と同じ式（全角の空白を含む空白だけを拒み、上限は除く前の長さで500文字） |
+
+- 版の行の `supersedes_version_id`・`supersedes_version_number`・`correction_reason` は、確定した下書きの `base_version_id`・`base_version_number`・`correction_reason` を写す。
+
+`orders.prescription_cancellation`（新しい。取消。処方ごとに1行、追記だけ。REQ-405 の1）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`prescription_id` | `uuid` | 主キー（処方の取消は一度だけ） |
+| `patient_id`・`author` | `uuid` | 非NULL。`FOREIGN KEY (tenant_id, prescription_id, patient_id, author) REFERENCES orders.prescription (tenant_id, id, patient_id, author)` |
+| `cancelled_version_id`・`cancelled_version_number` | `uuid`・`integer` | 非NULL。`FOREIGN KEY (tenant_id, cancelled_version_id, prescription_id, cancelled_version_number) REFERENCES orders.prescription_version (tenant_id, id, prescription_id, version_number)`（取消したときの最新の版。医師が見て取消した版） |
+| `cause` | `text` | 非NULL、`CHECK (cause IN ('mixup','other'))`（`mixup`＝別の患者・別の受付に確定した。画面の知らせと危険事象の数えに使う。15.3 の4） |
+| `reason` | `text` | 非NULL、記録の取消の理由と同じ CHECK（全角の空白を含む空白だけを拒む、500文字以下） |
+| `cancelled_by` | `uuid` | 非NULL、`CHECK (cancelled_by = author)`（書き手だけ。15.14 の1） |
+| `cancelled_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `cancel_request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, cancelled_by, cancel_request_id)` |
+
+- 表の性格は「確定版・保存期間あり」。`zero_app` は SELECT・INSERT。医療機関で分ける表（`IsolatedTables`）に足し、行単位のセキュリティ（`tenant_isolation`、FORCE）を置く。性格 `finalized` の表が増えるので、関門のファイル（`DatabasePrivilegeRules.cs`）の変更と `gate-change-approved` が要る。起動時の確かめ（`DatabaseRoleGuard` の7）の追記だけの表の一覧（Orders の一覧）にも足す。
+
+**今の確定版**（5.3 の `CurrentFinalizedVersions`）：`supersedes_version_id` で指されていない版で、**その処方に `prescription_cancellation` の行がない**もの。今の `PrescriptionStore.CurrentVersionCondition` に `NOT EXISTS (SELECT 1 FROM orders.prescription_cancellation c WHERE c.tenant_id = v.tenant_id AND c.prescription_id = v.prescription_id)` を足す。写す元の候補・一覧・時系列・BL-4・`IEncounterPrescriptionFacts` のすべてがこの1つの照会を通る（別に書かない）。
+
+**所有者のトリガー**（DB での最後の守り。record-corrections.md 5.4 と同じ考え）：関数は `orders` スキーマに所有者が置き（`SECURITY INVOKER`）、`zero_app` に EXECUTE を与えない。SQLSTATE は Orders の次の空き（今の使われ方は `ZR001`〜`ZR003`。実装で `ZR004` を使う）。読む前に、6.4 の2と**同じ鍵**の処方ごとの勧告ロックを取る。鍵の式は所有者の関数 `orders.prescription_lock_key(tenant_id, prescription_id)`（`IMMUTABLE`）にまとめ、アプリ（今の `LockPrescriptionAdvisoryAsync`）も同じ関数を呼ぶ形に変える（式が2か所で食い違うと、トリガーとアプリが別の鍵を取って守りが外れるため。同じ値になることを試験で確かめる）。
+
+| 対象 | いつ | ロック | 拒むもの |
+| --- | --- | --- | --- |
+| `prescription_version` | BEFORE INSERT | その処方 | その処方に取消の行がある（取消の後に訂正が確定しない） |
+| `prescription_draft` | BEFORE INSERT | その処方 | その処方に取消の行がある（取消の後に訂正の下書きができない） |
+| `prescription_cancellation` | BEFORE INSERT | その処方 | (1) `cancelled_version_number` がその処方の版の番号の最大でない。(2) 確定も破棄もしていない下書きがある（訂正の途中の下書きを残したまま取消さない） |
+| `prescription_draft` | BEFORE UPDATE | ― | (1) 同一性の列（`prescription_id`・`version_number`・`attempt_number`・`patient_id`・`author`・`base_version_*`・`create_request_id`）を変える。(2) `finalized_version_id`・`discarded_at`・`discarded_by` の、NULL でない値を変える（一度だけ。13節の12）。(3) 破棄・確定した下書きの中身（`content_id`・`revision`・`correction_reason`）を変える |
+
+- 写す（6.4）は、写す元の処方の勧告ロックの下で「今の確定版か」を確かめる（今のまま）。取消・訂正の確定も同じ鍵を取るので、「選んでから写すまでに取消された」は 409 `copy-source-not-current` になる。写す元の確かめを DB のトリガーにはしない（書き出しの取り込みでは、写した後に訂正された元の版を指す処方が正しく入るため。写した時点では今の確定版だった）。
+
+### 15.6 手順
+
+すべて1つの作業の単位のトランザクション。ロックの順は「処方の受付の行（`LockAsync`）→ 処方の勧告ロック → 自分の行（下書きの `FOR UPDATE`）→ 監査」（6.4 の2 と同じ。visit-flow.md 6.0 の「自分の行」の前に勧告ロックを入れる）。アプリはトリガーに任せず、同じ勧告ロックを先に取って確かめる（409 の理由を正しく返すため）。
+
+#### 15.6.0 照合（すべての操作に共通。共通の【患者の照合】）
+
+- 処方をパスに持つ操作（訂正の作成・保存・確定・取消・破棄）は、本文の `patientId`・`encounterId` を処方の行の患者・受付と照らし、違えば 409 `prescription-context-mismatch`。何も書かない。拒否の記録を残す（6.1 と同じ。取り違えの未遂として 8節の扱い）。
+- 訂正の作成と取消は、本文の `baseVersionId`・`versionId`（医師が画面で見ている版）を処方の最新の確定版と照らし、違えば 409 `version-not-latest`（最新の版の ID と番号だけを返す。中身は返さない）。版の ID の外部キー（15.5）が、別の処方・別の患者の版を指す行を拒む（2つ目の守り）。
+- 版の一覧（15.7）は、応答の先頭に処方の `patientId`・`encounterId` を置き、画面が開いている患者と照らす（7.3 と同じ）。
+
+#### 15.6.1 訂正の下書きを作る（REQ-405 の1）
+
+`POST /api/prescriptions/{prescriptionId}/corrections`（本文：`requestId`、`patientId`、`encounterId`、`baseVersionId`）
+
+1. 処方を読む（見えなければ 404）。15.6.0 の照合。
+2. `LockAsync(処方の受付)`。取消の受付なら 409 `encounter-cancelled`。`examination_finished`・`awaiting_billing` でも作れる（15.3 の3）。
+3. 同じ職員の同じ `requestId` の訂正の下書きがあれば：同じ処方・同じ `baseVersionId` なら 200 で同じものを返す。違えば 409 `request-id-reused`。
+4. 処方の書き手が今の職員でなければ 403 `not-prescription-author`（拒否の記録。中身を返さない）。
+5. 処方の勧告ロックを取る。取消した処方なら 409 `prescription-cancelled`。
+6. 最新の下書きを `FOR UPDATE` で読む。確定も破棄もしていない下書きがあれば 409 `open-draft-exists`（その版の番号と書き手だけを返す）。確定した版がなければ 409 `prescription-not-finalized`（版1の下書きは破棄か確定をする）。
+7. `baseVersionId` が最新の確定版でなければ 409 `version-not-latest`。
+8. 新しい中身を作る：元の版の中身の行を、**6.4 の手順3と同じ関数**で写す（薬・単位・用法が今の版に同じ内容であれば今の版を指し、違えば元の版を指したまま `availability` の印が付き、確定は 6.3 の手順5で止まる）。`dispensing` は元のまま。`complete` は 6.4 の手順4と同じ。
+9. 下書きを足す：`version_number = 最新 + 1`、`attempt_number` は同じ版の最後の試み + 1（なければ 1）、`base_version_*`、`correction_reason` は NULL、`author` は今の職員、`revision = 1`、`create_request_id`。
+10. 監査 `prescription.correction_started`。受付の状態は変えない。
+
+応答：201 `prescriptionId`、`versionNumber`、`attemptNumber`、`revision`。
+
+#### 15.6.2 訂正の保存と確定
+
+- 保存は今の `PUT /api/prescriptions/{prescriptionId}/draft`（6.7）に `correctionReason` を足す。対象は処方の生きている下書き（部分の一意の索引で1つ）。版1の下書きに `correctionReason` を送れば 400 `correction-reason-not-allowed`。理由も `revision` に含まれる中身になり、医師が見た理由で確定する。破棄・確定した下書きへの保存は今のまま 409。
+- 確定は今の `POST /api/prescriptions/{prescriptionId}/finalize`（6.3）をそのまま使い、次を足す：
+  - 手順2の後：処方の勧告ロックを取り、取消した処方なら 409 `prescription-cancelled`。
+  - 手順4：版2以降で、理由が空・空白だけ（全角の空白を含む。DB の CHECK と同じ除き方）・500文字超なら 400 `correction-reason-required`・`correction-reason-too-long`。
+  - 手順5（マスタの今の版）・手順6（補足の量の確認）は訂正でもそのまま当てる（訂正の版も、今のマスタで医師が確かめた中身にする）。
+  - 手順8：版の行の `supersedes_*`・`correction_reason` に下書きの値を写す。受付の状態は変えない。
+  - 応答に `printedSlipAffected`（15.9。M3-12 までは常に `false`）を足す。
+- 同時の訂正：生きている下書きは処方ごとに1つ（15.5 の索引）なので、2つ目のタブ・2人目の作成は 15.6.1 の手順6 で 409、すり抜けても索引の違反（409 `open-draft-exists` に直す）。同じ下書きを2つのタブで確定すると、後の方は `revision` か `draft-already-finalized` で 409。
+
+#### 15.6.3 取消（REQ-405 の1）
+
+`POST /api/prescriptions/{prescriptionId}/cancel`（本文：`requestId`、`patientId`、`encounterId`、`versionId`、`cause`（`mixup`・`other`）、`reason`）
+
+1. 処方を読む（404）。15.6.0 の照合。
+2. `LockAsync(処方の受付)`（取消と、受付の取消・記録の確定・会計連携の送信を、同じ行で1件ずつにする）。
+3. 取消の行があれば：同じ職員・同じ `requestId` なら 200 で同じ結果。違えば 409 `prescription-already-cancelled`。
+4. 書き手でなければ 403 `not-prescription-author`。
+5. 処方の勧告ロックを取る。確定した版がなければ 409 `prescription-not-finalized`（版1の下書きは破棄する）。確定も破棄もしていない下書き（訂正の途中）があれば 409 `open-draft-exists`（先に破棄する）。
+6. `versionId` が最新の確定版でなければ 409 `version-not-latest`。
+7. `cause` が値の外なら 400。理由が空・空白だけ・500文字超なら 400 `cancel-reason-required`・`cancel-reason-too-long`。
+8. 取消の行を足す。受付の状態は変えない（ADR-0037 の決定3と同じ考え。状態は後ろへ戻らない）。
+9. 監査 `prescription.cancelled`。
+
+応答：200 `prescriptionId`、`cancelledAt`、`encounterStatus`、`encounterPrescriptionsAllCancelled`（この受付に生きている処方がなくなったか。画面が「受付の取消を医事職員に頼む」か「正しい患者の処方を出す」かを示すため）、`printedSlipAffected`。
+
+#### 15.6.4 下書きの破棄（変更）
+
+今の `POST /api/prescriptions/{prescriptionId}/discard`（6.6）の本文に `versionNumber`・`attemptNumber`（必須）を足し、最新の下書きではなく本文で指した試みを対象にする（試み1の破棄を送り直しても、別のタブで始めた試み2を破棄しない。record-corrections.md 6.5 と同じ）。既に破棄していれば 200（今のまま）。訂正の下書きを破棄しても、元の確定版は今の確定版のまま。
+
+#### 15.6.5 写す・受付の取消・記録の確定との関係
+
+- 写す（6.4）：取消した処方の版は `CurrentFinalizedVersions` から外れるので、写す元の候補に出ず、写せば 409 `copy-source-not-current`。今の手順のまま。
+- 受付の取消：`IEncounterRecordPresence` の Orders の実装が取消した処方を数えなくなる（15.4）。記録をすべて取消し、処方をすべて取消した `examination_finished` の受付は、取り消せる（record-corrections.md 3.1 の A）。`awaiting_billing` は billing-link-m3.md 12.6 の口（中途データが残れば `MedicalDataLive`。削除は 15.8）。
+- 記録の確定：版1の下書きだけが止める（15.4）。
+
+### 15.7 API
+
+権限：書く操作は `order.confirm`、読む操作は `order.confirm.view`（今の行のまま。医師だけ）。患者の情報を返す読みは `IPatientAccessAudit.OpenAsync` を呼ぶ。本文の知らない項目は 400。書き込みの応答・409 は処方の中身を返さない。
+
+| API | 本文 | 応答 |
+| --- | --- | --- |
+| `POST /api/prescriptions/{prescriptionId}/corrections`（新） | `requestId`、`patientId`、`encounterId`、`baseVersionId` | 201：`prescriptionId`、`versionNumber`、`attemptNumber`、`revision`。15.6.1 |
+| `PUT /api/prescriptions/{prescriptionId}/draft`（変更） | 今の本文に `correctionReason`（版2以降だけ） | 今のまま。15.6.2 |
+| `POST /api/prescriptions/{prescriptionId}/finalize`（変更） | 今のまま | 今の応答に `printedSlipAffected` |
+| `POST /api/prescriptions/{prescriptionId}/cancel`（新） | `requestId`、`patientId`、`encounterId`、`versionId`、`cause`、`reason` | 200。15.6.3 |
+| `POST /api/prescriptions/{prescriptionId}/discard`（変更） | 今の本文に `versionNumber`・`attemptNumber` | 今のまま。15.6.4 |
+| `GET /api/prescriptions/{prescriptionId}/versions`（新） | ― | 先頭に `prescriptionId`・`patientId`・`encounterId`。`versions`：版ごとに `versionId`、`versionNumber`、`finalizedAt`、`finalizedBy`（`staffId`・`displayName`）、`correctionReason`、`dispensing`、`lines`（7.3 の確定した版の行と同じ形）、`acknowledgedNoteLines`。`cancellation`：`cancelledVersionNumber`、`cancelledAt`、`cancelledBy`、`cause`、`reason`（なければ `null`）。古い版を開く（REQ-405 の1「古い版は残る」） |
+
+受付の処方の一覧（7.3。変更）：
+
+- `finalized` の各件に `correctionInProgress`（この処方に訂正の下書きがあるか。書き手と版の番号だけ）を足す。`finalized` は今の確定版だけ（取消を含まない）。
+- 配列 `cancelled` を足す：この受付の取消した処方ごとに `prescriptionId`、`lastVersionNumber`、`cancellation`（`cancelledAt`・`cancelledBy`・`cause`・`reason`）、`lines`（取消した版の行）。画面は既定で行を畳み、見出しに取消と理由を出す（取消した別の患者の処方を、この患者の処方として読ませない。記録の HZ-121 の形。見せ方は ux-designer）。
+- `myDrafts` の訂正の下書きに `base`（`versionId`・`versionNumber`・`finalizedAt`・`lines`）と `correctionReason` を足す（元の版と見比べる。`copiedFrom` と同じ考え）。`otherDrafts` は訂正の下書きも書き手だけを返す（今のまま）。
+
+写す元の候補（7.4）：今のまま（今の確定版だけ。取消・訂正済みは出さない）。
+
+時系列（7.4 の後半、`IPatientTimelineSource`）：Records の `PatientTimelineQuery` に `IncludeVoided`（既定 `false`。記録の `includeVoided` と同じ値を渡す）を足す。`false` では取消した処方を返さない。`true` では、取消した処方を、取消した版で返し、行に `cancellation`（`cancelledAt`・`cause`・`reason`）を付ける。訂正済みは今のまま「今の確定版（`versionNumber ≥ 2`）」で出す（#448 の決め方のまま）。
+
+受付一覧（Reception。変更）：行に `prescriptionsAllCancelled`（`HasCancelledPrescription && !HasLivePrescription`、状態が `examination_finished`・`awaiting_billing`）、`prescriptionCorrectionInProgress`（`HasOpenCorrectionDraft`）、`prescriptionSlipReissueRequired`（`SlipReissueRequired`）を足す。`IEncounterOrderStateSource` は受付の集まりをまとめて読む（受付ごとに呼ばない）。文言・見た目は画面の節。
+
+### 15.8 会計連携（BillingLink の変更。REQ-405 の3、REQ-505、#488）
+
+1. **送った後に変わった印**：billing-link-m3.md 12.3 の処方の部分は「`IEncounterPrescriptionFacts.CurrentVersions` と送った明細の版の集まりの違い」で決まる。訂正（版が置き換わる）も取消（版が集まりから消える）も集まりを変えるので、BillingLink の判定は変えずに印が出る。`lastChangedAt` は `LastFinalizedAt`・`LastCancelledAt` と記録の時刻の大きい方（示すためだけ）。
+2. **同じ世代の送り直し**（12.4 の最後の点）：訂正・取消の後は 409 `source-changed-since-submission` になり、新しい世代の送り直しへ進む（今のまま）。新しい世代は今の確定版を読み直すので、取消した処方は送らない。
+3. **中途データの削除の確かめ**（12.4 の `no-prescriptions-to-resend` を置き換える。15.3 の5）：受付のロックの後、次の順で決める。
+   - ZERO に今の処方（`CurrentVersions`）か病名があれば、今のまま削除を受ける（削除の後に新しい世代で送り直す）。
+   - どちらもなく、削除する世代の送った処方の明細の版（`submission_drug_item.prescription_version_id`）が1つ以上あり、そのすべてが `IEncounterPrescriptionFacts.CancelledVersions` に入っていれば、削除を受ける（「送り直すものなし」の削除）。
+   - それ以外（明細の版が Orders に見えない＝処方の見えない取り込み先、病名だけを送った世代で病名がない、など）は、今のまま 409 `no-prescriptions-to-resend`（符号・文言は今のまま。#433 の守り）。
+   - 受付のロックの下で読むので、読んだ後に処方が増えることはない（`examination_finished` 以降は版1を作れず、取消した処方は訂正できない）。
+4. **削除の後の状態**：中途データの状態（12.4 の「状態」）に `resendRequired`（真偽）を足す。削除が `deleted` で、ZERO に今の処方・病名がなければ `false`（「削除済み・送り直すものはありません」）、それ以外は今のまま `true`（「削除済み・送り直しが要る」）。`false` のとき、送り直し（`replacesSubmissionId`）は今のまま 409 `medical-data-empty`。受付の取消の口（12.6）は、削除が `deleted` なので `MedicalDataLive` に当たらず、来院の取消（`ZeroOwnedLive` など）へ進める。
+5. **「レセコンで直した」**（12.5 の `fixed_at_receipt`）：R の削除が `deleted` のときの 409 `resend-required` は、`resendRequired = false` のときは返さず、記録を受ける（送り直す道がないので、記録の部分の印を消す道を残す）。
+6. 処方の一部だけを取消した受付は、今のまま「削除 → 新しい世代」で、残る処方だけを送り直す。
+7. tenant-export.md 14.2 の (b) は、3 の3つ目の場合（処方の見えない取り込み先）に絞られる。書き出しの版が取消を含む版（15.10）からの取り込み先では、取消も元と同じに入るので、3 の2つ目の判定は元と同じ結果になる。
+
+### 15.9 処方箋の印刷の後の知らせ（REQ-405 の2・4。M3-12 で使う口）
+
+1. このチケットで置くもの：`IEncounterOrderStateSource` の `SlipReissueRequired`、受付一覧の `prescriptionSlipReissueRequired`、訂正の確定・取消の応答の `printedSlipAffected`。印刷の表がまだないので、値は常に偽。口がつながっていること（受付一覧まで値が届くこと）を、Orders の中の判定を試験用に真にして確かめる（M3-12 が判定の中身だけを足せばよい形にする）。
+2. M3-12 が決めること：印刷の記録（印刷した版・日時・職員）を Orders に持ち、`SlipReissueRequired` を「印刷した版が今の確定版でなくなった（訂正・取消）処方があり、再発行か回収の記録がない」で決める。院外処方で交付の記録がある（患者が持ち帰った）ときは、同じ知らせに「薬局への連絡が要る」を含める（REQ-405 の4。連絡はソフトの外）。古い版を印刷できないこと（M3-12 の受入条件）は、印刷の対象を `CurrentFinalizedVersions` に限ることで守る。
+
+### 15.10 書き出し・取り込み（#447 の範囲。tenant-export.md 15節に足す）
+
+取消の行を書き出さないと、取り込み先で取消した処方が今の確定版として戻る（取り違えた患者の処方が写す元の候補と会計連携に戻る）ので、このチケットの中で足す。
+
+- 項目の種類 `orders.prescription_cancellation` を足す。`orders.prescription_draft` に `attemptNumber`・`baseVersionId`・`baseVersionNumber`・`correctionReason`・`createRequestId`、`orders.prescription_version` に `supersedesVersionNumber` を足す。形の版を1つ上げる（実装の時点の最新の版 + 1。同じ時期に M3-24（病名を範囲に入れる）が版を上げるなら、先に取り込まれた方の次にする）。古い版の書き出しは、新しい列を既定値（試み1、ほかは NULL）、取消なしとして取り込む（取消のなかった時代の書き出しなので、それが正しい）。
+- 入れる順（15.2 の「処方 → 中身 → 行 → 時点ごとの量 → 確定した版 → 下書き」）の後に取消を入れる。同じ処方の版は番号の順、下書きは（版の番号, 試み）の順。下書きの UPDATE は使わない（最後の状態の行をそのまま INSERT する。今のまま）。15.5 のトリガーは取り込みでも働く（取消の後に版・下書きが入る書き出しは拒まれる）。
+- 取り込みで確かめること（15.5 の外部キー・索引と二重。規則の符号で、どのファイルの何行目かを出して拒む）：取消の患者・書き手が処方の患者・書き手と同じ（`orders.cancellation_mismatch`）、取消した版がその処方の最後の版（`orders.cancellation_not_latest`）、訂正の下書きの元の版が一つ前の版（`orders.correction_base_mismatch`）、生きている下書きが処方ごとに1つ。時点の職種（取消した職員が取消の時点で医師）を、確定と同じく `IPortableStaffCheck` で確かめる。
+- BillingLink の取り込みの確かめ（tenant-export.md 15.5 の (C)）は、送った明細の版が Orders にあることを確かめるだけで、取消は見ない（今のまま）。
+
+### 15.11 監査
+
+| 符号 | 患者ID | 対象 | いつ |
+| --- | --- | --- | --- |
+| `prescription.correction_started` | 必須 | `prescription` | 15.6.1（元の版の ID を対象の補足に） |
+| `prescription.finalized` | 必須 | `prescription_version` | 6.3（訂正の確定も同じ符号。版の番号は版の行から辿れる） |
+| `prescription.cancelled` | 必須 | `prescription` | 15.6.3（取消した版の ID を補足に。理由と区分の文は監査に入れない。行から辿れる） |
+| `prescription.draft_discarded` | 必須 | `prescription` | 6.6（版の番号・試みを補足に） |
+| `patient.viewed` など | 必須 | `patient` | 版の一覧（`OpenAsync`） |
+
+- 薬の名前・量・補足・訂正と取消の理由は、監査ログとアプリのログに出さない（理由は自由記述で患者の情報を含みうる）。
+- 409 `prescription-context-mismatch` は取り違えの未遂として拒否の記録に残す（今のまま）。`version-not-latest` は通常の競合として拒否の記録に残す。
+
+### 15.12 失敗したとき・誤って使われたときの扱い
+
+| 場面 | 扱い |
+| --- | --- |
+| 別のタブ・別の患者の画面から訂正・取消 | 409 `prescription-context-mismatch`、何も書かない |
+| 別のタブで既に訂正された処方を、古い版を見たまま訂正・取消 | 409 `version-not-latest`（最新の版の番号を返す。画面は読み直す） |
+| 同じ処方を2つのタブで同時に訂正し始める | 2つ目は 409 `open-draft-exists`（DB の部分の一意の索引が最後の守り） |
+| 訂正の途中で取消 | 409 `open-draft-exists`（先に破棄）。DB のトリガーも拒む |
+| 取消した処方を訂正・写す | 409 `prescription-cancelled`・`copy-source-not-current`。DB のトリガーも訂正を拒む |
+| 書き手以外の医師の訂正・取消 | 403 `not-prescription-author`。DB の `CHECK (finalized_by = author)`・`CHECK (cancelled_by = author)` と書き手の外部キー。書き手が不在のときに困ることは 15.14 の1 |
+| 医師以外の訂正・取消 | 403（`order.confirm`） |
+| 理由が空・空白だけ・長すぎる | 400。DB の CHECK も拒む |
+| 訂正で、写した行のマスタが今の版にない・使えない | 行に `availability` の印、確定は 409 `master-entry-unavailable`（医師が選び直す） |
+| 二度押し・送り直し | `requestId` で同じ結果 |
+| 送った後の訂正・取消 | 受付一覧の「送った後に変わった」の印（15.8 の1）。同じ世代の送り直しは 409 `source-changed-since-submission` |
+| 処方をすべて取消した受付で中途データの削除 | 受ける（15.8 の3）。削除の後は「送り直すものなし」 |
+| 処方の見えない取り込み先で中途データの削除 | 今のまま 409 `no-prescriptions-to-resend` |
+| 取消の受付への訂正の作成・確定 | 409 `encounter-cancelled`（取消の受付に確定した処方は普通ないが、止める側に倒す） |
+
+### 15.13 危険事象（`hazards.md` への書き入れ。実装の PR で analyst か実装者が書く）
+
+番号は m3-m5-remaining-scope.md 3節の決まりに従う（処方の訂正・取消・会計連携は HZ-101〜199 の空き、処方箋に関わるものは M3-12 で HZ-501〜 に入れる）。既存の行の「対策」「確かめている試験」にも書き入れる：HZ-111（訂正・取消の後の変わった印）、HZ-113（取消した処方を写す元から外す。13節の9 を閉じる）、HZ-108・HZ-123（取り違えた受付の取消まで閉じる道）、HZ-306（取り込み先の削除の守りが、見えない処方だけに絞られる）。
+
+| 案 | 起こりうること | 対策（この設計） |
+| --- | --- | --- |
+| 訂正の下書きを別の患者の画面で書く・医師の見ていない版から訂正を始める | P1 と P1' を2つのタブで開き、P1' の処方の訂正に P1 の量を入れて確定する。別のタブで訂正された後の古い画面から、もう一度訂正する | 15.6.0 の照合（409）、`version-not-latest`、訂正の下書きの元の版・書き手の複合の外部キー（15.5） |
+| 取消を、正しい患者への処方と思い込む | P1' の処方を取消しただけで、P1 に処方を出したと思い込む。P1 の処方が欠ける | 書き直しの写しを作らない（15.3 の4）。区分 `mixup` の取消の応答・画面で「正しい患者の処方はまだ出ていません」を示す。残り：P1 の受付が当日に `examination_finished` なら新しい処方を作れない（3.3。15.14 の2） |
+| 処方をすべて取消した受付で、レセコンにやめた薬が残る・受付を取り消せない（#488） | 削除が 409 で止まり、受付の取消が `MedicalDataLive` で止まる | 15.8 の3〜5 |
+| 取消した・訂正済みの処方を、今の処方として読む | 受付の処方の一覧・時系列・版の一覧で、取消した P1' の処方や古い版を、今の処方として読み、次の受診で同じ薬を出す | `CurrentFinalizedVersions` から外す（写す元・前回の処方に出ない）。時系列は既定で取消を出さない。一覧では取消を畳み、版には版の番号と状態の帯を出す（画面の節） |
+| 処方箋を印刷した後の訂正・取消が、処方箋と薬局に届かない | 古い処方箋が渡る | 15.9（このチケットは口まで。閉じるのは M3-12） |
+| 訂正の下書きのまま、医事職員が送る・処方箋を印刷する | 訂正の前の版が送られ・印刷され、訂正の確定で食い違う | 送った後の印（15.8 の1）と再発行の知らせ（15.9）で必ず届く。受付一覧の「処方の訂正中」で待てる（15.7） |
+
+### 15.14 未決事項
+
+1. 書き手の医師が不在のときの訂正・取消（記録の 15節の3、HZ-124 と同じ）。まず書き手だけで作り、記録と一緒に見直す（代行入力 REQ-307 のチケットか、作成者以外に許す設定を足すとき）。
+2. 取り違えに別の日に気づいた・正しい患者の当日の受付が `examination_finished` のとき：新しい処方を作れない（3.3、13節の7）。受付の状態の手での戻し（M3-16）で足す流れを、そのチケットで決める。
+3. 病名の取消（#470）を足したとき：15.8 の3 の2つ目の判定に、病名の側の「取消した版」を足すかを #470 で決める。今は病名だけを送った世代は今のまま 409。
+4. 取消の区分（`cause`）の値を増やすか（重複して確定した、など）。架空の流れで `other` の理由に同じ言い方が繰り返し出たら足す。
+5. 版の一覧・取消した処方を、看護師・医事職員に見せるか（13節の15）。M3-12（処方箋）と一緒に決める。
+
+### 15.15 どう確かめるか
+
+**DB（実 DB、`tests/Zero.Api.Tests/Orders/`）**
+
+- 取消の表：理由が空・全角の空白だけ・501文字、区分が値の外、`cancelled_by ≠ author`、別の患者・別の書き手の取消、最新でない版の取消、生きている下書きのある処方の取消、2回目の取消が、実行用の接続の直接の INSERT で拒まれる。UPDATE・DELETE が拒まれる（権限の一覧の試験と `DatabaseRoleGuard` の7）。
+- 取消の後の版・下書きの INSERT がトリガーで拒まれる。トリガーとアプリの勧告ロックの鍵が同じ値になる。
+- 下書き：生きている下書きの2つ目、破棄していない同じ版の下書きの2つ目が索引で拒まれる。元の版が一つ前でない・別の処方の版の訂正の下書きが外部キーで拒まれる。破棄・確定の列の書き換え（値から NULL・別の値）、同一性の列の書き換え、破棄した下書きの中身の書き換えがトリガーで拒まれる。破棄の後の試み2は作れる。
+- 版：前の版が一つ前でない版、全角の空白だけの理由の版、書き手でない版が拒まれる。
+- 複合の外部キーの新しい列の非NULL（5.3 の冒頭と同じ形で1列1本）。
+- 医療機関の分離（新しい表を共通の形に足す）。
+
+**API（受入条件ごと）**
+
+- 訂正：確定した処方を理由つきで訂正し、版2が今の確定版になり、版1が版の一覧に残る。理由がないと 400。書き手以外の医師・看護師・医事職員で 403 と何も書かれない。二度送って版が1つ。古い版を見たままの訂正・取消が 409 `version-not-latest`。`examination_finished`・`awaiting_billing` の受付でも訂正できる。訂正の下書きがあっても記録の確定が通る（版1の下書きは今のまま止める）。
+- 取消：取消した処方が、受付の一覧の `finalized`・写す元の候補・時系列（既定）・BL-4 の中身・`IEncounterPrescriptionFacts.CurrentVersions` から消え、`cancelled`・時系列（`includeVoided`）・版の一覧に出る。取消した処方を写すと 409。訂正の途中の取消が 409。
+- 【患者の照合】：本文の患者・受付が違う訂正の作成・保存・確定・取消・破棄が 409 で何も書かれず、拒否の記録が残る（別の患者を指定して拒まれる受入テスト）。
+- 受付の取消：記録をすべて取消し処方をすべて取消した `examination_finished` の受付を取り消せる。処方が1つでも生きていれば 409 `encounter-has-records`。破棄だけの処方は数えない。
+- 会計連携（#431 の形）：送った後に処方を訂正すると印 `prescriptions` が出て、同じ世代の送り直しが 409、削除 → 新しい世代で版2が送られ印が消える。取消でも同じ。処方をすべて取消した（病名なし）受付で削除が受けられ、`resendRequired = false`、送り直しが 409 `medical-data-empty`、受付の取消の口が `MedicalDataLive` を返さない。版6の書き出しの取り込み先では今のまま 409 `no-prescriptions-to-resend`（`BillingLink_Import_OldFormatWithoutPrescriptionsCannotDeleteAcceptedMedicalData` が通り続ける）。`resendRequired = false` のときの「レセコンで直した」が受けられる。
+- 処方箋の知らせの口：判定を試験用に真にすると、受付一覧の行と訂正・取消の応答に値が届く（15.9 の1）。
+- 書き出し：訂正・取消・破棄した訂正の下書きを含む医療機関を書き出して取り込み、受付の処方の一覧・版の一覧・写す元の候補・時系列・会計連携の状態の本文が元と同じ。取消の患者・書き手を細工した書き出し、取消の後に版がある書き出しが、規則の符号で拒まれ何も入らない。古い版の書き出しが取消なしとして入る。
+- 順番を変えても成り立つか（`design-and-verification.md` 3.5）：11.1 の順番を変える試験の操作の列に、訂正の作成・保存・確定・破棄・取消・写す（訂正・取消した元から）を足し、毎回「今の確定版は処方ごとに高々1つ」「取消した処方に版・下書きが増えない」「写した処方の元は、写した時点で今の確定版だった」「P1' の操作で P1 の行が増えない」を確かめる。
+- わざと壊す確かめ：`CurrentFinalizedVersions` の取消の条件を外す、取消のトリガーの最新の版の確かめを外す、15.6.0 の照合を外す、15.8 の3 の `CancelledVersions` の判定を「処方が0なら許す」に変える（版6の取り込みの試験が落ちる）、の4つで試験が落ちることを実装の PR に書く。
+
+**画面（ブラウザの通し試験）**：2つのタブで P1・P1' を開き、P1' のタブで P1' の処方を訂正・取消しても P1 の処方が変わらない（逆も）。画面の側の試験は ux-designer の節に並べる。
+
+**実装の後に動かして確かめること（PR の「確かめたこと」）**
+
+- 架空のデータで、P1' に取り違えて確定した処方の流れ（P1' の受付で記録と処方を確定 → 来院を送り中途データを送る → 医師が記録を取消し処方を区分 `mixup` で取消 → 医事職員が中途データを削除（送り直すものなし）→ レセコンの受付を取り消し ZERO の受付も取消）を、API と画面で模擬の相手に対して通し、各段の 409・印・状態を見る。
+- 送った後に量を訂正し、削除と新しい世代の送り直しで、模擬の相手に版2の明細が届くことを見る。
+- curl で、別の患者の処方の ID で取消・訂正を送る、古い版の ID で取消を送る、理由が全角の空白だけの取消を送り、応答と DB の行を見る。ログに薬の名前・量・理由が出ていないことを見る。
+- 空の DB と、架空のデータの入った DB の両方に移行を当てる（既存の下書き・版の行が新しい CHECK・外部キーを満たす）。
+
+### 15.16 他の文書の変える箇所（実装の PR で直す。この PR では食い違いを残さないため下の印だけ足す）
+
+- この設計メモの 3.3・6.2 の手順3・6.5：不変条件の対象を「版1の下書き」と読む（ADR-0041）。13節の9・10・12 はこの節で閉じた。
+- `billing-link-m3.md` 12.4 の `no-prescriptions-to-resend`・12.5 の `resend-required`：15.8 を正とする（印を足した）。
+- `tenant-export.md` 14.2 の (b)：15.8 の7（印を足した）。
+- `record-corrections.md` 10節の4・6、15節の1・4：この節で決めた。
+- `record-history.md` 3節の処方の取消の印：15.7 の時系列。
+- `prescriptions-ui.md`：ux-designer が節を足す（U-4。確定した処方のカードの［訂正する］［取消にする］、取消の区分の選び方、取消した処方の畳み方、版の一覧、受付一覧の3つの印）。
