@@ -69,6 +69,30 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
         Assert.Contains("name-parts-missing", diagnostics, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// 識別情報を訂正した患者では、JP-CLINS 向けは今の版（訂正後の氏名）だけを出す（5.5。最も古い版を取る誤りは HZ-312 と同じ形。臨床安全レビューの推奨 R4）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "T-L1")]
+    public async Task AC5_T_L1_jp_clins_patient_of_a_corrected_patient_uses_only_the_current_version()
+    {
+        var s = await SetUpReceptionAsync();
+        var p = await RegisterOkAsync(s.Clerk, Body("架空　一郎", "カクウ　イチロウ", "1980-04-02", "male", null, null, null));
+        await CorrectPatientOkAsync(s.Clerk, p.Id, name: "架空　太郎　次郎", nameKana: "カクウ　タロウ　ジロウ", birthDate: "1981-05-03", reason: "架空の理由：氏名と生年月日の誤記");
+        var read = ReadOk(RawBundle(await ExportFhirOkAsync(s.Tenant), p.Id));
+        Assert.Equal(2, InterchangeReflection.List(read.Patient!, "Versions").Count); // 場面の前提
+        var snapshot = InterchangeReflection.WithNameParts(read.Patient!, ("架空　太郎", "次郎"), ("カクウ　タロウ", "ジロウ"));
+
+        var (json, diagnostics) = InterchangeReflection.ToJpClinsPatient(snapshot);
+        Assert.True(json is not null, $"JP-CLINS 向けに書き出されなかった：{diagnostics}");
+        var patient = JsonNode.Parse(json)!;
+        Assert.Equal("架空 太郎 次郎", (string?)patient["name"]![0]!["text"]);
+        Assert.Equal("カクウ タロウ ジロウ", (string?)patient["name"]![1]!["text"]);
+        Assert.Equal("1981-05-03", (string?)patient["birthDate"]);
+        foreach (var old in new[] { "一郎", "イチロウ", "1980-04-02" })
+            Assert.DoesNotContain(old, patient.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), StringComparison.Ordinal);
+    }
+
     /// <summary>製品の API で登録し、書き出して読み直したスナップショットに、分け目を差し込む（分け目の列がまだ DB にないため。推測 X4）。</summary>
     private async Task<object> SnapshotWithPartsAsync(string name, string kana, (string, string)? parts, (string, string)? kanaParts)
     {

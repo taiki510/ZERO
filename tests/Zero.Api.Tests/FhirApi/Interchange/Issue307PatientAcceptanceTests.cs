@@ -94,6 +94,39 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         AssertRejected(gap, "versionId");
     }
 
+    /// <summary>
+    /// 読み直しの患者の識別の規則（8節）：患者番号の検査用の数字が合わない Bundle と、版の途中で Patient の id が別の患者になる Bundle を拒む
+    /// （臨床安全レビューの推奨 R3）。場所の断片は、実装が規則の符号を決めたら符号に替える（コードレビューの推奨1。PR 本文の申し送り）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "T-P1")]
+    public async Task AC1_T_P1_reader_rejects_wrong_patient_number_check_digit_and_a_second_patient_id()
+    {
+        var s = await SeedScenarioAsync(await SetUpReceptionAsync());
+        var raw = RawBundle(await ExportFhirOkAsync(s.S.Tenant), s.P1.Id);
+        var system = Zero.Kernel.Fhir.ZeroFhirNamespaces.PatientNumber;
+
+        // 患者番号の検査用の数字（最後の1桁）を変える（Damm は1桁の誤りをすべて見つける。patients.md 3.1）
+        AssertRejected(Tamper(raw, b =>
+        {
+            var identifier = b["entry"]![0]!["resource"]!["identifier"]!.AsArray().Single(i => (string?)i!["system"] == system)!;
+            var value = (string)identifier["value"]!;
+            Assert.Equal(s.P1.Number, value); // 場面の前提
+            var last = (char)('0' + ((value[^1] - '0' + 1) % 10));
+            identifier["value"] = value[..^1] + last;
+        }), "identifier");
+
+        // 患者番号の system の識別子が2つ
+        AssertRejected(Tamper(raw, b =>
+        {
+            var identifiers = b["entry"]![0]!["resource"]!["identifier"]!.AsArray();
+            identifiers.Add(identifiers.Single(i => (string?)i!["system"] == system)!.DeepClone());
+        }), "identifier");
+
+        // 版2 の Patient の id を P2 にする（患者は1人。8節）
+        AssertRejected(Tamper(raw, b => b["entry"]![2]!["resource"]!["id"] = s.P2.Id), "id");
+    }
+
     // ---------- T-P2：版の種類（範囲と形の1・2） ----------
 
     [Fact]
@@ -124,6 +157,12 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         }
 
         Assert.Equal("架空の理由：氏名の誤記", S(rows[2]["reason"]));
+        // 「誰が」：識別情報の訂正（版3）は、登録した職員と別の職員 Clerk2 が行った。版ごとの記録者が出る（版1の記録者をすべての版に入れる誤りを落とす。
+        // 臨床安全レビューの必須 S2、lessons の受入テストの (3)）
+        Assert.Equal(s.Clerk2StaffId.ToString("D"), S(rows[2]["recorded_by"])); // 場面の前提
+        Assert.NotEqual(S(rows[0]["recorded_by"]), S(rows[2]["recorded_by"]));
+        Assert.Equal($"Practitioner/{s.Clerk2StaffId:D}", (string?)Assert.Single(ProvenancesTargeting(bundle, $"Patient/{s.P1.Id}/_history/3"))["agent"]![0]!["who"]!["reference"]);
+        Assert.Equal($"Practitioner/{s.S.ClerkStaffId:D}", (string?)Assert.Single(ProvenancesTargeting(bundle, $"Patient/{s.P1.Id}/_history/1"))["agent"]![0]!["who"]!["reference"]);
 
         // 読み直し：版ごとに、版の行のID・版の種類・理由・記録日時・記録者が戻る
         var read = ReadOk(RawBundle(folder, s.P1.Id));
@@ -214,6 +253,14 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
                 Assert.Equal($"Practitioner/{S(row["removed_by"])}", (string?)Sub(ext, "removedBy")!["valueReference"]!["reference"]);
             }
         }
+
+        // 「誰が」：P1–P3 の印は Clerk が付け、Clerk2 が外した。外した人に付けた人を入れる誤りを落とす（臨床安全レビューの必須 S2）
+        var removedByOther = links.Single(r => S(r["patient_low"]) == s.P3.Id || S(r["patient_high"]) == s.P3.Id);
+        Assert.Equal(s.Clerk2StaffId.ToString("D"), S(removedByOther["removed_by"])); // 場面の前提
+        Assert.NotEqual(S(removedByOther["created_by"]), S(removedByOther["removed_by"]));
+        var removedExt = extensions.Single(e => ValueOf(Sub(e, "linkId")) == S(removedByOther["id"]));
+        Assert.Equal($"Practitioner/{s.Clerk2StaffId:D}", (string?)Sub(removedExt, "removedBy")!["valueReference"]!["reference"]);
+        Assert.Equal($"Practitioner/{s.S.ClerkStaffId:D}", (string?)Sub(removedExt, "createdBy")!["valueReference"]!["reference"]);
 
         // 相手の側（P2：有効な印1つ）にも付く
         Assert.Single(SuspicionsOf(Resources(BundleOf(folder, s.P2.Id), "Patient").OrderBy(VersionIdOf).Last()));

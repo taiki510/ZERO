@@ -31,7 +31,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
     {
         var s = await SeedScenarioAsync(await SetUpReceptionAsync());
         var folder = await ExportFhirOkAsync(s.S.Tenant);
-        var all = RawAll(folder);
+        var texts = ExportTexts(folder); // 生の本文でなく JSON の文字列の値と base64 を戻した文字列で探す（セキュリティレビューの必須 S1）
         var tenant = ("t", (object)s.S.Tenant.Id);
 
         var hidden = new List<string>();
@@ -45,12 +45,13 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         hidden.Add(s.S.Tenant.Id.ToString("D"));
         Assert.True(hidden.Count >= 1 + 4 + 5 + 7 + 7 + 2 + 2, $"場面の前提が崩れた（{hidden.Count}）");
         foreach (var value in hidden)
-            Assert.DoesNotContain(value, all, StringComparison.OrdinalIgnoreCase);
-        foreach (var marker in new[] { VoidedBodyMarker, VoidedAfterCorrectionMarker, DraftOnlyMarker })
-            Assert.DoesNotContain(marker, all, StringComparison.Ordinal);
-        // 読みの鍵（name_kana_key）は書き出さない
+            AssertNowhereInExport(texts, value, "書き出さない ID", StringComparison.OrdinalIgnoreCase);
+        AssertFoundInExport(texts, "架空の理由：氏名の誤記"); // 対照：書き出す日本語は同じ集め方で見つかる
+        foreach (var marker in new[] { VoidedBodyMarker, VoidedAfterCorrectionMarker, DraftOnlyMarker, CorrectionDraftMarker })
+            AssertNowhereInExport(texts, marker, "取消した記録・下書きの本文");
+        // 読みの鍵（name_kana_key）は書き出さない（文字列の値として丸ごと一致するものがない）
         foreach (var key in (await RowsAsync("SELECT DISTINCT name_kana_key AS v FROM patients.demographics_version WHERE tenant_id = @t", tenant)).Select(r => S(r["v"])))
-            Assert.DoesNotContain($"\"{key}\"", all, StringComparison.Ordinal);
+            Assert.DoesNotContain(key, texts);
     }
 
     [Fact]
@@ -70,7 +71,14 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
             .ToList();
     }
 
-    /// <summary>読み直した値を DB の保存の形の行と、項目ごとに比べる（5.4 の「一致」）。T-S1 も使う。</summary>
+    /// <summary>
+    /// 読み直した値を DB の保存の形の行と、項目ごとに比べる（5.4 の「一致」）。T-S1 も使う。
+    /// 5.4 の「一致」の行と1行ずつ突き合わせた（コードレビューの必須1）：患者ID・患者番号・氏名・カナ・生年月日・性別・郵便番号・住所・電話（全部の版）、
+    /// 版の番号・版の行のID・版の種類・訂正の理由・記録日時・記録者、印（印の行のID・相手・世代・理由・付けた人と日時）と外した記録（理由・外した人と日時）、
+    /// 記録ID・患者・受付・記録の種類・作成者・作成日時・記録の文脈、確定した版の番号・S/O/A/P・診療日時・確定日時・確定者・確定時点の患者の版・訂正の理由・置き換えた版の番号、
+    /// 版の行と取消の行の record_id・patient_id・author、取消（取消した版の番号・理由・日時・取消した職員）。
+    /// 氏名とカナの分け目は、列がまだ DB にないので比べない（4.4。列ができたら T-C2 が一覧への追加を求め、ここにも足す）。
+    /// </summary>
     private async Task AssertRoundTripMatchesDatabaseAsync(string folder, Registered patient, string because = "")
     {
         var read = ReadOk(RawBundle(folder, patient.Id));
@@ -104,12 +112,26 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         var links = await LinkRowsAsync(patient.Id);
         var readLinks = InterchangeReflection.List(snapshot, "Links");
         Assert.True(links.Count == readLinks.Count, $"印の数 {because}");
+        // 5.4 の「同一人物の疑いの印（印の行のID・相手・世代・理由・付けた人と日時）と外した記録（理由・外した人と日時）」を1項目ずつ
+        // （コードレビューの必須1。相手の取り違え〈patient_low・patient_high のどちらが自分か〉は、全患者・T-S1 の全操作で落ちる）
         foreach (var row in links)
         {
             var link = readLinks.Single(l => InterchangeReflection.Str(l, "LinkId") == S(row["id"]));
-            Assert.True((int)row["generation"]! == (int)InterchangeReflection.Get(link, "Generation")!, because);
-            Assert.True(S(row["reason"]) == InterchangeReflection.Str(link, "Reason"), because);
-            Assert.True((row["removed_at"] is null) == (InterchangeReflection.Get(link, "Removal") is null), $"外した記録 {because}");
+            var other = S(row["patient_low"]) == patient.Id ? S(row["patient_high"]) : S(row["patient_low"]);
+            Assert.True(other != patient.Id, $"場面の前提：印の片方が自分 {because}");
+            Assert.True(other == InterchangeReflection.Str(link, "Other"), $"印の相手 {because}");
+            Assert.True((int)row["generation"]! == (int)InterchangeReflection.Get(link, "Generation")!, $"印の世代 {because}");
+            Assert.True(S(row["reason"]) == InterchangeReflection.Str(link, "Reason"), $"印の理由 {because}");
+            Assert.True(At(row["created_at"]) == (DateTimeOffset)InterchangeReflection.Get(link, "CreatedAt")!, $"印を付けた日時 {because}");
+            Assert.True(S(row["created_by"]) == InterchangeReflection.Str(link, "CreatedBy"), $"印を付けた人 {because}");
+            var removal = InterchangeReflection.Get(link, "Removal");
+            Assert.True((row["removed_at"] is null) == (removal is null), $"外した記録 {because}");
+            if (removal is not null)
+            {
+                Assert.True(S(row["removal_reason"]) == InterchangeReflection.Str(removal, "Reason"), $"外した理由 {because}");
+                Assert.True(At(row["removed_at"]) == (DateTimeOffset)InterchangeReflection.Get(removal, "RemovedAt")!, $"外した日時 {because}");
+                Assert.True(S(row["removed_by"]) == InterchangeReflection.Str(removal, "RemovedBy"), $"外した人 {because}");
+            }
         }
 
         var recordRows = await RowsAsync("""
@@ -125,6 +147,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
             var id = S(row["id"]);
             Assert.True(id == InterchangeReflection.Str(record, "RecordId"), $"記録の並び {because}");
             Assert.True(patient.Id == InterchangeReflection.Str(record, "PatientId"), because);
+            Assert.True(S(row["record_context"]) == "encounter", $"場面の前提：受付のある記録だけ {because}"); // 記録の文脈は context.encounter があることから戻す（5.4）
             Assert.True(S(row["encounter_id"]) == InterchangeReflection.Str(record, "EncounterId"), because);
             Assert.True(InterchangeReflection.Code(row["record_type"]) == InterchangeReflection.Code(InterchangeReflection.Get(record, "RecordType")), because);
             Assert.True(S(row["author"]) == InterchangeReflection.Str(record, "Author"), because);
@@ -138,6 +161,10 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
                 Assert.True(S(voiding["reason"]) == InterchangeReflection.Str(readVoiding!, "Reason"), because);
                 Assert.True(At(voiding["voided_at"]) == (DateTimeOffset)InterchangeReflection.Get(readVoiding!, "VoidedAt")!, because);
                 Assert.True(S(voiding["voided_by"]) == InterchangeReflection.Str(readVoiding!, "VoidedBy"), because);
+                // 取消の行の record_id・patient_id・author は記録の行の写し（5.4。読み直しは記録の行の値から作る）
+                Assert.True(S(voiding["record_id"]) == InterchangeReflection.Str(record, "RecordId"), because);
+                Assert.True(S(voiding["patient_id"]) == InterchangeReflection.Str(record, "PatientId"), because);
+                Assert.True(S(voiding["author"]) == InterchangeReflection.Str(record, "Author"), because);
             }
 
             var versionRows = await RecordVersionRowsAsync(id);
@@ -148,11 +175,17 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
                 var vr = versionRows[k];
                 var v = readVersions[k];
                 Assert.True((int)vr["version_number"]! == (int)InterchangeReflection.Get(v, "VersionNumber")!, because);
+                // 置き換えた版の番号（supersedes_version_number）は、版の番号が1から欠けなく続くことから決まる（4.4 の Versions の決まり）
+                Assert.True((vr["supersedes_version_number"] is null ? 0 : (int)vr["supersedes_version_number"]!) == (int)vr["version_number"]! - 1, $"場面の前提：一つ前の版を置き換える {because}");
                 Assert.True(S(vr["correction_reason"]) == (InterchangeReflection.Str(v, "CorrectionReason") ?? ""), because);
                 Assert.True(At(vr["clinical_at"]) == (DateTimeOffset)InterchangeReflection.Get(v, "ClinicalAt")!, because);
                 Assert.True(At(vr["finalized_at"]) == (DateTimeOffset)InterchangeReflection.Get(v, "FinalizedAt")!, because);
                 Assert.True(S(vr["finalized_by"]) == InterchangeReflection.Str(v, "FinalizedBy"), because);
                 Assert.True((int)vr["patient_demographics_version"]! == (int)InterchangeReflection.Get(v, "PatientDemographicsVersion")!, because);
+                // 版の行の record_id・patient_id・author は記録の行の写し（5.4）
+                Assert.True(S(vr["record_id"]) == InterchangeReflection.Str(record, "RecordId"), because);
+                Assert.True(S(vr["patient_id"]) == InterchangeReflection.Str(record, "PatientId"), because);
+                Assert.True(S(vr["author"]) == InterchangeReflection.Str(record, "Author"), because);
                 if (voiding is null) // 取消した記録の S/O/A/P は書き出さない（3.5 の甲2）
                 {
                     Assert.True(S(vr["subjective"]) == InterchangeReflection.Str(v, "Subjective"), because);
@@ -422,9 +455,9 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
             var because = $"種 {seed.ToString(CultureInfo.InvariantCulture)}、操作の列 {string.Join(",", done)}";
             var folder = await ExportFhirOkAsync(s.Tenant);
             foreach (var patient in patients) await AssertRoundTripMatchesDatabaseAsync(folder, patient, because);
-            var all = RawAll(folder);
+            var texts = ExportTexts(folder); // JSON の文字列の値と base64 を戻した文字列で探す（data に出た本文も見える。セキュリティレビューの必須 S1）
             foreach (var marker in voidedMarkers)
-                Assert.False(all.Contains(marker, StringComparison.Ordinal), $"取消した記録の本文が書き出しに出た（{because}）");
+                AssertNowhereInExport(texts, marker, $"取消した記録の本文が書き出しに出た（{because}）");
         }
     }
 }

@@ -67,6 +67,12 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
             }
         }
 
+        // 患者の識別情報の訂正の後に確定した R6 は、確定した時点の患者の版3 を指す（「いつも版1」の誤りを落とす。臨床安全レビューの推奨 R1）
+        var r6Version = Assert.Single(await RecordVersionRowsAsync(s.R6));
+        Assert.Equal(3, (int)r6Version["patient_demographics_version"]!); // 場面の前提
+        Assert.Equal($"Patient/{s.P1.Id}/_history/3", (string?)Assert.Single(DocumentReferencesOf(bundle, s.R6))["subject"]!["reference"]);
+        Assert.All(docs, d => Assert.Equal($"Patient/{s.P1.Id}/_history/1", (string?)d["subject"]!["reference"])); // R1 は訂正の前に確定（版1）
+
         Assert.Equal(R1V1Subjective, S(versions[0]["subjective"])); // 場面の前提（改行を含む）
         Assert.Equal("", S(versions[0]["objective"]));
 
@@ -229,13 +235,19 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
             Assert.Equal(voidId, (string?)entries[lastVersionIndex + 2]["id"]);
         }
 
-        // 取消した記録の本文（別の患者 P2 の所見として試験で書いた文字列）が、Bundle にも書き出し先のどのファイルにも現れない
+        // 取消した記録の本文（別の患者 P2 の所見として試験で書いた文字列）が、Bundle にも書き出し先のどのファイルにも現れない。
+        // 生の本文でなく、JSON の文字列の値と base64 を戻した文字列で探す（日本語が \uXXXX になっても、data 以外の欄に base64 で出ても見える）
+        var texts = ExportTexts(folder);
+        AssertFoundInExport(texts, "架空の理由：別の患者の受付に書いた"); // 対照：取消の理由（日本語）は書き出され、同じ集め方で見つかる
+        AssertFoundInExport(texts, R1V3Subjective); // 対照：取消していない記録の本文は base64 を戻して見つかる
         foreach (var marker in new[] { VoidedBodyMarker, VoidedAfterCorrectionMarker })
-        {
-            Assert.DoesNotContain(marker, raw, StringComparison.Ordinal);
-            Assert.DoesNotContain(marker, RawAll(folder), StringComparison.Ordinal);
-            Assert.DoesNotContain(Convert.ToBase64String(Encoding.UTF8.GetBytes(marker)), RawAll(folder), StringComparison.Ordinal);
-        }
+            AssertNowhereInExport(texts, marker, "取消した記録の本文");
+        // DB の取消した版の各欄の値そのもの（印に O・A・P・版1 を足した値を含む）も探す
+        foreach (var recordId in new[] { s.R2, s.R3 })
+            foreach (var row in await RecordVersionRowsAsync(recordId))
+                foreach (var column in Columns)
+                    if (S(row[column]) is { Length: > 0 } text)
+                        AssertNowhereInExport(texts, text, $"取消した記録の {column}");
 
         // 読み直し：取消（取消した版の番号・理由・日時・職員）が戻る
         var read = ReadOk(raw);
@@ -286,15 +298,83 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
         var p1 = BundleOf(folder, s.P1.Id);
         var p2 = BundleOf(folder, s.P2.Id);
 
+        var texts = ExportTexts(folder);
+
         Assert.Empty(DocumentReferencesOf(p1, s.R4));
-        Assert.DoesNotContain(s.R4, RawAll(folder), StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(DraftOnlyMarker, RawAll(folder), StringComparison.Ordinal);
+        AssertNowhereInExport(texts, s.R4, "下書きだけの記録の ID", StringComparison.OrdinalIgnoreCase);
+        AssertNowhereInExport(texts, DraftOnlyMarker, "下書きだけの記録の本文");
 
         // P1 の Bundle は P1 の記録だけ、P2 の Bundle は P2 の記録だけ
-        Assert.Equal(new[] { s.R1, s.R2, s.R3 }.Order(StringComparer.Ordinal), Resources(p1, "DocumentReference").Select(d => (string)d["id"]!).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { s.R1, s.R2, s.R3, s.R6 }.Order(StringComparer.Ordinal), Resources(p1, "DocumentReference").Select(d => (string)d["id"]!).Distinct().Order(StringComparer.Ordinal));
         Assert.All(Resources(p1, "DocumentReference"), d => Assert.StartsWith($"Patient/{s.P1.Id}/_history/", (string?)d["subject"]!["reference"], StringComparison.Ordinal));
-        Assert.Equal([s.R5], Resources(p2, "DocumentReference").Select(d => (string)d["id"]!).Distinct());
+        Assert.Equal(new[] { s.R5, s.R7 }.Order(StringComparer.Ordinal), Resources(p2, "DocumentReference").Select(d => (string)d["id"]!).Distinct().Order(StringComparer.Ordinal));
         Assert.DoesNotContain(s.R5, RawBundle(folder, s.P1.Id), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 確定した記録 R1（版3）に、確定していない訂正の下書き（版4 になるはずのもの）が残っている。その本文は書き出されず、
+    /// R1 の DocumentReference は確定した版の数（DB の record_version）だけで、最新の確定した版3 が current のまま（臨床安全レビューの必須 S1）。
+    /// 変換が record_draft も読むと、医師がまだ確定していない内容が、受け手にその患者の最新の記録として渡る。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "T-R5")]
+    public async Task AC4_T_R5_unfinalized_correction_draft_of_a_finalized_record_is_not_exported_and_the_last_finalized_version_stays_current()
+    {
+        var s = await SeedScenarioAsync(await SetUpReceptionAsync());
+        var drafts = await RowsAsync("SELECT version_number FROM records.record_draft WHERE record_id = @r AND version_number = 4", ("r", Guid.Parse(s.R1)));
+        Assert.NotEmpty(drafts); // 場面の前提：版4 の訂正の下書きがある（確定していない）
+        var folder = await ExportFhirOkAsync(s.S.Tenant);
+        var texts = ExportTexts(folder);
+
+        AssertFoundInExport(texts, R1V3Subjective); // 対照：確定した版3 の本文は見つかる
+        AssertNowhereInExport(texts, CorrectionDraftMarker, "確定していない訂正の下書きの本文");
+        AssertNowhereInExport(texts, "架空の理由：確定していない訂正", "確定していない訂正の理由");
+
+        var versions = await RecordVersionRowsAsync(s.R1);
+        Assert.Equal(3, versions.Count);
+        var docs = DocumentReferencesOf(BundleOf(folder, s.P1.Id), s.R1).OrderBy(VersionIdOf).ToList();
+        Assert.Equal(versions.Select(v => (int)v["version_number"]!), docs.Select(VersionIdOf));
+        Assert.Equal(["superseded", "superseded", "current"], docs.Select(d => (string?)d["status"]));
+        Assert.Empty(ProvenancesTargeting(BundleOf(folder, s.P1.Id), $"DocumentReference/{s.R1}/_history/4"));
+
+        // 読み直しでも版は3つ
+        var read = ReadOk(RawBundle(folder, s.P1.Id));
+        var r1 = read.Records.Single(r => InterchangeReflection.Str(r, "RecordId") == s.R1);
+        Assert.Equal(3, InterchangeReflection.List(r1, "Versions").Count);
+    }
+
+    /// <summary>
+    /// 書き直しの結び付き（rewrite_of_record_id・rewrite_of_patient_id）は書き出さない（3.5・5.4。別の患者の記録を指すため。臨床安全レビューの推奨 R2）。
+    /// P1 に書いて取消した R2 を、P2 の受付に R7 として書き直した。P2 の Bundle に R2 の ID が現れず、R7 の DocumentReference と Provenance に P1 の ID が現れない
+    /// （P2 の Bundle には P1–P2 の印の相手として P1 の ID が正しく出るので、Bundle 全体ではなく R7 の資源で見る）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "T-R5")]
+    public async Task AC4_T_R5_rewrite_link_to_the_voided_record_of_another_patient_is_not_exported()
+    {
+        var s = await SeedScenarioAsync(await SetUpReceptionAsync());
+        var row = await RecordRowAsync(s.R7);
+        Assert.Equal(s.R2, S(row["rewrite_of_record_id"])); // 場面の前提
+        Assert.Equal(s.P1.Id, S(row["rewrite_of_patient_id"]));
+        var folder = await ExportFhirOkAsync(s.S.Tenant);
+        var p2Raw = RawBundle(folder, s.P2.Id);
+        var p2 = JsonNode.Parse(p2Raw)!;
+
+        Assert.DoesNotContain(s.R2, p2Raw, StringComparison.OrdinalIgnoreCase);
+        var r7Resources = DocumentReferencesOf(p2, s.R7)
+            .Concat(Resources(p2, "Provenance").Where(p => p["target"]!.AsArray().Any(t => ((string?)t!["reference"] ?? "").StartsWith($"DocumentReference/{s.R7}/", StringComparison.Ordinal))))
+            .ToList();
+        Assert.Equal(2, r7Resources.Count); // 版1 の DocumentReference と Provenance
+        foreach (var resource in r7Resources)
+        {
+            var text = resource.ToJsonString();
+            Assert.DoesNotContain(s.P1.Id, text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(s.R2, text, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var doc = Assert.Single(DocumentReferencesOf(p2, s.R7));
+        Assert.Equal(RewrittenBody, Encoding.UTF8.GetString(Convert.FromBase64String((string)doc["content"]![0]!["attachment"]!["data"]!)));
+        Assert.Null(doc["relatesTo"]); // 書き直しの元を relatesTo で指さない
     }
 
     [Fact]
