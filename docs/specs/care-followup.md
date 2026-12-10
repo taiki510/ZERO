@@ -173,7 +173,8 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | `primary_staff_id` | `uuid NULL`（主担当。Access の職員。存在と有効は書き込みのときに Access の公開の口で確かめる。6.8、ADR-0016） |
 | `started_at`、`started_by` | NOT NULL |
 | `ended_at`、`ended_by`、`end_reason`（`transferred`・`deceased`・`other`）、`end_note` | `status='ended'` のときだけ NOT NULL（CHECK） |
-| `last_run_id`、`last_source_state` | `uuid NULL`（外部キー → `care.extraction_run`）、`text NULL`（`readable`・`not_found`・`ambiguous`・`inactive`・`deceased`・`key_system_mismatch`・`malformed`）。抽出のたびに、作業の有無に関係なく `active` のすべての登録について更新する（6.7）。一度も抽出していない登録は NULL |
+| `identity_birth_date` | `date NULL`。登録のときに職員が確かめ、サーバーが連携元と照らした生年月日（6.5 の `confirmedBirthDate`）。本人を見分けるための照らしの値で、表示には使わない（5.3）。新しい登録では必ず入れる（アプリ。`POST /enrollments` は `confirmedBirthDate` が必須）。NULL はこの列を足す移行より前の登録だけで、`identity_unconfirmed` として扱う（6.7）。#560 の設計（`tenant-export.md` 17.2 の (3)）で足した |
+| `last_run_id`、`last_source_state` | `uuid NULL`（外部キー → `care.extraction_run`）、`text NULL`（`readable`・`not_found`・`ambiguous`・`inactive`・`deceased`・`key_system_mismatch`・`malformed`・`identity_mismatch`・`identity_unconfirmed`）。抽出のたびに、作業の有無に関係なく `active` のすべての登録について更新する（6.7）。一度も抽出していない登録は NULL |
 | `source_state_since_run_id` | `uuid NULL`（外部キー → `care.extraction_run`）。`last_source_state` が前の値から**変わったとき**（NULL からを含む）だけ、その実行の ID にする。同じ状態が続く間は変えない。「その状態になってから最初の抽出の日」（6.7）は、この実行の `as_of_date` で出す。`last_source_state` が NULL なら NULL（CHECK `(last_source_state IS NULL) = (source_state_since_run_id IS NULL)`） |
 | `version` | `int`（楽観的な排他。抽出による `last_run_id`・`last_source_state` の更新では上げない。6.6） |
 
@@ -272,7 +273,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 
 ### 5.3 持たないもの
 
-- 連携元の患者の氏名・カナ・生年月日・電話番号は保存しない（毎回連携元から読む。ADR-0003 の「二重の正本を持たない」）。保存するのは鍵と、判断の根拠にした日付（`care.task_trigger`）だけ。
+- 連携元の患者の氏名・カナ・生年月日・電話番号は保存しない（毎回連携元から読む。ADR-0003 の「二重の正本を持たない」）。保存するのは鍵と、判断の根拠にした日付（`care.task_trigger`）と、登録のときに確かめた生年月日（`care.enrollment.identity_birth_date`）だけ。この生年月日は「登録のときにこの鍵が指していた人」の照らしの値で、画面にも応答にも患者の生年月日として出さず、連携元の値が変わっても書き換えない（正本は連携元のまま。二重の正本にならない）。足した理由は、鍵（患者番号）が後から別の人を指すようになったこと（取り込み先の連携元の構成が元と別の実体を指す、連携元での番号の付け直し・使い回し）に、鍵だけでは気づけないため（`tenant-export.md` 17.2 の (3)、HZ-313）。
 - 連携元が読めないときの一覧は、鍵（患者番号）だけを出し、氏名を出さない（8.1）。
 
 ## 6. 振る舞い
@@ -356,6 +357,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 - 抽出のたびに、`active` のすべての登録について `care.enrollment.last_source_state` を更新する（5.2）。作業の有無に関係ない。
 - `readable` 以外の登録は、`GET /tasks` の別の欄「台帳の要確認」に、登録ごとに出す：患者番号（読めないときは氏名を出さない。5.3）、状態（「連携元で患者が見つからない」「連携元で同じ番号の患者が複数いる」「連携元で使われていない記録」「連携元で死亡」「連携元の構成と番号の種類が違う」）、その状態になってから最初の抽出の日（`source_state_since_run_id` の実行の `as_of_date`。5.2。何か月も放っておかれた登録を見分けるため）、主担当、開いた作業があればその作業。
 - 職員がする対処：連携元で確かめ、正しい鍵で登録し直して古い登録を終える（`end`。理由 `other`、メモ必須）、死亡なら理由 `deceased` で終える。この欄から登録が消えるのは、登録を終えるか、次の抽出で `readable` に戻ったときだけで、黙って消えない。
+- **本人の照らし（#560 の設計で足した）**：連携元から患者を読めたとき（ちょうど1人）、その生年月日を登録の `identity_birth_date` と比べる。違えば `identity_mismatch`（「連携元の患者の生年月日が、登録のときに確かめた日と違う（別の人を指している可能性）」）、登録に値がなければ `identity_unconfirmed`（「登録のときの本人の確かめの記録がない」）とし、`readable` にしない。抽出ではその登録を `unreadable` と数え、作業を作らず、閉じもしない。抽出のときだけでなく、`GET /tasks`・`GET /tasks/{id}`・`POST /enrollments/search` で連携元を読むたびに同じ照らしをし、合わなければ `patient.readable=false`・`unreadableReason=identity-mismatch`（または `identity-unconfirmed`）として、氏名・カナ・電話番号・予定・受診を返さない（12.11 の8。取り込みの直後、最初の抽出より前に作業を開いても、別の人の氏名・電話番号が出ない）。職員がする対処は上と同じ（連携元で確かめ、正しい鍵で登録し直して古い登録を終える。生年月日の訂正が連携元であったときも登録し直す）。止まらないのは、別の人の生年月日がたまたま同じときだけ（`tenant-export.md` 17.10 の4）。
 - 責任者（医師）向けの数（8.1 の `GET /conditions` の最後の抽出の件数）にも、この欄の件数を出す。
 - 死亡も出すのは、台帳を終える操作（理由 `deceased`）が要り、連携元の死亡の記録の誤りに気づく機会にもなるため。
 
@@ -564,6 +566,8 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
   - 既存の危険事象の直し（臨床安全レビュー 推奨6）：(a) HZ-201 の「確かめている試験」に、9.2 の noshow の場合（E2 の (a)）を書く。(b) HZ-203 の対策の文を「予定ごとに開いた作業は1つ」から、この設計の鍵「患者ごと・作業の種類ごとに開いた作業は1つ」（3.5）に書き換える。(c) HZ-204 で #306 と一緒に決めることになっていた「受診あり」の判定は、この設計で「数える Encounter」（6.2）に決めた。#306 へ、受付から Encounter（`appointment` の参照つき）を出すことと、受付を取り消したら Encounter も数えない状態（`cancelled` か `entered-in-error`）にすることを申し送る。(2) M5 の要求（REQ）を、この設計の台帳・抽出の条件・作業・連絡・引継ぎ・閉じ方から書き起こす（HZ-201〜299 の行が指す要求）。(3) CASE-02 の版を上げ、固定する条件の抽出の条件を「最後の受診から42日以上、先の予定がない」に書き換え、R2（本体の REQ-512）と R1（予約の取り消しの記録。#306）を「入力の側」と注記する。
 - ux-designer へ：12節に画面の節を足す。`case-comparison.md` の2節に時間をまたぐ症例の扱い（9.4）を足す。
 - PM へ：11.2 による #308 の範囲の直し。#273 は `risk:A` に直った（13節）ので、実装の PR には臨床安全とセキュリティのレビューをかける。
+
+- 書き出し・取り込み（#560）：`care` の保存先は、医療機関の書き出しの部分 `care` として宿主が書き出し・取り込む（`docs/specs/tenant-export.md` 17節、ADR-0044）。`care` の表に列を足すときは、17.4 の割り当てを直す（目録の網羅の試験が落ちる）。取り込みのために DB のトリガー・権限は変えない（17.7）。
 
 ### 11.2 ZERO 本体に要る入力（#308 と照らす）
 
@@ -927,7 +931,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
    - `TaskOutcome` に `visit_confirmed`（受診を確かめた）・`declined`（本人が受診を望まない）を足す（CHECK と移行ファイル）。
    - `visit_confirmed` は作業の `last_match_state='no_longer_matching'` のときだけ、`unreachable` は誤記の印の付いていない `attempt` が1件以上のときだけ。違えば 422 `outcome-not-allowed`（8.5 に足す）。
    - `declined`・`other`（閉じる）と `cancel` の `other` は `note` 必須（空白だけも不可。DB の CHECK も足す）。`POST /tasks/{id}/contacts` の `method`・`result` が `other` なら `note` 必須。
-8. 読めなかったことと、なかったことを分けて返す（臨床安全レビュー 必須1。12.4・12.5 の状態の表）。`GET /tasks` の行と `GET /tasks/{id}` の `patient` に、`readable=false` のときの理由（`unreadableReason`：`source-unavailable`（連携元が止まっている・時間切れ）・`not-found`・`key-system-mismatch`・`source-not-configured` など）を足す。画面は `readable=false` のとき、`lastVisitDate`・`lastAppointment`・`appointments`・`phone` の値（`null`・空）を「ない」と読まず、すべて「分かりません」と出す（値でなく `readable` で出し分ける）。`readable=true` のときは `sourceState` を今のとおり返す。今の実装（`ReadPatientAsync` の `fallback`）は読めなかったときに `lastVisitDate=null`・`appointments=[]` を返し、受診も予定もないときと区別できない（main に前からある形。#273）。
+8. 読めなかったことと、なかったことを分けて返す（臨床安全レビュー 必須1。12.4・12.5 の状態の表）。`GET /tasks` の行と `GET /tasks/{id}` の `patient` に、`readable=false` のときの理由（`unreadableReason`：`source-unavailable`（連携元が止まっている・時間切れ）・`not-found`・`key-system-mismatch`・`source-not-configured`・`identity-mismatch`・`identity-unconfirmed` など。後の2つは 6.7 の本人の照らし）を足す。画面は `readable=false` のとき、`lastVisitDate`・`lastAppointment`・`appointments`・`phone` の値（`null`・空）を「ない」と読まず、すべて「分かりません」と出す（値でなく `readable` で出し分ける）。`readable=true` のときは `sourceState` を今のとおり返す。今の実装（`ReadPatientAsync` の `fallback`）は読めなかったときに `lastVisitDate=null`・`appointments=[]` を返し、受診も予定もないときと区別できない（main に前からある形。#273）。
 
 ### 12.12 未決事項と限界
 
@@ -997,3 +1001,4 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 - 2026-12-10：PR #565 の臨床安全レビュー必須1を受けて、6.5 と 11.1 の「打ち間違いもサーバーの照らしで止まる」と読める文を直した。`confirmedBirthDate` の照らしは (1) と (2) の間の入れ替わりへの守りで、打ち間違いへの守りは確かめの画面だけ。API の形は変えていない。
 - 2026-12-10：v0.4。#556（M5-02）で 12節「画面と操作の流れ」を足した（画面設計担当）。作業の画面の患者と帯2の関係（12.2）、一覧・詳細・ダイアログの要素と重さ、患者の取り違えの守り（開いた回の印、応答の患者の照らし）、画面のために API に足すもの（12.11）。12.11 の6・7 は 5.1・5.2・8.2〜8.5 を変える。本文は #556 の実装の PR で揃える（PR #581 の設計担当の決定）。
 - 2026-12-10：v0.4 の PR #581 のレビューを反映した。必須：12.11 の6・7・12.7・12.12 を設計担当の決定の形に揃えた（`endEnrollment: { expectedVersion }`、400・403・409、`outcome-not-allowed`。2つの要求に分ける表示を消した）、連携元を読めないとき・連携元での状態が「読める」以外のときの K1・K2 の表示（12.4・12.5 の状態の表、12.11 の8）、409 `patient-mismatch` の後に入力を捨てる（12.8）。推奨：患者IDを URL に載せない渡し方（12.2）、抽出を動かす範囲（12.3・12.4）、一覧の読みの回の印（12.4）、［自分に割り当てる］を出す条件と K2 を直に開いたときの同じ読みの印（12.5）、K3 の候補の利用者ID（12.6）、K8 の手がかり（12.7）、12.8 の応答の追加と既定の表示、12.14 の確かめの追加。
+- 2026-12-10：#560（M5-06）で、11.1 に書き出し・取り込みの申し送りを足した（`tenant-export.md` 17節、ADR-0044）。PR #585 の臨床安全レビュー必須1を受けて、登録のときに確かめた生年月日を台帳に残し（5.2 の `identity_birth_date`、5.3）、連携元を読むたびに比べる本人の照らしを足した（6.7、12.11 の8）。実装は別のチケットで、#560 の実装より先に入れる（`tenant-export.md` 17.10 の4）。
