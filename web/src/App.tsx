@@ -182,7 +182,7 @@ function App() {
     case 'checking':
       return (
         <main>
-          <p>確認しています…</p>
+          <p role="status">ログインの状態を確かめています…</p>
         </main>
       )
     case 'loggedOut':
