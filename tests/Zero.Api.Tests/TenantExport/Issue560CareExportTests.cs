@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 using static Zero.Api.Tests.TenantExport.CareExportCatalog;
 
@@ -15,9 +16,9 @@ namespace Zero.Api.Tests.TenantExport;
 /// 連携元の構成を持たず、抽出と連携元の読みを通せないため）。入れる形は、通常の書き込みが作る形（開いた作業に子の行を入れてから閉じる、など）に合わせる。
 /// 運用者の手順（--export-tenant / --import-tenant）・HTTP の API・DB の表・書き出しのファイルだけを使い、実装の型は読まない。
 ///
-/// この PR で書いていない 17.9 の項目（理由は PR 本文）：4（使う形での確かめ）・5（移した後の最初の抽出）・11（構成が別の実体を指す）は、
-/// 取り込み先に連携元の構成（CareSupport:Sources）を置く足場（TargetSite が設定を受けない）が要るので、実装の PR で足場と一緒に足す。
-/// 10 のうち「構成がない」の知らせだけを書いた。
+/// 17.9 の4（使う形での確かめ）・5（移した後の最初の抽出）は、臨床安全レビューの必須の指摘を受けて足した。5 の場面だけは、閉じた作業の指紋を本物にするため、元の側で通常の API で作る。取り込み先に連携元の構成（CareSupport:Sources）を置く足場は、
+/// 試験のコードだけで作る（TargetSite.App は設定を受けないので、target.Root.WithWebHostBuilder で UseSetting し、時計を差し替えた別のアプリを起動する）。元の側は、この試験の ConfigureHost で種類 zero にする。
+/// この PR で書いていない 17.9 の項目（理由は PR 本文）：11（構成が別の実体を指す）は、実装の PR で足す。10 のうち「構成がない」の知らせだけを書いた。
 ///
 /// 設計メモが決めていなくて推測した点：
 /// Q1 拒んだときの出力は 447 と同じ「取り込みを拒みました：&lt;ファイル&gt; の &lt;行&gt; 行目 の項目 &lt;項目&gt; が規則 &lt;符号&gt; に反しています。」（Kernel の PortableImportException）。
@@ -32,6 +33,19 @@ namespace Zero.Api.Tests.TenantExport;
 [Trait("Issue", "560")]
 public sealed class Issue560CareExportTests : TenantExportTestBase
 {
+    private static readonly string ZeroPatientSystem = Zero.Kernel.Fhir.ZeroFhirCanonical.SidBase + "patient-number";
+
+    /// <summary>
+    /// 元の側のアプリを、連携元の種類 zero（本体そのもの）にする。
+    /// 注意：この型のすべての試験で、元の側は zero の構成で動く。鍵の system が example.invalid の場面（SeedCareAsync の既定）で元の側の API を読むと、
+    /// 鍵の system の違いで「読めない」の結果になる。元の側で API を読む試験を足すときは、鍵を <see cref="ZeroPatientSystem"/> にするか、その結果を前提に書く（空の一致を防ぐ）。
+    /// </summary>
+    protected override void ConfigureHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+    {
+        base.ConfigureHost(builder);
+        builder.UseSetting("CareSupport:Sources:kakuu-01:Kind", "zero");
+    }
+
     private const string Timestamp = "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'";
     private const string PatientSystem = "https://example.invalid/fhir/sid/kakuu-patient-number";
     private static readonly string[] CareTableNames = [.. Tables.Select(t => t.Table)];
@@ -59,8 +73,9 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     /// 患者3：開いた作業。設定の変更2回。抽出の実行3件（うち1件は連携元の失敗）。照会の記録。
     /// <paramref name="marker"/> は連絡・割当・閉じたメモに入れる目印（分離の試験で、別の医療機関の書き出しに出ないことを見る）。
     /// </summary>
-    private async Task<CareScenario> SeedCareAsync(string code = "kakuu-01", string name = "架空第一クリニック", string marker = "", int slot = 0)
+    private async Task<CareScenario> SeedCareAsync(string code = "kakuu-01", string name = "架空第一クリニック", string marker = "", int slot = 0, string keySystem = PatientSystem)
     {
+        var zero = keySystem != PatientSystem;
         var s = await SeedScenarioAsync(code, name, marker, slot);
         var t = s.Tenant.Id;
         var numbers = new List<string>();
@@ -77,7 +92,11 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
         var (a1, a1l, r1, a2) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var (s1a, s1h1, s1h2, s2) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         string n1 = numbers[0], n2 = numbers[1], n3 = numbers[2];
-        string key(string n) => $"'{PatientSystem}', '{n}'";
+        string key(string n) => $"'{keySystem}', '{n}'";
+        // 本体を連携元にする試験（17.9 の4・5）では、本人の照らしの値を、本体の患者の最新の生年月日にする（でなければ読むたびに identity-mismatch になる）
+        string birth(string n, string? literal) => zero
+            ? $"(SELECT d.birth_date FROM patients.demographics_version d JOIN patients.patient pp ON pp.id = d.patient_id WHERE pp.tenant_id = '{G(t)}' AND pp.patient_number::text = '{n}' ORDER BY d.version DESC LIMIT 1)"
+            : literal is null ? "NULL" : $"date '{literal}'";
         string at(int day, int hour = 9) => $"timestamptz '2026-06-{day:D2} {hour:D2}:00:00+00'";
         var sql = new StringBuilder();
         void add(string text) => sql.AppendLine(text);
@@ -88,10 +107,10 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
         add(run(runF, 15, "source_failed", "2026-06-15", "0, 0, 0, 0, 0, 0, 0"));
         string enroll(Guid id, string n, string status, string extra) =>
             $"INSERT INTO care.enrollment (id, tenant_id, patient_key_system, patient_key_value, program, status, primary_staff_id, started_at, started_by, ended_at, ended_by, end_reason, end_note, last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, version, identity_birth_date) VALUES ('{G(id)}', '{G(t)}', {key(n)}, 'diabetes', '{status}', {extra});";
-        add(enroll(e1, n1, "active", $"'{G(staffC)}', {at(1)}, '{G(staffA)}', NULL, NULL, NULL, NULL, '{G(runB)}', 'readable', '{G(runA)}', NULL, 3, date '1975-06-15'"));
-        add(enroll(e2o, n2, "ended", $"NULL, {at(1)}, '{G(staffA)}', {at(3)}, '{G(staffB)}', 'transferred', '{marker}転院（架空）', NULL, NULL, NULL, NULL, 2, date '1980-01-20'"));
-        add(enroll(e2, n2, "active", $"'{G(staffB)}', {at(4)}, '{G(staffA)}', NULL, NULL, NULL, NULL, '{G(runB)}', 'readable', '{G(runA)}', NULL, 1, date '1980-01-20'"));
-        add(enroll(e3, n3, "active", $"NULL, {at(4)}, '{G(staffA)}', NULL, NULL, NULL, NULL, '{G(runB)}', 'not_found', '{G(runB)}', NULL, 1, NULL"));
+        add(enroll(e1, n1, "active", $"'{G(staffC)}', {at(1)}, '{G(staffA)}', NULL, NULL, NULL, NULL, '{G(runB)}', 'readable', '{G(runA)}', NULL, 3, {birth(n1, "1975-06-15")}"));
+        add(enroll(e2o, n2, "ended", $"NULL, {at(1)}, '{G(staffA)}', {at(3)}, '{G(staffB)}', 'transferred', '{marker}転院（架空）', NULL, NULL, NULL, NULL, 2, {birth(n2, "1980-01-20")}"));
+        add(enroll(e2, n2, "active", $"'{G(staffB)}', {at(4)}, '{G(staffA)}', NULL, NULL, NULL, NULL, '{G(runB)}', 'readable', '{G(runA)}', NULL, 1, {birth(n2, "1980-01-20")}"));
+        add(enroll(e3, n3, "active", $"NULL, {at(4)}, '{G(staffA)}', NULL, NULL, NULL, NULL, '{G(runB)}', 'not_found', '{G(runB)}', NULL, 1, {birth(n3, null)}"));
         string task(Guid id, Guid enrollment, string n, Guid assignee, int day, string fp) =>
             $"INSERT INTO care.task (id, tenant_id, kind, enrollment_id, patient_key_system, patient_key_value, status, assignee_staff_id, created_at, created_by_run_id, fact_fingerprint, outcome, outcome_appointment_ref, cancel_reason, closed_at, closed_by, close_note, last_run_id, last_match_state, version) VALUES ('{G(id)}', '{G(t)}', 'missed_visit_follow_up', '{G(enrollment)}', {key(n)}, 'open', '{G(assignee)}', {at(day)}, '{G(runA)}', '{fp}', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1);";
         string trigger(Guid id, int seq, string kind, string basis, string? reference) =>
@@ -543,6 +562,236 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
         Assert.Equal(await CareSnapshotAsync(Root.Database, a.S.Tenant.Id), await CareSnapshotAsync(target.Database, a.S.Tenant.Id));
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM care.task WHERE tenant_id = @c AND id IN (SELECT id FROM care.task WHERE tenant_id = @a)", ("c", c.S.Tenant.Id), ("a", a.S.Tenant.Id)));
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM care.task WHERE tenant_id = @c AND close_note LIKE '%' || @m || '%'", ("c", a.S.Tenant.Id), ("m", MarkerB)));
+    }
+
+    // ======================= 4・5. 使う形での確かめと、移した後の最初の抽出（17.9 の4・5。連携元は種類 zero） =======================
+
+    /// <summary>取り込み先に、連携元を種類 zero にした別のアプリを起動し、取り込んだ管理者（運用者が戻したもの）で入る。</summary>
+    private async Task<(Browser Browser, Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> App)> TargetWithZeroSourceAsync(TargetSite target, Scenario s)
+    {
+        var app = target.Root.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting($"CareSupport:Sources:{s.Tenant.Code}:Kind", "zero");
+            builder.ConfigureServices(services =>
+            {
+                Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.RemoveAll<TimeProvider>(services);
+                Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<TimeProvider>(services, Clock);
+            });
+        });
+        var admin = s.AdminStaff1.User;
+        var (exit, _, secret) = await ReissueAsync(target, s.Tenant.Code, admin.UserId);
+        Assert.Equal(0, exit);
+        var user = new TestUser(s.Tenant, admin.UserId, admin.DisplayName, OperatorPassword, secret!, IsAdmin: true);
+        var browser = new Browser(app.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false }));
+        using var login = await browser.LoginAsync(user, Clock.GetUtcNow());
+        Assert.Equal(System.Net.HttpStatusCode.OK, login.StatusCode);
+        return (browser, app);
+    }
+
+    [Fact]
+    [Trait("Status", "Pending")]
+    [Trait("Req", "#560-2")]
+    [Trait("Hazard", "HZ-313")]
+    public async Task Care_AfterImport_TaskDetailShowsTheSamePatientFromTheZeroSource()
+    {
+        var x = await SeedCareAsync(keySystem: ZeroPatientSystem);
+        var folder = await ExportOkAsync(x.S.Tenant);
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+        var (targetAdmin, app) = await TargetWithZeroSourceAsync(target, x.S);
+        await using var _ = app;
+        var sourceAdmin = x.S.Admin1;
+
+        var paths = new List<string> { "/api/care/tasks?state=open", "/api/care/tasks?state=closed" };
+        foreach (var id in new[] { x.TaskDoneP1, x.TaskCancelledP2, x.TaskDoneP2, x.TaskOpenP2, x.TaskOpenP3 })
+            paths.Add($"/api/care/tasks/{G(id)}");
+        foreach (var path in paths)
+            Assert.Equal(await BodyOkAsync(sourceAdmin, path), await BodyOkAsync(targetAdmin, path));
+
+        // 元で患者が読めている（本人の照らしが通り、連携元の氏名・生年月日・患者番号が出ている）ことを確かめる。読めていないと「一致」は空の一致になる
+        foreach (var (id, number) in new[] { (x.TaskDoneP1, x.Numbers[0]), (x.TaskOpenP2, x.Numbers[1]) })
+        {
+            var detail = JsonNode.Parse(await BodyOkAsync(targetAdmin, $"/api/care/tasks/{G(id)}"))!;
+            Assert.True((bool?)detail["patient"]?["readable"] == true, $"取り込み先で作業 {G(id)} の患者が読めない");
+            Assert.Equal(number, (string?)detail["patient"]?["patientNumber"]);
+        }
+
+        foreach (var number in x.Numbers)
+        {
+            var body = new JsonObject { ["patientKey"] = new JsonObject { ["system"] = ZeroPatientSystem, ["value"] = number } };
+            using var fromSource = await sourceAdmin.PostAsync("/api/care/enrollments/search", body.DeepClone());
+            using var fromTarget = await targetAdmin.PostAsync("/api/care/enrollments/search", body.DeepClone());
+            Assert.Equal(System.Net.HttpStatusCode.OK, fromSource.StatusCode);
+            Assert.Equal(System.Net.HttpStatusCode.OK, fromTarget.StatusCode);
+            Assert.Equal(WithoutTrace(await fromSource.Content.ReadAsStringAsync(Ct)), WithoutTrace(await fromTarget.Content.ReadAsStringAsync(Ct)));
+        }
+    }
+
+    private static async Task<List<string>> TaskAndEnrollmentFactsAsync(TestDatabase db, Guid tenantId) =>
+    [
+        .. await TextsAsync(db, "SELECT patient_key_value || '|' || kind || '|' || status || '|' || fact_fingerprint FROM care.task WHERE tenant_id = @t ORDER BY 1", ("t", tenantId)),
+        .. await TextsAsync(db, "SELECT patient_key_value || '|' || status || '|' || coalesce(last_source_state, '-') || '|' || (still_matching_closed_task_id IS NOT NULL)::text FROM care.enrollment WHERE tenant_id = @t ORDER BY 1", ("t", tenantId)),
+    ];
+
+    private static string RunWithoutIdentity(string body)
+    {
+        var json = JsonNode.Parse(body)!.AsObject();
+        json.Remove("runId");
+        json.Remove("runAt");
+        json.Remove("traceId");
+        return json.ToJsonString();
+    }
+
+    /// <summary>
+    /// 17.9 の5。場面は、元の側で通常の API で作る（閉じた作業の指紋を、連携元 zero が計算した本物にするため。管理用の接続で入れた作り物の指紋では、抑える分岐を通らない）。
+    /// 患者5：受診も予約もない（遡る期間に数える受診がない＝すぐに C2 に当たる）。抽出で作業ができ、unreachable で閉じる（事実は変わらない）。閉じた後の誤記の印は付けない。
+    ///        → 次の抽出は、新しい作業を作らず「閉じた後も条件に当たり続けている」に数える（care-followup.md 6.4 の表の3行目）。
+    /// 患者6：同じく作業ができ、連絡の試み（つながった）を記録して閉じ、閉じた後にその試みに誤記の印を付ける
+    ///        → 次の抽出は、指紋が同じでも新しい作業を作る（6.4 の表の下の1つ目。逆の分岐）。
+    /// 書き出しの後、元の側の抽出で両方の分岐を通ったこと（抑えた件数・その患者の鍵・作った件数）を先に確かめ、通っていなければ「空の一致」として落とす。
+    /// そのうえで取り込み先の最初の抽出を、元の抽出と比べる。
+    /// </summary>
+    [Fact]
+    [Trait("Status", "Pending")]
+    [Trait("Req", "#560-2")]
+    [Trait("Hazard", "HZ-203")]
+    [Trait("Hazard", "HZ-313")]
+    public async Task Care_AfterImport_FirstExtractionDoesNotRecreateClosedTasksWithUnchangedFacts()
+    {
+        var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var tenantId = s.Tenant.Id;
+        var admin = s.Admin1; // 管理者（設定）と医師（台帳・抽出・作業）の職種を持つ
+
+        async Task<JsonNode> OkJsonAsync(HttpResponseMessage response, System.Net.HttpStatusCode expected)
+        {
+            var text = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.StatusCode == expected, $"{response.RequestMessage?.RequestUri}：{(int)response.StatusCode} {text}");
+            return JsonNode.Parse(text)!;
+        }
+
+        JsonObject KeyOf(string number) => new() { ["system"] = ZeroPatientSystem, ["value"] = number };
+
+        // 条件 C2（最終受診からの期間）を使う。値は架空の試験の値
+        using (var setting = await admin.SendAsync(HttpMethod.Put, "/api/settings/care.extraction.since_last_visit_days", new JsonObject
+        {
+            ["value"] = new JsonObject { ["days"] = 42 }, ["useDefault"] = false, ["expectedRevision"] = 0, ["reason"] = "試験の設定（架空）",
+        }))
+        {
+            await OkJsonAsync(setting, System.Net.HttpStatusCode.OK);
+        }
+
+        // 受診も予約もない患者を2人登録し、台帳に載せる
+        var people = new[] { Person(5), Person(6) };
+        people[0]["name"] = "試験　五郎";
+        people[1]["name"] = "試験　六郎";
+        var p5 = await RegisterOkAsync(s.Setup.Clerk, people[0]);
+        var p6 = await RegisterOkAsync(s.Setup.Clerk, people[1]);
+        foreach (var (patient, body) in new[] { (p5, people[0]), (p6, people[1]) })
+        {
+            using var enrolled = await admin.PostAsync("/api/care/enrollments", new JsonObject
+            {
+                ["patientKey"] = KeyOf(patient.Number), ["confirmedBirthDate"] = (string)body["birthDate"]!, ["program"] = "diabetes",
+            });
+            await OkJsonAsync(enrolled, System.Net.HttpStatusCode.Created);
+        }
+
+        // 元の側の最初の抽出：2人とも作業ができる
+        using (var first = await admin.PostAsync("/api/care/extraction-runs"))
+        {
+            Assert.Equal(2, (int)(await OkJsonAsync(first, System.Net.HttpStatusCode.OK))["createdCount"]!);
+        }
+
+        async Task<(Guid Id, int Version)> OnlyTaskOfAsync(string number)
+        {
+            var rows = await TextsAsync(Root.Database, "SELECT id::text || '|' || version::text FROM care.task WHERE tenant_id = @t AND patient_key_value = @n", ("t", tenantId), ("n", number));
+            var parts = Assert.Single(rows).Split('|');
+            return (Guid.Parse(parts[0]), int.Parse(parts[1], CultureInfo.InvariantCulture));
+        }
+
+        var (t5, v5) = await OnlyTaskOfAsync(p5.Number);
+        var (t6, _) = await OnlyTaskOfAsync(p6.Number);
+        Clock.Advance(TimeSpan.FromMinutes(1)); // ログインの無操作の失効（既定10分）より短く進める
+
+        // 患者5：連絡がつかないまま閉じる（事実は変わらない。誤記の印は付けない）
+        using (var closed = await admin.PostAsync($"/api/care/tasks/{G(t5)}/close", new JsonObject
+        {
+            ["patientKey"] = KeyOf(p5.Number), ["expectedVersion"] = v5, ["outcome"] = "unreachable", ["note"] = "連絡がつかない（架空）",
+        }))
+        {
+            await OkJsonAsync(closed, System.Net.HttpStatusCode.OK);
+        }
+
+        // 患者6：つながったと記録して閉じ、閉じた後にその試みに誤記の印を付ける
+        using (var contact = await admin.PostAsync($"/api/care/tasks/{G(t6)}/contacts", new JsonObject
+        {
+            ["patientKey"] = KeyOf(p6.Number), ["clientRequestId"] = G(Guid.NewGuid()),
+            ["attemptedAt"] = Clock.GetUtcNow().AddSeconds(-30).ToString("o", CultureInfo.InvariantCulture), ["method"] = "phone", ["result"] = "reached", ["note"] = "つながった（架空）",
+        }))
+        {
+            await OkJsonAsync(contact, System.Net.HttpStatusCode.Created);
+        }
+
+        var attempt6 = Guid.Parse((await TextsAsync(Root.Database, "SELECT id::text FROM care.contact_attempt WHERE tenant_id = @t AND task_id = @k AND entry_kind = 'attempt'", ("t", tenantId), ("k", t6))).Single());
+        var (_, v6) = await OnlyTaskOfAsync(p6.Number);
+        using (var closed = await admin.PostAsync($"/api/care/tasks/{G(t6)}/close", new JsonObject
+        {
+            ["patientKey"] = KeyOf(p6.Number), ["expectedVersion"] = v6, ["outcome"] = "other", ["note"] = "つながったので閉じた（架空）",
+        }))
+        {
+            await OkJsonAsync(closed, System.Net.HttpStatusCode.OK);
+        }
+
+        Clock.Advance(TimeSpan.FromMinutes(1)); // ログインの無操作の失効（既定10分）より短く進める
+        using (var retracted = await admin.PostAsync($"/api/care/tasks/{G(t6)}/contacts/{G(attempt6)}/retraction", new JsonObject
+        {
+            ["patientKey"] = KeyOf(p6.Number), ["clientRequestId"] = G(Guid.NewGuid()), ["reason"] = "別の患者への電話だった（架空）",
+        }))
+        {
+            await OkJsonAsync(retracted, System.Net.HttpStatusCode.Created);
+        }
+
+        // 書き出す（元の側の次の抽出より前の状態）
+        var folder = await ExportOkAsync(s.Tenant);
+        var closed56 = new[] { t5, t6 };
+        const string ClosedRows = "SELECT id::text || '|' || status || '|' || coalesce(outcome, '-') || '|' || closed_at::text || '|' || version::text || '|' || fact_fingerprint FROM care.task WHERE id = ANY(@ids) ORDER BY 1";
+        var closedBefore = await TextsAsync(Root.Database, ClosedRows, ("ids", closed56));
+        Assert.Equal(2, closedBefore.Count);
+
+        // 元の側の次の抽出：守る分岐を通ったことを先に確かめる（通っていなければ、下の比較は空の一致になる）
+        using var fromSource = await admin.PostAsync("/api/care/extraction-runs");
+        var sourceText = await fromSource.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(System.Net.HttpStatusCode.OK, fromSource.StatusCode);
+        var sourceRun = JsonNode.Parse(sourceText)!;
+        Assert.Equal(1, (int)sourceRun["suppressedCount"]!); // 患者5を抑えた
+        Assert.Equal(1, (int)sourceRun["createdCount"]!); // 患者6を拾い直した
+        var sourceOpen = JsonNode.Parse(await BodyOkAsync(admin, "/api/care/tasks?state=open"))!;
+        var stillMatching = sourceOpen["stillMatchingAfterClose"]!.AsArray();
+        var only = Assert.Single(stillMatching)!;
+        Assert.Equal(ZeroPatientSystem, (string?)only["patientKey"]?["system"]);
+        Assert.Equal(p5.Number, (string?)only["patientKey"]?["value"]);
+        Assert.Equal(G(t5), (string?)only["closedTaskId"]);
+        Assert.Equal(1, await CountAsync(Root.Database, "SELECT count(*) FROM care.task WHERE tenant_id = @t AND patient_key_value = @n", ("t", tenantId), ("n", p5.Number)));
+        Assert.Equal(2, await CountAsync(Root.Database, "SELECT count(*) FROM care.task WHERE tenant_id = @t AND patient_key_value = @n", ("t", tenantId), ("n", p6.Number)));
+
+        // 取り込み先の最初の抽出（同じ時刻）を、元の抽出と比べる
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+        var (targetAdmin, app) = await TargetWithZeroSourceAsync(target, s);
+        await using var _ = app;
+        Assert.Equal(closedBefore, await TextsAsync(target.Database, ClosedRows, ("ids", closed56)));
+        using var fromTarget = await targetAdmin.PostAsync("/api/care/extraction-runs");
+        Assert.Equal(System.Net.HttpStatusCode.OK, fromTarget.StatusCode);
+        Assert.Equal(RunWithoutIdentity(sourceText), RunWithoutIdentity(await fromTarget.Content.ReadAsStringAsync(Ct)));
+
+        // 作られる作業、「閉じた後も条件に当たり続けている」、「台帳の要確認」の件数と鍵が同じ
+        Assert.Equal(await TaskAndEnrollmentFactsAsync(Root.Database, tenantId), await TaskAndEnrollmentFactsAsync(target.Database, tenantId));
+        Assert.Equal(WithoutTrace(sourceOpen["stillMatchingAfterClose"]!.ToJsonString()),
+            WithoutTrace(JsonNode.Parse(await BodyOkAsync(targetAdmin, "/api/care/tasks?state=open"))!["stillMatchingAfterClose"]!.ToJsonString()));
+        // 閉じた作業は変わらない・患者5に新しい作業ができない・患者6には新しい作業が1つだけできる
+        Assert.Equal(closedBefore, await TextsAsync(target.Database, ClosedRows, ("ids", closed56)));
+        Assert.Equal(1, await CountAsync(target.Database, "SELECT count(*) FROM care.task WHERE tenant_id = @t AND patient_key_value = @n", ("t", tenantId), ("n", p5.Number)));
+        Assert.Equal(2, await CountAsync(target.Database, "SELECT count(*) FROM care.task WHERE tenant_id = @t AND patient_key_value = @n", ("t", tenantId), ("n", p6.Number)));
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM care.enrollment WHERE tenant_id = @t AND last_source_state = 'identity_mismatch'", ("t", tenantId)));
     }
 
     // ======================= 8. 乱数の列（17.9 の8。防御ごとに数本） =======================
