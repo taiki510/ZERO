@@ -1,4 +1,4 @@
-最終更新：2026-12-10 1074周（担当5人が継続中。#571・#186 は成果後も動作のため keep。取り込み・起動なし）
+最終更新：2026-12-10 1075周（qa #571 の直しを読み、clinical-safety を起動。担当4人は継続中で keep。取り込みなし）
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -32,7 +32,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 次にやること
 
-- 実行中：developer #542・#186、qa #571、code-reviewer・security-reviewer #590（#588 priority:high。承認後に gate-change-approved）。次の周で結果を読む。#571 の直し後に臨床安全を起動
+- 実行中：developer #542・#186、clinical-safety #571、code-reviewer・security-reviewer #590（#588 priority:high。承認後に gate-change-approved）。次の周で結果を読む。#571 の直し後に臨床安全を起動
 
 - 並行の組み合わせは `docs/requirements/m3-m5-remaining-scope.md` の6.3（組1：#186・M3-24 #554・M3-13 #542）。同じモジュールに触るものは同時にしない
 - analyst #549（M3-20a）を起動済み。ux #556 は起動済み（設計メモ作成中）
