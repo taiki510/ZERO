@@ -1,4 +1,4 @@
-最終更新：2026-12-10 1082周（#592 が出て developer #542 に区切りを依頼。#590・#589 はCI待ち。取り込みなし）
+最終更新：2026-12-10 1083周（#542 を区切り後に qa #574・developer #592 で再起動。#590・#589 はCI待ち。取り込みなし）
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -32,7 +32,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 次にやること
 
-- 実行中：developer #542（#592 を出した。区切り依頼済み。DatabasePrivilegeRules に触るので code・security レビューと gate-change-approved が要る）。#590 は承認済みで gate-change-approved 付与済み、CIが通れば取り込む（推奨は #591）。#554 実装は #542 の後に developer
+- 実行中：qa（#574 の試験37件の直し）・developer #542（#592 の続き：分離の試験の項目追加。DatabasePrivilegeRules に触るので code・security レビューと gate-change-approved が要る）。#590 は承認済みで gate-change-approved 付与済み、CIが通れば取り込む（推奨は #591）。#554 実装は #542 の後に developer
 
 - 並行の組み合わせは `docs/requirements/m3-m5-remaining-scope.md` の6.3（組1：#186・M3-24 #554・M3-13 #542）。同じモジュールに触るものは同時にしない
 - analyst #549（M3-20a）を起動済み。ux #556 は起動済み（設計メモ作成中）
