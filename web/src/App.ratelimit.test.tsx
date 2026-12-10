@@ -54,7 +54,7 @@ describe('REQ-ACCESS-146-1 ログインの入口の回数の上限（画面）',
     })
 
     expect(alert.textContent).toBe('エラー：しばらく待ってから試してください（約10秒）。続くときは管理者に知らせてください。')
-    expect(alert.textContent).not.toBe(loginFailedMessage)
+    expect(alert.textContent).not.toBe(`エラー：${loginFailedMessage}`)
     expect(loginCalls).toHaveLength(1)
     expect((screen.getByRole('button', { name: 'ログイン' }) as HTMLButtonElement).disabled).toBe(false) // 待った後に自分で押せる
   })

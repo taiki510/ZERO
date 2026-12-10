@@ -76,7 +76,7 @@ export function ChangePasswordScreen({ user, onChanged, onUnauthorized }: Props)
           <input
             id="change-current"
             ref={currentField}
-            type={reveal ? 'text' : 'password'}
+            type="password"
             autoComplete="current-password"
             required
             value={current}
@@ -89,6 +89,9 @@ export function ChangePasswordScreen({ user, onChanged, onUnauthorized }: Props)
             id="change-next"
             aria-describedby="change-next-rule"
             type={reveal ? 'text' : 'password'}
+            spellCheck={false}
+            autoCapitalize="none"
+            autoCorrect="off"
             autoComplete="new-password"
             required
             value={next}

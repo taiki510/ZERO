@@ -28,5 +28,10 @@ describe('#186 認証まわりの画面', () => {
     expect(next.getAttribute('type')).toBe('password')
     fireEvent.click(screen.getByLabelText(/入力を表示する/))
     expect(next.getAttribute('type')).toBe('text')
+    // 表示中はブラウザのスペルチェックで外部に送られないようにする。仮の値の欄は表示を切り替えない
+    expect(next.getAttribute('spellcheck')).toBe('false')
+    expect(next.getAttribute('autocapitalize')).toBe('none')
+    expect(next.getAttribute('autocorrect')).toBe('off')
+    expect(screen.getByLabelText(/いまのパスワード/).getAttribute('type')).toBe('password')
   })
 })
