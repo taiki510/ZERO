@@ -101,7 +101,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         var included = manifest["scope"]!["included"]!.AsArray().Select(x => (string?)x).Order().ToArray();
         Assert.Equal(["access", "audit", "billing_link", "orders", "patients", "reception", "records"], included); // 会計連携は #433 で、処方（orders）は #447 で範囲に足した（14.6・15.6）
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(x => (string?)x!["area"]).Order().ToArray();
-        Assert.Equal(["auth_history", "care", "orders_disease", "settings"], excluded); // 病名（Orders の病名の表）は範囲の外のまま（#447、15.6）
+        Assert.Equal(["auth_history", "orders_disease", "settings"], excluded); // 病名（Orders の病名の表）は範囲の外のまま（#447、15.6）。care は #560 で範囲に入った（17.6）
         Assert.NotNull(manifest["externalReferences"]); // 範囲の外（Orders の病名）を指す参照は、目録に挙げる（14.6・15.6）
 
         // 全部の項目の種類が、1つのファイルになっている。件数が0でも空のファイルを置く

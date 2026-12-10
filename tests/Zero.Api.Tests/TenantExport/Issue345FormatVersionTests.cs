@@ -41,11 +41,34 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     ];
 
     /// <summary>
+    /// 今の書き出しを、版8の形（診療支援層の care/ のファイルと目録の行がなく、care は範囲の外。#560 より前。tenant-export.md 17.6・17.9 の「今ある試験で期待が変わるもの」）に直す。
+    /// 古い版を名乗りながら care/ を持つ書き出しは拒まれるので、除いてから版を下げる。
+    /// </summary>
+    internal static void MakeVersion8(string folder)
+    {
+        var care = Path.Combine(folder, "care");
+        if (Directory.Exists(care)) Directory.Delete(care, recursive: true);
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 8;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => ((string?)f!["path"] ?? "").StartsWith("care/", StringComparison.Ordinal)).ToList())
+                files.Remove(entry);
+            var scope = m["scope"]!.AsObject();
+            var included = scope["included"]!.AsArray();
+            foreach (var x in included.Where(x => (string?)x == "care").ToList()) included.Remove(x);
+            scope["excluded"]!.AsArray().Add(new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" });
+            if (m["producer"]?["migrations"] is JsonObject migrations) migrations.Remove("care");
+        });
+    }
+
+    /// <summary>
     /// 今の書き出しを、版7の形（会計の結果の照会と会計済みのファイルと目録の行がない。#542 より前）に直す。会計済みの受付がない場面で使う
     /// （会計済みの遷移が残ると、版7では遷移の一覧にないので拒まれる）。
     /// </summary>
     internal static void MakeVersion7(string folder)
     {
+        MakeVersion8(folder);
         foreach (var path in SettlementFiles.Where(p => File.Exists(Path.Combine(folder, p))))
             File.Delete(Path.Combine(folder, path));
         RewriteManifest(folder, m =>
