@@ -1,0 +1,112 @@
+// 病名の面の入れかけ・結果の分からない確定があるまま、診察画面を離れる・帯2で患者を替えるときの知らせ（#544、diseases-ui.md 7節の「帯2で別の患者に替える」・7.1、9節）。
+// 病名は下書きを持たないので、記録の下書きの保存が済んでも黙って移らず、何が失われるかを書いて確かめる。業務画面（Workspace）ごと、偽のAPIで動かす。架空の患者だけを使う。
+import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Session } from '../auth/session'
+import { Workspace } from '../shell/Workspace'
+
+configure({ asyncUtilTimeout: 5000 })
+vi.setConfig({ testTimeout: 20000 })
+
+const doctor = { staffId: 'd-1', displayName: '架空 一郎' }
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+const taro = { patientId: 'p-1', patientNumber: '12340', name: '架空　太郎', nameKana: 'カクウ　タロウ', birthDate: '1980-01-01', sex: 'male' }
+const acceptedAt = '2026-12-04T00:02:00Z'
+
+function fakeServer(diseasePost: () => Response) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
+      if (url === '/api/system/status') return json({ status: 'ok', instanceId: 'x', instanceCreatedAt: '2026-12-01T00:00:00Z', applicationVersion: '0' })
+      if (url === '/api/encounters' && method === 'GET')
+        return json({
+          serviceDate: '2026-12-04',
+          serverNow: '2026-12-04T01:42:00Z',
+          items: [
+            {
+              encounterId: 'e-1', status: 'in_examination', ...taro, age: 46, hasSameKana: false, hasActiveIdentityLink: false, acceptedAt,
+              department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'return',
+              billing: { status: 'not_submitted', previousAttemptNotDelivered: false, rejectionCategory: null, needsInquiry: false },
+            },
+          ],
+        })
+      if (url === '/api/encounters/e-1')
+        return json({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-04', acceptedAt, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'return', status: 'in_examination' })
+      if (url === '/api/encounters/e-1/records') return json({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: [], myDrafts: [], otherDrafts: [] })
+      if (url === '/api/encounters/e-1/prescriptions') return json({ encounterId: 'e-1', patientId: 'p-1', finalized: [], myDrafts: [], otherDrafts: [] })
+      if (url === '/api/order-masters/usages') return json({ items: [] })
+      if (url === '/api/encounters/e-1/diseases' && method === 'GET') return json({ encounterId: 'e-1', patientId: 'p-1', current: [] })
+      if (url === '/api/encounters/e-1/diseases' && method === 'POST') return diseasePost()
+      if (url.startsWith('/api/order-masters/diseases'))
+        return json({ items: [{ releaseId: 'rel', source: 'ZERO架空マスタ', version: '2026.12.1', code: 'ZD0001', name: '2型糖尿病', claimCode: '9000101' }] })
+      const m = /^\/api\/patients\/([^/?]+)(.*)$/.exec(url)
+      if (m && method === 'GET' && m[2].startsWith('?') === false && m[2] === '')
+        return json({
+          ...taro, age: 46, hasSameKana: false, hasActiveIdentityLink: false,
+          demographicsVersion: { versionId: 'v-p-1', version: 1, changeKind: 'registration', recordedAt: '2026-12-01T00:00:00Z', recordedBy: doctor },
+          postalCode: null, address: null, phone: null, registeredAt: '2026-12-01T00:00:00Z', registeredBy: doctor, identityLinks: [], pendingCorrectionReview: false, versions: [], identityLinkHistory: [],
+        })
+      if (m && method === 'GET' && m[2].startsWith('?'))
+        return json({
+          ...taro, age: 46, hasSameKana: false, hasActiveIdentityLink: false,
+          demographicsVersion: { versionId: 'v-p-1', version: 1, changeKind: 'registration', recordedAt: '2026-12-01T00:00:00Z', recordedBy: doctor },
+          postalCode: null, address: null, phone: null, registeredAt: '2026-12-01T00:00:00Z', registeredBy: doctor, identityLinks: [], pendingCorrectionReview: false, versions: [], identityLinkHistory: [],
+        })
+      return new Response('', { status: 404 })
+    }),
+  )
+}
+
+const physician: Session = {
+  userId: 'dev-doctor',
+  displayName: '架空 一郎',
+  roles: ['physician'],
+  permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view', 'record.physician.write', 'record.physician.write.view', 'order.confirm', 'order.confirm.view'],
+  idleTimeoutSeconds: 600,
+}
+
+async function openDiseaseTab() {
+  render(<Workspace session={physician} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+  fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+  fireEvent.click(await screen.findByRole('row', { name: /架空　太郎/ }))
+  fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '診察画面を開く' }))
+  fireEvent.click(await screen.findByRole('tab', { name: /^病名/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+  fireEvent.change(screen.getByRole('combobox', { name: '病名' }), { target: { value: '2型' } })
+  fireEvent.click(await screen.findByRole('option', { name: /^2型糖尿病/ }))
+}
+
+const leave = () => fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+describe('7節・7.1：病名の入れかけ・結果の分からない確定があるまま診察画面を離れる', () => {
+  it('7_入れかけの病名があれば、黙って移らず「入れかけの病名があります」と確かめ、残れば入力が残る', async () => {
+    fakeServer(() => json({}, 500))
+    await openDiseaseTab()
+    leave()
+    const dialog = await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
+    expect(dialog.textContent).toContain('入れかけの病名があります（病名は確定するまで保存されません）。離れると、入れた内容は失われます。')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'この画面に残る' }))
+    expect((screen.getByRole('combobox', { name: '病名' }) as HTMLInputElement).value).toBe('2型糖尿病')
+  })
+
+  it('7.1_確定できたかどうか分かっていない間に離れようとすると、［確定されたか確かめる］が消えることを知らせる', async () => {
+    fakeServer(() => json({ type: 'urn:zero:problem:commit-outcome-unknown', status: 503 }, 503))
+    await openDiseaseTab()
+    fireEvent.click(screen.getByRole('button', { name: '内容を確かめて確定する' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確定する' }))
+    fireEvent.click(await within(screen.getByRole('dialog')).findByRole('button', { name: 'やめる' }))
+    await act(async () => {})
+    leave()
+    const dialog = await screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
+    expect(dialog.textContent).toContain('病名を確定できたかどうか分かっていません。')
+    expect(dialog.textContent).toContain('［確定されたか確かめる］')
+  })
+})

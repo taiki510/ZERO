@@ -897,3 +897,19 @@ fieldset.form-row > legend.label {
   border-top: 1px solid #999999;
   text-align: right;
 }
+
+/* 病名の面（docs/specs/diseases-ui.md 4.1）：マスタにない病名は文字の見た目も変える（斜体にしない。破線の下線）。印の文字「マスタにない病名」と併せて出す。 */
+.disease-uncoded {
+  text-decoration: underline dashed;
+  text-underline-offset: 0.25em;
+}
+
+.disease-mark {
+  font-weight: bold;
+}
+
+.disease-form {
+  margin-top: 1rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid #555;
+}
