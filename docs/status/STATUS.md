@@ -1,4 +1,4 @@
-最終更新：2026-12-10 1003周（#567 code・clinical-safety 承認、security を起動。#566 clinical-safety 再確認、#570 code を起動）
+最終更新：2026-12-10 1004周（#566 取り込み。#567 security 要修正の直しを起動。#570 code 再レビュー中）
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -16,9 +16,9 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 ## 進行中
 
 - #186：PR #564（ux 要修正＝「エラー：」が約90か所で二重になるCSS。developer 末尾031019Z が直し中）。直ったら ux・code・security を起動
-- #90（保険、A）：設計メモ PR #566（code・clinical-safety 承認済み、security 要修正＝S1 認可の申し送り。直し済み（7670775）。security 承認済み。code（末尾031138Z）が7670775のハッシュ付きの再承認を書く。clinical-safety の再承認も次周に起動してから取り込む）。INS-2 の分割の勧告は承認後に扱う。M3-01 #530・M3-12 #541・M3-16 #545 の先に必要なもの
-- #540（M3-11）：設計メモ PR #567（直し済み 0b387ad。code 末尾031028Z・clinical-safety 末尾031034Z が再レビュー中）
-- #542（M3-13 会計済み）：設計メモ PR #570（CI通過）。次周 code・clinical-safety を起動。実装で関門の規則（DatabasePrivilegeRules）を触るので gate-change-approved の手配が要る
+- #90（保険、A）：設計メモ PR #566 取り込み済み（実装の推奨は #530 に申し送り済み）。INS-2 の分割の勧告は次周に確かめる。実装は #530・#541・#545 の先に必要なものが解けた
+- #540（M3-11）：設計メモ PR #567（code・clinical 承認、security 要修正＝15.8 の病名の明細。architect 末尾031546Z が直し中。直ったら security を起動）
+- #542（M3-13 会計済み）：設計メモ PR #570（CI通過）。code（末尾031315Z）が再レビュー中、次に clinical-safety を起動。実装で関門の規則（DatabasePrivilegeRules）を触るので gate-change-approved の手配が要る
 - #555：閉じた（PR #565 取り込み済み。REQ-802 の6は M5-02 で作る。本番前の推奨は #568）
 - #307（M4）：2つ目の PR #569 が開いた（CI 実行中。gate-guard は Issue307Pending.cs の削除を検知＝計画どおり。code・security の承認後に gate-change-approved を付ける）。developer（末尾020118Z）はまだ動いている。推奨は2つ目のPRのレビューで確かめる（HZ-311・312 の試験の欄、Issue307Pending の消し忘れ）
 - #518 の古いロックが消えたかは、次のCIの実行ログで確かめて #518 に書く
