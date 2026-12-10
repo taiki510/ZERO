@@ -35,8 +35,14 @@ internal static class BillingLinkSettingKeys
     /// <summary>照合の時刻（Asia/Tokyo の0時からの分。一般）。JSON の整数 0〜1439。既定 1140（19:00）。</summary>
     public const string ReconciliationTime = "billing_link.reconciliation_time";
 
+    /// <summary>
+    /// 会計の結果の照会で伝票が見つかったら（found）、同じ手順で受付を会計済みにするか（billing-link-m3.md 14.8。安全設定）。JSON の真偽。既定 false。
+    /// 読めないときは false（自動で進めない側が安全側。手で会計済みにできる）。
+    /// </summary>
+    public const string SettleOnInvoiceFound = "billing_link.settle_on_invoice_found";
+
     public static readonly IReadOnlyList<string> All =
-        [ReceiptVisitOwner, SendTrigger, TerminalBusyResendMax, TerminalBusyResendInterval, ReconciliationSchedule, ReconciliationTime];
+        [ReceiptVisitOwner, SendTrigger, TerminalBusyResendMax, TerminalBusyResendInterval, ReconciliationSchedule, ReconciliationTime, SettleOnInvoiceFound];
 
     public static bool IsKnown(string key) => All.Contains(key, StringComparer.Ordinal);
 }
@@ -66,6 +72,7 @@ internal static class BillingLinkSettingRules
             BillingLinkSettingKeys.TerminalBusyResendInterval => "30〜3600 の整数（秒）を指定してください。",
             BillingLinkSettingKeys.ReconciliationSchedule => "true か false を指定してください。",
             BillingLinkSettingKeys.ReconciliationTime => "0〜1439 の整数（0時からの分）を指定してください。",
+            BillingLinkSettingKeys.SettleOnInvoiceFound => "true か false を指定してください。",
             _ => throw new ArgumentException("会計連携の設定のキーではありません。", nameof(key)),
         };
         switch (key)
@@ -275,6 +282,23 @@ internal sealed class BillingLinkSettingStore(BillingLinkDbContext db, IUnitOfWo
             Resolve(BillingLinkSettingKeys.TerminalBusyResendInterval, AutomationSettings.DefaultResendInterval, v => v.GetInt32(), Math.Max),
             Resolve(BillingLinkSettingKeys.ReconciliationSchedule, false, v => v.GetBoolean(), null),
             Resolve(BillingLinkSettingKeys.ReconciliationTime, AutomationSettings.DefaultReconciliationMinutes, v => v.GetInt32(), null));
+    }
+
+    /// <summary>
+    /// 会計の結果の照会で found なら会計済みにするか（14.8）。最新の記録が読める値ならその値、既定値に戻した記録・記録なし・読めない値なら false
+    /// （安全設定の「読めないときの値」は既定と最後に有効だった値のうち厳しい方で、既定が false なのでいつも false）。
+    /// </summary>
+    public async Task<bool> ReadSettleOnInvoiceFoundAsync(CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var latest = await db.SettingChanges.AsNoTracking()
+            .Where(s => s.Key == BillingLinkSettingKeys.SettleOnInvoiceFound)
+            .OrderByDescending(s => s.Revision)
+            .Select(s => new { s.Value })
+            .FirstOrDefaultAsync(cancellationToken);
+        return latest?.Value is { } stored
+            && BillingLinkSettingRules.TryParseStored(BillingLinkSettingKeys.SettleOnInvoiceFound, stored, out var value)
+            && value.ValueKind == JsonValueKind.True;
     }
 
     public async Task<TenantSettingWriteResult> WriteAsync(TenantSettingWrite request, CancellationToken cancellationToken)

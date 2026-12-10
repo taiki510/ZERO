@@ -5,8 +5,10 @@ import { Notice } from '../patients/ui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { changePassword, fetchSessionState, UnauthorizedError, type PendingUser, type Session } from '../auth/session'
 
-export const changePasswordFailedMessage =
-  '変更できませんでした。いまのパスワードと、新しいパスワードの条件（8文字以上で英字と数字を含む、利用者ID・氏名を含まない）を確かめてください。'
+/** 新しいパスワードの条件（サーバーの PasswordPolicy と同じ。条件の表示と失敗の知らせで同じ文を使う）。 */
+const passwordRule = '8〜128文字で、英字と数字を含み、利用者ID・氏名を含まず、よく使われる単純なものでないこと'
+
+export const changePasswordFailedMessage = `変更できませんでした。いまのパスワードと、新しいパスワードの条件（${passwordRule}）を確かめてください。`
 
 type Props = {
   user: PendingUser
@@ -98,7 +100,7 @@ export function ChangePasswordScreen({ user, onChanged, onUnauthorized }: Props)
             onChange={(event) => setNext(event.target.value)}
           />
           <span id="change-next-rule" className="field-hint">
-            条件：8文字以上で、英字と数字を含み、利用者ID・氏名を含まないこと。
+            条件：{passwordRule}。
           </span>
         </div>
         <div className="field">
