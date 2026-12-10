@@ -121,6 +121,7 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 | `records.preinterview_voiding` | 確定版・保存期間あり | SELECT、INSERT |
 
 性格 `finalized` と監査ログの表を足すので、関門のファイル（`tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs`）の変更と `gate-change-approved` が要る。
+- 実装（PR #593）で決めたこと：関門の規則の性格 `audit` は監査モジュールの表（`AuditModule.AppendOnlyTables` と同じ一覧）に限る決まりなので、`measurement_item_change` は、ほかのモジュールの設定の変更の記録（`care.setting_change`・`billing_link.setting_change`）と同じく `finalized` にした（追記だけであることは同じに守られる）。予診の4表と合わせて、起動時の確かめの一覧 `RecordsModule.AppendOnlyTables` にも載せた。
 
 ### 5.2 測定の項目 `records.measurement_item`
 
@@ -457,6 +458,8 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 - `IEncounterOrderStateSource`（前回の受診日）と「本日の検査あり」は、受付の状態を見ないので、`pre_examined` を足しても変わらない。
 
 ## 14. 書き出し・取り込み（`tenant-export.md` に実装の PR で足す）
+
+実装（PR #593）：書き出しの形の版10で範囲に入れた。形と符号は `tenant-export.md` 18節。下の表の案の符号 `records.encounter_patient_mismatch` は、既存の記録と同じ `reference.patient_mismatch` にした。表にない確かめとして、版の書き手が予診の作成者と同じこと、版が空でないこと、取消の後に版がないこと、取り消した受付に生きている予診がないことも足した。
 
 - 範囲に入れる：`measurement_item`・`measurement_item_change`・`preinterview`・`preinterview_version`・`preinterview_measurement`・`preinterview_voiding`（Records の節の項目の種類に足す）。受付の遷移の行は既存の `StatusChange` のまま（`pre_examined`・`preinterview_recorded` の値が入る）。書き出しの形の版を1つ上げる。
 - 取り込みで確かめること（`tenant-export.md` 3.3 の (A)・(B) の形。実装の PR で同 3.3 の表に行を足す）。どれかに反したら、取り込み全体を取り消す。通常の書き込みではアプリが受付・職員から決めるので食い違わないが、取り込みではファイルに別々に書かれ、スキーマをまたぐ外部キーがないため：

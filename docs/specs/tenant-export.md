@@ -371,7 +371,8 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版7（#447）：処方の項目の種類（`orders/*.ndjson`。マスタの版の参照 `orders.master_reference` と処方の6つ）を足した。マスタの行は書き出さない。読める版は `[1, …, 7]`。版1〜6の書き出しには Orders のファイルがなく、0件として読み、知らせ `orders.not_in_export`（明細が処方を指せば `billing_link.prescription_not_in_export` と件数も）を出す。版1〜6を名乗りながら `orders/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 15節。
 - 版8（#542）：会計連携の会計の結果の照会と会計済みの4つの項目の種類（`billing_link/settlement_*.ndjson`）を足した。中身と古い版の読み方は `billing-link-m3.md` 14.11。
 - 版9（#554。16節の設計では版8としていたが、#542 が先に版8を使ったので、その次。16.6）：病名の4つの項目の種類（`orders/disease.ndjson`・`disease_content.ndjson`・`disease_content_modifier.ndjson`・`disease_version.ndjson`）を足し、会計連携の病名の参照を範囲の中の参照にした（`externalReferences` は空の配列になった）。読める版は `[1, …, 9]`。版8以下の書き出しには病名のファイルがなく、0件として読み、版7・8では知らせ `orders.disease_not_in_export` を出す（版6以下は `orders.not_in_export` がこれを含む。明細・「直した」の記録が病名を指せば、どの古い版でも `billing_link.disease_not_in_export` と件数も）。版8以下を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 16節。
-- 版10（#560。実装の時点の main の版の次。#554 が版9を使った）：診療支援層の保存先の9つの項目の種類（`care/*.ndjson`）を足し、`scope.excluded` から `care` を外す。`care.setting` は変更の記録から作り直す。版9以下の書き出しには `care` のファイルがなく、0件として読み、知らせ `care.not_in_export` を出す。版9以下を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 17節。
+- 版10（#531。実装の時点の main の版の次。#554 が版9を使った）：予診と測定の項目の6つの項目の種類（`records/measurement_item.ndjson`・`measurement_item_change.ndjson`・`preinterview.ndjson`・`preinterview_version.ndjson`・`preinterview_measurement.ndjson`・`preinterview_voiding.ndjson`）を足した。読める版は `[1, …, 10]`。版9以下の書き出しには予診のファイルがなく、0件として読む（予診と遷移 `preinterview_recorded` は版10と同時に作ったので、古い版の書き出しに予診はない。知らせは出さない）。版9以下を名乗りながら予診のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 18節。
+- 版11（#560。実装の時点の main の版の次。#554 が版9、#531 が版10を使った）：診療支援層の保存先の9つの項目の種類（`care/*.ndjson`）を足し、`scope.excluded` から `care` を外す。`care.setting` は変更の記録から作り直す。版10以下の書き出しには `care` のファイルがなく、0件として読み、知らせ `care.not_in_export` を出す。版10以下を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 17節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1605,3 +1606,42 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
 2. **承継の移行（M4）**：他の製品から来た患者に新しい患者番号を振るとき、台帳の鍵（患者番号）も付け替えが要る。ID と患者番号を保つ今の取り込み（2.2）とは別の取り込みの種類で決める（ADR-0028 の見直す条件と同じ）。
 3. **署名**（12節の4）：17.5 の (P) の最後に書いた、作業・連絡・割当の行の付け替えの細工は、署名でしか守れない。12節の4 と同じく本番前に決める。
 4. **取り込み先の連携元が元と同じ実体を指すこと**（PR #585 の臨床安全レビュー必須1。HZ-313）：取り込みでは確かめられない（17.2 の (2) の最後）。決めたこと：本人の照らしの値（登録のときに確かめた生年月日）を台帳に持つ（17.2 の (3)）。その実装（care-followup.md 5.2 の列・移行、6.7 の照らし、12.11 の8 の理由）は別のチケットにし、#560 の実装より先に入れる（PM がチケットを作る）。残ること：生年月日が同じ別の人は止まらない。移行の手順書（M4）に、取り込みの後、数人の作業の詳細（氏名・生年月日・患者番号）を元の画面と比べる手順と、構成を元と同じ実体に向ける確かめを入れる。手順書ができるまで、連携元が `zero` でない医療機関の引っ越しは本番では行わない（本番前の扱い）。
+
+## 18. 予診と測定の項目を範囲に足す（#531。`preinterview.md` 14節）
+
+設計は `preinterview.md` 14節。ここには実装（PR #593）で決めた形だけを書く。
+
+### 18.1 項目の種類
+
+Records の部分（`records`）に6つの項目の種類を足した。項目の名前は列の名前を lowerCamelCase にしたもの。`tenant_id` は書かない（2.2節）。
+
+| 項目の種類 | ファイル | 並べ方 |
+| --- | --- | --- |
+| `records.measurement_item` | `records/measurement_item.ndjson` | `id` |
+| `records.measurement_item_change` | `records/measurement_item_change.ndjson` | `id` |
+| `records.preinterview` | `records/preinterview.ndjson` | `id` |
+| `records.preinterview_version` | `records/preinterview_version.ndjson` | `preinterviewId`・`versionNumber` |
+| `records.preinterview_measurement` | `records/preinterview_measurement.ndjson` | `versionId`・`id` |
+| `records.preinterview_voiding` | `records/preinterview_voiding.ndjson` | `preinterviewId` |
+
+- 値・範囲（`numeric(8,2)`）は小数点以下2桁の10進の文字列で書く（例：`"58.40"`）。JSON の数は受けず `value.not_text`、形が違えば `value.not_decimal`。項目の桁を超える値（桁0の脈拍に `"72.50"`）は DB の CHECK が拒む。
+- 受付のいまの状態は、既存のとおり遷移から作り直す（`pre_examined`・`preinterview_recorded` を含む）。
+
+### 18.2 取り込みで確かめること
+
+`preinterview.md` 14節の表のとおり。符号：
+
+| 確かめること | 符号 |
+| --- | --- |
+| 予診の受付が実在し、受付の患者が予診の患者と同じ。版・取消の患者・受付が予診と同じ。測定値の患者が版の患者と同じ | `reference.missing`、`reference.patient_mismatch` |
+| 版の測った日時の日付（Asia/Tokyo）が受付の診療日と同じ | `records.preinterview_measured_at_outside_service_date` |
+| 版の書き手が予診の作成者と同じ（訂正は書いた職員だけ。6.3） | `records.preinterview_recorded_by_not_author` |
+| 版に測定値も聞き取りもない | `records.preinterview_empty` |
+| どの予診にも版1がある | `records.preinterview_without_version` |
+| 取消した職員が予診の作成者と同じ。取消の後に版がない | `records.preinterview_voided_by_not_author`、`records.preinterview_corrected_after_void` |
+| 取り消した受付に、取消していない予診がない（6.7） | `records.preinterview_on_cancelled_encounter` |
+| 作成者・書き手・取消した職員・項目の変更者が書き出しの職員として実在し、時点の職種で操作できた（作成は `preinterview.record.height_weight`、版と取消は版の中身に要る操作、項目の変更は `settings.update`） | `reference.missing`、`role.not_held_at_time` |
+| 版の `recordedProfession` が、時点の職種から決まる値（看護師 → 医師 → 管理栄養士の順。5.3） | `records.preinterview_profession_mismatch` |
+| 遷移 `preinterview_recorded` の `sourceId` が同じ受付の予診の版1で、`changedBy` がその版の書き手（Reception の口 `IPortableEncounterCheck.GetPreinterviewRecordedTransitionsAsync` で読む） | `records.status_source_mismatch`、`records.status_changed_by_mismatch` |
+
+試験は `tests/Zero.Api.Tests/TenantExport/Issue531PreinterviewExportTests.cs`。予診の表は、古い版の試験が使う共通の場面（`TenantExportTestBase.SeedScenarioAsync`）には入れない（予診の遷移が残った古い版の書き出しは、出どころの版がないので拒まれるため。`Issue345FormatVersionTests.MakeVersion9`）。そのため、表の全部の列が書き出しにあることも、この試験の中で確かめる。

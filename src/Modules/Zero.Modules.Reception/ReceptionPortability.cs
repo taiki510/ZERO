@@ -43,6 +43,13 @@ public sealed record PortableBillingSubmittedTransition(EncounterId Encounter, i
 /// </summary>
 public sealed record PortableSettlementConfirmedTransition(EncounterId Encounter, Guid? Confirmation, StaffId? ChangedBy);
 
+/// <summary>
+/// 取り込んだ受付の遷移のうち、予診を記録した遷移（cause = preinterview_recorded。preinterview.md 6.6・14節、#531）。<paramref name="Source"/> は遷移の sourceId で、
+/// Records の予診の版1の ID を指す（Reception の側の型 <see cref="PreinterviewVersionRef"/>）。Records の取り込みが、同じ受付の予診の版1を指すこと・
+/// <paramref name="ChangedBy"/> がその版の recordedBy と同じことを確かめる（billing_submitted の (w) と同じ形）。
+/// </summary>
+public sealed record PortablePreinterviewRecordedTransition(EncounterId Encounter, PreinterviewVersionRef? Source, StaffId? ChangedBy);
+
 public sealed record PortableExaminationFinishedEncounter(EncounterId Encounter, PatientId Patient, DateOnly ServiceDate);
 
 /// <summary>取り込みの中で、他のモジュールの行の受付を確かめる公開の口（ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
@@ -62,6 +69,9 @@ public interface IPortableEncounterCheck
 
     /// <summary>いまの医療機関の受付のうち、いまの状態が診察終了のもの（受付の ID の順。billing-automation.md 15.3）。</summary>
     Task<IReadOnlyList<PortableExaminationFinishedEncounter>> GetExaminationFinishedAsync(CancellationToken cancellationToken);
+
+    /// <summary>いまの医療機関の受付の遷移のうち、予診を記録した遷移（cause = preinterview_recorded）のすべて（受付・番号の順。preinterview.md 14節、#531）。</summary>
+    Task<IReadOnlyList<PortablePreinterviewRecordedTransition>> GetPreinterviewRecordedTransitionsAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>取り込みの中で、他のモジュールの行の診療科を確かめる公開の口（tenant-export.md 14.5節の (A)、ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
@@ -142,6 +152,24 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
         while (await reader.ReadAsync(cancellationToken))
         {
             result.Add(new PortableSettlementConfirmedTransition(new EncounterId(reader.GetGuid(0)), reader.IsDBNull(1) ? null : reader.GetGuid(1),
+                reader.IsDBNull(2) ? null : new StaffId(reader.GetGuid(2))));
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyList<PortablePreinterviewRecordedTransition>> GetPreinterviewRecordedTransitionsAsync(CancellationToken cancellationToken)
+    {
+        var result = new List<PortablePreinterviewRecordedTransition>();
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, """
+            SELECT encounter_id, source_id, changed_by FROM reception.encounter_status_change
+            WHERE tenant_id = @tenant AND cause = @cause ORDER BY encounter_id, sequence
+            """);
+        command.Parameters.AddWithValue("cause", Causes.PreinterviewRecorded);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(new PortablePreinterviewRecordedTransition(new EncounterId(reader.GetGuid(0)), reader.IsDBNull(1) ? null : new PreinterviewVersionRef(reader.GetGuid(1)),
                 reader.IsDBNull(2) ? null : new StaffId(reader.GetGuid(2))));
         }
 
