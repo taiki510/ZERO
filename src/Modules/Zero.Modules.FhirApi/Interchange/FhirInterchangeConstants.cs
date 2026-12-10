@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using Zero.Kernel.Fhir;
 
 namespace Zero.Modules.FhirApi.Interchange;
@@ -56,24 +54,9 @@ internal static class FhirInterchangeConstants
 
     /// <summary>版ごとの記録の Provenance の id（名前 <c>record-version/{RecordId}/{版}</c>）。</summary>
     public static Guid RecordVersionProvenanceId(Guid recordId, int version) =>
-        Uuid5(ProvenanceIdNamespace, "record-version/" + recordId.ToString("D", CultureInfo.InvariantCulture) + "/" + version.ToString(CultureInfo.InvariantCulture));
+        NameBasedUuid.Version5(ProvenanceIdNamespace, "record-version/" + recordId.ToString("D", CultureInfo.InvariantCulture) + "/" + version.ToString(CultureInfo.InvariantCulture));
 
     /// <summary>取消の Provenance の id（名前 <c>record-voiding/{RecordId}</c>）。</summary>
     public static Guid RecordVoidingProvenanceId(Guid recordId) =>
-        Uuid5(ProvenanceIdNamespace, "record-voiding/" + recordId.ToString("D", CultureInfo.InvariantCulture));
-
-    /// <summary>名前から作る UUID（RFC 9562 の版5）。</summary>
-    private static Guid Uuid5(Guid ns, string name)
-    {
-        var nsBytes = ns.ToByteArray(bigEndian: true);
-        var nameBytes = Encoding.UTF8.GetBytes(name);
-        // RFC 9562 の版5の定義が SHA-1 を使う（ID を決まった値にするためで、暗号の用途ではない）。
-        using var sha1 = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
-        sha1.AppendData(nsBytes);
-        sha1.AppendData(nameBytes);
-        var bytes = sha1.GetHashAndReset()[..16];
-        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x50);
-        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
-        return new Guid(bytes, bigEndian: true);
-    }
+        NameBasedUuid.Version5(ProvenanceIdNamespace, "record-voiding/" + recordId.ToString("D", CultureInfo.InvariantCulture));
 }
