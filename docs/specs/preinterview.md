@@ -26,8 +26,8 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 | 要求 | 満たす場所 |
 | --- | --- |
 | REQ-106 の1（項目と単位を医療機関ごとに設定） | 5.2 `records.measurement_item`、7.1 |
-| REQ-106 の2（数値と単位を別に持ち、決めた単位以外は保存できない） | 4.3 の型、5.4 の複合の外部キー（項目・単位・桁）、6.2 の4 |
-| REQ-106 の3（二段の確かめ。範囲は設定、既定は使わない、範囲の外は止めずに確かめて保存） | 5.2 の範囲の列（既定 NULL）、5.4 の CHECK、6.2 の5 |
+| REQ-106 の2（数値と単位を別に持ち、決めた単位以外は保存できない） | 4.3 の型、5.4 の複合の外部キー（項目・単位・桁）、6.2 の5 |
+| REQ-106 の3（二段の確かめ。範囲は設定、既定は使わない、範囲の外は止めずに確かめて保存） | 5.2 の範囲の列（既定 NULL）、5.4 の CHECK、6.2 の6 |
 | REQ-106 の4（記録した職員と、測った日時を記録の日時と別に） | 5.3 `measured_at`・`recorded_at`・`recorded_by` |
 | REQ-106 の5・REQ-105 の2（予診済み） | 6.6、`visit-flow.md` 5.1・6.1 に足す行（6.6 の表） |
 | REQ-106 の6・7（比較の印・計算値を出さない） | 10節、7節の応答に印・計算値の欄を持たない |
@@ -42,7 +42,7 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 
 | 案 | 良いところ | 困るところ |
 | --- | --- | --- |
-| **A. Records に置く（選んだ）** | 予診は職員が書く診療の記録で、診療録の一部（REQ-302 が並べて読むもの）。時系列の口 `IPatientTimelineSource` は Records が定めた型で、同じモジュールの中で足せる。M3-06 の O欄への引用（Records）が、予診の患者と下書きの患者を同じモジュールの中で照らせ、モジュールをまたぐ口が要らない。受付の取消を止める口 `IEncounterRecordPresence` は Records が既に実装しており、予診を数えに入れるだけで済む。Records は既に `IEncounterProgress` で受付を進めている（記録の確定）。看護記録（REQ-305）・栄養指導の記録の身長・体重（REQ-306 の4。「REQ-106 と同じ形」）も Records に入る見込みで、測定の型を共有できる | Records の表が増える（6つ）。予診は下書きを持たないので、医師の記録の下書き・確定の表とは別の表になる |
+| **A. Records に置く（選んだ）** | 予診は職員が書く診療の記録で、診療録の一部（REQ-302 が並べて読むもの）。時系列の口 `IPatientTimelineSource` は Records が定めた型で、同じモジュールの中で足せる。M3-06 の O欄への引用（Records）が、予診の患者と下書きの患者を同じモジュールの中で照らせ、モジュールをまたぐ口が要らない。受付の取消を止める口 `IEncounterRecordPresence` は Records が既に実装しており、予診の分の実装を足すだけで済む（受付一覧の印の口には数えない。6.7）。Records は既に `IEncounterProgress` で受付を進めている（記録の確定）。看護記録（REQ-305）・栄養指導の記録の身長・体重（REQ-306 の4。「REQ-106 と同じ形」）も Records に入る見込みで、測定の型を共有できる | Records の表が増える（6つ）。予診は下書きを持たないので、医師の記録の下書き・確定の表とは別の表になる |
 | B. Reception に置く | 受付に結び付く。状態の遷移が同じモジュールの中で済む | 受付は来院の単位と進み具合を持つ事務のモジュールで、診療の値と職員の記録の真正性（訂正・取消）を持たせると責任が混ざる。Reception は Records の型を参照できない（向き：Reception ← Records）ので、時系列の口を実装できず、Records の側に受け渡しの部品が要る。M3-06 の引用は Records から Reception の公開の読みを呼ぶことになり、引用の照合がモジュールをまたぐ。Reception は M3-01・M3-13・#542 など同時期のチケットが多く触り、並行できない（`workflow.md`「同じモジュールに触るチケットは同時に進めない」） |
 | C. 新しいモジュール（例：`Observations`）を作る | 責任が最も小さく分かれる | 依存の向きの置き場所が決まらない。Records の左に置くと時系列の口（Records が定める）を実装できず、右に置くと M3-06 の引用のために Records が口を定めて実装させることになる。どちらでも口が2つ増える。いま測定を持つのは予診だけで、分ける理由が見合わない（ADR-0002 の「必要になった時点で」） |
 
@@ -83,15 +83,16 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 ### 4.1 Records の責任（足すもの）
 
 - 測定の項目の一覧（医療機関ごと）と、その変更の履歴。
-- 予診の記録・版・測定値・取消。照合（6.1）、範囲の確かめ（6.2 の5）、受付の遷移の呼び出し（6.6）。
+- 予診の記録・版・測定値・取消。照合（6.1）、範囲の確かめ（6.2 の6）、受付の遷移の呼び出し（6.6）。
 - 予診の読み（受付ごと・時系列・M3-06 の引用の候補）。
-- `IEncounterRecordPresence`・`IEncounterRecordStateSource` の実装に予診を数えに入れる（6.7）。
+- `IEncounterRecordPresence`（受付の取消を止める口）の実装に予診を足す。`IEncounterRecordStateSource`（受付一覧の「記録はすべて取消」の印）には数えない（6.7）。
 
 ### 4.2 Reception に足すもの
 
 - `EncounterStatus.PreExamined`（符号 `pre_examined`、名前「予診済み」）。
 - `IEncounterProgress.PreinterviewRecordedAsync(LockedEncounter, Guid preinterviewVersionId, CancellationToken)`：`accepted` → `pre_examined`。既に先なら `AlreadyAhead`、取消なら `Cancelled`。主体は今の要求の職員（`changed_by_kind = 'staff'`）。`Guid` を素で受けるのは `RecordFinalizedAsync` と同じ例外（`visit-flow.md` 4.2。Reception は Records の型を参照できない。遷移の行の `source_id` に写すだけ）。
 - 遷移の表（6.6）と、受付一覧の状態の絞り込みの符号に `pre_examined` を足す。
+- `IEncounterRecordPresence` に種類の符号 `RecordKind` を足し、受付の取消の 409 `encounter-has-records` の本文に `remainingRecordKinds` を入れる（6.7）。
 
 ### 4.3 型（Records が公開するもの）
 
@@ -184,7 +185,7 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 | `patient_id`・`encounter_id` | `uuid` | 非NULL、`FOREIGN KEY (tenant_id, preinterview_id, patient_id, encounter_id) REFERENCES records.preinterview (tenant_id, id, patient_id, encounter_id)`（版の患者・受付が予診と同じことを DB で守る） |
 | `version_number` | `integer` | 非NULL、`CHECK (version_number >= 1)`、`UNIQUE (tenant_id, preinterview_id, version_number)`（版の列は枝分かれしない） |
 | `previous_version_number` | `integer` | `FOREIGN KEY (tenant_id, preinterview_id, previous_version_number) REFERENCES records.preinterview_version (tenant_id, preinterview_id, version_number)` |
-| `measured_at` | `timestamptz` | 非NULL（測った日時。職員が入れる。6.2 の3） |
+| `measured_at` | `timestamptz` | 非NULL（測った日時。職員が入れる。6.2 の5） |
 | `interview` | `text` | NULL か 1〜2000文字（聞き取り。改行は可、ほかの制御文字なし） |
 | `correction_reason` | `text` | 下の CHECK |
 | `recorded_at` | `timestamptz` | 非NULL、`now()`（記録した日時。測った日時と別。REQ-106 の4） |
@@ -235,11 +236,12 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 ### 6.2 作成 `POST /api/encounters/{encounterId}/preinterviews`
 
 1. `LockAsync(受付)`。見えなければ 404。照合（6.1）。
-2. 冪等キー：同じ職員・同じ `requestId` の予診（`create_request_id`）があれば、受付・患者・中身（測った日時・聞き取り・測定値の組）が同じなら 200 で同じ予診を返し、違えば 409 `request-id-reused`（何も書かない）。
-3. 取消の受付は 409 `encounter-cancelled`。`measuredAt` が、今（DB の `now()`）より5分を超えて先なら 400 `measured-at-in-future`。`measuredAt` の日付（Asia/Tokyo）が受付の診療日と違えば 400 `measured-at-outside-service-date`。受付の状態が「診察終了」以降でも作れる（診察の後に測ることもある。状態は変えない。6.6）。
-4. 入力の確かめ（a）（REQ-106 の3（a））：測定値ごとに、項目が今の医療機関の `active` の項目であること（違えば 400 `measurement-item-unknown`）、本文の `unit` が項目の単位と同じこと（違えば 400 `measurement-unit-mismatch`。換算しない）、値が JSON の数値で 0 以上、桁が項目の小数の桁以下、整数部が6桁以下であること（違えば 400 `measurement-value-invalid`。丸めない。桁は書かれた小数の桁で数え、終わりの0も数える。桁1の項目に `58.40` は 400）、同じ項目が2回ないこと（400 `measurement-item-duplicated`）。測定値も聞き取りもなければ 400 `preinterview-empty`。
-5. 入力の確かめ（b）（REQ-106 の3（b））：項目に範囲があり、値が範囲の外で、本文の `confirmOutOfRange` が true でない測定値が1つでもあれば、422 `out-of-range-unconfirmed`（何も書かない）。応答に、当たった項目の ID・値・そのときの範囲を返す。画面は「範囲の外。値を確かめてから保存」と示し、職員が確かめたら `confirmOutOfRange = true` を付けて送り直す。範囲の中の値に `confirmOutOfRange = true` が付いていても拒まず、印は付けない（`out_of_range_confirmed` は値と範囲から決める）。範囲は手順4で読んだ項目の行の値を使う（項目の行を `FOR SHARE` で読み、同じトランザクションの間に範囲が変わらないようにする）。
-6. 権限の確かめ（8節）：測定値が身長・体重の標準の項目だけで聞き取りがなければ `preinterview.record.height_weight`、それ以外は `preinterview.record` が要る。足りなければ 403、拒否の記録。
+2. 冪等キー：同じ職員・同じ `requestId` の予診（`create_request_id`）があれば、受付・患者・中身（測った日時・聞き取り・測定値の組）が同じなら 200 で同じ予診を返し、違えば 409 `request-id-reused`（何も書かない）。同じ `requestId` の作成が別々の受付に同時に届くと、受付のロックが別なので両方がこの確かめを通り、後の方は一意制約 `(tenant_id, created_by, create_request_id)` で落ちる。この一意制約の違反は 500 にせず、409 `request-id-reused` に変える（PI-16）。
+3. 取消の受付は 409 `encounter-cancelled`。
+4. 権限の確かめ（8節）：本文の測定値の項目を、今の医療機関の項目の表から読む（`FOR SHARE`。同じトランザクションの間に範囲が変わらないようにする）。医療機関の項目にない ID があれば 400 `measurement-item-unknown`（中身の確かめに入る前に、項目の有無だけを見る）。測定値が身長・体重の標準の項目だけで聞き取りがなければ `preinterview.record.height_weight`、それ以外は `preinterview.record` が要る。足りなければ 403、拒否の記録。権限の確かめを入力の確かめ（手順5・6）より前に置くのは、権限のない試みが 400・422 で先に返って拒否の記録が残らないことと、権限のない職員に 422 で範囲を返すことを避けるため。
+5. 入力の確かめ（a）の1：`measuredAt` が、今（DB の `now()`）より5分を超えて先なら 400 `measured-at-in-future`。`measuredAt` の日付（Asia/Tokyo）が受付の診療日と違えば 400 `measured-at-outside-service-date`。受付の状態が「診察終了」以降でも作れる（診察の後に測ることもある。状態は変えない。6.6）。
+   入力の確かめ（a）の2（REQ-106 の3（a））：測定値ごとに、項目が `active` であること（違えば 400 `measurement-item-unknown`。訂正では例外がある。6.3 の4）、本文の `unit` が項目の単位と同じこと（違えば 400 `measurement-unit-mismatch`。換算しない）、値が JSON の数値で 0 以上、桁が項目の小数の桁以下、整数部が6桁以下であること（違えば 400 `measurement-value-invalid`。丸めない。桁は書かれた小数の桁で数え、終わりの0も数える。桁1の項目に `58.40` は 400）、同じ項目が2回ないこと（400 `measurement-item-duplicated`）。測定値も聞き取りもなければ 400 `preinterview-empty`。
+6. 入力の確かめ（b）（REQ-106 の3（b））：項目に範囲があり、値が範囲の外で、本文の `confirmOutOfRange` が true でない測定値が1つでもあれば、422 `out-of-range-unconfirmed`（何も書かない）。応答に、当たった項目の ID・値・そのときの範囲を返す。画面は「範囲の外。値を確かめてから保存」と示し、職員が確かめたら `confirmOutOfRange = true` を付けて送り直す。範囲の中の値に `confirmOutOfRange = true` が付いていても拒まず、印は付けない（`out_of_range_confirmed` は値と範囲から決める）。範囲は手順4で読んだ項目の行の値を使う。
 7. 予診・版1・測定値の行を足す。
 8. `IEncounterProgress.PreinterviewRecordedAsync(ロック, 版1の ID)`（6.6）。
 9. 監査 `preinterview.recorded`（と、遷移したら Reception が積む `reception.status_changed`）。コミット。応答は 201（予診 ID・版 ID・版の番号・受付の今の状態）。
@@ -248,14 +250,14 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 
 1. 予診の行を読む（見えなければ 404）。照合（6.1）。
 2. `LockAsync(予診の受付)`。冪等キー（版の `request_id`）：同じ職員・同じ `requestId` の版があり、同じ予診・同じ中身なら 200 で同じ版、違えば 409 `request-id-reused`。
-3. 取消してあれば 409 `preinterview-voided`。書いた職員（`created_by`）でなければ 403 `not-preinterview-author`（拒否の記録）。今の版の番号が `expectedVersionNumber` と違えば 409 `version-not-latest`（今の版の番号だけを返す）。理由が空・空白だけなら 400 `correction-reason-required`。
-4. 6.2 の3（受付の取消を除く。取消の受付の予診も訂正できる）・4・5・6 を新しい中身に当てる。権限は今の版と新しい中身の両方に当てる（管理栄養士が、身長・体重だけの予診を血圧つきに訂正できない）。
+3. 取消してあれば 409 `preinterview-voided`。書いた職員（`created_by`）でなければ 403 `not-preinterview-author`（拒否の記録）。今の版の番号が `expectedVersionNumber` と違えば 409 `version-not-latest`（今の版の番号だけを返す）。
+4. 権限（6.2 の4の規則）を、今の版と新しい中身の両方に当てる（管理栄養士が、身長・体重だけの予診を血圧つきに訂正できない）。入力の確かめより前に当てる（6.2 の4と同じ理由）。続いて、理由が空・空白だけなら 400 `correction-reason-required`。6.2 の5・6 を新しい中身に当てる（取消の受付の予診も訂正できるので、6.2 の3は当てない）。ただし、今の版にある項目は、使わなくした（`active = false`）後も訂正で持ち越せる（`active` を求めるのは今の版にない項目だけ）。管理者が単位を直すために項目を作り直した後でも、看護師がその測定値を落とさずにほかの値の打ち間違いを直せるようにするため。
 5. 版 `version_number + 1` と測定値を足す（前の版は書き換えない）。受付の状態は変えない。
 6. 監査 `preinterview.corrected`。
 
 ### 6.4 取消 `POST /api/preinterviews/{preinterviewId}/void`
 
-1〜3 は訂正と同じ（`expectedVersionNumber` を照らす。既に取消してあれば、同じ職員・同じ `requestId` なら 200、ほかは 409 `preinterview-voided`）。権限は今の版に当てる。
+1〜3 は訂正と同じ（`expectedVersionNumber` を照らす。既に取消してあれば、同じ職員・同じ `requestId` なら 200、ほかは 409 `preinterview-voided`）。権限（6.2 の4の規則）は今の版に当て、理由の確かめより前に行う。
 4. 取消の行を足す。受付の状態は変えない（`record-corrections.md` の「記録がすべて取消された受付の状態はそのまま」と同じ。「予診済み」のまま）。
 5. 監査 `preinterview.voided`。
 
@@ -266,6 +268,8 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 照合（6.1）の後、その受付の予診を、測った日時の順に返す。各予診は今の版（測った日時・測定値・聞き取り・記録した職員と職種・記録した日時・版の番号）と、取消の有無（取消なら理由・取消した職員・日時）を持つ。訂正した予診は `versionNumber ≥ 2` で、前の版は 6.5.1 で読む。測定値は項目の ID・項目の名前・単位の符号・値（文字の10進数。項目の小数の桁にそろえる。`numeric(8,2)` のまま `138.00` と返さない）を持つ。`out_of_range_confirmed`・範囲の写しは返さない（3.3）。
 
 6.5.1 `GET /api/preinterviews/{preinterviewId}/versions?patientId=&encounterId=`：版の一覧（すべての版の中身と訂正の理由）。照合（6.1）。
+
+管理栄養士（`preinterview.record.view` を持たず `preinterview.record.height_weight.view` だけを持つ職員）には、6.5・6.5.1 も 6.8 と同じ絞り込みを掛ける（6.8 の「管理栄養士の絞り込み」）。
 
 閲覧の記録は、受付ごとの記録の読み（`GET /api/encounters/{id}/records`）と同じ扱いにする。
 
@@ -282,7 +286,7 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 | 送信の操作 | BillingLink | 今のまま（`examination_finished` から）。`pre_examined` からは `accepted` と同じく進めない（例外） | ― | ― |
 | 会計済みにする（#542） | BillingLink | 今のまま | ― | ― |
 
-DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause` の CHECK に `'preinterview_recorded'` を足す。`source_id` は `preinterview_recorded` では非NULL（版1の ID）とし、今の「`record_finalized`・`billing_submitted`（・`settlement_confirmed`）は非NULL、それ以外は NULL」の CHECK に入れる。`changed_by_kind` は `staff`。受付の取消で予約を「予約済み」に戻すとき（`ReturnAppointmentOnCancelAsync`）の戻せる状態に `pre_examined` を足す。
+DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause` の CHECK に `'preinterview_recorded'` を足す。`source_id` は `preinterview_recorded` では非NULL（版1の ID）とし、今の「`record_finalized`・`billing_submitted`（・`settlement_confirmed`）は非NULL、それ以外は NULL」の CHECK に入れる。`changed_by_kind` は `staff`。受付の取消で予約を「予約済み」に戻す処理（`ReturnAppointmentOnCancelAsync`）は変えない。予約が `arrived` なら受付の状態に関わらず戻し、受付の状態を見るのは予約が `fulfilled` のときだけで（`EncounterStore.cs` 245・246行）、予診済みの受付の予約は `arrived` のままだから。予診済みからの取消で予約が戻ることは PI-08 で確かめる。
 
 状態の値を足すと、状態で分ける処理が漏れやすい。洗い出すのは、状態の符号の変換（switch）だけでなく、状態を値と比べて「診察を始める前か」「診察の後か」を決めている箇所も含む。実装の PR では、`'accepted'`・`'in_examination'`・`EncounterStatus.Accepted`・`EncounterStatus.InExamination`・`EncounterStatusCodes.Accepted`・`EncounterStatusCodes.InExamination` との比較（`==`・`!=`・`===`・`!==`・`is`・`IN (…)`）と、遷移の一覧を、`src/`・`web/src/` で grep し直してから直す（この設計の時点（main の 97255b6）で見つけたものを下に挙げる）。変換の漏れは PI-11、比較と遷移の一覧の漏れは PI-19・PI-17 と既存の画面の試験で確かめる（PI-11 は比較の漏れを見つけない）。
 
@@ -300,16 +304,26 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 ### 6.7 受付の取消・記録の有無との関係
 
 - `IEncounterRecordPresence`（Records の実装）は、取消していない予診が1件でもあれば true を返す。予診のある受付は取り消せず（409 `encounter-has-records`）、予診を取消してから受付を取り消す。別の患者の受付に予診を記録した場合の後始末は「予診を取消 → 受付を取消」の順になる。
-- `IEncounterRecordStateSource`（受付一覧の「記録はすべて取消」の印）は、予診を記録として数える（`HasLiveRecord` に生きている予診、`HasVoidedRecord` に取消した予診）。印の状態の条件（`examination_finished`・`awaiting_billing`）は変えない。
+- `IEncounterRecordStateSource`（受付一覧の「記録はすべて取消」の印。`EncounterRecordState.AllVoided`）には、予診を数えない。印の「記録」は医師の記録のまま（`record-corrections.md` 3.1）。理由：印は、医師の記録をすべて取消した受付（来院していない患者の受付など）に医事職員が気づいて取り消すきっかけ（H1）である。生きている予診を `HasLiveRecord` に数えると、別の患者の受付 E に看護師が予診を記録し、医師が E の記録をすべて取消した場面で、E に印が出なくなる。E は `examination_finished` のまま普通の表示で残り、誰も気づかず、P1 の測定値が P1' の時系列と引用の候補に残り続ける。数えなければ印が出て、医事職員が受付を取り消そうとし、次の 409 で予診が残っていると分かる。
+- 受付の取消の 409 `encounter-has-records` で、何が残っているかを示す。本文に `remainingRecordKinds`（`clinical_record`・`preinterview`・`prescription`・`disease` のうち、生きているものがある種類）を入れる。形：`IEncounterRecordPresence` に種類の符号を返すプロパティ `RecordKind` を足し、Records は予診の分を医師の記録とは別の実装として登録する（Orders の処方・病名が既に別の実装なのと同じ）。Reception は、true を返した実装の種類を集めて本文に入れる。医事職員は予診を読めない（REQ-701）ので、画面は中身でなく「予診が残っています。予診を記録した職員に取消を頼んでください」と出す（文言は画面の節）。これは Reception の公開の型の変更で、実装の PR で Reception と Orders の実装も直す。BillingLink が受付の取消を呼んで返す 409（`CorrectionOperations.cs` の `encounter-has-records`）は、このチケットでは今の本文のままにする（送った後の受付の取消は、医師の記録の取消から始まる別の流れで、予診が残る場面は同じ 409 で止まるので安全側）。
+- 記録の取消の応答の `encounterRecordsAllVoided`（`RecordCorrectionsEndpoints.cs` 124・376行。`record-corrections.md` では医師の記録についての値）も、予診を数えない。上の印と同じ部品（`RecordStore` の医師の記録の数え方）を使い、予診の実装を別にするので変わらない。
 - 予診は会計連携に何も送らず、`IEncounterRecordFacts`（送った後に変わった印）にも数えない。
 
 ### 6.8 時系列（REQ-302。`record-history.md` 3節の形）
 
 - 項目の種類 `preinterview`。Records の中の `IPatientTimelineSource` の実装として足す（`ItemTypes = { preinterview: nurse }`。実際の行の職種は `recorded_profession` で、職種の絞り込みは口の中で行の職種に当てる）。
 - 行：`patientId`、`preinterviewId`、`versionId`、`versionNumber`、`encounterId`、`recordType = preinterview`、`profession`、`author`（記録した職員）、`clinicalAt` ＝ 今の版の `measured_at`、`recordedAt`、測定値（項目の名前・単位・値）、聞き取り、取消の有無。期間の絞り込みは `measured_at` で当てる。取消した予診は、既定では出さず、`includeVoided=true` のとき印つきで出す（`record-history.md` 4節の記録と同じ）。
-- 読める職員：`preinterview.record.view` を持つ職員（医師・看護師）はすべて。管理栄養士は `preinterview.record.height_weight.view` だけを持つので、身長・体重の標準の項目の測定値だけを返し、ほかの測定値と聞き取りを返さず、行に `withheld = true` を付ける（読みの権限を時系列の側で広げない。画面は「この職種では表示しない項目があります」と出し、「ない」と読ませない）。身長・体重の測定値を1つも持たない予診は、管理栄養士には行を出さない（`withheld` の行も出さない）。【推測】管理栄養士に要るのは身長・体重の経過で、ほかの予診の有無まで知らせる必要は薄い。「ない」と読ませないよう、管理栄養士の応答には、絞り込みに合うときいつも `omittedItemTypes` に `preinterview` を入れる（`record-history.md` 3節の形。中身・件数は返さない）。画面は「予診の一部（身長・体重のほか）は、あなたの職種ではこの一覧に出ません」と出す。
+- 読める職員：`preinterview.record.view` を持つ職員（医師・看護師）はすべて。管理栄養士は次の「管理栄養士の絞り込み」で読む（読みの権限を時系列の側で広げない）。
+- 時系列の行の `withheld` と `omittedItemTypes`：管理栄養士の応答には、絞り込みに合うときいつも `omittedItemTypes` に `preinterview` を入れる（`record-history.md` 3節の形。中身・件数は返さない）。画面は「予診の一部（身長・体重のほか）は、あなたの職種ではこの一覧に出ません」と出し、「ない」と読ませない。今の集める側（`RecordHistoryEndpoint.cs` 241〜246行）は `CanReadAsync` が false の口の種類だけを `omittedItemTypes` に足すので、管理栄養士（`CanReadAsync` は true）では足されない。そこで `IPatientTimelineSource` に「一部を除いて返した種類」を返すメソッド（例：`PartiallyOmittedItemTypesAsync`。既定の実装は空を返し、既存の口は変えない）を足し、集める側がそれも `omittedItemTypes` に足す。職種の絞り込みは、`ItemTypes = { preinterview: nurse }` の宣言でなく、口の中で行の `recorded_profession` に当てる（管理栄養士が記録した予診を `profession=dietitian` で絞れるようにする）。どちらも Records の中の型の変更で、モジュールの境界は変わらない。
+
+管理栄養士の絞り込み（`preinterview.record.view` を持たず `preinterview.record.height_weight.view` だけを持つ職員。予診を返すすべての読みに掛ける：受付ごとの読み（6.5）、版の一覧（6.5.1）、時系列（6.8）。今後予診を返す読みを足すときも同じ）：
+
+- 返すのは、身長・体重の標準の項目（8節）の測定値と、予診・版の識別子・版の番号・測った日時・記録した日時・記録した職員と職種・取消の有無だけ。
+- 返さない欄：聞き取り（`interview`）、身長・体重以外の測定値（独自の「体重」の項目を含む）、訂正の理由（`correctionReason`）、取消の理由（`voidReason`）。欄ごと応答から外し（空の値で返さない）、予診・版の行に `withheld = true` を付ける。
+- 身長・体重の測定値を1つも持たない予診は出さない：受付ごとの読みと時系列では行を出さない（`withheld` の行も出さない）。版の一覧では、どの版にも身長・体重の測定値がない予診は 404（存在しないときと同じ本文）。版の一覧で、ある版に身長・体重がなければ、その版は番号・日時・職員と `withheld = true` だけで返す（前の版にだけあった血圧などを返さない）。【推測】管理栄養士に要るのは身長・体重の経過で、ほかの予診の有無まで知らせる必要は薄い。
+- 試験は PI-12 で、3つの読みのそれぞれについて応答の欄を確かめる（PI-05 と同じ形）。
+
 - 医事職員は時系列を読めない（今の `record.history.read` の行のまま）。
-- 受付ごとの読み（6.5）も、管理栄養士には同じ絞り方を当てる。
 
 ### 6.9 M3-06（O欄への引用）が使う読み（Records の中）
 
@@ -323,7 +337,7 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 
 | 口 | 権限 | 中身 |
 | --- | --- | --- |
-| `GET /measurement-items?includeInactive=` | `preinterview.record.height_weight.view` か `settings.read` | 項目の一覧（ID・符号・標準の種類・名前・単位・桁・範囲・順・有効・`revision`）。既定は有効な項目だけ。範囲は入力の画面が先に注意を出すために返す（判定はサーバーの 6.2 の5） |
+| `GET /measurement-items?includeInactive=` | `preinterview.record.height_weight.view` か `settings.read` | 項目の一覧（ID・符号・標準の種類・名前・単位・桁・範囲・順・有効・`revision`）。既定は有効な項目だけ。範囲は入力の画面が先に注意を出すために返す（判定はサーバーの 6.2 の6） |
 | `POST /admin/measurement-items` | `settings.update`（管理者） | 本文 `{requestId, code, name, standardKind?, unit, decimalPlaces, displayOrder, rangeLow?, rangeHigh?}`。標準の種類なら単位・桁は 5.2 の表のとおりでなければ 400 |
 | `POST /admin/measurement-items/standard` | `settings.update` | 有効な標準の項目がない種類だけを、範囲なしで足す（新しい医療機関の準備。何度呼んでも同じ） |
 | `PUT /admin/measurement-items/{id}` | `settings.update` | 本文 `{name, displayOrder, active, rangeLow, rangeHigh, expectedRevision}`。単位・桁・符号・種類は受けない（送られたら 400 `measurement-item-immutable-field`）。`revision` が違えば 409 `measurement-item-revision-conflict` |
@@ -334,14 +348,14 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 
 | 口 | 権限（入口） | 本文・応答 |
 | --- | --- | --- |
-| `POST /encounters/{encounterId}/preinterviews` | `preinterview.record.height_weight`（手順6で `preinterview.record` を確かめる） | `{requestId, patientId, measuredAt, interview?, measurements: [{itemId, unit, value, confirmOutOfRange}]}` → 201 `{preinterviewId, versionId, versionNumber, encounterStatus}`。422 `out-of-range-unconfirmed` は `{outOfRange: [{itemId, value, rangeLow, rangeHigh}]}` |
-| `GET /encounters/{encounterId}/preinterviews?patientId=` | `preinterview.record.height_weight.view` | 6.5。先頭に `patientId`・`encounterId` |
-| `POST /preinterviews/{preinterviewId}/corrections` | `preinterview.record.height_weight` | `{requestId, patientId, encounterId, expectedVersionNumber, reason, measuredAt, interview?, measurements}` |
-| `POST /preinterviews/{preinterviewId}/void` | `preinterview.record.height_weight` | `{requestId, patientId, encounterId, expectedVersionNumber, reason}` |
-| `GET /preinterviews/{preinterviewId}/versions?patientId=&encounterId=` | `preinterview.record.height_weight.view` | 6.5.1 |
+| `POST /encounters/{encounterId}/preinterviews` | `preinterview.record` か `preinterview.record.height_weight`（手順4で要る方を確かめる） | `{requestId, patientId, measuredAt, interview?, measurements: [{itemId, unit, value, confirmOutOfRange}]}` → 201 `{preinterviewId, versionId, versionNumber, encounterStatus}`。422 `out-of-range-unconfirmed` は `{outOfRange: [{itemId, value, rangeLow, rangeHigh}]}` |
+| `GET /encounters/{encounterId}/preinterviews?patientId=` | `preinterview.record.view` か `preinterview.record.height_weight.view` | 6.5。先頭に `patientId`・`encounterId` |
+| `POST /preinterviews/{preinterviewId}/corrections` | `preinterview.record` か `preinterview.record.height_weight` | `{requestId, patientId, encounterId, expectedVersionNumber, reason, measuredAt, interview?, measurements}` |
+| `POST /preinterviews/{preinterviewId}/void` | `preinterview.record` か `preinterview.record.height_weight` | `{requestId, patientId, encounterId, expectedVersionNumber, reason}` |
+| `GET /preinterviews/{preinterviewId}/versions?patientId=&encounterId=` | `preinterview.record.view` か `preinterview.record.height_weight.view` | 6.5.1（管理栄養士の絞り込みは 6.8） |
 | `GET /record-history/{patientId}`（既存） | 既存 | `recordType = preinterview` の行が `otherItems` に加わる（6.8） |
 
-入口の権限を広い方（身長・体重）にするのは、1つの口に1つの操作しか付けられないため。広い方で入れ、中身で狭い方を確かめる（6.2 の6）。拒否の記録は手順の中で残す。
+入口は `OperationAuthorization.RequireAnyOperation` で2つの操作のどちらか（書き込みは `preinterview.record` か `preinterview.record.height_weight`、読みはそれぞれの `.view`）にし、中身で要る方を確かめる（6.2 の4。読みは 6.8 の管理栄養士の絞り込み）。こうすると入口の正しさが「`preinterview.record` を持つ職種は必ず身長・体重も持つ」という `PermissionTable` の今の形に頼らない。拒否の記録は手順の中で残す。
 
 受付一覧（`GET /encounters`）の状態の絞り込みに `pre_examined` が加わる（看護師の「予診待ち」は `status=accepted`）。
 
@@ -378,7 +392,8 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 | 書いた職員でない職員が訂正・取消 | 403 `not-preinterview-author`。拒否の記録 |
 | 管理栄養士が血圧・聞き取りを送る | 403。拒否の記録 |
 | 医事職員が予診を読む・書く | 403 |
-| 予診のある受付を取り消す | 409 `encounter-has-records`（予診を取消してから） |
+| 予診のある受付を取り消す | 409 `encounter-has-records`（`remainingRecordKinds` に `preinterview`。予診を取消してから） |
+| 医師の記録をすべて取消したが、予診が残っている受付（別の患者の受付だった） | 受付一覧に「記録はすべて取消」の印が出る（予診を数えない）。医事職員が取り消そうとすると 409 で予診が残っていると分かり、記録した職員が予診を取消してから受付を取り消す（6.7） |
 | 別の医療機関の受付・予診・項目 | 404（存在しないと同じ本文） |
 | 項目の単位・桁を変えようとした | 400 `measurement-item-immutable-field`。DB のトリガーも拒む |
 | 測定の項目がない医療機関 | 予診の画面は項目なしの旨を出し、聞き取りだけを記録できる |
@@ -404,15 +419,15 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 | PI-05 | 読みの API（受付ごと・時系列・版）が、範囲の写しと確かめの印、計算値（BMI）を返さない（REQ-106 の6・7。応答の欄の一覧で確かめる） |
 | PI-06 | 【患者の照合】：P1 の受付に P1' の `patientId` で作る・訂正・取消・読むと 409 で何も書かず、拒否の記録が残る（REQ-204 の4、HZ-113 の形）。受付ごとの読みと時系列に、別の患者の予診が出ない |
 | PI-07 | 予診を記録すると受付が `pre_examined` になり、遷移の行（`cause = preinterview_recorded`、`source_id` = 版1）と監査が残る。2件目の予診・`in_examination` 以降の受付では状態が変わらない。取消の受付は 409 |
-| PI-08 | 「予診済み」から診察の開始・記録の確定・受付の取消（記録なし）ができる。予診済みから送信は進めない。既存の受付・記録・会計連携の試験がそのまま通る（ADR-0023 の連動を壊さない） |
+| PI-08 | 「予診済み」から診察の開始・記録の確定・受付の取消（記録なし）ができ、予診済みからの取消で予約が「予約済み」に戻る。予診済みから送信は進めない。既存の受付・記録・会計連携の試験がそのまま通る（ADR-0023 の連動を壊さない） |
 | PI-09 | 訂正：書いた職員だけができ、理由が要り、前の版は変わらず、今の版が新しくなる。`expectedVersionNumber` の食い違いは 409。取消した予診は訂正できない。取消は理由が要り、二度目は 409（同じ `requestId` は 200） |
-| PI-10 | 予診のある受付の取消は 409 `encounter-has-records`。予診を取消した後は取り消せる。予診を取消しても受付の状態は `pre_examined` のまま |
+| PI-10 | 予診のある受付の取消は 409 `encounter-has-records` で、本文の `remainingRecordKinds` に `preinterview` が入る。予診を取消した後は取り消せる。予診を取消しても受付の状態は `pre_examined` のまま。医師の記録をすべて取消し、生きている予診が残った `examination_finished` の受付で、受付一覧に「記録はすべて取消」の印が出る（予診を印の数えに入れない。6.7）。その受付の取消は 409 で `remainingRecordKinds = [preinterview]`。記録の取消の応答の `encounterRecordsAllVoided` は、生きている予診があっても医師の記録がすべて取消なら true |
 | PI-11 | `EncounterStatus` のすべての値について、符号の変換・FHIR の状態・画面の状態の名前が定義されている（値を足して変換を忘れると落ちる）。見つけるのは変換の漏れだけで、状態を値と比べる箇所の漏れは見つけない（PI-19・PI-17・既存の画面の試験で見る。6.6） |
-| PI-12 | 権限：REQ-701 の表のとおり（医師・看護師は全項目、管理栄養士は身長・体重の標準の項目だけ（独自の「体重」の項目・聞き取り・血圧は 403）、医事職員は 403、管理者は項目の管理だけ）。管理栄養士の読みは身長・体重だけで `withheld` が付く |
+| PI-12 | 権限：REQ-701 の表のとおり（医師・看護師は全項目、管理栄養士は身長・体重の標準の項目だけ（独自の「体重」の項目・聞き取り・血圧は 403）、医事職員は 403、管理者は項目の管理だけ）。管理栄養士の読み（6.8 の絞り込み）：受付ごとの読み・版の一覧・時系列のそれぞれで、応答に聞き取り・身長・体重以外の測定値・訂正の理由・取消の理由の欄が出ず、`withheld = true` が付く（応答の欄の一覧で確かめる。PI-05 と同じ形）。前の版にだけ血圧があった予診の版の一覧で、その版の血圧が出ない。身長・体重のない予診は、受付ごとの読みと時系列に出ず、版の一覧は 404。時系列の `omittedItemTypes` に `preinterview` が入る。入口を通っても中身で 403 になる試みに拒否の記録が残る（権限の確かめが入力の確かめより先：管理栄養士が範囲の外の血圧を送ると 422 でなく 403） |
 | PI-13 | 時系列：予診が `recordType = preinterview` で、測った日時の順に、職種（記録した職種）・書いた職員・値とともに出る。職種・種類・期間の絞り込み。訂正した予診は今の版で `versionNumber` つき。取消は既定で出ない |
 | PI-14 | 通し（`web/e2e/case01.e2e.ts` の場面3）：看護師Aが受付一覧の予診待ちから P1 を開き、血圧 138/82 mmHg・脈拍 72 /分・体重 58.4 kg・聞き取りを記録すると、受付一覧で「予診済み」になり、医師Aの診察画面と P1 の時系列に、値と単位・測った日時・記録した看護師が出る（CASE-01-R3）。P1' の画面には出ない |
 | PI-15 | 医療機関の分離：別の医療機関の受付・予診・項目は 404、行単位のセキュリティで読めない（REQ-703、NFR-015 の1） |
-| PI-16 | 冪等：同じ `requestId` の送り直しは1件だけ、中身違いは 409。同じ受付への同時の2件の作成は、受付のロックで1件ずつ進む |
+| PI-16 | 冪等：同じ `requestId` の送り直しは1件だけ、中身違いは 409。同じ受付への同時の2件の作成は、受付のロックで1件ずつ進む。同じ職員・同じ `requestId` の作成を別々の受付に同時に送ると、片方は 201、もう片方は 409 `request-id-reused`（500 にならない） |
 | PI-17 | 書き出し・取り込み（14節）：6つの表と、`pre_examined` を通った受付（予診済み → 診察中 → 診察終了、予診済み → 診察終了、予診済み → 取消（予診を取消した後））の遷移が往復し、元と比べて同じになる。細工した書き出しを、何も書かずに拒む（件数とハッシュ値を書き直して目録の確かめを通した上で試す）：(pi-a) `preinterview` の `patientId` を、同じ医療機関の別の患者にした（版・測定値・取消の `patientId` もそろえて書き換え、DB の外部キーを通す。受付は元の患者のまま）、(pi-b) 版の `measuredAt` を、受付の診療日と別の日にした、(pi-c) 予診の `createdBy`・版の `recordedBy`・取消の `voidedBy` を、書き出しにない職員にした、(pi-d) 版の `recordedBy` を、`recordedAt` の時点で予診を記録できる職種を持たない職員（受付の職種だけ）にした、(pi-e) 版の `recordedProfession` を、時点の職種と矛盾する値にした（看護師の職種を持つ職員の版を `dietitian` に）、(pi-f) 遷移 `preinterview_recorded` の `sourceId` を、書き出しにない UUID・別の受付の予診の版1・同じ予診の版2にした、(pi-g) 遷移 `preinterview_recorded` の `changedBy` を、版1の `recordedBy` と別の職員にした |
 | PI-18 | 項目の管理：管理者だけが作る・変える。標準の種類の単位・桁の組が違えば 400。同じ標準の種類の有効な項目は1つ。変更の履歴と監査が残る。`revision` の食い違いは 409 |
 | PI-19 | 状態の比較（6.6）：診察画面で `pre_examined` の受付を開くと［診察を始める］が出てフォーカスが置かれ、押すまで4欄は読むだけで、押すと受付が `in_examination` になる（`POST` の診察の開始が `pre_examined` から進める）。処方の面は始める前の扱い。会計の表示（`billing/format.ts`・`reception/format.ts`）で `pre_examined` が「診察の前」の側に入る（`late` にならない） |
@@ -431,7 +446,7 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 2. 差の一覧（NFR-013、`tenant-settings.md` 5.4 の `ISecurityReviewContributor`）はまだ作られていない。作るチケットで、Records が範囲（区分 `ClinicalRule`）を項目の ID で載せる実装を足す。このチケットは、載せるのに要る変更の履歴（`measurement_item_change`）と監査だけを作る。
 3. `visit-flow.md` 5.1 の状態の表・6.1 の遷移の表に、6.6 の行を実装の PR で足す（`billing-link-m3.md` 14.3 が `settled` を足したのと同じ形）。
 4. `record-history.md` 3節に予診の行（6.8）を実装の PR で足す。
-5. `hazards.md` に HZ-5xx（番号は実装の PR で振る。`lab-orders-and-nutrition-requests.md` 15節の7と重ならないようにする）：「別の患者の受付に予診を記録する」→ 6.1・PI-06・PI-14、「単位を取り違えて記録する（g と kg、℃ と ℉）」→ 5.4・PI-02、「桁を誤った値が確かめなしに記録され、医師が読む」→ 6.2 の5・PI-04（範囲は既定で使わないので、医療機関が範囲を設定するまで（b）は働かない。残る危険として書く）、「範囲の外を確かめた値に異常の印が付き、医療機器プログラムに近づく」→ 3.3・PI-05、「訂正・取消した値が時系列・引用の候補に出続ける」→ 6.8・6.9・PI-09・PI-13、「状態の値を足して、状態で分ける処理が漏れる」→ 6.6・PI-08・PI-11（変換）・PI-19（比較）・PI-17（取り込みの遷移の一覧）、「取り込みで、予診が別の患者・別の日・別の職員に結び付く」→ 14節・PI-17、「血圧の上と下を取り違えて記録する」→ 残る危険（16節の2。今は確かめを作らない）、「予診を引用して確定した医師の記録が、その後の予診の訂正・取消で古い値のまま残る」→ M3-06（#535）に申し送る。
+5. `hazards.md` に HZ-5xx（番号は実装の PR で振る。`lab-orders-and-nutrition-requests.md` 15節の7と重ならないようにする）：「別の患者の受付に予診を記録する」→ 6.1・PI-06・PI-14、「単位を取り違えて記録する（g と kg、℃ と ℉）」→ 5.4・PI-02、「桁を誤った値が確かめなしに記録され、医師が読む」→ 6.2 の6・PI-04（範囲は既定で使わないので、医療機関が範囲を設定するまで（b）は働かない。残る危険として書く）、「範囲の外を確かめた値に異常の印が付き、医療機器プログラムに近づく」→ 3.3・PI-05、「訂正・取消した値が時系列・引用の候補に出続ける」→ 6.8・6.9・PI-09・PI-13、「状態の値を足して、状態で分ける処理が漏れる」→ 6.6・PI-08・PI-11（変換）・PI-19（比較）・PI-17（取り込みの遷移の一覧）、「取り込みで、予診が別の患者・別の日・別の職員に結び付く」→ 14節・PI-17、「血圧の上と下を取り違えて記録する」→ 残る危険（16節の2。今は確かめを作らない）、「予診を引用して確定した医師の記録が、その後の予診の訂正・取消で古い値のまま残る」→ M3-06（#535）に申し送る。
 6. `docs/requirements/case-measurements.md` の CASE-01-R3 の行を、実装の PR で「作った」にする。
 
 ## 13. 検査の指示（#532・ADR-0042）との整合
@@ -449,7 +464,7 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 | 確かめること | 確かめる所 | 拒む符号（案） |
 | --- | --- | --- |
 | `preinterview` の (`encounterId`, `patientId`) の受付が実在し、その受付の患者が `patientId` と同じ（`records.clinical_record` と同じ） | Records が `IPortableEncounterCheck` で | `records.encounter_patient_mismatch`（既存の記録の符号と同じ） |
-| 版の `measuredAt` の日付（Asia/Tokyo）が、受付の診療日と同じ（6.2 の3） | Records が `IPortableEncounterCheck` の診療日で | `records.preinterview_measured_at_outside_service_date` |
+| 版の `measuredAt` の日付（Asia/Tokyo）が、受付の診療日と同じ（6.2 の5） | Records が `IPortableEncounterCheck` の診療日で | `records.preinterview_measured_at_outside_service_date` |
 | 予診の `createdBy`、版の `recordedBy`、取消の `voidedBy` が書き出しの職員として実在する | Records が `IPortableStaffCheck` で | 既存の職員の実在の符号 |
 | 版の `recordedBy` が `recordedAt` の時点で、版の中身に要る操作（`preinterview.record`、身長・体重だけなら `preinterview.record.height_weight`）を持ち、`recordedProfession` が時点の職種から 5.3 の規則で決まる値と同じ。取消の `voidedBy` が予診の `createdBy` と同じ（6.4） | Records が `IPortableStaffCheck` の時点の職種で | `role.not_held_at_time`、`records.preinterview_profession_mismatch`、`records.preinterview_voided_by_not_author` |
 | 遷移 `preinterview_recorded` の `sourceId` が、同じ受付の予診の版1の ID で、`changedBy` がその版の `recordedBy` と同じ（`billing_submitted` の (w) と同じ形。Reception は職員の実在だけを確かめ、Records が確かめる） | Records が、Reception の足す口（`IPortableEncounterCheck` に `preinterview_recorded` の遷移を `(encounterId, sourceId, changedBy)` で返すもの。`GetBillingSubmittedSourcesAsync` と同じ形）で | `records.status_source_mismatch`、`records.status_changed_by_mismatch` |
