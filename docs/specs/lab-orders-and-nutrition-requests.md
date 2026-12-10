@@ -1,0 +1,507 @@
+# 検査の指示と架空の検査マスタ、栄養指導の依頼と管理栄養士の一覧（構造・データ・API）
+
+- チケット：#532（M3-03、リスクA）、#537（M3-08、リスクA）。この設計メモは実装の前の設計で、どちらのチケットも閉じない
+- ADR：ADR-0042（この設計メモで決めた、置き場所・「次回の受診時」の結び付け方・管理栄養士の一覧の置き場所と権限・検査のセットの持ち方）。従うもの：ADR-0036（Orders、マスタの版、記録の確定との関係）、ADR-0039（書き出しではマスタを参照だけ）、ADR-0041（取消の持ち方）、ADR-0014（行を持つ一覧は使うモジュールの表に）
+- 形の元：`docs/specs/prescriptions.md`（以下「処方メモ」）。この設計メモは処方メモの形を検査の指示と栄養指導の依頼に当て、違うところだけを書く。書いていないこと（共通の表の決まり、ロックの順、冪等キー、`expectedRevision`、拒否の記録）は処方メモのとおり
+- 要求：`docs/requirements/m3-m5-remaining-scope.md` の M3-03・M3-08 と3節の共通の受入条件、REQ-410 の1〜3・5・6、REQ-412 の1・2・4、REQ-107 の1・2、CASE-01 の場面6・7・8（R7）
+- 画面と操作の流れは範囲の外で、画面設計担当（`ux-designer`）がこの設計メモに節を足す（14節）。ここでは画面が使う API とデータの形だけを決める
+
+## 1. 目的と利用場面
+
+1. **検査の指示（#532）**：医師が診察の中で、検査マスタかセット（よく使う組み合わせ）から検査を選び、検査の日（当日・次回の受診時・日付）と、外注か院内かを付けて指示し、確定する（REQ-410 の1〜3）。CASE-01 の場面6では「次回の受診時に採血：HbA1c、空腹時血糖」を出し、R7（次回の検査の指示が確定している）を満たす。次回の受付では、受付一覧と看護師が見る画面に「本日の検査あり」と出る（REQ-410 の5）。検査結果（M3-04）は、この指示の ID と患者 ID の両方で指示に結び付く（REQ-601 の3）ので、指示が先に要る。
+2. **栄養指導の依頼（#537）**：医師が受付の中で、目的・指導してほしいこと・注意点を自由記述で書いて、管理栄養士に依頼し、確定する（REQ-412 の1）。依頼は管理栄養士の一覧に、予約の種類「栄養指導」の予約と並んで出て、管理栄養士が受け付ける（REQ-412 の2、REQ-107 の1・2）。
+
+- 誰が：医師（検査の指示・依頼の作成と確定）、看護師（本日の検査を見る）、管理栄養士（依頼の一覧・受け付け）、医事職員（受付一覧の印を見る）、管理者（検査のセットを設定する）。
+- 危ないこと：
+  - 別の患者・別の受付の画面で指示・依頼を入れる・確定する（H2。処方と同じ。[S-154]）
+  - 指示・依頼が下書きのまま受付が「診察終了」になり、検査・栄養指導が漏れる（H1。処方と同じ）
+  - 「次回の受診時」の検査が、次の受付で誰にも気づかれずに採血されない（REQ-410 の5）
+  - 管理栄養士の一覧から別の患者の依頼を開いたまま、別の患者の画面で作業する（HZ-007 の形）
+  - ソフトが依頼の中身に目標・指導の方針を入れる（[R-SaMD] F-30。REQ-412 の4）
+
+範囲の外（作り直しなしに足せる形にする。12節）：検体の採取・提出とラベル（REQ-411）、検査結果（M3-04）、栄養指導の記録と確定の知らせ（M3-09、REQ-412 の3）、会計連携の中途データに入れること（M3-14）、次回の目安（M3-10）、代行入力（REQ-307）、検査の指示の**訂正**（版2。3.5、12節）、「栄養指導中」の受付の状態（REQ-107 の3）。
+
+## 2. 関連する要求と、満たす場所
+
+| 要求 | 満たす場所 |
+| --- | --- |
+| REQ-410 の1（マスタから選ぶ、セットの中身は医療機関が設定） | 5.2 の検査マスタ（版の行を外部キーで指す）、5.3 の検査のセット（管理者が設定。ソフトはセットを決めない）、7.1 |
+| REQ-410 の2（検査の日、外注・院内） | 5.4 の `lab_order_content` の `timing`・`scheduled_on`・`destination` と CHECK |
+| REQ-410 の3（確定は医師だけ、確定・取消） | 6.3（`order.confirm`。医師だけの操作）、5.4 の版と取消の表。訂正は 3.5 |
+| REQ-410 の4（状態） | 4.3 の `LabOrderProgress`（「指示済み」「結果あり」から。検体の状態は REQ-411 で足す） |
+| REQ-410 の5（「本日の検査あり」） | 3.2、6.6、7.4 |
+| REQ-410 の6（受付の患者と一致しなければ保存できない） | 6.1 の照合、5.4 の複合の外部キー |
+| REQ-412 の1（依頼した医師・日時・内容、医師だけ） | 5.5、6.8（`order.nutrition_request.confirm`。医師だけの操作） |
+| REQ-412 の2・REQ-107 の1・2（一覧、受け付けた管理栄養士・日時） | 3.3、5.5 の受け付けの表、6.8、7.6。依頼の内容を一覧に出すのは今日の受付がある患者に限り、ほかは依頼を開く読みで見る（6.8 の6。REQ-702 の2 の理由の設定を崩さないため） |
+| REQ-412 の4（ソフトが目標・方針を入れない） | 4.4。中身は医師の入れた文字だけ。既定の文・候補・自動の挿入を作らない |
+| 共通の【患者の照合】 | 6.1。管理栄養士の一覧から開く依頼の読みは先頭に `patientId` を置く（7.6） |
+| 確定した指示が患者の時系列に出る | 4.2 の `IPatientTimelineSource` の実装 |
+
+## 3. 比べた案と選んだもの
+
+### 3.1 置き場所と表の分け方（ADR-0042 の決定1）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. どちらも Orders（スキーマ `orders`）に、種類ごとの別の表で置く。マスタは既存の版の表に `kind = 'lab'` を足す | ADR-0036 の決定1が見込んだ形（「後に検査・処置の指示と栄養指導の依頼」）。記録の確定・受付の取消との口（`IEncounterOpenOrderDrafts`・`IEncounterRecordPresence`）を種類を足すだけで使える。マスタの版・不変のトリガー・要約値・目録（ADR-0039）をそのまま使える | 採る |
+| B. 処方・検査・依頼を1つの「指示」の表（種類の列）にまとめる | 列の多くが種類ごとに NULL になり、処方の量の CHECK・外部キーの守りが種類の条件つきになる。今ある処方の表の移行が要る | 採らない |
+| C. 栄養指導の依頼を Records（記録）に置く | 依頼は医師が出して確定する指示で、記録の確定と同じ受付で並ぶ。Records に置くと記録の確定の確かめ（下書きが残れば止める）を Records の中に二重に持つ | 採らない |
+
+表は種類ごとに分け、共通の表を作らない（病名と同じ判断。`diseases.md` 3.1）。照合の処理（6.1）は Orders の中の1つの `internal` の部品（例 `OrderContextCheck`）にまとめ、処方・検査・依頼が使う。モジュールの外の共通の部品にはしない（ADR-0036 の決定4と見直す条件への答え：モジュールをまたいで使う側はまだなく、エラーの符号はモジュールごとに違う。同じモジュールの中なら符号を揃えて1つにできる）。処方の今のコードを書き換えるかは実装で決めてよい（書き換えるなら処方の H2 の試験がそのまま通ること）。
+
+### 3.2 「次回の受診時」の指示を、どの受付の「本日の検査あり」にするか（ADR-0042 の決定2）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 結び付けを保存せず、読むときに決める。「次回の受診時」の指示は、**指示を出した受付の診療日の次の診療日の、取消していない受付**に当たる。Reception が受付ごとに「その患者の前回の受診日（その受付より前の診療日で、取消していない受付の最新の日）」を決め、Orders は「指示を出した受付の診療日 ＝ 前回の受診日」の指示を当てる | 受付を取り消せば次の受付に自然に移る。結び付けの行の書き換え・受付の作成への割り込みが要らない。「前回の受診」の定義が Reception の1か所に置ける | 採る |
+| B. 受付を作るとき（Reception）に、当たる指示を Orders に問い、結び付けの行を書く | 受付の作成に Orders への書き込みが入り、依存の向き（Reception ← Orders）に逆らう口が要る。受付の取消・診療日の訂正で結び付けを直す処理が要る | 採らない |
+| C. 結果が来るまで、指示の後のすべての受付に出す | 次回に検査をしなかったとき（空腹で来なかった、など）にも残り続けて気づける。しかし REQ-410 の5の文言より広く、検査の漏れの抽出（[R-SaMD] F-24、M5-08）と役割が重なる。結果（M3-04）がまだないので、M3-03 の間は消えない | 採らない（12節の5。漏れの抽出は M5-08 で事務的な条件として作る） |
+
+当たる受付（`labDue`）の規則（6.6 で試験に書く）。指示は確定していて取消していないものだけ：
+
+| `timing` | 当たる受付 |
+| --- | --- |
+| `same_day`（当日） | 指示を出した受付そのもの |
+| `next_visit`（次回の受診時） | 同じ患者の、指示を出した受付の診療日より後の最初の診療日の、取消していない受付（同じ日に複数あればすべて） |
+| `date`（日付） | 同じ患者の、診療日が `scheduled_on` の取消していない受付 |
+
+- 前回の受診日は日付で比べる。同じ日の2つ目の受付は「次回」にしない（同じ日に「次回の受診時」と書く場面はない）。
+- 結果（M3-04）が来た指示も当たる受付は変わらない（印の中身に「結果あり」を出すかは M3-04 で決める）。
+- 「日付」の指示は、その日に受付がなければどこにも出ない（漏れの抽出は M5-08）。
+- 間の受診：指示の後に別の用件の受診があると、「次回の受診時」の印はその受診に出て、予定していた定期の受診には出ない（たとえば D-28 の指示の後、D-14 に風邪で受診すると、印は D-14 に出る。D-14 で検査をしなければ、D0 の定期受診で看護師は検査を採らない）。案 A はこの場面で検査を漏らしうる。案 C なら気づけるが、上の理由で採らず、15節の2で M5-08 と一緒に決める。それまでは残る危険として 15節の7に載せ、印には指示の日と指示した医師を出して、看護師・医師が別の用件の受診だと分かる手がかりを残す（14節）。
+
+### 3.3 管理栄養士の一覧を置く場所と権限（ADR-0042 の決定3）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 一覧の API を Orders に置く。依頼は Orders の表から、栄養指導の予約は Reception の公開の読み（新しい `IAppointmentDirectory`）から、その日の受付の状態は既存の `IEncounterDirectory.ListOfPatientsOnDateAsync` から読む | 依存の向き（Reception ← Orders）のとおりに読める。Reception に新しい「Orders が実装する口」を足さないので、登録の確かめが増えない。M3-09 の「記録あり」も Orders → Records の向きで読める | 採る |
+| B. 一覧の API を Reception に置き、依頼を Reception が定める口（Orders が実装）で読む | REQ-107 が受付の要求なのには合うが、依頼の中身（自由記述）が Reception を通り、口と起動時の確かめが1つ増える。M3-09 で記録の印を足すとき、Reception が Records の口も要る | 採らない |
+| C. 画面が予約の一覧（今の API）と依頼の一覧（Orders）を別々に読んで並べる | 2つの読みの時点がずれ、片方の失敗で片方だけが出る。受付の状態の結び付けを画面が持つ | 採らない |
+
+権限（REQ-701 の表を変えない）：
+
+| 操作 | 使う操作の識別子 | 医師 | 看護師 | 管理栄養士 | 医事職員 | 理由 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 依頼の作成・保存・確定・破棄・取消 | `order.nutrition_request.confirm` | ○ | × | × | × | REQ-701 の「栄養指導の依頼を出す・確定する」 |
+| 受付の依頼の一覧（診察画面） | `order.nutrition_request.confirm.view` | ○ | × | × | × | 同上 |
+| 管理栄養士の一覧、依頼を開く | `record.nutrition.write.view` | 閲 | 閲 | ○ | × | 依頼は栄養指導の記録（REQ-306）の入口。REQ-701 の「栄養指導の記録を書く・確定する」の行の見る範囲をそのまま使う。医事職員は依頼の中身を見ない |
+| 依頼を受け付ける | `record.nutrition.write` | × | × | ○ | × | 受け付けは管理栄養士の仕事の始まり（REQ-412 の2）。医師・看護師は「閲」なので書けない |
+
+- 予約の側（栄養指導の予約）は医事職員も今の予約の画面で見られる（`NutritionAppointmentManageView`）。一覧の API は依頼の中身を含むので、上の見る範囲に絞る。
+- 新しい操作の識別子を足さないので、`PermissionTable` と REQ-701 の表、試験の写し（`Req701Table`）は変えない。
+
+### 3.4 検査のセットの持ち方（ADR-0042 の決定4）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. Orders の表（`orders.lab_set`・`lab_set_item`）に、検査の**符号**（版に依らない）で持つ。管理者が設定する。指示は展開した検査を1つずつ行として持ち、セットを指さない | ADR-0014 の「行を持つ一覧・マスタは使うモジュールの表に型と制約つきで」に合う。マスタの版が上がってもセットを直さずに済む。指示がセットを指さないので、セットを変えても確定した指示の読み方は変わらない | 採る |
+| B. 設定の保存先（Tenancy、ADR-0014）に列挙の集合として持つ | 設定の値の型（真偽・量・列挙・集合）に検査の符号の一覧は合わず、符号がマスタにあるかを Tenancy が確かめられない（Orders は右にある） | 採らない |
+| C. セットをマスタの版の中に持つ | セットの中身は医療機関が決める（REQ-410 の1）もので、マスタ（出典の版）とは別。版の行を書き換えない守りとも合わない | 採らない |
+
+- セットは書き換えられる表（性格「その他」。`zero_app` に SELECT・INSERT・UPDATE・DELETE）。変更は監査に残す。確定した指示の真正性には関わらない（指示はセットを指さない）。
+- 保存のとき、各符号が今の版の検査マスタにあり `available` であることを確かめる（なければ 400 `lab-test-unavailable`）。読むとき（7.1）は、今の版で検査を引き直し、ない・使えない符号は `availability` の印を付けて返す（画面はその検査を足さない）。
+
+### 3.5 検査の指示の訂正（版2）を、このチケットで作らない
+
+REQ-410 の3は「確定・訂正・取消は REQ-320〜323 と同じ扱い」とする。このチケットでは**確定・取消・下書きの破棄**を作り、**訂正（版2）は作らない**（版の表に処方と同じ `supersedes_version_id`・`correction_reason` の列と CHECK を置き、後から足せる形にする）。
+
+- 理由：結果（M3-04）が指示の ID に結び付いた後に指示の中身が変わったとき、結び付いた結果をどう読むか（訂正前の検査の結果を残すか、訂正を止めるか）は M3-04 の設計で決まる。今作ると、その決め方を先取りする。結果がまだない間の訂正は「取消して新しく出す」で同じ結果になる（取消の理由が残り、取消した指示も時系列で印つきで辿れる。REQ-321 の「前の内容と理由が残る」は満たす）。
+- 栄養指導の依頼も同じ（REQ-412 は訂正を求めていない）。取消は、別の患者に確定した依頼の後始末に要るので作る。
+- 検査の指示の訂正は、M3-04 の後のチケットとして PM に起こしてもらう（15節の未決1）。
+
+## 4. モジュールと責任
+
+### 4.1 Orders の責任（足すもの）
+
+- 検査マスタの版と読み、検査のセット（3.4）。
+- 検査の指示：下書き・中身・確定した版・破棄・取消、「本日の検査あり」の判定（3.2）、受付・時系列の口の実装。
+- 栄養指導の依頼：下書き・確定した版・破棄・取消・受け付け、管理栄養士の一覧（3.3）。
+
+### 4.2 公開する型・口と、変える他のモジュール
+
+Orders が公開するもの（ほかは `internal`）：`readonly record struct LabOrderId`・`LabOrderVersionId`・`NutritionRequestId`・`NutritionRequestVersionId`（`IGuidIdentifier`）、`LabTestCode`（`^ZL[0-9]{4}\z` の値の型。架空の符号。本物のマスタを入れるときに書式を見直す）、`LabOrderProgress`（4.3）。
+
+| 口 | 定める | 実装する | 変えること | 登録がないとき |
+| --- | --- | --- | --- | --- |
+| `IEncounterOpenOrderDrafts`（既存） | Records | Orders | 確定も破棄もしていない検査の指示・依頼の下書きも返す。`OpenOrderDraft.Kind` に `lab_order`・`nutrition_request` を足す（`IsCorrection` は ADR-0041 のとおり。検査・依頼は版1だけなので常に偽）。Records の記録の確定は、処方の版1の下書きがあれば今の 409 `open-prescription-drafts`、処方はないがほかの種類の下書きがあれば 409 `open-order-drafts`（本文に種類と作成者。中身は返さない）。BillingLink は今までどおり全件を数える（ADR-0041 の決定2。3.3 の不変条件により、送信の時点で版1の下書きはない） | 起動を止める（今のまま） |
+| `IEncounterRecordPresence`（既存） | Reception | Orders | 「生きている」検査の指示・依頼（確定も破棄もしていない下書きがある、または確定して取消していない）があれば受付の取消を拒む | 起動を止める（今のまま） |
+| `IEncounterOrderStateSource`（ADR-0041 で決めた。#540 で作る） | Reception | Orders | 入力を受付の要約にし、Reception が受付ごとに前回の受診日を添える（`EncounterOrderStateQuery(EncounterId, PatientId, ServiceDate, PreviousServiceDate?)`）。結果の `EncounterOrderState` に `LabDueCount`（3.2 の当たる指示の数）を足す。#540 と #532 のどちらが先に入っても、後の方が足す | 起動を止める（印が出ないと検査が漏れるため） |
+| `IEncounterDirectory`（既存） | Reception | Reception | `GetPreviousServiceDateAsync(EncounterId)` を足す（Orders の 7.4 の「本日の検査」の読みが使う。受付一覧の前回の受診日と同じ照会を使い、定義を1か所に置く） | ― |
+| `IAppointmentDirectory`（新） | Reception | Reception | `ListNutritionGuidanceOnDateAsync(DateOnly)`：その日の種類「栄養指導」の予約（予約 ID・患者・時刻・状態・結び付いた受付）。取り消した予約は除く。管理栄養士の一覧が使う | ― |
+| `IPatientTimelineSource`（既存） | Records | Orders | 検査の指示（`lab-order`）と依頼（`nutrition-request`）の項目を足す。今の確定版だけ（取消は `IncludeVoided` のとき印つき。ADR-0041 の形）。読めるかは、検査は `order.confirm.view` か `specimen.collect.view`（医師・看護師）、依頼は `record.nutrition.write.view`（医師・看護師・管理栄養士） | 項目が出ないだけ（今のまま） |
+
+- Records・Reception は Orders を参照しない（依存の向きは ADR-0036 のまま）。
+
+### 4.3 検査の指示の進み具合
+
+`LabOrderProgress`：`Ordered`（指示済み）、`ResultAvailable`（結果あり）。**列に持たず、読むときに決める**：確定して取消していない指示は `Ordered`。`ResultAvailable` は M3-04 が足す結果の事実から決める（M3-04 で、Orders が定め結果を持つモジュールが実装する読みの口か、Orders の中の表かを決める）。REQ-411 の検体の採取・提出は、追記だけの出来事の表（`lab_order_event`。採取した職員・日時など）を足し、その最新の出来事から `SpecimenCollected`・`Submitted` を決める（列挙の値は間に足す。今の表は変えない）。M3-03 の間は、すべての指示が `Ordered`。
+
+### 4.4 持たないもの（[R-SaMD] F-30、REQ-412 の4、REQ-410 の1）
+
+- 依頼の中身の既定の文・候補・自動の挿入（目標値・指導の方針・献立）。サーバーは本文の文字を検証（長さ・制御文字）して保存するだけ。画面も候補を出さない（14節で ux-designer が書く）。テンプレート（M3-18）を依頼に使うかは、そのチケットで F-30 に照らして決める。
+- 検査の選び方の推奨（「この病名ならこの検査」）、セットの自動の作成。セットは管理者が作る。
+- 検査の日・外注か院内かの既定値。どちらも医師が選ぶ（既定を置くと、選ばずに確定した誤りが見えなくなる。ADR-0014 の「診療ルールの既定は使わない」と同じ向き）。
+
+## 5. データモデル
+
+共通は処方メモ 5節の冒頭・5.3 の冒頭のとおり（`tenant_id` と行単位のセキュリティ、`tenant_id` を先頭にした一意制約・外部キー、複合の外部キーの列は非NULL、時刻は DB の `now()`、職員は `ICurrentUser.StaffId` から）。
+
+### 5.1 表の一覧と権限
+
+| 表 | 性格 | `zero_app` の権限 |
+| --- | --- | --- |
+| `orders.lab_test` | その他（マスタ） | SELECT |
+| `orders.lab_set`・`orders.lab_set_item` | その他（設定） | SELECT、INSERT、UPDATE、DELETE |
+| `orders.lab_order`・`lab_order_content`・`lab_order_item`・`lab_order_version`・`lab_order_cancellation` | 確定版・保存期間あり | SELECT、INSERT |
+| `orders.lab_order_draft` | 保存期間あり（下書き） | SELECT、INSERT、UPDATE |
+| `orders.nutrition_request`・`nutrition_request_version`・`nutrition_request_cancellation`・`nutrition_request_acceptance` | 確定版・保存期間あり | SELECT、INSERT |
+| `orders.nutrition_request_draft` | 保存期間あり（下書き） | SELECT、INSERT、UPDATE |
+
+- 性格 `finalized` の表を足すので、関門のファイル（`DatabasePrivilegeRules.cs`）の変更と `gate-change-approved` が要る。追記だけの表は `OrdersModule.AppendOnlyTables` に足す（`DatabaseRoleGuard` の7）。すべて医療機関で分ける表（`IsolatedTables`）に足す。
+- 下書きの表には処方と同じ、守る列のトリガー（同一性の列を変えない、`finalized_version_id`・`discarded_at`・`discarded_by` は NULL から一度だけ、破棄・確定した下書きの中身を変えない。処方メモ 15.5 の BEFORE UPDATE の行と同じ）を置く。SQLSTATE は Orders の次の空き（#540 の `ZR004` の次）を実装で振る。
+- 追記だけの表では行のロックの句を使わない（処方メモ 6.4 の2）。取消・確定の競合は下の一意制約で止める（訂正がないので勧告ロックは要らない。訂正を足すときに処方メモ 15.5 と同じ勧告ロックとトリガーを足す）。
+
+### 5.2 検査マスタ（`kind = 'lab'`）
+
+- `orders.master_release.kind` と `master_current.kind` の CHECK に `'lab'` を足す（`diseases.md` 5.2 と同じ移行の形）。
+- 架空のマスタ：`src/Modules/Zero.Modules.Orders/Masters/zero-fictional-lab-master-2026.12.1.json`（出典 `ZERO架空マスタ`、版 `2026.12.1`）。検査の名前は一般の名前（例：HbA1c、空腹時血糖、尿一般、AST、ALT、LDLコレステロール、eGFR を含む血清クレアチニン）でよいが、**符号（`ZL0001` など）は架空**にし、JLAC10 などの公開のコードを写さない（#64 の仮の方針。利用条件は researcher の調査を待つ。本物のマスタは M4 の前の OQ-09）。CASE-01 の場面6の検査（HbA1c、空腹時血糖）を入れる。
+- 読み込みは処方のマスタと同じ流れ（種まき、要約値 `content_sha256`、`master-version-content-changed`、目録 `OrderMasterCatalog`。一度埋め込んだファイルは変えない・消さない。ADR-0039 の決定2）。
+
+`orders.lab_test`（検査。版ごと）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`release_id` | `uuid` | 主キーの一部。`release_kind text NOT NULL CHECK (release_kind = 'lab')`、`FOREIGN KEY (tenant_id, release_id, release_kind) REFERENCES orders.master_release (tenant_id, id, kind)` |
+| `code` | `text` | 主キーの一部。`CHECK (code ~ '^ZL[0-9]{4}$')`（値の型と同じ書式） |
+| `name` | `text` | 非NULL、1〜100文字 |
+| `name_kana` | `text` | 非NULL（検索用） |
+| `specimen` | `text` | 非NULL、`CHECK (specimen IN ('blood','urine','other'))`（看護師が採るものの目安。REQ-411 のラベルで使う） |
+| `available` | `boolean` | 非NULL |
+
+- UPDATE・DELETE・TRUNCATE を拒むトリガー（`orders.master_row_immutable()`、処方メモ 13節の18）を置く。請求用のコードは M3-14 で足す（`drug.claim_code` と同じ形）。
+
+### 5.3 検査のセット
+
+`orders.lab_set`：`tenant_id`・`id`（主キー）、`name`（非NULL、1〜50文字、`UNIQUE (tenant_id, name)`）、`display_order`（`smallint` 非NULL）、`active`（`boolean` 非NULL。使わなくなったセットは消さずに外す）、`updated_at`・`updated_by`（非NULL）。
+
+`orders.lab_set_item`：`tenant_id`・`set_id`（`FOREIGN KEY (tenant_id, set_id) REFERENCES orders.lab_set`）、`item_no`（`smallint`、`CHECK (item_no BETWEEN 1 AND 50)`、主キー `(tenant_id, set_id, item_no)`）、`test_code`（非NULL、書式の CHECK、`UNIQUE (tenant_id, set_id, test_code)`）。版を指さない（3.4）。セットの保存は、行を消して入れ直す（1つのトランザクション）。
+
+### 5.4 検査の指示
+
+処方の表の形（指示の行は変えない、中身は保存のたびに足す、下書きは今の中身を指す、版は揃った中身を指す）をそのまま当てる。
+
+`orders.lab_order`（指示。1件1行、変えない）：`id`（主キー `LabOrderId`）、`tenant_id`、`patient_id`、`encounter_id`、`service_date`（`date` 非NULL。作成のときに `IEncounterDirectory` で読んだ受付の診療日の写し。3.2 の判定と「日付」の CHECK に使う）、`author`、`created_at`、`create_request_id`（`UNIQUE (tenant_id, author, create_request_id)`）。`UNIQUE (tenant_id, id, patient_id)`、`UNIQUE (tenant_id, id, patient_id, author)`、`UNIQUE (tenant_id, id, patient_id, service_date)`（中身の参照先）。
+
+`orders.lab_order_content`（中身。保存のたびに1行。変えない）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー |
+| `tenant_id`・`lab_order_id`・`patient_id`・`order_service_date` | | すべて非NULL。`FOREIGN KEY (tenant_id, lab_order_id, patient_id, order_service_date) REFERENCES orders.lab_order (tenant_id, id, patient_id, service_date)` |
+| `timing` | `text` | `CHECK (timing IN ('same_day','next_visit','date'))`。NULL は「まだ選んでいない」 |
+| `scheduled_on` | `date` | `CHECK ((timing = 'date') = (scheduled_on IS NOT NULL))`（NULL の `timing` では `scheduled_on` も NULL）、`CHECK (scheduled_on IS NULL OR scheduled_on > order_service_date)`（指示の日より後だけ。当日は `same_day` を使う） |
+| `destination` | `text` | `CHECK (destination IN ('outside','inside'))`（外注・院内）。NULL は「まだ選んでいない」 |
+| `complete` | `boolean` | 非NULL。`CHECK (NOT complete OR (timing IS NOT NULL AND destination IS NOT NULL))`。行が1つ以上あることはアプリが決める |
+| `created_at`・`created_by` | | 非NULL |
+
+- `UNIQUE (tenant_id, id, lab_order_id, patient_id)`（下書きから）、`UNIQUE (tenant_id, id, lab_order_id, patient_id, complete)`（版から）、`UNIQUE (tenant_id, id, complete)`（行から）。
+
+`orders.lab_order_item`（中身の1行＝1つの検査）：`tenant_id`・`content_id`・`content_complete`（非NULL、`FOREIGN KEY … REFERENCES orders.lab_order_content (tenant_id, id, complete)`）、`item_no`（`CHECK (item_no BETWEEN 1 AND 50)`、主キー `(tenant_id, content_id, item_no)`）、`test_release_id`・`test_code`（非NULL、`FOREIGN KEY (tenant_id, test_release_id, test_code) REFERENCES orders.lab_test`。行ごとの出典と版）、`test_name`（非NULL。選んだときの名前の写し）。`UNIQUE (tenant_id, content_id, test_code)`（同じ指示に同じ検査を二度入れない。入力の誤りを DB で止める形式の検査で、医学的な判定ではない）。
+
+- 指されている中身に行を足させない封のトリガー（処方の `ZR003` と同じ形。AFTER INSERT、下書きか版が既に指していれば拒む）。
+
+`orders.lab_order_draft`（下書き）：処方メモ 5.3 の `prescription_draft` と同じ列（`version_number`、`patient_id`、`author`、`content_id`（同じ指示・同じ患者の中身だけ）、`revision`、`last_drafted_at`、`finalized_version_id`、`discarded_at`・`discarded_by` と CHECK）。主キー `(tenant_id, lab_order_id, version_number)`、`CHECK (version_number = 1)`（3.5。訂正を足すときに処方メモ 15.5 の `attempt_number` などと一緒に外す）。書き手の外部キーは `(tenant_id, lab_order_id, patient_id, author) REFERENCES orders.lab_order`。
+
+`orders.lab_order_version`（確定した版。追記だけ）：処方メモ 5.3 の `prescription_version` と同じ列（`version_number`、`supersedes_version_id`・`correction_reason` と CHECK、`content_id`・`content_complete` と `CHECK (content_complete)`、`author`・`finalized_by` と `CHECK (finalized_by = author)`、`finalized_at`、`finalized_from_revision`、`finalize_request_id`、`patient_demographics_version`）。`acknowledged_note_lines` は持たない。`UNIQUE (tenant_id, lab_order_id, version_number)`、`UNIQUE (tenant_id, id, lab_order_id, version_number)`、`UNIQUE (tenant_id, id, patient_id)`。
+
+`orders.lab_order_cancellation`（取消。指示ごとに1行、追記だけ）：処方メモ 15.5 の `prescription_cancellation` と同じ列と制約（主キー `(tenant_id, lab_order_id)`、`patient_id`・`author` の書き手の外部キー、`cancelled_version_id`・`cancelled_version_number` の版への外部キー、`cause IN ('mixup','other')`、`reason`、`CHECK (cancelled_by = author)`、`cancelled_at`、`cancel_request_id`）。
+
+**今の確定版**：取消の行がない指示の、`supersedes_version_id` で指されていない版。Orders の中の1つの照会（`CurrentLabOrderVersions`）にまとめ、一覧・「本日の検査あり」・時系列・受付の取消の確かめのすべてが使う。
+
+### 5.5 栄養指導の依頼
+
+中身は自由記述の3つだけで、マスタを指す行がない。記録（ADR-0024）と同じく、下書きは文字の列を書き換え、版に写す形にする（処方のような中身の表は、行の制約を DB で守るための形で、依頼には要らない）。
+
+`orders.nutrition_request`（依頼。1件1行、変えない）：`id`（主キー `NutritionRequestId`）、`tenant_id`、`patient_id`、`encounter_id`、`author`、`created_at`、`create_request_id`（一意）。`UNIQUE (tenant_id, id, patient_id)`、`UNIQUE (tenant_id, id, patient_id, author)`。
+
+`orders.nutrition_request_draft`：`tenant_id`・`nutrition_request_id`・`version_number`（主キー、`CHECK (version_number = 1)`）、`patient_id`・`author`（書き手の外部キー）、`purpose`・`requested_guidance`・`cautions`（`text` 非NULL、空可、それぞれ1000文字以下）、`revision`、`last_drafted_at`、`finalized_version_id`、`discarded_at`・`discarded_by`（処方の下書きと同じ CHECK とトリガー）。
+
+`orders.nutrition_request_version`（確定した版。追記だけ）：`id`（主キー）、`tenant_id`・`nutrition_request_id`・`patient_id`（依頼への複合の外部キー）、`version_number`（`supersedes_version_id`・`correction_reason` と処方と同じ CHECK）、`purpose`・`requested_guidance`・`cautions`（`text` 非NULL、1000文字以下。`CHECK (length(btrim(purpose)) >= 1)`（目的のない依頼を確定させない。全角の空白の扱いは記録の理由の CHECK と同じ式））、`author`・`finalized_by`（`CHECK (finalized_by = author)`）、`finalized_at`、`finalized_from_revision`、`finalize_request_id`（一意）、`patient_demographics_version`。`UNIQUE (tenant_id, id, nutrition_request_id, version_number)`、`UNIQUE (tenant_id, id, patient_id)`。
+
+- 「指導してほしいこと」「注意点」を空で確定できるかは医師に任せる（目的だけを必須にする。【推測】：依頼の目的が書かれていれば管理栄養士は指導を組み立てられる。空の欄はそのまま「記載なし」と出す）。
+
+`orders.nutrition_request_cancellation`：検査の指示の取消と同じ形（`nutrition_request_id` を主キーに）。
+
+`orders.nutrition_request_acceptance`（受け付け。依頼ごとに1行、追記だけ。REQ-412 の2）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`nutrition_request_id` | `uuid` | 主キー（受け付けは一度だけ） |
+| `patient_id` | `uuid` | 非NULL |
+| `accepted_version_id` | `uuid` | 非NULL。`FOREIGN KEY (tenant_id, accepted_version_id, patient_id) REFERENCES orders.nutrition_request_version (tenant_id, id, patient_id)`（**確定した版で、同じ患者のものだけを受け付けられる**） |
+| `accepted_by` | `uuid` | 非NULL（管理栄養士。職種はアプリの認可で確かめる） |
+| `accepted_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `accept_request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, accepted_by, accept_request_id)` |
+
+- `accepted_version_id` が `nutrition_request_id` の版であることは、`FOREIGN KEY (tenant_id, accepted_version_id, nutrition_request_id) …`（版の表に `UNIQUE (tenant_id, id, nutrition_request_id)` を置く）でも守る。
+- 取消した依頼は受け付けない（アプリで 409。受け付けた後の取消は許し、一覧で「取消」と出す。6.9）。
+
+## 6. 手順
+
+すべて1つの作業の単位のトランザクション。ロックの順は「受付の行（`LockAsync`）→ 自分の行（下書きの `FOR UPDATE`）→ 監査」（処方メモ 6節）。
+
+### 6.1 照合（どの操作にも共通。共通の【患者の照合】）
+
+処方メモ 6.1 と同じ。受付をパスに持つ操作は受付の患者を正とし、本文の `patientId` と違えば 409。指示・依頼をパスに持つ操作は、本文の `patientId`・`encounterId` を行の患者・受付と照らす。符号は `lab-order-context-mismatch`・`nutrition-request-context-mismatch`。何も書かず、拒否の記録を残す（取り違えの未遂）。依頼の受け付け（6.9）は本文の `patientId` を依頼の患者と照らす（受付をまたぐ一覧から開くため、`encounterId` は求めない）。
+
+### 6.2 検査の指示の作成
+
+`POST /api/encounters/{encounterId}/lab-orders`（本文：`requestId`、`patientId`）
+
+1. `LockAsync(受付)`。見えなければ 404。照合（6.1）。
+2. 冪等キー（処方メモ 6.2 の2と同じ形）：同じ職員・同じ `requestId` の指示（`create_request_id`）があれば、その指示の受付・患者を、パスの受付・本文の `patientId` と比べる。どちらも同じなら 200 で同じ指示を返し、違えば 409 `request-id-reused`（何も書かない。前の指示の中身は返さない）。写す操作はないので、写した元は比べない。
+3. 取消の受付は 409 `encounter-cancelled`、`examination_finished`・`awaiting_billing` は 409 `encounter-examination-finished`（ADR-0036 の決定3と同じ。3.3 の不変条件を検査の指示にも当てる）。
+4. 受付の診療日を `IEncounterDirectory.GetAsync` で読み、指示（`service_date`）・空の中身（`complete = false`、`timing`・`destination` は NULL）・版1の下書きを足す。
+5. 監査 `lab_order.draft_created`。
+
+### 6.3 保存と確定
+
+- 保存 `PUT /api/lab-orders/{labOrderId}/draft`：処方メモ 6.7 と同じ（照合、下書きの `FOR UPDATE`、作成者、破棄・確定済み、`revision`）。行の検査は本文の符号と、画面が検索した版（`testReleaseId`）で受け、版が今の版でなければ 409 `master-release-changed`。同じ検査の二度入れは 400 `duplicate-lab-test`。`scheduled_on` が指示の診療日以前なら 400 `scheduled-on-not-after-order-date`。`complete` は「行が1つ以上、`timing`・`destination` がある」でアプリが決める。
+- 確定 `POST /api/lab-orders/{labOrderId}/finalize`：処方メモ 6.3 の手順1〜5・7〜9 と同じ（`order.confirm`、医師だけ）。揃っていなければ 400 `lab-order-incomplete`。行の検査が今の版にない・使えなければ 409 `master-entry-unavailable`。受付の状態は変えない。監査 `lab_order.finalized`。
+- 破棄 `POST /api/lab-orders/{labOrderId}/discard`：処方メモ 6.6 と同じ。監査 `lab_order.draft_discarded`。
+
+### 6.4 取消
+
+`POST /api/lab-orders/{labOrderId}/cancel`（本文：`requestId`、`patientId`、`encounterId`、`expectedVersionId`、`cause`、`reason`）
+
+1. 指示を読む（見えなければ 404）。照合（6.1）。`LockAsync(指示の受付)`。**以下の確かめはすべてロックの下で読み直して行う**（6.9 の2と同じ）。
+2. 冪等キー（6.9 の3と同じ形）：同じ職員・同じ `requestId` の取消の行（`UNIQUE (tenant_id, cancelled_by, cancel_request_id)` で1つに決まる）があれば、その行の指示（`lab_order_id`）・患者（`patient_id`）・取消した版（`cancelled_version_id`）を、今回の指示（パス）・本文の `patientId`・`expectedVersionId` と比べる。3つとも同じなら 200 で同じ結果を返し、1つでも違えば 409 `request-id-reused`（何も書かない。前の取消の指示・患者・日時は応答に入れない）にする。別の指示に同じ `requestId` が送られたとき、前の指示（別の患者かもしれない）の取消の結果を 200 で返すと、医師は今回の指示を取消したと思い、指示が残って次の受付で「本日の検査あり」と出るため。この確かめは3以降より先に行う（二度押しが同時に届いたとき、2つ目はロックを待ち、1つ目の後にここで同じ結果になる。取消の後に受付が取り消されても、送り直しは 200 になる。処方メモ 15.6.3 の3が4aより先なのと同じ順）。処方メモ 15.6.3 の3は、その処方の取消の行しか見ず、別の処方に同じ `requestId` が送られたときを決めていないので、ここの根拠にしない（処方側の穴は別のチケットで直す）。
+3. 取消の受付なら 409 `encounter-cancelled`。作成者でなければ 403 `not-order-author`（処方の取消と同じく書き手だけ。ADR-0041）。
+4. この指示に取消の行があれば 409 `already-cancelled`（2で返らなかったので、別の操作（別の `requestId`・別の職員）による取消）。
+5. 今の確定版が `expectedVersionId` でなければ 409 `lab-order-version-conflict`。確定していなければ 409 `lab-order-not-finalized`（下書きは破棄する）。
+6. 結果が結び付いた指示の取消：M3-04 で決める（M3-03 の間は結果がない）。
+7. 取消の行を足す。受付の状態は変えない（`examination_finished` の後でも取消せる。取消は下書きを作らないので 3.3 の不変条件を崩さない）。監査 `lab_order.cancelled`。
+8. 万一、取消の主キー・`(tenant_id, cancelled_by, cancel_request_id)` の一意の違反になったとき（ロックを通らない書き込みの道ができたときの守り）は、トランザクションを戻して新しいトランザクションで1から一度だけやり直す（2で同じ結果の 200 か 409 `request-id-reused`、4で 409 `already-cancelled` になる。6.9 の7と同じ）。一意の違反をそのまま 500 や 409 にしない。
+
+### 6.5 記録の確定・受付の取消との関係
+
+- 記録の確定：4.2 の `IEncounterOpenOrderDrafts` のとおり。処方メモ 3.3 の不変条件（`examination_finished`・`awaiting_billing` の受付に版1の下書きはない）は、検査の指示・依頼にも成り立つ（作成も記録の確定も同じ受付の行をロックする）。
+- 受付の取消：生きている検査の指示・依頼があれば 409 `encounter-has-records`。
+
+### 6.6 「本日の検査あり」（受付一覧・受付の読み）
+
+- 受付一覧（`GET /api/encounters`）：Reception が、一覧の受付ごとに前回の受診日を1つの照会で決め（`encounter_status` の取消でない受付のうち、同じ患者・より前の診療日の最大）、`IEncounterOrderStateSource` に渡す。Orders は 3.2 の表の規則で、今の確定版の指示を数える（1回の照会。受付ごとに往復しない）。行に `labDueCount` を足す。
+- 受付の読み（`GET /api/encounters/{encounterId}`）にも同じ値を足す（看護師の画面・予診の画面（M3-02）が使う）。
+- 数だけを返し、検査の名前は返さない（受付一覧は医事職員も見る。中身は 7.4 を権限つきで読む）。
+
+### 6.7 依頼の作成・保存・確定・破棄・取消
+
+検査の指示（6.2〜6.4）と同じ手順で（作成の冪等キーは 6.2 の2、確定は処方メモ 6.3 の3、取消は 6.4 の1〜8。取消の冪等キーは、取消の行の依頼（`nutrition_request_id`）・患者・取消した版を、今回の依頼・本文の `patientId`・`expectedVersionId` と比べ、違えば 409 `request-id-reused`。何も書かない）、権限は `order.nutrition_request.confirm`、監査は `nutrition_request.*`。保存は文字の列を書き換え `revision` を1つ増やす（中身の表はない）。確定は下書きの文字を版に写す（`purpose` が空なら 400 `nutrition-request-incomplete`）。文字は境界で検証する（長さ、制御文字は改行・タブを除き拒む）。
+
+### 6.8 管理栄養士の一覧
+
+`GET /api/nutrition-worklist?date=`（既定は今日。`record.nutrition.write.view`）
+
+1. その日の栄養指導の予約（`IAppointmentDirectory`）。
+2. 依頼：今の確定版があり取消していない依頼のうち、(a) 受け付けていないもの（日付によらない。前の日の依頼も残る）、(b) その日に受け付けたもの。加えて、その日に受け付けた依頼で取消の行があるものを「取消」の印つきで出す（受け付けた管理栄養士が知るため）。受け付けと取消の時刻の前後では決めない（6.9 のロックで「取消の後の受け付け」は起きないが、時刻の比べで行が一覧から消える読み方を作らないため）。
+3. 1・2の患者の、その日の受付（取消を除く）を `IEncounterDirectory.ListOfPatientsOnDateAsync` で読み、受付の状態を付ける（ない患者は「本日の受付なし」）。あわせて、2の患者の**今日の**受付（取消を除く）を同じ口で今日の日付で読む（`?date=` が今日なら同じ読みを使う）。「今日」は既存の閲覧の監査と同じ、DB の時刻を Asia/Tokyo で表した日付（`IPatientVisitInfo.HasVisitTodayAsync` と同じ定め）で、`?date=` によらない。予約は数えない（`HasVisitTodayAsync` が受付だけを見るのと揃える）。6の中身を出すかどうかと閲覧の記録は、この今日の受付で決める。
+4. 患者の患者番号・氏名・年齢（その日の時点）を `IPatientDirectory` で読む。
+5. 予約と依頼は別の行のまま返す（同じ患者の予約と依頼を1行にまとめない。まとめの誤りで依頼が隠れないため。並べ方は画面の節で決める）。
+6. 依頼の中身と監査：依頼の中身（`purpose`・`requestedGuidance`・`cautions`。医師の自由記述）は、**今日の受付（3）がある患者の行にだけ入れる**。今日の受付がない患者の行は、中身の3つの欄を `null` にし `contentWithheld = true` を付けて返す（患者・依頼した医師・確定の日時・受け付け・取消の印・受付の状態は出す）。中身は依頼を開く読み（7.6 の `GET /api/nutrition-requests/{id}`）で見る。
+   - 中身を入れた行の患者ごとに、`IPatientAccessAudit.OpenAsync(patient, hasAppointmentToday: true, accessReason: null, target: nutrition_worklist（ID は患者ID）)` を1回呼ぶ（2で「取消」の印つきで出した依頼の患者も含む。同じ患者の依頼が複数あっても1回）。今日の受付がある患者なので、記録は `patient.viewed` になり、理由の設定に当たらず止まらない。対象の種類 `nutrition_worklist` は `audit-integrity-chain.md` の対象の種類の一覧に実装の PR で足す。応答の前の1つのトランザクションで呼び（`OpenAsync` が開いた作業の単位で）、コミットできなければ一覧を返さない。`IAuditRecorder` を Orders から直接使わない。
+   - 中身を除いた行（今日の受付がない患者）には閲覧の記録を積まない。中身を返さない一覧の読みとして、`prescriptions.md` の `open-corrections`（患者の表示名を返し、中身を返さないので `OpenAsync` を呼ばない）と同じ扱いにする。中身を開くのは 7.6 の読みで、そこで `OpenAsync`（今日の受付の有無・理由）が効く。
+   - 理由：REQ-702 の2（受付のない患者を開く理由を選ばせるかは医療機関が設定する）と、`prescriptions.md`（閲覧の監査を省く例外を作らない）・`fhir-read-api.md`（理由なしに読める道を作らない）の決めを崩さないため。一覧全体で理由を求める形（受付のない患者が1人いれば一覧が「理由が要る」で止まる）にすると、理由を選ばせる設定の医療機関で受け箱が日常的に止まり、REQ-412 の2（依頼が見える）を損なう。中身を除いた行でも「依頼がある」ことは見えるので、REQ-412 の2 は満たす。REQ-107 の2の「依頼の内容が一覧に出る」は、今日の受付がある患者に限る（多くの依頼は今日の診察で出て、その日のうちに栄養指導をするので、その場面では中身が一覧に出る【推測】）。前の日の依頼・予約だけで今日はまだ受付のない患者は、7.6 で開く（理由の設定がある医療機関では理由を選ぶ）。
+   - 予約だけの行（依頼のない患者）は、氏名・年齢・予約の時刻と受付の状態だけで、予約一覧（`appointments.md`）と同じ扱いにする（閲覧の記録は積まない）。
+   - 依頼を開く（7.6 の `GET /api/nutrition-requests/{id}?accessReason=`）ときは、ほかの記録の読みと同じく `IPatientAccessAudit.OpenAsync`（今日の受付の有無は `IPatientVisitInfo.HasVisitTodayAsync`、対象は依頼）。理由を選ばせる設定で今日の受付がなく理由がなければ 403 `urn:zero:problem:access-reason-required`（`patients.md` 5.4節と同じ）。
+
+### 6.9 依頼の受け付け
+
+`POST /api/nutrition-requests/{nutritionRequestId}/accept`（本文：`requestId`、`patientId`、`expectedVersionId`。`record.nutrition.write`）
+
+ロックの順は、依頼の取消（6.7。6.4 と同じ手順）と同じ「依頼の受付の行（`LockAsync`）→ 監査」（処方メモ 6節・visit-flow.md 6.0 の「受付の行 → 自分の行 → 監査」。受け付けの表は追記だけなので「自分の行」の行のロックは取らない（5.1 の追記だけの表の扱い））。取消と受け付けが同じ受付の行で順に並ぶので、取消の確かめを DB の制約に頼らずアプリで行っても、両方が「相手の行がない」を見て両方とも書くことはない。
+
+1. 依頼を読む（見えなければ 404）。本文の `patientId` と照らす（6.1）。
+2. `LockAsync(依頼の受付)`（依頼を作った受付。受付は依頼があるので取り消せない（6.5）ため、取消の受付は来ない）。**以下の確かめはすべてロックの下で読み直して行う**（1で読んだ値を使わない）。
+3. 冪等キー：同じ職員・同じ `requestId` の受け付けの行があれば、その行の依頼（`nutrition_request_id`）・患者（`patient_id`）・版（`accepted_version_id`）を、今回の依頼（パス）・本文の `patientId`・`expectedVersionId` と比べる。3つとも同じなら 200 で同じ結果を返し、1つでも違えば 409 `request-id-reused`（何も書かない。前の受け付けの依頼・患者・職員・日時は応答に入れない）にする（処方メモ 6.2 の2・6.3 の3・15.6.1 の3と同じ。別の依頼に同じ `requestId` が送られたとき、前の依頼（別の患者かもしれない）の受け付けの結果を 200 で返して、今回の依頼を受け付けたと思わせないため）。この確かめは4・5より先に行う（二度押しが同時に届いたとき、2つ目はロックを待ち、1つ目の確定の後にここで同じ結果になる。lessons「同時に届いたときはロックの下で requestId を先に確かめ直す」、#566）。
+4. 取消の行がある、または今の確定版が `expectedVersionId` でなければ 409 `nutrition-request-not-current`。
+5. 既に受け付けていれば 409 `nutrition-request-already-accepted`（受け付けた職員と日時を返す）。
+6. 受け付けの行を足す。監査 `nutrition_request.accepted`。
+7. 万一、受け付けの主キー・`(tenant_id, accepted_by, accept_request_id)` の一意の違反になったとき（ロックを通らない書き込みの道ができたときの守り）は、トランザクションを戻して新しいトランザクションで2から一度だけやり直す（3で同じ結果の 200、5で 409 になる）。一意の違反をそのまま 500 や 409 にしない。
+
+取消（6.7）の側も、受け付けの有無に関わらず同じ受付の行をロックしてから取消の行を足す（6.4 の1のとおり）。受け付けた後の取消は許す（5.5・15節の5）。
+
+## 7. API
+
+権限：検査の指示の書く操作は `order.confirm`、診察画面の読みは `order.confirm.view`（処方と同じ）。依頼は 3.3 の表。患者の情報を返す読みは `IPatientAccessAudit.OpenAsync` を呼ぶ。本文の知らない項目は 400。書き込みの 409 は中身を返さない。読みの応答の先頭に、受付から決めた `encounterId`・`patientId` を置く（処方メモ 7.3。画面が開いている受付・患者と照らすため）。
+
+### 7.1 検査マスタとセット
+
+| API | 権限 | 内容 |
+| --- | --- | --- |
+| `GET /api/order-masters/lab-tests?q=&limit=` | `order.confirm.view` | 今の版の使える検査の検索（名前・かな・符号の前方一致、上限50）。`releaseId`・`source`・`version`・`code`・`name`・`specimen` |
+| `GET /api/lab-sets` | `order.confirm.view` | 使っているセット（`active`）を表示の順に。各項目を今の版で引き直し、`releaseId`・`code`・`name`・`availability`（`ok`・`not-in-release`・`unavailable`） |
+| `GET /api/admin/lab-sets`、`POST /api/admin/lab-sets`、`PUT /api/admin/lab-sets/{setId}` | `settings.read` / `settings.update`（管理者） | 外したセットも含む読み、作成、名前・並び・`active`・項目（符号の並び）の置き換え。監査 `lab_set.created`・`lab_set.updated` |
+
+### 7.2 検査の指示
+
+| API | 本文 | 応答 |
+| --- | --- | --- |
+| `POST /api/encounters/{encounterId}/lab-orders` | `requestId`、`patientId` | 201：`labOrderId`、`revision` |
+| `PUT /api/lab-orders/{labOrderId}/draft` | `patientId`、`encounterId`、`expectedRevision`、`timing`（省略可）、`scheduledOn`（`timing = date` のときだけ）、`destination`（省略可）、`items`（`itemNo`・`testReleaseId`・`testCode`） | 200：`revision`、`lastDraftedAt`、`complete`、`availability`（行ごと） |
+| `POST /api/lab-orders/{labOrderId}/finalize` | `requestId`、`patientId`、`encounterId`、`expectedRevision` | 200：`labOrderId`、`versionId`、`finalizedAt` |
+| `POST /api/lab-orders/{labOrderId}/discard` | `patientId`、`encounterId`、`expectedRevision` | 200 |
+| `POST /api/lab-orders/{labOrderId}/cancel` | `requestId`、`patientId`、`encounterId`、`expectedVersionId`、`cause`、`reason` | 200：`cancelledAt` |
+
+- セットから選ぶときは、画面が 7.1 の展開を `items` に足して保存する（指示はセットを指さない。3.4）。
+
+### 7.3 受付の検査の指示の一覧
+
+`GET /api/encounters/{encounterId}/lab-orders`（`order.confirm.view`）：先頭に `encounterId`・`patientId`。`finalized`（今の確定版：`labOrderId`・`versionId`・`author`・`finalizedAt`・`timing`・`scheduledOn`・`destination`・`items`（`code`・`name`・`source`・`version`）・`progress`）、`cancelled`（この受付で取消した指示：要約と `cause`・`cancelledAt`）、`myDrafts`、`otherDrafts`（作成者だけ）、`due`（この受付に当たる、ほかの受付で出した指示。7.4 と同じ形）。
+
+### 7.4 本日の検査（看護師の画面）
+
+`GET /api/encounters/{encounterId}/lab-orders/due`（`specimen.collect.view`：医師・看護師）：先頭に `encounterId`・`patientId`。この受付に当たる指示（3.2。当日の指示を含む）を、指示した医師・指示の日・`timing`・`destination`・`items`（`name`・`specimen`）・`progress` で返す。前回の受診日は `IEncounterDirectory.GetPreviousServiceDateAsync` から（受付一覧と同じ定義）。
+
+### 7.5 栄養指導の依頼（医師）
+
+`POST /api/encounters/{encounterId}/nutrition-requests`、`PUT /api/nutrition-requests/{id}/draft`（`purpose`・`requestedGuidance`・`cautions`）、`POST …/finalize`・`…/discard`・`…/cancel`：検査の指示と同じ本文の形。`GET /api/encounters/{encounterId}/nutrition-requests`（`order.nutrition_request.confirm.view`）：`finalized`（受け付けの有無・受け付けた職員・日時を含む）、`cancelled`、`myDrafts`、`otherDrafts`。
+
+### 7.6 管理栄養士の一覧と依頼を開く
+
+- `GET /api/nutrition-worklist?date=`：`date`、`appointments`（`appointmentId`・`patient`・`startsAt`・`appointmentStatus`・`encounter`）、`requests`（`nutritionRequestId`・`versionId`・`patient`・`requestedBy`（`staffId`・`displayName`）・`finalizedAt`・`contentWithheld`（真偽）・`purpose`・`requestedGuidance`・`cautions`（`contentWithheld` が真なら3つとも `null`。6.8 の6）・`acceptance`（`acceptedBy`・`acceptedAt` か `null`）・`cancelled`（真偽）・`encounter`）。`patient` は `patientId`・`patientNumber`・`name`・`age`。`encounter` はその日の受付（`encounterId`・`status`）か `null`。
+- `GET /api/nutrition-requests/{nutritionRequestId}?accessReason=`（`record.nutrition.write.view`）：理由の設定の医療機関で今日の受付がなく理由がなければ 403 `access-reason-required`（6.8 の6）。先頭に `patientId`・`encounterId`。今の確定版の中身・依頼した医師・受け付け・取消。画面は、開いている患者の切り替えの共通の仕組み（#224）を通して開き、応答の `patientId` を開いている患者と照らす（M3-08 の受入条件）。
+- `POST /api/nutrition-requests/{nutritionRequestId}/accept`：6.9。
+
+## 8. 監査
+
+| 符号 | 対象 | いつ |
+| --- | --- | --- |
+| `lab_order.draft_created`・`draft_saved`・`finalized`・`draft_discarded`・`cancelled` | 指示・版 | 6.2〜6.4 |
+| `lab_set.created`・`lab_set.updated` | セット | 7.1（患者IDなし） |
+| `nutrition_request.draft_created`・`draft_saved`・`finalized`・`draft_discarded`・`cancelled`・`accepted` | 依頼・版 | 6.7・6.9 |
+| 既存の `patient.viewed`（今日の受付のない患者は `patient.viewed_without_appointment`） | 患者 | 7.3〜7.6 の読み（`OpenAsync` を通す）。管理栄養士の一覧（7.6）は、中身を入れた行の患者（今日の受付がある患者）ごとに1件 `patient.viewed`、対象 `nutrition_worklist`。中身を除いた行には積まない（6.8 の6） |
+
+- 検査の名前・依頼の文字は監査ログとアプリのログに出さない（ID から辿れる）。照合の 409 は拒否の記録に残す。
+
+## 9. 失敗したとき・誤って使われたときの扱い
+
+| 場面 | 扱い |
+| --- | --- |
+| 別のタブ・別の患者の画面から保存・確定・取消・受け付け | 409 `lab-order-context-mismatch`・`nutrition-request-context-mismatch`。何も書かない |
+| 医師以外が指示・依頼を確定 | 403（医師だけの操作。設定で変えられない） |
+| 管理栄養士以外が依頼を受け付ける | 403 |
+| 医事職員が管理栄養士の一覧・依頼を読む | 403 |
+| 下書きを残して記録を確定 | 409 `open-prescription-drafts`（処方の下書きがあるとき）・`open-order-drafts`（ほかの種類だけのとき） |
+| 「診察終了」の後の受付に作る | 409 `encounter-examination-finished` |
+| 指示・依頼のある受付を取り消す | 409 `encounter-has-records` |
+| 保存の間にマスタの版が変わった | 409 `master-release-changed` |
+| 使えなくなった検査で確定 | 409 `master-entry-unavailable` |
+| 「日付」に指示の日以前の日付 | 400。DB の CHECK も拒む |
+| 「次回の受診時」の次の受付を取り消した | 印は次の受付へ移る（3.2。保存した結び付けがないため） |
+| `IEncounterOrderStateSource` の登録がない | 起動を止める |
+| 二度押し | `requestId` で同じ結果。同じ `requestId` が別の対象（別の依頼・別の患者・別の版、別の指示）に送られたら 409 `request-id-reused`（6.2 の2・6.4 の2・6.7・6.9 の3。取消・受け付けは、前の行の対象・患者・版を比べる） |
+| 理由を選ばせる設定の医療機関で、今日の受付のない患者の依頼がある一覧を読む | 一覧は 200 で返り、その行は中身を除いて `contentWithheld`（6.8 の6）。中身は依頼を開く読みで理由を選んで見る（403 `access-reason-required` → 理由つきで送り直す） |
+| 過去・未来の日付（`?date=`）で一覧を読む | 中身を出すか・閲覧の記録は今日の受付で決める（6.8 の3・6）。その日に受付があっても今日の受付がなければ中身は除く |
+| 取消した依頼を受け付ける | 409 `nutrition-request-not-current` |
+| 同じ依頼を2人の管理栄養士が同時に受け付ける | 依頼の受付の行のロックで順に並び、1人だけ。後の人は 409 `nutrition-request-already-accepted`（受け付けた人を返す）。主キーは最後の守り（6.9 の7） |
+| 医師の取消と管理栄養士の受け付けが同時に届く | 同じ受付の行のロックで順に並ぶ。取消が先なら受け付けは 409 `nutrition-request-not-current`、受け付けが先なら取消は通り、一覧に「取消」の印で出る（6.8 の2） |
+| 受け付けの二度押しが同時に届く | 2つ目はロックを待ち、ロックの下で `requestId` を先に確かめて 200 で同じ結果（6.9 の3） |
+| 検査マスタを読み込んでいない医療機関 | 検索は空、保存は 409 `master-not-loaded` |
+
+## 10. 医療機器プログラムの見通し
+
+検査の指示は、医師が選んだ検査と日付を記録し、決まった規則（日付・前回の受診日）で当たる受付に印を出すだけで、[R-SaMD] の記録・表示の範囲（非該当）。検査の推奨・漏れの判定は作らない（漏れの抽出は M5-08 で事務的な条件として別に決める）。栄養指導の依頼は医師の自由記述の受け渡しで、目標・方針を作らない（F-30 の非該当側。4.4）。
+
+## 11. どう確かめるか
+
+### 11.1 自動の試験（名前に `LO-xx`（検査）・`NR-xx`（依頼）と受入条件を入れる）
+
+DB（実DB、`tests/Zero.Api.Tests/Orders/`）：
+
+- LO-1：別の患者の中身を指す下書き・版、揃っていない中身を指す版、`scheduled_on` が指示の日以前の中身、`timing = date` で日付なし、同じ検査の二度入れが、実行用の接続で拒まれる。複合の外部キーの列を1つずつ NULL にした INSERT が拒まれる（処方メモ 11.1 と同じ形）。
+- LO-2：版・中身・行・取消に実行用の接続で UPDATE・DELETE が拒まれる。指されている中身への行の INSERT が封のトリガーで拒まれる。検査マスタの行は所有者でも UPDATE・DELETE・TRUNCATE が拒まれる。同じ版で中身を変えた検査マスタの読み込みが止まる。
+- NR-1：別の患者の版を指す受け付け、目的が空の版が拒まれる。受け付けの二度目の INSERT が主キーで拒まれる。
+- 医療機関の分離（既存の共通の形に表を足す）。
+
+API：
+
+- LO-3（H2、REQ-410 の6）：本文の患者・受付が違う保存・確定・破棄・取消が 409 で何も書かれない。
+- LO-4（REQ-410 の3）：看護師・管理栄養士・医事職員・管理者の確定が 403。二度送りで版が1つ。
+- LO-10（6.4 の2・4・8、REQ-410 の3）：医師が P1 の指示 A を `requestId = R` で取消した後、同じ医師が P2 の指示 B（次回の受診時）に同じ R で取消を送ると 409 `request-id-reused` で、B に取消の行が増えず、B は P2 の次の受付で `labDueCount = 1`・`lab-orders/due` に残り、応答に A・P1 の取消の中身が入らない。同じ指示 A に同じ R で `expectedVersionId` だけを変えて送っても 409 `request-id-reused`。同じ指示 A に同じ R・同じ本文で送り直すと 200 で同じ結果、取消の行は1つ（取消の二度押しを同時に送っても同じ）。指示 A に別の R で取消を送ると 409 `already-cancelled`。作成でも、P1 の受付で R で作った後、同じ医師が P2 の受付に同じ R で作成を送ると 409 `request-id-reused` で P2 に指示が増えない。
+- LO-5（H1）：検査の指示の下書きがあると記録の確定が 409 `open-order-drafts`、処方の下書きと両方あれば `open-prescription-drafts`。確定・破棄の後は `examination_finished`。「診察終了」の後の作成が 409。指示のある受付の取消が 409。
+- LO-6（REQ-410 の5、3.2 の表）：P1 の D-28 の受付で「次回の受診時」の指示を確定し、D-14 に P1 の受付を作って取り消し、D0 に受付を作ると、D0 の受付一覧の行と `GET /api/encounters/{id}` に `labDueCount = 1`、D-14 の取消した受付と、同じ日の P1' の受付は0。D0 の後の受付は0。指示を出した D-28 の受付と**同じ日**の、P1 の2つ目の受付は0（3.2 の「同じ日の2つ目の受付は次回にしない」。前回の受診日の比べを「以前」にした・自分の受付を除く条件を外した取り違えを捕まえる）。「当日」「日付」も同じ形で。取消した指示は0。下書きは0。同じ場面で、`GET /api/lab-orders/due`（7.4）を D0 の受付で読むと当たる検査（HbA1c・空腹時血糖）が `items` に出て、件数が `labDueCount` と合う。取消した D-14 の受付・P1' の受付・D-28 と同じ日の2つ目の受付では `items` が空（7.4 は `GetPreviousServiceDateAsync` を使う別の読みなので、受付一覧と同じ規則になっていることを中身でも確かめる）。間の受診の場面（D-28 の指示の後、取消していない D-14 の受付があり、D0 にも受付がある）では、印が D-14 に出て D0 に出ないことを、今の規則（3.2 の案 A）の振る舞いとして確かめる（15節の2で規則を変えたとき、この試験が変わることで気づくため）。
+- LO-7：`lab-orders/due` が医師・看護師で読め、医事職員・管理栄養士で 403。受付一覧（医事職員）には数だけが出て検査の名前が出ない。
+- LO-8：セットの作成・保存が管理者だけ。マスタにない符号のセットの保存が 400。マスタの版を上げて使えなくなった符号が `availability` の印つきで返る。
+- LO-9：確定した指示が時系列に出て、取消は `IncludeVoided` のときだけ印つきで出る。医事職員・管理栄養士には出ない。
+- NR-2（REQ-412 の1）：依頼の作成・確定が医師だけ。依頼した医師・日時が版に残る。
+- NR-3（REQ-412 の2、REQ-107 の1・2）：一覧に、その日の栄養指導の予約と、受け付けていない依頼（前の日のものを含む）が並び、患者番号・氏名・年齢・依頼した医師・中身・受付の状態が出る。受け付けると受け付けた職員・日時が残り、次の日の一覧から外れる。医事職員は 403。一覧を読むと、今日の受付がある患者の行に中身が入り、その患者ごとに閲覧の記録（`patient.viewed`、対象 `nutrition_worklist`、患者ID）が1件ずつ残る。今日の受付がない患者の行は `contentWithheld = true` で3つの欄が `null`、閲覧の記録は残らない。予約だけの患者にも残らない（6.8 の6）。
+- NR-7（REQ-702 の2、6.8 の3・6）：理由を選ばせる設定の医療機関で、今日の受付のある患者 P1 と、今日の受付のない患者 P2（前の日の依頼）の依頼があるとき、理由なしの一覧が 200 で、P1 の行は中身つき、P2 の行は中身なしで出る（一覧が 403 にならない）。P2 の依頼を開く読みは理由なしで 403 `access-reason-required` と拒否の記録、理由つきで 200 と `patient.viewed_without_appointment`（理由つき）。`?date=` を前の日（P2 の受付があった日）にしても、P2 の行は中身なしで `patient.viewed` は残らない。未来の日付（P2 の予約の日）でも同じ。
+- NR-6（6.9、REQ-412 の2）：同じ依頼に、医師の取消と管理栄養士の受け付けを同時に送る（試験の中で片方のトランザクションに受付の行のロックを持たせて止め、もう片方を送ってから放す。ミリ秒の待ちで判定しない）。結果は「取消だけ（受け付けは 409 `nutrition-request-not-current`）」か「受け付けの後に取消（一覧で「取消」の印つき）」のどちらかで、取消の行があり受け付けの行もあるのに一覧に出ない状態にならない。受け付けの二度押し（同じ `requestId`）を同時に送ると、どちらも 200 で受け付けの行は1つ。P1 の依頼 A を `requestId = R` で受け付けた後、同じ職員が P2 の依頼 B に同じ R で受け付けを送ると 409 `request-id-reused` で、B に受け付けの行が増えず、応答に A・P1 の受け付けの中身が入らない。同じ依頼 A に同じ R で `expectedVersionId` だけを変えて送っても 409 `request-id-reused`。2人の管理栄養士が同時に送ると1人だけが通り、もう1人は 409 `nutrition-request-already-accepted`。
+- NR-8（6.7・6.4 の2、REQ-412 の1）：医師が P1 の依頼 A を `requestId = R` で取消した後、同じ医師が P2 の依頼 B に同じ R で取消を送ると 409 `request-id-reused` で、B に取消の行が増えず、B は管理栄養士の一覧（6.8）に受け付けていない依頼として残り、応答に A・P1 の取消の中身が入らない。同じ依頼 A に同じ R で `expectedVersionId` だけを変えて送っても 409 `request-id-reused`。同じ依頼 A に同じ R・同じ本文で送り直すと 200 で同じ結果、取消の行は1つ。
+- NR-4（共通の【患者の照合】）：受け付けの本文の患者が違うと 409 で何も書かれない。依頼を開く読みの先頭に `patientId`。
+- NR-5（REQ-412 の4）：依頼の作成の応答と下書きの読みで、3つの文字の欄が空のまま返る（サーバーが何も入れない）。
+- 順番を変える試験（`design-and-verification.md` 3.5）：処方メモ 11.1 の試験の操作の列に、検査の指示・依頼の作成・保存・確定・破棄・取消と、相手の受付の ID で送る操作を足し、「P1' に行が増えない」「下書きのある受付が `examination_finished` でない」を確かめる。
+- わざと壊す確かめ：6.1 の照合を外す、`IEncounterOpenOrderDrafts` で検査を返さない、3.2 の前回の受診日の比べ方を「以前」にする、受け付けの外部キーから `patient_id` を外す、6.9 の受付の行のロックを外す、一覧の閲覧の記録を外す、一覧の中身を出す判定を `?date=` の日の受付にする、6.9 の3の依頼・患者・版の比較を外す、6.4 の2の指示・患者・版の比較を外す（検査の指示の取消と依頼の取消のそれぞれで。LO-10・NR-8 が落ちる）、の9つで試験が落ちることを実装の PR に書く。
+
+画面の試験は 14節で ux-designer が並べる。そこに、理由を選ばせる設定の医療機関で、今日の受付のない患者の依頼がある一覧が開け（中身を除いた行が出る）、その行から依頼を開くと理由を選ぶ段が出て、選ぶと中身が出ることを必ず入れる（6.8 の6。理由の設定で受け箱が止まらないことを画面で確かめる）。
+
+### 11.2 実装の後に動かして確かめること（PR の「確かめたこと」）
+
+- 架空のマスタを種まきしたアプリで、CASE-01 の場面6・7（次回の受診時に HbA1c・空腹時血糖、栄養指導の依頼）を API と画面で通し、R7 の合否を `case-measurements.md` に書く。翌月の受付を作り、受付一覧・看護師の画面に「本日の検査あり」が出ることを見る。
+- 場面8：管理栄養士で一覧を開き、依頼が予約と並んで出て、受け付けられることを見る（R8 の依頼の部分。記録は M3-09）。
+- curl で、別の患者の ID での保存・確定・受け付け、医師以外の確定、医事職員の一覧の読みを送り、応答と DB の行を見る。ログに検査の名前・依頼の文字が出ていないことを見る。
+- 空の DB と架空のデータの入った DB に移行を当てる。患者500人・受付3000件で受付一覧の応答の時間を、印の照会の前後で比べる。
+
+## 12. 作り直しなしに足せること・チケットの順
+
+| 後のもの | 受け方 |
+| --- | --- |
+| 検査結果（M3-04） | 結果は `lab_order_id` と `patient_id` で指示を指す（`UNIQUE (tenant_id, id, patient_id)` を参照先に）。`progress` の `ResultAvailable` を結果の事実から決める（4.3） |
+| 検体の採取・提出（REQ-411） | 追記だけの出来事の表を足し、`progress` に値を足す（4.3）。ラベルは `lab_test.specimen` と指示の ID を使う |
+| 検査の指示の訂正 | 処方メモ 15.5 の形（下書きの試みの番号、生きている下書きの一意、勧告ロックとトリガー）を足し、`CHECK (version_number = 1)` を外す。結果との関係は M3-04 の設計に従う |
+| 栄養指導の記録（M3-09） | 記録が依頼を `(nutrition_request_id, patient_id)` で指す（記録の患者と依頼の患者の照合）。一覧に「記録あり」を Orders → Records の読みで足す |
+| 会計連携（M3-14） | `lab_test` に請求用のコードを足し、確定した指示を Orders の公開の読みで BillingLink に渡す |
+| 次回の目安（M3-10） | 「次回の検査あり」は `IEncounterOrderStateSource` の値を使う |
+| 漏れの抽出（M5-08） | 「次回の受診時」の指示で、当たる受付があり結果がないもの、を事務的な条件として FHIR の ServiceRequest の読みで出す |
+| 代行入力（REQ-307） | 版に指示した医師の列を足す（処方と同じ） |
+| FHIR | 検査の指示は ServiceRequest、依頼は ServiceRequest（category で区別）に境界で変換する |
+
+作る順（チケットごと。1つの PR でも分けてもよい）：
+
+- #532：LO-a マスタ（`kind = 'lab'`）・目録・種まき → LO-b 指示の表・作成・保存・確定・破棄・取消・一覧 → LO-c 記録の確定・受付の取消の口 → LO-d `IEncounterOrderStateSource`・受付一覧と受付の読みの `labDueCount`・`lab-orders/due` → LO-e セット → LO-f 時系列・書き出し → 画面
+- #537（#540 と #532 の後）：NR-a 依頼の表・作成・保存・確定・破棄・取消 → NR-b 一覧・依頼を開く・受け付け（`IAppointmentDirectory`）→ NR-c 時系列・書き出し → 画面
+
+## 13. 書き出し・取り込み（`tenant-export.md` に実装の PR で足す）
+
+- 範囲に入れる：検査の指示の全部の表（指示・中身・行・下書き・版・取消）、検査のセット、依頼の全部の表（依頼・下書き・版・取消・受け付け）。書き出しの形の版を1つ上げる。
+- 検査マスタは書き出さず、版の参照（`orders.master_reference` に `kind = 'lab'`）と行ごとの出典・版の文字だけを書く（ADR-0039）。取り込み先の目録に同じ版がなければ取り込みを止める。
+- セットの項目は符号だけなので、取り込み先の版に符号がなくても取り込める（読むときに `availability` の印が付く）。
+
+## 14. 画面と操作の流れ
+
+（画面設計担当 `ux-designer` が足す。診察画面の「検査」「栄養指導の依頼」の面、セットからの選び方、検査の日と外注・院内の選び方（既定を置かない。4.4）、受付一覧と看護師の画面の「本日の検査あり」、管理栄養士の一覧と依頼を開く流れ（開いている患者の切り替えの共通の仕組み）、管理者のセットの画面。）
+
+画面の節に必ず入れること（臨床安全の確認、PR #573。API はこれらを区別できる形にしてある）：
+
+- 一覧の中身を除いた行（6.8 の6。`contentWithheld = true` で3つの欄が `null`）を「記載なし」と出さない。開いて見る必要があることを出し、空の文字（医師が書かなかった欄。5.5 の「記載なし」）と見分けられるようにする。画面の試験に入れる。
+- セットを展開したとき、`availability` の印で足さなかった検査を、名前つきで医師に見せる（黙って抜かない。3.4・7.1）。画面の試験に入れる。
+- 「本日の検査あり」の印から看護師の画面（7.4）で中身を見るとき、指示の日と指示した医師が分かるようにする（3.2 の間の受診の場面で、別の用件の受診だと気づく手がかり）。
+
+## 15. 未決事項
+
+1. 検査の指示の訂正（3.5）：M3-04 の設計の後のチケットとして PM に起こしてもらう。REQ-410 の3の「訂正」はそれまで「取消して新しく出す」で代える。#532 を閉じても REQ-410 の3の「訂正」は満たされていない。PM は #532 の受入条件にその旨を書き、後のチケットを受入条件つきで起こす（lessons「先送りするときは後のチケットの受入条件にも書く」、PR #111）。
+2. 「次回の受診時」の検査を、次の受診でしなかったときに後の受付へ持ち越すか（3.2 の案 C）：M5-08（漏れの抽出）と一緒に、架空の流れで困るかを見て決める。間の受診（3.2 の最後の項。別の用件の受診に印が移り、予定した受診で漏れる）と、「日付」の指示の日に受付がないときの漏れも、同じときに決める。
+3. 他の医師の検査の指示・依頼の下書きで記録が確定できないとき（処方メモ 13節の3と同じ）：処方と一緒に見直す。
+4. 栄養指導の依頼の「受け付け」を取り消せるか（受け付けた管理栄養士の取り違え）：今は戻せない。M3-09 で記録を依頼に結び付ける形と一緒に決める。
+5. 栄養指導の依頼の取消を、受け付けた後にも許すか：今は許し、一覧で「取消」と出す（6.8 の2）。M3-09 で記録が結び付いた依頼の取消をどうするかは、そのチケットで決める。今の一覧（6.8 の2）は受け付けた依頼を受け付けた日だけ出すので、後日の予約で指導するとき、受け付けたが記録のない依頼を誰も追えず、受け付けた日の後に医師が取消した依頼（`cause = mixup` など）が一覧に「取消」と出ない。M3-09 の受入条件（`m3-m5-remaining-scope.md`）に「記録のない受け付け済みの依頼を一覧に残す」「取消した依頼に記録を結び付けさせない。指導の前（記録を書き始めるとき）に取消が見える」を入れた（この PR）。
+6. 検査の名前に一般の名前を使う架空のマスタの扱い（実在の製品名ではないので、架空の符号だけで足りると考えた）：JLAC10 などの利用条件の調査（researcher）の結果で、本物のマスタの入れ方（M4 の前）を決める。
+7. HZ-5xx の危険事象（`hazards.md` に実装の PR で書く。番号は同時に進む M3-02 などと重ならないよう実装の PR で振る）：「次回の受診時の検査が次の受付で見落とされる」→ 3.2・LO-6、「別の患者の画面で検査の指示・依頼を入れる」→ 6.1・6.4 の2・LO-3・LO-10・NR-4・NR-8（取消の `requestId` の使い回しで、別の患者の指示・依頼を取消したと思わせない）、「下書きの指示・依頼が診察終了のまま漏れる」→ 6.5・LO-5、「管理栄養士が別の患者の依頼を開いたまま作業する」→ 7.6・画面の試験、「ソフトが依頼に方針を入れる」→ 4.4・NR-5。臨床安全の確認（PR #573）で、次の5項（最初の項は2つの危険事象をまとめたもの）を足す。あわせて、最後の段落の申し送りを実装の PR で行う。
+   - 「間の受診に印が移り、予定した受診で検査が漏れる」「『日付』の指示の日に受付がなく、どこにも出ない」→ 3.2・LO-6。まだ確かめていないこと（残る危険）として、M5-08 と 15節の2で決めるまで漏れを見つける仕組みがないことを書く。
+   - 「中身を除いた一覧の行（`contentWithheld = true`）を『記載なし』と読み、医師の注意点を見ずに指導を組む」→ 6.8 の6・NR-3・画面の試験（14節）。
+   - 「受け付けた後の依頼が一覧から消え、記録のない依頼が追えない。受け付けた後に取消した依頼（別の患者に出したもの）の中身で指導する」→ 6.8 の2・15節の5・M3-09 の受入条件。
+   - 「セットを展開したとき、使えなくなった検査が黙って抜けた指示が確定する」→ 3.4・7.1・LO-8・画面の試験（14節）。
+   - 「書き手が不在で、別の患者に出した検査の指示を取消せず、その患者の次の受付で『本日の検査あり』と出て採血しうる」→ 6.4・HZ-124 と同じ残る危険。本番の前に、医療機関が許した医師に取消を広げるかを `record-corrections.md` 15節の3と一緒に決める。
+
+   申し送り：「管理栄養士が別の患者の依頼を開いたまま作業する」の画面の試験は、14節で名前が付いた後、実装の PR で名前のある試験に結び付ける。
+8. REQ-107 の要求文は「**自分の担当の**栄養指導の予約」だが、今の予約に担当の管理栄養士の項目がないので、一覧（6.8）はその日の栄養指導の予約を全件出す。小さな診療所では管理栄養士は1人が多いので今は困らない【推測】。管理栄養士が複数になる医療機関では、予約に担当の項目を足すとき（Reception）に、一覧の絞り込みを足す。
+9. 管理栄養士の一覧の閲覧の記録（6.8 の6）は、見た日付（`?date=`）を記録に残さない。中身を出すかと記録の符号は `?date=` によらず今日の受付で決める（6.8 の3）ので、日付を変えても今日受付のない患者の中身は理由なしに読めず、記録の取り違えも起きない。日付ごとに一覧を見たことを追う要りようが出たら、BillingLink の `receipt_visit_list_view`（`billing-link-m3.md` 6.4）と同じく見た日付の行を置く形にする。

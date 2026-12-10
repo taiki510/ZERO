@@ -10,12 +10,11 @@ namespace Zero.Api.Tests.FhirApi.Interchange;
 /// 往復の比べは、書き出しと読み直しが同じように誤る不具合を見つけられないので、比べる相手は「書き出す前のスナップショット」でなく DB の保存の形の行にした（10節）。
 /// </summary>
 [Trait("Issue", "307")]
-[Trait("Status", "Pending")]
 public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBase
 {
     // ---------- T-C1：往復（検証の試験の2） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-C1")]
     public async Task AC_roundtrip_T_C1_every_matching_item_round_trips_for_every_patient()
     {
@@ -25,7 +24,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
             await AssertRoundTripMatchesDatabaseAsync(folder, p);
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-C1")]
     public async Task AC_roundtrip_T_C1_items_not_exported_appear_nowhere_in_the_export()
     {
@@ -49,12 +48,13 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         AssertFoundInExport(texts, "架空の理由：氏名の誤記"); // 対照：書き出す日本語は同じ集め方で見つかる
         foreach (var marker in new[] { VoidedBodyMarker, VoidedAfterCorrectionMarker, DraftOnlyMarker, CorrectionDraftMarker })
             AssertNowhereInExport(texts, marker, "取消した記録・下書きの本文");
-        // 読みの鍵（name_kana_key）は書き出さない（文字列の値として丸ごと一致するものがない）
-        foreach (var key in (await RowsAsync("SELECT DISTINCT name_kana_key AS v FROM patients.demographics_version WHERE tenant_id = @t", tenant)).Select(r => S(r["v"])))
+        // 読みの鍵（name_kana_key）は書き出さない（文字列の値として丸ごと一致するものがない）。
+        // 空白のないカナ（P3）は読みの鍵がカナと同じ文字列になり、カナとして正しく書き出されるので、カナと違う鍵だけを探す
+        foreach (var key in (await RowsAsync("SELECT DISTINCT name_kana_key AS v FROM patients.demographics_version WHERE tenant_id = @t AND name_kana_key <> name_kana", tenant)).Select(r => S(r["v"])))
             Assert.DoesNotContain(key, texts);
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-C1")]
     public async Task AC_roundtrip_T_C1_two_exports_of_the_same_database_have_identical_ids_and_entry_order()
     {
@@ -294,7 +294,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
 
     // ---------- T-D1・T-D3：独自の拡張・コード体系（範囲と形の2） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-D1")]
     public async Task AC2_T_D1_only_the_two_own_definitions_and_existing_namespaces_appear_under_the_canonical_base()
     {
@@ -338,7 +338,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         }
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-D3")]
     public async Task AC2_T_D3_reader_rejects_unknown_own_extensions_and_code_systems_instead_of_dropping_them()
     {
@@ -374,7 +374,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
     /// 取消した記録の本文がどこにも出ないことを確かめる。落ちたら種と操作の列（種類と順番だけ。値は出さない）を失敗の文に出す。
     /// 検証器（誤り0件）は T-P4 が同じ場面の書き出しで確かめる（ここでは操作ごとに検証器を回さない：パッケージの読み込みが重いため。PR 本文に書いた）。
     /// </summary>
-    [Theory(Skip = Issue307Pending.SecondPullRequest)]
+    [Theory]
     [Trait("Req", "T-S1")]
     [InlineData(307)]
     [InlineData(20261210)]

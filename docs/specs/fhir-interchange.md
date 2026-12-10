@@ -1,7 +1,7 @@
 # FHIR / JP Core の往復変換（患者・確定した記録）と製品の検証の試験（構造・データ・変換）
 
 - チケット：#307（この設計メモは実装のための設計。チケットは閉じない）
-- 状態：v0.3（2026-12-10。PR #523 の再レビューを受けて直した）
+- 状態：v0.4（2026-12-10。#307 の実装の2つ目の PR で、実装で分かったことを書き入れた）
 - リスク区分：A（書き出しと取り込みの変換で、落ちる項目が患者の取り違えや記録の欠けにつながりうるため）
 - 関連するADR：ADR-0001（技術構成。Firely SDK）、ADR-0002（モジュールの境界）、ADR-0003（業務データモデルが正本、FHIR は境界で変換）、ADR-0004（単一のコード）、ADR-0012（監査）、ADR-0016（共通部品）、ADR-0022（患者の識別子と基本情報の版）、ADR-0024（確定した版）、ADR-0028（独自の公開形式の全量書き出し）、ADR-0029（氏名の分け目）、ADR-0033・0034（`Zero.Modules.FhirApi` と、FhirApi だけが使う公開の読みの口）、ADR-0037（記録の取消）。この設計で **ADR-0040**（往復変換の置き場所、検証器を試験だけの依存にすること、正規URLの1か所の定数、独自の拡張・コード体系を2つに限ること、記録の版と取消の FHIR での表し方）を足す
 - 材料：実験 E1 の報告（`docs/research/e1-fhir-jpcore-roundtrip.md`。とくに 2.2・2.3・2.5・3・6節）、`docs/research/jp-core-and-firely-sdk.md`（4.1・4.2・4.5節）、`docs/research/e2-population-management-fhir.md`（5節の5）、`docs/specs/fhir-read-api.md`（6.1・6.4・13・14節）、`docs/specs/patients.md`（4.3〜4.7節）、`docs/specs/patient-name-parts.md`、`docs/specs/record-corrections.md`、`docs/specs/tenant-export.md`（3.1・6.1節）、`docs/status/decisions.md` の 2026-12-05（#271）の行 E1-1・E1-4・E1-5・E1-6・E2-5
@@ -217,7 +217,7 @@ public sealed record RecordInterchangeSnapshot(
     RecordVoidingSnapshot? Voiding);
 
 public sealed record RecordVersionSnapshot(
-    RecordVersionId VersionId, int VersionNumber, string? CorrectionReason,
+    int VersionNumber, string? CorrectionReason,   // 実装で版の行のID（RecordVersionId）を外した：5.4 で書き出さず、読み直しで作れず比べもしないため
     string Subjective, string Objective, string Assessment, string Plan,
     DateTimeOffset ClinicalAt, DateTimeOffset FinalizedAt, StaffId FinalizedBy, int PatientDemographicsVersion);
 
@@ -288,9 +288,9 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 確定日時 | `date` | **ZERO の約束**（R4 の `date` は「参照が作られた日時」。版ごとの参照は確定で作られるので、この意味で使う）。同じ値を Provenance の `recorded` にも出す |
 | S・O・A・P | `content` を4つ、この順に。`attachment.title`＝`S`・`O`・`A`・`P`、`contentType`＝`text/plain;charset=UTF-8`（**この値だけ**）、`data`＝UTF-8 の本文。空の欄は `data` を付けない | **ZERO の約束**（欄を title で見分ける） |
 
-版ごとの Provenance（`id` は下の決め方、`target`＝`DocumentReference/{RecordId}/_history/{版}`、`recorded`＝確定日時、`agent`＝確定者、`activity`＝版1は `CREATE`・版2以降は `UPDATE`、`reason[0].text`＝訂正の理由）。取消した記録には、取消の Provenance を1件足す（`id` は下の決め方、`target`＝取消した版、`recorded`＝取消の日時、`agent`＝取消した職員、`activity`＝v3-DataOperation の `NULLIFY`【要確認：Provenance.activity の値セット（extensible）での扱いを実装の検証で確かめる。通らなければ `DELETE` にし、この表を直す】、`reason[0].text`＝取消の理由）。
+版ごとの Provenance（`id` は下の決め方、`target`＝`DocumentReference/{RecordId}/_history/{版}`、`recorded`＝確定日時、`agent`＝確定者、`activity`＝版1は `CREATE`・版2以降は `UPDATE`、`reason[0].text`＝訂正の理由）。取消した記録には、取消の Provenance を1件足す（`id` は下の決め方、`target`＝取消した版、`recorded`＝取消の日時、`agent`＝取消した職員、`activity`＝v3-DataOperation の `NULLIFY`（実装の検証で、製品の検証器が誤り0件・警告0件で通すことを確かめた。T-P4）、`reason[0].text`＝取消の理由）。
 
-- **記録の Provenance の `id`**：書き出すたびに同じ値になるよう、名前から作る UUID（RFC 9562 の版5。SHA-1）にする。名前空間の UUID は変換の中の定数1つ（`FhirInterchangeConstants.ProvenanceIdNamespace`。実装で乱数で1回作って固定する）、名前は版ごとの Provenance が `record-version/{RecordId}/{版の番号}`、取消の Provenance が `record-voiding/{RecordId}`。`record_version.id` は使わない（5.4 で「書き出さない」とした内部の行のIDを外に出さないため）。乱数で作ると、書き出すたびに ID が変わり、受け手が同じ来歴を2件と数える。`fullUrl`＝`{Base}/Provenance/{id}`。患者の版の Provenance は 5.2 のとおり版の行のID（5.4 で「一致」とした値）。
+- **記録の Provenance の `id`**：書き出すたびに同じ値になるよう、名前から作る UUID（RFC 9562 の版5。SHA-1）にする。名前空間の UUID は変換の中の定数1つ（`FhirInterchangeConstants.ProvenanceIdNamespace`。実装で乱数で1回作って固定する）、名前は版ごとの Provenance が `record-version/{RecordId}/{版の番号}`、取消の Provenance が `record-voiding/{RecordId}`。`record_version.id` は使わない（5.4 で「書き出さない」とした内部の行のIDを外に出さないため）。乱数で作ると、書き出すたびに ID が変わり、受け手が同じ来歴を2件と数える。`fullUrl`＝`{Base}/Provenance/{id}`。患者の版の Provenance は 5.2 のとおり版の行のID（5.4 で「一致」とした値）。SHA-1 は ID を決まった値にするためだけに使い、暗号の用途ではない。SHA-1・MD5 を OneTimeCode.cs の外で使うと止める試験（`AuthDesignTests.ADR0005_sha1_and_md5_appear_only_in_the_one_time_code`）に、`FhirInterchangeConstants.cs` の1ファイルだけを許す例外として足した（v0.4）。
 - **取消した記録の本文（3.5 の甲2）**：取消した記録は、すべての版の4つの添付に `data` を付けない（`title`・`contentType` だけ。`content` の 1..1 を満たすため添付は残す）。`creation` は付ける。版ごとの Provenance・取消の Provenance・`docStatus`・`relatesTo`・`context`・`author`・`authenticator`・`date` は取消していない記録と同じに出す。
 - **院内の版の状態と FHIR の `status` の違い**：院内では、取消した記録の版は「取消した版だけが `voided`、それより前は `superseded`」だが（ADR-0037、`record-corrections.md`）、FHIR では取消した記録の**すべての版**を `entered-in-error` にする。FHIR の `entered-in-error` は「作られたこと自体が誤り」の意味で、別の患者に書いた記録の前の版も同じく誤りだから、受け手には院内の状態より安全な側に寄せた表し方になる。後で「院内の状態にそろえる」と前の版が `superseded` のまま出て、受け手がそれを有効な記録と読むので、そろえない（T-R4 が落ちる）。読み直しでは、取消した版を取消の Provenance の `target` から戻し、前の版の院内の状態は「取消した版より前」から決める。
 - `contentType` は変換の中の定数1つ（`FhirInterchangeConstants.SoapContentType`）だけから書く。検証器に頼らない（E1 6節の5の(2)）。読み直しは、この文字列と完全に一致しない添付を拒む（8節）。
@@ -308,6 +308,7 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 版の番号・版の行のID・版の種類・訂正の理由・記録日時・記録者 | 一致 |
 | 同一人物の疑いの印（印の行のID・相手・世代・理由・付けた人と日時）と外した記録（理由・外した人と日時） | 一致（独自の拡張） |
 | 登録の要求ID（`patients.patient`） | 書き出さない（ZERO の中だけ） |
+| 登録の日時・登録した職員（`patients.patient` の `registered_at`・`registered_by`） | 書き出さない（版1の記録日時・記録者と同じ値で、版1の Provenance の `recorded`・`agent` で伝わる。実装の PR で T-C2 の一覧から足した） |
 | 重複の確かめの結果、「別人として登録」のときに見せた候補（`registration_dismissed_candidate`） | 書き出さない（同上） |
 | 訂正の後の確かめ終わり（`correction_review_acknowledgement`） | 書き出さない（同上） |
 | 患者番号の連番（`patient_number_counter`） | 書き出さない（同上） |
@@ -376,6 +377,7 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 - `FhirPackageSource` に上の3つのパッケージと、`OwnDefinitions.Load()`（4.3。製品の埋め込みの定義を、置き換えた後の形で）を渡す。
 - `LocalTerminologyService` の `ValueSetExpanderSettings.MaxExpansionSize` を 200,000 にする（E1・`jp-core-and-firely-sdk.md` 4.5）。
 - 検証の結果は「誤り」と「警告」を分けて返す。往復の試験は誤り0件・警告0件を求める（E1 では誤りも警告も0件だった）。警告が避けられないものが出たら、警告の文言と理由を試験の中の一覧に名指しで書いて許す（一覧にない警告は落とす）。
+- 実装で許した警告は1つ：訂正の版の DocumentReference の `relatesTo`（`replaces`）が同じ fullUrl の一つ前の版を版つきの参照で指すのを、検証器が版を見ずに解いて「自分を指している（Detected a loop … refers back to itself）」と警告する（版2以降の DocumentReference にだけ出る。誤りは0件）。E1 には訂正の版がなく出なかった。検証器の側の限界で、書き出しの形を変えずには避けられないので、`ProductFhirValidator` の一覧に理由とともに書いた。
 
 ### 7.3 対照（E1 2.5 の対照を製品の試験に入れる。受入条件の (1)〜(3)）
 
@@ -498,4 +500,5 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 
 - v0.1（2026-12-10）：最初の版（#307）。
 - v0.2（2026-12-10）：PR #523 のレビューを受けて直した。取消した記録の本文を書き出さない（3.5 の甲2・5.3・5.4・T-R4・T-C1）、Bundle の entry の並びを決めて読み直しで確かめる（5.1・8節・T-P1）、姓・名を期待値の文字列と直接比べる（T-P6・T-L1）、FhirApi の中の読みの口と往復変換の分離を名前空間の単位の構造の試験で固定する（3.1・4.1・T-U3）、壊して確かめる (f)〜(i) を足す、記録の Provenance の `id` の決め方、往復の読み直しで空白をそろえない、5.4 の列の抜け、4.2 の食い違い（`Sid`・`NamingSystem`・`.invalid` の言い方・`AuditTargetType`）、10節・12節の追記。
+- v0.4（2026-12-10）：#307 の実装の2つ目の PR で、実装で分かったことを書き入れた。取消の Provenance の `NULLIFY` が検証で通ったこと（5.3 の【要確認】を外した）、`registered_at`・`registered_by` の分け方（5.4。T-C2）、`RecordVersionSnapshot` から版の行のIDを外したこと（4.4）、検証器の警告を1つ許したこと（7.2）、版5の UUID の SHA-1 を ADR-0005 の試験の例外にしたこと（5.3）、#308 の構造の試験の FhirApi の参照の一覧に Records を足したこと（4.1）。
 - v0.3（2026-12-10）：PR #523 の再レビュー（S1-2）を受けて直した。今の `FhirReadService` が本体で容器から口を取り出す作りなので、型の外形だけの試験（旧 (c)〜(e)）では道を塞げない。往復変換の読みの口をサーバーの容器に登録せず `FhirExport` の容器だけに置く形（3.1・4.1・4.4・6節・T-U4）と、メソッドの本体（IL）まで見る走査（4.1 の (c)・(d)、対照の (e)）を併用し、`Add*FhirInterchange` と `FhirExport` を呼べる型を固定した（(f)。レビューの推奨 R7 を取り込んだ）。旧 (e)（容器を受け取らない）は今の `FhirReadService` と両立しないので外した。壊して確かめる (g2)〜(g5) と、試験で守れない残りを 10節に足した。

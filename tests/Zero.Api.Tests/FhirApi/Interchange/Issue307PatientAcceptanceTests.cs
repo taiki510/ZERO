@@ -8,14 +8,13 @@ namespace Zero.Api.Tests.FhirApi.Interchange;
 /// 期待値は DB の保存の形の行と、試験の中で書いた文字列から作る（共通部分の説明）。
 /// </summary>
 [Trait("Issue", "307")]
-[Trait("Status", "Pending")]
 public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
 {
     private const string NameRepresentationExtension = "http://hl7.org/fhir/StructureDefinition/iso21090-EN-representation";
 
     // ---------- T-P1：版ごとの Patient と Provenance、entry の並び（範囲と形の1） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-P1")]
     public async Task AC1_T_P1_bundle_has_one_jp_patient_and_one_provenance_per_version_in_ascending_order()
     {
@@ -54,7 +53,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         foreach (var p in new[] { s.P1, s.P2, s.P3, s.P4 }) Assert.True(File.Exists(BundlePath(folder, p.Id)), $"{p.Id} の Bundle がない");
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-P1")]
     public async Task AC1_T_P1_reader_rejects_bundles_whose_patient_versions_are_reordered_or_whose_pairs_are_shifted()
     {
@@ -98,7 +97,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
     /// 読み直しの患者の識別の規則（8節）：患者番号の検査用の数字が合わない Bundle と、版の途中で Patient の id が別の患者になる Bundle を拒む
     /// （臨床安全レビューの推奨 R3）。場所の断片は、実装が規則の符号を決めたら符号に替える（コードレビューの推奨1。PR 本文の申し送り）。
     /// </summary>
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-P1")]
     public async Task AC1_T_P1_reader_rejects_wrong_patient_number_check_digit_and_a_second_patient_id()
     {
@@ -129,7 +128,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-P2：版の種類（範囲と形の1・2） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-P2")]
     public async Task AC2_T_P2_change_kinds_are_written_as_two_codings_and_read_back_with_recorder_time_and_reason()
     {
@@ -181,7 +180,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         }
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-P2")]
     public async Task AC2_T_P2_reader_rejects_mismatched_or_missing_change_kind_codings()
     {
@@ -214,7 +213,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-P3：同一人物の疑いの印（範囲と形の2） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-P3")]
     public async Task AC2_T_P3_identity_link_suspicion_is_only_on_the_current_version_and_round_trips_including_removals()
     {
@@ -293,7 +292,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         }
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-P3")]
     public async Task AC2_T_P3_reader_rejects_suspicion_on_past_version_missing_required_part_or_partial_removal()
     {
@@ -332,7 +331,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-P5：郵便番号（範囲と形の5） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-P5")]
     public async Task AC5_T_P5_postal_code_is_written_as_3_4_digits_and_address_only_when_present()
     {
@@ -344,7 +343,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         Assert.Equal("架空県架空市1-2-3", (string?)p1[0]["address"]![0]!["text"]);
         Assert.Equal("060-0002", (string?)p1[1]["address"]![0]!["postalCode"]);
         Assert.Equal("架空県架空市9-9-9", (string?)p1[1]["address"]![0]!["text"]);
-        Assert.Equal("000-1111-2222", (string?)p1[2]["telecom"]![0]!["value"]);
+        Assert.Equal("00011112222", (string?)p1[2]["telecom"]![0]!["value"]); // 電話は区切りを除いた保存の形（patients.md 4.3、DB の CHECK）で書く
         Assert.Equal("phone", (string?)p1[2]["telecom"]![0]!["system"]);
         Assert.Null(p1[2]["telecom"]![0]!["use"]); // ZERO は用途を持たない（5.1）
 
@@ -362,7 +361,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         Assert.Equal(["1000001", "0600002", "0600002"], InterchangeReflection.List(read.Patient!, "Versions").Select(v => InterchangeReflection.Str(v, "PostalCode7")));
     }
 
-    [Theory(Skip = Issue307Pending.SecondPullRequest)]
+    [Theory]
     [Trait("Req", "T-P5")]
     [InlineData("1000001")]
     [InlineData("100-001")]
@@ -377,7 +376,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-P6：氏名とカナ、分け目（範囲と形の5、HZ-012） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-P6")]
     public async Task AC5_T_P6_names_without_parts_are_written_as_text_only_with_full_width_spaces_kept()
     {
@@ -408,7 +407,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         Assert.DoesNotContain("name_kana_key", raw, StringComparison.Ordinal);
 
         // 英字・空白なし・中黒と長音の氏名も、保存された文字列のまま
-        Assert.Equal("Smith John", (string?)Resources(BundleOf(folder, s.P2.Id), "Patient").Single()["name"]![0]!["text"]);
+        Assert.Equal("Smith　John", (string?)Resources(BundleOf(folder, s.P2.Id), "Patient").Single()["name"]![0]!["text"]); // 登録で語の間の空白は全角1つになる（保存の形）
         Assert.Equal("架空花子", (string?)Resources(BundleOf(folder, s.P3.Id), "Patient").Single()["name"]![0]!["text"]);
         Assert.Equal("カクウ・ルーシー", (string?)Resources(BundleOf(folder, s.P4.Id), "Patient").Single()["name"]![1]!["text"]);
 
@@ -420,7 +419,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         Assert.All(versions, v => Assert.Null(InterchangeReflection.Get(v, "NameParts")));
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-P6")]
     public async Task AC5_T_P6_reader_does_not_normalize_half_width_spaces_in_round_trip()
     {
@@ -434,10 +433,10 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
     /// 分け目のある患者：書き出した JSON の family・given を、試験の中で書いた姓・名の文字列と直接比べる（往復では入れ替わりが打ち消し合って見えないため。HZ-012 の (b)）。
     /// 分け目の列がまだ DB にない間は製品の API で作れないので、読み直したスナップショットに分け目を差し込み、変換を直接呼ぶ（推測 X4・X6）。
     /// </summary>
-    [Theory(Skip = Issue307Pending.SecondPullRequest)]
+    [Theory]
     [Trait("Req", "T-P6")]
     [InlineData("架空　太郎　次郎", "カクウ　タロウ　ジロウ", "架空　太郎", "次郎", "カクウ　タロウ", "ジロウ")]
-    [InlineData("Smith John", "スミス　ジョン", "Smith", "John", "スミス", "ジョン")]
+    [InlineData("Smith　John", "スミス　ジョン", "Smith", "John", "スミス", "ジョン")] // 保存の形（語の間は全角空白1つ）で登録する
     public async Task AC5_T_P6_names_with_parts_put_family_and_given_in_place_without_swapping(
         string name, string kana, string family, string given, string kanaFamily, string kanaGiven)
     {
