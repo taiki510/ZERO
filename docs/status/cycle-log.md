@@ -1083,3 +1083,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 2026-12-10 | 1035周 | ヘッドレス | analyst #549 を ack（PR #579）。起動：architect #575 再レビュー。枠が上限5で #579 の clinical-safety・architect は次周。keep：architect-531・qa-569・qa-571・ux-556（開始10分未満・実行中）。idle前の確かめ：#564/#569/#571/#574/#575/#579 はCIがキュー待ち（ランナー混雑）、衝突なし、PMの手当てなし |
 | 2026-12-10 | 1036周 | ヘッドレス | architect #531（PR #580）・architect #575（承認 b4c3ecd）を ack。起動：clinical-safety #580（段3・準備・H5）。keep：qa-569・qa-571・ux-556（経過10分未満・実行中）。#575 はCI通過後に取り込む。idle前の確かめ：#564/#569/#571/#574/#575/#579/#580 はCIキュー待ち、衝突なし、PMの手当てなし |
 | 2026-12-10 | 1037周 | ヘッドレス | ack：ux-556（PR #581）・clinical-safety-580（要修正）。起動：architect #531 直し（段3・準備・H5）、clinical-safety #579（段3・準備）。keep：qa-569・qa-571（経過10分前後・実行中、成果は出済み）。idle前の確かめ：全PRはCIキュー待ち（ランナー混雑）、衝突なし、PMが手当てできるものなし |
+| 2026-12-10 | 1038周 | ヘッドレス（scripts/pm-cycle.sh） | 取り込みなし。起動：analyst #549 直し、code・clinical-safety #575。読んだ：architect #531・clinical-safety #579。qa #569・#571 は成果が出て継続中（持ち時間内、keep）。CIキュー待ち多数。 |

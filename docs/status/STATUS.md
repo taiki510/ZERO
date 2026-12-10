@@ -1,4 +1,4 @@
-最終更新：2026-12-10 1037周（#580 は clinical-safety 要修正で architect を直しに起動、#579 に clinical-safety を起動。CIはキュー待ちが長い）
+最終更新：2026-12-10 1038周（#579 は clinical-safety 要修正で analyst を直しに起動。#575 に code・clinical-safety を起動。#531 は直し済み、CI待ち）
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -22,10 +22,10 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 - #542（M3-13、A）：受入テスト PR #574（CI待ち。通ったら内容に合う1人を起動）。設計メモ PR #570 取り込み済み（推奨は #542 に申し送り、本番前は #572）。qa は終了（PR #574 出済み）。CI のバックエンドが通り次第、内容に合う1人（clinical-safety）で #228 の実装前の確かめを行う。実装で DatabasePrivilegeRules を触るので gate-change-approved の手配が要る
 - #307（M4、A）：PR #569。security は be96666 で承認。code・clinical が be96666 を再レビュー中（ハッシュ要）。承認後に qa の動作確認、gate-change-approved（Issue307Pending.cs の削除）。CI待ち。推奨R1〜R6（security の R4・R5 を含む）は取り込み後に記録
 - #518 の古いロックが消えたかは、次のCIの実行ログで確かめて #518 に書く
-- #549：PR #579（REQ-331〜333・CASE-01-v2）。CIのキュー待ち。担当の枠が空き次第、clinical-safety と architect を起動（次周）。#550 に範囲追加のコメントあり、着手時に本文へ移す。PDFの文字取り出し道具（poppler-utils）の仮想マシンへの導入を検討（【要確認】を外すため）
-- #531（M3-02、A）：PR #580 は clinical-safety が要修正（必須2件：状態の比較箇所、取り込み時の患者照合）。architect が直しを起動済み。直ったら clinical-safety を再起動
+- #549：PR #579。clinical-safety 要修正（必須2件）→ analyst が直し中。直ったら clinical-safety を再起動。#550 に範囲追加のコメントあり、着手時に本文へ移す。PDFの文字取り出し道具（poppler-utils）の仮想マシンへの導入を検討（【要確認】を外すため）
+- #531（M3-02、A）：PR #580 は architect が直しをプッシュ済み（ef489af）。CI待ち。通ったら clinical-safety を再起動
 - #556：PR #581（ux の設計メモ、CI待ち）。CIが通ったら architect で確かめ
-- #575：architect が再レビュー中（b4c3ecd で d19・d20 を直した）
+- #575：architect 承認（b4c3ecd）。code・clinical-safety をレビュー中、security は枠が空き次第
 - 作業コピーの残りは `git worktree list` 参照
 
 ## 次にやること
