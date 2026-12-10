@@ -98,7 +98,7 @@ C は会計連携に表と口を足す（会計連携に「触る」。`m3-m5-re
 - B. 同じ患者・同じ種類・同じ番号（主保険は保険者番号・記号・番号・枝番、公費は公費負担者番号・受給者番号）の有効な件があれば 409。同じ患者の保険の書き込みを勧告ロック（advisory lock）で1件ずつにして確かめる ← 選ぶ
 - C. DB の一意の索引で止める
 
-B を選ぶ。ORCA も同じ保険の二重の追加をエラーにする（`orca-weborca-api.md` の「保険追加」）。二重に入った件は、組合せの対応と受付の選択で、どちらを選んだかの食い違いを生む。C は「今の版」と「取り消していない」に一意をかける必要があり、追記だけの版の表では部分索引で書けない。ロックは患者ごと（`pg_advisory_xact_lock(hashtextextended('patients.insurance:' || tenant || ':' || patient, 0))`。`StaffEndpoints` と同じ書き方）なので、別の患者の書き込みを待たせない。lessons「先に確かめてから更新する判定は、判定の前にロックで1件ずつにし、同時送信の試験を置く」に従う。
+B を選ぶ。ORCA も同じ保険の二重の追加をエラーにする（`orca-weborca-api.md` の「保険追加」）。二重に入った件は、組合せの対応と受付の選択で、どちらを選んだかの食い違いを生む。C は「今の版」と「取り消していない」に一意をかける必要があり、追記だけの版の表では部分索引で書けない。ロックは患者ごと（`pg_advisory_xact_lock(hashtextextended('patients.insurance:' || tenant || ':' || patient, 0))`。`StaffEndpoints` と同じ書き方）なので、別の患者の書き込みを待たせない。lessons「先に確かめてから更新する判定は、判定の前にロックで1件ずつにし、同時送信の試験を置く」に従う。鍵の医療機関と患者は SQL のパラメータで渡し、SQL の文字列を補間で組み立てない（CA2100。lessons「バックエンドとDB」）。実装の PR で確かめる。
 
 ## 4. データモデル（`patients` スキーマ）
 
@@ -447,7 +447,7 @@ M3-01（#530）への申し送り（危険事象の候補。M3-01 で番号を�
 
 `IPatientInsuranceVerificationRecorder`（書き込み。3.3節。M3-01 が使うかを決める）：
 
-- `Task<InsuranceVerificationResult> RecordAsync(PatientId patient, InsuranceId insurance, DateOnly verifiedOn, InsuranceVerificationMethod method, Guid requestId, CancellationToken ct)`：5.5節と同じ確かめ（患者と件の組、取り消し済み、日付、二重送信）と同じ監査（`patient.insurance_verified`）。呼ぶ側の作業の単位（トランザクション）に乗る。**操作の権限を確かめない**。呼ぶ側のエンドポイントが確かめる（`patients.md` 7.1節の `IPatientRegistrar` と同じ決まり）。M3-01 で使うなら、受付のエンドポイントの権限（`appointment.manage`）と `insurance.record` の両方を求めるかを M3-01 で決める（12節の4）。
+- `Task<InsuranceVerificationResult> RecordAsync(PatientId patient, InsuranceId insurance, DateOnly verifiedOn, InsuranceVerificationMethod method, Guid requestId, CancellationToken ct)`：5.5節と同じ確かめ（患者と件の組、取り消し済み、日付、二重送信）と同じ監査（`patient.insurance_verified`）。呼ぶ側の作業の単位（トランザクション）に乗る。**操作の権限を確かめない**。呼ぶ側のエンドポイントが確かめる（`patients.md` 7.1節の `IPatientRegistrar` と同じ決まり）。M3-01 で使うなら、受付のエンドポイントの権限（`appointment.manage`）に加えて `insurance.record` も求めることを既定とし、`insurance.record` を持たない職種（看護師）が受付の操作から確かめを書けないことを試験で確かめる。この申し送りは #530 のコメント（https://github.com/taiki510/ZERO/issues/530#issuecomment-7573578981）に書いた（12節の4）。
 
 公開の型：`InsuranceId`・`InsuranceVersionId`・`InsuranceKind`・`InsurerNumber`・`PublicExpensePayerNumber`・`PublicExpenseRecipientNumber`・`InsuranceValidityPeriod`・`InsuranceVerificationMethod`（4.5節）、`PatientInsurance`（件の ID、患者、種類、今の版、最後の確かめ）、`PatientInsuranceVersion`（版の行のすべての項目。番号は専用の型）、`InsuranceVersionCheck`。
 
@@ -476,7 +476,7 @@ M3-01（#530）への申し送り（危険事象の候補。M3-01 で番号を�
 | 既存の `patient.viewed`・`patient.viewed_without_appointment` | 対象の種類 `patient_insurances` | 5.6（`include` の有無によらず1回の要求で1件） |
 
 - 監査ログに入れるのは種類・患者ID・対象のIDだけ。保険者番号・記号・番号・受給者番号・理由は入れない（REQ-704 の2）。中身は Patients の表にあり、対象のIDから辿れる。
-- `patient-mismatch` は、上の種類を結果「拒否」で1件書く（5.1節）。失敗（400）は記録しない。権限の拒否（403）は Access が記録する。
+- `patient-mismatch` は、上の種類を結果「拒否」で1件書く（5.1節）。このときだけは、書いた行・読んだ行がないので、患者IDに**パスの患者**を入れる（上の「パスの値をそのまま入れない」の例外）。パスの患者は、判定の順（5.1節）で実在を確かめた後なので、ない患者のIDが監査に入ることはない。失敗（400）は記録しない。権限の拒否（403）は Access が記録する。
 
 ## 8. 書き出し・取り込み（`tenant-export.md`）
 
@@ -588,7 +588,7 @@ M3-01（#530）への申し送り（危険事象の候補。M3-01 で番号を�
 - (c) 患者の照合（HZ-013）：本文の `patientId` がパスと違う記録・直す・取り消す・確かめで 409 で何も書かず（確かめ終わりは本文がないので 404 の場合だけ。5.1節）、監査に拒んだ記録が残る。別の患者の件の ID をパスの患者で直す・取り消す・確かめる・確かめ終わると 404 で、どちらの患者の版も増えない。別の件の版の ID を `expectedVersionId` に送ると 404。
 - (d) 二重の記録：同じ番号の有効な件があると 409。記号のない主保険・受給者番号のない公費でも、同じ番号を2回記録すると 409（NULL どうしを同じとして比べる。5.2節の手順4）。取り消した件と同じ番号は記録できる。同じ患者に同じ保険を同時に2つ送ると片方だけ 201（勧告ロックの試験。ロックを外す変異で落ちることを PR で確かめる）。別の患者なら同じ番号でも記録できる（家族は別の患者で同じ記号・番号・別の枝番になりうる）。
 - (e) 権限（REQ-701）：看護師・医師の書き込みは 403、管理栄養士・管理者の読みは 403。拒否が記録される。
-- (f) 監査：書き込みごとに 7.3節の種類が1件。読むと `OpenAsync` の閲覧が1件（対象 `insurance`）。監査ログに番号・理由が入らない。応答・失敗の本文・ログに番号を写さない。
+- (f) 監査：書き込みごとに 7.3節の種類が1件。読むと `OpenAsync` の閲覧が1件（対象の種類 `patient_insurances`。7.3節）。監査ログに番号・理由が入らない。応答・失敗の本文・ログに番号を写さない。
 - (g) 公開の読みの口：`GetAsync`・`GetVersionAsync`・`CheckVersionsAsync` に別の患者の件・版を渡すと「ない」。
 
 ### 10.3 DB の試験
@@ -627,7 +627,7 @@ M3-01（#530）への申し送り（危険事象の候補。M3-01 で番号を�
 1. 労災・自賠責・自費、高齢受給者証・限度額適用認定証（負担の区分に関わる証）を記録するか。REQ-207 の範囲の外で、負担の計算はレセコン（ADR-0006）。要るとわかったら、`kind` を足すか別の表にするかを決める（`kind` の CHECK を広げるだけで件・版の形は変わらない）。
 2. 保険者番号・公費負担者番号の検証番号の規則（4.2節）。実装の PR で公開資料で確かめられなければ、`researcher` の調査に回す。
 3. 被保険者の記号・番号を画面でどこまで出すか（伏せ字にするか）。告知要求の制限は、事業者が求めることを制限するもので、医療機関の窓口での確認と記録は対象の外と考える【推測】。画面の設計（13節）で決める。
-4. M3-01 で受付の資格確認から確かめの記録（4.3節）を足すときの権限（3.3節・7.1節）。M3-01 が `appointment.manage` だけで記録できるようにするなら、8.2節の (B) の「確かめは、その時点で `insurance.record` を持つ職員」の規則も合わせて直す（直さないと、看護師が受付で残した確かめを含む書き出しが取り込みで `role.not_held_at_time` として拒まれる）。M3-01（#530）の受入条件に申し送る。
+4. M3-01 で受付の資格確認から確かめの記録（4.3節）を足すときの権限（3.3節・7.1節）。M3-01 が `appointment.manage` だけで記録できるようにするなら、8.2節の (B) の「確かめは、その時点で `insurance.record` を持つ職員」の規則も合わせて直す（直さないと、看護師が受付で残した確かめを含む書き出しが取り込みで `role.not_held_at_time` として拒まれる）。M3-01（#530）に申し送った（https://github.com/taiki510/ZERO/issues/530#issuecomment-7573578981）：既定は `appointment.manage` と `insurance.record` の両方を求め、`insurance.record` を持たない職種で確かめの行が増えない試験を置く。`appointment.manage` だけにするなら、REQ-701 の表と 8.2節の (B) を同時に直す判断になる。
 5. FHIR（JP-CLINS の R1012「被保険者の識別子」、Coverage の書き出し）は、この設計では作らない（`fhir-interchange.md` 2節で #90 が受け持つとされた項目）。版の表に要る項目（保険者番号・記号・番号・枝番、公費負担者番号・受給者番号）はそろっているので、FHIR の書き出しを作るチケットで変換だけを足す。`fhir-interchange.md` の受け持ちの行を、そのチケットに移すよう PM に知らせる。
 6. 保険医療機関コードを医療機関の設定に持つか（`fhir-interchange.md` 3.4節）。この設計では持たない（患者の保険ではなく医療機関の情報で、処方箋の様式（M3-12）か FHIR の OID の形のときに要る）。
 
