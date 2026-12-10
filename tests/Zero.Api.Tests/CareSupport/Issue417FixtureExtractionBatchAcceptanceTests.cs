@@ -90,7 +90,8 @@ public sealed class Issue417FixtureExtractionBatchAcceptanceTests : CareTestBase
         }
 
         await PutSourceAsync(c, [.. resources]);
-        await InsertEnrollmentsAsync(Root.Database.AdminConnectionString, c.Tenant.Id, c.NurseA.StaffId, keys, Ct);
+        // 連携元の患者はどれも PatientResource の既定の生年月日（登録のときに確かめた日）
+        await InsertEnrollmentsAsync(Root.Database.AdminConnectionString, c.Tenant.Id, c.NurseA.StaffId, keys, keys.Select(_ => new DateOnly(1975, 6, 15)).ToList(), Ct);
         await UseC2Async(c);
         return c;
     }

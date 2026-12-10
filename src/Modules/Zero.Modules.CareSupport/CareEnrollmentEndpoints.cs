@@ -223,6 +223,9 @@ internal static class CareEnrollmentEndpoints
         {
             Id = Guid.CreateVersion7(), PatientKeySystem = key.Value.System, PatientKeyValue = key.Value.Value, Program = CareCodes.Code(program!.Value), Status = Active,
             PrimaryStaffId = primaryStaff, StartedAt = care.Now(), StartedBy = care.CurrentStaff, Version = 1,
+
+            // 本人の照らしの値（5.2・6.7節）。上で連携元の生年月日と一致を確かめた値。以後、連携元を読むたびにこれと比べる。
+            IdentityBirthDate = confirmed,
         };
         care.Db.Enrollments.Add(row);
         audit.Record(new AuditEvent(AuditAction.CareEnrollmentCreated, AuditOutcome.Succeeded) { Target = TargetOf(row.Id) });

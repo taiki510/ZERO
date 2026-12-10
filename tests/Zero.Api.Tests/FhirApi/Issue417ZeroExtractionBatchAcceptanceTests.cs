@@ -134,6 +134,7 @@ public sealed class Issue417ZeroExtractionBatchAcceptanceTests : FhirApiTestBase
         var keys = new List<(string, string)>();
         var visits = new List<Guid>();
         var ids = new List<Guid?>();
+        var births = new List<DateOnly>(); // 登録のときに確かめた生年月日（本人の照らしの値。#587）。本体にいない患者は照らしの前に読めないので、どの日でもよい
         for (var i = 0; i < kinds.Count; i++)
         {
             switch (kinds[i])
@@ -141,15 +142,19 @@ public sealed class Issue417ZeroExtractionBatchAcceptanceTests : FhirApiTestBase
                 case Kind.NotFound:
                     keys.Add((PatientNumberSystem, $"90{i:D6}"));
                     ids.Add(null);
+                    births.Add(new DateOnly(1975, 6, 15));
                     break;
                 case Kind.KeySystemMismatch:
                     keys.Add((OtherSystem, $"M-{i:D4}"));
                     ids.Add(null);
+                    births.Add(new DateOnly(1975, 6, 15));
                     break;
                 case Kind.ReadableVisit or Kind.ReadableNoVisit or Kind.ReadableFuture:
                 {
-                    var p = await RegisterOkAsync(s.Clerk, UniquePerson(i + 1));
+                    var person = UniquePerson(i + 1);
+                    var p = await RegisterOkAsync(s.Clerk, person);
                     keys.Add((PatientNumberSystem, p.Number));
+                    births.Add(DateOnly.Parse((string)person["birthDate"]!, System.Globalization.CultureInfo.InvariantCulture));
                     ids.Add(Guid.Parse(p.Id));
                     if (kinds[i] == Kind.ReadableVisit) visits.Add(Guid.Parse(p.Id));
                     if (kinds[i] == Kind.ReadableFuture) await SeedBookedAsync(s, p.Id, d0.AddDays(10), "10:00");
@@ -162,7 +167,7 @@ public sealed class Issue417ZeroExtractionBatchAcceptanceTests : FhirApiTestBase
         }
 
         await SeedVisitsAsync(s, visits, d0.AddDays(-10));
-        await InsertEnrollmentsAsync(Root.Database.AdminConnectionString, s.Tenant.Id, s.ClerkStaffId, keys, Ct);
+        await InsertEnrollmentsAsync(Root.Database.AdminConnectionString, s.Tenant.Id, s.ClerkStaffId, keys, births, Ct);
         var response = await staffs.Admin.SendAsync(HttpMethod.Put, "/api/settings/care.extraction.since_last_visit_days", new JsonObject
         {
             ["value"] = new JsonObject { ["days"] = 42 }, ["useDefault"] = false, ["expectedRevision"] = 0, ["reason"] = "試験の設定",
