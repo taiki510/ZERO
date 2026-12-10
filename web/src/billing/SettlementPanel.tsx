@@ -1,0 +1,518 @@
+// 画面B の「4. 会計の結果」（docs/specs/billing-link-m3.md 14.4・14.6・14.9。M3-13、#542）。
+// 受付ごとに、レセコンへ照会した伝票番号・請求額・入金額・未収と、照会した日時・職員を出し、医事職員が受付を「会計済み」にする。
+// 守ること（14.9 の最後。画面の文言で変えない）：
+// - 金額は受け取った値をそのまま出し、足し合わせない（合計を出さない。ADR-0006、REQ-510 の2）。
+// - 取得できなかった金額・照会できなかった結果を 0 円と出さない（「取得できなかった」と出す。REQ-510 の3、HZ-130）。
+// - 患者が一致しない（patient_mismatch）・決められない（ambiguous）ときは、伝票も金額も出さない（HZ-106・HZ-129）。
+// この部品は、受付の患者と帯2の患者が同じと確かめた画面B の中だけで使う（BillingScreen が確かめる）。
+// 出し分けは表示の補助で、許可の判断はサーバーが行う（allowedActions。ADR-0005）。
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useHasPermission } from '../auth/permissions'
+import { UnauthorizedError } from '../auth/session'
+import { ForbiddenError, NetworkError, staffName, type PatientDetail } from '../patients/api'
+import { formatBirth, formatDate, sexLabels } from '../patients/format'
+import { formatDateTime } from '../records/historyFormat'
+import { Dialog, Notice, PatientNumber } from '../patients/ui'
+import type { EncounterDetail } from '../reception/api'
+import { amountText } from './format'
+import { confirmSettlement, fetchSettlement, inquireSettlement, type Settlement } from './settlementApi'
+
+type Props = {
+  encounter: EncounterDetail
+  /** 帯2で開いている患者（要求の patientId はこの患者）。 */
+  patient: PatientDetail
+  /** この受付にレセコンの受付との結び付けがあるか（なければ照会できない）。 */
+  linked: boolean
+  /** 受付の状態が変わったかもしれない（会計済みにした・自動で会計済みになった）。画面B が受付を読み直す。 */
+  onEncounterChanged: () => void
+  onUnauthorized: () => void
+  onForbidden: () => void
+}
+
+type Message = { kind: 'error' | 'warning' | 'done'; text: string }
+
+/** 会計済みの確かめ。key は開いたときに作り、結果が分かるまで変えない（同じ鍵で確かめ直す。14.6 の3）。 */
+type Confirm = { key: string; inquiryId: string; phase: 'confirm' | 'sending' | 'unknown' }
+
+/** ambiguous の原因の文（14.4 の表の 8・10・11・12）。数はサーバーが数えたものをそのまま出す。 */
+function ambiguousDetail(cause: string | null, count: number | null): string {
+  switch (cause) {
+    case 'multiple_invoice_groups':
+      return `この患者・この日・この診療科の伝票の組が${count ?? '複数'}つあり、どれがこの受付のものか決められません。`
+    case 'receipt_visits_not_one':
+      return count === 0
+        ? '結び付けたレセコンの受付が、レセコンの受付の一覧に見つかりません（レセコンで取り消した、など）。伝票がこの受付のものか決められません。'
+        : `レセコンに、この患者・この日・この診療科の受付が${count ?? '複数'}件あり、伝票がどの来院のものか決められません。`
+    case 'multiple_zero_encounters':
+      return `ZERO に、この患者・この日・この診療科の受付が${count ?? '複数'}件あり、伝票がどの受付のものか決められません。`
+    case 'invoice_settled_elsewhere':
+      return '伝票が、別の受付の会計済みに既に使われています。'
+    default:
+      return '伝票がこの受付のものか決められません。'
+  }
+}
+
+/** unavailable の原因の文（14.4 の表の 1・6・9）。 */
+function unavailableDetail(cause: string | null): string {
+  switch (cause) {
+    case 'income_list_truncated':
+      return 'レセコンの伝票の一覧が途中で切れていたため、伝票がないとは言い切れません。'
+    case 'visit_list_unavailable':
+      return 'レセコンの受付の一覧を読めなかったため、伝票がこの受付のものか確かめられませんでした。'
+    case 'auth_failure':
+      return 'レセコンへの接続の認証に失敗しました。管理者に接続の設定を確かめてもらってください。'
+    default:
+      return 'レセコンから会計の結果を読めませんでした（止まっている・応答が途切れた・形が読めない）。'
+  }
+}
+
+function newKey(): string {
+  return crypto.randomUUID()
+}
+
+export function SettlementPanel({ encounter, patient, linked, onEncounterChanged, onUnauthorized, onForbidden }: Props) {
+  const canOperate = useHasPermission('billing.operate')
+  const encounterId = encounter.encounterId
+  const [settlement, setSettlement] = useState<Settlement | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [inquiring, setInquiring] = useState(false)
+  const [message, setMessage] = useState<Message | null>(null)
+  const [confirm, setConfirm] = useState<Confirm | null>(null)
+  /** 結果が分からないまま閉じた会計済み（同じ鍵で確かめ直すだけにする）。 */
+  const [pending, setPending] = useState<Confirm | null>(null)
+  const alive = useRef(true)
+  const seq = useRef(0)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const actionRef = useRef<HTMLButtonElement>(null)
+  const sendingRef = useRef<HTMLParagraphElement>(null)
+  const unknownRef = useRef<HTMLDivElement>(null)
+  const [focusRequest, setFocusRequest] = useState(0)
+  const focusHandled = useRef(0)
+
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+
+  /** 失敗を職員に見せる文にする（UI-6-2・6-6）。 */
+  const failure = useCallback(
+    (error: unknown, what: string): string => {
+      if (error instanceof UnauthorizedError) {
+        onUnauthorized()
+        return ''
+      }
+      if (error instanceof ForbiddenError) {
+        onForbidden()
+        return 'この操作の権限がありません。必要なら管理者に頼んでください。'
+      }
+      if (error instanceof NetworkError) return `${what}。通信を確かめて、もう一度試してください。`
+      return `${what}。時間をおいてもう一度試してください。`
+    },
+    [onUnauthorized, onForbidden],
+  )
+
+  /** 会計の結果を読み直す。読めなければ前の内容を出さない（古い金額を今の値と読ませない）。 */
+  const load = useCallback(async () => {
+    const mine = ++seq.current
+    setLoading(true)
+    try {
+      const r = await fetchSettlement(encounterId)
+      if (!alive.current || seq.current !== mine) return
+      if (!r.ok) {
+        setSettlement(null)
+        setLoadError('会計の結果を読み込めませんでした。［会計の結果を読み直す］を押してください。')
+        return
+      }
+      setSettlement(r.value)
+      setLoadError(null)
+    } catch (error) {
+      if (!alive.current || seq.current !== mine) return
+      setSettlement(null)
+      const text = failure(error, '会計の結果を読み込めませんでした')
+      setLoadError(text === '' ? null : text)
+    } finally {
+      if (alive.current && seq.current === mine) setLoading(false)
+    }
+  }, [encounterId, failure])
+
+  // 開いたとき、結び付けができた・外れたとき（送信の受理）、受付の状態が変わったときに読み直す（照会できるかはサーバーが決める。allowedActions）。
+  useEffect(() => {
+    void (async () => {
+      await load()
+    })()
+  }, [load, linked, encounter.status])
+
+  // 操作の後（UI-7-6）：押したボタンは読み直しの間に押せなくなるか消えるので、読み直しの後に「次にすること」へ置く（なければ節の見出し）。
+  useEffect(() => {
+    if (focusRequest === focusHandled.current) return
+    if (loading || inquiring || confirm !== null) return
+    focusHandled.current = focusRequest
+    window.setTimeout(() => {
+      if (!alive.current) return
+      const action = actionRef.current
+      if (action !== null && !action.disabled) action.focus()
+      else headingRef.current?.focus()
+    }, 0)
+  }, [focusRequest, loading, inquiring, confirm])
+
+  const confirmPhase = confirm?.phase ?? null
+  useEffect(() => {
+    if (confirmPhase === 'sending') sendingRef.current?.focus()
+    else if (confirmPhase === 'unknown') unknownRef.current?.focus()
+  }, [confirmPhase])
+
+  // ---- 照会（読むだけの操作。確かめの画面を出さない。14.4） ----
+
+  const runInquiry = async () => {
+    if (inquiring) return
+    setInquiring(true)
+    setMessage(null)
+    try {
+      const r = await inquireSettlement(encounterId, patient.patientId)
+      if (!alive.current) return
+      if (r.ok) {
+        setSettlement(r.value.settlement)
+        setLoadError(null)
+        if (r.value.autoSettleSkipped === 'encounter-not-finished') {
+          setMessage({ kind: 'warning', text: '記録が確定していない受付のため、自動では会計済みにしていません。記録の確定の後に、もう一度照会してください。' })
+        }
+        // 自動の会計済みの設定なら、照会で受付が会計済みになりうる。受付と会計の結果を読み直す（金額は読みの口の値で出し直す）。
+        onEncounterChanged()
+        void load()
+        return
+      }
+      const p = r.problem
+      if (p.status === 409) {
+        switch (p.type) {
+          case 'record-context-mismatch':
+            setMessage({ kind: 'error', text: '開いている患者・受付と合いません。受付一覧から開き直してください。' })
+            return
+          case 'encounter-cancelled':
+            setMessage({ kind: 'error', text: 'この受付は取り消されています。照会しませんでした。' })
+            break
+          case 'receipt-visit-not-linked':
+            setMessage({ kind: 'error', text: 'レセコンの受付と結び付いていないため、照会できません（上の2で送信が受理されるか、レセコンの受付に結び付けると照会できます）。' })
+            break
+          case 'receipt-visit-cancelled':
+            setMessage({ kind: 'error', text: 'この受付のレセコンの受付は取り消されているため、照会できません。' })
+            break
+          case 'patient-link-changed':
+            setMessage({ kind: 'error', text: '要対応：受付を結び付けた後に、この患者のレセコンの患者番号の対応が変わっています。どちらの番号の伝票か言い切れないため、照会しませんでした。管理者に対応を確かめてもらってください。' })
+            break
+          default:
+            setMessage({ kind: 'error', text: '照会できませんでした。状態を読み直しました。' })
+        }
+        onEncounterChanged()
+        void load()
+        return
+      }
+      if (p.status === 404) {
+        setMessage({ kind: 'error', text: 'この受付が見つかりませんでした。受付一覧から開き直してください。' })
+        return
+      }
+      // 照会は読むだけで、二度押しても照会の行が2つ残るだけ（14.4）。結果を読み直して、記録に残った照会があれば出す。
+      setMessage({ kind: 'error', text: '照会できませんでした。会計の結果を読み直しました。時間をおいて、もう一度［会計の結果を照会する］を押してください。' })
+      void load()
+    } catch (error) {
+      if (!alive.current) return
+      if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
+        const text = failure(error, '照会できませんでした')
+        if (text !== '') setMessage({ kind: 'error', text })
+        return
+      }
+      setMessage({ kind: 'error', text: '照会できたかどうか確かめられませんでした。会計の結果を読み直しました。通信を確かめて、必要ならもう一度［会計の結果を照会する］を押してください。' })
+      void load()
+    } finally {
+      if (alive.current) {
+        setInquiring(false)
+        setFocusRequest((n) => n + 1)
+      }
+    }
+  }
+
+  // ---- 会計済み（重い操作。確かめの画面で患者と伝票を出してから。UI-5-1。14.6） ----
+
+  const openConfirm = () => {
+    if (settlement === null || settlement.inquiryId === null) return
+    setMessage(null)
+    setConfirm({ key: newKey(), inquiryId: settlement.inquiryId, phase: 'confirm' })
+  }
+
+  /** 結果が分かった：鍵を捨て、受付と会計の結果を読み直す。 */
+  const settle = (text: Message | null) => {
+    setConfirm(null)
+    setPending(null)
+    setMessage(text)
+    setFocusRequest((n) => n + 1)
+    onEncounterChanged()
+    void load()
+  }
+
+  const sendConfirm = async (c: Confirm) => {
+    setConfirm({ ...c, phase: 'sending' })
+    const unknown = () => {
+      if (alive.current) setConfirm({ ...c, phase: 'unknown' })
+    }
+    let r: Awaited<ReturnType<typeof confirmSettlement>>
+    try {
+      r = await confirmSettlement(encounterId, patient.patientId, c.inquiryId, c.key)
+    } catch (error) {
+      if (!alive.current) return
+      if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
+        const text = failure(error, '会計済みにできませんでした')
+        setConfirm(null)
+        setFocusRequest((n) => n + 1)
+        if (text !== '') setMessage({ kind: 'error', text })
+        return
+      }
+      // 応答が届かない・形が読めない：結果が分からない（同じ鍵で確かめ直す。二重には会計済みにならない）。
+      unknown()
+      return
+    }
+    if (!alive.current) return
+    if (r.ok) {
+      settle({ kind: 'done', text: '受付を「会計済み」にしました。' })
+      return
+    }
+    const p = r.problem
+    if (p.status >= 500) {
+      unknown()
+      return
+    }
+    if (p.status === 404) {
+      settle({ kind: 'error', text: 'この受付か照会が見つかりませんでした。受付一覧から開き直してください。' })
+      return
+    }
+    switch (p.type) {
+      case 'encounter-already-settled':
+        settle({ kind: 'warning', text: '既に会計済みです（別の職員・別の画面か、自動で会計済みになっています）。状態を読み直しました。' })
+        return
+      case 'settlement-inquiry-stale':
+        settle({ kind: 'warning', text: '確かめの画面を開いた後に、この受付の照会か受付が変わりました。会計の結果を読み直しました。内容を確かめて、必要ならもう一度照会してください。' })
+        return
+      case 'settlement-not-found':
+        settle({ kind: 'error', text: '最新の照会で伝票が見つかっていないため、会計済みにできません。会計の結果を読み直しました。' })
+        return
+      case 'settlement-patient-mismatch':
+        settle({ kind: 'error', text: '要対応：最新の照会で患者が一致しなかったため、会計済みにできません。管理者にレセコンの患者番号の対応を確かめてもらってください。' })
+        return
+      case 'patient-link-changed':
+        settle({ kind: 'error', text: '要対応：照会の後に、この患者のレセコンの患者番号の対応が変わりました。会計済みにしていません。管理者に対応を確かめてもらってください。' })
+        return
+      case 'receipt-visit-cancelled':
+        settle({ kind: 'error', text: '照会の後にレセコンの受付が取り消されたため、会計済みにできません。' })
+        return
+      case 'receipt-visit-not-linked':
+        settle({ kind: 'error', text: '照会の後にレセコンの受付との結び付けが外れたため、会計済みにできません。' })
+        return
+      case 'invoice-settled-elsewhere':
+        settle({ kind: 'error', text: '要対応：この伝票は、別の受付の会計済みに先に使われました。会計済みにしていません。レセコンで伝票と受付を確かめてください。' })
+        return
+      case 'encounter-not-finished':
+        settle({ kind: 'error', text: '記録が確定していない受付は、会計済みにできません。' })
+        return
+      case 'encounter-cancelled':
+        settle({ kind: 'error', text: 'この受付は取り消されています。' })
+        return
+      case 'record-context-mismatch':
+        setConfirm(null)
+        setPending(null)
+        setFocusRequest((n) => n + 1)
+        setMessage({ kind: 'error', text: '開いている患者・受付と合いません。受付一覧から開き直してください。' })
+        return
+      default:
+        settle({ kind: 'error', text: '会計済みにできませんでした。状態を読み直しました。内容を確かめて、もう一度操作してください。' })
+    }
+  }
+
+  const closeConfirm = () => {
+    if (confirm === null || confirm.phase === 'sending') return
+    if (confirm.phase === 'unknown') setPending(confirm)
+    setConfirm(null)
+    setFocusRequest((n) => n + 1)
+  }
+
+  // ---- 描く ----
+
+  const busy = loading || inquiring || confirm !== null
+  const s = settlement
+  const settled = encounter.status === 'settled'
+
+  let body: ReactNode
+  if (s === null) {
+    body = loadError !== null ? <Notice kind="error">{loadError}</Notice> : <p role="status">会計の結果を読み込んでいます…</p>
+  } else {
+    const inquired =
+      s.inquiredAt !== null ? (
+        <p className="billing-guide" id="settlement-inquired">
+          照会：{formatDateTime(s.inquiredAt)}（{s.inquiredBy === null ? '―' : staffName(s.inquiredBy)}）　この時点の、レセコンの値です。
+        </p>
+      ) : null
+    let result: ReactNode
+    switch (s.state) {
+      case 'none':
+        result = <p>まだ照会していません。{linked ? '' : 'レセコンの受付と結び付くと照会できます。'}</p>
+        break
+      case 'found':
+        result = (
+          <>
+            <div className="table-scroll">
+              <table className="patient-table settlement-invoices" aria-describedby="settlement-inquired">
+                <caption className="visually-hidden">この受付の伝票（レセコンの値。足し合わせていません）</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">伝票番号</th>
+                    <th scope="col">まとめ伝票番号</th>
+                    <th scope="col" className="number-cell">請求額</th>
+                    <th scope="col" className="number-cell">入金額</th>
+                    <th scope="col" className="number-cell">未収</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {s.invoices.map((i) => (
+                    <tr key={i.invoiceNumber}>
+                      <td className="patient-number">{i.invoiceNumber}</td>
+                      <td className="patient-number">{i.groupInvoiceNumber ?? '―'}</td>
+                      <td className={i.billed.obtained ? 'number-cell' : 'number-cell billing-attention'}>{amountText(i.billed, 'billed')}</td>
+                      <td className={i.paid.obtained ? 'number-cell' : 'number-cell billing-attention'}>{amountText(i.paid, 'paid')}</td>
+                      <td className={i.unpaid.obtained ? 'number-cell' : 'number-cell billing-attention'}>{amountText(i.unpaid, 'unpaid')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="field-hint">
+              金額はレセコンの値をそのまま出しています（ZERO は計算・合計をしません）。
+              {s.invoices.length > 1 ? '伝票が複数あるときは、伝票ごとに見てください。' : ''}
+            </p>
+          </>
+        )
+        break
+      case 'not_found':
+        result = <p>伝票はまだありません（レセコンで会計が確定していないか、この受付の伝票がありません）。</p>
+        break
+      case 'ambiguous':
+        result = (
+          <div className="billing-attention billing-guide">
+            <p>要対応：伝票が複数あり決められません。{ambiguousDetail(s.cause, s.candidateCount)}</p>
+            <p>伝票・金額は出しません。この受付は照会からは会計済みにできません。レセコンで伝票と受付を確かめてください。</p>
+          </div>
+        )
+        break
+      case 'patient_mismatch':
+        result = (
+          <div className="billing-attention billing-guide">
+            <p>要対応：患者が一致しないため表示しません。</p>
+            <p>レセコンが返した患者が、この受付の患者と合いませんでした。会計済みにはできません。管理者にレセコンの患者番号の対応を確かめてもらってください。</p>
+          </div>
+        )
+        break
+      case 'unavailable':
+        result = (
+          <div className="billing-attention billing-guide">
+            <p>取得できなかった（0円ではありません）。{unavailableDetail(s.cause)}</p>
+            <p>時間をおいて、もう一度照会してください。</p>
+          </div>
+        )
+        break
+    }
+    body = (
+      <>
+        {inquired}
+        {result}
+        {s.confirmation !== null && (
+          <p>
+            会計済み：{formatDateTime(s.confirmation.confirmedAt)}{'　'}
+            {s.confirmation.mode === 'automatic' ? `自動（照会した職員：${staffName(s.confirmation.confirmedBy)}）` : staffName(s.confirmation.confirmedBy)}
+          </p>
+        )}
+        {settled && s.confirmation === null && <p>受付の状態は「会計済み」です。</p>}
+      </>
+    )
+  }
+
+  const showInquire = canOperate && s !== null && s.canInquire
+  const showConfirm = canOperate && s !== null && s.canConfirm && pending === null
+
+  return (
+    <section aria-labelledby="settlement-title" className="billing-part">
+      <h3 id="settlement-title" ref={headingRef} tabIndex={-1}>
+        4. 会計の結果
+      </h3>
+      {body}
+      {inquiring && <p role="status">照会しています…</p>}
+      {pending !== null && (
+        <Notice kind="warning">会計済みにできたかどうか確かめられませんでした。［会計済みになったか確かめる］を押してください（同じ操作としてもう一度送ります。二重にはなりません）。</Notice>
+      )}
+      {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
+      <div className="form-actions">
+        {pending !== null && canOperate ? (
+          <button type="button" ref={actionRef} className="primary" disabled={busy} onClick={() => setConfirm(pending)}>
+            会計済みになったか確かめる
+          </button>
+        ) : (
+          <>
+            {showConfirm && (
+              <button type="button" ref={actionRef} className="primary" disabled={busy} onClick={openConfirm}>
+                会計済みにする…
+              </button>
+            )}
+            {showInquire && (
+              <button type="button" ref={showConfirm ? undefined : actionRef} className={showConfirm ? undefined : 'primary'} disabled={busy} onClick={() => void runInquiry()}>
+                会計の結果を照会する
+              </button>
+            )}
+          </>
+        )}
+        {s === null && loadError !== null && (
+          <button type="button" ref={actionRef} disabled={loading} onClick={() => void load()}>
+            会計の結果を読み直す
+          </button>
+        )}
+      </div>
+
+      {confirm !== null && s !== null && s.state === 'found' && (
+        <Dialog title="受付を会計済みにする" focusTitle onCancel={confirm.phase === 'sending' ? undefined : closeConfirm}>
+          <p className="dialog-identity">
+            患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
+          </p>
+          <p>
+            受付：診療日 {formatDate(encounter.serviceDate)}／{encounter.department.name}／担当 {staffName(encounter.attendingPhysician)}
+          </p>
+          <p>照会：{s.inquiredAt === null ? '―' : formatDateTime(s.inquiredAt)}（{s.inquiredBy === null ? '―' : staffName(s.inquiredBy)}）</p>
+          <ul>
+            {s.invoices.map((i) => (
+              <li key={i.invoiceNumber}>
+                伝票番号 <span className="patient-number">{i.invoiceNumber}</span>：請求額 {amountText(i.billed, 'billed')}／入金額 {amountText(i.paid, 'paid')}／未収{' '}
+                {amountText(i.unpaid, 'unpaid')}
+              </li>
+            ))}
+          </ul>
+          <p>レセコンの画面で、この患者の会計（伝票番号・金額）と同じかを見比べてください。会計済みにした受付は、今の版では元に戻せません。</p>
+          {confirm.phase === 'sending' && (
+            <p role="status" ref={sendingRef} tabIndex={-1}>
+              会計済みにしています…
+            </p>
+          )}
+          {confirm.phase === 'unknown' && (
+            <div ref={unknownRef} tabIndex={-1}>
+              <Notice kind="warning">会計済みにできたかどうか確かめられませんでした。［会計済みになったか確かめる］を押してください（同じ操作としてもう一度送ります。二重にはなりません）。</Notice>
+            </div>
+          )}
+          <div className="dialog-actions">
+            <button type="button" disabled={confirm.phase === 'sending'} onClick={closeConfirm}>
+              やめる
+            </button>
+            <span className="spacer" />
+            <button type="button" className="primary" disabled={confirm.phase === 'sending'} onClick={() => void sendConfirm(confirm)}>
+              {confirm.phase === 'unknown' ? '会計済みになったか確かめる' : '会計済みにする'}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </section>
+  )
+}

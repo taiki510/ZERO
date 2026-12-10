@@ -2,6 +2,7 @@
 import type { DifferentItem, EncounterDetail } from '../reception/api'
 import { formatTime } from '../reception/format'
 import type { Attempt, BillingState, VisitLink } from './api'
+import type { Amount } from './settlementApi'
 
 /** 台帳の結果の文字（14.8節の 3）。 */
 export function outcomeLabel(a: Pick<Attempt, 'outcome'>): string {
@@ -158,3 +159,15 @@ export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boo
   }
 }
 
+
+const yen = new Intl.NumberFormat('ja-JP')
+
+/**
+ * 会計の結果の金額の表示（billing-link-m3.md 14.9）。取得できなかったときは 0 円と出さず「取得できなかった」と出す（REQ-510 の3、HZ-130）。
+ * 値は受け取ったまま出し、足し合わせない。負の未収はレセコンの過入金（14.5）。
+ */
+export function amountText(a: Amount, kind: 'billed' | 'paid' | 'unpaid'): string {
+  if (!a.obtained) return '取得できなかった'
+  if (kind === 'unpaid' && a.yen < 0) return `${yen.format(a.yen)} 円（過入金）`
+  return `${yen.format(a.yen)} 円`
+}
