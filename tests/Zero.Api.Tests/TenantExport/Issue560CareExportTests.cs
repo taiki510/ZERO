@@ -136,8 +136,8 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
 
         // 設定の変更2回と、いまの状態
         const string K = "care.extraction.since_last_visit_days";
-        add($"INSERT INTO care.setting_change (id, tenant_id, key, revision, old_value, value, reason, changed_by, changed_at) VALUES ('{G(Guid.NewGuid())}', '{G(t)}', '{K}', 1, NULL, '42', '最初の設定（架空）', '{G(userA)}', {at(1, 8)}), ('{G(Guid.NewGuid())}', '{G(t)}', '{K}', 2, '42', '56', '見直し（架空）', '{G(userA)}', {at(2, 8)});");
-        add($"INSERT INTO care.setting (tenant_id, key, value, revision, updated_at, updated_by) VALUES ('{G(t)}', '{K}', '56', 2, {at(2, 8)}, '{G(userA)}');");
+        add($"INSERT INTO care.setting_change (id, tenant_id, key, revision, old_value, value, reason, changed_by, changed_at) VALUES ('{G(Guid.NewGuid())}', '{G(t)}', '{K}', 1, NULL, '{{\"days\": 42}}', '最初の設定（架空）', '{G(userA)}', {at(1, 8)}), ('{G(Guid.NewGuid())}', '{G(t)}', '{K}', 2, '{{\"days\": 42}}', '{{\"days\": 56}}', '見直し（架空）', '{G(userA)}', {at(2, 8)});");
+        add($"INSERT INTO care.setting (tenant_id, key, value, revision, updated_at, updated_by) VALUES ('{G(t)}', '{K}', '{{\"days\": 56}}', 2, {at(2, 8)}, '{G(userA)}');");
         add($"INSERT INTO care.source_patient_lookup (id, tenant_id, patient_key_system, patient_key_value, looked_up_by, looked_up_at, result) VALUES ('{G(Guid.NewGuid())}', '{G(t)}', {key(n1)}, '{G(staffA)}', {at(1, 8)}, 'readable'), ('{G(Guid.NewGuid())}', '{G(t)}', {key(n3)}, '{G(staffA)}', {at(4, 8)}, 'not_found');");
 
         await ExecAsync(Root.Database, sql.ToString());
@@ -180,7 +180,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     // ======================= 1. 目録と書き出しのファイル（17.4・17.6） =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-1")]
     public async Task Care_Export_ManifestIncludesCareAndNoLongerExcludesIt()
     {
@@ -193,7 +192,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-1")]
     [Trait("Hazard", "HZ-313")]
     public async Task Care_Export_WritesEveryCareItemTypeAndNoSettingFileAndNoSourcePatientDetails()
@@ -213,7 +211,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     // ======================= 2. 往復（17.9 の2） =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-1")]
     [Trait("Hazard", "HZ-313")]
     public async Task Care_RoundTrip_RowsAreIdenticalAndReExportIsByteIdentical()
@@ -235,7 +232,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     // ======================= 3. 同じ患者に結び付いたまま（17.9 の3。主） =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-2")]
     [Trait("Hazard", "HZ-313")]
     public async Task Care_RoundTrip_EveryTaskContactAndAssignmentStaysWithTheSamePatientKey()
@@ -278,12 +274,15 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     [InlineData("c16b", "care.trigger_mismatch")]
     [InlineData("c17", "role.not_held_at_time")]
     [InlineData("c18", "value.invalid")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-2")]
     [Trait("Hazard", "HZ-313")]
     public async Task Care_Import_RejectsEachTamperForTheIntendedRule(string tamper, string rule)
     {
         var x = await SeedCareAsync();
+        // 操作を持たない職員は、書き出しの前に作る（書き出しの access.staff に入っていないと、職種より先に実在の確かめで reference.missing になる）
+        var onlyAdmin = tamper is "c9" or "c17"
+            ? await CreateStaffAsync(x.S.Tenant, "test-admin-91", "試験 管理者のみ", Role.Admin)
+            : null;
         var folder = await ExportOkAsync(x.S.Tenant);
         var tampered = Clone(folder);
         Scenario? c = null;
@@ -297,9 +296,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
             await ImportOkAsync(target, await ExportOkAsync(c.Tenant));
         }
 
-        var onlyAdmin = tamper is "c9" or "c17"
-            ? await CreateStaffAsync(x.S.Tenant, "test-admin-91", "試験 管理者のみ", Role.Admin)
-            : null;
         var noRightUser = tamper == "c17"
             ? Guid.Parse((await TextsAsync(Root.Database, "SELECT user_id::text FROM access.staff WHERE id = @s", ("s", x.S.Setup.ClerkStaffId))).Single()) // 事務の職員の利用者
             : Guid.Empty;
@@ -500,7 +496,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-2")]
     public async Task Care_Import_RefusesAnOldFormatThatCarriesCareFiles()
     {
@@ -520,7 +515,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     // ======================= 7. 分離（17.9 の7） =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-3")]
     [Trait("Hazard", "HZ-302")]
     public async Task Care_Export_ContainsNoRowOfOtherTenantAndImportDoesNotTouchOtherTenants()
@@ -557,7 +551,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     [InlineData(560_001)]
     [InlineData(560_002)]
     [InlineData(560_003)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-2")]
     [Trait("Hazard", "HZ-313")]
     public async Task Care_RoundTrip_RandomOperationOrderNeverBindsATaskToAnotherPatientOrTenant(int seed)
@@ -585,7 +578,7 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
                         ("i", Guid.NewGuid()), ("t", who.S.Tenant.Id), ("k", who.TaskOpenP3), ("r", Guid.NewGuid()), ("s", who.StaffC));
                     break;
                 case 1:
-                    await ExecAsync(Root.Database, "INSERT INTO care.task_assignment (id, tenant_id, task_id, from_staff_id, to_staff_id, kind, memo, changed_at, changed_by) SELECT @i, @t, @k, a.to_staff_id, @to, 'handoff', '乱数の引継ぎ（架空）', now() - interval '10 minutes', @s FROM care.task_assignment a JOIN care.task k ON k.tenant_id = a.tenant_id AND k.id = a.task_id AND k.status = 'open' WHERE a.tenant_id = @t AND a.task_id = @k AND a.to_staff_id <> @to ORDER BY a.changed_at DESC, a.id LIMIT 1",
+                    await ExecAsync(Root.Database, "INSERT INTO care.task_assignment (id, tenant_id, task_id, from_staff_id, to_staff_id, kind, memo, changed_at, changed_by) SELECT @i, @t, @k, l.to_staff_id, @to, 'handoff', '乱数の引継ぎ（架空）', now() - interval '10 minutes', @s FROM (SELECT a.to_staff_id FROM care.task_assignment a JOIN care.task k ON k.tenant_id = a.tenant_id AND k.id = a.task_id AND k.status = 'open' WHERE a.tenant_id = @t AND a.task_id = @k ORDER BY a.changed_at DESC, a.id DESC LIMIT 1) l WHERE l.to_staff_id <> @to",
                         ("i", Guid.NewGuid()), ("t", who.S.Tenant.Id), ("k", who.TaskOpenP3), ("to", who.StaffB), ("s", who.StaffA));
                     await ExecAsync(Root.Database, "UPDATE care.task SET assignee_staff_id = @to, version = version + 1 WHERE tenant_id = @t AND id = @k AND status = 'open' AND EXISTS (SELECT 1 FROM care.task_assignment WHERE tenant_id = @t AND task_id = @k AND to_staff_id = @to)", ("to", who.StaffB), ("t", who.S.Tenant.Id), ("k", who.TaskOpenP3));
                     break;
@@ -611,7 +604,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     // ======================= 9. 古い版（17.9 の9） =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-2")]
     [Trait("Hazard", "HZ-305")]
     public async Task Care_Import_OlderFormatIsReadWithoutCareAndSaysSo()
@@ -650,7 +642,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     // ======================= 10. 知らせ（17.9 の10。構成がないとき） =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-2")]
     [Trait("Hazard", "HZ-213")]
     public async Task Care_Import_ReportsMissingSourceConfigurationAndIdentityNotVerifiedWithoutShowingKeys()
@@ -670,7 +661,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-2")]
     public async Task Care_Import_WithoutActiveEnrollmentsDoesNotWarnAboutIdentity()
     {
