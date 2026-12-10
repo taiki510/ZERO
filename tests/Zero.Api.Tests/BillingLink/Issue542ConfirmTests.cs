@@ -68,7 +68,6 @@ public sealed class Issue542ConfirmTests : Issue542Base
     public async Task AC2_an_encounter_whose_record_is_not_finalized_cannot_be_settled_and_nothing_is_written()
     {
         var s = await SetUpReceptionAsync();
-        await SetOwnerAsync(s, ReceiptSystemOwner);
         var (e, p) = await AcceptedOnlyAsync(s, 1);
         var inquiry = await InquireOkAsync542(s.Clerk, e, p.PatientId);
         Assert.Equal("found", SettleState(inquiry));
@@ -180,15 +179,22 @@ public sealed class Issue542ConfirmTests : Issue542Base
     public async Task AC3_when_the_receipt_visit_was_cancelled_after_the_found_inquiry_confirming_is_refused()
     {
         var s = await SetUpReceptionAsync();
-        var c = await CaseAsync(s, 1);
+        // 記録のある受付は取り消せない（encounter-has-records）ので、記録をすべて取消した受付で ZERO の取消の口（12.6）を使う
+        var r = await Ready431Async(setup: s, prescriptions: _ => [], person: 1, withAppointment: true);
+        var c = new Case542(r, 1, (string)Distinct(1)["nameKana"]!, DateOnly.ParseExact((string)Distinct(1)["birthDate"]!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        RegisterPatientAtReceipt(s.Tenant.Id, c.Number, c.Kana, c.Birth);
         await SettledAtReceiptAsync(c);
         var inquiry = await InquireOkAsync542(s.Clerk, c.EncounterId, c.PatientId);
+        Assert.Equal("found", SettleState(inquiry));
+        await VoidRecordAsync(r, r.RecordVersionId);
         var cancel = await CancelReceiptVisitAsync(c.R);
-        Assert.True(cancel.StatusCode == HttpStatusCode.OK, $"レセコンの受付の取消が {(int)cancel.StatusCode}");
+        Assert.True(cancel.StatusCode == HttpStatusCode.OK, $"レセコンの受付の取消が {(int)cancel.StatusCode} {await cancel.Content.ReadAsStringAsync(Ct)}");
 
-        await AssertProblemAsync(await ConfirmSettlementAsync(s.Clerk, c.EncounterId, c.PatientId, InquiryIdOf(inquiry)), HttpStatusCode.Conflict, "receipt-visit-cancelled");
+        // ZERO の取消の口は受付も取り消す（12.6）ので、14.6 の4 の最初の判定（受付の取消）で断る。
+        // 受付が残ったまま来院だけが取り消される形は、外から作れない（receipt-visit-cancelled の判定は同時に動いたときの備え。実装の試験で確かめる）
+        await AssertProblemAsync(await ConfirmSettlementAsync(s.Clerk, c.EncounterId, c.PatientId, InquiryIdOf(inquiry)), HttpStatusCode.Conflict, "encounter-cancelled");
         Assert.Equal(0, await ConfirmationsAsync(s.Tenant));
-        Assert.NotEqual("settled", await EncounterStatusAsync(c.EncounterId));
+        Assert.Equal("cancelled", await EncounterStatusAsync(c.EncounterId));
     }
 
     [Fact]
@@ -415,7 +421,6 @@ public sealed class Issue542ConfirmTests : Issue542Base
     public async Task AC2_with_the_setting_on_an_encounter_still_in_examination_only_the_inquiry_is_written()
     {
         var s = await SetUpReceptionAsync();
-        await SetOwnerAsync(s, ReceiptSystemOwner);
         var (e, p) = await AcceptedOnlyAsync(s, 1);
         await SetSettingAsync(s, SettleOnFoundKey, JsonValue.Create(true));
 
@@ -455,7 +460,7 @@ public sealed class Issue542ConfirmTests : Issue542Base
         var (e, p) = await AcceptedOnlyAsync(s, 1);
         var inquiry = await InquireOkAsync542(s.Clerk, e, p.PatientId);
         Assert.Equal("found", SettleState(inquiry));
-        var cancel = await CancelReceiptVisitAsync(s.Clerk, e, p.PatientId);
+        var cancel = await CancelAsync(s.Clerk, e, p.PatientId, "架空の理由：別の患者で受け付けた"); // レセコンが持ち主の医療機関は ZERO の受付の取消（レセコンの取消はレセコンの側。12.6 の ReceiptSystemOwned）
         Assert.True(cancel.StatusCode == HttpStatusCode.OK, $"受付の取消が {(int)cancel.StatusCode}: {await cancel.Content.ReadAsStringAsync(Ct)}");
         Assert.Equal("cancelled", await EncounterStatusAsync(e));
         var written = await Written542Async(s.Tenant);
@@ -474,7 +479,7 @@ public sealed class Issue542ConfirmTests : Issue542Base
     {
         var s = await SetUpReceptionAsync();
         var (e, p) = await AcceptedOnlyAsync(s, 1);
-        var cancel = await CancelReceiptVisitAsync(s.Clerk, e, p.PatientId);
+        var cancel = await CancelAsync(s.Clerk, e, p.PatientId, "架空の理由：別の患者で受け付けた"); // レセコンが持ち主の医療機関は ZERO の受付の取消（レセコンの取消はレセコンの側。12.6 の ReceiptSystemOwned）
         Assert.True(cancel.StatusCode == HttpStatusCode.OK, $"受付の取消が {(int)cancel.StatusCode}: {await cancel.Content.ReadAsStringAsync(Ct)}");
         var written = await Written542Async(s.Tenant);
 
@@ -486,6 +491,7 @@ public sealed class Issue542ConfirmTests : Issue542Base
 
     private async Task<(string EncounterId, Person429 Patient)> AcceptedOnlyAsync(Setup s, int person)
     {
+        await SetOwnerAsync(s, ReceiptSystemOwner); // 結び付け（receipt-visit-link）はレセコンが持ち主の医療機関だけ（設計メモ 6.1）
         var number = NewNumber();
         var p = await PatientAsync(s, person, number);
         var today = await DbTodayAsync();

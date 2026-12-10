@@ -82,7 +82,7 @@ public sealed class Issue542AuthorizationAndLogTests : Issue542Base
     public async Task AC1_another_clinics_encounter_and_inquiry_are_404_and_nothing_is_written_or_sent()
     {
         var a = await SetUpReceptionAsync();
-        var b = await SetUpReceptionAsync();
+        var b = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
         var ca = await CaseAsync(a, 1);
         var cb = await CaseAsync(b, 1);
         await SettledAtReceiptAsync(ca);
@@ -109,7 +109,7 @@ public sealed class Issue542AuthorizationAndLogTests : Issue542Base
     public async Task AC1_another_clinics_result_never_appears_in_this_clinics_view()
     {
         var a = await SetUpReceptionAsync();
-        var b = await SetUpReceptionAsync();
+        var b = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
         var ca = await CaseAsync(a, 1);
         var cb = await CaseAsync(b, 1); // 同じ架空の患者（同じカナ・生年月日）の別の医療機関の受付
         await SettledAtReceiptAsync(ca, billed: 48217);
