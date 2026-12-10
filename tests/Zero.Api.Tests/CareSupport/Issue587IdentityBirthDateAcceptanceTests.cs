@@ -6,7 +6,7 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.CareSupport;
 
 /// <summary>
-/// #587（リスクA。患者の取り違えの中核）の受入試験。実装より先に qa が書いた。実装の PR で Status=Pending を外す。
+/// #587（リスクA。患者の取り違えの中核）の受入試験。実装より先に qa が書いた。
 /// 設計：docs/specs/care-followup.md 5.2（identity_birth_date）・5.3・6.7（本人の照らし）・12.11 の8（unreadableReason）、
 /// docs/specs/tenant-export.md 17.2 の (3)・17.10 の4、ADR-0044。
 ///
@@ -33,7 +33,6 @@ namespace Zero.Api.Tests.CareSupport;
 ///    readable にならず、別の人の氏名・電話番号が出ず、抽出で作業を作らず閉じないこと。
 /// </summary>
 [Trait("Issue", "587")]
-[Trait("Status", "Pending")]
 public sealed class Issue587IdentityBirthDateAcceptanceTests : CareTestBase
 {
     private const string EnrolledBirth = "1975-06-15"; // PatientResource の既定。登録で確かめた日

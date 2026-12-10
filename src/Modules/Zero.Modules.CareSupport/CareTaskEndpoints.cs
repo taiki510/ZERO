@@ -291,14 +291,16 @@ internal static class CareTaskEndpoints
         if (appointmentRef is { } appointment)
         {
             // 予定の参照は、連携元で同じ患者の、予約として有効な、今日以後の予定のときだけ受け付ける（6.5節）。連携元の読みはトランザクションの外。
+            // 連携元の患者が、台帳に登録したときの本人と確かめられるときだけ受け付ける（6.7節の本人の照らし。#587）。
             var source = await sources.CurrentAsync(ct);
+            var identityBirthDate = await care.Db.Enrollments.AsNoTracking().Where(e => e.Id == task.EnrollmentId).Select(e => e.IdentityBirthDate).SingleOrDefaultAsync(ct);
             await care.UnitOfWork.RollbackAsync(ct);
             if (source is null)
             {
                 return CareInput.NotConfigured();
             }
 
-            var check = await CheckAppointmentAsync(source, key!.Value, appointment, care.Today(), ct);
+            var check = await CheckAppointmentAsync(source, key!.Value, identityBirthDate, appointment, care.Today(), ct);
             if (check is not null)
             {
                 return check;
@@ -329,11 +331,23 @@ internal static class CareTaskEndpoints
         return Results.Ok(new { taskId, version = task.Version + 1, status = "done", outcome = outcomeCode, appointmentRef = refValue });
     }
 
-    private static async Task<IResult?> CheckAppointmentAsync(CareSource source, SourcePatientKey key, SourceRef appointment, DateOnly today, CancellationToken ct)
+    /// <summary>
+    /// 「対応済み（予約あり）」の予定の照らし（6.5節）。連携元の患者が登録のときの本人と確かめられない（生年月日が違う・確かめの記録がない。6.7節）ときは、
+    /// 予定を読まずに 409 patient-identity-unconfirmed で拒む。鍵が別の人を指しているときに、その人の予定を作業の患者の予約として結び付けないため（#587）。
+    /// 設計メモは書き込みを止めるかを決めていないので、結び付けを残すこの道だけを止める側に倒した（「その他」で閉じる道と連絡の記録は残す）。
+    /// </summary>
+    private static async Task<IResult?> CheckAppointmentAsync(
+        CareSource source, SourcePatientKey key, DateOnly? identityBirthDate, SourceRef appointment, DateOnly today, CancellationToken ct)
     {
         try
         {
             var lookup = await source.Source.FindPatientAsync(key, ct);
+            if (lookup.Patient is { } read && IdentityRules.IsIdentityFailure(IdentityRules.Check(lookup.State, identityBirthDate, read.Display.BirthDate)))
+            {
+                return CareInput.Problem(StatusCodes.Status409Conflict, "patient-identity-unconfirmed",
+                    "連携元の患者が、台帳に登録したときの本人と確かめられないため、予約を結び付けられません。連携元で患者を確かめてください（「その他」で閉じることはできます）");
+            }
+
             var appointments = lookup.Patient is { } patient
                 ? await source.Source.ReadAppointmentsAsync(patient.Handle, today.AddDays(-ExtractionRules.LookbackDays), ct)
                 : [];
