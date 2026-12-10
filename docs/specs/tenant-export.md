@@ -1332,10 +1332,11 @@ DB の制約が確かめることは DB に任せる（中身・版は病名の�
    | d16 マスタにない修飾語の符号 | `reference.missing`（`modifierCode`） |
    | d17 版の受付を取消の受付にする（版1。版1の受付の規則にも当たるが、取消が先） | `orders.disease_on_cancelled_encounter`（`encounterId`） |
    | d18 版の番号を飛ばす | `orders.disease_chain_broken`（`versionNumber`） |
+   | d19 版1の確定の時刻を病名を付けた時刻より前にする | `orders.time_out_of_order`（`finalizedAt`）。符号は今の試験のままだが、細工の幅を変える：V4a の `finalizedAt` を D4 の `createdAt` の **1マイクロ秒前**（`AddTicks(-10)`。DB の時刻の精度）にする。今の5分前（`AddMinutes(-5)`）では、場面が患者の登録から数秒で病名を付けるため、V4a が指す基本情報の版の `recordedAt` が `finalizedAt` より後になり、16.5 の確かめる順で先の (A) の `orders.demographics_after_finalized`（`patientDemographicsVersion`）で拒まれる。3 の時点の職種（`role.not_held_at_time`）も、医師の役割を付けた時刻によっては先に当たる。処方の o20（`Issue447PrescriptionExportTests`）と同じ形。確かめる順を変えて時刻を先にする案は、15.5 の処方と順がずれるので採らない |
 
-   ほかの細工の符号は今の試験のまま（d1〜d8・d19・p1〜p3）。乱数の試験の拒む符号は `reference.patient_mismatch` に絞る（病名の受付の患者と違う患者にそろえた細工は、16.5 の確かめる順で (A) の受付と患者の組が先に当たる）。
+   ほかの細工の符号は今の試験のまま（d1〜d8・p1〜p3）。乱数の試験の拒む符号は `reference.patient_mismatch` に絞る（病名の受付の患者と違う患者にそろえた細工は、16.5 の確かめる順で (A) の受付と患者の組が先に当たる）。
 2. 細工を足す（16.5 の規則の符号のそれぞれに、それで拒まれる細工を1つ以上置く。15.9 の4の決まり）：
-   - (d20) 版2以降の `changeKind` を `updated` のまま、中身の病名を別の病名にした（`orders.disease_change_kind_mismatch`）
+   - (d20) 版2以降の `changeKind` を `updated` のまま、中身の病名を別の病名にした（`diseaseName` も同じ版のその病名の名前にして、名前の規則を通す形。中身の行は版の行より先に確かめるので、`diseaseCode` だけを変えると先に `orders.disease_name_mismatch` に当たる。`orders.disease_change_kind_mismatch`）
    - (d21) 中身の `createdBy` を、同じ医療機関の別の医師にした（`orders.disease_writer_mismatch`）
    - (d22) 確定した版の中身の病名を、同じ版 `2026.12.1` の `available = false` の病名 `ZD0901` にした（`diseaseName` もその行の名前にして、名前の規則を通す形。`orders.disease_entry_unavailable`）。修飾語を `available = false` の `ZM0101` にした細工も1つ
    - (d23) 版から指されない中身を足した（`orders.disease_content_mismatch`）
