@@ -495,4 +495,11 @@ public interface IReceiptSystemAdapter
     /// 削除していない中途データがある受付・会計済みの受付は Rejected。ORCA では acceptmodv2 の取消。
     /// </summary>
     Task<ReceiptVisitCancelOutcome> CancelVisitAsync(ReceiptVisitCancellation cancellation, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 会計の結果（伝票と金額）の照会（billing-link-m3.md 14.7。#542）。患者番号・診療日で引き、問い合わせた医療機関の伝票だけを返す。相手の応答にない金額は null で返し 0 で埋めない。
+    /// 患者番号は相手の応答の値を入れる（照会の値を写さない）。伝票番号・まとめ伝票番号・診療科の形が外れた伝票が1つでもあれば Unknown(MalformedResponse)。
+    /// ORCA では収納情報の照会（incomeinfv2）。
+    /// </summary>
+    Task<ReceiptSettlementOutcome> FindSettlementsAsync(ReceiptSettlementQuery query, CancellationToken cancellationToken);
 }

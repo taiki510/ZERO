@@ -384,7 +384,8 @@ public sealed class Issue244ReceptionDatabaseTests : ReceptionTestBase
 
         // 公開の型の公開メンバーは、受付ID・診療科ID・患者ID・職員IDを素の Guid・string で受け渡さない（4.2）。
         // Guid recordVersionId・Guid submissionId は設計メモ 4.2 が #244・#246 で決めるとしている例外なので、名前で許す。
-        var allowedGuidNames = new HashSet<string> { "recordVersionId", "submissionId" };
+        // Guid confirmationId（会計済みの記録の ID）も同じ例外（Reception は BillingLink の型を参照できない。billing-link-m3.md 14.6、#542）。
+        var allowedGuidNames = new HashSet<string> { "recordVersionId", "submissionId", "confirmationId" };
         var offenders = new List<string>();
         foreach (var type in assembly.GetExportedTypes().Where(t => t.IsInterface || t.IsPublic))
             foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))

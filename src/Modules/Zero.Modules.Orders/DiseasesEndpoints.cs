@@ -138,7 +138,7 @@ internal static class DiseasesEndpoints
     private static IResult? StatusRefusal(EncounterStatus status) => status switch
     {
         EncounterStatus.Cancelled => Conflict("encounter-cancelled", "取り消された受付です"),
-        EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling =>
+        EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling or EncounterStatus.Settled =>
             Conflict("encounter-examination-finished", "記録を確定した後の受付では、病名を付けたり変えたりできません"),
         _ => null,
     };

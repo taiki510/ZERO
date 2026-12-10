@@ -184,6 +184,7 @@ internal static partial class RecordsEndpoints
         EncounterStatus.InExamination => "in_examination",
         EncounterStatus.ExaminationFinished => "examination_finished",
         EncounterStatus.AwaitingBilling => "awaiting_billing",
+        EncounterStatus.Settled => "settled",
         EncounterStatus.Cancelled => "cancelled",
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
     };

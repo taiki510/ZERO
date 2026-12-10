@@ -37,7 +37,7 @@ function staffRef(value: unknown): StaffRef {
 }
 
 function encounterStatus(value: unknown): EncounterStatus {
-  if (value === 'accepted' || value === 'in_examination' || value === 'examination_finished' || value === 'awaiting_billing' || value === 'cancelled') return value
+  if (value === 'accepted' || value === 'in_examination' || value === 'examination_finished' || value === 'awaiting_billing' || value === 'settled' || value === 'cancelled') return value
   throw new UnexpectedResponseError('受付の状態の形が違います')
 }
 
