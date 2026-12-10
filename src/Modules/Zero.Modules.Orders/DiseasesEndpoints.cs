@@ -581,8 +581,9 @@ internal static class DiseasesEndpoints
             return dateRefusal;
         }
 
-        // 訂正で病名を別の病名に直すときは、付けるときと同じ重複の確かめ（6.3 の6）。
-        if (kind == "corrected" && !inputContent.SameName(previous)
+        // 訂正で病名を別の病名に直すとき、転帰・訂正で転帰を継続（none）に戻すときは、付けるときと同じ重複の確かめ（6.3 の6。変える病名自身は除く）。
+        var reopened = kind is "outcome" or "corrected" && previous.Outcome != "none" && inputContent.Outcome == "none";
+        if (((kind == "corrected" && !inputContent.SameName(previous)) || reopened)
             && await DuplicateRefusalAsync(store, disease.PatientId, inputContent, disease.Id, acknowledged, ct) is { } duplicate)
         {
             await unitOfWork.RollbackAsync(ct);
@@ -649,33 +650,46 @@ internal static class DiseasesEndpoints
 
     private static string OutcomeCode(DiseaseOutcome outcome) => DiseaseCodes.OutcomeCodes[(int)outcome];
 
-    /// <summary>病名の版1件の見せ方（一覧と版の履歴で同じ形）。</summary>
+    /// <summary>
+    /// マスタの印（diseases-ui.md 11.1 の3）。今のマスタの版で同じ符号の行を引いて決める。病名を先に、修飾語を後に見る。
+    /// disease-unavailable・modifier-unavailable：符号が今の版にない、または available = false。release-outdated：それ以外で、病名か修飾語の版が今の版でない
+    /// （今のマスタがない医療機関のコード化の行・修飾語もこれ。廃止と言えないため）。ok：すべて今の版（未コード化の病名は修飾語だけで決める）。
+    /// </summary>
+    internal static string Availability(DiseaseContentRow c, ReleaseRow? current, DiseaseMasterIndex? currentMasters)
+    {
+        if (current is null || currentMasters is null)
+        {
+            return c.Coded || c.Modifiers.Count > 0 ? "release-outdated" : "ok";
+        }
+
+        if (c.Coded && currentMasters.Disease(current.Id, c.Code!) is not { Available: true })
+        {
+            return "disease-unavailable";
+        }
+
+        if (c.Modifiers.Any(m => currentMasters.Modifier(current.Id, m.Code) is not { Available: true }))
+        {
+            return "modifier-unavailable";
+        }
+
+        return (c.Coded && c.ReleaseId != current.Id) || c.Modifiers.Any(m => m.ReleaseId != current.Id) ? "release-outdated" : "ok";
+    }
+
+    /// <summary>病名の版1件の見せ方（一覧と版の履歴で同じ形）。lastCorrectedVersionNumber は一覧だけに付ける（diseases-ui.md 11.1 の2）。</summary>
     private static Dictionary<string, object?> VersionView(
         DiseaseVersionRow v, DiseaseContentRow c, DiseaseMasterIndex masters, Dictionary<Guid, ReleaseRow> releases, Func<Guid, object> staff, ReleaseRow? current,
-        bool? changedInThisEncounter = null)
+        DiseaseMasterIndex? currentMasters, bool? changedInThisEncounter = null, (bool Listed, int? Number) lastCorrected = default)
     {
         var (name, modifiers) = masters.View(c);
+        string? SourceOf(Guid release) => releases.TryGetValue(release, out var r) ? r.Source : null;
+        string? VersionOf(Guid release) => releases.TryGetValue(release, out var r) ? r.Version : null;
         object nameView = name is CodedDiseaseName coded
             ? new
             {
                 coded = true, code = coded.Code.Value, claimCode = coded.ClaimCode.Value, name = coded.Name, releaseId = coded.Release.Value,
-                source = releases.TryGetValue(coded.Release.Value, out var r) ? r.Source : null, version = releases.TryGetValue(coded.Release.Value, out var r2) ? r2.Version : null,
+                source = SourceOf(coded.Release.Value), version = VersionOf(coded.Release.Value),
             }
             : new { coded = false, name = ((UncodedDiseaseName)name).Name };
-        var availability = "ok";
-        if (name is CodedDiseaseName cn && (current is null || cn.Release.Value != current.Id))
-        {
-            availability = "release-outdated";
-        }
-        else if (name is CodedDiseaseName && masters.Disease(c.ReleaseId!.Value, c.Code!) is { Available: false })
-        {
-            availability = "disease-unavailable";
-        }
-        else if (c.Modifiers.Any(m => masters.Modifier(m.ReleaseId, m.Code) is { Available: false } || (current is not null && m.ReleaseId != current.Id)))
-        {
-            availability = "modifier-unavailable";
-        }
-
         var view = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["diseaseId"] = v.DiseaseId,
@@ -684,7 +698,12 @@ internal static class DiseasesEndpoints
             ["changeKind"] = v.ChangeKind,
             ["correctionReason"] = v.CorrectionReason,
             ["name"] = nameView,
-            ["modifiers"] = modifiers.Select(m => new { code = m.Code.Value, name = m.Name, position = m.Position == ModifierPosition.Prefix ? "prefix" : "suffix", claimCode = m.ClaimCode.Value })
+            // 修飾語の版（releaseId・source・version）：変えない修飾語を一覧の行の値のまま送るため（diseases-ui.md 5節・11.1 の1）。
+            ["modifiers"] = modifiers.Select(m => new
+                {
+                    code = m.Code.Value, name = m.Name, position = m.Position == ModifierPosition.Prefix ? "prefix" : "suffix", claimCode = m.ClaimCode.Value,
+                    releaseId = m.Release.Value, source = SourceOf(m.Release.Value), version = VersionOf(m.Release.Value),
+                })
                 .ToList(),
             ["displayName"] = masters.DisplayName(c),
             ["startedOn"] = c.StartedOn,
@@ -695,15 +714,26 @@ internal static class DiseasesEndpoints
             ["finalizedBy"] = staff(v.FinalizedBy),
             ["finalizedAt"] = v.FinalizedAt,
             ["encounterId"] = v.EncounterId,
-            ["availability"] = availability,
+            ["availability"] = Availability(c, current, currentMasters),
         };
         if (changedInThisEncounter is bool changed)
         {
             view["changedInThisEncounter"] = changed;
         }
 
+        if (lastCorrected.Listed)
+        {
+            view["lastCorrectedVersionNumber"] = lastCorrected.Number;
+        }
+
         return view;
     }
+
+    /// <summary>中身が指す病名・修飾語のマスタの版（出典と版の表示。病名と修飾語の両方）。</summary>
+    private static async Task<Dictionary<Guid, ReleaseRow>> ReleasesOfAsync(DiseaseStore store, IReadOnlyCollection<DiseaseContentRow> contents, CancellationToken ct) =>
+        (await store.ReleasesAsync(
+            contents.Where(c => c.Coded).Select(c => c.ReleaseId!.Value).Concat(contents.SelectMany(c => c.Modifiers).Select(m => m.ReleaseId)).ToList(), ct))
+        .ToDictionary(r => r.Id);
 
     private static async Task<IResult> ListAsync(
         EncounterId encounterId, string? accessReason, DiseaseStore store, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
@@ -726,8 +756,10 @@ internal static class DiseasesEndpoints
         var versions = await store.CurrentVersionsOfPatientAsync(summary.PatientId.Value, ct);
         var contents = await store.ContentsAsync(versions.Select(v => v.ContentId).ToList(), ct);
         var masters = await store.MasterNamesAsync(contents.Values, ct);
-        var releases = (await store.ReleasesAsync(contents.Values.Where(c => c.Coded).Select(c => c.ReleaseId!.Value).ToList(), ct)).ToDictionary(r => r.Id);
+        var releases = await ReleasesOfAsync(store, contents.Values, ct);
         var current = await store.CurrentReleaseAsync(ct);
+        var currentMasters = current is null ? null : await store.CurrentMasterRowsAsync(current.Id, contents.Values, ct);
+        var lastCorrected = await store.LastCorrectedVersionNumbersAsync(summary.PatientId.Value, ct);
         var staff = await StaffRefsAsync(staffDirectory, versions.Select(v => v.FinalizedBy), ct);
         var changedHere = await store.DiseasesChangedOnEncounterAsync(encounterId.Value, ct);
         await unitOfWork.CommitAsync(ct); // 閲覧の記録を書いてから患者の情報を返す（ADR-0012）
@@ -735,7 +767,8 @@ internal static class DiseasesEndpoints
         {
             encounterId = summary.EncounterId,
             patientId = summary.PatientId,
-            current = versions.Select(v => VersionView(v, contents[v.ContentId], masters, releases, staff, current, changedHere.Contains(v.DiseaseId))).ToList(),
+            current = versions.Select(v => VersionView(v, contents[v.ContentId], masters, releases, staff, current, currentMasters, changedHere.Contains(v.DiseaseId),
+                (true, lastCorrected.TryGetValue(v.DiseaseId, out var n) ? n : null))).ToList(),
         });
     }
 
@@ -775,8 +808,9 @@ internal static class DiseasesEndpoints
         var versions = await store.VersionsOfDiseaseAsync(disease.Id, ct);
         var contents = await store.ContentsAsync(versions.Select(v => v.ContentId).ToList(), ct);
         var masters = await store.MasterNamesAsync(contents.Values, ct);
-        var releases = (await store.ReleasesAsync(contents.Values.Where(c => c.Coded).Select(c => c.ReleaseId!.Value).ToList(), ct)).ToDictionary(r => r.Id);
+        var releases = await ReleasesOfAsync(store, contents.Values, ct);
         var current = await store.CurrentReleaseAsync(ct);
+        var currentMasters = current is null ? null : await store.CurrentMasterRowsAsync(current.Id, contents.Values, ct);
         var staff = await StaffRefsAsync(staffDirectory, versions.Select(v => v.FinalizedBy), ct);
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new
@@ -784,7 +818,7 @@ internal static class DiseasesEndpoints
             encounterId = summary.EncounterId,
             patientId = summary.PatientId,
             diseaseId = disease.Id,
-            versions = versions.Select(v => VersionView(v, contents[v.ContentId], masters, releases, staff, current)).ToList(),
+            versions = versions.Select(v => VersionView(v, contents[v.ContentId], masters, releases, staff, current, currentMasters)).ToList(),
         });
     }
 }
