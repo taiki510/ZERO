@@ -111,4 +111,44 @@ public sealed class Issue542ImplementationTests : Issue542Base
         Assert.Equal("automatic", (string?)settlement["confirmation"]!["mode"]);
         await AssertSettledAsync(c.EncounterId);
     }
+
+    [Fact]
+    [Trait("Req", "REQ-510-4")]
+    [Trait("Hazard", "HZ-129")]
+    [Trait("Hazard", "HZ-123")]
+    public async Task AC3_when_only_the_receipt_visit_is_cancelled_and_the_encounter_remains_confirming_and_inquiring_are_409_receipt_visit_cancelled()
+    {
+        // 受付が残ったまま来院だけが取り消される形（12.6 の最後の形）：取消の送信のトランザクション1と2の間に記録ができると、
+        // 結果は cancelled で残り、ZERO の受付は取消にならない。受入テストでは作れない形なので、ここで作る（14.6 の4、照会の手順2）。
+        var s = await SetUpReceptionAsync();
+        var r = await Ready431Async(setup: s, prescriptions: _ => [], person: 1, withAppointment: true);
+        var c = new Case542(r, 1, (string)Distinct(1)["nameKana"]!, DateOnly.ParseExact((string)Distinct(1)["birthDate"]!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        SettlementMockMeans.RegisterPatient(AdapterObject(), s.Tenant.Id, c.Number, c.Kana, c.Birth);
+        await SettledAtReceiptAsync(c);
+        var inquiry = await InquireOkAsync542(s.Clerk, c.EncounterId, c.PatientId);
+        Assert.Equal("found", SettleState(inquiry));
+        await VoidRecordAsync(r, r.RecordVersionId);
+
+        var held = Hold("CancelVisitAsync");
+        var cancelling = CancelReceiptVisitAsync(r);
+        await held.EnteredAsync(cancelling);
+        await SecondRecordAsync(r); // トランザクション1の後・2の前に、同じ受付に記録を書いて確定する
+        held.Release();
+        var cancelled = await AssertStatusAsync(await cancelling, HttpStatusCode.Conflict, "encounter-has-records");
+        Assert.True((bool?)cancelled?["receiptVisitCancelled"] ?? false, "前提：レセコンの受付だけが取り消された形になっていない");
+        Assert.Equal("awaiting_billing", await EncounterStatusAsync(c.EncounterId)); // 前提：受付は残り、記録は確定済み（encounter-not-finished で先に断られない）
+
+        var calls = CallsOf(FindMethod);
+        var written = await Written542Async(s.Tenant);
+
+        // 会計済み：照会の後にレセコンの受付を取り消したので断る（SettlementOperations の 14.6 の手順4）
+        await AssertProblemAsync(await ConfirmSettlementAsync(s.Clerk, c.EncounterId, c.PatientId, InquiryIdOf(inquiry)), HttpStatusCode.Conflict, "receipt-visit-cancelled");
+        // 照会：取り消したレセコンの受付に問い合わせない（照会の手順2。部品を呼ばない）
+        await AssertProblemAsync(await InquireSettlementAsync(s.Clerk, c.EncounterId, c.PatientId), HttpStatusCode.Conflict, "receipt-visit-cancelled");
+
+        Assert.Equal(calls, CallsOf(FindMethod));
+        Assert.Equal(written, await Written542Async(s.Tenant));
+        Assert.Equal(0, await ConfirmationsAsync(s.Tenant));
+        Assert.Equal("awaiting_billing", await EncounterStatusAsync(c.EncounterId));
+    }
 }
