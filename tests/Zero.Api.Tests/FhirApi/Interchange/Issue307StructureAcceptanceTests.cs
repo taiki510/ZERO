@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.FhirApi.Interchange;
 /// 走査が何も見ずに通るのを防ぐため、対照（(e) と、Zero.Api の本体の対照）は今の main のコードで通ることを確かめてある。
 /// </summary>
 [Trait("Issue", "307")]
-[Trait("Status", "Pending")]
 [TestClass(DisableParallelization = true)] // サーバーの容器（ZeroApiFactory）をクラスで共有する（TestParallelization.cs、#380）
 public sealed class Issue307StructureAcceptanceTests(ZeroApiFactory factory) : IClassFixture<ZeroApiFactory>
 {
@@ -153,7 +152,8 @@ public sealed class Issue307StructureAcceptanceTests(ZeroApiFactory factory) : I
         Assert.Empty(offending);
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-U3")]
     public void AC_isolation_T_U3_b_only_patients_records_and_fhirapi_reference_the_interchange_read_ports()
     {
@@ -166,7 +166,8 @@ public sealed class Issue307StructureAcceptanceTests(ZeroApiFactory factory) : I
         Assert.Contains("Zero.Modules.FhirApi", users);
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-U3")]
     public void AC_isolation_T_U3_c_only_interchange_namespace_types_reference_the_interchange_read_ports_in_shape_or_body()
     {
@@ -239,7 +240,8 @@ public sealed class Issue307StructureAcceptanceTests(ZeroApiFactory factory) : I
         Assert.Contains(calls, m => m.Name == "ExportAsync" && m.DeclaringType?.Name == "TenantPortabilityCommands");
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-U3")]
     public void AC_isolation_T_U3_f_only_interchange_calls_AddFhirInterchange_and_only_interchange_and_OperatorCommands_reference_FhirExport()
     {
@@ -282,7 +284,8 @@ public sealed class Issue307StructureAcceptanceTests(ZeroApiFactory factory) : I
 
     // ---------- T-U4：サーバーの容器にこの口がない（3.1・4.1・4.4） ----------
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-U4")]
     public void AC_isolation_T_U4_server_container_does_not_register_the_interchange_read_ports()
     {

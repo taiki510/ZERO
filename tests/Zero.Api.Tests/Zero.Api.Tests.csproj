@@ -8,6 +8,9 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="xunit.v3" />
+    <!-- 製品の検証の試験（#307、docs/specs/fhir-interchange.md 7節）。検証器とパッケージの読み込みは試験の部品だけの依存（3.2）。 -->
+    <PackageReference Include="Firely.Fhir.Validation.R4" />
+    <PackageReference Include="Firely.Fhir.Packages" />
   </ItemGroup>
 
   <ItemGroup>

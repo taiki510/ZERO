@@ -279,8 +279,8 @@ internal sealed class FhirReadService
 | `AppointmentKind` | Appointment.appointmentType | `https://zero-emr.invalid/fhir/CodeSystem/appointment-kind` |
 | `Department` | serviceType | `https://zero-emr.invalid/fhir/CodeSystem/department` |
 
-- `.invalid` は仮の値で、公開しない。製品の正規URLは #307 の「正規URLを1か所の設定にまとめる」で決め、診療支援層の作業の種類のコードと名前空間（`CareSupportCodeSystems`）も同じ所に寄せる（14節）。
-- 患者番号の system は、JP Core が医療機関の患者番号に勧める OID の形（`urn:oid:1.2.392.100495.20.3.51.1` に保険医療機関コード10桁を続けたもの）にする案がある【要確認：JP Core 1.2.0 の識別子の名前空間の説明】。医療機関コードを医療機関の設定に持つ時点で #307 が決める。値が変わっても、診療支援層の構成（`PatientIdentifierSystem`）を同じ値から作れば合う（10.1）。
+- `.invalid` は仮の値で、公開しない。#307 で、正規URLを Kernel の1つの定数 `ZeroFhirCanonical.Base` にまとめ、上の値と診療支援層の作業の種類のコードと名前空間（`CareSupportCodeSystems`）を、値（パスの形）を変えずにそこから組み立てる形にした（`fhir-interchange.md` 3.3・4.2、ADR-0040）。`Base` の値そのものは #77（製品の名前と公開）の後に決める。
+- 患者番号の system は、今は上の ZERO の名前空間だけを出す。JP Core が勧める OID の形（`urn:oid:1.2.392.100495.20.3.51.1` に保険医療機関コード10桁を続けたもの）は、保険医療機関コードを医療機関の設定に持つときに2つ目の identifier として足す（`fhir-interchange.md` 3.4・11節）。値が変わっても、診療支援層の構成（`PatientIdentifierSystem`）を同じ値から作れば合う（10.1）。
 
 ### 6.5 予約の自由な文を出さないことの位置づけ
 
@@ -495,7 +495,7 @@ Appointment（受入条件4）：
 | HTTP の口、トークン、クライアントの登録と失効、HTTP の連携元の資格情報の置き場所（#326 の対策2） | M6、または診療支援層を別のプロセスに出すとき（ADR-0027 の見直す条件）。資格情報は設定ファイルに置かず、環境変数か秘密の保存先から読む（#326 のまま、本番前） |
 | 抽出の読みをまとめる（FHIR の `batch`、患者ごとの3回を1回に） | 12.2 の測定（PR #414）で、台帳約600〜750人で上限に届くと分かった。#417 で設計した（`docs/specs/fhir-read-batch.md`、ADR-0034） |
 | 同一人物の疑いの印を `Patient.link`（`seealso`）で出すか | 二重登録の患者の受診が別の番号に付き、台帳の番号の側では「受診なし」になる（多めに拾う側の誤り）。M5 の要求で、診療支援層に見せるかと一緒に |
-| 製品の正規URL、患者番号の system（JP Core の OID の形） | #307 |
+| 製品の正規URL（`ZeroFhirCanonical.Base` の値）、患者番号の system（JP Core の OID の形） | `fhir-interchange.md` 11節（正規URLの値は #77 の後、OID の形は保険医療機関コードを持つとき） |
 | Practitioner、JP Core のサーバーの宣言のほかのリソース | #307・M6 で使う部品ができたとき |
 
 ## 14. 申し送り

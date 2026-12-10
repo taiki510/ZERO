@@ -26,6 +26,11 @@
     <ProjectReference Include="..\Zero.Modules.Reception\Zero.Modules.Reception.csproj" />
   </ItemGroup>
 
+  <!-- 独自の定義（拡張とコード体系の2つ。docs/specs/fhir-interchange.md 4.3）。URL は {canonicalBase} で書き、OwnDefinitions が置き換える。 -->
+  <ItemGroup>
+    <EmbeddedResource Include="Interchange\Definitions\*.json" LogicalName="Zero.Modules.FhirApi.Interchange.Definitions.%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Zero.Api.Tests" />
   </ItemGroup>

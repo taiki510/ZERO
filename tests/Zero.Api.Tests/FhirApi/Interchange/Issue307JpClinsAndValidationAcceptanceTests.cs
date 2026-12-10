@@ -16,16 +16,19 @@ namespace Zero.Api.Tests.FhirApi.Interchange;
 /// V3 <c>CanResolve(string canonicalUrl, bool loadOwnDefinitions = true, bool loadTerminology = true)</c> が、解決器で引けるかを返す。
 /// V4 T-V2 の対照のリソース（大きな値セットに束縛された符号に存在しない値）は、設計メモの例（JP Core の病名の値セットの Condition.code）に沿って
 ///    MEDIS の病名交換コードの OID を使った。束縛の強さが合わず対照にならなければ、実装の PR で国内の大きな値セットの別の要素に替えてよい（対照の形は変えない）。
+///    【1つ目の実装の PR で替えた】JP_Condition の Condition.code は束縛が example で、OID の系の存在しない符号は上限を上げても誤りにならなかった（対照にならない）。
+///    JP_Condition_Diagnosis の code.coding:medisExchange（束縛 required、値セット master-disease-exCode。用語集のコード体系 master-disease-exCode は 27,209件で 500 を超える）に替えた。
+///    確かめる中身（上限 200,000 で誤り・上限 500 で誤りにならない）は変えていない。
 /// </summary>
 [Trait("Issue", "307")]
-[Trait("Status", "Pending")]
 public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307InterchangeTestBase
 {
     private const string JpPatientEcsProfile = "http://jpfhir.jp/fhir/eCS/StructureDefinition/JP_Patient_eCS";
 
     // ---------- T-L1・T-L2：JP-CLINS 向けの患者（範囲と形の5） ----------
 
-    [Theory]
+    [Theory(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-L1")]
     [InlineData("架空　太郎　次郎", "カクウ　タロウ　ジロウ", "架空　太郎", "次郎", "カクウ　タロウ", "ジロウ",
         "架空 太郎 次郎", "架空 太郎", "次郎", "カクウ タロウ ジロウ", "カクウ タロウ", "ジロウ")]
@@ -59,7 +62,8 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
         Assert.DoesNotContain(InterchangeReflection.ChangeKindSystem, json, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-L2")]
     public async Task AC5_T_L2_patient_without_name_parts_is_not_written_for_jp_clins_and_reports_name_parts_missing()
     {
@@ -72,7 +76,8 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
     /// <summary>
     /// 識別情報を訂正した患者では、JP-CLINS 向けは今の版（訂正後の氏名）だけを出す（5.5。最も古い版を取る誤りは HZ-312 と同じ形。臨床安全レビューの推奨 R4）。
     /// </summary>
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-L1")]
     public async Task AC5_T_L1_jp_clins_patient_of_a_corrected_patient_uses_only_the_current_version()
     {
@@ -152,7 +157,8 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
 
     // ---------- T-P4：書き出した Bundle が誤り0件・警告0件 ----------
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-P4")]
     public async Task AC_validation_T_P4_every_exported_bundle_has_no_errors_and_no_unlisted_warnings()
     {
@@ -167,7 +173,8 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
 
     // ---------- T-D2：公開できる形の定義 ----------
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-D2")]
     public async Task AC2_T_D2_definitions_are_written_with_substituted_urls_and_validate_cleanly()
     {
@@ -196,7 +203,8 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
 
     // ---------- T-V1〜T-V4：E1 2.5 の対照（検証の試験の1） ----------
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-V1")]
     public async Task AC_validation_T_V1_own_extension_definition_is_loaded_and_catches_errors_that_jp_core_alone_misses()
     {
@@ -239,9 +247,9 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
         var condition = new JsonObject
         {
             ["resourceType"] = "Condition",
-            ["meta"] = new JsonObject { ["profile"] = new JsonArray("http://jpfhir.jp/fhir/core/StructureDefinition/JP_Condition") },
+            ["meta"] = new JsonObject { ["profile"] = new JsonArray("http://jpfhir.jp/fhir/core/StructureDefinition/JP_Condition_Diagnosis") },
             ["clinicalStatus"] = new JsonObject { ["coding"] = new JsonArray(new JsonObject { ["system"] = "http://terminology.hl7.org/CodeSystem/condition-clinical", ["code"] = "active" }) },
-            ["code"] = new JsonObject { ["coding"] = new JsonArray(new JsonObject { ["system"] = "urn:oid:1.2.392.200119.4.101.6", ["code"] = "ZZZZ9999" }) },
+            ["code"] = new JsonObject { ["coding"] = new JsonArray(new JsonObject { ["system"] = "http://medis.or.jp/CodeSystem/master-disease-exCode", ["code"] = "ZZZZ9999" }) },
             ["subject"] = new JsonObject { ["reference"] = "Patient/00000000-0000-4000-8000-000000000001" },
         };
         var product = Validate(Json(condition));
@@ -250,7 +258,8 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
         Assert.True(defaultLimit.Errors.Count == 0, $"対照（上限 500）でも誤りになる＝この試験は上限を確かめていない：{defaultLimit}");
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-V3")]
     public async Task AC_validation_T_V3_terminology_is_loaded_so_content_type_outside_the_list_is_an_error()
     {
@@ -265,7 +274,8 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
         Assert.True(withoutTerminology.Errors.Count == 0, $"対照（用語集なし）でも誤りになる＝この試験は用語集の読み込みを確かめていない：{withoutTerminology}");
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Trait("Status", "Pending")]
     [Trait("Req", "T-V4")]
     public async Task AC_validation_T_V4_content_type_json_passes_the_validator_but_is_rejected_by_the_reader()
     {

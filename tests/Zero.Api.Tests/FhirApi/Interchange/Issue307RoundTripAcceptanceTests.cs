@@ -15,7 +15,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
 {
     // ---------- T-C1：往復（検証の試験の2） ----------
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-C1")]
     public async Task AC_roundtrip_T_C1_every_matching_item_round_trips_for_every_patient()
     {
@@ -25,7 +25,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
             await AssertRoundTripMatchesDatabaseAsync(folder, p);
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-C1")]
     public async Task AC_roundtrip_T_C1_items_not_exported_appear_nowhere_in_the_export()
     {
@@ -54,7 +54,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
             Assert.DoesNotContain(key, texts);
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-C1")]
     public async Task AC_roundtrip_T_C1_two_exports_of_the_same_database_have_identical_ids_and_entry_order()
     {
@@ -294,7 +294,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
 
     // ---------- T-D1・T-D3：独自の拡張・コード体系（範囲と形の2） ----------
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-D1")]
     public async Task AC2_T_D1_only_the_two_own_definitions_and_existing_namespaces_appear_under_the_canonical_base()
     {
@@ -338,7 +338,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         }
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-D3")]
     public async Task AC2_T_D3_reader_rejects_unknown_own_extensions_and_code_systems_instead_of_dropping_them()
     {
@@ -374,7 +374,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
     /// 取消した記録の本文がどこにも出ないことを確かめる。落ちたら種と操作の列（種類と順番だけ。値は出さない）を失敗の文に出す。
     /// 検証器（誤り0件）は T-P4 が同じ場面の書き出しで確かめる（ここでは操作ごとに検証器を回さない：パッケージの読み込みが重いため。PR 本文に書いた）。
     /// </summary>
-    [Theory]
+    [Theory(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-S1")]
     [InlineData(307)]
     [InlineData(20261210)]

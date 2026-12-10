@@ -25,7 +25,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-R1：確定した版ごとの DocumentReference（範囲と形の4） ----------
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-R1")]
     public async Task AC4_T_R1_each_finalized_version_becomes_a_jp_document_reference_with_all_recorded_items()
     {
@@ -106,7 +106,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-R2：訂正の版 ----------
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-R2")]
     public async Task AC4_T_R2_corrections_are_amended_replacing_the_previous_version_with_reason_in_provenance()
     {
@@ -143,7 +143,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-R3：contentType（範囲と形の6） ----------
 
-    [Theory]
+    [Theory(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-R3")]
     [InlineData("text/plain;charset=utf-8")]
     [InlineData("json")]
@@ -164,7 +164,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
         AssertRejected(Tamper(raw, b => FirstDoc(b, s.R1)["content"]![2]!["attachment"]!["contentType"] = other), "contentType");
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-R3")]
     public async Task AC6_T_R3_reader_rejects_attachments_out_of_order_or_not_four()
     {
@@ -183,7 +183,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-R4：取消した記録（3.5 の甲2、HZ-311） ----------
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-R4")]
     public async Task AC4_T_R4_voided_records_are_entered_in_error_on_all_versions_without_any_body_and_with_voiding_provenance()
     {
@@ -264,7 +264,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
         }
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-R4")]
     public async Task AC4_T_R4_reader_rejects_entered_in_error_without_voiding_and_body_on_voided_record()
     {
@@ -289,7 +289,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-R5：下書き・別の患者の記録 ----------
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-R5")]
     public async Task AC4_T_R5_draft_only_records_are_not_exported_and_records_stay_in_their_own_patients_bundle()
     {
@@ -316,7 +316,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
     /// R1 の DocumentReference は確定した版の数（DB の record_version）だけで、最新の確定した版3 が current のまま（臨床安全レビューの必須 S1）。
     /// 変換が record_draft も読むと、医師がまだ確定していない内容が、受け手にその患者の最新の記録として渡る。
     /// </summary>
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-R5")]
     public async Task AC4_T_R5_unfinalized_correction_draft_of_a_finalized_record_is_not_exported_and_the_last_finalized_version_stays_current()
     {
@@ -348,7 +348,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
     /// P1 に書いて取消した R2 を、P2 の受付に R7 として書き直した。P2 の Bundle に R2 の ID が現れず、R7 の DocumentReference と Provenance に P1 の ID が現れない
     /// （P2 の Bundle には P1–P2 の印の相手として P1 の ID が正しく出るので、Bundle 全体ではなく R7 の資源で見る）。
     /// </summary>
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-R5")]
     public async Task AC4_T_R5_rewrite_link_to_the_voided_record_of_another_patient_is_not_exported()
     {
@@ -377,7 +377,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
         Assert.Null(doc["relatesTo"]); // 書き直しの元を relatesTo で指さない
     }
 
-    [Fact]
+    [Fact(Skip = Issue307Pending.SecondPullRequest)]
     [Trait("Req", "T-R5")]
     public async Task AC4_T_R5_reader_rejects_a_document_reference_whose_subject_is_another_patient()
     {
