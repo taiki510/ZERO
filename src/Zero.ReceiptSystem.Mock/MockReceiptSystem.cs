@@ -35,6 +35,12 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
     /// <summary>どの医療機関でも、ある日に初めて触れられたときに置く受付（開発の環境の組み立てだけが入れる。既定は空。billing-link-m3.md 6.6）。</summary>
     private volatile IReadOnlyList<MockPlacedVisit> _placedForEveryTenant = [];
 
+    /// <summary>
+    /// どの医療機関でも、患者の台帳に置く患者（開発の環境の組み立てだけが入れる。既定は空。billing-link-m3.md 14.7）。
+    /// その医療機関の台帳に同じ患者番号がなければ、照会のときに置く（試験の RegisterPatient で置いた値を上書きしない）。
+    /// </summary>
+    private volatile IReadOnlyList<MockRegisteredPatient> _patientsForEveryTenant = [];
+
     private int _arranged;
 
     /// <summary>開発の環境だけ：照会のときに、伝票のない受付の会計を確定させる（<see cref="MockReceiptSystemControl.SettleOnInquiryForEveryTenant"/>。billing-link-m3.md 14.7）。</summary>
@@ -171,6 +177,7 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
         var number = query.Patient.Value ?? throw new ArgumentException("患者番号が検証を経ていません。", nameof(query));
         var memory = For(query.Tenant);
         memory.Place(query.ServiceDate, _placedForEveryTenant);
+        memory.RegisterIfAbsent(_patientsForEveryTenant);
         if (_settleOnInquiry)
         {
             memory.SettleSingleUnsettledVisit(number, query.ServiceDate);
@@ -201,6 +208,8 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
     internal void PlaceForEveryTenant(IReadOnlyList<MockPlacedVisit> visits) => _placedForEveryTenant = visits;
 
     internal void SettleOnInquiryForEveryTenant() => _settleOnInquiry = true;
+
+    internal void RegisterPatientsForEveryTenant(IReadOnlyList<MockRegisteredPatient> patients) => _patientsForEveryTenant = patients;
 
     internal void Know(TenantId tenant, KnownCodes codes) => For(tenant).Know(codes);
 
@@ -541,6 +550,23 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
             }
         }
 
+        /// <summary>患者の台帳に、まだない患者番号の識別情報だけを置く（どの医療機関でも置く患者。既にある値は変えない）。</summary>
+        public void RegisterIfAbsent(IReadOnlyList<MockRegisteredPatient> patients)
+        {
+            if (patients.Count == 0)
+            {
+                return;
+            }
+
+            lock (_gate)
+            {
+                foreach (var patient in patients)
+                {
+                    _patients.TryAdd(patient.Patient.Value ?? throw new InvalidOperationException("患者番号が検証を経ていません。"), patient.Identity);
+                }
+            }
+        }
+
         /// <summary>患者の台帳に識別情報を置く（同じ患者番号があれば置き換える。レセコンの患者登録を模す）。</summary>
         public void RegisterPatient(string number, ReceiptPatientIdentity identity)
         {
@@ -712,4 +738,10 @@ public sealed record ReceivedVisit(
         builder.Append("Encounter = ").Append(Encounter); // 受付のIDだけ（患者番号・診療日・受付時刻・診療科・医師コード・相手の識別子は出さない）
         return true;
     }
+}
+
+/// <summary>開発の環境で、どの医療機関でもレセコンの患者の台帳に置く患者（<see cref="MockReceiptSystemControl.RegisterPatientsForEveryTenant"/>）。架空の値だけ。</summary>
+public sealed record MockRegisteredPatient(ExternalPatientNumber Patient, ReceiptPatientIdentity Identity)
+{
+    public override string ToString() => "MockRegisteredPatient(***)";
 }
