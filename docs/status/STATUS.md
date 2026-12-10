@@ -1,4 +1,4 @@
-最終更新：2026-12-10 1040周（#575 clinical-safety 承認・#579 clinical-safety 承認。architect #581 と security #575 を起動。CIキュー待ち多数）
+最終更新：2026-12-10 1041周（#575 code が要修正→architect を直しに起動、本番前 #582 を作成。ほかはCI・レビュー待ち）
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -25,7 +25,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 - #549：PR #579。clinical-safety 承認（091a458）。CI待ち。通ったら取り込み可（文書のPR）。#550 に範囲追加のコメントあり、着手時に本文へ移す。PDFの文字取り出し道具（poppler-utils）の仮想マシンへの導入を検討（【要確認】を外すため）
 - #531（M3-02、A）：PR #580 は architect が直しをプッシュ済み（ef489af）。CI待ち。通ったら clinical-safety を再起動
 - #556：PR #581（ux の設計メモ）。architect が確かめ中
-- #575：architect・clinical-safety 承認（b4c3ecd）。code・security をレビュー中。clinical の推奨（HZ-306 の言い方、HZ-308 の書き方）は取り込み後に #554 へ申し送る
+- #575：architect・clinical-safety 承認、code が要修正（16.5 の版の比べ方）。architect が直し中（起動済み）。security は b4c3ecd をレビュー中。直し後に code を再起動。本番前は #582。clinical の推奨（HZ-306 の言い方、HZ-308 の書き方）は取り込み後に #554 へ申し送る
 - 作業コピーの残りは `git worktree list` 参照
 
 ## 次にやること
