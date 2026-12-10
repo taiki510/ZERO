@@ -12,7 +12,7 @@ namespace Zero.Api.Tests.Records;
 /// 設計は docs/specs/preinterview.md、ADR-0043。名前の PI-xx は設計メモ 11.1 の番号。実装と同じPRで開発担当が書いた（先行する受入テストのPRはない）。
 /// 出てくる患者・職員・値はすべて架空。
 /// </summary>
-public sealed class Issue531PreinterviewTests : RecordsTestBase
+public sealed partial class Issue531PreinterviewTests : RecordsTestBase
 {
     private const string Items = "/api/measurement-items";
     private const string Admin = "/api/admin/measurement-items";

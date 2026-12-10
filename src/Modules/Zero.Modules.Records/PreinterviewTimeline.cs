@@ -39,8 +39,16 @@ internal sealed class PreinterviewTimelineSource(PreinterviewStore store, IStaff
         var patient = query.Patient;
         var since = query.From?.ToUniversalTime();
         var before = query.Before?.ToUniversalTime();
+        // 管理栄養士（身長・体重だけ）の絞り込みは、上限で切る前に SQL で当てる（身長・体重のない予診が上限の枠を占めて、古い身長・体重が
+        // 黙って落ちないように。PR #593 のレビューの推奨。lessons「守られた行が上限つきの処理の枠を占めて黙って止まらないか」）。
+        var heightWeightOnly = scope != PreinterviewReadScope.Full;
+        string[] heightWeight = ["body_height", "body_weight"];
         var current = await (from v in db.PreinterviewVersions.AsNoTracking()
                              where v.PatientId == patient
+                                   && (!heightWeightOnly || (from m in db.PreinterviewMeasurements
+                                                             join i in db.MeasurementItems on m.ItemId equals i.Id
+                                                             where m.VersionId == v.Id && i.StandardKind != null && heightWeight.Contains(i.StandardKind)
+                                                             select m.Id).Any())
                                    && !db.PreinterviewVersions.Any(n => n.PreinterviewId == v.PreinterviewId && n.VersionNumber > v.VersionNumber)
                                    && (query.IncludeVoided || !db.PreinterviewVoidings.Any(x => x.PreinterviewId == v.PreinterviewId))
                                    && (query.Profession == null || v.RecordedProfession == query.Profession)
@@ -55,7 +63,7 @@ internal sealed class PreinterviewTimelineSource(PreinterviewStore store, IStaff
         object Name(StaffId id) => new { staffId = id.Value, displayName = names.TryGetValue(id, out var n) ? n : null };
 
         return [.. current
-            .Where(v => scope == PreinterviewReadScope.Full || measurements[v.Id].Any(m => MeasurementCodes.IsHeightOrWeight(m.Item.StandardKind)))
+            .Where(v => !heightWeightOnly || measurements[v.Id].Any(m => MeasurementCodes.IsHeightOrWeight(m.Item.StandardKind))) // SQL と同じ条件（念のため）
             .Select(v =>
             {
                 var row = RecordsEndpoints.PreinterviewVersionJson(v, measurements[v.Id], scope, Name);
