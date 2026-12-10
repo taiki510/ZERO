@@ -30,7 +30,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// <item>ファイルは orders/disease.ndjson・disease_content.ndjson・disease_content_modifier.ndjson・disease_version.ndjson。項目名は列名の lowerCamelCase。
 ///    版の ID は出典と版の文字で書く（16.4）。マスタの版は orders/master_reference.ndjson の kind = 'disease' の行（版7から）。形の版は8（16.6）。</item>
 /// <item>拒んだときの出力は、Issue447 の Q1 と同じ形（「ファイル の 行目 の項目 … が規則 … に反しています」）。</item>
-/// <item>16.5 の符号のそれぞれに、それで拒まれる細工を1つ以上置く（d1〜d25・p1〜p3。15.9 の4の決まり）。同じ行が2つの規則に当たる細工は、16.5 の確かめる順で先の符号で照らす。</item>
+/// <item>16.5 の符号のそれぞれに、それで拒まれる細工を1つ以上置く（d1〜d26・p1〜p3。15.9 の4の決まり）。同じ行が2つの規則に当たる細工は、16.5 の確かめる順で先の符号で照らす。</item>
 /// </list>
 /// 受入条件の「病名・病名の版が別の患者・別の受付に結び付かない」を確かめる試験は、(1) 患者・受付の組の細工、(2) 版の受付の細工、(3) 版の連なりの細工、(4) 別の医療機関の ID の細工、
 /// (5) 乱数で操作の順番を入れ替えた往復、(6) Orders の口 IPortableDiseaseCheck を直接呼ぶ、の6つの形で置く。会計連携の明細・「直した」の記録が病名の版を指す参照の取り込みの確かめは
@@ -82,17 +82,18 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         public string P3 => S.PatientIds[2];
     }
 
-    private async Task LoadDiseaseMasterAsync(TestTenant tenant, TestDatabase? db = null)
+    private async Task LoadDiseaseMasterAsync(TestTenant tenant, TestDatabase? db = null, string version = DiseaseMasterVersion)
     {
         db ??= Root.Database;
-        using var stream = typeof(Zero.Modules.Orders.OrdersModule).Assembly.GetManifestResourceStream(DiseaseMasterResource)
-            ?? throw new Xunit.Sdk.XunitException("埋め込みの病名のマスタがない（#466 で入っているはず）");
+        var resource = $"Zero.Modules.Orders.Masters.zero-fictional-disease-master-{version}.json";
+        using var stream = typeof(Zero.Modules.Orders.OrdersModule).Assembly.GetManifestResourceStream(resource)
+            ?? throw new Xunit.Sdk.XunitException($"埋め込みの病名のマスタ {version} がない（2026.12.1 は #466、2026.12.2 は #554 の実装の PR で入る）");
         using var reader = new StreamReader(stream);
         await Zero.Modules.Orders.OrdersModule.LoadMasterAsync(db.OwnerConnectionString, new TenantId(tenant.Id), await reader.ReadToEndAsync(Ct), Ct);
     }
 
-    private static async Task<Guid> DiseaseReleaseOfAsync(TestDatabase db, Guid tenantId) =>
-        Guid.Parse((await TextsAsync(db, "SELECT id::text FROM orders.master_release WHERE tenant_id = @t AND kind = 'disease' AND version = @v", ("t", tenantId), ("v", DiseaseMasterVersion))).Single());
+    private static async Task<Guid> DiseaseReleaseOfAsync(TestDatabase db, Guid tenantId, string version = DiseaseMasterVersion) =>
+        Guid.Parse((await TextsAsync(db, "SELECT id::text FROM orders.master_release WHERE tenant_id = @t AND kind = 'disease' AND version = @v", ("t", tenantId), ("v", version))).Single());
 
     private static JsonObject Coded(Guid release, string code) => new() { ["coded"] = true, ["releaseId"] = release.ToString(), ["code"] = code };
 
@@ -473,6 +474,7 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
     [InlineData("d24_disease_without_versions", "orders.disease_chain_broken")]
     [InlineData("d25_uncoded_name_with_a_control_character", "value.invalid")]
     [InlineData("d25_coded_content_without_master_version", "value.invalid")]
+    [InlineData("d26_content_created_before_the_disease", "orders.time_out_of_order")]
     [InlineData("p1_pair_of_another_tenant", "reference.missing")]
     [InlineData("p2_finalized_by_staff_of_another_tenant", "reference.missing")]
     [InlineData("p3_supersedes_a_version_of_another_tenant", "reference.missing")]
@@ -644,6 +646,14 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
                 // D4 の中身（コード化）の病名の版の文字だけを null にした（出典・符号は残す。「全部 null か全部ある」に反する。16.4）
                 return (ContentFile, Edit(f, ContentFile, r => (string?)r["id"] == ContentOf(x.V4a), r => r["diseaseMasterVersion"] = null), "diseaseMasterVersion");
 
+            case "d26_content_created_before_the_disease":
+                {
+                    // D4 の中身の作成の時刻を、病名を付けた時刻の1マイクロ秒前（DB の時刻の精度）にした（版の確定の時刻より前なので、版の時刻の規則には当たらない）
+                    const string format = "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'";
+                    var created = DateTime.ParseExact((string)RowsOf(f, DiseaseFile).Single(r => (string?)r["id"] == x.D4)["createdAt"]!, format, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
+                    return (ContentFile, Edit(f, ContentFile, r => (string?)r["id"] == ContentOf(x.V4a), r => r["createdAt"] = created.AddTicks(-10).ToString(format, CultureInfo.InvariantCulture)), "createdAt");
+                }
+
             case "p1_pair_of_another_tenant":
                 {
                     // D4 と子の行の (受付, 患者) を、C の受付・患者にした。C の ID は C を作った後に読んだ値
@@ -671,6 +681,74 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
             default:
                 throw new InvalidOperationException(tamper);
         }
+    }
+
+    // ======================= 3b. マスタの版だけが違う訂正（16.5 の (B) の変わり方。16.9 の2） =======================
+
+    /// <summary>
+    /// 2026.12.1 で付けた病名・修飾語を、2026.12.2（実装の PR で埋め込みに足す架空のマスタ。符号と名前は 2026.12.1 と同じ）で選び直す訂正の場面。
+    /// 元の API で作った場面と、書き出したフォルダと、版2の行・中身の行を返す。
+    /// </summary>
+    private async Task<(Scenario S, string Folder, string DiseaseId, string V1, string V2)> SeedReselectScenarioAsync()
+    {
+        var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var doc = s.Setup.Physician;
+        var p1 = s.PatientIds[0];
+        await LoadDiseaseMasterAsync(s.Tenant);
+        var r1 = await DiseaseReleaseOfAsync(Root.Database, s.Tenant.Id);
+        var e1 = await NewEncounterAsync(s.Setup, p1, s);
+        var (d, v1) = await AddAsync(doc, e1, p1, DiseaseBody(Coded(r1, T2dm), [Mod(r1, ModAcute)], primary: true));
+        await LoadDiseaseMasterAsync(s.Tenant, version: "2026.12.2");
+        var r2 = await DiseaseReleaseOfAsync(Root.Database, s.Tenant.Id, "2026.12.2");
+        var e2 = await NewEncounterAsync(s.Setup, p1, s);
+        var v2 = await ChangeAsync(doc, d, p1, e2, v1, "corrected", DiseaseBody(Coded(r2, T2dm), [Mod(r2, ModAcute)], primary: true), "マスタの新しい版で選び直す（試験）");
+        return (s, await ExportOkAsync(s.Tenant), d, v1, v2);
+    }
+
+    [Fact]
+    [Trait("Req", "#554-3")]
+    [Trait("Hazard", "HZ-309")]
+    public async Task Disease_Import_AcceptsCorrectionThatOnlyReselectsTheSameEntryFromTheCurrentRelease()
+    {
+        // 中身の違いがマスタの版だけの訂正（corrected）は、正しい版として取り込める。版2の中身の (出典, 版, 符号) が元と同じ（2026.12.2）
+        var (s, folder, _, _, v2) = await SeedReselectScenarioAsync();
+        var original = await DiseaseSnapshotAsync(Root.Database, s.Tenant.Id);
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+        AssertDiseaseSnapshotsEqual(original, await DiseaseSnapshotAsync(target.Database, s.Tenant.Id), "取り込み先");
+
+        var content = RowsOf(folder, ContentFile).Single(r => (string?)r["id"] == (string)RowsOf(folder, VersionFile).Single(v => (string?)v["id"] == v2)["contentId"]!);
+        Assert.Equal("2026.12.2", (string?)content["diseaseMasterVersion"]);
+        Assert.Equal(T2dm, (string?)content["diseaseCode"]);
+        Assert.Equal(["2026.12.2"], (await TextsAsync(target.Database, """
+            SELECT r.version FROM orders.disease_version v
+              JOIN orders.disease_content c ON c.tenant_id = v.tenant_id AND c.id = v.content_id
+              JOIN orders.master_release r ON r.tenant_id = c.tenant_id AND r.id = c.disease_release_id
+             WHERE v.id = @v
+            """, ("v", Guid.Parse(v2)))));
+    }
+
+    [Fact]
+    [Trait("Req", "#554-3")]
+    [Trait("Hazard", "HZ-308")]
+    public async Task Disease_Import_RejectsAnUpdatedVersionThatAlsoChangesTheMasterRelease()
+    {
+        // 同じ形で changeKind を updated にした細工：updated は版まで同じことを求める（アプリも同じ。16.9 の2）
+        var (s, folder, _, _, v2) = await SeedReselectScenarioAsync();
+        var tampered = Clone(folder);
+        var line = Edit(tampered, VersionFile, r => (string?)r["id"] == v2, r =>
+        {
+            r["changeKind"] = "updated";
+            r["correctionReason"] = null;
+        });
+        var target = await NewTargetAsync();
+        var (exit, output) = await ImportAsync(target, tampered);
+
+        Assert.True(exit != 0, "拒まれなかった");
+        Assert.True(output.Contains("規則 orders.disease_change_kind_mismatch ", StringComparison.Ordinal), $"規則 orders.disease_change_kind_mismatch で拒まれなかった（出力：{output}）");
+        Assert.True(output.Contains($"{VersionFile} の {line} 行目", StringComparison.Ordinal) && output.Contains("項目 changeKind ", StringComparison.Ordinal), $"ファイル・行・項目が出ない（出力：{output}）");
+        Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal);
+        await AssertNothingWrittenAsync(target, s.Tenant, tenantCreated: true);
     }
 
     // ======================= 4. 医療機関の分離（8節の1〜4に足す） =======================
