@@ -1,0 +1,607 @@
+# 保険の情報の記録（構造・データ・API）
+
+- チケット：#90（T-18）。リスクA
+- 書いた人：設計担当（architect）。画面と操作の流れは画面設計担当（ux-designer）が 13節に足す
+- 関連する要求：REQ-207（1・3・4・5。2 は M3-01）、REQ-208 の5（保険の訂正の確かめ待ち）、REQ-701（保険の記録の行）、REQ-703、REQ-704、NFR-014、NFR-015 の1、NFR-027 の3。関わるもの：REQ-103 の3・REQ-104 の1・2（M3-01 #530）、REQ-501 の5（会計連携）、REQ-511 の2（処方箋。M3-12）
+- 関連するADR：ADR-0002、ADR-0003、ADR-0006、ADR-0012、ADR-0013、ADR-0015、ADR-0016、ADR-0022（版の形）、ADR-0028（書き出し）、ADR-0032（件の同一性と件の版）
+- 関連する設計メモ：`patients.md`（版の形、確かめ待ち 4.5・5.7節）、`patient-background.md`（件の同一性と版の表、患者の照らし 5.1節）、`m2-modules.md`（Patients の境界。9節の未決「保険を会計連携に移すか」にここで答える）、`visit-flow.md` 10.2節（保険の対応の置き場所の見込み）、`billing-link.md`・`billing-link-m3.md`（患者の対応の形、11節の未決2）、`tenant-export.md`、`docs/requirements/m3-m5-remaining-scope.md`（5節・M3-01）
+- 出てくる患者・保険者番号・記号・番号は、すべて架空である（8.4節の決まりで作った値）。
+
+用語：
+
+- **保険**：この設計メモでは、医療保険（健康保険・国民健康保険・後期高齢者医療など。以下「主保険」）と公費負担医療（以下「公費」）の両方を指す。1件の保険は、資格確認書・保険証・受給者証の1枚に当たる。
+- **保険の組合せ**：主保険と公費の組（例：主保険＋公費1つ）。組合せと負担の計算はレセコン（ORCA）が作る（REQ-207 の要求文、ADR-0006）。ORCA は組ごとに番号（保険組合せ番号 `Insurance_Combination_Number`）を振る（`docs/research/orca-weborca-api.md` 2.8節）。
+- **件**：1件の保険の同一性（変えない）。**版**：件の内容を変えるたびに足す行（前の版は書き換えない）。
+
+## 1. 目的と利用場面
+
+| 誰が | いつ | 何をする | 要求 |
+| --- | --- | --- | --- |
+| 医事職員（受付の窓口。患者が目の前にいる） | 初めての患者、保険が変わった患者（就職・退職・転居、公費の受給者証が出た） | 保険・公費を1件ずつ記録する。有効期間（開始日・終了日）を入れる | REQ-207 の1 |
+| 医事職員 | 窓口で資格確認書・受給者証を見た、電子資格確認をした | その保険を確かめた日と方法を記録する | REQ-207 の3 |
+| 医事職員 | 記号・番号の打ち間違いに気づいた、資格を失った（終了日が分かった） | 件を直す。前の内容は版として残る | REQ-207 の5 |
+| 医事職員 | 別の患者に保険を記録してしまった、同じ保険を二重に入れた | 件を取り消す（理由が要る）。跡は残る | REQ-207 の5 |
+| 医事職員 | 保険を直した・取り消した後 | レセコンの保険と食い違いがないかを確かめ、確かめ終えたことを記録する（基本情報の訂正と同じ一覧） | REQ-208 の5 |
+| 医師・看護師 | 患者の保険の種類を知りたい（公費の有無など） | 見るだけ（REQ-701：閲） | REQ-701 |
+| 他のモジュール（M3-01 の受付、M3-12 の処方箋、会計連携） | 受付で使う保険の候補を出す、処方箋に保険を載せる、レセコンの組合せ番号と対応づける | 公開の読みの口で、患者を指定して保険を読む | REQ-103 の3、REQ-511 の2、REQ-207 の4 |
+
+この設計は「保険を記録する」までで、受付で使う保険を選ぶこと・期間外の表示（REQ-207 の2）・受付ごとの資格確認の結果（REQ-104）は M3-01（#530）が作る（チケット #90 の受入条件の3つ目）。
+
+## 2. 受入条件と、この設計で満たす場所
+
+| 受入条件 | この設計での扱い | 節 |
+| --- | --- | --- |
+| REQ-207 の1 | 件の表 `patients.insurance`（患者に複数）と、版の表に有効期間の開始日・終了日（どちらも任意、開始 ≦ 終了を CHECK） | 4.1・4.2 |
+| REQ-207 の2 | このチケットでは作らない。判定の材料（有効期間）と、日付で期間の内外を決める一つの関数 `InsuranceValidity.On` を公開の型に置き、M3-01 がそれを使う（判定を受付の側で別に書かない） | 7.1 |
+| REQ-207 の3 | 確かめの記録の表 `patients.insurance_verification`（追記だけ。確かめた日・方法・記録した職員）。最後に確かめた日と方法は、その件の最も新しい行 | 4.3 |
+| REQ-207 の4 | Patients は組合せ番号の列を持たない（ZERO が番号を作る経路がない）。レセコンの番号との対応は会計連携のモジュール（BillingLink）の表に持つ（3.4節）。表と口の形は 9節に書き、実装は別のチケット（INS-2。11節）に分けることを PM に勧める | 3.4・9・11 |
+| REQ-207 の5 | 件の版を追記だけで持ち（#87・#89 と同じ形）、取り消しも版として残す。実行用の DB 利用者に UPDATE・DELETE を与えない | 3.2・4.2 |
+| REQ-208 の5（保険） | 「直した」「取り消した」版は、確かめ終わりの表 `patients.insurance_review_acknowledgement` に行ができるまで、`patients.md` 5.7節の確かめ待ちの一覧に `kind: insurance` で出る | 4.4・5.6 |
+| 公開の読みの口（M3-01 が使う） | `IPatientInsuranceDirectory`。どのメソッドも `PatientId` と組で受け、別の患者の保険は「ない」として返す | 7.1 |
+| REQ-703・NFR-015 の1 | 4つの表とも `tenant_id` と行単位のセキュリティ。分離の試験に事例を足す | 4・10.4 |
+| 書き出し・取り込み | 4つの表を範囲に足す（形の版を1つ上げる） | 8 |
+| 危険事象 | HZ-013（別の患者に保険を記録する）、HZ-014（保険の訂正がレセコンに伝わらない）を足し、受付で別の患者の保険を選ぶ危険（M3-01）を HZ-1xx に足す | 6.2 |
+| 患者の照合 | 書き込みの本文の `patientId` をパスの患者と照らし、違えば 409 `patient-mismatch` で何も書かない。件・版の ID がパスの患者のものでなければ 404 | 5.1 |
+| NFR-014 の2 | 件は `InsuranceId`、版は `InsuranceVersionId` の専用の型。保険者番号・公費負担者番号なども専用の型（4.5節）。素の `string`・`Guid` で受け渡さない | 4.5・7.1 |
+
+## 3. 比べた案と選んだもの
+
+### 3.1 置き場所（`m2-modules.md` 9節の未決への答え）
+
+- A. Patients（`m2-modules.md` 2節の今の割り当て） ← 選ぶ
+- B. 会計連携（BillingLink）に移す
+- C. 新しいモジュール（Insurance）
+
+A を選ぶ。保険の内容は患者に属し（NFR-014 の1）、同じモジュールの中なら患者の実在と「件と版が同じ患者」を外部キーで縛れる。B にすると、受付（M3-01）と処方箋（M3-12）が保険を読むために会計連携に依存し、レセコンを使わない医療機関（ADR-0006：レセコンは連携先）でも会計連携のモジュールが保険の正本を持つことになる。C は表が4つで、依存の向き（受付・会計連携 → Patients）が変わらないので、分ける益がない。
+
+ただし、レセコンの識別子（組合せ番号）は Patients に置かず、会計連携が持つ（3.4節）。ADR-0022 の「ORCA の番号の対応は会計連携のモジュールが対応表で持つ」、`visit-flow.md` 10.2節と同じ線で分ける。
+
+### 3.2 前の内容の持ち方（#87 の版の形に合わせるか）
+
+- A. 件の行を UPDATE し、前の値を履歴の表に写す
+- B. 件の同一性の表（変えない）と、件の版の表（追記だけ）。#89 のアレルギーと同じ形 ← 選ぶ
+- C. 患者ごとに保険の「束」を1つの版として持つ（基本情報の版と同じく、全部の保険を1行の版にまとめる）
+
+B を選ぶ。#87 の版の形（ADR-0022 の決定2）と #89 の件の版（ADR-0032 の決定2・3）と同じで、新しい ADR は要らない。
+
+- A は ADR-0022 の根拠（履歴の書き忘れで前の値が消える、UPDATE の権限で消せる）がそのまま当たる。
+- C は、1件の保険を直すたびに他の保険も含めた版ができ、二人の職員が別々の保険を同時に直すと片方が版の衝突で拒まれる。保険は件ごとに独立して変わる（主保険は変えずに公費だけ足す）ので、件ごとの版が合う。
+- 主保険か公費かの種類は件の同一性の表に置き、版の表は種類を含む複合の外部キーで件を指す（#89 の分類と同じ。訂正で主保険を公費に変える道を DB でなくす。種類を誤ったら取り消して入れ直す）。
+- 版の照らし合わせも #87・#89 と同じ：画面が見ていた版を**版の行の ID**（`expectedVersionId`）で送り、版の番号では送らない（版の番号は件をまたいで重なる。`patients.md` 5節の共通の決まり、lessons「比べる版でも結ぶ」）。同時の書き込みは `UNIQUE (tenant_id, insurance_id, version)` で片方だけを通す。
+
+### 3.3 確かめた日と方法の持ち方（REQ-207 の3）
+
+- A. 版の表の列にする（確かめるたびに版を足す）
+- B. 別の追記だけの表にする ← 選ぶ
+
+B を選ぶ。確かめは受診のたび（月に1回以上）に起きる。A では、確かめのたびに内容が同じ版が増え、内容を直そうとしている別の職員の要求が版の衝突で拒まれる。確かめは内容を変えないので、版を進めない別の表にし、版の照らし合わせを求めない（要求の識別子で二重送信だけを止める）。
+
+受付ごとの資格確認の結果（REQ-104 の1）は M3-01 が受付の側（Reception）に持つ。M3-01 で受付の資格確認を記録したときに、選んだ保険の確かめの記録（この表）も足すかは M3-01 の設計で決める。足すなら、Patients が公開する書き込みの口（7.1節の `IPatientInsuranceVerificationRecorder`。このチケットで作る）を、受付の書き込みと同じ作業の単位（トランザクション）で呼ぶ（ADR-0023 の同じトランザクションでの連動と同じ形）。依存の向きは受付 → Patients のまま。
+
+### 3.4 レセコンの組合せ番号との対応（REQ-207 の4）
+
+- A. Patients の保険の版に組合せ番号の列を足す
+- B. Patients に「組合せ」の表（主保険と公費の組）を作り、そこに番号を持つ
+- C. 会計連携に、組合せ番号と「Patients の保険の件と版の組」の対応の表を持つ ← 選ぶ
+
+C を選ぶ。
+
+- 組合せ番号はレセコンの識別子で、患者番号の対応（`billing_link.patient_link`）と同じく会計連携が持つ（ADR-0022、`visit-flow.md` 10.2節）。レセコンを使わない医療機関や、別のレセコンに替えたとき（ADR-0006：固定しない）に、Patients の表が影響を受けない。
+- A・B は、ZERO の側に「組合せ」を作ることになる。REQ-207 は組合せをレセコンに任せる。ZERO が組を作って番号を当てると、レセコンが別の組に同じ番号を振っていたときに食い違いを ZERO の側で見つけられない。C は「レセコンが返した番号」と「そのとき ZERO で見ていた保険の版」の対応だけを持つ。
+- 版を持つので、対応づけた後に保険を直すと、対応が古くなったことが分かる（9.3節。REQ-208 の5の確かめ待ちと同じ出来事から分かる）。
+
+C は会計連携に表と口を足す（会計連携に「触る」。`m3-m5-remaining-scope.md` 6.1節）。#90 の触るモジュールは Patients だけとされ（同 6.2節）、最初の組で M3-13 が会計連携に触る。さらに、M3 の来院の送信は保険を送らず（`billing-link-m3.md` 11節の2）、組合せ番号を使うのは「送信に組合せ番号を載せる」ときから（`visit-flow.md` 10.2節）である。そのため、対応の実装を別のチケット INS-2（11節）に分けることを PM に勧める。この設計メモは、Patients の側の口が INS-2 の要るものを満たすこと（7.1節）と、INS-2 の表の形（9節）までを決める。
+
+### 3.5 同じ保険の二重の記録の止め方
+
+- A. 止めない（一覧で職員が気づく）
+- B. 同じ患者・同じ種類・同じ番号（主保険は保険者番号・記号・番号・枝番、公費は公費負担者番号・受給者番号）の有効な件があれば 409。同じ患者の保険の書き込みを勧告ロック（advisory lock）で1件ずつにして確かめる ← 選ぶ
+- C. DB の一意の索引で止める
+
+B を選ぶ。ORCA も同じ保険の二重の追加をエラーにする（`orca-weborca-api.md` の「保険追加」）。二重に入った件は、組合せの対応と受付の選択で、どちらを選んだかの食い違いを生む。C は「今の版」と「取り消していない」に一意をかける必要があり、追記だけの版の表では部分索引で書けない。ロックは患者ごと（`pg_advisory_xact_lock(hashtextextended('patients.insurance:' || tenant || ':' || patient, 0))`。`StaffEndpoints` と同じ書き方）なので、別の患者の書き込みを待たせない。lessons「先に確かめてから更新する判定は、判定の前にロックで1件ずつにし、同時送信の試験を置く」に従う。
+
+## 4. データモデル（`patients` スキーマ）
+
+`patients.md` 4節の決まりに従う：すべての表は医療機関で分け（`tenant_id uuid NOT NULL`、行単位のセキュリティ、`tenant-isolation.md` 4.2節）、一意制約と外部キーは `tenant_id` を先頭に含める。外部キーの動作は RESTRICT か NO ACTION。時刻は DB の `now()`。職員の列（`*_by`）は `StaffId` で、値は `ICurrentUser.StaffId` から取り、本文から取らない。
+
+| 表 | 性格（`db-roles.md` 2節） | `zero_app` の権限 |
+| --- | --- | --- |
+| `patients.insurance` | 確定版・保存期間あり | SELECT、INSERT |
+| `patients.insurance_version` | 確定版・保存期間あり | SELECT、INSERT |
+| `patients.insurance_verification` | 確定版・保存期間あり | SELECT、INSERT |
+| `patients.insurance_review_acknowledgement` | 確定版・保存期間あり | SELECT、INSERT |
+
+性格を持つ表を足すので、関門のファイル `tests/Zero.Api.Tests/TenantIsolation/DatabasePrivilegeRules.cs` の変更と `gate-change-approved` が要る（`db-roles.md` 6.2節）。移行・権限の一覧と同じ PR で載せる（lessons「バックエンドとDB」）。
+
+**共通の文字の決まり**：自由記述の項目（記号・番号・理由）は、前後の空白を除いて1文字以上。制御文字（Cc。理由の改行だけは許す）、書式の文字（Cf）、対になっていないサロゲートを拒む（`patients.md` 4.3節の「すべての文字の項目に共通の拒否」と同じ処理を使う）。
+
+### 4.1 `patients.insurance`（件の同一性。1件1行、変えない）
+
+| 列 | 型 | 制約 | アプリの型 |
+| --- | --- | --- | --- |
+| `id` | `uuid` | 主キー | `InsuranceId`（Patients の公開の型） |
+| `tenant_id` | `uuid` | 非NULL | `TenantId` |
+| `patient_id` | `uuid` | 非NULL。`(tenant_id, patient_id)` → `patients.patient (tenant_id, id)` | `PatientId` |
+| `kind` | `text` | 非NULL、`CHECK (kind IN ('medical','public_expense'))` | `InsuranceKind`（列挙） |
+| `request_id` | `uuid` | 非NULL | `InsuranceRequestId`（モジュールの中の型。二重送信の識別子） |
+| `created_at` | `timestamptz` | 非NULL、既定 `now()` | |
+| `created_by` | `uuid` | 非NULL | `StaffId` |
+
+- 一意：`UNIQUE (tenant_id, id)`、`UNIQUE (tenant_id, request_id)`（作成の二重送信。5.2節）、`UNIQUE (tenant_id, id, patient_id, kind)`（版の表の外部キーの先）、`UNIQUE (tenant_id, id, patient_id)`（確かめの記録の外部キーの先）。
+- 索引：`(tenant_id, patient_id)`。
+- 労災・自賠責・自費は入れない（REQ-207 の範囲は健康保険と公費。12節の1）。保険のない患者は件が0件で表す（「保険なし」の行は作らない）。
+
+### 4.2 `patients.insurance_version`（件の版。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー（`InsuranceVersionId`） |
+| `tenant_id`・`patient_id` | `uuid` | 非NULL |
+| `insurance_id` | `uuid` | 非NULL |
+| `kind` | `text` | 非NULL、`CHECK (kind IN ('medical','public_expense'))` |
+| `version` | `integer` | 非NULL、`CHECK (version >= 1)` |
+| `change_kind` | `text` | 非NULL、`CHECK (change_kind IN ('created','updated','retracted'))` |
+| `status` | `text` | 非NULL、`CHECK (status IN ('active','retracted'))` |
+| `prev_version` | `integer` | NULL可（版1だけ NULL） |
+| `prev_status` | `text` | NULL可（版1だけ NULL） |
+| `insurer_number` | `text` | 主保険の保険者番号。`CHECK (insurer_number ~ '^([0-9]{6}\|[0-9]{8})$')` |
+| `insured_symbol` | `text` | 主保険の被保険者証の記号。NULL可（記号のない保険がある）、1〜40文字 |
+| `insured_number` | `text` | 主保険の被保険者証の番号。1〜40文字 |
+| `insured_branch` | `text` | 主保険の枝番。NULL可、`CHECK (insured_branch ~ '^[0-9]{2}$')` |
+| `insured_relationship` | `text` | 主保険の本人・家族。`CHECK (insured_relationship IN ('insured','dependent'))` |
+| `payer_number` | `text` | 公費負担者番号。`CHECK (payer_number ~ '^[0-9]{8}$')` |
+| `recipient_number` | `text` | 公費受給者番号。NULL可（受給者番号のない公費がある）、`CHECK (recipient_number ~ '^[0-9]{7}$')` |
+| `valid_from` | `date` | NULL可（有効期間の開始日） |
+| `valid_to` | `date` | NULL可（有効期間の終了日。この日を含む） |
+| `reason` | `text` | NULL可、1〜500文字 |
+| `recorded_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `recorded_by` | `uuid` | 非NULL（`StaffId`） |
+
+- 外部キー：`(tenant_id, insurance_id, patient_id, kind)` → `patients.insurance (tenant_id, id, patient_id, kind)`。版の行の患者と種類は、件の同一性の行と必ず同じになる。
+- 外部キー（前の版）：`(tenant_id, insurance_id, prev_version, prev_status)` → この表の `(tenant_id, insurance_id, version, status)`。
+- 一意：`UNIQUE (tenant_id, id)`、`UNIQUE (tenant_id, insurance_id, version)`（同時の書き込みを止める）、`UNIQUE (tenant_id, insurance_id, version, status)`（上の外部キーの先）、`UNIQUE (tenant_id, id, patient_id, change_kind)`（4.4節の外部キーの先）。
+- CHECK（前の版とのつながり。`patient-background.md` 4.2節と同じ）：`(version = 1) = (prev_version IS NULL)`、`(prev_version IS NULL) = (prev_status IS NULL)`、`(prev_version IS NULL OR prev_version = version - 1)`。
+- CHECK（許す移り方）：`(change_kind, status, coalesce(prev_status, 'none')) IN (('created','active','none'), ('updated','active','active'), ('retracted','retracted','active'))`。取り消した件の後には版を足せない。`coalesce` は、前の状態が NULL のときに `IN` が NULL になって CHECK を素通りするのを防ぐため（lessons「OR の片方の項が NULL」）。
+- CHECK（種類ごとの列）。NULL を含む比べが素通りしないよう、`IS NULL`・`IS NOT NULL` だけで書く：
+  - `kind <> 'medical' OR (insurer_number IS NOT NULL AND insured_number IS NOT NULL AND insured_relationship IS NOT NULL AND payer_number IS NULL AND recipient_number IS NULL)`
+  - `kind <> 'public_expense' OR (payer_number IS NOT NULL AND insurer_number IS NULL AND insured_symbol IS NULL AND insured_number IS NULL AND insured_branch IS NULL AND insured_relationship IS NULL)`
+- CHECK（期間）：`valid_from IS NULL OR valid_to IS NULL OR valid_from <= valid_to`。
+- CHECK（理由）：`(change_kind <> 'retracted' OR reason IS NOT NULL)`、`(change_kind <> 'created' OR reason IS NULL)`、`(reason IS NULL OR char_length(btrim(reason)) BETWEEN 1 AND 500)`。直す（`updated`）ときの理由は任意（保険の変更は日常の手続きで、REQ-208 の2 のように理由を求める要求はない。打ち間違いの訂正は理由を書くよう画面が促す）。
+- 取り消しの版も、内容を前の版から写して持つ（版の行だけで「何を取り消したか」が読める。#89 と同じ）。
+- 今の版：件ごとに `version` の最も大きい行。「有効な件」は今の版の `status = 'active'` の件。
+- 索引：`(tenant_id, patient_id)`。
+- CHECK を書いたら、NULL になれる列を NULL にした行を一時表に当てて、拒まれることを確かめる（lessons。10.3節の DB の試験に入れる）。
+
+**値の決まり（アプリが境界で確かめ、DB の CHECK は最後の守り）**：
+
+| 項目 | 受け付けるもの | 保存の形 |
+| --- | --- | --- |
+| 保険者番号 | 全角数字を半角にし、空白・ハイフンを除いて6桁か8桁の数字 | 数字だけ |
+| 記号・番号 | 前後の空白を除いて1〜40文字（記号は空なら NULL）。漢字・かな・英数字・記号を限らない（記号に漢字やかなを使う保険者がある）。共通の拒否（制御文字など）。NFKC の正規化はしない | 入力のまま（前後の空白を除く） |
+| 枝番 | 全角数字を半角にして2桁の数字。空なら NULL | 2桁の数字 |
+| 本人・家族 | `insured`・`dependent` のどれか | |
+| 公費負担者番号 | 保険者番号と同じ整え方で8桁の数字 | 数字だけ |
+| 公費受給者番号 | 同じ整え方で7桁の数字。空なら NULL | 数字だけ |
+| 有効期間 | `YYYY-MM-DD`。暦にない日付は JSON の読み取りで拒む。開始 ≦ 終了。どちらも任意 | `date` |
+| 理由 | 前後の空白を除いて1〜500文字。改行は許す | そのまま |
+
+- 保険者番号・公費負担者番号の最後の1桁は検証番号とされる【推測】。検証番号の計算の規則は、実装の PR で公開資料（厚生労働省の通知など）を出典に確かめられたときだけ境界の検査に足す。確かめられなければ形（桁数）だけを確かめ、12節の2に残す（lessons「正しさが頼る外部の仕様は、出典と確認日を付ける」。誤った規則で実在の番号を拒むと記録できなくなる）。
+- 有効期間の開始日・終了日に、今日との前後の制限は置かない（先の日付から使える受給者証、過去に切れた保険の記録があるため）。
+
+### 4.3 `patients.insurance_verification`（確かめた日と方法。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー |
+| `tenant_id`・`patient_id` | `uuid` | 非NULL |
+| `insurance_id` | `uuid` | 非NULL。`(tenant_id, insurance_id, patient_id)` → `patients.insurance (tenant_id, id, patient_id)` |
+| `verified_on` | `date` | 非NULL（確かめた日。医療機関の地域の日付） |
+| `method` | `text` | 非NULL、`CHECK (method IN ('online_qualification','qualification_certificate','insurance_card','recipient_certificate','other'))` |
+| `request_id` | `uuid` | 非NULL |
+| `recorded_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `recorded_by` | `uuid` | 非NULL（`StaffId`） |
+
+- 方法の符号：`online_qualification`（電子資格確認。マイナ保険証などでオンライン資格確認の結果を見た）、`qualification_certificate`（資格確認書の提示）、`insurance_card`（被保険者証の提示）、`recipient_certificate`（公費の受給者証の提示）、`other`（その他）。REQ-207 の3 の「など」を、窓口で見る書類の種類で分けた【推測】。施設ごとに増やす設定にはしない（会計連携や監査で符号の意味が揃わなくなる）。
+- 一意：`UNIQUE (tenant_id, id)`、`UNIQUE (tenant_id, request_id)`。
+- 確かめた日が今日より後は拒む（境界。今日は `Asia/Tokyo`、`patients.md` 10節と同じ）。過去の日は許す（窓口で確かめ、記録を後でするため）。
+- 取り消した件にも確かめを足せない（409 `insurance-retracted`）。取り消しの前に足した行は残る。
+- 確かめの記録は訂正・取り消しを持たない（誤りなら正しい日で行を足す。最も新しい `verified_on` の行が「最後に確かめた日」。同じ日なら `recorded_at` の新しい行）。【推測】：確かめの記録は判断に使う内容でなく、誤りの害が小さい。取り消しを作ると版の表がもう1つ要る。
+- 索引：`(tenant_id, insurance_id, verified_on DESC, recorded_at DESC)`。
+
+### 4.4 `patients.insurance_review_acknowledgement`（保険の訂正の後の確かめ終わり。追記だけ）
+
+`patients.correction_review_acknowledgement`（`patients.md` 4.5節）と同じ形を、保険の版に当てる。
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー |
+| `tenant_id`・`patient_id` | `uuid` | 非NULL |
+| `insurance_version_id` | `uuid` | 非NULL |
+| `change_kind` | `text` | 非NULL、`CHECK (change_kind IN ('updated','retracted'))` |
+| `acknowledged_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `acknowledged_by` | `uuid` | 非NULL（`StaffId`） |
+
+- 外部キー：`(tenant_id, insurance_version_id, patient_id, change_kind)` → `patients.insurance_version (tenant_id, id, patient_id, change_kind)`。直した・取り消した版にだけ付けられることを DB で守る。
+- 一意：`UNIQUE (tenant_id, insurance_version_id)`（二重の確かめ終わりを止める）。
+- 「確かめ待ち」：`change_kind IN ('updated','retracted')` の版のうち、この表に行のないもの。
+- 新しく記録した件（`created`）は確かめ待ちに載せない。REQ-208 の5 は「保険を直したとき」で、新しい保険をレセコンにも入れたかは、組合せの対応（INS-2。対応のない有効な保険を一覧にする。9.3節）で分かる。【推測】：新規まで載せると、初診のたびに一覧が増え、本当に食い違いうる訂正が埋もれる。
+
+### 4.5 専用の型（NFR-014 の2）
+
+Patients の公開の型にする（M3-01・M3-12・INS-2 が使う）。どれも構築子と `TryParse` で 4.2節の値の決まりを確かめ、通らない値を作れない。JSON は文字列で読み書きする。
+
+| 型 | 中身 |
+| --- | --- |
+| `InsuranceId`・`InsuranceVersionId` | `Guid`（空の GUID を拒む） |
+| `InsuranceKind` | 列挙（`Medical`・`PublicExpense`） |
+| `InsurerNumber` | 6桁か8桁の数字の文字列（数として扱わない。先頭の 0 を落とさない） |
+| `PublicExpensePayerNumber` | 8桁の数字の文字列 |
+| `PublicExpenseRecipientNumber` | 7桁の数字の文字列 |
+| `InsuranceValidityPeriod` | 開始日・終了日（`DateOnly?` 2つ。開始 ≦ 終了を構築子で確かめる） |
+| `InsuranceVerificationMethod` | 列挙（4.3節の5つ） |
+
+保険者番号と公費負担者番号は、どちらも8桁になりうる数字で、取り違えて入れても形の検査では分からない。型を分けておけば、主保険の欄に公費負担者番号を渡す誤りがコンパイルで止まる。
+
+## 5. API
+
+`patients.md` 5節の共通の決まり（認証、判定の順、`PatientId` の形、見えない患者の 404 の固定の本文、ProblemDetails、知らない項目の 400、応答とログに入力の値を写さない、偽造リクエスト対策、患者情報を返す応答は監査のコミットの後だけ）をすべて当てる。
+
+操作の権限（REQ-701 の「保険の記録」の行。`PermissionTable` に `insurance.record` として既にある）：書き込みは `insurance.record`（医事職員だけ）、読むのは `insurance.record.view`（医師・看護師・医事職員）。管理栄養士・管理者は読めない。
+
+### 5.1 患者と対象の照らし（共通の【患者の照合】、NFR-027 の3）
+
+`patient-background.md` 5.1節と同じ形にする。
+
+- 書き込みの本文はすべて `patientId` を持つ。パスの患者と違えば 409 `patient-mismatch`（何も書かない。拒んだことを、処方の `ContextMismatchAsync`（`PrescriptionsEndpoints.cs`）と同じ形で残す：業務の作業の単位を取り消し、拒否の記録（`IAuthorizationDenialLog`、符号 `insurance.patient_mismatch`）と、試みた操作の監査の種類（7.3節）を結果「拒否」（`AuditOutcome.Denied`）で書く。患者はパスの患者）。
+- 件の ID を指す要求で、件がない、件がパスの患者のものでない：同じ 404（`NotFoundResults.NotFound()` の固定の本文）。版の ID（`expectedVersionId`、確かめ終わりの `versionId`）がその件の版でない：同じ 404。
+- 判定の順：認証（401）→ 操作の権限（403）→ ID の形（400）→ 患者（404）→ 件・版（404）→ 入力（400）→ `patient-mismatch`（409）→ 二重送信の判定（200）→ 版の照らし（409 `version-conflict`）→ 状態による可否（409）→ 二重の記録の確かめ（409 `insurance-duplicate`）→ 書き込み。
+
+### 5.2 件の記録 `POST /api/patients/{patientId}/insurances`（`insurance.record`）
+
+```json
+{
+  "patientId": "…",
+  "requestId": "…（画面が入力を始めたときに作る uuid）",
+  "kind": "medical",
+  "insurerNumber": "06000003",
+  "insuredSymbol": "カクウ１",
+  "insuredNumber": "1234",
+  "insuredBranch": "00",
+  "insuredRelationship": "insured",
+  "payerNumber": null,
+  "recipientNumber": null,
+  "validFrom": "2026-04-01",
+  "validTo": null
+}
+```
+
+1. 照らし（5.1節）と入力の検査。種類に合わない項目に値があれば 400（例：主保険の要求に `payerNumber`）。
+2. 同じ `requestId` の件があれば：同じ患者なら 200 と下の「書き込みの応答」（その件の今の版）を返し、足さない。別の患者なら 409 `request-id-reused`（何も返さない）。
+3. 患者ごとの勧告ロックを取る（3.5節）。同じ患者に、同じ種類で番号が同じ有効な件があれば 409 `insurance-duplicate`（本文は既存の件の `insuranceId` だけ。番号などは返さない）。比べる番号は、主保険なら（保険者番号・記号・番号・枝番）、公費なら（公費負担者番号・受給者番号）。記号の比べは前後の空白を除いた文字のまま（全角・半角は別の文字として比べる）【推測】。
+4. 件と版1（`created`）を足し、監査ログに `patient.insurance_recorded`（対象は件）を積み、コミットして 201。
+
+### 5.3 件を直す `POST /api/patients/{patientId}/insurances/{insuranceId}/versions`（`insurance.record`）
+
+要求は直した後のすべての項目を送る（部分の更新にしない。`patients.md` 5.5節と同じ理由）。`kind` は送らない（変えられない）。
+
+```json
+{
+  "patientId": "…",
+  "expectedVersionId": "…（画面が読んだ今の版の versionId）",
+  "insurerNumber": "06000003",
+  "insuredSymbol": "カクウ１",
+  "insuredNumber": "1235",
+  "insuredBranch": "00",
+  "insuredRelationship": "insured",
+  "payerNumber": null,
+  "recipientNumber": null,
+  "validFrom": "2026-04-01",
+  "validTo": "2026-11-30",
+  "reason": "番号の打ち間違い"
+}
+```
+
+1. 照らし（5.1節）と入力の検査。
+2. 今の版を読む。取り消し済みなら 409 `insurance-retracted`。
+3. 何も変わらない：`expectedVersionId` が今の版なら 200 と「書き込みの応答」（今の版）。版を足さない。
+4. `expectedVersionId` が今の版でない：送られた中身が今の版と同じなら（二重送信）200 と「書き込みの応答」（今の版）。違えば 409 `version-conflict`（本文は今の版の `versionId`・`version`・`changeKind`・`status`・`recordedAt`・`recordedBy` だけ）。
+5. 番号を変えるときは、勧告ロックの下で 5.2節の手順3と同じ二重の確かめ（自分の件を除く）。
+6. 今の版 + 1 の行（`updated`）を足す。一意制約の違反は 409 `version-conflict`。監査ログに `patient.insurance_updated`（対象は足した版）を積み、201。足した版は確かめ待ちに自動で載る。
+
+### 5.4 件を取り消す `POST /api/patients/{patientId}/insurances/{insuranceId}/retraction`（`insurance.record`）
+
+本文：`{ "patientId": "…", "expectedVersionId": "…", "reason": "別の患者に記録した" }`。
+
+- 理由が空なら 400。取り消し済みで、`expectedVersionId` がその取り消しの版なら 200（二重送信）、それ以外の取り消し済みは 409 `insurance-retracted`。版の照らしは 5.3節と同じ。
+- 前の版の内容を写した版（`retracted`）を足し、監査ログに `patient.insurance_retracted` を積み、201。確かめ待ちに載る。
+- 取り消しは「件を消す」ではない。件・版・確かめの記録はすべて残り、履歴（5.5節の `include=history`）で見られる。
+
+### 5.5 確かめの記録 `POST /api/patients/{patientId}/insurances/{insuranceId}/verifications`（`insurance.record`）
+
+本文：`{ "patientId": "…", "requestId": "…", "verifiedOn": "2026-12-10", "method": "online_qualification" }`。
+
+- 照らし（5.1節）、入力（今日より後の日は 400）、同じ `requestId` は 200（既存の行。別の患者・別の件なら 409 `request-id-reused`）、取り消し済みの件は 409 `insurance-retracted`。版の照らしはしない（3.3節）。
+- 行を足し、監査ログに `patient.insurance_verified` を積み、201。
+
+### 5.6 読む `GET /api/patients/{patientId}/insurances?accessReason=<符号>&include=history`（`insurance.record.view`）
+
+- 患者がいなければ 404。いれば、保険を読む前に `IPatientAccessAudit.OpenAsync(patientId, 受付があるか, accessReason, 対象 = insurance)` を呼ぶ（`patient-background.md` 9節と同じ。理由が要る設定で理由がなければ 403 `access-reason-required`）。
+- 応答 200：
+
+```json
+{
+  "patientId": "…",
+  "insurances": [
+    {
+      "insuranceId": "…",
+      "kind": "medical",
+      "currentVersion": {
+        "versionId": "…", "version": 2, "changeKind": "updated", "status": "active",
+        "insurerNumber": "06000003", "insuredSymbol": "カクウ１", "insuredNumber": "1235", "insuredBranch": "00",
+        "insuredRelationship": "insured", "payerNumber": null, "recipientNumber": null,
+        "validFrom": "2026-04-01", "validTo": "2026-11-30",
+        "reason": "番号の打ち間違い",
+        "recordedAt": "…", "recordedBy": { "staffId": "…", "displayName": "架空 事務一" },
+        "reviewAcknowledgement": null
+      },
+      "lastVerification": { "verifiedOn": "2026-12-10", "method": "online_qualification", "recordedAt": "…", "recordedBy": { "staffId": "…", "displayName": "…" } },
+      "history": null
+    }
+  ]
+}
+```
+
+- `insurances` は、有効な件（今の版が `active`）を、主保険・公費の順、その中で記録した順に並べる。`include=history` のときは、取り消した件も含め、各件の `history` に版を新しい順（`changedFields` つき。版1は空）と確かめの記録をすべて返す。求めないときは `history: null` で、取り消した件は出さない。
+- 期間の内外は返さない（どの日で判定するかは使う場面で決まる。受付の日での判定は M3-01 が `InsuranceValidity.On` で行う）。画面のこの一覧で「今日の時点で期間外」を見せたいときは、画面が医療機関の地域の今日で同じ規則（7.1節）を当てる。【推測】
+- 件数は患者1人あたり多くないので、ページに分けない。
+
+### 5.7 確かめ待ち（REQ-208 の5。`patients.md` 5.7節に足す）
+
+- 一覧 `GET /api/patients/correction-reviews`：行の `kind` に `insurance` を足す。保険の行は、`insuranceId`、`versionId`、`version`、`changeKind`（`updated`・`retracted`）、`changedFields`、`recordedAt`、`recordedBy` と、患者の識別情報（今と同じ形）。保険の番号は返さない（見るときは 5.6節で開く。閲覧の記録が残る）。基本情報の行と合わせて古い順、合わせて最大200件で `truncated`。
+- 件数 `GET /api/patients/correction-reviews/count`：保険の確かめ待ちの版も数える。
+- 読む権限は今のまま `patient.register.view`。これを持つ職種（医師・医事職員、設定で看護師）は、REQ-701 の表で必ず `insurance.record.view` も持つので、保険の行を足しても、保険を見られない職員に出ることはない。この包含（`patient.register.view` を持ちうる職種 ⊆ `insurance.record.view` を持つ職種）を `PermissionTable` から確かめる試験を置き（10.1節）、表が変わってこの前提が崩れたら落ちるようにする。崩れたら、保険の行を `insurance.record.view` で絞る。
+- 確かめ終わり `POST /api/patients/{patientId}/insurances/{insuranceId}/versions/{versionId}/review-acknowledgement`（`insurance.record`）：本文なし（`{}`）。
+  - 患者・件・版がない、版がその件の版でない、件がパスの患者のものでない：404（同じ本文）。版が `created` なら 409 `review-not-required`。
+  - すでに確かめ終わっている：200 と既存の記録。足したら監査ログに `patient.insurance_review_acknowledged` を積み、201。
+  - 応答：`{ "versionId": "…", "acknowledgedAt": "…", "acknowledgedBy": { "staffId": "…", "displayName": "…" } }`。
+- 医師は確かめ待ちを見られるが、確かめ終われない（`insurance.record` を持たない）。基本情報の確かめ終わりが `patient.register` を求めるのと同じく、書く権限で決める。
+
+### 5.8 書き込みの応答と、患者情報を返す応答の一覧
+
+- 書き込みの応答（200・201）：`{ "patientId": "…", "insuranceId": "…", "version": { "versionId": "…", "version": 2, "changeKind": "updated", "status": "active", "recordedAt": "…", "recordedBy": { … } } }`。確かめの記録は `{ "verificationId": "…", "recordedAt": "…" }`。保険の番号・期間は返さない（画面は 5.6節で読み直す）。
+- 閲覧の記録（`OpenAsync`）を通らずに患者について分かることは、`version-conflict`（その件が変わったこと）、`insurance-duplicate`（同じ番号の有効な件があること。要求した職員が送った番号についてだけ）、`insurance-retracted`（その件が取り消されたこと）だけで、どれも書く権限（医事職員）のある職員に限る。lessons「ついでに今の状態を返す応答も数える」に当てて、この外に患者情報を返す書き込みの応答はない。
+
+### 5.9 問題の種類（`type`）
+
+| `type` | 状態 | どこで |
+| --- | --- | --- |
+| `urn:zero:problem:patient-mismatch`（既存） | 409 | 5.1 |
+| `urn:zero:problem:version-conflict`（既存） | 409 | 5.3・5.4 |
+| `urn:zero:problem:request-id-reused` | 409 | 5.2・5.5 |
+| `urn:zero:problem:insurance-duplicate` | 409 | 5.2・5.3 |
+| `urn:zero:problem:insurance-retracted` | 409 | 5.3・5.4・5.5 |
+| `urn:zero:problem:review-not-required`（既存） | 409 | 5.7 |
+| `urn:zero:problem:access-reason-required`（既存） | 403 | 5.6 |
+
+## 6. 失敗したとき・誤って使われたときの扱い
+
+### 6.1 一覧
+
+| 場面 | 扱い |
+| --- | --- |
+| 権限がない（看護師が記録する、管理栄養士が読む） | 403。Access が拒否を記録する（REQ-701 の5） |
+| 入力の誤り | 400。何も書かない |
+| 別の患者の画面から書き込む（本文の患者とパスの患者が違う） | 409 `patient-mismatch`。何も書かず、拒んだことを監査に残す |
+| パスの患者と件・版が食い違う（画面の誤りで別の患者のパスに件の ID を送る） | 404。別の患者の件は増えず、確かめ待ちも消えない |
+| 別の医療機関の患者・件を指す | 404（存在しないときと同じ本文。REQ-703 の2） |
+| 二人の職員が同じ件を同時に直す | 版の一意制約で後の要求が 409 `version-conflict`。前の版は消えない |
+| 二人の職員が同じ患者に同じ保険を同時に記録する | 患者ごとの勧告ロックで1件ずつになり、後の要求が 409 `insurance-duplicate` |
+| 記録の二度押し・送り直し | 同じ `requestId` で 200。件は1つ |
+| 監査ログに書けない | 業務の書き込みも残らない。503・500（ADR-0012） |
+| ロックの待ちが長い | `lock_timeout`（5秒）で 503 `temporarily-unavailable`。`requestId` で二重にならない |
+
+ログ：操作の種類・相関ID・問題の種類だけを出す。患者ID、保険者番号、記号・番号、受給者番号、理由を出さない（被保険者の記号・番号は、健康保険法の告知要求の制限の対象でもある【推測】）。
+
+### 6.2 危険事象（`hazards.md` に足すもの。実装の PR で足す）
+
+| ID（案） | 起こりうること | 害 | 対策 | 試験（実装で名前を確定する） |
+| --- | --- | --- | --- | --- |
+| HZ-013 | 別の患者を開いたまま（または2つのタブで）保険を記録・直す・取り消す | 別の人の保険で請求・処方箋が出る。他人の被保険者番号が別の患者の記録に入る（個人情報の漏れ） | 本文の `patientId` とパスの照らし（409）、件・版の ID とパスの照らし（404）、件と版の複合の外部キー、取り消しで跡を残す（5.1・4.2節）。画面は患者の切り替えの共通の仕組み（#224、HZ-006・007） | `Issue90_HZ013_別の患者の本文で保険を記録すると409で何も書かない` ほか 10.2節の (c) |
+| HZ-014 | 保険を直した・取り消したのに、レセコンの保険を直し忘れる | 請求の誤り・返戻。資格のない保険で受診させる | 確かめ待ちの一覧（REQ-208 の5。5.7節）。対応づけた後の保険の変化を対応の側で「古い」と見せる（INS-2。9.3節） | `Issue90_REQ208_5_保険を直すと確かめ待ちに載り確かめ終えると消える` |
+| HZ-1xx（M3-01 で番号を取る） | 受付で別の患者の保険を選ぶ | HZ-013 と同じ | `IPatientInsuranceDirectory` が患者と組でしか引けない（7.1節）。受付の患者と保険の患者の照らし（M3-01） | M3-01 で書く。#90 では「まだ確かめていないこと」に M3-01 と書く |
+
+HZ-013・014 は患者の識別の領域（HZ-001〜099）の続きの番号にした。実装の時点でほかのチケットが番号を使っていたら、空いている次の番号にする。
+
+## 7. モジュールの公開する型とメソッド
+
+### 7.1 Patients が公開するもの（このチケットで作る）
+
+`IPatientInsuranceDirectory`（読み取りだけ。行単位のセキュリティにより別の医療機関のものは「ない」。監査の記録を積まない。患者情報を画面に出すモジュールが、自分の操作として `IPatientAccessAudit` を呼ぶ。`patients.md` 7.1節と同じ決まり）：
+
+- `Task<IReadOnlyList<PatientInsurance>> ListActiveAsync(PatientId patient, CancellationToken ct)`：有効な件の今の版と、最後の確かめ。M3-01 の候補。
+- `Task<PatientInsurance?> GetAsync(PatientId patient, InsuranceId insurance, CancellationToken ct)`：件がその患者のものでなければ `null`（取り消した件も返し、状態で分かる）。
+- `Task<PatientInsuranceVersion?> GetVersionAsync(PatientId patient, InsuranceVersionId version, CancellationToken ct)`：版の行の ID で引く。その患者の版でなければ `null`。M3-01 が受付に選んだ時点の版を持ち、M3-12 が処方箋に載せた版を読み、INS-2 が対応づけた版を照らすため。
+- `Task<IReadOnlyDictionary<InsuranceVersionId, InsuranceVersionCheck>> CheckVersionsAsync(PatientId patient, IReadOnlyCollection<InsuranceVersionId> versions, CancellationToken ct)`：版ごとに「その患者の版か」「件の種類」「今の版か」「件が取り消し済みか」をまとめて返す。INS-2 の対応づけ・送信の前の確かめと、取り込みの (A) の確かめ（8節）に使う。
+
+**件の ID だけ・版の ID だけで引くメソッドを作らない。** どのメソッドも `PatientId` と組で受け、組が合わなければ「ない」と同じに返す。呼ぶ側が受付の患者を渡せば、別の患者の保険の ID が送られても見つからず、共通の【患者の照合】が型の上で抜けにくくなる（HZ-1xx の対策。M3-01 が受付の患者を渡す試験を置く）。
+
+`IPatientInsuranceVerificationRecorder`（書き込み。3.3節。M3-01 が使うかを決める）：
+
+- `Task<InsuranceVerificationResult> RecordAsync(PatientId patient, InsuranceId insurance, DateOnly verifiedOn, InsuranceVerificationMethod method, Guid requestId, CancellationToken ct)`：5.5節と同じ確かめ（患者と件の組、取り消し済み、日付、二重送信）と同じ監査（`patient.insurance_verified`）。呼ぶ側の作業の単位（トランザクション）に乗る。**操作の権限を確かめない**。呼ぶ側のエンドポイントが確かめる（`patients.md` 7.1節の `IPatientRegistrar` と同じ決まり）。M3-01 で使うなら、受付のエンドポイントの権限（`appointment.manage`）と `insurance.record` の両方を求めるかを M3-01 で決める（12節の4）。
+
+公開の型：`InsuranceId`・`InsuranceVersionId`・`InsuranceKind`・`InsurerNumber`・`PublicExpensePayerNumber`・`PublicExpenseRecipientNumber`・`InsuranceValidityPeriod`・`InsuranceVerificationMethod`（4.5節）、`PatientInsurance`（件の ID、患者、種類、今の版、最後の確かめ）、`PatientInsuranceVersion`（版の行のすべての項目。番号は専用の型）、`InsuranceVersionCheck`。
+
+期間の内外の判定 `InsuranceValidity.On(InsuranceValidityPeriod period, DateOnly date)`：`Within`（期間内）、`NotYetValid`（開始日より前）、`Expired`（終了日より後）、`Unspecified`（開始日・終了日とも記録がない）を返す。開始日だけ・終了日だけのときは、ある方だけで判定する。M3-01 の「期間外」は `NotYetValid` と `Expired` で出す（`Unspecified` を期間外と見せるかは M3-01 で決める）。判定の規則を受付・処方箋・画面で別々に書かないために、規則をここに1つだけ置く。画面（TypeScript）には同じ規則を写し、同じ表の試験（境界の日：開始日ちょうど・終了日ちょうど・その前後）を両方に置く。
+
+### 7.2 他のモジュールに足すもの
+
+- Access：足さない（`insurance.record`・`insurance.record.view` と `PermissionTable` の行は既にある）。
+- Audit：操作の種類（7.3節）と、閲覧の対象の種類 `insurance`。`audit-integrity-chain.md` 12.3節の一覧も直す。
+
+### 7.3 監査ログ（REQ-704、NFR-016）
+
+足す操作の種類（`AuditAction`、すべて `audit` の連鎖。患者IDは必須で、書いた行・読んだ行の患者から取る。要求のパスの値をそのまま入れない）：
+
+| 符号 | 対象 | いつ |
+| --- | --- | --- |
+| `patient.insurance_recorded` | `insurance`（足した件） | 5.2 |
+| `patient.insurance_updated` | `insurance_version`（足した版） | 5.3 |
+| `patient.insurance_retracted` | `insurance_version`（足した版） | 5.4 |
+| `patient.insurance_verified` | `insurance_verification`（足した行） | 5.5、`IPatientInsuranceVerificationRecorder` |
+| `patient.insurance_review_acknowledged` | `insurance_version` | 5.7 |
+| 既存の `patient.viewed`・`patient.viewed_without_appointment` | 対象の種類 `insurance` | 5.6（`include` の有無によらず1回の要求で1件） |
+
+- 監査ログに入れるのは種類・患者ID・対象のIDだけ。保険者番号・記号・番号・受給者番号・理由は入れない（REQ-704 の2）。中身は Patients の表にあり、対象のIDから辿れる。
+- `patient-mismatch` は、上の種類を結果「拒否」で1件書く（5.1節）。失敗（400）は記録しない。権限の拒否（403）は Access が記録する。
+
+## 8. 書き出し・取り込み（`tenant-export.md`）
+
+### 8.1 範囲
+
+4つの表を範囲に足す（`excluded` に置かない）。保険は受付（M3-01）・処方箋・会計連携が読む業務のデータで、移った先で欠ければ受付で保険を選べず、記録し直しになる。
+
+| 表 | 扱い |
+| --- | --- |
+| `patients.insurance` | 書き出す |
+| `patients.insurance_version` | 書き出す。今の版は作り直さない（版の表だけが正本。今の版は照会で決まる） |
+| `patients.insurance_verification` | 書き出す |
+| `patients.insurance_review_acknowledgement` | 書き出す |
+
+形の版を1つ上げる（今の `PortableFolderReader.CurrentVersion` は 7。実装の時点の値の次）。前の版の書き出しを取り込むときは、4つの表は0行として読む（`tenant-export.md` 5.4節の版の決まり）。`tenant-export.md` に 16節「保険を範囲に足す」を足し、4.2節の表に行を足す（実装の PR で書く）。
+
+### 8.2 取り込みで確かめること
+
+- (A) モジュールをまたぐ参照：なし（4つの表の患者・件・版の組は Patients の中の複合の外部キーで DB が確かめる）。職員の列（`created_by`・`recorded_by`・`acknowledged_by`）は Access で実在を確かめる（今と同じ）。
+- (B) 通常の書き込みのアプリの判断で、DB の制約にないもの（`tenant-export.md` 3.3節の (B) の一覧に足す）：
+
+| 判断 | 取り込みで |
+| --- | --- |
+| 件の記録・直す・取り消す・確かめ・確かめ終わりは、その時点で `insurance.record` を持つ職員 | 確かめる（`role.not_held_at_time`） |
+| 版は件ごとに1から欠けずに続く | 確かめる（DB の前の版の外部キーと CHECK でも止まる。規則の符号 `patients.insurance_version_sequence_broken`） |
+| 同じ患者に同じ番号の有効な件は1つ | 確かめない。ロックの下の判断で、元の DB にも同時の書き込みの残りはありえない。もしあれば値として比べる（`tenant-export.md` 7.1節の (1)） |
+| 確かめた日は記録した日（`Asia/Tokyo`）以前 | 確かめる（`patients.insurance_verified_on_after_recorded`） |
+| 値の形（保険者番号など） | 専用の型に読むときに確かめる（`value.invalid`） |
+
+### 8.3 比べる項目
+
+`tenant-export.md` 7節の比べ方に、4つの表のすべての列を足す。元の DB の作り方（7.3節）に、主保険2件（1件は直した版と確かめ終わりつき）・公費1件・取り消した件1件・確かめの記録を持つ架空の患者を足す。
+
+### 8.4 架空の値の作り方（受入条件「実在しない架空の値だけ」）
+
+- 保険者番号・公費負担者番号は、都道府県に当たる3〜4桁目を `00` にする（都道府県の番号は 01〜47 で、`00` の番号は実在しない）【推測：番号の構成は 法別番号2桁・都道府県番号2桁・保険者別番号3桁・検証番号1桁。国保の6桁は都道府県番号から始まるので、先頭2桁を `00` にする】。例：`06000003`、`54000004`、`000001`。
+- 記号は「カクウ」を含め、番号は4桁までにする。受給者番号は `0000001` からの連番。
+- 検証番号の規則を実装したときは、例の最後の桁をその規則で合うように作る（試験の工場に作る関数を置き、手で書いた値を散らばらせない）。
+- 開発の初期データと通しの試験も同じ工場を使う。
+
+## 9. レセコンの組合せ番号との対応（INS-2 で作る。REQ-207 の4）
+
+3.4節で会計連携に置くと決めた。ここでは表と口の形の骨組みまでを書き、細部（列の制約の全部、付け替えの規則、模擬の相手の口）は INS-2 の設計で決める。INS-2 の設計は、この節を `billing-link-m3.md` か新しい節に写して足す形でよい。
+
+### 9.1 表（`billing_link` スキーマ）
+
+`billing_link.insurance_combination_link`（対応の記録。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー |
+| `tenant_id`・`patient_id` | `uuid` | 非NULL |
+| `patient_link_id` | `uuid` | 非NULL。`(tenant_id, patient_link_id, patient_id)` → `billing_link.patient_link`（そのレセコンの患者番号の対応が、同じ患者のものであることを DB で守る） |
+| `combination_number` | `text` | 非NULL、`CHECK (combination_number ~ '^[0-9]{4}$')`【推測：ORCA の保険組合せ番号は4桁の数字。INS-2 で模擬の相手と公開の仕様で確かめる】 |
+| `verification` | `text` | `not_verified`（職員がレセコンの画面を見て入れた）・`matched`（レセコンから受け取った内容と照らした。M4） |
+| `recorded_at`・`recorded_by` | | |
+
+`billing_link.insurance_combination_member`（組の中身。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`link_id`・`patient_id` | `uuid` | `(tenant_id, link_id, patient_id)` → 上の表 |
+| `position` | `smallint` | `CHECK (position BETWEEN 0 AND 4)`。0 が主保険、1〜4 が公費【推測：ORCA の組合せは主保険1つと公費4つまで】 |
+| `insurance_id`・`insurance_version_id` | `uuid` | Patients の件と、対応づけたときに見ていた版。他のスキーマへの外部キーは張らない（ADR-0016 の職員の列と同じ）。書くときに `CheckVersionsAsync` で確かめる |
+
+- 主キー `(tenant_id, link_id, position)`、`UNIQUE (tenant_id, link_id, insurance_id)`。主保険のない組（公費だけ）を許すかは INS-2 で決める。
+- 対応を外す記録は別の表に追記する（`identity_link_removal` と同じ形）。同じ患者の同じ組合せ番号の有効な対応は1つ（勧告ロックの下で確かめる）。
+
+### 9.2 書くときの確かめ（共通の【患者の照合】）
+
+- 本文の `patientId` と、レセコンの患者番号の対応（`patient_link_current`）の患者が同じ。
+- 組の各版について `IPatientInsuranceDirectory.CheckVersionsAsync(patientId, …)`：その患者の版である、今の版である、件が取り消されていない、位置0は主保険・位置1〜4は公費。どれかが違えば拒んで何も書かない。
+
+### 9.3 古くなった対応
+
+- 対応の後に、組の中の件に新しい版ができた（直した・取り消した）とき、その対応は「保険が変わった：レセコンと照らして対応づけ直す」と分かる状態として読む（対応の表は変えない。読むときに `CheckVersionsAsync` の「今の版か」で決める）。
+- 来院の送信に組合せ番号を載せるとき（`billing-link-m3.md` 11節の2）は、古くなった対応・対応のない保険では送らずに職員に知らせる（REQ-501 の5）。
+- 有効な保険のうち、どの対応にも入っていない件を一覧にできる（新しい保険をレセコンに入れたかの確かめ。4.4節の注）。
+
+### 9.4 番号の受け取り方
+
+- INS-2 では、職員がレセコンの画面で見た番号を入れる（`not_verified`）。患者番号の対応（`billing-link.md` 5.3節）と同じ始め方。
+- レセコンから組合せの一覧を受け取る口（`IReceiptSystemAdapter` に足す。ORCA の患者の照会 `patientgetv2`・`patientlst6v2`。`orca-weborca-api.md` 2.3節）と、受け取った内容と ZERO の保険の照らし（`matched`）は、ORCA との実接続（M4）で作る。模擬の相手に足すかは INS-2 で決める。
+
+## 10. どう確かめるか
+
+試験の名前に `Issue90` と要求の番号（`REQ207_1` など）を入れ、どの受入条件を確かめるかが分かるようにする（`[Trait("Req", "REQ-207-1")]` も付ける）。
+
+### 10.1 単体の試験（DBなし）
+
+- 専用の型（4.5節）：桁数・全角の整え方・空白とハイフンの除き方・先頭の 0 を落とさない・改行つきの値を拒む（`\z`。lessons）。
+- `InsuranceValidity.On`：開始日ちょうど・終了日ちょうど・その前後の日・開始日だけ・終了日だけ・どちらもない（REQ-207 の2 の材料。M3-01 でも使う）。
+- 権限の包含（5.7節）：`PermissionTable` で `patient.register.view` を持ちうる職種（○・△・閲）が、すべて `insurance.record.view` を持つ。
+
+### 10.2 API の試験（実DB、`tests/Zero.Api.Tests/Patients/Insurance/`）
+
+- (a) 受入条件ごと：
+  - REQ-207 の1：1人の患者に主保険2件・公費2件を記録でき、それぞれに有効期間（開始日・終了日、片方だけ、なし）を持てる。開始日 > 終了日は 400。
+  - REQ-207 の3：確かめを2回記録すると、5.6節の `lastVerification` が新しい日と方法になる。今日より後の日は 400。取り消した件には 409。
+  - REQ-207 の4：Patients の表・API・公開の型に組合せ番号の項目がない（モデルを読む試験。INS-2 が会計連携の側を確かめる）。
+  - REQ-207 の5：直すと版が増え、前の版の内容・職員・日時が `include=history` で読める。取り消しも版として残り、取り消した件は有効な一覧から消え、履歴には残る。
+  - REQ-208 の5：直した版・取り消した版は確かめ待ちの一覧と件数に `kind: insurance` で出て、確かめ終えると消える。新しく記録した件は出ない。医師は一覧を読めるが確かめ終われない（403）。
+- (b) 版と二重送信：`version-conflict`（古い `expectedVersionId`）、二重送信の 200（同じ中身）、同時に直す2つの要求で片方だけ 201、同じ `requestId` の記録が2回で件が1つ、別の患者で同じ `requestId` は 409。
+- (c) 患者の照合（HZ-013）：本文の `patientId` がパスと違う記録・直す・取り消す・確かめで 409 で何も書かず、監査に拒んだ記録が残る。別の患者の件の ID をパスの患者で直す・取り消す・確かめる・確かめ終わると 404 で、どちらの患者の版も増えない。別の件の版の ID を `expectedVersionId` に送ると 404。
+- (d) 二重の記録：同じ番号の有効な件があると 409。取り消した件と同じ番号は記録できる。同じ患者に同じ保険を同時に2つ送ると片方だけ 201（勧告ロックの試験。ロックを外す変異で落ちることを PR で確かめる）。別の患者なら同じ番号でも記録できる（家族は別の患者で同じ記号・番号・別の枝番になりうる）。
+- (e) 権限（REQ-701）：看護師・医師の書き込みは 403、管理栄養士・管理者の読みは 403。拒否が記録される。
+- (f) 監査：書き込みごとに 7.3節の種類が1件。読むと `OpenAsync` の閲覧が1件（対象 `insurance`）。監査ログに番号・理由が入らない。応答・失敗の本文・ログに番号を写さない。
+- (g) 公開の読みの口：`GetAsync`・`GetVersionAsync`・`CheckVersionsAsync` に別の患者の件・版を渡すと「ない」。
+
+### 10.3 DB の試験
+
+- `zero_app` で4つの表に UPDATE・DELETE ができない（関門の規則）。
+- CHECK：種類に合わない列の組（主保険に公費負担者番号、公費に記号）、NULL になれる列を NULL にした行（`prev_status` が NULL で `updated`、など）、取り消した版の後の版、版の番号の飛び、件と違う種類・患者の版、`created` の版への確かめ終わり、を拒む。
+- 分離：別の医療機関の設定で行が見えない。
+
+### 10.4 分離の試験（`tenant-isolation.md` 7.4節）
+
+別の医療機関の利用者から、5節のすべての口（読む・記録・直す・取り消す・確かめ・確かめ終わり・確かめ待ちの一覧と件数）で、この医療機関の保険が「ない」と同じ応答になり、何も書かれない（REQ-703、NFR-015 の1）。公開の読みの口も同じ。
+
+### 10.5 書き出し・取り込み
+
+8.3節の元の DB で書き出し → 空の DB に取り込み → 4つの表の全列が一致。(B) の規則ごとに細工した書き出し（時点の職種がない職員の版、版の飛び、記録した日より後の確かめた日）が拒まれる。
+
+### 10.6 実装の後に動かして確かめること（PR の「確かめたこと」に書く）
+
+- 開発用の DB と画面で、架空の患者に主保険と公費を記録し、1件を直し、1件を取り消し、確かめを記録し、確かめ待ちの一覧に載って確かめ終えると消えるところまでを通す（画面が 13節で決まった後。画面のない段階では API を curl で）。
+- 2つのタブで別の患者を開き、古いタブから保険を記録して 409 になることを見る。
+- アプリのログ・監査ログに保険者番号・記号・番号が出ていないことを grep で確かめる。
+- 架空の2万人に1〜3件の保険を入れて、5.6節の読みと確かめ待ちの件数が目安（200ms）に収まるかを測る（`patients.md` 9.5節と同じ目安）。
+
+## 11. チケットの分け方の案（PM へ）
+
+| 案 | 目的 | 受入条件の要点 | 依存 | リスク | 触るモジュール |
+| --- | --- | --- | --- | --- | --- |
+| #90（今のチケット） | 保険の記録（4〜8・10節） | REQ-207 の1・3・5、REQ-208 の5（保険）、公開の読みの口（7.1節）、書き出しの範囲（8節）、HZ-013・014 と M3-01 の危険の行、【患者の照合】。REQ-207 の4 は「Patients が組合せ番号を作らない・持たない」まで | #87（済み） | A | Patients、Audit（種類を足す）、画面 |
+| INS-2（新しく作る） | レセコンの保険の組合せ番号との対応（9節） | REQ-207 の4（対応づけて持つ）、REQ-501 の5 の保険の分（対応のない・古い保険では送らない。送信に組合せ番号を載せる時点で）、9.2節の照合、9.3節の古くなった対応の表示、書き出しの範囲（`billing_link` の範囲に2〜3表を足す） | #90、M3-13（会計連携に触る順） | A | BillingLink、画面 |
+
+- #90 の受入条件の3つ目（「…レセコンの保険の組合せ番号との対応（REQ-207 の4）…まで」）を、上の表のとおり INS-2 に移すことを勧める。理由は 3.4節（会計連携に触る順、送信に組合せ番号を使うのは後）。PM が #90 に残すと決めた場合は、#90 の中で Patients の PR を先に、会計連携の PR を M3-13 の取り込みの後に出す。
+- M3-01（#530）は、この設計の 7.1節の口を使い、受付の側に `encounter_insurance_selection`（`visit-flow.md` 10.2節）を足す。選んだ保険は件の ID と、そのとき見ていた版の ID（`InsuranceVersionId`）の両方を持つことを勧める（後で保険を直しても、受付のときにどの内容で受けたかが読める。REQ-208 の3 と同じ考え）。
+
+## 12. 未決事項
+
+1. 労災・自賠責・自費、高齢受給者証・限度額適用認定証（負担の区分に関わる証）を記録するか。REQ-207 の範囲の外で、負担の計算はレセコン（ADR-0006）。要るとわかったら、`kind` を足すか別の表にするかを決める（`kind` の CHECK を広げるだけで件・版の形は変わらない）。
+2. 保険者番号・公費負担者番号の検証番号の規則（4.2節）。実装の PR で公開資料で確かめられなければ、`researcher` の調査に回す。
+3. 被保険者の記号・番号を画面でどこまで出すか（伏せ字にするか）。告知要求の制限は、事業者が求めることを制限するもので、医療機関の窓口での確認と記録は対象の外と考える【推測】。画面の設計（13節）で決める。
+4. M3-01 で受付の資格確認から確かめの記録（4.3節）を足すときの権限（3.3節・7.1節）。
+5. FHIR（JP-CLINS の R1012「被保険者の識別子」、Coverage の書き出し）は、この設計では作らない（`fhir-interchange.md` 2節で #90 が受け持つとされた項目）。版の表に要る項目（保険者番号・記号・番号・枝番、公費負担者番号・受給者番号）はそろっているので、FHIR の書き出しを作るチケットで変換だけを足す。`fhir-interchange.md` の受け持ちの行を、そのチケットに移すよう PM に知らせる。
+6. 保険医療機関コードを医療機関の設定に持つか（`fhir-interchange.md` 3.4節）。この設計では持たない（患者の保険ではなく医療機関の情報で、処方箋の様式（M3-12）か FHIR の OID の形のときに要る）。
+
+## 13. 画面と操作の流れ
+
+（画面設計担当 `ux-designer` が足す。患者の画面の中の「保険」の段（一覧・記録・直す・取り消す・確かめ）、確かめ待ちの一覧への保険の行。5節の API と 5.8節の応答の形に合わせ、足りない口があれば 5節への要望として書く。）
