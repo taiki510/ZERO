@@ -451,9 +451,9 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
                 });
                 return ([Task], null);
             }
-            case "c11a": // 設定の変更の value を範囲の外の日数（366）にした
+            case "c11a": // 設定の変更の value を、形は正しいまま範囲の外の日数（{"days": 366}。上限は365）にした
             {
-                Rewrite(f, Change, rows => { rows.Last()["value"] = "366"; return rows; });
+                Rewrite(f, Change, rows => { rows.Last()["value"] = "{\"days\": 366}"; return rows; });
                 return ([Change], null);
             }
             case "c11b": // 設定の変更の revision を飛ばした
@@ -589,7 +589,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-2")]
     [Trait("Hazard", "HZ-313")]
     public async Task Care_AfterImport_TaskDetailShowsTheSamePatientFromTheZeroSource()
@@ -613,7 +612,7 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
         {
             var detail = JsonNode.Parse(await BodyOkAsync(targetAdmin, $"/api/care/tasks/{G(id)}"))!;
             Assert.True((bool?)detail["patient"]?["readable"] == true, $"取り込み先で作業 {G(id)} の患者が読めない");
-            Assert.Equal(number, (string?)detail["patient"]?["patientNumber"]);
+            Assert.Equal(number, (string?)detail["patient"]?["patientKey"]?["value"]);
         }
 
         foreach (var number in x.Numbers)
@@ -652,7 +651,6 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     /// そのうえで取り込み先の最初の抽出を、元の抽出と比べる。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#560-2")]
     [Trait("Hazard", "HZ-203")]
     [Trait("Hazard", "HZ-313")]

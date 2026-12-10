@@ -8,8 +8,9 @@ namespace Zero.Api.Tests.TenantExport;
 
 /// <summary>
 /// 診療支援層（care）の書き出し・取り込み（#560、リスクA）の受入試験のうち、取り込み先に連携元の構成（CareSupport:Sources）を置いて、
-/// 職員が使う形（継続管理の API）で確かめるもの（tenant-export.md 17.9 の4・5・11、10 の key_system_differs）。
-/// qa の受入テストの PR #599 が「足場が要る」として残したもので、実装の PR で、取り込み先に構成を渡す足場（<see cref="TenantExportTestBase.NewTargetAsync"/> の settings）と一緒に足した。
+/// 職員が使う形（継続管理の API）で確かめるもの（tenant-export.md 17.9 の11、10 の key_system_differs と、17.9 の4の足し）。
+/// 実装担当が、取り込み先に構成を渡す足場（<see cref="TenantExportTestBase.NewTargetAsync"/> の settings）と一緒に足した。
+/// 17.9 の4・5 の主の試験は、qa が書いて臨床安全が承認した Issue560CareExportTests（PR #599 の 3ca482c）にある。
 /// 危険事象 HZ-313（取り込みで作業・連絡・割当が別の患者に結び付く）・HZ-203（閉じた作業の後の拾い直し）・HZ-213（台帳に載った患者が読めない）。
 ///
 /// 元の継続管理のデータは、通常の API（設定・登録・抽出・割当・連絡・誤記の印・閉じる・取り消す）で作る。
@@ -26,9 +27,6 @@ public sealed class Issue560CareExportUseTests : TenantExportTestBase
     private const string ZeroSystem = Zero.Kernel.Fhir.ZeroFhirCanonical.SidBase + "patient-number";
     private const string FixtureSystem = "https://example.invalid/fhir/sid/kakuu-patient-number";
     private const string OtherSystem = "https://example.invalid/fhir/sid/other-patient-number";
-
-    private static readonly string[] RunFields =
-        ["outcome", "asOfDate", "enrolledCount", "createdCount", "alreadyOpenCount", "suppressedCount", "unreadableCount", "outOfScopeCount", "notMatchingCount"];
 
     private static readonly Dictionary<string, string?> ZeroSource = new() { [$"CareSupport:Sources:{ZeroCode}:Kind"] = "zero" };
 
@@ -195,12 +193,17 @@ public sealed class Issue560CareExportUseTests : TenantExportTestBase
         return views;
     }
 
-    // ======================= 4. 使う形での確かめ（17.9 の4） =======================
+    // ======================= 4. 使う形での確かめの足し（17.9 の4。主は qa の Issue560CareExportTests の同じ条件の試験） =======================
 
+    /// <summary>
+    /// qa の受入試験（<see cref="Issue560CareExportTests.Care_AfterImport_TaskDetailShowsTheSamePatientFromTheZeroSource"/>）の足し。
+    /// 通常の API だけで作った履歴（自動の割当 → 同じ時刻の引継ぎ → 連絡 → 閉じる）を運ぶ。管理用の接続で入れた行ではないので、
+    /// 閉じた日時を前の割当・連絡より後にそろえる変更（CareTaskEndpoints.ClosedAtAsync）がなければ、取り込みが care.assignment_after_close で拒む。
+    /// </summary>
     [Fact]
     [Trait("Req", "#560-2")]
     [Trait("Hazard", "HZ-313")]
-    public async Task Care_AfterImport_TaskDetailShowsTheSamePatientFromTheZeroSource()
+    public async Task Care_AfterImport_HistoryMadeThroughTheApiIsImportedAndLooksTheSame()
     {
         var x = await SeedZeroSceneAsync();
         var before = await CareViewsAsync(x.C.AdminBrowser, x);
@@ -225,42 +228,6 @@ public sealed class Issue560CareExportUseTests : TenantExportTestBase
         // 同じ患者（本体の患者番号と台帳の鍵が同じ時点で運ばれ、同じ人を指す）・同じ連絡の経過・同じ割当の履歴・同じ閉じた理由に見える
         var after = await CareViewsAsync(admin, x);
         for (var i = 0; i < before.Count; i++) Assert.Equal(before[i], after[i]);
-    }
-
-    // ======================= 5. 移した後の最初の抽出（17.9 の5） =======================
-
-    [Fact]
-    [Trait("Req", "#560-2")]
-    [Trait("Hazard", "HZ-203")]
-    public async Task Care_AfterImport_FirstExtractionDoesNotRecreateClosedTasksWithUnchangedFacts()
-    {
-        var x = await SeedZeroSceneAsync();
-        var folder = await ExportOkAsync(x.C.Tenant);
-        var target = await NewTargetAsync(ZeroSource);
-        await ImportOkAsync(target, folder);
-        var (admin, _) = await ReissueAndLoginAsync(target, x.C.Tenant, x.C.Admin.User.UserId, x.C.Admin.User.DisplayName);
-
-        // 元と取り込み先で、同じ日（同じ試験の時計）に抽出する
-        var sourceRun = await ExtractAsync(x.C.AdminBrowser);
-        var targetRun = await ExtractAsync(admin);
-
-        static string Counts(JsonNode run) => string.Join(",", RunFields.Select(f => run[f]?.ToJsonString() ?? "null"));
-        Assert.Equal(Counts(sourceRun), Counts(targetRun));
-
-        // 対応済みにした患者1に、同じ事実のまま新しい作業ができない（2人目の電話を生まない。HZ-203）。元でもできないことを先に確かめる
-        foreach (var db in new[] { Root.Database, target.Database })
-            Assert.Equal(0, await CountAsync(db, "SELECT count(*) FROM care.task WHERE tenant_id = @t AND patient_key_value = @v AND status = 'open'", ("t", x.C.Tenant.Id), ("v", x.Numbers[0])));
-
-        // 作られた作業・「閉じた後も条件に当たり続けている」・「台帳の要確認」が、件数と鍵まで同じ
-        const string Tasks = "SELECT patient_key_value || '|' || kind || '|' || status || '|' || fact_fingerprint || '|' || (created_by_run_id = (SELECT id FROM care.extraction_run WHERE tenant_id = @t ORDER BY run_at DESC, id DESC LIMIT 1)) FROM care.task WHERE tenant_id = @t ORDER BY 1";
-        const string Enrollments = "SELECT e.patient_key_value || '|' || coalesce(e.last_source_state, '-') || '|' || coalesce(t.patient_key_value, '-') FROM care.enrollment e LEFT JOIN care.task t ON t.tenant_id = e.tenant_id AND t.id = e.still_matching_closed_task_id WHERE e.tenant_id = @t ORDER BY 1";
-        Assert.Equal(await TextsAsync(Root.Database, Tasks, ("t", x.C.Tenant.Id)), await TextsAsync(target.Database, Tasks, ("t", x.C.Tenant.Id)));
-        Assert.Equal(await TextsAsync(Root.Database, Enrollments, ("t", x.C.Tenant.Id)), await TextsAsync(target.Database, Enrollments, ("t", x.C.Tenant.Id)));
-        static string Lists(JsonNode list) => string.Join(";",
-            (list["stillMatchingAfterClose"]?.AsArray() ?? []).Select(r => (string?)r!["taskId"]).Order(StringComparer.Ordinal)
-            .Concat((list["enrollmentsToCheck"]?.AsArray() ?? []).Select(r => (string?)r!["patientKey"]!["value"] + "|" + (string?)r!["state"]).Order(StringComparer.Ordinal)));
-        Assert.Equal(Lists(JsonNode.Parse(await BodyOkAsync(x.C.AdminBrowser, $"{Care}/tasks?state=open"))!),
-            Lists(JsonNode.Parse(await BodyOkAsync(admin, $"{Care}/tasks?state=open"))!));
     }
 
     // ======================= 架空の連携元の場面 =======================
