@@ -384,6 +384,9 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
 
     // ---- 他のモジュールが頼る口 ----
 
+    /// <summary>受付の取消の 409 で残っている種類として示す符号（#531、preinterview.md 6.7）。</summary>
+    public string RecordKind => "prescription";
+
     /// <summary>下書き・破棄したものを含め、受付に処方が1件でもあるか（受付の取消の確かめ。13節の10：破棄しただけの処方も数える）。</summary>
     public async Task<bool> HasAnyRecordAsync(EncounterId encounter, CancellationToken cancellationToken) =>
         (await QueryAsync("SELECT count(*) FROM orders.prescription WHERE encounter_id = @e", r => r.GetInt64(0), cancellationToken, ("e", encounter.Value))).Single() > 0;

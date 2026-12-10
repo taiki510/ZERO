@@ -8,7 +8,9 @@ namespace Zero.Modules.Records;
 /// <param name="Profession">職種で絞る（null なら絞らない）。</param>
 /// <param name="ItemType">項目の種類で絞る（null なら絞らない）。</param>
 /// <param name="Limit">返す件数の上限（診療の日時の新しい順に切る）。</param>
-public sealed record PatientTimelineQuery(PatientId Patient, string? Profession, string? ItemType, DateTimeOffset? From, DateTimeOffset? Before, int Limit);
+/// <param name="IncludeVoided">取消した項目を印つきで出すか（既定は出さない。record-history.md 4節。予診で使う。#531）。</param>
+public sealed record PatientTimelineQuery(
+    PatientId Patient, string? Profession, string? ItemType, DateTimeOffset? From, DateTimeOffset? Before, int Limit, bool IncludeVoided = false);
 
 /// <summary>
 /// 時系列の項目1件。<paramref name="Row"/> は画面にそのまま返す行（JSON にする値の組）で、集める側は中身を読まず並べるだけ。
@@ -30,4 +32,10 @@ public interface IPatientTimelineSource
     Task<bool> CanReadAsync(CancellationToken cancellationToken);
 
     Task<IReadOnlyList<PatientTimelineItem>> ListAsync(PatientTimelineQuery query, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 読めるが、呼んだ職員には一部を除いて返した種類（例：管理栄養士の予診は身長・体重だけ。preinterview.md 6.8）。集める側は <c>omittedItemTypes</c> に足し、
+    /// 画面が「ない」と読ませない。既定は空（既存の口は変えない）。
+    /// </summary>
+    Task<IReadOnlyList<string>> PartiallyOmittedItemTypesAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 }

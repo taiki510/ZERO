@@ -36,6 +36,7 @@ internal static partial class RecordsEndpoints
         api.MapPut("/records/{recordId}/draft", SaveAsync).RequireOperation(Operation.PhysicianRecordWrite);
         api.MapPost("/records/{recordId}/finalize", FinalizeAsync).RequireOperation(Operation.PhysicianRecordWrite);
         MapCorrections(api);
+        MapPreinterviews(api);
     }
 
     // ---- 共通 ----
@@ -178,15 +179,8 @@ internal static partial class RecordsEndpoints
         return id => new { staffId = id.Value, displayName = names.TryGetValue(id, out var name) ? name : null };
     }
 
-    private static string EncounterStatusCode(EncounterStatus status) => status switch
-    {
-        EncounterStatus.Accepted => "accepted",
-        EncounterStatus.InExamination => "in_examination",
-        EncounterStatus.ExaminationFinished => "examination_finished",
-        EncounterStatus.AwaitingBilling => "awaiting_billing",
-        EncounterStatus.Cancelled => "cancelled",
-        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
-    };
+    /// <summary>受付の状態の符号（変換は Reception の1か所。#531、preinterview.md 6.6）。</summary>
+    private static string EncounterStatusCode(EncounterStatus status) => EncounterStatusCodeNames.Of(status);
 
     // ---- 下書きの作成（6.3） ----
 

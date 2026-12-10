@@ -10,7 +10,8 @@ import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Dialog, Notice, PatientNumber } from '../patients/ui'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
-import { fetchEncounter, type EncounterDetail } from '../reception/api'
+import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
+import { PreinterviewPanel } from './PreinterviewPanel'
 import { formatTime, statusLabels, visitKindLabels } from '../reception/format'
 import {
   allBlank,
@@ -56,6 +57,8 @@ type Props = {
   onRereadAllergy?: () => void
   /** この患者を開いたときに選んだ理由（版の一覧にそのまま付ける。record-corrections.md 16.8）。 */
   accessReason?: string | null
+  /** 予診の面を出すか（preinterview.record.view か height_weight.view。#531）。 */
+  canReadPreinterview?: boolean
 }
 
 const emptySoap: Soap = { subjective: '', objective: '', assessment: '', plan: '' }
@@ -145,7 +148,7 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, canPrescribe = false, allergyText = '', onRereadAllergy, accessReason = null }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, canPrescribe = false, allergyText = '', onRereadAllergy, accessReason = null, canReadPreinterview = false }: Props) {
   const env = useContext(PatientsEnvContext)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
   const [records, setRecords] = useState<EncounterRecords | null>(null)
@@ -456,9 +459,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
 
   // 受付済みの受付を開いたら、フォーカスを［診察を始める］に置く（14.6節）。下書きを読み終えて段が描かれてから。
   const ready = draft !== null
+  const beforeExamination = encounter !== null && isBeforeExamination(encounter.status) // 予診済みも「診察を始める前」（preinterview.md 6.6）
   useEffect(() => {
-    if (ready && encounter?.status === 'accepted') startRef.current?.focus()
-  }, [ready, encounter?.status])
+    if (ready && beforeExamination) startRef.current?.focus()
+  }, [ready, beforeExamination])
 
   const openConfirm = async () => {
     setMessage(null)
@@ -740,7 +744,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   }
   if (encounter === null || records === null || draft === null) return <p role="status">診察画面を読み込んでいます…</p>
 
-  const started = encounter.status !== 'accepted'
+  const started = !isBeforeExamination(encounter.status) // 予診済みも「診察を始める前」（preinterview.md 6.6）
   const readOnly = !started || block !== null || confirm !== null || encounter.status === 'cancelled'
   const outsideDate = draft.outside && clinicalInput === null
   const canFinalize = draft.recordId !== null || !allBlank(form)
@@ -847,6 +851,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         )}
       </header>
       {background}
+      {/* 予診（看護師が記録した測定値と聞き取り。#531。診察画面では読むだけ） */}
+      {canReadPreinterview && <PreinterviewPanel encounterId={encounterId} patientId={patient.patientId} accessReason={accessReason} canRecord={false} />}
 
       {canPrescribe && (
         <div role="tablist" aria-label="診察画面の面" className="exam-tabs">

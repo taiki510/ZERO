@@ -144,7 +144,8 @@ internal static class FhirConversion
             Identifier = [new Identifier(ZeroFhirNamespaces.Encounter, id)],
             Status = e.Status switch
             {
-                ZeroEncounterStatus.Accepted => Encounter.EncounterStatus.Arrived,
+                // 予診済みも来院済み・診察前（triaged は重症度の評価を意味するので使わない。#531、preinterview.md 6.6・16節の4）。
+                ZeroEncounterStatus.Accepted or ZeroEncounterStatus.PreExamined => Encounter.EncounterStatus.Arrived,
                 ZeroEncounterStatus.InExamination => Encounter.EncounterStatus.InProgress,
                 // 診察が終われば受診は終わったものとし、会計は受診の状態に入れない（6.3節）。
                 ZeroEncounterStatus.ExaminationFinished or ZeroEncounterStatus.AwaitingBilling => Encounter.EncounterStatus.Finished,

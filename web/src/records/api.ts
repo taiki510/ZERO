@@ -5,7 +5,8 @@ import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 import type { PatientId } from '../patients/patientId'
 import { parseRxLine, type RxLine } from '../prescriptions/api'
-import type { EncounterStatus } from '../reception/api'
+import { isEncounterStatus, type EncounterStatus } from '../reception/api'
+import { parsePreinterviewRow, type PreinterviewRow } from './preinterview'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -37,7 +38,7 @@ function staffRef(value: unknown): StaffRef {
 }
 
 function encounterStatus(value: unknown): EncounterStatus {
-  if (value === 'accepted' || value === 'in_examination' || value === 'examination_finished' || value === 'awaiting_billing' || value === 'cancelled') return value
+  if (isEncounterStatus(value)) return value
   throw new UnexpectedResponseError('受付の状態の形が違います')
 }
 
@@ -354,7 +355,7 @@ export function existingRecordId(body: Record<string, unknown>): string | null {
 // ---- 過去の記録（受付をまたぐ時系列。REQ-302。docs/specs/record-history.md） ----
 
 /** 記録の種類（いま作ってあるのは医師の SOAP だけ。看護・栄養指導の記録は M3 で足す）。 */
-export type HistoryRecordType = 'physician_soap' | 'prescription'
+export type HistoryRecordType = 'physician_soap' | 'prescription' | 'preinterview'
 /** 書いた職員の職種。 */
 export type HistoryProfession = 'physician' | 'nurse' | 'dietitian'
 
@@ -395,11 +396,16 @@ export type HistoryPrescription = {
 
 export type HistoryOtherDraft = { readonly patientId: string; readonly recordId: string; readonly encounterId: string | null; readonly author: StaffRef }
 
+/** 時系列の予診の行（preinterview.md 6.8）。 */
+export type HistoryPreinterview = PreinterviewRow & { readonly patientId: string; readonly encounterId: string; readonly clinicalAt: string; readonly author: StaffRef }
+
 export type RecordHistory = {
   readonly patientId: string
   readonly records: readonly HistoryRow[]
   /** 他のモジュールの項目（いまは処方）。画面が records と診療の日時で並べ合わせる。処方を読めない職種には空。 */
   readonly prescriptions: readonly HistoryPrescription[]
+  /** 予診（#531、preinterview.md 6.8）。今の版を、測った日時を診療の日時として持つ。管理栄養士には身長・体重だけ（withheld）。 */
+  readonly preinterviews: readonly HistoryPreinterview[]
   /** 権限のため一覧に出さなかった項目の種類（中身・件数は返らない）。「ない」ではなく「見せていない」を伝えるのに使う。 */
   readonly omittedItemTypes: readonly HistoryRecordType[]
   readonly truncated: boolean
@@ -442,7 +448,7 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
     return {
       patientId: str(r.patientId, '患者ID'),
       omittedItemTypes: r.omittedItemTypes === undefined ? [] : list(r.omittedItemTypes).map((t) => {
-        if (t === 'physician_soap' || t === 'prescription') return t
+        if (t === 'physician_soap' || t === 'prescription' || t === 'preinterview') return t
         throw new UnexpectedResponseError('記録の種類の形が違います')
       }),
       truncated: r.truncated === true,
@@ -468,7 +474,11 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
           rewriteOf: rewriteOf(f.rewriteOf),
         }
       }),
-      prescriptions: list(r.otherItems).map((x): HistoryPrescription => {
+      preinterviews: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'preinterview').map((x): HistoryPreinterview => {
+        const f = rec(x)
+        return { ...parsePreinterviewRow(f), patientId: str(f.patientId, '患者ID'), encounterId: str(f.encounterId, '受付ID'), clinicalAt: str(f.clinicalAt, '診療の日時'), author: staffRef(f.author) }
+      }),
+      prescriptions: list(r.otherItems).filter((x) => !(isRecord(x) && x.recordType === 'preinterview')).map((x): HistoryPrescription => {
         const f = rec(x)
         if (f.recordType !== 'prescription') throw new UnexpectedResponseError('記録の種類の形が違います')
         return {

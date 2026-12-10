@@ -124,6 +124,9 @@ internal sealed class EncounterStore(
     public Task<EncounterTransitionResult> RecordFinalizedAsync(LockedEncounter encounter, Guid recordVersionId, CancellationToken cancellationToken) =>
         ProgressAsync(encounter, recordVersionId, Causes.RecordFinalized, null, cancellationToken);
 
+    public Task<EncounterTransitionResult> PreinterviewRecordedAsync(LockedEncounter encounter, PreinterviewVersionRef preinterviewVersion, CancellationToken cancellationToken) =>
+        ProgressAsync(encounter, preinterviewVersion.Value, Causes.PreinterviewRecorded, null, cancellationToken);
+
     public Task<EncounterTransitionResult> BillingSubmittedAsync(LockedEncounter encounter, Guid submissionId, EncounterTransitionActor actor, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
@@ -179,7 +182,12 @@ internal sealed class EncounterStore(
             return EncounterTransitionResult.Cancelled;
         }
 
-        var target = cause == Causes.RecordFinalized ? EncounterStatus.ExaminationFinished : EncounterStatus.AwaitingBilling;
+        var target = cause switch
+        {
+            Causes.RecordFinalized => EncounterStatus.ExaminationFinished,
+            Causes.PreinterviewRecorded => EncounterStatus.PreExamined,
+            _ => EncounterStatus.AwaitingBilling,
+        };
         if (status >= target)
         {
             return EncounterTransitionResult.AlreadyAhead;

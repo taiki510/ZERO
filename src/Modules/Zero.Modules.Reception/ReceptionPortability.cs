@@ -214,11 +214,15 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
     [
         (null, EncounterStatusCodes.Accepted, Causes.Accepted),
         (EncounterStatusCodes.Accepted, EncounterStatusCodes.InExamination, Causes.ExaminationStarted),
+        (EncounterStatusCodes.Accepted, EncounterStatusCodes.PreExamined, Causes.PreinterviewRecorded), // 予診（#531、preinterview.md 6.6）
+        (EncounterStatusCodes.PreExamined, EncounterStatusCodes.InExamination, Causes.ExaminationStarted),
+        (EncounterStatusCodes.PreExamined, EncounterStatusCodes.ExaminationFinished, Causes.RecordFinalized),
         (EncounterStatusCodes.Accepted, EncounterStatusCodes.ExaminationFinished, Causes.RecordFinalized),
         (EncounterStatusCodes.InExamination, EncounterStatusCodes.ExaminationFinished, Causes.RecordFinalized),
         (EncounterStatusCodes.ExaminationFinished, EncounterStatusCodes.AwaitingBilling, Causes.BillingSubmitted),
         (EncounterStatusCodes.Accepted, EncounterStatusCodes.Cancelled, Causes.Cancelled),
         (EncounterStatusCodes.InExamination, EncounterStatusCodes.Cancelled, Causes.Cancelled),
+        (EncounterStatusCodes.PreExamined, EncounterStatusCodes.Cancelled, Causes.Cancelled), // 予診を取消した後の受付の取消（#531）
 
         // 記録を取り消した後の受付の取消（record-corrections.md、EncounterCancellation.CancelCoreAsync）と、レセコンの受付の取消の口（#431。会計待ちの受付を取り消す）。
         // #433 で会計連携の取消の送信を往復させて見つけた（一覧に無く、取消のある医療機関を取り込めなかった）。
@@ -334,6 +338,8 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
                 {
                     Causes.ExaminationStarted or Causes.RecordFinalized => Operation.PhysicianRecordWrite,
                     Causes.Accepted or Causes.Cancelled => Operation.AppointmentManage,
+                    // 予診の記録の遷移：予診を記録できる職員は、少なくとも身長・体重の予診を記録できる（#531、preinterview.md 8節。中身に要る操作は Records の版で確かめる）。
+                    Causes.PreinterviewRecorded => Operation.PreinterviewHeightWeightRecord,
                     _ => null, // 会計連携へ送った遷移：ここでは職員の実在だけを確かめる。会計連携の取り込みが、sourceId が同じ受付の送信を指すことと、changedBy がその送信の requestedBy（時点の billing.operate を確かめた職員）と同じことを確かめる（3.3節・14.5節）
                 };
                 // 背景の処理の自動の送信の遷移（system）は職員を持たない。staff の行だけ職員の実在を確かめる（billing-automation.md 15.3）。

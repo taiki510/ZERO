@@ -105,11 +105,11 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_encounter_status_change_first", "(sequence = 1) = (from_status IS NULL)");
                 t.HasCheckConstraint("ck_encounter_status_change_from_status", $"from_status IS NULL OR from_status IN ({EncounterStatusCodes.SqlList})");
                 t.HasCheckConstraint("ck_encounter_status_change_to_status", $"to_status IN ({EncounterStatusCodes.SqlList})");
-                t.HasCheckConstraint("ck_encounter_status_change_cause", "cause IN ('accepted','examination_started','record_finalized','billing_submitted','cancelled')");
+                t.HasCheckConstraint("ck_encounter_status_change_cause", "cause IN ('accepted','examination_started','record_finalized','billing_submitted','cancelled','preinterview_recorded')");
                 t.HasCheckConstraint("ck_encounter_status_change_reason",
                     "(cause = 'cancelled' AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause <> 'cancelled' AND reason IS NULL)");
                 t.HasCheckConstraint("ck_encounter_status_change_source",
-                    "(cause IN ('record_finalized','billing_submitted')) = (source_id IS NOT NULL)");
+                    "(cause IN ('record_finalized','billing_submitted','preinterview_recorded')) = (source_id IS NOT NULL)");
                 // 遷移の主体（ADR-0038 決定4、billing-automation.md 8.2）：system（背景の処理）は職員の列が NULL で、会計連携の送信が進めた行だけ。
                 t.HasCheckConstraint("ck_encounter_status_change_changed_by_kind", "changed_by_kind IN ('staff','system')");
                 t.HasCheckConstraint("ck_encounter_status_change_changed_by", "(changed_by_kind = 'staff') = (changed_by IS NOT NULL)");
@@ -403,16 +403,18 @@ internal sealed class AppointmentStateRow : ITenantScoped
 internal static class EncounterStatusCodes
 {
     public const string Accepted = "accepted";
+    public const string PreExamined = "pre_examined";
     public const string InExamination = "in_examination";
     public const string ExaminationFinished = "examination_finished";
     public const string AwaitingBilling = "awaiting_billing";
     public const string Cancelled = "cancelled";
 
-    public const string SqlList = "'accepted','in_examination','examination_finished','awaiting_billing','cancelled'";
+    public const string SqlList = "'accepted','pre_examined','in_examination','examination_finished','awaiting_billing','cancelled'";
 
     public static string Code(EncounterStatus status) => status switch
     {
         EncounterStatus.Accepted => Accepted,
+        EncounterStatus.PreExamined => PreExamined,
         EncounterStatus.InExamination => InExamination,
         EncounterStatus.ExaminationFinished => ExaminationFinished,
         EncounterStatus.AwaitingBilling => AwaitingBilling,
@@ -424,6 +426,7 @@ internal static class EncounterStatusCodes
     public static EncounterStatus Parse(string code) => code switch
     {
         Accepted => EncounterStatus.Accepted,
+        PreExamined => EncounterStatus.PreExamined,
         InExamination => EncounterStatus.InExamination,
         ExaminationFinished => EncounterStatus.ExaminationFinished,
         AwaitingBilling => EncounterStatus.AwaitingBilling,
@@ -439,6 +442,7 @@ internal static class Causes
     public const string RecordFinalized = "record_finalized";
     public const string BillingSubmitted = "billing_submitted";
     public const string Cancelled = "cancelled";
+    public const string PreinterviewRecorded = "preinterview_recorded";
 }
 
 internal static class VisitKinds

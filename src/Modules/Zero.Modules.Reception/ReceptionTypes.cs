@@ -38,10 +38,15 @@ public readonly record struct DepartmentId : IGuidIdentifier<DepartmentId>
     public override string ToString() => Value.ToString();
 }
 
-/// <summary>受付の状態（docs/specs/visit-flow.md 5.1節の符号の表）。後ろへは戻らない（手での戻しは M3）。</summary>
+/// <summary>
+/// 受付の状態（docs/specs/visit-flow.md 5.1節の符号の表）。後ろへは戻らない（手での戻しは M3）。並びは状態の順位（<c>&gt;=</c> で比べる所がある）。
+/// 予診済み（#531、docs/specs/preinterview.md 6.6、ADR-0043 の決定5）は受付済みと診察中の間で、「診察を始める前」の側に入る。
+/// 値を足すときは符号の変換（<see cref="EncounterStatusCodeNames"/>）と、状態を値と比べる箇所（設計メモ 6.6 の一覧）を直す。
+/// </summary>
 public enum EncounterStatus
 {
     Accepted,
+    PreExamined,
     InExamination,
     ExaminationFinished,
     AwaitingBilling,
@@ -189,6 +194,27 @@ public interface IEncounterProgress
     /// ほかは <see cref="InvalidOperationException"/>（不具合）。
     /// </summary>
     Task<EncounterTransitionResult> BillingSubmittedAsync(LockedEncounter encounter, Guid submissionId, EncounterTransitionActor actor, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 予診の記録による遷移：受付済み → 予診済み（#531、docs/specs/preinterview.md 6.6）。予診済み以降なら変えない（<see cref="EncounterTransitionResult.AlreadyAhead"/>）。
+    /// 取消なら <see cref="EncounterTransitionResult.Cancelled"/>。主体は今の要求の職員。<paramref name="preinterviewVersion"/> は予診の版1の ID
+    /// （Reception は Records の型を参照できないので、Reception の側の型 <see cref="PreinterviewVersionRef"/> で受ける。遷移の行の source_id に写すだけ）。
+    /// </summary>
+    Task<EncounterTransitionResult> PreinterviewRecordedAsync(LockedEncounter encounter, PreinterviewVersionRef preinterviewVersion, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 受付の遷移の元になった予診の版の ID（#531）。Records の予診の版 ID を、Reception の公開の口で素の Guid にしないための型（visit-flow.md 4.2）。
+/// </summary>
+public readonly record struct PreinterviewVersionRef(Guid Value);
+
+/// <summary>
+/// 受付の状態の API・DB の符号（visit-flow.md 5.1節）。他のモジュールは状態の符号をここから得て、自分で switch を持たない（#531、preinterview.md 6.6）。
+/// </summary>
+public static class EncounterStatusCodeNames
+{
+    /// <summary>状態の符号（例：<c>pre_examined</c>）。</summary>
+    public static string Of(EncounterStatus status) => EncounterStatusCodes.Code(status);
 }
 
 /// <summary>前のトランザクション（または別の作業の単位）で取った <see cref="LockedEncounter"/> を使おうとした（ロックが切れている）。</summary>
@@ -240,6 +266,12 @@ public interface IEncounterRecordPresence
     /// 破棄した下書きしかない記録・取消した記録は数えない（#422、docs/specs/record-corrections.md 4.2）。Orders の実装は自分の規則で答える。
     /// </summary>
     Task<bool> HasAnyRecordAsync(EncounterId encounter, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// この実装が数える記録の種類の符号（<c>clinical_record</c>・<c>preinterview</c>・<c>prescription</c>・<c>disease</c>）。受付の取消の 409 encounter-has-records の
+    /// 本文 <c>remainingRecordKinds</c> に、true を返した実装の種類を入れる（#531、preinterview.md 6.7）。
+    /// </summary>
+    string RecordKind { get; }
 }
 
 /// <summary>受付の記録の状態（受付一覧の「記録はすべて取消」の印のため。record-corrections.md 4.2・7.5）。</summary>

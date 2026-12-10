@@ -127,6 +127,14 @@ public sealed partial class AuditAction
     /// <summary>書き直しの候補の一覧（返した候補の患者ごとに1行。0件なら患者なしの1行）。</summary>
     public static readonly AuditAction RecordRewriteSourcesListed = Define("record.rewrite_sources_listed", ChainKind.Audit);
 
+    // 予診の記録・訂正・取消と測定の項目の変更（#531、docs/specs/preinterview.md 8節）。患者IDは書いた行の患者。値・聞き取り・理由は入れない（REQ-704 の2）。
+    public static readonly AuditAction PreinterviewRecorded = Define("preinterview.recorded", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PreinterviewCorrected = Define("preinterview.corrected", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PreinterviewVoided = Define("preinterview.voided", ChainKind.Audit, requiresPatient: true);
+
+    /// <summary>測定の項目の作成・変更（対象は records.measurement_item_change の行。患者IDなし）。</summary>
+    public static readonly AuditAction MeasurementItemChanged = Define("measurement_item.changed", ChainKind.Audit);
+
     // 処方の下書き・確定・破棄（#421、docs/specs/prescriptions.md 8節）。患者IDは処方の行の値から取る。薬の名前・量・補足は入れない。
     public static readonly AuditAction PrescriptionDraftCreated = Define("prescription.draft_created", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PrescriptionDraftSaved = Define("prescription.draft_saved", ChainKind.Audit, requiresPatient: true);
@@ -334,6 +342,15 @@ public sealed class AuditTargetType
 
     /// <summary>診療録の確定した版（records.record_version の行。#245）。</summary>
     public static readonly AuditTargetType RecordVersion = new("record_version");
+
+    /// <summary>予診（records.preinterview の行。#531）。</summary>
+    public static readonly AuditTargetType Preinterview = new("preinterview");
+
+    /// <summary>予診の版（records.preinterview_version の行。#531）。</summary>
+    public static readonly AuditTargetType PreinterviewVersion = new("preinterview_version");
+
+    /// <summary>測定の項目の変更の履歴（records.measurement_item_change の行。#531）。</summary>
+    public static readonly AuditTargetType MeasurementItemChange = new("measurement_item_change");
 
     /// <summary>処方（orders.prescription の行。#421）。</summary>
     public static readonly AuditTargetType Prescription = new("prescription");

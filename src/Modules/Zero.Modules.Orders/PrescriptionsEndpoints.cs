@@ -153,15 +153,8 @@ internal static class PrescriptionsEndpoints
 
     private static AuditTarget RxTarget(Guid id) => new(AuditTargetType.Prescription, AuditTargetId.From(id));
 
-    private static string EncounterStatusCode(EncounterStatus status) => status switch
-    {
-        EncounterStatus.Accepted => "accepted",
-        EncounterStatus.InExamination => "in_examination",
-        EncounterStatus.ExaminationFinished => "examination_finished",
-        EncounterStatus.AwaitingBilling => "awaiting_billing",
-        EncounterStatus.Cancelled => "cancelled",
-        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
-    };
+    /// <summary>受付の状態の符号（変換は Reception の1か所。#531、preinterview.md 6.6）。</summary>
+    private static string EncounterStatusCode(EncounterStatus status) => EncounterStatusCodeNames.Of(status);
 
     private static async Task<Func<Guid, object>> StaffRefsAsync(IStaffDirectory staff, IEnumerable<Guid> ids, CancellationToken ct)
     {

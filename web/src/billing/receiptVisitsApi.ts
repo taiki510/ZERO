@@ -3,7 +3,7 @@
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 import { parsePatientId, type PatientId } from '../patients/patientId'
-import type { EncounterStatus, VisitKind } from '../reception/api'
+import { encounterStatuses, type EncounterStatus, type VisitKind } from '../reception/api'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -101,7 +101,7 @@ export type ReceiptVisitRow = {
 
 export type ReceiptVisitList = { readonly date: string; readonly items: readonly ReceiptVisitRow[] }
 
-const statuses: readonly EncounterStatus[] = ['accepted', 'in_examination', 'examination_finished', 'awaiting_billing', 'cancelled']
+const statuses: readonly EncounterStatus[] = encounterStatuses
 
 function zeroEncounter(value: unknown): ZeroEncounter {
   const r = rec(value)

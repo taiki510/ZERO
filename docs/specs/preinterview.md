@@ -90,7 +90,7 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 ### 4.2 Reception に足すもの
 
 - `EncounterStatus.PreExamined`（符号 `pre_examined`、名前「予診済み」）。
-- `IEncounterProgress.PreinterviewRecordedAsync(LockedEncounter, Guid preinterviewVersionId, CancellationToken)`：`accepted` → `pre_examined`。既に先なら `AlreadyAhead`、取消なら `Cancelled`。主体は今の要求の職員（`changed_by_kind = 'staff'`）。`Guid` を素で受けるのは `RecordFinalizedAsync` と同じ例外（`visit-flow.md` 4.2。Reception は Records の型を参照できない。遷移の行の `source_id` に写すだけ）。
+- `IEncounterProgress.PreinterviewRecordedAsync(LockedEncounter, PreinterviewVersionRef preinterviewVersion, CancellationToken)`（【実装で変えた】素の `Guid` の代わりに Reception の側の型 `PreinterviewVersionRef` で受ける。公開の口で識別子を素の Guid にしない既存の試験（`Issue244ReceptionDatabaseTests`）に合わせた）：`accepted` → `pre_examined`。既に先なら `AlreadyAhead`、取消なら `Cancelled`。主体は今の要求の職員（`changed_by_kind = 'staff'`）。`Guid` を素で受けるのは `RecordFinalizedAsync` と同じ例外（`visit-flow.md` 4.2。Reception は Records の型を参照できない。遷移の行の `source_id` に写すだけ）。
 - 遷移の表（6.6）と、受付一覧の状態の絞り込みの符号に `pre_examined` を足す。
 - `IEncounterRecordPresence` に種類の符号 `RecordKind` を足し、受付の取消の 409 `encounter-has-records` の本文に `remainingRecordKinds` を入れる（6.7）。
 
@@ -493,4 +493,4 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 4. FHIR の Encounter の状態で、`pre_examined` を `arrived` にした（6.6）。継続管理（`care-followup.md`）が `triaged` を別に扱う場面が出たら見直す。
 5. 測定の項目の管理の画面（管理者）は、このチケットに入れず、API だけを作る案を PM に出す（後のチケット案：「測定の項目の管理の画面」。目的：管理者が項目と範囲を画面で直せる。受入条件：7.1 の4つの口を使い、単位・桁を変えられないことと、範囲を設定していない項目が分かること。依存：#531。リスク区分：B（範囲は「確かめてから保存」で止めないため）。触るモジュール：画面だけ）。範囲の設定は既定で使わないので、画面がなくても CASE-01 は通る。
 6. 他の職員が記録した予診の見え方は、確定した記録と同じで、誰の予診でも見える（下書きを持たないため。REQ-302 の4 の「他人の下書き」に当たるものがない）。
-7. 管理栄養士や医師が身長・体重だけを記録した場合も、`accepted` の受付が「予診済み」に進む（6.6）。看護師の「予診待ち」（`status=accepted`）から患者が消え、血圧などを測らないまま診察に進みうる。REQ-106 の5 は看護師の予診を前提に書かれている。案：遷移させるのは `preinterview.record`（身長・体重だけの権限ではないもの）で記録したときに限る。実装の PR の着手前に決め、6.6 の表と PI-07 に書く（臨床安全のレビューの推奨4。業務の流れの漏れで、データの破損や取り違えではないため、実装の前に決めれば足りる）。
+7. 【実装で決めた（#531 の実装の PR）】案のとおり、遷移させるのは中身に `preinterview.record` が要る予診（聞き取りか、身長・体重の標準の項目のほかの測定値を含む予診）を記録したときに限った（6.6 の表は `visit-flow.md` 6.1 に写した。試験は PI-12 の「身長・体重だけでは予診済みに進めない」）。以下は元の記述：管理栄養士や医師が身長・体重だけを記録した場合も、`accepted` の受付が「予診済み」に進む（6.6）。看護師の「予診待ち」（`status=accepted`）から患者が消え、血圧などを測らないまま診察に進みうる。REQ-106 の5 は看護師の予診を前提に書かれている。案：遷移させるのは `preinterview.record`（身長・体重だけの権限ではないもの）で記録したときに限る。実装の PR の着手前に決め、6.6 の表と PI-07 に書く（臨床安全のレビューの推奨4。業務の流れの漏れで、データの破損や取り違えではないため、実装の前に決めれば足りる）。
