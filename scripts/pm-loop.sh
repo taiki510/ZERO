@@ -19,7 +19,7 @@
 #
 # 担当（scripts/agents.sh）が動いている間は、周の後と待ちの途中に、使用量の段階を見る（#320。
 # docs/specs/agent-usage-stages.md）。ZERO_LOOP_USAGE_WATCH_SEC ごと（上限に近いときは ZERO_LOOP_USAGE_WATCH_NEAR_SEC ごと）に
-# 使用量を測り（PMの周の初めに pm-cycle.sh が測った結果が新しければ、それを使う）、段階が「区切る」（上限。5時間枠90%・
+# 使用量を測り（PMの周の初めに pm-cycle.sh が測った結果が新しければ、それを使う）、段階が「区切る」（上限。5時間枠95%・
 # 週間枠95%）なら、動いている全担当に「区切って終える」を送り（agents.sh wrapup --by usage）、「止める」（98%）なら、
 # まだ終わっていない担当を止める（agents.sh stop --by usage）。運転設定が「停止」の周（11）では全担当に区切りを送り
 # （--by stop）、監視役の緊急停止の周（15）では短い猶予の区切りを送って（--by audit）、猶予の後も動いている担当を止める。

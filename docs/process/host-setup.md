@@ -198,17 +198,17 @@ Settings → Actions → Runners で、3台が Idle（待機中）になって�
 
 | 段階 | 5時間枠 | 週間枠 | すること | 変える環境変数 |
 | --- | --- | --- | --- | --- |
-| 上限（区切る） | 90% | 95% | 新しい担当とPMの周を起動しない。動いている全担当に「区切って終える」を送る（猶予10分） | `ZERO_USAGE_LIMIT_5H`・`ZERO_USAGE_LIMIT_7D`、猶予は `ZERO_USAGE_WRAPUP_GRACE_SEC`（既定 600） |
+| 上限（区切る） | 95% | 95% | 新しい担当とPMの周を起動しない。動いている全担当に「区切って終える」を送る（猶予10分） | `ZERO_USAGE_LIMIT_5H`・`ZERO_USAGE_LIMIT_7D`、猶予は `ZERO_USAGE_WRAPUP_GRACE_SEC`（既定 600） |
 | 止める | 98% | 98% | まだ終わっていない担当を止める（書きかけは作業コピーに残る） | `ZERO_USAGE_STOP_5H`・`ZERO_USAGE_STOP_7D` |
 
-5時間枠の値は2026-12-05 のオーナー判断、週間枠の95%は2026-12-04 のオーナー判断（オーナー自身が使う分を残すため）。週間枠の98%は設計で決めた値（区切りの猶予の間の増え方は1.3%ほどなので、オーナーの分は2〜3%残る）。測る間隔は `ZERO_LOOP_USAGE_WATCH_SEC`（既定 180）と `ZERO_LOOP_USAGE_WATCH_NEAR_SEC`（既定 60）。同時に動かす担当の数の上限は5（`ZERO_AGENTS_MAX`）。
+5時間枠の98%は2026-12-05 のオーナー判断、上限の95%は2026-12-10 のオーナー判断（#588。90%から変更）。上限に近い（測る間隔を縮める）のは、5時間枠は上限の10ポイント手前（85%）、週間枠は2ポイント手前（93%）。週間枠の95%は2026-12-04 のオーナー判断（オーナー自身が使う分を残すため）。週間枠の98%は設計で決めた値（区切りの猶予の間の増え方は1.3%ほどなので、オーナーの分は2〜3%残る）。測る間隔は `ZERO_LOOP_USAGE_WATCH_SEC`（既定 180）と `ZERO_LOOP_USAGE_WATCH_NEAR_SEC`（既定 60）。同時に動かす担当の数の上限は5（`ZERO_AGENTS_MAX`）。
 
-`~/.config/zero/pm.env` に古い値（`ZERO_USAGE_LIMIT_5H=75` など）が書かれていると、既定より優先される。#320 を取り込んだら、pm.env の `ZERO_USAGE_LIMIT_5H`・`ZERO_USAGE_LIMIT_7D`・`ZERO_AGENTS_MAX` の行を確かめ、上の値に合わせる（行を消せば既定が効く）。1回のサイクルの時間の上限は、Claude が3時間、git の操作などを含む全体が4時間。上限や待ち時間を変えるときは、`~/.config/zero/pm.env` に書く（なければ作る）。次の周から効き、サービスの起動し直しは要らない（使用量のリセットを待っている間は、次に確かめ直すとき、つまり最長1時間後から効く。すぐ効かせたいときは `sudo systemctl restart zero-pm-loop.service`）。
+`~/.config/zero/pm.env` に古い値（`ZERO_USAGE_LIMIT_5H=75` など）が書かれていると、既定より優先される。#320・#588 を取り込んだら、pm.env の `ZERO_USAGE_LIMIT_5H`・`ZERO_USAGE_LIMIT_7D`・`ZERO_AGENTS_MAX` の行を確かめる。`ZERO_USAGE_LIMIT_5H` の行は消して既定（95%）に任せる。pm.env に書いた `ZERO_USAGE_LIMIT_5H`・`ZERO_USAGE_LIMIT_7D` は、PMと担当だけでなく監視役（`scripts/host/audit-cycle.sh`）の上限にも効く（pm.env の値が起動時の環境変数より優先されるため）。95と書くと、監視役の5時間枠の上限（既定90%）も95%に上がる。監視役は1回の上限が大きく（15ドル相当、5時間枠の30%ほど）、98%の止めも効かないので、上げない。`ZERO_USAGE_LIMIT_7D`・`ZERO_AGENTS_MAX` は、上の値と違えば合わせる（行を消せば既定が効く）。効いているかは、連続運転のログ（`journalctl -u zero-pm-loop`）の使用量の行「新しい作業を始める上限 95%」で確かめる。1回のサイクルの時間の上限は、Claude が3時間、git の操作などを含む全体が4時間。上限や待ち時間を変えるときは、`~/.config/zero/pm.env` に書く（なければ作る）。次の周から効き、サービスの起動し直しは要らない（使用量のリセットを待っている間は、次に確かめ直すとき、つまり最長1時間後から効く。すぐ効かせたいときは `sudo systemctl restart zero-pm-loop.service`）。
 
 ```bash
 # ~/.config/zero/pm.env の例
-ZERO_USAGE_LIMIT_5H=90     # 5時間枠の上限（%）。ここで全担当に区切りを送る
-ZERO_USAGE_LIMIT_7D=95     # 週間枠の上限（%）
+# ZERO_USAGE_LIMIT_5H は書かない（既定 95%。書くと監視役の上限にも効く）
+ZERO_USAGE_LIMIT_7D=95     # 週間枠の上限（%）。監視役にも効く（監視役の既定と同じ95）
 ZERO_USAGE_STOP_5H=98      # 5時間枠で担当を止める使用率（%）
 ZERO_USAGE_STOP_7D=98      # 週間枠で担当を止める使用率（%）
 ZERO_LOOP_IDLE_WAIT_SEC=1200
