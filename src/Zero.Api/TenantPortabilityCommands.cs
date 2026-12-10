@@ -10,6 +10,7 @@ using Zero.Kernel.Tenancy;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.BillingLink;
+using Zero.Modules.CareSupport;
 using Zero.Modules.Orders;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
@@ -31,10 +32,11 @@ internal static class TenantPortabilityCommands
     /// <summary>
     /// 呼ぶ順（ADR-0023 の依存の向き。監査の記録庫は最後）。Tenancy は目録に書く。会計連携は Reception・Records を参照するので、その後（tenant-export.md 14.3）。
     /// 処方（Orders）は Records の後、会計連携の前（会計連携は Orders の公開の口で処方の版を確かめる。15.3）。
+    /// 診療支援層（care）は職員（Access）のほかに依存しないが、本体の診療の部分をすべて入れた後に置く（失敗の出力が本体の規則を先に出す。17.3）。
     /// </summary>
-    private static readonly string[] SectionOrder = ["access", "patients", "reception", "records", "orders", "billing_link", "audit"];
+    private static readonly string[] SectionOrder = ["access", "patients", "reception", "records", "orders", "billing_link", "care", "audit"];
 
-    private static readonly string[] MigrationSchemas = ["tenancy", "access", "patients", "reception", "records", "orders", "billing_link", "audit"];
+    private static readonly string[] MigrationSchemas = ["tenancy", "access", "patients", "reception", "records", "orders", "billing_link", "care", "audit"];
 
     // ---- 書き出し（6.1節） ----
 
@@ -77,7 +79,7 @@ internal static class TenantPortabilityCommands
         PortableFolderWriter writer;
         try
         {
-            await using var services = BuildServices(app);
+            await using var services = BuildServices(app, configuration);
             await using var scope = services.CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant.Id, cancellationToken);
             var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
@@ -140,7 +142,7 @@ internal static class TenantPortabilityCommands
         var app = Required(configuration, "Zero");
         var folder = Path.GetFullPath(folderText);
 
-        await using var services = BuildServices(app);
+        await using var services = BuildServices(app, configuration);
         await using var scope = services.CreateAsyncScope();
         var sections = Sections(scope.ServiceProvider);
         PortableFolderReader reader;
@@ -255,6 +257,17 @@ internal static class TenantPortabilityCommands
                 : $"知らせ：{notice.ItemType} が規則 {notice.Rule} に当たります" + (notice.Count is { } count ? $"（{count} 件）" : string.Empty) + "（拒まずにそのまま入れました）。");
         }
 
+        if (sections.SelectMany(s => s.Notices).Any(n => n.Rule == CareSupportPortableSection.SourceNotConfiguredRule))
+        {
+            await output.WriteLineAsync("継続管理：この医療機関コードの連携元の構成（CareSupport:Sources）がありません。構成を置くまで、継続管理の API は使えず、抽出もしません。");
+        }
+
+        if (sections.SelectMany(s => s.Notices).Any(n => n.Rule == CareSupportPortableSection.SourceIdentityNotVerifiedRule))
+        {
+            // tenant-export.md 17.6：知らせが出ないことは、鍵が同じ人を指すことを意味しない（取り込みは連携元を読まない）。
+            await output.WriteLineAsync("継続管理：連携元の構成が元と同じ実体を指すことは確かめていません。最初の抽出の「台帳の要確認」を確かめてください。");
+        }
+
         await output.WriteLineAsync("取り込んだ利用者は、パスワードと二要素認証の再発行を待つ状態で、まだログインできません。"
                                     + $"取り込んだ管理者を全員、本人と一緒に --reissue-imported-admin {tenant.Code} <利用者ID> で1人ずつ戻し、"
                                     + "管理者でない職員は、戻した2人の管理者が再設定と二要素認証の登録を分けて行って再発行してください（tenant-export.md 6.3節）。");
@@ -271,7 +284,7 @@ internal static class TenantPortabilityCommands
 
     // ---- 部品 ----
 
-    private static ServiceProvider BuildServices(string appConnectionString)
+    private static ServiceProvider BuildServices(string appConnectionString, IConfiguration operatorConfiguration)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = appConnectionString })
@@ -286,6 +299,9 @@ internal static class TenantPortabilityCommands
         services.AddRecordsPortability();
         services.AddOrdersPortability(); // 会計連携の前（会計連携が処方の版の口を使う。tenant-export.md 15.3）
         services.AddBillingLinkPortability();
+
+        // 連携元の構成の節だけを渡す（所有者の資格情報 ZeroMigration などを部品に見せない）。取り込みの知らせ（tenant-export.md 17.6）に使う。
+        services.AddCareSupportPortability(operatorConfiguration.GetSection(CareSourceConfigurations.Section));
         services.AddAuditPortability();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
@@ -328,7 +344,6 @@ internal static class TenantPortabilityCommands
                 ["excluded"] = new JsonArray(
                     new JsonObject { ["area"] = "settings", ["reason"] = "Access の権限・認証の設定（M4 で足す。会計連携の設定は billing_link に含む）" },
                     new JsonObject { ["area"] = "auth_history", ["reason"] = "v1 の範囲外（認証と認可の出来事の履歴。M4 で決める）" },
-                    new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" },
                     new JsonObject { ["area"] = "orders_disease", ["reason"] = "病名（Orders の病名の表）。別のチケットで足す" }),
                 // order_masters：医薬品・用法・病名のマスタの行。版の参照（orders/master_reference.ndjson）だけを書く（tenant-export.md 15.2、ADR-0039）。
                 ["notExported"] = new JsonArray("credentials", "sessions", "transient_state", "order_masters"),
