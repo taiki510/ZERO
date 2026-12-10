@@ -890,11 +890,6 @@ fieldset.form-row > legend.label {
   padding: 0.375rem 1rem;
 }
 
-.notice-error::before {
-  content: 'エラー：';
-  font-weight: 700;
-}
-
 /* 「別の利用者でログインする」は再認証と離して、文字だけの操作にする（UI-2-6）。 */
 .switch-user {
   margin-top: 1.5rem;
