@@ -83,6 +83,7 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
   const [pending, setPending] = useState<Confirm | null>(null)
   const alive = useRef(true)
   const seq = useRef(0)
+  const sectionRef = useRef<HTMLElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const actionRef = useRef<HTMLButtonElement>(null)
   const sendingRef = useRef<HTMLParagraphElement>(null)
@@ -117,6 +118,12 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
   /** 会計の結果を読み直す。読めなければ前の内容を出さない（古い金額を今の値と読ませない）。 */
   const load = useCallback(async () => {
     const mine = ++seq.current
+    // 読み直しの間はボタンが押せなくなり、フォーカスが外れる（body に落ちる）。この節のボタンにフォーカスがあれば、読み直しの後に置き直す（UI-7-6）。
+    // 会計済みにした後・自動の会計済みの照会の後は、受付の読み直しで状態が変わってから、もう一度ここを通る（その時のフォーカスも残す）。
+    const active = document.activeElement
+    if (active instanceof HTMLButtonElement && sectionRef.current?.contains(active) === true && active.closest('[role="dialog"]') === null) {
+      setFocusRequest((n) => n + 1)
+    }
     setLoading(true)
     try {
       const r = await fetchSettlement(encounterId)
@@ -438,7 +445,7 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
   const showConfirm = canOperate && s !== null && s.canConfirm && pending === null
 
   return (
-    <section aria-labelledby="settlement-title" className="billing-part">
+    <section ref={sectionRef} aria-labelledby="settlement-title" className="billing-part">
       <h3 id="settlement-title" ref={headingRef} tabIndex={-1}>
         4. 会計の結果
       </h3>

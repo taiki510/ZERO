@@ -296,6 +296,14 @@ test('CASE-01（場面1・4・5・7・9 と9の後）：取り違えず、予約
   await meter.ready(settlement.getByText('受付を「会計済み」にしました。'))
   await expect(page.getByRole('heading', { name: new RegExp(`会計連携\\s対象：患者ID ${p1.number}`) })).toBeVisible()
   await expect(page.locator('.exam-header')).toContainText('受付の状態：会計済み')
+  // UI-7-6：会計済みにした後（受付の読み直しで状態が変わり、会計の結果をもう一度読み直した後も）、フォーカスは［会計の結果を照会する］
+  // （なければ節の見出し）にあり、body に落ちない。キーボードで操作する職員が、どこにいるかを見失わない。
+  const inquireAgain = settlement.getByRole('button', { name: '会計の結果を照会する' })
+  const afterSettle = (await inquireAgain.count()) > 0 ? inquireAgain : settlement.getByRole('heading', { name: '4. 会計の結果' })
+  await expect(afterSettle).toBeFocused()
+  if ((await inquireAgain.count()) > 0) await expect(inquireAgain).toBeEnabled()
+  await expect(afterSettle).toBeFocused()
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
   const counts = await meter.finish()
 
   // ---- 合否（R・S） ----
