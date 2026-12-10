@@ -32,7 +32,7 @@
 | REQ-410 の5（「本日の検査あり」） | 3.2、6.6、7.4 |
 | REQ-410 の6（受付の患者と一致しなければ保存できない） | 6.1 の照合、5.4 の複合の外部キー |
 | REQ-412 の1（依頼した医師・日時・内容、医師だけ） | 5.5、6.8（`order.nutrition_request.confirm`。医師だけの操作） |
-| REQ-412 の2・REQ-107 の1・2（一覧、受け付けた管理栄養士・日時） | 3.3、5.5 の受け付けの表、7.6 |
+| REQ-412 の2・REQ-107 の1・2（一覧、受け付けた管理栄養士・日時） | 3.3、5.5 の受け付けの表、6.8、7.6。依頼の内容を一覧に出すのは今日の受付がある患者に限り、ほかは依頼を開く読みで見る（6.8 の6。REQ-702 の2 の理由の設定を崩さないため） |
 | REQ-412 の4（ソフトが目標・方針を入れない） | 4.4。中身は医師の入れた文字だけ。既定の文・候補・自動の挿入を作らない |
 | 共通の【患者の照合】 | 6.1。管理栄養士の一覧から開く依頼の読みは先頭に `patientId` を置く（7.6） |
 | 確定した指示が患者の時系列に出る | 4.2 の `IPatientTimelineSource` の実装 |
@@ -300,13 +300,15 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 
 1. その日の栄養指導の予約（`IAppointmentDirectory`）。
 2. 依頼：今の確定版があり取消していない依頼のうち、(a) 受け付けていないもの（日付によらない。前の日の依頼も残る）、(b) その日に受け付けたもの。加えて、その日に受け付けた依頼で取消の行があるものを「取消」の印つきで出す（受け付けた管理栄養士が知るため）。受け付けと取消の時刻の前後では決めない（6.9 のロックで「取消の後の受け付け」は起きないが、時刻の比べで行が一覧から消える読み方を作らないため）。
-3. 1・2の患者の、その日の受付（取消を除く）を `IEncounterDirectory.ListOfPatientsOnDateAsync` で読み、受付の状態を付ける（ない患者は「本日の受付なし」）。
+3. 1・2の患者の、その日の受付（取消を除く）を `IEncounterDirectory.ListOfPatientsOnDateAsync` で読み、受付の状態を付ける（ない患者は「本日の受付なし」）。あわせて、2の患者の**今日の**受付（取消を除く）を同じ口で今日の日付で読む（`?date=` が今日なら同じ読みを使う）。「今日」は既存の閲覧の監査と同じ、DB の時刻を Asia/Tokyo で表した日付（`IPatientVisitInfo.HasVisitTodayAsync` と同じ定め）で、`?date=` によらない。予約は数えない（`HasVisitTodayAsync` が受付だけを見るのと揃える）。6の中身を出すかどうかと閲覧の記録は、この今日の受付で決める。
 4. 患者の患者番号・氏名・年齢（その日の時点）を `IPatientDirectory` で読む。
 5. 予約と依頼は別の行のまま返す（同じ患者の予約と依頼を1行にまとめない。まとめの誤りで依頼が隠れないため。並べ方は画面の節で決める）。
-6. 監査：一覧は依頼の中身（`purpose`・`requestedGuidance`・`cautions`。医師の自由記述）を複数の患者について返す（REQ-107 の2）。そのため、受付一覧の「一覧の読みの記録」の扱い（`prescriptions.md` の `open-corrections` は中身を返さないので `OpenAsync` を呼ばない、という前例）には当たらない。**一覧を返すたびに、応答の `requests` に出した患者ごとに閲覧の記録を1件積む**（2で「取消」の印つきで出した依頼の患者も含む）。符号は既存の `patient.viewed`（その日の受付・予約（1・3で読んだもの）がない患者は `patient.viewed_without_appointment`）、対象の種類は新しく足す `nutrition_worklist`（ID は患者ID。`audit-integrity-chain.md` の対象の種類の一覧に実装の PR で足す）。応答の前の1つのトランザクションで積む（積めなければ一覧を返さない）。
-   - 一覧では `IPatientAccessAudit.OpenAsync` を患者ごとには呼ばず、`IAuditRecorder` で直接積む（理由の確かめをしない）。理由：一覧は管理栄養士の職種に宛てた依頼の受け箱で、受け付けていない依頼を見ることが業務そのものであり、受付のない患者が1人いるだけで一覧全体が「理由が要る」で止まると、依頼が見えなくなる（REQ-412 の2 を満たせない）。受付のない患者は `patient.viewed_without_appointment` として残るので、後から監査で追える。
+6. 依頼の中身と監査：依頼の中身（`purpose`・`requestedGuidance`・`cautions`。医師の自由記述）は、**今日の受付（3）がある患者の行にだけ入れる**。今日の受付がない患者の行は、中身の3つの欄を `null` にし `contentWithheld = true` を付けて返す（患者・依頼した医師・確定の日時・受け付け・取消の印・受付の状態は出す）。中身は依頼を開く読み（7.6 の `GET /api/nutrition-requests/{id}`）で見る。
+   - 中身を入れた行の患者ごとに、`IPatientAccessAudit.OpenAsync(patient, hasAppointmentToday: true, accessReason: null, target: nutrition_worklist（ID は患者ID）)` を1回呼ぶ（2で「取消」の印つきで出した依頼の患者も含む。同じ患者の依頼が複数あっても1回）。今日の受付がある患者なので、記録は `patient.viewed` になり、理由の設定に当たらず止まらない。対象の種類 `nutrition_worklist` は `audit-integrity-chain.md` の対象の種類の一覧に実装の PR で足す。応答の前の1つのトランザクションで呼び（`OpenAsync` が開いた作業の単位で）、コミットできなければ一覧を返さない。`IAuditRecorder` を Orders から直接使わない。
+   - 中身を除いた行（今日の受付がない患者）には閲覧の記録を積まない。中身を返さない一覧の読みとして、`prescriptions.md` の `open-corrections`（患者の表示名を返し、中身を返さないので `OpenAsync` を呼ばない）と同じ扱いにする。中身を開くのは 7.6 の読みで、そこで `OpenAsync`（今日の受付の有無・理由）が効く。
+   - 理由：REQ-702 の2（受付のない患者を開く理由を選ばせるかは医療機関が設定する）と、`prescriptions.md`（閲覧の監査を省く例外を作らない）・`fhir-read-api.md`（理由なしに読める道を作らない）の決めを崩さないため。一覧全体で理由を求める形（受付のない患者が1人いれば一覧が「理由が要る」で止まる）にすると、理由を選ばせる設定の医療機関で受け箱が日常的に止まり、REQ-412 の2（依頼が見える）を損なう。中身を除いた行でも「依頼がある」ことは見えるので、REQ-412 の2 は満たす。REQ-107 の2の「依頼の内容が一覧に出る」は、今日の受付がある患者に限る（多くの依頼は今日の診察で出て、その日のうちに栄養指導をするので、その場面では中身が一覧に出る【推測】）。前の日の依頼・予約だけで今日はまだ受付のない患者は、7.6 で開く（理由の設定がある医療機関では理由を選ぶ）。
    - 予約だけの行（依頼のない患者）は、氏名・年齢・予約の時刻と受付の状態だけで、予約一覧（`appointments.md`）と同じ扱いにする（閲覧の記録は積まない）。
-   - 依頼を開く（7.6 の `GET /api/nutrition-requests/{id}`）ときは、今までどおり `IPatientAccessAudit.OpenAsync`（対象は依頼）。
+   - 依頼を開く（7.6 の `GET /api/nutrition-requests/{id}?accessReason=`）ときは、ほかの記録の読みと同じく `IPatientAccessAudit.OpenAsync`（今日の受付の有無は `IPatientVisitInfo.HasVisitTodayAsync`、対象は依頼）。理由を選ばせる設定で今日の受付がなく理由がなければ 403 `urn:zero:problem:access-reason-required`（`patients.md` 5.4節と同じ）。
 
 ### 6.9 依頼の受け付け
 
@@ -362,8 +364,8 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 
 ### 7.6 管理栄養士の一覧と依頼を開く
 
-- `GET /api/nutrition-worklist?date=`：`date`、`appointments`（`appointmentId`・`patient`・`startsAt`・`appointmentStatus`・`encounter`）、`requests`（`nutritionRequestId`・`versionId`・`patient`・`requestedBy`（`staffId`・`displayName`）・`finalizedAt`・`purpose`・`requestedGuidance`・`cautions`・`acceptance`（`acceptedBy`・`acceptedAt` か `null`）・`cancelled`（真偽）・`encounter`）。`patient` は `patientId`・`patientNumber`・`name`・`age`。`encounter` はその日の受付（`encounterId`・`status`）か `null`。
-- `GET /api/nutrition-requests/{nutritionRequestId}`（`record.nutrition.write.view`）：先頭に `patientId`・`encounterId`。今の確定版の中身・依頼した医師・受け付け・取消。画面は、開いている患者の切り替えの共通の仕組み（#224）を通して開き、応答の `patientId` を開いている患者と照らす（M3-08 の受入条件）。
+- `GET /api/nutrition-worklist?date=`：`date`、`appointments`（`appointmentId`・`patient`・`startsAt`・`appointmentStatus`・`encounter`）、`requests`（`nutritionRequestId`・`versionId`・`patient`・`requestedBy`（`staffId`・`displayName`）・`finalizedAt`・`contentWithheld`（真偽）・`purpose`・`requestedGuidance`・`cautions`（`contentWithheld` が真なら3つとも `null`。6.8 の6）・`acceptance`（`acceptedBy`・`acceptedAt` か `null`）・`cancelled`（真偽）・`encounter`）。`patient` は `patientId`・`patientNumber`・`name`・`age`。`encounter` はその日の受付（`encounterId`・`status`）か `null`。
+- `GET /api/nutrition-requests/{nutritionRequestId}?accessReason=`（`record.nutrition.write.view`）：理由の設定の医療機関で今日の受付がなく理由がなければ 403 `access-reason-required`（6.8 の6）。先頭に `patientId`・`encounterId`。今の確定版の中身・依頼した医師・受け付け・取消。画面は、開いている患者の切り替えの共通の仕組み（#224）を通して開き、応答の `patientId` を開いている患者と照らす（M3-08 の受入条件）。
 - `POST /api/nutrition-requests/{nutritionRequestId}/accept`：6.9。
 
 ## 8. 監査
@@ -373,7 +375,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 | `lab_order.draft_created`・`draft_saved`・`finalized`・`draft_discarded`・`cancelled` | 指示・版 | 6.2〜6.4 |
 | `lab_set.created`・`lab_set.updated` | セット | 7.1（患者IDなし） |
 | `nutrition_request.draft_created`・`draft_saved`・`finalized`・`draft_discarded`・`cancelled`・`accepted` | 依頼・版 | 6.7・6.9 |
-| 既存の `patient.viewed`（受付・予約のない患者は `patient.viewed_without_appointment`） | 患者 | 7.3〜7.6 の読み。管理栄養士の一覧（7.6）は、依頼を出した患者ごとに1件、対象 `nutrition_worklist`（6.8 の6） |
+| 既存の `patient.viewed`（今日の受付のない患者は `patient.viewed_without_appointment`） | 患者 | 7.3〜7.6 の読み（`OpenAsync` を通す）。管理栄養士の一覧（7.6）は、中身を入れた行の患者（今日の受付がある患者）ごとに1件 `patient.viewed`、対象 `nutrition_worklist`。中身を除いた行には積まない（6.8 の6） |
 
 - 検査の名前・依頼の文字は監査ログとアプリのログに出さない（ID から辿れる）。照合の 409 は拒否の記録に残す。
 
@@ -394,6 +396,8 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 | 「次回の受診時」の次の受付を取り消した | 印は次の受付へ移る（3.2。保存した結び付けがないため） |
 | `IEncounterOrderStateSource` の登録がない | 起動を止める |
 | 二度押し | `requestId` で同じ結果 |
+| 理由を選ばせる設定の医療機関で、今日の受付のない患者の依頼がある一覧を読む | 一覧は 200 で返り、その行は中身を除いて `contentWithheld`（6.8 の6）。中身は依頼を開く読みで理由を選んで見る（403 `access-reason-required` → 理由つきで送り直す） |
+| 過去・未来の日付（`?date=`）で一覧を読む | 中身を出すか・閲覧の記録は今日の受付で決める（6.8 の3・6）。その日に受付があっても今日の受付がなければ中身は除く |
 | 取消した依頼を受け付ける | 409 `nutrition-request-not-current` |
 | 同じ依頼を2人の管理栄養士が同時に受け付ける | 依頼の受付の行のロックで順に並び、1人だけ。後の人は 409 `nutrition-request-already-accepted`（受け付けた人を返す）。主キーは最後の守り（6.9 の7） |
 | 医師の取消と管理栄養士の受け付けが同時に届く | 同じ受付の行のロックで順に並ぶ。取消が先なら受け付けは 409 `nutrition-request-not-current`、受け付けが先なら取消は通り、一覧に「取消」の印で出る（6.8 の2） |
@@ -425,14 +429,15 @@ API：
 - LO-8：セットの作成・保存が管理者だけ。マスタにない符号のセットの保存が 400。マスタの版を上げて使えなくなった符号が `availability` の印つきで返る。
 - LO-9：確定した指示が時系列に出て、取消は `IncludeVoided` のときだけ印つきで出る。医事職員・管理栄養士には出ない。
 - NR-2（REQ-412 の1）：依頼の作成・確定が医師だけ。依頼した医師・日時が版に残る。
-- NR-3（REQ-412 の2、REQ-107 の1・2）：一覧に、その日の栄養指導の予約と、受け付けていない依頼（前の日のものを含む）が並び、患者番号・氏名・年齢・依頼した医師・中身・受付の状態が出る。受け付けると受け付けた職員・日時が残り、次の日の一覧から外れる。医事職員は 403。一覧を読むと、`requests` に出た患者ごとに閲覧の記録（対象 `nutrition_worklist`、患者ID）が1件ずつ残り、その日の受付のない患者は `patient.viewed_without_appointment` で残る。予約だけの患者には残らない（6.8 の6）。
+- NR-3（REQ-412 の2、REQ-107 の1・2）：一覧に、その日の栄養指導の予約と、受け付けていない依頼（前の日のものを含む）が並び、患者番号・氏名・年齢・依頼した医師・中身・受付の状態が出る。受け付けると受け付けた職員・日時が残り、次の日の一覧から外れる。医事職員は 403。一覧を読むと、今日の受付がある患者の行に中身が入り、その患者ごとに閲覧の記録（`patient.viewed`、対象 `nutrition_worklist`、患者ID）が1件ずつ残る。今日の受付がない患者の行は `contentWithheld = true` で3つの欄が `null`、閲覧の記録は残らない。予約だけの患者にも残らない（6.8 の6）。
+- NR-7（REQ-702 の2、6.8 の3・6）：理由を選ばせる設定の医療機関で、今日の受付のある患者 P1 と、今日の受付のない患者 P2（前の日の依頼）の依頼があるとき、理由なしの一覧が 200 で、P1 の行は中身つき、P2 の行は中身なしで出る（一覧が 403 にならない）。P2 の依頼を開く読みは理由なしで 403 `access-reason-required` と拒否の記録、理由つきで 200 と `patient.viewed_without_appointment`（理由つき）。`?date=` を前の日（P2 の受付があった日）にしても、P2 の行は中身なしで `patient.viewed` は残らない。未来の日付（P2 の予約の日）でも同じ。
 - NR-6（6.9、REQ-412 の2）：同じ依頼に、医師の取消と管理栄養士の受け付けを同時に送る（試験の中で片方のトランザクションに受付の行のロックを持たせて止め、もう片方を送ってから放す。ミリ秒の待ちで判定しない）。結果は「取消だけ（受け付けは 409 `nutrition-request-not-current`）」か「受け付けの後に取消（一覧で「取消」の印つき）」のどちらかで、取消の行があり受け付けの行もあるのに一覧に出ない状態にならない。受け付けの二度押し（同じ `requestId`）を同時に送ると、どちらも 200 で受け付けの行は1つ。2人の管理栄養士が同時に送ると1人だけが通り、もう1人は 409 `nutrition-request-already-accepted`。
 - NR-4（共通の【患者の照合】）：受け付けの本文の患者が違うと 409 で何も書かれない。依頼を開く読みの先頭に `patientId`。
 - NR-5（REQ-412 の4）：依頼の作成の応答と下書きの読みで、3つの文字の欄が空のまま返る（サーバーが何も入れない）。
 - 順番を変える試験（`design-and-verification.md` 3.5）：処方メモ 11.1 の試験の操作の列に、検査の指示・依頼の作成・保存・確定・破棄・取消と、相手の受付の ID で送る操作を足し、「P1' に行が増えない」「下書きのある受付が `examination_finished` でない」を確かめる。
-- わざと壊す確かめ：6.1 の照合を外す、`IEncounterOpenOrderDrafts` で検査を返さない、3.2 の前回の受診日の比べ方を「以前」にする、受け付けの外部キーから `patient_id` を外す、6.9 の受付の行のロックを外す、一覧の閲覧の記録を外す、の6つで試験が落ちることを実装の PR に書く。
+- わざと壊す確かめ：6.1 の照合を外す、`IEncounterOpenOrderDrafts` で検査を返さない、3.2 の前回の受診日の比べ方を「以前」にする、受け付けの外部キーから `patient_id` を外す、6.9 の受付の行のロックを外す、一覧の閲覧の記録を外す、一覧の中身を出す判定を `?date=` の日の受付にする、の7つで試験が落ちることを実装の PR に書く。
 
-画面の試験は 14節で ux-designer が並べる。
+画面の試験は 14節で ux-designer が並べる。そこに、理由を選ばせる設定の医療機関で、今日の受付のない患者の依頼がある一覧が開け（中身を除いた行が出る）、その行から依頼を開くと理由を選ぶ段が出て、選ぶと中身が出ることを必ず入れる（6.8 の6。理由の設定で受け箱が止まらないことを画面で確かめる）。
 
 ### 11.2 実装の後に動かして確かめること（PR の「確かめたこと」）
 
@@ -480,4 +485,4 @@ API：
 6. 検査の名前に一般の名前を使う架空のマスタの扱い（実在の製品名ではないので、架空の符号だけで足りると考えた）：JLAC10 などの利用条件の調査（researcher）の結果で、本物のマスタの入れ方（M4 の前）を決める。
 7. HZ-5xx の危険事象（`hazards.md` に実装の PR で書く。番号は同時に進む M3-02 などと重ならないよう実装の PR で振る）：「次回の受診時の検査が次の受付で見落とされる」→ 3.2・LO-6、「別の患者の画面で検査の指示・依頼を入れる」→ 6.1・LO-3・NR-4、「下書きの指示・依頼が診察終了のまま漏れる」→ 6.5・LO-5、「管理栄養士が別の患者の依頼を開いたまま作業する」→ 7.6・画面の試験、「ソフトが依頼に方針を入れる」→ 4.4・NR-5。
 8. REQ-107 の要求文は「**自分の担当の**栄養指導の予約」だが、今の予約に担当の管理栄養士の項目がないので、一覧（6.8）はその日の栄養指導の予約を全件出す。小さな診療所では管理栄養士は1人が多いので今は困らない【推測】。管理栄養士が複数になる医療機関では、予約に担当の項目を足すとき（Reception）に、一覧の絞り込みを足す。
-9. 管理栄養士の一覧の閲覧の記録（6.8 の6）は、見た日付（`?date=`）を記録に残さない。受け付けていない依頼は日付によらず出るので、日付を変えて読める範囲は「その日に受け付けた依頼」だけで、それも患者ごとの記録は残る。日付ごとに追う要りようが出たら、BillingLink の `receipt_visit_list_view`（`billing-link-m3.md` 6.4）と同じく見た日付の行を置く形にする。
+9. 管理栄養士の一覧の閲覧の記録（6.8 の6）は、見た日付（`?date=`）を記録に残さない。中身を出すかと記録の符号は `?date=` によらず今日の受付で決める（6.8 の3）ので、日付を変えても今日受付のない患者の中身は理由なしに読めず、記録の取り違えも起きない。日付ごとに一覧を見たことを追う要りようが出たら、BillingLink の `receipt_visit_list_view`（`billing-link-m3.md` 6.4）と同じく見た日付の行を置く形にする。
