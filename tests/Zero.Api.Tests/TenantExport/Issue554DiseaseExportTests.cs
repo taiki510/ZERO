@@ -1,12 +1,17 @@
+using System.Collections;
 using System.Globalization;
 using System.Net;
+using System.Reflection;
+using System.Text;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
+using Zero.Modules.Orders;
 using static Zero.Api.Tests.TenantExport.OrdersExportCatalog;
 
 namespace Zero.Api.Tests.TenantExport;
@@ -17,20 +22,19 @@ namespace Zero.Api.Tests.TenantExport;
 /// HZ-309・HZ-310 の病名版・HZ-302（取り込みで別の医療機関のデータに触れる）。
 /// 実装より先に、実装者とは独立に qa が書いた。実装の前なので、ほとんどの試験は落ちる（実装の PR で Status=Pending を外す）。
 ///
-/// 実装の型はまだないので、運用者の手順（--export-tenant / --import-tenant）・HTTP の API・DB の表・書き出しのファイルだけを使う。
-/// 病名の書き出しの形（ファイル名・項目名）は、設計メモにまだ書かれていない（tenant-export.md に病名の節がない）ので、処方の形（15.4）をそのまま当てて推測した：
+/// 実装の型はまだないので、運用者の手順（--export-tenant / --import-tenant）・HTTP の API・DB の表・書き出しのファイルだけを使う。例外は2つで、設計メモが名前を決めている口
+/// <c>Zero.Modules.Orders.IPortableDiseaseCheck</c>（16.3）を名前で探して（リフレクションで）呼ぶことと、今ある公開の読み <c>IEncounterDiseasesForBilling.ListAsync</c> を呼ぶこと（16.9 の4・6）。
+/// 病名の書き出しの形・拒む規則の符号・確かめる順は、tenant-export.md 16節（PR #575）に合わせた。最初の版（設計メモに病名の節がなかったとき）の推測 Q1〜Q6 は、
+/// Q4 を除いて 16節のとおりだった。Q4（病名固有の規則を符号の族で照らす）はやめ、16.5 の符号で照らす（16.9 の1）：
 /// <list type="bullet">
-/// <item>Q1 ファイルは orders/disease.ndjson・disease_content.ndjson・disease_content_modifier.ndjson・disease_version.ndjson（表の名前と同じ。項目の種類は orders.disease など）。</item>
-/// <item>Q2 項目名は列名の lowerCamelCase。版の ID の列は書かず、出典と版の文字で書く：content は diseaseMasterSource・diseaseMasterVersion・diseaseCode（未コード化は3つとも null）、
-///    modifier は modifierMasterSource・modifierMasterVersion・modifierCode。content の modifierCount は書く（行の数と照らす）。</item>
-/// <item>Q3 マスタの版は orders/master_reference.ndjson に kind = 'disease' の行として書き、current の印を持つ（15.4）。病名のマスタの行（disease_master・disease_modifier_master）は書かない。</item>
-/// <item>Q4 設計メモにまだない病名固有の規則の符号は、orders.disease_ で始まる（例 orders.disease_name_mismatch）。どれかは決まっていないので、符号の族（orders.disease_* か reference.*）で照らし、
-///    ファイルと行の番号まで照らす。決まった規則（reference.missing・reference.patient_mismatch・role.not_held_at_time・orders.demographics_after_finalized・orders.master_*）は符号で照らす。</item>
-/// <item>Q5 形の版は8以上（7の次）。古い版（7）の書き出しは病名を0件として読む（15.6 の処方と同じ）。</item>
-/// <item>Q6 拒んだときの出力は、Issue447 の Q1 と同じ形（「ファイル の 行目 の項目 … が規則 … に反しています」）。</item>
+/// <item>ファイルは orders/disease.ndjson・disease_content.ndjson・disease_content_modifier.ndjson・disease_version.ndjson。項目名は列名の lowerCamelCase。
+///    版の ID は出典と版の文字で書く（16.4）。マスタの版は orders/master_reference.ndjson の kind = 'disease' の行（版7から）。形の版は8（16.6）。</item>
+/// <item>拒んだときの出力は、Issue447 の Q1 と同じ形（「ファイル の 行目 の項目 … が規則 … に反しています」）。</item>
+/// <item>16.5 の符号のそれぞれに、それで拒まれる細工を1つ以上置く（d1〜d25・p1〜p3。15.9 の4の決まり）。同じ行が2つの規則に当たる細工は、16.5 の確かめる順で先の符号で照らす。</item>
 /// </list>
 /// 受入条件の「病名・病名の版が別の患者・別の受付に結び付かない」を確かめる試験は、(1) 患者・受付の組の細工、(2) 版の受付の細工、(3) 版の連なりの細工、(4) 別の医療機関の ID の細工、
-/// (5) 乱数で操作の順番を入れ替えた往復、の5つの形で置く。会計連携の明細が病名の版を指す参照（billing_link.submission_disease_item）の取り込みの確かめは、このファイルにない（設計メモに口がない。PR 本文）。
+/// (5) 乱数で操作の順番を入れ替えた往復、(6) Orders の口 IPortableDiseaseCheck を直接呼ぶ、の6つの形で置く。会計連携の明細・「直した」の記録が病名の版を指す参照の取り込みの確かめは
+/// Issue554BillingLinkDiseaseExportTests（16.9 の3）。
 /// 架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "554")]
@@ -51,6 +55,8 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
     private const string Uri = "ZD0004";
     private const string ModAcute = "ZM0001";
     private const string ModPostOp = "ZM0102";
+    private const string UnavailableDisease = "ZD0901"; // 埋め込みの目録の 2026.12.1 の available = false の病名
+    private const string UnavailableModifier = "ZM0101"; // 同じく available = false の修飾語
     private const string Started = "2025-04-01";
     private const string OutcomeDay = "2025-10-01";
 
@@ -221,6 +227,30 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
             return rows;
         });
         return line;
+    }
+
+    /// <summary>行を id の順（書き出しの並べ方）の位置に足し、その行の番号を返す。</summary>
+    private static int InsertSorted(string folder, string file, JsonObject row)
+    {
+        var line = 0;
+        Rewrite(folder, file, rows =>
+        {
+            var i = rows.FindIndex(r => string.CompareOrdinal((string?)r["id"], (string?)row["id"]) > 0);
+            if (i < 0) i = rows.Count;
+            rows.Insert(i, row);
+            line = i + 1;
+            return rows;
+        });
+        return line;
+    }
+
+    /// <summary>埋め込みの病名のマスタ 2026.12.1 の病名の名前（細工で名前の規則を通すため）。</summary>
+    private static string MasterDiseaseName(string code)
+    {
+        using var stream = typeof(Zero.Modules.Orders.OrdersModule).Assembly.GetManifestResourceStream(DiseaseMasterResource)
+            ?? throw new Xunit.Sdk.XunitException("埋め込みの病名のマスタがない");
+        var master = JsonNode.Parse(stream)!;
+        return (string)master["diseases"]!.AsArray().Single(d => (string?)d!["code"] == code)!["name"]!;
     }
 
     /// <summary>その医療機関の病名の行がなく、医療機関は有効でない。tenantCreated が false なら、医療機関の行もない。</summary>
@@ -424,17 +454,25 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
     [InlineData("d6_finalized_by_a_clerk", "role.not_held_at_time")]
     [InlineData("d7_created_by_a_clerk", "role.not_held_at_time")]
     [InlineData("d8_finalized_by_an_unknown_staff", "reference.missing")]
-    [InlineData("d9_supersedes_a_version_of_another_disease", "family")]
-    [InlineData("d10_supersedes_a_version_of_another_patient", "family")]
-    [InlineData("d11_two_versions_supersede_the_same_version", "family")]
-    [InlineData("d12_first_version_encounter_differs_from_created_encounter", "family")]
-    [InlineData("d13_content_of_another_disease", "family")]
-    [InlineData("d14_coded_name_differs_from_the_master", "family")]
-    [InlineData("d15_modifier_row_removed", "family")]
-    [InlineData("d16_modifier_code_not_in_the_master", "family")]
-    [InlineData("d17_version_in_a_cancelled_encounter", "family")]
-    [InlineData("d18_version_number_skipped", "family")]
+    [InlineData("d9_supersedes_a_version_of_another_disease", "orders.disease_chain_broken")]
+    [InlineData("d10_supersedes_a_version_of_another_patient", "orders.disease_chain_broken")]
+    [InlineData("d11_two_versions_supersede_the_same_version", "orders.disease_chain_broken")]
+    [InlineData("d12_first_version_encounter_differs_from_created_encounter", "orders.disease_first_version_mismatch")]
+    [InlineData("d13_content_of_another_disease", "orders.disease_content_mismatch")]
+    [InlineData("d14_coded_name_differs_from_the_master", "orders.disease_name_mismatch")]
+    [InlineData("d15_modifier_row_removed", "orders.disease_modifier_count_mismatch")]
+    [InlineData("d16_modifier_code_not_in_the_master", "reference.missing")]
+    [InlineData("d17_version_in_a_cancelled_encounter", "orders.disease_on_cancelled_encounter")]
+    [InlineData("d18_version_number_skipped", "orders.disease_chain_broken")]
     [InlineData("d19_finalized_before_created", "orders.time_out_of_order")]
+    [InlineData("d20_updated_version_changes_the_disease", "orders.disease_change_kind_mismatch")]
+    [InlineData("d21_content_written_by_another_doctor", "orders.disease_writer_mismatch")]
+    [InlineData("d22_content_points_to_an_unavailable_disease", "orders.disease_entry_unavailable")]
+    [InlineData("d22_modifier_points_to_an_unavailable_modifier", "orders.disease_entry_unavailable")]
+    [InlineData("d23_content_not_pointed_by_any_version", "orders.disease_content_mismatch")]
+    [InlineData("d24_disease_without_versions", "orders.disease_chain_broken")]
+    [InlineData("d25_uncoded_name_with_a_control_character", "value.invalid")]
+    [InlineData("d25_coded_content_without_master_version", "value.invalid")]
     [InlineData("p1_pair_of_another_tenant", "reference.missing")]
     [InlineData("p2_finalized_by_staff_of_another_tenant", "reference.missing")]
     [InlineData("p3_supersedes_a_version_of_another_tenant", "reference.missing")]
@@ -459,10 +497,7 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         var (exit, output) = await ImportAsync(target, tampered);
 
         Assert.True(exit != 0, $"{tamper}：拒まれなかった");
-        if (rule == "family")
-            Assert.True(Regex.IsMatch(output, @"規則 (orders\.disease_\w+|reference\.\w+|value\.\w+) "), $"{tamper}：病名の規則の符号で拒まれなかった（出力：{output}）");
-        else
-            Assert.True(output.Contains($"規則 {rule} ", StringComparison.Ordinal), $"{tamper}：規則 {rule} で拒まれなかった（出力：{output}）");
+        Assert.True(output.Contains($"規則 {rule} ", StringComparison.Ordinal), $"{tamper}：規則 {rule} で拒まれなかった（出力：{output}）");
         Assert.True(output.Contains($"{file} の {line} 行目", StringComparison.Ordinal), $"{tamper}：ファイル {file} の行の番号 {line} が出ない（出力：{output}）");
         if (field is not null) Assert.True(output.Contains($"項目 {field} ", StringComparison.Ordinal), $"{tamper}：項目 {field} が出ない（出力：{output}）");
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal); // DB の外部キーより先に、アプリの確かめが止める
@@ -551,11 +586,63 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
                 return (VersionFile, Edit(f, VersionFile, r => (string?)r["id"] == x.V1c, r => r["versionNumber"] = 4), "versionNumber");
             case "d19_finalized_before_created":
                 {
-                    // D4 の最初の版の確定の時刻を、病名を付けた時刻より前にした
+                    // D4 の最初の版の確定の時刻を、病名を付けた時刻の1マイクロ秒前（DB の時刻の精度）にした。幅を大きくすると、版が指す基本情報の版の記録の時刻が
+                    // 確定の時刻より後になり、確かめる順で先の (A) の orders.demographics_after_finalized に当たる（tenant-export.md 16.9 の1。処方の o20 と同じ形）
                     var created = DateTime.ParseExact((string)RowsOf(f, DiseaseFile).Single(r => (string?)r["id"] == x.D4)["createdAt"]!, "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'",
                         CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal);
-                    return (VersionFile, Edit(f, VersionFile, r => (string?)r["id"] == x.V4a, r => r["finalizedAt"] = created.AddMinutes(-5).ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture)), "finalizedAt");
+                    return (VersionFile, Edit(f, VersionFile, r => (string?)r["id"] == x.V4a, r => r["finalizedAt"] = created.AddTicks(-10).ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture)), "finalizedAt");
                 }
+
+            case "d20_updated_version_changes_the_disease":
+                {
+                    // D1 の2版目（changeKind は updated のまま）の中身の病名を、同じ版の別の病名（本態性高血圧症）にした。名前も同じ版のその病名の名前
+                    // （D2 の最初の版の中身の名前。マスタの名前の写し）にそろえて、名前の規則を通す（中身の行は版の行より先に確かめる。16.9 の2）
+                    var htnName = (string)RowsOf(f, ContentFile).Single(r => (string?)r["id"] == ContentOf(x.V2a))["diseaseName"]!;
+                    var content = ContentOf(x.V1b);
+                    Edit(f, ContentFile, r => (string?)r["id"] == content, r =>
+                    {
+                        r["diseaseCode"] = Htn;
+                        r["diseaseName"] = htnName;
+                    });
+                    return (VersionFile, RowsOf(f, VersionFile).FindIndex(r => (string?)r["id"] == x.V1b) + 1, "changeKind");
+                }
+
+            case "d21_content_written_by_another_doctor":
+                // D4 の中身の書き手を、同じ医療機関の別の医師（管理者一。医師の職種も持つので、時点の職種の確かめは通る）にした
+                return (ContentFile, Edit(f, ContentFile, r => (string?)r["id"] == ContentOf(x.V4a), r => r["createdBy"] = x.S.AdminStaff1.StaffId.ToString()), "createdBy");
+            case "d22_content_points_to_an_unavailable_disease":
+                // D4 の中身の病名を、同じ版 2026.12.1 の使えない病名にした（名前もその行の名前にそろえて、名前の規則を通す）
+                return (ContentFile, Edit(f, ContentFile, r => (string?)r["id"] == ContentOf(x.V4a), r =>
+                {
+                    r["diseaseCode"] = UnavailableDisease;
+                    r["diseaseName"] = MasterDiseaseName(UnavailableDisease);
+                }), "diseaseCode");
+            case "d22_modifier_points_to_an_unavailable_modifier":
+                // D1 の最初の版の中身の1つ目の修飾語を、同じ版の使えない修飾語にした
+                return (ModifierFile, Edit(f, ModifierFile, r => (string?)r["contentId"] == ContentOf(x.V1a) && (long)r["seq"]! == 1, r => r["modifierCode"] = UnavailableModifier), "modifierCode");
+            case "d23_content_not_pointed_by_any_version":
+                {
+                    // D4 の中身を写し、新しい ID の中身を足した（どの版からも指されない）
+                    var copy = RowsOf(f, ContentFile).Single(r => (string?)r["id"] == ContentOf(x.V4a)).DeepClone().AsObject();
+                    copy["id"] = Guid.NewGuid().ToString();
+                    return (ContentFile, InsertSorted(f, ContentFile, copy), "id");
+                }
+
+            case "d24_disease_without_versions":
+                {
+                    // D4 の病名を写し、新しい ID・要求IDの病名を足した（版がない）
+                    var copy = RowsOf(f, DiseaseFile).Single(r => (string?)r["id"] == x.D4).DeepClone().AsObject();
+                    copy["id"] = Guid.NewGuid().ToString();
+                    copy["createRequestId"] = Guid.NewGuid().ToString();
+                    return (DiseaseFile, InsertSorted(f, DiseaseFile, copy), "id");
+                }
+
+            case "d25_uncoded_name_with_a_control_character":
+                // D3 の中身（未コード化）の名前に制御文字を入れた（API の入力と同じ文字の検査。16.4）
+                return (ContentFile, Edit(f, ContentFile, r => (string?)r["id"] == ContentOf(x.V3a), r => r["diseaseName"] = "架空の病名\u0007"), "diseaseName");
+            case "d25_coded_content_without_master_version":
+                // D4 の中身（コード化）の病名の版の文字だけを null にした（出典・符号は残す。「全部 null か全部ある」に反する。16.4）
+                return (ContentFile, Edit(f, ContentFile, r => (string?)r["id"] == ContentOf(x.V4a), r => r["diseaseMasterVersion"] = null), "diseaseMasterVersion");
 
             case "p1_pair_of_another_tenant":
                 {
@@ -619,6 +706,145 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         Assert.Equal(cMasters, await TextsAsync(target.Database, "SELECT to_jsonb(t)::text FROM orders.master_release t WHERE tenant_id = @t ORDER BY 1", ("t", c.S.Tenant.Id)));
         Assert.Equal(cCurrent, await TextsAsync(target.Database, "SELECT to_jsonb(t)::text FROM orders.master_current t WHERE tenant_id = @t ORDER BY 1", ("t", c.S.Tenant.Id)));
         AssertDiseaseSnapshotsEqual(await DiseaseSnapshotAsync(Root.Database, a.S.Tenant.Id), await DiseaseSnapshotAsync(target.Database, a.S.Tenant.Id), "取り込み先の A");
+
+        // 取り込み先で、A の医療機関の接続から会計連携の公開の読み ListAsync を呼ぶと、A の受付では元と同じ版（IsCurrent を除く）が返り、
+        // C の受付の ID を渡すと空（取り込みの確かめには使わない口だが、送信の続きが元と同じに動くことと、口が医療機関の分離を守ることを見る。16.2・16.9 の6）
+        foreach (var e in new[] { a.E1a, a.E1b, a.E1c, a.E2, a.E3 })
+        {
+            var expected = await ListForBillingAsync(Services, a.S.Tenant.Id, e);
+            Assert.NotEmpty(expected); // 場面の受付には、どれも確定した病名の版がある
+            Assert.Equal(expected, await ListForBillingAsync(target.App.Services, a.S.Tenant.Id, e));
+        }
+
+        foreach (var e in new[] { c.E1a, c.E2, c.E3 })
+            Assert.Empty(await ListForBillingAsync(target.App.Services, a.S.Tenant.Id, e));
+    }
+
+    /// <summary>医療機関の作業の単位の中で ListAsync(受付) を呼び、版ごとに比べられる文字列にする（マスタの版の ID と IsCurrent を除く。読みだけ。取り消す）。</summary>
+    private static async Task<List<string>> ListForBillingAsync(IServiceProvider services, Guid tenantId, string encounterId)
+    {
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(new TenantId(tenantId), Ct);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(Ct);
+        try
+        {
+            var list = await scope.ServiceProvider.GetRequiredService<IEncounterDiseasesForBilling>().ListAsync(Zero.Modules.Reception.EncounterId.From(Guid.Parse(encounterId)), Ct);
+            return [.. list.Select(Describe)];
+        }
+        finally
+        {
+            await unitOfWork.RollbackAsync(Ct);
+        }
+
+        static string Describe(FinalizedDiseaseForBilling d) => string.Join("|",
+            d.VersionId.Value, d.DiseaseId.Value, d.VersionNumber.ToString(CultureInfo.InvariantCulture), d.PatientId.Value, d.ChangeKind,
+            d.Name switch
+            {
+                CodedDiseaseName c => $"coded:{c.Code}:{c.Name}:{c.ClaimCode}",
+                UncodedDiseaseName u => $"uncoded:{u.Name}",
+                _ => "?",
+            },
+            string.Join(",", d.Modifiers.Select(m => $"{m.Code}:{m.Name}:{m.ClaimCode}:{m.Position}")),
+            d.StartedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), d.Suspected, d.Primary, d.Outcome.Outcome,
+            d.Outcome.On?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "-", d.FinalizedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture));
+    }
+
+    // ======================= 4b. 口を直接呼ぶ（医療機関の分離。ADR-0002。16.9 の4） =======================
+
+    [Fact]
+    [Trait("Req", "#554-4")]
+    [Trait("Hazard", "HZ-308")]
+    [Trait("Hazard", "HZ-302")]
+    public async Task PortableDiseaseCheck_ReturnsNothingForAnotherTenantsVersion()
+    {
+        // 医療機関 A と C に病名の版を作り、A の医療機関の接続で、A の版と C の版を一緒に渡して口を呼ぶ
+        var a = await SeedDzScenarioAsync();
+        var c = await SeedDzScenarioAsync("kakuu-03", "架空第三クリニック", MarkerC, 40);
+
+        var text = await CallDiseaseCheckAsync(Root.Database, a.S.Tenant.Id, [Guid.Parse(a.V4a), Guid.Parse(c.V4a)]);
+
+        // A の版の事実は返る（空を返すだけの実装では通らない）
+        Assert.Contains(a.V4a, text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(a.D4, text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(a.P3, text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(a.E3, text, StringComparison.OrdinalIgnoreCase);
+        // C の版については、病名・患者・受付のどれも返らない（見えない版と実在しない版を区別しない）
+        foreach (var id in new[] { c.V4a, c.D4, c.P3, c.E3 })
+            Assert.DoesNotContain(id, text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Orders の取り込みの口 IPortableDiseaseCheck を、運用者の手順と同じ形（アプリの接続・作業の単位・医療機関を A に設定）で組み立てて呼び、結果を文字列にする
+    /// （Issue447PrescriptionExportTests.CallPrescriptionCheckAsync と同じ組み立て。口の形は 16.3）。
+    /// </summary>
+    private static async Task<string> CallDiseaseCheckAsync(TestDatabase db, Guid tenantId, Guid[] versionIds)
+    {
+        var orders = typeof(OrdersModule).Assembly;
+        var check = orders.GetType("Zero.Modules.Orders.IPortableDiseaseCheck")
+            ?? throw new Xunit.Sdk.XunitException("Zero.Modules.Orders.IPortableDiseaseCheck がない（#554 の実装で足す。tenant-export.md 16.3）");
+        var register = orders.GetTypes().Where(t => t.IsAbstract && t.IsSealed && t.IsPublic)
+            .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static))
+            .FirstOrDefault(m => m.Name.Contains("Portability", StringComparison.Ordinal) && m.GetParameters() is [{ ParameterType: var p }] && p == typeof(IServiceCollection))
+            ?? throw new Xunit.Sdk.XunitException("Orders の取り込みの口を登録する拡張メソッド（Add…Portability）がない");
+
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = db.ConnectionString }).Build();
+        var services = new ServiceCollection();
+        Zero.Kernel.KernelServiceCollectionExtensions.AddZeroKernel(services, configuration);
+        services.AddLogging();
+        Zero.Modules.Access.AccessPortability.AddAccessPortability(services);
+        Zero.Modules.Patients.PatientsPortability.AddPatientsPortability(services);
+        Zero.Modules.Reception.ReceptionPortability.AddReceptionPortability(services);
+        Zero.Modules.Records.RecordsPortability.AddRecordsPortability(services);
+        register.Invoke(null, [services]);
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(new TenantId(tenantId), Ct);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(Ct);
+        try
+        {
+            var instance = scope.ServiceProvider.GetRequiredService(check);
+            var method = check.GetMethods().FirstOrDefault(m => m.GetParameters() is [{ ParameterType: var c }, { ParameterType: var ct }]
+                                                                  && ct == typeof(CancellationToken) && c != typeof(string) && typeof(IEnumerable).IsAssignableFrom(c))
+                ?? throw new Xunit.Sdk.XunitException("IPortableDiseaseCheck に、版の ID の集まりを受けるメソッド（GetVersionsAsync）がない（16.3）");
+            var collectionType = method.GetParameters()[0].ParameterType;
+            var element = collectionType.IsGenericType ? collectionType.GetGenericArguments()[0] : typeof(Guid);
+            var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(element))!;
+            foreach (var id in versionIds)
+                list.Add(element == typeof(Guid) ? id : Activator.CreateInstance(element, id));
+            var task = (Task)method.Invoke(instance, [list, Ct])!;
+            await task;
+            return DescribeResult(task.GetType().GetProperty("Result")?.GetValue(task), 0);
+        }
+        finally
+        {
+            await unitOfWork.RollbackAsync(Ct);
+        }
+    }
+
+    /// <summary>結果を、辞書の鍵・値と一覧の要素と公開のプロパティをたどって文字列にする（深さ4まで。ID の型は Value をたどる）。</summary>
+    private static string DescribeResult(object? value, int depth)
+    {
+        if (value is null || depth > 4) return "";
+        if (value is string or Guid or DateTime or DateTimeOffset or DateOnly || value.GetType().IsPrimitive) return Convert.ToString(value, CultureInfo.InvariantCulture) + ";";
+        var sb = new StringBuilder();
+        if (value is IDictionary dictionary)
+        {
+            foreach (DictionaryEntry entry in dictionary) sb.Append(DescribeResult(entry.Key, depth + 1)).Append("=>").Append(DescribeResult(entry.Value, depth + 1));
+            return sb.ToString();
+        }
+
+        if (value is IEnumerable sequence)
+        {
+            foreach (var item in sequence) sb.Append(DescribeResult(item, depth + 1));
+            return sb.ToString();
+        }
+
+        sb.Append(value).Append(';');
+        foreach (var property in value.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.GetIndexParameters().Length == 0))
+            sb.Append(DescribeResult(property.GetValue(value), depth + 1));
+        return sb.ToString();
     }
 
     // ======================= 5. 古い版（形の版7。病名が範囲の外だった書き出し） =======================
@@ -631,22 +857,17 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         var x = await SeedDzScenarioAsync();
         var folder = await ExportOkAsync(x.S.Tenant);
 
-        // (i) 版7の書き出し（病名のファイルがなく、目録の excluded に orders_disease があり、master_reference に病名の版がない）は、病名0件で取り込める
+        // (i) 版7の書き出し（病名の4つのファイルと目録の行がなく、目録の excluded に orders_disease があり、externalReferences に病名の3行がある。
+        //     master_reference の病名の版は版7からあるので残す。16.4）は、病名0件で取り込め、「病名は書き出しにない」を知らせる（16.6）
         var old = Clone(folder);
-        foreach (var file in AllDiseaseFiles) File.Delete(Path.Combine(old, file));
-        Rewrite(old, MasterReferenceFile, rows => [.. rows.Where(r => (string?)r["kind"] != "disease")]);
-        RewriteManifest(old, m =>
-        {
-            m["formatVersion"] = 7;
-            var files = m["files"]!.AsArray();
-            foreach (var entry in files.Where(e => AllDiseaseFiles.Contains((string?)e!["path"])).ToList()) files.Remove(entry);
-            m["scope"]!["excluded"]!.AsArray().Add(new JsonObject { ["area"] = "orders_disease", ["reason"] = "病名（Orders の病名の表）。別のチケットで足す" });
-        });
+        MakeVersion7(old);
         var target = await NewTargetAsync();
         var (exit, output) = await ImportAsync(target, old);
         Assert.True(exit == 0, $"版7の書き出しが取り込めない：{output}");
         foreach (var table in DiseaseTables)
             Assert.Equal(0, await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", x.S.Tenant.Id)));
+        Assert.True(output.Contains("orders.disease_not_in_export", StringComparison.Ordinal), $"版7の取り込みで「病名は書き出しにない」の知らせが出ない（16.6）：{output}");
+        AssertNoValues(output, x);
 
         // (ii) 版7を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む（何も書かない）
         var lying = Clone(folder);
@@ -656,6 +877,30 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         Assert.True(refusedExit != 0, "版7を名乗って病名のファイルを持つ書き出しが取り込まれた");
         await AssertNothingWrittenAsync(refused, x.S.Tenant, tenantCreated: false);
         AssertNoValues(refusedOutput, x);
+    }
+
+    /// <summary>
+    /// 今の書き出しを、版7の形（病名が範囲の外。#554 より前）に直す（tenant-export.md 16.9 の「今ある試験の元と期待」の MakeVersion7 と同じ直し方）：
+    /// 病名の4つのファイルと目録の files の行を除き、scope.excluded に orders_disease を戻し、externalReferences を病名の3行にする。master_reference の病名の版は残す（版7から）。
+    /// 実装の PR で Issue345FormatVersionTests.MakeVersion7 を作るときは、これと同じ直し方にし、こちらはそれを呼ぶ形にしてよい。
+    /// </summary>
+    internal static void MakeVersion7(string folder)
+    {
+        foreach (var file in AllDiseaseFiles.Where(f => File.Exists(Path.Combine(folder, f))))
+            File.Delete(Path.Combine(folder, file));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 7;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(e => AllDiseaseFiles.Contains((string?)e!["path"])).ToList()) files.Remove(entry);
+            var excluded = m["scope"]!["excluded"]!.AsArray();
+            if (!excluded.Any(e => (string?)e!["area"] == "orders_disease"))
+                excluded.Add(new JsonObject { ["area"] = "orders_disease", ["reason"] = "病名（Orders の病名の表）。別のチケットで足す" });
+            m["externalReferences"] = new JsonArray(
+                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseId", ["target"] = "orders.disease" },
+                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseVersionId", ["target"] = "orders.disease_version" },
+                new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "diseaseVersions", ["target"] = "orders.disease_version" });
+        });
     }
 
     // ======================= 6. 乱数で操作の順番を入れ替えても成り立つ（design-and-verification.md の3.5） =======================
@@ -760,7 +1005,8 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         var refusedTarget = await NewTargetAsync();
         var (refusedExit, refusedOutput) = await ImportAsync(refusedTarget, tampered);
         Assert.True(refusedExit != 0, $"患者を書き換えた病名が取り込まれた（{Trail()}）");
-        Assert.True(Regex.IsMatch(refusedOutput, @"規則 (reference\.patient_mismatch|orders\.disease_\w+|reference\.missing) "), $"患者を書き換えた病名が、患者の照合の規則で拒まれなかった（{Trail()}）");
+        // 病名の受付の患者と違う患者にそろえた細工は、確かめる順で (A) の受付と患者の組が先に当たる（tenant-export.md 16.9 の1）
+        Assert.True(refusedOutput.Contains("規則 reference.patient_mismatch ", StringComparison.Ordinal), $"患者を書き換えた病名が、患者の照合の規則で拒まれなかった（{Trail()}）：{refusedOutput}");
         Assert.True(await CountAsync(refusedTarget.Database, "SELECT count(*) FROM orders.disease WHERE tenant_id = @t", ("t", s.Tenant.Id)) == 0, $"拒んだのに病名が入った（{Trail()}）");
 
         // (1)〜(3) 正しい書き出しは取り込め、元と同じで、受付・版の患者がいつも病名の患者と同じで、C は変わらない
