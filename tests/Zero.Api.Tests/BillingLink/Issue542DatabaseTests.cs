@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 既存の行を一時表に写し、1か所だけ書き換えて入れ直す。CHECK は一意・外部キーより先に当たるので、制約の違反の見分けは SQLSTATE で行う。
 /// 実装前の受入テスト。Status=Pending。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue542DatabaseTests : Issue542Base
 {
     /// <summary>identity 列（seq）を写した値で入れ直す（GENERATED ALWAYS の列に値を入れるため OVERRIDING SYSTEM VALUE）。</summary>
