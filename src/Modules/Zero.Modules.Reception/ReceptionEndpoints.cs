@@ -389,6 +389,9 @@ internal static class ReceptionEndpoints
         receiptVisitCancellation = view.ReceiptVisitCancellation,
         visitCancellation = view.VisitCancellation,
 
+        // 最新の会計の結果の照会（billing-link-m3.md 14.9。REQ-502 の3 の「会計確定済み」）。状態と照会日時だけで、金額・伝票番号は出さない。
+        settlement = view.Settlement is { } settlement ? new { state = settlement.State, inquiredAt = settlement.InquiredAt } : null,
+
         // 自動の送り直し・確定と同時の送信の状態（billing-automation.md 9節。画面B の state と同じ形）。
         automaticResend = AutomaticResendJson(view.AutomaticResend),
         automaticSend = AutomaticSendJson(view.AutomaticSend),

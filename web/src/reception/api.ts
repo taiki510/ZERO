@@ -94,6 +94,26 @@ export type BillingView = {
    * 古い応答・中途データの状態そのものでは null。
    */
   readonly medicalData?: MedicalDataView | null
+  /**
+   * 最新の会計の結果の照会（billing-link-m3.md 14.9）。状態と照会日時だけで、金額は持たない（一覧は全患者の行を出すため）。
+   * 照会がない・古い応答では null。state が found のときが「会計確定済み」（REQ-502 の3）。
+   */
+  readonly settlement?: SettlementSummary | null
+}
+
+/** 受付一覧・画面B の行に出す、最新の会計の結果の照会（14.9）。 */
+export type SettlementSummary = {
+  readonly state: 'found' | 'not_found' | 'ambiguous' | 'patient_mismatch' | 'unavailable'
+  readonly inquiredAt: string
+}
+
+function settlementSummary(value: unknown): SettlementSummary | null {
+  if (value === null || value === undefined) return null
+  const r = rec(value)
+  const s = r.state
+  if (s !== 'found' && s !== 'not_found' && s !== 'ambiguous' && s !== 'patient_mismatch' && s !== 'unavailable') throw new UnexpectedResponseError('会計の結果の形が違います')
+  if (typeof r.inquiredAt !== 'string') throw new UnexpectedResponseError('照会した日時の形が違います')
+  return { state: s, inquiredAt: r.inquiredAt }
 }
 
 /** 連携の状態の値（visit-flow.md 5.3、billing-medical-data.md 6.3 の警告つき受理・一部だけ登録）。 */
@@ -160,6 +180,7 @@ export function parseBillingView(value: unknown): BillingView {
     unknownCause: typeof r.unknownCause === 'string' ? r.unknownCause : null,
     warningCode: typeof r.warningCode === 'string' ? r.warningCode : null,
     medicalData: parseMedicalDataView(r.medicalData),
+    settlement: settlementSummary(r.settlement),
   }
 }
 

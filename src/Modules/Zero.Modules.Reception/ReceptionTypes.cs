@@ -367,6 +367,12 @@ public sealed record BillingAutomaticResend(string State, int Used, int Max, Dat
 public sealed record BillingAutomaticSend(string State, string? BlockedCode, string? BlockedKind);
 
 /// <summary>
+/// 受付の最新の会計の結果の照会（docs/specs/billing-link-m3.md 14.9）。<paramref name="State"/> は found・not_found・ambiguous・patient_mismatch・unavailable。
+/// 受付一覧は全患者の行を出すので、金額・伝票番号は持たない（受付を開いたときの読みの口だけが出す）。照会がなければ持たない（null）。
+/// </summary>
+public sealed record BillingSettlementSummary(string State, DateTimeOffset InquiredAt);
+
+/// <summary>
 /// 受付一覧の1行の連携の状態（visit-flow.md 4.2節）。組み合わせの決まり（拒否のときだけ分類がある、照会が要るのは不明のときだけ、
 /// 前回届かなかった印は未送信のときだけ、同じ日・同じ診療科の2つ目の印は送信のない未送信のときだけ）は、生成をこの型の静的メソッドだけにして守る。
 /// </summary>
@@ -453,6 +459,12 @@ public sealed record BillingLinkStatusView
 
     /// <summary>医師の確定と同時の送信の仕事の状態（9節）。受付ごとに1つなので来院（外側）の層にだけ置き、中途データの層では常に null。</summary>
     public BillingAutomaticSend? AutomaticSend { get; private init; }
+
+    /// <summary>受付の最新の会計の結果の照会（14.9）。来院（外側）の層にだけ置き、中途データの層では常に null。照会がなければ null。</summary>
+    public BillingSettlementSummary? Settlement { get; private init; }
+
+    /// <summary>会計の結果の照会を足した写し。</summary>
+    public BillingLinkStatusView WithSettlement(BillingSettlementSummary? settlement) => this with { Settlement = settlement };
 
     /// <summary>自動の送り直しの状態を足した写し。</summary>
     public BillingLinkStatusView WithAutomaticResend(BillingAutomaticResend? resend) => this with { AutomaticResend = resend };

@@ -193,6 +193,20 @@ internal static class DevelopmentSeed
         ];
     }
 
+    /// <summary>
+    /// 開発の環境の模擬の相手が、どの医療機関でもレセコンの患者の台帳に置く患者（billing-link-m3.md 14.7。#542）。ZERO が持ち主の受付は来院の送信に
+    /// 患者の識別情報を載せないので、台帳に識別情報がないと会計の結果の照会が「患者が一致しない」になる。通し試験 CASE-01 の P1（架空 春子。
+    /// web/e2e/case01.e2e.ts がレセコンの患者番号 ZQC01P1 を対応づける）の識別情報を置き、場面9の後の照会で伝票を見つけられるようにする。架空の値だけ。
+    /// </summary>
+    internal const string CasePatientNumber = "ZQC01P1";
+
+    internal static IReadOnlyList<Zero.ReceiptSystem.Mock.MockRegisteredPatient> ReceiptRegisteredPatients() =>
+    [
+        new(
+            Zero.Modules.BillingLink.ExternalPatientNumber.TryParse(CasePatientNumber, out var n) ? n : throw new InvalidOperationException("開発の患者番号の形が誤っています。"),
+            new Zero.Modules.BillingLink.ReceiptPatientIdentity("カクウ　ハルコ", new DateOnly(1958, 6, 10))),
+    ];
+
     /// <summary>開発の初期データが対応表に入れる診療科コード（ZERO の符号と同じ値）。開発の環境の模擬の相手が知る診療科コード（#428）。</summary>
     internal static IReadOnlyList<Zero.Modules.BillingLink.ReceiptDepartmentCode> BillingDepartmentCodes() =>
     [
