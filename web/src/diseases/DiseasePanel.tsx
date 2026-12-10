@@ -235,15 +235,18 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   const [message, setMessage] = useState<string | null>(null)
   const [done, setDone] = useState<{ diseaseId: string; text: string } | null>(null)
   const [showClosed, setShowClosed] = useState(false)
-  // 確定した行にフォーカスを置く（行が描かれた後に置くため、効果で行う）
-  const [focusRow, setFocusRow] = useState<string | null>(null)
+  // 確定した行にフォーカスを置く（行が描かれた後に置くため、効果で行う）。
+  // 置く先は ref に持ち、置き終えたら ref を空にする（効果の中で setState しない）。focusRequest は描き直しを起こすためだけの数
+  const focusRowRef = useRef<string | null>(null)
+  const [focusRequest, setFocusRequest] = useState(0)
   useEffect(() => {
-    if (focusRow === null) return
-    const el = document.getElementById(`disease-row-${focusRow}`)
+    const id = focusRowRef.current
+    if (id === null) return
+    const el = document.getElementById(`disease-row-${id}`)
     if (el === null) return
     el.focus()
-    setFocusRow(null)
-  }, [focusRow, list, showClosed])
+    focusRowRef.current = null
+  }, [focusRequest, list, showClosed])
   const formRef = useRef<HTMLElement>(null)
   const confirmButtonRef = useRef<HTMLButtonElement>(null)
   const sendingRef = useRef(false)
@@ -411,7 +414,8 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
         const reloaded = await loadList()
         // 転帰済みの表は畳まれているので、確定した行が転帰済みに入るときは開いてからフォーカスを置く
         if (reloaded?.current.some((v) => v.diseaseId === r.value.diseaseId && v.outcome !== 'none') === true) setShowClosed(true)
-        setFocusRow(r.value.diseaseId)
+        focusRowRef.current = r.value.diseaseId
+        setFocusRequest((n) => n + 1)
         return
       }
       await onSendProblem(c, r.problem)
