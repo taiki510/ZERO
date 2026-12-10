@@ -1,4 +1,4 @@
-最終更新：2026-12-10 1091周（#592 の CI が通り、3レビューを起動。developer #531・#544 を起動）
+最終更新：2026-12-10 1092周（#592 は code・clinical-safety が要修正。直しの developer を起動、security 結果待ち）
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -32,7 +32,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 次にやること
 
-- #592 は CI が通った（gate-guard のみ想定どおり）。code・security・clinical-safety レビュー中。承認後に gate-change-approved（DatabasePrivilegeRules）を付けて取り込む。developer #531（予診）・#544（病名画面）を起動済み。画面・通し試験は ux の billing-link-m3-ui.md の節が先。#554 実装は #542 の後
+- #592 は code・clinical-safety が要修正（会計済みの取消を止める、PR本文の更新）。直しの developer 起動済み、security 結果待ち。直して全承認後に gate-change-approved（DatabasePrivilegeRules）を付けて取り込む。developer #531（予診）・#544（病名画面）を起動済み。画面・通し試験は ux の billing-link-m3-ui.md の節が先。#554 実装は #542 の後
 
 - 並行の組み合わせは `docs/requirements/m3-m5-remaining-scope.md` の6.3（組1：#186・M3-24 #554・M3-13 #542）。同じモジュールに触るものは同時にしない
 - analyst #549（M3-20a）を起動済み。ux #556 は起動済み（設計メモ作成中）
