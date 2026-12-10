@@ -24,10 +24,17 @@ internal static class ProductFhirValidator
     public const int MaxExpansionSize = 200_000;
 
     /// <summary>
-    /// 避けられない警告の許す一覧（7.2。文言の一部と理由）。今は空：E1 と同じく、製品の書き出しは誤りも警告も0件にする。
+    /// 避けられない警告の許す一覧（7.2。文言の一部と理由）。製品の書き出しは誤り0件、警告はここに名指しで書いたものだけにする。
     /// 足すときは、警告の文言と、避けられない理由を書く（一覧にない警告は往復の試験を落とす）。
     /// </summary>
-    private static readonly (string Fragment, string Reason)[] AllowedWarnings = [];
+    private static readonly (string Fragment, string Reason)[] AllowedWarnings =
+    [
+        // #307 の2つ目の PR で足した。訂正の版の DocumentReference は relatesTo（replaces）で一つ前の版を「DocumentReference/{id}/_history/{版}」で指す（5.3）。
+        // 版ごとの DocumentReference は同じ fullUrl で版が違う（bdl-7 が許す形）ので、検証器は Bundle の中で参照を解くときに版を見ずに同じ fullUrl の entry に当て、
+        // 「自分を指している」と警告する（版2以降の DocumentReference にだけ出る。誤り0件）。版つきの参照を版ごとの entry に解けない検証器の側の限界で、
+        // 書き出しの形を変えずには避けられない（relatesTo をやめると訂正の履歴が FHIR で辿れない）。
+        ("refers back to itself", "訂正の版の relatesTo が同じ fullUrl の前の版を版つきで指すのを、検証器が版を見ずに自分への参照と見なす（5.3）"),
+    ];
 
     private static readonly JsonSerializerOptions StrictFhir = new JsonSerializerOptions().ForFhir(ModelInfo.ModelInspector);
 

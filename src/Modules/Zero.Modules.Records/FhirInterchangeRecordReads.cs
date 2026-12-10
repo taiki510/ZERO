@@ -1,0 +1,141 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Zero.Kernel;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
+using Zero.Modules.Reception;
+
+namespace Zero.Modules.Records;
+
+/// <summary>記録の種類（records.clinical_record.record_type の CHECK と同じ符号。今は医師の SOAP だけ）。</summary>
+public enum ClinicalRecordType
+{
+    PhysicianSoap,
+}
+
+/// <summary>
+/// FHIR の往復変換（#307、docs/specs/fhir-interchange.md 4.4）のための記録の読みの口。読み取りだけ。
+/// 操作の権限も閲覧の記録も確かめない（呼ぶ側の運用者の手順 <c>--export-fhir</c> が監査を受け持つ）。サーバーの DI の容器には登録しない
+/// （<see cref="RecordsFhirInterchange.AddRecordsFhirInterchange"/> を呼ぶのは運用者の手順の容器だけ。ADR-0040、T-U3・T-U4）。
+/// 医療機関は作業の単位の <see cref="ITenantContext"/> だけから決まる。呼ぶ側のトランザクションの中で呼ぶ。
+/// </summary>
+public interface IFhirInterchangeRecordReads
+{
+    /// <summary>
+    /// 患者の、確定した版を持つ記録（取消を含む）を、記録の作成の順（同じ時刻なら記録IDの順）に。確定した版のない記録（下書きだけ）と、
+    /// 下書き（確定していない訂正を含む）は返さない。いまの医療機関にいない患者なら空。
+    /// </summary>
+    Task<IReadOnlyList<RecordInterchangeSnapshot>> ListForPatientAsync(PatientId patient, CancellationToken ct);
+}
+
+/// <summary>記録の往復変換の写し。<paramref name="Versions"/> は確定した版の番号の順で1から欠けなく続く。</summary>
+public sealed record RecordInterchangeSnapshot(
+    RecordId RecordId,
+    PatientId PatientId,
+    EncounterId EncounterId,
+    ClinicalRecordType RecordType,
+    StaffId Author,
+    DateTimeOffset CreatedAt,
+    IReadOnlyList<RecordVersionSnapshot> Versions,
+    RecordVoidingSnapshot? Voiding);
+
+/// <summary>
+/// 確定した版の写し。版の行のID（record_version.id）は書き出さない（5.4）ので持たない（読み直しで作れず、比べもしないため）。
+/// 置き換えた版の番号（supersedes_version_number）は、版の番号の一つ前であることを読みの口で確かめ、番号の並びで表す。
+/// </summary>
+public sealed record RecordVersionSnapshot(
+    int VersionNumber,
+    string? CorrectionReason,
+    string Subjective,
+    string Objective,
+    string Assessment,
+    string Plan,
+    DateTimeOffset ClinicalAt,
+    DateTimeOffset FinalizedAt,
+    StaffId FinalizedBy,
+    int PatientDemographicsVersion);
+
+/// <summary>取消の写し。</summary>
+public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reason, DateTimeOffset VoidedAt, StaffId VoidedBy);
+
+/// <summary>往復変換の口の登録（4.4）。<c>AddRecordsModule()</c>・<c>AddRecordsPortability()</c> からは呼ばない。</summary>
+public static class RecordsFhirInterchange
+{
+    /// <summary>往復変換の読みの口と、読みに要る DbContext を登録する。AddZeroKernel の後に呼ぶ。呼ぶのは運用者の手順 --export-fhir の容器だけ。</summary>
+    public static IServiceCollection AddRecordsFhirInterchange(this IServiceCollection services)
+    {
+        services.AddTenantScopedDbContext<RecordsDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", RecordsModule.Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        services.AddScoped<IFhirInterchangeRecordReads, FhirInterchangeRecordReads>();
+        return services;
+    }
+
+    internal static ClinicalRecordType ParseRecordType(string code) => code switch
+    {
+        "physician_soap" => ClinicalRecordType.PhysicianSoap,
+        _ => throw new InvalidOperationException("記録の種類の符号が一覧にありません。"),
+    };
+}
+
+internal sealed class FhirInterchangeRecordReads(RecordsDbContext db, ITenantContext tenantContext) : IFhirInterchangeRecordReads
+{
+    public async Task<IReadOnlyList<RecordInterchangeSnapshot>> ListForPatientAsync(PatientId patient, CancellationToken ct)
+    {
+        _ = tenantContext.Required; // 医療機関を設定していなければ失敗する（全医療機関を読まない）
+        var records = await db.Records.AsNoTracking()
+            .Where(r => r.PatientId == patient && db.Versions.Any(v => v.RecordId == r.Id))
+            .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id)
+            .ToListAsync(ct);
+        if (records.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = records.Select(r => r.Id).ToList();
+        var versions = (await db.Versions.AsNoTracking().Where(v => ids.Contains(v.RecordId)).ToListAsync(ct))
+            .GroupBy(v => v.RecordId).ToDictionary(g => g.Key, g => g.OrderBy(v => v.VersionNumber).ToList());
+        var voidings = await db.Voidings.AsNoTracking().Where(v => ids.Contains(v.RecordId)).ToDictionaryAsync(v => v.RecordId, ct);
+
+        var result = new List<RecordInterchangeSnapshot>(records.Count);
+        foreach (var r in records)
+        {
+            // 受付なしの記録（M3）はまだない（CHECK）。足すときは EncounterId を null 可にし、context.encounter を出さない形にする（4.4）。
+            var encounter = r.EncounterId ?? throw new InvalidOperationException("受付のない記録はまだ FHIR に書き出せません。");
+            var rows = versions[r.Id];
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].VersionNumber != i + 1 || rows[i].PatientId != r.PatientId || rows[i].Author != r.Author
+                    || rows[i].SupersedesVersionNumber != (i == 0 ? null : i))
+                {
+                    throw new InvalidOperationException("確定した版の番号が1から欠けなく続いていないか、記録の行と食い違っています。");
+                }
+            }
+
+            RecordVoidingSnapshot? voiding = null;
+            if (voidings.TryGetValue(r.Id, out var v))
+            {
+                if (v.PatientId != r.PatientId || v.Author != r.Author)
+                {
+                    throw new InvalidOperationException("取消の行が記録の行と食い違っています。");
+                }
+
+                voiding = new RecordVoidingSnapshot(v.VoidedVersionNumber, v.Reason, v.VoidedAt, v.VoidedBy);
+            }
+
+            result.Add(new RecordInterchangeSnapshot(
+                r.Id,
+                r.PatientId,
+                encounter,
+                RecordsFhirInterchange.ParseRecordType(r.RecordType),
+                r.Author,
+                r.CreatedAt,
+                rows.Select(x => new RecordVersionSnapshot(
+                    x.VersionNumber, x.CorrectionReason, x.Subjective, x.Objective, x.Assessment, x.Plan,
+                    x.ClinicalAt, x.FinalizedAt, x.FinalizedBy, x.PatientDemographicsVersion)).ToList(),
+                voiding));
+        }
+
+        return result;
+    }
+}
