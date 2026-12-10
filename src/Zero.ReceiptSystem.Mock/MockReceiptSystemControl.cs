@@ -203,6 +203,17 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
     /// </summary>
     public void SettleOnInquiryForEveryTenant() => _mock.SettleOnInquiryForEveryTenant();
 
+    /// <summary>
+    /// 開発の環境の組み立てだけが使う：どの医療機関でも、レセコンの患者の台帳に置く患者（レセコンでの患者登録を模す）。ZERO から送った受付は識別情報を持たないので、
+    /// 開発の環境・通し試験で ZERO が持ち主の受付の会計の結果を照会して見つける（found）には、その患者番号の識別情報が台帳に要る（billing-link-m3.md 14.7）。
+    /// その医療機関の台帳に同じ番号があれば変えない。HTTP の口にしない。
+    /// </summary>
+    public void RegisterPatientsForEveryTenant(IEnumerable<MockRegisteredPatient> patients)
+    {
+        ArgumentNullException.ThrowIfNull(patients);
+        _mock.RegisterPatientsForEveryTenant([.. patients]);
+    }
+
     // ---- 中途データ（billing-medical-data.md 5.2。試験の工場からだけ使う） ----
 
     /// <summary>
