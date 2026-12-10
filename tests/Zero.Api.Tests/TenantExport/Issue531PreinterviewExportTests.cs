@@ -64,13 +64,14 @@ public sealed class Issue531PreinterviewExportTests : TenantExportTestBase
     /// 受付A（P1）：看護師が予診（血圧・脈拍・体重・聞き取り）→ 予診済み、看護師が訂正（版2）、医師が診察を始めて記録を確定（予診済み → 診察中 → 診察終了）。
     /// 受付B（P2）：看護師が範囲の外の体温を確かめて予診 → 予診済み、管理栄養士が身長・体重だけの予診、医師が記録を確定（予診済み → 診察終了）。
     /// 受付C（P2 の同じ日の2件目）：看護師が予診 → 予診済み、取消して、受付を取消（予診済み → 取消）。
+    /// 2つ目の医療機関を作るときは、slot で職員の利用者IDをずらし（利用者IDは医療機関をまたいで一意）、marker を聞き取り・理由の文に足す（分離の試験が探す目印）。
     /// </summary>
-    private async Task<PiScenario> SeedAsync()
+    private async Task<PiScenario> SeedAsync(string code = "kakuu-01", string name = "架空第一クリニック", int slot = 0, string marker = "")
     {
-        var s = await SetUpReceptionAsync();
-        var (nurse, nurseStaff) = await LoginStaffAsync(s.Tenant, "test-user-21", "架空 看護一", Role.Nurse);
-        var (dietitian, _) = await LoginStaffAsync(s.Tenant, "test-user-31", "架空 栄養一", Role.Dietitian);
-        var (admin, _) = await LoginStaffAsync(s.Tenant, "test-user-91", "架空 管理一", Role.Admin);
+        var s = slot == 0 ? await SetUpReceptionAsync(code, name) : await SetUpReceptionAtAsync(code, name, slot);
+        var (nurse, nurseStaff) = await LoginStaffAsync(s.Tenant, $"test-user-{slot + 21:D2}", "架空 看護一", Role.Nurse);
+        var (dietitian, _) = await LoginStaffAsync(s.Tenant, $"test-user-{slot + 31:D2}", "架空 栄養一", Role.Dietitian);
+        var (admin, _) = await LoginStaffAsync(s.Tenant, $"test-user-{slot + 91:D2}", "架空 管理一", Role.Admin);
 
         var standard = await OkAsync(await admin.PostAsync($"{Admin}/standard", new JsonObject()), HttpStatusCode.OK);
         var item = standard["items"]!.AsArray().ToDictionary(i => (string)i!["standardKind"]!, i => (string)i!["itemId"]!);
@@ -90,14 +91,14 @@ public sealed class Issue531PreinterviewExportTests : TenantExportTestBase
         // 受付A
         var eA = await CreateOkAsync(s.Clerk, CreateBody(p1.Id, s));
         var atA = (await GetEncounterAsync(s.Clerk, eA))["acceptedAt"]!.GetValue<DateTimeOffset>();
-        var preA = await OkAsync(await nurse.PostAsync($"{Enc}/{eA}/preinterviews", Body(p1.Id, atA, "低血糖の症状はなし。食事は間食が増えた",
+        var preA = await OkAsync(await nurse.PostAsync($"{Enc}/{eA}/preinterviews", Body(p1.Id, atA, "低血糖の症状はなし。食事は間食が増えた" + marker,
             M(item["systolic_bp"], "mm[Hg]", "138"), M(item["diastolic_bp"], "mm[Hg]", "82"), M(item["pulse_rate"], "/min", "72"),
             M(item["body_weight"], "kg", "58.4"), M(glucose, "mg/dL", "126"))));
-        var correction = Body(p1.Id, atA, "低血糖の症状はなし", M(item["systolic_bp"], "mm[Hg]", "136"), M(item["diastolic_bp"], "mm[Hg]", "80"),
+        var correction = Body(p1.Id, atA, "低血糖の症状はなし" + marker, M(item["systolic_bp"], "mm[Hg]", "136"), M(item["diastolic_bp"], "mm[Hg]", "80"),
             M(item["body_weight"], "kg", "58.4"));
         correction["encounterId"] = eA;
         correction["expectedVersionNumber"] = 1;
-        correction["reason"] = "血圧を測り直した（試験の理由）";
+        correction["reason"] = "血圧を測り直した（試験の理由）" + marker;
         var corrected = await OkAsync(await nurse.PostAsync($"{Pre}/{preA["preinterviewId"]}/corrections", correction), HttpStatusCode.OK);
         Assert.Equal(HttpStatusCode.OK, (await StartAsync(s.Physician, eA, p1.Id)).StatusCode);
         await FinalizeRecordAsync(s, p1.Id, eA);
@@ -105,7 +106,7 @@ public sealed class Issue531PreinterviewExportTests : TenantExportTestBase
         // 受付B
         var eB = await CreateOkAsync(s.Clerk, CreateBody(p2.Id, s));
         var atB = (await GetEncounterAsync(s.Clerk, eB))["acceptedAt"]!.GetValue<DateTimeOffset>();
-        var preB = await OkAsync(await nurse.PostAsync($"{Enc}/{eB}/preinterviews", Body(p2.Id, atB, null,
+        var preB = await OkAsync(await nurse.PostAsync($"{Enc}/{eB}/preinterviews", Body(p2.Id, atB, marker.Length == 0 ? null : "体温を測り直した" + marker,
             M(item["body_temperature"], "Cel", "43.0", confirm: true), M(item["spo2"], "%", "97"))));
         var preDietitian = await OkAsync(await dietitian.PostAsync($"{Enc}/{eB}/preinterviews", Body(p2.Id, atB, null,
             M(item["body_height"], "cm", "160.0"), M(item["body_weight"], "kg", "61.2"))));
@@ -114,10 +115,10 @@ public sealed class Issue531PreinterviewExportTests : TenantExportTestBase
         // 受付C
         var eC = await CreateOkAsync(s.Clerk, CreateBody(p2.Id, s, department: s.Diabetes, visitKind: "return", sameDayReason: "別の診療科の受診（試験）"));
         var atC = (await GetEncounterAsync(s.Clerk, eC))["acceptedAt"]!.GetValue<DateTimeOffset>();
-        var preC = await OkAsync(await nurse.PostAsync($"{Enc}/{eC}/preinterviews", Body(p2.Id, atC, "受付を誤った（試験）", M(item["pulse_rate"], "/min", "80"))));
+        var preC = await OkAsync(await nurse.PostAsync($"{Enc}/{eC}/preinterviews", Body(p2.Id, atC, "受付を誤った（試験）" + marker, M(item["pulse_rate"], "/min", "80"))));
         await OkAsync(await nurse.PostAsync($"{Pre}/{preC["preinterviewId"]}/void", new JsonObject
         {
-            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = p2.Id, ["encounterId"] = eC, ["expectedVersionNumber"] = 1, ["reason"] = "受付を誤った（試験の理由）",
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = p2.Id, ["encounterId"] = eC, ["expectedVersionNumber"] = 1, ["reason"] = "受付を誤った（試験の理由）" + marker,
         }), HttpStatusCode.OK);
         Assert.Equal(HttpStatusCode.OK, (await CancelAsync(s.Clerk, eC, p2.Id, "患者の都合（試験）")).StatusCode);
 
@@ -125,6 +126,19 @@ public sealed class Issue531PreinterviewExportTests : TenantExportTestBase
             (string)preA["preinterviewId"]!, (string)preA["versionId"]!, (string)corrected["versionId"]!,
             (string)preB["preinterviewId"]!, (string)preB["versionId"]!, (string)preDietitian["preinterviewId"]!, (string)preC["preinterviewId"]!,
             nurseStaff.StaffId, s.PhysicianStaff.StaffId, s.ClerkStaffId);
+    }
+
+    /// <summary>SetUpReceptionAsync と同じ準備を、職員の利用者IDを slot だけずらして行う（2つ目の医療機関）。</summary>
+    private async Task<Setup> SetUpReceptionAtAsync(string code, string name, int slot)
+    {
+        var tenant = await CreateTenantAsync(code, name);
+        var (clerk, clerkStaff) = await LoginStaffAsync(tenant, $"test-user-{slot + 1:D2}", "架空 事務一", Role.Clerk);
+        var staff = await CreateStaffAsync(tenant, $"test-user-{slot + 11:D2}", "架空 医師一", Role.Physician);
+        var physician = NewBrowser();
+        Assert.Equal(HttpStatusCode.OK, (await physician.LoginAsync(staff.User, Clock.GetUtcNow())).StatusCode);
+        var internalId = await SeedDepartmentAsync(tenant, "01", "内科", 1);
+        var diabetesId = await SeedDepartmentAsync(tenant, "03", "糖尿病内科", 2);
+        return new Setup(tenant, clerk, physician, staff, internalId, diabetesId, clerkStaff.StaffId);
     }
 
     private static async Task FinalizeRecordAsync(Setup s, string patientId, string encounterId)
@@ -190,6 +204,49 @@ public sealed class Issue531PreinterviewExportTests : TenantExportTestBase
             var unassigned = columns.Where(c => c != "tenant_id" && !exported.Contains(c)).ToList();
             Assert.True(unassigned.Count == 0, $"{table} の列 {string.Join(",", unassigned)} が書き出しにない");
             Assert.DoesNotContain("tenant_id", exported);
+        }
+    }
+
+    // ======================= 医療機関の分離 =======================
+
+    [Fact]
+    [Trait("Req", "PI-17")]
+    [Trait("Req", "#274-8.1")]
+    [Trait("Hazard", "HZ-135")]
+    public async Task PI17_export_of_tenant_a_contains_no_preinterview_row_or_interview_text_of_tenant_b()
+    {
+        // 予診の6表は TenantExportRoundTripTests の共通の場面（SeedScenarioAsync）に入っていないので、書き出しの SQL の tenant 条件をここで確かめる（PR #593 のセキュリティ S4）
+        var a = await SeedAsync();
+        var b = await SeedAsync("kakuu-02", "架空第二クリニック", slot: 5, marker: MarkerB);
+        foreach (var table in PreinterviewTables)
+        {
+            Assert.True(await CountAsync(Root.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", a.Tenant.Id)) > 0, $"A に {table} の行がない");
+            Assert.True(await CountAsync(Root.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", b.Tenant.Id)) > 0, $"B に {table} の行がない");
+        }
+
+        Assert.True(await CountAsync(Root.Database, "SELECT count(*) FROM records.preinterview_version WHERE tenant_id = @t AND interview LIKE '%' || @m || '%'", ("t", b.Tenant.Id), ("m", MarkerB)) > 0, "B の聞き取りに目印がない");
+
+        var folder = await ExportOkAsync(a.Tenant);
+        var raw = RawOf(folder);
+
+        Assert.DoesNotContain(MarkerB, raw, StringComparison.Ordinal);
+        Assert.DoesNotContain(b.Tenant.Id.ToString(), raw, StringComparison.Ordinal);
+        // B の6表の行にある UUID（行の id・予診・版・項目・患者・受付・職員）が、どのファイルの生のバイト列にも出ない
+        var bIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var table in PreinterviewTables)
+        {
+            var values = await TextsAsync(Root.Database, $"SELECT j.value FROM {table} t, jsonb_each_text(to_jsonb(t) - 'tenant_id') j WHERE t.tenant_id = @t AND j.value IS NOT NULL", ("t", b.Tenant.Id));
+            bIds.UnionWith(values.Where(v => Guid.TryParse(v, out _)));
+        }
+
+        Assert.NotEmpty(bIds);
+        foreach (var id in bIds) Assert.DoesNotContain(id, raw, StringComparison.Ordinal);
+
+        // A の行はそろって出ている（空の書き出しで通ってしまわないように）
+        foreach (var table in PreinterviewTables)
+        {
+            var file = $"records/{table.Split('.')[1]}.ndjson";
+            Assert.Equal(await CountAsync(Root.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", a.Tenant.Id)), RowsOf(folder, file).Count);
         }
     }
 

@@ -9,7 +9,8 @@ namespace Zero.Api.Tests.BillingLink;
 /// <summary>
 /// 予診（#531）の完了の定義（リスクA）の失敗の場面：「予診済み」の受付は、会計連携へ送れない（来院の送信・中途データの送信・会計済みの確かめ）。
 /// PR #593 のコードレビュー 22f4592 の必須2(b)。チケットの受入条件「診察の開始・記録の確定・会計連携の送信との連動（ADR-0023）を壊さない」。
-/// 状態の比べを `>= Accepted` のように書き換えて、予診済みが送れる側に入ると落ちる。出てくる値はすべて架空。
+/// 来院の送信と中途データの送信は、予診済みの受付に確定した記録がないことで拒まれる（状態の比べだけを崩してもこの2つは落ちない）。
+/// 状態の比べ（SettlementOperations の予診済みの拒否）を `>= Accepted` のように崩すと落ちるのは、会計済みの確かめの側。出てくる値はすべて架空。
 /// </summary>
 public sealed class Issue531PreExaminedBillingTests : Issue542Base
 {
@@ -35,8 +36,9 @@ public sealed class Issue531PreExaminedBillingTests : Issue542Base
     [Fact]
     [Trait("Req", "REQ-105")]
     [Trait("Req", "REQ-501-1")]
-    public async Task PI08_a_pre_examined_encounter_of_a_zero_owner_clinic_cannot_send_the_visit_and_nothing_is_written_or_received()
+    public async Task PI08_a_pre_examined_encounter_of_a_zero_owner_clinic_has_no_finalized_record_so_the_visit_is_not_sent_and_nothing_is_written_or_received()
     {
+        // 拒む理由は受付の状態ではなく「確定した記録がない」（予診済みの受付に確定した記録はありえない）
         var s = await SetUpReceptionAsync();
         var p = await PatientAsync(s, 1, NewNumber());
         var e = await EncounterAsync(s, p.PatientId);
@@ -54,7 +56,7 @@ public sealed class Issue531PreExaminedBillingTests : Issue542Base
     [Fact]
     [Trait("Req", "REQ-105")]
     [Trait("Req", "REQ-510-4")]
-    public async Task PI08_a_pre_examined_encounter_linked_to_a_receipt_visit_cannot_send_medical_data_or_be_settled_and_nothing_is_written()
+    public async Task PI08_a_pre_examined_encounter_linked_to_a_receipt_visit_sends_no_medical_data_without_a_finalized_record_and_is_not_settled_by_its_status()
     {
         var s = await SetUpReceptionAsync();
         await SetOwnerAsync(s, ReceiptSystemOwner); // 結び付け（receipt-visit-link）はレセコンが持ち主の医療機関だけ
@@ -67,7 +69,7 @@ public sealed class Issue531PreExaminedBillingTests : Issue542Base
         SettleAtReceipt(s.Tenant.Id, visit, NewInvoice(), null, 3210, 3000, 210);
         await PreExamineAsync(s, e, p.PatientId);
 
-        // 中途データ：確定した記録がなく、診察も終わっていない受付は送らない。
+        // 中途データ：確定した記録がなく、診察も終わっていない受付は送らない（どちらの理由で拒んでもよい。状態の比べだけを捉える試験ではない）。
         var mdBefore = await MdWrittenAsync(s.Tenant);
         var md = await SendMdAsync(s.Clerk, e, p.PatientId);
         Assert.Equal(HttpStatusCode.Conflict, md.StatusCode);
