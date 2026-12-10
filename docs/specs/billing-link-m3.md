@@ -2,6 +2,7 @@
 
 - チケット：#423（リスクA。ADR-0035 の設計メモ。この設計メモそのものは実装しない。実装は 9節のチケット）。#429（BL-3）の着手前の設計として 6.2.1・6.4.1〜6.4.3・6.6 を足した
 - #431（BL-5）の着手前の設計として 12節を足した
+- #542（M3-13 会計の結果と「会計済み」）の着手前の設計として 14節を足した
 - 土台の設計メモ：`docs/specs/visit-flow.md`（5.3・6.5・6.6・7.3〜7.5・10.5・10.6・13節）、`docs/specs/billing-link.md`（#246 の細部）。**この設計メモは、ADR-0035 の決定を当てて両方の設計メモから変えるところと、M3 の会計連携の残りの形を決める。** 食い違ったときは、10節に挙げたものだけがこちらを正とする
 - 画面：`docs/specs/billing-link-m3-ui.md`（BL-3 の画面。6.3・6.4 の「画面設計担当」とした文言・案内の表し方と、画面から要るものの要望（その 10節））
 - 関連するADR：ADR-0035（この設計メモの決定）、ADR-0006、ADR-0014、ADR-0023
@@ -235,6 +236,7 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 
 - `BillingLinkStatus` に `Conflict` を、`BillingLinkStatusView` に `DifferentItems`（`Conflict` のときだけ値を持つ）を足す。受付一覧・画面B・REQ-502 の4 の絞り込みに出し、受理・不明と同じ見た目にしない（画面の文言は画面設計担当）。
 - 同じ日・同じ診療科の2つ目の受付（ADR-0035 決定4）：M3 は今の 409 と印（`sameDayVisitSubmittedElsewhere`）のまま。M4 で緩めるときの条件は「1つ目の受付が会計確定済み（REQ-502 の3）」「一意の索引の鍵に `visit_time` を足す」「照会は受付時刻か受付の識別子で絞る」の3つをそろえること。`receipt_system` では2つ目のレセコンの受付を2つ目の ZERO の受付に結び付ける（6.4）。中途データの同じ日・同じ診療科の2回目（ORCA のエラー80。報告 2.4 の #9）の扱いは BL-4 の設計で決める。→ 決めた：`docs/specs/billing-medical-data.md` 4.1・6.4（#430）。
+- 会計の結果の照会（14節）は、収納情報が受付の識別子も受付時刻も持たないので「照会は受付時刻か受付の識別子で絞る」を満たせない。代わりに、同じ鍵の来院がレセコンの側にも ZERO の側にも1つだけのときだけ伝票を受付のものと読む（14.4 の表の10・11）。M4 で2つ目の来院を緩めるときも、この照らしは外さない（#542、PR #570 のコードのレビューの必須1）。
 
 ### 6.4 `receipt_system` の受付の受け取りと結び付け（BL-3）
 
@@ -471,7 +473,7 @@ public sealed record EncounterCreationRequest(
 | BL-7 | 会計連携の台帳を書き出し・取り込みの範囲に足す | HZ-306。台帳・受付の結び付け・対応表・持ち主の設定を `tenant-export.md` の形式に足し、取り込み先で同じ受付を二重に送らない・結び付け直さないことの試験。M2.5 の形の送信の行（`physician_link_id` が NULL。4.2 の `NOT VALID` の CHECK を満たさず、取り込み先の INSERT で拒まれる）の扱い（範囲から外すか、取り込みでの扱い）を決める | REQ-501 の4、HZ-306 | A | BillingLink、書き出し | 要（`tenant-export.md` に節を足す）→ `tenant-export.md` 14節（#433。M2.5 の形の行は書き出しで拒む。14.2） |
 | BL-8 | 自動の再送（他端末使用中）と、確定と同時の送信の設定 | 背景の処理の置き場所（visit-flow.md 13節の6、billing-link.md 13節の1）、回数・間隔の設定（ADR-0014）、超えたら知らせる。REQ-501 の2 の「医師の確定と同時に送る」を医療機関の設定で選べる（既定は医事職員の操作）。原因 `encounter_already_linked` の「不明」は自動の再送・照会の試し直しの対象にしない（6.2） | REQ-503 の2、REQ-501 の2、REQ-504 の4 | A | BillingLink、Platform（背景の処理） | 要（背景の処理の置き場所。ADR が要るかもしれない）→ `docs/specs/billing-automation.md`、ADR-0038（#434） |
 
-- REQ-502 の3（会計確定済み）と REQ-510（会計の結果）は、ROADMAP の M3「会計の結果・処方箋・次回予約」のチケットで、照合の口（BL-6）を使って作る。
+- REQ-502 の3（会計確定済み）と REQ-510（会計の結果）は、ROADMAP の M3「会計の結果・処方箋・次回予約」のチケットで、照合の口（BL-6）を使って作る。 → 決めた：14節（#542。照合と同じ鍵と守りを使い、受付ごとの照会の口を足す。14.2 の1・2）。
 - 処方・病名の確定（#421 と、まだない病名のチケット）が BL-4 の前に要る。
 
 ## 10. visit-flow.md・billing-link.md から変えるところ
@@ -487,6 +489,7 @@ public sealed record EncounterCreationRequest(
 | visit-flow.md 7.4、billing-link.md 4.2 | 部品の口（5節） |
 | visit-flow.md 10.5 | 医師・診療科の対応表は来院の送信の前に要る（BL-1）。中途データは受付の結び付けが前提（BL-4） |
 | visit-flow.md 10.6 | 受付の取消のレセコンの側は持ち主で分ける（BL-5）。照合は `ListVisitsAsync`（BL-6） |
+| visit-flow.md 5.1 の状態の表・6.1 の遷移の表 | 状態 `settled`（会計済み）と契機 `settlement_confirmed` を足す。既存の遷移は `settled` を「既に先にいる」に数える（14.3） |
 | visit-flow.md 10.6 の「印」の項、record-corrections.md 4.2 の「`requested_at < LastChangedAt`」 | 印は送った時点の写し（記録の数・版の集まり）との比べで決める。時刻は示すためだけ（12.2 の1、12.3） |
 | visit-flow.md 6.4、record-corrections.md 6.6 | 受付の取消の `awaiting_billing` の 409 を、`IEncounterReceiptCancellationCheck` に置き換える（12.6） |
 | `billing-medical-data.md` 6.2・6.3、4.1 の `kind` | 同じ世代の送り直しに中身の変化の確かめ、「一部だけ登録」の削除と新しい世代、`kind` と結果の値の追加（12.4・12.8） |
@@ -876,3 +879,339 @@ ZERO の側は「その日の来院の送信（どの状態でも）か受付の
 - 中途データの照会は、受付ごとに1回ずつ順に呼び、1件でも読めなければ実行全体を `could_not_reconcile` にする。受付が多く相手が遅い医療機関での所要時間は、自動の実行（#434）で背景に回すときにまとめて考える（PR #482 のコードの推奨3）。→ 考えた：`docs/specs/billing-automation.md` 10.3（並べて呼ぶことは M4 まで作らない）。
 - 画面で取消を促すのは、`receipt_only` の行の `related_encounter_id` が `zero_visit_state = unknown` か `encounterAlreadyLinkedUnknown` の受付を指すときに限る。それ以外は「関連がありそうな受付」と示すにとどめる（正しい受付を取り消さないため。PR #482 の臨床安全の推奨2。画面の節で決める）。
 - レセコンの受付の取消に気づいた後、ZERO の受付の側の結び付けを外す操作は M3 では作らない（4.1）。
+
+## 14. 会計の結果と「会計済み」（M3-13。#542 で決めた）
+
+#542 の着手前の設計（9節の最後の申し送り「REQ-502 の3 と REQ-510 は、照合の口（BL-6）を使って作る」）。土台は ADR-0006（レセコンは請求・会計の責任システム。ZERO は計算しない）、ADR-0023（状態は持つモジュールの公開メソッドで連動させる。決定3・6）、ADR-0014（設定の既定は使わない）、ADR-0035（決定2）、visit-flow.md 5.1・6.0・6.1・10.1、この設計メモの 4.1（`visit_link`）・5節（部品の口）・6.4.3（患者の識別情報の比べ）・12.5（`seq` で順を決める）・13節（照合）。要求は REQ-510 の1〜4、REQ-502 の3、CASE-01-R12。危険事象は HZ-106（主）と、この節で足す2件（14.10）。
+
+### 14.1 目的と利用場面
+
+| 誰が | いつ・どんな状況で | 何をする | この設計で特に守ること |
+| --- | --- | --- | --- |
+| 医事職員 | レセコンの画面で会計を確定した後（会計の窓口。患者が目の前にいる） | ZERO の受付から会計の結果を照会し、伝票番号・請求額・入金額・未収を見て、受付を「会計済み」にする | 表示する伝票が、この受付・この患者のものであること（違えば出さず、「会計済み」にもできない）。照会できないときに0円と出さない |
+| 医事職員 | 日の終わり | 受付一覧で「会計待ち」「診察終了」のまま残った受付がないか見る（R12） | 「会計済み」は受付の状態の軸、「会計確定済み」は会計連携の軸で、混ぜない |
+| 医師 | 患者に費用を聞かれたとき | 受付の会計の結果を見る（読むだけ） | 照会した日時を一緒に出す（古い結果を今の結果と読ませない） |
+
+M3 は模擬の相手だけで作る。ORCA では収納情報の照会（`incomeinfv2`。`docs/research/orca-weborca-api.md` の 3節 [S14]）に当たる。
+
+### 14.2 比べた案と選んだもの
+
+| 論点 | 採用 | 採らなかった案と理由 |
+| --- | --- | --- |
+| 1. 会計の結果をどう知るか | **受付ごとの照会**（職員の操作。部品に `FindSettlementsAsync` を足す） | (a) 照合（13節）の実行に収納情報を足す：照合は日ごとの全受付で、窓口で1人の会計を確かめたい場面に合わない。照合は「読むだけ・何も書き換えない」（13.1）ので、状態の遷移を載せると約束が変わる。(b) PushAPI の会計の通知（`patient_account`）：模擬の相手に常時の接続を作ることになり、取りこぼし（`pusheventgetv2` はクラウド版だけ）の扱いも要る。M4 の ORCA の部品で、照会のきっかけとして足す（14.13 の1） |
+| 2. 9節の「照合の口（BL-6）を使う」の読み方 | 照合と同じ**鍵と守り**を使う：ZERO の受付とレセコンの側は `visit_link`（患者番号・診療日・診療科）だけで突き合わせる、外への呼び出しはトランザクションの外で結果を1つのトランザクションで書く（13.6）、読めなければ「読めなかった」を行として残し「なし」と取り違えない（13.4 の `could_not_reconcile`） | `ListVisitsAsync` をそのまま使う：受付の一覧は伝票・金額を返さない（5節）。ORCA の収納情報は受付ID を持たない（[S14]。伝票と受付を直接結ぶ項目がない）ので、受付の識別子では突き合わせられない |
+| 3. 照会の結果を残すか | **残す**（追記だけの表。照会ごとに1行と、見つけた伝票の行）。画面は受付の最新の照会を、照会日時と一緒に出す | 残さずに毎回照会して出す：REQ-510 の1 の「照会した日時」が要らなくなる代わりに、「会計済み」にしたときにどの伝票を見て決めたかが残らない。REQ-502 の3 の「伝票番号が受付に結び付く」も満たせない |
+| 4. 「会計確定済み」（REQ-502 の3）と「会計済み」（REQ-510 の4・REQ-105）の関係（`docs/requirements/workflow.md` の「状態の軸を混ぜない」の問い） | **別の軸のまま、片方を他方の前提にする**。「会計確定済み」は会計連携の軸で、最新の照会が伝票を見つけた（14.4 の `found`）こと。BillingLink が読むたびに決め、状態として持たない（ADR-0023 決定3、12.2 の2 と同じ）。「会計済み」は受付の状態（Reception）で、職員の操作（または設定した自動）で進める。進めるには「会計確定済み」が要る | 「会計確定済み」を `BillingLinkStatus` の値にして、受理・警告つき受理を上書きする：送った後に変わった印（12.3）・中途データの状態・REQ-502 の4 の絞り込みが、会計確定の後に見えなくなる。「会計済み」を BillingLink の状態にする：受付の状態は Reception が持つ（ADR-0023 決定1）。受付一覧の状態の列（REQ-105）から外れる |
+| 5. 1つの受付に伝票が複数あるとき | 同じまとめ伝票番号（`Group_Invoice_Number`）で結ばれた伝票の組が**1つ**なら、その組を「この受付の伝票」とし、伝票ごとに金額を並べる（足し合わせない）。組が2つ以上なら決めない（`ambiguous`） | 合計を出す：ZERO が金額を計算することになる（REQ-510 の2、ADR-0006）。組が複数でも最新の1つを選ぶ：同じ日・同じ診療科の別の受付（6.3 の2つ目の受付。`receipt_system` では結び付けうる）の伝票を取り違える（HZ-106 の形） |
+| 5の2. 同じ患者・同じ日・同じ診療科の来院が2つあるとき（片方だけ会計済みを含む） | **受付と伝票を1対1に言い切れるときだけ `found`**。収納情報は受付の識別子を持たない（[S14]）ので、伝票の組が1つでも、同じ鍵（患者番号・診療日・レセコンの診療科）の来院が2つ以上あれば決めない。数えるのは、(a) レセコンの受付の一覧（`ListVisitsAsync`。取消を除き会計済みを含む。5節）で同じ鍵の受付、(b) ZERO の側で同じ鍵の別の受付（自分の `visit_link` と、Reception の公開の口 `IEncounterDirectory.ListOfPatientsOnDateAsync` で読む取消でない受付のうち、診療科の対応表で同じレセコンの診療科になるもの）。どちらかが2以上なら `ambiguous`。加えて、伝票番号が同じ医療機関の別の受付の会計済みに既に使われていれば `found` にしない・会計済みにさせない（DB の一意の制約でも止める。14.5） | 組が1つなら `found`（9959837 の案）：片方の受付だけ会計が済むと組は1つになり、もう一方の受付の照会がその伝票を `found` と読み、会計の済んでいない受付を会計済みにする（PR #570 のコードのレビューの必須1）。受付時刻で伝票を絞る：収納情報の伝票は受付時刻を持たない（[S14]。持つのは診療日だけ）。ZERO の受付だけを数える：`zero` の医療機関で2つ目の来院をレセコンに直接登録した（visit-flow.md 6.5 の手順5）とき、ZERO の側には結び付けのない受付しかなく、数え漏れる。レセコンの一覧だけを数える：一覧の取り込みの漏れ（7.2 で確かめる ORCA の受付一覧の範囲）に1つの照らしで頼ることになる。両方を数え、どちらかで止める |
+| 6. 自動の「会計済み」 | 設定（既定は使わない）。使うときは、照会が `found` になったトランザクションで同じ手順で進める。M3 の照会は職員の操作だけなので、自動でも遷移の主体は照会した職員 | 背景の処理で定期に照会して進める：照会の回数が増え、相手を止めたときの扱い（BL-8 の再送と同じ論点）が要る。M4 で PushAPI と一緒に考える（14.13 の1） |
+
+ADR は書かない。状態を持つモジュールの公開メソッドで連動させること（ADR-0023 決定1・3・6）、計算しないこと（ADR-0006）、設定の既定（ADR-0014）、受付の状態の足し方（visit-flow.md 10.1 で予告した形）は、どれも既存の決定の当てはめで、新しい方針を足さない。
+
+### 14.3 受付の状態「会計済み」（Reception。visit-flow.md 5.1・6.1 への足し算）
+
+visit-flow.md 10.1 の「状態を足す」の形のとおりに足す。表の形は変えない。
+
+| 符号 | 名前 | 順位 |
+| --- | --- | --- |
+| `settled` | 会計済み | 5（`awaiting_billing` の次） |
+
+- `encounter_status_change.to_status` の CHECK に `'settled'`、`cause` の CHECK に `'settlement_confirmed'` を足す。`source_id` は `settlement_confirmed` では非NULL（14.5 の `settlement_confirmation.id`）とし、今の「`record_finalized`・`billing_submitted` は非NULL、それ以外は NULL」の CHECK に入れる。`changed_by_kind` は今の CHECK（`staff` か、`billing_submitted` だけ `system`）のまま（M3 の会計済みは自動でも照会した職員が主体。14.2 の6）。CHECK は NULL の行を当てて拒まれることを試験で確かめる（4節の冒頭の決まり）。
+- 遷移の表（visit-flow.md 6.1）に足す行：
+
+| 契機 | 呼ぶ所 | 今の状態 → 次 | 既に先にいるとき | 取消のとき |
+| --- | --- | --- | --- | --- |
+| 会計済みにする | BillingLink → `IEncounterProgress.SettlementConfirmedAsync`（14.6） | `examination_finished`・`awaiting_billing` → `settled` | `settled`：変えずに成功（BillingLink の二重送信の確かめで 200 か 409 にする。14.6） | 409 `encounter-cancelled` |
+
+  - `examination_finished` からも進めるのは、`receipt_system` の医療機関で中途データを送らずにレセコンで会計した受付（会計待ちを通らない）を止めないため。`accepted`・`in_examination`（記録が確定していない）からは `EncounterTransitionNotAllowedException`（BillingLink が先に確かめて 409 `encounter-not-finished` にするので、通常は起きない）。
+- 既存の遷移で、`settled` を「既に先にいる」に数える：記録の確定（`RecordFinalizedAsync`）と送信の操作（`BillingSubmittedAsync`）は、`settled` でも変えずに成功する（記録の訂正・取消、中途データの削除・送り直しは会計済みの後も止めない。会計確定の後に変わったことは 12.3 の印と 12.5 の記録で扱う）。受付の取消は、`settled` では記録があるので今のとおり 409 `encounter-has-records`。
+- 状態を `switch` で読む所（`EncounterStatusCodes`、Orders の `FinishedStatuses`、Records・処方の終点の符号の写し、Reception の書き出し・取り込み、受付一覧の並びと絞り込み）に `settled` を足す。足し漏れは 14.11 の M3B-27 で、各モジュールの「診察終了の後」の判定に会計済みの受付を当てて確かめる。
+- 戻す操作（誤って会計済みにした）は、この節では作らない。M3-16（状態の手での戻し。理由つき。visit-flow.md 10.1 の `cause = 'manual'`）で `settled` → `awaiting_billing`（か `examination_finished`）を足す。M3-16 の設計に申し送る（14.13 の3）。
+
+### 14.4 照会（BillingLink）
+
+`POST /api/encounters/{encounterId}/settlement-inquiries`。本文 `{patientId}`。権限 `billing.operate`。
+
+照会は読むだけの操作なので二重送信の鍵を持たない（照合の `POST /api/billing/reconciliations` と同じ。二度押しは照会の行が2つ残るだけで、害がない）。
+
+手順：
+
+1. 入力（ID の形、本文）を確かめる（400）。
+2. トランザクションの外の読み（ロックなし。素早く断るため）：受付がない・別の医療機関なら 404。本文の `patientId` が受付の患者と違えば 409 `record-context-mismatch`（拒否の記録を残す。共通の【患者の照合】）。受付が取消なら 409 `encounter-cancelled`。受付に `visit_link` がなければ 409 `receipt-visit-not-linked`（来院の送信が受理されていない・結び付けていない受付は、レセコンの伝票を受付と結ぶ鍵がない）。結び付けの来院の取消の送信が `cancelled`（12.6）なら 409 `receipt-visit-cancelled`。
+3. 患者の対応の今の値（`patient_link_current`）を読み、`visit_link.external_patient_number` と違えば 409 `patient-link-changed`（結び付けの後に患者の対応を付け替えた。どちらの番号で照会しても、受付の患者のものと言い切れない。照会しない）。
+4. トランザクションの外で `FindSettlementsAsync(Tenant, visit_link の患者番号, 受付の診療日)` を呼ぶ（14.7）。順5の表の 8 を通った（伝票の組が1つに絞れた）ときだけ、続けて `ListVisitsAsync(Tenant, 受付の診療日)`（5節）を呼ぶ（部品の呼び出しを増やすのは `found` になりうる照会だけにする）。
+5. 部品の答えを、次の順に照らして結果を決める（照らすのは BillingLink。部品は相手の値をそのまま型に入れて返すだけ）。
+
+| 順 | 照らすこと | 外れたときの結果 |
+| --- | --- | --- |
+| 1 | 部品が `Unknown`・`NotDelivered`・`AuthFailure` を返した | `unavailable`（原因の符号） |
+| 2 | 部品が `PatientNotFound`（相手にその患者番号がない） | `patient_mismatch`（`patient_not_found`） |
+| 3 | 応答の患者番号が、照会した患者番号と同じ | `patient_mismatch`（`patient_number_differs`） |
+| 4 | 応答の患者の識別情報（氏名カナの読みの鍵・生年月日）が、ZERO の患者の今の版と合う（6.4.3 の `PatientReading.TryCreateKey` と `IPatientDirectory.GetIdentityKeyAsync`。比べ方は 6.4 と同じ） | 合わない：`patient_mismatch`（`identity_differs`）。どちらかが欠けて比べられない：`patient_mismatch`（`identity_not_comparable`） |
+| 5 | 伝票のうち、診療日が受付の `service_date`・外来・診療科が `visit_link.receipt_department_code` のものを候補にする。候補をまとめ伝票番号で組に分ける（まとめ伝票番号がない伝票は1つで1組） | ― |
+| 6 | 候補が0件で、相手の伝票の一覧が途切れている（`IncomeTruncated`） | `unavailable`（`income_list_truncated`。「伝票はない」と言い切れない） |
+| 7 | 候補が0件 | `not_found`（会計がまだ確定していない、または伝票がない） |
+| 8 | 組が2つ以上 | `ambiguous`（`multiple_invoice_groups`。組の数だけ残す） |
+| 9 | レセコンの受付の一覧（`ListVisitsAsync`）が読めた（`Listed`） | `unavailable`（`visit_list_unavailable`。読めないまま「この受付の伝票」と言い切らない） |
+| 10 | 一覧のうち、患者番号・診療日・診療科が照会の鍵（`visit_link` の `external_patient_number`・`service_date`・`receipt_department_code`）と同じ受付が**ちょうど1つ**（14.2 の5の2の (a)） | `ambiguous`（`receipt_visits_not_one`。数だけ残す。0 は結び付けたレセコンの受付が一覧にない（レセコンの側で取り消した、など）で、伝票がどの来院のものか言い切れない） |
+| 11 | ZERO の側で、この受付のほかに同じ鍵の受付がない（14.2 の5の2の (b)）。数えるのは、同じ医療機関の `visit_link` のうち `encounter_id` がこの受付でなく、`external_patient_number`・`service_date`・`receipt_department_code` が同じ行と、`IEncounterDirectory.ListOfPatientsOnDateAsync([受付の患者], service_date)`（取消を除く）のうちこの受付でなく、ZERO の診療科を診療科の対応表（6.1 の今の値）で引くと `receipt_department_code` になる受付（対応がない診療科の受付は、言い切れないので数える）。同じ受付を二重に数えない（受付IDで重ねる） | `ambiguous`（`multiple_zero_encounters`。この受付を含めた数を残す） |
+| 12 | 組の伝票番号のどれも、同じ医療機関の別の受付の会計済み（`settlement_confirmed_invoice`。14.5）に使われていない | `ambiguous`（`invoice_settled_elsewhere`。数は残さない） |
+| 13 | ここまでをすべて通った | `found` |
+
+- 4 の比べは、窓口の取り違え（HZ-001）に加えて、患者の対応の誤り（HZ-106）を照会のたびに見つけるためにある。6.4 と同じく、職員の確かめでは越えられない。
+- 6〜8 は、未取得と該当なしを分ける（REQ-510 の3）。0円とは出さない。
+- 9〜12 は、収納情報が受付の識別子を持たない（[S14]）ことの埋め合わせで、伝票の組が1つでも、それが**この受付の**来院のものと言い切れるときだけ `found` にする（14.2 の5の2、HZ-129）。同じ患者・同じ日・同じ診療科の2つの来院（6.3 の2つ目の受付、visit-flow.md 6.5 の手順5 の「レセコンで直接扱う」来院）では、片方だけ会計が済んでいても両方の受付の照会が `ambiguous` になり、どちらも照会からは会計済みにできない。職員はレセコンで確かめ、受付は「会計待ち」に残る（日の終わりに見つかる。R12）。この場面の会計済みの手当ては 14.13 の2（M3 では作らない）。6.3 の M4 の条件（「照会は受付時刻か受付の識別子で絞る」）を収納情報の照会で満たす手段が見つかるまで、この止め方を緩めない。
+- 10 と 11 は同じ事柄を両側から数える。片側だけでは、`zero` の医療機関で2つ目の来院をレセコンに直接登録した場合（ZERO の側に結び付けがない）や、レセコンの受付一覧の範囲の漏れ（7.2）で数え漏れる。
+- 12 は、ほかの受付の会計済みに使った伝票を二度使わないための照らしで、照会のときの読み（ロックなし）。同時の会計済みは 14.6 の手順5 の一意の制約で止める。
+6. トランザクション：
+   1. `IEncounterProgress.LockAsync`（受付の行。visit-flow.md 6.0 のロックの順）。取消なら 409 `encounter-cancelled`（照会の行は書かない）。
+   2. 2・3 を読み直す（外の読みの後に結び付け・患者の対応・取消の送信が変わった場合）。変わっていれば同じ 409 で、照会の行は書かない。結果が `found` なら、順5の表の 11・12（ZERO の側の読みだけ）も読み直し、外れたらその `ambiguous` にして書く（外の読みの後に同じ鍵の受付を作った・別の受付を会計済みにした場合）。
+   3. 照会の行（14.5）を書く。`found` なら伝票の行も書く。`patient_mismatch`・`ambiguous` は伝票の行を書かない（別の患者のものかもしれない金額を残さない）。
+   4. `found` で、設定 `billing_link.settle_on_invoice_found`（14.8）が「使う」なら、同じトランザクションで 14.6 の手順4〜6 を行う（主体は照会した職員、`mode = 'automatic'`）。受付がまだ `accepted`・`in_examination` なら進めず、照会だけを書く（応答の `autoSettleSkipped` に理由）。既に `settled` なら何もしない。
+   5. 監査 `billing_link.settlement_inquired`（受付・患者・結果の分類）。`patient_mismatch` は加えて `billing_link.settlement_patient_mismatch`（受付・患者・原因の符号。共通の【患者の照合】の「拒んだことを残す」）。レセコンの患者番号・伝票番号・金額は監査にもログにも出さない。
+   6. コミット。
+7. 応答（201）：14.9 の `settlement` の形（今書いた照会）。`patient_mismatch` も 201 で返し（照会したことは記録に残る）、伝票・金額を含めない。
+
+### 14.5 データモデル（BillingLink。どれも確定版・保存期間あり・追記だけ。`zero_app` は SELECT・INSERT）
+
+すべて `tenant_id` を持ち、ADR-0015 の行単位のセキュリティ（`FORCE`）と照会の共通フィルタの対象にする。表の性格は `DatabasePrivilegeRules` と起動時の確かめに同じPRで載せる（関門のファイルなので `gate-change-approved` が要る。PMに依頼する）。
+
+`billing_link.settlement_inquiry`（照会。1回に1行）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー `(tenant_id, id)`。監査の対象のID |
+| `seq` | `bigint` | `GENERATED ALWAYS AS IDENTITY`。同じ受付の照会の順（受付のロックの下で振られる。12.5 と同じ理由で時刻を順に使わない） |
+| `tenant_id` | `uuid` | 非NULL |
+| `encounter_id`・`patient_id` | `uuid` | 非NULL |
+| `visit_link_id` | `uuid` | 非NULL。`FOREIGN KEY (tenant_id, visit_link_id, encounter_id, patient_id) REFERENCES billing_link.visit_link (tenant_id, id, encounter_id, patient_id)`（参照先に `UNIQUE (tenant_id, id, encounter_id, patient_id)` を足す）。照会した受付・患者が結び付けのものと DB でも一致する |
+| `external_patient_number` | `text` | 非NULL。照会した患者番号（結び付けの値の写し） |
+| `service_date` | `date` | 非NULL |
+| `receipt_department_code` | `text` | 非NULL |
+| `outcome` | `text` | 非NULL、`CHECK (outcome IN ('found','not_found','ambiguous','patient_mismatch','unavailable'))` |
+| `cause` | `text` | `patient_mismatch`・`unavailable`・`ambiguous` のときだけ非NULL。値は結果ごとに決まった一覧だけ（下の CHECK） |
+| `candidate_count` | `integer` | 原因が数を残すもののときだけ非NULL（下の CHECK） |
+| `inquired_at` | `timestamptz` | 非NULL、DB の `now()` |
+| `inquired_by` | `uuid` | 非NULL（`StaffId`） |
+
+- `cause` と `candidate_count` の CHECK（どの列も NULL で素通りしない形にする。4節の冒頭の決まり）：
+
+```sql
+CHECK (
+  (outcome IN ('found','not_found') AND cause IS NULL AND candidate_count IS NULL)
+  OR (outcome = 'patient_mismatch' AND candidate_count IS NULL AND cause IS NOT NULL
+      AND cause IN ('patient_not_found','patient_number_differs','identity_differs','identity_not_comparable'))
+  OR (outcome = 'unavailable' AND candidate_count IS NULL AND cause IS NOT NULL
+      AND cause IN ('timeout','transport','adapter_fault','malformed_response','not_delivered','auth_failure',
+                    'income_list_truncated','visit_list_unavailable'))
+  OR (outcome = 'ambiguous' AND cause IS NOT NULL AND (
+         (cause IN ('multiple_invoice_groups','multiple_zero_encounters') AND candidate_count IS NOT NULL AND candidate_count >= 2)
+      OR (cause = 'receipt_visits_not_one' AND candidate_count IS NOT NULL AND candidate_count >= 0 AND candidate_count <> 1)
+      OR (cause = 'invoice_settled_elsewhere' AND candidate_count IS NULL)))
+)
+```
+
+  `unavailable` の原因は、部品の不明の原因（`UnknownCause` の `Timeout`・`Transport`・`AdapterFault`・`MalformedResponse`。照会の口は二重登録の疑い・警告を返さない）と、`NotDelivered`・`AuthFailure` と、BillingLink が付ける2つ（14.4 の表の6・9）。符号を足すときはこの CHECK も変える（移行ファイル）。
+- `UNIQUE (tenant_id, id, encounter_id, patient_id)`（下の表の外部キーの先）。
+- 受付の最新の照会は `seq` が最大の行。
+
+`billing_link.settlement_invoice`（`found` の照会で見つけた伝票。照会ごとに `seq` が1から）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`inquiry_id`・`seq` | | 主キー `(tenant_id, inquiry_id, seq)`。`inquiry_id` は `settlement_inquiry` への外部キー |
+| `invoice_number` | `text` | 非NULL、`^[0-9A-Za-z_-]{1,20}$`（`ReceiptInvoiceNumber`。`ToString()` は値を伏せる）。`UNIQUE (tenant_id, inquiry_id, invoice_number)` |
+| `group_invoice_number` | `text` | NULL 可。同じ照会の伝票の行は、すべて同じ値か、1行だけで NULL（アプリで守る。組は1つ） |
+| `billed_amount` | `bigint` | NULL 可（相手が返さなかった）。`CHECK (billed_amount IS NULL OR billed_amount >= 0)` |
+| `paid_amount` | `bigint` | NULL 可。`CHECK (paid_amount IS NULL OR paid_amount >= 0)` |
+| `unpaid_amount` | `bigint` | NULL 可（決められなかった。14.7）。負は過払い（ORCA の未収金は過入金を負で返す） |
+
+- 金額の型は `YenAmount`（円の整数。`long`。四則演算を持たない値の型。表示のためだけで、足し合わせる口を作らない）。NULL は「取得できなかった」で、0 とは別。素の `decimal`・`long` で受け渡さない。
+- `found` の照会に伝票の行が1行以上あることは、照会の行と伝票の行を同じトランザクションで書くことで守る（DB の CHECK では表をまたげない）。試験で確かめる。
+
+`billing_link.settlement_confirmation`（会計済みにした記録。受付ごとに1行）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー `(tenant_id, id)`。受付の遷移の `source_id` |
+| `tenant_id`・`encounter_id`・`patient_id` | `uuid` | 非NULL。`UNIQUE (tenant_id, encounter_id)`（会計済みは1回。戻す操作は M3-16 で Reception の側に足すので、この表の行は残る） |
+| `inquiry_id` | `uuid` | 非NULL。`FOREIGN KEY (tenant_id, inquiry_id, encounter_id, patient_id) REFERENCES billing_link.settlement_inquiry (tenant_id, id, encounter_id, patient_id)`（別の受付・別の患者の照会を指せない） |
+| `mode` | `text` | 非NULL、`CHECK (mode IN ('manual','automatic'))` |
+| `idempotency_key` | `uuid` | `manual` では非NULL、`automatic` では NULL（`CHECK ((mode = 'manual') = (idempotency_key IS NOT NULL))`） |
+| `confirmed_at` | `timestamptz` | 非NULL、DB の `now()` |
+| `confirmed_by` | `uuid` | 非NULL（`StaffId`。`automatic` では照会した職員） |
+
+- `CREATE UNIQUE INDEX … ON billing_link.settlement_confirmation (tenant_id, idempotency_key) WHERE idempotency_key IS NOT NULL`。14.6 の3 の「別の受付の記録にある同じ鍵」の判定は受付ごとのロックの下なので、2つの受付に同時に同じ鍵が届くと両方が判定を通る。後の方をこの索引で止め、違反は 409 `idempotency-key-reused` に読み替える（索引の名前で見分け、誤りのログに出さない。visit-flow.md 6.0 の一意の索引の例外と同じ扱い）。
+- 照会が `found` であることは、14.6 の手順で受付のロックの下に確かめる（参照先の行の値を見る CHECK は DB では書けない）。
+
+`billing_link.settlement_confirmed_invoice`（会計済みに使った伝票。会計済みの行ごとに、その照会の伝票の行を写す）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`confirmation_id` | `uuid` | 非NULL。`confirmation_id` は `settlement_confirmation (tenant_id, id)` への外部キー |
+| `invoice_number` | `text` | 非NULL、`ReceiptInvoiceNumber` の形。主キー `(tenant_id, confirmation_id, invoice_number)`。**`UNIQUE (tenant_id, invoice_number)`**（1つの伝票を2つの受付の会計済みに使わない） |
+
+- 14.6 の手順5 で、確認の行と同じトランザクションで、照会の伝票の行（`settlement_invoice`）の伝票番号をすべて写す。一意の制約の違反は、別の受付が同じ伝票で先に会計済みになった（14.4 の表の12 の読みの後に同時に進んだ）ことで、トランザクションを捨てて 409 `invoice-settled-elsewhere`（何も残さない。拒否の記録を残す）にする（索引の名前で見分ける）。
+- 14.4 の表の12 は、この表を伝票番号で引く（一意の制約の索引を使う）。
+- M3-16 で会計済みを戻すときは、この表の行の扱い（戻した会計済みの伝票を数えないか）も一緒に決める（14.13 の3）。
+
+### 14.6 「会計済み」にする（BillingLink → Reception）
+
+`POST /api/encounters/{encounterId}/settlement-confirmations`。本文 `{patientId, inquiryId, idempotencyKey}`。権限 `billing.operate`。
+
+判定の順は `patient-background.md` 6節（#89）と同じ並びにする：認証（401）→ 操作の権限（403）→ ID の形（400）→ 受付（404）→ 照会（404：ない・別の医療機関・別の受付の照会）→ 入力（400）→ `record-context-mismatch`（409）→ 二重送信の判定（200 か 409）→ 状態による可否（409）→ 書き込み。
+
+1. トランザクションの外の読み：受付・照会が見えなければ 404。本文の `patientId` が受付の患者と違えば 409 `record-context-mismatch`（拒否の記録を残す）。
+2. トランザクション：`IEncounterProgress.LockAsync`。
+3. 二重送信の判定（visit-flow.md 6.0 のとおりロックの後）：この受付に `settlement_confirmation` があれば、
+   - 同じ `idempotencyKey`・同じ職員・同じ照会：200 と今の状態（足さない。監査も足さない。#87・#89 の「同じ職員・同じ患者・同じ中身なら 200」と同じ）。
+   - 同じ `idempotencyKey` で中身が違う：409 `idempotency-key-reused`。
+   - 違う鍵（別の職員か別の画面が先に済ませた・自動で済んだ）：409 `encounter-already-settled`（本文に済ませた職員・日時・`mode`。画面は「既に会計済みです」と出し、読み直す）。
+   - この受付になく、同じ `idempotencyKey` が同じ医療機関の別の受付の記録にある：409 `idempotency-key-reused`（同時に届いたときは 14.5 の部分一意索引が後の方を止め、同じ 409 にする）。
+4. 状態による可否（どれも何も書かない）：
+   - 受付が取消：409 `encounter-cancelled`。`accepted`・`in_examination`：409 `encounter-not-finished`。
+   - `inquiryId` が受付の**最新の**照会（`seq` が最大）でない：409 `settlement-inquiry-stale`（画面が開いた後に別の照会が入った。最新の照会が `patient_mismatch` に変わっていても、古い `found` で会計済みにさせない）。
+   - 最新の照会が `found` でない：409 `settlement-not-found`（`not_found`・`ambiguous`・`unavailable`）か 409 `settlement-patient-mismatch`（`patient_mismatch`。拒否の記録を残す）。
+   - 患者の対応の今の値が照会の `external_patient_number` と違う：409 `patient-link-changed`（照会し直す）。
+   - 照会の後に、結び付けの来院の取消の送信が `cancelled`（12.6）になった：409 `receipt-visit-cancelled`。照会の `visit_link_id` の結び付けがもうない（6.4 の外し）：409 `receipt-visit-not-linked`。どちらも照会の手順2 と同じ確かめを、受付のロックの下で行い直す（古い `found` の後にレセコンの受付を取り消した場合に、会計済みにしない）。
+   - 照会の後に、同じ鍵の別の受付ができた（14.4 の表の11 を今の値で読み直して外れる）：409 `settlement-inquiry-stale`（照会し直すと `ambiguous` になる）。
+   - 時間の上限は設けない（照会した日時は画面に出る。伝票は会計の後に消えないので、古い `found` でも受付と伝票の対応は変わらない。入金額・未収は変わりうるが、会計済みの判断には使わない）。
+5. `settlement_confirmation` を書き、照会の伝票番号を `settlement_confirmed_invoice` に写す（14.5。一意の制約の違反は 409 `invoice-settled-elsewhere`）。
+6. `IEncounterProgress.SettlementConfirmedAsync(locked, confirmationId, EncounterTransitionActor.Staff(職員), ct)` を呼ぶ（Reception が遷移の規則を確かめ、自分の表にだけ書く。ADR-0023 決定3・6、visit-flow.md 6.0）。`Cancelled` が返ったら（手順4の後には起きない）トランザクションを捨てて 409。
+7. 監査 `billing_link.settlement_confirmed`（受付・患者・`mode`）。Reception の遷移の記録は今の遷移と同じく受付の状態の表に残る。コミット。
+8. 応答（200）：受付の状態と `confirmation`（`confirmedAt`・`confirmedBy`・`mode`）だけ。伝票・金額は返さない（画面は 14.9 の読みの口で読み直す。金額を出す読みは閲覧の記録の残る読みの口だけにする）。
+
+この口の応答のうち、患者情報・金額に触れるものは次のとおり（`patient-background.md` 6節の形。「ついでに今の状態を返す応答」も数える）：
+
+| 応答 | 返すもの | 金額・伝票番号 | 監査 |
+| --- | --- | --- | --- |
+| 200（会計済みにした） | 受付の状態、`confirmation` | 返さない | `billing_link.settlement_confirmed` |
+| 200（同じ鍵の送り直し） | 受付の今の状態、`confirmation` | 返さない | 足さない（読み直しで中身が増えないので閲覧の記録は要らない） |
+| 409 `encounter-already-settled` | 済ませた職員・日時・`mode` | 返さない | 拒否の記録 |
+| 409 `idempotency-key-reused`・`invoice-settled-elsewhere`・`settlement-*`・`receipt-visit-*`・`patient-link-changed`・`encounter-*` | 符号だけ（`invoice-settled-elsewhere` も別の受付のIDを返さない） | 返さない | 拒否の記録 |
+| 照会の 201（14.4 の7） | `settlement`（今書いた照会） | `found` のときだけ返す | `billing_link.settlement_inquired`（照会そのものが金額を出す読みで、この監査が閲覧の記録を兼ねる） |
+| 読みの口（14.9） | `settlement` | `found` のときだけ返す | `billing_link.settlement_viewed` |
+
+- ロックの順：受付の行 → BillingLink の行（確認の INSERT）→ 受付の状態の行の書き込み（手順2でロック済み）→ 監査。12.6 の表の「削除・送り直し・照会」と同じで、ほかの手順と逆にならない。
+- `IEncounterProgress` に足す `SettlementConfirmedAsync` は、`BillingSubmittedAsync` と同じく `LockedEncounter` を受け取り、呼ぶ側が同じトランザクションで受付の行をロックしていることを前提にする。`confirmationId` は素の `Guid`（Reception は BillingLink の型を参照できない。visit-flow.md 4.2 の例外と同じ）。
+
+### 14.7 部品の口と模擬の相手に足すもの
+
+```csharp
+Task<ReceiptSettlementOutcome> FindSettlementsAsync(ReceiptSettlementQuery query, CancellationToken ct);
+public sealed record ReceiptSettlementQuery(TenantId Tenant, ExternalPatientNumber Patient, DateOnly ServiceDate);
+// 結果：Listed(ReceiptSettlementList)、PatientNotFound、AuthFailure、NotDelivered、Unknown(Cause, Code?)
+public sealed record ReceiptSettlementList(
+    ExternalPatientNumber Patient,                 // 相手が返した患者番号（照会の値を写さない）
+    ReceiptPatientIdentity? PatientIdentity,       // 5節の型。境目の検証は 6.4.3 のとおり BillingLink の AdapterInvoker
+    IReadOnlyList<ReceiptInvoice> Invoices,
+    bool IncomeTruncated);                         // 相手の伝票の一覧が途切れている（ORCA の Income_Information_Overflow）
+public sealed record ReceiptInvoice(
+    ReceiptInvoiceNumber Number, ReceiptInvoiceNumber? Group, DateOnly PerformDate, bool Outpatient,
+    ReceiptDepartmentCode Department,
+    YenAmount? Billed, YenAmount? Paid, YenAmount? Unpaid);   // null は「取得できなかった」。0 で埋めない
+```
+
+- 部品の約束：相手の応答にない金額は `null` で返し、0 で埋めない。未収は、相手が「未収のない伝票を一覧に出さない」形（ORCA の `Unpaid_Money_Information`）なら、一覧が途切れていない（`Unpaid_Money_Information_Overflow` が立っていない）ときだけ 0 と読み、途切れていれば `null` にする（ORCA の部品の受入条件。M4）。患者番号は相手の応答の値を入れ、照会の値を写さない（14.4 の3 の照らしを意味のあるものにする）。伝票番号・まとめ伝票番号・診療科の形が外れた伝票が1つでもあれば `Unknown(MalformedResponse)`（その伝票を落とすと、0件を「伝票なし」と読みうる。5節の `ListVisitsAsync` と同じ考え）。
+- 模擬の相手：医療機関ごとに伝票を持つ。来院の受付（模擬の受付）を会計済みにする試験用の手段 `MockReceiptSystemControl.SettleVisit`（伝票番号・まとめ伝票番号・金額を指定。製品の HTTP の口にしない。9節の BL-2 と同じ）と、入金を記録する `RecordPayment`。12.7 の「会計済みの印」は、この手段で付けた伝票のある受付・中途データに付く（12.7 の `Rejected` の振る舞いと同じ印を使う）。
+- 故障の値：照会が届かない・不明、患者番号の違う応答、患者の識別情報の違う・欠けた応答、まとめ伝票番号の違う2組の伝票、伝票の一覧の途切れ、未収の一覧の途切れ、金額の項目の欠け、形の外れた伝票番号。
+- 組C（契約の試験）に C18「伝票は患者番号・診療日で引け、受付の識別子を持たない。金額の欠けは `null`、未収の一覧の途切れは未収を `null` にする。別の医療機関の伝票を返さない」を足す。M4 の ORCA の部品の受入条件に含める。
+
+### 14.8 設定（ADR-0014）
+
+| キー | 型 | 既定 | 読めないときの値 | 区分 |
+| --- | --- | --- | --- | --- |
+| `billing_link.settle_on_invoice_found` | 真偽 | 使わない（false） | 使わない | 安全設定（変更の記録・差の一覧） |
+
+- 定義は BillingLink の中（`internal`）。変えられるのは `settings.update` を持つ職員（4.3 と同じ）。読めないときに「使わない」に倒すのは、自動で進めない側が安全側だから（手で会計済みにできる）。
+
+### 14.9 読みの口と画面への値
+
+- 受付ごとの会計の結果：`GET /api/encounters/{encounterId}/settlement`。権限 `billing.operate.view`（医師・看護師も持つ。REQ-510 の「医師が患者に費用を聞かれたとき」）。監査 `billing_link.settlement_viewed`（受付・患者。金額を出す読みなので、記録の閲覧と同じく残す）。患者ごとに読み出す画面は、開いている患者の切り替えの共通の仕組みを通す（#224、HZ-007）。
+- 応答の `settlement`：
+
+```json
+{
+  "state": "none | found | not_found | ambiguous | patient_mismatch | unavailable",
+  "inquiryId": "…", "inquiredAt": "…", "inquiredBy": {"staffId": "…", "displayName": "…"},
+  "cause": "…",
+  "invoices": [
+    {"invoiceNumber": "…", "groupInvoiceNumber": "… | null",
+     "billed": {"obtained": true, "yen": 3210}, "paid": {"obtained": true, "yen": 3210}, "unpaid": {"obtained": false, "yen": null}}
+  ],
+  "candidateCount": 2,
+  "confirmation": {"confirmedAt": "…", "confirmedBy": {…}, "mode": "manual | automatic"} ,
+  "allowedActions": ["inquire", "confirm"]
+}
+```
+
+  - `none` は照会がまだない。`invoices` は `found` のときだけ値を持ち、ほかは空。`patient_mismatch` では伝票・金額・相手の患者の情報を返さない（原因の符号だけ）。金額は「取得できた・できなかった」を値と別の項目で返し、画面が `null` を0円と読む余地を作らない。合計の項目は作らない。
+  - `allowedActions`：`inquire` は `billing.operate` を持ち、受付が取消でなく結び付けがあるとき。`confirm` は加えて最新の照会が `found` で、受付が `examination_finished`・`awaiting_billing` のとき。
+- 受付一覧と画面B の会計連携の状態（`BillingLinkStatusView`。Reception が定め BillingLink が答える）に `settlement`（`state`・`inquiredAt` だけ。金額は出さない。一覧は全患者の行を出すので、金額は受付を開いたときだけにする）を足す。REQ-502 の3 の「会計確定済み」は、この `state = found` を画面が会計連携の列に出す（受理・警告つき受理・送った後に変わった印の表示は消さない。14.2 の4）。
+- 画面（照会のボタン、結果の出し方、「取得できなかった」「伝票はまだありません」「伝票が複数あり決められません」「患者が一致しないため表示しません」の文言、会計済みの確かめ）は画面設計担当が `billing-link-m3-ui.md` に節を足す。この節の API と値の形に合わせる（文言は画面の節で決めてよいが、0円と出さない・合計を出さない・`patient_mismatch` で何も出さないは変えない）。
+
+### 14.10 失敗したとき・誤って使われたとき
+
+| 場面 | 扱い |
+| --- | --- |
+| 権限がない（医師・看護師が照会・会計済み） | 403（拒否の記録）。読みの口は `billing.operate.view` で読める |
+| 別の医療機関の受付・照会 | 404（存在を明かさない） |
+| 画面が別の患者のまま（本文の患者と受付の患者が違う） | 409 `record-context-mismatch`。部品を呼ばない・何も書かない・拒否の記録を残す |
+| 照会が別の患者の伝票を返した（患者番号・識別情報の違い） | `patient_mismatch` で、金額を出さず、残さず、会計済みにできない（14.4・14.6）。監査に残す |
+| レセコンが止まっている・応答が途切れた | `unavailable`。「取得できなかった」と出し、0円・「伝票なし」と出さない。照会し直せる |
+| 同じ患者・同じ日・同じ診療科の来院が2つ（片方だけ会計済みを含む。`receipt_system` の2つ目の受付の結び付け、`zero` の2つ目の来院のレセコンへの直接の登録） | 伝票の組が1つでも、レセコンの側か ZERO の側で同じ鍵の来院が2つ以上なら `ambiguous`（14.4 の表の10・11）。伝票・金額を出さず、どちらの受付も照会からは会計済みにできない。受付は「会計待ち」に残る（R12 で見つかる） |
+| 伝票が既に別の受付の会計済みに使われている | `ambiguous`（`invoice_settled_elsewhere`）。同時に会計済みにしたときは一意の制約で後の方を 409 `invoice-settled-elsewhere`（14.5） |
+| 照会で `found` になった後に、レセコンの受付を取り消した・結び付けを外した | 会計済みは 409 `receipt-visit-cancelled`・`receipt-visit-not-linked`（14.6 の4） |
+| 2つの受付に同時に同じ二重送信の鍵 | 部分一意索引で後の方を 409 `idempotency-key-reused`（14.5） |
+| 同じ受付に伝票の組が複数 | `ambiguous`。金額を出さず、会計済みにできない。職員はレセコンで確かめる。受付が「会計待ち」に残るので、日の終わりに見つかる（R12 の見落としにはならない）。戻し・進めの手当ては M3-16（14.13 の3） |
+| 結び付けの後に患者の対応を付け替えた | 409 `patient-link-changed`。照会しない・会計済みにしない |
+| 二度押し・応答が届かず押し直し | 照会は行が2つ残るだけ。会計済みは同じ鍵なら 200（14.6 の3） |
+| 2人が同時に会計済みにする | 受付の行のロックで1件ずつ。後の方は 409 `encounter-already-settled` |
+| 照会と会計済みが同時 | 受付の行のロックで1件ずつ。会計済みが後なら、`inquiryId` が最新でなく 409 `settlement-inquiry-stale`（画面が読み直す） |
+| 自動の設定で、照会のときに受付がまだ診察中 | 照会だけ書き、進めない（応答に `autoSettleSkipped`） |
+
+危険事象（`hazards.md`。実装の PR で analyst に頼む。番号は取り込みの順で振り直してよい）：
+
+- HZ-106 に足す：会計の結果の照会で、相手が返す伝票の患者（患者番号・氏名カナの読み・生年月日）を受付の患者と照らし、違えば出さず・残さず・会計済みにさせない（14.4）。試験は M3B-28・M3B-29。
+- 新しく HZ-129「別の受付・別の患者の会計の結果を見せる、または誤って会計済みにする」：同じ日・同じ診療科の別の受付の伝票を取り違える、古い照会で会計済みにする。同じ日・同じ診療科の2つの来院で、片方だけ会計が済んだときに、もう一方の受付の照会がその伝票を読む場面を含む（PR #570 のコードのレビューの必須1）。対策は組が1つで、かつ同じ鍵の来院がレセコンの側にも ZERO の側にも1つだけのときだけ `found`（14.2 の5・5の2、14.4 の表の8〜11）、別の受付の会計済みに使った伝票を使わない（14.4 の表の12、14.5 の `settlement_confirmed_invoice` の一意の制約）、最新の照会だけを使う（14.6 の4）、外部キー（14.5）。試験は M3B-29・M3B-31・M3B-36。
+- 新しく HZ-130「会計の結果が取得できないのに0円・未収なしと見せる」：未収の見落とし。対策は `null` と0を分ける型と応答（14.5・14.9）、一覧の途切れを `unavailable` にする（14.4 の6）。試験は M3B-30。
+
+### 14.11 どう確かめるか
+
+自動の試験（実DB。`tests/Zero.Api.Tests/BillingLink/` と Reception の試験。名前は要求とこの節の番号が分かるように）
+
+| ID | 確かめること | 受入条件 |
+| --- | --- | --- |
+| M3B-26 | 模擬の相手で会計を確定させてから照会すると、伝票番号・請求額・入金額・未収と照会日時が返り、照会の行・伝票の行が残る。受け取った値と表示の値が同じで、ZERO の側で足し合わせ・変更をしない（まとめ伝票の2伝票は2行のまま、合計の項目がない） | REQ-510 の1・2 |
+| M3B-27 | 会計済みにすると受付が `settled` になり、遷移の行（`cause = settlement_confirmed`、`source_id` が確認の行）が残る。`examination_finished` からも進む。`accepted`・`in_examination`・取消からは 409 で何も書かない。会計済みの受付に、記録の確定・中途データの送信・送り直し・記録の訂正をしても受付の状態は変わらず成功し、Orders・Records・書き出しの「診察終了の後」の判定が会計済みの受付でも同じ答えになる | REQ-510 の4、REQ-105 |
+| M3B-28 | 共通の【患者の照合】：別の患者を本文に入れた照会・会計済みは 409 `record-context-mismatch` で、部品を呼ばず何も書かず拒否の記録が残る | HZ-106、[S-154] |
+| M3B-29 | 模擬の故障で、患者番号の違う応答・識別情報の違う／欠けた応答・伝票の組が2つの応答では、照会は `patient_mismatch`／`ambiguous` になり、伝票の行がなく、応答に金額がなく、会計済みが 409 になる。同じ日・別の診療科の伝票は候補にならない（同じ日・同じ診療科の2つの来院は M3B-36） | HZ-106、HZ-129 |
+| M3B-30 | 照会が届かない・不明・伝票の一覧の途切れでは `unavailable` で、応答に 0 がない。金額の欠けは `obtained: false`、未収の一覧の途切れは未収だけ `obtained: false`。候補0件（途切れなし）は `not_found` | REQ-510 の3、HZ-130 |
+| M3B-31 | 古い照会の ID で会計済みにすると 409 `settlement-inquiry-stale`。最新が `patient_mismatch` なら古い `found` でも会計済みにできない。結び付けの後に患者の対応を付け替えると照会・会計済みとも 409 `patient-link-changed` | HZ-129、HZ-106 |
+| M3B-32 | 二重送信：同じ鍵・同じ職員・同じ照会は 200 で行も監査も増えず、応答に伝票・金額がない。同じ鍵で別の照会は 409 `idempotency-key-reused`。違う鍵は 409 `encounter-already-settled`（金額がない）。同じ受付への同時の2件は1件だけが通る。2つの受付に同時に同じ鍵を送ると、1件だけが通り、もう一方は 409 `idempotency-key-reused`（部分一意索引）。照会で `found` の後にレセコンの受付を取り消す（取消の送信が `cancelled`）と、会計済みは 409 `receipt-visit-cancelled` | 14.6 の3・4・8 |
+| M3B-33 | 設定：既定では照会しても会計済みにならない。「使う」にすると `found` の照会で会計済みになり（`mode = automatic`、主体は照会した職員）、`not_found`・`ambiguous`・`patient_mismatch`・`unavailable` では進まない。診察中なら照会だけ書く。設定が読めないときは使わない | REQ-510 の4、ADR-0014 |
+| M3B-34 | 権限と分離：医師・看護師は照会・会計済みが 403（拒否の記録）、読みの口は読める（閲覧の記録が残る）。別の医療機関の受付・照会は 404。4つの表に別の医療機関の利用者から読み書きとも届かない | REQ-701、REQ-703 |
+| M3B-35 | DB の制約：`settlement_inquiry` の `cause`・`candidate_count` の CHECK（14.5 の式。結果と原因の組み合わせの外れ、一覧にない原因、`receipt_visits_not_one` の 1、`multiple_*` の 1 以下、`invoice_settled_elsewhere` の数）、`settlement_confirmed_invoice` の `UNIQUE (tenant_id, invoice_number)`、`settlement_confirmation` の `idempotency_key` の部分一意索引、`settlement_confirmation` の `idempotency_key` の CHECK、金額の負の拒否（未収は負を受ける）を、NULL の列を NULL にした行も当てて確かめる。別の受付・別の患者の照会を指す確認の行、別の患者の結び付けを指す照会の行を外部キーが拒む。`to_status = 'settled'` で `source_id` が NULL の遷移を拒む | 4節の冒頭の決まり |
+| M3B-36 | 同じ患者・同じ日・同じ診療科の2つの受付 E1・E2 で、片方だけ伝票がある：(1) `receipt_system` で E1・E2 をレセコンの2つの受付に結び付け、E1 の来院だけを会計確定し、E2 で照会すると `ambiguous`（`receipt_visits_not_one`）で伝票・金額が出ず、E2 を会計済みにできない（E1 の照会も同じく `ambiguous`）。(2) `zero` で E1 を送り、2つ目の来院を模擬の相手に直接登録して会計確定し、E1 で照会すると `ambiguous`。(3) レセコンの一覧が読めないときは `unavailable`（`visit_list_unavailable`）。(4) ZERO の側だけに同じ鍵の別の受付がある（レセコンの一覧は1件）と `ambiguous`（`multiple_zero_encounters`）。(5) 伝票が別の受付の会計済みに使われていると `ambiguous`（`invoice_settled_elsewhere`）、同時に2つの受付で同じ伝票を会計済みにすると1件だけ通る | HZ-129、14.2 の5の2 |
+| C18 | 組C の契約の試験（14.7） | ― |
+
+- 書き出し・取り込み（`tenant-export.md`）：4つの表を範囲に足す（照会と伝票・会計済みに使った伝票は「会計済み」の根拠で、受付の遷移の `source_id` が指す。取り込み先で会計済みの受付の根拠が消えないようにする）。Reception の書き出しは `settled` と `settlement_confirmed` を受ける。取り込み先で同じ受付を二重に会計済みにしない（`UNIQUE (tenant_id, encounter_id)`）ことを試験で確かめる。書き出しの形の版を上げる。
+- 通し試験（`web/e2e/case01.e2e.ts`）：場面9の後に、模擬の相手で P1 の受付を会計済みにし（試験用の手段）、医事職員Aが照会して金額と照会日時を見て、会計済みにする。症例の終わりに、その日の受付がすべて「会計済み」か「取消」で、途中の状態の受付がない（CASE-01-R12）。P1' の会計の結果が P1 の画面に出ない（CASE-01-S1）。
+
+実装の後に動かして確かめること（PR の「確かめたこと」に書く）
+
+- `scripts/dev-app.sh` で起動し、`dev-clerk` で受付 → 送信 → 模擬の相手で会計確定（開発の初期データの手段）→ 照会 → 会計済み、を通し、受付一覧の状態が「会計済み」、会計連携の列が「会計確定済み」になること。
+- 模擬の相手を止めた状態で照会し、画面に「取得できなかった」が出て「0円」が出ないこと（画面の写し）。
+- 別の患者の受付を開いたまま患者を切り替え、前の患者の会計の結果が出ないこと。
+- `dev-doctor` で会計の結果を読めて、照会・会計済みのボタンがないこと。
+
+### 14.12 チケットの切り方
+
+#542 の1件で作る（リスクA。BillingLink・Reception・模擬の相手・画面）。分けるなら、(1) 状態 `settled` と照会・会計済みの API・模擬の相手・試験、(2) 画面、の2つ（同じモジュールを触るので、順に進める）。受入テストを先に置く（区分Aの形）。
+
+### 14.13 未決事項
+
+1. PushAPI の会計の通知（`patient_account`）を照会のきっかけにすること、背景の処理で定期に照会すること：M4 の ORCA の部品のときに、BL-8 の背景の処理（ADR-0038）に載せるかと一緒に決める。そのときは遷移の主体 `system` を Reception の CHECK に足す。
+2. 伝票の組が複数のとき（労災と健保を同じ日に受けた、など）と、同じ患者・同じ日・同じ診療科の来院が2つのとき（14.4 の表の10・11）に、職員が伝票を選んで会計済みにする操作：M3 では作らない（どちらの受付も照会からは会計済みにならず、「会計待ち」に残る）。架空の流れで繰り返し要るとなったら、組を選ぶ口と、選んだ組を受付に結ぶ根拠（何で照らすか）を足す。
+3. 誤って会計済みにしたときの戻し：M3-16（状態の手での戻し）の設計で、`settled` から戻す行を足す。戻しても `settlement_confirmation` の行は残し、再び会計済みにする形（行を足すか、`settlement_confirmation_current` を足すか）は M3-16 で決める（今の `UNIQUE (tenant_id, encounter_id)` を変えることになる）。
+4. 会計確定の後に送った後に変わった印（12.3）が出た受付を、画面でどう目立たせるか：画面の節。12.5 の記録の要否の判断（会計確定かどうかを推し量らない。12.2 の5）は変えない。

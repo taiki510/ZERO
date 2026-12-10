@@ -104,7 +104,8 @@ public abstract class Issue307InterchangeTestBase : Records.Issue422TestBase, IA
         var voider = s.Physician; // 取消できるのは書き手の医師だけ（record-corrections.md 5.3 の CHECK (voided_by = author)）
         await VoidOkAsync(voider, r2, p1.Id, e1, r2v1, "架空の理由：別の患者の受付に書いた");
 
-        var (r3, r3v1) = await FinalizedRecordAsync(s.Physician, e1, p1.Id, VoidedBodyMarker + "版1");
+        // O・A・P も印にする（既定の本文は取消していない記録 R6 と同じ文字列になり、取消した記録の本文が漏れていないことを確かめられないため）
+        var (r3, r3v1) = await FinalizedRecordAsync(s.Physician, e1, p1.Id, VoidedBodyMarker + "版1", VoidedBodyMarker + "版1O", VoidedBodyMarker + "版1A", VoidedBodyMarker + "版1P");
         var r3v2 = await CorrectOkAsync(s.Physician, r3, p1.Id, e1, r3v1, "架空の理由：数値の誤記", VoidedAfterCorrectionMarker);
         await VoidOkAsync(voider, r3, p1.Id, e1, r3v2, "架空の理由：別の患者の記録だった");
 

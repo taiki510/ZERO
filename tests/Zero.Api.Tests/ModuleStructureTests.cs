@@ -38,9 +38,10 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         ["Zero.CareSupport.Fhir"] = ["Zero.CareSupport.Core", "Zero.Kernel", "Zero.Contracts.FhirRead"],
         ["Zero.Modules.CareSupport"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.CareSupport.Core", "Zero.CareSupport.Fhir", "Zero.Contracts.FhirRead"],
 
-        // #308（fhir-read-api.md 4.1節）。読みの口の契約は何も参照しない。FhirApi は業務のモジュールの公開の読みの口だけを使う（Tenancy は表で許されているが、今は使わない）。
+        // #308（fhir-read-api.md 4.1節）。読みの口の契約は何も参照しない。FhirApi は業務のモジュールの公開の読みの口だけを使う。
+        // #307（fhir-interchange.md 4.1節）で往復変換のために Records を足した。Tenancy は運用者の手順 --export-fhir が医療機関コードを引くのに使う。
         ["Zero.Contracts.FhirRead"] = [],
-        ["Zero.Modules.FhirApi"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Contracts.FhirRead"],
+        ["Zero.Modules.FhirApi"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.Contracts.FhirRead"],
 
         // 名前の決まりの外の部品も調べる（fhir-read-api.md 4.1節。v0.3 の #410 のセキュリティのレビュー）。模擬の相手は Kernel と BillingLink（csproj の注釈どおり）。
         // 組み立ての部品 Zero.Api は各モジュールと模擬の相手を参照する。読みの口の契約（Zero.Contracts.FhirRead）は含めない。

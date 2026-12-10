@@ -681,7 +681,9 @@
           "Zero.Modules.Access": "[1.0.0, )",
           "Zero.Modules.Audit": "[1.0.0, )",
           "Zero.Modules.Patients": "[1.0.0, )",
-          "Zero.Modules.Reception": "[1.0.0, )"
+          "Zero.Modules.Reception": "[1.0.0, )",
+          "Zero.Modules.Records": "[1.0.0, )",
+          "Zero.Modules.Tenancy": "[1.0.0, )"
         }
       },
       "zero.modules.orders": {

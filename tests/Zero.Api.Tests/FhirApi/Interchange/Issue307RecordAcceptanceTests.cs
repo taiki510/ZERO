@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.FhirApi.Interchange;
 /// R2 記録の Provenance の id の名前空間 UUID は FhirInterchangeConstants.ProvenanceIdNamespace（Guid）。UUID の版5（RFC 9562。SHA-1）は試験の中で独立に計算する。
 /// </summary>
 [Trait("Issue", "307")]
-[Trait("Status", "Pending")]
 public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 {
     private const string Loinc = "http://loinc.org";
@@ -25,7 +24,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-R1：確定した版ごとの DocumentReference（範囲と形の4） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-R1")]
     public async Task AC4_T_R1_each_finalized_version_becomes_a_jp_document_reference_with_all_recorded_items()
     {
@@ -106,7 +105,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-R2：訂正の版 ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-R2")]
     public async Task AC4_T_R2_corrections_are_amended_replacing_the_previous_version_with_reason_in_provenance()
     {
@@ -143,7 +142,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-R3：contentType（範囲と形の6） ----------
 
-    [Theory(Skip = Issue307Pending.SecondPullRequest)]
+    [Theory]
     [Trait("Req", "T-R3")]
     [InlineData("text/plain;charset=utf-8")]
     [InlineData("json")]
@@ -164,7 +163,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
         AssertRejected(Tamper(raw, b => FirstDoc(b, s.R1)["content"]![2]!["attachment"]!["contentType"] = other), "contentType");
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-R3")]
     public async Task AC6_T_R3_reader_rejects_attachments_out_of_order_or_not_four()
     {
@@ -183,7 +182,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-R4：取消した記録（3.5 の甲2、HZ-311） ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-R4")]
     public async Task AC4_T_R4_voided_records_are_entered_in_error_on_all_versions_without_any_body_and_with_voiding_provenance()
     {
@@ -242,12 +241,24 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
         AssertFoundInExport(texts, R1V3Subjective); // 対照：取消していない記録の本文は base64 を戻して見つかる
         foreach (var marker in new[] { VoidedBodyMarker, VoidedAfterCorrectionMarker })
             AssertNowhereInExport(texts, marker, "取消した記録の本文");
-        // DB の取消した版の各欄の値そのもの（印に O・A・P・版1 を足した値を含む）も探す
+        // DB の取消した版の各欄の値そのもの（印に O・A・P・版1 を足した値を含む）も探す。
+        // ただし、取消していない記録の版にも同じ文字列がある値は除く（訂正の試験の補助は O・A・P を既定の文字列に戻すので、R3 の版2 の O・A・P は
+        // 取消していない R6 の O・A・P と同じ文字列になり、R6 の本文として正しく書き出される）。
+        var liveTexts = (await RowsAsync("""
+            SELECT v.subjective, v.objective, v.assessment, v.plan FROM records.record_version v
+            WHERE v.tenant_id = @t AND NOT EXISTS (SELECT 1 FROM records.record_voiding x WHERE x.record_id = v.record_id)
+            """, ("t", s.S.Tenant.Id))).SelectMany(r => Columns.Select(c => S(r[c]))).ToHashSet(StringComparer.Ordinal);
+        var checkedValues = 0;
         foreach (var recordId in new[] { s.R2, s.R3 })
             foreach (var row in await RecordVersionRowsAsync(recordId))
                 foreach (var column in Columns)
-                    if (S(row[column]) is { Length: > 0 } text)
+                    if (S(row[column]) is { Length: > 0 } text && !liveTexts.Contains(text))
+                    {
                         AssertNowhereInExport(texts, text, $"取消した記録の {column}");
+                        checkedValues++;
+                    }
+
+        Assert.True(checkedValues >= 9, $"場面の前提：取消した記録に固有の本文 {checkedValues} 件"); // R2 の4欄・R3 の版1 の4欄・R3 の版2 の S
 
         // 読み直し：取消（取消した版の番号・理由・日時・職員）が戻る
         var read = ReadOk(raw);
@@ -264,7 +275,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
         }
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-R4")]
     public async Task AC4_T_R4_reader_rejects_entered_in_error_without_voiding_and_body_on_voided_record()
     {
@@ -289,7 +300,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
 
     // ---------- T-R5：下書き・別の患者の記録 ----------
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-R5")]
     public async Task AC4_T_R5_draft_only_records_are_not_exported_and_records_stay_in_their_own_patients_bundle()
     {
@@ -316,7 +327,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
     /// R1 の DocumentReference は確定した版の数（DB の record_version）だけで、最新の確定した版3 が current のまま（臨床安全レビューの必須 S1）。
     /// 変換が record_draft も読むと、医師がまだ確定していない内容が、受け手にその患者の最新の記録として渡る。
     /// </summary>
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-R5")]
     public async Task AC4_T_R5_unfinalized_correction_draft_of_a_finalized_record_is_not_exported_and_the_last_finalized_version_stays_current()
     {
@@ -348,7 +359,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
     /// P1 に書いて取消した R2 を、P2 の受付に R7 として書き直した。P2 の Bundle に R2 の ID が現れず、R7 の DocumentReference と Provenance に P1 の ID が現れない
     /// （P2 の Bundle には P1–P2 の印の相手として P1 の ID が正しく出るので、Bundle 全体ではなく R7 の資源で見る）。
     /// </summary>
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-R5")]
     public async Task AC4_T_R5_rewrite_link_to_the_voided_record_of_another_patient_is_not_exported()
     {
@@ -377,7 +388,7 @@ public sealed class Issue307RecordAcceptanceTests : Issue307InterchangeTestBase
         Assert.Null(doc["relatesTo"]); // 書き直しの元を relatesTo で指さない
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-R5")]
     public async Task AC4_T_R5_reader_rejects_a_document_reference_whose_subject_is_another_patient()
     {

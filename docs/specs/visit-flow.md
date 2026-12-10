@@ -302,6 +302,8 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 | `awaiting_billing` | 会計待ち | 4 |
 | `cancelled` | 取消 | 終わり（ここから先へは進まない） |
 
+- M3 で `settled`（会計済み。順位5）を足した（`billing-link-m3.md` 14.3。#542）。
+
 ### 5.2 `records` スキーマ（#245。ADR-0024）
 
 | 表 | 性格 | `zero_app` の権限 |
@@ -499,7 +501,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 | 送信の操作 | BillingLink → `BillingSubmittedAsync` | `examination_finished` → `awaiting_billing` | 変えずに成功（送り直し・照会） | 409 `encounter-cancelled` |
 | 受付を取り消す | Reception（7.1） | `accepted`・`in_examination` → `cancelled`（記録がないときだけ） | `examination_finished` 以降は 409 `encounter-has-records`（記録があるため） | 変えずに成功（同じ理由・同じ職員の二度押し）か 409 |
 
-状態は後ろへは戻らない（手での戻しは M3、理由つき。10.1）。
+状態は後ろへは戻らない（手での戻しは M3、理由つき。10.1）。 「会計済みにする」（`awaiting_billing`・`examination_finished` → `settled`）の行は `billing-link-m3.md` 14.3（#542）。
 
 ### 6.2 記録の確定（#245）
 

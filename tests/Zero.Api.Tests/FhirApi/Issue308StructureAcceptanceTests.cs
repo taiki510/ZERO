@@ -47,7 +47,8 @@ public sealed class Issue308StructureAcceptanceTests
         var byName = AllProductAssemblies().ToDictionary(a => a.GetName().Name!, StringComparer.Ordinal);
 
         Assert.Empty(ZeroReferencesOf(byName[Contracts]));
-        string[] fhirApiAllowed = ["Zero.Contracts.FhirRead", "Zero.Kernel", "Zero.Modules.Access", "Zero.Modules.Audit", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Tenancy"];
+        // #307：往復変換が Records の公開の読みの口を使う（fhir-interchange.md 4.1。ModuleStructureTests と同じ）
+        string[] fhirApiAllowed = ["Zero.Contracts.FhirRead", "Zero.Kernel", "Zero.Modules.Access", "Zero.Modules.Audit", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.Modules.Tenancy"];
         Assert.Empty(ZeroReferencesOf(byName["Zero.Modules.FhirApi"]).Except(fhirApiAllowed, StringComparer.Ordinal));
         string[] careFhirAllowed = ["Zero.CareSupport.Core", "Zero.Contracts.FhirRead", "Zero.Kernel"];
         Assert.Empty(ZeroReferencesOf(byName["Zero.CareSupport.Fhir"]).Except(careFhirAllowed, StringComparer.Ordinal));
