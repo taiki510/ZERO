@@ -20,7 +20,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// 病名を医療機関単位の書き出し・取り込みに入れる（#554、リスクA、M3-24）の受入試験。根拠は docs/specs/tenant-export.md 15.10 の1（病名を範囲に足す）と 15節全体（処方の同じ形）、
 /// diseases.md 5節・12節・書き出しの行（「処方メモ 12節の P-5 と同じ形」）、ADR-0039。危険事象は HZ-308（病名版。取り込みで病名・病名の版が別の患者・別の受付・別の職員に結び付く）・
 /// HZ-309・HZ-310 の病名版・HZ-302（取り込みで別の医療機関のデータに触れる）。
-/// 実装より先に、実装者とは独立に qa が書いた。実装の前なので、ほとんどの試験は落ちる（実装の PR で Status=Pending を外す）。
+/// 実装より先に、実装者とは独立に qa が書いた。実装の前なので、ほとんどの試験は落ちた（実装の PR で Status=Pending を外した）。
 ///
 /// 実装の型はまだないので、運用者の手順（--export-tenant / --import-tenant）・HTTP の API・DB の表・書き出しのファイルだけを使う。例外は2つで、設計メモが名前を決めている口
 /// <c>Zero.Modules.Orders.IPortableDiseaseCheck</c>（16.3）を名前で探して（リフレクションで）呼ぶことと、今ある公開の読み <c>IEncounterDiseasesForBilling.ListAsync</c> を呼ぶこと（16.9 の4・6）。
@@ -28,7 +28,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// Q4 を除いて 16節のとおりだった。Q4（病名固有の規則を符号の族で照らす）はやめ、16.5 の符号で照らす（16.9 の1）：
 /// <list type="bullet">
 /// <item>ファイルは orders/disease.ndjson・disease_content.ndjson・disease_content_modifier.ndjson・disease_version.ndjson。項目名は列名の lowerCamelCase。
-///    版の ID は出典と版の文字で書く（16.4）。マスタの版は orders/master_reference.ndjson の kind = 'disease' の行（版7から）。形の版は8（16.6）。</item>
+///    版の ID は出典と版の文字で書く（16.4）。マスタの版は orders/master_reference.ndjson の kind = 'disease' の行（版7から）。形の版は8（16.6。実装では #542 が先に8を使ったので9）。</item>
 /// <item>拒んだときの出力は、Issue447 の Q1 と同じ形（「ファイル の 行目 の項目 … が規則 … に反しています」）。</item>
 /// <item>16.5 の符号のそれぞれに、それで拒まれる細工を1つ以上置く（d1〜d26・p1〜p3。15.9 の4の決まり）。同じ行が2つの規則に当たる細工は、16.5 の確かめる順で先の符号で照らす。</item>
 /// </list>
@@ -38,7 +38,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "554")]
-[Trait("Status", "Pending")]
 public sealed class Issue554DiseaseExportTests : TenantExportTestBase
 {
     private const string DiseaseFile = "orders/disease.ndjson";
@@ -324,7 +323,8 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         var folder = await ExportOkAsync(x.S.Tenant);
         var manifest = ManifestOf(folder);
 
-        Assert.True((int)manifest["formatVersion"]! >= 8, "形の版が上がっていない（15.10 の1。形を変えたら版を上げる）");
+        // 実装の PR で：#542 が先に版8（会計済み）を使ったので、病名を足した版は9（16.6 の「先に別の変更が版を上げていれば、その次」）。8 のままでは確かめにならないので 9 にした
+        Assert.True((int)manifest["formatVersion"]! >= 9, "形の版が上がっていない（15.10 の1。形を変えたら版を上げる）");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).Order().ToArray();
         Assert.Equal(["auth_history", "care", "settings"], excluded); // orders_disease は範囲の中になった
         Assert.DoesNotContain("orders_disease", excluded);
@@ -474,6 +474,9 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
     [InlineData("d24_disease_without_versions", "orders.disease_chain_broken")]
     [InlineData("d25_uncoded_name_with_a_control_character", "value.invalid")]
     [InlineData("d25_coded_content_without_master_version", "value.invalid")]
+    [InlineData("d25_uncoded_name_too_long", "value.invalid")] // 実装の PR で足した（#575 のセキュリティのレビューの推奨1。長さもアプリで確かめる）
+    [InlineData("d25_correction_reason_blank", "value.invalid")]
+    [InlineData("d25_correction_reason_too_long", "value.invalid")]
     [InlineData("d26_content_created_before_the_disease", "orders.time_out_of_order")]
     [InlineData("p1_pair_of_another_tenant", "reference.missing")]
     [InlineData("p2_finalized_by_staff_of_another_tenant", "reference.missing")]
@@ -645,6 +648,15 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
             case "d25_coded_content_without_master_version":
                 // D4 の中身（コード化）の病名の版の文字だけを null にした（出典・符号は残す。「全部 null か全部ある」に反する。16.4）
                 return (ContentFile, Edit(f, ContentFile, r => (string?)r["id"] == ContentOf(x.V4a), r => r["diseaseMasterVersion"] = null), "diseaseMasterVersion");
+
+            case "d25_uncoded_name_too_long":
+                // D3 の中身（未コード化）の名前を201文字にした（API と DB の上限は200文字）
+                return (ContentFile, Edit(f, ContentFile, r => (string?)r["id"] == ContentOf(x.V3a), r => r["diseaseName"] = new string('架', 201)), "diseaseName");
+            case "d25_correction_reason_blank":
+                // D2 の訂正の版の理由を、空白だけにした（API は前後の空白を除いて1〜500文字）
+                return (VersionFile, Edit(f, VersionFile, r => (string?)r["id"] == x.V2b, r => r["correctionReason"] = "\u3000 "), "correctionReason");
+            case "d25_correction_reason_too_long":
+                return (VersionFile, Edit(f, VersionFile, r => (string?)r["id"] == x.V2b, r => r["correctionReason"] = new string('理', 501)), "correctionReason");
 
             case "d26_content_created_before_the_disease":
                 {
@@ -961,25 +973,10 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
     /// 今の書き出しを、版7の形（病名が範囲の外。#554 より前）に直す（tenant-export.md 16.9 の「今ある試験の元と期待」の MakeVersion7 と同じ直し方）：
     /// 病名の4つのファイルと目録の files の行を除き、scope.excluded に orders_disease を戻し、externalReferences を病名の3行にする。master_reference の病名の版は残す（版7から）。
     /// 実装の PR で Issue345FormatVersionTests.MakeVersion7 を作るときは、これと同じ直し方にし、こちらはそれを呼ぶ形にしてよい。
+    /// （実装の PR で：#542 が先に版8（会計済み）を使ったので、病名は版9になった。病名を除く直し方は Issue345FormatVersionTests.MakeVersion8 に置き、
+    /// MakeVersion7 はそれを呼んでから会計済みのファイルを除く。ここはそれを呼ぶ）
     /// </summary>
-    internal static void MakeVersion7(string folder)
-    {
-        foreach (var file in AllDiseaseFiles.Where(f => File.Exists(Path.Combine(folder, f))))
-            File.Delete(Path.Combine(folder, file));
-        RewriteManifest(folder, m =>
-        {
-            m["formatVersion"] = 7;
-            var files = m["files"]!.AsArray();
-            foreach (var entry in files.Where(e => AllDiseaseFiles.Contains((string?)e!["path"])).ToList()) files.Remove(entry);
-            var excluded = m["scope"]!["excluded"]!.AsArray();
-            if (!excluded.Any(e => (string?)e!["area"] == "orders_disease"))
-                excluded.Add(new JsonObject { ["area"] = "orders_disease", ["reason"] = "病名（Orders の病名の表）。別のチケットで足す" });
-            m["externalReferences"] = new JsonArray(
-                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseId", ["target"] = "orders.disease" },
-                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseVersionId", ["target"] = "orders.disease_version" },
-                new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "diseaseVersions", ["target"] = "orders.disease_version" });
-        });
-    }
+    internal static void MakeVersion7(string folder) => Issue345FormatVersionTests.MakeVersion7(folder);
 
     // ======================= 6. 乱数で操作の順番を入れ替えても成り立つ（design-and-verification.md の3.5） =======================
 

@@ -10,19 +10,19 @@ namespace Zero.Api.Tests.BillingLink;
 
 /// <summary>
 /// 病名を書き出し・取り込みの範囲に入れたあとの、会計連携の台帳の病名の参照（#554、リスクA、HZ-308・HZ-306）。設計メモ docs/specs/tenant-export.md 16.5 の (C)・16.6・16.9 の3。
-/// 実装より先に、実装者とは独立に qa が書いた（実装の前なので落ちる。実装の PR で Status=Pending を外す）。
+/// 実装より先に、実装者とは独立に qa が書いた（実装の PR で Status=Pending を外した。q6 は実装の PR で、PM の申し送り（#554）に従って足した）。
 /// 元の台帳は通常の API と模擬の相手で作る（Issue447BillingLinkPrescriptionExportTests と同じ道）。元の病名は未コード化の病名（Issue433BillingLinkExportTests.AddUncodedDiseaseAsync と
 /// 同じ形。病名のマスタが要らない）。Issue467Base.SeedDiseaseMasterAsync（目録にない出典の試験のマスタ）は、書き出すと (M) の orders.master_release_unavailable で止まるので使わない（16.9 の3）。
 /// 拒んだときの出力の形は Issue447PrescriptionExportTests の Q1 と同じ。架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "554")]
-[Trait("Status", "Pending")]
 public sealed class Issue554BillingLinkDiseaseExportTests : Issue432Base, IAsyncLifetime
 {
     private const string DiseaseItems = "billing_link/submission_disease_item.ndjson";
     private const string Resolutions = "billing_link/manual_resolution.ndjson";
     private const string Submissions = "billing_link/submission.ndjson";
     private const string DiseaseNamePrefix = "架空の連携病名";
+    private const string ImportPassword = "Kakuu-Pass-Import2026x"; // 取り込んだ管理者を戻すときの新しいパスワード（架空。Issue433 と同じ値）
     private readonly List<TargetSite> _targets = [];
     private readonly List<DirectoryInfo> _directories = [];
 
@@ -140,6 +140,66 @@ public sealed class Issue554BillingLinkDiseaseExportTests : Issue432Base, IAsync
         }
     }
 
+    /// <summary>
+    /// 病名の明細を持つ受理済みの受付の台帳の本文（送った後に変わった印を含む）が、取り込み先でも元と同じ（#575 の臨床安全のレビューの推奨2。HZ-306）。
+    /// 病名が範囲の外だった版8以下では、取り込み先で病名の版が見えないので印が変わりうる（害は、正しい中途データを消して送り直す案内。HZ-306 の残り）。
+    /// 実装の PR で足した（受入試験ではない）。版7の取り込みで本文が変わることも見て、この比べ方が印の違いを拾えることを確かめる。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "#554-1")]
+    [Trait("Hazard", "HZ-306")]
+    public async Task BillingLink_RoundTrip_AcceptedVisitWithDiseaseItemsShowsTheSameLedgerInTheTarget()
+    {
+        var a = await SeedAsync("kakuu-01", "架空第一クリニック", 0);
+        var path = $"{Enc}/{a.X.EncounterId}/billing-submissions";
+        var expected = await BodyOkAsync(a.S.Clerk, path);
+        var folder = await ExportOkAsync(a.S.Tenant);
+
+        var target = await NewTargetAsync();
+        var (exit, output) = await ImportAsync(target, folder);
+        Assert.True(exit == 0, output);
+        Assert.Equal(expected, await BodyOkAsync(await RestoreClerkAsync(target, a.S.Tenant), path));
+
+        var old = Clone(folder);
+        Issue554DiseaseExportTests.MakeVersion7(old);
+        var oldTarget = await NewTargetAsync();
+        var (oldExit, oldOutput) = await ImportAsync(oldTarget, old);
+        Assert.True(oldExit == 0, oldOutput);
+        Assert.NotEqual(expected, await BodyOkAsync(await RestoreClerkAsync(oldTarget, a.S.Tenant), path));
+    }
+
+    /// <summary>
+    /// 取り込み先で、取り込んだ管理者2人（test-user-21・22）を運用者の口で戻し、医事職員（test-user-01）を再設定と二要素の登録（別々の管理者）で再発行してログインする
+    /// （tenant-export.md 6.3節の手順。Issue433BillingLinkExportTests.RestoreClerkAsync と同じ形）。
+    /// </summary>
+    private async Task<Browser> RestoreClerkAsync(TargetSite target, TestTenant tenant)
+    {
+        var admin1 = await ReissueLoginAsync(target, tenant, "test-user-21", "架空 管理者");
+        var admin2 = await ReissueLoginAsync(target, tenant, "test-user-22", "架空 管理者二");
+        using var reset = await admin1.PostAsync(AuthApi.AdminResetPassword("test-user-01"), new { identityVerificationMethod = "窓口で確認（試験）" });
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        var resetCode = (await JsonOf(reset))!["resetCode"]!.GetValue<string>();
+        using var enrol = await admin2.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/test-user-01", new { });
+        Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
+        var user = new TestUser(tenant, "test-user-01", "架空 事務一", resetCode, Base32Decode((string)(await JsonOf(enrol))!["secret"]!), IsAdmin: false);
+        var clerk = target.NewBrowser();
+        using (var first = await clerk.LoginAsync(user, Clock.GetUtcNow(), password: resetCode))
+            Assert.Equal(HttpStatusCode.Forbidden, first.StatusCode); // 仮のパスワード：変えるまで使えない
+        using (var choose = await clerk.PostAsync(AuthApi.ChangePassword, new { currentPassword = resetCode, newPassword = NewOne }))
+            Assert.Equal(HttpStatusCode.NoContent, choose.StatusCode);
+        return clerk;
+    }
+
+    private async Task<Browser> ReissueLoginAsync(TargetSite target, TestTenant tenant, string userId, string displayName)
+    {
+        var (exit, output, secret) = await ReissueAsync(target, tenant.Code, userId, ImportPassword);
+        Assert.True(exit == 0, output);
+        var browser = target.NewBrowser();
+        using var login = await browser.LoginAsync(new TestUser(tenant, userId, displayName, ImportPassword, secret!, IsAdmin: true), Clock.GetUtcNow());
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        return browser;
+    }
+
     // ======================= 細工（16.5 の (C)。16.9 の3の (q1)〜(q5)・(p4)(p5)） =======================
 
     [Theory]
@@ -151,6 +211,7 @@ public sealed class Issue554BillingLinkDiseaseExportTests : Issue432Base, IAsync
     [InlineData("q3_disease_item_claim_code_rewritten", DiseaseItems, "billing_link.disease_item_mismatch")]
     [InlineData("q4_same_version_twice_in_one_submission", DiseaseItems, "value.duplicate")]
     [InlineData("q5_resolution_points_to_another_patients_version", Resolutions, "billing_link.disease_item_mismatch")]
+    [InlineData("q6_resolution_points_to_a_version_of_another_encounter", Resolutions, "billing_link.disease_item_mismatch")]
     [InlineData("p4_disease_item_points_to_another_tenants_version", DiseaseItems, "reference.missing")]
     [InlineData("p5_resolution_points_to_another_tenants_version", Resolutions, "reference.missing")]
     public async Task BillingLink_Import_RefusesDiseaseReferencesThatDoNotMatchTheVersion(string tamper, string file, string rule)
@@ -172,7 +233,7 @@ public sealed class Issue554BillingLinkDiseaseExportTests : Issue432Base, IAsync
         var other = tamper switch
         {
             "q1_disease_item_points_to_another_patients_version" or "q5_resolution_points_to_another_patients_version" => a.YDisease,
-            "q2_disease_item_points_to_a_version_of_another_encounter" => new Dz(a.XDisease.DiseaseId, a.X2Version),
+            "q2_disease_item_points_to_a_version_of_another_encounter" or "q6_resolution_points_to_a_version_of_another_encounter" => new Dz(a.XDisease.DiseaseId, a.X2Version),
             _ when c is not null => c.XDisease,
             _ => null,
         };
