@@ -53,7 +53,7 @@ public interface IEncounterCancellation
     Task<EncounterCancellationGrant?> AuthorizeAsync(StaffId caller, CancellationToken cancellationToken);
 
     /// <summary>
-    /// 取り消せるか（記録・処方の有無と、すでに取消でないこと）を確かめる。書き込まない。呼ぶ側が同じトランザクションで受付の行をロックしていることが前提
+    /// 取り消せるか（記録・処方の有無と、すでに取消・会計済みでないこと）を確かめる。書き込まない。呼ぶ側が同じトランザクションで受付の行をロックしていることが前提
     /// （受付の行を取り直さない）。取り消せれば null。
     /// </summary>
     Task<EncounterCancellationRefusal?> CanCancelLockedAsync(EncounterCancellationGrant grant, EncounterId encounter, PatientId patient, CancellationToken cancellationToken);
@@ -92,6 +92,9 @@ public enum EncounterCancellationRefusal
 
     /// <summary>生きている記録・処方がある（409 encounter-has-records）。</summary>
     HasRecords,
+
+    /// <summary>会計済み（409 encounter-settled。記録をすべて取消しても取り消さない。戻すのは M3-16 の手での戻し。billing-link-m3.md 14.3）。</summary>
+    Settled,
 }
 
 /// <summary>受付の取消の結果。</summary>
@@ -159,6 +162,11 @@ internal sealed class EncounterCancellation(
         if (EncounterStatusCodes.Parse(r.State.Status) == EncounterStatus.Cancelled)
         {
             return EncounterCancellationRefusal.AlreadyCancelled;
+        }
+
+        if (EncounterStatusCodes.Parse(r.State.Status) == EncounterStatus.Settled)
+        {
+            return EncounterCancellationRefusal.Settled;
         }
 
         return await ReceptionEndpoints.HasAnyRecordAsync(records, encounter, cancellationToken) ? EncounterCancellationRefusal.HasRecords : null;

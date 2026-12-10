@@ -58,6 +58,16 @@ internal static class BillingLinkExportCatalog
             ["id", "encounterId", "patientId", "serviceDate", "owner", "visitIdempotencyKey", "medicalDataIdempotencyKey", "detectedAt"],
         ["billing_link/auto_send_outcome.ndjson"] = ["requestId", "outcome", "blockedCode", "blockedKind", "decidedAt"],
         ["billing_link/auto_resend_stop.ndjson"] = ["submissionId", "afterAttemptNumber", "stopCode", "stoppedAt"],
+
+        // 形の版8（#542、billing-link-m3.md 14.5・14.11）。
+        ["billing_link/settlement_inquiry.ndjson"] =
+        [
+            "id", "seq", "encounterId", "patientId", "visitLinkId", "externalPatientNumber", "serviceDate", "receiptDepartmentCode", "outcome", "cause",
+            "candidateCount", "inquiredAt", "inquiredBy",
+        ],
+        ["billing_link/settlement_invoice.ndjson"] = ["inquiryId", "seq", "invoiceNumber", "groupInvoiceNumber", "billedAmount", "paidAmount", "unpaidAmount"],
+        ["billing_link/settlement_confirmation.ndjson"] = ["id", "encounterId", "patientId", "inquiryId", "mode", "idempotencyKey", "confirmedAt", "confirmedBy"],
+        ["billing_link/settlement_confirmed_invoice.ndjson"] = ["confirmationId", "invoiceNumber"],
     };
 
     /// <summary>
@@ -88,5 +98,9 @@ internal static class BillingLinkExportCatalog
         ("billing_link.auto_send_request", "billing_link/auto_send_request.ndjson", [], false),
         ("billing_link.auto_send_outcome", "billing_link/auto_send_outcome.ndjson", [], false),
         ("billing_link.auto_resend_stop", "billing_link/auto_resend_stop.ndjson", [], false),
+        ("billing_link.settlement_inquiry", "billing_link/settlement_inquiry.ndjson", [], true),
+        ("billing_link.settlement_invoice", "billing_link/settlement_invoice.ndjson", [], false),
+        ("billing_link.settlement_confirmation", "billing_link/settlement_confirmation.ndjson", [], false),
+        ("billing_link.settlement_confirmed_invoice", "billing_link/settlement_confirmed_invoice.ndjson", [], false),
     ];
 }

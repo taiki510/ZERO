@@ -43,7 +43,7 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
 
     private static readonly string Kind = CareCodes.Code(CareTaskKind.MissedVisitFollowUp);
 
-    private sealed record EnrollmentInfo(Guid Id, SourcePatientKey Key, StaffId? PrimaryStaff);
+    private sealed record EnrollmentInfo(Guid Id, SourcePatientKey Key, StaffId? PrimaryStaff, DateOnly? IdentityBirthDate);
 
     private sealed record Reading(EnrollmentInfo Enrollment, SourceState State, PatientFacts? Facts, IReadOnlyList<AppointmentFact> Appointments, IReadOnlyList<EncounterFact> Encounters);
 
@@ -90,16 +90,18 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
         var active = CareCodes.Code(EnrollmentStatus.Active);
         var rows = await care.Db.Enrollments.AsNoTracking().Where(e => e.Status == active)
             .OrderBy(e => e.StartedAt).ThenBy(e => e.Id)
-            .Select(e => new { e.Id, e.PatientKeySystem, e.PatientKeyValue, e.PrimaryStaffId })
+            .Select(e => new { e.Id, e.PatientKeySystem, e.PatientKeyValue, e.PrimaryStaffId, e.IdentityBirthDate })
             .ToListAsync(ct);
-        return rows.Select(r => new EnrollmentInfo(r.Id, SourcePatientKey.FromStored(r.PatientKeySystem, r.PatientKeyValue), r.PrimaryStaffId)).ToList();
+        return rows.Select(r => new EnrollmentInfo(r.Id, SourcePatientKey.FromStored(r.PatientKeySystem, r.PatientKeyValue), r.PrimaryStaffId, r.IdentityBirthDate)).ToList();
     }
 
     /// <summary>
     /// 台帳の登録の患者・予定・受診を、連携元の束の読みでまとめて読む（docs/specs/fhir-read-batch.md 8.3・8.4節）。
     /// 1. 鍵の system が構成と違う登録は読まずに KeySystemMismatch（架空の連携元は構成の system を知らないので、ここで決める）。
     /// 2. 残りの登録の鍵を FindPatientsAsync で全員まとめて引く。
-    /// 3. Patient が返った患者（Readable・Inactive・Deceased。対象外の患者も指紋の計算に予定・受診を使うので Readable に絞らない）を ReadHistoriesAsync で全員まとめて読む。
+    /// 3. Patient が返った患者（Readable・Inactive・Deceased。対象外の患者も指紋の計算に予定・受診を使うので Readable に絞らない）のうち、
+    ///    本人の照らし（6.7節。<see cref="IdentityRules"/>）に合う患者だけを ReadHistoriesAsync で全員まとめて読む。
+    ///    合わない登録は identity_mismatch・identity_unconfirmed（読めない）とし、別の人かもしれない患者の予定・受診は読まない。
     /// 4. 結果を登録へ戻した直後に、登録ごとに、結果が答えた鍵・患者がその登録のものかを照らす（8.4 の (2)。HZ-208）。
     /// 5. 書き込みの前に、読みの結果が登録とちょうど1つずつあることを確かめる（8.3 の件数の不変条件）。
     /// どれかが合わない・読み全体が時間の上限（<see cref="SourceReadDeadline"/>）を超えた・連携元が読めないときは <see cref="ClinicalSourceUnavailableException"/>（途中まで読めた結果も使わない。6.1 の4）。
@@ -128,7 +130,7 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
                     lookups.Add(asked[i].Id, found[i]);
                 }
 
-                var withPatient = asked.Where(e => lookups[e.Id].Lookup.Patient is not null).ToList();
+                var withPatient = asked.Where(e => lookups[e.Id].Lookup.Patient is { } p && !IdentityRules.IsIdentityFailure(IdentityOf(e, lookups[e.Id].Lookup, p))).ToList();
                 if (withPatient.Count > 0)
                 {
                     var read = await source.Source.ReadHistoriesAsync(withPatient.Select(e => lookups[e.Id].Lookup.Patient!.Handle).ToList(), since, deadline.Token);
@@ -170,6 +172,14 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
                 continue;
             }
 
+            // 本人の照らし（6.7節）：合わなければ読めないとし、作業を作らず閉じもしない（Facts を渡さない）。
+            var identity = IdentityOf(enrollment, keyed.Lookup, patient);
+            if (IdentityRules.IsIdentityFailure(identity))
+            {
+                readings.Add(new Reading(enrollment, identity, null, [], []));
+                continue;
+            }
+
             // 8.4 の (2)：履歴が、この登録の Patient（の handle）に答えたものか。
             if (!histories.TryGetValue(enrollment.Id, out var history) || history.Patient != patient.Handle)
             {
@@ -193,6 +203,9 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
 
         return readings;
     }
+
+    private static SourceState IdentityOf(EnrollmentInfo enrollment, SourcePatientLookup lookup, SourcePatientRecord patient) =>
+        IdentityRules.Check(lookup.State, enrollment.IdentityBirthDate, patient.Display.BirthDate);
 
     /// <summary>連携元が読めなかった実行を、別の短いトランザクションで残す（8.4節。件数はどれも0。登録・作業は何も変えない）。</summary>
     private async Task RecordFailedRunAsync(DateOnly today, ExtractionSettings settings, string[] failsafeKeys, int enrolled, CancellationToken ct)

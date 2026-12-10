@@ -45,6 +45,9 @@ public enum EncounterStatus
     InExamination,
     ExaminationFinished,
     AwaitingBilling,
+
+    /// <summary>会計済み（billing-link-m3.md 14.3。会計待ちの次。取消より前に置き、状態の順の比べ（既に先にいるか）に使う）。</summary>
+    Settled,
     Cancelled,
 }
 
@@ -189,6 +192,14 @@ public interface IEncounterProgress
     /// ほかは <see cref="InvalidOperationException"/>（不具合）。
     /// </summary>
     Task<EncounterTransitionResult> BillingSubmittedAsync(LockedEncounter encounter, Guid submissionId, EncounterTransitionActor actor, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 会計済みにする遷移（billing-link-m3.md 14.3・14.6。#542）：診察終了・会計待ち → 会計済み。既に会計済みなら変えない。取消なら <see cref="EncounterTransitionResult.Cancelled"/>。
+    /// 受付済み・診察中（記録が確定していない）からは進めず <see cref="EncounterTransitionNotAllowedException"/>（会計連携の側が先に確かめて 409 にするので、通常は起きない）。
+    /// <paramref name="confirmationId"/> は会計済みの記録の ID（BillingLink の型を参照できないので素の Guid。visit-flow.md 4.2 の例外）。
+    /// 主体は職員だけ（M3 の会計済みは、自動でも照会した職員が主体。14.2 の6）。
+    /// </summary>
+    Task<EncounterTransitionResult> SettlementConfirmedAsync(LockedEncounter encounter, Guid confirmationId, EncounterTransitionActor actor, CancellationToken cancellationToken);
 }
 
 /// <summary>前のトランザクション（または別の作業の単位）で取った <see cref="LockedEncounter"/> を使おうとした（ロックが切れている）。</summary>
@@ -324,6 +335,12 @@ public sealed record BillingAutomaticResend(string State, int Used, int Max, Dat
 public sealed record BillingAutomaticSend(string State, string? BlockedCode, string? BlockedKind);
 
 /// <summary>
+/// 受付の最新の会計の結果の照会（docs/specs/billing-link-m3.md 14.9）。<paramref name="State"/> は found・not_found・ambiguous・patient_mismatch・unavailable。
+/// 受付一覧は全患者の行を出すので、金額・伝票番号は持たない（受付を開いたときの読みの口だけが出す）。照会がなければ持たない（null）。
+/// </summary>
+public sealed record BillingSettlementSummary(string State, DateTimeOffset InquiredAt);
+
+/// <summary>
 /// 受付一覧の1行の連携の状態（visit-flow.md 4.2節）。組み合わせの決まり（拒否のときだけ分類がある、照会が要るのは不明のときだけ、
 /// 前回届かなかった印は未送信のときだけ、同じ日・同じ診療科の2つ目の印は送信のない未送信のときだけ）は、生成をこの型の静的メソッドだけにして守る。
 /// </summary>
@@ -410,6 +427,12 @@ public sealed record BillingLinkStatusView
 
     /// <summary>医師の確定と同時の送信の仕事の状態（9節）。受付ごとに1つなので来院（外側）の層にだけ置き、中途データの層では常に null。</summary>
     public BillingAutomaticSend? AutomaticSend { get; private init; }
+
+    /// <summary>受付の最新の会計の結果の照会（14.9）。来院（外側）の層にだけ置き、中途データの層では常に null。照会がなければ null。</summary>
+    public BillingSettlementSummary? Settlement { get; private init; }
+
+    /// <summary>会計の結果の照会を足した写し。</summary>
+    public BillingLinkStatusView WithSettlement(BillingSettlementSummary? settlement) => this with { Settlement = settlement };
 
     /// <summary>自動の送り直しの状態を足した写し。</summary>
     public BillingLinkStatusView WithAutomaticResend(BillingAutomaticResend? resend) => this with { AutomaticResend = resend };

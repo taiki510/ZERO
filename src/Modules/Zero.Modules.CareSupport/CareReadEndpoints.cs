@@ -170,13 +170,38 @@ internal static class CareReadEndpoints
 
     private sealed record PatientView(object Patient, string? LastVisitDate, object? LastAppointment, string? Phone, IReadOnlyList<AppointmentFact> Appointments);
 
-    /// <summary>連携元の患者の表示を読む。読めなければ患者番号だけ（氏名を出さない。5.3節）。</summary>
-    private static async Task<PatientView> ReadPatientAsync(CareSource? source, SourcePatientKey key, IReadOnlySet<string> visitClasses, DateOnly today, CancellationToken ct)
+    /// <summary>
+    /// 読めなかった理由（12.11 の8 の unreadableReason）。画面は readable=false のとき、予定・受診・電話番号の値を「ない」と読まず「分かりません」と出す。
+    /// </summary>
+    private static string UnreadableReason(SourceState state) => state switch
     {
-        var fallback = new PatientView(new { patientKey = new { system = key.System, value = key.Value }, readable = false, name = (string?)null }, null, null, null, []);
-        if (source is null || !string.Equals(source.Configuration.PatientIdentifierSystem, key.System, StringComparison.Ordinal))
+        SourceState.NotFound => "not-found",
+        SourceState.Ambiguous => "ambiguous",
+        SourceState.Malformed => "malformed",
+        SourceState.KeySystemMismatch => "key-system-mismatch",
+        SourceState.IdentityMismatch => "identity-mismatch",
+        SourceState.IdentityUnconfirmed => "identity-unconfirmed",
+        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "読める状態に読めなかった理由はありません"),
+    };
+
+    /// <summary>
+    /// 連携元の患者の表示を読む。読めなければ患者番号と読めなかった理由だけ（氏名を出さない。5.3節）。
+    /// 患者をちょうど1人読めたら、登録のときに確かめた生年月日（<paramref name="identityBirthDate"/>）と照らし（6.7節の本人の照らし）、
+    /// 合わなければ読めないとして、氏名・カナ・生年月日・電話番号・予定・受診を返さない（別の人の情報を出さない。予定・受診はそもそも読まない）。
+    /// </summary>
+    private static async Task<PatientView> ReadPatientAsync(
+        CareSource? source, SourcePatientKey key, DateOnly? identityBirthDate, IReadOnlySet<string> visitClasses, DateOnly today, CancellationToken ct)
+    {
+        PatientView Fallback(string reason) => new(
+            new { patientKey = new { system = key.System, value = key.Value }, readable = false, unreadableReason = reason, name = (string?)null }, null, null, null, []);
+        if (source is null)
         {
-            return fallback;
+            return Fallback("source-not-configured");
+        }
+
+        if (!string.Equals(source.Configuration.PatientIdentifierSystem, key.System, StringComparison.Ordinal))
+        {
+            return Fallback(UnreadableReason(SourceState.KeySystemMismatch));
         }
 
         try
@@ -184,7 +209,13 @@ internal static class CareReadEndpoints
             var lookup = await source.Source.FindPatientAsync(key, ct);
             if (lookup.Patient is not { } patient)
             {
-                return fallback;
+                return Fallback(UnreadableReason(lookup.State));
+            }
+
+            var identity = IdentityRules.Check(lookup.State, identityBirthDate, patient.Display.BirthDate);
+            if (IdentityRules.IsIdentityFailure(identity))
+            {
+                return Fallback(UnreadableReason(identity));
             }
 
             var since = today.AddDays(-ExtractionRules.LookbackDays);
@@ -198,6 +229,7 @@ internal static class CareReadEndpoints
                 {
                     patientKey = new { system = key.System, value = key.Value },
                     readable = true,
+                    unreadableReason = (string?)null,
                     name = display.Name,
                     kana = display.Kana,
                     birthDate = display.BirthDate is { } birth ? CareInput.Iso(birth) : null,
@@ -221,7 +253,7 @@ internal static class CareReadEndpoints
         }
         catch (ClinicalSourceReadException)
         {
-            return fallback;
+            return Fallback("source-unavailable");
         }
     }
 
@@ -258,6 +290,8 @@ internal static class CareReadEndpoints
         "deceased" => "連携元で死亡",
         "key_system_mismatch" => "連携元の構成と番号の種類が違う",
         "malformed" => "連携元の患者の記録の形が正しくない",
+        "identity_mismatch" => "連携元の患者の生年月日が、登録のときに確かめた日と違う（別の人を指している可能性）",
+        "identity_unconfirmed" => "登録のときの本人の確かめの記録がない",
         _ => state,
     };
 
@@ -347,6 +381,8 @@ internal static class CareReadEndpoints
 
         var taskIds = tasks.Select(t => t.Id).ToList();
         var triggers = (await db.TaskTriggers.AsNoTracking().Where(t => taskIds.Contains(t.TaskId)).ToListAsync(ct)).ToLookup(t => t.TaskId);
+        var enrollmentIds = tasks.Select(t => t.EnrollmentId).Distinct().ToList();
+        var identities = await db.Enrollments.AsNoTracking().Where(e => enrollmentIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.IdentityBirthDate, ct);
         var contacts = (await db.ContactAttempts.AsNoTracking().Where(c => taskIds.Contains(c.TaskId)).ToListAsync(ct)).ToLookup(c => c.TaskId);
 
         // 閉じた後も条件に当たり続けている患者（6.4節）と、台帳の要確認（6.7節）
@@ -374,7 +410,7 @@ internal static class CareReadEndpoints
         foreach (var task in tasks)
         {
             var key = SourcePatientKey.FromStored(task.PatientKeySystem, task.PatientKeyValue);
-            var view = await ReadPatientAsync(source, key, settings.VisitClasses, today, ct);
+            var view = await ReadPatientAsync(source, key, identities.GetValueOrDefault(task.EnrollmentId), settings.VisitClasses, today, ct);
             var attempts = contacts[task.Id].ToList();
             var retracted = attempts.Where(a => a.EntryKind == "retraction").Select(a => a.EnteredInErrorOf).ToHashSet();
             var counted = attempts.Where(a => a.EntryKind == "attempt" && !retracted.Contains(a.Id)).OrderBy(a => a.AttemptedAt).ThenBy(a => a.RecordedAt).ToList();
@@ -447,6 +483,7 @@ internal static class CareReadEndpoints
         var source = await sources.CurrentAsync(ct);
         var (settings, _) = await settingsStore.ReadExtractionSettingsAsync(ct);
         var triggers = await db.TaskTriggers.AsNoTracking().Where(t => t.TaskId == taskId).OrderBy(t => t.Seq).ToListAsync(ct);
+        var identityBirthDate = await db.Enrollments.AsNoTracking().Where(e => e.Id == task.EnrollmentId).Select(e => e.IdentityBirthDate).SingleOrDefaultAsync(ct);
         var assignments = await db.TaskAssignments.AsNoTracking().Where(a => a.TaskId == taskId).OrderBy(a => a.ChangedAt).ThenBy(a => a.Id).ToListAsync(ct);
         var attempts = await db.ContactAttempts.AsNoTracking().Where(c => c.TaskId == taskId).OrderBy(c => c.RecordedAt).ThenBy(c => c.Id).ToListAsync(ct);
         var staffIds = assignments.SelectMany(a => new[] { a.FromStaffId, a.ToStaffId, a.ChangedBy })
@@ -458,7 +495,7 @@ internal static class CareReadEndpoints
 
         object? StaffRef(StaffId? id) => id is { } s ? new { staffId = s.Value, displayName = names.GetValueOrDefault(s) } : null;
         var key = SourcePatientKey.FromStored(task.PatientKeySystem, task.PatientKeyValue);
-        var view = await ReadPatientAsync(source, key, settings.VisitClasses, care.Today(), ct);
+        var view = await ReadPatientAsync(source, key, identityBirthDate, settings.VisitClasses, care.Today(), ct);
         var retractions = attempts.Where(a => a.EntryKind == "retraction").ToDictionary(a => a.EnteredInErrorOf!.Value);
         return Results.Ok(new
         {

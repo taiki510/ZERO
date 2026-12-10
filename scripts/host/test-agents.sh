@@ -170,10 +170,10 @@ OUT="$(ZERO_AGENTS_MAX=1 start developer 188 2>&1)"; RC=$?
 check "動いている担当が上限の数なら起動しない" '[[ $RC == 5 ]]'
 OUT="$(ZERO_AGENTS_MANUAL= start developer 188 2>&1)"; RC=$?
 check "PMの周の印も手で使う印もなければ起動しない（担当が担当を起動し続けない）" '[[ $RC == 4 ]]'
-probe 0.90
+probe 0.95
 : >"$F/calls.log"
 OUT="$(start developer 189 2>&1)"; RC=$?
-check "使用量が上限に近ければ起動しない（担当の claude を呼ばない）" '[[ $RC == 3 ]] && ! grep -qx agent "$F/calls.log"'
+check "使用量が上限（既定の5時間枠95%）に達していれば起動しない（担当の claude を呼ばない）" '[[ $RC == 3 ]] && ! grep -qx agent "$F/calls.log"'
 probe 0.10
 mv "$T/origin.git" "$T/origin.moved"
 OUT="$(start developer 189 2>&1)"; RC=$?

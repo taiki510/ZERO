@@ -115,6 +115,12 @@ internal static class DatabasePrivilegeRules
             ["billing_link.auto_send_request"] = ["finalized", "retention"],
             ["billing_link.auto_send_outcome"] = ["finalized", "retention"],
             ["billing_link.auto_resend_stop"] = ["finalized", "retention"],
+            // 会計の結果の照会と会計済み（#542、docs/specs/billing-link-m3.md 14.5）。照会・伝票・会計済みの記録・使った伝票は、どれも追記だけで、確定版・保存期間あり
+            // （移行 20261214090000_Settlement が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 BillingLinkModule.AppendOnlyTables にも載っている。
+            ["billing_link.settlement_inquiry"] = ["finalized", "retention"],
+            ["billing_link.settlement_invoice"] = ["finalized", "retention"],
+            ["billing_link.settlement_confirmation"] = ["finalized", "retention"],
+            ["billing_link.settlement_confirmed_invoice"] = ["finalized", "retention"],
 
             // 継続管理の追記だけの記録（#273、docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み（誤記は印で直す）・
             // 設定の変更の記録は、行を書き換え・削除させない（#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。

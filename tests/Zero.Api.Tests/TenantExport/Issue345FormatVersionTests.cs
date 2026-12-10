@@ -33,6 +33,30 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// <summary>版6で足した会計連携の送った病名の明細のファイル（#467、billing-medical-data.md 4.3）。</summary>
     internal static readonly string[] DiseaseItemFiles = ["billing_link/submission_disease_item.ndjson"];
 
+    /// <summary>版8で足した会計の結果の照会と会計済みのファイル（#542、billing-link-m3.md 14.11）。</summary>
+    internal static readonly string[] SettlementFiles =
+    [
+        "billing_link/settlement_inquiry.ndjson", "billing_link/settlement_invoice.ndjson", "billing_link/settlement_confirmation.ndjson",
+        "billing_link/settlement_confirmed_invoice.ndjson",
+    ];
+
+    /// <summary>
+    /// 今の書き出しを、版7の形（会計の結果の照会と会計済みのファイルと目録の行がない。#542 より前）に直す。会計済みの受付がない場面で使う
+    /// （会計済みの遷移が残ると、版7では遷移の一覧にないので拒まれる）。
+    /// </summary>
+    internal static void MakeVersion7(string folder)
+    {
+        foreach (var path in SettlementFiles.Where(p => File.Exists(Path.Combine(folder, p))))
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 7;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => SettlementFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>
     /// 今の書き出しを、版6の形（処方とマスタの版の参照のファイル orders/ と、目録の版7の項目がない。#447 より前。tenant-export.md 15.6・15.9 の (i)）に直す。
     /// 古い版を名乗りながら orders/ を持つ書き出しは拒まれる（15.6）ので、除いてから版を下げる。externalReferences は版6の形（処方の版の行あり）に戻す。
@@ -40,6 +64,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// </summary>
     internal static void MakeVersion6(string folder)
     {
+        MakeVersion7(folder);
         var orders = Path.Combine(folder, "orders");
         if (Directory.Exists(orders)) Directory.Delete(orders, recursive: true);
         RewriteManifest(folder, m =>
@@ -172,7 +197,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(7, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6、#447 で版7に上げた
+        Assert.Equal(8, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6、#447 で版7、#542 で版8に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

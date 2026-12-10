@@ -93,20 +93,26 @@ internal static class Issue417Ledger
     /// <summary>
     /// 台帳の登録を、並びの順（started_at が1秒ずつ進む）に、管理用の接続で入れる。抽出は started_at の順に台帳を読む。
     /// 読めない患者は登録の前の確かめ（care-followup.md 6.5）を通らないので、業務の道ではなく直接入れる。
+    /// 本人の照らしの値（identity_birth_date。#587、care-followup.md 6.7）には、登録のときに確かめたはずの生年月日（並びの順）を入れる。
+    /// 入れないと、#587 より前の古い登録（identity_unconfirmed）になり、この試験の比べる相手（1人ずつ読んだときの結果）と別のものを試すことになる。
     /// </summary>
-    public static async Task InsertEnrollmentsAsync(string adminConnectionString, Guid tenantId, Guid startedBy, IReadOnlyList<(string System, string Value)> keys, CancellationToken ct)
+    public static async Task InsertEnrollmentsAsync(
+        string adminConnectionString, Guid tenantId, Guid startedBy, IReadOnlyList<(string System, string Value)> keys, IReadOnlyList<DateOnly> identityBirthDates, CancellationToken ct)
     {
+        if (identityBirthDates.Count != keys.Count) throw new ArgumentException("鍵と生年月日の数が違います。", nameof(identityBirthDates));
+
         await using var connection = new NpgsqlConnection(adminConnectionString);
         await connection.OpenAsync(ct);
         await using var command = new NpgsqlCommand("""
-            INSERT INTO care.enrollment (id, tenant_id, patient_key_system, patient_key_value, program, status, started_at, started_by, version)
-            SELECT gen_random_uuid(), @t, u.s, u.v, 'diabetes', 'active', TIMESTAMPTZ '2026-11-01 00:00:00+00' + make_interval(secs => u.n), @by, 1
-            FROM unnest(@systems::text[], @values::text[]) WITH ORDINALITY AS u(s, v, n)
+            INSERT INTO care.enrollment (id, tenant_id, patient_key_system, patient_key_value, program, status, started_at, started_by, version, identity_birth_date)
+            SELECT gen_random_uuid(), @t, u.s, u.v, 'diabetes', 'active', TIMESTAMPTZ '2026-11-01 00:00:00+00' + make_interval(secs => u.n), @by, 1, u.b
+            FROM unnest(@systems::text[], @values::text[], @births::date[]) WITH ORDINALITY AS u(s, v, b, n)
             """, connection);
         command.Parameters.AddWithValue("t", tenantId);
         command.Parameters.AddWithValue("by", startedBy);
         command.Parameters.AddWithValue("systems", keys.Select(k => k.System).ToArray());
         command.Parameters.AddWithValue("values", keys.Select(k => k.Value).ToArray());
+        command.Parameters.AddWithValue("births", identityBirthDates.ToArray());
         await command.ExecuteNonQueryAsync(ct);
     }
 

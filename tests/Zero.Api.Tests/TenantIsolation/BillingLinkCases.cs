@@ -332,3 +332,48 @@ internal sealed class GetReconciliationCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.GetAsync($"/api/billing/reconciliations/{Guid.NewGuid()}", ct);
 }
+
+// 会計の結果の照会と「会計済み」（#542、docs/specs/billing-link-m3.md 14.4〜14.6）。別の医療機関の受付・照会は、存在しない ID と同じ 404。
+// 分離そのものは BillingLink/Issue542AuthorizationAndLogTests.cs の AC1_another_clinics_encounter_and_inquiry_are_404_and_nothing_is_written_or_sent と
+// AC1_another_clinics_result_never_appears_in_this_clinics_view が実際に要求を送って確かめる。
+
+internal sealed class InquireSettlementCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/settlement-inquiries";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/settlement-inquiries", new { patientId = b.ResourceIds["patient"] }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/settlement-inquiries", new { patientId = Guid.NewGuid() }, ct);
+}
+
+internal sealed class ConfirmSettlementCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/settlement-confirmations";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/settlement-confirmations", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/settlement-confirmations", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new { patientId = patient, inquiryId = Guid.NewGuid(), idempotencyKey = Guid.NewGuid() };
+}
+
+internal sealed class GetSettlementCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/settlement";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{b.ResourceIds["encounter"]}/settlement", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/settlement", ct);
+}

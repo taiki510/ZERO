@@ -101,7 +101,7 @@ export type ReceiptVisitRow = {
 
 export type ReceiptVisitList = { readonly date: string; readonly items: readonly ReceiptVisitRow[] }
 
-const statuses: readonly EncounterStatus[] = ['accepted', 'in_examination', 'examination_finished', 'awaiting_billing', 'cancelled']
+const statuses: readonly EncounterStatus[] = ['accepted', 'in_examination', 'examination_finished', 'awaiting_billing', 'settled', 'cancelled']
 
 function zeroEncounter(value: unknown): ZeroEncounter {
   const r = rec(value)

@@ -30,17 +30,18 @@ export const statusLabels: Record<EncounterStatus, string> = {
   in_examination: '診察中',
   examination_finished: '診察終了',
   awaiting_billing: '会計待ち',
+  settled: '会計済み',
   cancelled: '取消',
 }
 
 export const visitKindLabels: Record<VisitKind, string> = { first: '初診', return: '再診' }
 
 /**
- * 待ち時間（14.3節）。取消と会計待ちの行は「―」（待っていない）。
+ * 待ち時間（14.3節）。取消・会計待ち・会計済みの行は「―」（待っていない）。
  * 受付時刻がサーバーの時刻より後（時計の誤差）は0分とする。
  */
 export function waitingText(row: Pick<EncounterRow, 'status' | 'acceptedAt'>, serverNow: string): string {
-  if (row.status === 'cancelled' || row.status === 'awaiting_billing') return '―'
+  if (row.status === 'cancelled' || row.status === 'awaiting_billing' || row.status === 'settled') return '―'
   const ms = new Date(serverNow).getTime() - new Date(row.acceptedAt).getTime()
   if (Number.isNaN(ms)) return '―'
   const minutes = Math.max(0, Math.floor(ms / 60000))
@@ -60,7 +61,10 @@ export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { re
   if (row.status === 'cancelled') return { text: '―', attention: false }
   const visit = visitBillingCell(row)
   const medical = medicalDataText(row.billing.medicalData)
-  return medical === null ? visit : { text: `${visit.text}／中途データ：${medical.text}`, attention: visit.attention || medical.attention }
+  const cell = medical === null ? visit : { text: `${visit.text}／中途データ：${medical.text}`, attention: visit.attention || medical.attention }
+  // 「会計確定済み」（REQ-502 の3）は、最新の会計の結果の照会が伝票を見つけたこと（billing-link-m3.md 14.2 の4・14.9）。
+  // 受理・警告つき受理・要対応の文字は消さずに後ろに足す（会計連携の軸の印で、受付の状態「会計済み」とは別の軸）。
+  return row.billing.settlement?.state === 'found' ? { text: `${cell.text}／会計確定済み`, attention: cell.attention } : cell
 }
 
 /**
@@ -210,10 +214,10 @@ export function attentionSummary(rows: readonly Pick<EncounterRow, 'status' | 'b
 
 /**
  * 画面R1 の［受付を取り消す］を押せるか（record-corrections.md 16.9 の表、6.6）。
- * 「診察終了」は記録がすべて取消されているときだけ押せる。「会計待ち」は押せない（BL-5 #431）。
+ * 「診察終了」は記録がすべて取消されているときだけ押せる。「会計待ち」は押せない（BL-5 #431）。「会計済み」も押せない（記録がある。#542）。
  */
 export function canCancelEncounter(row: Pick<EncounterRow, 'status' | 'recordsAllVoided'>): boolean {
-  if (row.status === 'cancelled' || row.status === 'awaiting_billing') return false
+  if (row.status === 'cancelled' || row.status === 'awaiting_billing' || row.status === 'settled') return false
   if (row.status === 'examination_finished') return row.recordsAllVoided
   return true
 }
@@ -221,6 +225,7 @@ export function canCancelEncounter(row: Pick<EncounterRow, 'status' | 'recordsAl
 /** 画面R1 の操作の帯に出す、［受付を取り消す］の近くの文（16.9 の表）。出す文がなければ null。 */
 export function cancelHint(row: Pick<EncounterRow, 'status' | 'recordsAllVoided'>): string | null {
   if (row.status === 'awaiting_billing') return '会計連携へ送った後のため、ここでは取り消せません（レセコンの側の受付の取消が要ります）'
+  if (row.status === 'settled') return '会計済みのため、ここでは取り消せません（レセコンの側で確かめてください）'
   if (row.status === 'examination_finished') {
     return row.recordsAllVoided
       ? 'この受付の医師の記録はすべて取消されています。処方が残っていなければ、来院していない患者の受付は取り消せます（記録の取消では処方は取消されません）'
