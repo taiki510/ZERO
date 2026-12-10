@@ -13,10 +13,12 @@ import {
   fetchMeasurementItems,
   fetchPreinterviews,
   measurementText,
+  measurementInputs,
   outOfRangeItems,
   recordPreinterview,
   unitLabels,
   type MeasurementItem,
+  type OutOfRangeAnswer,
   type PreinterviewRow,
 } from './preinterview'
 
@@ -81,8 +83,8 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
   const [measuredAt, setMeasuredAt] = useState(localNow)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ kind: 'error' | 'success' | 'warning'; text: string } | null>(null)
-  /** 範囲の外で確かめを求められた項目（422 の応答。どの入力についての答えかを値と一緒に持つ。lessons「画面」）。 */
-  const [outOfRange, setOutOfRange] = useState<{ itemId: string; value: string; rangeLow: string; rangeHigh: string }[]>([])
+  /** 範囲の外で確かめを求められた項目（422 の応答。どの入力についての答えかを、送った入力の文字と一緒に持つ。lessons「画面」）。 */
+  const [outOfRange, setOutOfRange] = useState<OutOfRangeAnswer[]>([])
   const requestId = useRef<string>(crypto.randomUUID())
 
   /** 読み直しの求め（記録した後に進める）。応答は、頼んだときの受付・患者の回にだけ当てる（live。lessons「画面」）。 */
@@ -116,7 +118,9 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
 
   const changeValue = (itemId: string, text: string) => {
     setValues((v) => ({ ...v, [itemId]: text }))
-    setOutOfRange((o) => o.filter((x) => x.itemId !== itemId)) // 入力が変わったら、その項目の答えは出さない
+    // 測定値が変わったら、前の 422 の答えはすべて出さない（確かめのボタンも消える）。改めて［予診を記録する］で送り、範囲の外の値をサーバーに示させる
+    // （#593 のコードのレビュー必須3。答えの残った項目があるままだと、示していない値まで「確かめた」で送りうる）。
+    setOutOfRange([])
     requestId.current = crypto.randomUUID()
   }
 
@@ -141,7 +145,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
         patientId,
         measuredAt: at.toISOString(),
         interview: interview.trim() === '' ? null : interview,
-        measurements: filled.map((i) => ({ itemId: i.itemId, unit: i.unit, value: Number((values[i.itemId] ?? '').trim()), confirmOutOfRange: confirm })),
+        measurements: measurementInputs(filled, values, confirm ? outOfRange : [], confirm),
       })
       if (r.ok) {
         setValues({})
@@ -155,7 +159,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
         return
       }
       if (r.problem.status === 422 && r.problem.type === 'out-of-range-unconfirmed') {
-        setOutOfRange(outOfRangeItems(r.problem.body))
+        setOutOfRange(outOfRangeItems(r.problem.body).map((o) => ({ ...o, input: (values[o.itemId] ?? '').trim() })))
         setMessage({ kind: 'warning', text: '入力の確かめ：範囲の外の値があります。値を確かめてから保存してください。' })
         return
       }

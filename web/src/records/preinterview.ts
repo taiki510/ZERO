@@ -200,6 +200,28 @@ export function outOfRangeItems(body: Record<string, unknown>): { itemId: string
   })
 }
 
+/** 422 で範囲の外と示された項目への答え。input は、そのとき送った入力の文字（今の入力と同じときだけ、確かめの印を付けてよい）。 */
+export type OutOfRangeAnswer = { readonly itemId: string; readonly value: string; readonly rangeLow: string; readonly rangeHigh: string; readonly input: string }
+
+/**
+ * 送る測定値を組み立てる（入力のある項目だけ。#593 のコードのレビュー必須3）。確かめの印（confirmOutOfRange）は、確かめて保存するとき（confirm）に、
+ * 直前の 422 で範囲の外と示され、今の入力がそのときと同じ項目にだけ付ける。ほかの項目は false で送り、新しく範囲の外になった値は改めて 422 で確かめを求めさせる
+ * （示していない値に「確かめた」の記録を残さない。REQ-106 の3(b)）。
+ */
+export function measurementInputs(
+  items: readonly Pick<MeasurementItem, 'itemId' | 'unit'>[],
+  values: Readonly<Record<string, string>>,
+  answers: readonly OutOfRangeAnswer[],
+  confirm: boolean,
+): MeasurementInput[] {
+  return items.flatMap((i) => {
+    const text = (values[i.itemId] ?? '').trim()
+    if (text === '') return []
+    const confirmed = confirm && answers.some((a) => a.itemId === i.itemId && a.input === text)
+    return [{ itemId: i.itemId, unit: i.unit, value: Number(text), confirmOutOfRange: confirmed }]
+  })
+}
+
 /** 測定値の表示（例：「血圧（上） 138 mmHg」）。比較の印・計算値を付けない。 */
 export function measurementText(m: Pick<Measurement, 'itemName' | 'value' | 'unit'>): string {
   return `${m.itemName} ${m.value} ${unitLabels[m.unit]}`
