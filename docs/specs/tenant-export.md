@@ -1572,11 +1572,11 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
    - (c10) 同じ鍵・同じ種類の開いた作業を2つにした → `value.duplicate`
    - (c11) 設定の変更の `value` を範囲の外の日数（366）にした → `care.setting_invalid`。`revision` を飛ばした → `care.setting_history_inconsistent`
    - (c12) 拾った理由の `asOfDate` を作った実行の日と違う日にした → `care.trigger_mismatch`
+   - (c13) 版8を名乗りながら `care/` のファイルを持つ → 知らない項目の種類
    - (c14) 誤記の印の `recordedAt` を、印を付けた試みの `recordedAt` より前にした → `care.time_out_of_order`
    - (c15) 作業の `createdByRunId` を、書き出しの中にない実行の ID にした → `reference.missing`
    - (c16) ある作業の拾った理由の `seq` を飛ばした（1・3）。別の作業の拾った理由を0行にした → どちらも `care.trigger_mismatch`
    - (c17) 設定の変更の `changedBy` を、`changedAt` の時点でそのキーの区分の設定を変えられる操作を持たない職員の利用者にした → `role.not_held_at_time`
-   - (c13) 版8を名乗りながら `care/` のファイルを持つ → 知らない項目の種類
 7. **分離**（8節の1〜4）：`Care_Export_ContainsNoRowOfOtherTenantAndImportDoesNotTouchOtherTenants`。医療機関 A と B に、同じ患者番号（同じ鍵）の登録と作業を作り、B だけの目印の文字列（架空）を引継ぎのメモ・連絡のメモ・閉じたメモに入れる。A の書き出しの生のバイト列に B の行の UUID と目印が出ないこと。C の入った DB に A を取り込み、C の `care` の全行が変わらず、C の職員で `GET /api/care/tasks` に A の作業が出ないこと。
 8. **乱数の列**（7.3節の2つ目）：`Care_RoundTrip_RandomOperationOrderNeverBindsATaskToAnotherPatientOrTenant`。A と B の職員の継続管理の操作（登録、抽出、割当、引継ぎ、連絡、誤記の印、閉じる、取り消す、登録を終える、設定の変更）を、種を固定した `System.Random` で並べ、A を書き出して取り込み、2・3・7 が成り立つこと。種と操作の列（種類と順番だけ）を失敗の文に出す。数本。
 9. **古い版**：`Care_Import_OlderFormatIsReadWithoutCareAndSaysSo`。前の版の書き出しが取り込め、出力に `care.not_in_export` が出ること。
