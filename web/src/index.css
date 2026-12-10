@@ -627,6 +627,12 @@ fieldset.form-row > legend.label {
   outline-offset: 2px;
 }
 
+/* 会計の結果の伝票（billing-link-m3.md 14.9）。金額の列は右に揃え、桁の幅をそろえる（UI-8-5）。 */
+.settlement-invoices .number-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 予約一覧の「要対応」「要確認」の行（appointments.md 13.3）。文字に加えて注意の枠を状態の列に付け、行の左端にも印の線を引く（赤は使わない。UI-8-4）。 */
 .attention-row > td:first-child {
   border-left: 4px solid #1a1a1a;

@@ -153,6 +153,7 @@ internal sealed class SubmissionLedger(
         var automationSettings = await settings.ReadAutomationAsync(cancellationToken);
         var busy = (await automation.BusyOfEncountersAsync(ids, cancellationToken)).ToDictionary(b => (b.Encounter, b.Kind));
         var jobs = (await automation.JobsOfEncountersAsync(ids, cancellationToken)).ToDictionary(j => j.Encounter);
+        var settlementsOf = await LatestSettlementsAsync(ids, cancellationToken);
         var dbNow = states[0].DbNow;
         BillingAutomaticResend? ResendOf(EncounterId encounter, string kind) =>
             busy.TryGetValue((encounter, kind), out var b) ? AutomaticResendOf(b, automationSettings, dbNow) : null;
@@ -170,8 +171,30 @@ internal sealed class SubmissionLedger(
                 .WithAutomaticSend(jobs.TryGetValue(s.Encounter, out var job) ? AutomaticSendOf(job) : null)
                 .WithChangedAfterSubmission(ledger.ChangedAfterSubmission(status, records[s.Encounter], prescriptions[s.Encounter], diseaseVersions.GetValueOrDefault(s.Encounter)))
                 .WithReceiptVisitCancellation(ledger.ReceiptVisitCancellationNotice(status))
-                .WithVisitCancellation(ledger.CancellationStatus);
+                .WithVisitCancellation(ledger.CancellationStatus)
+                .WithSettlement(settlementsOf.GetValueOrDefault(s.Encounter));
         });
+    }
+
+    /// <summary>
+    /// 受付ごとの最新の会計の結果の照会（billing-link-m3.md 14.9。seq が最大の行）。状態と照会日時だけを読み、金額・伝票番号は読まない（受付一覧に出さない）。
+    /// 「会計確定済み」（REQ-502 の3）は、この状態が found であることで、状態として持たない（14.2 の4）。
+    /// </summary>
+    private async Task<IReadOnlyDictionary<EncounterId, BillingSettlementSummary>> LatestSettlementsAsync(IReadOnlyCollection<EncounterId> ids, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            SELECT DISTINCT ON (encounter_id) encounter_id, outcome, inquired_at FROM billing_link.settlement_inquiry
+            WHERE tenant_id = @t AND encounter_id = ANY(@ids) ORDER BY encounter_id, seq DESC
+            """, ct);
+        command.Parameters.AddWithValue("ids", ids.Select(i => i.Value).ToArray());
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var result = new Dictionary<EncounterId, BillingSettlementSummary>();
+        while (await reader.ReadAsync(ct))
+        {
+            result[EncounterId.From(reader.GetGuid(0))] = new BillingSettlementSummary(reader.GetString(1), reader.GetFieldValue<DateTimeOffset>(2));
+        }
+
+        return result;
     }
 
     /// <summary>
