@@ -93,14 +93,13 @@ internal static class DatabasePrivilegeManifest
         ["records.record_voiding"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.record_draft_discard"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #531（docs/specs/preinterview.md 5.1節、ADR-0043）。予診の4つの表は追記だけ（SELECT・INSERT）。測定の項目は UPDATE まで（名前・範囲・順・有効）、
-        // 項目の変更の履歴は追記だけ。DELETE はどの表にも与えない。設計メモは予診の4表を確定版・保存期間あり、履歴を監査ログの性格にするが、
-        // 性格の正本 DatabasePrivilegeRules は関門のファイルで開発担当が変えられないため、ここでは性格を付けずに権限だけを載せる（PR に申し送り。関門の変更と同時に性格を足す）。
+        // 項目の変更の履歴は追記だけ。DELETE はどの表にも与えない。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["records.measurement_item"] = new(["SELECT", "INSERT", "UPDATE"]),
-        ["records.measurement_item_change"] = new(["SELECT", "INSERT"]),
-        ["records.preinterview"] = new(["SELECT", "INSERT"]),
-        ["records.preinterview_version"] = new(["SELECT", "INSERT"]),
-        ["records.preinterview_measurement"] = new(["SELECT", "INSERT"]),
-        ["records.preinterview_voiding"] = new(["SELECT", "INSERT"]),
+        ["records.measurement_item_change"] = new(["SELECT", "INSERT"], [Finalized]),
+        ["records.preinterview"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["records.preinterview_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["records.preinterview_measurement"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["records.preinterview_voiding"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #421（docs/specs/prescriptions.md 5.1節、ADR-0036）。マスタは SELECT だけ（読み込みは所有者の接続。版の行は所有者も書き換えられない）。
         // 処方・中身・行・時点ごとの量・確定した版は追記だけ（SELECT・INSERT。確定した処方を書き換え・削除させない。REQ-404 の2）。下書きは UPDATE まで（DELETE は与えない）。
         // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
