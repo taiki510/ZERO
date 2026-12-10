@@ -219,6 +219,12 @@ public sealed partial class AuditAction
     public static readonly AuditAction TenantImport = Define("tenant_import", ChainKind.Audit);
     public static readonly AuditAction ImportedAdminReissued = Define("imported_admin.reissued", ChainKind.Audit);
 
+    /// <summary>
+    /// FHIR / JP Core の書き出し（#307、docs/specs/fhir-interchange.md 6節の5。運用者の手順 --export-fhir。操作した者は system）。対象は書き出しID。
+    /// 符号は医療機関の書き出しと同じ形（点を含まない、運用者の手順そのものを表す語）。
+    /// </summary>
+    public static readonly AuditAction FhirExport = Define("fhir_export", ChainKind.Audit);
+
     // ---- アプリの背後の定期処理（操作した者は system。audit の連鎖） ----
     /// <summary>ログインの接続元の記録の古い行の片付け（#188、docs/specs/login-source-cleanup.md 5.2節）。対象は access.login_source_cleanup の行。</summary>
     public static readonly AuditAction LoginSourcesCleaned = Define("login_sources.cleaned", ChainKind.Audit);
@@ -301,6 +307,9 @@ public sealed class AuditTargetType
 
     /// <summary>医療機関単位の書き出し（目録の exportId。#274）。</summary>
     public static readonly AuditTargetType TenantExport = new("tenant_export");
+
+    /// <summary>FHIR / JP Core の書き出し（summary.json の書き出しID。#307、fhir-interchange.md 6節）。</summary>
+    public static readonly AuditTargetType FhirExport = new("fhir_export");
 
     /// <summary>受付（reception.encounter の行。#244）。</summary>
     public static readonly AuditTargetType Encounter = new("encounter");

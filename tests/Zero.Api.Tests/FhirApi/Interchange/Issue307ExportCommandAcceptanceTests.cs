@@ -22,12 +22,11 @@ namespace Zero.Api.Tests.FhirApi.Interchange;
 /// 標準エラー（Console.Error）は、ほかの試験と共有の出力なので、この試験の値に固有の印（架空の氏名の断片）が現れないことだけを見る。
 /// </summary>
 [Trait("Issue", "307")]
-[Trait("Status", "Pending")]
 public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTestBase
 {
     private const string OtherTenantMarker = "架空第二院の患者XQ5";
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_isolation_T_X1_export_contains_only_the_tenants_patients()
     {
@@ -64,7 +63,7 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
         Assert.Equal(2, Directory.EnumerateFiles(Path.Combine(folder, "definitions")).Count());
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_isolation_T_X1_folder_and_files_are_owner_only()
     {
@@ -81,7 +80,7 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_failure_T_X1_non_empty_destination_fails_and_writes_nothing()
     {
@@ -95,7 +94,7 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
         Assert.Equal(0, await CountExportAuditAsync(a.S.Tenant.Id));
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_failure_T_X1_unknown_tenant_code_fails_without_reading()
     {
@@ -106,7 +105,7 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
         Assert.Empty(Directory.EnumerateFileSystemEntries(parent));
     }
 
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_audit_T_X1_one_fhir_export_audit_row_is_recorded_as_system()
     {
@@ -124,7 +123,7 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
     /// セキュリティレビューの推奨 R1）。summary.json の項目名は設計メモが決めていないので（推測 C1）、文字列の値として現れることを見る。
     /// 2回書き出すと、書き出しID は別の値で、それぞれのフォルダに自分の ID だけが現れる。
     /// </summary>
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_audit_T_X1_audit_target_id_is_the_export_id_written_in_summary_json()
     {
@@ -161,7 +160,7 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
     }
 
     /// <summary>監査に残せないと、書き出し先も一時フォルダも残らない（記録のない持ち出しを作らない。6節の5、10節）。</summary>
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_failure_T_X1_when_audit_cannot_be_written_no_folder_remains()
     {
@@ -179,7 +178,7 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
     }
 
     /// <summary>往復変換の読みの口に、別の医療機関の患者IDを直接渡しても読めない（行単位のセキュリティが口ごとに効く。4.4・10節）。</summary>
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_isolation_T_X1_read_ports_return_nothing_for_another_tenants_patient()
     {
@@ -216,7 +215,7 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
     /// 最後の ID の後は空、別の医療機関の患者は入らない。after を「以上」で比べる・最後のページが limit ちょうどで打ち切る・別の列で比べる、の誤りを落とす。
     /// 運用者の手順（--export-fhir）のページの大きさは設計メモにないので、手順のループの境目は、患者の数をページの大きさより多くしないと通らない（PR 本文の申し送り）。
     /// </summary>
-    [Theory(Skip = Issue307Pending.SecondPullRequest)]
+    [Theory]
     [Trait("Req", "T-X1")]
     [InlineData(1)]
     [InlineData(2)]
@@ -264,7 +263,7 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
     /// 往復変換の読みの口を、医療機関を設定しないで呼ぶと、何も返さないか失敗する（全医療機関を読まない）。この口は権限を確かめないので、
     /// 医療機関が決まっていないときの扱いを口ごとに固定する（セキュリティレビューの推奨 R2）。どちらで止まるかは設計メモにないので、両方を受ける。
     /// </summary>
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_isolation_T_X1_read_ports_without_tenant_context_return_nothing_or_fail()
     {
@@ -342,11 +341,10 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
 public sealed class Issue307ConsoleCapture;
 
 [Trait("Issue", "307")]
-[Trait("Status", "Pending")]
 [Collection(nameof(Issue307ConsoleCapture))]
 public sealed class Issue307ExportConsoleAcceptanceTests : Issue307InterchangeTestBase
 {
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_privacy_T_X1_standard_output_and_error_do_not_contain_patient_values()
     {
@@ -375,7 +373,7 @@ public sealed class Issue307ExportConsoleAcceptanceTests : Issue307InterchangeTe
     }
 
     /// <summary>読み直しをわざと失敗させても（値の型の検査の例外を含む）、問題の一覧・標準出力・標準エラーに架空の氏名・住所が現れない（8節の例外の扱い）。</summary>
-    [Fact(Skip = Issue307Pending.SecondPullRequest)]
+    [Fact]
     [Trait("Req", "T-X1")]
     public async Task AC_privacy_T_X1_reader_failures_do_not_leak_values_to_problems_or_console()
     {

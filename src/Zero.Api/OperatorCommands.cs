@@ -14,6 +14,8 @@ namespace Zero.Api;
 /// パスワードは標準入力から1行で読む。起動の引数・環境変数では受け取らない。docs/specs/authentication.md 7.6節）</item>
 /// <item><c>--export-tenant &lt;医療機関コード&gt; &lt;書き出し先のフォルダ&gt;</c>・<c>--import-tenant &lt;書き出したフォルダ&gt;</c>・
 /// <c>--activate-tenant &lt;医療機関コード&gt;</c>：医療機関単位の書き出しと、空のDBへの取り込み（docs/specs/tenant-export.md 3.1節、<see cref="TenantPortabilityCommands"/>）</item>
+/// <item><c>--export-fhir &lt;医療機関コード&gt; &lt;書き出し先のフォルダ&gt;</c>：医療機関の全患者を、患者ごとの FHIR / JP Core の Bundle に書き出す
+/// （docs/specs/fhir-interchange.md 6節、<see cref="Zero.Modules.FhirApi.Interchange.FhirExport"/>。HTTP の口からは起動しない。ADR-0033・ADR-0040）</item>
 /// <item><c>--reissue-imported-admin &lt;医療機関コード&gt; &lt;利用者ID&gt;</c>：取り込んだ管理者を1人ずつ、本人と一緒に戻す（同 6.3.2節。
 /// パスワードは標準入力から1行で読む）</item>
 /// <item><c>--seed-dev-data</c>：架空の医療機関と利用者を入れる（開発・試験の構成で、開発用DBにだけ。<see cref="DevelopmentSeed"/>、#164）</item>
@@ -76,6 +78,11 @@ internal static class OperatorCommands
             if (ValuesAfter(args, "--export-tenant", 2) is { } export)
             {
                 return await TenantPortabilityCommands.ExportAsync(configuration, export[0], export[1], output, cancellationToken);
+            }
+
+            if (ValuesAfter(args, "--export-fhir", 2) is { } exportFhir)
+            {
+                return await Zero.Modules.FhirApi.Interchange.FhirExport.RunAsync(configuration, exportFhir[0], exportFhir[1], output, cancellationToken);
             }
 
             if (ValuesAfter(args, "--import-tenant", 1) is { } import)
@@ -171,7 +178,7 @@ internal static class OperatorCommands
 
     private static bool IsOperatorCommand(string[] args) =>
         args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command
-            or "--export-tenant" or "--import-tenant" or "--activate-tenant" or "--reissue-imported-admin");
+            or "--export-tenant" or "--import-tenant" or "--activate-tenant" or "--reissue-imported-admin" or "--export-fhir");
 
     private static string[]? ValuesAfter(string[] args, string name, int count)
     {

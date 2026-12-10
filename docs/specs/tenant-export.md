@@ -241,7 +241,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `records.record_version` | 書き出す | |
 | `audit.audit_entry`、`audit.chain_checkpoint` | 書き出す（記録庫） | `audit.audit_entry`・`audit.chain_checkpoint`。取り込み先の表には入れない（4.1節） |
 | `patients.background_entry`、`patients.allergy_entry_version`、`patients.medical_history_entry_version`、`patients.outside_medication_entry_version`、`patients.background_section_event` | v1 の範囲外 | アレルギー・既往歴・他院の処方薬の件・版・区分の台帳（#89、`docs/specs/patient-background.md` 4節）。M2 の区切りで範囲に足す（9節） |
-| `orders.*` | v1 の範囲外 → #447 で処方を範囲に足す | 処方の6つの表は書き出す。マスタの行は書き出さず、版の参照だけを書く。病名は範囲の外のまま。表ごとの割り当てと項目の種類は 15.4 |
+| `orders.*` | v1 の範囲外 → #447 で処方、#554 で病名を範囲に足す | 処方の6つの表は書き出す。マスタの行は書き出さず、版の参照だけを書く。表ごとの割り当てと項目の種類は 15.4。病名の4つの表は #554 で範囲に足す（16.4） |
 | `billing_link.*` | v1 の範囲外 → BL-7 で範囲に足す | 会計連携の台帳。#274 の範囲（患者・受付・記録）の外。M3 の区切りで最初に足す（9節）。表ごとの割り当てと項目の種類は 14.4（#433） |
 | `care.*` | v1 の範囲外 | 診療支援層の継続管理（#273、`docs/specs/care-followup.md`）の台帳・作業・拾った理由・割当と引継ぎ・連絡の記録・抽出の実行・設定。書き出すか、診療支援層が自分で書き出すかを M5 の区切りで決める（11節）。目録の `excluded` に `care` として載せ、移った先で継続管理の記録が欠けることを利用者と運用者が分かるようにする |
 | `platform.instance` | 書き出さない | システム全体の情報で、医療機関のデータではない |
@@ -368,6 +368,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版4（#433、BL-7）：会計連携の台帳（`billing_link/*.ndjson`。15の項目の種類）を足した。読める版は `[1, 2, 3, 4]`。版1〜3の書き出しには会計連携のファイルがないので、取り込みでは0件として読み、遷移 `billing_submitted` のある受付を知らせ `billing_link.submitted_without_ledger` で出す。中身と古い版の読み方は 14.6。
 - 版6（#467、BL-4b）：会計連携の送った病名の明細の項目の種類 `billing_link.submission_disease_item`（`billing_link/submission_disease_item.ndjson`。項目は表の列と同じ。`billing-medical-data.md` 4.3）を足す。版1〜5の書き出しにはこのファイルがなく、0件として読む（版5までの中途データの送信は病名の件数がいつも0）。病名の ID・版の ID は Orders を指すので、Orders が範囲の外の間は目録の `externalReferences` に挙げる（14.6）。
 - 版7（#447）：処方の項目の種類（`orders/*.ndjson`。マスタの版の参照 `orders.master_reference` と処方の6つ）を足した。マスタの行は書き出さない。読める版は `[1, …, 7]`。版1〜6の書き出しには Orders のファイルがなく、0件として読み、知らせ `orders.not_in_export`（明細が処方を指せば `billing_link.prescription_not_in_export` と件数も）を出す。版1〜6を名乗りながら `orders/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 15節。
+- 版8（#554）：病名の4つの項目の種類（`orders/disease.ndjson`・`disease_content.ndjson`・`disease_content_modifier.ndjson`・`disease_version.ndjson`）を足し、会計連携の病名の参照を範囲の中の参照にした。読める版は `[1, …, 8]`。版7以下の書き出しには病名のファイルがなく、0件として読み、版7では知らせ `orders.disease_not_in_export` を出す（明細・「直した」の記録が病名を指せば `billing_link.disease_not_in_export` と件数も）。版7以下を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 16節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -906,7 +907,7 @@ DB の制約（同じモジュールの中の複合の外部キー、一意の�
 | `orders.prescription_line_timing_dose` | 書き出す。`line_dose_mode`・`unit_decimals` は書かない | どちらも行の `dose_mode`・`dose_unit_decimals` を写した列で、取り込みで行から入れる（複合の外部キーで一致を DB が確かめる） |
 | `orders.prescription_draft` | 書き出す | 確定した後・破棄した後の下書きの行も書き出す |
 | `orders.prescription_version` | 書き出す。`content_complete` は書かない | CHECK で常に true |
-| `orders.disease`・`disease_content`・`disease_content_modifier`・`disease_version` | 範囲の外（15.10 の1） | 目録の `excluded` に挙げる |
+| `orders.disease`・`disease_content`・`disease_content_modifier`・`disease_version` | 範囲の外（15.10 の1）→ #554 で書き出す（16.4） | 版7では目録の `excluded` に挙げる |
 | `orders.__ef_migrations_history` | 書き出さない | 目録の `producer.migrations` に名前だけ書く |
 
 項目の種類（5.3節の表に足す。ファイルは `orders/<名前>.ndjson`）：
@@ -988,7 +989,7 @@ DB の制約が確かめることは DB に任せる（中身・下書き・版�
 | --- | --- | --- | --- |
 | `billing_link.submission_drug_item` | `prescriptionId`・`prescriptionVersionId`・`lineNo`・`drugCode` | 版が実在し、版の処方が `prescriptionId`。**処方の患者・受付が、送信の `patientId`・`encounterId` と同じ**。版の中身に `lineNo` の行があり、その薬のコードが `drugCode` と同じ | Orders（`IPortablePrescriptionCheck`）。規則の符号は、版が取り込む医療機関の中に見えない（書き出しにない版、別の医療機関の版）なら `reference.missing`、見えるが処方・患者・受付・行・薬のコードのどれかが違えば `billing_link.drug_item_prescription_mismatch` |
 | `billing_link.manual_resolution` | `prescriptionVersions` | 各版が実在し、版の処方の患者・受付が、行の `patientId`・`encounterId` と同じ | 同上（見えない版は `reference.missing`、見えるが患者・受付が違えば `billing_link.drug_item_prescription_mismatch`） |
-| `billing_link.submission_disease_item`、`manual_resolution.diseaseVersions` | 病名 | 病名が範囲の外の間は確かめない（範囲の外の参照のまま。15.6） | — |
+| `billing_link.submission_disease_item`、`manual_resolution.diseaseVersions` | 病名 | 病名が範囲の外の間は確かめない（範囲の外の参照のまま。15.6）。#554（版8）で確かめる形に変える（16.5 の (C)。`IPortableDiseaseCheck`） | — |
 
 「見えない」と「見えるが違う」で符号を分けるのは、口が医療機関の分離を守っていることを、細工の試験の符号で確かめるため。符号が1つだと、口が別の医療機関の版を返してしまっても、患者・受付の照合で同じ符号になって拒まれ、分離が破れたことに試験が気づかない（15.9 の4(p3) と「壊して確かめる」）。`IPortablePrescriptionCheck` は、見えない版について何も返さない（「見えない」と「実在しない」を区別しない。別の医療機関の版があることを漏らさない）。BillingLink は、返らなかった版を `reference.missing` にする。
 
@@ -1115,10 +1116,261 @@ DB の制約が確かめることは DB に任せる（中身・下書き・版�
 
 ### 15.10 未決事項
 
-1. **病名を範囲に足す**：#466 の病名（`orders.disease` など）は、この節と同じ形（マスタは `orders.master_reference` の `kind = 'disease'` で参照し、病名の版の患者・受付を確かめる）で、別のチケットで足す（形の版をもう1つ上げる）。`diseases.md` の書き出しの行（「処方メモ 12節の P-5 と同じ形」）に沿う。足したら、15.6 の `excluded` の `orders_disease` と、病名の `externalReferences` を外す。
+1. **病名を範囲に足す**：#466 の病名（`orders.disease` など）は、この節と同じ形（マスタは `orders.master_reference` の `kind = 'disease'` で参照し、病名の版の患者・受付を確かめる）で、別のチケットで足す（形の版をもう1つ上げる）。`diseases.md` の書き出しの行（「処方メモ 12節の P-5 と同じ形」）に沿う。足したら、15.6 の `excluded` の `orders_disease` と、病名の `externalReferences` を外す。→ #554 で決めた（16節）。
 2. **写した時点の今の確定版の確かめ**：REQ-405（訂正・取消）を作るチケットで、15.5 の (B) の「確かめない」の行を見直す。
 3. **マスタの目録を外から足す**：本物のマスタの読み込みのコマンド（OQ-09、M4 の前）を作るとき、取り込みのマスタの目録に、運用者が渡すマスタのファイルの置き場所（例：`--import-tenant <フォルダ> --masters <フォルダ>`）を足すかを、そのチケットで決める。そのときも、要約値の確かめ（15.5 の (M)）と、外から来るファイルの検証（`prescriptions.md` 13節の24）を通す。
 4. **要約値の計算の決まりと、ファイルから行への写し方**：要約値は `LoadMasterAsync` の正規化（JSON の直列化）で、マスタの**ファイル**から計算する。要約値が結び付けるのはファイルで、読み込んだ DB の行ではない。
    - 正規化を変えると、同じファイルの要約値が変わり、古い書き出しの取り込みが `orders.master_content_mismatch` で止まる（止める側に倒れる）。
    - ファイルから行への写し方を変えると（たとえば `claimCode` のように、読み込みのコードが新しい項目を読むようになる）、同じファイル（同じ要約値）からでも、元の DB と取り込み先で行の中身が違いうる。取り込みは要約値だけを照らすので、これは止まらない（HZ-309）。今の架空のマスタでは起きていない（`2026.12.1` には `claimCode` がなく、読み込みのコードもその後に変わっていない）。15.9 の1 の往復の試験は、同じコードの版の中でしか比べないので、これを見つけない。
    - どちらかを変えるときは、その変更のチケットで、古い正規化・写し方も残すか、要約値に写し方の版を含めるか、形の版を上げるかを決める。
+
+## 16. 病名を範囲に足す（#554。M3-24、15.10 の1）
+
+#554 の設計（受入試験 PR #571 が見つけた抜けを埋める）。土台は ADR-0028（形と範囲）、ADR-0039（マスタを書き出さず、出典と版で参照する。決定に病名のマスタを含む）、`docs/specs/diseases.md`（4.3 の公開の読み、5節のデータモデル、6節の手順）、`docs/specs/billing-medical-data.md`（`submission_disease_item`）。危険事象は HZ-308〜310（病名にも当てる。この節で病名の行を足した）、HZ-306（会計連携の台帳と送った病名の食い違い）。この節は 15節の決まり（マスタの目録と参照、4b の読み込み、拒む理由の出し方、確かめを行単位のセキュリティの内側で引く）をそのまま当て、病名に固有のことだけを書く。
+
+範囲は病名の4つの表（`orders.disease`・`disease_content`・`disease_content_modifier`・`disease_version`）。病名のマスタの版は、版7から `orders.master_reference`（`kind = 'disease'`）に書いてあり、取り込みの 4b で読み込んでいる（15.4）。この節で足すのは病名のデータと、その確かめと、会計連携の病名の参照の確かめ。
+
+### 16.1 目的と利用場面
+
+| 場面 | 守ること |
+| --- | --- |
+| 引っ越し・復元の演習で、病名を付けていた医療機関を取り込む | 病名・中身・修飾語・版の連なり（付けた・転帰・変えた・直した）が欠けずに移り、取り込み先の一覧（今の版・転帰済み・訂正の履歴）が元と同じに見える。確定した版の傷病名コード・修飾語コードの読み方が変わらない（HZ-309） |
+| 取り込み先で、取り込んだ病名を続けて変える | 今の版を指して新しい版を足せる。古い版を指す変更は 409（版の連なりが枝分かれしない） |
+| 細工・不具合で、病名や版が別の患者・別の受付・別の職員・別の医療機関を指す書き出し | 何も書かずに止め、ファイル・行の番号・項目・規則の符号を出す（HZ-308） |
+| 会計連携の送った病名の明細・「直した」の記録が、病名の版を指している | 指す版が取り込む医療機関の中にあり、送信・記録の患者・受付と同じで、送った値が版の値の写しであることを確かめる。範囲の外の参照（`externalReferences`）から外す |
+| 病名が範囲の外だった書き出し（形の版7以下） | 拒まずに病名0件で入れ、「病名は書き出しにない」を知らせる |
+
+### 16.2 比べた案と選んだもの
+
+**会計連携の病名の参照を確かめる口**
+
+| 案 | 内容 | 評価 |
+| --- | --- | --- |
+| A（採用） | Orders に、版の ID の集まりから版の事実（病名・患者・確定した受付・送る値）を返す口 `IPortableDiseaseCheck` を足す（処方の `IPortablePrescriptionCheck` と同じ形） | 明細・「直した」の記録が指すのは「その版」なので、版の ID で引くのが素直。見えない版は返さない（別の医療機関の版があることを漏らさない）。処方と同じ形なので、BillingLink の確かめ・試験・「壊して確かめる」を同じ形で書ける |
+| B | 今の公開の読み `IEncounterDiseasesForBilling.ListAsync(受付)` を、送信の受付ごとに呼んで照らす | この口が返すのは「その受付で確定した版のうち病名ごとに番号のいちばん大きい版」（diseases.md 4.3 の2）で、「その版」を引く口ではない。送った後に同じ受付で病名を直した場合（送信の明細は古い版を指す）や、「直した」の記録の版を、正しい台帳でも見つけられず誤って拒む。送信のために作った口を取り込みの確かめに流用すると、送信の都合で口を変えたときに取り込みの確かめが黙って変わる |
+| C | 病名の参照を範囲の外の参照（`externalReferences`）に残し、確かめない | 受入条件（HZ-308 の病名版）に反する。病名が書き出しに入るのに確かめないと、別の患者・別の医療機関の版を指す明細が入り、取り込み先の「送った後に変わった」（BL-5）の判断を誤らせる（HZ-306） |
+
+`ListAsync` は取り込みの確かめに使わない。取り込み先でこの口が元と同じ版を返すこと（送信の続きが元と同じに動くこと）は、16.9 の6の分離の試験で確かめる。
+
+**版の連なりの拒み方**：処方の写した元（15.2）と同じく、アプリの確かめ（`orders.disease_chain_broken`。どのファイルの何行目かを出せる）と DB の複合の外部キー `fk_disease_version_supersedes`・一意 `ak_disease_version_supersedes`（同じ病名の1つ前の番号の版だけを指し、枝分かれしない）の二重にする。受入条件が名指しする「病名の版が別の患者に結び付く」の経路なので、規則の符号で照らせるようにする。
+
+**置き場所**：病名は Orders の書き出し・取り込みの部分（`OrdersPortableSection`）に項目の種類を足す（別の部分にしない）。マスタの参照の確かめ（15.5 の (M)）を処方と病名で1か所にでき、部分の呼ぶ順（access → patients → reception → records → orders → billing_link → audit）も変えずに済む。
+
+### 16.3 モジュールと責任
+
+| 部品 | 受け持つこと |
+| --- | --- |
+| `Zero.Modules.Orders` | 病名の4つの項目の種類（16.4）の書き出しと取り込み。16.5 の (M)(A)(V)(B) の確かめ。BillingLink の取り込みが使う公開の口 `IPortableDiseaseCheck`（下） |
+| `Zero.Modules.BillingLink` | 16.5 の (C)：送った病名の明細と「直した」の記録の `diseaseVersions` を、`IPortableDiseaseCheck` で確かめる。古い版の知らせ（16.6） |
+| `Zero.Modules.Reception`・`Patients`・`Access` | 今の口（`IPortableEncounterCheck`、`IPortablePatientCheck`、`IPortableStaffCheck`）をそのまま使う。変えない |
+| `Zero.Kernel`（`PortableFiles`） | 今の形の版と読める版の一覧に版8を足す |
+| `Zero.Api`（運用者の手順） | 目録の `scope.excluded`・`externalReferences` を直す（16.6） |
+
+公開の口（Orders。ほかの型は `internal`）：
+
+```
+public sealed record PortableDiseaseVersionFacts(
+    DiseaseVersionId Version,
+    DiseaseId Disease,
+    PatientId Patient,
+    EncounterId Encounter,                                  // その版を確定した受付（disease_version.encounter_id）
+    DiseaseClaimCode ClaimCode,                             // 版の中身が指すマスタの行の傷病名コード。未コード化は DiseaseClaimCode.Uncoded
+    string? UncodedName,                                    // 未コード化のときだけ。コード化は null
+    IReadOnlyList<DiseaseModifierClaimCode> ModifierClaimCodes,  // 並びの番号の順
+    DateOnly StartedOn, bool Suspected, bool Primary, DiseaseOutcomeOn Outcome);
+    // ToString は版の ID だけを出す（病名はログに出さない。diseases.md 8節）
+
+public interface IPortableDiseaseCheck
+{
+    // いまの医療機関の病名の版の事実。見えない版（存在しない・別の医療機関の版）は結果に含めない
+    Task<IReadOnlyDictionary<DiseaseVersionId, PortableDiseaseVersionFacts>> GetVersionsAsync(
+        IReadOnlyCollection<DiseaseVersionId> versions, CancellationToken cancellationToken);
+}
+```
+
+- 作業の単位のトランザクションの中で、アプリの接続（行単位のセキュリティの内側）で、取り込む医療機関の中だけを引く（版の ID だけで引かない。`IPortablePrescriptionCheck` と同じ二重の守り）。Orders の取り込みの後に呼ぶ。
+- 値は送る明細を作る道（`MedicalDataOperations` が `IEncounterDiseasesForBilling` の結果から `MedicalDataDiseaseItem` を作る道）と同じ決め方にする：傷病名コード・修飾語コードは版の中身が指すマスタの行の値（今の版で引き直さない）、未コード化の名前は中身の `disease_name`。実装では、決め方を Orders の中の1か所（`ListAsync` と共用の読み）に置き、2つの道で決め方がずれないようにする。
+
+### 16.4 表ごとの割り当てと項目の種類
+
+4.2節・15.4 の表の病名の行を、次のとおりにする。
+
+| スキーマ.表 | 扱い | 理由・作り直しの規則 |
+| --- | --- | --- |
+| `orders.disease` | 書き出す | |
+| `orders.disease_content` | 書き出す。`disease_release_kind` は書かない。版の ID（`disease_release_id`）は出典と版の文字で書く | `disease_release_kind` は CHECK で常に `disease`。取り込みで `disease` を入れる。版の ID は取り込み先で (種類 `disease`, 出典, 版) から引く（15.2）。未コード化の中身は出典・版・符号の3つとも null |
+| `orders.disease_content_modifier` | 書き出す。`modifier_release_kind` は書かない。版の ID は出典と版の文字で書く | 同上 |
+| `orders.disease_version` | 書き出す。`supersedes_version_number` は書かない | 置き換える版の番号の写し。取り込みで、置き換える版の行の `versionNumber` から入れる（複合の外部キー `fk_disease_version_supersedes` で一致を DB が確かめる）。書くと、同じ事実が2か所に書かれ、食い違いの扱いが要るだけになる |
+| `orders.disease_master`・`orders.disease_modifier_master` | 書き出さない（15.4 のまま） | マスタの行。版は `orders.master_reference` の `kind = 'disease'` の行 |
+
+項目の種類（5.3節の表に足す。ファイルは `orders/<名前>.ndjson`）：
+
+| 項目の種類 | 項目（JSON の名前） | 並べ方 |
+| --- | --- | --- |
+| `orders.disease` | `id`, `patientId`, `createdEncounterId`, `createdBy`, `createdAt`, `createRequestId` | `id` |
+| `orders.disease_content` | `id`, `diseaseId`, `patientId`, `diseaseMasterSource`, `diseaseMasterVersion`, `diseaseCode`, `diseaseName`, `startedOn`, `suspected`, `isPrimary`, `outcome`, `outcomeOn`, `modifierCount`, `createdAt`, `createdBy` | `id` |
+| `orders.disease_content_modifier` | `contentId`, `seq`, `modifierMasterSource`, `modifierMasterVersion`, `modifierCode` | `contentId`, `seq` |
+| `orders.disease_version` | `id`, `diseaseId`, `patientId`, `versionNumber`, `supersedesVersionId`, `changeKind`, `correctionReason`, `contentId`, `encounterId`, `finalizedBy`, `finalizedAt`, `finalizeRequestId`, `patientDemographicsVersion` | `diseaseId`, `versionNumber` |
+
+書き方（3.2節・15.4 に足す）：
+
+- 項目名は列名の lowerCamelCase（`is_primary` は `isPrimary`。会計連携の `submission_disease_item` と同じ）。
+- 中身の病名の版：`diseaseMasterSource`・`diseaseMasterVersion`・`diseaseCode` は「全部 null（未コード化）か全部ある（コード化）」。片方だけの null は `value.invalid`（DB の `ck_disease_content_coded` と同じ）。修飾語の3つは非 null。
+- 日付（`startedOn`・`outcomeOn`）は `YYYY-MM-DD`。符号（`outcome`・`changeKind`）は DB の CHECK の値そのもの。`modifierCount`・`seq`・`versionNumber`・`patientDemographicsVersion` は JSON の整数。
+- 未コード化の `diseaseName` と `correctionReason` は、API の入力と同じ文字の検査（使えない文字。`patient-background.md` の一覧）を通し、通らなければ `value.invalid`（取り込み先の画面に、細工した制御文字・向きを変える文字を出さない）。
+- 取り込みで入れる順：病名 → 中身 → 修飾語 → 版（病名ごとに版の番号の順）。修飾語は、中身を版が指す前に入れる（封のトリガー `orders.disease_content_sealed` が `ZR003` で拒むため）。
+
+### 16.5 取り込みで確かめること
+
+DB の制約が確かめることは DB に任せる（中身・版は病名の患者に、版の中身は同じ病名・同じ患者の中身に、置き換える版は同じ病名の1つ前の番号の版に、枝分かれしない、中身・修飾語の病名・修飾語はマスタの行に、複合の外部キーと一意で縛ってある。diseases.md 5.3）。そのうえで、次を確かめる。反したら取り込み全体を取り消す（10節）。DB が守るものでも、受入条件が名指しする取り違えの経路（版の連なり・中身）は、アプリでも先に確かめて規則の符号を出す（DB の例外は制約の名前しか出ない）。
+
+**(M) マスタの参照**（何かを書く前。`ValidateAsync`。15.5 の (M) に足す）
+
+| 確かめること | 規則の符号 |
+| --- | --- |
+| 中身の (`diseaseMasterSource`, `diseaseMasterVersion`) と、修飾語の (`modifierMasterSource`, `modifierMasterVersion`) が、`orders.master_reference` の `kind = 'disease'` の行にある | `reference.missing` |
+
+参照の行そのものの確かめ（目録にある、要約値と公開日が同じ、今の版がちょうど1つ）は 15.5 の (M) のまま種類 `disease` にも当てる（版7から）。
+
+**(A) モジュールをまたぐ参照の実在と組み合わせ**
+
+| 項目の種類 | 参照 | 確かめること | 使う口 | 規則の符号 |
+| --- | --- | --- | --- | --- |
+| `orders.disease` | (`createdEncounterId`, `patientId`) | 受付が実在し、受付の患者が `patientId` と同じ | Reception（`IPortableEncounterCheck`） | 受付がない・別の医療機関の受付は `reference.missing`、患者が違えば `reference.patient_mismatch` |
+| `orders.disease_version` | (`encounterId`, `patientId`) | 同上（版を確定した受付） | 同上 | 同上 |
+| `orders.disease_version` | (`patientId`, `patientDemographicsVersion`) | その患者の基本情報の版が実在し、その版の `recordedAt` が `finalizedAt` 以前 | Patients（`CheckDemographicsAsync`） | 版がない・別の患者の版は `reference.missing`、時刻の前後は `orders.demographics_after_finalized` |
+| 各行の職員（`createdBy`、`finalizedBy`） | `StaffId` | 職員が実在する | Access | `reference.missing`（別の医療機関の職員も、見えないのでこれになる） |
+| `orders.disease_content` の `diseaseCode`、`orders.disease_content_modifier` の `modifierCode` | 取り込み先に 4b で読み込んだマスタの行 | 指す版の中に、その符号の行がある | Orders の中 | `reference.missing` |
+
+**(V) 版の連なりと中身**（受入条件「病名の版が別の患者・別の病名に結び付かない」。HZ-308）
+
+| 確かめること | 規則の符号（項目） |
+| --- | --- |
+| `supersedesVersionId` が null でなければ、書き出しの中の版である | `reference.missing`（`supersedesVersionId`。取り込み先に別の医療機関の版があっても、書き出しの中にない版はこれ） |
+| その版が同じ病名の版である（別の病名・別の患者の病名の版を置き換えない） | `orders.disease_chain_broken`（`supersedesVersionId`） |
+| 同じ版を置き換える版が2つ以上ない（枝分かれしない）。2つ目以降の行で拒む | `orders.disease_chain_broken`（`supersedesVersionId`） |
+| 版の番号が、置き換える版の番号 + 1。置き換える版がない版の番号は 1 | `orders.disease_chain_broken`（`versionNumber`） |
+| どの病名にも版がちょうど1つの版1から続く連なりがある（版のない病名はない。通常の書き込みは、病名と版1を同じトランザクションで足す） | `orders.disease_chain_broken`（病名の行の `id`） |
+| 版の `contentId` が、書き出しの中の、同じ病名の中身である | 中身がなければ `reference.missing`、別の病名の中身なら `orders.disease_content_mismatch`（`contentId`） |
+| どの中身も、ちょうど1つの版から指される（通常の書き込みは、中身と版を同じトランザクションで足す。下書きはない） | `orders.disease_content_mismatch`（中身の行の `id`。2つ以上の版から指される場合は、2つ目の版の `contentId`） |
+
+**(B) 通常の書き込みでアプリが確かめていて、DB の制約にない判断**（3.3節の (B) の一覧に足す。実装で `DiseasesEndpoints`・`DiseaseStore`・`DiseaseInput` を1つずつ見て、足りない行を足し、確かめない行には理由を書く）
+
+| 通常の書き込みの判断 | 取り込みで |
+| --- | --- |
+| 付ける・変えるのは、その時点で操作 `order.confirm`（医師だけ）を持つ職員 | 時点の職種で確かめる（`role.not_held_at_time`。病名は `createdAt` の `createdBy`、中身は `createdAt` の `createdBy`、版は `finalizedAt` の `finalizedBy`） |
+| 取り消した受付で病名を付けられず・変えられず、病名の版のある受付は取り消せない（diseases.md 4.4・6.5） | 確かめる（`orders.disease_on_cancelled_encounter`）：病名の `createdEncounterId` と版の `encounterId` の受付が取消でない（いまの `Cancelled`。取消は終わりの状態なので時計に頼らない） |
+| 版1は、病名を付けた操作で同じ受付・同じ職員・同じ要求IDで書く（6.2 の7） | 確かめる（`orders.disease_first_version_mismatch`）：版1の `encounterId` ＝ 病名の `createdEncounterId`、`finalizedBy` ＝ `createdBy`、`finalizeRequestId` ＝ `createRequestId` |
+| 中身と版は同じ操作で同じ職員が書く | 確かめる（`orders.disease_writer_mismatch`。中身の `createdBy`）：中身の `createdBy` ＝ それを指す版の `finalizedBy` |
+| 変わり方ごとに変えてよい項目（`outcome` は転帰と転帰日だけ、`updated` は疑い・主病だけ、`corrected` は何でも）、中身が前の版と同じ版は作らない（4.1） | 確かめる（`orders.disease_change_kind_mismatch`。版の `changeKind`）：版2以降の中身を、置き換える版の中身と比べる。病名・修飾語は、アプリの版を作る手順と同じく (出典, 版, 符号) の組で比べる（未コード化の病名は名前。修飾語は `seq` の順の並びで比べる）。アプリは、変わりなし（`disease-no-change`）を `DiseaseStore.cs` の `SameAs` で、`outcome`・`updated` で変えてよい項目を `SameNameModifiersStart` で確かめ、どちらも病名を `SameName`（マスタの版の ID と符号）、修飾語を `SameModifiers`（版の ID と符号の並び）で比べる。同じ病名・同じ修飾語を今のマスタの版で選び直す訂正（`corrected`。一覧の `release-outdated` を見て選び直す。diseases.md 6.4）は、`DiseasesEndpoints.cs` の `ResolveMastersAsync` で「変えた」扱いになり、今の版で使えることを確かめて書かれる。中身の違いがマスタの版だけの正しい版なので、取り込みで符号だけを比べると「前の版と同じ中身」として拒み、引っ越し・復元が止まる（HZ-310）。取り込み先では、書き出しの (出典, 版) で引いたマスタの版の ID と符号の組がアプリの比べ方と1対1に対応するので、文字の (出典, 版, 符号) で比べればよい。`outcome`・`updated` はアプリが版まで同じことを求めているので、版まで比べても正しい版は拒まない |
+| コード化の病名の名前は、選んだときのマスタの名前の写し | 確かめる（`orders.disease_name_mismatch`。`diseaseName`）：取り込み先に読み込んだ同じ版の病名の行の名前と同じ |
+| 修飾語の並びの番号は1から欠けずに続き、行の数は `modifierCount` と同じ（DB の CHECK は他の行を数えられない。5.3） | 確かめる（`orders.disease_modifier_count_mismatch`。中身の `modifierCount`） |
+| 選んだ病名・修飾語は、選んだ時点の今の版で `available = true`。変えていない項目は前の版の行のまま受ける（6.2 の5・6.3 の6） | 時刻によらない部分だけを確かめる（`orders.disease_entry_unavailable`。`diseaseCode`・`modifierCode`）：中身・修飾語が指す版の行が `available = true`。前の版から持ち越した行も、最初に選んだときに使えた行で、版の行は書き換えられない（`ZR002`）ので、これは時刻によらない不変条件になる。選んだ時点に今の版だったかは確かめない（15.5 の (B) の処方と同じ理由） |
+| 時刻の前後：中身・版は病名の後に作る。版は連なりの順に作る | 確かめる（`orders.time_out_of_order`。版の `finalizedAt`）：版の `finalizedAt` ≧ 病名の `createdAt`、版の `finalizedAt` ≧ その中身の `createdAt`、版の `finalizedAt` ≧ 置き換える版の `finalizedAt`。どれも DB の時計で、通常の書き込みでは必ず成り立つ（等しいことは求めない。15.5 の (B) の時刻の行と同じ扱い）。中身の `createdAt` ≧ 病名の `createdAt` も、実装の PR で足す（15.5 の (B) の処方の「中身の `createdAt` は処方の `createdAt` 以後」と同じ。中身の `createdAt` だけを前にずらすと、`role.not_held_at_time` を職種を持つ前の時刻で判定させうるため。通常の書き込みでは同じトランザクションの `now()` で成り立つ。細工を1つ置く） |
+| 版を作れるのは、受付が `accepted`・`in_examination` のときだけ（4.4） | 確かめない。時点の状態で、遷移の `changedAt` と版の `finalizedAt` は別のトランザクションの開始の時刻なので、受付のロックで正しく並んだ書き込みでも前後が逆に記録されうる（正しい版を拒む）。患者の取り違えの経路ではない |
+| 開始日・転帰日は受付の診療日以前（6.2 の5） | 確かめない。前の版から持ち越した日付を後の受付で確かめ直すかが変わり方で違い、取り込みで一律に確かめると正しい版を拒みうる。値は行の比較で保たれる（7.1節の (1)） |
+| 同じ患者に同じ病名を重ねて付けるときは、確かめてから付ける（`disease-duplicate`） | 確かめない。知らせで、止める規則ではない（4.1） |
+
+**確かめる順**（同じ行が2つの規則に当たるとき、どちらの符号を出すかを決める。細工の試験が目当ての符号で照らせるように）：
+
+1. (M)（`ValidateAsync`。何かを書く前）
+2. (A)：ファイルの順（病名 → 中身 → 修飾語 → 版）に、各ファイルの行の順で
+3. (B) の時点の職種（`role.not_held_at_time`）：同じ順で
+4. (V) と (B) のほかの行：病名 → 中身 → 修飾語 → 版の順に、版の行では「連なり（実在 → 同じ病名 → 枝分かれ → 番号）→ 中身 → 取消の受付 → 版1 → 書き手 → 変わり方 → 時刻」の順。中身の行では「名前 → 修飾語の数 → 使える」、修飾語の行では「使える」。最後に「版のない病名」「版から指されない中身」
+
+この順は、職員の実在（2）が時点の職種（3）より先、受付と患者の組（2）が版1の受付（4）より先、取消の受付が版1の受付より先、になるように決めた（取消の受付を版1に書いた細工は、両方に当たる）。
+
+**(C) BillingLink の病名の参照**（15.5 の (C) の病名の行を置き換える）
+
+| 項目の種類 | 参照 | 確かめること | 規則の符号 |
+| --- | --- | --- | --- |
+| `billing_link.submission_disease_item` | `diseaseId`・`diseaseVersionId` と送った値 | 版が見え、版の病名が `diseaseId`。**版の患者・受付が、送信の `patientId`・`encounterId` と同じ**。送った値（`diseaseClaimCode`、`diseaseName`（未コード化のときだけ）、`modifierCodes`（順も）、`startedOn`、`suspected`、`isPrimary`、`outcome`、`outcomeOn`）が版の事実と同じ。同じ送信の中で同じ版が2行にない | 見えない版は `reference.missing`（`diseaseVersionId`）、見えるが違えば `billing_link.disease_item_mismatch`（`diseaseVersionId`）、同じ版の2行目は `value.duplicate` |
+| `billing_link.manual_resolution` | `diseaseVersions` | 各版が見え、版の患者・受付が、行の `patientId`・`encounterId` と同じ（記録は、その受付の `ListAsync` の版を写す。`CorrectionOperations`） | 見えない版は `reference.missing`、見えるが違えば `billing_link.disease_item_mismatch`（どちらも `diseaseVersions`） |
+
+- 「見えない」と「見えるが違う」で符号を分ける理由は 15.5 の (C) と同じ（口が別の医療機関の版を返してしまうと、細工の試験の符号が変わって気づける）。
+- 処方と違い、送った病名の明細は版の値の写しで、換算がない（16.3）。送った値まで照らせるので、照らす。実装で、送る値を作る道に写しでない項目が見つかったら、その項目を照らしから外し、理由をこの節に書く（緩める変更なので architect に相談する）。
+
+### 16.6 形の版と目録
+
+- 形の版を1つ上げて **8** にする（実装の時点の main の版が7のとき。先に別の変更が版を上げていれば、その次）。読める版の一覧に足す。病名の4つの項目の種類は、この版から（`PortableItemType.SinceFormatVersion`）。古い版を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む（何も書かない）。
+- 目録：`scope.excluded` から `orders_disease` を外す。`scope.included`・`notExported` は変えない（`orders`・`order_masters` は版7から）。
+- `externalReferences`：病名の3行（`billing_link.submission_disease_item` の `diseaseId`・`diseaseVersionId`、`billing_link.manual_resolution` の `diseaseVersions`）を外す（範囲の中の参照になり、16.5 の (C) で確かめる）。ほかに行がなければ空の配列にする（項目は省かない。3.2節）。
+- 5.4節の版の履歴に版8を足す。
+- 古い版の書き出しの取り込み：
+  - 版7以下は病名を0件として読み、(C) の病名の行を確かめない（明細の病名は範囲の外の参照のまま入る）。
+  - 版7：知らせ `orders.disease_not_in_export`（「病名は書き出しにない」）を、医療機関に病名があったかによらずいつも出す（版7の目録からは分からない。15.5 の最後の `orders.not_in_export` と同じ考え方。病名の履歴が黙って欠けると、取り込み先で病名の一覧が空に見え、会計連携の送り直しで病名が抜ける。HZ-305・HZ-306）。版6以下は今の `orders.not_in_export`（「処方・病名は書き出しにない」）がこれを含むので、足さない。
+  - 版7以下で、明細か「直した」の記録が病名の版を指していれば、さらに `billing_link.disease_not_in_export` と件数だけを出す（値は出さない）。
+
+### 16.7 取り込みの流れ（15.7 に足す）
+
+- 手順1〜3：Orders の `ValidateAsync` が (M) の病名の行を確かめる（医療機関を作る前に止まる）。
+- 手順4b：変えない（版7から、`kind = 'disease'` の版も読み込み、今の版を書き出しのとおりにしている）。
+- 手順5：Orders の取り込みが、処方の後に病名を 16.4 の順で入れ、16.5 の (A)(V)(B) を 16.5 の確かめる順で確かめる。そのあと BillingLink の取り込みが (C) を確かめる。
+
+### 16.8 失敗したときの扱い（10節・15.8 に足す）
+
+| 場面 | 扱い |
+| --- | --- |
+| 16.5 の (M) に反した | 何も書かずに失敗（医療機関も作らない）。出力はファイル・行の番号・項目・規則の符号（出典・版の文字は出さない） |
+| 16.5 の (A)(V)(B)(C) に反した | トランザクションを取り消して失敗。どのファイルの何行目の、どの項目が、どの規則に反したかまでを出し、値（病名・患者・ID）を出さない。DB の外部キー・一意で止まる前に、アプリの確かめで止める（出力に DB の例外が出ない） |
+| 古い版（版7以下）の書き出し | 拒まずに入れ、16.6 の知らせを出す |
+
+### 16.9 どう確かめるか
+
+**受入テスト（qa が先に書く。リスクA）**。PR #571 の `Issue554DiseaseExportTests` を土台にする。この節で決めたことに合わせて、次を直す・足す（試験の Q1〜Q6 の推測は、Q4 を除いてこの節のとおり。Q4 は下の1）。
+
+1. 規則の符号を照らす（`family` をやめる）。`Disease_Import_RejectsEachTamperForTheIntendedRule` の細工と符号（項目）：
+
+   | 細工 | 規則の符号（項目） |
+   | --- | --- |
+   | d9 別の病名の版を置き換える、d10 別の患者の病名の版を置き換える | `orders.disease_chain_broken`（`supersedesVersionId`） |
+   | d11 同じ版を2つの版が置き換える | `orders.disease_chain_broken`（`supersedesVersionId`。2つ目の版の行） |
+   | d12 版1の受付が付けた受付と違う | `orders.disease_first_version_mismatch`（`encounterId`） |
+   | d13 別の病名の中身を指す | `orders.disease_content_mismatch`（`contentId`） |
+   | d14 コード化の病名の名前を書き換える | `orders.disease_name_mismatch`（`diseaseName`） |
+   | d15 修飾語の行を1つ消す | `orders.disease_modifier_count_mismatch`（`modifierCount`） |
+   | d16 マスタにない修飾語の符号 | `reference.missing`（`modifierCode`） |
+   | d17 版の受付を取消の受付にする（版1。版1の受付の規則にも当たるが、取消が先） | `orders.disease_on_cancelled_encounter`（`encounterId`） |
+   | d18 版の番号を飛ばす | `orders.disease_chain_broken`（`versionNumber`） |
+   | d19 版1の確定の時刻を病名を付けた時刻より前にする | `orders.time_out_of_order`（`finalizedAt`）。符号は今の試験のままだが、細工の幅を変える：V4a の `finalizedAt` を D4 の `createdAt` の **1マイクロ秒前**（`AddTicks(-10)`。DB の時刻の精度）にする。今の5分前（`AddMinutes(-5)`）では、場面が患者の登録から数秒で病名を付けるため、V4a が指す基本情報の版の `recordedAt` が `finalizedAt` より後になり、16.5 の確かめる順で先の (A) の `orders.demographics_after_finalized`（`patientDemographicsVersion`）で拒まれる。3 の時点の職種（`role.not_held_at_time`）も、医師の役割を付けた時刻によっては先に当たる。処方の o20（`Issue447PrescriptionExportTests`）と同じ形。確かめる順を変えて時刻を先にする案は、15.5 の処方と順がずれるので採らない |
+
+   ほかの細工の符号は今の試験のまま（d1〜d8・p1〜p3）。乱数の試験の拒む符号は `reference.patient_mismatch` に絞る（病名の受付の患者と違う患者にそろえた細工は、16.5 の確かめる順で (A) の受付と患者の組が先に当たる）。
+2. 細工を足す（16.5 の規則の符号のそれぞれに、それで拒まれる細工を1つ以上置く。15.9 の4の決まり）：
+   - (d20) 版2以降の `changeKind` を `updated` のまま、中身の病名を別の病名にした（`diseaseName` も同じ版のその病名の名前にして、名前の規則を通す形。中身の行は版の行より先に確かめるので、`diseaseCode` だけを変えると先に `orders.disease_name_mismatch` に当たる。`orders.disease_change_kind_mismatch`）
+   - (d21) 中身の `createdBy` を、同じ医療機関の別の医師にした（`orders.disease_writer_mismatch`）
+   - (d22) 確定した版の中身の病名を、同じ版 `2026.12.1` の `available = false` の病名 `ZD0901` にした（`diseaseName` もその行の名前にして、名前の規則を通す形。`orders.disease_entry_unavailable`）。修飾語を `available = false` の `ZM0101` にした細工も1つ
+   - (d23) 版から指されない中身を足した（`orders.disease_content_mismatch`）
+   - (d24) 版のない病名を足した（`orders.disease_chain_broken`）
+   - (d25) 未コード化の `diseaseName` に制御文字を入れた（`value.invalid`）、コード化の中身の `diseaseMasterVersion` だけを null にした（`value.invalid`）
+   - (d26) 時刻の行に足す確かめ（16.5 の (B)）：中身の `createdAt` を病名の `createdAt` の1マイクロ秒前にした（`orders.time_out_of_order`（中身の `createdAt`））
+   - 往復（細工ではなく、正しい版が通ること）：`Disease_Import_AcceptsCorrectionThatOnlyReselectsTheSameEntryFromTheCurrentRelease`。16.5 の (B) の `orders.disease_change_kind_mismatch` で、中身の違いがマスタの版だけの訂正を拒まないことを見る。今の埋め込みの病名のマスタは `2026.12.1` の1つだけで、この場面を作れない。そこで、#554 の実装の PR で、架空の病名のマスタ `2026.12.2`（`zero-fictional-disease-master-2026.12.2.json`）を埋め込みに足す。中身は `2026.12.1` を版と公開日だけ変えて写す（病名・修飾語の符号と名前は同じ。15.3 の `2026.12.3` と同じ考え方）。開発の種まき（`SeedDevelopmentMastersAsync`）が読み込む版は `2026.12.1` のまま変えない。目録の試験（`OrderMasterCatalog_EmbeddedReleasesAreNeverChangedOrRemoved`）に版を足すのは、関門を弱める変更ではない（既にある版の確かめは変えない）。場面：`2026.12.1` を読み込み、病名と修飾語を1つずつ付けて確定する → `2026.12.2` を読み込んで今の版にする → 同じ病名・同じ修飾語を `2026.12.2` で選び直す訂正（`corrected`、理由つき。ほかの項目は変えない）を API で確定する → 書き出して空の医療機関に取り込む。取り込めて、版2の中身の (出典, 版, 符号) が元と同じ（`2026.12.2`）であることを見る。あわせて、同じ形で `changeKind` を `updated` にし、中身の版だけを `2026.12.2` にした細工が `orders.disease_change_kind_mismatch` で拒まれることを見る（アプリも `updated` では版まで同じことを求める）。壊して確かめる：比べ方を符号だけにすると、往復の試験が落ちる
+3. 会計連携の病名の参照（新しい試験のファイル。例 `Issue554BillingLinkDiseaseExportTests`。`Issue447BillingLinkPrescriptionExportTests` と同じ道で、元の台帳を通常の API と模擬の相手で作る）：
+   - 元の病名は、未コード化の病名（`Issue433BillingLinkExportTests.AddUncodedDiseaseAsync` と同じ形。マスタが要らない）か、埋め込みの目録の病名のマスタ `2026.12.1` を `OrdersModule.LoadMasterAsync` で読み込んで作る。`Issue467Base.SeedDiseaseMasterAsync`（目録にない出典 `ZERO試験マスタ`）で作った元を書き出すと、正しい実装でも (M) の `orders.master_release_unavailable` で止まるので、この試験では使わない。`Issue467Base` は変えない（#467 の試験は試験のマスタの値を直に書いた期待を多く持ち、書き出しをしないため。15.9 の (i) の処方と違い、2つの道が残るが、書き出しをする試験が誤って使えば (M) で止まり、すぐ気づける）。
+   - 往復：送った病名の明細と「直した」の記録（`diseaseVersions`）が書き出しに入り、取り込めて、行が元と同じ。`externalReferences` に病名の行がない。
+   - 細工（どれも何も書かずに拒み、符号と行の番号を照らす）：(q1) 明細の `diseaseVersionId`（と `diseaseId`）を、同じ医療機関の別の患者の病名の版にした（`billing_link.disease_item_mismatch`）。(q2) 同じ患者の別の受付で確定した版にした（`billing_link.disease_item_mismatch`。受付だけが違う形。HZ-308 の「まだ確かめていないこと」の処方の推奨1を病名では最初から置く）。(q3) `diseaseClaimCode` だけを書き換えた（`billing_link.disease_item_mismatch`）。(q4) 同じ送信に同じ版の行を2つにした（`value.duplicate`）。(q5) 「直した」の記録の `diseaseVersions` を、別の患者の病名の版にした（`billing_link.disease_item_mismatch`）。(p4) 明細の版を、別の医療機関 C の病名の版にした（`reference.missing`。C の版は見えない）。(p5) 「直した」の記録の `diseaseVersions` を C の版にした（`reference.missing`）。C の台帳・病名が変わらないことも見る。
+   - 古い版：版7の書き出し（`MakeVersion7`）で、明細が病名を指す場合、取り込みは成功し、出力に `orders.disease_not_in_export` と `billing_link.disease_not_in_export` と件数だけが出る（値・ID が出ない）。
+4. 口を直接呼ぶ：`PortableDiseaseCheck_ReturnsNothingForAnotherTenantsVersion`。医療機関 A と C に病名の版を作り、A の医療機関の接続で、A の版の ID と C の版の ID を一緒に渡して `IPortableDiseaseCheck` を呼ぶ。A の版の事実だけが返り（空を返すだけの実装では通らない）、C の版については何も返らない（15.9 の4の処方と同じ形）。
+5. 古い版：`Disease_Import_FormatVersion7ExportIsReadAsWithoutDiseasesAndAVersion7ExportWithDiseaseFilesIsRefused` の (i) に、出力に `orders.disease_not_in_export` が出ることを足す。
+6. 分離：`Disease_Export_ContainsNoDiseaseOfOtherTenantAndImportDoesNotTouchOtherTenants` に、取り込み先で A の医療機関の接続から `IEncounterDiseasesForBilling.ListAsync` を呼ぶと、A の受付では元と同じ版（版の ID と、`IsCurrent` を除く中身）が返り、C の受付の ID を渡すと空であることを足す（取り込みの確かめには使わない口だが、取り込んだ病名で会計連携の送信が元と同じに動くことと、口が医療機関の分離を守ることを見る。16.2）。
+
+**今ある試験の元と期待（版8で）**：PR #571 の本文の「実装の PR で期待が変わる既存の試験」のとおり。加えて：
+
+- `Issue345FormatVersionTests`：版7に直す `MakeVersion7` を作り（病名の4つのファイル、目録の `files` の行を除き、`scope.excluded` に `orders_disease` を戻し、`externalReferences` に病名の3行を戻す）、`MakeVersion6` はこれを呼ぶ。
+- `Issue433BillingLinkExportTests`：未コード化の病名の明細を持つ受付（`receiptOwned`）が、版8で (C) の確かめを通って往復する（期待は変えない。落ちたら実装を直す）。388〜389行の「病名は範囲の外のまま」の注記を直す（期待の変更ではない）。
+- 実装の PR で、ほかに版8で落ちる今の試験が見つかったら、15.9 の (ii) の後の決まりのとおり扱う。
+
+**実装の後に動かして確かめること（実装者・qa）**
+
+- 13.2節の手順に病名の場面を足す：開発用の DB で、画面から病名を付け、転帰を付け、直し、未コード化の病名も付けてから書き出し、空の DB に取り込む。取り込み先で、受付の病名の一覧（今の版・転帰済み・版の履歴）が元と同じに見え、取り込んだ病名を変えられることを画面で確かめる。
+- 書き出した `orders/disease*.ndjson` を目で開き、版の ID・マスタの行・病名のマスタの読みがなく、行の版が出典と版の文字であることを見る。
+- 壊して確かめる（PR 本文に壊した箇所と落ちた試験を書く）：
+  - (V) の連なりのアプリの確かめを外す → d9〜d11・d18 が DB の外部キー・一意で止まり続けるが、符号の照らしと「出力に DB の例外が出ない」で落ちる（2つ目の守りが効いていることも見る）。
+  - 病名・版の受付と患者の組の確かめを外し、実在だけを見る → d1〜d3 が落ちる。
+  - 版1の確かめを外す → d12 が通ってしまい落ちる（DB に2つ目の守りがない）。
+  - `IPortableDiseaseCheck` を行単位のセキュリティの外で引く（所有者の接続、または医療機関を限らずに版の ID だけで引く）→ (p4)(p5) が `billing_link.disease_item_mismatch` になって落ち、4 の直接呼ぶ試験が C の版を返して落ちる。両方が落ちることを見る。
+- 危険事象の一覧の HZ-308〜310 の病名の行（この設計メモの PR で足した）の「確かめている試験」に試験の名前を書き入れる（実装の PR で）。
+
+### 16.10 未決事項
+
+1. **版7の書き出しを取り込んだ先での、中途データの削除**：版7の書き出しは処方を持ち、病名を持たない。取り込み先で、処方と病名を送って受理された受付の中途データを削除すると、今の守り（`CorrectionOperations` の `no-prescriptions-to-resend`。送り直す処方・病名が1つもなければ削除を送らない）は処方があるので通り、送り直しが病名なしになり、レセコンの病名だけが消える（HZ-306）。16.6 の知らせ（`billing_link.disease_not_in_export`）で運用者に知らせるが、止める守りはない。削除の前に「送った病名の版が取り込み先に見えない」なら止める守りを足すかを、別のチケットで決める（PM にチケットを作るよう知らせる）。版7の書き出しが実際に使われるのは、#447 の取り込みから #554 の取り込みまでの間の書き出しだけで、試作の間は影響が小さい。
+2. **代行入力・病名の取消**（diseases.md 12節）：`disease_draft`・`disease_cancellation` を足すチケットで、形の版を上げてこの節に項目の種類と確かめを足す。取消を足すと「今の版」の決め方が変わるので、16.5 の (V) の「版のない病名」と (C) の確かめを見直す。

@@ -247,6 +247,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
   - 分け目の変化は識別情報の訂正として理由が要り、版と確かめ待ちの一覧に残る（同 5節、REQ-208 の2・5）。
   - 空白の変換は JP-CLINS の変換の中だけで行い、独自の公開形式は保存の形のまま書く。取り込みは「つなぐと一致」を確かめ、合わなければ何も書かずに拒む（同 6節・7節、`tenant-export.md` 5節）。
 - 確かめている試験：未作成（T-1・#274 の実装で結び付ける）。置く予定：T-1 の DB の試験（4つの一部だけ・つなぐと不一致・空の部分・前後の空白を CHECK で拒み、CHECK を1つずつ外すと落ちる）、英字・3語・分け目なしの氏名の登録、独自の公開形式の往復で4項目が一致すること（`patient-name-parts.md` 10節）。JP_Patient_eCS の検証で分け目のある患者の氏名の誤りが0件・分け目のない患者が書き出されず知らせられることは #307 で置く（同 11節）。
+  #307 の実装の PR で置いた試験（`tests/Zero.Api.Tests/FhirApi/Interchange/`。`fhir-interchange.md` 9.1 の T-P6・T-L1・T-L2）：(b) の変換の部品の入れ替わりは `Issue307PatientAcceptanceTests.AC5_T_P6_names_with_parts_put_family_and_given_in_place_without_swapping`（往復変換）と `Issue307JpClinsAndValidationAcceptanceTests.AC5_T_L1_jp_clins_patient_uses_half_width_spaces_and_family_given_in_place`（JP-CLINS 向け）が、書き出した `family`・`given` を試験の中で書いた姓・名の文字列と直接比べる（3語の氏名と英字の氏名。変換で `family` と `given` を入れ替えると両方が落ちることを壊して確かめた。往復の読み直しは「姓＋全角空白＋名＝1つの文字列」を確かめるので、入れ替えは読み直しでも拒まれる）。(c) の空白は、JP-CLINS 向けの半角への変換を同じ T-L1 が部品ごとに（半角1つ・全角が残らない・2つにならない）、往復変換で全角のまま書くことと読み直しで空白をそろえないことを `AC5_T_P6_names_without_parts_are_written_as_text_only_with_full_width_spaces_kept`・`AC5_T_P6_reader_does_not_normalize_half_width_spaces_in_round_trip` が確かめる。分け目のない患者を JP-CLINS 向けに書き出さないことは `AC5_T_L2_patient_without_name_parts_is_not_written_for_jp_clins_and_reports_name_parts_missing`。JP_Patient_eCS のプロファイルでの検証そのものは #73 で行う（`fhir-interchange.md` 5.5）。分け目の列はまだ DB にないので、これらは読み直した写しに分け目を差し込んで変換を直接呼ぶ。
 - まだ確かめていないこと：
   - (a) の境の誤りと、(b) のうち職員が名・姓の順のまま分け目を入れた入れ替わりは、1つの文字列と食い違わないので、制約でも試験でも防げない（対策の限界。`patient-name-parts.md` 8節、ADR-0029 の影響）。院内の表示は変わらないので職員は見て気づけない。分け目を入れるときに姓・名を並べて見せる（T-2 の受入条件）ことと、確かめ待ちの一覧で別の職員が見ることだけが守り。英字の氏名を窓口でどちらの順で入れるかの決まりは T-2 で決める。
   - (b) のうち変換の部品が family と given を逆に入れる不具合、(c) の空白の変換の誤りは、#307 の変換の試験で置く（まだない）。置く予定：`fhir-interchange.md` 9.1 の T-P6・T-L1。書き出した JSON の `family`・`given`・`text` を、試験の中で書いた架空の患者の分け目（3語・英字の氏名を含む）の期待値の文字列と直接比べ、`family` と `given` を入れ替えると落ちることを壊して確かめる（同 9.1 の (f)）。往復の比べ（同 T-C1、書き出しの中の読み直し）は、書き出しと読み直しが同じ対応表で誤ると打ち消し合うので、この不具合の対策に数えない。往復の読み直しは半角空白を全角にそろえずに比べる（同 8節）。
@@ -881,18 +882,21 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 写した処方の `copiedFromVersionId` が、別の患者の確定した版を指す。
   - 版の `author`・`finalizedBy` が、処方の作成者でない同じ医療機関の医師、または C の職員に書き換わる。
   - 会計連携の明細・「直した」の記録が、別の患者の処方の版や C の処方の版を指す。
+  - （病名。形の版8、#554）病名と子の行（中身・版）の `patientId` がそろって別の患者に書き換わる。版の受付が別の患者・取消の受付・C の受付を指す。版が別の病名・別の患者の病名の版を置き換える（版の連なりの付け替え・枝分かれ）。版が別の病名の中身を指す。会計連携の送った病名の明細・「直した」の記録が、別の患者・別の受付・C の病名の版を指す。
 - 害：取り込み先で、医師が開いた患者の処方の一覧に別人の薬・量が出る。前回の処方を写すと、別人の薬・量が入る（HZ-113 と同じ害が、取り込んだ過去の処方すべてに及ぶ）。「誰が確定したか」が別の医師になる（HZ-303 と同じ害）。
-- 対策：`tenant-export.md` 15.5 の (A)（処方の受付と患者の組を受付の持ち主の口で確かめる、版の患者と基本情報の版の組、職員の実在）、(H)（写した元は書き出しの中の確定した版で、同じ患者の版。アプリの確かめ `orders.copy_source_patient_mismatch` と DB の複合の外部キー `fk_prescription_copied_from` の二重）、(B) の `orders.writer_not_author`（書き手は処方の作成者）、(C)（会計連携の明細の処方の版の患者・受付を、Orders の公開の口 `IPortablePrescriptionCheck` で確かめる）。どれも行単位のセキュリティの内側で引き、別の医療機関の行は見えない。反したら取り込み全体を取り消す（同 10節）。
+- 対策：`tenant-export.md` 15.5 の (A)（処方の受付と患者の組を受付の持ち主の口で確かめる、版の患者と基本情報の版の組、職員の実在）、(H)（写した元は書き出しの中の確定した版で、同じ患者の版。アプリの確かめ `orders.copy_source_patient_mismatch` と DB の複合の外部キー `fk_prescription_copied_from` の二重）、(B) の `orders.writer_not_author`（書き手は処方の作成者）、(C)（会計連携の明細の処方の版の患者・受付を、Orders の公開の口 `IPortablePrescriptionCheck` で確かめる）。病名は同 16.5 の (A)（病名・版の受付と患者の組）、(V)（版の連なりと中身。アプリの確かめと DB の複合の外部キー・一意の二重）、(B)（取消の受付、版1、書き手）、(C)（会計連携の病名の明細・「直した」の記録の版を、Orders の公開の口 `IPortableDiseaseCheck` で確かめる）。どれも行単位のセキュリティの内側で引き、別の医療機関の行は見えない。反したら取り込み全体を取り消す（同 10節）。
 - 確かめている試験：`Issue447PrescriptionExportTests` の `Orders_Import_RejectsAPrescriptionCopiedFromAnotherPatientsVersion`（15.9 の3）、`Orders_Import_RejectsEachTamperForTheIntendedRule`（(o1)(o7)(o8)(o12)(o14)(o19)(o21)・(p1)(p2)）、`PortablePrescriptionCheck_ReturnsNothingForAnotherTenantsVersion`、`Orders_Export_ContainsNoPrescriptionOrMasterReferenceOfOtherTenantAndImportDoesNotTouchOtherTenants`（6）、`Orders_RoundTrip_RandomOperationOrderNeverBindsAPrescriptionToAnotherPatientOrTenant`（順番を乱数で入れ替える）、`Issue447BillingLinkPrescriptionExportTests.BillingLink_Import_RefusesPrescriptionReferencesOfAnotherPatientOrTenant`（(o11)(p3)）（#447）
 - まだ確かめていないこと：
   - 改ざんへの守りは、拒む規則の範囲まで。正規の形のまま別の正しい値に書き換えた細工（同じ患者の別の処方の版を写した元にする、など）は通る。署名は M4・本番前（`tenant-export.md` 12節の4。HZ-301 と同じ）。
   - その一つとして、処方の `encounterId` を、同じ患者の取り消していない別の受付に付け替えた細工は、今のどの規則も通る。医師が見る「どの受診日の処方か」が変わる（#447 の臨床安全のレビューの推奨3）。守れるのは署名だけ。
+  - （病名）版2以降の版の `encounterId` を、同じ患者の取り消していない別の受付に付け替えた細工は、今のどの規則も通る（版1は病名を付けた受付と照らす）。医師が見る「どの受診で変えたか」と、会計連携の送信の対象（その受付で確定した版）が変わる。守れるのは署名だけ（`tenant-export.md` 16.5）。
   - 会計連携の明細が、同じ患者の別の受付の処方の版を指す細工、`lineNo` はそのままで `drugCode` だけ変えた細工は、`billing_link.drug_item_prescription_mismatch` で拒む実装だが、受付だけ・薬のコードだけを変えた細工の試験はまだない（今の (o11) は患者と受付が両方変わる。#447 の臨床安全のレビューの推奨1。qa が実装の PR で足す）。
 
 ### HZ-309 取り込み先のマスタの中身が元と違い、または確定した処方の値を書き換えたまま入り、確定した処方の読み方が変わる
 
 - 起こりうること：処方を含む書き出しを取り込む。取り込み先の ZERO が持つマスタの、同じ出典・版のファイルの中身が元と違う。取り込み先で、元と違う版が「今の版」になる。または、細工で確定した版の行の値（1回量・1日量の基準 `dosePer`、日数 `durationValue`、量）を、正規の値の範囲で書き換える。
 - 害：確定した処方の単位の表示名・用法の名前・含量が、医師の確定の後に別の値で読まれる。写した行の「今の版でない」の印と確定の可否が元と変わる。基準や量の書き換えは、1回量と1日量の取り違え（数倍の過量・過少。HZ-114 と同じ害）になる。
+- 病名（形の版8、#554）：病名のマスタ（`kind = 'disease'`）も同じ参照で読み込む。中身の病名の名前（`orders.disease_name_mismatch`）、指す版の行が使えること（`orders.disease_entry_unavailable`）、修飾語の数（`orders.disease_modifier_count_mismatch`）、変わり方ごとに変えてよい項目（`orders.disease_change_kind_mismatch`）を確かめる（`tenant-export.md` 16.5 の (B)）。同じ版の別の使える病名にそろえて書き換えた細工は通る（処方と同じ限界。署名だけが守る）。
 - 対策：ADR-0039。マスタの行は書き出さず、取り込み先の ZERO が持つマスタの目録から読み込み、書き出しの要約値と照らす（`tenant-export.md` 15.5 の (M)。目録にない・要約値や公開日の違う版は、医療機関を作る前に止める）。行の版を別の版に付け替えない。今の版は書き出しのとおりにする（15.7 の 4b）。確定した版の行は、指す版の中で使える薬・用法であること（15.5 の (B)）、`drugName` が同じ版の薬の名前と同じこと、時点ごとの量の時点が用法の時点の中にあることを確かめる。
 - 確かめている試験：`Issue447PrescriptionExportTests` の `Orders_RoundTrip_AllPrescriptionItemTypesSurviveExportAndImport`（1）、`Orders_Export_WritesNoMasterRowsAndNamesEachLineMasterBySourceAndVersion`・`Orders_Import_StopsBeforeWritingWhenTheMasterContentHashDiffers`・`Orders_Import_KeepsTheCurrentMasterReleaseOfTheSource`（2）、`Orders_Import_RejectsEachTamperForTheIntendedRule` の (o3)(o4)(o5)(o9)(o10)(o13)(o15)(o16)(o17)(o18)(o20)（#447）
 - まだ確かめていないこと：
@@ -908,6 +912,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 確かめている試験：`Issue447PrescriptionExportTests` の `Orders_Import_StopsBeforeWritingWhenTheTargetHasNoMasterOfTheSameSourceAndVersion`（目録にない版で止まる）、`OrderMasterCatalog_EmbeddedReleasesAreNeverChangedOrRemoved`（埋め込みのマスタを変えない・消さない）、`Orders_Import_OldFormatReportsPrescriptionsNotInExport`・`Issue447BillingLinkPrescriptionExportTests.BillingLink_Import_OldFormatWithDrugItemsReportsPrescriptionsNotInExportWithOnlyACount`（古い版の知らせ）（#447）
 - まだ確かめていないこと：
   - 外から目録を足す道（OQ-09、M4 の前）がまだないので、本物のマスタを使った医療機関の移行はできない。
+  - 形の版7以下の書き出しは病名を含まない。取り込みは成功し、版7では出力に `orders.disease_not_in_export` を出す（`tenant-export.md` 16.6）。版7の書き出しから取り込んだ先で、処方と病名を送った受付の中途データを削除すると、送り直しが病名なしになりうる（16.10 の1。守りは別のチケットで決める）。
   - 形の版6以下の書き出しは処方を含まない。取り込みは成功し、出力に「処方は書き出しにない」を出す（15.5 の最後）が、処方の履歴は取り込み先にない（HZ-305 と同じ害）。
   - 元の DB の時計が、動いている間に大きく戻った（時刻合わせの大きな補正）と、正しい処方でも時刻の前後が逆の行ができ、取り込みが `orders.time_out_of_order` などの時刻の規則で止まる。今ある時刻の規則（`role.not_held_at_time` など）と同じ扱いで、拒む側にした（`tenant-export.md` 15.5 の (B)）。この場面を直す道（運用者が理由を書いて時刻の規則だけを外す、など）はまだない。
 
@@ -916,7 +921,9 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：運用者が `--export-fhir`（#307）で書き出した患者ごとの Bundle を、移行先・他のシステムが読むときに、DocumentReference の `status`（`entered-in-error`・`superseded`）を見ずに、すべての版を有効な記録として取り込む。**重い場合**：取消（ADR-0037）のよくある理由は「別の患者に書いた」ことで、患者 P1 の所見を P1' に書いて確定し取り消した記録は、P1' の Bundle に入る（HZ-121 と同じ形が院外で起きる）。
 - 害：訂正前の内容・取り消した内容で次の診療の判断をする。重い場合は、別人（P1）の所見を P1' の記録として読む。受け手が `status` を正しく扱っても、P1 の診療情報が P1' の書き出しで院外に出る。
 - 対策：取消した記録はすべての版を `entered-in-error`、訂正前の版を `superseded` にして出す（`fhir-interchange.md` 5.3、ADR-0040）。**取消した記録は S/O/A/P の本文を出さない**（取り消した事実・版・理由・誰がいつだけを渡す。同 3.5 の甲2）ので、重い場合の別人の所見は受け手に渡らない。`summary.json` と公開する定義の説明に「`status` が `current` でない版を診療に使わない」「`entered-in-error` の記録は本文を含まない」と書く（同 6節の3）。読み直しは、取消の Provenance のない `entered-in-error`・本文のある `entered-in-error` を拒む（同 8節）。
-- 確かめている試験：未作成（#307 の実装の PR で書き入れる。置く予定：T-R2・T-R4・T-C1。T-R4・T-C1 は、取消した記録の本文の文字列が Bundle の JSON に現れないことを確かめ、本文を付けると落ちることを壊して確かめる（同 9.1 の (h)））。
+- 確かめている試験（#307 の実装の PR。`tests/Zero.Api.Tests/FhirApi/Interchange/`）：
+  - 主な根拠は、ZERO の側で決まる2つ：(1) **取消した記録の本文を出さない**：`Issue307RecordAcceptanceTests.AC4_T_R4_voided_records_are_entered_in_error_on_all_versions_without_any_body_and_with_voiding_provenance`（すべての版が `entered-in-error`、添付に `data` がなく、別の患者の所見として書いた本文の文字列が書き出し先のどのファイルにも、JSON の文字列の値にも、base64 を戻した文字列にも現れない）、`Issue307RoundTripAcceptanceTests.AC_roundtrip_T_C1_items_not_exported_appear_nowhere_in_the_export`、`AC_roundtrip_T_S1_round_trip_holds_after_every_operation_in_random_order_seed`（乱数の順の操作のたびに取消した記録の本文が出ない）。(2) **読み直しで拒む**：`AC4_T_R4_reader_rejects_entered_in_error_without_voiding_and_body_on_voided_record`（取消の Provenance のない `entered-in-error`、本文のある `entered-in-error`、取消した記録の `current` を拒む）。訂正前の版の `superseded` と `replaces` は `AC4_T_R2_corrections_are_amended_replacing_the_previous_version_with_reason_in_provenance`。確定していない訂正の下書きを出さないことは `AC4_T_R5_unfinalized_correction_draft_of_a_finalized_record_is_not_exported_and_the_last_finalized_version_stays_current`。取消した記録の添付に本文を付ける・取消を `current` のまま出すと、これらが落ちることを壊して確かめた（同 9.1 の (c)・(h)）。
+  - 補助の対策（受け手が読むかを ZERO の側で確かめられないもの）：`summary.json` と定義の説明の注意の文。`Issue307ExportCommandAcceptanceTests.AC_isolation_T_X1_export_contains_only_the_tenants_patients`（`summary.json` に `entered-in-error`・`current` の注意がある）と `Issue307JpClinsAndValidationAcceptanceTests.AC2_T_D2_definitions_are_written_with_substituted_urls_and_validate_cleanly`（定義の説明にも同じ文がある）。
 - まだ確かめていないこと：
   - 受け手が `status` を見るかは ZERO の側では確かめられない（対策の限界）。訂正前の版（`superseded`）の本文は出すので、`status` を見ない受け手は訂正前の内容を読みうる。
   - 受け手が以前に受け取った本文を、後の書き出しの `entered-in-error` で無効にするかは受け手の側の振る舞い。
@@ -927,7 +934,9 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：`--export-fhir`（#307）の患者ごとの Bundle には、同じ `id` の Patient が版の数だけ並ぶ（`fhir-interchange.md` 5.1）。Patient には `status` がなく、今の版を示すのは `meta.versionId` の最大値だけ。受け手が最初の entry や任意の1件を患者として取り込む。
 - 害：識別情報の訂正（氏名・生年月日・性別）の前の値で、移行先が患者を照合し、別の患者に結び付ける、または同じ人を別人として二重に登録する。
 - 対策：entry を「患者の版の Patient とその Provenance の組」を版の昇順に並べ（順に更新として取り込むと今の版が残る）、読み直しでその並びを確かめる（同 5.1・8節）。`summary.json` と公開する定義の説明に「`meta.versionId` が最大の版が今の版。それより前の版を照合・登録に使わない」と書く（同 6節の3）。同一人物の疑いの印は今の版にだけ付ける（同 5.1）。
-- 確かめている試験：未作成（#307 の実装の PR で書き入れる。置く予定：T-P1（並びと、並びを入れ替えた Bundle を拒むこと）。Patient の並びを降順にすると落ちることを壊して確かめる（同 9.1 の (i)）。
+- 確かめている試験（#307 の実装の PR。`tests/Zero.Api.Tests/FhirApi/Interchange/`）：
+  - 主な根拠は、ZERO の側で決まる2つ：(1) **entry の並び**：`Issue307PatientAcceptanceTests.AC1_T_P1_bundle_has_one_jp_patient_and_one_provenance_per_version_in_ascending_order`（版の昇順で、最後の Patient が今の版）。印が今の版にだけ付くことは `AC2_T_P3_identity_link_suspicion_is_only_on_the_current_version_and_round_trips_including_removals`。JP-CLINS 向け（患者を1人ずつ渡す用途）は今の版だけを出すことを `Issue307JpClinsAndValidationAcceptanceTests.AC5_T_L1_jp_clins_patient_of_a_corrected_patient_uses_only_the_current_version`。(2) **読み直しで拒む**：`AC1_T_P1_reader_rejects_bundles_whose_patient_versions_are_reordered_or_whose_pairs_are_shifted`（降順・組のずれ・版の欠け）、`AC1_T_P1_reader_rejects_wrong_patient_number_check_digit_and_a_second_patient_id`、`AC2_T_P3_reader_rejects_suspicion_on_past_version_missing_required_part_or_partial_removal`。Patient の並びを降順にすると落ちることを壊して確かめた（同 9.1 の (i)）。
+  - 補助の対策（受け手が読むかを ZERO の側で確かめられないもの）：`summary.json` と定義の説明の「`meta.versionId` が最大の版が今の版」の注意の文。`Issue307ExportCommandAcceptanceTests.AC_isolation_T_X1_export_contains_only_the_tenants_patients`・`Issue307JpClinsAndValidationAcceptanceTests.AC2_T_D2_definitions_are_written_with_substituted_urls_and_validate_cleanly`。
 - まだ確かめていないこと：最初の entry を取る受け手は、並びでは守れない（昇順では最も古い版を取る）。受け手がどの版を取るかは ZERO の側では確かめられない（対策の限界）。説明の文だけが守り。
 
 ## 患者の安全情報：アレルギー・既往・他院の処方薬（HZ-401〜499）
@@ -1046,3 +1055,4 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-10：#307 の設計メモ（`docs/specs/fhir-interchange.md`、ADR-0040）の PR #523 の臨床安全のレビュー（必須2）を受けて、FHIR で書き出した記録の `status` を受け手が見ない危険（取消した記録が別の患者の記録である重い場合を含む）HZ-311 と、過去の版の Patient を今の版として取り込む危険 HZ-312 を足した。HZ-012 の (b)(c) の試験の置き場所（T-P6・T-L1）を書いた。試験の名前は #307 の実装の PR で書き入れる。
 - 2026-12-10：#555（M5-01）で、継続管理の要求（`care.md`、REQ-801〜811）を書き、領域の表の関わる要求を直した。#273 の申し送り（Issue #273 のコメントの (a)〜(f)、`care-followup.md` 11.1）から HZ-212〜218 を足し、HZ-201〜204 の「確かめている試験」に #273 の試験を書き入れた。HZ-203 の対策を、#273 で決めた鍵（患者ごと・作業の種類ごとに開いた作業は1つ）に書き換えた。試験の置き場所の表に継続管理の6つのファイルを足した。(b) の連携元で読めなくなった登録は、設計メモ 11.1 の台帳の要確認と同じものなので HZ-213 にまとめた。
 - 2026-12-10：PR #565 の臨床安全レビューを受けて、HZ-214 の対策と試験を書き分けた（サーバーの生年月日の照らしは (1) と (2) の間の入れ替わりへの守りで、打ち間違いは止めない。打ち間違いへの守りは確かめの画面だけで、その試験はまだない）。HZ-215 の害に同じ限界であることを書いた。「受診を確かめた」で条件に当たる患者を閉じる HZ-219 を足した（推奨1）。HZ-203・HZ-213・HZ-217 の欄に、件数を一覧の上と集計に出す対策を結び付けた（推奨2）。
+- 2026-12-10：#307 の実装の2つ目の PR で、HZ-311・HZ-312・HZ-012 の「確かめている試験」に試験の名前を書き入れた。HZ-311・HZ-312 は、主な根拠（取消した記録の本文を出さない・entry の並び・読み直しで拒む）と、補助の対策（受け手への注意の文）を書き分けた（PR #527 のレビューの推奨）。
