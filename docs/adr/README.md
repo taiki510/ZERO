@@ -46,7 +46,7 @@
 | [0038](0038-background-jobs-in-process-per-tenant.md) | 背景の処理は同じプロセスの中で、医療機関ごとに作業の単位を分けて動かし、職員の操作と同じ手順・同じロックの順を通す。自動の操作の主体は台帳に種類で残す | 提案 | #434（設計メモ `docs/specs/billing-automation.md`） |
 | [0039](0039-order-masters-referenced-not-exported.md) | 医療機関の書き出しでは処方のマスタを書き出さず、版を出典と版で参照し、取り込み先の ZERO が持つマスタから読み込む | 提案 | #447（設計メモ `docs/specs/tenant-export.md` 15節） |
 | [0040](0040-fhir-interchange-placement-and-validation.md) | FHIR / JP Core の往復変換は `Zero.Modules.FhirApi` に置き、検証器は試験の部品だけの依存にする。正規URLは Kernel の1つの定数から組み立て、独自の拡張・コード体系は版の種類と同一人物の疑いの印の2つに限る。記録は版ごとの DocumentReference と Provenance で、取消は `entered-in-error` と NULLIFY で表す | 提案 | #307（設計メモ `docs/specs/fhir-interchange.md`） |
-| [0041](0041-prescription-correction-and-cancellation.md) | 処方の取消を追記だけの表に持ち、破棄は列のまま試みの番号と部分の一意の索引で守る。訂正の下書きは「診察終了」の後も作れ、記録の確定を止めない。処方をすべて取消した受付は中途データを削除できる | 提案 | #540（設計メモ `docs/specs/prescriptions.md` 15節。ADR-0036 の決定3の一部を改める） |
+| [0041](0041-prescription-correction-and-cancellation.md) | 処方の取消を追記だけの表に持ち、破棄は列のまま試みの番号と部分の一意の索引で守る。訂正の下書きは「診察終了」の後も作れ、記録の確定は止めないが会計連携の送信は止める。処方をすべて取消した受付は中途データを削除できる | 提案 | #540（設計メモ `docs/specs/prescriptions.md` 15節。ADR-0036 の決定3の一部を改める） |
 
 ## 書き方
 

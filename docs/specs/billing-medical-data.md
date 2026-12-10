@@ -263,7 +263,7 @@ BL-4 では、ORCA の部品のうち、応答の `Api_Result` を部品の結�
   1. `IEncounterProgress.LockAsync`。取消なら 409 `encounter-cancelled`。本文の `patientId` が受付の患者と違えば 409 `record-context-mismatch`。
   2. 同じ受付の中途データの送信（`generation` 1）があれば、来院の送信の手順2と同じ（同じ鍵なら今の状態を 200、違えば 409 `already-submitted`、別の受付で使った鍵なら 409 `idempotency-key-reused`）。結果が `unknown` のままの送信を同じ鍵で送り直した場合も、ここで今の状態を返す（相手に ZERO 自身の中途データが残っていても `receipt-medical-data-exists` にしない）。
   3. `visit_link` を読み直す（ロックの後の2回目の確かめ）。なければ 409 `visit-link-missing`。
-  4. 確定した医師の記録が1件以上（`IEncounterRecordFacts`）。なければ 409 `no-finalized-record`。処方の下書き（`IEncounterOpenOrderDrafts`）が残っていれば 409 `open-order-drafts`（下書きを送らない。REQ-501 の1。記録の確定で止まるはずだが、BillingLink でも確かめる）。
+  4. 確定した医師の記録が1件以上（`IEncounterRecordFacts`）。なければ 409 `no-finalized-record`。処方の下書き（`IEncounterOpenOrderDrafts`）が残っていれば 409 `open-order-drafts`（下書きを送らない。REQ-501 の1。記録の確定で止まるはずだが、BillingLink でも確かめる）。（#540 で変更：処方の訂正の下書き（版2以降。記録の確定は止めない）が残っていれば 409 `open-prescription-correction`。`prescriptions.md` 15.8 の0 を正とする。）
   5. 受付の状態が `examination_finished` か `awaiting_billing` でなければ 409 `encounter-not-finished`。
   6. 患者の対応（`patient_link_current`）の番号が `visit_link` の番号と違えば 409 `patient-link-changed`（結び付けの後に付け替えた。HZ-106。職員は結び付けを確かめ直す）。担当医の対応がなければ 409 `physician-link-missing`、結び付けの診療科コードが今の診療科の対応表にない・別の診療科を指せば 409 `department-link-missing`。
   7. 同じ鍵（患者番号・診療日・診療科）の中途データの送信（`generation` 1）が別の受付にあれば 409 `same-day-medical-data-submitted`（同じ患者のときだけ `encounterId` を返す。来院の送信の手順5と同じ）。
@@ -334,7 +334,7 @@ BL-4 では、ORCA の部品のうち、応答の `Api_Result` を部品の結�
 | 場面 | 扱い |
 | --- | --- |
 | 結び付けがない | 409 `visit-link-missing`。`zero` なら来院の送信を受理まで進める、`receipt_system` ならレセコンの受付を結び付ける |
-| 確定していない処方がある・医師の記録が確定していない | 409 `open-order-drafts`・`no-finalized-record` |
+| 確定していない処方がある・医師の記録が確定していない | 409 `open-order-drafts`・`no-finalized-record`（#540 で変更：処方の訂正の下書きなら 409 `open-prescription-correction`。`prescriptions.md` 15.8 の0） |
 | 変換できない量・請求用コードのない薬 | 409 `dose-not-convertible`・`drug-claim-code-missing`（当たった行をすべて返す）。何も書かない |
 | 送るものがない | 409 `medical-data-empty` |
 | 患者の対応を結び付けの後に付け替えた | 409 `patient-link-changed` |
