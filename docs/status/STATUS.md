@@ -1,4 +1,4 @@
-最終更新：2026-12-10 1117周（#595 の security レビューを起動。clinical-safety は次周。#594 は直しをプッシュ済みでCI待ち）
+最終更新：2026-12-10 1118周（#595 の臨床安全レビューを起動。#593 は臨床安全が要修正：4表を DatabasePrivilegeRules に載せる関門の変更（devops）と PR本文の試験の対応の直しが要る。code・security の結果を待って1回で直させる）
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -32,7 +32,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 次にやること
 
-- #592 取り込み済み（#542 の残りは画面。ux の billing-link-m3-ui.md の節あり）。PR #593（#531）はCI待ち、通ればレビュー担当を起動する。PR #594（#544）は通し試験1件の直しを developer が作業中。developer #554 を起動済み（#571 の上）。画面・通し試験は ux の billing-link-m3-ui.md の節が先。#554 実装は #542 の後
+- #592 取り込み済み（#542 の残りは画面。ux の billing-link-m3-ui.md の節あり）。PR #593（#531）は臨床安全が要修正（必須1：追記だけの4表を DatabasePrivilegeRules・RecordsModule.AppendOnlyTables に載せる＝devops＋gate-change-approved、必須2：引用の読みの試験と本文の対応表）。code・security の結果後にまとめて直させる。PR #594（#544）は通し試験1件の直しを developer が作業中。developer #554 を起動済み（#571 の上）。画面・通し試験は ux の billing-link-m3-ui.md の節が先。#554 実装は #542 の後
 
 - 並行の組み合わせは `docs/requirements/m3-m5-remaining-scope.md` の6.3（組1：#186・M3-24 #554・M3-13 #542）。同じモジュールに触るものは同時にしない
 - analyst #549（M3-20a）を起動済み。ux #556 は起動済み（設計メモ作成中）
