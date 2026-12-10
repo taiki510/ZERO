@@ -228,6 +228,18 @@ describe('画面X：診察画面（REQ-303、REQ-320、visit-flow.md 14.6節）'
     expect(calls.find((c) => c.url === '/api/encounters/e-1/start-examination')?.body).toEqual({ patientId: 'p-1' })
   })
 
+  it('PI-19（#531）：予診済みの受付も「診察を始める前」で、［診察を始める］を押すまで4欄を書けない', async () => {
+    const calls = fakeServer({ status: 'pre_examined' })
+    await openExamOf(/架空　太郎/)
+    const start = await screen.findByRole('button', { name: '診察を始める' })
+    expect(field(/S（患者の訴え）/).readOnly).toBe(true)
+    expect(screen.getByText('予診済み')).toBeTruthy()
+    expect(screen.getByText(/この受付はまだ「予診済み」です/)).toBeTruthy() // 案内の文も今の状態の名前で出す（PR #593 のブラウザの確かめで「受付済み」と出ていた）
+    fireEvent.click(start)
+    await act(async () => {})
+    expect(calls.find((c) => c.url === '/api/encounters/e-1/start-examination')?.body).toEqual({ patientId: 'p-1' })
+  })
+
   it('HZ-101：受付の患者が帯2の患者と違えば、4欄を出さない', async () => {
     fakeServer({ encounterPatient: 'p-2' })
     await openExamOf(/架空　太郎/)

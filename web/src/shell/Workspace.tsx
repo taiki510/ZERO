@@ -25,13 +25,14 @@ import { ReceiptVisitsScreen } from '../billing/ReceiptVisitsScreen'
 import { fetchBillingSettings, type ReceiptVisitOwner, type ReceiptVisitRow } from '../billing/receiptVisitsApi'
 import { todayIso } from '../billing/receiptFormat'
 import { ExamScreen } from '../records/ExamScreen'
+import { PreinterviewPanel } from '../records/PreinterviewPanel'
 import { HistoryScreen } from '../records/HistoryScreen'
 import type { EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import type { AppointmentListRow, AppointmentRow } from '../appointments/api'
 import { AppointmentListScreen } from '../appointments/AppointmentListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
-import { Dialog, Notice } from '../patients/ui'
+import { Dialog, Notice, PatientNumber } from '../patients/ui'
 import { PatientBanner, type PatientRef } from './PatientBanner'
 import { parseAllergies, parseMedical, type Allergies, type MedicalBackground } from '../patients/background/api'
 import { AllergyBanner } from '../patients/background/AllergyBanner'
@@ -67,6 +68,7 @@ type View =
   | 'reviews'
   | 'links'
   | 'exam'
+  | 'preinterview'
   | 'billing'
   | 'history'
   | 'receiptVisits'
@@ -101,6 +103,10 @@ const PERM = {
   foodAllergy: 'allergy.record.food.view',
   /** 処方を読む・書く（docs/specs/prescriptions.md 7節。医師だけ）。診察画面の処方の面を出す。 */
   prescription: 'order.confirm.view',
+  /** 予診を記録する（看護師・医師は全部、管理栄養士は身長・体重だけ。中身の確かめはサーバー。preinterview.md 8節。#531）。 */
+  preinterviewRecord: 'preinterview.record.height_weight',
+  /** 予診を読む（どちらかの権限。管理栄養士は身長・体重だけが返る）。 */
+  preinterviewRead: 'preinterview.record.height_weight.view',
   /** レセコンの受付の一覧と照らし合わせ（画面L1・L2。billing-link-m3-ui.md 2節）。医事職員。持ち主の設定が receipt_system のときだけ行き先の列に出す。 */
   receiptVisits: 'billing.operate',
   /** レセコンの受付から ZERO の受付を作る（形A。表示の補助で、最後はサーバーの 403）。 */
@@ -143,6 +149,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [examDirty, setExamDirty] = useState(false)
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
+  const [preinterview, setPreinterview] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   /**
    * 予約一覧の［患者を開いて受け付ける］で開いた回の、結び付ける予約（appointments.md 13.6）。token は開いた回の印で、
    * 画面Cにはこの回だけに渡す（別の患者・別の回を開いたら当たらない。13.2）。
@@ -530,6 +537,17 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     }, row.name !== null ? `${row.name}さん` : identityText(row))
   }
 
+  /** 受付一覧の行から予診の画面を開く（#531）：患者を開く口をそのまま通し、開けたらその受付の予診の面にする。 */
+  const openPreinterview = (row: EncounterRow) => {
+    guard(() => {
+      void openPatient(row.patientId, identityText(row)).then((ok) => {
+        if (!ok) return
+        setPreinterview({ encounterId: row.encounterId, patientId: row.patientId })
+        setView('preinterview')
+      })
+    }, row.name !== null ? `${row.name}さん` : identityText(row))
+  }
+
   /** 受付一覧の行から会計連携を開く（14.2節）：患者を開く口をそのまま通し、開けたらその受付の会計連携（画面B）にする。 */
   const openBilling = (row: EncounterRow) => {
     guard(() => {
@@ -777,6 +795,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   onOpenPatient={(row) => openFromList(row.patientId, identityText(row), row.name)}
                   onSearch={() => go('search')}
                   onOpenExam={openExam}
+                  onOpenPreinterview={openPreinterview}
                   onOpenBilling={openBilling}
                 />
               ) : (
@@ -886,6 +905,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 onDirtyChange={setExamDirty}
                 registerFlush={registerExamFlush}
                 canPrescribe={can(PERM.prescription)}
+                canReadPreinterview={can(PERM.preinterviewRead)}
                 allergyText={allergyLine(allergy.view)}
                 onRereadAllergy={() => rereadAllergy('R2')}
                 accessReason={opened.ref.accessReason}
@@ -902,6 +922,29 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 }
               />
             )}
+            {view === 'preinterview' &&
+              preinterview !== null &&
+              opened !== null &&
+              opened.ref.patientId === preinterview.patientId &&
+              (can(PERM.preinterviewRecord) ? (
+                <section aria-labelledby="preinterview-title">
+                  <h2 id="preinterview-title">予診　対象：患者ID <PatientNumber value={opened.detail.patientNumber} />　{opened.detail.name}</h2>
+                  <PreinterviewPanel
+                    key={`${preinterview.encounterId}:${opened.token}`}
+                    encounterId={preinterview.encounterId}
+                    patientId={opened.ref.patientId}
+                    accessReason={opened.ref.accessReason}
+                    canRecord
+                  />
+                  <div className="form-actions">
+                    <button type="button" onClick={() => go('reception')}>
+                      受付一覧に戻る
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                denied
+              ))}
             {view === 'billing' &&
               billing !== null &&
               opened !== null &&

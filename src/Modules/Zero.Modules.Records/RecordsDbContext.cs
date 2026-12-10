@@ -12,7 +12,7 @@ namespace Zero.Modules.Records;
 /// record_draft の守る列のトリガー（tenant_id・record_id・version_number・patient_id・author の書き換えを所有者のトリガーで拒む。SQLSTATE
 /// <see cref="RecordsModule.GuardTriggerSqlState"/>）、各表の既定値 now()。
 /// </summary>
-internal sealed class RecordsDbContext : TenantScopedDbContext
+internal sealed partial class RecordsDbContext : TenantScopedDbContext
 {
     /// <summary>
     /// 欄が「空白だけ」かを DB で決めるときに除く文字（半角の空白・タブ・改行・復帰・改ページ・垂直タブ・全角の空白）。PostgreSQL の E'' の書き方。
@@ -57,6 +57,9 @@ internal sealed class RecordsDbContext : TenantScopedDbContext
         configurationBuilder.Properties<EncounterId>().HaveConversion<GuidIdentifierValueConverter<EncounterId>>();
         configurationBuilder.Properties<RecordId>().HaveConversion<GuidIdentifierValueConverter<RecordId>>();
         configurationBuilder.Properties<RecordVersionId>().HaveConversion<GuidIdentifierValueConverter<RecordVersionId>>();
+        configurationBuilder.Properties<PreinterviewId>().HaveConversion<GuidIdentifierValueConverter<PreinterviewId>>();
+        configurationBuilder.Properties<PreinterviewVersionId>().HaveConversion<GuidIdentifierValueConverter<PreinterviewVersionId>>();
+        configurationBuilder.Properties<MeasurementItemId>().HaveConversion<GuidIdentifierValueConverter<MeasurementItemId>>();
     }
 
     private static string FieldChecks(string column) => $"char_length({column}) <= {FieldMaxLength}";
@@ -165,6 +168,8 @@ internal sealed class RecordsDbContext : TenantScopedDbContext
             entity.ToTable("record_draft_discard");
             entity.HasKey(x => new { x.TenantId, x.RecordId, x.VersionNumber, x.AttemptNumber });
         });
+
+        BuildPreinterviewModel(modelBuilder);
     }
 }
 

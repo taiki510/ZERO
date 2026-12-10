@@ -40,12 +40,66 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         "billing_link/settlement_confirmed_invoice.ndjson",
     ];
 
+    /// <summary>版9で足した病名のファイル（#554、tenant-export.md 16.4）。</summary>
+    internal static readonly string[] DiseaseFiles =
+        ["orders/disease.ndjson", "orders/disease_content.ndjson", "orders/disease_content_modifier.ndjson", "orders/disease_version.ndjson"];
+
+    /// <summary>版10で足した予診と測定の項目のファイル（#531、preinterview.md 14節）。</summary>
+    internal static readonly string[] PreinterviewFiles =
+    [
+        "records/measurement_item.ndjson", "records/measurement_item_change.ndjson", "records/preinterview.ndjson", "records/preinterview_version.ndjson",
+        "records/preinterview_measurement.ndjson", "records/preinterview_voiding.ndjson",
+    ];
+
     /// <summary>
-    /// 今の書き出しを、版7の形（会計の結果の照会と会計済みのファイルと目録の行がない。#542 より前）に直す。会計済みの受付がない場面で使う
-    /// （会計済みの遷移が残ると、版7では遷移の一覧にないので拒まれる）。
+    /// 今の書き出しを、版9の形（予診と測定の項目のファイルと目録の行がない。#531 より前）に直す。予診のない場面で使う
+    /// （予診の遷移 preinterview_recorded が残ると、出どころの版がないので Records の取り込みが拒む）。
+    /// </summary>
+    internal static void MakeVersion9(string folder)
+    {
+        foreach (var path in PreinterviewFiles.Where(p => File.Exists(Path.Combine(folder, p))))
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 9;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => PreinterviewFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
+    /// <summary>
+    /// 今の書き出しを、版8の形（病名が範囲の外。#554 より前。tenant-export.md 16.9 の「今ある試験の元と期待」）に直す：病名の4つのファイルと目録の files の行を除き、
+    /// scope.excluded に orders_disease を戻し、externalReferences を病名の3行にする。master_reference の病名の版は残す（版7から）。
+    /// </summary>
+    internal static void MakeVersion8(string folder)
+    {
+        MakeVersion9(folder);
+        foreach (var path in DiseaseFiles.Where(p => File.Exists(Path.Combine(folder, p))))
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 8;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => DiseaseFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+            var excluded = m["scope"]!["excluded"]!.AsArray();
+            if (!excluded.Any(e => (string?)e!["area"] == "orders_disease"))
+                excluded.Add(new JsonObject { ["area"] = "orders_disease", ["reason"] = "病名（Orders の病名の表）。別のチケットで足す" });
+            m["externalReferences"] = new JsonArray(
+                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseId", ["target"] = "orders.disease" },
+                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseVersionId", ["target"] = "orders.disease_version" },
+                new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "diseaseVersions", ["target"] = "orders.disease_version" });
+        });
+    }
+
+    /// <summary>
+    /// 今の書き出しを、版7の形（病名がなく（<see cref="MakeVersion8"/>）、会計の結果の照会と会計済みのファイルと目録の行がない。#542 より前）に直す。
+    /// 会計済みの受付がない場面で使う（会計済みの遷移が残ると、版7では遷移の一覧にないので拒まれる）。
     /// </summary>
     internal static void MakeVersion7(string folder)
     {
+        MakeVersion8(folder);
         foreach (var path in SettlementFiles.Where(p => File.Exists(Path.Combine(folder, p))))
             File.Delete(Path.Combine(folder, path));
         RewriteManifest(folder, m =>
@@ -197,7 +251,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(8, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6、#447 で版7、#542 で版8に上げた
+        Assert.Equal(10, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();
@@ -208,6 +262,61 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         Assert.True(await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)) > 0);
         foreach (var table in new[] { "reception.appointment", "reception.appointment_event", "reception.appointment_state" })
             Assert.Equal(0, await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", s.Tenant.Id)));
+    }
+
+    [Fact]
+    [Trait("Req", "#554-5")]
+    [Trait("Hazard", "HZ-305")]
+    public async Task A_version_8_export_without_disease_files_is_imported_with_no_diseases_and_reports_diseases_not_in_export()
+    {
+        // 版8（#542 の会計済みまで。病名が範囲の外）の書き出しは、病名0件として取り込み、「病名は書き出しにない」をいつも知らせる（tenant-export.md 16.6）。
+        // 版8を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む。
+        var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var folder = await ExportOkAsync(s.Tenant);
+        var old = Clone(folder);
+        MakeVersion8(old);
+        var target = await NewTargetAsync();
+
+        var (exit, output) = await ImportAsync(target, old);
+
+        Assert.True(exit == 0, output);
+        Assert.Contains("orders.disease_not_in_export", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("orders.not_in_export", output, StringComparison.Ordinal); // 版7以上は処方を持つ（版6以下の知らせではない）
+        Assert.True(await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)) > 0);
+
+        var lying = Clone(folder);
+        RewriteManifest(lying, m => m["formatVersion"] = 8);
+        var refused = await NewTargetAsync();
+        var (refusedExit, _) = await ImportAsync(refused, lying);
+        Assert.NotEqual(0, refusedExit);
+        Assert.Equal(0, await CountAsync(refused.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)));
+    }
+
+    [Fact]
+    [Trait("Req", "PI-17")]
+    [Trait("Hazard", "HZ-135")]
+    public async Task PI17_a_version_9_export_without_preinterview_files_is_imported_and_one_claiming_version_9_with_them_is_refused()
+    {
+        // 版9（#554 の病名まで。予診がない）の書き出しは、予診・測定の項目0件として取り込む。版9を名乗りながら予診のファイルを持つ書き出しは、
+        // 知らない項目の種類として拒み、何も書かない（preinterview.md 14節、tenant-export.md 18節）。
+        var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var folder = await ExportOkAsync(s.Tenant);
+        var old = Clone(folder);
+        MakeVersion9(old);
+        var target = await NewTargetAsync();
+
+        var (exit, output) = await ImportAsync(target, old);
+
+        Assert.True(exit == 0, output);
+        Assert.True(await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)) > 0);
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM records.preinterview WHERE tenant_id = @t", ("t", s.Tenant.Id)));
+
+        var lying = Clone(folder);
+        RewriteManifest(lying, m => m["formatVersion"] = 9);
+        var refused = await NewTargetAsync();
+        var (refusedExit, _) = await ImportAsync(refused, lying);
+        Assert.NotEqual(0, refusedExit);
+        Assert.Equal(0, await CountAsync(refused.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)));
     }
 
     [Fact]

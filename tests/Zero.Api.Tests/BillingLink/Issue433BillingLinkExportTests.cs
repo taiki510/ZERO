@@ -409,7 +409,7 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
 
         // 受理・不明・拒否・取消の送信の状態（API の state と試行の一覧）が、元と同じ（受付一覧の連携の状態も同じ。7.3 の最後の項目）。
         // 処方（Orders）は #447 で書き出しの範囲に入ったので、送った後に変わった印も含めて元と比べる（tenant-export.md 15.9 の (ii)。この5つの受付は病名の明細を持たない。
-        // 病名は範囲の外のままなので、病名の明細を持つ受付なら病名の部分だけ除くことになる。HZ-306）
+        // 病名も #554 で範囲に入った（16.5 の (C) で確かめる）ので、病名の明細を持つ受付でも除かずに比べられる。HZ-306）
         foreach (var r in new[] { l.Accepted, l.Unknown, l.Rejected, l.Cancelled, l.LinkedOnly })
         {
             Assert.Equal(await BodyOkAsync(l.S.Clerk, $"{Enc}/{r.EncounterId}/billing-submissions"), await BodyOkAsync(clerk, $"{Enc}/{r.EncounterId}/billing-submissions"));
