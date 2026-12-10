@@ -107,8 +107,27 @@ public abstract class Issue542Base : Issue434Base
     {
         var r = await Ready431Async(setup: s, person: person);
         var body = Distinct(person);
-        return new Case542(r, person,
-            (string)body["nameKana"]!, DateOnly.ParseExact((string)body["birthDate"]!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        var kana = (string)body["nameKana"]!;
+        var birth = DateOnly.ParseExact((string)body["birthDate"]!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        // ZERO の来院の送信は患者の識別情報を送らない。照会の表の4（識別情報の比べ）を通すには、レセコンの患者登録に当たる準備が要る（設計メモ 14.7「模擬の相手の患者の台帳」）。
+        RegisterPatientAtReceipt(s.Tenant.Id, r.R.Number, kana, birth);
+        return new Case542(r, person, kana, birth);
+    }
+
+    /// <summary>模擬の相手の患者の台帳に、患者番号の識別情報（氏名カナ・生年月日）を置く（<c>MockReceiptSystemControl.RegisterPatient</c>。設計メモ 14.7）。</summary>
+    protected void RegisterPatientAtReceipt(Guid tenant, string patientNumber, string kana, DateOnly birth)
+    {
+        var control = Control();
+        var method = control.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(m => m.Name == "RegisterPatient")
+            ?? throw new Xunit.Sdk.XunitException("MockReceiptSystemControl.RegisterPatient（設計メモ 14.7）がまだない。");
+        var args = method.GetParameters().Select(p => p.ParameterType.Name switch
+        {
+            "TenantId" => (object?)new TenantId(tenant),
+            "ExternalPatientNumber" => BillingReflection.Make(p.ParameterType, patientNumber),
+            "ReceiptPatientIdentity" => Activator.CreateInstance(p.ParameterType, kana, birth),
+            var other => throw new Xunit.Sdk.XunitException($"RegisterPatient の引数 {other} を結べない。"),
+        }).ToArray();
+        method.Invoke(control, args);
     }
 
     /// <summary>受付を作り、レセコンで会計を確定させる（模擬の相手に伝票を持たせる）。伝票番号を返す。</summary>

@@ -328,7 +328,7 @@ public sealed class Issue542InquiryTests : Issue542Base
             Assert.Equal("receipt_visits_not_one", (string?)settlement["cause"]);
             Assert.Empty(InvoicesOf(settlement));
             Assert.DoesNotContain("5000", settlement.ToJsonString(), StringComparison.Ordinal);
-            await AssertProblemAsync(await ConfirmSettlementAsync(s.Clerk, e, p.PatientId, InquiryIdOf(settlement)), HttpStatusCode.Conflict, "settlement-not-found");
+            await AssertProblemAsync(await ConfirmSettlementAsync(s.Clerk, e, p.PatientId, InquiryIdOf(settlement)), HttpStatusCode.Conflict, "encounter-not-finished"); // 記録を確定していない受付は、14.6 の4 の最初の判定（状態）で断る。照会が found でない場合の断り（settlement-not-found）は、記録を確定した受付の試験で確かめる
             Assert.NotEqual("settled", await EncounterStatusAsync(e));
         }
 

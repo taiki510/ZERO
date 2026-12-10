@@ -96,7 +96,7 @@ public sealed class Issue542DatabaseTests : Issue542Base
         var states = await AsAdminAsync(s.Tenant.Id, async (conn, tx) =>
         {
             Task<string?> Copy(string n, string set) =>
-                InsertCopyAsync(conn, tx, InvoiceTable, "tenant_id = @t", $"seq = seq + {100 + n.Length}, invoice_number = 'IQA{n}', {set}", ("t", s.Tenant.Id));
+                InsertCopyAsync(conn, tx, InvoiceTable, "tenant_id = @t AND invoice_number NOT LIKE 'IQA%'", $"seq = seq + {100 + n.Length}, {(set.StartsWith("invoice_number", StringComparison.Ordinal) ? "" : $"invoice_number = 'IQA{n}', ")}{set}", ("t", s.Tenant.Id));
             return new Dictionary<string, string?>
             {
                 ["ok-baseline"] = await Copy("a", "billed_amount = billed_amount"),
@@ -151,7 +151,7 @@ public sealed class Issue542DatabaseTests : Issue542Base
                 ["confirmed-by-null"] = await ConfCopy($"{c3Set}, idempotency_key = gen_random_uuid(), confirmed_by = NULL"),
                 ["reused-idempotency-key"] = await ConfCopy(c3Set), // 鍵は c1 のまま（別の受付で）
                 ["inquiry-of-another-encounter"] = await ConfCopy($"encounter_id = '{c3.EncounterId}', patient_id = '{c3.PatientId}', idempotency_key = gen_random_uuid()"), // 照会は c1 のまま
-                ["inquiry-of-another-patient"] = await ConfCopy($"{c3Set}, patient_id = '{c1.PatientId}', idempotency_key = gen_random_uuid()"),
+                ["inquiry-of-another-patient"] = await ConfCopy($"encounter_id = '{c3.EncounterId}', patient_id = '{c1.PatientId}', inquiry_id = '{InquiryIdOf(inquiry3)}', idempotency_key = gen_random_uuid()"), // c3 の受付・c3 の照会に、別の患者 c1
                 ["ok-own-inquiry-new-key"] = await ConfCopy($"{c3Set}, idempotency_key = gen_random_uuid()"),
                 ["invoice-used-twice"] = await InsertCopyAsync(conn, tx, ConfirmedInvoiceTable, "confirmation_id = (SELECT id FROM billing_link.settlement_confirmation WHERE encounter_id = @e1)",
                     $"confirmation_id = '{confirm2}'", ("e1", Guid.Parse(c1.EncounterId))),
@@ -203,7 +203,7 @@ public sealed class Issue542DatabaseTests : Issue542Base
     public async Task AC5_the_settlement_tables_are_append_only_for_the_application_role_and_rows_are_tenant_scoped()
     {
         var a = await SetUpReceptionAsync();
-        var b = await SetUpReceptionAsync();
+        var b = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
         var ca = await CaseAsync(a, 1);
         await SettledAtReceiptAsync(ca);
         await SettleOkAsync(ca);
