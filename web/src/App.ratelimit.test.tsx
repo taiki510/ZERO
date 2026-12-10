@@ -53,8 +53,8 @@ describe('REQ-ACCESS-146-1 ログインの入口の回数の上限（画面）',
       await vi.advanceTimersByTimeAsync(30_000)
     })
 
-    expect(alert.textContent).toBe('しばらく待ってから試してください（約10秒）。続くときは管理者に知らせてください。')
-    expect(alert.textContent).not.toBe(loginFailedMessage)
+    expect(alert.textContent).toBe('エラー：しばらく待ってから試してください（約10秒）。続くときは管理者に知らせてください。')
+    expect(alert.textContent).not.toBe(`エラー：${loginFailedMessage}`)
     expect(loginCalls).toHaveLength(1)
     expect((screen.getByRole('button', { name: 'ログイン' }) as HTMLButtonElement).disabled).toBe(false) // 待った後に自分で押せる
   })
@@ -74,7 +74,7 @@ describe('REQ-ACCESS-146-1 ログインの入口の回数の上限（画面）',
     fireEvent.change(screen.getByLabelText('パスワード'), { target: { value: 'dummy-password-for-test' } })
     fireEvent.click(screen.getByRole('button', { name: '再認証' }))
 
-    expect((await screen.findByRole('alert')).textContent).toBe(tooManyRequestsMessage(3))
+    expect((await screen.findByRole('alert')).textContent).toBe(`エラー：${tooManyRequestsMessage(3)}`)
   })
 
   it('Retry-After が秒の整数でなければ、秒数を推測で出さない', () => {
