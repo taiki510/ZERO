@@ -45,6 +45,7 @@
 | [prescriptions.md](prescriptions.md) | 処方の入力と確定：Orders のモジュール、医薬品・用法のマスタの版（医療機関ごと、アプリは読むだけ）、量の型と変換の規則、下書き・中身・確定した版、前回の処方を写す（同じ患者を DB で守る）、記録の確定・受付の取消との連動、照合の形 | #421 |
 | [prescriptions-ui.md](prescriptions-ui.md) | 処方の画面と操作の流れ：診察画面の中の「処方」の面、写す元の選び方（開いている患者の処方だけ）、量の基準・単位の見せ方と1回量・1日量の併記、選び直しが要る印、確定の確かめ、記録の確定との関係の見せ方 | #421 |
 | [diseases.md](diseases.md) | 病名の確定：Orders に置く病名と追記だけの確定した版（版の列は枝分かれしない、訂正は理由つきの新しい版）、病名・修飾語のマスタ（`kind = 'disease'`）、受付ごとの公開の読み `IEncounterDiseasesForBilling`（BL-4b の前提）、照合・認可・医療機関の分離の試験の表 | #466 |
+| [lab-orders-and-nutrition-requests.md](lab-orders-and-nutrition-requests.md) | 検査の指示と栄養指導の依頼：Orders の種類ごとの表（処方の形）、架空の検査マスタ（`kind = 'lab'`）と符号で持つ検査のセット、「次回の受診時」を前回の受診日で読むときに結び付ける「本日の検査あり」、取消（訂正は M3-04 の後）、管理栄養士の一覧と受け付け（REQ-701 の表を変えない権限）、記録の確定・受付の取消との連動 | #532・#537 |
 | [fhir-read-api.md](fhir-read-api.md) | 本体の標準 API の読みの基本形（FHIR R4 の Patient・Appointment・Encounter）：基本形と拡張（Task）の書き分け、#273 の「本体に要る入力」との照合、`Zero.Modules.FhirApi` と Kernel の読みの口、変換（来院せずと取り消しを分ける）、クライアントの範囲と職員の確かめによる認可と M6 との整合、監査（登録の前の確かめに患者の鍵を残す表）、連携元の種類 `zero` | #308 |
 | [fhir-read-batch.md](fhir-read-batch.md) | 抽出の読みをまとめる batch の口：患者ごとの読みを並べた束（FHIR の batch）と1件の読みとの同値の約束、entry ごとの監査、束の上限と全部か無しかの失敗、応答の並び・患者の確かめ、抽出の時間の上限の2段、まとめて読む公開の口を FhirApi だけに限る構造の試験（#415）、危険事象と受入条件の案 | #417 |
 | [fhir-interchange.md](fhir-interchange.md) | FHIR / JP Core の往復変換（患者の版ごとの JP_Patient と Provenance、確定した記録の版ごとの JP_DocumentReference と取消）、正規URLの1か所の定数、独自の拡張・コード体系2つの定義、厳しい読み直し、運用者の手順 `--export-fhir`、検証器を試験だけに置く製品の検証の試験（E1 の対照） | #307 |
