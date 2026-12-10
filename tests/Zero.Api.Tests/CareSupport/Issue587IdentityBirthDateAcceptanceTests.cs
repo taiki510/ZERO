@@ -28,6 +28,9 @@ namespace Zero.Api.Tests.CareSupport;
 ///  - 古い登録（列を足す移行より前）は、試験では管理用の接続で identity_birth_date を NULL にして作る（台帳の書き換えの守りのトリガーを、その接続だけ止める）。
 ///  - POST /enrollments/search が連携元の患者の表示を返すか（6.7 は「連携元を読むたびに」と書くが 8.1 の応答に表示がない）は決まっていないので、
 ///    別の人の情報が出ないことと lastSourceState だけを確かめる。
+///  - 連携元の患者に生年月日がない・日付の一部しかない（"1982"・"1982-11"）ときは、比べられない＝本人と確かめられないので、
+///    identity_mismatch（unreadableReason=identity-mismatch）とする（6.7 は決めていない。#596 の臨床安全レビュー必須1）。中心の確かめは、
+///    readable にならず、別の人の氏名・電話番号が出ず、抽出で作業を作らず閉じないこと。
 /// </summary>
 [Trait("Issue", "587")]
 [Trait("Status", "Pending")]
@@ -195,6 +198,67 @@ public sealed class Issue587IdentityBirthDateAcceptanceTests : CareTestBase
         Assert.Equal(version, await TaskVersionAsync(c, taskId));
         Assert.Equal("unreadable", await Db("SELECT last_match_state FROM care.task WHERE tenant_id=@t AND id=@i", ("t", c.Tenant.Id), ("i", taskId)));
         Assert.Equal(1, await OpenTaskCountAsync(c, Number)); // 新しい作業も作らない
+    }
+
+    // ---- AC3・AC4 連携元の生年月日がない・一部しかないときも素通りしない（#596 の臨床安全レビュー必須1） ----
+
+    /// <summary>同じ番号の別の人。生年月日がない（null）か、日付の一部しかない。</summary>
+    private static JsonObject OtherPersonWithBirth(string? birth)
+    {
+        var other = OtherPerson();
+        if (birth is null) other.Remove("birthDate");
+        else other["birthDate"] = birth;
+        return other;
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("1982")]
+    [InlineData("1982-11")]
+    public async Task AC4_source_patient_without_full_birth_date_is_not_readable_before_extraction_and_open_task_is_not_closed(string? birth)
+    {
+        var c = await SetUpCareAsync();
+        var taskId = await OpenCase02TaskAsync(c);
+        var version = await TaskVersionAsync(c, taskId);
+        // 別の人の受診があり、照らしが素通りすると「条件に当たらなくなった」と読まれる形にする
+        await PutSourceAsync(c, OtherPersonWithBirth(birth), EncounterResource("enc-other", "pt-2", "finished", Today()));
+
+        var detail = await DetailAsync(c, taskId);
+        AssertUnreadablePatient(detail["patient"]!, "identity-mismatch", $"作業の詳細（生年月日 {birth ?? "なし"}）");
+        AssertNoSourceFacts(detail);
+        AssertHidesOtherPerson(RawText(detail), "作業の詳細");
+        var list = await ListTasksAsync(c, c.NurseA);
+        AssertUnreadablePatient(RowOf(list, taskId)["patient"]!, "identity-mismatch", "一覧の行");
+        AssertHidesOtherPerson(RawText(list), "一覧");
+
+        AdvanceDays(1);
+        await ExtractOkAsync(c);
+        Assert.Equal("identity_mismatch", await SourceStateAsync(c, Number));
+        Assert.Equal("open", await TaskStatusAsync(c, taskId));
+        Assert.Equal(version, await TaskVersionAsync(c, taskId));
+        Assert.Equal("unreadable", await Db("SELECT last_match_state FROM care.task WHERE tenant_id=@t AND id=@i", ("t", c.Tenant.Id), ("i", taskId)));
+        Assert.Equal(1, await TaskCountAsync(c, Number));
+        AssertHidesOtherPerson(RawText(await ListTasksAsync(c, c.NurseA)), "抽出の後の一覧");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("1982")]
+    [InlineData("1982-11")]
+    public async Task AC3_source_patient_without_full_birth_date_creates_no_task_in_extraction(string? birth)
+    {
+        var c = await SetUpCareAsync();
+        await SetUpCase02Async(c);
+        var d0 = Today();
+        await PutSourceAsync(c, OtherPersonWithBirth(birth));
+        AdvanceDays(21);
+        await PutSourceAsync(c, AppointmentResource("ap-2-28", "pt-2", "cancelled", d0.AddDays(28), cancelReason: "患者の都合"));
+        AdvanceDays(21);
+        await ExtractOkAsync(c);
+
+        Assert.Equal("identity_mismatch", await SourceStateAsync(c, Number));
+        Assert.Equal(0, await TaskCountAsync(c, Number));
+        Assert.Equal(1, await LastRunUnreadableAsync(c));
     }
 
     // ---- AC4 抽出を待たずに、読むたびに照らす ----
@@ -394,10 +458,12 @@ public sealed class Issue587IdentityBirthDateAcceptanceTests : CareTestBase
         Assert.DoesNotContain(EnrolledBirth, logs, StringComparison.Ordinal);
         Assert.DoesNotContain(OtherBirth, logs, StringComparison.Ordinal);
         Assert.DoesNotContain(OtherName, logs, StringComparison.Ordinal);
+        Assert.DoesNotContain(OtherPhone, logs, StringComparison.Ordinal);
         var audit = await Db("SELECT string_agg(row_to_json(a)::text, ' ') FROM audit.audit_entry a WHERE tenant_id=@t", ("t", c.Tenant.Id)) as string ?? "";
         Assert.DoesNotContain(EnrolledBirth, audit, StringComparison.Ordinal);
         Assert.DoesNotContain(OtherBirth, audit, StringComparison.Ordinal);
         Assert.DoesNotContain(OtherName, audit, StringComparison.Ordinal);
+        Assert.DoesNotContain(OtherPhone, audit, StringComparison.Ordinal);
     }
 
     // ---- AC9 乱数の順番（3.5） ----
