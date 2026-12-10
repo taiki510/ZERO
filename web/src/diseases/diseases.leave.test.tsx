@@ -1,6 +1,6 @@
 // 病名の面の入れかけ・結果の分からない確定があるまま、診察画面を離れる・帯2で患者を替えるときの知らせ（#544、diseases-ui.md 7節の「帯2で別の患者に替える」・7.1、9節）。
 // 病名は下書きを持たないので、記録の下書きの保存が済んでも黙って移らず、何が失われるかを書いて確かめる。業務画面（Workspace）ごと、偽のAPIで動かす。架空の患者だけを使う。
-import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
@@ -68,13 +68,20 @@ const physician: Session = {
   idleTimeoutSeconds: 600,
 }
 
+// 一覧を読み込む間は［病名を付ける］が押せない（disabled）ので、押せるようになってから押す
+async function openAdd() {
+  const add = await screen.findByRole('button', { name: '病名を付ける' })
+  await waitFor(() => expect(add.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(add)
+}
+
 async function openDiseaseTab() {
   render(<Workspace session={physician} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name: /架空　太郎/ }))
   fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '診察画面を開く' }))
   fireEvent.click(await screen.findByRole('tab', { name: /^病名/ }))
-  fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+  await openAdd()
   fireEvent.change(screen.getByRole('combobox', { name: '病名' }), { target: { value: '2型' } })
   fireEvent.click(await screen.findByRole('option', { name: /^2型糖尿病/ }))
 }

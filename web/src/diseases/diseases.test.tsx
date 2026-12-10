@@ -129,6 +129,13 @@ const wait = (ms: number) =>
 const posts = (calls: Call[]) => calls.filter((c) => c.method === 'POST')
 const sentDisease = (c: Call) => (c.body as { disease: { name: unknown; primary: boolean; outcome: unknown } }).disease
 
+// 一覧を読み込む間は［病名を付ける］が押せない（disabled）ので、押せるようになってから押す
+async function openAdd() {
+  const add = await screen.findByRole('button', { name: '病名を付ける' })
+  await waitFor(() => expect(add.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(add)
+}
+
 async function pickName(text: string, option: RegExp) {
   const box = screen.getByRole('combobox', { name: '病名' })
   fireEvent.change(box, { target: { value: text } })
@@ -163,7 +170,7 @@ describe('受入条件1：マスタから病名を選び、修飾語・開始日
       return undefined
     })
     show()
-    fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+    await openAdd()
     await pickName('2型', /2型糖尿病/)
     await addModifier(/急性/)
     await addModifier(/術後/)
@@ -214,7 +221,7 @@ describe('5.1・HZ-128：マスタにない病名は明示の操作だけで付�
       return undefined
     })
     show()
-    fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+    await openAdd()
     const box = screen.getByRole('combobox', { name: '病名' })
     fireEvent.change(box, { target: { value: '　架空の自由記述の病名 ' } })
     await screen.findByText('該当する病名はありません')
@@ -328,7 +335,7 @@ describe('DU-2・DU-3・DU-7：誰の・どの受付の病名か', () => {
       return undefined
     })
     show()
-    fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+    await openAdd()
     const box = screen.getByRole('combobox', { name: '病名' })
     fireEvent.change(box, { target: { value: '古' } })
     await wait(300)
@@ -366,7 +373,7 @@ describe('DU-4：409 disease-context-mismatch', () => {
       return undefined
     })
     show()
-    fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+    await openAdd()
     await pickName('2型', /2型糖尿病/)
     confirmOpen()
     confirmSend()
@@ -469,7 +476,7 @@ describe('6節：重なる病名と確かめの画面', () => {
       return undefined
     })
     show()
-    fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+    await openAdd()
     await pickName('2型', /2型糖尿病/)
     confirmOpen()
     confirmSend()
@@ -504,7 +511,7 @@ describe('6節：重なる病名と確かめの画面', () => {
       return undefined
     })
     show()
-    fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+    await openAdd()
     await pickName('2型', /2型糖尿病/)
     confirmOpen()
     const title = within(dialog()).getByRole('heading', { name: '病名を付ける' })
@@ -530,7 +537,7 @@ describe('6節：重なる病名と確かめの画面', () => {
       return undefined
     })
     show()
-    fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+    await openAdd()
     await pickName('2型', /2型糖尿病/)
     confirmOpen()
     confirmSend()
@@ -597,7 +604,7 @@ describe('7.1：確定の結果が分からないとき', () => {
       return undefined
     })
     show()
-    fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+    await openAdd()
     await pickName('2型', /2型糖尿病/)
     confirmOpen()
     confirmSend()
@@ -637,7 +644,7 @@ describe('7.1：確定の結果が分からないとき', () => {
       }),
     )
     show()
-    fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+    await openAdd()
     await pickName('2型', /2型糖尿病/)
     confirmOpen()
     confirmSend()
@@ -738,7 +745,7 @@ describe('7節：409 の後', () => {
       return undefined
     })
     show()
-    fireEvent.click(await screen.findByRole('button', { name: '病名を付ける' }))
+    await openAdd()
     await pickName('2型', /2型糖尿病/)
     confirmOpen()
     confirmSend()
@@ -752,8 +759,9 @@ describe('7節：受付の状態', () => {
   it('7_受付済みでは操作を押せず、診察終了以降は入口を出さずに文を出す', async () => {
     serve((url) => (url === '/api/encounters/e-1/diseases' ? listOf([row()]) : undefined))
     show({ status: 'accepted' })
-    expect((await screen.findByRole('button', { name: '病名を付ける' })).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('button', { name: '転帰を付ける' }).hasAttribute('disabled')).toBe(true)
+    // 一覧を読み終えてから（読み込み中の disabled と取り違えない）確かめる
+    expect((await screen.findByRole('button', { name: '転帰を付ける' })).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: '病名を付ける' }).hasAttribute('disabled')).toBe(true)
     cleanup()
     serve((url) => (url === '/api/encounters/e-1/diseases' ? listOf([row()]) : undefined))
     show({ status: 'examination_finished' })
