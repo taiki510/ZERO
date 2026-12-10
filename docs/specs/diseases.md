@@ -459,7 +459,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 | 病名の取消（REQ-323 に当たる、別の患者に付けた病名） | 追記だけの表 `orders.disease_cancellation`（理由必須）を足し、`CurrentDiseaseVersions` と 4.3 に「取消がない」を足す。受付の取消（6.5）を止めている病名を外す道になる。BL-4b の後なら BL-5 の「送った後に変わった」で知らせる |
 | BL-4b | `submission_disease_item`（BL-4 メモ 4.3）に 4.3 の値を写す。`disease_claim_code` は `DiseaseName` の `ClaimCode`、`disease_name` は未コード化のときだけ |
 | 時系列（`IPatientTimelineSource`） | 病名の付けた・転帰・訂正を時系列に足す |
-| 書き出し（#274） | 病名・中身・修飾語・版を書き出し、マスタは出典と版の文字で書く（処方メモ 12節の P-5 と同じ形） |
+| 書き出し（#274） | 病名・中身・修飾語・版を書き出し、マスタは出典と版の文字で書く（処方メモ 12節の P-5 と同じ形）。#554 で決めた：`tenant-export.md` 16節（取り込みの確かめと、会計連携の取り込みが使う口 `IPortableDiseaseCheck`） |
 | FHIR（ADR-0003） | 境界で Condition に変換する（今の版を `clinicalStatus`、`suspected` を `verificationStatus` に） |
 | 本物のマスタ（MEDIS 標準病名マスタなど。OQ-09） | 同じ表に別の出典・版として読み込む。架空のコードの病名を指す版はそのまま残る |
 
