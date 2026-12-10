@@ -34,12 +34,12 @@ function pid(value: unknown): PatientId {
 // ---- 型 ----
 
 /** 受付の状態（visit-flow.md 5.1節の符号）。 */
-export type EncounterStatus = 'accepted' | 'in_examination' | 'examination_finished' | 'awaiting_billing' | 'cancelled'
+export type EncounterStatus = 'accepted' | 'in_examination' | 'examination_finished' | 'awaiting_billing' | 'settled' | 'cancelled'
 
 export type VisitKind = 'first' | 'return'
 
 function encounterStatus(value: unknown): EncounterStatus {
-  if (value === 'accepted' || value === 'in_examination' || value === 'examination_finished' || value === 'awaiting_billing' || value === 'cancelled') return value
+  if (value === 'accepted' || value === 'in_examination' || value === 'examination_finished' || value === 'awaiting_billing' || value === 'settled' || value === 'cancelled') return value
   throw new UnexpectedResponseError('受付の状態の形が違います')
 }
 

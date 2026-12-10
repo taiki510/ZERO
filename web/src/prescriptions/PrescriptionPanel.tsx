@@ -459,7 +459,7 @@ export function PrescriptionPanel({ encounterId, patient, encounterStatus, aller
   }, [dirtyKeys, confirm, flushAll])
 
   const started = encounterStatus === 'in_examination'
-  const finished = encounterStatus === 'examination_finished' || encounterStatus === 'awaiting_billing'
+  const finished = encounterStatus === 'examination_finished' || encounterStatus === 'awaiting_billing' || encounterStatus === 'settled'
   const canCreate = started && panelBlock === null
 
   const create = async (copyFromVersionId?: string) => {

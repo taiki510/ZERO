@@ -105,11 +105,13 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_encounter_status_change_first", "(sequence = 1) = (from_status IS NULL)");
                 t.HasCheckConstraint("ck_encounter_status_change_from_status", $"from_status IS NULL OR from_status IN ({EncounterStatusCodes.SqlList})");
                 t.HasCheckConstraint("ck_encounter_status_change_to_status", $"to_status IN ({EncounterStatusCodes.SqlList})");
-                t.HasCheckConstraint("ck_encounter_status_change_cause", "cause IN ('accepted','examination_started','record_finalized','billing_submitted','cancelled')");
+                t.HasCheckConstraint("ck_encounter_status_change_cause", "cause IN ('accepted','examination_started','record_finalized','billing_submitted','settlement_confirmed','cancelled')");
                 t.HasCheckConstraint("ck_encounter_status_change_reason",
                     "(cause = 'cancelled' AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause <> 'cancelled' AND reason IS NULL)");
                 t.HasCheckConstraint("ck_encounter_status_change_source",
-                    "(cause IN ('record_finalized','billing_submitted')) = (source_id IS NOT NULL)");
+                    "(cause IN ('record_finalized','billing_submitted','settlement_confirmed')) = (source_id IS NOT NULL)");
+                // 会計済み（billing-link-m3.md 14.3）：to_status = 'settled' は原因 settlement_confirmed だけ（source_id は会計済みの記録。上の CHECK で非NULL）。
+                t.HasCheckConstraint("ck_encounter_status_change_settled_cause", "(to_status = 'settled') = (cause = 'settlement_confirmed')");
                 // 遷移の主体（ADR-0038 決定4、billing-automation.md 8.2）：system（背景の処理）は職員の列が NULL で、会計連携の送信が進めた行だけ。
                 t.HasCheckConstraint("ck_encounter_status_change_changed_by_kind", "changed_by_kind IN ('staff','system')");
                 t.HasCheckConstraint("ck_encounter_status_change_changed_by", "(changed_by_kind = 'staff') = (changed_by IS NOT NULL)");
@@ -406,9 +408,10 @@ internal static class EncounterStatusCodes
     public const string InExamination = "in_examination";
     public const string ExaminationFinished = "examination_finished";
     public const string AwaitingBilling = "awaiting_billing";
+    public const string Settled = "settled";
     public const string Cancelled = "cancelled";
 
-    public const string SqlList = "'accepted','in_examination','examination_finished','awaiting_billing','cancelled'";
+    public const string SqlList = "'accepted','in_examination','examination_finished','awaiting_billing','settled','cancelled'";
 
     public static string Code(EncounterStatus status) => status switch
     {
@@ -416,6 +419,7 @@ internal static class EncounterStatusCodes
         EncounterStatus.InExamination => InExamination,
         EncounterStatus.ExaminationFinished => ExaminationFinished,
         EncounterStatus.AwaitingBilling => AwaitingBilling,
+        EncounterStatus.Settled => Settled,
         EncounterStatus.Cancelled => Cancelled,
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
     };
@@ -427,6 +431,7 @@ internal static class EncounterStatusCodes
         InExamination => EncounterStatus.InExamination,
         ExaminationFinished => EncounterStatus.ExaminationFinished,
         AwaitingBilling => EncounterStatus.AwaitingBilling,
+        Settled => EncounterStatus.Settled,
         Cancelled => EncounterStatus.Cancelled,
         _ => throw new InvalidOperationException("受付の状態の符号が一覧にありません。"),
     };
@@ -438,6 +443,7 @@ internal static class Causes
     public const string ExaminationStarted = "examination_started";
     public const string RecordFinalized = "record_finalized";
     public const string BillingSubmitted = "billing_submitted";
+    public const string SettlementConfirmed = "settlement_confirmed";
     public const string Cancelled = "cancelled";
 }
 

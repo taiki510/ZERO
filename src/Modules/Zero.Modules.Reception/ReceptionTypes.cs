@@ -45,6 +45,9 @@ public enum EncounterStatus
     InExamination,
     ExaminationFinished,
     AwaitingBilling,
+
+    /// <summary>会計済み（billing-link-m3.md 14.3。会計待ちの次。取消より前に置き、状態の順の比べ（既に先にいるか）に使う）。</summary>
+    Settled,
     Cancelled,
 }
 
@@ -189,6 +192,14 @@ public interface IEncounterProgress
     /// ほかは <see cref="InvalidOperationException"/>（不具合）。
     /// </summary>
     Task<EncounterTransitionResult> BillingSubmittedAsync(LockedEncounter encounter, Guid submissionId, EncounterTransitionActor actor, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 会計済みにする遷移（billing-link-m3.md 14.3・14.6。#542）：診察終了・会計待ち → 会計済み。既に会計済みなら変えない。取消なら <see cref="EncounterTransitionResult.Cancelled"/>。
+    /// 受付済み・診察中（記録が確定していない）からは進めず <see cref="EncounterTransitionNotAllowedException"/>（会計連携の側が先に確かめて 409 にするので、通常は起きない）。
+    /// <paramref name="confirmationId"/> は会計済みの記録の ID（BillingLink の型を参照できないので素の Guid。visit-flow.md 4.2 の例外）。
+    /// 主体は職員だけ（M3 の会計済みは、自動でも照会した職員が主体。14.2 の6）。
+    /// </summary>
+    Task<EncounterTransitionResult> SettlementConfirmedAsync(LockedEncounter encounter, Guid confirmationId, EncounterTransitionActor actor, CancellationToken cancellationToken);
 }
 
 /// <summary>前のトランザクション（または別の作業の単位）で取った <see cref="LockedEncounter"/> を使おうとした（ロックが切れている）。</summary>

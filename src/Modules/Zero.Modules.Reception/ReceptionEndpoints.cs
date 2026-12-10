@@ -339,7 +339,7 @@ internal static class ReceptionEndpoints
                 billing = BillingJson(link),
 
                 // 記録がすべて取消された「診察終了」「会計待ち」の受付の印（#422、record-corrections.md 7.5）。
-                recordsAllVoided = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling
+                recordsAllVoided = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling or EncounterStatusCodes.Settled
                     && records.TryGetValue(r.e.Id, out var rs) && rs.AllVoided,
             };
         }).ToList();
