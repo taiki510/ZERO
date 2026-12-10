@@ -151,4 +151,43 @@ public sealed class Issue542ImplementationTests : Issue542Base
         Assert.Equal(0, await ConfirmationsAsync(s.Tenant));
         Assert.Equal("awaiting_billing", await EncounterStatusAsync(c.EncounterId));
     }
+    /// <summary>
+    /// 受付一覧の行の会計連携（billing-link-m3.md 14.9。画面の「会計確定済み」の根拠）：最新の照会の結果と照会日時だけを返し、金額・伝票番号を返さない。
+    /// 照会がなければ null。最新の照会（seq が最大）が found でなくなれば、一覧も found でなくなる。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-502-3")]
+    [Trait("Hazard", "HZ-129")]
+    public async Task AC1_the_reception_list_row_carries_only_the_latest_inquiry_state_and_time_without_amounts()
+    {
+        var s = await SetUpReceptionAsync();
+        var c = await CaseAsync(s, 1);
+        Assert.Null((await ListRowAsync(s, c.EncounterId))["billing"]!["settlement"]);
+
+        var invoice = NewInvoice();
+        Listed(c.Number, c.Kana, c.Birth, true, [InvoiceOf(c, invoice, billed: 48217, paid: 48000, unpaid: 217)]);
+        var inquiry = await InquireOkAsync542(s.Clerk, c.EncounterId, c.PatientId);
+        Assert.Equal("found", SettleState(inquiry));
+
+        var list = await AssertStatusAsync(await s.Clerk.GetAsync("/api/encounters"), HttpStatusCode.OK);
+        var row = list!["items"]!.AsArray().Single(i => (string?)i!["encounterId"] == c.EncounterId)!;
+        var settlement = row["billing"]!["settlement"]!.AsObject();
+        Assert.Equal(["inquiredAt", "state"], settlement.Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal("found", (string?)settlement["state"]);
+        Assert.Equal((string?)inquiry["inquiredAt"], (string?)settlement["inquiredAt"]);
+        var text = list.ToJsonString();
+        Assert.DoesNotContain("48217", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(invoice, text, StringComparison.Ordinal);
+
+        // 次の照会で決められなくなった（伝票の組が2つ）：一覧も最新の結果に変わる（古い found を残さない）。
+        Listed(c.Number, c.Kana, c.Birth, true, [InvoiceOf(c, NewInvoice(), group: NewInvoice()), InvoiceOf(c, NewInvoice(), group: NewInvoice())]);
+        Assert.Equal("ambiguous", SettleState(await InquireOkAsync542(s.Clerk, c.EncounterId, c.PatientId)));
+        Assert.Equal("ambiguous", (string?)(await ListRowAsync(s, c.EncounterId))["billing"]!["settlement"]!["state"]);
+    }
+
+    private static async Task<JsonNode> ListRowAsync(Setup s, string encounterId)
+    {
+        var list = await AssertStatusAsync(await s.Clerk.GetAsync("/api/encounters"), HttpStatusCode.OK);
+        return list!["items"]!.AsArray().Single(i => (string?)i!["encounterId"] == encounterId)!;
+    }
 }

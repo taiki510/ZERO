@@ -14,6 +14,7 @@ import { Dialog, Notice, PatientNumber } from '../patients/ui'
 import { fetchEncounter, type EncounterDetail } from '../reception/api'
 import { billingCell, formatTime, medicalDataText, statusLabels, visitKindLabels } from '../reception/format'
 import { guideOf, outcomeLabel } from './format'
+import { SettlementPanel } from './SettlementPanel'
 import {
   externalNumberPattern,
   fetchLedger,
@@ -564,7 +565,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
   return (
     <section aria-labelledby="billing-title" className="billing-screen">
       {header}
-      {!canOperate && <p className="field-hint">この画面は見るだけです。対応づけ・送信・照会・送り直しは医事職員が行います。</p>}
+      {!canOperate && <p className="field-hint">この画面は見るだけです。対応づけ・送信・照会・送り直し・会計の結果の照会・会計済みは医事職員が行います。</p>}
 
       <section aria-labelledby="billing-link-title" className="billing-part">
         <h3 id="billing-link-title">1. レセコンの患者番号</h3>
@@ -699,6 +700,15 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
           </div>
         )}
       </section>
+
+      <SettlementPanel
+        encounter={encounter}
+        patient={patient}
+        linked={ledger?.visitLink !== null && ledger?.visitLink !== undefined}
+        onEncounterChanged={reload}
+        onUnauthorized={env.onUnauthorized}
+        onForbidden={env.onForbidden}
+      />
 
       {linkConfirm !== null && (
         <Dialog title="レセコンの患者番号を対応づける" onCancel={linkConfirm.sending ? undefined : () => setLinkConfirm(null)}>

@@ -61,7 +61,10 @@ export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { re
   if (row.status === 'cancelled') return { text: '―', attention: false }
   const visit = visitBillingCell(row)
   const medical = medicalDataText(row.billing.medicalData)
-  return medical === null ? visit : { text: `${visit.text}／中途データ：${medical.text}`, attention: visit.attention || medical.attention }
+  const cell = medical === null ? visit : { text: `${visit.text}／中途データ：${medical.text}`, attention: visit.attention || medical.attention }
+  // 「会計確定済み」（REQ-502 の3）は、最新の会計の結果の照会が伝票を見つけたこと（billing-link-m3.md 14.2 の4・14.9）。
+  // 受理・警告つき受理・要対応の文字は消さずに後ろに足す（会計連携の軸の印で、受付の状態「会計済み」とは別の軸）。
+  return row.billing.settlement?.state === 'found' ? { text: `${cell.text}／会計確定済み`, attention: cell.attention } : cell
 }
 
 /**
