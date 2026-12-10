@@ -60,9 +60,7 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
       <form onSubmit={(event) => void handleSubmit(event)} aria-label="ログイン">
         <h2>ログイン</h2>
         {notice !== undefined && (
-          <div className="notice" role="status">
-            {notice}
-          </div>
+          <Notice kind="info">{notice}</Notice>
         )}
         <div className="field">
           <label htmlFor="login-tenant-code">医療機関コード</label>
