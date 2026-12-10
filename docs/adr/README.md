@@ -41,11 +41,12 @@
 | [0033](0033-standard-read-api-placement-and-client-scopes.md) | 本体の標準 API（FHIR R4）の読みは `Zero.Modules.FhirApi` に置き、同じプロセスの診療支援層は Kernel の読みの口から FHIR の JSON で読む。HTTP の口は M6 まで開けず、認可はクライアントに固定した範囲（SMART の書き方）と操作した職員の確かめの組 | 提案 | #308（設計メモ `docs/specs/fhir-read-api.md`） |
 | [0034](0034-standard-read-batch-and-audit-unit.md) | 本体の標準 API の読みを、患者ごとの読みを並べた束（FHIR の batch）でまとめ、1件の読みと同じ応答・同じ監査にする。まとめて読む公開の口は FhirApi だけが使える型に分ける | 提案 | #417（設計メモ `docs/specs/fhir-read-batch.md`） |
 | [0035](0035-receipt-visit-ownership-and-send-trigger.md) | レセコンの受付の持ち主を医療機関ごとの設定（`zero`・`receipt_system`）で1つに決め、ZERO の受付とは BillingLink の結び付けで対応させる。照会で見つけた受付は医師・診療科・受付時刻を比べてから受理と読み、違えば「相違」 | 提案 | #423（設計メモ `docs/specs/billing-link-m3.md`。#275 の結果） |
-| [0036](0036-orders-module-masters-and-record-finalize-link.md) | 処方を指示のモジュール（Orders）に置き、医薬品・用法のマスタを医療機関ごとの版で持ち（アプリは読むだけ）、処方の下書きが残る受付の記録の確定を止める | 提案 | #421（設計メモ `docs/specs/prescriptions.md`） |
+| [0036](0036-orders-module-masters-and-record-finalize-link.md) | 処方を指示のモジュール（Orders）に置き、医薬品・用法のマスタを医療機関ごとの版で持ち（アプリは読むだけ）、処方の下書きが残る受付の記録の確定を止める | 提案（決定3の不変条件の範囲は ADR-0041 で狭めた） | #421（設計メモ `docs/specs/prescriptions.md`） |
 | [0037](0037-record-voiding-discard-and-encounter-after-voiding.md) | 記録の取消・下書きの破棄を追記だけの表に持ち、記録がすべて取消された受付は状態を変えずに印を出し、取り消せるようにする | 提案 | #422（設計メモ `docs/specs/record-corrections.md`） |
 | [0038](0038-background-jobs-in-process-per-tenant.md) | 背景の処理は同じプロセスの中で、医療機関ごとに作業の単位を分けて動かし、職員の操作と同じ手順・同じロックの順を通す。自動の操作の主体は台帳に種類で残す | 提案 | #434（設計メモ `docs/specs/billing-automation.md`） |
 | [0039](0039-order-masters-referenced-not-exported.md) | 医療機関の書き出しでは処方のマスタを書き出さず、版を出典と版で参照し、取り込み先の ZERO が持つマスタから読み込む | 提案 | #447（設計メモ `docs/specs/tenant-export.md` 15節） |
 | [0040](0040-fhir-interchange-placement-and-validation.md) | FHIR / JP Core の往復変換は `Zero.Modules.FhirApi` に置き、検証器は試験の部品だけの依存にする。正規URLは Kernel の1つの定数から組み立て、独自の拡張・コード体系は版の種類と同一人物の疑いの印の2つに限る。記録は版ごとの DocumentReference と Provenance で、取消は `entered-in-error` と NULLIFY で表す | 提案 | #307（設計メモ `docs/specs/fhir-interchange.md`） |
+| [0041](0041-prescription-correction-and-cancellation.md) | 処方の取消を追記だけの表に持ち、破棄は列のまま試みの番号と部分の一意の索引で守る。訂正の下書きは「診察終了」の後も作れ、記録の確定は止めないが会計連携の送信は止める。処方をすべて取消した受付は中途データを削除できる | 提案 | #540（設計メモ `docs/specs/prescriptions.md` 15節。ADR-0036 の決定3の一部を改める） |
 
 ## 書き方
 
