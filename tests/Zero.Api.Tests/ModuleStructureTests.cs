@@ -33,7 +33,7 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         // #273（docs/specs/care-followup.md 4.1節、ADR-0027）。診療支援層：業務の規則（Core）は Zero.* を参照しない。FHIR の変換（Fhir）は Core だけ。
         // 宿主は基盤（Kernel・Audit・Tenancy・Access）と Core・Fhir だけで、本体の診療のモジュール（Patients・Reception・Records・BillingLink）は参照しない。
         // #308（docs/specs/fhir-read-api.md 4.1節、ADR-0033）。Fhir と宿主は本体の読みの口の契約（Contracts.FhirRead）も参照する（連携元の種類 zero）。
-        // Fhir の Kernel は設計メモの表で許されている（名前空間の定数）が、今は使わない。
+        // Fhir は名前空間の定数のために Kernel を参照する（#307。正規URL ZeroFhirCanonical から作業のコード体系を組み立てる。fhir-interchange.md 4.1）。
         ["Zero.CareSupport.Core"] = [],
         ["Zero.CareSupport.Fhir"] = ["Zero.CareSupport.Core", "Zero.Kernel", "Zero.Contracts.FhirRead"],
         ["Zero.Modules.CareSupport"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.CareSupport.Core", "Zero.CareSupport.Fhir", "Zero.Contracts.FhirRead"],

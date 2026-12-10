@@ -90,6 +90,12 @@ Docker Engine、GitHub CLI（新しい版）、.NET 10 SDK、Node.js 26、Claude
 
 すでに動いている仮想マシンに後から足すときは、何もしなくてよい（sudo も要らない）。担当が初めて `scripts/dev-app.sh browse`・`e2e` を動かしたときに、Docker がイメージを取ってくる。先に取っておくなら、利用者 zero で `cd ~/ZERO && git pull && docker compose -f deploy/compose.yaml pull browser` を実行する。ランナー（利用者 ghrunner）は同じ Docker を使うので、別に入れなくてよい。
 
+#### FHIR パッケージ（製品の検証の試験。#307）
+
+製品の検証の試験（`tests/Zero.Api.Tests/FhirApi/Interchange/`）は、FHIR 本体・JP Core・JP の用語集のパッケージ（tgz、合わせて約22MB）を、リポジトリの外（環境変数 `ZERO_FHIR_PACKAGES`、既定 `~/.cache/zero-fhir/packages`）に置いて読む。試験の部品が初回に `scripts/fetch-fhir-packages.sh` を呼び、`packages.fhir.org`・`jpfhir.jp` から取得して SHA-256 を照合する（取得済みで合えば外に出ない）。担当（利用者 zero）とランナー（利用者 ghrunner）は、それぞれのホームフォルダに取得する。何もしなくてよい（2026-12-10 にこの仮想マシンから両方に届くことを確かめた）。
+
+仮想マシンから外へ出られなくなったときは、外へ出られる所で `scripts/fetch-fhir-packages.sh` を実行し、できた3つの tgz を、利用者ごとの置き場所（`~zero/.cache/zero-fhir/packages`・`~ghrunner/.cache/zero-fhir/packages`）に写す。取得できない・SHA-256 が合わないと、検証の試験は飛ばさずに失敗する（`docs/specs/fhir-interchange.md` 7.1）。
+
 ### 8. Claude Code にログインする
 
 無人で長く動かすため、長期間使えるトークンを作る。Team プランのログインを使い、APIキー（従量課金）は使わない。

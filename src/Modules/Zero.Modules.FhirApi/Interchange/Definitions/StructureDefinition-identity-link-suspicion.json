@@ -1,0 +1,291 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "identity-link-suspicion",
+  "url": "{canonicalBase}/StructureDefinition/identity-link-suspicion",
+  "version": "0.0.1",
+  "name": "ZeroIdentityLinkSuspicion",
+  "title": "同一人物の疑いの印",
+  "status": "draft",
+  "experimental": true,
+  "description": "ZERO 独自の拡張。二人の患者が同一人物かもしれないという職員の付けた印を、今の版の Patient にだけ付ける。外した印も外した記録とともに残す。{receiverNotice}",
+  "fhirVersion": "4.0.1",
+  "kind": "complex-type",
+  "abstract": false,
+  "context": [
+    {
+      "type": "element",
+      "expression": "Patient"
+    }
+  ],
+  "type": "Extension",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Extension",
+  "derivation": "constraint",
+  "differential": {
+    "element": [
+      {
+        "id": "Extension",
+        "path": "Extension",
+        "short": "同一人物の疑いの印（ZERO 独自）",
+        "definition": "二人の患者が同一人物かもしれないという、職員の付けた印。確定した同一人物（Patient.link）ではない。外した記録も残す。",
+        "min": 0,
+        "max": "*",
+        "constraint": [
+          {
+            "key": "zero-ils-1",
+            "severity": "error",
+            "human": "外した記録（removed・removalReason・removedBy）は、3つ全部あるか、全部ないか",
+            "expression": "(extension('removed').exists() = extension('removalReason').exists()) and (extension('removed').exists() = extension('removedBy').exists())"
+          }
+        ]
+      },
+      {
+        "id": "Extension.extension",
+        "path": "Extension.extension",
+        "slicing": {
+          "discriminator": [
+            {
+              "type": "value",
+              "path": "url"
+            }
+          ],
+          "rules": "closed"
+        }
+      },
+      {
+        "id": "Extension.extension:linkId",
+        "path": "Extension.extension",
+        "sliceName": "linkId",
+        "short": "印の行のID（patients.identity_link.id）",
+        "definition": "印の行のID（patients.identity_link.id）",
+        "min": 1,
+        "max": "1"
+      },
+      {
+        "id": "Extension.extension:linkId.url",
+        "path": "Extension.extension.url",
+        "fixedUri": "linkId"
+      },
+      {
+        "id": "Extension.extension:linkId.value[x]",
+        "path": "Extension.extension.value[x]",
+        "min": 1,
+        "type": [
+          {
+            "code": "id"
+          }
+        ]
+      },
+      {
+        "id": "Extension.extension:other",
+        "path": "Extension.extension",
+        "sliceName": "other",
+        "short": "相手の患者",
+        "definition": "相手の患者",
+        "min": 1,
+        "max": "1"
+      },
+      {
+        "id": "Extension.extension:other.url",
+        "path": "Extension.extension.url",
+        "fixedUri": "other"
+      },
+      {
+        "id": "Extension.extension:other.value[x]",
+        "path": "Extension.extension.value[x]",
+        "min": 1,
+        "type": [
+          {
+            "code": "Reference",
+            "targetProfile": [
+              "http://hl7.org/fhir/StructureDefinition/Patient"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "Extension.extension:generation",
+        "path": "Extension.extension",
+        "sliceName": "generation",
+        "short": "同じ組の印の世代（外して付け直すと1つ上がる）",
+        "definition": "同じ組の印の世代（外して付け直すと1つ上がる）",
+        "min": 1,
+        "max": "1"
+      },
+      {
+        "id": "Extension.extension:generation.url",
+        "path": "Extension.extension.url",
+        "fixedUri": "generation"
+      },
+      {
+        "id": "Extension.extension:generation.value[x]",
+        "path": "Extension.extension.value[x]",
+        "min": 1,
+        "type": [
+          {
+            "code": "positiveInt"
+          }
+        ]
+      },
+      {
+        "id": "Extension.extension:reason",
+        "path": "Extension.extension",
+        "sliceName": "reason",
+        "short": "印を付けた理由",
+        "definition": "印を付けた理由",
+        "min": 1,
+        "max": "1"
+      },
+      {
+        "id": "Extension.extension:reason.url",
+        "path": "Extension.extension.url",
+        "fixedUri": "reason"
+      },
+      {
+        "id": "Extension.extension:reason.value[x]",
+        "path": "Extension.extension.value[x]",
+        "min": 1,
+        "type": [
+          {
+            "code": "string"
+          }
+        ]
+      },
+      {
+        "id": "Extension.extension:created",
+        "path": "Extension.extension",
+        "sliceName": "created",
+        "short": "印を付けた日時",
+        "definition": "印を付けた日時",
+        "min": 1,
+        "max": "1"
+      },
+      {
+        "id": "Extension.extension:created.url",
+        "path": "Extension.extension.url",
+        "fixedUri": "created"
+      },
+      {
+        "id": "Extension.extension:created.value[x]",
+        "path": "Extension.extension.value[x]",
+        "min": 1,
+        "type": [
+          {
+            "code": "dateTime"
+          }
+        ]
+      },
+      {
+        "id": "Extension.extension:createdBy",
+        "path": "Extension.extension",
+        "sliceName": "createdBy",
+        "short": "印を付けた職員",
+        "definition": "印を付けた職員",
+        "min": 1,
+        "max": "1"
+      },
+      {
+        "id": "Extension.extension:createdBy.url",
+        "path": "Extension.extension.url",
+        "fixedUri": "createdBy"
+      },
+      {
+        "id": "Extension.extension:createdBy.value[x]",
+        "path": "Extension.extension.value[x]",
+        "min": 1,
+        "type": [
+          {
+            "code": "Reference",
+            "targetProfile": [
+              "http://hl7.org/fhir/StructureDefinition/Practitioner"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "Extension.extension:removed",
+        "path": "Extension.extension",
+        "sliceName": "removed",
+        "short": "印を外した日時（外していなければなし）",
+        "definition": "印を外した日時（外していなければなし）",
+        "min": 0,
+        "max": "1"
+      },
+      {
+        "id": "Extension.extension:removed.url",
+        "path": "Extension.extension.url",
+        "fixedUri": "removed"
+      },
+      {
+        "id": "Extension.extension:removed.value[x]",
+        "path": "Extension.extension.value[x]",
+        "min": 1,
+        "type": [
+          {
+            "code": "dateTime"
+          }
+        ]
+      },
+      {
+        "id": "Extension.extension:removalReason",
+        "path": "Extension.extension",
+        "sliceName": "removalReason",
+        "short": "印を外した理由",
+        "definition": "印を外した理由",
+        "min": 0,
+        "max": "1"
+      },
+      {
+        "id": "Extension.extension:removalReason.url",
+        "path": "Extension.extension.url",
+        "fixedUri": "removalReason"
+      },
+      {
+        "id": "Extension.extension:removalReason.value[x]",
+        "path": "Extension.extension.value[x]",
+        "min": 1,
+        "type": [
+          {
+            "code": "string"
+          }
+        ]
+      },
+      {
+        "id": "Extension.extension:removedBy",
+        "path": "Extension.extension",
+        "sliceName": "removedBy",
+        "short": "印を外した職員",
+        "definition": "印を外した職員",
+        "min": 0,
+        "max": "1"
+      },
+      {
+        "id": "Extension.extension:removedBy.url",
+        "path": "Extension.extension.url",
+        "fixedUri": "removedBy"
+      },
+      {
+        "id": "Extension.extension:removedBy.value[x]",
+        "path": "Extension.extension.value[x]",
+        "min": 1,
+        "type": [
+          {
+            "code": "Reference",
+            "targetProfile": [
+              "http://hl7.org/fhir/StructureDefinition/Practitioner"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "Extension.url",
+        "path": "Extension.url",
+        "fixedUri": "{canonicalBase}/StructureDefinition/identity-link-suspicion"
+      },
+      {
+        "id": "Extension.value[x]",
+        "path": "Extension.value[x]",
+        "max": "0"
+      }
+    ]
+  }
+}

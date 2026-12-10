@@ -7,21 +7,23 @@ namespace Zero.CareSupport.Fhir;
 
 /// <summary>
 /// 作業の種類のコードと、作業の識別子の名前空間（docs/specs/care-followup.md 7.3節。#273 の範囲7）。FHIR の Coding との対応はこの1か所にだけ書く。
-/// いまの値は仮の値（実在しない .invalid のドメイン）。#307 で決める正規URLの設定ができたら、この1か所を、その設定から読む形に置き換える
-/// （置き換える箇所はこのクラスの3つの定数だけ）。
+/// URL の値は Kernel の正規URL（<see cref="Zero.Kernel.Fhir.ZeroFhirCanonical"/>。#307、docs/specs/fhir-interchange.md 4.2）から組み立てる（値〈パスの形〉は変えていない）。
 /// 受け取り側の確かめ：Coding から作業の種類に変える <see cref="TryParseTaskKind"/> は、既知の (system, code) の組だけを受け付ける
 /// （束縛が example で検証器が守らないため。E2 の 2.3節）。書き戻し（拡張）や取り込みを作るチケットは、この関数を必ず通す。
 /// </summary>
 public static class CareSupportCodeSystems
 {
-    /// <summary>作業の種類のコード体系（仮の値。#307 で置き換える）。</summary>
-    public const string TaskKindSystem = "https://zero-emr.invalid/fhir/CodeSystem/care-task-kind";
+    /// <summary>作業の種類のコード体系。</summary>
+    public const string TaskKindSystem = Zero.Kernel.Fhir.ZeroFhirCanonical.CodeSystemBase + "care-task-kind";
 
-    /// <summary>受診中断の追跡のコード（仮の値。#307 で置き換える）。</summary>
+    /// <summary>受診中断の追跡のコード。</summary>
     public const string MissedVisitFollowUpCode = "missed-visit-follow-up";
 
-    /// <summary>作業の識別子の名前空間（値は作業の uuid。仮の値。#307 で置き換える）。</summary>
-    public const string TaskIdentifierSystem = "https://zero-emr.invalid/fhir/NamingSystem/care-task";
+    /// <summary>
+    /// 作業の識別子の名前空間（値は作業の uuid）。<c>/sid/</c> にそろえるのは、値が変わり読みの口の利用者に影響するので、
+    /// 正規URLを決め直すとき（#77 の後）に一緒に行う（fhir-interchange.md 4.2 の表）。
+    /// </summary>
+    public const string TaskIdentifierSystem = Zero.Kernel.Fhir.ZeroFhirCanonical.NamingSystemBase + "care-task";
 
     private static readonly JsonSerializerOptions StrictFhir = new JsonSerializerOptions().ForFhir(ModelInfo.ModelInspector);
 

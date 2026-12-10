@@ -34,11 +34,12 @@ namespace Zero.Api.Tests.FhirApi;
 public abstract class FhirApiTestBase : Issue368Base
 {
     protected const string Probe = "/api/test-fhir/read";
-    protected const string PatientNumberSystem = "https://zero-emr.invalid/fhir/sid/patient-number";
-    protected const string AppointmentSystem = "https://zero-emr.invalid/fhir/sid/appointment";
-    protected const string EncounterSystem = "https://zero-emr.invalid/fhir/sid/encounter";
-    protected const string AppointmentKindSystem = "https://zero-emr.invalid/fhir/CodeSystem/appointment-kind";
-    protected const string DepartmentSystem = "https://zero-emr.invalid/fhir/CodeSystem/department";
+    // 正規URLの土台は ZeroFhirCanonical から組み立て、パスは試験の中で書く（#307、fhir-interchange.md 4.2。製品の名前空間の定数そのものとは比べない）。
+    protected const string PatientNumberSystem = Zero.Kernel.Fhir.ZeroFhirCanonical.SidBase + "patient-number";
+    protected const string AppointmentSystem = Zero.Kernel.Fhir.ZeroFhirCanonical.SidBase + "appointment";
+    protected const string EncounterSystem = Zero.Kernel.Fhir.ZeroFhirCanonical.SidBase + "encounter";
+    protected const string AppointmentKindSystem = Zero.Kernel.Fhir.ZeroFhirCanonical.CodeSystemBase + "appointment-kind";
+    protected const string DepartmentSystem = Zero.Kernel.Fhir.ZeroFhirCanonical.CodeSystemBase + "department";
 
     /// <summary>口に来た要求（リソースの種類）の記録（T-B2）。RecordsPortCalls が true のときだけ記録する。</summary>
     protected System.Collections.Concurrent.ConcurrentQueue<string> PortCalls { get; } = new();

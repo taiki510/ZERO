@@ -1,23 +1,29 @@
 namespace Zero.Kernel.Fhir;
 
 /// <summary>
-/// 本体の識別子とコードの名前空間（docs/specs/fhir-read-api.md 6.4節）。本体の FHIR の口（FhirApi）と、本体を連携元にする診療支援層が同じ値を使う。
-/// <c>.invalid</c> は仮の値で、公開しない。製品の正規URLは #307 で決める。
+/// 本体の識別子とコードの名前空間（docs/specs/fhir-read-api.md 6.4節、docs/specs/fhir-interchange.md 4.2）。本体の FHIR の口（FhirApi）と、本体を連携元にする診療支援層が同じ値を使う。
+/// 値はすべて <see cref="ZeroFhirCanonical.Base"/> から組み立てる（#307 で正規URLを1か所にした。値〈パスの形〉は変えていない）。
 /// </summary>
 public static class ZeroFhirNamespaces
 {
     /// <summary>Patient.identifier.system（患者番号。ADR-0022）。</summary>
-    public const string PatientNumber = "https://zero-emr.invalid/fhir/sid/patient-number";
+    public const string PatientNumber = ZeroFhirCanonical.SidBase + "patient-number";
 
     /// <summary>Appointment.identifier.system（予約ID）。</summary>
-    public const string Appointment = "https://zero-emr.invalid/fhir/sid/appointment";
+    public const string Appointment = ZeroFhirCanonical.SidBase + "appointment";
 
     /// <summary>Encounter.identifier.system（受付ID）。</summary>
-    public const string Encounter = "https://zero-emr.invalid/fhir/sid/encounter";
+    public const string Encounter = ZeroFhirCanonical.SidBase + "encounter";
 
     /// <summary>Appointment.appointmentType の符号の体系（予約の種類）。</summary>
-    public const string AppointmentKind = "https://zero-emr.invalid/fhir/CodeSystem/appointment-kind";
+    public const string AppointmentKind = ZeroFhirCanonical.CodeSystemBase + "appointment-kind";
 
     /// <summary>serviceType の符号の体系（診療科。医療機関ごとのマスタの値）。</summary>
-    public const string Department = "https://zero-emr.invalid/fhir/CodeSystem/department";
+    public const string Department = ZeroFhirCanonical.CodeSystemBase + "department";
+
+    /// <summary>基本情報の版の種類のコード体系（独自の定義の1つ目。fhir-interchange.md 4.3）。</summary>
+    public const string DemographicsChangeKind = ZeroFhirCanonical.CodeSystemBase + "demographics-change-kind";
+
+    /// <summary>同一人物の疑いの印の拡張（独自の定義の2つ目。fhir-interchange.md 4.3）。</summary>
+    public const string IdentityLinkSuspicion = ZeroFhirCanonical.StructureDefinitionBase + "identity-link-suspicion";
 }
