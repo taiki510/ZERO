@@ -33,11 +33,11 @@ function pid(value: unknown): PatientId {
 
 // ---- 型 ----
 
-/** 受付の状態（visit-flow.md 5.1節の符号）。予診済み（pre_examined）は #531（preinterview.md 6.6）。「診察を始める前」の側に入る（isBeforeExamination）。 */
-export type EncounterStatus = 'accepted' | 'pre_examined' | 'in_examination' | 'examination_finished' | 'awaiting_billing' | 'cancelled'
+/** 受付の状態（visit-flow.md 5.1節の符号）。予診済み（pre_examined）は #531（preinterview.md 6.6）。「診察を始める前」の側に入る（isBeforeExamination）。会計済み（settled）は #542。 */
+export type EncounterStatus = 'accepted' | 'pre_examined' | 'in_examination' | 'examination_finished' | 'awaiting_billing' | 'settled' | 'cancelled'
 
 /** すべての状態の符号（API の値の確かめに使う。値を足したらここと statusLabels を直す。preinterview.md 6.6）。 */
-export const encounterStatuses: readonly EncounterStatus[] = ['accepted', 'pre_examined', 'in_examination', 'examination_finished', 'awaiting_billing', 'cancelled']
+export const encounterStatuses: readonly EncounterStatus[] = ['accepted', 'pre_examined', 'in_examination', 'examination_finished', 'awaiting_billing', 'settled', 'cancelled']
 
 export function isEncounterStatus(value: unknown): value is EncounterStatus {
   return typeof value === 'string' && (encounterStatuses as readonly string[]).includes(value)

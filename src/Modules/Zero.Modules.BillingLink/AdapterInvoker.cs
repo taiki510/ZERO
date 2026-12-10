@@ -26,6 +26,15 @@ internal sealed record AttemptOutcome(string Outcome, string? ExternalVisitRef, 
 }
 
 /// <summary>
+/// 会計の結果の照会の、境目で検証した答え（billing-link-m3.md 14.4 の表の1〜2）。<see cref="List"/> があれば一覧、<see cref="PatientNotFound"/> なら相手に患者がいない、
+/// <see cref="UnavailableCause"/> があれば取得できなかった（照会の行の cause の符号）。
+/// </summary>
+internal sealed record SettlementCall(ReceiptSettlementList? List, bool PatientNotFound, string? UnavailableCause)
+{
+    public static SettlementCall Unavailable(UnknownCause cause) => new(null, false, BillingStatusRules.CauseCode(cause));
+}
+
+/// <summary>
 /// 部品の呼び出し（docs/specs/billing-link.md 6.0 の2〜4）。トランザクションの外で、DB の接続を持たずに呼ぶ。
 /// <list type="bullet">
 /// <item>上限は試行の行を足す文の直前から測る（単調な時計）。残りがなければ呼ばずに unknown（timeout）。</item>
@@ -116,6 +125,75 @@ internal sealed class AdapterInvoker(IReceiptSystemAdapter adapter, BillingLinkO
                 return u;
             default:
                 return Unavailable(UnknownCause.MalformedResponse, null);
+        }
+    }
+
+    /// <summary>
+    /// 会計の結果の照会（billing-link-m3.md 14.4 の4・14.7）。トランザクションの外で、DB の接続を持たずに呼ぶ。上限は部品の上限と同じ。
+    /// 戻り値を境目で検証し、照会の行に書ける形（<see cref="SettlementCall"/>）にする：伝票番号・まとめ伝票番号・診療科・患者番号が検証を経ていない、
+    /// 請求額・入金額が負（相手の形が外れている。DB の CHECK で 500 にせず「取得できなかった」の行を残す。PR #570 の security の推奨2）なら malformed_response。
+    /// 患者の氏名カナが ZERO の規則に合わなければ、カナだけを null にする（比べられないとして止まる）。部品の例外は adapter_fault（型の名前だけをログに出す）。
+    /// </summary>
+    public async Task<SettlementCall> FindSettlementsAsync(ReceiptSettlementQuery query)
+    {
+        var started = Stopwatch.GetTimestamp();
+        using var signal = new CancellationTokenSource(options.AdapterTimeout);
+        Task<ReceiptSettlementOutcome>? task = null;
+        ReceiptSettlementOutcome? result;
+        try
+        {
+            task = adapter.FindSettlementsAsync(query, signal.Token);
+            if (task is null)
+            {
+                return SettlementCall.Unavailable(UnknownCause.MalformedResponse);
+            }
+
+            var wait = options.AdapterTimeout - Stopwatch.GetElapsedTime(started) + GraceAfterSignal(options);
+            result = await task.WaitAsync(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, CancellationToken.None);
+        }
+        catch (TimeoutException) when (task is not null && !task.IsCompleted)
+        {
+            _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            return SettlementCall.Unavailable(UnknownCause.Timeout);
+        }
+        catch (OperationCanceledException) when (signal.IsCancellationRequested)
+        {
+            return SettlementCall.Unavailable(UnknownCause.Timeout);
+        }
+        catch (Exception ex)
+        {
+            BillingLinkLog.ListUnavailable(logger, BillingStatusRules.CauseCode(UnknownCause.AdapterFault), ex.GetType().Name); // 型の名前だけ
+            return SettlementCall.Unavailable(UnknownCause.AdapterFault);
+        }
+
+        switch (result)
+        {
+            case ReceiptSettlementOutcome.Listed { List: { Patient.Value: not null, Invoices: { } invoices } list }:
+                if (invoices.Any(i => i is null || i.Number.Value is null || (i.Group is { } g && g.Value is null) || i.Department.Value is null
+                    || i.Billed is { Value: < 0 } || i.Paid is { Value: < 0 }))
+                {
+                    return SettlementCall.Unavailable(UnknownCause.MalformedResponse);
+                }
+
+                var identity = list.PatientIdentity;
+                if (identity?.NameKana is { } kana && !PatientReading.TryCreateKey(kana, out _))
+                {
+                    BillingLinkLog.ListKanaOutsideRules(logger, 1);
+                    identity = identity with { NameKana = null };
+                }
+
+                return new SettlementCall(list with { PatientIdentity = identity, Invoices = [.. invoices] }, PatientNotFound: false, null);
+            case ReceiptSettlementOutcome.PatientNotFound:
+                return new SettlementCall(null, PatientNotFound: true, null);
+            case ReceiptSettlementOutcome.AuthFailure a when CodeOk(a.Code):
+                return new SettlementCall(null, false, SettlementCauses.AuthFailure);
+            case ReceiptSettlementOutcome.NotDelivered:
+                return new SettlementCall(null, false, SettlementCauses.NotDelivered);
+            case ReceiptSettlementOutcome.Unknown u when CodeOk(u.Code) && u.Cause is UnknownCause.Timeout or UnknownCause.Transport or UnknownCause.AdapterFault or UnknownCause.MalformedResponse:
+                return SettlementCall.Unavailable(u.Cause);
+            default:
+                // 照会の口は二重登録の疑い・警告・一致の曖昧さを返さない（14.5 の CHECK の一覧の外）。検証を経ていない値・知らない派生の型も同じ。
+                return SettlementCall.Unavailable(UnknownCause.MalformedResponse);
         }
     }
 

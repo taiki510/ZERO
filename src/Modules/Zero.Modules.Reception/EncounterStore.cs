@@ -133,6 +133,17 @@ internal sealed class EncounterStore(
         return ProgressAsync(encounter, submissionId, Causes.BillingSubmitted, actor, cancellationToken);
     }
 
+    public Task<EncounterTransitionResult> SettlementConfirmedAsync(LockedEncounter encounter, Guid confirmationId, EncounterTransitionActor actor, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        if (actor.StaffId is null)
+        {
+            throw new InvalidOperationException("会計済みの遷移の主体は職員だけです（billing-link-m3.md 14.3）。");
+        }
+
+        return ProgressAsync(encounter, confirmationId, Causes.SettlementConfirmed, actor, cancellationToken);
+    }
+
     /// <summary>
     /// 遷移を書かせる主体を、今の範囲と照らして確かめる（ADR-0038 決定4、billing-automation.md 8.2）。職員の要求の中で system と書く道、
     /// 背景の処理が職員として書く道を作らない。食い違いは不具合なので例外にする。
@@ -186,8 +197,11 @@ internal sealed class EncounterStore(
         {
             Causes.RecordFinalized => EncounterStatus.ExaminationFinished,
             Causes.PreinterviewRecorded => EncounterStatus.PreExamined,
+            Causes.SettlementConfirmed => EncounterStatus.Settled,
             _ => EncounterStatus.AwaitingBilling,
         };
+
+        // 会計済みは、記録の確定・送信の操作から見て「既に先にいる」（billing-link-m3.md 14.3。会計済みの後の送信・訂正を止めない）。
         if (status >= target)
         {
             return EncounterTransitionResult.AlreadyAhead;
@@ -196,6 +210,11 @@ internal sealed class EncounterStore(
         if (cause == Causes.BillingSubmitted && status != EncounterStatus.ExaminationFinished)
         {
             throw new EncounterTransitionNotAllowedException("診察終了より前の受付は、送信で会計待ちに進めません。");
+        }
+
+        if (cause == Causes.SettlementConfirmed && status is not (EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling))
+        {
+            throw new EncounterTransitionNotAllowedException("記録の確定より前の受付は、会計済みに進めません。");
         }
 
         await TransitionAsync(encounter.EncounterId, encounter.PatientId, state, target, cause, null, source, ct, actor);

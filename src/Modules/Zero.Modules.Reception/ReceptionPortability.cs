@@ -37,6 +37,12 @@ public sealed record PortableEncounterFacts(PatientId Patient, DateOnly ServiceD
 public sealed record PortableBillingSubmittedTransition(EncounterId Encounter, int Sequence, Guid? Submission, StaffId? ChangedBy, string ChangedByKind);
 
 /// <summary>取り込んだ受付のうち、いまの状態が診察終了のもの（billing-automation.md 15.3。取り込みで確定と同時の送信を止める行を足すために会計連携が読む）。</summary>
+/// <summary>
+/// 取り込んだ受付の遷移のうち、会計済みにした遷移（cause = settlement_confirmed。billing-link-m3.md 14.3・14.11、#542）。<paramref name="Confirmation"/> は遷移の sourceId で、
+/// 会計連携の会計済みの記録（billing_link.settlement_confirmation）の ID を指す。型は会計連携のモジュールにあるので素の Guid で渡す（送信の ID と同じ例外）。
+/// </summary>
+public sealed record PortableSettlementConfirmedTransition(EncounterId Encounter, Guid? Confirmation, StaffId? ChangedBy);
+
 public sealed record PortableExaminationFinishedEncounter(EncounterId Encounter, PatientId Patient, DateOnly ServiceDate);
 
 /// <summary>取り込みの中で、他のモジュールの行の受付を確かめる公開の口（ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
@@ -50,6 +56,9 @@ public interface IPortableEncounterCheck
     /// 会計連携の取り込みが確かめるために読む（tenant-export.md 14.5節の (A)）。
     /// </summary>
     Task<IReadOnlyList<PortableBillingSubmittedTransition>> GetBillingSubmittedTransitionsAsync(CancellationToken cancellationToken);
+
+    /// <summary>いまの医療機関の受付の遷移のうち、会計済みにした遷移（cause = settlement_confirmed）のすべて（受付・番号の順。billing-link-m3.md 14.11、#542）。</summary>
+    Task<IReadOnlyList<PortableSettlementConfirmedTransition>> GetSettlementConfirmedTransitionsAsync(CancellationToken cancellationToken);
 
     /// <summary>いまの医療機関の受付のうち、いまの状態が診察終了のもの（受付の ID の順。billing-automation.md 15.3）。</summary>
     Task<IReadOnlyList<PortableExaminationFinishedEncounter>> GetExaminationFinishedAsync(CancellationToken cancellationToken);
@@ -116,6 +125,24 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
         {
             result.Add(new PortableBillingSubmittedTransition(new EncounterId(reader.GetGuid(0)), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetGuid(2),
                 reader.IsDBNull(3) ? null : new StaffId(reader.GetGuid(3)), reader.GetString(4)));
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyList<PortableSettlementConfirmedTransition>> GetSettlementConfirmedTransitionsAsync(CancellationToken cancellationToken)
+    {
+        var result = new List<PortableSettlementConfirmedTransition>();
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, """
+            SELECT encounter_id, source_id, changed_by FROM reception.encounter_status_change
+            WHERE tenant_id = @tenant AND cause = @cause ORDER BY encounter_id, sequence
+            """);
+        command.Parameters.AddWithValue("cause", Causes.SettlementConfirmed);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(new PortableSettlementConfirmedTransition(new EncounterId(reader.GetGuid(0)), reader.IsDBNull(1) ? null : reader.GetGuid(1),
+                reader.IsDBNull(2) ? null : new StaffId(reader.GetGuid(2))));
         }
 
         return result;
@@ -220,6 +247,10 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
         (EncounterStatusCodes.Accepted, EncounterStatusCodes.ExaminationFinished, Causes.RecordFinalized),
         (EncounterStatusCodes.InExamination, EncounterStatusCodes.ExaminationFinished, Causes.RecordFinalized),
         (EncounterStatusCodes.ExaminationFinished, EncounterStatusCodes.AwaitingBilling, Causes.BillingSubmitted),
+
+        // 会計済み（billing-link-m3.md 14.3。#542）。「診察終了」「会計待ち」からだけ進む。会計済みの受付は記録があるので取り消せない。
+        (EncounterStatusCodes.ExaminationFinished, EncounterStatusCodes.Settled, Causes.SettlementConfirmed),
+        (EncounterStatusCodes.AwaitingBilling, EncounterStatusCodes.Settled, Causes.SettlementConfirmed),
         (EncounterStatusCodes.Accepted, EncounterStatusCodes.Cancelled, Causes.Cancelled),
         (EncounterStatusCodes.InExamination, EncounterStatusCodes.Cancelled, Causes.Cancelled),
         (EncounterStatusCodes.PreExamined, EncounterStatusCodes.Cancelled, Causes.Cancelled), // 予診を取消した後の受付の取消（#531）

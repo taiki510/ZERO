@@ -631,7 +631,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         lines.push('この受付の処方が残っているかを確かめられませんでした。「処方」のタブで確かめてください（記録の取消では処方は取消されません）。')
       }
       if (r.value.encounterRecordsAllVoided) {
-        if (r.value.encounterStatus === 'awaiting_billing') {
+        if (r.value.encounterStatus === 'awaiting_billing' || r.value.encounterStatus === 'settled') {
           lines.push('この受付の医師の記録は、すべて取消になりました。会計連携へ送った後のため、受付はここでは取り消せません（レセコンの側の取消が要ります）。医事職員に知らせてください。')
         } else if (liveRx === 0) {
           lines.push('この受付の医師の記録は、すべて取消になりました。患者がこの受付で来院していないなら、医事職員に受付の取消を頼んでください（受付一覧に「記録はすべて取消」と出ます）。')

@@ -339,7 +339,7 @@ internal static class ReceptionEndpoints
                 billing = BillingJson(link),
 
                 // 記録がすべて取消された「診察終了」「会計待ち」の受付の印（#422、record-corrections.md 7.5）。
-                recordsAllVoided = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling
+                recordsAllVoided = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling or EncounterStatusCodes.Settled
                     && records.TryGetValue(r.e.Id, out var rs) && rs.AllVoided,
             };
         }).ToList();
@@ -595,6 +595,13 @@ internal static class ReceptionEndpoints
                 : Problem(StatusCodes.Status409Conflict, "encounter-already-cancelled", "この受付は既に取り消されています");
         }
 
+        // 会計済みは、記録をすべて取消していても取り消さない（書き出しの遷移の一覧に settled → cancelled はない。戻すのは M3-16 の手での戻し。billing-link-m3.md 14.3）。
+        if (status == EncounterStatus.Settled)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return EncounterSettled();
+        }
+
         // レセコンの側（billing-link-m3.md 12.6。#431）：#422 の仮の止め（会計待ちなら 409 encounter-billing-submitted）を、BillingLink の台帳の答えに置き換える。
         // 受付の行のロックの後、記録の有無の確かめの前に聞く（照会・削除が済むまで、ほかの判断をしない）。
         var answer = await receipt.CheckAsync(rows.Encounter.Id, ct);
@@ -617,6 +624,10 @@ internal static class ReceptionEndpoints
         await unitOfWork.CommitAsync(ct);
         return CancelledResult(rows.Encounter.Id, returned, answer == EncounterReceiptCancellationAnswer.ReceiptSystemOwned ? "at_receipt_required" : null);
     }
+
+    /// <summary>会計済みの受付の取消の 409（billing-link-m3.md 14.3）。</summary>
+    internal static IResult EncounterSettled() =>
+        Problem(StatusCodes.Status409Conflict, "encounter-settled", "会計済みの受付は取り消せません");
 
     /// <summary>レセコンの側の答えの 409（12.6 の表）。取り消してよければ null。</summary>
     internal static IResult? ReceiptCancellationProblem(EncounterReceiptCancellationAnswer answer) => answer switch

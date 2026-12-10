@@ -298,7 +298,7 @@ internal static class PrescriptionsEndpoints
             return Conflict("encounter-cancelled", "取り消された受付です");
         }
 
-        if (locked.Status is EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling)
+        if (locked.Status is EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling or EncounterStatus.Settled)
         {
             await unitOfWork.RollbackAsync(ct);
             return Conflict("encounter-examination-finished", "記録を確定した後の受付には、処方を作れません");

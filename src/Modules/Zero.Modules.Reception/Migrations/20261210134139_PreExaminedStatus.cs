@@ -34,25 +34,25 @@ namespace Zero.Modules.Reception.Migrations
                 name: "ck_encounter_status_change_cause",
                 schema: "reception",
                 table: "encounter_status_change",
-                sql: "cause IN ('accepted','examination_started','record_finalized','billing_submitted','cancelled','preinterview_recorded')");
+                sql: "cause IN ('accepted','examination_started','record_finalized','billing_submitted','settlement_confirmed','cancelled','preinterview_recorded')");
 
             migrationBuilder.AddCheckConstraint(
                 name: "ck_encounter_status_change_from_status",
                 schema: "reception",
                 table: "encounter_status_change",
-                sql: "from_status IS NULL OR from_status IN ('accepted','pre_examined','in_examination','examination_finished','awaiting_billing','cancelled')");
+                sql: "from_status IS NULL OR from_status IN ('accepted','pre_examined','in_examination','examination_finished','awaiting_billing','settled','cancelled')");
 
             migrationBuilder.AddCheckConstraint(
                 name: "ck_encounter_status_change_source",
                 schema: "reception",
                 table: "encounter_status_change",
-                sql: "(cause IN ('record_finalized','billing_submitted','preinterview_recorded')) = (source_id IS NOT NULL)");
+                sql: "(cause IN ('record_finalized','billing_submitted','settlement_confirmed','preinterview_recorded')) = (source_id IS NOT NULL)");
 
             migrationBuilder.AddCheckConstraint(
                 name: "ck_encounter_status_change_to_status",
                 schema: "reception",
                 table: "encounter_status_change",
-                sql: "to_status IN ('accepted','pre_examined','in_examination','examination_finished','awaiting_billing','cancelled')");
+                sql: "to_status IN ('accepted','pre_examined','in_examination','examination_finished','awaiting_billing','settled','cancelled')");
         }
 
         /// <inheritdoc />
@@ -82,25 +82,25 @@ namespace Zero.Modules.Reception.Migrations
                 name: "ck_encounter_status_change_cause",
                 schema: "reception",
                 table: "encounter_status_change",
-                sql: "cause IN ('accepted','examination_started','record_finalized','billing_submitted','cancelled')");
+                sql: "cause IN ('accepted','examination_started','record_finalized','billing_submitted','settlement_confirmed','cancelled')");
 
             migrationBuilder.AddCheckConstraint(
                 name: "ck_encounter_status_change_from_status",
                 schema: "reception",
                 table: "encounter_status_change",
-                sql: "from_status IS NULL OR from_status IN ('accepted','in_examination','examination_finished','awaiting_billing','cancelled')");
+                sql: "from_status IS NULL OR from_status IN ('accepted','in_examination','examination_finished','awaiting_billing','settled','cancelled')");
 
             migrationBuilder.AddCheckConstraint(
                 name: "ck_encounter_status_change_source",
                 schema: "reception",
                 table: "encounter_status_change",
-                sql: "(cause IN ('record_finalized','billing_submitted')) = (source_id IS NOT NULL)");
+                sql: "(cause IN ('record_finalized','billing_submitted','settlement_confirmed')) = (source_id IS NOT NULL)");
 
             migrationBuilder.AddCheckConstraint(
                 name: "ck_encounter_status_change_to_status",
                 schema: "reception",
                 table: "encounter_status_change",
-                sql: "to_status IN ('accepted','in_examination','examination_finished','awaiting_billing','cancelled')");
+                sql: "to_status IN ('accepted','in_examination','examination_finished','awaiting_billing','settled','cancelled')");
         }
     }
 }
