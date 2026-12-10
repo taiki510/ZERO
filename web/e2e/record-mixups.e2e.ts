@@ -209,7 +209,7 @@ test('NFR-027 の4・HZ-101：2つのタブで別の患者の受付を開き、�
   // タブ2（患者Bの画面）は、Aの内容を持たず、確定した記録もない。
   await tab2.reload()
   await openExam(tab2, b)
-  await expect(tab2.getByText('まだありません。')).toBeVisible()
+  await expect(tab2.getByText('まだありません。', { exact: true })).toBeVisible()
   await expect(tab2.getByText('Aの訴え')).toHaveCount(0)
   await expect(tab2.getByText('診察終了', { exact: true })).toHaveCount(0)
 })
