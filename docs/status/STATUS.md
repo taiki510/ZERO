@@ -1,4 +1,4 @@
-最終更新：2026-12-10 1089周（developer #542 は #592 の backend 失敗に対応中のため keep）
+最終更新：2026-12-10 1090周（developer #542 終了。#592 の CI を再実行中）
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
 - 同時に動かす開発担当の上限：3
 - 1サイクルで新しく起動する担当の上限：6
@@ -32,7 +32,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 次にやること
 
-- 実行中：developer（#592 に #574 の直し 7cad540 を取り込む）。次：#592 が通れば code・security レビューと gate-change-approved（DatabasePrivilegeRules）。画面・通し試験は ux の billing-link-m3-ui.md の節が先。#554 実装は #542 の後
+- #592 は直しを取り込み済み、CI 再実行中（backend の失敗は MSBuild の環境の問題）。次：#592 が通れば code・security レビューと gate-change-approved（DatabasePrivilegeRules）。画面・通し試験は ux の billing-link-m3-ui.md の節が先。#554 実装は #542 の後
 
 - 並行の組み合わせは `docs/requirements/m3-m5-remaining-scope.md` の6.3（組1：#186・M3-24 #554・M3-13 #542）。同じモジュールに触るものは同時にしない
 - analyst #549（M3-20a）を起動済み。ux #556 は起動済み（設計メモ作成中）
