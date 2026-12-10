@@ -369,8 +369,9 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版4（#433、BL-7）：会計連携の台帳（`billing_link/*.ndjson`。15の項目の種類）を足した。読める版は `[1, 2, 3, 4]`。版1〜3の書き出しには会計連携のファイルがないので、取り込みでは0件として読み、遷移 `billing_submitted` のある受付を知らせ `billing_link.submitted_without_ledger` で出す。中身と古い版の読み方は 14.6。
 - 版6（#467、BL-4b）：会計連携の送った病名の明細の項目の種類 `billing_link.submission_disease_item`（`billing_link/submission_disease_item.ndjson`。項目は表の列と同じ。`billing-medical-data.md` 4.3）を足す。版1〜5の書き出しにはこのファイルがなく、0件として読む（版5までの中途データの送信は病名の件数がいつも0）。病名の ID・版の ID は Orders を指すので、Orders が範囲の外の間は目録の `externalReferences` に挙げる（14.6）。
 - 版7（#447）：処方の項目の種類（`orders/*.ndjson`。マスタの版の参照 `orders.master_reference` と処方の6つ）を足した。マスタの行は書き出さない。読める版は `[1, …, 7]`。版1〜6の書き出しには Orders のファイルがなく、0件として読み、知らせ `orders.not_in_export`（明細が処方を指せば `billing_link.prescription_not_in_export` と件数も）を出す。版1〜6を名乗りながら `orders/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 15節。
-- 版8（#554）：病名の4つの項目の種類（`orders/disease.ndjson`・`disease_content.ndjson`・`disease_content_modifier.ndjson`・`disease_version.ndjson`）を足し、会計連携の病名の参照を範囲の中の参照にした。読める版は `[1, …, 8]`。版7以下の書き出しには病名のファイルがなく、0件として読み、版7では知らせ `orders.disease_not_in_export` を出す（明細・「直した」の記録が病名を指せば `billing_link.disease_not_in_export` と件数も）。版7以下を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 16節。
-- 版9（#560。実装の時点の main の版の次）：診療支援層の保存先の9つの項目の種類（`care/*.ndjson`）を足し、`scope.excluded` から `care` を外す。`care.setting` は変更の記録から作り直す。版8以下の書き出しには `care` のファイルがなく、0件として読み、知らせ `care.not_in_export` を出す。版8以下を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 17節。
+- 版8（#542）：会計連携の会計の結果の照会と会計済みの4つの項目の種類（`billing_link/settlement_*.ndjson`）を足した。中身と古い版の読み方は `billing-link-m3.md` 14.11。
+- 版9（#554。16節の設計では版8としていたが、#542 が先に版8を使ったので、その次。16.6）：病名の4つの項目の種類（`orders/disease.ndjson`・`disease_content.ndjson`・`disease_content_modifier.ndjson`・`disease_version.ndjson`）を足し、会計連携の病名の参照を範囲の中の参照にした（`externalReferences` は空の配列になった）。読める版は `[1, …, 9]`。版8以下の書き出しには病名のファイルがなく、0件として読み、版7・8では知らせ `orders.disease_not_in_export` を出す（版6以下は `orders.not_in_export` がこれを含む。明細・「直した」の記録が病名を指せば、どの古い版でも `billing_link.disease_not_in_export` と件数も）。版8以下を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 16節。
+- 版10（#560。実装の時点の main の版の次。#554 が版9を使った）：診療支援層の保存先の9つの項目の種類（`care/*.ndjson`）を足し、`scope.excluded` から `care` を外す。`care.setting` は変更の記録から作り直す。版9以下の書き出しには `care` のファイルがなく、0件として読み、知らせ `care.not_in_export` を出す。版9以下を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 17節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1220,6 +1221,8 @@ public interface IPortableDiseaseCheck
 - 中身の病名の版：`diseaseMasterSource`・`diseaseMasterVersion`・`diseaseCode` は「全部 null（未コード化）か全部ある（コード化）」。片方だけの null は `value.invalid`（DB の `ck_disease_content_coded` と同じ）。修飾語の3つは非 null。
 - 日付（`startedOn`・`outcomeOn`）は `YYYY-MM-DD`。符号（`outcome`・`changeKind`）は DB の CHECK の値そのもの。`modifierCount`・`seq`・`versionNumber`・`patientDemographicsVersion` は JSON の整数。
 - 未コード化の `diseaseName` と `correctionReason` は、API の入力と同じ文字の検査（使えない文字。`patient-background.md` の一覧）を通し、通らなければ `value.invalid`（取り込み先の画面に、細工した制御文字・向きを変える文字を出さない）。
+  - 実装（#554）で決めた細部：長さも API と同じに確かめる（#575 のセキュリティのレビューの推奨1）。未コード化の `diseaseName` は前後の空白のない1〜200文字で使えない文字なし（`DiseaseInput`。API は前後の空白を除いて保存する）。`correctionReason` は訂正の版だけにあり、前後の空白のない1〜500文字（`DiseasesEndpoints`）。どれも反すれば `value.invalid`（DB の CHECK より先に、ファイル・行・項目を出して止める）。
+  - `correctionReason` の使えない文字は、取り込みでは確かめない。今の API（`DiseasesEndpoints` の変える操作）が訂正の理由の使えない文字を確かめずに保存するため、取り込みだけで確かめると、API で書けた正しい版を拒み引っ越し・復元が止まる（HZ-310）。API の側で確かめるようにするかは別のチケットで決める（#554 の実装の PR の報告）。
 - 取り込みで入れる順：病名 → 中身 → 修飾語 → 版（病名ごとに版の番号の順）。修飾語は、中身を版が指す前に入れる（封のトリガー `orders.disease_content_sealed` が `ZR003` で拒むため）。
 
 ### 16.5 取り込みで確かめること
@@ -1294,7 +1297,7 @@ DB の制約が確かめることは DB に任せる（中身・版は病名の�
 
 ### 16.6 形の版と目録
 
-- 形の版を1つ上げて **8** にする（実装の時点の main の版が7のとき。先に別の変更が版を上げていれば、その次）。読める版の一覧に足す。病名の4つの項目の種類は、この版から（`PortableItemType.SinceFormatVersion`）。古い版を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む（何も書かない）。
+- 形の版を1つ上げて **8** にする（実装の時点の main の版が7のとき。先に別の変更が版を上げていれば、その次）。実装（#554）の時点では #542 が版8を使っていたので **9** にした。この節の「版7」「版7以下」は、実装では「版7・8」「版8以下」と読む（病名がないのは版8以下。知らせ `orders.disease_not_in_export` は版7・8で出す）。読める版の一覧に足す。病名の4つの項目の種類は、この版から（`PortableItemType.SinceFormatVersion`）。古い版を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む（何も書かない）。
 - 目録：`scope.excluded` から `orders_disease` を外す。`scope.included`・`notExported` は変えない（`orders`・`order_masters` は版7から）。
 - `externalReferences`：病名の3行（`billing_link.submission_disease_item` の `diseaseId`・`diseaseVersionId`、`billing_link.manual_resolution` の `diseaseVersions`）を外す（範囲の中の参照になり、16.5 の (C) で確かめる）。ほかに行がなければ空の配列にする（項目は省かない。3.2節）。
 - 5.4節の版の履歴に版8を足す。
@@ -1374,7 +1377,7 @@ DB の制約が確かめることは DB に任せる（中身・版は病名の�
 
 ### 16.10 未決事項
 
-1. **版7の書き出しを取り込んだ先での、中途データの削除**：版7の書き出しは処方を持ち、病名を持たない。取り込み先で、処方と病名を送って受理された受付の中途データを削除すると、今の守り（`CorrectionOperations` の `no-prescriptions-to-resend`。送り直す処方・病名が1つもなければ削除を送らない）は処方があるので通り、送り直しが病名なしになり、レセコンの病名だけが消える（HZ-306）。16.6 の知らせ（`billing_link.disease_not_in_export`）で運用者に知らせるが、止める守りはない。削除の前に「送った病名の版が取り込み先に見えない」なら止める守りを足すかを、別のチケットで決める（PM にチケットを作るよう知らせる）。版7の書き出しが実際に使われるのは、#447 の取り込みから #554 の取り込みまでの間の書き出しだけで、試作の間は影響が小さい。
+1. **版7の書き出しを取り込んだ先での、中途データの削除**：版7の書き出しは処方を持ち、病名を持たない。取り込み先で、処方と病名を送って受理された受付の中途データを削除すると、今の守り（`CorrectionOperations` の `no-prescriptions-to-resend`。送り直す処方・病名が1つもなければ削除を送らない）は処方があるので通り、送り直しが病名なしになり、レセコンの病名だけが消える（HZ-306）。16.6 の知らせ（`billing_link.disease_not_in_export`）で運用者に知らせるが、止める守りはない。削除の前に「送った病名の版が取り込み先に見えない」なら止める守りを足すかを、別のチケット（#582。本番前）で決める。版7の書き出しが実際に使われるのは、#447 の取り込みから #554 の取り込みまでの間の書き出しだけで、試作の間は影響が小さい（実装では版8（#542）の書き出しも病名を持たないので、同じ扱いになる。16.6）。
 2. **代行入力・病名の取消**（diseases.md 12節）：`disease_draft`・`disease_cancellation` を足すチケットで、形の版を上げてこの節に項目の種類と確かめを足す。取消を足すと「今の版」の決め方が変わるので、16.5 の (V) の「版のない病名」と (C) の確かめを見直す。
 
 ## 17. 診療支援層の保存先（`care`）を範囲に足す（#560。M5-06）

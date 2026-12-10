@@ -16,6 +16,12 @@ public static class OrdersPortability
     /// <summary>処方とマスタの版の参照の項目の種類を足した形の版（tenant-export.md 15.6、5.4節）。</summary>
     public const int SinceFormatVersion = 7;
 
+    /// <summary>病名の4つの項目の種類を足した形の版（tenant-export.md 16.6、#554。版8は #542 が使ったので、その次）。</summary>
+    public const int DiseaseSinceFormatVersion = 9;
+
+    /// <summary>形の版7・8の書き出しには病名がない、の知らせの符号（16.6）。版6以下は <see cref="NotInExportRule"/> がこれを含む。</summary>
+    public const string DiseaseNotInExportRule = "orders.disease_not_in_export";
+
     /// <summary>古い版（版6以下）の書き出しには処方・病名がない、の知らせの符号（15.5 の最後）。</summary>
     public const string NotInExportRule = "orders.not_in_export";
 
@@ -30,6 +36,7 @@ public static class OrdersPortability
     {
         services.AddScoped<ITenantPortableSection, OrdersPortableSection>();
         services.AddScoped<IPortablePrescriptionCheck, PortablePrescriptionCheck>();
+        services.AddScoped<IPortableDiseaseCheck, PortableDiseaseCheck>();
         return services;
     }
 
@@ -128,7 +135,7 @@ internal sealed class PortablePrescriptionCheck(IUnitOfWork unitOfWork, ITenantC
 /// 取り込みでは、マスタの参照（15.5 の (M)）、受付と患者の組・基本情報の版・職員（(A)）、写した元（(H)）、通常の書き込みがアプリで確かめている判断（(B)）を確かめる。
 /// 拒む理由には、ファイル・行の番号・項目・規則の符号だけを出し、値（種類・出典・版の文字を含む）は出さない。
 /// </summary>
-internal sealed class OrdersPortableSection(
+internal sealed partial class OrdersPortableSection(
     IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck, IPortableEncounterCheck encounterCheck)
     : ITenantPortableSection
 {
@@ -169,7 +176,8 @@ internal sealed class OrdersPortableSection(
 
     public string Section => "orders";
 
-    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [MasterReference, Prescription, Content, Line, TimingDose, Draft, Version];
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } =
+        [MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
@@ -213,6 +221,7 @@ internal sealed class OrdersPortableSection(
                    finalized_from_revision, finalize_request_id, patient_demographics_version, acknowledged_note_lines
             FROM orders.prescription_version WHERE tenant_id = @tenant ORDER BY prescription_id, version_number
             """, cancellationToken);
+        await ExportDiseasesAsync(writer, cancellationToken);
     }
 
     // ---- 何かを書く前の確かめ：マスタの参照（15.5 の (M)） ----
@@ -278,6 +287,7 @@ internal sealed class OrdersPortableSection(
             }
         }
 
+        ValidateDiseaseReferences(reader, known);
         return Task.CompletedTask;
     }
 
@@ -755,6 +765,8 @@ internal sealed class OrdersPortableSection(
                     ("discardedAt", draft.DiscardedAt), ("discardedBy", draft.DiscardedBy?.Value));
             }
         }
+
+        await ImportDiseasesAsync(reader, releases, cancellationToken);
     }
 
     /// <summary>

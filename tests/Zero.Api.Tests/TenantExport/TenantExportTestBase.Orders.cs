@@ -118,6 +118,48 @@ public abstract partial class TenantExportTestBase
         return line;
     }
 
+    // ---- 病名（#554、tenant-export.md 16節。通常の API） ----
+
+    /// <summary>基本の場面の病名に使う、埋め込みの病名のマスタの版（#466）。</summary>
+    protected internal const string CatalogDiseaseVersion = "2026.12.1";
+
+    /// <summary>
+    /// 基本の場面（7.3節）の病名：埋め込みの病名のマスタ 2026.12.1 を読み込み、受付に病名（高尿酸血症・急性の修飾語つき）を付け、同じ受付で疑いを付ける（updated）。
+    /// 病名の4つの表のどれにも行がある場面にする（行の比較・網羅の試験が病名の表を見逃さないように）。病名は Issue554 の試験の病名（ZD0001〜ZD0004）と重ならないものにする
+    /// （同じ患者に同じ病名を重ねて付けると 409。Issue554 の乱数の試験が同じ患者に病名を付ける）。受付が記録の確定の前（受付済み・診察中）のときに呼ぶ。
+    /// </summary>
+    protected internal static async Task SeedBaseDiseaseAsync(TestTenant tenant, Browser physician, string encounterId, string patientId, TestDatabase db)
+    {
+        var name = $"Zero.Modules.Orders.Masters.zero-fictional-disease-master-{CatalogDiseaseVersion}.json";
+        await using (var stream = typeof(OrdersModule).Assembly.GetManifestResourceStream(name)
+                     ?? throw new Xunit.Sdk.XunitException($"埋め込みの病名のマスタ {CatalogDiseaseVersion} がない"))
+        {
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            await OrdersModule.LoadMasterAsync(db.OwnerConnectionString, new TenantId(tenant.Id), await reader.ReadToEndAsync(Ct), Ct);
+        }
+
+        var release = (await TextsAsync(db, "SELECT id::text FROM orders.master_release WHERE tenant_id = @t AND kind = 'disease' AND version = @v",
+            ("t", tenant.Id), ("v", CatalogDiseaseVersion))).Single();
+        JsonObject Body(bool suspected) => new()
+        {
+            ["name"] = new JsonObject { ["coded"] = true, ["releaseId"] = release, ["code"] = "ZD0005" },
+            ["modifiers"] = new JsonArray(new JsonObject { ["releaseId"] = release, ["code"] = "ZM0001" }),
+            ["startedOn"] = "2025-05-01",
+            ["suspected"] = suspected,
+            ["primary"] = false,
+            ["outcome"] = new JsonObject { ["kind"] = "none" },
+        };
+        var added = await RxOkAsync(await physician.PostAsync($"{Enc}/{encounterId}/diseases", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["disease"] = Body(suspected: false),
+        }), HttpStatusCode.Created);
+        await RxOkAsync(await physician.PostAsync($"/api/diseases/{(string)added["diseaseId"]!}/versions", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedVersionId"] = (string)added["versionId"]!,
+            ["changeKind"] = "updated", ["disease"] = Body(suspected: true),
+        }), HttpStatusCode.Created);
+    }
+
     // ---- 処方の操作（通常の API） ----
 
     private static async Task<JsonNode> RxOkAsync(HttpResponseMessage response, params HttpStatusCode[] expected)

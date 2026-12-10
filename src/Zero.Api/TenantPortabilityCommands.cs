@@ -328,17 +328,14 @@ internal static class TenantPortabilityCommands
                 ["excluded"] = new JsonArray(
                     new JsonObject { ["area"] = "settings", ["reason"] = "Access の権限・認証の設定（M4 で足す。会計連携の設定は billing_link に含む）" },
                     new JsonObject { ["area"] = "auth_history", ["reason"] = "v1 の範囲外（認証と認可の出来事の履歴。M4 で決める）" },
-                    new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" },
-                    new JsonObject { ["area"] = "orders_disease", ["reason"] = "病名（Orders の病名の表）。別のチケットで足す" }),
+                    new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" }),
                 // order_masters：医薬品・用法・病名のマスタの行。版の参照（orders/master_reference.ndjson）だけを書く（tenant-export.md 15.2、ADR-0039）。
                 ["notExported"] = new JsonArray("credentials", "sessions", "transient_state", "order_masters"),
             },
             // 範囲の外の参照（tenant-export.md 14.6）。受付の遷移 billing_submitted の sourceId は会計連携を範囲に足して範囲の中の参照になった（14.5 で確かめる）。
-            // 処方の版は #447 で範囲の中の参照になった（15.5 の (C) で確かめる）。病名が範囲の外の間は、会計連携の行が指す病名の版を挙げる（15.6）。
-            ["externalReferences"] = new JsonArray(
-                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseId", ["target"] = "orders.disease" },
-                new JsonObject { ["itemType"] = "billing_link.submission_disease_item", ["field"] = "diseaseVersionId", ["target"] = "orders.disease_version" },
-                new JsonObject { ["itemType"] = "billing_link.manual_resolution", ["field"] = "diseaseVersions", ["target"] = "orders.disease_version" }),
+            // 処方の版は #447 で範囲の中の参照になった（15.5 の (C) で確かめる）。病名の版は #554 で範囲の中の参照になった（16.5 の (C) で確かめる。16.6）。
+            // ほかに範囲の外の参照はないので空の配列（項目は省かない。3.2節）。
+            ["externalReferences"] = new JsonArray(),
         };
         foreach (var (name, value) in writer.ManifestEntries)
         {
