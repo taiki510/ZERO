@@ -167,6 +167,12 @@ public enum SourceState
     Deceased,
     KeySystemMismatch,
     Malformed,
+
+    /// <summary>連携元の患者の生年月日が、登録のときに確かめた日（identity_birth_date）と違う（別の人を指している可能性。6.7節の本人の照らし）。</summary>
+    IdentityMismatch,
+
+    /// <summary>登録に本人の確かめの記録（identity_birth_date）がない（列を足す移行より前の登録。6.7節）。</summary>
+    IdentityUnconfirmed,
 }
 
 /// <summary>開いた作業の見え方（6.6節）。</summary>
@@ -234,6 +240,7 @@ public static class CareCodes
         [
             (SourceState.Readable, "readable"), (SourceState.NotFound, "not_found"), (SourceState.Ambiguous, "ambiguous"), (SourceState.Inactive, "inactive"),
             (SourceState.Deceased, "deceased"), (SourceState.KeySystemMismatch, "key_system_mismatch"), (SourceState.Malformed, "malformed"),
+            (SourceState.IdentityMismatch, "identity_mismatch"), (SourceState.IdentityUnconfirmed, "identity_unconfirmed"),
         ],
         [typeof(MatchState)] = [(MatchState.Matching, "matching"), (MatchState.NoLongerMatching, "no_longer_matching"), (MatchState.OutOfScope, "out_of_scope"), (MatchState.Unreadable, "unreadable")],
         [typeof(AssignmentKind)] = [(AssignmentKind.Assign, "assign"), (AssignmentKind.Handoff, "handoff"), (AssignmentKind.Auto, "auto")],

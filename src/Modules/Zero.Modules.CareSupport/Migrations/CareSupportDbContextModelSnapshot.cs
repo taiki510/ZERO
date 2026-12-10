@@ -136,6 +136,10 @@ namespace Zero.Modules.CareSupport.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("ended_by");
 
+                    b.Property<DateOnly?>("IdentityBirthDate")
+                        .HasColumnType("date")
+                        .HasColumnName("identity_birth_date");
+
                     b.Property<Guid?>("LastRunId")
                         .HasColumnType("uuid")
                         .HasColumnName("last_run_id");
@@ -213,7 +217,7 @@ namespace Zero.Modules.CareSupport.Migrations
 
                             t.HasCheckConstraint("ck_enrollment_program", "program IN ('diabetes')");
 
-                            t.HasCheckConstraint("ck_enrollment_source_state", "last_source_state IS NULL OR last_source_state IN ('readable','not_found','ambiguous','inactive','deceased','key_system_mismatch','malformed')");
+                            t.HasCheckConstraint("ck_enrollment_source_state", "last_source_state IS NULL OR last_source_state IN ('readable','not_found','ambiguous','inactive','deceased','key_system_mismatch','malformed','identity_mismatch','identity_unconfirmed')");
 
                             t.HasCheckConstraint("ck_enrollment_source_state_since", "(last_source_state IS NULL) = (source_state_since_run_id IS NULL)");
 

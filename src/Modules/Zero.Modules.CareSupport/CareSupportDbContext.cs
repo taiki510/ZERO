@@ -275,7 +275,13 @@ internal static class SourcePatientLookupResults
     public const string SourceUnavailable = "source_unavailable";
     public const string NotConfigured = "not_configured";
 
-    public static string SqlList => $"{CareCodes.SqlList<SourceState>()},'{SourceUnavailable}','{NotConfigured}'";
+    /// <summary>
+    /// 確かめ（登録の前）は台帳の登録と照らさないので、本人の照らしの状態（identity_mismatch・identity_unconfirmed）は入らない。
+    /// 本人の照らしを足したとき（#587）に、この CHECK を広げないよう連携元の引きの状態だけに限った。
+    /// </summary>
+    public static string SqlList =>
+        string.Join(",", Enum.GetValues<SourceState>().Where(s => !IdentityRules.IsIdentityFailure(s)).Select(s => $"'{CareCodes.Code(s)}'"))
+        + $",'{SourceUnavailable}','{NotConfigured}'";
 }
 
 /// <summary>管理対象の台帳（5.2節の care.enrollment）。</summary>
@@ -312,6 +318,13 @@ internal sealed class EnrollmentRow : ITenantScoped
     public string? LastSourceState { get; set; }
 
     public Guid? SourceStateSinceRunId { get; set; }
+
+    /// <summary>
+    /// 登録のときに職員が確かめ、サーバーが連携元と照らした生年月日（5.2節の identity_birth_date。6.5節の confirmedBirthDate）。
+    /// 本人を見分けるための照らしの値で、表示にも応答にも出さず、連携元の値が変わっても書き換えない（5.3節。DB のトリガー enrollment_guard が守る）。
+    /// NULL はこの列を足す移行より前の登録だけで、identity_unconfirmed として扱う（6.7節）。
+    /// </summary>
+    public DateOnly? IdentityBirthDate { get; set; }
 
     /// <summary>
     /// 最後の抽出で「閉じた後も条件に当たり続けている」と判定したときの、その閉じた作業（6.4節）。それ以外は NULL。
