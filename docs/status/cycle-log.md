@@ -1042,3 +1042,4 @@ PMの定例サイクルごとに1行追記する。「実行」の欄は、起�
 | 994周 | 2026-12-10 | ヘッドレス | #566 architect の直しを読み ack、code-reviewer 再起動（clinical-safety は担当上限5で次周）。#307 developer 60/180分 Bash で試験待ち→続けさせる。#186 PR#564 バックエンドCI待ち。#567 レビュー中 | idle前の確かめ：#564 CI実行中、#567/#566 レビュー待ち |
 | 2026-12-10 | 995 | ヘッドレス | architect #542（段3・準備）を起動。code #567 要修正を読んだ（clinical-safety 待ち）。取り込み・idle前の確かめ：#564 バックエンドCI実行中、#566 code再レビュー中、#567 clinical待ち | |
 | 2026-12-10 | 996 | ヘッドレス | code #566 承認を読み ack。clinical-safety #566・security #566 を起動（#90・段3）。#307 developer（62/180分、Bash で試験待ち）・#186 developer・architect #542・clinical-safety #567 は続けさせる。#567 の architect 直しと #564 のレビュー（code・security・ux）は担当上限5で次周。idle前の確かめ：#564 CI通過・レビュー未起動、#567 要修正2件・直し未起動（上限）、#566 レビュー中 | |
+| 2026-12-10 | 997周 | ヘッドレス | #567 clinical-safety（要修正）・#566 clinical-safety（承認）を読んだ。architect(540)を起動（直し）。#564 のレビューは担当上限で次周。担当監督：307 developer 64/180分 全件試験の待ち→続ける、186 developer 21/120分 PR済み、542 architect 2/60分、security-566 0/30分 |
