@@ -163,7 +163,7 @@ internal sealed class OrdersPortableSection(
     ], SinceFormatVersion: Since);
 
     /// <summary>記録の確定の後の受付の状態（処方を作れず、開いた下書きが残らない。prescriptions.md 3.3 の不変条件）。</summary>
-    private static readonly string[] FinishedStatuses = ["examination_finished", "awaiting_billing"];
+    private static readonly string[] FinishedStatuses = ["examination_finished", "awaiting_billing", "settled"];
 
     private readonly List<PortableNotice> _notices = [];
 

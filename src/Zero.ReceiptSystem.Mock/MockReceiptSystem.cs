@@ -37,6 +37,9 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
 
     private int _arranged;
 
+    /// <summary>開発の環境だけ：照会のときに、伝票のない受付の会計を確定させる（<see cref="MockReceiptSystemControl.SettleOnInquiryForEveryTenant"/>。billing-link-m3.md 14.7）。</summary>
+    private volatile bool _settleOnInquiry;
+
     public async Task<ReceiptSubmitOutcome> SubmitVisitAsync(ReceiptVisitSubmission submission, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(submission);
@@ -157,6 +160,26 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
     }
 
     /// <summary>
+    /// 会計の結果の照会（billing-link-m3.md 14.7。ORCA の収納情報の照会 incomeinfv2 に倣う）。患者番号・診療日で引き、受付の識別子を持たない。
+    /// 相手にその患者がいなければ PatientNotFound。患者の識別情報は模擬の患者の台帳（レセコンの側の受付・置いた受付・<see cref="MockReceiptSystemControl.RegisterPatient"/>）から返し、
+    /// なければ null。金額は置いた値をそのまま返す（欠けは null のまま。0 で埋めない）。別の医療機関の伝票は返さない。
+    /// </summary>
+    public Task<ReceiptSettlementOutcome> FindSettlementsAsync(ReceiptSettlementQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        cancellationToken.ThrowIfCancellationRequested(); // 合図の後に照会しない（10.3 の C9）
+        var number = query.Patient.Value ?? throw new ArgumentException("患者番号が検証を経ていません。", nameof(query));
+        var memory = For(query.Tenant);
+        memory.Place(query.ServiceDate, _placedForEveryTenant);
+        if (_settleOnInquiry)
+        {
+            memory.SettleSingleUnsettledVisit(number, query.ServiceDate);
+        }
+
+        return Task.FromResult(memory.Settlements(query.Patient, query.ServiceDate));
+    }
+
+    /// <summary>
     /// その医療機関で、ZERO の送信として受け付けた来院の写し（試験のコードからだけ使う）。レセコンの側で作った受付・故障で置いた受付は含めない
     /// （「模擬の相手に送信が届いたか」を数えるため。取り消した受付は、届いた記録として残す）。並びは診療日・通し番号の順。
     /// </summary>
@@ -176,6 +199,8 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
     internal void KnowForEveryTenant(KnownCodes codes) => _everyTenant = codes;
 
     internal void PlaceForEveryTenant(IReadOnlyList<MockPlacedVisit> visits) => _placedForEveryTenant = visits;
+
+    internal void SettleOnInquiryForEveryTenant() => _settleOnInquiry = true;
 
     internal void Know(TenantId tenant, KnownCodes codes) => For(tenant).Know(codes);
 
@@ -244,6 +269,8 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
         private readonly Dictionary<DateOnly, int> _serials = [];
         private readonly Dictionary<DateOnly, UnknownCause> _listFailures = [];
         private readonly HashSet<DateOnly> _placed = [];
+        private readonly Dictionary<string, ReceiptPatientIdentity> _patients = new(StringComparer.Ordinal);
+        private readonly List<MockInvoice> _invoices = [];
         private KnownCodes? _known;
         private int _pending;
 
@@ -297,6 +324,10 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
                         Reference = reference, Patient = visit.Patient, ServiceDate = date, Department = visit.Department, Physician = visit.Physician,
                         VisitTime = visit.VisitTime, Identity = visit.Identity,
                     });
+                    if (visit.Identity is { } placedIdentity)
+                    {
+                        _patients.TryAdd(visit.Patient.Value, placedIdentity);
+                    }
                 }
             }
         }
@@ -387,6 +418,11 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
                     FactsMissing = _factsMissing.Contains(patient.Value),
                 };
                 _entries.Add(entry);
+                if (identity is not null)
+                {
+                    _patients.TryAdd(patient.Value, identity); // 患者の台帳：最初に知った識別情報（レセコンの患者登録に当たる）
+                }
+
                 return entry;
             }
         }
@@ -505,6 +541,92 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
             }
         }
 
+        /// <summary>患者の台帳に識別情報を置く（同じ患者番号があれば置き換える。レセコンの患者登録を模す）。</summary>
+        public void RegisterPatient(string number, ReceiptPatientIdentity identity)
+        {
+            lock (_gate)
+            {
+                _patients[number] = identity;
+            }
+        }
+
+        /// <summary>取り消されていない受付の会計を確定し、伝票を置く。受付がなければ false。同じ医療機関に同じ伝票番号があれば例外（試験の誤り）。</summary>
+        public bool Settle(string visitRef, ReceiptInvoiceNumber invoice, ReceiptInvoiceNumber? group, YenAmount? billed, YenAmount? paid, YenAmount? unpaid)
+        {
+            lock (_gate)
+            {
+                var entry = _entries.FirstOrDefault(e => e.Alive && e.Reference.Value == visitRef);
+                if (entry is null)
+                {
+                    return false;
+                }
+
+                if (_invoices.Any(i => i.Number.Value == invoice.Value))
+                {
+                    throw new InvalidOperationException("同じ伝票番号の伝票がすでにあります。");
+                }
+
+                _invoices.Add(new MockInvoice(invoice, group, entry.Patient.Value, entry.ServiceDate, entry.Department) { Billed = billed, Paid = paid, Unpaid = unpaid });
+                return true;
+            }
+        }
+
+        /// <summary>伝票の入金額・未収を書き換える（入金を記録する）。伝票がなければ false。</summary>
+        public bool RecordPayment(ReceiptInvoiceNumber invoice, YenAmount? paid, YenAmount? unpaid)
+        {
+            lock (_gate)
+            {
+                var found = _invoices.FirstOrDefault(i => i.Number.Value == invoice.Value);
+                if (found is null)
+                {
+                    return false;
+                }
+
+                found.Paid = paid;
+                found.Unpaid = unpaid;
+                return true;
+            }
+        }
+
+        /// <summary>開発の環境だけ：その患者・その日に、伝票のない取り消されていない受付がちょうど1つなら、架空の金額で会計を確定する。</summary>
+        public void SettleSingleUnsettledVisit(string number, DateOnly date)
+        {
+            lock (_gate)
+            {
+                var visits = _entries.Where(e => e.Alive && e.Patient.Value == number && e.ServiceDate == date).ToList();
+                if (visits.Count != 1 || _invoices.Any(i => i.Patient == number && i.Date == date))
+                {
+                    return;
+                }
+
+                var text = string.Create(CultureInfo.InvariantCulture, $"DEV{date:yyyyMMdd}{_invoices.Count + 1:D5}");
+                var invoice = ReceiptInvoiceNumber.TryParse(text, out var parsed) ? parsed : throw new InvalidOperationException("模擬の相手の伝票番号の形が誤っています。");
+                _invoices.Add(new MockInvoice(invoice, null, number, date, visits[0].Department)
+                {
+                    Billed = YenAmount.From(1230), Paid = YenAmount.From(1230), Unpaid = YenAmount.From(0),
+                });
+            }
+        }
+
+        /// <summary>患者番号・診療日の伝票（受付の識別子を持たない）。患者を知らなければ PatientNotFound。</summary>
+        public ReceiptSettlementOutcome Settlements(ExternalPatientNumber patient, DateOnly date)
+        {
+            lock (_gate)
+            {
+                var number = patient.Value;
+                var known = _patients.TryGetValue(number, out var identity);
+                if (!known && !_entries.Any(e => e.Patient.Value == number) && !_invoices.Any(i => i.Patient == number))
+                {
+                    return new ReceiptSettlementOutcome.PatientNotFound();
+                }
+
+                var invoices = _invoices.Where(i => i.Patient == number && i.Date == date)
+                    .Select(i => new ReceiptInvoice(i.Number, i.Group, i.Date, true, i.Department, i.Billed, i.Paid, i.Unpaid))
+                    .ToList();
+                return new ReceiptSettlementOutcome.Listed(new ReceiptSettlementList(patient, identity, invoices, IncomeTruncated: false));
+            }
+        }
+
         public IReadOnlyList<ReceivedVisit> Snapshot()
         {
             lock (_gate)
@@ -523,6 +645,8 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
                 _seen.Clear();
                 _factsMissing.Clear();
                 _listFailures.Clear();
+                _patients.Clear();
+                _invoices.Clear();
             }
         }
 
@@ -540,6 +664,26 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
             }
         }
     }
+}
+
+/// <summary>模擬の相手の伝票1件（会計を確定した受付から作る。受付の識別子は持たない＝収納情報と同じ）。</summary>
+internal sealed class MockInvoice(ReceiptInvoiceNumber number, ReceiptInvoiceNumber? group, string patient, DateOnly date, ReceiptDepartmentCode department)
+{
+    public ReceiptInvoiceNumber Number { get; } = number;
+
+    public ReceiptInvoiceNumber? Group { get; } = group;
+
+    public string Patient { get; } = patient;
+
+    public DateOnly Date { get; } = date;
+
+    public ReceiptDepartmentCode Department { get; } = department;
+
+    public YenAmount? Billed { get; init; }
+
+    public YenAmount? Paid { get; set; }
+
+    public YenAmount? Unpaid { get; set; }
 }
 
 /// <summary>開発の環境で、どの医療機関にも置くレセコンの側の受付（<see cref="MockReceiptSystemControl.PlaceForEveryTenant"/>）。架空の値だけ。</summary>

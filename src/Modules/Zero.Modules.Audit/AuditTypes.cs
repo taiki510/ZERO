@@ -174,6 +174,15 @@ public sealed partial class AuditAction
     public static readonly AuditAction BillingLinkManualResolutionRecorded = Define("billing_link.manual_resolution_recorded", ChainKind.Audit, requiresPatient: true);
     /// <summary>レセコンの受付の取消を送り始めた（12.6）。対象は取消の送信。取消の理由は載せない。</summary>
     public static readonly AuditAction BillingLinkVisitCancellationRequested = Define("billing_link.visit_cancellation_requested", ChainKind.Audit, requiresPatient: true);
+    // 会計の結果と「会計済み」（#542、billing-link-m3.md 14.4・14.6・14.9）。患者IDは受付の患者。レセコンの患者番号・伝票番号・金額は入れない。
+    /// <summary>会計の結果を照会した（照会ごとに1行。対象は照会の行。照会そのものが金額を出す読みで、閲覧の記録を兼ねる）。</summary>
+    public static readonly AuditAction BillingLinkSettlementInquired = Define("billing_link.settlement_inquired", ChainKind.Audit, requiresPatient: true);
+    /// <summary>照会の応答が受付の患者と照らして合わなかった（共通の【患者の照合】の「拒んだことを残す」。対象は照会の行）。</summary>
+    public static readonly AuditAction BillingLinkSettlementPatientMismatch = Define("billing_link.settlement_patient_mismatch", ChainKind.Audit, requiresPatient: true);
+    /// <summary>受付を会計済みにした（対象は会計済みの記録）。拒んだ要求は denied で残す（対象は受付）。</summary>
+    public static readonly AuditAction BillingLinkSettlementConfirmed = Define("billing_link.settlement_confirmed", ChainKind.Audit, requiresPatient: true);
+    /// <summary>受付の会計の結果を読んだ（金額を出す読み。対象は受付）。</summary>
+    public static readonly AuditAction BillingLinkSettlementViewed = Define("billing_link.settlement_viewed", ChainKind.Audit, requiresPatient: true);
 
     // 継続管理（診療支援層。#273、docs/specs/care-followup.md 8.4節）。監査の患者の欄は本体の患者IDなので、診療支援層の患者（連携元の患者の鍵）は入れない。
     // どれも患者IDを持たない種類にし、対象（作業・台帳・抽出の実行のID）から患者の鍵をたどる。氏名・電話番号・メモの本文・患者番号は入れない。
@@ -376,6 +385,12 @@ public sealed class AuditTargetType
 
     /// <summary>台帳とレセコンの照合の実行（billing_link.reconciliation_run の行。#432）。</summary>
     public static readonly AuditTargetType ReconciliationRun = new("reconciliation_run");
+
+    /// <summary>会計の結果の照会（billing_link.settlement_inquiry の行。#542）。</summary>
+    public static readonly AuditTargetType SettlementInquiry = new("settlement_inquiry");
+
+    /// <summary>会計済みの記録（billing_link.settlement_confirmation の行。#542）。</summary>
+    public static readonly AuditTargetType SettlementConfirmation = new("settlement_confirmation");
 
     /// <summary>医師の確定と同時の送信の仕事（billing_link.auto_send_request の行。#434）。</summary>
     public static readonly AuditTargetType AutoSendRequest = new("auto_send_request");
