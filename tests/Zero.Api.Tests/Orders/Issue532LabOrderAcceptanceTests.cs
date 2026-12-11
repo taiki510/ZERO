@@ -768,4 +768,63 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
         Assert.False(await AuditRowsContainAsync(c.S.Tenant, "別の患者の指示だった"));
         AssertLogsDoNotContain("HbA1c", "空腹時血糖");
     }
+
+    // ---------- 別の医療機関（REQ-703）。実装の PR で足した（分離の事例 TenantIsolation/OrdersCases.cs の裏付け） ----------
+
+    [Fact]
+    [Trait("Req", "REQ-703")]
+    [Trait("Hazard", "HZ-011")]
+    public async Task ISO_another_clinics_staff_cannot_read_create_save_finalize_discard_cancel_or_update_a_set_and_the_answer_equals_that_of_a_nonexistent_id()
+    {
+        var a = await SetUpReceptionAsync("kakuu-01", "架空第一クリニック");
+        var ma = await SeedLabMasterAsync(a.Tenant);
+        var patientA = await RegisterOkAsync(a.Clerk, Person(1));
+        var encounterA = await CreateOkAsync(a.Clerk, CreateBody(patientA.Id, a));
+        var (finalizedA, versionA) = await FinalizedLabAsync(a, ma, patientA.Id, encounterA, timing: "same_day");
+        var (draftA, revA) = await CreateLabOkAsync(a.Physician, encounterA, patientA.Id);
+        revA = await SaveLabOkAsync(a.Physician, draftA, LabSaveBody(patientA.Id, encounterA, revA, "same_day", "inside", null, LabItem(ma, 1, Hba1c)));
+        var (adminA, _) = await StaffOfAsync(a.Tenant, Role.Admin, 40);
+        var createdSet = await adminA.PostAsync("/api/admin/lab-sets", SetBody("糖尿病の定期", 1, true, Hba1c, Fpg));
+        Assert.Equal(HttpStatusCode.Created, createdSet.StatusCode);
+        var setA = (string)(await JsonOf(createdSet))!["setId"]!;
+
+        var b = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
+        var mb = await SeedLabMasterAsync(b.Tenant);
+        var (adminB, _) = await StaffOfAsync(b.Tenant, Role.Admin, 40);
+        var missingEncounter = Guid.NewGuid().ToString();
+        var missingOrder = Guid.NewGuid().ToString();
+        var missingSet = Guid.NewGuid().ToString();
+
+        static async Task SameAsMissing(Task<HttpResponseMessage> real, Task<HttpResponseMessage> missing, string realId, string missingId)
+        {
+            var response = await real;
+            var body = await response.Content.ReadAsStringAsync(Ct);
+            var missingResponse = await missing;
+            var missingBody = await missingResponse.Content.ReadAsStringAsync(Ct);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal(missingResponse.StatusCode, response.StatusCode);
+            Assert.True(TenantIsolation.ApiIsolationAssertions.BodiesEqualIgnoringTraceId(
+                missingBody.Replace(missingId, "X", StringComparison.Ordinal), body.Replace(realId, "X", StringComparison.Ordinal)));
+        }
+
+        await SameAsMissing(ListLabAsync(b.Physician, encounterA), ListLabAsync(b.Physician, missingEncounter), encounterA, missingEncounter);
+        await SameAsMissing(DueAsync(b.Physician, encounterA), DueAsync(b.Physician, missingEncounter), encounterA, missingEncounter);
+        await SameAsMissing(CreateLabAsync(b.Physician, encounterA, patientA.Id), CreateLabAsync(b.Physician, missingEncounter, patientA.Id), encounterA, missingEncounter);
+        await SameAsMissing(SaveLabAsync(b.Physician, draftA, LabSaveBody(patientA.Id, encounterA, revA, "same_day", "inside", null, LabItem(mb, 1, Hba1c))),
+            SaveLabAsync(b.Physician, missingOrder, LabSaveBody(patientA.Id, encounterA, revA, "same_day", "inside", null, LabItem(mb, 1, Hba1c))), draftA, missingOrder);
+        await SameAsMissing(FinalizeLabAsync(b.Physician, draftA, patientA.Id, encounterA, revA), FinalizeLabAsync(b.Physician, missingOrder, patientA.Id, encounterA, revA), draftA, missingOrder);
+        await SameAsMissing(DiscardLabAsync(b.Physician, draftA, patientA.Id, encounterA, revA), DiscardLabAsync(b.Physician, missingOrder, patientA.Id, encounterA, revA), draftA, missingOrder);
+        await SameAsMissing(CancelLabAsync(b.Physician, finalizedA, patientA.Id, encounterA, versionA), CancelLabAsync(b.Physician, missingOrder, patientA.Id, encounterA, versionA), finalizedA, missingOrder);
+        await SameAsMissing(adminB.SendAsync(HttpMethod.Put, $"/api/admin/lab-sets/{setA}", SetBody("書き換え", 1, true, Hba1c)),
+            adminB.SendAsync(HttpMethod.Put, $"/api/admin/lab-sets/{missingSet}", SetBody("書き換え", 1, true, Hba1c)), setA, missingSet);
+
+        // 一覧の口は医療機関を入力に取らず、B には A のセット・指示が出ない
+        Assert.DoesNotContain(setA, await (await b.Physician.GetAsync("/api/lab-sets")).Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.DoesNotContain(setA, await (await adminB.GetAsync("/api/admin/lab-sets")).Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+
+        Assert.Equal(0, await CountLabOrdersAsync(b.Tenant));
+        Assert.Equal(0, await CountLabCancellationsAsync(a.Tenant));
+        Assert.Equal(1, await CountLabVersionsAsync(a.Tenant));
+        Assert.Single((await ListLabOkAsync(a.Physician, encounterA))["myDrafts"]!.AsArray());
+    }
 }
