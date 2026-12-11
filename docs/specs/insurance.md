@@ -561,6 +561,23 @@ M3-01（#530）への申し送り（危険事象の候補。M3-01 で番号を�
 - INS-2 では、職員がレセコンの画面で見た番号を入れる（`not_verified`）。患者番号の対応（`billing-link.md` 5.3節）と同じ始め方。
 - レセコンから組合せの一覧を受け取る口（`IReceiptSystemAdapter` に足す。ORCA の患者の照会 `patientgetv2`・`patientlst6v2`。`orca-weborca-api.md` 2.3節）と、受け取った内容と ZERO の保険の照らし（`matched`）は、ORCA との実接続（M4）で作る。模擬の相手に足すかは INS-2 で決める。
 
+### 9.5 INS-2（#611）で決めた細部
+
+9.1〜9.4節の骨組みに、実装で次を足した。PR #616 の受入テストが推した API の形をそのまま採った。
+
+- 表：9.1節の2表に加えて、`billing_link.insurance_combination_link` に `replaces_link_id`（付け替えた前の対応。同じ患者・同じ番号の行だけを指せる外部キー、`UNIQUE (tenant_id, replaces_link_id)` で1つの対応を付け替えるのは1回）を足した。外した記録は `billing_link.insurance_combination_link_removal`（`link_id` が主キー、理由 1〜200文字）。3表とも追記だけ（`zero_app` は SELECT・INSERT）、行単位のセキュリティ、外部キーは ON DELETE RESTRICT。患者番号の対応との外部キーのため、`billing_link.patient_link` に `UNIQUE (tenant_id, id, patient_id)` を足した。
+- 有効な対応：付け替えられておらず、外されていない対応。同じ患者・同じ番号の有効な対応は1つ（患者ごとの勧告ロックの下で確かめる）。
+- 口（権限は患者番号の対応と同じ。書くのは `billing.operate`、読むのは `billing.operate.view`）：
+  - `GET /api/patients/{patientId}/insurance-combination-links`：有効な対応の一覧 `{items:[{linkId, combinationNumber, state, verification, replacesLinkId, recordedAt, recordedBy, members:[{position, insuranceId, insuranceVersionId, state}]}]}`。組の各件の `state` は `current`・`updated`・`retracted`、対応の `state` は全部が `current` なら `current`、そうでなければ `stale`（9.3節）。
+  - `POST` 同じパス：本文 `{patientId, combinationNumber, members:[{position, insuranceId, insuranceVersionId}]}`。同じ番号の有効な対応があり中身が同じなら何も足さずに 200（二重送信）、違えば前の対応を指して付け替え 201。判定の順は 404（パスの患者）→ 400（入力）→ 409 `patient-mismatch`（監査に拒否を残す）→ ロック → 409 `patient-link-missing`（患者番号の対応がない）→ 404（その患者の件・版でない）・409 `insurance-retracted`・`insurance-version-stale`・`insurance-kind-position-mismatch` → 書き込み。
+  - `POST …/{linkId}/removal`：本文 `{patientId, reason}`。外すと 201、既に外されていれば 200 で何も足さない。付け替えられた対応は 409 `combination-link-replaced`。
+  - `GET /api/billing/insurance-link-reviews`：確かめ待ちの一覧 `{items:[{patientId, insuranceId, reason}], count}`。`reason` は `link-stale`（有効な対応の中の件が、対応づけた版より後に直された・取り消された）か `not-linked`（レセコンの患者番号の対応がある患者の、取り消されていない件が、どの有効な対応にも入っていない）。患者番号の対応のない患者の件は出さない（先に患者番号を対応づける。`billing-link.md` 6.5節）。番号・氏名は返さない。
+- 組の中身：1〜5件。位置 0 は主保険、1〜4 は公費で、公費は 1 から詰める。主保険のない組（公費だけ。生活保護の単独など）は許す。位置・件・版の重なりは 400。組合せ番号は半角の数字4桁で、全角・空白・改行つきは整えずに 400。
+- Patients の公開の口に `IPatientInsuranceDirectory.ListHeadsAsync(patients)` を足した（指定した患者の、取り消した件を含むすべての件の今の版の頭。番号などの中身は返さない。確かめ待ちの一覧のため）。
+- 監査：`billing_link.insurance_combination_linked`・`_removed`（対象 `insurance_combination_link`）、`billing_link.insurance_combination_patient_mismatch`（結果「拒否」、患者はパスの患者）。組合せ番号・保険の番号・理由は入れない。
+- 書き出し・取り込み：3表は範囲の外（`tenant-export.md` 4.2。指す先の保険の4表が範囲の外のため）。範囲に足すのは保険の4表と一緒に（#612）。
+- 来院の送信に組合せ番号を載せること（9.3節の2つ目、REQ-501 の5）と、レセコンから受け取る口（9.4節の2つ目）は、この PR では作らない。模擬の相手にも、組合せの一覧を返す口は足さない（受け取る口を作る M4 で、口と一緒に足す）。
+
 ## 10. どう確かめるか
 
 試験の名前に `Issue90` と要求の番号（`REQ207_1` など）を入れ、どの受入条件を確かめるかが分かるようにする（`[Trait("Req", "REQ-207-1")]` も付ける）。

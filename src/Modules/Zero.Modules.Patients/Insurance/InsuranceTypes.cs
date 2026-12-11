@@ -310,6 +310,11 @@ public sealed record PatientInsurance(InsuranceId InsuranceId, PatientId Patient
 public sealed record InsuranceVersionCheck(InsuranceVersionId VersionId, InsuranceId InsuranceId, InsuranceKind Kind, bool IsCurrent, bool InsuranceRetracted);
 
 /// <summary>
+/// 件の今の版の頭（ListHeadsAsync の結果）。番号などの中身は持たない（会計連携の確かめ待ちの一覧が、対応づけた版と比べるためだけに使う。insurance.md 9.3節、#611）。
+/// </summary>
+public sealed record InsuranceHead(InsuranceId InsuranceId, PatientId PatientId, InsuranceKind Kind, InsuranceVersionId CurrentVersionId, bool Retracted);
+
+/// <summary>
 /// 保険の公開の読みの口（7.1節）。読み取りだけ。行単位のセキュリティにより別の医療機関のものは「ない」。監査の記録を積まない
 /// （患者情報を画面に出すモジュールが、自分の操作として IPatientAccessAudit を呼ぶ）。
 /// どのメソッドも <see cref="PatientId"/> と組で受け、組が合わなければ「ない」と同じに返す（件の ID だけ・版の ID だけで引くメソッドを作らない）。
@@ -327,6 +332,12 @@ public interface IPatientInsuranceDirectory
 
     /// <summary>版ごとに「件の種類」「今の版か」「件が取り消し済みか」を返す。その患者の版でないものは辞書に入らない。</summary>
     Task<IReadOnlyDictionary<InsuranceVersionId, InsuranceVersionCheck>> CheckVersionsAsync(PatientId patient, IReadOnlyCollection<InsuranceVersionId> versions, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 指定した患者たちの、すべての件（取り消した件を含む）の今の版の頭。患者の指定のない件は返さない（件の ID だけで引く口にしない）。
+    /// 会計連携の確かめ待ちの一覧（insurance.md 9.3節の「古くなった対応」「どの対応にも入っていない件」。#611）が、患者ごとに呼ばずにまとめて読むため。
+    /// </summary>
+    Task<IReadOnlyList<InsuranceHead>> ListHeadsAsync(IReadOnlyCollection<PatientId> patients, CancellationToken cancellationToken);
 }
 
 /// <summary>確かめの記録の結果。</summary>

@@ -279,7 +279,9 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 害：請求の誤り・返戻。資格のない保険で受診させる。
 - 対策：直した版・取り消した版は、確かめ終わりの記録ができるまで、基本情報の訂正と同じ確かめ待ちの一覧と件数に `kind: insurance` で出る（一覧は番号を返さない）。確かめ終われるのは書く権限（`insurance.record`）のある医事職員だけ。新しく記録した件は一覧に載せない（新しい保険をレセコンに入れたかは、組合せの対応（INS-2）で分かる）。
 - 確かめている試験：`Issue90_REQ208_5_保険を直すと確かめ待ちに載り確かめ終えると消える`、`Issue90_REQ208_5_確かめ待ちを読める職種はみな保険を読めるので保険の行を足しても見られない職員に出ない`（権限の包含）。
-- まだ確かめていないこと：対応づけた後の保険の変化を、組合せの対応の側で「古い」と見せること（INS-2、`insurance.md` 9.3節）。
+- 対策（#611、`insurance.md` 9節）：レセコンの組合せ番号と、そのとき見ていた保険の件・版の組を会計連携に対応づけて持つ。対応の表は変えず、読むときに今の版と比べ、組の中の件が直された・取り消されたら対応を `stale` とし、会計連携の確かめ待ちの一覧（`GET /api/billing/insurance-link-reviews`）に `link-stale` で出す。レセコンの患者番号の対応がある患者の有効な件で、どの対応にも入っていないものは `not-linked` で出す（新しい保険のレセコンへの入れ忘れ）。職員が今の版で対応づけ直すと消える。書くときは件・版がその患者の今の版で取り消されていないこと、位置と種類が合うことを確かめ、本文の患者とパスの患者が違えば 409 で何も書かない。一覧は患者ID・件のID・理由だけを返す。
+- 確かめている試験（#611）：`Issue611_HZ014_correcting_a_linked_insurance_marks_the_link_stale_and_lists_it_as_awaiting_confirmation`・`Issue611_HZ014_retracting_a_linked_insurance_marks_the_link_stale_and_lists_it`・`Issue611_HZ014_linking_again_with_the_current_versions_clears_the_awaiting_confirmation`・`Issue611_HZ014_an_active_insurance_in_no_combination_is_listed_as_not_linked_but_a_retracted_one_is_not`・`Issue611_HZ014_a_correction_racing_with_the_link_never_leaves_a_current_mark_on_an_old_version`・`Issue611_HZ014_in_any_order_of_recording_linking_correcting_and_retracting_the_review_list_matches_what_the_receipt_side_would_miss`（種を固定した乱数の順番）・`Issue611_HZ014_a_version_that_is_no_longer_current_a_retracted_insurance_or_a_wrong_kind_for_the_position_is_refused_and_nothing_is_written`。
+- まだ確かめていないこと：来院の送信に組合せ番号を載せ、古い対応・対応のない保険では送らないこと（REQ-501 の5。`billing-link-m3.md` 11節の2。送信に組合せ番号を載せるチケットで）。レセコンから組合せの一覧を受け取って照らすこと（`matched`。M4）。保険と対応の表は書き出し・取り込みの範囲の外（`tenant-export.md` 4.2。範囲に足すのは #612）。
 
 ## 受付・診療録・会計連携の流れ（HZ-101〜199）
 
@@ -1233,3 +1235,4 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-11：#560 の実装の PR で、HZ-313 の「確かめている試験」に、取り込みの規則と使う形の確かめ（17.9 の2〜8・10・11）の試験の名前を書き入れた。
 - 2026-12-11：処方の訂正・取消（#540、`prescriptions.md` 15節）で HZ-136〜142 を足し、HZ-108・111・113・123・306 に対策と試験を書き入れた。
 - 2026-12-11：保険の記録（#90）の HZ-013・HZ-014 を足した。保険の4つの表は書き出し・取り込みの範囲の外に置いた（`tenant-export.md` 4.2）ので、HZ-301〜303 への結び付けは範囲に足す後続のチケットで行う。
+- 2026-12-11：#611（INS-2）の実装の PR で、HZ-014 に組合せ番号の対応の対策と試験を書き入れた。対応の3つの表も書き出し・取り込みの範囲の外（`tenant-export.md` 4.2）。
