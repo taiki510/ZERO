@@ -114,6 +114,9 @@ internal static class CareReadEndpoints
         return Results.Ok(new
         {
             sourceConfigured = source is not null,
+
+            // 連携元の種類（zero・fixture）。画面は、本体のときだけ［本体で患者を開く］を出す（12.11 の1）。
+            sourceKind = source?.Configuration.Kind,
             conditions,
             earlyWindowDays = settings.EarlyWindowDays,
             repickAfterCloseDays = settings.RepickAfterCloseDays,
@@ -233,6 +236,7 @@ internal static class CareReadEndpoints
                     name = display.Name,
                     kana = display.Kana,
                     birthDate = display.BirthDate is { } birth ? CareInput.Iso(birth) : null,
+                    age = display.BirthDate is { } born ? CareDb.Age(born, today) : (int?)null,
                     gender = display.Gender,
                     sourceState = CareCodes.Code(lookup.State),
                 },
@@ -243,6 +247,7 @@ internal static class CareReadEndpoints
                     {
                         appointmentRef = lastAppointment.Ref.Value,
                         date = CareInput.Iso(lastAppointment.StartDate),
+                        start = CareDb.JapanIso(lastAppointment.Start),
                         status = lastAppointment.State.FhirCode(),
                         // 予定が fulfilled でも、果たした受診がなければ食い違いとして印を出す（6.2節。E2 の S21）
                         fulfilledWithoutVisit = lastAppointment.State == AppointmentState.Fulfilled
@@ -367,14 +372,23 @@ internal static class CareReadEndpoints
             return (fromDate is null || on >= fromDate) && (toDate is null || on <= toDate);
         }).ToList();
 
-        var assigneeIds = tasks.Select(t => t.AssigneeStaffId).OfType<StaffId>().Distinct().ToList();
+        // 絞り込みの件数は、いつも開いた作業について数える。閉じた作業を読むときも、開いた作業を別に読んで数える
+        // （K1 は［閉じた作業］を選んでいる間も、選んでいない絞り込みの件数を出す。12.4。PR #615 の画面の確認の必須5）。
+        var openTasks = closedList == true
+            ? await db.Tasks.AsNoTracking().Where(t => t.Status == Open).ToListAsync(ct) // 期間（from・to）は閉じた日の範囲なので、開いた作業の件数には当てない（K1 の開いた作業の読みも期間を付けない）
+            : tasks;
+        var assigneeIds = tasks.Concat(openTasks).Select(t => t.AssigneeStaffId).OfType<StaffId>().Distinct().ToList();
         var assigneeStates = await staff.GetStaffOperationStatesAsync(assigneeIds, Operation.CareTaskHandle, ct);
         var me = care.CurrentStaff;
+        bool Unassigned(TaskRow t) => t.AssigneeStaffId is not { } a || !assigneeStates.GetValueOrDefault(a);
+
+        // 絞り込みごとの件数（K1 は選んでいない絞り込みの件数もいつも出す。12.4）。判定は下の assignee=none・me と同じ。
+        var counts = new { all = openTasks.Count, unassigned = openTasks.Count(Unassigned), mine = openTasks.Count(t => t.AssigneeStaffId == me) };
         tasks = assignee switch
         {
             "me" => tasks.Where(t => t.AssigneeStaffId == me).ToList(),
             // 担当なしと、担当が無効（いまの医療機関の職員でない・作業を扱う操作を持たない）の作業（CASE-02-R9・S3。6.6節）
-            "none" => tasks.Where(t => t.AssigneeStaffId is not { } a || !assigneeStates.GetValueOrDefault(a)).ToList(),
+            "none" => tasks.Where(Unassigned).ToList(),
             _ when assigneeStaff is { } s => tasks.Where(t => t.AssigneeStaffId == s).ToList(),
             _ => tasks,
         };
@@ -390,7 +404,7 @@ internal static class CareReadEndpoints
             .Where(e => e.Status == Active && e.StillMatchingClosedTaskId != null)
             .Join(db.Tasks.AsNoTracking(), e => e.StillMatchingClosedTaskId, t => (Guid?)t.Id, (e, t) => new
             {
-                e.Id, e.PatientKeySystem, e.PatientKeyValue, TaskId = t.Id, t.Status, t.Outcome, t.ClosedAt,
+                e.Id, e.PatientKeySystem, e.PatientKeyValue, e.IdentityBirthDate, TaskId = t.Id, t.Status, t.Outcome, t.ClosedAt,
             })
             .ToListAsync(ct);
         var needsCheck = await db.Enrollments.AsNoTracking()
@@ -425,7 +439,7 @@ internal static class CareReadEndpoints
                 lastVisitDate = view.LastVisitDate,
                 lastAppointment = view.LastAppointment,
                 assignee = task.AssigneeStaffId is { } a
-                    ? new { staffId = a.Value, displayName = names.GetValueOrDefault(a), valid = assigneeStates.GetValueOrDefault(a) }
+                    ? new { staffId = a.Value, displayName = names.GetValueOrDefault(a), valid = assigneeStates.GetValueOrDefault(a), isCurrentUser = a == me }
                     : null,
                 contactCount = counted.Count,
                 lastContactResult = counted.LastOrDefault()?.Result,
@@ -437,13 +451,23 @@ internal static class CareReadEndpoints
             });
         }
 
+        // 閉じた後も条件に当たり続けている患者の行にも、一覧の行と同じ形の患者の表示を付ける（読めなければ患者IDと理由だけ。12.11 の5）。
+        var stillPatients = new List<object>();
+        foreach (var s in stillMatching)
+        {
+            var key = SourcePatientKey.FromStored(s.PatientKeySystem, s.PatientKeyValue);
+            stillPatients.Add((await ReadPatientAsync(source, key, s.IdentityBirthDate, settings.VisitClasses, today, ct)).Patient);
+        }
+
         return Results.Ok(new
         {
             items,
-            stillMatchingAfterClose = stillMatching.Select(s => new
+            counts,
+            stillMatchingAfterClose = stillMatching.Select((s, i) => new
             {
                 enrollmentId = s.Id,
                 patientKey = new { system = s.PatientKeySystem, value = s.PatientKeyValue },
+                patient = stillPatients[i],
                 closedTaskId = s.TaskId,
                 closedStatus = s.Status,
                 closedOutcome = s.Outcome,
@@ -459,6 +483,7 @@ internal static class CareReadEndpoints
                 stateText = SourceStateText(e.LastSourceState!),
                 sinceDate = e.SourceStateSinceRunId is { } run && sinceDates.TryGetValue(run, out var date) ? CareInput.Iso(date) : null,
                 primaryStaff = e.PrimaryStaffId is { } p ? new { staffId = p.Value, displayName = names.GetValueOrDefault(p) } : null,
+                startedAt = e.StartedAt, // 登録の開始日（K8 の手がかり。12.7）
                 openTaskId = openByKey.TryGetValue((e.PatientKeySystem, e.PatientKeyValue), out var openTask) ? openTask : (Guid?)null,
             }).ToList(),
             lastRun = lastRun is null ? null : RunBody(lastRun, null),
@@ -483,11 +508,13 @@ internal static class CareReadEndpoints
         var source = await sources.CurrentAsync(ct);
         var (settings, _) = await settingsStore.ReadExtractionSettingsAsync(ct);
         var triggers = await db.TaskTriggers.AsNoTracking().Where(t => t.TaskId == taskId).OrderBy(t => t.Seq).ToListAsync(ct);
-        var identityBirthDate = await db.Enrollments.AsNoTracking().Where(e => e.Id == task.EnrollmentId).Select(e => e.IdentityBirthDate).SingleOrDefaultAsync(ct);
+        var enrollment = await db.Enrollments.AsNoTracking().SingleAsync(e => e.Id == task.EnrollmentId, ct);
+        var identityBirthDate = enrollment.IdentityBirthDate;
         var assignments = await db.TaskAssignments.AsNoTracking().Where(a => a.TaskId == taskId).OrderBy(a => a.ChangedAt).ThenBy(a => a.Id).ToListAsync(ct);
         var attempts = await db.ContactAttempts.AsNoTracking().Where(c => c.TaskId == taskId).OrderBy(c => c.RecordedAt).ThenBy(c => c.Id).ToListAsync(ct);
         var staffIds = assignments.SelectMany(a => new[] { a.FromStaffId, a.ToStaffId, a.ChangedBy })
-            .Concat(attempts.Select(a => (StaffId?)a.RecordedBy)).Append(task.AssigneeStaffId).Append(task.ClosedBy).OfType<StaffId>().Distinct().ToList();
+            .Concat(attempts.Select(a => (StaffId?)a.RecordedBy)).Append(task.AssigneeStaffId).Append(task.ClosedBy).Append(enrollment.PrimaryStaffId)
+            .OfType<StaffId>().Distinct().ToList();
         var names = await staff.GetDisplayNamesAsync(staffIds, ct);
         var assigneeValid = task.AssigneeStaffId is { } current && await staff.CanStaffPerformAsync(current, Operation.CareTaskHandle, ct);
         audit.Record(new AuditEvent(AuditAction.CareTaskViewed, AuditOutcome.Succeeded) { Target = new AuditTarget(AuditTargetType.CareTask, new AuditTargetId(taskId)) });
@@ -495,7 +522,8 @@ internal static class CareReadEndpoints
 
         object? StaffRef(StaffId? id) => id is { } s ? new { staffId = s.Value, displayName = names.GetValueOrDefault(s) } : null;
         var key = SourcePatientKey.FromStored(task.PatientKeySystem, task.PatientKeyValue);
-        var view = await ReadPatientAsync(source, key, identityBirthDate, settings.VisitClasses, care.Today(), ct);
+        var today = care.Today();
+        var view = await ReadPatientAsync(source, key, identityBirthDate, settings.VisitClasses, today, ct);
         var retractions = attempts.Where(a => a.EntryKind == "retraction").ToDictionary(a => a.EnteredInErrorOf!.Value);
         return Results.Ok(new
         {
@@ -510,9 +538,11 @@ internal static class CareReadEndpoints
             lastAppointment = view.LastAppointment,
             appointments = view.Appointments.OrderBy(a => a.Start).Select(a => new
             {
-                appointmentRef = a.Ref.Value, date = CareInput.Iso(a.StartDate), status = a.State.FhirCode(), cancelReason = a.CancelReason,
+                appointmentRef = a.Ref.Value, date = CareInput.Iso(a.StartDate), start = CareDb.JapanIso(a.Start), status = a.State.FhirCode(), cancelReason = a.CancelReason,
             }).ToList(),
-            assignee = task.AssigneeStaffId is { } assigned ? new { staffId = assigned.Value, displayName = names.GetValueOrDefault(assigned), valid = assigneeValid } : null,
+            assignee = task.AssigneeStaffId is { } assigned
+                ? new { staffId = assigned.Value, displayName = names.GetValueOrDefault(assigned), valid = assigneeValid, isCurrentUser = assigned == care.CurrentStaff }
+                : null,
             assignments = assignments.Select(a => new
             {
                 kind = a.Kind, from = StaffRef(a.FromStaffId), to = StaffRef(a.ToStaffId), memo = a.Memo, changedAt = a.ChangedAt, changedBy = StaffRef(a.ChangedBy),
@@ -537,6 +567,33 @@ internal static class CareReadEndpoints
             closedAt = task.ClosedAt,
             closedBy = StaffRef(task.ClosedBy),
             closeNote = task.CloseNote,
+
+            // 台帳の登録（12.11 の6）。K6 で台帳も終えるときの版は、いま描いているこの応答の version から取る（12.5 の6）。
+            enrollment = new
+            {
+                enrollmentId = enrollment.Id, version = enrollment.Version, status = enrollment.Status, primaryStaff = StaffRef(enrollment.PrimaryStaffId),
+                startedAt = enrollment.StartedAt,
+            },
+
+            // サーバーの今日（日本時間）。K6 の予約の候補（今日以後）を画面の時計で決めない。
+            serverToday = CareInput.Iso(today),
+        });
+    }
+
+    // ---- 担当の候補（GET /staff-candidates） ----
+
+    /// <summary>
+    /// 担当の候補：この医療機関の、作業を扱える（care.task.handle）職員（12.11 の4）。職員ID・表示名・職種だけを返し、ログインに使う利用者IDは返さない
+    /// （PR #581 の申し送り。応答が画面やログに残っても、ログインの手がかりにしない）。
+    /// </summary>
+    public static async Task<IResult> StaffCandidatesAsync(CareDb care, IStaffDirectory staff, CancellationToken ct)
+    {
+        await care.UnitOfWork.BeginAsync(ct);
+        var rows = await staff.ListStaffWithOperationAsync(Operation.CareTaskHandle, ct);
+        await care.UnitOfWork.RollbackAsync(ct);
+        return Results.Ok(new
+        {
+            items = rows.Select(r => new { staffId = r.StaffId.Value, displayName = r.DisplayName, roles = r.Roles, isCurrentUser = r.StaffId == care.CurrentStaff }).ToList(),
         });
     }
 

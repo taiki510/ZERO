@@ -242,8 +242,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `records.record_version` | 書き出す | |
 | `audit.audit_entry`、`audit.chain_checkpoint` | 書き出す（記録庫） | `audit.audit_entry`・`audit.chain_checkpoint`。取り込み先の表には入れない（4.1節） |
 | `patients.background_entry`、`patients.allergy_entry_version`、`patients.medical_history_entry_version`、`patients.outside_medication_entry_version`、`patients.background_section_event` | v1 の範囲外 | アレルギー・既往歴・他院の処方薬の件・版・区分の台帳（#89、`docs/specs/patient-background.md` 4節）。M2 の区切りで範囲に足す（9節） |
-| `patients.insurance`、`patients.insurance_version`、`patients.insurance_verification`、`patients.insurance_review_acknowledgement` | 範囲外（目録の `excluded` に `patient_insurance`） | 保険の記録（#90、`docs/specs/insurance.md` 4節）。設計メモ 8節は範囲に足すとしているが、#90 の最初の PR では書き出し・取り込みを作らず、範囲の外に置いて目録に理由を書く。範囲に足す（形の版を1つ上げ、8.2節の (B) の規則を確かめる）のは後続のチケット |
-| `billing_link.insurance_combination_link`、`billing_link.insurance_combination_member`、`billing_link.insurance_combination_link_removal` | 範囲外（目録の `excluded` の `patient_insurance` に含める） | 保険の組合せ番号とレセコンの番号の対応（#611、`docs/specs/insurance.md` 9節）。指す先の保険の件・版が範囲の外なので、対応だけを運ぶと取り込み先で照らせない。保険の記録を範囲に足すチケットで一緒に足す（会計連携の他の表は 14.4 のとおり書き出す） |
+| `patients.insurance`、`patients.insurance_version`、`patients.insurance_verification`、`patients.insurance_review_acknowledgement` | 書き出す（形の版13。#612） | 保険の記録（#90、`docs/specs/insurance.md` 4節・8節）。全部の列を書き出す。今の版は作り直さない（版の表だけが正本で、今の版は照会で決まる）。項目の種類と取り込みの確かめは 19節。#90 の最初の PR では範囲の外（`excluded` の `patient_insurance`）に置き、#612 で範囲に足した |
+| `billing_link.insurance_combination_link`、`billing_link.insurance_combination_member`、`billing_link.insurance_combination_link_removal` | 書き出す（形の版13。#612） | 保険の組合せ番号とレセコンの番号の対応（#611、`docs/specs/insurance.md` 9節）。指す先の保険の4表と一緒に範囲に足した（4表だけ足すと対応が黙って欠ける）。全部の列を書き出す。19節 |
 | `orders.*` | v1 の範囲外 → #447 で処方、#554 で病名を範囲に足す | 処方の6つの表は書き出す。マスタの行は書き出さず、版の参照だけを書く。表ごとの割り当てと項目の種類は 15.4。病名の4つの表は #554 で範囲に足す（16.4） |
 | `billing_link.*` | v1 の範囲外 → BL-7 で範囲に足す | 会計連携の台帳。#274 の範囲（患者・受付・記録）の外。M3 の区切りで最初に足す（9節）。表ごとの割り当てと項目の種類は 14.4（#433） |
 | `care.*` | v1 の範囲外 → #560 で範囲に足す | 診療支援層の継続管理（#273、`docs/specs/care-followup.md`）の台帳・作業・拾った理由・割当と引継ぎ・連絡の記録・抽出の実行・設定・登録の前の照会の記録。#560 で、本体の書き出しの部分 `care` として書き出すと決めた（ADR-0044）。表ごとの割り当てと項目の種類は 17.4。範囲に足すまでは、目録の `excluded` に `care` として載せ、移った先で継続管理の記録が欠けることを利用者と運用者が分かるようにする |
@@ -380,6 +380,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版10（#531。実装の時点の main の版の次。#554 が版9を使った）：予診と測定の項目の6つの項目の種類（`records/measurement_item.ndjson`・`measurement_item_change.ndjson`・`preinterview.ndjson`・`preinterview_version.ndjson`・`preinterview_measurement.ndjson`・`preinterview_voiding.ndjson`）を足した。読める版は `[1, …, 10]`。版9以下の書き出しには予診のファイルがなく、0件として読む（予診と遷移 `preinterview_recorded` は版10と同時に作ったので、古い版の書き出しに予診はない。知らせは出さない）。版9以下を名乗りながら予診のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 18節。
 - 版11（#560。実装の時点の main の版の次。#554 が版9、#531 が版10を使った）：診療支援層の保存先の8つの項目の種類（`care/*.ndjson`）を足し、`scope.excluded` から `care` を外す。`care.setting` は変更の記録から作り直す。版10以下の書き出しには `care` のファイルがなく、0件として読み、知らせ `care.not_in_export` を出す。版10以下を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 17節。
 - 版12（#540。実装の時点の main の版の次）：処方の取消の項目の種類 `orders.prescription_cancellation`（`orders/prescription_cancellation.ndjson`）を足し、処方の下書きに `attemptNumber`・`baseVersionId`・`baseVersionNumber`・`correctionReason`・`createRequestId`・`createdAt`、処方の版に `supersedesVersionNumber` を足した（`prescriptions.md` 15.10）。版11以前の書き出しは、取消0件・下書きは試み1・訂正なしとして読む。取り込みでは、訂正の下書きの元の版の食い違い（`orders.correction_base_mismatch`）、処方ごとに2つの生きている下書き（`orders.live_draft_duplicate`）、版の鎖の切れ（`orders.version_chain_broken`）、取消の食い違い・最新でない版の取消・訂正中の取消（`orders.cancellation_mismatch`・`orders.cancellation_not_latest`・`orders.cancellation_with_open_draft`）を拒む。
+- 版13（#612。実装の時点の main の版の次）：保険の4つの項目の種類（`patients/insurance.ndjson`・`insurance_version.ndjson`・`insurance_verification.ndjson`・`insurance_review_acknowledgement.ndjson`）と、それを指す組合せ番号の対応の3つ（`billing_link/insurance_combination_link.ndjson`・`insurance_combination_member.ndjson`・`insurance_combination_link_removal.ndjson`）を足し、`scope.excluded` から `patient_insurance` を外した。読める版は `[1, …, 13]`。版12以下の書き出しには保険のファイルがなく、0件として読み、知らせ `patients.insurance_not_in_export` を出す。版12以下を名乗りながら保険のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 19節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1616,6 +1617,18 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
 3. **署名**（12節の4）：17.5 の (P) の最後に書いた、作業・連絡・割当の行の付け替えの細工は、署名でしか守れない。12節の4 と同じく本番前に決める。
 4. **取り込み先の連携元が元と同じ実体を指すこと**（PR #585 の臨床安全レビュー必須1。HZ-313）：取り込みでは確かめられない（17.2 の (2) の最後）。決めたこと：本人の照らしの値（登録のときに確かめた生年月日）を台帳に持つ（17.2 の (3)）。その実装（care-followup.md 5.2 の列・移行、6.7 の照らし、12.11 の8 の理由）は別のチケットにし、#560 の実装より先に入れる（PM がチケットを作る）。残ること：生年月日が同じ別の人は止まらない。移行の手順書（M4）に、取り込みの後、数人の作業の詳細（氏名・生年月日・患者番号）を元の画面と比べる手順と、構成を元と同じ実体に向ける確かめを入れる。手順書ができるまで、連携元が `zero` でない医療機関の引っ越しは本番では行わない（本番前の扱い）。
 
+### 17.11 継続管理の画面（#556）で強めた記録の決まりと、前の書き出し
+
+#556（PR #615）は、作業の閉じ方に `visit_confirmed`（受診を確かめた）・`declined`（本人が受診を望まない）を足し、「本人が望まない」「その他」で閉じる・「その他」で取り消す・方法か結果が「その他」の連絡を、メモ必須にした（`care-followup.md` 12.11 の7）。前の API は「その他」をメモなしで受け付けていたので、版11（#560）とそれより後の版の書き出しは、メモのない「その他」の作業・連絡の行を正しいものとして含みうる（PR #615 の臨床安全レビュー必須1。HZ-307 と同じ型）。
+
+- **取り込みで受け入れる**：メモのない「その他」の閉じ方・取消の理由（`care.task` の `outcome`・`cancelReason` が `other` で `closeNote` が null）と、方法か結果が「その他」でメモのない連絡（`care.contact_attempt`）は、どの版でも拒まず、そのまま入れる。後からメモを作らない（確定した記録の書き換えになる）。DB にもこの行を止める CHECK を置かない（メモ必須は、新しく書く行だけをサーバーで確かめる。`care-followup.md` 12.11 の7）。前からある行を持つ DB の移行（`--migrate`）も同じ理由で止まらない。
+- **拒む**：メモのない `declined` の作業。`declined` は #556 で足した値で、通常の書き込みでは作れず、前の書き出しにもない。DB の CHECK `ck_task_note_required` の前に、アプリで規則 `care.close_note_required`（項目 `closeNote`）で何も書かずに拒む（17.5 の「DB の制約で止まるものも、アプリで先に確かめて符号で止める」）。
+- **形の版は上げない**。項目の種類・項目（列）・決まった書き方（符号は DB の CHECK の値そのまま、3.2節）は変えず、`care.task.outcome` の符号に2つの値が加わっただけで、前からある値の意味も変えない。上げなくても次のとおり何も黙って失われない。
+  - 前の版の書き出し（版11と、main の版12）を今のアプリで読む：前の書き出しに新しい値はなく、メモのない「その他」の行も上のとおり入る。読み方は変わらない。
+  - 今のアプリの書き出しを #556 より前のアプリで読む：新しい2つの値の行があると、前のアプリの DB の CHECK `ck_task_outcome` で取り込み全体が取り消される（黙って捨てない。5.4 の「足すだけの変更も上げる」の目的は、古い取り込みが新しいものを黙って捨てないこと）。前のアプリでは規則の符号でなく DB の例外で止まるが、5.4 は古い版を新しいアプリで読むことを約束していて、新しいアプリの書き出しを古いアプリで読むことは約束していない。
+  - 版を上げると、版11・12を名乗る書き出しで新しい値を拒む確かめが要るが、通常の書き込みで作れない値なので守るものがない。
+- 試験：`Issue556LegacyOtherWithoutNoteTests`（前の版の移行の状態にメモのない「その他」の行を入れて移行が通る、メモのない「その他」の行を含む書き出しを取り込めて行がそのまま、メモのない `declined` の書き出しを `care.close_note_required` で拒む）。
+
 ## 18. 予診と測定の項目を範囲に足す（#531。`preinterview.md` 14節）
 
 設計は `preinterview.md` 14節。ここには実装（PR #593）で決めた形だけを書く。
@@ -1654,3 +1667,60 @@ Records の部分（`records`）に6つの項目の種類を足した。項目�
 | 遷移 `preinterview_recorded` の `sourceId` が同じ受付の予診の版1で、`changedBy` がその版の書き手（Reception の口 `IPortableEncounterCheck.GetPreinterviewRecordedTransitionsAsync` で読む） | `records.status_source_mismatch`、`records.status_changed_by_mismatch` |
 
 試験は `tests/Zero.Api.Tests/TenantExport/Issue531PreinterviewExportTests.cs`。予診の表は、古い版の試験が使う共通の場面（`TenantExportTestBase.SeedScenarioAsync`）には入れない（予診の遷移が残った古い版の書き出しは、出どころの版がないので拒まれるため。`Issue345FormatVersionTests.MakeVersion9`）。そのため、表の全部の列が書き出しにあることも、この試験の中で確かめる。
+
+## 19. 保険の記録と組合せ番号の対応を範囲に足す（#612。`insurance.md` 8節・9.5節）
+
+設計は `insurance.md` 8節（範囲・取り込みで確かめること・比べる項目）と 9.5節（組合せ番号の対応）。ここには実装（#612）で決めた形だけを書く。1〜18節の決まり（2.2 の ID を保つ、3.2 の書き方、3.3 の確かめ、5.4 の版の決まり、6.2 の1つのトランザクション、10節の失敗の扱い）をそのまま当てる。危険事象は HZ-301〜303、HZ-314（この節で足した）、HZ-014。
+
+### 19.1 範囲
+
+保険の4表（Patients）と、それを指す組合せ番号の対応の3表（会計連携）を一緒に範囲に足す。組合せ番号の対応は保険の件・版を指すので、保険だけ足して対応を外に置くと、取り込み先で会計の組合せ番号が黙って欠ける（受入テスト PR #645 の前提1。臨床安全の実装前の確かめも同じ判断）。目録の `scope.excluded` から `patient_insurance` を外す。
+
+### 19.2 項目の種類
+
+項目の名前は列の名前を lowerCamelCase にしたもの。`tenant_id` は書かない（2.2節）。全部の列を書き出す（作り直す列・表はない）。
+
+| 項目の種類 | ファイル | 並べ方 |
+| --- | --- | --- |
+| `patients.insurance` | `patients/insurance.ndjson` | `id` |
+| `patients.insurance_version` | `patients/insurance_version.ndjson` | `insuranceId`・`version` |
+| `patients.insurance_verification` | `patients/insurance_verification.ndjson` | `id` |
+| `patients.insurance_review_acknowledgement` | `patients/insurance_review_acknowledgement.ndjson` | `id` |
+| `billing_link.insurance_combination_link` | `billing_link/insurance_combination_link.ndjson` | `id` |
+| `billing_link.insurance_combination_member` | `billing_link/insurance_combination_member.ndjson` | `linkId`・`position` |
+| `billing_link.insurance_combination_link_removal` | `billing_link/insurance_combination_link_removal.ndjson` | `linkId` |
+
+### 19.3 取り込みで確かめること
+
+保険は Patients の部分、組合せ番号の対応は会計連携の部分が取り込む。会計連携は Patients の後に取り込み、組の中身が指す保険の版を Patients の公開の口 `IPortableInsuranceCheck.GetVersionsAsync`（行単位のセキュリティの内側。別の医療機関の版は「ない」）で読む。拒む規則と符号：
+
+| 確かめること | 符号 |
+| --- | --- |
+| 件の患者が書き出しの中の患者。版・確かめの件が書き出しの中の件。確かめ終わりの版が書き出しの中の版 | `reference.missing` |
+| 版・確かめの患者が件の患者と同じ。確かめ終わりの患者が版の患者と同じ（HZ-301。DB の複合の外部キーでも止まるが、先に規則の符号で拒む） | `reference.patient_mismatch` |
+| 版の種類が件の種類と同じ | `patients.insurance_kind_mismatch` |
+| どの件にも版がある（記録は件と版1を同時に作る。#612 の受入条件） | `patients.insurance_without_versions` |
+| 版は件ごとに1から欠けずに続き、前の版の番号・状態が1つ前の版と同じ | `patients.insurance_version_sequence_broken` |
+| 移り方は「作る（版1）→ 直す → 取り消す」だけで、取り消した件の後に版がない | `patients.insurance_version_transition_invalid` |
+| 確かめ終わりは、直した・取り消した版にだけあり、変更の種類が版と同じ | `patients.insurance_acknowledgement_kind_mismatch` |
+| 確かめた日が、記録した日時の日付（Asia/Tokyo）以前 | `patients.insurance_verified_on_after_recorded` |
+| 値の形（種類、保険者番号・公費負担者番号・受給者番号・枝番の桁、記号・番号の保存の形、本人・家族、種類に合わない項目がない、有効期間の開始 ≦ 終了、理由、確かめの方法） | `value.invalid` |
+| 件の作成者、版・確かめの記録者、確かめ終わりの職員が書き出しの職員として実在し、その時点で `insurance.record` を持つ | `reference.missing`、`role.not_held_at_time` |
+| 組合せ番号の対応の患者番号の対応が、書き出しの中の同じ患者の対応（DB の複合の外部キーでも止まる） | `reference.missing`、`reference.patient_mismatch` |
+| 組合せ番号が4桁の数字、確かめの種類が `not_verified`・`matched` | `value.invalid` |
+| 付け替えた前の対応が、書き出しの中の同じ患者・同じ番号の対応で、1つの対応を付け替えるのは1回だけ。付け替えられた対応は外されていない。付け替えが輪にならない | `reference.missing`、`billing_link.insurance_combination_replaces_mismatch`、`value.duplicate` |
+| 外した記録の対応が書き出しの中の対応で、患者が同じ | `reference.missing`、`reference.patient_mismatch` |
+| 同じ患者・同じ番号の有効な対応（付け替えられず、外されていない）は1つ | `billing_link.insurance_combination_active_duplicate` |
+| 組の中身は対応ごとに1〜5件で、位置0は主保険・1〜4は公費で1から詰める | `billing_link.insurance_combination_members_invalid` |
+| 組の中身の版が取り込んだ保険にあり（`reference.missing`）、対応の患者の版で（`reference.patient_mismatch`。HZ-301）、件が版の件、種類が位置に合い、対応づけた日時より前に記録された版（`billing_link.insurance_combination_member_mismatch`） | 左のとおり |
+| 対応の記録者・外した職員が実在し、その時点で `billing.operate` を持つ | `reference.missing`、`role.not_held_at_time` |
+
+確かめないもの（理由）：
+- 同じ患者に同じ番号の有効な件は1つ（`insurance.md` 8.2。ロックの下の判断で、元の DB に残りはありえない。値は 7.1節の (1) で比べる）。
+- 確かめ・対応づけの時点で件が取り消されていなかったこと、組の中身の版が対応づけた時点の今の版だったこと。どちらも件の版の記録した日時との前後で決まり、DB の時計の精度に頼ると正しい行を拒みうる（3.3節の (B) の受付の2件目の理由と同じ考え方）。対応づけた日時より後に記録された版を指す細工だけは拒む（上の表）。古くなった対応は、読むときに今の版と比べて `stale` になる（`insurance.md` 9.3）。
+
+### 19.4 形の版と目録
+
+形の版13。読める版は `[1, …, 13]`。版12以下の書き出しには保険と組合せ番号の対応のファイルがなく、0件として読み、Patients が知らせ `patients.insurance_not_in_export`（件数なし）を出す。古い目録からは元に保険があったかは分からないので、いつも出す（`care.not_in_export` と同じ考え方）。版12以下を名乗りながら保険のファイルを持つ書き出しは、知らない項目の種類として拒む（5.4節）。
+
+試験は `tests/Zero.Api.Tests/TenantExport/Issue612InsuranceExportTests.cs`（受入テスト PR #645、qa）と、実装で足した `Issue612InsuranceExportImplementationTests.cs`（組合せ番号の対応の細工・古い版の知らせ・組の中身の全列の往復）。共通の場面（`TenantExportTestBase.SeedScenarioAsync`、7.3節）にも、1人の患者に直した版・確かめ終わり・確かめを持つ主保険を足した（4表がすべての列の比較と目録の網羅の試験に入るため。`insurance.md` 8.3）。古い版の試験は `Issue345FormatVersionTests.MakeVersion12` で保険のファイルを除いてから版を下げる。

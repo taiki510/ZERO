@@ -244,6 +244,8 @@ jobs:
         run: scripts/host/test-agents.sh
       - name: チケットごとの総量の記録の試験（scripts/ticket-metrics.sh。偽の gh と偽の担当の記録で数え方を確かめる。#276）
         run: scripts/test-ticket-metrics.sh
+      - name: 重い試験の同時実行の上限の試験（scripts/heavy-slot.sh。使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れることを確かめる。#638）
+        run: scripts/test-heavy-slot.sh
       - name: 関門の変更検知の試験（scripts/gate-guard.sh。使い捨てのリポジトリで検知する・しないを確かめる）
         run: scripts/test-gate-guard.sh
       - name: 流すジョブの選び方の試験（scripts/ci-select-jobs.sh。種類ごとの例と、使い捨てのリポジトリの試しの取り込みで確かめる。#620）

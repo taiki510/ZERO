@@ -267,6 +267,8 @@ public sealed class CareThroughTimeTests : CareTestBase
     {
         var c = await SetUpCareAsync();
         var taskId = await OpenCase02TaskAsync(c);
+        // 「連絡がつかない」で閉じるには、誤記の印のない連絡の記録が要る（#556。care-followup.md 12.11 の7）
+        Assert.Equal(HttpStatusCode.Created, (await ContactAsync(c, taskId, "P-0002", c.NurseA, "not_reached")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await CloseAsync(c, taskId, "P-0002", c.NurseA, "unreachable")).StatusCode);
         await SetDaysAsync(c, "care.extraction.repick_after_close_days", 14);
         AdvanceDays(13);

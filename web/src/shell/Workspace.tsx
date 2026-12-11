@@ -40,6 +40,10 @@ import { AllergySection, MedicalSectionView } from '../patients/background/Secti
 import { summaryText } from '../patients/background/text'
 import { useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
 import { SystemStatusPanel } from './SystemStatusPanel'
+import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
+import { newCareListCache } from '../care/listCache'
+import { CareTaskScreen } from '../care/CareTaskScreen'
+import { fetchConditions, type PatientKey } from '../care/api'
 
 type Props = {
   session: Session
@@ -74,6 +78,8 @@ type View =
   | 'receiptVisits'
   | 'receiptMatch'
   | 'billingSettings'
+  | 'care'
+  | 'careTask'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -114,6 +120,11 @@ const PERM = {
   /** 会計連携の設定の画面（#429 の受入条件1）。読むのは管理者、変えるのは settings.update。 */
   settingsRead: 'settings.read',
   settingsUpdate: 'settings.update',
+  /** 継続管理（画面K1・K2。care-followup.md 12.3）。開くと抽出を動かすので care.extraction.run も要る（どちらも同じ職種）。 */
+  careRead: 'care.task.read',
+  careExtract: 'care.extraction.run',
+  careHandle: 'care.task.handle',
+  careEnrollment: 'care.enrollment.manage',
 } as const
 
 /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。読み込めないときは「ない」と読める文にしない。 */
@@ -163,6 +174,21 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [receiptMatch, setReceiptMatch] = useState<{ row: ReceiptVisitRow; date: string; n: number } | null>(null)
   /** 受付一覧を開いたときに選ぶ受付（予約一覧の［受付一覧で見る］）。 */
   const [receptionSelect, setReceptionSelect] = useState<{ id: string | null; n: number }>({ id: null, n: 0 })
+  /**
+   * 継続管理の一覧（K1）を開く回。mode が extract なら抽出してから読む（左の列から開いたとき）、list なら一覧だけを読む（［一覧に戻る］）。
+   * focus は前に開いた作業（その行にフォーカスを置く。12.3）。
+   */
+  const [careList, setCareList] = useState<{ mode: 'extract' | 'list'; n: number }>({ mode: 'extract', n: 0 })
+  /** 一覧の前に読んだ内容（［一覧に戻る］で前の一覧を出したまま読み直す）。このタブの中だけに持つ。 */
+  const [careListCache, setCareListCache] = useState(newCareListCache)
+  /** 継続管理の作業の詳細（K2）で開いている作業。n は開いた回（開き直すたびに画面を作り直し、前の作業の内容を残さない）。 */
+  const [careTask, setCareTask] = useState<(OpenTaskRequest & { n: number }) | null>(null)
+  /** 前に K2 で見出しに出した作業の患者（替わったら知らせる。12.5 の5）。 */
+  const [lastCareKey, setLastCareKey] = useState<PatientKey | null>(null)
+  /** 連携元の種類（本体のときだけ［本体で患者を開く］を出す。12.11 の1）。 */
+  const [careSourceKind, setCareSourceKind] = useState<string | null>(null)
+  /** 患者を探す画面に入れておく患者ID（K2 の［本体で患者を開く］。URL に載せず、画面の中の状態で渡す。12.2）。 */
+  const [searchPrefill, setSearchPrefill] = useState<{ number: string; n: number } | null>(null)
   /** 診察画面の「離れる前の保存」（保存できた・保存するものがなければ true）。 */
   const examFlush = useRef<(() => Promise<ExamFlushResult>) | null>(null)
   const registerExamFlush = useCallback((flush: (() => Promise<ExamFlushResult>) | null) => {
@@ -505,8 +531,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           closePatient()
           setReg(newRegState())
         }
-        if (next === 'search') setSearchFocus((n) => n + 1)
+        if (next === 'search') {
+          setSearchFocus((n) => n + 1)
+          setSearchPrefill(null)
+        }
         if (next !== 'search') setSearchNotice(null)
+        // 行き先の列から継続管理を開いたときは、抽出してから一覧を読む（12.4 の1）。
+        if (next === 'care') setCareList((l) => ({ mode: 'extract', n: l.n + 1 }))
         // 行き先の列から画面L1 を開いたときは、今日・選びなしから読み直す（billing-link-m3-ui.md 3節）。
         if (next === 'receiptVisits') setReceiptList((l) => ({ date: null, select: null, n: l.n + 1 }))
         setView(next)
@@ -615,6 +646,49 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setView('reception')
     })
   }
+
+  /**
+   * 継続管理の一覧から作業の詳細（K2）を開く（12.2 の案C・12.5 の1）。本体の患者が開いていれば閉じる（帯2は「患者を開いていません」）。
+   * 保存していない入力があれば、閉じる患者と開く作業の患者の両方を書いて確かめる（UI-3-8）。
+   */
+  const openCareTask = (request: OpenTaskRequest) => {
+    guard(
+      () => {
+        closePatient()
+        setOpenError(null)
+        setCareTask((t) => ({ ...request, n: (t?.n ?? 0) + 1 }))
+        setView('careTask')
+      },
+      `継続管理の作業（${request.name !== null ? `${request.name}さん` : '患者ID で確かめる患者'}）`,
+    )
+  }
+
+  /** K2 の［本体で患者を開く］：患者を探す画面を、患者IDを入れて検索した状態で開く。職員が結果を見て選び、共通の口（openPatient）を通る（12.2）。 */
+  const openCareInMain = (patientNumber: string) => {
+    guard(() => {
+      setOpenError(null)
+      setSearchNotice(null)
+      setSearchPrefill((p) => ({ number: patientNumber, n: (p?.n ?? 0) + 1 }))
+      setView('search')
+    })
+  }
+
+  // 連携元の種類を読む（継続管理を使える職員だけ。読めなければ［本体で患者を開く］を出さない）。
+  const canReadCare = can(PERM.careRead)
+  useEffect(() => {
+    if (!canReadCare || (view !== 'care' && view !== 'careTask')) return
+    let live = true
+    fetchConditions()
+      .then((r) => {
+        if (live && r.ok) setCareSourceKind(r.value.sourceKind)
+      })
+      .catch((e: unknown) => {
+        if (e instanceof UnauthorizedError) onUnauthorized()
+      })
+    return () => {
+      live = false
+    }
+  }, [canReadCare, view, onUnauthorized])
 
   /** 帯2の「同一人物の疑い」から開く。帯2には相手の氏名を出さないが、開く前の知らせには、印の相手の氏名を書く（UI-3-8）。 */
   const openLinked = (patientId: PatientId, patientNumber: string) => {
@@ -783,6 +857,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 PERM.reviews,
               )}
               {navItem('links', '同一人物の疑いの一覧', PERM.links)}
+              {can(PERM.careExtract) && navItem('care', '継続管理（対応候補）', PERM.careRead)}
               {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
             </ul>
           </nav>
@@ -852,7 +927,55 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ) : (
                 denied
               ))}
-            {view === 'search' && (can(PERM.read) ? <SearchScreen onOpen={openRow} focusKey={searchFocus} notice={searchNotice} /> : denied)}
+            {view === 'search' &&
+              (can(PERM.read) ? (
+                <SearchScreen
+                  key={searchPrefill === null ? 'search' : `prefill-${searchPrefill.n}`}
+                  onOpen={openRow}
+                  focusKey={searchFocus}
+                  notice={searchNotice}
+                  initialPatientNumber={searchPrefill?.number ?? null}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'care' &&
+              (can(PERM.careRead) && can(PERM.careExtract) ? (
+                <CareListScreen
+                  key={careList.n}
+                  cache={careListCache}
+                  onCache={setCareListCache}
+                  mode={careList.mode}
+                  focusTaskId={careTask?.taskId ?? null}
+                  canManageEnrollment={can(PERM.careEnrollment)}
+                  onOpenTask={openCareTask}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'careTask' &&
+              careTask !== null &&
+              opened === null &&
+              (can(PERM.careRead) ? (
+                <CareTaskScreen
+                  key={careTask.n}
+                  taskId={careTask.taskId}
+                  expectedKey={careTask.expectedKey}
+                  sameKana={careTask.sameKana}
+                  previousKey={lastCareKey}
+                  sourceKind={careSourceKind}
+                  canHandle={can(PERM.careHandle)}
+                  canManageEnrollment={can(PERM.careEnrollment)}
+                  onBack={() => {
+                    setCareList((l) => ({ mode: 'list', n: l.n + 1 }))
+                    setView('care')
+                  }}
+                  onOpenInMain={can(PERM.read) ? openCareInMain : null}
+                  onPatientShown={setLastCareKey}
+                />
+              ) : (
+                denied
+              ))}
             {view === 'register' &&
               (!can(PERM.register) ? (
                 denied

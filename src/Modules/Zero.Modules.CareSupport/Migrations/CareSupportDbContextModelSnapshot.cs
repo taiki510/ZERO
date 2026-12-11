@@ -643,7 +643,9 @@ namespace Zero.Modules.CareSupport.Migrations
 
                             t.HasCheckConstraint("ck_task_match_state", "last_match_state IS NULL OR last_match_state IN ('matching','no_longer_matching','out_of_scope','unreadable')");
 
-                            t.HasCheckConstraint("ck_task_outcome", "((status = 'done') = (outcome IS NOT NULL)) AND (outcome IS NULL OR outcome IN ('appointment_booked','transferred','unreachable','other'))");
+                            t.HasCheckConstraint("ck_task_note_required", "close_note IS NOT NULL OR outcome IS DISTINCT FROM 'declined'");
+
+                            t.HasCheckConstraint("ck_task_outcome", "((status = 'done') = (outcome IS NOT NULL)) AND (outcome IS NULL OR outcome IN ('appointment_booked','transferred','unreachable','other','visit_confirmed','declined'))");
 
                             t.HasCheckConstraint("ck_task_outcome_appointment", "(outcome IS NOT DISTINCT FROM 'appointment_booked') = (outcome_appointment_ref IS NOT NULL) AND (outcome_appointment_ref IS NULL OR outcome_appointment_ref ~ '^[0-9A-Za-z][0-9A-Za-z:._-]{0,127}$')");
 

@@ -54,9 +54,34 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// <summary>版12で処方の下書きに足した訂正の項目（#540）。</summary>
     private static readonly string[] DraftCorrectionFields = ["attemptNumber", "baseVersionId", "baseVersionNumber", "correctionReason", "createRequestId", "createdAt"];
 
+    /// <summary>版13で足した保険の4表と組合せ番号の対応の3表のファイル（#612、tenant-export.md 19.2）。</summary>
+    internal static readonly string[] InsuranceFiles =
+    [
+        "patients/insurance.ndjson", "patients/insurance_version.ndjson", "patients/insurance_verification.ndjson", "patients/insurance_review_acknowledgement.ndjson",
+        "billing_link/insurance_combination_link.ndjson", "billing_link/insurance_combination_member.ndjson", "billing_link/insurance_combination_link_removal.ndjson",
+    ];
+
+    /// <summary>
+    /// 今の書き出しを、版12の形（保険と組合せ番号の対応のファイルと目録の行がない。#612 より前。tenant-export.md 19.4）に直す。
+    /// 古い版を名乗りながら保険のファイルを持つ書き出しは拒まれるので、除いてから版を下げる。
+    /// </summary>
+    internal static void MakeVersion12(string folder)
+    {
+        foreach (var path in InsuranceFiles)
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 12;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => InsuranceFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>今の書き出しを、版11の形（処方の取消のファイルと目録の行がなく、処方の下書き・版に訂正の項目がない。#540 より前。tenant-export.md 5.4 の版12）に直す。</summary>
     internal static void MakeVersion11(string folder)
     {
+        MakeVersion12(folder);
         var cancellation = Path.Combine(folder, "orders", "prescription_cancellation.ndjson");
         if (File.Exists(cancellation)) File.Delete(cancellation);
         if (File.Exists(Path.Combine(folder, "orders", "prescription_draft.ndjson")))
