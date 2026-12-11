@@ -238,6 +238,11 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         ["patients.background_section_event.*"] = "書き出さない（範囲外）",
         ["patients.medical_history_entry_version.*"] = "書き出さない（範囲外）",
         ["patients.outside_medication_entry_version.*"] = "書き出さない（範囲外）",
+        // 保険の記録（#90。Coverage への変換は FHIR の書き出しを作るチケットで足す。insurance.md 12節の5）
+        ["patients.insurance.*"] = "書き出さない（範囲外）",
+        ["patients.insurance_version.*"] = "書き出さない（範囲外）",
+        ["patients.insurance_verification.*"] = "書き出さない（範囲外）",
+        ["patients.insurance_review_acknowledgement.*"] = "書き出さない（範囲外）",
         // records.clinical_record
         ["records.clinical_record.id"] = "一致", ["records.clinical_record.tenant_id"] = "書き出さない",
         ["records.clinical_record.patient_id"] = "一致", ["records.clinical_record.record_context"] = "一致",

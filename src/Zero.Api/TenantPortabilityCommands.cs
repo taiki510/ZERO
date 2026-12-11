@@ -328,7 +328,8 @@ internal static class TenantPortabilityCommands
                 ["excluded"] = new JsonArray(
                     new JsonObject { ["area"] = "settings", ["reason"] = "Access の権限・認証の設定（M4 で足す。会計連携の設定は billing_link に含む）" },
                     new JsonObject { ["area"] = "auth_history", ["reason"] = "v1 の範囲外（認証と認可の出来事の履歴。M4 で決める）" },
-                    new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" }),
+                    new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" },
+                    new JsonObject { ["area"] = "patient_insurance", ["reason"] = "保険の記録（patients.insurance など4表。#90）。範囲に足すのは後続のチケット（tenant-export.md 4.2・insurance.md 8節）" }),
                 // order_masters：医薬品・用法・病名のマスタの行。版の参照（orders/master_reference.ndjson）だけを書く（tenant-export.md 15.2、ADR-0039）。
                 ["notExported"] = new JsonArray("credentials", "sessions", "transient_state", "order_masters"),
             },
