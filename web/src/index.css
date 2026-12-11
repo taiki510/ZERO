@@ -904,6 +904,77 @@ fieldset.form-row > legend.label {
   text-align: right;
 }
 
+/* 病名の面（docs/specs/diseases-ui.md 4.1）：マスタにない病名は文字の見た目も変える（斜体にしない。破線の下線）。印の文字「マスタにない病名」と併せて出す。 */
+.disease-uncoded {
+  text-decoration: underline dashed;
+  text-underline-offset: 0.25em;
+}
+
+.disease-mark {
+  font-weight: bold;
+}
+
+.disease-form {
+  margin-top: 1rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid #555;
+}
+
+/* 候補の一覧：↑↓ で選んでいる行を、背景・枠・「▶」の印で示す（色だけにしない。UI-8-3） */
+.drug-options {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.drug-options [role='option'] {
+  padding: 0.25rem 0.5rem 0.25rem 1.5rem;
+  border: 2px solid transparent;
+  position: relative;
+  cursor: pointer;
+}
+.drug-options [role='option'][aria-selected='true'] {
+  background: #e6f0ff;
+  border-color: #1a56db;
+  font-weight: bold;
+}
+/* 印は見た目だけ。代替テキストを空にして、候補の読み上げの名前（accessible name）に「▶」を混ぜない */
+.drug-options [role='option'][aria-selected='true']::before {
+  content: '▶';
+  content: '▶' / '';
+  position: absolute;
+  left: 0.4rem;
+}
+
+/* 予診の面（#531）。項目名・欄・単位を1組にして並べ、入力の確かめはその組の下に出す。聞き取りと測った日時は1行ずつ。 */
+.preinterview-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.preinterview-field {
+  display: grid;
+  grid-template-columns: 6rem 6rem auto;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+}
+
+.preinterview-field input {
+  width: 6rem;
+}
+
+.preinterview-field .field-hint {
+  grid-column: 1 / -1;
+}
+
+.preinterview-panel form > label {
+  display: flex;
+  flex-direction: column;
+  max-width: 32rem;
+  margin-bottom: 0.5rem;
+}
+
 /* 継続管理（docs/specs/care-followup.md 12節）。状態・担当・印は文字で出し、行の色で表さない（UI-4-1・4-3）。経過日数で色を付けない（ADR-0007）。 */
 .care-head,
 .care-task-head {

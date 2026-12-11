@@ -14,6 +14,32 @@ namespace Zero.Api.Tests.TenantExport;
 /// </summary>
 public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 {
+    /// <summary>診療支援層の項目の種類の項目（tenant-export.md 17.4 の表の写し。care.setting は作り直すのでファイルがない）。</summary>
+    private static readonly Dictionary<string, string[]> CareKeys = new()
+    {
+        ["care/setting_change.ndjson"] = ["id", "key", "revision", "oldValue", "value", "reason", "changedAt", "changedBy"],
+        ["care/extraction_run.ndjson"] =
+        [
+            "id", "runAt", "asOfDate", "runBy", "overdueDays", "sinceLastVisitDays", "earlyWindowDays", "repickAfterCloseDays", "failsafeSettingKeys", "visitClasses",
+            "outcome", "enrolledCount", "createdCount", "alreadyOpenCount", "suppressedCount", "unreadableCount", "outOfScopeCount", "notMatchingCount",
+        ],
+        ["care/enrollment.ndjson"] =
+        [
+            "id", "patientKeySystem", "patientKeyValue", "program", "status", "primaryStaffId", "startedAt", "startedBy", "endedAt", "endedBy", "endReason", "endNote",
+            "lastRunId", "lastSourceState", "sourceStateSinceRunId", "stillMatchingClosedTaskId", "identityBirthDate", "version",
+        ],
+        ["care/task.ndjson"] =
+        [
+            "id", "kind", "enrollmentId", "patientKeySystem", "patientKeyValue", "status", "assigneeStaffId", "createdAt", "createdByRunId", "factFingerprint", "outcome",
+            "outcomeAppointmentRef", "cancelReason", "closedAt", "closedBy", "closeNote", "lastRunId", "lastMatchState", "version",
+        ],
+        ["care/task_trigger.ndjson"] = ["taskId", "seq", "conditionKind", "referenceBasis", "referenceRef", "referenceDate", "thresholdDays", "elapsedDays", "asOfDate"],
+        ["care/task_assignment.ndjson"] = ["id", "taskId", "fromStaffId", "toStaffId", "kind", "memo", "changedAt", "changedBy"],
+        ["care/contact_attempt.ndjson"] =
+            ["id", "taskId", "entryKind", "clientRequestId", "attemptedAt", "method", "result", "note", "enteredInErrorOf", "recordedAt", "recordedBy"],
+        ["care/source_patient_lookup.ndjson"] = ["id", "patientKeySystem", "patientKeyValue", "lookedUpBy", "lookedUpAt", "result"],
+    };
+
     // 5.3節の「項目の種類」ごとの項目（JSON の名前）。設計メモの表を試験のデータとして書き写したもの（実装の定数は読まない）。
     private static readonly Dictionary<string, string[]> ExpectedKeys = WithBillingLink(new()
     {
@@ -39,6 +65,17 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ["records/record_version.ndjson"] = ["id", "recordId", "patientId", "versionNumber", "supersedesVersionId", "supersedesVersionNumber", "correctionReason", "subjective", "objective", "assessment", "plan", "clinicalAt", "lastDraftedAt", "author", "finalizedAt", "finalizedBy", "patientDemographicsVersion", "finalizedFromRevision", "finalizeRequestId"],
         ["records/record_voiding.ndjson"] = ["recordId", "patientId", "author", "voidedVersionId", "voidedVersionNumber", "reason", "voidedBy", "voidedAt", "voidRequestId"],
         ["records/record_draft_discard.ndjson"] = ["recordId", "versionNumber", "attemptNumber", "patientId", "author", "reason", "discardedBy", "discardedAt"],
+        // #531（preinterview.md 14節、tenant-export.md 18節）：予診と測定の項目。項目の名前は列の名前を camelCase にしたもの
+        ["records/measurement_item.ndjson"] = ["id", "code", "standardKind", "name", "unit", "decimalPlaces", "rangeLow", "rangeHigh", "displayOrder", "active", "revision"],
+        ["records/measurement_item_change.ndjson"] = ["id", "itemId", "kind", "name", "rangeLow", "rangeHigh", "displayOrder", "active", "revision", "changedAt", "changedBy"],
+        ["records/preinterview.ndjson"] = ["id", "patientId", "encounterId", "createdBy", "createdAt", "createRequestId"],
+        ["records/preinterview_version.ndjson"] =
+        [
+            "id", "preinterviewId", "patientId", "encounterId", "versionNumber", "previousVersionNumber", "measuredAt", "interview", "correctionReason",
+            "recordedAt", "recordedBy", "recordedProfession", "requestId",
+        ],
+        ["records/preinterview_measurement.ndjson"] = ["id", "versionId", "patientId", "itemId", "unit", "decimalPlaces", "value", "rangeLow", "rangeHigh", "outOfRangeConfirmed"],
+        ["records/preinterview_voiding.ndjson"] = ["id", "preinterviewId", "patientId", "encounterId", "reason", "voidedAt", "voidedBy", "requestId"],
         ["audit/audit_entry.ndjson"] = ["chainKind", "chainSeq", "entryId", "occurredAt", "actorKind", "actorUserId", "action", "outcome", "patientId", "targetType", "targetId", "purpose", "accessReason", "clientAddress", "correlationId", "formatVersion", "prevHash", "entryHash"],
         ["audit/chain_checkpoint.ndjson"] = ["chainKind", "chainSeq", "entryHash", "createdAt", "formatVersion"],
     });
@@ -48,6 +85,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     {
         foreach (var (path, fields) in BillingLinkExportCatalog.Keys) keys.Add(path, fields);
         foreach (var (path, fields) in OrdersExportCatalog.Keys) keys.Add(path, fields); // 処方とマスタの版の参照（#447、tenant-export.md 15.4）
+        foreach (var (path, fields) in CareKeys) keys.Add(path, fields); // 診療支援層の保存先（#560、tenant-export.md 17.4）
         return keys;
     }
 
@@ -91,7 +129,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(8, (int?)manifest["formatVersion"]); // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
+        Assert.Equal(11, (int?)manifest["formatVersion"]); // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);
@@ -99,10 +137,10 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         Assert.Equal(s.Tenant.DisplayName, (string?)manifest["tenant"]!["displayName"]);
         Assert.NotNull(manifest["producer"]);
         var included = manifest["scope"]!["included"]!.AsArray().Select(x => (string?)x).Order().ToArray();
-        Assert.Equal(["access", "audit", "billing_link", "orders", "patients", "reception", "records"], included); // 会計連携は #433 で、処方（orders）は #447 で範囲に足した（14.6・15.6）
+        Assert.Equal(["access", "audit", "billing_link", "care", "orders", "patients", "reception", "records"], included); // 会計連携は #433 で、処方（orders）は #447 で、継続管理（care）は #560 で範囲に足した（14.6・15.6・17.6）
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(x => (string?)x!["area"]).Order().ToArray();
-        Assert.Equal(["auth_history", "care", "orders_disease", "settings"], excluded); // 病名（Orders の病名の表）は範囲の外のまま（#447、15.6）
-        Assert.NotNull(manifest["externalReferences"]); // 範囲の外（Orders の病名）を指す参照は、目録に挙げる（14.6・15.6）
+        Assert.Equal(["auth_history", "settings"], excluded); // 病名（Orders の病名の表）は #554 で（16.6）、care は #560 で範囲に入った（17.6）
+        Assert.NotNull(manifest["externalReferences"]); // 範囲の外の参照がなくても、項目は空の配列で置く（3.2節・16.6）
 
         // 全部の項目の種類が、1つのファイルになっている。件数が0でも空のファイルを置く
         var listed = manifest["files"]!.AsArray().Select(f => (string)f!["path"]!).Order(StringComparer.Ordinal).ToArray();
@@ -247,7 +285,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         foreach (var (table, _, file, _) in InScope.Where(t => t.Table is not "patients.patient_number_counter"))
         {
             var key = table is "records.record_draft" or "records.record_voiding" or "records.record_draft_discard" ? "record_id" : table is "patients.identity_link_removal" ? "link_id" : table is "patients.registration_dismissed_candidate" ? "patient_id"
-                : table is "orders.prescription_line" or "orders.prescription_line_timing_dose" ? "content_id" : table is "orders.prescription_draft" ? "prescription_id" : "id"; // 処方の id の列のない表（#447）
+                : table is "orders.prescription_line" or "orders.prescription_line_timing_dose" or "orders.disease_content_modifier" ? "content_id" : table is "orders.prescription_draft" ? "prescription_id" : "id"; // 処方・病名の id の列のない表（#447・#554）
             if (table is "reception.encounter_state" or "reception.patient_day" or "reception.appointment_state") continue;
             var otherKeys = await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", other.Id));
             var (uuids, serials) = (otherKeys.Where(k => Guid.TryParse(k, out _)).ToList(), otherKeys.Where(k => !Guid.TryParse(k, out _)).ToList());
@@ -355,16 +393,16 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
             Assert.True(submissions.TryGetValue((string)row["sourceId"]!, out var encounter) && encounter == (string)row["encounterId"]!, "billing_submitted の sourceId が、書き出しの中の同じ受付の送信を指していない");
         }
 
-        // 範囲の外の参照（病名が範囲の外の間の、病名の版）は、目録に挙げてある。遷移の sourceId はもう挙げない。
-        // 処方の版は #447 で範囲の中の参照になった（取り込みで確かめる。tenant-export.md 15.5 の (C)・15.6）ので、挙げない
+        // 遷移の sourceId はもう挙げない。処方の版は #447 で、病名の版は #554 で範囲の中の参照になった（取り込みで確かめる。
+        // tenant-export.md 15.5・16.5 の (C)、15.6・16.6）ので、挙げない。ほかに範囲の外の参照はないので空の配列
         var manifest = ManifestOf(folder);
         var external = manifest["externalReferences"]!.AsArray();
         Assert.DoesNotContain(external, r => (string?)r!["itemType"] == "reception.encounter_status_change");
         Assert.DoesNotContain(external, r => (string?)r!["itemType"] == "billing_link.submission_drug_item" && (string?)r["field"] is "prescriptionVersionId" or "prescriptionId");
         Assert.DoesNotContain(external, r => (string?)r!["itemType"] == "billing_link.manual_resolution" && (string?)r["field"] == "prescriptionVersions");
-        Assert.Contains(external, r => (string?)r!["itemType"] == "billing_link.submission_disease_item" && (string?)r["field"] == "diseaseVersionId");
-        Assert.Contains(external, r => (string?)r!["itemType"] == "billing_link.submission_disease_item" && (string?)r["field"] == "diseaseId");
-        Assert.Contains(external, r => (string?)r!["itemType"] == "billing_link.manual_resolution" && (string?)r["field"] == "diseaseVersions");
+        Assert.DoesNotContain(external, r => (string?)r!["itemType"] == "billing_link.submission_disease_item" && (string?)r["field"] is "diseaseVersionId" or "diseaseId");
+        Assert.DoesNotContain(external, r => (string?)r!["itemType"] == "billing_link.manual_resolution" && (string?)r["field"] == "diseaseVersions");
+        Assert.Empty(external);
     }
 
     // ---- 書き出さないもの（4節。13.1節） ----

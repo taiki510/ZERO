@@ -379,7 +379,7 @@ internal static class CareTaskEndpoints
             }
         }
 
-        var now = care.Now();
+        var now = await ClosedAtAsync(care, taskId, ct);
         var outcomeCode = CareCodes.Code(outcome.Value);
         var refValue = appointmentRef?.Value;
         var updated = await care.ExecuteAsync($"""
@@ -533,9 +533,10 @@ internal static class CareTaskEndpoints
         }
 
         var reasonCode = CareCodes.Code(reason!.Value);
+        var closedAt = await ClosedAtAsync(care, taskId, ct);
         var updated = await care.ExecuteAsync($"""
             UPDATE care.task SET status = 'cancelled', cancel_reason = {reasonCode},
-                   closed_at = {care.Now()}, closed_by = {care.CurrentStaff.Value}, close_note = {note}, version = version + 1
+                   closed_at = {closedAt}, closed_by = {care.CurrentStaff.Value}, close_note = {note}, version = version + 1
             WHERE tenant_id = {care.Tenant} AND id = {taskId} AND status = 'open' AND version = {task.Version}
             """, ct);
         if (updated != 1)
@@ -546,5 +547,18 @@ internal static class CareTaskEndpoints
         audit.Record(new AuditEvent(AuditAction.CareTaskCancelled, AuditOutcome.Succeeded) { Target = TargetOf(taskId) });
         await care.UnitOfWork.CommitAsync(ct);
         return Results.Ok(new { taskId, version = task.Version + 1, status = "cancelled", reason = reasonCode });
+    }
+
+    /// <summary>
+    /// 閉じた日時。割当の時刻は同じ作業の前の行より必ず後にする（<see cref="CareDb.After"/>）ので、同じ時刻の続けての操作では「いま」より後になりうる。
+    /// 閉じた日時を、閉じる前の割当・連絡の試みの時刻より後にそろえる（取り込みは「閉じた後の追記」を時刻で確かめる。tenant-export.md 17.5 の (B)、#560）。
+    /// 呼ぶ側が作業の行をロックしている。
+    /// </summary>
+    private static async Task<DateTimeOffset> ClosedAtAsync(CareDb care, Guid taskId, CancellationToken ct)
+    {
+        var assigned = await care.Db.TaskAssignments.AsNoTracking().Where(a => a.TaskId == taskId).MaxAsync(a => (DateTimeOffset?)a.ChangedAt, ct);
+        var contacted = await care.Db.ContactAttempts.AsNoTracking().Where(c => c.TaskId == taskId && c.EntryKind == "attempt").MaxAsync(c => (DateTimeOffset?)c.RecordedAt, ct);
+        var latest = assigned is { } a && (contacted is not { } c || a >= c) ? assigned : contacted;
+        return CareDb.After(latest, care.Now());
     }
 }

@@ -184,6 +184,27 @@ internal sealed class DiseaseStore(IUnitOfWork unitOfWork, ITenantContext tenant
     public async Task<HashSet<Guid>> DiseasesChangedOnEncounterAsync(Guid encounter, CancellationToken ct) =>
         (await QueryAsync("SELECT DISTINCT disease_id FROM orders.disease_version WHERE encounter_id = @e", r => r.GetGuid(0), ct, ("e", encounter))).ToHashSet();
 
+    /// <summary>
+    /// 患者の病名ごとの、版の連なりで訂正（corrected）した版のうち最大の番号（一覧の lastCorrectedVersionNumber。diseases-ui.md 11.1 の2）。
+    /// 訂正の版のない病名は入らない。
+    /// </summary>
+    public async Task<Dictionary<Guid, int>> LastCorrectedVersionNumbersAsync(Guid patient, CancellationToken ct) =>
+        (await QueryAsync("""
+            SELECT disease_id, max(version_number) FROM orders.disease_version
+            WHERE patient_id = @p AND change_kind = 'corrected' GROUP BY disease_id
+            """, r => (Disease: r.GetGuid(0), Number: r.GetInt32(1)), ct, ("p", patient))).ToDictionary(x => x.Disease, x => x.Number);
+
+    /// <summary>今の版（current）の、指した符号の病名・修飾語のマスタの行（一覧の availability の判定。diseases-ui.md 11.1 の3）。</summary>
+    public async Task<DiseaseMasterIndex> CurrentMasterRowsAsync(Guid current, IEnumerable<DiseaseContentRow> contents, CancellationToken ct)
+    {
+        var list = contents.ToList();
+        var codes = list.Where(c => c.Coded).Select(c => c.Code!).ToList();
+        var modifierCodes = list.SelectMany(c => c.Modifiers).Select(m => m.Code).ToList();
+        var diseases = codes.Count == 0 ? [] : await DiseaseMastersAsync([current], codes, ct);
+        var modifiers = modifierCodes.Count == 0 ? [] : await ModifierMastersAsync([current], modifierCodes, ct);
+        return new DiseaseMasterIndex(diseases, modifiers);
+    }
+
     /// <summary>中身を、中身の ID ごとに（修飾語は並びの番号の順）。</summary>
     public async Task<Dictionary<Guid, DiseaseContentRow>> ContentsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
     {
@@ -264,6 +285,9 @@ internal sealed class DiseaseStore(IUnitOfWork unitOfWork, ITenantContext tenant
             ("e", row.EncounterId), ("by", row.FinalizedBy), ("q", row.FinalizeRequestId), ("dv", demographicsVersion));
 
     // ---- 他のモジュールが頼る口 ----
+
+    /// <summary>受付の取消の 409 で残っている種類として示す符号（#531、preinterview.md 6.7）。</summary>
+    public string RecordKind => "disease";
 
     /// <summary>その受付で確定した病名の版が1つでもあるか（受付の取消の確かめ。6.5節）。</summary>
     public async Task<bool> HasAnyRecordAsync(EncounterId encounter, CancellationToken cancellationToken) =>

@@ -331,6 +331,7 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 最後の下書きの保存日時（`record_version.last_drafted_at`）、確定の元の下書きの改訂の番号（`finalized_from_revision`）、確定の冪等キー（`finalize_request_id`）、作成の冪等キー（`clinical_record.create_request_id`） | 書き出さない（ZERO の中だけ） |
 | 書き直しの元（`rewrite_of_record_id`・`rewrite_of_patient_id`） | 書き出さない（別の患者の記録を指すため。3.5） |
 | 下書き（`record_draft`）と下書きの破棄（`record_draft_discard`） | 書き出さない（確定した記録でない） |
+| 予診（`preinterview`・`preinterview_version`・`preinterview_measurement`・`preinterview_voiding`）と測定の項目の台帳（`measurement_item`・`measurement_item_change`） | この設計の範囲外（書き出さない。独自の公開形式の全量書き出しに入れるのは `preinterview.md` 14節。#531 の最初の PR の時点では未実装）。JP Core のバイタルサインの Observation への変換は別のチケット（11節、`preinterview.md` 14節。#531 の実装の PR で T-C2 の一覧に足した） |
 
 - T-C2 は、`PatientsDbContext`・`RecordsDbContext` の EF のモデルから上の表の対象の表の列を列挙し、どの列もこの表（試験の中の一覧）に「一致」か「書き出さない」で載っていることを確かめる。列を足して一覧に載せ忘れると落ちる（黙って落ちる項目を作らない）。
 
@@ -476,7 +477,7 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 | 患者番号の JP Core の OID の形の identifier を足す | 保険医療機関コードを医療機関の設定に持つとき（#90 かレセコンの実接続）。3.4 |
 | 記録の種類を足すとき（看護・栄養指導の記録、受付なしの記録）の `type` の符号と `context` | その記録の種類を足すチケット |
 | FHIR からの取り込み（DB への書き込み）を作るか | 承継の移行の検証（M4）。作るなら、8節の読み直しを入口に使い、独自の公開形式の取り込み（ADR-0028）と同じ確かめを通す |
-| 背景の台帳（アレルギーなど）・病名・処方を FHIR の往復に入れる | M4 の残りか #73 で、それぞれの型の JP Core のプロファイルと合わせて |
+| 背景の台帳（アレルギーなど）・病名・処方・予診の測定値（JP Core のバイタルサインの Observation）を FHIR の往復に入れる | M4 の残りか #73 で、それぞれの型の JP Core のプロファイルと合わせて |
 | 用語集が `urn:ietf:bcp:13` を閉じた一覧にしている意図、大文字の扱い | E1 5節のまま【要確認】。製品は決まった値だけを書くので、困らない限り調べない |
 
 ## 12. 申し送り
@@ -501,4 +502,5 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 - v0.1（2026-12-10）：最初の版（#307）。
 - v0.2（2026-12-10）：PR #523 のレビューを受けて直した。取消した記録の本文を書き出さない（3.5 の甲2・5.3・5.4・T-R4・T-C1）、Bundle の entry の並びを決めて読み直しで確かめる（5.1・8節・T-P1）、姓・名を期待値の文字列と直接比べる（T-P6・T-L1）、FhirApi の中の読みの口と往復変換の分離を名前空間の単位の構造の試験で固定する（3.1・4.1・T-U3）、壊して確かめる (f)〜(i) を足す、記録の Provenance の `id` の決め方、往復の読み直しで空白をそろえない、5.4 の列の抜け、4.2 の食い違い（`Sid`・`NamingSystem`・`.invalid` の言い方・`AuditTargetType`）、10節・12節の追記。
 - v0.4（2026-12-10）：#307 の実装の2つ目の PR で、実装で分かったことを書き入れた。取消の Provenance の `NULLIFY` が検証で通ったこと（5.3 の【要確認】を外した）、`registered_at`・`registered_by` の分け方（5.4。T-C2）、`RecordVersionSnapshot` から版の行のIDを外したこと（4.4）、検証器の警告を1つ許したこと（7.2）、版5の UUID の SHA-1 を ADR-0005 の試験の例外にしたこと（5.3）、#308 の構造の試験の FhirApi の参照の一覧に Records を足したこと（4.1）。
+- v0.5（2026-12-10）：#531（予診）の実装の PR で、予診と測定の項目の台帳の表を 5.4 に「範囲外（書き出さない）」として足し、11節の未決事項に予診の測定値を足した（T-C2）。
 - v0.3（2026-12-10）：PR #523 の再レビュー（S1-2）を受けて直した。今の `FhirReadService` が本体で容器から口を取り出す作りなので、型の外形だけの試験（旧 (c)〜(e)）では道を塞げない。往復変換の読みの口をサーバーの容器に登録せず `FhirExport` の容器だけに置く形（3.1・4.1・4.4・6節・T-U4）と、メソッドの本体（IL）まで見る走査（4.1 の (c)・(d)、対照の (e)）を併用し、`Add*FhirInterchange` と `FhirExport` を呼べる型を固定した（(f)。レビューの推奨 R7 を取り込んだ）。旧 (e)（容器を受け取らない）は今の `FhirReadService` と両立しないので外した。壊して確かめる (g2)〜(g5) と、試験で守れない残りを 10節に足した。

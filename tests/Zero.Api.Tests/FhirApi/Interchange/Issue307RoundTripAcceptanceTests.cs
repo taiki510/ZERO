@@ -265,6 +265,13 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         // 下書き（確定した記録でない）
         ["records.record_draft.*"] = "書き出さない",
         ["records.record_draft_discard.*"] = "書き出さない",
+        // 予診（測定値・聞き取り）と測定の項目の台帳（この設計の範囲外。11節。#531）
+        ["records.measurement_item.*"] = "書き出さない（範囲外）",
+        ["records.measurement_item_change.*"] = "書き出さない（範囲外）",
+        ["records.preinterview.*"] = "書き出さない（範囲外）",
+        ["records.preinterview_version.*"] = "書き出さない（範囲外）",
+        ["records.preinterview_measurement.*"] = "書き出さない（範囲外）",
+        ["records.preinterview_voiding.*"] = "書き出さない（範囲外）",
     };
 
     [Fact]

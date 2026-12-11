@@ -43,6 +43,13 @@ public sealed record PortableBillingSubmittedTransition(EncounterId Encounter, i
 /// </summary>
 public sealed record PortableSettlementConfirmedTransition(EncounterId Encounter, Guid? Confirmation, StaffId? ChangedBy);
 
+/// <summary>
+/// 取り込んだ受付の遷移のうち、予診を記録した遷移（cause = preinterview_recorded。preinterview.md 6.6・14節、#531）。<paramref name="Source"/> は遷移の sourceId で、
+/// Records の予診の版1の ID を指す（Reception の側の型 <see cref="PreinterviewVersionRef"/>）。Records の取り込みが、同じ受付の予診の版1を指すこと・
+/// <paramref name="ChangedBy"/> がその版の recordedBy と同じことを確かめる（billing_submitted の (w) と同じ形）。
+/// </summary>
+public sealed record PortablePreinterviewRecordedTransition(EncounterId Encounter, PreinterviewVersionRef? Source, StaffId? ChangedBy);
+
 public sealed record PortableExaminationFinishedEncounter(EncounterId Encounter, PatientId Patient, DateOnly ServiceDate);
 
 /// <summary>取り込みの中で、他のモジュールの行の受付を確かめる公開の口（ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
@@ -62,6 +69,9 @@ public interface IPortableEncounterCheck
 
     /// <summary>いまの医療機関の受付のうち、いまの状態が診察終了のもの（受付の ID の順。billing-automation.md 15.3）。</summary>
     Task<IReadOnlyList<PortableExaminationFinishedEncounter>> GetExaminationFinishedAsync(CancellationToken cancellationToken);
+
+    /// <summary>いまの医療機関の受付の遷移のうち、予診を記録した遷移（cause = preinterview_recorded）のすべて（受付・番号の順。preinterview.md 14節、#531）。</summary>
+    Task<IReadOnlyList<PortablePreinterviewRecordedTransition>> GetPreinterviewRecordedTransitionsAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>取り込みの中で、他のモジュールの行の診療科を確かめる公開の口（tenant-export.md 14.5節の (A)、ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
@@ -142,6 +152,24 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
         while (await reader.ReadAsync(cancellationToken))
         {
             result.Add(new PortableSettlementConfirmedTransition(new EncounterId(reader.GetGuid(0)), reader.IsDBNull(1) ? null : reader.GetGuid(1),
+                reader.IsDBNull(2) ? null : new StaffId(reader.GetGuid(2))));
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyList<PortablePreinterviewRecordedTransition>> GetPreinterviewRecordedTransitionsAsync(CancellationToken cancellationToken)
+    {
+        var result = new List<PortablePreinterviewRecordedTransition>();
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, """
+            SELECT encounter_id, source_id, changed_by FROM reception.encounter_status_change
+            WHERE tenant_id = @tenant AND cause = @cause ORDER BY encounter_id, sequence
+            """);
+        command.Parameters.AddWithValue("cause", Causes.PreinterviewRecorded);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(new PortablePreinterviewRecordedTransition(new EncounterId(reader.GetGuid(0)), reader.IsDBNull(1) ? null : new PreinterviewVersionRef(reader.GetGuid(1)),
                 reader.IsDBNull(2) ? null : new StaffId(reader.GetGuid(2))));
         }
 
@@ -241,6 +269,9 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
     [
         (null, EncounterStatusCodes.Accepted, Causes.Accepted),
         (EncounterStatusCodes.Accepted, EncounterStatusCodes.InExamination, Causes.ExaminationStarted),
+        (EncounterStatusCodes.Accepted, EncounterStatusCodes.PreExamined, Causes.PreinterviewRecorded), // 予診（#531、preinterview.md 6.6）
+        (EncounterStatusCodes.PreExamined, EncounterStatusCodes.InExamination, Causes.ExaminationStarted),
+        (EncounterStatusCodes.PreExamined, EncounterStatusCodes.ExaminationFinished, Causes.RecordFinalized),
         (EncounterStatusCodes.Accepted, EncounterStatusCodes.ExaminationFinished, Causes.RecordFinalized),
         (EncounterStatusCodes.InExamination, EncounterStatusCodes.ExaminationFinished, Causes.RecordFinalized),
         (EncounterStatusCodes.ExaminationFinished, EncounterStatusCodes.AwaitingBilling, Causes.BillingSubmitted),
@@ -250,6 +281,7 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
         (EncounterStatusCodes.AwaitingBilling, EncounterStatusCodes.Settled, Causes.SettlementConfirmed),
         (EncounterStatusCodes.Accepted, EncounterStatusCodes.Cancelled, Causes.Cancelled),
         (EncounterStatusCodes.InExamination, EncounterStatusCodes.Cancelled, Causes.Cancelled),
+        (EncounterStatusCodes.PreExamined, EncounterStatusCodes.Cancelled, Causes.Cancelled), // 予診を取消した後の受付の取消（#531）
 
         // 記録を取り消した後の受付の取消（record-corrections.md、EncounterCancellation.CancelCoreAsync）と、レセコンの受付の取消の口（#431。会計待ちの受付を取り消す）。
         // #433 で会計連携の取消の送信を往復させて見つけた（一覧に無く、取消のある医療機関を取り込めなかった）。
@@ -365,6 +397,8 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
                 {
                     Causes.ExaminationStarted or Causes.RecordFinalized => Operation.PhysicianRecordWrite,
                     Causes.Accepted or Causes.Cancelled => Operation.AppointmentManage,
+                    // 予診の記録の遷移：予診を記録できる職員は、少なくとも身長・体重の予診を記録できる（#531、preinterview.md 8節。中身に要る操作は Records の版で確かめる）。
+                    Causes.PreinterviewRecorded => Operation.PreinterviewHeightWeightRecord,
                     _ => null, // 会計連携へ送った遷移：ここでは職員の実在だけを確かめる。会計連携の取り込みが、sourceId が同じ受付の送信を指すことと、changedBy がその送信の requestedBy（時点の billing.operate を確かめた職員）と同じことを確かめる（3.3節・14.5節）
                 };
                 // 背景の処理の自動の送信の遷移（system）は職員を持たない。staff の行だけ職員の実在を確かめる（billing-automation.md 15.3）。

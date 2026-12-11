@@ -100,6 +100,393 @@ namespace Zero.Modules.Records.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Records.MeasurementItemChangeRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean")
+                        .HasColumnName("active");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<Guid>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("display_order");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("item_id");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<decimal?>("RangeHigh")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("numeric(8,2)")
+                        .HasColumnName("range_high");
+
+                    b.Property<decimal?>("RangeLow")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("numeric(8,2)")
+                        .HasColumnName("range_low");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_measurement_item_change");
+
+                    b.HasIndex("TenantId", "ItemId")
+                        .HasDatabaseName("ix_measurement_item_change_tenant_id_item_id");
+
+                    b.ToTable("measurement_item_change", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.MeasurementItemRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Active")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("active");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("code");
+
+                    b.Property<short>("DecimalPlaces")
+                        .HasColumnType("smallint")
+                        .HasColumnName("decimal_places");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("display_order");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<decimal?>("RangeHigh")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("numeric(8,2)")
+                        .HasColumnName("range_high");
+
+                    b.Property<decimal?>("RangeLow")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("numeric(8,2)")
+                        .HasColumnName("range_low");
+
+                    b.Property<int>("Revision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("revision");
+
+                    b.Property<string>("StandardKind")
+                        .HasColumnType("text")
+                        .HasColumnName("standard_kind");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("unit");
+
+                    b.HasKey("Id")
+                        .HasName("pk_measurement_item");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_measurement_item_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "Id", "Unit", "DecimalPlaces")
+                        .HasName("ak_measurement_item_tenant_id_id_unit_decimal_places");
+
+                    b.HasIndex("TenantId", "Code")
+                        .IsUnique()
+                        .HasDatabaseName("ix_measurement_item_tenant_id_code");
+
+                    b.ToTable("measurement_item", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.PreinterviewMeasurementRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<short>("DecimalPlaces")
+                        .HasColumnType("smallint")
+                        .HasColumnName("decimal_places");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("item_id");
+
+                    b.Property<bool>("OutOfRangeConfirmed")
+                        .HasColumnType("boolean")
+                        .HasColumnName("out_of_range_confirmed");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<decimal?>("RangeHigh")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("numeric(8,2)")
+                        .HasColumnName("range_high");
+
+                    b.Property<decimal?>("RangeLow")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("numeric(8,2)")
+                        .HasColumnName("range_low");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("unit");
+
+                    b.Property<decimal>("Value")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("numeric(8,2)")
+                        .HasColumnName("value");
+
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("version_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_preinterview_measurement");
+
+                    b.HasIndex("TenantId", "VersionId", "ItemId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_preinterview_measurement_tenant_id_version_id_item_id");
+
+                    b.HasIndex("TenantId", "VersionId", "PatientId")
+                        .HasDatabaseName("ix_preinterview_measurement_tenant_id_version_id_patient_id");
+
+                    b.HasIndex("TenantId", "ItemId", "Unit", "DecimalPlaces")
+                        .HasDatabaseName("ix_preinterview_measurement_tenant_id_item_id_unit_decimal_pla");
+
+                    b.ToTable("preinterview_measurement", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.PreinterviewRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("CreateRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("create_request_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("EncounterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("encounter_id");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_preinterview");
+
+                    b.HasAlternateKey("TenantId", "Id", "PatientId", "EncounterId")
+                        .HasName("ak_preinterview_tenant_id_id_patient_id_encounter_id");
+
+                    b.HasIndex("TenantId", "EncounterId")
+                        .HasDatabaseName("ix_preinterview_tenant_id_encounter_id");
+
+                    b.HasIndex("TenantId", "PatientId")
+                        .HasDatabaseName("ix_preinterview_tenant_id_patient_id");
+
+                    b.HasIndex("TenantId", "CreatedBy", "CreateRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_preinterview_tenant_id_created_by_create_request_id");
+
+                    b.ToTable("preinterview", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.PreinterviewVersionRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("CorrectionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("correction_reason");
+
+                    b.Property<Guid>("EncounterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("encounter_id");
+
+                    b.Property<string>("Interview")
+                        .HasColumnType("text")
+                        .HasColumnName("interview");
+
+                    b.Property<DateTimeOffset>("MeasuredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("measured_at");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<Guid>("PreinterviewId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("preinterview_id");
+
+                    b.Property<int?>("PreviousVersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("previous_version_number");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by");
+
+                    b.Property<string>("RecordedProfession")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("recorded_profession");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("request_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("version_number");
+
+                    b.HasKey("Id")
+                        .HasName("pk_preinterview_version");
+
+                    b.HasAlternateKey("TenantId", "Id", "PatientId")
+                        .HasName("ak_preinterview_version_tenant_id_id_patient_id");
+
+                    b.HasAlternateKey("TenantId", "PreinterviewId", "VersionNumber")
+                        .HasName("ak_preinterview_version_tenant_id_preinterview_id_version_numb");
+
+                    b.HasIndex("TenantId", "RecordedBy", "RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_preinterview_version_tenant_id_recorded_by_request_id");
+
+                    b.HasIndex("TenantId", "PreinterviewId", "PatientId", "EncounterId")
+                        .HasDatabaseName("ix_preinterview_version_tenant_id_preinterview_id_patient_id_e");
+
+                    b.ToTable("preinterview_version", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.PreinterviewVoidingRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("EncounterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("encounter_id");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<Guid>("PreinterviewId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("preinterview_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("request_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("VoidedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("voided_at");
+
+                    b.Property<Guid>("VoidedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("voided_by");
+
+                    b.HasKey("Id")
+                        .HasName("pk_preinterview_voiding");
+
+                    b.HasIndex("TenantId", "PreinterviewId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_preinterview_voiding_tenant_id_preinterview_id");
+
+                    b.HasIndex("TenantId", "VoidedBy", "RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_preinterview_voiding_tenant_id_voided_by_request_id");
+
+                    b.HasIndex("TenantId", "PreinterviewId", "PatientId", "EncounterId")
+                        .HasDatabaseName("ix_preinterview_voiding_tenant_id_preinterview_id_patient_id_e");
+
+                    b.ToTable("preinterview_voiding", "records");
+                });
+
             modelBuilder.Entity("Zero.Modules.Records.RecordDraftDiscardRow", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -423,6 +810,58 @@ namespace Zero.Modules.Records.Migrations
                         .HasName("pk_record_voiding");
 
                     b.ToTable("record_voiding", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.MeasurementItemChangeRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Records.MeasurementItemRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ItemId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_measurement_item_change_measurement_item_tenant_id_item_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.PreinterviewMeasurementRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Records.PreinterviewVersionRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "VersionId", "PatientId")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_preinterview_measurement_preinterview_version_tenant_id_ver");
+
+                    b.HasOne("Zero.Modules.Records.MeasurementItemRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ItemId", "Unit", "DecimalPlaces")
+                        .HasPrincipalKey("TenantId", "Id", "Unit", "DecimalPlaces")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_preinterview_measurement_measurement_item_tenant_id_item_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.PreinterviewVersionRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Records.PreinterviewRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PreinterviewId", "PatientId", "EncounterId")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId", "EncounterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_preinterview_version_preinterview_tenant_id_preinterview_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.PreinterviewVoidingRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Records.PreinterviewRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PreinterviewId", "PatientId", "EncounterId")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId", "EncounterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_preinterview_voiding_preinterview_tenant_id_preinterview_id");
                 });
 
             modelBuilder.Entity("Zero.Modules.Records.RecordDraftRow", b =>

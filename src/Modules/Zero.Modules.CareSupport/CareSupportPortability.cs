@@ -1,0 +1,847 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Zero.CareSupport.Core;
+using Zero.Kernel.Data;
+using Zero.Kernel.Fhir;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Portability;
+using Zero.Kernel.Tenancy;
+using Zero.Modules.Access;
+
+namespace Zero.Modules.CareSupport;
+
+/// <summary>書き出し・取り込みの登録（運用者の手順が組み立てる。docs/specs/tenant-export.md 17.3節、ADR-0044）。</summary>
+public static class CareSupportPortability
+{
+    /// <summary>
+    /// 診療支援層の部分（care）を登録する。AddZeroKernel と Access の書き出し・取り込みの登録の後に呼ぶ。
+    /// <paramref name="sources"/> は連携元の構成の節（<c>CareSupport:Sources</c>）だけを渡す（接続文字列などほかの構成を部品に見せない）。
+    /// 取り込みの成功の出力の知らせ（17.6）に使うだけで、取り込みの中で連携元は読まない。
+    /// </summary>
+    public static IServiceCollection AddCareSupportPortability(this IServiceCollection services, IConfiguration sources)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        services.AddSingleton(CarePortableSourceSystems.Read(sources));
+        services.AddScoped<ITenantPortableSection, CareSupportPortableSection>();
+        return services;
+    }
+}
+
+/// <summary>
+/// 取り込み先の連携元の構成（医療機関コード → 患者番号の system）。知らせ（tenant-export.md 17.6）のためだけに読み、構成の正しさは確かめない
+/// （起動の確かめは <see cref="CareSourceConfigurations.ReadAndValidate"/> が受け持つ）。system の書かれていない構成は null。
+/// </summary>
+internal sealed class CarePortableSourceSystems(IReadOnlyDictionary<string, string?> systems)
+{
+    public static CarePortableSourceSystems Read(IConfiguration sources)
+    {
+        var result = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var source in sources.GetChildren())
+        {
+            result[source.Key] = string.Equals(source["Kind"], CareSourceConfigurations.ZeroKind, StringComparison.Ordinal)
+                ? ZeroFhirNamespaces.PatientNumber
+                : source["PatientIdentifierSystem"];
+        }
+
+        return new CarePortableSourceSystems(result);
+    }
+
+    /// <summary>その医療機関コードの構成があるか（ある場合の system）。</summary>
+    public bool TryGet(string tenantCode, out string? system) => systems.TryGetValue(tenantCode, out system);
+}
+
+/// <summary>
+/// 診療支援層の保存先（care。tenant-export.md 17節、ADR-0044）。台帳・作業・拾った理由・割当と引継ぎ・連絡の試み・抽出の実行・照会の記録・設定の変更の記録を
+/// 書き出し、設定のいまの値（care.setting）は変更の記録から作り直す。患者の鍵は連携元の値のまま運び、取り込みで本体の患者と照らさない（17.2 の (2)）。
+/// 取り込みでは DB のトリガー・権限を変えず、閉じた作業は開いたまま入れて子の行を入れてから閉じる（17.7）。そのためトリガーが効かない「閉じた後の追記」は
+/// アプリで確かめる（17.5 の (B)）。値・患者の鍵は例外・出力に出さない。
+/// </summary>
+internal sealed class CareSupportPortableSection(
+    IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, CarePortableSourceSystems sourceSystems)
+    : ITenantPortableSection
+{
+    /// <summary>care を足した形の版（5.4節）。</summary>
+    internal const int SinceVersion = 11;
+
+    public const string NotInExportRule = "care.not_in_export";
+    public const string SourceNotConfiguredRule = "care.source_not_configured";
+    public const string KeySystemDiffersRule = "care.key_system_differs";
+    public const string SourceIdentityNotVerifiedRule = "care.source_identity_not_verified";
+
+    internal static readonly PortableItemType SettingChange = new("care.setting_change", "care/setting_change.ndjson",
+        ["id", "key", "revision", "oldValue", "value", "reason", "changedAt", "changedBy"], SinceVersion);
+
+    internal static readonly PortableItemType ExtractionRun = new("care.extraction_run", "care/extraction_run.ndjson",
+    [
+        "id", "runAt", "asOfDate", "runBy", "overdueDays", "sinceLastVisitDays", "earlyWindowDays", "repickAfterCloseDays", "failsafeSettingKeys", "visitClasses",
+        "outcome", "enrolledCount", "createdCount", "alreadyOpenCount", "suppressedCount", "unreadableCount", "outOfScopeCount", "notMatchingCount",
+    ], SinceVersion);
+
+    internal static readonly PortableItemType Enrollment = new("care.enrollment", "care/enrollment.ndjson",
+    [
+        "id", "patientKeySystem", "patientKeyValue", "program", "status", "primaryStaffId", "startedAt", "startedBy", "endedAt", "endedBy", "endReason", "endNote",
+        "lastRunId", "lastSourceState", "sourceStateSinceRunId", "stillMatchingClosedTaskId", "identityBirthDate", "version",
+    ], SinceVersion);
+
+    internal static readonly PortableItemType Task = new("care.task", "care/task.ndjson",
+    [
+        "id", "kind", "enrollmentId", "patientKeySystem", "patientKeyValue", "status", "assigneeStaffId", "createdAt", "createdByRunId", "factFingerprint", "outcome",
+        "outcomeAppointmentRef", "cancelReason", "closedAt", "closedBy", "closeNote", "lastRunId", "lastMatchState", "version",
+    ], SinceVersion);
+
+    internal static readonly PortableItemType TaskTrigger = new("care.task_trigger", "care/task_trigger.ndjson",
+        ["taskId", "seq", "conditionKind", "referenceBasis", "referenceRef", "referenceDate", "thresholdDays", "elapsedDays", "asOfDate"], SinceVersion);
+
+    internal static readonly PortableItemType TaskAssignment = new("care.task_assignment", "care/task_assignment.ndjson",
+        ["id", "taskId", "fromStaffId", "toStaffId", "kind", "memo", "changedAt", "changedBy"], SinceVersion);
+
+    internal static readonly PortableItemType ContactAttempt = new("care.contact_attempt", "care/contact_attempt.ndjson",
+        ["id", "taskId", "entryKind", "clientRequestId", "attemptedAt", "method", "result", "note", "enteredInErrorOf", "recordedAt", "recordedBy"], SinceVersion);
+
+    internal static readonly PortableItemType SourcePatientLookup = new("care.source_patient_lookup", "care/source_patient_lookup.ndjson",
+        ["id", "patientKeySystem", "patientKeyValue", "lookedUpBy", "lookedUpAt", "result"], SinceVersion);
+
+    private readonly List<PortableNotice> _notices = [];
+
+    public string Section => CareSupportModule.Schema;
+
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } =
+        [SettingChange, ExtractionRun, Enrollment, Task, TaskTrigger, TaskAssignment, ContactAttempt, SourcePatientLookup];
+
+    public IReadOnlyList<PortableNotice> Notices => _notices;
+
+    // ---- 書き出し（17.4。並べ方の鍵の昇順。care.setting は作り直すので書かない） ----
+
+    public async System.Threading.Tasks.Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
+    {
+        // 設定の値は jsonb。書き出しの形には文字列（JSON の文字列表現）で書く。
+        await Write(writer, SettingChange, """
+            SELECT id, key, revision, old_value, value::text, reason, changed_at, changed_by
+            FROM care.setting_change WHERE tenant_id = @tenant ORDER BY key, revision
+            """, cancellationToken);
+        await Write(writer, ExtractionRun, """
+            SELECT id, run_at, as_of_date, run_by, overdue_days, since_last_visit_days, early_window_days, repick_after_close_days, failsafe_setting_keys, visit_classes,
+                   outcome, enrolled_count, created_count, already_open_count, suppressed_count, unreadable_count, out_of_scope_count, not_matching_count
+            FROM care.extraction_run WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await Write(writer, Enrollment, """
+            SELECT id, patient_key_system, patient_key_value, program, status, primary_staff_id, started_at, started_by, ended_at, ended_by, end_reason, end_note,
+                   last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, identity_birth_date, version
+            FROM care.enrollment WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await Write(writer, Task, """
+            SELECT id, kind, enrollment_id, patient_key_system, patient_key_value, status, assignee_staff_id, created_at, created_by_run_id, fact_fingerprint, outcome,
+                   outcome_appointment_ref, cancel_reason, closed_at, closed_by, close_note, last_run_id, last_match_state, version
+            FROM care.task WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await Write(writer, TaskTrigger, """
+            SELECT task_id, seq, condition_kind, reference_basis, reference_ref, reference_date, threshold_days, elapsed_days, as_of_date
+            FROM care.task_trigger WHERE tenant_id = @tenant ORDER BY task_id, seq
+            """, cancellationToken);
+        await Write(writer, TaskAssignment, """
+            SELECT id, task_id, from_staff_id, to_staff_id, kind, memo, changed_at, changed_by
+            FROM care.task_assignment WHERE tenant_id = @tenant ORDER BY task_id, changed_at, id
+            """, cancellationToken);
+        await Write(writer, ContactAttempt, """
+            SELECT id, task_id, entry_kind, client_request_id, attempted_at, method, result, note, entered_in_error_of, recorded_at, recorded_by
+            FROM care.contact_attempt WHERE tenant_id = @tenant ORDER BY task_id, recorded_at, id
+            """, cancellationToken);
+        await Write(writer, SourcePatientLookup, """
+            SELECT id, patient_key_system, patient_key_value, looked_up_by, looked_up_at, result
+            FROM care.source_patient_lookup WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+    }
+
+    // ---- 取り込み（17.5・17.7） ----
+
+    /// <summary>書き出しの中だけで決まる確かめ（鍵の形、(P) の参照と鍵の一致、(B) の履歴・時刻・設定の値）。DB には触れない。</summary>
+    public System.Threading.Tasks.Task ValidateAsync(IPortableReader reader, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        _ = CareImportPlan.Read(reader);
+        return System.Threading.Tasks.Task.CompletedTask;
+    }
+
+    public async System.Threading.Tasks.Task ImportAsync(IPortableReader reader, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        _notices.Clear();
+        var plan = CareImportPlan.Read(reader);
+
+        // ---- (A) 職員の参照（行単位のセキュリティの内側。別の医療機関の職員は見えないので reference.missing） ----
+        var staffUses = new List<(PortableRow Row, string Field, PortableStaffUse Use)>();
+        var users = plan.SettingChanges.Select(r => r.Id<UserId>("changedBy")).ToList();
+        var staffOf = await staffCheck.StaffOfUsersAsync(users, cancellationToken);
+        foreach (var row in plan.SettingChanges)
+        {
+            if (!staffOf.TryGetValue(row.Id<UserId>("changedBy"), out var staff))
+            {
+                throw row.Violation("changedBy", "reference.missing");
+            }
+
+            staffUses.Add((row, "changedBy", new PortableStaffUse(staff, At(row.Timestamp("changedAt")), Operation.SettingsUpdate)));
+        }
+
+        foreach (var row in plan.Runs.Values)
+        {
+            staffUses.Add((row, "runBy", new PortableStaffUse(row.Id<StaffId>("runBy"), At(row.Timestamp("runAt")), Operation.CareExtractionRun)));
+        }
+
+        foreach (var row in plan.Lookups)
+        {
+            staffUses.Add((row, "lookedUpBy", new PortableStaffUse(row.Id<StaffId>("lookedUpBy"), At(row.Timestamp("lookedUpAt")), Operation.CareEnrollmentManage)));
+        }
+
+        foreach (var e in plan.Enrollments.Values)
+        {
+            var row = e.Row;
+            staffUses.Add((row, "startedBy", new PortableStaffUse(row.Id<StaffId>("startedBy"), At(row.Timestamp("startedAt")), Operation.CareEnrollmentManage)));
+            if (row.NullableId<StaffId>("endedBy") is { } endedBy)
+            {
+                staffUses.Add((row, "endedBy", new PortableStaffUse(endedBy, At(row.Timestamp("endedAt")), Operation.CareEnrollmentManage)));
+            }
+
+            // 主担当は実在だけ（決めた時点が残らない。辞めた主担当は一覧で「担当が無効」と出る。care-followup.md 6.6）。
+            if (row.NullableId<StaffId>("primaryStaffId") is { } primary)
+            {
+                staffUses.Add((row, "primaryStaffId", new PortableStaffUse(primary, At(row.Timestamp("startedAt")), null)));
+            }
+        }
+
+        foreach (var t in plan.Tasks.Values)
+        {
+            var row = t.Row;
+            if (row.NullableId<StaffId>("assigneeStaffId") is { } assignee)
+            {
+                staffUses.Add((row, "assigneeStaffId", new PortableStaffUse(assignee, At(row.Timestamp("createdAt")), null)));
+            }
+
+            if (t.ClosedAt is { } closedAt)
+            {
+                staffUses.Add((row, "closedBy", new PortableStaffUse(row.Id<StaffId>("closedBy"), At(closedAt), Operation.CareTaskHandle)));
+            }
+
+            foreach (var a in t.Assignments)
+            {
+                var at = At(a.Timestamp("changedAt"));
+                var auto = a.Text("kind") == "auto";
+                staffUses.Add((a, "changedBy", new PortableStaffUse(a.Id<StaffId>("changedBy"), at, auto ? Operation.CareExtractionRun : Operation.CareTaskHandle)));
+                staffUses.Add((a, "toStaffId", new PortableStaffUse(a.Id<StaffId>("toStaffId"), at, Operation.CareTaskHandle)));
+                if (a.NullableId<StaffId>("fromStaffId") is { } from)
+                {
+                    staffUses.Add((a, "fromStaffId", new PortableStaffUse(from, at, null)));
+                }
+            }
+
+            foreach (var c in t.Contacts)
+            {
+                staffUses.Add((c, "recordedBy", new PortableStaffUse(c.Id<StaffId>("recordedBy"), At(c.Timestamp("recordedAt")), Operation.CareTaskHandle)));
+            }
+        }
+
+        await staffCheck.RequireAllAsync(staffUses, cancellationToken);
+
+        // ---- 入れる（17.7。DB のトリガー・権限は変えない） ----
+        // 1. 設定の変更の記録と、いまの値の作り直し（キーごとに revision が最大の行）。
+        foreach (var row in plan.SettingChanges)
+        {
+            await Exec("""
+                INSERT INTO care.setting_change (id, tenant_id, key, revision, old_value, value, reason, changed_by, changed_at)
+                VALUES (@id, @tenant, @key, @revision, @old, @value::jsonb, @reason, @by, @at)
+                """, cancellationToken, ("id", row.Uuid("id")), ("key", row.Text("key")), ("revision", row.Number("revision")), ("old", row.NullableText("oldValue")),
+                ("value", row.NullableText("value")), ("reason", row.Text("reason")), ("by", row.Id<UserId>("changedBy").Value), ("at", row.Timestamp("changedAt")));
+        }
+
+        foreach (var latest in plan.SettingChanges.GroupBy(r => r.Text("key"), StringComparer.Ordinal).Select(g => g.MaxBy(r => r.Number("revision"))!))
+        {
+            await Exec("""
+                INSERT INTO care.setting (tenant_id, key, value, revision, updated_at, updated_by)
+                VALUES (@tenant, @key, @value::jsonb, @revision, @at, @by)
+                """, cancellationToken, ("key", latest.Text("key")), ("value", latest.NullableText("value")), ("revision", latest.Number("revision")),
+                ("at", latest.Timestamp("changedAt")), ("by", latest.Id<UserId>("changedBy").Value));
+        }
+
+        // 2. 抽出の実行と照会の記録。
+        foreach (var row in plan.Runs.Values)
+        {
+            await Exec("""
+                INSERT INTO care.extraction_run
+                  (id, tenant_id, run_at, as_of_date, run_by, overdue_days, since_last_visit_days, early_window_days, repick_after_close_days, failsafe_setting_keys,
+                   visit_classes, outcome, enrolled_count, created_count, already_open_count, suppressed_count, unreadable_count, out_of_scope_count, not_matching_count)
+                VALUES (@id, @tenant, @at, @asOf, @by, @overdue, @since, @early, @repick, @failsafe, @classes, @outcome, @enrolled, @created, @alreadyOpen, @suppressed,
+                        @unreadable, @outOfScope, @notMatching)
+                """, cancellationToken, ("id", row.Uuid("id")), ("at", row.Timestamp("runAt")), ("asOf", row.Date("asOfDate")), ("by", row.Id<StaffId>("runBy").Value),
+                ("overdue", NullableNumber(row, "overdueDays")), ("since", NullableNumber(row, "sinceLastVisitDays")), ("early", NullableNumber(row, "earlyWindowDays")),
+                ("repick", NullableNumber(row, "repickAfterCloseDays")), ("failsafe", row.TextArray("failsafeSettingKeys")), ("classes", row.TextArray("visitClasses")),
+                ("outcome", row.Text("outcome")), ("enrolled", row.Number32("enrolledCount")), ("created", row.Number32("createdCount")),
+                ("alreadyOpen", row.Number32("alreadyOpenCount")), ("suppressed", row.Number32("suppressedCount")), ("unreadable", row.Number32("unreadableCount")),
+                ("outOfScope", row.Number32("outOfScopeCount")), ("notMatching", row.Number32("notMatchingCount")));
+        }
+
+        foreach (var row in plan.Lookups)
+        {
+            await Exec("""
+                INSERT INTO care.source_patient_lookup (id, tenant_id, patient_key_system, patient_key_value, looked_up_by, looked_up_at, result)
+                VALUES (@id, @tenant, @system, @value, @by, @at, @result)
+                """, cancellationToken, ("id", row.Uuid("id")), ("system", row.Text("patientKeySystem")), ("value", row.Text("patientKeyValue")),
+                ("by", row.Id<StaffId>("lookedUpBy").Value), ("at", row.Timestamp("lookedUpAt")), ("result", row.Text("result")));
+        }
+
+        // 3. 台帳の登録（書き出しの状態のまま。enrollment_guard は UPDATE だけを見る。実行・作業を指す外部キーは遅らせて照らす）。
+        foreach (var e in plan.Enrollments.Values)
+        {
+            var row = e.Row;
+            await Exec("""
+                INSERT INTO care.enrollment
+                  (id, tenant_id, patient_key_system, patient_key_value, program, status, primary_staff_id, started_at, started_by, ended_at, ended_by, end_reason, end_note,
+                   last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, identity_birth_date, version)
+                VALUES (@id, @tenant, @system, @value, @program, @status, @primary, @startedAt, @startedBy, @endedAt, @endedBy, @endReason, @endNote,
+                        @lastRun, @lastState, @since, @stillMatching, @birthDate, @version)
+                """, cancellationToken, ("id", e.Id), ("system", e.Key.System), ("value", e.Key.Value), ("program", row.Text("program")), ("status", row.Text("status")),
+                ("primary", row.NullableId<StaffId>("primaryStaffId")?.Value), ("startedAt", row.Timestamp("startedAt")), ("startedBy", row.Id<StaffId>("startedBy").Value),
+                ("endedAt", row.NullableTimestamp("endedAt")), ("endedBy", row.NullableId<StaffId>("endedBy")?.Value), ("endReason", row.NullableText("endReason")),
+                ("endNote", row.NullableText("endNote")), ("lastRun", row.NullableUuid("lastRunId")), ("lastState", row.NullableText("lastSourceState")),
+                ("since", row.NullableUuid("sourceStateSinceRunId")), ("stillMatching", row.NullableUuid("stillMatchingClosedTaskId")),
+                ("birthDate", row.IsNull("identityBirthDate") ? null : row.Date("identityBirthDate")), ("version", row.Number32("version")));
+        }
+
+        // 4. 閉じた作業を1件ずつ（開いたまま入れ、子の行を入れてから閉じる）。5. 開いた作業と子の行。
+        // 閉じた作業を先にするので、同じ患者の開いた作業と、一時的に開いた閉じた作業が重ならない（開いた作業は1つの部分一意）。
+        foreach (var t in plan.Tasks.Values.Where(t => t.ClosedAt is not null).Concat(plan.Tasks.Values.Where(t => t.ClosedAt is null)))
+        {
+            await InsertTaskAsync(t, cancellationToken);
+        }
+
+        AddNotices(reader, plan);
+    }
+
+    private async System.Threading.Tasks.Task InsertTaskAsync(CareImportPlan.TaskEntry t, CancellationToken cancellationToken)
+    {
+        var row = t.Row;
+        await Exec("""
+            INSERT INTO care.task
+              (id, tenant_id, kind, enrollment_id, patient_key_system, patient_key_value, status, assignee_staff_id, created_at, created_by_run_id, fact_fingerprint,
+               outcome, outcome_appointment_ref, cancel_reason, closed_at, closed_by, close_note, last_run_id, last_match_state, version)
+            VALUES (@id, @tenant, @kind, @enrollment, @system, @value, 'open', @assignee, @createdAt, @createdBy, @fingerprint,
+                    NULL, NULL, NULL, NULL, NULL, NULL, @lastRun, @lastState, @version)
+            """, cancellationToken, ("id", t.Id), ("kind", row.Text("kind")), ("enrollment", t.EnrollmentId), ("system", t.Key.System), ("value", t.Key.Value),
+            ("assignee", row.NullableId<StaffId>("assigneeStaffId")?.Value), ("createdAt", row.Timestamp("createdAt")), ("createdBy", row.Uuid("createdByRunId")),
+            ("fingerprint", row.Text("factFingerprint")), ("lastRun", row.NullableUuid("lastRunId")), ("lastState", row.NullableText("lastMatchState")),
+            ("version", row.Number32("version")));
+
+        foreach (var trigger in t.Triggers)
+        {
+            await Exec("""
+                INSERT INTO care.task_trigger
+                  (tenant_id, task_id, seq, condition_kind, reference_basis, reference_ref, reference_date, threshold_days, elapsed_days, as_of_date)
+                VALUES (@tenant, @task, @seq, @condition, @basis, @ref, @refDate, @threshold, @elapsed, @asOf)
+                """, cancellationToken, ("task", t.Id), ("seq", trigger.Number32("seq")), ("condition", trigger.Text("conditionKind")),
+                ("basis", trigger.Text("referenceBasis")), ("ref", trigger.NullableText("referenceRef")), ("refDate", trigger.Date("referenceDate")),
+                ("threshold", trigger.Number32("thresholdDays")), ("elapsed", trigger.Number32("elapsedDays")), ("asOf", trigger.Date("asOfDate")));
+        }
+
+        foreach (var a in t.Assignments)
+        {
+            await Exec("""
+                INSERT INTO care.task_assignment (id, tenant_id, task_id, from_staff_id, to_staff_id, kind, memo, changed_at, changed_by)
+                VALUES (@id, @tenant, @task, @from, @to, @kind, @memo, @at, @by)
+                """, cancellationToken, ("id", a.Uuid("id")), ("task", t.Id), ("from", a.NullableId<StaffId>("fromStaffId")?.Value), ("to", a.Id<StaffId>("toStaffId").Value),
+                ("kind", a.Text("kind")), ("memo", a.NullableText("memo")), ("at", a.Timestamp("changedAt")), ("by", a.Id<StaffId>("changedBy").Value));
+        }
+
+        // 連絡の試みを先に、誤記の印を後に（印は同じ作業の試みを指す）。それぞれ記録した順。
+        foreach (var c in t.Contacts.OrderBy(c => c.Text("entryKind") == "attempt" ? 0 : 1).ThenBy(c => c.Timestamp("recordedAt")).ThenBy(c => c.Uuid("id")))
+        {
+            await Exec("""
+                INSERT INTO care.contact_attempt
+                  (id, tenant_id, task_id, entry_kind, client_request_id, attempted_at, method, result, note, entered_in_error_of, recorded_at, recorded_by)
+                VALUES (@id, @tenant, @task, @kind, @request, @attemptedAt, @method, @result, @note, @errorOf, @at, @by)
+                """, cancellationToken, ("id", c.Uuid("id")), ("task", t.Id), ("kind", c.Text("entryKind")), ("request", c.Uuid("clientRequestId")),
+                ("attemptedAt", c.NullableTimestamp("attemptedAt")), ("method", c.NullableText("method")), ("result", c.NullableText("result")),
+                ("note", c.NullableText("note")), ("errorOf", c.NullableUuid("enteredInErrorOf")), ("at", c.Timestamp("recordedAt")), ("by", c.Id<StaffId>("recordedBy").Value));
+        }
+
+        if (t.ClosedAt is { } closedAt)
+        {
+            // task_guard が許す、開いた作業を閉じる更新（誰の作業か・作ったときの記録は変えない）。
+            await Exec("""
+                UPDATE care.task SET status = @status, outcome = @outcome, outcome_appointment_ref = @appointment, cancel_reason = @cancel, closed_at = @closedAt,
+                                     closed_by = @closedBy, close_note = @note
+                WHERE tenant_id = @tenant AND id = @id AND status = 'open'
+                """, cancellationToken, ("id", t.Id), ("status", row.Text("status")), ("outcome", row.NullableText("outcome")),
+                ("appointment", row.NullableText("outcomeAppointmentRef")), ("cancel", row.NullableText("cancelReason")), ("closedAt", closedAt),
+                ("closedBy", row.Id<StaffId>("closedBy").Value), ("note", row.NullableText("closeNote")));
+        }
+    }
+
+    /// <summary>取り込みの成功の出力に足す知らせ（17.6）。件数と規則の符号だけで、鍵の値・system は出さない。</summary>
+    private void AddNotices(IPortableReader reader, CareImportPlan plan)
+    {
+        var version = reader.ManifestEntry("formatVersion") is JsonValue v && v.TryGetValue<int>(out var n) ? n : PortableFolderReader.CurrentVersion;
+        if (version < SinceVersion)
+        {
+            // 古い目録からは、元に継続管理の記録があったかは分からないので、いつも出す（15.5 の orders.not_in_export と同じ考え方）。
+            _notices.Add(new PortableNotice(Enrollment.Name, null, NotInExportRule));
+            return;
+        }
+
+        var active = plan.Enrollments.Values.Where(e => e.Row.Text("status") == "active").ToList();
+        if (active.Count == 0)
+        {
+            return;
+        }
+
+        var code = reader.ManifestEntry("tenant")?["code"] is JsonValue c && c.TryGetValue<string>(out var text) ? text : null;
+        if (code is null || !sourceSystems.TryGet(code, out var system))
+        {
+            _notices.Add(new PortableNotice(Enrollment.Name, null, SourceNotConfiguredRule, active.Count));
+        }
+        else
+        {
+            var differs = active.Count(e => !string.Equals(e.Key.System, system, StringComparison.Ordinal));
+            if (differs > 0)
+            {
+                _notices.Add(new PortableNotice(Enrollment.Name, null, KeySystemDiffersRule, differs));
+            }
+        }
+
+        // 上の2つが出ないことは、鍵が同じ人を指すことを意味しない（17.2 の (2) の最後）。有効な登録があるときいつも出す。
+        _notices.Add(new PortableNotice(Enrollment.Name, null, SourceIdentityNotVerifiedRule, active.Count));
+    }
+
+    private static int? NullableNumber(PortableRow row, string field) => row.IsNull(field) ? null : row.Number32(field);
+
+    private static DateTimeOffset At(DateTime utc) => new(utc, TimeSpan.Zero);
+
+    private System.Threading.Tasks.Task Write(IPortableWriter writer, PortableItemType itemType, string sql, CancellationToken cancellationToken) =>
+        PortableSql.WriteAsync(unitOfWork, tenantContext, writer, itemType, sql, cancellationToken);
+
+    private System.Threading.Tasks.Task Exec(string sql, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters) =>
+        PortableSql.ExecuteAsync(unitOfWork, tenantContext, sql, cancellationToken, parameters);
+}
+
+/// <summary>
+/// 取り込む care の行を読み、書き出しの中だけで決まる決まり（tenant-export.md 17.5 の (P) と (B)）を確かめた結果。反していれば
+/// <see cref="PortableImportException"/>（ファイル・行・項目・規則の符号だけ。値は出さない）。
+/// 確かめの順は、行そのものの形 → 作業と登録の結び付き（鍵・重なり）→ 子の行（拾った理由・割当・連絡）→ 設定、とする
+/// （細工が複数の規則に当たるときに、主の規則を先に出す）。
+/// </summary>
+internal sealed class CareImportPlan
+{
+    private static readonly HashSet<string> TaskStatuses = new(StringComparer.Ordinal) { "open", "done", "cancelled" };
+    private static readonly HashSet<string> EnrollmentStatuses = new(StringComparer.Ordinal) { "active", "ended" };
+    private static readonly HashSet<string> AssignmentKinds = new(StringComparer.Ordinal) { "assign", "handoff", "auto" };
+    private static readonly HashSet<string> EntryKinds = new(StringComparer.Ordinal) { "attempt", "retraction" };
+
+    private CareImportPlan()
+    {
+    }
+
+    internal sealed record EnrollmentEntry(PortableRow Row, Guid Id, SourcePatientKey Key);
+
+    internal sealed class TaskEntry(PortableRow row, Guid id, Guid enrollmentId, SourcePatientKey key, DateTime? closedAt)
+    {
+        public PortableRow Row { get; } = row;
+
+        public Guid Id { get; } = id;
+
+        public Guid EnrollmentId { get; } = enrollmentId;
+
+        public SourcePatientKey Key { get; } = key;
+
+        /// <summary>閉じた作業（done・cancelled）の閉じた日時。開いた作業は null。</summary>
+        public DateTime? ClosedAt { get; } = closedAt;
+
+        public List<PortableRow> Triggers { get; } = [];
+
+        /// <summary>割当の履歴（changedAt・id の順）。</summary>
+        public List<PortableRow> Assignments { get; } = [];
+
+        public List<PortableRow> Contacts { get; } = [];
+    }
+
+    public List<PortableRow> SettingChanges { get; } = [];
+
+    public Dictionary<Guid, PortableRow> Runs { get; } = [];
+
+    public List<PortableRow> Lookups { get; } = [];
+
+    public Dictionary<Guid, EnrollmentEntry> Enrollments { get; } = [];
+
+    public Dictionary<Guid, TaskEntry> Tasks { get; } = [];
+
+    public static CareImportPlan Read(IPortableReader reader)
+    {
+        var plan = new CareImportPlan();
+        plan.ReadRuns(reader);
+        plan.ReadLookups(reader);
+        plan.ReadEnrollments(reader);
+        plan.ReadTasks(reader);
+        plan.CheckStillMatching();
+        plan.ReadTriggers(reader);
+        plan.ReadAssignments(reader);
+        plan.ReadContacts(reader);
+        plan.ReadSettingChanges(reader);
+        return plan;
+    }
+
+    private void ReadRuns(IPortableReader reader)
+    {
+        foreach (var row in reader.Rows(CareSupportPortableSection.ExtractionRun))
+        {
+            if (!Runs.TryAdd(row.Uuid("id"), row))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            Code(row, "outcome", "completed", "source_failed");
+        }
+    }
+
+    private void ReadLookups(IPortableReader reader)
+    {
+        var ids = new HashSet<Guid>();
+        foreach (var row in reader.Rows(CareSupportPortableSection.SourcePatientLookup))
+        {
+            if (!ids.Add(row.Uuid("id")))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            _ = KeyOf(row);
+            Lookups.Add(row);
+        }
+    }
+
+    private void ReadEnrollments(IPortableReader reader)
+    {
+        var active = new HashSet<(string, string, string)>();
+        foreach (var row in reader.Rows(CareSupportPortableSection.Enrollment))
+        {
+            var id = row.Uuid("id");
+            var key = KeyOf(row);
+            var status = Code(row, "status", [.. EnrollmentStatuses]);
+            RequireRun(row, "lastRunId", nullable: true);
+            RequireRun(row, "sourceStateSinceRunId", nullable: true);
+            if (!Enrollments.TryAdd(id, new EnrollmentEntry(row, id, key)))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            // 同じ鍵・同じ管理の種類の有効な登録は1つ（DB の部分一意を、先に符号で止める）。
+            if (status == "active" && !active.Add((key.System, key.Value, row.Text("program"))))
+            {
+                throw row.Violation("patientKeyValue", "value.duplicate");
+            }
+        }
+    }
+
+    private void ReadTasks(IPortableReader reader)
+    {
+        var rows = reader.Rows(CareSupportPortableSection.Task);
+        var entries = new List<TaskEntry>();
+        foreach (var row in rows)
+        {
+            var id = row.Uuid("id");
+            var key = KeyOf(row);
+            var status = Code(row, "status", [.. TaskStatuses]);
+            var enrollmentId = row.Uuid("enrollmentId");
+            if (!Enrollments.TryGetValue(enrollmentId, out var enrollment))
+            {
+                throw row.Violation("enrollmentId", "reference.missing");
+            }
+
+            // 作業の鍵は、作業が指す登録の鍵と同じ（HZ-313。DB の複合の外部キーの前に、符号で止める）。
+            if (enrollment.Key != key)
+            {
+                throw row.Violation("patientKeyValue", "care.task_patient_key_mismatch");
+            }
+
+            RequireRun(row, "createdByRunId", nullable: false);
+            RequireRun(row, "lastRunId", nullable: true);
+            var closedAt = row.NullableTimestamp("closedAt");
+            if ((status == "open") != (closedAt is null))
+            {
+                throw row.Violation("closedAt", "value.invalid");
+            }
+
+            var entry = new TaskEntry(row, id, enrollmentId, key, closedAt);
+            if (!Tasks.TryAdd(id, entry))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            entries.Add(entry);
+        }
+
+        // 同じ鍵・同じ種類の開いた作業は1つ。
+        var open = new HashSet<(string, string, string)>();
+        foreach (var entry in entries.Where(e => e.ClosedAt is null))
+        {
+            if (!open.Add((entry.Key.System, entry.Key.Value, entry.Row.Text("kind"))))
+            {
+                throw entry.Row.Violation("patientKeyValue", "value.duplicate");
+            }
+        }
+    }
+
+    /// <summary>「閉じた後も条件に当たり続けている」の作業は、この登録の閉じた（対応済みの）作業（DB に2つ目の守りがない。アプリだけの守り）。</summary>
+    private void CheckStillMatching()
+    {
+        foreach (var e in Enrollments.Values)
+        {
+            if (e.Row.NullableUuid("stillMatchingClosedTaskId") is { } taskId
+                && (!Tasks.TryGetValue(taskId, out var task) || task.EnrollmentId != e.Id || task.Row.Text("status") != "done"))
+            {
+                throw e.Row.Violation("stillMatchingClosedTaskId", "care.still_matching_task_mismatch");
+            }
+        }
+    }
+
+    private void ReadTriggers(IPortableReader reader)
+    {
+        foreach (var row in reader.Rows(CareSupportPortableSection.TaskTrigger))
+        {
+            var task = RequireTask(row);
+
+            // 拾った理由の基準日は、作業を作った実行の基準日と同じ。
+            if (row.Date("asOfDate") != Runs[task.Row.Uuid("createdByRunId")].Date("asOfDate"))
+            {
+                throw row.Violation("asOfDate", "care.trigger_mismatch");
+            }
+
+            task.Triggers.Add(row);
+        }
+
+        foreach (var task in Tasks.Values)
+        {
+            // 拾った理由は1行以上で、seq が1から欠けずに続く。
+            if (task.Triggers.Count == 0)
+            {
+                throw task.Row.Violation("id", "care.trigger_mismatch");
+            }
+
+            task.Triggers.Sort((a, b) => a.Number32("seq").CompareTo(b.Number32("seq")));
+            for (var i = 0; i < task.Triggers.Count; i++)
+            {
+                if (task.Triggers[i].Number32("seq") != i + 1)
+                {
+                    throw task.Triggers[i].Violation("seq", "care.trigger_mismatch");
+                }
+            }
+        }
+    }
+
+    private void ReadAssignments(IPortableReader reader)
+    {
+        var ids = new HashSet<Guid>();
+        foreach (var row in reader.Rows(CareSupportPortableSection.TaskAssignment))
+        {
+            if (!ids.Add(row.Uuid("id")))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            Code(row, "kind", [.. AssignmentKinds]);
+            RequireTask(row).Assignments.Add(row);
+        }
+
+        foreach (var task in Tasks.Values)
+        {
+            task.Assignments.Sort((a, b) => a.Timestamp("changedAt") != b.Timestamp("changedAt")
+                ? a.Timestamp("changedAt").CompareTo(b.Timestamp("changedAt"))
+                : a.Uuid("id").CompareTo(b.Uuid("id")));
+            StaffId? current = null;
+            foreach (var row in task.Assignments)
+            {
+                // 閉じた作業は割当・引継ぎを受け付けない（通常の書き込みは WHERE status='open'）。
+                if (task.ClosedAt is { } closedAt && row.Timestamp("changedAt") > closedAt)
+                {
+                    throw row.Violation("changedAt", "care.assignment_after_close");
+                }
+
+                // 最初の行は前の担当がない（assign・auto）。2行目からは引継ぎで、前の担当は前の行の担当。
+                var kind = row.Text("kind");
+                var from = row.NullableId<StaffId>("fromStaffId");
+                var consistent = current is null
+                    ? from is null && kind is "assign" or "auto"
+                    : kind == "handoff" && from == current;
+                if (!consistent)
+                {
+                    throw row.Violation("fromStaffId", "care.assignment_history_inconsistent");
+                }
+
+                current = row.Id<StaffId>("toStaffId");
+            }
+
+            // 作業の担当は、割当の履歴の最後の担当（行がなければ担当なし）。
+            if (task.Row.NullableId<StaffId>("assigneeStaffId") != current)
+            {
+                throw task.Row.Violation("assigneeStaffId", "care.assignment_history_inconsistent");
+            }
+        }
+    }
+
+    private void ReadContacts(IPortableReader reader)
+    {
+        var rows = new Dictionary<Guid, (PortableRow Row, Guid Task, string Kind)>();
+        var requests = new HashSet<Guid>();
+        var retracted = new HashSet<Guid>();
+        foreach (var row in reader.Rows(CareSupportPortableSection.ContactAttempt))
+        {
+            var task = RequireTask(row);
+            var kind = Code(row, "entryKind", [.. EntryKinds]);
+            if (!rows.TryAdd(row.Uuid("id"), (row, task.Id, kind)))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            if (!requests.Add(row.Uuid("clientRequestId")))
+            {
+                throw row.Violation("clientRequestId", "value.duplicate");
+            }
+
+            // 閉じた作業には連絡の試みを追記できない。取り込みは子の行を閉じる前に入れるのでトリガー（ZC005）が効かない。アプリで確かめる。
+            if (kind == "attempt" && task.ClosedAt is { } closedAt && row.Timestamp("recordedAt") > closedAt)
+            {
+                throw row.Violation("recordedAt", "care.attempt_after_close");
+            }
+
+            task.Contacts.Add(row);
+        }
+
+        foreach (var (_, entry) in rows.Where(r => r.Value.Kind == "retraction"))
+        {
+            var row = entry.Row;
+            var target = row.NullableUuid("enteredInErrorOf");
+
+            // 誤記の印は、同じ作業の行を指す（別の作業の行・ない行は reference.missing）。印の行には印を付けない。
+            if (target is not { } targetId || !rows.TryGetValue(targetId, out var attempt) || attempt.Task != entry.Task)
+            {
+                throw row.Violation("enteredInErrorOf", "reference.missing");
+            }
+
+            if (attempt.Kind != "attempt")
+            {
+                throw row.Violation("enteredInErrorOf", "care.retraction_of_retraction");
+            }
+
+            if (!retracted.Add(targetId))
+            {
+                throw row.Violation("enteredInErrorOf", "value.duplicate");
+            }
+
+            // 印は、印を付けた試みを記録した後に付ける（閉じた後でもよい）。
+            if (row.Timestamp("recordedAt") < attempt.Row.Timestamp("recordedAt"))
+            {
+                throw row.Violation("recordedAt", "care.time_out_of_order");
+            }
+        }
+    }
+
+    private void ReadSettingChanges(IPortableReader reader)
+    {
+        var ids = new HashSet<Guid>();
+        var rows = reader.Rows(CareSupportPortableSection.SettingChange);
+        foreach (var row in rows)
+        {
+            if (!ids.Add(row.Uuid("id")))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            // 値は、取り込み先のいまの定義で読み直す。読めなければ拒む（取り込み先で黙って FailSafe に倒れないため。care-followup.md 7.1）。
+            var key = row.Text("key");
+            if (!CareSettingKeys.IsKnown(key))
+            {
+                throw row.Violation("key", "care.setting_invalid");
+            }
+
+            if (!SettingValueReadable(key, row.NullableText("value")))
+            {
+                throw row.Violation("value", "care.setting_invalid");
+            }
+
+            SettingChanges.Add(row);
+        }
+
+        // キーごとに revision が1から欠けずに続き、oldValue は前の行の value（最初の行は null）。
+        foreach (var group in SettingChanges.GroupBy(r => r.Text("key"), StringComparer.Ordinal))
+        {
+            string? previous = null;
+            var expected = 1L;
+            foreach (var row in group.OrderBy(r => r.Number("revision")))
+            {
+                if (row.Number("revision") != expected || !SameJson(row.NullableText("oldValue"), previous))
+                {
+                    throw row.Violation("revision", "care.setting_history_inconsistent");
+                }
+
+                previous = row.NullableText("value");
+                expected++;
+            }
+        }
+    }
+
+    private static bool SettingValueReadable(string key, string? stored)
+    {
+        if (stored is null)
+        {
+            return true; // 既定に戻した変更
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(stored);
+            return CareSettingKeys.DayRanges.ContainsKey(key)
+                ? CareSettingKeys.TryParseDays(key, document.RootElement, out _, out _)
+                : CareSettingKeys.TryParseVisitClasses(document.RootElement, out _, out _);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool SameJson(string? a, string? b)
+    {
+        if (a is null || b is null)
+        {
+            return a is null && b is null;
+        }
+
+        try
+        {
+            return JsonNode.DeepEquals(JsonNode.Parse(a), JsonNode.Parse(b));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static SourcePatientKey KeyOf(PortableRow row) =>
+        SourcePatientKey.TryCreate(row.Text("patientKeySystem"), row.Text("patientKeyValue"), out var key)
+            ? key
+            : throw row.Violation("patientKeyValue", "value.invalid");
+
+    private static string Code(PortableRow row, string field, params string[] allowed)
+    {
+        var value = row.Text(field);
+        return allowed.Contains(value, StringComparer.Ordinal) ? value : throw row.Violation(field, "value.invalid");
+    }
+
+    private void RequireRun(PortableRow row, string field, bool nullable)
+    {
+        var run = nullable ? row.NullableUuid(field) : row.Uuid(field);
+        if (run is { } id && !Runs.ContainsKey(id))
+        {
+            throw row.Violation(field, "reference.missing");
+        }
+    }
+
+    private TaskEntry RequireTask(PortableRow row) =>
+        Tasks.TryGetValue(row.Uuid("taskId"), out var task) ? task : throw row.Violation("taskId", "reference.missing");
+}

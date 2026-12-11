@@ -1,7 +1,7 @@
 // 受付の画面の表示の形（docs/specs/visit-flow.md 14.3〜14.5節）。
 // 時刻は診療日と同じ Asia/Tokyo で出す（診療日はサーバーが Asia/Tokyo で決める。visit-flow.md 5.1節）。
 // 待ち時間は、一覧を読んだときのサーバーの時刻（serverNow）と受付時刻の差で出し、端末の時計を使わない（14.3節）。
-import type { BillingView, EncounterRow, EncounterStatus, MedicalDataView, VisitKind } from './api'
+import { isBeforeExaminationFinished, type BillingView, type EncounterRow, type EncounterStatus, type MedicalDataView, type VisitKind } from './api'
 
 const tokyoTime = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -27,6 +27,7 @@ export function formatServiceDate(iso: string): string {
 
 export const statusLabels: Record<EncounterStatus, string> = {
   accepted: '受付済み',
+  pre_examined: '予診済み',
   in_examination: '診察中',
   examination_finished: '診察終了',
   awaiting_billing: '会計待ち',
@@ -107,10 +108,10 @@ function visitBillingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { read
   // 結び付けの形（6.1）：来院は ZERO から送らない。結び付けがなければ、診察終了より前は「未結び付け」、以降は要対応。
   if (b.mode === 'receipt_visit_link') {
     if (b.linked) return { text: '結び付け済み', attention: false }
-    return row.status === 'accepted' || row.status === 'in_examination' ? { text: '未結び付け', attention: false } : { text: '要対応：未結び付け', attention: true }
+    return isBeforeExaminationFinished(row.status) ? { text: '未結び付け', attention: false } : { text: '要対応：未結び付け', attention: true }
   }
   // 診察終了より前の行は送れないので「未送信」と出さない（送るべき行と、まだ送れない行を見分ける）。
-  if (row.status === 'accepted' || row.status === 'in_examination') return { text: '―（診察の後）', attention: false }
+  if (isBeforeExaminationFinished(row.status)) return { text: '―（診察の後）', attention: false }
   switch (b.status) {
     case 'not_submitted':
       // 記録がすべて取消された「診察終了」の受付は送れない（409 no-finalized-record。record-corrections.md 16.9）。送るべき行と見分ける。

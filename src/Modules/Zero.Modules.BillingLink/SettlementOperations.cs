@@ -346,7 +346,7 @@ internal sealed class SettlementOperations(
     {
         switch (locked.Status)
         {
-            case EncounterStatus.Accepted or EncounterStatus.InExamination:
+            case EncounterStatus.Accepted or EncounterStatus.PreExamined or EncounterStatus.InExamination:
                 return "encounter-not-finished";
             case EncounterStatus.Settled:
                 return "already-settled";
@@ -487,7 +487,7 @@ internal sealed class SettlementOperations(
         {
             case EncounterStatus.Cancelled:
                 return EncounterCancelled();
-            case EncounterStatus.Accepted or EncounterStatus.InExamination:
+            case EncounterStatus.Accepted or EncounterStatus.PreExamined or EncounterStatus.InExamination:
                 return BillingOperations.Problem(StatusCodes.Status409Conflict, "encounter-not-finished", "記録が確定していない受付は、会計済みにできません");
             case EncounterStatus.Settled:
                 return BillingOperations.Problem(StatusCodes.Status409Conflict, "encounter-already-settled", "この受付は既に会計済みです。画面を読み直してください");
@@ -827,16 +827,8 @@ internal sealed class SettlementOperations(
 
     private static IResult KeyReused() => BillingOperations.Problem(StatusCodes.Status409Conflict, "idempotency-key-reused", "この要求は既に別の操作で使われています");
 
-    private static string StatusCode(EncounterStatus status) => status switch
-    {
-        EncounterStatus.Accepted => "accepted",
-        EncounterStatus.InExamination => "in_examination",
-        EncounterStatus.ExaminationFinished => "examination_finished",
-        EncounterStatus.AwaitingBilling => "awaiting_billing",
-        EncounterStatus.Settled => "settled",
-        EncounterStatus.Cancelled => "cancelled",
-        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
-    };
+    /// <summary>受付の状態の符号（変換は Reception の1か所。#531、preinterview.md 6.6）。</summary>
+    private static string StatusCode(EncounterStatus status) => EncounterStatusCodeNames.Of(status);
 
     private async Task<IResult> RollbackAsync(IResult result, CancellationToken ct)
     {

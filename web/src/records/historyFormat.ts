@@ -2,7 +2,7 @@
 import type { HistoryProfession, HistoryRecordType } from './api'
 
 export const professionLabels: Record<HistoryProfession, string> = { physician: '医師', nurse: '看護師', dietitian: '管理栄養士' }
-export const recordTypeLabels: Record<HistoryRecordType, string> = { physician_soap: '医師の記録（SOAP）', prescription: '処方' }
+export const recordTypeLabels: Record<HistoryRecordType, string> = { physician_soap: '医師の記録（SOAP）', prescription: '処方', preinterview: '予診' }
 
 const tokyo = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 

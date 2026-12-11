@@ -15,6 +15,12 @@ internal static class OrdersExportCatalog
     public const string DraftFile = "orders/prescription_draft.ndjson";
     public const string VersionFile = "orders/prescription_version.ndjson";
 
+    // 病名の4つの項目の種類（#554、tenant-export.md 16.4）。実装の PR で足した（Issue554 の受入試験と同じ名前）。
+    public const string DiseaseFile = "orders/disease.ndjson";
+    public const string DiseaseContentFile = "orders/disease_content.ndjson";
+    public const string DiseaseModifierFile = "orders/disease_content_modifier.ndjson";
+    public const string DiseaseVersionFile = "orders/disease_version.ndjson";
+
     /// <summary>15.4 の「項目の種類」の表（ファイルは orders/&lt;名前&gt;.ndjson）。</summary>
     public static readonly IReadOnlyDictionary<string, string[]> Keys = new Dictionary<string, string[]>
     {
@@ -34,6 +40,18 @@ internal static class OrdersExportCatalog
             "id", "prescriptionId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "contentId", "author", "finalizedBy", "finalizedAt",
             "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion", "acknowledgedNoteLines",
         ],
+        [DiseaseFile] = ["id", "patientId", "createdEncounterId", "createdBy", "createdAt", "createRequestId"],
+        [DiseaseContentFile] =
+        [
+            "id", "diseaseId", "patientId", "diseaseMasterSource", "diseaseMasterVersion", "diseaseCode", "diseaseName", "startedOn", "suspected", "isPrimary",
+            "outcome", "outcomeOn", "modifierCount", "createdAt", "createdBy",
+        ],
+        [DiseaseModifierFile] = ["contentId", "seq", "modifierMasterSource", "modifierMasterVersion", "modifierCode"],
+        [DiseaseVersionFile] =
+        [
+            "id", "diseaseId", "patientId", "versionNumber", "supersedesVersionId", "changeKind", "correctionReason", "contentId", "encounterId", "finalizedBy",
+            "finalizedAt", "finalizeRequestId", "patientDemographicsVersion",
+        ],
     };
 
     /// <summary>15.4 の項目の種類ごとの並べ方。</summary>
@@ -46,6 +64,10 @@ internal static class OrdersExportCatalog
         [TimingFile] = ["contentId", "lineNo", "timing"],
         [DraftFile] = ["prescriptionId", "versionNumber"],
         [VersionFile] = ["prescriptionId", "versionNumber"],
+        [DiseaseFile] = ["id"],
+        [DiseaseContentFile] = ["id"],
+        [DiseaseModifierFile] = ["contentId", "seq"],
+        [DiseaseVersionFile] = ["diseaseId", "versionNumber"],
     };
 
     /// <summary>
@@ -60,13 +82,18 @@ internal static class OrdersExportCatalog
         ("orders.prescription_line_timing_dose", "orders.prescription_line_timing_dose", TimingFile, ["line_dose_mode", "unit_decimals"]),
         ("orders.prescription_draft", "orders.prescription_draft", DraftFile, []),
         ("orders.prescription_version", "orders.prescription_version", VersionFile, ["content_complete"]),
+        // 病名（#554、16.4）：版の ID は出典と版の文字で書き、種類（常に 'disease'）と置き換える版の番号の写しは書かずに取り込みで入れ直す
+        ("orders.disease", "orders.disease", DiseaseFile, []),
+        ("orders.disease_content", "orders.disease_content", DiseaseContentFile, ["disease_release_id", "disease_release_kind"]),
+        ("orders.disease_content_modifier", "orders.disease_content_modifier", DiseaseModifierFile, ["modifier_release_id", "modifier_release_kind"]),
+        ("orders.disease_version", "orders.disease_version", DiseaseVersionFile, ["supersedes_version_number"]),
     ];
 
     /// <summary>書き出さないが、取り込みで同じ値に入れ直す列（行の比較では元と同じ値であることも見る）。</summary>
-    public static readonly IReadOnlySet<string> RebuiltColumns = new HashSet<string>(StringComparer.Ordinal) { "content_complete", "line_dose_mode", "unit_decimals" };
+    public static readonly IReadOnlySet<string> RebuiltColumns = new HashSet<string>(StringComparer.Ordinal) { "content_complete", "line_dose_mode", "unit_decimals", "disease_release_kind", "modifier_release_kind", "supersedes_version_number" };
 
     /// <summary>版の ID の列（行の比較では落とし、Issue447 の往復の試験が (種類, 出典, 版) に置き換えて比べる）。</summary>
-    public static readonly IReadOnlySet<string> ReleaseIdColumns = new HashSet<string>(StringComparer.Ordinal) { "drug_release_id", "usage_release_id" };
+    public static readonly IReadOnlySet<string> ReleaseIdColumns = new HashSet<string>(StringComparer.Ordinal) { "drug_release_id", "usage_release_id", "disease_release_id", "modifier_release_id" };
 
     /// <summary>書き出さないマスタの表（15.4。行の比較では、版の ID を (種類, 出典, 版) に置き換えて元と同じことを確かめる）。</summary>
     public static readonly string[] MasterTables = ["orders.master_release", "orders.master_current", "orders.drug", "orders.drug_unit", "orders.usage"];

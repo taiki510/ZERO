@@ -234,7 +234,7 @@ internal static partial class RecordsEndpoints
 
         // 他のモジュールの項目（処方など）は、各モジュールの口から集めて、同じ順に並べる（record-history.md 3節）。
         var other = new List<(DateTimeOffset ClinicalAt, Guid Id, IReadOnlyDictionary<string, object?> Row)>();
-        var query = new PatientTimelineQuery(patientId, profession, recordType, fromAt, beforeAt, HistoryLimit + 1);
+        var query = new PatientTimelineQuery(patientId, profession, recordType, fromAt, beforeAt, HistoryLimit + 1, withVoided);
         var omittedItemTypes = new List<string>();
         foreach (var source in sourceList)
         {
@@ -245,6 +245,10 @@ internal static partial class RecordsEndpoints
                     .Where(t => (recordType is null || t.Key == recordType) && (profession is null || t.Value == profession)).Select(t => t.Key));
                 continue;
             }
+
+            // 一部を除いて返す種類（管理栄養士の予診。preinterview.md 6.8）も名前だけ返す。
+            omittedItemTypes.AddRange((await source.PartiallyOmittedItemTypesAsync(ct))
+                .Where(t => (recordType is null || t == recordType) && (profession is null || source.ItemTypes.ContainsKey(t))));
 
             foreach (var item in await source.ListAsync(query, ct))
             {

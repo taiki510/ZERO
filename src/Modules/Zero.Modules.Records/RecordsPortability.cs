@@ -12,6 +12,9 @@ namespace Zero.Modules.Records;
 /// <summary>書き出し・取り込みの登録（運用者の手順が組み立てる。docs/specs/tenant-export.md 3節）。</summary>
 public static class RecordsPortability
 {
+    /// <summary>予診と測定の項目の6つの項目の種類を足した形の版（preinterview.md 14節、tenant-export.md 5.4節、#531。版9は #554 が使ったので、その次）。</summary>
+    public const int PreinterviewSinceFormatVersion = 10;
+
     /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)
     {
@@ -25,7 +28,7 @@ public static class RecordsPortability
 /// （取り込み先でも zero_app には UPDATE・DELETE がない。ADR-0024）。
 /// 取り込みでは、記録の受付と患者の組み合わせ、確定した時点の患者の基本情報の版、作成者・確定者の時点の職種を確かめる（3.3節の (A)(B)）。
 /// </summary>
-internal sealed class RecordsPortableSection(
+internal sealed partial class RecordsPortableSection(
     IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck, IPortableEncounterCheck encounterCheck)
     : ITenantPortableSection
 {
@@ -55,7 +58,8 @@ internal sealed class RecordsPortableSection(
 
     public string Section => "records";
 
-    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [Record, Draft, Version, Voiding, Discard];
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } =
+        [Record, Draft, Version, Voiding, Discard, MeasurementItem, MeasurementItemChange, Preinterview, PreinterviewVersion, PreinterviewMeasurement, PreinterviewVoiding];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
     {
@@ -81,6 +85,7 @@ internal sealed class RecordsPortableSection(
             SELECT record_id, version_number, attempt_number, patient_id, author, reason, discarded_by, discarded_at
             FROM records.record_draft_discard WHERE tenant_id = @tenant ORDER BY record_id, version_number, attempt_number
             """, cancellationToken);
+        await ExportPreinterviewsAsync(writer, cancellationToken);
     }
 
     /// <summary>
@@ -372,6 +377,9 @@ internal sealed class RecordsPortableSection(
         {
             throw orphan.Row.Violation("attemptNumber", "reference.missing");
         }
+
+        // 予診と測定の項目（#531、preinterview.md 14節）
+        await ImportPreinterviewsAsync(reader, cancellationToken);
     }
 
     private static int? NullableNumber(PortableRow row, string field) => row.IsNull(field) ? null : row.Number32(field);

@@ -62,21 +62,30 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
     // ---- 取り込み先 ----
 
     /// <summary>取り込み先（空の DB。--migrate 済み。アプリは必要になるまで起動しない）。</summary>
-    protected internal sealed class TargetSite(ZeroApiFactory root, FakeClock clock) : IAsyncDisposable
+    protected internal sealed class TargetSite(ZeroApiFactory root, FakeClock clock, IReadOnlyDictionary<string, string?>? settings = null) : IAsyncDisposable
     {
         private WebApplicationFactory<Program>? _app;
 
         public ZeroApiFactory Root { get; } = root;
 
+        /// <summary>
+        /// 取り込み先の構成（例：継続管理の連携元 CareSupport:Sources。#560、tenant-export.md 17.9 の4・5・11）。アプリの起動と運用者の手順の両方に渡す
+        /// （運用者が取り込み先に置く配置の構成）。既定は空。
+        /// </summary>
+        public IReadOnlyDictionary<string, string?> Settings { get; } = settings ?? new Dictionary<string, string?>();
+
         public TestDatabase Database => Root.Database;
 
         /// <summary>アプリを起動する（起動時の移行は、移行済みの DB には何もしない）。</summary>
         public WebApplicationFactory<Program> App => _app ??= Root.WithWebHostBuilder(builder =>
+        {
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(clock);
-            }));
+            });
+            foreach (var (name, value) in Settings) builder.UseSetting(name, value);
+        });
 
         public Browser NewBrowser() =>
             new(App.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false }));
@@ -89,11 +98,11 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
     }
 
     /// <summary>空の取り込み先を作り、運用者の手順 --migrate で移行まで済ませる。</summary>
-    protected async Task<TargetSite> NewTargetAsync()
+    protected async Task<TargetSite> NewTargetAsync(IReadOnlyDictionary<string, string?>? settings = null)
     {
         var root = new ZeroApiFactory();
         await root.InitializeAsync();
-        var target = new TargetSite(root, Clock);
+        var target = new TargetSite(root, Clock, settings);
         _targets.Add(target);
         var (exit, _) = await RunAsync(root.Database, "", "--migrate");
         Assert.Equal(0, exit);
@@ -102,18 +111,23 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
 
     // ---- 運用者の手順 ----
 
-    private static IConfiguration ConfigOf(TestDatabase db) =>
+    private static IConfiguration ConfigOf(TestDatabase db, IReadOnlyDictionary<string, string?>? settings = null) =>
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Zero"] = db.ConnectionString,
             ["ConnectionStrings:ZeroMigration"] = db.OwnerConnectionString,
-        }).Build();
+        }.Concat(settings ?? new Dictionary<string, string?>())).Build();
 
     /// <summary>運用者の手順を呼ぶ。手順として認識されない（実装がまだない）ときは、その旨で落とす。</summary>
-    protected internal static async Task<(int Exit, string Output)> RunAsync(TestDatabase db, string standardInput, params string[] args)
+    protected internal static Task<(int Exit, string Output)> RunAsync(TestDatabase db, string standardInput, params string[] args) =>
+        RunWithSettingsAsync(db, null, standardInput, args);
+
+    /// <summary>運用者の手順を、接続文字列のほかの構成（<paramref name="settings"/>）つきで呼ぶ。</summary>
+    protected internal static async Task<(int Exit, string Output)> RunWithSettingsAsync(
+        TestDatabase db, IReadOnlyDictionary<string, string?>? settings, string standardInput, params string[] args)
     {
         var output = new StringWriter();
-        var exit = await OperatorCommands.TryRunAsync(args, ConfigOf(db), TestHostEnvironment.Testing, new StringReader(standardInput), output, Ct);
+        var exit = await OperatorCommands.TryRunAsync(args, ConfigOf(db, settings), TestHostEnvironment.Testing, new StringReader(standardInput), output, Ct);
         Assert.True(exit.HasValue, $"運用者の手順 {args[0]} が認識されない（通常の起動に回った）");
         return (exit.Value, output.ToString());
     }
@@ -136,7 +150,7 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
     }
 
     protected internal static Task<(int Exit, string Output)> ImportAsync(TargetSite target, string folder) =>
-        RunAsync(target.Database, "", "--import-tenant", folder);
+        RunWithSettingsAsync(target.Database, target.Settings, "", "--import-tenant", folder);
 
     protected static async Task ImportOkAsync(TargetSite target, string folder)
     {
@@ -485,6 +499,8 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         // 診察中の受付（p4）に下書きの処方（記録の確定の前に作る。記録の確定の後の受付には処方を作れない）
         var masters = await LoadCatalogMasterAsync(tenant, CatalogDrugVersion2);
         await FinalizedPrescriptionAsync(physician, eFinished1, p1.Id, [], CatalogLine(masters, 1, CatalogDrugA, CatalogUniform("1.5")), CatalogLine(masters, 2, CatalogInsulin, CatalogPerTiming(("morning", "4"), ("noon", "6"), ("evening", "8")), days: "14"));
+        // #554（tenant-export.md 16節）：病名。同じ受付（p1。記録の確定の前）に、付けた版と疑いを付けた版（修飾語つき）
+        await SeedBaseDiseaseAsync(tenant, physician, eFinished1, p1.Id, Root.Database);
         var r1 = await WriteAndFinalizeAsync(setup, p1.Id, eFinished1, $"咳が続く\n夜に悪化　{marker}", "胸部に雑音なし", longText, "架空の計画");
         var eBilling = await CreateOkAsync(clerk, CreateBody(p1.Id, setup, department: diabetesId, visitKind: "return", sameDayReason: "別の診療科の受診（試験）"));
         var r2 = await WriteAndFinalizeAsync(setup, p1.Id, eBilling, "血糖の相談", "架空の所見", "架空の評価", "架空の計画");
