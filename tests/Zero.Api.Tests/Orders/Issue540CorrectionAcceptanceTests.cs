@@ -339,4 +339,28 @@ public sealed class Issue540CorrectionAcceptanceTests : Issue540Base
         Assert.Equal(ProblemOf("master-entry-unavailable"), await ProblemTypeAsync(fin));
         Assert.Equal(1, await CountRxVersionsAsync(s.Tenant));
     }
+
+    [Fact]
+    [Trait("Req", "REQ-405-1")]
+    [Trait("Req", "REQ-403-6")]
+    [Trait("Hazard", "HZ-113")]
+    public async Task C15_copying_version_1_after_it_was_corrected_through_the_api_is_409_copy_source_not_current_and_nothing_is_written()
+    {
+        // 臨床安全レビュー M1：開いたままの古い画面・前回の処方から、訂正済みの版1（誤りと分かった量）を写す。
+        // Issue421 の REQ403_6 は DB に直接版2を足す形で、15.5 の新しい CHECK（supersedes_version_number）で壊れるため、API の訂正でも確かめる。
+        var (s, m, p, e, rx, v1) = await OneFinalizedAsync("1.5");
+        var e2 = await CreateOkAsync(s.Clerk, CreateBody(p, s, s.Diabetes)); // 同じ患者の次の受診
+        var v2 = await CorrectOkAsync(s, m, rx, p, e, v1, "3");
+        var before = (await CountPrescriptionsAsync(s.Tenant), await CountRxVersionsAsync(s.Tenant), await DraftRowsAsync(s.Tenant), await CountRxContentsAsync(s.Tenant));
+
+        var copy = await CreateRxAsync(s.Physician, e2, p, copyFromVersionId: v1);
+
+        Assert.Equal(HttpStatusCode.Conflict, copy.StatusCode);
+        Assert.Equal(ProblemOf("copy-source-not-current"), await ProblemTypeAsync(copy));
+        Assert.Equal(before, (await CountPrescriptionsAsync(s.Tenant), await CountRxVersionsAsync(s.Tenant), await DraftRowsAsync(s.Tenant), await CountRxContentsAsync(s.Tenant)));
+        Assert.Empty((await ListRxOkAsync(s.Physician, e2))["myDrafts"]!.AsArray());
+
+        // 対照：今の確定版（版2）からは写せる（上の 409 が、写すこと自体の失敗ではないことを確かめる）
+        Assert.Equal(HttpStatusCode.Created, (await CreateRxAsync(s.Physician, e2, p, copyFromVersionId: v2)).StatusCode);
+    }
 }

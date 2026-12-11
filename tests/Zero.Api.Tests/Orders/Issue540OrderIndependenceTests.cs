@@ -12,7 +12,7 @@ namespace Zero.Api.Tests.Orders;
 ///  I1 今の確定版は処方ごとに高々1つ（次の版に置き換えられていなくて、取消されていない版）。
 ///  I2 取消した処方に、取消の後で版・下書きが増えない（行の数が取消した時点から変わらない）。
 ///  I3 相手を名指しした操作（患者・受付が違う）と古い版を名指しした操作は 4xx で、どの表の行も増えない。
-///  I4 写した処方の元は、写した時点で今の確定版だった（取消・訂正済みの元から写せない）。
+///  I4 写した処方の元は、写した時点で今の確定版だった（取消・訂正済みの元から写せない。写す操作は半分を版1から行い、訂正済みの版から写す操作も入れる）。
 ///  I5 処方ごとに生きている下書きは高々1つ。
 ///  I6 一度確定した版の中身は変わらない。
 /// 落ちたら種と操作の列を出す（種類と番号だけ。氏名・薬名は出さない）。
@@ -98,10 +98,22 @@ public sealed class Issue540OrderIndependenceTests : Issue540Base
                         if (response.StatusCode == HttpStatusCode.OK && !isCancelled) frozen[rx] = await RowsOfPrescriptionAsync(rx);
                         break;
                     case Op.CopyIntoOtherVisit:
+                        // 半分は最新の版から、半分は版1から写す（開いたままの古い画面・前回の処方から、訂正済みの版を写す操作。臨床安全レビュー M1）
+                        var source = random.Next(2) == 0 ? latest : await FirstVersionAsync(rx);
+                        var superseded = source != latest;
                         var target = await CreateOkAsync(s.Clerk, CreateBody(patients[side], s, s.Diabetes));
-                        response = await CreateRxAsync(s.Physician, target, patients[side], copyFromVersionId: latest);
-                        if (response.StatusCode == HttpStatusCode.Created) Assert.False(isCancelled, "取消した処方から写せてしまった（I4）");
-                        else Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                        log.AppendLine(CultureInfo.InvariantCulture, $"   写す元 {(superseded ? "版1（訂正済み）" : "最新の版")}");
+                        response = await CreateRxAsync(s.Physician, target, patients[side], copyFromVersionId: source);
+                        if (response.StatusCode == HttpStatusCode.Created)
+                        {
+                            Assert.False(isCancelled, "取消した処方から写せてしまった（I4）");
+                            Assert.False(superseded, "訂正済みの版から写せてしまった（I4）");
+                        }
+                        else
+                        {
+                            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                        }
+
                         break;
                     case Op.StartCross:
                         cross = true;
@@ -181,6 +193,13 @@ public sealed class Issue540OrderIndependenceTests : Issue540Base
             JOIN orders.prescription_version src ON src.tenant_id = pr.tenant_id AND src.id = pr.copied_from_version_id
             JOIN orders.prescription_cancellation c ON c.tenant_id = src.tenant_id AND c.prescription_id = src.prescription_id
             WHERE pr.created_at > c.cancelled_at AND pr.tenant_id = @t
+            """, ("t", s.Tenant.Id)));
+        // 写した処方の元は、写した時点で次の版に置き換えられていなかった：元の版を置き換える版の確定の後に写した処方がない（I4。M1）
+        Assert.Equal(0, await CountAsync("""
+            SELECT count(*) FROM orders.prescription pr
+            JOIN orders.prescription_version src ON src.tenant_id = pr.tenant_id AND src.id = pr.copied_from_version_id
+            JOIN orders.prescription_version n ON n.tenant_id = src.tenant_id AND n.supersedes_version_id = src.id
+            WHERE pr.created_at > n.finalized_at AND pr.tenant_id = @t
             """, ("t", s.Tenant.Id)));
     }
 }

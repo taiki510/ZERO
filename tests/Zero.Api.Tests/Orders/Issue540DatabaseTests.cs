@@ -44,11 +44,22 @@ public sealed class Issue540DatabaseTests : Issue540Base
         }
     }
 
-    private async Task AssertRejectedAsync(Guid tenant, string sql, params (string Name, object? Value)[] parameters)
+    private Task AssertRejectedAsync(Guid tenant, string sql, params (string Name, object? Value)[] parameters) =>
+        AssertRejectedOnAsync(App, tenant, sql, parameters);
+
+    /// <summary>拒まれたこと、かつ拒んだのが制約・権限・トリガーであること（列の名前・型の誤り 42703 などで「拒まれた」と数えない）。</summary>
+    private static async Task AssertRejectedOnAsync(string connectionString, Guid tenant, string sql, params (string Name, object? Value)[] parameters)
     {
-        var error = await TryAsync(App, tenant, sql, parameters);
+        var error = await TryAsync(connectionString, tenant, sql, parameters);
         Assert.True(error is not null, $"拒まれなかった：{sql}");
-        Assert.Contains(error!.SqlState, Rejection);
+        Assert.True(Rejection.Contains(error!.SqlState), $"拒んだ理由が制約・権限・トリガーでない（{error.SqlState}: {error.MessageText}）");
+    }
+
+    /// <summary>対照：正しい形が通る（拒否の試験が、列の名前などの誤りで通っていないことを確かめる）。</summary>
+    private static async Task AssertAcceptedOnAsync(string connectionString, Guid tenant, string sql, params (string Name, object? Value)[] parameters)
+    {
+        var error = await TryAsync(connectionString, tenant, sql, parameters);
+        Assert.True(error is null, $"正しい形が拒まれた（{error?.SqlState}: {error?.MessageText}）：{sql}");
     }
 
     private const string InsertCancellation = """
@@ -151,25 +162,29 @@ public sealed class Issue540DatabaseTests : Issue540Base
     public async Task D7_after_a_cancellation_a_new_version_or_a_new_correction_draft_cannot_be_inserted_even_by_a_direct_insert()
     {
         var f = await FixtureAsync();
-        await CancelRxOkAsync(f.S.Physician, f.Rx1, f.P1, f.E1, f.V1);
-
-        var version = await TryAsync(Root.Database.AdminConnectionString, f.S.Tenant.Id, """
+        const string insertVersion = """
             INSERT INTO orders.prescription_version (id, tenant_id, prescription_id, patient_id, version_number, supersedes_version_id, supersedes_version_number, correction_reason,
                 content_id, content_complete, author, finalized_by, finalized_at, finalized_from_revision, finalize_request_id, patient_demographics_version, acknowledged_note_lines)
             SELECT gen_random_uuid(), tenant_id, prescription_id, patient_id, version_number + 1, id, version_number, '架空の理由：試験', content_id, content_complete, author, finalized_by, now(),
                 finalized_from_revision, gen_random_uuid(), patient_demographics_version, acknowledged_note_lines
             FROM orders.prescription_version WHERE id = @v
-            """, ("v", Guid.Parse(f.V1)));
-        Assert.NotNull(version);
-        Assert.Equal(1, await CountRxVersionsAsync(f.S.Tenant));
-
-        var draft = await TryAsync(App, f.S.Tenant.Id, """
+            """;
+        const string insertDraft = """
             INSERT INTO orders.prescription_draft (tenant_id, prescription_id, version_number, attempt_number, patient_id, author, base_version_id, base_version_number,
                 content_id, revision, create_request_id, created_at)
             SELECT v.tenant_id, v.prescription_id, 2, 1, v.patient_id, v.author, v.id, 1, v.content_id, 1, gen_random_uuid(), now()
             FROM orders.prescription_version v WHERE v.id = @v
-            """, ("v", Guid.Parse(f.V1)));
-        Assert.NotNull(draft);
+            """;
+
+        // 対照（臨床安全レビュー M5）：取消の前なら同じ文が通る（どちらもトランザクションを戻すので行は残らない）
+        await AssertAcceptedOnAsync(Root.Database.AdminConnectionString, f.S.Tenant.Id, insertVersion, ("v", Guid.Parse(f.V1)));
+        await AssertAcceptedOnAsync(App, f.S.Tenant.Id, insertDraft, ("v", Guid.Parse(f.V1)));
+
+        await CancelRxOkAsync(f.S.Physician, f.Rx1, f.P1, f.E1, f.V1);
+
+        await AssertRejectedOnAsync(Root.Database.AdminConnectionString, f.S.Tenant.Id, insertVersion, ("v", Guid.Parse(f.V1)));
+        Assert.Equal(1, await CountRxVersionsAsync(f.S.Tenant));
+        await AssertRejectedOnAsync(App, f.S.Tenant.Id, insertDraft, ("v", Guid.Parse(f.V1)));
     }
 
     [Fact]
@@ -237,10 +252,12 @@ public sealed class Issue540DatabaseTests : Issue540Base
             """;
         (string, object?)[] P(int vn, int sn, string reason, Guid author) =>
             [("vn", vn), ("sn", sn), ("reason", reason), ("content", contentId), ("author", author), ("v", Guid.Parse(f.V1))];
-        Assert.NotNull(await TryAsync(App, f.S.Tenant.Id, insert, P(2, 1, "　　", f.Author)));
-        Assert.NotNull(await TryAsync(App, f.S.Tenant.Id, insert, P(2, 1, "", f.Author)));
-        Assert.NotNull(await TryAsync(App, f.S.Tenant.Id, insert, P(3, 1, "架空の理由", f.Author))); // 一つ前でない
-        Assert.NotNull(await TryAsync(App, f.S.Tenant.Id, insert, P(2, 1, "架空の理由", Guid.NewGuid()))); // 書き手でない
+        await AssertRejectedAsync(f.S.Tenant.Id, insert, P(2, 1, "　　", f.Author));
+        await AssertRejectedAsync(f.S.Tenant.Id, insert, P(2, 1, "", f.Author));
+        await AssertRejectedAsync(f.S.Tenant.Id, insert, P(3, 1, "架空の理由", f.Author)); // 一つ前でない
+        await AssertRejectedAsync(f.S.Tenant.Id, insert, P(2, 1, "架空の理由", Guid.NewGuid())); // 書き手でない
+        // 対照（臨床安全レビュー M5）：版2・一つ前の版・理由あり・書き手の形は通る（トランザクションを戻すので行は残らない）
+        await AssertAcceptedOnAsync(App, f.S.Tenant.Id, insert, P(2, 1, "架空の理由", f.Author));
         Assert.Equal(1, await CountRxVersionsAsync(f.S.Tenant));
         Assert.Equal(2, c.VersionNumber);
     }
@@ -255,7 +272,22 @@ public sealed class Issue540DatabaseTests : Issue540Base
         var other = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
 
         Assert.Equal(0, await ScalarAs540(other.Tenant.Id, "SELECT count(*) FROM orders.prescription_cancellation"));
-        Assert.NotNull(await TryAsync(App, other.Tenant.Id, InsertCancellation, CancelParams(f, f.P1, f.Author, f.Author)));
+
+        // 臨床安全レビュー M4：INSERT … SELECT は別の医療機関からは処方が見えず0行で終わり、拒否を確かめられない。
+        // この医療機関の値を VALUES で直接入れ、行単位のセキュリティ（WITH CHECK）で拒まれることを見る。
+        // 取消の行はすでにあるので、対照には同じ医療機関の別の処方（取消していない）を使う。
+        var (rx2, v2) = await FinalizedRxAsync(f.S, f.M, f.P1, f.E1, "2");
+        const string insertValues = """
+            INSERT INTO orders.prescription_cancellation
+                (tenant_id, prescription_id, patient_id, author, cancelled_version_id, cancelled_version_number, cause, reason, cancelled_by, cancelled_at, cancel_request_id)
+            VALUES (@tenant, @rx, @patient, @author, @version, 1, 'other', '架空の理由', @author, now(), gen_random_uuid())
+            """;
+        (string, object?)[] values =
+            [("tenant", f.S.Tenant.Id), ("rx", Guid.Parse(rx2)), ("patient", Guid.Parse(f.P1)), ("author", f.Author), ("version", Guid.Parse(v2))];
+        await AssertRejectedOnAsync(App, other.Tenant.Id, insertValues, values);
+        // 対照：この医療機関の設定なら同じ文が通る（上の拒否が、列の名前の誤りや値の誤りによるものでないことを確かめる）
+        await AssertAcceptedOnAsync(App, f.S.Tenant.Id, insertValues, values);
+        Assert.Equal(1, await CancellationRowsAsync(f.S.Tenant));
     }
 
     private async Task<long> ScalarAs540(Guid tenant, string sql)

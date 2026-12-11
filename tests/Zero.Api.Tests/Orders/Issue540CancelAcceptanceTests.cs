@@ -212,12 +212,30 @@ public sealed class Issue540CancelAcceptanceTests : Issue540Base
     [Trait("Req", "REQ-323-5")]
     public async Task X10_a_discarded_only_prescription_does_not_block_cancelling_an_encounter_whose_other_prescriptions_are_cancelled()
     {
+        // 臨床安全レビュー M3：破棄だけの処方（版1の下書きを破棄した処方）と取消した処方だけの受付は、受付の取消を止めない（15.4 の IEncounterRecordPresence）
         var (s, m, p, e, rx, v1) = await OneFinalizedAsync();
         var (dropped, rev) = await CreateRxOkAsync(s.Physician, e, p);
         Assert.Equal(HttpStatusCode.OK, (await DiscardCorrectionAsync(s.Physician, dropped, p, e, new Correction(1, 1, rev))).StatusCode);
-        await CancelRxOkAsync(s.Physician, rx, p, e, v1);
-        Assert.Empty(FinalizedIds(await ListRxOkAsync(s.Physician, e)));
-        Assert.Empty((await ListRxOkAsync(s.Physician, e))["myDrafts"]!.AsArray());
+        var (recordId, recordVersion) = await FinishExaminationAsync(s, p, e);
+        var voided = await s.Physician.PostAsync($"{Rec}/{recordId}/void", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = p, ["encounterId"] = e, ["versionId"] = recordVersion, ["reason"] = "架空の理由：別の患者の受付",
+        });
+        Assert.Equal(HttpStatusCode.OK, voided.StatusCode);
+
+        // 対照：取消していない処方が残る間は止まる（破棄だけの処方を数えないことを、止まる側の判定が働く状態で確かめる）
+        var blocked = await CancelAsync(s.Clerk, e, p, "架空の理由：別の患者で受け付けた");
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        Assert.Equal(ProblemOf("encounter-has-records"), await ProblemTypeAsync(blocked));
+
+        await CancelRxOkAsync(s.Physician, rx, p, e, v1, "mixup");
+        var list = await ListRxOkAsync(s.Physician, e);
+        Assert.Empty(FinalizedIds(list));
+        Assert.Empty(list["myDrafts"]!.AsArray());
+
+        var ok = await CancelAsync(s.Clerk, e, p, "架空の理由：別の患者で受け付けた");
+        Assert.True(ok.StatusCode == HttpStatusCode.OK, $"破棄だけの処方と取消した処方だけの受付の取消が {(int)ok.StatusCode}: {await ok.Content.ReadAsStringAsync(Ct)}");
+        Assert.Equal("cancelled", await StatusOfAsync(s.Clerk, e));
     }
 
     [Fact]
