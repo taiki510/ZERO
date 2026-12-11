@@ -711,6 +711,16 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
         Clock.Advance(TimeSpan.FromMinutes(1)); // ログインの無操作の失効（既定10分）より短く進める
 
         // 患者5：連絡がつかないまま閉じる（事実は変わらない。誤記の印は付けない）
+        // 「連絡がつかない」は誤記の印のない連絡の試みが1件以上あるときだけ選べる（care-followup.md 12.11 の7、#556）ので、つながらなかった試みを先に記録する。
+        using (var notReached = await admin.PostAsync($"/api/care/tasks/{G(t5)}/contacts", new JsonObject
+        {
+            ["patientKey"] = KeyOf(p5.Number), ["clientRequestId"] = G(Guid.NewGuid()),
+            ["attemptedAt"] = Clock.GetUtcNow().AddSeconds(-30).ToString("o", CultureInfo.InvariantCulture), ["method"] = "phone", ["result"] = "not_reached",
+        }))
+        {
+            await OkJsonAsync(notReached, System.Net.HttpStatusCode.Created);
+        }
+
         using (var closed = await admin.PostAsync($"/api/care/tasks/{G(t5)}/close", new JsonObject
         {
             ["patientKey"] = KeyOf(p5.Number), ["expectedVersion"] = v5, ["outcome"] = "unreachable", ["note"] = "連絡がつかない（架空）",

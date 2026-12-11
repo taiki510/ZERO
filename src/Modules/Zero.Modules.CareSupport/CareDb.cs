@@ -29,6 +29,17 @@ internal sealed class CareDb(CareSupportDbContext db, IUnitOfWork unitOfWork, IT
 
     public static DateOnly JapanDate(DateTimeOffset at) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, Tokyo).DateTime);
 
+    /// <summary>日時を日本時間のオフセットつきの ISO 8601（例 2026-12-14T10:00:00+09:00）にする（予定の開始の日時。12.11 の2）。</summary>
+    public static string JapanIso(DateTimeOffset at) =>
+        TimeZoneInfo.ConvertTime(at, Tokyo).ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>満年齢（表示の年齢は画面で数えない。patients-ui.md 4.1節と同じ考え方）。</summary>
+    public static int Age(DateOnly birth, DateOnly today)
+    {
+        var age = today.Year - birth.Year;
+        return today < birth.AddYears(age) ? age - 1 : age;
+    }
+
     public static DateTimeOffset TruncateToMicroseconds(DateTimeOffset at) => new(at.UtcTicks - (at.UtcTicks % 10), TimeSpan.Zero);
 
     /// <summary>履歴の時刻を、同じ対象の直前の行より必ず後にする（同じ時刻の続けての操作でも「最後の行」が一つに決まるように）。</summary>
