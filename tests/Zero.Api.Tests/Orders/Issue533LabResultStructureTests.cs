@@ -132,7 +132,6 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public void LR13_the_allow_list_rule_itself_rejects_the_ways_that_a_deny_list_would_miss()
     {
@@ -148,7 +147,6 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public void LR13_the_upload_entrance_does_not_use_IFormFile_ReadFormAsync_EnableBuffering_or_FromForm()
     {
@@ -170,7 +168,6 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public async Task LR13_importing_a_large_file_leaves_no_new_file_in_the_temp_folder()
     {

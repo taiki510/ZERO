@@ -1,0 +1,652 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Net.Http.Headers;
+using Npgsql;
+using Zero.Kernel.Data;
+using Zero.Kernel.Http;
+using Zero.Kernel.Identifiers;
+using Zero.LabResultFiles;
+using Zero.Modules.Access;
+using Zero.Modules.Audit;
+using Zero.Modules.Patients;
+using Zero.Modules.Reception;
+
+namespace Zero.Modules.Orders;
+
+/// <summary>
+/// 検査結果の取り込みと照合の API（docs/specs/lab-results-import.md 6・7節、#533、ADR-0045）。判定の順は検査の指示と同じ：
+/// 認証 → 操作の権限（403）→ 対象の取得（404。別の医療機関の ID は存在しない ID と同じ応答）→ 入力の検査（400）→ 照合（409 lab-result-context-mismatch）→ 業務の判断（409）。
+/// 書き込みの 409 は中身を返さない。取り込みの口はファイルを記憶にだけ読み、一時ファイルに書かない（3.2）：multipart の部分を1つずつ読み、上限を数えながら配列に写す。
+/// </summary>
+internal static partial class LabResultsEndpoints
+{
+    private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>取り込みの本文の上限（ファイルの 1 MiB と multipart の分。3.2）。</summary>
+    private const int MaxUploadBodyBytes = LabResultFileLimits.MaxFileBytes + (64 * 1024);
+
+    private const int MaxReasonLength = 500;
+
+    private const string FormatName = "zero-fictional-v1";
+
+    public static void Map(IEndpointRouteBuilder api)
+    {
+        api.MapGet("/lab-result-imports", ListImportsAsync).RequireOperation(Operation.LabResultImportView);
+        api.MapPost("/lab-result-imports", ImportAsync).RequireOperation(Operation.LabResultImport)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUploadBodyBytes));
+        api.MapGet("/lab-reports/unmatched", UnmatchedAsync).RequireOperation(Operation.LabResultImportView);
+        api.MapGet("/lab-reports/{reportId:guid}", DetailAsync).RequireOperation(Operation.LabResultImportView);
+        api.MapGet("/lab-reports/{reportId:guid}/link-preview", PreviewAsync).RequireOperation(Operation.LabResultImportView);
+        api.MapPost("/lab-reports/{reportId:guid}/links", LinkAsync).RequireOperation(Operation.LabResultImport);
+        api.MapPost("/lab-reports/{reportId:guid}/links/{linkNo:int}/unlink", UnlinkAsync).RequireOperation(Operation.LabResultImport);
+        api.MapGet("/admin/lab-result-sources", ListSourcesAsync).RequireOperation(Operation.SettingsRead);
+        api.MapPost("/admin/lab-result-sources", CreateSourceAsync).RequireOperation(Operation.SettingsUpdate);
+        api.MapPut("/admin/lab-result-sources/{sourceId:guid}", UpdateSourceAsync).RequireOperation(Operation.SettingsUpdate);
+    }
+
+    // ---- 共通 ----
+
+    private static IResult Problem(int status, string type, string title, Dictionary<string, object?>? extra = null)
+    {
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["type"] = "urn:zero:problem:" + type,
+            ["title"] = title,
+            ["status"] = status,
+        };
+        foreach (var (key, value) in extra ?? [])
+        {
+            body[key] = value;
+        }
+
+        return Results.Json(body, contentType: "application/problem+json", statusCode: status);
+    }
+
+    private static IResult Conflict(string type, string title) => Problem(StatusCodes.Status409Conflict, type, title);
+
+    private static IResult BadRequest(string type, string title) => Problem(StatusCodes.Status400BadRequest, type, title);
+
+    private static bool IsUniqueViolation(Exception ex) => ex is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
+
+    private static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static Guid ReadGuid(RequestBody input, string name, string message)
+    {
+        if (Guid.TryParse(input.String(name, message), out var value) && value != Guid.Empty)
+        {
+            return value;
+        }
+
+        input.Errors[name] = [message];
+        return Guid.Empty;
+    }
+
+    /// <summary>理由の文字（1〜500文字、空白だけでない、改行・タブのほかの制御文字なし）。null は「理由なし」。</summary>
+    private static string? ReadReason(RequestBody input, string message)
+    {
+        var reason = input.String("reason", message);
+        if (reason is null)
+        {
+            return null;
+        }
+
+        if (reason.Length > MaxReasonLength || reason.Any(c => char.IsControl(c) && c is not ('\n' or '\t' or '\r')))
+        {
+            input.Errors["reason"] = [message];
+            return null;
+        }
+
+        return string.IsNullOrWhiteSpace(reason.Replace('　', ' ')) ? null : reason;
+    }
+
+    private static async Task<Func<Guid, object>> StaffRefsAsync(IStaffDirectory staff, IEnumerable<Guid> ids, CancellationToken ct)
+    {
+        var names = await staff.GetDisplayNamesAsync(ids.Distinct().Select(StaffId.From).ToList(), ct);
+        return id => new { staffId = id, displayName = names.TryGetValue(StaffId.From(id), out var name) ? name : null };
+    }
+
+    private static string SexCode(Sex sex) => sex switch
+    {
+        Sex.Male => "male",
+        Sex.Female => "female",
+        Sex.Other => "other",
+        _ => "unknown",
+    };
+
+    /// <summary>患者の情報を返す読みの前に、閲覧の記録を積む（REQ-702。患者の画面と同じく、今日の受付があれば理由なしで開ける）。null なら続けてよい。</summary>
+    private static async Task<IResult?> OpenPatientAsync(HttpContext context, PatientId patient, string? accessReason, IPatientAccessAudit access, IUnitOfWork unitOfWork,
+        CancellationToken ct)
+    {
+        var visit = context.RequestServices.GetService<IPatientVisitInfo>();
+        var hasVisitToday = visit is not null && await visit.HasVisitTodayAsync(patient, ct);
+        switch (await access.OpenAsync(patient, hasVisitToday, accessReason, ct))
+        {
+            case PatientOpenDecision.ReasonRequired:
+                return Problem(StatusCodes.Status403Forbidden, "access-reason-required", "開く理由を選んでください");
+            case PatientOpenDecision.InvalidReason:
+                await unitOfWork.RollbackAsync(ct);
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["accessReason"] = ["開く理由の指定が正しくありません"] });
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// 取り違えの未遂（本文の患者が、指示・結び付けの患者と違う）を、開いていたトランザクションを取り消した後の新しいトランザクションで、
+    /// 拒否の記録と監査（denied）に残す（8節）。患者は指示・結び付けの行の値（本文の値ではない）。
+    /// </summary>
+    private static async Task<IResult> ContextMismatchAsync(IUnitOfWork unitOfWork, IAuthorizationDenialLog denials, IAuditRecorder recorder, AuditAction action,
+        PatientId patient, Guid reportId)
+    {
+        using (var timeout = new CancellationTokenSource(DenialRecordTimeout))
+        {
+            await unitOfWork.RollbackAsync(timeout.Token);
+            await unitOfWork.BeginAsync(timeout.Token);
+            await denials.RecordAsync("order.lab_result_context_mismatch", timeout.Token);
+            recorder.Record(new AuditEvent(action, AuditOutcome.Denied) { Patient = patient, Target = ReportTarget(reportId) });
+            await unitOfWork.CommitAsync(timeout.Token);
+        }
+
+        return Conflict("lab-result-context-mismatch", "選んだ患者と、検査の指示・結び付けの患者が違います。並べ直してください");
+    }
+
+    private static AuditTarget ReportTarget(Guid reportId) => new(AuditTargetType.LabReport, AuditTargetId.From(reportId));
+
+    // ---- 取り込み（6.1・7.2） ----
+
+    private sealed record Upload(byte[]? File, string? FileName, string? RequestId, int Status, string? ErrorCode);
+
+    private static string RejectionTitle(string code) => code switch
+    {
+        "file-too-large" => "ファイルが大きすぎます（1 MiB まで）",
+        "file-empty" => "ファイルが空です",
+        "file-missing" => "ファイルが選ばれていません",
+        "file-name-invalid" => "ファイルの名前に使えない文字があります",
+        "multipart-invalid" => "送られた形が正しくありません",
+        "encoding-invalid" => "文字の形（UTF-8）が正しくありません",
+        "trailer-missing" => "終わりの行がありません（途中で切れたファイルの疑い）",
+        "trailer-count-mismatch" => "終わりの行の件数と結果の行の数が合いません",
+        "empty-line" => "空の行があります",
+        "format-unknown" => "形式が違います",
+        "format-version-unsupported" => "形式の版に対応していません",
+        "field-count" => "欄の数が違います",
+        "field-invalid" => "決まりに合わない欄があります",
+        "too-many-rows" => "結果の行が多すぎます（5,000 行まで）",
+        "line-too-long" => "長すぎる行があります（2,000 バイトまで）",
+        "too-many-reports" => "報告が多すぎます（1,000 件まで）",
+        "report-inconsistent" => "同じ受付番号の行で、患者・日付が違います",
+        "duplicate-item" => "同じ受付番号の中で項目が重なっています",
+        "source-unknown" => "登録していない検査会社のファイルです",
+        "source-inactive" => "使っていない検査会社のファイルです",
+        "report-changed" => "前に取り込んだ報告と中身が違う受付番号があります（訂正はまだ取り込めません）",
+        _ => "取り込めませんでした",
+    };
+
+    /// <summary>
+    /// 取り込みを拒む。取り込みは何も書いていない（開いていたトランザクションを取り消す）。拒否を監査に新しいトランザクションで残す（8節。ファイルの名前・氏名・値は入れない）。
+    /// 応答は { type, title, status, code, line?, field? }（値は返さない）。
+    /// </summary>
+    private static async Task<IResult> RejectAsync(IAuditRecorder recorder, int status, string code, int? line = null, string? field = null, string? accessionNo = null)
+    {
+        await recorder.RecordFailureAsync(new AuditEvent(AuditAction.LabResultImportRejected, AuditOutcome.Failed), CancellationToken.None);
+        var extra = new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = code };
+        if (line is not null)
+        {
+            extra["line"] = line;
+        }
+
+        if (field is not null)
+        {
+            extra["field"] = field;
+        }
+
+        if (accessionNo is not null)
+        {
+            extra["accessionNo"] = accessionNo;
+        }
+
+        return Problem(status, code, RejectionTitle(code), extra);
+    }
+
+    /// <summary>
+    /// multipart/form-data の本文を、部分ごとに記憶にだけ読む（ASP.NET Core のフォームの束ね・読み込み・本文の写しを使わない。既定の閾値を超える部分が一時フォルダのファイルに書かれるため。3.2）。
+    /// file の部分は上限を数えながら配列に写し、1バイトでも超えたらそこで読むのをやめる。知らない部分・2つ目の file は拒む。
+    /// </summary>
+    private static async Task<Upload> ReadUploadAsync(HttpRequest request, CancellationToken ct)
+    {
+        if (request.ContentLength > MaxUploadBodyBytes)
+        {
+            return new Upload(null, null, null, StatusCodes.Status413PayloadTooLarge, "file-too-large");
+        }
+
+        if (!MediaTypeHeaderValue.TryParse(request.ContentType, out var mediaType)
+            || !mediaType.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase)
+            || HeaderUtilities.RemoveQuotes(mediaType.Boundary).Value is not { Length: > 0 and <= 70 } boundary)
+        {
+            return new Upload(null, null, null, StatusCodes.Status400BadRequest, "multipart-invalid");
+        }
+
+        var reader = new MultipartReader(boundary, request.Body);
+        byte[]? file = null;
+        string? fileName = null;
+        string? requestId = null;
+        var buffer = new byte[16 * 1024];
+        while (await reader.ReadNextSectionAsync(ct) is { } section)
+        {
+            if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var disposition)
+                || !disposition.DispositionType.Equals("form-data", StringComparison.OrdinalIgnoreCase))
+            {
+                return new Upload(null, null, null, StatusCodes.Status400BadRequest, "multipart-invalid");
+            }
+
+            var name = HeaderUtilities.RemoveQuotes(disposition.Name).Value;
+            if (name == "file" && file is null && disposition.IsFileDisposition())
+            {
+                fileName = disposition.FileNameStar.HasValue ? disposition.FileNameStar.Value : HeaderUtilities.RemoveQuotes(disposition.FileName).Value;
+                using var memory = new MemoryStream();
+                int read;
+                while ((read = await section.Body.ReadAsync(buffer, ct)) > 0)
+                {
+                    if (memory.Length + read > LabResultFileLimits.MaxFileBytes)
+                    {
+                        return new Upload(null, null, null, StatusCodes.Status413PayloadTooLarge, "file-too-large");
+                    }
+
+                    memory.Write(buffer, 0, read);
+                }
+
+                file = memory.ToArray();
+            }
+            else if (name == "requestId" && requestId is null)
+            {
+                var total = 0;
+                int read;
+                var text = new byte[100];
+                while ((read = await section.Body.ReadAsync(buffer, ct)) > 0)
+                {
+                    if (total + read > text.Length)
+                    {
+                        return new Upload(null, null, null, StatusCodes.Status400BadRequest, "multipart-invalid");
+                    }
+
+                    Array.Copy(buffer, 0, text, total, read);
+                    total += read;
+                }
+
+                requestId = Encoding.ASCII.GetString(text, 0, total);
+            }
+            else
+            {
+                return new Upload(null, null, null, StatusCodes.Status400BadRequest, "multipart-invalid");
+            }
+        }
+
+        return file is null
+            ? new Upload(null, null, requestId, StatusCodes.Status400BadRequest, "file-missing")
+            : new Upload(file, fileName, requestId, 0, null);
+    }
+
+    /// <summary>職員が選んだファイルの名前（1〜255文字。制御文字・見えない・向きを変える文字・行と段落の区切りを拒む。5.2）。</summary>
+    private static bool IsValidFileName(string? name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > 255)
+        {
+            return false;
+        }
+
+        foreach (var rune in name.EnumerateRunes())
+        {
+            if (Rune.IsControl(rune)
+                || Rune.GetUnicodeCategory(rune) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static async Task<IResult> ImportAsync(
+        HttpContext context, LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder, IPatientIdentityMatching patients, IEncounterProgress progress,
+        CancellationToken ct)
+    {
+        // 1. 上限つきで本文を記憶にだけ読む。
+        Upload upload;
+        try
+        {
+            upload = await ReadUploadAsync(context.Request, ct);
+        }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            upload = new Upload(null, null, null, StatusCodes.Status413PayloadTooLarge, "file-too-large");
+        }
+        catch (InvalidDataException)
+        {
+            upload = new Upload(null, null, null, StatusCodes.Status400BadRequest, "multipart-invalid");
+        }
+
+        if (upload.ErrorCode is { } uploadError)
+        {
+            return await RejectAsync(recorder, upload.Status, uploadError);
+        }
+
+        if (!Guid.TryParse(upload.RequestId, out var requestId) || requestId == Guid.Empty)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["requestId"] = ["要求の識別子が正しくありません"] });
+        }
+
+        var file = upload.File!;
+        if (file.Length == 0)
+        {
+            return await RejectAsync(recorder, StatusCodes.Status400BadRequest, "file-empty");
+        }
+
+        if (!IsValidFileName(upload.FileName))
+        {
+            return await RejectAsync(recorder, StatusCodes.Status400BadRequest, "file-name-invalid");
+        }
+
+        // 2. 取り込む日を DB から読み、DB に書く前に、部品にファイル全体を渡して4節のすべての決まりを確かめる。
+        var importDate = await store.ImportDateAsync(ct);
+        var read = LabResultFileReader.Read(file, LabResultFileFormat.ZeroFictionalV1, importDate);
+        if (read.Rejection is { } rejection)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return await RejectAsync(recorder, rejection.Code == "file-too-large" ? StatusCodes.Status413PayloadTooLarge : StatusCodes.Status400BadRequest,
+                rejection.Code, rejection.Line, rejection.Field);
+        }
+
+        var parsed = read.File!;
+        var sha = SHA256.HashData(file);
+        return await ImportParsedAsync(parsed, sha, file.Length, upload.FileName!, requestId, store, unitOfWork, recorder, patients, progress, retried: false, ct);
+    }
+
+    private static async Task<IResult> ImportParsedAsync(
+        LabResultFile parsed, byte[] sha, int size, string fileName, Guid requestId, LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder,
+        IPatientIdentityMatching patients, IEncounterProgress progress, bool retried, CancellationToken ct)
+    {
+        // 3. 医療機関の取り込みの勧告ロックの下で、冪等キーと同じファイルを見る（どちらも何も書かない）。
+        await store.LockImportsAsync(ct);
+        var staff = store.CurrentStaff.Value;
+        if (await store.ImportByRequestAsync(staff, requestId, ct) is { } previous && !previous.FileSha256.AsSpan().SequenceEqual(sha))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("request-id-reused", "この要求は既に別の内容で受け付けています");
+        }
+
+        if (await store.ImportByShaAsync(sha, ct) is { } same)
+        {
+            recorder.Record(new AuditEvent(AuditAction.LabResultImportDuplicate, AuditOutcome.Succeeded)
+            {
+                Target = new AuditTarget(AuditTargetType.LabResultImport, AuditTargetId.From(same.Id)),
+            });
+            await unitOfWork.CommitAsync(ct);
+            return Results.Ok(ImportJson(same, alreadyImported: true));
+        }
+
+        // 4. 検査会社が登録済みで使っているものか。
+        var source = await store.SourceByCodeAsync(parsed.SourceCode, ct);
+        if (source is null || source.Format != FormatName)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return await RejectAsync(recorder, StatusCodes.Status400BadRequest, "source-unknown", 1, "sourceCode");
+        }
+
+        if (!source.Active)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return await RejectAsync(recorder, StatusCodes.Status400BadRequest, "source-inactive", 1, "sourceCode");
+        }
+
+        // 5. 同じ検査会社・受付番号の報告が既にあれば中身の要約値を比べる。同じなら数えるだけ、違えばファイル全体を拒む（訂正は M3-05）。
+        var existing = await store.ExistingReportsAsync(source.Id, parsed.Reports.Select(r => r.AccessionNo).ToList(), ct);
+        var fresh = new List<(LabResultFileReport Report, byte[] ContentSha)>();
+        var duplicates = 0;
+        foreach (var report in parsed.Reports)
+        {
+            var contentSha = SHA256.HashData(Encoding.UTF8.GetBytes(report.ContentCanonical));
+            if (existing.TryGetValue(report.AccessionNo, out var previousSha))
+            {
+                if (!previousSha.AsSpan().SequenceEqual(contentSha))
+                {
+                    await unitOfWork.RollbackAsync(ct);
+                    return await RejectAsync(recorder, StatusCodes.Status400BadRequest, "report-changed", report.FirstLine, "accessionNo", report.AccessionNo);
+                }
+
+                duplicates++;
+                continue;
+            }
+
+            fresh.Add((report, contentSha));
+        }
+
+        // 6・7. 照合に使う指示の受付を ID の順にロックし、ロックの下で指示の状態を読み直して照合を決める。
+        var orderIds = fresh.Select(f => LabOrderId.TryParse(f.Report.OrderRef, out var id) ? id.Value : Guid.Empty).Where(id => id != Guid.Empty).Distinct().ToList();
+        var beforeLock = await store.OrderFactsAsync(orderIds, ct);
+        foreach (var encounter in beforeLock.Values.Select(o => o.EncounterId).Distinct().Order())
+        {
+            _ = await progress.LockAsync(EncounterId.From(encounter), ct);
+        }
+
+        var orders = await store.OrderFactsAsync(orderIds, ct);
+        var numbers = fresh.Select(f => PatientNumber.TryParse(f.Report.PatientNumber, out var n) ? (PatientNumber?)n : null).OfType<PatientNumber>().Distinct().ToList();
+        var byNumber = await patients.FindByNumbersAsync(numbers, ct);
+
+        var importId = Guid.NewGuid();
+        var newReports = new List<NewLabReport>();
+        var newResults = new List<NewLabResult>();
+        var newLinks = new List<NewLabResultLink>();
+        var autoLinked = new List<(Guid ReportId, PatientId Patient)>();
+        foreach (var (report, contentSha) in fresh)
+        {
+            var outcome = LabResultMatching.Auto(report, orders, byNumber);
+            var reportId = Guid.NewGuid();
+            newReports.Add(new NewLabReport(reportId, report.AccessionNo, report.OrderRef.Length == 0 ? null : report.OrderRef,
+                report.PatientNumber.Length == 0 ? null : report.PatientNumber, report.SubjectName, report.SubjectNameKana, report.BirthDate, report.Sex, report.CollectedOn,
+                report.ReportedOn, contentSha, outcome.Reason is null ? "linked" : "unmatched", outcome.Reason));
+            foreach (var item in report.Items)
+            {
+                newResults.Add(new NewLabResult(reportId, item.ItemCode, item.ItemName, item.Kind == LabResultValueKind.Numeric ? "numeric" : "text",
+                    new LabResultValue(item.ValueText, item.ValueNumeric), new LabResultUnit(item.Unit), item.ReferenceLow, item.ReferenceHigh, item.ReferenceText,
+                    item.LabFlag));
+            }
+
+            if (outcome is { Reason: null, Order: { } order, Patient: { } patient })
+            {
+                newLinks.Add(new NewLabResultLink(reportId, 1, patient.PatientId.Value, order.Id, order.CurrentAuthor!.Value, "auto", patient.Version, false, null, null));
+                autoLinked.Add((reportId, patient.PatientId));
+            }
+        }
+
+        try
+        {
+            await store.InsertImportAsync(importId, source.Id, sha, size, fileName, parsed.SenderBatchId, parsed.CreatedAt, parsed.ResultRowCount, parsed.Reports.Count,
+                fresh.Count, newLinks.Count, fresh.Count - newLinks.Count, duplicates, requestId, ct);
+            await store.InsertReportsAsync(source.Id, importId, newReports, ct);
+            await store.InsertResultsAsync(importId, newResults, ct);
+            await store.InsertLinksAsync(newLinks, ct);
+        }
+        catch (PostgresException ex) when (IsUniqueViolation(ex) && !retried)
+        {
+            // 8. 同時に別の取り込みが同じ報告・同じファイルを入れた（勧告ロックを通らない道ができたときの守り）。戻して1から一度だけやり直す。
+            await unitOfWork.RollbackAsync(ct);
+            return await ImportParsedAsync(parsed, sha, size, fileName, requestId, store, unitOfWork, recorder, patients, progress, retried: true, ct);
+        }
+
+        recorder.Record(new AuditEvent(AuditAction.LabResultImported, AuditOutcome.Succeeded)
+        {
+            Target = new AuditTarget(AuditTargetType.LabResultImport, AuditTargetId.From(importId)),
+        });
+        foreach (var (reportId, patient) in autoLinked)
+        {
+            recorder.Record(new AuditEvent(AuditAction.LabReportAutoLinked, AuditOutcome.Succeeded) { Patient = patient, Target = ReportTarget(reportId) });
+        }
+
+        await unitOfWork.CommitAsync(ct);
+        var saved = await store.ImportByShaAsync(sha, ct) ?? throw new InvalidOperationException("取り込みの行が見えません。");
+        await unitOfWork.CommitAsync(ct);
+        return Results.Json(ImportJson(saved, alreadyImported: false), statusCode: StatusCodes.Status201Created);
+    }
+
+    private static object ImportJson(LabResultImportRow row, bool alreadyImported) => new
+    {
+        importId = row.Id,
+        alreadyImported,
+        resultRowCount = row.ResultRowCount,
+        reportCount = row.ReportCount,
+        newReportCount = row.NewReportCount,
+        linkedCount = row.LinkedCount,
+        unmatchedCount = row.UnmatchedCount,
+        duplicateReportCount = row.DuplicateReportCount,
+        importedBy = row.ImportedBy,
+        importedAt = row.ImportedAt,
+    };
+
+    private static async Task<IResult> ListImportsAsync(int? limit, LabResultStore store, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        if (limit is < 1 or > 200)
+        {
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["limit"] = ["件数の指定が正しくありません"] });
+        }
+
+        var rows = await store.ImportsAsync(limit ?? 50, ct);
+        var names = await StaffRefsAsync(staffDirectory, rows.Select(r => r.Import.ImportedBy), ct);
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new
+        {
+            items = rows.Select(r => new
+            {
+                importId = r.Import.Id,
+                importedAt = r.Import.ImportedAt,
+                importedBy = names(r.Import.ImportedBy),
+                sourceCode = r.SourceCode,
+                sourceName = r.SourceName,
+                fileName = r.Import.FileName,
+                fileSize = r.Import.FileSize,
+                resultRowCount = r.Import.ResultRowCount,
+                reportCount = r.Import.ReportCount,
+                newReportCount = r.Import.NewReportCount,
+                linkedCount = r.Import.LinkedCount,
+                unmatchedCount = r.Import.UnmatchedCount,
+                duplicateReportCount = r.Import.DuplicateReportCount,
+            }).ToList(),
+        });
+    }
+
+    // ---- 検査会社（5.1・7.8） ----
+
+    private static async Task<IResult> ListSourcesAsync(LabResultStore store, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        var rows = await store.SourcesAsync(ct);
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new
+        {
+            items = rows.Select(s => new { sourceId = s.Id, code = s.Code, name = s.Name, format = s.Format, active = s.Active, updatedAt = s.UpdatedAt }).ToList(),
+        });
+    }
+
+    private static string? ReadSourceName(RequestBody input)
+    {
+        var name = input.String("name", "検査会社の名前を60文字以内で入れてください");
+        if (name is null || name.Trim().Length == 0 || name.Length > 60 || name.Any(char.IsControl))
+        {
+            input.Errors["name"] = ["検査会社の名前を60文字以内で入れてください"];
+            return null;
+        }
+
+        return name;
+    }
+
+    private static bool ReadActive(RequestBody input)
+    {
+        if (input.Element("active") is not { ValueKind: JsonValueKind.True or JsonValueKind.False })
+        {
+            input.Errors["active"] = ["使うかどうかの指定が正しくありません"];
+            return false;
+        }
+
+        return input.Bool("active", "使うかどうかの指定が正しくありません");
+    }
+
+    private static async Task<IResult> CreateSourceAsync(JsonElement body, LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+    {
+        var input = RequestBody.Read(body, "code", "name", "format", "active");
+        var code = input.String("code", "検査会社の符号は英大文字と数字の2〜8文字です");
+        if (code is null || code.Length is < 2 or > 8 || !code.All(c => c is (>= 'A' and <= 'Z') or (>= '0' and <= '9')))
+        {
+            input.Errors["code"] = ["検査会社の符号は英大文字と数字の2〜8文字です"];
+        }
+
+        var name = ReadSourceName(input);
+        if (input.String("format", "形式の指定が正しくありません") != FormatName)
+        {
+            input.Errors["format"] = ["形式の指定が正しくありません"];
+        }
+
+        var active = ReadActive(input);
+        if (input.ErrorResult() is { } invalid)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return invalid;
+        }
+
+        if (await store.SourceByCodeAsync(code!, ct) is not null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("lab-result-source-code-taken", "同じ符号の検査会社が登録されています");
+        }
+
+        var id = Guid.NewGuid();
+        try
+        {
+            await store.InsertSourceAsync(id, code!, name!, FormatName, active, ct);
+        }
+        catch (PostgresException ex) when (IsUniqueViolation(ex))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("lab-result-source-code-taken", "同じ符号の検査会社が登録されています");
+        }
+
+        recorder.Record(new AuditEvent(AuditAction.LabResultSourceCreated, AuditOutcome.Succeeded)
+        {
+            Target = new AuditTarget(AuditTargetType.LabResultSource, AuditTargetId.From(id)),
+        });
+        await unitOfWork.CommitAsync(ct);
+        return Results.Json(new { sourceId = id, code, name, format = FormatName, active }, statusCode: StatusCodes.Status201Created);
+    }
+
+    private static async Task<IResult> UpdateSourceAsync(Guid sourceId, JsonElement body, LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder,
+        CancellationToken ct)
+    {
+        var source = await store.SourceAsync(sourceId, ct);
+        if (source is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return NotFoundResults.NotFound();
+        }
+
+        var input = RequestBody.Read(body, "name", "active");
+        var name = ReadSourceName(input);
+        var active = ReadActive(input);
+        if (input.ErrorResult() is { } invalid)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return invalid;
+        }
+
+        await store.UpdateSourceAsync(sourceId, name!, active, ct);
+        recorder.Record(new AuditEvent(AuditAction.LabResultSourceUpdated, AuditOutcome.Succeeded)
+        {
+            Target = new AuditTarget(AuditTargetType.LabResultSource, AuditTargetId.From(sourceId)),
+        });
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new { sourceId, code = source.Code, name, format = source.Format, active });
+    }
+}

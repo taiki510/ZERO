@@ -82,7 +82,6 @@ public sealed class Issue533LabResultDatabaseTests : Issue533LabResultTestBase
     // ---------- 追記だけ（確定版の表） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-5")]
     public async Task DB_the_app_connection_can_only_select_and_insert_and_never_update_or_delete_the_result_tables_and_even_the_owner_cannot_change_a_stored_value_or_the_source_code()
     {
@@ -147,7 +146,6 @@ public sealed class Issue533LabResultDatabaseTests : Issue533LabResultTestBase
     // ---------- CHECK と NULL ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-2")]
     public async Task DB_check_constraints_refuse_rows_with_NULL_in_the_columns_they_guard_auto_without_order_difference_without_reason_manual_without_request_id()
     {
@@ -179,7 +177,6 @@ public sealed class Issue533LabResultDatabaseTests : Issue533LabResultTestBase
     // ---------- 番号の続き方・取消した指示・結果の付いた指示の取消（トリガー） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-6")]
     public async Task DB_triggers_refuse_link_numbers_that_skip_or_repeat_while_a_live_link_exists_a_link_to_a_cancelled_order_and_cancelling_an_order_with_a_live_link()
     {

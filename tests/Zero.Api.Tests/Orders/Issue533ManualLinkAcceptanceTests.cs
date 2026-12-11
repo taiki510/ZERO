@@ -23,7 +23,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     // ---------- LR-6 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Req", "REQ-602-3")]
     [Trait("Hazard", "HZ-001")]
@@ -52,7 +51,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-001")]
     public async Task LR6_only_the_patient_number_differs_or_only_the_order_ref_differs_or_the_number_is_malformed_still_counts_as_a_difference_that_needs_a_reason()
@@ -82,7 +80,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-2")]
     public async Task LR6_when_file_number_and_order_ref_are_empty_and_the_other_fields_match_no_reason_is_needed_and_the_preview_names_the_selected_patient()
     {
@@ -121,7 +118,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     // ---------- LR-7 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-001")]
     public async Task LR7_choosing_another_patients_order_is_409_context_mismatch_with_a_denied_audit_and_nothing_is_written_and_the_same_goes_for_unlinking_as_another_patient()
@@ -155,7 +151,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     // ---------- LR-8 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-4")]
     [Trait("Req", "REQ-602-5")]
     [Trait("Req", "REQ-602-6")]
@@ -201,7 +196,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     // ---------- LR-9 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-7")]
     public async Task LR9_a_result_without_an_order_needs_an_active_physician_as_reviewer_and_a_reviewer_must_not_be_sent_with_an_order()
     {
@@ -222,7 +216,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     // ---------- LR-11 同時 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-6")]
     public async Task LR11_the_same_file_imported_at_the_same_time_makes_one_set_of_rows_and_two_staff_linking_the_same_report_at_the_same_time_only_one_wins()
     {
@@ -250,7 +243,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-2")]
     public async Task LR11_cancelling_an_order_and_linking_a_report_to_it_at_the_same_time_never_leaves_a_live_result_on_a_cancelled_order()
     {
@@ -275,7 +267,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     // ---------- LR-12 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     [Trait("Req", "REQ-703")]
     public async Task LR12_dietitian_gets_403_for_import_list_and_link_and_another_clinics_staff_cannot_see_reports_lists_or_import_rows()
@@ -312,7 +303,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     // ---------- LR-18 冪等キー ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-2")]
     public async Task LR18a_reusing_a_request_id_for_another_report_patient_or_order_is_409_request_id_reused_and_a_same_body_resend_is_200_with_one_link()
     {
@@ -345,7 +335,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-4")]
     public async Task LR18b_reusing_a_request_id_when_unlinking_another_report_or_patient_is_409_and_the_link_stays_alive_and_a_same_body_resend_is_200_with_one_unlink()
     {
@@ -365,7 +354,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-6")]
     public async Task LR18c_reusing_a_request_id_for_another_file_is_409_even_if_the_other_file_was_already_imported_by_someone_else_and_the_same_file_resend_is_200()
     {

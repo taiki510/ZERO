@@ -16,7 +16,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     // ---------- LR-1 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     [Trait("Req", "REQ-601-2")]
     public async Task LR1_import_keeps_item_value_text_and_number_unit_reference_dates_and_source_and_round_trips_7_40_minus_0_5_and_empty_unit()
@@ -49,7 +48,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     // ---------- LR-2 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-3")]
     [Trait("Hazard", "HZ-001")]
     public async Task LR2_only_a_report_whose_order_ref_and_patient_number_both_match_links_automatically_and_P1_order_with_P1prime_number_links_to_neither()
@@ -123,7 +121,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-3")]
     [InlineData("M", true)]   // M ↔ male だけが通る（6.2 の性別の対応）
     [InlineData("F", false)]
@@ -139,7 +136,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     // ---------- LR-3 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-6")]
     public async Task LR3_the_same_file_twice_is_200_alreadyImported_and_no_row_changes_a_file_with_old_and_new_reports_adds_only_the_new_ones()
     {
@@ -161,7 +157,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-6")]
     public async Task LR3_same_accession_with_different_content_rejects_the_whole_file_as_report_changed_and_nothing_enters_but_a_reordered_same_report_is_not_a_change()
     {
@@ -236,7 +231,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public async Task LR4_expected_codes_for_representative_breakages()
     {
@@ -264,7 +258,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public async Task LR4_a_file_over_1_MiB_is_413_before_anything_is_stored_an_empty_file_is_400_and_exactly_5000_rows_is_accepted()
     {
@@ -301,7 +294,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     // ---------- LR-5 全部か無しか ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-5")]
     public async Task LR5_when_the_last_report_fails_to_save_the_earlier_reports_of_the_same_file_are_not_stored_and_a_retry_stores_everything()
     {
@@ -339,7 +331,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     // ---------- LR-10 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-7")]
     public async Task LR10_import_makes_the_order_ResultAvailable_and_removes_it_from_lab_due_and_an_order_with_results_cannot_be_cancelled()
     {
@@ -363,7 +354,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     // ---------- LR-14（HTTP から見える範囲：取り込む日の境界） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public async Task LR14_report_date_equal_to_the_import_day_in_Japan_passes_and_the_day_after_is_field_invalid_and_birth_date_has_the_same_boundary()
     {
@@ -381,7 +371,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public async Task LR14_comma_control_characters_invisible_characters_and_a_value_with_a_trailing_newline_are_field_invalid_and_a_wrong_order_ref_format_is_not_rejected_but_unmatched()
     {
@@ -404,7 +393,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     // ---------- LR-16 CASE-01 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-7")]
     public async Task LR16_CASE01_HbA1c_values_of_P1_and_P1prime_can_be_made_and_P1_never_gets_the_P1prime_value()
     {
@@ -439,7 +427,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     // ---------- LR-17 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-1")]
     public async Task LR17_unmatched_list_counts_follow_import_manual_link_and_unlink_and_urgent_reports_come_first()
     {

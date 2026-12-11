@@ -39,6 +39,9 @@ public static class OrdersModule
     /// <summary>処方の訂正・取消の守り（取消の後の版・下書き、最新でない版・訂正の途中の取消）を拒む所有者のトリガーが出す SQLSTATE（15.5。#540）。</summary>
     public const string CorrectionGuardSqlState = "ZR004";
 
+    /// <summary>検査結果の表の守り（追記だけ、結び付けの番号の続き方、取消した指示への結び付け、結果の付いた指示の取消、検査会社の符号）を拒むトリガーが出す SQLSTATE（lab-results-import.md 5節。#533）。</summary>
+    public const string LabResultGuardSqlState = "ZR005";
+
     /// <summary>
     /// 処方ごとの勧告ロックの鍵の前置き（hashtextextended に渡す文字列の頭。6.4 の2・15.5）。アプリ（PrescriptionStore）と移行のトリガーの両方がこの定数から式を組む。
     /// </summary>
@@ -56,6 +59,7 @@ public static class OrdersModule
         "orders.prescription_cancellation", // 処方の取消（#540、prescriptions.md 15.5）
         "orders.disease", "orders.disease_content", "orders.disease_content_modifier", "orders.disease_version", // 病名（#466、docs/specs/diseases.md 5.1節）
         "orders.lab_order", "orders.lab_order_content", "orders.lab_order_item", "orders.lab_order_version", "orders.lab_order_cancellation", // 検査の指示（#532、5.1節）
+        "orders.lab_result_import", "orders.lab_report", "orders.lab_result", "orders.lab_result_link", "orders.lab_result_unlink", // 検査結果（#533、lab-results-import.md 5節）
     ];
 
     /// <summary>Kernel の作業の単位の接続を使う。AddRecordsModule の後に呼ぶ。受付の取消の口（処方がある）と、記録の確定の口（処方の下書きがある）も登録する。</summary>
@@ -83,6 +87,8 @@ public static class OrdersModule
         // 受付の指示の状態の口は1つだけ登録できるので、処方の印（#540、prescriptions.md 15.4）と「本日の検査あり」（6.6節）をまとめて返す。
         services.AddScoped<IEncounterOrderStateSource, OrderStatesOfEncounter>();
         services.AddScoped<IPatientTimelineSource, LabOrderTimelineSource>();
+        // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md）。
+        services.AddScoped<LabResultStore>();
         return services;
     }
 
@@ -92,6 +98,7 @@ public static class OrdersModule
         PrescriptionsEndpoints.Map(api);
         DiseasesEndpoints.Map(api);
         LabOrdersEndpoints.Map(api);
+        LabResultsEndpoints.Map(api);
         return api;
     }
 
