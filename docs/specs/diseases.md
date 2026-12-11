@@ -312,7 +312,7 @@ public sealed record FinalizedDiseaseForBilling(
 3. 同じ `requestId` の版があれば、同じ病名・同じ `expectedVersionId`・同じ中身なら 200 でその版を返す。違えば 409 `request-id-reused`。
 4. 取消の受付は 409 `encounter-cancelled`、`examination_finished`・`awaiting_billing` は 409 `encounter-examination-finished`。
 5. 勧告ロック（6.0）。今の版を読み、`expectedVersionId` でなければ 409 `disease-version-conflict`（今の版の ID と番号だけを返す）。`expectedVersionId` の版が別の病名・別の患者なら 409 `disease-context-mismatch`。
-6. 本文の中身を読み（7.2）、4.1 の `change_kind` ごとの変えてよい項目を確かめる（400 `disease-change-kind-mismatch`、400 `disease-no-change`）。`corrected` は理由が要る（400 `correction-reason-required`）。`corrected` で病名を別の病名に直すときは 6.2 の手順4 の重複の確かめも行う。コード化の項目は、**前の版から変えていない項目は前の版のマスタの行のまま**受ける（古い版の行でもよい。病名・修飾語を選び直したときだけ今の版を求める。手順は 6.2 の5）。
+6. 本文の中身を読み（7.2）、4.1 の `change_kind` ごとの変えてよい項目を確かめる（400 `disease-change-kind-mismatch`、400 `disease-no-change`）。`corrected` は理由が要る（400 `correction-reason-required`）。`corrected` で病名を別の病名に直すとき、および `outcome`・`corrected` で転帰を `none` 以外から `none`（継続）に戻すときは、6.2 の手順4 の重複の確かめも行う（変える病名自身は除く。転帰を継続に戻す場合は #544 で足した。`diseases-ui.md` 11.1 の4）。コード化の項目は、**前の版から変えていない項目は前の版のマスタの行のまま**受ける（古い版の行でもよい。病名・修飾語を選び直したときだけ今の版を求める。手順は 6.2 の5）。
 7. 患者の基本情報の版の番号を読む。
 8. 新しい中身・修飾語・版（`version_number = 前 + 1`、`supersedes_version_id = expectedVersionId`、`encounter_id = 本文の受付`）を足す。前の版・中身は変えない。
 9. 監査 `disease.version_finalized`（`change_kind` を補足に）。
@@ -327,7 +327,8 @@ public sealed record FinalizedDiseaseForBilling(
 
 - `IEncounterDirectory.GetAsync` で受付を読み、`IPatientAccessAudit.OpenAsync`（閲覧の記録）を通してから返す。パスに患者IDを取らない（受付から患者を決める。処方メモ 6.4 と同じ理由）。
 - 応答の先頭に `encounterId`・`patientId`（受付から決めた値）を置く（画面が遅れた応答を開いた受付と照らすため。処方メモ 7.3）。
-- `current`：患者の今の版すべて（転帰済みを含む。`outcome` で画面が分ける）。1件：`diseaseId`、`versionId`、`versionNumber`、`changeKind`、名前（`coded`・`code`・`claimCode`・`name`・`source`・`version`、未コード化は `coded: false` と `name` だけ）、`modifiers`（`code`・`name`・`position`・`claimCode`）、`displayName`（接頭語＋病名＋接尾語。サーバーで1か所で作る）、`startedOn`、`suspected`、`primary`、`outcome`、`outcomeOn`、`finalizedBy`（`staffId`・`displayName`）、`finalizedAt`、`encounterId`（この版を確定した受付）、`changedInThisEncounter`（この受付で確定した版があるか）、`availability`（`ok`・`disease-unavailable`・`modifier-unavailable`・`release-outdated`。訂正で選び直しが要るかの印）。
+- `current`：患者の今の版すべて（転帰済みを含む。`outcome` で画面が分ける）。1件：`diseaseId`、`versionId`、`versionNumber`、`changeKind`、名前（`coded`・`code`・`claimCode`・`name`・`source`・`version`、未コード化は `coded: false` と `name` だけ）、`modifiers`（`code`・`name`・`position`・`claimCode`・`releaseId`・`source`・`version`。版の3つは #544 で足した。変えない修飾語を行の値のまま送るため。`diseases-ui.md` 11.1 の1）、`displayName`（接頭語＋病名＋接尾語。サーバーで1か所で作る）、`startedOn`、`suspected`、`primary`、`outcome`、`outcomeOn`、`finalizedBy`（`staffId`・`displayName`）、`finalizedAt`、`encounterId`（この版を確定した受付）、`changedInThisEncounter`（この受付で確定した版があるか）、`lastCorrectedVersionNumber`（版の連なりで `corrected` の版のうち最大の番号。なければ `null`。一覧だけ。#544）、`availability`（`ok`・`disease-unavailable`・`modifier-unavailable`・`release-outdated`。訂正で選び直しが要るかの印）。
+- `availability` は、今のマスタの版（`master_current`）で同じ符号の行を引いて決める（#544 で直した。`diseases-ui.md` 11.1 の3）。病名を先に、修飾語を後に見る：コード化の病名の符号が今の版にない・`available = false` なら `disease-unavailable`、修飾語のどれかがそうなら `modifier-unavailable`、それ以外で病名か修飾語の版が今の版でなければ `release-outdated`（今のマスタがない医療機関のコード化の行・修飾語もこれ）、すべて今の版なら `ok`（未コード化の病名は修飾語だけで決める）。版の履歴の各版も同じ判定。
 - 版の履歴（置き換え済みの版を辿る閲覧。REQ-324）は、`GET /api/diseases/{diseaseId}/versions?encounterId=`。一覧と同じく権限は `order.confirm.view`（医師以外は 403。拒否の記録は残す）。**`encounterId` は必須。省いた・空・GUID の形でない（空の GUID を含む）ときは 400 で、病名の中身・患者の ID を返さず、閲覧の記録を残さない**（病名の患者で読み直す形にしない。#475 のセキュリティのレビューの推奨で足した）。手順：
   1. 問い合わせの `encounterId` で `IEncounterDirectory.GetAsync` を呼び、受付から患者を決める（本文やパスの患者IDを使わない）。見えなければ（別の医療機関を含む）404。
   2. 病名の行を読む。見えなければ（別の医療機関を含む）404。
@@ -433,7 +434,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 | DZ-08 | DB | マスタの不変：所有者の接続でも病名・修飾語のマスタの UPDATE・DELETE・TRUNCATE が拒まれる。同じ版の中身を変えたファイルの読み込みが止まる | 5 |
 | DZ-10 | API | 付ける：版1ができ、`encounter_id` が受付、`finalized_by` が医師。二度送っても版は1つで確定日時が同じ | 1・2 |
 | DZ-11 | API | 変える：`outcome`・`updated`・`corrected` で版2・3ができ、前の版の中身が変わらない（版の指紋を比べる）。`outcome` で病名を変えると 400、変化なしは 400 | 1・5 |
-| DZ-12 | API | 重複：転帰していない同じ病名は 409 `disease-duplicate`、確かめた ID を付ければ付けられる。転帰済みの同じ病名は知らせない | REQ-401 の4 |
+| DZ-12 | API | 重複：転帰していない同じ病名は 409 `disease-duplicate`、確かめた ID を付ければ付けられる。転帰済みの同じ病名は知らせない。訂正で病名を変えるとき、転帰・訂正で転帰を継続に戻すときも同じ（変える病名自身は挙げない。#544） | REQ-401 の4 |
 | DZ-13 | API | 受付の状態：`examination_finished`・`awaiting_billing`・取消の受付で付ける・変えると 409 で何も増えない。版のある受付の取消が 409 | 2・4.4 |
 | DZ-15 | 口 | `ListAsync`：受付 E1 で付けた A・B、E2 で A に転帰、E2 で C を付けて同じ E2 で C を訂正、のとき、E1 は A(版1)・B(版1)、E2 は A(版2)・C(版2) だけを返す。E1 を診察終了にした後で E2 の転帰を付けると、`ListAsync(E1)` の A(版1) の `IsCurrent` は true から false に変わり、版の ID と中身は変わらない（4.4）。別の患者の受付の版は混ざらない。各版の傷病名コードは版が指すマスタの行の値（新しいマスタの版を入れても変わらない）。未コード化は `0000999` と名前 | 3・4 |
 | DZ-20 | API | 患者単位の照合：本文の `patientId` が受付と違う付ける、病名の患者と違う変える、別の患者の受付で前の患者の病名を変える、別の病名の版を `expectedVersionId` にする、がすべて 409 で何も書かれない（`NFR027_…` と同じ形）。閲覧の口：患者 P1 の受付の `encounterId` で患者 P2 の病名の版の履歴（`GET /api/diseases/{P2の病名}/versions?encounterId={P1の受付}`）を読むと 409 `disease-context-mismatch` で、応答に病名の中身がなく、`patient.viewed` が増えず、拒否の記録が1件残る。一覧（6.4）と版の履歴を正しく読むと、`patient.viewed` が受付の患者で1件ずつ残る（病名の患者が別でも受付の患者に付く形を許さない） | 6 |
@@ -487,7 +488,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 
 ## 14. 画面と操作の流れ
 
-範囲の外。画面設計担当（`ux-designer`）が、診察画面の病名の欄（付ける・転帰・訂正の操作、未コード化の病名・転帰済み・置き換え済みの見せ方、重複の知らせ）を、試作を先に作って決める（design-and-verification.md 2.1）。約束に当たる次の点だけをここで決めておく：
+画面は `docs/specs/diseases-ui.md`（#544）。以下は #466 のときの記述。画面設計担当（`ux-designer`）が、診察画面の病名の欄（付ける・転帰・訂正の操作、未コード化の病名・転帰済み・置き換え済みの見せ方、重複の知らせ）を、試作を先に作って決める（design-and-verification.md 2.1）。約束に当たる次の点だけをここで決めておく：
 
 - 確定の操作は1つの病名ごと。押す前に、送る内容（表示名・開始日・疑い・主病・転帰）を確認として示す（REQ-401 の5 を、下書きなしで満たすため。3.3）。
 - 本文の `patientId`・`encounterId` は開いている受付から入れ、応答の先頭の `encounterId`・`patientId` を開いている受付と照らす（6.1・6.4）。

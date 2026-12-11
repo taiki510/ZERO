@@ -52,11 +52,34 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     ];
 
     /// <summary>
-    /// 今の書き出しを、版9の形（予診と測定の項目のファイルと目録の行がない。#531 より前）に直す。予診のない場面で使う
+    /// 今の書き出しを、版10の形（診療支援層の care/ のファイルと目録の行がなく、care は範囲の外。#560 より前。tenant-export.md 17.6・17.9 の「今ある試験で期待が変わるもの」。設計の版8は、実装では版10。17.6）に直す。
+    /// 古い版を名乗りながら care/ を持つ書き出しは拒まれるので、除いてから版を下げる。
+    /// </summary>
+    internal static void MakeVersion10(string folder)
+    {
+        var care = Path.Combine(folder, "care");
+        if (Directory.Exists(care)) Directory.Delete(care, recursive: true);
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 10;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => ((string?)f!["path"] ?? "").StartsWith("care/", StringComparison.Ordinal)).ToList())
+                files.Remove(entry);
+            var scope = m["scope"]!.AsObject();
+            var included = scope["included"]!.AsArray();
+            foreach (var x in included.Where(x => (string?)x == "care").ToList()) included.Remove(x);
+            scope["excluded"]!.AsArray().Add(new JsonObject { ["area"] = "care", ["reason"] = "v1 の範囲外（診療支援層の継続管理の台帳・作業・連絡の記録。M5 の区切りで決める）" });
+            if (m["producer"]?["migrations"] is JsonObject migrations) migrations.Remove("care");
+        });
+    }
+
+    /// <summary>
+    /// 今の書き出しを、版9の形（予診と測定の項目のファイルと目録の行がない。#531 より前）に直す（care も除く。<see cref="MakeVersion10"/>）。予診のない場面で使う
     /// （予診の遷移 preinterview_recorded が残ると、出どころの版がないので Records の取り込みが拒む）。
     /// </summary>
     internal static void MakeVersion9(string folder)
     {
+        MakeVersion10(folder);
         foreach (var path in PreinterviewFiles.Where(p => File.Exists(Path.Combine(folder, p))))
             File.Delete(Path.Combine(folder, path));
         RewriteManifest(folder, m =>
@@ -251,7 +274,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(10, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10に上げた
+        Assert.Equal(11, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();
@@ -285,6 +308,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         Assert.True(await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", s.Tenant.Id)) > 0);
 
         var lying = Clone(folder);
+        MakeVersion9(lying); // 後の版（予診・care）のファイルを除き、病名のファイルだけで拒まれるようにする
         RewriteManifest(lying, m => m["formatVersion"] = 8);
         var refused = await NewTargetAsync();
         var (refusedExit, _) = await ImportAsync(refused, lying);
@@ -312,6 +336,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM records.preinterview WHERE tenant_id = @t", ("t", s.Tenant.Id)));
 
         var lying = Clone(folder);
+        MakeVersion10(lying); // 後の版（#560 の care）のファイルを除き、予診のファイルだけで拒まれるようにする
         RewriteManifest(lying, m => m["formatVersion"] = 9);
         var refused = await NewTargetAsync();
         var (refusedExit, _) = await ImportAsync(refused, lying);
