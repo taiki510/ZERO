@@ -15,6 +15,7 @@ public static class PatientsPortability
     {
         services.AddScoped<ITenantPortableSection, PatientsPortableSection>();
         services.AddScoped<IPortablePatientCheck, PortablePatientCheck>();
+        services.AddScoped<IPortableInsuranceCheck, PortableInsuranceCheck>();
         return services;
     }
 }
@@ -87,7 +88,7 @@ internal sealed class PortablePatientCheck(IUnitOfWork unitOfWork, ITenantContex
 /// 患者（tenant-export.md 4.2節・5.3節）。IDと患者番号は書き出したまま入れ、振り直さない（2.2節）。
 /// 検索用の鍵（name_kana_key）だけは、取り込み先の規則でカナから作り直す。
 /// </summary>
-internal sealed class PatientsPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck) : ITenantPortableSection
+internal sealed partial class PatientsPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck) : ITenantPortableSection
 {
     internal static readonly PortableItemType Patient = new("patients.patient", "patients/patient.ndjson",
         ["id", "patientNumber", "registrationRequestId", "duplicateCheck", "registeredAt", "registeredBy"]);
@@ -114,7 +115,10 @@ internal sealed class PatientsPortableSection(IUnitOfWork unitOfWork, ITenantCon
 
     public string Section => "patients";
 
-    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [Patient, Counter, Demographics, Dismissed, Acknowledgement, Link, LinkRemoval];
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } =
+        [Patient, Counter, Demographics, Dismissed, Acknowledgement, Link, LinkRemoval, Insurance, InsuranceVersion, InsuranceVerification, InsuranceAcknowledgement];
+
+    public IReadOnlyList<PortableNotice> Notices => _notices;
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
     {
@@ -128,6 +132,7 @@ internal sealed class PatientsPortableSection(IUnitOfWork unitOfWork, ITenantCon
         await Write(writer, Acknowledgement, "SELECT id, patient_id, version, acknowledged_at, acknowledged_by FROM patients.correction_review_acknowledgement WHERE tenant_id = @tenant ORDER BY patient_id, version", cancellationToken);
         await Write(writer, Link, "SELECT id, patient_low, patient_high, generation, reason, created_at, created_by FROM patients.identity_link WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
         await Write(writer, LinkRemoval, "SELECT link_id, reason, removed_at, removed_by FROM patients.identity_link_removal WHERE tenant_id = @tenant ORDER BY link_id", cancellationToken);
+        await ExportInsuranceAsync(writer, cancellationToken);
     }
 
     public Task ValidateAsync(IPortableReader reader, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -233,6 +238,8 @@ internal sealed class PatientsPortableSection(IUnitOfWork unitOfWork, ITenantCon
             staffUses.Add((row, "removedBy", new PortableStaffUse(row.Id<StaffId>("removedBy"), At(row.Timestamp("removedAt")), Operation.PatientDuplicateFlag)));
         }
 
+        var insurance = ValidateInsurance(reader, patients.Keys.ToHashSet(), staffUses);
+
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
         foreach (var (id, p) in patients)
@@ -297,6 +304,8 @@ internal sealed class PatientsPortableSection(IUnitOfWork unitOfWork, ITenantCon
                 """, cancellationToken, ("link", row.Uuid("linkId")), ("low", link.Low.Value), ("high", link.High.Value), ("reason", row.Text("reason")),
                 ("at", row.Timestamp("removedAt")), ("by", row.Id<StaffId>("removedBy").Value));
         }
+
+        await InsertInsuranceAsync(reader, insurance, cancellationToken);
     }
 
     private static DateTimeOffset At(DateTime utc) => new(utc, TimeSpan.Zero);

@@ -68,6 +68,10 @@ internal static class BillingLinkExportCatalog
         ["billing_link/settlement_invoice.ndjson"] = ["inquiryId", "seq", "invoiceNumber", "groupInvoiceNumber", "billedAmount", "paidAmount", "unpaidAmount"],
         ["billing_link/settlement_confirmation.ndjson"] = ["id", "encounterId", "patientId", "inquiryId", "mode", "idempotencyKey", "confirmedAt", "confirmedBy"],
         ["billing_link/settlement_confirmed_invoice.ndjson"] = ["confirmationId", "invoiceNumber"],
+        // 保険の組合せ番号の対応（#611）。#612 で範囲に足した。項目の名前は列の名前を camelCase にしたもの（設計メモに16節がまだないので推測）
+        ["billing_link/insurance_combination_link.ndjson"] = ["id", "patientId", "patientLinkId", "combinationNumber", "verification", "replacesLinkId", "recordedAt", "recordedBy"],
+        ["billing_link/insurance_combination_member.ndjson"] = ["linkId", "patientId", "position", "insuranceId", "insuranceVersionId"],
+        ["billing_link/insurance_combination_link_removal.ndjson"] = ["linkId", "patientId", "reason", "removedAt", "removedBy"],
     };
 
     /// <summary>
@@ -102,14 +106,14 @@ internal static class BillingLinkExportCatalog
         ("billing_link.settlement_invoice", "billing_link/settlement_invoice.ndjson", [], false),
         ("billing_link.settlement_confirmation", "billing_link/settlement_confirmation.ndjson", [], false),
         ("billing_link.settlement_confirmed_invoice", "billing_link/settlement_confirmed_invoice.ndjson", [], false),
+        ("billing_link.insurance_combination_link", "billing_link/insurance_combination_link.ndjson", [], false), // #612
+        ("billing_link.insurance_combination_member", "billing_link/insurance_combination_member.ndjson", [], false),
+        ("billing_link.insurance_combination_link_removal", "billing_link/insurance_combination_link_removal.ndjson", [], false),
     ];
 
     /// <summary>
     /// billing_link の表のうち、書き出しの範囲の外に置くもの（目録の scope.excluded に載る。tenant-export.md 4.2節）。
-    /// 保険の組合せ番号の対応（#611、insurance.md 9節）は、指す先の保険の記録（#90）が範囲の外なので、同じく範囲の外（area は patient_insurance）。
+    /// 保険の組合せ番号の対応の3表は、#612 で保険の4表と一緒に範囲に入ったので、今は空。
     /// </summary>
-    public static readonly string[] ExcludedTables =
-    [
-        "billing_link.insurance_combination_link", "billing_link.insurance_combination_member", "billing_link.insurance_combination_link_removal",
-    ];
+    public static readonly string[] ExcludedTables = [];
 }

@@ -332,6 +332,11 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         ("patients.correction_review_acknowledgement", "patients.correction_review_acknowledgement", "patients/correction_review_acknowledgement.ndjson", ["change_kind"]),
         ("patients.identity_link", "patients.identity_link", "patients/identity_link.ndjson", []),
         ("patients.identity_link_removal", "patients.identity_link_removal", "patients/identity_link_removal.ndjson", ["patient_low", "patient_high"]),
+        // 保険の記録（#612。insurance.md 8節）。4表とも全列を書き出す（今の版は作り直さない。版の表が正本）
+        ("patients.insurance", "patients.insurance", "patients/insurance.ndjson", []),
+        ("patients.insurance_version", "patients.insurance_version", "patients/insurance_version.ndjson", []),
+        ("patients.insurance_verification", "patients.insurance_verification", "patients/insurance_verification.ndjson", []),
+        ("patients.insurance_review_acknowledgement", "patients.insurance_review_acknowledgement", "patients/insurance_review_acknowledgement.ndjson", []),
         ("reception.department", "reception.department", "reception/department.ndjson", []),
         ("reception.encounter", "reception.encounter", "reception/encounter.ndjson", []),
         ("reception.encounter_status_change", "reception.encounter_status_change", "reception/encounter_status_change.ndjson", []),
@@ -525,8 +530,46 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         // 予約（#345。appointments.md 5.3）：変更した予約済み（p1）、取り消し（p2。理由つき）、来院せず（p3）、来院せずを戻した予約（p4）
         var appointmentIds = await SeedAppointmentsAsync(setup, [p1.Id, p2.Id, p3.Id, p4.Id], marker);
 
+        // 保険（#612。insurance.md 8.3節）：p3 に、直した版と確かめ終わり・確かめの記録を持つ主保険。InScope の4表に行を置く（7.3節の場面がすべての項目の種類を持つ）。
+        // 保険の細かな場面（公費・取り消し・組合せ番号の対応）は Issue612InsuranceExportTests が足す。番号はそこと重ならない架空の値（都道府県の桁が 00）
+        await SeedBaseInsuranceAsync(clerk, p3.Id);
+
         return new Scenario(setup, tenant, marker, slot, admin1, admin2, admin1Staff, admin2Staff,
             [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4, r5], appointmentIds);
+    }
+
+    /// <summary>場面の保険（#612）：主保険を記録して直し、直した版を確かめ終え、確かめを1件記録する。</summary>
+    private async Task SeedBaseInsuranceAsync(Browser clerk, string patientId)
+    {
+        static async Task<JsonNode> OkAsync(HttpResponseMessage response)
+        {
+            using (response)
+            {
+                var text = await response.Content.ReadAsStringAsync(Ct);
+                Assert.True(response.IsSuccessStatusCode, $"{response.RequestMessage?.RequestUri}：{(int)response.StatusCode} {text}");
+                return JsonNode.Parse(text)!;
+            }
+        }
+
+        var created = await OkAsync(await clerk.PostAsync($"{Api}/{patientId}/insurances", new JsonObject
+        {
+            ["patientId"] = patientId, ["requestId"] = Guid.NewGuid().ToString(), ["kind"] = "medical", ["insurerNumber"] = "06000118", ["insuredSymbol"] = "カクウ３",
+            ["insuredNumber"] = "3101", ["insuredBranch"] = "00", ["insuredRelationship"] = "insured", ["validFrom"] = "2026-04-01", ["validTo"] = null,
+        }));
+        var insuranceId = (string)created["insuranceId"]!;
+        var updated = await OkAsync(await clerk.PostAsync($"{Api}/{patientId}/insurances/{insuranceId}/versions", new JsonObject
+        {
+            ["patientId"] = patientId, ["expectedVersionId"] = (string)created["version"]!["versionId"]!, ["insurerNumber"] = "06000118", ["insuredSymbol"] = "カクウ３",
+            ["insuredNumber"] = "3102", ["insuredBranch"] = "00", ["insuredRelationship"] = "insured", ["validFrom"] = "2026-04-01", ["validTo"] = "2027-03-31",
+            ["reason"] = "番号の打ち間違い（試験の理由）",
+        }));
+        _ = await OkAsync(await clerk.PostAsync($"{Api}/{patientId}/insurances/{insuranceId}/versions/{(string)updated["version"]!["versionId"]!}/review-acknowledgement", new JsonObject()));
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo")).DateTime);
+        _ = await OkAsync(await clerk.PostAsync($"{Api}/{patientId}/insurances/{insuranceId}/verifications", new JsonObject
+        {
+            ["patientId"] = patientId, ["requestId"] = Guid.NewGuid().ToString(), ["verifiedOn"] = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            ["method"] = "online_qualification",
+        }));
     }
 
     /// <summary>場面の訂正・破棄・取消・書き直し（#422。API は record-corrections.md 7.1）。書き直しの記録の ID を返す。</summary>

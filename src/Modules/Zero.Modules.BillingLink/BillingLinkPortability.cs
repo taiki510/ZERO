@@ -31,7 +31,7 @@ public static class BillingLinkPortability
 internal sealed partial class BillingLinkPortableSection(
     IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck,
     IPortableEncounterCheck encounterCheck, IPortableDepartmentCheck departmentCheck, IPortablePrescriptionCheck prescriptionCheck,
-    IPortableDiseaseCheck diseaseCheck)
+    IPortableDiseaseCheck diseaseCheck, IPortableInsuranceCheck insuranceCheck)
     : ITenantPortableSection
 {
     /// <summary>会計連携の項目の種類を足した形の版（tenant-export.md 14.6、5.4節）。</summary>
@@ -203,7 +203,7 @@ internal sealed partial class BillingLinkPortableSection(
     [
         PatientLink, PhysicianLink, DepartmentLink, Submission, Attempt, AttemptResult, DrugItem, DrugItemTiming, DiseaseItem, VisitLink, AwaitingBillingMark,
         ManualResolution, SettingChange, ReconciliationRun, ReconciliationItem, ReceiptVisitListView, AutoSendRequest, AutoSendOutcome, AutoResendStop,
-        SettlementInquiry, SettlementInvoice, SettlementConfirmation, SettlementConfirmedInvoice,
+        SettlementInquiry, SettlementInvoice, SettlementConfirmation, SettlementConfirmedInvoice, CombinationLink, CombinationMember, CombinationRemoval,
     ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
@@ -326,6 +326,7 @@ internal sealed partial class BillingLinkPortableSection(
         await Write(writer, SettlementConfirmedInvoice, """
             SELECT confirmation_id, invoice_number FROM billing_link.settlement_confirmed_invoice WHERE tenant_id = @tenant ORDER BY confirmation_id, invoice_number
             """, cancellationToken);
+        await ExportInsuranceCombinationsAsync(writer, cancellationToken);
     }
 
     /// <summary>
@@ -746,6 +747,8 @@ internal sealed partial class BillingLinkPortableSection(
 
         var settlement = await ValidateSettlementAsync(reader, visitLinks, Encounter, SamePatient, Staff, cancellationToken);
 
+        var combinationLinks = await ValidateInsuranceCombinationsAsync(reader, formatVersion, patientLinks, Staff, cancellationToken);
+
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
         // 受付の遷移 billing_submitted を行った職員は、sourceId の送信を依頼した職員（通常の書き込みでは、送信と遷移を同じトランザクションで同じ職員が書く。
@@ -960,6 +963,7 @@ internal sealed partial class BillingLinkPortableSection(
 
         await InsertAutomationAsync(automation, settings, submissions, attempts, results, cancellationToken);
         await InsertSettlementAsync(reader, settlement, cancellationToken);
+        await InsertInsuranceCombinationsAsync(reader, combinationLinks, cancellationToken);
     }
 
     /// <summary>
