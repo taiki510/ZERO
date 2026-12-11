@@ -663,6 +663,56 @@ OUT="$(zero_agents_dir="$st" bash -c '. "$1"; agent_recent_tools "$2" 3' _ "$R/s
 check "とても長い道具の呼び出しがあっても、その後の手が直近の動きから消えない" '[[ $(wc -l <<<"$OUT") == 3 ]] && tail -n 1 <<<"$OUT" | grep -q "ls third"'
 rm -rf "$st/$A17"
 
+echo "== 18. テスト担当が GitHub にあるPRの版のまま終えるときは、verify を流し直さない（#621） =="
+# 偽の origin と、PRのブランチを取り出した作業コピー（$Q）。PRのコミットは、テスト担当の起動の1時間前に開発担当が作ってプッシュした
+Q="$T/qa-repo"; QT="$T/tmp-qa"; mkdir -p "$QT"
+G init -q --bare -b main "$T/qa-origin.git"
+G clone -q "$T/qa-origin.git" "$Q" 2>/dev/null
+mkdir -p "$Q/scripts"
+printf '#!/usr/bin/env bash\necho start >>"%s/verify-qa.log"\nexit "$(cat "%s/verify-qa.rc" 2>/dev/null || echo 0)"\n' "$F" "$F" >"$Q/scripts/verify.sh"
+chmod +x "$Q/scripts/verify.sh"
+echo base >"$Q/a.txt"
+G -C "$Q" add -A && G -C "$Q" commit -qm base && G -C "$Q" push -q origin HEAD:main
+G -C "$Q" checkout -q -b dev/621-x
+echo pr >>"$Q/a.txt"
+old="$(( $(date +%s) - 3600 )) +0000"
+GIT_AUTHOR_DATE="$old" GIT_COMMITTER_DATE="$old" G -C "$Q" commit -qam "開発担当のコミット"
+G -C "$Q" push -q origin dev/621-x
+QA_ID="$(date -u +%Y%m%dT%H%M%SZ)-qa-621"
+qv() { # qv <ZERO_AGENT_ID> [役割]：Stop フックを1回呼び、終了コードを rc、verify を流した回数を nv に入れる。役割を渡せば
+  # settings.json の agent-role.sh stop から、渡さなければ役割の定義の require-verify.sh を直接呼ぶ。前に通った状態の記録は
+  # 消しておく（同じ状態の2回目は流し直さないので、消さないと条件ごとの判断を見られない）
+  rm -f "$QT"/zero-verify-*; : >"$F/verify-qa.log"
+  if [[ -n "${2:-}" ]]; then
+    echo "{\"cwd\":\"$Q\"}" | TMPDIR="$QT" ZERO_AGENT_ID="$1" ZERO_AGENT_ROLE="$2" "$hk/agent-role.sh" stop 2>/dev/null; rc=$?
+  else
+    echo "{\"cwd\":\"$Q\"}" | TMPDIR="$QT" ZERO_AGENT_ID="$1" "$hk/require-verify.sh" 2>/dev/null; rc=$?
+  fi
+  nv=$(grep -c start "$F/verify-qa.log")
+}
+qv "$QA_ID" qa; o1="$rc/$nv"
+qv "$QA_ID"; o2="$rc/$nv"
+check "テスト担当が、プッシュ済みのPRの版（自分の起動より前のコミット）を変えずに終えるときは、verify を流さずに終わりを認める（agent-role.sh・require-verify.sh とも）" '[[ "$o1 $o2" == "0/0 0/0" ]]'
+qv "${QA_ID/-qa-/-developer-}" developer; o1="$rc/$nv"
+qv ""; o2="$rc/$nv"
+qv "../$QA_ID"; o3="$rc/$nv"
+check "開発担当、担当のIDのないセッション（Agent ツールの担当・端末のセッション）、形の違うIDは、同じ状態でも今までどおり流す" '[[ "$o1 $o2 $o3" == "0/1 0/1 0/1" ]]'
+echo x >"$Q/untracked.txt"; qv "$QA_ID" qa; o1="$rc/$nv"; rm -f "$Q/untracked.txt"
+echo y >>"$Q/a.txt"; qv "$QA_ID" qa; o2="$rc/$nv"; G -C "$Q" checkout -q -- a.txt
+G -C "$Q" checkout -q --detach; qv "$QA_ID" qa; o3="$rc/$nv"; G -C "$Q" checkout -q dev/621-x
+check "テスト担当でも、追跡していないファイル・未コミットの変更があるとき、ブランチにいないときは流す" '[[ "$o1 $o2 $o3" == "0/1 0/1 0/1" ]]'
+echo z >>"$Q/a.txt"
+GIT_AUTHOR_DATE="$old" GIT_COMMITTER_DATE="$old" G -C "$Q" commit -qam "プッシュしていないコミット"
+qv "$QA_ID" qa; o1="$rc/$nv"
+G -C "$Q" reset -q --hard HEAD~1
+check "テスト担当でも、プッシュしていないコミットがあり HEAD が origin/<ブランチ> と違えば流す" '[[ "$o1" == 0/1 ]]'
+echo w >>"$Q/a.txt"; G -C "$Q" commit -qam "テスト担当の試験の直し"; G -C "$Q" push -q origin dev/621-x
+echo 1 >"$F/verify-qa.rc"
+qv "$QA_ID" qa; o1="$rc/$nv"
+qv "$QA_ID"; o2="$rc/$nv"
+rm -f "$F/verify-qa.rc"
+check "テスト担当が自分のコミット（試験の直し）を足してプッシュした後は、HEAD が origin/<ブランチ> と同じでも流し、通らなければ止める" '[[ "$o1 $o2" == "2/1 2/1" && $(G -C "$Q" rev-parse HEAD) == $(G -C "$Q" rev-parse origin/dev/621-x) ]]'
+
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
 (( failn == 0 ))
