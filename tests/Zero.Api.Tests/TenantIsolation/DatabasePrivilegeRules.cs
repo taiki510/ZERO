@@ -40,6 +40,11 @@ internal static class DatabasePrivilegeRules
             ["patients.medical_history_entry_version"] = ["finalized", "retention"],
             ["patients.outside_medication_entry_version"] = ["finalized", "retention"],
             ["patients.background_section_event"] = ["finalized", "retention"],
+            // 保険の記録（#90、docs/specs/insurance.md 4節）。件・版・確かめた日と方法・確かめ終わりは追記だけ（REQ-207 の5、REQ-208 の5）。
+            ["patients.insurance"] = ["finalized", "retention"],
+            ["patients.insurance_version"] = ["finalized", "retention"],
+            ["patients.insurance_verification"] = ["finalized", "retention"],
+            ["patients.insurance_review_acknowledgement"] = ["finalized", "retention"],
 
             // 受付と状態の遷移（#244、docs/specs/visit-flow.md 5.1節）。受付と遷移は追記だけ（誰がいつ受け付け・取り消したか、その理由を書き換えさせない）。
             // いまの状態は遷移に合わせて UPDATE するが、消させない。
