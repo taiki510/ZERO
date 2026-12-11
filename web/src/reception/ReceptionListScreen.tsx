@@ -25,7 +25,14 @@ import {
   type BillingFilter,
 } from './format'
 
-const PERM = { manage: 'appointment.manage', read: 'patient.basic.read', exam: 'record.physician.write', billing: 'billing.operate.view' } as const
+const PERM = {
+  manage: 'appointment.manage',
+  read: 'patient.basic.read',
+  exam: 'record.physician.write',
+  billing: 'billing.operate.view',
+  /** 予診を記録する（看護師。#531。医師は診察画面で読む） */
+  preinterview: 'preinterview.record',
+} as const
 
 type Props = {
   /** 行の患者を開く（patients-ui.md 2.2 の口。経路ごとに別の作りにしない）。 */
@@ -36,6 +43,8 @@ type Props = {
   onOpenExam: (row: EncounterRow) => void
   /** ［会計連携を開く］（14.3節）：行の患者を開いてから、その受付の会計連携（画面B）を開く。 */
   onOpenBilling: (row: EncounterRow) => void
+  /** ［予診を開く］（看護師。#531）：行の患者を開いてから、その受付の予診の面を開く。 */
+  onOpenPreinterview?: (row: EncounterRow) => void
   /** 開いたときに選ぶ受付（予約一覧の［受付一覧で見る］。appointments.md 13.4）。 */
   initialSelect?: string | null
 }
@@ -51,10 +60,11 @@ function rowIdentity(row: EncounterRow): string {
   return `患者ID ${formatPatientNumber(row.patientNumber)}  ${row.name}（${row.nameKana}）`
 }
 
-export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, initialSelect = null }: Props) {
+export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, onOpenPreinterview, initialSelect = null }: Props) {
   const canManage = useHasPermission(PERM.manage)
   const canExam = useHasPermission(PERM.exam)
   const canBilling = useHasPermission(PERM.billing)
+  const canPreinterview = useHasPermission(PERM.preinterview) && onOpenPreinterview !== undefined
   const canOpen = useHasPermission(PERM.read)
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<EncounterList | null>(null)
@@ -143,10 +153,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     rowRefs.current.get(row.encounterId)?.focus()
   }
 
-  /** 行の上の Enter で働く既定の操作（14.3節）。医師は診察画面、それ以外の職種は会計連携を開く（医事職員の主な仕事）。取消の行では何もしない。 */
+  /** 行の上の Enter で働く既定の操作（14.3節）。医師は診察画面、看護師は予診（#531）、それ以外の職種は会計連携を開く（医事職員の主な仕事）。取消の行では何もしない。 */
   const defaultAction = (row: EncounterRow) => {
     if (busy || row.status === 'cancelled' || !canOpen) return
     if (canExam) onOpenExam(row)
+    else if (canPreinterview) onOpenPreinterview?.(row) // 看護師の主な仕事は予診（#531）
     else if (canBilling) onOpenBilling(row)
     else onOpenPatient(row)
   }
@@ -309,6 +320,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             {selected.status !== 'cancelled' && canOpen && canExam && (
               <button type="button" disabled={busy} onClick={() => onOpenExam(selected)}>
                 診察画面を開く
+              </button>
+            )}
+            {selected.status !== 'cancelled' && canOpen && canPreinterview && (
+              <button type="button" disabled={busy} onClick={() => onOpenPreinterview?.(selected)}>
+                予診を開く
               </button>
             )}
             {selected.status !== 'cancelled' && canOpen && canBilling && (

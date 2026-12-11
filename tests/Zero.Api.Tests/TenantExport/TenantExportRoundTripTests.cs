@@ -39,6 +39,17 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ["records/record_version.ndjson"] = ["id", "recordId", "patientId", "versionNumber", "supersedesVersionId", "supersedesVersionNumber", "correctionReason", "subjective", "objective", "assessment", "plan", "clinicalAt", "lastDraftedAt", "author", "finalizedAt", "finalizedBy", "patientDemographicsVersion", "finalizedFromRevision", "finalizeRequestId"],
         ["records/record_voiding.ndjson"] = ["recordId", "patientId", "author", "voidedVersionId", "voidedVersionNumber", "reason", "voidedBy", "voidedAt", "voidRequestId"],
         ["records/record_draft_discard.ndjson"] = ["recordId", "versionNumber", "attemptNumber", "patientId", "author", "reason", "discardedBy", "discardedAt"],
+        // #531（preinterview.md 14節、tenant-export.md 18節）：予診と測定の項目。項目の名前は列の名前を camelCase にしたもの
+        ["records/measurement_item.ndjson"] = ["id", "code", "standardKind", "name", "unit", "decimalPlaces", "rangeLow", "rangeHigh", "displayOrder", "active", "revision"],
+        ["records/measurement_item_change.ndjson"] = ["id", "itemId", "kind", "name", "rangeLow", "rangeHigh", "displayOrder", "active", "revision", "changedAt", "changedBy"],
+        ["records/preinterview.ndjson"] = ["id", "patientId", "encounterId", "createdBy", "createdAt", "createRequestId"],
+        ["records/preinterview_version.ndjson"] =
+        [
+            "id", "preinterviewId", "patientId", "encounterId", "versionNumber", "previousVersionNumber", "measuredAt", "interview", "correctionReason",
+            "recordedAt", "recordedBy", "recordedProfession", "requestId",
+        ],
+        ["records/preinterview_measurement.ndjson"] = ["id", "versionId", "patientId", "itemId", "unit", "decimalPlaces", "value", "rangeLow", "rangeHigh", "outOfRangeConfirmed"],
+        ["records/preinterview_voiding.ndjson"] = ["id", "preinterviewId", "patientId", "encounterId", "reason", "voidedAt", "voidedBy", "requestId"],
         ["audit/audit_entry.ndjson"] = ["chainKind", "chainSeq", "entryId", "occurredAt", "actorKind", "actorUserId", "action", "outcome", "patientId", "targetType", "targetId", "purpose", "accessReason", "clientAddress", "correlationId", "formatVersion", "prevHash", "entryHash"],
         ["audit/chain_checkpoint.ndjson"] = ["chainKind", "chainSeq", "entryHash", "createdAt", "formatVersion"],
     });
@@ -91,7 +102,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(9, (int?)manifest["formatVersion"]); // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
+        Assert.Equal(10, (int?)manifest["formatVersion"]); // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);

@@ -12,12 +12,14 @@ import { Notice } from '../patients/ui'
 import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
 import { lineSummary } from '../prescriptions/format'
 import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
+import { PreinterviewView } from './PreinterviewPanel'
 import {
   fetchRecordHistory,
   noHistoryFilter,
   type HistoryFilter,
   type HistoryProfession,
   type HistoryRecordType,
+  type HistoryPreinterview,
   type HistoryPrescription,
   type HistoryRow,
   type RecordHistory,
@@ -56,7 +58,7 @@ export function HistoryScreen({ patient, accessReason }: Props) {
         }
         // 開いている患者と違う記録が混ざっていたら、何も出さない（取り違えを防ぐ）。
         const h = r.value
-        if (h.patientId !== patient.patientId || h.records.some((x) => x.patientId !== patient.patientId) || h.prescriptions.some((x) => x.patientId !== patient.patientId) || h.otherDrafts.some((x) => x.patientId !== patient.patientId)) {
+        if (h.patientId !== patient.patientId || h.records.some((x) => x.patientId !== patient.patientId) || h.prescriptions.some((x) => x.patientId !== patient.patientId) || h.preinterviews.some((x) => x.patientId !== patient.patientId) || h.otherDrafts.some((x) => x.patientId !== patient.patientId)) {
           setState({ for: requestKey, result: { kind: 'failed', message: '開いている患者と違う記録が返ったため、表示しません。患者を開き直してください。' } })
           return
         }
@@ -169,20 +171,24 @@ export function HistoryScreen({ patient, accessReason }: Props) {
   )
 }
 
-type Entry = { readonly kind: 'record'; readonly row: HistoryRow } | { readonly kind: 'prescription'; readonly row: HistoryPrescription }
+type Entry =
+  | { readonly kind: 'record'; readonly row: HistoryRow }
+  | { readonly kind: 'prescription'; readonly row: HistoryPrescription }
+  | { readonly kind: 'preinterview'; readonly row: HistoryPreinterview }
 
 /** 記録と処方を、診療の日時の新しい順に並べ合わせる（サーバーの並びと同じ。同じ時刻は、並べ合わせる前の順のまま）。 */
 function mergeEntries(history: RecordHistory): Entry[] {
   const all: Entry[] = [
     ...history.records.map((row): Entry => ({ kind: 'record', row })),
     ...history.prescriptions.map((row): Entry => ({ kind: 'prescription', row })),
+    ...history.preinterviews.map((row): Entry => ({ kind: 'preinterview', row })),
   ]
   return all.sort((a, b) => Date.parse(b.row.clinicalAt) - Date.parse(a.row.clinicalAt))
 }
 
 function HistoryList({ history, appliedText, patient, accessReason }: { history: RecordHistory; appliedText: string | null; patient: PatientDetail; accessReason: string | null }) {
   const entries = mergeEntries(history)
-  const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => recordTypeLabels[t]).join('、')
+  const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => (t === 'preinterview' ? '予診の一部（身長・体重のほか）' : recordTypeLabels[t])).join('、')
   return (
     <>
       {history.otherDrafts.length > 0 && (
@@ -196,7 +202,11 @@ function HistoryList({ history, appliedText, patient, accessReason }: { history:
       ) : (
         <ol className="history-list" aria-label="記録（診療の日時の新しい順）">
           {entries.map((e) =>
-            e.kind === 'prescription' ? (
+            e.kind === 'preinterview' ? (
+              <li key={`pi:${e.row.versionId}`}>
+                <PreinterviewView row={e.row} heading={`診療の日時 ${formatDateTime(e.row.clinicalAt)}　${recordTypeLabels.preinterview}`} />
+              </li>
+            ) : e.kind === 'prescription' ? (
               <li key={`rx:${e.row.versionId}`}>
                 <PrescriptionItem row={e.row} />
               </li>

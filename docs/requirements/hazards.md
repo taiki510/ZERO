@@ -566,6 +566,46 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 確かめている試験：病名API `DZ10_AC1_an_uncoded_disease_is_added_with_the_physicians_text_and_is_marked_as_not_from_the_master`／病名読み `DZ15_AC3_AC4_…`（未コード化は `0000999` と名前）・`DZ01_AC4_the_uncoded_claim_code_is_one_constant_0000999_and_the_public_types_exist`／病名DB `DZ02_AC4_the_disease_master_refuses_a_claim_code_that_is_not_seven_digits_or_is_the_uncoded_code`。
 - まだ確かめていないこと：未コード化の符号 `0000999` は一次資料で確かめていない【要確認】（12節の未決6）。BL-4b の下見で「マスタにない病名」を知らせる表示と、画面の病名の欄の見せ方は後のチケット。表記の揺れ（全角・半角の空白など）で未コード化の病名の重複の知らせがすり抜ける（#469 の PM の申し送り(4)。知らせるだけなので見送り）。
 
+### HZ-131 別の患者の受付に予診を記録する・別の患者の予診を読む
+
+- 起こりうること：看護師が受付一覧で隣の行の患者を開き、別の人の血圧・体重を記録する。古い画面の患者IDで要求する。
+- 害：医師が別の人の値を見て判断する。
+- 対策：`preinterview.md` 6.1。要求の `patientId` と受付の患者を照らし、違えば 409 `preinterview-context-mismatch` で何も書かず、拒否の記録と監査を残す。受付ごとの読み・時系列は受付の患者の予診だけを返す。
+- 確かめている試験：`Issue531PreinterviewTests` の `PI06_other_patient_id_is_409_writes_nothing_and_leaves_denial_record`（患者が違う）・`PI06_correct_void_and_versions_with_another_encounter_of_the_same_patient_are_409_and_write_nothing`（同じ患者の別の受付）。医療機関の分離は `TenantIsolation/PreinterviewCases.cs`。
+- まだ確かめていないこと：ブラウザでの通し（PI-14、`case01.e2e.ts`）。
+
+### HZ-132 単位・桁を取り違えた値が、確かめなしに記録され医師が読む
+
+- 起こりうること：体重を g で、体温を ℉ で読んだつもりで打つ。58.4 を 584 と打つ。
+- 害：誤った値で判断・処方量を決める。
+- 対策：`preinterview.md` 5.4・6.2。単位は項目に固定し、要求の単位が項目と違えば 400（`measurement-unit-mismatch`）。小数の桁は項目の桁まで。医療機関が範囲を設定した項目では、範囲の外の値は確かめの印がないと 422 で、確かめた値を保存する（DB の CHECK で印と範囲の判定が一致）。範囲・印は読みでは返さず、異常の印は付けない（医療機器プログラムに近づかないため。3.3）。
+- 確かめている試験：PI-02・PI-03・PI-04・PI-05。画面の「値を確かめたので保存する」が、422 で示した値にだけ確かめの印を付けること：`web/src/records/preinterviewPanel.test.tsx` の PI-04 の3件（PR #593 のコードのレビュー必須3）。
+- まだ確かめていないこと：範囲は既定で設定しないので、設定するまで桁の誤りは止まらない（残る危険）。血圧の上と下の取り違えは確かめを作っていない（16節の2）。
+
+### HZ-133 訂正・取消した予診の値が、時系列・引用の候補に出続ける
+
+- 起こりうること：誤って記録した体重を取り消したのに、医師の時系列や記録への引用の候補に古い値が出る。
+- 害：取り消した値で判断する。
+- 対策：`preinterview.md` 6.8・6.9。読みは今の版だけ、取消した予診は `includeVoided` のときだけ。引用の読み（`ListQuotableAsync`）は取り消していない予診の今の版だけ。
+- 確かめている試験：`PI09_only_author_corrects_with_reason_new_version_keeps_old_and_void_rules`・`PI13_timeline_shows_preinterview_with_profession_author_values_and_hides_voided_by_default`、引用の読みは `HZ133_quotable_measurements_are_only_current_versions_of_live_preinterviews_of_that_patient`（訂正で置き換えた版・取消した予診・別の患者の値が出ないことを値まで見る）。
+- まだ確かめていないこと：予診を引用して確定した医師の記録が、その後の訂正・取消で古い値のまま残る（M3-06、#535 に申し送り）。訂正・取消の画面はまだない（API だけ）。
+
+### HZ-134 受付の状態に「予診済み」を足して、状態で分ける処理が漏れる
+
+- 起こりうること：「受付済みなら診察前」と書いた比べや変換が、予診済みを診察中・終了として扱う。予診済みの受付を取り消せない、診察を始められない、FHIR に変換できない。
+- 害：受付一覧・会計連携・診察画面で受付が誤った状態に見え、診察や会計が抜ける。
+- 対策：`preinterview.md` 6.6、`visit-flow.md` 5.1・6.1。状態の符号は Reception の1か所（`EncounterStatusCodeNames`）から読み、画面は `isBeforeExamination` などの比べにまとめた。予診済みは `accepted` と `in_examination` の間の順に置いた。取り込みの遷移の一覧にも足した。
+- 確かめている試験：PI-08・PI-19（`web/src/records/exam.test.tsx`）、受付・FHIR の既存の試験。PI-11：サーバーは `PI11_every_encounter_status_has_a_code_that_round_trips_and_a_fhir_status`、画面は `web/src/records/preinterview.test.ts` の PI-11。取り込みの遷移は `Issue531PreinterviewExportTests` の往復（予診済みを通る3つの道）。
+- まだ確かめていないこと：予診済みからの取消で予約が予約済みに戻ること、予診済みから会計連携へ送れないこと（PI-08 の残り）。`billing/format.ts`・`reception/format.ts` の予診済みの扱いは画面の試験で確かめていない。
+
+### HZ-135 取り込みで、予診が別の患者・別の日・別の職員に結び付く
+
+- 起こりうること：書き出し・取り込みで予診の表が運ばれない、または受付・患者・職員の対応がずれる。
+- 害：引っ越した先で予診が消える、別の人の値に見える。
+- 対策：`preinterview.md` 14節（PI-17）、`tenant-export.md` 18節。6つの表を書き出しの形の版10で範囲に入れた。取り込みは、予診の受付と患者の組、測った日と診療日、作成者・書き手・取消した職員の実在と時点の職種、記録した職種、取消した職員が書いた職員であること、遷移 `preinterview_recorded` の出どころ（同じ受付の予診の版1と書き手）、取り消した受付に生きている予診がないことを確かめ、反したら何も書かずに拒む。
+- 確かめている試験：`TenantExport/Issue531PreinterviewExportTests`（往復と、pi-a〜pi-g ほかの細工の拒否）、`Issue345FormatVersionTests.PI17_a_version_9_export_without_preinterview_files_is_imported_and_one_claiming_version_9_with_them_is_refused`。
+- まだ確かめていないこと：医療機関の書き出しには、医療機関ごとの表がすべて「書き出す」か「範囲外」に振り分けられていることを確かめる網がない（main に前からある穴。PR #593 の臨床安全のレビュー）。
+
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
 実験 E2（`docs/research/e2-population-management-fhir.md` 2.4〜2.6節・5節の6。PR #255 の臨床安全のレビューの推奨1）で見つかった、受診中断の抽出から患者が漏れる危険。#271 で足したときは予約（#306）も継続管理（#273）も作っておらず、試験はなかった。その後に作った対策と試験は行ごとに書き入れた。継続管理の要求は `care.md`（REQ-801〜811。#555）にある。HZ-212〜218 は、#273 の申し送り（Issue #273 のコメントの (a)〜(f)、`docs/specs/care-followup.md` 11.1）から #555 で足した。HZ-219 は PR #565 の臨床安全レビューの推奨1から足した。
@@ -1079,5 +1119,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-10：#307 の実装の2つ目の PR で、HZ-311・HZ-312・HZ-012 の「確かめている試験」に試験の名前を書き入れた。HZ-311・HZ-312 は、主な根拠（取消した記録の本文を出さない・entry の並び・読み直しで拒む）と、補助の対策（受け手への注意の文）を書き分けた（PR #527 のレビューの推奨）。
 - 2026-12-10：#560（M5-06）で、取り込みで継続管理の作業・連絡・割当が別の患者に結び付く HZ-313 を足した（`tenant-export.md` 17節、ADR-0044）。試験は実装の PR で書き入れる。
 - 2026-12-10：PR #585 の臨床安全レビュー必須1を受けて、HZ-313 に「取り込み先の連携元の構成が元と別の実体を指し、鍵が別の患者に読めてしまう」経路と、その守り（台帳に残す本人の照らしの値）と残り（生年月日が同じ別の人。手順書 M4）を足した。
+- 2026-12-10：#531（M3-02 予診）の実装の PR で、予診の危険 HZ-131〜135 を足した（`preinterview.md` 12節の5。HZ-129・130 は `billing-link-m3.md` が使う予定なので空けた）。
+- 2026-12-11：PR #593 のレビュー（臨床安全・セキュリティ・コード）を受けて、HZ-131・133〜135 の「確かめている試験」を実際の試験の名前に直し、HZ-135 に書き出し・取り込みの対策を書いた。HZ-132 の単位の食い違いを 422 から 400 に直した（実装に合わせた）。
 - 2026-12-10：#554（M3-24）の実装で、HZ-306・HZ-308〜310 の病名の「確かめている試験」に試験の名前を書き入れ、壊して確かめた結果を書いた。形の版は #542 が先に8を使ったので9になり、病名の行の「版8」を「版9」に、古い版の行を「版8以下」に直した。PR #575 の臨床安全のレビューの推奨に従い、HZ-308 の病名の残りの危険（版1も受付をそろえて付け替えれば通る）、HZ-306 の古い書き方（病名の印は版8以下だけ）、HZ-310 の選び直しの試験と #582 を書き入れた。
 - 2026-12-11：#587（本人の照らしの実装）の PR で、HZ-313 の対策に実装したこと（照らしの値の DB での書き換えの拒否、照らしに合わない作業を「予約あり」で閉じることの拒否）と、本人の照らしの「確かめている試験」を書き入れた。
