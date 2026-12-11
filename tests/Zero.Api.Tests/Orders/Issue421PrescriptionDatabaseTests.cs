@@ -348,11 +348,12 @@ public sealed class Issue421PrescriptionDatabaseTests : OrdersTestBase
 
         // 下書き：処方 rx1 の下書きが、P1' の中身を指す
         const string InsertDraft = """
-            INSERT INTO orders.prescription_draft (tenant_id, prescription_id, version_number, patient_id, author, content_id, revision, last_drafted_at)
-            VALUES (@t, @rx, 2, @p, @by, @c, 1, now())
-            """;
-        await AssertRejectedAsync(App, t, InsertDraft, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P1)), ("by", by), ("c", f.Content2)), ForeignKey);
-        await AssertRejectedAsync(App, t, InsertDraft, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P2)), ("by", by), ("c", f.Content1)), ForeignKey);
+            INSERT INTO orders.prescription_draft (tenant_id, prescription_id, version_number, patient_id, author, content_id, revision, last_drafted_at,
+                base_version_id, base_version_number, create_request_id)
+            VALUES (@t, @rx, 2, @p, @by, @c, 1, now(), @base, 1, gen_random_uuid())
+            """; // 版2の下書きは訂正の下書きなので、元の版（版1）と作成の要求を持つ（#540、prescriptions.md 15.5。CHECK に先に当たらないようにする）
+        await AssertRejectedAsync(App, t, InsertDraft, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P1)), ("by", by), ("c", f.Content2), ("base", f.Version1)), ForeignKey);
+        await AssertRejectedAsync(App, t, InsertDraft, P(("t", t), ("rx", f.Rx1), ("p", Guid.Parse(f.P2)), ("by", by), ("c", f.Content1), ("base", f.Version1)), ForeignKey);
     }
 
     [Theory]

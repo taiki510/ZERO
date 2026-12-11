@@ -466,6 +466,36 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         Assert.Equal(0, ReceivedIn(target, tenant));
     }
 
+    /// <summary>
+    /// 元の環境で処方を送り、削除まで終えた（deleted）中途データを、処方を含まない版6の書き出しで取り込むと、取り込み先でも送り直しが要る（resendRequired = true）
+    /// ままで、「レセコンで直した」は今のまま 409 resend-required（prescriptions.md 15.8 の4・5。#540）。取り込み先では今の処方が0件に見えるが、
+    /// 送った処方の版が「取消した処方の版」と分からないので、「送り直すものなし」にしない（HZ-306。臨床安全レビューの M3 の「わざと壊す確かめ」の5つ目を拾う試験）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-505-2")]
+    [Trait("Req", "#540")]
+    [Trait("Hazard", "HZ-306")]
+    public async Task HZ306_Import_OldFormatDeletedMedicalDataStillNeedsAResendAndFixedAtReceiptIsRefused()
+    {
+        var l = await SeedLedgerAsync(finalOwner: ZeroOwner, settle: false); // 版6の形に直す（会計済みの遷移は版8から）
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(l.Accepted, l.MdGeneration2)).StatusCode); // 生きている処方があるので、元の環境で削除できる
+        var source = await ScreenMdStateAsync(l.S.Clerk, l.Accepted.EncounterId);
+        Assert.Equal("deleted", DeletionStatusOf(source));
+        Assert.True((bool)source["resendRequired"]!);
+
+        var folder = await ExportOkAsync(l.S.Tenant);
+        TenantExport.Issue345FormatVersionTests.MakeVersion6(folder);
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+        var clerk = await RestoreClerkAsync(target, l);
+
+        var imported = await ScreenMdStateAsync(clerk, l.Accepted.EncounterId);
+        Assert.Equal("deleted", DeletionStatusOf(imported));
+        Assert.True((bool)imported["resendRequired"]!); // 今の処方が0件に見えても、送り直しが要る
+        await AssertStatusAsync(await ResolveAsync(clerk, l.Accepted.EncounterId, l.Accepted.PatientId, "fixed_at_receipt", l.MdGeneration2), HttpStatusCode.Conflict, "resend-required");
+        Assert.Equal(0, ReceivedIn(target, l.S.Tenant.Id));
+    }
+
     [Fact]
     [Trait("Req", "REQ-501-4")]
     [Trait("Hazard", "HZ-306")]

@@ -115,7 +115,66 @@ internal sealed class DiscardPrescriptionCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PostAsJsonAsync($"/api/prescriptions/{Guid.NewGuid()}/discard", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
 
-    private static object Body(Guid patient, Guid encounter) => new { patientId = patient, encounterId = encounter, expectedRevision = 1 };
+    private static object Body(Guid patient, Guid encounter) => new { patientId = patient, encounterId = encounter, expectedRevision = 1, versionNumber = 1, attemptNumber = 1 };
+}
+
+// 処方の訂正・取消のエンドポイント（#540、docs/specs/prescriptions.md 15.7）の分離の事例。分離そのものの確かめ（別の医療機関の処方の訂正・取消・版の一覧が
+// 存在しない ID と同じ 404）は Orders/Issue540CorrectionAcceptanceTests.cs の C9 が、DB の分離は Issue540DatabaseTests.cs の D11 が確かめる。
+
+internal sealed class StartPrescriptionCorrectionCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/prescriptions/{prescriptionId}/corrections";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescriptions/{b.ResourceIds["prescription"]}/corrections", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescriptions/{Guid.NewGuid()}/corrections", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter) => new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, baseVersionId = Guid.NewGuid() };
+}
+
+internal sealed class CancelPrescriptionCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/prescriptions/{prescriptionId}/cancel";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescriptions/{b.ResourceIds["prescription"]}/cancel", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescriptions/{Guid.NewGuid()}/cancel", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter) =>
+        new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, versionId = Guid.NewGuid(), cause = "other", reason = "架空の理由" };
+}
+
+internal sealed class PrescriptionVersionsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/prescriptions/{prescriptionId}/versions";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/prescriptions/{b.ResourceIds["prescription"]}/versions", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/prescriptions/{Guid.NewGuid()}/versions", ct);
+}
+
+internal sealed class OpenPrescriptionCorrectionsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/prescriptions/open-corrections";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/prescriptions/open-corrections", ct); // 医療機関を入力に取らない（今の職員の下書きだけ）
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
 // 病名のエンドポイント（#466、docs/specs/diseases.md 7節）の分離の事例。分離そのものの確かめ（別の医療機関の受付・病名・版の ID が存在しない ID と同じ応答、

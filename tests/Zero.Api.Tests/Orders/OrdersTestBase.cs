@@ -236,12 +236,15 @@ public abstract class OrdersTestBase : RecordsTestBase
         return (string)(await JsonOf(response))!["versionId"]!;
     }
 
+    /// <summary>新しい処方（版1・試み1）の下書きの破棄。#540（prescriptions.md 15.6.4）で、破棄する下書きを本文の版・試みで指す形になった。</summary>
     protected static Task<HttpResponseMessage> DiscardRxAsync(Browser browser, string prescriptionId, string patientId, string encounterId, int expectedRevision) =>
         browser.PostAsync($"{Rx}/{prescriptionId}/discard", new JsonObject
         {
             ["patientId"] = patientId,
             ["encounterId"] = encounterId,
             ["expectedRevision"] = expectedRevision,
+            ["versionNumber"] = 1,
+            ["attemptNumber"] = 1,
         });
 
     protected static Task<HttpResponseMessage> ListRxAsync(Browser browser, string encounterId) => browser.GetAsync($"{Enc}/{encounterId}/prescriptions");

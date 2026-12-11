@@ -109,7 +109,12 @@ internal sealed class CorrectionOperations(
         // Orders を書き出しの範囲に入れていない間の取り込み先では、処方・病名が見えないため送った後に変わった印が「変わった」に出るが、削除すると送り直しは
         // medical-data-empty で止まり、レセコンの中途データだけが消える。処方を全部やめ、病名もない受付も同じ扱いにし、レセコンで直接直して「レセコンで直した」を記録してもらう。
         // 符号は既存のまま no-prescriptions-to-resend（画面・試験が読む）。
-        if ((await prescriptionFacts.GetAsync(md.Encounter, ct)).CurrentVersions.Count == 0 && (await diseases.ListAsync(md.Encounter, ct)).Count == 0)
+        // ただし、処方をすべて取消した受付（送った処方の明細の版がすべて Orders の答える取消した処方の版で、送った病名の明細がない世代）は、
+        // 「送り直すものなし」の削除として受ける（prescriptions.md 15.8 の3。#488）。
+        var currentPrescriptions = await prescriptionFacts.GetAsync(md.Encounter, ct);
+        var currentDiseaseCount = (await diseases.ListAsync(md.Encounter, ct)).Count;
+        if (currentPrescriptions.CurrentVersions.Count == 0 && currentDiseaseCount == 0
+            && !EncounterLedger.NothingToResend(snapshot.LatestMedicalData!, currentPrescriptions, currentDiseaseCount))
         {
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "no-prescriptions-to-resend",
                 "ZERO に送り直す処方・病名がないため、削除を送れません。レセコンで直接直し、「レセコンで直した」を記録してください"), ct);
@@ -471,7 +476,8 @@ internal sealed class CorrectionOperations(
             }
 
             var deletion = basis.Kind == SubmissionKinds.MedicalData ? snapshot.DeletionStatus(basis) : null;
-            if (deletion == Outcomes.Deleted)
+            // 処方をすべて取消して「送り直すものなし」で削除した世代は、送り直す道がないので記録を受ける（prescriptions.md 15.8 の5）。
+            if (deletion == Outcomes.Deleted && !EncounterLedger.NothingToResend(basis, prescriptions, diseaseVersions.Length))
             {
                 // 削除済みの世代を指す記録は受けない（印が消えて新しい世代の送り忘れ・二重になりうる。#431 のPMの記録）。
                 return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "resend-required",

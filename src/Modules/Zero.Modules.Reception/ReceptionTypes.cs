@@ -304,6 +304,27 @@ public interface IEncounterRecordStateSource
     Task<IReadOnlyDictionary<EncounterId, EncounterRecordState>> GetAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
 }
 
+/// <summary>受付の処方の状態（受付一覧の処方の印。docs/specs/prescriptions.md 15.4・15.7。#540）。</summary>
+/// <param name="HasLivePrescription">生きている処方（確定も破棄もしていない版1の下書きがある、または確定した版があり取消していない処方）があるか。</param>
+/// <param name="HasCancelledPrescription">取消した処方があるか。</param>
+/// <param name="HasOpenCorrectionDraft">確定も破棄もしていない訂正の下書き（版2以降）があるか。</param>
+/// <param name="SlipReissueRequired">印刷した処方箋の版が今の確定版でなくなった処方があるか（15.9。印刷を足す M3-12 までは常に偽）。</param>
+public sealed record EncounterOrderState(bool HasLivePrescription, bool HasCancelledPrescription, bool HasOpenCorrectionDraft, bool SlipReissueRequired)
+{
+    /// <summary>取消した処方があり、生きている処方がない（受付一覧の「処方はすべて取消」の印の、処方の側）。</summary>
+    public bool AllCancelled => HasCancelledPrescription && !HasLivePrescription;
+}
+
+/// <summary>
+/// 受付ごとの処方の状態を読む口（受付一覧の印。prescriptions.md 15.4）。Reception が定め、Orders が実装する（記録の <see cref="IEncounterRecordStateSource"/> と同じ形。
+/// ADR-0023 の決定3：印は持たずに照会で決める）。登録がなければ起動を止める（印が出ないまま、受付の取消・送信の 409 の理由が分からなくなるため）。
+/// 作業の単位のトランザクションの中で呼ぶ。処方のない受付は結果に含めなくてよい（呼ぶ側は「処方なし」と読む）。
+/// </summary>
+public interface IEncounterOrderStateSource
+{
+    Task<IReadOnlyDictionary<EncounterId, EncounterOrderState>> GetAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
+}
+
 /// <summary>
 /// 受付一覧に出す会計連携の状態（visit-flow.md 4.1・4.2節）。BillingLink が実装する（#246）。登録がなければ起動を止める。
 /// 入力は受付の要約（同じ日・同じ診療科の2つ目の受付の印を、BillingLink が受付の表を読まずに決めるため。docs/specs/billing-link.md 6.4・12節）。

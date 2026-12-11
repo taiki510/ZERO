@@ -392,6 +392,30 @@ export type HistoryPrescription = {
   readonly finalizedBy: StaffRef
   readonly dispensing: string
   readonly lines: readonly RxLine[]
+  /** finalized＝今の確定版。cancelled＝取消した処方（取消を表示したときだけ返る。prescriptions.md 15.7。HZ-139）。 */
+  readonly status: 'finalized' | 'cancelled'
+  /** 取消（status が cancelled のときだけ値がある）。 */
+  readonly cancellation: HistoryPrescriptionCancellation | null
+  /** 訂正の下書きがある（訂正中）。写す前に確かめる印（prescriptions.md 15.7）。 */
+  readonly correctionInProgress: { readonly author: StaffRef; readonly versionNumber: number } | null
+}
+
+/** 処方の取消の区分（mixup＝別の患者・別の受付に確定した）。 */
+export type PrescriptionCancelCause = 'mixup' | 'other'
+
+export type HistoryPrescriptionCancellation = {
+  readonly cancelledAt: string
+  readonly cancelledBy: StaffRef
+  readonly cause: PrescriptionCancelCause
+  readonly reason: string
+}
+
+function prescriptionCancellation(value: unknown): HistoryPrescriptionCancellation | null {
+  if (value === null || value === undefined) return null
+  const c = rec(value)
+  const cause = c.cause
+  if (cause !== 'mixup' && cause !== 'other') throw new UnexpectedResponseError('取消の区分の形が違います')
+  return { cancelledAt: str(c.cancelledAt, '取消の日時'), cancelledBy: staffRef(c.cancelledBy), cause, reason: str(c.reason, '取消の理由') }
 }
 
 export type HistoryOtherDraft = { readonly patientId: string; readonly recordId: string; readonly encounterId: string | null; readonly author: StaffRef }
@@ -481,6 +505,12 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
       prescriptions: list(r.otherItems).filter((x) => !(isRecord(x) && x.recordType === 'preinterview')).map((x): HistoryPrescription => {
         const f = rec(x)
         if (f.recordType !== 'prescription') throw new UnexpectedResponseError('記録の種類の形が違います')
+        // 状態と取消の印は必ず読む。取消した処方を「確定」と出さないため（HZ-139）。状態と取消の有無が食い違えば、出さずに止める。
+        const status = f.status
+        if (status !== 'finalized' && status !== 'cancelled') throw new UnexpectedResponseError('処方の状態の形が違います')
+        const cancellation = prescriptionCancellation(f.cancellation)
+        if ((status === 'cancelled') !== (cancellation !== null)) throw new UnexpectedResponseError('処方の状態と取消の印が食い違います')
+        const progress = f.correctionInProgress
         return {
           patientId: str(f.patientId, '患者ID'),
           prescriptionId: str(f.prescriptionId, '処方ID'),
@@ -493,6 +523,9 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
           finalizedBy: staffRef(f.finalizedBy),
           dispensing: str(f.dispensing, '院内・院外'),
           lines: list(f.lines).map(parseRxLine),
+          status,
+          cancellation,
+          correctionInProgress: isRecord(progress) ? { author: staffRef(progress.author), versionNumber: num(progress.versionNumber, '訂正の版の番号') } : null,
         }
       }),
       otherDrafts: list(r.otherDrafts).map((x): HistoryOtherDraft => {

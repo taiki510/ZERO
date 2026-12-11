@@ -214,8 +214,44 @@ public abstract partial class TenantExportTestBase
     protected internal static async Task DiscardPrescriptionAsync(Browser physician, string prescriptionId, string encounterId, string patientId, int revision) =>
         await RxOkAsync(await physician.PostAsync($"/api/prescriptions/{prescriptionId}/discard", new JsonObject
         {
-            ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision,
+            ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision, ["versionNumber"] = 1, ["attemptNumber"] = 1,
         }), HttpStatusCode.OK, HttpStatusCode.NoContent);
+
+    /// <summary>
+    /// 処方の訂正と取消（#540、prescriptions.md 15.10）。1つ目の処方は、訂正の下書き（試み1）を破棄してから、試み2を理由つきで確定して版2にする。
+    /// 2つ目の処方は取消す。書き出しで、取消・訂正の項目と試みの番号が往復することを確かめるため。
+    /// </summary>
+    protected internal static async Task SeedPrescriptionCorrectionsAsync(Browser physician, string encounterId, string patientId, params JsonObject[] lines)
+    {
+        var (corrected, v1) = await FinalizedPrescriptionAsync(physician, encounterId, patientId, [], lines);
+        async Task<int> StartAsync() => (int)(await RxOkAsync(await physician.PostAsync($"/api/prescriptions/{corrected}/corrections", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["baseVersionId"] = v1,
+        }), HttpStatusCode.Created))["revision"]!;
+        var first = await StartAsync();
+        await RxOkAsync(await physician.PostAsync($"/api/prescriptions/{corrected}/discard", new JsonObject
+        {
+            ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = first, ["versionNumber"] = 2, ["attemptNumber"] = 1,
+        }), HttpStatusCode.OK, HttpStatusCode.NoContent);
+        var second = await StartAsync();
+        var saved = (int)(await RxOkAsync(await physician.SendAsync(HttpMethod.Put, $"/api/prescriptions/{corrected}/draft", new JsonObject
+        {
+            ["patientId"] = patientId,
+            ["encounterId"] = encounterId,
+            ["expectedRevision"] = second,
+            ["dispensing"] = "outside",
+            ["correctionReason"] = "架空の理由：日数の誤り",
+            ["lines"] = new JsonArray([.. lines.Select(l => (JsonNode?)l.DeepClone())]),
+        }), HttpStatusCode.OK))["revision"]!;
+        await FinalizePrescriptionAsync(physician, corrected, encounterId, patientId, saved);
+
+        var (cancelled, version) = await FinalizedPrescriptionAsync(physician, encounterId, patientId, [], lines);
+        await RxOkAsync(await physician.PostAsync($"/api/prescriptions/{cancelled}/cancel", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["versionId"] = version,
+            ["cause"] = "other", ["reason"] = "架空の理由：重複して確定した",
+        }), HttpStatusCode.OK, HttpStatusCode.Created);
+    }
 
     /// <summary>作って保存し（院外）、確定する。(処方の ID, 版の ID) を返す。</summary>
     protected internal static async Task<(string PrescriptionId, string VersionId)> FinalizedPrescriptionAsync(Browser physician, string encounterId, string patientId,

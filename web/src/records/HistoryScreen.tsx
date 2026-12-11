@@ -21,6 +21,7 @@ import {
   type HistoryRecordType,
   type HistoryPreinterview,
   type HistoryPrescription,
+  type HistoryPrescriptionCancellation,
   type HistoryRow,
   type RecordHistory,
 } from './api'
@@ -259,25 +260,74 @@ function HistoryItem({ row, patient, accessReason }: { row: HistoryRow; patient:
   )
 }
 
-/** 前回の処方（確定した今の版）。内容は処方の画面と同じ文で出し、目標値との比較・判断・推奨を足さない（REQ-302 の6）。 */
-function PrescriptionItem({ row }: { row: HistoryPrescription }) {
+const prescriptionCancelCauseLabels = { mixup: '取り違え（別の患者・別の受付に確定した）', other: 'その他' } as const
+
+/** 取消した処方の帯（記録の取消の帯 voidingBand と同じ形。HZ-139）。 */
+function prescriptionCancelBand(c: HistoryPrescriptionCancellation): string {
+  return `取消した処方です。有効な処方ではありません（取消：${staffName(c.cancelledBy)} ${formatDateTime(c.cancelledAt)}　区分：${prescriptionCancelCauseLabels[c.cause]}　理由：${c.reason}）`
+}
+
+function prescriptionStatusLabel(row: HistoryPrescription): string {
+  if (row.cancellation !== null) return `取消（取消：${staffName(row.cancellation.cancelledBy)} ${formatDateTime(row.cancellation.cancelledAt)}　理由：${row.cancellation.reason}）`
+  return row.versionNumber >= 2 ? `訂正あり（第${row.versionNumber}版）` : '確定'
+}
+
+function PrescriptionLines({ row }: { row: HistoryPrescription }) {
   return (
-    <article className="finalized-record" data-prescription-id={row.prescriptionId} data-patient-id={row.patientId} data-version-id={row.versionId}>
+    <ul>
+      {row.lines.map((l) => (
+        <li key={l.lineNo}>
+          {lineSummary(l)}
+          {l.note !== '' && `　補足：${l.note}`}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** 取消した処方の中身：既定では畳み、開くと帯の下に出す（記録の VoidedContent と同じ形。今の処方と読み違えないため。HZ-139）。 */
+function CancelledPrescriptionContent({ row, cancellation }: { row: HistoryPrescription; cancellation: HistoryPrescriptionCancellation }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="voided-record">
+      <p className="voided-band">{prescriptionCancelBand(cancellation)}</p>
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {open ? '取消した処方を閉じる' : '取消した処方を開く'}
+      </button>
+      {open && (
+        <div className="voided-content">
+          <PrescriptionLines row={row} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * 前回の処方（確定した今の版）。内容は処方の画面と同じ文で出し、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
+ * 「取消を表示」のときに返る取消した処方は、取消の帯を出して中身を畳む（HZ-139。prescriptions.md 15.7）。
+ */
+function PrescriptionItem({ row }: { row: HistoryPrescription }) {
+  const cancelled = row.cancellation
+  return (
+    <article
+      className={cancelled !== null ? 'finalized-record voided' : 'finalized-record'}
+      data-prescription-id={row.prescriptionId}
+      data-patient-id={row.patientId}
+      data-version-id={row.versionId}
+      data-status={row.status}
+    >
       <h3>
         診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels.prescription}{'　'}
-        <span className="history-status">{row.versionNumber >= 2 ? `訂正あり（第${row.versionNumber}版）` : '確定'}</span>
+        <span className="history-status">{prescriptionStatusLabel(row)}</span>
       </h3>
       <p>
         {row.dispensing === 'inside' ? '院内処方' : '院外処方'}　書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）　確定：{staffName(row.finalizedBy)} {formatDateTime(row.clinicalAt)}
       </p>
-      <ul>
-        {row.lines.map((l) => (
-          <li key={l.lineNo}>
-            {lineSummary(l)}
-            {l.note !== '' && `　補足：${l.note}`}
-          </li>
-        ))}
-      </ul>
+      {cancelled === null && row.correctionInProgress !== null && (
+        <p className="history-status">訂正中（{staffName(row.correctionInProgress.author)}が第{row.correctionInProgress.versionNumber}版を下書き中。確定するまでこの版が今の処方です）</p>
+      )}
+      {cancelled !== null ? <CancelledPrescriptionContent row={row} cancellation={cancelled} /> : <PrescriptionLines row={row} />}
     </article>
   )
 }

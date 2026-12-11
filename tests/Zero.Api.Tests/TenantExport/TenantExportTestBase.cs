@@ -499,6 +499,8 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         // 診察中の受付（p4）に下書きの処方（記録の確定の前に作る。記録の確定の後の受付には処方を作れない）
         var masters = await LoadCatalogMasterAsync(tenant, CatalogDrugVersion2);
         await FinalizedPrescriptionAsync(physician, eFinished1, p1.Id, [], CatalogLine(masters, 1, CatalogDrugA, CatalogUniform("1.5")), CatalogLine(masters, 2, CatalogInsulin, CatalogPerTiming(("morning", "4"), ("noon", "6"), ("evening", "8")), days: "14"));
+        // #540（prescriptions.md 15.10）：同じ受付に、訂正した処方（破棄した試み1と確定した版2）と取消した処方
+        await SeedPrescriptionCorrectionsAsync(physician, eFinished1, p1.Id, CatalogLine(masters, 1, CatalogDrugA, CatalogUniform("1"), days: "7"));
         // #554（tenant-export.md 16節）：病名。同じ受付（p1。記録の確定の前）に、付けた版と疑いを付けた版（修飾語つき）
         await SeedBaseDiseaseAsync(tenant, physician, eFinished1, p1.Id, Root.Database);
         var r1 = await WriteAndFinalizeAsync(setup, p1.Id, eFinished1, $"咳が続く\n夜に悪化　{marker}", "胸部に雑音なし", longText, "架空の計画");

@@ -51,12 +51,54 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         "records/preinterview_measurement.ndjson", "records/preinterview_voiding.ndjson",
     ];
 
+    /// <summary>版12で処方の下書きに足した訂正の項目（#540）。</summary>
+    private static readonly string[] DraftCorrectionFields = ["attemptNumber", "baseVersionId", "baseVersionNumber", "correctionReason", "createRequestId", "createdAt"];
+
+    /// <summary>今の書き出しを、版11の形（処方の取消のファイルと目録の行がなく、処方の下書き・版に訂正の項目がない。#540 より前。tenant-export.md 5.4 の版12）に直す。</summary>
+    internal static void MakeVersion11(string folder)
+    {
+        var cancellation = Path.Combine(folder, "orders", "prescription_cancellation.ndjson");
+        if (File.Exists(cancellation)) File.Delete(cancellation);
+        if (File.Exists(Path.Combine(folder, "orders", "prescription_draft.ndjson")))
+        {
+            // 版11以前には訂正（版2以降）がないので、訂正の下書き・版の行も除く（中身の行は残す。誰も指していない中身は取り込める）
+            Rewrite(folder, "orders/prescription_draft.ndjson", rows =>
+            {
+                rows = rows.Where(r => (int)r["versionNumber"]! == 1).ToList();
+                foreach (var row in rows)
+                    foreach (var field in DraftCorrectionFields)
+                        row.Remove(field);
+                return rows;
+            });
+        }
+
+        if (File.Exists(Path.Combine(folder, "orders", "prescription_version.ndjson")))
+        {
+            Rewrite(folder, "orders/prescription_version.ndjson", rows =>
+            {
+                rows = rows.Where(r => (int)r["versionNumber"]! == 1).ToList();
+                foreach (var row in rows)
+                    row.Remove("supersedesVersionNumber");
+                return rows;
+            });
+        }
+
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 11;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => (string?)f!["path"] == "orders/prescription_cancellation.ndjson").ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>
     /// 今の書き出しを、版10の形（診療支援層の care/ のファイルと目録の行がなく、care は範囲の外。#560 より前。tenant-export.md 17.6・17.9 の「今ある試験で期待が変わるもの」。設計の版8は、実装では版10。17.6）に直す。
     /// 古い版を名乗りながら care/ を持つ書き出しは拒まれるので、除いてから版を下げる。
     /// </summary>
     internal static void MakeVersion10(string folder)
     {
+        MakeVersion11(folder);
         var care = Path.Combine(folder, "care");
         if (Directory.Exists(care)) Directory.Delete(care, recursive: true);
         RewriteManifest(folder, m =>
@@ -274,7 +316,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(11, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11に上げた
+        Assert.Equal(12, (int?)ManifestOf(folder)["formatVersion"]); // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

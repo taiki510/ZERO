@@ -104,6 +104,21 @@ internal sealed class EncounterLedger
     /// <summary>処方・病名の基準 M（12.3 の1）。</summary>
     public SnapSubmission? PrescriptionBasis => LatestMedicalData is { } md && MedicalDataPresent(md) && DeletionStatus(md) != Outcomes.Deleted ? md : null;
 
+    /// <summary>
+    /// 「送り直すものなし」の削除の条件（docs/specs/prescriptions.md 15.8 の3・4・5。#488、#540）。ZERO に今の処方・病名がなく、その世代の送った病名の明細が0件で、
+    /// 送った処方の明細の版が1つ以上あり、そのすべてが Orders の答える「取消した処方の版」である。処方の見えない取り込み先（明細の版が Orders に見えない）と、
+    /// 病名の明細がある世代（病名の見えない取り込み先・病名だけを送った世代）は当たらない（#433 の守り。tenant-export.md 14.2 の (b)）。
+    /// 削除の確かめ・削除の後の resendRequired・「レセコンで直した」の確かめが、この1つの判定を使う（食い違わない）。
+    /// </summary>
+    public static bool NothingToResend(SnapSubmission medicalData, EncounterPrescriptionFacts prescriptions, int currentDiseaseCount)
+    {
+        ArgumentNullException.ThrowIfNull(medicalData);
+        ArgumentNullException.ThrowIfNull(prescriptions);
+        var cancelled = prescriptions.CancelledVersions.Select(v => v.Value).ToHashSet();
+        return prescriptions.CurrentVersions.Count == 0 && currentDiseaseCount == 0 && medicalData.DiseaseVersions.Count == 0
+            && medicalData.DrugVersions.Count > 0 && medicalData.DrugVersions.All(cancelled.Contains);
+    }
+
     /// <summary>R に当てた最後の「レセコンで直した」（seq が最大。12.5）。</summary>
     public SnapResolution? LatestResolutionOn(Guid submission) =>
         Resolutions.Where(r => r.Kind == ManualResolutionKinds.FixedAtReceipt && r.SubmissionId == submission).MaxBy(r => r.Seq);
@@ -155,7 +170,7 @@ internal sealed class EncounterLedger
             return null;
         }
 
-        var last = new[] { records.LastChangedAt, prescriptions.LastFinalizedAt }.Max();
+        var last = new[] { records.LastChangedAt, prescriptions.LastFinalizedAt, prescriptions.LastCancelledAt }.Max();
         return new BillingChangedAfterSubmission(parts, last);
     }
 
