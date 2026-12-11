@@ -6,6 +6,9 @@
 #   1. CI：最後のコミットで動いたワークフローが、すべて通っている（結果待ち・失敗・取り消しが残っていない）
 #      エージェントのトークンでは検査（check run）を読めないので、ワークフローの実行（gh run list）で見る
 #      Gate guard と Secrets はすべてのPRで、CI は docs/ と .md 以外に触るPRで、必ず動いていること
+#      CI がPRの変更に合わせて飛ばしたジョブ（#620）は、ワークフローの実行の結論（success）に含まれるので、ここでは区別しない。
+#      ただし、受入テストのブランチ（test/）で試験と文書だけを変えたPRは、CI が試験を流していないので止める（#620。
+#      見分け方は CI と同じ scripts/ci-select-jobs.sh で、PRの触ったファイルとブランチ名から決める）
 #   2. レビュー：PRのコメントの、行の頭（# の見出しや空白は可）にある【レビュー結果】<役割>：承認／要修正 のうち、
 #      役割ごとの最新のもの（役割はコード・セキュリティ・臨床安全・設計・保守・動作確認・画面。英語の担当名も可）
 #      動作確認（qa）と画面（ux-designer）は、どのPRに要るかが判断なので、必要な役割にも、文書のPRの「どれか1つ」にも
@@ -401,6 +404,18 @@ if touches "$vision_regex"; then
   if fresh_approval 設計; then ok+=("構想の写しの変更：設計が承認")
   elif fresh_approval コード; then ok+=("構想の写しの変更：コードが承認")
   else ng+=("構想の写し（docs/vision/）に触っているのに、最後の中身のあるコミット $short のハッシュを書いた設計かコードの承認がない（#280）"); fi
+fi
+
+# ---- 受入テストのブランチ（#620） ----
+# CI は、受入テストのブランチ（test/）で試験と文書だけを変えたPRでは、実装がないと落ちるジョブ（バックエンド・画面・
+# 通し試験・コンテナ）を流さない。そうしたPRは試験を一度も流していないので取り込まない（試験の直しや、単独で取り込む
+# 試験の追加を test/ の名前で出したPRも含む）。決め方は CI と同じ scripts/ci-select-jobs.sh（この検査と同じ作業コピーの版）
+head_branch="$(jq -r '.headRefName // ""' <<<"$info")"
+selected="$(printf '%s\n' "$files" | "$root/scripts/ci-select-jobs.sh" pull_request "$head_branch" --files 2>/dev/null)" \
+  || cannot "流すジョブの選び方（scripts/ci-select-jobs.sh）を動かせません"
+grep -qxE 'acceptance=(true|false)' <<<"$selected" || cannot "流すジョブの選び方（scripts/ci-select-jobs.sh）の答えを読めません"
+if grep -qx 'acceptance=true' <<<"$selected"; then
+  ng+=("受入テストのブランチ（$head_branch）で試験と文書だけを変えたPRなので、CI が試験を流していない（実装がないと落ちるジョブを飛ばした。#620）。受入テストのPRは単独で取り込まず、実装のPRで試験ごと取り込む。試験の直し・追加を単独で取り込むなら、test/ 以外の名前のブランチで出し直す")
 fi
 
 # ---- CI ----
