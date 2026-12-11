@@ -160,16 +160,88 @@ public sealed class Issue611SafetyTests : Issue611Base
 
     [Fact]
     [Trait("Req", "NFR-014-1")]
-    public async Task Issue611_NFR014_1_the_database_refuses_a_link_that_points_to_a_receipt_patient_link_of_another_patient_or_none()
+    public async Task Issue611_NFR014_1_the_database_refuses_a_link_that_points_to_a_receipt_patient_link_of_none()
     {
         var s = await SetUpReceptionAsync();
-        var ex = await TryAdminInsertLinkAsync(s.Tenant.Id, CombinationNumber); // 実在しない患者番号の対応を指す
+        var ex = await TryAdminInsertLinkAsync(s.Tenant.Id, CombinationNumber, Guid.NewGuid(), Guid.NewGuid()); // 実在しない患者番号の対応を指す
 
         Assert.NotNull(ex);
-        Assert.Equal("23503", ex!.SqlState); // 外部キー違反（patient_link_id と patient_id の組が billing_link.patient_link にない）
+        Assert.Equal("23503", ex!.SqlState);
     }
 
-    private async Task<PostgresException?> TryAdminInsertLinkAsync(Guid tenant, string number)
+    [Fact]
+    [Trait("Req", "NFR-014-1")]
+    public async Task Issue611_NFR014_1_the_database_refuses_a_link_whose_patient_is_not_the_patient_of_the_receipt_patient_link()
+    {
+        var s = await SetUpReceptionAsync();
+        var a = await LinkedPatientAsync(s, 1, "ZQ7731X");
+        var b = await LinkedPatientAsync(s, 2, "ZQ7732X");
+        var linkOfB = await ScalarAdminAsync("SELECT id FROM billing_link.patient_link WHERE tenant_id = @t AND patient_id = @p", ("t", s.Tenant.Id), ("p", Guid.Parse(b.Id)));
+        Assert.NotNull(linkOfB);
+        var before = await LinkRowsAsync(s.Tenant);
+
+        // 対照：患者 B 自身の対応なら入る（外部キー以外の理由で落ちていないことを示す）
+        Assert.Null(await TryAdminInsertLinkAsync(s.Tenant.Id, OtherCombinationNumber, Guid.Parse(b.Id), (Guid)linkOfB!));
+        Assert.Equal(before + 1, await LinkRowsAsync(s.Tenant));
+
+        // 患者 A の patient_id に、患者 B のレセコンの患者番号の対応を組み合わせる
+        var ex = await TryAdminInsertLinkAsync(s.Tenant.Id, CombinationNumber, Guid.Parse(a.Id), (Guid)linkOfB!);
+
+        Assert.NotNull(ex);
+        Assert.Equal("23503", ex!.SqlState);
+        Assert.Equal(before + 1, await LinkRowsAsync(s.Tenant));
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-014-1")]
+    public async Task Issue611_NFR014_1_the_database_refuses_a_member_row_of_another_patient_added_to_a_combination()
+    {
+        var s = await SetUpReceptionAsync();
+        var a = await LinkedPatientAsync(s, 1, "ZQ7731X");
+        var b = await LinkedPatientAsync(s, 2, "ZQ7732X");
+        var medicalA = await RecordInsuranceAsync(s.Clerk, a.Id, Medical());
+        var pubA = await RecordInsuranceAsync(s.Clerk, a.Id, PublicExpense());
+        await LinkOkAsync(s.Clerk, a.Id, CombinationNumber, medicalA);
+        var linkId = await ScalarAdminAsync("SELECT id FROM billing_link.insurance_combination_link WHERE tenant_id = @t AND patient_id = @p", ("t", s.Tenant.Id), ("p", Guid.Parse(a.Id)));
+        Assert.NotNull(linkId);
+        var before = await MemberRowsAsync(s.Tenant);
+
+        // 対照：同じ患者 A の組なら中身の行が足せる
+        Assert.Null(await TryAdminInsertMemberAsync(s.Tenant.Id, (Guid)linkId!, Guid.Parse(a.Id), 1, pubA));
+        Assert.Equal(before + 1, await MemberRowsAsync(s.Tenant));
+
+        // 患者 A の組に、患者 B の patient_id の中身の行を足す
+        var ex = await TryAdminInsertMemberAsync(s.Tenant.Id, (Guid)linkId!, Guid.Parse(b.Id), 2, new Ins(Guid.NewGuid().ToString(), Guid.NewGuid().ToString()));
+
+        Assert.NotNull(ex);
+        Assert.Equal("23503", ex!.SqlState);
+        Assert.Equal(before + 1, await MemberRowsAsync(s.Tenant));
+    }
+
+    private async Task<PostgresException?> TryAdminInsertMemberAsync(Guid tenant, Guid linkId, Guid patientId, int position, Ins ins)
+    {
+        await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            "INSERT INTO billing_link.insurance_combination_member (tenant_id, link_id, patient_id, position, insurance_id, insurance_version_id) VALUES (@t, @l, @p, @pos, @i, @v)", connection);
+        command.Parameters.AddWithValue("t", tenant);
+        command.Parameters.AddWithValue("l", linkId);
+        command.Parameters.AddWithValue("p", patientId);
+        command.Parameters.AddWithValue("pos", (short)position);
+        command.Parameters.AddWithValue("i", Guid.Parse(ins.InsuranceId));
+        command.Parameters.AddWithValue("v", Guid.Parse(ins.VersionId));
+        try
+        {
+            await command.ExecuteNonQueryAsync(Ct);
+            return null;
+        }
+        catch (PostgresException ex)
+        {
+            return ex;
+        }
+    }
+
+    private async Task<PostgresException?> TryAdminInsertLinkAsync(Guid tenant, string number, Guid? patientId = null, Guid? patientLinkId = null)
     {
         await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
         await connection.OpenAsync(Ct);
@@ -177,8 +249,8 @@ public sealed class Issue611SafetyTests : Issue611Base
             "INSERT INTO billing_link.insurance_combination_link (id, tenant_id, patient_id, patient_link_id, combination_number, verification, recorded_by) VALUES (@id, @t, @p, @pl, @n, 'not_verified', @by)", connection);
         command.Parameters.AddWithValue("id", Guid.NewGuid());
         command.Parameters.AddWithValue("t", tenant);
-        command.Parameters.AddWithValue("p", Guid.NewGuid());
-        command.Parameters.AddWithValue("pl", Guid.NewGuid());
+        command.Parameters.AddWithValue("p", patientId ?? Guid.NewGuid());
+        command.Parameters.AddWithValue("pl", patientLinkId ?? Guid.NewGuid());
         command.Parameters.AddWithValue("n", number);
         command.Parameters.AddWithValue("by", Guid.NewGuid());
         try
