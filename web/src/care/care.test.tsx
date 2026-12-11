@@ -658,3 +658,260 @@ describe('誤記の印（12.7 の K5）', () => {
     expect(posts(calls, '/retraction')).toHaveLength(0)
   })
 })
+
+// ---- PR #606 の実装前の確かめ（clinical-safety-reviewer）で足した試験 ----
+// Testing Library は文字の空白をまとめて半角にするので、正規表現の空白は \s と書く（全角の空白を書くと当たらない）。
+
+const p4 = patientView('P-0004', '架空　春子', 'カクウ　ハルコ')
+
+describe('HZ-007：書き込みの後の遅れた応答（12.14 の3。GET と POST の両方）', () => {
+  async function openAThenBWith(held: 'post' | 'reread') {
+    const slow = deferred<Response>()
+    let t2Reads = 0
+    const calls = fakeServer({
+      detail: (id) => {
+        if (id === 't-3') return json(detail('t-3', p3))
+        t2Reads += 1
+        return held === 'reread' && t2Reads >= 2 ? slow.promise : json(detail('t-2', p2))
+      },
+      post: (url) => (held === 'post' && url.endsWith('/contacts') ? slow.promise : undefined),
+    })
+    renderWorkspace()
+    await openList()
+    await openTask(/P-0002/)
+    click(/連絡を記録する/)
+    const form = await screen.findByRole('group', { name: /連絡を記録する/ })
+    fireEvent.click(within(form).getByRole('radio', { name: 'つながらない' }))
+    click('記録する', form)
+    await waitFor(() => expect(posts(calls, '/contacts')).toHaveLength(1))
+    if (held === 'reread') await waitFor(() => expect(t2Reads).toBeGreaterThanOrEqual(2))
+    click('一覧に戻る')
+    await openTask(/P-0003/)
+    return { slow }
+  }
+
+  it('HZ-007：［記録する］の POST の応答が止まっている間に作業 B を開き、A の応答が後から届いても、B の K2 に A の患者も A についての文も出さない', async () => {
+    const { slow } = await openAThenBWith('post')
+    slow.resolve(json({ attemptId: 'at-1' }, 201))
+    await new Promise((r) => setTimeout(r, 50))
+    const header = screen.getByRole('region', { name: 'この作業の患者' })
+    expect(within(header).getByText(/架空\s夏雄/)).toBeTruthy()
+    expect(within(header).queryByText(/架空\s夏男/)).toBeNull()
+    expect(screen.queryByText(/連絡を記録しました/)).toBeNull()
+    expect(screen.queryByText(/P-0002/)).toBeNull()
+  })
+
+  it('HZ-007：記録した後の GET /tasks/t-2 の読み直しが止まっている間に作業 B を開き、A の応答が後から届いても、B の K2 は B のまま', async () => {
+    const { slow } = await openAThenBWith('reread')
+    slow.resolve(json(detail('t-2', p2, { version: 6 })))
+    await new Promise((r) => setTimeout(r, 50))
+    const header = screen.getByRole('region', { name: 'この作業の患者' })
+    expect(within(header).getByText(/架空\s夏雄/)).toBeTruthy()
+    expect(within(header).queryByText(/架空\s夏男/)).toBeNull()
+    expect(screen.queryByText(/連絡を記録しました/)).toBeNull()
+    expect(screen.queryByText(/P-0002/)).toBeNull()
+  })
+
+  it('HZ-007：［作業を閉じる］の POST の 409 task-closed の応答が、B を開いた後に届いても、B の K2 に A の409の知らせを出さない', async () => {
+    const slow = deferred<Response>()
+    const calls = fakeServer({ post: (url) => (url.endsWith('/close') ? slow.promise : undefined) })
+    renderWorkspace()
+    await openList()
+    await openTask(/P-0002/)
+    click('作業を閉じる')
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('radio', { name: /他院へ移った/ }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: '終えない' }))
+    click('作業を閉じる', dialog)
+    await waitFor(() => expect(posts(calls, '/close')).toHaveLength(1))
+    click('一覧に戻る')
+    await openTask(/P-0003/)
+    slow.resolve(problem(409, 'task-closed'))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.queryByText(/この作業はすでに閉じています/)).toBeNull()
+    const header = screen.getByRole('region', { name: 'この作業の患者' })
+    expect(within(header).getByText(/架空\s夏雄/)).toBeTruthy()
+    expect(within(header).queryByText(/架空\s夏男/)).toBeNull()
+  })
+})
+
+describe('HZ-001・UI-3-10：同じ読みの患者の印（12.4・12.5・12.12）', () => {
+  const three = () => fakeServer({ tasks: [row('t-2', p2), row('t-3', p3), row('t-4', p4)], detail: (id) => json(detail(id, id === 't-3' ? p3 : id === 't-4' ? p4 : p2)) })
+
+  it('K1：同じ読みの2人（夏男・夏雄）の両方の行に「同じ読みの患者がいます」が文字で出て、読みの違う行（春子）には出ない', async () => {
+    three()
+    renderWorkspace()
+    await openList()
+    for (const name of [/P-0002/, /P-0003/]) expect(within(screen.getByRole('row', { name })).getByText(/同じ読みの患者がいます/)).toBeTruthy()
+    expect(within(screen.getByRole('row', { name: /P-0004/ })).queryByText(/同じ読みの患者がいます/)).toBeNull()
+  })
+
+  it('K1 から開いた K2 の見出しにも印が出る（読みの違う作業では出ない）。K1 から開いたので「この開き方ではしていません」は出ない', async () => {
+    three()
+    renderWorkspace()
+    await openList()
+    await openTask(/P-0002/)
+    let header = screen.getByRole('region', { name: 'この作業の患者' })
+    expect(within(header).getByText(/同じ読みの患者がいます/)).toBeTruthy()
+    expect(screen.queryByText(/同じ読みの患者の確かめ：この開き方ではしていません/)).toBeNull()
+    click('一覧に戻る')
+    await openTask(/P-0004/)
+    header = screen.getByRole('region', { name: 'この作業の患者' })
+    expect(within(header).queryByText(/同じ読みの患者がいます/)).toBeNull()
+  })
+
+  it('一覧に同じ読みの人が1人しかいない（もう1人は一覧に読めていない）ときは印を出さない。判定は読んだ一覧の中だけ', async () => {
+    fakeServer({ tasks: [row('t-2', p2)] })
+    renderWorkspace()
+    await openList()
+    expect(within(screen.getByRole('row', { name: /P-0002/ })).queryByText(/同じ読みの患者がいます/)).toBeNull()
+  })
+})
+
+describe('HZ-006：作業の患者が替わったことの知らせ（12.5 の5、12.2・12.14 の2）', () => {
+  it('UI-3-6：作業 A を開いた後に作業 B を開くと、role=status で「作業の患者が替わりました：（B の氏名）」が出る。最初に開いたときは出ない', async () => {
+    fakeServer()
+    renderWorkspace()
+    await openList()
+    await openTask(/P-0002/)
+    expect(screen.queryByText(/作業の患者が替わりました/)).toBeNull()
+    click('一覧に戻る')
+    await openTask(/P-0003/)
+    const notice = await screen.findByText(/作業の患者が替わりました：架空\s夏雄/)
+    expect(notice.closest('[role="status"]')).toBeTruthy()
+  })
+
+  async function openMainWithUnsavedInput() {
+    fakeServer()
+    renderWorkspace(nurse, 'p-1')
+    await screen.findByRole('heading', { name: /基本情報：架空\s太郎/ })
+    fireEvent.click(screen.getByRole('button', { name: '住所・電話番号を変更する' }))
+    fireEvent.change(screen.getByLabelText('住所'), { target: { value: '架空県入力途中の住所' } })
+    await openList()
+  }
+
+  it('UI-3-8・12.2：保存していない入力があるまま K2 に入ろうとすると、両方の氏名で知らせ、確かめるまで本体の患者を閉じず、K2 に入らない', async () => {
+    await openMainWithUnsavedInput()
+    fireEvent.click(screen.getByRole('row', { name: /P-0002/ }))
+    fireEvent.keyDown(screen.getByRole('row', { name: /P-0002/ }), { key: 'Enter' })
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('保存していない入力があります')
+    expect(dialog.textContent).toMatch(/架空\s太郎/)
+    expect(dialog.textContent).toMatch(/架空\s夏男/)
+    expect(screen.queryByRole('region', { name: 'この作業の患者' })).toBeNull()
+    expect(screen.queryByText('患者を開いていません')).toBeNull() // まだ閉じていない
+  })
+
+  it('UI-3-8：知らせで入力を捨てて進むと K2 に入り本体の患者が閉じる。入力は別の患者・作業に引き継がれない', async () => {
+    await openMainWithUnsavedInput()
+    fireEvent.click(screen.getByRole('row', { name: /P-0002/ }))
+    fireEvent.keyDown(screen.getByRole('row', { name: /P-0002/ }), { key: 'Enter' })
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: /入力を捨てて/ }))
+    await screen.findByRole('region', { name: 'この作業の患者' })
+    expect(screen.getByText('患者を開いていません')).toBeTruthy()
+    expect(screen.queryByDisplayValue('架空県入力途中の住所')).toBeNull()
+  })
+
+  it('UI-3-8：入力がなければ知らせを出さずに K2 に入り、本体の患者を閉じる', async () => {
+    fakeServer()
+    renderWorkspace(nurse, 'p-1')
+    await screen.findByRole('heading', { name: /基本情報：架空\s太郎/ })
+    await openList()
+    await openTask(/P-0002/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByText('患者を開いていません')).toBeTruthy()
+  })
+})
+
+describe('推奨の補強：版の比べ先・task-closed・patient-mismatch の入力破棄', () => {
+  it('HZ-006：閉じる・割り当てる・取り消すの本文の expectedVersion は、いま K2 に描いている応答の版（5）で、一覧の行の版（3）ではない', async () => {
+    const calls = fakeServer({ candidates: [{ staffId: 'st-b', displayName: '試験 看護師B', roles: 'nurse' }] })
+    renderWorkspace()
+    await openList()
+    await openTask(/P-0002/) // 行の版は 3、詳細の版は 5
+    click('自分に割り当てる')
+    await waitFor(() => expect(posts(calls, '/assignment')).toHaveLength(1))
+    expect(posts(calls, '/assignment')[0].body!.expectedVersion).toBe(5)
+    click('作業を閉じる')
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('radio', { name: /他院へ移った/ }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: '終えない' }))
+    click('作業を閉じる', dialog)
+    await waitFor(() => expect(posts(calls, '/close')).toHaveLength(1))
+    expect(posts(calls, '/close')[0].body!.expectedVersion).toBe(5)
+  })
+
+  it('12.8：409 task-closed では連絡の入力を残し、すでに閉じていることを書く', async () => {
+    fakeServer({ post: (url) => (url.endsWith('/contacts') ? problem(409, 'task-closed') : undefined) })
+    renderWorkspace()
+    await openList()
+    await openTask(/P-0002/)
+    click(/連絡を記録する/)
+    const form = await screen.findByRole('group', { name: /連絡を記録する/ })
+    fireEvent.click(within(form).getByRole('radio', { name: 'つながった' }))
+    click('記録する', form)
+    expect(await screen.findByText(/この作業はすでに閉じています/)).toBeTruthy()
+    expect(within(screen.getByRole('group', { name: /連絡を記録する/ })).getByRole('radio', { name: 'つながった' })).toHaveProperty('checked', true)
+  })
+
+  it('HZ-006：K6（作業を閉じる）で 409 patient-mismatch が返ると、ダイアログを閉じて選んだ閉じ方を捨てる。開き直すと何も選ばれていない', async () => {
+    const calls = fakeServer({ post: (url) => (url.endsWith('/close') ? problem(409, 'patient-mismatch') : undefined) })
+    renderWorkspace()
+    await openList()
+    await openTask(/P-0002/)
+    click('作業を閉じる')
+    let dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('radio', { name: /他院へ移った/ }))
+    fireEvent.click(within(dialog).getByRole('radio', { name: '終えない' }))
+    click('作業を閉じる', dialog)
+    expect(await screen.findByText(/画面の患者と作業の患者が一致しないため/)).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(posts(calls, '/close')).toHaveLength(1)
+    click('作業を閉じる')
+    dialog = await screen.findByRole('dialog')
+    for (const radio of within(dialog).getAllByRole('radio')) expect(radio).toHaveProperty('checked', false)
+  })
+
+  it('HZ-006：K3（引き継ぐ）で 409 patient-mismatch が返ると、ダイアログを閉じて選んだ担当とメモを捨てる', async () => {
+    const calls = fakeServer({
+      detail: (id) => json(detail(id, p2, { assignee: { ...staffA, valid: true, isCurrentUser: true } })),
+      post: (url) => (url.endsWith('/assignment') ? problem(409, 'patient-mismatch') : undefined),
+    })
+    renderWorkspace()
+    await openList()
+    await openTask(/P-0002/)
+    click(/引き継ぐ/)
+    let dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('radio', { name: /試験 看護師B/ }))
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '引継ぎのメモ（試験）' } })
+    click('引き継ぐ', dialog)
+    expect(await screen.findByText(/画面の患者と作業の患者が一致しないため/)).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/care/tasks/')).length).toBe(1)
+    click(/引き継ぐ/)
+    dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('textbox')).toHaveProperty('value', '')
+  })
+
+  it('HZ-006：409 patient-mismatch の後に開き直した書式で送り直すと、前とは別の clientRequestId になる', async () => {
+    let first = true
+    const calls = fakeServer({ post: (url) => { if (!url.endsWith('/contacts')) return undefined; if (first) { first = false; return problem(409, 'patient-mismatch') } return undefined } })
+    renderWorkspace()
+    await openList()
+    await openTask(/P-0002/)
+    for (let i = 0; i < 2; i += 1) {
+      click(/連絡を記録する/)
+      const form = await screen.findByRole('group', { name: /連絡を記録する/ })
+      fireEvent.click(within(form).getByRole('radio', { name: 'つながらない' }))
+      click('記録する', form)
+      if (i === 0) {
+        await screen.findByText(/画面の患者と作業の患者が一致しないため/)
+        await waitFor(() => expect(screen.queryByRole('group', { name: /連絡を記録する/ })).toBeNull())
+      }
+    }
+    await waitFor(() => expect(posts(calls, '/contacts')).toHaveLength(2))
+    const [a, b] = posts(calls, '/contacts')
+    expect(b.body!.clientRequestId).not.toBe(a.body!.clientRequestId)
+  })
+})
