@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using Zero.CareSupport.Core;
 using Zero.CareSupport.Fhir;
+using Zero.Kernel.Identifiers;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
 
@@ -22,7 +23,8 @@ internal static class CareTaskEndpoints
     /// 書き込みの前の共通の確かめ。成功なら、作業の単位のトランザクションを開いたまま、ロックした作業の行を返す。失敗なら取り消して応答を返す。
     /// </summary>
     private static async Task<(TaskRow? Task, IResult? Error)> PrepareAsync(
-        CareDb care, IAuditRecorder audit, Guid taskId, RequestBody input, SourcePatientKey? key, bool allowClosed, int? expectedVersion, CancellationToken ct)
+        CareDb care, IAuditRecorder audit, IStaffDirectory staff, Guid taskId, RequestBody input, SourcePatientKey? key, bool allowClosed, int? expectedVersion,
+        CancellationToken ct)
     {
         var unitOfWork = care.UnitOfWork;
         await unitOfWork.BeginAsync(ct);
@@ -56,11 +58,35 @@ internal static class CareTaskEndpoints
 
         if (expectedVersion is { } version && version != task.Version)
         {
+            var lastChange = await LastChangeAsync(care, staff, task, ct);
             await unitOfWork.RollbackAsync(ct);
-            return (null, CareInput.VersionConflict());
+            return (null, CareInput.VersionConflict(lastChange));
         }
 
         return (task, null);
+    }
+
+    /// <summary>
+    /// 409 version-conflict に添える「最後に変えた職員・日時・自分か」（12.11 の3、UI-6-7）。作業の版を進めるのは割当・引継ぎと閉じる・取り消すだけなので、
+    /// その2つの最後のものを返す。ここに来るのは、操作の権限があり（403 でない）、同じ医療機関の作業が見つかり（404 でない）、患者の鍵も合った要求だけ。
+    /// </summary>
+    private static async Task<object?> LastChangeAsync(CareDb care, IStaffDirectory staff, TaskRow task, CancellationToken ct)
+    {
+        var assignment = await care.Db.TaskAssignments.AsNoTracking().Where(a => a.TaskId == task.Id)
+            .OrderByDescending(a => a.ChangedAt).ThenByDescending(a => a.Id).FirstOrDefaultAsync(ct);
+        (StaffId By, DateTimeOffset At, string Kind)? last = assignment is null ? null : (assignment.ChangedBy, assignment.ChangedAt, assignment.Kind);
+        if (task.ClosedAt is { } closedAt && task.ClosedBy is { } closedBy && (last is null || closedAt >= last.Value.At))
+        {
+            last = (closedBy, closedAt, task.Status == "cancelled" ? "cancelled" : "closed");
+        }
+
+        if (last is not { } change)
+        {
+            return null;
+        }
+
+        var names = await staff.GetDisplayNamesAsync([change.By], ct);
+        return new { displayName = names.GetValueOrDefault(change.By), changedAt = change.At, isCurrentUser = change.By == care.CurrentStaff, kind = change.Kind };
     }
 
     private static AuditTarget TargetOf(Guid taskId) => new(AuditTargetType.CareTask, new AuditTargetId(taskId));
@@ -74,13 +100,13 @@ internal static class CareTaskEndpoints
         var version = CareInput.ReadInt(input, "expectedVersion", "読んだときの版（expectedVersion）を指定してください");
         var to = CareInput.ReadGuid(input, "toStaffId", "担当にする職員の指定が正しくありません");
         var memo = CareInput.ReadNote(input, "memo");
-        var (task, error) = await PrepareAsync(care, audit, taskId, input, key, allowClosed: false, version, ct);
+        var (task, error) = await PrepareAsync(care, audit, staff, taskId, input, key, allowClosed: false, version, ct);
         if (task is null)
         {
             return error!;
         }
 
-        var toStaff = new Zero.Kernel.Identifiers.StaffId(to!.Value);
+        var toStaff = new StaffId(to!.Value);
         if (!await staff.CanStaffPerformAsync(toStaff, Operation.CareTaskHandle, ct))
         {
             await care.UnitOfWork.RollbackAsync(ct);
@@ -118,7 +144,7 @@ internal static class CareTaskEndpoints
 
     // ---- 連絡の試み（POST /tasks/{taskId}/contacts） ----
 
-    public static async Task<IResult> ContactAsync(Guid taskId, JsonElement body, CareDb care, IAuditRecorder audit, CancellationToken ct)
+    public static async Task<IResult> ContactAsync(Guid taskId, JsonElement body, CareDb care, IStaffDirectory staff, IAuditRecorder audit, CancellationToken ct)
     {
         var input = RequestBody.Read(body, "patientKey", "clientRequestId", "attemptedAt", "method", "result", "note");
         var key = CareInput.ReadPatientKey(input);
@@ -126,8 +152,10 @@ internal static class CareTaskEndpoints
         var attemptedAt = CareInput.ReadDateTime(input, "attemptedAt", "試みた日時（オフセットつき）が正しくありません");
         var method = CareInput.ReadCode<ContactMethod>(input, "method", "連絡の方法を選んでください");
         var result = CareInput.ReadCode<ContactResult>(input, "result", "連絡の結果を選んでください");
-        var note = CareInput.ReadNote(input, "note");
-        var (task, error) = await PrepareAsync(care, audit, taskId, input, key, allowClosed: true, expectedVersion: null, ct);
+
+        // 方法か結果が「その他」ならメモ必須（12.11 の7、REQ-807 の4。DB の CHECK でも守る）。
+        var note = CareInput.ReadNote(input, "note", required: method == ContactMethod.Other || result == ContactResult.Other);
+        var (task, error) = await PrepareAsync(care, audit, staff, taskId, input, key, allowClosed: true, expectedVersion: null, ct);
         if (task is null)
         {
             return error!;
@@ -171,13 +199,13 @@ internal static class CareTaskEndpoints
 
     // ---- 誤記の印（POST /tasks/{taskId}/contacts/{attemptId}/retraction） ----
 
-    public static async Task<IResult> RetractAsync(Guid taskId, Guid attemptId, JsonElement body, CareDb care, IAuditRecorder audit, CancellationToken ct)
+    public static async Task<IResult> RetractAsync(Guid taskId, Guid attemptId, JsonElement body, CareDb care, IStaffDirectory staff, IAuditRecorder audit, CancellationToken ct)
     {
         var input = RequestBody.Read(body, "patientKey", "clientRequestId", "reason");
         var key = CareInput.ReadPatientKey(input);
         var requestId = CareInput.ReadGuid(input, "clientRequestId", "送信の識別子（clientRequestId）が正しくありません");
         var reason = CareInput.ReadNote(input, "reason", required: true);
-        var (task, error) = await PrepareAsync(care, audit, taskId, input, key, allowClosed: true, expectedVersion: null, ct);
+        var (task, error) = await PrepareAsync(care, audit, staff, taskId, input, key, allowClosed: true, expectedVersion: null, ct);
         if (task is null)
         {
             return error!;
@@ -257,13 +285,26 @@ internal static class CareTaskEndpoints
 
     // ---- 閉じる（POST /tasks/{taskId}/close） ----
 
-    public static async Task<IResult> CloseAsync(Guid taskId, JsonElement body, CareDb care, CareSourceResolver sources, IAuditRecorder audit, CancellationToken ct)
+    /// <summary>
+    /// 作業を閉じる。本文の endEnrollment（{ expectedVersion }）があれば、同じトランザクションで台帳の登録も「他院へ移った」で終える（12.11 の6）。
+    /// 台帳も終える要求は、ほかのどの確かめよりも先に care.enrollment.manage を確かめ、持たなければ 403 で何も書かない（409 で他人の変更を教えない。12.14 の12(a)）。
+    /// 閉じ方の条件（visit_confirmed・unreachable）とメモの必須もここで確かめる（12.11 の7。画面で押せなくするのは補助）。
+    /// </summary>
+    public static async Task<IResult> CloseAsync(
+        Guid taskId, JsonElement body, CareDb care, CareSourceResolver sources, IStaffDirectory staff, IAuthorizationDenialLog denials, IAuditRecorder audit,
+        CancellationToken ct)
     {
-        var input = RequestBody.Read(body, "patientKey", "expectedVersion", "outcome", "appointmentRef", "note");
+        var input = RequestBody.Read(body, "patientKey", "expectedVersion", "outcome", "appointmentRef", "note", "endEnrollment");
+        if (input.Has("endEnrollment") && !await CanEndEnrollmentAsync(care, staff, denials, audit, ct))
+        {
+            return CareInput.Problem(StatusCodes.Status403Forbidden, "forbidden", "台帳の登録を終えるのは医師・看護師です（何も変えていません）");
+        }
+
         var key = CareInput.ReadPatientKey(input);
         var version = CareInput.ReadInt(input, "expectedVersion", "読んだときの版（expectedVersion）を指定してください");
         var outcome = CareInput.ReadCode<TaskOutcome>(input, "outcome", "閉じたときの結果を選んでください");
-        var note = CareInput.ReadNote(input, "note");
+        var note = CareInput.ReadNote(input, "note", required: outcome is TaskOutcome.Declined or TaskOutcome.Other);
+        var endEnrollmentVersion = ReadEndEnrollment(input, outcome);
         var refText = input.String("appointmentRef", "予定の参照が正しくありません");
         SourceRef? appointmentRef = null;
         if (outcome == TaskOutcome.AppointmentBooked)
@@ -282,7 +323,7 @@ internal static class CareTaskEndpoints
             input.Errors["appointmentRef"] = ["予約の指定は「対応済み（予約あり）」のときだけです"];
         }
 
-        var (task, error) = await PrepareAsync(care, audit, taskId, input, key, allowClosed: false, version, ct);
+        var (task, error) = await PrepareAsync(care, audit, staff, taskId, input, key, allowClosed: false, version, ct);
         if (task is null)
         {
             return error!;
@@ -306,15 +347,40 @@ internal static class CareTaskEndpoints
                 return check;
             }
 
-            (task, error) = await PrepareAsync(care, audit, taskId, input, key, allowClosed: false, version, ct);
+            (task, error) = await PrepareAsync(care, audit, staff, taskId, input, key, allowClosed: false, version, ct);
             if (task is null)
             {
                 return error!;
             }
         }
 
+        if (await OutcomeNotAllowedAsync(care, task, outcome!.Value, ct) is { } notAllowed)
+        {
+            await care.UnitOfWork.RollbackAsync(ct);
+            return notAllowed;
+        }
+
+        EnrollmentRow? enrollment = null;
+        if (endEnrollmentVersion is { } expectedEnrollmentVersion)
+        {
+            // 作業と台帳は複合の外部キーで同じ患者（5.2節）なので、患者の鍵の照らしは上の作業に対する1回で足りる。
+            await care.LockEnrollmentAsync(task.EnrollmentId, ct);
+            enrollment = await care.Db.Enrollments.AsNoTracking().SingleAsync(e => e.Id == task.EnrollmentId, ct);
+            if (enrollment.Status != CareCodes.Code(EnrollmentStatus.Active))
+            {
+                await care.UnitOfWork.RollbackAsync(ct);
+                return CareInput.Problem(StatusCodes.Status409Conflict, "enrollment-not-active", "台帳の登録は、すでに終わっています（作業も閉じていません）");
+            }
+
+            if (enrollment.Version != expectedEnrollmentVersion)
+            {
+                await care.UnitOfWork.RollbackAsync(ct);
+                return CareInput.Problem(StatusCodes.Status409Conflict, "enrollment-version-conflict", "台帳の登録が、読んだ後に変わりました（作業も台帳も変えていません）。読み直してください");
+            }
+        }
+
         var now = care.Now();
-        var outcomeCode = CareCodes.Code(outcome!.Value);
+        var outcomeCode = CareCodes.Code(outcome.Value);
         var refValue = appointmentRef?.Value;
         var updated = await care.ExecuteAsync($"""
             UPDATE care.task SET status = 'done', outcome = {outcomeCode}, outcome_appointment_ref = {refValue},
@@ -327,8 +393,89 @@ internal static class CareTaskEndpoints
         }
 
         audit.Record(new AuditEvent(AuditAction.CareTaskClosed, AuditOutcome.Succeeded) { Target = TargetOf(taskId) });
+        if (enrollment is not null)
+        {
+            var reasonCode = CareCodes.Code(EnrollmentEndReason.Transferred);
+            var ended = await care.ExecuteAsync($"""
+                UPDATE care.enrollment SET status = 'ended', ended_at = {now}, ended_by = {care.CurrentStaff.Value}, end_reason = {reasonCode}, end_note = {note},
+                       version = version + 1
+                WHERE tenant_id = {care.Tenant} AND id = {enrollment.Id} AND status = 'active' AND version = {enrollment.Version}
+                """, ct);
+            if (ended != 1)
+            {
+                throw new InvalidOperationException("ロックした台帳の行を更新できませんでした（起きないはずの食い違い）。");
+            }
+
+            audit.Record(new AuditEvent(AuditAction.CareEnrollmentEnded, AuditOutcome.Succeeded) { Target = new AuditTarget(AuditTargetType.CareEnrollment, new AuditTargetId(enrollment.Id)) });
+        }
+
         await care.UnitOfWork.CommitAsync(ct);
-        return Results.Ok(new { taskId, version = task.Version + 1, status = "done", outcome = outcomeCode, appointmentRef = refValue });
+        return Results.Ok(new { taskId, version = task.Version + 1, status = "done", outcome = outcomeCode, appointmentRef = refValue, enrollmentEnded = enrollment is not null });
+    }
+
+    /// <summary>本文の endEnrollment（{ expectedVersion }）。受け付けるのは「他院へ移った」で閉じるときだけ（それ以外は 400。12.11 の6）。</summary>
+    private static int? ReadEndEnrollment(RequestBody input, TaskOutcome? outcome)
+    {
+        if (input.Element("endEnrollment") is not { } element)
+        {
+            return null;
+        }
+
+        if (element.ValueKind != JsonValueKind.Object || element.EnumerateObject().Any(p => p.Name != "expectedVersion")
+            || !element.TryGetProperty("expectedVersion", out var version) || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var value))
+        {
+            input.Errors["endEnrollment"] = ["台帳の登録の版（endEnrollment.expectedVersion）を指定してください"];
+            return null;
+        }
+
+        if (outcome is not null and not TaskOutcome.Transferred)
+        {
+            input.Errors["endEnrollment"] = ["台帳の登録も終えられるのは「他院へ移った」で閉じるときだけです"];
+            return null;
+        }
+
+        return value;
+    }
+
+    /// <summary>台帳も終える権限（care.enrollment.manage）。持たなければ、拒んだことを拒否の記録と監査に残して false（REQ-701 の5）。</summary>
+    private static async Task<bool> CanEndEnrollmentAsync(CareDb care, IStaffDirectory staff, IAuthorizationDenialLog denials, IAuditRecorder audit, CancellationToken ct)
+    {
+        await care.UnitOfWork.BeginAsync(ct);
+        var allowed = await staff.CanStaffPerformAsync(care.CurrentStaff, Operation.CareEnrollmentManage, ct);
+        await care.UnitOfWork.RollbackAsync(ct);
+        if (allowed)
+        {
+            return true;
+        }
+
+        await care.UnitOfWork.BeginAsync(ct);
+        await denials.RecordAsync(Operation.CareEnrollmentManage.Id, ct);
+        audit.Record(new AuditEvent(AuditAction.AuthorizationDenied, AuditOutcome.Denied));
+        await care.UnitOfWork.CommitAsync(ct);
+        return false;
+    }
+
+    /// <summary>閉じ方の条件（12.11 の7、REQ-809 の1、HZ-219）。満たさなければ 422 outcome-not-allowed。</summary>
+    private static async Task<IResult?> OutcomeNotAllowedAsync(CareDb care, TaskRow task, TaskOutcome outcome, CancellationToken ct)
+    {
+        if (outcome == TaskOutcome.VisitConfirmed && task.LastMatchState != CareCodes.Code(MatchState.NoLongerMatching))
+        {
+            return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed",
+                "「受診を確かめた」は、作業に「条件に当たらなくなった」の印があるときだけ選べます");
+        }
+
+        if (outcome == TaskOutcome.Unreachable)
+        {
+            var attempts = await care.Db.ContactAttempts.AsNoTracking().Where(c => c.TaskId == task.Id).Select(c => new { c.Id, c.EntryKind, c.EnteredInErrorOf }).ToListAsync(ct);
+            var retracted = attempts.Where(a => a.EntryKind == "retraction").Select(a => a.EnteredInErrorOf).ToHashSet();
+            if (!attempts.Any(a => a.EntryKind == "attempt" && !retracted.Contains(a.Id)))
+            {
+                return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed",
+                    "「連絡がつかない」は、誤記の印の付いていない連絡の記録が1件以上あるときだけ選べます");
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -372,14 +519,14 @@ internal static class CareTaskEndpoints
 
     // ---- 取消（POST /tasks/{taskId}/cancel） ----
 
-    public static async Task<IResult> CancelAsync(Guid taskId, JsonElement body, CareDb care, IAuditRecorder audit, CancellationToken ct)
+    public static async Task<IResult> CancelAsync(Guid taskId, JsonElement body, CareDb care, IStaffDirectory staff, IAuditRecorder audit, CancellationToken ct)
     {
         var input = RequestBody.Read(body, "patientKey", "expectedVersion", "reason", "note");
         var key = CareInput.ReadPatientKey(input);
         var version = CareInput.ReadInt(input, "expectedVersion", "読んだときの版（expectedVersion）を指定してください");
         var reason = CareInput.ReadCode<TaskCancelReason>(input, "reason", "取消の理由を選んでください");
-        var note = CareInput.ReadNote(input, "note");
-        var (task, error) = await PrepareAsync(care, audit, taskId, input, key, allowClosed: false, version, ct);
+        var note = CareInput.ReadNote(input, "note", required: reason == TaskCancelReason.Other); // 「その他」はメモ必須（12.11 の7、REQ-809 の2）
+        var (task, error) = await PrepareAsync(care, audit, staff, taskId, input, key, allowClosed: false, version, ct);
         if (task is null)
         {
             return error!;

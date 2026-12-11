@@ -51,6 +51,7 @@ public static class CareSupportModule
         care.MapGet("/tasks", CareReadEndpoints.ListAsync).RequireOperation(Operation.CareTaskRead);
         care.MapGet("/tasks/{taskId}", CareReadEndpoints.DetailAsync).RequireOperation(Operation.CareTaskRead);
         care.MapGet("/tasks/{taskId}/fhir", CareReadEndpoints.FhirAsync).RequireOperation(Operation.CareTaskRead);
+        care.MapGet("/staff-candidates", CareReadEndpoints.StaffCandidatesAsync).RequireOperation(Operation.CareTaskHandle);
         care.MapGet("/extraction-runs/latest", CareReadEndpoints.LatestRunAsync).RequireOperation(Operation.CareTaskRead);
         care.MapPost("/extraction-runs", CareReadEndpoints.ExtractAsync).RequireOperation(Operation.CareExtractionRun);
 

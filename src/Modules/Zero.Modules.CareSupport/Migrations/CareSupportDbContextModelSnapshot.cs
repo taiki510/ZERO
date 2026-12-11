@@ -106,6 +106,8 @@ namespace Zero.Modules.CareSupport.Migrations
 
                             t.HasCheckConstraint("ck_contact_attempt_note", "note IS NULL OR char_length(btrim(note)) BETWEEN 1 AND 2000");
 
+                            t.HasCheckConstraint("ck_contact_attempt_other_note", "note IS NOT NULL OR ((method IS NULL OR method <> 'other') AND (result IS NULL OR result <> 'other'))");
+
                             t.HasCheckConstraint("ck_contact_attempt_result", "result IS NULL OR result IN ('reached','not_reached','message_left','wrong_number','other')");
                         });
                 });
@@ -643,7 +645,9 @@ namespace Zero.Modules.CareSupport.Migrations
 
                             t.HasCheckConstraint("ck_task_match_state", "last_match_state IS NULL OR last_match_state IN ('matching','no_longer_matching','out_of_scope','unreadable')");
 
-                            t.HasCheckConstraint("ck_task_outcome", "((status = 'done') = (outcome IS NOT NULL)) AND (outcome IS NULL OR outcome IN ('appointment_booked','transferred','unreachable','other'))");
+                            t.HasCheckConstraint("ck_task_note_required", "close_note IS NOT NULL OR ((outcome IS NULL OR outcome NOT IN ('declined','other')) AND (cancel_reason IS NULL OR cancel_reason <> 'other'))");
+
+                            t.HasCheckConstraint("ck_task_outcome", "((status = 'done') = (outcome IS NOT NULL)) AND (outcome IS NULL OR outcome IN ('appointment_booked','transferred','unreachable','other','visit_confirmed','declined'))");
 
                             t.HasCheckConstraint("ck_task_outcome_appointment", "(outcome IS NOT DISTINCT FROM 'appointment_booked') = (outcome_appointment_ref IS NOT NULL) AND (outcome_appointment_ref IS NULL OR outcome_appointment_ref ~ '^[0-9A-Za-z][0-9A-Za-z:._-]{0,127}$')");
 

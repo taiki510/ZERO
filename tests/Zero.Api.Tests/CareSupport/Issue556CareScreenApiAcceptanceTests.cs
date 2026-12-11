@@ -18,7 +18,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 12.11 の6 の「enrollment」は { enrollmentId, version, status, primaryStaff }（status は active／ended）。
 /// </summary>
 [Trait("Issue", "556")]
-[Trait("Status", "Pending")]
 public sealed class Issue556CareScreenApiAcceptanceTests : CareTestBase
 {
     private const string LastChangeField = "lastChange";
@@ -99,7 +98,7 @@ public sealed class Issue556CareScreenApiAcceptanceTests : CareTestBase
         Assert.False((bool?)asB["assignee"]!["isCurrentUser"]); // 同じ作業でも、読む職員で変わる
 
         // 閉じた後も条件に当たり続ける欄の行にも、一覧の行と同じ形の患者の表示（読めなければ患者IDだけ）が付く
-        Assert.Equal(HttpStatusCode.OK, (await ContactAsync(c, taskId, "P-0002", c.NurseA, "wrong_number")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await ContactAsync(c, taskId, "P-0002", c.NurseA, "wrong_number")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await CloseAsync(c, taskId, "P-0002", c.NurseA, "unreachable")).StatusCode);
         AdvanceDays(1);
         await ExtractOkAsync(c);
@@ -114,7 +113,7 @@ public sealed class Issue556CareScreenApiAcceptanceTests : CareTestBase
     {
         var c = await SetUpCareAsync();
         var taskId = await OpenCase02TaskAsync(c);
-        Assert.Equal(HttpStatusCode.OK, (await ContactAsync(c, taskId, "P-0002", c.NurseA, "wrong_number")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await ContactAsync(c, taskId, "P-0002", c.NurseA, "wrong_number")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await CloseAsync(c, taskId, "P-0002", c.NurseA, "unreachable")).StatusCode);
         AdvanceDays(1);
         await ExtractOkAsync(c);
@@ -232,7 +231,7 @@ public sealed class Issue556CareScreenApiAcceptanceTests : CareTestBase
     {
         var c = await SetUpCareAsync();
         var taskId = await OpenCase02TaskAsync(c);
-        Assert.Equal(HttpStatusCode.OK, (await ContactAsync(c, taskId, "P-0002", c.NurseA, "wrong_number")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await ContactAsync(c, taskId, "P-0002", c.NurseA, "wrong_number")).StatusCode);
         var before = await TablesRowCountAsync(c);
         foreach (var outcome in new[] { "other", "unreachable", "declined", "appointment_booked" })
         {
@@ -289,7 +288,7 @@ public sealed class Issue556CareScreenApiAcceptanceTests : CareTestBase
         var enrollmentId = (string)detail["enrollment"]!["enrollmentId"]!;
         var primary = await (await As(c.NurseA)).PostAsync($"{Care}/enrollments/{enrollmentId}/primary-staff", new JsonObject
         {
-            ["patientKey"] = Key("P-0002"), ["expectedVersion"] = oldVersion, ["primaryStaffId"] = c.NurseB.StaffId.ToString(),
+            ["patientKey"] = Key("P-0002"), ["expectedVersion"] = oldVersion, ["staffId"] = c.NurseB.StaffId.ToString(),
         });
         Assert.Equal(HttpStatusCode.OK, primary.StatusCode);
         var before = await TablesRowCountAsync(c);

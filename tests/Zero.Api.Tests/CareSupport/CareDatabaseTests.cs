@@ -189,9 +189,10 @@ public sealed class CareDatabaseTests : CareTestBase
         // 実行の行のない作業は、コミットできない。開いた作業の一意（患者・種類ごとに1つ）に当たらないよう取り消した作業として入れ、
         // 状態ごとの列の組の CHECK（5.2。cancelled なら cancel_reason・closed_at・closed_by が要る）は満たす。CHECK は行を入れたときに、
         // 遅らせた外部キーはコミットのときに照らすので、CHECK を満たさないと外部キーの違反まで届かない
+        // （理由が「その他」だとメモ必須の CHECK（#556）に先に当たるので、メモの要らない created_in_error にする）
         Assert.Equal(ForeignKey, await SqlStateAsync("""
             INSERT INTO care.task (tenant_id, id, kind, enrollment_id, patient_key_system, patient_key_value, status, created_at, created_by_run_id, fact_fingerprint, version, cancel_reason, closed_at, closed_by)
-            SELECT tenant_id, gen_random_uuid(), kind, enrollment_id, patient_key_system, patient_key_value, 'cancelled', created_at, gen_random_uuid(), fact_fingerprint, 1, 'other', now(), @s
+            SELECT tenant_id, gen_random_uuid(), kind, enrollment_id, patient_key_system, patient_key_value, 'cancelled', created_at, gen_random_uuid(), fact_fingerprint, 1, 'created_in_error', now(), @s
             FROM care.task LIMIT 1
             """, ("s", c.NurseA.StaffId)));
     }
