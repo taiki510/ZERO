@@ -20,7 +20,9 @@
 #   scripts/ci-select-jobs.sh <イベント名> <PRのブランチ名> --files
 #       標準入力の、変わったファイルの一覧（1行1件）から決める。
 # 出力（標準出力。$GITHUB_OUTPUT にそのまま足せる形）
-#   backend= frontend= e2e= container= ops=   それぞれのジョブを流すか（true か false）
+#   backend= frontend= e2e= container_job= ops=   それぞれのジョブを流すか（true か false）
+#     コンテナのジョブだけ名前に _job を付ける。ワークフローの outputs の鍵を container: と書くと、イメージの固定の検査
+#     （scripts/check-image-pins.sh）が、コンテナのイメージの指定（ジョブの container:）と読んで落とすため
 #   acceptance=                               受入テストのブランチの規則で、実装がないと落ちるジョブを外したか
 #   決めた理由とファイルごとの種類は標準エラーに書く。
 # 終了コード：0（判定できないときも、すべて流す答えを出して 0）、2（使い方の誤り）
@@ -35,16 +37,16 @@ case "$mode" in
   *) usage ;;
 esac
 
-backend=false; frontend=false; e2e=false; container=false; ops=false; acceptance=false
+backend=false; frontend=false; e2e=false; container_job=false; ops=false; acceptance=false
 
 emit() {
-  printf 'backend=%s\nfrontend=%s\ne2e=%s\ncontainer=%s\nops=%s\nacceptance=%s\n' \
-    "$backend" "$frontend" "$e2e" "$container" "$ops" "$acceptance"
+  printf 'backend=%s\nfrontend=%s\ne2e=%s\ncontainer_job=%s\nops=%s\nacceptance=%s\n' \
+    "$backend" "$frontend" "$e2e" "$container_job" "$ops" "$acceptance"
   exit 0
 }
 run_all() {
   echo "すべて流す：$1" >&2
-  backend=true; frontend=true; e2e=true; container=true; ops=true; acceptance=false
+  backend=true; frontend=true; e2e=true; container_job=true; ops=true; acceptance=false
   emit
 }
 
@@ -90,20 +92,20 @@ kind_of() {
 # jobs_of <種類>：その種類のファイルが変わったときに流すジョブ（空白区切り）。unknown はすべて
 jobs_of() {
   case "$1" in
-    workflow) echo "backend frontend e2e container ops" ;;
-    deploy) echo "backend e2e container ops" ;;
-    product|build-config) echo "backend e2e container" ;;
+    workflow) echo "backend frontend e2e container_job ops" ;;
+    deploy) echo "backend e2e container_job ops" ;;
+    product|build-config) echo "backend e2e container_job" ;;
     test-backend|doc-read-by-tests) echo "backend" ;;
-    web-package) echo "backend frontend e2e container ops" ;;
-    web-lock) echo "frontend e2e container ops" ;;
-    web-read-by-tests) echo "backend frontend e2e container" ;;
-    test-web|web) echo "frontend e2e container" ;;
+    web-package) echo "backend frontend e2e container_job ops" ;;
+    web-lock) echo "frontend e2e container_job ops" ;;
+    web-read-by-tests) echo "backend frontend e2e container_job" ;;
+    test-web|web) echo "frontend e2e container_job" ;;
     dev-app) echo "backend e2e ops" ;;
     fhir-fetch|gate-list|dev-app-skill) echo "backend ops" ;;
     ops) echo "ops" ;;
-    dockerignore) echo "e2e container" ;;
+    dockerignore) echo "e2e container_job" ;;
     doc|experiment) echo "" ;;
-    *) echo "backend frontend e2e container ops" ;;
+    *) echo "backend frontend e2e container_job ops" ;;
   esac
 }
 
@@ -139,7 +141,7 @@ while IFS= read -r f; do
   test_or_doc "$k" || only_test_or_doc=false
   for j in $(jobs_of "$k"); do
     case "$j" in
-      backend) backend=true ;; frontend) frontend=true ;; e2e) e2e=true ;; container) container=true ;; ops) ops=true ;;
+      backend) backend=true ;; frontend) frontend=true ;; e2e) e2e=true ;; container_job) container_job=true ;; ops) ops=true ;;
     esac
   done
 done <<<"$files"
@@ -148,6 +150,6 @@ done <<<"$files"
 
 if [[ "$branch" == test/* && "$only_test_or_doc" == true ]]; then
   echo "受入テストのブランチ（$branch）で、変わったのは試験と文書だけ：実装がないと落ちるジョブ（バックエンド・画面・通し試験・コンテナ）を流さない。取り込みの検査はこのPRを止める" >&2
-  backend=false; frontend=false; e2e=false; container=false; acceptance=true
+  backend=false; frontend=false; e2e=false; container_job=false; acceptance=true
 fi
 emit

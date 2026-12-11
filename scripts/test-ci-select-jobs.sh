@@ -22,7 +22,7 @@ export GIT_CONFIG_NOSYSTEM=1 HOME="$T/home"
 mkdir -p "$HOME"
 
 pass=0; fail=0
-ALL="backend frontend e2e container ops"
+ALL="backend frontend e2e container_job ops"
 
 # want <説明> <流すジョブ（空白区切り。空なら1つも流さない）> <acceptance> <出力>
 want() {
@@ -31,7 +31,7 @@ want() {
     if [[ " $jobs " == *" $j "* ]]; then expected+="$j=true"$'\n'; else expected+="$j=false"$'\n'; fi
   done
   expected+="acceptance=$acc"
-  got="$(grep -E '^(backend|frontend|e2e|container|ops|acceptance)=' <<<"$out")"
+  got="$(grep -E '^(backend|frontend|e2e|container_job|ops|acceptance)=' <<<"$out")"
   if [[ "$got" == "$expected" ]]; then pass=$((pass + 1)); echo "  通過：$desc"
   else fail=$((fail + 1)); echo "  失敗：$desc"; echo "    期待："; sed 's/^/      /' <<<"$expected"; echo "    実際："; sed 's/^/      /' <<<"$out"; fi
 }
@@ -40,11 +40,11 @@ files() { tr ',' '\n' <<<"$2" | "$sel" "${3:-pull_request}" "$1" --files 2>/dev/
 
 echo "== 種類ごとの例（--files）"
 want "製品だけ（src/）：バックエンド・通し試験・コンテナを流し、画面と運用のスクリプトは流さない" \
-  "backend e2e container" false "$(files feat/1-x src/Modules/Zero.Modules.Patients/PatientService.cs,src/Zero.Api/Program.cs)"
+  "backend e2e container_job" false "$(files feat/1-x src/Modules/Zero.Modules.Patients/PatientService.cs,src/Zero.Api/Program.cs)"
 want "画面だけ（web/src/）：画面・通し試験・コンテナを流し、バックエンドと運用のスクリプトは流さない" \
-  "frontend e2e container" false "$(files feat/1-x web/src/patients/PatientScreen.tsx)"
+  "frontend e2e container_job" false "$(files feat/1-x web/src/patients/PatientScreen.tsx)"
 want "画面の依存部品の固定（web/package-lock.json）：画面・通し試験・コンテナに加え、運用のスクリプト（ブラウザのイメージとの版の照合）も流す。バックエンドの試験は読まない" \
-  "frontend e2e container ops" false "$(files fix/1-x web/package-lock.json)"
+  "frontend e2e container_job ops" false "$(files fix/1-x web/package-lock.json)"
 want "スクリプトだけ（scripts/）：運用のスクリプトだけを流す" \
   "ops" false "$(files infra/1-x scripts/pm-loop.sh,scripts/host/stall-watch.sh)"
 want "フック・スキル（.claude/）：運用のスクリプトだけを流す" \
@@ -54,11 +54,11 @@ want "試験だけ（tests/。test/ 以外のブランチ）：バックエン�
 want "文書と混ざったもの（スクリプトと docs/process/）：運用のスクリプトだけを流す" \
   "ops" false "$(files infra/1-x scripts/pm-cycle.sh,docs/process/workflow.md,CLAUDE.md)"
 want "文書と混ざったもの（製品と docs/specs/・README）：製品の分を流す" \
-  "backend e2e container" false "$(files feat/1-x src/Zero.Api/Program.cs,docs/specs/x.md,README.md)"
+  "backend e2e container_job" false "$(files feat/1-x src/Zero.Api/Program.cs,docs/specs/x.md,README.md)"
 want "バックエンドの試験が読む文書（docs/adr/ など）とスクリプト：バックエンドも流す" \
   "backend ops" false "$(files infra/1-x docs/adr/0012-audit-transaction-and-hash-chain.md,scripts/pm-loop.sh)"
 want "画面とスクリプトが混ざったもの：両方の分を足し合わせる" \
-  "frontend e2e container ops" false "$(files feat/1-x web/src/a.ts,scripts/agents.sh)"
+  "frontend e2e container_job ops" false "$(files feat/1-x web/src/a.ts,scripts/agents.sh)"
 want "通し試験の起動の道具（scripts/dev-app.sh。バックエンドの DevelopmentSeedTests も読む）：バックエンド・通し試験・運用のスクリプトを流す" \
   "backend e2e ops" false "$(files infra/1-x scripts/dev-app.sh)"
 want "起動の道具のスキル（.claude/skills/dev-app/。DevelopmentSeedTests が読む）：バックエンドと運用のスクリプトを流す" \
@@ -68,19 +68,19 @@ want "関門のファイルの一覧（scripts/protected-paths.regex。DatabaseP
 want "画面の部品の一覧（web/package.json。ClientRequirementsTests も読む）：すべて流す" \
   "$ALL" false "$(files fix/1-x web/package.json)"
 want "画面の入口と公開のファイル（web/index.html・web/public/。ClientRequirementsTests が読む）：バックエンドも流す" \
-  "backend frontend e2e container" false "$(files feat/1-x web/index.html,web/public/manifest.webmanifest)"
+  "backend frontend e2e container_job" false "$(files feat/1-x web/index.html,web/public/manifest.webmanifest)"
 want "web/ の下のインストーラの形のファイル（大文字の拡張子でも。ClientRequirementsTests が探す）：バックエンドも流す" \
-  "backend frontend e2e container" false "$(files feat/1-x web/public/Setup.EXE)"
+  "backend frontend e2e container_job" false "$(files feat/1-x web/public/Setup.EXE)"
 want "web/e2e/ の下でもインストーラの形なら、試験のファイルとして扱わない（test/ でも重いジョブを流す）" \
-  "backend frontend e2e container" false "$(files test/1-x web/e2e/x.dmg)"
+  "backend frontend e2e container_job" false "$(files test/1-x web/e2e/x.dmg)"
 want "バックエンドの試験が呼ぶスクリプト（scripts/fetch-fhir-packages.sh）：バックエンドと運用のスクリプトを流す" \
   "backend ops" false "$(files infra/1-x scripts/fetch-fhir-packages.sh)"
 want "ビルドの設定（Directory.Packages.props・global.json・Zero.slnx・.editorconfig）：バックエンド・通し試験・コンテナを流す" \
-  "backend e2e container" false "$(files deps/1-x Directory.Packages.props,global.json,Zero.slnx,.editorconfig)"
+  "backend e2e container_job" false "$(files deps/1-x Directory.Packages.props,global.json,Zero.slnx,.editorconfig)"
 want "配布の定義（deploy/）：画面以外のすべてを流す" \
-  "backend e2e container ops" false "$(files infra/1-x deploy/compose.yaml)"
+  "backend e2e container_job ops" false "$(files infra/1-x deploy/compose.yaml)"
 want "コンテナに入れるものの一覧（.dockerignore）：通し試験とコンテナを流す" \
-  "e2e container" false "$(files infra/1-x .dockerignore)"
+  "e2e container_job" false "$(files infra/1-x .dockerignore)"
 want "CIの定義（.github/）：すべて流す" \
   "$ALL" false "$(files infra/1-x .github/workflows/ci.yml)"
 want "実験（experiments/。CIのどのジョブも読まない）とスクリプト：運用のスクリプトだけを流す" \
@@ -92,11 +92,11 @@ want "test/ で試験だけ（tests/）：実装がないと落ちるジョブ�
 want "test/ で試験（tests/・画面の試験・通し試験）と文書だけ：流さず、acceptance=true" \
   "" true "$(files test/556-care-screen tests/Zero.Api.Tests/A.cs,web/src/care/CareScreen.test.tsx,web/e2e/care.e2e.ts,docs/specs/care.md)"
 want "test/ で実装（src/）を含む（受入テストの上に実装を足したPR）：ふつうの規則どおりに流す" \
-  "backend e2e container" false "$(files test/430-medical-data tests/Zero.Api.Tests/A.cs,src/Modules/Zero.Modules.Orders/Order.cs)"
+  "backend e2e container_job" false "$(files test/430-medical-data tests/Zero.Api.Tests/A.cs,src/Modules/Zero.Modules.Orders/Order.cs)"
 want "test/ で画面の実装（試験でない web/src/）を含む：ふつうの規則どおりに流す" \
-  "frontend e2e container" false "$(files test/88-banner web/src/patients/PatientScreen.test.tsx,web/src/shell/PatientBanner.tsx)"
+  "frontend e2e container_job" false "$(files test/88-banner web/src/patients/PatientScreen.test.tsx,web/src/shell/PatientBanner.tsx)"
 want "test/ で画面の試験の準備（web/src/test-setup.ts。試験のファイルの形でない）を含む：ふつうの規則どおりに流す" \
-  "frontend e2e container" false "$(files test/1-x web/src/a.test.ts,web/src/test-setup.ts)"
+  "frontend e2e container_job" false "$(files test/1-x web/src/a.test.ts,web/src/test-setup.ts)"
 want "test/ でスクリプトを含む：ふつうの規則どおりに流す（試験の分のバックエンドも流す）" \
   "backend ops" false "$(files test/1-x tests/Zero.Api.Tests/A.cs,scripts/pm-loop.sh)"
 want "testing/ のように test/ で始まらないブランチは、受入テストの規則を当てない" \
@@ -145,7 +145,7 @@ git_sel() { (cd "$T/repo" && "$sel" pull_request "$1" --git "$2" 2>/dev/null); }
 change_product() { put src/A.cs changed; put docs/b.md new; }
 pr_merge feat/1-x change_product
 want "製品と文書を変えたPR：比較元の先端との差分で決め、main の側で変わったスクリプトは数えない" \
-  "backend e2e container" false "$(git_sel feat/1-x "$pr_head")"
+  "backend e2e container_job" false "$(git_sel feat/1-x "$pr_head")"
 want "HEAD の2つ目の親がPRの先端と違えば、すべて流す" \
   "$ALL" false "$(git_sel feat/1-x "$(G rev-parse main)")"
 want "PRの先端のハッシュの形がおかしければ、すべて流す" \
@@ -157,7 +157,7 @@ want "HEAD が取り込みのコミットでない（PRの先端そのものを�
 move_out_of_src() { G mv src/A.cs docs/moved-from-src.md; }
 pr_merge feat/2-x move_out_of_src
 want "src/ から文書へ名前を変えたファイルは、元の名前（src/）でも数える" \
-  "backend e2e container" false "$(git_sel feat/2-x "$pr_head")"
+  "backend e2e container_job" false "$(git_sel feat/2-x "$pr_head")"
 
 add_tests() { put tests/Zero.Api.Tests/NewAcceptanceTests.cs; }
 pr_merge test/3-x add_tests

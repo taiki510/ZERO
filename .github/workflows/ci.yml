@@ -42,7 +42,8 @@ jobs:
       backend: ${{ steps.select.outputs.backend }}
       frontend: ${{ steps.select.outputs.frontend }}
       e2e: ${{ steps.select.outputs.e2e }}
-      container: ${{ steps.select.outputs.container }}
+      # コンテナのジョブの答えは container_job（鍵を container: にすると、イメージの固定の検査がイメージの指定と読む）
+      container_job: ${{ steps.select.outputs.container_job }}
       ops: ${{ steps.select.outputs.ops }}
     steps:
       # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
@@ -263,7 +264,7 @@ jobs:
     # 条件の考え方は e2e と同じ
     needs: [changes, backend, frontend]
     if: >-
-      ${{ !cancelled() && needs.changes.outputs.container != 'false'
+      ${{ !cancelled() && needs.changes.outputs.container_job != 'false'
       && (needs.backend.result == 'success' || needs.backend.result == 'skipped')
       && (needs.frontend.result == 'success' || needs.frontend.result == 'skipped') }}
     steps:
