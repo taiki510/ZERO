@@ -79,6 +79,13 @@ public sealed partial class AuditAction
     public static readonly AuditAction PatientBackgroundNoneConfirmed = Define("patient.background_none_confirmed", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PatientBackgroundNoneReconfirmed = Define("patient.background_none_reconfirmed", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PatientLinkedAllergyChecked = Define("patient.linked_allergy_checked", ChainKind.Audit, requiresPatient: true);
+    // 保険の記録（#90、docs/specs/insurance.md 7.3節）。患者IDは書いた行・読んだ行の値から取る（patient-mismatch の拒否だけはパスの患者）。
+    // 保険者番号・記号・番号・受給者番号・理由は入れない（REQ-704 の2）。
+    public static readonly AuditAction PatientInsuranceRecorded = Define("patient.insurance_recorded", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientInsuranceUpdated = Define("patient.insurance_updated", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientInsuranceRetracted = Define("patient.insurance_retracted", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientInsuranceVerified = Define("patient.insurance_verified", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PatientInsuranceReviewAcknowledged = Define("patient.insurance_review_acknowledged", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordCreated = Define("record.created", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordUpdated = Define("record.updated", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordConfirmed = Define("record.confirmed", ChainKind.Audit, requiresPatient: true);
@@ -325,6 +332,18 @@ public sealed class AuditTargetType
 
     /// <summary>区分の台帳の行（patients.background_section_event の行。#89）。</summary>
     public static readonly AuditTargetType BackgroundSectionEvent = new("background_section_event");
+
+    /// <summary>患者の保険の一覧の閲覧（対象のIDは患者ID。#90、insurance.md 7.2節）。</summary>
+    public static readonly AuditTargetType PatientInsurances = new("patient_insurances");
+
+    /// <summary>保険の件（patients.insurance の行。#90）。</summary>
+    public static readonly AuditTargetType Insurance = new("insurance");
+
+    /// <summary>保険の件の版（patients.insurance_version の行。#90）。</summary>
+    public static readonly AuditTargetType InsuranceVersion = new("insurance_version");
+
+    /// <summary>保険の確かめの記録（patients.insurance_verification の行。#90）。</summary>
+    public static readonly AuditTargetType InsuranceVerification = new("insurance_verification");
 
     /// <summary>医療機関単位の書き出し（目録の exportId。#274）。</summary>
     public static readonly AuditTargetType TenantExport = new("tenant_export");

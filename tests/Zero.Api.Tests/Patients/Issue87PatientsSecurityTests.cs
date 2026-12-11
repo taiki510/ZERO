@@ -255,6 +255,13 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             "POST api/patients/{}/medical-background/entries/{}/reconfirmation",
             "POST api/patients/{}/medical-background/sections/{}/none-confirmations",
             "POST api/patients/{}/medical-background/sections/{}/none-reconfirmations",
+            // 保険の記録（#90、insurance.md 5節）
+            "GET api/patients/{}/insurances",
+            "POST api/patients/{}/insurances",
+            "POST api/patients/{}/insurances/{}/versions",
+            "POST api/patients/{}/insurances/{}/retraction",
+            "POST api/patients/{}/insurances/{}/verifications",
+            "POST api/patients/{}/insurances/{}/versions/{}/review-acknowledgement",
         ];
 
         var actual = Services.GetServices<EndpointDataSource>()
