@@ -31,6 +31,9 @@ dotnet test --no-build -c Release
 step "関門の変更検知の試験"
 scripts/test-gate-guard.sh
 
+step "CIで流すジョブの選び方の試験（種類ごとの例と、使い捨てのリポジトリの試しの取り込み）"
+scripts/test-ci-select-jobs.sh
+
 step "作業コピーごとのアプリの起動の試験（偽の docker と、重ね合わせた compose の構成）"
 scripts/test-dev-app.sh
 
