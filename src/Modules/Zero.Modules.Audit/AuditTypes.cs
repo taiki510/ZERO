@@ -128,6 +128,9 @@ public sealed partial class AuditAction
     public static readonly AuditAction RecordVoided = Define("record.voided", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordDraftDiscarded = Define("record.draft_discarded", ChainKind.Audit, requiresPatient: true);
 
+    /// <summary>確定した記録への追記の下書きを作った（#548、docs/specs/record-addenda.md 8節）。患者は元の記録の患者（＝追記の患者）、対象は追記の記録。本文は入れない。</summary>
+    public static readonly AuditAction RecordAddendumCreated = Define("record.addendum_created", ChainKind.Audit, requiresPatient: true);
+
     /// <summary>書き直しで、写す元の患者の記録が別の患者の下書きに写された（写す元の患者の側から辿れるように。対象は写す元の記録）。</summary>
     public static readonly AuditAction RecordRewriteSourceCopied = Define("record.rewrite_source_copied", ChainKind.Audit, requiresPatient: true);
 

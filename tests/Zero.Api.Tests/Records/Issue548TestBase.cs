@@ -7,7 +7,7 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Records;
 
 /// <summary>
-/// 確定した記録への追記（#548、M3-19、リスクA。REQ-322）の受入試験の共通部分。実装より先に、実装者とは別に qa が書いた。実装前の受入テスト。Status=Pending。
+/// 確定した記録への追記（#548、M3-19、リスクA。REQ-322）の受入試験の共通部分。実装より先に、実装者とは別に qa が書いた。実装前に書いた受入テスト（実装は #548 の実装の PR。Pending を外した）。
 /// 設計メモ：docs/specs/record-addenda.md（PR #648。6節の手順、7節の API、11.1 の試験の一覧）。危険事象：11.4 の案（番号は実装の PR で決まる）と HZ-101・HZ-103・HZ-108。
 /// 設計メモが決めていなくて推測した点（実装のときに食い違えば、設計メモか試験のどちらかを直す。PR 本文にも挙げた）：
 /// (1) 追記の作成の応答は 201 の {recordId, revision}（7.1）。冪等の再送は 200 で同じ形。
@@ -68,6 +68,25 @@ public abstract class Issue548TestBase : Issue422TestBase
         var body = await response.Content.ReadAsStringAsync(Ct);
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"追記の確定が {(int)response.StatusCode}: {body}");
         return (addendumId, (string)JsonNode.Parse(body)!["versionId"]!);
+    }
+
+    /// <summary>
+    /// 追記を訂正して確定し、新しい版の ID を返す。訂正の保存も clinicalAt を送らない（追記の日時は作成の時刻のまま。6.2・6.3）。
+    /// 医師の SOAP の訂正の補助（CorrectOkAsync）は clinicalAt を送るので、追記には使えない（実装の PR で足した）。
+    /// </summary>
+    protected static async Task<string> CorrectAddendumOkAsync(Browser browser, string addendumId, string patientId, string encounterId, string baseVersionId,
+        string reason, string s)
+    {
+        var (_, revision) = await StartCorrectionOkAsync(browser, addendumId, patientId, encounterId, baseVersionId);
+        var body = AddendumSaveBody(patientId, encounterId, revision, s);
+        body["correctionReason"] = reason;
+        var saved = await SaveAsync(browser, addendumId, body);
+        var savedBody = await saved.Content.ReadAsStringAsync(Ct);
+        Assert.True(saved.StatusCode == HttpStatusCode.OK, $"追記の訂正の保存が {(int)saved.StatusCode}: {savedBody}");
+        var response = await FinalizeAsync(browser, addendumId, patientId, encounterId, (int)JsonNode.Parse(savedBody)!["revision"]!);
+        var finalized = await response.Content.ReadAsStringAsync(Ct);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"追記の訂正の確定が {(int)response.StatusCode}: {finalized}");
+        return (string)JsonNode.Parse(finalized)!["versionId"]!;
     }
 
     /// <summary>追記の1行（受付ごとの一覧の finalizedVersions の元の行の addenda）を、元の recordId で探す。</summary>

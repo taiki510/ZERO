@@ -3,12 +3,11 @@ using Npgsql;
 namespace Zero.Api.Tests.Records;
 
 /// <summary>
-/// 追記の DB での守り（#548、リスクA。docs/specs/record-addenda.md の 5.1・5.3・11.1）の受入試験。実装前の受入テスト。Status=Pending。
+/// 追記の DB での守り（#548、リスクA。docs/specs/record-addenda.md の 5.1・5.3・11.1）の受入試験。実装前に書いた受入テスト（実装は #548 の実装の PR。Pending を外した）。
 /// アプリの確かめを通さず、実行用の接続（zero_app_login）から直接 INSERT して、外部キー・CHECK・所有者のトリガー（SQLSTATE ZR002）が止めることを見る。
 /// 各試験は、条件だけを正しくした「対照」が通ることも確かめ、止めた理由が狙った条件であることを示す（対照の行はセーブポイントで戻す）。
 /// 同時に走ったとき（5.3 の勧告ロック）は、実行用の2つの接続で、トランザクションを開いたまま交互に流す。危険事象：HZ-101・HZ-108。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue548AddendumDatabaseTests : Issue548TestBase
 {
     private const string Guard = "ZR002";

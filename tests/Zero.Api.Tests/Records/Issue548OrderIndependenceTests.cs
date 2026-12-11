@@ -8,7 +8,7 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Records;
 
 /// <summary>
-/// 追記の守りが、操作の順番を変えても成り立つか（#548、リスクA。docs/process/design-and-verification.md の 3.5、record-addenda.md 11.1 の「順番を変えても成り立つか」）。実装前の受入テスト。Status=Pending。
+/// 追記の守りが、操作の順番を変えても成り立つか（#548、リスクA。docs/process/design-and-verification.md の 3.5、record-addenda.md 11.1 の「順番を変えても成り立つか」）。実装前に書いた受入テスト（実装は #548 の実装の PR。Pending を外した）。
 /// 同じ読みの P1・P1' の受付で、操作を System.Random(種) で選んで並べた列を API で流し、1つの操作ごとに DB で次を確かめる（HZ-101・HZ-103・HZ-108）：
 ///  (a) 確定した版の行は、一度できたら全列そのまま（元の版も追記の版も）
 ///  (b) 追記の患者は元の記録の患者と同じ（P1 の記録に P1' の追記が付かない）
@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Records;
 ///  (e) どの応答も 5xx でない
 /// 落ちたときは、種と操作の列（操作の種類と対象の患者の印だけ）を失敗の文に出す。「相手の ID で送る」操作は、本文の患者・受付を相手のものに入れ替え、409 で何も変わらないことを確かめる。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue548OrderIndependenceTests : Issue548TestBase
 {
     private const int Steps = 60;

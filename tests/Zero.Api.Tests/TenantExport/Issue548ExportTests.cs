@@ -6,12 +6,11 @@ using Zero.Api.Tests.Auth;
 namespace Zero.Api.Tests.TenantExport;
 
 /// <summary>
-/// 追記の書き出し・取り込み（#548、リスクA。record-addenda.md 10節）の受入試験。実装前の受入テスト。Status=Pending。
+/// 追記の書き出し・取り込み（#548、リスクA。record-addenda.md 10節）の受入試験。実装前に書いた受入テスト（実装は #548 の実装の PR。Pending を外した）。
 /// 場面：元A（追記つきで訂正済み）、元B（追記を取消してから元も取消）、元C（破棄した追記の下書きと、取消した追記）。
 /// 取り込みの順（元の記録 → 元の版 → 追記の記録、追記の取消・破棄 → 元の取消）の往復で、追記と元の結び付き・取消の状態が戻ること（元の取消の行が追記の生きている行より先に来ると止まる設計の確かめ）。
 /// 危険事象 HZ-108：取り込み先で、取消した元の下に生きた追記が出ない。HZ-101：取り込み先で、追記の患者が元と違う行は入らない。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue548ExportTests : TenantExportTestBase
 {
     private sealed record Seeded(Setup S, string PatientId, string RecordA, string AddendumOnA, string RecordB, string AddendumOnB);
@@ -21,6 +20,8 @@ public sealed class Issue548ExportTests : TenantExportTestBase
     private async Task<Seeded> SeedAsync()
     {
         var s = await SetUpReceptionAsync();
+        // 取り込みは管理者のいない医療機関を拒む（access.no_admin）。拒む試験が別の理由で通らないよう、管理者を置く（実装の PR で足した）。
+        await CreateStaffAsync(s.Tenant, "test-admin-01", "試験 管理者一", Zero.Api.Tests.Authorization.Role.Admin);
         var patient = await RegisterOkAsync(s.Clerk, Person(1));
 
         async Task<(string Encounter, string Record, string Version)> FinalizedAsync(Guid? department)
@@ -161,9 +162,10 @@ public sealed class Issue548ExportTests : TenantExportTestBase
         Rewrite(tampered, "records/record_voiding.ndjson", rows => rows.Where(r => Id(r) != seeded.AddendumOnB).ToList());
         var target = await NewTargetAsync();
 
-        var (exit, _) = await ImportAsync(target, tampered);
+        var (exit, output) = await ImportAsync(target, tampered);
 
         Assert.NotEqual(0, exit);
+        Assert.Contains("records.voided_original_has_live_addendum", output, StringComparison.Ordinal); // 当たった条件まで照らす（実装の PR で足した）
         Assert.Empty(await TenantsOfAsync(target.Database));
     }
 
@@ -182,9 +184,10 @@ public sealed class Issue548ExportTests : TenantExportTestBase
         });
         var target = await NewTargetAsync();
 
-        var (exit, _) = await ImportAsync(target, tampered);
+        var (exit, output) = await ImportAsync(target, tampered);
 
         Assert.NotEqual(0, exit);
+        Assert.Contains("records.addendum_original_mismatch", output, StringComparison.Ordinal); // 当たった条件まで照らす（実装の PR で足した）
         Assert.Empty(await TenantsOfAsync(target.Database));
     }
 }

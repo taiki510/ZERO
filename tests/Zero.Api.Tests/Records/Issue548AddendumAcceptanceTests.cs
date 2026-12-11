@@ -15,9 +15,8 @@ namespace Zero.Api.Tests.Records;
 
 /// <summary>
 /// 確定した記録への追記（#548、リスクA）の受入試験：作成・保存・確定、元と一緒に出ること、患者の照合、拒む場面、書き手、医療機関の分離、監査。
-/// 設計メモ record-addenda.md の 6・7・8節と 11.1。実装前の受入テスト。
+/// 設計メモ record-addenda.md の 6・7・8節と 11.1。実装前に書いた受入テスト。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue548AddendumAcceptanceTests : Issue548TestBase
 {
     // ---------- REQ-322 の1・3：作成→保存→確定、元は変わらない ----------
@@ -565,7 +564,7 @@ public sealed class Issue548AddendumAcceptanceTests : Issue548TestBase
     {
         var f = await OneFinalizedAsync();
         var (addendumId, addendumVersion) = await FinalizedAddendumAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, f.VersionId);
-        var corrected = await CorrectOkAsync(f.S.Physician, addendumId, f.PatientId, f.EncounterId, addendumVersion, "架空の理由：追記の誤記", "訂正した追記");
+        var corrected = await CorrectAddendumOkAsync(f.S.Physician, addendumId, f.PatientId, f.EncounterId, addendumVersion, "架空の理由：追記の誤記", "訂正した追記");
         Assert.Equal(1, await CountAdminAsync("SELECT count(*) FROM records.clinical_record WHERE id = @i AND addendum_of_version_number = 1", ("i", Guid.Parse(addendumId))));
 
         await VoidOkAsync(f.S.Physician, addendumId, f.PatientId, f.EncounterId, corrected);

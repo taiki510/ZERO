@@ -62,11 +62,38 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     ];
 
     /// <summary>
+    /// 今の書き出しを、版13の形（記録の行に追記の3列がない。#548 より前。record-addenda.md 10節）に直す。版13以前には追記がないので、追記の行は場面に含めない。
+    /// </summary>
+    internal static void MakeVersion13(string folder)
+    {
+        WithoutAddendumFields(folder);
+        RewriteManifest(folder, m => m["formatVersion"] = 13);
+    }
+
+    private static readonly string[] AddendumFields = ["addendumOfRecordId", "addendumOfVersionId", "addendumOfVersionNumber"];
+
+    /// <summary>記録の行から、版14（#548）で足した追記の3列を除く（版13以前を名乗る行にその項目があると、知らない項目として拒まれる）。</summary>
+    internal static void WithoutAddendumFields(string folder)
+    {
+        if (!File.Exists(Path.Combine(folder, "records", "clinical_record.ndjson")))
+            return;
+        Rewrite(folder, "records/clinical_record.ndjson", rows =>
+        {
+            Assert.DoesNotContain(rows, r => r["addendumOfRecordId"] is not null); // 版13以前の形に直す場面に追記はない
+            foreach (var row in rows)
+                foreach (var field in AddendumFields)
+                    row.Remove(field);
+            return rows;
+        });
+    }
+
+    /// <summary>
     /// 今の書き出しを、版12の形（保険と組合せ番号の対応のファイルと目録の行がない。#612 より前。tenant-export.md 19.4）に直す。
     /// 古い版を名乗りながら保険のファイルを持つ書き出しは拒まれるので、除いてから版を下げる。
     /// </summary>
     internal static void MakeVersion12(string folder)
     {
+        MakeVersion13(folder);
         foreach (var path in InsuranceFiles)
             File.Delete(Path.Combine(folder, path));
         RewriteManifest(folder, m =>
@@ -341,7 +368,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(13, (int?)ManifestOf(folder)["formatVersion"]); // #612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
+        Assert.Equal(14, (int?)ManifestOf(folder)["formatVersion"]); // #548（記録の追記）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

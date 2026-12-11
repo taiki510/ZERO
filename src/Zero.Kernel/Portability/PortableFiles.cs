@@ -277,11 +277,12 @@ public sealed class PortableFolderReader : IPortableReader
     /// 11：診療支援層の保存先の8つの表（care/*.ndjson）を足した（#560、tenant-export.md 17.6。care.setting は変更の記録から作り直す）。
     /// 12：処方の取消（orders/prescription_cancellation.ndjson）と、訂正の下書き・版の列を足した（#540、prescriptions.md 15.10）。
     /// 13：保険の4表（patients/insurance*.ndjson）と、それを指す組合せ番号の対応の3表（billing_link/insurance_combination_*.ndjson）を足した（#612、tenant-export.md 19.4）。
+    /// 14：記録の追記の3列（records/clinical_record.ndjson の addendumOfRecordId・addendumOfVersionId・addendumOfVersionNumber）を足した（#548、record-addenda.md 10節）。
     /// </summary>
-    public const int CurrentVersion = 13;
+    public const int CurrentVersion = 14;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

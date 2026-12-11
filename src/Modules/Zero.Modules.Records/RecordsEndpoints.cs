@@ -36,6 +36,7 @@ internal static partial class RecordsEndpoints
         api.MapPut("/records/{recordId}/draft", SaveAsync).RequireOperation(Operation.PhysicianRecordWrite);
         api.MapPost("/records/{recordId}/finalize", FinalizeAsync).RequireOperation(Operation.PhysicianRecordWrite);
         MapCorrections(api);
+        MapAddenda(api);
         MapPreinterviews(api);
     }
 
@@ -372,13 +373,22 @@ internal static partial class RecordsEndpoints
         var objective = ReadField(input, "objective");
         var assessment = ReadField(input, "assessment");
         var plan = ReadField(input, "plan");
-        var clinicalAt = ReadClinicalAt(input, now);
+
+        // 追記の診療の日時は作成の時刻のまま（保存で変えさせない。record-addenda.md 3.5・6.2）。送られたら 400。
+        var isAddendum = record.RecordType == RecordCodes.PhysicianAddendum;
+        var clinicalAt = isAddendum ? null : ReadClinicalAt(input, now);
         var hasCorrectionReason = input.Has("correctionReason");
         var correctionReason = ReadCorrectionReason(input);
-        if (input.ErrorResult() is { } invalid || patient is null || encounter is null || clinicalAt is null)
+        if (input.ErrorResult() is { } invalid || patient is null || encounter is null || (!isAddendum && clinicalAt is null))
         {
             await unitOfWork.RollbackAsync(ct);
             return input.ErrorResult()!;
+        }
+
+        if (isAddendum && input.Has("clinicalAt"))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status400BadRequest, "addendum-clinical-at-fixed", "追記の日時は書き始めた時刻のまま変えられません");
         }
 
         if (record.PatientId != patient.Value || record.EncounterId != encounter.Value)
@@ -424,9 +434,11 @@ internal static partial class RecordsEndpoints
         }
 
         // 診療の日時の日付が受付の診療日と違っても、保存は受け付けて印を返す（止めるのは確定だけ。6.3節）。受付の行は変わらないのでロックは要らない。
+        // 追記は受付の診療日と照らさない（別の日に書く。record-addenda.md 3.5）ので、印は立てない。
         var summary = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
-        var outside = RecordStore.ServiceDateOf(clinicalAt.Value) != summary.ServiceDate;
-        await store.SaveDraftAsync(draft, new DraftContent(subjective, objective, assessment, plan, clinicalAt.Value, draft.VersionNumber > 1 ? correctionReason : null), ct);
+        var at = clinicalAt ?? draft.ClinicalAt;
+        var outside = !isAddendum && RecordStore.ServiceDateOf(at) != summary.ServiceDate;
+        await store.SaveDraftAsync(draft, new DraftContent(subjective, objective, assessment, plan, at, draft.VersionNumber > 1 ? correctionReason : null), ct);
         recorder.Record(new AuditEvent(AuditAction.RecordDraftSaved, AuditOutcome.Succeeded)
         {
             Patient = record.PatientId,
@@ -572,8 +584,17 @@ internal static partial class RecordsEndpoints
             });
         }
 
+        // 4の3. 追記なら、元の記録が取消されていれば 409（元に生きた追記があれば元は取消せないので通常は起きない。不変条件が崩れた印として止める。
+        // record-addenda.md 6.2）。追記は受付の診療日と照らさない（後から別の日に書く。3.5）。
+        var isAddendum = record.RecordType == RecordCodes.PhysicianAddendum;
+        if (isAddendum && record.AddendumOfRecordId is { } originalId && await store.VoidingOfAsync(originalId, ct) is not null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return RecordVoided();
+        }
+
         var summary = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
-        if (RecordStore.ServiceDateOf(draft.ClinicalAt) != summary.ServiceDate)
+        if (!isAddendum && RecordStore.ServiceDateOf(draft.ClinicalAt) != summary.ServiceDate)
         {
             // 年や月の打ち間違いを確定させない（7.2節、PR #251 の臨床安全の推奨7）。
             await unitOfWork.RollbackAsync(ct);
@@ -584,7 +605,7 @@ internal static partial class RecordsEndpoints
         var demographicsVersion = await patients.GetCurrentDemographicsVersionAsync(record.PatientId, ct)
             ?? throw new InvalidOperationException("記録の患者の基本情報が見えません。");
 
-        // 6. 版を足し、下書きに結び付ける。7. 同じトランザクションで受付を「診察終了」へ（REQ-320 の6、ADR-0023）。
+        // 6. 版を足し、下書きに結び付ける。7. 同じトランザクションで受付を「診察終了」へ（REQ-320 の6、ADR-0023。医師の SOAP だけ。追記は受付を動かさない）。
         var version = new RecordVersionRow
         {
             Id = RecordVersionId.New(),
@@ -690,13 +711,20 @@ internal static partial class RecordsEndpoints
             ? new { recordId = src.Value, voidedAt = sourceVoidings.SingleOrDefault(x => x.RecordId == src)?.VoidedAt }
             : null;
 
+        // 追記（record-addenda.md 7.2）は独立の行にせず、元の記録の行の addenda に入れ子で出す（取消した追記も含める。画面が畳む）。
+        // 追記の受付は元と同じなので、この受付の記録の中にある。
+        var addenda = records.Where(r => r.RecordType == RecordCodes.PhysicianAddendum).ToList();
+        object? AddendumOf(ClinicalRecordRow r) => r.AddendumOfRecordId is { } of
+            ? new { recordId = of.Value, versionNumber = r.AddendumOfVersionNumber }
+            : null;
+
         var finalizedVersions = new List<object>();
         var myDrafts = new List<object>();
         var otherDrafts = new List<object>();
         foreach (var record in records)
         {
             // 各記録の最新の確定した版だけ（取消した記録も含む。古い版は版の一覧から開く。record-corrections.md 7.2・7.3）。
-            if (versions.Where(v => v.RecordId == record.Id).MaxBy(v => v.VersionNumber) is { } v)
+            if (record.RecordType != RecordCodes.PhysicianAddendum && versions.Where(v => v.RecordId == record.Id).MaxBy(v => v.VersionNumber) is { } v)
             {
                 finalizedVersions.Add(new
                 {
@@ -714,6 +742,7 @@ internal static partial class RecordsEndpoints
                     plan = v.Plan,
                     voiding = VoidingJson(voidings.SingleOrDefault(x => x.RecordId == record.Id), names),
                     rewriteOf = RewriteOf(record),
+                    addenda = FinalizedAddendaOf(record.Id, addenda, versions, voidings, names, includeVoided: true).Rows,
                 });
             }
 
@@ -728,7 +757,7 @@ internal static partial class RecordsEndpoints
                         attemptNumber = (int)d.AttemptNumber,
                         revision = d.Revision,
                         clinicalAt = d.ClinicalAt,
-                        clinicalAtOutsideServiceDate = RecordStore.ServiceDateOf(d.ClinicalAt) != summary.ServiceDate,
+                        clinicalAtOutsideServiceDate = record.RecordType != RecordCodes.PhysicianAddendum && RecordStore.ServiceDateOf(d.ClinicalAt) != summary.ServiceDate,
                         lastDraftedAt = d.LastDraftedAt,
                         subjective = d.Subjective,
                         objective = d.Objective,
@@ -737,12 +766,14 @@ internal static partial class RecordsEndpoints
                         baseVersionId = d.BaseVersionId?.Value,
                         correctionReason = d.CorrectionReason,
                         rewriteOf = RewriteOf(record),
+                        addendumOf = AddendumOf(record),
                     });
                 }
                 else
                 {
                     // 他人の下書きは「下書きあり（書き手）」だけ。中身・revision・時刻を返さない（REQ-302 の4、NFR-012 の3）。
-                    otherDrafts.Add(new { recordId = record.Id.Value, author = names(d.Author) });
+                    // 追記の下書きなら、元の記録の ID だけを添える（画面が「他の医師が追記を書いています」と出す。record-addenda.md 7.2）。
+                    otherDrafts.Add(new { recordId = record.Id.Value, author = names(d.Author), addendumOfRecordId = record.AddendumOfRecordId?.Value });
                 }
             }
         }

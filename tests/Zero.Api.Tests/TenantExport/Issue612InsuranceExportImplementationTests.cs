@@ -280,6 +280,7 @@ public sealed class Issue612InsuranceExportImplementationTests : TenantExportTes
         string[] files = [InsuranceFile, VersionFile, VerificationFile, AckFile, ComboLinkFile, ComboMemberFile, ComboRemovalFile];
         foreach (var file in files)
             File.Delete(Path.Combine(old, file));
+        Issue345FormatVersionTests.WithoutAddendumFields(old); // #548 で版14に上げた（記録の追記の3列）
         RewriteManifest(old, m =>
         {
             m["formatVersion"] = 12;
