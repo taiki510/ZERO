@@ -460,8 +460,10 @@ public sealed class Issue90InsuranceTests : Issue90InsuranceTestBase
     {
         var (tenant, s) = await SetUpStaffAsync();
         var pid = await NewPatientAsync(s.Clerk, 1);
-        var ins = await RecordOkAsync(s.Clerk, pid, Medical(symbol: "カクウ記号", number: "4321"));
-        var v2 = await UpdateOkAsync(s.Clerk, pid, ins.InsuranceId, AsUpdate(Medical(symbol: "カクウ記号", number: "4322"), pid, ins.VersionId, "秘匿理由の直し"));
+        // 番号は ID（16進）や時刻（数字）に偶然現れない形にする（16進でない文字を含む。#628）
+        const string number1 = "ZQ90N4321", number2 = "ZQ90N4322";
+        var ins = await RecordOkAsync(s.Clerk, pid, Medical(symbol: "カクウ記号", number: number1));
+        var v2 = await UpdateOkAsync(s.Clerk, pid, ins.InsuranceId, AsUpdate(Medical(symbol: "カクウ記号", number: number2), pid, ins.VersionId, "秘匿理由の直し"));
         Assert.Equal(HttpStatusCode.Created, (await VerifyAsync(s.Clerk, pid, ins.InsuranceId, Iso(Today))).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await AckAsync(s.Clerk, pid, ins.InsuranceId, v2)).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await RetractAsync(s.Clerk, pid, ins.InsuranceId, v2, "秘匿理由の取消")).StatusCode);
@@ -477,12 +479,12 @@ public sealed class Issue90InsuranceTests : Issue90InsuranceTestBase
         Assert.Equal(viewedBefore + 1, viewedAfter);
         Assert.True(await AuditRowsContainAsync(tenant, "patient_insurances"));
 
-        foreach (var fragment in new[] { InsurerNumber(), "カクウ記号", "4321", "4322", "秘匿理由" })
+        foreach (var fragment in new[] { InsurerNumber(), "カクウ記号", number1, number2, "4321", "4322", "秘匿理由" })
         {
             Assert.False(await AuditRowsContainAsync(tenant, fragment), fragment);
         }
 
-        AssertLogsDoNotContain(InsurerNumber(), "カクウ記号", "秘匿理由", pid);
+        AssertLogsDoNotContain(InsurerNumber(), "カクウ記号", number1, number2, "秘匿理由", pid);
     }
 
     [Fact]
