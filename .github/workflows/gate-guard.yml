@@ -41,9 +41,14 @@ jobs:
       # 検知は比較元（main）の gate-guard.sh と protected-paths.regex で行う。PR の中でこれらを
       # 書き換えても、そのPR自身は書き換える前の版で検査される（#46）。向き先が main 以外のPRは、
       # 判定しないで止める（#53。理由は scripts/gate-guard-from-base.sh の冒頭）。
+      # 比較元は、チェックアウトで取ってきた向き先のブランチの今の先端（refs/remotes/origin/<向き先>）にする（#630）。
+      # github.event.pull_request.base.sha は、PRを開いたとき（向き先を変えたとき）の main のまま更新されない。
+      # 一方、チェックアウトするのは今の main とPRを試しにマージしたコミットなので、古い base.sha との差分には、
+      # PRを開いた後に main に入った変更が全部入り、PRが触っていない関門のファイルまで検知していた。
+      # 差分は「比較元...HEAD」（分かれた点からの差分）なので、マージを作った後に main が進んでいても、PR の変更だけになる。
+      # 名前は refs/ から書く（origin/main と書くと、同じ名前のタグがあればそちらが選ばれてしまう）。
       - name: 関門のファイル変更・テストの削除や無効化を検知する（比較元の版の検知スクリプトで）
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'gate-change-approved') }}
-        run: scripts/gate-guard-from-base.sh "$BASE_SHA" "$APPROVED" "$BASE_REF"
+        run: scripts/gate-guard-from-base.sh "refs/remotes/origin/${BASE_REF}" "$APPROVED" "$BASE_REF"
