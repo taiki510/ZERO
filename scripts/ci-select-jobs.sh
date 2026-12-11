@@ -49,19 +49,31 @@ run_all() {
 }
 
 # kind_of <パス>：ファイルの種類。上から順に、最初に当てはまったもの
+# バックエンドの試験（tests/）が src/・tests/ の外から読むファイルは、バックエンドも流す種類にする。どの試験が読むかを各行に書く。
+# 試験が読むパスと、この表の答えの突き合わせは scripts/test-ci-select-jobs.sh が機械で確かめる（拾える書き方に限る）
 kind_of() {
+  local lower
+  lower="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  # web/ の下の端末向けのインストーラの形のファイル（ClientRequirementsTests.cs の InstallerExtensions。大文字・小文字を問わない）
+  case "$lower" in
+    web/*.msi|web/*.msix|web/*.exe|web/*.dmg|web/*.pkg|web/*.appimage|web/*.deb|web/*.rpm|web/*.apk) echo web-read-by-tests; return ;;
+  esac
   case "$1" in
     .github/*) echo workflow ;;                    # CIの定義そのもの。どのジョブの振る舞いも変えうる
-    deploy/*) echo deploy ;;                       # Dockerfile・compose（イメージの固定、通し試験の起動、開発用DB）
+    deploy/*) echo deploy ;;                       # Dockerfile・compose（イメージの固定、通し試験の起動、開発用DB）。DeploymentConfigTests・AuditStorageTests・ClientRequirementsTests も読む
     src/*) echo product ;;
     tests/*) echo test-backend ;;
-    web/package.json|web/package-lock.json) echo web-deps ;;   # scripts/test-dev-app.sh も @playwright/test の版を読む
+    web/package.json) echo web-package ;;          # ClientRequirementsTests が読む。scripts/test-dev-app.sh も @playwright/test の版を読む
+    web/package-lock.json) echo web-lock ;;        # scripts/test-dev-app.sh が @playwright/test の版を読む
+    web/index.html|web/public/*) echo web-read-by-tests ;;   # ClientRequirementsTests が読む（index.html、public/manifest.*）
     web/e2e/*|web/src/*.test.ts|web/src/*.test.tsx) echo test-web ;;
     web/*) echo web ;;
-    scripts/dev-app.sh) echo dev-app ;;            # 通し試験はこのスクリプトでアプリを起動して流す
+    scripts/dev-app.sh) echo dev-app ;;            # 通し試験はこのスクリプトでアプリを起動して流す。DevelopmentSeedTests も読み、動かす
     scripts/fetch-fhir-packages.sh) echo fhir-fetch ;;   # バックエンドの試験（FhirPackages.cs）が呼ぶ
+    scripts/protected-paths.regex) echo gate-list ;;     # DatabasePrivilegeRulesTests が読む
+    .claude/skills/dev-app/*) echo dev-app-skill ;;      # DevelopmentSeedTests が SKILL.md を読む
     scripts/*|.claude/*) echo ops ;;
-    # バックエンドの試験が読む文書（tests/Zero.Api.Tests/Audit/AuditStorageTests.cs）
+    # バックエンドの試験が読む文書（AuditStorageTests.cs・UnauthenticatedConnectionBudgetTests.cs）
     docs/adr/*|docs/specs/*|docs/operations/*|docs/guides/*|docs/manual/*) echo doc-read-by-tests ;;
     docs/*) echo doc ;;
     experiments/*) echo experiment ;;              # Zero.slnx にも Dockerfile にも入っておらず、CIのどのジョブも読まない
@@ -82,10 +94,12 @@ jobs_of() {
     deploy) echo "backend e2e container ops" ;;
     product|build-config) echo "backend e2e container" ;;
     test-backend|doc-read-by-tests) echo "backend" ;;
-    web-deps) echo "frontend e2e container ops" ;;
+    web-package) echo "backend frontend e2e container ops" ;;
+    web-lock) echo "frontend e2e container ops" ;;
+    web-read-by-tests) echo "backend frontend e2e container" ;;
     test-web|web) echo "frontend e2e container" ;;
-    dev-app) echo "e2e ops" ;;
-    fhir-fetch) echo "backend ops" ;;
+    dev-app) echo "backend e2e ops" ;;
+    fhir-fetch|gate-list|dev-app-skill) echo "backend ops" ;;
     ops) echo "ops" ;;
     dockerignore) echo "e2e container" ;;
     doc|experiment) echo "" ;;

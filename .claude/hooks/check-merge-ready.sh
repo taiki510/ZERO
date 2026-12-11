@@ -5,6 +5,9 @@
 # 確かめること
 #   1. CI：最後のコミットで動いたワークフローが、すべて通っている（結果待ち・失敗・取り消しが残っていない）
 #      エージェントのトークンでは検査（check run）を読めないので、ワークフローの実行（gh run list）で見る
+#      数えるのは、最後のコミットの実行のうち、PRのブランチ（head のブランチ名）で動いたものだけ。CI はブランチ名（test/）で
+#      流すジョブを変えるので、同じコミットを別のブランチで動かした実行（名前を変える前の test/ のブランチの成功など）を
+#      このPRのCIとして数えない（#620。#626 のレビュー）
 #      Gate guard と Secrets はすべてのPRで、CI は docs/ と .md 以外に触るPRで、必ず動いていること
 #      CI がPRの変更に合わせて飛ばしたジョブ（#620）は、ワークフローの実行の結論（success）に含まれるので、ここでは区別しない。
 #      ただし、受入テストのブランチ（test/）で試験と文書だけを変えたPRは、CI が試験を流していないので止める（#620。
@@ -420,15 +423,19 @@ fi
 
 # ---- CI ----
 head_sha="$(jq -r '.headRefOid' <<<"$info")"
-runs="$(tmo gh run list --commit "$head_sha" --limit 100 --json workflowName,status,conclusion,createdAt 2>/dev/null)" \
+# PRのブランチで動いた実行だけを数える（上の「確かめること」1）。--branch で絞った上で、返った実行のブランチも照らす
+# （gh が絞り込みを当てなかったときも、別のブランチの実行を数えない）。見つからなければ「動いていない」として止まる
+runs="$(tmo gh run list --commit "$head_sha" --branch "$head_branch" --limit 100 --json workflowName,status,conclusion,createdAt,headBranch 2>/dev/null)" \
   || cannot "CIの結果を読めません（gh run list）"
 jq -e 'type == "array"' >/dev/null 2>&1 <<<"$runs" || cannot "CIの結果を読めません（gh run list の出力）"
+runs="$(jq -c --arg b "$head_branch" 'map(select(.headBranch == $b))' <<<"$runs" 2>/dev/null)" \
+  || cannot "CIの結果を読めません（実行のブランチを照らせない）"
 # 必ず動くはずのワークフロー（.github/workflows/ の on: の条件に合わせる）
 expected=("Gate guard" "Secrets")
 grep -vE '^docs/|\.md$' <<<"$files" | grep -q . && expected+=(CI)
 for w in "${expected[@]}"; do
   jq -e --arg w "$w" 'any(.[]; .workflowName == $w)' >/dev/null <<<"$runs" \
-    || ng+=("最後のコミットで $w のワークフローが動いていない")
+    || ng+=("最後のコミットで、PRのブランチ（$head_branch）での $w のワークフローが動いていない（ブランチの名前を変えた後なら、PRを閉じて開き直すなどして動かし直す）")
 done
 if [[ "$(jq 'length' <<<"$runs")" != 0 ]]; then
   # 同じワークフローが何度も動いた（ラベルでの動かし直しなど）ときは、取り消された回を除いた最後の回だけを見る

@@ -5,13 +5,16 @@
 #   - 判定できないとき（どの種類にも当てはまらないファイル、空の差分、pull_request 以外、取り込みのコミットでない HEAD、
 #     PRの先端と合わない HEAD）は、すべて流す
 #   - --git：使い捨てのリポジトリで試しの取り込みのコミットを作り、比較元の先端との差分から決める
+#   - バックエンドの試験（tests/ の C#）がリポジトリの根から読むパスを拾い、そのパスを変えたPRでバックエンドが流れること
+#     （表の漏れを機械で見つける。#626 のレビュー）
 #
-# 使い方（bash・git が要る。GitHub には問い合わせない。所要は数秒）：scripts/test-ci-select-jobs.sh
-#   CI（.github/workflows/ci.yml の ops-scripts）と verify.sh で動く。
+# 使い方（bash・git・perl が要る。GitHub には問い合わせない。所要は数秒）：scripts/test-ci-select-jobs.sh
+#   CI（.github/workflows/ci.yml の ops-scripts と、tests/ を変えたPRで流れる backend）と verify.sh で動く。
 # 終了コード：すべて通れば 0、1つでも通らなければ 1
 set -uo pipefail
 src="$(cd "$(dirname "$0")/.." && pwd)"
 sel="$src/scripts/ci-select-jobs.sh"
+for c in git perl; do command -v "$c" >/dev/null 2>&1 || { echo "$c がありません。" >&2; exit 1; }; done
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -40,7 +43,7 @@ want "製品だけ（src/）：バックエンド・通し試験・コンテナ�
   "backend e2e container" false "$(files feat/1-x src/Modules/Zero.Modules.Patients/PatientService.cs,src/Zero.Api/Program.cs)"
 want "画面だけ（web/src/）：画面・通し試験・コンテナを流し、バックエンドと運用のスクリプトは流さない" \
   "frontend e2e container" false "$(files feat/1-x web/src/patients/PatientScreen.tsx)"
-want "画面の依存部品の固定（web/package-lock.json）：画面・通し試験・コンテナに加え、運用のスクリプト（ブラウザのイメージとの版の照合）も流す" \
+want "画面の依存部品の固定（web/package-lock.json）：画面・通し試験・コンテナに加え、運用のスクリプト（ブラウザのイメージとの版の照合）も流す。バックエンドの試験は読まない" \
   "frontend e2e container ops" false "$(files fix/1-x web/package-lock.json)"
 want "スクリプトだけ（scripts/）：運用のスクリプトだけを流す" \
   "ops" false "$(files infra/1-x scripts/pm-loop.sh,scripts/host/stall-watch.sh)"
@@ -56,8 +59,20 @@ want "バックエンドの試験が読む文書（docs/adr/ など）とスク�
   "backend ops" false "$(files infra/1-x docs/adr/0012-audit-transaction-and-hash-chain.md,scripts/pm-loop.sh)"
 want "画面とスクリプトが混ざったもの：両方の分を足し合わせる" \
   "frontend e2e container ops" false "$(files feat/1-x web/src/a.ts,scripts/agents.sh)"
-want "通し試験の起動の道具（scripts/dev-app.sh）：通し試験と運用のスクリプトを流す" \
-  "e2e ops" false "$(files infra/1-x scripts/dev-app.sh)"
+want "通し試験の起動の道具（scripts/dev-app.sh。バックエンドの DevelopmentSeedTests も読む）：バックエンド・通し試験・運用のスクリプトを流す" \
+  "backend e2e ops" false "$(files infra/1-x scripts/dev-app.sh)"
+want "起動の道具のスキル（.claude/skills/dev-app/。DevelopmentSeedTests が読む）：バックエンドと運用のスクリプトを流す" \
+  "backend ops" false "$(files infra/1-x .claude/skills/dev-app/SKILL.md)"
+want "関門のファイルの一覧（scripts/protected-paths.regex。DatabasePrivilegeRulesTests が読む）：バックエンドと運用のスクリプトを流す" \
+  "backend ops" false "$(files infra/1-x scripts/protected-paths.regex)"
+want "画面の部品の一覧（web/package.json。ClientRequirementsTests も読む）：すべて流す" \
+  "$ALL" false "$(files fix/1-x web/package.json)"
+want "画面の入口と公開のファイル（web/index.html・web/public/。ClientRequirementsTests が読む）：バックエンドも流す" \
+  "backend frontend e2e container" false "$(files feat/1-x web/index.html,web/public/manifest.webmanifest)"
+want "web/ の下のインストーラの形のファイル（大文字の拡張子でも。ClientRequirementsTests が探す）：バックエンドも流す" \
+  "backend frontend e2e container" false "$(files feat/1-x web/public/Setup.EXE)"
+want "web/e2e/ の下でもインストーラの形なら、試験のファイルとして扱わない（test/ でも重いジョブを流す）" \
+  "backend frontend e2e container" false "$(files test/1-x web/e2e/x.dmg)"
 want "バックエンドの試験が呼ぶスクリプト（scripts/fetch-fhir-packages.sh）：バックエンドと運用のスクリプトを流す" \
   "backend ops" false "$(files infra/1-x scripts/fetch-fhir-packages.sh)"
 want "ビルドの設定（Directory.Packages.props・global.json・Zero.slnx・.editorconfig）：バックエンド・通し試験・コンテナを流す" \
@@ -157,6 +172,43 @@ want "引用符で囲まれる名前（改行を含む）は、どの種類に�
 
 (cd "$T" && "$sel" pull_request feat/1-x --git "$pr_head" >"$T/out" 2>/dev/null)
 want "git の作業コピーの外で動かしたら、すべて流す" "$ALL" false "$(cat "$T/out")"
+
+echo "== バックエンドの試験が読むファイルとの突き合わせ（tests/ の C# から拾ったパス）"
+# 拾い方：Path.Combine・Path.Join のうち、2つ目以降の引数が文字列だけのものを / でつなぐ。名前が …Directories・…Folders の
+# 文字列の配列の要素も拾う。そのうち、リポジトリの最上位にある名前で始まるものを、リポジトリの根から読むパスとみなす。
+# 拾えない書き方（変数に組み立てたパス、文字列の足し算、../ をたどる読み方）で外のファイルを読む試験を足したら、ここの拾い方を
+# 足すか、選び方の表に手で足す（docs/process/gate-details.md）。
+# 例外（そのパスを変えてもバックエンドが流れなくてよいもの）とその理由：
+#   CLAUDE.md … リポジトリの根を探す目印。あるかどうかだけを見る
+#   web       … ClientRequirementsTests の ShippedFolders。web/ の下の端末向けのインストーラの形のファイルだけを探すので、
+#               拡張子の規則で拾う（上の「インストーラの形のファイル」の例で確かめる）
+extract_reads() {
+  find "$src/tests" -name '*.cs' -not -path '*/bin/*' -not -path '*/obj/*' -print0 \
+    | xargs -0 perl -0777 -ne '
+        while (/Path\.(?:Combine|Join)\(\s*[^,()]+(?:\(\))?\s*((?:,\s*"[^"]*"\s*)+)\)/g) {
+          my @p = ($1 =~ /"([^"]*)"/g); print "$ARGV\t", join("/", @p), "\n";
+        }
+        while (/(?:Directories|Folders)\s*=\s*\[([^\]]*)\]/g) { print "$ARGV\t$_\n" for ($1 =~ /"([^"]*)"/g); }'
+}
+top="$(ls -A "$src")"
+reads="$(extract_reads | while IFS=$'\t' read -r file path; do
+  grep -qxF -- "${path%%/*}" <<<"$top" && printf '%s\t%s\n' "$path" "${file#"$src"/}"
+done | sort -u)"
+# 拾い方が壊れて何も拾えなくなると、試験が素通りする。知っている読み方が拾えていることを先に確かめる
+for known in scripts/protected-paths.regex docs/specs/audit-integrity-chain.md web/package.json scripts/dev-app.sh; do
+  if grep -q "^$known	" <<<"$reads"; then pass=$((pass + 1)); echo "  通過：拾い方が、試験の読む $known を拾える"
+  else fail=$((fail + 1)); echo "  失敗：拾い方が、試験の読む $known を拾えない（拾い方が壊れたか、試験が変わった）"; fi
+done
+while IFS=$'\t' read -r path file; do
+  [[ -n "$path" ]] || continue
+  case "$path" in CLAUDE.md|web) echo "  例外：$path（$file）"; continue ;; esac
+  # フォルダ（あるもの、ないが拡張子のない名前）なら、その下のファイルを1つ例にとる
+  probe="$path"
+  if [[ -d "$src/$path" ]] || { [[ ! -f "$src/$path" ]] && [[ "${path##*/}" != *.* ]]; }; then probe="$path/x"; fi
+  out="$(printf '%s\n' "$probe" | "$sel" pull_request feat/1-x --files 2>/dev/null)"
+  if grep -qx 'backend=true' <<<"$out"; then pass=$((pass + 1)); echo "  通過：$probe を変えたら、読む試験（$file）のためにバックエンドが流れる"
+  else fail=$((fail + 1)); echo "  失敗：$probe を変えても、読む試験（$file）があるのにバックエンドが流れない（scripts/ci-select-jobs.sh の表に足す）"; fi
+done <<<"$reads"
 
 echo
 echo "通過 $pass 件、失敗 $fail 件"

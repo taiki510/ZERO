@@ -102,10 +102,13 @@ view() {
   }' >"$F/${OUT:-view.json}"
 }
 # runs <ワークフロー> <状態> <結論> <時刻> ...（4つ組の繰り返し）を $F/runs.json に書く
+# 実行のブランチは環境変数 RUN_BRANCH（既定 feat/7-x）。「<ワークフロー>@<ブランチ>」と書けば、その実行だけ別のブランチにする。
+# 偽の gh は --branch で絞らずに全部を返す（check-merge-ready.sh が返った実行のブランチを照らすことを確かめるため）
 runs() {
-  local out='[]'
+  local out='[]' w b
   while (( $# >= 4 )); do
-    out="$(jq -c --arg w "$1" --arg s "$2" --arg c "$3" --arg t "$4" '. + [{workflowName: $w, status: $s, conclusion: $c, createdAt: $t}]' <<<"$out")"
+    w="${1%@*}"; b="${RUN_BRANCH:-feat/7-x}"; [[ "$1" == *@* ]] && b="${1##*@}"
+    out="$(jq -c --arg w "$w" --arg b "$b" --arg s "$2" --arg c "$3" --arg t "$4" '. + [{workflowName: $w, headBranch: $b, status: $s, conclusion: $c, createdAt: $t}]' <<<"$out")"
     shift 4
   done
   echo "$out" >"$F/runs.json"
@@ -190,13 +193,29 @@ WANT="受入テストのブランチ（test/7-x）で試験と文書だけを変
   expect 1 "#620：受入テストのブランチで試験だけを変えたPRは、CIが通っていても取り込めない" check
 BRANCH="test/7-x" view "tests/Zero.Api.Tests/A.cs,web/src/a.test.tsx,docs/specs/x.md" "risk:B" "$(rv "$AFTER" コード 承認)"
 WANT="CI が試験を流していない" expect 1 "#620：受入テストのブランチで試験と文書だけを変えたPRは、取り込めない" check
+RUN_BRANCH="test/7-x" checks_pass
 BRANCH="test/7-x" view "tests/Zero.Api.Tests/A.cs,src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
 expect 0 "#620：受入テストのブランチでも、実装（src/）を含むPRは（CI がふつうの規則どおりに流すので）取り込める" check
+checks_pass
 view "tests/Zero.Api.Tests/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
 expect 0 "#620：test/ 以外のブランチで試験だけを変えたPRは（CI がバックエンドを流すので）取り込める" check
 runs CI completed failure "$AFTER" "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"
 view "scripts/ticket-metrics.sh" "risk:B" "$(rv "$AFTER" コード 承認)"
 WANT="CI：failure" expect 1 "#620：ジョブを飛ばしたPRでも、流したジョブが落ちて CI の実行が failure なら、取り込めない" check
+# CI の実行は、PRのブランチで動いたものだけを数える（#626 のレビュー）。test/ のブランチで重いジョブを飛ばして通った実行を、
+# 同じコミットを別の名前のブランチで出したPRの CI として数えない
+runs "CI@test/7-x" completed success "$BEFORE" "CI@fix/7-x" completed cancelled "$AFTER" \
+  "Gate guard@fix/7-x" completed success "$AFTER" "Secrets@fix/7-x" completed success "$AFTER"
+BRANCH="fix/7-x" view "tests/Zero.Api.Tests/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="CI：取り消された回だけ" expect 1 "#626：同じコミットの test/ のブランチの成功は数えず、このPRのブランチの実行が取り消しだけなら、取り込めない" check
+RUN_BRANCH="test/7-x" checks_pass
+BRANCH="fix/7-x" view "tests/Zero.Api.Tests/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="PRのブランチ（fix/7-x）での CI のワークフローが動いていない" \
+  expect 1 "#626：ブランチの名前を test/ から変えた（このPRのブランチの実行がない）なら、取り込めない" check
+runs "CI@test/7-x" completed failure "$LATER" "CI@fix/7-x" completed success "$AFTER" \
+  "Gate guard@fix/7-x" completed success "$AFTER" "Secrets@fix/7-x" completed success "$AFTER"
+BRANCH="fix/7-x" view "tests/Zero.Api.Tests/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+expect 0 "#626：別のブランチの実行（同じコミットの、より新しい失敗）は、このPRの判定に入れない" check
 checks_pass
 
 CHANGED=101 view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
