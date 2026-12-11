@@ -903,3 +903,144 @@ fieldset.form-row > legend.label {
   border-top: 1px solid #999999;
   text-align: right;
 }
+
+/* 継続管理（docs/specs/care-followup.md 12節）。状態・担当・印は文字で出し、行の色で表さない（UI-4-1・4-3）。経過日数で色を付けない（ADR-0007）。 */
+.care-head,
+.care-task-head {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.care-head h1,
+.care-task-head h1 {
+  font-size: 1.25rem;
+  margin: 0.25rem 0;
+}
+.care-conditions h2,
+.care-other h2,
+.care-section h2 {
+  font-size: 1.05rem;
+  margin: 0.5rem 0 0.25rem;
+}
+.care-conditions h3 {
+  font-size: 0.95rem;
+  margin: 0.25rem 0;
+}
+.care-conditions ul {
+  margin: 0.1rem 0;
+}
+/* 限界の文は畳まず、2列に並べて高さを詰める（12.4。1366×768 で表を3行以上見せる） */
+.care-limitations {
+  columns: 2;
+  column-gap: 2rem;
+}
+.care-filters {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin: 0.5rem 0;
+}
+.care-filter button[aria-pressed='true'] {
+  font-weight: bold;
+  outline: 2px solid currentColor;
+}
+.care-filter-count {
+  margin-left: 0.25rem;
+}
+.care-table td {
+  vertical-align: top;
+}
+.care-row-name {
+  font-weight: bold;
+  font-size: 1.25em;
+}
+.care-attention {
+  margin-left: 0.5rem;
+  border-style: dashed;
+}
+.care-other {
+  border-top: 1px solid #888;
+  margin-top: 1rem;
+}
+.care-other-rows li {
+  margin: 0.25rem 0;
+}
+/* 「この作業の患者」は帯2の直下に上に留める（スクロールしても見える。12.5） */
+.care-patient-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: #fff;
+  border: 2px solid #333;
+  padding: 0.25rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.care-patient-header-changed {
+  border-width: 4px;
+}
+.care-patient-header-label {
+  margin: 0;
+  font-size: 0.85rem;
+}
+.care-patient-fields,
+.care-patient-marks {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.care-patient-name {
+  font-size: 1.5rem;
+}
+.care-patient-id {
+  user-select: all;
+}
+.care-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+.care-actions-common,
+.care-actions-heavy {
+  display: flex;
+  gap: 0.5rem;
+}
+.care-actions .outline {
+  background: transparent;
+}
+.care-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.15rem 1rem;
+}
+.care-facts dd {
+  margin: 0;
+}
+.care-contact-form {
+  border: 2px solid #333;
+  margin: 0.5rem 0;
+}
+.care-contacts li {
+  margin: 0.4rem 0;
+  padding: 0.25rem;
+}
+/* 誤記の印のある記録：帯の文字と灰系の背景で示す。打ち消し線は使わない（UI-4-5・12.7 の K5） */
+.care-retracted {
+  background: #e6e6e6;
+}
+.care-retracted-band {
+  margin: 0;
+  font-weight: bold;
+}
+.care-note {
+  white-space: pre-wrap;
+}
+.care-outcome-sub {
+  margin-left: 1.75rem;
+}
+.care-changed {
+  font-weight: bold;
+}

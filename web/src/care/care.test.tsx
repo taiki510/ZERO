@@ -70,8 +70,8 @@ function detail(id: string, patient: Record<string, unknown>, over: Record<strin
 const conditions = {
   sourceKind: 'fixture',
   conditions: [
-    { key: 'since_last_visit', text: '最終受診からの期間：最後の受診から42日以上たち、先の予定がない（使っている）', active: true, origin: 'setting' },
-    { key: 'overdue', text: '予定の超過：使っていない', active: false, origin: 'setting' },
+    { key: 'since_last_visit', text: '最終受診からの期間：最後の受診から42日以上たち、先の予定がない（使っている）', inUse: true, source: 'stored' },
+    { key: 'overdue', text: '予定の超過：使っていない', inUse: false, source: 'stored' },
   ],
   limitations: ['診療科で絞っていないので、他の診療科だけを受診している患者は拾えません'],
   enrollmentsToCheckCount: 0,
@@ -181,7 +181,7 @@ describe('K1：対応候補の一覧（12.4。REQ-803 の8・REQ-805、HZ-202）
   })
 
   it('CASE-02-S5：条件を2つとも使っていない（設定なし）と設定が読めない（failsafe）は、別の文で出し、「該当する患者はいません」にしない', async () => {
-    const off = { ...conditions, conditions: conditions.conditions.map((c) => ({ ...c, active: false })) }
+    const off = { ...conditions, conditions: conditions.conditions.map((c) => ({ ...c, inUse: false })) }
     fakeServer({ conditions: off, tasks: [] })
     renderWorkspace()
     fireEvent.click(within(navigation()).getByRole('button', { name: '継続管理（対応候補）' }))
@@ -189,7 +189,7 @@ describe('K1：対応候補の一覧（12.4。REQ-803 の8・REQ-805、HZ-202）
     expect(screen.queryByText(/該当する患者はいません/)).toBeNull()
     cleanup()
     vi.unstubAllGlobals()
-    const failsafe = { ...conditions, conditions: conditions.conditions.map((c) => ({ ...c, active: false, origin: 'failsafe' })) }
+    const failsafe = { ...conditions, conditions: conditions.conditions.map((c) => ({ ...c, inUse: false, source: 'failsafe' })) }
     fakeServer({ conditions: failsafe, tasks: [] })
     renderWorkspace()
     fireEvent.click(within(navigation()).getByRole('button', { name: '継続管理（対応候補）' }))
@@ -297,8 +297,8 @@ describe('K2：作業の詳細を開く（12.5。患者の取り違えの守り�
     slowA.resolve(json(detail('t-2', p2)))
     await new Promise((r) => setTimeout(r, 50))
     const header = screen.getByRole('region', { name: 'この作業の患者' })
-    expect(within(header).getByText(/架空　夏雄/)).toBeTruthy()
-    expect(within(header).queryByText(/架空　夏男/)).toBeNull()
+    expect(within(header).getByText(/架空\s夏雄/)).toBeTruthy()
+    expect(within(header).queryByText(/架空\s夏男/)).toBeNull()
   })
 
   it('HZ-006：応答の作業の ID・患者の鍵が、頼んだものと違うときは中身を出さず、書き込みの操作を押せなくする', async () => {
@@ -308,7 +308,7 @@ describe('K2：作業の詳細を開く（12.5。患者の取り違えの守り�
     fireEvent.click(screen.getByRole('row', { name: /P-0002/ }))
     fireEvent.keyDown(screen.getByRole('row', { name: /P-0002/ }), { key: 'Enter' })
     expect(await screen.findByText(/作業の患者を確かめられませんでした。一覧に戻って開き直してください/)).toBeTruthy()
-    expect(screen.queryByText(/架空　夏雄/)).toBeNull()
+    expect(screen.queryByText(/架空\s夏雄/)).toBeNull()
     for (const name of [/自分に割り当てる/, /連絡を記録する/, /作業を閉じる/, /作業を取り消す/]) expect(screen.queryByRole('button', { name })).toBeNull()
     cleanup()
     vi.unstubAllGlobals()
@@ -324,14 +324,14 @@ describe('K2：作業の詳細を開く（12.5。患者の取り違えの守り�
   it('UI-3-7・12.2：K2 に入ると、開いていた本体の患者を閉じる（帯2は「患者を開いていません」）。「この作業の患者」に患者ID・氏名・カナ・生年月日・性別を出す', async () => {
     fakeServer()
     renderWorkspace(nurse, 'p-1')
-    await screen.findByText(/架空　太郎/) // 本体の患者（太郎）を開いている
+    expect((await screen.findAllByText(/架空\s太郎/)).length).toBeGreaterThan(0) // 本体の患者（太郎）を開いている（帯2と画面Cの両方に出る）
     await openList()
-    expect(screen.getByText(/架空　太郎/)).toBeTruthy() // 一覧は患者に結び付かない画面なので、閉じない（12.2）
+    expect(screen.getByText(/架空\s太郎/)).toBeTruthy() // 一覧は患者に結び付かない画面なので、閉じない（12.2）
     await openTask(/P-0002/)
-    expect(screen.queryByText(/架空　太郎/)).toBeNull() // 食い違う患者を並べない
+    expect(screen.queryByText(/架空\s太郎/)).toBeNull() // 食い違う患者を並べない
     expect(screen.getByText('患者を開いていません')).toBeTruthy()
     const header = screen.getByRole('region', { name: 'この作業の患者' })
-    for (const text of [/P-0002/, /架空　夏男/, /カクウ　ナツオ/, /1975\/06\/15/, /男性/]) expect(within(header).getByText(text)).toBeTruthy()
+    for (const text of [/P-0002/, /架空\s夏男/, /カクウ\sナツオ/, /1975\/06\/15/, /男性/]) expect(within(header).getByText(text)).toBeTruthy()
   })
 
   it('12.11-8：連携元を読めない作業では、氏名・予定・電話番号を「分かりません」と出し、理由を文で添える。「受診なし」「予定なし」「電話番号なし」と書かない。連絡の記録はできる', async () => {
@@ -388,7 +388,7 @@ describe('K4・書き込みと患者の照合（12.6・12.8。HZ-006、REQ-204 �
     await openList()
     await openTask(/P-0002/)
     click(/連絡を記録する/)
-    const form = await screen.findByRole('group', { name: /架空　夏男さん.*P-0002.*への連絡を記録する/ })
+    const form = await screen.findByRole('group', { name: /架空\s夏男さん.*P-0002.*への連絡を記録する/ })
     return { calls, form }
   }
 
@@ -513,7 +513,7 @@ describe('K3・K6・K7：担当と閉じる（12.5〜12.7）', () => {
     click(/引き継ぐ/)
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/P-0002/)).toBeTruthy()
-    expect(within(dialog).getByText(/架空　夏男/)).toBeTruthy()
+    expect(within(dialog).getByText(/架空\s夏男/)).toBeTruthy()
     expect(within(dialog).getByText(/試験 看護師B/)).toBeTruthy()
     expect(dialog.textContent).not.toContain('dev-nurse-03')
     const go = within(dialog).getByRole('button', { name: '引き継ぐ' })
@@ -534,7 +534,7 @@ describe('K3・K6・K7：担当と閉じる（12.5〜12.7）', () => {
 
   it('REQ-809-1・HZ-219：閉じ方に既定を置かず、選べない閉じ方は隠さず押せない形で理由を出す（連絡の記録がない／条件に当たらなくなった印がない）', async () => {
     const { dialog } = await openClose({})
-    expect(within(dialog).getByText(/架空　夏男/)).toBeTruthy()
+    expect(within(dialog).getByText(/架空\s夏男/)).toBeTruthy()
     const unreachable = within(dialog).getByRole('radio', { name: /連絡がつかない/ })
     const confirmed = within(dialog).getByRole('radio', { name: /受診を確かめた/ })
     expect(unreachable).toHaveProperty('disabled', true)
@@ -651,7 +651,7 @@ describe('誤記の印（12.7 の K5）', () => {
     click(/誤記の印を付ける/)
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/試験のメモ/)).toBeTruthy()
-    expect(within(dialog).getByText(/架空　夏男/)).toBeTruthy()
+    expect(within(dialog).getByText(/架空\s夏男/)).toBeTruthy()
     const go = within(dialog).getByRole('button', { name: '誤記の印を付ける' })
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '   ' } })
     expect(go).toHaveProperty('disabled', true)
