@@ -134,6 +134,7 @@ internal static class TenantExportTableCatalog
         ["orders.prescription_line_timing_dose"] = Same("orders.prescription_line_timing_dose"),
         ["orders.prescription_draft"] = Same("orders.prescription_draft"),
         ["orders.prescription_version"] = Same("orders.prescription_version"),
+        ["orders.prescription_cancellation"] = Same("orders.prescription_cancellation"),
         ["orders.disease"] = Same("orders.disease"),
         ["orders.disease_content"] = Same("orders.disease_content"),
         ["orders.disease_content_modifier"] = Same("orders.disease_content_modifier"),

@@ -56,6 +56,7 @@ public sealed class ReceptionUnitTests
         services.AddScoped<IEncounterBillingStatusSource, FakeBilling>();
         services.AddScoped<IEncounterRecordStateSource, FakeRecordStates>(); // #422（record-corrections.md 4.2）で足した3つ目の口
         services.AddScoped<IEncounterReceiptCancellationCheck, FakeReceiptCancellationCheck>(); // #431（billing-link-m3.md 12.6）で足した4つ目の口
+        services.AddScoped<IEncounterOrderStateSource, FakeOrderStates>(); // #540（prescriptions.md 15.4）で足した5つ目の口
         using var provider = services.BuildServiceProvider();
 
         ReceptionModule.EnsureDependenciesRegistered(provider.GetRequiredService<IServiceProviderIsService>());
@@ -65,6 +66,12 @@ public sealed class ReceptionUnitTests
     {
         public Task<EncounterReceiptCancellationAnswer> CheckAsync(EncounterId encounter, CancellationToken cancellationToken) =>
             Task.FromResult(EncounterReceiptCancellationAnswer.None);
+    }
+
+    private sealed class FakeOrderStates : IEncounterOrderStateSource
+    {
+        public Task<IReadOnlyDictionary<EncounterId, EncounterOrderState>> GetAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<EncounterId, EncounterOrderState>>(new Dictionary<EncounterId, EncounterOrderState>());
     }
 
     private sealed class FakeRecordStates : IEncounterRecordStateSource

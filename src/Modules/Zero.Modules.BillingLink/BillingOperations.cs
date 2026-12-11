@@ -25,7 +25,8 @@ namespace Zero.Modules.BillingLink;
 internal sealed class BillingOperations(
     SubmissionLedger ledger, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters, IEncounterRecordFacts facts,
     IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant,
-    BillingLinkOptions options, BillingLinkSettingStore settings, EncounterLedgerReader snapshots, BillingActorContext actors, ILogger<BillingOperations> logger)
+    BillingLinkOptions options, BillingLinkSettingStore settings, EncounterLedgerReader snapshots, BillingActorContext actors, ILogger<BillingOperations> logger,
+    Zero.Modules.Orders.IEncounterPrescriptionFacts prescriptionFacts, Zero.Modules.Orders.IEncounterDiseasesForBilling diseases)
 {
     private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
 
@@ -680,12 +681,21 @@ internal sealed class BillingOperations(
         var deletion = deletionRow is { } d
             ? FollowUpJson(d, snapshot.DeletionStatus(snapshot.LatestMedicalData!)!, await ledger.ReadAttemptsAsync(encounterId, SubmissionKinds.MedicalDataDeletion, ct))
             : null;
+
+        // 削除の後に送り直しが要るか（prescriptions.md 15.8 の4）。削除が deleted のときだけ真偽を返し、それ以外は null（値は読むときに決め、台帳に持たない）。
+        bool? resendRequired = null;
+        if (snapshot.LatestMedicalData is { } md && snapshot.DeletionStatus(md) == Outcomes.Deleted)
+        {
+            var facts = await prescriptionFacts.GetAsync(encounterId, ct);
+            resendRequired = !EncounterLedger.NothingToResend(md, facts, (await diseases.ListAsync(encounterId, ct)).Count);
+        }
+
         await unitOfWork.RollbackAsync(ct);
         return Results.Ok(new
         {
             state = StateJson(state),
             // 中途データの状態（billing-medical-data.md 6.3。来院の送信の状態とまとめない）。
-            medicalData = StateJson(medicalData with { AwaitingBillingMark = medicalData.AwaitingBillingMark ?? "not_tried" }),
+            medicalData = StateJson(medicalData with { AwaitingBillingMark = medicalData.AwaitingBillingMark ?? "not_tried" }, resendRequired),
             attempts = attempts.Select(a => AttemptJson(a.Attempt, a.Submission)).ToList(),
             mode = view.Mode == BillingLinkMode.ReceiptVisitLink ? "receipt_visit_link" : "submission",
             visitLink = link is { } v
@@ -719,7 +729,7 @@ internal sealed class BillingOperations(
     }
 
     /// <summary>連携の今の状態（visit-flow.md 7.3 の state）。患者番号・送った内容は入れない（相手の識別子と符号だけは画面が出すために返す）。</summary>
-    internal static object StateJson(LedgerState state) => new
+    internal static object StateJson(LedgerState state, bool? resendRequired = null) => new
     {
         status = BillingStatusRules.StatusCode(state.View.Status),
         previousAttemptNotDelivered = state.View.PreviousAttemptNotDelivered,
@@ -748,6 +758,8 @@ internal sealed class BillingOperations(
             : null,
         automaticSend = state.View.AutomaticSend is { } send ? new { state = send.State, blockedCode = send.BlockedCode, blockedKind = send.BlockedKind } : null,
         serverNow = state.DbNow,
+        // 中途データの削除の後に送り直しが要るか（prescriptions.md 15.8 の4。削除が deleted のときだけ値。来院の送信の状態では null）。
+        resendRequired,
     };
 
     private static object AttemptJson(LastAttempt attempt, BillingSubmissionId? submission) => new

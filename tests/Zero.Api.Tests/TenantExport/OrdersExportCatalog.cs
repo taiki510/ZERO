@@ -14,6 +14,7 @@ internal static class OrdersExportCatalog
     public const string TimingFile = "orders/prescription_line_timing_dose.ndjson";
     public const string DraftFile = "orders/prescription_draft.ndjson";
     public const string VersionFile = "orders/prescription_version.ndjson";
+    public const string CancellationFile = "orders/prescription_cancellation.ndjson";
 
     // 病名の4つの項目の種類（#554、tenant-export.md 16.4）。実装の PR で足した（Issue554 の受入試験と同じ名前）。
     public const string DiseaseFile = "orders/disease.ndjson";
@@ -34,11 +35,18 @@ internal static class OrdersExportCatalog
         ],
         [TimingFile] = ["contentId", "lineNo", "timing", "amount"],
         [DraftFile] =
-            ["prescriptionId", "versionNumber", "patientId", "author", "contentId", "revision", "lastDraftedAt", "finalizedVersionId", "discardedAt", "discardedBy"],
+        [
+            "prescriptionId", "versionNumber", "patientId", "author", "contentId", "revision", "lastDraftedAt", "finalizedVersionId", "discardedAt", "discardedBy",
+            "attemptNumber", "baseVersionId", "baseVersionNumber", "correctionReason", "createRequestId", "createdAt", // #540（版12）
+        ],
         [VersionFile] =
         [
             "id", "prescriptionId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "contentId", "author", "finalizedBy", "finalizedAt",
-            "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion", "acknowledgedNoteLines",
+            "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion", "acknowledgedNoteLines", "supersedesVersionNumber", // #540（版12）
+        ],
+        [CancellationFile] =
+        [
+            "prescriptionId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
         ],
         [DiseaseFile] = ["id", "patientId", "createdEncounterId", "createdBy", "createdAt", "createRequestId"],
         [DiseaseContentFile] =
@@ -62,8 +70,9 @@ internal static class OrdersExportCatalog
         [ContentFile] = ["id"],
         [LineFile] = ["contentId", "lineNo"],
         [TimingFile] = ["contentId", "lineNo", "timing"],
-        [DraftFile] = ["prescriptionId", "versionNumber"],
+        [DraftFile] = ["prescriptionId", "versionNumber", "attemptNumber"],
         [VersionFile] = ["prescriptionId", "versionNumber"],
+        [CancellationFile] = ["prescriptionId"],
         [DiseaseFile] = ["id"],
         [DiseaseContentFile] = ["id"],
         [DiseaseModifierFile] = ["contentId", "seq"],
@@ -82,6 +91,7 @@ internal static class OrdersExportCatalog
         ("orders.prescription_line_timing_dose", "orders.prescription_line_timing_dose", TimingFile, ["line_dose_mode", "unit_decimals"]),
         ("orders.prescription_draft", "orders.prescription_draft", DraftFile, []),
         ("orders.prescription_version", "orders.prescription_version", VersionFile, ["content_complete"]),
+        ("orders.prescription_cancellation", "orders.prescription_cancellation", CancellationFile, []), // 処方の取消（#540、prescriptions.md 15.10）
         // 病名（#554、16.4）：版の ID は出典と版の文字で書き、種類（常に 'disease'）と置き換える版の番号の写しは書かずに取り込みで入れ直す
         ("orders.disease", "orders.disease", DiseaseFile, []),
         ("orders.disease_content", "orders.disease_content", DiseaseContentFile, ["disease_release_id", "disease_release_kind"]),

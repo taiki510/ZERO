@@ -73,7 +73,9 @@ public interface IEncounterRecordFacts
 /// <summary>受付に残っている、確定も破棄もしていない指示の下書き（種類と作成者だけ。中身は持たない）。</summary>
 /// <param name="Kind">指示の種類（今は "prescription" だけ。検査の指示を足すときに増やす）。</param>
 /// <param name="Author">下書きの作成者。</param>
-public sealed record OpenOrderDraft(string Kind, StaffId Author);
+/// <param name="IsCorrection">確定した処方の訂正の下書き（版2以降）か（prescriptions.md 15.4。#540）。呼ぶ側で絞る：記録の確定は偽の行だけで止め、
+/// 会計連携の中途データの送信は真の行でも止める（409 open-prescription-correction）。</param>
+public sealed record OpenOrderDraft(string Kind, StaffId Author, bool IsCorrection = false);
 
 /// <summary>
 /// 受付の、確定も破棄もしていない指示の下書きを数える口（docs/specs/prescriptions.md 4.2・6.5節、ADR-0036 の決定3）。Records が定め、Orders が実装する

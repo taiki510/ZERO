@@ -87,6 +87,8 @@ internal static class DatabasePrivilegeRules
             ["orders.prescription_line_timing_dose"] = ["finalized", "retention"],
             ["orders.prescription_draft"] = ["retention"],
             ["orders.prescription_version"] = ["finalized", "retention"],
+            // 処方の取消（#540、docs/specs/prescriptions.md 15.5）。追記だけ（誰がいつ何の理由で取り消したかを書き換えさせない）。起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。
+            ["orders.prescription_cancellation"] = ["finalized", "retention"],
 
             // 病名（#466、docs/specs/diseases.md 5.1節）。病名・中身・修飾語・確定した版は追記だけ（UPDATE・DELETE を許さない）。
             // 起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。病名マスタ・修飾語マスタの表は「その他」なので載せない。
