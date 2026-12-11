@@ -209,6 +209,11 @@ export type EncounterRow = IdentityRow & {
   readonly recordsAllVoided: boolean
   /** 予約から作った受付の予約（予約なしの受付は null。appointments.md 13.10）。 */
   readonly appointmentId: string | null
+  /**
+   * この受付に当たる検査の指示の数（「本日の検査あり」。lab-orders-and-nutrition-requests.md 6.6、lab-orders-ui.md 8節）。指示の数で、検査の項目の数ではない。
+   * 応答に整数がないときは null（0 と読まない。UI-6-10）。
+   */
+  readonly labDueCount: number | null
 }
 
 export type EncounterList = { readonly serviceDate: string; readonly serverNow: string; readonly items: readonly EncounterRow[] }
@@ -236,6 +241,7 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     billing: parseBillingView(r.billing),
     recordsAllVoided: r.recordsAllVoided === true,
     appointmentId: typeof r.appointmentId === 'string' ? r.appointmentId : null,
+    labDueCount: typeof r.labDueCount === 'number' && Number.isInteger(r.labDueCount) && r.labDueCount >= 0 ? r.labDueCount : null,
   }
 }
 
