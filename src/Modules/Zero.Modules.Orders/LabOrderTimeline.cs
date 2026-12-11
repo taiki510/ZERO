@@ -10,7 +10,7 @@ namespace Zero.Modules.Orders;
 /// 過去の記録の時系列に足す、確定した検査の指示（docs/specs/lab-orders-and-nutrition-requests.md 4.2節、受入条件「確定した指示が患者の時系列に出る」）。
 /// 患者の今の確定版だけを、確定の日時の新しい順に返す。取消した指示は <see cref="PatientTimelineQuery.IncludeVoided"/> のときだけ「取消」の印つきで出す（ADR-0041 の形）。
 /// 読めるのは検査の指示を読める職員（order.confirm.view か specimen.collect.view。医師・看護師）だけで、ほかの職種には空を返す（読みの権限を時系列の側で広げない）。
-/// 下書きは出さない。
+/// 下書きは出さない。取消の理由（<c>cancellation.reason</c>）は、読める職員（看護師を含む）に返す。処方の取消の理由より読める範囲が広い（lab-orders-ui.md 6節・12節）。
 /// </summary>
 internal sealed class LabOrderTimelineSource(LabOrderStore store, IStaffDirectory staff) : IPatientTimelineSource
 {
@@ -46,6 +46,8 @@ internal sealed class LabOrderTimelineSource(LabOrderStore store, IStaffDirector
         var contentIds = versions.Select(v => v.ContentId).ToList();
         var contents = (await store.ContentsAsync(contentIds, cancellationToken)).ToDictionary(c => c.Id);
         var items = await store.ItemsAsync(contentIds, cancellationToken);
+        // 検体は受付ごとの一覧（ItemsJson）と同じく、指示の行の版・符号でマスタを引いた値（lab-orders-ui.md 10節。引けなければ null で、画面は「検体：不明」）。
+        var tests = await store.TestsOfItemsAsync(items.Values.SelectMany(i => i).ToList(), cancellationToken);
         var staffIds = versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Concat(cancellations.Values.Select(c => c.CancelledBy)).Distinct().Select(StaffId.From).ToList();
         var names = await staff.GetDisplayNamesAsync(staffIds, cancellationToken);
         object Name(Guid id) => new { staffId = id, displayName = names.TryGetValue(StaffId.From(id), out var n) ? n : null };
@@ -74,8 +76,14 @@ internal sealed class LabOrderTimelineSource(LabOrderStore store, IStaffDirector
                     ["timing"] = content.Timing,
                     ["scheduledOn"] = content.ScheduledOn?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     ["destination"] = content.Destination,
-                    ["items"] = items[v.ContentId].Select(i => new { itemNo = (int)i.ItemNo, code = i.Code, name = i.Name }).ToList(),
-                    ["cancellation"] = cancelled is null ? null : new { cause = cancelled.Cause, cancelledAt = cancelled.CancelledAt, cancelledBy = Name(cancelled.CancelledBy) },
+                    ["items"] = items[v.ContentId].Select(i => new
+                    {
+                        itemNo = (int)i.ItemNo,
+                        code = i.Code,
+                        name = i.Name,
+                        specimen = tests.FirstOrDefault(t => t.ReleaseId == i.ReleaseId && t.Code == i.Code)?.Specimen,
+                    }).ToList(),
+                    ["cancellation"] = cancelled is null ? null : new { cause = cancelled.Cause, reason = cancelled.Reason, cancelledAt = cancelled.CancelledAt, cancelledBy = Name(cancelled.CancelledBy) },
                 });
         }).ToList();
     }
