@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.Reception.Insurance;
 /// 性格の一覧（DatabasePrivilegeRules）への3つの表の追加は関門のファイルの変更で、実装の PR で行う（このPRでは触れない）。
 /// </summary>
 [Trait("Issue", "530")]
-[Trait("Status", "Pending")]
 public sealed class Issue530DatabaseTests : Issue530Base
 {
     private async Task<(Ctx C, Guid SelectionId)> WithSelectionAsync()

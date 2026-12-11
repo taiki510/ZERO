@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Reception.Insurance;
 /// 実装前なので Status=Pending（CI の対象から外すかどうかは PM が決める）。
 /// </summary>
 [Trait("Issue", "530")]
-[Trait("Status", "Pending")]
 public sealed class Issue530SelectionTests : Issue530Base
 {
     private static async Task<(Ins Medical, Ins Pub1, Ins Pub2)> ThreeAsync(Ctx c)
@@ -84,7 +83,7 @@ public sealed class Issue530SelectionTests : Issue530Base
         Assert.DoesNotContain("06000003", text, StringComparison.Ordinal);
         Assert.DoesNotContain("カクウ", text, StringComparison.Ordinal);
         Assert.False(await AuditRowsContainAsync(c.S.Tenant, "06000003"));
-        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "success"));
+        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "succeeded"));
     }
 
     // ---- 【患者の照合】HZ-143 ----
@@ -114,7 +113,7 @@ public sealed class Issue530SelectionTests : Issue530Base
         Assert.Equal(denialsBefore + 1, await DenialRowsAsync(c)); // 拒否の記録が1件
         Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "denied")); // 患者は受付の患者
         Assert.Equal(0, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", other));
-        Assert.Equal(0, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "success"));
+        Assert.Equal(0, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "succeeded"));
     }
 
     [Fact]
@@ -324,7 +323,7 @@ public sealed class Issue530SelectionTests : Issue530Base
         var loser = results.Single(r => r.StatusCode == HttpStatusCode.Conflict);
         await AssertProblemIsAsync(loser, HttpStatusCode.Conflict, "insurance-selection-conflict");
         Assert.Equal(1, await SelectionsAsync(c));
-        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "success"));
+        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "succeeded"));
     }
 
     [Fact]
@@ -340,7 +339,7 @@ public sealed class Issue530SelectionTests : Issue530Base
         foreach (var r in rs) ids.Add((string)(await JsonOf(r))!["selectionId"]!);
         Assert.Single(ids);
         Assert.Equal(1, await SelectionsAsync(c));
-        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "success"));
+        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "succeeded"));
     }
 
     [Fact]
@@ -355,7 +354,7 @@ public sealed class Issue530SelectionTests : Issue530Base
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
         Assert.Equal((string)first["selectionId"]!, (string)(await JsonOf(again))!["selectionId"]!);
         Assert.Equal(1, await SelectionsAsync(c));
-        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "success")); // 足さない
+        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "succeeded")); // 足さない
 
         await AssertProblemIsAsync(await SelectAsync(c.S.Clerk, c, SelBody(c.PatientId, m.VersionId, [p1.VersionId], requestId: requestId)),
             HttpStatusCode.Conflict, "request-id-reused");

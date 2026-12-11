@@ -106,6 +106,9 @@ internal static class TenantExportTableCatalog
         ["reception.appointment"] = Same("reception.appointment"),
         ["reception.appointment_event"] = Same("reception.appointment_event"),
         ["reception.appointment_state"] = Rebuilt,
+        ["reception.encounter_insurance_selection"] = Same("reception.encounter_insurance_selection"),
+        ["reception.encounter_insurance_selection_member"] = Same("reception.encounter_insurance_selection_member"),
+        ["reception.encounter_eligibility_check"] = Same("reception.encounter_eligibility_check"),
 
         ["records.__ef_migrations_history"] = NotTenantData(Migrations),
         ["records.clinical_record"] = Same("records.clinical_record"),

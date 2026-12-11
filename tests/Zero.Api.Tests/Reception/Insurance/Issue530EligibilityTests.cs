@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Reception.Insurance;
 /// 実装より先に qa が書いた。実装前なので Status=Pending（CI の対象から外すかどうかは PM が決める）。
 /// </summary>
 [Trait("Issue", "530")]
-[Trait("Status", "Pending")]
 public sealed class Issue530EligibilityTests : Issue530Base
 {
     private static async Task<JsonNode> ListRowAsync(Ctx c)
@@ -33,12 +32,12 @@ public sealed class Issue530EligibilityTests : Issue530Base
         Assert.Equal("medical", (string)j["targetKind"]!); // 件の種類をサーバーが写す
         Assert.Equal(c.S.ClerkStaffId.ToString(), (string)j["checkedBy"]!["staffId"]!);
         Assert.Equal("架空 事務一", (string)j["checkedBy"]!["displayName"]!);
-        var recorded = (DateTimeOffset)(await ScalarAdminAsync("SELECT checked_at FROM reception.encounter_eligibility_check WHERE id = @i", ("i", Guid.Parse((string)j["checkId"]!))))!;
+        var recorded = new DateTimeOffset((DateTime)(await ScalarAdminAsync("SELECT checked_at FROM reception.encounter_eligibility_check WHERE id = @i", ("i", Guid.Parse((string)j["checkId"]!))))!); // timestamptz は UTC の DateTime で読まれる
         Assert.InRange((DateTimeOffset.UtcNow - recorded).TotalMinutes, -1, 5); // サーバー（DB）の時刻。試験の固定の時計ではない
         Assert.Equal(c.S.ClerkStaffId, (Guid)(await ScalarAdminAsync("SELECT checked_by FROM reception.encounter_eligibility_check WHERE id = @i", ("i", Guid.Parse((string)j["checkId"]!))))!);
         var one = await GetEncounterAsync(c.S.Clerk, c.EncounterId);
         Assert.Single(one["eligibilityChecks"]!.AsArray());
-        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.eligibility_checked", c.PatientId, "success"));
+        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.eligibility_checked", c.PatientId, "succeeded"));
     }
 
     [Fact]
@@ -179,7 +178,7 @@ public sealed class Issue530EligibilityTests : Issue530Base
         Assert.True((bool)j["insuranceVerificationRecorded"]!);
         Assert.Equal(1, await ChecksAsync(c));
         Assert.Equal(1, await PatientVerificationsAsync(c));
-        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "patient.insurance_verified", c.PatientId, "success"));
+        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "patient.insurance_verified", c.PatientId, "succeeded"));
         var pvId = (Guid)(await ScalarAdminAsync("SELECT id FROM patients.insurance_verification WHERE tenant_id = @t", ("t", c.S.Tenant.Id)))!;
         Assert.Equal(pvId, (Guid)(await ScalarAdminAsync("SELECT patient_verification_id FROM reception.encounter_eligibility_check WHERE id = @i", ("i", Guid.Parse((string)j["checkId"]!))))!);
         Assert.Equal(c.PatientId, ((Guid)(await ScalarAdminAsync("SELECT patient_id FROM patients.insurance_verification WHERE id = @i", ("i", pvId)))!).ToString()); // 口に渡す患者は受付の患者
@@ -252,8 +251,8 @@ public sealed class Issue530EligibilityTests : Issue530Base
         var m = await RecordInsAsync(c.S.Clerk, c.PatientId, MedicalBody(3));
         var j = await CheckOkAsync(c.S.Clerk, c, ChkBody(c.PatientId, "verified", "online_qualification", m.InsuranceId)); // FutureDate の 500 にならない
         Assert.True((bool)j["insuranceVerificationRecorded"]!);
-        var day = (DateTime)(await ScalarAdminAsync("SELECT verified_on FROM patients.insurance_verification WHERE tenant_id = @t", ("t", c.S.Tenant.Id)))!;
-        Assert.Equal(ServerClockTokyoToday(), DateOnly.FromDateTime(day));
+        var day = (DateOnly)(await ScalarAdminAsync("SELECT verified_on FROM patients.insurance_verification WHERE tenant_id = @t", ("t", c.S.Tenant.Id)))!; // date は DateOnly で読まれる
+        Assert.Equal(ServerClockTokyoToday(), day);
     }
 
     // ---- 二重送信・取消 ----
@@ -271,8 +270,8 @@ public sealed class Issue530EligibilityTests : Issue530Base
         Assert.Equal((string)first["checkId"]!, (string)(await JsonOf(again))!["checkId"]!);
         Assert.Equal(1, await ChecksAsync(c));
         Assert.Equal(1, await PatientVerificationsAsync(c));
-        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.eligibility_checked", c.PatientId, "success"));
-        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "patient.insurance_verified", c.PatientId, "success"));
+        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "reception.eligibility_checked", c.PatientId, "succeeded"));
+        Assert.Equal(1, await CountAuditAsync(c.S.Tenant, "patient.insurance_verified", c.PatientId, "succeeded"));
         await AssertProblemIsAsync(await CheckAsync(c.S.Clerk, c, ChkBody(c.PatientId, "verified", "insurance_card", m.InsuranceId, requestId: requestId)), HttpStatusCode.Conflict, "request-id-reused");
         await AssertProblemIsAsync(await CheckAsync(c.Nurse, c, ChkBody(c.PatientId, "verified", "online_qualification", m.InsuranceId, requestId: requestId)), HttpStatusCode.Conflict, "request-id-reused");
         Assert.Equal(1, await ChecksAsync(c));

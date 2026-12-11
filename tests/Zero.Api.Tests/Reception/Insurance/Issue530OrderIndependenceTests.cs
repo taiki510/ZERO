@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Reception.Insurance;
 /// どの場合も 5xx を返さない。落ちたら、種と操作の種類の列（値は出さない）を失敗の文に出す。
 /// </summary>
 [Trait("Issue", "530")]
-[Trait("Status", "Pending")]
 public sealed class Issue530OrderIndependenceTests : Issue530Base
 {
     public enum Focus { WrongPatient, History, OtherTenant }
@@ -147,8 +146,8 @@ public sealed class Issue530OrderIndependenceTests : Issue530Base
             WHERE s.mn <> 1 OR s.mx <> s.n
             """, ("t", c.S.Tenant.Id)));
         // (B) 選択の件数と中身の組の数が合う（途中まで書かれた選択がない）。監査の成功の数と行の数が一致する
-        Assert.Equal(await SelectionsAsync(c), await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "success"));
-        Assert.Equal(await ChecksAsync(c), await CountAuditAsync(c.S.Tenant, "reception.eligibility_checked", c.PatientId, "success"));
+        Assert.Equal(await SelectionsAsync(c), await CountAuditAsync(c.S.Tenant, "reception.insurance_selected", c.PatientId, "succeeded"));
+        Assert.Equal(await ChecksAsync(c), await CountAuditAsync(c.S.Tenant, "reception.eligibility_checked", c.PatientId, "succeeded"));
         // (C) 別の医療機関の側には何も書かれていない
         Assert.Equal(0, await CountAsync("SELECT count(*) FROM reception.encounter_insurance_selection WHERE tenant_id = @t", ("t", tenant2.Id)));
         Assert.Equal(0, await CountAsync("SELECT count(*) FROM reception.encounter_eligibility_check WHERE tenant_id = @t", ("t", tenant2.Id)));

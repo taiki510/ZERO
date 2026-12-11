@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Reception.Insurance;
 /// 口が InsuranceRetracted を返すことで作る。
 /// </summary>
 [Trait("Issue", "530")]
-[Trait("Status", "Pending")]
 public sealed class Issue530RaceTests : Issue530Base
 {
     private InsuranceVerificationOutcome _outcome = InsuranceVerificationOutcome.Recorded;

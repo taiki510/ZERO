@@ -40,6 +40,12 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
 
     public DbSet<AppointmentStateRow> AppointmentStates => Set<AppointmentStateRow>();
 
+    public DbSet<InsuranceSelectionRow> InsuranceSelections => Set<InsuranceSelectionRow>();
+
+    public DbSet<InsuranceSelectionMemberRow> InsuranceSelectionMembers => Set<InsuranceSelectionMemberRow>();
+
+    public DbSet<EligibilityCheckRow> EligibilityChecks => Set<EligibilityCheckRow>();
+
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", ReceptionModule.Schema))
@@ -147,6 +153,73 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
         });
 
         BuildAppointmentModel(modelBuilder);
+        BuildInsuranceModel(modelBuilder);
+    }
+
+    /// <summary>
+    /// 受付の保険の選択と受付の資格確認の3つの表（docs/specs/reception-insurance.md 5節。#530）。どれも追記だけ（zero_app は SELECT と INSERT だけ）。
+    /// 移行の SQL で足すもの（EF のモデルには出ない）：選択のつながりの外部キー (tenant_id, encounter_id, prev_sequence) → (tenant_id, encounter_id, sequence)、
+    /// 行単位のセキュリティ、権限。保険の件・版・確かめの記録の列は Patients の行を指すが、スキーマをまたぐ外部キーは張らない（ADR-0016）。
+    /// </summary>
+    private static void BuildInsuranceModel(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<InsuranceSelectionRow>(entity =>
+        {
+            entity.ToTable("encounter_insurance_selection", t =>
+            {
+                t.HasCheckConstraint("ck_encounter_insurance_selection_sequence", "sequence >= 1");
+                t.HasCheckConstraint("ck_encounter_insurance_selection_first", "(sequence = 1) = (prev_sequence IS NULL)");
+                t.HasCheckConstraint("ck_encounter_insurance_selection_prev", "prev_sequence IS NULL OR prev_sequence = sequence - 1");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.SelectedAt).HasDefaultValueSql("now()");
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id });
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.PatientId });
+            entity.HasAlternateKey(x => new { x.TenantId, x.EncounterId, x.Sequence });
+            entity.HasIndex(x => new { x.TenantId, x.RequestId }).IsUnique();
+
+            // 選択の患者は受付の患者と必ず同じ（受付の (tenant_id, id, patient_id) を指す。HZ-143）。
+            entity.HasOne<EncounterRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.EncounterId, x.PatientId })
+                .HasPrincipalKey(e => new { e.TenantId, e.Id, e.PatientId }).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<InsuranceSelectionMemberRow>(entity =>
+        {
+            entity.ToTable("encounter_insurance_selection_member", t =>
+            {
+                t.HasCheckConstraint("ck_encounter_insurance_selection_member_position", "position BETWEEN 0 AND 4");
+                t.HasCheckConstraint("ck_encounter_insurance_selection_member_kind", "kind IN ('medical','public_expense')");
+                // 位置0は主保険だけ、1〜4は公費だけ（どちらの列も非NULLなので NULL で素通りしない）。
+                t.HasCheckConstraint("ck_encounter_insurance_selection_member_position_kind", "(position = 0) = (kind = 'medical')");
+            });
+            entity.HasKey(x => new { x.TenantId, x.SelectionId, x.Position });
+            entity.HasIndex(x => new { x.TenantId, x.SelectionId, x.InsuranceId }).IsUnique();
+            entity.HasOne<InsuranceSelectionRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.SelectionId, x.PatientId })
+                .HasPrincipalKey(s => new { s.TenantId, s.Id, s.PatientId }).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<EligibilityCheckRow>(entity =>
+        {
+            entity.ToTable("encounter_eligibility_check", t =>
+            {
+                t.HasCheckConstraint("ck_encounter_eligibility_check_sequence", "sequence >= 1");
+                t.HasCheckConstraint("ck_encounter_eligibility_check_outcome", "outcome IN ('verified','not_verified')");
+                t.HasCheckConstraint("ck_encounter_eligibility_check_method", $"method IN ({EligibilityCodes.MethodSqlList})");
+                t.HasCheckConstraint("ck_encounter_eligibility_check_target_kind", "target_kind IN ('medical','public_expense')");
+                // 確認できたなら方法と保険が要る（outcome は非NULL。method・insurance_id が NULL なら右の項が false になり拒まれる）。
+                t.HasCheckConstraint("ck_encounter_eligibility_check_verified", "outcome = 'not_verified' OR (method IS NOT NULL AND insurance_id IS NOT NULL)");
+                t.HasCheckConstraint("ck_encounter_eligibility_check_patient_verification", "outcome = 'verified' OR patient_verification_id IS NULL");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.CheckedAt).HasDefaultValueSql("now()");
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id });
+            entity.HasAlternateKey(x => new { x.TenantId, x.EncounterId, x.Sequence });
+            entity.HasIndex(x => new { x.TenantId, x.RequestId }).IsUnique();
+            entity.HasOne<EncounterRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.EncounterId, x.PatientId })
+                .HasPrincipalKey(e => new { e.TenantId, e.Id, e.PatientId }).OnDelete(DeleteBehavior.Restrict);
+        });
     }
 
     /// <summary>
@@ -399,6 +472,76 @@ internal sealed class AppointmentStateRow : ITenantScoped
     public int LastSequence { get; set; }
 
     public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>受付の保険の選択（1回の選択で1行、追記だけ。reception-insurance.md 5.1節）。今の選択は受付ごとに番号の最も大きい行。</summary>
+internal sealed class InsuranceSelectionRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public EncounterId EncounterId { get; set; }
+
+    public PatientId PatientId { get; set; }
+
+    public int Sequence { get; set; }
+
+    public int? PrevSequence { get; set; }
+
+    public Guid RequestId { get; set; }
+
+    public DateTimeOffset SelectedAt { get; set; }
+
+    public StaffId SelectedBy { get; set; }
+}
+
+/// <summary>選択の中身（位置0が主保険、1〜4が公費。5.2節）。件と、選んだときの版を持つ（Patients の行。外部キーは張らない）。</summary>
+internal sealed class InsuranceSelectionMemberRow : ITenantScoped
+{
+    public TenantId TenantId { get; private set; }
+
+    public Guid SelectionId { get; set; }
+
+    public PatientId PatientId { get; set; }
+
+    public short Position { get; set; }
+
+    public required string Kind { get; set; }
+
+    public Guid InsuranceId { get; set; }
+
+    public Guid InsuranceVersionId { get; set; }
+}
+
+/// <summary>受付の資格確認（追記だけ。5.3節）。</summary>
+internal sealed class EligibilityCheckRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public EncounterId EncounterId { get; set; }
+
+    public PatientId PatientId { get; set; }
+
+    public int Sequence { get; set; }
+
+    public required string Outcome { get; set; }
+
+    public string? Method { get; set; }
+
+    public Guid? InsuranceId { get; set; }
+
+    public required string TargetKind { get; set; }
+
+    public Guid? PatientVerificationId { get; set; }
+
+    public Guid RequestId { get; set; }
+
+    public DateTimeOffset CheckedAt { get; set; }
+
+    public StaffId CheckedBy { get; set; }
 }
 
 /// <summary>状態・遷移の契機・来院の種類の符号（visit-flow.md 5.1節）。DB の CHECK と同じ一覧。</summary>

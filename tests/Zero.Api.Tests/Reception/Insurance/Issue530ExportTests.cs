@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.Reception.Insurance;
 /// 項目名は列名の lowerCamelCase（ほかの表と同じ）。取り込みで拒むときの規則の符号は見ず、終了コードと「何も入らない」だけを見る（Issue368 と同じ）。
 /// </summary>
 [Trait("Issue", "530")]
-[Trait("Status", "Pending")]
 public sealed class Issue530ExportTests : TenantExportTestBase
 {
     private const string SelFile = "reception/encounter_insurance_selection.ndjson";
@@ -28,7 +27,11 @@ public sealed class Issue530ExportTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var clerk = s.Setup.Clerk;
-        var encounterId = s.EncounterIds[0];
+        // 受付済み（記録のない受付）を使う。取消と同じ時刻の行の試験が、この受付を取り消すため（場面の最初の受付は確定した記録があり取り消せない）。
+        var encounterId = ((Guid)(await ScalarAdminAsync("""
+            SELECT e.id FROM reception.encounter e JOIN reception.encounter_state st ON st.tenant_id = e.tenant_id AND st.encounter_id = e.id
+            WHERE e.tenant_id = @t AND st.status = 'accepted' ORDER BY e.accepted_at LIMIT 1
+            """, ("t", s.Tenant.Id)))!).ToString();
         var patientId = ((Guid)(await ScalarAdminAsync("SELECT patient_id FROM reception.encounter WHERE id = @e", ("e", Guid.Parse(encounterId))))!).ToString();
         var other = s.PatientIds.First(p => p != patientId);
         var m = await RecordAsync(clerk, patientId, "medical", "06000003");
@@ -131,10 +134,11 @@ public sealed class Issue530ExportTests : TenantExportTestBase
     {
         var x = await SeedAsync();
         var tampered = Clone(await ExportOkAsync(x.S.Tenant));
-        var verificationId = (string)RowsOf(tampered, VerificationFile).Single()["id"]!;
+        // 場面（SeedScenarioAsync）にも別の患者の確かめの記録があるので、医事職員の資格確認が指す行を選ぶ
+        var verificationId = (string)RowsOf(tampered, CheckFile).Single(r => r["patientVerificationId"] is not null)["patientVerificationId"]!;
         var nurse = x.Nurse.StaffId.ToString();
         // 他の確かめ（患者・件・方法・職員の一致）は合わせ、権限の判断（8節の (B)）だけが破れる形にする：看護師が確かめを記録したことにする
-        Rewrite(tampered, VerificationFile, rows => { rows.Single()["recordedBy"] = nurse; return rows; });
+        Rewrite(tampered, VerificationFile, rows => { rows.Single(r => (string)r["id"]! == verificationId)["recordedBy"] = nurse; return rows; });
         Rewrite(tampered, CheckFile, rows =>
         {
             var row = rows.Single(r => (string?)r["patientVerificationId"] == verificationId);
@@ -142,6 +146,27 @@ public sealed class Issue530ExportTests : TenantExportTestBase
             return rows;
         });
         await AssertRejectedAndNothingImportedAsync(x, tampered);
+    }
+
+    [Fact]
+    [Trait("Hazard", "HZ-144")]
+    public async Task Issue530_実装_資格確認の職員だけを確かめの記録の職員と違えた書き出しは受付の側の規則で拒まれる()
+    {
+        // 臨床安全の【実装前の確かめ】の「実装のPRで見る点」：Patients の側は変えず、受付の側の行だけを細工して、受付の側の確かめ（8節の (A)）が単独で働くことを示す。
+        var x = await SeedAsync();
+        var tampered = Clone(await ExportOkAsync(x.S.Tenant));
+        var nurse = x.Nurse.StaffId.ToString();
+        Rewrite(tampered, CheckFile, rows =>
+        {
+            rows.Single(r => r["patientVerificationId"] is not null)["checkedBy"] = nurse;
+            return rows;
+        });
+        var target = await NewTargetAsync();
+        var (exit, output) = await ImportAsync(target, tampered);
+        Assert.NotEqual(0, exit);
+        Assert.Contains("reception.eligibility_check_verification_mismatch", output, StringComparison.Ordinal);
+        foreach (var table in Tables)
+            Assert.Equal(0, await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", x.S.Tenant.Id)));
     }
 
     [Fact]

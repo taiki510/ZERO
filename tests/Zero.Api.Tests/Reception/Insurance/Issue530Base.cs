@@ -1,5 +1,10 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Access;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 
@@ -9,7 +14,7 @@ namespace Zero.Api.Tests.Reception.Insurance;
 /// 受付の保険の選択と資格確認（#530、リスクA）の受入試験の共通部分。実装より先に qa が書いた（設計メモ docs/specs/reception-insurance.md）。
 /// モジュールの型はまだないので、HTTP の形（6・7節）と DB の表（5節）だけを使う。人・保険の値はすべて架空（番号は insurance.md 8.4節の形）。
 /// 設計メモが決めていなくて推測した点：
-///  (1) 「設定で insurance.record(.view) を外す」の道具は設計メモにない（Req701Table に設定の鍵がない）。RemoveRoleFromOperationAsync に1か所だけ置いた（鍵の名前は推測）。
+///  (1) 「設定で insurance.record(.view) を外す」の道具は設計メモにない（Req701Table に設定の鍵がない）。RemoveRoleFromOperationAsync に1か所だけ置いた（実装で、試験の構成の IStaffDirectory の包みに直した）。
 ///  (2) 拒否の記録は access.authorization_denial の行数で数える（操作の符号の列の値は照らさない）。
 ///  (3) 一覧・受付1件の応答の配列名は items、受付1件の項目は 6.4節の名前そのまま。
 /// </summary>
@@ -84,7 +89,7 @@ public abstract class Issue530Base : ReceptionTestBase
     {
         var r = await b.PostAsync($"{InsPath(pid)}/{ins.InsuranceId}/retraction",
             new JsonObject { ["patientId"] = pid, ["expectedVersionId"] = ins.VersionId, ["reason"] = "別の患者に記録した" });
-        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, r.StatusCode); // #90 の取り消しの口は、取り消しの版を作って 201 を返す
     }
 
     protected static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
@@ -166,12 +171,67 @@ public abstract class Issue530Base : ReceptionTestBase
     ];
 
     /// <summary>
-    /// 推測 (1)：医療機関の設定で、ある操作から職種を外す。設計メモは道具を決めていない。実装で設定の形が決まったら、ここだけを直す。
+    /// 推測 (1)：ある職員から操作を外す。設計メモは道具を決めていない。実装の時点の医療機関の設定（tenant-settings.md、区分 Permission）は「△」の職種に
+    /// 操作を広げるだけで、表の「○」「閲」を外す設定はない（insurance.record(.view) の設定の鍵もない）。そのため、試験の構成で IStaffDirectory を包み、
+    /// この職種の試験の職員（看護師・医事職員）について、その操作の CanStaffPerformAsync だけを false にする（#530 の実装で、ここだけを直した）。
+    /// 受付の保険の口は、追加の権限（insurance.record.view・insurance.record）をこの口で確かめる（reception-insurance.md 6.1節の1、6.2節の7）。
     /// </summary>
-    protected async Task RemoveRoleFromOperationAsync(Ctx c, string operation, string role)
+    protected Task RemoveRoleFromOperationAsync(Ctx c, string operation, string role)
     {
-        var all = new[] { "physician", "nurse", "dietitian", "clerk", "admin" };
-        var rest = string.Join(",", all.Where(r => r != role).Select(r => $"\"{r}\""));
-        await WritePermissionSettingDirectAsync(c.S.Tenant, $"staff.{operation}.roles", $"[{rest}]");
+        var staff = role switch
+        {
+            "nurse" => c.NurseStaff.StaffId,
+            "clerk" => c.S.ClerkStaffId,
+            _ => throw new ArgumentOutOfRangeException(nameof(role), role, "この試験の道具が外せるのは看護師・医事職員だけ"),
+        };
+        lock (_removed)
+        {
+            _removed.Add((staff, operation));
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private readonly HashSet<(Guid Staff, string Operation)> _removed = [];
+
+    protected override void ConfigureHost(IWebHostBuilder builder)
+    {
+        base.ConfigureHost(builder);
+        builder.ConfigureTestServices(services =>
+        {
+            var inner = services.Last(s => s.ServiceType == typeof(IStaffDirectory));
+            services.Remove(inner);
+            services.Add(new ServiceDescriptor(typeof(IStaffDirectory), sp =>
+            {
+                var directory = (IStaffDirectory)(inner.ImplementationFactory?.Invoke(sp) ?? ActivatorUtilities.CreateInstance(sp, inner.ImplementationType!));
+                return new RemovingStaffDirectory(directory, (staff, operation) =>
+                {
+                    lock (_removed)
+                    {
+                        return _removed.Contains((staff.Value, operation.Id));
+                    }
+                });
+            }, inner.Lifetime));
+        });
+    }
+
+    /// <summary>外した（職員, 操作）の組だけ CanStaffPerformAsync を false にし、ほかはそのまま渡す。</summary>
+    private sealed class RemovingStaffDirectory(IStaffDirectory inner, Func<StaffId, Operation, bool> removed) : IStaffDirectory
+    {
+        public Task<IReadOnlyDictionary<StaffId, string>> GetDisplayNamesAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken) =>
+            inner.GetDisplayNamesAsync(staff, cancellationToken);
+
+        public Task<IReadOnlyList<StaffSummary>> ListActivePhysiciansAsync(CancellationToken cancellationToken) => inner.ListActivePhysiciansAsync(cancellationToken);
+
+        public Task<bool> IsActivePhysicianAsync(StaffId staff, CancellationToken cancellationToken) => inner.IsActivePhysicianAsync(staff, cancellationToken);
+
+        public async Task<bool> CanStaffPerformAsync(StaffId staff, Operation operation, CancellationToken cancellationToken) =>
+            !removed(staff, operation) && await inner.CanStaffPerformAsync(staff, operation, cancellationToken);
+
+        public Task<IReadOnlyList<StaffWithRoles>> ListStaffWithOperationAsync(Operation operation, CancellationToken cancellationToken) =>
+            inner.ListStaffWithOperationAsync(operation, cancellationToken);
+
+        public Task<IReadOnlyDictionary<StaffId, bool>> GetStaffOperationStatesAsync(IReadOnlyCollection<StaffId> staff, Operation operation, CancellationToken cancellationToken) =>
+            inner.GetStaffOperationStatesAsync(staff, operation, cancellationToken);
     }
 }

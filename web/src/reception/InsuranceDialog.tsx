@@ -1,0 +1,351 @@
+// 受付の保険と資格確認（docs/specs/reception-insurance.md 6節。#530）。受付一覧の「選んだ行の操作の帯」から開く。
+// 画面の細部（13節）は画面設計担当がまだ書いていないので、画面の共通の決まり（ui-guidelines.md）に沿って仮に作った。
+// - 候補の保険は、受付の応答の患者IDで読む（画面が開いている患者の値でなく。13節の申し送り4）。応答の患者が受付の行の患者と違えば捨てる。
+// - 期間外・期間の記録なしは文字で出す（色だけに頼らない）。選ぶことは止めない（REQ-207 の2）。
+// - 保険を指さない「確認できなかった」は、主保険についてか公費についてかを必ず選ばせる。既定値で埋めない（13節の申し送り2）。
+// 許可の判断はサーバーが行う（ADR-0005）。
+import { useCallback, useEffect, useState } from 'react'
+import { useFailureText } from '../patients/env'
+import { Dialog, Notice } from '../patients/ui'
+import type { EncounterRow } from './api'
+import { formatTime } from './format'
+import {
+  eligibilityLabels,
+  fetchCandidates,
+  fetchEncounterInsurance,
+  methodLabels,
+  recordEligibilityCheck,
+  selectInsurance,
+  validityLabels,
+  validityOn,
+  verificationMethods,
+  type CandidateInsurance,
+  type EncounterInsurance,
+  type InsuranceKind,
+  type VerificationMethod,
+} from './insuranceApi'
+
+const MAX_PUBLIC = 4
+
+type Props = {
+  row: EncounterRow
+  /** 閉じる。changed は、選択か資格確認を書いた（一覧を読み直す）。 */
+  onClose: (changed: boolean) => void
+}
+
+type Loaded = { readonly encounter: EncounterInsurance; readonly candidates: readonly CandidateInsurance[] }
+
+/** 保険を指さない「確認できなかった」の対象（種類）か、保険の件。 */
+type Target = { kind: 'insurance'; insuranceId: string } | { kind: 'none'; targetKind: InsuranceKind }
+
+const problemTexts: Record<string, string> = {
+  'insurance-selection-conflict': '別の端末で先に保険が選ばれました。読み直しました。内容を確かめて、もう一度選んでください。',
+  'insurance-version-stale': '保険が直されています。読み直しました。もう一度選んでください。',
+  'insurance-retracted': '取り消された保険が含まれています。読み直しました。',
+  'insurance-not-available': 'この患者の保険として見つかりません。読み直しました。',
+  'insurance-kind-mismatch': '主保険と公費の選び方が違います。',
+  'encounter-cancelled': '取り消された受付です。',
+  'record-context-mismatch': '一覧の内容が古くなっています。一覧を読み直してください。',
+  'request-id-reused': 'この操作は既に別の内容で記録しています。読み直しました。',
+}
+
+export function InsuranceDialog({ row, onClose }: Props) {
+  const failureText = useFailureText()
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [changed, setChanged] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ kind: 'error' | 'warning' | 'done'; text: string } | null>(null)
+  const [medical, setMedical] = useState<string | null>(null)
+  const [publics, setPublics] = useState<readonly string[]>([])
+  const [selectRequest, setSelectRequest] = useState(() => crypto.randomUUID())
+  const [outcome, setOutcome] = useState<'verified' | 'not_verified' | null>(null)
+  const [method, setMethod] = useState<VerificationMethod | ''>('')
+  const [target, setTarget] = useState<Target | null>(null)
+  const [checkRequest, setCheckRequest] = useState(() => crypto.randomUUID())
+
+  /** 読み直しの回数（書いた後・409 の後に増やす）。 */
+  const [loadCount, setLoadCount] = useState(0)
+  const load = useCallback(() => setLoadCount((n) => n + 1), [])
+
+  useEffect(() => {
+    let live = true
+    const read = async (): Promise<{ loaded: Loaded } | { error: string }> => {
+      const e = await fetchEncounterInsurance(row.encounterId)
+      if (!e.ok) return { error: '受付を読めませんでした。一覧を読み直してください。' }
+      // 受付の患者が一覧の行の患者と違う応答は使わない（HZ-006・007）。
+      if (e.value.patientId !== row.patientId) return { error: '一覧の内容が古くなっています。一覧を読み直してください。' }
+      if (e.value.checks === null) return { loaded: { encounter: e.value, candidates: [] } }
+      const c = await fetchCandidates(e.value.patientId)
+      if (!c.ok) return { error: '患者の保険を読めませんでした。' }
+      if (c.value.patientId !== e.value.patientId) return { error: '一覧の内容が古くなっています。一覧を読み直してください。' }
+      return { loaded: { encounter: e.value, candidates: c.value.insurances } }
+    }
+    read()
+      .then((r) => {
+        if (!live) return
+        if ('error' in r) {
+          setLoadError(r.error)
+          return
+        }
+        setLoadError(null)
+        setLoaded(r.loaded)
+        const current = r.loaded.encounter.selection?.members ?? []
+        setMedical(current.find((m) => m.position === 0)?.insuranceVersionId ?? null)
+        setPublics(current.filter((m) => m.position > 0).sort((x, y) => x.position - y.position).map((m) => m.insuranceVersionId))
+      })
+      .catch((error: unknown) => {
+        if (live) setLoadError(failureText(error, '保険') || '読めませんでした。')
+      })
+    return () => {
+      live = false
+    }
+  }, [row.encounterId, row.patientId, failureText, loadCount])
+
+  const labelOf = (insuranceId: string | null): string => {
+    if (insuranceId === null) return '保険を指さない'
+    return loaded?.candidates.find((c) => c.insuranceId === insuranceId)?.label ?? '（今は有効でない保険）'
+  }
+
+  const problemText = (type: string, fallback: string) => problemTexts[type] ?? fallback
+
+  const submitSelection = async () => {
+    if (loaded === null || busy) return
+    setBusy(true)
+    setMessage(null)
+    try {
+      const r = await selectInsurance(row.encounterId, {
+        patientId: loaded.encounter.patientId,
+        requestId: selectRequest,
+        expectedSelectionId: loaded.encounter.selection?.selectionId ?? null,
+        medical,
+        publicExpenses: publics,
+      })
+      if (r.ok) {
+        setSelectRequest(crypto.randomUUID())
+        setChanged(true)
+        const outside = r.value.members.filter((m) => m.validity === 'expired' || m.validity === 'not_yet_valid').length
+        setMessage({ kind: outside > 0 ? 'warning' : 'done', text: outside > 0 ? `保険を選びました。受付の診療日に期間外の保険が ${outside} 件あります。` : '保険を選びました。' })
+        load()
+        return
+      }
+      setSelectRequest(crypto.randomUUID())
+      setMessage({ kind: 'error', text: problemText(r.problem.type, r.problem.errors.publicExpenses ?? '選べませんでした。内容を確かめてください。') })
+      if (r.problem.status === 409) load()
+    } catch (error) {
+      setMessage({ kind: 'error', text: failureText(error, '保険の選択') || '選べませんでした。' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const checkReady = outcome !== null && target !== null && (outcome === 'not_verified' || (method !== '' && target.kind === 'insurance'))
+
+  const submitCheck = async () => {
+    if (loaded === null || busy || !checkReady || outcome === null || target === null) return
+    setBusy(true)
+    setMessage(null)
+    try {
+      const r = await recordEligibilityCheck(row.encounterId, {
+        patientId: loaded.encounter.patientId,
+        requestId: checkRequest,
+        outcome,
+        method: method === '' ? null : method,
+        insuranceId: target.kind === 'insurance' ? target.insuranceId : null,
+        targetKind: target.kind === 'none' ? target.targetKind : null,
+      })
+      if (r.ok) {
+        setCheckRequest(crypto.randomUUID())
+        setChanged(true)
+        const notes: string[] = ['資格確認を記録しました。']
+        if (r.value.insuranceValidity === 'expired' || r.value.insuranceValidity === 'not_yet_valid') {
+          notes.push(`確かめた保険は、受付の診療日に${validityLabels[r.value.insuranceValidity]}です。`)
+        }
+        if (r.value.outcome === 'verified' && !r.value.insuranceVerificationRecorded) {
+          notes.push('保険の「最後に確かめた日」は更新していません（保険の記録の権限がないため）。医事職員が保険の画面で確かめを記録してください。')
+        }
+        setMessage({ kind: notes.length > 1 ? 'warning' : 'done', text: notes.join('') })
+        setOutcome(null)
+        setMethod('')
+        setTarget(null)
+        load()
+        return
+      }
+      setCheckRequest(crypto.randomUUID())
+      setMessage({ kind: 'error', text: problemText(r.problem.type, '記録できませんでした。内容を確かめてください。') })
+      if (r.problem.status === 409) load()
+    } catch (error) {
+      setMessage({ kind: 'error', text: failureText(error, '資格確認') || '記録できませんでした。' })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const serviceDate = loaded?.encounter.serviceDate ?? ''
+  const validityText = (c: CandidateInsurance) => validityLabels[validityOn(c.validFrom, c.validTo, serviceDate)]
+  const medicals = loaded?.candidates.filter((c) => c.kind === 'medical') ?? []
+  const publicCandidates = loaded?.candidates.filter((c) => c.kind === 'public_expense') ?? []
+  const viewOnly = loaded !== null && loaded.encounter.checks === null
+
+  return (
+    <Dialog title={`保険と資格確認：${row.name}（${row.nameKana}）${formatTime(row.acceptedAt)} 受付`} onCancel={() => onClose(changed)} fit>
+      {loadError !== null && <Notice kind="error">{loadError}</Notice>}
+      {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
+      {loaded === null && loadError === null && <p>読み込んでいます…</p>}
+      {loaded !== null && (
+        <>
+          <p>
+            {loaded.encounter.eligibility !== null ? eligibilityLabels[loaded.encounter.eligibility] : '資格確認：（読めません）'}　診療日 {serviceDate}
+          </p>
+          {viewOnly && <p className="field-hint">保険の記録を見る権限がないため、選んだ保険と資格確認の記録は出していません。</p>}
+          {!viewOnly && (
+            <>
+              <section aria-label="今の選択">
+                <h3>この受付で使う保険（今の選択）</h3>
+                {loaded.encounter.selection === null || loaded.encounter.selection.members.length === 0 ? (
+                  <p>保険は選ばれていません。</p>
+                ) : (
+                  <ul>
+                    {loaded.encounter.selection.members.map((m) => (
+                      <li key={m.position}>
+                        {labelOf(m.insuranceId)}　{m.validity !== null ? validityLabels[m.validity] : ''}
+                        {m.insuranceRetracted === true && <strong>　要確認：この保険は取り消されました。選び直してください。</strong>}
+                        {m.insuranceRetracted !== true && m.isCurrentVersion === false && <strong>　要確認：選んだ後に保険が直されました。選び直してください。</strong>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+              <section aria-label="保険を選ぶ">
+                <h3>保険を選ぶ</h3>
+                {loaded.candidates.length === 0 && <p>この患者の保険は記録されていません。保険は患者の画面で記録します。</p>}
+                <fieldset>
+                  <legend>主保険（1つまで）</legend>
+                  <label>
+                    <input type="radio" name="medical" checked={medical === null} onChange={() => setMedical(null)} disabled={busy} /> 選ばない
+                  </label>
+                  {medicals.map((c) => (
+                    <label key={c.versionId}>
+                      <input type="radio" name="medical" checked={medical === c.versionId} onChange={() => setMedical(c.versionId)} disabled={busy} /> {c.label}（{validityText(c)}）
+                    </label>
+                  ))}
+                </fieldset>
+                <fieldset>
+                  <legend>公費（{MAX_PUBLIC}つまで。選んだ順に並びます）</legend>
+                  {publicCandidates.length === 0 && <p className="field-hint">公費は記録されていません。</p>}
+                  {publicCandidates.map((c) => {
+                    const on = publics.includes(c.versionId)
+                    return (
+                      <label key={c.versionId}>
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          disabled={busy || (!on && publics.length >= MAX_PUBLIC)}
+                          onChange={() => setPublics(on ? publics.filter((p) => p !== c.versionId) : [...publics, c.versionId])}
+                        />{' '}
+                        {c.label}（{validityText(c)}）
+                      </label>
+                    )
+                  })}
+                </fieldset>
+                <div className="form-actions">
+                  <button type="button" onClick={() => void submitSelection()} disabled={busy}>
+                    この保険で受け付ける
+                  </button>
+                </div>
+              </section>
+              <section aria-label="資格確認を記録する">
+                <h3>資格確認を記録する</h3>
+                <fieldset>
+                  <legend>結果</legend>
+                  <label>
+                    <input type="radio" name="outcome" checked={outcome === 'verified'} onChange={() => setOutcome('verified')} disabled={busy} /> 確認できた
+                  </label>
+                  <label>
+                    <input type="radio" name="outcome" checked={outcome === 'not_verified'} onChange={() => setOutcome('not_verified')} disabled={busy} /> 確認できなかった
+                  </label>
+                </fieldset>
+                <fieldset>
+                  <legend>方法{outcome === 'not_verified' ? '（試みた方法。なければ「なし」）' : ''}</legend>
+                  {outcome === 'not_verified' && (
+                    <label>
+                      <input type="radio" name="method" checked={method === ''} onChange={() => setMethod('')} disabled={busy} /> なし
+                    </label>
+                  )}
+                  {verificationMethods.map((m) => (
+                    <label key={m}>
+                      <input type="radio" name="method" checked={method === m} onChange={() => setMethod(m)} disabled={busy} /> {methodLabels[m]}
+                    </label>
+                  ))}
+                </fieldset>
+                <fieldset>
+                  <legend>どの保険について</legend>
+                  {loaded.candidates.map((c) => (
+                    <label key={c.insuranceId}>
+                      <input
+                        type="radio"
+                        name="target"
+                        checked={target?.kind === 'insurance' && target.insuranceId === c.insuranceId}
+                        onChange={() => setTarget({ kind: 'insurance', insuranceId: c.insuranceId })}
+                        disabled={busy}
+                      />{' '}
+                      {c.label}（{validityText(c)}）
+                    </label>
+                  ))}
+                  {outcome !== 'verified' && (
+                    <>
+                      <label>
+                        <input
+                          type="radio"
+                          name="target"
+                          checked={target?.kind === 'none' && target.targetKind === 'medical'}
+                          onChange={() => setTarget({ kind: 'none', targetKind: 'medical' })}
+                          disabled={busy}
+                        />{' '}
+                        記録のない主保険について（保険証を持ってこなかったなど）
+                      </label>
+                      <label>
+                        <input
+                          type="radio"
+                          name="target"
+                          checked={target?.kind === 'none' && target.targetKind === 'public_expense'}
+                          onChange={() => setTarget({ kind: 'none', targetKind: 'public_expense' })}
+                          disabled={busy}
+                        />{' '}
+                        記録のない公費について（受給者証を持ってこなかったなど）
+                      </label>
+                    </>
+                  )}
+                </fieldset>
+                {outcome === 'verified' && target?.kind === 'none' && <p className="field-hint">確認できたときは、確かめた保険を選んでください。</p>}
+                <div className="form-actions">
+                  <button type="button" onClick={() => void submitCheck()} disabled={busy || !checkReady}>
+                    資格確認を記録する
+                  </button>
+                </div>
+              </section>
+              {loaded.encounter.checks !== null && loaded.encounter.checks.length > 0 && (
+                <section aria-label="資格確認の記録">
+                  <h3>この受付の資格確認の記録</h3>
+                  <ul>
+                    {loaded.encounter.checks.map((c) => (
+                      <li key={c.checkId}>
+                        {formatTime(c.checkedAt)}　{c.outcome === 'verified' ? '確認できた' : '確認できなかった'}　{c.method !== null ? methodLabels[c.method] : '方法なし'}
+                        {c.insuranceId !== null ? labelOf(c.insuranceId) : c.targetKind === 'medical' ? '記録のない主保険' : '記録のない公費'}　{c.checkedBy ?? '（名前のない職員）'}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </>
+          )}
+        </>
+      )}
+      <div className="form-actions">
+        <button type="button" onClick={() => onClose(changed)} disabled={busy}>
+          閉じる
+        </button>
+      </div>
+    </Dialog>
+  )
+}
