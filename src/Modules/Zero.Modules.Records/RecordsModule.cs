@@ -1,4 +1,7 @@
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Zero.Kernel;
@@ -28,7 +31,11 @@ public static class RecordsModule
     /// 監査ログの表と合わせて確かめる（visit-flow.md 5.2節、docs/specs/db-roles.md 7節への答え）。関門のファイルの性格の一覧と同じであることを試験が確かめる。
     /// </summary>
     public static readonly IReadOnlyList<string> AppendOnlyTables =
-        ["records.clinical_record", "records.record_version", "records.record_voiding", "records.record_draft_discard"];
+    [
+        "records.clinical_record", "records.record_version", "records.record_voiding", "records.record_draft_discard",
+        // 予診と測定の項目の変更の履歴（#531、preinterview.md 5.1節）
+        "records.preinterview", "records.preinterview_version", "records.preinterview_measurement", "records.preinterview_voiding", "records.measurement_item_change",
+    ];
 
     /// <summary>
     /// 所有者のトリガー（取消・版・下書き・書き直しの守り。docs/specs/record-corrections.md 5.4）が出す SQLSTATE。
@@ -48,6 +55,11 @@ public static class RecordsModule
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<RecordStore>());
         services.AddScoped<IEncounterRecordFacts>(sp => sp.GetRequiredService<RecordStore>());
         services.AddScoped<IEncounterRecordStateSource>(sp => sp.GetRequiredService<RecordStore>());
+
+        // 予診（#531、docs/specs/preinterview.md）。受付の取消を止める口は医師の記録と別の実装（種類 preinterview。6.7）。時系列の口を足す（6.8）。
+        services.AddScoped<PreinterviewStore>();
+        services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<PreinterviewStore>());
+        services.AddScoped<IPatientTimelineSource, PreinterviewTimelineSource>();
         return services;
     }
 
@@ -69,6 +81,32 @@ public static class RecordsModule
     {
         RecordsEndpoints.Map(api);
         return api;
+    }
+
+    /// <summary>
+    /// 開発用の架空の医療機関に、7つの標準の測定の項目を範囲なしで入れる（足りない種類だけ。preinterview.md 5.2、#531）。所有者の接続で動く。
+    /// 本物の医療機関では管理者が POST /api/admin/measurement-items/standard で入れる。
+    /// </summary>
+    internal static async Task<int> SeedDevelopmentMeasurementItemsAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Zero"] = ownerConnectionString })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddZeroKernel(configuration);
+        services.AddTenantScopedDbContext<RecordsDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        services.AddLogging();
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var added = await RecordsEndpoints.AddStandardItemsAsync(scope.ServiceProvider.GetRequiredService<RecordsDbContext>(), cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+        return added.Count;
     }
 
     /// <summary>このモジュールのDBスキーマを最新にする。移行用の接続（zero_owner）で動く。受付のスキーマの後に呼ぶ。</summary>

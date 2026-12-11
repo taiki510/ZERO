@@ -510,7 +510,7 @@ namespace Zero.Modules.Reception.Migrations
 
                     b.ToTable("encounter_status_change", "reception", t =>
                         {
-                            t.HasCheckConstraint("ck_encounter_status_change_cause", "cause IN ('accepted','examination_started','record_finalized','billing_submitted','settlement_confirmed','cancelled')");
+                            t.HasCheckConstraint("ck_encounter_status_change_cause", "cause IN ('accepted','examination_started','record_finalized','billing_submitted','settlement_confirmed','cancelled','preinterview_recorded')");
 
                             t.HasCheckConstraint("ck_encounter_status_change_changed_by", "(changed_by_kind = 'staff') = (changed_by IS NOT NULL)");
 
@@ -518,7 +518,7 @@ namespace Zero.Modules.Reception.Migrations
 
                             t.HasCheckConstraint("ck_encounter_status_change_first", "(sequence = 1) = (from_status IS NULL)");
 
-                            t.HasCheckConstraint("ck_encounter_status_change_from_status", "from_status IS NULL OR from_status IN ('accepted','in_examination','examination_finished','awaiting_billing','settled','cancelled')");
+                            t.HasCheckConstraint("ck_encounter_status_change_from_status", "from_status IS NULL OR from_status IN ('accepted','pre_examined','in_examination','examination_finished','awaiting_billing','settled','cancelled')");
 
                             t.HasCheckConstraint("ck_encounter_status_change_reason", "(cause = 'cancelled' AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause <> 'cancelled' AND reason IS NULL)");
 
@@ -526,11 +526,11 @@ namespace Zero.Modules.Reception.Migrations
 
                             t.HasCheckConstraint("ck_encounter_status_change_settled_cause", "(to_status = 'settled') = (cause = 'settlement_confirmed')");
 
-                            t.HasCheckConstraint("ck_encounter_status_change_source", "(cause IN ('record_finalized','billing_submitted','settlement_confirmed')) = (source_id IS NOT NULL)");
+                            t.HasCheckConstraint("ck_encounter_status_change_source", "(cause IN ('record_finalized','billing_submitted','settlement_confirmed','preinterview_recorded')) = (source_id IS NOT NULL)");
 
                             t.HasCheckConstraint("ck_encounter_status_change_system_cause", "changed_by_kind = 'staff' OR cause = 'billing_submitted'");
 
-                            t.HasCheckConstraint("ck_encounter_status_change_to_status", "to_status IN ('accepted','in_examination','examination_finished','awaiting_billing','settled','cancelled')");
+                            t.HasCheckConstraint("ck_encounter_status_change_to_status", "to_status IN ('accepted','pre_examined','in_examination','examination_finished','awaiting_billing','settled','cancelled')");
                         });
                 });
 

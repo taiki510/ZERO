@@ -63,7 +63,7 @@ internal sealed class CareSupportPortableSection(
     : ITenantPortableSection
 {
     /// <summary>care を足した形の版（5.4節）。</summary>
-    internal const int SinceVersion = 9;
+    internal const int SinceVersion = 11;
 
     public const string NotInExportRule = "care.not_in_export";
     public const string SourceNotConfiguredRule = "care.source_not_configured";

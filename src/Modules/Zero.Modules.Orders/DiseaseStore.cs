@@ -265,6 +265,9 @@ internal sealed class DiseaseStore(IUnitOfWork unitOfWork, ITenantContext tenant
 
     // ---- 他のモジュールが頼る口 ----
 
+    /// <summary>受付の取消の 409 で残っている種類として示す符号（#531、preinterview.md 6.7）。</summary>
+    public string RecordKind => "disease";
+
     /// <summary>その受付で確定した病名の版が1つでもあるか（受付の取消の確かめ。6.5節）。</summary>
     public async Task<bool> HasAnyRecordAsync(EncounterId encounter, CancellationToken cancellationToken) =>
         (await QueryAsync("SELECT count(*) FROM orders.disease_version WHERE encounter_id = @e", r => r.GetInt64(0), cancellationToken, ("e", encounter.Value))).Single() > 0;

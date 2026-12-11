@@ -30,7 +30,8 @@ public static class BillingLinkPortability
 /// </summary>
 internal sealed partial class BillingLinkPortableSection(
     IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck,
-    IPortableEncounterCheck encounterCheck, IPortableDepartmentCheck departmentCheck, IPortablePrescriptionCheck prescriptionCheck)
+    IPortableEncounterCheck encounterCheck, IPortableDepartmentCheck departmentCheck, IPortablePrescriptionCheck prescriptionCheck,
+    IPortableDiseaseCheck diseaseCheck)
     : ITenantPortableSection
 {
     /// <summary>会計連携の項目の種類を足した形の版（tenant-export.md 14.6、5.4節）。</summary>
@@ -68,6 +69,12 @@ internal sealed partial class BillingLinkPortableSection(
 
     /// <summary>形の版6以下の書き出しで、明細・「直した」の記録が処方を指している（処方は書き出しにない。15.5 の最後）。件数だけを知らせる。</summary>
     internal const string PrescriptionNotInExportRule = "billing_link.prescription_not_in_export";
+
+    /// <summary>明細・「直した」の記録が指す病名の版が、送信・記録の患者・受付や送った値と合わない（tenant-export.md 16.5 の (C)、#554）。</summary>
+    internal const string DiseaseItemMismatchRule = "billing_link.disease_item_mismatch";
+
+    /// <summary>形の版8以下の書き出しで、明細・「直した」の記録が病名を指している（病名は書き出しにない。16.6）。件数だけを知らせる。</summary>
+    internal const string DiseaseNotInExportRule = "billing_link.disease_not_in_export";
 
     /// <summary>取り込みが足す、止まった送り直しの記録の符号（15.3）。</summary>
     internal const string TenantImportedStopCode = "tenant-imported";
@@ -683,6 +690,7 @@ internal sealed partial class BillingLinkPortableSection(
         }
 
         await ValidatePrescriptionReferencesAsync(reader, submissions, resolutions.Values, formatVersion, cancellationToken);
+        await ValidateDiseaseReferencesAsync(reader, submissions, resolutions.Values, formatVersion, cancellationToken);
 
         var settings = await ValidateSettingsAsync(reader, staffUses, cancellationToken);
 
@@ -1153,6 +1161,82 @@ internal sealed partial class BillingLinkPortableSection(
                 if (version.Patient != row.Id<PatientId>("patientId") || version.Encounter != row.Id<EncounterId>("encounterId"))
                 {
                     throw row.Violation("prescriptionVersions", DrugItemPrescriptionMismatchRule);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 明細と「直した」の記録が指す病名の版（tenant-export.md 16.5 の (C)、#554。HZ-308・HZ-306）。版が取り込む医療機関の中に見えない（書き出しにない版、
+    /// 別の医療機関の版）なら reference.missing、見えるが病名・患者・受付・送った値のどれかが違えば billing_link.disease_item_mismatch、同じ送信の中の同じ版の
+    /// 2行目は value.duplicate。符号を分けるのは、Orders の口が医療機関の分離を守っていることを細工の試験の符号で確かめるため。
+    /// 形の版8以下の書き出し（病名がない）は確かめず、病名を指す行の件数だけを知らせる（明細の病名は範囲の外の参照のまま入る。16.6）。
+    /// </summary>
+    private async Task ValidateDiseaseReferencesAsync(
+        IPortableReader reader, Dictionary<Guid, PortableRow> submissions, IEnumerable<PortableRow> resolutions, int formatVersion, CancellationToken cancellationToken)
+    {
+        var diseaseItems = reader.Rows(DiseaseItem);
+        var resolutionRows = resolutions.Where(r => r.NullableUuidArray("diseaseVersions") is { Length: > 0 }).ToList();
+        if (formatVersion < OrdersPortability.DiseaseSinceFormatVersion)
+        {
+            var count = diseaseItems.Count + resolutionRows.Count;
+            if (count > 0)
+            {
+                _notices.Add(new PortableNotice(DiseaseItem.Name, null, DiseaseNotInExportRule, count));
+            }
+
+            return;
+        }
+
+        var versionIds = diseaseItems.Select(r => r.Id<DiseaseVersionId>("diseaseVersionId"))
+            .Concat(resolutionRows.SelectMany(r => r.NullableUuidArray("diseaseVersions")!.Select(DiseaseVersionId.From)))
+            .ToHashSet();
+        var facts = await diseaseCheck.GetVersionsAsync(versionIds, cancellationToken);
+        var seen = new HashSet<(Guid Submission, DiseaseVersionId Version)>();
+        foreach (var row in diseaseItems)
+        {
+            var versionId = row.Id<DiseaseVersionId>("diseaseVersionId");
+            if (!facts.TryGetValue(versionId, out var version))
+            {
+                throw row.Violation("diseaseVersionId", "reference.missing");
+            }
+
+            if (!submissions.TryGetValue(row.Uuid("submissionId"), out var submission))
+            {
+                throw row.Violation("submissionId", "reference.missing");
+            }
+
+            // 送った値は版の値の写し（換算がない。16.5 の (C)）。未コード化の名前は未コード化のときだけ。修飾語コードは順も比べる。
+            DateOnly? outcomeOn = row.IsNull("outcomeOn") ? null : row.Date("outcomeOn");
+            if (version.Disease != row.Id<DiseaseId>("diseaseId") || version.Patient != submission.Id<PatientId>("patientId")
+                || version.Encounter != submission.Id<EncounterId>("encounterId")
+                || version.ClaimCode.Value != row.Text("diseaseClaimCode") || version.UncodedName != row.NullableText("diseaseName")
+                || !version.ModifierClaimCodes.Select(m => m.Value).SequenceEqual(row.TextArray("modifierCodes"), StringComparer.Ordinal)
+                || version.StartedOn != row.Date("startedOn") || version.Suspected != row.Bool("suspected") || version.Primary != row.Bool("isPrimary")
+                || DiseaseOutcomeCodes.Of(version.Outcome.Outcome) != row.Text("outcome") || version.Outcome.On != outcomeOn)
+            {
+                throw row.Violation("diseaseVersionId", DiseaseItemMismatchRule);
+            }
+
+            if (!seen.Add((row.Uuid("submissionId"), versionId)))
+            {
+                throw row.Violation("diseaseVersionId", "value.duplicate");
+            }
+        }
+
+        // 「直した」の記録は、その受付の ListAsync の版を写す（CorrectionOperations）。版の患者・受付が行の患者・受付と同じ。
+        foreach (var row in resolutionRows)
+        {
+            foreach (var id in row.NullableUuidArray("diseaseVersions")!)
+            {
+                if (!facts.TryGetValue(DiseaseVersionId.From(id), out var version))
+                {
+                    throw row.Violation("diseaseVersions", "reference.missing");
+                }
+
+                if (version.Patient != row.Id<PatientId>("patientId") || version.Encounter != row.Id<EncounterId>("encounterId"))
+                {
+                    throw row.Violation("diseaseVersions", DiseaseItemMismatchRule);
                 }
             }
         }

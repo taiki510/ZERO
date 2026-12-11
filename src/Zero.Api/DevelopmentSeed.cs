@@ -104,6 +104,8 @@ internal static class DevelopmentSeed
         var departmentsAdded = await ReceptionModule.SeedDevelopmentDepartmentsAsync(owner, tenant, cancellationToken);
         // 架空の医薬品・用法のマスタ（処方で選ぶ。prescriptions.md 3.2節、#421）：同じ版がなければ読み込む。
         var mastersAdded = await Zero.Modules.Orders.OrdersModule.SeedDevelopmentMastersAsync(owner, tenant, cancellationToken);
+        // 予診の標準の測定の項目（preinterview.md 5.2、#531）：有効な項目がない種類だけ、範囲なしで入れる。
+        var itemsAdded = await Zero.Modules.Records.RecordsModule.SeedDevelopmentMeasurementItemsAsync(owner, tenant, cancellationToken);
         var existing = await AccessModule.ListLoginIdsAsync(owner, tenant, cancellationToken);
         var missing = AllUsers.Where(u => !existing.Contains(u.LoginId)).ToList();
         var secret = SecondFactorSecret();
@@ -114,7 +116,7 @@ internal static class DevelopmentSeed
 
         // 会計連携の医師・診療科の対応（billing-link-m3.md 6.1、#427）：来院の送信は対応がないと 409 なので、医師の利用者すべてと有効な診療科に入れる。
         var linksAdded = await SeedBillingLinksAsync(owner, tenant, cancellationToken);
-        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0)
+        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;

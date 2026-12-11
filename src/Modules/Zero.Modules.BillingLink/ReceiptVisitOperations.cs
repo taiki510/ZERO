@@ -663,16 +663,8 @@ internal sealed class ReceiptVisitOperations(
     private static IResult ContextMismatch() =>
         Problem(StatusCodes.Status409Conflict, "record-context-mismatch", "開いている患者と、受付・レセコンの受付の患者が違います。開き直してください");
 
-    private static string StatusCode(EncounterStatus status) => status switch
-    {
-        EncounterStatus.Accepted => "accepted",
-        EncounterStatus.InExamination => "in_examination",
-        EncounterStatus.ExaminationFinished => "examination_finished",
-        EncounterStatus.AwaitingBilling => "awaiting_billing",
-        EncounterStatus.Settled => "settled",
-        EncounterStatus.Cancelled => "cancelled",
-        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
-    };
+    /// <summary>受付の状態の符号（変換は Reception の1か所。#531、preinterview.md 6.6）。</summary>
+    private static string StatusCode(EncounterStatus status) => EncounterStatusCodeNames.Of(status);
 
     private static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 

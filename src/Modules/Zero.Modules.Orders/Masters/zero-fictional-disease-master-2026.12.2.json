@@ -1,0 +1,24 @@
+{
+  "comment": "ZERO の架空の病名・修飾語のマスタの 2026.12.2（docs/specs/tenant-export.md 16.9 の2、#554）。書き出し・取り込みの試験の場面（同じ病名・修飾語を新しい版で選び直す訂正）のための架空の版で、開発の種まきには使わない。中身は 2026.12.1 を写し、版と公開日だけを変えた（病名・修飾語の符号・名前・コードは同じ。すべて架空で、実在の MEDIS の病名交換用コード・レセプト電算処理の傷病名コードを写していない。OQ-09）。",
+  "source": "ZERO架空マスタ",
+  "version": "2026.12.2",
+  "publishedOn": "2026-12-08",
+  "diseases": [
+    { "code": "ZD0001", "claimCode": "9000101", "name": "2型糖尿病", "nameKana": "ニガタトウニョウビョウ", "available": true },
+    { "code": "ZD0002", "claimCode": "9000102", "name": "本態性高血圧症", "nameKana": "ホンタイセイコウケツアツショウ", "available": true },
+    { "code": "ZD0003", "claimCode": "9000103", "name": "脂質異常症", "nameKana": "シシツイジョウショウ", "available": true },
+    { "code": "ZD0004", "claimCode": "9000104", "name": "急性上気道炎", "nameKana": "キュウセイジョウキドウエン", "available": true },
+    { "code": "ZD0005", "claimCode": "9000105", "name": "高尿酸血症", "nameKana": "コウニョウサンケッショウ", "available": true },
+    { "code": "ZD0006", "claimCode": "9000106", "name": "糖尿病性腎症", "nameKana": "トウニョウビョウセイジンショウ", "available": true },
+    { "code": "ZD0007", "claimCode": "9000107", "name": "便秘症", "nameKana": "ベンピショウ", "available": true },
+    { "code": "ZD0901", "claimCode": "9000901", "name": "架空の廃止病名", "nameKana": "カクウノハイシビョウメイ", "available": false }
+  ],
+  "modifiers": [
+    { "code": "ZM0001", "claimCode": "9101", "name": "急性", "nameKana": "キュウセイ", "position": "prefix", "available": true },
+    { "code": "ZM0002", "claimCode": "9102", "name": "慢性", "nameKana": "マンセイ", "position": "prefix", "available": true },
+    { "code": "ZM0003", "claimCode": "9103", "name": "右", "nameKana": "ミギ", "position": "prefix", "available": true },
+    { "code": "ZM0004", "claimCode": "9104", "name": "左", "nameKana": "ヒダリ", "position": "prefix", "available": true },
+    { "code": "ZM0101", "claimCode": "9201", "name": "の疑い", "nameKana": "ノウタガイ", "position": "suffix", "available": false },
+    { "code": "ZM0102", "claimCode": "9202", "name": "術後", "nameKana": "ジュツゴ", "position": "suffix", "available": true }
+  ]
+}

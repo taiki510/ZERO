@@ -26,7 +26,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// Q2 care の項目名は camelCase（17.4 の表のとおり）。日時は "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'"。
 /// Q3 c9・c17 の「操作を持たない職員」は、管理者だけの職員（Role.Admin のみ）・事務の職員で作る。care.task.handle を管理者・事務が持たないことは今の Operation の割り当てで確かめていない
 ///    （持っていれば、この2つは「拒まれない」で落ちる。そのときは職種を直す）。
-/// Q4 版8を名乗る書き出しは、care/ を消し formatVersion を8にし、目録の care の行を戻したもの（<see cref="MakeVersion8"/>）。
+/// Q4 版10を名乗る書き出しは、care/ を消し formatVersion を10にし、目録の care の行を戻したもの（<see cref="MakeVersion10"/>）。設計（17.6・17.9）の版8は、実装では版10（#554 が版9、#531 が版10を使った）。
 /// Q5 取り込み先に構成がないとき、運用者の手順は CareSupport:Sources を読めない（ConfigOf に構成がない）ので、care.source_not_configured が出ると推測した。
 /// 架空のデータだけを使う。
 /// </summary>
@@ -521,7 +521,7 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
         // 17.6：古い版を名乗りながら care/ のファイルを持つ書き出しは、知らない項目の種類として拒む（何も書かない）。(c13)
         var x = await SeedCareAsync();
         var old = Clone(await ExportOkAsync(x.S.Tenant));
-        RewriteManifest(old, m => m["formatVersion"] = 8);
+        RewriteManifest(old, m => m["formatVersion"] = 10);
         var target = await NewTargetAsync();
 
         var (exit, output) = await ImportAsync(target, old);
@@ -857,7 +857,7 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     {
         var x = await SeedCareAsync();
         var old = Clone(await ExportOkAsync(x.S.Tenant));
-        MakeVersion8(old);
+        MakeVersion10(old);
         var target = await NewTargetAsync();
 
         var (exit, output) = await ImportAsync(target, old);
@@ -868,14 +868,14 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
         Assert.Equal(1, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", x.S.Tenant.Id)));
     }
 
-    /// <summary>今の書き出しを、版8の形（care/ のファイルと目録の行がなく、care は範囲の外）に直す。</summary>
-    private static void MakeVersion8(string folder)
+    /// <summary>今の書き出しを、版10の形（care/ のファイルと目録の行がなく、care は範囲の外）に直す。</summary>
+    private static void MakeVersion10(string folder)
     {
         var care = Path.Combine(folder, "care");
         if (Directory.Exists(care)) Directory.Delete(care, recursive: true);
         RewriteManifest(folder, m =>
         {
-            m["formatVersion"] = 8;
+            m["formatVersion"] = 10;
             var files = m["files"]!.AsArray();
             foreach (var entry in files.Where(e => ((string?)e!["path"] ?? "").StartsWith("care/", StringComparison.Ordinal)).ToList()) files.Remove(entry);
             var scope = m["scope"]!.AsObject();

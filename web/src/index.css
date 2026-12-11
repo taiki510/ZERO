@@ -903,3 +903,33 @@ fieldset.form-row > legend.label {
   border-top: 1px solid #999999;
   text-align: right;
 }
+
+/* 予診の面（#531）。項目名・欄・単位を1組にして並べ、入力の確かめはその組の下に出す。聞き取りと測った日時は1行ずつ。 */
+.preinterview-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.preinterview-field {
+  display: grid;
+  grid-template-columns: 6rem 6rem auto;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+}
+
+.preinterview-field input {
+  width: 6rem;
+}
+
+.preinterview-field .field-hint {
+  grid-column: 1 / -1;
+}
+
+.preinterview-panel form > label {
+  display: flex;
+  flex-direction: column;
+  max-width: 32rem;
+  margin-bottom: 0.5rem;
+}
