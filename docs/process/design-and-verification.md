@@ -40,7 +40,7 @@ PMが計画のときに判断し、チケットの「設計」の欄に書く。
 | 構造・データ・API（ADRを含む） | 機能のチケットの設計メモは `developer` が書いてよい。モジュールの境界・ADRに当たる判断、複数のモジュールにまたがるものは `architect` | `code-reviewer`（診療に関わるなら `clinical-safety-reviewer`、認可・外部連携に関わるなら `security-reviewer` も）。`developer` が書いたものは `architect` も |
 | 画面と操作の流れ | 画面が約束を作る・変える部分だけ（2.1）。`developer`（相談先は `ux-designer`） | `architect`（APIとデータの形との整合）。診療に関わるなら `clinical-safety-reviewer` も |
 | 基盤・関門・検査・運用の仕組み | `devops` | `security-reviewer`（方式を、作る前に）と `code-reviewer` |
-| 受入テスト（区分Aで実装より先に） | `qa` | 区分AのPRとして `code-reviewer`・`security-reviewer`・`clinical-safety-reviewer`（受入条件を漏れなく確かめているかを見る）。#228 の試しの対象のチケットでは、内容に合う担当1人が重要な受入条件が入っているかだけを確かめ、細部は実装のPRで3者が見る（`docs/process/workflow.md` の「リスクAの実装前の確かめ（試し）」） |
+| 受入テスト（区分Aで実装より先に） | `qa` | 内容に合う担当1人（臨床に関わるものは `clinical-safety-reviewer`、認可・医療機関の分離・外部連携が中心のものは `security-reviewer`）が、重要な受入条件が試験に入っているかだけを確かめる。試験の細部は実装のPRで `code-reviewer`・`security-reviewer`・`clinical-safety-reviewer` が見る（`docs/process/workflow.md` の「リスクAの実装前の確かめ」） |
 | 調査報告 | `researcher` | 内容に応じて `architect`（技術・標準）か `clinical-safety-reviewer`（制度・規制） |
 
 PMの手順（`.claude/skills/pm-cycle/SKILL.md` の5）は、設計の文書のPRのレビュー担当をこの表で決める。
