@@ -343,6 +343,8 @@ export type RewriteSource = {
   readonly clinicalAt: string
   readonly voidedAt: string
   readonly reason: string
+  /** この記録に付いていた取消した追記の件数（追記は写されない。record-addenda.md 12節の2、HZ-150）。 */
+  readonly voidedAddendumCount: number
 }
 
 export type RewriteSources = { readonly encounterId: string; readonly patientId: string; readonly items: readonly RewriteSource[] }
@@ -363,6 +365,7 @@ export function fetchRewriteSources(encounterId: string): Promise<ApiResult<Rewr
           clinicalAt: str(i.clinicalAt, '診療の日時'),
           voidedAt: str(i.voidedAt, '取消の日時'),
           reason: str(i.reason, '取消の理由'),
+          voidedAddendumCount: typeof i.voidedAddendumCount === 'number' ? num(i.voidedAddendumCount, '取消した追記の件数') : 0,
         }
       }),
     }

@@ -341,6 +341,11 @@ export function RewritePanel({
                 選んだ記録：患者ID {formatPatientNumber(chosen.patient.patientNumber)} {chosen.patient.name} さんの、{formatDateTime(chosen.clinicalAt)} の記録（
                 {formatDateTime(chosen.voidedAt)} 取消）
               </p>
+              {chosen.voidedAddendumCount > 0 && (
+                <Notice kind="warning">
+                  この記録には取消した追記が{chosen.voidedAddendumCount}件ありました。追記は写されません。追記の内容が {patient.name} さんにも要るときは、書き直した記録を確定した後に、改めて追記してください。
+                </Notice>
+              )}
               <p>
                 この記録の文章を、患者ID {formatPatientNumber(patient.patientNumber)} {patient.name} さんの新しい下書きに写します。写した下書きは、確かめて確定するまで記録になりません。写したことは両方の患者の記録に残ります。
               </p>

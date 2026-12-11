@@ -616,6 +616,16 @@ internal static partial class RecordsEndpoints
             items.Add((c.Record, c.Voiding, version));
         }
 
+        // 写す元に付いていた取消した追記の件数（書き直しは追記を写さないことを段W1 で知らせる。record-addenda.md 12節の2・14節の8、HZ-150）。
+        // 取消した元に生きた追記は残らない（取消のトリガー）ので、数えるのは取消した追記だけ。中身・書き手は返さない。
+        var sourceIds = items.Select(i => (RecordId?)i.Record.Id).ToList();
+        var voidedAddenda = (await (from a in store.Db.Records.AsNoTracking()
+                                    join x in store.Db.Voidings.AsNoTracking() on a.Id equals x.RecordId
+                                    where a.RecordType == RecordCodes.PhysicianAddendum && sourceIds.Contains(a.AddendumOfRecordId)
+                                    select a.AddendumOfRecordId).ToListAsync(ct))
+            .GroupBy(of => of!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
+
         var banners = await patients.GetBannersAsync(items.Select(i => i.Record.PatientId).Distinct().ToList(), ct);
         if (items.Count == 0)
         {
@@ -651,6 +661,7 @@ internal static partial class RecordsEndpoints
                     clinicalAt = i.Version.ClinicalAt,
                     voidedAt = i.Voiding.VoidedAt,
                     reason = i.Voiding.Reason,
+                    voidedAddendumCount = voidedAddenda.TryGetValue(i.Record.Id, out var n) ? n : 0,
                 };
             }).ToList(),
         };

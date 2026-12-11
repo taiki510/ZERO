@@ -1154,7 +1154,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                   patient={patient}
                   encounterId={encounterId}
                   addenda={v.addenda}
-                  myDrafts={records.myAddendumDrafts.filter((d) => d.addendumOf.recordId === v.recordId)}
+                  myDrafts={records.myAddendumDrafts.filter((d) => d.addendumOf.recordId === v.recordId).map((d) => ({ ...d, addendumOfVersionNumber: d.addendumOf.versionNumber }))}
                   otherDraftAuthors={records.otherAddendumDrafts.filter((o) => o.addendumOfRecordId === v.recordId).map((o) => o.author)}
                   canWrite={block === null && encounter.status !== 'cancelled'}
                   onChanged={async () => {

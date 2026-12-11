@@ -30,6 +30,8 @@ export type AddendumDraftCard = Soap & {
   readonly attemptNumber: number
   readonly revision: number
   readonly correctionReason: string | null
+  /** この追記が指す元の版の番号（作成のときに送った版。元を後で訂正しても変わらない。AD-2・AD-4）。 */
+  readonly addendumOfVersionNumber: number
 }
 
 export type AddendaOriginal = {
@@ -365,13 +367,17 @@ function AddendumDraftEditor({
   }
 
   const fields: readonly SoapField[] = showAll ? soapFields : ['subjective', 'objective']
-  const title = `追記（${isCorrection ? `訂正の下書き・第${draft.versionNumber}版` : '下書き'}）：${original.label} 第${original.versionNumber}版への追記`
+  // 見出しと確定の確かめには、元の今の版ではなく、この追記が実際に指す版を出す（下書きの後に元が訂正されても読み違えない。AD-2・AD-4、HZ-149）。
+  const target = `${original.label} 第${draft.addendumOfVersionNumber}版への追記`
+  const title = `追記（${isCorrection ? `訂正の下書き・第${draft.versionNumber}版` : '下書き'}）：${target}`
+  const stale = staleVersionNote(draft, original.versionNumber)
   const busy = phase.kind === 'saving' || (phase.kind === 'confirm' && phase.sending)
 
   return (
     <article className="addendum addendum-draft" data-addendum-record-id={draft.recordId}>
       <h5>{title}</h5>
       <PatientLine patient={patient} />
+      {stale !== null && <Notice kind="warning">{stale}。今の版の中身を読み直してから確定してください。</Notice>}
       <p className="field-hint">{addendumBillingNote}</p>
       {fields.map((f) => (
         <div key={f} className="soap-field">
@@ -411,8 +417,10 @@ function AddendumDraftEditor({
         <Dialog title="追記を確定する" onCancel={phase.sending ? undefined : () => setPhase({ kind: 'idle' })} focusTitle fit>
           <PatientLine patient={patient} />
           <p>
-            {original.label} 第{original.versionNumber}版への追記{isCorrection ? `（訂正・第${draft.versionNumber}版）` : ''}
+            {target}
+            {isCorrection ? `（訂正・第${draft.versionNumber}版）` : ''}
           </p>
+          {stale !== null && <Notice kind="warning">{stale}。今の版の中身を読み直してから確定してください。</Notice>}
           <div className="confirm-content">
             <AddendumSoap soap={form} />
           </div>

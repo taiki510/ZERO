@@ -11,7 +11,7 @@ export function addendumBand(a: AddendumEntry): string {
 }
 
 /** AD-4：元を後で訂正したときの、追記が指す版の注意。 */
-export function staleVersionNote(a: AddendumEntry, originalVersionNumber: number): string | null {
+export function staleVersionNote(a: Pick<AddendumEntry, 'addendumOfVersionNumber'>, originalVersionNumber: number): string | null {
   return a.addendumOfVersionNumber < originalVersionNumber ? `第${a.addendumOfVersionNumber}版に対して書いた追記です（今は第${originalVersionNumber}版）` : null
 }
 

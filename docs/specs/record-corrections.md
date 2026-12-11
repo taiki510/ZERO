@@ -386,7 +386,7 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 | `POST /api/records/{recordId}/void` | `requestId`、`patientId`、`encounterId`、`versionId`、`reason` | 200：`recordId`、`voidedAt`、`encounterStatus`、`encounterRecordsAllVoided`。6.3 |
 | `POST /api/records/{recordId}/discard` | `patientId`、`encounterId`、`versionNumber`、`attemptNumber`、`expectedRevision`、`reason` | 200：`recordId`、`versionNumber`、`discardedAt`。6.5 |
 | `POST /api/encounters/{encounterId}/records`（変更） | 今の項目 + `rewriteOfRecordId`（任意） | 今のまま。6.4 |
-| `GET /api/records/rewrite-sources?encounterId=` | ― | 先頭に `encounterId`・`patientId`（パスの受付と、その受付の患者＝書き直す先。受付から決めた値。遅れた応答を画面が捨てるため。処方の候補 `prescription-sources` と同じ形。16.14 の2）と `items`。`items` は 6.4 の候補（同じ診療日・まだ書き直していない取消だけ。上限20、取消の新しい順）で、各行に `recordId`、`patient`（写す元の患者の `patientNumber`・氏名・生年月日。内部の患者IDは返さない）、`clinicalAt`、`voidedAt`、`reason`。監査は 8節 |
+| `GET /api/records/rewrite-sources?encounterId=` | ― | 先頭に `encounterId`・`patientId`（パスの受付と、その受付の患者＝書き直す先。受付から決めた値。遅れた応答を画面が捨てるため。処方の候補 `prescription-sources` と同じ形。16.14 の2）と `items`。`items` は 6.4 の候補（同じ診療日・まだ書き直していない取消だけ。上限20、取消の新しい順）で、各行に `recordId`、`patient`（写す元の患者の `patientNumber`・氏名・生年月日。内部の患者IDは返さない）、`clinicalAt`、`voidedAt`、`reason`、`voidedAddendumCount`（その記録に付いていた取消した追記の件数。追記は写さないことを段W1 で知らせるため。`record-addenda.md` 14節の8）。監査は 8節 |
 
 ### 7.2 受付ごとの記録の一覧（`GET /api/encounters/{encounterId}/records`。変更）
 
