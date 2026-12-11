@@ -12,6 +12,11 @@ type Props = {
   focusKey: number
   /** 画面の上に残す知らせ（登録の結果が分からないまま離れたときなど。4.4節）。 */
   notice: string | null
+  /**
+   * 患者IDの欄に入れて、開いたときに1回だけ探す値（継続管理の［本体で患者を開く］。care-followup.md 12.2）。
+   * 探すだけで、1件でも自動では開かない（職員が結果を見て選ぶ。UI-3-11）。
+   */
+  initialPatientNumber?: string | null
 }
 
 type Outcome =
@@ -20,8 +25,8 @@ type Outcome =
   | { kind: 'done'; rows: readonly IdentityRow[]; truncated: boolean; condition: string }
   | { kind: 'failed'; message: string }
 
-export function SearchScreen({ onOpen, focusKey, notice }: Props) {
-  const [number, setNumber] = useState('')
+export function SearchScreen({ onOpen, focusKey, notice, initialPatientNumber = null }: Props) {
+  const [number, setNumber] = useState(initialPatientNumber ?? '')
   const [kana, setKana] = useState('')
   const [birth, setBirth] = useState('')
   const [phone, setPhone] = useState('')
@@ -35,6 +40,14 @@ export function SearchScreen({ onOpen, focusKey, notice }: Props) {
   useEffect(() => {
     numberRef.current?.focus()
   }, [focusKey])
+
+  const formRef = useRef<HTMLFormElement>(null)
+  const prefilled = useRef(initialPatientNumber !== null && initialPatientNumber !== '')
+  useEffect(() => {
+    if (!prefilled.current) return
+    prefilled.current = false
+    formRef.current?.requestSubmit()
+  }, [])
 
   const birthParsed = parseBirthDate(birth)
 
@@ -104,7 +117,7 @@ export function SearchScreen({ onOpen, focusKey, notice }: Props) {
     <section aria-labelledby="search-title">
       <h1 id="search-title">患者を探す</h1>
       {notice !== null && <Notice kind="warning">{notice}</Notice>}
-      <form className="search-form" onSubmit={(e) => void submit(e)} noValidate>
+      <form ref={formRef} className="search-form" onSubmit={(e) => void submit(e)} noValidate>
         <div className="search-fields">
           <label>
             患者ID

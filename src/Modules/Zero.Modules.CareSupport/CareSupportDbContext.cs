@@ -128,6 +128,11 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                     "(status = 'open' AND closed_at IS NULL AND closed_by IS NULL AND close_note IS NULL)"
                     + " OR (status <> 'open' AND closed_at IS NOT NULL AND closed_by IS NOT NULL)");
                 t.HasCheckConstraint("ck_task_close_note", $"close_note IS NULL OR char_length(btrim(close_note)) BETWEEN 1 AND {NoteMax}");
+
+                // 「本人が受診を望まない」で閉じるときはメモ必須（12.11 の7。画面で押せなくするのは補助）。
+                // 「その他」の閉じ方・取消のメモ必須はサーバーだけで確かめる。前の API はメモなしで受け付けていたので、
+                // 前からある行・前の書き出し（版11）を移行と取り込みで止めない（tenant-export.md 17.11）。
+                t.HasCheckConstraint("ck_task_note_required", "close_note IS NOT NULL OR outcome IS DISTINCT FROM 'declined'");
                 t.HasCheckConstraint("ck_task_match_state", $"last_match_state IS NULL OR last_match_state IN ({CareCodes.SqlList<MatchState>()})");
                 t.HasCheckConstraint("ck_task_last_run", "(last_match_state IS NULL) = (last_run_id IS NULL)");
                 t.HasCheckConstraint("ck_task_fingerprint", "char_length(fact_fingerprint) BETWEEN 1 AND 400");
@@ -188,6 +193,9 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                     "(entry_kind = 'attempt' AND attempted_at IS NOT NULL AND method IS NOT NULL AND result IS NOT NULL AND entered_in_error_of IS NULL)"
                     + " OR (entry_kind = 'retraction' AND entered_in_error_of IS NOT NULL AND note IS NOT NULL AND attempted_at IS NULL AND method IS NULL AND result IS NULL)");
                 t.HasCheckConstraint("ck_contact_attempt_note", $"note IS NULL OR char_length(btrim(note)) BETWEEN 1 AND {NoteMax}");
+
+                // 方法か結果が「その他」の試みのメモ必須（12.11 の7、REQ-807 の4）は、サーバーだけで確かめる。DB の CHECK にしない
+                // （前の API はメモなしで受け付けていたので、前からある行・前の書き出しを移行と取り込みで止めない。tenant-export.md 17.11）。
                 t.HasCheckConstraint("ck_contact_attempt_not_self", "entered_in_error_of IS NULL OR entered_in_error_of <> id");
                 t.HasCheckConstraint("ck_contact_attempt_attempted_at", "attempted_at IS NULL OR attempted_at <= recorded_at");
             });

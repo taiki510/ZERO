@@ -29,8 +29,11 @@ public interface IStaffDirectory
     /// </summary>
     Task<bool> CanStaffPerformAsync(StaffId staff, Operation operation, CancellationToken cancellationToken);
 
-    /// <summary>いまの医療機関の、その操作を持つ職員の一覧（担当の候補。care-followup.md 6.8節）。表示名の順。</summary>
-    Task<IReadOnlyList<StaffSummary>> ListStaffWithOperationAsync(Operation operation, CancellationToken cancellationToken);
+    /// <summary>
+    /// いまの医療機関の、その操作を持つ職員の一覧（担当の候補。care-followup.md 6.8節・12.11 の4）。表示名の順。
+    /// 職種の名前（physician・nurse・dietitian・clerk・admin）を添える。ログインに使う利用者IDは返さない。
+    /// </summary>
+    Task<IReadOnlyList<StaffWithRoles>> ListStaffWithOperationAsync(Operation operation, CancellationToken cancellationToken);
 
     /// <summary>職員ごとに、いまの医療機関の職員でその操作を持つか（一覧の「担当が無効」の印。まとめて引く。care-followup.md 6.8節）。</summary>
     Task<IReadOnlyDictionary<StaffId, bool>> GetStaffOperationStatesAsync(IReadOnlyCollection<StaffId> staff, Operation operation, CancellationToken cancellationToken);
@@ -38,6 +41,9 @@ public interface IStaffDirectory
 
 /// <summary>職員IDと表示名。</summary>
 public sealed record StaffSummary(StaffId StaffId, string DisplayName);
+
+/// <summary>職員IDと表示名と職種の名前（担当の候補。care-followup.md 12.11 の4）。</summary>
+public sealed record StaffWithRoles(StaffId StaffId, string DisplayName, IReadOnlyList<string> Roles);
 
 internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork) : IStaffDirectory
 {
@@ -66,19 +72,19 @@ internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork)
         return states.TryGetValue(staff, out var allowed) && allowed;
     }
 
-    public async Task<IReadOnlyList<StaffSummary>> ListStaffWithOperationAsync(Operation operation, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<StaffWithRoles>> ListStaffWithOperationAsync(Operation operation, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(operation);
         await unitOfWork.BeginAsync(cancellationToken);
         var rows = await db.Staff.AsNoTracking()
             .Join(db.Users.AsNoTracking(), s => s.UserId, u => u.Id, (s, u) => new { s.Id, s.Roles, u.DisplayName })
             .ToListAsync(cancellationToken);
-        var result = new List<StaffSummary>();
+        var result = new List<StaffWithRoles>();
         foreach (var row in rows.OrderBy(r => r.DisplayName, StringComparer.Ordinal).ThenBy(r => r.Id.Value))
         {
             if (await IsAllowedAsync(row.Roles, operation, cancellationToken))
             {
-                result.Add(new StaffSummary(row.Id, row.DisplayName));
+                result.Add(new StaffWithRoles(row.Id, row.DisplayName, StaffRoles.FromStored(row.Roles).Select(StaffRoles.Name).ToList()));
             }
         }
 

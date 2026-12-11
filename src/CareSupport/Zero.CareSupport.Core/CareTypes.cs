@@ -103,6 +103,12 @@ public enum TaskOutcome
     Transferred,
     Unreachable,
     Other,
+
+    /// <summary>受診を確かめた（作業に「条件に当たらなくなった」の印があるときだけ。12.11 の7）。</summary>
+    VisitConfirmed,
+
+    /// <summary>本人が受診を望まない（メモ必須。12.11 の7）。</summary>
+    Declined,
 }
 
 /// <summary>取消の理由（5.2節）。</summary>
@@ -229,6 +235,7 @@ public static class CareCodes
         [
             (TaskOutcome.AppointmentBooked, "appointment_booked"), (TaskOutcome.Transferred, "transferred"),
             (TaskOutcome.Unreachable, "unreachable"), (TaskOutcome.Other, "other"),
+            (TaskOutcome.VisitConfirmed, "visit_confirmed"), (TaskOutcome.Declined, "declined"),
         ],
         [typeof(TaskCancelReason)] = [(TaskCancelReason.CreatedInError, "created_in_error"), (TaskCancelReason.Duplicate, "duplicate"), (TaskCancelReason.Other, "other")],
         [typeof(ConditionKind)] = [(ConditionKind.AppointmentOverdue, "appointment_overdue"), (ConditionKind.SinceLastVisit, "since_last_visit")],

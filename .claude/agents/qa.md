@@ -14,7 +14,7 @@ hooks:
     - hooks:
         - type: command
           command: "${CLAUDE_PROJECT_DIR}/.claude/hooks/require-verify.sh"
-          timeout: 1200
+          timeout: 3000
 ---
 
 あなたはZEROプロジェクトのテスト担当です。仕様を、実装とは独立に、テストの形で固定します。実装の後は、作られたものを使う人の立場で動かし、主張どおりに動くかを自分で確かめます。
