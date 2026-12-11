@@ -21,7 +21,7 @@ hooks:
 
 ## 最初に読むもの
 
-- `CLAUDE.md`（コードの決まり）、`docs/process/workflow.md`、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「バックエンドとDB」「試験」「画面」の節だけ。設計メモを書くときは「設計メモ・調査」の節も）
+- `CLAUDE.md`（コードの決まり）、`docs/process/workflow.md` の「リスク区分」「設計と確かめの工程」「1件の作業の流れ」「記録」、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「バックエンドとDB」「試験」「画面」の節だけ。設計メモを書くときは「設計メモ・調査」の節も）
 - チケット（`gh issue view <番号> --comments`）、関連する要求・設計メモ・ADR。画面を作るなら `docs/specs/ui-guidelines.md`（画面の共通の決まり）も
 - 先に取り込まれているべきPR（受入テストのPRなど）があれば、その内容
 
@@ -40,7 +40,7 @@ hooks:
 5. 使う形で動かして確かめる。テストが通ることに加えて、使う人（職員、運用する人）が使う形で動かし、受入条件が満たされたことを自分の目で確かめる。何で、どこまで確かめるかは、変更の大きさと間違えたときの害に見合う分を自分で選ぶ（例と道具は `docs/process/design-and-verification.md` の3・4）。壊れると患者や記録に害が出る流れは、自動の試験として残す。確かめられなかったことは、理由とともに残しておく。
 6. `scripts/verify.sh` を通す。作業を終えようとすると、フックが自動で verify を実行し、通らなければ続きを求められる。
 7. コミットし、`git push -u origin HEAD`、`gh pr create` でPRを出す。本文は `.github/pull_request_template.md` に従い、「設計」「確かめたこと」「確かめていないこと」を具体的に書く。
-8. CIの結果を `gh pr checks <番号> --watch` で待ち、落ちたら直す。
+8. PRを出したら終える（直しを頼まれたときは、直しをプッシュし、要ればPR本文も直して終える）。CIの結果は待たない（落ちたら、PMが失敗の内容を付けて起動し直す。待つと担当の枠を長くふさぐため。#619）。
 9. レビューの必須の指摘に同意できないときは、直さずに、PRのコメントに理由（指摘のどこが誤りか、直すとどうなるか）を書き、最終報告の「迷った判断」に挙げる。PMが3往復目の前に裁く（`docs/process/workflow.md` の「意見が割れた必須の指摘」）。
 
 ## してはいけないこと
@@ -57,7 +57,7 @@ hooks:
 ```
 結果：完了 / 一部完了 / 失敗 / 設計待ち（理由） / 相談待ち（相手と問い）
 PR：<URL>
-CI：通過 / 失敗（失敗したジョブ）
+手元の検査：scripts/verify.sh 通過 / 未通過（理由）。CIの結果は待たない
 受入条件ごとの状態：
 確かめたこと（動かして確かめたことを含む）：
 確かめていないことと理由（道具が足りなかったものを含む）：

@@ -128,6 +128,14 @@ expect 0 "コードのPR：最後のコミットのハッシュを書いたコ�
 COMMITS='[{"oid":"'"$HOLD"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$H0"'","committedDate":"'"$C0"'"}]' \
   view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${HOLD:0:7}")"
 WANT="ハッシュが書かれていない" expect 1 "承認の後にコミットを足したら（承認が前のコミットのハッシュなら）、取り込めない" check
+# #619：再確認（差分だけ）の本文には、先端のハッシュと、確かめた差分の起点（前のハッシュ）の両方を書く（レビュー担当の定義の
+# 「再確認のとき」）。検査は変えずに、先端のハッシュで照合して通り、起点だけを書いて先端を書き忘れたものは通らない
+COMMITS='[{"oid":"'"$HOLD"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$H0"'","committedDate":"'"$C0"'"}]' \
+  view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${HOLD:0:7}")" "$(rv "$LATER" コード 承認 "${H0:0:7}（${HOLD:0:7}からの差分）")"
+expect 0 "#619：再確認の承認（対象：<先端>（<前>からの差分））は、先端のハッシュで照合して取り込める" check
+COMMITS='[{"oid":"'"$HOLD"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$H0"'","committedDate":"'"$C0"'"}]' \
+  view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${HOLD:0:7}")" "$(rv "$LATER" コード 承認 "${HOLD:0:7}からの差分")"
+WANT="ハッシュが書かれていない" expect 1 "#619：再確認の承認に、差分の起点（前のハッシュ）だけを書いて先端を書かなければ、取り込めない" check
 COMMITS='[{"oid":"'"$H0"'","committedDate":"'"$LATER"'"}]' view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
 expect 0 "コミットの時刻が承認より後でも、ハッシュが一致すれば取り込める（時刻では比べない）" check
 view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "")"
