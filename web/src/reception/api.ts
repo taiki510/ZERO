@@ -33,13 +33,30 @@ function pid(value: unknown): PatientId {
 
 // ---- 型 ----
 
-/** 受付の状態（visit-flow.md 5.1節の符号）。 */
-export type EncounterStatus = 'accepted' | 'in_examination' | 'examination_finished' | 'awaiting_billing' | 'settled' | 'cancelled'
+/** 受付の状態（visit-flow.md 5.1節の符号）。予診済み（pre_examined）は #531（preinterview.md 6.6）。「診察を始める前」の側に入る（isBeforeExamination）。会計済み（settled）は #542。 */
+export type EncounterStatus = 'accepted' | 'pre_examined' | 'in_examination' | 'examination_finished' | 'awaiting_billing' | 'settled' | 'cancelled'
+
+/** すべての状態の符号（API の値の確かめに使う。値を足したらここと statusLabels を直す。preinterview.md 6.6）。 */
+export const encounterStatuses: readonly EncounterStatus[] = ['accepted', 'pre_examined', 'in_examination', 'examination_finished', 'awaiting_billing', 'settled', 'cancelled']
+
+export function isEncounterStatus(value: unknown): value is EncounterStatus {
+  return typeof value === 'string' && (encounterStatuses as readonly string[]).includes(value)
+}
+
+/** 診察を始める前（受付済み・予診済み）か（preinterview.md 6.6。状態を値と比べる所はこれを使う）。 */
+export function isBeforeExamination(status: EncounterStatus): boolean {
+  return status === 'accepted' || status === 'pre_examined'
+}
+
+/** 診察の後（記録の確定より前の状態でない）か。受付済み・予診済み・診察中は false。 */
+export function isBeforeExaminationFinished(status: EncounterStatus): boolean {
+  return isBeforeExamination(status) || status === 'in_examination'
+}
 
 export type VisitKind = 'first' | 'return'
 
 function encounterStatus(value: unknown): EncounterStatus {
-  if (value === 'accepted' || value === 'in_examination' || value === 'examination_finished' || value === 'awaiting_billing' || value === 'settled' || value === 'cancelled') return value
+  if (isEncounterStatus(value)) return value
   throw new UnexpectedResponseError('受付の状態の形が違います')
 }
 

@@ -1,5 +1,5 @@
 // 会計連携の画面（画面B。docs/specs/visit-flow.md 14.8節）の文字の決め方。状態ごとの文と操作の表を、画面から切り離して試験できるようにする。
-import type { DifferentItem, EncounterDetail } from '../reception/api'
+import { isBeforeExaminationFinished, type DifferentItem, type EncounterDetail } from '../reception/api'
 import { formatTime } from '../reception/format'
 import type { Attempt, BillingState, VisitLink } from './api'
 import type { Amount } from './settlementApi'
@@ -71,7 +71,7 @@ export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boo
       const who = visitLink === null ? '' : `（レセコンの受付 ${visitLink.externalVisitRef}、結び付け：${visitLink.linkedBy === null ? '自動（会計連携）' : visitLink.linkedBy.displayName ?? '（名前のない職員）'} ${formatTime(visitLink.linkedAt)}）`
       return { text: `レセコンの受付画面で受け付けた来院です${who}。来院は ZERO から送りません`, attention: false, action: null, actionDisabled: false }
     }
-    const late = encounter.status !== 'accepted' && encounter.status !== 'in_examination'
+    const late = !isBeforeExaminationFinished(encounter.status)
     return {
       text: `${late ? '要対応：' : ''}この受付は、まだレセコンの受付に結び付いていません。結び付けるまで、診療行為・病名をレセコンへ送れません。行き先の列の［レセコンの受付］で、このレセコンの受付の行から結び付けてください`,
       attention: late,
@@ -79,7 +79,7 @@ export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boo
       actionDisabled: false,
     }
   }
-  if (encounter.status === 'accepted' || encounter.status === 'in_examination') {
+  if (isBeforeExaminationFinished(encounter.status)) {
     return { text: '診察が終わり、記録が確定してから送れます', attention: false, action: 'send', actionDisabled: true }
   }
   const last = state.lastAttempt

@@ -506,7 +506,8 @@ internal static class ReceptionEndpoints
         }
 
         var startedNow = false;
-        if (status == EncounterStatus.Accepted)
+        // 予診済みは「診察を始める前」の側（#531、preinterview.md 6.6）。
+        if (status is EncounterStatus.Accepted or EncounterStatus.PreExamined)
         {
             await store.TransitionAsync(rows.Encounter.Id, rows.Encounter.PatientId, rows.State, EncounterStatus.InExamination, Causes.ExaminationStarted, null, null, ct);
             status = EncounterStatus.InExamination;
@@ -535,17 +536,22 @@ internal static class ReceptionEndpoints
     /// 登録されたすべての実装（記録の Records、処方の Orders。docs/specs/prescriptions.md 4.2節）に聞き、どれかが「ある」なら true。
     /// 下書き・破棄した処方も「ある」に数える（prescriptions.md 13節の10：取り消すと処方の行が取消の受付に残るため）。
     /// </summary>
-    internal static async Task<bool> HasAnyRecordAsync(IEnumerable<IEncounterRecordPresence> sources, EncounterId encounter, CancellationToken ct)
+    internal static async Task<bool> HasAnyRecordAsync(IEnumerable<IEncounterRecordPresence> sources, EncounterId encounter, CancellationToken ct) =>
+        (await RemainingRecordKindsAsync(sources, encounter, ct)).Count > 0;
+
+    /// <summary>生きている記録がある実装の種類の符号（重なりを除き、符号の順。#531、preinterview.md 6.7）。なければ空。</summary>
+    internal static async Task<IReadOnlyList<string>> RemainingRecordKindsAsync(IEnumerable<IEncounterRecordPresence> sources, EncounterId encounter, CancellationToken ct)
     {
+        var kinds = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var source in sources)
         {
             if (await source.HasAnyRecordAsync(encounter, ct))
             {
-                return true;
+                kinds.Add(source.RecordKind);
             }
         }
 
-        return false;
+        return [.. kinds];
     }
 
     private static async Task<IResult> CancelAsync(
@@ -609,10 +615,12 @@ internal static class ReceptionEndpoints
         }
 
         // 「診察終了」でも、生きている記録・処方がなければ取り消せる（記録がすべて取消された受付。終わりの状態へ進む遷移で、後ろへは戻さない。ADR-0037 の決定3）。
-        if (await HasAnyRecordAsync(records, rows.Encounter.Id, ct))
+        // 何が残っているかを示す（予診は医事職員が読めないので、画面は中身でなく種類だけを出す。#531、preinterview.md 6.7）。
+        var remaining = await RemainingRecordKindsAsync(records, rows.Encounter.Id, ct);
+        if (remaining.Count > 0)
         {
             await unitOfWork.RollbackAsync(ct);
-            return Problem(StatusCodes.Status409Conflict, "encounter-has-records", "記録がある受付は取り消せません");
+            return Problem(StatusCodes.Status409Conflict, "encounter-has-records", "記録がある受付は取り消せません", new() { ["remainingRecordKinds"] = remaining });
         }
 
         var returned = await EncounterCancellation.CancelCoreAsync(store, recorder, rows.Encounter, rows.State, reason, ct);

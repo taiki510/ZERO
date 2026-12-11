@@ -75,6 +75,8 @@ public sealed class ReceptionUnitTests
 
     private sealed class FakeRecords : IEncounterRecordPresence
     {
+        public string RecordKind => "clinical_record";
+
         public Task<bool> HasAnyRecordAsync(EncounterId encounter, CancellationToken cancellationToken) => Task.FromResult(false);
     }
 

@@ -64,6 +64,16 @@ internal static class DatabasePrivilegeRules
             ["records.record_voiding"] = ["finalized", "retention"],
             ["records.record_draft_discard"] = ["finalized", "retention"],
 
+            // 予診（#531、docs/specs/preinterview.md 5.1節、ADR-0043）。予診・版・測定値・取消は追記だけ（訂正は新しい版、取消は追記の行。REQ-106、REQ-320 の3）。
+            // 測定の項目の変更の履歴も追記だけ。設計メモ 5.1 は「監査ログ」とするが、性格 "audit" は監査モジュールの表（AuditModule.AppendOnlyTables）に限るので、
+            // 設定の変更の記録（care.setting_change・billing_link.setting_change）と同じく "finalized" にする。測定の項目そのものは「その他」なので載せない。
+            // 起動時の確かめの一覧 RecordsModule.AppendOnlyTables と同じ。
+            ["records.preinterview"] = ["finalized", "retention"],
+            ["records.preinterview_version"] = ["finalized", "retention"],
+            ["records.preinterview_measurement"] = ["finalized", "retention"],
+            ["records.preinterview_voiding"] = ["finalized", "retention"],
+            ["records.measurement_item_change"] = ["finalized"],
+
             // 処方（#421、docs/specs/prescriptions.md 5.1節、ADR-0036）。処方・中身・行・時点ごとの量・確定した版は追記だけ（REQ-404 の2）。
             // 下書きは書き換えるが消させない。追記だけの5表は起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。マスタの表は「その他」なので載せない。
             ["orders.prescription"] = ["finalized", "retention"],
@@ -261,6 +271,8 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("GRANT DELETE ON reception.encounter TO zero_app", "reception.encounter：zero_app に DELETE がある")]
     // 確定版の表（#245 の記録と確定した版）も同じ調べ方に載っていること。
     [InlineData("GRANT UPDATE ON records.record_version TO zero_app", "records.record_version：zero_app に UPDATE がある")]
+    [InlineData("GRANT UPDATE, DELETE ON records.preinterview_version TO zero_app", "records.preinterview_version：zero_app に UPDATE がある")] // #531 のレビュー（S1）の場面
+    [InlineData("GRANT UPDATE (value) ON records.preinterview_measurement TO zero_app", "records.preinterview_measurement：zero_app に UPDATE がある")]
     [InlineData("GRANT UPDATE (author) ON records.clinical_record TO zero_app_login", "records.clinical_record：zero_app_login に UPDATE がある")]
     [InlineData("GRANT DELETE ON records.record_version TO PUBLIC", "records.record_version：public に DELETE がある")]
     // 確定版の表（#273 の継続管理の追記だけの記録）も同じ調べ方に載っていること。

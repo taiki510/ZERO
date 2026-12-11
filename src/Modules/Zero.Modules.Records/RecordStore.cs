@@ -131,6 +131,9 @@ internal sealed class RecordStore(RecordsDbContext db, IUnitOfWork unitOfWork, I
 
     // ---- 受付が頼る口 ----
 
+    /// <summary>受付の取消の 409 で残っている種類として示す符号（医師の記録。#531、preinterview.md 6.7）。</summary>
+    public string RecordKind => "clinical_record";
+
     /// <summary>
     /// 受付に生きている記録が1件でもあるか（受付の取消の確かめ。受付の行のロックの下で呼ばれる。visit-flow.md 6.4節）。破棄した下書きしかない記録・
     /// 取消した記録は数えない（#422、record-corrections.md 4.2・6.6）。
