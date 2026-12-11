@@ -163,6 +163,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   }
 
   const cancelled = allItems.filter((i) => i.status === 'cancelled').length
+  // 「本日の検査あり」の受付の数（lab-orders-ui.md 8節）。取消の行は数えない。数の読めない行があれば件数を出さず「確かめられませんでした」にする（0件と見分ける。UI-6-10）。
+  // 数の読めない行（labDueCount が null。今のサーバーは必ず整数を返す）には、行の印を出さない（見出しの文で知らせる）。
+  const live = allItems.filter((i) => i.status !== 'cancelled')
+  const labDueUnknown = live.some((i) => i.labDueCount === null)
+  const labDue = live.filter((i) => (i.labDueCount ?? 0) > 0).length
   const asOf = list === null ? null : formatTime(list.serverNow)
 
   return (
@@ -171,7 +176,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         <h1 id="reception-title">受付一覧</h1>
         {list !== null && (
           <span>
-            {formatServiceDate(list.serviceDate)}　受付 {allItems.length}件（うち取消 {cancelled}件）
+            {formatServiceDate(list.serviceDate)}　受付 {allItems.length}件（うち取消 {cancelled}件）　
+            <span data-testid="lab-due-total">本日の検査あり：{labDueUnknown ? '確かめられませんでした' : `${labDue}件`}</span>
           </span>
         )}
         <span role="status" className="reception-asof">
@@ -301,6 +307,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                     <td className="nowrap">
                       {statusLabels[row.status]}
                       {row.recordsAllVoided && <span className="attention-mark">要対応：記録はすべて取消</span>}
+                      {/* 本日の検査あり（lab-orders-ui.md 8節）：状態の列の2段目に枠つきの文字。色は付けない。数は出さない（指示の数で、項目の数ではないため）。取消の行では読まない */}
+                      {row.status !== 'cancelled' && row.labDueCount !== null && row.labDueCount > 0 && <span className="lab-due-mark">本日の検査あり</span>}
                     </td>
                     <td className={billing.attention ? 'billing-attention' : undefined}>{billing.text}</td>
                   </tr>

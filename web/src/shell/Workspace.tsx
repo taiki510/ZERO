@@ -24,6 +24,7 @@ import { ReceiptMatchScreen } from '../billing/ReceiptMatchScreen'
 import { ReceiptVisitsScreen } from '../billing/ReceiptVisitsScreen'
 import { fetchBillingSettings, type ReceiptVisitOwner, type ReceiptVisitRow } from '../billing/receiptVisitsApi'
 import { todayIso } from '../billing/receiptFormat'
+import { LabDueStage } from '../labOrders/LabDueStage'
 import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
 import { PreinterviewPanel } from '../records/PreinterviewPanel'
 import { HistoryScreen } from '../records/HistoryScreen'
@@ -107,6 +108,8 @@ const PERM = {
   preinterviewRecord: 'preinterview.record.height_weight',
   /** 予診を読む（どちらかの権限。管理栄養士は身長・体重だけが返る）。 */
   preinterviewRead: 'preinterview.record.height_weight.view',
+  /** 本日の検査（段L5。lab-orders-ui.md 9節）を見る。医師・看護師。 */
+  specimenCollectView: 'specimen.collect.view',
   /** レセコンの受付の一覧と照らし合わせ（画面L1・L2。billing-link-m3-ui.md 2節）。医事職員。持ち主の設定が receipt_system のときだけ行き先の列に出す。 */
   receiptVisits: 'billing.operate',
   /** レセコンの受付から ZERO の受付を作る（形A。表示の補助で、最後はサーバーの 403）。 */
@@ -932,6 +935,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               (can(PERM.preinterviewRecord) ? (
                 <section aria-labelledby="preinterview-title">
                   <h2 id="preinterview-title">予診　対象：患者ID <PatientNumber value={opened.detail.patientNumber} />　{opened.detail.name}</h2>
+                  {/* 段L5：本日の検査（lab-orders-ui.md 9節）。specimen.collect.view（医師・看護師）のときだけ。管理栄養士には出さない（読むと 403 のため） */}
+                  {can(PERM.specimenCollectView) && <LabDueStage key={`lab-due:${preinterview.encounterId}:${opened.token}`} encounterId={preinterview.encounterId} patient={opened.detail} />}
                   <PreinterviewPanel
                     key={`${preinterview.encounterId}:${opened.token}`}
                     encounterId={preinterview.encounterId}

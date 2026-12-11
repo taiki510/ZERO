@@ -974,3 +974,89 @@ fieldset.form-row > legend.label {
   max-width: 32rem;
   margin-bottom: 0.5rem;
 }
+
+/* ---- 検査の指示（docs/specs/lab-orders-ui.md 4〜10節） ---- */
+/* 下書きは破線の枠・黄系の淡い背景、確定は実線の枠、取消は灰色の帯（ui-guidelines 4節。打ち消し線は使わない）。 */
+.lab-card {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #1a1a1a;
+  list-style: none;
+}
+
+.lab-card-draft {
+  border: 2px dashed #8a6d00;
+  background: #fffdf3;
+}
+
+.lab-card-cancelled {
+  border-color: #777;
+}
+
+.lab-cancel-band {
+  margin: 0.25rem 0;
+  padding: 0.25rem 0.5rem;
+  border-left: 4px solid #555;
+  background: #ddd;
+}
+
+.lab-due-list {
+  margin: 0;
+  padding: 0;
+}
+
+.lab-items {
+  margin: 0.125rem 0 0.125rem 1.5rem;
+}
+
+/* 選び直しが要る（注意の見た目。赤系にしない。UI-8-4）。 */
+.lab-mark {
+  border: 2px solid #8a6d00;
+  padding: 0 0.25rem;
+  font-weight: normal;
+}
+
+/* 受付一覧の「本日の検査あり」（枠つきの文字。色は付けない。lab-orders-ui.md 8節）。 */
+.lab-due-mark {
+  display: block;
+  width: fit-content;
+  margin-top: 0.125rem;
+  padding: 0 0.25rem;
+  border: 2px solid #1a1a1a;
+  font-size: 0.875rem;
+}
+
+.lab-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  align-items: flex-start;
+}
+
+.lab-radio {
+  margin: 0.5rem 0;
+  border: none;
+  padding: 0;
+}
+
+.lab-radio legend {
+  font-weight: bold;
+}
+
+.lab-radio label {
+  margin-right: 1rem;
+}
+
+.lab-due-stage {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 2px solid #1a1a1a;
+}
+
+.lab-confirm dt {
+  font-weight: bold;
+}
+
+.lab-confirm dd {
+  margin: 0 0 0.5rem 1rem;
+}
