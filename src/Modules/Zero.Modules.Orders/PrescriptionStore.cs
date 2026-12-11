@@ -94,7 +94,7 @@ internal sealed class NoPrintedPrescriptionSlips : IPrescriptionSlipState
 internal sealed record CurrentReleases(ReleaseRow? Drug, ReleaseRow? Usage);
 
 internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext tenant, ICurrentUser user, IPrescriptionSlipState slips)
-    : IEncounterRecordPresence, IEncounterOpenOrderDrafts, IEncounterPrescriptionFacts, IEncounterPrescriptionContents, IEncounterOrderStateSource
+    : IEncounterRecordPresence, IEncounterOpenOrderDrafts, IEncounterPrescriptionFacts, IEncounterPrescriptionContents
 {
     /// <summary>処方箋の印刷の後の知らせの判定（15.9）。</summary>
     public IPrescriptionSlipState Slips => slips;
@@ -102,6 +102,9 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
     public StaffId CurrentStaff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が処方の操作を呼びました。");
 
     public Guid TenantId => tenant.Required.Value;
+
+    /// <summary>作業の単位（検査の指示の表の読み書きが、型つきの配列の引数を渡すときに使う。<see cref="LabOrderStore"/>）。</summary>
+    internal IUnitOfWork UnitOfWork => unitOfWork;
 
     // ---- SQL の補助 ----
 
@@ -611,8 +614,11 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
         });
     }
 
-    /// <summary>受付の集まりの処方の状態（受付一覧の印。15.4 の IEncounterOrderStateSource）。処方のない受付は含めない。</summary>
-    async Task<IReadOnlyDictionary<EncounterId, EncounterOrderState>> IEncounterOrderStateSource.GetAsync(
+    /// <summary>
+    /// 受付の集まりの処方の状態（受付一覧の印。15.4 の IEncounterOrderStateSource の処方の側。検査の側と <see cref="OrderStatesOfEncounter"/> でまとめる）。
+    /// 処方のない受付は含めない。
+    /// </summary>
+    internal async Task<IReadOnlyDictionary<EncounterId, PrescriptionMarks>> PrescriptionMarksAsync(
         IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(encounters);
@@ -628,7 +634,7 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
         var reissue = rows.Count == 0 ? new HashSet<Guid>() : await slips.ReissueRequiredAsync(rows.Select(r => r.Rx).ToList(), cancellationToken);
         return rows.GroupBy(r => r.Encounter).ToDictionary(
             g => EncounterId.From(g.Key),
-            g => new EncounterOrderState(g.Any(r => r.Live), g.Any(r => r.Cancelled), g.Any(r => r.Correcting), g.Any(r => reissue.Contains(r.Rx))));
+            g => new PrescriptionMarks(g.Any(r => r.Live), g.Any(r => r.Cancelled), g.Any(r => r.Correcting), g.Any(r => reissue.Contains(r.Rx))));
     }
 
     /// <summary>

@@ -326,7 +326,7 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         // 実装の PR で：#542 が先に版8（会計済み）を使ったので、病名を足した版は9（16.6 の「先に別の変更が版を上げていれば、その次」）。8 のままでは確かめにならないので 9 にした
         Assert.True((int)manifest["formatVersion"]! >= 9, "形の版が上がっていない（15.10 の1。形を変えたら版を上げる）");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).Order().ToArray();
-        Assert.Equal(["auth_history", "patient_insurance", "settings"], excluded); // orders_disease は範囲の中になった。care は #560 で範囲に入った（17.6）。保険の記録（#90）は範囲の外に置いた（4.2）
+        Assert.Equal(["auth_history", "orders_lab", "patient_insurance", "settings"], excluded); // orders_disease は範囲の中になった。care は #560 で範囲に入った（17.6）。保険の記録（#90）は範囲の外に置いた（4.2）。検査の指示（#532）は後続まで範囲の外
         Assert.DoesNotContain("orders_disease", excluded);
 
         // 病名を指す参照（会計連携の明細・「直した」の記録）は、範囲の中の参照になるので、範囲の外の参照の一覧から外れる（15.10 の1）

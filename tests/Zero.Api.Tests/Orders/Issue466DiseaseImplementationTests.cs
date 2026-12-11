@@ -163,7 +163,7 @@ public sealed class Issue466DiseaseImplementationTests : DiseasesTestBase
         var id = new TenantId(tenant.Id);
         var owner = Root.Database.OwnerConnectionString;
 
-        Assert.Equal(3, await OrdersModule.SeedDevelopmentMastersAsync(owner, id, Ct)); // 医薬品・用法・病名の3つの版
+        Assert.Equal(4, await OrdersModule.SeedDevelopmentMastersAsync(owner, id, Ct)); // 医薬品・用法・病名・検査（#532）の4つの版
         Assert.Equal(0, await OrdersModule.SeedDevelopmentMastersAsync(owner, id, Ct)); // 同じ中身の読み込み直しは何もしない
         Assert.True(await CountAsync("SELECT count(*) FROM orders.disease_master WHERE tenant_id = @t", ("t", tenant.Id)) > 0);
         Assert.Equal(0, await CountAsync("SELECT count(*) FROM orders.disease_master WHERE tenant_id = @t AND (claim_code = '0000999' OR claim_code !~ '^9')", ("t", tenant.Id)));
