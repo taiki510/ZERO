@@ -22,6 +22,7 @@ import {
   type CandidateInsurance,
   type EncounterInsurance,
   type InsuranceKind,
+  type SelectionMember,
   type VerificationMethod,
 } from './insuranceApi'
 
@@ -49,6 +50,23 @@ const problemTexts: Record<string, string> = {
   'request-id-reused': 'この操作は既に別の内容で記録しています。読み直しました。',
 }
 
+/**
+ * 選ぶ欄の初めの値。今の選択の版のうち、候補（有効な件の今の版）にあるものだけを入れる（HZ-145。#657 のレビュー）。
+ * 取り消された件・直されて古くなった版を入れると、画面に外すチェックがないまま送られ、409 を繰り返すため。
+ * 古い版を同じ件の今の版に黙って置き換えることはしない（職員が見ていない内容を選んだことになるため）。外した数を返し、画面が知らせる。
+ */
+function startingChoice(
+  members: readonly SelectionMember[],
+  candidates: readonly CandidateInsurance[],
+): { medical: string | null; publics: string[]; dropped: number } {
+  const usable = (m: SelectionMember) => candidates.some((c) => c.versionId === m.insuranceVersionId && c.kind === m.kind)
+  const medicalMember = members.find((m) => m.position === 0)
+  const publicMembers = members.filter((m) => m.position > 0).sort((x, y) => x.position - y.position)
+  const medical = medicalMember !== undefined && usable(medicalMember) ? medicalMember.insuranceVersionId : null
+  const publics = publicMembers.filter(usable).map((m) => m.insuranceVersionId).slice(0, MAX_PUBLIC)
+  return { medical, publics, dropped: members.length - (medical === null ? 0 : 1) - publics.length }
+}
+
 export function InsuranceDialog({ row, onClose }: Props) {
   const failureText = useFailureText()
   const [loaded, setLoaded] = useState<Loaded | null>(null)
@@ -63,6 +81,8 @@ export function InsuranceDialog({ row, onClose }: Props) {
   const [method, setMethod] = useState<VerificationMethod | ''>('')
   const [target, setTarget] = useState<Target | null>(null)
   const [checkRequest, setCheckRequest] = useState(() => crypto.randomUUID())
+  /** 今の選択のうち、候補にない（取り消された・直されて古い版になった）ため選ぶ欄に入れなかった数（HZ-145）。 */
+  const [dropped, setDropped] = useState(0)
 
   /** 読み直しの回数（書いた後・409 の後に増やす）。 */
   const [loadCount, setLoadCount] = useState(0)
@@ -90,9 +110,10 @@ export function InsuranceDialog({ row, onClose }: Props) {
         }
         setLoadError(null)
         setLoaded(r.loaded)
-        const current = r.loaded.encounter.selection?.members ?? []
-        setMedical(current.find((m) => m.position === 0)?.insuranceVersionId ?? null)
-        setPublics(current.filter((m) => m.position > 0).sort((x, y) => x.position - y.position).map((m) => m.insuranceVersionId))
+        const start = startingChoice(r.loaded.encounter.selection?.members ?? [], r.loaded.candidates)
+        setMedical(start.medical)
+        setPublics(start.publics)
+        setDropped(start.dropped)
       })
       .catch((error: unknown) => {
         if (live) setLoadError(failureText(error, '保険') || '読めませんでした。')
@@ -218,6 +239,11 @@ export function InsuranceDialog({ row, onClose }: Props) {
               </section>
               <section aria-label="保険を選ぶ">
                 <h3>保険を選ぶ</h3>
+                {dropped > 0 && (
+                  <p className="field-hint" role="note">
+                    今の選択のうち、取り消された保険・選んだ後に直された保険（{dropped} 件）は、選ぶ欄に入れていません。内容を確かめて選び直し、「この保険で受け付ける」を押してください。
+                  </p>
+                )}
                 {loaded.candidates.length === 0 && <p>この患者の保険は記録されていません。保険は患者の画面で記録します。</p>}
                 <fieldset>
                   <legend>主保険（1つまで）</legend>

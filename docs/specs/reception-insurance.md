@@ -30,7 +30,7 @@
 | 受付の日が有効期間の外の保険は「期間外」と出る。選ぶことは止めない（理由は求めない） | `InsuranceValidity.On(版の期間, 受付の診療日)` を応答に入れる（`not_yet_valid`・`expired` が期間外。`unspecified` は「期間の記録なし」として別に出す）。止めない | 3.4・6.1 |
 | 受付ごとに、資格確認の方法（電子資格確認・資格確認書の提示・確認できなかった）・日時・確かめた職員を記録できる | 受付の資格確認の表（追記だけ）。日時は DB の `now()`、職員は認証済みの職員 | 3.2・5.1・6.2 |
 | 「確認できなかった」でも受付は作れ、受付一覧でその旨が分かる | 資格確認は受付の作成と別の操作で、受付の作成を止めない。受付一覧の行に資格確認のまとめ（`none`・`verified`・`not_verified`・`incomplete`。今の選択があれば選んだ保険について決める）を足す | 3.3・6.3 |
-| CASE-01-R2（資格確認の結果（照会した職員・日時）が P1 の受付に残っている） | 受付の資格確認の行（`checked_by`・`checked_at`）。通し試験 `web/e2e/case01.e2e.ts` の場面2で確かめる | 11.1 |
+| CASE-01-R2（資格確認の結果（照会した職員・日時）が P1 の受付に残っている） | 受付の資格確認の行（`checked_by`・`checked_at`）。通し試験 `web/e2e/case01.e2e.ts` の場面2で確かめる（PR #657 では足さず #667 に回した） | 11.1 |
 | 共通：分離・認可・監査・書き出し・危険事象・【患者の照合】 | 3つの表に `tenant_id` と行単位のセキュリティ。操作の権限は 7節。監査は 7.2節。書き出しは 8節。危険事象は 9.3節 | 5・7・8・9 |
 | `insurance.md` 12節の4（#530 のコメントの申し送り 1〜3） | 受付の資格確認から Patients の確かめの記録を書くのは、職員が `insurance.record` も持つときだけ。持たなければ書かず（口を呼ばず）、要求は通す。看護師で1行も増えない試験と、医事職員で1行増える試験を対に置く。口に渡す患者は受付の患者 | 3.5・6.2・11.1 |
 
@@ -189,6 +189,8 @@ ADR を書かない理由：モジュールの境界（Reception に置く）は
 | `EncounterEligibilitySummary` | 列挙（`None`・`Verified`・`NotVerified`・`Incomplete`。6.3節） |
 | `InsuranceSelectionPosition` | 0〜4 の値の型（構築子で範囲を確かめる） |
 
+#530 の実装（PR #657）では、`EncounterInsuranceSelectionId`・`EncounterEligibilityCheckId`・`InsuranceSelectionPosition` を作らず、モジュールの中で `Guid`・`int` のまま使った（外に出る型はない）。作るのは #668 で行う。
+
 ## 6. 手順
 
 すべての書き込みは、受付のいまの状態の行（`reception.encounter_state`）を `SELECT … FOR UPDATE` で取ってから行う（受付の取消・状態の遷移と1件ずつにする。`visit-flow.md` 3.5節）。ロックの順：`encounter_state` → （Patients の確かめの記録。勧告ロックを取らない：`insurance.md` 5.5節）→ 監査の連鎖。`appointments.md` 6.6節の順（`patient_day` → `appointment_state` → 監査）とぶつからない（受付の保険・資格確認は `patient_day`・`appointment_state` を取らない）。
@@ -346,7 +348,7 @@ PR #650 のレビュー（コードの必須 M1、臨床安全の必須1）で�
 ## 8. 書き出し・取り込み（`tenant-export.md`）
 
 - 3つの表を書き出す（全部の列）。形の版を1つ上げる（実装の時点の次の版）。前の版の書き出しは、3つのファイルを0件として読む（受付の保険の選択がない状態は正しい状態なので、知らせは出さない）。
-- 目録の `externalReferences` に、`insurance_id`・`insurance_version_id`・`patient_verification_id`（Patients の行を指す）を足す。保険の4表は形の版13から範囲にあるので、範囲の中の参照として確かめる。
+- 目録の `externalReferences` には足さない。`externalReferences` は範囲の外の参照を挙げるもの（`tenant-export.md`）で、保険の4表は形の版13から範囲の中にあるため、`insurance_id`・`insurance_version_id`・`patient_verification_id` は範囲の中の参照として下の (A) で確かめる（PR #657 で実装に合わせて直した。元は足すと書いていた）。
 - (A) モジュールをまたぐ参照（取り込みで確かめる）：
   - 選択の中身の各版：`CheckVersionsAsync(受付の患者, 版)` で辞書にあり、件が `insurance_id`、種類が `kind` と一致する（今の版である必要はない）。違えば拒む（`reception.insurance_selection_reference_invalid`）。
   - 資格確認の `insurance_id`：`GetAsync(受付の患者, 件)` が `null` でなく、件の種類が行の `target_kind` と一致する（`reception.eligibility_check_reference_invalid`）。
@@ -355,7 +357,7 @@ PR #650 のレビュー（コードの必須 M1、臨床安全の必須1）で�
 
 | 判断 | 取り込みで |
 | --- | --- |
-| 選択・資格確認は、その時点で `appointment.manage` と `insurance.record.view` を持つ職員 | 確かめる（`role.not_held_at_time`） |
+| 選択・資格確認は、その時点で `appointment.manage` と `insurance.record.view` を持つ職員 | `appointment.manage` だけを確かめる（`role.not_held_at_time`）。取り込みの時点の職種の照合（`StaffRoleTimeline`）は閲覧の操作を扱わないため（PR #657）。今の権限の表（`PermissionTable`）では `appointment.manage` を持つ職種（医師・看護師・医事）はみな `insurance.record.view` を持ち、`appointment.manage` に「△」（設定で広げられる）もないので、同じ結果になる。この前提が崩れる変更（表を変える、`StaffRoleTimeline` が閲覧の操作を扱えるようにする）のときに見直す |
 | `patient_verification_id` のある行の職員は、その時点で `insurance.record` を持つ | 確かめる（同上。Patients の側の 8.2節の (B) と同じ規則を両側で） |
 | 公費の位置は1から欠けずに続く | 確かめる（`reception.insurance_selection_position_gap`） |
 | 取消の後の受付に選択・資格確認を足さない | 確かめない。この判断は `encounter_state` のロックで決まる順で、行の時刻（`selected_at`・`checked_at`）と取消の遷移の `changed_at` はトランザクションの始まりの `now()` なので、ロックの順と逆になりうる（同じ時刻にもなりうる）。比べると、取消より前に正しく通った選択を拒み、正しい書き出しの取り込みが止まる。`tenant-export.md` 3.3節の (B)（受付の2件目の理由）・19節（保険の確かめの時点）で時刻の比べを確かめないとしたのと同じ考え方（PR #650 の臨床安全レビューの必須2）。時刻をロックの順にそろえる手当て（care の `ClosedAtAsync` の形）は、取消の側（Reception の既存の遷移）を直すことになり、それで守れるのは「取消の後に足された」行の細工だけで、選択・資格確認は受付の患者に縛られている（複合の外部キー）ので取り違えの経路でもないため、入れない。値は 7.1節の (1) で比べる |
@@ -429,7 +431,7 @@ PR #650 のレビュー（コードの必須 M1、臨床安全の必須1）で�
 - 分離の試験（`tenant-isolation.md` 7.4節）に3つの表の事例を足す。
 - 書き出し・取り込みの往復の試験に、選択・中身・資格確認を含める。別の患者の版を指す中身を細工した書き出し、資格確認の `target_kind` を件の種類と違えた書き出しが (A) で拒まれ、`insurance.record` を持たない職員の資格確認で `patient_verification_id` のある行を細工した書き出しが (B) で拒まれる。
 - 書き出しの往復：受付の取消と同じ時刻（または取消より後の時刻）の選択・資格確認の行を含む書き出しも取り込める（8節の (B) で時刻を比べない。臨床安全レビューの必須2）。
-- CASE-01-R2：通し試験 `web/e2e/case01.e2e.ts` の場面2で、P1 の受付に資格確認の行（職員・日時）が残る。
+- CASE-01-R2：通し試験 `web/e2e/case01.e2e.ts` の場面2で、P1 の受付に資格確認の行（職員・日時）が残る。（#667 で足す）
 
 ### 11.2 実装の後に動かして確かめること（PR の「確かめたこと」に書く）
 
@@ -450,6 +452,8 @@ PR #650 のレビュー（コードの必須 M1、臨床安全の必須1）で�
 4. 公費の上限4件は ORCA の組合せに合わせた【推測】（`insurance.md` 9.1節と同じ）。INS-2 で公開の仕様と照らして直すときは、両方の CHECK を一緒に直す。
 
 ## 13. 画面と操作の流れ
+
+仮の画面（PR #657）の申し送り：受付1件を読み込んだとき、今の選択の版のうち候補（#90 の一覧の、有効な件の今の版）にないもの（取り消された件・直されて古くなった版）は、選ぶ欄の初めの値に入れず、外したことを件数で知らせる。古い版を同じ件の今の版に黙って置き換えない（職員が見ていない内容を選んだことになるため）。入れると、外すチェックがないまま送られ、409 を繰り返す（HZ-145。PR #657 のコードレビューの必須 M1・臨床安全レビューの必須1）。
 
 （画面設計担当 `ux-designer` が足す。受付を作る画面（`visit-flow.md` 14.4節の R2）の続きでの保険の選択（候補は #90 の `GET /api/patients/{patientId}/insurances`、期間外・期間の記録なしの見せ方）、資格確認の記録（方法・確認できなかった、看護師のとき `insuranceVerificationRecorded = false` の知らせ）、受付一覧（R1）の `eligibility`・`insuranceSelected` の見せ方、受付1件での古い版の知らせ。6節の API と応答の形に合わせ、足りない口があれば 6・7節への要望として書く。）
 
