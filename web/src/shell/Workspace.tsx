@@ -24,7 +24,7 @@ import { ReceiptMatchScreen } from '../billing/ReceiptMatchScreen'
 import { ReceiptVisitsScreen } from '../billing/ReceiptVisitsScreen'
 import { fetchBillingSettings, type ReceiptVisitOwner, type ReceiptVisitRow } from '../billing/receiptVisitsApi'
 import { todayIso } from '../billing/receiptFormat'
-import { ExamScreen } from '../records/ExamScreen'
+import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
 import { PreinterviewPanel } from '../records/PreinterviewPanel'
 import { HistoryScreen } from '../records/HistoryScreen'
 import type { EncounterRow } from '../reception/api'
@@ -164,8 +164,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 受付一覧を開いたときに選ぶ受付（予約一覧の［受付一覧で見る］）。 */
   const [receptionSelect, setReceptionSelect] = useState<{ id: string | null; n: number }>({ id: null, n: 0 })
   /** 診察画面の「離れる前の保存」（保存できた・保存するものがなければ true）。 */
-  const examFlush = useRef<(() => Promise<boolean>) | null>(null)
-  const registerExamFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
+  const examFlush = useRef<(() => Promise<ExamFlushResult>) | null>(null)
+  const registerExamFlush = useCallback((flush: (() => Promise<ExamFlushResult>) | null) => {
     examFlush.current = flush
   }, [])
   const [reasonPrompt, setReasonPrompt] = useState<{ identity: string; choose: (r: AccessReason) => void; cancel: () => void } | null>(null)
@@ -403,17 +403,20 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       if (view === 'exam' && examDirty && examFlush.current !== null) {
         const flush = examFlush.current
         void flush().then((saved) => {
-          if (saved) {
+          if (saved === true) {
             setExamDirty(false)
             proceed()
             return
           }
+          const leave = action === 'logout' ? 'ログアウトすると' : '離れると'
           setLeavePrompt({
             action,
             message:
-              action === 'logout'
-                ? '診察の記録の入力を、下書きとして保存できませんでした。ログアウトすると、保存していない入力は失われます。'
-                : '診察の記録の入力を、下書きとして保存できませんでした。離れると、保存していない入力は失われます。',
+              saved === 'disease-unknown'
+                ? `病名を確定できたかどうか分かっていません。${leave}、確かめるための［確定されたか確かめる］も消えます。先に病名のタブで［確定されたか確かめる］を押してください。`
+                : saved === 'disease-input'
+                  ? `入れかけの病名があります（病名は確定するまで保存されません）。${leave}、入れた内容は失われます。`
+                  : `診察の記録の入力を、下書きとして保存できませんでした。${leave}、保存していない入力は失われます。`,
             proceed: () => {
               setExamDirty(false)
               proceed()
