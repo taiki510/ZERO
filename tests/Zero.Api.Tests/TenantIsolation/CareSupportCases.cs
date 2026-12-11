@@ -20,6 +20,20 @@ internal sealed class CareConditionsCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
+// 担当の候補（#556、12.11 の4）。医療機関はセッションからだけ決まり、Bの職員が載らないことは
+// Issue556CareScreenApiAcceptanceTests の STAFF1 が実際に2つの医療機関を作って確かめる。
+internal sealed class CareStaffCandidatesCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/care/staff-candidates";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/care/staff-candidates", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
 internal sealed class CareTaskListCase : ITenantIsolationCase
 {
     public string Method => "GET";

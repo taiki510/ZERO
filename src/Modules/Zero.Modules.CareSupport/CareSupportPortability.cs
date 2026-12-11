@@ -567,6 +567,13 @@ internal sealed class CareImportPlan
                 throw row.Violation("closedAt", "value.invalid");
             }
 
+            // 「本人が受診を望まない」で閉じた作業はメモがある（DB の CHECK ck_task_note_required の前に、符号で止める）。
+            // 「その他」の閉じ方・取消・連絡のメモは確かめない。前の API はメモなしで受け付けていたので、前の書き出しはそうした行を正しく含みうる（17.11）。
+            if (row.NullableText("outcome") == "declined" && row.NullableText("closeNote") is null)
+            {
+                throw row.Violation("closeNote", "care.close_note_required");
+            }
+
             var entry = new TaskEntry(row, id, enrollmentId, key, closedAt);
             if (!Tasks.TryAdd(id, entry))
             {

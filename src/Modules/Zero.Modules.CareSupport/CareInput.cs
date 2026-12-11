@@ -14,11 +14,16 @@ internal static class CareInput
     public const int NoteMaxLength = 2000;
 
     /// <summary>problem+json の応答（本体と同じ形。type は urn:zero:problem:&lt;符号&gt;）。</summary>
-    public static IResult Problem(int status, string code, string title) =>
-        Results.Json(
-            new Dictionary<string, object?>(StringComparer.Ordinal) { ["type"] = "urn:zero:problem:" + code, ["title"] = title, ["status"] = status },
-            contentType: "application/problem+json",
-            statusCode: status);
+    public static IResult Problem(int status, string code, string title, IReadOnlyDictionary<string, object?>? extensions = null)
+    {
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal) { ["type"] = "urn:zero:problem:" + code, ["title"] = title, ["status"] = status };
+        foreach (var (name, value) in extensions ?? new Dictionary<string, object?>())
+        {
+            body[name] = value;
+        }
+
+        return Results.Json(body, contentType: "application/problem+json", statusCode: status);
+    }
 
     public static IResult NotFound() => NotFoundResults.NotFound();
 
@@ -33,8 +38,13 @@ internal static class CareInput
 
     public static IResult TaskClosed() => Problem(StatusCodes.Status409Conflict, "task-closed", "この作業はもう閉じています");
 
-    public static IResult VersionConflict() =>
-        Problem(StatusCodes.Status409Conflict, "version-conflict", "ほかの職員が先に変更しました。最新の作業を読み直してください");
+    /// <summary>
+    /// 版が古い。<paramref name="lastChange"/> は最後に変えた職員の表示名・日時・自分か（12.11 の3。作業にだけ添える）。
+    /// 変えたのが自分（別のタブ）のこともあるので、文は「ほかの職員」と決めつけない。
+    /// </summary>
+    public static IResult VersionConflict(object? lastChange = null) =>
+        Problem(StatusCodes.Status409Conflict, "version-conflict", "読んだ後に変更されました。最新の内容を読み直してください",
+            lastChange is null ? null : new Dictionary<string, object?> { ["lastChange"] = lastChange });
 
     public static IResult InvalidAssignee() =>
         Problem(StatusCodes.Status422UnprocessableEntity, "invalid-assignee", "担当にできない職員です（この医療機関の、作業を扱える職員を選んでください）");
