@@ -52,3 +52,4 @@
 | [fhir-read-batch.md](fhir-read-batch.md) | 抽出の読みをまとめる batch の口：患者ごとの読みを並べた束（FHIR の batch）と1件の読みとの同値の約束、entry ごとの監査、束の上限と全部か無しかの失敗、応答の並び・患者の確かめ、抽出の時間の上限の2段、まとめて読む公開の口を FhirApi だけに限る構造の試験（#415）、危険事象と受入条件の案 | #417 |
 | [fhir-interchange.md](fhir-interchange.md) | FHIR / JP Core の往復変換（患者の版ごとの JP_Patient と Provenance、確定した記録の版ごとの JP_DocumentReference と取消）、正規URLの1か所の定数、独自の拡張・コード体系2つの定義、厳しい読み直し、運用者の手順 `--export-fhir`、検証器を試験だけに置く製品の検証の試験（E1 の対照） | #307 |
 | [record-corrections.md](record-corrections.md) | 確定した記録の訂正・取消・下書きの破棄・版の閲覧：取消と破棄の追記だけの表（ADR-0037）、訂正の下書きの試みの番号、書き直しの写す元を取消の行で縛る、記録がすべて取消された受付の扱い（状態はそのまま・印・取消を許す）、`IEncounterRecordFacts` の最後の確定・訂正・取消の時刻、処方（ADR-0036）との整合 | #422 |
+| [record-addenda.md](record-addenda.md) | 確定した記録への追記：種類 `physician_addendum` の記録として元の記録と元の版を患者を含む複合の外部キーで指す、追記は医師なら書け訂正・取消は追記の書き手だけ、生きている追記がある元は取消せない（DB のトリガーと勧告ロック）、追記の診療の日時と受付の状態・会計連携に数えないこと、元の記録に結び付けて読む応答、書き出しの範囲 | #548 |

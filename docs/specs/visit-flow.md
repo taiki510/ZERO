@@ -797,7 +797,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 > #422（ADR-0037）で、訂正・取消・下書きの破棄・版の閲覧の細部を `docs/specs/record-corrections.md` に決めた。受付の取消の規則（6.1・6.4）、口（4.1・4.2）、表（5.2）を変えるところは同 14節に一覧がある。
 
 - 訂正：確定した版から、`version_number + 1` の下書き（`record_draft` の新しい行。`author` は訂正する職員）を作り、確定で `supersedes_version_id` と `correction_reason` の入った `record_version` の行を足す。CHECK はすでに置いてある。古い版は書き換えない。「訂正済み」は新しい版の有無から決まる。
-- 追記（REQ-322）：`records.clinical_record` に `addendum_of_record_id`（NULL 可）を足す。追記はそれ自体が記録で、同じ下書き → 確定の流れを通る。
+- 追記（REQ-322）：#548 で `docs/specs/record-addenda.md` に決め直した。追記は種類 `physician_addendum` の記録（それ自体が記録で、同じ下書き → 確定の流れを通る）で、`records.clinical_record` に元の記録と元の版を指す `addendum_of_record_id`・`addendum_of_version_id`・`addendum_of_version_number`（NULL 可。患者を含む複合の外部キー）を足す。細部は同メモを正とする。
 - 取消（REQ-323）：`records.record_voiding`（追記だけ。記録・理由・職員・時刻。理由を CHECK で必須）を足す。版の表は変えない。取消された記録は会計連携の照会（10.6）で分かる。
 - 同時編集（REQ-326）：`record_draft.revision` で既に止めている。訂正の下書きの競合は、`UNIQUE (tenant_id, record_id, version_number)` が後の確定を止める。
 - 版の閲覧・出力：`record_version` をそのまま読む。
