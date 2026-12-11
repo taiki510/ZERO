@@ -74,6 +74,27 @@ internal sealed class PatientInsuranceDirectory(PatientQueries queries, IUnitOfW
         return result;
     }
 
+    public async Task<IReadOnlyList<InsuranceHead>> ListHeadsAsync(IReadOnlyCollection<PatientId> patients, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patients);
+        if (patients.Count == 0)
+        {
+            return [];
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var ids = patients.Distinct().ToList();
+        var versions = Db.InsuranceVersions.AsNoTracking();
+        var heads = await versions
+            .Where(v => ids.Contains(v.PatientId) && !versions.Any(n => n.InsuranceId == v.InsuranceId && n.Version > v.Version))
+            .Select(v => new { v.Id, v.InsuranceId, v.PatientId, v.Kind, v.Status })
+            .ToListAsync(cancellationToken);
+        return heads
+            .OrderBy(h => h.PatientId.Value).ThenBy(h => h.InsuranceId)
+            .Select(h => new InsuranceHead(InsuranceId.From(h.InsuranceId), h.PatientId, InsuranceCodes.Kind(h.Kind), InsuranceVersionId.From(h.Id), h.Status == InsuranceCodes.Retracted))
+            .ToList();
+    }
+
     private async Task<InsuranceLastVerification?> LastVerificationAsync(InsuranceRow insurance, CancellationToken ct)
     {
         var last = await Db.InsuranceVerifications.AsNoTracking().Where(v => v.InsuranceId == insurance.Id && v.PatientId == insurance.PatientId)
