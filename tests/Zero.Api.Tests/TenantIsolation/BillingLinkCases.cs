@@ -377,3 +377,65 @@ internal sealed class GetSettlementCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/settlement", ct);
 }
+
+// 保険の組合せ番号の対応（#611、docs/specs/insurance.md 9節）。別の医療機関の患者は、存在しない患者と同じ 404。確かめ待ちの一覧は ID を取らず、自分の医療機関の行だけを返す。
+// 分離そのものは BillingLink/Issue611SafetyTests.cs の REQ703_another_clinic_cannot_read_write_or_see_in_the_review_list_this_clinics_combination_links が実際に要求を送って確かめる。
+
+internal sealed class ListInsuranceCombinationLinksCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/patients/{patientId}/insurance-combination-links";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/patients/{b.ResourceIds["patient"]}/insurance-combination-links", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/patients/{Guid.NewGuid()}/insurance-combination-links", ct);
+}
+
+internal sealed class LinkInsuranceCombinationCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/patients/{patientId}/insurance-combination-links";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/patients/{b.ResourceIds["patient"]}/insurance-combination-links", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/patients/{Guid.NewGuid()}/insurance-combination-links", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new
+    {
+        patientId = patient, combinationNumber = "7421",
+        members = new[] { new { position = 0, insuranceId = Guid.NewGuid(), insuranceVersionId = Guid.NewGuid() } },
+    };
+}
+
+internal sealed class RemoveInsuranceCombinationLinkCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/patients/{patientId}/insurance-combination-links/{linkId}/removal";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/patients/{b.ResourceIds["patient"]}/insurance-combination-links/{Guid.NewGuid()}/removal", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/patients/{Guid.NewGuid()}/insurance-combination-links/{Guid.NewGuid()}/removal", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new { patientId = patient, reason = "架空の理由" };
+}
+
+internal sealed class ListInsuranceLinkReviewsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/billing/insurance-link-reviews";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/billing/insurance-link-reviews", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}

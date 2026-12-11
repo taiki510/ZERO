@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 操作の順番を乱数（種を固定）で入れ替えても成り立つべきこと（design-and-verification.md の 3.5）。
 /// 実装の PR で Status=Pending を外す。API の形は <see cref="Issue611Base"/> の推測を参照。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "611")]
 public sealed class Issue611SafetyTests : Issue611Base
 {

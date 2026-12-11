@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// 並び：正常、食い違い（訂正・取消）、直して消える、権限がない、入力が不正、別の患者、状態が合わない、二重・同時、別の医療機関、ログ・監査に患者情報を出さない。
 /// 実装の PR で Status=Pending を外す。API の形は <see cref="Issue611Base"/> の推測を参照。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "611")]
 public sealed class Issue611AcceptanceTests : Issue611Base
 {
