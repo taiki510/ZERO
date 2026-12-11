@@ -246,7 +246,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 | `create_request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, accepted_by, create_request_id)` | 二重送信の鍵 |
 
 - 一意：`UNIQUE (tenant_id, id)`、`UNIQUE (tenant_id, id, patient_id)`（他の表から受付と患者の組で指すため）。
-- 保険は持たない。M3（#90 の後）で受付と保険の選択を結ぶ表を足す（10.2）。
+- 保険は持たない。M3（#90 の後）で受付と保険の選択を結ぶ表を足す（10.2。#530 で `docs/specs/reception-insurance.md` に決めた）。
 
 `reception.encounter_status_change`（状態の遷移。追記だけ）
 
@@ -789,6 +789,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 ### 10.2 保険の対応（REQ-207 の4）
 
 - 受付と保険の選択：Reception に `reception.encounter_insurance_selection`（追記だけ。受付・Patients の保険の ID（#90 で決まる型）・選んだ職員と時刻）を足す。受付の表は変えない。受付のときに選ばなかった受付にも、後から選んだ記録を足せる。
+  - #530（M3-01）で `docs/specs/reception-insurance.md` に決めた：選択（組）と中身（位置0が主保険、1〜4が公費。件と選んだときの版）の2表と、受付ごとの資格確認の表（REQ-104）。受付を作る要求は変えず、作った受付に選ぶ・記録する API を足す。細部は同メモを正とする。
 - 保険の組合せ番号：ZERO は作らず、BillingLink に `billing_link.insurance_combination_link`（Patients の保険の組と、レセコンが返した組合せ番号の対応。追記だけ＋いまの対応、5.3 の患者の対応と同じ形）を足す。送信の行に `insurance_combination_number`（NULL 可。M2.5 の行は NULL で「保険の扱いより前」）を足す。
 - 「対応が見つからない保険では送らない」（REQ-501 の5）は、6.5 の手順4に保険の確かめを足す。
 
