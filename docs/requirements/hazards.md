@@ -395,7 +395,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 画面の側の対策は、受付画面の試験（「REQ-105-1：各行に、その行の患者の識別情報と受付の項目を12列で出し…」「REQ-103-2・3・6：選んだ4項目と開いている患者を送り…」「REQ-103-7：同一人物の疑いの印がある患者は、段を開いた時点から選択を出し…」「REQ-103-7・REQ-204-3：［相手の患者を開く］で…入力した診療科などを引き継がない」）と通し（受付）で確かめた（#244）。偽のAPIと少数の患者で見ただけで、患者が多い日の一覧の行と識別情報の組は、サーバーの試験（上の受付API）に頼る。
   - 画面が 409 `identity-link-acknowledgement-required` を示さずに `identityLinkAcknowledged=true` を送っても、サーバーでは見分けられない（守りは画面にしかない。#257 の臨床安全の推奨7）。画面は印のある患者で段を開いた時点から選択を出し、選ぶまで送らない（受付画面の試験）。画面を通らない呼び出しの守りはない。
   - 下書きの破棄と、確定した記録の取消・正しい患者への書き直しは #422 で作った（`record-corrections.md`、ADR-0037。HZ-105・HZ-118〜123）。取消は書き直しを自動で行わず、書き直しは同じ診療日の、別の患者の受付へだけ写せる。取消した記録の行は受付ごとの一覧に残り、過去の記録の一覧では既定で出ない。試験：取消受入 `HZ108_REQ323_1_3_voiding_with_a_reason_adds_a_voiding_row_keeps_the_version_and_does_not_change_the_encounter`・`HZ108_REQ323_4_voiding_does_not_rewrite_automatically_and_the_rewrite_copies_the_voided_version_into_a_new_unfinalized_draft_of_p1`／版と履歴 `HZ108_REQ323_2_a_voided_record_is_hidden_from_the_history_by_default_and_shown_with_the_voiding_when_asked`／受付と会計 `HZ108_H1_when_every_record_of_a_finished_encounter_is_voided_the_status_stays_the_list_marks_it_and_the_encounter_can_be_cancelled`。画面と本物のブラウザの通し（P1・P1'）は #422 の画面の作業で置く（まだない）。
-  - 確定した処方の取消は #540 で作った。記録と処方をすべて取消した「診察終了」の受付は取り消せ、生きている処方が1つでもあれば止まる（`X9_*`・`X10_*`。HZ-138）。
+  - 確定した処方の取消は #540 で作った。記録と処方をすべて取消した「診察終了」の受付は取り消せ、生きている処方が1つでもあれば止まる（`X9_*`・`X10_*`。HZ-138）。受付一覧の「処方はすべて取消」（`prescriptionsAllCancelled`）は、同じ読みの P1・P1' の受付で、取消した P1' の行にだけ出て P1 の行には出ず、同じ受付に生きている処方が残れば出ない（受付の印 `HZ141_HZ108_correction_in_progress_and_all_cancelled_marks_appear_only_on_the_row_of_the_corrected_or_cancelled_encounter`・`HZ108_all_cancelled_mark_is_not_shown_while_another_prescription_of_the_same_encounter_is_live`）。
   - 予約から受付を作る経路（#306）では、患者を選ぶ時点が受付の窓口から予約を作る時点（多くは電話）に移り、予約の患者の誤りが受付に伝わる。その経路は HZ-205 に書いた。
   - レセコンの受付から ZERO の受付を作る・結び付ける経路（持ち主が `receipt_system`。ADR-0035、`billing-link-m3.md` 6.4。BL-3 #429）：患者はレセコンの患者番号から患者の対応（`patient_link`）で決まり、受付の窓口で患者を開いてから作る守り（上の対策）を通らない。対応が1件誤っていれば（HZ-106）、別人の ZERO の受付ができる・既存の別人の受付に結び付き、医師はその受付から別人の診察画面を開いて書く。対策（設計で決めた。試験は予定の M3B-12、BL-3 で置く）：作る・結び付ける前に、レセコンの受付が返す患者の識別情報（氏名カナ・生年月日）と ZERO の患者の識別情報を並べて示し、職員の確かめ（`identityConfirmed`）を経る。サーバーは相手の受付を読み直して生年月日とカナの読みの鍵を比べ、合わない・比べられなければ 409 `receipt-patient-identity-mismatch` で止める（職員の確かめでは越えられない）。作る操作は、同一人物の疑いの印のある患者では窓口と同じく選択を求める（REQ-103 の7）。本文の患者と受付の患者が違えば 409 `record-context-mismatch`。応答と完了の知らせに患者を出す。残り：同じ読み・同じ生年月日の別人（双子など）に誤って対応づけていると、比べでは見分けられない（窓口の HZ-001 と同じ限界。画面の並べ表示で性別・住所などを見て確かめる）。
   - 受付の後に、別の患者だったと分かったときの付け替えの手順はない（受付を取り消して作り直すだけ）。
@@ -479,6 +479,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：医師が処方を下書きのまま記録を確定する、または記録の確定の後に処方を足す。医事職員は「診察終了」を見て会計連携・処方箋に進む。
 - 害：処方が会計・処方箋から漏れ、患者に薬が出ない。
 - 対策：ADR-0036 の決定3、`prescriptions.md` 3.3・6.5節。医師の SOAP の記録の確定は、同じ受付に確定も破棄もしていない処方の下書き（他の医師の分を含む）があれば 409 `open-prescription-drafts`。記録の確定の後（`examination_finished`・`awaiting_billing`）の受付には処方を作らせない（409 `encounter-examination-finished`）。どちらも受付の行のロックで順に並ぶ。処方の確定は受付の状態を変えない。画面は、下書きがあるうちは記録の［内容を確かめて確定する］を押せなくし、記録の確定の確かめに処方の件数（0件も）を出す（`prescriptions-ui.md` 4.6節）。
+- 訂正の下書きとの関係（#540、ADR-0041）：記録の確定を止めるのは、新しい処方（版1）の下書きだけにした。確定した処方の訂正の下書き（版2以降）は記録の確定を止めない（止めると、無関係の記録の確定・記録の訂正の確定が止まるため）。訂正の下書きの置き去りで誤った版が送られ・刷られる危険は HZ-141 で扱う（中途データの送信を 409 `open-prescription-correction` で止め、書き手に閉じていない訂正の下書きを返す）。試験は訂正受入 `C11_an_open_correction_draft_does_not_block_finalizing_a_record_while_a_version_1_draft_still_does`・`C10_*`（訂正の下書きがあっても記録の確定が通る。版1の下書きは今のまま止める）。
 - 確かめている試験：処方確定 `H1_a_record_cannot_be_finalized_while_a_prescription_draft_is_open_and_after_finalizing_or_discarding_it_the_encounter_moves_to_examination_finished`・`H1_another_physicians_open_prescription_draft_also_blocks_the_record_finalize`・`H1_after_the_record_is_finalized_creating_or_copying_a_prescription_is_409_encounter_examination_finished_and_adds_no_row`・`REQ404_1_2_a_physician_finalizes_and_the_server_records_who_and_when_and_the_encounter_status_does_not_change`／処方順番（不変条件 I4。「記録の確定 → 作成」の並びを種によらず差し込む）。
 - まだ確かめていないこと：
   - 受付の状態を手で戻す・進める操作（`visit-flow.md` 10.1）を作るときに同じ確かめを通すこと（`prescriptions.md` 13節の7）。
@@ -682,9 +683,9 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 
 - 起こりうること：受付の処方の一覧・時系列・前回の処方で、取消した P1' の処方や訂正前の版を今の処方として読み、次の受診で写す。
 - 害：やめた薬・誤った量が次の処方に入る。
-- 対策（#540）：今の確定版（`CurrentFinalizedVersions`）から取消を外し、写す元は今の版だけ（409 `copy-source-not-current`）。時系列は既定で取消を出さず、出すときは状態 `cancelled` を付ける。一覧は取消を `cancelled[]` に分ける。
-- 確かめている試験（#540）：取消受入 `X1_*`・`X2_copying_a_cancelled_prescription_is_409_copy_source_not_current_and_nothing_is_written`／訂正受入 `C13_*`・`C15_copying_version_1_after_it_was_corrected_through_the_api_is_409_copy_source_not_current_and_nothing_is_written`
-- まだ確かめていないこと：画面の畳み方・版の帯（U-4）。
+- 対策（#540）：今の確定版（`CurrentFinalizedVersions`）から取消を外し、写す元は今の版だけ（409 `copy-source-not-current`）。時系列は既定で取消を出さず、出すときは状態 `cancelled` と取消（日時・職員・区分・理由）を付ける。過去の記録の画面（`HistoryScreen`）は、取消した処方を「確定」と出さず、取消の帯を出して薬を畳む。状態と取消の印が食い違う応答は出さずに止める。一覧は取消を `cancelled[]` に分ける。
+- 確かめている試験（#540）：取消受入 `X1_*`・`X2_copying_a_cancelled_prescription_is_409_copy_source_not_current_and_nothing_is_written`／訂正受入 `C13_*`・`C15_copying_version_1_after_it_was_corrected_through_the_api_is_409_copy_source_not_current_and_nothing_is_written`／過去の記録の画面（web `history.test.tsx`）「HZ-139：「取消を表示」で返った取消した処方は、「確定」と出さず、取消の帯…を出し、薬は畳む」「HZ-139：状態が cancelled なのに取消の印がない…応答は、出さずに止める」
+- まだ確かめていないこと：処方の画面（受付の処方の一覧・版の一覧）の畳み方・版の帯（U-4）。過去の記録の画面の帯は記録の取消の帯の形に合わせた仮のもので、U-4 で見直す。
 
 ### HZ-140 訂正・取消の前に写した処方が、誤った中身のまま残る（M3-11）
 
@@ -698,7 +699,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：医師が量の誤りに気づいて訂正の下書きを作り、確定も破棄もせずに離れる。誤りと分かった元の版が今の確定版のまま、送信・処方箋・次回の写しに使われる。
 - 害：誤った量の薬が会計に載り、患者に渡る。
 - 対策（#540）：訂正の下書きがある受付の中途データの送信は 409 `open-prescription-correction`（書き手を返す）で止まる（`prescriptions.md` 15.8 の0）。書き手には受付・日をまたいで閉じていない訂正の下書きを返す（`GET /api/prescriptions/open-corrections`）。写す元の候補と受付一覧に `correctionInProgress` の印を出す。
-- 確かめている試験（#540）：会計連携 `B5_an_open_correction_draft_stops_sending_medical_data_409_open_prescription_correction_and_nothing_is_written`・`B6_an_open_correction_draft_blocks_the_automatic_send_on_finalize_with_open_prescription_correction_and_nothing_is_sent`／訂正受入 `C12_*`・`C13_*`
+- 確かめている試験（#540）：会計連携 `B5_an_open_correction_draft_stops_sending_medical_data_409_open_prescription_correction_and_nothing_is_written`・`B6_an_open_correction_draft_blocks_the_automatic_send_on_finalize_with_open_prescription_correction_and_nothing_is_sent`／訂正受入 `C12_*`・`C13_*`／受付の印 `HZ141_HZ108_correction_in_progress_and_all_cancelled_marks_appear_only_on_the_row_of_the_corrected_or_cancelled_encounter`（「処方の訂正中」が訂正中の P1' の行にだけ出て、破棄で消える）・`REQ405_2_when_the_slip_state_says_reissue_required_the_list_row_and_the_correction_and_cancel_responses_carry_it_only_for_that_prescription`（処方箋の判定を試験用に真にすると、受付一覧の `prescriptionSlipReissueRequired` と訂正の確定・取消の応答の `printedSlipAffected` が、その処方にだけ真になる。M3-12 の印刷の判定がこの口につながる）／過去の記録の画面「HZ-141：訂正の下書きがある処方には「訂正中」の印が出る」
 - まだ確かめていないこと：写すことと印刷は止めないので、印の見落としで写される・刷られることはありうる。印刷は M3-12。
 - 書き手の医師が不在のとき（臨床安全レビューの推奨A。#567）：訂正の下書きの確定も破棄も書き手しかできないので、その受付の中途データの送信は書き手が戻るまで止まり、医事職員が頼んでも閉じない。会計が遅れる。代わりに破棄する道は作っていない（HZ-124 と同じ残り）。
 

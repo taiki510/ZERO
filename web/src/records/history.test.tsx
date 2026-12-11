@@ -320,4 +320,58 @@ describe('画面H：前回の処方（REQ-302 の5。#448）', () => {
     expect(screen.getByText(/処方は、あなたの職種ではこの一覧に出ません（処方がないという意味ではありません）。/)).toBeTruthy()
     expect(screen.queryByText(/に合う記録はありません/)).toBeNull()
   })
+
+  const cancelledRx = (patientId: string, prescriptionId: string, clinicalAt: string) => ({
+    ...rx(patientId, prescriptionId, clinicalAt),
+    status: 'cancelled',
+    cancellation: { cancelledAt: '2026-12-04T06:00:00Z', cancelledBy: doctor, cause: 'mixup', reason: '別の患者の受付で出した' },
+  })
+
+  it('HZ-139：「取消を表示」で返った取消した処方は、「確定」と出さず、取消の帯（取消した職員・日時・区分・理由）を出し、薬は畳む', async () => {
+    fakeServer((id) =>
+      json({ patientId: id, truncated: false, otherDrafts: [], records: [], otherItems: [cancelledRx(id, 'rx-c', '2026-12-04T05:00:00Z'), rx(id, 'rx-1', '2026-12-01T01:00:00Z')] }),
+    )
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    const list = await screen.findByRole('list', { name: /診療の日時の新しい順/ })
+    const items = Array.from(list.children)
+    expect(items).toHaveLength(2)
+    const cancelled = items[0].querySelector('article')!
+    expect(cancelled.getAttribute('data-prescription-id')).toBe('rx-c')
+    expect(cancelled.getAttribute('data-status')).toBe('cancelled')
+    expect(cancelled.className).toContain('voided')
+    const status = within(cancelled as HTMLElement).getByText(/^取消（/)
+    expect(status.textContent).not.toContain('確定')
+    expect(cancelled.textContent).toContain('取消した処方です。有効な処方ではありません')
+    expect(cancelled.textContent).toContain('区分：取り違え（別の患者・別の受付に確定した）')
+    expect(cancelled.textContent).toContain('理由：別の患者の受付で出した')
+    // 薬は既定で畳む（今の処方と読み違えないため）。開くと出る。
+    expect(cancelled.textContent).not.toContain('架空薬A錠')
+    fireEvent.click(within(cancelled as HTMLElement).getByRole('button', { name: '取消した処方を開く' }))
+    expect(cancelled.textContent).toContain('架空薬A錠 1回量 1.5錠 1日3回毎食後 14日分')
+    // 取消していない処方は今までどおり「確定」で、薬が見える。
+    const current = items[1].querySelector('article')!
+    expect(current.getAttribute('data-status')).toBe('finalized')
+    expect(current.className).not.toContain('voided')
+    expect(within(current as HTMLElement).getByText('確定')).toBeTruthy()
+    expect(current.textContent).toContain('架空薬A錠')
+  })
+
+  it('HZ-139：状態が cancelled なのに取消の印がない（またはその逆の）応答は、出さずに止める', async () => {
+    fakeServer((id) =>
+      json({ patientId: id, truncated: false, otherDrafts: [], records: [], otherItems: [{ ...rx(id, 'rx-c', '2026-12-04T05:00:00Z'), status: 'cancelled' }] }),
+    )
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    await screen.findByText(/過去の記録を読み込めませんでした/)
+    expect(screen.queryByText('架空薬A錠', { exact: false })).toBeNull()
+    expect(screen.queryByRole('list', { name: /診療の日時の新しい順/ })).toBeNull()
+  })
+
+  it('HZ-141：訂正の下書きがある処方には「訂正中」の印が出る（今の版のまま出す）', async () => {
+    fakeServer((id) =>
+      json({ patientId: id, truncated: false, otherDrafts: [], records: [], otherItems: [{ ...rx(id, 'rx-1', '2026-12-01T01:00:00Z'), correctionInProgress: { author: other, versionNumber: 2 } }] }),
+    )
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    await screen.findByText(/訂正中（架空 二郎が第2版を下書き中/)
+    expect(screen.getByText('架空薬A錠', { exact: false })).toBeTruthy()
+  })
 })
