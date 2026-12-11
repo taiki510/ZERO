@@ -9,6 +9,7 @@ import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDe
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Dialog, Notice, PatientNumber } from '../patients/ui'
+import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
@@ -46,7 +47,7 @@ type Props = {
   /** 保存していない入力があるか（Workspace が画面を離れる前の確かめに使う）。 */
   onDirtyChange: (dirty: boolean) => void
   /** 画面を離れる前に呼ぶ保存（保存できた・保存するものがなければ true）。 */
-  registerFlush: (flush: (() => Promise<boolean>) | null) => void
+  registerFlush: (flush: (() => Promise<ExamFlushResult>) | null) => void
   /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。受付の見出しの下・4欄の上に置く。 */
   background?: ReactNode
   /** 処方の面（docs/specs/prescriptions-ui.md 2.1節）を出すか（処方を読む権限 order.confirm.view。医師だけ）。表示の補助で、許可はサーバー。 */
@@ -144,6 +145,15 @@ function sameSoap(a: Soap, b: Soap): boolean {
   return soapFields.every((f) => a[f] === b[f])
 }
 
+/**
+ * 画面を離れる前の保存の結果。true：保存できた（保存するものがない）。false：記録・処方の下書きを保存できなかった。
+ * disease-input：病名の入れかけがある（下書きがないので保存できない）。disease-unknown：病名を確定できたかどうか分かっていない（diseases-ui.md 7.1）。
+ */
+export type ExamFlushResult = boolean | 'disease-input' | 'disease-unknown'
+
+type ExamTab = 'record' | 'prescription' | 'disease'
+const examTabs: readonly ExamTab[] = ['record', 'prescription', 'disease']
+
 function newRequestId(): string {
   return crypto.randomUUID()
 }
@@ -181,11 +191,19 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** 結果が分からない確定（同じ requestId・同じ revision で送り直すだけにする。ADR-0012、14.7節）。 */
   const [unknownFinalize, setUnknownFinalize] = useState<Confirm | null>(null)
   const saving = useRef<Promise<Draft | null> | null>(null)
-  /** 記録と処方のタブ（prescriptions-ui.md 2.1節）。2つの面は同時に作り、切り替えでは隠すだけにする。 */
-  const [tab, setTab] = useState<'record' | 'prescription'>('record')
+  /** 記録・処方・病名のタブ（prescriptions-ui.md 2.1節、diseases-ui.md 2.1節）。3つの面は同時に作り、切り替えでは隠すだけにする。 */
+  const [tab, setTab] = useState<ExamTab>('record')
   const [rxSummary, setRxSummary] = useState<PrescriptionSummary>(null)
   const [rxDirty, setRxDirty] = useState(false)
+  const [dxSummary, setDxSummary] = useState<DiseaseSummary>(null)
+  const [dxDirty, setDxDirty] = useState<DiseaseDirty>(false)
+  const dxDirtyRef = useRef<DiseaseDirty>(false)
   const rxFlush = useRef<(() => Promise<boolean>) | null>(null)
+  /** タブを移る。処方のタブに移るときは帯2のアレルギーを読み直す（R2）。 */
+  const selectTab = (next: ExamTab) => {
+    if (next === 'prescription' && tab !== 'prescription') onRereadAllergy?.()
+    setTab(next)
+  }
   const registerRxFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
     rxFlush.current = flush
   }, [])
@@ -283,8 +301,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     draft !== null && (!sameSoap(form, draft.saved) || (draft.versionNumber > 1 && reasonInput !== draft.savedReason) || (clinicalInput !== null && fromTokyoInput(clinicalInput) !== null && clinicalInput !== tokyo(draft.clinicalAt)?.input))
 
   useEffect(() => {
-    onDirtyChange(dirty || rxDirty)
-  }, [dirty, rxDirty, onDirtyChange])
+    dxDirtyRef.current = dxDirty
+    onDirtyChange(dirty || rxDirty || dxDirty !== false)
+  }, [dirty, rxDirty, dxDirty, onDirtyChange])
 
   /** 失敗の応答を受ける（保存・作成で共通）。 */
   const onProblem = useCallback(
@@ -419,10 +438,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const saveNow = useCallback(async (): Promise<boolean> => (await saveDraftNow()) !== null, [saveDraftNow])
 
   // 画面を離れる前の保存：記録と処方の両方（処方の面は見えていなくても保存を続ける。prescriptions-ui.md 2.1節）。
-  const saveBoth = useCallback(async (): Promise<boolean> => {
+  // 病名は下書きを持たないので保存できない。入れかけ・結果の分からない確定があれば、それを知らせる（diseases-ui.md 7節・7.1・9節）。
+  const saveBoth = useCallback(async (): Promise<ExamFlushResult> => {
     const record = await saveNow()
     const rx = rxFlush.current === null ? true : await rxFlush.current()
-    return record && rx
+    if (!record || !rx) return false
+    const dx = dxDirtyRef.current
+    return dx === 'unknown' ? 'disease-unknown' : dx === 'input' ? 'disease-input' : true
   }, [saveNow])
 
   useEffect(() => {
@@ -856,46 +878,31 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
 
       {canPrescribe && (
         <div role="tablist" aria-label="診察画面の面" className="exam-tabs">
-          <button
-            type="button"
-            role="tab"
-            id="exam-tab-record"
-            aria-controls="exam-panel-record"
-            aria-selected={tab === 'record'}
-            tabIndex={tab === 'record' ? 0 : -1}
-            onClick={() => setTab('record')}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-                setTab('prescription')
-                onRereadAllergy?.()
-                document.getElementById('exam-tab-prescription')?.focus()
-              }
-            }}
-          >
-            記録（{draft.recordId === null ? (records.finalizedVersions.length === 0 ? 'まだありません' : '確定') : '下書き'}）
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="exam-tab-prescription"
-            aria-controls="exam-panel-prescription"
-            aria-selected={tab === 'prescription'}
-            tabIndex={tab === 'prescription' ? 0 : -1}
-            onClick={() => {
-              if (tab !== 'prescription') onRereadAllergy?.()
-              setTab('prescription')
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-                setTab('record')
-                document.getElementById('exam-tab-record')?.focus()
-              }
-            }}
-          >
-            処方
-            {rxSummary !== null &&
-              `（下書き ${rxSummary.drafts}${rxSummary.others > 0 ? `（うち他の医師 ${rxSummary.others}）` : ''}・確定 ${rxSummary.finalized}）`}
-          </button>
+          {examTabs.map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              id={`exam-tab-${t}`}
+              aria-controls={`exam-panel-${t}`}
+              aria-selected={tab === t}
+              tabIndex={tab === t ? 0 : -1}
+              onClick={() => selectTab(t)}
+              onKeyDown={(e) => {
+                // ←→ で「記録」「処方」「病名」を順に巡る（diseases-ui.md 2.1節）。
+                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                  const next = examTabs[(examTabs.indexOf(t) + (e.key === 'ArrowRight' ? 1 : examTabs.length - 1)) % examTabs.length]
+                  selectTab(next)
+                  document.getElementById(`exam-tab-${next}`)?.focus()
+                }
+              }}
+            >
+              {t === 'record' && `記録（${draft.recordId === null ? (records.finalizedVersions.length === 0 ? 'まだありません' : '確定') : '下書き'}）`}
+              {t === 'prescription' &&
+                `処方${rxSummary === null ? '' : `（下書き ${rxSummary.drafts}${rxSummary.others > 0 ? `（うち他の医師 ${rxSummary.others}）` : ''}・確定 ${rxSummary.finalized}）`}`}
+              {t === 'disease' && `病名${dxSummary === null ? '' : `（継続 ${dxSummary.open}・この受付で確定 ${dxSummary.changedHere}）`}`}
+            </button>
+          ))}
         </div>
       )}
 
@@ -1083,6 +1090,21 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             onSummary={setRxSummary}
             onDirtyChange={setRxDirty}
             registerFlush={registerRxFlush}
+          />
+        </div>
+      )}
+
+      {canPrescribe && (
+        <div role="tabpanel" id="exam-panel-disease" aria-labelledby="exam-tab-disease" hidden={tab !== 'disease'}>
+          <DiseasePanel
+            encounterId={encounterId}
+            patient={patient}
+            encounterStatus={encounter.status}
+            serviceDate={encounter.serviceDate}
+            encounterLine={encounterLine}
+            accessReason={accessReason}
+            onSummary={setDxSummary}
+            onDirtyChange={setDxDirty}
           />
         </div>
       )}
