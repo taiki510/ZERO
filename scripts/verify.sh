@@ -3,6 +3,9 @@
 # 使い方: scripts/verify.sh [--full]
 #   --full  コンテナイメージのビルドと、ブラウザの通し試験（scripts/dev-app.sh up・e2e）も行う
 # テスト用DB: 環境変数 ZERO_TEST_DB があればそれを使い、なければ deploy/compose.yaml の開発用DBを起動して使う。
+# 重い区間（バックエンドのビルド・試験、--full のコンテナのビルドと通し試験）は、仮想マシンの中で同時に流す数に上限がある
+# （既定2。ZERO_HEAVY_SLOTS で変えられる。上限に達していれば空くまで待つ。待ちの上限は ZERO_HEAVY_WAIT_MAX 秒、既定900。
+# scripts/heavy-slot.sh。#638）。流す試験は変わらない。枠を持っている間のコマンドには 9>&- を付ける（理由は heavy-slot.sh）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,6 +15,8 @@ fi
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 
 step() { printf '\n== %s ==\n' "$1"; }
+# shellcheck source=scripts/heavy-slot.sh
+source scripts/heavy-slot.sh
 
 step "コンテナイメージの固定（ワークフローと compose.yaml の一致。検査そのものの試験も含む）"
 scripts/test-check-image-pins.sh
@@ -23,10 +28,16 @@ fi
 
 step "バックエンド: 復元（ロックファイル固定・脆弱性検査）"
 dotnet restore --locked-mode
+step "重い試験の枠を取る（バックエンドのビルドと試験。同時に流す数の上限）"
+heavy_slot_acquire "バックエンドのビルドと試験"
 step "バックエンド: ビルド（警告はエラー）"
-dotnet build --no-restore -c Release
+dotnet build --no-restore -c Release 9>&-
 step "バックエンド: テスト"
-dotnet test --no-build -c Release
+dotnet test --no-build -c Release 9>&-
+heavy_slot_release
+
+step "重い試験の同時実行の上限の試験（使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れる）"
+scripts/test-heavy-slot.sh
 
 step "関門の変更検知の試験"
 scripts/test-gate-guard.sh
@@ -50,12 +61,15 @@ step "画面: lint・型検査・テスト・ビルド"
 (cd web && npm ci --no-audit --no-fund && npm run check)
 
 if [[ "${1:-}" == "--full" ]]; then
+  step "重い試験の枠を取る（コンテナのビルドとブラウザの通し試験。同時に流す数の上限）"
+  heavy_slot_acquire "コンテナのビルドと通し試験"
   step "コンテナイメージのビルド"
-  docker build -f deploy/Dockerfile -t zero:verify .
+  docker build -f deploy/Dockerfile -t zero:verify . 9>&-
   # CI の e2e と同じ。作業コピーのアプリを起動（または作り直し）し、起動したままにする（止めるのは scripts/dev-app.sh stop・destroy）。
   step "ブラウザの通し試験（作業コピーのアプリを架空データで起動して、ブラウザのコンテナから開く）"
-  scripts/dev-app.sh up
-  scripts/dev-app.sh e2e
+  scripts/dev-app.sh up 9>&-
+  scripts/dev-app.sh e2e 9>&-
+  heavy_slot_release
 fi
 
 printf '\nverify: すべて通過\n'
