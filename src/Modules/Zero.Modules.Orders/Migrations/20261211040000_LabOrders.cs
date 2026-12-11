@@ -12,7 +12,7 @@ namespace Zero.Modules.Orders.Migrations;
 /// 訂正（版2）は作らない（3.5節）。版の表には処方と同じ supersedes_version_id・correction_reason の列と CHECK を置き、下書きは CHECK (version_number = 1) にする。
 /// </summary>
 [DbContext(typeof(OrdersDbContext))]
-[Migration("20261211010000_LabOrders")]
+[Migration("20261211040000_LabOrders")]
 public sealed class LabOrders : Migration
 {
     /// <summary>医療機関で分ける表（この移行で足すすべての表）。</summary>

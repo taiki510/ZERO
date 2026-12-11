@@ -19,6 +19,12 @@ public static class OrdersPortability
     /// <summary>病名の4つの項目の種類を足した形の版（tenant-export.md 16.6、#554。版8は #542 が使ったので、その次）。</summary>
     public const int DiseaseSinceFormatVersion = 9;
 
+    /// <summary>
+    /// 処方の取消（orders.prescription_cancellation）と、訂正の下書き・版の列（試み・訂正の元・理由・作成の要求・作った時刻・置き換えた版の番号）を足した形の版
+    /// （prescriptions.md 15.10、tenant-export.md 15節。#540）。実装の時点の main の版11（#560）の次。古い版は取消なし・新しい列は既定値として入れる。
+    /// </summary>
+    public const int CorrectionSinceFormatVersion = 12;
+
     /// <summary>形の版7・8の書き出しには病名がない、の知らせの符号（16.6）。版6以下は <see cref="NotInExportRule"/> がこれを含む。</summary>
     public const string DiseaseNotInExportRule = "orders.disease_not_in_export";
 
@@ -159,15 +165,29 @@ internal sealed partial class OrdersPortableSection(
     internal static readonly PortableItemType TimingDose = new("orders.prescription_line_timing_dose", "orders/prescription_line_timing_dose.ndjson",
         ["contentId", "lineNo", "timing", "amount"], SinceFormatVersion: Since);
 
+    private const int CorrectionSince = OrdersPortability.CorrectionSinceFormatVersion;
+
     internal static readonly PortableItemType Draft = new("orders.prescription_draft", "orders/prescription_draft.ndjson",
-        ["prescriptionId", "versionNumber", "patientId", "author", "contentId", "revision", "lastDraftedAt", "finalizedVersionId", "discardedAt", "discardedBy"],
-        SinceFormatVersion: Since);
+    [
+        "prescriptionId", "versionNumber", "patientId", "author", "contentId", "revision", "lastDraftedAt", "finalizedVersionId", "discardedAt", "discardedBy",
+        "attemptNumber", "baseVersionId", "baseVersionNumber", "correctionReason", "createRequestId", "createdAt",
+    ], SinceFormatVersion: Since, FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["attemptNumber"] = CorrectionSince, ["baseVersionId"] = CorrectionSince, ["baseVersionNumber"] = CorrectionSince, ["correctionReason"] = CorrectionSince,
+        ["createRequestId"] = CorrectionSince, ["createdAt"] = CorrectionSince,
+    });
 
     internal static readonly PortableItemType Version = new("orders.prescription_version", "orders/prescription_version.ndjson",
     [
         "id", "prescriptionId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "contentId", "author", "finalizedBy", "finalizedAt",
-        "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion", "acknowledgedNoteLines",
-    ], SinceFormatVersion: Since);
+        "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion", "acknowledgedNoteLines", "supersedesVersionNumber",
+    ], SinceFormatVersion: Since, FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal) { ["supersedesVersionNumber"] = CorrectionSince });
+
+    /// <summary>処方の取消（prescriptions.md 15.10。#540）。処方ごとに1行。</summary>
+    internal static readonly PortableItemType Cancellation = new("orders.prescription_cancellation", "orders/prescription_cancellation.ndjson",
+    [
+        "prescriptionId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
+    ], SinceFormatVersion: CorrectionSince);
 
     /// <summary>記録の確定の後の受付の状態（処方を作れず、開いた下書きが残らない。prescriptions.md 3.3 の不変条件）。</summary>
     private static readonly string[] FinishedStatuses = ["examination_finished", "awaiting_billing", "settled"];
@@ -177,7 +197,7 @@ internal sealed partial class OrdersPortableSection(
     public string Section => "orders";
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
-        [MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion];
+        [MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
@@ -213,13 +233,18 @@ internal sealed partial class OrdersPortableSection(
             FROM orders.prescription_line_timing_dose WHERE tenant_id = @tenant ORDER BY content_id, line_no, timing COLLATE "C"
             """, cancellationToken);
         await Write(writer, Draft, """
-            SELECT prescription_id, version_number, patient_id, author, content_id, revision, last_drafted_at, finalized_version_id, discarded_at, discarded_by
-            FROM orders.prescription_draft WHERE tenant_id = @tenant ORDER BY prescription_id, version_number
+            SELECT prescription_id, version_number, patient_id, author, content_id, revision, last_drafted_at, finalized_version_id, discarded_at, discarded_by,
+                   attempt_number, base_version_id, base_version_number, correction_reason, create_request_id, created_at
+            FROM orders.prescription_draft WHERE tenant_id = @tenant ORDER BY prescription_id, version_number, attempt_number
             """, cancellationToken);
         await Write(writer, Version, """
             SELECT id, prescription_id, patient_id, version_number, supersedes_version_id, correction_reason, content_id, author, finalized_by, finalized_at,
-                   finalized_from_revision, finalize_request_id, patient_demographics_version, acknowledged_note_lines
+                   finalized_from_revision, finalize_request_id, patient_demographics_version, acknowledged_note_lines, supersedes_version_number
             FROM orders.prescription_version WHERE tenant_id = @tenant ORDER BY prescription_id, version_number
+            """, cancellationToken);
+        await Write(writer, Cancellation, """
+            SELECT prescription_id, patient_id, author, cancelled_version_id, cancelled_version_number, cause, reason, cancelled_by, cancelled_at, cancel_request_id
+            FROM orders.prescription_cancellation WHERE tenant_id = @tenant ORDER BY prescription_id
             """, cancellationToken);
         await ExportDiseasesAsync(writer, cancellationToken);
     }
@@ -305,7 +330,22 @@ internal sealed partial class OrdersPortableSection(
 
     private sealed record DraftIn(
         PortableRow Row, PrescriptionId Prescription, int Number, StaffId Author, Guid Content, int Revision, DateTime LastDraftedAt,
-        PrescriptionVersionId? Finalized, DateTime? DiscardedAt, StaffId? DiscardedBy);
+        PrescriptionVersionId? Finalized, DateTime? DiscardedAt, StaffId? DiscardedBy)
+    {
+        public int Attempt { get; init; } = 1;
+
+        public PrescriptionVersionId? Base { get; init; }
+
+        public string? CorrectionReason { get; init; }
+
+        public Guid? CreateRequestId { get; init; }
+
+        public DateTime CreatedAt { get; init; }
+    }
+
+    private sealed record CancellationIn(
+        PortableRow Row, PrescriptionId Prescription, PatientId Patient, StaffId Author, PrescriptionVersionId Version, int VersionNumber, string Cause, string Reason,
+        StaffId CancelledBy, DateTime CancelledAt, Guid RequestId);
 
     private sealed record VersionIn(
         PortableRow Row, PrescriptionVersionId Id, PrescriptionId Prescription, int Number, Guid Content, StaffId Author, StaffId FinalizedBy, DateTime FinalizedAt,
@@ -442,14 +482,111 @@ internal sealed partial class OrdersPortableSection(
                 throw row.Violation("finalizedVersionId", "reference.missing");
             }
 
+            // 形の版11以前の行は、試み1・訂正の元なし・作った時刻は最後に保存した時刻として読む（訂正の下書きはなかった。15.10）。
+            var lastDrafted = row.Timestamp("lastDraftedAt");
             var draft = new DraftIn(row, rx.Id, row.Number32("versionNumber"), row.Id<StaffId>("author"), content.Id, row.Number32("revision"),
-                row.Timestamp("lastDraftedAt"), finalized, row.NullableTimestamp("discardedAt"), row.NullableId<StaffId>("discardedBy"));
-            if (drafts.Any(d => d.Prescription == draft.Prescription && d.Number == draft.Number))
+                lastDrafted, finalized, row.NullableTimestamp("discardedAt"), row.NullableId<StaffId>("discardedBy"))
             {
-                throw row.Violation("versionNumber", "value.duplicate");
+                Attempt = row.IsNull("attemptNumber") ? 1 : row.Number32("attemptNumber"),
+                Base = row.NullableId<PrescriptionVersionId>("baseVersionId"),
+                CorrectionReason = row.NullableText("correctionReason"),
+                CreateRequestId = row.IsNull("createRequestId") ? null : row.Uuid("createRequestId"),
+                CreatedAt = row.IsNull("createdAt") ? lastDrafted : row.Timestamp("createdAt"),
+            };
+            if (drafts.Any(d => d.Prescription == draft.Prescription && d.Number == draft.Number && d.Attempt == draft.Attempt))
+            {
+                throw row.Violation("attemptNumber", "value.duplicate");
+            }
+
+            // 訂正の下書きの元は、同じ処方の一つ前の版（版1の下書きは元なし・試み1）。
+            var baseOk = draft.Number == 1
+                ? draft.Base is null && draft.Attempt == 1 && row.IsNull("baseVersionNumber")
+                : draft.Base is { } b && versions.TryGetValue(b, out var bv) && bv.Prescription == rx.Id && bv.Number == draft.Number - 1
+                  && (row.IsNull("baseVersionNumber") || row.Number32("baseVersionNumber") == bv.Number) && draft.CreateRequestId is not null;
+            if (!baseOk)
+            {
+                throw row.Violation("baseVersionId", "orders.correction_base_mismatch");
             }
 
             drafts.Add(draft);
+        }
+
+        // 生きている下書き（確定も破棄もしていない）は処方ごとに1つ。破棄していない下書きは版ごとに1つ（15.5 の索引）。
+        foreach (var group in drafts.GroupBy(d => d.Prescription))
+        {
+            if (group.Count(d => d.Finalized is null && d.DiscardedAt is null) > 1)
+            {
+                throw group.Last(d => d.Finalized is null && d.DiscardedAt is null).Row.Violation("finalizedVersionId", "orders.live_draft_duplicate");
+            }
+
+            if (group.Where(d => d.DiscardedAt is null).GroupBy(d => d.Number).FirstOrDefault(g => g.Count() > 1) is { } twice)
+            {
+                throw twice.Last().Row.Violation("versionNumber", "value.duplicate");
+            }
+        }
+
+        // 確定した版のつながり：版2以降は、同じ処方の一つ前の版を置き換える（15.5 の外部キーと二重）。
+        foreach (var version in versions.Values)
+        {
+            var supersedes = version.Row.NullableId<PrescriptionVersionId>("supersedesVersionId");
+            var chainOk = version.Number == 1
+                ? supersedes is null
+                : supersedes is { } sv && versions.TryGetValue(sv, out var prev) && prev.Prescription == version.Prescription && prev.Number == version.Number - 1
+                  && (version.Row.IsNull("supersedesVersionNumber") || version.Row.Number32("supersedesVersionNumber") == prev.Number);
+            if (!chainOk)
+            {
+                throw version.Row.Violation("supersedesVersionId", "orders.version_chain_broken");
+            }
+        }
+
+        // 取消（15.10）：処方ごとに1行。患者・書き手は処方と同じ。取消した版はその処方の最後の版で、確定も破棄もしていない下書きがない。
+        var cancellations = new Dictionary<PrescriptionId, CancellationIn>();
+        foreach (var row in reader.Rows(Cancellation))
+        {
+            var rx = PrescriptionOf(row);
+            var cancellation = new CancellationIn(row, rx.Id, row.Id<PatientId>("patientId"), row.Id<StaffId>("author"), row.Id<PrescriptionVersionId>("cancelledVersionId"),
+                row.Number32("cancelledVersionNumber"), row.Text("cause"), row.Text("reason"), row.Id<StaffId>("cancelledBy"), row.Timestamp("cancelledAt"),
+                row.Uuid("cancelRequestId"));
+            if (!cancellations.TryAdd(rx.Id, cancellation))
+            {
+                throw row.Violation("prescriptionId", "value.duplicate");
+            }
+
+            if (cancellation.Patient != rx.Patient || cancellation.Author != rx.Author)
+            {
+                throw row.Violation("patientId", "orders.cancellation_mismatch");
+            }
+
+            var last = versions.Values.Where(v => v.Prescription == rx.Id).MaxBy(v => v.Number);
+            if (last is null || last.Id != cancellation.Version || last.Number != cancellation.VersionNumber)
+            {
+                throw row.Violation("cancelledVersionId", "orders.cancellation_not_latest");
+            }
+
+            if (drafts.Any(d => d.Prescription == rx.Id && d.Finalized is null && d.DiscardedAt is null))
+            {
+                throw row.Violation("prescriptionId", "orders.cancellation_with_open_draft");
+            }
+
+            if (cancellation.Cause is not ("mixup" or "other"))
+            {
+                throw row.Violation("cause", "value.out_of_range");
+            }
+
+            if (string.IsNullOrWhiteSpace(cancellation.Reason) || cancellation.Reason.Length > 500)
+            {
+                throw row.Violation("reason", "value.out_of_range");
+            }
+
+            if (cancellation.CancelledBy != rx.Author)
+            {
+                throw row.Violation("cancelledBy", "orders.writer_not_author");
+            }
+
+            if (cancellation.CancelledAt < last.FinalizedAt)
+            {
+                throw row.Violation("cancelledAt", "orders.time_out_of_order");
+            }
         }
 
         // ---- (A) 処方の受付と患者の組（受付の患者と同じ。スキーマをまたぐ外部キーはない） ----
@@ -517,6 +654,12 @@ internal sealed partial class OrdersPortableSection(
             Staff(version.Row, "finalizedBy", version.FinalizedBy, version.FinalizedAt);
         }
 
+        // 取消した職員は、取消の時点で処方を確定できる職種（医師）。
+        foreach (var cancellation in cancellations.Values)
+        {
+            Staff(cancellation.Row, "cancelledBy", cancellation.CancelledBy, cancellation.CancelledAt);
+        }
+
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
         // ---- (A) 確定した時点の患者の基本情報の版（その患者の版で、確定の時点以前に記録された。記録の版と同じ） ----
@@ -575,7 +718,8 @@ internal sealed partial class OrdersPortableSection(
         }
 
         // 記録の確定の後の受付（いまの状態が診察終了・会計待ち）に、確定も破棄もしていない下書きがない（いまの状態の不変条件。時計に頼らない）。
-        foreach (var draft in drafts.Where(d => d.Finalized is null && d.DiscardedAt is null))
+        // 訂正の下書き（版2以降）は、診察終了・会計待ちの受付にもありうる（prescriptions.md 15.3 の3、ADR-0041）。版1の下書きだけを見る。
+        foreach (var draft in drafts.Where(d => d.Finalized is null && d.DiscardedAt is null && d.Number == 1))
         {
             if (FinishedStatuses.Contains(encounters[prescriptions[draft.Prescription].Encounter].Status, StringComparer.Ordinal))
             {
@@ -742,27 +886,44 @@ internal sealed partial class OrdersPortableSection(
                 var row = version.Row;
                 await Exec("""
                     INSERT INTO orders.prescription_version
-                      (id, tenant_id, prescription_id, patient_id, version_number, supersedes_version_id, correction_reason, content_id, content_complete, author,
-                       finalized_by, finalized_at, finalized_from_revision, finalize_request_id, patient_demographics_version, acknowledged_note_lines)
-                    VALUES (@id, @tenant, @rx, @patient, @number, @supersedes, @reason, @content, @complete, @author, @by, @at, @revision, @request, @demographics,
+                      (id, tenant_id, prescription_id, patient_id, version_number, supersedes_version_id, supersedes_version_number, correction_reason, content_id,
+                       content_complete, author, finalized_by, finalized_at, finalized_from_revision, finalize_request_id, patient_demographics_version, acknowledged_note_lines)
+                    VALUES (@id, @tenant, @rx, @patient, @number, @supersedes, @supersedesNumber, @reason, @content, @complete, @author, @by, @at, @revision, @request, @demographics,
                             @acknowledged)
                     """, cancellationToken, ("id", version.Id.Value), ("rx", rx.Id.Value), ("patient", rx.Patient.Value), ("number", version.Number),
                     ("supersedes", row.NullableId<PrescriptionVersionId>("supersedesVersionId")?.Value), ("reason", row.NullableText("correctionReason")),
+                    ("supersedesNumber", version.Number > 1 ? version.Number - 1 : null),
                     ("content", version.Content), ("complete", contents[version.Content].Complete), ("author", version.Author.Value), ("by", version.FinalizedBy.Value),
                     ("at", version.FinalizedAt), ("revision", row.Number32("finalizedFromRevision")), ("request", row.Uuid("finalizeRequestId")),
                     ("demographics", row.Number32("patientDemographicsVersion")), ("acknowledged", version.Acknowledged));
             }
 
             // 下書きは最後の状態の行をそのまま入れる（UPDATE は使わない。確定・破棄の印も入れたまま）。
-            foreach (var draft in drafts.Where(d => d.Prescription == rx.Id).OrderBy(d => d.Number))
+            foreach (var draft in drafts.Where(d => d.Prescription == rx.Id).OrderBy(d => d.Number).ThenBy(d => d.Attempt))
             {
                 await Exec("""
                     INSERT INTO orders.prescription_draft
-                      (tenant_id, prescription_id, version_number, patient_id, author, content_id, revision, last_drafted_at, finalized_version_id, discarded_at, discarded_by)
-                    VALUES (@tenant, @rx, @number, @patient, @author, @content, @revision, @drafted, @finalized, @discardedAt, @discardedBy)
-                    """, cancellationToken, ("rx", rx.Id.Value), ("number", draft.Number), ("patient", rx.Patient.Value), ("author", draft.Author.Value),
-                    ("content", draft.Content), ("revision", draft.Revision), ("drafted", draft.LastDraftedAt), ("finalized", draft.Finalized?.Value),
-                    ("discardedAt", draft.DiscardedAt), ("discardedBy", draft.DiscardedBy?.Value));
+                      (tenant_id, prescription_id, version_number, attempt_number, patient_id, author, content_id, revision, last_drafted_at, finalized_version_id,
+                       discarded_at, discarded_by, base_version_id, base_version_number, correction_reason, create_request_id, created_at)
+                    VALUES (@tenant, @rx, @number, @attempt, @patient, @author, @content, @revision, @drafted, @finalized, @discardedAt, @discardedBy,
+                            @base, @baseNumber, @reason, @request, @created)
+                    """, cancellationToken, ("rx", rx.Id.Value), ("number", draft.Number), ("attempt", (short)draft.Attempt), ("patient", rx.Patient.Value),
+                    ("author", draft.Author.Value), ("content", draft.Content), ("revision", draft.Revision), ("drafted", draft.LastDraftedAt),
+                    ("finalized", draft.Finalized?.Value), ("discardedAt", draft.DiscardedAt), ("discardedBy", draft.DiscardedBy?.Value), ("base", draft.Base?.Value),
+                    ("baseNumber", draft.Base is null ? null : draft.Number - 1), ("reason", draft.CorrectionReason), ("request", draft.CreateRequestId),
+                    ("created", draft.CreatedAt));
+            }
+
+            // 取消は版・下書きの後（DB のトリガーは、取消の後に版・下書きが入る書き出しを拒む。15.10）。
+            if (cancellations.TryGetValue(rx.Id, out var cancelled))
+            {
+                await Exec("""
+                    INSERT INTO orders.prescription_cancellation (tenant_id, prescription_id, patient_id, author, cancelled_version_id, cancelled_version_number, cause, reason,
+                        cancelled_by, cancelled_at, cancel_request_id)
+                    VALUES (@tenant, @rx, @patient, @author, @version, @number, @cause, @reason, @by, @at, @request)
+                    """, cancellationToken, ("rx", rx.Id.Value), ("patient", rx.Patient.Value), ("author", rx.Author.Value), ("version", cancelled.Version.Value),
+                    ("number", cancelled.VersionNumber), ("cause", cancelled.Cause), ("reason", cancelled.Reason), ("by", cancelled.CancelledBy.Value),
+                    ("at", cancelled.CancelledAt), ("request", cancelled.RequestId));
             }
         }
 

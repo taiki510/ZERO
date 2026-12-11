@@ -120,6 +120,7 @@ internal static class DatabasePrivilegeManifest
         ["orders.prescription_line_timing_dose"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.prescription_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         ["orders.prescription_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.prescription_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]), // 処方の取消（#540、prescriptions.md 15.5）。追記だけ
         // #466（docs/specs/diseases.md 5.1節）。病名・修飾語のマスタは SELECT だけ。病名・中身・修飾語・確定した版は追記だけ（UPDATE を与えない。同時の変更は勧告ロック）。
         ["orders.disease_master"] = new("SELECT"),
         ["orders.disease_modifier_master"] = new("SELECT"),

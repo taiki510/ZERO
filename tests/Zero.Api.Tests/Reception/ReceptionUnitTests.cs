@@ -56,7 +56,7 @@ public sealed class ReceptionUnitTests
         services.AddScoped<IEncounterBillingStatusSource, FakeBilling>();
         services.AddScoped<IEncounterRecordStateSource, FakeRecordStates>(); // #422（record-corrections.md 4.2）で足した3つ目の口
         services.AddScoped<IEncounterReceiptCancellationCheck, FakeReceiptCancellationCheck>(); // #431（billing-link-m3.md 12.6）で足した4つ目の口
-        services.AddScoped<IEncounterOrderStateSource, FakeOrderStates>(); // #532（lab-orders-and-nutrition-requests.md 6.3）で足した口
+        services.AddScoped<IEncounterOrderStateSource, FakeOrderStates>(); // #540（prescriptions.md 15.4）で足し、#532（lab-orders-and-nutrition-requests.md 6.3）で入力を広げた5つ目の口
         using var provider = services.BuildServiceProvider();
 
         ReceptionModule.EnsureDependenciesRegistered(provider.GetRequiredService<IServiceProviderIsService>());

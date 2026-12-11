@@ -343,8 +343,14 @@ internal static class ReceptionEndpoints
                 recordsAllVoided = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling or EncounterStatusCodes.Settled
                     && records.TryGetValue(r.e.Id, out var rs) && rs.AllVoided,
 
-                // 「本日の検査あり」の数（REQ-410 の5、lab-orders-and-nutrition-requests.md 6.6）。検査の名前は返さない（医事職員も見る）。
-                labDueCount = orders.TryGetValue(r.e.Id, out var os) ? os.LabDueCount : 0,
+                // 「本日の検査あり」の数（REQ-410 の5、lab-orders-and-nutrition-requests.md 6.6）。検査の名前は返さない（医事職員も見る）。取消した受付は0。
+                labDueCount = r.Status != EncounterStatusCodes.Cancelled && orders.TryGetValue(r.e.Id, out var ol) ? ol.LabDueCount : 0,
+
+                // 処方の印（#540、prescriptions.md 15.7）：処方はすべて取消（診察終了・会計待ち）、処方の訂正中、処方箋の再発行が要る（M3-12 までは常に偽）。
+                prescriptionsAllCancelled = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling
+                    && orders.TryGetValue(r.e.Id, out var os) && os.AllCancelled,
+                prescriptionCorrectionInProgress = orders.TryGetValue(r.e.Id, out var oc) && oc.HasOpenCorrectionDraft,
+                prescriptionSlipReissueRequired = orders.TryGetValue(r.e.Id, out var op) && op.SlipReissueRequired,
             };
         }).ToList();
 
@@ -354,20 +360,24 @@ internal static class ReceptionEndpoints
     }
 
     /// <summary>
-    /// 受付の集まりの指示の状態（受付一覧・受付の読み）。取消した受付は渡さない（印を出さない）。前回の受診日は Reception が1回の照会で決めて添える（ADR-0042 の決定2）。
+    /// 受付の集まりの指示の状態（受付一覧・受付の読み）。前回の受診日は Reception が1回の照会で決めて添える（ADR-0042 の決定2）。
+    /// 処方の印（#540）は取消した受付にも出すので、取消した受付も渡す。取消した受付には前回の受診日を添えず、その「本日の検査あり」の数は呼ぶ側が使わない（6.6節）。
     /// </summary>
     private static async Task<IReadOnlyDictionary<EncounterId, EncounterOrderState>> OrderStatesAsync(
-        EncounterStore store, IEncounterOrderStateSource orderStates, IReadOnlyList<EncounterSummary> summaries, CancellationToken ct)
+        EncounterStore store, IEncounterOrderStateSource orderStates, List<EncounterSummary> summaries, CancellationToken ct)
     {
-        var live = summaries.Where(s => s.Status != EncounterStatus.Cancelled).ToList();
-        if (live.Count == 0)
+        if (summaries.Count == 0)
         {
             return new Dictionary<EncounterId, EncounterOrderState>();
         }
 
-        var previous = await store.PreviousServiceDatesAsync(live.Select(s => (s.EncounterId, s.PatientId, s.ServiceDate)).ToList(), ct);
+        var live = summaries.Where(s => s.Status != EncounterStatus.Cancelled).ToList();
+        var previous = live.Count == 0
+            ? new Dictionary<EncounterId, DateOnly>()
+            : await store.PreviousServiceDatesAsync(live.Select(s => (s.EncounterId, s.PatientId, s.ServiceDate)).ToList(), ct);
         return await orderStates.GetAsync(
-            live.Select(s => new EncounterOrderStateQuery(s.EncounterId, s.PatientId, s.ServiceDate, previous.TryGetValue(s.EncounterId, out var d) ? d : null)).ToList(), ct);
+            summaries.Select(s => new EncounterOrderStateQuery(s.EncounterId, s.PatientId, s.ServiceDate,
+                s.Status != EncounterStatus.Cancelled && previous.TryGetValue(s.EncounterId, out var d) ? d : null)).ToList(), ct);
     }
 
     internal static string SexCode(Sex sex) => sex switch
@@ -492,7 +502,7 @@ internal static class ReceptionEndpoints
             visitKind = VisitKinds.Code(summary.VisitKind),
             status = EncounterStatusCodes.Code(summary.Status),
             appointmentId = summary.AppointmentId?.Value,
-            labDueCount = orders.TryGetValue(summary.EncounterId, out var os) ? os.LabDueCount : 0, // 数だけ（中身は GET /api/encounters/{id}/lab-orders/due を権限つきで。6.6）
+            labDueCount = summary.Status != EncounterStatus.Cancelled && orders.TryGetValue(summary.EncounterId, out var os) ? os.LabDueCount : 0, // 数だけ（中身は GET /api/encounters/{id}/lab-orders/due を権限つきで。6.6）
         });
     }
 

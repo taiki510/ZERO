@@ -34,7 +34,7 @@ internal sealed record LabSetRow(Guid Id, string Name, short DisplayOrder, bool 
 internal sealed record LabDueRow(Guid EncounterId, LabOrderRow Order, LabVersionRow Version);
 
 internal sealed class LabOrderStore(PrescriptionStore db)
-    : IEncounterRecordPresence, IEncounterOrderStateSource
+    : IEncounterRecordPresence
 {
     public StaffId CurrentStaff => db.CurrentStaff;
 
@@ -413,12 +413,35 @@ internal sealed class LabOrderStore(PrescriptionStore db)
             """, r => r.GetGuid(0), cancellationToken, ("e", encounter.Value)))
         .Select(a => new OpenOrderDraft("lab_order", StaffId.From(a))).ToList();
 
-    /// <summary>受付ごとの「本日の検査あり」の数（IEncounterOrderStateSource。6.6節）。</summary>
-    public async Task<IReadOnlyDictionary<EncounterId, EncounterOrderState>> GetAsync(IReadOnlyCollection<EncounterOrderStateQuery> encounters, CancellationToken cancellationToken)
+    /// <summary>受付ごとの「本日の検査あり」の数（IEncounterOrderStateSource の検査の側。6.6節）。当たる指示のない受付は含めない。</summary>
+    internal async Task<IReadOnlyDictionary<EncounterId, int>> LabDueCountsAsync(IReadOnlyCollection<EncounterOrderStateQuery> encounters, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(encounters);
         var due = await DueAsync(encounters, cancellationToken);
-        return due.GroupBy(d => d.EncounterId).ToDictionary(g => EncounterId.From(g.Key), g => new EncounterOrderState(g.Select(x => x.Order.Id).Distinct().Count()));
+        return due.GroupBy(d => d.EncounterId).ToDictionary(g => EncounterId.From(g.Key), g => g.Select(x => x.Order.Id).Distinct().Count());
+    }
+}
+
+/// <summary>受付の処方の印（<see cref="PrescriptionStore.PrescriptionMarksAsync"/> の結果。prescriptions.md 15.4）。</summary>
+internal sealed record PrescriptionMarks(bool HasLivePrescription, bool HasCancelledPrescription, bool HasOpenCorrectionDraft, bool SlipReissueRequired);
+
+/// <summary>
+/// 受付の指示の状態を、種類をまたいで返す（Reception の <see cref="IEncounterOrderStateSource"/>。登録は1つだけなので、処方の印（#540、prescriptions.md 15.4）と
+/// 検査の「本日の検査あり」（#532、lab-orders-and-nutrition-requests.md 6.6節）をここでまとめる。<see cref="OrderDraftsOfEncounter"/> と同じ形）。
+/// </summary>
+internal sealed class OrderStatesOfEncounter(PrescriptionStore prescriptions, LabOrderStore labOrders) : IEncounterOrderStateSource
+{
+    public async Task<IReadOnlyDictionary<EncounterId, EncounterOrderState>> GetAsync(IReadOnlyCollection<EncounterOrderStateQuery> encounters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(encounters);
+        var marks = await prescriptions.PrescriptionMarksAsync(encounters.Select(q => q.EncounterId).ToList(), cancellationToken);
+        var labDue = await labOrders.LabDueCountsAsync(encounters, cancellationToken);
+        return marks.Keys.Union(labDue.Keys).ToDictionary(e => e, e =>
+        {
+            var m = marks.TryGetValue(e, out var x) ? x : new PrescriptionMarks(false, false, false, false);
+            return new EncounterOrderState(m.HasLivePrescription, m.HasCancelledPrescription, m.HasOpenCorrectionDraft, m.SlipReissueRequired,
+                labDue.TryGetValue(e, out var n) ? n : 0);
+        });
     }
 }
 

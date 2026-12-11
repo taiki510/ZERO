@@ -9,6 +9,8 @@
 #   - シンボリックリンクなど、ふつうのファイルでないものの追加・変更と、種類の変更は場所を問わず検知する（#45）
 #   - CI の入口（gate-guard-from-base.sh）は、PR 側で書き換えた gate-guard.sh・protected-paths.regex
 #     ではなく、比較元の版で検知する（#46）
+#   - CI の比較元は、PR を開いたときの main（base.sha）ではなく今の main にし、PR を開いた後に main が
+#     変えた関門のファイルを PR の変更として検知しない（#630）
 #
 # 使い方（Linux。bash・git・awk が要る）：scripts/test-gate-guard.sh
 #   作業コピーの今の gate-guard.sh・protected-paths.regex・gate-guard-from-base.sh を試す。CI（.github/workflows/ci.yml）と verify.sh でも動く。
@@ -635,6 +637,54 @@ begin
 put "src/Zero.Api/A.cs" "// ok"
 GG_RUNNER="$FB" GG_PATH="$(fake git "[[ \"\$1\" == cat-file ]] && exit 128; exec \"$real_git\" \"\$@\"")" GG_EXPECT="を取り出せません" \
   finish "比較元の版：比較元から取り出せなければ通さない（ラベルがあっても）" 2 true
+
+echo "== PRを開いた後に main が進んでいても、PR の変更だけを検知する（#630） =="
+# CI がチェックアウトするのは、今の main と PR を試しにマージしたコミット（refs/pull/<番号>/merge）。
+# ここでは、base から切った PR のブランチと、その後に関門のファイルを変えた main を作り、2つをマージした
+# コミットの上で、比較元に refs/remotes/origin/main（今の main）を渡して入口を動かす。
+# after_main <PR で書くパス> <中身>：PR のコミットと main の進みを作り、マージのコミットに移る。
+after_main() {
+  begin
+  put "$1" "$2"
+  G add -A && G commit -q -m "pr"
+  local pr moved
+  pr="$(G rev-parse HEAD)"
+  G checkout -q -B "moved-$((pass + fail))" "$base"
+  put ".github/workflows/x.yml" "name: x"
+  G add -A && G commit -q -m "main changes a gate file after the PR was opened"
+  moved="$(G rev-parse HEAD)"
+  G update-ref refs/remotes/origin/main "$moved"
+  G checkout -q --detach "$moved"
+  G merge -q --no-ff --no-edit "$pr"
+}
+after_main "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_EXPECT="関門のファイルを変更: A .github/workflows/x.yml" \
+  finish "前提：比較元が PR を開いたときの main（古い base.sha）だと、その後に main が変えた関門のファイルまで検知する" 1 false "$base"
+after_main "src/Zero.Api/A.cs" "// ok"
+GG_RUNNER="$FB" GG_EXPECT="関門を弱めうる変更はありません" \
+  finish "比較元が今の main なら、PR を開いた後に main が変えた関門のファイルは検知しない" 0 false "refs/remotes/origin/main"
+after_main ".github/workflows/y.yml" "name: y"
+GG_RUNNER="$FB" GG_EXPECT="関門のファイルを変更: A .github/workflows/y.yml" \
+  finish "比較元が今の main でも、PR 自身が変えた関門のファイルは検知する" 1 false "refs/remotes/origin/main"
+after_main "tests/A.Tests/ATests.cs" '[Fact(Skip = "later")]'
+GG_RUNNER="$FB" GG_EXPECT="C#のテストをスキップする記述を追加" \
+  finish "比較元が今の main でも、PR 自身が足したテストのスキップは検知する" 1 false "refs/remotes/origin/main"
+# origin/main という名前のタグがあっても、refs/ から書いた比較元はタグに取り違えない
+after_main "src/Zero.Api/A.cs" "// ok"
+G tag -f origin/main "$base" >/dev/null
+GG_RUNNER="$FB" GG_EXPECT="関門を弱めうる変更はありません" \
+  finish "比較元を refs/remotes/origin/main と書けば、origin/main という名前のタグに取り違えない" 0 false "refs/remotes/origin/main"
+G tag -d origin/main >/dev/null
+
+# CI の定義が、古くなる base.sha ではなく、向き先のブランチの今の先端を比較元に渡していること
+wf="$src/.github/workflows/gate-guard.yml"
+if grep -q 'gate-guard-from-base.sh "refs/remotes/origin/${BASE_REF}"' "$wf" && ! grep -v '^[[:space:]]*#' "$wf" | grep -q 'pull_request.base.sha'; then
+  pass=$((pass + 1))
+  echo "ok   gate-guard.yml は比較元に refs/remotes/origin/<向き先> を渡し、base.sha を使わない"
+else
+  fail=$((fail + 1))
+  echo "NG   gate-guard.yml は比較元に refs/remotes/origin/<向き先> を渡し、base.sha を使わない"
+fi
 
 echo
 echo "結果：通過 ${pass}、失敗 ${fail}"

@@ -20,7 +20,7 @@ namespace Zero.Modules.Orders;
 /// 書き込みの応答・409 は処方の中身を返さない（保存の 200 だけは、その要求の本文とマスタから作る review・availability を返す。7節）。
 /// 量の上限・相互作用・禁忌・重複の判定は持たない（4.6節）。
 /// </summary>
-internal static class PrescriptionsEndpoints
+internal static partial class PrescriptionsEndpoints
 {
     private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
 
@@ -34,6 +34,11 @@ internal static class PrescriptionsEndpoints
         api.MapPut("/prescriptions/{prescriptionId}/draft", SaveAsync).RequireOperation(Operation.OrderConfirm);
         api.MapPost("/prescriptions/{prescriptionId}/finalize", FinalizeAsync).RequireOperation(Operation.OrderConfirm);
         api.MapPost("/prescriptions/{prescriptionId}/discard", DiscardAsync).RequireOperation(Operation.OrderConfirm);
+        // 訂正・取消（#540、15.7）
+        api.MapPost("/prescriptions/{prescriptionId}/corrections", StartCorrectionAsync).RequireOperation(Operation.OrderConfirm);
+        api.MapPost("/prescriptions/{prescriptionId}/cancel", CancelAsync).RequireOperation(Operation.OrderConfirm);
+        api.MapGet("/prescriptions/{prescriptionId}/versions", VersionListAsync).RequireOperation(Operation.OrderConfirmView);
+        api.MapGet("/prescriptions/open-corrections", OpenCorrectionsAsync).RequireOperation(Operation.OrderConfirmView);
     }
 
     // ---- 共通 ----
@@ -376,8 +381,9 @@ internal static class PrescriptionsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        var input = RequestBody.Read(body, "patientId", "encounterId", "expectedRevision", "dispensing", "lines");
+        var input = RequestBody.Read(body, "patientId", "encounterId", "expectedRevision", "dispensing", "lines", "correctionReason");
         var patient = ReadPatientId(input);
+        var correctionReason = input.String("correctionReason", "訂正の理由の指定が正しくありません");
         var encounter = ReadEncounterId(input);
         var expectedRevision = ReadExpectedRevision(input);
         var dispensing = ReadDispensing(input);
@@ -419,6 +425,19 @@ internal static class PrescriptionsEndpoints
         {
             await unitOfWork.RollbackAsync(ct);
             return DraftRevisionConflict(draft);
+        }
+
+        // 訂正の理由（15.6.2）。版1の下書きには送れない。送らなければ今の理由のまま。下書きでは空を許し、長さだけを確かめる（確定で空を止める）。
+        if (correctionReason is not null && !draft.IsCorrection)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status400BadRequest, "correction-reason-not-allowed", "新しい処方の下書きには訂正の理由を付けられません");
+        }
+
+        if (correctionReason is { Length: > MaxReasonLength })
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status400BadRequest, "correction-reason-too-long", $"訂正の理由は{MaxReasonLength}文字以内で入れてください");
         }
 
         // 行を読む（4.4節の規則）。形の誤りを先に、マスタと照らした誤りを後に返す。
@@ -463,7 +482,7 @@ internal static class PrescriptionsEndpoints
         var complete = parsed.Lines.Count > 0 && parsed.Lines.All(masters.IsComplete);
         var contentId = Guid.NewGuid();
         await store.InsertContentAsync(contentId, rx.Id, rx.PatientId, dispensing, complete, parsed.Lines, ct);
-        await store.ReplaceDraftContentAsync(draft, contentId, ct);
+        await store.ReplaceDraftContentAsync(draft, contentId, input.Has("correctionReason") ? correctionReason : draft.CorrectionReason, ct);
         var now = await store.NowAsync(ct);
         recorder.Record(new AuditEvent(AuditAction.PrescriptionDraftSaved, AuditOutcome.Succeeded) { Patient = PatientId.From(rx.PatientId), Target = RxTarget(rx.Id) });
         await unitOfWork.CommitAsync(ct);
@@ -535,6 +554,14 @@ internal static class PrescriptionsEndpoints
             return Conflict("encounter-cancelled", "取り消された受付です");
         }
 
+        // 2の2. 処方の勧告ロックを取り、取消した処方なら止める（15.6.2。取消・写すと1件ずつ）。
+        await store.LockPrescriptionAdvisoryAsync(rx.Id, ct);
+        if (await store.CancellationAsync(rx.Id, ct) is not null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("prescription-cancelled", "この処方は取消されています");
+        }
+
         // 3. 同じ職員の同じ requestId の版：同じ処方・同じ revision ならその版を返す（何も足さない）。違えば 409。
         var staff = store.CurrentStaff;
         if (await store.VersionByRequestAsync(staff.Value, requestId, ct) is { } done)
@@ -545,8 +572,9 @@ internal static class PrescriptionsEndpoints
                 return Conflict("request-id-reused", "この要求は既に別の内容で受け付けています");
             }
 
+            var affected = done.VersionNumber > 1 && (await store.Slips.ReissueRequiredAsync([rx.Id], ct)).Contains(rx.Id);
             await unitOfWork.RollbackAsync(ct);
-            return Results.Ok(FinalizedBody(rx, done, locked.Status));
+            return Results.Ok(FinalizedBody(rx, done, locked.Status, affected));
         }
 
         // 4. 下書きを FOR UPDATE で読み、作成者・破棄・確定済み・revision・揃っているかを確かめる。
@@ -612,13 +640,24 @@ internal static class PrescriptionsEndpoints
             return Conflict("note-quantity-unacknowledged", "補足に量が書かれた行を確かめてください", new() { ["lines"] = flagged });
         }
 
+        // 6の2. 訂正の理由（15.6.2。DB の CHECK と同じく全角の空白を含む空白だけを拒む）。マスタ・補足の確かめの後に置く（医師が選び直す誤りを先に返す）。
+        if (draft.IsCorrection && ReasonProblem(draft.CorrectionReason, "correction") is { } badReason)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return badReason;
+        }
+
         // 7. 確定時点の患者の基本情報の版（ADR-0022）。
         var demographicsVersion = await patients.GetCurrentDemographicsVersionAsync(PatientId.From(rx.PatientId), ct)
             ?? throw new InvalidOperationException("処方の患者の基本情報が見えません。");
 
         // 8. 版を足し（中身は下書きの今の中身＝医師が見た中身）、下書きに結び付ける。受付の状態は変えない（3.3節）。
         var version = new VersionRow(Guid.NewGuid(), rx.Id, rx.PatientId, draft.VersionNumber, content.Id, draft.Author, staff.Value, default, draft.Revision, requestId,
-            acknowledged.Order().Select(n => (short)n).ToArray());
+            acknowledged.Order().Select(n => (short)n).ToArray())
+        {
+            SupersedesVersionId = draft.BaseVersionId,
+            CorrectionReason = draft.IsCorrection ? draft.CorrectionReason : null,
+        };
         try
         {
             await store.InsertVersionAsync(version, demographicsVersion, ct);
@@ -640,17 +679,20 @@ internal static class PrescriptionsEndpoints
             Target = new AuditTarget(AuditTargetType.PrescriptionVersion, AuditTargetId.From(version.Id)),
         });
         var after = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("処方の受付が見えません。");
+        var slipAffected = draft.IsCorrection && (await store.Slips.ReissueRequiredAsync([rx.Id], ct)).Contains(rx.Id);
         await unitOfWork.CommitAsync(ct);
-        return Results.Ok(FinalizedBody(rx, saved, after.Status));
+        return Results.Ok(FinalizedBody(rx, saved, after.Status, slipAffected));
     }
 
-    private static object FinalizedBody(PrescriptionRow rx, VersionRow version, EncounterStatus status) => new
+    /// <summary>確定の応答。printedSlipAffected は、訂正の確定で印刷した処方箋が古くなったか（15.9。M3-12 までは常に偽）。</summary>
+    private static object FinalizedBody(PrescriptionRow rx, VersionRow version, EncounterStatus status, bool printedSlipAffected) => new
     {
         prescriptionId = rx.Id,
         versionId = version.Id,
         versionNumber = version.VersionNumber,
         finalizedAt = version.FinalizedAt,
         encounterStatus = EncounterStatusCode(status),
+        printedSlipAffected,
     };
 
     // ---- 破棄（6.6節） ----
@@ -666,10 +708,13 @@ internal static class PrescriptionsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        var input = RequestBody.Read(body, "patientId", "encounterId", "expectedRevision");
+        // 破棄する下書きは本文の版・試みで指す（最新の下書きではない。試み1の破棄を送り直しても、別のタブで始めた試み2を破棄しない。15.6.4）。
+        var input = RequestBody.Read(body, "patientId", "encounterId", "expectedRevision", "versionNumber", "attemptNumber");
         var patient = ReadPatientId(input);
         var encounter = ReadEncounterId(input);
         var expectedRevision = ReadExpectedRevision(input);
+        var versionNumber = ReadPositive(input, "versionNumber", "版の番号の指定が正しくありません");
+        var attemptNumber = ReadPositive(input, "attemptNumber", "試みの番号の指定が正しくありません");
         if (input.ErrorResult() is { } invalid || patient is null || encounter is null)
         {
             await unitOfWork.RollbackAsync(ct);
@@ -683,7 +728,13 @@ internal static class PrescriptionsEndpoints
 
         // 受付の行をロックする（記録の確定の「下書きを数える」と1件ずつ）。
         _ = await progress.LockAsync(encounter.Value, ct) ?? throw new InvalidOperationException("処方の受付が見えません。");
-        var draft = await store.LockLatestDraftAsync(rx.Id, ct) ?? throw new InvalidOperationException("処方に下書きがありません。");
+        var draft = await store.LockDraftAsync(rx.Id, versionNumber, attemptNumber, ct);
+        if (draft is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("draft-not-found", "指した処方の下書きがありません。画面を開き直してください");
+        }
+
         if (draft.Author != store.CurrentStaff.Value)
         {
             return await NotDraftAuthorAsync(unitOfWork, denials, recorder, AuditAction.PrescriptionDraftDiscarded, rx);
@@ -760,12 +811,19 @@ internal static class PrescriptionsEndpoints
         var myDrafts = drafts.Where(d => d.Author == staff).ToList();
         var sourceIds = prescriptions.Where(p => p.CopiedFromVersionId is not null).Select(p => p.CopiedFromVersionId!.Value).ToList();
         var sources = await store.VersionsAsync(sourceIds, ct);
-        var contentIds = versions.Select(v => v.ContentId).Concat(myDrafts.Select(d => d.ContentId)).Concat(sources.Select(s => s.ContentId)).ToList();
+        // 訂正の元の版（myDrafts の base）・取消した処方の版（cancelled）・訂正中の印（15.7）。
+        var bases = await store.VersionsAsync(myDrafts.Where(d => d.BaseVersionId is not null).Select(d => d.BaseVersionId!.Value).ToList(), ct);
+        var cancellations = await store.CancellationsAsync(ids, ct);
+        var cancelledVersions = await store.CancelledVersionsOfPrescriptionsAsync(cancellations.Select(c => c.PrescriptionId).ToList(), ct);
+        var correcting = await store.CorrectionsInProgressAsync(ids, ct);
+        var contentIds = versions.Select(v => v.ContentId).Concat(myDrafts.Select(d => d.ContentId)).Concat(sources.Select(s => s.ContentId))
+            .Concat(bases.Select(b => b.ContentId)).Concat(cancelledVersions.Select(v => v.ContentId)).ToList();
         var contents = (await store.ContentsAsync(contentIds, ct)).ToDictionary(c => c.Id);
         var lines = await store.LinesAsync(contentIds, ct);
         var masters = await MasterIndex.LoadAsync(store, lines.Values.SelectMany(l => l), ct);
         var names = await StaffRefsAsync(staffDirectory,
-            versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Concat(drafts.Select(d => d.Author)).Concat(sources.Select(s => s.FinalizedBy)), ct);
+            versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Concat(drafts.Select(d => d.Author)).Concat(sources.Select(s => s.FinalizedBy))
+                .Concat(bases.Select(b => b.FinalizedBy)).Concat(cancellations.Select(c => c.CancelledBy)).Concat(correcting.Values.Select(c => c.Author)), ct);
 
         object? CopiedFrom(PrescriptionRow rx, bool withLines)
         {
@@ -793,18 +851,47 @@ internal static class PrescriptionsEndpoints
         var finalized = versions.Select(v =>
         {
             var rx = prescriptions.Single(p => p.Id == v.PrescriptionId);
-            return FinalizedJson(v, rx, contents[v.ContentId], lines[v.ContentId], masters, names, CopiedFrom(rx, false), withAvailability: false);
+            return FinalizedJson(v, rx, contents[v.ContentId], lines[v.ContentId], masters, names, CopiedFrom(rx, false), withAvailability: false,
+                CorrectionJson(correcting, rx.Id, names));
+        }).ToList();
+        // 取消した処方（15.7）。取消した版の行と、取消の誰が・いつ・なぜ。画面は既定で畳む（取消した別の患者の処方を、この患者の処方として読ませない）。
+        var cancelled = cancellations.OrderBy(c => c.CancelledAt).ThenBy(c => c.PrescriptionId).Select(c =>
+        {
+            var v = cancelledVersions.Single(x => x.Id == c.CancelledVersionId);
+            return new
+            {
+                prescriptionId = c.PrescriptionId,
+                versionId = v.Id,
+                lastVersionNumber = c.CancelledVersionNumber,
+                finalizedAt = v.FinalizedAt,
+                dispensing = contents[v.ContentId].Dispensing,
+                cancellation = CancellationJson(c, names),
+                lines = lines[v.ContentId].Select(l => masters.LineJson(l, null)).ToList(),
+            };
         }).ToList();
         var mine = myDrafts.Select(d =>
         {
             var rx = prescriptions.Single(p => p.Id == d.PrescriptionId);
             var content = contents[d.ContentId];
             var draftLines = lines[d.ContentId];
+            var b = bases.FirstOrDefault(x => x.Id == d.BaseVersionId);
             return new
             {
                 prescriptionId = d.PrescriptionId,
                 versionNumber = d.VersionNumber,
+                attemptNumber = d.AttemptNumber,
                 revision = d.Revision,
+                // 訂正の下書きの元の版と理由（元の版と見比べる。15.7）。版1の下書きは null。
+                @base = b is null ? null : new
+                {
+                    versionId = b.Id,
+                    versionNumber = b.VersionNumber,
+                    finalizedAt = b.FinalizedAt,
+                    finalizedBy = names(b.FinalizedBy),
+                    dispensing = contents[b.ContentId].Dispensing,
+                    lines = lines[b.ContentId].Select(l => masters.LineJson(l, null)).ToList(),
+                },
+                correctionReason = d.CorrectionReason,
                 lastDraftedAt = d.LastDraftedAt,
                 copiedFrom = CopiedFrom(rx, true),
                 dispensing = content.Dispensing,
@@ -822,17 +909,21 @@ internal static class PrescriptionsEndpoints
             encounterId = summary.EncounterId.Value,
             patientId = summary.PatientId.Value,
             finalized,
+            cancelled,
             myDrafts = mine,
             otherDrafts = others,
         });
     }
 
     private static object FinalizedJson(VersionRow v, PrescriptionRow rx, ContentRow content, List<LineRow> lines, MasterIndex masters, Func<Guid, object> names,
-        object? copiedFrom, bool withAvailability) => new
+        object? copiedFrom, bool withAvailability, object? correctionInProgress) => new
         {
             prescriptionId = rx.Id,
             versionId = v.Id,
             versionNumber = v.VersionNumber,
+            correctionReason = v.CorrectionReason,
+            // 訂正の下書きがあるか（書き手と版の番号だけ。なければ null。15.7）。写すことは止めないが、画面は訂正中であることを示す。
+            correctionInProgress,
             encounterId = rx.EncounterId,
             author = names(v.Author),
             finalizedBy = names(v.FinalizedBy),
@@ -879,7 +970,9 @@ internal static class PrescriptionsEndpoints
         var contents = (await store.ContentsAsync(contentIds, ct)).ToDictionary(c => c.Id);
         var lines = await store.LinesAsync(contentIds, ct);
         var masters = await MasterIndex.LoadAsync(store, lines.Values.SelectMany(l => l), ct);
-        var names = await StaffRefsAsync(staffDirectory, versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Concat(sources.Select(s => s.FinalizedBy)), ct);
+        var correcting = await store.CorrectionsInProgressAsync(prescriptions.Select(p => p.Id).ToList(), ct);
+        var names = await StaffRefsAsync(staffDirectory,
+            versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Concat(sources.Select(s => s.FinalizedBy)).Concat(correcting.Values.Select(c => c.Author)), ct);
         var items = versions.Select(v =>
         {
             var rx = prescriptions.Single(p => p.Id == v.PrescriptionId);
@@ -892,7 +985,7 @@ internal static class PrescriptionsEndpoints
                 finalizedBy = names(source.FinalizedBy),
                 dispensing = contents[source.ContentId].Dispensing,
             };
-            return FinalizedJson(v, rx, contents[v.ContentId], lines[v.ContentId], masters, names, copiedFrom, withAvailability: true);
+            return FinalizedJson(v, rx, contents[v.ContentId], lines[v.ContentId], masters, names, copiedFrom, withAvailability: true, CorrectionJson(correcting, rx.Id, names));
         }).ToList();
 
         await unitOfWork.CommitAsync(ct);

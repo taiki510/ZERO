@@ -7,6 +7,8 @@
 #
 # 使い方: scripts/gate-guard-from-base.sh <比較元のコミット> <ラベルの有無 true|false> <比較元のブランチ名>
 #   作業コピー（PR の内容）のルートで動かす。検知する差分は「比較元...HEAD」。
+#   CI は比較元に refs/remotes/origin/<向き先>（チェックアウトしたときの向き先の先端）を渡す。PR の
+#   base.sha はPRを開いたときの main のまま古くなり、その後 main に入った変更までPRの変更として検知するため（#630）。
 #   比較元のブランチ名は PR の向き先（github.event.pull_request.base.ref）。main 以外なら判定しない（下を参照）。
 # 終了コード: gate-guard.sh と同じ（0 = 検知なし、またはラベルあり / 1 = 検知してラベルなし /
 #             2 = 判定そのものに失敗。比較元から取り出せないとき、比較元のブランチ名がないか main 以外の

@@ -548,7 +548,9 @@ internal static partial class RecordsEndpoints
         // 他の医師の下書きも数える。件数と作成者だけを返し、中身は返さない。
         // 処方の下書きがあれば今までどおり open-prescription-drafts、処方はないがほかの種類（検査の指示など）の下書きがあれば open-order-drafts
         // （lab-orders-and-nutrition-requests.md 4.2節）。どちらも種類・件数と作成者だけを返し、中身は返さない。
-        if (record.RecordType == RecordCodes.PhysicianSoap && await orderDrafts.ListAsync(encounter.Value, ct) is { Count: > 0 } openDrafts)
+        // 止めるのは新しい処方（版1）の下書きと、ほかの種類の下書き。処方の訂正の下書き（版2以降）は記録の確定を止めない（prescriptions.md 15.3 の3、ADR-0041。#540）。
+        if (record.RecordType == RecordCodes.PhysicianSoap
+            && (await orderDrafts.ListAsync(encounter.Value, ct)).Where(d => !d.IsCorrection).ToList() is { Count: > 0 } openDrafts)
         {
             await unitOfWork.RollbackAsync(ct);
             var prescriptionDrafts = openDrafts.Where(d => d.Kind == "prescription").ToList();

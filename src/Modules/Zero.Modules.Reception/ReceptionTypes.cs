@@ -127,13 +127,27 @@ public interface IEncounterDirectory
 /// </summary>
 public sealed record EncounterOrderStateQuery(EncounterId EncounterId, PatientId PatientId, DateOnly ServiceDate, DateOnly? PreviousServiceDate);
 
-/// <summary>受付の指示の状態（受付一覧・受付の読みの印）。<paramref name="LabDueCount"/> は、この受付に当たる検査の指示の数（「本日の検査あり」。REQ-410 の5、3.2節）。</summary>
-public sealed record EncounterOrderState(int LabDueCount);
+/// <summary>受付の指示の状態（受付一覧・受付の読みの印。prescriptions.md 15.4・15.7（#540）、lab-orders-and-nutrition-requests.md 4.2・6.6節（#532））。</summary>
+/// <param name="HasLivePrescription">生きている処方（確定も破棄もしていない版1の下書きがある、または確定した版があり取消していない処方）があるか。</param>
+/// <param name="HasCancelledPrescription">取消した処方があるか。</param>
+/// <param name="HasOpenCorrectionDraft">確定も破棄もしていない処方の訂正の下書き（版2以降）があるか。</param>
+/// <param name="SlipReissueRequired">印刷した処方箋の版が今の確定版でなくなった処方があるか（15.9。印刷を足す M3-12 までは常に偽）。</param>
+/// <param name="LabDueCount">この受付に当たる検査の指示の数（「本日の検査あり」。REQ-410 の5、3.2節）。</param>
+public sealed record EncounterOrderState(bool HasLivePrescription, bool HasCancelledPrescription, bool HasOpenCorrectionDraft, bool SlipReissueRequired, int LabDueCount)
+{
+    /// <summary>処方も検査の指示もない受付の状態（結果に含まれない受付を呼ぶ側がこう読む）。</summary>
+    public static readonly EncounterOrderState None = new(false, false, false, false, 0);
+
+    /// <summary>取消した処方があり、生きている処方がない（受付一覧の「処方はすべて取消」の印の、処方の側）。</summary>
+    public bool AllCancelled => HasCancelledPrescription && !HasLivePrescription;
+}
 
 /// <summary>
-/// 受付ごとの指示の状態を読む口（ADR-0041 で決めた口。#532 で検査の「本日の検査あり」を足す）。Reception が定め、Orders が実装する。
-/// 登録がなければ起動を止める（印が出ないと「次回の受診時」の検査が漏れるため）。取消した受付は渡さない。作業の単位のトランザクションの中で呼ぶ。
-/// 受付の集まりをまとめて読む（受付ごとに往復しない）。当たる指示のない受付は結果に含めなくてよい（呼ぶ側は0と読む）。
+/// 受付ごとの指示の状態を読む口（ADR-0041 で決めた口。#540 で処方の印、#532 で検査の「本日の検査あり」を足した）。Reception が定め、Orders が実装する
+/// （記録の <see cref="IEncounterRecordStateSource"/> と同じ形。ADR-0023 の決定3：印は持たずに照会で決める）。
+/// 登録がなければ起動を止める（印が出ないと、受付の取消・送信の 409 の理由が分からなくなり、「次回の受診時」の検査が漏れるため）。作業の単位のトランザクションの中で呼ぶ。
+/// 受付の集まりをまとめて読む（受付ごとに往復しない）。処方も当たる検査の指示もない受付は結果に含めなくてよい（呼ぶ側は <see cref="EncounterOrderState.None"/> と読む）。
+/// 取消した受付も渡してよいが、その受付の <see cref="EncounterOrderState.LabDueCount"/> は呼ぶ側が使わない（取消した受付に「本日の検査あり」を出さない。6.6節）。
 /// </summary>
 public interface IEncounterOrderStateSource
 {

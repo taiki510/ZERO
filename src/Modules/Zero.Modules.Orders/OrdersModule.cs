@@ -20,7 +20,7 @@ namespace Zero.Modules.Orders;
 /// <summary>
 /// 指示のモジュール（docs/specs/prescriptions.md、ADR-0036）。処方の下書き・中身・確定した版、写す、破棄と、医薬品・用法のマスタの版、量の型と変換の規則を持つ。
 /// 医師が確定する病名（docs/specs/diseases.md 3.1節、#466）も持つ。病名の表は処方の表を参照しない（参照するのはマスタの表だけ）。
-/// 後に検査・処置の指示（REQ-410〜414）を同じ形で足す。訂正・取消（REQ-405）、処方箋（REQ-511）、会計連携への送信（BL-4）は後のチケット。
+/// 後に検査・処置の指示（REQ-410〜414）を同じ形で足す。訂正・取消（REQ-405、#540。15節）も持つ。処方箋（REQ-511）は後のチケット。
 /// </summary>
 public static class OrdersModule
 {
@@ -36,12 +36,24 @@ public static class OrdersModule
     /// <summary>下書きか確定した版が指している中身に、行・時点ごとの量を足すのを拒むトリガーが出す SQLSTATE（5.3節）。</summary>
     public const string ContentSealedSqlState = "ZR003";
 
+    /// <summary>処方の訂正・取消の守り（取消の後の版・下書き、最新でない版・訂正の途中の取消）を拒む所有者のトリガーが出す SQLSTATE（15.5。#540）。</summary>
+    public const string CorrectionGuardSqlState = "ZR004";
+
+    /// <summary>
+    /// 処方ごとの勧告ロックの鍵の前置き（hashtextextended に渡す文字列の頭。6.4 の2・15.5）。アプリ（PrescriptionStore）と移行のトリガーの両方がこの定数から式を組む。
+    /// </summary>
+    internal const string PrescriptionLockPrefix = "orders.prescription:";
+
+    /// <summary>処方ごとの勧告ロックの鍵の種（hashtextextended の第2引数。15.5）。</summary>
+    internal const long PrescriptionLockSeed = 0;
+
     /// <summary>
     /// 追記だけの表（zero_app に UPDATE・DELETE・TRUNCATE・TRIGGER を与えない）。起動時の確かめ（Zero.Api の DatabaseRoleGuard の条件7）が確かめる（5.1節）。
     /// </summary>
     public static readonly IReadOnlyList<string> AppendOnlyTables =
     [
         "orders.prescription", "orders.prescription_content", "orders.prescription_line", "orders.prescription_line_timing_dose", "orders.prescription_version",
+        "orders.prescription_cancellation", // 処方の取消（#540、prescriptions.md 15.5）
         "orders.disease", "orders.disease_content", "orders.disease_content_modifier", "orders.disease_version", // 病名（#466、docs/specs/diseases.md 5.1節）
         "orders.lab_order", "orders.lab_order_content", "orders.lab_order_item", "orders.lab_order_version", "orders.lab_order_cancellation", // 検査の指示（#532、5.1節）
     ];
@@ -53,6 +65,7 @@ public static class OrdersModule
             npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
             options => options.UseSnakeCaseNamingConvention());
         services.AddScoped<PrescriptionStore>();
+        services.AddScoped<IPrescriptionSlipState, NoPrintedPrescriptionSlips>(); // 処方箋の印刷の後の知らせ（15.9。M3-12 で判定を足す）
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<PrescriptionStore>());
         // 記録の確定の口は1つだけ登録できるので、処方と検査の指示の下書きをまとめて返す（lab-orders-and-nutrition-requests.md 4.2節）。
         services.AddScoped<IEncounterOpenOrderDrafts, OrderDraftsOfEncounter>();
@@ -67,7 +80,8 @@ public static class OrdersModule
         // 受付の指示の状態（「本日の検査あり」。6.6節）、時系列（4.2節）。
         services.AddScoped<LabOrderStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<LabOrderStore>());
-        services.AddScoped<IEncounterOrderStateSource>(sp => sp.GetRequiredService<LabOrderStore>());
+        // 受付の指示の状態の口は1つだけ登録できるので、処方の印（#540、prescriptions.md 15.4）と「本日の検査あり」（6.6節）をまとめて返す。
+        services.AddScoped<IEncounterOrderStateSource, OrderStatesOfEncounter>();
         services.AddScoped<IPatientTimelineSource, LabOrderTimelineSource>();
         return services;
     }
