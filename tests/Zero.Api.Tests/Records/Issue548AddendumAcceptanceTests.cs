@@ -209,6 +209,42 @@ public sealed class Issue548AddendumAcceptanceTests : Issue548TestBase
         Assert.Equal(HttpStatusCode.OK, (await VersionAsync(f.S.Physician, addendumId, addendumVersion)).StatusCode);
     }
 
+    [Fact]
+    [Trait("Req", "REQ-322-2")]
+    [Trait("Hazard", "HZ-101")]
+    [Trait("Hazard", "HZ-103")]
+    public async Task REQ322_2_an_addendum_is_shown_only_with_its_own_original_not_with_other_records_of_the_same_patient_or_of_the_same_reading_patient()
+    {
+        // 同じ患者 P1 の記録 A・B。追記は A にだけ。P1'（P1 と同じ読み）の記録にも追記を付ける
+        var s = await SetUpReceptionAsync();
+        var p1 = await RegisterOkAsync(s.Clerk, Person(1));
+        var p1b = await RegisterOkAsync(s.Clerk, Person(2));
+        var (eA, rA, vA) = await FinalizedRecordOnNewEncounterAsync(s, p1.Id, "記録Aの訴え");
+        var (eB, rB, _) = await FinalizedRecordOnNewEncounterAsync(s, p1.Id, "記録Bの訴え", s.Diabetes);
+        var (ePrime, rPrime, vPrime) = await FinalizedRecordOnNewEncounterAsync(s, p1b.Id, "別の患者の訴え");
+        var (addendumA, _) = await FinalizedAddendumAsync(s.Physician, rA, p1.Id, eA, vA, "Aだけへの追記の本文");
+        var (addendumPrime, _) = await FinalizedAddendumAsync(s.Physician, rPrime, p1b.Id, ePrime, vPrime, "別の患者への追記の本文");
+
+        // 過去の記録の一覧：A の行には自分の追記だけ、B の行には追記がない
+        var history = await HistoryOkAsync(s.Physician, p1.Id);
+        var rows = history["records"]!.AsArray();
+        Assert.Equal(2, rows.Count);
+        var rowA = rows.Single(r => (string)r!["recordId"]! == rA)!;
+        var rowB = rows.Single(r => (string)r!["recordId"]! == rB)!;
+        Assert.Equal(addendumA, (string)Assert.Single(rowA["addenda"]!.AsArray())!["recordId"]!);
+        Assert.Empty(rowB["addenda"]!.AsArray());
+        // P1 の一覧に P1' の追記の ID と本文が出ない
+        var raw = await HistoryRawAsync(s.Physician, p1.Id);
+        Assert.DoesNotContain(addendumPrime, raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("別の患者への追記の本文", raw, StringComparison.Ordinal);
+
+        // B の受付ごとの一覧と版の一覧にも追記が出ない
+        Assert.Empty(AddendaOfOriginal(await ListRecordsOkAsync(s.Physician, eB), rB));
+        Assert.Empty((await VersionsOkAsync(s.Physician, rB))["addenda"]!.AsArray());
+        // 対照：A 側は受付ごとの一覧でも自分の追記が出る
+        Assert.Equal(addendumA, (string)Assert.Single(AddendaOfOriginal(await ListRecordsOkAsync(s.Physician, eA), rA))!["recordId"]!);
+    }
+
     [Theory]
     [Trait("Req", "REQ-322-2")]
     [Trait("Req", "REQ-701")]
