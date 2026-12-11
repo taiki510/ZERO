@@ -73,9 +73,20 @@ M3-17（問診票の画像）は1に当たりうるので、そのチケット�
 
 P2 の守り（どれも構造の試験か受入テストで確かめる。10節）：
 
-- `Zero.LabResultFiles` は、`Zero.Kernel` を含め ZERO のどのプロジェクトも、外の依存部品も参照しない。構造の試験で、参照の一覧と、`System.Net`・`System.IO.File`・`System.Diagnostics.Process`・`System.Reflection.Emit` を使っていないことを確かめる。
+- `Zero.LabResultFiles` は、`Zero.Kernel` を含め ZERO のどのプロジェクトも、外の依存部品も参照しない（プロジェクトの参照・パッケージの参照が空）。
+- **部品が使ってよい型を、許すものの一覧で決める**（使ってはいけないものを並べる形にしない。`StreamReader(string)`・`Directory`・`Environment.GetEnvironmentVariable`・`NativeLibrary`・`Type.GetType(string)` のように、並べ漏らした書き方で素通りするため）。構造の試験（LR-13）は、組み上がった部品のアセンブリのメタデータ（`System.Reflection.Metadata` で読む）の**型の参照・メンバーの参照をすべて**、次の一覧に照らし、一覧の外を1つでも参照したら落ちる：
+  - 名前空間ごと許す：`System.Text`（`Encoding`・`StringBuilder` など。`System.Text.Unicode` を含む）、`System.Text.RegularExpressions`、`System.Globalization`、`System.Buffers`、`System.Collections.Generic`、`System.Collections.Immutable`（標準のライブラリにあるもの）、`System.Linq`。
+  - `System` の名前空間の型は許すが、`Environment`・`AppContext`・`AppDomain`・`GC`・`Activator`・`Console` は許さない。`Type` は、コンパイラが `record` と `typeof` で出す `GetTypeFromHandle`・`op_Equality`・`op_Inequality` のメンバーだけを許す（名前の文字列から型を探す `Type.GetType(string)`・`InvokeMember` などを通さない）。
+  - `System.Runtime.CompilerServices` は、コンパイラが出す型を名前で1つずつ許す（`NullableAttribute`・`NullableContextAttribute`・`IsExternalInit`・`RuntimeHelpers`（`InitializeArray` などのメンバーだけ）・`DefaultInterpolatedStringHandler` など。実装の PR で、組み上がった部品から一覧を決める）。属性の名前の形でまとめて許さない（`UnsafeAccessorAttribute` が通るため）。
+  - `System.IO`・`System.Net`・`System.Diagnostics`・`System.Reflection`・`System.Runtime.InteropServices`・`System.Threading`・`System.Security` など、上にないものはすべて許さない。
+- 加えて、構造の試験は、メタデータにネイティブのコードの呼び出し（P/Invoke。`DllImport`・`LibraryImport` から作られる `ImplMap` の表と `ModuleRef` の表）が1つもないこと、部品のプロジェクトで `AllowUnsafeBlocks` が真でないことを確かめる。ネイティブのコードは ADR-0045 の決定2の条件1そのもので、入れたら試験が落ちて隔離の設計が要ることに気づく、という形にする。
+- 許すものの一覧を広げる変更は、PR 本文に理由と「条件1〜3に当たらない」ことを書き、セキュリティのレビューを受ける（試験の期待を緩める変更として扱う）。
 - 部品の口は `LabResultFileReader.Read(ReadOnlySpan<byte> file, LabResultFileFormat format) → 読めた結果（中間の表現） | 拒否（符号・行の番号・欄の名前）`。DB の値・医療機関・患者の情報を受け取らない（照合は Orders が中間の表現を受けてから行う）。
-- 本体は、受け取りの口（7.2）で大きさの上限を超える要求を本文を読む前に拒み（413）、上限までを記憶に読んでから部品に渡す。一時ファイルに書かない。
+- 本体は、受け取りの口（7.2）で上限つきで本文を記憶にだけ読み、部品に渡す。**一時ファイルに書かない**。守り方：
+  - ASP.NET Core の `IFormFile`・`Request.ReadFormAsync`・`[FromForm]`・`EnableBuffering` をこの口で使わない（multipart の1つの部分が `FormOptions.MemoryBufferThreshold`（既定 64 KiB）を超えると一時フォルダのファイルに書くため。1 MiB までの結果のファイル（氏名・生年月日・値）が暗号化なしでコンテナに残る）。
+  - `Microsoft.AspNetCore.WebUtilities.MultipartReader` で部分を1つずつ読み、`file` の部分は上限（1 MiB）を数えながら記憶の中の配列にだけ写す。上限を1バイトでも超えたら、そこで読むのをやめて 413 にする。`requestId` の部分も短い上限で読む。知らない部分・2つ目の `file` は 400。
+  - 要求全体の大きさの上限は、エンドポイントの `RequestSizeLimit`（`CareSupportModule.cs` に前例）で掛ける（1 MiB と multipart の分）。`Content-Length` が上限を超えていれば本文を読む前に 413、`Content-Length` のない要求（分割の転送）は読む間に上限で止めて 413。
+  - 実装の PR で、この口のコードに `IFormFile`・`ReadFormAsync`・`EnableBuffering` がないことを試験（エンドポイントの組み立てのコードの構造の試験か、受入テストで一時フォルダにファイルが増えないこと）で示す（LR-13 の後半）。
 - 中間の表現は本体の側でもう一度型に通す（患者番号は `PatientNumber`、指示の識別子は `LabOrderId`。部品は文字の書式までを確かめる）。
 
 ### 3.3 全部か無しかの単位（ADR-0045 の決定3）
@@ -112,7 +123,7 @@ P2 の守り（どれも構造の試験か受入テストで確かめる。10節
 
 - 文字は UTF-8 だけ（不正なバイト列は拒む）。先頭の BOM は1つだけ許し、読み飛ばす。
 - 行の終わりは LF か CRLF（ファイルの中で混ざってもよい）。最後の行の後の改行はあってもなくてもよい。空の行は拒む。
-- 欄の区切りは半角のコンマ。引用符によるくくり・エスケープはない。**欄の中のコンマ・二重引用符・タブ・制御文字（U+0000〜U+001F、U+007F〜U+009F）は拒む**（検査会社の側で別の文字にしてもらう形。架空の形式の決まり）。
+- 欄の区切りは半角のコンマ。引用符によるくくり・エスケープはない。**欄の中のコンマ・二重引用符・タブ・制御文字（U+0000〜U+001F、U+007F〜U+009F）、見えない・向きを変える文字（Unicode の一般カテゴリ Cf。`U+202E` などの向きの上書き、`U+200B` などのゼロ幅の文字、`U+FEFF`（先頭の BOM 1つを除く））、行と段落の区切り（Zl の `U+2028`、Zp の `U+2029`）は拒む**（検査会社の側で別の文字にしてもらう形。架空の形式の決まり）。見えない・向きを変える文字を拒むのは、細工したファイルで、照合できなかった一覧と並べの画面（7.3・7.4）の氏名・項目の名前を実際と違う並びに見せ、職員が並べて見る照合（6.3）を誤らせないため。符号は `field-invalid`（行の番号・欄の名前）。
 - 上限（拒む符号は 6.1）：ファイル 1 MiB（1,048,576 バイト）、1行 2,000 バイト、結果の行 5,000、1ファイルの報告 1,000。【推測】：1日の外注の検査は、無床の診療所で多くても数十人×数十項目で、上限の1割に届かない。上限は形式の定義の定数で、医療機関の設定にしない（診療ルールの値ではなく、守りの値のため）。
 - 行の並び：1行目が見出し行 `H`、最後の行が終わりの行 `T`、その間が結果の行 `R`（1行以上）。ほかの種類の行は拒む。
 
@@ -188,7 +199,7 @@ P2 の守り（どれも構造の試験か受入テストで確かめる。10節
 | `source_id` | `uuid` | 非NULL、`FOREIGN KEY (tenant_id, source_id) REFERENCES orders.lab_result_source` |
 | `file_sha256` | `bytea` | 非NULL、`CHECK (octet_length(file_sha256) = 32)`、**`UNIQUE (tenant_id, file_sha256)`**（同じファイルは一度だけ） |
 | `file_size` | `integer` | 非NULL、`CHECK (file_size BETWEEN 1 AND 1048576)` |
-| `file_name` | `text` | 非NULL、1〜255文字（職員が選んだファイルの名前。制御文字は境界で拒む）。監査とアプリのログには出さない（患者の名前が入っているかもしれない） |
+| `file_name` | `text` | 非NULL、1〜255文字（職員が選んだファイルの名前。制御文字と、4.1 の見えない・向きを変える文字・区切りの文字は境界で拒む）。監査とアプリのログには出さない（患者の名前が入っているかもしれない） |
 | `sender_batch_id`・`file_created_at` | `text`・`timestamptz` | 非NULL（見出し行の値） |
 | `result_row_count`・`report_count`・`new_report_count`・`linked_count`・`unmatched_count`・`duplicate_report_count` | `integer` | 非NULL、0以上。`CHECK (report_count = new_report_count + duplicate_report_count)`、`CHECK (new_report_count = linked_count + unmatched_count)` |
 | `imported_by`・`imported_at` | | 非NULL |
@@ -277,7 +288,7 @@ P2 の守り（どれも構造の試験か受入テストで確かめる。10節
 
 ### 6.1 取り込み（`POST /api/lab-result-imports`）
 
-1. 大きさの上限（1 MiB と multipart の分）を超える本文は、読む前に 413 `file-too-large`。権限 `lab_result.import`（医師・看護師・医事職員）。空のファイルは 400 `file-empty`。
+1. 大きさの上限（1 MiB と multipart の分）を超える本文は 413 `file-too-large`（`Content-Length` が超えていれば読む前に、`Content-Length` がなければ読む間に上限で止める。3.2。どちらも記憶にだけ読み、一時ファイルに書かない）。権限 `lab_result.import`（医師・看護師・医事職員）。空のファイルは 400 `file-empty`。
 2. **DB に触る前に**、部品（3.2）でファイル全体を読み、4節のすべての決まりを確かめる。1つでも違えば拒む（符号は 9節）。この段では何も書かない。
 3. ファイルの SHA-256 を計算する。医療機関ごとの取り込みの勧告ロック（同じ医療機関の取り込みを1件ずつにする）を取り、同じ要約値の取り込みがあれば、**何も書かずに** 200 `alreadyImported: true` と前の取り込みの要約（件数・日時・職員）を返す（REQ-601 の6。処理が止まって応答が届かなかったときの取り込み直しも、ここで安全に終わる）。同じ職員・同じ `requestId` の取り込みがあれば、要約値が同じなら同じ応答、違えば 409 `request-id-reused`。
 4. 見出し行の検査会社が、登録済みで使っているものかを確かめる（違えば 400 `source-unknown`・`source-inactive`）。
@@ -376,7 +387,7 @@ P2 の守り（どれも構造の試験か受入テストで確かめる。10節
 
 | 場面 | 扱い |
 | --- | --- |
-| 1 MiB を超えるファイル | 413 `file-too-large`。本文を読まない。何も書かない。拒否は監査に残す |
+| 1 MiB を超えるファイル | 413 `file-too-large`。`Content-Length` が超えていれば本文を読まず、なければ上限まで読んだところで止める（一時ファイルに書かない）。何も書かない。拒否は監査に残す |
 | 壊れたファイル（UTF-8 でない、終わりの行がない、件数が合わない、空の行） | 400 `encoding-invalid`・`trailer-missing`・`trailer-count-mismatch`・`empty-line`。何も書かない |
 | 形式の違うファイル（見出しが違う、欄の数が違う、決まりに合わない欄） | 400 `format-unknown`・`format-version-unsupported`・`field-count`・`field-invalid`（行の番号・欄の名前）。何も書かない |
 | 行数・行の長さ・報告の数の上限を超える | 400 `too-many-rows`・`line-too-long`・`too-many-reports` |
@@ -414,12 +425,12 @@ P2 の守り（どれも構造の試験か受入テストで確かめる。10節
 | LR-10 | 取り込むと指示が `ResultAvailable` になり、「本日の検査あり」に数えなくなる。結果の付いた指示の取消は 409、DB のトリガーも拒む（6.5、5.4） |
 | LR-11 | 同時：同じファイルの同時の取り込みで行が1組だけ。同じ報告の同時の結び付けで1人だけ。取消と結び付けの同時で、取消した指示に結び付いた結果が残らない |
 | LR-12 | 権限：REQ-701 の表と `PermissionTable` に照らし、管理栄養士は 403。別の医療機関の職員から報告・一覧・取り込みの行が見えない（REQ-703） |
-| LR-13 | 構造：`Zero.LabResultFiles` が ZERO のプロジェクトも外の部品も参照せず、3.2 の名前空間を使わない |
-| LR-14 | 部品の単体の試験：4節の決まりを1つずつ破ったファイル（欄の中のコンマ・制御文字・タブ、末尾の改行つきの値（`\z`）、BOM 2つ、全角の数字、`1e3`、指示の識別子の書式違い（拒まず照合の側の理由になる））で、決めた符号になる |
+| LR-13 | 構造：`Zero.LabResultFiles` のプロジェクトの参照・パッケージの参照が空で、アセンブリのメタデータの型の参照・メンバーの参照がすべて 3.2 の許すものの一覧に入り、P/Invoke（`ImplMap`・`ModuleRef`）がなく、`AllowUnsafeBlocks` が真でない。受け取りの口が `IFormFile`・`ReadFormAsync`・`EnableBuffering` を使わず、取り込みの前後で一時フォルダのファイルが増えない（3.2） |
+| LR-14 | 部品の単体の試験：4節の決まりを1つずつ破ったファイル（欄の中のコンマ・制御文字・タブ、`U+202E`・`U+200B`・`U+2028`・`U+2029`、末尾の改行つきの値（`\z`）、BOM 2つ、全角の数字、`1e3`、指示の識別子の書式違い（拒まず照合の側の理由になる））で、決めた符号になる |
 | LR-15 | 順番を変えても成り立つ（`design-and-verification.md` 3.5。種を固定）：取り込み（正しい・壊れた・重なる）、手の結び付け、取消、指示の確定・取消、別の患者を名乗る操作を乱数で並べ、操作ごとに「生きている結び付けは報告ごとに多くて1つ」「結び付けの患者＝指示の患者」「拒まれた取り込みの前後で行の数が同じ」「取消した指示に生きている結び付けがない」を確かめる |
 | LR-16 | CASE-01 の固定する条件：P1 の D-84・D-56・D-27 の HbA1c（7.5・7.6・7.4 %）と、P1' の D-27 の 8.3 % を、この取り込みで作る（指示を作れない過去の日付なら、指示の識別子なしの報告を手で結び付け、医師Aを確認する医師に選ぶ）。P1 に P1' の値が結び付かない |
 
-わざと壊して試験が落ちるかを見る（主な防御を作るので行う。`design-and-verification.md` 3.5）：6.2 の7（患者と指示の比べ）を外す、全部か無しかのトランザクションを報告ごとに分ける、番号のトリガーを外す、の3つで、それぞれ LR-2・LR-5・LR-11 か LR-15 が落ちることを、実装の PR の「確かめたこと」に書く。
+わざと壊して試験が落ちるかを見る（主な防御を作るので行う。`design-and-verification.md` 3.5）：6.2 の7（患者と指示の比べ）を外す、全部か無しかのトランザクションを報告ごとに分ける、番号のトリガーを外す、部品に許していない型（`new StreamReader(string)` か `Environment.GetEnvironmentVariable`）を1つ入れる、部品に `[DllImport]` の宣言を1つ入れる、の5つで、それぞれ LR-2・LR-5・LR-11 か LR-15・LR-13・LR-13 が落ちることを、実装の PR の「確かめたこと」に書く。
 
 ### 10.2 実装の後に動かして確かめること（PR の「確かめたこと」）
 
@@ -436,7 +447,8 @@ P2 の守り（どれも構造の試験か受入テストで確かめる。10節
 | 結果への対応（M3-07。REQ-605） | 対応は結び付けの行を `(tenant_id, link_id, patient_id)` で指す。取り消した結び付けの対応は「結び付けの取消により中止」と読む（REQ-602 の5） |
 | O欄への引用（M3-06）・時系列（M3-05） | Records が定め Orders が実装する読みの口（`IPatientTimelineSource` と同じ向き。Records は Orders を参照しない）。返すのは「その患者の生きている結び付けの報告の、今の版の値」だけで、項目ごとに値 ID・報告 ID・結び付け ID・採取日・報告日・検査会社の名前・項目・値（文字と数）・単位・基準範囲・検査会社の印。取り消した結び付け・古い版は返さない |
 | 紙の結果（REQ-601 の4） | 報告に `origin`（`file`・`paper`）を足し、紙は取り込みの行の代わりに入力した職員を持つ。結び付けは同じ表と同じ規則（並べて理由） |
-| 本物の形式（Q-14） | `lab_result_source.format` に値を足し、部品に読み方を足す。3.2 の条件1に当たる形式なら、そのチケットで隔離（P1）を設計する |
+| 本物の形式（Q-14） | `lab_result_source.format` に値を足し、部品に読み方を足す。3.2 の条件1に当たる形式なら、そのチケットで隔離（P1）を設計する。検査会社と自動で接続する（条件2）ときは、隔離と一緒に送り手の確かめ（署名・通信の相手の確かめ）を設計する（今は署名がなく、内部不正で作ったファイルを本物と見分けられない。取り込んだ職員・日時・ファイルの要約値が監査と `lab_result_import` に残ることで後から追う） |
+| AI に検査結果を渡す（ADR-0005） | 結果のファイルから来た文字（文字の値・項目の名前・基準範囲の文字・氏名）は、外から来た信頼できない文として扱い、AI には指示と分けて「外から来たデータ」として渡す（指示として読ませない。ADR-0005 の外部文書経由のプロンプトインジェクションの入口になりうるため）。数として読めた値・単位・ZERO の側の項目の対応は、この扱いの外 |
 | FHIR | 結果は Observation（DiagnosticReport でまとめる）に境界で変換する（ADR-0003） |
 | 書き出し・取り込み | 5節の表をすべて範囲に入れ、書き出しの形の版を上げる（`tenant-export.md` に実装の PR で足す）。取り込み先にない検査会社は、書き出しに含めた `lab_result_source` から作る |
 
