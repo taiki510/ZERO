@@ -112,6 +112,14 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
     if (el !== null && el.isConnected) el.focus()
   }, [dialog])
   const readSeq = useRef(0)
+  /** この画面がまだ出ているか。外れた後（一覧に戻って別の作業を開いた後など）に届いた読みの応答は、本体の状態（前に見た作業の患者）にも当てない（HZ-007）。 */
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const announced = useRef(false)
   /** 確かめた作業の患者の鍵（最初の読みで決め、以後の読み直しでも照らす）。 */
   const verifiedKey = useRef<PatientKey | null>(expectedKey)
@@ -143,11 +151,11 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
       try {
         r = await fetchTask(taskId)
       } catch (e) {
-        if (readSeq.current !== mine) return
+        if (readSeq.current !== mine || !alive.current) return
         if (!handleThrown(e)) setView({ kind: 'failed' })
         return
       }
-      if (readSeq.current !== mine) return
+      if (readSeq.current !== mine || !alive.current) return
       if (!r.ok) {
         setView(r.problem.status === 404 ? { kind: 'notFound' } : { kind: 'failed' })
         return

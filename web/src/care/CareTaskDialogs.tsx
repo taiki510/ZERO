@@ -66,7 +66,8 @@ export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { d
   const choices = candidates.filter((c) => current === null || c.staffId !== current.staffId)
   const [to, setTo] = useState('')
   const [memo, setMemo] = useState('')
-  const selectRef = useRef<HTMLSelectElement>(null)
+  const firstRef = useRef<HTMLInputElement>(null)
+  const memoRef = useRef<HTMLTextAreaElement>(null)
   const { sending, error, run } = useSubmit(send, onDone)
   const action = handoff ? '引き継ぐ' : '割り当てる'
   const nameCount = new Map<string, number>()
@@ -77,23 +78,21 @@ export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { d
   const chosen = choices.find((c) => c.staffId === to)
 
   return (
-    <Dialog title={handoff ? `引き継ぐ（今の担当：${staffText(current)}）` : '担当を決める（担当なし）'} onCancel={sending ? undefined : onCancel} initialFocus={selectRef}>
+    <Dialog title={handoff ? `引き継ぐ（今の担当：${staffText(current)}）` : '担当を決める（担当なし）'} onCancel={sending ? undefined : onCancel} initialFocus={choices.length > 0 ? firstRef : memoRef}>
       <DialogPatient detail={detail} />
-      <label className="field">
-        次の担当（作業を扱える職員だけ）
-        <select ref={selectRef} value={to} onChange={(e) => setTo(e.target.value)}>
-          <option value="">選んでください</option>
-          {choices.map((c) => (
-            <option key={c.staffId} value={c.staffId}>
-              {optionText(c)}
-            </option>
-          ))}
-        </select>
-      </label>
+      <fieldset>
+        <legend>次の担当（作業を扱える職員だけ）</legend>
+        {choices.map((c, i) => (
+          <label key={c.staffId} className="choice">
+            <input ref={i === 0 ? firstRef : undefined} type="radio" name="care-assign-to" value={c.staffId} checked={to === c.staffId} onChange={() => setTo(c.staffId)} />
+            {optionText(c)}
+          </label>
+        ))}
+      </fieldset>
       {choices.length === 0 && <p className="field-hint">担当にできる職員がいません。</p>}
       <label className="field">
         引継ぎのメモ（任意。2000字まで）
-        <textarea value={memo} onChange={(e) => setMemo(e.target.value)} rows={3} maxLength={2000} />
+        <textarea ref={memoRef} value={memo} onChange={(e) => setMemo(e.target.value)} rows={3} maxLength={2000} />
       </label>
       {chosen === undefined && <p className="field-hint">次の担当を選ぶと{action}ことができます。</p>}
       {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
