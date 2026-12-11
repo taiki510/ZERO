@@ -1023,9 +1023,16 @@ fieldset.form-row > legend.label {
 .care-table td {
   vertical-align: top;
 }
-/* 最終受診日・最後の予定・担当・連絡は折り返さず、行の高さを詰める（1366×768 で表を3行以上見せる。UI-2-7） */
-.care-table td:nth-child(n + 3) {
+/*
+ * 短い値（日付・担当・連絡・患者ID・印）だけを折り返さない。列の番号でなく class で指す。
+ * 「抽出の後の印」・予定の補足の長い文は折り返させ、患者の列には最小の幅を持たせる
+ * （長い文の行が1つあっても、氏名と拾った理由の列がつぶれないように。1366×768 で表を3行以上見せる。UI-2-7・UI-3-10）。
+ */
+.care-nowrap {
   white-space: nowrap;
+}
+.care-table td.care-col-patient {
+  min-width: 22rem;
 }
 .care-row-name {
   font-weight: bold;
@@ -1118,4 +1125,13 @@ fieldset.form-row > legend.label {
 }
 .care-changed {
   font-weight: bold;
+}
+/* K3 の担当の候補は1人1行の縦の並び。多いときはこの欄だけをスクロールさせる（丸と名前の組を読み違えない。12.6） */
+.care-candidates {
+  max-height: 16rem;
+  overflow-y: auto;
+}
+.care-candidate {
+  display: block;
+  padding: 0.1rem 0;
 }

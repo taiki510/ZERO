@@ -36,6 +36,7 @@ import {
   tokyoParts,
   UNKNOWN_SOURCE,
   unreadableText,
+  patientIdText,
 } from './text'
 
 /** K2 を開くときに渡すもの。sameKana は一覧の中で判定した「同じ読みの患者」（null は判定していない）。 */
@@ -352,7 +353,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                     }
                   }}
                 >
-                  <td>
+                  <td className="care-col-patient">
                     <PatientCell patient={row.patient} sameKana={filter !== 'closed' && sameKana(row.patient)} onOpen={() => open(row)} />
                   </td>
                   <td>
@@ -360,7 +361,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                       <div key={i}>{t}</div>
                     ))}
                   </td>
-                  <td>{!row.patient.readable ? UNKNOWN_SOURCE : row.lastVisitDate === null ? '受診なし（400日以内）' : slashDate(row.lastVisitDate)}</td>
+                  <td className="care-nowrap">{!row.patient.readable ? UNKNOWN_SOURCE : row.lastVisitDate === null ? '受診なし（400日以内）' : slashDate(row.lastVisitDate)}</td>
                   <td>
                     {!row.patient.readable ? (
                       UNKNOWN_SOURCE
@@ -368,13 +369,15 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                       '予定なし（400日以内）'
                     ) : (
                       <>
-                        {dateWithWeekday(row.lastAppointment.date)} {appointmentStatusLabel(row.lastAppointment.status)}
+                        <span className="care-nowrap">
+                          {dateWithWeekday(row.lastAppointment.date)} {appointmentStatusLabel(row.lastAppointment.status)}
+                        </span>
                         {row.lastAppointment.fulfilledWithoutVisit && <div>受診済みの予定だが、受診の記録がない</div>}
                       </>
                     )}
                   </td>
-                  <td>{row.assignee === null ? '担当なし' : row.assignee.valid ? staffText(row.assignee) : `${staffText(row.assignee)}（無効：作業を扱えない職員）`}</td>
-                  <td>{row.contactCount === 0 ? 'なし' : `${row.contactCount}回・最後：${resultLabel(row.lastContactResult)}`}</td>
+                  <td className="care-nowrap">{row.assignee === null ? '担当なし' : row.assignee.valid ? staffText(row.assignee) : `${staffText(row.assignee)}（無効：作業を扱えない職員）`}</td>
+                  <td className="care-nowrap">{row.contactCount === 0 ? 'なし' : `${row.contactCount}回・最後：${resultLabel(row.lastContactResult)}`}</td>
                   <td>
                     {filter === 'closed'
                       ? row.status === 'cancelled'
@@ -402,7 +405,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                 {toCheck.map((c) => (
                   <li key={c.enrollmentId}>
                     <span>
-                      患者ID <span className="patient-number">{c.patientKey.value}</span>
+                      患者ID <span className="patient-number">{patientIdText(c.patientKey)}</span>
                     </span>
                     {'　'}
                     <strong>{c.stateText}</strong>
@@ -435,11 +438,11 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                   <li key={s.enrollmentId}>
                     {s.patient !== null && s.patient.readable ? (
                       <span>
-                        {s.patient.name}　{s.patient.kana}　{birthText(s.patient)}　患者ID <span className="patient-number">{s.patientKey.value}</span>
+                        {s.patient.name}　{s.patient.kana}　{birthText(s.patient)}　患者ID <span className="patient-number">{patientIdText(s.patientKey)}</span>
                       </span>
                     ) : (
                       <span>
-                        患者ID <span className="patient-number">{s.patientKey.value}</span>（連携元で患者を読めない。氏名を出せません）
+                        患者ID <span className="patient-number">{patientIdText(s.patientKey)}</span>（連携元で患者を読めない。氏名を出せません）
                       </span>
                     )}
                     {'　'}
@@ -492,7 +495,10 @@ function PatientCell({ patient, sameKana, onOpen }: { patient: CarePatient; same
           </button>
         </div>
         <div>
-          患者ID <span className="patient-number">{patient.patientKey.value}</span>（{unreadableText(patient.unreadableReason)}）
+          <span className="care-nowrap">
+            患者ID <span className="patient-number">{patientIdText(patient.patientKey)}</span>
+          </span>
+          （{unreadableText(patient.unreadableReason)}）
         </div>
       </>
     )
@@ -507,8 +513,11 @@ function PatientCell({ patient, sameKana, onOpen }: { patient: CarePatient; same
         {state !== null && <strong className="tag care-attention">{state}</strong>}
       </div>
       <div>
-        {patient.kana ?? 'カナなし'}　{birthText(patient)}　{genderLabel(patient.gender)}　患者ID <span className="patient-number">{patient.patientKey.value}</span>
-        {sameKana && <span className="tag">同じ読みの患者がいます</span>}
+        {patient.kana ?? 'カナなし'}　{birthText(patient)}　{genderLabel(patient.gender)}　
+        <span className="care-nowrap">
+          患者ID <span className="patient-number">{patientIdText(patient.patientKey)}</span>
+        </span>
+        {sameKana && <span className="tag care-nowrap">同じ読みの患者がいます</span>}
       </div>
     </>
   )
@@ -553,7 +562,7 @@ function EndEnrollmentDialog({
         reason,
         ...(note.trim() === '' ? {} : { note: note.trim() }),
       })
-      if (r.ok) onDone(`台帳の登録を終えました（患者ID ${row.patientKey.value}）。`, 'done')
+      if (r.ok) onDone(`台帳の登録を終えました（患者ID ${patientIdText(row.patientKey)}）。`, 'done')
       else if (r.problem.type === 'enrollment-ended') onDone('台帳の登録は、すでに終わっています。何も変えていません。読み直しました。', 'warning')
       else if (r.problem.type === 'version-conflict')
         onDone('台帳の登録が、開いた後に変わりました（主担当の変更など）。何も変えていません。読み直したので、確かめてからもう一度押してください。', 'warning')
@@ -574,7 +583,7 @@ function EndEnrollmentDialog({
       <Notice kind="warning">氏名を出せない患者です。本体か連携元で患者IDを確かめてから終えてください。</Notice>
       <dl className="dialog-identity">
         <dt>患者ID</dt>
-        <dd className="patient-number">{row.patientKey.value}</dd>
+        <dd className="patient-number">{patientIdText(row.patientKey)}</dd>
         <dt>連携元での状態</dt>
         <dd>
           {row.stateText}（{row.sinceDate === null ? 'いつからかは分かりません' : `${slashDate(row.sinceDate)} の抽出から`}）

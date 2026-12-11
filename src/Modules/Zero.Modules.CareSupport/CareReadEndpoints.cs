@@ -372,13 +372,18 @@ internal static class CareReadEndpoints
             return (fromDate is null || on >= fromDate) && (toDate is null || on <= toDate);
         }).ToList();
 
-        var assigneeIds = tasks.Select(t => t.AssigneeStaffId).OfType<StaffId>().Distinct().ToList();
+        // 絞り込みの件数は、いつも開いた作業について数える。閉じた作業を読むときも、開いた作業を別に読んで数える
+        // （K1 は［閉じた作業］を選んでいる間も、選んでいない絞り込みの件数を出す。12.4。PR #615 の画面の確認の必須5）。
+        var openTasks = closedList == true
+            ? await db.Tasks.AsNoTracking().Where(t => t.Status == Open).ToListAsync(ct) // 期間（from・to）は閉じた日の範囲なので、開いた作業の件数には当てない（K1 の開いた作業の読みも期間を付けない）
+            : tasks;
+        var assigneeIds = tasks.Concat(openTasks).Select(t => t.AssigneeStaffId).OfType<StaffId>().Distinct().ToList();
         var assigneeStates = await staff.GetStaffOperationStatesAsync(assigneeIds, Operation.CareTaskHandle, ct);
         var me = care.CurrentStaff;
         bool Unassigned(TaskRow t) => t.AssigneeStaffId is not { } a || !assigneeStates.GetValueOrDefault(a);
 
         // 絞り込みごとの件数（K1 は選んでいない絞り込みの件数もいつも出す。12.4）。判定は下の assignee=none・me と同じ。
-        var counts = new { all = tasks.Count, unassigned = tasks.Count(Unassigned), mine = tasks.Count(t => t.AssigneeStaffId == me) };
+        var counts = new { all = openTasks.Count, unassigned = openTasks.Count(Unassigned), mine = openTasks.Count(t => t.AssigneeStaffId == me) };
         tasks = assignee switch
         {
             "me" => tasks.Where(t => t.AssigneeStaffId == me).ToList(),
@@ -457,7 +462,7 @@ internal static class CareReadEndpoints
         return Results.Ok(new
         {
             items,
-            counts = closedList == true ? null : counts,
+            counts,
             stillMatchingAfterClose = stillMatching.Select((s, i) => new
             {
                 enrollmentId = s.Id,

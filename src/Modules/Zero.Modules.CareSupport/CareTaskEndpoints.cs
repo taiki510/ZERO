@@ -153,7 +153,7 @@ internal static class CareTaskEndpoints
         var method = CareInput.ReadCode<ContactMethod>(input, "method", "連絡の方法を選んでください");
         var result = CareInput.ReadCode<ContactResult>(input, "result", "連絡の結果を選んでください");
 
-        // 方法か結果が「その他」ならメモ必須（12.11 の7、REQ-807 の4。DB の CHECK でも守る）。
+        // 方法か結果が「その他」ならメモ必須（12.11 の7、REQ-807 の4）。DB の CHECK にはしない（前からある行を止めない。tenant-export.md 17.11）。
         var note = CareInput.ReadNote(input, "note", required: method == ContactMethod.Other || result == ContactResult.Other);
         var (task, error) = await PrepareAsync(care, audit, staff, taskId, input, key, allowClosed: true, expectedVersion: null, ct);
         if (task is null)

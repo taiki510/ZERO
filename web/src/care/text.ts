@@ -1,5 +1,6 @@
 // 継続管理の画面に出す言葉（docs/specs/care-followup.md 12.9）と、日付・日時の形（UI-8-7）。英語の符号は画面に出さない。
-import type { CarePatient, CareStaff, CareAppointment } from './api'
+import type { CarePatient, CareStaff, CareAppointment, PatientKey } from './api'
+import { formatPatientNumber } from '../patients/format'
 
 const label = (table: Readonly<Record<string, string>>, code: string | null, unknown: string): string =>
   code === null ? unknown : Object.hasOwn(table, code) ? (table[code] as string) : `${unknown}（${code}）`
@@ -132,3 +133,14 @@ export function birthText(p: CarePatient): string {
 
 /** カナの比べ方（空白の違いを見ない）。 */
 export const kanaKey = (kana: string | null) => (kana === null ? null : kana.normalize('NFKC').replace(/\s/g, ''))
+
+/** 本体（ZERO）の患者番号の識別子の system（ZeroFhirCanonical.Sid("patient-number")）。 */
+const ZERO_PATIENT_NUMBER_SYSTEM = 'https://zero-emr.invalid/fhir/sid/patient-number'
+
+/**
+ * 画面に出す患者ID。連携元が本体のときは、帯2・患者を探す画面と同じ形（0000045）にする（12.5・UI-3-1。照らす目印をそろえる）。
+ * 本体でない連携元の鍵は、値のまま出す（連携元の患者番号の形は分からないため。12.12）。
+ */
+export function patientIdText(key: PatientKey): string {
+  return key.system === ZERO_PATIENT_NUMBER_SYSTEM && /^[0-9]+$/.test(key.value) ? formatPatientNumber(key.value) : key.value
+}

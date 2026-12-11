@@ -7,7 +7,7 @@ import { roleLabel } from '../auth/roles'
 import { Dialog, Notice } from '../patients/ui'
 import { assignTask, cancelTask, closeTask, retractContact, type CareAppointment, type ContactEntry, type StaffCandidate, type TaskDetail } from './api'
 import type { Send } from './CareTaskScreen'
-import { appointmentStatusLabel, appointmentWhen, birthText, genderLabel, methodLabel, outcomeLabel, resultLabel, staffText, tokyoDateTime, tokyoParts } from './text'
+import { appointmentStatusLabel, appointmentWhen, birthText, genderLabel, methodLabel, patientIdText, outcomeLabel, resultLabel, staffText, tokyoDateTime, tokyoParts } from './text'
 import type { FailureHandling } from './writeFailure'
 
 type Done = (failure: FailureHandling | null) => void
@@ -21,11 +21,11 @@ function DialogPatient({ detail }: { detail: TaskDetail }) {
       {p.readable ? (
         <>
           <strong>{p.name ?? '氏名なし'}</strong>　{p.kana ?? 'カナなし'}　{birthText(p)}　{genderLabel(p.gender)}　患者ID{' '}
-          <span className="patient-number">{p.patientKey.value}</span>
+          <span className="patient-number">{patientIdText(p.patientKey)}</span>
         </>
       ) : (
         <>
-          患者ID <span className="patient-number">{p.patientKey.value}</span>（連携元から読めないため、氏名は出せません）
+          患者ID <span className="patient-number">{patientIdText(p.patientKey)}</span>（連携元から読めないため、氏名は出せません）
         </>
       )}
     </p>
@@ -60,10 +60,25 @@ function useSubmit(send: Send, onDone: Done) {
 
 // ---- K3 ----
 
+/** 担当の候補の職種の並び（ui-guidelines.md 9節の職種の順）。 */
+const ROLE_ORDER = ['physician', 'nurse', 'dietitian', 'clerk', 'admin']
+
+function roleRank(c: StaffCandidate): number {
+  const ranks = c.roles.map((r) => ROLE_ORDER.indexOf(r)).filter((i) => i >= 0)
+  return ranks.length === 0 ? ROLE_ORDER.length : Math.min(...ranks)
+}
+
+/** 自分を先頭に、職種の順、同じ職種の中は氏名の順（同じ氏名は職員ID の順）。 */
+function candidateOrder(a: StaffCandidate, b: StaffCandidate): number {
+  if (a.isCurrentUser !== b.isCurrentUser) return a.isCurrentUser ? -1 : 1
+  return roleRank(a) - roleRank(b) || a.displayName.localeCompare(b.displayName, 'ja') || a.staffId.localeCompare(b.staffId)
+}
+
 export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { detail: TaskDetail; candidates: readonly StaffCandidate[]; send: Send; onCancel: () => void; onDone: Done }) {
   const current = detail.assignee
   const handoff = current !== null
-  const choices = candidates.filter((c) => current === null || c.staffId !== current.staffId)
+  // 自分を先頭に、職種ごとにまとめて並べる（探しやすく、丸と名前の組を読み違えないように。PR #615 の画面の確認の必須3）
+  const choices = candidates.filter((c) => current === null || c.staffId !== current.staffId).toSorted(candidateOrder)
   const [to, setTo] = useState('')
   const [memo, setMemo] = useState('')
   const firstRef = useRef<HTMLInputElement>(null)
@@ -80,10 +95,10 @@ export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { d
   return (
     <Dialog title={handoff ? `引き継ぐ（今の担当：${staffText(current)}）` : '担当を決める（担当なし）'} onCancel={sending ? undefined : onCancel} initialFocus={choices.length > 0 ? firstRef : memoRef}>
       <DialogPatient detail={detail} />
-      <fieldset>
+      <fieldset className="care-candidates">
         <legend>次の担当（作業を扱える職員だけ）</legend>
         {choices.map((c, i) => (
-          <label key={c.staffId} className="choice">
+          <label key={c.staffId} className="care-candidate">
             <input ref={i === 0 ? firstRef : undefined} type="radio" name="care-assign-to" value={c.staffId} checked={to === c.staffId} onChange={() => setTo(c.staffId)} />
             {optionText(c)}
           </label>

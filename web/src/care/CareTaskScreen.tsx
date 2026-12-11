@@ -25,6 +25,7 @@ import {
   tokyoParts,
   UNKNOWN_SOURCE,
   unreadableText,
+  patientIdText,
 } from './text'
 import { describeFailure, networkFailure, type FailureHandling } from './writeFailure'
 
@@ -101,15 +102,24 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
   }, [])
   /** ダイアログを開いたボタン（閉じたらフォーカスを戻す。UI-7-6）。 */
   const opener = useRef<HTMLElement | null>(null)
+  /** K2 の見出し。戻す先のボタンが無くなったときのフォーカスの置き場（UI-7-6）。 */
+  const heading = useRef<HTMLHeadingElement>(null)
+  /** フォーカスを戻したボタン。実行の後の読み直しで消えたら（誤記の印・閉じる・取り消す）、見出しに移す。 */
+  const returnedTo = useRef<HTMLElement | null>(null)
   const openDialog = (state: DialogState, from: HTMLElement) => {
     opener.current = from
+    returnedTo.current = null
     setDialog(state)
   }
   useEffect(() => {
     if (dialog !== null) return
     const el = opener.current
     opener.current = null
-    if (el !== null && el.isConnected) el.focus()
+    if (el === null) return
+    if (el.isConnected) {
+      el.focus()
+      returnedTo.current = el
+    } else heading.current?.focus()
   }, [dialog])
   const readSeq = useRef(0)
   /** この画面がまだ出ているか。外れた後（一覧に戻って別の作業を開いた後など）に届いた読みの応答は、本体の状態（前に見た作業の患者）にも当てない（HZ-007）。 */
@@ -177,7 +187,7 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
         onPatientShown(d.patient.patientKey)
         if (previousKey !== null && !sameKey(previousKey, d.patient.patientKey)) {
           const p = d.patient
-          setChanged(`作業の患者が替わりました：${p.readable && p.name !== null ? p.name : `患者ID ${p.patientKey.value}`}`)
+          setChanged(`作業の患者が替わりました：${p.readable && p.name !== null ? p.name : `患者ID ${patientIdText(p.patientKey)}`}`)
         }
       }
     },
@@ -190,6 +200,14 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
     firstLoad.current = false
     void load(true)
   }, [load])
+
+  // 戻したボタンが読み直しで消え、フォーカスがページの先頭に落ちたら、見出しに置く（UI-7-6。PR #615 の画面の確認の必須2）。
+  useEffect(() => {
+    const el = returnedTo.current
+    if (el === null || el.isConnected) return
+    returnedTo.current = null
+    if (document.activeElement === null || document.activeElement === document.body) heading.current?.focus()
+  }, [view])
 
   useEffect(() => {
     if (changed === null) return
@@ -303,7 +321,9 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
         <PatientHeader patient={patient} sameKana={sameKana} sourceKind={sourceKind} flash={changed !== null} onOpenInMain={onOpenInMain} top={stickTop} />
       )}
       <div className="care-task-head">
-        <h1>受診中断の対応{detail !== null && `　状態：${title}`}</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          受診中断の対応{detail !== null && `　状態：${title}`}
+        </h1>
         <button type="button" onClick={onBack}>
           一覧に戻る
         </button>
@@ -416,7 +436,7 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
             {contact !== null && operations && isOpen && (
               <fieldset className="care-contact-form">
                 <legend>
-                  {patient.readable && patient.name !== null ? `${patient.name}さん（患者ID ${patient.patientKey.value}）` : `患者ID ${patient.patientKey.value} の患者（氏名を読めません）`}
+                  {patient.readable && patient.name !== null ? `${patient.name}さん（患者ID ${patientIdText(patient.patientKey)}）` : `患者ID ${patientIdText(patient.patientKey)} の患者（氏名を読めません）`}
                   への連絡を記録する
                 </legend>
                 <div className="form-row">
@@ -670,7 +690,7 @@ function PatientHeader({
       {patient.readable ? (
         <div className="care-patient-fields">
           <span>
-            患者ID <span className="patient-number care-patient-id">{patient.patientKey.value}</span>
+            患者ID <span className="patient-number care-patient-id">{patientIdText(patient.patientKey)}</span>
           </span>
           <strong className="care-patient-name">{patient.name ?? '氏名なし'}</strong>
           {state !== null && <strong className="tag care-attention">{state}</strong>}
@@ -681,7 +701,7 @@ function PatientHeader({
       ) : (
         <div className="care-patient-fields">
           <span>
-            患者ID <span className="patient-number care-patient-id">{patient.patientKey.value}</span>
+            患者ID <span className="patient-number care-patient-id">{patientIdText(patient.patientKey)}</span>
           </span>
           <Notice kind="warning">
             連携元からこの患者を読めませんでした（氏名・予定・受診・連絡先は分かりません）。理由：{unreadableText(patient.unreadableReason)}
