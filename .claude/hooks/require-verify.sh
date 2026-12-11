@@ -16,6 +16,15 @@ started="$(now)"
 # 少なくとも1回の応答（秒の単位）がはさまるので、記録から5秒以内に呼ばれたものは同じ停止の並行の呼び出しとみなす。
 # 幅を外れても、し直しが並行とみなされて数えない（＝止める）側に倒れるだけで、早く終われることはない。
 parallel_window=5000000000
+# フックの時間の上限（秒）。.claude/settings.json の Stop（agent-role.sh stop）と、.claude/agents/developer.md・qa.md の
+# Stop の timeout と同じ値にする（.claude/hooks/test-require-verify-budget.sh が確かめる）。打ち切られると、Claude Code は
+# 止めない誤りとして扱い、担当は verify を通さずに終われてしまうので、「待ち＋ビルド・試験 < この上限」になるようにする。
+hook_timeout=3000
+# 重い試験の枠（scripts/heavy-slot.sh。#638）を取ってから verify が終わるまでに見込む時間（秒）。CIのバックエンドのジョブの
+# 上限（35分。.github/workflows/ci.yml）に、そのあとの軽い手順（スクリプトの試験・画面の検査）の5分を足したもの。
+# 枠の待ちは「呼ばれてから hook_timeout − heavy_reserve − 60秒」までで打ち切る（ZERO_HEAVY_WAIT_UNTIL）。理由と根拠は
+# docs/process/gate-details.md の「手元の重い試験の同時実行の上限」
+heavy_reserve=2400
 
 input="$(cat)"
 # PMが区切りを頼んだ担当（scripts/agents.sh wrapup）は引き止めない（#319。agent-role.sh と同じ確かめ。役割の定義の
@@ -112,6 +121,22 @@ count_failure() {
   block "${1:-}"
 }
 
+# 重い試験の枠が空かず、試験を流さずに止まったとき（verify の終了コード 75 と heavy-slot の文言）。失敗に数えずに止める。
+# 数えると、流していないのに3回目の「終了を認める」に届きうるため（#638 のレビュー）。止める側に倒れるので、通ることはない
+block_no_slot() {
+  {
+    echo "scripts/verify.sh は、重い試験の枠（ほかの担当が使っている）が空かなかったため、試験を流さずに止まりました${1:-}。失敗には数えていません。数分おいてから終えようとし直してください。"
+    echo "---- verify の出力（末尾） ----"
+    cat "${prefix}.noslot.log" 2>/dev/null
+  } >&2
+  exit 2
+}
+read -r noslot_state noslot_at < <(cat "${prefix}.noslot" 2>/dev/null) || true
+if [[ -n "$state" && "${noslot_state:-}" == "$state" && "${noslot_at:-}" =~ ^[0-9]+$ ]] && same_stop "$noslot_at"; then
+  # 並行に呼ばれた2つ目：先の方が枠を待って締め切りを過ぎたので、こちらも流さずに同じ結果を返す
+  block_no_slot "（同じ停止で並行に呼ばれた確かめの結果）"
+fi
+
 read -r failed_state failed_at < <(cat "${prefix}.failed" 2>/dev/null) || true
 if [[ -n "$state" && "${failed_state:-}" == "$state" && "${failed_at:-}" =~ ^[0-9]+$ ]]; then
   # 並行に呼ばれた2つ目（待っている間か、呼ばれる直前に先の方が落ちた）：同じ結果を返し、失敗の数は進めない
@@ -127,11 +152,22 @@ fi
 log="$(mktemp)"
 # ロックの記述子8は verify に渡さない（dotnet build が裏に残す MSBuild のノードなどが引き継ぐと、そのプロセスが
 # 終わるまでロックが外れず、次の確かめが待たされるため。scripts/pm-cycle.sh の 9>&- と同じ理由）
-if scripts/verify.sh 8>&- >"$log" 2>&1; then
-  rm -f "$counter" "$log" "${prefix}.failed" "${prefix}.failed.log" "${prefix}.released"
+# 枠の待ちの締め切り：この呼び出しが始まった時刻から、フックの上限 − 枠を取った後の見込み − 余裕60秒
+wait_until=$(( started / 1000000000 + hook_timeout - heavy_reserve - 60 ))
+ZERO_HEAVY_WAIT_UNTIL="$wait_until" scripts/verify.sh 8>&- >"$log" 2>&1
+rc=$?
+if (( rc == 0 )); then
+  rm -f "$counter" "$log" "${prefix}.failed" "${prefix}.failed.log" "${prefix}.released" "${prefix}.noslot" "${prefix}.noslot.log"
   echo "$state" >"${prefix}.passed"
   exit 0
 fi
+if (( rc == 75 )) && grep -q '^heavy-slot: 待ちの上限' "$log"; then
+  tail -n 20 "$log" >"${prefix}.noslot.log"
+  rm -f "$log"
+  echo "$state $(now)" >"${prefix}.noslot"
+  block_no_slot
+fi
+rm -f "${prefix}.noslot" "${prefix}.noslot.log"
 tail -n 60 "$log" >"${prefix}.failed.log"
 rm -f "$log"
 count_failure
