@@ -191,7 +191,9 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | Records | 下書きの保存・確定は、その記録の作成者だけ。確定者は作成者（DB の CHECK も確定者 ＝ 版の作成者を見る） | 確かめる（`records.draft_author_not_record_author`・`records.finalizer_not_author`） |
 | Records | 取り消した受付には記録を作れず、記録のある受付は取り消せない | 確かめる（`records.record_on_cancelled_encounter`） |
 | Records | 確定した版は、下書きの中身（4欄・診療の日時・最後の保存の日時）・版の番号・`revision` を写したもので、下書きはその版を指す | 確かめる（`records.version_differs_from_draft`・`records.version_without_draft`） |
-| Records | 確定できるのは、診療の日時が受付の診療日の中のときだけ | 確かめる（`records.clinical_at_outside_service_date`） |
+| Records | 確定できるのは、診療の日時が受付の診療日の中のときだけ | 確かめる（`records.clinical_at_outside_service_date`）。追記（`physician_addendum`）は除く（別の日に書けるため。`record-addenda.md` 3.5） |
+| Records | 追記の元は同じ患者・同じ受付（または同じく受付なし）の医師の SOAP で、指す版はその元の版 | 確かめる（`records.addendum_original_mismatch`・`records.addendum_version_mismatch`。DB の外部キー・トリガーも守る） |
+| Records | 取消した元の記録には生きている追記がない | 確かめる（`records.voided_original_has_live_addendum`） |
 | Records | 確定できる受付の状態（取消でない）、4欄がすべて空でない | 状態は上の「取り消した受付」で、4欄は DB の CHECK で守る |
 
 職種の変更の日時はアプリの時計（`TimeProvider`）、受付・記録の日時は DB の時計（`now()`）で書かれる。2つの時計のずれより短い間に職種の変更と行の作成が起きると、時点の判断を誤りうる（試験は、アプリの時計を固定した過去の日時にしているので、職種の変更はいつも記録より前になる）。職員の作成の日時より前の行（作られる前の職員が書いた行）は確かめない。同じ理由で、作成の日時（アプリの時計）と行の日時（DB の時計）を比べると、正しい行を拒みうるため。
@@ -345,7 +347,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `reception.department` | `id`, `code`, `name`, `displayOrder`, `active` | `id` |
 | `reception.encounter` | `id`, `patientId`, `serviceDate`, `acceptedAt`, `acceptedBy`, `departmentId`, `attendingPhysician`, `visitKind`, `sameDayReason`, `identityLinkAcknowledged`, `createRequestId` | `id` |
 | `reception.encounter_status_change` | `id`, `encounterId`, `sequence`, `fromStatus`, `toStatus`, `cause`, `reason`, `sourceId`, `changedAt`, `changedBy` | `encounterId`, `sequence` |
-| `records.clinical_record` | `id`, `patientId`, `recordContext`, `encounterId`, `recordType`, `author`, `createdAt`, `createRequestId` | `id` |
+| `records.clinical_record` | `id`, `patientId`, `recordContext`, `encounterId`, `recordType`, `author`, `createdAt`, `createRequestId`、`addendumOfRecordId`・`addendumOfVersionId`・`addendumOfVersionNumber`（版14から。#548） | `id` |
 | `records.record_draft` | `recordId`, `versionNumber`, `patientId`, `author`, `subjective`, `objective`, `assessment`, `plan`, `clinicalAt`, `revision`, `lastDraftedAt`, `finalizedVersionId` | `recordId`, `versionNumber` |
 | `records.record_version` | `id`, `recordId`, `patientId`, `versionNumber`, `supersedesVersionId`, `correctionReason`, `subjective`, `objective`, `assessment`, `plan`, `clinicalAt`, `lastDraftedAt`, `author`, `finalizedAt`, `finalizedBy`, `patientDemographicsVersion`, `finalizedFromRevision`, `finalizeRequestId` | `recordId`, `versionNumber` |
 | `audit.audit_entry` | `chainKind`, `chainSeq`, `entryId`, `occurredAt`, `actorKind`, `actorUserId`, `action`, `outcome`, `patientId`, `targetType`, `targetId`, `purpose`, `accessReason`, `clientAddress`, `correlationId`, `formatVersion`, `prevHash`, `entryHash` | `chainKind`, `chainSeq` |
@@ -381,6 +383,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版11（#560。実装の時点の main の版の次。#554 が版9、#531 が版10を使った）：診療支援層の保存先の8つの項目の種類（`care/*.ndjson`）を足し、`scope.excluded` から `care` を外す。`care.setting` は変更の記録から作り直す。版10以下の書き出しには `care` のファイルがなく、0件として読み、知らせ `care.not_in_export` を出す。版10以下を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 17節。
 - 版12（#540。実装の時点の main の版の次）：処方の取消の項目の種類 `orders.prescription_cancellation`（`orders/prescription_cancellation.ndjson`）を足し、処方の下書きに `attemptNumber`・`baseVersionId`・`baseVersionNumber`・`correctionReason`・`createRequestId`・`createdAt`、処方の版に `supersedesVersionNumber` を足した（`prescriptions.md` 15.10）。版11以前の書き出しは、取消0件・下書きは試み1・訂正なしとして読む。取り込みでは、訂正の下書きの元の版の食い違い（`orders.correction_base_mismatch`）、処方ごとに2つの生きている下書き（`orders.live_draft_duplicate`）、版の鎖の切れ（`orders.version_chain_broken`）、取消の食い違い・最新でない版の取消・訂正中の取消（`orders.cancellation_mismatch`・`orders.cancellation_not_latest`・`orders.cancellation_with_open_draft`）を拒む。
 - 版13（#612。実装の時点の main の版の次）：保険の4つの項目の種類（`patients/insurance.ndjson`・`insurance_version.ndjson`・`insurance_verification.ndjson`・`insurance_review_acknowledgement.ndjson`）と、それを指す組合せ番号の対応の3つ（`billing_link/insurance_combination_link.ndjson`・`insurance_combination_member.ndjson`・`insurance_combination_link_removal.ndjson`）を足し、`scope.excluded` から `patient_insurance` を外した。読める版は `[1, …, 13]`。版12以下の書き出しには保険のファイルがなく、0件として読み、知らせ `patients.insurance_not_in_export` を出す。版12以下を名乗りながら保険のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 19節。
+- 版14（#548）：`records/clinical_record.ndjson` に追記の3つの項目（`addendumOfRecordId`・`addendumOfVersionId`・`addendumOfVersionNumber`）を足した。読める版は `[1, …, 14]`。版13以下の書き出しにはこの項目がなく、追記のない記録として読む。版13以下を名乗りながらこの項目を持つ書き出しは、知らない項目として拒む。取り込みの順は、元の記録 → 版・下書き・破棄 → その元への追記（追記の取消を含む）→ 元の取消（`record-addenda.md` 10節）。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ

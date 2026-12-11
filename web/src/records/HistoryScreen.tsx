@@ -5,13 +5,14 @@
 // 開いている患者の共通の読み（useBackgroundRead）は使わない：60秒ごとの自動の読み直しと refresh の口が前提で、ここで使うと
 // 読むたびに閲覧の記録（REQ-704）が増えるか、サーバーに新しい口が要る。読むだけで、記録を変えない。表示は記録の内容を変えず、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
 import { useCallback, useEffect, useState } from 'react'
-import { staffName, type PatientDetail } from '../patients/api'
+import { staffName, type PatientDetail, type StaffRef } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
 import { Notice } from '../patients/ui'
 import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
 import { lineSummary } from '../prescriptions/format'
 import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
+import { AddendaSection } from './AddendaParts'
 import { PreinterviewView } from './PreinterviewPanel'
 import {
   fetchRecordHistory,
@@ -31,6 +32,8 @@ type Props = {
   patient: PatientDetail
   /** この患者を開いたときに選んだ理由（なければ null）。 */
   accessReason: string | null
+  /** 医師の記録を書けるか（追記の入口を出す。表示の補助で、許可はサーバーが決める。#548 の AD-1）。 */
+  canWriteAddendum?: boolean
 }
 
 type Result = { kind: 'ok'; history: RecordHistory } | { kind: 'failed'; message: string }
@@ -38,7 +41,7 @@ type Result = { kind: 'ok'; history: RecordHistory } | { kind: 'failed'; message
 /** 読んだ結果と、それを頼んだときの条件の印。いまの条件の印と違う結果は「読み込み中」として扱い、出さない。 */
 type State = { for: string; result: Result } | null
 
-export function HistoryScreen({ patient, accessReason }: Props) {
+export function HistoryScreen({ patient, accessReason, canWriteAddendum = false }: Props) {
   const failure = useFailureText()
   const [draftFilter, setDraftFilter] = useState<HistoryFilter>(noHistoryFilter)
   const [filter, setFilter] = useState<HistoryFilter>(noHistoryFilter)
@@ -167,7 +170,7 @@ export function HistoryScreen({ patient, accessReason }: Props) {
           </button>
         </>
       )}
-      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} />}
+      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onChanged={() => setReload((n) => n + 1)} />}
     </section>
   )
 }
@@ -187,14 +190,28 @@ function mergeEntries(history: RecordHistory): Entry[] {
   return all.sort((a, b) => Date.parse(b.row.clinicalAt) - Date.parse(a.row.clinicalAt))
 }
 
-function HistoryList({ history, appliedText, patient, accessReason }: { history: RecordHistory; appliedText: string | null; patient: PatientDetail; accessReason: string | null }) {
+function HistoryList({
+  history,
+  appliedText,
+  patient,
+  accessReason,
+  canWriteAddendum,
+  onChanged,
+}: {
+  history: RecordHistory
+  appliedText: string | null
+  patient: PatientDetail
+  accessReason: string | null
+  canWriteAddendum: boolean
+  onChanged: () => void
+}) {
   const entries = mergeEntries(history)
   const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => (t === 'preinterview' ? '予診の一部（身長・体重のほか）' : recordTypeLabels[t])).join('、')
   return (
     <>
-      {history.otherDrafts.length > 0 && (
+      {history.otherDrafts.some((d) => d.addendumOfRecordId === null) && (
         <Notice kind="info">
-          他の職員の下書き（未確定）があります：{history.otherDrafts.map((d) => staffName(d.author)).join('、')}。中身は書いた職員だけが見られます。
+          他の職員の下書き（未確定）があります：{history.otherDrafts.filter((d) => d.addendumOfRecordId === null).map((d) => staffName(d.author)).join('、')}。中身は書いた職員だけが見られます。
         </Notice>
       )}
       {omittedText !== null && <Notice kind="warning">{omittedText}は、あなたの職種ではこの一覧に出ません（{omittedText}がないという意味ではありません）。</Notice>}
@@ -213,7 +230,14 @@ function HistoryList({ history, appliedText, patient, accessReason }: { history:
               </li>
             ) : (
               <li key={`${e.row.recordId}:${e.row.versionId ?? 'draft'}`}>
-                <HistoryItem row={e.row} patient={patient} accessReason={accessReason} />
+                <HistoryItem
+                  row={e.row}
+                  patient={patient}
+                  accessReason={accessReason}
+                  otherAddendumAuthors={history.otherDrafts.filter((d) => d.addendumOfRecordId === e.row.recordId).map((d) => d.author)}
+                  canWriteAddendum={canWriteAddendum}
+                  onChanged={onChanged}
+                />
               </li>
             ),
           )}
@@ -230,7 +254,21 @@ function statusLabel(row: HistoryRow): string {
   return row.versionNumber >= 2 ? `訂正あり（第${row.versionNumber}版）` : '確定'
 }
 
-function HistoryItem({ row, patient, accessReason }: { row: HistoryRow; patient: PatientDetail; accessReason: string | null }) {
+function HistoryItem({
+  row,
+  patient,
+  accessReason,
+  otherAddendumAuthors,
+  canWriteAddendum,
+  onChanged,
+}: {
+  row: HistoryRow
+  patient: PatientDetail
+  accessReason: string | null
+  otherAddendumAuthors: readonly StaffRef[]
+  canWriteAddendum: boolean
+  onChanged: () => void
+}) {
   const draft = row.status === 'draft'
   const [versionsOpen, setVersionsOpen] = useState(false)
   return (
@@ -256,6 +294,19 @@ function HistoryItem({ row, patient, accessReason }: { row: HistoryRow; patient:
         </button>
       )}
       {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} />}
+      {!draft && row.versionId !== null && row.encounterId !== null && (
+        <AddendaSection
+          original={{ recordId: row.recordId, versionId: row.versionId, versionNumber: row.versionNumber, voided: row.voiding !== null, label: `診療の日時 ${formatDateTime(row.clinicalAt)} の記録` }}
+          patient={patient}
+          encounterId={row.encounterId}
+          addenda={row.addenda}
+          myDrafts={row.addenda.flatMap((a) => (a.status === 'draft' && a.revision !== null ? [{ ...a, revision: a.revision }] : []))}
+          otherDraftAuthors={otherAddendumAuthors}
+          hiddenVoidedCount={row.voidedAddendumCount}
+          canWrite={canWriteAddendum}
+          onChanged={onChanged}
+        />
+      )}
     </article>
   )
 }

@@ -113,6 +113,11 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 通し（症例） | `web/e2e/case01.e2e.ts`（CASE-01 の通し試験。本物のブラウザと本物のサーバー） |
 | 継続画面API | `tests/Zero.Api.Tests/CareSupport/Issue556CareScreenApiAcceptanceTests.cs`（画面のために足した API。#556） |
 | 継続画面 | `web/src/care/care.test.tsx`（継続管理の画面 K1〜K8。#556） |
+| 追記API | `tests/Zero.Api.Tests/Records/Issue548AddendumAcceptanceTests.cs`（記録の追記。#548） |
+| 追記DB | `tests/Zero.Api.Tests/Records/Issue548AddendumDatabaseTests.cs` |
+| 追記順 | `tests/Zero.Api.Tests/Records/Issue548OrderIndependenceTests.cs`（操作の順番を変えても成り立つか） |
+| 追記出入 | `tests/Zero.Api.Tests/TenantExport/Issue548ExportTests.cs` |
+| 追記画面 | `web/src/records/addenda.test.tsx`（画面X の追記の部品。#548） |
 
 ## 出典
 
@@ -405,6 +410,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - レセコンの受付から ZERO の受付を作る・結び付ける経路（持ち主が `receipt_system`。ADR-0035、`billing-link-m3.md` 6.4。BL-3 #429）：患者はレセコンの患者番号から患者の対応（`patient_link`）で決まり、受付の窓口で患者を開いてから作る守り（上の対策）を通らない。対応が1件誤っていれば（HZ-106）、別人の ZERO の受付ができる・既存の別人の受付に結び付き、医師はその受付から別人の診察画面を開いて書く。対策（設計で決めた。試験は予定の M3B-12、BL-3 で置く）：作る・結び付ける前に、レセコンの受付が返す患者の識別情報（氏名カナ・生年月日）と ZERO の患者の識別情報を並べて示し、職員の確かめ（`identityConfirmed`）を経る。サーバーは相手の受付を読み直して生年月日とカナの読みの鍵を比べ、合わない・比べられなければ 409 `receipt-patient-identity-mismatch` で止める（職員の確かめでは越えられない）。作る操作は、同一人物の疑いの印のある患者では窓口と同じく選択を求める（REQ-103 の7）。本文の患者と受付の患者が違えば 409 `record-context-mismatch`。応答と完了の知らせに患者を出す。残り：同じ読み・同じ生年月日の別人（双子など）に誤って対応づけていると、比べでは見分けられない（窓口の HZ-001 と同じ限界。画面の並べ表示で性別・住所などを見て確かめる）。
   - 受付の後に、別の患者だったと分かったときの付け替えの手順はない（受付を取り消して作り直すだけ）。
   - 書き出し・取り込み（#274）の経路で受付・記録が別の患者に結び付く危険は HZ-301 に書いた。
+  - 別の患者に書いた記録に追記が付いているとき（#548）は、追記の書き手が先に追記を取消（下書きなら破棄）してからでないと、元の記録を取消せない（HZ-150。追記API `HZ108_an_original_with_a_live_addendum_cannot_be_voided_until_the_addendum_is_voided_or_discarded`）。追記の書き手が不在だと取消が止まる。
 
 ### HZ-109 受付の状態を誤って進め・取り消し、待っている患者が見落とされる
 
@@ -747,6 +753,46 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 対策（設計。#530）：保険を指さない「確認できなかった」の行に、何についての確認か（`target_kind`。非NULL）を持たせ、同じ種類の、数える件を指す後の行でだけ解く。今の選択があれば、選んだ件と保険を指さない行だけで決め、選んだ件に確かめていないものがあれば `incomplete`。選択がなければ受付一覧の `insuranceSelected = false` で別に分かる。規則は Reception の中の1つの関数に置き、規則の表（6.3節の表の1〜14）をそのまま単体の試験にする。
 - 確かめている試験：まだない（`Issue530_REQ104_2_まとめの規則_<表の番号>_<内容>`、`Issue530_REQ104_2_確認できなかった受付が一覧で分かる` の名前で書く）。
 - まだ確かめていないこと：実装と受入テスト。画面で `incomplete` を「確認済み」と見分けられる出し方（13節の申し送り1）。保険を指さない行で職員が種類を誤って選んだときは、まとめも誤る（画面で既定値を置かない。13節の申し送り2）。
+
+### HZ-147 別の患者の記録に追記する（M3-19）
+
+- 起こりうること：医師が2つのタブで P1・P1'（同じ読み）を開き、P1 について電話で聞いた内容を、P1' の確定した記録に追記して確定する。または古い画面・別のタブの本文の患者・受付のまま追記を作る・保存する。
+- 害：別人の記録の下に、後から分かった情報（アレルギーの聞き取りなど）が結び付き、P1' の診療で使われる・P1 の診療で見落とされる。
+- 対策：追記の作成・保存・確定で、本文の患者・受付をパスの記録の患者・受付と照らし、違えば 409 `record-context-mismatch` で何も書かず、作成の拒否を記録に残す（`record-addenda.md` 6.0）。追記の患者は元の記録の患者と同じであることを、患者を含む複合の外部キーで DB が守り、受付が同じことは所有者のトリガー（ZR002）が守る（5.1・5.3）。画面は、追記の入口を元の記録のカードの［追記する］だけにし、要求の患者・受付は開いた受付の値、版はカードの版を送る（AD-1）。下書きのカードの見出しに元の記録・版と、確定の確かめに開いている患者を出す（AD-2）。
+- 確かめている試験：追記API `HZ101_creating_an_addendum_with_the_other_patients_id_or_encounter_is_409_record_context_mismatch_and_writes_nothing`・`HZ101_saving_and_finalizing_an_addendum_with_another_patient_is_409_and_writes_nothing`・`REQ322_2_an_addendum_is_shown_only_with_its_own_original_not_with_other_records_of_the_same_patient_or_of_the_same_reading_patient`。追記DB `HZ101_a_direct_insert_of_an_addendum_with_a_patient_different_from_the_original_is_refused_by_the_foreign_key`・`HZ101_a_direct_insert_of_an_addendum_with_an_encounter_different_from_the_original_is_refused_by_the_trigger`。追記順 `HZ101_HZ103_HZ108_invariants_hold_for_a_random_order_of_addendum_operations`（種 548・5480・54800）。追記出入 `HZ101_an_export_whose_addendum_names_a_patient_different_from_its_original_is_refused_and_nothing_is_imported`。追記画面「HZ-101：［追記する］は、開いた受付・患者とカードの版で送る…」。
+- まだ確かめていないこと：P1' の画面を P1 と読み違えて書くことは止められない（追記を取消して、正しい患者の記録に書き直す）。本物のブラウザの通し試験（設計メモ 11.2）はまだない。
+
+### HZ-148 元の記録だけを読み、追記を見落とす（M3-19）
+
+- 起こりうること：医師が過去の記録・受付ごとの記録を開いたとき、元の記録の下の追記（後から分かったアレルギーの聞き取りなど）に気づかずに判断する。
+- 害：後から分かった情報を使わずに処方・指示を決める。
+- 対策：追記は独立の行にせず、元の記録を開くといつも一緒に出す（受付ごとの一覧・過去の記録の一覧・版の一覧。`record-addenda.md` 7.2〜7.4）。元のカードに「追記あり（N件）」を出し、追記を書いた職員・確定の日時とともに元の本文の下に出す（AD-3）。看護師・管理栄養士も元の記録と一緒に読める。
+- 確かめている試験：追記API `REQ322_2_the_encounter_list_shows_the_addendum_under_the_original_and_not_as_its_own_row`・`REQ322_2_the_history_list_shows_addenda_under_the_original_and_hides_voided_ones_unless_asked`・`REQ322_2_the_version_list_of_the_original_names_its_addenda_and_the_version_list_of_the_addendum_names_the_original`・`REQ322_2_REQ701_nurses_and_dietitians_read_addenda_with_the_original_and_clerks_cannot`。追記画面「REQ-322-2：追記は元の記録のカードの中に「追記あり（N件）」と…」。
+- まだ確かめていないこと：期間・職種の絞り込みは元の行に当てるので、元が期間の外なら、期間の中に書いた追記も出ない（`record-addenda.md` 7.3 の【推測】）。画面H の追記の表示の画面の試験はまだない（API の試験だけ）。
+
+### HZ-149 訂正の前の版に対して書いた追記を、訂正した版の文に対するものとして読む（M3-19）
+
+- 起こりうること：第1版に対して書いた追記を、元を訂正した後の第2版の文に対するものとして読む。
+- 害：追記が前提にしていた記述が訂正で変わっているのに気づかず、追記の意味を取り違える。
+- 対策：追記は書き始めたときの元の版（ID と番号）を持ち、版の表への複合の外部キーで縛る。作成のときに最新でない版を送ると 409 `version-not-latest`（`record-addenda.md` 3.4・6.1）。元の今の版より小さい版を指す追記には、見出しに「第M版に対して書いた追記です（今は第K版）」を出す（AD-4）。
+- 確かめている試験：追記API `HZ103_an_addendum_on_a_version_that_is_not_the_latest_is_409_version_not_latest_without_content`・`REQ322_3_an_original_with_an_addendum_can_still_be_corrected_and_the_addendum_keeps_pointing_at_version_1`。追記DB `HZ103_a_direct_insert_of_an_addendum_pointing_at_an_unknown_or_foreign_version_or_with_a_broken_shape_is_refused`。追記画面「REQ-322-2：…元を後で訂正したら、追記が指す版を出す」。
+- まだ確かめていないこと：「指す版が元の最新の版」は DB では守らない（取り込みで第1版への追記が止まるため。5.3 の注）。アプリの作成の手順だけが守る。
+
+### HZ-150 取消した記録の下に有効な追記が残る（M3-19）
+
+- 起こりうること：別の患者に書いた記録を取消したのに、その記録に付けた追記が有効な記録として残る（取消と追記の作成が同時に走った場合を含む）。
+- 害：HZ-108 の害（別人の記録）が、追記の形で時系列に残る。
+- 対策：生きている追記（下書き・確定）がある元の記録は取消せない（409 `record-has-live-addenda`。追記の書き手が先に取消・破棄する。`record-addenda.md` 3.3 の V1・6.4）。DB でも、取消のトリガーが生きている追記を拒み、追記の INSERT のトリガーが取消した元を拒む。どちらも元の記録の勧告ロックを取るので、同時に走っても1件ずつになる（5.3）。取り込みでは、取消した元に生きた追記が残るファイルを拒む（`records.voided_original_has_live_addendum`）。画面は、有効な追記がある記録の［取消にする］で確かめを開かず、追記の書き手と状態を出す（AD-5）。
+- 確かめている試験：追記API `HZ108_an_original_with_a_live_addendum_cannot_be_voided_until_the_addendum_is_voided_or_discarded`・`HZ108_an_addendum_to_a_voided_record_is_409_record_voided`。追記DB `HZ108_a_direct_insert_of_a_voiding_of_an_original_with_a_live_addendum_is_refused_by_the_trigger`・`HZ108_concurrent_addendum_insert_then_voiding_of_the_original_the_voiding_waits_and_is_refused`・`HZ108_concurrent_voiding_of_the_original_then_addendum_insert_the_addendum_waits_and_is_refused`・`HZ108_a_direct_insert_of_an_addendum_to_a_voided_record_or_to_an_addendum_is_refused_by_the_trigger`。追記順（c）。追記出入 `HZ108_addenda_with_their_originals_and_voidings_round_trip_unchanged_in_the_import_order_of_the_design`・`HZ108_an_export_without_the_voiding_row_of_an_addendum_whose_original_is_voided_is_refused_and_nothing_is_imported`。追記画面「HZ-108：有効な追記（確定・他の医師の下書き）がある記録の［取消にする］は…」。
+- まだ確かめていないこと：追記の書き手が不在（非番・退職）だと、元の記録を取消せない（`record-addenda.md` 12節の1。`record-corrections.md` 15節の3 の見直しの条件に足した）。書き直し（RC メモ 6.4）では追記を写さない（12節の2）。
+
+### HZ-151 追記に書いた内容が会計に届くと思い込む（M3-19）
+
+- 起こりうること：医師が追記に「この検査も行った」と書き、指示（検査・処方）を足さずに終える。
+- 害：行った検査・処方が会計に載らない、または院内の指示の記録から漏れる。
+- 対策：追記は会計連携の事実（`IEncounterRecordFacts` の件数・時刻・`ChangeCount`）に数えず、受付の状態も動かさない（`record-addenda.md` 3.6・4.2）。追記の欄と確定の確かめに「会計に関わる内容（行った検査・処方など）は、追記ではなく指示で入れてください」を出す（AD-6）。
+- 確かめている試験：追記API `REQ505_1_finalizing_voiding_and_discarding_addenda_do_not_change_the_billing_facts_of_the_encounter_or_its_status`・`REQ322_1_an_addendum_can_be_finalized_on_another_day_and_while_a_prescription_or_order_draft_is_open_and_does_not_move_the_encounter`。追記画面「HZ-101：［追記する］は…」（注意の文）。
+- まだ確かめていないこと：注意を読まないことは止められない（対策の限界）。
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 

@@ -100,6 +100,8 @@ const PERM = {
   billing: 'billing.operate.view',
   /** 過去の記録（画面H。docs/specs/record-history.md）。医師・看護師・管理栄養士。 */
   history: 'record.history.read.view',
+  /** 医師の記録を書く（画面H の追記の入口。#548 の AD-1。医師だけ。表示の補助で、最後はサーバーの 403）。 */
+  recordWrite: 'record.physician.write',
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
   appointments: 'appointment.manage.view',
   nutritionAppointments: 'appointment.manage.nutrition.view',
@@ -1089,7 +1091,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {view === 'history' &&
               opened !== null &&
               (can(PERM.history) ? (
-                <HistoryScreen key={`${opened.ref.patientId}:${opened.token}`} patient={opened.detail} accessReason={opened.ref.accessReason} />
+                <HistoryScreen key={`${opened.ref.patientId}:${opened.token}`} patient={opened.detail} accessReason={opened.ref.accessReason} canWriteAddendum={can(PERM.recordWrite)} />
               ) : (
                 denied
               ))}
