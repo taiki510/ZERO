@@ -56,7 +56,6 @@ const unreadableLabels: Readonly<Record<string, string>> = {
   'identity-mismatch': '連携元の患者の生年月日が、登録のときに確かめた日と違います（別の人を指している可能性があります）',
   'identity-unconfirmed': '登録のときの本人の確かめの記録がありません',
   ambiguous: '連携元で同じ患者IDの患者が複数います',
-  inactive: '連携元で使われていない記録です',
   malformed: '連携元の患者の記録の形が正しくありません',
 }
 
