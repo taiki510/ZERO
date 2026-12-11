@@ -1,0 +1,351 @@
+/*
+ * 見た目の決まり（docs/specs/visual-design.md）を、T1 の器（#661、design/mocks/ の frame.css の配置）に当てた見本の CSS（#662）。
+ * 色・文字・余白・形の値は、すべて tokens.css の変数から読む。このファイルには色や文字の大きさの直接の値を書かない
+ * （配置の寸法 --band1-h などは T1 の器の値で、見た目の値ではない）。
+ * 外部から何も読み込まない（字体も端末のもの）。
+ */
+@import url("tokens.css");
+
+:root {
+  /* 器の寸法（T1 の frame.css と同じ値。見た目の値ではない） */
+  --band1-h: 40px;
+  --band2-h: 76px;
+  --nav-w: 184px;
+}
+@media (min-width: 1600px) {
+  :root { --nav-w: 208px; }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-body);
+  line-height: var(--zero-line-height-body);
+  color: var(--zero-color-text);
+  background: var(--zero-color-bg);
+}
+h1, h2, h3 { line-height: var(--zero-line-height-dense); }
+.sub { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); }
+.mono, .num { font-family: var(--zero-font-mono); font-variant-numeric: tabular-nums; }
+.num { text-align: right; white-space: nowrap; }
+
+/* ---------- ボタン（7節の部品1） ---------- */
+button, .btn {
+  font: inherit;
+  font-size: var(--zero-font-size-body);
+  min-height: var(--zero-control-height);
+  padding: 0 var(--zero-control-padding-x);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover { background: var(--zero-color-surface-muted); }
+button:focus-visible, .is-focus, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible, [role="tab"]:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+/* 主な操作：塗りの強調色。1つの画面に1つまで */
+button.primary {
+  background: var(--zero-color-accent);
+  border-color: var(--zero-color-accent);
+  color: var(--zero-color-on-accent);
+  font-weight: var(--zero-font-weight-bold);
+}
+/* 重い操作（確定・取消・送信）：塗らず、太い濃い枠と太字。主な操作・保存と形を変える（UI-2-6） */
+button.heavy {
+  background: var(--zero-color-surface);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  color: var(--zero-color-text);
+  font-weight: var(--zero-font-weight-bold);
+  padding: 0 var(--zero-space-4);
+}
+/* 控えめな操作（行の中の「O欄に引用」など）：枠だけ、文字は通常 */
+button.quiet { border-color: var(--zero-color-border); min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); }
+/* 押せない：薄くしすぎない。押せない理由を近くに文字で出す（UI-5-7） */
+button:disabled, button.is-disabled {
+  background: var(--zero-color-disabled-bg);
+  color: var(--zero-color-disabled-text);
+  border-style: dashed;
+  border-color: var(--zero-color-border-control);
+  cursor: not-allowed;
+  font-weight: var(--zero-font-weight-regular);
+}
+.link { color: var(--zero-color-accent); text-decoration: underline; background: none; border: 0; padding: 0; min-height: 0; }
+
+/* ---------- 入力欄（部品2） ---------- */
+input[type="text"], input:not([type]), textarea, select, .box {
+  font: inherit;
+  font-size: var(--zero-font-size-body);
+  min-height: var(--zero-control-height);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+}
+.field-error input, .field-error .box, input.is-error {
+  border: var(--zero-border-width-strong) solid var(--zero-color-safety);
+}
+.field-msg-error { color: var(--zero-color-safety); font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-bold); }
+.field-hint { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); }
+input[readonly], .is-readonly { background: var(--zero-color-surface-muted); border-style: solid; border-color: var(--zero-color-border); }
+label { font-weight: var(--zero-font-weight-bold); }
+
+/* ---------- 状態のラベル（部品3。UI-4 の表の形） ---------- */
+.state {
+  display: inline-block;
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  padding: 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  white-space: nowrap;
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+}
+.state.draft { border-style: dashed; background: var(--zero-color-draft-subtle); }
+.state.confirmed { border-style: solid; }
+.state.unconfirmed { border-width: var(--zero-border-width-strong); font-weight: var(--zero-font-weight-bold); }
+.state.voided { background: var(--zero-color-voided-subtle); }
+.state.plain { border-color: var(--zero-color-border-control); }
+
+/* ---------- 印（部品4）：安全の印だけが赤 ---------- */
+.mark {
+  display: inline-block;
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  padding: 0 var(--zero-space-2);
+  background: var(--zero-color-surface);
+  font-size: var(--zero-font-size-sub);
+  white-space: nowrap;
+}
+.mark.allergy, .allergy-line {
+  border: var(--zero-border-width-strong) solid var(--zero-color-safety);
+  color: var(--zero-color-safety);
+  background: var(--zero-color-safety-subtle);
+  font-weight: var(--zero-font-weight-bold);
+}
+.mark.caution { border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); color: var(--zero-color-caution); background: var(--zero-color-caution-subtle); font-weight: var(--zero-font-weight-bold); }
+.allergy-line { padding: var(--zero-space-1) var(--zero-space-2); margin-bottom: var(--zero-space-2); font-size: var(--zero-font-size-body); border-radius: var(--zero-radius-control); }
+
+/* ---------- 知らせ（部品5。UI-6-9：文字の見出し＋枠の形で区別） ---------- */
+.notice {
+  display: flex; gap: var(--zero-space-2); align-items: baseline;
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-left-width: calc(var(--zero-indicator-width) + 2px);
+  border-radius: var(--zero-radius-control);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  background: var(--zero-color-surface);
+}
+.notice > b { white-space: nowrap; }
+.notice.error { border-color: var(--zero-color-safety); background: var(--zero-color-safety-subtle); }
+.notice.error > b { color: var(--zero-color-safety); }
+.notice.caution { border-color: var(--zero-color-caution-border); background: var(--zero-color-caution-subtle); }
+.notice.caution > b { color: var(--zero-color-caution); }
+.notice.success { border-color: var(--zero-color-success); background: var(--zero-color-success-subtle); border-left-width: var(--zero-border-width-strong); }
+.notice.success > b { color: var(--zero-color-success); }
+.notice.info { border-color: var(--zero-color-border-control); }
+
+/* ---------- 枠：帯1・帯2（器は T1。値だけを当てる） ---------- */
+.app { display: grid; grid-template-rows: var(--band1-h) var(--band2-h) minmax(0, 1fr); height: 100vh; }
+.band1 {
+  display: flex; align-items: center; gap: var(--zero-space-4);
+  padding: 0 var(--zero-space-3);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-header-bg); color: var(--zero-color-header-text);
+  font-size: var(--zero-font-size-sub);
+}
+.band1 .product { font-weight: var(--zero-font-weight-bold); }
+.band1 .env { border: var(--zero-border-width) solid currentColor; padding: 0 var(--zero-space-1); border-radius: var(--zero-radius-control); }
+.band1 .spacer { flex: 1; }
+.band1 button { min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); }
+.band2 {
+  display: grid; grid-template-rows: auto auto; align-content: center; gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+.band2 .ids { display: flex; gap: var(--zero-space-5); align-items: baseline; white-space: nowrap; }
+.band2 .ids .k { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); margin-right: var(--zero-space-1); }
+.band2 .ids .name { font-size: var(--zero-font-size-patient-name); font-weight: var(--zero-font-weight-bold); }
+.band2 .ids .pid { font-weight: var(--zero-font-weight-bold); }
+.band2 .marks { display: flex; gap: var(--zero-space-2); align-items: center; }
+.band2 .stamp { margin-left: auto; }
+
+.below { display: grid; grid-template-columns: var(--nav-w) minmax(0, 1fr); min-height: 0; }
+nav.places {
+  border-right: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  overflow-y: auto; padding: var(--zero-space-2) 0;
+}
+nav.places h2 { font-size: var(--zero-font-size-sub); color: var(--zero-color-text-muted); margin: var(--zero-space-3) var(--zero-space-3) var(--zero-space-1); font-weight: var(--zero-font-weight-regular); }
+nav.places ul { list-style: none; margin: 0; padding: 0; }
+nav.places a {
+  display: block; padding: var(--zero-space-1) var(--zero-space-3);
+  color: var(--zero-color-text); text-decoration: none;
+  border-left: var(--zero-indicator-width) solid transparent;
+}
+nav.places a:hover { background: var(--zero-color-surface-muted); }
+/* 選んでいる行き先：左の太い線＋太字＋淡い強調色（色だけにしない） */
+nav.places a[aria-current="page"] { border-left-color: var(--zero-color-accent); font-weight: var(--zero-font-weight-bold); background: var(--zero-color-accent-subtle); }
+nav.places .patient-group { border-top: var(--zero-border-width) solid var(--zero-color-border); margin-top: var(--zero-space-2); padding-top: var(--zero-space-1); }
+nav.places .patient-group h2 { color: var(--zero-color-text); font-weight: var(--zero-font-weight-bold); }
+nav.places .indent a { padding-left: var(--zero-space-6); }
+.later { outline: var(--zero-border-width-strong) dashed var(--zero-color-border-control); outline-offset: -2px; }
+.tag-later { display: inline-block; font-size: var(--zero-font-size-sub); color: var(--zero-color-text-muted); border: var(--zero-border-width) dashed var(--zero-color-border-control); padding: 0 var(--zero-space-1); margin-left: var(--zero-space-1); font-weight: var(--zero-font-weight-regular); }
+
+main { min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.screen-head {
+  display: flex; align-items: center; gap: var(--zero-space-4); flex-wrap: wrap;
+  padding: var(--zero-space-2) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+.screen-head h1 { font-size: var(--zero-font-size-heading-1); margin: 0; }
+.screen-head .spacer { flex: 1; }
+.screen-body { min-height: 0; overflow: auto; }
+.screen-foot {
+  display: flex; align-items: center; gap: var(--zero-space-3);
+  padding: var(--zero-space-2) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+.screen-foot .spacer { flex: 1; }
+
+/* ---------- 面（パネル）とタブ（部品6） ---------- */
+.pane {
+  min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  box-shadow: var(--zero-shadow-panel);
+  overflow: hidden;
+}
+.pane > .tabs { display: flex; flex-wrap: wrap; border-bottom: var(--zero-border-width) solid var(--zero-color-border-strong); background: var(--zero-color-header-bg); }
+.pane > .tabs [role="tab"] {
+  border: 0; border-right: var(--zero-border-width) solid var(--zero-color-border); border-radius: 0;
+  background: transparent; color: var(--zero-color-header-text);
+  padding: 0 var(--zero-space-3); min-height: var(--zero-control-height);
+}
+/* 選んでいるタブ：下の太い線＋太字＋地の色（色だけにしない） */
+.pane > .tabs [role="tab"][aria-selected="true"] {
+  background: var(--zero-color-surface); color: var(--zero-color-text);
+  font-weight: var(--zero-font-weight-bold);
+  box-shadow: inset 0 calc(-1 * var(--zero-indicator-width)) 0 var(--zero-color-accent);
+}
+.pane > .content { min-height: 0; overflow: auto; padding: var(--zero-space-2) var(--zero-space-3); }
+.pane h2, .pane h3 { font-size: var(--zero-font-size-heading-3); margin: var(--zero-space-2) 0 var(--zero-space-1); }
+.kv { display: grid; grid-template-columns: max-content 1fr max-content; gap: var(--zero-space-1) var(--zero-space-3); align-items: center; }
+hr.soft { border: 0; border-top: var(--zero-border-width) solid var(--zero-color-border); margin: var(--zero-space-2) 0; }
+p { margin: var(--zero-space-1) 0; }
+
+/* ---------- 表（部品7） ---------- */
+table.rows, table.list { border-collapse: collapse; width: 100%; }
+table.rows th, table.rows td, table.list th, table.list td {
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  padding: var(--zero-table-cell-padding-y) var(--zero-space-2);
+  text-align: left; vertical-align: top;
+  line-height: var(--zero-line-height-dense);
+}
+table.rows th, table.list th {
+  font-weight: var(--zero-font-weight-bold); font-size: var(--zero-font-size-sub);
+  background: var(--zero-color-surface-muted); color: var(--zero-color-text);
+  position: sticky; top: 0;
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+table.list td { white-space: nowrap; }
+table.list tr:hover td { background: var(--zero-neutral-50); }
+/* 選んでいる行：上下の太い線＋淡い強調色＋先頭の「選択中」（色だけにしない） */
+table.list tr.selected td { background: var(--zero-color-accent-subtle); border-top: var(--zero-border-width-strong) solid var(--zero-color-accent); border-bottom: var(--zero-border-width-strong) solid var(--zero-color-accent); }
+table.list tr.voided td { background: var(--zero-color-voided-subtle); color: var(--zero-color-text-muted); }
+table.list .row-mark { display: block; font-size: var(--zero-font-size-sub); white-space: normal; }
+th.num, td.num { text-align: right; }
+
+/* ---------- 診察画面（配置は T1 の器のまま） ---------- */
+.exam-grid { height: 100%; display: grid; gap: var(--zero-panel-gap); padding: var(--zero-panel-gap); grid-template-columns: minmax(340px, 38%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.write { min-height: 0; display: grid; gap: var(--zero-panel-gap); grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr); }
+/* 記録の面（下書き）：破線の枠＋下書きの地＋「下書き」のラベル（UI-4 の表） */
+.soap {
+  min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-draft-subtle);
+  padding: var(--zero-space-2);
+  gap: var(--zero-space-1);
+}
+.soap-head { display: flex; gap: var(--zero-space-3); align-items: center; flex-wrap: wrap; }
+.soap-head .spacer { flex: 1; }
+.soap-fields { min-height: 0; display: grid; gap: var(--zero-space-2) var(--zero-space-3); grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.field { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--zero-space-half); }
+.field .box { min-height: 0; overflow: auto; white-space: pre-wrap; }
+.quote { border-bottom: var(--zero-border-width) dotted var(--zero-color-border-strong); }
+@media (min-width: 1600px) {
+  .exam-grid { grid-template-columns: minmax(380px, 30%) minmax(0, 1fr) minmax(440px, 32%); }
+  .write { display: contents; }
+  .soap-fields { grid-template-columns: 1fr; grid-template-rows: repeat(4, 1fr); }
+}
+
+/* ---------- 受付一覧 ---------- */
+.filters { display: flex; gap: var(--zero-space-4); align-items: center; flex-wrap: wrap; padding: var(--zero-space-2) var(--zero-space-4); border-bottom: var(--zero-border-width) solid var(--zero-color-border); background: var(--zero-color-surface); }
+.list-wrap { padding: var(--zero-space-2) var(--zero-space-4); }
+.list-wrap > .pane { display: block; }
+.selected-bar { display: flex; flex-direction: column; gap: var(--zero-space-1); padding: var(--zero-space-2) var(--zero-space-4); border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong); background: var(--zero-color-surface); }
+.selected-bar .who { font-size: var(--zero-font-size-heading-2); }
+.selected-bar .acts { display: flex; gap: var(--zero-space-2); align-items: center; }
+.selected-bar .acts .spacer { flex: 1; }
+
+/* ---------- 患者の基本情報 ---------- */
+.patient-grid { display: grid; gap: var(--zero-space-3); padding: var(--zero-space-3) var(--zero-space-4); grid-template-columns: 1fr 1fr; align-items: start; }
+.patient-grid .wide { grid-column: 1 / -1; }
+.card {
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  box-shadow: var(--zero-shadow-panel);
+  padding: var(--zero-space-2) var(--zero-space-3);
+}
+.card h2 { font-size: var(--zero-font-size-heading-2); margin: 0 0 var(--zero-space-2); display: flex; gap: var(--zero-space-3); align-items: center; }
+.card h2 .spacer { flex: 1; }
+.card.today { border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
+.steps { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.steps .arrow { color: var(--zero-color-text-muted); }
+dl.kv2 { display: grid; grid-template-columns: max-content 1fr; gap: var(--zero-space-1) var(--zero-space-4); margin: 0; }
+dl.kv2 dt { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); }
+dl.kv2 dd { margin: 0; }
+@media (min-width: 1600px) {
+  .patient-grid { grid-template-columns: 1fr 1fr 1fr; }
+}
+
+/* ---------- 部品の見本の画面（parts.html） ---------- */
+.parts { padding: var(--zero-space-4); display: grid; gap: var(--zero-space-4); grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); align-items: start; }
+.parts section { background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-panel); padding: var(--zero-space-3); box-shadow: var(--zero-shadow-panel); }
+.parts h2 { font-size: var(--zero-font-size-heading-2); margin: 0 0 var(--zero-space-2); }
+.row { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; margin: var(--zero-space-2) 0; }
+.stack { display: grid; gap: var(--zero-space-2); }
+
+/* ---------- 確かめのダイアログ（部品8・画面の型4） ---------- */
+.dialog-backdrop { position: fixed; inset: 0; background: var(--zero-color-backdrop); display: grid; place-items: center; }
+.dialog {
+  width: min(720px, 92vw); max-height: 90vh; overflow: auto;
+  background: var(--zero-color-surface);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  box-shadow: var(--zero-shadow-dialog);
+  padding: var(--zero-space-4) var(--zero-space-5);
+  display: grid; gap: var(--zero-space-3);
+}
+.dialog h2 { font-size: var(--zero-font-size-heading-1); margin: 0; }
+.dialog .who { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-2) var(--zero-space-3); background: var(--zero-color-surface-muted); }
+.dialog .who .name { font-size: var(--zero-font-size-heading-2); font-weight: var(--zero-font-weight-bold); }
+.dialog .acts { display: flex; gap: var(--zero-space-3); align-items: center; border-top: var(--zero-border-width) solid var(--zero-color-border); padding-top: var(--zero-space-3); }
+.dialog .acts .spacer { flex: 1; }
+.dialog-backdrop.demo { position: static; padding: var(--zero-space-5); }
+/* タブの列の地は案によって濃い（案C）。タブに触れたときに地を変えず、下線で示す */
+.pane > .tabs [role="tab"]:hover { background: transparent; text-decoration: underline; }
+.pane > .tabs [role="tab"][aria-selected="true"]:hover { background: var(--zero-color-surface); }
+/* 一覧の表は面（surface）の上に置く（案Bでは地が灰になるため。visual-design.md 2.7節） */
+.list-wrap table.list { background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border); }

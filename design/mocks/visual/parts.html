@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：部品の形と状態・確かめのダイアログ（#662）</title>
+<link rel="stylesheet" href="components.css">
+</head>
+<body>
+<!--
+  部品の見本（docs/specs/visual-design.md の5節・6節、docs/specs/ui-writing.md の文の型）。値・氏名はすべて架空。
+  フォーカス・押せない・選んでいる・誤りの状態を、並べて見られるように静的に描いている（.is-focus は撮影用にフォーカスの見た目だけを付けたもの）。
+-->
+<div class="parts">
+  <section aria-label="ボタン">
+    <h2>ボタン</h2>
+    <div class="row"><button class="primary">下書きを保存する</button><span class="sub">主な操作（1画面に1つ）</span></div>
+    <div class="row"><button>薬を足す</button><button class="quiet">O欄に引用</button><span class="sub">通常・控えめ</span></div>
+    <div class="row"><button class="heavy">内容を確かめて確定する</button><span class="sub">重い操作（塗らない・太い枠）</span></div>
+    <div class="row"><button class="is-focus">薬を足す</button><button class="primary is-focus">下書きを保存する</button><span class="sub">フォーカス</span></div>
+    <div class="row"><button class="heavy" disabled>取消にする</button><span class="field-hint">理由を入れると押せます</span></div>
+  </section>
+
+  <section aria-label="入力欄">
+    <h2>入力欄</h2>
+    <div class="stack">
+      <div class="stack"><label for="p1">患者ID</label><input id="p1" class="mono" value="0000101"><span class="field-hint">7桁の数字</span></div>
+      <div class="stack"><label for="p2">体重（kg）</label><input id="p2" class="mono is-focus" value="58.4"></div>
+      <div class="stack field-error"><label for="p3">日数</label><input id="p3" class="mono" value="２８日" aria-invalid="true"><span class="field-msg-error">日数は半角の数字で入れてください（例：28）。</span></div>
+      <div class="stack"><label for="p4">登録した職員</label><input id="p4" value="架空 事務子" readonly><span class="field-hint">書き換えられない欄</span></div>
+    </div>
+  </section>
+
+  <section aria-label="状態のラベルと印">
+    <h2>状態のラベルと印</h2>
+    <div class="row"><span class="state draft">下書き</span><span class="state confirmed">確定</span><span class="state confirmed">訂正あり（第2版）</span><span class="state voided">取消</span><span class="state unconfirmed">未確認</span></div>
+    <div class="row"><span class="state draft">代行入力・未確定（入力：架空 看子、指示：架空 一郎 医師）</span></div>
+    <div class="row"><span class="state plain">受付済み</span><span class="state plain">予診済み</span><span class="state plain">診察中</span><span class="state plain">会計待ち</span></div>
+    <div class="row"><span class="mark allergy">アレルギー：あり（薬 1件）</span><span class="mark caution">アレルギー：未確認</span><span class="mark">アレルギー：なし（確認済み）</span></div>
+    <div class="row"><span class="mark">同じ読みの患者あり</span><span class="mark caution">選び直しが要る：販売中止</span></div>
+  </section>
+
+  <section aria-label="知らせ">
+    <h2>知らせ</h2>
+    <div class="stack">
+      <div class="notice error" role="alert"><b>エラー</b><span>保存できませんでした。入力は残っています。通信を確かめて、もう一度［下書きを保存する］を押してください。</span></div>
+      <div class="notice caution"><b>注意</b><span>保存していない入力があります。</span></div>
+      <div class="notice success" role="status"><b>完了</b><span>保存しました（10:12）。</span></div>
+      <div class="notice info"><b>お知らせ</b><span>まだ診察を始めていません（予診済み）。［診察を始める］で記録を書けます。</span></div>
+    </div>
+  </section>
+
+  <section aria-label="一覧の行の状態">
+    <h2>一覧の行</h2>
+    <table class="list">
+      <thead><tr><th>受付</th><th>氏名</th><th>状態</th></tr></thead>
+      <tbody>
+        <tr><td>10:34</td><td>架空 五月</td><td><span class="state plain">予診済み</span></td></tr>
+        <tr class="selected" aria-selected="true"><td>09:55<span class="row-mark"><b>選択中</b></span></td><td>架空 春子</td><td><span class="state plain">診察終了</span></td></tr>
+        <tr class="voided"><td>09:31</td><td>架空 三郎</td><td><span class="state voided">取消</span></td></tr>
+      </tbody>
+    </table>
+    <p class="sub">空のとき：「本日の受付はありません（絞り込み：診察待ち）」</p>
+  </section>
+
+  <section aria-label="タブ">
+    <h2>面とタブ</h2>
+    <div class="pane">
+      <div class="tabs" role="tablist" aria-label="指示の面">
+        <button role="tab" aria-selected="true">処方（下書き 2）</button>
+        <button role="tab">検査の指示（0）</button>
+        <button role="tab" class="is-focus">文書</button>
+      </div>
+      <div class="content"><p>選んでいるタブは、下の太い線・太字・白い地で示す。</p></div>
+    </div>
+  </section>
+</div>
+
+<!-- 画面の型4：確かめのダイアログ（重い操作。UI-5-1・5-3・5-4） -->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <h2 id="dlg-title">記録と処方を確定する</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+    <p>次の内容を確定します。確定した後は、訂正でだけ直せます。</p>
+    <table class="rows">
+      <thead><tr><th>種類</th><th>内容</th></tr></thead>
+      <tbody>
+        <tr><td>記録</td><td>S：低血糖の症状なし。間食が増えた（夕方）。<br>O：血圧 138/82 mmHg（本日 予診）　体重 58.4 kg（本日 予診）</td></tr>
+        <tr><td>処方</td><td>架空血糖降下薬X 1回1錠 1日2回 朝夕食後 28日分<br>架空降圧薬Y 1回1錠 1日1回 朝食後 28日分</td></tr>
+      </tbody>
+    </table>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">確定する</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

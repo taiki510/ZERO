@@ -925,7 +925,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 1. `GET /conditions` に、連携元の種類（`sourceKind`：`zero`・`fixture` など）を足す。［本体で患者を開く］を連携元が本体のときだけ出すため。
 2. `GET /tasks/{id}` の `appointments[]` に開始の日時（`start`）を足す。`lastAppointment` も同じ。予約ありで閉じるときに、日付だけでは同じ日の別の予約と見分けられないため。
 3. `409 version-conflict` の本文に、最後に変えた職員の表示名・日時・変えたのが自分か、を足す（UI-6-7。`ui-guidelines.md` 12節の未決と同じ形）。足せないときは画面は 12.8 の「誰が」なしの文にする。
-4. 担当の候補の読み：`GET /api/care/staff-candidates`（`care.task.handle`）。`ListStaffWithOperationAsync`（6.8）の結果（職員のID・表示名・職種）と、自分か（`isCurrentUser`）を返す。ログインの利用者IDは返さない（#556 の PM の推奨。同じ氏名の見分けは職員のIDの末尾で行う。12.6）。Access の公開の口は職種も返すように変えた。職種は `ui-guidelines.md` 9節の言葉で出す。
+4. 担当の候補の読み：`GET /api/care/staff-candidates`（`care.task.handle`）。`ListStaffWithOperationAsync`（6.8）の結果（職員のID・表示名・職種）と、自分か（`isCurrentUser`）を返す。ログインの利用者IDは返さない（#556 の PM の推奨。同じ氏名の見分けは職員のIDの末尾で行う。12.6）。Access の公開の口は職種も返すように変えた。職種は `ui-writing.md` 6節の言葉で出す。
 5. `GET /tasks` の `stillMatchingAfterClose[]` に、連携元の患者の表示（`patient`。一覧の行と同じ形。読めなければ患者IDだけ）を足す。また、行ごとの担当に「自分か」（`assignee.isCurrentUser`）を足す（セッションの応答に職員のIDがないため。「自分の作業」の件数を、1回の読みで出す）。
 6. 作業を閉じるときに台帳も終える（他院へ移った）。形は PR #581 の設計担当のレビューで決めた（この節と 5.1・5.2・8.2〜8.5 の本文は、#556 の実装の PR で揃える）。
    - `GET /tasks/{id}` に `enrollment`（`enrollmentId`・`version`・`status`・`primaryStaff`）を足す。
