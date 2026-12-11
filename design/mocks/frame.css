@@ -1,0 +1,164 @@
+/*
+ * 中核の画面の「器」の見本（#661、docs/specs/experience-design.md）。
+ * 配置（どこに何が収まるか）だけを見せる。色・文字の段階・余白の刻みは T2（#662、docs/specs/visual-design.md）で決める。
+ * ここでは灰色を基調にし、赤系はアレルギーの印だけに使う（UI-8-4）。外部から何も読み込まない（字体も端末のもの）。
+ */
+:root {
+  --band1-h: 40px;
+  --band2-h: 72px;
+  --nav-w: 176px;
+  --line: #6b6b6b;
+  --line-soft: #c4c4c4;
+  --bg-soft: #f2f2f2;
+  --bg-draft: #fff8dc;
+  --text: #1a1a1a;
+  --text-sub: #4a4a4a;
+  --focus: #0b57d0;
+  --safety: #a0101e;
+}
+@media (min-width: 1600px) {
+  :root { --nav-w: 208px; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: system-ui, "Noto Sans CJK JP", "Noto Sans JP", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text);
+  background: #fff;
+}
+button {
+  font: inherit;
+  font-size: 15px;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: #fff;
+  color: var(--text);
+}
+button.primary { border-width: 2px; font-weight: 700; }
+button.heavy { border-width: 2px; font-weight: 700; background: var(--bg-soft); }
+.sub { color: var(--text-sub); font-size: 14px; }
+.mono { font-family: ui-monospace, "Noto Sans Mono CJK JP", monospace; }
+.later { outline: 2px dashed #8a8a8a; outline-offset: -2px; }
+.later::after { content: none; }
+.tag-later {
+  display: inline-block;
+  font-size: 14px;
+  color: var(--text-sub);
+  border: 1px dashed #8a8a8a;
+  padding: 0 4px;
+  margin-left: 4px;
+}
+
+/* ---- 枠：帯1・帯2は上に留める（UI-2-1）。左の行き先の列と本体は、その下の残りの高さを分ける ---- */
+.app { display: grid; grid-template-rows: var(--band1-h) var(--band2-h) 1fr; height: 100vh; }
+.band1 {
+  display: flex; align-items: center; gap: 16px;
+  padding: 0 12px; border-bottom: 1px solid var(--line-soft); font-size: 14px;
+}
+.band1 .product { font-weight: 700; }
+.band1 .spacer { flex: 1; }
+.band2 {
+  display: grid; grid-template-rows: 1fr 1fr; align-items: center;
+  padding: 4px 12px; border-bottom: 3px solid var(--line); background: var(--bg-soft);
+}
+.band2 .ids { display: flex; gap: 20px; align-items: baseline; white-space: nowrap; }
+.band2 .ids .name { font-size: 22px; font-weight: 700; }
+.band2 .marks { display: flex; gap: 10px; align-items: center; font-size: 15px; }
+.mark { border: 1px solid var(--line); padding: 0 6px; background: #fff; }
+.mark.allergy { border: 2px solid var(--safety); color: var(--safety); font-weight: 700; }
+.band2 .stamp { margin-left: auto; }
+
+.below { display: grid; grid-template-columns: var(--nav-w) 1fr; min-height: 0; }
+nav.places { border-right: 1px solid var(--line-soft); overflow-y: auto; padding: 8px 0; font-size: 15px; }
+nav.places h2 { font-size: 13px; color: var(--text-sub); margin: 10px 12px 2px; font-weight: 400; }
+nav.places ul { list-style: none; margin: 0; padding: 0; }
+nav.places a { display: block; padding: 3px 12px; color: var(--text); text-decoration: none; border-left: 4px solid transparent; }
+nav.places a[aria-current="page"] { border-left-color: var(--text); font-weight: 700; background: var(--bg-soft); }
+nav.places .patient-group { border-top: 1px solid var(--line-soft); margin-top: 8px; padding-top: 4px; }
+nav.places .patient-group h2 { color: var(--text); font-weight: 700; }
+nav.places .indent a { padding-left: 26px; }
+
+main { min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto 1fr auto; }
+.screen-head {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 6px 14px; border-bottom: 1px solid var(--line-soft);
+}
+.screen-head h1 { font-size: 20px; margin: 0; }
+.screen-head .spacer { flex: 1; }
+.screen-body { min-height: 0; overflow: auto; }
+.screen-foot {
+  display: flex; align-items: center; gap: 12px;
+  padding: 6px 14px; border-top: 2px solid var(--line); background: #fff;
+}
+.screen-foot .spacer { flex: 1; }
+
+/* ---- 面（パネル）とタブ ---- */
+.pane { min-height: 0; display: grid; grid-template-rows: auto 1fr; border: 1px solid var(--line-soft); }
+.pane > .tabs { display: flex; flex-wrap: wrap; gap: 0; border-bottom: 1px solid var(--line); background: var(--bg-soft); }
+.pane > .tabs [role="tab"] {
+  border: 0; border-right: 1px solid var(--line-soft); border-radius: 0; background: transparent;
+  padding: 4px 10px; font-size: 15px;
+}
+.pane > .tabs [role="tab"][aria-selected="true"] { background: #fff; font-weight: 700; box-shadow: inset 0 -3px 0 var(--text); }
+.pane > .content { min-height: 0; overflow: auto; padding: 8px 10px; }
+.pane h2, .pane h3 { font-size: 16px; margin: 6px 0 4px; }
+.kv { display: grid; grid-template-columns: max-content 1fr max-content; gap: 2px 12px; align-items: baseline; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.state { border: 1px solid var(--line); padding: 0 4px; font-size: 14px; white-space: nowrap; }
+.state.draft { border-style: dashed; background: var(--bg-draft); }
+.state.unconfirmed { border-width: 2px; font-weight: 700; }
+hr.soft { border: 0; border-top: 1px solid var(--line-soft); margin: 8px 0; }
+
+/* ---- 診察画面（画面X） ---- */
+.exam-grid { height: 100%; display: grid; gap: 8px; padding: 8px; grid-template-columns: minmax(340px, 38%) 1fr; grid-template-rows: minmax(0, 1fr); }
+.write { min-height: 0; display: grid; gap: 8px; grid-template-rows: minmax(0, 1.45fr) minmax(0, 1fr); }
+.soap { min-height: 0; display: grid; grid-template-rows: auto 1fr; border: 2px dashed var(--line); background: var(--bg-draft); padding: 6px 8px; }
+.soap-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 15px; }
+.soap-head .spacer { flex: 1; }
+.soap-fields { min-height: 0; display: grid; gap: 6px 10px; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.field { min-height: 0; display: grid; grid-template-rows: auto 1fr; }
+.field label { font-size: 15px; font-weight: 700; }
+.field .box { min-height: 0; overflow: auto; background: #fff; border: 1px solid var(--line); padding: 4px 6px; font-size: 15px; white-space: pre-wrap; }
+.field .box.focus { outline: 3px solid var(--focus); outline-offset: 0; }
+.quote { border-bottom: 1px dotted var(--line); }
+table.rows { border-collapse: collapse; width: 100%; font-size: 15px; }
+table.rows th, table.rows td { border-bottom: 1px solid var(--line-soft); padding: 3px 6px; text-align: left; vertical-align: top; }
+table.rows th { font-weight: 700; background: var(--bg-soft); position: sticky; top: 0; }
+.allergy-line { border: 2px solid var(--safety); color: var(--safety); font-weight: 700; padding: 2px 6px; margin-bottom: 6px; }
+
+/* 1920 の幅では、参照・記録・指示を3列に並べる */
+@media (min-width: 1600px) {
+  .exam-grid { grid-template-columns: minmax(380px, 30%) 1fr minmax(440px, 32%); }
+  .write { display: contents; }
+  .soap-fields { grid-template-columns: 1fr; grid-template-rows: repeat(4, 1fr); }
+}
+
+/* ---- 受付一覧（画面R1） ---- */
+.filters { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 6px 14px; font-size: 15px; border-bottom: 1px solid var(--line-soft); }
+.list-wrap { padding: 0 14px; }
+table.list { border-collapse: collapse; width: 100%; font-size: 15px; }
+table.list th, table.list td { border-bottom: 1px solid var(--line-soft); padding: 4px 6px; text-align: left; vertical-align: top; white-space: nowrap; }
+table.list th { background: var(--bg-soft); position: sticky; top: 0; border-bottom: 2px solid var(--line); }
+table.list tr.selected td { background: #e8eef9; border-top: 2px solid var(--focus); border-bottom: 2px solid var(--focus); }
+table.list tr.voided td { background: #ececec; }
+table.list .row-mark { display: block; font-size: 14px; white-space: normal; }
+.selected-bar { display: flex; flex-direction: column; gap: 4px; padding: 6px 14px; border-top: 2px solid var(--line); }
+.selected-bar .who { font-size: 18px; }
+.selected-bar .acts { display: flex; gap: 8px; align-items: center; }
+.selected-bar .acts .spacer { flex: 1; }
+
+/* ---- 患者の基本情報（画面C） ---- */
+.patient-grid { display: grid; gap: 10px; padding: 10px 14px; grid-template-columns: 1fr 1fr; align-items: start; }
+.patient-grid .wide { grid-column: 1 / -1; }
+.card { border: 1px solid var(--line-soft); padding: 6px 10px; }
+.card h2 { font-size: 17px; margin: 0 0 4px; display: flex; gap: 10px; align-items: center; }
+.card h2 .spacer { flex: 1; }
+.today { border: 2px solid var(--line); }
+.steps { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.steps .arrow { color: var(--text-sub); }
+@media (min-width: 1600px) {
+  .patient-grid { grid-template-columns: 1fr 1fr 1fr; }
+}
