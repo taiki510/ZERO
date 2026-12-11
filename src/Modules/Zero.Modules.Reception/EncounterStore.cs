@@ -390,6 +390,51 @@ internal sealed class EncounterStore(
             row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId))];
     }
 
+    public async Task<DateOnly?> GetPreviousServiceDateAsync(EncounterId encounter, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var self = await db.Encounters.AsNoTracking().Where(e => e.Id == encounter).Select(e => new { e.PatientId, e.ServiceDate }).SingleOrDefaultAsync(cancellationToken);
+        if (self is null)
+        {
+            return null;
+        }
+
+        return (await PreviousServiceDatesAsync([(encounter, self.PatientId, self.ServiceDate)], cancellationToken)).GetValueOrDefault(encounter);
+    }
+
+    /// <summary>
+    /// 受付の集まりの前回の受診日（<see cref="GetPreviousServiceDateAsync"/> と同じ定義）を1回の照会で決める（受付一覧。lab-orders-and-nutrition-requests.md 6.6）。
+    /// 前回のない受付は結果に含めない。
+    /// </summary>
+    internal async Task<IReadOnlyDictionary<EncounterId, DateOnly>> PreviousServiceDatesAsync(
+        IReadOnlyCollection<(EncounterId Encounter, PatientId Patient, DateOnly ServiceDate)> encounters, CancellationToken cancellationToken)
+    {
+        if (encounters.Count == 0)
+        {
+            return new Dictionary<EncounterId, DateOnly>();
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var patients = encounters.Select(e => e.Patient).Distinct().ToList();
+        var latest = encounters.Max(e => e.ServiceDate);
+        // 同じ患者の、取消していない受付の診療日（日付だけ）。受付ごとに「より前の最大」を選ぶ。
+        var dates = await (from e in db.Encounters.AsNoTracking()
+                           join s in db.States.AsNoTracking() on e.Id equals s.EncounterId
+                           where patients.Contains(e.PatientId) && e.ServiceDate < latest && s.Status != EncounterStatusCodes.Cancelled
+                           select new { e.PatientId, e.ServiceDate }).Distinct().ToListAsync(cancellationToken);
+        var result = new Dictionary<EncounterId, DateOnly>();
+        foreach (var (encounter, patient, serviceDate) in encounters)
+        {
+            var previous = dates.Where(d => d.PatientId == patient && d.ServiceDate < serviceDate).Select(d => (DateOnly?)d.ServiceDate).Max();
+            if (previous is DateOnly date)
+            {
+                result[encounter] = date;
+            }
+        }
+
+        return result;
+    }
+
     public async Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly serviceDate, DateTimeOffset since, CancellationToken cancellationToken)
     {
         since = since.ToUniversalTime(); // Npgsql は timestamptz に UTC の値だけを書ける

@@ -55,6 +55,7 @@ public static class OrdersModule
         "orders.prescription", "orders.prescription_content", "orders.prescription_line", "orders.prescription_line_timing_dose", "orders.prescription_version",
         "orders.prescription_cancellation", // 処方の取消（#540、prescriptions.md 15.5）
         "orders.disease", "orders.disease_content", "orders.disease_content_modifier", "orders.disease_version", // 病名（#466、docs/specs/diseases.md 5.1節）
+        "orders.lab_order", "orders.lab_order_content", "orders.lab_order_item", "orders.lab_order_version", "orders.lab_order_cancellation", // 検査の指示（#532、5.1節）
     ];
 
     /// <summary>Kernel の作業の単位の接続を使う。AddRecordsModule の後に呼ぶ。受付の取消の口（処方がある）と、記録の確定の口（処方の下書きがある）も登録する。</summary>
@@ -66,15 +67,22 @@ public static class OrdersModule
         services.AddScoped<PrescriptionStore>();
         services.AddScoped<IPrescriptionSlipState, NoPrintedPrescriptionSlips>(); // 処方箋の印刷の後の知らせ（15.9。M3-12 で判定を足す）
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<PrescriptionStore>());
-        services.AddScoped<IEncounterOpenOrderDrafts>(sp => sp.GetRequiredService<PrescriptionStore>());
+        // 記録の確定の口は1つだけ登録できるので、処方と検査の指示の下書きをまとめて返す（lab-orders-and-nutrition-requests.md 4.2節）。
+        services.AddScoped<IEncounterOpenOrderDrafts, OrderDraftsOfEncounter>();
         services.AddScoped<IEncounterPrescriptionFacts>(sp => sp.GetRequiredService<PrescriptionStore>());
         services.AddScoped<IEncounterPrescriptionContents>(sp => sp.GetRequiredService<PrescriptionStore>());
-        services.AddScoped<IEncounterOrderStateSource>(sp => sp.GetRequiredService<PrescriptionStore>()); // 受付一覧の処方の印（#540、15.4）
         services.AddScoped<IPatientTimelineSource, PrescriptionTimelineSource>();
         // 病名（#466、docs/specs/diseases.md）：受付の取消の口（その受付で確定した病名の版がある。6.5節）と、会計連携の公開の読み（4.3節）。
         services.AddScoped<DiseaseStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<DiseaseStore>());
         services.AddScoped<IEncounterDiseasesForBilling>(sp => sp.GetRequiredService<DiseaseStore>());
+        // 検査の指示（#532、docs/specs/lab-orders-and-nutrition-requests.md）：受付の取消の口（生きている検査の指示がある。6.5節）、
+        // 受付の指示の状態（「本日の検査あり」。6.6節）、時系列（4.2節）。
+        services.AddScoped<LabOrderStore>();
+        services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<LabOrderStore>());
+        // 受付の指示の状態の口は1つだけ登録できるので、処方の印（#540、prescriptions.md 15.4）と「本日の検査あり」（6.6節）をまとめて返す。
+        services.AddScoped<IEncounterOrderStateSource, OrderStatesOfEncounter>();
+        services.AddScoped<IPatientTimelineSource, LabOrderTimelineSource>();
         return services;
     }
 
@@ -83,6 +91,7 @@ public static class OrdersModule
     {
         PrescriptionsEndpoints.Map(api);
         DiseasesEndpoints.Map(api);
+        LabOrdersEndpoints.Map(api);
         return api;
     }
 
@@ -104,14 +113,17 @@ public static class OrdersModule
     /// <summary>架空の病名・修飾語のマスタのファイル（diseases.md 5.2節。kind = 'disease'）。</summary>
     internal const string DevelopmentDiseaseMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-disease-master-2026.12.1.json";
 
+    /// <summary>架空の検査マスタのファイル（lab-orders-and-nutrition-requests.md 5.2節。kind = 'lab'）。</summary>
+    internal const string DevelopmentLabMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-lab-master-2026.12.1.json";
+
     /// <summary>
     /// 開発用の架空のマスタを、所有者の接続で医療機関に読み込み、今の版にする（開発の種まき。ReceptionModule.SeedDevelopmentDepartmentsAsync と同じ形）。
-    /// 読み込んだ版の数（医薬品・用法・病名の 0〜3）を返す。同じ出典・版で中身が同じなら何もしない。中身が違えば止める（master-version-content-changed。直すときは版を上げる）。
+    /// 読み込んだ版の数（医薬品・用法・病名・検査の 0〜4）を返す。同じ出典・版で中身が同じなら何もしない。中身が違えば止める（master-version-content-changed。直すときは版を上げる）。
     /// </summary>
     internal static async Task<int> SeedDevelopmentMastersAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default)
     {
         var loaded = 0;
-        foreach (var resource in new[] { DevelopmentMasterResource, DevelopmentDiseaseMasterResource })
+        foreach (var resource in new[] { DevelopmentMasterResource, DevelopmentDiseaseMasterResource, DevelopmentLabMasterResource })
         {
             await using var stream = typeof(OrdersModule).Assembly.GetManifestResourceStream(resource)
                 ?? throw new InvalidOperationException("架空のマスタのファイルが見つかりません。");
@@ -142,7 +154,11 @@ public static class OrdersModule
         // 病名のマスタのファイル（diseases と modifiers を持つ）は、1つの版（kind = 'disease'）が病名と修飾語の両方を持つ（diseases.md 5.2節）。
         var diseaseFile = root["diseases"] is not null;
         var diseaseItems = new JsonObject { ["diseases"] = root["diseases"]?.DeepClone() ?? new JsonArray(), ["modifiers"] = root["modifiers"]?.DeepClone() ?? new JsonArray() };
-        var kinds = diseaseFile ? new[] { ("disease", (JsonNode)diseaseItems) } : new[] { ("drug", (JsonNode)drugs), ("usage", (JsonNode)usages) };
+        // 検査のマスタのファイル（labTests を持つ）は種類 lab の1つ（lab-orders-and-nutrition-requests.md 5.2節）。
+        var labFile = root["labTests"] is not null;
+        var kinds = diseaseFile ? new[] { ("disease", (JsonNode)diseaseItems) }
+            : labFile ? new[] { ("lab", root["labTests"]!.DeepClone()) }
+            : new[] { ("drug", (JsonNode)drugs), ("usage", (JsonNode)usages) };
         var result = new List<(string, string, string, DateOnly, string, JsonNode)>();
         foreach (var (kind, items) in kinds)
         {
@@ -212,7 +228,12 @@ public static class OrdersModule
                     await LoadDiseaseItemsAsync(Exec, tenant, releaseId, items.AsObject());
                 }
 
-                foreach (var item in kind == "disease" ? new JsonArray() : items.AsArray())
+                if (kind == "lab")
+                {
+                    await LoadLabItemsAsync(Exec, tenant, releaseId, items.AsArray());
+                }
+
+                foreach (var item in kind is "disease" or "lab" ? new JsonArray() : items.AsArray())
                 {
                     if (kind == "drug")
                     {
@@ -313,6 +334,24 @@ public static class OrdersModule
         services.AddZeroKernel(configuration);
         services.AddLogging();
         return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+    }
+
+    /// <summary>検査のマスタの行を入れる（5.2節）。符号の書式（ZL と4桁）は値の型で確かめてから入れる（DB の CHECK も拒む）。</summary>
+    private static async Task LoadLabItemsAsync(Func<string, (string Name, object? Value)[], Task<int>> exec, TenantId tenant, Guid releaseId, JsonArray items)
+    {
+        foreach (var item in items)
+        {
+            if (!LabTestCode.TryParse((string?)item!["code"], out var code))
+            {
+                throw new InvalidOperationException("検査のマスタの符号が ZL と4桁の数字ではありません。");
+            }
+
+            await exec("""
+                INSERT INTO orders.lab_test (tenant_id, release_id, release_kind, code, name, name_kana, specimen, available)
+                VALUES (@t, @r, 'lab', @c, @n, @k, @sp, @av)
+                """, [("t", tenant.Value), ("r", releaseId), ("c", code.Value), ("n", (string)item["name"]!), ("k", (string)item["nameKana"]!),
+                ("sp", (string)item["specimen"]!), ("av", (bool)item["available"]!)]);
+        }
     }
 
     /// <summary>

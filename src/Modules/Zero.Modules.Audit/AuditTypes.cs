@@ -152,6 +152,17 @@ public sealed partial class AuditAction
     public static readonly AuditAction PrescriptionCorrectionStarted = Define("prescription.correction_started", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PrescriptionCancelled = Define("prescription.cancelled", ChainKind.Audit, requiresPatient: true);
 
+    // 検査の指示（#532、docs/specs/lab-orders-and-nutrition-requests.md 8節）。患者IDは指示の行の値から取る。検査の名前・取消の理由は入れない。
+    public static readonly AuditAction LabOrderDraftCreated = Define("lab_order.draft_created", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabOrderDraftSaved = Define("lab_order.draft_saved", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabOrderFinalized = Define("lab_order.finalized", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabOrderDraftDiscarded = Define("lab_order.draft_discarded", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabOrderCancelled = Define("lab_order.cancelled", ChainKind.Audit, requiresPatient: true);
+
+    // 検査のセット（#532、8節）。患者を持たない。対象はセット（名前・項目はセットの行にある）。
+    public static readonly AuditAction LabSetCreated = Define("lab_set.created", ChainKind.Audit);
+    public static readonly AuditAction LabSetUpdated = Define("lab_set.updated", ChainKind.Audit);
+
     // 病名の確定（#466、docs/specs/diseases.md 8節）。患者IDは病名の行・受付の値から取る。病名・修飾語・日付・訂正の理由は入れない。
     public static readonly AuditAction DiseaseAdded = Define("disease.added", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction DiseaseVersionFinalized = Define("disease.version_finalized", ChainKind.Audit, requiresPatient: true);
@@ -396,6 +407,15 @@ public sealed class AuditTargetType
 
     /// <summary>処方の確定した版（orders.prescription_version の行。#421）。</summary>
     public static readonly AuditTargetType PrescriptionVersion = new("prescription_version");
+
+    /// <summary>検査の指示（orders.lab_order の行。#532）。</summary>
+    public static readonly AuditTargetType LabOrder = new("lab_order");
+
+    /// <summary>検査の指示の確定した版（orders.lab_order_version の行。#532）。</summary>
+    public static readonly AuditTargetType LabOrderVersion = new("lab_order_version");
+
+    /// <summary>検査のセット（orders.lab_set の行。#532）。</summary>
+    public static readonly AuditTargetType LabSet = new("lab_set");
 
     /// <summary>病名（orders.disease の行。#466）。</summary>
     public static readonly AuditTargetType Disease = new("disease");
