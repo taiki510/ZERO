@@ -95,6 +95,27 @@ public sealed class Issue540ReceptionMarksTests : Issue540Base
     }
 
     [Fact]
+    [Trait("Req", "REQ-405-1")]
+    [Trait("Req", "NFR-016-4")]
+    public async Task Logs_of_corrections_cancellations_and_their_refusals_carry_no_reason_drug_name_or_patient_name()
+    {
+        var (s, m, p1, e1, p2, e2) = await TwoPatientsAsync();
+        var (rx1, rx1v1) = await FinalizedRxAsync(s, m, p1, e1);
+        var (rx2, rx2v1) = await FinalizedRxAsync(s, m, p2, e2);
+        var rx1v2 = await CorrectOkAsync(s, m, rx1, p1, e1, rx1v1, reason: "架空の理由：ログに出ない訂正の理由");
+        Assert.Equal(HttpStatusCode.Conflict, (await CancelRxAsync(s.Physician, rx2, p1, e1, rx2v1, reason: "架空の理由：ログに出ない拒まれた取消")).StatusCode); // 照合で拒む
+        Assert.Equal(HttpStatusCode.Conflict, (await CancelRxAsync(s.Physician, rx1, p1, e1, rx1v1, reason: "架空の理由：ログに出ない古い版の取消")).StatusCode);
+        await CancelRxOkAsync(s.Physician, rx1, p1, e1, rx1v2, cause: "mixup");
+
+        var lines = Logs.Lines;
+        Assert.NotEmpty(lines);
+        foreach (var secret in new[] { "架空の理由", "ログに出ない", "重複して確定した", DrugAName, "架空　太郎", "カクウ　タロウ" })
+        {
+            Assert.DoesNotContain(lines, l => l.Contains(secret, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
     [Trait("Req", "REQ-405-2")]
     [Trait("Req", "REQ-405-4")]
     [Trait("Hazard", "HZ-141")]

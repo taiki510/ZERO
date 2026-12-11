@@ -1108,3 +1108,5 @@ API（受入条件ごと）：
 6. 破棄の本文の `versionNumber`・`attemptNumber` が欠けていれば 400、その下書きがなければ 409 `draft-not-found`。
 7. 中途データの状態の応答の `resendRequired` は、削除が `deleted` のときだけ値を持ち、ほかは `null`。
 8. 臨床安全レビューの推奨1（取消・訂正の確定の応答で「この版から写した処方」を返す）は作っていない。`hazards.md` の HZ-140 に残りとして書いた。
+9. 移行で既存の訂正の版に `supersedes_version_number` を埋める UPDATE は、版の表の FORCE ROW LEVEL SECURITY を同じ移行の中で外して流す（`WithoutForcedRowSecurity`。`tenant-isolation.md` 3.4節）。外さないと所有者の接続にも行が見えず、何も埋めないまま CHECK で移行が止まる（臨床安全レビューの M3 で、架空のデータの入った DB に当てて見つけた。試験 `Issue540MigrationTests`）。main の API では版2以降の下書き・版は作れないので、既存の DB にあるのは版1の下書き・版だけで、版2の行は試験が直接入れたものに限る。
+10. 過去の記録の画面（`HistoryScreen`）は、`includeVoided` で返る取消した処方を「確定」と出さず、記録の取消と同じ形の帯（取消・日時・区分・理由）を出して薬を畳む。状態と取消の印が食い違う応答は出さない。訂正の下書きがある処方には「訂正中」を出す（臨床安全レビューの M1。処方の画面の畳み方は U-4 で決める）。
