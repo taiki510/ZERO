@@ -332,6 +332,11 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         ("patients.correction_review_acknowledgement", "patients.correction_review_acknowledgement", "patients/correction_review_acknowledgement.ndjson", ["change_kind"]),
         ("patients.identity_link", "patients.identity_link", "patients/identity_link.ndjson", []),
         ("patients.identity_link_removal", "patients.identity_link_removal", "patients/identity_link_removal.ndjson", ["patient_low", "patient_high"]),
+        // 保険の記録（#612。insurance.md 8節）。4表とも全列を書き出す（今の版は作り直さない。版の表が正本）
+        ("patients.insurance", "patients.insurance", "patients/insurance.ndjson", []),
+        ("patients.insurance_version", "patients.insurance_version", "patients/insurance_version.ndjson", []),
+        ("patients.insurance_verification", "patients.insurance_verification", "patients/insurance_verification.ndjson", []),
+        ("patients.insurance_review_acknowledgement", "patients.insurance_review_acknowledgement", "patients/insurance_review_acknowledgement.ndjson", []),
         ("reception.department", "reception.department", "reception/department.ndjson", []),
         ("reception.encounter", "reception.encounter", "reception/encounter.ndjson", []),
         ("reception.encounter_status_change", "reception.encounter_status_change", "reception/encounter_status_change.ndjson", []),

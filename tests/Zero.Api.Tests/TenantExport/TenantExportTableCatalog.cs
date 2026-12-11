@@ -91,11 +91,11 @@ internal static class TenantExportTableCatalog
         ["patients.medical_history_entry_version"] = KnownGap(PatientBackgroundGap),
         ["patients.outside_medication_entry_version"] = KnownGap(PatientBackgroundGap),
         ["patients.background_section_event"] = KnownGap(PatientBackgroundGap),
-        // 保険の記録（#90）。最初の PR では範囲の外に置き、目録の excluded に patient_insurance として載せる（4.2節）
-        ["patients.insurance"] = Excluded("patient_insurance"),
-        ["patients.insurance_version"] = Excluded("patient_insurance"),
-        ["patients.insurance_verification"] = Excluded("patient_insurance"),
-        ["patients.insurance_review_acknowledgement"] = Excluded("patient_insurance"),
+        // 保険の記録（#90）。#612 で範囲に足した（目録の excluded から patient_insurance を外す。tenant-export.md 4.2節・insurance.md 8節）
+        ["patients.insurance"] = Same("patients.insurance"),
+        ["patients.insurance_version"] = Same("patients.insurance_version"),
+        ["patients.insurance_verification"] = Same("patients.insurance_verification"),
+        ["patients.insurance_review_acknowledgement"] = Same("patients.insurance_review_acknowledgement"),
 
         ["reception.__ef_migrations_history"] = NotTenantData(Migrations),
         ["reception.department"] = Same("reception.department"),
@@ -177,11 +177,10 @@ internal static class TenantExportTableCatalog
         ["billing_link.settlement_invoice"] = Same("billing_link.settlement_invoice"),
         ["billing_link.settlement_confirmation"] = Same("billing_link.settlement_confirmation"),
         ["billing_link.settlement_confirmed_invoice"] = Same("billing_link.settlement_confirmed_invoice"),
-        // 保険の組合せ番号の対応（#611、insurance.md 9節）。保険の記録（#90）が範囲の外なので、それを指す対応も範囲の外に置き、
-        // 目録の excluded の patient_insurance に含める（tenant-export.md 4.2節。保険の記録を範囲に足すチケットで一緒に足す）
-        ["billing_link.insurance_combination_link"] = Excluded("patient_insurance"),
-        ["billing_link.insurance_combination_member"] = Excluded("patient_insurance"),
-        ["billing_link.insurance_combination_link_removal"] = Excluded("patient_insurance"),
+        // 保険の組合せ番号の対応（#611、insurance.md 9節）。指す先の保険の4表と一緒に #612 で範囲に足した（tenant-export.md 4.2節）
+        ["billing_link.insurance_combination_link"] = Same("billing_link.insurance_combination_link"),
+        ["billing_link.insurance_combination_member"] = Same("billing_link.insurance_combination_member"),
+        ["billing_link.insurance_combination_link_removal"] = Same("billing_link.insurance_combination_link_removal"),
 
         // 診療支援層の保存先（#273）。#560 で範囲に足した（17.4節。設定は変更の記録から作り直す）
         ["care.__ef_migrations_history"] = NotTenantData(Migrations),
