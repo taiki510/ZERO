@@ -10,7 +10,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// 保険の4表（patients.insurance・insurance_version・insurance_verification・insurance_review_acknowledgement）を、医療機関単位の書き出し・取り込みの範囲に足す
 /// （#612、リスクA）の受入試験。根拠は docs/specs/insurance.md 8節（範囲・取り込みで確かめること・比べる項目・架空の値）・10.5節、tenant-export.md 4.2節（今は範囲の外）、
 /// 設計メモ #566 の8節。危険事象は HZ-301（取り込みで別の患者に結び付く）・HZ-302（他の医療機関が混ざる）・HZ-303（時点で権限のない職員が記録者になる）。
-/// 実装より先に、実装者とは独立に qa が書いた。実装の前なので、ほとんどの試験は落ちる（実装の PR で Status=Pending を外す）。
+/// 実装より先に、実装者とは独立に qa が書いた。実装の PR（#612）で Status=Pending を外した。
 ///
 /// 実装の型はまだないので、運用者の手順（--export-tenant / --import-tenant）・HTTP の API・DB の表・書き出しのファイルだけを使う。
 /// 設計メモ（tenant-export.md に保険の節はまだない。8節が「16節を足す」とだけ書く）が決めていないので推測した点：
@@ -218,7 +218,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     // ======================= 1. 往復（受入条件：保険の4表が範囲に入る。insurance.md 10.5節） =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-1")]
     [Trait("Hazard", "HZ-301")]
     public async Task Insurance_RoundTrip_AllFourTablesAndCombinationLinksSurviveExportAndImportWithEveryColumn()
@@ -266,7 +265,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-1")]
     [Trait("Hazard", "HZ-302")]
     public async Task Insurance_Export_ManifestPutsInsuranceInScopeAndNoLongerListsItAsExcluded()
@@ -282,7 +280,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-1")]
     [Trait("Hazard", "HZ-301")]
     public async Task Insurance_RoundTrip_ImportedInsuranceReadsTheSameAndReviewQueueAndLatestVerificationAreKept()
@@ -328,7 +325,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-2")]
     [Trait("Hazard", "HZ-301")]
     public async Task Insurance_Import_AVersion12ExportWithoutInsuranceIsStillImportedWithZeroInsuranceRows()
@@ -347,7 +343,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-2")]
     [Trait("Hazard", "HZ-301")]
     public async Task Insurance_Import_ANewerExportThatClaimsVersion12ButHasInsuranceFilesIsRefusedAndWritesNothing()
@@ -369,7 +364,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
 
     /// <summary>規則の符号は 8.2節が決めているもの。null は、設計メモが符号を決めていない拒み方（拒まれること・何も書かれないことだけを確かめる）。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-3")]
     [Trait("Hazard", "HZ-303")]
     [InlineData("version_recorded_by_a_nurse", "role.not_held_at_time")]
@@ -501,7 +495,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     // ======================= 4. 別の医療機関（HZ-302） =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-4")]
     [Trait("Hazard", "HZ-302")]
     [InlineData("version_recorded_by_staff_of_another_tenant")]
@@ -546,7 +539,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-4")]
     [Trait("Hazard", "HZ-302")]
     public async Task Insurance_Export_OfOneTenantNeverContainsAnotherTenantsInsuranceAndImportsSideBySideStayApart()
@@ -583,7 +575,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     // ======================= 5. 二重に送る・途中で止まる =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-5")]
     [Trait("Hazard", "HZ-301")]
     public async Task Insurance_Import_RunningTheSameImportTwiceDoesNotDuplicateInsuranceRows()
@@ -603,7 +594,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-5")]
     [Trait("Hazard", "HZ-301")]
     public async Task Insurance_Import_ATamperedLaterFileStopsTheWholeImportEvenWhenTheEarlierInsuranceFilesAreValid()
@@ -624,7 +614,6 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     // ======================= 6. 乱数で操作の順番を入れ替えても成り立つ（design-and-verification.md の3.5） =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#612-6")]
     [Trait("Hazard", "HZ-301")]
     [InlineData(6121)]

@@ -267,6 +267,7 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
     {
         var l = await SeedLedgerAsync();
         await TopUpCodesAsync(l);
+        await AddInsuranceCombinationsAsync(l);
         var tenant = l.S.Tenant.Id;
 
         // 場面の作り方の誤りは先に落とす：全部の表に行があり、DB の CHECK の符号がそろっている
@@ -771,7 +772,9 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
                   || table.EndsWith("auto_resend_stop", StringComparison.Ordinal) ? "submission_id"
                 : table.EndsWith("auto_send_outcome", StringComparison.Ordinal) ? "request_id" // 版5の2つの表は id の列を持たない（#434）
                 : table.EndsWith("settlement_invoice", StringComparison.Ordinal) ? "inquiry_id"
-                : table.EndsWith("settlement_confirmed_invoice", StringComparison.Ordinal) ? "confirmation_id" : "id"; // 版8の伝票の2つの表は id の列を持たない（#542）
+                : table.EndsWith("settlement_confirmed_invoice", StringComparison.Ordinal) ? "confirmation_id" // 版8の伝票の2つの表は id の列を持たない（#542）
+                : table.EndsWith("insurance_combination_member", StringComparison.Ordinal) || table.EndsWith("insurance_combination_link_removal", StringComparison.Ordinal)
+                  ? "link_id" : "id"; // 組合せ番号の対応の中身と外した記録は id の列を持たない（#612）
             otherIds.AddRange(await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", b.S.Tenant.Id)));
         }
 
@@ -789,6 +792,54 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
     }
 
     // ======================= API で作れない符号を足す（通常の書き込みと同じ形の行） =======================
+
+    /// <summary>
+    /// 保険の組合せ番号の対応の3表（#612 で会計連携の範囲に入った。tenant-export.md 19節）に行を置く：受理した受付の患者（レセコンの患者番号の対応あり）に、
+    /// 主保険と公費を記録し、対応・付け替え・外した対応を通常の API で作る。番号は架空の値（都道府県の桁が 00）。
+    /// </summary>
+    private static async Task AddInsuranceCombinationsAsync(Ledger l)
+    {
+        var clerk = l.S.Clerk;
+        var pid = l.Accepted.PatientId;
+        async Task<JsonNode> PostOkAsync(string path, JsonObject body)
+        {
+            using var response = await clerk.PostAsync(path, body);
+            var text = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.IsSuccessStatusCode, $"{path}：{(int)response.StatusCode} {text}");
+            return JsonNode.Parse(text)!;
+        }
+
+        async Task<(string Insurance, string Version)> RecordAsync(JsonObject content)
+        {
+            content["patientId"] = pid;
+            content["requestId"] = Guid.NewGuid().ToString();
+            var j = await PostOkAsync($"/api/patients/{pid}/insurances", content);
+            return ((string)j["insuranceId"]!, (string)j["version"]!["versionId"]!);
+        }
+
+        var medical = await RecordAsync(new JsonObject
+        {
+            ["kind"] = "medical", ["insurerNumber"] = "06000126", ["insuredSymbol"] = "カクウ４", ["insuredNumber"] = "4301", ["insuredBranch"] = null,
+            ["insuredRelationship"] = "dependent", ["validFrom"] = null, ["validTo"] = null,
+        });
+        var other = await RecordAsync(new JsonObject
+        {
+            ["kind"] = "medical", ["insurerNumber"] = "06000134", ["insuredSymbol"] = null, ["insuredNumber"] = "4302", ["insuredBranch"] = null,
+            ["insuredRelationship"] = "insured", ["validFrom"] = null, ["validTo"] = null,
+        });
+        var publicExpense = await RecordAsync(new JsonObject { ["kind"] = "public_expense", ["payerNumber"] = "54000046", ["recipientNumber"] = null, ["validFrom"] = null, ["validTo"] = null });
+
+        JsonObject Link(string number, params (int Position, (string Insurance, string Version) Member)[] members) => new()
+        {
+            ["patientId"] = pid, ["combinationNumber"] = number,
+            ["members"] = new JsonArray(members.Select(m => (JsonNode)new JsonObject { ["position"] = m.Position, ["insuranceId"] = m.Member.Insurance, ["insuranceVersionId"] = m.Member.Version }).ToArray()),
+        };
+
+        _ = await PostOkAsync($"/api/patients/{pid}/insurance-combination-links", Link("6401", (0, medical)));
+        _ = await PostOkAsync($"/api/patients/{pid}/insurance-combination-links", Link("6401", (0, medical), (1, publicExpense))); // 付け替え
+        var removed = (string)(await PostOkAsync($"/api/patients/{pid}/insurance-combination-links", Link("6402", (0, other))))["linkId"]!;
+        _ = await PostOkAsync($"/api/patients/{pid}/insurance-combination-links/{removed}/removal", new JsonObject { ["patientId"] = pid, ["reason"] = "架空の理由：付け違い" });
+    }
 
     /// <summary>
     /// 通常の API で作るには場面が大きくなりすぎる符号を、既存の行から写した行で足す（管理用の接続）。足すのは、取り込みの確かめを通る形だけ：
