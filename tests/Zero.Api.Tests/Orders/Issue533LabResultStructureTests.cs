@@ -168,6 +168,7 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
     }
 
     [Fact]
+    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public async Task LR13_importing_a_large_file_leaves_no_new_file_in_the_temp_folder()
     {

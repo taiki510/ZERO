@@ -45,7 +45,7 @@ internal static partial class LabResultsEndpoints
         api.MapGet("/lab-reports/{reportId:guid}", DetailAsync).RequireOperation(Operation.LabResultImportView);
         api.MapGet("/lab-reports/{reportId:guid}/link-preview", PreviewAsync).RequireOperation(Operation.LabResultImportView);
         api.MapPost("/lab-reports/{reportId:guid}/links", LinkAsync).RequireOperation(Operation.LabResultImport);
-        api.MapPost("/lab-reports/{reportId:guid}/links/{linkNo:int}/unlink", UnlinkAsync).RequireOperation(Operation.LabResultImport);
+        api.MapPost("/lab-reports/{reportId:guid}/links/{linkNo}/unlink", UnlinkAsync).RequireOperation(Operation.LabResultImport);
         api.MapGet("/admin/lab-result-sources", ListSourcesAsync).RequireOperation(Operation.SettingsRead);
         api.MapPost("/admin/lab-result-sources", CreateSourceAsync).RequireOperation(Operation.SettingsUpdate);
         api.MapPut("/admin/lab-result-sources/{sourceId:guid}", UpdateSourceAsync).RequireOperation(Operation.SettingsUpdate);
