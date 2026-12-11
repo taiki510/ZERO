@@ -182,7 +182,7 @@ public sealed class Issue531PreinterviewExportTests : TenantExportTestBase
         var (target, folder) = await RoundTripAsync(sc.Tenant);
 
         AssertSnapshotsEqual(before, await PreinterviewSnapshotAsync(target.Database, sc.Tenant.Id), "予診の往復：");
-        Assert.Equal(12, (int?)ManifestOf(folder)["formatVersion"]); // #560 で版11（継続管理）、#540 で版12（処方の取消）に上げた
+        Assert.Equal(13, (int?)ManifestOf(folder)["formatVersion"]); // #560 で版11（継続管理）、#540 で版12（処方の取消）、#612 で版13（保険）に上げた
         // 値は numeric(8,2) の文字列（小数点以下2桁）で書き、丸めない
         Assert.Contains(RowsOf(folder, MeasurementFile), r => (string?)r["value"] == "58.40" && (string?)r["unit"] == "kg");
         Assert.Contains(RowsOf(folder, MeasurementFile), r => (string?)r["value"] == "43.00" && (string?)r["rangeHigh"] == "42.00" && (bool?)r["outOfRangeConfirmed"] == true);

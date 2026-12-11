@@ -274,7 +274,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 害：別の人の保険で請求・処方箋が出る。他人の被保険者番号が別の患者の記録に入る（個人情報の漏れ）。
 - 対策：書き込みの本文の `patientId` をパスの患者と照らし、違えば 409 `patient-mismatch` で何も書かず、拒否の記録と試みた操作の監査（結果「拒否」）を残す。件・版の ID がパスの患者のものでなければ 404。版の表は件の表へ（患者・種類を含む）複合の外部キーで結び、確かめの記録・確かめ終わりも患者を含む外部キーで結ぶ。取り消しは版として残る。公開の読みの口 `IPatientInsuranceDirectory` は患者と組でしか引けない。画面は患者の切り替えの共通の仕組み（#224、HZ-006・007）を使う（画面は後続のチケット）。
 - 確かめている試験：`tests/Zero.Api.Tests/Patients/Insurance/Issue90InsuranceTests.cs` の `Issue90_HZ013_別の患者の本文で保険を記録すると409で何も書かない`（記録・直す・取り消す・確かめの4つの口で 409・行数が変わらない・拒否の監査が1件ずつ）、`Issue90_HZ013_別の患者の件や版をパスの患者で指すと404でどちらの患者の版も増えない`、`Issue90_公開の読みの口は患者と組で引き別の患者の件や版は無いと返す`、`Issue90_REQ207_5_DBの制約が種類に合わない列や前の版とのつながりの誤りや作成の版への確かめ終わりを拒む`（件と違う患者・種類の版を外部キーで拒む）。
-- まだ確かめていないこと：画面（後続のチケット）で、2つのタブで別の患者を開いて古いタブから記録する通しの確かめ。受付で別の患者の保険を選ぶ危険は M3-01（#530）で番号を取る（`insurance.md` 6.2節の HZ-1xx）。
+- まだ確かめていないこと：画面（後続のチケット）で、2つのタブで別の患者を開いて古いタブから記録する通しの確かめ。受付で別の患者の保険を選ぶ危険は HZ-143（M3-01、#530）。
 
 ### HZ-014 保険を直した・取り消したのに、レセコンの保険を直し忘れる
 
@@ -284,7 +284,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 確かめている試験：`Issue90_REQ208_5_保険を直すと確かめ待ちに載り確かめ終えると消える`、`Issue90_REQ208_5_確かめ待ちを読める職種はみな保険を読めるので保険の行を足しても見られない職員に出ない`（権限の包含）。
 - 対策（#611、`insurance.md` 9節）：レセコンの組合せ番号と、そのとき見ていた保険の件・版の組を会計連携に対応づけて持つ。対応の表は変えず、読むときに今の版と比べ、組の中の件が直された・取り消されたら対応を `stale` とし、会計連携の確かめ待ちの一覧（`GET /api/billing/insurance-link-reviews`）に `link-stale` で出す。レセコンの患者番号の対応がある患者の有効な件で、どの対応にも入っていないものは `not-linked` で出す（新しい保険のレセコンへの入れ忘れ）。職員が今の版で対応づけ直すと消える。書くときは件・版がその患者の今の版で取り消されていないこと、位置と種類が合うことを確かめ、本文の患者とパスの患者が違えば 409 で何も書かない。一覧は患者ID・件のID・理由だけを返す。
 - 確かめている試験（#611）：`Issue611_HZ014_correcting_a_linked_insurance_marks_the_link_stale_and_lists_it_as_awaiting_confirmation`・`Issue611_HZ014_retracting_a_linked_insurance_marks_the_link_stale_and_lists_it`・`Issue611_HZ014_linking_again_with_the_current_versions_clears_the_awaiting_confirmation`・`Issue611_HZ014_an_active_insurance_in_no_combination_is_listed_as_not_linked_but_a_retracted_one_is_not`・`Issue611_HZ014_a_correction_racing_with_the_link_never_leaves_a_current_mark_on_an_old_version`・`Issue611_HZ014_in_any_order_of_recording_linking_correcting_and_retracting_the_review_list_matches_what_the_receipt_side_would_miss`（種を固定した乱数の順番）・`Issue611_HZ014_a_version_that_is_no_longer_current_a_retracted_insurance_or_a_wrong_kind_for_the_position_is_refused_and_nothing_is_written`。
-- まだ確かめていないこと：来院の送信に組合せ番号を載せ、古い対応・対応のない保険では送らないこと（REQ-501 の5。`billing-link-m3.md` 11節の2。送信に組合せ番号を載せるチケットで）。レセコンから組合せの一覧を受け取って照らすこと（`matched`。M4）。保険と対応の表は書き出し・取り込みの範囲の外（`tenant-export.md` 4.2。範囲に足すのは #612）。
+- まだ確かめていないこと：来院の送信に組合せ番号を載せ、古い対応・対応のない保険では送らないこと（REQ-501 の5。`billing-link-m3.md` 11節の2。送信に組合せ番号を載せるチケットで）。レセコンから組合せの一覧を受け取って照らすこと（`matched`。M4）。保険と対応の表は #612 で書き出し・取り込みの範囲に入った（`tenant-export.md` 19節。取り込みで欠ける・別の患者に結び付く危険は HZ-314）。
 
 ## 受付・診療録・会計連携の流れ（HZ-101〜199）
 
@@ -716,6 +716,38 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 確かめている試験（#540）：取消受入 `X3_*`・`X6_a_cancel_without_a_usable_reason_is_400_and_an_unknown_cause_is_400_and_nothing_is_written`
 - まだ確かめていないこと：確認の画面（U-4）。出し直しは受付の状態の手での戻し（M3-16）まで ZERO の外での対応になる（`prescriptions.md` 15.14 の2）。
 
+### HZ-143 受付で別の患者の保険を選ぶ・確かめる（M3-01）
+
+- 起こりうること：医事職員が、別の患者を開いた画面や古いタブから、受付に別の患者の保険の件・版を選ぶ、または資格確認を記録する。画面の誤りで別の患者の ID を送る（#530、`docs/specs/reception-insurance.md` 6.1・6.2節）。
+- 害：別の人の保険で請求・処方箋が出る。他人の保険の確かめが別の患者の記録に残る。
+- 対策（設計。#530）：保険は受付の行から読んだ患者と組でしか引かない（本文の `patientId` は使わない）。合わなければ 409 `insurance-not-available` で何も書かず、拒否の記録と監査「拒否」。ない版と別の患者の版は同じ応答。本文の `patientId` が受付の患者と違えば 409 `record-context-mismatch`。選択と資格確認の表は受付へ `(encounter_id, patient_id)` の複合の外部キーで結ぶ。画面は患者の切り替えの共通の仕組み（HZ-006・007）を使う（13節の申し送り4）。
+- 確かめている試験：まだない（受入テストの PR で `Issue530_HZ_別の患者の保険の版を選ぶと409で選択が増えない`・`…_別の患者の保険を確かめると409で行が増えない` の名前で書き、ここに書き入れる）。
+- まだ確かめていないこと：実装と受入テスト。画面（13節）の通しの確かめ。
+
+### HZ-144 期間外・期間の記録のない保険を、期間内と見て受け付ける・確認済みにする（M3-01）
+
+- 起こりうること：受付で保険を選ぶとき、または資格確認を「確認済み」と記録するときに、受付の診療日に期間外の保険、期間の記録のない保険を、期間内と見てしまう（#530、`reception-insurance.md` 3.4・6.1・6.2節。`insurance.md` 6.2節の申し送り）。
+- 害：資格のない保険で受け付け、窓口の負担が誤る、返戻になる。
+- 対策（設計。#530）：期間の判定は Patients の `InsuranceValidity.On` だけを使い、受付の診療日を基準にする。選択の応答の各版と、資格確認の応答の `insuranceValidity` に返す。`unspecified` は「期間の記録なし」として別に出す。止めない（期限切れの保険証で来て新しい保険が分かる流れを妨げない）。
+- 確かめている試験：まだない（`Issue530_REQ207_2_受付の診療日で期間外が出る`・`Issue530_REQ207_2_期限切れの件を確認済みと記録すると期間外と返る` の名前で書く）。
+- まだ確かめていないこと：実装と受入テスト。画面の知らせ方（13節の申し送り3）。受付一覧に「選んだ保険が期間外」を出すか（`reception-insurance.md` 12節の3）。
+
+### HZ-145 選んだ後に保険が直された・取り消されたのに、受付の古い選択のまま使われる（M3-01）
+
+- 起こりうること：受付で保険を選んだ後に、#90 で保険を直す・取り消す。受付の選択は選んだときの版を指したまま残る（#530、`reception-insurance.md` 3.6・6.4節）。
+- 害：古い番号・取り消した保険で請求、処方箋が出る。
+- 対策（設計。#530）：受付1件の応答に各版の `isCurrentVersion`・`insuranceRetracted` を返し、画面が出す。組合せ番号を送るチケットと処方箋（M3-12）で、使う前に今の版か・取り消されていないか・選択があるかを確かめ、黙って古い番号を使わない（`reception-insurance.md` 10節）。HZ-014 の確かめ待ちとあわせる。
+- 確かめている試験：まだない（`Issue530_保険を直すと受付の選択が古い版と分かる` の名前で書く）。
+- まだ確かめていないこと：実装と受入テスト。送る・印刷する側の確かめは、組合せ番号を送るチケットと M3-12 の設計・実装。
+
+### HZ-146 受付の資格確認のまとめが実態と違う（M3-01）
+
+- 起こりうること：受付一覧の資格確認のまとめが、(i)「確認できなかった」を別の保険・別の種類の「確認済み」で隠す（例：まだ記録していない公費の「確認できなかった」の後に主保険を確かめる）、(ii) 選んだ保険を確かめていないのに「確認済み」と出す（公費だけ、選んでいない古い件だけを確かめた）、(iii) 解決した受付を「確認できなかった」に固める（期限切れの保険証の件を「確認できなかった」とした後に、新しい保険を記録して確かめて選んだ）（#530、`reception-insurance.md` 6.3節。PR #650 のコードレビューの必須 M1、臨床安全レビューの必須1）。
+- 害：(i)(ii) 資格のない受診のまま診察・会計が進む。(iii) 印が毎日出て読まれなくなり、本当の「確認できなかった」を見落とす。偽りの「確認済み」を書かせる圧力になり、記録の真正性を損なう。
+- 対策（設計。#530）：保険を指さない「確認できなかった」の行に、何についての確認か（`target_kind`。非NULL）を持たせ、同じ種類の、数える件を指す後の行でだけ解く。今の選択があれば、選んだ件と保険を指さない行だけで決め、選んだ件に確かめていないものがあれば `incomplete`。選択がなければ受付一覧の `insuranceSelected = false` で別に分かる。規則は Reception の中の1つの関数に置き、規則の表（6.3節の表の1〜14）をそのまま単体の試験にする。
+- 確かめている試験：まだない（`Issue530_REQ104_2_まとめの規則_<表の番号>_<内容>`、`Issue530_REQ104_2_確認できなかった受付が一覧で分かる` の名前で書く）。
+- まだ確かめていないこと：実装と受入テスト。画面で `incomplete` を「確認済み」と見分けられる出し方（13節の申し送り1）。保険を指さない行で職員が種類を誤って選んだときは、まとめも誤る（画面で既定値を置かない。13節の申し送り2）。
+
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
 実験 E2（`docs/research/e2-population-management-fhir.md` 2.4〜2.6節・5節の6。PR #255 の臨床安全のレビューの推奨1）で見つかった、受診中断の抽出から患者が漏れる危険。#271 で足したときは予約（#306）も継続管理（#273）も作っておらず、試験はなかった。その後に作った対策と試験は行ごとに書き入れた。継続管理の要求は `care.md`（REQ-801〜811。#555）にある。HZ-212〜218 は、#273 の申し送り（Issue #273 のコメントの (a)〜(f)、`docs/specs/care-followup.md` 11.1）から #555 で足した。HZ-219 は PR #565 の臨床安全レビューの推奨1から足した。HZ-220〜222 は #556（画面）の PM の推奨から足した。
@@ -972,6 +1004,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：取り込み先で、医師が開いた患者の診療録に別人の所見・計画が出る。別人のアレルギーや処方の根拠を見て判断する（HZ-108 と同じ害が、取り込んだ過去の記録すべてに及ぶ）。
 - 対策：内部の ID と医療機関 ID を書き出しでも取り込みでもそのまま保ち、付け替えをしない（`tenant-export.md` 2.2節の A、ADR-0028）。モジュールをまたぐ参照の実在と組み合わせを、持ち主のモジュールの公開の口で確かめる（受付の患者の実在、記録の受付と患者の組、記録の版の患者と基本情報の版の組と時点。同 3.3節の (A)）。同じモジュールの中の参照は DB の複合の外部キーで守る。どれかに反したら取り込み全体を取り消し、医療機関は無効のまま残す（同 10節）。例外は、予約の 6.2 の 1(c) に反する予約を拒まずに入れて知らせる1つだけで（HZ-307、352周）、予約の外部キーの検査を含むほかの検査は今までどおり拒む。各行は通常の書き込みと同じ専用の型（`PatientId`、`PatientNumber` の検査用の数字など）に読んでから入れる（同 6.2節の5）。
 - 確かめている試験（#274）：`Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive`（`tenant-export.md` 8節の5 の (a) 受付の患者を別の医療機関の患者に、(g) 記録の患者を同じ医療機関の別の患者に、(h) 記録の版の基本情報の版を別の患者の版に書き換えた書き出し）・`Import_RejectsEachTamperForTheIntendedRule`（(a) は `reference.missing`、(g) は `reference.patient_mismatch`、(h) は `reference.missing`、確定より後に記録された同じ患者の版を指す細工（h2）は `records.demographics_after_finalized` で拒むこと）・`Import_PreservesReferencesBetweenDataWithoutRenumberingAnyId`・`Import_RestoresEveryRowOfEveryTableOfTheV1ScopeColumnForColumn`。実装の PR で、組み合わせの確かめを外すと (g) が、版の組を患者を見ずに番号だけで確かめると (h) が落ちることを確かめた。受付の患者の実在の確かめを外したときは、(a) は記録の受付と患者の組の確かめでも拒まれるので受入試験は落ちず、`Import_RejectsEachTamperForTheIntendedRule` の (a) が落ちる（二重の守り）。
+- 確かめている試験（#612、保険と組合せ番号の対応。`tests/Zero.Api.Tests/TenantExport/Issue612InsuranceExportTests.cs`・`Issue612InsuranceExportImplementationTests.cs`）：`Insurance_Import_RejectsEachTamperAndWritesNothing`（版・確かめ・確かめ終わり・組合せの中身が別の患者の件・版を指す細工、版のない件）と `Insurance_Import_RejectsEachTamperWithTheIntendedRuleAndLine`（同じ細工が `reference.patient_mismatch`・`patients.insurance_without_versions` などの規則の符号と行の番号で拒まれる。組の中身の版が別の件の版・位置に合わない種類・書き出しにない版）、`Insurance_RoundTrip_RandomOperationOrderNeverBindsAnInsuranceVersionToAnotherPatientOrTenant`（種 6121・6122）、`Insurance_RoundTrip_CombinationMembersAndRemovalsKeepEveryColumnAndStayBoundToTheSameVersions`。
 - まだ確かめていないこと：
   - 書き出しの細工のうち、参照の組み合わせが正しいまま中身だけを正規の値の範囲で書き換えたもの（例：受付と記録の患者をそろって別の患者に書き換え、受付の行も合わせる）は、取り込みの確かめでは見つからない。ハッシュ値は運ぶ途中の壊れを見つけるだけで、改ざんを防ぐ署名ではない（`tenant-export.md` 12節の4。暗号化・署名は M4・本番前に必ず決める）。
   - 承継の移行（他の製品から来るデータ。ID を振り直す）は M4 の別の検証で、この行の対策（ID を保つ）が使えない。そのときに付け替えの取り違えの行を足す。
@@ -985,6 +1018,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：取り込み先で、自院の患者として別の医療機関の患者を開く（同じ患者番号・似た氏名の取り違え）。別の医療機関の診療録が漏れる（HZ-011 の取り込み版）。
 - 対策：医療機関の項目は各行に持たせず目録に1つだけ書き、形の上で2つの医療機関を1つの書き出しに入れられない（`tenant-export.md` 2.2節）。書き出しは `ITenantContext` からだけ医療機関を決め、口に `TenantId` の引数を持たせない（同 8節の6）。取り込みは目録の医療機関 ID・コードが既にあれば拒み、知らない項目を拒む（同 6.2節の3、8節の5 の (b)(c)(f)）。取り込み先でも行単位のセキュリティと照会の共通フィルタで分ける（REQ-703、NFR-015、ADR-0004・ADR-0015）。
 - 確かめている試験（#274）：`Export_ContainsNoRowOfOtherTenant`（B の UUID と目印の文字列が生のバイト列に出ない。職種の変更の履歴の番号は行の `id` 項目で比べ、比べた件数が0でないことも確かめる）・`Export_ReferencesAreClosedWithinTheExport`・`Import_IntoAnEmptyDatabaseShowsOnlyTheImportedTenantAndNoRowOfAnotherTenant`・`Import_IntoADatabaseWithAnotherTenant_LeavesItsRowsUnchangedAndDoesNotLeakInEitherDirection`・`Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive`（8節の5 の (a)(b)(c)(f)）・`Import_RejectsTheSameExportImportedTwice`・`TenantPortableSection_ImplementationsNeverTakeATenantIdParameter`・`RandomOperationOrder_AcrossTwoTenants_ExportThenImportKeepsRowsBytesAndIsolation`。確定者を、取り込み先に既にある医療機関 C の医師に書き換えた細工（8節の5 の (m)）は、職員の実在を行単位のセキュリティの内側で確かめるので「いない職員」として拒む（`Import_RejectsEachTamperForTheIntendedRule` の (m) が `reference.missing` を確かめる）。
+- 確かめている試験（#612、保険）：`Insurance_Import_RejectsReferencesToAnotherTenantsStaffOrInsuranceAndLeavesTheOtherTenantUntouched`（他の医療機関の職員・件を指す細工を拒み、取り込み先の別の医療機関が変わらない）、`Insurance_Export_OfOneTenantNeverContainsAnotherTenantsInsuranceAndImportsSideBySideStayApart`。組合せの中身の版は Patients の公開の口 `IPortableInsuranceCheck` で行単位のセキュリティの内側から読むので、別の医療機関の版は「ない」（`reference.missing`）。
 - まだ確かめていないこと：
   - 共通フィルタと行単位のセキュリティを外した接続で読むと `Export_ContainsNoRowOfOtherTenant` が落ちることは、実装の PR で壊して確かめていない（書き出しの照会は各モジュールの SQL に `tenant_id = @tenant` を書き、実行用の利用者の行単位のセキュリティの下で読む。2つを同時に外す壊し方が、モジュールごとの SQL の書き換えになるため）。
   - v1 の範囲の外の表（会計連携の台帳、医療機関の設定、認証と認可の出来事の履歴）は、範囲に足すときに同じ確かめを足す（`tenant-export.md` 9節）。
@@ -996,6 +1030,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：取り込み先で、記録を誰が確定したかが誤って見え、内容の問い合わせ・責任の所在・訂正の判断を別の医師に向ける。医師でない職員が確定した記録に見え、確定の真正性が崩れる。
 - 対策：作成者・確定者の参照の実在を Access の公開の口で確かめる（`tenant-export.md` 3.3節の (A)）。担当医が医師であること、記録の作成者・確定者がその時点で記録を書ける職種であることを、行の日時の時点の職種（職員の職種と職種の変更の履歴から決める）で確かめる（同 3.3節の (B)）。作成者・確定者と日時をそのまま入れ、DB の既定値に任せない（同 6.2節の5）。元と取り込み先で作成者・確定者を比べる（同 7.2節）。
 - 確かめている試験（#274）：`Import_PreservesCreatorsAndFinalizersAndTheirStaffExistInTheTarget`・`Import_PreservesEveryTimestampToTheMicrosecondInsteadOfUsingTheImportTime`・`Import_RejectsATamperedExportWritesNothingAndLeavesTheTenantInactive`（8節の5 の (i) 担当医を医師でない職員に、(k) 確定者を確定の時点で受付の職種だけの職員に、(l) 確定者を書き出しにない職員に、(m) 確定者を取り込み先の別の医療機関の医師に、(n) 確定前の下書きの作成者を受付の職種だけの職員にした書き出し）・`Import_RejectsEachTamperForTheIntendedRule`（(i)(k)(n) が `role.not_held_at_time`、(l)(m) が `reference.missing` で、確定者・作成者の確かめそのもので拒まれること。知らない項目・欠けなど別の理由で拒まれて通ってしまう取り違いを見分ける。臨床安全のレビューの推奨）。時点の職種の確かめ：医師を、確定より後の日時に「看護から医師へ」変えた細工（p）は、いまの職種（医師）で確かめると通る。(p) は受付の担当医の確かめ（Access の時点の判断）で先に拒まれるので、Records が渡す日時までは確かめない。実装の PR で、Access の時点の判断をいまの職種に置き換えると (p) が落ちることを確かめた（受入試験の (i)(k)(n) は、いまの職種でも拒まれる職員を使うので、時点の確かめを外しても落ちない）。記録の作成（`createdAt`）と確定前の下書きの保存（`lastDraftedAt`）は受付の遷移を作らないので、その時点の職種は Records の確かめにしかない。これは `Import_RejectsEachTamperForTheIntendedRule` の (q)(r) が確かめる。下書きだけの記録を書いた医師に職種の履歴「医師→看護→医師」を足し（履歴はいまの職種とつながる）、(q) は記録の作成の後・下書きの保存の前に看護になって保存の後に戻る形で、下書きの `author` が `role.not_held_at_time` で拒まれること、(r) は記録の作成の直前に看護になって保存の前に戻る形で、記録の `author` が `role.not_held_at_time` で拒まれることを見る。診察の開始の時点では医師なので、受付の確かめでは拒まれない。Records が渡す `createdAt`・`lastDraftedAt` を `DateTimeOffset.MaxValue`（いまの職種で確かめるのと同じ）に変えると (q)(r) が落ちることを確かめた（PR #334 の臨床安全のレビューの必須1）。職種の変更の履歴がいまの職種とつながらない細工（o）は `access.role_history_inconsistent` で拒む。
+- 確かめている試験（#612、保険）：`Insurance_Import_RejectsEachTamperAndWritesNothing`（件の作成者・版の記録者・確かめの記録者・確かめ終わりの職員を、その時点で `insurance.record` を持たない看護師にした細工が `role.not_held_at_time`、実在しない職員が `reference.missing`）、`Insurance_Import_RejectsEachTamperWithTheIntendedRuleAndLine`（組合せ番号の対応の記録者を看護師にした細工が `role.not_held_at_time`、外した職員を実在しない職員にした細工が `reference.missing`。どちらも `billing.operate` で確かめる）。
 - まだ確かめていないこと：
   - 確定者を、その時点で確定できる職種を持つ別の実在の医師に書き換えた細工は、実在・職種の確かめを通るので見つからない（HZ-301 と同じ署名の限界。`tenant-export.md` 12節の4）。
   - 職種の変更の日時はアプリの時計、記録・受付の日時は DB の時計で書かれる。2つの時計のずれより短い間の職種の変更と確定は、時点の判断を誤りうる（実際の運用では秒より短いずれで、職種の変更と確定が同じ秒に起きることはまれ。`tenant-export.md` 3.3節の (B) の一覧）。
@@ -1134,6 +1169,19 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 連絡・割当・拾った理由の行の `taskId` を同じ医療機関の別の患者の作業に付け替えた細工、作業の `enrollmentId` と鍵をそろえて別の患者の登録に付け替えた細工、台帳の鍵を同じ医療機関の別の実在する患者番号に書き換えた細工は、今のどの規則も通る（照らす2つ目の値が書き出しの中にない）。守れるのは署名（`tenant-export.md` 12節の4。M4・本番前。HZ-301 と同じ）。
   - 閉じたときの予定の参照（`outcomeAppointmentRef`）と拾った理由の参照は連携元の値で、取り込みでは確かめない（連携元を読まないため）。
   - 取り込み先の連携元の構成が元と同じ実体を指すことは、取り込みでは確かめられない。本人の照らし（生年月日）は、別の実体で同じ番号に**生年月日が同じ別の人**がいるときは止めない。この残りは、移行の手順書（M4）の「取り込みの後、数人の作業の詳細を元の画面と比べる」手順で確かめる。手順書ができるまで、連携元が本体でない医療機関の引っ越しは本番で行わない（`tenant-export.md` 17.10 の4）。
+
+### HZ-314 移行・復元で、保険の記録・確かめ待ち・組合せ番号の対応が欠ける、または別の患者の保険・組合せとして入る
+
+- 起こりうること：運用者が復元の演習や引っ越しで書き出しを取り込む。
+  - 保険の記録（#90）と組合せ番号の対応（#611）が書き出しの範囲の外にあると、取り込み先で保険が0件になり、直した・取り消した保険の確かめ待ち（HZ-014）も消える。古い形（版12以下）の書き出しを取り込むと同じことが起きる。
+  - 書き出しの不具合や細工で、保険の版・確かめ・確かめ終わり・組合せの中身が、別の患者の件・版を指す。版のない件（今の版が決まらない件）、番号の飛んだ版、取り消した件の後の版、確かめ終わりの欠けが入る。
+- 害：取り込み先の受付で保険を選べず記録し直しになる、または古い・別の人の保険で受付・請求・処方箋が出る（HZ-013 の取り込み版）。直した保険をレセコンに入れたかの確かめが消え、レセコンの保険の直し忘れが見過ごされる（HZ-014 の取り込み版）。組合せ番号の対応が欠けると、会計連携が対応のない保険を `not-linked` として出し直し、別の組合せ番号で対応づけ直す誤りの入口になる。
+- 対策（#612、`tenant-export.md` 19節・`insurance.md` 8節）：形の版13で保険の4表と組合せ番号の対応の3表を一緒に範囲に入れ、ID を保ったまま全列を運ぶ（今の版は作り直さず版の表から決まる）。取り込みは、件・版・確かめ・確かめ終わりの患者の組（`reference.patient_mismatch`）、版の種類、版のない件（`patients.insurance_without_versions`）、版の連なりと移り方、確かめ終わりの版の種類、確かめた日、値の形、記録者の時点の権限、組合せの中身の版の患者・件・種類と位置・対応づけの時点、付け替えの鎖、有効な対応の重なりを確かめ、1つでも反すれば何も入れない（19.3）。版12以下の書き出しは保険0件で入れ、知らせ `patients.insurance_not_in_export` を出す（19.4）。
+- 確かめている試験：`Insurance_RoundTrip_AllFourTablesAndCombinationLinksSurviveExportAndImportWithEveryColumn`（4表の全列と書き出し直しのバイト一致）、`Insurance_RoundTrip_ImportedInsuranceReadsTheSameAndReviewQueueAndLatestVerificationAreKept`（API の読み・確かめ終わり・最後の確かめが元と同じ）、`Insurance_Export_ManifestPutsInsuranceInScopeAndNoLongerListsItAsExcluded`、`Insurance_Import_AVersion12ExportWithoutInsuranceIsStillImportedWithZeroInsuranceRows`・`Insurance_Import_AVersion12ExportReportsInsuranceNotInExportAndTheCurrentVersionDoesNot`・`Insurance_Import_ANewerExportThatClaimsVersion12ButHasInsuranceFilesIsRefusedAndWritesNothing`、`Insurance_Import_RejectsEachTamperAndWritesNothing`・`Insurance_Import_RejectsEachTamperWithTheIntendedRuleAndLine`、`Insurance_Import_ATamperedLaterFileStopsTheWholeImportEvenWhenTheEarlierInsuranceFilesAreValid`、`Insurance_Import_RunningTheSameImportTwiceDoesNotDuplicateInsuranceRows`、`Insurance_RoundTrip_CombinationMembersAndRemovalsKeepEveryColumnAndStayBoundToTheSameVersions`。
+- まだ確かめていないこと：
+  - 件・版・確かめの患者をそろって同じ医療機関の別の実在する患者に書き換えた細工は、参照の組が正しいので取り込みでは見つからない（HZ-301 と同じ署名の限界。`tenant-export.md` 12節の4）。
+  - 確かめ・対応づけの時点で件が取り消されていなかったこと、組の中身の版が対応づけた時点の今の版だったことは確かめない（記録した日時の前後で決まり、DB の時計の精度に頼るため。`tenant-export.md` 19.3）。古くなった対応は読むときに `stale` になる。
+  - 版12以下の書き出しからの取り込みでは保険が欠けたままで、知らせを見て保険を記録し直すのは運用の手順（M4 の手順書）に頼る。
 
 ## 患者の安全情報：アレルギー・既往・他院の処方薬（HZ-401〜499）
 
@@ -1325,3 +1373,5 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-11：#611（INS-2）の実装の PR で、HZ-014 に組合せ番号の対応の対策と試験を書き入れた。対応の3つの表も書き出し・取り込みの範囲の外（`tenant-export.md` 4.2）。
 - 2026-12-11：#556（M5-02 継続管理の画面）の実装の PR で、HZ-220（台帳の登録を誤って終える）・HZ-221（読めない患者・亡くなった患者が「受診なし」に見える）・HZ-222（患者の食い違いの後に別の患者へ送り直す）を足し、HZ-219 の「確かめている試験」を書き入れた。試験の置き場所に「継続画面API」「継続画面」を足した。
 - 2026-12-11：検査の指示・栄養指導の依頼の領域（HZ-501〜599）を足し、#532 の実装で HZ-501〜507 を書いた（`lab-orders-and-nutrition-requests.md` 15節の7）。
+- 2026-12-11：#612 の実装の PR で、保険の4表と組合せ番号の対応の3表を書き出し・取り込みの範囲に入れ（`tenant-export.md` 19節）、HZ-314（移行・復元で保険・確かめ待ち・組合せ番号の対応が欠ける、別の患者の保険として入る。PR #610 の臨床安全レビューの推奨）を足した。HZ-301〜303 の「確かめている試験」に保険の試験を書き入れ、HZ-014 の「まだ確かめていないこと」を直した。
+- 2026-12-12：#530（M3-01 受付で使う保険の選択と資格確認）の設計メモの PR #650 で、HZ-143〜146 を足し、HZ-013 の「まだ確かめていないこと」を HZ-143 に結んだ。HZ-146 は PR #650 のコードレビューの必須 M1 と臨床安全レビューの必須1 から。試験の名前は受入テストの PR で書き入れる。
