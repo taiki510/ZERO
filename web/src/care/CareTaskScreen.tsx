@@ -90,6 +90,15 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
   const [contactSending, setContactSending] = useState(false)
   const [contactFieldError, setContactFieldError] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogState>(null)
+  /** 「この作業の患者」を留める位置（帯1・帯2の高さ。帯の高さは中身で変わるので測る）。 */
+  const [stickTop, setStickTop] = useState(0)
+  useEffect(() => {
+    const header = document.querySelector('.workspace-header')
+    if (header === null || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => setStickTop(header.getBoundingClientRect().height))
+    observer.observe(header) // 見始めたときにも1回呼ばれる
+    return () => observer.disconnect()
+  }, [])
   /** ダイアログを開いたボタン（閉じたらフォーカスを戻す。UI-7-6）。 */
   const opener = useRef<HTMLElement | null>(null)
   const openDialog = (state: DialogState, from: HTMLElement) => {
@@ -283,7 +292,7 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
         </p>
       )}
       {view.kind === 'ok' && patient !== null && (
-        <PatientHeader patient={patient} sameKana={sameKana} sourceKind={sourceKind} flash={changed !== null} onOpenInMain={onOpenInMain} />
+        <PatientHeader patient={patient} sameKana={sameKana} sourceKind={sourceKind} flash={changed !== null} onOpenInMain={onOpenInMain} top={stickTop} />
       )}
       <div className="care-task-head">
         <h1>受診中断の対応{detail !== null && `　状態：${title}`}</h1>
@@ -630,7 +639,9 @@ function PatientHeader({
   sourceKind,
   flash,
   onOpenInMain,
+  top,
 }: {
+  top: number
   patient: CarePatient
   sameKana: boolean | null
   sourceKind: string | null
@@ -646,7 +657,7 @@ function PatientHeader({
       </button>
     ) : null
   return (
-    <section aria-label="この作業の患者" className={flash ? 'care-patient-header care-patient-header-changed' : 'care-patient-header'}>
+    <section aria-label="この作業の患者" className={flash ? 'care-patient-header care-patient-header-changed' : 'care-patient-header'} style={{ top }}>
       <p className="care-patient-header-label">この作業の患者</p>
       {patient.readable ? (
         <div className="care-patient-fields">

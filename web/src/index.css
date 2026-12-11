@@ -952,6 +952,10 @@ fieldset.form-row > legend.label {
 .care-table td {
   vertical-align: top;
 }
+/* 最終受診日・最後の予定・担当・連絡は折り返さず、行の高さを詰める（1366×768 で表を3行以上見せる。UI-2-7） */
+.care-table td:nth-child(n + 3) {
+  white-space: nowrap;
+}
 .care-row-name {
   font-weight: bold;
   font-size: 1.25em;
@@ -970,7 +974,7 @@ fieldset.form-row > legend.label {
 /* 「この作業の患者」は帯2の直下に上に留める（スクロールしても見える。12.5） */
 .care-patient-header {
   position: sticky;
-  top: 0;
+  top: 0; /* 帯1・帯2の高さを画面が測って上書きする */
   z-index: 5;
   background: #fff;
   border: 2px solid #333;
