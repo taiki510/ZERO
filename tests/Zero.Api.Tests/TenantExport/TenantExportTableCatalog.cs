@@ -91,6 +91,11 @@ internal static class TenantExportTableCatalog
         ["patients.medical_history_entry_version"] = KnownGap(PatientBackgroundGap),
         ["patients.outside_medication_entry_version"] = KnownGap(PatientBackgroundGap),
         ["patients.background_section_event"] = KnownGap(PatientBackgroundGap),
+        // 保険の記録（#90）。最初の PR では範囲の外に置き、目録の excluded に patient_insurance として載せる（4.2節）
+        ["patients.insurance"] = Excluded("patient_insurance"),
+        ["patients.insurance_version"] = Excluded("patient_insurance"),
+        ["patients.insurance_verification"] = Excluded("patient_insurance"),
+        ["patients.insurance_review_acknowledgement"] = Excluded("patient_insurance"),
 
         ["reception.__ef_migrations_history"] = NotTenantData(Migrations),
         ["reception.department"] = Same("reception.department"),
@@ -163,17 +168,17 @@ internal static class TenantExportTableCatalog
         ["billing_link.settlement_confirmation"] = Same("billing_link.settlement_confirmation"),
         ["billing_link.settlement_confirmed_invoice"] = Same("billing_link.settlement_confirmed_invoice"),
 
-        // 診療支援層の保存先（#273）。#560 で範囲に足すまでは excluded の care（4.2節）
+        // 診療支援層の保存先（#273）。#560 で範囲に足した（17.4節。設定は変更の記録から作り直す）
         ["care.__ef_migrations_history"] = NotTenantData(Migrations),
-        ["care.enrollment"] = Excluded("care"),
-        ["care.extraction_run"] = Excluded("care"),
-        ["care.task"] = Excluded("care"),
-        ["care.task_trigger"] = Excluded("care"),
-        ["care.task_assignment"] = Excluded("care"),
-        ["care.contact_attempt"] = Excluded("care"),
-        ["care.setting"] = Excluded("care"),
-        ["care.setting_change"] = Excluded("care"),
-        ["care.source_patient_lookup"] = Excluded("care"),
+        ["care.enrollment"] = Same("care.enrollment"),
+        ["care.extraction_run"] = Same("care.extraction_run"),
+        ["care.task"] = Same("care.task"),
+        ["care.task_trigger"] = Same("care.task_trigger"),
+        ["care.task_assignment"] = Same("care.task_assignment"),
+        ["care.contact_attempt"] = Same("care.contact_attempt"),
+        ["care.setting"] = Rebuilt,
+        ["care.setting_change"] = Same("care.setting_change"),
+        ["care.source_patient_lookup"] = Same("care.source_patient_lookup"),
     };
 
     /// <summary>表に対応しない項目の種類（書き出しにあってよいもの）。マスタの版の参照（15.2）。</summary>
