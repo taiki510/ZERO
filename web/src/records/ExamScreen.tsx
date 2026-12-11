@@ -11,6 +11,8 @@ import { formatBirth, sexLabels } from '../patients/format'
 import { Dialog, Notice, PatientNumber } from '../patients/ui'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
+import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
+import { timingLabels as labTimingLabels } from '../labOrders/format'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
 import { formatTime, statusLabels, visitKindLabels } from '../reception/format'
@@ -158,8 +160,8 @@ function sameSoap(a: Soap, b: Soap): boolean {
  */
 export type ExamFlushResult = boolean | 'disease-input' | 'disease-unknown'
 
-type ExamTab = 'record' | 'prescription' | 'disease'
-const examTabs: readonly ExamTab[] = ['record', 'prescription', 'disease']
+type ExamTab = 'record' | 'prescription' | 'disease' | 'lab'
+const examTabs: readonly ExamTab[] = ['record', 'prescription', 'disease', 'lab']
 
 function newRequestId(): string {
   return crypto.randomUUID()
@@ -219,9 +221,20 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   )
   const dxDirtyRef = useRef<DiseaseDirty>(false)
   const rxFlush = useRef<(() => Promise<boolean>) | null>(null)
+  /** 検査の面（lab-orders-ui.md 2.1節）。処方と同じく隠すだけにし、見えていなくても保存を続ける。 */
+  const [labSummary, setLabSummary] = useState<LabSummary>({ kind: 'loading' })
+  const [labDirty, setLabDirty] = useState(false)
+  const labFlush = useRef<(() => Promise<boolean>) | null>(null)
+  /** 記録の確定が下書きで止まったとき、検査の一覧を読み直す（4.8節）。 */
+  const [labReload, setLabReload] = useState(0)
+  const registerLabFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
+    labFlush.current = flush
+  }, [])
   /** タブを移る。処方のタブに移るときは帯2のアレルギーを読み直す（R2）。 */
   const selectTab = (next: ExamTab) => {
     if (next === 'prescription' && tab !== 'prescription') onRereadAllergy?.()
+    // 検査の面に移ったときにも一覧を読み直す（lab-orders-ui.md 2.1節。入力中のカードは残す）。
+    if (next === 'lab' && tab !== 'lab') setLabReload((n) => n + 1)
     setTab(next)
   }
   const registerRxFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
@@ -322,8 +335,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
 
   useEffect(() => {
     dxDirtyRef.current = dxDirty
-    onDirtyChange(dirty || rxDirty || dxDirty !== false || addendaDirty.size > 0)
-  }, [dirty, rxDirty, dxDirty, addendaDirty, onDirtyChange])
+    onDirtyChange(dirty || rxDirty || labDirty || dxDirty !== false || addendaDirty.size > 0)
+  }, [dirty, rxDirty, labDirty, dxDirty, addendaDirty, onDirtyChange])
 
   /** 失敗の応答を受ける（保存・作成で共通）。 */
   const onProblem = useCallback(
@@ -462,7 +475,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const saveBoth = useCallback(async (): Promise<ExamFlushResult> => {
     const record = await saveNow()
     const rx = rxFlush.current === null ? true : await rxFlush.current()
-    if (!record || !rx) return false
+    const lab = labFlush.current === null ? true : await labFlush.current()
+    if (!record || !rx || !lab) return false
     const dx = dxDirtyRef.current
     return dx === 'unknown' ? 'disease-unknown' : dx === 'input' ? 'disease-input' : true
   }, [saveNow])
@@ -563,8 +577,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         setMessage('4つの欄がすべて空のため、確定できませんでした。')
       } else if (p.type === 'correction-reason-required') {
         setMessage('訂正の理由が空のため、確定できませんでした。何を、なぜ直したかを入れてください。')
-      } else if (p.type === 'open-prescription-drafts') {
-        setMessage(`処方の下書きが ${typeof p.body.count === 'number' ? p.body.count : ''} 件あります。処方を確定するか破棄してから、記録を確定してください。`)
+      } else if (p.type === 'open-prescription-drafts' || p.type === 'open-order-drafts') {
+        // 処方と検査の両方の下書きがあっても応答は処方の分だけを返すので、検査の下書きの行は検査の一覧から出す（lab-orders-ui.md 4.8節）。
+        setMessage(
+          p.type === 'open-prescription-drafts'
+            ? `処方の下書きが ${typeof p.body.count === 'number' ? p.body.count : ''} 件あります。処方を確定するか破棄してから、記録を確定してください。`
+            : '指示の下書きがあります。検査の指示を確定するか破棄してから、記録を確定してください。',
+        )
+        setLabReload((n) => n + 1)
       } else {
         await onProblem(p, '確定できませんでした')
       }
@@ -797,12 +817,20 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const outsideDate = draft.outside && clinicalInput === null
   const canFinalize = draft.recordId !== null || !allBlank(form)
   const rxDrafts = canPrescribe && rxSummary !== null ? rxSummary.drafts : 0
+  const labDrafts = canPrescribe && labSummary.kind === 'ok' ? labSummary.drafts : 0
+  // 検査の下書きの行（件数と書き手）は、記録の確定の応答に頼らず、検査の一覧から出す（lab-orders-ui.md 4.8節）。処方の下書きもあれば2行並べる。
+  const labDraftReason =
+    labDrafts > 0
+      ? `検査の指示の下書きが ${labDrafts} 件あります${labSummary.kind === 'ok' && labSummary.others > 0 ? `（うち ${labSummary.otherAuthors.join('・')} 医師の下書き ${labSummary.others} 件）` : ''}。検査の指示を確定するか破棄してから、記録を確定してください`
+      : null
   const isCorrection = draft.versionNumber > 1
   const baseVersion = isCorrection ? records.finalizedVersions.find((v) => v.recordId === draft.recordId) : undefined
   const finalizeBlockedReason = isCorrection && blankReason(reasonInput)
     ? '訂正の理由が空のため、確定できません'
     : rxDrafts > 0
     ? `処方の下書きが ${rxDrafts} 件あります。処方を確定するか破棄してから、記録を確定してください`
+    : labDraftReason !== null
+    ? labDraftReason
     : allBlank(form)
     ? '4つの欄がすべて空のため、確定できません'
     : outsideDate
@@ -915,7 +943,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               tabIndex={tab === t ? 0 : -1}
               onClick={() => selectTab(t)}
               onKeyDown={(e) => {
-                // ←→ で「記録」「処方」「病名」を順に巡る（diseases-ui.md 2.1節）。
+                // ←→ で「記録」「処方」「病名」「検査」を順に巡る（diseases-ui.md 2.1節、lab-orders-ui.md 13節）。
                 if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
                   const next = examTabs[(examTabs.indexOf(t) + (e.key === 'ArrowRight' ? 1 : examTabs.length - 1)) % examTabs.length]
                   selectTab(next)
@@ -927,6 +955,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               {t === 'prescription' &&
                 `処方${rxSummary === null ? '' : `（下書き ${rxSummary.drafts}${rxSummary.others > 0 ? `（うち他の医師 ${rxSummary.others}）` : ''}・確定 ${rxSummary.finalized}）`}`}
               {t === 'disease' && `病名${dxSummary === null ? '' : `（継続 ${dxSummary.open}・この受付で確定 ${dxSummary.changedHere}）`}`}
+              {t === 'lab' &&
+                `検査${
+                  labSummary.kind === 'loading'
+                    ? ''
+                    : labSummary.kind === 'failed'
+                      ? '（読み込めませんでした）'
+                      : `（下書き ${labSummary.drafts}${labSummary.others > 0 ? `（うち他の医師 ${labSummary.others}）` : ''}・確定 ${labSummary.finalized}${labSummary.due > 0 ? `・本日 ${labSummary.due}` : ''}）`
+                }`}
             </button>
           ))}
         </div>
@@ -1039,6 +1075,15 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         )}
         <span className="spacer" />
         {finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
+        {labDraftReason !== null && finalizeBlockedReason !== labDraftReason && started && block === null && <span className="field-hint">{labDraftReason}</span>}
+        {labDraftReason !== null && started && block === null && (
+          <button type="button" onClick={() => {
+            selectTab('lab')
+            document.getElementById('exam-tab-lab')?.focus()
+          }}>
+            検査の面を開く
+          </button>
+        )}
         <button type="button" className="primary" disabled={readOnly || !canFinalize || finalizeBlockedReason !== null} onClick={() => void openConfirm()}>
           {isCorrection ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
         </button>
@@ -1164,6 +1209,22 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         </div>
       )}
 
+      {canPrescribe && (
+        <div role="tabpanel" id="exam-panel-lab" aria-labelledby="exam-tab-lab" hidden={tab !== 'lab'}>
+          <LabOrderPanel
+            encounterId={encounterId}
+            patient={patient}
+            encounterStatus={encounter.status}
+            serviceDate={encounter.serviceDate}
+            encounterLine={encounterLine}
+            onSummary={setLabSummary}
+            onDirtyChange={setLabDirty}
+            registerFlush={registerLabFlush}
+            reloadToken={labReload}
+          />
+        </div>
+      )}
+
       {confirm !== null && (
         <Dialog title={confirm.versionNumber > 1 ? '訂正を確定する' : '記録を確定する'} onCancel={confirm.phase === 'sending' ? undefined : () => setConfirm(null)}>
           <p>
@@ -1188,6 +1249,20 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           {canPrescribe && rxSummary !== null && (
             <p>
               この受付の処方：{rxSummary.finalized === 0 ? 'なし' : `確定 ${rxSummary.finalized} 件`}。記録を確定すると、この受付に処方を足せなくなります。
+            </p>
+          )}
+          {canPrescribe && (
+            <p>
+              この受付の検査の指示：
+              {labSummary.kind !== 'ok'
+                ? '確かめられませんでした'
+                : labSummary.finalized === 0
+                  ? 'なし'
+                  : `確定 ${labSummary.finalized} 件（${(['same_day', 'next_visit', 'date'] as const)
+                      .filter((t) => labSummary.finalizedByTiming[t] > 0)
+                      .map((t) => `${labTimingLabels[t] === '日付を決める' ? '日付' : labTimingLabels[t]} ${labSummary.finalizedByTiming[t]}`)
+                      .join('・')}）`}
+              。記録を確定すると、この受付に検査の指示を足せなくなります。
             </p>
           )}
           <div className="confirm-content">
@@ -1249,6 +1324,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             </p>
           )}
           {canPrescribe && rxSummary === null && <p>この受付の処方が残っているかを確かめられませんでした（記録を取消しても、処方は取消されません）。</p>}
+          {canPrescribe && labSummary.kind === 'ok' && labSummary.finalized > 0 && (
+            <p>
+              この受付の検査の指示（確定 {labSummary.finalized} 件）は、記録を取消しても取消されません。別の患者の指示なら、検査の面で［取消にする］を使ってください（取消さないと、次の受付で「本日の検査あり」と出ます）。
+            </p>
+          )}
+          {canPrescribe && labSummary.kind !== 'ok' && <p>この受付の検査の指示が残っているかを確かめられませんでした（記録を取消しても、検査の指示は取消されません）。</p>}
         </ReasonDialogFrame>
       )}
       {discardOpen !== null && (

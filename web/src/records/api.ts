@@ -444,7 +444,7 @@ export function existingRecordId(body: Record<string, unknown>): string | null {
 // ---- 過去の記録（受付をまたぐ時系列。REQ-302。docs/specs/record-history.md） ----
 
 /** 記録の種類（いま作ってあるのは医師の SOAP だけ。看護・栄養指導の記録は M3 で足す）。 */
-export type HistoryRecordType = 'physician_soap' | 'prescription' | 'preinterview'
+export type HistoryRecordType = 'physician_soap' | 'prescription' | 'preinterview' | 'lab-order'
 /** 書いた職員の職種。 */
 export type HistoryProfession = 'physician' | 'nurse' | 'dietitian'
 
@@ -514,6 +514,56 @@ function prescriptionCancellation(value: unknown): HistoryPrescriptionCancellati
   return { cancelledAt: str(c.cancelledAt, '取消の日時'), cancelledBy: staffRef(c.cancelledBy), cause, reason: str(c.reason, '取消の理由') }
 }
 
+/** 時系列に足した確定した検査の指示（lab-orders-ui.md 10節。#532）。読めるのは医師・看護師だけ。 */
+export type HistoryLabOrder = {
+  readonly patientId: string
+  readonly labOrderId: string
+  readonly versionId: string
+  readonly encounterId: string
+  readonly author: StaffRef
+  readonly clinicalAt: string
+  readonly orderedOn: string
+  readonly timing: 'same_day' | 'next_visit' | 'date' | null
+  readonly scheduledOn: string | null
+  readonly destination: 'outside' | 'inside' | null
+  readonly items: readonly { readonly itemNo: number; readonly code: string; readonly name: string; readonly specimen: string | null }[]
+  readonly status: 'finalized' | 'cancelled'
+  /** 取消（status が cancelled のときだけ）。区分の値は処方と同じ（mixup・other）。 */
+  readonly cancellation: { readonly cause: string; readonly reason: string | null; readonly cancelledAt: string; readonly cancelledBy: StaffRef } | null
+}
+
+function parseHistoryLabOrder(x: unknown): HistoryLabOrder {
+  const f = rec(x)
+  // 状態と取消の印は必ず読む。取消した指示を「確定」と出さないため（HZ-139 の形）。食い違えば出さずに止める。
+  const status = f.status
+  if (status !== 'finalized' && status !== 'cancelled') throw new UnexpectedResponseError('検査の指示の状態の形が違います')
+  const c = f.cancellation === null || f.cancellation === undefined ? null : rec(f.cancellation)
+  if ((status === 'cancelled') !== (c !== null)) throw new UnexpectedResponseError('検査の指示の状態と取消の印が食い違います')
+  const timing = f.timing === 'same_day' || f.timing === 'next_visit' || f.timing === 'date' ? f.timing : null
+  const destination = f.destination === 'outside' || f.destination === 'inside' ? f.destination : null
+  return {
+    patientId: str(f.patientId, '患者ID'),
+    labOrderId: str(f.labOrderId, '指示ID'),
+    versionId: str(f.versionId, '版ID'),
+    encounterId: str(f.encounterId, '受付ID'),
+    author: staffRef(f.author),
+    clinicalAt: str(f.clinicalAt, '診療の日時'),
+    orderedOn: str(f.orderedOn, '指示の日'),
+    timing,
+    scheduledOn: typeof f.scheduledOn === 'string' ? f.scheduledOn : null,
+    destination,
+    items: list(f.items).map((i) => {
+      const r = rec(i)
+      return { itemNo: num(r.itemNo, '行の番号'), code: str(r.code, '符号'), name: str(r.name, '検査の名前'), specimen: typeof r.specimen === 'string' ? r.specimen : null }
+    }),
+    status,
+    cancellation:
+      c === null
+        ? null
+        : { cause: str(c.cause, '取消の区分'), reason: typeof c.reason === 'string' ? c.reason : null, cancelledAt: str(c.cancelledAt, '取消の日時'), cancelledBy: staffRef(c.cancelledBy) },
+  }
+}
+
 export type HistoryOtherDraft = {
   readonly patientId: string
   readonly recordId: string
@@ -531,6 +581,8 @@ export type RecordHistory = {
   readonly records: readonly HistoryRow[]
   /** 他のモジュールの項目（いまは処方）。画面が records と診療の日時で並べ合わせる。処方を読めない職種には空。 */
   readonly prescriptions: readonly HistoryPrescription[]
+  /** 確定した検査の指示（#532、lab-orders-ui.md 10節）。読めない職種には空。 */
+  readonly labOrders: readonly HistoryLabOrder[]
   /** 予診（#531、preinterview.md 6.8）。今の版を、測った日時を診療の日時として持つ。管理栄養士には身長・体重だけ（withheld）。 */
   readonly preinterviews: readonly HistoryPreinterview[]
   /** 権限のため一覧に出さなかった項目の種類（中身・件数は返らない）。「ない」ではなく「見せていない」を伝えるのに使う。 */
@@ -575,7 +627,7 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
     return {
       patientId: str(r.patientId, '患者ID'),
       omittedItemTypes: r.omittedItemTypes === undefined ? [] : list(r.omittedItemTypes).map((t) => {
-        if (t === 'physician_soap' || t === 'prescription' || t === 'preinterview') return t
+        if (t === 'physician_soap' || t === 'prescription' || t === 'preinterview' || t === 'lab-order') return t
         throw new UnexpectedResponseError('記録の種類の形が違います')
       }),
       truncated: r.truncated === true,
@@ -615,7 +667,8 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
         const f = rec(x)
         return { ...parsePreinterviewRow(f), patientId: str(f.patientId, '患者ID'), encounterId: str(f.encounterId, '受付ID'), clinicalAt: str(f.clinicalAt, '診療の日時'), author: staffRef(f.author) }
       }),
-      prescriptions: list(r.otherItems).filter((x) => !(isRecord(x) && x.recordType === 'preinterview')).map((x): HistoryPrescription => {
+      labOrders: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'lab-order').map(parseHistoryLabOrder),
+      prescriptions: list(r.otherItems).filter((x) => !(isRecord(x) && (x.recordType === 'preinterview' || x.recordType === 'lab-order'))).map((x): HistoryPrescription => {
         const f = rec(x)
         if (f.recordType !== 'prescription') throw new UnexpectedResponseError('記録の種類の形が違います')
         // 状態と取消の印は必ず読む。取消した処方を「確定」と出さないため（HZ-139）。状態と取消の有無が食い違えば、出さずに止める。

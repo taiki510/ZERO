@@ -976,6 +976,8 @@ internal static class LabOrdersEndpoints
                 destination = content.Destination,
                 items = ItemsJson(loaded.Items[content.Id], loaded.Releases, loaded.Tests, loaded.Current),
                 progress = nameof(LabOrderProgress.Ordered),
+                // 指示した医師が今の職員か（画面が［取消にする］を出すかの補助。lab-orders-ui.md 6.1。許可は取消の 403 not-order-author）。
+                authoredByMe = d.Order.Author == store.CurrentStaff.Value,
             });
         }).ToList();
     }
@@ -1030,6 +1032,8 @@ internal static class LabOrdersEndpoints
                 destination = content.Destination,
                 items = ItemsJson(loaded.Items[content.Id], loaded.Releases, loaded.Tests, loaded.Current),
                 progress = nameof(LabOrderProgress.Ordered),
+                // 指示した医師が今の職員か（画面の［取消にする］の出し分けの補助。lab-orders-ui.md 6節。許可は取消の 403 not-order-author）。
+                authoredByMe = orders.Single(o => o.Id == v.LabOrderId).Author == staff,
             };
         }
 

@@ -375,3 +375,78 @@ describe('画面H：前回の処方（REQ-302 の5。#448）', () => {
     expect(screen.getByText('架空薬A錠', { exact: false })).toBeTruthy()
   })
 })
+
+describe('時系列の検査の指示の行（#532、lab-orders-ui.md 10節）', () => {
+  const lab = (patientId: string, id: string, clinicalAt: string, over: Record<string, unknown> = {}) => ({
+    patientId,
+    labOrderId: id,
+    versionId: `${id}-v1`,
+    versionNumber: 1,
+    encounterId: 'e-1',
+    recordType: 'lab-order',
+    profession: 'physician',
+    status: 'finalized',
+    author: doctor,
+    clinicalAt,
+    finalizedAt: clinicalAt,
+    finalizedBy: doctor,
+    orderedOn: '2026-11-06',
+    timing: 'next_visit',
+    scheduledOn: null,
+    destination: 'outside',
+    items: [
+      { itemNo: 1, code: 'ZL0001', name: 'HbA1c', specimen: 'blood' },
+      { itemNo: 2, code: 'ZL0003', name: '尿一般', specimen: 'urine' },
+      { itemNo: 3, code: 'ZL0002', name: '空腹時血糖', specimen: 'blood' },
+    ],
+    cancellation: null,
+    ...over,
+  })
+
+  it('REQ-410-3：確定した検査の指示が、指示の日・検査の日・外注院内と検体ごとにまとめた検査つきで出る（「検体：不明」にならない）', async () => {
+    fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], records: [], otherItems: [lab(id, 'lo-1', '2026-11-06T01:40:00Z')] }))
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    const list = await screen.findByRole('list', { name: /診療の日時の新しい順/ })
+    const item = list.querySelector('article')!
+    expect(item.getAttribute('data-lab-order-id')).toBe('lo-1')
+    expect(item.textContent).toContain('検査の指示')
+    expect(item.textContent).toContain('指示の日 2026/11/06（金）　次回の受診時　外注')
+    expect(item.textContent).toContain('血液：HbA1c、空腹時血糖／尿：尿一般')
+    expect(item.textContent).not.toContain('検体：不明')
+  })
+
+  it('HZ-139：「取消を表示」で返った取消した検査の指示は、取消の帯（区分と理由）を出して中身を畳む。行の患者IDが違えば何も出さない', async () => {
+    fakeServer((id) =>
+      json({
+        patientId: id,
+        truncated: false,
+        otherDrafts: [],
+        records: [],
+        otherItems: [lab(id, 'lo-c', '2026-12-04T05:00:00Z', { status: 'cancelled', cancellation: { cause: 'mixup', reason: '別の受付に出した（試験）', cancelledAt: '2026-12-04T06:00:00Z', cancelledBy: doctor } })],
+      }),
+    )
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    const list = await screen.findByRole('list', { name: /診療の日時の新しい順/ })
+    const item = list.querySelector('article')!
+    expect(item.getAttribute('data-status')).toBe('cancelled')
+    expect(item.textContent).toContain('取消した検査の指示です。有効な指示ではありません')
+    expect(item.textContent).toContain('区分：取り違え（別の患者・別の受付に確定した）')
+    expect(item.textContent).toContain('理由：別の受付に出した（試験）')
+    expect(item.textContent).not.toContain('HbA1c')
+    fireEvent.click(within(item as HTMLElement).getByRole('button', { name: '取消した検査の指示を開く' }))
+    expect(item.textContent).toContain('血液：HbA1c、空腹時血糖')
+    cleanup()
+
+    fakeServer(() => json({ patientId: 'p-1', truncated: false, otherDrafts: [], records: [], otherItems: [lab('p-2', 'lo-9', '2026-12-04T05:00:00Z')] }))
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    await screen.findByText(/開いている患者と違う記録が返ったため、表示しません/)
+    expect(screen.queryByText(/HbA1c/)).toBeNull()
+  })
+
+  it('REQ-701・UI-6-10：権限のため検査の指示を除いたとき、「検査の指示がないという意味ではありません」と出す', async () => {
+    fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: [], omittedItemTypes: ['prescription', 'lab-order'] }))
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    expect(await screen.findByText(/処方、検査の指示は、あなたの職種ではこの一覧に出ません（処方、検査の指示がないという意味ではありません）/)).toBeTruthy()
+  })
+})
+

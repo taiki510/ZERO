@@ -50,6 +50,7 @@
 | [0042](0042-lab-orders-nutrition-requests-placement.md) | 検査の指示と栄養指導の依頼を Orders に種類ごとの表で置き、「次回の受診時」は前回の受診日で読むときに結び付け、管理栄養士の一覧は Orders が読み、検査のセットは符号で持つ | 提案 | #532・#537（設計メモ `docs/specs/lab-orders-and-nutrition-requests.md`） |
 | [0043](0043-preinterview-placement-units-and-pre-examined-state.md) | 予診を Records に置き、測定の項目は単位と桁を変えない行で持ち、範囲の外の確かめを測定値の行に残し、受付の状態「予診済み」を足す | 提案 | #531（設計メモ `docs/specs/preinterview.md`） |
 | [0044](0044-care-support-data-as-tenant-export-section.md) | 診療支援層の保存先を、医療機関の書き出しの部分の1つとして書き出す | 提案 | #560（設計メモ `docs/specs/tenant-export.md` 17節） |
+| [0045](0045-lab-results-in-orders-and-untrusted-file-reading.md) | 検査結果を Orders に置き、外から来る結果のファイルは依存のない部品で全部を読んでから1つのトランザクションで入れる。今の形式は別のプロセスに隔離せず、隔離する時点の条件を決める | 提案 | #533（設計メモ `docs/specs/lab-results-import.md`） |
 
 ## 書き方
 
