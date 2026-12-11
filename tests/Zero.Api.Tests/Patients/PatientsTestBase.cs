@@ -153,8 +153,26 @@ public abstract class PatientsTestBase : AuthzTestBase
             ? ScalarAsync("SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = @a", ("t", tenant.Id), ("a", action))
             : ScalarAsync("SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = @a AND patient_id = @p", ("t", tenant.Id), ("a", action), ("p", Guid.Parse(patientId)));
 
+    /// <summary>
+    /// その医療機関の監査の行のどれかの列の値に、text が部分一致で現れるか。
+    /// ID（uuid）・時刻（timestamp）・ハッシュ（bytea）の列は探さない。これらの列は型の上で文字を持てない（任意の文字列は入らない）一方、
+    /// 16進の数字や秒の小数部が偶然に並ぶので、短い数字（保険の番号やレセコンの患者番号など）を探すと、漏れていなくても見つかってしまう（#628）。
+    /// それ以外の列（text・jsonb・数値など。今後増える列を含む）は、すべて探す。列の名前（JSON のキー）は探さない。
+    /// </summary>
     protected async Task<bool> AuditRowsContainAsync(TestTenant tenant, string text) =>
-        await ScalarAsync("SELECT count(*) FROM audit.audit_entry e WHERE e.tenant_id = @t AND row_to_json(e)::text LIKE '%' || @s || '%'", ("t", tenant.Id), ("s", text)) > 0;
+        await ScalarAsync(AuditRowsContainSql, ("t", tenant.Id), ("s", text)) > 0;
+
+    private const string AuditRowsContainSql = """
+        SELECT count(*)
+        FROM audit.audit_entry e
+        CROSS JOIN LATERAL jsonb_each_text(to_jsonb(e)) AS c(name, value)
+        WHERE e.tenant_id = @t
+          AND c.value LIKE '%' || @s || '%'
+          AND c.name NOT IN (
+            SELECT a.attname FROM pg_attribute a
+            WHERE a.attrelid = 'audit.audit_entry'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+              AND a.atttypid IN ('uuid'::regtype, 'timestamptz'::regtype, 'timestamp'::regtype, 'bytea'::regtype))
+        """;
 
     protected void AssertLogsDoNotContain(params string[] fragments)
     {
