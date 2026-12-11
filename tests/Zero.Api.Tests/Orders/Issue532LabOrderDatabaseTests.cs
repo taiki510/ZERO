@@ -3,7 +3,7 @@ using Npgsql;
 namespace Zero.Api.Tests.Orders;
 
 /// <summary>
-/// 検査の指示の表（orders スキーマ。設計メモ 5節・11.1 の LO-1・LO-2、ADR-0036・ADR-0042）の、DB での守りの受入試験（#532、リスクA）。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 検査の指示の表（orders スキーマ。設計メモ 5節・11.1 の LO-1・LO-2、ADR-0036・ADR-0042）の、DB での守りの受入試験（#532、リスクA）。実装より先に qa が書いた。
 /// 受入条件：「受付の患者と指示の患者が一致しなければ保存できない（複合の外部キー）」「確定した指示はアプリの接続から UPDATE・DELETE できない」
 /// 「検査マスタの行は所有者でも書き換え・削除できない」「同じ検査の二度入れ、日付の CHECK は DB も拒む」「複合の外部キーの列の NULL は拒む（MATCH SIMPLE の穴）」。
 /// 設計メモが決めていなくて推測した点：中身の created_at・created_by は明示で入れる。SQLSTATE は標準の 23xxx・42501 を使い、トリガーの独自の符号（ZR 系）は問わない（拒まれることだけ見る）。
@@ -93,7 +93,6 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
     // ---------- LO-1：中身の守り ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-6")]
     public async Task LO1_a_content_row_is_accepted_when_consistent_and_refused_for_another_patient_another_service_date_or_a_missing_key_column()
     {
@@ -105,11 +104,11 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
         await AssertRejectedAsync(f, InsertContent, [NotNull], ContentArgs(f, patient: Guid.Empty).Select(a => a.Item1 == "p" ? ("p", (object?)null) : a).ToArray());
         await AssertRejectedAsync(f, InsertContent, [NotNull], ContentArgs(f).Select(a => a.Item1 == "d" ? ("d", (object?)null) : a).ToArray());
         await AssertRejectedAsync(f, InsertContent, [NotNull], ContentArgs(f).Select(a => a.Item1 == "o" ? ("o", (object?)null) : a).ToArray());
-        await AssertRejectedAsync(f, InsertContent, [NotNull], ContentArgs(f).Select(a => a.Item1 == "t" ? ("t", (object?)null) : a).ToArray());
+        // tenant_id の NULL は、行単位のセキュリティの WITH CHECK が NOT NULL より先に評価されて 42501 で拒まれる（PostgreSQL の INSERT の確かめの順）
+        await AssertRejectedAsync(f, InsertContent, [Privilege], ContentArgs(f).Select(a => a.Item1 == "t" ? ("t", (object?)null) : a).ToArray());
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-2")]
     public async Task LO1_checks_refuse_a_date_without_a_day_a_day_that_is_not_after_the_order_day_a_day_without_date_timing_and_a_complete_content_that_is_not_complete()
     {
@@ -139,7 +138,6 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
     ];
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-1")]
     public async Task LO1_an_item_must_point_to_a_test_of_the_given_release_and_the_same_test_cannot_be_twice_in_one_content_and_the_item_number_is_bounded()
     {
@@ -162,7 +160,6 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     public async Task LO2_the_seal_refuses_an_item_added_to_a_content_that_a_version_or_a_draft_already_points_to()
     {
@@ -177,7 +174,6 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
     // ---------- LO-2：確定した版は書き換え・削除できない（REQ-320 の3、ADR-0024） ----------
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     [Trait("Hazard", "HZ-103")]
     [InlineData("UPDATE orders.lab_order_version SET finalized_at = now()")]
@@ -201,7 +197,6 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     public async Task LO2_a_cancellation_row_is_append_only_and_one_per_order_and_the_author_must_be_the_canceller()
     {
@@ -227,7 +222,6 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     public async Task LO2_a_second_cancellation_for_the_same_order_is_refused_by_the_primary_key()
     {
@@ -241,7 +235,6 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     public async Task LO2_a_draft_cannot_point_to_a_content_of_another_order_or_patient_and_the_protected_columns_of_a_draft_cannot_be_changed()
     {
@@ -259,7 +252,6 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
     // ---------- 検査マスタの版の不変（LO-2、ADR-0036 の決定2、ADR-0039） ----------
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-1")]
     [InlineData("UPDATE orders.lab_test SET name = '書き換え'")]
     [InlineData("UPDATE orders.lab_test SET available = NOT available")]
@@ -273,7 +265,6 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-1")]
     public async Task LO2_a_lab_test_row_cannot_be_put_into_a_release_of_another_kind_and_the_code_format_is_checked()
     {
@@ -295,7 +286,6 @@ public sealed class Issue532LabOrderDatabaseTests : Issue532LabTestBase
     // ---------- 医療機関の分離（HZ-011） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-027")]
     [Trait("Hazard", "HZ-011")]
     public async Task LO_another_medical_institution_connection_sees_no_lab_rows_and_cannot_write_rows_for_this_one()

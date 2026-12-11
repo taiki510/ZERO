@@ -546,13 +546,27 @@ internal static partial class RecordsEndpoints
         // 4の2. 医師の SOAP なら、同じ受付に確定も破棄もしていない処方の下書きがあれば止める（docs/specs/prescriptions.md 6.5節、ADR-0036 の決定3）。
         // 受付の行は手順2でロック済みで、処方の下書きを作る操作も同じ行をロックするので、数えた後に下書きが増えて記録が確定することはない。
         // 他の医師の下書きも数える。件数と作成者だけを返し、中身は返さない。
+        // 処方の下書きがあれば今までどおり open-prescription-drafts、処方はないがほかの種類（検査の指示など）の下書きがあれば open-order-drafts
+        // （lab-orders-and-nutrition-requests.md 4.2節）。どちらも種類・件数と作成者だけを返し、中身は返さない。
         if (record.RecordType == RecordCodes.PhysicianSoap && await orderDrafts.ListAsync(encounter.Value, ct) is { Count: > 0 } openDrafts)
         {
             await unitOfWork.RollbackAsync(ct);
-            return Problem(StatusCodes.Status409Conflict, "open-prescription-drafts", "確定していない処方の下書きがあるため、記録を確定できません。処方を確定するか、下書きを破棄してください", new()
+            var prescriptionDrafts = openDrafts.Where(d => d.Kind == "prescription").ToList();
+            if (prescriptionDrafts.Count > 0)
+            {
+                return Problem(StatusCodes.Status409Conflict, "open-prescription-drafts", "確定していない処方の下書きがあるため、記録を確定できません。処方を確定するか、下書きを破棄してください", new()
+                {
+                    ["count"] = prescriptionDrafts.Count,
+                    ["authors"] = prescriptionDrafts.Select(d => d.Author.Value).Distinct().ToList(),
+                    ["kinds"] = openDrafts.Select(d => d.Kind).Distinct().Order(StringComparer.Ordinal).ToList(),
+                });
+            }
+
+            return Problem(StatusCodes.Status409Conflict, "open-order-drafts", "確定していない指示の下書きがあるため、記録を確定できません。指示を確定するか、下書きを破棄してください", new()
             {
                 ["count"] = openDrafts.Count,
                 ["authors"] = openDrafts.Select(d => d.Author.Value).Distinct().ToList(),
+                ["kinds"] = openDrafts.Select(d => d.Kind).Distinct().Order(StringComparer.Ordinal).ToList(),
             });
         }
 

@@ -34,6 +34,7 @@
 | HZ-201〜299 | 予約と患者集団の継続管理（予約の状態、台帳の登録、受診中断の抽出、担当の割当・引継ぎ・閉じ方） | REQ-101、REQ-801〜811（`care.md`。#555 で #273 の設計と実装から書き起こした） |
 | HZ-301〜399 | 書き出し・取り込み（医療機関単位の書き出し、空の DB への取り込み、復元・引っ越し） | REQ-703・NFR-015、NFR-016・NFR-017、`docs/specs/tenant-export.md`（#274）、ADR-0028 |
 | HZ-401〜499 | 患者の安全情報（アレルギー・既往歴・他院の処方薬の記録と表示） | REQ-205・206、REQ-204 の5、REQ-402 の8（M3）、REQ-701 |
+| HZ-501〜599 | 検査の指示・栄養指導の依頼（指示の照合、「次回の受診時」の印、記録の確定との関係、セット） | REQ-410、REQ-412、`lab-orders-and-nutrition-requests.md`（#532・#537）、ADR-0042 |
 
 M3 で足す見込みの領域（処方・検査の指示・検査結果の取り込み。記録・受付の流れは M2.5 で HZ-101〜 として足した。たとえば「記録や処方を別の患者の画面で入れる」「検査結果が別の患者に結び付く」「確定した記録が上書きされる」）は、その設計メモを書くときに行を足す。
 
@@ -1121,6 +1122,66 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 読み直しの間隔（60秒）と R5 の15秒の間は古い表示が残る（対策の限界）。
   - 処方の確定の前に読み直して変わっていれば知らせること（M3 の処方の設計メモ）。
 
+## 検査の指示・栄養指導の依頼（HZ-501〜599）
+
+#532（検査の指示と架空の検査マスタ）の実装の PR で書き始めた。材料は `docs/specs/lab-orders-and-nutrition-requests.md` 15節の7（臨床安全の確認 PR #573・#617 の申し送りを含む）。栄養指導の依頼（#537）の行は、#537 の実装で試験の名前を書き入れる。試験の略号：検査受入＝`tests/Zero.Api.Tests/Orders/Issue532LabOrderAcceptanceTests.cs`、検査本日＝`Issue532LabDueTests.cs`、検査DB＝`Issue532LabOrderDatabaseTests.cs`、検査順番＝`Issue532LabOrderOrderIndependenceTests.cs`（いずれも同じフォルダ）。
+
+### HZ-501 「次回の受診時」の検査が、次の受付で見落とされる
+
+- 起こりうること：医師が前回の診察で「次回の受診時に採血（HbA1c・空腹時血糖）」と指示したのに、次の受付で受付の職員・看護師がそれに気づかず、採血せずに診察が進む。次の受付を取り消して作り直したときに印が消える・元の受付に残る。
+- 害：検査の値がないまま治療の判断をする、検査のためにもう一度来てもらう。
+- 対策：REQ-410 の5。結び付けを保存せず、読むときに「指示の受付の診療日 ＝ 前回の受診日（取消していない受付の、より前の最新の日。Reception の1か所の定義）」で当てる（3.2節、ADR-0042 の決定2）。受付一覧と受付の読みに `labDueCount`（数だけ。医事職員も見る）、看護師・医師は `GET /api/encounters/{id}/lab-orders/due` で中身（指示の日・指示した医師・検査と検体）を見る（6.6・7.4節）。受付を取り消すと印は次の受付へ移る。`IEncounterOrderStateSource` の登録がなければ起動を止める。
+- 確かめている試験：検査本日 `LO6_next_visit_order_marks_only_the_first_later_visit_day_of_the_same_patient_and_skips_cancelled_visits_other_patients_same_day_and_later_visits`・`LO6_cancelling_the_next_visit_moves_the_mark_to_the_following_visit_and_cancelling_the_order_or_a_draft_gives_no_mark`・`LO6_same_day_and_date_orders_mark_the_order_encounter_and_the_encounters_on_the_scheduled_day_only`・`LO7_due_is_read_by_physicians_and_nurses_only_and_a_mark_for_another_patient_is_never_returned_for_this_encounter`
+- まだ確かめていないこと：画面（受付一覧の印・看護師の画面）は未作成（14節。ux-designer の節の後に画面のチケットで試験を置く）。
+
+### HZ-502 間の受診に印が移り、予定した受診で検査が漏れる。「日付」の指示の日に受付がなく、どこにも出ない
+
+- 起こりうること：D-28 に「次回の受診時」の指示を出した後、D-14 に風邪で受診すると、印は D-14 に出て、予定していた D0 の定期受診には出ない。D-14 で採血しなければ、D0 でも誰も気づかない。「日付」の指示の日に患者が来なければ、印はどこにも出ない。
+- 害：検査が行われないまま、気づかれない。
+- 対策：今の規則（3.2節の案 A）の振る舞いとして試験で固定し、規則を変えたときに気づけるようにする。印の中身に指示の日と指示した医師を出し（7.4節）、看護師・医師が別の用件の受診だと気づく手がかりを残す。
+- 確かめている試験：検査本日 `LO6_cancelling_the_next_visit_moves_the_mark_to_the_following_visit_and_cancelling_the_order_or_a_draft_gives_no_mark`（間の受診で D-14 に出て D0 に出ないこと）・`LO6_next_visit_order_marks_…`（指示の日と指示した医師が中身に出ること）
+- まだ確かめていないこと：残る危険。漏れを見つける仕組み（結果のない指示の抽出）はまだない。M5-08（漏れの抽出）と設計メモ 15節の2で、後の受付へ持ち越すかと一緒に決める。
+
+### HZ-503 別の患者・別の受付の画面で検査の指示を入れる・確定する・取り消す、または取消の送り直しで別の患者の指示を取り消したと思い込む
+
+- 起こりうること：医師が、開いたままの同じ読みの P1' の画面や古いタブで、P1 の検査の指示を作る・保存する・確定する・破棄する・取り消す。同じ患者の別の受付（内科と糖尿病内科）の指示を、もう一方の受付の画面から触る。画面が要求の識別子（`requestId`）を作り直さず、P1 の指示 A の取消と同じ識別子で P2 の指示 B の取消が届き、A の取消の結果が 200 で返って B が残る。
+- 害：別人に検査が指示され採血される。本来の患者の検査が残らない。取り消したつもりの別の患者の指示が残り、その患者の次の受付で「本日の検査あり」と出て採血される。
+- 対策：REQ-410 の6、共通の【患者の照合】。受付をパスに持つ操作は受付の患者を正とし、指示をパスに持つ操作（保存・確定・破棄・取消）は本文の `patientId`・`encounterId` の両方を指示の行と照らす。違えば 409 `lab-order-context-mismatch` で何も書かず、拒否の記録と監査（denied）に残す（6.1節）。取消の冪等キーは、前の取消の行の指示・患者・取り消した版の3つが今回と同じときだけ 200、1つでも違えば 409 `request-id-reused`（6.4節の2）。中身・下書き・版・取消は同じ指示・同じ患者だけを指す複合の外部キー（5.4節）。
+- 確かめている試験：検査受入 `LO3_H2_a_body_that_names_another_patient_or_encounter_is_409_lab_order_context_mismatch_and_nothing_is_written`・`LO3_H2_a_body_that_names_another_encounter_of_the_same_patient_is_409_and_only_the_opened_encounter_gets_the_order`・`LO3_H2_cancel_with_another_encounter_of_the_same_patient_is_409_and_nothing_is_cancelled`・`LO10_create_with_the_same_request_gives_the_same_order_and_the_same_request_for_another_patient_is_409_request_id_reused_and_adds_nothing`・`LO10_cancel_is_for_the_author_only_with_the_current_version_and_the_same_request_for_another_order_or_version_is_409_request_id_reused_and_cancels_nothing`／検査DB `LO1_a_content_row_is_accepted_when_consistent_and_refused_for_another_patient_another_service_date_or_a_missing_key_column`・`LO2_a_cancellation_row_is_append_only_and_one_per_order_and_the_author_must_be_the_canceller`／検査順番 `ORDER_lab_orders_never_cross_patients_finalized_versions_never_change_and_finished_encounters_have_no_open_drafts_in_any_order`（種 532・5321・53211）
+- まだ確かめていないこと：画面（診察画面の検査の欄）は未作成。開いた受付の値だけを要求に入れること、応答の先頭の `encounterId`・`patientId` を開いた受付と照らすことは画面のチケットで試験を置く。
+
+### HZ-504 指示が下書きのまま記録が確定され、「診察終了」の受付から検査が漏れる
+
+- 起こりうること：医師が検査の指示を下書きのまま、記録を確定して受付を「診察終了」にする。
+- 害：指示が確定されず、次回の受付に「本日の検査あり」が出ない。
+- 対策：記録の確定の口 `IEncounterOpenOrderDrafts` が検査の指示の下書きも返し、Records は処方の下書きがあれば 409 `open-prescription-drafts`、検査だけなら 409 `open-order-drafts` で止める（4.2・6.5節）。作成と記録の確定は同じ受付の行をロックし、「診察終了」の後の作成は 409 `encounter-examination-finished`（3.3節の不変条件）。生きている指示がある受付は取り消せない（409 `encounter-has-records`）。
+- 確かめている試験：検査受入 `LO5_H1_a_lab_order_draft_blocks_the_record_finalize_with_open_order_drafts_and_a_prescription_draft_too_gives_open_prescription_drafts_and_encounter_finishes_only_after_it_is_settled`・`LO5_H1_a_discarded_lab_order_draft_lets_the_record_finalize_pass`・`LO5_an_encounter_with_a_live_lab_order_cannot_be_cancelled_until_the_order_is_discarded_or_cancelled`／検査順番 `ORDER_…`（I4）
+- まだ確かめていないこと：他の医師の下書きで記録が確定できないときの扱い（設計メモ 15節の3）は処方と一緒に見直す。
+
+### HZ-505 セットを展開したとき、使えなくなった検査が黙って抜けた指示が確定する
+
+- 起こりうること：マスタの版が上がり、セットの中の検査が使えなくなった。画面がセットを展開するとき、その検査を黙って足さず、医師は全部入ったと思って確定する。
+- 害：必要な検査が行われない。
+- 対策：セットは符号で持ち、読むときに今の版で引き直して、ない・使えない符号に `availability`（`not-in-release`・`unavailable`）の印を付けて返す（3.4・7.1節）。保存・確定は今の版の使える検査だけを受け付ける（`lab-test-unavailable`・`master-entry-unavailable`）。
+- 確かめている試験：検査受入 `LO8_only_the_admin_creates_and_updates_sets_and_a_set_with_an_unknown_code_is_400_and_physicians_read_active_sets_with_availability`・`LO_master_the_same_test_twice_or_an_unknown_or_unavailable_code_or_an_old_release_is_refused_and_a_retired_test_cannot_be_finalized`
+- まだ確かめていないこと：画面で、足さなかった検査を名前つきで医師に見せること（14節）は画面のチケットで試験を置く。
+
+### HZ-506 書き手が不在で、別の患者に出した検査の指示を取り消せず、その患者の次の受付で「本日の検査あり」と出て採血しうる
+
+- 起こりうること：P1' に誤って出した「次回の受診時」の指示を、書き手の医師が退職・休みで取り消せない（取消は書き手だけ。ADR-0041）。
+- 害：P1' の次の受付で「本日の検査あり」と出て、不要な採血をしうる。
+- 対策：取消は書き手だけ（DB の CHECK と書き手の外部キーも書き手に縛る）。印の中身に指示の日と指示した医師を出す（7.4節）。
+- 確かめている試験：検査受入 `LO10_cancel_is_for_the_author_only_…`（作成者でない医師は 403）／検査DB `LO2_a_cancellation_row_is_append_only_and_one_per_order_and_the_author_must_be_the_canceller`
+- まだ確かめていないこと：HZ-124 と同じ残る危険。本番の前に、医療機関が許した医師に取消を広げるかを `record-corrections.md` 15節の3と一緒に決める。
+
+### HZ-507 確定した検査の指示が後から書き換わる、または取消した指示を今の指示として読む
+
+- 起こりうること：確定した版の検査・日・外注か院内かが、アプリや DB の操作で書き換わる。取消した指示が受付の一覧・「本日の検査あり」・時系列に今の指示として出る。
+- 害：医師が確定していない検査を採血する、取り消した検査を採血する。
+- 対策：指示・中身・行・確定した版・取消は追記だけ（`zero_app` に UPDATE・DELETE を与えない。起動時の確かめ `OrdersModule.AppendOnlyTables`）。確定・破棄した下書きの印はトリガーが一度だけにし、指されている中身への行の追加を封のトリガーが拒む。検査マスタの行は所有者でも書き換え・削除できない。今の確定版は「取消の行がない」の1つの照会で決め、一覧・印・時系列・受付の取消の確かめが同じ照会を使う（5.4節）。
+- 確かめている試験：検査DB `LO2_the_application_role_cannot_update_delete_or_truncate_finalized_lab_order_rows`・`LO2_the_seal_refuses_an_item_added_to_a_content_that_a_version_or_a_draft_already_points_to`・`LO2_lab_master_rows_cannot_be_updated_deleted_or_truncated_even_by_the_owner_and_never_by_the_application_role`／検査受入 `LO4_finalizing_twice_with_the_same_request_gives_one_version_and_a_second_request_after_finalizing_is_refused`・`LO9_a_finalized_order_appears_in_this_patients_timeline_only_and_a_cancelled_one_only_with_include_voided_and_clerks_and_dietitians_do_not_see_it`・`LO_a_draft_cannot_be_cancelled_and_a_cancelled_order_is_shown_as_cancelled_and_not_as_current_and_can_still_be_cancelled_after_examination_finished`／検査順番 `ORDER_…`（I3・I5）
+- まだ確かめていないこと：検査の指示の訂正（版2）は作っていない（3.5節。M3-04 の後のチケット）。書き出し・取り込みの範囲にはまだ入れていない（目録の `scope.excluded` に `orders_lab` で載せる。13節は後続のチケット）。
+
 ---
 
 ## 改訂の記録
@@ -1170,3 +1231,4 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 2026-12-11：#602（#542 の申し送り。`billing-link-m3.md` 14.10）で、会計の結果の照会と会計済みの危険 HZ-129（別の受付・別の患者の会計の結果を見せる、誤って会計済みにする）・HZ-130（取得できないのに0円・未収なしと見せる）を足し、HZ-106 に照会・会計済みの対策と試験を書き足した。試験は PR #601 の取り込み後の main で名前を確かめて書き入れ、試験の置き場所の表に #542 の9つの略号を足した。
 - 2026-12-11：#560 の実装の PR で、HZ-313 の「確かめている試験」に、取り込みの規則と使う形の確かめ（17.9 の2〜8・10・11）の試験の名前を書き入れた。
 - 2026-12-11：保険の記録（#90）の HZ-013・HZ-014 を足した。保険の4つの表は書き出し・取り込みの範囲の外に置いた（`tenant-export.md` 4.2）ので、HZ-301〜303 への結び付けは範囲に足す後続のチケットで行う。
+- 2026-12-11：検査の指示・栄養指導の依頼の領域（HZ-501〜599）を足し、#532 の実装で HZ-501〜507 を書いた（`lab-orders-and-nutrition-requests.md` 15節の7）。

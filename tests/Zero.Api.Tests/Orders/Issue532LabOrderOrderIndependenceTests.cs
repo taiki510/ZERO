@@ -5,7 +5,7 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 検査の指示の主な防御（患者・受付の照合、確定した版を書き換えない、取消の二重・取り違え、記録の確定との関係）が、操作の順番を乱数（種を固定）で入れ替えても成り立つことの試験
-/// （docs/process/design-and-verification.md の 3.5、設計メモ 11.1 の「順番を変える試験」）。#532、リスクA。実装より先に qa が書いた。実装前なので Status=Pending。
+/// （docs/process/design-and-verification.md の 3.5、設計メモ 11.1 の「順番を変える試験」）。#532、リスクA。実装より先に qa が書いた。
 /// 同じ読みの患者 P1・P1'（Person(1)・Person(2)）の受付を2つ開き、作成・保存・確定・破棄・取消・記録の確定と、相手の受付・患者・版を名指しした操作を、固定の種で並べて流す。
 /// 毎回の操作の後に確かめる不変条件：
 ///  I1 どの指示も、指示の受付の患者と同じ患者を持つ（指示・中身・下書き・版・取消のどれも別の患者を指さない）。
@@ -23,7 +23,6 @@ public sealed class Issue532LabOrderOrderIndependenceTests : Issue532LabTestBase
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     [Trait("Req", "REQ-410-6")]
     [Trait("Req", "NFR-027")]

@@ -95,6 +95,15 @@ internal static class DatabasePrivilegeRules
             ["orders.disease_content_modifier"] = ["finalized", "retention"],
             ["orders.disease_version"] = ["finalized", "retention"],
 
+            // 検査の指示（#532、docs/specs/lab-orders-and-nutrition-requests.md 5.1節、ADR-0042）。指示・中身・行・確定した版・取消は追記だけ（REQ-410 の3）。
+            // 下書きは書き換えるが消させない。追記だけの5表は起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。検査マスタ・セットの表は「その他」なので載せない。
+            ["orders.lab_order"] = ["finalized", "retention"],
+            ["orders.lab_order_content"] = ["finalized", "retention"],
+            ["orders.lab_order_item"] = ["finalized", "retention"],
+            ["orders.lab_order_draft"] = ["retention"],
+            ["orders.lab_order_version"] = ["finalized", "retention"],
+            ["orders.lab_order_cancellation"] = ["finalized", "retention"],
+
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],
             ["billing_link.patient_link_current"] = ["retention"],

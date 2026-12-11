@@ -54,6 +54,9 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
 
     public Guid TenantId => tenant.Required.Value;
 
+    /// <summary>作業の単位（検査の指示の表の読み書きが、型つきの配列の引数を渡すときに使う。<see cref="LabOrderStore"/>）。</summary>
+    internal IUnitOfWork UnitOfWork => unitOfWork;
+
     // ---- SQL の補助 ----
 
     /// <summary>

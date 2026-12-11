@@ -128,6 +128,16 @@ internal static class TenantExportTableCatalog
         ["orders.usage"] = NotExported("order_masters"),
         ["orders.disease_master"] = NotExported("order_masters"),
         ["orders.disease_modifier_master"] = NotExported("order_masters"),
+        ["orders.lab_test"] = NotExported("order_masters"), // 検査マスタ（#532）。版の参照だけを書く（ADR-0039）
+        // 検査の指示と検査のセット（#532）。書き出しに足すのは後続のチケット（lab-orders-and-nutrition-requests.md 13節）。それまでは目録の scope.excluded に orders_lab で載せる
+        ["orders.lab_set"] = Excluded("orders_lab"),
+        ["orders.lab_set_item"] = Excluded("orders_lab"),
+        ["orders.lab_order"] = Excluded("orders_lab"),
+        ["orders.lab_order_content"] = Excluded("orders_lab"),
+        ["orders.lab_order_item"] = Excluded("orders_lab"),
+        ["orders.lab_order_draft"] = Excluded("orders_lab"),
+        ["orders.lab_order_version"] = Excluded("orders_lab"),
+        ["orders.lab_order_cancellation"] = Excluded("orders_lab"),
         ["orders.prescription"] = Same("orders.prescription"),
         ["orders.prescription_content"] = Same("orders.prescription_content"),
         ["orders.prescription_line"] = Same("orders.prescription_line"),

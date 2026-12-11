@@ -7,7 +7,7 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 検査の指示（#532、リスクA）の受入試験のうち、作成・保存・確定・取消の流れと、権限、患者と受付の照合（H2）、二度送り、記録の確定との関係（H1）、マスタ、セット、時系列。
-/// 実装より先に qa が書いた。実装前なので Status=Pending。設計メモの対応：LO-3・LO-4・LO-5・LO-8・LO-9・LO-10（11.1）。
+/// 実装より先に qa が書いた。設計メモの対応：LO-3・LO-4・LO-5・LO-8・LO-9・LO-10（11.1）。
 /// 受入条件：「検査マスタとセットから選び、日（当日・次回の受診時・日付）と外注か院内かを付けて指示できる」「確定できるのは医師だけ」
 /// 「受付の患者と指示の患者が一致しなければ保存できない（サーバーで確かめる）」「確定した指示が患者の時系列に出る」「確定は REQ-410 の3の取消まで（訂正は作らない）」。
 /// </summary>
@@ -16,7 +16,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     // ---------- 流れ（REQ-410 の1〜3） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-1")]
     [Trait("Req", "REQ-410-2")]
     public async Task LO_flow_physician_picks_tests_date_and_destination_saves_and_finalizes_and_the_list_shows_the_current_version_with_master_source_and_version()
@@ -70,7 +69,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-2")]
     public async Task LO_date_timing_needs_a_date_after_the_order_day_and_the_date_is_kept_on_the_finalized_version()
     {
@@ -106,7 +104,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-1")]
     public async Task LO_master_the_same_test_twice_or_an_unknown_or_unavailable_code_or_an_old_release_is_refused_and_a_retired_test_cannot_be_finalized()
     {
@@ -143,7 +140,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-1")]
     public async Task LO_a_medical_institution_without_the_lab_master_searches_nothing_and_cannot_save()
     {
@@ -161,7 +157,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-1")]
     public async Task LO_search_finds_current_available_tests_by_name_kana_or_code_prefix_only_and_is_closed_to_clerks_and_dietitians()
     {
@@ -189,7 +184,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     // ---------- 権限（LO-4、REQ-410 の3） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     [Trait("Hazard", "HZ-101")]
     public async Task LO4_only_a_physician_can_finalize_and_nurse_dietitian_clerk_and_admin_get_403_and_nothing_is_written()
@@ -220,7 +214,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     public async Task LO4_finalizing_twice_with_the_same_request_gives_one_version_and_a_second_request_after_finalizing_is_refused()
     {
@@ -247,7 +240,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     public async Task LO_a_stale_revision_save_is_409_and_a_discarded_draft_cannot_be_saved_or_finalized()
     {
@@ -268,7 +260,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     // ---------- 患者と受付の照合（LO-3、H2、REQ-410 の6） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-6")]
     [Trait("Req", "NFR-027")]
     [Trait("Hazard", "HZ-101")]
@@ -319,7 +310,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-6")]
     [Trait("Hazard", "HZ-101")]
     public async Task LO3_H2_a_body_that_names_another_encounter_of_the_same_patient_is_409_and_only_the_opened_encounter_gets_the_order()
@@ -344,8 +334,31 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
         Assert.Empty((await ListLabOkAsync(s.Physician, eDiabetes))["finalized"]!.AsArray());
     }
 
+    /// <summary>
+    /// 実装の PR で足した（#617 の臨床安全の確かめの申し送り1）：取消の照合は患者だけでなく受付も見る。同じ患者の別の受付（糖尿病内科）の画面から、
+    /// 内科の受付で確定した指示を取り消そうとすると 409 で、取消の行は増えず、指示は内科の受付の今の指示のまま残る。
+    /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
+    [Trait("Req", "REQ-410-6")]
+    [Trait("Hazard", "HZ-503")]
+    public async Task LO3_H2_cancel_with_another_encounter_of_the_same_patient_is_409_and_nothing_is_cancelled()
+    {
+        var s = await SetUpReceptionAsync();
+        var m = await SeedLabMasterAsync(s.Tenant);
+        var patient = await RegisterOkAsync(s.Clerk, Person(1));
+        var eInternal = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s, s.Internal));
+        var eDiabetes = await CreateOkAsync(s.Clerk, CreateBody(patient.Id, s, s.Diabetes));
+        var (id, version) = await FinalizedLabAsync(s, m, patient.Id, eInternal);
+
+        var cancel = await CancelLabAsync(s.Physician, id, patient.Id, eDiabetes, version);
+        Assert.Equal(HttpStatusCode.Conflict, cancel.StatusCode);
+        Assert.Equal(ProblemOf("lab-order-context-mismatch"), await ProblemTypeAsync(cancel));
+        Assert.Equal(0, await CountLabCancellationsAsync(s.Tenant));
+        Assert.Single((await ListLabOkAsync(s.Physician, eInternal))["finalized"]!.AsArray());
+        Assert.True(await CountAuditAsync(s.Tenant, "lab_order.cancelled", patient.Id, "denied") >= 1, "取消の照合の誤りの拒否の記録がない");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-410-6")]
     public async Task LO3_H2_a_body_without_the_patient_or_encounter_and_an_unknown_order_id_are_400_or_404_and_write_nothing()
     {
@@ -368,7 +381,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-6")]
     [Trait("Hazard", "HZ-011")]
     public async Task LO3_an_order_and_an_encounter_of_another_medical_institution_are_404_and_nothing_is_written_there()
@@ -394,7 +406,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     // ---------- 二度送り・冪等キー（LO-10、6.2 の2・6.4 の2） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     [Trait("Hazard", "HZ-101")]
     public async Task LO10_create_with_the_same_request_gives_the_same_order_and_the_same_request_for_another_patient_is_409_request_id_reused_and_adds_nothing()
@@ -418,7 +429,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     [Trait("Hazard", "HZ-101")]
     public async Task LO10_cancel_is_for_the_author_only_with_the_current_version_and_the_same_request_for_another_order_or_version_is_409_request_id_reused_and_cancels_nothing()
@@ -484,7 +494,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     public async Task LO10_two_simultaneous_cancels_with_the_same_request_both_succeed_and_leave_one_cancellation_row()
     {
@@ -497,7 +506,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     public async Task LO_a_draft_cannot_be_cancelled_and_a_cancelled_order_is_shown_as_cancelled_and_not_as_current_and_can_still_be_cancelled_after_examination_finished()
     {
@@ -529,7 +537,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     // ---------- 記録の確定・受付の取消との関係（LO-5、H1） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     [Trait("Hazard", "HZ-103")]
     public async Task LO5_H1_a_lab_order_draft_blocks_the_record_finalize_with_open_order_drafts_and_a_prescription_draft_too_gives_open_prescription_drafts_and_encounter_finishes_only_after_it_is_settled()
@@ -569,7 +576,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     [Trait("Hazard", "HZ-103")]
     public async Task LO5_H1_a_discarded_lab_order_draft_lets_the_record_finalize_pass()
@@ -585,7 +591,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     public async Task LO5_an_encounter_with_a_live_lab_order_cannot_be_cancelled_until_the_order_is_discarded_or_cancelled()
     {
@@ -604,7 +609,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     // ---------- 読みの権限と患者の取り違え（7節） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     public async Task LO_the_list_of_orders_is_for_physicians_and_other_physicians_drafts_are_listed_only_as_other_drafts_without_content()
     {
@@ -640,7 +644,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     };
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-1")]
     public async Task LO8_only_the_admin_creates_and_updates_sets_and_a_set_with_an_unknown_code_is_400_and_physicians_read_active_sets_with_availability()
     {
@@ -689,7 +692,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-1")]
     public async Task LO8_a_finalized_order_does_not_point_to_the_set_and_changing_the_set_does_not_change_it()
     {
@@ -708,7 +710,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     // ---------- 時系列（LO-9） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-3")]
     [Trait("Hazard", "HZ-113")]
     public async Task LO9_a_finalized_order_appears_in_this_patients_timeline_only_and_a_cancelled_one_only_with_include_voided_and_clerks_and_dietitians_do_not_see_it()
@@ -729,7 +730,10 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
         Assert.Contains(id, text, StringComparison.Ordinal);
         Assert.DoesNotContain(otherId, text, StringComparison.Ordinal);
         Assert.DoesNotContain(draftId, text, StringComparison.Ordinal);
-        Assert.DoesNotContain("HbA1c", await Timeline(c.S.Clerk, c.P1), StringComparison.Ordinal);
+        // 医事職員は過去の記録の時系列そのものを読めない（REQ-701 の表。record.history.read は医師・看護師・管理栄養士だけ）ので 403。中身も出ない
+        var clerkTimeline = await c.S.Clerk.GetAsync($"/api/record-history/{c.P1}");
+        Assert.Equal(HttpStatusCode.Forbidden, clerkTimeline.StatusCode);
+        Assert.DoesNotContain("HbA1c", await clerkTimeline.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         var (dietitian, _) = await StaffOfAsync(c.S.Tenant, Role.Dietitian, 43);
         Assert.DoesNotContain(id, await Timeline(dietitian, c.P1), StringComparison.Ordinal);
         var (nurse, _) = await StaffOfAsync(c.S.Tenant, Role.Nurse, 44);
@@ -743,7 +747,6 @@ public sealed class Issue532LabOrderAcceptanceTests : Issue532LabTestBase
     // ---------- 監査と記録の中身（8節） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-704-1")]
     public async Task LO_each_step_is_audited_with_the_patient_and_the_test_names_are_not_in_the_audit_rows()
     {

@@ -285,7 +285,7 @@ internal static class ReceptionEndpoints
 
     private static async Task<IResult> ListAsync(
         string? serviceDate, EncounterStore store, IPatientDirectory patients, IStaffDirectory staff, IEncounterBillingStatusSource billing,
-        IEncounterRecordStateSource recordStates, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+        IEncounterRecordStateSource recordStates, IEncounterOrderStateSource orderStates, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         var (now, today) = await store.ClockAsync(ct);
 
@@ -311,6 +311,7 @@ internal static class ReceptionEndpoints
             r.e.AttendingPhysician, VisitKinds.Parse(r.e.VisitKind), EncounterStatusCodes.Parse(r.Status), r.e.AppointmentId)).ToList();
         var statuses = await billing.GetStatusesAsync(summaries, ct);
         var records = await recordStates.GetAsync(rows.Select(r => r.e.Id).ToList(), ct);
+        var orders = await OrderStatesAsync(store, orderStates, summaries, ct);
 
         var items = rows.Select(r =>
         {
@@ -341,12 +342,32 @@ internal static class ReceptionEndpoints
                 // 記録がすべて取消された「診察終了」「会計待ち」の受付の印（#422、record-corrections.md 7.5）。
                 recordsAllVoided = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling or EncounterStatusCodes.Settled
                     && records.TryGetValue(r.e.Id, out var rs) && rs.AllVoided,
+
+                // 「本日の検査あり」の数（REQ-410 の5、lab-orders-and-nutrition-requests.md 6.6）。検査の名前は返さない（医事職員も見る）。
+                labDueCount = orders.TryGetValue(r.e.Id, out var os) ? os.LabDueCount : 0,
             };
         }).ToList();
 
         recorder.Record(new AuditEvent(AuditAction.ReceptionListViewed, AuditOutcome.Succeeded));
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new { serviceDate = Iso(today), serverNow = now, items });
+    }
+
+    /// <summary>
+    /// 受付の集まりの指示の状態（受付一覧・受付の読み）。取消した受付は渡さない（印を出さない）。前回の受診日は Reception が1回の照会で決めて添える（ADR-0042 の決定2）。
+    /// </summary>
+    private static async Task<IReadOnlyDictionary<EncounterId, EncounterOrderState>> OrderStatesAsync(
+        EncounterStore store, IEncounterOrderStateSource orderStates, IReadOnlyList<EncounterSummary> summaries, CancellationToken ct)
+    {
+        var live = summaries.Where(s => s.Status != EncounterStatus.Cancelled).ToList();
+        if (live.Count == 0)
+        {
+            return new Dictionary<EncounterId, EncounterOrderState>();
+        }
+
+        var previous = await store.PreviousServiceDatesAsync(live.Select(s => (s.EncounterId, s.PatientId, s.ServiceDate)).ToList(), ct);
+        return await orderStates.GetAsync(
+            live.Select(s => new EncounterOrderStateQuery(s.EncounterId, s.PatientId, s.ServiceDate, previous.TryGetValue(s.EncounterId, out var d) ? d : null)).ToList(), ct);
     }
 
     internal static string SexCode(Sex sex) => sex switch
@@ -445,7 +466,8 @@ internal static class ReceptionEndpoints
 
     // ---- 受付1件 ----
 
-    private static async Task<IResult> GetAsync(EncounterId encounterId, EncounterStore store, IStaffDirectory staff, IUnitOfWork unitOfWork, CancellationToken ct)
+    private static async Task<IResult> GetAsync(
+        EncounterId encounterId, EncounterStore store, IStaffDirectory staff, IEncounterOrderStateSource orderStates, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         var summary = await store.GetAsync(encounterId, ct);
         if (summary is null)
@@ -455,6 +477,7 @@ internal static class ReceptionEndpoints
         }
 
         var physicians = await StaffRefsAsync(staff, [summary.AttendingPhysician], ct);
+        var orders = await OrderStatesAsync(store, orderStates, [summary], ct);
         await unitOfWork.CommitAsync(ct);
 
         // 患者の識別情報は返さない（画面は GET /api/patients/{patientId} で開き、閲覧の記録はそこで残る。7.1節）。
@@ -469,6 +492,7 @@ internal static class ReceptionEndpoints
             visitKind = VisitKinds.Code(summary.VisitKind),
             status = EncounterStatusCodes.Code(summary.Status),
             appointmentId = summary.AppointmentId?.Value,
+            labDueCount = orders.TryGetValue(summary.EncounterId, out var os) ? os.LabDueCount : 0, // 数だけ（中身は GET /api/encounters/{id}/lab-orders/due を権限つきで。6.6）
         });
     }
 

@@ -4,7 +4,7 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Orders;
 
 /// <summary>
-/// 「本日の検査あり」（#532、リスクA。REQ-410 の5、設計メモ 3.2・6.6・7.4、11.1 の LO-6・LO-7）。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 「本日の検査あり」（#532、リスクA。REQ-410 の5、設計メモ 3.2・6.6・7.4、11.1 の LO-6・LO-7）。実装より先に qa が書いた。
 /// 「次回の受診時」の指示は、指示を出した受付の診療日より後の最初の診療日の、取消していない受付に当たる（同じ日の2つ目の受付は次回にしない）。
 /// 受付一覧の labDueCount と看護師の画面の読み（7.4）が同じ規則であることを、中身でも確かめる。CASE-01-R7 の流れ（場面6）はこの規則の上に立つ。
 /// </summary>
@@ -18,7 +18,6 @@ public sealed class Issue532LabDueTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-5")]
     [Trait("Req", "CASE-01-R7")]
     public async Task LO6_next_visit_order_marks_only_the_first_later_visit_day_of_the_same_patient_and_skips_cancelled_visits_other_patients_same_day_and_later_visits()
@@ -34,9 +33,9 @@ public sealed class Issue532LabDueTests : Issue532LabTestBase
         var d14 = await EncounterOnAsync(s, p1, -14);
         Assert.Equal(HttpStatusCode.OK, (await CancelAsync(s.Clerk, d14, p1, "誤って受付")).StatusCode);
         var p1bToday = await EncounterOnAsync(s, p1b, 0);
+        var later = await EncounterOnAsync(s, p1, 7); // 今日に作ってからずらすので、同じ診療科の今日の受付（d0）より先に作る（same-day-encounter-exists を避ける）
         var d0 = await EncounterOnAsync(s, p1, 0);
         var d0Second = await EncounterOnAsync(s, p1, 0, s.Diabetes);
-        var later = await EncounterOnAsync(s, p1, 7);
 
         Assert.Equal(1, await LabDueCountAsync(s.Physician, d0));
         Assert.Equal(1, await LabDueCountAsync(s.Physician, d0Second)); // 同じ日に複数あればすべて
@@ -75,7 +74,6 @@ public sealed class Issue532LabDueTests : Issue532LabTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-5")]
     public async Task LO6_cancelling_the_next_visit_moves_the_mark_to_the_following_visit_and_cancelling_the_order_or_a_draft_gives_no_mark()
     {
@@ -101,14 +99,13 @@ public sealed class Issue532LabDueTests : Issue532LabTestBase
         Assert.Empty(await DueTestNamesAsync(s.Physician, d0));
 
         // 下書きには印が出ない（別の患者の受付 d28b で作った下書きでなく、今の患者の下書き）
-        var d28c = await EncounterOnAsync(s, p1, -20);
+        var d28c = await EncounterOnAsync(s, p1, -20, s.Diabetes); // 今日に作ってからずらすので、今日の d0 と別の診療科にする（same-day-encounter-exists を避ける）
         var (draft, revision) = await CreateLabOkAsync(s.Physician, d28c, p1);
         await SaveLabOkAsync(s.Physician, draft, LabSaveBody(p1, d28c, revision, "next_visit", "outside", null, LabItem(m, 1, Urine)));
         Assert.Equal(0, await LabDueCountAsync(s.Physician, d0));
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-5")]
     public async Task LO6_same_day_and_date_orders_mark_the_order_encounter_and_the_encounters_on_the_scheduled_day_only()
     {
@@ -132,12 +129,11 @@ public sealed class Issue532LabDueTests : Issue532LabTestBase
         await FinalizedLabAsync(s, m, p1, d28Second, "date", todayDate, "inside");
         Assert.Equal(1, await LabDueCountAsync(s.Physician, today));
         Assert.Equal(0, await LabDueCountAsync(s.Physician, otherToday));
-        Assert.Equal(0, await LabDueCountAsync(s.Physician, d28));
+        Assert.Equal(1, await LabDueCountAsync(s.Physician, d28)); // d28 には上の当日の指示の1件だけ（日付の指示は出ない）
         Assert.Equal(0, await LabDueCountAsync(s.Physician, d28Second)); // 指示を出した受付自身には、日付の指示の印は出ない
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-410-5")]
     [Trait("Hazard", "HZ-101")]
     public async Task LO7_due_is_read_by_physicians_and_nurses_only_and_a_mark_for_another_patient_is_never_returned_for_this_encounter()

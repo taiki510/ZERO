@@ -1,0 +1,20 @@
+{
+  "comment": "ZERO の架空の検査マスタ（docs/specs/lab-orders-and-nutrition-requests.md 5.2節、#532）。検査の名前は一般の名前だが、符号（ZL と4桁）は架空の値で、JLAC10 などの公開のコードを写していない（#64 の仮の方針。本物のマスタは M4 の前の OQ-09）。",
+  "source": "ZERO架空マスタ",
+  "version": "2026.12.1",
+  "publishedOn": "2026-12-01",
+  "labTests": [
+    { "code": "ZL0001", "name": "HbA1c", "nameKana": "ヘモグロビンエーワンシー", "specimen": "blood", "available": true },
+    { "code": "ZL0002", "name": "空腹時血糖", "nameKana": "クウフクジケットウ", "specimen": "blood", "available": true },
+    { "code": "ZL0003", "name": "随時血糖", "nameKana": "ズイジケットウ", "specimen": "blood", "available": true },
+    { "code": "ZL0004", "name": "AST", "nameKana": "エーエスティー", "specimen": "blood", "available": true },
+    { "code": "ZL0005", "name": "ALT", "nameKana": "エーエルティー", "specimen": "blood", "available": true },
+    { "code": "ZL0006", "name": "LDLコレステロール", "nameKana": "エルディーエルコレステロール", "specimen": "blood", "available": true },
+    { "code": "ZL0007", "name": "HDLコレステロール", "nameKana": "エイチディーエルコレステロール", "specimen": "blood", "available": true },
+    { "code": "ZL0008", "name": "中性脂肪", "nameKana": "チュウセイシボウ", "specimen": "blood", "available": true },
+    { "code": "ZL0009", "name": "血清クレアチニン（eGFR）", "nameKana": "ケッセイクレアチニン", "specimen": "blood", "available": true },
+    { "code": "ZL0010", "name": "尿酸", "nameKana": "ニョウサン", "specimen": "blood", "available": true },
+    { "code": "ZL0011", "name": "尿一般", "nameKana": "ニョウイッパン", "specimen": "urine", "available": true },
+    { "code": "ZL0012", "name": "尿中アルブミン", "nameKana": "ニョウチュウアルブミン", "specimen": "urine", "available": true }
+  ]
+}

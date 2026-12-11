@@ -127,6 +127,17 @@ internal static class DatabasePrivilegeManifest
         ["orders.disease_content"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.disease_content_modifier"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.disease_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #532（docs/specs/lab-orders-and-nutrition-requests.md 5.1節）。検査マスタは SELECT だけ。セットは管理者が書き換える設定の表（性格「その他」）。
+        // 指示・中身・行・確定した版・取消は追記だけ。下書きは書き換えるが消させない。
+        ["orders.lab_test"] = new("SELECT"),
+        ["orders.lab_set"] = new("SELECT", "INSERT", "UPDATE", "DELETE"),
+        ["orders.lab_set_item"] = new("SELECT", "INSERT", "UPDATE", "DELETE"),
+        ["orders.lab_order"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_order_content"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_order_item"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_order_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["orders.lab_order_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_order_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #246（docs/specs/visit-flow.md 5.3節、billing-link.md 5.3節）。会計連携の台帳と患者の対応は5つとも追記だけ（SELECT・INSERT。REQ-501 の4）。
         // いまの対応（patient_link_current）の付け替えは M3 で UPDATE を足す。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["billing_link.__ef_migrations_history"] = new(),
