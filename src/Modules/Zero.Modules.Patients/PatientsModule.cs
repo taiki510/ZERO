@@ -31,9 +31,6 @@ public static class PatientsModule
         services.AddScoped<IStandardApiPatientReads, StandardApiPatientReads>();
         services.AddScoped<Background.BackgroundOpenToken>();
         services.AddScoped<Background.BackgroundEndpoints.Deps>();
-        services.AddScoped<Insurance.InsuranceEndpoints.Deps>();
-        services.AddScoped<IPatientInsuranceDirectory, Insurance.PatientInsuranceDirectory>();
-        services.AddScoped<IPatientInsuranceVerificationRecorder, Insurance.PatientInsuranceVerificationRecorder>();
         return services;
     }
 
@@ -42,7 +39,6 @@ public static class PatientsModule
     {
         PatientEndpoints.Map(api);
         Background.BackgroundEndpoints.Map(api);
-        Insurance.InsuranceEndpoints.Map(api);
         return api;
     }
 

@@ -49,15 +49,6 @@ internal sealed class PatientsDbContext : TenantScopedDbContext
 
     public DbSet<Background.SectionEventRow> SectionEvents => Set<Background.SectionEventRow>();
 
-    // 保険の記録（#90、docs/specs/insurance.md 4節）。どれも追記だけ。
-    public DbSet<Insurance.InsuranceRow> Insurances => Set<Insurance.InsuranceRow>();
-
-    public DbSet<Insurance.InsuranceVersionRow> InsuranceVersions => Set<Insurance.InsuranceVersionRow>();
-
-    public DbSet<Insurance.InsuranceVerificationRow> InsuranceVerifications => Set<Insurance.InsuranceVerificationRow>();
-
-    public DbSet<Insurance.InsuranceReviewAcknowledgementRow> InsuranceReviewAcknowledgements => Set<Insurance.InsuranceReviewAcknowledgementRow>();
-
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", PatientsModule.Schema))
@@ -175,7 +166,6 @@ internal sealed class PatientsDbContext : TenantScopedDbContext
         });
 
         Background.BackgroundModel.Build(modelBuilder);
-        Insurance.InsuranceModel.Build(modelBuilder);
     }
 }
 

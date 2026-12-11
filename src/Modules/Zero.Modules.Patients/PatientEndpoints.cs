@@ -657,15 +657,10 @@ internal static class PatientEndpoints
         db.Versions.AsNoTracking().Where(v => v.ChangeKind == PatientChangeKind.IdentityCorrection
             && !db.ReviewAcknowledgements.Any(a => a.PatientId == v.PatientId && a.Version == v.Version));
 
-    /// <summary>保険の確かめ待ち（直した・取り消した版のうち、確かめ終わりのないもの。insurance.md 4.4・5.7節）。</summary>
-    private static IQueryable<Insurance.InsuranceVersionRow> PendingInsurance(PatientsDbContext db) =>
-        db.InsuranceVersions.AsNoTracking().Where(v => (v.ChangeKind == Insurance.InsuranceCodes.Updated || v.ChangeKind == Insurance.InsuranceCodes.Retracted)
-            && !db.InsuranceReviewAcknowledgements.Any(a => a.InsuranceVersionId == v.Id && a.PatientId == v.PatientId));
-
     private static async Task<IResult> ReviewCountAsync(PatientQueries queries, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
-        var count = await Pending(queries.Db).CountAsync(ct) + await PendingInsurance(queries.Db).CountAsync(ct);
+        var count = await Pending(queries.Db).CountAsync(ct);
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new { count });
     }
@@ -674,61 +669,29 @@ internal static class PatientEndpoints
     {
         await unitOfWork.BeginAsync(ct);
         var pending = await Pending(queries.Db).OrderBy(v => v.RecordedAt).ThenBy(v => v.Version).Take(ReviewLimit + 1).ToListAsync(ct);
-        var pendingInsurance = await PendingInsurance(queries.Db).OrderBy(v => v.RecordedAt).ThenBy(v => v.Version).Take(ReviewLimit + 1).ToListAsync(ct);
-
-        // 基本情報の行と保険の行を合わせて古い順に並べ、合わせて最大200件（insurance.md 5.7節）。
-        var merged = pending.Select(v => (v.RecordedAt, Demographics: (DemographicsVersionRow?)v, Insurance: (Insurance.InsuranceVersionRow?)null))
-            .Concat(pendingInsurance.Select(v => (v.RecordedAt, Demographics: (DemographicsVersionRow?)null, Insurance: (Insurance.InsuranceVersionRow?)v)))
-            .OrderBy(x => x.RecordedAt).ToList();
-        var shownAll = merged.Take(ReviewLimit).ToList();
-        var shown = shownAll.Where(x => x.Demographics is not null).Select(x => x.Demographics!).ToList();
-        var shownInsurance = shownAll.Where(x => x.Insurance is not null).Select(x => x.Insurance!).ToList();
-        var patientIds = shown.Select(v => v.PatientId).Concat(shownInsurance.Select(v => v.PatientId)).Distinct().ToList();
-        var demographicsPatients = shown.Select(v => v.PatientId).Distinct().ToList();
-        var previous = await queries.Db.Versions.AsNoTracking().Where(v => demographicsPatients.Contains(v.PatientId)).ToListAsync(ct);
-        var insuranceIds = shownInsurance.Select(v => v.InsuranceId).Distinct().ToList();
-        var previousInsurance = await queries.Db.InsuranceVersions.AsNoTracking().Where(v => insuranceIds.Contains(v.InsuranceId)).ToListAsync(ct);
+        var shown = pending.Take(ReviewLimit).ToList();
+        var keys = shown.Select(v => new { v.PatientId, Previous = v.Version - 1 }).ToList();
+        var patientIds = shown.Select(v => v.PatientId).Distinct().ToList();
+        var previous = await queries.Db.Versions.AsNoTracking().Where(v => patientIds.Contains(v.PatientId)).ToListAsync(ct);
         var rows = await queries.IdentityRowsAsync(patientIds, ct);
-        var staff = await queries.StaffRefsAsync(shown.Select(v => v.RecordedBy).Concat(shownInsurance.Select(v => v.RecordedBy)), ct);
-        var items = new List<object>();
-        foreach (var entry in shownAll)
+        var staff = await queries.StaffRefsAsync(shown.Select(v => v.RecordedBy), ct);
+        var items = shown.Where(v => rows.ContainsKey(v.PatientId)).Select(v =>
         {
-            if (entry.Demographics is { } v && rows.TryGetValue(v.PatientId, out var row))
+            var before = previous.Single(p => p.PatientId == v.PatientId && p.Version == v.Version - 1);
+            return new
             {
-                var before = previous.Single(p => p.PatientId == v.PatientId && p.Version == v.Version - 1);
-                items.Add(new
-                {
-                    kind = "demographics",
-                    patient = row,
-                    versionId = v.Id,
-                    version = v.Version,
-                    changedFields = PatientQueries.ToDemographics(v).ChangedFrom(PatientQueries.ToDemographics(before)),
-                    recordedAt = v.RecordedAt,
-                    recordedBy = staff(v.RecordedBy),
-                });
-            }
-            else if (entry.Insurance is { } iv && rows.TryGetValue(iv.PatientId, out var insuredRow))
-            {
-                // 保険の番号は返さない（見るときは保険の読みの口で開く。閲覧の記録が残る。5.7節）。
-                var before = previousInsurance.Single(p => p.InsuranceId == iv.InsuranceId && p.Version == iv.Version - 1);
-                items.Add(new
-                {
-                    kind = "insurance",
-                    patient = insuredRow,
-                    insuranceId = iv.InsuranceId,
-                    versionId = iv.Id,
-                    version = iv.Version,
-                    changeKind = iv.ChangeKind,
-                    changedFields = iv.ChangedFrom(before),
-                    recordedAt = iv.RecordedAt,
-                    recordedBy = staff(iv.RecordedBy),
-                });
-            }
-        }
-
+                kind = "demographics",
+                patient = rows[v.PatientId],
+                versionId = v.Id,
+                version = v.Version,
+                changedFields = PatientQueries.ToDemographics(v).ChangedFrom(PatientQueries.ToDemographics(before)),
+                recordedAt = v.RecordedAt,
+                recordedBy = staff(v.RecordedBy),
+            };
+        }).ToList();
         recorder.Record(new AuditEvent(AuditAction.PatientSearched, AuditOutcome.Succeeded));
         await unitOfWork.CommitAsync(ct);
-        return Results.Ok(new { items, truncated = merged.Count > ReviewLimit });
+        return Results.Ok(new { items, truncated = pending.Count > ReviewLimit });
     }
 
     private static async Task<IResult> AcknowledgeAsync(

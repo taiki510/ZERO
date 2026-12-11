@@ -67,11 +67,6 @@ internal static class DatabasePrivilegeManifest
         ["patients.medical_history_entry_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["patients.outside_medication_entry_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["patients.background_section_event"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
-        // 保険の記録（#90、docs/specs/insurance.md 4節）。どれも追記だけ。
-        ["patients.insurance"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
-        ["patients.insurance_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
-        ["patients.insurance_verification"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
-        ["patients.insurance_review_acknowledgement"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #244（docs/specs/visit-flow.md 5.1節）。受付と状態の遷移は追記だけ（SELECT・INSERT）。いまの状態・同じ日のロック・診療科は UPDATE まで。
         // DELETE はどの表にも与えない。性格（encounter・encounter_status_change は「確定版・保存期間あり」、encounter_state は「保存期間あり」）の
         // 正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。同じ日のロック・診療科は「その他」。

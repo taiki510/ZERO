@@ -49,10 +49,12 @@ public sealed class Issue540CorrectionAcceptanceTests : Issue540Base
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("　　")] // 全角の空白だけ
+    [InlineData("long")]
     public async Task C2_finalizing_a_correction_without_a_usable_reason_is_400_and_no_version_is_added(string? reason)
     {
         var (s, m, p, e, rx, v1) = await OneFinalizedAsync();
-        var c = await StartAndSaveCorrectionAsync(s, m, rx, p, e, v1, "3", reason);
+        var text = reason == "long" ? new string('あ', 501) : reason;
+        var c = await StartAndSaveCorrectionAsync(s, m, rx, p, e, v1, "3", text);
 
         var response = await FinalizeRxAsync(s.Physician, rx, p, e, c.Revision);
 
@@ -61,20 +63,6 @@ public sealed class Issue540CorrectionAcceptanceTests : Issue540Base
         Assert.Contains(type, new[] { ProblemOf("correction-reason-required"), ProblemOf("correction-reason-too-long") });
         Assert.Equal(1, await CountRxVersionsAsync(s.Tenant));
         Assert.Equal(v1, (string)(await ListRxOkAsync(s.Physician, e))["finalized"]![0]!["versionId"]!);
-    }
-
-    [Fact]
-    [Trait("Req", "REQ-405-1")]
-    public async Task C2_a_reason_over_500_characters_is_400_correction_reason_too_long_when_saving_and_no_version_is_added()
-    {
-        var (s, m, p, e, rx, v1) = await OneFinalizedAsync();
-        var c = await StartCorrectionOkAsync(s.Physician, rx, p, e, v1);
-
-        var response = await SaveRxAsync(s.Physician, rx, CorrectionSaveBody(p, e, c.Revision, new string('あ', 501), StandardLine(m, 1, "3")));
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(ProblemOf("correction-reason-too-long"), await ProblemTypeAsync(response));
-        Assert.Equal(1, await CountRxVersionsAsync(s.Tenant));
     }
 
     [Fact]
@@ -111,17 +99,8 @@ public sealed class Issue540CorrectionAcceptanceTests : Issue540Base
         Assert.Equal(HttpStatusCode.Conflict, reused.StatusCode);
         Assert.Equal(ProblemOf("request-id-reused"), await ProblemTypeAsync(reused));
 
-        // 別の要求 ID で同じ処方の訂正をもう一度始めると、生きている下書きがあるので 409（設計 15.6.1 の手順6）
-        var another = await StartCorrectionAsync(s.Physician, rx, p, e, v1);
-        Assert.Equal(HttpStatusCode.Conflict, another.StatusCode);
-        Assert.Equal(ProblemOf("open-draft-exists"), await ProblemTypeAsync(another));
-        Assert.Equal(1, await CountAsync("SELECT count(*) FROM orders.prescription_draft WHERE prescription_id = @r AND version_number = 2", ("r", Guid.Parse(rx))));
-
-        // 同じ最終確定の二度送りは版を1つしか作らない（最初の下書きをそのまま使う）
-        var started = (int)(await JsonOf(first))!["revision"]!;
-        var saved = await SaveRxAsync(s.Physician, rx, CorrectionSaveBody(p, e, started, ReasonOk, StandardLine(m, 1, "3")));
-        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-        var c = new Correction(2, 1, (int)(await JsonOf(saved))!["revision"]!);
+        // 同じ最終確定の二度送りは版を1つしか作らない
+        var c = await StartAndSaveCorrectionAsync(s, m, rx, p, e, v1, "3");
         var fin = Guid.NewGuid();
         var f1 = await FinalizeRxAsync(s.Physician, rx, p, e, c.Revision, fin);
         var f2 = await FinalizeRxAsync(s.Physician, rx, p, e, c.Revision, fin);

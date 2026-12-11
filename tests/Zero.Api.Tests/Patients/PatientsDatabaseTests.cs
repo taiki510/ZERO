@@ -192,7 +192,7 @@ public sealed class PatientsDatabaseTests(ZeroApiFactory factory) : IClassFixtur
         // 連番の表は患者の情報でなく、医療機関ごとの1行（患者を指す列を持たない）なので除く。
         Assert.Contains("patients.patient_number_counter", tables);
         var unreachable = tables.Where(t => t != "patients.patient_number_counter" && t != "patients.patient" && !Reaches(t, [])).ToList();
-        Assert.Equal(16, tables.Count); // #87 の7表と、#89 の5表（patient-background.md 4節）と、#90 の4表（insurance.md 4節）
+        Assert.Equal(12, tables.Count); // #87 の7表と、#89 の5表（patient-background.md 4節）
         Assert.Empty(unreachable);
 
         bool Reaches(string table, HashSet<string> seen) =>

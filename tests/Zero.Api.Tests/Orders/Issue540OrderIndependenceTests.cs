@@ -100,7 +100,7 @@ public sealed class Issue540OrderIndependenceTests : Issue540Base
                         // 半分は最新の版から、半分は版1から写す（開いたままの古い画面・前回の処方から、訂正済みの版を写す操作。臨床安全レビュー M1）
                         var source = random.Next(2) == 0 ? latest : await FirstVersionAsync(rx);
                         var superseded = source != latest;
-                        var target = await CreateOkAsync(s.Clerk, CreateBody(patients[side], s, s.Diabetes, sameDayReason: "架空の理由：同じ日の別の受付"));
+                        var target = await CreateOkAsync(s.Clerk, CreateBody(patients[side], s, s.Diabetes));
                         log.AppendLine(CultureInfo.InvariantCulture, $"   写す元 {(superseded ? "版1（訂正済み）" : "最新の版")}");
                         response = await CreateRxAsync(s.Physician, target, patients[side], copyFromVersionId: source);
                         if (response.StatusCode == HttpStatusCode.Created)
