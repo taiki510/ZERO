@@ -117,6 +117,8 @@ public sealed class Issue430SendTests : Issue430Base
             ["patientId"] = p.PatientId,
             ["encounterId"] = e,
             ["expectedRevision"] = discardedRevision,
+            ["versionNumber"] = 1,
+            ["attemptNumber"] = 1,
         })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(s.Physician, recordId, p.PatientId, e, revision)).StatusCode);
         Assert.Equal("accepted", Status(await StateAsync(await SubmitAsync(s.Clerk, e, p.PatientId), HttpStatusCode.OK)));

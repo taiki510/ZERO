@@ -13,7 +13,7 @@
 #   scripts/ticket-metrics.sh update
 #       記録した全部の行の「取り込み後の不具合」を、GitHub の今の様子で数え直す。
 #   scripts/ticket-metrics.sh weekly [--since YYYY-MM-DD] [--until YYYY-MM-DD]
-#       update をしてから、週次報告に貼る形（チケットごとの数字と、使用枠の使用率）を出す。
+#       update をしてから、週次報告に貼る形（チケットごとの数字、役割ごとの使用量、使用枠の使用率）を出す。
 #       既定は、今日（日本時間）までの7日間。
 #
 # 終了コード：0 できた、2 引数の誤り、1 そのほか（GitHub に尋ねられない、など）
@@ -56,7 +56,24 @@ agent_end() {
     *) echo "失敗" ;;
   esac
 }
-agent_cost() { jq -r '.total_cost_usd // 0' "$agents_dir/$1/out.json" 2>/dev/null || echo 0; }
+# 担当の使用量（ドル換算）。記録がない（動作中、途中で止めて out.json が空、数でない）ときは空。
+# 値は「役割<TAB>使用量」の行に入れて集めるので、数の形のものだけを通す（担当は自分の記録を書けるため）
+agent_usage() {
+  local c
+  c="$(jq -r 'select(type == "object") | .total_cost_usd | select(type == "number")' "$agents_dir/$1/out.json" 2>/dev/null | head -n 1)"
+  if [[ "$c" =~ ^[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]]; then echo "$c"; fi
+}
+agent_cost() { local c; c="$(agent_usage "$1")"; echo "${c:-0}"; }
+# 担当の役割。scripts/agents.sh が起動のときに確かめる形（.claude/agents/ の名前の形）でなければ「不明」
+# （担当は自分の meta を書けるので、表の区切りの | や改行を持ち込ませない）
+agent_role() { local r; r="$(meta_get "$1" role)"; if [[ "$r" =~ ^[a-z][a-z-]*$ ]]; then echo "$r"; else echo "不明"; fi; }
+# 役割ごとの使用量の内訳。「役割<TAB>使用量」の行を受け取り、役割ごとに足して、多い順（同じ額は役割の名前の順）に
+# 「役割 $x.xx」を・でつなぐ
+role_breakdown() {
+  awk -F'\t' 'NF == 2 { s[$1] += $2 } END { for (r in s) printf "%s\t%.4f\n", r, s[r] }' \
+    | LC_ALL=C sort -t $'\t' -k2,2nr -k1,1 \
+    | awk -F'\t' '{ printf "%s%s $%.2f", (NR > 1 ? "・" : ""), $1, $2 }'
+}
 
 # 【レビュー結果】・【受入条件】の見出しは、行の頭（# の見出しや空白は可）にあるものだけを数える
 # （.claude/hooks/check-merge-ready.sh と同じ読み方）
@@ -131,7 +148,7 @@ compute_row() {
   fi
 
   # 担当：起動の記録の番号が、このチケットか、このチケットのPRのもの
-  local nums=" $n ${pr_nums[*]} " id t st c s role is_redo agents=0 total=0 redo=0 roles=() any_unfinished=0
+  local nums=" $n ${pr_nums[*]} " id t st c s role is_redo agents=0 total=0 redo=0 roles=() any_unfinished=0 role_costs=""
   local -A first_role_start=()
   if [[ -d "$agents_dir" ]]; then
     # 起動の時刻の順に見る（同じ役割の「最初の起動」を決めるため）。started が数でない記録は 0 として扱う
@@ -141,13 +158,14 @@ compute_row() {
       t="$(meta_get "$id" ticket)"
       [[ "$nums" == *" $t "* ]] || continue
       agents=$(( agents + 1 ))
-      role="$(meta_get "$id" role)"
+      role="$(agent_role "$id")"
       roles+=("$role")
       s="$(num "$(meta_get "$id" started)")"
       st="$(agent_end "$id")"
       [[ "$st" == 未完 ]] && any_unfinished=1
       c="$(agent_cost "$id")"
       total="$(awk -v a="$total" -v b="$c" 'BEGIN { printf "%.4f", a + b }')"
+      role_costs+="${role}"$'\t'"${c}"$'\n'
       # やり直し：うまく終わらなかった担当（失敗・時間切れ・止めた・未完のまま中断）と、「要修正」を受けて起動した担当。
       # - PRの番号で起動した担当（レビュー・動作確認・PRの修正）は、そのPRに付いた最初の「要修正」の後なら。
       # - チケットの番号で起動した担当（設計・受入テスト・実装・修正）は、同じ役割がこのチケットの番号で前に起動していて、
@@ -177,7 +195,8 @@ compute_row() {
     agents_cell="記録なし"; usage_cell="記録なし"; redo_cell="記録なし"
   else
     agents_cell="${agents}（$(printf '%s\n' "${roles[@]}" | sort | uniq -c | awk '{printf "%s%s%s", (NR>1?"・":""), $2, $1}')）"
-    usage_cell="$(awk -v a="$total" 'BEGIN { printf "$%.2f", a }')"
+    # 合計に、役割ごとの内訳を添える（#618）。合計は最初の「（」より前に置く（weekly はそこから読む）
+    usage_cell="$(awk -v a="$total" 'BEGIN { printf "$%.2f", a }')（$(role_breakdown <<<"$role_costs")）"
     (( any_unfinished )) && usage_cell="${usage_cell}（動作中あり）"
     redo_cell="$(awk -v a="$redo" 'BEGIN { printf "$%.2f", a }')"
   fi
@@ -286,16 +305,23 @@ cmd_weekly() {
   max5="$(sort -n <<<"$w5" | tail -n 1)"; last7="$(tail -n 1 <<<"$w7")"
   consumed5="$(usage_consumed <<<"$w5")"; consumed7="$(usage_consumed <<<"$w7")"
 
-  # 担当（agents.sh の記録）：期間に起動した担当の使用量
-  local id st_e d ag_cost=0 ag_n=0 s_epoch u_epoch
+  # 担当（agents.sh の記録）：期間に起動した担当の使用量。役割ごとの表（#618）は、使用量の記録がある担当だけで
+  # 数える（動作中や途中で止めた担当は使用量が出ておらず、入れると1回あたりを小さく見せるため）
+  local id st_e d u ag_cost=0 ag_n=0 s_epoch u_epoch role_costs="" no_usage=0 role_table
   s_epoch="$(TZ=Asia/Tokyo date -d "$since 00:00" +%s)"; u_epoch="$(TZ=Asia/Tokyo date -d "$until 00:00 +1 day" +%s)"
   for id in $(ls "$agents_dir" 2>/dev/null); do
     [[ "$id" =~ $id_re ]] || continue
     st_e="$(meta_get "$id" started)"; [[ "$st_e" =~ ^[0-9]+$ ]] || continue
     (( st_e >= s_epoch && st_e < u_epoch )) || continue
     ag_n=$(( ag_n + 1 ))
-    ag_cost="$(awk -v a="$ag_cost" -v b="$(agent_cost "$id")" 'BEGIN { printf "%.4f", a + b }')"
+    u="$(agent_usage "$id")"
+    if [[ -z "$u" ]]; then no_usage=$(( no_usage + 1 )); continue; fi
+    ag_cost="$(awk -v a="$ag_cost" -v b="$u" 'BEGIN { printf "%.4f", a + b }')"
+    role_costs+="$(agent_role "$id")"$'\t'"${u}"$'\n'
   done
+  # 役割<TAB>起動の回数<TAB>使用量の合計 の行を、使用量の多い順（同じ額は役割の名前の順）に
+  role_table="$(awk -F'\t' 'NF == 2 { n[$1]++; s[$1] += $2 } END { for (r in n) printf "%s\t%d\t%.4f\n", r, n[r], s[r] }' \
+      <<<"$role_costs" | LC_ALL=C sort -t $'\t' -k3,3nr -k1,1)"
   local all_cost per_pct=""
   all_cost="$(awk -v a="$pm_cost" -v b="$ag_cost" 'BEGIN { printf "%.2f", a + b }')"
   if [[ -n "$w7" ]] && awk -v c="$all_cost" 'BEGIN { exit !(c > 0) }'; then
@@ -317,13 +343,38 @@ cmd_weekly() {
     count=$(( count + 1 ))
     local pct="-" usd usage_txt
     c_usage="$(cell "$c_usage")"; c_redo="$(cell "$c_redo")"
+    # 使用量の欄は「合計」「合計（動作中あり）」（#618 より前の行）か、「合計（役割ごとの内訳）」「合計（内訳）（動作中あり）」。
+    # どちらの形でも、合計は最初の「（」より前にある。週次報告には合計と「動作中あり」だけを出し、内訳は記録の行に残す
     usd="$(grep -oE '[0-9]+(\.[0-9]+)?' <<<"${c_usage%%（*}" | head -n 1)"
     if [[ -n "$usd" && -n "$per_pct" ]]; then pct="$(awk -v u="$usd" -v r="$per_pct" 'BEGIN { printf "約%.1f%%", u * r }')"; fi
-    if [[ -n "$usd" ]]; then usage_txt="${c_usage}（うちやり直し ${c_redo}）"; else usage_txt="$c_usage"; fi
+    if [[ -n "$usd" ]]; then
+      usage_txt="${c_usage%%（*}"
+      [[ "$c_usage" == *動作中あり* ]] && usage_txt="${usage_txt}（動作中あり）"
+      usage_txt="${usage_txt}（うちやり直し ${c_redo}）"
+    else
+      usage_txt="$c_usage"
+    fi
     printf '|%s|%s|%s|%s|%s| %s | %s |%s|%s|%s|\n' "$c_n" "$c_title" "$c_kind" "$c_span" "$c_agents" "$pct" \
       "$usage_txt" "$c_rounds" "$c_accept" "$c_bugs"
   done <"$metrics_file"
   (( count > 0 )) || echo "| なし | | | | | | | | | |"
+  echo
+  echo "#### 役割ごとの使用量（${since}〜${until} に起動した担当。ドル換算）"
+  echo
+  if [[ -n "$role_table" ]]; then
+    echo "| 役割 | 起動の回数 | 使用量の合計 | 1回あたり |"
+    echo "| --- | --- | --- | --- |"
+    awk -F'\t' '{ printf "| %s | %d | $%.2f | $%.2f |\n", $1, $2, $3, $3 / $2; n += $2; s += $3 }
+      END { printf "| 計 | %d | $%.2f | $%.2f |\n", n, s, s / n }' <<<"$role_table"
+    echo
+    echo "- 1回あたりは、合計 ÷ 起動の回数。チケットごとの役割の内訳は docs/status/ticket-metrics.md の「使用量（ドル換算）」の欄にある"
+  else
+    echo "使用量の記録がある担当はいない。"
+  fi
+  if (( no_usage > 0 )); then
+    [[ -n "$role_table" ]] || echo
+    echo "- 使用量の記録がない担当（動作中、途中で止めた、など）${no_usage}人は、この表に入れていない（下の補足の人数には入る）"
+  fi
   echo
   echo "#### 使用枠の使用率（${since}〜${until}。docs/status/run-costs.md の測った値から）"
   echo

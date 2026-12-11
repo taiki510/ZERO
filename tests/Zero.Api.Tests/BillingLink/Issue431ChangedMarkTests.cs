@@ -146,6 +146,8 @@ public sealed class Issue431ChangedMarkTests : Issue431Base
                 ["patientId"] = p.PatientId,
                 ["encounterId"] = e,
                 ["expectedRevision"] = (int)emptyJson["revision"]!,
+                ["versionNumber"] = 1,
+                ["attemptNumber"] = 1,
             })).StatusCode);
         }
 

@@ -239,7 +239,9 @@ export function parseEncounterPrescriptions(value: unknown): EncounterPrescripti
     encounterId: str(r.encounterId, '受付ID'),
     patientId: str(r.patientId, '患者ID'),
     finalized: list(r.finalized).map(finalized),
-    myDrafts: list(r.myDrafts).map((v) => {
+    // 訂正の下書き（版2以降。#540）は、訂正の画面（prescriptions-ui.md の U-4）ができるまで、新しい処方の下書きの欄に出さない
+    // （理由なしの保存・版1としての破棄の対象にしない）。版の番号がない古い応答は版1として読む。
+    myDrafts: list(r.myDrafts).filter((v) => (rec(v).versionNumber ?? 1) === 1).map((v) => {
       const d = rec(v)
       return {
         prescriptionId: str(d.prescriptionId, '処方ID'),
@@ -389,5 +391,6 @@ export const finalizePrescription = (
     return { versionId: str(r.versionId, '版ID'), finalizedAt: str(r.finalizedAt, '確定日時'), encounterStatus: str(r.encounterStatus, '受付の状態') as EncounterStatus }
   }, body)
 
+// 破棄する下書きは版・試みの番号で指す（prescriptions.md 15.6.4。#540）。この画面が扱うのは新しい処方の下書き（版1・試み1）だけ。
 export const discardPrescription = (prescriptionId: string, body: { patientId: string; encounterId: string; expectedRevision: number }) =>
-  call('POST', `/api/prescriptions/${enc(prescriptionId)}/discard`, () => null, body)
+  call('POST', `/api/prescriptions/${enc(prescriptionId)}/discard`, () => null, { ...body, versionNumber: 1, attemptNumber: 1 })

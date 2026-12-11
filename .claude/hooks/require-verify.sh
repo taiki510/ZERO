@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SubagentStop（担当の定義の Stop フック）：変更があるのに scripts/verify.sh が通らない状態では、作業を終えさせない。
+# テスト担当が、GitHub にあるPRの版を変えずに動作確認を終えるときは流さない（CIが同じ版を確かめているため。#621）。
 # 同じ作業コピーで3回続けて失敗したら、無限に続かないよう終了を認める（その場合、担当は最終報告に失敗と書く決まり）。
 # 作業コピーを変えずに終えようとし直した場合も1回と数える（#406。前は同じ状態の結果を返すだけで数が進まず、終われなかった）。
 # 別プロセスの担当では、役割の定義と .claude/settings.json の両方からこのフックが呼ばれうる（ADR-0025）。Claude Code は
@@ -32,6 +33,32 @@ cd "$root" || exit 0
 if [[ -z "$(git status --porcelain)" ]]; then
   ahead="$(git rev-list --count origin/main..HEAD 2>/dev/null || git rev-list --count main..HEAD 2>/dev/null || echo 1)"
   [[ "$ahead" == "0" ]] && exit 0
+fi
+
+# テスト担当の動作確認（.claude/agents/qa.md の「実装の後に動かして確かめるとき」）は、PRの版を取り出して動かし、
+# ファイルを変えずに終える。そのときの作業コピーは GitHub にあるPRの版そのもので、その版はPRのCIが同じ検査で
+# 確かめ、取り込みの検査（check-merge-ready.sh）もCIが通ったことを求める。ここで流し直しても関門は強くならず、
+# 同じ仮想マシンで動くCIを遅らせるだけなので、次のすべてに当たるときは流さない（#621）。
+#   1. 担当の役割が qa（scripts/agents.sh が付けた ZERO_AGENT_ID の役割の部分。Agent ツールの担当と端末のセッションにはない）
+#   2. 未コミットの変更と、追跡していないファイルがない
+#   3. HEAD が、今のブランチの origin/<ブランチ>（GitHub から取ってきた・プッシュした先端）と同じ
+#   4. HEAD のコミットが、担当の起動（ZERO_AGENT_ID の時刻）より前に作られた。担当が受入テストや試験の直しを
+#      コミットしてプッシュした後は 3 にも当たるが、自分の書いたものなので今までどおり流す
+# どれかを確かめられないとき（ID の形が違う、ブランチにいない、日時を読めない）は流す側に倒す。
+qa_on_pushed_pr() {
+  local id_re='^([0-9]{8})T([0-9]{6})Z-([a-z][a-z-]*)-[0-9]+(-[0-9]+)?$' started branch remote committed
+  [[ "${ZERO_AGENT_ID:-}" =~ $id_re && "${BASH_REMATCH[3]}" == qa ]] || return 1
+  started="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  [[ -z "$(git status --porcelain --untracked-files=normal 2>/dev/null)" ]] || return 1
+  branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)" && [[ -n "$branch" ]] || return 1
+  remote="$(git rev-parse --verify --quiet "refs/remotes/origin/${branch}^{commit}" 2>/dev/null)" || return 1
+  [[ "$(git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)" == "$remote" ]] || return 1
+  # コミットした日時（UTC）を ID の時刻と同じ並びの14桁にして比べる（日付の読み取りの GNU と BSD の違いを避ける）
+  committed="$(TZ=UTC git log -1 --no-show-signature --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD 2>/dev/null)"
+  [[ "$committed" =~ ^[0-9]{14}$ ]] && (( 10#$committed < 10#$started ))
+}
+if qa_on_pushed_pr; then
+  exit 0
 fi
 
 key="$(printf '%s' "$root" | shasum | cut -c1-16)"

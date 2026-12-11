@@ -80,8 +80,8 @@ HOLD="0ddba11000000000000000000000000000000000"  # 前のコミット
 rv() { printf '%s|## 【レビュー結果】%s：%s\n\n対象：%s\n' "$1" "$2" "$3" "${4-$H}"; }
 
 # view <ファイル（,区切り）> <PRのラベル（,区切り）> [時刻|本文 ...]
-# 環境変数 AUTHOR・ISSUE・COMMITS・CHANGED・HEADOID・OUT・CROSS・BODY で、作者・閉じるIssue・コミット・ファイル数・先端・出力先・
-# 別のリポジトリからのPRか（true）・PRの本文を変える。ブランチ名は feat/7-x
+# 環境変数 AUTHOR・ISSUE・COMMITS・CHANGED・HEADOID・OUT・CROSS・BODY・BRANCH で、作者・閉じるIssue・コミット・ファイル数・先端・出力先・
+# 別のリポジトリからのPRか（true）・PRの本文・ブランチ名（既定 feat/7-x）を変える
 view() {
   local files="$1" labels="$2"; shift 2
   local comments='[]' c
@@ -96,16 +96,19 @@ view() {
     labels: ($l | split(",") | map(select(. != "")) | map({name: .})),
     files: $files, changedFiles: (env.CHANGED // "" | if . == "" then ($files | length) else tonumber end),
     headRefOid: (env.HEADOID // "" | if . == "" then $commits[-1].oid else . end), commits: $commits,
-    headRefName: "feat/7-x", isCrossRepository: ((env.CROSS // "") == "true"),
+    headRefName: (env.BRANCH // "feat/7-x"), isCrossRepository: ((env.CROSS // "") == "true"),
     comments: $c, reviews: [], body: (env.BODY // ""),
     closingIssuesReferences: (if $issue == "" then [] else [{number: ($issue | tonumber)}] end)
   }' >"$F/${OUT:-view.json}"
 }
 # runs <ワークフロー> <状態> <結論> <時刻> ...（4つ組の繰り返し）を $F/runs.json に書く
+# 実行のブランチは環境変数 RUN_BRANCH（既定 feat/7-x）。「<ワークフロー>@<ブランチ>」と書けば、その実行だけ別のブランチにする。
+# 偽の gh は --branch で絞らずに全部を返す（check-merge-ready.sh が返った実行のブランチを照らすことを確かめるため）
 runs() {
-  local out='[]'
+  local out='[]' w b
   while (( $# >= 4 )); do
-    out="$(jq -c --arg w "$1" --arg s "$2" --arg c "$3" --arg t "$4" '. + [{workflowName: $w, status: $s, conclusion: $c, createdAt: $t}]' <<<"$out")"
+    w="${1%@*}"; b="${RUN_BRANCH:-feat/7-x}"; [[ "$1" == *@* ]] && b="${1##*@}"
+    out="$(jq -c --arg w "$w" --arg b "$b" --arg s "$2" --arg c "$3" --arg t "$4" '. + [{workflowName: $w, headBranch: $b, status: $s, conclusion: $c, createdAt: $t}]' <<<"$out")"
     shift 4
   done
   echo "$out" >"$F/runs.json"
@@ -128,6 +131,15 @@ expect 0 "コードのPR：最後のコミットのハッシュを書いたコ�
 COMMITS='[{"oid":"'"$HOLD"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$H0"'","committedDate":"'"$C0"'"}]' \
   view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${HOLD:0:7}")"
 WANT="ハッシュが書かれていない" expect 1 "承認の後にコミットを足したら（承認が前のコミットのハッシュなら）、取り込めない" check
+# #619：再確認（差分だけ）の本文の `対象：` には先端のハッシュだけを書き、起点は「（前の結果からの差分）」とだけ書く（レビュー担当の
+# 定義の「再確認のとき」）。前のハッシュも書くと、検査は本文のハッシュをすべて照合に使うので、前が要修正のとき、先端がそのコミットに
+# 戻されると、直す前の中身に承認が付く（PR #624 のコードのレビュー）。検査は変えずに、この形が通ることと、戻されたら止まることを確かめる
+COMMITS='[{"oid":"'"$HOLD"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$H0"'","committedDate":"'"$C0"'"}]' \
+  view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 要修正 "${HOLD:0:7}")" "$(rv "$LATER" コード 承認 "${H0:0:7}（前の結果からの差分）")"
+expect 0 "#619：要修正の後の再確認の承認（対象：<先端>（前の結果からの差分））は、先端のハッシュで照合して取り込める" check
+COMMITS='[{"oid":"'"$HOLD"'","committedDate":"'"$BEFORE"'"}]' \
+  view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 要修正 "${HOLD:0:7}")" "$(rv "$LATER" コード 承認 "${H0:0:7}（前の結果からの差分）")"
+WANT="ハッシュが書かれていない" expect 1 "#619：再確認の承認の後に、先端が要修正のコミットに戻されたら、取り込めない" check
 COMMITS='[{"oid":"'"$H0"'","committedDate":"'"$LATER"'"}]' view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
 expect 0 "コミットの時刻が承認より後でも、ハッシュが一致すれば取り込める（時刻では比べない）" check
 view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "")"
@@ -181,6 +193,39 @@ expect 0 "文書だけのPRは、CI が動いていなくても（ci.yml の対�
 touch "$F/runs.fail"
 expect 3 "CIの結果を読めなければ「確かめられない」" check
 rm -f "$F/runs.fail"; checks_pass
+
+# #620：CI は変更に合わせてジョブを飛ばす。飛ばしたジョブがあっても、ワークフローの実行の結論は success なので、
+# 取り込みの検査はふつうに通す（落ちたジョブがあれば実行の結論が failure になり、上の「最後の回が失敗」で止まる）。
+# 受入テストのブランチ（test/）で試験と文書だけを変えたPRは、CI が試験を流していないので止める
+BRANCH="test/7-x" view "tests/Zero.Api.Tests/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="受入テストのブランチ（test/7-x）で試験と文書だけを変えたPRなので、CI が試験を流していない" \
+  expect 1 "#620：受入テストのブランチで試験だけを変えたPRは、CIが通っていても取り込めない" check
+BRANCH="test/7-x" view "tests/Zero.Api.Tests/A.cs,web/src/a.test.tsx,docs/specs/x.md" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="CI が試験を流していない" expect 1 "#620：受入テストのブランチで試験と文書だけを変えたPRは、取り込めない" check
+RUN_BRANCH="test/7-x" checks_pass
+BRANCH="test/7-x" view "tests/Zero.Api.Tests/A.cs,src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+expect 0 "#620：受入テストのブランチでも、実装（src/）を含むPRは（CI がふつうの規則どおりに流すので）取り込める" check
+checks_pass
+view "tests/Zero.Api.Tests/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+expect 0 "#620：test/ 以外のブランチで試験だけを変えたPRは（CI がバックエンドを流すので）取り込める" check
+runs CI completed failure "$AFTER" "Gate guard" completed success "$AFTER" Secrets completed success "$AFTER"
+view "scripts/ticket-metrics.sh" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="CI：failure" expect 1 "#620：ジョブを飛ばしたPRでも、流したジョブが落ちて CI の実行が failure なら、取り込めない" check
+# CI の実行は、PRのブランチで動いたものだけを数える（#626 のレビュー）。test/ のブランチで重いジョブを飛ばして通った実行を、
+# 同じコミットを別の名前のブランチで出したPRの CI として数えない
+runs "CI@test/7-x" completed success "$BEFORE" "CI@fix/7-x" completed cancelled "$AFTER" \
+  "Gate guard@fix/7-x" completed success "$AFTER" "Secrets@fix/7-x" completed success "$AFTER"
+BRANCH="fix/7-x" view "tests/Zero.Api.Tests/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="CI：取り消された回だけ" expect 1 "#626：同じコミットの test/ のブランチの成功は数えず、このPRのブランチの実行が取り消しだけなら、取り込めない" check
+RUN_BRANCH="test/7-x" checks_pass
+BRANCH="fix/7-x" view "tests/Zero.Api.Tests/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="PRのブランチ（fix/7-x）での CI のワークフローが動いていない" \
+  expect 1 "#626：ブランチの名前を test/ から変えた（このPRのブランチの実行がない）なら、取り込めない" check
+runs "CI@test/7-x" completed failure "$LATER" "CI@fix/7-x" completed success "$AFTER" \
+  "Gate guard@fix/7-x" completed success "$AFTER" "Secrets@fix/7-x" completed success "$AFTER"
+BRANCH="fix/7-x" view "tests/Zero.Api.Tests/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+expect 0 "#626：別のブランチの実行（同じコミットの、より新しい失敗）は、このPRの判定に入れない" check
+checks_pass
 
 CHANGED=101 view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
 WANT="触ったファイルを全部は読めません" expect 3 "触ったファイルの数が gh の返した件数より多ければ「確かめられない」" check
@@ -453,7 +498,7 @@ WANT="その後に方針の文書は変わっていない" \
 ALT="$T/alt"
 mkdir -p "$ALT/.claude/hooks" "$ALT/scripts"
 cp "$hooks/check-merge-ready.sh" "$ALT/.claude/hooks/"
-cp "$hooks/../../scripts/protected-paths.regex" "$ALT/scripts/"
+cp "$hooks/../../scripts/protected-paths.regex" "$hooks/../../scripts/ci-select-jobs.sh" "$ALT/scripts/"
 printf '%s\n' '^(docs/process/authority\.md$|\.claude/hooks/policy-paths\.regex$|docs/policy-x/)' >"$ALT/.claude/hooks/policy-paths.regex"
 G -C "$P" switch -q -c feat-jp "$P_REV"
 mkdir -p "$P/docs/policy-x"; echo x >"$P/docs/policy-x/方針.md"; G -C "$P" add -A; G -C "$P" commit -q -m jp; P_JP="$(G -C "$P" rev-parse HEAD)"

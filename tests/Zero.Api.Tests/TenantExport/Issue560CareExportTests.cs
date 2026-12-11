@@ -881,6 +881,7 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
     /// <summary>今の書き出しを、版10の形（care/ のファイルと目録の行がなく、care は範囲の外）に直す。</summary>
     private static void MakeVersion10(string folder)
     {
+        Issue345FormatVersionTests.MakeVersion11(folder); // #540 で版12に上げた
         var care = Path.Combine(folder, "care");
         if (Directory.Exists(care)) Directory.Delete(care, recursive: true);
         RewriteManifest(folder, m =>
