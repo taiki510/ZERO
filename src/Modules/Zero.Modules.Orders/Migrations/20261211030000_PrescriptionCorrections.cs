@@ -32,10 +32,16 @@ public sealed class PrescriptionCorrections : Migration
             """);
 
         // ---- 確定した版（15.5）：一つ前の版だけを置き換える。版の書き手は処方の書き手だけ。理由は全角の空白だけを拒む ----
-        migrationBuilder.Sql($"""
-            ALTER TABLE orders.prescription_version ADD COLUMN supersedes_version_number integer;
+        migrationBuilder.Sql("ALTER TABLE orders.prescription_version ADD COLUMN supersedes_version_number integer;");
+
+        // 既存の訂正の版に前の版の番号を埋める。版の表は FORCE ROW LEVEL SECURITY なので、そのままでは所有者の接続にも行が見えず、何も埋まらないまま
+        // 下の CHECK で移行が止まる（#540 の臨床安全レビューの M3 で、架空のデータの入った DB に当てて見つけた）。同じ移行の中で FORCE を外して流す（tenant-isolation.md 3.4節）。
+        migrationBuilder.WithoutForcedRowSecurity("orders", "prescription_version", """
             UPDATE orders.prescription_version n SET supersedes_version_number = o.version_number
               FROM orders.prescription_version o WHERE o.tenant_id = n.tenant_id AND o.id = n.supersedes_version_id;
+            """);
+
+        migrationBuilder.Sql($"""
             ALTER TABLE orders.prescription_version
               ADD CONSTRAINT ak_prescription_version_tenant_id_id_prescription_id_number UNIQUE (tenant_id, id, prescription_id, version_number),
               ADD CONSTRAINT ck_prescription_version_supersedes_number_present CHECK ((supersedes_version_id IS NULL) = (supersedes_version_number IS NULL)),
