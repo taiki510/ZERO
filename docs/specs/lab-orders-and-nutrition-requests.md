@@ -279,7 +279,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 3. 取消の受付なら 409 `encounter-cancelled`。作成者でなければ 403 `not-order-author`（処方の取消と同じく書き手だけ。ADR-0041）。
 4. この指示に取消の行があれば 409 `already-cancelled`（2で返らなかったので、別の操作（別の `requestId`・別の職員）による取消）。
 5. 今の確定版が `expectedVersionId` でなければ 409 `lab-order-version-conflict`。確定していなければ 409 `lab-order-not-finalized`（下書きは破棄する）。
-6. 結果が結び付いた指示の取消：M3-04 で決める（M3-03 の間は結果がない）。
+6. 結果が結び付いた指示の取消：`lab-results-import.md` 5.4 の「指示の取消との関係」のとおり（生きている結び付けがある指示は取り消せず 409 `lab-order-has-results`。DB の `lab_order_cancellation` のトリガーも拒む。M3-04 で決めた）。
 7. 取消の行を足す。受付の状態は変えない（`examination_finished` の後でも取消せる。取消は下書きを作らないので 3.3 の不変条件を崩さない）。監査 `lab_order.cancelled`。
 8. 万一、取消の主キー・`(tenant_id, cancelled_by, cancel_request_id)` の一意の違反になったとき（ロックを通らない書き込みの道ができたときの守り）は、トランザクションを戻して新しいトランザクションで1から一度だけやり直す（2で同じ結果の 200 か 409 `request-id-reused`、4で 409 `already-cancelled` になる。6.9 の7と同じ）。一意の違反をそのまま 500 や 409 にしない。
 
