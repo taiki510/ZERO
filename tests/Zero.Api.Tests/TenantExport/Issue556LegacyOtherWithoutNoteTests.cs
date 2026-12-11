@@ -123,7 +123,7 @@ public sealed class Issue556LegacyOtherWithoutNoteTests : TenantExportTestBase
     {
         var (s, rows) = await SeedLegacyAsync();
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(11, (int?)ManifestOf(folder)["formatVersion"]); // 版11の書き出し（この PR は版を上げない。tenant-export.md 17.11）
+        Assert.Equal(12, (int?)ManifestOf(folder)["formatVersion"]); // main の版12（#540 で上がった）のまま。この PR は版を上げない（tenant-export.md 17.11）
         Assert.Contains(RowsOf(folder, TaskFile), r => (string?)r["id"] == G(rows.TaskOther) && (string?)r["outcome"] == "other" && r["closeNote"] is null);
         var target = await NewTargetAsync();
 
