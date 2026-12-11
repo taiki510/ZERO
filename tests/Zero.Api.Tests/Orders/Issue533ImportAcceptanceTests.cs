@@ -73,7 +73,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-3")]
     public async Task LR2_each_rule_1_to_11_puts_the_report_in_the_unmatched_list_with_its_own_reason()
     {
@@ -81,7 +80,13 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
         // 別の医療機関の指示・患者（見えてはいけない。存在を漏らさず order-not-found・patient-not-found になる）
         var other = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
         var otherMaster = await SeedLabMasterAsync(other.Tenant);
-        var otherPatient = await RegisterOkAsync(other.Clerk, Person(1));
+        // 患者番号は医療機関ごとに1から振る。こちらの医療機関にない番号（3番）の患者を、別の医療機関に作る
+        // （1番だと、こちらの P1 と番号も氏名・生年月日も同じになり、正しく自動で結び付くため）
+        await RegisterOkAsync(other.Clerk, Person(11));
+        await RegisterOkAsync(other.Clerk, Person(12));
+        var otherPatient = await RegisterOkAsync(other.Clerk, Person(3));
+        Assert.NotEqual(c.N1, otherPatient.Number);
+        Assert.NotEqual(c.N2, otherPatient.Number);
         var otherEncounter = await CreateOkAsync(other.Clerk, CreateBody(otherPatient.Id, other));
         var (otherOrder, _) = await FinalizedLabAsync(other, otherMaster, otherPatient.Id, otherEncounter);
         // 下書きだけの指示（8）と、取消した指示（9）
@@ -186,7 +191,6 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     };
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     [MemberData(nameof(BrokenFiles))]
     public async Task LR4_broken_or_wrong_format_or_over_limit_files_are_rejected_with_a_code_and_nothing_changes_and_the_rejection_is_audited(string kind)
@@ -289,7 +293,7 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
     }
 
     private async Task<string> AuditBodiesAsync(TestTenant tenant, string action) =>
-        (string?)await ScalarAdminAsync("SELECT coalesce(string_agg(detail::text, ' '), '') FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = @a", ("t", tenant.Id), ("a", action)) ?? "";
+        (string?)await ScalarAdminAsync("SELECT coalesce(string_agg(e::text, ' '), '') FROM audit.audit_entry e WHERE tenant_id = @t AND chain_kind = 'audit' AND action = @a", ("t", tenant.Id), ("a", action)) ?? "";
 
     // ---------- LR-5 全部か無しか ----------
 

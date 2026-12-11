@@ -22,7 +22,6 @@ public sealed class Issue533LabResultOrderIndependenceTests : Issue533LabResultT
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-3")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Req", "NFR-027")]
@@ -141,9 +140,11 @@ public sealed class Issue533LabResultOrderIndependenceTests : Issue533LabResultT
                     {
                         if (linked.Count == 0) break;
                         var i = random.Next(linked.Count);
-                        var (reportId, linkNo, patient) = linked[i];
-                        if (await LiveLinksAsync(c.S.Tenant, reportId) == 0) break;
-                        AssertSuccess(await UnlinkAsync(c.S.Clerk, reportId, await NextLinkNoAsync(reportId) - 1, patient));
+                        var (reportId, _, _) = linked[i];
+                        // 記録した結び付けは、あとで取り消されたり別の患者に付け直されたりしている。いま生きている結び付けの番号と患者で取り消す
+                        var live = await LiveLinkOfReportAsync(reportId);
+                        if (live is null) break;
+                        AssertSuccess(await UnlinkAsync(c.S.Clerk, reportId, live.Value.LinkNo, live.Value.Patient));
                         break;
                     }
 
@@ -186,14 +187,17 @@ public sealed class Issue533LabResultOrderIndependenceTests : Issue533LabResultT
                         var open = await FirstUnmatchedAsync(c);
                         if (open is null) break;
                         var r = Guid.NewGuid();
-                        AssertSuccess(await LinkAsync(c.S.Clerk, open.Value.ReportId, pick.Patient, await DemographicsVersionOfAsync(c.S.Clerk, pick.Patient), 1, pick.Id, null, "試験：確かめた", r));
+                        AssertSuccess(await LinkAsync(c.S.Clerk, open.Value.ReportId, pick.Patient, await DemographicsVersionOfAsync(c.S.Clerk, pick.Patient), await NextLinkNoAsync(open.Value.ReportId), pick.Id, null, "試験：確かめた", r));
                         var other = await FirstUnmatchedAsync(c);
                         if (other is not null)
                         {
-                            var response = await LinkAsync(c.S.Clerk, other.Value.ReportId, pick.Patient, await DemographicsVersionOfAsync(c.S.Clerk, pick.Patient), 1, pick.Id, null, "試験", r);
+                            // 取消の後に一覧へ戻った報告には前の結び付けの行が残るので、「0行」ではなく「2回目の前後で増えない」ことを見る
+                            const string CountLinks = "SELECT count(*) FROM orders.lab_result_link WHERE tenant_id = @t AND report_id = @r";
+                            var linksBefore = await CountAsync(CountLinks, ("t", c.S.Tenant.Id), ("r", Guid.Parse(other.Value.ReportId)));
+                            var response = await LinkAsync(c.S.Clerk, other.Value.ReportId, pick.Patient, await DemographicsVersionOfAsync(c.S.Clerk, pick.Patient), await NextLinkNoAsync(other.Value.ReportId), pick.Id, null, "試験", r);
                             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-                            expectNoChange = false; // 最初の結び付けで行は増えている。2回目だけが増えないことは下で数える
-                            Assert.Equal(0, await CountAsync("SELECT count(*) FROM orders.lab_result_link WHERE tenant_id = @t AND report_id = @r", ("t", c.S.Tenant.Id), ("r", Guid.Parse(other.Value.ReportId))));
+                            expectNoChange = false; // 最初の結び付けで行は増えている。2回目だけが増えないことを数える
+                            Assert.Equal(linksBefore, await CountAsync(CountLinks, ("t", c.S.Tenant.Id), ("r", Guid.Parse(other.Value.ReportId))));
                         }
 
                         break;
@@ -233,6 +237,18 @@ public sealed class Issue533LabResultOrderIndependenceTests : Issue533LabResultT
         if (row is not string s) return null;
         var p = s.Split('|');
         return (p[0], int.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture), p[2]);
+    }
+
+    private async Task<(int LinkNo, string Patient)?> LiveLinkOfReportAsync(string reportId)
+    {
+        var row = await ScalarAdminAsync("""
+            SELECT l.link_no || '|' || l.patient_id::text FROM orders.lab_result_link l
+            WHERE l.report_id = @r AND NOT EXISTS (SELECT 1 FROM orders.lab_result_unlink u WHERE u.tenant_id = l.tenant_id AND u.link_id = l.id)
+            ORDER BY l.link_no DESC LIMIT 1
+            """, ("r", Guid.Parse(reportId)));
+        if (row is not string s) return null;
+        var p = s.Split('|');
+        return (int.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), p[1]);
     }
 
     private async Task<int> NextLinkNoAsync(string reportId) =>

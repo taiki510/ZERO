@@ -34,10 +34,10 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
         "NullableAttribute", "NullableContextAttribute", "IsExternalInit", "RuntimeHelpers", "DefaultInterpolatedStringHandler", "CompilerGeneratedAttribute",
         "IsReadOnlyAttribute", "RequiredMemberAttribute", "CompilerFeatureRequiredAttribute", "ReferenceAssemblyAttribute", "RuntimeCompatibilityAttribute", "InterpolatedStringHandlerAttribute",
         "InterpolatedStringHandlerArgumentAttribute", "CallSite", "ITuple", "IteratorStateMachineAttribute", "AsyncStateMachineAttribute", "IsByRefLikeAttribute", "ScopedRefAttribute", "RefSafetyRulesAttribute",
+        "CompilationRelaxationsAttribute", // コンパイラが必ず付ける（実行の振る舞いは変えない。外の資源に触れない）
     ];
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public void LR13_the_file_reader_project_references_no_project_or_package_and_does_not_allow_unsafe_code()
     {
@@ -48,12 +48,12 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
         Assert.DoesNotContain("PackageReference", text, StringComparison.Ordinal);
         Assert.DoesNotMatch(new Regex(@"<AllowUnsafeBlocks>\s*true", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2)), text);
         // 部品のフォルダの中の追加のビルド設定（Directory.Build.props など）で参照を足していない
-        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepoRoot(), "src", "Zero.LabResultFiles"), "*.props", SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepoRoot(), "src", "Zero.LabResultFiles"), "*.props", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal) && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))) // 組み上げの出力（NuGet が作る obj/*.nuget.g.props）は人が書いたものではない
             Assert.DoesNotContain("Reference", System.IO.File.ReadAllText(file), StringComparison.Ordinal);
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public void LR13_the_built_assembly_references_only_allowed_types_and_members_has_no_native_calls_and_reads_no_clock()
     {
@@ -87,6 +87,7 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
             var member = md.GetMemberReference(handle);
             var parent = NameOf(member.Parent);
             var memberName = md.GetString(member.Name);
+            if (parent is "System.Diagnostics.DebuggableAttribute" && memberName is not ".ctor") problems.Add($"{parent}.{memberName}");
             if (parent is "System.Type" && memberName is not ("GetTypeFromHandle" or "op_Equality" or "op_Inequality")) problems.Add($"{parent}.{memberName}");
             if (parent is "System.DateTime" && memberName is "get_Now" or "get_UtcNow" or "get_Today") problems.Add($"{parent}.{memberName}");
             if (parent is "System.DateTimeOffset" && memberName is "get_Now" or "get_UtcNow") problems.Add($"{parent}.{memberName}");
@@ -126,6 +127,7 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
     private static bool IsAllowedType(string ns, string type)
     {
         if (AllowedNamespaces.Contains(ns, StringComparer.Ordinal)) return true; // 名前空間は完全一致だけ（前方一致で照らさない）
+        if (ns == "System.Diagnostics") return type == "DebuggableAttribute"; // コンパイラが必ず付ける。名前で1つだけ許し、使える構築子も下で絞る
         if (ns == "System") return !ForbiddenSystemTypes.Contains(type, StringComparer.Ordinal);
         if (ns == "System.Runtime.CompilerServices") return AllowedCompilerServicesTypes.Contains(type, StringComparer.Ordinal);
         return false;
@@ -168,13 +170,13 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public async Task LR13_importing_a_large_file_leaves_no_new_file_in_the_temp_folder()
     {
         var c = await LrSetupAsync();
         var temp = Path.GetTempPath();
-        int Count() => Directory.EnumerateFiles(temp, "*", SearchOption.AllDirectories).Count();
+        // ほかの利用者の読めないフォルダ（/tmp の下など）で止まらないよう、読めないものは飛ばして数える
+        int Count() => Directory.EnumerateFiles(temp, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Count();
         var before = Count();
         // 64 KiB を超える本文（multipart の既定のバッファの閾値を超える）を、成功・拒否・上限超えの3通りで送る
         var rows = Enumerable.Range(0, 400).Select(i => R($"T{i:D4}", "", "", c.Today, item: "HBA1C", itemName: "HbA1c", name: new string('架', 60))).ToArray();

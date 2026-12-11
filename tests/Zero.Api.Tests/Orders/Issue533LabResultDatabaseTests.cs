@@ -103,7 +103,6 @@ public sealed class Issue533LabResultDatabaseTests : Issue533LabResultTestBase
     // ---------- 結び付けの患者と指示の患者（LR-7） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-001")]
     public async Task DB_a_link_row_whose_patient_differs_from_the_orders_patient_is_refused_by_the_composite_foreign_key_and_an_unlink_row_of_another_patient_too()
@@ -136,11 +135,14 @@ public sealed class Issue533LabResultDatabaseTests : Issue533LabResultTestBase
         await AssertRejectedAsync(App, f.C, CloneLink, [ForeignKey], LinkArgs(f.Link1, 2, p1, o2, differ: true, reason: "理由"));
         // 整合する組（P1 と O1）は通る：雛形が正しいことの確かめ
         Assert.Null(await TryAsync(App, f.C.S.Tenant.Id, CloneLink, LinkArgs(f.Link1, 2, p1, o1, differ: true, reason: "理由")));
-        // 別の患者の取消の行
-        await AssertRejectedAsync(App, f.C, """
+        // 別の患者の取消の行。結び付け 1 は上で取消済み（同じ結び付けへの 2 度目の取消は主キーの重複 23505 が先に出る）なので、
+        // まだ取り消していない P2 の結び付け（Link2）に、患者 P1 を名乗る取消を足し、複合外部キーが拒むことを確かめる
+        const string UnlinkAs = """
             INSERT INTO orders.lab_result_unlink (tenant_id, link_id, report_id, patient_id, reason, unlinked_by, unlinked_at, request_id)
             SELECT tenant_id, id, report_id, @p, '別の患者を名乗る', linked_by, now(), gen_random_uuid() FROM orders.lab_result_link WHERE id = @l
-            """, [ForeignKey], ("p", p2), ("l", f.Link1));
+            """;
+        await AssertRejectedAsync(App, f.C, UnlinkAs, [ForeignKey], ("p", p1), ("l", f.Link2));
+        Assert.Null(await TryAsync(App, f.C.S.Tenant.Id, UnlinkAs, ("p", p2), ("l", f.Link2))); // 同じ患者なら入る（雛形の確かめ）
     }
 
     // ---------- CHECK と NULL ----------

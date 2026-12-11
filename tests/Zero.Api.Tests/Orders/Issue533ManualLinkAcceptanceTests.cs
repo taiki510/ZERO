@@ -96,7 +96,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-3")]
     public async Task LR6_when_the_patient_demographics_were_corrected_after_the_preview_the_link_is_409_patient_demographics_changed_and_nothing_is_written()
     {
@@ -104,7 +103,7 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
         var reportId = await UnmatchedReportAsync(c, "K-STALE");
         var opened = await OpenAsync(c.S.Clerk, c.P1);
         var stale = (string)opened["demographicsVersion"]!["versionId"]!;
-        Assert.Equal(HttpStatusCode.OK, (await CorrectAsync(c.S.Clerk, c.P1, opened, phone: "000-0000-9999", reason: "電話番号の訂正")).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await CorrectAsync(c.S.Clerk, c.P1, opened, phone: "000-0000-9999", reason: "電話番号の訂正")).StatusCode); // 患者の訂正は新しい版を作るので 201（Issue87PatientsRecordsTests と同じ）
         var before = await RowsAsync(c.S.Tenant);
         await AssertProblemAsync(await LinkAsync(c.S.Clerk, reportId, c.P1, stale, 1, null, c.S.PhysicianStaff.StaffId), HttpStatusCode.Conflict, "patient-demographics-changed");
         Assert.Equal(before, await RowsAsync(c.S.Tenant));
@@ -383,7 +382,6 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
     // ---------- 検査会社の登録（7.8・REQ-601 の1） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-601-1")]
     public async Task source_admin_registers_a_source_and_only_an_admin_can_and_an_inactive_source_refuses_imports()
     {
@@ -394,7 +392,8 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
         Assert.Equal(HttpStatusCode.Forbidden, (await c.S.Clerk.PostAsync("/api/admin/lab-result-sources", new JsonObject { ["code"] = "LABZ", ["name"] = "x", ["format"] = "zero-fictional-v1", ["active"] = true })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsync("/api/admin/lab-result-sources", new JsonObject { ["code"] = "lab", ["name"] = "x", ["format"] = "zero-fictional-v1", ["active"] = true })).StatusCode); // 符号の書式
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsync("/api/admin/lab-result-sources", new JsonObject { ["code"] = "LABW", ["name"] = "x", ["format"] = "hl7", ["active"] = true })).StatusCode); // 知らない形式
-        await ExecOwnerAsync("UPDATE orders.lab_result_source SET active = false WHERE code = 'LABY'");
+        // 表は FORCE ROW LEVEL SECURITY なので、所有者の接続でも医療機関を設定しないと行が見えない
+        await ExecOwnerAsync(c.S.Tenant.Id, "UPDATE orders.lab_result_source SET active = false WHERE code = 'LABY'", expectRows: 1);
         var good = R("SRC-1", "", "", c.Today);
         var inactive = await ImportAsync(c.S.Clerk, File([good], source: "LABY"));
         Assert.Equal("source-inactive", CodeOf(inactive));
@@ -414,11 +413,17 @@ public sealed class Issue533ManualLinkAcceptanceTests : Issue533LabResultTestBas
         Assert.Equal(ProblemOf(code), await ProblemTypeAsync(response));
     }
 
-    private async Task ExecOwnerAsync(string sql)
+    private async Task ExecOwnerAsync(Guid tenantId, string sql, int expectRows)
     {
         await using var connection = new Npgsql.NpgsqlConnection(Root.Database.OwnerConnectionString);
         await connection.OpenAsync(Ct);
+        await using (var set = new Npgsql.NpgsqlCommand("SELECT set_config('zero.tenant_id', @t, false)", connection))
+        {
+            set.Parameters.AddWithValue("t", tenantId.ToString());
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+
         await using var command = new Npgsql.NpgsqlCommand(sql, connection);
-        await command.ExecuteNonQueryAsync(Ct);
+        Assert.Equal(expectRows, await command.ExecuteNonQueryAsync(Ct)); // 0行なら検査会社が外れていない（確かめが空振りしない）
     }
 }
