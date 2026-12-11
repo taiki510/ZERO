@@ -285,7 +285,10 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
 
         // (2) 目録の網羅：billing_link の全部の表の全部の列が、書き出すか作り直すかに割り当てられている
         var tables = await TextsAsync(Root.Database, "SELECT table_schema || '.' || table_name FROM information_schema.tables WHERE table_schema = 'billing_link' AND table_name <> '__ef_migrations_history'");
-        Assert.Equal(tables.Order(StringComparer.Ordinal), BillingLinkExportCatalog.Tables.Select(t => t.Table).Order(StringComparer.Ordinal));
+        // 範囲の外に置いた表（BillingLinkExportCatalog.ExcludedTables）も含めて、すべての表をどちらかに振り分ける。範囲の外の表のファイルは書き出さない
+        Assert.Equal(tables.Order(StringComparer.Ordinal), BillingLinkExportCatalog.Tables.Select(t => t.Table).Concat(BillingLinkExportCatalog.ExcludedTables).Order(StringComparer.Ordinal));
+        foreach (var excluded in BillingLinkExportCatalog.ExcludedTables)
+            Assert.False(File.Exists(Path.Combine(folder, "billing_link", excluded.Split('.')[1] + ".ndjson")), $"範囲の外の {excluded} が書き出されている");
         foreach (var (table, file, notExported, _) in BillingLinkExportCatalog.Tables.Where(t => t.File.Length > 0))
         {
             var parts = table.Split('.');

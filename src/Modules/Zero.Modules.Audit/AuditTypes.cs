@@ -202,6 +202,13 @@ public sealed partial class AuditAction
     public static readonly AuditAction BillingLinkSettlementConfirmed = Define("billing_link.settlement_confirmed", ChainKind.Audit, requiresPatient: true);
     /// <summary>受付の会計の結果を読んだ（金額を出す読み。対象は受付）。</summary>
     public static readonly AuditAction BillingLinkSettlementViewed = Define("billing_link.settlement_viewed", ChainKind.Audit, requiresPatient: true);
+    // 保険の組合せ番号の対応（#611、docs/specs/insurance.md 9節）。患者IDは対応の行の患者。組合せ番号・保険者番号・記号・番号・受給者番号は入れない。
+    /// <summary>レセコンの組合せ番号と保険の件・版の組を対応づけた（付け替えも1行。対象は足した対応の記録）。</summary>
+    public static readonly AuditAction BillingLinkInsuranceCombinationLinked = Define("billing_link.insurance_combination_linked", ChainKind.Audit, requiresPatient: true);
+    /// <summary>組合せ番号の対応を外した（対象は外した対応の記録。理由は外した記録の行にある）。</summary>
+    public static readonly AuditAction BillingLinkInsuranceCombinationRemoved = Define("billing_link.insurance_combination_removed", ChainKind.Audit, requiresPatient: true);
+    /// <summary>本文の患者とパスの患者が違う対応づけ・外す要求を拒んだ（共通の【患者の照合】の「拒んだことを残す」。患者はパスの患者）。</summary>
+    public static readonly AuditAction BillingLinkInsuranceCombinationPatientMismatch = Define("billing_link.insurance_combination_patient_mismatch", ChainKind.Audit, requiresPatient: true);
 
     // 継続管理（診療支援層。#273、docs/specs/care-followup.md 8.4節）。監査の患者の欄は本体の患者IDなので、診療支援層の患者（連携元の患者の鍵）は入れない。
     // どれも患者IDを持たない種類にし、対象（作業・台帳・抽出の実行のID）から患者の鍵をたどる。氏名・電話番号・メモの本文・患者番号は入れない。
@@ -431,6 +438,9 @@ public sealed class AuditTargetType
 
     /// <summary>会計済みの記録（billing_link.settlement_confirmation の行。#542）。</summary>
     public static readonly AuditTargetType SettlementConfirmation = new("settlement_confirmation");
+
+    /// <summary>保険の組合せ番号の対応の記録（billing_link.insurance_combination_link の行。#611）。</summary>
+    public static readonly AuditTargetType InsuranceCombinationLink = new("insurance_combination_link");
 
     /// <summary>医師の確定と同時の送信の仕事（billing_link.auto_send_request の行。#434）。</summary>
     public static readonly AuditTargetType AutoSendRequest = new("auto_send_request");

@@ -167,6 +167,11 @@ internal static class TenantExportTableCatalog
         ["billing_link.settlement_invoice"] = Same("billing_link.settlement_invoice"),
         ["billing_link.settlement_confirmation"] = Same("billing_link.settlement_confirmation"),
         ["billing_link.settlement_confirmed_invoice"] = Same("billing_link.settlement_confirmed_invoice"),
+        // 保険の組合せ番号の対応（#611、insurance.md 9節）。保険の記録（#90）が範囲の外なので、それを指す対応も範囲の外に置き、
+        // 目録の excluded の patient_insurance に含める（tenant-export.md 4.2節。保険の記録を範囲に足すチケットで一緒に足す）
+        ["billing_link.insurance_combination_link"] = Excluded("patient_insurance"),
+        ["billing_link.insurance_combination_member"] = Excluded("patient_insurance"),
+        ["billing_link.insurance_combination_link_removal"] = Excluded("patient_insurance"),
 
         // 診療支援層の保存先（#273）。#560 で範囲に足した（17.4節。設定は変更の記録から作り直す）
         ["care.__ef_migrations_history"] = NotTenantData(Migrations),

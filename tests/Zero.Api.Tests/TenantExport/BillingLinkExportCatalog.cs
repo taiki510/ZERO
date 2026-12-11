@@ -103,4 +103,13 @@ internal static class BillingLinkExportCatalog
         ("billing_link.settlement_confirmation", "billing_link/settlement_confirmation.ndjson", [], false),
         ("billing_link.settlement_confirmed_invoice", "billing_link/settlement_confirmed_invoice.ndjson", [], false),
     ];
+
+    /// <summary>
+    /// billing_link の表のうち、書き出しの範囲の外に置くもの（目録の scope.excluded に載る。tenant-export.md 4.2節）。
+    /// 保険の組合せ番号の対応（#611、insurance.md 9節）は、指す先の保険の記録（#90）が範囲の外なので、同じく範囲の外（area は patient_insurance）。
+    /// </summary>
+    public static readonly string[] ExcludedTables =
+    [
+        "billing_link.insurance_combination_link", "billing_link.insurance_combination_member", "billing_link.insurance_combination_link_removal",
+    ];
 }

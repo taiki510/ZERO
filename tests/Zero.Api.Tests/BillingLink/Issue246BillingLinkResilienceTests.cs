@@ -141,12 +141,13 @@ public sealed class Issue246BillingLinkResultWriteTests : BillingLinkTestBase
         var row = Assert.Single(ledger);
         Assert.Equal("unknown", row.Outcome);
         Assert.Equal("timeout", row.Cause); // 上限の時間で切れた（要求の中断で切れたのではない）
-        // 要求を切ったのは、止まった直後。部品の呼び出しは要求の中断とつながっていないので、上限（2 秒）まで待ってから結果が書かれる。
-        // 下限だけを見る（負荷は終わりを遅らせるだけで、早めることはない。lessons #204）
+        // 要求を切ったのは、止まった直後。部品の呼び出しは要求の中断とつながっていないので、上限（AdapterTimeout）まで待ってから結果が書かれる。
+        // 下限だけを見る（負荷は終わりを遅らせるだけで、早めることはない。lessons #204）。下限は上限から 0.5 秒を引いた値（#640 で上限を延ばしても、ほぼ上限まで待つことを確かめる）
+        var limit = TimeSpan.Parse(AdapterTimeout, System.Globalization.CultureInfo.InvariantCulture).TotalSeconds;
         var waited = Convert.ToDouble(await ScalarAdminAsync(
             "SELECT extract(epoch FROM (r.finished_at - a.started_at)) FROM billing_link.submission_attempt a JOIN billing_link.submission_attempt_result r ON r.attempt_id = a.id WHERE a.tenant_id = @t", ("t", s.Tenant.Id)),
             System.Globalization.CultureInfo.InvariantCulture);
-        Assert.True(waited >= 1.5, $"要求の中断で呼び出しが早く終わった：{waited} 秒");
+        Assert.True(waited >= limit - 0.5, $"要求の中断で呼び出しが早く終わった：{waited} 秒（上限 {limit} 秒）");
         Assert.Equal(0, mock.PendingCalls(s.Tenant.Id));
         Assert.Equal(1, await CountAuditAsync(s.Tenant, "billing_link.attempt_finished", v.PatientId));
 

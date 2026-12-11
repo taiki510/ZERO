@@ -32,8 +32,13 @@ public abstract class BillingLinkTestBase : RecordsTestBase
     protected const string Billing = "/api/billing-submissions";
     protected const string Today = "2026-12-04";
 
-    /// <summary>部品の上限。99001 などの「応答しない」故障を短い時間で確かめるため、既定は 2 秒（設計メモの既定は 30 秒）。</summary>
-    protected virtual string AdapterTimeout => "00:00:02";
+    /// <summary>
+    /// 部品の上限。99001 などの「応答しない」故障を短い時間で確かめるため、設計メモの既定（30 秒）より短くする。
+    /// 上限は試行の行を足す文の直前から測る（billing-link.md 3.4）ので、試行の行・監査・コミットの DB の時間も上限に入る。
+    /// 以前は 2 秒で、CI が混んだとき（load average 50 前後）に、応答する普通の送信・照会まで unknown（timeout）になって落ちた
+    /// （#640：#615 の Issue246 B11、#633 の Issue427 HZ106）。応答しない故障の試験は 1 件ごとにこの時間だけ待つ。
+    /// </summary>
+    protected virtual string AdapterTimeout => "00:00:10";
 
     /// <summary>B-12 の、コミットの後に接続が切れる差し替えを入れる試験が true にする。</summary>
     protected virtual bool UsesCommitFault => false;

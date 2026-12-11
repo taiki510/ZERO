@@ -262,6 +262,11 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             "POST api/patients/{}/insurances/{}/retraction",
             "POST api/patients/{}/insurances/{}/verifications",
             "POST api/patients/{}/insurances/{}/versions/{}/review-acknowledgement",
+            // 保険の組合せ番号の対応（#611、insurance.md 9.5節）。BillingLink のモジュールが足す。組合せ番号のほかに保険の番号・氏名は返さない。
+            // 試験は BillingLink/Issue611AcceptanceTests.cs・Issue611SafetyTests.cs・Issue611ImplementationTests.cs。
+            "GET api/patients/{}/insurance-combination-links",
+            "POST api/patients/{}/insurance-combination-links",
+            "POST api/patients/{}/insurance-combination-links/{}/removal",
         ];
 
         var actual = Services.GetServices<EndpointDataSource>()
