@@ -6,6 +6,9 @@
 #   - 枠を持ったプロセスが止められたら（SIGKILL でも）枠が外れる
 #   - 9>&- を付けて動かした子が残っても、枠は外れる（付けないと外れない＝付ける理由）
 #   - 設定の誤りは失敗で返す
+#   - 待ちの上限・締め切り（ZERO_HEAVY_WAIT_UNTIL）で止まったら、終了コード 75 で返す
+#   - 担当の終わりのフック（require-verify.sh）：締め切りを「フックの上限 − 枠を取った後の見込み − 60秒」で渡し、
+#     枠が空かずに止まった verify は失敗に数えずに止める。フックの上限の値が設定・役割の定義と一致する
 #   - verify.sh が重い区間の前に枠を取り、ビルド・試験を今までどおり流す
 # CI（.github/workflows/ci.yml の ops-scripts）と verify.sh で動く。
 set -uo pipefail
@@ -23,7 +26,7 @@ check() {
 }
 
 export ZERO_HEAVY_SLOT_DIR="$T/slots" ZERO_HEAVY_POLL=1
-unset ZERO_HEAVY_SLOTS ZERO_HEAVY_WAIT_MAX
+unset ZERO_HEAVY_SLOTS ZERO_HEAVY_WAIT_MAX ZERO_HEAVY_WAIT_UNTIL
 
 # 枠を取って、合図のファイルができるまで持ち続けるプロセスを裏で動かす（$1：名前。残りは環境変数の指定）
 hold() {
@@ -60,8 +63,13 @@ wait_for "$T/c.got"
 start=$SECONDS
 out4="$(ZERO_HEAVY_SLOTS=1 ZERO_HEAVY_WAIT_MAX=2 acquire_once 2>&1)"; r4=$?
 el=$((SECONDS - start))
-check "待ちの上限を超えたら、試験を流さずに失敗で返す（永久に待たない）" \
-  '[[ $r4 != 0 && $el -ge 2 && $el -le 6 ]] && grep -q "待ちの上限（2秒）に達した" <<<"$out4"'
+check "待ちの上限を超えたら、試験を流さずに失敗（終了コード75）で返す（永久に待たない）" \
+  '[[ $r4 == 75 && $el -ge 2 && $el -le 6 ]] && grep -q "待ちの上限（2秒）に達した" <<<"$out4"'
+start=$SECONDS
+out4b="$(ZERO_HEAVY_SLOTS=1 ZERO_HEAVY_WAIT_UNTIL=$(( $(date +%s) + 2 )) acquire_once 2>&1)"; r4b=$?
+el=$((SECONDS - start))
+check "締め切り（ZERO_HEAVY_WAIT_UNTIL）を過ぎたら、待ちの上限（既定900秒）の前でも、流さずに終了コード75で返す" \
+  '[[ $r4b == 75 && $el -ge 1 && $el -le 6 ]] && grep -q "待ちの上限（締め切り" <<<"$out4b"'
 out5="$(ZERO_HEAVY_SLOTS=2 ZERO_HEAVY_WAIT_MAX=0 acquire_once 2>&1)"; r5=$?
 check "ZERO_HEAVY_SLOTS で上限を変えられる（1つ持たれていても、2つにすれば取れる）" '[[ $r5 == 0 ]] && grep -q "枠 2/2" <<<"$out5"'
 
@@ -95,8 +103,10 @@ check "heavy_slot_release で返した枠は、すぐ次が取れる" '[[ $r9 ==
 
 # 6. 設定の誤りは失敗で返す（上限なしに倒れない）
 bad=0
-for v in "ZERO_HEAVY_SLOTS=0" "ZERO_HEAVY_SLOTS=abc" "ZERO_HEAVY_WAIT_MAX=-1" "ZERO_HEAVY_POLL=0"; do
-  env "$v" bash -c 'source "$1/scripts/heavy-slot.sh"; heavy_slot_acquire "誤り"' _ "$src" >/dev/null 2>&1 && bad=$((bad + 1))
+for v in "ZERO_HEAVY_SLOTS=0" "ZERO_HEAVY_SLOTS=abc" "ZERO_HEAVY_WAIT_MAX=-1" "ZERO_HEAVY_POLL=0" "ZERO_HEAVY_WAIT_UNTIL=x1"; do
+  env "$v" bash -c 'source "$1/scripts/heavy-slot.sh"; heavy_slot_acquire "誤り"' _ "$src" >/dev/null 2>&1; rc=$?
+  # 誤りは 1（75 だと、フックが「枠が空かなかった」と取り違えて数えなくなる）
+  [[ $rc == 1 ]] || bad=$((bad + 1))
 done
 check "上限・待ちの上限・間隔の値が誤っていたら、失敗で返す" '[[ $bad == 0 ]]'
 
@@ -109,6 +119,57 @@ check "verify.sh は、バックエンドのビルド・試験を今までどお
   'grep -qx "dotnet build --no-restore -c Release 9>&-" "$V" && grep -qx "dotnet test --no-build -c Release 9>&-" "$V"'
 check "verify.sh は、枠を持つ間のコマンドに 9>&- を付ける" \
   '[[ -z "$(grep -E "^ *(dotnet (build|test)|docker build|scripts/dev-app\.sh (up|e2e))" "$V" | grep -v "9>&-$")" ]]'
+
+# 8. 担当の終わりのフック（require-verify.sh）と、フックの時間の上限（#638 のレビュー：待ち＋試験 < フックの上限）
+RV="$src/.claude/hooks/require-verify.sh"
+ht="$(sed -nE 's/^hook_timeout=([0-9]+)$/\1/p' "$RV")"
+hr="$(sed -nE 's/^heavy_reserve=([0-9]+)$/\1/p' "$RV")"
+ci_backend="$(awk '/^  backend:/{f=1} f && /timeout-minutes:/{print $2; exit}' "$src/.github/workflows/ci.yml")"
+st_to="$(jq -r '.hooks.Stop[].hooks[] | select(.command | test("agent-role.sh\" stop$")) | .timeout' "$src/.claude/settings.json")"
+def_to="$(for f in developer qa; do awk '/require-verify.sh"/{getline; print $2}' "$src/.claude/agents/$f.md"; done | sort -u | tr '\n' ' ')"
+check "フックの上限（require-verify.sh の hook_timeout）が、settings.json の Stop と developer.md・qa.md の timeout と一致する" \
+  '[[ -n "$ht" && "$st_to" == "$ht" && "$def_to" == "$ht " ]]'
+check "枠を取った後の見込み（heavy_reserve）が、CIのバックエンドのジョブの上限より長く、待ちに使える時間が残る" \
+  '[[ -n "$hr" && -n "$ci_backend" ]] && (( hr > ci_backend * 60 && ht - hr - 60 > 0 ))'
+
+V="$T/rv-repo"
+git init -q "$V" && mkdir -p "$V/scripts" || exit 1
+# 偽の verify.sh：受け取った締め切りを書き、rc のファイルの終了コードで終わる（75 なら heavy-slot の文言も出す）
+cat >"$V/scripts/verify.sh" <<FAKE
+#!/usr/bin/env bash
+echo "\${ZERO_HEAVY_WAIT_UNTIL:-なし}" >>"$T/rv-until"
+rc="\$(cat "$T/rv-rc" 2>/dev/null || echo 0)"
+[[ "\$rc" == 75 ]] && echo "heavy-slot: 待ちの上限（締め切り。540秒待った）に達したため、バックエンドのビルドと試験を流さずに止めます。" >&2
+exit "\$rc"
+FAKE
+chmod +x "$V/scripts/verify.sh"
+echo a >"$V/a.txt"
+git -C "$V" add -A && git -C "$V" -c user.name=t -c user.email=t@example.invalid commit -qm a || exit 1
+echo b >>"$V/a.txt"
+rvt="$T/rv-tmp"; mkdir -p "$rvt"
+rv() { echo "{\"cwd\":\"$V\"}" | env -u ZERO_AGENT_ID TMPDIR="$rvt" "$RV" 2>"$T/rv.err"; }
+# 並行とみなす幅（5秒）の外で呼んだことにする（記録を10秒前に書いたことにする）
+aged() { local f s t; for f in "$rvt"/zero-verify-*.noslot "$rvt"/zero-verify-*.failed; do
+  [[ -f "$f" ]] || continue; read -r s t <"$f"; echo "$s $(( t - 10000000000 ))" >"$f"; done; }
+echo 75 >"$T/rv-rc"
+t0=$(date +%s); rv; r1=$?
+u1="$(tail -n1 "$T/rv-until")"
+check "フックは、枠の待ちの締め切りを「呼ばれた時刻＋フックの上限−見込み−60秒」で verify に渡す" \
+  '[[ "$u1" =~ ^[0-9]+$ ]] && (( u1 >= t0 + ht - hr - 60 && u1 <= t0 + ht - hr - 58 ))'
+check "枠が空かずに試験を流さなかった verify は、止めて（終わらせず）、失敗に数えない" \
+  '[[ $r1 == 2 ]] && grep -q "試験を流さずに止まりました" "$T/rv.err" && ! ls "$rvt"/zero-verify-*.count >/dev/null 2>&1'
+rv; r1b=$?
+check "その直後（並行とみなす幅の中）に呼ばれたら、流さずに同じ結果で止める" '[[ $r1b == 2 && $(wc -l <"$T/rv-until") == 1 ]]'
+n=0
+for _ in 1 2 3; do aged; rv; [[ $? == 2 ]] && n=$((n + 1)); done
+check "枠が空かないまま同じ状態で3回終えようとしても、毎回 verify を流し直して止める（3回目で終われる道に入らない）" \
+  '[[ $n == 3 && $(wc -l <"$T/rv-until") == 4 ]] && ! ls "$rvt"/zero-verify-*.count >/dev/null 2>&1'
+echo 1 >"$T/rv-rc"; aged
+rv; r2=$?
+check "（対照）ふつうの失敗（終了コード1）は、今までどおり失敗に数えて止める" '[[ $r2 == 2 && $(cat "$rvt"/zero-verify-*.count) == 1 ]]'
+echo 0 >"$T/rv-rc"; echo c >>"$V/a.txt"
+rv; r3=$?
+check "verify が通れば終わりを認める" '[[ $r3 == 0 ]]'
 
 if (( fails > 0 )); then
   echo "test-heavy-slot: ${fails} 件失敗" >&2

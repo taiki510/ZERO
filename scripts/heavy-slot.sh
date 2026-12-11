@@ -9,6 +9,12 @@
 # 設定（環境変数）
 #   ZERO_HEAVY_SLOTS     同時に流せる数（既定 2。1以上の整数）
 #   ZERO_HEAVY_WAIT_MAX  待ちの上限（秒。既定 900。0以上の整数）。超えたら試験を流さずに失敗で返す（verify は通らない）
+#   ZERO_HEAVY_WAIT_UNTIL  待ちの締め切り（UNIX 時刻の秒。既定なし）。この時刻を過ぎたら、WAIT_MAX の前でも待つのをやめる。
+#                        担当の終わりのフック（.claude/hooks/require-verify.sh）が、フックの時間の上限から逆算して渡す
+#                        （待ちと試験の合計がフックの上限を超えて、フックごと打ち切られないように。#638 のレビュー）
+#
+# 待ちの上限・締め切りで止まったときは、終了コード 75（heavy_slot_wait_exhausted）で返す。設定の誤りなどほかの失敗は 1。
+# verify.sh は set -e なのでこの終了コードのまま止まり、require-verify.sh は「試験を流していない」として失敗に数えずに止める。
 #   ZERO_HEAVY_POLL      空きを見に行く間隔（秒。既定 5。1以上の整数）
 #   ZERO_HEAVY_SLOT_DIR  枠のファイルを置く場所（既定 ~/.local/state/zero/heavy-slots。仮想マシンの担当で共通）
 #
@@ -18,9 +24,12 @@
 # ビルドサーバーが引き継ぐと、そのプロセスが終わるまで枠が外れないため（require-verify.sh の 8>&- と同じ理由）。
 # flock がない端末（macOS の標準など。自律開発には使わない）では、上限なしで流すことを出力に出して進む。
 
+heavy_slot_wait_exhausted=75
+
 heavy_slot_acquire() {
   local what="${1:-重い試験}"
   local slots="${ZERO_HEAVY_SLOTS:-2}" max="${ZERO_HEAVY_WAIT_MAX:-900}" poll="${ZERO_HEAVY_POLL:-5}"
+  local deadline="${ZERO_HEAVY_WAIT_UNTIL:-}"
   local dir="${ZERO_HEAVY_SLOT_DIR:-$HOME/.local/state/zero/heavy-slots}"
   local start i waited reported=0 next_report
 
@@ -32,6 +41,9 @@ heavy_slot_acquire() {
   fi
   if ! [[ "$poll" =~ ^[1-9][0-9]*$ ]]; then
     echo "heavy-slot: ZERO_HEAVY_POLL は1以上の整数（秒）にしてください（今は「$poll」）" >&2; return 1
+  fi
+  if [[ -n "$deadline" ]] && ! [[ "$deadline" =~ ^[0-9]+$ ]]; then
+    echo "heavy-slot: ZERO_HEAVY_WAIT_UNTIL は UNIX 時刻の秒（0以上の整数）にしてください（今は「$deadline」）" >&2; return 1
   fi
   if ! command -v flock >/dev/null 2>&1; then
     echo "heavy-slot: flock がないため、同時実行の上限なしで流します（${what}）" >&2
@@ -59,7 +71,7 @@ heavy_slot_acquire() {
     waited=$((SECONDS - start))
     if (( reported == 0 )); then
       reported=1
-      echo "heavy-slot: 重い試験の枠（${slots}つ）がすべて使われているので、空くまで待ちます（${what}。待ちの上限 ${max}秒）。今の持ち主："
+      echo "heavy-slot: 重い試験の枠（${slots}つ）がすべて使われているので、空くまで待ちます（${what}。待ちの上限 ${max}秒${deadline:+。締め切り $(date -d "@$deadline" '+%F %T' 2>/dev/null || echo "$deadline")}）。今の持ち主："
       for ((i = 1; i <= slots; i++)); do
         printf '  枠 %d: %s\n' "$i" "$(head -n1 "$dir/slot-$i" 2>/dev/null)"
       done
@@ -70,7 +82,12 @@ heavy_slot_acquire() {
     if (( waited >= max )); then
       echo "heavy-slot: 待ちの上限（${max}秒）に達したため、${what}を流さずに止めます。試験は流していないので、verify は通っていません。" >&2
       echo "heavy-slot: 少し時間をおいて流し直してください（上限は ZERO_HEAVY_WAIT_MAX で変えられます）。" >&2
-      return 1
+      return "$heavy_slot_wait_exhausted"
+    fi
+    if [[ -n "$deadline" ]] && (( $(date +%s) >= deadline )); then
+      echo "heavy-slot: 待ちの上限（締め切り。${waited}秒待った）に達したため、${what}を流さずに止めます。試験は流していないので、verify は通っていません。" >&2
+      echo "heavy-slot: 締め切りは、担当の終わりのフックが、フックの時間の上限から逆算して決めています。少し時間をおいて終えようとし直してください。" >&2
+      return "$heavy_slot_wait_exhausted"
     fi
     sleep "$poll"
   done

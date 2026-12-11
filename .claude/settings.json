@@ -189,7 +189,7 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PROJECT_DIR}/.claude/hooks/agent-role.sh\" stop",
-            "timeout": 1200
+            "timeout": 3000
           },
           {
             "type": "command",

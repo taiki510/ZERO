@@ -5,7 +5,7 @@
 # テスト用DB: 環境変数 ZERO_TEST_DB があればそれを使い、なければ deploy/compose.yaml の開発用DBを起動して使う。
 # 重い区間（バックエンドのビルド・試験、--full のコンテナのビルドと通し試験）は、仮想マシンの中で同時に流す数に上限がある
 # （既定2。ZERO_HEAVY_SLOTS で変えられる。上限に達していれば空くまで待つ。待ちの上限は ZERO_HEAVY_WAIT_MAX 秒、既定900。
-# scripts/heavy-slot.sh。#638）。流す試験は変わらない。枠を持っている間のコマンドには 9>&- を付ける（理由は heavy-slot.sh）。
+# 担当の終わりのフックからは ZERO_HEAVY_WAIT_UNTIL で締め切りも渡る。待ちで止まったら終了コード75。scripts/heavy-slot.sh。#638）。流す試験は変わらない。枠を持っている間のコマンドには 9>&- を付ける（理由は heavy-slot.sh）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
