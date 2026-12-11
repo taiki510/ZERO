@@ -988,6 +988,17 @@ fieldset.form-row > legend.label {
   font-size: 1.25rem;
   margin: 0.25rem 0;
 }
+/* K1 の表の上（見出し・条件・限界・別の欄）は、文を消さずに行間と余白だけを詰める（12.14 の確かめの1：1366×768 で表を3行以上見せる。UI-2-7） */
+.care-last-run {
+  margin: 0;
+}
+.care-list .care-conditions,
+.care-other-counts {
+  line-height: 1.4;
+}
+.care-other-counts {
+  margin: 0.25rem 0;
+}
 .care-conditions h2,
 .care-other h2,
 .care-section h2 {
@@ -1024,8 +1035,8 @@ fieldset.form-row > legend.label {
   vertical-align: top;
 }
 /*
- * 短い値（日付・担当・連絡・患者ID・印）だけを折り返さない。列の番号でなく class で指す。
- * 「抽出の後の印」・予定の補足の長い文は折り返させ、患者の列には最小の幅を持たせる
+ * 短い値（日付・担当・連絡・患者ID・カナ・生年月日・性別・括弧書き）だけを折り返さない。列の番号でなく class で指す。
+ * 「抽出の後の印」・予定の補足の長い文は折り返させ、患者・拾った理由・印の列には最小の幅を持たせる
  * （長い文の行が1つあっても、氏名と拾った理由の列がつぶれないように。1366×768 で表を3行以上見せる。UI-2-7・UI-3-10）。
  */
 .care-nowrap {
@@ -1033,6 +1044,14 @@ fieldset.form-row > legend.label {
 }
 .care-table td.care-col-patient {
   min-width: 22rem;
+}
+/* 拾った理由は「400日以内に受診なし」「（42日以上の条件）」の2行に収まる幅を持たせる（括弧の中では折らない） */
+.care-table td.care-col-reason {
+  min-width: 11.5rem;
+}
+/* 抽出の後の印の長い文（「条件に当たらなくなった（…）。確かめて閉じてください」）が、患者の列と同じ3行ほどに収まる幅 */
+.care-table td.care-col-mark {
+  min-width: 12rem;
 }
 .care-row-name {
   font-weight: bold;

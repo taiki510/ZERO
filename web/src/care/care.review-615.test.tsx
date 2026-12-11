@@ -3,7 +3,7 @@
 //  - 必須3：K3 の担当の候補は、自分を先頭に、職種ごとにまとめた1人1行の並び。
 //  - 必須4：連携元が本体のときの患者IDは、帯2・患者を探す画面と同じ形（0000045）で出す。
 //  - 必須5：［閉じた作業］を選んでいる間も、ほかの絞り込みの件数を出す。
-// 必須1（K1 の表の折り返し）は見た目なので、ここでは class の付け方だけを確かめ、画面の大きさでの確かめは画面設計担当が行う。
+// 必須1（K1 の表の折り返し）は見た目なので、ここでは class の付け方だけを確かめる。1366×768 で表が3行以上見えることは、ブラウザで撮って確かめる（PR #615 のコメント）。
 // 架空の患者・職員だけを使う。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -117,7 +117,30 @@ describe('PR #615 の画面の確認の必須', () => {
     expect(cells[0].classList.contains('care-col-patient')).toBe(true)
     expect(cells[6].textContent).toContain('条件に当たらなくなった')
     expect(cells[6].classList.contains('care-nowrap')).toBe(false)
-    expect(cells[0].querySelector('.care-nowrap')?.textContent).toContain('患者ID')
+    const patientPieces = Array.from(cells[0].querySelectorAll('.care-nowrap')).map((e) => e.textContent ?? '')
+    expect(patientPieces.some((t) => t.startsWith('患者ID'))).toBe(true)
+    // カナ・生年月日・性別も、それぞれの途中では折れない（「男／性」と折らない。2回目の必須1）
+    expect(patientPieces).toContain('カクウ　ナツオ')
+    expect(patientPieces).toContain('男性')
+    expect(patientPieces.some((t) => t.startsWith('1975/06/15'))).toBe(true)
+  })
+
+  it('必須1（2回目）：拾った理由の列に最小の幅の class を付け、括弧書きの前では折れてよく、括弧の中では折れない（「42日以／上の条件」と折らない）', async () => {
+    fakeServer()
+    renderWorkspace()
+    await openList()
+    const cells = within(screen.getByRole('row', { name: /架空　夏男/ })).getAllByRole('cell')
+    expect(cells[1].classList.contains('care-col-reason')).toBe(true)
+    expect(cells[1].classList.contains('care-nowrap')).toBe(false)
+    expect(cells[1].textContent).toBe('最後の受診（2026/10/29）から42日（42日以上の条件）')
+    const unbroken = Array.from(cells[1].querySelectorAll('.care-nowrap')).map((e) => e.textContent)
+    expect(unbroken).toEqual(['（2026/10/29）', '（42日以上の条件）'])
+    // 最後の予定がないときの「予定なし（400日以内）」も、括弧の前でだけ折れてよい
+    expect(cells[3].classList.contains('care-nowrap')).toBe(false)
+    expect(cells[3].querySelector('.care-nowrap')?.textContent).toBe('（400日以内）')
+    // 抽出の後の印の長い文も、括弧書きの中では折れない
+    expect(cells[6].classList.contains('care-col-mark')).toBe(true)
+    expect(cells[6].querySelector('.care-nowrap')?.textContent).toBe('（先の予定か受診がある）')
   })
 
   it('必須5：［閉じた作業］を選んでいる間も、担当なし・自分の作業・すべての件数を出す', async () => {

@@ -356,34 +356,43 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                   <td className="care-col-patient">
                     <PatientCell patient={row.patient} sameKana={filter !== 'closed' && sameKana(row.patient)} onOpen={() => open(row)} />
                   </td>
-                  <td>
+                  <td className="care-col-reason">
                     {row.triggers.map((t, i) => (
-                      <div key={i}>{t}</div>
+                      <div key={i}>
+                        <BreakBeforeParen text={t} />
+                      </div>
                     ))}
                   </td>
-                  <td className="care-nowrap">{!row.patient.readable ? UNKNOWN_SOURCE : row.lastVisitDate === null ? '受診なし（400日以内）' : slashDate(row.lastVisitDate)}</td>
+                  <td>
+                    {!row.patient.readable ? (
+                      UNKNOWN_SOURCE
+                    ) : row.lastVisitDate === null ? (
+                      <BreakBeforeParen text="受診なし（400日以内）" />
+                    ) : (
+                      <span className="care-nowrap">{slashDate(row.lastVisitDate)}</span>
+                    )}
+                  </td>
                   <td>
                     {!row.patient.readable ? (
                       UNKNOWN_SOURCE
                     ) : row.lastAppointment === null ? (
-                      '予定なし（400日以内）'
+                      <BreakBeforeParen text="予定なし（400日以内）" />
                     ) : (
                       <>
-                        <span className="care-nowrap">
-                          {dateWithWeekday(row.lastAppointment.date)} {appointmentStatusLabel(row.lastAppointment.status)}
-                        </span>
+                        <span className="care-nowrap">{dateWithWeekday(row.lastAppointment.date)}</span>{' '}
+                        <span className="care-nowrap">{appointmentStatusLabel(row.lastAppointment.status)}</span>
                         {row.lastAppointment.fulfilledWithoutVisit && <div>受診済みの予定だが、受診の記録がない</div>}
                       </>
                     )}
                   </td>
                   <td className="care-nowrap">{row.assignee === null ? '担当なし' : row.assignee.valid ? staffText(row.assignee) : `${staffText(row.assignee)}（無効：作業を扱えない職員）`}</td>
                   <td className="care-nowrap">{row.contactCount === 0 ? 'なし' : `${row.contactCount}回・最後：${resultLabel(row.lastContactResult)}`}</td>
-                  <td>
+                  <td className="care-col-mark">
                     {filter === 'closed'
                       ? row.status === 'cancelled'
                         ? `取消（${row.closedAt === null ? '' : slashDate(tokyoParts(row.closedAt)?.date ?? row.closedAt)}）`
                         : `対応済み（${outcomeLabel(row.outcome)}）`
-                      : (row.matchStateText ?? '')}
+                      : row.matchStateText !== null && <BreakBeforeParen text={row.matchStateText} />}
                   </td>
                 </tr>
               ))}
@@ -485,6 +494,29 @@ function extractionFailure(problem: Problem): string {
   return '今回は抽出できませんでした。下の一覧は前回の抽出の結果です。時間をおいて［抽出し直す］を押してください。'
 }
 
+/**
+ * 括弧書き（「（42日以上の条件）」「（400日以内）」）の前では折れてよく、括弧の中では折れないようにする。
+ * 「42日以／上の条件」のように数字と単位の途中で折れて読み違えないため（12.4。1366×768 で表を3行以上見せる。UI-2-7）。
+ */
+function BreakBeforeParen({ text }: { text: string }) {
+  return (
+    <>
+      {text
+        .split(/(（[^（）]*）)/)
+        .filter((part) => part !== '')
+        .map((part, i) =>
+          part.startsWith('（') ? (
+            <span key={i} className="care-nowrap">
+              {part}
+            </span>
+          ) : (
+            <span key={i}>{part}</span>
+          ),
+        )}
+    </>
+  )
+}
+
 function PatientCell({ patient, sameKana, onOpen }: { patient: CarePatient; sameKana: boolean; onOpen: () => void }) {
   if (!patient.readable) {
     return (
@@ -513,7 +545,12 @@ function PatientCell({ patient, sameKana, onOpen }: { patient: CarePatient; same
         {state !== null && <strong className="tag care-attention">{state}</strong>}
       </div>
       <div>
-        {patient.kana ?? 'カナなし'}　{birthText(patient)}　{genderLabel(patient.gender)}　
+        <span className="care-nowrap">{patient.kana ?? 'カナなし'}</span>
+        {'　'}
+        <span className="care-nowrap">{birthText(patient)}</span>
+        {'　'}
+        <span className="care-nowrap">{genderLabel(patient.gender)}</span>
+        {'　'}
         <span className="care-nowrap">
           患者ID <span className="patient-number">{patientIdText(patient.patientKey)}</span>
         </span>
