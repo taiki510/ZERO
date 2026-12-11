@@ -1,0 +1,180 @@
+namespace Zero.Api.Tests.TenantExport;
+
+/// <summary>
+/// DB のすべての表の、医療機関の書き出しでの振り分け（#597。docs/specs/tenant-export.md 4.2節）。
+/// <see cref="TenantExportTableCoverageTests"/> が、DB のカタログ（pg_class）の表と、実際の書き出しの目録（files・scope）の両方とこの一覧を突き合わせる。
+/// 新しい表を作ったら、移行と権限の一覧（DatabasePrivilegeManifest）と同じPRで、ここにも振り分けを1行足す。足し忘れると、その表の名前を挙げて試験が落ちる。
+/// 実装の定数は読まない（試験のデータとして書き写したもの）。
+/// </summary>
+internal static class TenantExportTableCatalog
+{
+    /// <summary>振り分けの種類。</summary>
+    internal enum Kind
+    {
+        /// <summary>書き出す。<see cref="Disposition.Detail"/> は項目の種類（目録の files の itemType）。</summary>
+        Exported,
+
+        /// <summary>書き出さず、取り込みで書き出した行から作り直す（いまの状態の行など。4.1節）。</summary>
+        Rebuilt,
+
+        /// <summary>目録に書く（tenancy.tenant。目録の tenant）。</summary>
+        Manifest,
+
+        /// <summary>範囲の外。<see cref="Disposition.Detail"/> は目録の scope.excluded の area（書き出しを使う人に、欠けていることが見える）。</summary>
+        Excluded,
+
+        /// <summary>決めて書き出さない（認証のデータ・一時的な状態・マスタ）。<see cref="Disposition.Detail"/> は目録の scope.notExported の値。</summary>
+        NotExported,
+
+        /// <summary>医療機関のデータでない（移行の記録・システム全体の情報）。tenant_id の列を持たないこと（試験が確かめる）。</summary>
+        NotTenantData,
+
+        /// <summary>
+        /// 書き出しにも目録の excluded にも載っていない、分かっている漏れ（#597 で見つけた）。<see cref="Disposition.Detail"/> は理由と申し送り。
+        /// ここに足すのは「黙って欠ける」ことを認めることなので、新しい表をここに逃がさない。漏れを直したら Exported か Excluded に移す。
+        /// </summary>
+        KnownGap,
+    }
+
+    internal sealed record Disposition(Kind Kind, string Detail);
+
+    private static Disposition Exported(string itemType) => new(Kind.Exported, itemType);
+    private static Disposition Same(string table) => new(Kind.Exported, table);
+    private static readonly Disposition Rebuilt = new(Kind.Rebuilt, "");
+    private static Disposition Excluded(string area) => new(Kind.Excluded, area);
+    private static Disposition NotExported(string category) => new(Kind.NotExported, category);
+    private static Disposition NotTenantData(string reason) => new(Kind.NotTenantData, reason);
+    private static Disposition KnownGap(string reason) => new(Kind.KnownGap, reason);
+
+    private const string Migrations = "移行の記録（目録の producer.migrations に名前だけ書く）";
+
+    private const string PatientBackgroundGap =
+        "アレルギー・既往歴・他院の処方薬（#89）。tenant-export.md 4.2 は「v1 の範囲外・M2 の区切りで足す」とするが、書き出しにも目録の scope.excluded にもない（#597 で見つけた。範囲に足すか excluded に載せるかは PM がチケットにする）";
+
+    /// <summary>キーは schema.table。</summary>
+    internal static readonly IReadOnlyDictionary<string, Disposition> Tables = new Dictionary<string, Disposition>(StringComparer.Ordinal)
+    {
+        ["platform.__ef_migrations_history"] = NotTenantData(Migrations),
+        ["platform.instance"] = NotTenantData("システム全体の情報で、医療機関のデータではない（4.2節）"),
+        ["tenancy.__ef_migrations_history"] = NotTenantData(Migrations),
+        ["tenancy.tenant"] = new(Kind.Manifest, "tenant"),
+
+        ["access.__ef_migrations_history"] = NotTenantData(Migrations),
+        ["access.user_account"] = Exported("access.user"), // 一部の列だけ（書き出さない列は TenantExportTestBase.InScope）
+        ["access.staff"] = Same("access.staff"),
+        ["access.staff_role_change"] = Same("access.staff_role_change"),
+        ["access.session"] = NotExported("sessions"),
+        ["access.password_reset"] = NotExported("credentials"),
+        ["access.login_source_state"] = NotExported("transient_state"),
+        ["access.login_source_cleanup"] = NotExported("transient_state"),
+        ["access.auth_event"] = Excluded("auth_history"),
+        ["access.authorization_denial"] = Excluded("auth_history"),
+        ["access.auth_setting"] = Excluded("settings"),
+        ["access.permission_setting"] = Excluded("settings"),
+        ["access.permission_setting_change"] = Excluded("settings"),
+
+        ["audit.__ef_migrations_history"] = NotTenantData(Migrations),
+        ["audit.audit_entry"] = Same("audit.audit_entry"), // 記録庫として（4.1節）
+        ["audit.chain_checkpoint"] = Same("audit.chain_checkpoint"),
+        ["audit.setting_change"] = Excluded("settings"),
+
+        ["patients.__ef_migrations_history"] = NotTenantData(Migrations),
+        ["patients.patient"] = Same("patients.patient"),
+        ["patients.patient_number_counter"] = Same("patients.patient_number_counter"),
+        ["patients.demographics_version"] = Same("patients.demographics_version"),
+        ["patients.registration_dismissed_candidate"] = Same("patients.registration_dismissed_candidate"),
+        ["patients.correction_review_acknowledgement"] = Same("patients.correction_review_acknowledgement"),
+        ["patients.identity_link"] = Same("patients.identity_link"),
+        ["patients.identity_link_removal"] = Same("patients.identity_link_removal"),
+        ["patients.background_entry"] = KnownGap(PatientBackgroundGap),
+        ["patients.allergy_entry_version"] = KnownGap(PatientBackgroundGap),
+        ["patients.medical_history_entry_version"] = KnownGap(PatientBackgroundGap),
+        ["patients.outside_medication_entry_version"] = KnownGap(PatientBackgroundGap),
+        ["patients.background_section_event"] = KnownGap(PatientBackgroundGap),
+
+        ["reception.__ef_migrations_history"] = NotTenantData(Migrations),
+        ["reception.department"] = Same("reception.department"),
+        ["reception.encounter"] = Same("reception.encounter"),
+        ["reception.encounter_status_change"] = Same("reception.encounter_status_change"),
+        ["reception.encounter_state"] = Rebuilt,
+        ["reception.patient_day"] = Rebuilt,
+        ["reception.appointment"] = Same("reception.appointment"),
+        ["reception.appointment_event"] = Same("reception.appointment_event"),
+        ["reception.appointment_state"] = Rebuilt,
+
+        ["records.__ef_migrations_history"] = NotTenantData(Migrations),
+        ["records.clinical_record"] = Same("records.clinical_record"),
+        ["records.record_draft"] = Same("records.record_draft"),
+        ["records.record_version"] = Same("records.record_version"),
+        ["records.record_voiding"] = Same("records.record_voiding"),
+        ["records.record_draft_discard"] = Same("records.record_draft_discard"),
+        ["records.measurement_item"] = Same("records.measurement_item"), // #531（tenant-export.md 18節）
+        ["records.measurement_item_change"] = Same("records.measurement_item_change"),
+        ["records.preinterview"] = Same("records.preinterview"),
+        ["records.preinterview_version"] = Same("records.preinterview_version"),
+        ["records.preinterview_measurement"] = Same("records.preinterview_measurement"),
+        ["records.preinterview_voiding"] = Same("records.preinterview_voiding"),
+
+        ["orders.__ef_migrations_history"] = NotTenantData(Migrations),
+        ["orders.master_release"] = NotExported("order_masters"), // 版の参照（orders.master_reference）だけを書く（15.2）
+        ["orders.master_current"] = NotExported("order_masters"),
+        ["orders.drug"] = NotExported("order_masters"),
+        ["orders.drug_unit"] = NotExported("order_masters"),
+        ["orders.usage"] = NotExported("order_masters"),
+        ["orders.disease_master"] = NotExported("order_masters"),
+        ["orders.disease_modifier_master"] = NotExported("order_masters"),
+        ["orders.prescription"] = Same("orders.prescription"),
+        ["orders.prescription_content"] = Same("orders.prescription_content"),
+        ["orders.prescription_line"] = Same("orders.prescription_line"),
+        ["orders.prescription_line_timing_dose"] = Same("orders.prescription_line_timing_dose"),
+        ["orders.prescription_draft"] = Same("orders.prescription_draft"),
+        ["orders.prescription_version"] = Same("orders.prescription_version"),
+        ["orders.disease"] = Same("orders.disease"),
+        ["orders.disease_content"] = Same("orders.disease_content"),
+        ["orders.disease_content_modifier"] = Same("orders.disease_content_modifier"),
+        ["orders.disease_version"] = Same("orders.disease_version"),
+
+        ["billing_link.__ef_migrations_history"] = NotTenantData(Migrations),
+        ["billing_link.patient_link"] = Same("billing_link.patient_link"),
+        ["billing_link.patient_link_current"] = Rebuilt,
+        ["billing_link.physician_link"] = Same("billing_link.physician_link"),
+        ["billing_link.physician_link_current"] = Rebuilt,
+        ["billing_link.department_link"] = Same("billing_link.department_link"),
+        ["billing_link.department_link_current"] = Rebuilt,
+        ["billing_link.submission"] = Same("billing_link.submission"),
+        ["billing_link.submission_attempt"] = Same("billing_link.submission_attempt"),
+        ["billing_link.submission_attempt_result"] = Same("billing_link.submission_attempt_result"),
+        ["billing_link.submission_drug_item"] = Same("billing_link.submission_drug_item"),
+        ["billing_link.submission_drug_item_timing"] = Same("billing_link.submission_drug_item_timing"),
+        ["billing_link.submission_disease_item"] = Same("billing_link.submission_disease_item"),
+        ["billing_link.visit_link"] = Same("billing_link.visit_link"),
+        ["billing_link.awaiting_billing_mark"] = Same("billing_link.awaiting_billing_mark"),
+        ["billing_link.manual_resolution"] = Same("billing_link.manual_resolution"),
+        ["billing_link.setting_change"] = Same("billing_link.setting_change"),
+        ["billing_link.reconciliation_run"] = Same("billing_link.reconciliation_run"),
+        ["billing_link.reconciliation_item"] = Same("billing_link.reconciliation_item"),
+        ["billing_link.receipt_visit_list_view"] = Same("billing_link.receipt_visit_list_view"),
+        ["billing_link.auto_send_request"] = Same("billing_link.auto_send_request"),
+        ["billing_link.auto_send_outcome"] = Same("billing_link.auto_send_outcome"),
+        ["billing_link.auto_resend_stop"] = Same("billing_link.auto_resend_stop"),
+        ["billing_link.settlement_inquiry"] = Same("billing_link.settlement_inquiry"),
+        ["billing_link.settlement_invoice"] = Same("billing_link.settlement_invoice"),
+        ["billing_link.settlement_confirmation"] = Same("billing_link.settlement_confirmation"),
+        ["billing_link.settlement_confirmed_invoice"] = Same("billing_link.settlement_confirmed_invoice"),
+
+        // 診療支援層の保存先（#273）。#560 で範囲に足すまでは excluded の care（4.2節）
+        ["care.__ef_migrations_history"] = NotTenantData(Migrations),
+        ["care.enrollment"] = Excluded("care"),
+        ["care.extraction_run"] = Excluded("care"),
+        ["care.task"] = Excluded("care"),
+        ["care.task_trigger"] = Excluded("care"),
+        ["care.task_assignment"] = Excluded("care"),
+        ["care.contact_attempt"] = Excluded("care"),
+        ["care.setting"] = Excluded("care"),
+        ["care.setting_change"] = Excluded("care"),
+        ["care.source_patient_lookup"] = Excluded("care"),
+    };
+
+    /// <summary>表に対応しない項目の種類（書き出しにあってよいもの）。マスタの版の参照（15.2）。</summary>
+    internal static readonly IReadOnlySet<string> ItemTypesWithoutTable = new HashSet<string>(StringComparer.Ordinal) { "orders.master_reference" };
+}
