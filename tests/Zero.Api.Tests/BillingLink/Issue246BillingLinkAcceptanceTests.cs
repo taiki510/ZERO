@@ -373,7 +373,7 @@ public sealed class Issue246BillingLinkAcceptanceTests : BillingLinkTestBase
         var s = await SetUpReceptionAsync();
         var v = await FinalizedVisitAsync(s, 1, "99001");
 
-        var sent = await SubmitOkAsync(s.Clerk, v); // 部品の上限（試験では 2 秒）で終わる
+        var sent = await SubmitOkAsync(s.Clerk, v); // 部品の上限（試験では BillingLinkTestBase.AdapterTimeout）で終わる
         var submissionId = SubmissionIdOf(sent);
         Assert.Equal("unknown", Status(sent));
         Assert.True((bool)sent["needsInquiry"]!);

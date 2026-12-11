@@ -36,6 +36,7 @@ public static class BillingLinkModule
         "billing_link.manual_resolution", "billing_link.reconciliation_run", "billing_link.reconciliation_item",
         "billing_link.auto_send_request", "billing_link.auto_send_outcome", "billing_link.auto_resend_stop",
         "billing_link.settlement_inquiry", "billing_link.settlement_invoice", "billing_link.settlement_confirmation", "billing_link.settlement_confirmed_invoice",
+        "billing_link.insurance_combination_link", "billing_link.insurance_combination_member", "billing_link.insurance_combination_link_removal",
     ];
 
     /// <summary>
@@ -61,6 +62,8 @@ public static class BillingLinkModule
         services.AddScoped<MappingOperations>();
         services.AddScoped<SettlementOperations>();
         services.AddScoped<ReceiptVisitOperations>();
+        services.AddScoped<InsuranceCombinationStore>();
+        services.AddScoped<InsuranceCombinationOperations>();
         services.AddScoped<ReconciliationStore>();
         services.AddScoped<ReconciliationOperations>();
         services.AddScoped<BillingLinkSettingStore>();
@@ -148,6 +151,16 @@ public static class BillingLinkModule
         api.MapPost("/encounters/{encounterId}/settlement-confirmations", (EncounterId encounterId, JsonElement body, SettlementOperations ops, CancellationToken ct) => ops.ConfirmAsync(encounterId, body, ct))
             .RequireOperation(Operation.BillingOperate);
         api.MapGet("/encounters/{encounterId}/settlement", (EncounterId encounterId, SettlementOperations ops, CancellationToken ct) => ops.ViewAsync(encounterId, ct))
+            .RequireOperation(Operation.BillingOperateView);
+        // 保険の組合せ番号の対応（insurance.md 9節。#611）。権限は患者番号の対応と同じ：書くのは billing.operate（医事職員）、読むのは billing.operate.view。
+        // 確かめ待ちの一覧は患者ID・件の ID・理由だけを返す（番号・氏名を返さない）。
+        api.MapGet("/patients/{patientId}/insurance-combination-links", (PatientId patientId, InsuranceCombinationOperations ops, CancellationToken ct) => ops.ListAsync(patientId, ct))
+            .RequireOperation(Operation.BillingOperateView);
+        api.MapPost("/patients/{patientId}/insurance-combination-links", (PatientId patientId, JsonElement body, InsuranceCombinationOperations ops, CancellationToken ct) => ops.LinkAsync(patientId, body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        api.MapPost("/patients/{patientId}/insurance-combination-links/{linkId}/removal", (PatientId patientId, string linkId, JsonElement body, InsuranceCombinationOperations ops, CancellationToken ct) => ops.RemoveAsync(patientId, linkId, body, ct))
+            .RequireOperation(Operation.BillingOperate);
+        api.MapGet("/billing/insurance-link-reviews", (InsuranceCombinationOperations ops, CancellationToken ct) => ops.ReviewsAsync(ct))
             .RequireOperation(Operation.BillingOperateView);
         return api;
     }

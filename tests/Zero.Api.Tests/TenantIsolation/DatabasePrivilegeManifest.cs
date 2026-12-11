@@ -175,6 +175,10 @@ internal static class DatabasePrivilegeManifest
         ["billing_link.settlement_invoice"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.settlement_confirmation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.settlement_confirmed_invoice"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #611（docs/specs/insurance.md 9節）。組合せ番号の対応・組の中身・外した記録は追記だけ（SELECT・INSERT）。付け替えは前の対応を指す行を足す。
+        ["billing_link.insurance_combination_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.insurance_combination_member"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.insurance_combination_link_removal"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #273（docs/specs/care-followup.md 5.2節）。抽出の実行・拾った理由・割当と引継ぎ・連絡の試み・設定の変更の記録は追記だけ（SELECT・INSERT）。
         // 台帳・作業・設定のいまの値は UPDATE まで（閉じた作業・終えた台帳の書き換えはトリガーが拒む）。DELETE はどの表にも与えない。
         // 追記だけの5表の性格は「確定版」（UPDATE・DELETE を与えない。#335 のセキュリティレビュー必須1）。保存期間（retention）は M5 の要求で決める。
