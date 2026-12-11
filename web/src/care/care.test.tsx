@@ -781,34 +781,42 @@ describe('HZ-006：作業の患者が替わったことの知らせ（12.5 の5�
     expect(notice.closest('[role="status"]')).toBeTruthy()
   })
 
+  // 本体の患者の画面に保存していない入力を作り、左の列の［継続管理（対応候補）］を押すところで止める。
+  // 入力は患者の画面の中にしかなく、K1 へ移ると消えるので、確かめは K1 へ移る時点で出る（12.2。PR #615 の画面設計担当の回答）。
   async function openMainWithUnsavedInput() {
     fakeServer()
     renderWorkspace(nurse, 'p-1')
     await screen.findByRole('heading', { name: /基本情報：架空\s太郎/ })
     fireEvent.click(screen.getByRole('button', { name: '住所・電話番号を変更する' }))
     fireEvent.change(screen.getByLabelText('住所'), { target: { value: '架空県入力途中の住所' } })
-    await openList()
+    fireEvent.click(within(navigation()).getByRole('button', { name: '継続管理（対応候補）' }))
   }
 
-  it('UI-3-8・12.2：保存していない入力があるまま K2 に入ろうとすると、両方の氏名で知らせ、確かめるまで本体の患者を閉じず、K2 に入らない', async () => {
+  it('UI-3-8・12.2：保存していない入力があるまま K1 へ移ろうとすると、本体の患者の氏名で知らせ、［この画面に残る］なら患者の画面と入力が残り K1 に移らない', async () => {
     await openMainWithUnsavedInput()
-    fireEvent.click(screen.getByRole('row', { name: /P-0002/ }))
-    fireEvent.keyDown(screen.getByRole('row', { name: /P-0002/ }), { key: 'Enter' })
     const dialog = await screen.findByRole('dialog')
     expect(dialog.textContent).toContain('保存していない入力があります')
     expect(dialog.textContent).toMatch(/架空\s太郎/)
-    expect(dialog.textContent).toMatch(/架空\s夏男/)
-    expect(screen.queryByRole('region', { name: 'この作業の患者' })).toBeNull()
-    expect(screen.queryByText('患者を開いていません')).toBeNull() // まだ閉じていない
+    fireEvent.click(within(dialog).getByRole('button', { name: 'この画面に残る' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('heading', { name: /基本情報：架空\s太郎/ })).toBeTruthy()
+    expect(screen.getByDisplayValue('架空県入力途中の住所')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: '継続管理 対応候補' })).toBeNull() // K1 に移っていない
+    expect(screen.queryByText('患者を開いていません')).toBeNull()
   })
 
-  it('UI-3-8：知らせで入力を捨てて進むと K2 に入り本体の患者が閉じる。入力は別の患者・作業に引き継がれない', async () => {
+  it('UI-3-8：知らせで入力を捨てて移ると K1 が出て、本体の患者は閉じない（12.3）。続けて K2 に入ると知らせなしに本体の患者が閉じ、入力は引き継がれない', async () => {
     await openMainWithUnsavedInput()
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: '入力を捨てて移る' }))
+    await screen.findByRole('heading', { name: '継続管理 対応候補' })
+    await screen.findByRole('row', { name: /P-0002/ })
+    expect(screen.queryByText('患者を開いていません')).toBeNull() // K1 では閉じない
+    expect(screen.getByRole('region', { name: '開いている患者' }).textContent).toMatch(/架空\s太郎/) // 帯2は前の患者のまま
     fireEvent.click(screen.getByRole('row', { name: /P-0002/ }))
     fireEvent.keyDown(screen.getByRole('row', { name: /P-0002/ }), { key: 'Enter' })
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: /入力を捨てて/ }))
     await screen.findByRole('region', { name: 'この作業の患者' })
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByText('患者を開いていません')).toBeTruthy()
     expect(screen.queryByDisplayValue('架空県入力途中の住所')).toBeNull()
   })
