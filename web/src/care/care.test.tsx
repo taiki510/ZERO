@@ -139,7 +139,7 @@ const nurse: Session = {
   userId: 'dev-nurse-02',
   displayName: '試験 看護師A',
   roles: ['nurse'],
-  permissions: ['care.task.read', 'care.extraction.run', 'care.task.handle', 'care.enrollment.manage', 'patient.basic.read'],
+  permissions: ['care.task.read', 'care.extraction.run', 'care.task.handle', 'care.enrollment.manage', 'patient.basic.read', 'patient.register'],
   idleTimeoutSeconds: 600,
 }
 const clerk: Session = { ...nurse, userId: 'dev-clerk', roles: ['clerk'], permissions: ['care.task.read', 'care.extraction.run', 'care.task.handle', 'patient.basic.read'] }
@@ -826,7 +826,7 @@ describe('HZ-006：作業の患者が替わったことの知らせ（12.5 の5�
 
 describe('推奨の補強：版の比べ先・task-closed・patient-mismatch の入力破棄', () => {
   it('HZ-006：閉じる・割り当てる・取り消すの本文の expectedVersion は、いま K2 に描いている応答の版（5）で、一覧の行の版（3）ではない', async () => {
-    const calls = fakeServer({ candidates: [{ staffId: 'st-b', displayName: '試験 看護師B', roles: 'nurse' }] })
+    const calls = fakeServer({ candidates: [{ staffId: 'st-b', displayName: '試験 看護師B', roles: 'nurse' }, { staffId: 'st-a', displayName: '試験 看護師A', roles: 'nurse', isCurrentUser: true }] })
     renderWorkspace()
     await openList()
     await openTask(/P-0002/) // 行の版は 3、詳細の版は 5
