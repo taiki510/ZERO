@@ -376,7 +376,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版8（#542）：会計連携の会計の結果の照会と会計済みの4つの項目の種類（`billing_link/settlement_*.ndjson`）を足した。中身と古い版の読み方は `billing-link-m3.md` 14.11。
 - 版9（#554。16節の設計では版8としていたが、#542 が先に版8を使ったので、その次。16.6）：病名の4つの項目の種類（`orders/disease.ndjson`・`disease_content.ndjson`・`disease_content_modifier.ndjson`・`disease_version.ndjson`）を足し、会計連携の病名の参照を範囲の中の参照にした（`externalReferences` は空の配列になった）。読める版は `[1, …, 9]`。版8以下の書き出しには病名のファイルがなく、0件として読み、版7・8では知らせ `orders.disease_not_in_export` を出す（版6以下は `orders.not_in_export` がこれを含む。明細・「直した」の記録が病名を指せば、どの古い版でも `billing_link.disease_not_in_export` と件数も）。版8以下を名乗りながら病名のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 16節。
 - 版10（#531。実装の時点の main の版の次。#554 が版9を使った）：予診と測定の項目の6つの項目の種類（`records/measurement_item.ndjson`・`measurement_item_change.ndjson`・`preinterview.ndjson`・`preinterview_version.ndjson`・`preinterview_measurement.ndjson`・`preinterview_voiding.ndjson`）を足した。読める版は `[1, …, 10]`。版9以下の書き出しには予診のファイルがなく、0件として読む（予診と遷移 `preinterview_recorded` は版10と同時に作ったので、古い版の書き出しに予診はない。知らせは出さない）。版9以下を名乗りながら予診のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 18節。
-- 版11（#560。実装の時点の main の版の次。#554 が版9、#531 が版10を使った）：診療支援層の保存先の9つの項目の種類（`care/*.ndjson`）を足し、`scope.excluded` から `care` を外す。`care.setting` は変更の記録から作り直す。版10以下の書き出しには `care` のファイルがなく、0件として読み、知らせ `care.not_in_export` を出す。版10以下を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 17節。
+- 版11（#560。実装の時点の main の版の次。#554 が版9、#531 が版10を使った）：診療支援層の保存先の8つの項目の種類（`care/*.ndjson`）を足し、`scope.excluded` から `care` を外す。`care.setting` は変更の記録から作り直す。版10以下の書き出しには `care` のファイルがなく、0件として読み、知らせ `care.not_in_export` を出す。版10以下を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 17節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1515,9 +1515,11 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
 | 抽出の件数・日数・`failsafeSettingKeys` は実行のときの写し | 確かめない（統計と写しで、患者の取り違えの経路ではない）。値は 7.1 の (1) で比べる | — |
 | 閉じたときの予定の参照（`outcomeAppointmentRef`）は、連携元でその患者の予定であることを確かめた（care-followup.md 6.5） | 確かめない。連携元を読まないため（17.2 の (2)）。値は比べる。同じ医療機関の中での付け替えの細工は署名で守る（HZ-313） | — |
 
+閉じた後の追記の2つの確かめ（`care.attempt_after_close`・`care.assignment_after_close`）は時刻で比べる。割当の時刻は同じ作業の前の行より必ず後にする（`CareDb.After`）ので、同じ時刻に続けて操作すると「いま」より後になりうる。#560 の実装で、閉じる・取り消すの `closed_at` を、閉じる前の割当・連絡の試みの時刻より後にそろえた（`CareTaskEndpoints.ClosedAtAsync`）。それより前の通常の書き込みで、同じ時刻（マイクロ秒）に割当と閉じるが続いた作業は、取り込みでこの規則に当たりうる（本番のデータはまだない）。
+
 ### 17.6 形の版と目録
 
-- 形の版を1つ上げる（実装の時点の main の版の次。#554 の版8の後なら **9**）。読める版の一覧に足す。`care.*` の9つの項目の種類（`care.setting` は作り直すので項目の種類にしない）は、この版から（`PortableItemType.SinceFormatVersion`）。古い版を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む（何も書かない）。
+- 形の版を1つ上げる（実装の時点の main の版の次。#554 の版8の後なら **9**）。実装（#560）の時点では #554 が版9、#531 が版10を使っていたので **11** にした。この節の「版8」「版8以下」は、実装では「版10」「版10以下」と読む。読める版の一覧に足す。`care.*` の8つの項目の種類（9つの表のうち、`care.setting` は作り直すので項目の種類にしない）は、この版から（`PortableItemType.SinceFormatVersion`）。古い版を名乗りながら `care/` のファイルを持つ書き出しは、知らない項目の種類として拒む（何も書かない）。
 - 目録：`scope.included` に `care` が加わる（部分の一覧から作る今の作り方のまま）。`scope.excluded` から `care` を外す。`producer.migrations` に `care` の最後の移行の名前が加わる。`externalReferences` は足さない（`care` の行は本体の行を ID で指さない。鍵と連携元の参照は ID ではなく、連携元の値。17.2 の (2)）。
 - 5.4節の版の履歴に、この版を足す。
 - 古い版の書き出しの取り込み：`care` を0件として読み、知らせ `care.not_in_export`（「継続管理の記録は書き出しにない」）を、元の医療機関に継続管理の記録があったかによらずいつも出す（古い目録からは分からない。15.5 の `orders.not_in_export` と同じ考え方）。
