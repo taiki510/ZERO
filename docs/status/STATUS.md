@@ -1,5 +1,5 @@
 - 運転：稼働中（2026-12-09 オーナーの指示で、新しい仮想マシンへの切り替え後に再開）
-最終更新：2026-12-11 1247周（#615 は main と衝突で developer に解消を依頼。#614 は qa・devops が直し中）
+最終更新：2026-12-11 1252周（security #614 も 264f8b11 に要修正（受入テストの直しが戻っている）。developer #540 が直し中。#615・#616・#617 はCI待ち）
 - 1サイクルで新しく起動する担当の上限：6
 - 実行場所：オーナーの Windows 端末上の Linux 仮想マシン `zero-vm-v2`（ADR-0010、手順は `docs/process/host-setup.md`）。2026-12-09 に再構築した。CIはこの仮想マシンのランナー3台（`zero-vm-v2-1`〜`3`）で動く
 - 起動の仕方：1周終わるたびに次の周を起動する連続運転（ADR-0011、`scripts/pm-loop.sh`）。使用量が上限（5時間枠95%・週間枠95%。5時間枠は2026-12-10 オーナー判断で90%から変更（#588。その前は2026-12-05 に75%から90%（#320））、週間枠は2026-12-04 オーナーが90%から変更）に着いたとき、進められる作業がないとき、停止のときは待つ。上限に着いたら動いている全担当に「区切って終える」を送り、98%（5時間枠・週間枠とも）で終わっていない担当を止める。停止・監視役の緊急停止でも動いている担当に区切りを送る（#320、`docs/specs/agent-usage-stages.md`）。上限と待ち時間は仮想マシンの `~/.config/zero/pm.env` で変える（`docs/process/host-setup.md` の手順13）
@@ -30,7 +30,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 - #575：取り込み済み。推奨は #554 に申し送り、本番前は #582（#578 は重複で閉じた）
 - 作業コピーの残りは `git worktree list` 参照
 
-- #540（A）：PR #614。code 要修正（bd26093）：①受入テストの誤り（C4・C2 long・ORDER）は qa が直す、②DatabasePrivilegeRules.cs に orders.prescription_cancellation の1行（devops＋gate-change-approved）。developer の終了後に起動。security #614 は実行中。#556（A）：developer が #606 の上で実装中（どちらも起動済み、12-11）
+- #540（A）：PR #614。1251周：code が 264f8b11 に要修正（必須：受入テストの直し 1d47bd6e が戻っている、main の #610 と hazards.md が衝突）。developer が直しを起動済み、直し後に code・security・clinical-safety を再レビュー。旧メモ：code 要修正（bd26093）：①受入テストの誤り（C4・C2 long・ORDER）は qa が直す、②DatabasePrivilegeRules.cs に orders.prescription_cancellation の1行（devops＋gate-change-approved）。developer の終了後に起動。security #614 は実行中。#556（A）：実装 PR #615 が出た。バックエンドのCI通過後に3役割・動作確認・画面の確認を起動する。他に qa が #532（PR #617）・#611（PR #616）の受入テストを作成中
 
 ## 次にやること
 
