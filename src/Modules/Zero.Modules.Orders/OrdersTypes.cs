@@ -127,9 +127,19 @@ public enum OrderDraftKind
 /// <summary>
 /// 受付の確定した処方の事実（BillingLink が BL-4・BL-5 で使う。prescriptions.md 4.2節）。中身は持たない。
 /// </summary>
-/// <param name="CurrentVersions">今の確定版（訂正されていない版）の ID。</param>
+/// <param name="CurrentVersions">今の確定版（訂正されていない版で、取消していない処方の版）の ID。</param>
 /// <param name="LastFinalizedAt">最後に確定した時刻（DB の時刻）。確定した処方がなければ null。</param>
-public sealed record EncounterPrescriptionFacts(IReadOnlyList<PrescriptionVersionId> CurrentVersions, DateTimeOffset? LastFinalizedAt);
+public sealed record EncounterPrescriptionFacts(IReadOnlyList<PrescriptionVersionId> CurrentVersions, DateTimeOffset? LastFinalizedAt)
+{
+    /// <summary>
+    /// その受付の、取消した処方のすべての確定版の ID（prescriptions.md 15.4・15.8 の3。#540）。会計連携が「送った処方の明細の版が、すべて取消した処方の版か」を確かめる
+    /// （処方の見えない取り込み先と、処方をすべて取消した受付を分けるため）。
+    /// </summary>
+    public IReadOnlyList<PrescriptionVersionId> CancelledVersions { get; init; } = [];
+
+    /// <summary>最後に取消した時刻（示すためだけ。取消がなければ null）。</summary>
+    public DateTimeOffset? LastCancelledAt { get; init; }
+}
 
 /// <summary>受付の確定した処方の事実を読む公開の口（読み取りだけ）。作業の単位のトランザクションの中で呼ぶ。このチケットでは型と実装だけを置き、使うのは BL-4。</summary>
 public interface IEncounterPrescriptionFacts

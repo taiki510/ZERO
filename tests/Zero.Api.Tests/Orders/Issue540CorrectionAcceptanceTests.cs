@@ -6,11 +6,10 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Orders;
 
 /// <summary>
-/// 処方の訂正（#540、リスクA。REQ-405 の1）の受入試験。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 処方の訂正（#540、リスクA。REQ-405 の1）の受入試験。実装より先に qa が書いた。
 /// 設計は docs/specs/prescriptions.md 15.6.0〜15.6.2・15.6.4・15.7・15.12、ADR-0041。危険事象：HZ-101（別のタブ・別の患者の画面）、HZ-103（確定した版の書き換え）、
 /// HZ-111（訂正の後の会計）、HZ-113（訂正済みを今の処方として読む）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue540CorrectionAcceptanceTests : Issue540Base
 {
     [Fact]

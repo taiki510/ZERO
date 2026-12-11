@@ -6,10 +6,9 @@ using Zero.Api.Tests.Authorization;
 namespace Zero.Api.Tests.Orders;
 
 /// <summary>
-/// 処方の取消（#540、リスクA。REQ-405 の1、REQ-403 の6、REQ-302 の5、REQ-323 の5）の受入試験。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 処方の取消（#540、リスクA。REQ-405 の1、REQ-403 の6、REQ-302 の5、REQ-323 の5）の受入試験。実装より先に qa が書いた。
 /// 設計は docs/specs/prescriptions.md 15.5・15.6.3・15.6.5・15.7・15.12。危険事象：HZ-108・HZ-113（別の患者に確定した処方の後始末）、HZ-118 の形（取消を出し直しと思い込む）、HZ-103。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue540CancelAcceptanceTests : Issue540Base
 {
     [Fact]

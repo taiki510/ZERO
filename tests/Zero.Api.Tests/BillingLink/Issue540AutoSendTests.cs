@@ -4,12 +4,11 @@ using System.Text.Json.Nodes;
 namespace Zero.Api.Tests.BillingLink;
 
 /// <summary>
-/// 処方の訂正（#540、リスクA）の、確定と同時の送信（背景の処理。ADR-0038、billing-automation.md 8.4）の受入試験。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 処方の訂正（#540、リスクA）の、確定と同時の送信（背景の処理。ADR-0038、billing-automation.md 8.4）の受入試験。実装より先に qa が書いた。
 /// 設計は docs/specs/prescriptions.md 15.8 の0・15.12・15.15：訂正の下書きがある受付では、背景の処理の中途データの送信も手順4を通り、
 /// 「ほかの 409」として blocked（符号 open-prescription-correction）になる。臨床安全レビュー（PR #607）の M2 で足した。
 /// 推測した点：blocked の種類（blockedKind）は、手で送るときの 409 と同じ中途データの送信なので medical_data。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue540AutoSendTests : Issue434Base
 {
     [Fact]

@@ -4,12 +4,11 @@ using Npgsql;
 namespace Zero.Api.Tests.Orders;
 
 /// <summary>
-/// 処方の訂正・取消（#540、リスクA）の、DB での守りの受入試験（docs/specs/prescriptions.md 15.5・15.15 の「DB」）。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 処方の訂正・取消（#540、リスクA）の、DB での守りの受入試験（docs/specs/prescriptions.md 15.5・15.15 の「DB」）。実装より先に qa が書いた。
 /// 実行用の接続（zero_app_login）で直接 INSERT・UPDATE・DELETE を流し、アプリの手順をすり抜けても DB が拒むことを確かめる。拒む SQLSTATE は、
 /// 制約（23xxx）・権限（42501）・所有者のトリガー（ZR004。15.5 は「実装で ZR004 を使う」）のどれか。トリガーの符号は推測なので、拒まれたことを主に見る。
 /// 取消の表は orders.prescription_cancellation（15.5 の列名）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue540DatabaseTests : Issue540Base
 {
     private string App => Root.Database.ConnectionString;

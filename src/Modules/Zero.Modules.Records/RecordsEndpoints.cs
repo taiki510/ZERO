@@ -546,7 +546,9 @@ internal static partial class RecordsEndpoints
         // 4の2. 医師の SOAP なら、同じ受付に確定も破棄もしていない処方の下書きがあれば止める（docs/specs/prescriptions.md 6.5節、ADR-0036 の決定3）。
         // 受付の行は手順2でロック済みで、処方の下書きを作る操作も同じ行をロックするので、数えた後に下書きが増えて記録が確定することはない。
         // 他の医師の下書きも数える。件数と作成者だけを返し、中身は返さない。
-        if (record.RecordType == RecordCodes.PhysicianSoap && await orderDrafts.ListAsync(encounter.Value, ct) is { Count: > 0 } openDrafts)
+        // 止めるのは新しい処方（版1）の下書きだけ。訂正の下書き（版2以降）は記録の確定を止めない（prescriptions.md 15.3 の3、ADR-0041。#540）。
+        if (record.RecordType == RecordCodes.PhysicianSoap
+            && (await orderDrafts.ListAsync(encounter.Value, ct)).Where(d => !d.IsCorrection).ToList() is { Count: > 0 } openDrafts)
         {
             await unitOfWork.RollbackAsync(ct);
             return Problem(StatusCodes.Status409Conflict, "open-prescription-drafts", "確定していない処方の下書きがあるため、記録を確定できません。処方を確定するか、下書きを破棄してください", new()

@@ -5,7 +5,7 @@ using Zero.Api.Tests.Auth;
 namespace Zero.Api.Tests.Orders;
 
 /// <summary>
-/// 処方の訂正・取消（#540、M3-11、リスクA。REQ-405）の受入試験の共通部分。実装より先に qa が、実装者とは独立に書いた。実装前なので Status=Pending。
+/// 処方の訂正・取消（#540、M3-11、リスクA。REQ-405）の受入試験の共通部分。実装より先に qa が、実装者とは独立に書いた。
 /// 設計は docs/specs/prescriptions.md の15節（15.5 の表、15.6 の手順、15.7 の API、15.8 の会計連携、15.15 の確かめ方）と ADR-0041。
 /// Orders の型は参照せず、HTTP の形と DB の表（15.5 の名前）だけを使う（実装前でも部品全体がコンパイルできるように）。
 ///

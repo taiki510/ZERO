@@ -237,7 +237,7 @@ public sealed class Issue431AuthorizationAndLogTests : Issue431Base
         IServiceCollection services = new ServiceCollection();
         var reception = typeof(IEncounterRecordPresence).Assembly;
         // 今ある口はすべて登録したことにする（名前で探す。中身は呼ばない）
-        foreach (var name in new[] { "IEncounterRecordPresence", "IEncounterBillingStatusSource", "IEncounterRecordStateSource", "IEncounterCancellation" })
+        foreach (var name in new[] { "IEncounterRecordPresence", "IEncounterBillingStatusSource", "IEncounterRecordStateSource", "IEncounterCancellation", "IEncounterOrderStateSource" })
         {
             var type = reception.GetType($"Zero.Modules.Reception.{name}");
             if (type is not null) services.Add(new ServiceDescriptor(type, _ => new object(), ServiceLifetime.Scoped));

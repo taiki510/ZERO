@@ -4,13 +4,12 @@ using System.Text.Json.Nodes;
 namespace Zero.Api.Tests.BillingLink;
 
 /// <summary>
-/// 処方の訂正・取消（#540、リスクA。REQ-405 の3、REQ-505、#488）の、会計連携側の受入試験。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 処方の訂正・取消（#540、リスクA。REQ-405 の3、REQ-505、#488）の、会計連携側の受入試験。実装より先に qa が書いた。
 /// 設計は docs/specs/prescriptions.md 15.8 と billing-link-m3.md 12.3・12.4。危険事象：HZ-111（訂正・取消がレセコンに届かない）、#488（処方をすべて取消した受付で削除が止まる）。
 /// 処方の訂正・取消は API（POST /api/prescriptions/{id}/corrections・cancel）で行う。設計メモが決めていなくて推測した点：
 /// B1 中途データの状態（GET …/billing-submissions の medicalData）の resendRequired（15.8 の4）は真偽の値。
 /// B2 取消した受付の中途データの削除の後、「来院の取消」の口が返す 409 は、種類に medical-data を含まない（MedicalDataLive に当たらない）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue540BillingTests : Issue431Base
 {
     private static readonly string[] Accepted = ["accepted", "accepted_with_warning"];

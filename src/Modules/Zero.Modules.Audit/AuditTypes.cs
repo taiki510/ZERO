@@ -141,6 +141,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction PrescriptionFinalized = Define("prescription.finalized", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PrescriptionDraftDiscarded = Define("prescription.draft_discarded", ChainKind.Audit, requiresPatient: true);
 
+    // 処方の訂正の開始・取消（#540、docs/specs/prescriptions.md 15.11）。訂正の確定は prescription.finalized と同じ符号。理由・区分・薬は入れない。
+    public static readonly AuditAction PrescriptionCorrectionStarted = Define("prescription.correction_started", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PrescriptionCancelled = Define("prescription.cancelled", ChainKind.Audit, requiresPatient: true);
+
     // 病名の確定（#466、docs/specs/diseases.md 8節）。患者IDは病名の行・受付の値から取る。病名・修飾語・日付・訂正の理由は入れない。
     public static readonly AuditAction DiseaseAdded = Define("disease.added", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction DiseaseVersionFinalized = Define("disease.version_finalized", ChainKind.Audit, requiresPatient: true);

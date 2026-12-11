@@ -285,7 +285,7 @@ internal static class ReceptionEndpoints
 
     private static async Task<IResult> ListAsync(
         string? serviceDate, EncounterStore store, IPatientDirectory patients, IStaffDirectory staff, IEncounterBillingStatusSource billing,
-        IEncounterRecordStateSource recordStates, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+        IEncounterRecordStateSource recordStates, IEncounterOrderStateSource orderStates, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         var (now, today) = await store.ClockAsync(ct);
 
@@ -311,6 +311,7 @@ internal static class ReceptionEndpoints
             r.e.AttendingPhysician, VisitKinds.Parse(r.e.VisitKind), EncounterStatusCodes.Parse(r.Status), r.e.AppointmentId)).ToList();
         var statuses = await billing.GetStatusesAsync(summaries, ct);
         var records = await recordStates.GetAsync(rows.Select(r => r.e.Id).ToList(), ct);
+        var orders = await orderStates.GetAsync(rows.Select(r => r.e.Id).ToList(), ct);
 
         var items = rows.Select(r =>
         {
@@ -341,6 +342,12 @@ internal static class ReceptionEndpoints
                 // 記録がすべて取消された「診察終了」「会計待ち」の受付の印（#422、record-corrections.md 7.5）。
                 recordsAllVoided = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling or EncounterStatusCodes.Settled
                     && records.TryGetValue(r.e.Id, out var rs) && rs.AllVoided,
+
+                // 処方の印（#540、prescriptions.md 15.7）：処方はすべて取消（診察終了・会計待ち）、処方の訂正中、処方箋の再発行が要る（M3-12 までは常に偽）。
+                prescriptionsAllCancelled = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling
+                    && orders.TryGetValue(r.e.Id, out var os) && os.AllCancelled,
+                prescriptionCorrectionInProgress = orders.TryGetValue(r.e.Id, out var oc) && oc.HasOpenCorrectionDraft,
+                prescriptionSlipReissueRequired = orders.TryGetValue(r.e.Id, out var op) && op.SlipReissueRequired,
             };
         }).ToList();
 

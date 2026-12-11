@@ -6,7 +6,7 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 処方の訂正・取消（#540、リスクA）の主な防御が、操作の順番を乱数（種を固定）で入れ替えても成り立つことの試験（docs/process/design-and-verification.md の 3.5、
-/// docs/specs/prescriptions.md 15.15 の「順番を変えても成り立つか」）。実装より先に qa が書いた。実装前なので Status=Pending。
+/// docs/specs/prescriptions.md 15.15 の「順番を変えても成り立つか」）。実装より先に qa が書いた。
 /// 同じ読みの患者 P1・P1'（Person(1)・Person(2)）の受付を2つ開き、それぞれに確定した処方を2つずつ置いて、訂正の作成・保存・確定・破棄・取消・写す、
 /// と相手を名指しした操作（取り違え）、古い版を名指しした操作を、固定の種で並べて流す。毎回の操作の後に確かめる不変条件：
 ///  I1 今の確定版は処方ごとに高々1つ（次の版に置き換えられていなくて、取消されていない版）。
@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Orders;
 ///  I6 一度確定した版の中身は変わらない。
 /// 落ちたら種と操作の列を出す（種類と番号だけ。氏名・薬名は出さない）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue540OrderIndependenceTests : Issue540Base
 {
     private enum Op { Start, Save, Finalize, Discard, Cancel, CopyIntoOtherVisit, StartCross, CancelCross, StartStale, CancelStale, FinalizeCross }

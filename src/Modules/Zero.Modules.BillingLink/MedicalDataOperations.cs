@@ -285,7 +285,17 @@ internal sealed class MedicalDataOperations(
             Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "no-finalized-record", "確定した記録がない受付は送れません"), "no-finalized-record");
         }
 
-        if ((await orderDrafts.ListAsync(encounterId, ct)).Count > 0)
+        // 訂正の下書き（版2以降）も送信を止める（prescriptions.md 15.8 の0、ADR-0041）。訂正の前の、誤りと分かった版を送らない。背景の処理も同じ手順を通り blocked になる。
+        var openDrafts = await orderDrafts.ListAsync(encounterId, ct);
+        if (openDrafts.Any(d => d.IsCorrection))
+        {
+            Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "open-prescription-correction",
+                "処方の訂正が確定していません。医師に訂正の確定か破棄を頼んでください", extra: new()
+                {
+                    ["authors"] = openDrafts.Where(d => d.IsCorrection).Select(d => d.Author.Value).Distinct().ToList(),
+                }), "open-prescription-correction");
+        }
+        else if (openDrafts.Count > 0)
         {
             Stop(BillingOperations.Problem(StatusCodes.Status409Conflict, "open-order-drafts", "確定していない処方があります。医師に確定を頼んでください"), "open-order-drafts");
         }

@@ -123,7 +123,7 @@ public sealed class Issue421PrescriptionMixupAcceptanceTests : OrdersTestBase
             finalize.Remove(missing);
             Assert.Equal(HttpStatusCode.BadRequest, (await s.Physician.PostAsync($"{Rx}/{rx}/finalize", finalize)).StatusCode);
 
-            var discard = new JsonObject { ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision };
+            var discard = new JsonObject { ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision, ["versionNumber"] = 1, ["attemptNumber"] = 1 };
             discard.Remove(missing);
             Assert.Equal(HttpStatusCode.BadRequest, (await s.Physician.PostAsync($"{Rx}/{rx}/discard", discard)).StatusCode);
         }
@@ -366,9 +366,10 @@ public sealed class Issue421PrescriptionMixupAcceptanceTests : OrdersTestBase
         {
             await admin.OpenAsync(Ct);
             await using var insert = new Npgsql.NpgsqlCommand("""
-                INSERT INTO orders.prescription_version (id, tenant_id, prescription_id, patient_id, version_number, supersedes_version_id, correction_reason,
-                    content_id, content_complete, author, finalized_by, finalized_at, finalized_from_revision, finalize_request_id, patient_demographics_version, acknowledged_note_lines)
-                SELECT gen_random_uuid(), tenant_id, prescription_id, patient_id, 2, id, '試験の訂正', content_id, content_complete, author, finalized_by, now(),
+                INSERT INTO orders.prescription_version (id, tenant_id, prescription_id, patient_id, version_number, supersedes_version_id, supersedes_version_number,
+                    correction_reason, content_id, content_complete, author, finalized_by, finalized_at, finalized_from_revision, finalize_request_id,
+                    patient_demographics_version, acknowledged_note_lines)
+                SELECT gen_random_uuid(), tenant_id, prescription_id, patient_id, 2, id, version_number, '試験の訂正', content_id, content_complete, author, finalized_by, now(),
                     finalized_from_revision, gen_random_uuid(), patient_demographics_version, acknowledged_note_lines
                 FROM orders.prescription_version WHERE id = @v
                 """, admin);
