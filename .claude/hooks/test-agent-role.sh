@@ -5,7 +5,8 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-T="$(mktemp -d)"
+# 実際のパス（Mac の /var → /private/var）にそろえる。git の作業コピーの根と、書き込み先のパスを比べるため
+T="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 fails=0
 check() { if [[ "$2" == "$3" ]]; then echo "  ok: $1"; else echo "  NG: $1（期待：$3 / 実際：$2）"; fails=$((fails + 1)); fi; }
@@ -47,9 +48,11 @@ mkdir -p "$T/home/.local/state/zero/agents/$id" && touch "$T/home/.local/state/z
 check "PMが区切りを頼んだ担当は引き止めない" "$(run stop '{"cwd":"/x"}' ZERO_AGENT_ROLE=developer ZERO_AGENT_ID="$id" HOME="$T/home")" "0 none"
 
 echo "3. 本物の関門のファイルのフックで止まる"
-in="{\"hook_event_name\":\"PreToolUse\",\"agent_type\":\"developer\",\"tool_name\":\"Write\",\"cwd\":\"$root\",\"tool_input\":{\"file_path\":\"$root/.claude/settings.json\"}}"
+# 使い捨てのリポジトリに向ける（本物の作業コピーは、古い bash の試験のコンテナでは持ち主が違い、git が読まない。#678 のレビュー）
+git init -q "$T/repo" && mkdir -p "$T/repo/scripts" && cp "$root/scripts/protected-paths.regex" "$T/repo/scripts/"
+in="{\"hook_event_name\":\"PreToolUse\",\"agent_type\":\"developer\",\"tool_name\":\"Write\",\"cwd\":\"$T/repo\",\"tool_input\":{\"file_path\":\"$T/repo/.claude/settings.json\"}}"
 printf '%s' "$in" | "$here/agent-role.sh" pre 2>/dev/null; check "developer のサブエージェントは .claude/settings.json を変えられない" "$?" "2"
-in="{\"hook_event_name\":\"PreToolUse\",\"agent_type\":\"developer\",\"tool_name\":\"Write\",\"cwd\":\"$root\",\"tool_input\":{\"file_path\":\"$root/docs/a.md\"}}"
+in="{\"hook_event_name\":\"PreToolUse\",\"agent_type\":\"developer\",\"tool_name\":\"Write\",\"cwd\":\"$T/repo\",\"tool_input\":{\"file_path\":\"$T/repo/docs/a.md\"}}"
 printf '%s' "$in" | "$here/agent-role.sh" pre 2>/dev/null; check "関門でないファイルは変えられる" "$?" "0"
 
 echo "4. 設定から呼ばれる"
