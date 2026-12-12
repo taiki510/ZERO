@@ -1,0 +1,318 @@
+#!/usr/bin/env bash
+# クラウドの PM の周と担当のセッションで使うフックとスクリプトの試験（#677）。
+#   - .claude/hooks/cloud-agent-budget.sh：担当（サブエージェント）への持ち時間と使用量の知らせ、上限での止め
+#   - .claude/hooks/guard-pm-agent.sh：クラウドの PM の周の印があるときだけ Agent ツールを止める
+#   - .claude/hooks/require-verify.sh：区切りの印のあるクラウドの担当を引き止めない。クラウドでは終わりのフックで
+#     verify を流さず、scripts/verify.sh が通った記録（.claude/hooks/verify-state.sh）だけを確かめる（#685）
+#   - scripts/cloud/pm-cycle-start.sh：緊急停止・運転設定・使用量から、周を続けるかを決める
+#   - scripts/cloud/worker-start.sh：持ち時間から時間の上限を決める（scripts/agents.sh と同じ決め方）
+#   - scripts/cloud/worker-report.sh：担当の最終報告を、引用にしてコメントする
+#   - .claude/settings.json に登録してあること
+# 使い捨ての HOME、使い捨てのリポジトリ、偽の gh と scripts/usage-check.sh（決めた段階・終了コードを返す）で試す。
+# 通信も本物の使用量も使わない。
+# 使い方：scripts/cloud/test-cloud-hooks.sh
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+command -v jq >/dev/null 2>&1 || { echo "jq がありません。" >&2; exit 1; }
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+export HOME="$tmp/home"
+# verify の記録（require-verify.sh・verify-state.sh）を、本物の一時フォルダに残さない（#685。クラウドの試しで、
+# この試験の記録が担当の作業コピーの記録と並んで残り、紛らわしかった）
+export TMPDIR="$tmp/tmpdir"
+mkdir -p "$TMPDIR"
+mkdir -p "$HOME" "$tmp/src/scripts" "$tmp/src/docs/status" "$tmp/bin"
+d="$HOME/.local/state/zero/cloud"
+# 偽の使用量の確かめ：$HOME/fake-stage の段階を返し、$HOME/fake-usage-rc の終了コードで終わる
+cat >"$tmp/src/scripts/usage-check.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'decision=continue\nstage=%s\n' "$(cat "$HOME/fake-stage" 2>/dev/null || echo ok)"
+exit "$(cat "$HOME/fake-usage-rc" 2>/dev/null || echo 0)"
+EOF
+chmod +x "$tmp/src/scripts/usage-check.sh"
+# 使い捨てのリポジトリ（origin の代わり）と、その写し（PM の周の作業コピーの代わり）
+git_t() { git -c user.name=test -c user.email=test@example.invalid "$@"; }
+status_line() { printf '# 状況\n\n%s\n' "$1" >"$tmp/src/docs/status/STATUS.md"; git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm s; }
+git_t init -q -b main "$tmp/src"
+status_line '- 運転：稼働中（説明に停止の語があってもよい）'
+git_t clone -q "$tmp/src" "$tmp/proj"
+# 偽の gh：緊急停止の一覧は $HOME/fake-audit を返す。PR は #5 だけがある。コメントは $HOME/posted・posted-to に残す
+cat >"$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "issue list") cat "$HOME/fake-audit" 2>/dev/null; exit 0 ;;
+  "pr view") [[ "$3" == 5 ]] ;;
+  "pr comment"|"issue comment") echo "$1 $3" >"$HOME/posted-to"; cp "$5" "$HOME/posted" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/bin/gh"
+
+fails=0
+pass() { echo "  通過：$1"; }
+fail() { echo "  失敗：$1" >&2; fails=$((fails + 1)); }
+budget="$root/.claude/hooks/cloud-agent-budget.sh"
+sub='{"tool_name":"Bash","tool_input":{"command":"ls"},"agent_id":"a1","agent_type":"developer"}'
+main='{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+# run <入力> [環境変数...]：終了コードを rc、標準出力を out、標準エラーを err に入れる
+run() {
+  local in="$1"; shift
+  rc=0
+  out="$(printf '%s' "$in" | env CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$tmp/proj" "$@" "$budget" 2>"$tmp/err")" || rc=$?
+  err="$(cat "$tmp/err")"
+}
+# worker <経過秒> <持ち時間秒> <上限秒>：担当の記録を作り直す（知らせの印も消す）
+worker() {
+  mkdir -p "$d"
+  rm -rf "$d"/notified-* "$d/wrapup"
+  printf 'role=developer\nnumber=1\nstarted=%s\ntimebox_sec=%s\nlimit_sec=%s\n' "$(( $(date +%s) - $1 ))" "$2" "$3" >"$d/worker"
+}
+# 前の呼び出しが背景で測り直していれば、終わるのを待ってから書く（後から上書きされないように）
+stage() {
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [[ -d "$d/usage.lock" ]] || break; sleep 0.2; done
+  echo "$1" >"$HOME/fake-stage"; printf 'decision=continue\nstage=%s\n' "$1" >"$d/usage"
+}
+ctx() { jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out"; }
+
+echo "== 持ち時間と使用量のフック（cloud-agent-budget.sh）"
+worker 7000 3600 5400; stage ok
+rc=0; out="$(printf '%s' "$sub" | env -u CLAUDE_CODE_REMOTE CLAUDE_PROJECT_DIR="$tmp/proj" "$budget" 2>&1)" || rc=$?
+[[ $rc == 0 && -z "$out" ]] && pass "クラウドでなければ、上限を過ぎていても何もしない" || fail "クラウドでない（$rc：$out）"
+run "$main"
+[[ $rc == 0 && -z "$out" ]] && pass "中継役（agent_id なし）には、上限を過ぎていても何もしない" || fail "中継役（$rc：$out）"
+run '{"tool_name":"mcp__Claude_Code_Remote__fire_trigger","tool_input":{}}'
+[[ $rc == 0 ]] && pass "中継役は fire_trigger を使える" || fail "中継役の fire_trigger（$rc：$err）"
+for t in create_session send_message delete_trigger update_trigger; do
+  run "{\"tool_name\":\"mcp__Claude_Code_Remote__$t\",\"tool_input\":{}}"
+  [[ $rc == 2 && "$err" == *"中継役"* ]] && pass "中継役は $t を使えない" || fail "中継役の $t（$rc：$err）"
+done
+rm -f "$d/worker"
+run "$sub"
+[[ $rc == 0 && -z "$out" ]] && pass "担当の記録がなければ何もしない" || fail "記録なし（$rc：$out）"
+
+worker 600 3600 5400
+run "$sub"
+[[ $rc == 0 && -z "$out" && ! -e "$d/wrapup" ]] && pass "持ち時間の8割より前は何もしない" || fail "8割より前（$rc：$out）"
+worker 2900 3600 5400
+run "$sub"
+[[ $rc == 0 && "$(ctx)" == *"8割を過ぎました"* ]] && pass "持ち時間の8割で「区切る準備を」を知らせる" || fail "8割（$rc：$out）"
+[[ ! -e "$d/wrapup" ]] && pass "8割の知らせでは、区切りの印を付けない（verify の関門を外さない）" || fail "8割で区切りの印が付いた"
+run "$sub"
+[[ $rc == 0 && -z "$out" ]] && pass "同じ知らせは1回だけ" || fail "8割の2回目（$rc：$out）"
+worker 3700 3600 5400
+run "$sub"
+[[ $rc == 0 && "$(ctx)" == *"区切って終えてください"* && "$(ctx)" != *"8割"* ]] && pass "持ち時間を過ぎたら「区切って終える」を知らせ、道具は止めない" || fail "持ち時間（$rc：$out）"
+[[ -e "$d/wrapup" ]] && pass "区切りを知らせたら、区切りの印を残す（verify で引き止めない）" || fail "区切りの印"
+worker 5500 3600 5400
+run "$sub"
+[[ $rc == 2 && "$err" == *"時間の上限"* ]] && pass "時間の上限を過ぎたら道具を止める" || fail "時間の上限（$rc：$err）"
+run '{"tool_name":"SubagentHandback","tool_input":{},"agent_id":"a1","agent_type":"developer"}'
+[[ $rc == 0 ]] && pass "時間の上限を過ぎても、報告を返す道具（SubagentHandback）は止めない" || fail "SubagentHandback（$rc：$err）"
+
+worker 60 3600 5400; stage wrapup
+run "$sub"
+[[ $rc == 0 && "$(ctx)" == *"使用量が上限に達しました"* ]] && pass "使用量が区切る段階なら「区切って終える」を知らせる" || fail "使用量の区切り（$rc：$out）"
+stage wrapup
+run "$sub"
+[[ $rc == 0 && -z "$out" ]] && pass "使用量の知らせも1回だけ" || fail "使用量の2回目（$rc：$out）"
+echo "$(( $(date +%s) - 700 ))" >"$d/notified-usage/at"
+run "$sub"
+[[ $rc == 2 && "$err" == *"10分"* ]] && pass "使用量の知らせから10分を過ぎても区切る段階なら、道具を止める" || fail "使用量の猶予（$rc：$err）"
+stage ok
+run "$sub"
+[[ $rc == 0 ]] && pass "使用量が戻れば、知らせの後でも止めない" || fail "使用量が戻った（$rc：$err）"
+stage stop
+run "$sub"
+[[ $rc == 2 && "$err" == *"使用量"* ]] && pass "使用量が止める段階なら道具を止める" || fail "使用量の止め（$rc：$err）"
+run '{"tool_name":"SubagentHandback","tool_input":{},"agent_id":"a1","agent_type":"developer"}'
+[[ $rc == 0 ]] && pass "使用量で止めても、報告を返す道具は止めない" || fail "使用量の止めと SubagentHandback（$rc：$err）"
+stage near
+run "$sub"
+[[ $rc == 0 ]] && pass "使用量が上限の手前（near）なら止めない" || fail "near（$rc：$err）"
+rm -f "$d/usage"
+run "$sub"
+[[ $rc == 0 && -z "$out" ]] && pass "使用量の記録がまだなければ（測れない）何もしない" || fail "使用量の記録なし（$rc：$out）"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -f "$d/usage" ]] && break; sleep 0.3; done
+[[ "$(sed -n 's/^stage=//p' "$d/usage" 2>/dev/null)" == near ]] && pass "使用量の記録が古ければ、背景で測り直す" || fail "背景の測り直し（$(cat "$d/usage" 2>/dev/null)）"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -d "$d/usage.lock" ]] || break; sleep 0.3; done
+rm -f "$d/usage"; echo ok >"$HOME/fake-stage"
+mkdir -p "$d/usage.lock"; echo "$(( $(date +%s) - 400 ))" >"$d/usage.lock/at"
+run "$sub"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -f "$d/usage" ]] && break; sleep 0.3; done
+[[ "$(sed -n 's/^stage=//p' "$d/usage" 2>/dev/null)" == ok ]] && pass "測る途中で止まった古い印（5分より前）は捨てて、測り直す" || fail "古い印（$(ls "$d")）"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -d "$d/usage.lock" ]] || break; sleep 0.3; done
+
+echo "== 区切った担当を verify で引き止めない（require-verify.sh）"
+git_t init -q "$tmp/wt"; echo a >"$tmp/wt/f"; git_t -C "$tmp/wt" add f; git_t -C "$tmp/wt" commit -qm i; echo b >>"$tmp/wt/f"
+rv() { rc=0; printf '{"cwd":"%s","agent_id":"a1"}' "$tmp/wt" | env CLAUDE_CODE_REMOTE=true "$root/.claude/hooks/require-verify.sh" >/dev/null 2>&1 || rc=$?; }
+worker 2900 3600 5400
+run "$sub"
+rv
+[[ $rc == 2 ]] && pass "区切りの印がなければ（8割の知らせの後も）、変更のある担当を引き止める" || fail "印なし（$rc）"
+: >"$d/wrapup"
+rv
+[[ $rc == 0 ]] && pass "区切りの印があれば、引き止めない" || fail "印あり（$rc）"
+
+echo "== クラウドでは終わりのフックで verify を流さず、通った記録だけを確かめる（require-verify.sh・verify-state.sh。#685）"
+rm -f "$d/wrapup"
+vs="$root/.claude/hooks/verify-state.sh"
+# 偽の scripts/verify.sh：流されたら印を残し、$HOME/fake-verify-rc の終了コードで終わる
+git_t init -q "$tmp/wt2"
+mkdir -p "$tmp/wt2/scripts"
+cat >"$tmp/wt2/scripts/verify.sh" <<'EOF'
+#!/usr/bin/env bash
+: >"$HOME/verify-ran"
+exit "$(cat "$HOME/fake-verify-rc" 2>/dev/null || echo 0)"
+EOF
+chmod +x "$tmp/wt2/scripts/verify.sh"
+echo a >"$tmp/wt2/f"; git_t -C "$tmp/wt2" add -A; git_t -C "$tmp/wt2" commit -qm i; echo b >>"$tmp/wt2/f"
+wt2="$(git -C "$tmp/wt2" rev-parse --show-toplevel)"
+p2="$(bash -c 'source "$1"; verify_record_prefix "$2"' _ "$vs" "$wt2")"
+pf2="$(bash -c 'source "$1"; verify_passed_file "$2"' _ "$vs" "$wt2")"
+[[ "$pf2" == "$wt2/.git/zero-verify.passed" ]] && pass "通った記録は、作業コピーの git のフォルダに置く（一時フォルダに左右されない）" || fail "記録の置き場（$pf2）"
+rv2() { rc=0; out="$(printf '{"cwd":"%s","agent_id":"a1"}' "$tmp/wt2" | env "$@" "$root/.claude/hooks/require-verify.sh" 2>&1)" || rc=$?; }
+# 前の停止の記録を10秒前にずらす（同じ停止の並行の呼び出しと見なされないように。2分以内の「し直し」になる）
+age_failed() { local st _t; read -r st _t <"$p2.failed"; echo "$st $(( ($(date +%s) - 10) * 1000000000 ))" >"$p2.failed"; }
+ran() { [[ -e "$HOME/verify-ran" ]] && echo 流した || echo 流していない; }
+rm -f "$HOME/verify-ran" "$HOME/fake-verify-rc"
+rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 2 && ! -e "$HOME/verify-ran" && "$out" == *"通った記録がありません"* ]] \
+  && pass "クラウドでは、通った記録がなければ verify を流さずに引き止める" || fail "記録なし（$rc、$(ran)）"
+age_failed; rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 2 && "$out" == *"2回目"* ]] && pass "クラウドで、し直しても引き止める（2回目）" || fail "2回目（$rc）"
+age_failed; rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 0 && ! -e "$HOME/verify-ran" ]] && pass "クラウドでも、3回目で終了を認める（仮想マシンと同じ）" || fail "3回目（$rc、$(ran)）"
+st2="$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")"
+# 担当の Bash の道具が、フックと違う一時フォルダで verify.sh を流したときの形で記録する
+mkdir -p "$tmp/other-tmp"
+TMPDIR="$tmp/other-tmp" bash -c 'source "$1"; verify_record_pass "$2" "$3"' _ "$vs" "$wt2" "$st2"
+echo 1 >"$p2.count"
+rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 0 && ! -e "$HOME/verify-ran" && ! -e "$p2.count" ]] \
+  && pass "verify が今の状態で通った記録があれば（一時フォルダが違っても）、流さずに終えさせ、失敗の数えを片付ける" || fail "記録あり（$rc、$(ran)）"
+# 開発担当の手順どおり、verify を通してから同じ中身をコミットしても、記録は使える（#685 のレビュー）
+git_t -C "$tmp/wt2" add -A; git_t -C "$tmp/wt2" commit -qm c2
+rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 0 && ! -e "$HOME/verify-ran" ]] && pass "verify を通してから同じ中身をコミットしても、流さずに終えさせる" || fail "コミットの後（$rc、$(ran)）"
+echo c >>"$tmp/wt2/f"
+rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 2 && ! -e "$HOME/verify-ran" ]] && pass "通った後に作業コピーが変わったら、また引き止める" || fail "変わった後（$rc、$(ran)）"
+echo new >"$tmp/wt2/untracked.txt"
+st_u="$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")"
+echo changed >"$tmp/wt2/untracked.txt"
+[[ -n "$st_u" && "$st_u" != "$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")" ]] \
+  && pass "追跡していないファイルの中身が変わっても、状態が変わる" || fail "追跡していないファイル"
+[[ -z "$(git -C "$tmp/wt2" diff --cached --name-only)" ]] && pass "状態を作っても、本物の索引は変えない" || fail "索引が変わった"
+rm -f "$tmp/wt2/untracked.txt"
+# クラウドでなければ（仮想マシン）、今までどおりフックが verify を流す
+rm -f "$p2".* "$pf2"; echo 1 >"$HOME/fake-verify-rc"
+rv2 -u CLAUDE_CODE_REMOTE
+[[ $rc == 2 && -e "$HOME/verify-ran" ]] && pass "クラウドでなければ、フックが verify を流し、落ちたら引き止める" || fail "仮想マシンで落ちる（$rc、$(ran)）"
+rm -f "$p2".* "$pf2" "$HOME/verify-ran"; echo 0 >"$HOME/fake-verify-rc"
+rv2 -u CLAUDE_CODE_REMOTE
+[[ $rc == 0 && -e "$HOME/verify-ran" && "$(cat "$pf2" 2>/dev/null)" == "$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")" ]] \
+  && pass "クラウドでなければ、フックが verify を流し、通ったら記録を残す" || fail "仮想マシンで通る（$rc、$(ran)）"
+rm -f "$HOME/verify-ran"
+rv2 -u CLAUDE_CODE_REMOTE
+[[ $rc == 0 && ! -e "$HOME/verify-ran" ]] && pass "通った記録と同じ状態なら、仮想マシンでも流し直さない" || fail "仮想マシンで記録あり（$rc、$(ran)）"
+grep -qx 'unset CLAUDE_CODE_REMOTE' "$root/scripts/verify.sh" \
+  && pass "scripts/verify.sh は、中の試験をクラウドの印なしで流す（印で振る舞いを変えるフックの試験が落ちないように）" || fail "verify.sh の印の扱い"
+# クラウドのテスト担当：版を変えない動作確認（プッシュ済みの PR の版のまま、起動より前のコミット）では verify を求めない
+git_t init -q -b main "$tmp/qa-origin"; echo q >"$tmp/qa-origin/f"; git_t -C "$tmp/qa-origin" add -A; git_t -C "$tmp/qa-origin" commit -qm q
+git_t -C "$tmp/qa-origin" switch -qc pr; echo p >>"$tmp/qa-origin/f"; git_t -C "$tmp/qa-origin" commit -qam p
+git_t clone -q -b pr "$tmp/qa-origin" "$tmp/qa"
+rvq() { rc=0; printf '{"cwd":"%s","agent_id":"a1"}' "$tmp/qa" | env -u ZERO_AGENT_ID CLAUDE_CODE_REMOTE=true "$root/.claude/hooks/require-verify.sh" >/dev/null 2>&1 || rc=$?; }
+rm -f "$d/wrapup"
+printf 'role=qa\nnumber=9\nstarted=%s\ntimebox_sec=3600\nlimit_sec=5400\n' "$(( $(date +%s) + 60 ))" >"$d/worker"
+rvq
+[[ $rc == 0 ]] && pass "クラウドのテスト担当は、プッシュ済みの PR の版のままなら、verify を求めない（#621 と同じ）" || fail "クラウドの qa（$rc）"
+printf 'role=developer\nnumber=9\nstarted=%s\ntimebox_sec=3600\nlimit_sec=5400\n' "$(( $(date +%s) + 60 ))" >"$d/worker"
+rvq
+[[ $rc == 2 ]] && pass "クラウドの開発担当は、同じ形でも引き止める（対照）" || fail "クラウドの developer（$rc）"
+printf 'role=qa\nnumber=9\nstarted=%s\ntimebox_sec=3600\nlimit_sec=5400\n' "$(( $(date +%s) - 3600 ))" >"$d/worker"
+rvq
+[[ $rc == 2 ]] && pass "クラウドのテスト担当でも、起動の後のコミットなら引き止める（自分の書いたもの）" || fail "クラウドの qa、起動の後（$rc）"
+rm -f "$d/worker"
+awk '/^source \.claude\/hooks\/verify-state\.sh$/ { s = NR } /^verify_record_pass "\$verify_root" "\$verify_start_state"$/ { r = NR } /すべて通過/ { p = NR }
+  END { exit !(s && r && p && s < r && r < p) }' "$root/scripts/verify.sh" \
+  && pass "scripts/verify.sh は、すべて通ったときだけ、流し始めの状態を記録する" || fail "scripts/verify.sh の記録の位置"
+
+echo "== Agent ツールの止め（guard-pm-agent.sh）"
+guard="$root/.claude/hooks/guard-pm-agent.sh"
+rm -f "$d/pm-cycle"
+rc=0; printf '{}' | env -u ZERO_PM_CYCLE CLAUDE_CODE_REMOTE=true "$guard" 2>/dev/null || rc=$?
+[[ $rc == 0 ]] && pass "クラウドでも、PM の周の印がなければ止めない（担当のセッションの中継役）" || fail "印なし（$rc）"
+PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/pm-cycle-start.sh" >/dev/null 2>&1 || true
+rc=0; printf '{}' | env -u ZERO_PM_CYCLE CLAUDE_CODE_REMOTE=true "$guard" 2>/dev/null || rc=$?
+[[ $rc == 2 ]] && pass "クラウドの PM の周の印があれば止める" || fail "印あり（$rc）"
+rc=0; printf '{}' | env -u CLAUDE_CODE_REMOTE -u ZERO_PM_CYCLE "$guard" 2>/dev/null || rc=$?
+[[ $rc == 0 ]] && pass "クラウドでなければ、印があっても止めない" || fail "クラウドでない（$rc）"
+
+echo "== PM の周の始めの確かめ（pm-cycle-start.sh）"
+pcs() { rc=0; out="$(PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/pm-cycle-start.sh" 2>&1)" || rc=$?; }
+rm -f "$HOME/fake-audit" "$HOME/fake-usage-rc"
+pcs
+[[ $rc == 0 && "$out" == *"判定：続ける"* ]] && pass "緊急停止がなく、稼働中で、使用量が続行なら続ける（括弧の中の「停止」は見ない）" || fail "続ける（$rc：$out）"
+echo 12 >"$HOME/fake-audit"
+pcs
+[[ $rc == 3 && "$out" == *"#12"* ]] && pass "監視役の緊急停止が開いていれば止まる" || fail "緊急停止（$rc：$out）"
+rm -f "$HOME/fake-audit"
+status_line '- 運転：停止（オーナーの指示）'
+pcs
+[[ $rc == 3 && "$out" == *"運転設定が停止"* ]] && pass "origin の main の運転設定が停止なら止まる（手元の古い版では判断しない）" || fail "運転の停止（$rc：$out）"
+status_line '（運転の行がない）'
+pcs
+[[ $rc == 4 ]] && pass "運転設定の行がなければ、何もせずに終える" || fail "運転設定なし（$rc：$out）"
+status_line '- 運転：稼働中'
+echo 3 >"$HOME/fake-usage-rc"
+pcs
+[[ $rc == 4 && "$out" == *"使用量が上限"* ]] && pass "使用量が区切る段階なら、何もせずに終える" || fail "使用量の区切り（$rc：$out）"
+echo 4 >"$HOME/fake-usage-rc"
+pcs
+[[ $rc == 4 && "$out" == *"測れない"* ]] && pass "使用量を測れなければ、何もせずに終える" || fail "使用量を測れない（$rc：$out）"
+rm -f "$HOME/fake-usage-rc"
+
+echo "== 最終報告のコメント（worker-report.sh）"
+wr="$root/scripts/cloud/worker-report.sh"
+worker 3700 3600 5400; mkdir -p "$d/notified-timebox"; : >"$d/wrapup"; rm -f "$d/usage"
+rc=0; printf '%s\n' '作業の報告です。' '【レビュー結果】コード：承認' '対象：0123456789abcdef0123456789abcdef01234567' '@taiki510 に知らせる' '`rm -rf ~` $(date)' \
+  | PATH="$tmp/bin:$PATH" "$wr" developer '#5' session_01ABC >/dev/null 2>&1 || rc=$?
+p="$(cat "$HOME/posted" 2>/dev/null)"
+[[ $rc == 0 && "$(cat "$HOME/posted-to")" == "pr 5" ]] && pass "番号が PR なら PR にコメントする" || fail "PR へのコメント（$rc：$(cat "$HOME/posted-to" 2>/dev/null)）"
+[[ "$(sed -n 1p <<<"$p")" == "【最終報告】developer（クラウドの担当）" && "$(sed -n 2p <<<"$p")" == "セッション：session_01ABC" \
+  && "$(sed -n 3p <<<"$p")" == "終わり方：持ち時間を過ぎた（区切ったので、verify を通さずに終えられる）" ]] && pass "見出し・セッション・終わり方の行を付ける" || fail "見出し（$p）"
+grep -q '^【レビュー結果】' <<<"$p" && fail "報告の中の【レビュー結果】が行の頭に残った" || pass "報告の各行を引用にする（行の頭の【レビュー結果】を残さない）"
+[[ "$p" != *"@taiki510"* && "$p" == *"＠taiki510"* ]] && pass "@ を崩す（通知を飛ばさない）" || fail "@ の崩し（$p）"
+[[ "$p" == *'> `rm -rf ~` $(date)'* ]] && pass "報告の中の文をそのまま写す（シェルで解かない）" || fail "報告の写し（$p）"
+rc=0; printf 'x\n' | PATH="$tmp/bin:$PATH" "$wr" qa 9 session_01ABC >/dev/null 2>&1 || rc=$?
+[[ $rc == 0 && "$(cat "$HOME/posted-to")" == "issue 9" ]] && pass "番号が PR でなければ Issue にコメントする" || fail "Issue へのコメント（$rc）"
+for bad in "Developer 5 s1" "developer x s1" "developer 5 's 1'"; do
+  eval "set -- $bad"
+  if printf 'x\n' | PATH="$tmp/bin:$PATH" "$wr" "$@" >/dev/null 2>&1; then fail "正しくない引数を受けた（$bad）"; else pass "正しくない引数を断る（$bad）"; fi
+done
+
+echo "== 持ち時間と時間の上限（worker-start.sh）"
+ws="$root/scripts/cloud/worker-start.sh"
+for c in "30m 1800 3600" "90m 5400 8100" "2h 7200 10800" "150 9000 13500" "3h 10800 14400"; do
+  set -- $c
+  "$ws" developer 12 "$1" >/dev/null
+  b="$(sed -n 's/^timebox_sec=//p' "$d/worker")"; l="$(sed -n 's/^limit_sec=//p' "$d/worker")"
+  [[ "$b" == "$2" && "$l" == "$3" ]] && pass "持ち時間 $1 → 上限 $(( $3 / 60 ))分" || fail "持ち時間 $1（$b・$l）"
+done
+mkdir -p "$d/notified-timebox"
+"$ws" qa '#7' 1h >/dev/null
+[[ ! -e "$d/notified-timebox" && "$(sed -n 's/^number=//p' "$d/worker")" == 7 ]] && pass "前の知らせの印を消し、番号の # を外す" || fail "印・番号"
+for bad in "developer 1 5m" "developer 1 4h" "developer x 1h" "Developer 1 1h" "developer 1 1d"; do
+  set -- $bad
+  if "$ws" "$@" >/dev/null 2>&1; then fail "正しくない引数を受けた（$bad）"; else pass "正しくない引数を断る（$bad）"; fi
+done
+
+echo "== 設定への登録"
+s="$root/.claude/settings.json"
+jq -e '[.hooks.PreToolUse[] | select(.matcher == "*") | .hooks[].command] | any(test("cloud-agent-budget\\.sh"))' "$s" >/dev/null \
+  && pass "cloud-agent-budget.sh がすべての道具の PreToolUse に登録されている" || fail "cloud-agent-budget.sh の登録"
+jq -e '[.hooks.PreToolUse[] | select(.matcher | test("Agent")) | .hooks[].command] | any(test("guard-pm-agent\\.sh"))' "$s" >/dev/null \
+  && pass "guard-pm-agent.sh が Agent の PreToolUse に登録されている" || fail "guard-pm-agent.sh の登録"
+
+if (( fails > 0 )); then echo "失敗：$fails 件" >&2; exit 1; fi
+echo "すべて通った"

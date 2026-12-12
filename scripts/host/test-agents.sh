@@ -681,8 +681,9 @@ G -C "$Q" push -q origin dev/621-x
 QA_ID="$(date -u +%Y%m%dT%H%M%SZ)-qa-621"
 qv() { # qv <ZERO_AGENT_ID> [役割]：Stop フックを1回呼び、終了コードを rc、verify を流した回数を nv に入れる。役割を渡せば
   # settings.json の agent-role.sh stop から、渡さなければ役割の定義の require-verify.sh を直接呼ぶ。前に通った状態の記録は
-  # 消しておく（同じ状態の2回目は流し直さないので、消さないと条件ごとの判断を見られない）
-  rm -f "$QT"/zero-verify-*; : >"$F/verify-qa.log"
+  # 消しておく（同じ状態の2回目は流し直さないので、消さないと条件ごとの判断を見られない）。通った記録は、作業コピーの
+  # git のフォルダにある（#685）
+  rm -f "$QT"/zero-verify-* "$(G -C "$Q" rev-parse --absolute-git-dir)/zero-verify.passed"; : >"$F/verify-qa.log"
   if [[ -n "${2:-}" ]]; then
     echo "{\"cwd\":\"$Q\"}" | TMPDIR="$QT" ZERO_AGENT_ID="$1" ZERO_AGENT_ROLE="$2" "$hk/agent-role.sh" stop 2>/dev/null; rc=$?
   else
