@@ -17,6 +17,12 @@ export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 step() { printf '\n== %s ==\n' "$1"; }
 # shellcheck source=scripts/heavy-slot.sh
 source scripts/heavy-slot.sh
+# 通ったら、流し始めの作業コピーの状態を記録する（#685）。担当の終わりのフック（.claude/hooks/require-verify.sh）は、
+# 今の状態が記録と同じなら流し直さない。クラウドのセッションでは、終わりのフックは verify を流さず、この記録だけを確かめる
+# shellcheck source=.claude/hooks/verify-state.sh
+source .claude/hooks/verify-state.sh
+verify_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+verify_start_state="$(verify_worktree_state || true)"
 
 step "コンテナイメージの固定（ワークフローと compose.yaml の一致。検査そのものの試験も含む）"
 scripts/test-check-image-pins.sh
@@ -75,4 +81,5 @@ if [[ "${1:-}" == "--full" ]]; then
   heavy_slot_release
 fi
 
+verify_record_pass "$verify_root" "$verify_start_state"
 printf '\nverify: すべて通過\n'

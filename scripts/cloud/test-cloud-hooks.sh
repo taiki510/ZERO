@@ -2,7 +2,8 @@
 # クラウドの PM の周と担当のセッションで使うフックとスクリプトの試験（#677）。
 #   - .claude/hooks/cloud-agent-budget.sh：担当（サブエージェント）への持ち時間と使用量の知らせ、上限での止め
 #   - .claude/hooks/guard-pm-agent.sh：クラウドの PM の周の印があるときだけ Agent ツールを止める
-#   - .claude/hooks/require-verify.sh：区切りの印のあるクラウドの担当を引き止めない
+#   - .claude/hooks/require-verify.sh：区切りの印のあるクラウドの担当を引き止めない。クラウドでは終わりのフックで
+#     verify を流さず、scripts/verify.sh が通った記録（.claude/hooks/verify-state.sh）だけを確かめる（#685）
 #   - scripts/cloud/pm-cycle-start.sh：緊急停止・運転設定・使用量から、周を続けるかを決める
 #   - scripts/cloud/worker-start.sh：持ち時間から時間の上限を決める（scripts/agents.sh と同じ決め方）
 #   - scripts/cloud/worker-report.sh：担当の最終報告を、引用にしてコメントする
@@ -16,6 +17,10 @@ command -v jq >/dev/null 2>&1 || { echo "jq がありません。" >&2; exit 1; 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home"
+# verify の記録（require-verify.sh・verify-state.sh）を、本物の一時フォルダに残さない（#685。クラウドの試しで、
+# この試験の記録が担当の作業コピーの記録と並んで残り、紛らわしかった）
+export TMPDIR="$tmp/tmpdir"
+mkdir -p "$TMPDIR"
 mkdir -p "$HOME" "$tmp/src/scripts" "$tmp/src/docs/status" "$tmp/bin"
 d="$HOME/.local/state/zero/cloud"
 # 偽の使用量の確かめ：$HOME/fake-stage の段階を返し、$HOME/fake-usage-rc の終了コードで終わる
@@ -147,6 +152,55 @@ rv
 : >"$d/wrapup"
 rv
 [[ $rc == 0 ]] && pass "区切りの印があれば、引き止めない" || fail "印あり（$rc）"
+
+echo "== クラウドでは終わりのフックで verify を流さず、通った記録だけを確かめる（require-verify.sh・verify-state.sh。#685）"
+rm -f "$d/wrapup"
+vs="$root/.claude/hooks/verify-state.sh"
+# 偽の scripts/verify.sh：流されたら印を残し、$HOME/fake-verify-rc の終了コードで終わる
+git_t init -q "$tmp/wt2"
+mkdir -p "$tmp/wt2/scripts"
+cat >"$tmp/wt2/scripts/verify.sh" <<'EOF'
+#!/usr/bin/env bash
+: >"$HOME/verify-ran"
+exit "$(cat "$HOME/fake-verify-rc" 2>/dev/null || echo 0)"
+EOF
+chmod +x "$tmp/wt2/scripts/verify.sh"
+echo a >"$tmp/wt2/f"; git_t -C "$tmp/wt2" add -A; git_t -C "$tmp/wt2" commit -qm i; echo b >>"$tmp/wt2/f"
+wt2="$(git -C "$tmp/wt2" rev-parse --show-toplevel)"
+p2="$(bash -c 'source "$1"; verify_record_prefix "$2"' _ "$vs" "$wt2")"
+rv2() { rc=0; out="$(printf '{"cwd":"%s","agent_id":"a1"}' "$tmp/wt2" | env "$@" "$root/.claude/hooks/require-verify.sh" 2>&1)" || rc=$?; }
+# 前の停止の記録を10秒前にずらす（同じ停止の並行の呼び出しと見なされないように。2分以内の「し直し」になる）
+age_failed() { local st _t; read -r st _t <"$p2.failed"; echo "$st $(( ($(date +%s) - 10) * 1000000000 ))" >"$p2.failed"; }
+ran() { [[ -e "$HOME/verify-ran" ]] && echo 流した || echo 流していない; }
+rm -f "$HOME/verify-ran" "$HOME/fake-verify-rc"
+rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 2 && ! -e "$HOME/verify-ran" && "$out" == *"通った記録がありません"* ]] \
+  && pass "クラウドでは、通った記録がなければ verify を流さずに引き止める" || fail "記録なし（$rc、$(ran)）"
+age_failed; rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 2 && "$out" == *"2回目"* ]] && pass "クラウドで、し直しても引き止める（2回目）" || fail "2回目（$rc）"
+age_failed; rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 0 && ! -e "$HOME/verify-ran" ]] && pass "クラウドでも、3回目で終了を認める（仮想マシンと同じ）" || fail "3回目（$rc、$(ran)）"
+st2="$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")"
+bash -c 'source "$1"; verify_record_pass "$2" "$3"' _ "$vs" "$wt2" "$st2"
+rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 0 && ! -e "$HOME/verify-ran" ]] && pass "verify が今の状態で通った記録があれば、流さずに終えさせる" || fail "記録あり（$rc、$(ran)）"
+echo c >>"$tmp/wt2/f"
+rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 2 && ! -e "$HOME/verify-ran" ]] && pass "通った後に作業コピーが変わったら、また引き止める" || fail "変わった後（$rc、$(ran)）"
+# クラウドでなければ（仮想マシン）、今までどおりフックが verify を流す
+rm -f "$p2".*; echo 1 >"$HOME/fake-verify-rc"
+rv2 -u CLAUDE_CODE_REMOTE
+[[ $rc == 2 && -e "$HOME/verify-ran" ]] && pass "クラウドでなければ、フックが verify を流し、落ちたら引き止める" || fail "仮想マシンで落ちる（$rc、$(ran)）"
+rm -f "$p2".* "$HOME/verify-ran"; echo 0 >"$HOME/fake-verify-rc"
+rv2 -u CLAUDE_CODE_REMOTE
+[[ $rc == 0 && -e "$HOME/verify-ran" && "$(cat "$p2.passed" 2>/dev/null)" == "$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")" ]] \
+  && pass "クラウドでなければ、フックが verify を流し、通ったら記録を残す" || fail "仮想マシンで通る（$rc、$(ran)）"
+rm -f "$HOME/verify-ran"
+rv2 -u CLAUDE_CODE_REMOTE
+[[ $rc == 0 && ! -e "$HOME/verify-ran" ]] && pass "通った記録と同じ状態なら、仮想マシンでも流し直さない" || fail "仮想マシンで記録あり（$rc、$(ran)）"
+awk '/^source \.claude\/hooks\/verify-state\.sh$/ { s = NR } /^verify_record_pass "\$verify_root" "\$verify_start_state"$/ { r = NR } /すべて通過/ { p = NR }
+  END { exit !(s && r && p && s < r && r < p) }' "$root/scripts/verify.sh" \
+  && pass "scripts/verify.sh は、すべて通ったときだけ、流し始めの状態を記録する" || fail "scripts/verify.sh の記録の位置"
 
 echo "== Agent ツールの止め（guard-pm-agent.sh）"
 guard="$root/.claude/hooks/guard-pm-agent.sh"
