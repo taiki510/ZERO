@@ -6,6 +6,9 @@
 # 別プロセスの担当では、役割の定義と .claude/settings.json の両方からこのフックが呼ばれうる（ADR-0025）。Claude Code は
 # 同じ出来事のフックを並行に動かすので、作業コピーごとのロックで1つずつにし、同じ状態の確かめを2回しない。
 set -uo pipefail
+# 作業コピーの状態と verify の記録の置き場は、scripts/verify.sh と共有する（#685）
+# shellcheck source=.claude/hooks/verify-state.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/verify-state.sh" || exit 1
 
 # 今の時刻（ナノ秒。%N のない date では秒から作る）
 now() { local t; t="$(date +%s%N)"; [[ "$t" =~ ^[0-9]+$ ]] || t="$(( $(date +%s) * 1000000000 ))"; echo "$t"; }
@@ -33,6 +36,13 @@ if [[ "${ZERO_AGENT_ID:-}" =~ ^[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*-[0-9]+(-[0-9]+)?$
     && -f "$HOME/.local/state/zero/agents/$ZERO_AGENT_ID/wrapup" ]]; then
   exit 0
 fi
+# クラウドの担当のセッションで、区切りを知らせた担当（持ち時間・使用量のフックか、PM の【区切り】を渡した中継役が
+# 印 wrapup を付ける。.claude/hooks/cloud-agent-budget.sh、.claude/skills/pm-cycle/cloud-worker.md）も同じく引き止めない
+# （#680 のレビュー。引き止めると、時間の上限で道具を止められた担当が verify で何度も止められ、終われない）
+if [[ "${CLAUDE_CODE_REMOTE:-}" == true && -f "$HOME/.local/state/zero/cloud/worker" \
+    && -e "$HOME/.local/state/zero/cloud/wrapup" ]]; then
+  exit 0
+fi
 cwd="$(jq -r '.cwd // empty' <<<"$input")"
 cd "${cwd:-.}" 2>/dev/null || exit 0
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
@@ -48,20 +58,34 @@ fi
 # ファイルを変えずに終える。そのときの作業コピーは GitHub にあるPRの版そのもので、その版はPRのCIが同じ検査で
 # 確かめ、取り込みの検査（check-merge-ready.sh）もCIが通ったことを求める。ここで流し直しても関門は強くならず、
 # 同じ仮想マシンで動くCIを遅らせるだけなので、次のすべてに当たるときは流さない（#621）。
-#   1. 担当の役割が qa（scripts/agents.sh が付けた ZERO_AGENT_ID の役割の部分。Agent ツールの担当と端末のセッションにはない）
+#   1. 担当の役割が qa（scripts/agents.sh が付けた ZERO_AGENT_ID の役割の部分。クラウドでは、中継役が
+#      scripts/cloud/worker-start.sh で作った担当の記録の role。#685 のレビュー。Agent ツールの担当と端末のセッションにはない）
 #   2. 未コミットの変更と、追跡していないファイルがない
 #   3. HEAD が、今のブランチの origin/<ブランチ>（GitHub から取ってきた・プッシュした先端）と同じ
 #   4. HEAD のコミットが、担当の起動（ZERO_AGENT_ID の時刻）より前に作られた。担当が受入テストや試験の直しを
 #      コミットしてプッシュした後は 3 にも当たるが、自分の書いたものなので今までどおり流す
 # どれかを確かめられないとき（ID の形が違う、ブランチにいない、日時を読めない）は流す側に倒す。
 qa_on_pushed_pr() {
-  local id_re='^([0-9]{8})T([0-9]{6})Z-([a-z][a-z-]*)-[0-9]+(-[0-9]+)?$' started branch remote committed
-  [[ "${ZERO_AGENT_ID:-}" =~ $id_re && "${BASH_REMATCH[3]}" == qa ]] || return 1
-  started="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  local id_re='^([0-9]{8})T([0-9]{6})Z-([a-z][a-z-]*)-[0-9]+(-[0-9]+)?$' started="" started_epoch="" branch remote committed
+  local cw="$HOME/.local/state/zero/cloud/worker"
+  if [[ "${ZERO_AGENT_ID:-}" =~ $id_re && "${BASH_REMATCH[3]}" == qa ]]; then
+    started="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  elif [[ "${CLAUDE_CODE_REMOTE:-}" == true && -f "$cw" && "$(sed -n 's/^role=//p' "$cw")" == qa ]]; then
+    started_epoch="$(sed -n 's/^started=//p' "$cw")"
+    [[ "$started_epoch" =~ ^[0-9]+$ ]] || return 1
+  else
+    return 1
+  fi
   [[ -z "$(git status --porcelain --untracked-files=normal 2>/dev/null)" ]] || return 1
   branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)" && [[ -n "$branch" ]] || return 1
   remote="$(git rev-parse --verify --quiet "refs/remotes/origin/${branch}^{commit}" 2>/dev/null)" || return 1
   [[ "$(git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)" == "$remote" ]] || return 1
+  # クラウド：担当の記録の起動時刻（UNIX 時刻）と、コミットした時刻を比べる
+  if [[ -n "$started_epoch" ]]; then
+    committed="$(git log -1 --no-show-signature --format=%ct HEAD 2>/dev/null)"
+    [[ "$committed" =~ ^[0-9]+$ ]] && (( committed < started_epoch ))
+    return
+  fi
   # コミットした日時（UTC）を ID の時刻と同じ並びの14桁にして比べる（日付の読み取りの GNU と BSD の違いを避ける）
   committed="$(TZ=UTC git log -1 --no-show-signature --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD 2>/dev/null)"
   [[ "$committed" =~ ^[0-9]{14}$ ]] && (( 10#$committed < 10#$started ))
@@ -70,8 +94,7 @@ if qa_on_pushed_pr; then
   exit 0
 fi
 
-key="$(printf '%s' "$root" | shasum | cut -c1-16)"
-prefix="${TMPDIR:-/tmp}/zero-verify-${key}"
+prefix="$(verify_record_prefix "$root")"
 counter="${prefix}.count"
 # 記録の時刻 $1 が、この呼び出しと同じ停止のもの（並行のもう一方が書いた）か。ロックを待っている間に書かれたか、
 # 呼ばれる少し前（parallel_window 以内）に書かれたもの
@@ -83,11 +106,13 @@ if command -v flock >/dev/null 2>&1; then
 fi
 failures="$(cat "$counter" 2>/dev/null || echo 0)"
 
-# 作業コピーの今の状態（HEAD、変更、追跡していないファイルの中身）
-state="$({ git rev-parse HEAD; git status --porcelain; git diff HEAD --no-ext-diff --no-textconv
-  git ls-files -o --exclude-standard -z | xargs -0 -r shasum; } 2>/dev/null | shasum | cut -c1-40)"
-# 前に verify が通った状態と同じなら、流し直さない
-if [[ -n "$state" && "$(cat "${prefix}.passed" 2>/dev/null)" == "$state" ]]; then
+# 作業コピーの今の状態（追跡しているファイルと、追跡していないファイルの中身。コミットの有無には左右されない）
+state="$(verify_worktree_state)"
+# 前に verify が通った状態と同じなら、流し直さない（このフックが流して通したときと、担当が自分で流した
+# scripts/verify.sh が通ったときに記録が残る。#685）
+# （担当が流したときは、一時フォルダが違えば失敗の数えが残るので、ここで片付ける）
+if [[ -n "$state" && "$(cat "$(verify_passed_file "$root")" 2>/dev/null)" == "$state" ]]; then
+  verify_record_pass "$root" "$state"
   exit 0
 fi
 # 並行に呼ばれた先の方が、この呼び出しを待たせている間に3回目として終了を認めたなら、こちらも認める
@@ -149,6 +174,15 @@ if [[ -n "$state" && "${failed_state:-}" == "$state" && "${failed_at:-}" =~ ^[0-
   fi
 fi
 
+# クラウドのセッション（CLAUDE_CODE_REMOTE=true）では、終わりのフックで verify を流さない（#685）。背景の担当は、
+# 10分進みがないとフックごと打ち切られ（2026-12-12 の試しで hook_cancelled、600秒）、verify（クラウドで約40分）を
+# 流し終えられないため。担当が自分で流した scripts/verify.sh が今の状態で通った記録（上の .passed）がなければ、
+# 流さずに引き止める。3回目で終了を認める点は、仮想マシンと同じ（担当は最終報告に「verify 未通過」と原因を書く）
+if [[ "${CLAUDE_CODE_REMOTE:-}" == true ]]; then
+  echo "この作業コピーの今の状態で scripts/verify.sh が通った記録がありません。クラウドのセッションでは、終わりのフックは verify を流しません（10分で打ち切られるため。#685）。scripts/verify.sh を自分で流して通してから終えてください（約40分かかるので、裏で流して終わりを待つ。通った後にファイルの中身を変えたら、流し直す。コミットするだけなら流し直さなくてよい）。" >"${prefix}.failed.log"
+  count_failure
+fi
+
 log="$(mktemp)"
 # ロックの記述子8は verify に渡さない（dotnet build が裏に残す MSBuild のノードなどが引き継ぐと、そのプロセスが
 # 終わるまでロックが外れず、次の確かめが待たされるため。scripts/pm-cycle.sh の 9>&- と同じ理由）
@@ -157,8 +191,8 @@ wait_until=$(( started / 1000000000 + hook_timeout - heavy_reserve - 60 ))
 ZERO_HEAVY_WAIT_UNTIL="$wait_until" scripts/verify.sh 8>&- >"$log" 2>&1
 rc=$?
 if (( rc == 0 )); then
-  rm -f "$counter" "$log" "${prefix}.failed" "${prefix}.failed.log" "${prefix}.released" "${prefix}.noslot" "${prefix}.noslot.log"
-  echo "$state" >"${prefix}.passed"
+  rm -f "$log"
+  verify_record_pass "$root" "$state"
   exit 0
 fi
 if (( rc == 75 )) && grep -q '^heavy-slot: 待ちの上限' "$log"; then
