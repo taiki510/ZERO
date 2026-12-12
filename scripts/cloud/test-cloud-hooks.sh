@@ -6,6 +6,7 @@
 #     verify を流さず、scripts/verify.sh が通った記録（.claude/hooks/verify-state.sh）だけを確かめる（#685）
 #   - scripts/cloud/pm-cycle-start.sh：緊急停止・運転設定・当番・使用量から、周を続けるかを決める
 #   - scripts/cloud/duty-handover.sh：使用量の上限で、当番を次のメンバーに渡す（docs/status/duty.md。#687）
+#   - scripts/cloud/duty-check.sh：周の途中で当番がまだ自分かを確かめ直す（#687）
 #   - scripts/cloud/worker-start.sh：持ち時間から時間の上限を決める（scripts/agents.sh と同じ決め方）
 #   - scripts/cloud/worker-report.sh：担当の最終報告を、引用にしてコメントする
 #   - .claude/settings.json に登録してあること
@@ -344,7 +345,16 @@ doc="$(origin_duty)"
 dh M1
 [[ $rc == 1 ]] && pass "呼び名の形が違えば何もしない" || fail "呼び名の形（$rc）"
 git -C "$tmp/proj" worktree list | grep -q zero-duty && fail "一時の作業コピーが残った" || pass "一時の作業コピーを片付ける"
+dc() { rc=0; out="$(CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/duty-check.sh" "$@" 2>&1)" || rc=$?; }
+duty_doc m2 "m1 m2"
+dc m2; [[ $rc == 0 ]] && pass "当番の確かめ直し：当番なら0" || fail "確かめ直し・当番（$rc：$out）"
+dc m1; [[ $rc == 5 ]] && pass "当番の確かめ直し：周の途中で当番が替わっていれば5" || fail "確かめ直し・交代（$rc：$out）"
+printf -- '- 当番：m1 \n- 交代の順：m1 m2\n' >"$tmp/src/docs/status/duty.md"; git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm sp
+dc m1; [[ $rc == 0 ]] && pass "当番の確かめ直し：行の末尾の空白は、周の始めと同じく無視する" || fail "確かめ直し・空白（$rc：$out）"
+pcs m1; [[ $rc == 0 ]] && pass "周の始めも、行の末尾の空白を無視する（判定がそろう）" || fail "周の始め・空白（$rc：$out）"
+dc; [[ $rc == 4 ]] && pass "当番の確かめ直し：呼び名がなければ4" || fail "確かめ直し・呼び名（$rc）"
 rm -f "$tmp/src/docs/status/duty.md"; git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm rm-duty
+dc m1; [[ $rc == 4 ]] && pass "当番の確かめ直し：記録がなければ4" || fail "確かめ直し・記録なし（$rc：$out）"
 pcs m1
 [[ $rc == 4 && "$out" == *"duty.md がない"* ]] && pass "当番の記録がなければ、何もせずに終える（ほかのアカウントの PM と重ならないように）" || fail "当番の記録なし（$rc：$out）"
 duty_doc m1 m1
