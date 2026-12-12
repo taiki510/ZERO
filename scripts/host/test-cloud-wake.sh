@@ -214,14 +214,21 @@ run
 ago last-attempt 3000; ago last-fire 3000
 run
 [[ "$(fired_n)" == 10 ]] && pass "停止の間は、起こせた後は起こさない" || fail "停止の間（$(fired_n)）"
+ago stop-second 1000
+run
+[[ "$(fired_n)" == 11 && "$(last_text)" == *"区切りに従わずに動いている担当を止めてください"* ]] \
+  && pass "停止の15分後に、もう1回だけ起こす（区切りに従わない担当を止めるため）" || fail "停止の15分後（$(fired_n)：$(last_text)）"
+ago last-attempt 3000; ago last-fire 3000
+run
+[[ "$(fired_n)" == 11 ]] && pass "停止の2回目の後は、もう起こさない" || fail "停止の2回目の後（$(fired_n)）"
 commit_origin docs/status/STATUS.md "$(printf '# 状況\n\n- 運転：稼働中（説明に停止の語があってもよい）\n')"
 run
-[[ "$(fired_n)" == 11 && "$(last_text)" == *"見回り"* ]] && pass "稼働中に戻れば起こす（括弧の中の「停止」は見ない）" || fail "稼働中に戻る（$(fired_n)：$(last_text)）"
+[[ "$(fired_n)" == 12 && "$(last_text)" == *"見回り"* ]] && pass "稼働中に戻れば起こす（括弧の中の「停止」は見ない）" || fail "稼働中に戻る（$(fired_n)：$(last_text)）"
 echo 77 >"$HOME/fake-audit"
 run
-[[ "$(fired_n)" == 12 && "$(last_text)" == *"緊急停止（#77）"* ]] && pass "監視役の緊急停止に入ったら、1回だけ起こす" || fail "緊急停止（$(fired_n)：$(last_text)）"
+[[ "$(fired_n)" == 13 && "$(last_text)" == *"緊急停止（#77）"* ]] && pass "監視役の緊急停止に入ったら、1回だけ起こす" || fail "緊急停止（$(fired_n)：$(last_text)）"
 run
-[[ "$(fired_n)" == 12 ]] && pass "緊急停止の間は起こさない" || fail "緊急停止の間（$(fired_n)）"
+[[ "$(fired_n)" == 13 ]] && pass "緊急停止の間は起こさない" || fail "緊急停止の間（$(fired_n)）"
 rm -f "$HOME/fake-audit"
 
 echo "== PM の周の記録と止まりの見張り"
