@@ -60,6 +60,9 @@ step "取り込み前の検査とフックの試験"
 step "トークンを外へ送らせない設定とフックの試験"
 .claude/hooks/test-guard-credentials.sh
 
+step "役割ごとの関門のフックの試験（Agent ツールで動かした担当を含む）"
+.claude/hooks/test-agent-role.sh
+
 step "画面: lint・型検査・テスト・ビルド"
 (cd web && npm ci --no-audit --no-fund && npm run check)
 
