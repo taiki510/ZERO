@@ -13,6 +13,9 @@ if ! command -v dotnet >/dev/null 2>&1 && [[ -x "$HOME/.dotnet/dotnet" ]]; then
   export PATH="$HOME/.dotnet:$PATH"
 fi
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+# 中の試験は、CI と同じくクラウドの印なしで流す。印で振る舞いを変えるフック（require-verify.sh など）を呼ぶ試験が、
+# クラウドのセッションでだけ落ちるため（#679・#685 のレビュー）。クラウドの振る舞いの試験は、印を自分で付けて呼ぶ
+unset CLAUDE_CODE_REMOTE
 
 step() { printf '\n== %s ==\n' "$1"; }
 # shellcheck source=scripts/heavy-slot.sh

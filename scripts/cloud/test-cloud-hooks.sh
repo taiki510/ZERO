@@ -168,6 +168,8 @@ chmod +x "$tmp/wt2/scripts/verify.sh"
 echo a >"$tmp/wt2/f"; git_t -C "$tmp/wt2" add -A; git_t -C "$tmp/wt2" commit -qm i; echo b >>"$tmp/wt2/f"
 wt2="$(git -C "$tmp/wt2" rev-parse --show-toplevel)"
 p2="$(bash -c 'source "$1"; verify_record_prefix "$2"' _ "$vs" "$wt2")"
+pf2="$(bash -c 'source "$1"; verify_passed_file "$2"' _ "$vs" "$wt2")"
+[[ "$pf2" == "$wt2/.git/zero-verify.passed" ]] && pass "通った記録は、作業コピーの git のフォルダに置く（一時フォルダに左右されない）" || fail "記録の置き場（$pf2）"
 rv2() { rc=0; out="$(printf '{"cwd":"%s","agent_id":"a1"}' "$tmp/wt2" | env "$@" "$root/.claude/hooks/require-verify.sh" 2>&1)" || rc=$?; }
 # 前の停止の記録を10秒前にずらす（同じ停止の並行の呼び出しと見なされないように。2分以内の「し直し」になる）
 age_failed() { local st _t; read -r st _t <"$p2.failed"; echo "$st $(( ($(date +%s) - 10) * 1000000000 ))" >"$p2.failed"; }
@@ -181,23 +183,56 @@ age_failed; rv2 CLAUDE_CODE_REMOTE=true
 age_failed; rv2 CLAUDE_CODE_REMOTE=true
 [[ $rc == 0 && ! -e "$HOME/verify-ran" ]] && pass "クラウドでも、3回目で終了を認める（仮想マシンと同じ）" || fail "3回目（$rc、$(ran)）"
 st2="$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")"
-bash -c 'source "$1"; verify_record_pass "$2" "$3"' _ "$vs" "$wt2" "$st2"
+# 担当の Bash の道具が、フックと違う一時フォルダで verify.sh を流したときの形で記録する
+mkdir -p "$tmp/other-tmp"
+TMPDIR="$tmp/other-tmp" bash -c 'source "$1"; verify_record_pass "$2" "$3"' _ "$vs" "$wt2" "$st2"
+echo 1 >"$p2.count"
 rv2 CLAUDE_CODE_REMOTE=true
-[[ $rc == 0 && ! -e "$HOME/verify-ran" ]] && pass "verify が今の状態で通った記録があれば、流さずに終えさせる" || fail "記録あり（$rc、$(ran)）"
+[[ $rc == 0 && ! -e "$HOME/verify-ran" && ! -e "$p2.count" ]] \
+  && pass "verify が今の状態で通った記録があれば（一時フォルダが違っても）、流さずに終えさせ、失敗の数えを片付ける" || fail "記録あり（$rc、$(ran)）"
+# 開発担当の手順どおり、verify を通してから同じ中身をコミットしても、記録は使える（#685 のレビュー）
+git_t -C "$tmp/wt2" add -A; git_t -C "$tmp/wt2" commit -qm c2
+rv2 CLAUDE_CODE_REMOTE=true
+[[ $rc == 0 && ! -e "$HOME/verify-ran" ]] && pass "verify を通してから同じ中身をコミットしても、流さずに終えさせる" || fail "コミットの後（$rc、$(ran)）"
 echo c >>"$tmp/wt2/f"
 rv2 CLAUDE_CODE_REMOTE=true
 [[ $rc == 2 && ! -e "$HOME/verify-ran" ]] && pass "通った後に作業コピーが変わったら、また引き止める" || fail "変わった後（$rc、$(ran)）"
+echo new >"$tmp/wt2/untracked.txt"
+st_u="$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")"
+echo changed >"$tmp/wt2/untracked.txt"
+[[ -n "$st_u" && "$st_u" != "$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")" ]] \
+  && pass "追跡していないファイルの中身が変わっても、状態が変わる" || fail "追跡していないファイル"
+[[ -z "$(git -C "$tmp/wt2" diff --cached --name-only)" ]] && pass "状態を作っても、本物の索引は変えない" || fail "索引が変わった"
+rm -f "$tmp/wt2/untracked.txt"
 # クラウドでなければ（仮想マシン）、今までどおりフックが verify を流す
-rm -f "$p2".*; echo 1 >"$HOME/fake-verify-rc"
+rm -f "$p2".* "$pf2"; echo 1 >"$HOME/fake-verify-rc"
 rv2 -u CLAUDE_CODE_REMOTE
 [[ $rc == 2 && -e "$HOME/verify-ran" ]] && pass "クラウドでなければ、フックが verify を流し、落ちたら引き止める" || fail "仮想マシンで落ちる（$rc、$(ran)）"
-rm -f "$p2".* "$HOME/verify-ran"; echo 0 >"$HOME/fake-verify-rc"
+rm -f "$p2".* "$pf2" "$HOME/verify-ran"; echo 0 >"$HOME/fake-verify-rc"
 rv2 -u CLAUDE_CODE_REMOTE
-[[ $rc == 0 && -e "$HOME/verify-ran" && "$(cat "$p2.passed" 2>/dev/null)" == "$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")" ]] \
+[[ $rc == 0 && -e "$HOME/verify-ran" && "$(cat "$pf2" 2>/dev/null)" == "$(cd "$tmp/wt2" && bash -c 'source "$1"; verify_worktree_state' _ "$vs")" ]] \
   && pass "クラウドでなければ、フックが verify を流し、通ったら記録を残す" || fail "仮想マシンで通る（$rc、$(ran)）"
 rm -f "$HOME/verify-ran"
 rv2 -u CLAUDE_CODE_REMOTE
 [[ $rc == 0 && ! -e "$HOME/verify-ran" ]] && pass "通った記録と同じ状態なら、仮想マシンでも流し直さない" || fail "仮想マシンで記録あり（$rc、$(ran)）"
+grep -qx 'unset CLAUDE_CODE_REMOTE' "$root/scripts/verify.sh" \
+  && pass "scripts/verify.sh は、中の試験をクラウドの印なしで流す（印で振る舞いを変えるフックの試験が落ちないように）" || fail "verify.sh の印の扱い"
+# クラウドのテスト担当：版を変えない動作確認（プッシュ済みの PR の版のまま、起動より前のコミット）では verify を求めない
+git_t init -q -b main "$tmp/qa-origin"; echo q >"$tmp/qa-origin/f"; git_t -C "$tmp/qa-origin" add -A; git_t -C "$tmp/qa-origin" commit -qm q
+git_t -C "$tmp/qa-origin" switch -qc pr; echo p >>"$tmp/qa-origin/f"; git_t -C "$tmp/qa-origin" commit -qam p
+git_t clone -q -b pr "$tmp/qa-origin" "$tmp/qa"
+rvq() { rc=0; printf '{"cwd":"%s","agent_id":"a1"}' "$tmp/qa" | env -u ZERO_AGENT_ID CLAUDE_CODE_REMOTE=true "$root/.claude/hooks/require-verify.sh" >/dev/null 2>&1 || rc=$?; }
+rm -f "$d/wrapup"
+printf 'role=qa\nnumber=9\nstarted=%s\ntimebox_sec=3600\nlimit_sec=5400\n' "$(( $(date +%s) + 60 ))" >"$d/worker"
+rvq
+[[ $rc == 0 ]] && pass "クラウドのテスト担当は、プッシュ済みの PR の版のままなら、verify を求めない（#621 と同じ）" || fail "クラウドの qa（$rc）"
+printf 'role=developer\nnumber=9\nstarted=%s\ntimebox_sec=3600\nlimit_sec=5400\n' "$(( $(date +%s) + 60 ))" >"$d/worker"
+rvq
+[[ $rc == 2 ]] && pass "クラウドの開発担当は、同じ形でも引き止める（対照）" || fail "クラウドの developer（$rc）"
+printf 'role=qa\nnumber=9\nstarted=%s\ntimebox_sec=3600\nlimit_sec=5400\n' "$(( $(date +%s) - 3600 ))" >"$d/worker"
+rvq
+[[ $rc == 2 ]] && pass "クラウドのテスト担当でも、起動の後のコミットなら引き止める（自分の書いたもの）" || fail "クラウドの qa、起動の後（$rc）"
+rm -f "$d/worker"
 awk '/^source \.claude\/hooks\/verify-state\.sh$/ { s = NR } /^verify_record_pass "\$verify_root" "\$verify_start_state"$/ { r = NR } /すべて通過/ { p = NR }
   END { exit !(s && r && p && s < r && r < p) }' "$root/scripts/verify.sh" \
   && pass "scripts/verify.sh は、すべて通ったときだけ、流し始めの状態を記録する" || fail "scripts/verify.sh の記録の位置"

@@ -105,5 +105,5 @@ PM の周を、仮想マシンでなく Anthropic のクラウド（クラウド
      ZERO の PM の周です。まず scripts/cloud/pm-cycle-start.sh を実行してください。終了コードが0なら、.claude/skills/pm-cycle/SKILL.md と .claude/skills/pm-cycle/cloud.md を読み、クラウドでの読み替えに従って1周を行ってください。3なら cloud.md の手順0と「止まっているとき」だけを行い、4なら何もせずに終えてください。実行方法=クラウド
      PM の周の定期実行の ID：<trig_…>
      ```
-2. 止めるときは `update_trigger` で `enabled: false` にする（`delete_trigger` は、その定期実行が作ったセッションもすべて消すので使わない）。段階1の試し（#674）の後は止めておく。仮想マシンの PM が動いている間に毎時の周も動くと、PM が2つ重なる。
+2. 止めるときは `update_trigger` で `enabled: false` にする（`delete_trigger` は、その定期実行が作ったセッションもすべて消すので使わない）。仮想マシンの PM の連続運転（`zero-pm-loop`）が動いている間は止めておく。両方が動くと、PM が2つ重なる。クラウドへ切り替えるときは、先に仮想マシンの連続運転を止めてから（`docs/process/host-setup.md` の「止め方・戻し方」）、この定期実行を動かす。
 3. 1時間に起こせるのは、1つの定期実行につき30回まで（毎時の分を含む）。仮想マシンの PM の周は、多い時間で1時間に24回だった。

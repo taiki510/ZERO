@@ -58,20 +58,34 @@ fi
 # ファイルを変えずに終える。そのときの作業コピーは GitHub にあるPRの版そのもので、その版はPRのCIが同じ検査で
 # 確かめ、取り込みの検査（check-merge-ready.sh）もCIが通ったことを求める。ここで流し直しても関門は強くならず、
 # 同じ仮想マシンで動くCIを遅らせるだけなので、次のすべてに当たるときは流さない（#621）。
-#   1. 担当の役割が qa（scripts/agents.sh が付けた ZERO_AGENT_ID の役割の部分。Agent ツールの担当と端末のセッションにはない）
+#   1. 担当の役割が qa（scripts/agents.sh が付けた ZERO_AGENT_ID の役割の部分。クラウドでは、中継役が
+#      scripts/cloud/worker-start.sh で作った担当の記録の role。#685 のレビュー。Agent ツールの担当と端末のセッションにはない）
 #   2. 未コミットの変更と、追跡していないファイルがない
 #   3. HEAD が、今のブランチの origin/<ブランチ>（GitHub から取ってきた・プッシュした先端）と同じ
 #   4. HEAD のコミットが、担当の起動（ZERO_AGENT_ID の時刻）より前に作られた。担当が受入テストや試験の直しを
 #      コミットしてプッシュした後は 3 にも当たるが、自分の書いたものなので今までどおり流す
 # どれかを確かめられないとき（ID の形が違う、ブランチにいない、日時を読めない）は流す側に倒す。
 qa_on_pushed_pr() {
-  local id_re='^([0-9]{8})T([0-9]{6})Z-([a-z][a-z-]*)-[0-9]+(-[0-9]+)?$' started branch remote committed
-  [[ "${ZERO_AGENT_ID:-}" =~ $id_re && "${BASH_REMATCH[3]}" == qa ]] || return 1
-  started="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  local id_re='^([0-9]{8})T([0-9]{6})Z-([a-z][a-z-]*)-[0-9]+(-[0-9]+)?$' started="" started_epoch="" branch remote committed
+  local cw="$HOME/.local/state/zero/cloud/worker"
+  if [[ "${ZERO_AGENT_ID:-}" =~ $id_re && "${BASH_REMATCH[3]}" == qa ]]; then
+    started="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  elif [[ "${CLAUDE_CODE_REMOTE:-}" == true && -f "$cw" && "$(sed -n 's/^role=//p' "$cw")" == qa ]]; then
+    started_epoch="$(sed -n 's/^started=//p' "$cw")"
+    [[ "$started_epoch" =~ ^[0-9]+$ ]] || return 1
+  else
+    return 1
+  fi
   [[ -z "$(git status --porcelain --untracked-files=normal 2>/dev/null)" ]] || return 1
   branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)" && [[ -n "$branch" ]] || return 1
   remote="$(git rev-parse --verify --quiet "refs/remotes/origin/${branch}^{commit}" 2>/dev/null)" || return 1
   [[ "$(git rev-parse --verify --quiet 'HEAD^{commit}' 2>/dev/null)" == "$remote" ]] || return 1
+  # クラウド：担当の記録の起動時刻（UNIX 時刻）と、コミットした時刻を比べる
+  if [[ -n "$started_epoch" ]]; then
+    committed="$(git log -1 --no-show-signature --format=%ct HEAD 2>/dev/null)"
+    [[ "$committed" =~ ^[0-9]+$ ]] && (( committed < started_epoch ))
+    return
+  fi
   # コミットした日時（UTC）を ID の時刻と同じ並びの14桁にして比べる（日付の読み取りの GNU と BSD の違いを避ける）
   committed="$(TZ=UTC git log -1 --no-show-signature --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD 2>/dev/null)"
   [[ "$committed" =~ ^[0-9]{14}$ ]] && (( 10#$committed < 10#$started ))
@@ -96,7 +110,9 @@ failures="$(cat "$counter" 2>/dev/null || echo 0)"
 state="$(verify_worktree_state)"
 # 前に verify が通った状態と同じなら、流し直さない（このフックが流して通したときと、担当が自分で流した
 # scripts/verify.sh が通ったときに記録が残る。#685）
-if [[ -n "$state" && "$(cat "${prefix}.passed" 2>/dev/null)" == "$state" ]]; then
+# （担当が流したときは、一時フォルダが違えば失敗の数えが残るので、ここで片付ける）
+if [[ -n "$state" && "$(cat "$(verify_passed_file "$root")" 2>/dev/null)" == "$state" ]]; then
+  verify_record_pass "$root" "$state"
   exit 0
 fi
 # 並行に呼ばれた先の方が、この呼び出しを待たせている間に3回目として終了を認めたなら、こちらも認める
@@ -163,7 +179,7 @@ fi
 # 流し終えられないため。担当が自分で流した scripts/verify.sh が今の状態で通った記録（上の .passed）がなければ、
 # 流さずに引き止める。3回目で終了を認める点は、仮想マシンと同じ（担当は最終報告に「verify 未通過」と原因を書く）
 if [[ "${CLAUDE_CODE_REMOTE:-}" == true ]]; then
-  echo "この作業コピーの今の状態で scripts/verify.sh が通った記録がありません。クラウドのセッションでは、終わりのフックは verify を流しません（10分で打ち切られるため。#685）。scripts/verify.sh を自分で流して通してから終えてください（約40分。Bash の道具でそのまま流してよい。通った後にファイルやコミットを変えたら、流し直す）。" >"${prefix}.failed.log"
+  echo "この作業コピーの今の状態で scripts/verify.sh が通った記録がありません。クラウドのセッションでは、終わりのフックは verify を流しません（10分で打ち切られるため。#685）。scripts/verify.sh を自分で流して通してから終えてください（約40分かかるので、裏で流して終わりを待つ。通った後にファイルやコミットを変えたら、流し直す）。" >"${prefix}.failed.log"
   count_failure
 fi
 
