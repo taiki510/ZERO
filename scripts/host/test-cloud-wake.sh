@@ -198,37 +198,39 @@ run
 chmod 600 "$HOME/.config/zero/cloud-routines"
 
 echo "== 停止と緊急停止"
+# 当番は m3、交代の順は m1 m2 m3（3人ともトークンあり）。起こした先は fired の URL で数える
 commit_origin docs/status/STATUS.md "$(printf '# 状況\n\n- 運転：停止（オーナーの指示）\n')"
 for _ in 1 2 3 4 5 6 7 8 9 10; do date +%s; done >"$w/fires"
-ago last-attempt 400
+n0="$(fired_n)"
 echo 429 >"$HOME/fire-code"
 run
-[[ "$(fired_n)" == 9 ]] && pass "停止に入ったら、1時間の上限に着いていても起こしに行く" || fail "停止と上限（$(fired_n)）"
+[[ "$(( $(fired_n) - n0 ))" == 3 && "$(tail -n 3 "$HOME/fired" | head -n 1)" == *trig_CCC* ]] \
+  && pass "停止に入ったら、1時間の上限に着いていても、当番を先に交代の順の全員を起こしに行く" || fail "停止に入った（$(( $(fired_n) - n0 ))）"
 rm -f "$HOME/fire-code"
 run
-[[ "$(fired_n)" == 9 ]] && pass "断られた後は、停止でも間隔の下限まで試し直さない" || fail "停止の試し直しの間隔（$(fired_n)）"
-ago last-attempt 400
+[[ "$(( $(fired_n) - n0 ))" == 3 ]] && pass "次の回までは、断られても起こし直さない（毎分 API を叩かない）" || fail "停止の起こし直しの間隔（$(( $(fired_n) - n0 ))）"
+ago stop-next 0
 run
-[[ "$(fired_n)" == 10 && "$(last_text)" == *"運転設定の停止"* ]] && pass "停止の起こしが断られたら、間隔の下限の後に起こし直す（黙って落とさない）" || fail "停止に入った（$(fired_n)：$(last_text)）"
+[[ "$(( $(fired_n) - n0 ))" == 6 && "$(last_text)" == *"運転設定の停止"*"区切りから10分を過ぎて動いている担当は止めてください"* ]] \
+  && pass "停止の間は15分ごとに、全員をもう一度起こす（断られた起こしも、区切りに従わない担当もここで拾う）" || fail "停止の次の回（$(( $(fired_n) - n0 ))：$(last_text)）"
+grep -q trig_AAA <(tail -n 3 "$HOME/fired") && grep -q trig_BBB <(tail -n 3 "$HOME/fired") \
+  && pass "当番でないメンバー（前の当番のアカウントの担当）にも届ける" || fail "当番でないメンバー"
 : >"$w/fires"
 ago last-attempt 3000; ago last-fire 3000
 run
-[[ "$(fired_n)" == 10 ]] && pass "停止の間は、起こせた後は起こさない" || fail "停止の間（$(fired_n)）"
-ago stop-second 1000
+[[ "$(( $(fired_n) - n0 ))" == 6 ]] && pass "停止の間、次の回の前は起こさない（見回りもしない）" || fail "停止の間（$(( $(fired_n) - n0 ))）"
+ago stop-since 16300; ago stop-next 0
 run
-[[ "$(fired_n)" == 11 && "$(last_text)" == *"区切りに従わずに動いている担当を止めてください"* ]] \
-  && pass "停止の15分後に、もう1回だけ起こす（区切りに従わない担当を止めるため）" || fail "停止の15分後（$(fired_n)：$(last_text)）"
-ago last-attempt 3000; ago last-fire 3000
-run
-[[ "$(fired_n)" == 11 ]] && pass "停止の2回目の後は、もう起こさない" || fail "停止の2回目の後（$(fired_n)）"
+[[ "$(( $(fired_n) - n0 ))" == 6 ]] && pass "停止に入ってから4時間半を過ぎたら、もう起こさない（担当は時間の上限で終わっている）" || fail "停止の打ち切り（$(( $(fired_n) - n0 ))）"
 commit_origin docs/status/STATUS.md "$(printf '# 状況\n\n- 運転：稼働中（説明に停止の語があってもよい）\n')"
 run
-[[ "$(fired_n)" == 12 && "$(last_text)" == *"見回り"* ]] && pass "稼働中に戻れば起こす（括弧の中の「停止」は見ない）" || fail "稼働中に戻る（$(fired_n)：$(last_text)）"
+[[ "$(( $(fired_n) - n0 ))" == 7 && "$(last_text)" == *"見回り"* ]] && pass "稼働中に戻れば起こす（括弧の中の「停止」は見ない）" || fail "稼働中に戻る（$(( $(fired_n) - n0 ))：$(last_text)）"
+[[ ! -e "$w/stop-since" && ! -e "$w/stop-next" ]] && pass "稼働中に戻ったら、停止の記録を消す" || fail "停止の記録が残った"
 echo 77 >"$HOME/fake-audit"
 run
-[[ "$(fired_n)" == 13 && "$(last_text)" == *"緊急停止（#77）"* ]] && pass "監視役の緊急停止に入ったら、1回だけ起こす" || fail "緊急停止（$(fired_n)：$(last_text)）"
+[[ "$(( $(fired_n) - n0 ))" == 10 && "$(last_text)" == *"緊急停止（#77）"* ]] && pass "監視役の緊急停止に入ったら、全員を起こす" || fail "緊急停止（$(( $(fired_n) - n0 ))：$(last_text)）"
 run
-[[ "$(fired_n)" == 13 ]] && pass "緊急停止の間は起こさない" || fail "緊急停止の間（$(fired_n)）"
+[[ "$(( $(fired_n) - n0 ))" == 10 ]] && pass "緊急停止の間も、次の回の前は起こさない" || fail "緊急停止の間（$(( $(fired_n) - n0 ))）"
 rm -f "$HOME/fake-audit"
 
 echo "== PM の周の記録と止まりの見張り"

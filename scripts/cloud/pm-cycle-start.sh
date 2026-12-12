@@ -28,29 +28,21 @@ mkdir -p "$d"
 date -u +%FT%TZ >"$d/pm-cycle"
 echo "PM の周の印を付けました（このセッションでは、担当を Agent ツールでなく create_session で起こします）"
 
-# 監視役の緊急停止（ADR-0017）。GitHub に問い合わせられないときは、scripts/pm-cycle.sh と同じく止めずに続ける
-stop="$(timeout 60 gh issue list --label audit-stop --state open --json number --jq 'map(.number) | join(",")' 2>/dev/null)"
-if [[ "$stop" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
-  echo "判定：止まっている（監視役の緊急停止 #${stop//,/、#}）。担当を起こさず、cloud.md の「止まっているとき」に従ってください。"
-  exit 3
-fi
-
-# 運転設定。origin の main の STATUS.md の「- 運転：」の行の、括弧より前だけを見る（scripts/pm-cycle.sh と同じ）
+# 監視役の緊急停止（ADR-0017）と運転設定（origin の main の STATUS.md。手元の古い版では判断しない）。duty.sh の
+# cloud_stop_reason で、担当を起こす・取り込む直前の確かめ（duty-check.sh）と同じに判定する
 status=""
 if timeout 60 git -C "$root" fetch -q origin main 2>/dev/null; then
   status="$(git -C "$root" show origin/main:docs/status/STATUS.md 2>/dev/null)"
 fi
-operation="$(grep -m 1 '^- 運転：' <<<"$status")"
-if [[ -z "$operation" ]]; then
-  echo "判定：運転設定を確かめられない（origin の main を読めないか、STATUS.md に「- 運転：」の行がない）。何もせずに終えてください。"
-  exit 4
-fi
-operation="${operation#- 運転：}"
-operation="${operation%%（*}"
-if [[ "$operation" == *停止* ]]; then
-  echo "判定：止まっている（運転設定が停止）。担当を起こさず、cloud.md の「止まっているとき」に従ってください。"
-  exit 3
-fi
+reason="$(cloud_stop_reason "$status")"
+case $? in
+  0)
+    echo "判定：止まっている（${reason}）。担当を起こさず、cloud.md の「止まっているとき」に従ってください。"
+    exit 3 ;;
+  2)
+    echo "判定：運転設定を確かめられない（origin の main を読めないか、STATUS.md に「- 運転：」の行がない）。何もせずに終えてください。"
+    exit 4 ;;
+esac
 
 # 当番（origin の main の docs/status/duty.md）。記録がない・読めないときは、ほかのアカウントの PM と重ならないよう
 # 何もせずに終える
