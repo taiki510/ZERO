@@ -1,6 +1,6 @@
 # Windows 端末（Linux 仮想マシン）の準備
 
-自律開発（Claude Code の PMと担当）と、GitHub Actions のセルフホストランナーを、オーナーの Windows 11 Home 端末の上の Linux 仮想マシンで動かすための手順。方針と理由は ADR-0010 にある。自律開発はこの仮想マシンの中だけで行う。オーナーの Mac は、オーナーと直接話すセッション（オーナー起点の変更）にだけ使う（末尾の「オーナーの端末」。#232）。
+GitHub Actions のセルフホストランナーと監視役（と、仮想マシンで動かすときの自律開発の PM と担当）を、オーナーの Windows 11 Home 端末の上の Linux 仮想マシンで動かすための手順。方針と理由は ADR-0010 にある。2026-12-12 から、自律開発の PM と担当は開発メンバーのアカウントのクラウドで動かし、この仮想マシンの PM の連続運転（手順13）は止めている（「クラウドへの切り替えと戻し方」。#686）。オーナーの Mac は、オーナーと直接話すセッション（オーナー起点の変更）にだけ使う（末尾の「オーナーの端末」。#232）。
 
 この手順は、2026-12-01 に仮想マシン `zero-vm` で最後まで通した。Windows の再起動の後に仮想マシンが自動で起動するか（手順14）だけは、まだ確かめていない。うまくいかないときは、手順7の後に仮想マシンの中で Claude Code（`claude`）を起動し、この文書を読ませて一緒に進めると早い。
 
@@ -323,7 +323,7 @@ jq がないと、次のようになる（2026-12-03、仮想マシンで jq を
 
 ### Mac のとき
 
-Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発（PM・担当・監視役・CI のランナー）には使わない。自律開発は Windows 端末の仮想マシンの中だけで行う（2026-12-03 オーナー判断。#232）。
+Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発には使わない（2026-12-03 オーナー判断。#232）。自律開発の PM と担当はクラウドで、CI のランナーと監視役は Windows 端末の仮想マシンで動く（#686）。
 
 1. jq を Homebrew で入れる：`brew install jq`。入れた後に Claude Code を開き直し、Claude Code の中の Bash で `jq --version` が版を返すことを確かめる。jq がないときの振る舞いは、上の表と同じ（`guard-credentials.sh` と `guard-webfetch.sh` は止め、`guard-pm-actions.sh` は確かめずに通す）
 2. Mac の標準の bash は 3.2（`/bin/bash`。macOS は新しい bash を入れない）。フックは `#!/usr/bin/env bash` で、PATH の先頭の bash で動く。次のフックは bash 3.2 でも動くように書き、CI で bash 3.2 のコンテナで試している（`.claude/hooks/test-old-bash.sh`。#232）：`guard-pm-actions.sh`・`guard-credentials.sh`・`guard-webfetch.sh`・`guard-pm-agent.sh`・`agent-role.sh`・`agent-inbox.sh`（後ろの3つは担当・PMの周でないセッションでは何もしない）
@@ -334,7 +334,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 ## クラウドの環境（ZERO env）
 
-自律開発をクラウドのセッション（Anthropic のクラウドで動く Claude Code）へ移す試し（#674）で使う、組織で共有する環境「ZERO env」の設定。設定はオーナーが claude.ai の環境の画面で行い、エージェントは変えない。担当が `scripts/verify.sh` を最後まで通すのに要る（#681。2026-12-12 の試しでは、これがないとテストの20件が環境のせいで落ちた）。
+自律開発のクラウドのセッション（Anthropic のクラウドで動く Claude Code）で使う環境「ZERO env」の設定。設定はオーナーが claude.ai の環境の画面で行い、エージェントは変えない。環境は作ったアカウントのもので、そのままではほかのメンバーには見えない。メンバーのアカウントで使うには、オーナー（組織の Owner）が組織の設定の Cloud environments で、この環境を組織に共有する（共有した環境は、メンバーの環境の一覧に Organization の見出しで出る）。共有しないときは、メンバーが自分のアカウントで、下と同じ設定の環境を作る（公式の手引き：https://code.claude.com/docs/en/cloud-environments ）。担当が `scripts/verify.sh` を最後まで通すのに要る（#681。2026-12-12 の試しでは、これがないとテストの20件が環境のせいで落ちた）。
 
 - ネットワーク：Limited で「Allow package managers」に印を付け、許可する宛先に `builds.dotnet.microsoft.com`、`nodejs.org`、`mcr.microsoft.com`、`github.com` に加えて、`packages.fhir.org` と `jpfhir.jp` を入れる（FHIR の部品の取得先。`scripts/fetch-fhir-packages.sh`）。
 - 環境変数：`BASH_DEFAULT_TIMEOUT_MS=3600000` と `BASH_MAX_TIMEOUT_MS=3600000`（Bash の道具の時間の上限を1時間にする。`scripts/verify.sh` はテストだけで約31分かかり、既定の30分では止められる。背景で流すときの上限も一緒に延びる）。
@@ -387,11 +387,22 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 つなぎ先を戻すとき（このアカウントを自律開発に使わなくなったとき）は、先に、5で作った PM の周の定期実行を止める（`cloud.md` の「PM の周の定期実行の作り方」の2のとおり `enabled: false` にする）。止めずにつなぎ直すと、PM の周が新しい名義で毎時書き込み続ける（`taiki510` の名義になると、`taiki510` の書き込みをオーナーの判断として扱う決まりが効かなくなる）。止めた後、動いている PM の周と担当のセッションが終わるのを待つか止めてから、メンバー自身の GitHub のアカウントで `gh` にログインした状態で、2の `/web-setup` をやり直す。
 
+### クラウドへの切り替えと戻し方
+
+クラウドで当番を務めるメンバーがそろったら、次の順に切り替える（2026-12-12。#686）。仮想マシンの PM とクラウドの PM を同時に動かさない（PM が2つ重なり、同じチケットに担当を2人起こしうる）。
+
+1. オーナーが仮想マシンで、PM の連続運転を止める：`sudo systemctl disable --now zero-pm-loop.service`（動いている周と担当も止まる。状態は GitHub とリポジトリにあるので、クラウドの PM が続きから拾う）。CI のランナーと監視役（crontab の `audit-cycle.sh`）は止めない。止めた後、監視役の止まりの見張り（`scripts/host/stall-watch.sh`）が「連続運転が動いていない」と一度知らせることがある
+2. メンバーの Claude のアカウントで ZERO env を使えるようにする（上の「クラウドの環境（ZERO env）」）
+3. メンバーが、上の「クラウドで当番を務めるメンバーの準備」の1〜5を行う。5で作った PM の周の定期実行が、毎時の周を始める。作った後、claude.ai の定期実行（Routines）の画面で、その定期実行の環境が ZERO env になっていることを確かめる（定期実行は環境を1つ持ち、担当のセッションは PM の周の環境を引き継ぐ。ほかの環境だと `scripts/verify.sh` が通らない）。最初の数周は、メンバーかオーナーが claude.ai の画面で様子を見る
+4. `docs/status/STATUS.md` の運転の行に、クラウドで動いていることと、当番のメンバーを書く（運転設定の語「稼働中」「停止」は、クラウドの PM の周も読む）
+
+仮想マシンへ戻すときは、先に PM の周の定期実行を止め（`enabled: false`）、動いている PM の周と担当のセッションが終わるのを待つか止めてから、仮想マシンで `~/ZERO/scripts/host/install-pm-loop.sh` を流す（手順13）。
+
 ## 止め方・戻し方
 
 - 監視役を止める：`crontab -e` で `audit-cycle.sh` の行を消す。監視役の緊急停止（`audit-stop` の Issue）でPMが止まっているときは、その Issue を閉じれば15分以内に再開する
 
-- PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。PMが起動した担当（`scripts/agents.sh`。ADR-0025）には、次の周の初めに連続運転が「区切って終える」を送る（猶予10分。過ぎても動いていれば止まる。#320）。監視役の緊急停止でも同じく区切りを送り、3分の猶予の後に止める。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルと担当も途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
+- PMを止める（クラウドの PM の周も同じ）：`docs/status/STATUS.md` の運転設定を「停止」にする。クラウドでは、次の周が担当に区切りを送り、PM は何もせずに終える（`.claude/skills/pm-cycle/cloud.md` の「止まっているとき」）。以下は仮想マシンで動かしているとき。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。PMが起動した担当（`scripts/agents.sh`。ADR-0025）には、次の周の初めに連続運転が「区切って終える」を送る（猶予10分。過ぎても動いていれば止まる。#320）。監視役の緊急停止でも同じく区切りを送り、3分の猶予の後に止める。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルと担当も途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
 - 担当を1人だけ区切らせる・止める：`~/ZERO/scripts/agents.sh list` で ID を確かめ、まず `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh wrapup <ID> [猶予]`（担当が書きかけをコミットしてプッシュし、最終報告を書いて終える。猶予は既定10分で、過ぎても動いていれば自動で止まる。#319）。すぐ止めるときは `~/ZERO/scripts/agents.sh stop <ID>`（書きかけのまま切れる）。動いている担当に一言伝えるだけなら `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh tell <ID> <<'EOF'`（連絡を標準入力から渡す。担当が次に道具を使うときに届く）。担当の記録（指示、最終報告、エラー出力、連絡と受け取った時刻（`messages.log`・`delivered/`））は `~/.local/state/zero/agents/<ID>/` にある。人が手で担当を起動するときは、`ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh start <役割> <番号> <<'EOF'` のように印を付け、指示を標準入力から渡す
 - CIを GitHub のホストランナーに戻す（仮想マシンが使えないとき）：オーナーが自分で、オーナーのアカウント（`taiki510`）でリポジトリ変数 `CI_RUNS_ON` を消す。GitHub の画面なら、`taiki510` でログインしたブラウザで `taiki510/ZERO` の Settings → Secrets and variables → Actions → Variables を開き、`CI_RUNS_ON` を削除する。コマンドなら（控え）、オーナーが自分で開いたターミナル（Claude Code の中ではない）で、手順12の「オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方」に沿って `gh variable delete CI_RUNS_ON --repo taiki510/ZERO` を打ち、打ち終えたら `taiki510-agent` に戻して確かめる。エージェントのトークン（`taiki510-agent`）には権限がなく、Claude Code（オーナーの端末のセッションを含む）には頼まない（手順12と同じ理由）。ホストランナーは無料枠（月2,000分）を消費する
 
