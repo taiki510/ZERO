@@ -33,6 +33,13 @@ if [[ "${ZERO_AGENT_ID:-}" =~ ^[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*-[0-9]+(-[0-9]+)?$
     && -f "$HOME/.local/state/zero/agents/$ZERO_AGENT_ID/wrapup" ]]; then
   exit 0
 fi
+# クラウドの担当のセッションで、区切りを知らせた担当（持ち時間・使用量のフックか、PM の【区切り】を渡した中継役が
+# 印 wrapup を付ける。.claude/hooks/cloud-agent-budget.sh、.claude/skills/pm-cycle/cloud-worker.md）も同じく引き止めない
+# （#680 のレビュー。引き止めると、時間の上限で道具を止められた担当が verify で何度も止められ、終われない）
+if [[ "${CLAUDE_CODE_REMOTE:-}" == true && -f "$HOME/.local/state/zero/cloud/worker" \
+    && -e "$HOME/.local/state/zero/cloud/wrapup" ]]; then
+  exit 0
+fi
 cwd="$(jq -r '.cwd // empty' <<<"$input")"
 cd "${cwd:-.}" 2>/dev/null || exit 0
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0

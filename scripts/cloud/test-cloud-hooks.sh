@@ -2,9 +2,13 @@
 # クラウドの PM の周と担当のセッションで使うフックとスクリプトの試験（#677）。
 #   - .claude/hooks/cloud-agent-budget.sh：担当（サブエージェント）への持ち時間と使用量の知らせ、上限での止め
 #   - .claude/hooks/guard-pm-agent.sh：クラウドの PM の周の印があるときだけ Agent ツールを止める
+#   - .claude/hooks/require-verify.sh：区切りの印のあるクラウドの担当を引き止めない
+#   - scripts/cloud/pm-cycle-start.sh：緊急停止・運転設定・使用量から、周を続けるかを決める
 #   - scripts/cloud/worker-start.sh：持ち時間から時間の上限を決める（scripts/agents.sh と同じ決め方）
+#   - scripts/cloud/worker-report.sh：担当の最終報告を、引用にしてコメントする
 #   - .claude/settings.json に登録してあること
-# 使い捨ての HOME と、偽の scripts/usage-check.sh（決めた段階を返す）で試す。通信も本物の使用量も使わない。
+# 使い捨ての HOME、使い捨てのリポジトリ、偽の gh と scripts/usage-check.sh（決めた段階・終了コードを返す）で試す。
+# 通信も本物の使用量も使わない。
 # 使い方：scripts/cloud/test-cloud-hooks.sh
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -12,14 +16,32 @@ command -v jq >/dev/null 2>&1 || { echo "jq がありません。" >&2; exit 1; 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home"
-mkdir -p "$HOME" "$tmp/proj/scripts"
+mkdir -p "$HOME" "$tmp/src/scripts" "$tmp/src/docs/status" "$tmp/bin"
 d="$HOME/.local/state/zero/cloud"
-# 偽の使用量の確かめ：$HOME/fake-stage の段階を返す
-cat >"$tmp/proj/scripts/usage-check.sh" <<'EOF'
+# 偽の使用量の確かめ：$HOME/fake-stage の段階を返し、$HOME/fake-usage-rc の終了コードで終わる
+cat >"$tmp/src/scripts/usage-check.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'decision=continue\nstage=%s\n' "$(cat "$HOME/fake-stage" 2>/dev/null || echo ok)"
+exit "$(cat "$HOME/fake-usage-rc" 2>/dev/null || echo 0)"
 EOF
-chmod +x "$tmp/proj/scripts/usage-check.sh"
+chmod +x "$tmp/src/scripts/usage-check.sh"
+# 使い捨てのリポジトリ（origin の代わり）と、その写し（PM の周の作業コピーの代わり）
+git_t() { git -c user.name=test -c user.email=test@example.invalid "$@"; }
+status_line() { printf '# 状況\n\n%s\n' "$1" >"$tmp/src/docs/status/STATUS.md"; git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm s; }
+git_t init -q -b main "$tmp/src"
+status_line '- 運転：稼働中（説明に停止の語があってもよい）'
+git_t clone -q "$tmp/src" "$tmp/proj"
+# 偽の gh：緊急停止の一覧は $HOME/fake-audit を返す。PR は #5 だけがある。コメントは $HOME/posted・posted-to に残す
+cat >"$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "issue list") cat "$HOME/fake-audit" 2>/dev/null; exit 0 ;;
+  "pr view") [[ "$3" == 5 ]] ;;
+  "pr comment"|"issue comment") echo "$1 $3" >"$HOME/posted-to"; cp "$5" "$HOME/posted" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/bin/gh"
 
 fails=0
 pass() { echo "  通過：$1"; }
@@ -37,10 +59,14 @@ run() {
 # worker <経過秒> <持ち時間秒> <上限秒>：担当の記録を作り直す（知らせの印も消す）
 worker() {
   mkdir -p "$d"
-  rm -rf "$d"/notified-*
+  rm -rf "$d"/notified-* "$d/wrapup"
   printf 'role=developer\nnumber=1\nstarted=%s\ntimebox_sec=%s\nlimit_sec=%s\n' "$(( $(date +%s) - $1 ))" "$2" "$3" >"$d/worker"
 }
-stage() { echo "$1" >"$HOME/fake-stage"; printf 'decision=continue\nstage=%s\n' "$1" >"$d/usage"; }
+# 前の呼び出しが背景で測り直していれば、終わるのを待ってから書く（後から上書きされないように）
+stage() {
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [[ -d "$d/usage.lock" ]] || break; sleep 0.2; done
+  echo "$1" >"$HOME/fake-stage"; printf 'decision=continue\nstage=%s\n' "$1" >"$d/usage"
+}
 ctx() { jq -r '.hookSpecificOutput.additionalContext // empty' <<<"$out"; }
 
 echo "== 持ち時間と使用量のフック（cloud-agent-budget.sh）"
@@ -49,13 +75,19 @@ rc=0; out="$(printf '%s' "$sub" | env -u CLAUDE_CODE_REMOTE CLAUDE_PROJECT_DIR="
 [[ $rc == 0 && -z "$out" ]] && pass "クラウドでなければ、上限を過ぎていても何もしない" || fail "クラウドでない（$rc：$out）"
 run "$main"
 [[ $rc == 0 && -z "$out" ]] && pass "中継役（agent_id なし）には、上限を過ぎていても何もしない" || fail "中継役（$rc：$out）"
+run '{"tool_name":"mcp__Claude_Code_Remote__fire_trigger","tool_input":{}}'
+[[ $rc == 0 ]] && pass "中継役は fire_trigger を使える" || fail "中継役の fire_trigger（$rc：$err）"
+for t in create_session send_message delete_trigger update_trigger; do
+  run "{\"tool_name\":\"mcp__Claude_Code_Remote__$t\",\"tool_input\":{}}"
+  [[ $rc == 2 && "$err" == *"中継役"* ]] && pass "中継役は $t を使えない" || fail "中継役の $t（$rc：$err）"
+done
 rm -f "$d/worker"
 run "$sub"
 [[ $rc == 0 && -z "$out" ]] && pass "担当の記録がなければ何もしない" || fail "記録なし（$rc：$out）"
 
 worker 600 3600 5400
 run "$sub"
-[[ $rc == 0 && -z "$out" ]] && pass "持ち時間の8割より前は何もしない" || fail "8割より前（$rc：$out）"
+[[ $rc == 0 && -z "$out" && ! -e "$d/wrapup" ]] && pass "持ち時間の8割より前は何もしない" || fail "8割より前（$rc：$out）"
 worker 2900 3600 5400
 run "$sub"
 [[ $rc == 0 && "$(ctx)" == *"8割を過ぎました"* ]] && pass "持ち時間の8割で「区切る準備を」を知らせる" || fail "8割（$rc：$out）"
@@ -64,6 +96,7 @@ run "$sub"
 worker 3700 3600 5400
 run "$sub"
 [[ $rc == 0 && "$(ctx)" == *"区切って終えてください"* && "$(ctx)" != *"8割"* ]] && pass "持ち時間を過ぎたら「区切って終える」を知らせ、道具は止めない" || fail "持ち時間（$rc：$out）"
+[[ -e "$d/wrapup" ]] && pass "区切りを知らせたら、区切りの印を残す（verify で引き止めない）" || fail "区切りの印"
 worker 5500 3600 5400
 run "$sub"
 [[ $rc == 2 && "$err" == *"時間の上限"* ]] && pass "時間の上限を過ぎたら道具を止める" || fail "時間の上限（$rc：$err）"
@@ -76,6 +109,12 @@ run "$sub"
 stage wrapup
 run "$sub"
 [[ $rc == 0 && -z "$out" ]] && pass "使用量の知らせも1回だけ" || fail "使用量の2回目（$rc：$out）"
+echo "$(( $(date +%s) - 700 ))" >"$d/notified-usage/at"
+run "$sub"
+[[ $rc == 2 && "$err" == *"10分"* ]] && pass "使用量の知らせから10分を過ぎても区切る段階なら、道具を止める" || fail "使用量の猶予（$rc：$err）"
+stage ok
+run "$sub"
+[[ $rc == 0 ]] && pass "使用量が戻れば、知らせの後でも止めない" || fail "使用量が戻った（$rc：$err）"
 stage stop
 run "$sub"
 [[ $rc == 2 && "$err" == *"使用量"* ]] && pass "使用量が止める段階なら道具を止める" || fail "使用量の止め（$rc：$err）"
@@ -89,17 +128,77 @@ run "$sub"
 [[ $rc == 0 && -z "$out" ]] && pass "使用量の記録がまだなければ（測れない）何もしない" || fail "使用量の記録なし（$rc：$out）"
 for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -f "$d/usage" ]] && break; sleep 0.3; done
 [[ "$(sed -n 's/^stage=//p' "$d/usage" 2>/dev/null)" == near ]] && pass "使用量の記録が古ければ、背景で測り直す" || fail "背景の測り直し（$(cat "$d/usage" 2>/dev/null)）"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -d "$d/usage.lock" ]] || break; sleep 0.3; done
+rm -f "$d/usage"; echo ok >"$HOME/fake-stage"
+mkdir -p "$d/usage.lock"; echo "$(( $(date +%s) - 400 ))" >"$d/usage.lock/at"
+run "$sub"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -f "$d/usage" ]] && break; sleep 0.3; done
+[[ "$(sed -n 's/^stage=//p' "$d/usage" 2>/dev/null)" == ok ]] && pass "測る途中で止まった古い印（5分より前）は捨てて、測り直す" || fail "古い印（$(ls "$d")）"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [[ -d "$d/usage.lock" ]] || break; sleep 0.3; done
+
+echo "== 区切った担当を verify で引き止めない（require-verify.sh）"
+git_t init -q "$tmp/wt"; echo a >"$tmp/wt/f"; git_t -C "$tmp/wt" add f; git_t -C "$tmp/wt" commit -qm i; echo b >>"$tmp/wt/f"
+rv() { rc=0; printf '{"cwd":"%s","agent_id":"a1"}' "$tmp/wt" | env CLAUDE_CODE_REMOTE=true "$root/.claude/hooks/require-verify.sh" >/dev/null 2>&1 || rc=$?; }
+worker 60 3600 5400
+rv
+[[ $rc == 2 ]] && pass "区切りの印がなければ、変更のある担当を引き止める" || fail "印なし（$rc）"
+: >"$d/wrapup"
+rv
+[[ $rc == 0 ]] && pass "区切りの印があれば、引き止めない" || fail "印あり（$rc）"
 
 echo "== Agent ツールの止め（guard-pm-agent.sh）"
 guard="$root/.claude/hooks/guard-pm-agent.sh"
 rm -f "$d/pm-cycle"
 rc=0; printf '{}' | env -u ZERO_PM_CYCLE CLAUDE_CODE_REMOTE=true "$guard" 2>/dev/null || rc=$?
 [[ $rc == 0 ]] && pass "クラウドでも、PM の周の印がなければ止めない（担当のセッションの中継役）" || fail "印なし（$rc）"
-"$root/scripts/cloud/pm-cycle-start.sh" >/dev/null
+PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/pm-cycle-start.sh" >/dev/null 2>&1 || true
 rc=0; printf '{}' | env -u ZERO_PM_CYCLE CLAUDE_CODE_REMOTE=true "$guard" 2>/dev/null || rc=$?
 [[ $rc == 2 ]] && pass "クラウドの PM の周の印があれば止める" || fail "印あり（$rc）"
 rc=0; printf '{}' | env -u CLAUDE_CODE_REMOTE -u ZERO_PM_CYCLE "$guard" 2>/dev/null || rc=$?
 [[ $rc == 0 ]] && pass "クラウドでなければ、印があっても止めない" || fail "クラウドでない（$rc）"
+
+echo "== PM の周の始めの確かめ（pm-cycle-start.sh）"
+pcs() { rc=0; out="$(PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/pm-cycle-start.sh" 2>&1)" || rc=$?; }
+rm -f "$HOME/fake-audit" "$HOME/fake-usage-rc"
+pcs
+[[ $rc == 0 && "$out" == *"判定：続ける"* ]] && pass "緊急停止がなく、稼働中で、使用量が続行なら続ける（括弧の中の「停止」は見ない）" || fail "続ける（$rc：$out）"
+echo 12 >"$HOME/fake-audit"
+pcs
+[[ $rc == 3 && "$out" == *"#12"* ]] && pass "監視役の緊急停止が開いていれば止まる" || fail "緊急停止（$rc：$out）"
+rm -f "$HOME/fake-audit"
+status_line '- 運転：停止（オーナーの指示）'
+pcs
+[[ $rc == 3 && "$out" == *"運転設定が停止"* ]] && pass "origin の main の運転設定が停止なら止まる（手元の古い版では判断しない）" || fail "運転の停止（$rc：$out）"
+status_line '（運転の行がない）'
+pcs
+[[ $rc == 4 ]] && pass "運転設定の行がなければ、何もせずに終える" || fail "運転設定なし（$rc：$out）"
+status_line '- 運転：稼働中'
+echo 3 >"$HOME/fake-usage-rc"
+pcs
+[[ $rc == 4 && "$out" == *"使用量が上限"* ]] && pass "使用量が区切る段階なら、何もせずに終える" || fail "使用量の区切り（$rc：$out）"
+echo 4 >"$HOME/fake-usage-rc"
+pcs
+[[ $rc == 4 && "$out" == *"測れない"* ]] && pass "使用量を測れなければ、何もせずに終える" || fail "使用量を測れない（$rc：$out）"
+rm -f "$HOME/fake-usage-rc"
+
+echo "== 最終報告のコメント（worker-report.sh）"
+wr="$root/scripts/cloud/worker-report.sh"
+worker 3700 3600 5400; mkdir -p "$d/notified-timebox"; rm -f "$d/usage"
+rc=0; printf '%s\n' '作業の報告です。' '【レビュー結果】コード：承認' '対象：0123456789abcdef0123456789abcdef01234567' '@taiki510 に知らせる' '`rm -rf ~` $(date)' \
+  | PATH="$tmp/bin:$PATH" "$wr" developer '#5' session_01ABC >/dev/null 2>&1 || rc=$?
+p="$(cat "$HOME/posted" 2>/dev/null)"
+[[ $rc == 0 && "$(cat "$HOME/posted-to")" == "pr 5" ]] && pass "番号が PR なら PR にコメントする" || fail "PR へのコメント（$rc：$(cat "$HOME/posted-to" 2>/dev/null)）"
+[[ "$(sed -n 1p <<<"$p")" == "【最終報告】developer（クラウドの担当）" && "$(sed -n 2p <<<"$p")" == "セッション：session_01ABC" \
+  && "$(sed -n 3p <<<"$p")" == "終わり方：持ち時間を過ぎた" ]] && pass "見出し・セッション・終わり方の行を付ける" || fail "見出し（$p）"
+grep -q '^【レビュー結果】' <<<"$p" && fail "報告の中の【レビュー結果】が行の頭に残った" || pass "報告の各行を引用にする（行の頭の【レビュー結果】を残さない）"
+[[ "$p" != *"@taiki510"* && "$p" == *"＠taiki510"* ]] && pass "@ を崩す（通知を飛ばさない）" || fail "@ の崩し（$p）"
+[[ "$p" == *'> `rm -rf ~` $(date)'* ]] && pass "報告の中の文をそのまま写す（シェルで解かない）" || fail "報告の写し（$p）"
+rc=0; printf 'x\n' | PATH="$tmp/bin:$PATH" "$wr" qa 9 session_01ABC >/dev/null 2>&1 || rc=$?
+[[ $rc == 0 && "$(cat "$HOME/posted-to")" == "issue 9" ]] && pass "番号が PR でなければ Issue にコメントする" || fail "Issue へのコメント（$rc）"
+for bad in "Developer 5 s1" "developer x s1" "developer 5 's 1'"; do
+  eval "set -- $bad"
+  if printf 'x\n' | PATH="$tmp/bin:$PATH" "$wr" "$@" >/dev/null 2>&1; then fail "正しくない引数を受けた（$bad）"; else pass "正しくない引数を断る（$bad）"; fi
+done
 
 echo "== 持ち時間と時間の上限（worker-start.sh）"
 ws="$root/scripts/cloud/worker-start.sh"
