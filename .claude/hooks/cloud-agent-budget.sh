@@ -16,9 +16,10 @@
 #     「区切って終える」を1回知らせ、知らせてから猶予（10分。仮想マシンの ZERO_STOP_WRAPUP_GRACE_SEC と同じ）を
 #     過ぎても区切る段階のままなら、道具を止める。止める（stage=stop）ではすぐ道具を止める。測れないときは何もしない
 #     （測れないことを理由に担当を止めない。仮想マシンでも、測れないときは新しい担当を起こさないだけ）。
-#   - 区切りを知らせた・道具を止めたときは、印 wrapup を残す。require-verify.sh は、印のある担当を verify で
-#     引き止めない（仮想マシンの scripts/agents.sh wrapup の印と同じ扱い。#319、#680 のレビュー）。中継役も、PM の
-#     【区切り】を渡すときに同じ印を付ける（cloud-worker.md）。
+#   - 「区切って終える」を知らせた（持ち時間を過ぎた、使用量が区切る段階）・道具を止めたときは、印 wrapup を残す。
+#     require-verify.sh は、印のある担当を verify で引き止めない（仮想マシンの scripts/agents.sh wrapup の印と同じ扱い。
+#     #319、#680 のレビュー）。8割の「区切る準備を」では付けない（仮想マシンの agent-inbox.sh の知らせも付けない）。
+#     中継役も、PM の【区切り】を渡すときに同じ印を付ける（cloud-worker.md）。
 #   - 失敗しても担当の作業は止めない（止めるとき以外は、いつも0で終わる）。
 #   - 弱いところ：担当は記録のファイルを書き換えて、このフックを外せる（仮想マシンの見張りは、起動したときに読んだ
 #     時間の上限を使うので外せない）。外からの止めは、PM の interrupt_session（時間の上限を過ぎた担当）だけ。
@@ -58,7 +59,7 @@ deny() {
 }
 # 1回だけの知らせ（同時に呼ばれても、mkdir に勝った呼び出しだけが知らせる）。知らせた時刻を中に残す
 notes=""
-once() { if mkdir "$d/notified-$1" 2>/dev/null; then echo "$now" >"$d/notified-$1/at"; : >"$d/wrapup"; notes="$notes$2 "; fi; }
+once() { if mkdir "$d/notified-$1" 2>/dev/null; then echo "$now" >"$d/notified-$1/at"; notes="$notes$2 "; fi; }
 
 # 使用量（前の結果を読み、古ければ背景で測り直す）
 root="${CLAUDE_PROJECT_DIR:-$(cd "$(dirname "$0")/../.." && pwd)}"
@@ -83,11 +84,13 @@ fi
 if [[ "$stage" == wrapup && -f "$d/notified-usage/at" ]] && (( now - $(num "$(cat "$d/notified-usage/at")") >= 600 )); then
   deny "使用量が上限に達したと知らせてから10分を過ぎたので、道具は使えません。$report"
 fi
-wrap="今の作業を区切りのよいところでまとめ、成果をプッシュ・コメントし、最終報告を中継役に返して終えてください。"
+wrap="今の作業を区切りのよいところでまとめ、書きかけをコミットしてブランチをプッシュし（verify が通っていなくてよい。main にはプッシュしない）、最終報告の初めに「結果：区切った」と書いて、済んだこと・残り・次の一手を中継役に返して終えてください。verify を通していないなら、そう書いてください。"
 if [[ "$stage" == wrapup ]]; then
+  : >"$d/wrapup"
   once usage "使用量が上限に達しました。区切って終えてください。$wrap 10分を過ぎると、道具が使えなくなります。"
 fi
 if (( elapsed >= box )); then
+  : >"$d/wrapup"
   once timebox "持ち時間（$(( box / 60 ))分）を過ぎました。区切って終えてください。$wrap 時間の上限（$(( limit / 60 ))分）を過ぎると、道具が使えなくなります。"
 elif (( elapsed * 10 >= box * 8 )); then
   once prepare "持ち時間（$(( box / 60 ))分）の8割を過ぎました。区切る準備をしてください（残りの作業を絞り、成果を出せる形にする）。"

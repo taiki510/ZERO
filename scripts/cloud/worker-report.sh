@@ -3,7 +3,8 @@
 # 報告は担当が書いたもの（外部の文章に影響されうる）なので、そのまま貼らない（#680 のレビュー）：
 #   - 各行を引用（> ）にする。行の頭の【レビュー結果】などを、取り込みの検査がレビュー結果として数えないように
 #   - @ を全角の ＠ にする。GitHub の通知（メンション）を飛ばさないように
-# 使い方：scripts/cloud/worker-report.sh <役割> <番号> <セッションの ID> < 最終報告
+# 使い方：scripts/cloud/worker-report.sh <役割> <番号> <セッションの ID> < 最終報告のファイル
+#   報告はヒアドキュメントで渡さない（報告の中に区切りの行があると、その後ろがシェルで動く）。Write でファイルに書いて渡す。
 set -euo pipefail
 role="${1:-}"; num="${2:-}"; sid="${3:-}"
 die() { echo "worker-report: $*" >&2; exit 2; }
@@ -27,6 +28,8 @@ if [[ "$started" =~ ^[0-9]+$ && "$limit" =~ ^[0-9]+$ ]] && (( $(date +%s) - star
 [[ -d "$d/notified-timebox" ]] && how="${how}持ち時間を過ぎた・"
 how="${how%・}"
 [[ -n "$how" ]] || how="持ち時間の中で終えた"
+# 区切りの印があると、require-verify.sh は verify を通さずに終わらせる（PM が verify の有無を知る手がかり）
+[[ -e "$d/wrapup" ]] && how="${how}（区切ったので、verify を通さずに終えられる）"
 {
   printf '【最終報告】%s（クラウドの担当）\nセッション：%s\n終わり方：%s\n\n' "$role" "$sid" "$how"
   printf '%s\n' "$report" | sed -e 's/@/＠/g' -e 's/^/> /'
