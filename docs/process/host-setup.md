@@ -327,14 +327,14 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 1. jq を Homebrew で入れる：`brew install jq`。入れた後に Claude Code を開き直し、Claude Code の中の Bash で `jq --version` が版を返すことを確かめる。jq がないときの振る舞いは、上の表と同じ（`guard-credentials.sh` と `guard-webfetch.sh` は止め、`guard-pm-actions.sh` は確かめずに通す）
 2. Mac の標準の bash は 3.2（`/bin/bash`。macOS は新しい bash を入れない）。フックは `#!/usr/bin/env bash` で、PATH の先頭の bash で動く。次のフックは bash 3.2 でも動くように書き、CI で bash 3.2 のコンテナで試している（`.claude/hooks/test-old-bash.sh`。#232）：`guard-pm-actions.sh`・`guard-credentials.sh`・`guard-webfetch.sh`・`guard-pm-agent.sh`・`agent-role.sh`・`agent-inbox.sh`（後ろの3つは担当・PMの周でないセッションでは何もしない）
-3. `check-merge-ready.sh`（`gh pr merge` のときに `guard-pm-actions.sh` が呼ぶ）は bash 4.4 以降が要る。bash 3.2 では「確かめられません：bash 4.4 以降が要ります」で止まり、Mac の端末からの `gh pr merge` は止まる（取り込んでよいと答えない側に倒す）。取り込みはふだん仮想マシンの PM が行うので、端末のセッションでは要らない。復旧などで Mac から取り込むときは、Homebrew の bash（`brew install bash`）を入れ、その場所（Apple シリコンでは `/opt/homebrew/bin`、Intel では `/usr/local/bin`）を PATH で `/bin` より前に置いてから Claude Code を開き直し、Claude Code の中の Bash で `bash --version` が 5 系を返すことを確かめる
+3. `check-merge-ready.sh`（`gh pr merge` のときに `guard-pm-actions.sh` が呼ぶ）は bash 4.4 以降が要る。bash 3.2 では「確かめられません：bash 4.4 以降が要ります」で止まり、Mac の端末からの `gh pr merge` は止まる（取り込んでよいと答えない側に倒す）。取り込みはふだん PM が行うので、端末のセッションでは要らない。復旧などで Mac から取り込むときは、Homebrew の bash（`brew install bash`）を入れ、その場所（Apple シリコンでは `/opt/homebrew/bin`、Intel では `/usr/local/bin`）を PATH で `/bin` より前に置いてから Claude Code を開き直し、Claude Code の中の Bash で `bash --version` が 5 系を返すことを確かめる
 4. `scripts/` のスクリプト（`verify.sh`・`agents.sh`・`pm-loop.sh` など）は、仮想マシンと CI（Linux の bash 5）で動かすもので、bash 4 以降の機能（`mapfile`・連想配列など）と GNU の道具（`date -d`・`stat -c` など）を使う。Mac では動かさない。どうしても Mac で動かすときは、上の Homebrew の bash を PATH の先頭に置く。GNU の道具の違いまでは確かめていない
 
 注意（確かめていない）：bash 3.2 での確かめは、Linux のコンテナ（bash 3.2.57、Alpine の BusyBox の awk）で行ったもので、Mac の実機では動かしていない。Mac の awk（BSD 系）での `guard-pm-actions.sh` のヒアドキュメントの読み取りは確かめていない。
 
 ## クラウドの環境（ZERO env）
 
-自律開発のクラウドのセッション（Anthropic のクラウドで動く Claude Code）で使う環境「ZERO env」の設定。設定はオーナーが claude.ai の環境の画面で行い、エージェントは変えない。環境は作ったアカウントのもので、そのままではほかのメンバーには見えない。メンバーのアカウントで使うには、オーナー（組織の Owner）が組織の設定の Cloud environments で、この環境を組織に共有する（共有した環境は、メンバーの環境の一覧に Organization の見出しで出る）。共有しないときは、メンバーが自分のアカウントで、下と同じ設定の環境を作る（公式の手引き：https://code.claude.com/docs/en/cloud-environments ）。担当が `scripts/verify.sh` を最後まで通すのに要る（#681。2026-12-12 の試しでは、これがないとテストの20件が環境のせいで落ちた）。
+自律開発のクラウドのセッション（Anthropic のクラウドで動く Claude Code）で使う環境「ZERO env」の設定。設定はオーナーが claude.ai の環境の画面で行い、エージェントは変えない。環境は作ったアカウントのもので、そのままではほかのメンバーには見えない。メンバーのアカウントで使うには、オーナー（組織の Owner）が組織の設定の Cloud environments で、この環境を組織に共有する（共有した環境は、メンバーの環境の一覧に Organization の見出しで出る）。共有するのを基本にする。共有しないときは、メンバーが自分のアカウントで、下と同じ設定の環境を作る（準備のスクリプトの中身は、オーナーの ZERO env の画面から写す。公式の手引き：https://code.claude.com/docs/en/cloud-environments ）。担当が `scripts/verify.sh` を最後まで通すのに要る（#681。2026-12-12 の試しでは、これがないとテストの20件が環境のせいで落ちた）。
 
 - ネットワーク：Limited で「Allow package managers」に印を付け、許可する宛先に `builds.dotnet.microsoft.com`、`nodejs.org`、`mcr.microsoft.com`、`github.com` に加えて、`packages.fhir.org` と `jpfhir.jp` を入れる（FHIR の部品の取得先。`scripts/fetch-fhir-packages.sh`）。
 - 環境変数：`BASH_DEFAULT_TIMEOUT_MS=3600000` と `BASH_MAX_TIMEOUT_MS=3600000`（Bash の道具の時間の上限を1時間にする。`scripts/verify.sh` はテストだけで約31分かかり、既定の30分では止められる。背景で流すときの上限も一緒に延びる）。
@@ -391,12 +391,14 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 クラウドで当番を務めるメンバーがそろったら、次の順に切り替える（2026-12-12。#686）。仮想マシンの PM とクラウドの PM を同時に動かさない（PM が2つ重なり、同じチケットに担当を2人起こしうる）。
 
-1. オーナーが仮想マシンで、PM の連続運転を止める：`sudo systemctl disable --now zero-pm-loop.service`（動いている周と担当も止まる。状態は GitHub とリポジトリにあるので、クラウドの PM が続きから拾う）。CI のランナーと監視役（crontab の `audit-cycle.sh`）は止めない。止めた後、監視役の止まりの見張り（`scripts/host/stall-watch.sh`）が「連続運転が動いていない」と一度知らせることがある
+1. オーナーが仮想マシンで、PM の連続運転を止める：`sudo systemctl disable --now zero-pm-loop.service`（動いている周と担当も止まる。状態は GitHub とリポジトリにあるので、クラウドの PM が続きから拾う）。CI のランナーと監視役（crontab の `audit-cycle.sh`）は止めない。
+   - 連続運転が受け持っていた、オーナーへの ntfy の知らせ（`owner-decision`・`audit-stop` の Issue、`owner-approved` を待つ PR）と止まりの見張りも、一緒に止まる。監視役の後の知らせ（20時間に1回）だけが残る。行き先は #689 で決める。それまでは、`owner-decision` の Issue の担当者を `taiki510` にして `@taiki510` で知らせる決まりによる GitHub の通知が頼り
+   - 止めた後、監視役の止まりの見張り（`scripts/host/stall-watch.sh`）が「連続運転が動いていない」と知らせ、`systemctl status zero-pm-loop.service` を確かめるよう促すことがある（14日ごとに繰り返す）。クラウドで動かしている間は、連続運転を起こし直さない（クラウドの PM と重なる）
 2. メンバーの Claude のアカウントで ZERO env を使えるようにする（上の「クラウドの環境（ZERO env）」）
 3. メンバーが、上の「クラウドで当番を務めるメンバーの準備」の1〜5を行う。5で作った PM の周の定期実行が、毎時の周を始める。作った後、claude.ai の定期実行（Routines）の画面で、その定期実行の環境が ZERO env になっていることを確かめる（定期実行は環境を1つ持ち、担当のセッションは PM の周の環境を引き継ぐ。ほかの環境だと `scripts/verify.sh` が通らない）。最初の数周は、メンバーかオーナーが claude.ai の画面で様子を見る
 4. `docs/status/STATUS.md` の運転の行に、クラウドで動いていることと、当番のメンバーを書く（運転設定の語「稼働中」「停止」は、クラウドの PM の周も読む）
 
-仮想マシンへ戻すときは、先に PM の周の定期実行を止め（`enabled: false`）、動いている PM の周と担当のセッションが終わるのを待つか止めてから、仮想マシンで `~/ZERO/scripts/host/install-pm-loop.sh` を流す（手順13）。
+仮想マシンへ戻すときは、先に PM の周の定期実行を止め（`enabled: false`）、動いている PM の周と担当のセッションが終わるのを待つか止めてから、仮想マシンで `~/ZERO/scripts/host/install-pm-loop.sh` を流す（手順13）。STATUS.md の運転の行も、仮想マシンで動いている形に戻す。
 
 ## 止め方・戻し方
 
