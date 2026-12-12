@@ -345,10 +345,16 @@ doc="$(origin_duty)"
 dh M1
 [[ $rc == 1 ]] && pass "呼び名の形が違えば何もしない" || fail "呼び名の形（$rc）"
 git -C "$tmp/proj" worktree list | grep -q zero-duty && fail "一時の作業コピーが残った" || pass "一時の作業コピーを片付ける"
-dc() { rc=0; out="$(CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/duty-check.sh" "$@" 2>&1)" || rc=$?; }
+dc() { rc=0; out="$(PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/duty-check.sh" "$@" 2>&1)" || rc=$?; }
 duty_doc m2 "m1 m2"
 dc m2; [[ $rc == 0 ]] && pass "当番の確かめ直し：当番なら0" || fail "確かめ直し・当番（$rc：$out）"
 dc m1; [[ $rc == 5 ]] && pass "当番の確かめ直し：周の途中で当番が替わっていれば5" || fail "確かめ直し・交代（$rc：$out）"
+echo 12 >"$HOME/fake-audit"
+dc m2; [[ $rc == 3 && "$out" == *"#12"* ]] && pass "当番の確かめ直し：周の途中で緊急停止に入っていれば3（担当を起こさず、取り込まない）" || fail "確かめ直し・緊急停止（$rc：$out）"
+rm -f "$HOME/fake-audit"
+status_line '- 運転：停止（オーナーの指示）'
+dc m2; [[ $rc == 3 && "$out" == *"運転設定が停止"* ]] && pass "当番の確かめ直し：周の途中で運転設定が停止になっていれば3" || fail "確かめ直し・停止（$rc：$out）"
+status_line '- 運転：稼働中（説明に停止の語があってもよい）'
 printf -- '- 当番：m1 \n- 交代の順：m1 m2\n' >"$tmp/src/docs/status/duty.md"; git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm sp
 dc m1; [[ $rc == 0 ]] && pass "当番の確かめ直し：行の末尾の空白は、周の始めと同じく無視する" || fail "確かめ直し・空白（$rc：$out）"
 pcs m1; [[ $rc == 0 ]] && pass "周の始めも、行の末尾の空白を無視する（判定がそろう）" || fail "周の始め・空白（$rc：$out）"

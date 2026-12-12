@@ -16,12 +16,18 @@
 #   - 当番が替わった：すぐ（間隔の下限を待たない）
 #   - 出来事があった：前に起こそうとしてから ZERO_WAKE_MIN_GAP_SEC（既定5分）たっていれば。それまでの出来事はまとめて送る
 #   - PM の周が ZERO_WAKE_IDLE_SEC（既定20分）起きていない（前に起こした時刻と、周の記録の新しいほうから数える）
-#   - 運転設定の「停止」か緊急停止に入った：起こせるまで1回（PM が担当を区切らせるため。その後は毎時の定期実行に任せる）
+#   - 運転設定の「停止」か緊急停止に入った：入ったときと、その後15分ごとに、交代の順の全員（当番が先）の PM の周を
+#     起こす。各メンバーの周が、自分のアカウントの担当を区切らせ、区切りに従わない担当を止める（PM の周が区切れるのは
+#     自分のアカウントの担当だけで、人の手の交代の後は前の当番のアカウントにも担当が残りうるため。.claude/skills/pm-cycle/
+#     cloud.md の「止まっているとき」）。担当の時間の上限（天井4時間）を過ぎる4時間半で打ち切る
+# 定期実行には時刻での起動を付けない（#694）。PM の周は、クラウドの中の起こし直しと、この起こし役だけが起こす
 # 起こさないとき：停止・緊急停止の間、当番が上限の待ち（duty.md）の時刻の前、運転設定・当番を読めない、直近1時間に
 #   起こした回数が ZERO_WAKE_MAX_PER_HOUR（既定10）に着いた（定期実行の API は1つにつき1時間30回までで、クラウドの
-#   中の起こし直しと同じ枠を使う。当番の交代と停止は、この上限の外）。起こせなかった後は、交代と停止も間隔の下限を待つ
+#   中の起こし直しと同じ枠を使う。当番の交代と停止は、この上限の外）。起こせなかった後は、交代も間隔の下限を待つ
+#   （停止の起こしは、断られたら次の15分の回で起こし直す）
 #   当番が上限で待っていても、ほかのメンバーの待ちが明けていれば、当番の周を起こして交代させる
-# PM の周がもう動いていれば、クラウドの重なりの確かめ（cloud.md の手順0）が、起こした理由を動いている周に送って終える。
+# PM の周がもう動いていれば、クラウドの重なりの確かめ（cloud.md の手順0）が、起こした理由を動いている周に送って終える
+# （停止の起こしで起きた周は、言付けずに自分で担当を区切る・止める）。
 #
 # 起動用トークン：~/.config/zero/cloud-routines に「<呼び名> <定期実行の ID（trig_…）> <トークン>」を1行ずつ書く
 #   （# で始まる行は読まない）。ほかの利用者が読める権限なら使わない（chmod 600）。トークンは curl の設定として
@@ -39,7 +45,8 @@
 #
 # 環境変数（~/.config/zero/pm.env に書く。秒）：
 #   ZERO_WAKE_POLL_SEC 60、ZERO_WAKE_IDLE_SEC 1200、ZERO_WAKE_MIN_GAP_SEC 300、ZERO_WAKE_MAX_PER_HOUR 10、
-#   ZERO_WAKE_NOTIFY_SEC 600、ZERO_WAKE_AGENT_LOGIN taiki510-agent
+#   ZERO_WAKE_NOTIFY_SEC 600、ZERO_WAKE_STOP_EVERY_SEC 900、ZERO_WAKE_STOP_WINDOW_SEC 16200、
+#   ZERO_WAKE_AGENT_LOGIN taiki510-agent
 #   試験用：ZERO_WAKE_ONCE=1（1回見て終える）、ZERO_WAKE_REPO（作業コピーの場所）
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -66,6 +73,8 @@ num() { [[ "$1" =~ ^[1-9][0-9]*$ ]] && echo "$1" || echo "$2"; }
 poll=$(num "${ZERO_WAKE_POLL_SEC:-}" 60)
 idle=$(num "${ZERO_WAKE_IDLE_SEC:-}" 1200)
 gap=$(num "${ZERO_WAKE_MIN_GAP_SEC:-}" 300)
+stop_every=$(num "${ZERO_WAKE_STOP_EVERY_SEC:-}" 900)
+stop_window=$(num "${ZERO_WAKE_STOP_WINDOW_SEC:-}" 16200)
 max_hour=$(num "${ZERO_WAKE_MAX_PER_HOUR:-}" 10)
 notify_every=$(num "${ZERO_WAKE_NOTIFY_SEC:-}" 600)
 agent_login="${ZERO_WAKE_AGENT_LOGIN:-taiki510-agent}"
@@ -164,8 +173,9 @@ fire() {
   return 1
 }
 
-# try_fire <呼び名> <文> [force]：回数の上限と間隔の下限を守って起こす。force（当番の交代・停止）は、回数の上限を
-# 見ず、前の試しが断られていなければ間隔の下限も見ない（断られた後に毎分試し直さないため）
+# try_fire <呼び名> <文> [force]：回数の上限と間隔の下限を守って起こす。force（当番の交代）は、回数の上限を
+# 見ず、前の試しが断られていなければ間隔の下限も見ない（断られた後に毎分試し直さないため）。停止の起こしは
+# try_fire を通らず、停止の分岐が15分ごとに fire を呼ぶ
 try_fire() {
   local count last
   if [[ "${3:-}" != force ]]; then
@@ -299,14 +309,19 @@ iteration() {
       [[ "$prev_mode" == unknown ]] || log "運転設定（origin の main の STATUS.md の「- 運転：」の行）を読めません。起こさずに待ちます。" ;;
     stop|audit)
       if [[ "$mode" == audit ]]; then stall_rc=15; else stall_rc=11; fi
-      # 稼働中から入ったら、起こせるまで（断られても次の回に）当番を1回起こす
-      [[ "$prev_mode" == run ]] && : >"$wake_dir/stop-pending"
-      if [[ -e "$wake_dir/stop-pending" && -n "$duty" ]]; then
-        if [[ "$mode" == audit ]]; then reasons="監視役の緊急停止（#${audit//,/、#}）"; else reasons="運転設定の停止"; fi
-        try_fire "$duty" "【起こし役】${reasons}（担当を区切らせてください）" force && rm -f "$wake_dir/stop-pending"
+      # 稼働中から入ったら、そのときと15分ごとに、交代の順の全員を起こす（4時間半まで。回数の上限・間隔の下限の外。
+      # 起こせなかった人は次の回に起こし直す）
+      if [[ "$prev_mode" == run ]]; then st_put stop-since "$now"; st_put stop-next "$now"; fi
+      if [[ "$mode" == audit ]]; then reasons="監視役の緊急停止（#${audit//,/、#}）"; else reasons="運転設定の停止"; fi
+      base="$(st_get stop-since)"; last="$(st_get stop-next)"
+      if [[ "$base" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && (( now - base < stop_window && now >= last )); then
+        st_put stop-next "$(( now + stop_every ))"
+        for next in $( { [[ -n "$duty" ]] && echo "$duty"; duty_members "$duty_doc"; } | awk '!seen[$0]++'); do
+          fire "$next" "【起こし役】${reasons}（自分のアカウントの担当を区切らせ、区切りから10分を過ぎて動いている担当は止めてください）" || true
+        done
       fi ;;
     run)
-      rm -f "$wake_dir/stop-pending"
+      rm -f "$wake_dir/stop-since" "$wake_dir/stop-next"
       if [[ "$prev_mode" != run ]]; then st_put poll-at "$now"; rm -f "$wake_dir/pending"; fi
       if [[ -z "$duty" ]]; then
         notify_once "duty" "ZERO：起こし役が当番を読めません" "origin の main の docs/status/duty.md の「- 当番：」の行がないか、形が違います。PM の周を起こせません。"
