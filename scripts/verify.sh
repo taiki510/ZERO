@@ -51,6 +51,9 @@ scripts/test-dev-app.sh
 step "チケットごとの総量の記録の試験（偽の gh と偽の担当の記録）"
 scripts/test-ticket-metrics.sh
 
+step "クラウドのセッションで使う gh の代わりの試験（偽の gh api）"
+scripts/cloud/test-gh-rest.sh
+
 step "取り込み前の検査とフックの試験"
 .claude/hooks/test-guard-pm-actions.sh
 
