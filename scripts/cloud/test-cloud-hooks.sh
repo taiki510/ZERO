@@ -37,6 +37,8 @@ git_t() { git -c user.name=test -c user.email=test@example.invalid "$@"; }
 status_line() { printf '# 状況\n\n%s\n' "$1" >"$tmp/src/docs/status/STATUS.md"; git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm s; }
 git_t init -q -b main "$tmp/src"
 status_line '- 運転：稼働中（説明に停止の語があってもよい）'
+printf -- '- 当番：m1\n- 交代の順：m1\n' >"$tmp/src/docs/status/duty.md"
+git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm duty
 git_t -C "$tmp/src" config receive.denyCurrentBranch updateInstead
 git_t clone -q "$tmp/src" "$tmp/proj"
 # 偽の gh：緊急停止の一覧は $HOME/fake-audit を返す。PR は #5 だけがある。コメントは $HOME/posted・posted-to に残す
@@ -245,14 +247,14 @@ guard="$root/.claude/hooks/guard-pm-agent.sh"
 rm -f "$d/pm-cycle"
 rc=0; printf '{}' | env -u ZERO_PM_CYCLE CLAUDE_CODE_REMOTE=true "$guard" 2>/dev/null || rc=$?
 [[ $rc == 0 ]] && pass "クラウドでも、PM の周の印がなければ止めない（担当のセッションの中継役）" || fail "印なし（$rc）"
-PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/pm-cycle-start.sh" >/dev/null 2>&1 || true
+PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/pm-cycle-start.sh" m1 >/dev/null 2>&1 || true
 rc=0; printf '{}' | env -u ZERO_PM_CYCLE CLAUDE_CODE_REMOTE=true "$guard" 2>/dev/null || rc=$?
 [[ $rc == 2 ]] && pass "クラウドの PM の周の印があれば止める" || fail "印あり（$rc）"
 rc=0; printf '{}' | env -u CLAUDE_CODE_REMOTE -u ZERO_PM_CYCLE "$guard" 2>/dev/null || rc=$?
 [[ $rc == 0 ]] && pass "クラウドでなければ、印があっても止めない" || fail "クラウドでない（$rc）"
 
 echo "== PM の周の始めの確かめ（pm-cycle-start.sh）"
-pcs() { rc=0; out="$(PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/pm-cycle-start.sh" 2>&1)" || rc=$?; }
+pcs() { rc=0; out="$(PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/pm-cycle-start.sh" m1 2>&1)" || rc=$?; }
 rm -f "$HOME/fake-audit" "$HOME/fake-usage-rc"
 pcs
 [[ $rc == 0 && "$out" == *"判定：続ける"* ]] && pass "緊急停止がなく、稼働中で、使用量が続行なら続ける（括弧の中の「停止」は見ない）" || fail "続ける（$rc：$out）"
@@ -269,7 +271,7 @@ pcs
 status_line '- 運転：稼働中'
 echo 3 >"$HOME/fake-usage-rc"
 pcs
-[[ $rc == 4 && "$out" == *"使用量が上限"* ]] && pass "使用量が区切る段階なら、何もせずに終える" || fail "使用量の区切り（$rc：$out）"
+[[ $rc == 6 && "$out" == *"自分の待ちだけ"* ]] && pass "使用量が区切る段階で、交代の相手がいなければ、自分の待ちの記録を求める" || fail "使用量の区切り（$rc：$out）"
 echo 4 >"$HOME/fake-usage-rc"
 pcs
 [[ $rc == 4 && "$out" == *"測れない"* ]] && pass "使用量を測れなければ、何もせずに終える" || fail "使用量を測れない（$rc：$out）"
@@ -343,6 +345,9 @@ dh M1
 [[ $rc == 1 ]] && pass "呼び名の形が違えば何もしない" || fail "呼び名の形（$rc）"
 git -C "$tmp/proj" worktree list | grep -q zero-duty && fail "一時の作業コピーが残った" || pass "一時の作業コピーを片付ける"
 rm -f "$tmp/src/docs/status/duty.md"; git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm rm-duty
+pcs m1
+[[ $rc == 4 && "$out" == *"duty.md がない"* ]] && pass "当番の記録がなければ、何もせずに終える（ほかのアカウントの PM と重ならないように）" || fail "当番の記録なし（$rc：$out）"
+duty_doc m1 m1
 
 echo "== 最終報告のコメント（worker-report.sh）"
 wr="$root/scripts/cloud/worker-report.sh"

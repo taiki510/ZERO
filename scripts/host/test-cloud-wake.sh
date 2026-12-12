@@ -50,7 +50,7 @@ case "$1 $2" in
   "api "*)
     [[ -e "$HOME/gh-fail" ]] && exit 1
     case "$2" in
-      *actions/runs*) cat "$HOME/gh-runs.tsv" 2>/dev/null ;;
+      *actions/runs*) [[ "$*" == *'select(.event == "pull_request" or .conclusion == "failure")'* ]] && cat "$HOME/gh-runs.tsv" 2>/dev/null ;;
       *issues/comments*) cat "$HOME/gh-comments.tsv" 2>/dev/null ;;
       *issues/events*) cat "$HOME/gh-events.tsv" 2>/dev/null ;;
       *issues\?*) cat "$HOME/gh-issues.tsv" 2>/dev/null ;;
@@ -116,15 +116,18 @@ run
 
 echo "== GitHub の出来事"
 now=$(date +%s)
-printf '101\t%s\tCI\t12\tsuccess\n' "$(iso "$now")" >"$HOME/gh-runs.tsv"
+printf '101\t%s\tCI\t12\tsuccess\n102\t%s\tGate guard\t-\tfailure\n' "$(iso "$now")" "$(iso "$now")" >"$HOME/gh-runs.tsv"
 printf '201\t%s\ttaiki510\t40\n202\t%s\ttaiki510-agent\t41\n203\t%s\tdependabot[bot]\t42\n' "$(iso "$now")" "$(iso "$now")" "$(iso "$now")" >"$HOME/gh-comments.tsv"
-printf '301\t%s\ttaiki510\tlabeled\t43\n302\t%s\ttaiki510\tlabeled\t44\n' "$(iso "$now")" "$(iso $(( now - 7200 )))" >"$HOME/gh-events.tsv"
+printf '301\t%s\ttaiki510\tlabeled\t43\n302\t%s\ttaiki510\tlabeled\t44\n303\t%s\ttaiki510\tmentioned\t45\n' "$(iso "$now")" "$(iso $(( now - 7200 )))" "$(iso "$now")" >"$HOME/gh-events.tsv"
 printf '50\t%s\ttaiki510\tIssue\n51\t%s\ttaiki510-agent\tPR\n' "$(iso "$now")" "$(iso "$now")" >"$HOME/gh-issues.tsv"
 run
 [[ "$(fired_n)" == 1 ]] && pass "前に起こそうとしてから5分たっていなければ、出来事があっても起こさない（ためておく）" || fail "間隔の下限（$(fired_n)）"
 p="$(cat "$w/pending" 2>/dev/null)"
 [[ "$p" == *"CI の終わり：CI（#12）：success"* && "$p" == *"#40 のコメント（taiki510）"* && "$p" == *"#43（labeled、taiki510）"* && "$p" == *"新しい Issue #50（taiki510）"* ]] \
-  && pass "CI の終わり・人のコメント・人のラベル・人の新しい Issue を理由にためる" || fail "ためた理由（$p）"
+  && pass "PR の CI の終わり・人のコメント・人のラベル・人の新しい Issue を理由にためる" || fail "ためた理由（$p）"
+[[ "$p" != *"#45"* ]] && pass "メンションで付く出来事（mentioned）は人の動きとして数えない" || fail "メンション（$p）"
+[[ "$p" == *"CI の終わり：Gate guard：failure"* ]] && pass "PR の番号が取れない CI の終わりも、欄をずらさずに読む" || fail "空の欄（$p）"
+grep -q 'select(.event == "pull_request" or .conclusion == "failure")' "$HOME/gh-calls" && pass "main へのプッシュのワークフローは、落ちたときだけ数える" || fail "ワークフローの絞り"
 [[ "$p" != *"#41"* && "$p" != *"#42"* && "$p" != *"#44"* && "$p" != *"#51"* ]] \
   && pass "エージェントとボットの動き、前に見た時刻より古い出来事は理由にしない" || fail "除くもの（$p）"
 ago last-attempt 400
@@ -149,51 +152,76 @@ run
 [[ "$(fired_n)" == 3 && "$(cat "$tmp/out")" == *"m3 の起動用トークン"* ]] && pass "当番のトークンがなければ起こさず、知らせる" || fail "トークンなし（$(fired_n)：$(cat "$tmp/out")）"
 printf 'm3 trig_CCC %s\n' "$token" >>"$HOME/.config/zero/cloud-routines"
 run
+[[ "$(fired_n)" == 3 ]] && pass "起こせなかった後は、交代でも間隔の下限まで試し直さない" || fail "交代の試し直しの間隔（$(fired_n)）"
+ago last-attempt 400
+run
 [[ "$(fired_n)" == 4 && "$(last_fired)" == *trig_CCC* && "$(last_text)" == *"当番の交代（m2→m3）"* ]] \
-  && pass "トークンが置かれたら、交代として起こし直す" || fail "交代の起こし直し（$(fired_n)：$(last_text)）"
+  && pass "トークンが置かれたら、間隔の下限の後に交代として起こし直す" || fail "交代の起こし直し（$(fired_n)：$(last_text)）"
 
 echo "== 起こさないとき"
-commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：m1 m2 m3\n- 上限の待ち：m3=%s\n- 前の交代：x\n' "$(duty_iso $(( now + 7200 )))")"
+later="$(duty_iso $(( now + 7200 )))"
+commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：m1 m2 m3\n- 上限の待ち：m1=%s m2=%s m3=%s\n- 前の交代：x\n' "$later" "$later" "$later")"
 ago last-attempt 3000; ago last-fire 3000
 run
-[[ "$(fired_n)" == 4 ]] && pass "当番が上限の待ちの時刻の前なら、作業なしの待ちでも起こさない" || fail "上限の待ち（$(fired_n)）"
+[[ "$(fired_n)" == 4 ]] && pass "全員が上限の待ちの時刻の前なら、作業なしの待ちでも起こさない" || fail "上限の待ち（$(fired_n)）"
+commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：m1 m2 m3\n- 上限の待ち：m1=%s m2=%s m3=%s\n- 前の交代：x\n' "$(duty_iso $(( now - 60 )))" "$later" "$later")"
+run
+[[ "$(fired_n)" == 5 && "$(last_fired)" == *trig_CCC* && "$(last_text)" == *"m1 の待ちが明けました"* ]] \
+  && pass "当番が待っていても、ほかのメンバーの待ちが明けたら、当番の周を起こして交代させる" || fail "待ちが明けた（$(fired_n)：$(last_text)）"
+ago last-attempt 3000; ago last-fire 3000
 commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：m1 m2 m3\n- 上限の待ち：m3=%s\n- 前の交代：x\n' "$(duty_iso $(( now - 60 )))")"
 run
-[[ "$(fired_n)" == 5 ]] && pass "待ちの時刻を過ぎれば起こす" || fail "待ちの後（$(fired_n)）"
+[[ "$(fired_n)" == 6 ]] && pass "待ちの時刻を過ぎれば起こす" || fail "待ちの後（$(fired_n)）"
 ago last-attempt 3000; ago last-fire 3000
+echo 'ZERO_NTFY_TOPIC=zero-test' >"$HOME/.config/zero/pm.env"
 echo 429 >"$HOME/fire-code"
 run
-[[ "$(fired_n)" == 6 && "$(st=$(cat "$w/last-fire"); echo $(( $(date +%s) - st )))" -ge 2900 ]] \
+[[ "$(fired_n)" == 7 && "$(st=$(cat "$w/last-fire"); echo $(( $(date +%s) - st )))" -ge 2900 ]] \
   && pass "API が断ったら（429）、起こした時刻を進めない" || fail "断られたとき（$(cat "$tmp/out")）"
 grep -q 'HTTP 429' "$tmp/out" && pass "断られたことをログに書く" || fail "断りのログ"
-rm -f "$HOME/fire-code"
+n429="$(grep -c 'HTTP 429' "$HOME/ntfy" 2>/dev/null || true)"
+[[ "$n429" == 1 ]] && pass "断られたことを ntfy でオーナーに知らせる" || fail "断りの知らせ（$n429）"
+ago last-attempt 400
 run
-[[ "$(fired_n)" == 6 ]] && pass "断られた後も、起こそうとした時刻から5分は試し直さない" || fail "試し直しの間隔（$(fired_n)）"
+[[ "$(fired_n)" == 8 && "$(grep -c 'HTTP 429' "$HOME/ntfy")" == 1 ]] && pass "同じ断りの知らせは1日1回にする" || fail "知らせの回数（$(fired_n)：$(grep -c 'HTTP 429' "$HOME/ntfy")）"
+rm -f "$HOME/fire-code" "$HOME/.config/zero/pm.env"
+run
+[[ "$(fired_n)" == 8 ]] && pass "断られた後も、起こそうとした時刻から5分は試し直さない" || fail "試し直しの間隔（$(fired_n)）"
 ago last-attempt 400
 for _ in 1 2 3 4 5 6 7 8 9 10; do date +%s; done >"$w/fires"
 run
-[[ "$(fired_n)" == 6 && "$(cat "$tmp/out")" == *"控えます"* ]] && pass "直近1時間に10回起こしていれば控える" || fail "1時間の上限（$(fired_n)：$(cat "$tmp/out")）"
+[[ "$(fired_n)" == 8 && "$(cat "$tmp/out")" == *"控えます"* ]] && pass "直近1時間に10回起こしていれば控える" || fail "1時間の上限（$(fired_n)：$(cat "$tmp/out")）"
 : >"$w/fires"
 chmod 644 "$HOME/.config/zero/cloud-routines"
 run
-[[ "$(fired_n)" == 6 ]] && pass "トークンの設定をほかの利用者が読めるなら使わない" || fail "設定の権限（$(fired_n)）"
+[[ "$(fired_n)" == 8 ]] && pass "トークンの設定をほかの利用者が読めるなら使わない" || fail "設定の権限（$(fired_n)）"
 chmod 600 "$HOME/.config/zero/cloud-routines"
 
 echo "== 停止と緊急停止"
 commit_origin docs/status/STATUS.md "$(printf '# 状況\n\n- 運転：停止（オーナーの指示）\n')"
+for _ in 1 2 3 4 5 6 7 8 9 10; do date +%s; done >"$w/fires"
+ago last-attempt 400
+echo 429 >"$HOME/fire-code"
 run
-[[ "$(fired_n)" == 7 && "$(last_text)" == *"運転設定の停止"* ]] && pass "運転設定が停止に入ったら、1回だけ起こす（担当を区切らせるため）" || fail "停止に入った（$(fired_n)：$(last_text)）"
+[[ "$(fired_n)" == 9 ]] && pass "停止に入ったら、1時間の上限に着いていても起こしに行く" || fail "停止と上限（$(fired_n)）"
+rm -f "$HOME/fire-code"
+run
+[[ "$(fired_n)" == 9 ]] && pass "断られた後は、停止でも間隔の下限まで試し直さない" || fail "停止の試し直しの間隔（$(fired_n)）"
+ago last-attempt 400
+run
+[[ "$(fired_n)" == 10 && "$(last_text)" == *"運転設定の停止"* ]] && pass "停止の起こしが断られたら、間隔の下限の後に起こし直す（黙って落とさない）" || fail "停止に入った（$(fired_n)：$(last_text)）"
+: >"$w/fires"
 ago last-attempt 3000; ago last-fire 3000
 run
-[[ "$(fired_n)" == 7 ]] && pass "停止の間は起こさない" || fail "停止の間（$(fired_n)）"
+[[ "$(fired_n)" == 10 ]] && pass "停止の間は、起こせた後は起こさない" || fail "停止の間（$(fired_n)）"
 commit_origin docs/status/STATUS.md "$(printf '# 状況\n\n- 運転：稼働中（説明に停止の語があってもよい）\n')"
 run
-[[ "$(fired_n)" == 8 && "$(last_text)" == *"見回り"* ]] && pass "稼働中に戻れば起こす（括弧の中の「停止」は見ない）" || fail "稼働中に戻る（$(fired_n)：$(last_text)）"
+[[ "$(fired_n)" == 11 && "$(last_text)" == *"見回り"* ]] && pass "稼働中に戻れば起こす（括弧の中の「停止」は見ない）" || fail "稼働中に戻る（$(fired_n)：$(last_text)）"
 echo 77 >"$HOME/fake-audit"
 run
-[[ "$(fired_n)" == 9 && "$(last_text)" == *"緊急停止（#77）"* ]] && pass "監視役の緊急停止に入ったら、1回だけ起こす" || fail "緊急停止（$(fired_n)：$(last_text)）"
+[[ "$(fired_n)" == 12 && "$(last_text)" == *"緊急停止（#77）"* ]] && pass "監視役の緊急停止に入ったら、1回だけ起こす" || fail "緊急停止（$(fired_n)：$(last_text)）"
 run
-[[ "$(fired_n)" == 9 ]] && pass "緊急停止の間は起こさない" || fail "緊急停止の間（$(fired_n)）"
+[[ "$(fired_n)" == 12 ]] && pass "緊急停止の間は起こさない" || fail "緊急停止の間（$(fired_n)）"
 rm -f "$HOME/fake-audit"
 
 echo "== PM の周の記録と止まりの見張り"

@@ -13,7 +13,7 @@
 # 終了コード：
 #   0  続ける
 #   3  止まっている（監視役の緊急停止、運転設定が停止）。cloud.md の「止まっているとき」に従う
-#   4  使用量を測れない、運転設定・当番を確かめられない、または当番で使用量が上限に近いが交代の相手がいない
+#   4  使用量を測れない、運転設定・当番（呼び名・docs/status/duty.md）を確かめられない、または当番で使用量が上限に近いが交代の相手がいない
 #      （上限の待ちに入っている）。何もせずに終える（動いている担当は、それぞれのフックが使用量で区切る・止める）
 #   5  当番でない。何もせずに終える
 #   6  当番で、使用量が上限に近い。cloud.md の「当番の交代」で次のメンバーに渡してから終える
@@ -52,24 +52,23 @@ if [[ "$operation" == *停止* ]]; then
   exit 3
 fi
 
-# 当番（origin の main の docs/status/duty.md）。記録がなければ、交代の仕組みを入れる前と同じく当番を見ない
+# 当番（origin の main の docs/status/duty.md）。記録がない・読めないときは、ほかのアカウントの PM と重ならないよう
+# 何もせずに終える
 duty_doc="$(git -C "$root" show origin/main:docs/status/duty.md 2>/dev/null)"
-if [[ -n "$duty_doc" ]]; then
-  duty="$(duty_field 当番 "$duty_doc" || true)"
-  if ! [[ "$me" =~ $duty_name_re ]]; then
-    echo "判定：自分の呼び名が渡されていない（起動の文の「当番の呼び名」を引数に渡す。cloud.md の「PM の周の定期実行の作り方」）。何もせずに終えてください。"
-    exit 4
-  fi
-  if ! [[ "$duty" =~ $duty_name_re ]]; then
-    echo "判定：当番を確かめられない（docs/status/duty.md の「当番」の行がないか、形が違う）。何もせずに終えてください。"
-    exit 4
-  fi
-  if [[ "$duty" != "$me" ]]; then
-    echo "判定：当番でない（当番は ${duty}、自分は ${me}）。何もせずに終えてください。"
-    exit 5
-  fi
-  echo "当番：${me}（自分）"
+duty="$(duty_field 当番 "$duty_doc" 2>/dev/null || true)"
+if ! [[ "$me" =~ $duty_name_re ]]; then
+  echo "判定：自分の呼び名が渡されていない（起動の文の「当番の呼び名」を引数に渡す。cloud.md の「PM の周の定期実行の作り方」）。何もせずに終えてください。"
+  exit 4
 fi
+if ! [[ "$duty" =~ $duty_name_re ]]; then
+  echo "判定：当番を確かめられない（origin の main に docs/status/duty.md がないか、「当番」の行がないか、形が違う）。何もせずに終えてください。"
+  exit 4
+fi
+if [[ "$duty" != "$me" ]]; then
+  echo "判定：当番でない（当番は ${duty}、自分は ${me}）。何もせずに終えてください。"
+  exit 5
+fi
+echo "当番：${me}（自分）"
 
 # 使用量（終了コード 0 続行、3 区切る・止める、そのほか 測れない）。結果は交代（duty-handover.sh）が再開の時刻に使う
 kv="$("$root/scripts/usage-check.sh" --kv 2>/dev/null)"
@@ -80,12 +79,12 @@ case "$rc" in
   0) echo "判定：続ける" ;;
   3)
     now=$(date +%s)
-    if [[ -n "$duty_doc" ]] && [[ -n "$(duty_next "$me" "$duty_doc" "$now")" ]]; then
+    if [[ -n "$(duty_next "$me" "$duty_doc" "$now")" ]]; then
       echo "判定：使用量が上限に近い。cloud.md の「当番の交代」で、次のメンバーに当番を渡してから終えてください。"
       exit 6
     fi
     wait_until="$(duty_wait_until "$me" "$duty_doc")"
-    if [[ -n "$duty_doc" ]] && { [[ -z "$wait_until" ]] || (( wait_until <= now )); }; then
+    if [[ -z "$wait_until" ]] || (( wait_until <= now )); then
       # 交代の相手はいないが、自分の待ちが記録されていない（過ぎている）：待ちを記録して、起こし役が待ちの時刻まで
       # 起こさないようにする
       echo "判定：使用量が上限に近い。交代の相手がいないので、cloud.md の「当番の交代」で自分の待ちだけを記録してから終えてください。"

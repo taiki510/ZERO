@@ -7,16 +7,20 @@
 #   - origin の main：運転設定（STATUS.md の「- 運転：」の括弧より前）、当番（docs/status/duty.md）、PM の周の記録
 #     （docs/status/cycle-log.md を変えた最後のコミットの時刻。PM の周は毎周これを書いてプッシュする）
 #   - 監視役の緊急停止（audit-stop の Issue）
-#   - GitHub の出来事：ワークフロー（CI など）の終わりと、エージェント（ZERO_WAKE_AGENT_LOGIN）とボット以外の人の
-#     コメント・Issue と PR の出来事（ラベル・閉じる・担当など）・新しい Issue と PR
+#   - GitHub の出来事：PR のワークフロー（CI・関門の変更検知など。イベントが pull_request のもの）の終わり、
+#     main へのプッシュなどで動いたワークフローが落ちたこと、
+#     エージェント（ZERO_WAKE_AGENT_LOGIN）とボット以外の人のコメント・Issue と PR の出来事（ラベル・閉じる・担当など）・
+#     新しい Issue と PR。main へのプッシュのワークフローは、通ったものは数えない（PM の周は毎周 main に記録を
+#     プッシュするので、数えると自分の記録で起き続ける）。メンションで付く出来事（mentioned・subscribed）も数えない
 # 起こすとき（文の頭は【起こし役】。PM は起こされた理由として読む）：
 #   - 当番が替わった：すぐ（間隔の下限を待たない）
 #   - 出来事があった：前に起こそうとしてから ZERO_WAKE_MIN_GAP_SEC（既定5分）たっていれば。それまでの出来事はまとめて送る
 #   - PM の周が ZERO_WAKE_IDLE_SEC（既定20分）起きていない（前に起こした時刻と、周の記録の新しいほうから数える）
-#   - 運転設定の「停止」か緊急停止に入った：1回だけ（PM が担当を区切らせるため。その後は毎時の定期実行に任せる）
+#   - 運転設定の「停止」か緊急停止に入った：起こせるまで1回（PM が担当を区切らせるため。その後は毎時の定期実行に任せる）
 # 起こさないとき：停止・緊急停止の間、当番が上限の待ち（duty.md）の時刻の前、運転設定・当番を読めない、直近1時間に
 #   起こした回数が ZERO_WAKE_MAX_PER_HOUR（既定10）に着いた（定期実行の API は1つにつき1時間30回までで、クラウドの
-#   中の起こし直しと同じ枠を使う）
+#   中の起こし直しと同じ枠を使う。当番の交代と停止は、この上限の外）。起こせなかった後は、交代と停止も間隔の下限を待つ
+#   当番が上限で待っていても、ほかのメンバーの待ちが明けていれば、当番の周を起こして交代させる
 # PM の周がもう動いていれば、クラウドの重なりの確かめ（cloud.md の手順0）が、起こした理由を動いている周に送って終える。
 #
 # 起動用トークン：~/.config/zero/cloud-routines に「<呼び名> <定期実行の ID（trig_…）> <トークン>」を1行ずつ書く
@@ -160,19 +164,26 @@ fire() {
   return 1
 }
 
-# try_fire <呼び名> <文> [force]：回数の上限と間隔の下限（force なら間隔は見ない）を守って起こす
+# try_fire <呼び名> <文> [force]：回数の上限と間隔の下限を守って起こす。force（当番の交代・停止）は、回数の上限を
+# 見ず、前の試しが断られていなければ間隔の下限も見ない（断られた後に毎分試し直さないため）
 try_fire() {
   local count last
-  count="$(awk -v t=$(( now - 3600 )) '$1 ~ /^[0-9]+$/ && $1 >= t' "$wake_dir/fires" 2>/dev/null | wc -l)"
-  if (( count >= max_hour )); then
-    [[ "$(st_get capped)" == "$(( now / 3600 ))" ]] || log "直近1時間に${count}回起こしたため、起こすのを控えます（ZERO_WAKE_MAX_PER_HOUR）。"
-    st_put capped "$(( now / 3600 ))"
-    return 1
+  if [[ "${3:-}" != force ]]; then
+    count="$(awk -v t=$(( now - 3600 )) '$1 ~ /^[0-9]+$/ && $1 >= t' "$wake_dir/fires" 2>/dev/null | wc -l)"
+    if (( count >= max_hour )); then
+      [[ "$(st_get capped)" == "$(( now / 3600 ))" ]] || log "直近1時間に${count}回起こしたため、起こすのを控えます（ZERO_WAKE_MAX_PER_HOUR）。"
+      st_put capped "$(( now / 3600 ))"
+      return 1
+    fi
   fi
   last="$(st_get last-attempt)"
-  if [[ "${3:-}" != force && "$last" =~ ^[0-9]+$ ]] && (( now - last < gap )); then return 1; fi
+  if [[ "${3:-}" != force || -e "$wake_dir/last-failed" ]] && [[ "$last" =~ ^[0-9]+$ ]] && (( now - last < gap )); then return 1; fi
   st_put last-attempt "$now"
-  fire "$1" "$2" || return 1
+  if ! fire "$1" "$2"; then
+    : >"$wake_dir/last-failed"
+    return 1
+  fi
+  rm -f "$wake_dir/last-failed"
   st_put last-fire "$now"
   { awk -v t=$(( now - 7200 )) '$1 ~ /^[0-9]+$/ && $1 >= t' "$wake_dir/fires" 2>/dev/null; echo "$now"; } >"$wake_dir/fires.tmp" \
     && mv -f "$wake_dir/fires.tmp" "$wake_dir/fires"
@@ -203,11 +214,14 @@ collect_events() {
   [[ "$prev" =~ ^[0-9]+$ ]] || prev=$now
   since="$(iso_at $(( prev - 120 )))"
   : >"$wake_dir/seen.new"; : >"$wake_dir/seen.keep"
+  # 欄が空だとタブが詰まって読み違えるので、空の欄は「-」にする。名前から【】を除く（起こす文の見出しをまねさせない）
   if out="$(ghq api "repos/$gh_repo/actions/runs?status=completed&per_page=30" \
-      --jq '.workflow_runs[] | [.id, .updated_at, .name, ([.pull_requests[]?.number | tostring] | join(",")), (.conclusion // "")] | @tsv')"; then
+      --jq '.workflow_runs[] | select(.event == "pull_request" or .conclusion == "failure") | [(.id | tostring), .updated_at, (.name | gsub("[\t\n【】]"; "")),
+        ([.pull_requests[]?.number | tostring] | join(",") | if . == "" then "-" else . end), (.conclusion // "-")] | @tsv')"; then
     while IFS=$'\t' read -r id t name prs concl; do
       [[ "$id" =~ ^[0-9]+$ && "$t" > "$since" ]] || continue
       seen "run:$id:$t" && continue
+      [[ "$prs" =~ ^[0-9]+(,[0-9]+)*$ ]] || prs=""
       add_reason "CI の終わり：${name:0:40}${prs:+（#${prs//,/・#}）}：${concl}"
     done <<<"$out"
   else ok=0; fi
@@ -220,9 +234,11 @@ collect_events() {
     done <<<"$out"
   else ok=0; fi
   if out="$(ghq api "repos/$gh_repo/issues/events?per_page=50" \
-      --jq '.[] | [.id, .created_at, (.actor.login // ""), .event, (.issue.number | tostring)] | @tsv')"; then
+      --jq '.[] | [(.id | tostring), .created_at, (.actor.login // "-"), (.event // "-"), ((.issue.number // 0) | tostring)] | @tsv')"; then
     while IFS=$'\t' read -r id t login ev n; do
       [[ "$id" =~ ^[0-9]+$ && "$t" > "$since" && "$n" =~ ^[0-9]+$ && "$ev" =~ ^[a-z_]+$ ]] && human "$login" || continue
+      # エージェントが @ で名前を書くと、書かれた人の出来事として付く（人の動きではない）
+      [[ "$ev" == mentioned || "$ev" == subscribed || "$ev" == unsubscribed ]] && continue
       seen "event:$id" && continue
       add_reason "人の動き：#${n}（${ev}、${login}）"
     done <<<"$out"
@@ -242,7 +258,7 @@ collect_events() {
 }
 
 iteration() {
-  local status_doc duty_doc cycle_at seen_cycle op audit mode prev_mode duty prev_duty stall_rc=10 resume="" wait last base reasons
+  local status_doc duty_doc cycle_at seen_cycle op audit mode prev_mode duty prev_duty stall_rc=10 resume="" wait last base reasons next
   now=$(date +%s)
   stall_heartbeat
   if ! sync_repo; then
@@ -283,11 +299,14 @@ iteration() {
       [[ "$prev_mode" == unknown ]] || log "運転設定（origin の main の STATUS.md の「- 運転：」の行）を読めません。起こさずに待ちます。" ;;
     stop|audit)
       if [[ "$mode" == audit ]]; then stall_rc=15; else stall_rc=11; fi
-      if [[ "$prev_mode" == run && -n "$duty" ]]; then
+      # 稼働中から入ったら、起こせるまで（断られても次の回に）当番を1回起こす
+      [[ "$prev_mode" == run ]] && : >"$wake_dir/stop-pending"
+      if [[ -e "$wake_dir/stop-pending" && -n "$duty" ]]; then
         if [[ "$mode" == audit ]]; then reasons="監視役の緊急停止（#${audit//,/、#}）"; else reasons="運転設定の停止"; fi
-        try_fire "$duty" "【起こし役】${reasons}（担当を区切らせてください）" force
+        try_fire "$duty" "【起こし役】${reasons}（担当を区切らせてください）" force && rm -f "$wake_dir/stop-pending"
       fi ;;
     run)
+      rm -f "$wake_dir/stop-pending"
       if [[ "$prev_mode" != run ]]; then st_put poll-at "$now"; rm -f "$wake_dir/pending"; fi
       if [[ -z "$duty" ]]; then
         notify_once "duty" "ZERO：起こし役が当番を読めません" "origin の main の docs/status/duty.md の「- 当番：」の行がないか、形が違います。PM の周を起こせません。"
@@ -297,7 +316,11 @@ iteration() {
         last="$(st_get last-fire)"
         [[ "$last" =~ ^[0-9]+$ ]] || last=0
         base=$(( last > cycle_at ? last : cycle_at ))
-        if [[ -n "$wait" ]] && (( wait > now )); then
+        # 当番が上限で待っていても、ほかのメンバーの待ちが明けていれば、当番の周を起こして交代させる
+        if [[ -n "$wait" ]] && (( wait > now )) && [[ -z "$prev_duty" || "$prev_duty" == "$duty" ]] \
+            && next="$(duty_next "$duty" "$duty_doc" "$now")" && [[ -n "$next" ]]; then
+          try_fire "$duty" "【起こし役】当番が上限で待っている間に、${next} の待ちが明けました（交代してください）"
+        elif [[ -n "$wait" ]] && (( wait > now )); then
           stall_rc=12
           resume=$wait
         elif [[ -n "$prev_duty" && "$prev_duty" != "$duty" ]]; then
