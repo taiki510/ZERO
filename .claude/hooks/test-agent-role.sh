@@ -38,7 +38,10 @@ check "役割のないセッションの終わりには何もしない" "$(run s
 
 echo "2. 仮想マシンの別プロセスの担当（ZERO_AGENT_ROLE）は今のまま"
 check "環境変数の developer の終わりは verify の必須に通す" "$(run stop '{"cwd":"/x"}' ZERO_AGENT_ROLE=developer)" "2 require-verify"
-check "環境変数の役割を、入力の agent_type より先に見る" "$(run pre "$edit_dev" ZERO_AGENT_ROLE=devops)" "0 none"
+check "環境変数が別の役割（dev-lead）でも、入力の agent_type が developer ならかける" "$(run pre "$edit_dev" ZERO_AGENT_ROLE=dev-lead)" "2 guard-gate-files"
+check "環境変数が dev-lead で、agent_type が qa の終わりも verify の必須に通す" "$(run subagent-stop '{"agent_type":"qa","cwd":"/x"}' ZERO_AGENT_ROLE=dev-lead)" "2 require-verify"
+check "環境変数が developer なら、agent_type が別の役割でもかける" "$(run pre '{"agent_type":"Explore","tool_input":{"file_path":"/x/a"}}' ZERO_AGENT_ROLE=developer)" "2 guard-gate-files"
+check "環境変数も agent_type も developer・qa でなければ何もしない" "$(run pre '{"agent_type":"Explore","tool_input":{"file_path":"/x/a"}}' ZERO_AGENT_ROLE=dev-lead)" "0 none"
 id="20261212T010203Z-developer-676"
 mkdir -p "$T/home/.local/state/zero/agents/$id" && touch "$T/home/.local/state/zero/agents/$id/wrapup"
 check "PMが区切りを頼んだ担当は引き止めない" "$(run stop '{"cwd":"/x"}' ZERO_AGENT_ROLE=developer ZERO_AGENT_ID="$id" HOME="$T/home")" "0 none"
