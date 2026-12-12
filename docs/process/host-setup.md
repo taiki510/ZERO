@@ -358,7 +358,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 - メンバーの端末に、Claude Code（組織の Claude のアカウントでログインしたもの）、GitHub CLI（`gh`）、1Password CLI（`op`）が入っている。入れ方は、それぞれの公式の手順に従う（Mac は Homebrew の `gh`・`1password-cli`、Linux は各公式の apt などのリポジトリ、Windows は `winget` の `GitHub.cli`・`AgileBits.1Password.CLI` が手軽）。Windows の Claude Code には Git for Windows（Git Bash）も要る
 - `taiki510-agent` のトークン（手順5で作ったもの）を、メンバーが 1Password で読める（共有の仕方はオーナーが決める。#674）。以下の `op://<保管庫>/<項目>/token` は、共有された項目の参照に読み替える
 
-手順（コマンドは、Mac・Linux では bash か zsh、Windows では PowerShell で打つ。トークンの値は画面に出さず、`op` から `gh` に直接渡す）：
+手順（コマンドは、Mac・Linux では bash か zsh、Windows では PowerShell で打つ。トークンの値は画面に出さず、`op` から `gh` に直接渡す）。始める前に `gh auth status` を見て、もとから `taiki510-agent` が入っている端末（自律開発の仮想マシンなど）なら、`gh auth switch -u taiki510-agent` にして1と4を飛ばす（4でそのログインまで消え、その端末の `gh` が止まるため。終わったら、要れば `gh auth switch` で元のアカウントに戻す）：
 
 1. `gh` に `taiki510-agent` のトークンを入れる。メンバー自身の GitHub のアカウントで `gh` にログインしていれば、`taiki510-agent` が足され、使うアカウントがそちらに切り替わる
    - Mac・Linux：
@@ -385,7 +385,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
    外した後にもう一度3で確かめ、名義が変わっていないことを見る。Linux で鍵の保管の仕組み（キーリング）がない端末では、`gh` はトークンを平文のファイル（ホームフォルダの `.config/gh/hosts.yml`）に置くので、特に外しておく
 5. このアカウントのクラウドで、PM の周の定期実行を作る（`.claude/skills/pm-cycle/cloud.md` の「PM の周の定期実行の作り方」）
 
-つなぎ先を戻すとき（このアカウントを自律開発に使わなくなったとき）は、メンバー自身の GitHub のアカウントで `gh` にログインした状態で、2の `/web-setup` をやり直す。
+つなぎ先を戻すとき（このアカウントを自律開発に使わなくなったとき）は、先に、5で作った PM の周の定期実行を止める（`cloud.md` の「PM の周の定期実行の作り方」の2のとおり `enabled: false` にする）。止めずにつなぎ直すと、PM の周が新しい名義で毎時書き込み続ける（`taiki510` の名義になると、`taiki510` の書き込みをオーナーの判断として扱う決まりが効かなくなる）。止めてから、メンバー自身の GitHub のアカウントで `gh` にログインした状態で、2の `/web-setup` をやり直す。
 
 ## 止め方・戻し方
 
