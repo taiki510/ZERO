@@ -45,6 +45,9 @@ scripts/test-gate-guard.sh
 step "CIで流すジョブの選び方の試験（種類ごとの例と、使い捨てのリポジトリの試しの取り込み）"
 scripts/test-ci-select-jobs.sh
 
+step "クラウドの PM の周と担当のフックの試験（持ち時間・使用量の知らせと止め、Agent ツールの止め）"
+scripts/cloud/test-cloud-hooks.sh
+
 step "作業コピーごとのアプリの起動の試験（偽の docker と、重ね合わせた compose の構成）"
 scripts/test-dev-app.sh
 
