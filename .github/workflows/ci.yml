@@ -240,6 +240,8 @@ jobs:
         run: scripts/host/test-pm-loop.sh
       - name: 連続運転の止まりの知らせの試験（scripts/host/stall-watch.sh。偽の gh・curl と偽の担当で試す。#277）
         run: scripts/host/test-stall-watch.sh
+      - name: 仮想マシンの起こし役の試験（scripts/host/cloud-wake.sh。偽の定期実行の API・gh と使い捨ての origin で、起こす・起こさないを確かめる。#691）
+        run: scripts/host/test-cloud-wake.sh
       - name: 別のプロセスの担当の試験（scripts/agents.sh と関わるフック。本物の claude は呼ばない。ADR-0025）
         run: scripts/host/test-agents.sh
       - name: チケットごとの総量の記録の試験（scripts/ticket-metrics.sh。偽の gh と偽の担当の記録で数え方を確かめる。#276）
