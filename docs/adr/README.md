@@ -51,6 +51,7 @@
 | [0043](0043-preinterview-placement-units-and-pre-examined-state.md) | 予診を Records に置き、測定の項目は単位と桁を変えない行で持ち、範囲の外の確かめを測定値の行に残し、受付の状態「予診済み」を足す | 提案 | #531（設計メモ `docs/specs/preinterview.md`） |
 | [0044](0044-care-support-data-as-tenant-export-section.md) | 診療支援層の保存先を、医療機関の書き出しの部分の1つとして書き出す | 提案 | #560（設計メモ `docs/specs/tenant-export.md` 17節） |
 | [0045](0045-lab-results-in-orders-and-untrusted-file-reading.md) | 検査結果を Orders に置き、外から来る結果のファイルは依存のない部品で全部を読んでから1つのトランザクションで入れる。今の形式は別のプロセスに隔離せず、隔離する時点の条件を決める | 提案 | #533（設計メモ `docs/specs/lab-results-import.md`） |
+| [0046](0046-cloud-pm-with-vm-waker-and-duty-rotation.md) | 自律開発の PM と担当をメンバーのアカウントのクラウドで動かし、仮想マシンの起こし役（GitHub の出来事で定期実行を API で起こす）と当番の交代（`docs/status/duty.md`）で回す | 採用 | #674・#687・#689・#691 |
 
 ## 書き方
 

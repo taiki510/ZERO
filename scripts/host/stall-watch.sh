@@ -335,7 +335,7 @@ stall_check_cycle() {
     reason="人が直す状態（作業コピーや git の設定。仮想マシンのログを見てください）"
   else
     case "$rc" in
-      10) reason="作業なしの待ち" ;;
+      10) reason="${stall_idle_reason:-作業なしの待ち}" ;;
       12)
         if [[ "$resume_at" =~ ^[0-9]+$ ]]; then
           reason="使用量の待ち（枠のリセットの後、$(jst "$resume_at")ごろに自動で再開する見込み）"
@@ -365,6 +365,6 @@ stall_check_silent() {
     "repos/$owner_notify_repo/contents/docs/status/STATUS.md" 2>/dev/null | grep -m 1 '^- 運転：')"
   [[ "$mode_line" == *停止* ]] && return 0
   stall_send "loop-silent:$hb" "ZERO：連続運転が$(( (now - hb) / 3600 ))時間動いていません" \
-    "連続運転（zero-pm-loop）が、$(jst "$hb")から動いた記録を残していません。プロセスが止まっているか、周の中で止まっています。仮想マシンで systemctl status zero-pm-loop.service を確かめてください。" \
+    "連続運転（zero-pm-loop）が、$(jst "$hb")から動いた記録を残していません。プロセスが止まっているか、周の中で止まっています。仮想マシンで systemctl status zero-pm-loop.service を確かめてください（PM をクラウドで動かしているときは、起こし役の systemctl status zero-cloud-wake.service）。" \
     "$gh_url"
 }
