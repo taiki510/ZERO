@@ -348,6 +348,45 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 クラウドの仮想マシンには IPv6 がない。IPv6 の両対応の待ち受けを確かめる試験（`ForwardedHeaderDualModeTests`）は、クラウドのセッションで IPv6 の自分宛ての接続ができないときだけ飛ばす。CI と自律開発の仮想マシンでは今までどおり流れる。
 
+### クラウドで当番を務めるメンバーの準備（Mac・Linux・Windows）
+
+クラウドのセッションが GitHub に書き込むときの名義は、Claude のアカウントにつないだ GitHub のアカウントになる。自律開発に使うメンバーの Claude のアカウントを、`taiki510-agent` につなぐ（`/web-setup`）。つなぐのは Claude のアカウント単位なので、そのアカウントのクラウドのセッションは、どのリポジトリでも `taiki510-agent` の名義になる（`taiki510-agent` は ZERO の共同作業者でしかないので、ほかのリポジトリには書けない）。そのため、自律開発に使うアカウントだけで行い、自律開発に使わないアカウント（オーナーのものなど）では行わない。
+
+前提：
+
+- 組織の設定で「クイックセットアップ（プレビュー）」（メンバーが手元の GitHub の資格情報でクラウドのセッションをつなげる設定）が有効になっている（オーナーが 2026-12-12 に有効にした）
+- メンバーの端末に、Claude Code（組織の Claude のアカウントでログインしたもの）、GitHub CLI（`gh`）、1Password CLI（`op`）が入っている。入れ方は、それぞれの公式の手順に従う（Mac は Homebrew の `gh`・`1password-cli`、Linux は各公式の apt などのリポジトリ、Windows は `winget` の `GitHub.cli`・`AgileBits.1Password.CLI` が手軽）。Windows の Claude Code には Git for Windows（Git Bash）も要る
+- `taiki510-agent` のトークン（手順5で作ったもの）を、メンバーが 1Password で読める（共有の仕方はオーナーが決める。#674）。以下の `op://<保管庫>/<項目>/token` は、共有された項目の参照に読み替える
+
+手順（コマンドは、Mac・Linux では bash か zsh、Windows では PowerShell で打つ。トークンの値は画面に出さず、`op` から `gh` に直接渡す）：
+
+1. `gh` に `taiki510-agent` のトークンを入れる。メンバー自身の GitHub のアカウントで `gh` にログインしていれば、`taiki510-agent` が足され、使うアカウントがそちらに切り替わる
+   - Mac・Linux：
+
+     ```bash
+     op read 'op://<保管庫>/<項目>/token' | gh auth login --with-token
+     ```
+
+   - Windows（PowerShell）：
+
+     ```powershell
+     op read "op://<保管庫>/<項目>/token" | gh auth login --with-token
+     ```
+
+   - どれでも、続けて `gh api user --jq .login` が `taiki510-agent` を返すことを確かめる
+2. ZERO の作業コピーの外（ホームフォルダなど）で `claude` を起動し、`/web-setup` を実行する。ZERO の中で起動すると、リポジトリのフックが動いて bash と jq が要る（準備は上の「オーナーの端末（Windows・Mac）で Claude Code を使うとき」）
+3. 名義を確かめる：claude.ai の Claude Code の画面で、環境に ZERO env を選んでセッションを作り、`gh api user --jq .login` を流してもらう。`taiki510-agent` が返ればよい
+4. 手元のトークンを外す（Mac・Linux・Windows 共通。メンバー自身のアカウントがあれば、`gh` はそちらに戻る）：
+
+   ```bash
+   gh auth logout --hostname github.com --user taiki510-agent
+   ```
+
+   外した後にもう一度3で確かめ、名義が変わっていないことを見る。Linux で鍵の保管の仕組み（キーリング）がない端末では、`gh` はトークンを平文のファイル（ホームフォルダの `.config/gh/hosts.yml`）に置くので、特に外しておく
+5. このアカウントのクラウドで、PM の周の定期実行を作る（`.claude/skills/pm-cycle/cloud.md` の「PM の周の定期実行の作り方」）
+
+つなぎ先を戻すとき（このアカウントを自律開発に使わなくなったとき）は、メンバー自身の GitHub のアカウントで `gh` にログインした状態で、2の `/web-setup` をやり直す。
+
 ## 止め方・戻し方
 
 - 監視役を止める：`crontab -e` で `audit-cycle.sh` の行を消す。監視役の緊急停止（`audit-stop` の Issue）でPMが止まっているときは、その Issue を閉じれば15分以内に再開する
