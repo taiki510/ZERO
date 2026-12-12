@@ -332,6 +332,22 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 注意（確かめていない）：bash 3.2 での確かめは、Linux のコンテナ（bash 3.2.57、Alpine の BusyBox の awk）で行ったもので、Mac の実機では動かしていない。Mac の awk（BSD 系）での `guard-pm-actions.sh` のヒアドキュメントの読み取りは確かめていない。
 
+## クラウドの環境（ZERO env）
+
+自律開発をクラウドのセッション（Anthropic のクラウドで動く Claude Code）へ移す試し（#674）で使う、組織で共有する環境「ZERO env」の設定。設定はオーナーが claude.ai の環境の画面で行い、エージェントは変えない。担当が `scripts/verify.sh` を最後まで通すのに要る（#681。2026-12-12 の試しでは、これがないとテストの20件が環境のせいで落ちた）。
+
+- ネットワーク：Limited で「Allow package managers」に印を付け、許可する宛先に `builds.dotnet.microsoft.com`、`nodejs.org`、`mcr.microsoft.com`、`github.com` に加えて、`packages.fhir.org` と `jpfhir.jp` を入れる（FHIR の部品の取得先。`scripts/fetch-fhir-packages.sh`）。
+- 環境変数：`BASH_DEFAULT_TIMEOUT_MS=3600000` と `BASH_MAX_TIMEOUT_MS=3600000`（Bash の道具の時間の上限を1時間にする。`scripts/verify.sh` はテストだけで約31分かかり、既定の30分では止められる。背景で流すときの上限も一緒に延びる）。
+- 準備のスクリプト：.NET 10、Node 26、DB のイメージを入れる今のものに、次の1行を足すとよい（Node 26 は `/usr/local/bin` に入るが、もとからある Node 22 の `/opt/node22/bin` が PATH で先に見つかるため）。足さなくても、下の `dev-env.sh` がセッションごとに同じことをする。
+
+  ```bash
+  for b in node npm npx; do ln -sfn "/usr/local/bin/$b" "/opt/node22/bin/$b"; done
+  ```
+
+セッションの中では、`scripts/cloud/dev-env.sh` が dockerd を切り離して起こし、Node の版を合わせる（担当のセッションの中継役が、担当を起こす前に流す）。準備のスクリプトで起こしたプログラムは作り置き（ファイルの写し）に残らず、Bash の道具の背景で起こすと背景の上限で DB ごと止められるため。
+
+クラウドの仮想マシンには IPv6 がない。IPv6 の両対応の待ち受けを確かめる試験（`ForwardedHeaderDualModeTests`）は、クラウドのセッションで IPv6 の自分宛ての接続ができないときだけ飛ばす。CI と自律開発の仮想マシンでは今までどおり流れる。
+
 ## 止め方・戻し方
 
 - 監視役を止める：`crontab -e` で `audit-cycle.sh` の行を消す。監視役の緊急停止（`audit-stop` の Issue）でPMが止まっているときは、その Issue を閉じれば15分以内に再開する
