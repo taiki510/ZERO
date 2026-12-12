@@ -67,6 +67,8 @@ run "$sub"
 worker 5500 3600 5400
 run "$sub"
 [[ $rc == 2 && "$err" == *"時間の上限"* ]] && pass "時間の上限を過ぎたら道具を止める" || fail "時間の上限（$rc：$err）"
+run '{"tool_name":"SubagentHandback","tool_input":{},"agent_id":"a1","agent_type":"developer"}'
+[[ $rc == 0 ]] && pass "時間の上限を過ぎても、報告を返す道具（SubagentHandback）は止めない" || fail "SubagentHandback（$rc：$err）"
 
 worker 60 3600 5400; stage wrapup
 run "$sub"
@@ -77,6 +79,8 @@ run "$sub"
 stage stop
 run "$sub"
 [[ $rc == 2 && "$err" == *"使用量"* ]] && pass "使用量が止める段階なら道具を止める" || fail "使用量の止め（$rc：$err）"
+run '{"tool_name":"SubagentHandback","tool_input":{},"agent_id":"a1","agent_type":"developer"}'
+[[ $rc == 0 ]] && pass "使用量で止めても、報告を返す道具は止めない" || fail "使用量の止めと SubagentHandback（$rc：$err）"
 stage near
 run "$sub"
 [[ $rc == 0 ]] && pass "使用量が上限の手前（near）なら止めない" || fail "near（$rc：$err）"

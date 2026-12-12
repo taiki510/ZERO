@@ -7,7 +7,9 @@
 #     （PM の周、担当でないセッション、仮想マシン、オーナーの端末）。
 #   - 中継役（入力に agent_id がない）には何もしない。最終報告のコメントと PM を起こすことは、上限の後でもできるように。
 #   - 持ち時間の8割で「区切る準備を」、持ち時間で「区切って終える」を1回ずつ知らせる（道具は止めない）。
-#     時間の上限（持ち時間＋余裕）を過ぎたら、道具を止める（担当は最終報告を書いて終えるしかなくなる）。
+#     時間の上限（持ち時間＋余裕）を過ぎたら、道具を止める（担当は最終報告を書いて終えるしかなくなる）。ただし、
+#     報告を中継役に返す道具（SubagentHandback）は止めない（止めると、最終報告が中継役に届かない。2026-12-12 の
+#     クラウドでの試し）。
 #   - 使用量：3分ごとに scripts/usage-check.sh --kv を背景で流し、前の結果を使う。区切る（stage=wrapup）で
 #     「区切って終える」を1回知らせ、止める（stage=stop）で道具を止める。測れないときは何もしない
 #     （測れないことを理由に担当を止めない。仮想マシンでも、測れないときは新しい担当を起こさないだけ）。
@@ -19,6 +21,7 @@ d="$HOME/.local/state/zero/cloud"
 [[ -f "$d/worker" ]] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 [[ -n "$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null)" ]] || exit 0
+tool="$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null)"
 
 get() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }
 num() { if [[ "${1:-}" =~ ^[0-9]+$ ]]; then echo "$1"; else echo 0; fi; }
@@ -30,6 +33,7 @@ limit="$(num "$(get limit_sec "$d/worker")")"
 elapsed=$(( now - started ))
 
 deny() {
+  [[ "$tool" == SubagentHandback ]] && exit 0
   echo "$1" >&2
   exit 2
 }
