@@ -33,7 +33,6 @@ duty_iso() {
   date -u -d "@$1" +%Y-%m-%dT%H:%MZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%MZ
 }
 
-# duty_members <記録>：交代の順の呼び名（1行に1人）
 # cloud_stop_reason <origin の main の STATUS.md の本文>：止まっていれば理由を出して 0、止まっていなければ 1、
 # 運転設定を読めなければ 2 を返す。監視役の緊急停止（audit-stop の Issue。ADR-0017）を先に見る。GitHub に問い合わせ
 # られないときは、scripts/pm-cycle.sh と同じく緊急停止はないものとして運転設定を見る。運転設定は「- 運転：」の行の
@@ -55,6 +54,7 @@ cloud_stop_reason() {
   return 1
 }
 
+# duty_members <記録>：交代の順の呼び名（1行に1人）
 duty_members() {
   local m
   for m in $(duty_field 交代の順 "$1" || true); do
