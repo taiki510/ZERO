@@ -132,7 +132,7 @@ check_fields() {
 }
 # out_json：標準入力の JSON を、--jq があれば jq で（文字列はそのまま）、なければ本物の gh と同じく、端末なら整えて、
 # そうでなければ1行で出す
-out_json() { if has_opt jq; then jq -r "$(opt jq)"; elif [[ -t 1 ]]; then jq .; else jq -c .; fi; }
+out_json() { if has_opt jq; then jq -rc "$(opt jq)"; elif [[ -t 1 ]]; then jq .; else jq -c .; fi; }
 # map_fields <pr|issue>：標準入力の記録（1件か配列）を、--json の項目にする
 map_fields() {
   local fn=pr_fields
@@ -194,13 +194,21 @@ body_file() {
   fi
 }
 # add_labels <番号> <ラベル...>
-add_labels() {
-  local n="$1" l; shift
-  (($#)) || return 0
+# check_labels <ラベル...>：ないラベルがあれば止める（本物の gh と同じく、作る・足す前に）。ほかの失敗も止める
+check_labels() {
+  local l
   for l in "$@"; do
     [[ -z "$l" ]] && continue
-    api "repos/$REPO/labels/$(jq -rn --arg s "$l" '$s | @uri')" >/dev/null 2>&1 || die "could not add label: '$l' not found"
+    if ! api "repos/$REPO/labels/$(jq -rn --arg s "$l" '$s | @uri')" >/dev/null 2>"$TMPD/label-err"; then
+      grep -q 'HTTP 404' "$TMPD/label-err" && die "could not add label: '$l' not found"
+      cat "$TMPD/label-err" >&2; die "ラベル $l を確かめられません"
+    fi
   done
+}
+add_labels() {
+  local n="$1"; shift
+  (($#)) || return 0
+  check_labels "$@"
   printf '%s\n' "$@" | jq -Rcs '{labels: (split("\n") | map(select(. != "")))}' \
     | api -X POST "repos/$REPO/issues/$n/labels" --input - >/dev/null
 }

@@ -98,6 +98,7 @@ issue_create() {
   payload="$TMPD/payload"
   jq -cn --arg t "$(opt title)" --rawfile b "$f" '{title: $t, body: $b}' >"$payload"
   if has_opt label; then
+    local -a ls; mapfile -t ls < <(opt_list label); check_labels ${ls[@]+"${ls[@]}"}
     opt_list label | jq -Rcs --slurpfile p "$payload" '$p[0] + {labels: (split("\n") | map(select(. != "")))}' >"$payload.2" && mv "$payload.2" "$payload"
   fi
   if has_opt assignee; then

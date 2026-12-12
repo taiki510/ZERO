@@ -17,13 +17,25 @@ pr_extras() {
   n="$(jq -r .number "$b")"; sha="$(jq -r '.head.sha // empty' "$b")"
   for k in c r f m u i; do echo '[]' >"$b.$k"; done
   if has_field closingIssuesReferences; then
-    # GitHub が結びつけるのは Issue だけ（PR の番号やない番号は結びつけない）。同じ番号は1回だけ読む
+    # GitHub が結びつけるのは Issue だけ（PR の番号やない番号は結びつけない）。同じ番号は1回だけ読む。
+    # ない番号（404・410）だけを外し、ほかの失敗（5xx・回数制限・時間切れ）では止める。取り込みの検査は、ここに
+    # 出た Issue のラベルでリスクを決めるので、読めなかった番号を黙って外すと緩む側に倒れる（#679 の再確認）
+    : >"$b.ok"
     for i in $(jq -r -L "$GH_REST_LIB" --arg repo "$REPO" 'include "fields"; closing_candidates($repo)[]' "$b"); do
       if [[ ! -f "$TMPD/kind.$i" ]]; then
-        { api "repos/$REPO/issues/$i" 2>/dev/null | jq -r 'if .pull_request == null then "issue" else "pr" end' || echo none; } >"$TMPD/kind.$i"
+        if api "repos/$REPO/issues/$i" >"$TMPD/issue.$i" 2>"$TMPD/issue-err.$i"; then
+          jq -r 'if .pull_request == null then "issue" else "pr" end' "$TMPD/issue.$i" >"$TMPD/kind.$i" || return 1
+        elif grep -q 'HTTP 404\|HTTP 410' "$TMPD/issue-err.$i"; then
+          echo none >"$TMPD/kind.$i"
+        else
+          cat "$TMPD/issue-err.$i" >&2
+          echo "gh（REST）: #$i が Issue かどうかを読めません" >&2
+          return 1
+        fi
       fi
-      [[ "$(cat "$TMPD/kind.$i")" == issue ]] && echo "$i"
-    done | jq -cs '.' >"$b.i"
+      if [[ "$(cat "$TMPD/kind.$i")" == issue ]]; then echo "$i" >>"$b.ok"; fi
+    done
+    jq -cs '.' "$b.ok" >"$b.i" || return 1
   fi
   if has_field comments; then get_all "repos/$REPO/issues/$n/comments" >"$b.c" || return 1; fi
   if has_field reviews; then get_all "repos/$REPO/pulls/$n/reviews" >"$b.r" || return 1; fi
@@ -154,6 +166,7 @@ pr_create() {
   base="$(opt base)"
   [[ -n "$base" ]] || base="$(api "repos/$REPO" | jq -r .default_branch)" || exit 1
   f="$(body_file)"; [[ -n "$f" ]] || { f="$TMPD/empty"; : >"$f"; }
+  mapfile -t l < <(opt_list label); check_labels ${l[@]+"${l[@]}"}
   pr="$(jq -n --arg t "$(opt title)" --arg h "$head" --arg b "$base" --argjson d "$(has_opt draft && echo true || echo false)" \
     --rawfile body "$f" '{title: $t, head: $h, base: $b, body: $body, draft: $d}' \
     | api -X POST "repos/$REPO/pulls" --input -)" || exit 1

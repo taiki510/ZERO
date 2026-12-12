@@ -48,6 +48,8 @@ cd "$T/repo" || exit 1
 
 cat >"$T/routes.sh" <<'EOF'
 route() {
+  # FAKE_502 に書いたパスは、一時的な失敗（502）を返す
+  if [[ -n "${FAKE_502:-}" && "$2" == "$FAKE_502" ]]; then echo '{"message":"Bad Gateway"}'; echo "gh: Bad Gateway (HTTP 502)" >&2; return 1; fi
   case "$1 $2" in
     "GET repos/o/r/pulls/7")
       cat <<'J'
@@ -187,6 +189,13 @@ check "別のリポジトリの URL には書かない" "$rc $(grep -c '^POST' "
 check "ないラベルは足さずに止める" "$rc $(grep -c '^POST' "$T/calls")" "1 0"
 check "検索の一覧でも CI の結果を読み、同じ秒の実行は後の回を使う" \
   "$("$shim" pr list --label risk:B --json number,statusCheckRollup --jq '.[0].statusCheckRollup[0].conclusion')" "FAILURE"
+"$shim" pr view 7 --json closingIssuesReferences >/dev/null 2>&1; rc=$?
+check "閉じる Issue の候補を読めないとき（502）は、黙って外さずに止める" "$(FAKE_502=repos/o/r/issues/3 "$shim" pr view 7 --json closingIssuesReferences >/dev/null 2>&1; echo $?) $rc" "1 0"
+: >"$T/calls"; "$shim" issue create --title 題 --body 本文 --label nosuch >/dev/null 2>&1; rc=$?
+check "Issue を作るときも、ないラベルなら作らずに止める" "$rc $(grep -c '^POST' "$T/calls")" "1 0"
+: >"$T/calls"; "$shim" pr create --title 題 --body 本文 --base main --head feat/x --label nosuch >/dev/null 2>&1; rc=$?
+check "PR を作るときも、ないラベルなら作らずに止める" "$rc $(grep -c '^POST' "$T/calls")" "1 0"
+check "--jq の出力は、本物の gh と同じく1行" "$("$shim" pr view 7 --json labels --jq '.labels' | wc -l | tr -d ' ')" "1"
 mkdir -p "$T/copy/scripts/cloud" "$T/bin" && cp -R "$here/gh-path" "$here/gh-rest" "$T/copy/scripts/cloud/" && cp "$T/fake-gh" "$T/bin/gh"
 : >"$T/calls"
 bash_dir="$(dirname "$(command -v bash)")"
