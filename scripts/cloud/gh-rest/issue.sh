@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# scripts/cloud/bin/gh の gh issue（#675）。ZERO の手順・役割の定義・フックが使うものだけを REST で行う。
+# scripts/cloud/gh-path/gh の gh issue（#675）。ZERO の手順・役割の定義・フックが使うものだけを REST で行う。
 
 ISSUE_FIELDS="number id title body url state stateReason author labels assignees milestone createdAt updatedAt closedAt closed comments isPinned"
 

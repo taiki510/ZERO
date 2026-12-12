@@ -37,7 +37,7 @@ docker run --rm -v "$root:/repo:ro" -w /repo "$img" sh -euc '
   done
   echo "== 担当・PMの周でないセッションでは何もしないフックが、0 で終わる"
   in="{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"},\"cwd\":\"/repo\"}"
-  for c in "agent-role.sh pre" "agent-role.sh stop" "agent-inbox.sh PreToolUse" "agent-inbox.sh PostToolUse" "agent-inbox.sh Stop" "guard-pm-agent.sh"; do
+  for c in "agent-role.sh pre" "agent-role.sh stop" "cloud-session-start.sh" "agent-inbox.sh PreToolUse" "agent-inbox.sh PostToolUse" "agent-inbox.sh Stop" "guard-pm-agent.sh"; do
     set -- $c
     if out="$(printf "%s" "$in" | env -u ZERO_AGENT_ROLE -u ZERO_AGENT_ID -u ZERO_PM_CYCLE ".claude/hooks/$1" ${2:-} 2>&1)" && [ -z "$out" ]; then
       echo "  通過：$c"

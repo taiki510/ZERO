@@ -1,4 +1,4 @@
-# GitHub の REST の応答を、本物の gh の --json と同じ名前・形の項目にする（scripts/cloud/bin/gh。#675）。
+# GitHub の REST の応答を、本物の gh の --json と同じ名前・形の項目にする（scripts/cloud/gh-path/gh。#675）。
 # 入力は1件分の記録：REST の PR（pulls）か Issue（issues）のオブジェクトに、別に読んだものを足したもの
 #   _comments（issues/N/comments）・_reviews（pulls/N/reviews）・_files（pulls/N/files）・_commits（pulls/N/commits）・
 #   _runs（actions/runs?head_sha=…）

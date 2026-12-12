@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# クラウドの gh（scripts/cloud/bin/gh。#675）の試験。偽の gh api で GitHub の応答を作り、送った要求と出力を確かめる。
+# クラウドの gh（scripts/cloud/gh-path/gh。#675）の試験。偽の gh api で GitHub の応答を作り、送った要求と出力を確かめる。
 # GitHub には問い合わせない。実際の GitHub の応答との一致は scripts/cloud/compare-gh-rest.sh で確かめる。
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-shim="$here/bin/gh"
+shim="$here/gh-path/gh"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 fails=0
@@ -157,9 +157,9 @@ echo "7. クラウドのセッションの始めに、gh の代わりを PATH �
 : >"$T/env"
 echo '{}' | CLAUDE_CODE_REMOTE=true CLAUDE_ENV_FILE="$T/env" "$root/.claude/hooks/cloud-session-start.sh"
 # shellcheck source=/dev/null
-check "クラウドでは PATH の先頭に置く" "$(PATH=/usr/bin:/bin; source "$T/env"; echo "${PATH%%:*}")" "$root/scripts/cloud/bin"
+check "クラウドでは PATH の先頭に置く" "$(PATH=/usr/bin:/bin; source "$T/env"; echo "${PATH%%:*}")" "$root/scripts/cloud/gh-path"
 : >"$T/env"
-echo '{}' | CLAUDE_ENV_FILE="$T/env" "$root/.claude/hooks/cloud-session-start.sh"
+echo '{}' | env -u CLAUDE_CODE_REMOTE CLAUDE_ENV_FILE="$T/env" "$root/.claude/hooks/cloud-session-start.sh"
 check "クラウドでなければ何もしない" "$(wc -c <"$T/env" | tr -d ' ')" "0"
 
 if ((fails > 0)); then echo "クラウドの gh の試験：$fails 件が失敗"; exit 1; fi

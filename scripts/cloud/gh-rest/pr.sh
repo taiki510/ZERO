@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# scripts/cloud/bin/gh の gh pr（#675）。ZERO の手順・役割の定義・フックが使うものだけを REST で行う。
+# scripts/cloud/gh-path/gh の gh pr（#675）。ZERO の手順・役割の定義・フックが使うものだけを REST で行う。
 
 PR_FIELDS="number id title body url state author labels assignees milestone headRefName headRefOid baseRefName isDraft isCrossRepository createdAt updatedAt closedAt mergedAt closed mergeable mergeStateStatus changedFiles additions deletions comments reviews files commits closingIssuesReferences statusCheckRollup"
 # 一覧（pulls）にはなく、PR 1件の詳細（pulls/N）にだけある項目

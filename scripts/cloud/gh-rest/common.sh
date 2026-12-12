@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# scripts/cloud/bin/gh の共通部分（#675）：リポジトリの決め方、引数の読み方、REST の呼び方、--json・--jq の出し方。
+# scripts/cloud/gh-path/gh の共通部分（#675）：リポジトリの決め方、引数の読み方、REST の呼び方、--json・--jq の出し方。
 # REST は本物の gh の gh api で呼ぶ（認証と中継は本物の gh に任せる）。本物の gh の場所は ZERO_REAL_GH。
 
 die() { echo "gh（REST）: $*" >&2; exit 1; }
-unsupported() { die "$1 は、クラウドの gh（scripts/cloud/bin/gh。GraphQL の代わりに REST を使う）では使えません。${2:-}"; }
+unsupported() { die "$1 は、クラウドの gh（scripts/cloud/gh-path/gh。GraphQL の代わりに REST を使う）では使えません。${2:-}"; }
 
 TMPD="$(mktemp -d)" || die "一時フォルダを作れません"
 trap 'rm -rf "$TMPD"' EXIT

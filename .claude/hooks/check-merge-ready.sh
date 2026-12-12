@@ -64,8 +64,8 @@ if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) ))
 fi
 command -v jq >/dev/null 2>&1 || cannot "jq がありません"
 # クラウドのセッション（CLAUDE_CODE_REMOTE=true）では GitHub への中継が GraphQL を断り、gh pr・gh issue が動かない。
-# 同じ働きを REST で行う gh（scripts/cloud/bin/gh。関門のファイル）を先に使う（#675）
-[[ "${CLAUDE_CODE_REMOTE:-}" == true ]] && PATH="$root/scripts/cloud/bin:$PATH"
+# 同じ働きを REST で行う gh（scripts/cloud/gh-path/gh。関門のファイル）を先に使う（#675）
+[[ "${CLAUDE_CODE_REMOTE:-}" == true ]] && PATH="$root/scripts/cloud/gh-path:$PATH"
 command -v gh >/dev/null 2>&1 || cannot "gh がありません"
 # 問い合わせに時間の上限をかける（フックが打ち切られると止める側に倒れる保証がないため、先に自分で終える）
 tmo() { if command -v timeout >/dev/null 2>&1; then timeout "${ZERO_CHECK_TIMEOUT:-25}" "$@"; else "$@"; fi; }

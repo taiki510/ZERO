@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# クラウドの gh（scripts/cloud/bin/gh。REST）の出力を、本物の gh（GraphQL）と項目ごとに比べる（#675）。
+# クラウドの gh（scripts/cloud/gh-path/gh。REST）の出力を、本物の gh（GraphQL）と項目ごとに比べる（#675）。
 # GraphQL が使える場所（仮想マシン・オーナーの端末）で、GitHub の実際の PR と Issue を読んで流す。読むだけで、書き込まない。
 # GitHub の応答の形が変わっていないかを確かめ直すときに使う。違いが出た項目を並べ、1つでもあれば終了コード1。
 #
 # 使い方: scripts/cloud/compare-gh-rest.sh <PR番号...> -- <Issue番号...>
-# 次は比べない：statusCheckRollup（本物の gh との違いとして決めているもの。scripts/cloud/bin/gh の冒頭）、
+# 次は比べない：statusCheckRollup（本物の gh との違いとして決めているもの。scripts/cloud/gh-path/gh の冒頭）、
 # mergeable・mergeStateStatus（GitHub が後から計算するので、GraphQL では UNKNOWN が多く、読む時刻でも変わる）。
 # コミットはハッシュだけを比べる（GraphQL は長い見出しを70字ほどで切って本文に回すが、REST は切らない）。
 # files・commits・comments は、本物の gh が切れる件数（100件）より少ない PR で比べる。
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-shim="$here/bin/gh"
+shim="$here/gh-path/gh"
 real="$(command -v gh)" || { echo "gh がありません" >&2; exit 1; }
 [[ "$real" != "$shim" ]] || { echo "PATH の gh がクラウドの gh です。本物の gh が先に見つかる PATH で流してください" >&2; exit 1; }
 
