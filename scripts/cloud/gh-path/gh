@@ -23,12 +23,14 @@ fi
 self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 GH_REST_LIB="$(cd "$self_dir/../gh-rest" && pwd -P)"
 
-# 本物の gh：PATH のうち、このフォルダ以外で最初に見つかるもの（試験では ZERO_REAL_GH で偽物を渡す）
+# 本物の gh：PATH のうち、このフォルダ以外で最初に見つかるもの（試験では ZERO_REAL_GH で偽物を渡す）。
+# 別の作業コピーのこの gh（隣に gh-rest がある gh-path）も飛ばす（自分を呼び続けて終わらなくなるため。#679 のレビュー）
 if [[ -z "${ZERO_REAL_GH:-}" ]]; then
   IFS=: read -ra path_dirs <<<"$PATH"
   for d in "${path_dirs[@]}"; do
     [[ -n "$d" && -x "$d/gh" && ! -d "$d/gh" ]] || continue
     [[ "$(cd "$d" 2>/dev/null && pwd -P)" == "$self_dir" ]] && continue
+    [[ "$(basename "$d")" == gh-path && -f "$d/../gh-rest/common.sh" ]] && continue
     ZERO_REAL_GH="$d/gh"; break
   done
 fi

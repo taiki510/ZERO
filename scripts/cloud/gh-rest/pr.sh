@@ -6,15 +6,25 @@ PR_FIELDS="number id title body url state author labels assignees milestone head
 PR_DETAIL_FIELDS="mergeable mergeStateStatus changedFiles additions deletions"
 # 検索の結果（Issue の形）にもある項目
 PR_SEARCH_FIELDS="number id title body url state author labels assignees milestone createdAt updatedAt closedAt mergedAt closed"
-PR_EXTRA_FIELDS="comments reviews files commits statusCheckRollup"
+PR_EXTRA_FIELDS="comments reviews files commits statusCheckRollup closingIssuesReferences"
 
-# pr_extras：標準入力の PR のオブジェクトに、--json の項目に要るもの（コメント・レビュー・ファイル・コミット・CI）を足して出す
+# pr_extras：標準入力の PR のオブジェクトに、--json の項目に要るもの（コメント・レビュー・ファイル・コミット・CI・
+# 閉じる Issue の候補のうち本当に Issue であるもの）を足して出す
 pr_extras() {
-  local b n sha k
+  local b n sha k i
   b="$(mktemp "$TMPD/pr.XXXXXX")"
   cat >"$b"
   n="$(jq -r .number "$b")"; sha="$(jq -r '.head.sha // empty' "$b")"
-  for k in c r f m u; do echo '[]' >"$b.$k"; done
+  for k in c r f m u i; do echo '[]' >"$b.$k"; done
+  if has_field closingIssuesReferences; then
+    # GitHub が結びつけるのは Issue だけ（PR の番号やない番号は結びつけない）。同じ番号は1回だけ読む
+    for i in $(jq -r -L "$GH_REST_LIB" --arg repo "$REPO" 'include "fields"; closing_candidates($repo)[]' "$b"); do
+      if [[ ! -f "$TMPD/kind.$i" ]]; then
+        { api "repos/$REPO/issues/$i" 2>/dev/null | jq -r 'if .pull_request == null then "issue" else "pr" end' || echo none; } >"$TMPD/kind.$i"
+      fi
+      [[ "$(cat "$TMPD/kind.$i")" == issue ]] && echo "$i"
+    done | jq -cs '.' >"$b.i"
+  fi
   if has_field comments; then get_all "repos/$REPO/issues/$n/comments" >"$b.c" || return 1; fi
   if has_field reviews; then get_all "repos/$REPO/pulls/$n/reviews" >"$b.r" || return 1; fi
   if has_field files; then get_all "repos/$REPO/pulls/$n/files" >"$b.f" || return 1; fi
@@ -22,8 +32,8 @@ pr_extras() {
   if has_field statusCheckRollup && [[ -n "$sha" ]]; then
     api -X GET "repos/$REPO/actions/runs" -f head_sha="$sha" -f per_page=100 | jq -c '.workflow_runs // []' >"$b.u" || return 1
   fi
-  jq -c --slurpfile c "$b.c" --slurpfile r "$b.r" --slurpfile f "$b.f" --slurpfile m "$b.m" --slurpfile u "$b.u" \
-    '. + {_comments: $c[0], _reviews: $r[0], _files: $f[0], _commits: $m[0], _runs: $u[0]}' "$b"
+  jq -c --slurpfile c "$b.c" --slurpfile r "$b.r" --slurpfile f "$b.f" --slurpfile m "$b.m" --slurpfile u "$b.u" --slurpfile i "$b.i" \
+    '. + {_comments: $c[0], _reviews: $r[0], _files: $f[0], _commits: $m[0], _runs: $u[0], _closing_ok: $i[0]}' "$b"
 }
 
 pr_list() {
@@ -61,7 +71,9 @@ pr_list() {
   fi
   # 検索の結果は Issue の形なので、PR だけの項目（ブランチなど）が要れば PR を読み直す。詳細の項目が要るときも同じ
   for l in $(fields_json | jq -r '.[]'); do
-    if [[ "$search" == true && " $PR_SEARCH_FIELDS $PR_EXTRA_FIELDS " != *" $l "* ]] || [[ " $PR_DETAIL_FIELDS " == *" $l "* ]]; then full=true; fi
+    # statusCheckRollup は先端のコミット（検索の結果にない）で読むので、検索のときは PR を読み直す
+    if [[ "$search" == true && ( " $PR_SEARCH_FIELDS $PR_EXTRA_FIELDS " != *" $l "* || "$l" == statusCheckRollup ) ]] \
+        || [[ " $PR_DETAIL_FIELDS " == *" $l "* ]]; then full=true; fi
   done
   recs="$(mktemp "$TMPD/recs.XXXXXX")"
   while read -r it; do
@@ -203,7 +215,8 @@ pr_merge() {
   case "$method" in squash) m="Squashed and merged" ;; rebase) m="Rebased and merged" ;; *) m="Merged" ;; esac
   printf '✓ %s pull request #%s (%s)\n' "$m" "$n" "$title"
   if has_opt delete-branch; then
-    delete_branch "$(jq -r .head.ref <<<"$pr")" "$(jq -r .base.ref <<<"$pr")" && printf '✓ Deleted branch %s\n' "$(jq -r .head.ref <<<"$pr")"
+    local hb; hb="$(head_branch_of <<<"$pr")"
+    if [[ -n "$hb" ]]; then delete_branch "${hb%%$'\t'*}" "${hb#*$'\t'}" && printf '✓ Deleted branch %s\n' "${hb%%$'\t'*}"; fi
   fi
 }
 
@@ -215,7 +228,7 @@ pr_update_branch() {
   n="$(pr_number "${ARGS[0]:-}")" || exit 1
   pr="$(api "repos/$REPO/pulls/$n")" || exit 1
   # main に新しいコミットがなければ、本物の gh と同じく何もせずに終える
-  behind="$(api "repos/$REPO/compare/$(jq -r .head.sha <<<"$pr")...$(jq -r .base.ref <<<"$pr")" | jq -r '.ahead_by')" || exit 1
+  behind="$(api "repos/$REPO/compare/$(jq -r .head.sha <<<"$pr")...$(enc_ref "$(jq -r .base.ref <<<"$pr")")" | jq -r '.ahead_by')" || exit 1
   if [[ "$behind" == 0 ]]; then echo "✓ PR branch already up-to-date"; return 0; fi
   jq -cn --arg s "$(jq -r .head.sha <<<"$pr")" '{expected_head_sha: $s}' \
     | api -X PUT "repos/$REPO/pulls/$n/update-branch" --input - >/dev/null || exit 1
@@ -232,7 +245,7 @@ pr_checks() {
   pr="$(api "repos/$REPO/pulls/$n")" || exit 1
   out="$(api -X GET "repos/$REPO/actions/runs" -f head_sha="$(jq -r .head.sha <<<"$pr")" -f per_page=100 \
     | jq -r --arg b "$(jq -r .head.ref <<<"$pr")" '
-      [.workflow_runs[] | select(.head_branch == $b)] | group_by(.name) | map(max_by(.created_at))[]
+      [.workflow_runs[] | select(.head_branch == $b)] | group_by(.name) | map(max_by([.created_at, .id]))[]
       | [.name,
          (if .status != "completed" then "pending" elif .conclusion == "success" then "pass"
           elif .conclusion == "skipped" or .conclusion == "neutral" then "skipping"

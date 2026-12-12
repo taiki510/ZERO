@@ -51,7 +51,7 @@ route() {
   case "$1 $2" in
     "GET repos/o/r/pulls/7")
       cat <<'J'
-{"number":7,"node_id":"PR_7","title":"題","body":"Closes #3\nfixes o/r#4、Refs #5、closes x/y#6、prefixes #8、Resolved: https://github.com/o/r/issues/9",
+{"number":7,"node_id":"PR_7","title":"題","body":"Closes #3\nfixes o/r#4、Refs #5、closes x/y#6、prefixes #8、Resolved: https://github.com/o/r/issues/9、fixes #10、`closes #12`\n```\ncloses #14\n```",
  "html_url":"https://github.com/o/r/pull/7","state":"closed","merged_at":"2026-12-12T01:00:00Z","closed_at":"2026-12-12T01:00:00Z",
  "created_at":"2026-12-11T01:00:00Z","updated_at":"2026-12-12T01:00:00Z","draft":false,
  "user":{"login":"dependabot[bot]","type":"Bot","node_id":"B1"},"labels":[{"name":"risk:B","node_id":"L1","color":"fff","description":null}],
@@ -66,7 +66,22 @@ J
     "GET repos/o/r/pulls/7/reviews?per_page=100")
       echo '[{"node_id":"R1","user":{"login":"a"},"body":"良い","state":"APPROVED","submitted_at":"2026-12-11T05:00:00Z","commit_id":"abc"},{"node_id":"R2","user":{"login":"b"},"body":"","state":"PENDING","commit_id":"abc"}]' ;;
     "GET repos/o/r/pulls/7/files?per_page=100")
-      echo '[{"filename":".claude/hooks/x.sh","additions":1,"deletions":0}]'; echo '[{"filename":"docs/a.md","additions":2,"deletions":1}]' ;;
+      echo '[{"filename":".claude/hooks/x.sh","additions":1,"deletions":0,"status":"added"}]'; echo '[{"filename":"docs/a.md","additions":2,"deletions":1,"status":"modified"}]' ;;
+    "GET repos/o/r/issues/3"|"GET repos/o/r/issues/4"|"GET repos/o/r/issues/9") echo '{"number":3}' ;;
+    "GET repos/o/r/issues/10") echo '{"number":10,"pull_request":{"url":"x"}}' ;;
+    "GET repos/o/r/labels/a"|"GET repos/o/r/labels/b"|"GET repos/o/r/labels/x") echo '{}' ;;
+    "GET repos/o/r/pulls/8")
+      echo '{"number":8,"title":"別のリポジトリから","state":"open","merged_at":null,"head":{"ref":"feat/x","sha":"f8","repo":{"full_name":"fork/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}},"user":{"login":"u","type":"User"},"labels":[]}' ;;
+    "PUT repos/o/r/pulls/8/merge") echo '{"merged":true}' ;;
+    "GET repos/o/r/pulls/13")
+      echo '{"number":13,"title":"# を含むブランチ","state":"open","merged_at":null,"head":{"ref":"feat/700-a#b","sha":"f13","repo":{"full_name":"o/r"}},"base":{"ref":"main","repo":{"full_name":"o/r"}},"user":{"login":"u","type":"User"},"labels":[]}' ;;
+    "PATCH repos/o/r/pulls/13") echo '{}' ;;
+    "DELETE repos/o/r/git/refs/heads/feat/700-a%23b") echo '' ;;
+    "GET search/issues")
+      echo '{"items":[{"number":7,"node_id":"PR_7","title":"題","state":"open","pull_request":{"merged_at":null},"user":{"login":"u","type":"User"},"labels":[{"name":"risk:B"}]}]}' ;;
+    "GET repos/o/r/actions/runs")
+      # 同じ秒に始まった2回（取り消された回と、その後の失敗した回）
+      echo '{"workflow_runs":[{"id":1,"name":"CI","status":"completed","conclusion":"cancelled","created_at":"2026-12-12T01:00:00Z","updated_at":"u","html_url":"h1","head_branch":"feat/x"},{"id":2,"name":"CI","status":"completed","conclusion":"failure","created_at":"2026-12-12T01:00:00Z","updated_at":"u","html_url":"h2","head_branch":"feat/x"}]}' ;;
     "GET repos/o/r/pulls/7/commits?per_page=100")
       echo '[{"sha":"abc","commit":{"message":"見出し\n\n本文","author":{"name":"n","email":"e","date":"d1"},"committer":{"date":"d2"}},"author":{"login":"l","node_id":"U1"}}]' ;;
     "GET repos/o/r/pulls")
@@ -101,8 +116,10 @@ out="$("$shim" pr view 7 --json number,state,author,mergeable,mergeStateStatus,c
 check "取り込んだ PR は MERGED" "$(jq -r .state <<<"$out")" "MERGED"
 check "Bot の作成者は app/<名前>" "$(jq -c '.author | {login, is_bot}' <<<"$out")" '{"login":"app/dependabot","is_bot":true}'
 check "衝突は CONFLICTING・DIRTY" "$(jq -r '"\(.mergeable) \(.mergeStateStatus)"' <<<"$out")" "CONFLICTING DIRTY"
-check "閉じる Issue は本文の Closes・fixes・Resolved: から（Refs・別のリポジトリ・prefixes は拾わない）" \
+check "閉じる Issue は本文の Closes・fixes・Resolved: から（Refs・別のリポジトリ・prefixes・PR の番号・コードの中は拾わない）" \
   "$(jq -c '[.closingIssuesReferences[].number]' <<<"$out")" "[3,4,9]"
+check "ファイルの変更の種類" "$(jq -c '[.files[].changeType]' <<<"$out")" '["ADDED","MODIFIED"]'
+check "端末でなければ、本物の gh と同じく1行の JSON" "$("$shim" pr view 7 --json number)" '{"number":7}'
 check "ファイルは全ページ" "$(jq -c '[.files[].path]' <<<"$out")" '[".claude/hooks/x.sh","docs/a.md"]'
 check "コメントは全ページ、Bot の名前に [bot] を付けない" "$(jq -c '[.comments[] | .author.login]' <<<"$out")" '["github-actions","taiki510-agent"]'
 check "書きかけのレビューは数えない" "$(jq -c '[.reviews[] | .state]' <<<"$out")" '["APPROVED"]'
@@ -153,7 +170,32 @@ echo "6. 番号を書かなければ、今のブランチの PR を使う"
 check "今のブランチの PR" "$("$shim" pr view --json number --jq .number)" "7"
 called "ブランチで PR を探す" "GET repos/o/r/pulls head=o:feat/x&state=all&per_page=100"
 
-echo "7. クラウドのセッションの始めに、gh の代わりを PATH の先頭に置く"
+echo "7. レビューの指摘（#679）"
+: >"$T/calls"; "$shim" pr comment 7 --body "$(printf '一行目\nCloses #3\n\n最後')" >/dev/null
+called "改行を含む --body をそのまま送る" 'POST repos/o/r/issues/7/comments  {"body":"一行目\nCloses #3\n\n最後"}'
+: >"$T/calls"; "$shim" pr comment 7 --body a --body "$(printf 'b\nc')" >/dev/null
+called "繰り返した --body は最後の値（改行を含んでも）" 'POST repos/o/r/issues/7/comments  {"body":"b\nc"}'
+: >"$T/calls"; "$shim" pr merge 7 --squash --delete-branch=false >/dev/null
+check "--delete-branch=false ならブランチを消さない" "$(grep -c '^DELETE' "$T/calls")" "0"
+: >"$T/calls"; "$shim" pr merge 8 --squash --delete-branch >/dev/null; rc=$?
+check "別のリポジトリから出た PR は、このリポジトリの同じ名前のブランチを消さない" "$rc $(grep -c '^DELETE' "$T/calls")" "0 0"
+: >"$T/calls"; "$shim" pr close 13 --delete-branch >/dev/null
+called "ブランチ名の # を符号にして消す（別のブランチに届かない）" "DELETE repos/o/r/git/refs/heads/feat/700-a%23b"
+: >"$T/calls"; "$shim" pr comment https://github.com/x/y/pull/7 --body a >/dev/null 2>&1; rc=$?
+check "別のリポジトリの URL には書かない" "$rc $(grep -c '^POST' "$T/calls")" "1 0"
+: >"$T/calls"; "$shim" pr edit 7 --add-label nosuch >/dev/null 2>&1; rc=$?
+check "ないラベルは足さずに止める" "$rc $(grep -c '^POST' "$T/calls")" "1 0"
+check "検索の一覧でも CI の結果を読み、同じ秒の実行は後の回を使う" \
+  "$("$shim" pr list --label risk:B --json number,statusCheckRollup --jq '.[0].statusCheckRollup[0].conclusion')" "FAILURE"
+mkdir -p "$T/copy/scripts/cloud" "$T/bin" && cp -R "$here/gh-path" "$here/gh-rest" "$T/copy/scripts/cloud/" && cp "$T/fake-gh" "$T/bin/gh"
+: >"$T/calls"
+bash_dir="$(dirname "$(command -v bash)")"
+( PATH="$T/copy/scripts/cloud/gh-path:$here/gh-path:$T/bin:$bash_dir:/usr/bin:/bin"; unset ZERO_REAL_GH; gh run list --limit 1 ) & p=$!
+for _ in $(seq 50); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$p" 2>/dev/null; then kill "$p" 2>/dev/null; fail "PATH に gh の代わりが2つあっても終わる（5秒で終わらなかった）"
+else called "PATH に gh の代わりが2つあっても、本物の gh に渡す" "passthrough GH_REPO=o/r run list --limit 1"; fi
+
+echo "8. クラウドのセッションの始めに、gh の代わりを PATH の先頭に置く"
 : >"$T/env"
 echo '{}' | CLAUDE_CODE_REMOTE=true CLAUDE_ENV_FILE="$T/env" "$root/.claude/hooks/cloud-session-start.sh"
 # shellcheck source=/dev/null

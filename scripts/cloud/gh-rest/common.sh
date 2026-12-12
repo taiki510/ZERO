@@ -64,7 +64,9 @@ resolve_repo() {
 
 # ---- 引数 ----
 # parse_args "<値を取る名前...>" "<値を取らない名前...>" "<短い名前:長い名前...>" 引数...
-# --name 値・--name=値・-x 値を受ける。繰り返したもの（--label a --label b）は改行でつなぐ。位置引数は ARGS
+# --name 値・--name=値・-x 値を受ける。繰り返したもの（--label a --label b）は区切りの文字（0x1f）でつなぐ。
+# 改行でつながないのは、--body・--comment などの1つの値が改行を含むため（#679 のレビュー）。位置引数は ARGS。
+# 値を取らない名前の --name=true・--name=false も受ける（false なら指定しなかったのと同じ）
 declare -A OPTS=()
 ARGS=()
 parse_args() {
@@ -76,7 +78,11 @@ parse_args() {
       --) ARGS+=("$@"); break ;;
       --*=*)
         name="${a%%=*}"; name="${name#--}"
-        [[ "$valued" == *" $name "* || "$bools" == *" $name "* ]] || die "知らないオプションです：--$name"
+        if [[ "$bools" == *" $name "* ]]; then
+          case "${a#*=}" in true) add_opt "$name" true ;; false) unset "OPTS[$name]" ;; *) die "--$name の値は true か false です" ;; esac
+          continue
+        fi
+        [[ "$valued" == *" $name "* ]] || die "知らないオプションです：--$name"
         add_opt "$name" "${a#*=}"; continue ;;
       --*) name="${a#--}" ;;
       -[A-Za-z])
@@ -96,14 +102,15 @@ parse_args() {
     fi
   done
 }
-add_opt() { if [[ -n "${OPTS[$1]+x}" ]]; then OPTS[$1]+=$'\n'"$2"; else OPTS[$1]="$2"; fi; }
+SEP=$'\x1f'
+add_opt() { if [[ -n "${OPTS[$1]+x}" ]]; then OPTS[$1]+="$SEP$2"; else OPTS[$1]="$2"; fi; }
 has_opt() { [[ -n "${OPTS[$1]+x}" ]]; }
 # opt <名前>：最後に指定した値
-opt() { [[ -n "${OPTS[$1]+x}" ]] && printf '%s' "${OPTS[$1]##*$'\n'}"; return 0; }
+opt() { [[ -n "${OPTS[$1]+x}" ]] && printf '%s' "${OPTS[$1]##*"$SEP"}"; return 0; }
 # opt_list <名前>：繰り返しとカンマで分けた値を1行に1つ
 opt_list() {
   has_opt "$1" || return 0
-  tr ',' '\n' <<<"${OPTS[$1]}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | grep -v '^$' || true
+  tr ",$SEP" '\n\n' <<<"${OPTS[$1]}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | grep -v '^$' || true
 }
 # reject <名前...>：使えないオプションが指定されていれば止める
 reject() { local o; for o in "$@"; do has_opt "$o" && unsupported "--$o"; done; return 0; }
@@ -123,8 +130,9 @@ check_fields() {
     [[ " $1 " == *" $f "* ]] || die "Unknown JSON field: \"$f\"（使える項目：$1）"
   done < <(fields_json | jq -r '.[]')
 }
-# out_json：標準入力の JSON を、--jq があれば jq で（文字列はそのまま）、なければ整えて出す
-out_json() { if has_opt jq; then jq -r "$(opt jq)"; else jq .; fi; }
+# out_json：標準入力の JSON を、--jq があれば jq で（文字列はそのまま）、なければ本物の gh と同じく、端末なら整えて、
+# そうでなければ1行で出す
+out_json() { if has_opt jq; then jq -r "$(opt jq)"; elif [[ -t 1 ]]; then jq .; else jq -c .; fi; }
 # map_fields <pr|issue>：標準入力の記録（1件か配列）を、--json の項目にする
 map_fields() {
   local fn=pr_fields
@@ -135,9 +143,19 @@ map_fields() {
 }
 
 # ---- 番号 ----
+# same_repo_url <引数>：URL なら、このリポジトリのものか確かめる（別のリポジトリの同じ番号に書かないように）
+same_repo_url() {
+  [[ "${1:-}" == http*://* ]] || return 0
+  local r="${1#*://}"; r="${r#*/}"; r="${r%%/issues/*}"; r="${r%%/pull/*}"
+  [[ "${r,,}" == "${REPO,,}" ]] || die "別のリポジトリの URL です（$r）。このリポジトリ（$REPO）の番号を指定してください"
+}
+# enc_ref <ブランチ名>：REST のパスに入れる形にする（/ で分けた部分ごとに符号化する。gh api は # から後ろを捨て、
+# GitHub は %xx を戻して読むので、そのまま入れると別のブランチに届く。#679 のレビュー）
+enc_ref() { jq -rn --arg s "$1" '$s | split("/") | map(@uri) | join("/")'; }
 # issue_number <引数>：番号・#番号・Issue の URL から番号
 issue_number() {
   local a="${1:-}"
+  same_repo_url "$a"
   a="${a#\#}"; [[ "$a" == http*://*/issues/* || "$a" == http*://*/pull/* ]] && { a="${a##*/issues/}"; a="${a##*/pull/}"; a="${a%%[/?#]*}"; }
   [[ "$a" =~ ^[0-9]+$ ]] || die "番号を読めません：${1:-（なし）}"
   printf '%s\n' "$a"
@@ -149,6 +167,7 @@ pr_number() {
     b="$(git branch --show-current 2>/dev/null)"
     [[ -n "$b" ]] || die "今のブランチを決められません。PR の番号を指定してください"
   else
+    same_repo_url "$a"
     a="${a#\#}"
     [[ "$a" == http*://*/pull/* ]] && { a="${a##*/pull/}"; a="${a%%[/?#]*}"; }
     [[ "$a" =~ ^[0-9]+$ ]] && { printf '%s\n' "$a"; return 0; }
@@ -176,8 +195,12 @@ body_file() {
 }
 # add_labels <番号> <ラベル...>
 add_labels() {
-  local n="$1"; shift
-    (($#)) || return 0
+  local n="$1" l; shift
+  (($#)) || return 0
+  for l in "$@"; do
+    [[ -z "$l" ]] && continue
+    api "repos/$REPO/labels/$(jq -rn --arg s "$l" '$s | @uri')" >/dev/null 2>&1 || die "could not add label: '$l' not found"
+  done
   printf '%s\n' "$@" | jq -Rcs '{labels: (split("\n") | map(select(. != "")))}' \
     | api -X POST "repos/$REPO/issues/$n/labels" --input - >/dev/null
 }
@@ -274,7 +297,7 @@ state_cmd() {
     body='{"state": "open"}'
   fi
   if [[ "$kind" == pr ]]; then
-    if [[ "$action" == close ]] && has_opt delete-branch; then b="$(api "repos/$REPO/pulls/$n" | jq -r '"\(.head.ref)\t\(.base.ref)"')" || exit 1; fi
+    if [[ "$action" == close ]] && has_opt delete-branch; then b="$(api "repos/$REPO/pulls/$n" | head_branch_of)" || exit 1; fi
     api -X PATCH "repos/$REPO/pulls/$n" --input - <<<"$body" >/dev/null || exit 1
     [[ -n "${b:-}" ]] && delete_branch "${b%%$'\t'*}" "${b#*$'\t'}"
   else
@@ -282,11 +305,14 @@ state_cmd() {
   fi
   printf '%s #%s を%s\n' "$([[ "$kind" == pr ]] && echo PR || echo Issue)" "$n" "$([[ "$action" == close ]] && echo 閉じました || echo 開き直しました)"
 }
+# head_branch_of：標準入力の PR の「ブランチ<TAB>取り込み先」。別のリポジトリから出た PR なら空（このリポジトリの
+# 同じ名前のブランチを消さない。本物の gh も、別のリポジトリのブランチは消さない）
+head_branch_of() { jq -r 'if (.head.repo.full_name // "" | ascii_downcase) == (.base.repo.full_name | ascii_downcase) then "\(.head.ref)\t\(.base.ref)" else empty end'; }
 # delete_branch <ブランチ> <取り込み先>：GitHub のブランチを消す（もうなければ飛ばす）。手元に同じ名前のブランチが
 # あれば消す（そのブランチにいれば、本物の gh と同じく取り込み先に切り替えてから）
 delete_branch() {
   local b="$1" base="${2:-main}" cur
-  if ! api -X DELETE "repos/$REPO/git/refs/heads/$b" >/dev/null 2>"$TMPD/err"; then
+  if ! api -X DELETE "repos/$REPO/git/refs/heads/$(enc_ref "$b")" >/dev/null 2>"$TMPD/err"; then
     grep -q 'Reference does not exist\|HTTP 422\|HTTP 404' "$TMPD/err" || { cat "$TMPD/err" >&2; return 1; }
   fi
   if git show-ref --verify --quiet "refs/heads/$b" 2>/dev/null; then

@@ -46,25 +46,31 @@ def commit_of:
 # PR の本文の「Closes #N」などから、取り込むと閉じる Issue を作る。REST には closingIssuesReferences がないため。
 # GitHub と同じ言葉（close・closes・closed・fix・fixes・fixed・resolve・resolves・resolved。大文字小文字を問わず、
 # 後ろに : を置いてもよい）と、#N・owner/repo#N・https://github.com/owner/repo/issues/N の書き方を拾う。
-# 違い：GitHub の画面で手で結びつけたもの（本文にない結びつき）は拾えない。拾うのはこのリポジトリの Issue だけ。
-# 番号が PR でも拾う（取り込みの検査では、拾いすぎは厳しい側に倒れる）。
-def closing_refs($repo):
-  ($repo | split("/")) as $rp
-  | [ (.body // "")
+# GitHub と同じく、コードの囲み（```…```）と `…` の中は見ない。拾うのはこのリポジトリの番号だけで、そのうち Issue で
+# あるもの（gh pr の pr_extras が読んで ._closing_ok に入れる。PR の番号やない番号を拾わない）。
+# 違い：GitHub の画面で手で結びつけたもの（本文にない結びつき）は拾えない。
+def closing_candidates($repo):
+  [ (.body // "")
+      | gsub("```[\\s\\S]*?```"; "") | gsub("`[^`\n]*`"; "")
       | scan("(?i)(?<![A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \\t]*(?:#([0-9]+)|([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)|https://github\\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([0-9]+))")
       | if .[0] != null then {r: $repo, n: .[0]}
         elif .[1] != null then {r: .[1], n: .[2]}
         else {r: .[3], n: .[4]} end
       | select((.r | ascii_downcase) == ($repo | ascii_downcase))
       | .n | tonumber ]
-  | unique
+  | unique;
+def closing_refs($repo):
+  ($repo | split("/")) as $rp
+  | (._closing_ok // []) as $ok
+  | closing_candidates($repo)
+  | map(. as $n | select($ok | index($n)))
   | map({id: "", number: ., url: "https://github.com/\($repo)/issues/\(.)",
          repository: {id: "", name: $rp[1], owner: {id: "", login: $rp[0]}}});
 
 # ワークフローの実行（REST）を、statusCheckRollup の CheckRun の形にする。エージェントのトークンでは検査（check run）を
 # 読めないので、ワークフローごとの最新の実行を1件として並べる（本物の gh はジョブごと）。
 def rollup_of:
-  [(._runs // []) | group_by(.name)[] | max_by(.created_at)
+  [(._runs // []) | group_by(.name)[] | max_by([.created_at, .id])
    | {__typename: "CheckRun", name: .name, workflowName: .name, status: (.status | upper_or_empty),
       conclusion: (.conclusion | upper_or_empty), startedAt: (.run_started_at // .created_at),
       completedAt: (if .status == "completed" then .updated_at else "0001-01-01T00:00:00Z" end), detailsUrl: .html_url}];
@@ -103,7 +109,8 @@ def pr_fields($fields; $repo):
         elif $f == "deletions" then $r.deletions
         elif $f == "comments" then [($r._comments // [])[] | comment_of]
         elif $f == "reviews" then [($r._reviews // [])[] | select(.state != "PENDING") | review_of]
-        elif $f == "files" then [($r._files // [])[] | {path: .filename, additions, deletions}]
+        elif $f == "files" then [($r._files // [])[] | {path: .filename, additions, deletions,
+            changeType: ({added: "ADDED", removed: "DELETED", modified: "MODIFIED", renamed: "RENAMED", copied: "COPIED", changed: "CHANGED"}[.status] // (.status // "" | ascii_upcase))}]
         elif $f == "commits" then [($r._commits // [])[] | commit_of]
         elif $f == "closingIssuesReferences" then ($r | closing_refs($repo))
         elif $f == "statusCheckRollup" then ($r | rollup_of)
