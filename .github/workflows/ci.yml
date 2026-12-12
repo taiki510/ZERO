@@ -244,6 +244,8 @@ jobs:
         run: scripts/host/test-agents.sh
       - name: チケットごとの総量の記録の試験（scripts/ticket-metrics.sh。偽の gh と偽の担当の記録で数え方を確かめる。#276）
         run: scripts/test-ticket-metrics.sh
+      - name: クラウドのセッションで使う gh の代わりの試験（scripts/cloud/gh-path/gh。偽の gh api で、送る要求と出力を確かめる。#675）
+        run: scripts/cloud/test-gh-rest.sh
       - name: 重い試験の同時実行の上限の試験（scripts/heavy-slot.sh。使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れることを確かめる。#638）
         run: scripts/test-heavy-slot.sh
       - name: 関門の変更検知の試験（scripts/gate-guard.sh。使い捨てのリポジトリで検知する・しないを確かめる）
@@ -258,6 +260,8 @@ jobs:
         run: .claude/hooks/test-guard-pm-actions.sh
       - name: トークンを外へ送らせない設定とフックの試験（.claude/settings.json・guard-credentials.sh・guard-webfetch.sh・load-env.sh）
         run: .claude/hooks/test-guard-credentials.sh
+      - name: 役割ごとの関門のフックの試験（.claude/hooks/agent-role.sh。Agent ツールで動かした担当と、別のプロセスの担当。#676）
+        run: .claude/hooks/test-agent-role.sh
       - name: フックを古い bash（macOS 標準の 3.2）で試す（.claude/hooks/test-old-bash.sh。deploy/compose.yaml の oldbash のイメージで。#232）
         run: .claude/hooks/test-old-bash.sh
 

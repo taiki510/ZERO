@@ -19,8 +19,8 @@ started="$(now)"
 # 少なくとも1回の応答（秒の単位）がはさまるので、記録から5秒以内に呼ばれたものは同じ停止の並行の呼び出しとみなす。
 # 幅を外れても、し直しが並行とみなされて数えない（＝止める）側に倒れるだけで、早く終われることはない。
 parallel_window=5000000000
-# フックの時間の上限（秒）。.claude/settings.json の Stop（agent-role.sh stop）と、.claude/agents/developer.md・qa.md の
-# Stop の timeout と同じ値にする（.claude/hooks/test-require-verify-budget.sh が確かめる）。打ち切られると、Claude Code は
+# フックの時間の上限（秒）。.claude/settings.json の Stop（agent-role.sh stop）・SubagentStop（agent-role.sh subagent-stop）と、
+# .claude/agents/developer.md・qa.md の Stop の timeout と同じ値にする（scripts/test-heavy-slot.sh が確かめる）。打ち切られると、Claude Code は
 # 止めない誤りとして扱い、担当は verify を通さずに終われてしまうので、「待ち＋ビルド・試験 < この上限」になるようにする。
 hook_timeout=3000
 # 重い試験の枠（scripts/heavy-slot.sh。#638）を取ってから verify が終わるまでに見込む時間（秒）。CIのバックエンドのジョブの

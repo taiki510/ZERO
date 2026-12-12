@@ -332,6 +332,61 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 注意（確かめていない）：bash 3.2 での確かめは、Linux のコンテナ（bash 3.2.57、Alpine の BusyBox の awk）で行ったもので、Mac の実機では動かしていない。Mac の awk（BSD 系）での `guard-pm-actions.sh` のヒアドキュメントの読み取りは確かめていない。
 
+## クラウドの環境（ZERO env）
+
+自律開発をクラウドのセッション（Anthropic のクラウドで動く Claude Code）へ移す試し（#674）で使う、組織で共有する環境「ZERO env」の設定。設定はオーナーが claude.ai の環境の画面で行い、エージェントは変えない。担当が `scripts/verify.sh` を最後まで通すのに要る（#681。2026-12-12 の試しでは、これがないとテストの20件が環境のせいで落ちた）。
+
+- ネットワーク：Limited で「Allow package managers」に印を付け、許可する宛先に `builds.dotnet.microsoft.com`、`nodejs.org`、`mcr.microsoft.com`、`github.com` に加えて、`packages.fhir.org` と `jpfhir.jp` を入れる（FHIR の部品の取得先。`scripts/fetch-fhir-packages.sh`）。
+- 環境変数：`BASH_DEFAULT_TIMEOUT_MS=3600000` と `BASH_MAX_TIMEOUT_MS=3600000`（Bash の道具の時間の上限を1時間にする。`scripts/verify.sh` はテストだけで約31分かかり、既定の30分では止められる。背景で流すときの上限も一緒に延びる）。
+- 準備のスクリプト：.NET 10、Node 26、DB のイメージを入れる今のものに、次の1行を足すとよい（Node 26 は `/usr/local/bin` に入るが、もとからある Node 22 の `/opt/node22/bin` が PATH で先に見つかるため）。足さなくても、下の `dev-env.sh` がセッションごとに同じことをする。
+
+  ```bash
+  for b in node npm npx; do ln -sfn "/usr/local/bin/$b" "/opt/node22/bin/$b"; done
+  ```
+
+セッションの中では、`scripts/cloud/dev-env.sh` が dockerd を切り離して起こし、Node の版を合わせる（担当のセッションの中継役が、担当を起こす前に流す）。準備のスクリプトで起こしたプログラムは作り置き（ファイルの写し）に残らず、Bash の道具の背景で起こすと背景の上限で DB ごと止められるため。
+
+クラウドの仮想マシンには IPv6 がない。IPv6 の両対応の待ち受けを確かめる試験（`ForwardedHeaderDualModeTests`）は、クラウドのセッションで IPv6 の自分宛ての接続ができないときだけ飛ばす。CI と自律開発の仮想マシンでは今までどおり流れる。
+
+### クラウドで当番を務めるメンバーの準備（Mac・Linux・Windows）
+
+クラウドのセッションが GitHub に書き込むときの名義は、Claude のアカウントにつないだ GitHub のアカウントになる。自律開発に使うメンバーの Claude のアカウントを、`taiki510-agent` につなぐ（`/web-setup`）。つなぐのは Claude のアカウント単位なので、そのアカウントのクラウドのセッションは、どのリポジトリでも `taiki510-agent` の名義になる（`taiki510-agent` は ZERO の共同作業者でしかないので、ほかのリポジトリには書けない）。そのため、自律開発に使うアカウントだけで行い、自律開発に使わないアカウント（オーナーのものなど）では行わない。つないだアカウントは、ZERO 以外のクラウドの作業に使わない（ほかのリポジトリのセッションでは ZERO のフックが動かないまま、`taiki510-agent` の名義を持つため）。
+
+前提：
+
+- 組織の設定で「クイックセットアップ（プレビュー）」（メンバーが手元の GitHub の資格情報でクラウドのセッションをつなげる設定）が有効になっている（オーナーが 2026-12-12 に有効にした）
+- メンバーの端末に、Claude Code（組織の Claude のアカウントでログインしたもの）、GitHub CLI（`gh`）、1Password CLI（`op`）が入っている。入れ方は、それぞれの公式の手順に従う（Mac は Homebrew の `gh`・`1password-cli`、Linux は各公式の apt などのリポジトリ、Windows は `winget` の `GitHub.cli`・`AgileBits.1Password.CLI` が手軽）。Windows の Claude Code には Git for Windows（Git Bash）も要る
+- `taiki510-agent` のトークン（手順5で作ったもの）を、メンバーが 1Password で読める（共有の仕方はオーナーが決める。#674）。以下の `op://<保管庫>/<項目>/token` は、共有された項目の参照に読み替える
+
+手順（コマンドは、Mac・Linux では bash か zsh、Windows では PowerShell で打つ。トークンの値は画面に出さず、`op` から `gh` に直接渡す）。メンバー自身の端末で行い、自律開発の仮想マシンでは行わない（手順2で `/login` すると、手順8が避けている Claude のアカウントの資格情報が、担当と同じ利用者のホームフォルダにできるため）。始める前に `gh auth status` を見て、もとから `taiki510-agent` が入っている端末なら、`gh auth switch -u taiki510-agent` にして1と4を飛ばす（4でそのログインまで消えるため。終わったら、要れば `gh auth switch` で元のアカウントに戻す）：
+
+1. `gh` に `taiki510-agent` のトークンを入れる。メンバー自身の GitHub のアカウントで `gh` にログインしていれば、`taiki510-agent` が足され、使うアカウントがそちらに切り替わる
+   - Mac・Linux：
+
+     ```bash
+     op read 'op://<保管庫>/<項目>/token' | gh auth login --with-token
+     ```
+
+   - Windows（PowerShell）：
+
+     ```powershell
+     op read "op://<保管庫>/<項目>/token" | gh auth login --with-token
+     ```
+
+   - どれでも、続けて `gh api user --jq .login` が `taiki510-agent` を返すことを確かめる
+2. ZERO の作業コピーの外（ホームフォルダなど）で `claude` を起動し、`/web-setup` を実行する。ZERO の中で起動すると、リポジトリのフックが動いて bash と jq が要る（準備は上の「オーナーの端末（Windows・Mac）で Claude Code を使うとき」）
+3. 名義を確かめる：claude.ai の Claude Code の画面で、環境に ZERO env を選んでセッションを作り、`gh api user --jq .login` を流してもらう。`taiki510-agent` が返ればよい
+4. 手元のトークンを外す（Mac・Linux・Windows 共通。メンバー自身のアカウントがあれば、`gh` はそちらに戻る）：
+
+   ```bash
+   gh auth logout --hostname github.com --user taiki510-agent
+   ```
+
+   外した後にもう一度3で確かめ、名義が変わっていないことを見る。Linux で鍵の保管の仕組み（キーリング）がない端末では、`gh` はトークンを平文のファイル（ホームフォルダの `.config/gh/hosts.yml`）に置くので、特に外しておく
+5. このアカウントのクラウドで、PM の周の定期実行を作る（`.claude/skills/pm-cycle/cloud.md` の「PM の周の定期実行の作り方」）
+
+つなぎ先を戻すとき（このアカウントを自律開発に使わなくなったとき）は、先に、5で作った PM の周の定期実行を止める（`cloud.md` の「PM の周の定期実行の作り方」の2のとおり `enabled: false` にする）。止めずにつなぎ直すと、PM の周が新しい名義で毎時書き込み続ける（`taiki510` の名義になると、`taiki510` の書き込みをオーナーの判断として扱う決まりが効かなくなる）。止めた後、動いている PM の周と担当のセッションが終わるのを待つか止めてから、メンバー自身の GitHub のアカウントで `gh` にログインした状態で、2の `/web-setup` をやり直す。
+
 ## 止め方・戻し方
 
 - 監視役を止める：`crontab -e` で `audit-cycle.sh` の行を消す。監視役の緊急停止（`audit-stop` の Issue）でPMが止まっているときは、その Issue を閉じれば15分以内に再開する

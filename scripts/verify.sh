@@ -63,11 +63,17 @@ scripts/test-dev-app.sh
 step "チケットごとの総量の記録の試験（偽の gh と偽の担当の記録）"
 scripts/test-ticket-metrics.sh
 
+step "クラウドのセッションで使う gh の代わりの試験（偽の gh api）"
+scripts/cloud/test-gh-rest.sh
+
 step "取り込み前の検査とフックの試験"
 .claude/hooks/test-guard-pm-actions.sh
 
 step "トークンを外へ送らせない設定とフックの試験"
 .claude/hooks/test-guard-credentials.sh
+
+step "役割ごとの関門のフックの試験（Agent ツールで動かした担当を含む）"
+.claude/hooks/test-agent-role.sh
 
 step "画面: lint・型検査・テスト・ビルド"
 (cd web && npm ci --no-audit --no-fund && npm run check)
