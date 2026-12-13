@@ -326,6 +326,11 @@ pcs() { rc=0; out="$(PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root
 duty_doc m1 "m1 m2"
 pcs m1
 [[ $rc == 0 && "$out" == *"判定：続ける"* ]] && pass "当番なら続ける" || fail "当番（$rc：$out）"
+duty_doc m1 "m1 m2" "m1=$(duty_iso $(( now - 15 )))"
+pcs m1
+[[ $rc == 4 && "$out" == *"次の起動可能時刻まで待ちます"* ]] &&
+  pass "リセット直後は手動起動でも続行しない" || fail "リセット直後の手動起動（$rc：$out）"
+duty_doc m1 "m1 m2"
 pcs m2
 [[ $rc == 5 && "$out" == *"当番でない"* ]] && pass "当番でなければ、使用量を見ずに何もせずに終える" || fail "当番でない（$rc：$out）"
 pcs
@@ -344,8 +349,9 @@ pcs m1
 doc="$(origin_duty)"
 [[ $rc == 6 && "$(duty_field 当番 "$doc")" == m1 && -n "$(duty_drain_since m1 "$doc")" ]] &&
   pass "上限で当番を保持したまま引き継ぎ準備に入る" || fail "引き継ぎ開始（$rc：$out）"
-[[ "$(duty_wait_until m1 "$doc")" -ge "$((now + 10800))" ]] &&
-  pass "最後の枠のリセットまで待つ" || fail "上限の待ち"
+reset=$(((now + 10800 + 59) / 60 * 60))
+[[ "$(duty_reset_at m1 "$doc")" == "$reset" && "$(duty_wait_until m1 "$doc")" == "$((reset + 120))" ]] &&
+  pass "リセット予定を記録し、最後の枠のリセットから2分後まで待つ" || fail "上限の待ち"
 dc() { rc=0; out="$(PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/duty-check.sh" "$@" 2>&1)" || rc=$?; }
 dc m1; [[ $rc == 6 ]] && pass "引き継ぎ中は担当の起動と取り込みを止める" || fail "停止（$rc：$out）"
 dh() {
@@ -388,10 +394,18 @@ git -C "$tmp/proj" worktree list | grep -q zero-duty && fail "一時の作業コ
 duty_doc m1 "m1 m2" "m2=$past"
 printf -- '- 優先：m2\n' >>"$tmp/src/docs/status/duty.md"
 git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm preferred
+reset="$(duty_epoch "$past")"
+doc="$(origin_duty)"
+if ! duty_preferred_ready m1 "$doc" "$((reset + 119))" &&
+   [[ "$(duty_preferred_ready m1 "$doc" "$((reset + 120))")" == m2 ]]; then
+  pass "優先メンバーもリセットから2分で利用可能になる"
+else
+  fail "優先メンバーの回復判定"
+fi
 rm -f "$HOME/fake-usage-rc" "$HOME/fake-resume"
 pcs m1
 [[ $rc == 6 && -n "$(duty_drain_since m1 "$(origin_duty)")" ]] &&
-  pass "優先の m2 の回復時刻に m1 の引き継ぎを始める" || fail "m2 優先（$rc：$out）"
+  pass "優先の m2 の待ちが明けたら m1 の引き継ぎを始める" || fail "m2 優先（$rc：$out）"
 
 duty_doc m2 "m1 m2"
 dc m2; [[ $rc == 0 ]] && pass "当番の確かめ直し：当番なら0" || fail "確かめ直し・当番（$rc：$out）"

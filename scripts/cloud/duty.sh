@@ -6,7 +6,7 @@
 # 記録の形（1項目1行）：
 #   - 当番：<呼び名>
 #   - 交代の順：<呼び名> <呼び名> …
-#   - 上限の待ち：<呼び名>=<UTC の時刻 2026-12-15T03:00Z> …（その時刻まで使用量の上限で待っている）
+#   - 上限の待ち：<呼び名>=<UTC のリセット予定時刻 2026-12-15T03:00Z> …（起動はその2分後から）
 #   - 前の交代：<自由な文>
 # 呼び名は英小文字で始まる16文字までの英小文字・数字・_・-。形の違うものは無いものとして扱う。
 
@@ -63,8 +63,8 @@ duty_members() {
   return 0
 }
 
-# duty_wait_until <呼び名> <記録>：その人の上限の待ちの時刻（Unix 時刻）。なければ何も出さない
-duty_wait_until() {
+# duty_reset_at <呼び名> <記録>：記録されたリセット予定時刻（Unix 時刻）。なければ何も出さない
+duty_reset_at() {
   local item
   for item in $(duty_field 上限の待ち "$2" || true); do
     if [[ "${item%%=*}" == "$1" ]]; then
@@ -73,6 +73,13 @@ duty_wait_until() {
     fi
   done
   return 0
+}
+
+# duty_wait_until <呼び名> <記録>：利用枠への反映を待つ2分を加えた時刻（Unix 時刻）
+duty_wait_until() {
+  local reset
+  reset="$(duty_reset_at "$1" "$2")"
+  if [[ -n "$reset" ]]; then printf '%s\n' "$((reset + 120))"; fi
 }
 
 # duty_next <自分> <記録> <今の Unix 時刻>：交代の順で自分の次から1周たどり、上限で待っていない（待ちの時刻を

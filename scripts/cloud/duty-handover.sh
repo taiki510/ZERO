@@ -55,9 +55,9 @@ for attempt in 1 2 3; do
   }
 
   # 5時間枠・週間枠のうち、上限に達した枠の最後のリセット時刻を保持する。
-  old_wait="$(duty_wait_until "$me" "$cur")"
+  old_reset="$(duty_reset_at "$me" "$cur")"
   content="$cur"
-  if [[ "$resume" =~ ^[0-9]{10}$ ]] && (( resume > now && resume > ${old_wait:-0} )); then
+  if [[ "$resume" =~ ^[0-9]{10}$ ]] && (( resume > now && resume > ${old_reset:-0} )); then
     waits=""
     for item in $(duty_field 上限の待ち "$cur" || true); do
       [[ "${item%%=*}" == "$me" ]] || waits+="$item "
