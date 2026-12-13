@@ -141,15 +141,14 @@ internal static class DatabasePrivilegeManifest
         ["orders.lab_order_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // 検査結果（#533、docs/specs/lab-results-import.md 5節）。検査会社は設定の表（名前と active だけ変える。符号・形式・削除はトリガーが拒む）。
         // 取り込み・報告・値・結び付け・取消・拒んだ取り込みは追記だけ（OrdersModule.AppendOnlyTables と同じ。所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。
-        // 性格は「確定版・保存期間あり」（設計メモ 5節）。性格の正本の関門のファイル（DatabasePrivilegeRules.cs）は開発担当が変えられないので、基盤担当が同じ PR #655 の
-        // ブランチで Rules に6表を [finalized, retention] で載せ、同じコミットでここの6行を [Finalized, Retention] にする（ここだけを先に変えると写しの試験が落ちる）。
+        // 性格は「確定版・保存期間あり」（設計メモ 5節）。性格の正本は関門のファイル DatabasePrivilegeRules.cs で、ここはその写し（PR #655 で両方に載せた）。
         ["orders.lab_result_source"] = new("SELECT", "INSERT", "UPDATE"),
-        ["orders.lab_result_import"] = new("SELECT", "INSERT"),
-        ["orders.lab_report"] = new("SELECT", "INSERT"),
-        ["orders.lab_result"] = new("SELECT", "INSERT"),
-        ["orders.lab_result_link"] = new("SELECT", "INSERT"),
-        ["orders.lab_result_unlink"] = new("SELECT", "INSERT"),
-        ["orders.lab_result_import_rejection"] = new("SELECT", "INSERT"),
+        ["orders.lab_result_import"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_report"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_unlink"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_import_rejection"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #246（docs/specs/visit-flow.md 5.3節、billing-link.md 5.3節）。会計連携の台帳と患者の対応は5つとも追記だけ（SELECT・INSERT。REQ-501 の4）。
         // いまの対応（patient_link_current）の付け替えは M3 で UPDATE を足す。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["billing_link.__ef_migrations_history"] = new(),
