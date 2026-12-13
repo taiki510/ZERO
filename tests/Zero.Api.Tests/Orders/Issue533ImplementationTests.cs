@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Npgsql;
+using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 
 namespace Zero.Api.Tests.Orders;
@@ -10,6 +11,8 @@ namespace Zero.Api.Tests.Orders;
 /// 1. 臨床安全の確認（PR #654）の推奨：性別の組（女性・不明・その他の患者）、「次回の受診時」の印と結果（HZ-501 の場面を含む）、取り消した指示への結び付けをトリガーが拒むこと、
 ///    患者番号だけが違う組の並べの印。
 /// 2. 受入テストのうち、試験の前提が実装と食い違って途中で止まるもの（PR 本文と最終報告に書いた）の、確かめたいことそのもの。受入テストは変えていない。
+/// 3. PR #655 のレビューの必須の直し：拒んだ取り込みの理由が拒否の行に残り、監査がその行を指すこと（コードレビュー必須2）、
+///    採取日が選んだ指示の診療日より前の報告を手で結び付けるときは違いになり理由が要ること（臨床安全レビュー必須1）。
 /// </summary>
 public sealed class Issue533ImplementationTests : Issue533LabResultTestBase
 {
@@ -349,5 +352,121 @@ public sealed class Issue533ImplementationTests : Issue533LabResultTestBase
         Assert.NotEqual("", audit);
         Assert.DoesNotContain("架空", audit, StringComparison.Ordinal);
         Assert.DoesNotContain("8.15", audit, StringComparison.Ordinal);
+    }
+    // ---------- レビューの必須の直し：拒んだ取り込みの理由（設計メモ 5.5・8節。コードレビュー必須2） ----------
+
+    private sealed record RejectionRow(string Code, int? Line, string? Field, string? AccessionNo, int? FileSize, int ShaLength);
+
+    private async Task<RejectionRow> RejectionPointedByLastAuditAsync(TestTenant tenant)
+    {
+        await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand("""
+            SELECT r.code, r.line_no, r.field_name, r.accession_no, r.file_size, coalesce(octet_length(r.file_sha256), 0)
+            FROM audit.audit_entry e
+            JOIN orders.lab_result_import_rejection r ON r.tenant_id = e.tenant_id AND r.id = e.target_id
+            WHERE e.tenant_id = @t AND e.chain_kind = 'audit' AND e.action = 'lab_result.import_rejected' AND e.target_type = 'lab_result_import_rejection'
+            ORDER BY e.chain_seq DESC LIMIT 1
+            """, connection);
+        command.Parameters.AddWithValue("t", tenant.Id);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        Assert.True(await reader.ReadAsync(Ct), "監査の拒否の行が、拒んだ取り込みの行を指していない");
+        return new RejectionRow(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2),
+            reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetInt32(4), reader.GetInt32(5));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-601-1")]
+    [Trait("Req", "REQ-601-6")]
+    [Trait("Hazard", "HZ-523")]
+    public async Task LR4_the_rejection_code_line_field_accession_and_file_hash_are_kept_in_the_rejection_row_that_the_audit_entry_points_to()
+    {
+        var c = await LrSetupAsync();
+
+        // 欄の誤り：符号・行・欄・ファイルの大きさと要約値が残る
+        var badField = File([R("RJ-1", c.O1, c.N1, c.Today, value: "1e3")]);
+        Assert.Equal("field-invalid", CodeOf(await ImportAsync(c.S.Clerk, badField)));
+        var field = await RejectionPointedByLastAuditAsync(c.S.Tenant);
+        Assert.Equal(new RejectionRow("field-invalid", 2, "value", null, badField.Length, 32), field);
+
+        // 検査会社の訂正（report-changed）：どの受付番号か、が残る（訂正の連絡を検査会社に求めるべきかを後から見分ける）
+        await ImportOkAsync(c.S.Clerk, File([R("RJ-2", c.O1, c.N1, c.Today, value: "7.1")]));
+        var changed = File([R("RJ-2", c.O1, c.N1, c.Today, value: "7.2")], batch: "B-0002");
+        Assert.Equal("report-changed", CodeOf(await ImportAsync(c.S.Clerk, changed)));
+        var report = await RejectionPointedByLastAuditAsync(c.S.Tenant);
+        Assert.Equal(new RejectionRow("report-changed", 2, "accessionNo", "RJ-2", changed.Length, 32), report);
+
+        // 上限を超えるファイル：読むのを途中でやめるので、大きさと要約値は無い（符号だけで file-too-large と見分けられる）
+        var huge = new byte[1_048_576 + 1];
+        Array.Fill(huge, (byte)'a');
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await ImportRawAsync(c.S.Clerk, huge)).StatusCode);
+        Assert.Equal(new RejectionRow("file-too-large", null, null, null, null, 0), await RejectionPointedByLastAuditAsync(c.S.Tenant));
+
+        // 拒否の行は追記だけで、ファイルの名前・氏名・値を持たない
+        Assert.Equal(3, await CountAsync("SELECT count(*) FROM orders.lab_result_import_rejection WHERE tenant_id = @t", ("t", c.S.Tenant.Id)));
+        var rows = (string?)await ScalarAdminAsync(
+            "SELECT coalesce(string_agg(r::text, ' '), '') FROM orders.lab_result_import_rejection r WHERE r.tenant_id = @t", ("t", c.S.Tenant.Id)) ?? "";
+        Assert.DoesNotContain("架空", rows, StringComparison.Ordinal);
+        Assert.DoesNotContain("result-0001", rows, StringComparison.Ordinal);
+        Assert.DoesNotContain("1e3", rows, StringComparison.Ordinal);
+    }
+
+    // ---------- レビューの必須の直し：採取日が選んだ指示の診療日より前（設計メモ 6.3 の6。臨床安全レビュー必須1、HZ-501） ----------
+
+    [Fact]
+    [Trait("Req", "REQ-602-2")]
+    [Trait("Req", "REQ-601-7")]
+    [Trait("Hazard", "HZ-501")]
+    [Trait("Hazard", "HZ-525")]
+    public async Task LR6_a_report_collected_before_the_chosen_order_date_is_marked_in_the_preview_and_needs_a_reason_to_link_to_that_order()
+    {
+        // D-28 に「次回の受診時 HbA1c」の指示。D-30 に採った報告（指示の識別子なし）が届き、照合できなかった一覧に入る。
+        var s = await SetUpReceptionAsync();
+        var m = await SeedLabMasterAsync(s.Tenant);
+        await SeedSourceAsync(s.Tenant, SourceCode);
+        var today = await TodayAsync();
+        var p1 = await RegisterOkAsync(s.Clerk, Person(1));
+        var d28 = await EncounterOnAsync(s, p1.Id, -28);
+        var (order, _) = await FinalizedLabAsync(s, m, p1.Id, d28);
+        var d0 = await EncounterOnAsync(s, p1.Id, 0);
+        var c = new LrCtx(s, m, p1.Id, p1.Number, d28, p1.Id, p1.Number, d28, Guid.Empty, today, order, "", order, "");
+        string Day(int offset) =>
+            DateOnly.Parse(today, System.Globalization.CultureInfo.InvariantCulture).AddDays(offset).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        await ImportOkAsync(s.Clerk, File([
+            R("OLD-1", "", p1.Number, today, collected: Day(-30), reported: Day(-29)),
+            R("SAME-1", "", p1.Number, today, collected: Day(-28), reported: Day(-27)),
+        ]));
+        var before = await ReportIdAsync(c, "OLD-1");
+        var sameDay = await ReportIdAsync(c, "SAME-1");
+
+        // 並べ：その指示の候補に「指示より前に採った」の印と違いの印が付く
+        var preview = (await JsonOf(await s.Clerk.GetAsync($"{Reports}/{before}/link-preview?patientId={p1.Id}")))!;
+        var candidate = preview["orders"]!.AsArray().Single(o => (string)o!["labOrderId"]! == order)!;
+        Assert.True((bool)candidate["collectedBeforeOrder"]!);
+        Assert.True((bool)candidate["identityDiffers"]!);
+
+        // 理由なしは 400 link-reason-required で何も書かれず、指示は結果なしのまま、次回の受診の「本日の検査あり」も残る
+        await AssertProblemAsync(await LinkOrderAsync(c, before, p1.Id, order), HttpStatusCode.BadRequest, "link-reason-required");
+        Assert.Equal(0, await LiveLinksAsync(s.Tenant));
+        Assert.Equal("Ordered", await ProgressOfAsync(s.Physician, d28, order), ignoreCase: true);
+        Assert.Equal(1, await LabDueCountAsync(s.Physician, d0));
+
+        // 理由つきは通り、違った欄に collectedOn が入り、identity_differ = true で残る
+        var linked = await LinkOrderAsync(c, before, p1.Id, order, reason: "指示の前の採血を医師が指示の結果として扱うと決めた");
+        AssertSuccess(linked);
+        var linkedJson = (await JsonOf(linked))!;
+        Assert.True((bool)linkedJson["identityDiffer"]!);
+        Assert.Contains("collectedOn", linkedJson["differingFields"]!.AsArray().Select(f => (string)f!));
+        Assert.Equal(1, await CountAsync("SELECT count(*) FROM orders.lab_result_link WHERE tenant_id = @t AND report_id = @r AND identity_differ",
+            ("t", s.Tenant.Id), ("r", Guid.Parse(before))));
+
+        // 採取日＝指示の診療日は違いにならない（自動の照合の規則11と同じ境界）。指示を選ばなければ比べない。
+        AssertSuccess(await UnlinkAsync(s.Clerk, before, 1, p1.Id));
+        var samePreview = (await JsonOf(await s.Clerk.GetAsync($"{Reports}/{sameDay}/link-preview?patientId={p1.Id}")))!;
+        var sameCandidate = samePreview["orders"]!.AsArray().Single(o => (string)o!["labOrderId"]! == order)!;
+        Assert.False((bool)sameCandidate["collectedBeforeOrder"]!);
+        Assert.False((bool)sameCandidate["identityDiffers"]!);
+        AssertSuccess(await LinkOrderAsync(c, sameDay, p1.Id, order));
+        AssertSuccess(await LinkNoOrderAsync(c, before, p1.Id, expectedLinkNo: 2));
     }
 }

@@ -148,6 +148,18 @@ internal sealed class LabResultStore(PrescriptionStore db)
             ("rows", resultRows), ("reports", reports), ("new", newReports), ("linked", linked), ("unmatched", unmatched), ("dup", duplicates), ("by", CurrentStaff.Value),
             ("q", requestId));
 
+    /// <summary>
+    /// 拒んだ取り込みを残す（5.5、8節）。符号・行・欄・受付番号と、ファイルが読めたときはその大きさと要約値。ファイルの名前・氏名・値は持たない。
+    /// 取り込みのトランザクションを取り消した後の、新しいトランザクションで呼ぶ。
+    /// </summary>
+    public Task InsertImportRejectionAsync(Guid id, string code, int? line, string? field, string? accessionNo, int? fileSize, byte[]? fileSha256,
+        CancellationToken ct) =>
+        db.ExecAsync("""
+            INSERT INTO orders.lab_result_import_rejection (tenant_id, id, code, line_no, field_name, accession_no, file_size, file_sha256, rejected_by, rejected_at)
+            VALUES (@t, @i, @c, @l::integer, @f::text, @a::text, @size::integer, @sha::bytea, @by, now())
+            """, ct, ("t", TenantId), ("i", id), ("c", code), ("l", line), ("f", field), ("a", accessionNo), ("size", fileSize), ("sha", fileSha256),
+            ("by", CurrentStaff.Value));
+
     // ---- 報告と値（5.3） ----
 
     private const string ReportColumns = """

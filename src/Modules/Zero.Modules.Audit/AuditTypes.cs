@@ -164,6 +164,7 @@ public sealed partial class AuditAction
     public static readonly AuditAction LabSetUpdated = Define("lab_set.updated", ChainKind.Audit);
 
     // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md 8節）。ファイルの名前・結果の側の氏名・値・理由の文字は入れない。
+    // 拒否（import_rejected）は、拒否の符号・行・欄を残した orders.lab_result_import_rejection の行を対象として指す。
     // 取り込み・拒否・同じファイル・一覧の読みは患者を持たない（照合できなかった報告は患者に結び付いていない）。結び付け・取消は結び付けの患者を持つ。
     public static readonly AuditAction LabResultImported = Define("lab_result.imported", ChainKind.Audit);
     public static readonly AuditAction LabResultImportRejected = Define("lab_result.import_rejected", ChainKind.Audit);
@@ -437,6 +438,9 @@ public sealed class AuditTargetType
 
     /// <summary>報告の結び付け（orders.lab_result_link の行。#533）。</summary>
     public static readonly AuditTargetType LabResultLink = new("lab_result_link");
+
+    /// <summary>拒んだ検査結果の取り込み（orders.lab_result_import_rejection の行。拒否の符号・行・欄はこの行に残る。#533）。</summary>
+    public static readonly AuditTargetType LabResultImportRejection = new("lab_result_import_rejection");
 
     /// <summary>検査会社（orders.lab_result_source の行。#533）。</summary>
     public static readonly AuditTargetType LabResultSource = new("lab_result_source");

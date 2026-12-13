@@ -120,7 +120,7 @@ internal static partial class LabResultsEndpoints
             orderRefDiffersWithoutOrder = differences.OrderRef,
             orders = orders.Select(o =>
             {
-                var withOrder = LabResultMatching.Differences(report, identity, LabOrderId.From(o.LabOrderId));
+                var withOrder = LabResultMatching.Differences(report, identity, new LabResultMatching.ChosenOrder(LabOrderId.From(o.LabOrderId), o.ServiceDate));
                 return new
                 {
                     labOrderId = o.LabOrderId,
@@ -129,6 +129,8 @@ internal static partial class LabResultsEndpoints
                     testNames = o.TestNames,
                     matchesFileOrderRef = report.OrderRefText is not null && !withOrder.OrderRef,
                     orderRefDiffers = withOrder.OrderRef,
+                    // 採取日がこの指示の診療日より前（指示より前に採った検体。自動の照合の規則11と同じ境界。6.3 の6）。
+                    collectedBeforeOrder = withOrder.CollectedOn,
                     identityDiffers = withOrder.Any,
                 };
             }).ToList(),
@@ -262,6 +264,7 @@ internal static partial class LabResultsEndpoints
 
         // 5. 指示：患者が本文の患者と同じで、確定して取り消していないこと。確認する医師は指示の書き手。指示がなければ選んだ医師（使っている医師）。
         Guid reviewerStaff;
+        LabResultMatching.ChosenOrder? chosenOrder = null;
         if (orderId is { } ordered)
         {
             var order = (await store.OrderFactsAsync([ordered.Value], ct)).GetValueOrDefault(ordered.Value);
@@ -283,6 +286,7 @@ internal static partial class LabResultsEndpoints
             }
 
             reviewerStaff = order.CurrentAuthor.Value;
+            chosenOrder = new LabResultMatching.ChosenOrder(ordered, order.ServiceDate);
         }
         else if (reviewer is not { } chosenReviewer)
         {
@@ -300,7 +304,7 @@ internal static partial class LabResultsEndpoints
         }
 
         // 6. 違いの判定（サーバーで決める。並べの印と同じ規則）。違えば理由が要る。
-        var differences = LabResultMatching.Differences(report, identity, orderId);
+        var differences = LabResultMatching.Differences(report, identity, chosenOrder);
         if (differences.Any && reason is null)
         {
             await unitOfWork.RollbackAsync(ct);

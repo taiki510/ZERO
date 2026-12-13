@@ -5,7 +5,7 @@ using Zero.Kernel.Data;
 namespace Zero.Modules.Orders.Migrations;
 
 /// <summary>
-/// 検査結果の取り込みと照合の表（docs/specs/lab-results-import.md 5節、#533、ADR-0045）：検査会社、取り込み、報告、結果の値、結び付け、結び付けの取消。
+/// 検査結果の取り込みと照合の表（docs/specs/lab-results-import.md 5節、#533、ADR-0045）：検査会社、取り込み、報告、結果の値、結び付け、結び付けの取消、拒んだ取り込み。
 /// 表は SQL で作る（EF のモデルには載せない。<see cref="OrdersDbContext"/>）。検査会社の表のほかは追記だけ（アプリに UPDATE・DELETE を与えず、
 /// 所有者を含めて書き換え・削除・TRUNCATE をトリガーで拒む）。結び付けの患者は、指示があれば指示の患者と同じ（複合の外部キー）。
 /// 生きている結び付けは報告ごとに多くて1つ（番号の続き方のトリガー）。取消した指示に結び付けない・結果の付いた指示を取り消さない（トリガー）。
@@ -16,10 +16,12 @@ namespace Zero.Modules.Orders.Migrations;
 public sealed class LabResults : Migration
 {
     /// <summary>医療機関で分ける表（この移行で足すすべての表）。</summary>
-    private static readonly string[] IsolatedTables = ["lab_result_source", "lab_result_import", "lab_report", "lab_result", "lab_result_link", "lab_result_unlink"];
+    private static readonly string[] IsolatedTables =
+        ["lab_result_source", "lab_result_import", "lab_report", "lab_result", "lab_result_link", "lab_result_unlink", "lab_result_import_rejection"];
 
     /// <summary>追記だけの表（性格「確定版・保存期間あり」。OrdersModule.AppendOnlyTables と同じ表）。</summary>
-    private static readonly string[] AppendOnlyTables = ["lab_result_import", "lab_report", "lab_result", "lab_result_link", "lab_result_unlink"];
+    private static readonly string[] AppendOnlyTables =
+        ["lab_result_import", "lab_report", "lab_result", "lab_result_link", "lab_result_unlink", "lab_result_import_rejection"];
 
     /// <summary>照合できなかった理由の符号（6.2 の表。閉じた集合）。</summary>
     private const string UnmatchedReasons =
@@ -220,6 +222,32 @@ public sealed class LabResults : Migration
             );
             """);
 
+        // ---- 拒んだ取り込み（5.5）。拒否の符号・行の番号・欄の名前・受付番号・ファイルの大きさと要約値（読めたときだけ）・職員・日時。
+        //      ファイルの名前・結果の側の氏名・値は持たない（監査の行の中身の列がないため、拒否の理由はこの表に残し、監査の行はこの行を対象として指す。8節） ----
+        migrationBuilder.Sql("""
+            CREATE TABLE orders.lab_result_import_rejection (
+                tenant_id uuid NOT NULL,
+                id uuid NOT NULL,
+                code text NOT NULL,
+                line_no integer,
+                field_name text,
+                accession_no text,
+                file_size integer,
+                file_sha256 bytea,
+                rejected_by uuid NOT NULL,
+                rejected_at timestamptz NOT NULL DEFAULT now(),
+                CONSTRAINT pk_lab_result_import_rejection PRIMARY KEY (tenant_id, id),
+                CONSTRAINT ck_lab_result_import_rejection_code CHECK (code ~ '^[a-z][a-z-]{1,39}$'),
+                CONSTRAINT ck_lab_result_import_rejection_line_no CHECK (line_no IS NULL OR line_no >= 1),
+                CONSTRAINT ck_lab_result_import_rejection_field_name CHECK (field_name IS NULL OR field_name ~ '^[A-Za-z]{1,32}$'),
+                CONSTRAINT ck_lab_result_import_rejection_accession_no CHECK (accession_no IS NULL OR accession_no ~ '^[A-Za-z0-9-]{1,20}$'),
+                CONSTRAINT ck_lab_result_import_rejection_file_size CHECK (file_size IS NULL OR file_size BETWEEN 0 AND 1048576),
+                CONSTRAINT ck_lab_result_import_rejection_file_sha256 CHECK (file_sha256 IS NULL OR octet_length(file_sha256) = 32),
+                CONSTRAINT ck_lab_result_import_rejection_file CHECK ((file_size IS NULL) = (file_sha256 IS NULL))
+            );
+            CREATE INDEX ix_lab_result_import_rejection_tenant_id_rejected_at ON orders.lab_result_import_rejection (tenant_id, rejected_at);
+            """);
+
         // 検査会社の符号・形式・医療機関・ID は書き換えさせない（取り込んだ報告が指す検査会社の意味を変えない。5.1）。消させない。
         migrationBuilder.Sql($$"""
             CREATE FUNCTION orders.lab_result_source_keep_identity() RETURNS trigger
@@ -338,6 +366,7 @@ public sealed class LabResults : Migration
         ArgumentNullException.ThrowIfNull(migrationBuilder);
         migrationBuilder.Sql("""
             DROP TRIGGER IF EXISTS lab_order_cancellation_no_live_results ON orders.lab_order_cancellation;
+            DROP TABLE IF EXISTS orders.lab_result_import_rejection;
             DROP TABLE IF EXISTS orders.lab_result_unlink;
             DROP TABLE IF EXISTS orders.lab_result_link;
             DROP TABLE IF EXISTS orders.lab_result;

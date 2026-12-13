@@ -90,36 +90,48 @@ internal static class LabResultMatching
         return new(null, order, patient);
     }
 
-    /// <summary>手の結び付け・並べで比べる欄（7.4 の欄ごとの違いの印。監査に入れる欄の名前と同じ）。</summary>
-    public sealed record IdentityDifferences(bool PatientNumber, bool OrderRef, bool BirthDate, bool Sex, bool Kana)
+    /// <summary>手の結び付け・並べで選んだ指示（ID と診療日）。</summary>
+    public readonly record struct ChosenOrder(LabOrderId Id, DateOnly ServiceDate);
+
+    /// <summary>
+    /// 手の結び付け・並べで比べる欄（7.4 の欄ごとの違いの印。監査に入れる欄の名前と同じ）。CollectedOn は、採取日が選んだ指示の診療日より前のとき
+    /// （自動の照合の規則11 `collected-before-order` と同じ境界。指示より前に採った検体を指示の結果として結び付けると、指示が「結果あり」になり
+    /// 「本日の検査あり」が消えて検査が漏れる。6.3 の6、6.5）。
+    /// </summary>
+    public sealed record IdentityDifferences(bool PatientNumber, bool OrderRef, bool BirthDate, bool Sex, bool Kana, bool CollectedOn)
     {
-        public bool Any => PatientNumber || OrderRef || BirthDate || Sex || Kana;
+        public bool Any => PatientNumber || OrderRef || BirthDate || Sex || Kana || CollectedOn;
 
         public IReadOnlyList<string> Fields =>
-            new (bool, string)[] { (PatientNumber, "patientNumber"), (OrderRef, "orderRef"), (BirthDate, "birthDate"), (Sex, "sex"), (Kana, "kana") }
-                .Where(x => x.Item1).Select(x => x.Item2).ToList();
+            new (bool, string)[]
+            {
+                (PatientNumber, "patientNumber"), (OrderRef, "orderRef"), (BirthDate, "birthDate"), (Sex, "sex"), (Kana, "kana"), (CollectedOn, "collectedOn"),
+            }.Where(x => x.Item1).Select(x => x.Item2).ToList();
     }
 
     /// <summary>
     /// 違いの判定（6.3 の6）。ファイルの患者番号・指示の識別子が空のときは、その欄は比べない。書式の誤りで比べられないものは「違う」。
     /// 患者番号は正規の表記の文字で比べ、指示の識別子は ID として比べる（大文字・小文字の違いだけの GUID は同じ指示）。カナは読みの鍵で比べ、鍵が作れなければ違う。
+    /// 指示を選んだときは、採取日が指示の診療日より前なら違う（指示を選ばないときは比べない）。
     /// </summary>
     public static IdentityDifferences Differences(string? fileOrderRef, string? filePatientNumber, string fileKana, DateOnly fileBirthDate, string fileSex,
-        PatientMatchIdentity patient, LabOrderId? chosenOrder)
+        DateOnly collectedOn, PatientMatchIdentity patient, ChosenOrder? chosenOrder)
     {
         ArgumentNullException.ThrowIfNull(patient);
         var numberDiffers = !string.IsNullOrEmpty(filePatientNumber)
             && !string.Equals(filePatientNumber, patient.PatientNumber.ToString(), StringComparison.Ordinal);
         var orderDiffers = !string.IsNullOrEmpty(fileOrderRef)
-            && (chosenOrder is null || !LabOrderId.TryParse(fileOrderRef, out var fileOrder) || fileOrder != chosenOrder.Value);
+            && (chosenOrder is null || !LabOrderId.TryParse(fileOrderRef, out var fileOrder) || fileOrder != chosenOrder.Value.Id);
         var kanaDiffers = !(PatientReading.TryCreateKey(fileKana, out var fileKey) && patient.Reading is { } patientKey && PatientReading.SameReading(fileKey, patientKey));
-        return new IdentityDifferences(numberDiffers, orderDiffers, fileBirthDate != patient.BirthDate, !SameSex(fileSex, patient.Sex), kanaDiffers);
+        var collectedBeforeOrder = chosenOrder is { } order && collectedOn < order.ServiceDate;
+        return new IdentityDifferences(numberDiffers, orderDiffers, fileBirthDate != patient.BirthDate, !SameSex(fileSex, patient.Sex), kanaDiffers, collectedBeforeOrder);
     }
 
-    /// <summary>報告の行から <see cref="Differences(string?, string?, string, DateOnly, string, PatientMatchIdentity, LabOrderId?)"/>。</summary>
-    public static IdentityDifferences Differences(LabReportRow report, PatientMatchIdentity patient, LabOrderId? chosenOrder)
+    /// <summary>報告の行から <see cref="Differences(string?, string?, string, DateOnly, string, DateOnly, PatientMatchIdentity, ChosenOrder?)"/>。</summary>
+    public static IdentityDifferences Differences(LabReportRow report, PatientMatchIdentity patient, ChosenOrder? chosenOrder)
     {
         ArgumentNullException.ThrowIfNull(report);
-        return Differences(report.OrderRefText, report.PatientNumberText, report.SubjectNameKana, report.SubjectBirthDate, report.SubjectSex, patient, chosenOrder);
+        return Differences(report.OrderRefText, report.PatientNumberText, report.SubjectNameKana, report.SubjectBirthDate, report.SubjectSex, report.CollectedOn, patient,
+            chosenOrder);
     }
 }

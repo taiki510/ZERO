@@ -189,13 +189,37 @@ internal static partial class LabResultsEndpoints
         _ => "取り込めませんでした",
     };
 
-    /// <summary>
-    /// 取り込みを拒む。取り込みは何も書いていない（開いていたトランザクションを取り消す）。拒否を監査に新しいトランザクションで残す（8節。ファイルの名前・氏名・値は入れない）。
-    /// 応答は { type, title, status, code, line?, field? }（値は返さない）。
-    /// </summary>
-    private static async Task<IResult> RejectAsync(IAuditRecorder recorder, int status, string code, int? line = null, string? field = null, string? accessionNo = null)
+    /// <summary>拒んだ取り込みの、ファイルの大きさと要約値（ファイルを読めたときだけ。読む前・読む途中で止めたときは無し）。</summary>
+    private readonly record struct RejectedFile(int Size, byte[] Sha256)
     {
-        await recorder.RecordFailureAsync(new AuditEvent(AuditAction.LabResultImportRejected, AuditOutcome.Failed), CancellationToken.None);
+        public static RejectedFile Of(byte[] file) => new(file.Length, SHA256.HashData(file));
+    }
+
+    /// <summary>
+    /// 取り込みを拒む。取り込みは何も書いていない（開いていたトランザクションを取り消す）。新しいトランザクションで、拒否の符号・行・欄・受付番号と
+    /// ファイルの大きさ・要約値を拒んだ取り込みの行（orders.lab_result_import_rejection。5.5）に残し、その行を対象にした監査 lab_result.import_rejected を書く（8節）。
+    /// ファイルの名前・氏名・値は、どちらにも入れない。応答は { type, title, status, code, line?, field?, accessionNo? }（値は返さない）。
+    /// </summary>
+    private static async Task<IResult> RejectAsync(LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder, RejectedFile? file, int status, string code,
+        int? line = null, string? field = null, string? accessionNo = null)
+    {
+        await unitOfWork.RollbackAsync(CancellationToken.None);
+        var rejectionId = Guid.NewGuid();
+        try
+        {
+            await store.InsertImportRejectionAsync(rejectionId, code, line, field, accessionNo, file?.Size, file?.Sha256, CancellationToken.None);
+            recorder.Record(new AuditEvent(AuditAction.LabResultImportRejected, AuditOutcome.Failed)
+            {
+                Target = new AuditTarget(AuditTargetType.LabResultImportRejection, AuditTargetId.From(rejectionId)),
+            });
+            await unitOfWork.CommitAsync(CancellationToken.None);
+        }
+        catch
+        {
+            await unitOfWork.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+
         var extra = new Dictionary<string, object?>(StringComparer.Ordinal) { ["code"] = code };
         if (line is not null)
         {
@@ -334,7 +358,7 @@ internal static partial class LabResultsEndpoints
 
         if (upload.ErrorCode is { } uploadError)
         {
-            return await RejectAsync(recorder, upload.Status, uploadError);
+            return await RejectAsync(store, unitOfWork, recorder, null, upload.Status, uploadError);
         }
 
         if (!Guid.TryParse(upload.RequestId, out var requestId) || requestId == Guid.Empty)
@@ -345,12 +369,12 @@ internal static partial class LabResultsEndpoints
         var file = upload.File!;
         if (file.Length == 0)
         {
-            return await RejectAsync(recorder, StatusCodes.Status400BadRequest, "file-empty");
+            return await RejectAsync(store, unitOfWork, recorder, RejectedFile.Of(file), StatusCodes.Status400BadRequest, "file-empty");
         }
 
         if (!IsValidFileName(upload.FileName))
         {
-            return await RejectAsync(recorder, StatusCodes.Status400BadRequest, "file-name-invalid");
+            return await RejectAsync(store, unitOfWork, recorder, RejectedFile.Of(file), StatusCodes.Status400BadRequest, "file-name-invalid");
         }
 
         // 2. 取り込む日を DB から読み、DB に書く前に、部品にファイル全体を渡して4節のすべての決まりを確かめる。
@@ -359,8 +383,8 @@ internal static partial class LabResultsEndpoints
         if (read.Rejection is { } rejection)
         {
             await unitOfWork.RollbackAsync(ct);
-            return await RejectAsync(recorder, rejection.Code == "file-too-large" ? StatusCodes.Status413PayloadTooLarge : StatusCodes.Status400BadRequest,
-                rejection.Code, rejection.Line, rejection.Field);
+            return await RejectAsync(store, unitOfWork, recorder, RejectedFile.Of(file),
+                rejection.Code == "file-too-large" ? StatusCodes.Status413PayloadTooLarge : StatusCodes.Status400BadRequest, rejection.Code, rejection.Line, rejection.Field);
         }
 
         var parsed = read.File!;
@@ -396,13 +420,13 @@ internal static partial class LabResultsEndpoints
         if (source is null || source.Format != FormatName)
         {
             await unitOfWork.RollbackAsync(ct);
-            return await RejectAsync(recorder, StatusCodes.Status400BadRequest, "source-unknown", 1, "sourceCode");
+            return await RejectAsync(store, unitOfWork, recorder, new RejectedFile(size, sha), StatusCodes.Status400BadRequest, "source-unknown", 1, "sourceCode");
         }
 
         if (!source.Active)
         {
             await unitOfWork.RollbackAsync(ct);
-            return await RejectAsync(recorder, StatusCodes.Status400BadRequest, "source-inactive", 1, "sourceCode");
+            return await RejectAsync(store, unitOfWork, recorder, new RejectedFile(size, sha), StatusCodes.Status400BadRequest, "source-inactive", 1, "sourceCode");
         }
 
         // 5. 同じ検査会社・受付番号の報告が既にあれば中身の要約値を比べる。同じなら数えるだけ、違えばファイル全体を拒む（訂正は M3-05）。
@@ -417,7 +441,8 @@ internal static partial class LabResultsEndpoints
                 if (!previousSha.AsSpan().SequenceEqual(contentSha))
                 {
                     await unitOfWork.RollbackAsync(ct);
-                    return await RejectAsync(recorder, StatusCodes.Status400BadRequest, "report-changed", report.FirstLine, "accessionNo", report.AccessionNo);
+                    return await RejectAsync(store, unitOfWork, recorder, new RejectedFile(size, sha), StatusCodes.Status400BadRequest, "report-changed", report.FirstLine,
+                        "accessionNo", report.AccessionNo);
                 }
 
                 duplicates++;

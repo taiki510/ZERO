@@ -59,7 +59,8 @@ public static class OrdersModule
         "orders.prescription_cancellation", // 処方の取消（#540、prescriptions.md 15.5）
         "orders.disease", "orders.disease_content", "orders.disease_content_modifier", "orders.disease_version", // 病名（#466、docs/specs/diseases.md 5.1節）
         "orders.lab_order", "orders.lab_order_content", "orders.lab_order_item", "orders.lab_order_version", "orders.lab_order_cancellation", // 検査の指示（#532、5.1節）
-        "orders.lab_result_import", "orders.lab_report", "orders.lab_result", "orders.lab_result_link", "orders.lab_result_unlink", // 検査結果（#533、lab-results-import.md 5節）
+        "orders.lab_result_import", "orders.lab_report", "orders.lab_result", "orders.lab_result_link", "orders.lab_result_unlink",
+        "orders.lab_result_import_rejection", // 検査結果（#533、lab-results-import.md 5節）
     ];
 
     /// <summary>Kernel の作業の単位の接続を使う。AddRecordsModule の後に呼ぶ。受付の取消の口（処方がある）と、記録の確定の口（処方の下書きがある）も登録する。</summary>

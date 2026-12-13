@@ -145,6 +145,7 @@ internal static class TenantExportTableCatalog
         ["orders.lab_result"] = Excluded("orders_lab"),
         ["orders.lab_result_link"] = Excluded("orders_lab"),
         ["orders.lab_result_unlink"] = Excluded("orders_lab"),
+        ["orders.lab_result_import_rejection"] = Excluded("orders_lab"),
         ["orders.prescription"] = Same("orders.prescription"),
         ["orders.prescription_content"] = Same("orders.prescription_content"),
         ["orders.prescription_line"] = Same("orders.prescription_line"),
