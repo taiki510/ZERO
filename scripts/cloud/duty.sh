@@ -97,6 +97,29 @@ duty_next() {
   return 0
 }
 
+# 交代の状態と時刻は main に残す。再起動した起こし役も同じ時刻を使う。
+duty_drain_since() {
+  local value
+  value="$(duty_field 交代準備 "$2" || true)"
+  [[ "${value%%=*}" == "$1" && "${value#*=}" =~ ^[0-9]{10}$ ]] && printf '%s\n' "${value#*=}"
+}
+
+duty_not_before() {
+  local value
+  value="$(duty_field 起動可能時刻 "$2" || true)"
+  [[ "${value%%=*}" == "$1" && "${value#*=}" =~ ^[0-9]{10}$ ]] && printf '%s\n' "${value#*=}"
+}
+
+duty_preferred_ready() {
+  local preferred wait
+  preferred="$(duty_field 優先 "$2" || true)"
+  [[ "$preferred" =~ $duty_name_re && "$preferred" != "$1" ]] || return 1
+  duty_members "$2" | grep -qxF -- "$preferred" || return 1
+  wait="$(duty_wait_until "$preferred" "$2")"
+  [[ -z "$wait" ]] || (( wait <= $3 )) || return 1
+  printf '%s\n' "$preferred"
+}
+
 # duty_set <項目名> <値> <記録>：その項目の行を書き換えた記録。行がなければ末尾に足す
 duty_set() {
   local out

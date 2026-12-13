@@ -39,4 +39,10 @@ if [[ "$duty" != "$me" ]]; then
   echo "判定：当番でない（当番は ${duty}、自分は ${me}）。担当を起こさず、取り込みもせずに終えてください。"
   exit 5
 fi
+doc="$(git -C "$root" show origin/main:docs/status/duty.md 2>/dev/null)"
+not_before="$(duty_not_before "$me" "$doc" || true)"
+if duty_drain_since "$me" "$doc" >/dev/null || [[ -n "$not_before" && "$not_before" -gt "$(date +%s)" ]]; then
+  echo "判定：引き継ぎ中です。新しい担当を起こさず、取り込みもせずに終えてください。"
+  exit 6
+fi
 echo "当番：${me}（自分）"

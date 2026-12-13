@@ -71,6 +71,10 @@ for a in "$@"; do
   prev="$a"
 done
 printf '%s\n' "$*" >>"$HOME/curl-args"
+if [[ "$url" == */cdn-cgi/trace ]]; then
+  printf 'warp=%s\n' "$(cat "$HOME/fake-warp" 2>/dev/null || echo off)"
+  exit 0
+fi
 in="$(cat)"
 if [[ "$url" == *ntfy* ]]; then
   printf '%s\n' "$in" >>"$HOME/ntfy"
@@ -300,6 +304,32 @@ run
 [[ "$(( $(fired_n) - n0 ))" == 7 ]] && pass "停止の起こしは、フラグが「動いている」でも全員を起こす" || fail "停止とフラグ（$(( $(fired_n) - n0 ))）"
 commit_origin docs/status/STATUS.md "$(printf '# 状況\n\n- 運転：稼働中\n')"
 PM_SID=cse_R pm_mark end
+
+echo "== メンバーごとの起こし役"
+n0="$(fired_n)"
+ready=$(( $(date +%s) + 1800 ))
+commit_origin docs/status/duty.md "$(printf -- '- 当番：m2\n- 交代の順：m1 m2\n- 起動可能時刻：m2=%s\n' "$ready")"
+ago last-attempt 3000; ago last-fire 3000
+ZERO_WAKE_MEMBER=m1 run
+[[ "$(fired_n)" == "$n0" ]] && pass "非当番の起こし役は別メンバーを起こさない" || fail "非当番からの起動"
+ZERO_WAKE_MEMBER=m2 ZERO_WAKE_REQUIRE_WARP=1 run
+[[ "$(fired_n)" == "$n0" ]] && pass "交代の待ち時刻を過ぎるまで起こさない" || fail "交代の待ちを無視"
+ready=$(( $(date +%s) - 60 ))
+commit_origin docs/status/duty.md "$(printf -- '- 当番：m2\n- 交代の順：m1 m2\n- 起動可能時刻：m2=%s\n' "$ready")"
+ZERO_WAKE_MEMBER=m2 ZERO_WAKE_REQUIRE_WARP=1 run
+[[ "$(fired_n)" == "$n0" && "$(cat "$tmp/out")" == *"WARP を確認できず"* ]] &&
+  pass "WARP が切れていたら起動 API を呼ばない" || fail "WARP の確認（$(cat "$tmp/out")）"
+echo on >"$HOME/fake-warp"
+ago last-attempt 3000
+ZERO_WAKE_MEMBER=m2 ZERO_WAKE_REQUIRE_WARP=1 run
+[[ "$(( $(fired_n) - n0 ))" == 1 && "$(last_fired)" == *trig_BBB* && "$(last_text)" == *"引き継ぎ後の起動"* ]] &&
+  pass "待ち明けに WARP 経由で m2 だけを起こす" || fail "m2 の起動（$(cat "$tmp/out")）"
+ZERO_WAKE_MEMBER=m2 ZERO_WAKE_REQUIRE_WARP=1 run
+[[ "$(( $(fired_n) - n0 ))" == 1 ]] && pass "再起動でも同じ交代の起動を重ねない" || fail "交代の二重起動"
+commit_origin docs/status/STATUS.md "$(printf '# 状況\n\n- 運転：停止（オーナーの指示）\n')"
+ZERO_WAKE_MEMBER=m2 ZERO_WAKE_REQUIRE_WARP=1 run
+[[ "$(( $(fired_n) - n0 ))" == 2 && "$(last_fired)" == *trig_BBB* ]] &&
+  pass "緊急時も自分の PM だけを起こす" || fail "m2 の停止処理"
 
 echo "== 作業コピー"
 mkdir -p "$HOME/ZERO"

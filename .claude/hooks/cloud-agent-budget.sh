@@ -51,6 +51,10 @@ if [[ ! -f "$d/worker" ]] && grep -qi 'create_session' <<<"$input"; then
     grep -qiE '"tool_name" *: *"mcp__(.*[-_])?claude[-_]code[-_]remote__create_session"' <<<"$input" && cs=1
   fi
   shopt -u nocasematch
+  if [[ -n "${cs:-}" && -f "$d/pm-drain" ]]; then
+    echo "引き継ぎ準備中です。新しい担当を起こせません。" >&2
+    exit 2
+  fi
   if [[ -n "${cs:-}" ]] && ! jq -e '(.tool_input // {}) as $a | ($a | type == "object")
       and ((($a | keys) - ["title", "model", "prompt", "source_url", "tags"]) | length == 0)
       and ($a.title | type == "string" and startswith("ZERO 担当 "))
