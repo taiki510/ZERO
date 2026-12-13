@@ -53,7 +53,11 @@ if ! flock -n 9; then
 fi
 
 # 連続運転が動いた記録が途絶えていないか（#277）。監視の間隔を待たずに、起動のたびに見る
-if [[ "${ZERO_AUDIT_EXTERNAL_WAKE:-0}" != 1 ]]; then
+if [[ "${ZERO_AUDIT_EXTERNAL_WAKE:-0}" == 1 ]]; then
+  # shellcheck source=scripts/host/watch-wake-hosts.sh
+  . "$repo/scripts/host/watch-wake-hosts.sh"
+  watch_wake_hosts
+else
   stall_watch external
 fi
 

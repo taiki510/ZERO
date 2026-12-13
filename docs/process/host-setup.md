@@ -422,7 +422,27 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 3. 各 VM で ZERO の Contents・Issues・Actions の読み取り権限を持つ GitHub 認証を設定する。例えば `gh auth login` と `gh auth setup-git` の後、ZERO を `~/ZERO-setup` に取得する。定期実行の API 起動トークンと GitHub の認証は別に管理する。監視を担う m1 で既存の ntfy 通知を使う場合は `~/.config/zero/pm.env` にトピックを設定する。
 4. m2 VM で [Cloudflare の Linux 版 WARP](https://developers.cloudflare.com/warp-client/get-started/linux/) を設定し、`warp-svc.service` を自動起動にする。起こし役のインストーラーは `nftables` で、起動サービスの利用者が `CloudflareWARP` を通らない外向き通信をできないようにする。準備後に同じ利用者で Cloudflare の `cdn-cgi/trace` が `warp=on` を返すこと、WARP 切断中は外部へ IPv4・IPv6 で疎通しないことを確認する。
 5. v2 の旧 `zero-cloud-wake` と `zero-pm-loop` が停止・無効であることを確認する。新しい手順が main に入ったら、`~/.config/zero/cloud-routines` にその VM の `<呼び名> <定期実行ID> <起動用トークン>` だけを置き、権限を600にする。旧 VM に置いたトークンは定期実行の画面で更新する。クラウドタスクの時刻起動は外し、API 起動と必要な許可ツールを確認する。
-6. `~/ZERO-setup/scripts/host/install-cloud-wake.sh m1 --enable` と、m2 側で同じスクリプトの `m2 --enable` を実行する。ここで初めてPMが起動しうる。`--prepare` ならサービスの登録まで行う。v2 の監視役の `pm.env` に `ZERO_AUDIT_EXTERNAL_WAKE=1` を設定し、同じ VM に旧起動役の心拍があることを前提とした見張りを止める。独立監視役のサイクルは継続する。
+6. `~/ZERO-setup/scripts/host/install-cloud-wake.sh m1 --enable` と、m2 側で同じスクリプトの `m2 --enable` を実行する。ここで初めてPMが起動しうる。`--prepare` ならサービスの登録まで行う。m2 の遮断ルールは標準の `/etc/nftables.conf` から読み込む。標準の `inet filter` と ZERO のテーブルだけを更新し、WARP が管理する別のテーブルを維持する。切断中に `sudo systemctl reload nftables.service` を実行しても遮断が続くこと、接続中の再読み込みで WARP のテーブルが残ることを確認する。
+
+#### v2 から両方の起こし役を監視する
+
+v2 の監視役ユーザーで心拍専用の SSH 鍵を作り、各起こし役ユーザーの `~/.ssh/authorized_keys` に公開鍵を登録する。鍵の行には `restrict,command="/usr/bin/cat .local/state/zero/pm-loop-heartbeat"` を付け、必要に応じて `from` に v2 の管理用 IP を指定する。v2 が持つのは心拍だけを読める鍵で、起こし役 VM のシェルやトークンにはアクセスできない。
+
+v2 の `~/.config/zero/wake-monitor.ssh` に以下の要領で設定し、各ホストの公開鍵は初回起動時のコンソールで得た値と照合して、指定した `UserKnownHostsFile` に登録する。
+
+```sshconfig
+Host zero-wake-m1
+    HostName <m1 VMの管理用IP>
+Host zero-wake-m2
+    HostName <m2 VMの管理用IP>
+Host zero-wake-m1 zero-wake-m2
+    User zero
+    IdentityFile ~/.ssh/zero-wake-monitor
+    UserKnownHostsFile ~/.config/zero/wake-monitor.known_hosts
+    GlobalKnownHostsFile /dev/null
+```
+
+両方の VM で起こし役を起動した後、v2 で `ssh -T -F ~/.config/zero/wake-monitor.ssh zero-wake-m1` と m2 の同じコマンドが Unix 秒を返すことを確認する。v2 の `~/ZERO-audit` を main の新しい版にそろえ、`pm.env` に `ZERO_AUDIT_EXTERNAL_WAKE=1` と通知先の `ZERO_NTFY_TOPIC` を設定する。v2 の監視役は起動のたびに両方を確認する。既定では心拍が3時間以上古い場合、または SSH で心拍が読めない状態が3時間以上続く場合に、メンバー別に1回知らせる。通知失敗は次の監視で再試行する。監視の確認は Claude の使用量判定より先に行う。
 
 #### Windows を再起動した後
 

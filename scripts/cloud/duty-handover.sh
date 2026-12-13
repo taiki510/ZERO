@@ -8,15 +8,25 @@ root="${CLAUDE_PROJECT_DIR:-$(cd "$here/../.." && pwd)}"
 
 me="${1:-}"
 action="${2:-}"
-[[ "$me" =~ $duty_name_re && "$action" =~ ^(begin|finish)$ ]] || {
-  echo "使い方：$0 <呼び名> begin|finish" >&2
+[[ "$me" =~ $duty_name_re && "$action" =~ ^(begin|summary-marker|finish)$ ]] || {
+  echo "使い方：$0 <呼び名> begin|summary-marker|finish" >&2
   exit 1
 }
 now=$(date +%s)
 sample="$HOME/.local/state/zero/cloud/usage.kv"
 resume="$(sed -n 's/^resume_at=//p' "$sample" 2>/dev/null | head -n1 || true)"
-sid="$(sed -n 's/^session=//p' "$HOME/.local/state/zero/cloud/pm-mark" 2>/dev/null || true)"
-[[ -n "$sid" ]] || { echo "この周は PM 活動中フラグを持っていません。" >&2; exit 1; }
+local_mark="$(cat "$HOME/.local/state/zero/cloud/pm-mark" 2>/dev/null || true)"
+sid="$(sed -n 's/^session=//p' <<<"$local_mark")"
+[[ "$sid" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "この周は PM 活動中フラグを持っていません。" >&2; exit 1; }
+if [[ -n "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" && "$sid" != "$CLAUDE_CODE_REMOTE_SESSION_ID" ]]; then
+  echo "この周のセッションと PM 活動中フラグが一致しません。" >&2
+  exit 1
+fi
+local_started="$(sed -n 's/^started=//p' <<<"$local_mark")"
+[[ "$local_started" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || exit 1
+mark_started="$(date -u -d "$local_started" +%s 2>/dev/null ||
+  date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$local_started" +%s 2>/dev/null)" || exit 1
+[[ "$mark_started" =~ ^[0-9]{10}$ ]] || exit 1
 
 # 小数秒は使わず、終了処理を再試行しても同じ待機時間を使う。
 delay=$((180 + RANDOM % 1621))
@@ -38,6 +48,7 @@ for attempt in 1 2 3; do
   [[ "$reason" == 1 ]] || { echo "運転中であることを確認できません。" >&2; exit 1; }
   mark="$("$here/pm-cycle-mark.sh" status)"
   grep -qxF "session=$sid" <<<"$mark" && grep -qxF "member=$me" <<<"$mark" &&
+    grep -qxF "started=$mark_started" <<<"$mark" &&
     grep -qxF 'state=running' <<<"$mark" && grep -qxF 'stale=0' <<<"$mark" || {
     echo "この周の PM 活動中フラグを確認できません。" >&2
     exit 1
@@ -61,10 +72,21 @@ for attempt in 1 2 3; do
     message="当番：${me} が引き継ぎ準備を開始"
   else
     [[ -n "$started" ]] || { echo "引き継ぎ準備の記録がありません。" >&2; exit 1; }
-    mark_started="$(sed -n 's/^started=//p' <<<"$mark")"
-    logged="$(git -C "$wt" log -1 --format=%ct HEAD -- docs/status/cycle-log.md)"
-    [[ "$logged" =~ ^[0-9]+$ ]] && (( logged >= mark_started )) || {
-      echo "この周の最終総括を cycle-log.md に記録してから実行してください。" >&2
+    marker="<!-- zero-handover-complete member=$me session=$sid cycle=$mark_started drain=$started remaining=0 -->"
+    if [[ "$action" == summary-marker ]]; then
+      printf '%s\n' "$marker"
+      exit 0
+    fi
+    # 最終総括の表の行にある現在の周・今回の準備に対応した印だけを受理する。
+    # 通常のログ、保留の行、別のセッションや過去の引き継ぎの印では交代しない。
+    awk -v suffix=" $marker |" '
+      /^\| / && length($0)>length(suffix) {
+        prefix=substr($0, 1, length($0)-length(suffix))
+        if (substr($0, length(prefix)+1)==suffix && prefix ~ /\| [^|[:space:]][^|]*$/) count++
+      }
+      END {exit !(count==1)}
+    ' "$wt/docs/status/cycle-log.md" || {
+      echo "この周の終了確認と最終総括の印を cycle-log.md に記録してから実行してください。" >&2
       exit 1
     }
     finished=$(date +%s)

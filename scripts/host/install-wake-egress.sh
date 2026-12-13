@@ -8,8 +8,30 @@ uid="$(id -u)"
 }
 command -v nft >/dev/null || { echo "nftables が必要です。" >&2; exit 1; }
 
+# 専用 VM の Ubuntu 標準設定と、導入済みの設定を扱う。独自の定義を
+# 読み込む場合は、WARP の管理テーブルを消さないかを管理者が確認する。
+config=/etc/nftables.conf
+include='include "/etc/zero/wake-egress.nft"'
+global_flush='^[[:space:]]*flush[[:space:]]+ruleset[[:space:]]*;?[[:space:]]*(#.*)?$'
+managed_reset='^[[:space:]]*destroy table inet filter[[:space:]]*$'
+default_lines='^[[:space:]]*($|#.*|table inet filter \{|chain (input|forward|output) \{|type filter hook (input|forward|output) priority filter;|\}|include "/etc/zero/wake-egress.nft")[[:space:]]*$'
+if grep -Evq -e "$default_lines" -e "$global_flush" -e "$managed_reset" "$config" ||
+    ! grep -Eq -e "$global_flush" -e "$managed_reset" "$config"; then
+  echo "nftables.conf に独自設定があります。WARP の管理テーブルを消さないよう確認してください。" >&2
+  exit 1
+fi
+candidate="$(mktemp)"
+fragment=""
+trap 'rm -f "$candidate"; if [[ -n "$fragment" ]]; then sudo rm -f "$fragment"; fi' EXIT
+# 全体を消さず、標準設定が持つ inet filter だけを置き換える。
+sed -E "s/$global_flush/destroy table inet filter/" "$config" >"$candidate"
+if ! grep -qxF "$include" "$candidate"; then
+  printf '\n%s\n' "$include" >>"$candidate"
+fi
+
 sudo install -d -m 0755 /etc/zero
-sudo tee /etc/zero/wake-egress.nft >/dev/null <<EOF
+fragment="$(sudo mktemp /etc/zero/.wake-egress.XXXXXX)"
+sudo tee "$fragment" >/dev/null <<EOF
 add table inet zero_wake
 flush table inet zero_wake
 add chain inet zero_wake output { type filter hook output priority filter; policy accept; }
@@ -18,22 +40,38 @@ add rule inet zero_wake output meta skuid $uid oifname { "lo", "CloudflareWARP" 
 add rule inet zero_wake output meta skuid $uid ip daddr 192.168.0.0/16 tcp sport 22 ct state established return
 add rule inet zero_wake output meta skuid $uid reject
 EOF
-sudo nft -c -f /etc/zero/wake-egress.nft
+sudo nft -c -f "$fragment"
+sudo chmod 0644 "$fragment"
+sudo mv -f -- "$fragment" /etc/zero/wake-egress.nft
+fragment=""
+sudo nft -c -f "$candidate"
+if ! cmp -s "$candidate" "$config"; then
+  sudo install -m 0755 "$candidate" /etc/.zero-nftables.conf
+  sudo mv -f -- /etc/.zero-nftables.conf "$config"
+fi
+sudo install -d -m 0755 /etc/systemd/system/nftables.service.d
+sudo tee /etc/systemd/system/nftables.service.d/zero-preserve-rules.conf >/dev/null <<'EOF'
+[Service]
+# 停止や再起動で WARP のテーブルを消さず、m2 の遮断もカーネルに残す。
+ExecStop=
+EOF
 sudo tee /etc/systemd/system/zero-wake-egress.service >/dev/null <<'EOF'
 [Unit]
 Description=ZERO: require WARP for the m2 wake user
+BindsTo=nftables.service
 After=nftables.service
 Before=zero-cloud-wake.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/sbin/nft -f /etc/zero/wake-egress.nft
+ExecStart=/usr/sbin/nft list chain inet zero_wake output
 RemainAfterExit=yes
 
 [Install]
 WantedBy=multi-user.target
 EOF
 sudo systemctl daemon-reload
-sudo systemctl enable zero-wake-egress.service
-sudo systemctl restart zero-wake-egress.service
+sudo systemctl enable --now nftables.service
+sudo systemctl reload nftables.service
+sudo systemctl enable --now zero-wake-egress.service
 sudo nft list chain inet zero_wake output >/dev/null

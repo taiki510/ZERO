@@ -354,7 +354,24 @@ dh() {
 }
 dh m1 finish
 [[ $rc == 1 ]] && pass "総括の記録がない周は交代できない" || fail "総括の記録（$rc：$out）"
-printf '引き継ぎの総括\n' >"$tmp/src/docs/status/cycle-log.md"
+printf '| 2026-12-13 | 担当が作業中。引き継ぎを保留。 |\n' >"$tmp/src/docs/status/cycle-log.md"
+git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm pending
+dh m1 finish
+[[ $rc == 1 && "$(duty_field 当番 "$(origin_duty)")" == m1 ]] &&
+  pass "新しい待機ログでも交代しない" || fail "待機ログ（$rc：$out）"
+local_mark="$(cat "$d/pm-mark")"
+sed 's/^started=.*/started=2026-01-01T00:00:00Z/' <<<"$local_mark" >"$d/pm-mark"
+dh m1 summary-marker
+[[ $rc == 1 ]] && pass "同じセッションでも別の周の開始時刻では印を取得できない" || fail "古いローカルフラグ（$rc：$out）"
+printf '%s\n' "$local_mark" >"$d/pm-mark"
+dh m1 summary-marker
+[[ $rc == 0 && "$out" == '<!-- zero-handover-complete member=m1 '* ]] || fail "印の取得（$rc：$out）"
+summary_marker="$out"
+printf '| 2026-12-13 | 全担当終了。申し送りを記録。 %s |\n' "${summary_marker/member=m1/member=m2}" >>"$tmp/src/docs/status/cycle-log.md"
+git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm wrong-member
+dh m1 finish
+[[ $rc == 1 ]] && pass "別のメンバーの印では交代しない" || fail "別のメンバーの印（$rc：$out）"
+printf '| 2026-12-13 | 全担当終了。申し送りを記録。 %s |\n' "$summary_marker" >>"$tmp/src/docs/status/cycle-log.md"
 git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm summary
 dh m1 finish
 doc="$(origin_duty)"
