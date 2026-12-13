@@ -15,8 +15,8 @@
 | [0007](0007-clinical-support-layer-and-samd-boundary.md) | 診療支援層の二段の接続と、医療機器に当たりうる機能の分離 | 採用 | Notion 04・06・09 |
 | [0008](0008-ai-agent-development-organization.md) | AIエージェントの組織による開発と決裁権限 | 採用 | 2026-12-01 オーナー決定 |
 | [0009](0009-development-environment-and-ci.md) | 開発環境と自動検査の基本構成 | 採用 | M0で決定 |
-| [0010](0010-windows-linux-vm-host.md) | 開発とCIの実行基盤を、Windows端末上のLinux仮想マシンに置く | 採用（PMの起動の仕方は ADR-0011 で置き換え） | 2026-12-01 オーナー決定（ADR-0008 の実行場所を置き換え） |
-| [0011](0011-continuous-pm-with-usage-guard.md) | PMの定例サイクルを、使用量を見張りながら続けて回す | 採用 | 2026-12-01 オーナー指示（ADR-0010 の1日3回の起動を置き換え） |
+| [0010](0010-windows-linux-vm-host.md) | 開発とCIの実行基盤を、Windows端末上のLinux仮想マシンに置く | 採用（PMの起動の仕方は ADR-0011 で、PM と担当の置き場所はクラウドで動かしている間は ADR-0046 で置き換え） | 2026-12-01 オーナー決定（ADR-0008 の実行場所を置き換え） |
+| [0011](0011-continuous-pm-with-usage-guard.md) | PMの定例サイクルを、使用量を見張りながら続けて回す | 採用 | 2026-12-01 オーナー指示（ADR-0010 の1日3回の起動を置き換え）。PM の周の起こし方は、クラウドで動かしている間は ADR-0046 で置き換え |
 | [0012](0012-audit-transaction-and-hash-chain.md) | 監査ログと業務の書き込みのトランザクション、閲覧の記録の扱い、ハッシュ値の連鎖の共通方式 | 提案 | #80（T-03）、#56（OQ-01）の仮の方針 A |
 | [0013](0013-database-roles.md) | DBの利用者を、テーブルの所有者（スキーマ移行用）とアプリの実行用に分ける | 採用 | M2 で決定（#79） |
 | [0014](0014-tenant-settings-store.md) | 医療機関ごとの設定は、定義を持つモジュールと値を預かる設定モジュールに分ける | 提案 | #81（設計メモ `docs/specs/tenant-settings.md`） |
@@ -24,14 +24,14 @@
 | [0016](0016-m2-module-map-and-shared-kernel.md) | M2 のモジュールの切り方、共通部品、モジュールをまたぐ参照の確かめ方 | 採用 | M2 で決定（#78） |
 | [0017](0017-independent-audit-cycle.md) | PMから独立した監視役を置く | 採用 | 2026-12-02 オーナー指示 |
 | [0018](0018-login-entrance-protection.md) | ログインの入口の守り：接続元の決め方、回数の制限、接続元を加味したロック | 採用 | #146（設計メモ `docs/specs/authentication.md` 12節） |
-| [0019](0019-design-before-build-and-verify-after.md) | 作る前の設計と作った後の確かめを工程に組み込み、担当の判断で道具を使わせる | 採用 | 2026-12-02 オーナー指示（ADR-0008 の品質の支え方を補う）。画面設計担当の範囲は ADR-0046 で広げた |
+| [0019](0019-design-before-build-and-verify-after.md) | 作る前の設計と作った後の確かめを工程に組み込み、担当の判断で道具を使わせる | 採用 | 2026-12-02 オーナー指示（ADR-0008 の品質の支え方を補う）。画面設計担当の範囲は ADR-0047 で広げた |
 | [0020](0020-agent-credential-exposure.md) | 無人のエージェントに、Claude と GitHub のトークンを読み出させない | 採用 | #149（Claude Security F5） |
 | [0021](0021-stale-state-table-cleanup.md) | 保存期間のない状態の表の片付けは、実行用の利用者が、絞り込みのポリシーの内側で行う | 採用 | #188（設計メモ `docs/specs/login-source-cleanup.md`） |
 | [0022](0022-patient-identifiers-and-demographic-versions.md) | 患者の識別子を内部のIDと職員が使う患者番号に分け、基本情報は追記だけの版で持つ | 提案 | #87（設計メモ `docs/specs/patients.md`） |
 | [0023](0023-visit-flow-modules-and-state-linkage.md) | 受付・診療録・会計連携のモジュールと、モジュールをまたぐ状態の連動（同じトランザクションで公開メソッドを呼ぶ） | 提案 | #243（設計メモ `docs/specs/visit-flow.md`） |
 | [0024](0024-record-drafts-and-finalized-versions.md) | 診療録の下書きと確定した版を別の表に持ち、確定した版を表の権限で守る | 提案 | #243（設計メモ `docs/specs/visit-flow.md` 5.2節） |
 | [0025](0025-agents-out-of-pm-cycle.md) | 担当を、PMの周から切り離した別のプロセスで動かす | 採用（時間の上限・連続運転の待ち・止まりの通知は ADR-0030 で改めた） | オーナーの指示（2026-12-04） |
-| [0026](0026-verification-weight-by-promises.md) | 確かめの重さを、変更が作る・変える約束で決め、リスクAの実装前の確かめを2段に分けて試す | 採用（2段の確かめは #622 で標準にした。決定3の画面の部分は ADR-0046 で置き換えた） | オーナー判断（2026-12-03・12-04、#228。ADR-0019 の一部を変える） |
+| [0026](0026-verification-weight-by-promises.md) | 確かめの重さを、変更が作る・変える約束で決め、リスクAの実装前の確かめを2段に分けて試す | 採用（2段の確かめは #622 で標準にした。決定3の画面の部分は ADR-0047 で置き換えた） | オーナー判断（2026-12-03・12-04、#228。ADR-0019 の一部を変える） |
 | [0027](0027-care-support-layer-placement.md) | 診療支援層の置き場所と、本体の診療の情報を FHIR の口からだけ読む決まり | 提案 | #273（設計メモ `docs/specs/care-followup.md`） |
 | [0028](0028-tenant-export-format-and-scope.md) | 医療機関単位の書き出しの形と、監査ログ・認証のデータの扱い | 提案 | #274（設計メモ `docs/specs/tenant-export.md`） |
 | [0029](0029-patient-name-parts.md) | 患者の氏名は1つの文字列を正本のまま残し、姓・名の分け目を任意で足して文字列と食い違えないよう DB で縛る | 提案 | #305（設計メモ `docs/specs/patient-name-parts.md`） |
@@ -51,7 +51,8 @@
 | [0043](0043-preinterview-placement-units-and-pre-examined-state.md) | 予診を Records に置き、測定の項目は単位と桁を変えない行で持ち、範囲の外の確かめを測定値の行に残し、受付の状態「予診済み」を足す | 提案 | #531（設計メモ `docs/specs/preinterview.md`） |
 | [0044](0044-care-support-data-as-tenant-export-section.md) | 診療支援層の保存先を、医療機関の書き出しの部分の1つとして書き出す | 提案 | #560（設計メモ `docs/specs/tenant-export.md` 17節） |
 | [0045](0045-lab-results-in-orders-and-untrusted-file-reading.md) | 検査結果を Orders に置き、外から来る結果のファイルは依存のない部品で全部を読んでから1つのトランザクションで入れる。今の形式は別のプロセスに隔離せず、隔離する時点の条件を決める | 提案 | #533（設計メモ `docs/specs/lab-results-import.md`） |
-| [0046](0046-ui-design-first-rules-and-periodic-walkthrough.md) | 画面は、画面の設計を先に決め、決まりに照らして確かめ、定期の通し点検で見直す | 採用 | 2026-12-12 オーナー判断（#659 の計画の採用）。#663。ADR-0026 の決定3の画面の部分を置き換え、ADR-0019 の画面設計担当の範囲を広げる |
+| [0046](0046-cloud-pm-with-vm-waker-and-duty-rotation.md) | 自律開発の PM と担当をメンバーのアカウントのクラウドで動かし、仮想マシンの起こし役（GitHub の出来事で定期実行を API で起こす）と当番の交代（`docs/status/duty.md`）で回す | 採用 | #674・#687・#689・#691 |
+| [0047](0047-ui-design-first-rules-and-periodic-walkthrough.md) | 画面は、画面の設計を先に決め、決まりに照らして確かめ、定期の通し点検で見直す | 採用 | 2026-12-12 オーナー判断（#659 の計画の採用）。#663。ADR-0026 の決定3の画面の部分を置き換え、ADR-0019 の画面設計担当の範囲を広げる |
 
 ## 書き方
 
