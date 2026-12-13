@@ -134,7 +134,7 @@ ago last-attempt 400; ago last-fire 1000
 run
 [[ "$(fired_n)" == 2 && "$(last_text)" == *"CI の終わり"*"#40 のコメント"* ]] && pass "5分たてば、ためた理由をまとめて起こす" || fail "ためた理由で起こす（$(fired_n)：$(last_text)）"
 [[ ! -s "$w/pending" ]] && pass "起こしたら、ためた理由を消す" || fail "理由が残った"
-ago last-attempt 400
+ago last-attempt 400; ago last-fire 1000
 run
 [[ "$(fired_n)" == 2 ]] && pass "同じ出来事では、もう一度起こさない" || fail "同じ出来事（$(fired_n)：$(cat "$w/pending" 2>/dev/null)）"
 rm -f "$HOME"/gh-*.tsv

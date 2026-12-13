@@ -23,7 +23,7 @@ PM の周を、仮想マシンでなく Anthropic のクラウド（クラウド
 1. 周の始めに、`SKILL.md` を読む前に `scripts/cloud/pm-cycle-start.sh <呼び名>` を実行する（呼び名は起動の文の「当番の呼び名」）。この周が PM の周であることを、このセッションに印として残す（Agent ツールで担当を起こすとフックが止める。`.claude/hooks/guard-pm-agent.sh`）。続けて、仮想マシンで `scripts/pm-cycle.sh` が PM を起動する前に確かめること（監視役の緊急停止、運転設定、使用量）を確かめ、終了コードで知らせる。
    - 0：続ける。PM の周の印を取った（下の2）。
    - 3：止まっている（緊急停止か、運転設定が停止）。下の「止まっているとき」だけを行う。印は取らない（ほかの PM の周が動いていても、区切りを送る・止めるのは重なっても害がない）。
-   - 4：使用量を測れないか、運転設定・当番を確かめられないか、当番で使用量が上限に近いが、交代の相手がおらず自分の待ちも記録済み。何もせずに終える（動いている担当は、それぞれのフックが使用量で区切る・止める）。
+   - 4：使用量を測れないか、運転設定・当番を確かめられないか、PM の周の印を取れない（印のブランチを読めない・書けない）か、当番で使用量が上限に近いが、交代の相手がおらず自分の待ちも記録済み。何もせずに終える（動いている担当は、それぞれのフックが使用量で区切る・止める）。
    - 5：当番でない。何もせずに終える（別のアカウントの PM の周と重ならないように）。担当の終わりで起こされた周でも同じ（担当の最終報告はチケットか PR にあり、当番の PM が読む）。
    - 6：当番で、使用量が上限に近い。下の「当番の交代」だけを行って終える。
    - 7：ほかの PM の周が動いている（印がある）。何もせずに終える。
@@ -84,19 +84,19 @@ PM の周を、仮想マシンでなく Anthropic のクラウド（クラウド
 
 起こす直前と取り込みの直前に、当番がまだ自分か、止まっていないかを確かめる（周の途中で人の手で交代されたとき、停止・緊急停止に入ったときに、そのまま進めないため）：`scripts/cloud/duty-check.sh <自分の呼び名>`（周の始めと同じ読み方。0 なら続ける）。3 なら、担当を起こさず、取り込みもせず、手順0の「止まっているとき」を行う。ほかの 0 以外なら、担当を起こさず、取り込みもせず、サイクルの記録に1行書いて終える。
 
-- 引数：`title` は `ZERO 担当 <役割> #<番号>`。`model` は `sonnet`（中継役は作業をしない。役割の担当のモデルは、下の文の「モデル」で決まる）。`prompt` は次の形にする。ほかの引数（環境・権限のモードなど）は付けない（PM のセッションのものを引き継ぐ）。題が `ZERO 担当 ` で始まらないもの、ほかの引数を付けたものは、フック（`.claude/hooks/cloud-agent-budget.sh`）が止める（`create_session` は定期実行の許す道具で確認なしに通るため。下の「PM の周の定期実行の作り方」の5。#699・#701）。
+- 引数：`title` は `ZERO 担当 <役割> #<番号>`。`model` は `opus`（クラウドの担当は、いつも Opus 5.5・high で動かす。オーナー判断 2026-12-13。#701）。`effort` は付けない（許す道具で先に許した `create_session` では、`effort` を付けると断られる。道具の説明にある）。考える深さは、リポジトリの `.claude/settings.json` の `effortLevel`（`high`）で決まる（Opus 5.5 の既定は medium）。`prompt` は次の形にする。ほかの引数（環境・権限のモードなど）は付けない（PM のセッションのものを引き継ぐ）。題が `ZERO 担当 ` で始まらないもの、`model` が `opus` でないもの、ほかの引数（`effort` を含む）を付けたものは、フック（`.claude/hooks/cloud-agent-budget.sh`）が止める（`create_session` は定期実行の許す道具で確認なしに通るため。下の「PM の周の定期実行の作り方」の5。#699・#701）。
 
   ```
   あなたは ZERO の担当のセッションの中継役です。.claude/skills/pm-cycle/cloud-worker.md を読み、そのとおりに動いてください。
   役割：<役割>
   番号：#<番号>
-  モデル：<opus・sonnet。仮想マシンで --model に渡すものと同じ。指定しないなら、この行を書かない>
   持ち時間：<90m・2h の形>
   成果の種類：<pr・push・comment・none>
   指示：
   <指示。SKILL.md の手順4の「任せ方」のとおり、成果物・終わりの条件・持ち時間を書く>
   ```
 
+- モデル：クラウドの担当は、役割・リスク・差分の大きさに関わらず、いつも Opus 5.5・high で動かす（担当のセッションは上の `model` と `effortLevel`、役割の担当は中継役が Agent ツールで渡す `model`・`effort`。`cloud-worker.md`）。`SKILL.md` の手順4の `--model` の選び方（差分が小さければ `sonnet` など）は、クラウドでは使わない（オーナー判断 2026-12-13。#701）。
 - 持ち時間と成果の種類の決め方、時間の上限（持ち時間＋余裕。天井4時間）は、`SKILL.md` の手順4の表のとおり。担当のフックが、持ち時間を過ぎたら区切りを知らせ、時間の上限を過ぎたら道具を止める。
 - 起こす直前に `scripts/usage-check.sh` で使用量を確かめ、「続行」のときだけ起こす。動いている担当（上の working の担当）が5件あれば起こさない（仮想マシンの `ZERO_AGENTS_MAX` の既定と同じ）。
 - 重ね起こしの防ぎ（仮想マシンでは `scripts/agents.sh start` が断る）：起こす直前に、手順1と同じ一覧をもう一度読み、同じ役割・同じ番号の working の担当があれば起こさない。
@@ -133,5 +133,5 @@ PM の周を、仮想マシンでなく Anthropic のクラウド（クラウド
 4. 1時間に起こせるのは、1つの定期実行につき30回まで。仮想マシンの PM の周は、多い時間で1時間に24回だった。起こし役は1時間に10回まで（`ZERO_WAKE_MAX_PER_HOUR`）に控える。
 5. 定期実行に、Claude_Code_Remote のつなぎと、PM の周が使う道具の許可を付ける。クラウドのセッションの `create_trigger` で作ると、つなぎ（`mcp_connections`）が空のまま作られ、PM の周から担当を作れない（2026-12-13）。道具の許可は、リポジトリの `.claude/settings.json` に書いても定期実行のセッションでは効かず、毎回確認を求めて止まる（2026-12-13、#699 で入れた許可を取り込んだ後に試した）。定期実行の「許す道具」（`job_config.ccr.session_context.allowed_tools`）に入れたものは、確認なしに通る（2026-12-12）。メンバーの手元の Claude Code の `RemoteTrigger` で、今の設定を `get` で読み、`job_config` のほかの中身（起動の文 `events`・環境・リポジトリ）はそのまま送って、次を足す（`update`）。
    - `mcp_connections`：`[{"connector_uuid": "bf7c680d-5fdc-5ef4-b4a0-abadb619bf0a", "name": "Claude_Code_Remote", "url": "https://api.anthropic.com/v1/code/mcp/meta"}]`
-   - 許す道具に：`mcp__Claude_Code_Remote__create_session`・`mcp__Claude_Code_Remote__list_sessions`・`mcp__Claude_Code_Remote__get_session`・`mcp__Claude_Code_Remote__interrupt_session`・`mcp__Claude_Code_Remote__archive_session`。定期実行を作る・変える・消す道具と、環境・リポジトリの道具は入れない。担当を作る道具（`create_session`）の引数は、フック（`.claude/hooks/cloud-agent-budget.sh`）が手順書のものに絞る。
+   - 許す道具に：`mcp__Claude_Code_Remote__create_session`・`mcp__Claude_Code_Remote__list_sessions`・`mcp__Claude_Code_Remote__get_session`・`mcp__Claude_Code_Remote__interrupt_session`・`mcp__Claude_Code_Remote__archive_session`。定期実行を作る・変える・消す道具と、環境・リポジトリの道具は入れない。担当を作る道具（`create_session`）の引数は、フック（`.claude/hooks/cloud-agent-budget.sh`）が手順書のものに絞る（許す道具に入れた `create_session` でも、定期実行のセッションでフックが動き、余計な引数を断ることを、2026-12-13 に試しの定期実行で確かめた）。
    - 足した後に `get` で読み直し、起動の文が変わっていないことを確かめる。
