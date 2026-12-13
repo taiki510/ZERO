@@ -62,27 +62,29 @@ printf '# 撮影集（2回目）\n' >"$T/a/README.md"
 check "送り直すと置き換わり、コミットは1つのまま（履歴を積まない）" \
   "[[ $rc == 0 && \$(git -C '$T/remote.git' rev-parse screen-album) != '$first' && \$(git -C '$T/remote.git' rev-list --count screen-album) == 1 ]]"
 
-refuse() { # $1 = 説明、$2 = 撮影集を壊す命令（$d が撮影集）
+refuse() { # $1 = 説明、$2 = 撮影集を壊す命令（$d が撮影集）、$3 = 止めた理由として出るはずの文言
   local d="$T/r$RANDOM$RANDOM" before
   album "$d"
   ( eval "$2" )
   before="$(git -C "$T/remote.git" rev-parse screen-album)"
   "$publish" "$d" "$T/remote.git" >"$T/refuse.out" 2>&1; rc=$?
-  # 止めた理由が、送る前の確かめ（album-publish: …）であること（ほかの理由の失敗を取り違えない）
-  check "止める：$1（$(head -c 200 "$T/refuse.out" | tr '\n' ' ')）" "[[ $rc != 0 && \$(git -C '$T/remote.git' rev-parse screen-album) == '$before' ]] && grep -q '^album-publish: ' '$T/refuse.out' && ! grep -q '送るファイル' '$T/refuse.out'"
+  # 止めた理由が、送る前の確かめの、その場合に当たる規則（album-publish: <文言>）であること
+  # （ほかの理由の失敗や、別の規則で止まったものを取り違えない。lessons「検査の作り方」#42）
+  check "止める：$1（$(head -c 200 "$T/refuse.out" | tr '\n' ' ')）" "[[ $rc != 0 && \$(git -C '$T/remote.git' rev-parse screen-album) == '$before' ]] && grep -qF 'album-publish: $3' '$T/refuse.out' && ! grep -q '送るファイル' '$T/refuse.out'"
 }
-refuse "中身が PNG でない画像" "printf 'GIF89a' >\"\$d/mocks/exam-1366x768.png\""
-refuse "画像の置き場のリンク（撮影集の外のファイルを指す）" "ln -s /etc/hostname \"\$d/mocks/evil-1366x768.png\""
-refuse "画像の置き場のフォルダへのリンク" "ln -s /etc \"\$d/flows/etc\""
-refuse "画像の置き場そのものがリンク" "rm -rf \"\$d/mocks\" && ln -s /etc \"\$d/mocks\""
-refuse "入口のページがリンク" "rm \"\$d/README.md\" && ln -s /etc/hostname \"\$d/README.md\""
-refuse "入口のページがない" "rm \"\$d/README.md\""
-refuse "見本の画像の名前の形が違う" "png \"\$d/mocks/exam.png\""
-refuse "流れの画像の場所が違う（深い階層）" "mkdir -p \"\$d/flows/flow/sub\" && png \"\$d/flows/flow/sub/01-01-a-1366x768.png\""
-refuse "画像の置き場に画像でないファイル" "printf 'x' >\"\$d/flows/flow/note.txt\""
-refuse "ページの名前の形が違う" "printf '# x\n' >\"\$d/flows-ABC.md\""
-refuse "ページに文字でないもの" "printf 'a\0b' >\"\$d/mocks.md\""
-refuse "大きすぎる画像" "{ printf '\x89PNG\r\n\x1a\n'; head -c \$((9 * 1024 * 1024)) /dev/zero; } >\"\$d/mocks/exam-1366x768.png\""
+refuse "中身が PNG でない画像" "printf 'GIF89a' >\"\$d/mocks/exam-1366x768.png\"" "中身が PNG ではありません: mocks/exam-1366x768.png"
+refuse "画像の置き場のリンク（撮影集の外のファイルを指す）" "ln -s /etc/hostname \"\$d/mocks/evil-1366x768.png\"" "通常のファイルではありません（リンクなど）: mocks/evil-1366x768.png"
+refuse "画像の置き場のフォルダへのリンク" "ln -s /etc \"\$d/flows/etc\"" "通常のファイルではありません（リンクなど）: flows/etc"
+refuse "画像の置き場の、名前の形に合うフォルダへのリンク" "ln -s /etc \"\$d/flows/flow2\"" "通常のファイルではありません（リンクなど）: flows/flow2"
+refuse "画像の置き場そのものがリンク" "rm -rf \"\$d/mocks\" && ln -s /etc \"\$d/mocks\"" "画像の置き場がフォルダではありません（リンクなど）: mocks"
+refuse "入口のページがリンク" "rm \"\$d/README.md\" && ln -s /etc/hostname \"\$d/README.md\"" "撮影集の入口（README.md）がありません"
+refuse "入口のページがない" "rm \"\$d/README.md\"" "撮影集の入口（README.md）がありません"
+refuse "見本の画像の名前の形が違う" "png \"\$d/mocks/exam.png\"" "見本の画像の名前・場所が想定の形ではありません: mocks/exam.png"
+refuse "流れの画像の場所が違う（深い階層）" "mkdir -p \"\$d/flows/flow/sub\" && png \"\$d/flows/flow/sub/01-01-a-1366x768.png\"" "流れの画像の名前・場所が想定の形ではありません: flows/flow/sub/01-01-a-1366x768.png"
+refuse "画像の置き場に画像でないファイル" "printf 'x' >\"\$d/flows/flow/note.txt\"" "流れの画像の名前・場所が想定の形ではありません: flows/flow/note.txt"
+refuse "ページの名前の形が違う" "printf '# x\n' >\"\$d/flows-ABC.md\"" "ページの名前が想定の形ではありません: flows-ABC.md"
+refuse "ページに文字でないもの" "printf 'a\0b' >\"\$d/mocks.md\"" "ページに文字でないものが入っています: mocks.md"
+refuse "大きすぎる画像" "{ printf '\x89PNG\r\n\x1a\n'; head -c \$((9 * 1024 * 1024)) /dev/zero; } >\"\$d/mocks/exam-1366x768.png\"" "画像が大きすぎます"
 
 album "$T/b"
 "$publish" "$T/b" "relative/path" >/dev/null 2>&1; rc=$?
