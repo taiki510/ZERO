@@ -168,14 +168,20 @@ commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：
 ago last-attempt 3000; ago last-fire 3000
 run
 [[ "$(fired_n)" == 4 ]] && pass "全員が上限の待ちの時刻の前なら、作業なしの待ちでも起こさない" || fail "上限の待ち（$(fired_n)）"
-commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：m1 m2 m3\n- 上限の待ち：m1=%s m2=%s m3=%s\n- 前の交代：x\n' "$(duty_iso $(( now - 60 )))" "$later" "$later")"
+commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：m1 m2 m3\n- 上限の待ち：m1=%s m2=%s m3=%s\n- 前の交代：x\n' "$(duty_iso $(( $(date +%s) - 15 )))" "$later" "$later")"
+run
+[[ "$(fired_n)" == 4 ]] && pass "ほかのメンバーのリセット直後は当番を起こさない" || fail "ほかのメンバーのリセット直後（$(fired_n)）"
+commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：m1 m2 m3\n- 上限の待ち：m1=%s m2=%s m3=%s\n- 前の交代：x\n' "$(duty_iso $(( now - 180 )))" "$later" "$later")"
 run
 [[ "$(fired_n)" == 5 && "$(last_fired)" == *trig_CCC* && "$(last_text)" == *"m1 の待ちが明けました"* ]] \
   && pass "当番が待っていても、ほかのメンバーの待ちが明けたら、当番の周を起こして交代させる" || fail "待ちが明けた（$(fired_n)：$(last_text)）"
 ago last-attempt 3000; ago last-fire 3000
-commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：m1 m2 m3\n- 上限の待ち：m3=%s\n- 前の交代：x\n' "$(duty_iso $(( now - 60 )))")"
+commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：m1 m2 m3\n- 上限の待ち：m1=%s m2=%s m3=%s\n- 前の交代：x\n' "$later" "$later" "$(duty_iso $(( $(date +%s) - 15 )))")"
 run
-[[ "$(fired_n)" == 6 ]] && pass "待ちの時刻を過ぎれば起こす" || fail "待ちの後（$(fired_n)）"
+[[ "$(fired_n)" == 5 ]] && pass "当番のリセット直後は自動起動しない" || fail "当番のリセット直後（$(fired_n)）"
+commit_origin docs/status/duty.md "$(printf -- '- 当番：m3\n- 交代の順：m1 m2 m3\n- 上限の待ち：m3=%s\n- 前の交代：x\n' "$(duty_iso $(( now - 180 )))")"
+run
+[[ "$(fired_n)" == 6 ]] && pass "リセットから2分が経てば起こす" || fail "待ちの後（$(fired_n)）"
 ago last-attempt 3000; ago last-fire 3000
 echo 'ZERO_NTFY_TOPIC=zero-test' >"$HOME/.config/zero/pm.env"
 echo 429 >"$HOME/fire-code"
