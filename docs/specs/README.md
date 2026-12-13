@@ -24,6 +24,7 @@
 | [tenant-isolation.md](tenant-isolation.md) | 医療機関ごとのデータ分離の方式（行単位のセキュリティと照会の共通フィルタ、応答の形、分離の試験の共通の形） | #78 |
 | [web-shell.md](web-shell.md) | 画面の土台（ログイン画面、自動ロックの画面の動き、開いている患者の領域、権限で出し分ける枠組み） | #93 |
 | [ui-guidelines.md](ui-guidelines.md) | 画面の共通の決まり（利用場面の前提、配置、患者の表示、状態の見分け、取り返しのつかない操作の確かめ方、失敗時の表示、キーボード操作、文字・色）と、今ある画面との照らし合わせ。用語は ui-writing.md へ移した | #166 |
+| [experience-design.md](experience-design.md) | 体験の設計（職種ごとの1日の流れ、画面の地図、中核の画面（診察画面・受付一覧・患者の基本情報）の器、手数の目標、1366×768 で見えるべきもの、載せ替えの順番）。見本は `design/mocks/` | #661 |
 | [visual-design.md](visual-design.md) | 見た目の決まり（色の体系と明るさの比、文字の段階、余白の刻み、部品の形と状態、画面の型、見た目の値の名前、見た目の方向性の3案とおすすめ） | #662 |
 | [ui-writing.md](ui-writing.md) | 文言の決まり（言葉づかい、ボタンの名前、知らせ・誤り・空の状態・確かめの文の型、説明の文の基準、用語集） | #662 |
 | [login-source-cleanup.md](login-source-cleanup.md) | ログインの接続元の記録（`access.login_source_state`）の古い行の片付けと、ロック中の失敗で行を作らないこと | #188 |
