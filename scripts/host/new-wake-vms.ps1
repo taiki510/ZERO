@@ -64,7 +64,7 @@ users:
     ssh_authorized_keys:
       - $key
 package_update: true
-packages: [ca-certificates, curl, git, gh, jq, open-vm-tools, openssh-server]
+packages: [ca-certificates, curl, git, gh, jq, nftables, open-vm-tools, openssh-server]
 runcmd:
   - [sh, -c, 'cat /etc/ssh/ssh_host_ed25519_key.pub > /dev/ttyS0']
 "@

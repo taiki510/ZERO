@@ -46,6 +46,7 @@ if [[ "$member" == m2 ]]; then
   warp=1
   monitor=0
   systemctl cat warp-svc.service >/dev/null || { echo "WARP を先にセットアップしてください。" >&2; exit 1; }
+  bash "$src/scripts/host/install-wake-egress.sh"
 fi
 unit="/etc/systemd/system/zero-cloud-wake.service"
 {
@@ -56,7 +57,7 @@ Wants=network-online.target
 After=network-online.target
 EOF
   if (( warp )); then
-    printf '%s\n' 'Wants=warp-svc.service' 'After=warp-svc.service'
+    printf '%s\n' 'Wants=warp-svc.service' 'BindsTo=zero-wake-egress.service' 'After=warp-svc.service zero-wake-egress.service'
   fi
   cat <<EOF
 
@@ -74,10 +75,6 @@ Restart=always
 RestartSec=1min
 TimeoutStopSec=1min
 EOF
-  if (( warp )); then
-    # 起動プロセスが通常の NAT インターフェースから直接送信するのを防ぐ。
-    printf '%s\n' 'RestrictNetworkInterfaces=lo CloudflareWARP'
-  fi
   printf '\n[Install]\nWantedBy=multi-user.target\n'
 } | sudo tee "$unit" >/dev/null
 sudo systemd-analyze verify "$unit"
