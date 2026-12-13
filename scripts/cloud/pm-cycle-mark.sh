@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
-# PM の周の印（#701）。クラウドの PM の周が、始めに「動いている」印を取り、終わりに外す。仮想マシンの起こし役
-# （scripts/host/cloud-wake.sh）は、印が「動いている」の間は PM の周を起こさない（起こすのは起こし役だけ）。
-# 印は、印のためだけのブランチ（status/pm-cycle）の pm-cycle.md に置く（main の履歴を周ごとの書き換えで汚さない）。
+# PM 活動中フラグ（#701）。クラウドの PM の周が、始めに「動いている」フラグを立て、終わりに下ろす。仮想マシンの起こし役
+# （scripts/host/cloud-wake.sh）は、フラグが「動いている」の間は PM の周を起こさない（起こすのは起こし役だけ）。
+# フラグは、フラグのためだけのブランチ（status/pm-cycle）の pm-cycle.md に置く（main の履歴を周ごとの書き換えで汚さない）。
 # 書き換えは、読んだ版を親にしたコミットを、強制せずにプッシュする。間にほかの周が書き換えていればプッシュが断られる
-# ので、読み直してやり直す（同時に2つの周が印を取ることはない）。作業コピーと HEAD は変えない。
+# ので、読み直してやり直す（同時に2つの周がフラグを立てることはない）。作業コピーと HEAD は変えない。
 #
 # 使い方：
-#   pm-cycle-mark.sh start <呼び名>   印を取る（scripts/cloud/pm-cycle-start.sh が、続けるときに呼ぶ）
-#     0 取った（前の周の印が古ければ引き継ぎ、そのことを出力に書く）、7 ほかの周が動いている、1 読めない・書けない
-#   pm-cycle-mark.sh end [continue]   自分の印を外す。continue なら「続き：あり」にする（起こし役がすぐ次の周を起こす）。
-#     印がほかの周に引き継がれていれば触らない。印を持っていなければ何もしない。0 外した・何もしない、1 書けない
-#   pm-cycle-mark.sh end-if-logged    終わりのフック（.claude/hooks/cloud-pm-cycle-end.sh）が使う。この周が印を取った後に
+#   pm-cycle-mark.sh start <呼び名>   フラグを立てる（scripts/cloud/pm-cycle-start.sh が、続けるときに呼ぶ）
+#     0 立てた（前の周のフラグが古ければ引き継ぎ、そのことを出力に書く）、7 ほかの周が動いている、1 読めない・書けない
+#   pm-cycle-mark.sh end [continue]   自分のフラグを下ろす。continue なら「続き：あり」にする（起こし役がすぐ次の周を起こす）。
+#     フラグがほかの周に引き継がれていれば触らない。フラグを持っていなければ何もしない。0 下ろした・何もしない、1 書けない
+#   pm-cycle-mark.sh end-if-logged    終わりのフック（.claude/hooks/cloud-pm-cycle-end.sh）が使う。この周がフラグを立てた後に
 #     origin の main のサイクルの記録（docs/status/cycle-log.md）が書かれていれば、「続き：なし」で外す。書かれていなければ
 #     外さない（応答を一度終えても、背景のコマンドの終わりで起き直して周を続けることがあるため。記録は周の終わりに書く）
-#   pm-cycle-mark.sh status           印を読み、key=value の行で出す（起こし役が使う）。1 読めない
+#   pm-cycle-mark.sh status           フラグを読み、key=value の行で出す（起こし役が使う）。1 読めない
 #     state=none|running|ended、started・ended（Unix 時刻。なければ 0）、continue=0|1、stale=0|1（動いているのに
 #     ZERO_PM_MARK_STALE_SEC を超えた）、session、member
 #
 # 環境変数：ZERO_PM_MARK_STALE_SEC（既定 5400 = 90分。これより古い「動いている」は止まった周とみなす）、
 #   ZERO_MARK_REPO（作業コピー。既定は CLAUDE_PROJECT_DIR か、このスクリプトのリポジトリ）。
-# 印のブランチは担当と同じ名義でも書けるので、中身を信用しすぎない：始めた時刻が読めない・先の時刻なら古い印として
-# 扱い（いつまでも古くならない印で止められないように）、セッション・メンバーは英数字などに絞ってから出力に入れる。
+# フラグのブランチは担当と同じ名義でも書けるので、中身を信用しすぎない：始めた時刻が読めない・先の時刻なら古いフラグとして
+# 扱い（いつまでも古くならないフラグで止められないように）、セッション・メンバーは英数字などに絞ってから出力に入れる。
 # 読み方は read_mark の1か所にまとめる（#702 のレビュー）。
 #   自分のセッションの ID は CLAUDE_CODE_REMOTE_SESSION_ID（クラウドのセッションが持つ）。
 set -uo pipefail
@@ -55,7 +55,7 @@ read_mark() {
   m_member="$(field メンバー "$doc" | tr -cd 'a-z0-9_-' | cut -c1-16)"
 }
 
-# fetch_mark：origin の印を読む。0 読んだ（$doc・$parent）、2 印のブランチがない、1 読めない
+# fetch_mark：origin のフラグを読む。0 読んだ（$doc・$parent）、2 フラグのブランチがない、1 読めない
 fetch_mark() {
   local rc=0
   doc=""; parent=""
@@ -75,7 +75,7 @@ fetch_mark() {
 # プッシュする。0 書いた、1 断られた（ほかの周が先に書いた）か書けない
 write_mark() {
   local body blob tree commit ident=()
-  body="$(printf '%s\n' "# PM の周の印" "" \
+  body="$(printf '%s\n' "# PM 活動中フラグ" "" \
     "クラウドの PM の周が、始めと終わりに書き換える（scripts/cloud/pm-cycle-mark.sh。#701）。仮想マシンの起こし役は、「動いている」の間は PM の周を起こさない。人の手では書き換えない。" "" \
     "- 状態：$1" "- メンバー：$2" "- セッション：$3" "- 始めた時刻：$4" "- 終えた時刻：$5" "- 続き：$6")"
   g config user.email >/dev/null 2>&1 || ident=(-c user.name=ZERO-PM -c user.email=noreply@anthropic.com)
@@ -91,65 +91,65 @@ write_mark() {
 
 cmd_start() {
   local me="$1" sid now try
-  [[ "$me" =~ ^[a-z][a-z0-9_-]{0,15}$ ]] || { echo "印：呼び名が正しくありません：$me" >&2; return 1; }
+  [[ "$me" =~ ^[a-z][a-z0-9_-]{0,15}$ ]] || { echo "PM 活動中フラグ：呼び名が正しくありません：$me" >&2; return 1; }
   sid="${CLAUDE_CODE_REMOTE_SESSION_ID:-}"
-  [[ "$sid" =~ ^[A-Za-z0-9_-]+$ ]] || sid="不明-$$-$(date +%s)"
+  [[ "$sid" =~ ^[A-Za-z0-9_-]+$ ]] || sid="unknown-$$-$(date +%s)"  # フラグを読むときの絞り方（英数字など）を通る形にする
   for try in 1 2 3; do
     now=$(date +%s)
     fetch_mark
     case $? in
-      1) echo "印：origin の印（$branch）を読めませんでした。"; return 1 ;;
+      1) echo "PM 活動中フラグ：origin のフラグ（$branch）を読めませんでした。"; return 1 ;;
     esac
     read_mark
     if [[ "$m_state" == running && "$m_session" != "$sid" ]]; then
       if (( m_started > 0 && now - m_started < stale )); then
-        echo "印：ほかの PM の周が動いています（${m_member:-不明}、セッション ${m_session:-不明}、$(( (now - m_started) / 60 ))分前から）。"
+        echo "PM 活動中フラグ：ほかの PM の周が動いています（${m_member:-不明}、セッション ${m_session:-不明}、$(( (now - m_started) / 60 ))分前から）。"
         return 7
       fi
-      echo "印：前の PM の周（${m_member:-不明}、セッション ${m_session:-不明}）が $(( stale / 60 ))分を超えて終わっていない（または始めた時刻が読めない）ので、止まったとみなして引き継ぎます。そのセッションが自分のアカウントで動いていれば、interrupt_session で止めてください。"
+      echo "PM 活動中フラグ：前の PM の周（${m_member:-不明}、セッション ${m_session:-不明}）が $(( stale / 60 ))分を超えて終わっていない（または始めた時刻が読めない）ので、止まったとみなして引き継ぎます。そのセッションが自分のアカウントで動いていれば、interrupt_session で止めてください。"
     fi
-    if write_mark 動いている "$me" "$sid" "$(iso "$now")" - なし "PM の周の印：動いている（$me）"; then
+    if write_mark 動いている "$me" "$sid" "$(iso "$now")" - なし "PM 活動中フラグ：動いている（$me）"; then
       mkdir -p "$(dirname "$mine")"
       printf 'session=%s\nstarted=%s\n' "$sid" "$(iso "$now")" >"$mine"
-      echo "印：この周の印を取りました（セッション ${sid}）。"
+      echo "PM 活動中フラグ：この周のフラグを立てました（セッション ${sid}）。"
       return 0
     fi
     sleep $(( try * 2 ))
   done
-  echo "印：印を書けませんでした（プッシュが3回断られた）。"
+  echo "PM 活動中フラグ：フラグを書けませんでした（プッシュが3回断られた）。"
   return 1
 }
 
 cmd_end() {
   local cont=なし sid started try logged
   [[ "${1:-}" == continue ]] && cont=あり
-  [[ -f "$mine" ]] || { echo "印：この周は印を持っていません。"; return 0; }
+  [[ -f "$mine" ]] || { echo "PM 活動中フラグ：この周はフラグを持っていません。"; return 0; }
   sid="$(sed -n 's/^session=//p' "$mine")"; started="$(sed -n 's/^started=//p' "$mine")"
   if [[ "${1:-}" == if-logged ]]; then
-    # この周が印を取った後に、サイクルの記録が origin の main に書かれたか
-    timeout 60 git -C "$root" fetch -q origin main 2>/dev/null || { echo "印：origin の main を読めないので、外しません。"; return 0; }
+    # この周がフラグを立てた後に、サイクルの記録が origin の main に書かれたか
+    timeout 60 git -C "$root" fetch -q origin main 2>/dev/null || { echo "PM 活動中フラグ：origin の main を読めないので、下ろしません。"; return 0; }
     logged="$(g log -1 --format=%ct origin/main -- docs/status/cycle-log.md 2>/dev/null)"
     if ! [[ "$logged" =~ ^[0-9]+$ ]] || (( logged < $(epoch "$started") )); then
-      echo "印：この周のサイクルの記録がまだないので、外しません（周が続いているかもしれないため）。"
+      echo "PM 活動中フラグ：この周のサイクルの記録がまだないので、下ろしません（周が続いているかもしれないため）。"
       return 0
     fi
   fi
   for try in 1 2 3; do
-    fetch_mark || { echo "印：origin の印を読めませんでした。"; return 1; }
+    fetch_mark || { echo "PM 活動中フラグ：origin のフラグを読めませんでした。"; return 1; }
     read_mark
     if [[ "$m_state" != running || "$m_session" != "$sid" || "$m_started_raw" != "$started" ]]; then
-      echo "印：印はもうこの周のものではありません（引き継がれたか、外されている）。触りません。"
+      echo "PM 活動中フラグ：フラグはもうこの周のものではありません（引き継がれたか、下ろされている）。触りません。"
       rm -f "$mine"
       return 0
     fi
-    if write_mark 終わった "$m_member" "$sid" "$started" "$(iso "$(date +%s)")" "$cont" "PM の周の印：終わった（続き：$cont）"; then
+    if write_mark 終わった "$m_member" "$sid" "$started" "$(iso "$(date +%s)")" "$cont" "PM 活動中フラグ：終わった（続き：$cont）"; then
       rm -f "$mine"
-      echo "印：この周の印を外しました（続き：${cont}）。"
+      echo "PM 活動中フラグ：この周のフラグを下ろしました（続き：${cont}）。"
       return 0
     fi
     sleep $(( try * 2 ))
   done
-  echo "印：印を外せませんでした（プッシュが3回断られた）。"
+  echo "PM 活動中フラグ：フラグを下ろせませんでした（プッシュが3回断られた）。"
   return 1
 }
 

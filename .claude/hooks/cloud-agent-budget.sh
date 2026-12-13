@@ -10,7 +10,7 @@
 #     セッションを変えられないように。#680 のレビュー）。中継役は道具が要らない：自分のセッションの ID は環境変数から
 #     取り（scripts/cloud/worker-report.sh）、PM の周は起こさない（仮想マシンの起こし役が、最終報告のコメントを見て
 #     起こす。#701）。許していない道具を呼ぶと、確認待ちで止まりうるので、ここで先に断る。
-#     役割の担当を起こす Agent ツールは、model が opus・effort が high のときだけ通す（クラウドの担当はいつも
+#     担当を起こす Agent ツールは、中継役からでもサブエージェント（dev-lead など）からでも、model が opus・effort が high のときだけ通す（クラウドの担当はいつも
 #     Opus 5.5・high。役割の定義には sonnet のものがあり、Opus 5.5 の考える深さの既定は medium なので、付け忘れも
 #     止める。オーナー判断 2026-12-13。#701）。
 #   - 持ち時間の8割で「区切る準備を」、持ち時間で「区切って終える」を1回ずつ知らせる（道具は止めない）。
@@ -69,13 +69,13 @@ if [[ "$tool" =~ ^mcp__(.*[-_])?claude[-_]code[-_]remote__ ]]; then
   exit 2
 fi
 shopt -u nocasematch
-if [[ -z "$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null)" ]]; then
-  if [[ "$tool" =~ ^(Agent|Task)$ ]] && [[ "$(jq -r '"\(.tool_input.model // "")/\(.tool_input.effort // "")"' <<<"$input" 2>/dev/null)" != opus/high ]]; then
-    echo "役割の担当は、Agent ツールに model: opus と effort: high を付けて起こしてください。クラウドの担当は、いつも Opus 5.5・high で動かします（.claude/skills/pm-cycle/cloud-worker.md の手順2）。" >&2
-    exit 2
-  fi
-  exit 0
+# 担当を起こす Agent ツールは、中継役からでも、dev-lead などのサブエージェントからでも、Opus・high のときだけ通す
+# （役割の定義には sonnet のものがある。#702 のレビュー）
+if [[ "$tool" =~ ^(Agent|Task)$ ]] && [[ "$(jq -r '"\(.tool_input.model // "")/\(.tool_input.effort // "")"' <<<"$input" 2>/dev/null)" != opus/high ]]; then
+  echo "担当は、Agent ツールに model: opus と effort: high を付けて起こしてください。クラウドの担当は、いつも Opus 5.5・high で動かします（.claude/skills/pm-cycle/cloud-worker.md の手順2）。" >&2
+  exit 2
 fi
+[[ -n "$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null)" ]] || exit 0
 
 get() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }
 num() { if [[ "${1:-}" =~ ^[0-9]+$ ]]; then echo "$1"; else echo 0; fi; }

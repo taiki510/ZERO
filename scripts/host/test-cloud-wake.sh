@@ -243,8 +243,8 @@ after="$(wc -l 2>/dev/null <"$HOME/.local/state/zero/stall-watch-pm-cycles" || e
 (( after == before + 1 )) && pass "周の記録（cycle-log.md）が増えたら、PM の周として数える" || fail "周の数え（$before→$after）"
 [[ -s "$HOME/.local/state/zero/pm-loop-heartbeat" ]] && pass "心拍を書く（監視役が起こし役の止まりを見つける）" || fail "心拍"
 
-echo "== PM の周の印（#701）"
-# 印は、クラウドの PM の周と同じく scripts/cloud/pm-cycle-mark.sh で origin（の印のブランチ）に書く
+echo "== PM 活動中フラグ（#701）"
+# フラグは、クラウドの PM の周と同じく scripts/cloud/pm-cycle-mark.sh で origin（のフラグのブランチ）に書く
 pm_mark() { HOME="$tmp/pmhome" CLAUDE_CODE_REMOTE_SESSION_ID="${PM_SID:-cse_P}" ZERO_MARK_REPO="$tmp/src" "$root/scripts/cloud/pm-cycle-mark.sh" "$@" >/dev/null 2>&1; }
 rm -f "$HOME"/gh-*.tsv "$w/pending"
 n0="$(fired_n)"
@@ -253,7 +253,7 @@ ago last-attempt 3000; ago last-fire 3000
 printf '211\t%s\ttaiki510\t60\t-\n' "$(iso "$(date +%s)")" >"$HOME/gh-comments.tsv"
 run
 [[ "$(fired_n)" == "$n0" && "$(cat "$tmp/out")" == *"PM の周が動いています"* ]] \
-  && pass "印が「動いている」の間は、出来事があっても、見回りの時間を過ぎていても起こさない" || fail "動いている間（$(( $(fired_n) - n0 ))：$(cat "$tmp/out")）"
+  && pass "フラグが「動いている」の間は、出来事があっても、見回りの時間を過ぎていても起こさない" || fail "動いている間（$(( $(fired_n) - n0 ))：$(cat "$tmp/out")）"
 [[ "$(cat "$w/pending" 2>/dev/null)" == *"#60 のコメント（taiki510）"* ]] && pass "動いている間の出来事はためておく" || fail "動いている間の出来事（$(cat "$w/pending" 2>/dev/null)）"
 commit_origin docs/status/duty.md "$(printf -- '- 当番：m1\n- 交代の順：m1 m2 m3\n- 上限の待ち：\n- 前の交代：x\n')"
 run
@@ -266,26 +266,26 @@ p="$(cat "$w/pending" 2>/dev/null)"
 pm_mark end continue
 run
 [[ "$(( $(fired_n) - n0 ))" == 1 && "$(last_text)" == *"#60 のコメント"*"担当の終わり：#61"*"前の PM の周の続き"* ]] \
-  && pass "印が外れたら、ためた理由（担当の終わりと「続き」を含む）をまとめて1回で起こす" || fail "外れた後（$(( $(fired_n) - n0 ))：$(last_text)）"
+  && pass "フラグが下りたら、ためた理由（担当の終わりと「続き」を含む）をまとめて1回で起こす" || fail "下りた後（$(( $(fired_n) - n0 ))：$(last_text)）"
 printf '214\t%s\ttaiki510\t63\t-\n' "$(iso "$(date +%s)")" >"$HOME/gh-comments.tsv"
 ago last-attempt 400
 run
-[[ "$(( $(fired_n) - n0 ))" == 1 ]] && pass "起こした周が印を取るまでは、間隔の下限を過ぎても次を起こさない" || fail "印を取る前（$(( $(fired_n) - n0 ))）"
+[[ "$(( $(fired_n) - n0 ))" == 1 ]] && pass "起こした周がフラグを立てるまでは、間隔の下限を過ぎても次を起こさない" || fail "フラグを立てる前（$(( $(fired_n) - n0 ))）"
 PM_SID=cse_Q pm_mark start m3
 run
-[[ "$(( $(fired_n) - n0 ))" == 1 ]] && pass "起こした周が印を取ったら、その周が終わるまで起こさない" || fail "起こした周の間（$(( $(fired_n) - n0 ))）"
+[[ "$(( $(fired_n) - n0 ))" == 1 ]] && pass "起こした周がフラグを立てたら、その周が終わるまで起こさない" || fail "起こした周の間（$(( $(fired_n) - n0 ))）"
 PM_SID=cse_Q pm_mark end
 run
 [[ "$(( $(fired_n) - n0 ))" == 2 && "$(last_text)" == *"#63 のコメント"* && "$(last_text)" != *"続き"* ]] \
-  && pass "その周が印を外したら、ためた理由で起こす（「続き」がなければ続きとは書かない）" || fail "次の周（$(( $(fired_n) - n0 ))：$(last_text)）"
+  && pass "その周がフラグを下ろしたら、ためた理由で起こす（「続き」がなければ続きとは書かない）" || fail "次の周（$(( $(fired_n) - n0 ))：$(last_text)）"
 printf '215\t%s\ttaiki510\t64\t-\n' "$(iso "$(date +%s)")" >"$HOME/gh-comments.tsv"
 ago last-attempt 400
 run
-[[ "$(( $(fired_n) - n0 ))" == 2 ]] && pass "（もう一度）起こした周が印を取るまでは起こさない" || fail "印を取る前2（$(( $(fired_n) - n0 ))）"
+[[ "$(( $(fired_n) - n0 ))" == 2 ]] && pass "（もう一度）起こした周がフラグを立てるまでは起こさない" || fail "フラグを立てる前2（$(( $(fired_n) - n0 ))）"
 ago last-attempt 1000; ago last-fire 1000
 run
 [[ "$(( $(fired_n) - n0 ))" == 3 && "$(last_text)" == *"#64 のコメント"* ]] \
-  && pass "起こした周が15分たっても印を取らなければ（何もせずに終えた）、ためた理由で起こす" || fail "印を取らない周（$(( $(fired_n) - n0 ))：$(last_text)）"
+  && pass "起こした周が15分たってもフラグを立てなければ（何もせずに終えた）、ためた理由で起こす" || fail "フラグを立てない周（$(( $(fired_n) - n0 ))：$(last_text)）"
 rm -f "$HOME"/gh-*.tsv
 PM_SID=cse_R pm_mark start m3
 ago last-attempt 3000; ago last-fire 3000
@@ -294,10 +294,10 @@ export ZERO_PM_MARK_STALE_SEC=1
 run
 unset ZERO_PM_MARK_STALE_SEC
 [[ "$(( $(fired_n) - n0 ))" == 4 && "$(last_text)" == *"cse_R"*"止まったとみなして引き継ぐ"* && "$(cat "$tmp/out")" == *"PM の周が終わっていない"* ]] \
-  && pass "印が古ければ、止まった周とみなして知らせ、起こす" || fail "古い印（$(( $(fired_n) - n0 ))：$(last_text)：$(cat "$tmp/out")）"
+  && pass "フラグが古ければ、止まった周とみなして知らせ、起こす" || fail "古いフラグ（$(( $(fired_n) - n0 ))：$(last_text)：$(cat "$tmp/out")）"
 commit_origin docs/status/STATUS.md "$(printf '# 状況\n\n- 運転：停止（オーナーの指示）\n')"
 run
-[[ "$(( $(fired_n) - n0 ))" == 7 ]] && pass "停止の起こしは、印が「動いている」でも全員を起こす" || fail "停止と印（$(( $(fired_n) - n0 ))）"
+[[ "$(( $(fired_n) - n0 ))" == 7 ]] && pass "停止の起こしは、フラグが「動いている」でも全員を起こす" || fail "停止とフラグ（$(( $(fired_n) - n0 ))）"
 commit_origin docs/status/STATUS.md "$(printf '# 状況\n\n- 運転：稼働中\n')"
 PM_SID=cse_R pm_mark end
 
