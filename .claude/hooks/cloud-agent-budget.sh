@@ -5,9 +5,14 @@
 # 見張りがいないので、担当が道具を使うたびに、担当自身のフックで確かめる。
 #   - 記録（~/.local/state/zero/cloud/worker）は scripts/cloud/worker-start.sh が作る。なければ何もしない
 #     （PM の周、担当でないセッション、仮想マシン、オーナーの端末）。
-#   - 中継役（入力に agent_id がない）には、持ち時間と使用量の止めをかけない（最終報告のコメントと PM を起こすことは、
-#     上限の後でもできるように）。代わりに、Claude_Code_Remote の道具は get_session・fire_trigger・read_documentation
-#     だけにする（中継役が担当の報告に影響されても、定期実行やセッションを変えられないように。#680 のレビュー）。
+#   - 中継役（入力に agent_id がない）には、持ち時間と使用量の止めをかけない（最終報告のコメントは、上限の後でも
+#     書けるように）。代わりに、Claude_Code_Remote の道具は使わせない（中継役が担当の報告に影響されても、定期実行や
+#     セッションを変えられないように。#680 のレビュー）。中継役は道具が要らない：自分のセッションの ID は環境変数から
+#     取り（scripts/cloud/worker-report.sh）、PM の周は起こさない（仮想マシンの起こし役が、最終報告のコメントを見て
+#     起こす。#701）。許していない道具を呼ぶと、確認待ちで止まりうるので、ここで先に断る。
+#     担当を起こす Agent ツールは、中継役からでもサブエージェント（dev-lead など）からでも、model が opus・effort が high のときだけ通す（クラウドの担当はいつも
+#     Opus 5.5・high。役割の定義には sonnet のものがあり、Opus 5.5 の考える深さの既定は medium なので、付け忘れも
+#     止める。オーナー判断 2026-12-13。#701）。
 #   - 持ち時間の8割で「区切る準備を」、持ち時間で「区切って終える」を1回ずつ知らせる（道具は止めない）。
 #     時間の上限（持ち時間＋余裕）を過ぎたら、道具を止める（担当は最終報告を書いて終えるしかなくなる）。ただし、
 #     報告を中継役に返す道具（SubagentHandback）は止めない（止めると、最終報告が中継役に届かない。2026-12-12 の
@@ -20,9 +25,12 @@
 #     require-verify.sh は、印のある担当を verify で引き止めない（仮想マシンの scripts/agents.sh wrapup の印と同じ扱い。
 #     #319、#680 のレビュー）。8割の「区切る準備を」では付けない（仮想マシンの agent-inbox.sh の知らせも付けない）。
 #     中継役も、PM の【区切り】を渡すときに同じ印を付ける（cloud-worker.md）。
-#   - 担当を作る道具（Claude_Code_Remote の create_session）は、許可の一覧で確認なしに通る（#699）。担当の記録がない
+#   - 担当を作る道具（Claude_Code_Remote の create_session）は、PM の周の定期実行の「許す道具」で確認なしに通る
+#     （cloud.md の「PM の周の定期実行の作り方」。#699・#701）。担当の記録がない
 #     セッション（PM の周など）では、手順書（cloud.md の手順4）の引数（title・model・prompt・tags）だけを通し、題が
-#     「ZERO 担当 」で始まるものに限る。環境・権限のモード・リポジトリ・許す道具などを変える引数を付けたものは止める
+#     「ZERO 担当 」で始まり、model が opus のものに限る（クラウドの担当はいつも Opus 5.5・high。考える深さは
+#     .claude/settings.json の effortLevel で決める。先に許した create_session は effort を付けると断られる。
+#     オーナー判断 2026-12-13。#701）。環境・権限のモード・リポジトリ・許す道具などを変える引数を付けたものは止める
 #     （紛れ込んだ指示で、ZERO の外や確認なしの権限のセッションを無人で作らせないため。#699 のレビュー）。担当の記録が
 #     あるセッションの中継役は、下で create_session ごと止める。
 #   - 失敗しても担当の作業は止めない（止めるとき以外は、いつも0で終わる）。
@@ -36,15 +44,16 @@ d="$HOME/.local/state/zero/cloud"
 if [[ ! -f "$d/worker" ]] && grep -qi 'create_session' <<<"$input"; then
   shopt -s nocasematch
   if command -v jq >/dev/null 2>&1; then
-    [[ "$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null)" =~ ^mcp__claude[-_]code[-_]remote__create_session$ ]] && cs=1
+    [[ "$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null)" =~ ^mcp__(.*[-_])?claude[-_]code[-_]remote__create_session$ ]] && cs=1
   else
-    grep -qiE '"tool_name" *: *"mcp__claude[-_]code[-_]remote__create_session"' <<<"$input" && cs=1
+    grep -qiE '"tool_name" *: *"mcp__(.*[-_])?claude[-_]code[-_]remote__create_session"' <<<"$input" && cs=1
   fi
   shopt -u nocasematch
   if [[ -n "${cs:-}" ]] && ! jq -e '(.tool_input // {}) as $a | ($a | type == "object")
       and ((($a | keys) - ["title", "model", "prompt", "tags"]) | length == 0)
-      and ($a.title | type == "string" and startswith("ZERO 担当 "))' <<<"$input" >/dev/null 2>&1; then
-    echo "create_session は、title（「ZERO 担当 」で始まる）・model・prompt・tags だけを付けて呼んでください。環境・権限のモード・リポジトリ・許す道具などの引数は付けません（PM のセッションのものを引き継ぐ。.claude/skills/pm-cycle/cloud.md の手順4。#699）。" >&2
+      and ($a.title | type == "string" and startswith("ZERO 担当 "))
+      and ($a.model == "opus")' <<<"$input" >/dev/null 2>&1; then
+    echo "create_session は、title（「ZERO 担当 」で始まる）・model（opus）・prompt・tags だけを付けて呼んでください。環境・権限のモード・リポジトリ・許す道具・考える深さ（effort）などの引数は付けません（PM のセッションのものを引き継ぎ、考える深さは .claude/settings.json で決まる。.claude/skills/pm-cycle/cloud.md の手順4。#699・#701）。" >&2
     exit 2
   fi
   exit 0
@@ -52,16 +61,21 @@ fi
 [[ -f "$d/worker" ]] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 tool="$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null)"
-if [[ -z "$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null)" ]]; then
-  shopt -s nocasematch
-  if [[ "$tool" =~ ^mcp__claude[-_]code[-_]remote__(.+)$ ]]; then
-    case "${BASH_REMATCH[1]}" in
-      get_session|fire_trigger|read_documentation) ;;
-      *) echo "担当のセッションの中継役は、この道具（$tool）を使えません。使えるのは get_session・fire_trigger・read_documentation だけです（.claude/skills/pm-cycle/cloud-worker.md）。" >&2; exit 2 ;;
-    esac
-  fi
-  exit 0
+# 担当のセッションでは、中継役も役割の担当（サブエージェント）も Claude_Code_Remote の道具を使わない（#702 のレビュー。
+# 前は中継役だけを止めていた）。名前の頭が違う形（mcp__claude_ai_Claude_Code_Remote__ など）も拾う
+shopt -s nocasematch
+if [[ "$tool" =~ ^mcp__(.*[-_])?claude[-_]code[-_]remote__ ]]; then
+  echo "担当のセッションでは、Claude_Code_Remote の道具（$tool）を使いません。最終報告は scripts/cloud/worker-report.sh で書けば足ります（セッションの ID は環境変数から取り、PM の周は仮想マシンの起こし役が起こす。.claude/skills/pm-cycle/cloud-worker.md）。" >&2
+  exit 2
 fi
+shopt -u nocasematch
+# 担当を起こす Agent ツールは、中継役からでも、dev-lead などのサブエージェントからでも、Opus・high のときだけ通す
+# （役割の定義には sonnet のものがある。#702 のレビュー）
+if [[ "$tool" =~ ^(Agent|Task)$ ]] && [[ "$(jq -r '"\(.tool_input.model // "")/\(.tool_input.effort // "")"' <<<"$input" 2>/dev/null)" != opus/high ]]; then
+  echo "担当は、Agent ツールに model: opus と effort: high を付けて起こしてください。クラウドの担当は、いつも Opus 5.5・high で動かします（.claude/skills/pm-cycle/cloud-worker.md の手順2）。" >&2
+  exit 2
+fi
+[[ -n "$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null)" ]] || exit 0
 
 get() { sed -n "s/^$1=//p" "$2" 2>/dev/null | tail -n 1; }
 num() { if [[ "${1:-}" =~ ^[0-9]+$ ]]; then echo "$1"; else echo 0; fi; }

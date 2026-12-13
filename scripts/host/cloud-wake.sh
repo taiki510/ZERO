@@ -10,24 +10,32 @@
 #   - GitHub の出来事：PR のワークフロー（CI・関門の変更検知など。イベントが pull_request のもの）の終わり、
 #     main へのプッシュなどで動いたワークフローが落ちたこと、
 #     エージェント（ZERO_WAKE_AGENT_LOGIN）とボット以外の人のコメント・Issue と PR の出来事（ラベル・閉じる・担当など）・
-#     新しい Issue と PR。main へのプッシュのワークフローは、通ったものは数えない（PM の周は毎周 main に記録を
+#     新しい Issue と PR、担当の最終報告のコメント（`【最終報告】` で始まるもの。scripts/cloud/worker-report.sh）。
+#     main へのプッシュのワークフローは、通ったものは数えない（PM の周は毎周 main に記録を
 #     プッシュするので、数えると自分の記録で起き続ける）。メンションで付く出来事（mentioned・subscribed）も数えない
+#   - PM 活動中フラグ（フラグのブランチ status/pm-cycle。scripts/cloud/pm-cycle-mark.sh status。#701）
 # 起こすとき（文の頭は【起こし役】。PM は起こされた理由として読む）：
 #   - 当番が替わった：すぐ（間隔の下限を待たない）
 #   - 出来事があった：前に起こそうとしてから ZERO_WAKE_MIN_GAP_SEC（既定5分）たっていれば。それまでの出来事はまとめて送る
-#   - PM の周が ZERO_WAKE_IDLE_SEC（既定20分）起きていない（前に起こした時刻と、周の記録の新しいほうから数える）
+#   - PM の周が ZERO_WAKE_IDLE_SEC（既定20分）起きていない（前に起こした時刻、周の記録、フラグを下ろした時刻のいちばん
+#     新しいものから数える）
+#   - PM の周が、フラグに「続き：あり」と書いて終えた（すぐ続けられる作業が残っている）
 #   - 運転設定の「停止」か緊急停止に入った：入ったときと、その後15分ごとに、交代の順の全員（当番が先）の PM の周を
 #     起こす。各メンバーの周が、自分のアカウントの担当を区切らせ、区切りに従わない担当を止める（PM の周が区切れるのは
 #     自分のアカウントの担当だけで、人の手の交代の後は前の当番のアカウントにも担当が残りうるため。.claude/skills/pm-cycle/
 #     cloud.md の「止まっているとき」）。担当の時間の上限（天井4時間）を過ぎる4時間半で打ち切る
-# 定期実行には時刻での起動を付けない（#694）。PM の周は、クラウドの中の起こし直しと、この起こし役だけが起こす
+# 定期実行には時刻での起動を付けない（#694）。PM の周を起こすのは、この起こし役だけ（担当と PM の周は、自分では
+# 起こさない。#701）。PM の周が動いている間（フラグが「動いている」）は起こさず、その間の出来事はためておいて、フラグが
+# 下りたらまとめて1回起こす。起こした周がフラグを立てるまで（ZERO_WAKE_START_SEC、既定15分まで）も、次を起こさない
+# （当番の交代は除く。交代は前の当番の周が終わった合図）。フラグが古い（90分を超えて「動いている」）ときは、止まった周と
+# みなしてオーナーに知らせ、起こす（起きた周がフラグを引き継ぎ、前の周を止める）
 # 起こさないとき：停止・緊急停止の間、当番が上限の待ち（duty.md）の時刻の前、運転設定・当番を読めない、直近1時間に
-#   起こした回数が ZERO_WAKE_MAX_PER_HOUR（既定10）に着いた（定期実行の API は1つにつき1時間30回までで、クラウドの
-#   中の起こし直しと同じ枠を使う。当番の交代と停止は、この上限の外）。起こせなかった後は、交代も間隔の下限を待つ
+#   起こした回数が ZERO_WAKE_MAX_PER_HOUR（既定10）に着いた（定期実行の API は1つにつき1時間30回まで。当番の交代と
+#   停止は、この上限の外）。起こせなかった後は、交代も間隔の下限を待つ
 #   （停止の起こしは、断られたら次の15分の回で起こし直す）
 #   当番が上限で待っていても、ほかのメンバーの待ちが明けていれば、当番の周を起こして交代させる
-# PM の周がもう動いていれば、クラウドの重なりの確かめ（cloud.md の手順0）が、起こした理由を動いている周に送って終える
-# （停止の起こしで起きた周は、言付けずに自分で担当を区切る・止める）。
+# 停止の起こしは、フラグを見ずに起こす（停止の起こしで起きた周はフラグを立てず、ほかの周が動いていても、自分のアカウントの
+# 担当を区切る・止める。重なっても害がない）。人が画面の「今すぐ実行」で起こした周もフラグを立てるので、その間は起こさない。
 #
 # 起動用トークン：~/.config/zero/cloud-routines に「<呼び名> <定期実行の ID（trig_…）> <トークン>」を1行ずつ書く
 #   （# で始まる行は読まない）。ほかの利用者が読める権限なら使わない（chmod 600）。トークンは curl の設定として
@@ -44,7 +52,7 @@
 # 連続運転が使うため）。
 #
 # 環境変数（~/.config/zero/pm.env に書く。秒）：
-#   ZERO_WAKE_POLL_SEC 60、ZERO_WAKE_IDLE_SEC 1200、ZERO_WAKE_MIN_GAP_SEC 300、ZERO_WAKE_MAX_PER_HOUR 10、
+#   ZERO_WAKE_POLL_SEC 60、ZERO_WAKE_IDLE_SEC 1200、ZERO_WAKE_MIN_GAP_SEC 300、ZERO_WAKE_MAX_PER_HOUR 10、ZERO_WAKE_START_SEC 900、
 #   ZERO_WAKE_NOTIFY_SEC 600、ZERO_WAKE_STOP_EVERY_SEC 900、ZERO_WAKE_STOP_WINDOW_SEC 16200、
 #   ZERO_WAKE_AGENT_LOGIN taiki510-agent
 #   試験用：ZERO_WAKE_ONCE=1（1回見て終える）、ZERO_WAKE_REPO（作業コピーの場所）
@@ -73,6 +81,7 @@ num() { [[ "$1" =~ ^[1-9][0-9]*$ ]] && echo "$1" || echo "$2"; }
 poll=$(num "${ZERO_WAKE_POLL_SEC:-}" 60)
 idle=$(num "${ZERO_WAKE_IDLE_SEC:-}" 1200)
 gap=$(num "${ZERO_WAKE_MIN_GAP_SEC:-}" 300)
+start_window=$(num "${ZERO_WAKE_START_SEC:-}" 900)
 stop_every=$(num "${ZERO_WAKE_STOP_EVERY_SEC:-}" 900)
 stop_window=$(num "${ZERO_WAKE_STOP_WINDOW_SEC:-}" 16200)
 max_hour=$(num "${ZERO_WAKE_MAX_PER_HOUR:-}" 10)
@@ -195,6 +204,8 @@ try_fire() {
   fi
   rm -f "$wake_dir/last-failed"
   st_put last-fire "$now"
+  # 起こしたときに見えていたフラグの始めた時刻（iteration の m_started）。これが変わるまでは、起こした周がフラグを立てていない
+  st_put fire-mark "${m_started:-0}"
   { awk -v t=$(( now - 7200 )) '$1 ~ /^[0-9]+$/ && $1 >= t' "$wake_dir/fires" 2>/dev/null; echo "$now"; } >"$wake_dir/fires.tmp" \
     && mv -f "$wake_dir/fires.tmp" "$wake_dir/fires"
   rm -f "$wake_dir/pending"
@@ -235,12 +246,19 @@ collect_events() {
       add_reason "CI の終わり：${name:0:40}${prs:+（#${prs//,/・#}）}：${concl}"
     done <<<"$out"
   else ok=0; fi
+  # 担当の最終報告（【最終報告】で始まるコメント。担当はエージェントの名義で書く）は、担当の終わりとして数える（#701）
   if out="$(ghq api "repos/$gh_repo/issues/comments?since=$since&per_page=50" \
-      --jq '.[] | [.id, .updated_at, .user.login, (.issue_url | split("/") | last)] | @tsv')"; then
-    while IFS=$'\t' read -r id t login n; do
-      [[ "$id" =~ ^[0-9]+$ && "$t" > "$since" && "$n" =~ ^[0-9]+$ ]] && human "$login" || continue
-      seen "comment:$id:$t" && continue
-      add_reason "人の動き：#${n} のコメント（${login}）"
+      --jq '.[] | [.id, .updated_at, .user.login, (.issue_url | split("/") | last),
+        (if ((.body // "") | startswith("【最終報告】")) then "report" else "-" end)] | @tsv')"; then
+    while IFS=$'\t' read -r id t login n kind; do
+      [[ "$id" =~ ^[0-9]+$ && "$t" > "$since" && "$n" =~ ^[0-9]+$ && "$login" =~ ^[A-Za-z0-9-]+$ ]] || continue
+      if [[ "$kind" == report ]]; then
+        seen "comment:$id:$t" && continue
+        add_reason "担当の終わり：#${n}"
+      elif human "$login"; then
+        seen "comment:$id:$t" && continue
+        add_reason "人の動き：#${n} のコメント（${login}）"
+      fi
     done <<<"$out"
   else ok=0; fi
   if out="$(ghq api "repos/$gh_repo/issues/events?per_page=50" \
@@ -269,6 +287,7 @@ collect_events() {
 
 iteration() {
   local status_doc duty_doc cycle_at seen_cycle op audit mode prev_mode duty prev_duty stall_rc=10 resume="" wait last base reasons next
+  local mark k v m_state=none m_started=0 m_ended=0 m_cont=0 m_stale=0 m_session="" running=0 starting=0
   now=$(date +%s)
   stall_heartbeat
   if ! sync_repo; then
@@ -330,16 +349,52 @@ iteration() {
         wait="$(duty_wait_until "$duty" "$duty_doc")"
         last="$(st_get last-fire)"
         [[ "$last" =~ ^[0-9]+$ ]] || last=0
+        # PM 活動中フラグ（#701）。読めなければフラグなしとして扱う（起きた周が、フラグを立てるときに重なりを防ぐ）
+        if mark="$(ZERO_MARK_REPO="$repo" "$here/../cloud/pm-cycle-mark.sh" status 2>/dev/null)"; then
+          while IFS='=' read -r k v; do
+            case "$k" in
+              state) [[ "$v" =~ ^(none|running|ended)$ ]] && m_state="$v" ;;
+              started) [[ "$v" =~ ^[0-9]+$ ]] && m_started="$v" ;;
+              ended) [[ "$v" =~ ^[0-9]+$ ]] && m_ended="$v" ;;
+              continue) [[ "$v" == 1 ]] && m_cont=1 ;;
+              stale) [[ "$v" == 1 ]] && m_stale=1 ;;
+              session) [[ "$v" =~ ^[A-Za-z0-9_-]+$ ]] && m_session="$v" ;;
+            esac
+          done <<<"$mark"
+        else
+          [[ "$(st_get mark-error)" == "$(( now / 3600 ))" ]] || log "PM 活動中フラグ（status/pm-cycle）を読めませんでした。フラグなしとして扱います。"
+          st_put mark-error "$(( now / 3600 ))"
+        fi
+        if [[ "$m_state" == running ]] && (( ! m_stale )); then
+          running=1
+          [[ "$(st_get running-logged)" == "$m_started" ]] || log "PM の周が動いています（セッション ${m_session:-不明}）。終わるまで起こさず、出来事をためます。"
+          st_put running-logged "$m_started"
+        elif [[ "$m_state" == running ]]; then
+          notify_once "stale:$m_started" "ZERO：PM の周が終わっていない" \
+            "PM の周（セッション ${m_session:-不明}）が $(( (now - m_started) / 60 ))分たってもフラグを下ろしていません。止まったとみなして当番の PM の周を起こします（起きた周がフラグを引き継ぎ、前の周を止める）。続くなら、そのセッションを見てください。"
+          add_reason "前の PM の周（${m_session:-不明}）がフラグを下ろさないまま古くなった（止まったとみなして引き継ぐ）"
+        elif [[ "$m_state" == ended ]] && (( m_cont && m_ended > last )); then
+          add_reason "前の PM の周の続き"
+        fi
+        # 起こした周がフラグを立てるまでは、次を起こさない（ZERO_WAKE_START_SEC まで。何もせずに終えた周はフラグを立てない）。
+        # 起こしたときに見えていたフラグから、始めた時刻が変わっていなければ、まだ立てていない
+        k="$(st_get fire-mark)"
+        (( last > 0 && now - last < start_window )) && [[ "$k" =~ ^[0-9]+$ && "$k" == "$m_started" ]] && starting=1
         base=$(( last > cycle_at ? last : cycle_at ))
+        (( m_ended > base )) && base=$m_ended
+        if (( running )); then
+          :
         # 当番が上限で待っていても、ほかのメンバーの待ちが明けていれば、当番の周を起こして交代させる
-        if [[ -n "$wait" ]] && (( wait > now )) && [[ -z "$prev_duty" || "$prev_duty" == "$duty" ]] \
+        elif [[ -n "$wait" ]] && (( wait > now )) && [[ -z "$prev_duty" || "$prev_duty" == "$duty" ]] \
             && next="$(duty_next "$duty" "$duty_doc" "$now")" && [[ -n "$next" ]]; then
-          try_fire "$duty" "【起こし役】当番が上限で待っている間に、${next} の待ちが明けました（交代してください）"
+          (( starting )) || try_fire "$duty" "【起こし役】当番が上限で待っている間に、${next} の待ちが明けました（交代してください）"
         elif [[ -n "$wait" ]] && (( wait > now )); then
           stall_rc=12
           resume=$wait
         elif [[ -n "$prev_duty" && "$prev_duty" != "$duty" ]]; then
           try_fire "$duty" "【起こし役】当番の交代（${prev_duty}→${duty}）" force && st_put duty "$duty"
+        elif (( starting )); then
+          :
         elif [[ -s "$wake_dir/pending" ]]; then
           reasons="$(awk 'NR > 1 { printf "、" } { printf "%s", $0 }' "$wake_dir/pending" | cut -c1-900)"
           try_fire "$duty" "【起こし役】${reasons}"
