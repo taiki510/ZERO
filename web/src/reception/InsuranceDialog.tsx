@@ -5,8 +5,10 @@
 // - 保険を指さない「確認できなかった」は、主保険についてか公費についてかを必ず選ばせる。既定値で埋めない（13節の申し送り2）。
 // - 見出しの下に、対象の患者の患者ID・氏名・生年月日・性別を出す（同じ読みの患者を見分ける。UI-3-7。#657 の画面の確認の必須 M1）。
 // - 保険は番号・記号・期間まで出して見分ける。今の選択は、選んだときの版の番号で出す（#657 の画面の確認の必須 M2、HZ-145）。
+// - 操作の結果の知らせ（完了・注意・誤り）は、押したボタンのすぐ下に出し、見える所まで動かす。対話はスクロールするので、
+//   上端に出すと押した位置から見えず、記録できなかったのに閉じてしまう（UI-6-2・6-9、UI-4-7。#657 の画面の確認の必須 M6）。
 // 許可の判断はサーバーが行う（ADR-0005）。
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { NetworkError } from '../patients/api'
 import { rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
@@ -63,6 +65,11 @@ const unexpectedTexts = {
   clear: '保険の選択を外せたかどうか確かめられませんでした',
 } as const
 
+/** 知らせを出す場所（押したボタン）。M6。 */
+type MessageAt = 'select' | 'clear' | 'check'
+
+type Message = { readonly at: MessageAt; readonly kind: 'error' | 'warning' | 'done'; readonly text: string }
+
 /** 保険を指さない「確認できなかった」の対象（種類）か、保険の件。 */
 type Target = { kind: 'insurance'; insuranceId: string } | { kind: 'none'; targetKind: InsuranceKind }
 
@@ -100,7 +107,9 @@ export function InsuranceDialog({ row, onClose }: Props) {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [changed, setChanged] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState<{ kind: 'error' | 'warning' | 'done'; text: string } | null>(null)
+  const [message, setMessage] = useState<Message | null>(null)
+  /** 出した知らせの枠。出したら見える所まで動かす（M6）。 */
+  const messageRef = useRef<HTMLDivElement>(null)
   const [medical, setMedical] = useState<string | null>(null)
   const [publics, setPublics] = useState<readonly string[]>([])
   const [selectRequest, setSelectRequest] = useState(() => crypto.randomUUID())
@@ -194,22 +203,22 @@ export function InsuranceDialog({ row, onClose }: Props) {
         setSelectRequest(crypto.randomUUID())
         setChanged(true)
         const outside = r.value.members.filter((m) => m.validity === 'expired' || m.validity === 'not_yet_valid').length
-        if (mode === 'clear') setMessage({ kind: 'done', text: '保険の選択を外しました。' })
-        else setMessage({ kind: outside > 0 ? 'warning' : 'done', text: outside > 0 ? `保険を選びました。受付の診療日に期間外の保険が ${outside} 件あります。` : '保険を選びました。' })
+        if (mode === 'clear') setMessage({ at: mode, kind: 'done', text: '保険の選択を外しました。' })
+        else setMessage({ at: mode, kind: outside > 0 ? 'warning' : 'done', text: outside > 0 ? `保険を選びました。受付の診療日に期間外の保険が ${outside} 件あります。` : '保険を選びました。' })
         load()
         return
       }
       // サーバーの障害は、書けたかどうか分からない。requestId を保ち、送り直しても二重にしない（UI-6-2。M4）。
       if (r.problem.status >= 500) {
-        setMessage({ kind: 'error', text: unknownOutcomeTexts[mode] })
+        setMessage({ at: mode, kind: 'error', text: unknownOutcomeTexts[mode] })
         return
       }
       setSelectRequest(crypto.randomUUID())
-      setMessage({ kind: 'error', text: problemText(r.problem.type, r.problem.errors.publicExpenses ?? (mode === 'clear' ? '保険の選択を外せませんでした。内容を確かめてください。' : '選べませんでした。内容を確かめてください。')) })
+      setMessage({ at: mode, kind: 'error', text: problemText(r.problem.type, r.problem.errors.publicExpenses ?? (mode === 'clear' ? '保険の選択を外せませんでした。内容を確かめてください。' : '選べませんでした。内容を確かめてください。')) })
       if (r.problem.status === 409) load()
     } catch (error) {
       const text = failureText(error, unexpectedTexts[mode])
-      if (text !== '') setMessage({ kind: 'error', text: error instanceof NetworkError ? unknownOutcomeTexts[mode] : text })
+      if (text !== '') setMessage({ at: mode, kind: 'error', text: error instanceof NetworkError ? unknownOutcomeTexts[mode] : text })
     } finally {
       setBusy(false)
     }
@@ -240,7 +249,7 @@ export function InsuranceDialog({ row, onClose }: Props) {
         if (r.value.outcome === 'verified' && !r.value.insuranceVerificationRecorded) {
           notes.push('保険の「最後に確かめた日」は更新していません（保険の記録の権限がないため）。医事職員が保険の画面で確かめを記録してください。')
         }
-        setMessage({ kind: notes.length > 1 ? 'warning' : 'done', text: notes.join('') })
+        setMessage({ at: 'check', kind: notes.length > 1 ? 'warning' : 'done', text: notes.join('') })
         setOutcome(null)
         setMethod('')
         setTarget(null)
@@ -248,19 +257,35 @@ export function InsuranceDialog({ row, onClose }: Props) {
         return
       }
       if (r.problem.status >= 500) {
-        setMessage({ kind: 'error', text: unknownOutcomeTexts.check })
+        setMessage({ at: 'check', kind: 'error', text: unknownOutcomeTexts.check })
         return
       }
       setCheckRequest(crypto.randomUUID())
-      setMessage({ kind: 'error', text: problemText(r.problem.type, '資格確認を記録できませんでした。内容を確かめてください。') })
+      setMessage({ at: 'check', kind: 'error', text: problemText(r.problem.type, '資格確認を記録できませんでした。内容を確かめてください。') })
       if (r.problem.status === 409) load()
     } catch (error) {
       const text = failureText(error, unexpectedTexts.check)
-      if (text !== '') setMessage({ kind: 'error', text: error instanceof NetworkError ? unknownOutcomeTexts.check : text })
+      if (text !== '') setMessage({ at: 'check', kind: 'error', text: error instanceof NetworkError ? unknownOutcomeTexts.check : text })
     } finally {
       setBusy(false)
     }
   }
+
+  // 知らせを出したら、押したボタンの下の知らせが見えるように動かす（すでに見えていれば動かさない。M6）。
+  useEffect(() => {
+    const el = messageRef.current
+    if (message === null || el === null || typeof el.scrollIntoView !== 'function') return
+    el.scrollIntoView({ block: 'nearest' })
+  }, [message])
+
+  /** 押したボタンの下に出す知らせ（M6）。 */
+  const noticeAt = (at: MessageAt) =>
+    message !== null &&
+    message.at === at && (
+      <div ref={messageRef}>
+        <Notice kind={message.kind}>{message.text}</Notice>
+      </div>
+    )
 
   const serviceDate = loaded?.encounter.serviceDate ?? ''
   const validityText = (c: CandidateInsurance) => validityNote(validityOn(c.validFrom, c.validTo, serviceDate))
@@ -286,7 +311,6 @@ export function InsuranceDialog({ row, onClose }: Props) {
           </button>
         </Notice>
       )}
-      {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
       {loaded === null && loadError === null && <p>読み込んでいます…</p>}
       {loaded !== null && (
         <>
@@ -326,6 +350,7 @@ export function InsuranceDialog({ row, onClose }: Props) {
                     </button>
                   </div>
                 )}
+                {noticeAt('clear')}
               </section>
               <section aria-label="保険を選ぶ">
                 <h3>保険を選ぶ</h3>
@@ -376,6 +401,7 @@ export function InsuranceDialog({ row, onClose }: Props) {
                     </span>
                   )}
                 </div>
+                {noticeAt('select')}
               </section>
               <section aria-label="資格確認を記録する">
                 <h3>資格確認を記録する</h3>
@@ -447,6 +473,7 @@ export function InsuranceDialog({ row, onClose }: Props) {
                     資格確認を記録する
                   </button>
                 </div>
+                {noticeAt('check')}
               </section>
               {loaded.encounter.checks !== null && loaded.encounter.checks.length > 0 && (
                 <section aria-label="資格確認の記録">

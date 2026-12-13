@@ -389,3 +389,62 @@ describe('M5：診療日を YYYY/MM/DD で出す（UI-8-7）', () => {
     expect(screen.queryByText(/2026-12-04/)).toBeNull()
   })
 })
+
+describe('M6：操作の結果の知らせを、押したボタンのすぐ下に出し、見える所まで動かす（UI-6-2・6-9、UI-4-7）', () => {
+  /** 知らせが、押したボタンと同じ節の中で、ボタンより後ろにあること。 */
+  const expectBelowButton = (notice: HTMLElement, sectionName: string, buttonName: string) => {
+    const section = screen.getByRole('region', { name: sectionName })
+    expect(section.contains(notice)).toBe(true)
+    const button = within(section).getByRole('button', { name: buttonName })
+    expect(button.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+
+  it('M6：資格確認の送信の失敗・完了の知らせは「資格確認を記録する」の節の、ボタンの下に出て、見える所まで動かす', async () => {
+    const scrolled = vi.fn()
+    const original = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrolled
+    try {
+      fakeServer([networkDown, checkOk], { encounter: freshEncounter })
+      render(<InsuranceDialog row={row} onClose={() => undefined} />)
+      await fillCheck()
+      fireEvent.click(screen.getByRole('button', { name: '資格確認を記録する' }))
+      const failed = await screen.findByRole('alert')
+      expect(failed.textContent).toContain('資格確認を記録できたかどうか確かめられませんでした')
+      expectBelowButton(failed, '資格確認を記録する', '資格確認を記録する')
+      expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' })
+      expect(scrolled.mock.contexts.at(-1)).toBe(failed.parentElement)
+
+      fireEvent.click(screen.getByRole('button', { name: '資格確認を記録する' }))
+      const done = (await screen.findByText('資格確認を記録しました。')).closest('[role="status"]') as HTMLElement
+      expectBelowButton(done, '資格確認を記録する', '資格確認を記録する')
+      expect(scrolled.mock.contexts.at(-1)).toBe(done.parentElement)
+      // 対話の上端（見分けの行の下）には出さない。
+      expect(screen.getAllByRole('status')).toHaveLength(1)
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original
+    }
+  })
+
+  it('M6：保険の選択の失敗・完了の知らせは「保険を選ぶ」の節の、［この保険で受け付ける］の下に出る', async () => {
+    fakeServer([() => json({ type: 'about:blank', title: 'x', status: 500 }, 500), selectionOk], { encounter: freshEncounter })
+    render(<InsuranceDialog row={row} onClose={() => undefined} />)
+    fireEvent.click(within(await screen.findByRole('group', { name: /主保険（1つまで）/ })).getByRole('radio', { name: /保険者番号 06139998/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'この保険で受け付ける' }))
+    const failed = await screen.findByRole('alert')
+    expectBelowButton(failed, '保険を選ぶ', 'この保険で受け付ける')
+
+    fireEvent.click(screen.getByRole('button', { name: 'この保険で受け付ける' }))
+    const done = (await screen.findByText('保険を選びました。')).closest('[role="status"]') as HTMLElement
+    expectBelowButton(done, '保険を選ぶ', 'この保険で受け付ける')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('M6：［保険の選択を外す］の知らせは「今の選択」の節に出る（外した後はボタンが消えても、知らせは残る）', async () => {
+    fakeServer([() => json({ selectionId: 'sel-2', eligibility: 'none', members: [] }, 201)])
+    render(<InsuranceDialog row={row} onClose={() => undefined} />)
+    fireEvent.click(await screen.findByRole('button', { name: '保険の選択を外す' }))
+    const done = (await screen.findByText('保険の選択を外しました。')).closest('[role="status"]') as HTMLElement
+    expect(screen.getByRole('region', { name: '今の選択' }).contains(done)).toBe(true)
+    expect(screen.getByRole('region', { name: '保険を選ぶ' }).contains(done)).toBe(false)
+  })
+})
