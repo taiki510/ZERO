@@ -15,8 +15,8 @@
 | [0007](0007-clinical-support-layer-and-samd-boundary.md) | 診療支援層の二段の接続と、医療機器に当たりうる機能の分離 | 採用 | Notion 04・06・09 |
 | [0008](0008-ai-agent-development-organization.md) | AIエージェントの組織による開発と決裁権限 | 採用 | 2026-12-01 オーナー決定 |
 | [0009](0009-development-environment-and-ci.md) | 開発環境と自動検査の基本構成 | 採用 | M0で決定 |
-| [0010](0010-windows-linux-vm-host.md) | 開発とCIの実行基盤を、Windows端末上のLinux仮想マシンに置く | 採用（PMの起動の仕方は ADR-0011 で置き換え） | 2026-12-01 オーナー決定（ADR-0008 の実行場所を置き換え） |
-| [0011](0011-continuous-pm-with-usage-guard.md) | PMの定例サイクルを、使用量を見張りながら続けて回す | 採用 | 2026-12-01 オーナー指示（ADR-0010 の1日3回の起動を置き換え） |
+| [0010](0010-windows-linux-vm-host.md) | 開発とCIの実行基盤を、Windows端末上のLinux仮想マシンに置く | 採用（PMの起動の仕方は ADR-0011 で、PM と担当の置き場所はクラウドで動かしている間は ADR-0046 で置き換え） | 2026-12-01 オーナー決定（ADR-0008 の実行場所を置き換え） |
+| [0011](0011-continuous-pm-with-usage-guard.md) | PMの定例サイクルを、使用量を見張りながら続けて回す | 採用 | 2026-12-01 オーナー指示（ADR-0010 の1日3回の起動を置き換え）。PM の周の起こし方は、クラウドで動かしている間は ADR-0046 で置き換え |
 | [0012](0012-audit-transaction-and-hash-chain.md) | 監査ログと業務の書き込みのトランザクション、閲覧の記録の扱い、ハッシュ値の連鎖の共通方式 | 提案 | #80（T-03）、#56（OQ-01）の仮の方針 A |
 | [0013](0013-database-roles.md) | DBの利用者を、テーブルの所有者（スキーマ移行用）とアプリの実行用に分ける | 採用 | M2 で決定（#79） |
 | [0014](0014-tenant-settings-store.md) | 医療機関ごとの設定は、定義を持つモジュールと値を預かる設定モジュールに分ける | 提案 | #81（設計メモ `docs/specs/tenant-settings.md`） |
@@ -50,6 +50,8 @@
 | [0042](0042-lab-orders-nutrition-requests-placement.md) | 検査の指示と栄養指導の依頼を Orders に種類ごとの表で置き、「次回の受診時」は前回の受診日で読むときに結び付け、管理栄養士の一覧は Orders が読み、検査のセットは符号で持つ | 提案 | #532・#537（設計メモ `docs/specs/lab-orders-and-nutrition-requests.md`） |
 | [0043](0043-preinterview-placement-units-and-pre-examined-state.md) | 予診を Records に置き、測定の項目は単位と桁を変えない行で持ち、範囲の外の確かめを測定値の行に残し、受付の状態「予診済み」を足す | 提案 | #531（設計メモ `docs/specs/preinterview.md`） |
 | [0044](0044-care-support-data-as-tenant-export-section.md) | 診療支援層の保存先を、医療機関の書き出しの部分の1つとして書き出す | 提案 | #560（設計メモ `docs/specs/tenant-export.md` 17節） |
+| [0045](0045-lab-results-in-orders-and-untrusted-file-reading.md) | 検査結果を Orders に置き、外から来る結果のファイルは依存のない部品で全部を読んでから1つのトランザクションで入れる。今の形式は別のプロセスに隔離せず、隔離する時点の条件を決める | 提案 | #533（設計メモ `docs/specs/lab-results-import.md`） |
+| [0046](0046-cloud-pm-with-vm-waker-and-duty-rotation.md) | 自律開発の PM と担当をメンバーのアカウントのクラウドで動かし、仮想マシンの起こし役（GitHub の出来事で定期実行を API で起こす）と当番の交代（`docs/status/duty.md`）で回す | 採用 | #674・#687・#689・#691 |
 
 ## 書き方
 

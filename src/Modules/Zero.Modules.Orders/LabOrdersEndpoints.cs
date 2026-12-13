@@ -889,6 +889,13 @@ internal static class LabOrdersEndpoints
             return Conflict("lab-order-version-conflict", "検査の指示の版が変わっています。開き直してください");
         }
 
+        // 6. 生きている結果の結び付けがある指示は取り消せない（先に結び付けを取り消す。lab-results-import.md 5.4。DB のトリガーも拒む）。
+        if ((await store.OrdersWithResultsAsync([order.Id], ct)).Count > 0)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("lab-order-has-results", "結果が結び付いた検査の指示は取り消せません。先に結果の結び付けを取り消してください");
+        }
+
         // 7. 取消の行を足す。受付の状態は変えない（診察終了の後でも取り消せる。取消は下書きを作らない）。
         try
         {
@@ -976,6 +983,8 @@ internal static class LabOrdersEndpoints
                 destination = content.Destination,
                 items = ItemsJson(loaded.Items[content.Id], loaded.Releases, loaded.Tests, loaded.Current),
                 progress = nameof(LabOrderProgress.Ordered),
+                // 指示した医師が今の職員か（画面が［取消にする］を出すかの補助。lab-orders-ui.md 6.1。許可は取消の 403 not-order-author）。
+                authoredByMe = d.Order.Author == store.CurrentStaff.Value,
             });
         }).ToList();
     }
@@ -1015,6 +1024,7 @@ internal static class LabOrdersEndpoints
         var names = await StaffRefsAsync(staffDirectory,
             versions.Select(v => v.Author).Concat(drafts.Select(d => d.Author)).Concat(cancellations.Select(c => c.CancelledBy)), ct);
 
+        var withResults = await store.OrdersWithResultsAsync(versions.Select(v => v.LabOrderId).ToList(), ct);
         object VersionJson(LabVersionRow v)
         {
             var content = loaded.Contents[v.ContentId];
@@ -1029,7 +1039,10 @@ internal static class LabOrdersEndpoints
                 scheduledOn = content.ScheduledOn is DateOnly on ? Iso(on) : null,
                 destination = content.Destination,
                 items = ItemsJson(loaded.Items[content.Id], loaded.Releases, loaded.Tests, loaded.Current),
-                progress = nameof(LabOrderProgress.Ordered),
+                // 結果あり：生きている結果の結び付けがある（列に持たず読むときに決める。4.3節、lab-results-import.md 6.5）。
+                progress = withResults.Contains(v.LabOrderId) ? nameof(LabOrderProgress.ResultAvailable) : nameof(LabOrderProgress.Ordered),
+                // 指示した医師が今の職員か（画面の［取消にする］の出し分けの補助。lab-orders-ui.md 6節。許可は取消の 403 not-order-author）。
+                authoredByMe = orders.Single(o => o.Id == v.LabOrderId).Author == staff,
             };
         }
 

@@ -58,6 +58,7 @@ Zero.Api     →  すべて（組み立てるだけ）
 - 同じ理由で、Audit が読む「いまの利用者」の口（`ICurrentUser`）も Kernel に置く。Access に置くと Audit → Access → Audit の循環になる。Access は実装を DI に登録するだけで、Audit は Access を参照しない。
 - 新しいモジュール（M3 の診療録・受付・処方など）は、Kernel・Audit・Access・Patients を参照してよい。M3 の設計メモで向きを足す。
   - M2.5 で Reception・Records・BillingLink と模擬の相手 `Zero.ReceiptSystem.Mock` を足した（`Patients ← Reception ← Records ← BillingLink`。`docs/specs/visit-flow.md` 4.1節、ADR-0023）。
+  - M3-04（#533）で、検査結果のファイルの読みの部品 `Zero.LabResultFiles` を足した（`Orders → Zero.LabResultFiles`。部品は何も参照しない。`docs/specs/lab-results-import.md` 3.2節、ADR-0045）。
 - この向きは、各プロジェクトの参照を読む自動テスト（#82 で置く。`tests/Zero.Api.Tests` で、アセンブリの参照の一覧を上の表と比べる）で確かめる。
 
 ## 4. 公開する型とメソッドの概略

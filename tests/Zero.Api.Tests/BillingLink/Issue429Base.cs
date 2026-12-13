@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -114,6 +115,14 @@ public abstract class Issue429Base : BillingLinkTestBase
             _admins[s.Tenant.Id] = admin = await LoginStaffAsync(s.Tenant, "test-user-21", "架空 管理者", Role.Admin);
         return admin;
     }
+
+    /// <summary>
+    /// 患者番号（ZERO が登録の順に振る短い数字）が、本文に独立した語として出ていないことを確かめる。日付から作る識別子
+    /// （<c>20261213-00001</c> など）の数字の並びの一部が患者番号と同じでも、患者番号を返したことにはならないので、前後が英数字に
+    /// 続くものは数えない（2026-12-13 に、患者番号 13 と日付が重なって落ちた。#703）。
+    /// </summary>
+    protected static void AssertNumberNotShown(string number, string text) =>
+        Assert.DoesNotMatch(new Regex($"(?<![0-9A-Za-z]){Regex.Escape(number)}(?![0-9A-Za-z])"), text);
 
     /// <summary>JSON の中の文字列と数の値を、逃がし書き（\uXXXX）にせず元の文字のまま並べた文字列にする（語が含まれるかを比べるため。全角の空白も逃がされるので ToJsonString は使えない）。</summary>
     protected static string Plain(JsonNode? node) => node switch

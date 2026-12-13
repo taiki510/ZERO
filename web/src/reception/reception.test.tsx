@@ -605,3 +605,37 @@ describe('画面R2：受付を作る（REQ-103 の2〜4・6・7、visit-flow.md 
     expect(screen.queryByRole('button', { name: '受付する' })).toBeNull()
   })
 })
+
+describe('画面R1：本日の検査あり（#532、lab-orders-ui.md 8節。REQ-410 の5）', () => {
+  it('REQ-410-5：labDueCount が1以上の行の状態の列に「本日の検査あり」を出し、0 の行・取消の行には出さない。見出しの件数が合い、0件でも「0件」と出る', async () => {
+    fakeServer({
+      lists: [
+        () =>
+          json(
+            listBody([
+              row(taro, { labDueCount: 2 }),
+              row(taro2, { encounterId: 'e-2', labDueCount: 0 }),
+              row(hanako, { encounterId: 'e-3', status: 'cancelled', labDueCount: 1 }),
+            ]),
+          ),
+      ],
+    })
+    renderWorkspace()
+    await openReception()
+    const rows = screen.getAllByRole('row').slice(1)
+    const status = (r: HTMLElement) => within(r).getAllByRole('cell')[10].textContent
+    expect(status(rows[0])).toBe('受付済み本日の検査あり')
+    expect(status(rows[1])).toBe('受付済み')
+    expect(status(rows[2])).toBe('取消')
+    // 行に指示の数を出さない（項目の数と読み違えないため）
+    expect(rows[0].textContent).not.toContain('2件')
+    expect(screen.getByTestId('lab-due-total').textContent).toBe('本日の検査あり：1件')
+    cleanup()
+
+    fakeServer({ lists: [() => json(listBody([row(taro, { labDueCount: 0 })]))] })
+    renderWorkspace()
+    await openReception()
+    expect(screen.getByTestId('lab-due-total').textContent).toBe('本日の検査あり：0件')
+  })
+})
+

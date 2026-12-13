@@ -37,6 +37,11 @@ if [[ -f /etc/systemd/system/zero-pm-cycle.timer ]]; then
 fi
 sudo rm -f /etc/systemd/system/zero-pm-cycle.timer /etc/systemd/system/zero-pm-cycle.service
 
+if systemctl is-active --quiet zero-cloud-wake.service 2>/dev/null; then
+  echo "クラウドの PM の周を起こす起こし役（zero-cloud-wake）が動いています。クラウドの PM と重なるので、先に起こし役と定期実行を止めてください（docs/process/host-setup.md の「クラウドへの切り替えと戻し方」）。" >&2
+  exit 1
+fi
+
 unit="/etc/systemd/system/zero-pm-loop.service"
 before="$(cat "$unit" 2>/dev/null || true)"
 sudo tee "$unit" >/dev/null <<EOF

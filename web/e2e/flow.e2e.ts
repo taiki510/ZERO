@@ -12,6 +12,7 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
+import { snap } from './support/album.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
@@ -40,6 +41,11 @@ async function logout(page: Page): Promise<void> {
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '業務の行き先' })
 
+/** 撮影集（#665）の場面を撮る。1本目の試験だけが撮る（2本目は同じ場面が続くため）。ふだんの通し試験では何もしない。 */
+type Shoot = (name: string) => Promise<void>
+const noShots: Shoot = async () => {}
+const shotsOf = (page: Page): Shoot => (name) => snap(page, name)
+
 /** 準備：架空の患者を1人登録する（流れの外。API）。患者IDを返す。 */
 async function prepare(page: Page, kana: string): Promise<{ number: string; patientId: string }> {
   const r = await api(page, 'POST', '/api/patients', {
@@ -57,12 +63,13 @@ async function prepare(page: Page, kana: string): Promise<{ number: string; pati
 }
 
 /** 医事職員：患者を探して選び、受付する。 */
-async function searchAndAccept(page: Page, kana: string, number: string): Promise<string> {
+async function searchAndAccept(page: Page, kana: string, number: string, shoot: Shoot = noShots): Promise<string> {
   await nav(page).getByRole('button', { name: '患者を探す（F2）' }).click()
   await page.getByLabel('カナ（先頭から）').fill(kana)
   await page.getByRole('button', { name: '探す', exact: true }).click()
   const found = page.getByRole('row', { name: new RegExp(`患者ID ${number}`) })
   await expect(found).toHaveCount(1)
+  await shoot('patient-search')
   await found.press('Enter')
   await expect(page.getByRole('heading', { name: new RegExp(`患者ID ${number}`) }).first()).toBeVisible()
   // 開いている患者は帯に常に出る（#88）。
@@ -73,23 +80,27 @@ async function searchAndAccept(page: Page, kana: string, number: string): Promis
   await panel.getByRole('radio', { name: '内科', exact: true }).check()
   await panel.getByLabel('担当医*').selectOption({ index: 1 })
   await panel.getByRole('radio', { name: '初診' }).check()
+  await shoot('reception-create')
   const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/encounters')
   await panel.getByRole('radio', { name: '初診' }).press('Enter')
   const encounterId = String(((await (await created).json()) as { encounterId: string }).encounterId)
   await expect(page.getByText(new RegExp(`受付しました：患者ID ${number}`))).toBeVisible()
+  await shoot('reception-done')
   return encounterId
 }
 
 /** 医師：受付一覧から診察画面を開き、診察を始め、SOAP を書いて保存し、確かめて確定する。 */
-async function examine(page: Page, kana: string, number: string): Promise<void> {
+async function examine(page: Page, kana: string, number: string, shoot: Shoot = noShots): Promise<void> {
   await nav(page).getByRole('button', { name: '受付一覧' }).click()
   const row = page.getByRole('row').filter({ hasText: kana })
   await expect(row).toContainText('受付済み')
+  await shoot('reception-list')
   await row.click()
   await row.press('Enter')
   await expect(page.getByRole('heading', { name: new RegExp(`診察\\s対象：患者ID ${number}`) })).toBeVisible()
   await page.getByRole('button', { name: '診察を始める' }).click()
   await expect(page.getByText('診察中', { exact: true }).first()).toBeVisible()
+  await shoot('exam-started')
 
   await page.getByLabel('S（患者の訴え）').fill('架空の訴え：数日前からのだるさ')
   await page.getByLabel('O（診察・検査で分かったこと）').fill('架空の所見：特記なし')
@@ -102,21 +113,24 @@ async function examine(page: Page, kana: string, number: string): Promise<void> 
     await expect(page.locator('.save-state')).toContainText('保存しました', { timeout: 2000 })
   }).toPass({ timeout: 30000 })
   await expect(saveButton).toBeDisabled()
+  await shoot('soap-draft-saved')
 
   await page.getByRole('button', { name: '内容を確かめて確定する' }).click()
   const dialog = page.getByRole('dialog', { name: '記録を確定する' })
   await expect(dialog).toContainText(`患者ID ${number}`)
   await expect(dialog).toContainText('架空の計画：1週間後に再診')
+  await shoot('record-confirm-dialog')
   await dialog.getByRole('button', { name: '確定する' }).click()
   await expect(dialog).toBeHidden()
   await expect(page.getByText(/記録：確定（確定：/)).toBeVisible()
   await expect(page.getByText('診察終了', { exact: true }).first()).toBeVisible()
   // 確定した版は画面からも書き換えられない：入力欄は出ない。
   await expect(page.getByLabel('S（患者の訴え）')).toHaveCount(0)
+  await shoot('record-confirmed')
 }
 
 /** 医事職員：会計連携を開いて、レセコンの患者番号を対応づける。送信の確かめの画面を開く直前まで。 */
-async function openBillingAndLink(page: Page, kana: string, number: string, external: string): Promise<void> {
+async function openBillingAndLink(page: Page, kana: string, number: string, external: string, shoot: Shoot = noShots): Promise<void> {
   await nav(page).getByRole('button', { name: '受付一覧' }).click()
   const row = page.getByRole('row').filter({ hasText: kana })
   await expect(row).toContainText('診察終了')
@@ -128,6 +142,7 @@ async function openBillingAndLink(page: Page, kana: string, number: string, exte
   await page.getByRole('button', { name: '対応づける…' }).click()
   const linkDialog = page.getByRole('dialog', { name: 'レセコンの患者番号を対応づける' })
   await expect(linkDialog).toContainText(`ZERO の患者：患者ID ${number}`)
+  await shoot('billing-link-dialog')
   await linkDialog.getByRole('button', { name: '対応づける', exact: true }).click()
   // 99007 のような故障の値は、1つの医療機関で1人にしか付けられない。同じ環境で2回流したときは、原因が分かるように止める。
   const alreadyUsed = page.getByText(/既に別の患者に対応づけられています/)
@@ -139,49 +154,55 @@ async function openBillingAndLink(page: Page, kana: string, number: string, exte
   await expect(page.getByText(/未確認：レセコンの患者情報とは照らしていません/)).toBeVisible()
 }
 
-async function send(page: Page, external: string): Promise<void> {
+async function send(page: Page, external: string, shoot: Shoot = noShots): Promise<void> {
   const state = page.getByRole('region', { name: /2\. 会計連携の状態/ })
   await state.getByRole('button', { name: '送信の内容を確かめる…' }).click()
   const dialog = page.getByRole('dialog', { name: '会計連携に送信する' })
   await expect(dialog).toContainText(`送る内容：レセコンの患者番号 ${external}（未確認）`)
   await expect(dialog).toContainText('確定した記録：あり')
+  await shoot('billing-send-dialog')
   await dialog.getByRole('button', { name: '送信する' }).click()
   await expect(dialog).toBeHidden()
 }
 
 test('M2.5 一本の流れ：患者を探して選び→受付→診察→SOAPの下書き→確定→送信→受理（医事職員と医師）', async ({ page }) => {
   test.setTimeout(240000)
+  const shoot = shotsOf(page)
   await page.goto('/')
+  await page.getByRole('form', { name: 'ログイン' }).waitFor()
+  await shoot('login')
   await loginByScreen(page, 'dev-clerk')
   // 帯に、利用者の氏名・職種とロック・ログアウトが出る（#185）。
   await expect(page.getByRole('banner')).toContainText('事務')
   const kana = uniqueKana()
   const { number } = await prepare(page, kana)
-  const encounterId = await searchAndAccept(page, kana, number)
+  const encounterId = await searchAndAccept(page, kana, number, shoot)
   await logout(page)
 
   await loginByScreen(page, 'dev-doctor')
-  await examine(page, kana, number)
+  await examine(page, kana, number, shoot)
   await logout(page)
 
   await loginByScreen(page, 'dev-clerk')
   const external = `ZQ${Date.now().toString(36).toUpperCase()}`
-  await openBillingAndLink(page, kana, number, external)
+  await openBillingAndLink(page, kana, number, external, shoot)
   // 本文の患者が受付の患者と違う送信は断られ、何も送られない（HZ-106。#246 の申し送り1）。画面はこの状態のまま、正しい送信ができる。
   const other = await prepare(page, uniqueKana())
   const mismatched = await api(page, 'POST', `/api/encounters/${encounterId}/billing-submissions`, { idempotencyKey: crypto.randomUUID(), patientId: other.patientId })
   expect(mismatched.status).toBe(409)
-  await send(page, external)
+  await send(page, external, shoot)
   const state = page.getByRole('region', { name: /2\. 会計連携の状態/ })
   await expect(state).toContainText(/レセコンが受け付けました（レセコンの受付：.+）。レセコンで会計を進めてください/)
   const ledger = page.getByRole('table', { name: /送信と照会の記録/ }).getByRole('row')
   await expect(ledger).toHaveCount(2)
   await expect(ledger.nth(1)).toContainText('受理')
+  await shoot('billing-accepted')
 
   await page.getByRole('button', { name: '受付一覧に戻る' }).click()
   const row = page.getByRole('row').filter({ hasText: kana })
   await expect(row).toContainText('会計待ち')
   await expect(row).toContainText('受理')
+  await shoot('reception-list-after-billing')
 })
 
 test('REQ-503：相手が「不明」を返す流れ：送信が不明→照会も不明→もう一度の照会で受理。二重に登録しない', async ({ page }) => {
