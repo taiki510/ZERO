@@ -9,6 +9,8 @@ const shot = (spec: string, test: string, seq: number, name: string): FlowRecord
   kind: 'shot',
   spec,
   test,
+  testId: `${spec}-${test}`,
+  testIndex: 1,
   seq,
   name,
   files: [`flows/${spec}/01-0${seq}-${name}-1920x1080.png`, `flows/${spec}/01-0${seq}-${name}-1366x768.png`],
@@ -52,7 +54,7 @@ describe('Issue665 撮影集：見本とアプリの流れを、2つの画面の
     const pages = renderAlbum({ createdAt: meta.createdAt, commit: 'zzz', runUrl: 'https://example.com/x' }, [
       { name: 'evil', files: ['../secret.png', 'mocks/ok-1366x768.png', 'https://example.com/a.png', 'mocks/a.svg'] },
     ], [
-      { kind: 'shot', spec: '../x', test: 't', seq: 1, name: 'n', files: ['flows/../x/a.png'] },
+      { kind: 'shot', spec: '../x', test: 't', testId: 't', testIndex: 1, seq: 1, name: 'n', files: ['flows/../x/a.png'] },
     ])
     const all = [...pages.values()].join('\n')
     expect(all).not.toContain('secret')

@@ -21,8 +21,10 @@ export const test = base.extend<{ restrictedToApp: void; albumLastScreen: void }
       await use()
       if (albumDir() === undefined) return
       if (shotsIn(testInfo) === 0 && testInfo.status !== 'skipped' && !page.isClosed()) {
-        // 撮れなくても試験の結果は変えない（撮影集の欠けとして残る）
-        await snap(page, 'last', testInfo).catch(() => undefined)
+        // 撮れなくても試験の結果は変えない（撮影集の欠けとして残る）。撮れなかった理由は記録に出す（黙って欠かさない）。
+        await snap(page, 'last', testInfo).catch((e: unknown) => {
+          console.error(`撮影集：最後の画面を撮れませんでした（${testInfo.title}）: ${e instanceof Error ? e.message : String(e)}`)
+        })
       }
       recordResult(testInfo)
     },
