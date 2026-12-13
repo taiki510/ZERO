@@ -343,7 +343,7 @@ export function RewritePanel({
               </p>
               {chosen.voidedAddendumCount > 0 && (
                 <Notice kind="warning">
-                  この記録には取消した追記が{chosen.voidedAddendumCount}件ありました。追記は写されません。追記の内容が {patient.name} さんにも要るときは、書き直した記録を確定した後に、改めて追記してください。
+                  この記録には取消した追記が{chosen.voidedAddendumCount}件ありました。追記は写されません。取消した追記の中身は、{chosen.patient.name} さんの過去の記録で［取消を表示］に印を付けて絞り込むと読めます。追記の内容が {patient.name} さんにも要るときは、書き直した記録を確定した後に、改めて追記してください。
                 </Notice>
               )}
               <p>

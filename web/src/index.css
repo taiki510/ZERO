@@ -1240,3 +1240,48 @@ fieldset.form-row > legend.label {
   display: block;
   padding: 0.1rem 0;
 }
+
+/* ---- 確定した記録への追記（#548。docs/specs/record-addenda.md 9節） ---- */
+
+/* 追記は1件ずつ、左の縦線と字下げで元の本文と見分ける（診察のときの所見と、後から分かったことを読み違えない。UI-8-1。#548 の画面の確認の必須5）。 */
+.addendum {
+  margin: 0.5rem 0 0.5rem 1.25rem;
+  padding: 0.25rem 0.75rem;
+  border-left: 4px solid #2f5d8a;
+  background: #f4f8fb;
+}
+
+/* 追記の見出しの行（いつ・誰が書いたか）は本文と同じ大きさ、欄の名前は補足の文字の下限（14px）以上にする（UI-8-1）。 */
+.addendum h5 {
+  margin: 0.25rem 0;
+  font-size: 1rem;
+}
+
+.addendum h6 {
+  margin: 0.5rem 0 0.125rem;
+  font-size: 0.9375rem;
+}
+
+.addenda-badge {
+  font-weight: bold;
+}
+
+/* 追記の下書きは、記録の下書きと同じく破線の枠・黄系の淡い背景（ui-guidelines 4節、UI-4-2。#548 の画面の確認の必須4）。 */
+.addendum.addendum-draft {
+  border: 2px dashed #8a6d00;
+  background: #fffbe6;
+}
+
+.addendum-draft .soap-box {
+  margin: 0.5rem 0;
+}
+
+.addendum-draft .soap-box textarea {
+  min-height: 5rem;
+}
+
+/* 取消した追記：ほかの取消した記録と同じ灰系の背景と、見出しの帯（打ち消し線は使わない。ui-guidelines 4節）。 */
+.addendum.voided {
+  border-left-color: #555;
+  background: #ececec;
+}

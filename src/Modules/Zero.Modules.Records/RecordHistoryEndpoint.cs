@@ -157,7 +157,7 @@ internal static partial class RecordsEndpoints
         // 他の職員の追記の下書きは otherDrafts に元の記録の ID を添えて出す（中身・時刻を返さない）。
         (List<object> Rows, int VoidedCount) AddendaOf(ClinicalRecordRow original)
         {
-            var (finalizedRows, voidedCount) = FinalizedAddendaOf(original.Id, addenda, versions, voidings, names, withVoided);
+            var (finalizedRows, voidedCount) = FinalizedAddendaOf(original.Id, addenda, versions, voidings, names, staff, withVoided);
             foreach (var addendum in addenda.Where(a => a.AddendumOfRecordId == original.Id).OrderBy(a => a.CreatedAt).ThenBy(a => a.Id.Value))
             {
                 foreach (var d in drafts.Where(d => d.RecordId == addendum.Id && d.Author == staff))
@@ -166,6 +166,7 @@ internal static partial class RecordsEndpoints
                     {
                         recordId = addendum.Id.Value,
                         status = "draft",
+                        writtenByMe = true,
                         versionId = (Guid?)null,
                         versionNumber = d.VersionNumber,
                         attemptNumber = (int)d.AttemptNumber,

@@ -742,7 +742,7 @@ internal static partial class RecordsEndpoints
                     plan = v.Plan,
                     voiding = VoidingJson(voidings.SingleOrDefault(x => x.RecordId == record.Id), names),
                     rewriteOf = RewriteOf(record),
-                    addenda = FinalizedAddendaOf(record.Id, addenda, versions, voidings, names, includeVoided: true).Rows,
+                    addenda = FinalizedAddendaOf(record.Id, addenda, versions, voidings, names, staff, includeVoided: true).Rows,
                 });
             }
 

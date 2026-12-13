@@ -6,8 +6,9 @@ import { useEffect, useRef, useState } from 'react'
 import { ForbiddenError, staffName, type PatientDetail, type StaffRef } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { Dialog, Notice } from '../patients/ui'
-import { addendumBand, addendumBillingNote, staleVersionNote } from './addendumFormat'
+import { addendumBand, addendumBillingNote, liveAddendaBadge, staleVersionNote } from './addendumFormat'
 import { PatientLine, ReasonDialogFrame, ReasonField, VoidedContent } from './CorrectionParts'
+import { revealBelowHeader } from './reveal'
 import {
   allBlank,
   createAddendum,
@@ -64,6 +65,8 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
+type Message = { readonly kind: 'done' | 'error' | 'warning'; readonly text: string }
+
 /** 追記の、中身のある欄だけ（追記の多くは1欄。空の欄は出さない）。 */
 function AddendumSoap({ soap }: { soap: Soap }) {
   return (
@@ -81,7 +84,16 @@ function AddendumSoap({ soap }: { soap: Soap }) {
 export function AddendaSection({ original, patient, encounterId, addenda, myDrafts, otherDraftAuthors, hiddenVoidedCount = 0, canWrite, onChanged, onDirtyChange }: Props) {
   const failure = useFailureText()
   const [creating, setCreating] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
+  const [message, setMessage] = useState<Message | null>(null)
+  // 操作の結果は、押した元の記録のカードの中（この節）に出し、そこまで画面を動かしてフォーカスを移す（UI-6-2。#548 の画面の確認の必須2）。
+  const noticeRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (message === null) return
+    revealBelowHeader(noticeRef.current)
+    noticeRef.current?.focus({ preventScroll: true })
+  }, [message])
+  // 作った追記の下書きの S の欄にフォーカスを置く（UI-7-4。#548 の画面の確認の推奨1）。
+  const [createdId, setCreatedId] = useState<string | null>(null)
   const [voidTarget, setVoidTarget] = useState<{ addendum: AddendumEntry; requestId: string; sending: boolean; error: string | null } | null>(null)
   const live = addenda.filter((a) => a.status === 'finalized' && a.voiding === null)
   const voided = addenda.filter((a) => a.status === 'finalized' && a.voiding !== null)
@@ -89,6 +101,7 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
 
   const startAddendum = async () => {
     setMessage(null)
+    setCreatedId(null)
     setCreating(true)
     createRequest.current ??= newRequestId()
     try {
@@ -97,26 +110,27 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
       if (!r.ok) {
         switch (r.problem.type) {
           case 'open-draft-exists':
-            setMessage('この記録には、確定していないあなたの追記があります。下に出ている下書きに書いてください。')
+            setMessage({ kind: 'warning', text: 'この記録には、確定していないあなたの追記があります。下に出ている下書きに書いてください。' })
             break
           case 'version-not-latest':
-            setMessage('この記録には、画面で見ている版より新しい版があります（別の画面で訂正した可能性があります）。一覧を読み直しました。もう一度［追記する］を押してください。')
+            setMessage({ kind: 'warning', text: 'この記録には、画面で見ている版より新しい版があります（別の画面で訂正した可能性があります）。一覧を読み直しました。もう一度［追記する］を押してください。' })
             break
           case 'record-voided':
-            setMessage('この記録は取消されているため、追記できません。')
+            setMessage({ kind: 'error', text: 'この記録は取消されているため、追記できません。' })
             break
           case 'record-context-mismatch':
-            setMessage('この画面は、開いている患者・受付と合いません。追記を作っていません。受付一覧から開き直してください。')
+            setMessage({ kind: 'error', text: 'この画面は、開いている患者・受付と合いません。追記を作っていません。受付一覧から開き直してください。' })
             break
           default:
-            setMessage(r.problem.status === 403 ? '追記を書けるのは医師だけです。' : '追記を始められませんでした。開き直して、もう一度試してください。')
+            setMessage({ kind: 'error', text: r.problem.status === 403 ? '追記を書けるのは医師だけです。' : '追記を始められませんでした。開き直して、もう一度試してください。' })
         }
         await onChanged()
         return
       }
+      setCreatedId(r.value.recordId)
       await onChanged()
     } catch (error) {
-      setMessage(failure(error, '追記を始められませんでした'))
+      setMessage({ kind: 'error', text: failure(error, '追記を始められませんでした') })
     } finally {
       setCreating(false)
     }
@@ -134,22 +148,28 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
           return
         }
         setVoidTarget(null)
-        setMessage(r.problem.type === 'not-record-author' ? '追記を取消できるのは、その追記を書いた医師だけです。' : '追記を取消できませんでした。一覧を読み直しました。')
+        setMessage({
+          kind: 'error',
+          text: r.problem.type === 'not-record-author' ? '追記を取消できるのは、その追記を書いた医師だけです。' : '追記を取消できませんでした。一覧を読み直しました。',
+        })
         await onChanged()
         return
       }
       setVoidTarget(null)
-      setMessage('追記を取消しました。')
+      setMessage({ kind: 'done', text: `${original.label}への追記（書いた職員：${staffName(t.addendum.author)}）を取消しました。元の記録は変わりません。` })
       await onChanged()
     } catch (error) {
       setVoidTarget(null)
-      setMessage(error instanceof ForbiddenError ? '追記を取消できるのは、その追記を書いた医師だけです。' : failure(error, '追記を取消できませんでした'))
+      setMessage({
+        kind: 'error',
+        text: error instanceof ForbiddenError ? '追記を取消できるのは、その追記を書いた医師だけです。' : failure(error, '追記を取消できませんでした'),
+      })
     }
   }
 
   return (
     <section className="addenda" aria-label={`${original.label}の追記`} data-original-record-id={original.recordId}>
-      {live.length > 0 && <p className="addenda-badge">追記あり（{live.length}件）</p>}
+      {liveAddendaBadge(addenda) !== null && <p className="addenda-badge">{liveAddendaBadge(addenda)}</p>}
       {otherDraftAuthors.length > 0 && (
         <p className="field-hint">
           他の医師（{otherDraftAuthors.map(staffName).join('、')}）が、この記録に追記を書いています（確定前）。中身は書いた医師だけが見られます。
@@ -162,7 +182,8 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
           </h5>
           {staleVersionNote(a, original.versionNumber) !== null && <p className="field-hint">{staleVersionNote(a, original.versionNumber)}</p>}
           <AddendumSoap soap={a} />
-          {canWrite && (
+          {/* 追記を取消せるのは書いた医師だけなので、書き手にだけ出す（表示の補助。最後はサーバーの 403。#548 の画面の確認の必須2） */}
+          {canWrite && a.writtenByMe && (
             <div className="form-actions">
               <span className="spacer" />
               <button type="button" className="danger" onClick={() => setVoidTarget({ addendum: a, requestId: newRequestId(), sending: false, error: null })}>
@@ -177,7 +198,7 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
           <summary>取消した追記（{voided.length}件）</summary>
           {voided.map((a) => (
             <article key={a.recordId} className="addendum voided" data-addendum-record-id={a.recordId}>
-              <h5>
+              <h5 className="voided-band">
                 {addendumBand(a)}　書いた職員：{staffName(a.author)}
               </h5>
               {a.voiding !== null && <VoidedContent voiding={a.voiding} soap={a} />}
@@ -196,6 +217,7 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
           encounterId={encounterId}
           onChanged={onChanged}
           onDirtyChange={onDirtyChange}
+          focusOnMount={createdId === d.recordId}
         />
       ))}
 
@@ -207,7 +229,9 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
           <span className="field-hint">確定した記録は書き換わりません。後から分かったことを、この記録に結び付けて足します。</span>
         </div>
       )}
-      {message !== null && <Notice kind="info">{message}</Notice>}
+      <div ref={noticeRef} tabIndex={-1} className="addenda-notice">
+        {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
+      </div>
 
       {voidTarget !== null && (
         <ReasonDialogFrame
@@ -242,6 +266,7 @@ function AddendumDraftEditor({
   encounterId,
   onChanged,
   onDirtyChange,
+  focusOnMount,
 }: {
   draft: AddendumDraftCard
   original: AddendaOriginal
@@ -249,6 +274,8 @@ function AddendumDraftEditor({
   encounterId: string
   onChanged: () => Promise<void> | void
   onDirtyChange?: (dirty: boolean) => void
+  /** ［追記する］で作ったばかりの下書きなら、S の欄にフォーカスを置く（UI-7-4）。 */
+  focusOnMount: boolean
 }) {
   const failure = useFailureText()
   const [form, setForm] = useState<Soap>({ subjective: draft.subjective, objective: draft.objective, assessment: draft.assessment, plan: draft.plan })
@@ -260,6 +287,19 @@ function AddendumDraftEditor({
   const [error, setError] = useState<string | null>(null)
   // 追記の多くは S か O の1欄で足りるので、A・P は既定で畳む（中身があれば開く。record-addenda.md 9節）。
   const [showAll, setShowAll] = useState(draft.assessment !== '' || draft.plan !== '')
+  const subjectiveRef = useRef<HTMLTextAreaElement>(null)
+  const assessmentRef = useRef<HTMLTextAreaElement>(null)
+  const focusFirst = useRef(focusOnMount)
+  useEffect(() => {
+    if (focusFirst.current) subjectiveRef.current?.focus()
+    focusFirst.current = false
+  }, [])
+  // ［A（評価）・P（計画）の欄も開く］を押したら、開いた A の欄にフォーカスを移す（押したボタンは消えるため。UI-7-4）。
+  const focusAssessment = useRef(false)
+  useEffect(() => {
+    if (showAll && focusAssessment.current) assessmentRef.current?.focus()
+    focusAssessment.current = false
+  }, [showAll])
   const isCorrection = draft.versionNumber >= 2
   const dirty = soapFields.some((f) => form[f] !== saved[f]) || (isCorrection && reason !== savedReason)
 
@@ -380,11 +420,12 @@ function AddendumDraftEditor({
       {stale !== null && <Notice kind="warning">{stale}。今の版の中身を読み直してから確定してください。</Notice>}
       <p className="field-hint">{addendumBillingNote}</p>
       {fields.map((f) => (
-        <div key={f} className="soap-field">
+        <div key={f} className="soap-box">
           <label htmlFor={`addendum-${draft.recordId}-${f}`}>{soapLabels[f]}</label>
           <textarea
             id={`addendum-${draft.recordId}-${f}`}
-            rows={3}
+            ref={f === 'subjective' ? subjectiveRef : f === 'assessment' ? assessmentRef : undefined}
+            rows={4}
             value={form[f]}
             maxLength={fieldMaxLength}
             onChange={(e) => setForm({ ...form, [f]: e.target.value })}
@@ -392,7 +433,13 @@ function AddendumDraftEditor({
         </div>
       ))}
       {!showAll && (
-        <button type="button" onClick={() => setShowAll(true)}>
+        <button
+          type="button"
+          onClick={() => {
+            focusAssessment.current = true
+            setShowAll(true)
+          }}
+        >
           A（評価）・P（計画）の欄も開く
         </button>
       )}

@@ -17,3 +17,19 @@ export function staleVersionNote(a: Pick<AddendumEntry, 'addendumOfVersionNumber
 
 /** 追記ではなく指示で入れるものの注意（AD-6。record-addenda.md 3.6）。 */
 export const addendumBillingNote = '会計に関わる内容（行った検査・処方など）は、追記ではなく指示で入れてください。追記は会計に送られません。'
+
+/** AD-3：有効な（取消していない、確定した）追記の件数の印。なければ null。元の記録の見出しの行とカードの中の両方に出す。 */
+export function liveAddendaBadge(addenda: readonly Pick<AddendumEntry, 'status' | 'voiding'>[]): string | null {
+  const n = addenda.filter((a) => a.status === 'finalized' && a.voiding === null).length
+  return n > 0 ? `追記あり（${n}件）` : null
+}
+
+/** AD-5 の文の、追記ごとの書き手と状態（「架空 医師（確定）」「あなた（下書き）」）。 */
+export function liveAddendumWho(who: string, status: 'finalized' | 'draft'): string {
+  return `${who}（${status === 'draft' ? '下書き' : '確定'}）`
+}
+
+/** AD-5：有効な追記がある元の記録の取消を止めたときの文（record-addenda.md 9節）。 */
+export function liveAddendaText(who: readonly string[]): string {
+  return `この記録には有効な追記が${who.length}件あります（${who.join('、')}）。取消すには、追記を書いた医師が先に追記を取消（下書きなら破棄）してください。この記録はまだ取消されていません。`
+}

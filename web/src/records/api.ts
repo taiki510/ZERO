@@ -94,6 +94,8 @@ export type AddendumEntry = Soap & {
   readonly versionId: string | null
   readonly versionNumber: number
   readonly author: StaffRef
+  /** 追記を書いた職員が今の職員か（［この追記を取消にする］を書き手にだけ出す表示の補助。許可はサーバーの 403 が決める）。 */
+  readonly writtenByMe: boolean
   readonly finalizedAt: string | null
   readonly finalizedBy: StaffRef | null
   /** 追記を書き始めたときの元の版の番号（追記の訂正の後も変わらない。AD-4）。 */
@@ -119,6 +121,8 @@ function addendumEntry(value: unknown): AddendumEntry {
     versionId: typeof a.versionId === 'string' ? a.versionId : null,
     versionNumber: num(a.versionNumber, '追記の版の番号'),
     author: staffRef(a.author),
+    // 項目がなければ真（項目のない古いサーバーの応答では、これまでどおり入口を出し、許可はサーバーの 403 に任せる）。
+    writtenByMe: a.writtenByMe !== false,
     finalizedAt: typeof a.finalizedAt === 'string' ? a.finalizedAt : null,
     finalizedBy: isRecord(a.finalizedBy) ? staffRef(a.finalizedBy) : null,
     addendumOfVersionNumber: num(a.addendumOfVersionNumber, '追記の元の版の番号'),

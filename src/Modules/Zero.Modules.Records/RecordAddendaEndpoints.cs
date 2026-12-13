@@ -216,11 +216,15 @@ internal static partial class RecordsEndpoints
 
     // ---- 一覧に入れ子で出す追記（7.2〜7.4） ----
 
-    /// <summary>元の記録の確定した追記の1行（追記の最新の確定した版）。中身つき（読める職員だけが呼ぶ一覧の中）。</summary>
-    private static object AddendumJson(ClinicalRecordRow addendum, RecordVersionRow latest, RecordVoidingRow? voiding, Func<StaffId, object> names) => new
+    /// <summary>
+    /// 元の記録の確定した追記の1行（追記の最新の確定した版）。中身つき（読める職員だけが呼ぶ一覧の中）。
+    /// <c>writtenByMe</c> は、追記の記録を書いた職員が今の職員か（画面が［この追記を取消にする］を書き手にだけ出す表示の補助。許可は取消の口が決める。#548 の画面の確認の必須2）。
+    /// </summary>
+    private static object AddendumJson(ClinicalRecordRow addendum, RecordVersionRow latest, RecordVoidingRow? voiding, Func<StaffId, object> names, StaffId currentStaff) => new
     {
         recordId = addendum.Id.Value,
         status = "finalized",
+        writtenByMe = addendum.Author == currentStaff,
         versionId = (Guid?)latest.Id.Value,
         versionNumber = latest.VersionNumber,
         author = names(latest.Author),
@@ -240,7 +244,7 @@ internal static partial class RecordsEndpoints
     /// </summary>
     private static (List<object> Rows, int VoidedCount) FinalizedAddendaOf(
         RecordId original, IEnumerable<ClinicalRecordRow> addenda, IReadOnlyCollection<RecordVersionRow> versions, IReadOnlyCollection<RecordVoidingRow> voidings,
-        Func<StaffId, object> names, bool includeVoided)
+        Func<StaffId, object> names, StaffId currentStaff, bool includeVoided)
     {
         var rows = new List<object>();
         var voidedCount = 0;
@@ -257,7 +261,7 @@ internal static partial class RecordsEndpoints
                 continue;
             }
 
-            rows.Add(AddendumJson(addendum, mine.MaxBy(v => v.VersionNumber)!, voiding, names));
+            rows.Add(AddendumJson(addendum, mine.MaxBy(v => v.VersionNumber)!, voiding, names, currentStaff));
         }
 
         return (rows, voidedCount);
