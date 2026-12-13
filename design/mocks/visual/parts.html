@@ -75,23 +75,29 @@
   </section>
 </div>
 
-<!-- 画面の型4：確かめのダイアログ（重い操作。UI-5-1・5-3・5-4） -->
+<!-- 画面の型4：確かめのダイアログ（重い操作。UI-5-1・5-3・5-4・5-7、VD-5-7）。
+     中身は prescriptions-ui.md 5節の画面P3 の形。並びは型（visual-design.md 5.9節）、どの行を載せるかは P3 の設計メモが決める -->
 <div class="dialog-backdrop demo">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
-    <h2 id="dlg-title">記録と処方を確定する</h2>
+    <h2 id="dlg-title" tabindex="-1" class="is-focus">処方を確定する</h2>
     <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
-    <p>次の内容を確定します。確定した後は、訂正でだけ直せます。</p>
-    <table class="rows">
-      <thead><tr><th>種類</th><th>内容</th></tr></thead>
-      <tbody>
-        <tr><td>記録</td><td>S：低血糖の症状なし。間食が増えた（夕方）。<br>O：血圧 138/82 mmHg（本日 予診）　体重 58.4 kg（本日 予診）</td></tr>
-        <tr><td>処方</td><td>架空血糖降下薬X 1回1錠 1日2回 朝夕食後 28日分<br>架空降圧薬Y 1回1錠 1日1回 朝食後 28日分</td></tr>
-      </tbody>
-    </table>
+    <div class="ctx">本日 09:55 受付　糖尿病内科　担当 架空 一郎　　院外処方</div>
+    <div class="allergy-line">アレルギー：あり（薬）／未確認（食物・その他）（10:42 時点）</div>
+    <p>次の処方を確定します。確定すると、この処方は書き換えられません。受付の状態は変わりません。</p>
+    <div class="dialog-body">
+      <table class="rows">
+        <thead><tr><th>行</th><th>薬</th><th>1回量</th><th>1日量</th><th>用法</th><th>日数</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td>架空薬A錠 250（ZX0001）<div class="field-hint">成分量にすると 1回 250 mg（入れた1回量から）</div></td><td class="entered">1錠（製剤量）<small>入れた量</small></td><td>2錠（製剤量）</td><td>1日2回 朝夕食後</td><td>28日分</td></tr>
+          <tr><td class="num">2</td><td>架空降圧薬Y錠（ZX0031）<div class="note-qty">補足：「血圧 100 未満の日は 1錠 休む」 ← 補足に量が書かれています</div><label class="ack"><input type="checkbox"> 行 2 の補足の量を確かめた（構造化した量と食い違っていない）</label></td><td class="entered">1錠（製剤量）<small>入れた量</small></td><td>1錠（製剤量）</td><td>1日1回 朝食後</td><td>28日分</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="cannot">確定できない理由：行 2 の補足の量を確かめていません</p>
     <div class="acts">
-      <button class="is-focus">やめる</button>
+      <button>やめる</button>
       <span class="spacer"></span>
-      <button class="heavy">確定する</button>
+      <button class="heavy" disabled>確定する</button>
     </div>
   </div>
 </div>

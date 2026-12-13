@@ -340,7 +340,21 @@ dl.kv2 dd { margin: 0; }
 }
 .dialog h2 { font-size: var(--zero-font-size-heading-1); margin: 0; }
 .dialog .who { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-2) var(--zero-space-3); background: var(--zero-color-surface-muted); }
-.dialog .who .name { font-size: var(--zero-font-size-heading-2); font-weight: var(--zero-font-weight-bold); }
+.dialog .who .name { font-size: var(--zero-font-size-heading-1); font-weight: var(--zero-font-weight-bold); }
+/* 患者の枠のすぐ下の行（受付・アレルギーなど。VD-5-7 の3）。アレルギーの行は .allergy-line（印と同じ形） */
+.dialog .ctx { font-size: var(--zero-font-size-body); }
+.dialog .allergy-line { margin-bottom: 0; }
+.dialog p { margin: 0; }
+/* 内容だけがスクロールし、見出し・患者・上の行・操作の列は常に見える（VD-5-7） */
+.dialog { display: flex; flex-direction: column; overflow: hidden; }
+.dialog > * { flex: none; }
+.dialog > .dialog-body { flex: 1 1 auto; overflow: auto; min-height: 0; }
+/* 入れた基準の量は太字と「入れた量」の文字（換算した値と見分ける） */
+.dialog td.entered { font-weight: var(--zero-font-weight-bold); }
+.dialog td.entered small { display: block; font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-regular); color: var(--zero-color-text-muted); }
+.dialog .note-qty { font-size: var(--zero-font-size-sub); }
+.dialog .ack { display: flex; gap: var(--zero-space-2); align-items: center; margin-top: var(--zero-space-1); }
+.dialog .cannot { font-weight: var(--zero-font-weight-bold); }
 .dialog .acts { display: flex; gap: var(--zero-space-3); align-items: center; border-top: var(--zero-border-width) solid var(--zero-color-border); padding-top: var(--zero-space-3); }
 .dialog .acts .spacer { flex: 1; }
 .dialog-backdrop.demo { position: static; padding: var(--zero-space-5); }
