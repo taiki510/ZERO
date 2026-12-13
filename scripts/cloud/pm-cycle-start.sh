@@ -17,6 +17,8 @@
 #      （上限の待ちに入っている）。何もせずに終える（動いている担当は、それぞれのフックが使用量で区切る・止める）
 #   5  当番でない。何もせずに終える
 #   6  当番で、使用量が上限に近い。cloud.md の「当番の交代」で次のメンバーに渡してから終える
+#   7  ほかの PM の周が動いている（印。scripts/cloud/pm-cycle-mark.sh。#701）。何もせずに終える
+# 続けるとき（0）は、終わる前に PM の周の印を取る。印を取れなければ（読めない・書けない）4 にする
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="${CLAUDE_PROJECT_DIR:-$(cd "$here/../.." && pwd)}"
@@ -68,7 +70,14 @@ rc=$?
 printf '%s\n' "$kv"
 printf '%s\n' "$kv" >"$d/usage.kv" 2>/dev/null
 case "$rc" in
-  0) echo "判定：続ける" ;;
+  0)
+    # PM の周の印を取る。仮想マシンの起こし役は、印のある間は PM の周を起こさない（#701）
+    "$here/pm-cycle-mark.sh" start "$me"
+    case $? in
+      0) echo "判定：続ける" ;;
+      7) echo "判定：ほかの PM の周が動いている。何もせずに終えてください。"; exit 7 ;;
+      *) echo "判定：PM の周の印を取れない。何もせずに終えてください（起こし役が、後でまた起こす）。"; exit 4 ;;
+    esac ;;
   3)
     now=$(date +%s)
     if [[ -n "$(duty_next "$me" "$duty_doc" "$now")" ]]; then

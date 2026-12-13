@@ -5,9 +5,11 @@
 # 見張りがいないので、担当が道具を使うたびに、担当自身のフックで確かめる。
 #   - 記録（~/.local/state/zero/cloud/worker）は scripts/cloud/worker-start.sh が作る。なければ何もしない
 #     （PM の周、担当でないセッション、仮想マシン、オーナーの端末）。
-#   - 中継役（入力に agent_id がない）には、持ち時間と使用量の止めをかけない（最終報告のコメントと PM を起こすことは、
-#     上限の後でもできるように）。代わりに、Claude_Code_Remote の道具は get_session・fire_trigger・read_documentation
-#     だけにする（中継役が担当の報告に影響されても、定期実行やセッションを変えられないように。#680 のレビュー）。
+#   - 中継役（入力に agent_id がない）には、持ち時間と使用量の止めをかけない（最終報告のコメントは、上限の後でも
+#     書けるように）。代わりに、Claude_Code_Remote の道具は使わせない（中継役が担当の報告に影響されても、定期実行や
+#     セッションを変えられないように。#680 のレビュー）。中継役は道具が要らない：自分のセッションの ID は環境変数から
+#     取り（scripts/cloud/worker-report.sh）、PM の周は起こさない（仮想マシンの起こし役が、最終報告のコメントを見て
+#     起こす。#701）。許していない道具を呼ぶと、確認待ちで止まりうるので、ここで先に断る。
 #   - 持ち時間の8割で「区切る準備を」、持ち時間で「区切って終える」を1回ずつ知らせる（道具は止めない）。
 #     時間の上限（持ち時間＋余裕）を過ぎたら、道具を止める（担当は最終報告を書いて終えるしかなくなる）。ただし、
 #     報告を中継役に返す道具（SubagentHandback）は止めない（止めると、最終報告が中継役に届かない。2026-12-12 の
@@ -20,7 +22,8 @@
 #     require-verify.sh は、印のある担当を verify で引き止めない（仮想マシンの scripts/agents.sh wrapup の印と同じ扱い。
 #     #319、#680 のレビュー）。8割の「区切る準備を」では付けない（仮想マシンの agent-inbox.sh の知らせも付けない）。
 #     中継役も、PM の【区切り】を渡すときに同じ印を付ける（cloud-worker.md）。
-#   - 担当を作る道具（Claude_Code_Remote の create_session）は、許可の一覧で確認なしに通る（#699）。担当の記録がない
+#   - 担当を作る道具（Claude_Code_Remote の create_session）は、PM の周の定期実行の「許す道具」で確認なしに通る
+#     （cloud.md の「PM の周の定期実行の作り方」。#699・#701）。担当の記録がない
 #     セッション（PM の周など）では、手順書（cloud.md の手順4）の引数（title・model・prompt・tags）だけを通し、題が
 #     「ZERO 担当 」で始まるものに限る。環境・権限のモード・リポジトリ・許す道具などを変える引数を付けたものは止める
 #     （紛れ込んだ指示で、ZERO の外や確認なしの権限のセッションを無人で作らせないため。#699 のレビュー）。担当の記録が
@@ -54,11 +57,9 @@ command -v jq >/dev/null 2>&1 || exit 0
 tool="$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null)"
 if [[ -z "$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null)" ]]; then
   shopt -s nocasematch
-  if [[ "$tool" =~ ^mcp__claude[-_]code[-_]remote__(.+)$ ]]; then
-    case "${BASH_REMATCH[1]}" in
-      get_session|fire_trigger|read_documentation) ;;
-      *) echo "担当のセッションの中継役は、この道具（$tool）を使えません。使えるのは get_session・fire_trigger・read_documentation だけです（.claude/skills/pm-cycle/cloud-worker.md）。" >&2; exit 2 ;;
-    esac
+  if [[ "$tool" =~ ^mcp__claude[-_]code[-_]remote__ ]]; then
+    echo "担当のセッションの中継役は、Claude_Code_Remote の道具（$tool）を使いません。最終報告は scripts/cloud/worker-report.sh で書けば足ります（セッションの ID は環境変数から取り、PM の周は仮想マシンの起こし役が起こす。.claude/skills/pm-cycle/cloud-worker.md）。" >&2
+    exit 2
   fi
   exit 0
 fi

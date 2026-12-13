@@ -9,6 +9,7 @@
 #   - scripts/cloud/duty-check.sh：周の途中で当番がまだ自分かを確かめ直す（#687）
 #   - scripts/cloud/worker-start.sh：持ち時間から時間の上限を決める（scripts/agents.sh と同じ決め方）
 #   - scripts/cloud/worker-report.sh：担当の最終報告を、引用にしてコメントする
+#   - scripts/cloud/pm-cycle-mark.sh・.claude/hooks/cloud-pm-cycle-end.sh：PM の周の印を取る・外す（#701）
 #   - .claude/settings.json に登録してあること
 # 使い捨ての HOME、使い捨てのリポジトリ、偽の gh と scripts/usage-check.sh（決めた段階・終了コードを返す）で試す。
 # 通信も本物の使用量も使わない。
@@ -19,6 +20,8 @@ command -v jq >/dev/null 2>&1 || { echo "jq がありません。" >&2; exit 1; 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home"
+# クラウドのセッションの ID（PM の周の印が、同じ周かを見分けるのに使う。#701）
+export CLAUDE_CODE_REMOTE_SESSION_ID=cse_TEST
 # verify の記録（require-verify.sh・verify-state.sh）を、本物の一時フォルダに残さない（#685。クラウドの試しで、
 # この試験の記録が担当の作業コピーの記録と並んで残り、紛らわしかった）
 export TMPDIR="$tmp/tmpdir"
@@ -86,9 +89,7 @@ rc=0; out="$(printf '%s' "$sub" | env -u CLAUDE_CODE_REMOTE CLAUDE_PROJECT_DIR="
 [[ $rc == 0 && -z "$out" ]] && pass "クラウドでなければ、上限を過ぎていても何もしない" || fail "クラウドでない（$rc：$out）"
 run "$main"
 [[ $rc == 0 && -z "$out" ]] && pass "中継役（agent_id なし）には、上限を過ぎていても何もしない" || fail "中継役（$rc：$out）"
-run '{"tool_name":"mcp__Claude_Code_Remote__fire_trigger","tool_input":{}}'
-[[ $rc == 0 ]] && pass "中継役は fire_trigger を使える" || fail "中継役の fire_trigger（$rc：$err）"
-for t in create_session send_message delete_trigger update_trigger; do
+for t in fire_trigger get_session read_documentation create_session send_message delete_trigger update_trigger; do
   run "{\"tool_name\":\"mcp__Claude_Code_Remote__$t\",\"tool_input\":{}}"
   [[ $rc == 2 && "$err" == *"中継役"* ]] && pass "中継役は $t を使えない" || fail "中継役の $t（$rc：$err）"
 done
@@ -391,11 +392,12 @@ p="$(cat "$HOME/posted" 2>/dev/null)"
 grep -q '^【レビュー結果】' <<<"$p" && fail "報告の中の【レビュー結果】が行の頭に残った" || pass "報告の各行を引用にする（行の頭の【レビュー結果】を残さない）"
 [[ "$p" != *"@taiki510"* && "$p" == *"＠taiki510"* ]] && pass "@ を崩す（通知を飛ばさない）" || fail "@ の崩し（$p）"
 [[ "$p" == *'> `rm -rf ~` $(date)'* ]] && pass "報告の中の文をそのまま写す（シェルで解かない）" || fail "報告の写し（$p）"
-rc=0; printf 'x\n' | PATH="$tmp/bin:$PATH" "$wr" qa 9 session_01ABC >/dev/null 2>&1 || rc=$?
+rc=0; printf 'x\n' | PATH="$tmp/bin:$PATH" CLAUDE_CODE_REMOTE_SESSION_ID=cse_01ENV "$wr" qa 9 >/dev/null 2>&1 || rc=$?
 [[ $rc == 0 && "$(cat "$HOME/posted-to")" == "issue 9" ]] && pass "番号が PR でなければ Issue にコメントする" || fail "Issue へのコメント（$rc）"
-for bad in "Developer 5 s1" "developer x s1" "developer 5 's 1'"; do
+[[ "$(sed -n 2p "$HOME/posted")" == "セッション：cse_01ENV" ]] && pass "セッションの ID を渡さなければ、環境変数から取る（中継役は Claude_Code_Remote の道具を使わない）" || fail "環境変数の ID（$(sed -n 2p "$HOME/posted")）"
+for bad in "Developer 5 s1" "developer x s1" "developer 5 's 1'" "developer 5"; do
   eval "set -- $bad"
-  if printf 'x\n' | PATH="$tmp/bin:$PATH" "$wr" "$@" >/dev/null 2>&1; then fail "正しくない引数を受けた（$bad）"; else pass "正しくない引数を断る（$bad）"; fi
+  if printf 'x\n' | env -u CLAUDE_CODE_REMOTE_SESSION_ID PATH="$tmp/bin:$PATH" "$wr" "$@" >/dev/null 2>&1; then fail "正しくない引数を受けた（$bad）"; else pass "正しくない引数を断る（$bad）"; fi
 done
 
 echo "== 持ち時間と時間の上限（worker-start.sh）"
@@ -414,12 +416,62 @@ for bad in "developer 1 5m" "developer 1 4h" "developer x 1h" "Developer 1 1h" "
   if "$ws" "$@" >/dev/null 2>&1; then fail "正しくない引数を受けた（$bad）"; else pass "正しくない引数を断る（$bad）"; fi
 done
 
+echo "== PM の周の印（pm-cycle-mark.sh・cloud-pm-cycle-end.sh。#701）"
+mark="$root/scripts/cloud/pm-cycle-mark.sh"
+# mk <セッション> <HOME の名前> <引数…>：その周として印のスクリプトを動かす（周ごとに HOME を分ける）。
+# MK_STALE があれば、古いとみなす秒数にする
+mk() {
+  local s="$1" h="$2"; shift 2; rc=0
+  out="$(HOME="$tmp/$h" CLAUDE_CODE_REMOTE_SESSION_ID="$s" ZERO_MARK_REPO="$tmp/proj" ZERO_PM_MARK_STALE_SEC="${MK_STALE:-}" "$mark" "$@" 2>&1)" || rc=$?
+}
+origin_mark() { git -C "$tmp/src" show status/pm-cycle:pm-cycle.md 2>/dev/null; }
+endhook() { rc=0; printf '{}' | HOME="$tmp/$1" ZERO_MARK_REPO="$tmp/proj" env "${@:2}" "$root/.claude/hooks/cloud-pm-cycle-end.sh" >/dev/null 2>&1 || rc=$?; }
+git -C "$tmp/src" branch -D status/pm-cycle >/dev/null 2>&1 || true
+main_before="$(git -C "$tmp/src" rev-parse main)"; proj_before="$(git -C "$tmp/proj" rev-parse HEAD)"
+mk cse_A home-a status
+[[ $rc == 0 && "$out" == *"state=none"* ]] && pass "印のブランチがなければ、印なしとして読む" || fail "印なし（$rc：$out）"
+mk cse_A home-a start m1
+[[ $rc == 0 && "$(origin_mark)" == *"- 状態：動いている"* && "$(origin_mark)" == *"- セッション：cse_A"* ]] \
+  && pass "印を取ると、origin の印のブランチに「動いている」と自分のセッションを書く" || fail "印を取る（$rc：$out：$(origin_mark)）"
+[[ "$(git -C "$tmp/src" rev-parse main)" == "$main_before" && "$(git -C "$tmp/proj" rev-parse HEAD)" == "$proj_before" && -z "$(git -C "$tmp/proj" status --porcelain)" ]] \
+  && pass "main と、PM の周の作業コピー（HEAD・ファイル）は変えない" || fail "main・作業コピーが変わった"
+mk cse_B home-b start m1
+[[ $rc == 7 && "$out" == *"ほかの PM の周が動いています"* && "$out" == *cse_A* ]] && pass "ほかの周の新しい印があれば、取らずに 7 で終える" || fail "ほかの周（$rc：$out）"
+rc=0; out="$(HOME="$tmp/home-b" CLAUDE_CODE_REMOTE_SESSION_ID=cse_B PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/pm-cycle-start.sh" m1 2>&1)" || rc=$?
+[[ $rc == 7 && "$out" == *"ほかの PM の周が動いている"* ]] && pass "周の始め（pm-cycle-start.sh）も、ほかの周が動いていれば 7 で終える" || fail "周の始めと印（$rc：$out）"
+mk cse_A home-a start m1
+[[ $rc == 0 ]] && pass "同じ周がもう一度取るのは受ける" || fail "同じ周（$rc：$out）"
+sleep 2
+MK_STALE=1 mk cse_X home-x status
+[[ "$out" == *"state=running"* && "$out" == *"stale=1"* && "$out" == *"session=cse_A"* ]] && pass "古い「動いている」は、読むときに古いと分かる" || fail "古い印の読み（$out）"
+MK_STALE=1 mk cse_B home-b start m1
+[[ $rc == 0 && "$out" == *"引き継ぎます"* && "$out" == *cse_A* && "$(origin_mark)" == *"- セッション：cse_B"* ]] \
+  && pass "ほかの周の印が古ければ、止まった周とみなして引き継ぎ、前のセッションを止めるよう出力する" || fail "引き継ぎ（$rc：$out）"
+mk cse_A home-a end
+[[ $rc == 0 && "$out" == *"もうこの周のものではありません"* && "$(origin_mark)" == *"- 状態：動いている"* && "$(origin_mark)" == *"- セッション：cse_B"* ]] \
+  && pass "引き継がれた周が終わっても、新しい周の印に触らない" || fail "引き継がれた周の終わり（$rc：$out：$(origin_mark)）"
+endhook home-b -u CLAUDE_CODE_REMOTE
+[[ $rc == 0 && "$(origin_mark)" == *"- 状態：動いている"* ]] && pass "終わりのフックは、クラウドでなければ何もしない" || fail "クラウドでない終わり（$rc）"
+endhook home-b CLAUDE_CODE_REMOTE=true CLAUDE_CODE_REMOTE_SESSION_ID=cse_B
+[[ $rc == 0 && "$(origin_mark)" == *"- 状態：終わった"* && "$(origin_mark)" == *"- 続き：なし"* && ! -e "$tmp/home-b/.local/state/zero/cloud/pm-mark" ]] \
+  && pass "PM の周が印を外し忘れて終えたら、終わりのフックが外す" || fail "終わりのフック（$rc：$(origin_mark)）"
+mk cse_C home-c start m1
+mk cse_C home-c end continue
+[[ $rc == 0 && "$(origin_mark)" == *"- 状態：終わった"* && "$(origin_mark)" == *"- 続き：あり"* ]] && pass "続きがあれば「続き：あり」で外す" || fail "続き（$rc：$(origin_mark)）"
+mk cse_X home-x status
+[[ "$out" == *"state=ended"* && "$out" == *"continue=1"* && "$out" =~ ended=[1-9] ]] && pass "外した印は、終えた時刻と続きを読める" || fail "終えた印の読み（$out）"
+before_mark="$(git -C "$tmp/src" rev-parse status/pm-cycle)"
+endhook home-c CLAUDE_CODE_REMOTE=true CLAUDE_CODE_REMOTE_SESSION_ID=cse_C
+[[ $rc == 0 && "$(git -C "$tmp/src" rev-parse status/pm-cycle)" == "$before_mark" ]] && pass "印を外した後の終わりのフックは、何も書かない" || fail "外した後のフック（$rc）"
+
 echo "== 設定への登録"
 s="$root/.claude/settings.json"
 jq -e '[.hooks.PreToolUse[] | select(.matcher == "*") | .hooks[].command] | any(test("cloud-agent-budget\\.sh"))' "$s" >/dev/null \
   && pass "cloud-agent-budget.sh がすべての道具の PreToolUse に登録されている" || fail "cloud-agent-budget.sh の登録"
 jq -e '[.hooks.PreToolUse[] | select(.matcher | test("Agent")) | .hooks[].command] | any(test("guard-pm-agent\\.sh"))' "$s" >/dev/null \
   && pass "guard-pm-agent.sh が Agent の PreToolUse に登録されている" || fail "guard-pm-agent.sh の登録"
+jq -e '[.hooks.Stop[].hooks[].command] | any(test("cloud-pm-cycle-end\\.sh"))' "$s" >/dev/null \
+  && pass "cloud-pm-cycle-end.sh が Stop に登録されている" || fail "cloud-pm-cycle-end.sh の登録"
 
 if (( fails > 0 )); then echo "失敗：$fails 件" >&2; exit 1; fi
 echo "すべて通った"
