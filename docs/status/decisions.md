@@ -201,3 +201,7 @@
   - 直した文書：`docs/process/design-and-verification.md`（2.1・2.2・3.1・3.2）、`docs/process/workflow.md`（体制の表、設計と確かめの工程、1件の作業の流れ、定期の通し点検、指標）、`docs/process/definition-of-done.md`（画面に触るPRで追加）、`.claude/agents/ux-designer.md`（全面改訂）・`developer.md`・`product-reviewer.md`・`dev-lead.md`、`.claude/skills/pm-cycle/SKILL.md`・`reports.md`、`.github/ISSUE_TEMPLATE/ticket.md`・`.github/pull_request_template.md`、`docs/status/ROADMAP.md`（M3 の順序と終了条件）、`docs/status/hypotheses.md`（H8）、`docs/process/ticket-metrics.md`（画面の PR の指標）、`docs/process/lessons.md`（画面の節）。
   - 当てるのは、取り込んだ後に着手する画面のチケットから。着手中のチケット（#530・#531・#533・#548・#186）と、受入テストに着手したリスクAのチケット（#537）は、今の工程で終え、その画面は段2の載せ替えの対象にする。
 - 週次報告の「知らせること」に載せる文（PMが次の週次報告で使う）：「画面の作り方を変えた（ADR-0047）。画面は画面設計担当が先に設計し、決まり（安全・見た目・文言）に照らして確かめ、7日ごとの通し点検で見直す。週次報告に撮影集のリンクを載せる（撮影の道具 #665 の後）。所感はいつでも任意で書けるが、返事は待たない」。
+
+## 2026-12-13（クラウド m1 の PM の周）
+
+- 区分1：#533（検査結果の取り込みと照合、リスクA）を、#659 の「画面を伴うチケットはサーバー側と画面側に分ける」に沿って分けた。#533 はサーバー側として PR #655 で閉じ、画面側（取り込みの画面の拒否理由・失敗の表示、設計メモ13節）は #713 にした。#713 は新しい画面なので、#659 の T1〜T4（#660〜#663）と PR #655 の取り込みまで実装しない。理由：PR #655 のコードレビューの必須3（画面の受入条件が残るのに `Closes #533`）。https://github.com/taiki510/ZERO/issues/533#issuecomment-7665546476
