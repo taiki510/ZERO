@@ -7,7 +7,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Dialog, Notice, PatientNumber } from '../patients/ui'
+import { Dialog, Notice, PatientNumber } from '../ui'
 import { formatServiceDate, formatTime, statusLabels } from '../reception/format'
 import type { EncounterStatus } from '../reception/api'
 import {

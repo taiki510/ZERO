@@ -1,0 +1,75 @@
+/* 入力欄（visual-design.md 5.2節）。 */
+.field {
+  display: grid;
+  gap: var(--zero-space-half);
+  justify-items: start;
+  color: var(--zero-color-text);
+}
+
+.label {
+  font-size: var(--zero-font-size-body);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.control {
+  display: inline-flex;
+  gap: var(--zero-space-2);
+  align-items: center;
+}
+
+.input {
+  box-sizing: border-box;
+  min-height: var(--zero-control-height);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-body);
+  line-height: var(--zero-line-height-dense);
+}
+
+.input:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* 読むだけ・押せない：淡い地と区切りの線の枠 */
+.input:read-only:not(select),
+.input:disabled {
+  border-color: var(--zero-color-border);
+  background: var(--zero-color-surface-muted);
+}
+
+.textarea {
+  min-width: 100%;
+  line-height: var(--zero-line-height-body);
+}
+
+/* 数値・ID：等幅の字体と数字（UI-8-5） */
+.numeric {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.unit {
+  font-size: var(--zero-font-size-body);
+}
+
+/* 誤り：2px の安全の色の枠と、欄のすぐ下の太字の文（VD-5-4） */
+.invalid .input {
+  border: var(--zero-border-width-strong) solid var(--zero-color-safety);
+}
+
+.error {
+  color: var(--zero-color-safety);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.hint {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}

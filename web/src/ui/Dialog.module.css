@@ -1,0 +1,109 @@
+/* 確かめのダイアログ（visual-design.md 5.9節）。幅は 720px まで。見出し・患者の枠・上の行・操作の列は常に見え、内容（.body）だけがスクロールする。 */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: var(--zero-color-backdrop);
+}
+
+.dialog {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-3);
+  width: min(720px, 92vw);
+  max-height: 90vh;
+  overflow: hidden;
+  padding: var(--zero-space-4) var(--zero-space-5);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  box-shadow: var(--zero-shadow-dialog);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-body);
+  line-height: var(--zero-line-height-body);
+}
+
+.dialog > * {
+  flex: none;
+  margin: 0;
+}
+
+.title {
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 最初のフォーカスを見出しに置いたとき（UI-5-4）も、どこにフォーカスがあるかを見せる（UI-7-3） */
+.title:focus-visible,
+.body:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* 対象の患者の枠：氏名は見出しと同じ 20px の太字（見出しより小さくしない。VD-3-3） */
+.patient {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  align-items: baseline;
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface-muted);
+}
+
+.patientLabel {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.patientName {
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  align-items: center;
+}
+
+.dialog > .body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.compare {
+  margin-top: var(--zero-space-3);
+  padding-top: var(--zero-space-2);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.compareTitle {
+  margin: 0 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.cannot {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.actions {
+  display: flex;
+  gap: var(--zero-space-5);
+  align-items: center;
+  padding-top: var(--zero-space-3);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.spacer {
+  flex: 1;
+}

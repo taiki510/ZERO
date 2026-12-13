@@ -25,6 +25,9 @@
 #            撮影集を作る（#665）：見本（design/mocks/*.html）と、通し試験の流れを 1366×768 と 1920×1080 で撮り、
 #            Markdown のページ（README.md が入口）にまとめる。--mocks-only なら見本だけ（アプリは要らない）。
 #            残りの引数は playwright test に渡す（例: --grep 受付）。置き場は browse と同じ（リポジトリの外）
+#   ui-book  部品の見本帳（#664。web/ui-book.html）を本番と別に静的にビルドし、1366×768 と 1920×1080 で撮る
+#            （全体と、確かめのダイアログを開いたところ）。アプリは要らない。置き場は browse と同じ（リポジトリの外）。
+#            手元で操作して見るなら cd web && npm run dev で http://localhost:5173/ui-book.html を開く
 #
 # 古い環境の片付け（prune、#266）：環境（ネットワーク2つ・DBのボリューム・イメージ）が残り続けると、Docker のネットワークの
 # 割り当て範囲（既定で約30個）を使い切り、誰も up できなくなる。次の環境を「使われていない」として消す。
@@ -427,6 +430,20 @@ cmd_album() {
   (( mocks_rc == 0 && flows_rc == 0 ))
 }
 
+cmd_ui_book() {
+  # 部品の見本帳（#664）。本番のビルド（dist）には入らないので、撮影のためだけにリポジトリの外へビルドし、
+  # ブラウザのコンテナの中の小さな配信役から開いて撮る（web/e2e/album/uiBookShots.ts）。
+  check_playwright_version
+  command -v node >/dev/null 2>&1 || die "node が要ります（見本帳のビルド）"
+  local out site
+  out="$(screens_dir)"
+  site="$out/ui-book-site"
+  printf 'dev-app: 部品の見本帳をビルドします（置き場：%s）\n' "$out"
+  (cd "$root/web" && node e2e/album/buildUiBook.ts "$site") || die "部品の見本帳をビルドできませんでした"
+  browser_run "$out" -v "$site:/site:ro" browser node /web/e2e/album/uiBookShots.ts /site /out
+  printf 'dev-app: 部品の見本帳の撮影：%s（Read で開いて見る）\n' "$out"
+}
+
 cmd_login() {
   local user="${1:-dev-doctor}" url code status
   url="$(app_url)" || die "起動していません（scripts/dev-app.sh up）"
@@ -483,8 +500,9 @@ case "${1:-}" in
   browse) shift; cmd_browse "$@" ;;
   e2e) shift; cmd_e2e "$@" ;;
   album) shift; cmd_album "$@" ;;
+  ui-book) cmd_ui_book ;;
   *)
-    sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     [[ -n "${1:-}" ]] && exit 2
     exit 0
     ;;

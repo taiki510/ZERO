@@ -1,0 +1,97 @@
+// 入力欄（1行・複数行・選ぶ欄。visual-design.md 5.2節）。
+// ラベルは欄の上に太字。条件（単位・桁・例）は入れる前から欄の下に書く（UI-6-4）。誤りは 2px の枠と、欄のすぐ下の文で示す（VD-5-4）。
+import { useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import styles from './TextField.module.css'
+
+type FrameProps = {
+  label: string
+  /** 入れる前から出す条件（「7桁の数字」「半角の数字（例：28）」）。 */
+  hint?: string
+  /** 入力の誤りの文（直し方を書く。ui-writing.md 3.2節）。あるときだけ出す。 */
+  error?: string | null
+  /** 欄の右に出す単位（UI-8-5。単位は欄の外に文字で書く）。 */
+  unit?: string
+}
+
+function useFrame({ hint, error }: FrameProps) {
+  const id = useId()
+  const hintId = hint !== undefined ? `${id}-hint` : undefined
+  const errorId = error !== undefined && error !== null && error !== '' ? `${id}-error` : undefined
+  const describedBy = [errorId, hintId].filter(Boolean).join(' ') || undefined
+  return { id, hintId, errorId, describedBy, invalid: errorId !== undefined }
+}
+
+function Frame({ frame, props, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps; children: ReactNode }) {
+  return (
+    <div className={[styles.field, frame.invalid ? styles.invalid : ''].filter(Boolean).join(' ')}>
+      <label htmlFor={frame.id} className={styles.label}>
+        {props.label}
+      </label>
+      <span className={styles.control}>
+        {children}
+        {props.unit !== undefined && <span className={styles.unit}>{props.unit}</span>}
+      </span>
+      {frame.errorId !== undefined && (
+        <span id={frame.errorId} className={styles.error}>
+          {props.error}
+        </span>
+      )}
+      {frame.hintId !== undefined && (
+        <span id={frame.hintId} className={styles.hint}>
+          {props.hint}
+        </span>
+      )}
+    </div>
+  )
+}
+
+type TextFieldProps = FrameProps &
+  Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'aria-invalid' | 'aria-describedby'> & {
+    /** 数値・ID の欄：等幅の字体と数字（UI-8-5）。 */
+    numeric?: boolean
+  }
+
+/** 1行の入力欄。読むだけの欄（readOnly）は淡い地にし、書き換えられないことを hint に書く（5.2節）。 */
+export function TextField({ label, hint, error, unit, numeric = false, className, ...rest }: TextFieldProps) {
+  const props = { label, hint, error, unit }
+  const frame = useFrame(props)
+  return (
+    <Frame frame={frame} props={props}>
+      <input
+        {...rest}
+        id={frame.id}
+        aria-invalid={frame.invalid || undefined}
+        aria-describedby={frame.describedBy}
+        className={[styles.input, numeric ? styles.numeric : '', className].filter(Boolean).join(' ')}
+      />
+    </Frame>
+  )
+}
+
+type TextAreaProps = FrameProps & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id' | 'aria-invalid' | 'aria-describedby'>
+
+/** 複数行の入力欄。 */
+export function TextArea({ label, hint, error, unit, className, ...rest }: TextAreaProps) {
+  const props = { label, hint, error, unit }
+  const frame = useFrame(props)
+  return (
+    <Frame frame={frame} props={props}>
+      <textarea {...rest} id={frame.id} aria-invalid={frame.invalid || undefined} aria-describedby={frame.describedBy} className={[styles.input, styles.textarea, className].filter(Boolean).join(' ')} />
+    </Frame>
+  )
+}
+
+type SelectFieldProps = FrameProps & Omit<SelectHTMLAttributes<HTMLSelectElement>, 'id' | 'aria-invalid' | 'aria-describedby'>
+
+/** 選ぶ欄。 */
+export function SelectField({ label, hint, error, unit, className, children, ...rest }: SelectFieldProps) {
+  const props = { label, hint, error, unit }
+  const frame = useFrame(props)
+  return (
+    <Frame frame={frame} props={props}>
+      <select {...rest} id={frame.id} aria-invalid={frame.invalid || undefined} aria-describedby={frame.describedBy} className={[styles.input, className].filter(Boolean).join(' ')}>
+        {children}
+      </select>
+    </Frame>
+  )
+}

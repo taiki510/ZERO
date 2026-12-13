@@ -4,7 +4,7 @@
 // 送信中は押せなくし、二度押しで二重に送らない（UI-5-6）。送り直しは同じ clientRequestId（誤記の印）・同じ版（閉じる・取り消す）で行う。
 import { useRef, useState } from 'react'
 import { roleLabel } from '../auth/roles'
-import { Dialog, Notice } from '../patients/ui'
+import { Dialog, Notice } from '../ui'
 import { assignTask, cancelTask, closeTask, retractContact, type CareAppointment, type ContactEntry, type StaffCandidate, type TaskDetail } from './api'
 import type { Send } from './CareTaskScreen'
 import { appointmentStatusLabel, appointmentWhen, birthText, genderLabel, methodLabel, patientIdText, outcomeLabel, resultLabel, staffText, tokyoDateTime, tokyoParts } from './text'
@@ -60,7 +60,7 @@ function useSubmit(send: Send, onDone: Done) {
 
 // ---- K3 ----
 
-/** 担当の候補の職種の並び（ui-guidelines.md 9節の職種の順）。 */
+/** 担当の候補の職種の並び（ui-writing.md 6.2節の職種の順）。 */
 const ROLE_ORDER = ['physician', 'nurse', 'dietitian', 'clerk', 'admin']
 
 function roleRank(c: StaffCandidate): number {

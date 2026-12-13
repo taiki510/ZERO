@@ -1,0 +1,6 @@
+/* 患者ID：等幅の字体と等幅の数字、太字（VD-3-1、5.7節の帯2の患者ID）。 */
+.patientNumber {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--zero-font-weight-bold);
+}

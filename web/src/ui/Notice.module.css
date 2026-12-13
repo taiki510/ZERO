@@ -1,0 +1,57 @@
+/* 知らせ（visual-design.md 5.8節）。誤り・注意は左の太い線、完了は細い線、お知らせは灰の枠と左の太い線。 */
+.notice {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: baseline;
+  margin: var(--zero-space-2) 0;
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-left-width: calc(var(--zero-indicator-width) + var(--zero-space-half));
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-size: var(--zero-font-size-body);
+  line-height: var(--zero-line-height-body);
+}
+
+.label {
+  flex: none;
+  white-space: nowrap;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.body {
+  min-width: 0;
+}
+
+.error {
+  border-color: var(--zero-color-safety);
+  background: var(--zero-color-safety-subtle);
+}
+
+.error .label {
+  color: var(--zero-color-safety);
+}
+
+.warning {
+  border-color: var(--zero-color-caution-border);
+  background: var(--zero-color-caution-subtle);
+}
+
+.warning .label {
+  color: var(--zero-color-caution);
+}
+
+.done {
+  border-color: var(--zero-color-success);
+  border-left-width: var(--zero-border-width-strong);
+  background: var(--zero-color-success-subtle);
+}
+
+.done .label {
+  color: var(--zero-color-success);
+}
+
+.info {
+  border-color: var(--zero-color-border-control);
+}

@@ -1,5 +1,5 @@
 // 職種の名前（サーバーの応答の roles）を、帯1に出す日本語に直す（UI-2-2、#185）。
-// 対応表の正本は docs/specs/ui-guidelines.md 9節。言葉は要求（REQ-701）の職種の呼び方にそろえる。
+// 対応表の正本は docs/specs/ui-writing.md 6.2節。言葉は要求（REQ-701）の職種の呼び方にそろえる。
 // 職種は権限の一覧から推し量らない。サーバーが返した名前だけを直す。
 
 const roleLabels: Readonly<Record<string, string>> = {
