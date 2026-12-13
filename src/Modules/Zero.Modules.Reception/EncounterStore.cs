@@ -16,7 +16,7 @@ namespace Zero.Modules.Reception;
 /// </summary>
 internal sealed class EncounterStore(
     ReceptionDbContext db, IUnitOfWork unitOfWork, ICurrentUser user, ITenantContext tenant, IAuditRecorder recorder, BackgroundExecution background, ILogger<EncounterStore> logger)
-    : IEncounterProgress, IEncounterDirectory, IPatientVisitInfo, IDepartmentDirectory
+    : IEncounterProgress, IEncounterDirectory, IPatientVisitInfo, IDepartmentDirectory, IAppointmentDirectory
 {
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 
@@ -479,6 +479,22 @@ internal sealed class EncounterStore(
     }
 
     /// <summary>今日（DB の時刻の Asia/Tokyo の日付）の、取り消されていない受付があるか（閲覧の記録の「受付あり・なし」）。</summary>
+    /// <summary>
+    /// その日の、種類「栄養指導」の予約（取り消した予約は除く。開始の時刻の順。lab-orders-and-nutrition-requests.md 4.2・6.8節）。
+    /// 予約のいまの状態の行と最後の出来事（日時・種類・結び付いた受付）から読む（予約一覧と同じ読み方。appointments.md 5.2節）。
+    /// </summary>
+    public async Task<IReadOnlyList<AppointmentSummary>> ListNutritionGuidanceOnDateAsync(DateOnly serviceDate, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var rows = await (from a in db.Appointments.AsNoTracking()
+                          join st in db.AppointmentStates.AsNoTracking() on a.Id equals st.AppointmentId
+                          join e in db.AppointmentEvents.AsNoTracking() on new { st.AppointmentId, Sequence = st.LastSequence } equals new { e.AppointmentId, e.Sequence }
+                          where st.ServiceDate == serviceDate && st.Status != AppointmentCodes.Cancelled && e.Kind == AppointmentCodes.NutritionGuidance
+                          select new { a.Id, a.PatientId, e.ServiceDate, e.StartTime, st.Status, e.EncounterId }).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.StartTime).ThenBy(r => r.Id.Value).Select(r => new AppointmentSummary(r.Id, r.PatientId, r.ServiceDate, r.StartTime,
+            AppointmentCodes.ParseStatus(r.Status), r.EncounterId is Guid id ? EncounterId.From(id) : null))];
+    }
+
     public async Task<bool> HasVisitTodayAsync(PatientId patient, CancellationToken cancellationToken)
     {
         var (_, today) = await ClockAsync(cancellationToken);

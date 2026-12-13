@@ -50,3 +50,18 @@ public enum AppointmentCancelReasonKind
     EnteredInError,
     Other,
 }
+
+/// <summary>
+/// 予約の要約（他のモジュール向け。患者の識別情報・メモは持たない）。<paramref name="EncounterId"/> は、予約に結び付いた受付（来院・受診済みのとき）。
+/// </summary>
+public sealed record AppointmentSummary(AppointmentId AppointmentId, PatientId PatientId, DateOnly ServiceDate, TimeOnly StartTime, AppointmentStatus Status, EncounterId? EncounterId);
+
+/// <summary>
+/// 予約を読む公開の口（読み取りだけ。docs/specs/lab-orders-and-nutrition-requests.md 4.2節の <c>IAppointmentDirectory</c>、#537）。Reception が定め、Reception が実装する。
+/// 別の医療機関の予約は「ない」。作業の単位のトランザクションの中で呼ぶ。
+/// </summary>
+public interface IAppointmentDirectory
+{
+    /// <summary>その日の、種類「栄養指導」の予約（取り消した予約は除く。開始の時刻の順）。管理栄養士の一覧（6.8節）が使う。</summary>
+    Task<IReadOnlyList<AppointmentSummary>> ListNutritionGuidanceOnDateAsync(DateOnly serviceDate, CancellationToken cancellationToken);
+}
