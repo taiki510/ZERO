@@ -18,7 +18,7 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- 依存の向き（docs/specs/prescriptions.md 3.1節、ADR-0036）：Orders → Kernel, Audit, Access, Patients, Reception, Records。 -->
+  <!-- 依存の向き（docs/specs/prescriptions.md 3.1節、ADR-0036）：Orders → Kernel, Audit, Access, Patients, Reception, Records, LabResultFiles（#533）。 -->
   <ItemGroup>
     <ProjectReference Include="..\..\Zero.Kernel\Zero.Kernel.csproj" />
     <ProjectReference Include="..\Zero.Modules.Audit\Zero.Modules.Audit.csproj" />
@@ -26,6 +26,8 @@
     <ProjectReference Include="..\Zero.Modules.Patients\Zero.Modules.Patients.csproj" />
     <ProjectReference Include="..\Zero.Modules.Reception\Zero.Modules.Reception.csproj" />
     <ProjectReference Include="..\Zero.Modules.Records\Zero.Modules.Records.csproj" />
+    <!-- 検査結果のファイルを読む部品（DB・ネットワーク・ファイルを持たない。lab-results-import.md 3.2、ADR-0045）。 -->
+    <ProjectReference Include="..\..\Zero.LabResultFiles\Zero.LabResultFiles.csproj" />
   </ItemGroup>
 
   <ItemGroup>
