@@ -13,10 +13,19 @@ if ! command -v dotnet >/dev/null 2>&1 && [[ -x "$HOME/.dotnet/dotnet" ]]; then
   export PATH="$HOME/.dotnet:$PATH"
 fi
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+# 中の試験は、CI と同じくクラウドの印なしで流す。印で振る舞いを変えるフック（require-verify.sh など）を呼ぶ試験が、
+# クラウドのセッションでだけ落ちるため（#679・#685 のレビュー）。クラウドの振る舞いの試験は、印を自分で付けて呼ぶ
+unset CLAUDE_CODE_REMOTE
 
 step() { printf '\n== %s ==\n' "$1"; }
 # shellcheck source=scripts/heavy-slot.sh
 source scripts/heavy-slot.sh
+# 通ったら、流し始めの作業コピーの状態を記録する（#685）。担当の終わりのフック（.claude/hooks/require-verify.sh）は、
+# 今の状態が記録と同じなら流し直さない。クラウドのセッションでは、終わりのフックは verify を流さず、この記録だけを確かめる
+# shellcheck source=.claude/hooks/verify-state.sh
+source .claude/hooks/verify-state.sh
+verify_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+verify_start_state="$(verify_worktree_state || true)"
 
 step "コンテナイメージの固定（ワークフローと compose.yaml の一致。検査そのものの試験も含む）"
 scripts/test-check-image-pins.sh
@@ -45,17 +54,26 @@ scripts/test-gate-guard.sh
 step "CIで流すジョブの選び方の試験（種類ごとの例と、使い捨てのリポジトリの試しの取り込み）"
 scripts/test-ci-select-jobs.sh
 
+step "クラウドの PM の周と担当のフックの試験（持ち時間・使用量の知らせと止め、Agent ツールの止め）"
+scripts/cloud/test-cloud-hooks.sh
+
 step "作業コピーごとのアプリの起動の試験（偽の docker と、重ね合わせた compose の構成）"
 scripts/test-dev-app.sh
 
 step "チケットごとの総量の記録の試験（偽の gh と偽の担当の記録）"
 scripts/test-ticket-metrics.sh
 
+step "クラウドのセッションで使う gh の代わりの試験（偽の gh api）"
+scripts/cloud/test-gh-rest.sh
+
 step "取り込み前の検査とフックの試験"
 .claude/hooks/test-guard-pm-actions.sh
 
 step "トークンを外へ送らせない設定とフックの試験"
 .claude/hooks/test-guard-credentials.sh
+
+step "役割ごとの関門のフックの試験（Agent ツールで動かした担当を含む）"
+.claude/hooks/test-agent-role.sh
 
 step "画面: lint・型検査・テスト・ビルド"
 (cd web && npm ci --no-audit --no-fund && npm run check)
@@ -72,4 +90,5 @@ if [[ "${1:-}" == "--full" ]]; then
   heavy_slot_release
 fi
 
+verify_record_pass "$verify_root" "$verify_start_state"
 printf '\nverify: すべて通過\n'

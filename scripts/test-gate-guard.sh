@@ -155,6 +155,12 @@ check "移行ファイルの 612, 618 と一緒に、ほかの場所の抑制が
   "$mig/20261201000000_Init.Designer.cs::$P" "src/Zero.Api/Program.cs::$P"
 check "移行ファイルの 612, 618 と一緒に、テストのスキップがあれば検知する" 1 false \
   "$mig/20261201000000_Init.Designer.cs::$P" "tests/Zero.Api.Tests/SampleTests.cs::[Fact(Skip = \"x\")]"
+begin; put "tests/A.Tests/ATests.cs" '        Assert.Skip("x");'
+GG_EXPECT="C#のテストをスキップする記述を追加" finish "C# の実行時のスキップ（Assert.Skip。xUnit v3）も検知する" 1 false
+begin; put "tests/A.Tests/ATests.cs" '        Assert.SkipUnless(ok, "x");'
+GG_EXPECT="C#のテストをスキップする記述を追加" finish "C# の条件つきの実行時のスキップ（Assert.SkipUnless・SkipWhen）も検知する" 1 false
+begin; put "tests/A.Tests/ATests.cs" '        Assert.SkipWhen(cond, "x");'
+finish "実行時のスキップも、ラベルがあれば通す" 0 true
 check "関門のファイルの変更は検知する" 1 false \
   ".github/workflows/x.yml::$P"
 check "検知しても、ラベルがあれば通す" 0 true \

@@ -126,9 +126,10 @@ ht="$(sed -nE 's/^hook_timeout=([0-9]+)$/\1/p' "$RV")"
 hr="$(sed -nE 's/^heavy_reserve=([0-9]+)$/\1/p' "$RV")"
 ci_backend="$(awk '/^  backend:/{f=1} f && /timeout-minutes:/{print $2; exit}' "$src/.github/workflows/ci.yml")"
 st_to="$(jq -r '.hooks.Stop[].hooks[] | select(.command | test("agent-role.sh\" stop$")) | .timeout' "$src/.claude/settings.json")"
+sst_to="$(jq -r '.hooks.SubagentStop[].hooks[] | select(.command | test("agent-role.sh\" subagent-stop$")) | .timeout' "$src/.claude/settings.json")"
 def_to="$(for f in developer qa; do awk '/require-verify.sh"/{getline; print $2}' "$src/.claude/agents/$f.md"; done | sort -u | tr '\n' ' ')"
-check "フックの上限（require-verify.sh の hook_timeout）が、settings.json の Stop と developer.md・qa.md の timeout と一致する" \
-  '[[ -n "$ht" && "$st_to" == "$ht" && "$def_to" == "$ht " ]]'
+check "フックの上限（require-verify.sh の hook_timeout）が、settings.json の Stop・SubagentStop と developer.md・qa.md の timeout と一致する" \
+  '[[ -n "$ht" && "$st_to" == "$ht" && "$sst_to" == "$ht" && "$def_to" == "$ht " ]]'
 check "枠を取った後の見込み（heavy_reserve）が、CIのバックエンドのジョブの上限より長く、待ちに使える時間が残る" \
   '[[ -n "$hr" && -n "$ci_backend" ]] && (( hr > ci_backend * 60 && ht - hr - 60 > 0 ))'
 
