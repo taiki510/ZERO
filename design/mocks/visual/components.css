@@ -7,10 +7,10 @@
 @import url("tokens.css");
 
 :root {
-  /* 器の寸法（T1 の frame.css と同じ値。見た目の値ではない） */
+  /* 器の寸法（T1 の frame.css と experience-design.md 3.1・3.3 と同じ値。見た目の値ではない） */
   --band1-h: 40px;
-  --band2-h: 76px;
-  --nav-w: 184px;
+  --band2-h: 72px;
+  --nav-w: 176px;
 }
 @media (min-width: 1600px) {
   :root { --nav-w: 208px; }
@@ -199,9 +199,10 @@ nav.places .indent a { padding-left: var(--zero-space-6); }
 .tag-later { display: inline-block; font-size: var(--zero-font-size-sub); color: var(--zero-color-text-muted); border: var(--zero-border-width) dashed var(--zero-color-border-control); padding: 0 var(--zero-space-1); margin-left: var(--zero-space-1); font-weight: var(--zero-font-weight-regular); }
 
 main { min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+/* 見出しの行と確定の帯の上下の余白は1段（space-1）にする。診察画面で SOAP の欄の高さを残すため（V-02。VD-1-4） */
 .screen-head {
   display: flex; align-items: center; gap: var(--zero-space-4); flex-wrap: wrap;
-  padding: var(--zero-space-2) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   background: var(--zero-color-surface);
 }
@@ -210,7 +211,7 @@ main { min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto 
 .screen-body { min-height: 0; overflow: auto; }
 .screen-foot {
   display: flex; align-items: center; gap: var(--zero-space-3);
-  padding: var(--zero-space-2) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
   border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   background: var(--zero-color-surface);
 }
@@ -239,6 +240,16 @@ main { min-height: 0; overflow: hidden; display: grid; grid-template-rows: auto 
 }
 .pane > .content { min-height: 0; overflow: auto; padding: var(--zero-space-2) var(--zero-space-3); }
 .pane h2, .pane h3 { font-size: var(--zero-font-size-heading-3); margin: var(--zero-space-2) 0 var(--zero-space-1); }
+/* 参照の面の組の見出し（「本日（12/12）」「前回から（本日でない）」）：面の幅いっぱいの淡い地と上の太い線で、組の境目を見せる
+   （experience-design.md 5.2 の参照の面の決まり。HZ-121）。まとまりの見出し（h2）より1段重く、文字でも組の名前を出す */
+.pane h3.group {
+  margin: var(--zero-space-3) calc(-1 * var(--zero-space-3)) var(--zero-space-1);
+  padding: var(--zero-space-half) var(--zero-space-3);
+  background: var(--zero-color-surface-muted);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+.pane .content > h3.group:first-child { margin-top: calc(-1 * var(--zero-space-2)); }
 .kv { display: grid; grid-template-columns: max-content 1fr max-content; gap: var(--zero-space-1) var(--zero-space-3); align-items: center; }
 hr.soft { border: 0; border-top: var(--zero-border-width) solid var(--zero-color-border); margin: var(--zero-space-2) 0; }
 p { margin: var(--zero-space-1) 0; }
@@ -258,6 +269,9 @@ table.rows th, table.list th {
   border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
 }
 table.list td { white-space: nowrap; }
+/* 受付一覧は 1366 の幅で12列を横にはみ出さずに収める（experience-design.md 5.3。はみ出すと右端の「会計連携」の要対応の印が隠れる）。
+   列の左右の余白を1段詰める（文字は下げない。VD-1-4）。1366×660 で9行が見える（V-05） */
+table.list th, table.list td { padding-left: var(--zero-space-1); padding-right: var(--zero-space-1); }
 table.list tr:hover td { background: var(--zero-neutral-50); }
 /* 選んでいる行：上下の太い線＋淡い強調色＋先頭の「選択中」（色だけにしない） */
 table.list tr.selected td { background: var(--zero-color-accent-subtle); border-top: var(--zero-border-width-strong) solid var(--zero-color-accent); border-bottom: var(--zero-border-width-strong) solid var(--zero-color-accent); }
@@ -267,20 +281,25 @@ th.num, td.num { text-align: right; }
 
 /* ---------- 診察画面（配置は T1 の器のまま） ---------- */
 .exam-grid { height: 100%; display: grid; gap: var(--zero-panel-gap); padding: var(--zero-panel-gap); grid-template-columns: minmax(340px, 38%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-.write { min-height: 0; display: grid; gap: var(--zero-panel-gap); grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr); }
+.write { min-height: 0; display: grid; gap: var(--zero-panel-gap); grid-template-rows: minmax(0, 1.45fr) minmax(0, 1fr); }
 /* 記録の面（下書き）：破線の枠＋下書きの地＋「下書き」のラベル（UI-4 の表） */
 .soap {
   min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr);
   border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong);
   border-radius: var(--zero-radius-panel);
   background: var(--zero-color-draft-subtle);
-  padding: var(--zero-space-2);
-  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-2) var(--zero-space-2);
+  gap: var(--zero-space-half);
 }
-.soap-head { display: flex; gap: var(--zero-space-3); align-items: center; flex-wrap: wrap; }
+.soap-head { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+/* 記録の面の見出しの行は1行に収め、記録の面の中の余白は1段詰める（欄の文字は下げない。VD-1-4・VD-3-2）。
+   見出しの行が折り返したり余白が厚かったりすると SOAP の欄が縮み、experience-design.md 7節の V-02
+   （各欄の入力の範囲が 1366×768 で4行以上、1366×660 で3行以上）を満たさなくなる */
+.soap-head button { min-height: var(--zero-control-height-small); }
 .soap-head .spacer { flex: 1; }
-.soap-fields { min-height: 0; display: grid; gap: var(--zero-space-2) var(--zero-space-3); grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
-.field { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--zero-space-half); }
+.soap-fields { min-height: 0; display: grid; gap: var(--zero-space-1) var(--zero-space-3); grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.field { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 0; }
+.soap .field label { line-height: var(--zero-line-height-dense); }
 .field .box { min-height: 0; overflow: auto; white-space: pre-wrap; }
 .quote { border-bottom: var(--zero-border-width) dotted var(--zero-color-border-strong); }
 @media (min-width: 1600px) {

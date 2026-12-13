@@ -7,8 +7,10 @@
 </head>
 <body>
 <!--
-  #662：T1（#661）の器の見本（作業中の版、2026-12-12 に写した）に、見た目の決まり（docs/specs/visual-design.md）を当てた版。
-  配置と中身は T1 のまま。見た目の値は tokens.css（1つのファイル）から読む。T1 が取り込まれた後に器が変わったら、配置は T1 の版に合わせ直す。
+  #662：T1（#661）の器の見本（design/mocks/ の同じ名前のファイル。#670 で取り込まれた版）に、見た目の決まり（docs/specs/visual-design.md）と
+  文言の決まり（docs/specs/ui-writing.md）を当てた版。配置・見出し・中身は T1 の版と docs/specs/experience-design.md に合わせてある（正本は experience-design.md）。
+  ただし帯2の印の順は、experience-design.md 8節（帯2の中身を変えない）と visual-design.md の VD-5-5・patients-ui.md 3節の順（同姓同名の「同じ読みの患者あり」→ アレルギー → 同一人物の疑い）に従う。
+  見た目の値は tokens.css（1つのファイル）から読む。
 -->
 <!--
   中核の画面の器の見本：診察画面（画面X）。docs/specs/experience-design.md の5.2節。
@@ -47,7 +49,7 @@
         <li><a href="#">継続管理（対応候補）</a></li>
       </ul>
       <div class="patient-group">
-        <h2>開いている患者<br>架空 春子</h2>
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
         <ul>
           <li><a href="#">基本情報</a></li>
           <li><a href="#">本日 09:55 の受付</a></li>
@@ -73,31 +75,36 @@
           <!-- 参照の面：読むもの。引用・写す元はここから選ぶ（候補は開いている患者の記録だけ。REQ-303 の6、REQ-403 の4） -->
           <section class="pane" aria-label="参照">
             <div class="tabs" role="tablist" aria-label="参照の面">
-              <button role="tab" aria-selected="true">今回の要点</button>
+              <button role="tab" aria-selected="true">本日と前回</button>
               <button role="tab">前回まで</button>
               <button role="tab" class="later">検査結果（未確認 1）</button>
               <button role="tab">病名・既往歴</button>
               <button role="tab" class="later">栄養指導</button>
             </div>
             <div class="content">
-              <h2>予診（本日 10:03　記録：架空 看子 看護師）</h2>
+              <!-- 組の見出しで「本日」と「前回から」の境目を見せる。各まとまりの見出しに 日付・本日／前回・状態 を必ず出す（5.2 の参照の面の決まり） -->
+              <h3 class="group">本日（12/12）</h3>
+              <h2>予診　本日 10:03　<span class="state">記録済み</span>　<span class="sub">記録：架空 看子 看護師</span></h2>
               <div class="kv">
                 <span>血圧</span><span class="num">138/82 mmHg</span><button class="quiet">O欄に引用</button>
                 <span>脈拍</span><span class="num">72 /分</span><button class="quiet">O欄に引用</button>
                 <span>体重</span><span class="num">58.4 kg</span><button class="quiet">O欄に引用</button>
               </div>
               <p class="sub">聞き取り：低血糖の症状はなし。食事は間食が増えた。</p>
-              <hr class="soft">
-              <h2 class="later">検査結果（採取 11/14）<span class="state unconfirmed">未確認</span> <span class="tag-later">M3</span></h2>
+              <h3 class="group">前回から（本日でない）</h3>
+              <h2 class="later">検査結果　前回（採取 11/14、届いた日 11/16）<span class="state unconfirmed">未確認</span> <span class="tag-later">M3</span></h2>
               <div class="kv">
                 <span>HbA1c</span><span class="num">7.4 %</span><button>結果を開く</button>
               </div>
               <p class="sub">これまで：7.6 %（10/17）、7.5 %（9/19）</p>
               <hr class="soft">
-              <h2>前回（11/14）の処方　<span class="state">確定</span></h2>
+              <!-- 取消した処方は、ここにも［前回の処方を写す］の元にも出さない（HZ-139） -->
+              <h2>処方　前回（11/14）　<span class="state">確定</span></h2>
               <p>架空血糖降下薬X 1回1錠 1日2回 朝夕食後 28日分<br>架空降圧薬Y 1回1錠 1日1回 朝食後 28日分</p>
               <p><button>前回の処方を写す</button></p>
-              <h2>前回（11/14）の記録　<span class="state">確定</span></h2>
+              <hr class="soft">
+              <!-- 今の版だけを出し、訂正されたものには「訂正あり（第N版）」と古い版を開く操作を添える（HZ-122） -->
+              <h2>記録　前回（11/14）　<span class="state">確定</span> <span class="state">訂正あり（第2版）</span> <button class="quiet">古い版を見る</button></h2>
               <p class="sub">P：次回 HbA1c。次回 栄養指導。4週後。</p>
               <hr class="soft">
               <h2>病名</h2>
