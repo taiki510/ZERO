@@ -27,10 +27,12 @@
 #     中継役も、PM の【区切り】を渡すときに同じ印を付ける（cloud-worker.md）。
 #   - 担当を作る道具（Claude_Code_Remote の create_session）は、PM の周の定期実行の「許す道具」で確認なしに通る
 #     （cloud.md の「PM の周の定期実行の作り方」。#699・#701）。担当の記録がない
-#     セッション（PM の周など）では、手順書（cloud.md の手順4）の引数（title・model・prompt・tags）だけを通し、題が
-#     「ZERO 担当 」で始まり、model が opus のものに限る（クラウドの担当はいつも Opus 5.5・high。考える深さは
-#     .claude/settings.json の effortLevel で決める。先に許した create_session は effort を付けると断られる。
-#     オーナー判断 2026-12-13。#701）。環境・権限のモード・リポジトリ・許す道具などを変える引数を付けたものは止める
+#     セッション（PM の周など）では、手順書（cloud.md の手順4）の引数（title・model・prompt・source_url・tags）だけを
+#     通し、題が「ZERO 担当 」で始まり、model が opus、source_url が ZERO のリポジトリのものに限る（クラウドの担当は
+#     いつも Opus 5.5・high。考える深さは .claude/settings.json の effortLevel で決める。先に許した create_session は
+#     effort を付けると断られる。オーナー判断 2026-12-13。#701）。source_url がないと、定期実行のセッションから作った
+#     担当のセッションにはリポジトリが入らず、中継役が手順書を読めないまま、セッションを調べる・リポジトリを足す道具の
+#     確認待ちで止まる（2026-12-13）。環境・権限のモード・許す道具などを変える引数や、別のリポジトリを付けたものは止める
 #     （紛れ込んだ指示で、ZERO の外や確認なしの権限のセッションを無人で作らせないため。#699 のレビュー）。担当の記録が
 #     あるセッションの中継役は、下で create_session ごと止める。
 #   - 失敗しても担当の作業は止めない（止めるとき以外は、いつも0で終わる）。
@@ -50,10 +52,11 @@ if [[ ! -f "$d/worker" ]] && grep -qi 'create_session' <<<"$input"; then
   fi
   shopt -u nocasematch
   if [[ -n "${cs:-}" ]] && ! jq -e '(.tool_input // {}) as $a | ($a | type == "object")
-      and ((($a | keys) - ["title", "model", "prompt", "tags"]) | length == 0)
+      and ((($a | keys) - ["title", "model", "prompt", "source_url", "tags"]) | length == 0)
       and ($a.title | type == "string" and startswith("ZERO 担当 "))
-      and ($a.model == "opus")' <<<"$input" >/dev/null 2>&1; then
-    echo "create_session は、title（「ZERO 担当 」で始まる）・model（opus）・prompt・tags だけを付けて呼んでください。環境・権限のモード・リポジトリ・許す道具・考える深さ（effort）などの引数は付けません（PM のセッションのものを引き継ぎ、考える深さは .claude/settings.json で決まる。.claude/skills/pm-cycle/cloud.md の手順4。#699・#701）。" >&2
+      and ($a.model == "opus")
+      and ($a.source_url == "https://github.com/taiki510/ZERO")' <<<"$input" >/dev/null 2>&1; then
+    echo "create_session は、title（「ZERO 担当 」で始まる）・model（opus）・prompt・source_url（https://github.com/taiki510/ZERO）・tags だけを付けて呼んでください。source_url がないと、担当のセッションにリポジトリが入りません。環境・権限のモード・許す道具・考える深さ（effort）などの引数は付けません（PM のセッションのものを引き継ぎ、考える深さは .claude/settings.json で決まる。.claude/skills/pm-cycle/cloud.md の手順4。#699・#701）。" >&2
     exit 2
   fi
   exit 0
