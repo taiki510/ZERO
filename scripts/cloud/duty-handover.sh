@@ -1,83 +1,129 @@
 #!/usr/bin/env bash
-# 当番の PM が使用量の上限に着いたとき、当番を次のメンバーに渡す（.claude/skills/pm-cycle/cloud.md の「当番の交代」。
-# ADR-0046）。scripts/cloud/pm-cycle-start.sh が終了コード 6 で終えた周で、PM が実行する。
-#
-# 使い方：scripts/cloud/duty-handover.sh <自分の呼び名> [<動いている担当（例：developer #530、qa #533）>]
-#   1. origin の main の docs/status/duty.md で、自分が当番であることを確かめる
-#   2. 「上限の待ち」に、自分の再開の時刻を書く。時刻は pm-cycle-start.sh が残した使用量の resume_at（読めなければ
-#      1時間後。そのときにまた確かめる）。時刻を過ぎた人の待ちは消す
-#   3. 「交代の順」で自分の次の、上限で待っていないメンバーを当番にし、「前の交代」に時刻・誰から誰へ・動いている
-#      担当を書く。全員が待っていれば当番は替えない（自分の待ちだけ書く。仮想マシンの起こし役が、待ちの時刻まで
-#      起こさない）
-#   4. main に直接プッシュする（docs/status/duty.md だけの変更）。先に誰かが main を進めていれば、取り直して3回まで試す
-# 終了コード：0 渡した、2 渡せる人がいない（自分の待ちだけ書いた）、1 失敗（当番でない、記録を読めない、プッシュできない）
-set -uo pipefail
+# 当番の PM が引き継ぎの開始と完了を main に記録する。cloud.md の「当番の交代」を参照。
+set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="${CLAUDE_PROJECT_DIR:-$(cd "$here/../.." && pwd)}"
 # shellcheck source=scripts/cloud/duty.sh
 . "$here/duty.sh"
 
 me="${1:-}"
-if ! [[ "$me" =~ $duty_name_re ]]; then
-  echo "使い方：scripts/cloud/duty-handover.sh <自分の呼び名> [<動いている担当>]" >&2
+action="${2:-}"
+[[ "$me" =~ $duty_name_re && "$action" =~ ^(begin|summary-marker|finish)$ ]] || {
+  echo "使い方：$0 <呼び名> begin|summary-marker|finish" >&2
+  exit 1
+}
+now=$(date +%s)
+sample="$HOME/.local/state/zero/cloud/usage.kv"
+resume="$(sed -n 's/^resume_at=//p' "$sample" 2>/dev/null | head -n1 || true)"
+local_mark="$(cat "$HOME/.local/state/zero/cloud/pm-mark" 2>/dev/null || true)"
+sid="$(sed -n 's/^session=//p' <<<"$local_mark")"
+[[ "$sid" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "この周は PM 活動中フラグを持っていません。" >&2; exit 1; }
+if [[ -n "${CLAUDE_CODE_REMOTE_SESSION_ID:-}" && "$sid" != "$CLAUDE_CODE_REMOTE_SESSION_ID" ]]; then
+  echo "この周のセッションと PM 活動中フラグが一致しません。" >&2
   exit 1
 fi
-# 動いている担当の説明は1行・200文字までにする（記録の1行に入れるため）
-workers="$(printf '%s' "${2:-}" | tr '\n\r\t' '   ' | cut -c1-200)"
-[[ -n "${workers// /}" ]] || workers="なし"
+local_started="$(sed -n 's/^started=//p' <<<"$local_mark")"
+[[ "$local_started" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || exit 1
+mark_started="$(date -u -d "$local_started" +%s 2>/dev/null ||
+  date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$local_started" +%s 2>/dev/null)" || exit 1
+[[ "$mark_started" =~ ^[0-9]{10}$ ]] || exit 1
 
-now=$(date +%s)
-resume="$(sed -n 's/^resume_at=//p' "$HOME/.local/state/zero/cloud/usage.kv" 2>/dev/null | head -n 1)"
-if ! [[ "$resume" =~ ^[0-9]+$ ]] || (( resume <= now )); then resume=$(( now + 3600 )); fi
-
+# 小数秒は使わず、終了処理を再試行しても同じ待機時間を使う。
+delay=$((180 + RANDOM % 1621))
 wt="$(mktemp -d "${TMPDIR:-/tmp}/zero-duty.XXXXXX")"
-cleanup() { git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1; rm -rf "$wt"; }
+cleanup() { git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1 || true; rmdir "$wt" 2>/dev/null || true; }
 trap cleanup EXIT
 
-result=1
 for attempt in 1 2 3; do
   cleanup
-  if ! timeout 60 git -C "$root" fetch -q origin main \
-      || ! git -C "$root" worktree add -q --detach "$wt" origin/main >/dev/null 2>&1; then
-    echo "origin の main を取れませんでした（${attempt}回目）。" >&2
+  if ! timeout 60 git -C "$root" fetch -q origin main ||
+      ! git -C "$root" worktree add -q --detach "$wt" origin/main; then
     continue
   fi
-  cur="$(cat "$wt/docs/status/duty.md" 2>/dev/null)"
-  duty="$(duty_field 当番 "$cur" || true)"
-  if [[ "$duty" != "$me" ]]; then
-    echo "当番は「${duty:-記録なし}」で、自分（${me}）ではありません。交代はしません。" >&2
+  cur="$(cat "$wt/docs/status/duty.md")"
+  [[ "$(duty_field 当番 "$cur")" == "$me" ]] || { echo "当番が替わっています。" >&2; exit 1; }
+  status="$(cat "$wt/docs/status/STATUS.md")"
+  reason=""
+  cloud_stop_reason "$status" || reason=$?
+  [[ "$reason" == 1 ]] || { echo "運転中であることを確認できません。" >&2; exit 1; }
+  mark="$("$here/pm-cycle-mark.sh" status)"
+  grep -qxF "session=$sid" <<<"$mark" && grep -qxF "member=$me" <<<"$mark" &&
+    grep -qxF "started=$mark_started" <<<"$mark" &&
+    grep -qxF 'state=running' <<<"$mark" && grep -qxF 'stale=0' <<<"$mark" || {
+    echo "この周の PM 活動中フラグを確認できません。" >&2
     exit 1
+  }
+
+  # 5時間枠・週間枠のうち、上限に達した枠の最後のリセット時刻を保持する。
+  old_wait="$(duty_wait_until "$me" "$cur")"
+  content="$cur"
+  if [[ "$resume" =~ ^[0-9]{10}$ ]] && (( resume > now && resume > ${old_wait:-0} )); then
+    waits=""
+    for item in $(duty_field 上限の待ち "$cur" || true); do
+      [[ "${item%%=*}" == "$me" ]] || waits+="$item "
+    done
+    # 分単位の既存フォーマットなので、秒があれば次の分に切り上げる。
+    content="$(duty_set 上限の待ち "${waits}$me=$(duty_iso $(((resume + 59) / 60 * 60)))" "$cur")"
   fi
-  waits=""
-  for item in $(duty_field 上限の待ち "$cur" || true); do
-    name="${item%%=*}"
-    t="$(duty_epoch "${item#*=}")" || continue
-    [[ "$name" =~ $duty_name_re && "$name" != "$me" ]] && (( t > now )) && waits+="$item "
-  done
-  waits+="$me=$(duty_iso "$resume")"
-  content="$(duty_set 上限の待ち "$waits" "$cur")"
-  next="$(duty_next "$me" "$content" "$now")"
-  if [[ -n "$next" ]]; then
-    content="$(duty_set 当番 "$next" "$content")"
-    content="$(duty_set 前の交代 "$(duty_iso "$now") ${me}→${next}（使用量の上限。動いていた担当：${workers}）" "$content")"
-    msg="当番：${me} → ${next}（使用量の上限。#687）"
-    result=0
+
+  started="$(duty_drain_since "$me" "$cur" || true)"
+  if [[ "$action" == begin ]]; then
+    content="$(duty_set 交代準備 "$me=${started:-$now}" "$content")"
+    message="当番：${me} が引き継ぎ準備を開始"
   else
-    msg="当番：${me} は使用量の上限で $(duty_iso "$resume") まで待つ（ほかのメンバーも上限。#687）"
-    result=2
-  fi
-  printf '%s\n' "$content" >"$wt/docs/status/duty.md"
-  if git -C "$wt" add docs/status/duty.md \
-      && git -C "$wt" commit -q -m "$msg" -m "Co-Authored-By: Claude <noreply@anthropic.com>" \
-      && timeout 60 git -C "$wt" push -q origin HEAD:main; then
-    if (( result == 0 )); then
-      echo "当番を ${next} に渡しました。自分の再開の見込み：$(duty_iso "$resume")"
-    else
-      echo "ほかのメンバーも上限で待っているため、当番は ${me} のままです。$(duty_iso "$resume") まで待ちます。"
+    [[ -n "$started" ]] || { echo "引き継ぎ準備の記録がありません。" >&2; exit 1; }
+    marker="<!-- zero-handover-complete member=$me session=$sid cycle=$mark_started drain=$started remaining=0 -->"
+    if [[ "$action" == summary-marker ]]; then
+      printf '%s\n' "$marker"
+      exit 0
     fi
-    exit "$result"
+    # 最終総括の表の行にある現在の周・今回の準備に対応した印だけを受理する。
+    # 通常のログ、保留の行、別のセッションや過去の引き継ぎの印では交代しない。
+    awk -v suffix=" $marker |" '
+      /^\| / && length($0)>length(suffix) {
+        prefix=substr($0, 1, length($0)-length(suffix))
+        if (substr($0, length(prefix)+1)==suffix && prefix ~ /\| [^|[:space:]][^|]*$/) count++
+      }
+      END {exit !(count==1)}
+    ' "$wt/docs/status/cycle-log.md" || {
+      echo "この周の終了確認と最終総括の印を cycle-log.md に記録してから実行してください。" >&2
+      exit 1
+    }
+    finished=$(date +%s)
+    earliest=$((finished + delay))
+    (( earliest >= started + 1800 )) || earliest=$((started + 1800))
+    preferred="$(duty_field 優先 "$content" || true)"
+    next=""; next_at=0; available_at=0
+    while read -r candidate; do
+      wait="$(duty_wait_until "$candidate" "$content")"
+      ready=$finished
+      (( ${wait:-0} <= ready )) || ready=$wait
+      if [[ -z "$next" ]] || (( ready < available_at )) ||
+          { (( ready == available_at )) && [[ "$candidate" == "$preferred" ]]; }; then
+        next=$candidate
+        available_at=$ready
+      fi
+    done < <(duty_members "$content")
+    [[ -n "$next" ]] || { echo "交代の順にメンバーがいません。" >&2; exit 1; }
+    next_at=$earliest
+    (( available_at <= next_at )) || next_at=$available_at
+    content="$(duty_set 交代準備 "" "$content")"
+    content="$(duty_set 起動可能時刻 "$next=$next_at" "$content")"
+    content="$(duty_set 当番 "$next" "$content")"
+    if [[ "$next" != "$me" ]]; then
+      content="$(duty_set 前の交代 "$(duty_iso "$finished") ${me}→${next}（総括済み。動いていた担当：なし）" "$content")"
+    fi
+    message="当番：${me} の総括完了。次の起動は ${next}"
   fi
-  echo "main にプッシュできませんでした（${attempt}回目）。取り直します。" >&2
+
+  [[ "$content" != "$cur" ]] || exit 0
+  printf '%s\n' "$content" >"$wt/docs/status/duty.md"
+  if git -C "$wt" add docs/status/duty.md &&
+      git -C "$wt" commit -q -m "$message" -m "Co-Authored-By: Claude <noreply@anthropic.com>" &&
+      timeout 60 git -C "$wt" push -q origin HEAD:main; then
+    echo "$message"
+    exit 0
+  fi
+  echo "引き継ぎを記録できませんでした（${attempt}回目）。取り直します。" >&2
 done
-echo "当番の交代を記録できませんでした。cloud.md の「当番の交代」のとおり、チケットかオーナーへの判断待ちで知らせてください。" >&2
 exit 1

@@ -13,10 +13,9 @@
 # 終了コード：
 #   0  続ける
 #   3  止まっている（監視役の緊急停止、運転設定が停止）。cloud.md の「止まっているとき」に従う
-#   4  使用量を測れない、運転設定・当番（呼び名・docs/status/duty.md）を確かめられない、または当番で使用量が上限に近いが交代の相手がいない
-#      （上限の待ちに入っている）。何もせずに終える（動いている担当は、それぞれのフックが使用量で区切る・止める）
+#   4  使用量・運転設定・当番を確かめられないか、起動可能時刻までの待ち
 #   5  当番でない。何もせずに終える
-#   6  当番で、使用量が上限に近い。cloud.md の「当番の交代」で次のメンバーに渡してから終える
+#   6  当番の引き継ぎ準備中。cloud.md の「当番の交代」に従って報告をまとめる
 #   7  ほかの PM の周が動いている（フラグ。scripts/cloud/pm-cycle-mark.sh。#701）。何もせずに終える
 # 続けるとき（0）は、終わる前に PM 活動中フラグを立てる。フラグを立てられなければ（読めない・書けない）4 にする
 set -uo pipefail
@@ -64,34 +63,49 @@ if [[ "$duty" != "$me" ]]; then
 fi
 echo "当番：${me}（自分）"
 
-# 使用量（終了コード 0 続行、3 区切る・止める、そのほか 測れない）。結果は交代（duty-handover.sh）が再開の時刻に使う
+now="$(date +%s)"
+not_before="$(duty_not_before "$me" "$duty_doc" || true)"
+draining="$(duty_drain_since "$me" "$duty_doc" || true)"
+wait_until="$(duty_wait_until "$me" "$duty_doc")"
+if [[ -z "$draining" ]] && (( now < ${not_before:-0} || now < ${wait_until:-0} )); then
+  echo "判定：次の起動可能時刻まで待ちます。"
+  exit 4
+fi
+
+# 交代準備中も測れる範囲で測り、最後に達した枠のリセット時刻を記録できるようにする。
 kv="$("$root/scripts/usage-check.sh" --kv 2>/dev/null)"
 rc=$?
-printf '%s\n' "$kv"
-printf '%s\n' "$kv" >"$d/usage.kv" 2>/dev/null
-case "$rc" in
-  0)
-    # PM 活動中フラグを立てる。仮想マシンの起こし役は、フラグのある間は PM の周を起こさない（#701）
-    "$here/pm-cycle-mark.sh" start "$me"
-    case $? in
-      0) echo "判定：続ける" ;;
-      7) echo "判定：ほかの PM の周が動いている。何もせずに終えてください。"; exit 7 ;;
-      *) echo "判定：PM 活動中フラグを立てられない。何もせずに終えてください（起こし役が、後でまた起こす）。"; exit 4 ;;
-    esac ;;
-  3)
-    now=$(date +%s)
-    if [[ -n "$(duty_next "$me" "$duty_doc" "$now")" ]]; then
-      echo "判定：使用量が上限に近い。cloud.md の「当番の交代」で、次のメンバーに当番を渡してから終えてください。"
-      exit 6
-    fi
-    wait_until="$(duty_wait_until "$me" "$duty_doc")"
-    if [[ -z "$wait_until" ]] || (( wait_until <= now )); then
-      # 交代の相手はいないが、自分の待ちが記録されていない（過ぎている）：待ちを記録して、起こし役が待ちの時刻まで
-      # 起こさないようにする
-      echo "判定：使用量が上限に近い。交代の相手がいないので、cloud.md の「当番の交代」で自分の待ちだけを記録してから終えてください。"
-      exit 6
-    fi
-    echo "判定：使用量が上限に近い。何もせずに終えてください（動いている担当は、フックが区切らせる）。"
-    exit 4 ;;
-  *) echo "判定：使用量を測れない。何もせずに終えてください。"; exit 4 ;;
+printf '%s\n' "$kv" | tee "$d/usage.kv"
+preferred="$(duty_preferred_ready "$me" "$duty_doc" "$now" || true)"
+if [[ "$rc" != 0 && "$rc" != 3 && -z "$draining" ]]; then
+  echo "判定：使用量を測れない。何もせずに終えてください。"
+  exit 4
+fi
+
+"$here/pm-cycle-mark.sh" start "$me"
+case $? in
+  0) ;;
+  7) echo "判定：ほかの PM の周が動いている。何もせずに終えてください。"; exit 7 ;;
+  *) echo "判定：PM 活動中フラグを立てられません。"; exit 4 ;;
 esac
+
+if [[ "$rc" == 3 || -n "$draining" || -n "$preferred" ]]; then
+  : >"$d/pm-drain"
+  if ! "$here/duty-handover.sh" "$me" begin; then
+    "$here/pm-cycle-mark.sh" end
+    exit 4
+  fi
+  echo "判定：引き継ぎ準備中です。cloud.md の「当番の交代」だけを実行してください。"
+  exit 6
+fi
+
+# 取得後に人の手で当番や運転が変わった場合も、通常の周を始めない。
+"$here/duty-check.sh" "$me"
+rc=$?
+if (( rc != 0 )); then
+  "$here/pm-cycle-mark.sh" end
+  if [[ "$rc" == 6 ]]; then exit 4; fi
+  exit "$rc"
+fi
+rm -f "$d/pm-drain"
+echo "判定：続ける"

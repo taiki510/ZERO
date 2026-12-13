@@ -87,6 +87,14 @@ stop_window=$(num "${ZERO_WAKE_STOP_WINDOW_SEC:-}" 16200)
 max_hour=$(num "${ZERO_WAKE_MAX_PER_HOUR:-}" 10)
 notify_every=$(num "${ZERO_WAKE_NOTIFY_SEC:-}" 600)
 agent_login="${ZERO_WAKE_AGENT_LOGIN:-taiki510-agent}"
+member="${ZERO_WAKE_MEMBER:-}"
+warp_required="${ZERO_WAKE_REQUIRE_WARP:-0}"
+monitor="${ZERO_WAKE_MONITOR:-1}"
+if [[ -n "$member" && ! "$member" =~ $duty_name_re ]] ||
+    [[ "$member" == m2 && "$warp_required" != 1 ]]; then
+  log "起こし役のメンバーまたは WARP の設定が不正です。"
+  exit 1
+fi
 gh_repo="$owner_notify_repo"
 topic="${zero_ntfy_topic:-}"
 
@@ -159,6 +167,15 @@ routine() {
 # fire <呼び名> <文>：その人の PM の周の定期実行を起こす。起こせたら 0
 fire() {
   local m="$1" text="$2" conf trig code url
+  [[ -z "$member" || "$member" == "$m" ]] || return 1
+  if [[ "$warp_required" == 1 ]] && ! (
+    set -o pipefail
+    curl --noproxy '*' -fsS --max-time 8 https://www.cloudflare.com/cdn-cgi/trace |
+      grep -x 'warp=on' >/dev/null
+  ); then
+    notify_once warp "ZERO：WARP を確認できず PM の起動を保留" "起こし役 ${member} の WARP 接続を確かめてください。"
+    return 1
+  fi
   if ! conf="$(routine "$m")"; then
     notify_once "routine:$m" "ZERO：起こし役が当番の PM の周を起こせません" \
       "当番 ${m} の起動用トークンが、仮想マシンの ~/.config/zero/cloud-routines にない（形が違う）。docs/process/host-setup.md の「起こし役」のとおりに置いてください。"
@@ -167,7 +184,7 @@ fire() {
   trig="${conf%% *}"
   rm -f "$wake_dir/fire-response"
   code="$(printf 'header = "Authorization: Bearer %s"\n' "${conf#* }" \
-    | timeout 60 curl -sS -o "$wake_dir/fire-response" -w '%{http_code}' --max-time 45 -K - \
+    | timeout 60 curl --noproxy '*' -sS -o "$wake_dir/fire-response" -w '%{http_code}' --max-time 45 -K - \
         -H 'anthropic-beta: experimental-cc-routine-2026-04-01' -H 'anthropic-version: 2023-06-01' \
         -H 'Content-Type: application/json' --data-binary "$(jq -nc --arg t "$text" '{text: $t}')" \
         "$api_base/$trig/fire" 2>/dev/null)"
@@ -288,10 +305,11 @@ collect_events() {
 iteration() {
   local status_doc duty_doc cycle_at seen_cycle op audit mode prev_mode duty prev_duty stall_rc=10 resume="" wait last base reasons next
   local mark k v m_state=none m_started=0 m_ended=0 m_cont=0 m_stale=0 m_session="" running=0 starting=0
+  local draining="" not_before="" mark_ok=1
   now=$(date +%s)
   stall_heartbeat
   if ! sync_repo; then
-    stall_watch_during_wait 16 0 ""
+    if [[ "$monitor" == 1 ]]; then stall_watch_during_wait 16 0 ""; fi
     return 0
   fi
   status_doc="$(git -C "$repo" show origin/main:docs/status/STATUS.md 2>/dev/null)"
@@ -301,7 +319,7 @@ iteration() {
   # PM の周の記録が増えていれば、PM の周が1回回ったとして数える（止まりの見張り）
   seen_cycle="$(st_get cycle-at)"
   if [[ "$cycle_at" =~ ^[0-9]+$ && "$cycle_at" != "$seen_cycle" ]]; then
-    [[ -n "$seen_cycle" ]] && stall_note_pm_cycle
+    [[ -n "$seen_cycle" && "$monitor" == 1 ]] && stall_note_pm_cycle
     st_put cycle-at "$cycle_at"
   fi
   [[ "$cycle_at" =~ ^[0-9]+$ ]] || cycle_at=0
@@ -309,11 +327,11 @@ iteration() {
   op="$(grep -m 1 '^- 運転：' <<<"$status_doc")"
   op="${op#- 運転：}"
   op="${op%%（*}"
-  audit="$(ghq issue list --label audit-stop --state open --json number --jq 'map(.number) | join(",")' 2>/dev/null)"
+  mode=run
+  audit="$(ghq issue list --label audit-stop --state open --json number --jq 'map(.number) | join(",")' 2>/dev/null)" || mode=unknown
   if [[ -z "$op" ]]; then mode=unknown
   elif [[ "$audit" =~ ^[0-9]+(,[0-9]+)*$ ]]; then mode=audit
-  elif [[ "$op" == *停止* ]]; then mode=stop
-  else mode=run; fi
+  elif [[ "$op" == *停止* ]]; then mode=stop; fi
   prev_mode="$(st_get mode)"
   st_put mode "$mode"
   duty="$(duty_field 当番 "$duty_doc" 2>/dev/null || true)"
@@ -330,12 +348,15 @@ iteration() {
       if [[ "$mode" == audit ]]; then stall_rc=15; else stall_rc=11; fi
       # 稼働中から入ったら、そのときと15分ごとに、交代の順の全員を起こす（4時間半まで。回数の上限・間隔の下限の外。
       # 起こせなかった人は次の回に起こし直す）
-      if [[ "$prev_mode" == run ]]; then st_put stop-since "$now"; st_put stop-next "$now"; fi
+      if [[ ! -e "$wake_dir/stop-since" && ( "$prev_mode" == run || -n "$member" ) ]]; then
+        st_put stop-since "$now"; st_put stop-next "$now"
+      fi
       if [[ "$mode" == audit ]]; then reasons="監視役の緊急停止（#${audit//,/、#}）"; else reasons="運転設定の停止"; fi
       base="$(st_get stop-since)"; last="$(st_get stop-next)"
       if [[ "$base" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && (( now - base < stop_window && now >= last )); then
         st_put stop-next "$(( now + stop_every ))"
         for next in $( { [[ -n "$duty" ]] && echo "$duty"; duty_members "$duty_doc"; } | awk '!seen[$0]++'); do
+          [[ -z "$member" || "$member" == "$next" ]] || continue
           fire "$next" "【起こし役】${reasons}（自分のアカウントの担当を区切らせ、区切りから10分を過ぎて動いている担当は止めてください）" || true
         done
       fi ;;
@@ -344,9 +365,11 @@ iteration() {
       if [[ "$prev_mode" != run ]]; then st_put poll-at "$now"; rm -f "$wake_dir/pending"; fi
       if [[ -z "$duty" ]]; then
         notify_once "duty" "ZERO：起こし役が当番を読めません" "origin の main の docs/status/duty.md の「- 当番：」の行がないか、形が違います。PM の周を起こせません。"
-      else
+      elif [[ -z "$member" || "$member" == "$duty" ]]; then
         collect_events
         wait="$(duty_wait_until "$duty" "$duty_doc")"
+        draining="$(duty_drain_since "$duty" "$duty_doc" || true)"
+        not_before="$(duty_not_before "$duty" "$duty_doc" || true)"
         last="$(st_get last-fire)"
         [[ "$last" =~ ^[0-9]+$ ]] || last=0
         # PM 活動中フラグ（#701）。読めなければフラグなしとして扱う（起きた周が、フラグを立てるときに重なりを防ぐ）
@@ -362,7 +385,8 @@ iteration() {
             esac
           done <<<"$mark"
         else
-          [[ "$(st_get mark-error)" == "$(( now / 3600 ))" ]] || log "PM 活動中フラグ（status/pm-cycle）を読めませんでした。フラグなしとして扱います。"
+          mark_ok=0
+          [[ "$(st_get mark-error)" == "$(( now / 3600 ))" ]] || log "PM 活動中フラグ（status/pm-cycle）を読めませんでした。次の回に見直します。"
           st_put mark-error "$(( now / 3600 ))"
         fi
         if [[ "$m_state" == running ]] && (( ! m_stale )); then
@@ -382,19 +406,30 @@ iteration() {
         (( last > 0 && now - last < start_window )) && [[ "$k" =~ ^[0-9]+$ && "$k" == "$m_started" ]] && starting=1
         base=$(( last > cycle_at ? last : cycle_at ))
         (( m_ended > base )) && base=$m_ended
-        if (( running )); then
+        if (( running || ! mark_ok )); then
           :
+        elif (( now < ${not_before:-0} )); then
+          stall_rc=12
+          resume=$not_before
+        elif [[ -n "$draining" ]]; then
+          if (( ! starting )) && { [[ -s "$wake_dir/pending" ]] || (( now - base >= idle )); }; then
+            try_fire "$duty" "【起こし役】引き継ぎ準備中。担当の終了と最終報告を確認してください。"
+          fi
         # 当番が上限で待っていても、ほかのメンバーの待ちが明けていれば、当番の周を起こして交代させる
-        elif [[ -n "$wait" ]] && (( wait > now )) && [[ -z "$prev_duty" || "$prev_duty" == "$duty" ]] \
+        elif [[ -z "$member" && -n "$wait" ]] && (( wait > now )) && [[ -z "$prev_duty" || "$prev_duty" == "$duty" ]] \
             && next="$(duty_next "$duty" "$duty_doc" "$now")" && [[ -n "$next" ]]; then
           (( starting )) || try_fire "$duty" "【起こし役】当番が上限で待っている間に、${next} の待ちが明けました（交代してください）"
         elif [[ -n "$wait" ]] && (( wait > now )); then
           stall_rc=12
           resume=$wait
-        elif [[ -n "$prev_duty" && "$prev_duty" != "$duty" ]]; then
+        elif [[ -z "$member" && -n "$prev_duty" && "$prev_duty" != "$duty" ]]; then
           try_fire "$duty" "【起こし役】当番の交代（${prev_duty}→${duty}）" force && st_put duty "$duty"
         elif (( starting )); then
           :
+        elif [[ -n "$not_before" && "$not_before" != "$(st_get handover-fired)" ]]; then
+          try_fire "$duty" "【起こし役】引き継ぎ後の起動" && st_put handover-fired "$not_before"
+        elif duty_preferred_ready "$duty" "$duty_doc" "$now" >/dev/null; then
+          try_fire "$duty" "【起こし役】優先メンバーの回復予定時刻を過ぎました。引き継ぎを確認してください。"
         elif [[ -s "$wake_dir/pending" ]]; then
           reasons="$(awk 'NR > 1 { printf "、" } { printf "%s", $0 }' "$wake_dir/pending" | cut -c1-900)"
           try_fire "$duty" "【起こし役】${reasons}"
@@ -405,13 +440,22 @@ iteration() {
   esac
 
   last="$(st_get notify-at)"
-  if ! [[ "$last" =~ ^[0-9]+$ ]] || (( now - last >= notify_every )); then
+  if [[ "$monitor" == 1 ]] && { ! [[ "$last" =~ ^[0-9]+$ ]] || (( now - last >= notify_every )); }; then
     st_put notify-at "$now"
     owner_notify prs
   fi
   # shellcheck disable=SC2034  # stall-watch.sh の stall_check_cycle が読む
   stall_idle_reason="クラウドの PM の周の記録（docs/status/cycle-log.md）が増えていない。起こし役は当番（${duty:-不明}）の定期実行を起こしている。定期実行が止まっていないか、起動用トークン、そのメンバーの使用量を確かめる"
-  stall_watch_during_wait "$stall_rc" 0 "$resume"
+  if [[ "$monitor" == 1 ]]; then
+    # 非当番側でも通知は継続し、停止中の誤検出を避けるため共有の待ち時刻を見る。
+    if [[ "$mode" == run && -n "$duty" ]] && ! duty_drain_since "$duty" "$duty_doc" >/dev/null; then
+      wait="$(duty_wait_until "$duty" "$duty_doc")"
+      not_before="$(duty_not_before "$duty" "$duty_doc" || true)"
+      if (( ${not_before:-0} > ${wait:-0} )); then wait=$not_before; fi
+      if (( now < ${wait:-0} )); then stall_rc=12; resume=$wait; fi
+    fi
+    stall_watch_during_wait "$stall_rc" 0 "$resume"
+  fi
   return 0
 }
 
