@@ -47,7 +47,8 @@ album() { # $1 = 作る場所。正しい形の撮影集に、送らないもの
 album "$T/a"
 out="$(ALBUM_SOURCE_COMMIT="$(printf 'a%.0s' {1..40})" "$publish" "$T/a" "$T/remote.git" 2>&1)"; rc=$?
 check "正しい形の撮影集を送れる" "[[ $rc == 0 ]]"
-files="$(git -C "$T/remote.git" ls-tree -r --name-only screen-album 2>/dev/null | sort | tr '\n' ' ')"
+# 並べる順を言語の設定に左右させない（CI のランナーは en_US.UTF-8 で、記号を無視して大文字小文字を区別せずに並べる）
+files="$(git -C "$T/remote.git" ls-tree -r --name-only screen-album 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')"
 check "ページと PNG だけが載り、失敗の記録・撮影の記録は載らない（$files）" \
   "[[ '$files' == 'README.md flows-flow.md flows/flow/01-01-login-1366x768.png flows/flow/01-01-login-1920x1080.png mocks.md mocks/exam-1366x768.png mocks/exam-1920x1080.png ' ]]"
 check "screen-album は親のないコミット1つ" "[[ \$(git -C '$T/remote.git' rev-list --count screen-album) == 1 ]]"
