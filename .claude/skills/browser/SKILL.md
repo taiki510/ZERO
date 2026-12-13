@@ -1,6 +1,6 @@
 ---
 name: browser
-description: 自分の作業コピーで起動したZEROのアプリを、画面を出さないブラウザ（Chromium）で開いて操作し、指定した画面の大きさで撮影して、画像を Read で見る手順（scripts/dev-app.sh browse）。ブラウザの通し試験（web/e2e、scripts/dev-app.sh e2e）を書く・流す手順も。画面の配置・重なり・再読み込みや別のタブでの振る舞いを確かめたいとき（docs/process/design-and-verification.md の3・4）に読む。
+description: 自分の作業コピーで起動したZEROのアプリを、画面を出さないブラウザ（Chromium）で開いて操作し、指定した画面の大きさで撮影して、画像を Read で見る手順（scripts/dev-app.sh browse）。ブラウザの通し試験（web/e2e、scripts/dev-app.sh e2e）を書く・流す手順と、見本とアプリの主な流れを決まった大きさで撮って1つにまとめる撮影集（scripts/dev-app.sh album、置き場はブランチ screen-album）の手順も。画面の配置・重なり・再読み込みや別のタブでの振る舞いを確かめたいとき（docs/process/design-and-verification.md の3・4）に読む。
 ---
 
 # ブラウザで画面を開いて確かめる
@@ -78,6 +78,48 @@ scripts/dev-app.sh browse /tmp/<自分の作業の名前>/check.ts
 - 架空の利用者は試験の間で共有する。ほかの試験が使った利用者の状態（ロック、パスワードの変更など）を前提にしない。失敗が続く操作は、利用者がロックされるので試験にしない。
 - 型検査と lint は `npm run check` に入っている（`web/tsconfig.e2e.json`）。vitest の試験（`*.test.tsx`）とは別に流れる。
 - 失敗したときの画面と記録は、出た場所の `test-results/` にある（画面は Read で見る）。CI では、失敗したときだけ成果物 `e2e-results` に残る。
+
+## 撮影集（見本とアプリの主な流れを、決まった大きさで撮ってまとめる）
+
+見本（`design/mocks/*.html`）と、起動したアプリの主な流れ（ブラウザの通し試験 `web/e2e` の流れ）を、1366×768 と 1920×1080 で撮り、1つの撮影集（Markdown のページ。入口は `README.md`）にまとめる（#665、#659 の段1）。実装者が自分の画面を見本と見比べる、画面設計担当が通して点検する、オーナーが画面を見る、に使う。撮るのは画面に見えている範囲だけ（スクロールしないと見えないものは写らない。「1366×768 で最優先のものがスクロールせずに見えるか」をそのまま見られる）。
+
+### 手元で作る
+
+```bash
+scripts/dev-app.sh album --mocks-only          # 見本だけ（アプリは要らない）
+scripts/dev-app.sh up && (cd web && npm ci)
+scripts/dev-app.sh album                       # 見本と、通し試験の流れのすべて
+scripts/dev-app.sh album --grep 一本の流れ      # 流れを絞る（残りの引数は playwright test に渡る）
+```
+
+- 置き場は browse と同じ（リポジトリの外。`撮影集：<場所>/README.md` と出る）。画像は `<場所>/mocks/` と `<場所>/flows/<試験のファイル>/` にあり、Read で見る。
+- 見本は `design/mocks/<名前>.html`（名前は英数字と `_ -`）。`design/` の下のほかのファイル（共有の CSS・画像）は相対パスで読める。外の字体・CDN などは読めない（止める）ので、見本は `design/` の中だけで完結させる。
+- 流れは、通し試験をふだんどおり流しながら撮る。どの試験も、途中を撮っていなければ最後の画面を1枚撮る。止まった試験は「通らなかった」と出し、撮れたところまでを載せる（コマンドは失敗で終わる）。
+- 撮る場面を足すときは、試験の中で `snap` を呼ぶ（名前は英小文字・数字・`-`）。ふだんの通し試験（`e2e`・CI）では何もしない。例は `web/e2e/flow.e2e.ts`（1本目だけが撮る）。
+
+  ```ts
+  import { snap } from './support/album.ts'
+  await snap(page, 'reception-list')
+  ```
+
+### 置き場（ブランチ screen-album）
+
+CI（`.github/workflows/screen-album.yml`）が、画面に写るものが変わりうる変更（`web/`・`design/`・`src/`・`deploy/` など）が main に入るたびに撮影集を作り、このリポジトリのブランチ `screen-album` に置く。
+
+- 入口：https://github.com/taiki510/ZERO/blob/screen-album/README.md （github.com にログインしたブラウザで開くだけで、スマートフォンでも画像が並んで見える。zip を落として展開する形ではない）。週次報告にこのリンクを載せる（`.claude/skills/pm-cycle/reports.md`）。
+- 手で作り直すときは、Actions の「Screen album」を main で動かす（workflow_dispatch。main 以外から動かしても置き場には置かない）。
+- `screen-album` は main と履歴を共有しない、毎回1コミットで置き換わるブランチ。main の履歴に画像は入らない。このブランチを手で書き換えない、PR の向き先にしない、main に取り込まない。
+- 置くのは `scripts/album-publish.sh` で、撮影集の形（ページと PNG）に合うものだけを送る。形に合わないものが混ざっていたら置かずに止まる。
+
+置き場をこの形にした理由（#665 で比べた案）：
+
+| 案 | 採らなかった理由・採った理由 |
+| --- | --- |
+| main に画像を入れる | 取らない（受入条件。画像はバイナリとして関門の検知にかかり、履歴が重くなる） |
+| GitHub Pages・Wiki | 取らない（リポジトリの設定を変える。CLAUDE.md の4） |
+| 外部の置き場（画像のホスティングなど） | 取らない（外部のサービスへの登録。CLAUDE.md の4） |
+| CI の成果物（artifact） | 主にしない。既定は zip で、スマートフォンで開くには落として展開が要る。zip にしない形（upload-artifact の archive: false）は1ファイルずつで、実行ごとに URL が変わり、保存も期限付き。週次報告から決まったリンクで辿れない |
+| 別のブランチ（screen-album）に Markdown と画像 | 採った。リポジトリの設定を変えず、github.com が Markdown の中の画像をそのまま表示するので、決まったリンクを開くだけで見られる。main の履歴と分かれ、毎回置き換えるので履歴も積まない |
 
 ## 気をつけること
 
