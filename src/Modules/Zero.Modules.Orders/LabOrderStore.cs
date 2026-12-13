@@ -339,6 +339,7 @@ internal sealed class LabOrderStore(PrescriptionStore db)
 
     /// <summary>
     /// 受付の集まりに当たる、今の確定版の検査の指示（3.2節の表）。1回の照会で読む。受付は取消していないものだけを渡すこと。
+    /// 結果が結び付いた指示（ResultAvailable）は数えない（lab-results-import.md 6.5。結果が既に来ている検査に印を出すと、同じ検査をもう一度採りうる。#533）。
     /// same_day は指示を出した受付そのもの、next_visit は「指示の受付の診療日 ＝ 前回の受診日」の同じ患者の受付、date は「scheduled_on ＝ 診療日」の同じ患者の受付。
     /// </summary>
     public async Task<List<LabDueRow>> DueAsync(IReadOnlyCollection<EncounterOrderStateQuery> encounters, CancellationToken ct)
@@ -356,6 +357,7 @@ internal sealed class LabOrderStore(PrescriptionStore db)
             JOIN orders.lab_order_version v ON v.tenant_id = o.tenant_id AND v.lab_order_id = o.id
             JOIN orders.lab_order_content c ON c.tenant_id = v.tenant_id AND c.id = v.content_id
             WHERE {CurrentVersionCondition}
+              AND NOT EXISTS (SELECT 1 FROM orders.lab_result_link l WHERE l.tenant_id = o.tenant_id AND l.lab_order_id = o.id AND {LabResultStore.LiveLinkCondition})
               AND ((c.timing = 'same_day' AND o.encounter_id = q.encounter_id)
                 OR (c.timing = 'next_visit' AND q.prev IS NOT NULL AND o.service_date = q.prev)
                 OR (c.timing = 'date' AND c.scheduled_on = q.service_date))
@@ -387,6 +389,12 @@ internal sealed class LabOrderStore(PrescriptionStore db)
         command.Parameters.AddRange(parameters);
         return new NpgsqlBatch((NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction) { BatchCommands = { command } };
     }
+
+    /// <summary>生きている結果の結び付けがある指示（6.5 の ResultAvailable。lab-results-import.md 5.4・6.5、#533）。</summary>
+    public async Task<HashSet<Guid>> OrdersWithResultsAsync(IReadOnlyCollection<Guid> orders, CancellationToken ct) =>
+        orders.Count == 0 ? [] : (await db.QueryAsync($"""
+            SELECT DISTINCT l.lab_order_id FROM orders.lab_result_link l WHERE l.lab_order_id = ANY(@o) AND {LabResultStore.LiveLinkCondition}
+            """, r => r.GetGuid(0), ct, ("o", orders.ToArray()))).ToHashSet();
 
     // ---- 他のモジュールが頼る口 ----
 

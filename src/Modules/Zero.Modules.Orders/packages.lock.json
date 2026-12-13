@@ -226,6 +226,9 @@
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )"
         }
       },
+      "zero.labresultfiles": {
+        "type": "Project"
+      },
       "zero.modules.access": {
         "type": "Project",
         "dependencies": {

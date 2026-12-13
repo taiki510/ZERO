@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    検査結果のファイルを読む部品（docs/specs/lab-results-import.md 3.2・4節、ADR-0045 の決定2）。
+    入力はバイト列、出力は検証済みの中間の表現か拒否の理由だけ。DB・ネットワーク・ファイルシステム・時計・外の依存部品を使わない。
+    ZERO のどのプロジェクトも、外の依存部品も参照しない（構造の試験 LR-13 が確かめる。参照を足すと落ちる）。
+    アセンブリの属性は版（AssemblyVersion。メタデータの表に入り、型の参照を作らない）のほかは作らない：System.Reflection・System.Runtime.Versioning の型を参照させず、
+    組み上がったアセンブリの型の参照を「許すものの一覧」（3.2）の中に収めるため。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Zero.LabResultFiles</RootNamespace>
+    <GenerateAssemblyCompanyAttribute>false</GenerateAssemblyCompanyAttribute>
+    <GenerateAssemblyConfigurationAttribute>false</GenerateAssemblyConfigurationAttribute>
+    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
+    <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
+    <GenerateAssemblyTitleAttribute>false</GenerateAssemblyTitleAttribute>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>

@@ -29,6 +29,7 @@ public static class PatientsModule
         services.AddScoped<PatientQueries>();
         services.AddScoped<IPatientDirectory, PatientDirectory>();
         services.AddScoped<IStandardApiPatientReads, StandardApiPatientReads>();
+        services.AddScoped<IPatientIdentityMatching, PatientIdentityMatching>(); // 検査結果の照合（#533、lab-results-import.md 6.2・6.3）
         services.AddScoped<Background.BackgroundOpenToken>();
         services.AddScoped<Background.BackgroundEndpoints.Deps>();
         services.AddScoped<Insurance.InsuranceEndpoints.Deps>();
