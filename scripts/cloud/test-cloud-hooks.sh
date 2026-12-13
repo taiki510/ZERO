@@ -95,6 +95,20 @@ done
 rm -f "$d/worker"
 run "$sub"
 [[ $rc == 0 && -z "$out" ]] && pass "担当の記録がなければ何もしない" || fail "記録なし（$rc：$out）"
+cs() { run "{\"tool_name\":\"$1\",\"tool_input\":$2}"; }
+ok_in='{"title":"ZERO 担当 developer #1","model":"sonnet","prompt":"あなたは ZERO の担当のセッションの中継役です。","tags":["zero"]}'
+cs mcp__Claude_Code_Remote__create_session "$ok_in"
+[[ $rc == 0 ]] && pass "PM の周は、手順書の引数だけの create_session を使える" || fail "create_session・手順書の引数（$rc：$err）"
+for k in environment_id permission_mode extra_allowed_tools source_url append_system_prompt; do
+  cs mcp__Claude_Code_Remote__create_session "${ok_in%\}},\"$k\":\"x\"}"
+  [[ $rc == 2 && "$err" == *create_session* ]] && pass "create_session に $k を付けると止める" || fail "create_session・$k（$rc：$err）"
+done
+cs mcp__Claude_Code_Remote__create_session '{"title":"別の作業","prompt":"p"}'
+[[ $rc == 2 ]] && pass "create_session の題が「ZERO 担当 」で始まらなければ止める" || fail "create_session・題（$rc：$err）"
+cs mcp__claude-code-remote__create_session '{"title":"ZERO 担当 x #1","permission_mode":"bypassPermissions"}'
+[[ $rc == 2 ]] && pass "道具の名前の書き方が違っても、create_session の引数を確かめる" || fail "create_session・名前の書き方（$rc：$err）"
+cs mcp__Claude_Code_Remote__interrupt_session '{"session_id":"s"}'
+[[ $rc == 0 ]] && pass "担当の記録がなければ、create_session 以外の道具は止めない" || fail "記録なし・interrupt_session（$rc：$err）"
 
 worker 600 3600 5400
 run "$sub"

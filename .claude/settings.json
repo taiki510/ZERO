@@ -82,7 +82,17 @@
       "WebFetch(domain:json.schemastore.org)",
       "WebFetch(domain:code.claude.com)",
       "WebFetch(domain:docs.claude.com)",
-      "WebFetch(domain:docs.anthropic.com)"
+      "WebFetch(domain:docs.anthropic.com)",
+      "mcp__Claude_Code_Remote__get_session",
+      "mcp__Claude_Code_Remote__list_sessions",
+      "mcp__Claude_Code_Remote__set_session_title",
+      "mcp__Claude_Code_Remote__create_session",
+      "mcp__Claude_Code_Remote__interrupt_session",
+      "mcp__Claude_Code_Remote__archive_session",
+      "mcp__Claude_Code_Remote__fire_trigger",
+      "mcp__Claude_Code_Remote__send_message",
+      "mcp__Claude_Code_Remote__list_events",
+      "mcp__Claude_Code_Remote__read_documentation"
     ],
     "deny": [
       "Bash(git push --force *)",
