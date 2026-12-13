@@ -43,7 +43,6 @@ PMが計画のときに判断し、チケットの「設計」の欄に書く。
 
 - 画面の設計を確かめるのは1人。診療に関わるなら `clinical-safety-reviewer`、API やデータの形に関わるなら `architect`（2.2）。チケットのコメントで示すだけのものは、確かめを置かず、画面の確認で見る。
 - 画面の設計は文字だけで決めず、見本と実際の画面を目で見て決める。見本は架空のデータだけで書き、外部から何も読み込まない。
-- 体験の設計・見た目の決まり・文言の決まり（#661・#662）が取り込まれるまでは、取り込まれている範囲と安全の決まり（`docs/specs/ui-guidelines.md`）で書く。
 - ADR-0047 を取り込む前に着手した画面のチケット（`status:in-progress`）と、リスクAで受入テストに着手したチケットは、今までの形（試作を先に作る）のまま終える。
 
 ### 2.2 設計の担い手
@@ -132,6 +131,7 @@ PR本文の「確かめたこと」に、何を、どうやって確かめ、結
 | アプリを架空データで起動する | 作業コピーごとに起動するコマンド（`scripts/dev-app.sh`） | 使える（`.claude/skills/dev-app/SKILL.md`。患者のデータは #87・#91 の後） |
 | ブラウザで画面を開いて操作し、撮影する | 画面を出さないブラウザ（Chromium）を Playwright で操作する手順のファイルを、`scripts/dev-app.sh browse` で動かす | 使える（`.claude/skills/browser/SKILL.md`。開けるのは自分の作業コピーのアプリだけ） |
 | ブラウザの通し試験を自動の試験として残す | `web/e2e/*.e2e.ts`（Playwright）を `scripts/dev-app.sh e2e` で流す。CIでも流れる | 使える（`.claude/skills/browser/SKILL.md`） |
+| 見本とアプリの主な流れを、決まった大きさ（1366×768・1920×1080）で撮って1つの撮影集にまとめる | `scripts/dev-app.sh album`（手元。見本だけなら `--mocks-only`）。CI が main の変更ごとに作り、ブランチ `screen-album` に置く（入口 https://github.com/taiki510/ZERO/blob/screen-album/README.md 。スマートフォンでも開くだけで見られる） | 使える（`.claude/skills/browser/SKILL.md` の「撮影集」。#665） |
 | 撮った画像を見る | Read で画像のファイルを読む（Claude は画像を読める） | 使える |
 | APIを呼ぶ | `curl` など | 使える（`scripts/dev-app.sh` で起動したアプリに。呼び方はスキルにある） |
 | DBの中を見る | 作業コピーのDBは `scripts/dev-app.sh psql`、共有の開発用DBは `docker compose -f deploy/compose.yaml exec db psql …` | 使える |

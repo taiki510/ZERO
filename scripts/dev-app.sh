@@ -21,6 +21,10 @@
 #            画面を出さないブラウザでアプリを開き、手順のとおりに操作・撮影する（#165。使い方は .claude/skills/browser/SKILL.md）。
 #            撮影した画像の場所を出す（リポジトリの外。ZERO_SCREENS_ROOT で変えられる）
 #   e2e [引数]  ブラウザの通し試験（web/e2e/*.e2e.ts）を流す。引数は playwright test にそのまま渡す
+#   album [--mocks-only] [引数]
+#            撮影集を作る（#665）：見本（design/mocks/*.html）と、通し試験の流れを 1366×768 と 1920×1080 で撮り、
+#            Markdown のページ（README.md が入口）にまとめる。--mocks-only なら見本だけ（アプリは要らない）。
+#            残りの引数は playwright test に渡す（例: --grep 受付）。置き場は browse と同じ（リポジトリの外）
 #
 # 古い環境の片付け（prune、#266）：環境（ネットワーク2つ・DBのボリューム・イメージ）が残り続けると、Docker のネットワークの
 # 割り当て範囲（既定で約30個）を使い切り、誰も up できなくなる。次の環境を「使われていない」として消す。
@@ -315,6 +319,11 @@ browser_image_version() {
 }
 
 check_browser_ready() {
+  check_playwright_version
+  app_url >/dev/null || die "起動していません（scripts/dev-app.sh up）"
+}
+
+check_playwright_version() {
   local image_version installed
   image_version="$(browser_image_version)"
   [[ -n "$image_version" ]] || die "deploy/compose.yaml の browser のイメージ（ダイジェスト付き）が読めません"
@@ -323,7 +332,6 @@ check_browser_ready() {
   installed="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$root/web/node_modules/@playwright/test/package.json" | head -1)"
   [[ "$installed" == "$image_version" ]] \
     || die "@playwright/test の版（web/node_modules: $installed）とブラウザのイメージの版（deploy/compose.yaml: $image_version）が違います。cd web && npm ci で入れ直すか、両方をそろえてください"
-  app_url >/dev/null || die "起動していません（scripts/dev-app.sh up）"
 }
 
 screens_dir() {
@@ -384,6 +392,41 @@ cmd_e2e() {
   browser_run "$out" browser node /web/node_modules/@playwright/test/cli.js test "$@"
 }
 
+cmd_album() {
+  # 撮影集（#665。使い方は .claude/skills/browser/SKILL.md の「撮影集」）。
+  # 見本はアプリなしで撮れる。流れは通し試験を ZERO_ALBUM_DIR を付けて流し、試験の中の snap（web/e2e/support/album.ts）が撮る。
+  # 途中で止まった試験があっても、撮れたところまででページを書き、最後に止まったことを終了コードで返す。
+  local mocks_only=0
+  if [[ "${1:-}" == "--mocks-only" ]]; then mocks_only=1; shift; fi
+  check_playwright_version
+  (( mocks_only )) || app_url >/dev/null || die "起動していません（scripts/dev-app.sh up）。見本だけなら album --mocks-only"
+  local out commit mocks_rc=0 flows_rc=0
+  out="$(screens_dir)"
+  mkdir -p "$out/mocks" "$out/flows"
+  printf 'dev-app: 撮影集を作ります（置き場：%s）\n' "$out"
+  if [[ -d "$root/design/mocks" ]]; then
+    # design/ だけを読み取り専用で渡す（見本が design/ の下の共有の CSS などを読めるように）
+    browser_run "$out" -v "$root/design:/design:ro" browser node /web/e2e/album/mocks.ts /design /out/mocks || mocks_rc=$?
+  else
+    printf 'dev-app: 見本はまだありません（design/mocks/）。見本の撮影は省きます\n'
+  fi
+  if (( ! mocks_only )); then
+    printf 'dev-app: 通し試験の流れを撮ります（失敗したときの画面と記録：%s/test-results）\n' "$out"
+    browser_run "$out" -e ZERO_ALBUM_DIR=/out browser node /web/node_modules/@playwright/test/cli.js test "$@" || flows_rc=$?
+  fi
+  commit="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || commit=""
+  # 作った CI の実行の URL（CI だけが渡す。形は build.ts の側でも確かめる）
+  local run_url="${ZERO_ALBUM_RUN_URL:-}"
+  [[ "$run_url" =~ ^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/actions/runs/[0-9]+(/attempts/[0-9]+)?$ ]] || run_url=""
+  browser_run "$out" -e "ZERO_ALBUM_COMMIT=$commit" -e "ZERO_ALBUM_RUN_URL=$run_url" -e "ZERO_ALBUM_FLOWS_EXIT=$flows_rc" \
+    browser node /web/e2e/album/build.ts /out
+  printf 'dev-app: 撮影集：%s/README.md（画像は %s/mocks と %s/flows）\n' "$out" "$out" "$out"
+  (( mocks_rc == 0 )) || printf 'dev-app: 撮れなかった見本があります（上の記録）\n' >&2
+  (( flows_rc == 0 )) || printf 'dev-app: 通し試験に止まったものがあります。撮れたところまでで撮影集を書きました\n' >&2
+  (( mocks_rc == 0 && flows_rc == 0 ))
+}
+
 cmd_login() {
   local user="${1:-dev-doctor}" url code status
   url="$(app_url)" || die "起動していません（scripts/dev-app.sh up）"
@@ -439,8 +482,9 @@ case "${1:-}" in
   config) compose config --format json ;;
   browse) shift; cmd_browse "$@" ;;
   e2e) shift; cmd_e2e "$@" ;;
+  album) shift; cmd_album "$@" ;;
   *)
-    sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     [[ -n "${1:-}" ]] && exit 2
     exit 0
     ;;

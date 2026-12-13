@@ -374,6 +374,39 @@ check "前の担当が「区切った（上限）」「止めた（区切りの�
 check "前の担当が「区切った（PMの wrapup）」なら2回目に数えず、PMに任せる" '! grep -q "#462" "$F/ntfy.log" && [[ $(nmsg) == $(( n0 + 10 )) ]]'
 rm -f "$F/gh-fail"
 
+echo "== 専用 VM の心拍を独立監視役から確認する =="
+# shellcheck source=scripts/host/watch-wake-hosts.sh
+. "$src/scripts/host/watch-wake-hosts.sh"
+cat >"$T/bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+case "${!#}" in
+  zero-wake-m1|zero-wake-m2) cat "$ZT_FAKE_DIR/${!#}" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$T/bin/ssh"
+mkdir -p "$HOME/.config/zero"
+: >"$HOME/.config/zero/wake-monitor.ssh"
+zero_ntfy_topic="$topic"
+n0="$(nmsg)"
+printf '%s\n' "$(( $(now) - 12000 ))" >"$F/zero-wake-m1"
+date +%s >"$F/zero-wake-m2"
+watch_wake_hosts
+check "m1 の古い心拍は m2 が元気でも知らせる" '[[ $(nmsg) == $(( n0 + 1 )) && "$(last .title)" == "ZERO：起こし役 m1 の停止" && "$(last .topic)" == "$topic" ]]'
+watch_wake_hosts
+check "同じ停止で通知を繰り返さない" '[[ $(nmsg) == $(( n0 + 1 )) ]]'
+date +%s >"$F/zero-wake-m1"
+rm -f "$F/zero-wake-m2"
+watch_wake_hosts
+check "復旧で記録を消し、SSH の一時失敗では知らせない" '[[ ! -e "$st/wake-monitor/m1.sent" && -e "$st/wake-monitor/m2.since" && $(nmsg) == $(( n0 + 1 )) ]]'
+printf '%s\n' "$(( $(now) - 12000 ))" >"$st/wake-monitor/m2.since"
+: >"$F/curl-fail"
+watch_wake_hosts
+check "通知に失敗しても送信済みにしない" '[[ ! -e "$st/wake-monitor/m2.sent" && $(nmsg) == $(( n0 + 1 )) ]]'
+rm -f "$F/curl-fail"
+watch_wake_hosts
+check "m2 へ SSH できない状態が続けば、次の監視で通知を再試行する" '[[ $(nmsg) == $(( n0 + 2 )) && "$(last .title)" == "ZERO：起こし役 m2 の停止" ]]'
+
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
 (( failn == 0 ))

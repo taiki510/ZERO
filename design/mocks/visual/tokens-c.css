@@ -1,0 +1,92 @@
+/*
+ * 見た目の値：案C「濃い見出しと太い線」（#662、docs/specs/visual-design.md の8節）。
+ * 名前の一覧は3案で同じ。値だけが違う。見本（*.html）は tokens.css を通してこのどれかを読む。
+ */
+:root {
+  /* 中間色の段（灰。やや黄みの暖色） */
+  --zero-neutral-0: #ffffff;
+  --zero-neutral-50: #f7f6f4;
+  --zero-neutral-100: #f1f0ed;
+  --zero-neutral-200: #e4e3e0;
+  --zero-neutral-300: #bcb9b3;
+  --zero-neutral-500: #76726b;
+  --zero-neutral-700: #4d4a45;
+  --zero-neutral-900: #111111;
+
+  /* 役割の色：面の見出しを濃い地に白の文字にし、線を太く濃くする */
+  --zero-color-bg: var(--zero-neutral-0);
+  --zero-color-surface: var(--zero-neutral-0);
+  --zero-color-surface-muted: #ecebe8;
+  --zero-color-text: var(--zero-neutral-900);
+  --zero-color-text-muted: var(--zero-neutral-700);
+  --zero-color-border: var(--zero-neutral-300);
+  --zero-color-border-control: var(--zero-neutral-500);
+  --zero-color-border-strong: var(--zero-neutral-900);
+  --zero-color-header-bg: #2f2d2a;
+  --zero-color-header-text: #ffffff;
+
+  /* 強調（主な操作・リンク・選んでいるもの） */
+  --zero-color-accent: #22407a;
+  --zero-color-on-accent: #ffffff;
+  --zero-color-accent-subtle: #e4e9f3;
+  --zero-color-focus: #2f7cf6;
+
+  /* 安全の印（誤り・アレルギーの印だけ。UI-8-4） */
+  --zero-color-safety: #a51d24;
+  --zero-color-safety-subtle: #fbe9e9;
+
+  /* 知らせの補助（注意・完了） */
+  --zero-color-caution: #7a4a00;
+  --zero-color-caution-border: #a36a00;
+  --zero-color-caution-subtle: #fff3d6;
+  --zero-color-success: #1e6b34;
+  --zero-color-success-subtle: #e8f4ec;
+
+  /* 状態の補助（文字のラベルに添えるだけ。UI-4-1） */
+  --zero-color-draft-subtle: #fbf1c7;
+  --zero-color-voided-subtle: var(--zero-neutral-200);
+
+  /* 押せない */
+  --zero-color-disabled-bg: var(--zero-neutral-100);
+  --zero-color-disabled-text: var(--zero-neutral-700);
+
+  /* 文字 */
+  --zero-font-sans: "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --zero-font-mono: "Consolas", "Cascadia Mono", "Menlo", "DejaVu Sans Mono", "BIZ UDGothic", "Noto Sans Mono CJK JP", monospace;
+  --zero-font-size-sub: 14px;
+  --zero-font-size-body: 16px;
+  --zero-font-size-heading-3: 16px;
+  --zero-font-size-heading-2: 18px;
+  --zero-font-size-heading-1: 20px;
+  --zero-font-size-patient-name: 24px;
+  --zero-font-weight-regular: 400;
+  --zero-font-weight-bold: 700;
+  --zero-line-height-body: 1.5;
+  --zero-line-height-dense: 1.3;
+
+  /* 余白の刻み（4px を1刻み。同じ刻みで、使う段を1つ詰める） */
+  --zero-space-half: 2px;
+  --zero-space-1: 4px;
+  --zero-space-2: 8px;
+  --zero-space-3: 12px;
+  --zero-space-4: 16px;
+  --zero-space-5: 24px;
+  --zero-space-6: 32px;
+
+  /* 形 */
+  --zero-radius-control: 0px;
+  --zero-radius-panel: 0px;
+  --zero-border-width: 1px;
+  --zero-border-width-strong: 2px;
+  --zero-focus-width: 3px;
+  --zero-focus-offset: 1px;
+  --zero-control-height: 30px;
+  --zero-control-padding-x: 10px;
+  --zero-control-height-small: 28px;
+  --zero-indicator-width: 4px;
+  --zero-table-cell-padding-y: 2px;
+  --zero-panel-gap: 6px;
+  --zero-shadow-panel: none;
+  --zero-shadow-dialog: 0 0 0 2px #111111;
+  --zero-color-backdrop: rgb(0 0 0 / 0.4);
+}

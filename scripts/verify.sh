@@ -51,6 +51,9 @@ scripts/test-heavy-slot.sh
 step "関門の変更検知の試験"
 scripts/test-gate-guard.sh
 
+step "撮影集を置き場に置く手順の試験（使い捨ての送り先。#665）"
+scripts/test-album-publish.sh
+
 step "CIで流すジョブの選び方の試験（種類ごとの例と、使い捨てのリポジトリの試しの取り込み）"
 scripts/test-ci-select-jobs.sh
 

@@ -305,9 +305,6 @@ status_line '（運転の行がない）'
 pcs
 [[ $rc == 4 ]] && pass "運転設定の行がなければ、何もせずに終える" || fail "運転設定なし（$rc：$out）"
 status_line '- 運転：稼働中'
-echo 3 >"$HOME/fake-usage-rc"
-pcs
-[[ $rc == 6 && "$out" == *"自分の待ちだけ"* ]] && pass "使用量が区切る段階で、交代の相手がいなければ、自分の待ちの記録を求める" || fail "使用量の区切り（$rc：$out）"
 echo 4 >"$HOME/fake-usage-rc"
 pcs
 [[ $rc == 4 && "$out" == *"測れない"* ]] && pass "使用量を測れなければ、何もせずに終える" || fail "使用量を測れない（$rc：$out）"
@@ -340,47 +337,62 @@ pcs m2
 [[ $rc == 3 ]] && pass "止まっているときは、当番でなくても止まっている判定にする（自分の担当を区切らせる）" || fail "停止と当番（$rc：$out）"
 status_line '- 運転：稼働中'
 echo 3 >"$HOME/fake-usage-rc"
+echo "$((now + 10800))" >"$HOME/fake-resume"
+export GIT_AUTHOR_NAME=t GIT_COMMITTER_NAME=t
+export GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_EMAIL=t@example.invalid
 pcs m1
-[[ $rc == 6 && "$out" == *"当番の交代"* ]] && pass "当番で使用量が上限なら、交代を求める" || fail "交代を求める（$rc：$out）"
-duty_doc m1 "m1 m2" "m2=$future"
-pcs m1
-[[ $rc == 6 && "$out" == *"自分の待ちだけ"* ]] && pass "相手がいなくても、自分の待ちが記録されていなければ、待ちの記録を求める" || fail "待ちの記録（$rc：$out）"
-duty_doc m1 "m1 m2" "m2=$future m1=$future"
-pcs m1
-[[ $rc == 4 ]] && pass "相手がおらず、自分の待ちも記録済みなら、何もせずに終える" || fail "待ち済み（$rc：$out）"
-duty_doc m1 "m1 m2" "m2=$past m1=$past"
-pcs m1
-[[ $rc == 6 && "$out" == *"次のメンバー"* ]] && pass "相手の待ちの時刻が過ぎていれば、交代を求める" || fail "待ちが過ぎた相手（$rc：$out）"
-rm -f "$HOME/fake-usage-rc"
-
+doc="$(origin_duty)"
+[[ $rc == 6 && "$(duty_field 当番 "$doc")" == m1 && -n "$(duty_drain_since m1 "$doc")" ]] &&
+  pass "上限で当番を保持したまま引き継ぎ準備に入る" || fail "引き継ぎ開始（$rc：$out）"
+[[ "$(duty_wait_until m1 "$doc")" -ge "$((now + 10800))" ]] &&
+  pass "最後の枠のリセットまで待つ" || fail "上限の待ち"
+dc() { rc=0; out="$(PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/duty-check.sh" "$@" 2>&1)" || rc=$?; }
+dc m1; [[ $rc == 6 ]] && pass "引き継ぎ中は担当の起動と取り込みを止める" || fail "停止（$rc：$out）"
 dh() {
   rc=0
-  out="$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid \
-    PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/duty-handover.sh" "$@" 2>&1)" || rc=$?
+  out="$(PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/duty-handover.sh" "$@" 2>&1)" || rc=$?
 }
-duty_doc m1 "m1 m2 m3" "m2=$future m3=$past"
-printf 'stage=wrapup\nresume_at=%s\n' "$(( now + 3 * 3600 ))" >"$d/usage.kv"
-dh m1 $'developer #5、\nqa #6'
+dh m1 finish
+[[ $rc == 1 ]] && pass "総括の記録がない周は交代できない" || fail "総括の記録（$rc：$out）"
+printf '| 2026-12-13 | 担当が作業中。引き継ぎを保留。 |\n' >"$tmp/src/docs/status/cycle-log.md"
+git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm pending
+dh m1 finish
+[[ $rc == 1 && "$(duty_field 当番 "$(origin_duty)")" == m1 ]] &&
+  pass "新しい待機ログでも交代しない" || fail "待機ログ（$rc：$out）"
+local_mark="$(cat "$d/pm-mark")"
+sed 's/^started=.*/started=2026-01-01T00:00:00Z/' <<<"$local_mark" >"$d/pm-mark"
+dh m1 summary-marker
+[[ $rc == 1 ]] && pass "同じセッションでも別の周の開始時刻では印を取得できない" || fail "古いローカルフラグ（$rc：$out）"
+printf '%s\n' "$local_mark" >"$d/pm-mark"
+dh m1 summary-marker
+[[ $rc == 0 && "$out" == '<!-- zero-handover-complete member=m1 '* ]] || fail "印の取得（$rc：$out）"
+summary_marker="$out"
+printf '| 2026-12-13 | 全担当終了。申し送りを記録。 %s |\n' "${summary_marker/member=m1/member=m2}" >>"$tmp/src/docs/status/cycle-log.md"
+git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm wrong-member
+dh m1 finish
+[[ $rc == 1 ]] && pass "別のメンバーの印では交代しない" || fail "別のメンバーの印（$rc：$out）"
+printf '| 2026-12-13 | 全担当終了。申し送りを記録。 %s |\n' "$summary_marker" >>"$tmp/src/docs/status/cycle-log.md"
+git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm summary
+dh m1 finish
 doc="$(origin_duty)"
-[[ $rc == 0 && "$(duty_field 当番 "$doc")" == m3 ]] && pass "上限で待っている人を飛ばし、待ちの時刻を過ぎた人に渡す" || fail "交代の相手（$rc：$out：$(duty_field 当番 "$doc")）"
-w="$(duty_field 上限の待ち "$doc")"
-[[ " $w " == *" m2=$future "* && " $w " == *" m1=$(duty_iso $(( now + 3 * 3600 ))) "* && "$w" != *m3=* ]] \
-  && pass "自分の再開の時刻（使用量の resume_at）を書き、過ぎた待ちを消す" || fail "上限の待ち（$w）"
-p="$(duty_field 前の交代 "$doc")"
-[[ "$p" == *"m1→m3"* && "$p" == *"developer #5、 qa #6"* ]] && pass "前の交代に、誰から誰へと、動いていた担当を1行で書く" || fail "前の交代（$p）"
-[[ "$(grep -c '^- 当番：' <<<"$doc")" == 1 && "$doc" == *"説明の行"* ]] && pass "ほかの行はそのまま残す" || fail "ほかの行（$doc）"
-dh m1
-[[ $rc == 1 && "$out" == *"自分（m1）ではありません"* ]] && pass "当番でなければ渡さない" || fail "当番でない人の交代（$rc：$out）"
-duty_doc m1 "m1 m2" "m2=$future"
-rm -f "$d/usage.kv"
-dh m1
-doc="$(origin_duty)"
-[[ $rc == 2 && "$(duty_field 当番 "$doc")" == m1 && "$(duty_field 上限の待ち "$doc")" == *"m1="* ]] \
-  && pass "全員が上限なら当番を替えず、自分の待ち（読めなければ1時間後）だけを書く" || fail "全員が上限（$rc：$out）"
-dh M1
-[[ $rc == 1 ]] && pass "呼び名の形が違えば何もしない" || fail "呼び名の形（$rc）"
+ready="$(duty_not_before m2 "$doc" || true)"
+[[ $rc == 0 && "$(duty_field 当番 "$doc")" == m2 && -z "$(duty_drain_since m1 "$doc" || true)" &&
+   -n "$ready" && "$ready" -ge "$((now + 1800))" ]] &&
+  pass "総括後に次の当番と最短30分の待機時刻を記録する" || fail "交代完了（$rc：$out）"
+pcs m2
+[[ $rc == 4 ]] && pass "待機時刻より前は手動起動でも続行しない" || fail "待機中の手動起動（$rc：$out）"
+dh m1 finish
+[[ $rc == 1 ]] && pass "当番を渡した周は交代を重ねない" || fail "交代の再実行（$rc：$out）"
 git -C "$tmp/proj" worktree list | grep -q zero-duty && fail "一時の作業コピーが残った" || pass "一時の作業コピーを片付ける"
-dc() { rc=0; out="$(PATH="$tmp/bin:$PATH" CLAUDE_PROJECT_DIR="$tmp/proj" "$root/scripts/cloud/duty-check.sh" "$@" 2>&1)" || rc=$?; }
+
+duty_doc m1 "m1 m2" "m2=$past"
+printf -- '- 優先：m2\n' >>"$tmp/src/docs/status/duty.md"
+git_t -C "$tmp/src" add -A; git_t -C "$tmp/src" commit -qm preferred
+rm -f "$HOME/fake-usage-rc" "$HOME/fake-resume"
+pcs m1
+[[ $rc == 6 && -n "$(duty_drain_since m1 "$(origin_duty)")" ]] &&
+  pass "優先の m2 の回復時刻に m1 の引き継ぎを始める" || fail "m2 優先（$rc：$out）"
+
 duty_doc m2 "m1 m2"
 dc m2; [[ $rc == 0 ]] && pass "当番の確かめ直し：当番なら0" || fail "確かめ直し・当番（$rc：$out）"
 dc m1; [[ $rc == 5 ]] && pass "当番の確かめ直し：周の途中で当番が替わっていれば5" || fail "確かめ直し・交代（$rc：$out）"
