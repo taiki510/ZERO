@@ -3,6 +3,7 @@
 // 保険の中身（番号など）は候補の一覧からだけ読み、受付の応答は件・版の ID と期間の判定だけを持つ。
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult } from '../patients/api'
+import { formatDate } from '../patients/format'
 import { parsePatientId, type PatientId } from '../patients/patientId'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -82,41 +83,86 @@ export const methodLabels: Record<VerificationMethod, string> = {
 
 export const verificationMethods: readonly VerificationMethod[] = ['online_qualification', 'qualification_certificate', 'insurance_card', 'recipient_certificate', 'other']
 
-/** 候補の保険（#90 の一覧の、有効な件の今の版）。 */
+/** 保険の版（#90 の一覧の版。候補は、有効な件の今の版）。 */
 export type CandidateInsurance = {
   readonly insuranceId: string
   readonly kind: InsuranceKind
   readonly versionId: string
-  /** 画面に出す名前（主保険は保険者番号、公費は負担者番号）。 */
+  /**
+   * 画面に出す名前（#657 の画面の確認の必須 M2）。同じ保険者の別の保険を見分けられるよう、
+   * 主保険は保険者番号・記号・番号・枝番・本人／家族、公費は負担者番号・受給者番号と、期間（期間の記録なしはそう書く）を入れる。
+   */
   readonly label: string
   readonly validFrom: string | null
   readonly validTo: string | null
 }
 
-export type CandidateList = { readonly patientId: PatientId; readonly insurances: readonly CandidateInsurance[] }
+/**
+ * 候補の一覧。insurances は有効な件の今の版（選ぶ欄に出す）。versions は取り消した件を含むすべての版で、
+ * 今の選択が指す古い版・取り消された件を「選んだときの番号」で出すために使う（HZ-145。#657 の画面の確認の必須 M2・推奨5）。
+ */
+export type CandidateList = {
+  readonly patientId: PatientId
+  readonly insurances: readonly CandidateInsurance[]
+  readonly versions: readonly CandidateInsurance[]
+}
 
+const relationshipLabels: Record<string, string> = { insured: '本人', dependent: '家族' }
+
+/** 期間の文字（YYYY/MM/DD〜YYYY/MM/DD。UI-8-7）。開始日・終了日のどちらもなければ「期間の記録なし」。 */
+export function periodText(from: string | null, to: string | null): string {
+  if (from === null && to === null) return '期間の記録なし'
+  return `期間 ${from === null ? '' : formatDate(from)}〜${to === null ? '' : formatDate(to)}`
+}
+
+/** 版の中身から画面に出す名前を作る（M2）。値のない項目は書かない（受給者番号だけは「なし」と書く）。 */
+export function insuranceLabel(k: InsuranceKind, v: Record<string, unknown>): string {
+  const period = periodText(optStr(v.validFrom), optStr(v.validTo))
+  if (k === 'medical') {
+    const relationship = optStr(v.insuredRelationship)
+    const parts = [
+      `保険者番号 ${optStr(v.insurerNumber) ?? '―'}`,
+      optStr(v.insuredSymbol) === null ? null : `記号 ${optStr(v.insuredSymbol)}`,
+      `番号 ${optStr(v.insuredNumber) ?? '―'}`,
+      optStr(v.insuredBranch) === null ? null : `枝番 ${optStr(v.insuredBranch)}`,
+      relationship === null ? null : (relationshipLabels[relationship] ?? null),
+      period,
+    ].filter((p) => p !== null)
+    return `主保険 ${parts.join('・')}`
+  }
+  const recipient = optStr(v.recipientNumber)
+  return `公費 負担者番号 ${optStr(v.payerNumber) ?? '―'}・${recipient === null ? '受給者番号なし' : `受給者番号 ${recipient}`}・${period}`
+}
+
+function version(insuranceId: string, k: InsuranceKind, value: unknown): CandidateInsurance {
+  const v = rec(value)
+  return { insuranceId, kind: k, versionId: str(v.versionId, '版ID'), label: insuranceLabel(k, v), validFrom: optStr(v.validFrom), validTo: optStr(v.validTo) }
+}
+
+/**
+ * 候補の保険を読む。取り消した件と古い版も読む（include=history）。今の選択が指す版を、選んだときの番号で出すため（M2）。
+ * 閲覧の記録は include の有無によらず1回の要求で1件（insurance.md 5.6節・7.3節）。
+ */
 export function fetchCandidates(patientId: PatientId): Promise<ApiResult<CandidateList>> {
-  return call('GET', `/api/patients/${encodeURIComponent(patientId)}/insurances`, (v) => {
+  return call('GET', `/api/patients/${encodeURIComponent(patientId)}/insurances?include=history`, (v) => {
     const r = rec(v)
     const id = parsePatientId(r.patientId)
     if (id === null) throw new UnexpectedResponseError('患者IDの形が違います')
-    return {
-      patientId: id,
-      insurances: list(r.insurances).map((item) => {
-        const i = rec(item)
-        const k = kind(i.kind)
-        const c = rec(i.currentVersion)
-        const number = k === 'medical' ? optStr(c.insurerNumber) : optStr(c.payerNumber)
-        return {
-          insuranceId: str(i.insuranceId, '保険ID'),
-          kind: k,
-          versionId: str(c.versionId, '版ID'),
-          label: `${k === 'medical' ? '主保険' : '公費'} ${number ?? ''}`.trim(),
-          validFrom: optStr(c.validFrom),
-          validTo: optStr(c.validTo),
-        }
-      }),
+    const insurances: CandidateInsurance[] = []
+    const versions: CandidateInsurance[] = []
+    for (const item of list(r.insurances)) {
+      const i = rec(item)
+      const k = kind(i.kind)
+      const insuranceId = str(i.insuranceId, '保険ID')
+      const c = rec(i.currentVersion)
+      const current = version(insuranceId, k, c)
+      if (str(c.status, '版の状態') === 'active') insurances.push(current)
+      // history.versions は新しい順。今の版を先に置き、同じ版を二重に入れない。
+      versions.push(current)
+      const history = isRecord(i.history) ? list(i.history.versions).map((h) => version(insuranceId, k, h)) : []
+      for (const h of history) if (h.versionId !== current.versionId) versions.push(h)
     }
+    return { patientId: id, insurances, versions }
   })
 }
 
