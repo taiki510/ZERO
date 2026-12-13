@@ -1,0 +1,144 @@
+# 撮影集（#665。#659 の段1 の T5）：見本（design/mocks/*.html）と、起動したアプリの主な流れ（ブラウザの通し試験 web/e2e）を、
+# 1366×768 と 1920×1080 で撮り、このリポジトリのブランチ screen-album に置く。オーナーと担当は github.com で開くだけで見られる
+# （スマートフォンのブラウザでも。入口は https://github.com/<持ち主>/<リポジトリ>/blob/screen-album/README.md）。
+# 関門（PR の合否）ではない。撮影集の手順は .claude/skills/browser/SKILL.md の「撮影集」。
+# この定義を変更できるのは基盤担当だけで、変更には独立レビューと gate-change-approved ラベルが要る。
+#
+# 置き場の考え方：main の履歴に画像を入れない（screen-album は main と履歴を共有しない、毎回置き換わるブランチ）。
+# リポジトリの設定（GitHub Pages など）と外部のサービスは使わない（CLAUDE.md の4）。
+# 書き込みの権限（contents: write）は publish のジョブだけが持ち、そのジョブはアプリも画面の依存部品も動かさない。
+# アプリと通し試験を動かす build は読み取りだけで、撮影集を成果物として publish に渡す。publish は scripts/album-publish.sh で
+# 撮影集の形（ページと PNG）に合うことを確かめてから、screen-album だけに送る（ブランチの名前は決め打ち）。
+# 外部アクションはコミットのハッシュで固定する（ci.yml と同じ版）。実行先はリポジトリ変数 CI_RUNS_ON（ADR-0010）。
+name: Screen album
+
+on:
+  push:
+    branches: [main]
+    # 画面に写るものが変わりうる変更だけで作る（文書だけの変更では作らない）
+    paths:
+      - "web/**"
+      - "design/**"
+      - "src/**"
+      - "deploy/**"
+      - "scripts/dev-app.sh"
+      - "scripts/album-publish.sh"
+      - ".github/workflows/screen-album.yml"
+  # 手で作り直すとき（PM・基盤担当）。置き場に置くのは main から動かしたときだけ（publish の条件）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # 関門ではないので、新しい main が来たら古い実行は取り消してよい（置き場には最新だけを置く）
+  group: screen-album
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 撮影集を作る（見本と通し試験の流れ）
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    # 通し試験（ci.yml の e2e は30分）に、2つの大きさの撮影の分を足す
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      ready: ${{ steps.album.outputs.ready }}
+    steps:
+      # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は ci.yml の backend の同じ手順の注釈）
+      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          git_dir="$GITHUB_WORKSPACE/.git"
+          [ -d "$git_dir" ] || exit 0
+          find "$git_dir" -type f -name '*.lock' -print -delete
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/.node-version
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: 画面の依存部品（ロックファイルどおり。ブラウザ本体は入れない：イメージに入っている）
+        working-directory: web
+        run: npm ci
+      - name: アプリを架空データで起動する
+        run: scripts/dev-app.sh up
+      - name: 撮影集を作る（scripts/dev-app.sh album）
+        id: album
+        shell: bash
+        env:
+          ZERO_SCREENS_ROOT: ${{ runner.temp }}/screen-album
+          ZERO_ALBUM_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          rm -rf "$ZERO_SCREENS_ROOT"
+          rc=0
+          scripts/dev-app.sh album || rc=$?
+          dir="$(find "$ZERO_SCREENS_ROOT" -mindepth 3 -maxdepth 3 -name README.md -type f -printf '%h\n' | head -1)"
+          if [ -n "$dir" ]; then
+            echo "dir=$dir" >>"$GITHUB_OUTPUT"
+            echo "ready=true" >>"$GITHUB_OUTPUT"
+            { echo '### 撮影集'; echo; cat "$dir/README.md"; } >>"$GITHUB_STEP_SUMMARY"
+          fi
+          echo "rc=$rc" >>"$GITHUB_OUTPUT"
+      - name: 撮影集を成果物にする（publish に渡す。架空データだけ）
+        if: ${{ steps.album.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screen-album
+          path: ${{ steps.album.outputs.dir }}
+          retention-days: 7
+          if-no-files-found: error
+      - name: 撮れなかったものがあれば、このジョブを失敗にする（撮れたところまでは置き場に置く）
+        if: ${{ steps.album.outputs.rc != '0' }}
+        run: |
+          echo "撮影集の途中で止まったものがあります（上の「撮影集を作る」の記録）。撮れたところまでを置き場に置きます" >&2
+          exit 1
+      - name: 片付け（セルフホストランナーにコンテナ・DB・イメージを残さない）
+        if: always()
+        run: scripts/dev-app.sh destroy || true
+
+  publish:
+    name: 撮影集を置き場（ブランチ screen-album）に置く
+    needs: [build]
+    # build が途中で失敗しても、撮れたところまでの撮影集があれば置く。main から動かしたときだけ置く
+    if: ${{ !cancelled() && needs.build.outputs.ready == 'true' && github.ref == 'refs/heads/main' }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    timeout-minutes: 10
+    permissions:
+      # screen-album に送るためだけに使う（scripts/album-publish.sh。送り先のブランチの名前は決め打ち）
+      contents: write
+    steps:
+      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          git_dir="$GITHUB_WORKSPACE/.git"
+          [ -d "$git_dir" ] || exit 0
+          find "$git_dir" -type f -name '*.lock' -print -delete
+      # 送る手順（scripts/album-publish.sh）だけを使う。トークンは作業フォルダに残さない
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: screen-album
+          path: ${{ runner.temp }}/screen-album-publish
+      - name: 撮影集の形を確かめて、screen-album に置く
+        env:
+          ALBUM_PUSH_TOKEN: ${{ github.token }}
+          ALBUM_SOURCE_COMMIT: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          scripts/album-publish.sh "$RUNNER_TEMP/screen-album-publish" "https://github.com/$REPOSITORY.git"
+          {
+            echo '### 撮影集を置きました'
+            echo
+            echo "https://github.com/$REPOSITORY/blob/screen-album/README.md"
+          } >>"$GITHUB_STEP_SUMMARY"
+      - name: 片付け（セルフホストランナーに撮影集を残さない）
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/screen-album-publish"
