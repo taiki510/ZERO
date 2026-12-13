@@ -20,6 +20,11 @@
 #     require-verify.sh は、印のある担当を verify で引き止めない（仮想マシンの scripts/agents.sh wrapup の印と同じ扱い。
 #     #319、#680 のレビュー）。8割の「区切る準備を」では付けない（仮想マシンの agent-inbox.sh の知らせも付けない）。
 #     中継役も、PM の【区切り】を渡すときに同じ印を付ける（cloud-worker.md）。
+#   - 担当を作る道具（Claude_Code_Remote の create_session）は、許可の一覧で確認なしに通る（#699）。担当の記録がない
+#     セッション（PM の周など）では、手順書（cloud.md の手順4）の引数（title・model・prompt・tags）だけを通し、題が
+#     「ZERO 担当 」で始まるものに限る。環境・権限のモード・リポジトリ・許す道具などを変える引数を付けたものは止める
+#     （紛れ込んだ指示で、ZERO の外や確認なしの権限のセッションを無人で作らせないため。#699 のレビュー）。担当の記録が
+#     あるセッションの中継役は、下で create_session ごと止める。
 #   - 失敗しても担当の作業は止めない（止めるとき以外は、いつも0で終わる）。
 #   - 弱いところ：担当は記録のファイルを書き換えて、このフックを外せる（仮想マシンの見張りは、起動したときに読んだ
 #     時間の上限を使うので外せない）。外からの止めは、PM の interrupt_session（時間の上限を過ぎた担当）だけ。
@@ -28,6 +33,22 @@ set -uo pipefail
 input="$(cat)"
 [[ "${CLAUDE_CODE_REMOTE:-}" == true ]] || exit 0
 d="$HOME/.local/state/zero/cloud"
+if [[ ! -f "$d/worker" ]] && grep -qi 'create_session' <<<"$input"; then
+  shopt -s nocasematch
+  if command -v jq >/dev/null 2>&1; then
+    [[ "$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null)" =~ ^mcp__claude[-_]code[-_]remote__create_session$ ]] && cs=1
+  else
+    grep -qiE '"tool_name" *: *"mcp__claude[-_]code[-_]remote__create_session"' <<<"$input" && cs=1
+  fi
+  shopt -u nocasematch
+  if [[ -n "${cs:-}" ]] && ! jq -e '(.tool_input // {}) as $a | ($a | type == "object")
+      and ((($a | keys) - ["title", "model", "prompt", "tags"]) | length == 0)
+      and ($a.title | type == "string" and startswith("ZERO 担当 "))' <<<"$input" >/dev/null 2>&1; then
+    echo "create_session は、title（「ZERO 担当 」で始まる）・model・prompt・tags だけを付けて呼んでください。環境・権限のモード・リポジトリ・許す道具などの引数は付けません（PM のセッションのものを引き継ぐ。.claude/skills/pm-cycle/cloud.md の手順4。#699）。" >&2
+    exit 2
+  fi
+  exit 0
+fi
 [[ -f "$d/worker" ]] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 tool="$(jq -r '.tool_name // empty' <<<"$input" 2>/dev/null)"
