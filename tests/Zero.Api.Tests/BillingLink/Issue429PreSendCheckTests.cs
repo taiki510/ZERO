@@ -32,7 +32,7 @@ public sealed class Issue429PreSendCheckTests : Issue429Base
         Assert.Equal(0, Received(s.Tenant.Id));
         // 本文は件数と相手の受付の識別子だけ。患者の情報（氏名・カナ・患者番号）を返さない
         var text = Plain(body!);
-        Assert.DoesNotContain(v.ZeroNumber, text, StringComparison.Ordinal);
+        AssertNumberNotShown(v.ZeroNumber, text); // 相手の受付の識別子は日付から作るので、数字の並びの一部が重なることがある（#703）
         Assert.DoesNotContain("シケン", text, StringComparison.Ordinal);
         // 二度押しでも同じ（送らない）
         await AssertStatusAsync(await SubmitAsync(s.Clerk, v.EncounterId, v.PatientId), HttpStatusCode.Conflict, "receipt-visit-exists-elsewhere");
