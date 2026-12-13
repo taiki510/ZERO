@@ -109,15 +109,19 @@ rm -f "$d/worker"
 run "$sub"
 [[ $rc == 0 && -z "$out" ]] && pass "担当の記録がなければ何もしない" || fail "記録なし（$rc：$out）"
 cs() { run "{\"tool_name\":\"$1\",\"tool_input\":$2}"; }
-ok_in='{"title":"ZERO 担当 developer #1","model":"opus","prompt":"あなたは ZERO の担当のセッションの中継役です。","tags":["zero"]}'
+ok_in='{"title":"ZERO 担当 developer #1","model":"opus","prompt":"あなたは ZERO の担当のセッションの中継役です。","source_url":"https://github.com/taiki510/ZERO","tags":["zero"]}'
 cs mcp__Claude_Code_Remote__create_session "$ok_in"
 [[ $rc == 0 ]] && pass "PM の周は、手順書の引数だけの create_session を使える" || fail "create_session・手順書の引数（$rc：$err）"
-for k in environment_id permission_mode extra_allowed_tools source_url append_system_prompt effort; do
+for k in environment_id permission_mode extra_allowed_tools append_system_prompt effort; do
   cs mcp__Claude_Code_Remote__create_session "${ok_in%\}},\"$k\":\"x\"}"
   [[ $rc == 2 && "$err" == *create_session* ]] && pass "create_session に $k を付けると止める" || fail "create_session・$k（$rc：$err）"
 done
+for url in '' '"source_url":"https://github.com/taiki510/other",' '"source_url":"https://github.com/taiki510/ZERO.git",'; do
+  cs mcp__Claude_Code_Remote__create_session "{\"title\":\"ZERO 担当 developer #1\",\"model\":\"opus\",$url\"prompt\":\"p\"}"
+  [[ $rc == 2 && "$err" == *source_url* ]] && pass "create_session の source_url が ZERO でなければ止める（${url:-source_url なし}）" || fail "create_session のリポジトリ（${url:-source_url なし}：$rc：$err）"
+done
 for bad in '"model":"sonnet",' ''; do
-  cs mcp__Claude_Code_Remote__create_session "{\"title\":\"ZERO 担当 developer #1\",$bad\"prompt\":\"p\"}"
+  cs mcp__Claude_Code_Remote__create_session "{\"title\":\"ZERO 担当 developer #1\",$bad\"source_url\":\"https://github.com/taiki510/ZERO\",\"prompt\":\"p\"}"
   [[ $rc == 2 && "$err" == *opus* ]] && pass "create_session が Opus でなければ止める（${bad:-model なし}）" || fail "create_session のモデル（${bad:-model なし}：$rc：$err）"
 done
 cs mcp__Claude_Code_Remote__create_session '{"title":"別の作業","prompt":"p"}'
