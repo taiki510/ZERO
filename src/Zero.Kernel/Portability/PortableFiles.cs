@@ -279,7 +279,7 @@ public sealed class PortableFolderReader : IPortableReader
     /// 13：保険の4表（patients/insurance*.ndjson）と、それを指す組合せ番号の対応の3表（billing_link/insurance_combination_*.ndjson）を足した（#612、tenant-export.md 19.4）。
     /// 14：受付の保険の選択・選択の中身・受付の資格確認（reception/encounter_insurance_selection*.ndjson・reception/encounter_eligibility_check.ndjson）を足した（#530、reception-insurance.md 8節）。
     /// 15：記録の追記の3列（records/clinical_record.ndjson の addendumOfRecordId・addendumOfVersionId・addendumOfVersionNumber）を足した（#548、record-addenda.md 10節）。
-    /// 16：検査の指示・検査のセット・検査結果の15の表（orders/lab_*.ndjson）を足した（#733、tenant-export.md 20.6）。
+    /// 16：検査の指示・検査のセット・検査結果の15の表（orders/lab_*.ndjson）と、栄養指導の依頼の5表（orders/nutrition_request*.ndjson）を足した（#733、tenant-export.md 20.6・20.11）。
     /// </summary>
     public const int CurrentVersion = 16;
 

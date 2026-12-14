@@ -102,6 +102,23 @@ internal static class OrdersExportCatalog
         ],
         ["orders/lab_result_unlink.ndjson"] = ["linkId", "reportId", "patientId", "reason", "unlinkedBy", "unlinkedAt", "requestId"],
         ["orders/lab_result_import_rejection.ndjson"] = ["id", "code", "lineNo", "fieldName", "accessionNo", "fileSize", "fileSha256", "rejectedBy", "rejectedAt"],
+        // 栄養指導の依頼の5つの項目の種類（#733、tenant-export.md 20.11。#537 の表を検査と同じ版で入れた）。項目の名前は列の名前の lowerCamelCase
+        ["orders/nutrition_request.ndjson"] = ["id", "patientId", "encounterId", "author", "createdAt", "createRequestId"],
+        ["orders/nutrition_request_draft.ndjson"] =
+        [
+            "nutritionRequestId", "versionNumber", "patientId", "author", "purpose", "requestedGuidance", "cautions", "revision", "lastDraftedAt", "finalizedVersionId",
+            "discardedAt", "discardedBy",
+        ],
+        ["orders/nutrition_request_version.ndjson"] =
+        [
+            "id", "nutritionRequestId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "purpose", "requestedGuidance", "cautions", "author",
+            "finalizedBy", "finalizedAt", "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion",
+        ],
+        ["orders/nutrition_request_cancellation.ndjson"] =
+        [
+            "nutritionRequestId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
+        ],
+        ["orders/nutrition_request_acceptance.ndjson"] = ["nutritionRequestId", "patientId", "acceptedVersionId", "acceptedBy", "acceptedAt", "acceptRequestId"],
     };
 
     /// <summary>15.4 の項目の種類ごとの並べ方。</summary>
@@ -134,6 +151,11 @@ internal static class OrdersExportCatalog
         ["orders/lab_result_link.ndjson"] = ["reportId", "linkNo"],
         ["orders/lab_result_unlink.ndjson"] = ["linkId"],
         ["orders/lab_result_import_rejection.ndjson"] = ["id"],
+        ["orders/nutrition_request.ndjson"] = ["id"], // #733（20.11）
+        ["orders/nutrition_request_draft.ndjson"] = ["nutritionRequestId", "versionNumber"],
+        ["orders/nutrition_request_version.ndjson"] = ["nutritionRequestId", "versionNumber"],
+        ["orders/nutrition_request_cancellation.ndjson"] = ["nutritionRequestId"],
+        ["orders/nutrition_request_acceptance.ndjson"] = ["nutritionRequestId"],
     };
 
     /// <summary>

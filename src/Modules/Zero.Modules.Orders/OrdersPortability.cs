@@ -33,6 +33,17 @@ public static class OrdersPortability
     /// <summary>形の版15以下の書き出しには検査の指示・結果がない、の知らせの符号（20.6）。</summary>
     public const string LabNotInExportRule = "orders.lab_not_in_export";
 
+    /// <summary>
+    /// 栄養指導の依頼の5つの項目の種類を足した形の版（tenant-export.md 20.11、#733）。#537 の表が範囲の外のまま先に main に入ったので、検査と同じ版で足した。
+    /// </summary>
+    public const int NutritionRequestSinceFormatVersion = LabSinceFormatVersion;
+
+    /// <summary>形の版15以下の書き出しには栄養指導の依頼がない、の知らせの符号（20.11。検査の知らせと別にして、依頼が欠けることを名指しする）。</summary>
+    public const string NutritionRequestNotInExportRule = "orders.nutrition_request_not_in_export";
+
+    /// <summary>取り消した受付に生きている依頼（開いた下書き、または取り消していない確定した版）がある、の規則の符号（20.11 の (O)）。</summary>
+    public const string NutritionRequestOnCancelledEncounterRule = "orders.nutrition_request_on_cancelled_encounter";
+
     /// <summary>形の版7・8の書き出しには病名がない、の知らせの符号（16.6）。版6以下は <see cref="NotInExportRule"/> がこれを含む。</summary>
     public const string DiseaseNotInExportRule = "orders.disease_not_in_export";
 
@@ -208,7 +219,7 @@ internal sealed partial class OrdersPortableSection(
     [
         MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
         LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
-        LabRejection,
+        LabRejection, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
     ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
@@ -260,6 +271,7 @@ internal sealed partial class OrdersPortableSection(
             """, cancellationToken);
         await ExportDiseasesAsync(writer, cancellationToken);
         await ExportLabAsync(writer, cancellationToken);
+        await ExportNutritionAsync(writer, cancellationToken);
     }
 
     // ---- 何かを書く前の確かめ：マスタの参照（15.5 の (M)） ----
@@ -943,6 +955,7 @@ internal sealed partial class OrdersPortableSection(
 
         await ImportDiseasesAsync(reader, releases, cancellationToken);
         await ImportLabAsync(reader, releases, cancellationToken);
+        await ImportNutritionAsync(reader, cancellationToken);
     }
 
     /// <summary>

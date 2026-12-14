@@ -344,7 +344,7 @@ internal static class TenantPortabilityCommands
                 ["excluded"] = new JsonArray(
                     new JsonObject { ["area"] = "settings", ["reason"] = "Access の権限・認証の設定（M4 で足す。会計連携の設定は billing_link に含む）" },
                     new JsonObject { ["area"] = "auth_history", ["reason"] = "v1 の範囲外（認証と認可の出来事の履歴。M4 で決める）" }),
-                // 検査の指示・セット・結果は #733 で範囲に入った（tenant-export.md 20.6）。
+                // 検査の指示・セット・結果と栄養指導の依頼は #733 で範囲に入った（tenant-export.md 20.6・20.11）。
                 // order_masters：医薬品・用法・病名・検査のマスタの行。版の参照（orders/master_reference.ndjson）だけを書く（tenant-export.md 15.2、ADR-0039）。
                 ["notExported"] = new JsonArray("credentials", "sessions", "transient_state", "order_masters"),
             },

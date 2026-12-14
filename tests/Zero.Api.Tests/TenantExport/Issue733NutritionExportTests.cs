@@ -22,18 +22,19 @@ namespace Zero.Api.Tests.TenantExport;
 /// <item>NQ2 取り込みの確かめは、検査の指示（20.5 の (A)(O)）を依頼に当てたもの。処方・検査と共通の符号（reference.missing・reference.patient_mismatch・role.not_held_at_time・
 ///    orders.writer_not_author・orders.open_draft_on_finished_encounter・orders.version_without_draft・orders.version_differs_from_draft・orders.cancellation_not_latest・
 ///    orders.time_out_of_order・orders.demographics_after_finalized・value.invalid）は、その符号で拒むことを照らす。依頼に固有の規則（取り消した受付の生きている依頼、
-///    受け付けた版が別の依頼の版）は符号が設計メモにないので、拒むことと、ファイルだけを照らす（符号は空。実装の PR が 20節に符号を足したら、ここに書き足す）。</item>
+///    受け付けた版が別の依頼の版）は符号が設計メモにないので、拒むことと、ファイルだけを照らす（符号は空。実装の PR が 20節に符号を足したら、ここに書き足す）。
+///    → 実装の PR（#766）で 20.11 に足し、na8 は reference.missing、no2 は orders.nutrition_request_on_cancelled_encounter を照らすようにした。</item>
 /// <item>NQ3 時点の職種：依頼の作成・下書きの破棄・取消は order.nutrition_request.confirm（医師だけ）、受け付けは record.nutrition.write（管理栄養士だけ）を、その時点で持つ。
 ///    版（finalizedBy）と取消（cancelledBy）は DB の CHECK で依頼の作成者に縛られる。時点の職種は「その時点より後の最初の変更の変更前。なければいまの職種」（3.3 の (B)）なので、
 ///    場面の最後に医師・管理栄養士の職種を外して戻した間（<see cref="NrScenario.RoleGapAt"/>）に行の日時をずらして作る（Issue733LabExportTests の RoleGapAt と同じ形）。</item>
 /// <item>NQ4 文字の値（purpose・requestedGuidance・cautions、取消の reason）は、入口（6.7：長さ、改行・タブを除く制御文字を拒む。取消の理由は検査の指示と同じ関数）と同じ検査を当て、
 ///    通らなければ value.invalid（20.5 の (V) と同じ決まり）。往復の場面に入口の境界の値（1000文字の欄、改行・タブを含む目的、改行を含む500文字の取消の理由）を置く。</item>
-/// <item>NQ5 古い版（main の版）の書き出しは依頼を0件として読む。知らせの符号は設計メモにないので照らさない。古い版を名乗って依頼のファイルを持つ書き出しは拒む（20.6 と同じ）。</item>
+/// <item>NQ5 古い版（main の版）の書き出しは依頼を0件として読む。知らせの符号は設計メモにないので照らさない。古い版を名乗って依頼のファイルを持つ書き出しは拒む（20.6 と同じ）。
+///    → 実装の PR（#766）で 20.11 に知らせ orders.nutrition_request_not_in_export を決め、照らすようにした（PR #757 の臨床安全の申し送り）。</item>
 /// </list>
 /// 架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "733")]
-[Trait("Status", "Pending")]
 public sealed class Issue733NutritionExportTests : TenantExportTestBase
 {
     private const string Ts = "yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'";
@@ -425,7 +426,7 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
     [InlineData("na5_request_author_unknown_staff", "reference.missing")]
     [InlineData("na6_acceptance_by_unknown_staff", "reference.missing")]
     [InlineData("na7_acceptance_patient_differs_from_request", "reference.patient_mismatch")]
-    [InlineData("na8_acceptance_points_to_a_version_of_another_request", "")]
+    [InlineData("na8_acceptance_points_to_a_version_of_another_request", "reference.missing")] // 実装の PR で符号を 20.11 に足した（NQ2）
     // 時点の職種（NQ3）
     [InlineData("nr1_request_created_by_a_clerk", "role.not_held_at_time")]
     [InlineData("nr2_acceptance_by_a_physician_who_is_not_a_dietitian", "role.not_held_at_time")]
@@ -435,7 +436,7 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
     [InlineData("nr6_accepted_while_the_dietitian_did_not_hold_the_role", "role.not_held_at_time")]
     // (O) 下書き・版・取消・受け付け
     [InlineData("no1_draft_discarded_by_another_doctor", "orders.writer_not_author")]
-    [InlineData("no2_open_request_on_a_cancelled_encounter", "")]
+    [InlineData("no2_open_request_on_a_cancelled_encounter", "orders.nutrition_request_on_cancelled_encounter")] // 実装の PR で符号を 20.11 に足した（NQ2）
     [InlineData("no3_open_draft_on_a_finished_encounter", "orders.open_draft_on_finished_encounter")]
     [InlineData("no4_version_without_draft", "orders.version_without_draft")]
     [InlineData("no5_version_differs_from_draft", "orders.version_differs_from_draft")]
@@ -453,6 +454,7 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
     // 別の医療機関の ID
     [InlineData("nt1_request_patient_and_encounter_of_another_tenant", "reference.missing")]
     [InlineData("nt2_acceptance_by_a_dietitian_of_another_tenant", "reference.missing")]
+    [InlineData("nt3_draft_points_to_a_request_of_another_tenant", "reference.missing")] // 実装の PR で足した（検査の t4 に当たる細工。PR #757 の臨床安全の申し送り）
     public async Task Nutrition_Import_RejectsEachTamperForTheIntendedRule(string tamper, string rule)
     {
         var x = await SeedNrScenarioAsync();
@@ -683,6 +685,13 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
                 return ([RequestFile], MoveRequest(x.N5, cx!.P3, cx.EC), null, []);
             case "nt2_acceptance_by_a_dietitian_of_another_tenant":
                 return ([AcceptanceFile], Edit(f, AcceptanceFile, r => (string?)r["nutritionRequestId"] == x.N1, r => r["acceptedBy"] = cx!.Dietitian.StaffId.ToString()), "acceptedBy", []);
+            case "nt3_draft_points_to_a_request_of_another_tenant":
+                // N5 の下書きが、取り込み先にいる C の依頼 N5（同じ患者 C の p3）を指す。DB の外部キーは tenant_id を含むので止まるが、アプリが先に止める
+                return ([DraftFile], Edit(f, DraftFile, r => (string?)r["nutritionRequestId"] == x.N5, r =>
+                {
+                    r["nutritionRequestId"] = cx!.N5;
+                    r["patientId"] = cx.P3;
+                }), "nutritionRequestId", []);
             default:
                 throw new ArgumentOutOfRangeException(nameof(tamper), tamper, null);
         }
@@ -778,6 +787,10 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
         Assert.True(exit == 0, $"古い版の書き出しが取り込めない：{output}");
         foreach (var table in NutritionTables)
             Assert.Equal(0, await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", x.S.Tenant.Id)));
+        // 依頼が欠けることを、検査の知らせと別の知らせで名指しする（実装の PR で 20.11 に決めた。NQ5。PR #757 の臨床安全の申し送り。HZ-512）
+        Assert.True(output.Contains("orders.nutrition_request が規則 orders.nutrition_request_not_in_export に当たります", StringComparison.Ordinal),
+            $"「栄養指導の依頼は書き出しにない」の知らせが出ない（20.11）：{output}");
+        AssertNoValues(output, x, null, []);
 
         // (ii) 古い版を名乗り、検査のファイルは除いたが依頼のファイルを持つ書き出しは拒む（何も書かない）
         var lying = Clone(old);
