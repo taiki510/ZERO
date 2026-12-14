@@ -256,6 +256,8 @@ jobs:
         run: scripts/test-album-publish.sh
       - name: クラウドの PM の周と担当のフックの試験（.claude/hooks/cloud-agent-budget.sh・guard-pm-agent.sh、scripts/cloud/worker-start.sh。#677）
         run: scripts/cloud/test-cloud-hooks.sh
+      - name: クラウドのセッションで verify を環境の理由で落とさない仕組みの試験（scripts/cloud/remote-flag.sh・fetch-fhir-packages.sh の終了コード。#747）
+        run: scripts/cloud/test-cloud-verify.sh
       - name: 流すジョブの選び方の試験（scripts/ci-select-jobs.sh。種類ごとの例と、使い捨てのリポジトリの試しの取り込みで確かめる。#620）
         run: scripts/test-ci-select-jobs.sh
       - name: 作業コピーごとのアプリの起動の試験（scripts/dev-app.sh。偽の docker で共有のDBに向かないこと、compose の構成でポートの公開先を確かめる）

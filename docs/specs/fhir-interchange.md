@@ -371,7 +371,7 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 
 - E1 の `fetch-packages.sh` を製品の試験用に `scripts/fetch-fhir-packages.sh` として置く。取得するのは `hl7.fhir.r4.core` 4.0.1、`jp-core.r4` 1.2.0（スナップショット）、`jpfhir-terminology.r4` 2.2611.0 の3つで、SHA-256 は E1 の値をそのまま使う。置き場所はリポジトリの外（環境変数 `ZERO_FHIR_PACKAGES`、既定 `~/.cache/zero-fhir/packages`）。取得済みで SHA-256 が合えば取りに行かない。
 - `scripts/verify.sh` が `dotnet test` の前にこの手順を呼ぶ。CI の変更なので `gate-change-approved` と独立レビューが要る（CLAUDE.md の「必ず守ること」の3）。
-- パッケージがない・SHA-256 が合わないとき、検証の試験は**飛ばさずに失敗する**（失敗の文に取得の手順を書く）。飛ばすと関門が黙って弱くなるため。
+- パッケージがない・SHA-256 が合わないとき、検証の試験は**飛ばさずに失敗する**（失敗の文に取得の手順を書く）。飛ばすと関門が黙って弱くなるため。例外は、クラウドの担当のセッション（`CLAUDE_CODE_REMOTE=true`）で、取得が通信の理由で失敗したとき（`scripts/fetch-fhir-packages.sh` の終了コード3）だけで、理由を書いて飛ばす（#747。クラウドの環境の網の設定や提供元の都合で届かないことがあり、担当の手元の確かめが毎回落ちるため）。関門である CI と仮想マシンには印がないので、そこでは今までどおり失敗し、SHA-256 が合わないときはクラウドでも失敗する。
 - 版（試験の部品の `Directory.Packages.props` の行）：`Firely.Fhir.Validation.R4` 3.7.0、`Firely.Fhir.Packages` 6.3.0（E1 と同じ。公開から7日以上たっている）。
 
 ### 7.2 製品の検証器の作り方（`ProductFhirValidator`。試験の部品の1か所）
