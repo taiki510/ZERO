@@ -1787,7 +1787,7 @@ A に伴う決まり：
 
 | 部品 | 受け持つこと |
 | --- | --- |
-| `Zero.Modules.Orders` | 15の項目の種類（20.4）の書き出しと取り込み。今の Orders の部分（`OrdersPortableSection`）に足す（別の部分にしない。マスタの参照の確かめを処方・病名・検査で1か所にし、部分の呼ぶ順を変えない。16.2 と同じ理由）。20.5 の確かめ。結び付けの照らし直し（20.5 の (L)）は、通常の照合と同じ1か所の規則（`LabResultMatching`）を使う |
+| `Zero.Modules.Orders` | 15の項目の種類（20.4）の書き出しと取り込み。今の Orders の部分（`OrdersPortableSection`）に足す（別の部分にしない。マスタの参照の確かめを処方・病名・検査で1か所にし、部分の呼ぶ順を変えない。16.2 と同じ理由）。20.5 の確かめ。結び付けの照らし直し（20.5 の (L)）は、通常の照合と同じ1か所の規則（`LabResultMatching`）を使う。そのために `LabResultMatching` の自動の照合を「識別の照らし（6.2 の1〜7・10・11。指示・報告・患者の版の、後から変わらない値だけを見る）」と「状態の照らし（6.2 の8・9。指示が確定しているか、取り消されていないか）」の2つの関数に分ける。通常の照合（`Auto`）は両方を 6.2 の表の順（1〜7 → 8・9 → 10・11）で呼び、返す理由の符号を今と変えない。取り込みは識別の照らしだけを、結び付けの `demographicsVersion` の版に対して呼ぶ。手の結び付けの違いの判定（`Differences`）は今のまま、通常の結び付けと取り込みが共有する |
 | `Zero.Modules.Patients` | 今の `IPortablePatientCheck` に、（患者、基本情報の版の番号）ごとの照合の情報（患者番号・カナ・生年月日・性別。今の `PatientMatchIdentity` と同じ形）を返す読みを足す（20.5 の (L)。今の `IPatientIdentityMatching` は今の版しか返さない）。行単位のセキュリティの内側で引き、見えない患者・版は返さない |
 | `Zero.Modules.Reception`・`Access` | 今の口（`IPortableEncounterCheck`、`IPortableStaffCheck`）をそのまま使う |
 | `Zero.Kernel`（`PortableFiles`） | 今の形の版と読める版の一覧に版14を足す（実装の時点の main の版の次） |
@@ -1838,7 +1838,7 @@ DB の制約が確かめることは DB に任せる（指示の子の行は指�
 | --- | --- | --- | --- | --- |
 | `orders.lab_order` | (`encounterId`, `patientId`) | 受付が実在し、受付の患者が `patientId` と同じ。`serviceDate` が受付の診療日と同じ（作成のときの写し） | Reception（`IPortableEncounterCheck`） | 受付がない・別の医療機関の受付は `reference.missing`、患者が違えば `reference.patient_mismatch`、診療日が違えば `orders.lab_order_service_date_mismatch` |
 | `orders.lab_order_version` | (`patientId`, `patientDemographicsVersion`) | その患者の基本情報の版が実在し、その版の `recordedAt` が `finalizedAt` 以前 | Patients（`CheckDemographicsAsync`） | 版がない・別の患者の版は `reference.missing`、時刻の前後は `orders.demographics_after_finalized` |
-| `orders.lab_result_link` | `patientId` と (`patientId`, `demographicsVersion`) | 患者が実在し、基本情報の版が実在し、その版の `recordedAt` が `linkedAt` 以前 | Patients | `reference.missing`、時刻の前後は `orders.demographics_after_linked` |
+| `orders.lab_result_link` | `patientId` と (`patientId`, `demographicsVersion`) | 患者が実在し、基本情報の版がその患者の版として実在する。版の `recordedAt` と `linkedAt` の前後は確かめない（下の「確かめないもの」の4つ目） | Patients | `reference.missing` |
 | 各行の職員（指示の `author`、中身の `createdBy`、下書きの `discardedBy`、版の `finalizedBy`、取消の `cancelledBy`、セット・検査会社の `updatedBy`、取り込みの `importedBy`、結び付けの `reviewerStaffId`・`linkedBy`、取消の `unlinkedBy`、拒否の `rejectedBy`） | `StaffId` | 職員が実在する | Access | `reference.missing`（別の医療機関の職員も、見えないのでこれになる） |
 | `orders.lab_order_item` の `testCode` | 取り込み先に 4b で読み込んだマスタの行 | 指す版の中に、その符号の行がある | Orders の中 | `reference.missing` |
 
@@ -1857,6 +1857,7 @@ DB の制約が確かめることは DB に任せる（指示の子の行は指�
 | 時刻の前後：中身・版・取消は指示の後。版は中身の後 | 確かめる（`orders.time_out_of_order`。15.5 の (B) と同じ扱い） |
 | 中身の `complete` は「行が1つ以上、`timing`・`destination` がある」 | 確かめる（`orders.content_complete_mismatch`。処方と同じ） |
 | `scheduledOn` は指示の診療日より後（DB の CHECK）。`same_day`・`next_visit` の判定は照会で決まる | DB に任せる |
+| 検査のセットを書くのは、その時点で `settings.update` を持つ職員（`LabOrdersEndpoints` の `SettingsUpdate` の口。検査会社と同じ口） | 時点の職種で確かめる（`role.not_held_at_time`。セットの `updatedAt` の `updatedBy`。(R) の検査会社の `updatedBy` と同じ扱い） |
 
 **(R) 検査結果の取り込みの記録・報告・値**
 
@@ -1874,20 +1875,21 @@ DB の制約が確かめることは DB に任せる（指示の子の行は指�
 | 確かめること | 規則の符号 |
 | --- | --- |
 | 結び付けの `labOrderId` があれば、書き出しの中の指示で、指示の患者が結び付けの `patientId` と同じ（DB の複合の外部キーでも止まる） | `reference.missing`、`reference.patient_mismatch` |
-| 結び付けの番号は報告ごとに1から欠けずに続き、n > 1 の結び付けの前の番号には取消がある。取消は報告の最後の結び付けか、その後に取消のある結び付けだけを指す（DB のトリガーでも止まる） | `orders.lab_result_link_sequence_broken` |
+| 結び付けの番号は報告ごとに1から欠けずに続き、番号の最も大きいもの以外の結び付けには、すべて取消がある（DB のトリガーでも止まる） | `orders.lab_result_link_sequence_broken` |
 | 取消の `reportId`・`patientId` が、指す結び付けの報告・患者と同じ（DB の複合の外部キーでも止まる） | `reference.patient_mismatch`（`patientId`）、`orders.lab_result_link_sequence_broken`（`reportId`） |
 | 報告の `initialOutcome = 'linked'` なら、番号1の結び付けが `method = 'auto'` で、`linkedBy` が取り込みの `importedBy`、`linkedAt` が `importedAt` と同じ。`unmatched` なら、番号1の結び付けがあっても `manual` | `orders.lab_result_initial_outcome_mismatch` |
-| 自動の結び付けは、報告の照合の材料と合う：報告の `orderRefText` が結び付けの `labOrderId`、`patientNumberText` が結び付けの患者の患者番号、生年月日・性別・カナが比べた基本情報の版と、6.2 の自動の照合の規則で同じ（`LabResultMatching` の1か所の規則で、比べた版に対して計算し直す。今の版ではなく `demographicsVersion` の版） | `orders.lab_result_auto_link_mismatch` |
-| 手の結び付けで、同じ規則（6.3 の6）で計算し直すと違いがあるのに `identityDiffer = false` の行はない（違いを隠して理由なしで別人に結び付けた細工を止める。逆向き（違いがないのに `true`）は、理由が残るので拒まない。規則の細部を変えたときに正しい行を拒まないため） | `orders.lab_result_identity_differ_mismatch` |
+| 自動の結び付けは、報告の照合の材料と、`lab-results-import.md` 6.2 の識別の照らし（`LabResultMatching` の、状態を見ない部分。20.3）で合う。比べるのは次の4つだけ：報告の `orderRefText` が空でなく `LabOrderId` の書式で、結び付けの `labOrderId` と同じ（6.2 の1・2・5）。`patientNumberText` が空でなく患者番号の書式・検査用の数字に通り、結び付けの患者の患者番号と同じ（3・4・6・7）。報告の生年月日・性別が、結び付けの `demographicsVersion` の版（今の版ではない）の生年月日と同じで、性別が 6.2 の性別の対応で同じ（10）。報告の `collectedOn` が、結び付けの指示の `serviceDate` 以後（11）。**カナは比べない**（6.2 は表記の揺れのため自動の照合にカナを使わず、自動の結び付けの「違いなし」はカナを比べた結果ではない）。6.2 の8・9（指示が確定していない・取り消された）は使わない（指示の状態で決まり、結び付けの後に変わる。下の「確かめないもの」の1つ目）。比べる値はどれも後から変わらない（報告・指示は追記だけの表、患者番号は書き換えない、基本情報は版の番号で指す） | `orders.lab_result_auto_link_mismatch` |
+| 手の結び付けで、`lab-results-import.md` 6.3 の6 の違いの判定（`LabResultMatching.Differences`。患者番号・指示の識別子・生年月日・性別・カナ・採取日の6つの欄）を、結び付けの `demographicsVersion` の版と、結び付けの指示（あれば。その ID と `serviceDate`。なければ採取日は比べない）に対して計算し直すと違いがあるのに `identityDiffer = false` の行はない。**採取日（`collectedOn`）も含める**：6.3 の6 で採取日が指示の診療日より前なら違いに数え、理由がなければ 400 `link-reason-required` で止める規則で（画面の印だけではない）、外すと、指示より前に採った検体を理由なしで指示に結び付けた細工（HZ-525 の「本日の検査あり」が消える形）を通す。比べる値はどれも後から変わらない（上の行と同じ）。違いを隠して理由なしで別人・別の指示に結び付けた細工を止める。逆向き（違いがないのに `true`）は、理由が残るので拒まない（規則の細部を変えたときに正しい行を拒まないため） | `orders.lab_result_identity_differ_mismatch` |
 | 指示のある結び付けの `reviewerStaffId` は、指示の作成者（`author`） | `orders.lab_result_reviewer_mismatch` |
 | 指示のない結び付けの `reviewerStaffId` は、`linkedAt` の時点で `order.confirm`（医師）を持つ。手の結び付け・取消の職員は、その時点で `lab_result.import` を持つ | `role.not_held_at_time` |
 | 取消した指示に、生きている結び付けがない（DB のトリガーでも止まる） | `orders.lab_order_cancelled_with_results` |
 
 確かめないもの（理由）：
 
-- 自動の照合の残りの条件（6.2 の8〜11 の追加の照らし。指示の状態・採取日と指示の日の前後など）：結び付けた時点の状態で決まり、取り込みの後の状態で計算し直すと正しい行を拒む。患者と指示の取り違えにつながる識別の材料は上の (L) で照らす。
-- 手の結び付けの採取日と指示の日の前後（6.3 の6 の `collectedOn` の印）：止める規則ではなく、画面の印。
+- 自動の照合の状態の照らし（6.2 の8・9。指示が確定していない・取り消された）：結び付けた時点の指示の状態で決まり、後から変わる。自動で結び付いた報告を手で取り消し（6.4）、その後に指示を取り消すのは正しい操作の順で、取り込み先の今の状態で計算し直すと規則9 `order-cancelled` に当たり、正しい書き出しを拒む。結び付けた時点で指示が確定していて取り消されていなかったことは、入れる順（指示の取消を最後に入れる。20.2）と DB のトリガー（取消した・確定していない指示に結び付けない）で守る。6.2 の10・11 は後から変わらない値どうしの比べなので、上の (L) で照らす。
+- 自動の結び付けのカナ：6.2 の自動の照合はカナを使わない。結果のファイルのカナが患者のカナと表記だけ違う（全角と半角、空白の有無など）報告が自動で結び付くのは正しい動きで、拒まない。
 - 結び付け・その取消と、指示の確定・取消の時刻の前後：どれも別のトランザクションの開始の時刻（DB の `now()`）どうしで、正しく並んだ操作でも前後が逆に記録されうる（3.3節の (B)、16.5 の受付の状態の行と同じ理由）。順序は、番号の続き方（上の表）と DB のトリガー（取消した・確定していない指示に結び付けない、結果の付いた指示を取り消さない）で守る。
+- 結び付けの基本情報の版の `recordedAt` と `linkedAt` の前後（(A) の結び付けの行）：同じく別のトランザクションの時刻どうしで、正しい操作でも逆に記録されうる。取り込み（6.1）は取り込みの勧告ロックを取った後に、患者の行をロックせずに今の版を読む（`LabResultsEndpoints.cs` の `LockImportsAsync` の後の `FindByNumbersAsync`）ので、取り込みが始まった後（ロックを待つ間など）に基本情報の直しがコミットされると、取り込みは新しい版を読み、`linkedAt`（取り込みのトランザクションの開始の時刻）が版の `recordedAt` より前になる。手の結び付けも同じ形。この前後を確かめると正しい書き出しを拒むので確かめず、版の実在と患者の一致（別の患者の版を指さない。HZ-308）だけを確かめる。比べた版の中身は上の (L) の照らし直しで確かめる。検査の指示の版の `orders.demographics_after_finalized`（(A) の2行目）は、処方・病名・記録の版と同じ符号・同じ規則のままにする（同じ形の時刻の比べが処方・病名・記録の版にもあり、扱いを1つに決めるのは別の変更。20.10 の4）。
 - セットの項目の符号が、取り込み先の今の版にあること（13節。読むときの `availability` の印）。
 
 **確かめる順**（同じ行が2つの規則に当たるとき、どちらの符号を出すかを決める）：(M) → (A)（ファイルの順：セット → 指示 → 中身 → 行 → 下書き → 版 → 取消 → 検査会社 → 取り込み → 報告 → 値 → 結び付け → 取消 → 拒否）→ 時点の職種（同じ順）→ (O) → (R) → (L)。職員の実在が時点の職種より先、受付と患者の組が取消の受付より先、結び付けの指示と患者の組（(L) の1行目）が照合の材料（(L) の5行目）より先になる。
@@ -1920,7 +1922,8 @@ DB の制約が確かめることは DB に任せる（指示の子の行は指�
 1. 往復：共通の場面（`TenantExportTestBase.SeedScenarioAsync`、7.3節）に、検査のセット、下書き・確定・破棄・取消の指示、自動で結び付いた報告、照合できなかった報告、手で結び付けて取り消して結び付け直した報告（番号2）、指示のない結び付け、拒んだ取り込みを足す（15の表がすべての列の比較と目録の網羅の試験に入る）。取り込み先で、7.1節の (1) の表の比較が一致し、受付の検査の指示の一覧・`labDueCount`・本日の検査・照合できなかった一覧と件数・指示の「結果あり」の API の本文が元と同じ。古い版の試験は、版13の書き出しから検査のファイルを除いてから版を下げる。
 2. 検査マスタの版：`kind = 'lab'` の版の参照が書き出しにあり、取り込み先で読み込まれ、指示の行が同じ (出典, 版) の行を指す。取り込み先の目録にない版を書いた書き出しは、何も書かずに止まる（HZ-310）。
 3. 取り込み先で続ける：取り込んだ下書きを書き手が確定できる。照合できなかった報告を手で結び付けると番号が続く。元で取り込んだファイルをもう一度取り込むと、同じファイルとして扱われる。
-4. 細工（HZ-308 の検査の行）：1つの細工ごとに、目当ての符号で拒まれ、取り込み先に何も残らない。少なくとも、指示の患者と受付の患者の食い違い、指示の子の行の `patientId` をそろえて別の患者に書き換え、結び付けの指示を別の患者の指示に（患者もそろえて）付け替えた自動の結び付け（`orders.lab_result_auto_link_mismatch`）、違いを隠した手の結び付け（`orders.lab_result_identity_differ_mismatch`）、取消した指示への生きている結び付け、別の報告の結び付けを指す取消、番号の欠けた結び付け、報告の検査会社の付け替え、取り込みの件数の食い違い、別の医療機関の患者・受付・職員・指示の ID。
+4. 細工（HZ-308 の検査の行）：20.5 の (M)(A)(O)(R)(L) の表の**行ごとに少なくとも1つ**の細工を置き、目当ての符号で拒まれ、取り込み先に何も残らないことを確かめる（同じ符号の行が複数あれば、行ごとに置く）。符号の一覧：`reference.missing`（検査マスタの版、受付、基本情報の版、職員、行の検査の符号、報告・値・結び付けの参照）、`orders.master_release_unavailable`、`reference.patient_mismatch`（指示と受付、結び付けと指示、取消と結び付け）、`orders.lab_order_service_date_mismatch`、`orders.demographics_after_finalized`、`role.not_held_at_time`（指示・中身・版・取消・セット・検査会社・取り込み・拒否・指示のない結び付けの確認する医師・手の結び付け・結び付けの取消）、`orders.writer_not_author`、`orders.lab_order_on_cancelled_encounter`、`orders.open_draft_on_finished_encounter`、`orders.version_without_draft`、`orders.version_differs_from_draft`、`orders.lab_test_name_mismatch`、`orders.finalized_line_unavailable`、`orders.cancellation_not_latest`、`orders.time_out_of_order`、`orders.content_complete_mismatch`、`orders.lab_report_source_mismatch`、`orders.lab_result_import_mismatch`、`orders.lab_result_version_sequence_broken`、`orders.lab_result_import_count_mismatch`、`orders.lab_result_link_sequence_broken`、`orders.lab_result_initial_outcome_mismatch`、`orders.lab_result_auto_link_mismatch`、`orders.lab_result_identity_differ_mismatch`、`orders.lab_result_reviewer_mismatch`、`orders.lab_order_cancelled_with_results`。受入条件5が名指しするものは必ず入れる：指示の子の行の `patientId` をそろえて別の患者に書き換え、結び付けの指示を別の患者の指示に（患者もそろえて）付け替えた自動の結び付け（`orders.lab_result_auto_link_mismatch`）、生年月日を書き換えた自動の結び付け（同じ符号。比べた版と違う）、採取日を指示の診療日より前に書き換えた自動の結び付け（同じ符号。6.2 の11）、違いを隠した手の結び付け（`orders.lab_result_identity_differ_mismatch`。患者番号が違うのに `identityDiffer = false`、と、採取日が指示の診療日より前なのに `identityDiffer = false` の2つ）、取消した指示への生きている結び付け、番号の欠け、別の医療機関の患者・受付・職員・指示の ID。
+   - **拒まないこと**（正しい操作で作れる書き出しが通る。往復の場面に足すか、別の試験にする）：(i) 結果のファイルのカナが患者のカナと表記だけ違う（半角と全角、空白の有無）自動の結び付け、(ii) 自動で結び付いた報告を手で取り消し（6.4）、その後に指示を取り消したもの（6.2 の9 を当てない）、(iii) 採取日が指示の診療日より前で、`identityDiffer = true` と理由のある手の結び付け、(iv) 結び付けの基本情報の版の `recordedAt` が `linkedAt` より後の結び付け（取り込みの途中で基本情報が直された形。20.5 の「確かめないもの」の4つ目）、(v) 結び付けの後に基本情報を直し、今の版が結び付けの版と違う患者（比べるのは結び付けの版）。
 5. DB の守りを壊して確かめる：アプリの確かめを外したとき、(L) の1・2・3行目と最後の行が DB の外部キー・トリガーで止まる（15.9 と同じ形）。
 6. 分離：別の医療機関の検査の行が書き出しに入らず、取り込みが別の医療機関の行に触れない（HZ-302）。
 7. 目録：`TenantExportTableCoverageTests` が通る（15の表を `TenantExportTableCatalog` で `Exported` に移し、`scope.excluded` に `orders_lab` がない）。
@@ -1932,3 +1935,4 @@ DB の制約が確かめることは DB に任せる（指示の子の行は指�
 1. 検査結果の版2以降と医師の確認（#534）：その PR で、版2以降の値の `importId` と版の前後、確認の行（結び付けと値の組を指す）の確かめを足し、形の版を上げる（20.2 の A）。PM は #534 の受入条件に入れる。
 2. 栄養指導の依頼（#537）：`lab-orders-and-nutrition-requests.md` 13節のとおり、依頼の表は #537 の PR で範囲に入れる（20.2 の A）。#537 が範囲の外のまま先に取り込まれたときだけ、#733 で入れる。
 3. 結び付けの `encounterId` に当たる列はなく、結果は受付を指さない。M3-06（O欄への引用）で記録が結果を指すようになったら、その PR が引用の確かめ（引用の結び付けが同じ患者の結び付け）を足す。
+4. 確定の版の `demographics_after_finalized`（処方・病名・記録の版と、ここで足す検査の指示の版）：確定のときに今の基本情報の版を、患者の行をロックせずに読む（例：処方の確定の `GetCurrentDemographicsVersionAsync`）ので、確定とほぼ同時に基本情報を直すと、版の `recordedAt` が `finalizedAt` より後に記録され、正しい書き出しが取り込みで拒まれうる（データは壊れず、確かめを直せば取り込める）。#733 の PR #734 のコードの確かめで見つかった既存の問題で、扱い（結び付けと同じく前後を確かめない／確定のときに患者の行をロックして前後を保証する）を4つの版で1つに決めるのは別のチケットにする（PM に知らせた）。それまで検査の指示の版は、処方と同じ規則にそろえる（1つだけ違えると、直すときに見落とす）。
