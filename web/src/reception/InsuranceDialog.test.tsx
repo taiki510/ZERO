@@ -240,6 +240,32 @@ describe('M1：対話に対象の患者を見分ける行を出す（UI-3-7、HZ
     expect(b).toContain('0012358')
     expect(b).toContain('1975/05/05（満51歳）')
   })
+
+  it('#773：患者の行・受付の行・状態の行は、スクロールする中身の枠の外に留め、記録の操作は枠の中に置く', async () => {
+    fakeServer([], { encounter: freshEncounter })
+    render(<InsuranceDialog row={row} onClose={() => undefined} />)
+    const dialog = await screen.findByRole('dialog', { name: '保険と資格確認' })
+    const record = await screen.findByRole('button', { name: '資格確認を記録する' })
+    const frame = dialog.querySelector('.confirm-content')
+    expect(frame).not.toBeNull()
+    expect(frame?.getAttribute('tabindex')).toBe('0')
+    expect(frame?.getAttribute('aria-label')).toBe('保険の選択と資格確認')
+    expect(frame?.contains(record)).toBe(true)
+    expect(frame?.contains(screen.getByRole('button', { name: 'この保険で受け付ける' }))).toBe(true)
+    expect(frame?.contains(dialog.querySelector('.dialog-identity'))).toBe(false)
+    expect(frame?.contains(screen.getByText(/本日 .* 受付/))).toBe(false)
+    expect(frame?.contains(screen.getByText(/診療日 2026\/12\/04/))).toBe(false)
+    expect(frame?.contains(screen.getByRole('button', { name: '閉じる' }))).toBe(false)
+  })
+
+  it('#773：読み込み中は中身の枠を出さず、患者の行は出す', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => undefined)))
+    render(<InsuranceDialog row={row} onClose={() => undefined} />)
+    const dialog = await screen.findByRole('dialog', { name: '保険と資格確認' })
+    expect(screen.getByText('読み込んでいます…')).toBeTruthy()
+    expect(dialog.querySelector('.confirm-content')).toBeNull()
+    expect(dialog.querySelector('.dialog-identity')).not.toBeNull()
+  })
 })
 
 describe('M2：保険を番号・記号・期間まで出して見分ける（NFR-027、HZ-145）', () => {
