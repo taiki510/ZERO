@@ -41,7 +41,8 @@ printf '# 呼び名 定期実行 トークン\nm1 trig_AAA %s\nm2 trig_BBB %s\n'
 chmod 600 "$HOME/.config/zero/cloud-routines"
 
 # 偽の gh：緊急停止の一覧は $HOME/fake-audit。出来事は $HOME/gh-<種類>.tsv（--jq を当てた後の形）。
-# $HOME/gh-fail があれば、出来事の問い合わせを失敗させる
+# ワークフローの実行だけは、API の応答の形（$HOME/gh-runs.json）に、起こし役が渡した --jq をそのまま当てる（#746。
+# コミットごとにまとめる絞り込みそのものを試す）。$HOME/gh-fail があれば、出来事の問い合わせを失敗させる
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$HOME/gh-calls"
@@ -50,7 +51,10 @@ case "$1 $2" in
   "api "*)
     [[ -e "$HOME/gh-fail" ]] && exit 1
     case "$2" in
-      *actions/runs*) [[ "$*" == *'select(.event == "pull_request" or .conclusion == "failure")'* ]] && cat "$HOME/gh-runs.tsv" 2>/dev/null ;;
+      *actions/runs*)
+        q=""; prev=""
+        for a in "$@"; do [[ "$prev" == --jq ]] && q="$a"; prev="$a"; done
+        [[ -n "$q" && -f "$HOME/gh-runs.json" ]] && { jq -r "$q" "$HOME/gh-runs.json" || exit 1; } ;;
       *issues/comments*) cat "$HOME/gh-comments.tsv" 2>/dev/null ;;
       *issues/events*) cat "$HOME/gh-events.tsv" 2>/dev/null ;;
       *issues\?*) cat "$HOME/gh-issues.tsv" 2>/dev/null ;;
@@ -104,6 +108,19 @@ fired_n() { wc -l <"$HOME/fired" 2>/dev/null | tr -d ' ' || echo 0; }
 last_fired() { tail -n 1 "$HOME/fired" 2>/dev/null; }
 last_text() { tail -n 1 "$HOME/curl-args" | grep -o '{"text":.*}' | jq -r .text 2>/dev/null; }
 ago() { st="$1"; printf '%s\n' "$(( $(date +%s) - $2 ))" >"$w/$st"; }
+# ワークフローの実行：wr <ID> <event> <status> <conclusion（なければ -）> <コミット> <名前> <PR の番号（なければ -）>
+# を1件ずつ並べて $HOME/gh-runs.json に書く（終わった時刻は今。API と同じく新しい順）
+wr() {
+  local line out=""
+  for line in "$@"; do
+    out+="$(read -r id ev st co sha name pr <<<"$line"; jq -nc --argjson id "$id" --arg ev "$ev" --arg st "$st" --arg co "$co" \
+      --arg sha "$sha" --arg name "$name" --arg pr "$pr" --arg t "$(iso "$(date +%s)")" \
+      '{id: $id, event: $ev, status: $st, conclusion: (if $co == "-" then null else $co end), head_sha: $sha, name: $name,
+        updated_at: $t, pull_requests: (if $pr == "-" then [] else [{number: ($pr | tonumber)}] end)}')"$'\n'
+  done
+  printf '%s' "$out" | jq -s '{workflow_runs: sort_by(-.id)}' >"$HOME/gh-runs.json"
+}
+sha() { printf "$1%.0s" {1..40}; }
 
 echo "== 作業なしの待ちと、送り方"
 run
@@ -120,18 +137,19 @@ run
 
 echo "== GitHub の出来事"
 now=$(date +%s)
-printf '101\t%s\tCI\t12\tsuccess\n102\t%s\tGate guard\t-\tfailure\n' "$(iso "$now")" "$(iso "$now")" >"$HOME/gh-runs.tsv"
+wr "101 pull_request completed success $(sha a) CI 12" "102 push completed failure $(sha c) Gate-guard -" \
+  "103 push completed success $(sha c) Secrets -"
 printf '201\t%s\ttaiki510\t40\n202\t%s\ttaiki510-agent\t41\n203\t%s\tdependabot[bot]\t42\n' "$(iso "$now")" "$(iso "$now")" "$(iso "$now")" >"$HOME/gh-comments.tsv"
 printf '301\t%s\ttaiki510\tlabeled\t43\n302\t%s\ttaiki510\tlabeled\t44\n303\t%s\ttaiki510\tmentioned\t45\n' "$(iso "$now")" "$(iso $(( now - 7200 )))" "$(iso "$now")" >"$HOME/gh-events.tsv"
 printf '50\t%s\ttaiki510\tIssue\n51\t%s\ttaiki510-agent\tPR\n' "$(iso "$now")" "$(iso "$now")" >"$HOME/gh-issues.tsv"
 run
 [[ "$(fired_n)" == 1 ]] && pass "前に起こそうとしてから5分たっていなければ、出来事があっても起こさない（ためておく）" || fail "間隔の下限（$(fired_n)）"
 p="$(cat "$w/pending" 2>/dev/null)"
-[[ "$p" == *"CI の終わり：CI（#12）：success"* && "$p" == *"#40 のコメント（taiki510）"* && "$p" == *"#43（labeled、taiki510）"* && "$p" == *"新しい Issue #50（taiki510）"* ]] \
+[[ "$p" == *"CI の終わり：#12 のコミット aaaaaaaa：success"* && "$p" == *"#40 のコメント（taiki510）"* && "$p" == *"#43（labeled、taiki510）"* && "$p" == *"新しい Issue #50（taiki510）"* ]] \
   && pass "PR の CI の終わり・人のコメント・人のラベル・人の新しい Issue を理由にためる" || fail "ためた理由（$p）"
 [[ "$p" != *"#45"* ]] && pass "メンションで付く出来事（mentioned）は人の動きとして数えない" || fail "メンション（$p）"
-[[ "$p" == *"CI の終わり：Gate guard：failure"* ]] && pass "PR の番号が取れない CI の終わりも、欄をずらさずに読む" || fail "空の欄（$p）"
-grep -q 'select(.event == "pull_request" or .conclusion == "failure")' "$HOME/gh-calls" && pass "main へのプッシュのワークフローは、落ちたときだけ数える" || fail "ワークフローの絞り"
+[[ "$p" == *"CI の終わり：Gate-guard：failure"* ]] && pass "main へのプッシュなどで落ちたワークフローは、今までどおり1件ずつ理由にする" || fail "main で落ちた（$p）"
+[[ "$p" != *"Secrets"* ]] && pass "main へのプッシュのワークフローは、通ったものを数えない" || fail "ワークフローの絞り（$p）"
 [[ "$p" != *"#41"* && "$p" != *"#42"* && "$p" != *"#44"* && "$p" != *"#51"* ]] \
   && pass "エージェントとボットの動き、前に見た時刻より古い出来事は理由にしない" || fail "除くもの（$p）"
 ago last-attempt 400; ago last-fire 1000
@@ -141,7 +159,59 @@ run
 ago last-attempt 400; ago last-fire 1000
 run
 [[ "$(fired_n)" == 2 ]] && pass "同じ出来事では、もう一度起こさない" || fail "同じ出来事（$(fired_n)：$(cat "$w/pending" 2>/dev/null)）"
-rm -f "$HOME"/gh-*.tsv
+rm -f "$HOME"/gh-*.tsv "$HOME/gh-runs.json"
+
+echo "== CI の終わりはコミットごとに1回（#746）"
+# この節で起こした回は、後の節の回数に入れない（節の終わりで戻す）
+cp "$HOME/fired" "$tmp/fired.keep"; cp "$w/fires" "$tmp/fires.keep"
+# 1つのコミット（PR #20）で、Secrets・Gate guard・CI が順に終わる
+ago last-attempt 1000; ago last-fire 1000
+wr "201 pull_request completed success $(sha b) Secrets 20" "202 pull_request completed success $(sha b) Gate-guard 20" \
+  "203 pull_request in_progress - $(sha b) CI 20"
+run
+[[ "$(fired_n)" == 2 && "$(cat "$w/pending" 2>/dev/null)" != *bbbbbbbb* ]] \
+  && pass "1つのコミットのワークフローが途中まで終わっても、実行中が残っていれば起こさない" || fail "途中の終わり（$(fired_n)：$(cat "$w/pending" 2>/dev/null)）"
+wr "201 pull_request completed success $(sha b) Secrets 20" "202 pull_request completed success $(sha b) Gate-guard 20" \
+  "203 pull_request queued - $(sha b) CI 20"
+run
+[[ "$(fired_n)" == 2 ]] && pass "結果待ち（queued）が残っていても起こさない" || fail "結果待ち（$(fired_n)）"
+wr "201 pull_request completed success $(sha b) Secrets 20" "202 pull_request completed success $(sha b) Gate-guard 20" \
+  "203 pull_request completed failure $(sha b) CI 20"
+run
+[[ "$(fired_n)" == 3 && "$(last_text)" == "【起こし役】CI の終わり：#20 のコミット bbbbbbbb：failure（CI：failure）" ]] \
+  && pass "すべてが終わったときに1回だけ起こす（通らなかったワークフローの名前を添える）" || fail "すべての終わり（$(fired_n)：$(last_text)）"
+ago last-attempt 1000; ago last-fire 1000
+run
+[[ "$(fired_n)" == 3 ]] && pass "同じコミットの終わりでは、もう一度起こさない" || fail "同じコミット（$(fired_n)）"
+# 取り消し：PR #21 のコミットは、取り消された実行だけ。PR #20 のコミットは、ラベルの付け直しで Gate guard が流れ直し、
+# 前の回が取り消された
+wr "201 pull_request completed success $(sha b) Secrets 20" "202 pull_request completed success $(sha b) Gate-guard 20" \
+  "203 pull_request completed failure $(sha b) CI 20" "204 pull_request completed cancelled $(sha d) Gate-guard 21" \
+  "205 pull_request completed cancelled $(sha b) Gate-guard 20" "206 pull_request in_progress - $(sha b) Gate-guard 20"
+run
+[[ "$(fired_n)" == 3 && "$(cat "$w/pending" 2>/dev/null)" != *dddddddd* && "$(cat "$w/pending" 2>/dev/null)" != *bbbbbbbb* ]] \
+  && pass "取り消された実行の終わりでは起こさない" || fail "取り消し（$(fired_n)：$(cat "$w/pending" 2>/dev/null)）"
+wr "201 pull_request completed success $(sha b) Secrets 20" "202 pull_request completed success $(sha b) Gate-guard 20" \
+  "203 pull_request completed failure $(sha b) CI 20" "204 pull_request completed cancelled $(sha d) Gate-guard 21" \
+  "205 pull_request completed cancelled $(sha b) Gate-guard 20" "206 pull_request completed success $(sha b) Gate-guard 20"
+run
+[[ "$(fired_n)" == 4 && "$(last_text)" == *"#20 のコミット bbbbbbbb：failure（CI：failure）" ]] \
+  && pass "流し直した実行が終われば、そのコミットでもう一度1回だけ起こす（取り消しは数えない）" || fail "流し直し（$(fired_n)：$(last_text)）"
+# 関門のファイルに触る PR #23：初めの Gate guard は落ち、ラベルを付けて流れ直した回が通った
+ago last-attempt 1000; ago last-fire 1000
+wr "209 pull_request completed failure $(sha 9) Gate-guard 23" "210 pull_request completed success $(sha 9) Secrets 23" \
+  "211 pull_request completed success $(sha 9) CI 23" "212 pull_request completed success $(sha 9) Gate-guard 23"
+run
+[[ "$(fired_n)" == 5 && "$(last_text)" == "【起こし役】CI の終わり：#23 のコミット 99999999：success" ]] \
+  && pass "同じワークフローが流れ直したら、最新の回の結果で知らせる（古い回の失敗を数えない）" || fail "最新の回（$(fired_n)：$(last_text)）"
+# 新しいプッシュ：PR #22 の前のコミット（e）が終わっても、後のコミット（f）の実行があれば起こさない
+ago last-attempt 1000; ago last-fire 1000
+wr "207 pull_request completed success $(sha e) CI 22" "208 pull_request in_progress - $(sha f) CI 22"
+run
+[[ "$(fired_n)" == 5 && "$(cat "$w/pending" 2>/dev/null)" != *eeeeeeee* ]] \
+  && pass "同じ PR に後のコミットの実行があれば、前のコミットの終わりでは起こさない" || fail "前のコミット（$(fired_n)：$(cat "$w/pending" 2>/dev/null)）"
+rm -f "$HOME/gh-runs.json" "$w/pending"
+mv -f "$tmp/fired.keep" "$HOME/fired"; mv -f "$tmp/fires.keep" "$w/fires"
 
 echo "== 当番の交代"
 commit_origin docs/status/duty.md "$(printf -- '- 当番：m2\n- 交代の順：m1 m2\n- 上限の待ち：m1=%s\n- 前の交代：x\n' "$(duty_iso $(( now + 7200 )))")"
