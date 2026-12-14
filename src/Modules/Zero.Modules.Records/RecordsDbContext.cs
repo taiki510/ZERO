@@ -76,7 +76,8 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
                 // M3 で 'no_encounter'（受付なしの記録）、看護・栄養指導の記録の種類を足す（visit-flow.md 10.4節）。
                 t.HasCheckConstraint("ck_clinical_record_context", "record_context IN ('encounter')");
                 t.HasCheckConstraint("ck_clinical_record_encounter", "(record_context = 'encounter') = (encounter_id IS NOT NULL)");
-                t.HasCheckConstraint("ck_clinical_record_type", "record_type IN ('physician_soap')");
+                // 追記（physician_addendum）は #548（record-addenda.md 5.1）。元の記録・元の版を指す列の CHECK・外部キー・所有者のトリガーは移行の SQL にある。
+                t.HasCheckConstraint("ck_clinical_record_type", "record_type IN ('physician_soap', 'physician_addendum')");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
@@ -86,6 +87,8 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
             entity.HasIndex(x => new { x.TenantId, x.Author, x.CreateRequestId }).IsUnique();
             // 書き直しの元（record-corrections.md 5.2）。CHECK・取消の行への複合の外部キー・所有者のトリガーは移行の SQL にある（EF のモデルには出ない）。
             entity.HasIndex(x => new { x.TenantId, x.EncounterId });
+            // 元の記録から追記を引く（record-addenda.md 7節。元の取消のトリガーもこの順で探す）。
+            entity.HasIndex(x => new { x.TenantId, x.AddendumOfRecordId });
         });
 
         modelBuilder.Entity<RecordDraftRow>(entity =>
@@ -200,6 +203,18 @@ internal sealed class ClinicalRecordRow : ITenantScoped
 
     /// <summary>写す元の記録の患者（この記録の患者とは違う。DB の CHECK）。</summary>
     public PatientId? RewriteOfPatientId { get; set; }
+
+    /// <summary>
+    /// 追記の元の記録（#548、record-addenda.md 5.1）。種類が追記（<see cref="RecordCodes.PhysicianAddendum"/>）のときだけ値があり、追記でなければ null（DB の CHECK）。
+    /// 患者は元の記録の患者と同じ（患者を含む複合の外部キー）。受付が同じこと・元が追記でないこと・元が取消されていないことは所有者のトリガーが守る。
+    /// </summary>
+    public RecordId? AddendumOfRecordId { get; set; }
+
+    /// <summary>追記を書き始めたときの、元の記録の確定した版（版の表への複合の外部キー）。追記でなければ null。</summary>
+    public RecordVersionId? AddendumOfVersionId { get; set; }
+
+    /// <summary><see cref="AddendumOfVersionId"/> の版の番号。追記の訂正の後も変わらない。追記でなければ null。</summary>
+    public int? AddendumOfVersionNumber { get; set; }
 }
 
 /// <summary>下書き（版ごとに1行）。確定した後は保存を受け付けない（アプリが 409）。正式な内容は確定した版の表だけにある。</summary>
@@ -355,6 +370,9 @@ internal static class RecordCodes
 {
     public const string EncounterContext = "encounter";
     public const string PhysicianSoap = "physician_soap";
+
+    /// <summary>医師の追記（確定した医師の記録に、後から分かったことを足す別の記録。#548、record-addenda.md 3.1）。</summary>
+    public const string PhysicianAddendum = "physician_addendum";
 }
 
 /// <summary>dotnet ef で移行ファイルを作るときだけ使う。実際のDBには接続しない。</summary>

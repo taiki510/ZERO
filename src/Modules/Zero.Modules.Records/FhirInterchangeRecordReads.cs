@@ -84,7 +84,8 @@ internal sealed class FhirInterchangeRecordReads(RecordsDbContext db, ITenantCon
     {
         _ = tenantContext.Required; // 医療機関を設定していなければ失敗する（全医療機関を読まない）
         var records = await db.Records.AsNoTracking()
-            .Where(r => r.PatientId == patient && db.Versions.Any(v => v.RecordId == r.Id))
+            // 追記（#548）は FHIR の往復変換の範囲の外（record-addenda.md 12節の3。DocumentReference の relatesTo で元を指す形は往復変換のチケットで決める）。
+            .Where(r => r.PatientId == patient && r.RecordType == RecordCodes.PhysicianSoap && db.Versions.Any(v => v.RecordId == r.Id))
             .OrderBy(r => r.CreatedAt).ThenBy(r => r.Id)
             .ToListAsync(ct);
         if (records.Count == 0)

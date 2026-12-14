@@ -116,6 +116,23 @@ internal sealed class VoidRecordCase : ITenantIsolationCase
         new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, versionId = Guid.NewGuid(), reason = "架空の理由" };
 }
 
+// 追記の作成（#548、docs/specs/record-addenda.md 7.1）。分離そのものの確かめは Records/Issue548AddendumAcceptanceTests の REQ703_ の試験が実際に要求を送って確かめる。
+internal sealed class CreateAddendumCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/records/{recordId}/addenda";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/records/{b.ResourceIds["record"]}/addenda", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/records/{Guid.NewGuid()}/addenda", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter) =>
+        new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, baseVersionId = Guid.NewGuid() };
+}
+
 internal sealed class DiscardDraftCase : ITenantIsolationCase
 {
     public string Method => "POST";

@@ -130,13 +130,19 @@ internal static partial class RecordsEndpoints
         var records = await store.Db.Records.AsNoTracking().Where(r => r.PatientId == patientId).ToListAsync(ct);
         records = records.Where(r => RecordKinds.ProfessionByType.TryGetValue(r.RecordType, out var p)
             && (recordType is null || r.RecordType == recordType) && (profession is null || p == profession)).ToList();
-        var ids = records.Select(r => r.Id).ToList();
+        // 追記（record-addenda.md 7.3）は独立の行にせず（種類の表にないので上で除かれる）、絞り込んだ元の記録の行に入れ子で出す。
+        // 期間・職種の絞り込みは元の行に当て、追記は元の行に付いて出る。追記の患者は元の患者と同じ（DB の外部キー）。
+        var originalIds = records.Select(r => (RecordId?)r.Id).ToList();
+        var addenda = await store.Db.Records.AsNoTracking()
+            .Where(a => a.PatientId == patientId && a.RecordType == RecordCodes.PhysicianAddendum && originalIds.Contains(a.AddendumOfRecordId))
+            .ToListAsync(ct);
+        var ids = records.Select(r => r.Id).Concat(addenda.Select(a => a.Id)).ToList();
         var versions = await store.Db.Versions.AsNoTracking().Where(v => v.PatientId == patientId && ids.Contains(v.RecordId)).ToListAsync(ct);
         var drafts = await store.LiveDrafts.Where(d => d.PatientId == patientId && ids.Contains(d.RecordId)).ToListAsync(ct);
         var voidings = await store.Db.Voidings.AsNoTracking().Where(x => x.PatientId == patientId && ids.Contains(x.RecordId)).ToListAsync(ct);
         var names = await StaffRefsAsync(
             staffDirectory,
-            records.Select(r => r.Author).Concat(drafts.Select(d => d.Author)).Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }))
+            records.Concat(addenda).Select(r => r.Author).Concat(drafts.Select(d => d.Author)).Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }))
                 .Concat(voidings.Select(x => x.VoidedBy)),
             ct);
 
@@ -146,6 +152,66 @@ internal static partial class RecordsEndpoints
 
         var rows = new List<(DateTimeOffset ClinicalAt, Guid Id, object Row)>();
         var otherDrafts = new List<object>();
+
+        // 元の記録の行の addenda：確定した追記（includeVoided が偽なら取消した追記を除き、件数だけ voidedAddendumCount で返す）と、今の職員の追記の下書き。
+        // 他の職員の追記の下書きは otherDrafts に元の記録の ID を添えて出す（中身・時刻を返さない）。
+        (List<object> Rows, int VoidedCount) AddendaOf(ClinicalRecordRow original)
+        {
+            var (finalizedRows, voidedCount) = FinalizedAddendaOf(original.Id, addenda, versions, voidings, names, staff, withVoided);
+            foreach (var addendum in addenda.Where(a => a.AddendumOfRecordId == original.Id).OrderBy(a => a.CreatedAt).ThenBy(a => a.Id.Value))
+            {
+                foreach (var d in drafts.Where(d => d.RecordId == addendum.Id && d.Author == staff))
+                {
+                    finalizedRows.Add(new
+                    {
+                        recordId = addendum.Id.Value,
+                        status = "draft",
+                        writtenByMe = true,
+                        versionId = (Guid?)null,
+                        versionNumber = d.VersionNumber,
+                        attemptNumber = (int)d.AttemptNumber,
+                        revision = d.Revision,
+                        author = names(d.Author),
+                        finalizedAt = (DateTimeOffset?)null,
+                        finalizedBy = (object?)null,
+                        addendumOfVersionNumber = addendum.AddendumOfVersionNumber,
+                        clinicalAt = d.ClinicalAt,
+                        subjective = d.Subjective,
+                        objective = d.Objective,
+                        assessment = d.Assessment,
+                        plan = d.Plan,
+                        correctionReason = d.CorrectionReason,
+                        voiding = (object?)null,
+                    });
+                }
+            }
+
+            return (finalizedRows, voidedCount);
+        }
+
+        foreach (var addendum in addenda)
+        {
+            foreach (var d in drafts.Where(d => d.RecordId == addendum.Id && d.Author != staff))
+            {
+                var original = records.Single(r => r.Id == addendum.AddendumOfRecordId);
+                if (voidings.Any(x => x.RecordId == original.Id) && !withVoided)
+                {
+                    continue;
+                }
+
+                otherDrafts.Add(new
+                {
+                    patientId = addendum.PatientId.Value,
+                    recordId = addendum.Id.Value,
+                    encounterId = addendum.EncounterId?.Value,
+                    recordType = original.RecordType,
+                    profession = RecordKinds.ProfessionByType[original.RecordType],
+                    author = names(d.Author),
+                    addendumOfRecordId = original.Id.Value,
+                });
+            }
+        }
+
         foreach (var record in records)
         {
             var typeCode = record.RecordType;
@@ -159,6 +225,7 @@ internal static partial class RecordsEndpoints
 
             // 写した元は記録の ID だけ（写した元の患者は返さない。7.4）。
             var rewriteOf = record.RewriteOfRecordId is { } src ? new { recordId = src.Value } : null;
+            var (addendaRows, voidedAddendumCount) = AddendaOf(record);
             if (versions.Where(v => v.RecordId == record.Id).MaxBy(v => v.VersionNumber) is { } v && InPeriod(v.ClinicalAt))
             {
                 // 各記録の最新の確定した版だけ。versionNumber が2以上なら画面が「訂正あり（第N版）」を出し、古い版は版の一覧から開く（REQ-302 の3、#422）。
@@ -182,6 +249,8 @@ internal static partial class RecordsEndpoints
                     plan = v.Plan,
                     voiding = voiding is null ? null : new { voidedBy = names(voiding.VoidedBy), voidedAt = voiding.VoidedAt, reason = voiding.Reason },
                     rewriteOf,
+                    addenda = addendaRows,
+                    voidedAddendumCount,
                 }));
             }
 
@@ -214,6 +283,8 @@ internal static partial class RecordsEndpoints
                         plan = d.Plan,
                         voiding = (object?)null,
                         rewriteOf,
+                        addenda = new List<object>(),
+                        voidedAddendumCount = 0,
                     }));
                 }
                 else
@@ -227,6 +298,7 @@ internal static partial class RecordsEndpoints
                         recordType = typeCode,
                         profession = professionCode,
                         author = names(d.Author),
+                        addendumOfRecordId = (Guid?)null,
                     });
                 }
             }

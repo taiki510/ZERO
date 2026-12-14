@@ -85,7 +85,60 @@ function rewriteOf(value: unknown): RewriteOf | null {
   return { recordId: str(r.recordId, '写した元の記録ID'), voidedAt: typeof r.voidedAt === 'string' ? r.voidedAt : null }
 }
 
+// ---- 追記（#548。docs/specs/record-addenda.md 7・9節） ----
+
+/** 元の記録の行に入れ子で出る追記の1件。確定した追記は最新の版、自分の下書きは status が draft（中身つき）。 */
+export type AddendumEntry = Soap & {
+  readonly recordId: string
+  readonly status: 'finalized' | 'draft'
+  readonly versionId: string | null
+  readonly versionNumber: number
+  readonly author: StaffRef
+  /** 追記を書いた職員が今の職員か（［この追記を取消にする］を書き手にだけ出す表示の補助。許可はサーバーの 403 が決める）。 */
+  readonly writtenByMe: boolean
+  readonly finalizedAt: string | null
+  readonly finalizedBy: StaffRef | null
+  /** 追記を書き始めたときの元の版の番号（追記の訂正の後も変わらない。AD-4）。 */
+  readonly addendumOfVersionNumber: number
+  readonly clinicalAt: string
+  readonly voiding: Voiding | null
+}
+
+/** 自分の追記の下書き（受付ごとの一覧の myDrafts のうち addendumOf のあるもの）。 */
+export type MyAddendumDraft = MyDraft & { readonly addendumOf: { readonly recordId: string; readonly versionNumber: number } }
+
+/** 他の職員の追記の下書き（中身なし）。 */
+export type OtherAddendumDraft = { readonly recordId: string; readonly author: StaffRef; readonly addendumOfRecordId: string }
+
+function addendumEntry(value: unknown): AddendumEntry {
+  const a = rec(value)
+  const status = a.status
+  if (status !== 'finalized' && status !== 'draft') throw new UnexpectedResponseError('追記の状態の形が違います')
+  return {
+    ...soap(a),
+    recordId: str(a.recordId, '追記の記録ID'),
+    status,
+    versionId: typeof a.versionId === 'string' ? a.versionId : null,
+    versionNumber: num(a.versionNumber, '追記の版の番号'),
+    author: staffRef(a.author),
+    // 項目がなければ真（項目のない古いサーバーの応答では、これまでどおり入口を出し、許可はサーバーの 403 に任せる）。
+    writtenByMe: a.writtenByMe !== false,
+    finalizedAt: typeof a.finalizedAt === 'string' ? a.finalizedAt : null,
+    finalizedBy: isRecord(a.finalizedBy) ? staffRef(a.finalizedBy) : null,
+    addendumOfVersionNumber: num(a.addendumOfVersionNumber, '追記の元の版の番号'),
+    clinicalAt: str(a.clinicalAt, '追記を書き始めた日時'),
+    voiding: voiding(a.voiding),
+  }
+}
+
+/** 追記の一覧（項目がなければ空。古いサーバーの応答で落とさないため）。 */
+function addenda(value: unknown): AddendumEntry[] {
+  return value === undefined ? [] : list(value).map(addendumEntry)
+}
+
 export type FinalizedVersion = Soap & {
+  /** この記録に結び付いた追記（取消した追記も含む。画面が畳む。record-addenda.md 7.2）。 */
+  readonly addenda: readonly AddendumEntry[]
   readonly voiding: Voiding | null
   readonly rewriteOf: RewriteOf | null
   readonly recordId: string
@@ -119,13 +172,40 @@ export type EncounterRecords = {
   readonly encounterId: string
   readonly patientId: string
   readonly finalizedVersions: readonly FinalizedVersion[]
+  /** 自分の医師の SOAP の下書き（追記の下書きは myAddendumDrafts に分ける）。 */
   readonly myDrafts: readonly MyDraft[]
   readonly otherDrafts: readonly OtherDraft[]
+  /** 自分の追記の下書き（元の記録のカードの直下に出す。AD-2）。 */
+  readonly myAddendumDrafts: readonly MyAddendumDraft[]
+  /** 他の職員の追記の下書き（中身なし）。 */
+  readonly otherAddendumDrafts: readonly OtherAddendumDraft[]
 }
 
 export function fetchRecords(encounterId: string): Promise<ApiResult<EncounterRecords>> {
   return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/records`, (v) => {
     const r = rec(v)
+    const drafts = list(r.myDrafts).map((x) => {
+      const d = rec(x)
+      const draft: MyDraft = {
+        ...soap(d),
+        recordId: str(d.recordId, '記録ID'),
+        versionNumber: num(d.versionNumber, '版の番号'),
+        attemptNumber: typeof d.attemptNumber === 'number' ? num(d.attemptNumber, '試みの番号') : 1,
+        baseVersionId: typeof d.baseVersionId === 'string' ? d.baseVersionId : null,
+        correctionReason: typeof d.correctionReason === 'string' ? d.correctionReason : null,
+        rewriteOf: rewriteOf(d.rewriteOf),
+        revision: num(d.revision, '下書きの版'),
+        clinicalAt: str(d.clinicalAt, '診療の日時'),
+        clinicalAtOutsideServiceDate: d.clinicalAtOutsideServiceDate === true,
+        lastDraftedAt: str(d.lastDraftedAt, '記録を書いた日時'),
+      }
+      if (!isRecord(d.addendumOf)) return { draft, addendumOf: null }
+      return { draft, addendumOf: { recordId: str(d.addendumOf.recordId, '追記の元の記録ID'), versionNumber: num(d.addendumOf.versionNumber, '追記の元の版の番号') } }
+    })
+    const others = list(r.otherDrafts).map((x) => {
+      const o = rec(x)
+      return { recordId: str(o.recordId, '記録ID'), author: staffRef(o.author), addendumOfRecordId: typeof o.addendumOfRecordId === 'string' ? o.addendumOfRecordId : null }
+    })
     return {
       encounterId: str(r.encounterId, '受付ID'),
       patientId: str(r.patientId, '患者ID'),
@@ -143,28 +223,13 @@ export function fetchRecords(encounterId: string): Promise<ApiResult<EncounterRe
           lastDraftedAt: str(f.lastDraftedAt, '記録を書いた日時'),
           voiding: voiding(f.voiding),
           rewriteOf: rewriteOf(f.rewriteOf),
+          addenda: addenda(f.addenda),
         }
       }),
-      myDrafts: list(r.myDrafts).map((x) => {
-        const d = rec(x)
-        return {
-          ...soap(d),
-          recordId: str(d.recordId, '記録ID'),
-          versionNumber: num(d.versionNumber, '版の番号'),
-          attemptNumber: typeof d.attemptNumber === 'number' ? num(d.attemptNumber, '試みの番号') : 1,
-          baseVersionId: typeof d.baseVersionId === 'string' ? d.baseVersionId : null,
-          correctionReason: typeof d.correctionReason === 'string' ? d.correctionReason : null,
-          rewriteOf: rewriteOf(d.rewriteOf),
-          revision: num(d.revision, '下書きの版'),
-          clinicalAt: str(d.clinicalAt, '診療の日時'),
-          clinicalAtOutsideServiceDate: d.clinicalAtOutsideServiceDate === true,
-          lastDraftedAt: str(d.lastDraftedAt, '記録を書いた日時'),
-        }
-      }),
-      otherDrafts: list(r.otherDrafts).map((x) => {
-        const o = rec(x)
-        return { recordId: str(o.recordId, '記録ID'), author: staffRef(o.author) }
-      }),
+      myDrafts: drafts.filter((d) => d.addendumOf === null).map((d) => d.draft),
+      otherDrafts: others.filter((o) => o.addendumOfRecordId === null).map((o) => ({ recordId: o.recordId, author: o.author })),
+      myAddendumDrafts: drafts.flatMap((d) => (d.addendumOf === null ? [] : [{ ...d.draft, addendumOf: d.addendumOf }])),
+      otherAddendumDrafts: others.flatMap((o) => (o.addendumOfRecordId === null ? [] : [{ recordId: o.recordId, author: o.author, addendumOfRecordId: o.addendumOfRecordId }])),
     }
   })
 }
@@ -214,6 +279,34 @@ export function finalizeRecord(recordId: string, body: { requestId: string; pati
   }, body)
 }
 
+/** 確定した記録に追記の下書きを作る（baseVersionId は操作したカードに出ている元の版。AD-1）。 */
+export function createAddendum(
+  originalRecordId: string,
+  body: { requestId: string; patientId: PatientId; encounterId: string; baseVersionId: string },
+): Promise<ApiResult<Created>> {
+  return call('POST', `/api/records/${encodeURIComponent(originalRecordId)}/addenda`, (v) => {
+    const r = rec(v)
+    return { recordId: str(r.recordId, '追記の記録ID'), revision: num(r.revision, '下書きの版') }
+  }, body)
+}
+
+/** 追記の下書きを保存する（日時は書き始めた時刻のまま変えられないので送らない。record-addenda.md 6.2）。 */
+export function saveAddendumDraft(
+  recordId: string,
+  body: Soap & { patientId: PatientId; encounterId: string; expectedRevision: number; correctionReason?: string },
+): Promise<ApiResult<Saved>> {
+  return call('PUT', `/api/records/${encodeURIComponent(recordId)}/draft`, (v) => {
+    const r = rec(v)
+    return { revision: num(r.revision, '下書きの版'), lastDraftedAt: str(r.lastDraftedAt, '保存した時刻'), clinicalAtOutsideServiceDate: false }
+  }, body)
+}
+
+/** 元の記録の取消の 409 record-has-live-addenda の、追記ごとの書き手と状態（中身は返らない。AD-5）。 */
+export function liveAddendaOf(body: Record<string, unknown>): { readonly author: StaffRef; readonly status: 'draft' | 'finalized' }[] {
+  if (!Array.isArray(body.addenda)) return []
+  return body.addenda.filter(isRecord).map((a) => ({ author: staffRef(a.author), status: a.status === 'draft' ? 'draft' as const : 'finalized' as const }))
+}
+
 // ---- 訂正・取消・破棄・書き直し・版（#422。docs/specs/record-corrections.md 7節） ----
 
 /** 訂正の下書きを作る（baseVersionId は操作したカードの版。RC-2）。 */
@@ -254,6 +347,8 @@ export type RewriteSource = {
   readonly clinicalAt: string
   readonly voidedAt: string
   readonly reason: string
+  /** この記録に付いていた取消した追記の件数（追記は写されない。record-addenda.md 12節の2、HZ-150）。 */
+  readonly voidedAddendumCount: number
 }
 
 export type RewriteSources = { readonly encounterId: string; readonly patientId: string; readonly items: readonly RewriteSource[] }
@@ -274,6 +369,7 @@ export function fetchRewriteSources(encounterId: string): Promise<ApiResult<Rewr
           clinicalAt: str(i.clinicalAt, '診療の日時'),
           voidedAt: str(i.voidedAt, '取消の日時'),
           reason: str(i.reason, '取消の理由'),
+          voidedAddendumCount: typeof i.voidedAddendumCount === 'number' ? num(i.voidedAddendumCount, '取消した追記の件数') : 0,
         }
       }),
     }
@@ -377,7 +473,14 @@ export type HistoryRow = Soap & {
   /** 取消（取消を表示したときだけ返る行）。 */
   readonly voiding: Voiding | null
   readonly rewriteOf: RewriteOf | null
+  /** この記録の追記（取消を表示しないときは取消した追記を除く）と、自分の追記の下書き（status が draft）。record-addenda.md 7.3。 */
+  readonly addenda: readonly HistoryAddendum[]
+  /** 除いた取消した追記の件数（中身なし）。 */
+  readonly voidedAddendumCount: number
 }
+
+/** 過去の記録の追記（自分の下書きは試みの番号と revision も持つ）。 */
+export type HistoryAddendum = AddendumEntry & { readonly attemptNumber: number; readonly revision: number | null; readonly correctionReason: string | null }
 
 /** 時系列に足した前回の処方（今の確定版。訂正した版は versionNumber が2以上。REQ-302 の5。#448）。 */
 export type HistoryPrescription = {
@@ -468,7 +571,14 @@ function parseHistoryLabOrder(x: unknown): HistoryLabOrder {
   }
 }
 
-export type HistoryOtherDraft = { readonly patientId: string; readonly recordId: string; readonly encounterId: string | null; readonly author: StaffRef }
+export type HistoryOtherDraft = {
+  readonly patientId: string
+  readonly recordId: string
+  readonly encounterId: string | null
+  readonly author: StaffRef
+  /** 追記の下書きなら元の記録の ID（元の行に「他の医師が追記を書いています」を出す）。 */
+  readonly addendumOfRecordId: string | null
+}
 
 /** 時系列の予診の行（preinterview.md 6.8）。 */
 export type HistoryPreinterview = PreinterviewRow & { readonly patientId: string; readonly encounterId: string; readonly clinicalAt: string; readonly author: StaffRef }
@@ -548,6 +658,16 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
           finalizedBy: isRecord(f.finalizedBy) ? staffRef(f.finalizedBy) : null,
           voiding: voiding(f.voiding),
           rewriteOf: rewriteOf(f.rewriteOf),
+          addenda: f.addenda === undefined ? [] : list(f.addenda).map((a): HistoryAddendum => {
+            const x = rec(a)
+            return {
+              ...addendumEntry(x),
+              attemptNumber: typeof x.attemptNumber === 'number' ? num(x.attemptNumber, '試みの番号') : 1,
+              revision: typeof x.revision === 'number' ? num(x.revision, '下書きの版') : null,
+              correctionReason: typeof x.correctionReason === 'string' ? x.correctionReason : null,
+            }
+          }),
+          voidedAddendumCount: typeof f.voidedAddendumCount === 'number' ? num(f.voidedAddendumCount, '取消した追記の件数') : 0,
         }
       }),
       preinterviews: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'preinterview').map((x): HistoryPreinterview => {
@@ -583,7 +703,13 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
       }),
       otherDrafts: list(r.otherDrafts).map((x): HistoryOtherDraft => {
         const o = rec(x)
-        return { patientId: str(o.patientId, '患者ID'), recordId: str(o.recordId, '記録ID'), encounterId: typeof o.encounterId === 'string' ? o.encounterId : null, author: staffRef(o.author) }
+        return {
+          patientId: str(o.patientId, '患者ID'),
+          recordId: str(o.recordId, '記録ID'),
+          encounterId: typeof o.encounterId === 'string' ? o.encounterId : null,
+          author: staffRef(o.author),
+          addendumOfRecordId: typeof o.addendumOfRecordId === 'string' ? o.addendumOfRecordId : null,
+        }
       }),
     }
   })
