@@ -133,9 +133,7 @@ internal static class DatabasePrivilegeManifest
         ["orders.disease_content"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.disease_content_modifier"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.disease_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
-        // 病名の取消（#470、diseases.md 15.3）。追記だけ。性格は「確定版・保存期間あり」だが、関門の規則（DatabasePrivilegeRules.cs）は開発担当が変えられないので、
-        // 規則に載せるまでは性格を空にしておく（規則と食い違うと試験が落ちるため）。基盤担当が規則に ["finalized", "retention"] を足すとき、ここも [Finalized, Retention] にする。
-        ["orders.disease_cancellation"] = new(["SELECT", "INSERT"], []),
+        ["orders.disease_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]), // 病名の取消（#470、diseases.md 15.3）。追記だけ
         // #532（docs/specs/lab-orders-and-nutrition-requests.md 5.1節）。検査マスタは SELECT だけ。セットは管理者が書き換える設定の表（性格「その他」）。
         // 指示・中身・行・確定した版・取消は追記だけ。下書きは書き換えるが消させない。
         ["orders.lab_test"] = new("SELECT"),
