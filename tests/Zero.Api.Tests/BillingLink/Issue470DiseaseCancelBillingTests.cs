@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// E1 中途データの状態（GET …/billing-submissions の medicalData）に cancelledDiseaseCount（整数）が並ぶ（15.7 の4。resendRequired と同じ所）。
 /// E2 取消の前の読みの sentEncounters の各要素は encounterId・serviceDate（Issue470DiseaseCancelBase の C2 と同じ）。serviceDate は他の日付と同じ "yyyy-MM-dd" の文字列。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
 {
     private static async Task<JsonNode> CancelDiseaseApiAsync(Ready467 r, string diseaseId, string versionId, string? encounterId = null)

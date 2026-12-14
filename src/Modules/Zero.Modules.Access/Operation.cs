@@ -116,6 +116,10 @@ public sealed partial class Operation
     public static readonly Operation DelegatedEntryProcedureView = View(DelegatedEntryProcedure);
     public static readonly Operation OrderConfirm = Define("order.confirm", "order", OperationAction.Confirm);
     public static readonly Operation OrderConfirmView = View(OrderConfirm);
+
+    /// <summary>病名を見る（REQ-407。#470、diseases.md 15.5.3）。看護師・管理栄養士は今の病名だけを読む口（閲）。取消した病名と版の履歴は order.confirm.view（医師だけ）。</summary>
+    public static readonly Operation DiseaseRead = Define("disease.read", "order.disease", OperationAction.Read);
+    public static readonly Operation DiseaseReadView = View(DiseaseRead);
     public static readonly Operation NutritionRequestConfirm = Define("order.nutrition_request.confirm", "order.nutrition_request", OperationAction.Confirm);
     public static readonly Operation NutritionRequestConfirmView = View(NutritionRequestConfirm);
     public static readonly Operation ProcedureExecutionRecord = Define("procedure.execution.record", "order.execution", OperationAction.Create);

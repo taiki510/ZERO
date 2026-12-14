@@ -13,13 +13,21 @@ namespace Zero.Api.Tests.Orders;
 ///     どの版も、版の受付の患者と同じ患者を持つ（管理用の接続で reception.encounter と突き合わせる）。
 ///  I2 一度確定した版の中身（版の指紋）は変わらない。
 ///  I3 病名ごとに今の版（後の版のない版）がちょうど1つ。
-///  I4 examination_finished の受付の ListAsync が返す版の ID の集合と、各版の中身（IsCurrent を除く指紋）は、診察終了の時点から変わらない（4.4）。
+///  I4 examination_finished の受付の ListAsync が返す版の集合 S は、診察終了の時点の S0 から取消した病名の版 C を除いたもの（S = S0 − C）で、
+///     各版の中身（IsCurrent を除く指紋）は変わらない（4.4 を #470 で書き直した 15.6）。
+///  I5 取消した病名に版が増えない。病名ごとの取消は高々1つ（#470。diseases.md 15.12 の DZ-25 に足したもの）。
 /// 列には「記録の確定 → その受付に付ける（409）」と「診察終了した受付で付けた病名を、同じ患者の別の開いた受付で変える」を、種によらず必ず1回ずつ差し込む（11.1）。
+/// #470 で操作の列に「取消（正しい版・古い版・別の患者の受付から）」を足し、「取消の後の転帰（409 disease-cancelled）」と
+/// 「診察終了の受付の病名を、同じ患者の別の受付から取消す」を必ず1回ずつ差し込む。
 /// 落ちたら種と操作の列（種類と順だけ。病名の文字は出さない）を出す。
 /// </summary>
 public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
 {
-    private enum Op { AddOwn, OutcomeOwn, UpdateOwn, CorrectOwn, AddCross, ChangeCross, ChangeWithOtherDiseaseVersion, FinishRecord, AddOnFinished, ConcurrentChange }
+    private enum Op
+    {
+        AddOwn, OutcomeOwn, UpdateOwn, CorrectOwn, AddCross, ChangeCross, ChangeWithOtherDiseaseVersion, FinishRecord, AddOnFinished, ConcurrentChange,
+        CancelOwn, CancelStale, CancelCross, // #470
+    }
 
     /// <summary>試験の中の病名の模型（今の版と、送る中身の元）。</summary>
     private sealed class Model
@@ -31,6 +39,10 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
         public required string Name { get; set; }
         public bool Primary { get; set; }
         public bool Ended { get; set; }
+
+        public bool Cancelled { get; set; }
+
+        public string? FirstVersion { get; set; }
 
         public System.Text.Json.Nodes.JsonObject Body() =>
             Disease(Uncoded(Name), primary: Primary, outcome: Ended ? Outcome("cured", OutcomeDay) : Outcome());
@@ -50,7 +62,7 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
         var (s, _, p1, e1, p2, e2) = await TwoDiseasePatientsAsync();
         var patients = new[] { p1, p2 };
         var open = new[] { new List<string> { e1 }, new List<string> { e2 } };
-        var finished = new Dictionary<string, string[]>(); // 受付 → ListAsync の指紋（IsCurrent を除く）
+        var finished = new Dictionary<string, (Guid Disease, string Fingerprint)[]>(); // 受付 → ListAsync の病名と指紋（IsCurrent を除く）
         var finishedOf = new Dictionary<string, int>();     // 受付 → 患者（0・1）
         var diseases = new List<Model>();
         var fingerprints = new Dictionary<string, string>();
@@ -60,6 +72,8 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
         const int Steps = 40;
         const int ForcedFinishThenAdd = 12;
         const int ForcedChangeAfterFinish = 25;
+        const int ForcedCancelFinishedFromAnother = 30; // #470
+        const int ForcedChangeAfterCancel = 33; // #470
 
         string NewName() => $"架空の病名{counter++:D3}";
 
@@ -74,7 +88,7 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
             var encounter = await OpenEncounterAsync(k);
             var name = NewName();
             var (id, version) = await AddDiseaseOkAsync(s.Physician, encounter, patients[k], Disease(Uncoded(name)));
-            diseases.Add(new Model { DiseaseId = id, Patient = k, CreatedEncounter = encounter, CurrentVersion = version, Name = name });
+            diseases.Add(new Model { DiseaseId = id, Patient = k, CreatedEncounter = encounter, CurrentVersion = version, Name = name, FirstVersion = version });
         }
 
         async Task ChangeAsync(Model d, string kind)
@@ -97,8 +111,26 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
             await FinishExaminationAsync(s, patients[k], encounter);
             open[k].Remove(encounter);
             finishedOf[encounter] = k;
-            finished[encounter] = (await ListForBillingAsync(s.Tenant, encounter)).Select(x => x.FingerprintWithoutIsCurrent).ToArray();
+            finished[encounter] = (await ListForBillingAsync(s.Tenant, encounter)).Select(x => (x.DiseaseId, x.FingerprintWithoutIsCurrent)).ToArray();
         }
+
+        async Task CancelOkAsync(Model d, string encounter)
+        {
+            var response = await s.Physician.PostAsync($"{Dz}/{d.DiseaseId}/cancel", new System.Text.Json.Nodes.JsonObject
+            {
+                ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patients[d.Patient], ["encounterId"] = encounter, ["versionId"] = d.CurrentVersion,
+                ["cause"] = "mixup", ["reason"] = "架空の取消理由",
+            });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            d.Cancelled = true;
+        }
+
+        Task<HttpResponseMessage> CancelAsync(Model d, string patient, string encounter, string version) =>
+            s.Physician.PostAsync($"{Dz}/{d.DiseaseId}/cancel", new System.Text.Json.Nodes.JsonObject
+            {
+                ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patient, ["encounterId"] = encounter, ["versionId"] = version, ["cause"] = "other",
+                ["reason"] = "架空の取消理由",
+            });
 
         async Task<(long, long, long, long)[]> SnapshotAsync() =>
             [await DiseaseRowsOfPatientAsync(p1), await DiseaseRowsOfPatientAsync(p2)];
@@ -137,15 +169,62 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
                 if (step == ForcedChangeAfterFinish)
                 {
                     // 診察終了した受付で付けた病名を、同じ患者の別の開いた受付で変える（finished の ListAsync の集合と中身は変わらない）
-                    var d = diseases.First(x => finished.ContainsKey(x.CreatedEncounter));
+                    var d = diseases.FirstOrDefault(x => !x.Cancelled && finished.ContainsKey(x.CreatedEncounter));
+                    if (d is null)
+                    {
+                        // 診察終了の受付で付けた病名がすべて取消された（#470 で足した取消の操作による）。差し込みは次の手順の乱数の操作に任せる
+                        log.AppendLine(CultureInfo.InvariantCulture, $"{step}: 差し込み ChangeAfterFinish（対象がすべて取消済み）");
+                        continue;
+                    }
+
                     log.AppendLine(CultureInfo.InvariantCulture, $"{step}: 差し込み ChangeAfterFinish k={d.Patient}");
                     await ChangeAsync(d, "outcome");
                     await CheckAsync();
                     continue;
                 }
 
+                if (step == ForcedCancelFinishedFromAnother)
+                {
+                    // 診察終了の受付で付けた病名を、同じ患者の別の開いた受付から取消す（S = S0 − C。#470）
+                    var d = diseases.FirstOrDefault(x => !x.Cancelled && finished.ContainsKey(x.CreatedEncounter));
+                    if (d is not null)
+                    {
+                        log.AppendLine(CultureInfo.InvariantCulture, $"{step}: 差し込み CancelFinishedFromAnother k={d.Patient}");
+                        await CancelOkAsync(d, await OpenEncounterAsync(d.Patient));
+                        await CheckAsync();
+                        continue;
+                    }
+                }
+
+                if (step == ForcedChangeAfterCancel)
+                {
+                    // 取消の後の転帰は 409 disease-cancelled で、何も増えない（#470）
+                    var d = diseases.FirstOrDefault(x => x.Cancelled);
+                    if (d is null)
+                    {
+                        d = diseases.FirstOrDefault(x => x.Patient == k);
+                        if (d is null)
+                        {
+                            await AddAsync(k);
+                            d = diseases[^1];
+                        }
+
+                        await CancelOkAsync(d, await OpenEncounterAsync(d.Patient));
+                    }
+
+                    log.AppendLine(CultureInfo.InvariantCulture, $"{step}: 差し込み ChangeAfterCancel k={d.Patient}");
+                    before = await SnapshotAsync();
+                    var refused = await ChangeDiseaseAsync(s.Physician, d.DiseaseId, ChangeBody(patients[d.Patient], await OpenEncounterAsync(d.Patient), d.CurrentVersion,
+                        "outcome", Disease(Uncoded(d.Name), primary: d.Primary, outcome: d.Ended ? Outcome() : Outcome("cured", OutcomeDay))));
+                    Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+                    Assert.Equal(ProblemOf("disease-cancelled"), await ProblemTypeAsync(refused));
+                    Assert.Equal(before, await SnapshotAsync());
+                    await CheckAsync();
+                    continue;
+                }
+
                 op = (Op)random.Next(Enum.GetValues<Op>().Length);
-                var own = diseases.Where(d => d.Patient == k).ToList();
+                var own = diseases.Where(d => d.Patient == k && !d.Cancelled).ToList();
                 if (own.Count == 0 && op is not (Op.AddOwn or Op.AddCross or Op.FinishRecord)) op = Op.AddOwn;
                 var pick = own.Count == 0 ? null : own[random.Next(own.Count)];
                 log.AppendLine(CultureInfo.InvariantCulture, $"{step}: {op} k={k}");
@@ -207,6 +286,27 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
                         var add = await AddDiseaseAsync(s.Physician, target, patients[k], Disease(Uncoded(NewName())));
                         Assert.Equal(HttpStatusCode.Conflict, add.StatusCode);
                         Assert.Equal(ProblemOf("encounter-examination-finished"), await ProblemTypeAsync(add));
+                        break;
+                    }
+
+                    case Op.CancelOwn:
+                        await CancelOkAsync(pick!, await OpenEncounterAsync(k));
+                        break;
+                    case Op.CancelStale:
+                    {
+                        // 古い版（版が1つなら別の患者の病名の版）で取消す：409 で何も書かない
+                        var stale = pick!.CurrentVersion != pick.FirstVersion ? pick.FirstVersion : diseases.FirstOrDefault(d => d.Patient != k)?.FirstVersion;
+                        if (stale is null) goto case Op.AddOwn;
+                        cross = true;
+                        var response = await CancelAsync(pick, patients[k], await OpenEncounterAsync(k), stale);
+                        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+                        break;
+                    }
+
+                    case Op.CancelCross:
+                    {
+                        cross = true;
+                        await ExpectMismatchAsync(CancelAsync(pick!, random.Next(2) == 0 ? patients[other] : patients[k], await OpenEncounterAsync(other), pick!.CurrentVersion));
                         break;
                     }
 
@@ -275,9 +375,17 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
                     """, ("d", Guid.Parse(d.DiseaseId))))!);
             }
 
-            // I4：診察終了の受付の送る内容は変わらない（IsCurrent は比べない）
+            // I4：診察終了の受付の送る内容は、診察終了の時点から取消した病名の版を除いたもの（S = S0 − C。IsCurrent は比べない）
+            var cancelled = diseases.Where(d => d.Cancelled).Select(d => Guid.Parse(d.DiseaseId)).ToHashSet();
             foreach (var (encounter, snapshot) in finished)
-                Assert.Equal(snapshot, (await ListForBillingAsync(s.Tenant, encounter)).Select(x => x.FingerprintWithoutIsCurrent).ToArray());
+                Assert.Equal(snapshot.Where(x => !cancelled.Contains(x.Disease)).Select(x => x.Fingerprint).ToArray(),
+                    (await ListForBillingAsync(s.Tenant, encounter)).Select(x => x.FingerprintWithoutIsCurrent).ToArray());
+
+            // I5：取消は病名ごとに高々1つで、取消した病名の行と一致する（取消した病名に版が増えないことは、上の I3 の今の版の照らしで見る）
+            Assert.Equal(0L, await CountAsync("""
+                SELECT count(*) FROM (SELECT disease_id FROM orders.disease_cancellation WHERE tenant_id = @t GROUP BY disease_id HAVING count(*) > 1) x
+                """, ("t", s.Tenant.Id)));
+            Assert.Equal(cancelled.Count, (int)await CountAsync("SELECT count(*) FROM orders.disease_cancellation WHERE tenant_id = @t", ("t", s.Tenant.Id)));
         }
     }
 }

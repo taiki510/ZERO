@@ -25,6 +25,11 @@ public static class OrdersPortability
     /// </summary>
     public const int CorrectionSinceFormatVersion = 12;
 
+    /// <summary>
+    /// 病名の取消（orders.disease_cancellation）を足した形の版（diseases.md 15.9、#470）。実装の時点の main の版15（#548）の次。古い版は取消なしとして入れる。
+    /// </summary>
+    public const int DiseaseCancellationSinceFormatVersion = 16;
+
     /// <summary>形の版7・8の書き出しには病名がない、の知らせの符号（16.6）。版6以下は <see cref="NotInExportRule"/> がこれを含む。</summary>
     public const string DiseaseNotInExportRule = "orders.disease_not_in_export";
 
@@ -197,7 +202,8 @@ internal sealed partial class OrdersPortableSection(
     public string Section => "orders";
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
-        [MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion];
+        [MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
+            DiseaseCancellationItem];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
 

@@ -105,18 +105,39 @@ internal sealed class EncounterLedger
     public SnapSubmission? PrescriptionBasis => LatestMedicalData is { } md && MedicalDataPresent(md) && DeletionStatus(md) != Outcomes.Deleted ? md : null;
 
     /// <summary>
-    /// 「送り直すものなし」の削除の条件（docs/specs/prescriptions.md 15.8 の3・4・5。#488、#540）。ZERO に今の処方・病名がなく、その世代の送った病名の明細が0件で、
-    /// 送った処方の明細の版が1つ以上あり、そのすべてが Orders の答える「取消した処方の版」である。処方の見えない取り込み先（明細の版が Orders に見えない）と、
-    /// 病名の明細がある世代（病名の見えない取り込み先・病名だけを送った世代）は当たらない（#433 の守り。tenant-export.md 14.2 の (b)）。
+    /// 「送り直すものなし」の削除の条件（docs/specs/diseases.md 15.7 の3。prescriptions.md 15.8 の3〜5 を置き換える。#488、#540、#470。ADR-0048 の決定4）。
+    /// ZERO に今の処方がなく、その受付の病名（ListAsync。取消を除く）がなく、削除する世代の送った明細（処方と病名の合計）が1件以上あり、
+    /// 送った処方の明細の版がすべて Orders の答える「取消した処方の版」で、送った病名の明細の版がすべて「取消した病名の版」である。
+    /// 明細の版が Orders に見えない取り込み先（処方・病名が書き出しの範囲の外）は当たらない（#433 の守り。tenant-export.md 14.2 の (b)）。
     /// 削除の確かめ・削除の後の resendRequired・「レセコンで直した」の確かめが、この1つの判定を使う（食い違わない）。
     /// </summary>
-    public static bool NothingToResend(SnapSubmission medicalData, EncounterPrescriptionFacts prescriptions, int currentDiseaseCount)
+    /// <param name="diseaseCancellations">その受付の取消した病名の版（IEncounterDiseasesForBilling.CancellationsAsync）。null は取消なし（#540 の単体の試験の形）。</param>
+    public static bool NothingToResend(
+        SnapSubmission medicalData, EncounterPrescriptionFacts prescriptions, int currentDiseaseCount, EncounterDiseaseCancellations? diseaseCancellations = null)
     {
         ArgumentNullException.ThrowIfNull(medicalData);
         ArgumentNullException.ThrowIfNull(prescriptions);
         var cancelled = prescriptions.CancelledVersions.Select(v => v.Value).ToHashSet();
-        return prescriptions.CurrentVersions.Count == 0 && currentDiseaseCount == 0 && medicalData.DiseaseVersions.Count == 0
-            && medicalData.DrugVersions.Count > 0 && medicalData.DrugVersions.All(cancelled.Contains);
+        var cancelledDiseases = (diseaseCancellations?.CancelledVersions ?? new HashSet<DiseaseVersionId>()).Select(v => v.Value).ToHashSet();
+        return prescriptions.CurrentVersions.Count == 0 && currentDiseaseCount == 0
+            && medicalData.DrugVersions.Count + medicalData.DiseaseVersions.Count > 0
+            && medicalData.DrugVersions.All(cancelled.Contains) && medicalData.DiseaseVersions.All(cancelledDiseases.Contains);
+    }
+
+    /// <summary>
+    /// 送った後に取消した病名の版の数（diseases.md 15.7 の4。中途データの状態の cancelledDiseaseCount）。最大の世代の、印の比べに使う送った病名の版の集まり
+    /// （その世代に「レセコンで直した」の記録があればその写し、なければ世代の明細）のうち、取消した病名の版の数。中途データがなければ null。
+    /// </summary>
+    public int? CancelledDiseaseCount(EncounterDiseaseCancellations diseaseCancellations)
+    {
+        ArgumentNullException.ThrowIfNull(diseaseCancellations);
+        if (LatestMedicalData is not { } md)
+        {
+            return null;
+        }
+
+        var sent = (LatestResolutionOn(md.Id)?.DiseaseVersions ?? md.DiseaseVersions).ToHashSet();
+        return diseaseCancellations.CancelledVersions.Count(v => sent.Contains(v.Value));
     }
 
     /// <summary>R に当てた最後の「レセコンで直した」（seq が最大。12.5）。</summary>

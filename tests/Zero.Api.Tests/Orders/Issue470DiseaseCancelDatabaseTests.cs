@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.Orders;
 /// どの試験も行を残さない（トランザクションを取り消す）。トリガーの SQLSTATE は「Orders の次の空き」（15.3）で番号が決まっていないので、
 /// 23xxx 以外の利用者定義の値（ZR で始まる）なら受ける。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue470DiseaseCancelDatabaseTests : Issue470DiseaseCancelBase
 {
     private const string NotNull = "23502";

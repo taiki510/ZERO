@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Orders;
 /// → 取消した病名が読みから外れる（DZ-37・DZ-38）→ 受付の取消（DZ-39）→ 取消の前の読み（DZ-45）→ 看護師・管理栄養士の読み（DZ-46）
 /// → 医療機関の分離 → 監査とログ（DZ-44）→ 途中で止まった場合。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue470DiseaseCancelAcceptanceTests : Issue470DiseaseCancelBase
 {
     // ---------- DZ-32：取消の正常と入力の不正（REQ-406 の1・2） ----------

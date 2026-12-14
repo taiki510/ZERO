@@ -51,6 +51,20 @@ public static class OrdersModule
     internal const long PrescriptionLockSeed = 0;
 
     /// <summary>
+    /// 病名の取消の守り（取消の後の版、最新でない版の取消）を拒む所有者のトリガーが出す SQLSTATE（diseases.md 15.3。#470）。
+    /// </summary>
+    public const string DiseaseCancellationGuardSqlState = "ZR006";
+
+    /// <summary>
+    /// 患者ごとの病名の勧告ロックの鍵の前置き（diseases.md 6.0・15.3）。アプリ（DiseaseStore.LockPatientDiseasesAsync）と移行のトリガーの両方がこの定数から式を組む。
+    /// 値は #466 の鍵のまま（変えると、移す前後で版を足す操作と鍵が分かれる）。
+    /// </summary>
+    internal const string DiseaseLockPrefix = "orders.patient-diseases:";
+
+    /// <summary>患者ごとの病名の勧告ロックの鍵の種（hashtextextended の第2引数。15.3）。</summary>
+    internal const long DiseaseLockSeed = 0;
+
+    /// <summary>
     /// 追記だけの表（zero_app に UPDATE・DELETE・TRUNCATE・TRIGGER を与えない）。起動時の確かめ（Zero.Api の DatabaseRoleGuard の条件7）が確かめる（5.1節）。
     /// </summary>
     public static readonly IReadOnlyList<string> AppendOnlyTables =
@@ -58,6 +72,7 @@ public static class OrdersModule
         "orders.prescription", "orders.prescription_content", "orders.prescription_line", "orders.prescription_line_timing_dose", "orders.prescription_version",
         "orders.prescription_cancellation", // 処方の取消（#540、prescriptions.md 15.5）
         "orders.disease", "orders.disease_content", "orders.disease_content_modifier", "orders.disease_version", // 病名（#466、docs/specs/diseases.md 5.1節）
+        "orders.disease_cancellation", // 病名の取消（#470、diseases.md 15.3）
         "orders.lab_order", "orders.lab_order_content", "orders.lab_order_item", "orders.lab_order_version", "orders.lab_order_cancellation", // 検査の指示（#532、5.1節）
         "orders.lab_result_import", "orders.lab_report", "orders.lab_result", "orders.lab_result_link", "orders.lab_result_unlink",
         "orders.lab_result_import_rejection", // 検査結果（#533、lab-results-import.md 5節）

@@ -240,9 +240,11 @@ internal static class TenantPortabilityCommands
         }
 
         await output.WriteLineAsync($"取り込みました。書き出しID {exportId}、医療機関コード {tenant.Code}（有効にしました）。");
+        // 書き出しの形の版より後に足した項目の種類は、その書き出しにないので件数の行も出さない（#470。古い版の取り込みで、なかった項目を「0 件」と出さない）。
+        var importedVersion = reader.ManifestEntry("formatVersion") is JsonValue v && v.TryGetValue<int>(out var fv) ? fv : PortableFolderReader.CurrentVersion;
         foreach (var section in sections)
         {
-            foreach (var itemType in section.ItemTypes)
+            foreach (var itemType in section.ItemTypes.Where(t => t.SinceFormatVersion <= importedVersion))
             {
                 await output.WriteLineAsync($"  {itemType.Name}\t{reader.Rows(itemType).Count} 件" + (section.Section == "audit" ? "（記録庫として検証しただけで、表には入れていません）" : string.Empty));
             }

@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Orders;
 /// (5) 取消した病名は今の病名の一覧に出ず、取消していない病名は出る。
 /// 既存の #466 の順番の試験（Issue466DiseaseOrderIndependenceTests）の操作の列への追加は、実装の PR で行う（その試験の不変条件を 15.6 の形に直すため）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue470DiseaseCancelOrderIndependenceTests : Issue470DiseaseCancelBase
 {
     [Theory]

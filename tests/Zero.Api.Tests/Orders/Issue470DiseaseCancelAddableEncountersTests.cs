@@ -16,7 +16,6 @@ namespace Zero.Api.Tests.Orders;
 /// 口のメソッドはまだないので、IEncounterDirectory から名前で探して（リフレクションで）呼ぶ。引数は患者の ID の型（From(Guid) で作る）と CancellationToken、
 /// 戻りは EncounterSummary の並び（15.4 の表のとおり）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue470DiseaseCancelAddableEncountersTests : Issue470DiseaseCancelBase
 {
     private async Task<List<EncounterSummary>> ListAddableOfPatientAsync(Guid tenantId, string patientId)

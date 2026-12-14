@@ -114,7 +114,8 @@ internal sealed class CorrectionOperations(
         var currentPrescriptions = await prescriptionFacts.GetAsync(md.Encounter, ct);
         var currentDiseaseCount = (await diseases.ListAsync(md.Encounter, ct)).Count;
         if (currentPrescriptions.CurrentVersions.Count == 0 && currentDiseaseCount == 0
-            && !EncounterLedger.NothingToResend(snapshot.LatestMedicalData!, currentPrescriptions, currentDiseaseCount))
+            && !EncounterLedger.NothingToResend(snapshot.LatestMedicalData!, currentPrescriptions, currentDiseaseCount,
+                await diseases.CancellationsAsync(md.Encounter, ct)))
         {
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "no-prescriptions-to-resend",
                 "ZERO に送り直す処方・病名がないため、削除を送れません。レセコンで直接直し、「レセコンで直した」を記録してください"), ct);
@@ -477,14 +478,18 @@ internal sealed class CorrectionOperations(
 
             var deletion = basis.Kind == SubmissionKinds.MedicalData ? snapshot.DeletionStatus(basis) : null;
             // 処方をすべて取消して「送り直すものなし」で削除した世代は、送り直す道がないので記録を受ける（prescriptions.md 15.8 の5）。
-            if (deletion == Outcomes.Deleted && !EncounterLedger.NothingToResend(basis, prescriptions, diseaseVersions.Length))
+            var nothingToResend = deletion == Outcomes.Deleted
+                && EncounterLedger.NothingToResend(basis, prescriptions, diseaseVersions.Length, await diseases.CancellationsAsync(encounterId, ct));
+            if (deletion == Outcomes.Deleted && !nothingToResend)
             {
                 // 削除済みの世代を指す記録は受けない（印が消えて新しい世代の送り忘れ・二重になりうる。#431 のPMの記録）。
                 return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "resend-required",
                     "この中途データはレセコンから削除済みです。新しい世代で送り直してください"), ct);
             }
 
-            if (snapshot.ChangedAfterSubmission(locked.Status, records, prescriptions, diseaseVersions) is null && deletion != Outcomes.Rejected)
+            // 「送り直すものなし」で削除した世代は、送り直す道がないので記録を受ける（diseases.md 15.7 の3、15.12 の DZ-42 (a)(b)。prescriptions.md 15.8 の5）。
+            // 削除で処方・病名の基準がなくなり、送った後に変わった印が出なくなっても、レセコンで直したことを記録できるようにする。
+            if (!nothingToResend && snapshot.ChangedAfterSubmission(locked.Status, records, prescriptions, diseaseVersions) is null && deletion != Outcomes.Rejected)
             {
                 return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "nothing-to-resolve",
                     "送った後の変更も、レセコンで訂正が要る削除もありません"), ct);

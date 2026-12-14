@@ -29,7 +29,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "470")]
-[Trait("Status", "Pending")]
 public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
 {
     private const string CancellationFile = "orders/disease_cancellation.ndjson";
