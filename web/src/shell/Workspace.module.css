@@ -2,6 +2,8 @@
  * 業務画面の枠（帯1・帯2・左の行き先の列・本体）。docs/specs/experience-design.md 3.1・3.3（T1 の器）、visual-design.md 5.7（帯1・帯2の見た目）。
  * ページ全体はスクロールさせない。帯1・帯2は枠の固定の行にし、左の行き先の列と本体がそれぞれの中でスクロールする（3.1、UI-2-1）。
  * 器の寸法（帯の高さ・列の幅）は見た目の値でなく器の値なので、--layout-… の名前で持つ（visual-design.md 7節の最後）。
+ * スクロールする区画と枠は position: relative にする。絶対配置の子（読み上げだけの .visually-hidden など）の基準を区画の中に置き、
+ * 区画の切り取りから外れて文書の高さを押し広げ、ページ全体がスクロールして帯2が画面の外に出ることを防ぐ（3.1・UI-2-7。#666 の V-07）。
  */
 .frame {
   --layout-band1-height: 40px;
@@ -9,6 +11,7 @@
   --layout-nav-width: 176px;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  position: relative;
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
@@ -94,6 +97,7 @@
 
 /* ---- 左の行き先の列（3.3）：「業務」の組と「開いている患者」の組 ---- */
 .nav {
+  position: relative;
   min-height: 0;
   overflow-y: auto;
   padding: var(--zero-space-2) 0;
@@ -173,6 +177,7 @@
 .main {
   max-width: none;
   margin: 0;
+  position: relative;
   min-width: 0;
   min-height: 0;
   overflow: auto;
@@ -186,6 +191,7 @@
   padding: 0;
   display: flex;
   flex-direction: column;
+  position: relative;
   min-width: 0;
   min-height: 0;
   overflow: hidden;

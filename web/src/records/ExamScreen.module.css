@@ -126,8 +126,10 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
-/* 記録の面：先頭に記録の状態と診療の日時、その下に SOAP の4欄。4欄は面の残りの高さを分け合う */
+/* 記録の面：先頭に記録の状態と診療の日時、その下に SOAP の4欄。4欄は面の残りの高さを分け合う。
+   position: relative は、絶対配置の子をこの区画の中に留めるため（Workspace.module.css の冒頭） */
 .recordPane {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--zero-space-1);
