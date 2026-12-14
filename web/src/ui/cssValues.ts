@@ -61,31 +61,48 @@ export type CssViolation = { line: number; property: string; value: string; reas
 /** 器の寸法の名前（visual-design.md 7節の最後）。この名前の独自の性質だけは、長さを直接書いてよい（色は書けない）。 */
 const layoutCustomProperty = /^--layout-[a-z0-9-]+$/
 
-/** 1つの CSS の文字を調べ、違反を返す。 */
+/** 1つの CSS の文字を調べ、違反を返す（行の順）。 */
 export function findCssValueViolations(css: string): CssViolation[] {
   // 注釈を、行の数を保ったまま消す。
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+  let text = css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
   const violations: CssViolation[] = []
-  // 宣言の塊：「{」の後、次の「{」か「}」までの文字のうち、「}」で終わるもの（@media の前置きは「{」で終わるので外れる）。
+  // 宣言の塊：中に「{}」を持たない一番内側の塊から調べ、調べた塊を、行の数と文字の位置を保ったまま空白に置き換える（閉じの「}」は「;」にする）。
+  // これを「{」がなくなるまで繰り返すので、入れ子（.a { color: …; &:hover { … } }）の外側の宣言も、入れ子の前・後ろのどちらに書いても調べる。
+  // 「;」にするのは、入れ子の後ろの宣言（.a { &:hover { … } color: … }）が、入れ子の選び方（&:hover）とつながって読まれないようにするため。
+  // 選び方の残り（&:hover、@media (min-width: 1600px)）は「性質: 値」に見えても、見た目の値の性質の名前にならないので調べられない。
   const block = /\{([^{}]*)\}/g
-  for (let m = block.exec(text); m !== null; m = block.exec(text)) {
-    const body = m[1] ?? ''
-    const bodyStart = m.index + 1
-    let offset = 0
-    for (const piece of body.split(';')) {
-      const at = bodyStart + offset
-      offset += piece.length + 1
-      const colon = piece.indexOf(':')
-      if (colon < 0) continue
-      const property = piece.slice(0, colon).trim().toLowerCase()
-      const value = piece.slice(colon + 1).trim()
-      if (property === '' || value === '') continue
-      const line = text.slice(0, at + piece.length - piece.trimStart().length).split('\n').length
-      const reason = checkDeclaration(property, value)
-      if (reason !== null) violations.push({ line, property, value, reason })
-    }
+  for (;;) {
+    let found = false
+    text = text.replace(block, (all: string, body: string, index: number) => {
+      found = true
+      checkBlock(text, body, index + 1, violations)
+      return `${all.slice(0, -1).replace(/[^\n]/g, ' ')};`
+    })
+    if (!found) break
   }
-  return violations
+  // 括弧の対応が取れずに残った塊は読めない。読めなかったものは通さない側に倒す。
+  const unmatched = /[{}]/.exec(text)
+  if (unmatched !== null) {
+    violations.push({ line: text.slice(0, unmatched.index).split('\n').length, property: '', value: unmatched[0], reason: '括弧「{」「}」の対応が取れず、宣言を読めません' })
+  }
+  return violations.sort((a, b) => a.line - b.line)
+}
+
+/** 1つの塊（「{」と「}」の間）の宣言を調べる。bodyStart は text の中の塊の始まり（行の番号を出すため）。 */
+function checkBlock(text: string, body: string, bodyStart: number, violations: CssViolation[]) {
+  let offset = 0
+  for (const piece of body.split(';')) {
+    const at = bodyStart + offset
+    offset += piece.length + 1
+    const colon = piece.indexOf(':')
+    if (colon < 0) continue
+    const property = piece.slice(0, colon).trim().toLowerCase()
+    const value = piece.slice(colon + 1).trim()
+    if (property === '' || value === '') continue
+    const line = text.slice(0, at + piece.length - piece.trimStart().length).split('\n').length
+    const reason = checkDeclaration(property, value)
+    if (reason !== null) violations.push({ line, property, value, reason })
+  }
 }
 
 /** 単位のない数も直接の値になる性質（太さ 700、行の高さ 1.5）。 */
@@ -97,9 +114,14 @@ function checkDeclaration(property: string, value: string): string | null {
     const layout = layoutCustomProperty.test(property)
     return checkValue(value, { allowLengths: layout, allowNumbers: layout })
   }
-  if (layoutExceptions.has(property)) return null
-  if (!visualPrefixes.some((p) => property === p || property.startsWith(`${p}-`))) return null
-  return checkValue(value, { allowLengths: false, allowNumbers: !numberIsValue.has(property) })
+  // ベンダー接頭辞（-webkit-text-fill-color など）は外してから当てる。
+  const name = property.replace(/^-(webkit|moz|ms|o)-/, '')
+  if (layoutExceptions.has(name)) return null
+  // 名前に color・shadow を含む性質（text-fill-color、scrollbar-color、column-rule-color など）は、前方一致の一覧になくても見た目の値として調べる。
+  if (!visualPrefixes.some((p) => name === p || name.startsWith(`${p}-`)) && !/color|shadow/.test(name)) return null
+  // 器の寸法の名前（--layout-*）は長さを持てるので、見た目の値の性質から読むと、直接の値の抜け道になる。
+  if (/var\(\s*--layout-/i.test(value)) return '器の寸法の名前（--layout-…）を、見た目の値に使っています。見た目の値の名前（var(--zero-…)）を使ってください'
+  return checkValue(value, { allowLengths: false, allowNumbers: !numberIsValue.has(name) })
 }
 
 function colorIn(value: string): string | null {

@@ -72,6 +72,15 @@ describe('#664 見た目の値を直接書いた CSS を止める（VD-7-1）', 
     ['独自の性質に太さの数', '.a { --w: 700; font-weight: var(--w); }'],
     ['器の寸法の名前に色', ':root { --layout-band: #333333; }'],
     ['!important つき', '.a { color: #123456 !important; }'],
+    ['入れ子の規則の前に書いた外側の宣言', '.a { color: red; padding: 3px; &:hover { color: var(--zero-color-text); } }'],
+    ['入れ子の規則の後ろに書いた外側の宣言', '.a { &:hover { color: var(--zero-color-text); } color: #f00; }'],
+    ['入れ子の @media の外側の宣言', '.a { @media (min-width: 1600px) { padding: var(--zero-space-1); } margin: 3px; }'],
+    ['二重の入れ子の間の宣言', '.a { .b { &:focus-visible { outline: none; } border-width: 2px; } }'],
+    ['括弧の対応が取れない（読めないものは通さない）', '.a { color: var(--zero-color-text);'],
+    ['器の寸法の名前を見た目の値に使う', ':root { --layout-pad: 12px; } .a { padding: var(--layout-pad); }'],
+    ['ベンダー接頭辞つきの性質', '.a { -webkit-text-fill-color: red; }'],
+    ['ベンダー接頭辞つきの余白', '.a { -webkit-margin-start: 4px; }'],
+    ['一覧にない色の性質', '.a { scrollbar-color: #888 transparent; }'],
   ])('VD-7-1：止める（%s）', (_name, css) => {
     expect(findCssValueViolations(css)).not.toEqual([])
   })
@@ -86,6 +95,8 @@ describe('#664 見た目の値を直接書いた CSS を止める（VD-7-1）', 
     ['注釈の中の値', '/* color: #ff0000; padding: 10px */ .a { color: var(--zero-color-text); }'],
     ['選び方の中のコロン', '.a:hover:not(:disabled) { background: var(--zero-color-surface-muted); } .b[aria-selected="true"] { font-weight: var(--zero-font-weight-bold); }'],
     ['等幅の数字', '.a { font-variant-numeric: tabular-nums; border-collapse: collapse; }'],
+    ['入れ子の規則（外側も内側も名前だけ）', '.a { color: var(--zero-color-text); &:hover { background: var(--zero-color-surface-muted); } padding: var(--zero-space-1); }'],
+    ['入れ子の @media（外側も内側も名前だけ）', '.a { gap: var(--zero-space-1); @media (min-width: 1600px) { gap: var(--zero-space-2); } }'],
   ])('VD-7-1：通す（%s）', (_name, css) => {
     expect(findCssValueViolations(css)).toEqual([])
   })
@@ -97,6 +108,15 @@ describe('#664 見た目の値を直接書いた CSS を止める（VD-7-1）', 
 
   it('違反の行の番号を出す（直す場所が分かるように）', () => {
     expect(findCssValueViolations('.a {\n  color: var(--zero-color-text);\n  padding: 10px;\n}').map((v) => [v.line, v.property])).toEqual([[3, 'padding']])
+  })
+
+  it('入れ子の外側の違反も、内側の違反も、行の番号つきで出す', () => {
+    const css = '.a {\n  color: red;\n  &:hover {\n    padding: 3px;\n  }\n  margin: 4px;\n}'
+    expect(findCssValueViolations(css).map((v) => [v.line, v.property])).toEqual([
+      [2, 'color'],
+      [4, 'padding'],
+      [6, 'margin'],
+    ])
   })
 })
 

@@ -33,9 +33,12 @@ export function Candidates<T>({ label, hint, value, onChange, status, items, ite
   // Esc で閉じた後は、入力が変わるまで一覧を出さない。
   const [closedFor, setClosedFor] = useState<string | null>(null)
   // 候補が入れ替わったら、先頭から選び直す（前の一覧の位置で別の候補を選ばない）。
-  const [seenItems, setSeenItems] = useState(items)
-  if (seenItems !== items) {
-    setSeenItems(items)
+  // 入れ替わりは、候補のキーの並びで見る。呼ぶ側が描くたびに新しい配列を渡しても（items={data.filter(…)}）、
+  // 中身が同じなら選んでいる候補を保つ（親の描き直しで先頭に戻り、Enter で別の候補を選ぶことがないように）。
+  const itemsKey = JSON.stringify(items.map(itemKey))
+  const [seenKey, setSeenKey] = useState(itemsKey)
+  if (seenKey !== itemsKey) {
+    setSeenKey(itemsKey)
     setActive(0)
   }
   const open = status !== 'idle' && closedFor !== value

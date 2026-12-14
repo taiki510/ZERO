@@ -366,6 +366,30 @@ describe('候補の一覧（UI-7-1・UI-7-8・UI-6-10）', () => {
     expect(onPick).not.toHaveBeenCalled()
   })
 
+  it('UI-7-1：呼ぶ側が中身の同じ新しい配列を渡して描き直しても、選んでいる候補は先頭に戻らない', () => {
+    const onPick = vi.fn()
+    const { rerender } = render(<CandidatesHarness items={[...drugs]} onPick={onPick} />)
+    const input = screen.getByRole('combobox', { name: '薬' })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    rerender(<CandidatesHarness items={[...drugs]} onPick={onPick} />)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onPick).toHaveBeenCalledWith(drugs[1])
+  })
+
+  it('UI-7-1：候補の中身が入れ替わったら、先頭から選び直す', () => {
+    const onPick = vi.fn()
+    const others: Drug[] = [
+      { code: 'ZX0003', name: '架空薬C錠' },
+      { code: 'ZX0004', name: '架空薬D錠' },
+    ]
+    const { rerender } = render(<CandidatesHarness items={[...drugs]} onPick={onPick} />)
+    const input = screen.getByRole('combobox', { name: '薬' })
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    rerender(<CandidatesHarness items={others} onPick={onPick} />)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onPick).toHaveBeenCalledWith(others[0])
+  })
+
   it('idle のときは一覧を出さない', () => {
     render(<CandidatesHarness status="idle" onPick={() => undefined} />)
     expect(screen.queryByRole('listbox')).toBeNull()
