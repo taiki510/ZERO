@@ -147,9 +147,55 @@ async function openExam(page: Page, visit: Visit): Promise<void> {
   await expect(examHeading(page, visit.number)).toBeVisible()
 }
 
+/**
+ * 受付一覧から、その患者の受付の診察画面を開くが、見出しの行は待たない。帯2にその患者の番号が出るまでだけ待つ。
+ * 受付・記録などの読みを止めている間に開くときに使う（見出しが受付の読みから作られるなら、止めている間は出ないため。
+ * #764 の臨床安全の推奨：実装の良し悪しにかかわらず落ちる形を避ける）。
+ */
+async function openExamWithoutHeading(page: Page, visit: Visit): Promise<void> {
+  await nav(page).getByRole('button', { name: '受付一覧' }).click()
+  const row = page.getByRole('row').filter({ hasText: visit.number })
+  await expect(row).toHaveCount(1)
+  await row.click()
+  await row.press('Enter')
+  await expect(band2(page).getByText(visit.number)).toBeVisible()
+}
+
 async function startExamination(page: Page): Promise<void> {
   await page.getByRole('button', { name: '診察を始める' }).first().click()
   await expect(page.getByText('診察中', { exact: true }).first()).toBeVisible()
+}
+
+type RecordsView = { finalizedVersions: { subjective: string }[]; myDrafts: { recordId: string; subjective: string }[] }
+
+async function recordsOf(page: Page, encounterId: string): Promise<RecordsView> {
+  return (await apiOk(page, 'GET', `/api/encounters/${encounterId}/records`)) as unknown as RecordsView
+}
+
+/** 準備（API。医師で）：受付の診察を始め、S に患者ごとに見分けられる文を入れた記録の下書きを保存する（確定はしない）。 */
+async function prepareSoapDraft(page: Page, visit: Visit, subjective: string, objective: string): Promise<void> {
+  await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/start-examination`, { patientId: visit.patientId })
+  const encounter = await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}`)
+  const created = await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/records`, { requestId: crypto.randomUUID(), patientId: visit.patientId, recordType: 'physician_soap' })
+  await apiOk(page, 'PUT', `/api/records/${String(created.recordId)}/draft`, {
+    patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: created.revision, clinicalAt: encounter.acceptedAt,
+    subjective, objective, assessment: '', plan: '',
+  })
+}
+
+/** 入力の欄（textarea・input）の値に、その文を含むものの数。下書きの文は欄の値に入り、getByText では見つからないため。 */
+async function fieldsHolding(page: Page, text: string): Promise<number> {
+  return page.evaluate((t) => [...document.querySelectorAll('textarea, input')].filter((el) => (el as HTMLInputElement | HTMLTextAreaElement).value.includes(t)).length, text)
+}
+
+/** 画面で S に書いて、下書きの保存を押す（自動の保存が先に済んでいれば押さない）。保存できたかは呼ぶ側が API で確かめる。 */
+async function writeSubjectiveAndSave(page: Page, subjective: string): Promise<void> {
+  await recordPane(page).getByLabel(soapLabels[0]).fill(subjective)
+  const saveButton = page.getByRole('button', { name: '下書きを保存する' })
+  await expect(async () => {
+    if (await saveButton.isEnabled()) await saveButton.click({ timeout: 1000 })
+    await expect(saveButton).toBeDisabled({ timeout: 2000 })
+  }).toPass({ timeout: 30000 })
 }
 
 /** ページ（文書全体）がスクロールしていない・できない（3.1「ページ全体はスクロールさせない」）。 */
@@ -194,10 +240,11 @@ async function bandAllergyText(page: Page): Promise<string> {
   return (await t.innerText()).trim()
 }
 
-/** 消えたままであることを、しばらく見張る（遅れて届いた応答で出てこない）。 */
-async function staysAbsent(page: Page, locators: Locator[]): Promise<void> {
+/** 消えたままであることを、しばらく見張る（遅れて届いた応答で出てこない）。fieldTexts は、入力の欄の値に入っていてはいけない文。 */
+async function staysAbsent(page: Page, locators: Locator[], fieldTexts: string[] = []): Promise<void> {
   for (let i = 0; i < 6; i++) {
     for (const l of locators) await expect(l).toHaveCount(0, { timeout: 100 })
+    for (const t of fieldTexts) expect(await fieldsHolding(page, t), `前の患者の文が入力の欄に残っている：${t}`).toBe(0)
     await page.waitForTimeout(250)
   }
 }
@@ -563,7 +610,7 @@ test('#666 5.2 の参照の面の決まりの5・V-04：参照の面は、開い
 // ───────────────────────── HZ-007・13節の Q3：区画ごとの遅れて届いた応答（乱数の順。種を固定） ─────────────────────────
 
 for (const seed of [6661, 6662, 6663]) {
-  test(`#666 HZ-007・UI-6-1・Q3（種 ${seed}）：P1 の診察画面の区画ごとの読みを止めたまま P2 を開き、止めた応答を乱数の順で届けても、どの区画にも P1 の内容が出ない`, async ({ page }) => {
+  test(`#666 HZ-007・HZ-101・UI-6-1・Q3（種 ${seed}）：P1 の診察画面の区画ごとの読み（受付・記録の下書きを含む）を止めたまま P2 を開き、止めた応答を乱数の順で届けても、どの区画にも P1 の内容（記録の面の下書きを含む）が出ず、P2 で書いた記録は P2 の受付に入る`, async ({ page }) => {
     test.setTimeout(240000)
     await page.setViewportSize(sizes.wide)
     await page.goto('/')
@@ -576,11 +623,16 @@ for (const seed of [6661, 6662, 6663]) {
     await loginByScreen(page, 'dev-doctor')
     const p1Interview = `試験の聞き取り：P1 だけの予診 ${seed}`
     const p1Cause = `架空薬剤P1（試験 ${seed}）`
+    const p1Subjective = `試験の訴え：P1 だけの下書き ${seed}`
+    const p1Objective = `試験の所見：P1 だけの下書き ${seed}`
+    const p2Subjective = `試験の訴え：P2 で書いた文 ${seed}`
     await recordPreinterview(page, p1, p1Interview)
     await recordDrugAllergy(page, p1.patientId, p1Cause)
+    // P1 は診察中で、記録の下書きがある（記録の面が P1 の受付・下書きの遅れた応答に結び付くと、この文が出る。HZ-101）
+    await prepareSoapDraft(page, p1, p1Subjective, p1Objective)
     await recordPreinterview(page, p2, '試験の聞き取り：P2 の予診')
 
-    // P1 の患者・受付を名指す GET（予診・記録・処方・病名・検査・既往歴・アレルギーなど。区画ごとの読み）をすべて止める。
+    // P1 の患者・受付を名指す GET（受付・予診・記録・処方・病名・検査・既往歴・アレルギーなど。区画ごとの読み）をすべて止める。
     // 患者の基本情報（帯2の識別）は止めない（止めると P1 を開けず、区画の読みが出ない）。
     const held: Route[] = []
     const holder = async (route: Route) => {
@@ -594,7 +646,8 @@ for (const seed of [6661, 6662, 6663]) {
       return route.fallback()
     }
     await page.route('**/api/**', holder)
-    await openExam(page, p1)
+    // 受付の読みも止めているので、P1 の見出しの行は待たない（帯2に P1 が出るまで）
+    await openExamWithoutHeading(page, p1)
     // 区画ごとの読みが少なくとも2つ出ている（参照・記録・指示を別々に読む前提。13節の Q2）
     await expect.poll(() => held.length, { message: 'P1 の区画の読みが止まっていない' }).toBeGreaterThanOrEqual(2)
     await orderTabs(page).getByRole('tab', { name: /^処方/ }).click().catch(() => undefined)
@@ -619,11 +672,14 @@ for (const seed of [6661, 6662, 6663]) {
     const leaks = [
       page.getByText(p1Interview),
       page.getByText(p1Cause),
+      page.getByText(p1Subjective),
+      page.getByText(p1Objective),
       page.getByRole('main').getByText(new RegExp(`患者ID\\s*${p1.number}`)),
       band2(page).getByText(p1.number),
       band2(page).getByText(/アレルギー[：:]\s*あり/),
     ]
-    await staysAbsent(page, leaks)
+    const p1Fields = [p1Subjective, p1Objective]
+    await staysAbsent(page, leaks, p1Fields)
     // 各区画は P2 のもの
     await expect(examHeading(page, p2.number)).toBeVisible()
     await expect(refPane(page).getByText('試験の聞き取り：P2 の予診')).toBeVisible()
@@ -631,8 +687,109 @@ for (const seed of [6661, 6662, 6663]) {
     await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
     await expect(ordersPane(page).getByText(p1Cause)).toHaveCount(0)
     await expect(ordersPane(page).getByText(await bandAllergyText(page), { exact: true })).toBeVisible()
+
+    // HZ-101：記録の面は P2 の受付を開いている。P2 で診察を始めて S に書いて保存すると、P2 の受付の記録に入り、P1 の受付の記録は変わらない
+    await startExamination(page)
+    await expect(recordPane(page).getByLabel(soapLabels[0])).not.toHaveValue(p1Subjective)
+    await writeSubjectiveAndSave(page, p2Subjective)
+    await expect
+      .poll(async () => (await recordsOf(page, p2.encounterId)).myDrafts.map((d) => d.subjective), { message: 'P2 で書いた記録が P2 の受付の下書きに入っていない' })
+      .toContain(p2Subjective)
+    const p1Records = await recordsOf(page, p1.encounterId)
+    expect(p1Records.finalizedVersions, 'P1 の受付に確定した記録ができた').toHaveLength(0)
+    expect(p1Records.myDrafts.map((d) => d.subjective), 'P1 の受付の下書きが書き換わった、または増えた').toEqual([p1Subjective])
+    expect(String((await apiOk(page, 'GET', `/api/encounters/${p1.encounterId}`)).status)).toBe('in_examination')
+    await staysAbsent(page, leaks, p1Fields)
   })
 }
+
+// ───────────────────────── HZ-006・UI-3-7・UI-6-1：止めずに切り替えたとき・読み込み中に、前の患者の中身が残らない ─────────────────────────
+
+test('#666 HZ-006・UI-3-7・UI-6-1：P1 の予診と記録の下書きを出した診察画面から P2 に切り替えると、止めずに切り替えたときも、P2 の区画の読みを止めている読み込み中も、参照の面・記録の面・指示の面に P1 の中身が残らない', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.setViewportSize(sizes.wide)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const kana = uniqueKana()
+  // 同じ読み・同じ氏名の P1・P2（氏名だけでは見分けられない）
+  const p1 = await prepareVisit(page, '試験 次郎', '1976-05-10', kana)
+  const p2 = await prepareVisit(page, '試験 次郎', '1976-05-11', kana)
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  const tag = crypto.randomUUID().slice(0, 8)
+  const p1Interview = `試験の聞き取り：P1 だけの予診 ${tag}`
+  const p1Cause = `架空薬剤P1（試験 ${tag}）`
+  const p1Subjective = `試験の訴え：P1 だけの下書き ${tag}`
+  const p1Objective = `試験の所見：P1 だけの下書き ${tag}`
+  const p2Interview = `試験の聞き取り：P2 の予診 ${tag}`
+  await recordPreinterview(page, p1, p1Interview)
+  await recordDrugAllergy(page, p1.patientId, p1Cause)
+  await prepareSoapDraft(page, p1, p1Subjective, p1Objective)
+  await recordPreinterview(page, p2, p2Interview)
+
+  /** P1 の診察画面を開き、P1 の予診（参照の面）と下書き（記録の面）が出ていることを確かめる。 */
+  const openP1AndSeeItsContents = async () => {
+    await openExam(page, p1)
+    await expect(refPane(page).getByText(p1Interview)).toBeVisible()
+    await expect(recordPane(page).getByLabel(soapLabels[0])).toHaveValue(p1Subjective)
+    await expect(recordPane(page).getByLabel(soapLabels[1])).toHaveValue(p1Objective)
+    await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
+    await expect(ordersPane(page).getByText(/アレルギー[：:]\s*あり/)).toBeVisible()
+  }
+  const leaks = [
+    page.getByText(p1Interview),
+    page.getByText(p1Cause),
+    page.getByText(p1Subjective),
+    page.getByText(p1Objective),
+    examHeading(page, p1.number),
+    page.getByRole('main').getByText(new RegExp(`患者ID\\s*${p1.number}`)),
+    band2(page).getByText(p1.number),
+    band2(page).getByText(/アレルギー[：:]\s*あり/),
+    ordersPane(page).getByText(/アレルギー[：:]\s*あり/),
+  ]
+  const p1Fields = [p1Subjective, p1Objective]
+
+  // 1. 止めずに切り替える（UI-3-7・HZ-006）
+  await openP1AndSeeItsContents()
+  await openExam(page, p2)
+  await expect(refPane(page).getByText(p2Interview)).toBeVisible()
+  await staysAbsent(page, leaks, p1Fields)
+  await expect(refPane(page).getByText(p1Interview)).toHaveCount(0)
+
+  // 2. P2 の区画の読み（受付・予診・記録・アレルギーなど）を止めて切り替え、読み込み中の間を見る（UI-6-1）
+  await openP1AndSeeItsContents()
+  const held: Route[] = []
+  const holder = async (route: Route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const p2Patient = path === `/api/patients/${p2.patientId}`
+    if (request.method() === 'GET' && !p2Patient && (path.includes(p2.patientId) || path.includes(p2.encounterId))) {
+      held.push(route)
+      return
+    }
+    return route.fallback()
+  }
+  await page.route('**/api/**', holder)
+  await openExamWithoutHeading(page, p2)
+  await expect.poll(() => held.length, { message: 'P2 の区画の読みが止まっていない' }).toBeGreaterThanOrEqual(2)
+  // 読み込み中：帯2は P2。どの面にも P1 の予診・下書き・アレルギーの文、P1 の見出しが残っていない
+  await staysAbsent(page, leaks, p1Fields)
+  await expect(refPane(page).getByText(p2Interview)).toHaveCount(0)
+
+  // 止めた応答を届けると、P2 の中身が出て、P1 の中身はやはり出ない
+  await page.unroute('**/api/**', holder)
+  for (const route of held.splice(0)) {
+    try {
+      await route.continue()
+    } catch {
+      continue // 画面が取り消した要求
+    }
+  }
+  await expect(examHeading(page, p2.number)).toBeVisible()
+  await expect(refPane(page).getByText(p2Interview)).toBeVisible()
+  await staysAbsent(page, leaks, p1Fields)
+})
 
 // ───────────────────────── #732 のセキュリティの推奨1：医事職員に過去の記録の中身が返らない ─────────────────────────
 
