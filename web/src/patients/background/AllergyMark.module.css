@@ -1,0 +1,48 @@
+/*
+ * アレルギーの印の形（docs/specs/visual-design.md 5.4節の表）。帯2の印（AllergyBanner）と、診察画面の処方の面の先頭の文
+ * （ExamScreen）が同じクラスを使い、同じ患者・同じ時点で形が食い違わないようにする（experience-design.md 5.2、HZ-408）。
+ * 形は状態ごとに変え、毎回同じ赤い枠を出さない（「あり」を見落とさない。HZ-401。赤は安全の印だけ。UI-8-4）。
+ * 選び方は .mark と状態の2つを重ね、帯2のボタンの枠を消す古い規則（index.css の .allergy-banner-button）より強くする。
+ */
+.mark {
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+/* あり：safety の2px の実線の枠、safety の太字、safety-subtle の地 */
+.mark.present {
+  border: var(--zero-border-width-strong) solid var(--zero-color-safety);
+  background: var(--zero-color-safety-subtle);
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 未確認：caution-border の2px の破線の枠、caution の太字、caution-subtle の地 */
+.mark.unconfirmed {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  background: var(--zero-color-caution-subtle);
+  color: var(--zero-color-caution);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* なし（確認済み）：border-control の1px の枠、surface の地（.mark のまま） */
+.mark.none {
+  border-color: var(--zero-color-border-control);
+}
+
+/* 読み込み中：文字で出す（UI-6-10）。枠は「なし」と同じ細さで、文字を控えめにする */
+.mark.loading {
+  color: var(--zero-color-text-muted);
+}
+
+/* 読み込めなかった・読み直せていない：safety の太字の文（visual-design.md 5.10 と同じ考え方）。「あり」と枠の形（二重線）を変える */
+.mark.error {
+  border: calc(var(--zero-border-width-strong) + var(--zero-border-width)) double var(--zero-color-safety);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}

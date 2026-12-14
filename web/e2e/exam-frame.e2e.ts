@@ -1073,3 +1073,178 @@ test('#666 V-07・#724 画面の推奨1：1366×768 で処方8行の確定の確
   }
   await expectPageDoesNotScroll(page)
 })
+
+// ───────────────────────── PR #779 の画面の確認の必須1〜3（実装の担当が足した試験） ─────────────────────────
+
+/** 準備（API。医師で）：処方の下書き（錠の薬 lines 行）を1件作る。 */
+async function prepareRxDraft(page: Page, visit: Visit, lines: number): Promise<void> {
+  const drugsBody = (await apiOk(page, 'GET', '/api/order-masters/drugs?q=ZX&limit=50')) as unknown
+  const drugList = (Array.isArray(drugsBody) ? drugsBody : ((drugsBody as Json).items as unknown[])) as (Drug & { units: { code: string }[] })[]
+  const tablets = drugList.filter((d) => d.units.some((u) => u.code === 'tablet'))
+  expect(tablets.length, '架空のマスタに使える錠の薬がない').toBeGreaterThan(0)
+  const usagesBody = (await apiOk(page, 'GET', '/api/order-masters/usages')) as unknown
+  const usages = (Array.isArray(usagesBody) ? usagesBody : ((usagesBody as Json).items as unknown[])) as { code: string; releaseId: string; timesPerDay: number | null; durationKind: string }[]
+  const usage = usages.find((u) => u.durationKind === 'days' && (u.timesPerDay ?? 0) >= 1)!
+  const created = await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/prescriptions`, { requestId: crypto.randomUUID(), patientId: visit.patientId })
+  await apiOk(page, 'PUT', `/api/prescriptions/${String(created.prescriptionId)}/draft`, {
+    patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: created.revision, dispensing: 'outside',
+    lines: Array.from({ length: lines }, (_, i) => {
+      const d = tablets[i % tablets.length]!
+      return {
+        lineNo: i + 1, drugReleaseId: d.releaseId, drugCode: d.code,
+        dose: { mode: 'uniform', amount: '1', unit: 'tablet', per: 'once', substance: 'product' },
+        usageReleaseId: usage.releaseId, usageCode: usage.code, duration: { kind: 'days', value: '28' }, note: '',
+      }
+    }),
+  })
+}
+
+/**
+ * 確定の帯の形（UI-2-6・VD-4-2・P-11）：記録の［内容を確かめて確定する］が帯の右端にあり、［下書きを保存する］と同じ段（帯が2段に折れていない）で、
+ * 2つの間が 24px 以上空いている。帯の高さも返す（状態で変わらないことを呼ぶ側で比べる）。
+ */
+async function confirmBarShape(page: Page): Promise<{ ok: boolean; detail: string; barHeight: number }> {
+  return page.evaluate(() => {
+    const bar = [...document.querySelectorAll('footer')].find((f) => f.textContent?.includes('下書きを保存する'))
+    if (bar === undefined) return { ok: false, detail: '確定の帯がない', barHeight: 0 }
+    const buttons = [...bar.querySelectorAll('button')]
+    const finalize = buttons.find((b) => (b.textContent ?? '').trim() === '内容を確かめて確定する')
+    const save = buttons.find((b) => (b.textContent ?? '').trim() === '下書きを保存する')
+    if (finalize === undefined || save === undefined) return { ok: false, detail: '確定・保存のボタンが帯にない', barHeight: 0 }
+    const b = bar.getBoundingClientRect()
+    const f = finalize.getBoundingClientRect()
+    const s = save.getBoundingClientRect()
+    const right = b.right - parseFloat(getComputedStyle(bar).paddingRight) - f.right
+    const sameRow = Math.abs(f.top + f.height / 2 - (s.top + s.height / 2)) < 4
+    const gap = f.left - s.right
+    const ok = right <= 1 && sameRow && gap >= 24
+    return { ok, detail: `確定の右の空き=${right.toFixed(1)}px、保存と同じ段=${sameRow}、保存と確定の間=${gap.toFixed(0)}px、帯の高さ=${b.height.toFixed(1)}px`, barHeight: b.height }
+  })
+}
+
+for (const size of [sizes.small, sizes.standard]) {
+  test(`#666 PR #779 画面の必須2・V-02・UI-2-6：${size.width}×${size.height} で処方の下書きがあるとき、確定の帯は2段に折れず、確定は右端に留まり、SOAP の4欄が下限の行数だけ見える`, async ({ page }) => {
+    test.setTimeout(180000)
+    await page.setViewportSize(size)
+    await page.goto('/')
+    await loginByScreen(page, 'dev-clerk')
+    const visit = await prepareVisit(page, '試験 帯美', '1962-05-05')
+    await logout(page)
+
+    await loginByScreen(page, 'dev-doctor')
+    await prepareRxDraft(page, visit, 1)
+    await openExam(page, visit)
+    await startExamination(page)
+    // 確定できない理由の文が出ている（処方の下書きがある）状態で数える
+    await expect(page.locator('footer').getByText(/処方の下書きが 1 件あります/)).toBeVisible()
+    await expectPageDoesNotScroll(page)
+    await expectSoapFieldsVisible(page, size, '処方の下書きがあり、診察を始めた直後')
+    const atStart = await confirmBarShape(page)
+    expect(atStart.ok, `診察を始めた直後：${atStart.detail}`).toBe(true)
+
+    // S に書いて保存した後（［下書きを破棄する］も帯に並ぶ）
+    // 処方の面にも同じ名前の［下書きを保存する］があるので、確定の帯の中のボタンを押す
+    await recordPane(page).getByLabel(soapLabels[0]).fill(`試験の訴え：処方の下書きあり ${crypto.randomUUID().slice(0, 8)}`)
+    const barSave = page.locator('footer').getByRole('button', { name: '下書きを保存する' })
+    await expect(async () => {
+      if (await barSave.isEnabled()) await barSave.click({ timeout: 1000 })
+      await expect(barSave).toBeDisabled({ timeout: 2000 })
+    }).toPass({ timeout: 30000 })
+    await expect(page.locator('footer').getByRole('button', { name: '下書きを破棄する' })).toBeVisible()
+    await expectPageDoesNotScroll(page)
+    await expectSoapFieldsVisible(page, size, '処方の下書きがあり、S を保存した後')
+    const afterSave = await confirmBarShape(page)
+    expect(afterSave.ok, `S を保存した後：${afterSave.detail}`).toBe(true)
+
+    // 処方の下書きを破棄して理由の文が消えても、帯の高さと確定の位置は変わらない（P-11）
+    const rx = await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}/prescriptions`)
+    for (const d of (rx.myDrafts ?? []) as { prescriptionId: string; revision: number }[]) {
+      await apiOk(page, 'POST', `/api/prescriptions/${d.prescriptionId}/discard`, { patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: d.revision, versionNumber: 1, attemptNumber: 1 })
+    }
+    // 受付一覧から開き直す（処方の一覧を読み直す）
+    await openExam(page, visit)
+    await expect(page.locator('footer').getByRole('button', { name: '下書きを破棄する' })).toBeVisible()
+    await expect(page.locator('footer').getByText(/処方の下書きが/)).toHaveCount(0)
+    const noDraft = await confirmBarShape(page)
+    expect(noDraft.ok, `処方の下書きがないとき：${noDraft.detail}`).toBe(true)
+    expect(Math.abs(noDraft.barHeight - afterSave.barHeight), `理由の文の有無で帯の高さが変わる（${afterSave.barHeight} → ${noDraft.barHeight}）`).toBeLessThanOrEqual(1)
+  })
+}
+
+/** 要素の印の形（枠の線の種類・太さ・色、文字の色・太さ、地の色）。 */
+async function markShape(locator: Locator): Promise<string> {
+  return locator.evaluate((el) => {
+    const s = getComputedStyle(el)
+    return [s.borderTopStyle, s.borderTopWidth, s.borderTopColor, s.color, s.fontWeight, s.backgroundColor].join(' / ')
+  })
+}
+
+test('#666 PR #779 画面の必須1・HZ-408・HZ-401・VD-5-5：処方の面の先頭のアレルギーの文は、未確認・あり・なし（確認済み）・読み込めなかったのどれでも、帯2の印と同じ形で出て、状態ごとに形が違う', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '試験 印子', '1964-06-06')
+  const noneVisit = await prepareVisit(page, '試験 無子', '1965-07-07')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  const shapes: Record<string, string> = {}
+  const compare = async (state: string, pattern: RegExp) => {
+    await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
+    const bandText = band2(page).getByText(pattern)
+    await expect(bandText).toBeVisible()
+    const text = (await bandText.innerText()).trim()
+    const paneLine = ordersPane(page).getByText(text, { exact: true })
+    await expect(paneLine).toBeVisible()
+    const band = await markShape(bandText)
+    const pane = await markShape(paneLine)
+    expect(pane, `${state}：処方の面の先頭の文の形が帯2と違う`).toBe(band)
+    shapes[state] = band
+  }
+
+  // 未確認（新しい患者）
+  await openExam(page, visit)
+  await startExamination(page)
+  await compare('未確認', /^アレルギー[：:]\s*未確認/)
+  // あり（API で記録を足し、処方のタブに移り直して読み直す）
+  await recordDrugAllergy(page, visit.patientId, '架空抗菌薬M（試験）')
+  await orderTabs(page).getByRole('tab', { name: /^検査/ }).click()
+  await compare('あり', /^アレルギー[：:]\s*あり/)
+  // なし（確認済み）
+  for (const category of ['drug', 'food', 'other']) {
+    await apiOk(page, 'POST', `/api/patients/${noneVisit.patientId}/allergies/categories/${category}/none-confirmations`, { patientId: noneVisit.patientId, expectedStateEventId: null, source: 'self_report' })
+  }
+  await openExam(page, noneVisit)
+  await compare('なし', /^アレルギー[：:]\s*なし/)
+  // 読み込めなかった
+  await page.route('**/api/**', async (route: Route) => {
+    const path = new URL(route.request().url()).pathname
+    if (route.request().method() === 'GET' && path.startsWith(`/api/patients/${visit.patientId}/allergies`)) return route.fulfill({ status: 500, body: '' })
+    return route.fallback()
+  })
+  await openExam(page, visit)
+  await compare('読み込めなかった', /^アレルギー[：:]\s*読み込めなかった/)
+
+  // 状態ごとに形が違う（毎回同じ赤い枠にしない。HZ-401）
+  expect(new Set(Object.values(shapes)).size, `状態ごとの形が分かれていない：${JSON.stringify(shapes)}`).toBe(4)
+})
+
+test('#666 PR #779 画面の必須3・3.3・HZ-113：左の列の受付の見出しは「本日 HH:MM の受付」で、開いた受付の受付時刻が出る。基本情報の画面に移っても同じ見出しが残る', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '試験 時子', '1966-08-08')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  const encounter = await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}`)
+  const time = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(String(encounter.acceptedAt)))
+  await openExam(page, visit)
+  await expect(nav(page).getByText(`本日 ${time} の受付`, { exact: true })).toBeVisible()
+  await expect(nav(page).getByText('この受付', { exact: true })).toHaveCount(0)
+  await nav(page).getByRole('button', { name: '基本情報' }).click()
+  await expect(nav(page).getByText(`本日 ${time} の受付`, { exact: true })).toBeVisible()
+  await expect(nav(page).getByRole('button', { name: '診察' })).toBeVisible()
+})

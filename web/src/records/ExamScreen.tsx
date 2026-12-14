@@ -17,6 +17,7 @@ import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
 import { timingLabels as labTimingLabels } from '../labOrders/format'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
+import { allergyMarkClass, type AllergyLook } from '../patients/background/allergyMark'
 import { formatTime, statusLabels, visitKindLabels } from '../reception/format'
 import {
   allBlank,
@@ -61,6 +62,8 @@ type Props = {
   canPrescribe?: boolean
   /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。 */
   allergyText?: string
+  /** 帯2のアレルギーの印の状態（処方の面の先頭の文を、帯2と同じ形で出す。visual-design.md 5.4節、HZ-408）。 */
+  allergyLook?: AllergyLook
   /** 帯2のアレルギーを読み直す（処方のタブに移ったとき・確定の確かめを開いたとき。R2）。 */
   onRereadAllergy?: () => void
   /** この患者を開いたときに選んだ理由（版の一覧にそのまま付ける。record-corrections.md 16.8）。 */
@@ -150,7 +153,7 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, canPrescribe = false, allergyText = '', onRereadAllergy, accessReason = null, canReadPreinterview = false }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false }: Props) {
   const env = useContext(PatientsEnvContext)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
   const [records, setRecords] = useState<EncounterRecords | null>(null)
@@ -914,6 +917,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     <button
       type="button"
       ref={rewriteEntryRef}
+      className={styles.quietAction}
       disabled={draft.recordId !== null || dirty || rewriteOpen}
       onClick={() => {
         rewriteRequestId.current = newRequestId()
@@ -992,8 +996,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           label: `処方${rxSummary === null ? '' : `（下書き ${rxSummary.drafts}${rxSummary.others > 0 ? `（うち他の医師 ${rxSummary.others}）` : ''}・確定 ${rxSummary.finalized}）`}`,
           panel: (
             <>
-              {/* 処方の面の先頭に、帯2と同じ文（同じ読みから作る。別に読まない）を出す（P-14、HZ-408） */}
-              <p className={styles.allergyLine}>{allergyText}</p>
+              {/* 処方の面の先頭に、帯2と同じ文と同じ形（同じ読みから作る。別に読まない）で出す（P-14、HZ-408。visual-design.md 5.4節） */}
+              <p className={`${styles.allergyLine} ${allergyMarkClass(allergyLook)}`} data-allergy-look={allergyLook}>
+                {allergyText}
+              </p>
               <PrescriptionPanel
                 encounterId={encounterId}
                 patient={patient}
@@ -1289,42 +1295,50 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         </div>
       </div>
 
-      {/* 確定の帯（X.確定の帯）：保存の操作と確定の操作の間を空け、確定の側の形を変える（UI-2-6）。本体の下に留める */}
+      {/*
+        確定の帯（X.確定の帯）：左の組に保存の操作、伸びる空きを挟んで右の組に確定の操作（UI-2-6、visual-design.md 6節の入力の型）。
+        確定できない理由の文は、2つの組の間で折り返し、帯を2段に折らない。確定のボタンは状態によらず右端に留める（P-11。PR #779 の画面の必須2）。
+      */}
       <footer className={styles.bar}>
         {showEditor && (
           <>
-            <button type="button" disabled={readOnly || !dirty} onClick={() => void saveNow()}>
-              下書きを保存する
-            </button>
-            <span role="status" className="save-state">
-              {save.kind === 'saving' && '保存しています…'}
-              {save.kind !== 'saving' && save.kind !== 'failed' && dirty && '保存していない変更があります'}
-              {save.kind === 'saved' && !dirty && `保存しました（${formatTime(save.at)}）`}
-              {save.kind === 'failed' && save.message}
-            </span>
-            {rewriteInBar && rewriteEntryButton}
-            {draft.recordId !== null && (
-              <button type="button" disabled={block !== null || confirm !== null} onClick={() => setDiscardOpen({ sending: false, error: null })}>
-                下書きを破棄する
+            <div className={styles.barSave}>
+              <button type="button" disabled={readOnly || !dirty} onClick={() => void saveNow()}>
+                下書きを保存する
               </button>
-            )}
-            <span className={styles.spacer} />
-            {finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
-            {labDraftReason !== null && finalizeBlockedReason !== labDraftReason && started && block === null && <span className="field-hint">{labDraftReason}</span>}
-            {labDraftReason !== null && started && block === null && (
-              <button
-                type="button"
-                onClick={() => {
-                  selectTab('lab')
-                  document.getElementById('exam-tab-lab')?.focus()
-                }}
-              >
-                検査の面を開く
+              <span role="status" className="save-state">
+                {save.kind === 'saving' && '保存しています…'}
+                {save.kind !== 'saving' && save.kind !== 'failed' && dirty && '保存していない変更があります'}
+                {save.kind === 'saved' && !dirty && `保存しました（${formatTime(save.at)}）`}
+                {save.kind === 'failed' && save.message}
+              </span>
+              {rewriteInBar && rewriteEntryButton}
+              {draft.recordId !== null && (
+                <button type="button" disabled={block !== null || confirm !== null} onClick={() => setDiscardOpen({ sending: false, error: null })}>
+                  下書きを破棄する
+                </button>
+              )}
+            </div>
+            <div className={styles.barReasons}>
+              {finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
+              {labDraftReason !== null && finalizeBlockedReason !== labDraftReason && started && block === null && <span className="field-hint">{labDraftReason}</span>}
+            </div>
+            <div className={styles.barFinalize}>
+              {labDraftReason !== null && started && block === null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectTab('lab')
+                    document.getElementById('exam-tab-lab')?.focus()
+                  }}
+                >
+                  検査の面を開く
+                </button>
+              )}
+              <button type="button" className="primary" disabled={readOnly || !canFinalize || finalizeBlockedReason !== null} onClick={() => void openConfirm()}>
+                {isCorrection ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
               </button>
-            )}
-            <button type="button" className="primary" disabled={readOnly || !canFinalize || finalizeBlockedReason !== null} onClick={() => void openConfirm()}>
-              {isCorrection ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
-            </button>
+            </div>
           </>
         )}
       </footer>

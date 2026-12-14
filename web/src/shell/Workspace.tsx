@@ -28,15 +28,16 @@ import { LabDueStage } from '../labOrders/LabDueStage'
 import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
 import { PreinterviewPanel } from '../records/PreinterviewPanel'
 import { HistoryScreen } from '../records/HistoryScreen'
-import type { EncounterRow } from '../reception/api'
+import { fetchEncounter, type EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import type { AppointmentListRow, AppointmentRow } from '../appointments/api'
 import { AppointmentListScreen } from '../appointments/AppointmentListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
-import { Dialog, Notice, PatientNumber } from '../ui'
+import { Dialog, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber } from '../ui'
 import { PatientBanner, type PatientRef } from './PatientBanner'
 import { parseAllergies, parseMedical, type Allergies, type MedicalBackground } from '../patients/background/api'
 import { AllergyBanner } from '../patients/background/AllergyBanner'
+import { allergyLook } from '../patients/background/allergyMark'
 import { AllergySection, MedicalSectionView } from '../patients/background/Sections'
 import { summaryText } from '../patients/background/text'
 import { hhmm, useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
@@ -171,6 +172,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [preinterview, setPreinterview] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
+  /**
+   * 左の列の受付の見出し（「本日 09:55 の受付」。experience-design.md 3.3）に出す、その受付の受付時刻。受付一覧の行から開くときは行の時刻を
+   * 持ち回り、受付IDだけで開いたとき（会計連携の中の移動・レセコンの受付から）は受付を読んで出す。'failed' は読めなかった。
+   */
+  const [encounterTime, setEncounterTime] = useState<{ encounterId: string; patientId: PatientId; acceptedAt: string | 'failed' } | null>(null)
   /**
    * 予約一覧の［患者を開いて受け付ける］で開いた回の、結び付ける予約（appointments.md 13.6）。token は開いた回の印で、
    * 画面Cにはこの回だけに渡す（別の患者・別の回を開いたら当たらない。13.2）。
@@ -608,6 +614,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       void openPatient(row.patientId, identityText(row), { encounterId: row.encounterId }).then((ok) => {
         if (!ok) return
         setExam({ encounterId: row.encounterId, patientId: row.patientId })
+        setEncounterTime({ encounterId: row.encounterId, patientId: row.patientId, acceptedAt: row.acceptedAt })
         setExamDirty(false)
         setView('exam')
       })
@@ -620,6 +627,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       void openPatient(row.patientId, identityText(row), { encounterId: row.encounterId }).then((ok) => {
         if (!ok) return
         setPreinterview({ encounterId: row.encounterId, patientId: row.patientId })
+        setEncounterTime({ encounterId: row.encounterId, patientId: row.patientId, acceptedAt: row.acceptedAt })
         setView('preinterview')
       })
     }, row.name !== null ? `${row.name}さん` : identityText(row))
@@ -631,6 +639,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       void openPatient(row.patientId, identityText(row), { encounterId: row.encounterId }).then((ok) => {
         if (!ok) return
         setBilling({ encounterId: row.encounterId, patientId: row.patientId })
+        setEncounterTime({ encounterId: row.encounterId, patientId: row.patientId, acceptedAt: row.acceptedAt })
         setView('billing')
       })
     }, row.name !== null ? `${row.name}さん` : identityText(row))
@@ -818,6 +827,33 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const examHere = opened !== null && exam !== null && exam.patientId === opened.ref.patientId
   const preinterviewHere = opened !== null && preinterview !== null && preinterview.patientId === opened.ref.patientId
   const billingHere = opened !== null && billing !== null && billing.patientId === opened.ref.patientId
+  const hereEncounter = examHere ? exam : preinterviewHere ? preinterview : billingHere ? billing : null
+  const hereTime = hereEncounter !== null && encounterTime !== null && encounterTime.encounterId === hereEncounter.encounterId && encounterTime.patientId === hereEncounter.patientId ? encounterTime.acceptedAt : null
+  const encounterHeading =
+    hereTime === null
+      ? '受付（読み込んでいます）'
+      : hereTime === 'failed'
+        ? '受付（時刻を読み込めませんでした）'
+        : `${formatDateOf(hereTime) === formatDate(todayIso()) ? `本日 ${formatTime(hereTime)}` : formatDateTime(hereTime)} の受付`
+  // 受付IDだけで開いた受付（行の時刻を持ち回れない）は、受付を読んで見出しの時刻を出す。読めた受付の患者が違えば時刻を出さない（取り違えない）。
+  const hereEncounterId = hereEncounter?.encounterId ?? null
+  const herePatientId = hereEncounter?.patientId ?? null
+  const hereTimeKnown = hereTime !== null
+  useEffect(() => {
+    if (hereEncounterId === null || herePatientId === null || hereTimeKnown) return
+    let live = true
+    const settle = (acceptedAt: string | 'failed') => {
+      if (!live) return
+      setEncounterTime((cur) => (cur !== null && cur.encounterId === hereEncounterId && cur.patientId === herePatientId ? cur : { encounterId: hereEncounterId, patientId: herePatientId, acceptedAt }))
+    }
+    fetchEncounter(hereEncounterId).then(
+      (r) => settle(r.ok && r.value.encounterId === hereEncounterId && r.value.patientId === herePatientId ? r.value.acceptedAt : 'failed'),
+      () => settle('failed'),
+    )
+    return () => {
+      live = false
+    }
+  }, [hereEncounterId, herePatientId, hereTimeKnown])
 
   const denied = <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>
   const bannerPatient =
@@ -935,7 +971,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   {navItem('patient', '基本情報', PERM.read)}
                   {(examHere || preinterviewHere || billingHere) && (
                     <li>
-                      <span className={`${styles.groupTitle} ${styles.subGroupTitle}`}>この受付</span>
+                      <span className={`${styles.groupTitle} ${styles.subGroupTitle}`}>{encounterHeading}</span>
                       <ul className={`${styles.list} ${styles.indent}`}>
                         {preinterviewHere && navItem('preinterview', '予診', PERM.preinterviewRecord)}
                         {examHere && navItem('exam', '診察', PERM.read)}
@@ -1121,6 +1157,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 canPrescribe={can(PERM.prescription)}
                 canReadPreinterview={can(PERM.preinterviewRead)}
                 allergyText={allergyLine(allergy.view)}
+                allergyLook={allergyLook(allergy.view)}
                 onRereadAllergy={() => rereadAllergy('R2')}
                 accessReason={opened.ref.accessReason}
                 background={

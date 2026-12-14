@@ -117,13 +117,14 @@
   margin-top: 0;
 }
 
-/* 処方の面の先頭のアレルギーの文（P-14。帯2と同じ文） */
+/*
+ * 処方の面の先頭のアレルギーの文（P-14。帯2と同じ文）。枠・色・太さは状態ごとに帯2の印と同じ形にする
+ * （patients/background/AllergyMark.module.css。状態によらず赤い枠にしない。HZ-401・HZ-408、UI-8-4）。ここでは置き場だけ。
+ */
 .pane .allergyLine {
+  width: fit-content;
+  max-width: 100%;
   margin: 0 0 var(--zero-space-2);
-  padding: var(--zero-space-half) var(--zero-space-2);
-  border: var(--zero-border-width-strong) solid var(--zero-color-safety);
-  color: var(--zero-color-safety);
-  font-weight: var(--zero-font-weight-bold);
 }
 
 /* 記録の面：先頭に記録の状態と診療の日時、その下に SOAP の4欄。4欄は面の残りの高さを分け合う。
@@ -194,16 +195,59 @@
   resize: none;
 }
 
-/* 確定の帯：本体の下に留める。左に保存、伸びる空きを挟んで右に確定（UI-2-6、visual-design.md 6節の入力の型） */
+/*
+ * 確定の帯：本体の下に留める。左の組に保存、伸びる空き（24px 以上。VD-4-2）を挟んで右の組に確定（UI-2-6、visual-design.md 6節の入力の型）。
+ * 帯は2段に折らない。確定できない理由の文（処方・検査の下書きがある、など）は、2つの組の間の列で折り返す。
+ * 帯の高さは、ボタンの高さと理由の文の2行の高い方に決めておき、理由の文が出ても消えても帯の高さ・確定のボタンの位置が変わらない
+ * （P-11。理由の文で帯が高くなると、記録の面が縮んで SOAP の欄が V-02 の行数を割る。PR #779 の画面の必須2）。
+ */
 .bar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(max(var(--zero-control-height), calc(2 * var(--zero-line-height-dense) * var(--zero-font-size-sub))), auto);
   align-items: center;
-  gap: var(--zero-space-1) var(--zero-space-3);
-  min-height: var(--zero-control-height);
+  column-gap: var(--zero-space-5);
   padding: var(--zero-space-1) var(--zero-space-4);
   border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   background: var(--zero-color-surface);
+}
+
+.barSave,
+.barFinalize {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+/* 保存の状態の文は1行に保つ（文の長さで保存のボタンの位置を変えない） */
+.barSave :global(.save-state) {
+  white-space: nowrap;
+}
+
+.barReasons {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  text-align: start;
+}
+
+.barReasons :global(.field-hint) {
+  margin: 0;
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.barFinalize {
+  grid-column: 3;
+  justify-content: flex-end;
+}
+
+/* 控えめの操作（帯の中の［取消した記録を写して書き直す］。visual-design.md 5.1節の控えめと同じ形：薄い枠、14px、高さ 28px） */
+.quietAction {
+  min-height: var(--zero-control-height-small);
+  border-color: var(--zero-color-border);
+  font-size: var(--zero-font-size-sub);
 }
 
 /* 1920 の幅：参照・記録・指示の3列（5.2） */

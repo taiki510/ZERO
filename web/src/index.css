@@ -495,8 +495,8 @@ fieldset.form-row > legend.label {
   align-items: center;
 }
 
-/* 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。「あり」は赤系の印、「未確認」は注意の枠、
-   読み込めなかった・読み直せていないは誤りの見た目（「あり」と枠の形を変える）。文は省略せずに折り返す（UI-8-6）。 */
+/* 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。文は省略せずに折り返す（UI-8-6）。
+   状態ごとの印の形（あり・未確認・なし・読み込めなかった）は patients/background/AllergyMark.module.css（処方の面の先頭の文と共通。#666）。 */
 .allergy-banner {
   display: inline-flex;
   flex-wrap: wrap;
@@ -512,20 +512,6 @@ fieldset.form-row > legend.label {
   text-align: left;
   white-space: normal;
   cursor: pointer;
-}
-.allergy-banner-present {
-  color: #9b1c1c;
-  border-color: #9b1c1c;
-  background: #fdecec;
-  font-weight: bold;
-}
-.allergy-banner-unconfirmed {
-  border: 2px dashed #8a5a00;
-}
-.allergy-banner-error {
-  border: 3px double #b00020;
-  padding: 0.2rem 0.5rem;
-  color: #b00020;
 }
 .allergy-banner-time {
   font-size: 0.875rem;
