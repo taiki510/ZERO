@@ -450,7 +450,7 @@ M5 の終了条件は「架空の糖尿病患者の集団で、抽出→割当�
 | #84 | Access | ― |
 | #92 | なし（文書） | ― |
 | #186 | なし（画面の shell だけ） | ― |
-| #470 | Orders | ― |
+| #470 | Orders、BillingLink（送り直すものなしの削除の条件。REQ-406 の14）、Access（病名の読みの権限。REQ-407） | Reception（受付の取消の確かめは Orders の実装を変えるだけ） |
 | M3-01 | Reception | Patients |
 | M3-02 | Reception（状態）、予診を置くモジュール（Reception か Records）、Tenancy（設定） | ― |
 | M3-03 | Orders | ― |
