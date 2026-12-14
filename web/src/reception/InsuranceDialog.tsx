@@ -8,11 +8,11 @@
 // - 操作の結果の知らせ（完了・注意・誤り）は、押したボタンのすぐ下に出し、見える所まで動かす。対話はスクロールするので、
 //   上端に出すと押した位置から見えず、記録できなかったのに閉じてしまう（UI-6-2・6-9、UI-4-7。#657 の画面の確認の必須 M6）。
 // 許可の判断はサーバーが行う（ADR-0005）。
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NetworkError } from '../patients/api'
 import { rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
-import { Dialog, Notice, PatientNumber } from '../patients/ui'
+import { Dialog, Notice, PatientNumber } from '../ui'
 import type { EncounterRow } from './api'
 import { formatTime } from './format'
 import {
@@ -272,7 +272,9 @@ export function InsuranceDialog({ row, onClose }: Props) {
   }
 
   // 知らせを出したら、押したボタンの下の知らせが見えるように動かす（すでに見えていれば動かさない。M6）。
-  useEffect(() => {
+  // 知らせを画面に入れたのと同じ描画の中で動かす（描画の後の効果に回すと、知らせが見えてから動くまでに間ができ、
+  // 動く前に次の操作や確かめが入ることがある。#738）。
+  useLayoutEffect(() => {
     const el = messageRef.current
     if (message === null || el === null || typeof el.scrollIntoView !== 'function') return
     el.scrollIntoView({ block: 'nearest' })

@@ -10,9 +10,10 @@
 #     セッションを変えられないように。#680 のレビュー）。中継役は道具が要らない：自分のセッションの ID は環境変数から
 #     取り（scripts/cloud/worker-report.sh）、PM の周は起こさない（仮想マシンの起こし役が、最終報告のコメントを見て
 #     起こす。#701）。許していない道具を呼ぶと、確認待ちで止まりうるので、ここで先に断る。
-#     担当を起こす Agent ツールは、中継役からでもサブエージェント（dev-lead など）からでも、model が opus・effort が high のときだけ通す（クラウドの担当はいつも
-#     Opus 5.5・high。役割の定義には sonnet のものがあり、Opus 5.5 の考える深さの既定は medium なので、付け忘れも
-#     止める。オーナー判断 2026-12-13。#701）。
+#     担当を起こす Agent ツールは、中継役からでもサブエージェント（dev-lead など）からでも、effort が high で、model が
+#     opus・sonnet・付けない（役割の定義のとおり）のどれかのときだけ通す（モデルは SKILL.md の手順4・5の選び方で使い分け、
+#     考える深さはすべて high。Opus 5.5 の考える深さの既定は medium なので、付け忘れを止める。オーナー判断 2026-12-14。
+#     #744。前は #701 で、いつも opus・high だけを通していた）。
 #   - 持ち時間の8割で「区切る準備を」、持ち時間で「区切って終える」を1回ずつ知らせる（道具は止めない）。
 #     時間の上限（持ち時間＋余裕）を過ぎたら、道具を止める（担当は最終報告を書いて終えるしかなくなる）。ただし、
 #     報告を中継役に返す道具（SubagentHandback）は止めない（止めると、最終報告が中継役に届かない。2026-12-12 の
@@ -28,9 +29,10 @@
 #   - 担当を作る道具（Claude_Code_Remote の create_session）は、PM の周の定期実行の「許す道具」で確認なしに通る
 #     （cloud.md の「PM の周の定期実行の作り方」。#699・#701）。担当の記録がない
 #     セッション（PM の周など）では、手順書（cloud.md の手順4）の引数（title・model・prompt・source_url・tags）だけを
-#     通し、題が「ZERO 担当 」で始まり、model が opus、source_url が ZERO のリポジトリのものに限る（クラウドの担当は
-#     いつも Opus 5.5・high。考える深さは .claude/settings.json の effortLevel で決める。先に許した create_session は
-#     effort を付けると断られる。オーナー判断 2026-12-13。#701）。source_url がないと、定期実行のセッションから作った
+#     通し、題が「ZERO 担当 」で始まり、model が sonnet、source_url が ZERO のリポジトリのものに限る（担当のセッションの
+#     主は中継役で、作業をしないので sonnet で足りる。役割の担当のモデルは、中継役が Agent ツールで渡す。考える深さは
+#     .claude/settings.json の effortLevel で決める。先に許した create_session は effort を付けると断られる。
+#     オーナー判断 2026-12-14。#744）。source_url がないと、定期実行のセッションから作った
 #     担当のセッションにはリポジトリが入らず、中継役が手順書を読めないまま、セッションを調べる・リポジトリを足す道具の
 #     確認待ちで止まる（2026-12-13）。環境・権限のモード・許す道具などを変える引数や、別のリポジトリを付けたものは止める
 #     （紛れ込んだ指示で、ZERO の外や確認なしの権限のセッションを無人で作らせないため。#699 のレビュー）。担当の記録が
@@ -58,9 +60,9 @@ if [[ ! -f "$d/worker" ]] && grep -qi 'create_session' <<<"$input"; then
   if [[ -n "${cs:-}" ]] && ! jq -e '(.tool_input // {}) as $a | ($a | type == "object")
       and ((($a | keys) - ["title", "model", "prompt", "source_url", "tags"]) | length == 0)
       and ($a.title | type == "string" and startswith("ZERO 担当 "))
-      and ($a.model == "opus")
+      and ($a.model == "sonnet")
       and ($a.source_url == "https://github.com/taiki510/ZERO")' <<<"$input" >/dev/null 2>&1; then
-    echo "create_session は、title（「ZERO 担当 」で始まる）・model（opus）・prompt・source_url（https://github.com/taiki510/ZERO）・tags だけを付けて呼んでください。source_url がないと、担当のセッションにリポジトリが入りません。環境・権限のモード・許す道具・考える深さ（effort）などの引数は付けません（PM のセッションのものを引き継ぎ、考える深さは .claude/settings.json で決まる。.claude/skills/pm-cycle/cloud.md の手順4。#699・#701）。" >&2
+    echo "create_session は、title（「ZERO 担当 」で始まる）・model（sonnet）・prompt・source_url（https://github.com/taiki510/ZERO）・tags だけを付けて呼んでください。source_url がないと、担当のセッションにリポジトリが入りません。環境・権限のモード・許す道具・考える深さ（effort）などの引数は付けません（PM のセッションのものを引き継ぎ、考える深さは .claude/settings.json で決まる。.claude/skills/pm-cycle/cloud.md の手順4。#699・#744）。" >&2
     exit 2
   fi
   exit 0
@@ -76,10 +78,11 @@ if [[ "$tool" =~ ^mcp__(.*[-_])?claude[-_]code[-_]remote__ ]]; then
   exit 2
 fi
 shopt -u nocasematch
-# 担当を起こす Agent ツールは、中継役からでも、dev-lead などのサブエージェントからでも、Opus・high のときだけ通す
-# （役割の定義には sonnet のものがある。#702 のレビュー）
-if [[ "$tool" =~ ^(Agent|Task)$ ]] && [[ "$(jq -r '"\(.tool_input.model // "")/\(.tool_input.effort // "")"' <<<"$input" 2>/dev/null)" != opus/high ]]; then
-  echo "担当は、Agent ツールに model: opus と effort: high を付けて起こしてください。クラウドの担当は、いつも Opus 5.5・high で動かします（.claude/skills/pm-cycle/cloud-worker.md の手順2）。" >&2
+# 担当を起こす Agent ツールは、中継役からでも、dev-lead などのサブエージェントからでも、effort が high で、model が
+# opus・sonnet・付けないのどれかのときだけ通す（#702 のレビュー、#744）
+if [[ "$tool" =~ ^(Agent|Task)$ ]] && ! jq -e '(.tool_input.effort == "high")
+    and ((.tool_input.model // "") as $m | $m == "" or $m == "opus" or $m == "sonnet")' <<<"$input" >/dev/null 2>&1; then
+  echo "担当は、Agent ツールに effort: high を付けて起こしてください。model は opus・sonnet のどちらかを付けるか、付けずに役割の定義のとおりにします（起動の文の「モデル：」の行のとおり。.claude/skills/pm-cycle/cloud-worker.md の手順2）。" >&2
   exit 2
 fi
 [[ -n "$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null)" ]] || exit 0
