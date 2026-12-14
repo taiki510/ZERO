@@ -295,6 +295,96 @@ namespace Zero.Modules.Reception.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Reception.EligibilityCheckRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CheckedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("checked_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("CheckedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("checked_by");
+
+                    b.Property<Guid>("EncounterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("encounter_id");
+
+                    b.Property<Guid?>("InsuranceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("insurance_id");
+
+                    b.Property<string>("Method")
+                        .HasColumnType("text")
+                        .HasColumnName("method");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("outcome");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<Guid?>("PatientVerificationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_verification_id");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("request_id");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("sequence");
+
+                    b.Property<string>("TargetKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("target_kind");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_encounter_eligibility_check");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_encounter_eligibility_check_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "EncounterId", "Sequence")
+                        .HasName("ak_encounter_eligibility_check_tenant_id_encounter_id_sequence");
+
+                    b.HasIndex("TenantId", "RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_encounter_eligibility_check_tenant_id_request_id");
+
+                    b.HasIndex("TenantId", "EncounterId", "PatientId")
+                        .HasDatabaseName("ix_encounter_eligibility_check_tenant_id_encounter_id_patient_");
+
+                    b.ToTable("encounter_eligibility_check", "reception", t =>
+                        {
+                            t.HasCheckConstraint("ck_encounter_eligibility_check_method", "method IN ('online_qualification','qualification_certificate','insurance_card','recipient_certificate','other')");
+
+                            t.HasCheckConstraint("ck_encounter_eligibility_check_outcome", "outcome IN ('verified','not_verified')");
+
+                            t.HasCheckConstraint("ck_encounter_eligibility_check_patient_verification", "outcome = 'verified' OR patient_verification_id IS NULL");
+
+                            t.HasCheckConstraint("ck_encounter_eligibility_check_sequence", "sequence >= 1");
+
+                            t.HasCheckConstraint("ck_encounter_eligibility_check_target_kind", "target_kind IN ('medical','public_expense')");
+
+                            t.HasCheckConstraint("ck_encounter_eligibility_check_verified", "outcome = 'not_verified' OR (method IS NOT NULL AND insurance_id IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Reception.EncounterRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -382,6 +472,126 @@ namespace Zero.Modules.Reception.Migrations
                             t.HasCheckConstraint("ck_encounter_same_day_reason", "same_day_reason IS NULL OR char_length(btrim(same_day_reason)) BETWEEN 1 AND 200");
 
                             t.HasCheckConstraint("ck_encounter_visit_kind", "visit_kind IN ('first','return')");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Reception.InsuranceSelectionMemberRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("SelectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("selection_id");
+
+                    b.Property<short>("Position")
+                        .HasColumnType("smallint")
+                        .HasColumnName("position");
+
+                    b.Property<Guid>("InsuranceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("insurance_id");
+
+                    b.Property<Guid>("InsuranceVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("insurance_version_id");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.HasKey("TenantId", "SelectionId", "Position")
+                        .HasName("pk_encounter_insurance_selection_member");
+
+                    b.HasIndex("TenantId", "SelectionId", "InsuranceId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_encounter_insurance_selection_member_tenant_id_selection_id");
+
+                    b.HasIndex("TenantId", "SelectionId", "PatientId")
+                        .HasDatabaseName("ix_encounter_insurance_selection_member_tenant_id_selection_id1");
+
+                    b.ToTable("encounter_insurance_selection_member", "reception", t =>
+                        {
+                            t.HasCheckConstraint("ck_encounter_insurance_selection_member_kind", "kind IN ('medical','public_expense')");
+
+                            t.HasCheckConstraint("ck_encounter_insurance_selection_member_position", "position BETWEEN 0 AND 4");
+
+                            t.HasCheckConstraint("ck_encounter_insurance_selection_member_position_kind", "(position = 0) = (kind = 'medical')");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Reception.InsuranceSelectionRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("EncounterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("encounter_id");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<int?>("PrevSequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("prev_sequence");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("request_id");
+
+                    b.Property<DateTimeOffset>("SelectedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("selected_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("SelectedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("selected_by");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("sequence");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_encounter_insurance_selection");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_encounter_insurance_selection_tenant_id_id");
+
+                    b.HasAlternateKey("TenantId", "EncounterId", "Sequence")
+                        .HasName("ak_encounter_insurance_selection_tenant_id_encounter_id_sequen");
+
+                    b.HasAlternateKey("TenantId", "Id", "PatientId")
+                        .HasName("ak_encounter_insurance_selection_tenant_id_id_patient_id");
+
+                    b.HasIndex("TenantId", "RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_encounter_insurance_selection_tenant_id_request_id");
+
+                    b.HasIndex("TenantId", "EncounterId", "PatientId")
+                        .HasDatabaseName("ix_encounter_insurance_selection_tenant_id_encounter_id_patien");
+
+                    b.ToTable("encounter_insurance_selection", "reception", t =>
+                        {
+                            t.HasCheckConstraint("ck_encounter_insurance_selection_first", "(sequence = 1) = (prev_sequence IS NULL)");
+
+                            t.HasCheckConstraint("ck_encounter_insurance_selection_prev", "prev_sequence IS NULL OR prev_sequence = sequence - 1");
+
+                            t.HasCheckConstraint("ck_encounter_insurance_selection_sequence", "sequence >= 1");
                         });
                 });
 
@@ -572,6 +782,17 @@ namespace Zero.Modules.Reception.Migrations
                         .HasConstraintName("fk_appointment_state_appointment_event_tenant_id_appointment_i");
                 });
 
+            modelBuilder.Entity("Zero.Modules.Reception.EligibilityCheckRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Reception.EncounterRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EncounterId", "PatientId")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_encounter_eligibility_check_encounter_tenant_id_encounter_i");
+                });
+
             modelBuilder.Entity("Zero.Modules.Reception.EncounterRow", b =>
                 {
                     b.HasOne("Zero.Modules.Reception.DepartmentRow", null)
@@ -581,6 +802,28 @@ namespace Zero.Modules.Reception.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_encounter_department_tenant_id_department_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Reception.InsuranceSelectionMemberRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Reception.InsuranceSelectionRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "SelectionId", "PatientId")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_encounter_insurance_selection_member_encounter_insurance_se");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Reception.InsuranceSelectionRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Reception.EncounterRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EncounterId", "PatientId")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_encounter_insurance_selection_encounter_tenant_id_encounter");
                 });
 
             modelBuilder.Entity("Zero.Modules.Reception.StateRow", b =>

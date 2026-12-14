@@ -104,6 +104,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction ReceptionStatusChanged = Define("reception.status_changed", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction ReceptionListViewed = Define("reception.list_viewed", ChainKind.Audit);
 
+    // 受付の保険の選択と資格確認（#530、docs/specs/reception-insurance.md 7.2節）。保険者番号・記号・番号、保険の ID の並びは入れない（中身は対象の行から辿る）。
+    public static readonly AuditAction ReceptionInsuranceSelected = Define("reception.insurance_selected", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ReceptionEligibilityChecked = Define("reception.eligibility_checked", ChainKind.Audit, requiresPatient: true);
+
     // 予約（#345、docs/specs/appointments.md 8.2節）。患者IDは予約の行から取る。メモ・理由の文は入れない（8.3節）。
     // appointment_created は、作成の応答が患者の識別情報を返すので閲覧の記録を兼ねる（8.1節）。appointment_list_viewed は患者IDを持たない。
     public static readonly AuditAction ReceptionAppointmentCreated = Define("reception.appointment_created", ChainKind.Audit, requiresPatient: true);
@@ -387,6 +391,12 @@ public sealed class AuditTargetType
 
     /// <summary>受付の状態の遷移（reception.encounter_status_change の行。#244）。</summary>
     public static readonly AuditTargetType EncounterStatusChange = new("encounter_status_change");
+
+    /// <summary>受付の保険の選択（reception.encounter_insurance_selection の行。#530）。</summary>
+    public static readonly AuditTargetType EncounterInsuranceSelection = new("encounter_insurance_selection");
+
+    /// <summary>受付の資格確認（reception.encounter_eligibility_check の行。#530）。</summary>
+    public static readonly AuditTargetType EncounterEligibilityCheck = new("encounter_eligibility_check");
 
     /// <summary>登録の前の確かめで連携元の患者を引いた記録（care.source_patient_lookup の行。#308、fhir-read-api.md 3.6・8.2節）。</summary>
     public static readonly AuditTargetType CareSourcePatientLookup = new("care_source_patient_lookup");

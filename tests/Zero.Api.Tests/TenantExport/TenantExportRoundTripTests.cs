@@ -65,6 +65,10 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ["reception/department.ndjson"] = ["id", "code", "name", "displayOrder", "active"],
         ["reception/encounter.ndjson"] = ["id", "patientId", "serviceDate", "acceptedAt", "acceptedBy", "departmentId", "attendingPhysician", "visitKind", "sameDayReason", "identityLinkAcknowledged", "createRequestId", "appointmentId"],
         ["reception/encounter_status_change.ndjson"] = ["id", "encounterId", "sequence", "fromStatus", "toStatus", "cause", "reason", "sourceId", "changedAt", "changedBy", "changedByKind"],
+        // 受付の保険の選択と資格確認（#530。reception-insurance.md 9節。版14）
+        ["reception/encounter_insurance_selection.ndjson"] = ["id", "encounterId", "patientId", "sequence", "prevSequence", "requestId", "selectedAt", "selectedBy"],
+        ["reception/encounter_insurance_selection_member.ndjson"] = ["selectionId", "patientId", "position", "kind", "insuranceId", "insuranceVersionId"],
+        ["reception/encounter_eligibility_check.ndjson"] = ["id", "encounterId", "patientId", "sequence", "outcome", "method", "insuranceId", "targetKind", "patientVerificationId", "requestId", "checkedAt", "checkedBy"],
         // 予約（#345。appointments.md 5.3 で「書き出す」と決めた2つの表。項目の名前は、ほかの表と同じく列の名前を camelCase にしたもの（推測））
         ["reception/appointment.ndjson"] = ["id", "patientId", "createdAt", "createdBy", "identityLinkAcknowledged", "createRequestId"],
         ["reception/appointment_event.ndjson"] = ["id", "appointmentId", "sequence", "previousSequence", "fromStatus", "toStatus", "cause", "serviceDate", "startTime", "durationMinutes", "departmentId", "attendingPhysician", "kind", "memo", "encounterId", "cancelReasonKind", "reason", "changedAt", "changedBy"],
@@ -138,7 +142,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(13, (int?)manifest["formatVersion"]); // #612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
+        Assert.Equal(14, (int?)manifest["formatVersion"]); // #530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);

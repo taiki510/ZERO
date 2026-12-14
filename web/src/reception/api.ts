@@ -5,6 +5,7 @@ import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type IdentityRow, type StaffRef } from '../patients/api'
 import { isSex } from '../patients/format'
 import { parsePatientId, type PatientId } from '../patients/patientId'
+import { parseEligibility, type EligibilitySummary } from './insuranceApi'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -214,6 +215,10 @@ export type EncounterRow = IdentityRow & {
    * 応答に整数がないときは null（0 と読まない。UI-6-10）。
    */
   readonly labDueCount: number | null
+  /** 受付の資格確認のまとめ（reception-insurance.md 6.3節。#530）。読めなければ null。 */
+  readonly eligibility: EligibilitySummary | null
+  /** 今の選択に保険が1件以上あるか（6.4節）。読めなければ null。 */
+  readonly insuranceSelected: boolean | null
 }
 
 export type EncounterList = { readonly serviceDate: string; readonly serverNow: string; readonly items: readonly EncounterRow[] }
@@ -242,6 +247,8 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     recordsAllVoided: r.recordsAllVoided === true,
     appointmentId: typeof r.appointmentId === 'string' ? r.appointmentId : null,
     labDueCount: typeof r.labDueCount === 'number' && Number.isInteger(r.labDueCount) && r.labDueCount >= 0 ? r.labDueCount : null,
+    eligibility: parseEligibility(r.eligibility),
+    insuranceSelected: typeof r.insuranceSelected === 'boolean' ? r.insuranceSelected : null,
   }
 }
 

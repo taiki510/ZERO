@@ -1,6 +1,6 @@
 // 検査の指示の画面（#532、docs/specs/lab-orders-ui.md）を偽のAPIで確かめる。APIの形は lab-orders-and-nutrition-requests.md 7節。
 // 試験の名前に守りの番号（LU-3 など。設計メモ 3節・16.1節）と受入条件（REQ-410 の番号）を入れる。架空の患者・架空の検査だけを使う。
-import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
 import { LabOrderPanel, type LabSummary } from './LabOrderPanel'
@@ -418,7 +418,8 @@ describe('取消（6節・6.1。REQ-410 の3）', () => {
     show({ onSummary: (s) => summaries.push(s) })
     expect(await screen.findByText(/指示の日 2026\/11\/06（金）\s架空 一郎\s確定\s次回の受診時\s外注\s指示済み/)).toBeTruthy()
     expect(screen.getByText('血液：HbA1c、空腹時血糖')).toBeTruthy()
-    expect(summaries.at(-1)).toMatchObject({ kind: 'ok', due: 1 })
+    // タブの件数はパネルの effect から後で届くので、描画の後に待って確かめる（CI で先に読んで落ちた。#657）
+    await waitFor(() => expect(summaries.at(-1)).toMatchObject({ kind: 'ok', due: 1 }))
     fireEvent.click(screen.getByRole('button', { name: '取消にする' }))
     const dialog = await screen.findByRole('dialog', { name: '検査の指示を取消にする' })
     expect(within(dialog).getByText('指示を出した受付：2026/11/06（金）（前の受付。今日の受付ではありません）')).toBeTruthy()
@@ -430,7 +431,7 @@ describe('取消（6節・6.1。REQ-410 の3）', () => {
     expect(await screen.findByText('2026/11/06（金）の受付で出した検査の指示を取消しました（11:02）。この受付の「本日の検査あり」には出なくなりました。')).toBeTruthy()
     expect(screen.getByText(/看護師の画面（本日の検査）と受付一覧は、読み直すまで前の内容のままです/)).toBeTruthy()
     expect(screen.getByText('この受付に当たる、前の受付で出した検査の指示はありません')).toBeTruthy()
-    expect(summaries.at(-1)).toMatchObject({ kind: 'ok', due: 0 })
+    await waitFor(() => expect(summaries.at(-1)).toMatchObject({ kind: 'ok', due: 0 }))
     expect(calls.find((c) => c.url.endsWith('/cancel'))?.body).toMatchObject({ patientId: 'p-1', encounterId: 'e-old', expectedVersionId: 'lv-1', cause: 'other' })
   })
 })
