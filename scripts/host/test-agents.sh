@@ -25,6 +25,12 @@ export ZT_FAKE_DIR="$T/fake" GIT_CONFIG_NOSYSTEM=1
 unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ZERO_PM_CYCLE ZERO_AGENTS_MANUAL ZERO_AGENT_ROLE ZERO_AGENT_ID \
   ZERO_AGENTS_MAX ZERO_AGENT_TIMEOUT ZERO_AGENT_BUDGET_USD ZERO_USAGE_LIMIT_5H ZERO_USAGE_LIMIT_7D ZERO_NTFY_TOPIC \
   ZERO_AGENTS_LOOP ZERO_USAGE_STOP_5H ZERO_USAGE_STOP_7D
+# 試験を流すセッションの Claude Code の値も引き継がない（#769）。ここで試すのは仮想マシンの担当とフックの振る舞いで、
+# クラウドのセッションの印 CLAUDE_CODE_REMOTE=true が残ると、require-verify.sh が verify を流さないクラウドの道に入り
+# （#685）、区切り6・8・9・18が落ちる。印のほか、フックとスクリプトが読むセッションの ID（CLAUDE_CODE_REMOTE_SESSION_ID
+# など）や CLAUDE_PROJECT_DIR も、Claude Code のセッションの中で流すかどうかで変わるので、名前が CLAUDE で始まる
+# 環境変数をまとめて消す（仮想マシン・CI には元々ないので、そこでの結果は変わらない）。
+while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^CLAUDE')
 F="$T/fake"
 G() { "$real_git" -c user.name=test -c user.email=test@example.invalid "$@"; }
 
