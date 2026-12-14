@@ -154,10 +154,19 @@ check "- で始まる指示も、そのまま標準入力で渡す" 'wait_done "
 
 echo "== 2. 起動したセッションが終わっても止まらない =="
 reset_fake; echo 4 >"$F/agent.sleep"
-# timeout が自分のプロセスグループごと止める（PMの周の時間切れや、Claude Code の終了のまね）
-OUT="$(cd "$R" && timeout 2 bash -c "\"$A\" start qa 186 <<<\"$prompt\"; sleep 30" 2>&1)"
+# 起動したプロセスを、timeout がプロセスグループごと止める（PMの周の時間切れや、Claude Code の終了のまね）。
+# 止めるのは、start が担当のIDを出して戻った後（担当の claude が動いている間）。止める時刻を秒数で決め打ちすると
+# （以前は timeout 2）、負荷の高いときに start がIDを出す前に止まり、担当が作られずに落ちていた（#716）。
+# timeout は、自分が SIGTERM を受けたときも、時間切れと同じく子とプロセスグループの全体に送る。60秒は start が戻らないときの守り
+rm -f "$T/start2.out" "$T/start2.done"
+(cd "$R" && exec timeout 60 bash -c "\"$A\" start qa 186 <<<\"$prompt\" >\"$T/start2.out\" 2>&1; touch \"$T/start2.done\"; sleep 30") &
+tpid=$!
+for (( i = 0; i < 240; i++ )); do [[ -f "$T/start2.done" ]] && break; sleep 0.25; done
+OUT="$(cat "$T/start2.out" 2>/dev/null)"
 ID2="$(head -n 1 <<<"$OUT")"
-check "起動したプロセスが止められても、担当は最後まで動く" '[[ "$ID2" == *-qa-186 ]] && wait_done "$ID2" && [[ $(cat "$st/$ID2/exit") == 0 ]] && [[ $("$A" show "$ID2" | head -n 1) == *成功* ]]'
+[[ -n "$ID2" && -d "$st/$ID2" && ! -f "$st/$ID2/exit" ]]; alive2=$?   # 止める時点で、担当はまだ動いている
+kill -TERM "$tpid" 2>/dev/null; wait "$tpid"; trc=$?
+check "起動したプロセスが止められても、担当は最後まで動く" '[[ "$ID2" == *-qa-186 && $alive2 == 0 && $trc == 143 ]] && wait_done "$ID2" && [[ $(cat "$st/$ID2/exit") == 0 ]] && [[ $("$A" show "$ID2" | head -n 1) == *成功* ]]'
 "$A" ack "$ID2"
 
 echo "== 3. 起動しない場合 =="
