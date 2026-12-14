@@ -16,7 +16,7 @@ namespace Zero.Modules.Reception;
 /// </summary>
 internal sealed class EncounterStore(
     ReceptionDbContext db, IUnitOfWork unitOfWork, ICurrentUser user, ITenantContext tenant, IAuditRecorder recorder, BackgroundExecution background, ILogger<EncounterStore> logger)
-    : IEncounterProgress, IEncounterDirectory, IPatientVisitInfo, IDepartmentDirectory, IAppointmentDirectory
+    : IEncounterProgress, IEncounterDirectory, IPatientVisitInfo, IDepartmentDirectory, IAppointmentSchedule
 {
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 

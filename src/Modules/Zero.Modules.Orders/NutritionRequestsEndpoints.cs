@@ -792,7 +792,7 @@ internal static class NutritionRequestsEndpoints
     // ---- 管理栄養士の一覧（6.8節・7.6節） ----
 
     private static async Task<IResult> WorklistAsync(
-        string? date, NutritionRequestStore store, IAppointmentDirectory appointments, IEncounterDirectory encounters, IPatientDirectory patients,
+        string? date, NutritionRequestStore store, IAppointmentSchedule appointments, IEncounterDirectory encounters, IPatientDirectory patients,
         IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         DateOnly? asked = null;
