@@ -46,15 +46,66 @@ public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
         Assert.Equal(1, (int)medicalData!["cancelledDiseaseCount"]!);
         Assert.DoesNotContain(T2dmName, medicalData.ToJsonString(), StringComparison.Ordinal);
 
-        var sameGeneration = await SendMdAsync(r.R);
-        Assert.Equal(HttpStatusCode.Conflict, sameGeneration.StatusCode);
-        Assert.Equal("urn:zero:problem:source-changed-since-submission", await ProblemTypeAsync(sameGeneration));
+        // 受理した世代は、同じ世代で送り直せない（相手に届かない）。受理の送り直しは中身を比べる前に 409 already-accepted で止まりうる（billing-medical-data.md 6.3）ので、
+        // ここでは符号を2つのどちらかとし、取消による source-changed-since-submission は「届かなかった」の場面（下の DZ40 の not_delivered の試験）で確かめる
+        // （テスト担当による試験の直し：新しい鍵の送信 SendMdAsync は中身によらず 409 already-submitted で、同じ世代の送り直しを確かめていなかった）
+        await AssertSameGenerationRefusedAsync(r, md, "urn:zero:problem:already-accepted", "urn:zero:problem:source-changed-since-submission");
 
         Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(r.R4, md)).StatusCode); // 処方と病名が残るので「送り直すものなし」ではない
         var state = await StateAsync(await ReplaceMdAsync(r.R4, md), HttpStatusCode.OK);
         var g2 = Guid.Parse(SubmissionIdOf(state));
         Assert.Equal(0L, await AdminCountAsync("SELECT count(*) FROM billing_link.submission_disease_item WHERE submission_id = @s AND disease_version_id = @v",
             ("s", g2), ("v", Guid.Parse(cancelledVersion))));
+        Assert.Equal(1L, await AdminCountAsync("SELECT count(*) FROM billing_link.submission_disease_item WHERE submission_id = @s AND disease_version_id = @v",
+            ("s", g2), ("v", Guid.Parse(kept.VersionId))));
+        AssertParts(await ChangedPartsAsync(r.R4), "新しい世代の受理の後");
+    }
+
+    /// <summary>
+    /// 同じ世代の送り直し（POST /api/billing-submissions/{id}/resends。billing-link-m3.md 12.4 の最後の「同じ世代の送り直しに足す確かめ」）が 409 で、
+    /// 問題の種類が <paramref name="allowed"/> のどれかで、相手（中途データの口）に届かず、何も書かない。
+    /// </summary>
+    private async Task AssertSameGenerationRefusedAsync(Ready467 r, string md, params string[] allowed)
+    {
+        var before = await Written431Async(r.S.Tenant);
+        var calls = CallsOf("SubmitMedicalDataAsync");
+
+        var resend = await ResendAsync(r.S.Clerk, md, r.PatientId, r.EncounterId);
+
+        Assert.Equal(HttpStatusCode.Conflict, resend.StatusCode);
+        var type = await ProblemTypeAsync(resend);
+        Assert.True(allowed.Contains(type), $"同じ世代の送り直しの問題の種類：期待 {string.Join(" / ", allowed)}、実際 {type}");
+        Assert.Equal(calls, CallsOf("SubmitMedicalDataAsync")); // 取消した病名の版を含む古い明細を送らない
+        Assert.Equal(before, await Written431Async(r.S.Tenant));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-406-13")]
+    [Trait("Req", "REQ-406-15")]
+    [Trait("Hazard", "HZ-127")]
+    [Trait("Hazard", "HZ-111")]
+    public async Task DZ40_REQ406_13_15_after_cancelling_a_disease_of_a_not_delivered_generation_the_same_generation_resend_is_409_source_changed_since_submission_and_a_new_generation_drops_it()
+    {
+        // 同じ世代の送り直しが中身を比べるのは、送り直せる状態（届かなかったなど。billing-medical-data.md 6.3）のとき。受理の場面（上の試験）ではその前に止まるので、
+        // 取消による source-changed-since-submission はこの場面で確かめる（BL4b_PM_ii_a・M3B20 と同じ作り方。テスト担当による試験の直し）。
+        // 取消を比べに入れない実装（ListAsync が取消した病名の版を返す、写しと比べない）では、送り直しが取消した病名の版を含む明細をそのまま相手へ送る（HZ-127）
+        var r = await Ready467Async();
+        Respond("SubmitMedicalDataAsync", "NotDelivered");
+        var md = await SendMdIdAsync(r, "not_submitted");
+        var (cancelled, cancelledVersion) = r.Diseases[0];
+        var kept = r.Diseases[1];
+        Assert.Contains(await DiseaseItemRowsAsync(r.EncounterId), x => x.VersionId == Guid.Parse(cancelledVersion)); // 前提：届かなかった世代の明細に、取消す病名の版がある
+
+        await CancelDiseaseApiAsync(r, cancelled, cancelledVersion);
+
+        await AssertSameGenerationRefusedAsync(r, md, "urn:zero:problem:source-changed-since-submission");
+
+        // 新しい世代（12.4 の (b)：届かなかった世代の後に中身が変わった）は ListAsync を読み直し、取消した病名を送らず、取消していない病名は送る
+        var state = await StateAsync(await ReplaceMdAsync(r.R4, md), HttpStatusCode.OK);
+        Assert.True(Status(state) is "accepted" or "accepted_with_warning", $"新しい世代が受理にならない：{state.ToJsonString()}");
+        var g2 = Guid.Parse(SubmissionIdOf(state));
+        Assert.Equal(0L, await AdminCountAsync("SELECT count(*) FROM billing_link.submission_disease_item WHERE submission_id = @s AND disease_id = @d",
+            ("s", g2), ("d", Guid.Parse(cancelled))));
         Assert.Equal(1L, await AdminCountAsync("SELECT count(*) FROM billing_link.submission_disease_item WHERE submission_id = @s AND disease_version_id = @v",
             ("s", g2), ("v", Guid.Parse(kept.VersionId))));
         AssertParts(await ChangedPartsAsync(r.R4), "新しい世代の受理の後");
@@ -70,17 +121,21 @@ public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
     /// 同じ患者の同じ日の2つの受付で、1つの病名 D の版を別々に送った場面。
     /// E1（内科）で D（2型糖尿病）の版1を付けて記録を確定し（診察終了）、中途データを送る。E2（糖尿病内科。同じ日・同じ診療科の2つ目の受付は来院を送れないため。HZ-107）で
     /// D に転帰を付け（版2）、別の病名 H（本態性高血圧症の疑い。E2 だけで付けて送る）を付けて記録を確定し、中途データを送る。どちらの受付も処方を1つ送る（取消の後も送り直すものが残る）。
+    /// <paramref name="notDelivered"/> のときは、どちらの中途データの送信も相手に届かなかった（「未送信（前回届かなかった）」。同じ世代の送り直しが中身を比べる状態）にする。
     /// </summary>
-    private async Task<SentOnTwo> SentOnTwoEncountersAsync()
+    private async Task<SentOnTwo> SentOnTwoEncountersAsync(bool notDelivered = false)
     {
+        string[] sent = notDelivered ? ["not_submitted"] : [];
         var e1 = await Ready467Async(diseases: x => [T2dmPrimary(x)]);
         var (d, v1) = e1.Diseases.Single();
-        var md1 = await SendMdIdAsync(e1);
+        if (notDelivered) Respond("SubmitMedicalDataAsync", "NotDelivered");
+        var md1 = await SendMdIdAsync(e1, sent);
         string? v2 = null;
         var e2 = await Ready467Async(setup: e1.S, patient: (e1.PatientId, e1.R.Number), department: e1.S.Diabetes, diseases: x => [HtnSuspected(x)],
             onEncounter: async (s, dm, pid, e, _) => v2 = await ChangeDiseaseOkAsync(s, d, pid, e, v1, "outcome",
                 DiseaseBody(Coded(dm, T2dm), [Mod(dm, ModAcute), Mod(dm, ModPostOp)], primary: true, outcome: "discontinued", outcomeOn: "2025-10-01")));
-        var md2 = await SendMdIdAsync(e2);
+        if (notDelivered) Respond("SubmitMedicalDataAsync", "NotDelivered");
+        var md2 = await SendMdIdAsync(e2, sent);
         var (h, hv) = e2.Diseases.Single();
 
         // 前提：それぞれの受付の送った明細に、その受付で確定した D の版が入っている（E1 は版1、E2 は版2）。E2 で版2を確定しても E1 の集まりと印は変わらない（4.4）
@@ -118,9 +173,8 @@ public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
             var medicalData = await ScreenMdStateAsync(r.S.Clerk, r.EncounterId);
             Assert.True((int?)medicalData!["cancelledDiseaseCount"] == 1, $"{label}：cancelledDiseaseCount が 1 でない：{medicalData.ToJsonString()}");
 
-            var sameGeneration = await SendMdAsync(r.R);
-            Assert.Equal(HttpStatusCode.Conflict, sameGeneration.StatusCode);
-            Assert.Equal("urn:zero:problem:source-changed-since-submission", await ProblemTypeAsync(sameGeneration));
+            // 受理した世代は同じ世代で送り直せない。取消による source-changed-since-submission は、届かなかった場面（下の not_delivered の試験）で確かめる（テスト担当による試験の直し）
+            await AssertSameGenerationRefusedAsync(r, md, "urn:zero:problem:already-accepted", "urn:zero:problem:source-changed-since-submission");
 
             Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(r.R4, md)).StatusCode); // 処方が残るので「送り直すものなし」ではない
             var state = await StateAsync(await ReplaceMdAsync(r.R4, md), HttpStatusCode.OK);
@@ -130,6 +184,34 @@ public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
         }
 
         // 取消していない H は E2 の新しい世代で送られ続ける
+        var g2 = (await MdGenerationsAsync(x.E2.EncounterId))[^1];
+        Assert.Equal(1L, await SentItemsOfDiseaseAsync(g2, x.OtherDiseaseId));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-406-13")]
+    [Trait("Req", "REQ-406-15")]
+    [Trait("Hazard", "HZ-156")]
+    [Trait("Hazard", "HZ-127")]
+    public async Task DZ40_REQ406_13_cancelling_a_disease_whose_versions_were_sent_on_two_not_delivered_encounters_blocks_the_same_generation_resend_of_each_and_no_new_generation_sends_it()
+    {
+        // 上の試験の同じ世代の送り直しを、送り直せる状態（届かなかった）で確かめる（テスト担当による試験の直し）。
+        // 誤った実装（取消を病名の単位でなく、取消した版 cancelled_version_id の単位で除く）では、E1 の写し {版1} と ListAsync(E1) = {版1} が同じままになり、
+        // E1 の同じ世代の送り直しが止まらず、取消した病名の版1を含む明細を相手へ送る（HZ-156 の (a)）
+        var x = await SentOnTwoEncountersAsync(notDelivered: true);
+
+        await CancelDiseaseApiAsync(x.E2, x.DiseaseId, x.Version2); // 今の版（版2）を、診察終了の E2 から取消す
+
+        foreach (var (r, md, label) in new[] { (x.E1, x.Md1, "E1（版1を送った受付）"), (x.E2, x.Md2, "E2（版2を送った受付）") })
+        {
+            await AssertSameGenerationRefusedAsync(r, md, "urn:zero:problem:source-changed-since-submission");
+
+            // 新しい世代（12.4 の (b)）は ListAsync を読み直すので、取消した病名の版を送らない
+            var state = await StateAsync(await ReplaceMdAsync(r.R4, md), HttpStatusCode.OK);
+            Assert.True(Status(state) is "accepted" or "accepted_with_warning", $"{label}：新しい世代が受理にならない：{state.ToJsonString()}");
+            Assert.True(await SentItemsOfDiseaseAsync(SubmissionIdOf(state), x.DiseaseId) == 0, $"{label}：新しい世代で取消した病名の版が送られた");
+        }
+
         var g2 = (await MdGenerationsAsync(x.E2.EncounterId))[^1];
         Assert.Equal(1L, await SentItemsOfDiseaseAsync(g2, x.OtherDiseaseId));
     }

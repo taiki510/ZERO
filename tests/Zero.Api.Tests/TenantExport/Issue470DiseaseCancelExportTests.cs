@@ -270,8 +270,12 @@ public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
         var t = x.S.Tenant.Id;
         var adminUser = x.S.AdminStaff1.User;
 
-        // 場面がそろったことを確かめる（取消が3つ、区分が2つ、操作した受付が付けた受付と違うものがある）
-        Assert.Equal(3, (await CancellationRowsAsync(db, t)).Count);
+        // 場面がそろったことを確かめる（この場面の取消が3つ（p1 の D2・D4、p2 の D5）、区分が2つ、操作した受付が付けた受付と違うものがある）。
+        // 基本の場面（7.3節）も p4 の受付に取消を1つ持つ（#470 の実装の PR で、場面がすべての表の行を持つために足した）ので、医療機関の全体でなく、
+        // この場面の患者 p1・p2 の取消に絞り、病名で数える（テスト担当による試験の直し）
+        Assert.Equal(new[] { x.D2, x.D4, x.D5! }.Order(StringComparer.Ordinal),
+            (await TextsAsync(db, "SELECT disease_id::text FROM orders.disease_cancellation WHERE tenant_id = @t AND patient_id IN (@p1, @p2)",
+                ("t", t), ("p1", Guid.Parse(x.P1)), ("p2", Guid.Parse(x.P2)))).Order(StringComparer.Ordinal));
         Assert.Equal(["mixup", "other"], await TextsAsync(db, "SELECT DISTINCT cause FROM orders.disease_cancellation WHERE tenant_id = @t ORDER BY 1", ("t", t)));
         Assert.Equal("cancelled", await StatusOfAsync(x.S.Setup.Clerk, x.E2x!));
 
@@ -287,9 +291,12 @@ public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
         Assert.Equal(original, await CancellationRowsAsync(target.Database, t));
         AssertSnapshotsEqual(originalAll, await SnapshotAsync(target.Database, t), "取り込み先（範囲の全部）");
 
-        // (2) 書き出しのファイル（X1）：行の数が取消の数と同じで、項目は 15.9 の一覧のとおり。目録に載る
+        // (2) 書き出しのファイル（X1）：行が医療機関の取消の行と1対1（病名の ID の並びが同じ。この場面の D2・D4・D5 を含む）で、項目は 15.9 の一覧のとおり。目録に載る
         var rows = RowsOf(folder, CancellationFile);
-        Assert.Equal(3, rows.Count);
+        var dbCancelled = (await TextsAsync(db, "SELECT disease_id::text FROM orders.disease_cancellation WHERE tenant_id = @t", ("t", t))).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(original.Count, rows.Count);
+        Assert.Equal(dbCancelled, rows.Select(r => (string)r["diseaseId"]!).Order(StringComparer.Ordinal));
+        Assert.Subset(dbCancelled.ToHashSet(StringComparer.Ordinal), new HashSet<string>([x.D2, x.D4, x.D5!], StringComparer.Ordinal));
         foreach (var row in rows)
             Assert.Equal(CancellationKeys.Order(StringComparer.Ordinal), row.Select(p => p.Key).Order(StringComparer.Ordinal));
         Assert.Contains(ManifestOf(folder)["files"]!.AsArray(), f => (string?)f!["path"] == CancellationFile);
