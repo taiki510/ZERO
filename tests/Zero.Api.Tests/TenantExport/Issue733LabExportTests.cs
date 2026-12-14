@@ -1274,16 +1274,18 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
 
     // ======================= 7. 古い版（受入条件6。20.6） =======================
 
-    /// <summary>今の書き出しを、検査が範囲の外だった版（<see cref="PreviousFormatVersion"/>）の形に直す：15のファイルと目録の行を除き、scope.excluded に orders_lab を戻し、版を下げる。</summary>
+    /// <summary>今の書き出しを、検査が範囲の外だった版（<see cref="PreviousFormatVersion"/>）の形に直す：検査の15と依頼の5のファイルと目録の行を除き、scope.excluded に orders_lab を戻し、版を下げる。</summary>
     internal static void MakeVersionWithoutLab(string folder)
     {
-        foreach (var path in LabFiles)
+        // 栄養指導の依頼の5表（#537）も、検査と同じ版から書き出しに入る（tenant-export.md 20節。Issue733NutritionExportTests）ので、古い版には無い
+        var removed = LabFiles.Concat(Issue733NutritionExportTests.NutritionFiles).ToArray();
+        foreach (var path in removed)
             File.Delete(Path.Combine(folder, path));
         RewriteManifest(folder, m =>
         {
             m["formatVersion"] = PreviousFormatVersion;
             var files = m["files"]!.AsArray();
-            foreach (var entry in files.Where(f => LabFiles.Contains((string?)f!["path"])).ToList())
+            foreach (var entry in files.Where(f => removed.Contains((string?)f!["path"])).ToList())
                 files.Remove(entry);
             m["scope"]!["excluded"]!.AsArray().Add(new JsonObject
             {

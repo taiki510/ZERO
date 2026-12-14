@@ -148,6 +148,12 @@ internal static class TenantExportTableCatalog
         ["orders.lab_result_link"] = Same("orders.lab_result_link"),
         ["orders.lab_result_unlink"] = Same("orders.lab_result_unlink"),
         ["orders.lab_result_import_rejection"] = Same("orders.lab_result_import_rejection"),
+        // 栄養指導の依頼（#537）。範囲の外のまま #733 より先に main に入ったので、#733 で検査と一緒に入れた（tenant-export.md 20節、#733 の受入条件1。PR #766 の PM の回答）
+        ["orders.nutrition_request"] = Same("orders.nutrition_request"),
+        ["orders.nutrition_request_draft"] = Same("orders.nutrition_request_draft"),
+        ["orders.nutrition_request_version"] = Same("orders.nutrition_request_version"),
+        ["orders.nutrition_request_cancellation"] = Same("orders.nutrition_request_cancellation"),
+        ["orders.nutrition_request_acceptance"] = Same("orders.nutrition_request_acceptance"),
         ["orders.prescription"] = Same("orders.prescription"),
         ["orders.prescription_content"] = Same("orders.prescription_content"),
         ["orders.prescription_line"] = Same("orders.prescription_line"),
