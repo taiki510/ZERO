@@ -92,7 +92,7 @@ Docker Engine、GitHub CLI（新しい版）、.NET 10 SDK、Node.js 26、Claude
 
 製品の検証の試験（`tests/Zero.Api.Tests/FhirApi/Interchange/`）は、FHIR 本体・JP Core・JP の用語集のパッケージ（tgz、合わせて約22MB）を、リポジトリの外（環境変数 `ZERO_FHIR_PACKAGES`、既定 `~/.cache/zero-fhir/packages`）に置いて読む。試験の部品が初回に `scripts/fetch-fhir-packages.sh` を呼び、`packages.fhir.org`・`jpfhir.jp` から取得して SHA-256 を照合する（取得済みで合えば外に出ない）。担当（利用者 zero）とランナー（利用者 ghrunner）は、それぞれのホームフォルダに取得する。何もしなくてよい（2026-12-10 にこの仮想マシンから両方に届くことを確かめた）。
 
-仮想マシンから外へ出られなくなったときは、外へ出られる所で `scripts/fetch-fhir-packages.sh` を実行し、できた3つの tgz を、利用者ごとの置き場所（`~zero/.cache/zero-fhir/packages`・`~ghrunner/.cache/zero-fhir/packages`）に写す。取得できない・SHA-256 が合わないと、検証の試験は飛ばさずに失敗する（`docs/specs/fhir-interchange.md` 7.1）。
+仮想マシンから外へ出られなくなったときは、外へ出られる所で `scripts/fetch-fhir-packages.sh` を実行し、できた3つの tgz を、利用者ごとの置き場所（`~zero/.cache/zero-fhir/packages`・`~ghrunner/.cache/zero-fhir/packages`）に写す。取得できない・SHA-256 が合わないと、検証の試験は飛ばさずに失敗する（`docs/specs/fhir-interchange.md` 7.1。クラウドのセッションだけの例外は、下の「クラウドの環境（ZERO env）」）。
 
 ### 8. Claude Code にログインする
 
@@ -337,7 +337,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 自律開発のクラウドのセッション（Anthropic のクラウドで動く Claude Code）で使う環境「ZERO env」の設定。設定はオーナーが claude.ai の環境の画面で行い、エージェントは変えない。環境は作ったアカウントのもので、そのままではほかのメンバーには見えない。メンバーのアカウントで使うには、オーナー（組織の Owner）が組織の設定の Cloud environments で、この環境を組織に共有する（共有した環境は、メンバーの環境の一覧に Organization の見出しで出る）。共有するのを基本にし、組織の既定の環境にもしておく（2026-12-12 にオーナーが既定にし、メンバーのアカウントで既定になることを確かめた。#690）。共有しないときは、メンバーが自分のアカウントで、下と同じ設定の環境を作る（準備のスクリプトの中身は、オーナーの ZERO env の画面から写す。公式の手引き：https://code.claude.com/docs/en/cloud-environments ）。担当が `scripts/verify.sh` を最後まで通すのに要る（#681。2026-12-12 の試しでは、これがないとテストの20件が環境のせいで落ちた）。
 
-- ネットワーク：Limited で「Allow package managers」に印を付け、許可する宛先に `builds.dotnet.microsoft.com`、`nodejs.org`、`mcr.microsoft.com`、`github.com` に加えて、`packages.fhir.org` と `jpfhir.jp` を入れる（FHIR の部品の取得先。`scripts/fetch-fhir-packages.sh`）。
+- ネットワーク：Limited で「Allow package managers」に印を付け、許可する宛先（Allowed domains。1行に1つ）に `builds.dotnet.microsoft.com`、`nodejs.org`、`mcr.microsoft.com`、`github.com` に加えて、`packages.fhir.org` と `jpfhir.jp`（FHIR の部品の取得先。`scripts/fetch-fhir-packages.sh`）、`deb.debian.org`（アプリのイメージを作るときの apt の取得先。既定の許可の一覧に Debian はない。#717）を入れる。許可する宛先を足せることは公式の手引き（上のリンクの「Allow specific domains」）で確かめた（2026-12-14。#747）。共有した環境は、メンバーの画面では読み取り専用で開くので、宛先を足すのはオーナー（組織の Owner）で、組織の設定の Cloud environments から ZERO env を開いて直す。メンバーが自分の環境を使うときは、その環境の「Edit cloud environment」で同じものを入れる。直した後に始めたセッションから効く（動いているセッションにも約1分で届くが、届かなければセッションを始め直す）。
 - 環境変数：`BASH_DEFAULT_TIMEOUT_MS=3600000` と `BASH_MAX_TIMEOUT_MS=3600000`（Bash の道具の時間の上限を1時間にする。`scripts/verify.sh` はテストだけで約31分かかり、既定の30分では止められる。背景で流すときの上限も一緒に延びる）。
 - 準備のスクリプト：.NET 10、Node 26、DB のイメージを入れる今のものに、次の1行を足すとよい（Node 26 は `/usr/local/bin` に入るが、もとからある Node 22 の `/opt/node22/bin` が PATH で先に見つかるため）。足さなくても、下の `dev-env.sh` がセッションごとに同じことをする。
 
@@ -348,6 +348,12 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 セッションの中では、`scripts/cloud/dev-env.sh` が dockerd を切り離して起こし、Node の版を合わせる（担当のセッションの中継役が、担当を起こす前に流す）。準備のスクリプトで起こしたプログラムは作り置き（ファイルの写し）に残らず、Bash の道具の背景で起こすと背景の上限で DB ごと止められるため。
 
 クラウドの仮想マシンには IPv6 がない。IPv6 の両対応の待ち受けを確かめる試験（`ForwardedHeaderDualModeTests`）は、クラウドのセッションで IPv6 の自分宛ての接続ができないときだけ飛ばす。CI と自律開発の仮想マシンでは今までどおり流れる。
+
+クラウドのセッションで環境の理由で落ちないようにする仕組み（#747）は、どれも印（`CLAUDE_CODE_REMOTE=true`）があるときだけ効き、CI と仮想マシンの動きは変えない：
+
+- `scripts/verify.sh` は、フックの試験のために冒頭で印を消す（#680）が、消す前の印を覚えておき、バックエンドの試験（`dotnet test`）と `--full` のアプリの起動にだけ付け直す（`scripts/cloud/remote-flag.sh`）。これで上の IPv6 の試験の飛ばす条件が verify の中でも働く。
+- FHIR パッケージを使う検証の試験は、クラウドのセッションで、しかも取得が通信の理由で失敗したとき（`scripts/fetch-fhir-packages.sh` の終了コード3）だけ、理由を書いて飛ばす。SHA-256 が合わないとき、クラウドでも通信以外の理由で失敗したときは、今までどおり失敗する。宛先を許していても、提供元に届かないことがある（2026-12-14 には、オーナーの端末からも `jpfhir.jp` に接続できなかった）。
+- アプリのイメージを作るとき（`scripts/dev-app.sh up`、`verify.sh --full`）は、ビルドの中の処理をセッションと同じ網（host）で動かし、セッションのプロキシの環境変数（`HTTP_PROXY`・`HTTPS_PROXY`・`NO_PROXY` と小文字の形）を渡す（`deploy/compose.cloud.yaml`。#717）。プロキシが通信の暗号を中継して独自の証明書を使う場合、ビルドの中の `npm ci`・`dotnet restore` が証明書の誤りで止まることがある（イメージにその証明書がないため。2026-12-14 時点でクラウドでは確かめていない）。
 
 ### クラウドで当番を務めるメンバーの準備（Mac・Linux・Windows）
 

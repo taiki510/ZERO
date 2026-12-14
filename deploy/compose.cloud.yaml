@@ -1,0 +1,25 @@
+# クラウドのセッション（Anthropic のクラウドで動く Claude Code。CLAUDE_CODE_REMOTE=true）で、アプリのイメージを作れるようにする
+# 重ね合わせ（#717・#747）。単独では使わない。scripts/dev-app.sh が、クラウドのセッションのときだけ compose.yaml と
+# compose.worktree.yaml の後に重ねる。仮想マシン・CI・オーナーの端末では読まない。
+#
+# クラウドのセッションは外への通信をプロキシ経由で行い、イメージを作るときのコンテナにはその設定が渡らない（apt-get が
+# deb.debian.org を引けない）。そこで、ビルドの中の RUN をセッションと同じ網（host）で動かし、プロキシの環境変数をビルドの引数で渡す。
+# 値は書かず名前だけを並べ、compose を動かす環境から読ませる（ない名前は渡らない）。これらの名前は Docker が決めているビルドの引数で、
+# Dockerfile に ARG がなければイメージの履歴に残らない。一覧は scripts/cloud/remote-flag.sh の ZERO_PROXY_VARS と同じ（試験で突き合わせる）。
+# 変えるのはビルドの網と引数だけ。サービスの中身・公開先・イメージはここで変えない（scripts/test-dev-app.sh が確かめる）。
+# YAML のアンカーは使わない（compose.yaml と同じく、3つのサービスにそれぞれ書く）。このファイルは関門の一部（scripts/protected-paths.regex）。
+services:
+  app-bootstrap:
+    build:
+      network: host
+      args: [HTTP_PROXY, HTTPS_PROXY, NO_PROXY, http_proxy, https_proxy, no_proxy]
+
+  app-migrate:
+    build:
+      network: host
+      args: [HTTP_PROXY, HTTPS_PROXY, NO_PROXY, http_proxy, https_proxy, no_proxy]
+
+  app:
+    build:
+      network: host
+      args: [HTTP_PROXY, HTTPS_PROXY, NO_PROXY, http_proxy, https_proxy, no_proxy]

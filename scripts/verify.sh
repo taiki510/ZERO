@@ -14,7 +14,14 @@ if ! command -v dotnet >/dev/null 2>&1 && [[ -x "$HOME/.dotnet/dotnet" ]]; then
 fi
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 # 中の試験は、CI と同じくクラウドの印なしで流す。印で振る舞いを変えるフック（require-verify.sh など）を呼ぶ試験が、
-# クラウドのセッションでだけ落ちるため（#679・#685 のレビュー）。クラウドの振る舞いの試験は、印を自分で付けて呼ぶ
+# クラウドのセッションでだけ落ちるため（#679・#685 のレビュー）。クラウドの振る舞いの試験は、印を自分で付けて呼ぶ。
+# 消す前の印は覚えておき、クラウドの環境に合わせる必要のある3か所にだけ渡す（#747）：バックエンドの試験（IPv6 の自分宛ての接続が
+# できないとき・FHIR パッケージを通信の理由で取れないときに飛ばす条件）、--full のコンテナのビルドと dev-app.sh up（セッションの
+# プロキシをイメージのビルドに渡す。#717）。この3か所はフックを呼ばない（バックエンドの試験が呼ぶシェルは fetch-fhir-packages.sh と
+# dev-app.sh code だけで、どちらも印で振る舞いを変えない。scripts/cloud/test-cloud-verify.sh が確かめる）
+# shellcheck source=scripts/cloud/remote-flag.sh
+source scripts/cloud/remote-flag.sh
+remote_flag_save
 unset CLAUDE_CODE_REMOTE
 
 step() { printf '\n== %s ==\n' "$1"; }
@@ -42,7 +49,7 @@ heavy_slot_acquire "バックエンドのビルドと試験"
 step "バックエンド: ビルド（警告はエラー）"
 dotnet build --no-restore -c Release 9>&-
 step "バックエンド: テスト"
-dotnet test --no-build -c Release 9>&-
+with_remote_flag dotnet test --no-build -c Release 9>&-
 heavy_slot_release
 
 step "重い試験の同時実行の上限の試験（使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れる）"
@@ -59,6 +66,9 @@ scripts/test-ci-select-jobs.sh
 
 step "クラウドの PM の周と担当のフックの試験（持ち時間・使用量の知らせと止め、Agent ツールの止め）"
 scripts/cloud/test-cloud-hooks.sh
+
+step "クラウドのセッションで verify を環境の理由で落とさない仕組みの試験（印を渡す先、FHIR パッケージの取得の終了コード。#747）"
+scripts/cloud/test-cloud-verify.sh
 
 step "PM の周の使用量の数え方の試験（架空のセッションの記録。#746）"
 scripts/cloud/test-session-usage.sh
@@ -88,10 +98,11 @@ if [[ "${1:-}" == "--full" ]]; then
   step "重い試験の枠を取る（コンテナのビルドとブラウザの通し試験。同時に流す数の上限）"
   heavy_slot_acquire "コンテナのビルドと通し試験"
   step "コンテナイメージのビルド"
-  docker build -f deploy/Dockerfile -t zero:verify . 9>&-
+  cloud_build_args # クラウドのセッションだけ、プロキシを渡す引数（#717）。ほかでは空
+  docker build "${CLOUD_BUILD_ARGS[@]}" -f deploy/Dockerfile -t zero:verify . 9>&-
   # CI の e2e と同じ。作業コピーのアプリを起動（または作り直し）し、起動したままにする（止めるのは scripts/dev-app.sh stop・destroy）。
   step "ブラウザの通し試験（作業コピーのアプリを架空データで起動して、ブラウザのコンテナから開く）"
-  scripts/dev-app.sh up 9>&-
+  with_remote_flag scripts/dev-app.sh up 9>&-
   scripts/dev-app.sh e2e 9>&-
   heavy_slot_release
 fi

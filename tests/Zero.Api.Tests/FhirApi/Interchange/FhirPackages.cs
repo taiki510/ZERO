@@ -8,6 +8,9 @@ namespace Zero.Api.Tests.FhirApi.Interchange;
 /// CI のバックエンドのジョブは <c>scripts/verify.sh</c> を通らずに <c>dotnet test</c> を直接呼ぶので、取得の手順はこの部品が、
 /// 試験の過程で1回だけ呼ぶ（取得済みで SHA-256 が合えば、手順は外に出ずに終わる）。
 /// 取得できない・SHA-256 が合わないときは、検証の試験を飛ばさずに失敗させる（飛ばすと関門が黙って弱くなるため。7.1）。
+/// 例外は、クラウドのセッション（環境変数 <c>CLAUDE_CODE_REMOTE=true</c>）で、取得が通信の理由で失敗したとき（手順の終了コード
+/// <see cref="NetworkFailureExitCode"/>）だけで、理由を書いて飛ばす（#747。クラウドの環境の網の設定や提供元の都合で届かないことがあるため）。
+/// CI と仮想マシン（印がない）、SHA-256 が合わないとき、クラウドでも通信以外の理由で失敗したときは、今までどおり失敗させる。
 /// </summary>
 internal static class FhirPackages
 {
@@ -17,6 +20,9 @@ internal static class FhirPackages
     public const string JpCore = "jp-core.r4-1.2.0-snap.tgz";
 
     public const string Terminology = "jpfhir-terminology.r4-2.2611.0.tgz";
+
+    /// <summary>取得の手順が「通信の理由で取れなかった」ときに返す終了コード（scripts/fetch-fhir-packages.sh）。</summary>
+    private const int NetworkFailureExitCode = 3;
 
     private static readonly Lazy<string> Directory_ = new(EnsureFetched, LazyThreadSafetyMode.ExecutionAndPublication);
 
@@ -44,6 +50,14 @@ internal static class FhirPackages
         {
             process.Kill(entireProcessTree: true);
             throw new InvalidOperationException("FHIR パッケージの取得（scripts/fetch-fhir-packages.sh）が10分で終わらない。");
+        }
+
+        if (process.ExitCode == NetworkFailureExitCode && Environment.GetEnvironmentVariable("CLAUDE_CODE_REMOTE") == "true")
+        {
+            Assert.Skip(
+                "FHIR パッケージを通信の理由で取得できないクラウドのセッションなので、検証の試験を飛ばす（#747）。CI では流れる。"
+                + "環境の網の設定で packages.fhir.org・jpfhir.jp が許されているかを確かめる（docs/process/host-setup.md の「クラウドの環境（ZERO env）」）。"
+                + $"\n{stderr.Result}");
         }
 
         if (process.ExitCode != 0)

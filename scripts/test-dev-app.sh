@@ -7,10 +7,14 @@
 #  - 画面の確かめ用のブラウザ（browse・e2e、#165）：偽の docker で、作業コピーのプロジェクトの中で動かす、手順のファイルを読み取り専用で
 #    渡す、版が食い違えば動かさない、撮影の置き場をリポジトリの中にしない、を確かめる。本物の構成で、ブラウザのつながる先が外への出口のない
 #    ネットワークだけであること、@playwright/test（web/package-lock.json）とイメージの版がそろっていることを確かめる。
+#  - クラウドのセッション（#717）：印（CLAUDE_CODE_REMOTE=true）があるときだけ、3つ目の重ね合わせ（deploy/compose.cloud.yaml）を重ね、
+#    イメージのビルドにセッションの網とプロキシの環境変数が渡ること、それ以外の構成は変わらないことを、偽の docker と本物の構成で確かめる。
 #  - 古い環境の片付け（prune、#266）：偽の docker で、消すのは作業コピーが無い・担当が終わった・決まった時間を過ぎた環境だけで、
 #    動いている担当・自分・共有の開発用DB・ほかのリポジトリ・持ち主の分からない環境は消さないこと、up が起動の前に片付けることを確かめる。
 # 使い方: scripts/test-dev-app.sh（docker compose・python3・git が要る。KEEP_WORK=1 で一時フォルダを残す）
 set -euo pipefail
+# 印のない形（仮想マシン・CI）を基準に試す。クラウドの形は、印を明示して試す（下の「クラウドのセッション」）
+unset CLAUDE_CODE_REMOTE
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 work="$(mktemp -d)"
 trap '[[ -n "${KEEP_WORK:-}" ]] || rm -rf "$work"' EXIT
@@ -47,7 +51,7 @@ make_copy() {
   local d="$work/$1"
   mkdir -p "$d/scripts" "$d/deploy"
   cp "$root/scripts/dev-app.sh" "$d/scripts/"
-  cp "$root/deploy/compose.yaml" "$root/deploy/compose.worktree.yaml" "$d/deploy/"
+  cp "$root/deploy/compose.yaml" "$root/deploy/compose.worktree.yaml" "$root/deploy/compose.cloud.yaml" "$d/deploy/"
   # ブラウザの版の確かめ用（中身は版だけ。compose.yaml のイメージと同じ版にしておく）
   mkdir -p "$d/web/node_modules/@playwright/test"
   printf '{\n  "name": "@playwright/test",\n  "version": "%s"\n}\n' "$(image_version "$root")" >"$d/web/node_modules/@playwright/test/package.json"
@@ -140,6 +144,31 @@ PATH="$work/bin:$PATH" FAKE_LOG="$work/log" "$b/scripts/dev-app.sh" up >"$work/o
 st=$?
 set -e
 check "重ね合わせのファイルがなければ、docker を呼ばずに止まる（共有の構成だけで起動しない）" '[[ $st -ne 0 ]] && ! grep -q "compose" "$work/log"'
+
+echo "== クラウドのセッション（#717） =="
+# 3つの構成ファイル（最後がクラウドの重ね合わせ）で始まるか
+all_calls_cloud() { # $1 = コピーの場所、$2 = プロジェクト名
+  local prefix line n=0
+  prefix="compose"$'\x1f'"-p"$'\x1f'"$2"$'\x1f'"-f"$'\x1f'"$1/deploy/compose.yaml"$'\x1f'"-f"$'\x1f'"$1/deploy/compose.worktree.yaml"$'\x1f'"-f"$'\x1f'"$1/deploy/compose.cloud.yaml"$'\x1f'"--profile"$'\x1f'"app"$'\x1f'
+  while IFS= read -r line; do
+    n=$((n + 1))
+    [[ "$line" == "$prefix"* ]] || return 1
+  done <"$work/log"
+  [[ "$n" -gt 0 ]]
+}
+CLAUDE_CODE_REMOTE=true run_fake "$a" up
+check "クラウド：up は、3つ目の重ね合わせ（compose.cloud.yaml）を重ねてビルドし起動する" 'all_calls_cloud "$a" "$na" && has_call "up -d --build --quiet-pull app"'
+CLAUDE_CODE_REMOTE=false run_fake "$a" up
+check "印が true でなければ、重ね合わせは今までどおり2つだけ" 'all_calls_scoped "$a" "$na" && ! grep -q "compose.cloud.yaml" "$work/log"'
+cp "$a/deploy/compose.cloud.yaml" "$work/compose.cloud.yaml.bak"
+rm "$a/deploy/compose.cloud.yaml"
+set +e
+: >"$work/log"
+CLAUDE_CODE_REMOTE=true PATH="$work/bin:$PATH" FAKE_LOG="$work/log" ZERO_DEV_APP_NO_PRUNE=1 "$a/scripts/dev-app.sh" up >"$work/out" 2>&1
+st=$?
+set -e
+check "クラウド：重ね合わせのファイルがなければ、docker compose を呼ばずに止まる（プロキシなしでビルドしない）" '[[ $st -ne 0 ]] && ! grep -q "^compose" "$work/log"'
+mv "$work/compose.cloud.yaml.bak" "$a/deploy/compose.cloud.yaml"
 
 echo "== 画面の確かめ用のブラウザ（browse・e2e） =="
 printf 'export default async () => {}\n' >"$work/task.ts"
@@ -409,6 +438,47 @@ sys.exit(1 if errors else 0)
 EOF
 then ok "重ね合わせた構成：DBのポートなし・アプリは 127.0.0.1 の空きポート・ボリュームはプロジェクトごと・環境名 LocalCompose"
 else ng "重ね合わせた構成：DBのポートなし・アプリは 127.0.0.1 の空きポート・ボリュームはプロジェクトごと・環境名 LocalCompose"
+fi
+
+# クラウドの重ね合わせ（#717）：プロキシの環境変数を、偽の値で渡して読む。ビルドの網と引数のほかは、印のない構成と同じこと
+proxy_env=(HTTP_PROXY=http://fake-proxy.invalid:3128 HTTPS_PROXY=http://fake-proxy.invalid:3128 NO_PROXY=localhost,127.0.0.1
+  http_proxy=http://fake-proxy.invalid:3128 https_proxy=http://fake-proxy.invalid:3128 no_proxy=localhost,127.0.0.1)
+env "${proxy_env[@]}" CLAUDE_CODE_REMOTE=true "$a/scripts/dev-app.sh" config >"$work/config-cloud.json"
+env "${proxy_env[@]}" "$a/scripts/dev-app.sh" config >"$work/config-vm-proxy.json"
+if python3 -I - "$work/config.json" "$work/config-cloud.json" "$work/config-vm-proxy.json" "$root/scripts/cloud/remote-flag.sh" <<'EOF'
+import copy, json, re, sys
+base = json.load(open(sys.argv[1], encoding="utf-8"))
+cloud = json.load(open(sys.argv[2], encoding="utf-8"))
+vm = json.load(open(sys.argv[3], encoding="utf-8"))
+names = re.search(r"^ZERO_PROXY_VARS=\(([^)]*)\)", open(sys.argv[4], encoding="utf-8").read(), re.M).group(1).split()
+errors = []
+built = ["app-bootstrap", "app-migrate", "app"]
+for name in built:
+    b = cloud["services"][name].get("build") or {}
+    if b.get("network") != "host":
+        errors.append(f"{name}：ビルドの網が host でない: {b.get('network')}")
+    if sorted(b.get("args") or {}) != sorted(names):
+        errors.append(f"{name}：ビルドの引数が remote-flag.sh の ZERO_PROXY_VARS と違う: {sorted(b.get('args') or {})} / {sorted(names)}")
+    if (b.get("args") or {}).get("HTTP_PROXY") != "http://fake-proxy.invalid:3128":
+        errors.append(f"{name}：プロキシの値が環境から渡っていない")
+    for key in ("network", "args"):
+        if key in (vm["services"][name].get("build") or {}):
+            errors.append(f"{name}：印がないのに、ビルドに {key} が付いた（環境にプロキシがあっても、仮想マシン・CI では渡さない）")
+if vm != base:
+    errors.append("印がなければ、環境にプロキシがあっても構成は変わらないはずが、違いがある")
+# ビルドの網と引数を除けば、印のない構成と同じ（公開先・環境変数・つながる先などを変えない）
+stripped = copy.deepcopy(cloud)
+for name in built:
+    stripped["services"][name]["build"].pop("network", None)
+    stripped["services"][name]["build"].pop("args", None)
+if stripped != base:
+    errors.append("ビルドの網と引数のほかにも、印のない構成との違いがある")
+for e in errors:
+    print("  " + e)
+sys.exit(1 if errors else 0)
+EOF
+then ok "クラウドの構成：3つのサービスのビルドだけに host の網とプロキシの環境変数が渡り、ほかは印のない構成と同じ。印がなければ渡さない"
+else ng "クラウドの構成：3つのサービスのビルドだけに host の網とプロキシの環境変数が渡り、ほかは印のない構成と同じ。印がなければ渡さない"
 fi
 
 docker compose -p "$na" -f "$a/deploy/compose.yaml" -f "$a/deploy/compose.worktree.yaml" --profile app --profile browser \
