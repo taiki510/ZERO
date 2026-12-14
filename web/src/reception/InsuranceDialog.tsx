@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { NetworkError } from '../patients/api'
 import { rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
-import { Dialog, Notice, PatientNumber } from '../patients/ui'
+import { Dialog, Notice, PatientNumber } from '../ui'
 import type { EncounterRow } from './api'
 import { formatTime } from './format'
 import {
