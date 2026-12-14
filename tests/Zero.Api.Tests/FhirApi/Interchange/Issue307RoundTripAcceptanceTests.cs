@@ -250,6 +250,9 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         ["records.clinical_record.author"] = "一致", ["records.clinical_record.created_at"] = "一致",
         ["records.clinical_record.create_request_id"] = "書き出さない",
         ["records.clinical_record.rewrite_of_patient_id"] = "書き出さない", ["records.clinical_record.rewrite_of_record_id"] = "書き出さない",
+        // 追記の元を指す列（#548）：追記は FHIR の読みから除く（record-addenda.md 12節の3、fhir-interchange.md 5.4）
+        ["records.clinical_record.addendum_of_record_id"] = "書き出さない（範囲外）", ["records.clinical_record.addendum_of_version_id"] = "書き出さない（範囲外）",
+        ["records.clinical_record.addendum_of_version_number"] = "書き出さない（範囲外）",
         // records.record_version
         ["records.record_version.id"] = "書き出さない", ["records.record_version.tenant_id"] = "書き出さない",
         ["records.record_version.record_id"] = "一致", ["records.record_version.patient_id"] = "一致",

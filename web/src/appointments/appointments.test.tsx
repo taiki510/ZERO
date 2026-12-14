@@ -7,9 +7,13 @@
 //  (3) 一覧の API の JSON の項目名は appointments.md 7.1 と 13.11（serverToday・serverNow・overdueCount・mismatchCount・encounterMismatch・mismatchEncounterId）。
 // 架空の患者だけを使う。氏名・カナは保存の形（全角の空白1つ）。
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it as vitestIt, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
+import { settleTestBody, trackTestBody } from '../testing/leftoverTestBody'
+
+/** 本体を trackTestBody で包む it。時間切れになった本体が、後の試験の画面と act に残らないようにする（#707。afterEach で終わりを待つ）。 */
+const it = (name: string, body: () => Promise<void> | void) => vitestIt(name, trackTestBody(body))
 
 const staff = { staffId: 's-1', displayName: '架空 事務' }
 const doctor = { staffId: 'd-1', displayName: '架空 一郎' }
@@ -185,8 +189,21 @@ function posts(calls: Call[]) {
   return calls.filter((c) => c.method === 'POST')
 }
 
-afterEach(() => {
+// ファイルごとの作業者で最初に Workspace を描き、役割で要素を探すときにだけかかる準備（React と画面の部品の最初の実行、
+// 役割の表の読み込み）を、1件目の試験の持ち時間から外す（#707）。手元では1件目だけが他の試験の5倍ほど（0.17秒対0.03秒）
+// かかり、その差の3分の2ほどがこの準備だった。混んだ CI ではこの差が何十倍にも延び、1件目だけが時間切れになっていた。
+// 何も確かめない。持ち時間は試験と同じ 15 秒（vite.config.ts の testTimeout。既定の hookTimeout 10 秒では、1件目が受けていた混み方に足りない）。
+beforeAll(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })))
+  renderWorkspace()
+  navigation()
   cleanup()
+  vi.unstubAllGlobals()
+}, 15000)
+
+afterEach(async () => {
+  cleanup()
+  await settleTestBody() // 時間切れの本体が残っていれば、空の画面で失敗して終わるのを待ってから次へ（#707）
   vi.unstubAllGlobals()
 })
 

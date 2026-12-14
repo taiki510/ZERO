@@ -98,15 +98,21 @@ run '{"tool_name":"mcp__claude_ai_Claude_Code_Remote__get_session","tool_input":
 run '{"tool_name":"mcp__Claude_Code_Remote__fire_trigger","agent_id":"a1","tool_input":{}}'
 [[ $rc == 2 ]] && pass "役割の担当（サブエージェント）も Claude_Code_Remote の道具を使えない" || fail "サブエージェントの道具（$rc：$err）"
 run '{"tool_name":"Agent","agent_id":"lead1","tool_input":{"subagent_type":"developer"}}'
-[[ $rc == 2 && "$err" == *"effort: high"* ]] && pass "サブエージェント（dev-lead など）が effort: high を付けずに担当を起こすのも止める" || fail "サブエージェントの Agent（$rc：$err）"
-# モデルは使い分ける（opus・sonnet・付けない＝定義のとおり）。考える深さは、いつも high（#744）
-for a in '"model":"opus",' '"model":"sonnet",' ''; do
-  run "{\"tool_name\":\"Agent\",\"tool_input\":{${a}\"effort\":\"high\",\"subagent_type\":\"developer\",\"run_in_background\":true}}"
-  [[ $rc == 0 ]] && pass "中継役は、effort: high で役割の担当を起こせる（${a:-model なし}）" || fail "中継役の Agent・high（${a:-model なし}：$rc：$err）"
+[[ $rc == 2 && "$err" == *"effort（medium か high）"* ]] && pass "サブエージェント（dev-lead など）が effort を付けずに担当を起こすのも止める" || fail "サブエージェントの Agent（$rc：$err）"
+run '{"tool_name":"Agent","agent_id":"lead1","tool_input":{"subagent_type":"developer","effort":"low"}}'
+[[ $rc == 2 && "$err" == *"effort（medium か high）"* ]] && pass "サブエージェント（dev-lead など）が effort: low で担当を起こすのも止める" || fail "サブエージェントの Agent・low（$rc：$err）"
+# モデルは使い分ける（opus・sonnet・付けない＝定義のとおり）。考える深さも medium と high を使い分ける（#744、#755）
+for e in medium high; do
+  for a in '"model":"opus",' '"model":"sonnet",' ''; do
+    run "{\"tool_name\":\"Agent\",\"tool_input\":{${a}\"effort\":\"$e\",\"subagent_type\":\"developer\",\"run_in_background\":true}}"
+    [[ $rc == 0 ]] && pass "中継役は、effort: $e で役割の担当を起こせる（${a:-model なし}）" || fail "中継役の Agent・$e（${a:-model なし}：$rc：$err）"
+  done
 done
-for a in '"model":"haiku","effort":"high",' '"model":"claude-opus-5-5","effort":"high",' '"model":"opus","effort":"medium",' '"model":"sonnet","effort":"medium",' '"model":"opus",' '"model":"sonnet",' ''; do
+for a in '"model":"haiku","effort":"high",' '"model":"claude-opus-5-5","effort":"medium",' \
+    '"model":"opus","effort":"low",' '"model":"sonnet","effort":"low",' '"effort":"max",' '"model":"opus","effort":"xhigh",' \
+    '"effort":"",' '"effort":"HIGH",' '"effort":["high"],' '"model":"opus",' '"model":"sonnet",' ''; do
   run "{\"tool_name\":\"Agent\",\"tool_input\":{${a}\"subagent_type\":\"developer\",\"run_in_background\":true}}"
-  [[ $rc == 2 && "$err" == *"effort: high"* ]] && pass "中継役が、effort: high でない・opus と sonnet 以外のモデルで役割の担当を起こすのは止める（${a:-どちらもなし}）" || fail "中継役の Agent（${a:-どちらもなし}：$rc：$err）"
+  [[ $rc == 2 && "$err" == *"effort（medium か high）"* ]] && pass "中継役が、effort が medium・high でない・opus と sonnet 以外のモデルで役割の担当を起こすのは止める（${a:-どちらもなし}）" || fail "中継役の Agent（${a:-どちらもなし}：$rc：$err）"
 done
 rm -f "$d/worker"
 run "$sub"
@@ -564,7 +570,7 @@ jq -e '[.hooks.PreToolUse[] | select(.matcher | test("Agent")) | .hooks[].comman
   && pass "guard-pm-agent.sh が Agent の PreToolUse に登録されている" || fail "guard-pm-agent.sh の登録"
 jq -e '[.hooks.Stop[].hooks[].command] | any(test("cloud-pm-cycle-end\\.sh"))' "$s" >/dev/null \
   && pass "cloud-pm-cycle-end.sh が Stop に登録されている" || fail "cloud-pm-cycle-end.sh の登録"
-jq -e '.effortLevel == "high"' "$s" >/dev/null && pass "考える深さ（effortLevel）が high（考える深さはすべて high。#701・#744）" || fail "effortLevel"
+jq -e '.effortLevel == "medium"' "$s" >/dev/null && pass "考える深さ（effortLevel）が medium（PM の周と中継役は medium。#755）" || fail "effortLevel"
 
 if (( fails > 0 )); then echo "失敗：$fails 件" >&2; exit 1; fi
 echo "すべて通った"

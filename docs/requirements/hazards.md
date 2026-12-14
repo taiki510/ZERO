@@ -113,6 +113,11 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 通し（症例） | `web/e2e/case01.e2e.ts`（CASE-01 の通し試験。本物のブラウザと本物のサーバー） |
 | 継続画面API | `tests/Zero.Api.Tests/CareSupport/Issue556CareScreenApiAcceptanceTests.cs`（画面のために足した API。#556） |
 | 継続画面 | `web/src/care/care.test.tsx`（継続管理の画面 K1〜K8。#556） |
+| 追記API | `tests/Zero.Api.Tests/Records/Issue548AddendumAcceptanceTests.cs`（記録の追記。#548） |
+| 追記DB | `tests/Zero.Api.Tests/Records/Issue548AddendumDatabaseTests.cs` |
+| 追記順 | `tests/Zero.Api.Tests/Records/Issue548OrderIndependenceTests.cs`（操作の順番を変えても成り立つか） |
+| 追記出入 | `tests/Zero.Api.Tests/TenantExport/Issue548ExportTests.cs` |
+| 追記画面 | `web/src/records/addenda.test.tsx`（画面X の追記の部品。#548） |
 
 ## 出典
 
@@ -405,6 +410,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - レセコンの受付から ZERO の受付を作る・結び付ける経路（持ち主が `receipt_system`。ADR-0035、`billing-link-m3.md` 6.4。BL-3 #429）：患者はレセコンの患者番号から患者の対応（`patient_link`）で決まり、受付の窓口で患者を開いてから作る守り（上の対策）を通らない。対応が1件誤っていれば（HZ-106）、別人の ZERO の受付ができる・既存の別人の受付に結び付き、医師はその受付から別人の診察画面を開いて書く。対策（設計で決めた。試験は予定の M3B-12、BL-3 で置く）：作る・結び付ける前に、レセコンの受付が返す患者の識別情報（氏名カナ・生年月日）と ZERO の患者の識別情報を並べて示し、職員の確かめ（`identityConfirmed`）を経る。サーバーは相手の受付を読み直して生年月日とカナの読みの鍵を比べ、合わない・比べられなければ 409 `receipt-patient-identity-mismatch` で止める（職員の確かめでは越えられない）。作る操作は、同一人物の疑いの印のある患者では窓口と同じく選択を求める（REQ-103 の7）。本文の患者と受付の患者が違えば 409 `record-context-mismatch`。応答と完了の知らせに患者を出す。残り：同じ読み・同じ生年月日の別人（双子など）に誤って対応づけていると、比べでは見分けられない（窓口の HZ-001 と同じ限界。画面の並べ表示で性別・住所などを見て確かめる）。
   - 受付の後に、別の患者だったと分かったときの付け替えの手順はない（受付を取り消して作り直すだけ）。
   - 書き出し・取り込み（#274）の経路で受付・記録が別の患者に結び付く危険は HZ-301 に書いた。
+  - 別の患者に書いた記録に追記が付いているとき（#548）は、追記の書き手が先に追記を取消（下書きなら破棄）してからでないと、元の記録を取消せない（HZ-150。追記API `HZ108_an_original_with_a_live_addendum_cannot_be_voided_until_the_addendum_is_voided_or_discarded`）。追記の書き手が不在だと取消が止まる。
 
 ### HZ-109 受付の状態を誤って進め・取り消し、待っている患者が見落とされる
 
@@ -576,7 +582,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 対策：REQ-401、NFR-027、#466 の受入条件1・6。付ける操作は受付の行をロックし、受付の患者と本文の患者を照らす。変える操作は病名の患者・受付の患者・前提の版の病名と患者を本文と照らし、違えば 409 `disease-context-mismatch` で何も書かず、拒否の記録と監査（`disease.context_mismatch`、denied）に残す（`diseases.md` 6.1・8節）。版の履歴は問い合わせの受付から患者を決め、病名の患者と照らした後にだけ閲覧の記録を通す。`encounterId` を省いた・形が違うときは 400（6.4節）。送り直しは「同じ職員・同じ識別子」で探し、付ける操作は同じ受付・同じ患者・同じ中身、変える操作は同じ病名・同じ前提の版・同じ受付・同じ中身のときだけ同じ版を返し、違えば 409 `request-id-reused` で1回目の ID を返さない（6.2 の2・6.3 の3）。中身・版は同じ患者の病名だけを指す複合の外部キー（5.3節）。
 - 確かめている試験：病名API `DZ20_AC6_add_or_change_with_a_body_naming_another_patient_or_encounter_is_409_disease_context_mismatch_and_nothing_is_written`・`DZ20_AC6_reading_another_patients_disease_history_through_this_encounter_is_409_without_content_and_without_patient_viewed`・`DZ20_AC6_reading_disease_history_without_a_valid_encounter_id_is_400_or_404_without_content_and_without_patient_viewed`・`DZ10_DZ20_AC1_AC6_adding_with_a_request_id_already_used_for_another_patient_or_another_encounter_is_409_request_id_reused_without_the_first_ids`・`DZ10_DZ20_AC5_AC6_changing_with_a_request_id_already_used_for_another_disease_or_another_patients_disease_is_409_request_id_reused_and_no_version_is_added`・`DZ10_a_request_id_used_by_another_physician_is_not_matched_and_does_not_return_the_other_physicians_disease`／病名DB `DZ03_AC1_a_null_in_a_composite_foreign_key_column_is_refused`・`DZ04_AC1_a_content_or_version_that_names_another_patient_or_another_disease_is_refused_by_the_composite_foreign_keys`／病名順番 `DZ25_…`（種 466・4661・46611）／病名実装 `DZ20_each_mismatched_add_change_or_history_read_leaves_exactly_one_denial_with_the_disease_context_mismatch_code`・`DZ22_AC6_another_clinics_version_id_as_expected_version_is_answered_like_a_nonexistent_version_and_writes_nothing`。
 - まだ確かめていないこと：
-  - 別の患者に付けてしまった病名を取り消す操作（`diseases.md` 12節の `disease_cancellation`）はまだない。誤って付けた病名は、正しい患者で付け直しても誤った患者の今の版に残り、一覧・重複の知らせ・BL-4b の送信に出続ける。転帰（`discontinued` など）で閉じる・訂正の理由に書く以外の手段がなく、その受付は取り消せない（6.5節）。BL-4b で送る前か、取消のチケットで扱う（#469 の PM の申し送り(1)）。
+  - 別の患者に付けてしまった病名を取り消す操作（`diseases.md` 12節の `disease_cancellation`）はまだない。誤って付けた病名は、正しい患者で付け直しても誤った患者の今の版に残り、一覧・重複の知らせ・BL-4b の送信に出続ける。転帰（`discontinued` など）で閉じる・訂正の理由に書く以外の手段がなく、その受付は取り消せない（6.5節）。BL-4b で送る前か、取消のチケットで扱う（#469 の PM の申し送り(1)）。要求は REQ-406（#470。取消の後に履歴に残り、今の病名・重複の知らせ・会計連携の送信から外れ、送った受付に印が付く）。版ごとの取消は作らないので、取り違えた受付で前からある病名に転帰・訂正を足した場合は、その受付を取り消せないまま残る（REQ-406 の「作らないもの」）。取消で新しく生まれる危険は HZ-152（誤って取消した病名を戻せず付け直せない、診察終了の後は訂正でも戻せない）・HZ-153（取消を正しい患者への付け直しと思い込む）。
   - 画面（病名の欄）は未作成。開いた受付の値だけを要求に入れること、応答の先頭の `encounterId`・`patientId` を開いた受付と照らすこと（14節）は画面のチケットで試験を置く。
 
 ### HZ-126 確定した病名が黙って書き換わる（版の枝分かれ、同時の変更の上書き、マスタの行の書き換え）
@@ -591,9 +597,9 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 
 - 起こりうること：記録の確定（`examination_finished`）・会計待ちの後の受付で病名を付ける・変え、送った後に送る内容が変わる。月末に受付なしで転帰をまとめて付け直し、その転帰がどの受付の送信にも載らない。
 - 害：レセコンの病名と ZERO の病名が食い違い、請求の誤り・病名漏れになる。
-- 対策：#466 の受入条件2、`diseases.md` 3.4・4.4節。版は必ず受付で確定し（`encounter_id` 非NULL）、受付が `accepted`・`in_examination` のときだけ版を足す（受付の行のロックの下で確かめる）。それ以外は 409 `encounter-examination-finished`・`encounter-cancelled`。病名の版がある受付は取り消せない（409 `encounter-has-records`）。受付なしの確定は作らない。
+- 対策：#466 の受入条件2、`diseases.md` 3.4・4.4節。版は必ず受付で確定し（`encounter_id` 非NULL）、受付が `accepted`・`in_examination` のときだけ版を足す（受付の行のロックの下で確かめる）。それ以外は 409 `encounter-examination-finished`・`encounter-cancelled`。病名の版がある受付は取り消せない（409 `encounter-has-records`）。受付なしの確定は作らない。例外：病名の取消（REQ-406。#470 で作る）は版を足さないが、診察終了・会計待ち・会計済みの受付の病名も取消せ、取消すとその受付の `ListAsync` が返す版が減る（`diseases.md` 4.4 の不変条件の意図した例外。REQ-406 の7・9）。送った後の取消は「送った後に変わった」の印で拾う（REQ-406 の13）。
 - 確かめている試験：病名API `DZ13_AC2_adding_or_changing_on_a_finished_awaiting_billing_or_cancelled_encounter_is_409_and_adds_nothing`・`DZ13_an_encounter_with_a_finalized_disease_version_cannot_be_cancelled_409_encounter_has_records`・`DZ13_a_cancel_and_a_disease_add_sent_at_the_same_time_never_leave_a_cancelled_encounter_with_a_disease_version`／病名順番 `DZ25_…`（I4。「記録の確定 → 付ける」を必ず差し込む）／病名実装 `DZ13_AC2_adding_and_changing_on_an_in_examination_encounter_succeed_and_the_status_stays_in_examination`。
-- まだ確かめていないこと：受付の外で病名を整理する操作（月末の転帰の付け直し）は作っていない（`diseases.md` 12節の未決1）。受付の状態を手で戻す操作を作るときは、戻した後に増えた版を「送った後に変わった」（BL-5）で扱う（12節の未決2）。`IsCurrent = false` の版を送るかは BL-4b で決める（12節の未決3）。
+- まだ確かめていないこと：受付の外で病名を整理する操作（月末の転帰の付け直し）は作っていない（`diseases.md` 12節の未決1）。受付の状態を手で戻す操作を作るときは、戻した後に増えた版を「送った後に変わった」（BL-5）で扱う（12節の未決2）。取消の例外を、設計メモの不変条件（4.4）と順番を変える試験（`DZ25_…`）に書き入れること（#470 の設計メモ）。`IsCurrent = false` の版を送るかは BL-4b で決める（12節の未決3）。
 
 ### HZ-128 マスタにない病名（未コード化）を、コード化した病名と気づかずに送る
 
@@ -747,6 +753,78 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 対策（設計。#530）：保険を指さない「確認できなかった」の行に、何についての確認か（`target_kind`。非NULL）を持たせ、同じ種類の、数える件を指す後の行でだけ解く。今の選択があれば、選んだ件と保険を指さない行だけで決め、選んだ件に確かめていないものがあれば `incomplete`。選択がなければ受付一覧の `insuranceSelected = false` で別に分かる。規則は Reception の中の1つの関数に置き、規則の表（6.3節の表の1〜14）をそのまま単体の試験にする。
 - 確かめている試験（#530）：`Issue530SummaryRuleUnitTests` の `Issue530_REQ104_2_まとめの規則`（6.3節の表の1〜14 を1件ずつ。単体）、`Issue530EligibilityTests` の `Issue530_REQ104_2_まとめの規則_表の番号ごと`（同じ表を API 越しに）と `Issue530_REQ104_2_確認できなかった受付が一覧で分かり_資格確認のない受付はnone`。
 - まだ確かめていないこと：画面で `incomplete` を「確認済み」と見分けられる出し方は、仮の画面がある（「資格確認：確認が済んでいない保険がある」と文字で出す）が、画面の試験と画面設計担当の確認（13節の申し送り1）はまだ。保険を指さない行で職員が種類を誤って選んだときは、まとめも誤る（画面で既定値を置かない。13節の申し送り2）。
+
+### HZ-147 別の患者の記録に追記する（M3-19）
+
+- 起こりうること：医師が2つのタブで P1・P1'（同じ読み）を開き、P1 について電話で聞いた内容を、P1' の確定した記録に追記して確定する。または古い画面・別のタブの本文の患者・受付のまま追記を作る・保存する。
+- 害：別人の記録の下に、後から分かった情報（アレルギーの聞き取りなど）が結び付き、P1' の診療で使われる・P1 の診療で見落とされる。
+- 対策：追記の作成・保存・確定で、本文の患者・受付をパスの記録の患者・受付と照らし、違えば 409 `record-context-mismatch` で何も書かず、作成の拒否を記録に残す（`record-addenda.md` 6.0）。追記の患者は元の記録の患者と同じであることを、患者を含む複合の外部キーで DB が守り、受付が同じことは所有者のトリガー（ZR002）が守る（5.1・5.3）。画面は、追記の入口を元の記録のカードの［追記する］だけにし、要求の患者・受付は開いた受付の値、版はカードの版を送る（AD-1）。下書きのカードの見出しに元の記録・版と、確定の確かめに開いている患者を出す（AD-2）。
+- 確かめている試験：追記API `HZ101_creating_an_addendum_with_the_other_patients_id_or_encounter_is_409_record_context_mismatch_and_writes_nothing`・`HZ101_saving_and_finalizing_an_addendum_with_another_patient_is_409_and_writes_nothing`・`REQ322_2_an_addendum_is_shown_only_with_its_own_original_not_with_other_records_of_the_same_patient_or_of_the_same_reading_patient`。追記DB `HZ101_a_direct_insert_of_an_addendum_with_a_patient_different_from_the_original_is_refused_by_the_foreign_key`・`HZ101_a_direct_insert_of_an_addendum_with_an_encounter_different_from_the_original_is_refused_by_the_trigger`。追記順 `HZ101_HZ103_HZ108_invariants_hold_for_a_random_order_of_addendum_operations`（種 548・5480・54800）。追記出入 `HZ101_an_export_whose_addendum_names_a_patient_different_from_its_original_is_refused_and_nothing_is_imported`。追記画面「HZ-101：［追記する］は、開いた受付・患者とカードの版で送る…」・「HZ-101：受付の違う記録が2行あるとき、2行目の［追記する］は2行目の記録・受付・版で送り…」（画面H）・「HZ-101：［この追記を取消にする］は、その追記の記録と最新の版、その行の受付で送り…」（画面H）。
+- まだ確かめていないこと：P1' の画面を P1 と読み違えて書くことは止められない（追記を取消して、正しい患者の記録に書き直す）。本物のブラウザの通し試験（設計メモ 11.2）はまだない（#658）。
+
+### HZ-148 元の記録だけを読み、追記を見落とす（M3-19）
+
+- 起こりうること：医師が過去の記録・受付ごとの記録を開いたとき、元の記録の下の追記（後から分かったアレルギーの聞き取りなど）に気づかずに判断する。
+- 害：後から分かった情報を使わずに処方・指示を決める。
+- 対策：追記は独立の行にせず、元の記録を開くといつも一緒に出す（受付ごとの一覧・過去の記録の一覧・版の一覧。`record-addenda.md` 7.2〜7.4）。元のカードに「追記あり（N件）」を出し、追記を書いた職員・確定の日時とともに元の本文の下に出す（AD-3）。看護師・管理栄養士も元の記録と一緒に読める。
+- 確かめている試験：追記API `REQ322_2_the_encounter_list_shows_the_addendum_under_the_original_and_not_as_its_own_row`・`REQ322_2_the_history_list_shows_addenda_under_the_original_and_hides_voided_ones_unless_asked`・`REQ322_2_the_version_list_of_the_original_names_its_addenda_and_the_version_list_of_the_addendum_names_the_original`・`REQ322_2_REQ701_nurses_and_dietitians_read_addenda_with_the_original_and_clerks_cannot`。追記画面「REQ-322-2：追記は元の記録のカードの中に「追記あり（N件）」と…」。
+- まだ確かめていないこと：期間・職種の絞り込みは元の行に当てるので、元が期間の外なら、期間の中に書いた追記も出ない（`record-addenda.md` 7.3 の【推測】）。画面H の追記の表示は、［追記する］・追記の取消の画面の試験で一緒に見ている（追記あり・取消した追記の件数）。
+
+### HZ-149 訂正の前の版に対して書いた追記を、訂正した版の文に対するものとして読む（M3-19）
+
+- 起こりうること：第1版に対して書いた追記を、元を訂正した後の第2版の文に対するものとして読む。
+- 害：追記が前提にしていた記述が訂正で変わっているのに気づかず、追記の意味を取り違える。
+- 対策：追記は書き始めたときの元の版（ID と番号）を持ち、版の表への複合の外部キーで縛る。作成のときに最新でない版を送ると 409 `version-not-latest`（`record-addenda.md` 3.4・6.1）。元の今の版より小さい版を指す追記には、見出しに「第M版に対して書いた追記です（今は第K版）」を出す（AD-4）。追記の下書きのカードの見出しと確定の確かめには、追記が実際に指す版を出し、元の今の版と違えば同じ注意を下書きの段にも出す（下書きを作った後に元が訂正された場合。`record-addenda.md` 14節の7）。
+- 確かめている試験：追記API `HZ103_an_addendum_on_a_version_that_is_not_the_latest_is_409_version_not_latest_without_content`・`REQ322_3_an_original_with_an_addendum_can_still_be_corrected_and_the_addendum_keeps_pointing_at_version_1`。追記DB `HZ103_a_direct_insert_of_an_addendum_pointing_at_an_unknown_or_foreign_version_or_with_a_broken_shape_is_refused`。追記画面「REQ-322-2：…元を後で訂正したら、追記が指す版を出す」・「HZ-149：下書きの見出しと確定の確かめは、元の今の版ではなく追記が指す版を出し…」。
+- まだ確かめていないこと：「指す版が元の最新の版」は DB では守らない（取り込みで第1版への追記が止まるため。5.3 の注）。アプリの作成の手順だけが守る。
+
+### HZ-150 取消した記録の下に有効な追記が残る（M3-19）
+
+- 起こりうること：別の患者に書いた記録を取消したのに、その記録に付けた追記が有効な記録として残る（取消と追記の作成が同時に走った場合を含む）。
+- 害：HZ-108 の害（別人の記録）が、追記の形で時系列に残る。
+- 対策：生きている追記（下書き・確定）がある元の記録は取消せない（409 `record-has-live-addenda`。追記の書き手が先に取消・破棄する。`record-addenda.md` 3.3 の V1・6.4）。DB でも、取消のトリガーが生きている追記を拒み、追記の INSERT のトリガーが取消した元を拒む。どちらも元の記録の勧告ロックを取るので、同時に走っても1件ずつになる（5.3）。取り込みでは、取消した元に生きた追記が残るファイルを拒む（`records.voided_original_has_live_addendum`）。画面は、有効な追記がある記録の［取消にする］で確かめを開かず、追記の書き手と状態を出す（AD-5）。
+- 確かめている試験：追記API `HZ108_an_original_with_a_live_addendum_cannot_be_voided_until_the_addendum_is_voided_or_discarded`・`HZ108_an_addendum_to_a_voided_record_is_409_record_voided`。追記DB `HZ108_a_direct_insert_of_a_voiding_of_an_original_with_a_live_addendum_is_refused_by_the_trigger`・`HZ108_concurrent_addendum_insert_then_voiding_of_the_original_the_voiding_waits_and_is_refused`・`HZ108_concurrent_voiding_of_the_original_then_addendum_insert_the_addendum_waits_and_is_refused`・`HZ108_a_direct_insert_of_an_addendum_to_a_voided_record_or_to_an_addendum_is_refused_by_the_trigger`。追記順（c）。追記出入 `HZ108_addenda_with_their_originals_and_voidings_round_trip_unchanged_in_the_import_order_of_the_design`・`HZ108_an_export_without_the_voiding_row_of_an_addendum_whose_original_is_voided_is_refused_and_nothing_is_imported`。追記画面「HZ-108：有効な追記（確定・他の医師の下書き）がある記録の［取消にする］は…」・「HZ-150：写す元に取消した追記があったときは、件数と「追記は写されません」を出す…」。書き直しの候補の件数は追記API `HZ150_rewrite_sources_carry_the_number_of_voided_addenda_of_each_voided_record`。
+- まだ確かめていないこと：追記の書き手が不在（非番・退職）だと、元の記録を取消せない（`record-addenda.md` 12節の1。`record-corrections.md` 15節の3 の見直しの条件に足した）。書き直し（RC メモ 6.4）では追記を写さない（12節の2）。暫定の対策として、書き直しの段（段W1）で写す元に取消した追記があった件数と「追記は写されません」を出す（14節の8）が、医師が読まずに写すことは止められない。本物のブラウザの通し試験（11.2）はまだない（#658）。
+
+### HZ-151 追記に書いた内容が会計に届くと思い込む（M3-19）
+
+- 起こりうること：医師が追記に「この検査も行った」と書き、指示（検査・処方）を足さずに終える。
+- 害：行った検査・処方が会計に載らない、または院内の指示の記録から漏れる。
+- 対策：追記は会計連携の事実（`IEncounterRecordFacts` の件数・時刻・`ChangeCount`）に数えず、受付の状態も動かさない（`record-addenda.md` 3.6・4.2）。追記の欄と確定の確かめに「会計に関わる内容（行った検査・処方など）は、追記ではなく指示で入れてください」を出す（AD-6）。
+- 確かめている試験：追記API `REQ505_1_finalizing_voiding_and_discarding_addenda_do_not_change_the_billing_facts_of_the_encounter_or_its_status`・`REQ322_1_an_addendum_can_be_finalized_on_another_day_and_while_a_prescription_or_order_draft_is_open_and_does_not_move_the_encounter`。追記画面「HZ-101：［追記する］は…」（注意の文）。
+- まだ確かめていないこと：注意を読まないことは止められない（対策の限界）。
+
+### HZ-152 誤って取消した病名を戻せず付け直せない、または「診察終了」の後は訂正でも戻せず病名ごと取消す（#470）
+
+- 起こりうること：(a) 付けた医師でない医師が、P1 の後の受診の「診察終了」の受付を開いたまま、同じ読みの P1' の画面と思い込んで（または重複と読み違えて）、P1 の正しい「2型糖尿病」（架空）を取消す。取消は戻らず、P1 に病名を付けられる受付（受付済み・診察中）がないので、次の受付まで付け直せない。(b) 取り違えた P1' の受付で、P1' に前からある正しい病名に誤って転帰「治癒」を付け、受付が「診察終了」になった後に気づく。訂正も版を足すのでできず、戻したい医師が病名ごとの取消に流れると、P1' の正しい病名まで消える。
+- 害：(a) その病名が今の病名・重複の知らせ・会計連携の送信から外れ、送り直すと病名の抜けた中途データになる（レセプトの病名漏れ）。看護師・管理栄養士の読み（REQ-407）からも消え、糖尿病のない患者として指導・処置の準備をしうる。(b) 誤った転帰のまま会計に送られ、P1' の病名が治癒に見える。病名ごと取消すと (a) と同じ害が P1' に起きる。
+- 対策：REQ-406 の19（取消の前に、患者の識別情報、病名と開始日、付けた受付の日と版の数・前からある病名であること、戻せないこと、付けられる受付がないこと、送った受付があることを示す。値はサーバーが返す）、REQ-406 の3・4・6（理由と区分、医師の見ている版だけ、受付・病名・要求の患者の照合）、13・15（送った後の取消の印と、送り直す前にレセコンの病名を確かめる示し）。
+- 確かめている試験：まだない（#470 の受入テストで置く）。
+- まだ確かめていないこと：19 の API と画面（U-5）の試験。戻す・付け直す流れは作らない（REQ-406 の「作らないもの」の1つ目・3つ目）。受付の状態の手での戻し（M3-16）までは ZERO の外での対応（医事職員がレセコンで病名を確かめる、医師が次の受付で付け直す・訂正する）で、M3-16 のチケットで処方（HZ-142、`prescriptions.md` 15.14 の2 の (b)）と一緒にこの場面の流れを決める。起こりやすさは `orders.md` の「外れていたら困る前提」の1・2 の実演で見る。
+
+### HZ-153 病名の取消を、正しい患者への病名の付け直しと思い込む（#470）
+
+- 起こりうること：取り違えた P1' の病名を取消しただけで、P1 に病名を付けたと思い込む。
+- 害：P1 の病名が欠け、会計連携の病名漏れ・病名のない患者として診療・指導が進む。
+- 対策：REQ-406 の11（区分「取り違え」の取消の後、「正しい患者の病名はまだ付いていない」と示す。正しい患者への付け直しは自動で行わず、取消した病名から別の患者へ写す操作も作らない。処方の HZ-137 と同じ形）。
+- 確かめている試験：まだない（#470 の受入テストで置く）。
+- まだ確かめていないこと：画面の示し（U-5）。P1 の受付が既に「診察終了」なら病名を付けられない（REQ-406 の「作らないもの」の2つ目。M3-16 まで ZERO の外）。
+
+### HZ-154 看護師・管理栄養士が、取り違えて付いた（まだ取消していない）病名で、別の人向けの処置・指導の準備をする（#470）
+
+- 起こりうること：医師が P1' に誤って付けた「慢性腎臓病」（架空）がまだ取消されていない間に、管理栄養士が REQ-407 で P1' の今の病名を読み、腎臓病の食事の指導を準備する。
+- 害：患者に合わない指導・処置が行われる。
+- 対策：取り違えの入口は医師の側の守り（HZ-125 の対策、REQ-406 の6）で減らし、気づいた後は REQ-406 の9 で今の病名から外れる。看護師・管理栄養士が読む病名は医師の読みと同じ今の病名だけ（REQ-407 の1・2）。
+- 確かめている試験：まだない（#470 の受入テストで置く）。
+- まだ確かめていないこと：取消すまでの間は防げない（医師の読みと同じ種類の残る危険。見る職種と場面が増える）。指導の依頼（REQ-412）の病名と今の病名の食い違いを示すかは決めていない。
+
+### HZ-155 取消・訂正した病名が、開いたままの看護師・管理栄養士の画面に読み直すまで残る（#470）
+
+- 起こりうること：管理栄養士が P1 の病名を開いたまま、医師が取り違えた病名を取消す・転帰を訂正する。画面は読み直すまで前の病名を出し続ける（検査の指示の HZ-508 と同じ形）。
+- 害：取消した病名・誤った転帰で指導・処置の準備をする。
+- 対策：まだ決めていない。取消・訂正の後の読み直しか、古い表示であることの示しを、#470 の設計メモと画面設計（U-5）で決め、REQ-407 の受入条件に足す（REQ-407 の「設計で決めること」）。
+- 確かめている試験：まだない。
+- まだ確かめていないこと：対策そのもの。医師の病名の画面でも、別の医師の取消が開いたままの画面に残るかを同じ設計で扱う。
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
@@ -1488,3 +1566,4 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-12：検査結果の取り込みと照合（#533）の HZ-520〜524 を足し、HZ-501 に結果の付いた指示の扱いを追記した。
 - 2026-12-13：PR #657 の画面の確認の必須の直しで、HZ-143 に対話の患者の見分けの行の画面の試験（M1）を、HZ-145 に選んだときの版の番号と今の版を並べて出す画面の試験（M2）を書き入れた。
 - 2026-12-13：#533 の PR #655 の臨床安全レビューの必須1・2で、HZ-520 の対策から自動の照合が比べないカナを外し、古い「途中で止まる」の記述を消し、HZ-525（指示より前の検体の手の結び付け）・HZ-526（一部の検査だけの報告）・HZ-527（使っていない確認する医師）・HZ-528（取消の後に残る結果・確認）・HZ-529（値の桁・単位）を足し、HZ-522 に `requestId` の使い回し（LR18a・LR18b）を結んだ。
+- 2026-12-14：#470 の要求の PR #741 の臨床安全レビューの必須1・推奨1〜3で、HZ-152（誤って取消した病名を戻せず付け直せない、診察終了の後は訂正でも戻せない）・HZ-153（取消を正しい患者への付け直しと思い込む）・HZ-154・HZ-155（看護師・管理栄養士の病名の読み）を足し、HZ-125 の「まだ確かめていないこと」を HZ-152・153 に結び、HZ-127 の対策に病名の取消の例外を書いた。HZ-147〜151 は記録の追記（#548、PR #656）が使うので飛ばした。

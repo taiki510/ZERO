@@ -101,6 +101,8 @@ const PERM = {
   billing: 'billing.operate.view',
   /** 過去の記録（画面H。docs/specs/record-history.md）。医師・看護師・管理栄養士。 */
   history: 'record.history.read.view',
+  /** 医師の記録を書く（画面H の追記の入口。#548 の AD-1。医師だけ。表示の補助で、最後はサーバーの 403）。 */
+  recordWrite: 'record.physician.write',
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
   appointments: 'appointment.manage.view',
   nutritionAppointments: 'appointment.manage.nutrition.view',
@@ -161,6 +163,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 診察画面（画面X。visit-flow.md 14.6節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [exam, setExam] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [examDirty, setExamDirty] = useState(false)
+  /** 過去の記録（画面H）の追記の下書きの書きかけ（#548）。 */
+  const [historyDirty, setHistoryDirty] = useState(false)
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [preinterview, setPreinterview] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
@@ -445,7 +449,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 ? `病名を確定できたかどうか分かっていません。${leave}、確かめるための［確定されたか確かめる］も消えます。先に病名のタブで［確定されたか確かめる］を押してください。`
                 : saved === 'disease-input'
                   ? `入れかけの病名があります（病名は確定するまで保存されません）。${leave}、入れた内容は失われます。`
-                  : `診察の記録の入力を、下書きとして保存できませんでした。${leave}、保存していない入力は失われます。`,
+                  : saved === 'addendum-input'
+                    ? `追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${leave}、入れた内容は失われます。`
+                    : `診察の記録の入力を、下書きとして保存できませんでした。${leave}、保存していない入力は失われます。`,
             proceed: () => {
               setExamDirty(false)
               proceed()
@@ -485,6 +491,22 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
+      // 過去の記録（画面H）の追記の下書きの書きかけ（追記の下書きは自動では保存しない。#548 の画面の確認の必須3）。
+      if (view === 'history' && historyDirty && opened !== null) {
+        const leave = action === 'logout' ? 'ログアウトすると' : '離れると'
+        setLeavePrompt({
+          action,
+          message:
+            target === undefined
+              ? `${opened.detail.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${leave}、入れた内容は失われます。`
+              : `${opened.detail.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${opened.detail.name}さんの画面を閉じて${target}を開くと、入れた内容は失われます。`,
+          proceed: () => {
+            setHistoryDirty(false)
+            proceed()
+          },
+        })
+        return
+      }
       if (patientDirty && opened !== null) {
         setLeavePrompt({
           action,
@@ -503,7 +525,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setCompare(false)
       proceed()
     },
-    [reg, compare, patientDirty, opened, view, examDirty],
+    [reg, compare, patientDirty, opened, view, examDirty, historyDirty],
   )
 
   /**
@@ -1094,7 +1116,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {view === 'history' &&
               opened !== null &&
               (can(PERM.history) ? (
-                <HistoryScreen key={`${opened.ref.patientId}:${opened.token}`} patient={opened.detail} accessReason={opened.ref.accessReason} />
+                <HistoryScreen key={`${opened.ref.patientId}:${opened.token}`} patient={opened.detail} accessReason={opened.ref.accessReason} canWriteAddendum={can(PERM.recordWrite)} onDirtyChange={setHistoryDirty} />
               ) : (
                 denied
               ))}

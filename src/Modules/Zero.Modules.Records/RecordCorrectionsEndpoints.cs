@@ -253,8 +253,8 @@ internal static partial class RecordsEndpoints
     // ---- 取消（6.3） ----
 
     private static async Task<IResult> VoidAsync(
-        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IUnitOfWork unitOfWork,
-        IAuditRecorder recorder, CancellationToken ct)
+        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
+        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         var now = await store.NowAsync(ct);
         var record = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == recordId, ct);
@@ -323,6 +323,13 @@ internal static partial class RecordsEndpoints
             {
                 ["versionNumber"] = latestDraft.VersionNumber,
             });
+        }
+
+        // 6の2. 生きている追記があれば 409（追記の書き手が先に取消・破棄する。record-addenda.md 3.3 の V1・6.4。取消のトリガーも拒む）。
+        if (await RefuseIfLiveAddendaAsync(store, staffDirectory, record.Id, ct) is { } liveAddenda)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return liveAddenda;
         }
 
         if (latest.Id != versionId.Value)
@@ -609,6 +616,16 @@ internal static partial class RecordsEndpoints
             items.Add((c.Record, c.Voiding, version));
         }
 
+        // 写す元に付いていた取消した追記の件数（書き直しは追記を写さないことを段W1 で知らせる。record-addenda.md 12節の2・14節の8、HZ-150）。
+        // 取消した元に生きた追記は残らない（取消のトリガー）ので、数えるのは取消した追記だけ。中身・書き手は返さない。
+        var sourceIds = items.Select(i => (RecordId?)i.Record.Id).ToList();
+        var voidedAddenda = (await (from a in store.Db.Records.AsNoTracking()
+                                    join x in store.Db.Voidings.AsNoTracking() on a.Id equals x.RecordId
+                                    where a.RecordType == RecordCodes.PhysicianAddendum && sourceIds.Contains(a.AddendumOfRecordId)
+                                    select a.AddendumOfRecordId).ToListAsync(ct))
+            .GroupBy(of => of!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
+
         var banners = await patients.GetBannersAsync(items.Select(i => i.Record.PatientId).Distinct().ToList(), ct);
         if (items.Count == 0)
         {
@@ -644,6 +661,7 @@ internal static partial class RecordsEndpoints
                     clinicalAt = i.Version.ClinicalAt,
                     voidedAt = i.Voiding.VoidedAt,
                     reason = i.Voiding.Reason,
+                    voidedAddendumCount = voidedAddenda.TryGetValue(i.Record.Id, out var n) ? n : 0,
                 };
             }).ToList(),
         };
@@ -708,8 +726,32 @@ internal static partial class RecordsEndpoints
         }
 
         var voiding = await store.VoidingOfAsync(record.Id, ct);
+
+        // 元の記録なら、結び付いた追記（確定した版のあるもの）の要約。中身は返さない（追記の中身は追記の recordId で版を開く。record-addenda.md 7.4）。
+        var addenda = await store.Db.Records.AsNoTracking().Where(a => a.AddendumOfRecordId == record.Id).ToListAsync(ct);
+        var addendumIds = addenda.Select(a => a.Id).ToList();
+        var addendumVersions = await store.Db.Versions.AsNoTracking().Where(v => addendumIds.Contains(v.RecordId)).ToListAsync(ct);
+        var addendumVoided = (await store.Db.Voidings.AsNoTracking().Where(x => addendumIds.Contains(x.RecordId)).Select(x => x.RecordId).ToListAsync(ct)).ToHashSet();
+        var addendumRows = addenda
+            .Select(a => (Addendum: a, Versions: addendumVersions.Where(v => v.RecordId == a.Id).ToList()))
+            .Where(x => x.Versions.Count > 0)
+            .OrderBy(x => x.Versions.Min(v => v.FinalizedAt)).ThenBy(x => x.Addendum.Id.Value)
+            .Select(x => (x.Addendum, Latest: x.Versions.MaxBy(v => v.VersionNumber)!))
+            .ToList();
+
         var names = await StaffRefsAsync(staffDirectory,
-            versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Append(record.Author).Concat(voiding is null ? [] : [voiding.VoidedBy]), ct);
+            versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Append(record.Author).Concat(voiding is null ? [] : [voiding.VoidedBy])
+                .Concat(addendumRows.Select(x => x.Latest.Author)), ct);
+        object? addendumOf = record.AddendumOfRecordId is { } of ? new { recordId = of.Value, versionNumber = record.AddendumOfVersionNumber } : null;
+        var addendaJson = addendumRows.Select(x => new
+        {
+            recordId = x.Addendum.Id.Value,
+            versionNumber = x.Latest.VersionNumber,
+            author = names(x.Latest.Author),
+            finalizedAt = x.Latest.FinalizedAt,
+            addendumOfVersionNumber = x.Addendum.AddendumOfVersionNumber,
+            status = addendumVoided.Contains(x.Addendum.Id) ? "voided" : "current",
+        }).ToList();
         var latestNumber = versions.Count == 0 ? 0 : versions[0].VersionNumber;
 
         object Row(RecordVersionRow v) => new
@@ -736,6 +778,8 @@ internal static partial class RecordsEndpoints
                 author = names(record.Author),
                 voiding = VoidingJson(voiding, names),
                 rewriteOf = record.RewriteOfRecordId is { } src ? new { recordId = src.Value } : null,
+                addendumOf,
+                addenda = addendaJson,
                 versions = versions.Select(Row).ToList(),
             };
         }
@@ -762,6 +806,7 @@ internal static partial class RecordsEndpoints
                 objective = one.Objective,
                 assessment = one.Assessment,
                 plan = one.Plan,
+                addendumOf,
             };
         }
 

@@ -418,7 +418,8 @@ describe('取消（6節・6.1。REQ-410 の3）', () => {
     show({ onSummary: (s) => summaries.push(s) })
     expect(await screen.findByText(/指示の日 2026\/11\/06（金）\s架空 一郎\s確定\s次回の受診時\s外注\s指示済み/)).toBeTruthy()
     expect(screen.getByText('血液：HbA1c、空腹時血糖')).toBeTruthy()
-    // タブの件数はパネルの effect から後で届くので、描画の後に待って確かめる（CI で先に読んで落ちた。#657）
+    // タブの件数はパネルの effect（描画の後に走る）から届く。findBy* は DOM が変わった時点で終わり、effect はその後の
+    // 別のタスクで走ることがあるので、描画の直後に読まず待って確かめる（CI で 'loading' を読んで落ちた。#657・#715）
     await waitFor(() => expect(summaries.at(-1)).toMatchObject({ kind: 'ok', due: 1 }))
     fireEvent.click(screen.getByRole('button', { name: '取消にする' }))
     const dialog = await screen.findByRole('dialog', { name: '検査の指示を取消にする' })
@@ -430,7 +431,9 @@ describe('取消（6節・6.1。REQ-410 の3）', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
     expect(await screen.findByText('2026/11/06（金）の受付で出した検査の指示を取消しました（11:02）。この受付の「本日の検査あり」には出なくなりました。')).toBeTruthy()
     expect(screen.getByText(/看護師の画面（本日の検査）と受付一覧は、読み直すまで前の内容のままです/)).toBeTruthy()
-    expect(screen.getByText('この受付に当たる、前の受付で出した検査の指示はありません')).toBeTruthy()
+    // 取消の知らせは応答のすぐ後に出し、一覧はその後の読み直しで変わる（別の描画になりうる）ので、読み直しの結果は待って確かめる（#715）
+    expect(await screen.findByText('この受付に当たる、前の受付で出した検査の指示はありません')).toBeTruthy()
+    expect(screen.queryByText(/指示の日 2026\/11\/06（金）/)).toBeNull()
     await waitFor(() => expect(summaries.at(-1)).toMatchObject({ kind: 'ok', due: 0 }))
     expect(calls.find((c) => c.url.endsWith('/cancel'))?.body).toMatchObject({ patientId: 'p-1', encounterId: 'e-old', expectedVersionId: 'lv-1', cause: 'other' })
   })

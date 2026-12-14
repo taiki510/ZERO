@@ -4,12 +4,16 @@
 // R4・R5 の refresh の口の遅れた応答と、7.1・7.2 の refresh の別の患者の応答は、時計を進める必要があるので background.test.tsx で確かめる。
 // どれも、患者A（架空）の応答を試験の側で止めたまま患者B（架空）を開き、Bの表示が出てから Aの応答を届け、Bの表示が変わらないことを見る。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it as vitestIt, vi } from 'vitest'
 import type { Session } from '../auth/session'
+import { settleTestBody, trackTestBody } from '../testing/leftoverTestBody'
 import { Workspace } from './Workspace'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
+
+/** 本体を trackTestBody で包む it。時間切れになった本体が、後の試験の画面と act に残らないようにする（#707。afterEach で終わりを待つ）。 */
+const it = (name: string, body: () => Promise<void> | void) => vitestIt(name, trackTestBody(body))
 
 const staff = { staffId: 's-1', displayName: '架空 医師' }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -145,8 +149,9 @@ const session: Session = {
   idleTimeoutSeconds: 600,
 }
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  await settleTestBody() // 時間切れの本体が残っていれば、空の画面で失敗して終わるのを待ってから次へ（#707）
   vi.unstubAllGlobals()
   window.localStorage.clear()
   window.sessionStorage.clear()
@@ -160,6 +165,18 @@ const nav = () => within(screen.getByRole('navigation', { name: '業務の行き
 function renderTab() {
   return render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
 }
+
+// ファイルごとの作業者で最初に Workspace を描き、役割で要素を探すときにだけかかる準備（React と画面の部品の最初の実行、
+// 役割の表の読み込み）を、1件目の試験の持ち時間から外す（#707）。手元では1件目だけが同じ流れの2件目の3倍ほど（0.34秒対0.12秒）
+// かかり、その差の半分ほどがこの準備だった。混んだ CI ではこの差が何十倍にも延び、1件目だけが時間切れになっていた。
+// 何も確かめない。持ち時間は試験と同じ 20 秒（既定の hookTimeout 10 秒では、1件目が受けていた混み方に足りない）。
+beforeAll(() => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 404 })))
+  renderTab()
+  nav()
+  cleanup()
+  vi.unstubAllGlobals()
+}, 20000)
 
 async function openByNumber(number: string, expectedName: RegExp) {
   fireEvent.click(nav().getByRole('button', { name: /患者を探す/ }))
@@ -184,9 +201,8 @@ async function expectAllergyOfB() {
 }
 
 describe('#89 遅れて届いた応答を捨てる：画面C（HZ-007。10.5節の表）', () => {
-  it.each(['write', 'conflict'] as const)(
-    'HZ007_late_reread_after_write_or_conflict_of_previous_patient_is_discarded(%s)：Aの書き込みの後の読み直しの応答が、Bを開いた後に届いても、Bの帯2・節K1 に出ない',
-    async (cause) => {
+  for (const cause of ['write', 'conflict'] as const) {
+    it(`HZ007_late_reread_after_write_or_conflict_of_previous_patient_is_discarded(${cause})：Aの書き込みの後の読み直しの応答が、Bを開いた後に届いても、Bの帯2・節K1 に出ない`, async () => {
       const heldA = holder()
       let writtenA = false
       fakeServer({
@@ -218,8 +234,8 @@ describe('#89 遅れて届いた応答を捨てる：画面C（HZ-007。10.5節�
       expect(banner().textContent).toBe(before.banner) // Bの内容と「HH:MM 時点」が変わらない
       expect(k1().textContent).toBe(before.k1)
       expect(k1().textContent).not.toContain('確認日 2026/11/02') // Aの「なし（確認済み）」の行
-    },
-  )
+    })
+  }
 
   it('HZ007_late_medical_open_response_of_previous_patient_is_discarded：Aの既往歴・他院の処方薬（7.2）の応答が、Bを開いた後に届いても、Bの節K2 に出ない', async () => {
     const heldA = holder()
