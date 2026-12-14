@@ -19,6 +19,7 @@ margin=$((sec / 2)); ((margin >= 1800)) || margin=1800
 limit=$((sec + margin)); ((limit <= ceil)) || limit=$ceil
 d="$HOME/.local/state/zero/cloud"
 mkdir -p "$d"
-rm -rf "$d"/notified-* "$d/usage" "$d/usage.lock" "$d/wrapup"
+# main-sync は、この後に scripts/cloud/sync-main.sh が作る（前の担当の記録を、この担当のものと取り違えないように消す。#791）
+rm -rf "$d"/notified-* "$d/usage" "$d/usage.lock" "$d/wrapup" "$d/main-sync"
 printf 'role=%s\nnumber=%s\nstarted=%s\ntimebox_sec=%s\nlimit_sec=%s\n' "$role" "$num" "$(date +%s)" "$sec" "$limit" >"$d/worker"
 echo "担当の記録を作りました：$role #$num、持ち時間 $((sec / 60))分、時間の上限 $((limit / 60))分"

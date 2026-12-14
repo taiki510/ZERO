@@ -29,10 +29,18 @@ if [[ "$started" =~ ^[0-9]+$ && "$limit" =~ ^[0-9]+$ ]] && (( $(date +%s) - star
 [[ -d "$d/notified-timebox" ]] && how="${how}持ち時間を過ぎた・"
 how="${how%・}"
 [[ -n "$how" ]] || how="持ち時間の中で終えた"
+# 作業コピー（担当を起こす前に scripts/cloud/sync-main.sh で最新の origin の main にそろえたか。#791）。
+# 記録は worker-start.sh が消し、sync-main.sh が作る
+ms="$d/main-sync"; [[ -f "$ms" ]] || ms=/dev/null
+case "$(get result "$ms")" in
+  synced) wc="origin の main（$(get main "$ms" | cut -c1-12)）にそろえてから担当を起こした（もとは $(get before "$ms" | cut -c1-12)）" ;;
+  stopped|failed) wc="origin の main にそろえられなかった（$(get reason "$ms")）。もとは $(get before "$ms" | cut -c1-12)" ;;
+  *) wc="そろえた記録がない（scripts/cloud/sync-main.sh を流していない）" ;;
+esac
 # 区切りの印があると、require-verify.sh は verify を通さずに終わらせる（PM が verify の有無を知る手がかり）
 [[ -e "$d/wrapup" ]] && how="${how}（区切ったので、verify を通さずに終えられる）"
 {
-  printf '【最終報告】%s（クラウドの担当）\nセッション：%s\n終わり方：%s\n\n' "$role" "$sid" "$how"
+  printf '【最終報告】%s（クラウドの担当）\nセッション：%s\n終わり方：%s\n作業コピー：%s\n\n' "$role" "$sid" "$how" "${wc//@/＠}"
   printf '%s\n' "$report" | sed -e 's/@/＠/g' -e 's/^/> /'
 } >"$body"
 if gh pr view "$num" --json number >/dev/null 2>&1; then
