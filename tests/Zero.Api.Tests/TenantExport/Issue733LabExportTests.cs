@@ -18,7 +18,8 @@ namespace Zero.Api.Tests.TenantExport;
 /// 実装の型はまだないので、運用者の手順（--export-tenant / --import-tenant）・HTTP の API・DB の表・書き出しのファイルだけを使う。
 /// 設計メモにない点で推測したもの（食い違えば、試験か設計メモのどちらかを直す）：
 /// <list type="bullet">
-/// <item>Q1 形の版：設計メモは「14（実装の時点の main の版の次）」。この試験を書いた時点の main はすでに版14（#530）なので、検査は版15以上、古い版は14以下として書いた（<see cref="PreviousFormatVersion"/>）。</item>
+/// <item>Q1 形の版：設計メモは「14（実装の時点の main の版の次）」。この試験を書いた時点の main はすでに版14（#530）なので、検査の版は「main の版 + 1」、古い版は main の版として書いた
+///    （<see cref="PreviousFormatVersion"/>）。#656（#548）が先に取り込まれて main が版15になったら、実装の PR でこの定数を15にする（そのままだと版の試験と古い版の試験が落ちて気づける）。</item>
 /// <item>Q2 拒んだときの出力は Issue447・Issue554 と同じ形（「ファイル の N 行目 の項目 X が規則 R に反しています」）。照らすのは「規則 R 」「F の N 行目」「項目 X 」の部分。</item>
 /// <item>Q3 古い版の目録の scope.excluded の orders_lab の行は、今の運用者の手順が書いている形（area と reason）に戻す。</item>
 /// <item>Q4 時点の職種は、職員を作る前の時刻ではどの職種も持たない（role.not_held_at_time）。版（finalizedBy）は DB の CHECK で指示の作成者に縛られ、作成者の職種は指示の作成の時点で先に確かめられるので、
@@ -31,7 +32,11 @@ namespace Zero.Api.Tests.TenantExport;
 [Trait("Status", "Pending")]
 public sealed class Issue733LabExportTests : TenantExportTestBase
 {
-    /// <summary>この試験を書いた時点の main の書き出しの形の版（#530 の版14）。検査を入れた版はこれより大きい。</summary>
+    /// <summary>
+    /// 実装を取り込む時点の main の書き出しの形の版。この試験を書いた時点は #530 の版14。検査を入れた版はこれの次（20.6 の「1つ上げて」）。
+    /// #656（#548、追記）が先に取り込まれて main が版15になったら、実装の PR でこの値を15に直す（古い版に直す <see cref="MakeVersionWithoutLab"/> も、その版の形に合わせる）。
+    /// 直し忘れると、版を確かめる試験（版が main の版 + 1）と古い版の試験が落ちる。
+    /// </summary>
     private const int PreviousFormatVersion = 14;
 
     private const string LabMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-lab-master-2026.12.1.json";
@@ -363,6 +368,80 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
             Assert.True(!output.Contains(fragment, StringComparison.Ordinal), $"出力に値が出た：{fragment}");
     }
 
+    /// <summary>場面の中の ID と受付番号・送付番号（出力に出してはならない値。20.8）。</summary>
+    private static IEnumerable<string> IdsOf(LbScenario x) =>
+        new[]
+        {
+            x.EA, x.EB, x.EC, x.O1, x.O2, x.O3, x.O4, x.O5, x.O6, x.O7, x.V1, x.V2, x.V3, x.V6, x.V7, x.R1, x.R2, x.R3, x.R4, x.R5, x.R6,
+            x.SetId, x.LongSetId, x.SourceId.ToString(), x.OtherSourceId.ToString(),
+            x.S.Setup.ClerkStaffId.ToString(), x.S.Setup.PhysicianStaff.StaffId.ToString(), x.S.AdminStaff1.StaffId.ToString(), x.S.AdminStaff2.StaffId.ToString(),
+            "A-1", "B-2", "C-3", "D-4", "E-5", "F-6", "G-7", "B-0001", "B-0002", "B-0003", "B-0004",
+        }.Concat(x.S.PatientIds).Concat(x.S.EncounterIds);
+
+    /// <summary>
+    /// 拒んだときの出力に、場面のすべての ID と受付番号（<paramref name="x"/>、別の医療機関の場面 <paramref name="cx"/>）と、細工で書き換えた値（<paramref name="tampered"/>）が出ない（20.8）。
+    /// 氏名・検査の値・ファイル名は <see cref="AssertNoValues"/> が照らす。
+    /// </summary>
+    private static void AssertNoIdsOrTamperedValues(string output, LbScenario x, LbScenario? cx, IEnumerable<string> tampered)
+    {
+        AssertNoValues(output, x);
+        foreach (var id in IdsOf(x))
+            Assert.True(!output.Contains(id, StringComparison.OrdinalIgnoreCase), $"出力に場面の ID・番号が出た：{id}");
+        if (cx is not null)
+            foreach (var id in IdsOf(cx).Where(id => id.Length > 8))
+                Assert.True(!output.Contains(id, StringComparison.OrdinalIgnoreCase), $"出力に別の医療機関の場面の ID が出た：{id}");
+        foreach (var value in tampered)
+            Assert.True(!output.Contains(value, StringComparison.Ordinal), $"出力に細工で書き換えた値（または書き換えた行の ID）が出た：{value}");
+    }
+
+    /// <summary>
+    /// 細工した書き出しを元の書き出しと比べ、出力に出てはならない値を集める（20.8）：書き換えた行の ID（GUID の形の文字。細工の前と後）と、
+    /// 書き換えた項目の前と後の文字（4文字以上。制御文字・書式の文字を除いた形も）。数と真偽は行の番号などと紛れるので照らさない。
+    /// </summary>
+    private static List<string> TamperedValuesOf(string original, string tampered)
+    {
+        var values = new List<string>();
+        void AddText(JsonNode? node)
+        {
+            if (node is not JsonValue v || v.GetValueKind() != System.Text.Json.JsonValueKind.String) return;
+            var text = v.GetValue<string>();
+            var visible = new string(text.Where(c => !char.IsControl(c) && CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.Format).ToArray());
+            foreach (var candidate in new[] { text, visible })
+                if (candidate.Length >= 4) values.Add(candidate);
+        }
+
+        void AddIds(JsonObject row)
+        {
+            foreach (var (_, node) in row)
+                if (node is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.String && Guid.TryParse(v.GetValue<string>(), out _))
+                    values.Add(v.GetValue<string>());
+        }
+
+        foreach (var file in FilesOf(tampered).Where(p => p.EndsWith(".ndjson", StringComparison.Ordinal)))
+        {
+            var path = Path.Combine(original, file);
+            if (File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(Path.Combine(tampered, file)))) continue;
+            var before = File.Exists(path) ? RowsOf(original, file) : [];
+            var after = RowsOf(tampered, file);
+            for (var i = 0; i < after.Count; i++)
+            {
+                var row = after[i];
+                if (before.Any(b => JsonNode.DeepEquals(b, row))) continue;
+                var old = row["id"] is { } id ? before.FirstOrDefault(b => JsonNode.DeepEquals(b["id"], id)) : (i < before.Count ? before[i] : null);
+                AddIds(row);
+                if (old is not null) AddIds(old);
+                foreach (var (name, node) in row)
+                {
+                    if (old is not null && JsonNode.DeepEquals(old[name], node)) continue;
+                    AddText(node);
+                    if (old is not null) AddText(old[name]);
+                }
+            }
+        }
+
+        return values;
+    }
+
     // ======================= 1. 往復（受入条件1・4・7） =======================
 
     [Fact]
@@ -437,7 +516,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         var folder = await ExportOkAsync(x.S.Tenant);
         var manifest = ManifestOf(folder);
 
-        Assert.True((int)manifest["formatVersion"]! > PreviousFormatVersion, $"形の版が上がっていない（20.6。main の版 {PreviousFormatVersion} の次）");
+        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 1, $"形の版が main の版 {PreviousFormatVersion} の次になっていない（20.6）：{manifest["formatVersion"]}");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).ToArray();
         Assert.DoesNotContain("orders_lab", excluded);
         Assert.DoesNotContain(manifest["externalReferences"]!.AsArray(), r => ((string?)r!["target"] ?? "").StartsWith("orders.lab", StringComparison.Ordinal));
@@ -574,7 +653,8 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     public async Task Lab_Import_StopsBeforeWritingWhenTheLabMasterReferenceIsWrong(string tamper, string rule)
     {
         var x = await SeedLbScenarioAsync();
-        var folder = Clone(await ExportOkAsync(x.S.Tenant));
+        var original = await ExportOkAsync(x.S.Tenant);
+        var folder = Clone(original);
         string file;
         int line;
         switch (tamper)
@@ -602,7 +682,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         Assert.True(output.Contains($"{file} の {line} 行目", StringComparison.Ordinal), $"{tamper}：{file} の {line} 行目が出ない（出力：{output}）");
         Assert.DoesNotContain("2099.01.1", output, StringComparison.Ordinal); // 出典・版の文字は出さない（20.8）
         await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: false); // (M) は医療機関を作る前に止まる
-        AssertNoValues(output, x);
+        AssertNoIdsOrTamperedValues(output, x, null, TamperedValuesOf(original, folder));
     }
 
     // ======================= 4. 細工（受入条件5。20.5 の規則ごと、HZ-308 の検査の行） =======================
@@ -680,6 +760,8 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     [InlineData("v13_reference_low_as_a_json_number", "value.invalid")]
     [InlineData("v14_source_with_unknown_format", "value.invalid")]
     [InlineData("v15_report_patient_number_text_empty_string", "value.invalid")]
+    [InlineData("v16_import_sender_batch_id_with_rlo_and_control_character", "value.invalid")]
+    [InlineData("v17_import_sender_batch_id_33_characters", "value.invalid")]
     // 別の医療機関の ID
     [InlineData("t1_order_patient_and_encounter_of_another_tenant", "reference.missing")]
     [InlineData("t2_link_patient_of_another_tenant", "reference.missing")]
@@ -713,7 +795,8 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         if (field is not null) Assert.True(output.Contains($"項目 {field} ", StringComparison.Ordinal), $"{tamper}：項目 {field} が出ない（出力：{output}）");
         Assert.DoesNotContain("PostgresException", output, StringComparison.Ordinal); // DB の外部キー・トリガーより先に、アプリの確かめが止める（20.8）
         await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: true);
-        AssertNoValues(output, x);
+        // 出力に、場面のすべての ID と受付番号・別の医療機関の場面の ID・細工で書き換えた値と書き換えた行の ID を出さない（20.8）
+        AssertNoIdsOrTamperedValues(output, x, cx, TamperedValuesOf(folder, tampered));
         if (cx is not null)
             AssertLabSnapshotsEqual(cBefore!, await LabSnapshotAsync(target.Database, cx.S.Tenant.Id), "拒んだ取り込みの後の C");
     }
@@ -949,9 +1032,14 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
             case "v7_cancellation_reason_with_control_character":
                 return ([CancellationFile], Edit(f, CancellationFile, r => (string?)r["labOrderId"] == x.O3, r => r["reason"] = "取消\u0007の理由"), "reason");
             case "v8_link_reason_with_control_character":
-                return ([LinkFile], Edit(f, LinkFile, r => (string?)r["reportId"] == x.R6, r => r["reason"] = "理由\u001B"), "reason");
+                return ([LinkFile], Edit(f, LinkFile, r => (string?)r["reportId"] == x.R6, r => r["reason"] = "前日の検体\u001Bを当てた（試験）"), "reason");
             case "v9_unlink_reason_with_control_character":
-                return ([UnlinkFile], Edit(f, UnlinkFile, r => (string?)r["reportId"] == x.R2, r => r["reason"] = "理由\u0000"), "reason");
+                return ([UnlinkFile], Edit(f, UnlinkFile, r => (string?)r["reportId"] == x.R2, r => r["reason"] = "見直しの\u0000ため（試験）"), "reason");
+            case "v16_import_sender_batch_id_with_rlo_and_control_character":
+                // 送付番号は 4.2 の5 の書式（^[A-Za-z0-9-]{1,32}\z）。結果のファイルの入口では拒まれる、向きを変える文字と制御文字を混ぜた（20.5 の (V)）
+                return ([ImportFile], Edit(f, ImportFile, r => (string?)r["id"] == (string?)Report(x.R3)["importId"], r => r["senderBatchId"] = "B-00\u202E02\u0007X"), "senderBatchId");
+            case "v17_import_sender_batch_id_33_characters":
+                return ([ImportFile], Edit(f, ImportFile, r => (string?)r["id"] == (string?)Report(x.R3)["importId"], r => r["senderBatchId"] = "B" + new string('9', 32)), "senderBatchId");
             case "v10_set_name_51_characters":
                 return ([SetFile], Edit(f, SetFile, r => (string?)r["id"] == x.LongSetId, r => r["name"] = string.Concat(Enumerable.Repeat("脂", 51))), "name");
             case "v11_source_name_61_characters":
@@ -994,7 +1082,8 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     {
         // 値の数は書き出さない（20.4）。valueNumeric の項目を足した行（文字 7.40 に数 74）は、知らない項目として何も書かずに拒む
         var x = await SeedLbScenarioAsync();
-        var folder = Clone(await ExportOkAsync(x.S.Tenant));
+        var original = await ExportOkAsync(x.S.Tenant);
+        var folder = Clone(original);
         var line = Edit(folder, ResultFile, r => (string?)r["valueText"] == "7.40", r => r["valueNumeric"] = "74.000000");
         var target = await NewTargetAsync();
         var (exit, output) = await ImportAsync(target, folder);
@@ -1002,7 +1091,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         Assert.True(output.Contains($"{ResultFile} の {line} 行目", StringComparison.Ordinal), $"行の番号が出ない（出力：{output}）");
         Assert.Contains("valueNumeric", output, StringComparison.Ordinal);
         await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: true);
-        AssertNoValues(output, x);
+        AssertNoIdsOrTamperedValues(output, x, null, TamperedValuesOf(original, folder));
     }
 
     // ======================= 4b. 拒まないこと（20.9 の4 の (iv)。(i)(ii)(iii)(v) は往復の場面にある） =======================
@@ -1172,7 +1261,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         var (refusedExit, refusedOutput) = await ImportAsync(refused, lying);
         Assert.True(refusedExit != 0, "古い版を名乗って検査のファイルを持つ書き出しが取り込まれた");
         await AssertNothingWrittenAsync(refused, x.S.Tenant, tenantCreated: false);
-        AssertNoValues(refusedOutput, x);
+        AssertNoIdsOrTamperedValues(refusedOutput, x, null, []);
     }
 
     // ======================= 8. 乱数で操作の順番を入れ替えても成り立つ（design-and-verification.md の3.5） =======================
