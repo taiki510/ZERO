@@ -219,6 +219,7 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
     /// <summary>
     /// ファイルにどれかの並びが含まれるか。印より短いもの（大きさ 0 と見えるソケット・名前付きパイプを含む。開くと止まりうる）は開かない。
     /// 数える間に消えたもの・読む権限のないもの（ほかの利用者のもの。この試験のプロセスが作ったものは読める）は飛ばす。
+    /// ほかが占有して書いている途中のもの（開けずに IOException になる）は、少し待って開き直し、それでも開けなければ飛ばす（<see cref="OpenForScan"/>）。
     /// </summary>
     private static bool ContainsAny(string path, byte[][] patterns)
     {
@@ -229,7 +230,8 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
             // 大きなファイルでも記憶に載せきらないよう、区切って読む（区切りをまたぐ並びのため、前の区切りの末尾を重ねる）
             var overlap = patterns.Max(p => p.Length) - 1;
             var buffer = new byte[(1 << 20) + overlap];
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = OpenForScan(path);
+            if (stream is null) return false;
             var kept = 0;
             int read;
             while ((read = stream.Read(buffer, kept, buffer.Length - kept)) > 0)
@@ -245,6 +247,32 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 読むために開く。.NET は Linux でファイルを開くとき助言のロック（flock）をかけ、FileShare.None で開いた書き手は占有のロックを持つので、
+    /// その間はこちらの共有のロックが取れず IOException（"being used by another process"）になる（#726 のレビュー）。
+    /// 並行に動く書き出しの試験（PortableFiles.CreateOwnerOnlyFile・FhirExport.WriteOwnerOnlyAsync。どちらも FileShare.None）や、
+    /// 同じ仮想マシンのほかのプロセスが書いている途中の一時ファイルがこれに当たる。書き終われば閉じるので、少し待って開き直す（合わせて最大およそ 5 秒）。
+    /// それでも開けないものは飛ばして null を返す。飛ばすのは占有のロックを持ち続けるものだけで、.NET で占有のロックを取るのは FileShare.None で開いたときだけ。
+    /// src で FileShare.None を使うのは上の書き出しの2か所（取り込みの経路にない）だけで、取り込みの後に閉じずに残ったファイルも、占有でなければ開いて確かめる。
+    /// 消えたもの・フォルダが消えたもの（IOException の派生）と、権限がないもの（UnauthorizedAccessException）は、開き直さず呼び出し元の catch に任せる。
+    /// </summary>
+    private static FileStream? OpenForScan(string path)
+    {
+        const int attempts = 100;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            }
+            catch (IOException e) when (e.GetType() == typeof(IOException))
+            {
+                if (attempt >= attempts) return null;
+                Thread.Sleep(50);
+            }
         }
     }
 }
