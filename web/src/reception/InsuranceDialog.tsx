@@ -321,7 +321,7 @@ export function InsuranceDialog({ row, onClose }: Props) {
           </p>
           {viewOnly && <p className="field-hint">保険の記録を見る権限がないため、選んだ保険と資格確認の記録は出していません。</p>}
           {!viewOnly && (
-            <>
+            <div className="confirm-content" tabIndex={0} aria-label="保険の選択と資格確認">
               <section aria-label="今の選択">
                 <h3>この受付で使う保険（今の選択）</h3>
                 {loaded.encounter.selection === null || loaded.encounter.selection.members.length === 0 ? (
@@ -491,7 +491,7 @@ export function InsuranceDialog({ row, onClose }: Props) {
                   </ul>
                 </section>
               )}
-            </>
+            </div>
           )}
         </>
       )}
