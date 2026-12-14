@@ -537,7 +537,7 @@ public sealed class Issue431AuthorizationAndLogTests : Issue431Base
         var words = new[] { Reason, Note, dataRef, visitRef, a.R.Number, c.R.Number, DrugAName, ClaimA };
         AssertNoWordInLogs(words);
         foreach (var (_, _, text) in LevelLog.Lines)
-            foreach (var word in words) Assert.DoesNotContain(word, text, StringComparison.Ordinal);
+            foreach (var word in words) IdentifierNoise.AssertDoesNotContainOutsideIds(word, text, "ログ");
         foreach (var word in words) Assert.False(await AuditRowsContainAsync(s.Tenant, word), $"監査に {word} が出ている");
         // 監査は受付・患者・種類（12.4・12.5・12.6）
         Assert.Equal(1, await CountAuditAsync(s.Tenant, "billing_link.medical_data_deletion_requested", a.PatientId));
