@@ -26,8 +26,6 @@ internal static class LabOrdersEndpoints
 
     private const int MaxItems = 50;
 
-    private const int MaxReasonLength = 500;
-
     public static void Map(IEndpointRouteBuilder api)
     {
         api.MapGet("/order-masters/lab-tests", SearchTestsAsync).RequireOperation(Operation.OrderConfirmView);
@@ -259,7 +257,7 @@ internal static class LabOrdersEndpoints
 
         var input = RequestBody.Read(body, "name", "displayOrder", "active", "items");
         var name = (input.String("name", "セットの名前が正しくありません") ?? "").Trim();
-        if (name.Length is < 1 or > 50 || name.Any(char.IsControl))
+        if (!LabTextRules.IsValidSetName(name))
         {
             input.Errors["name"] = ["セットの名前は1〜50文字で入れてください"];
         }
@@ -827,7 +825,7 @@ internal static class LabOrdersEndpoints
         }
 
         var reason = input.String("reason", "取消の理由を入れてください") ?? "";
-        if (reason.Trim().Length == 0 || reason.Length > MaxReasonLength || reason.Any(c => char.IsControl(c) && c is not ('\n' or '\t' or '\r')))
+        if (!LabTextRules.IsValidCancellationReason(reason))
         {
             input.Errors["reason"] = ["取消の理由を500文字以内で入れてください"];
         }

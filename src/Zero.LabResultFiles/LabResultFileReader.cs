@@ -25,7 +25,7 @@ public static class LabResultFileReader
 
     private static readonly string[] TrailerFields = ["recordType", "resultRowCount"];
 
-    private static readonly DateOnly MinBirthDate = new(1900, 1, 1);
+    private static readonly DateOnly MinBirthDate = LabResultFieldRules.MinBirthDate;
 
     /// <summary>ファイル全体を読み、4節のすべての決まりを確かめる。</summary>
     /// <param name="file">ファイルのバイト列（上限は <see cref="LabResultFileLimits.MaxFileBytes"/>）。</param>
@@ -499,56 +499,13 @@ public static class LabResultFileReader
         return null;
     }
 
-    private static bool InvisibleOrControl(string value)
-    {
-        foreach (var rune in value.EnumerateRunes())
-        {
-            var v = rune.Value;
-            if (v < 0x20 || (v >= 0x7F && v <= 0x9F) || v == '"')
-            {
-                return true;
-            }
+    // 欄の決まりと数の変換は LabResultFieldRules の1か所に置き、書き出しの取り込みと共有する（tenant-export.md 20.3）。
+    private static bool InvisibleOrControl(string value) => LabResultFieldRules.HasForbiddenCharacter(value);
 
-            var category = Rune.GetUnicodeCategory(rune);
-            if (category is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
-            {
-                return true;
-            }
-        }
+    private static int CharacterCount(string value) => LabResultFieldRules.CharacterCount(value);
 
-        return false;
-    }
-
-    /// <summary>文字の数（Unicode の符号位置の数。DB の char_length と同じ数え方）。</summary>
-    private static int CharacterCount(string value)
-    {
-        var count = 0;
-        foreach (var unused in value.EnumerateRunes())
-        {
-            count++;
-        }
-
-        return count;
-    }
-
-    private static bool IsAsciiPattern(string value, int min, int max, bool upper, bool lower, bool digit, bool hyphen)
-    {
-        if (value.Length < min || value.Length > max)
-        {
-            return false;
-        }
-
-        foreach (var c in value)
-        {
-            var ok = (upper && c is >= 'A' and <= 'Z') || (lower && c is >= 'a' and <= 'z') || (digit && c is >= '0' and <= '9') || (hyphen && c == '-');
-            if (!ok)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    private static bool IsAsciiPattern(string value, int min, int max, bool upper, bool lower, bool digit, bool hyphen) =>
+        LabResultFieldRules.IsAsciiPattern(value, min, max, upper, lower, digit, hyphen);
 
     private static bool TryParseDate(string value, out DateOnly date) =>
         value.Length == 10 && DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date) || Fail(out date);
@@ -581,52 +538,5 @@ public static class LabResultFileReader
         return true;
     }
 
-    /// <summary>
-    /// 数の書式 ^-?(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?\z（4.3 の14）を手で確かめ、通ったものだけを decimal にする。
-    /// 指数・桁区切り・全角の数字・+・&lt; を許さない（正規表現の $ の教訓を避けるため、終わりまで1文字ずつ見る）。
-    /// </summary>
-    private static bool TryParseNumber(string value, out decimal number)
-    {
-        number = 0;
-        var i = 0;
-        if (i < value.Length && value[i] == '-')
-        {
-            i++;
-        }
-
-        var intStart = i;
-        while (i < value.Length && value[i] is >= '0' and <= '9')
-        {
-            i++;
-        }
-
-        var intLength = i - intStart;
-        if (intLength == 0 || intLength > 9 || (intLength > 1 && value[intStart] == '0'))
-        {
-            return false;
-        }
-
-        if (i < value.Length)
-        {
-            if (value[i] != '.')
-            {
-                return false;
-            }
-
-            i++;
-            var fracStart = i;
-            while (i < value.Length && value[i] is >= '0' and <= '9')
-            {
-                i++;
-            }
-
-            var fracLength = i - fracStart;
-            if (fracLength is 0 or > 6 || i != value.Length)
-            {
-                return false;
-            }
-        }
-
-        return decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out number);
-    }
+    private static bool TryParseNumber(string value, out decimal number) => LabResultFieldRules.TryParseNumber(value, out number);
 }

@@ -1,0 +1,1529 @@
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Portability;
+using Zero.LabResultFiles;
+using Zero.Modules.Access;
+using Zero.Modules.Patients;
+using Zero.Modules.Reception;
+
+namespace Zero.Modules.Orders;
+
+/// <summary>
+/// 検査の指示・検査のセット・検査結果（tenant-export.md 20節、#733）。15の表を書き出し、検査マスタの行は書き出さずに、指示の行の版を出典と版の文字で書く（ADR-0039）。
+/// 取り込みでは、20.5 の (V)(A)・時点の職種・(O)(R)(L) を 20.5 の確かめる順で確かめてから、20.2 の入れる順に入れる（DB のトリガーが元の操作の順にしか通さない）。
+/// 拒む理由には、ファイル・行の番号・項目・規則の符号だけを出し、値（患者・氏名・検査の値・ファイル名・受付番号・ID）は出さない（20.8）。
+/// </summary>
+internal sealed partial class OrdersPortableSection
+{
+    private const int LabSince = OrdersPortability.LabSinceFormatVersion;
+
+    internal static readonly PortableItemType LabSet = new("orders.lab_set", "orders/lab_set.ndjson",
+        ["id", "name", "displayOrder", "active", "updatedAt", "updatedBy"], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabSetItem = new("orders.lab_set_item", "orders/lab_set_item.ndjson",
+        ["setId", "itemNo", "testCode"], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabOrder = new("orders.lab_order", "orders/lab_order.ndjson",
+        ["id", "patientId", "encounterId", "serviceDate", "author", "createdAt", "createRequestId"], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabContent = new("orders.lab_order_content", "orders/lab_order_content.ndjson",
+        ["id", "labOrderId", "patientId", "orderServiceDate", "timing", "scheduledOn", "destination", "complete", "createdAt", "createdBy"], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabItem = new("orders.lab_order_item", "orders/lab_order_item.ndjson",
+        ["contentId", "itemNo", "testMasterSource", "testMasterVersion", "testCode", "testName"], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabDraft = new("orders.lab_order_draft", "orders/lab_order_draft.ndjson",
+        ["labOrderId", "versionNumber", "patientId", "author", "contentId", "revision", "lastDraftedAt", "finalizedVersionId", "discardedAt", "discardedBy"],
+        SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabVersion = new("orders.lab_order_version", "orders/lab_order_version.ndjson",
+    [
+        "id", "labOrderId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "contentId", "author", "finalizedBy", "finalizedAt",
+        "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion",
+    ], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabCancellation = new("orders.lab_order_cancellation", "orders/lab_order_cancellation.ndjson",
+    [
+        "labOrderId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
+    ], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabSource = new("orders.lab_result_source", "orders/lab_result_source.ndjson",
+        ["id", "code", "name", "format", "active", "updatedAt", "updatedBy"], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabImport = new("orders.lab_result_import", "orders/lab_result_import.ndjson",
+    [
+        "id", "sourceId", "fileSha256", "fileSize", "fileName", "senderBatchId", "fileCreatedAt", "resultRowCount", "reportCount", "newReportCount", "linkedCount",
+        "unmatchedCount", "duplicateReportCount", "importedBy", "importedAt", "requestId",
+    ], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabReport = new("orders.lab_report", "orders/lab_report.ndjson",
+    [
+        "id", "sourceId", "accessionNo", "importId", "orderRefText", "patientNumberText", "subjectName", "subjectNameKana", "subjectBirthDate", "subjectSex",
+        "collectedOn", "reportedOn", "contentSha256", "initialOutcome", "unmatchedReason",
+    ], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabResult = new("orders.lab_result", "orders/lab_result.ndjson",
+    [
+        "id", "reportId", "itemCode", "itemName", "versionNumber", "valueKind", "valueText", "unit", "referenceLow", "referenceHigh", "referenceText", "labFlag",
+        "importId",
+    ], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabLink = new("orders.lab_result_link", "orders/lab_result_link.ndjson",
+    [
+        "id", "reportId", "linkNo", "patientId", "labOrderId", "reviewerStaffId", "method", "demographicsVersion", "identityDiffer", "reason", "linkedBy", "linkedAt",
+        "requestId",
+    ], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabUnlink = new("orders.lab_result_unlink", "orders/lab_result_unlink.ndjson",
+        ["linkId", "reportId", "patientId", "reason", "unlinkedBy", "unlinkedAt", "requestId"], SinceFormatVersion: LabSince);
+
+    internal static readonly PortableItemType LabRejection = new("orders.lab_result_import_rejection", "orders/lab_result_import_rejection.ndjson",
+        ["id", "code", "lineNo", "fieldName", "accessionNo", "fileSize", "fileSha256", "rejectedBy", "rejectedAt"], SinceFormatVersion: LabSince);
+
+    /// <summary>取り込み先の ZERO が読める結果のファイルの形式（DB の CHECK と同じ。20.2）。</summary>
+    private const string KnownLabFormat = "zero-fictional-v1";
+
+    private static readonly string[] LabFlags = ["", "H", "L", "HH", "LL", "A", "P"];
+
+    private static readonly string[] UnmatchedReasons =
+    [
+        "no-order-ref", "order-ref-invalid", "patient-number-missing", "patient-number-invalid", "order-not-found", "patient-not-found", "patient-order-mismatch",
+        "order-not-finalized", "order-cancelled", "demographics-mismatch", "collected-before-order",
+    ];
+
+    // ---- 書き出し（20.4） ----
+
+    private async Task ExportLabAsync(IPortableWriter writer, CancellationToken cancellationToken)
+    {
+        await Write(writer, LabSet, """
+            SELECT id, name, display_order, active, updated_at, updated_by FROM orders.lab_set WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await Write(writer, LabSetItem, """
+            SELECT set_id, item_no, test_code FROM orders.lab_set_item WHERE tenant_id = @tenant ORDER BY set_id, item_no
+            """, cancellationToken);
+        await Write(writer, LabOrder, """
+            SELECT id, patient_id, encounter_id, service_date, author, created_at, create_request_id FROM orders.lab_order WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        // 下書き・版から指されていない、途中の保存の中身も書き出す（20.4）。
+        await Write(writer, LabContent, """
+            SELECT id, lab_order_id, patient_id, order_service_date, timing, scheduled_on, destination, complete, created_at, created_by
+            FROM orders.lab_order_content WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        // content_complete は中身の complete の写しなので書かない。検査の版は版の ID ではなく出典と版の文字で書く。
+        await Write(writer, LabItem, """
+            SELECT i.content_id, i.item_no, r.source, r.version, i.test_code, i.test_name
+            FROM orders.lab_order_item i
+            JOIN orders.master_release r ON r.tenant_id = i.tenant_id AND r.id = i.test_release_id
+            WHERE i.tenant_id = @tenant ORDER BY i.content_id, i.item_no
+            """, cancellationToken);
+        await Write(writer, LabDraft, """
+            SELECT lab_order_id, version_number, patient_id, author, content_id, revision, last_drafted_at, finalized_version_id, discarded_at, discarded_by
+            FROM orders.lab_order_draft WHERE tenant_id = @tenant ORDER BY lab_order_id, version_number
+            """, cancellationToken);
+        // content_complete は CHECK で常に真なので書かない（取り込みで中身から入れる）。
+        await Write(writer, LabVersion, """
+            SELECT id, lab_order_id, patient_id, version_number, supersedes_version_id, correction_reason, content_id, author, finalized_by, finalized_at,
+                   finalized_from_revision, finalize_request_id, patient_demographics_version
+            FROM orders.lab_order_version WHERE tenant_id = @tenant ORDER BY lab_order_id, version_number
+            """, cancellationToken);
+        await Write(writer, LabCancellation, """
+            SELECT lab_order_id, patient_id, author, cancelled_version_id, cancelled_version_number, cause, reason, cancelled_by, cancelled_at, cancel_request_id
+            FROM orders.lab_order_cancellation WHERE tenant_id = @tenant ORDER BY lab_order_id
+            """, cancellationToken);
+        await Write(writer, LabSource, """
+            SELECT id, code, name, format, active, updated_at, updated_by FROM orders.lab_result_source WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await Write(writer, LabImport, """
+            SELECT id, source_id, file_sha256, file_size, file_name, sender_batch_id, file_created_at, result_row_count, report_count, new_report_count, linked_count,
+                   unmatched_count, duplicate_report_count, imported_by, imported_at, request_id
+            FROM orders.lab_result_import WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await Write(writer, LabReport, """
+            SELECT id, source_id, accession_no, import_id, order_ref_text, patient_number_text, subject_name, subject_name_kana, subject_birth_date, subject_sex,
+                   collected_on, reported_on, content_sha256, initial_outcome, unmatched_reason
+            FROM orders.lab_report WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        // value_numeric は届いた文字の写しなので書かない（取り込みで valueText から部品の変換で作る。HZ-529）。基準範囲は numeric(15,6) の文字（小数点以下6桁）。
+        await Write(writer, LabResult, """
+            SELECT id, report_id, item_code, item_name, version_number, value_kind, value_text, unit, reference_low::text, reference_high::text, reference_text, lab_flag,
+                   import_id
+            FROM orders.lab_result WHERE tenant_id = @tenant ORDER BY report_id, item_code COLLATE "C", version_number
+            """, cancellationToken);
+        await Write(writer, LabLink, """
+            SELECT id, report_id, link_no, patient_id, lab_order_id, reviewer_staff_id, method, demographics_version, identity_differ, reason, linked_by, linked_at,
+                   request_id
+            FROM orders.lab_result_link WHERE tenant_id = @tenant ORDER BY report_id, link_no
+            """, cancellationToken);
+        await Write(writer, LabUnlink, """
+            SELECT link_id, report_id, patient_id, reason, unlinked_by, unlinked_at, request_id FROM orders.lab_result_unlink WHERE tenant_id = @tenant ORDER BY link_id
+            """, cancellationToken);
+        await Write(writer, LabRejection, """
+            SELECT id, code, line_no, field_name, accession_no, file_size, file_sha256, rejected_by, rejected_at
+            FROM orders.lab_result_import_rejection WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+    }
+
+    // ---- 何かを書く前の確かめ：マスタの参照（20.5 の (M)） ----
+
+    private static void ValidateLabReferences(IPortableReader reader, HashSet<(string Kind, string Source, string Version)> known)
+    {
+        foreach (var row in reader.Rows(LabItem))
+        {
+            if (!known.Contains(("lab", row.Text("testMasterSource"), row.Text("testMasterVersion"))))
+            {
+                throw row.Violation("testMasterVersion", "reference.missing");
+            }
+        }
+    }
+
+    // ---- 取り込み（20.5・20.7） ----
+
+    private sealed record LbSetIn(PortableRow Row, Guid Id, string Name, short DisplayOrder, bool Active, DateTime UpdatedAt, StaffId UpdatedBy);
+
+    private sealed record LbSetItemIn(PortableRow Row, Guid Set, short ItemNo, string TestCode);
+
+    private sealed record LbOrderIn(PortableRow Row, LabOrderId Id, PatientId Patient, EncounterId Encounter, DateOnly ServiceDate, StaffId Author, DateTime CreatedAt,
+        Guid RequestId);
+
+    private sealed record LbContentIn(PortableRow Row, Guid Id, LabOrderId Order, string? Timing, DateOnly? ScheduledOn, string? Destination, bool Complete,
+        DateTime CreatedAt, StaffId CreatedBy);
+
+    private sealed record LbItemIn(PortableRow Row, Guid Content, short ItemNo, Guid Release, string TestCode, string TestName);
+
+    private sealed record LbDraftIn(PortableRow Row, LabOrderId Order, int Number, StaffId Author, Guid Content, int Revision, DateTime LastDraftedAt,
+        LabOrderVersionId? Finalized, DateTime? DiscardedAt, StaffId? DiscardedBy);
+
+    private sealed record LbVersionIn(PortableRow Row, LabOrderVersionId Id, LabOrderId Order, int Number, Guid Content, StaffId Author, StaffId FinalizedBy,
+        DateTime FinalizedAt, int FromRevision, Guid RequestId, int Demographics);
+
+    private sealed record LbCancellationIn(PortableRow Row, LabOrderId Order, StaffId Author, LabOrderVersionId Version, int VersionNumber, string Cause, string Reason,
+        StaffId CancelledBy, DateTime CancelledAt, Guid RequestId);
+
+    private sealed record LbSourceIn(PortableRow Row, Guid Id, string Code, string Name, string Format, bool Active, DateTime UpdatedAt, StaffId UpdatedBy);
+
+    private sealed record LbImportIn(PortableRow Row, Guid Id, Guid Source, byte[] FileSha256, int FileSize, string FileName, string SenderBatchId, DateTime FileCreatedAt,
+        int ResultRowCount, int ReportCount, int NewReportCount, int LinkedCount, int UnmatchedCount, int DuplicateReportCount, StaffId ImportedBy, DateTime ImportedAt,
+        Guid RequestId);
+
+    private sealed record LbReportIn(PortableRow Row, Guid Id, Guid Source, string AccessionNo, Guid Import, string? OrderRefText, string? PatientNumberText,
+        string? SubjectName, string SubjectNameKana, DateOnly BirthDate, string Sex, DateOnly CollectedOn, DateOnly ReportedOn, byte[] ContentSha256,
+        string InitialOutcome, string? UnmatchedReason);
+
+    private sealed record LbResultIn(PortableRow Row, Guid Id, Guid Report, string ItemCode, string ItemName, short VersionNumber, string ValueKind, string ValueText,
+        decimal? ValueNumeric, string Unit, decimal? ReferenceLow, decimal? ReferenceHigh, string ReferenceText, string LabFlag, Guid Import);
+
+    private sealed record LbLinkIn(PortableRow Row, Guid Id, Guid Report, short LinkNo, PatientId Patient, LabOrderId? Order, StaffId Reviewer, string Method,
+        int Demographics, bool IdentityDiffer, string? Reason, StaffId LinkedBy, DateTime LinkedAt, Guid? RequestId);
+
+    private sealed record LbUnlinkIn(PortableRow Row, Guid Link, Guid Report, PatientId Patient, string Reason, StaffId UnlinkedBy, DateTime UnlinkedAt, Guid RequestId);
+
+    private sealed record LbRejectionIn(PortableRow Row, Guid Id, StaffId RejectedBy, DateTime RejectedAt);
+
+    private async Task ImportLabAsync(IPortableReader reader, Dictionary<(string Kind, string Source, string Version), Guid> releases, CancellationToken cancellationToken)
+    {
+        // 古い版（版15以下）の書き出しには検査がない（0件として読む）。検査を持っていた医療機関でも黙って欠けないよう、いつも知らせる（20.6）。
+        if (FormatVersionOf(reader) < LabSince)
+        {
+            _notices.Add(new PortableNotice(LabOrder.Name, null, OrdersPortability.LabNotInExportRule));
+            return;
+        }
+
+        // ---- 行を型に読む（形の誤り、(V) 値の形、ファイルの中の参照。確かめる順の (V)） ----
+        var sets = new Dictionary<Guid, LbSetIn>();
+        foreach (var row in reader.Rows(LabSet))
+        {
+            var name = row.Text("name");
+            if (!LabTextRules.IsValidSetName(name))
+            {
+                throw row.Violation("name", "value.invalid");
+            }
+
+            var displayOrder = row.Number16("displayOrder");
+            if (displayOrder < 0)
+            {
+                throw row.Violation("displayOrder", "value.out_of_range");
+            }
+
+            var set = new LbSetIn(row, row.Uuid("id"), name, displayOrder, row.Bool("active"), row.Timestamp("updatedAt"), row.Id<StaffId>("updatedBy"));
+            if (!sets.TryAdd(set.Id, set))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+        }
+
+        var setItems = new List<LbSetItemIn>();
+        foreach (var row in reader.Rows(LabSetItem))
+        {
+            var setId = row.Uuid("setId");
+            if (!sets.ContainsKey(setId))
+            {
+                throw row.Violation("setId", "reference.missing");
+            }
+
+            var itemNo = row.Number16("itemNo");
+            if (itemNo is < 1 or > 50)
+            {
+                throw row.Violation("itemNo", "value.out_of_range");
+            }
+
+            var testCode = row.Text("testCode");
+            if (setItems.Any(i => i.Set == setId && (i.ItemNo == itemNo || i.TestCode == testCode)))
+            {
+                throw row.Violation("itemNo", "value.duplicate");
+            }
+
+            setItems.Add(new LbSetItemIn(row, setId, itemNo, testCode));
+        }
+
+        var orders = new Dictionary<LabOrderId, LbOrderIn>();
+        var orderList = new List<LbOrderIn>();
+        foreach (var row in reader.Rows(LabOrder))
+        {
+            var order = new LbOrderIn(row, row.Id<LabOrderId>("id"), row.Id<PatientId>("patientId"), row.Id<EncounterId>("encounterId"), row.Date("serviceDate"),
+                row.Id<StaffId>("author"), row.Timestamp("createdAt"), row.Uuid("createRequestId"));
+            if (!orders.TryAdd(order.Id, order))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            orderList.Add(order);
+        }
+
+        LbOrderIn OrderOf(PortableRow row)
+        {
+            var id = row.Id<LabOrderId>("labOrderId");
+            var order = orders.TryGetValue(id, out var found) ? found : throw row.Violation("labOrderId", "reference.missing");
+            // 子の行の患者は指示の患者（DB の複合の外部キーも守る。行の番号つきで先に確かめる）。
+            return row.Id<PatientId>("patientId") == order.Patient ? order : throw row.Violation("patientId", "reference.patient_mismatch");
+        }
+
+        var contents = new Dictionary<Guid, LbContentIn>();
+        var contentList = new List<LbContentIn>();
+        foreach (var row in reader.Rows(LabContent))
+        {
+            var order = OrderOf(row);
+            if (row.Date("orderServiceDate") != order.ServiceDate)
+            {
+                throw row.Violation("orderServiceDate", "orders.lab_order_service_date_mismatch");
+            }
+
+            var timing = row.NullableText("timing");
+            var destination = row.NullableText("destination");
+            DateOnly? scheduledOn = row.IsNull("scheduledOn") ? null : row.Date("scheduledOn");
+            if (timing is not (null or "same_day" or "next_visit" or "date"))
+            {
+                throw row.Violation("timing", "value.invalid");
+            }
+
+            if (destination is not (null or "outside" or "inside"))
+            {
+                throw row.Violation("destination", "value.invalid");
+            }
+
+            if ((timing == "date") != (scheduledOn is not null) || (scheduledOn is { } on && on <= order.ServiceDate))
+            {
+                throw row.Violation("scheduledOn", "value.invalid");
+            }
+
+            var content = new LbContentIn(row, row.Uuid("id"), order.Id, timing, scheduledOn, destination, row.Bool("complete"), row.Timestamp("createdAt"),
+                row.Id<StaffId>("createdBy"));
+            if (!contents.TryAdd(content.Id, content))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            contentList.Add(content);
+        }
+
+        LbContentIn ContentOf(PortableRow row, LabOrderId? order = null)
+        {
+            var id = row.Uuid("contentId");
+            return contents.TryGetValue(id, out var content) && (order is null || content.Order == order)
+                ? content
+                : throw row.Violation("contentId", "reference.missing");
+        }
+
+        var items = new List<LbItemIn>();
+        foreach (var row in reader.Rows(LabItem))
+        {
+            var content = ContentOf(row);
+            var itemNo = row.Number16("itemNo");
+            if (itemNo is < 1 or > 50)
+            {
+                throw row.Violation("itemNo", "value.out_of_range");
+            }
+
+            var release = releases.TryGetValue(("lab", row.Text("testMasterSource"), row.Text("testMasterVersion")), out var r)
+                ? r
+                : throw row.Violation("testMasterVersion", "reference.missing");
+            var testCode = row.Text("testCode");
+            if (items.Any(i => i.Content == content.Id && (i.ItemNo == itemNo || i.TestCode == testCode)))
+            {
+                throw row.Violation("itemNo", "value.duplicate");
+            }
+
+            items.Add(new LbItemIn(row, content.Id, itemNo, release, testCode, row.Text("testName")));
+        }
+
+        var versions = new Dictionary<LabOrderVersionId, LbVersionIn>();
+        var versionList = new List<LbVersionIn>();
+        foreach (var row in reader.Rows(LabVersion))
+        {
+            var order = OrderOf(row);
+            var content = ContentOf(row, order.Id);
+            // 検査の指示には訂正がない（DB の CHECK で版1だけ。20.5 の (O)）。
+            if (row.Number32("versionNumber") != 1)
+            {
+                throw row.Violation("versionNumber", "value.out_of_range");
+            }
+
+            if (!row.IsNull("supersedesVersionId"))
+            {
+                throw row.Violation("supersedesVersionId", "value.invalid");
+            }
+
+            if (!row.IsNull("correctionReason"))
+            {
+                throw row.Violation("correctionReason", "value.invalid");
+            }
+
+            var version = new LbVersionIn(row, row.Id<LabOrderVersionId>("id"), order.Id, 1, content.Id, row.Id<StaffId>("author"), row.Id<StaffId>("finalizedBy"),
+                row.Timestamp("finalizedAt"), row.Number32("finalizedFromRevision"), row.Uuid("finalizeRequestId"), row.Number32("patientDemographicsVersion"));
+            if (!versions.TryAdd(version.Id, version))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            if (versionList.Any(v => v.Order == version.Order))
+            {
+                throw row.Violation("versionNumber", "value.duplicate");
+            }
+
+            versionList.Add(version);
+        }
+
+        var drafts = new List<LbDraftIn>();
+        foreach (var row in reader.Rows(LabDraft))
+        {
+            var order = OrderOf(row);
+            var content = ContentOf(row, order.Id);
+            if (row.Number32("versionNumber") != 1)
+            {
+                throw row.Violation("versionNumber", "value.out_of_range");
+            }
+
+            var finalized = row.NullableId<LabOrderVersionId>("finalizedVersionId");
+            if (finalized is { } f && (!versions.TryGetValue(f, out var fv) || fv.Order != order.Id))
+            {
+                throw row.Violation("finalizedVersionId", "reference.missing");
+            }
+
+            var discardedAt = row.NullableTimestamp("discardedAt");
+            var discardedBy = row.NullableId<StaffId>("discardedBy");
+            if ((discardedAt is null) != (discardedBy is null) || (finalized is not null && discardedAt is not null))
+            {
+                throw row.Violation("discardedAt", "value.invalid");
+            }
+
+            var revision = row.Number32("revision");
+            if (revision < 1)
+            {
+                throw row.Violation("revision", "value.out_of_range");
+            }
+
+            if (drafts.Any(d => d.Order == order.Id))
+            {
+                throw row.Violation("labOrderId", "value.duplicate");
+            }
+
+            drafts.Add(new LbDraftIn(row, order.Id, 1, row.Id<StaffId>("author"), content.Id, revision, row.Timestamp("lastDraftedAt"), finalized, discardedAt,
+                discardedBy));
+        }
+
+        var cancellations = new Dictionary<LabOrderId, LbCancellationIn>();
+        foreach (var row in reader.Rows(LabCancellation))
+        {
+            var order = OrderOf(row);
+            var cancelledVersion = row.Id<LabOrderVersionId>("cancelledVersionId");
+            if (!versions.TryGetValue(cancelledVersion, out var cv) || cv.Order != order.Id)
+            {
+                throw row.Violation("cancelledVersionId", "reference.missing");
+            }
+
+            var cause = row.Text("cause");
+            if (cause is not ("mixup" or "other"))
+            {
+                throw row.Violation("cause", "value.invalid");
+            }
+
+            var reason = row.Text("reason");
+            if (!LabTextRules.IsValidCancellationReason(reason))
+            {
+                throw row.Violation("reason", "value.invalid");
+            }
+
+            var cancellation = new LbCancellationIn(row, order.Id, row.Id<StaffId>("author"), cancelledVersion, row.Number32("cancelledVersionNumber"), cause, reason,
+                row.Id<StaffId>("cancelledBy"), row.Timestamp("cancelledAt"), row.Uuid("cancelRequestId"));
+            if (!cancellations.TryAdd(order.Id, cancellation))
+            {
+                throw row.Violation("labOrderId", "value.duplicate");
+            }
+        }
+
+        var sources = new Dictionary<Guid, LbSourceIn>();
+        foreach (var row in reader.Rows(LabSource))
+        {
+            var code = row.Text("code");
+            if (!LabResultFieldRules.IsSourceCode(code))
+            {
+                throw row.Violation("code", "value.invalid");
+            }
+
+            var name = row.Text("name");
+            if (!LabTextRules.IsValidSourceName(name))
+            {
+                throw row.Violation("name", "value.invalid");
+            }
+
+            // 読めない形式の検査会社を有効のまま入れない（取り込み先で同じ検査会社から取り込みを続けるため。20.2）。
+            var format = row.Text("format");
+            if (format != KnownLabFormat)
+            {
+                throw row.Violation("format", "value.invalid");
+            }
+
+            var source = new LbSourceIn(row, row.Uuid("id"), code, name, format, row.Bool("active"), row.Timestamp("updatedAt"), row.Id<StaffId>("updatedBy"));
+            if (!sources.TryAdd(source.Id, source) || sources.Values.Count(s => s.Code == code) > 1)
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+        }
+
+        var imports = new Dictionary<Guid, LbImportIn>();
+        foreach (var row in reader.Rows(LabImport))
+        {
+            var sourceId = row.Uuid("sourceId");
+            if (!sources.ContainsKey(sourceId))
+            {
+                throw row.Violation("sourceId", "reference.missing");
+            }
+
+            var sha = row.Hex("fileSha256");
+            if (sha.Length != 32)
+            {
+                throw row.Violation("fileSha256", "value.invalid");
+            }
+
+            var fileName = row.Text("fileName");
+            if (!LabTextRules.IsValidFileName(fileName))
+            {
+                throw row.Violation("fileName", "value.invalid");
+            }
+
+            var senderBatchId = row.Text("senderBatchId");
+            if (!LabResultFieldRules.IsSenderBatchId(senderBatchId))
+            {
+                throw row.Violation("senderBatchId", "value.invalid");
+            }
+
+            var import = new LbImportIn(row, row.Uuid("id"), sourceId, sha, row.Number32("fileSize"), fileName, senderBatchId, row.Timestamp("fileCreatedAt"),
+                row.Number32("resultRowCount"), row.Number32("reportCount"), row.Number32("newReportCount"), row.Number32("linkedCount"), row.Number32("unmatchedCount"),
+                row.Number32("duplicateReportCount"), row.Id<StaffId>("importedBy"), row.Timestamp("importedAt"), row.Uuid("requestId"));
+            if (!imports.TryAdd(import.Id, import))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+        }
+
+        var reports = new Dictionary<Guid, LbReportIn>();
+        var reportList = new List<LbReportIn>();
+        foreach (var row in reader.Rows(LabReport))
+        {
+            var report = ReadReport(row, sources, imports);
+            if (!reports.TryAdd(report.Id, report))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            reportList.Add(report);
+        }
+
+        var results = new List<LbResultIn>();
+        foreach (var row in reader.Rows(LabResult))
+        {
+            var result = ReadResult(row, reports, imports);
+            if (results.Any(r => r.Id == result.Id))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            results.Add(result);
+        }
+
+        var links = new Dictionary<Guid, LbLinkIn>();
+        var linkList = new List<LbLinkIn>();
+        foreach (var row in reader.Rows(LabLink))
+        {
+            var reportId = row.Uuid("reportId");
+            if (!reports.ContainsKey(reportId))
+            {
+                throw row.Violation("reportId", "reference.missing");
+            }
+
+            var linkNo = row.Number16("linkNo");
+            if (linkNo < 1)
+            {
+                throw row.Violation("linkNo", "value.out_of_range");
+            }
+
+            var order = row.NullableId<LabOrderId>("labOrderId");
+            if (order is { } o && !orders.ContainsKey(o))
+            {
+                throw row.Violation("labOrderId", "reference.missing");
+            }
+
+            var method = row.Text("method");
+            if (method is not ("auto" or "manual"))
+            {
+                throw row.Violation("method", "value.invalid");
+            }
+
+            var demographics = row.Number32("demographicsVersion");
+            if (demographics < 1)
+            {
+                throw row.Violation("demographicsVersion", "value.out_of_range");
+            }
+
+            var reason = row.NullableText("reason");
+            if (reason is not null && (!LabTextRules.IsValidReasonText(reason) || LabTextRules.IsBlankReason(reason)))
+            {
+                throw row.Violation("reason", "value.invalid");
+            }
+
+            var identityDiffer = row.Bool("identityDiffer");
+            var requestId = row.NullableUuid("requestId");
+            // 違いのある結び付けには理由がある。自動の結び付けは指示を指し、違い・理由・要求の ID を持たない。手の結び付けは要求の ID を持つ（DB の CHECK と同じ）。
+            if (identityDiffer && reason is null)
+            {
+                throw row.Violation("reason", "value.required");
+            }
+
+            if (method == "auto" && (order is null || identityDiffer || reason is not null || requestId is not null))
+            {
+                throw row.Violation("method", "value.invalid");
+            }
+
+            if (method == "manual" && requestId is null)
+            {
+                throw row.Violation("requestId", "value.required");
+            }
+
+            var link = new LbLinkIn(row, row.Uuid("id"), reportId, linkNo, row.Id<PatientId>("patientId"), order, row.Id<StaffId>("reviewerStaffId"), method,
+                demographics, identityDiffer, reason, row.Id<StaffId>("linkedBy"), row.Timestamp("linkedAt"), requestId);
+            if (!links.TryAdd(link.Id, link))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            if (linkList.Any(l => l.Report == link.Report && l.LinkNo == link.LinkNo))
+            {
+                throw row.Violation("linkNo", "value.duplicate");
+            }
+
+            linkList.Add(link);
+        }
+
+        var unlinks = new Dictionary<Guid, LbUnlinkIn>();
+        foreach (var row in reader.Rows(LabUnlink))
+        {
+            var linkId = row.Uuid("linkId");
+            if (!links.ContainsKey(linkId))
+            {
+                throw row.Violation("linkId", "reference.missing");
+            }
+
+            var reason = row.Text("reason");
+            if (!LabTextRules.IsValidReasonText(reason) || LabTextRules.IsBlankReason(reason))
+            {
+                throw row.Violation("reason", "value.invalid");
+            }
+
+            var unlink = new LbUnlinkIn(row, linkId, row.Uuid("reportId"), row.Id<PatientId>("patientId"), reason, row.Id<StaffId>("unlinkedBy"),
+                row.Timestamp("unlinkedAt"), row.Uuid("requestId"));
+            if (!unlinks.TryAdd(linkId, unlink))
+            {
+                throw row.Violation("linkId", "value.duplicate");
+            }
+        }
+
+        var rejections = new List<LbRejectionIn>();
+        foreach (var row in reader.Rows(LabRejection))
+        {
+            // 符号・欄の名前・受付番号の書式は DB の CHECK が ASCII で確かめる（20.5 の (V) の最後）。ここでは形と大きさの組だけを読む。
+            _ = row.Text("code");
+            _ = row.NullableText("fieldName");
+            _ = row.NullableText("accessionNo");
+            if (!row.IsNull("lineNo") && row.Number32("lineNo") < 1)
+            {
+                throw row.Violation("lineNo", "value.out_of_range");
+            }
+
+            if (row.IsNull("fileSize") != row.IsNull("fileSha256") || (!row.IsNull("fileSha256") && row.Hex("fileSha256").Length != 32))
+            {
+                throw row.Violation("fileSha256", "value.invalid");
+            }
+
+            var rejection = new LbRejectionIn(row, row.Uuid("id"), row.Id<StaffId>("rejectedBy"), row.Timestamp("rejectedAt"));
+            if (rejections.Any(r => r.Id == rejection.Id))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            rejections.Add(rejection);
+        }
+
+        if (sets.Count == 0 && orderList.Count == 0 && sources.Count == 0 && rejections.Count == 0)
+        {
+            return;
+        }
+
+        // ---- 確かめに使う事実をまとめて引く（受付・患者・基本情報の版・職員・取り込み先に 4b で読み込んだ検査マスタの行） ----
+        var encounters = await encounterCheck.GetAsync(orderList.Select(o => o.Encounter).Distinct().ToList(), cancellationToken);
+        var demographicsChecks = await patientCheck.CheckDemographicsAsync(versionList
+            .Select(v => (orders[v.Order].Patient, v.Demographics, new DateTimeOffset(v.FinalizedAt, TimeSpan.Zero))).ToList(), cancellationToken);
+        var missingPatients = await patientCheck.FindMissingAsync(linkList.Select(l => l.Patient).Distinct().ToList(), cancellationToken);
+        var identities = await patientCheck.GetMatchIdentitiesAsync(linkList.Select(l => (l.Patient, l.Demographics)).Distinct().ToList(), cancellationToken);
+        var labTests = await LabTestRowsAsync(cancellationToken);
+
+        var staffUses = new List<(PortableRow Row, string Field, PortableStaffUse Use)>();
+        void Staff(PortableRow row, string field, StaffId staff, DateTime at, Operation? operation) =>
+            staffUses.Add((row, field, new PortableStaffUse(staff, new DateTimeOffset(at, TimeSpan.Zero), operation)));
+
+        // 確かめる順（20.5）のファイルの順：セット → 指示 → 中身 → 行 → 下書き → 版 → 取消 → 検査会社 → 取り込み → 報告 → 値 → 結び付け → 取消 → 拒否。
+        foreach (var set in sets.Values)
+        {
+            Staff(set.Row, "updatedBy", set.UpdatedBy, set.UpdatedAt, Operation.SettingsUpdate);
+        }
+
+        foreach (var order in orderList)
+        {
+            Staff(order.Row, "author", order.Author, order.CreatedAt, Operation.OrderConfirm);
+        }
+
+        foreach (var content in contentList)
+        {
+            Staff(content.Row, "createdBy", content.CreatedBy, content.CreatedAt, Operation.OrderConfirm);
+        }
+
+        foreach (var draft in drafts)
+        {
+            Staff(draft.Row, "author", draft.Author, draft.LastDraftedAt, null);
+            if (draft.DiscardedBy is { } by)
+            {
+                Staff(draft.Row, "discardedBy", by, draft.DiscardedAt!.Value, Operation.OrderConfirm);
+            }
+        }
+
+        foreach (var version in versionList)
+        {
+            Staff(version.Row, "author", version.Author, version.FinalizedAt, null);
+            Staff(version.Row, "finalizedBy", version.FinalizedBy, version.FinalizedAt, Operation.OrderConfirm);
+        }
+
+        foreach (var cancellation in cancellations.Values)
+        {
+            Staff(cancellation.Row, "author", cancellation.Author, cancellation.CancelledAt, null);
+            Staff(cancellation.Row, "cancelledBy", cancellation.CancelledBy, cancellation.CancelledAt, Operation.OrderConfirm);
+        }
+
+        foreach (var source in sources.Values)
+        {
+            Staff(source.Row, "updatedBy", source.UpdatedBy, source.UpdatedAt, Operation.SettingsUpdate);
+        }
+
+        foreach (var import in imports.Values)
+        {
+            Staff(import.Row, "importedBy", import.ImportedBy, import.ImportedAt, Operation.LabResultImport);
+        }
+
+        foreach (var link in linkList)
+        {
+            // 自動の結び付けの書き手は取り込みの職員（取り込みの行で確かめる）。手の結び付けは、その時点で lab_result.import を持つ。
+            Staff(link.Row, "linkedBy", link.LinkedBy, link.LinkedAt, link.Method == "manual" ? Operation.LabResultImport : null);
+            // 指示のない結び付けの確認する医師は、その時点で order.confirm（医師）を持つ。指示のある結び付けは指示の作成者（(L) で確かめる）。
+            Staff(link.Row, "reviewerStaffId", link.Reviewer, link.LinkedAt, link.Order is null ? Operation.OrderConfirm : null);
+        }
+
+        foreach (var unlink in unlinks.Values)
+        {
+            Staff(unlink.Row, "unlinkedBy", unlink.UnlinkedBy, unlink.UnlinkedAt, Operation.LabResultImport);
+        }
+
+        foreach (var rejection in rejections)
+        {
+            Staff(rejection.Row, "rejectedBy", rejection.RejectedBy, rejection.RejectedAt, Operation.LabResultImport);
+        }
+
+        var staffResults = await staffCheck.CheckAsync(staffUses.Select(u => u.Use).ToList(), cancellationToken);
+        var staffOf = new Dictionary<(PortableRow Row, string Field), PortableStaffCheckResult>();
+        for (var i = 0; i < staffUses.Count; i++)
+        {
+            staffOf[(staffUses[i].Row, staffUses[i].Field)] = staffResults[i];
+        }
+
+        void StaffExists(PortableRow row, params string[] fields)
+        {
+            foreach (var field in fields)
+            {
+                if (staffOf.TryGetValue((row, field), out var result) && result == PortableStaffCheckResult.Missing)
+                {
+                    throw row.Violation(field, "reference.missing");
+                }
+            }
+        }
+
+        // ---- (A) モジュールをまたぐ参照の実在と組み合わせ（ファイルの順に、各ファイルの行の順で） ----
+        foreach (var set in sets.Values)
+        {
+            StaffExists(set.Row, "updatedBy");
+        }
+
+        foreach (var order in orderList)
+        {
+            if (!encounters.TryGetValue(order.Encounter, out var facts))
+            {
+                throw order.Row.Violation("encounterId", "reference.missing");
+            }
+
+            if (facts.Patient != order.Patient)
+            {
+                throw order.Row.Violation("patientId", "reference.patient_mismatch");
+            }
+
+            if (facts.ServiceDate != order.ServiceDate)
+            {
+                throw order.Row.Violation("serviceDate", "orders.lab_order_service_date_mismatch");
+            }
+
+            StaffExists(order.Row, "author");
+        }
+
+        foreach (var content in contentList)
+        {
+            StaffExists(content.Row, "createdBy");
+        }
+
+        foreach (var item in items.Where(i => !labTests.ContainsKey((i.Release, i.TestCode))))
+        {
+            throw item.Row.Violation("testCode", "reference.missing");
+        }
+
+        foreach (var draft in drafts)
+        {
+            StaffExists(draft.Row, "author", "discardedBy");
+        }
+
+        for (var i = 0; i < versionList.Count; i++)
+        {
+            var version = versionList[i];
+            if (demographicsChecks[i] != PortableDemographicsCheckResult.Ok)
+            {
+                throw version.Row.Violation("patientDemographicsVersion",
+                    demographicsChecks[i] == PortableDemographicsCheckResult.Missing ? "reference.missing" : "orders.demographics_after_finalized");
+            }
+
+            StaffExists(version.Row, "author", "finalizedBy");
+        }
+
+        foreach (var cancellation in cancellations.Values)
+        {
+            StaffExists(cancellation.Row, "author", "cancelledBy");
+        }
+
+        foreach (var source in sources.Values)
+        {
+            StaffExists(source.Row, "updatedBy");
+        }
+
+        foreach (var import in imports.Values)
+        {
+            StaffExists(import.Row, "importedBy");
+        }
+
+        foreach (var link in linkList)
+        {
+            // 患者が実在し、基本情報の版がその患者の版として実在する。版の記録の時刻と linkedAt の前後は確かめない（20.5 の「確かめないもの」の4つ目）。
+            if (missingPatients.Contains(link.Patient))
+            {
+                throw link.Row.Violation("patientId", "reference.missing");
+            }
+
+            if (!identities.ContainsKey((link.Patient, link.Demographics)))
+            {
+                throw link.Row.Violation("demographicsVersion", "reference.missing");
+            }
+
+            StaffExists(link.Row, "linkedBy", "reviewerStaffId");
+        }
+
+        foreach (var unlink in unlinks.Values)
+        {
+            StaffExists(unlink.Row, "unlinkedBy");
+        }
+
+        foreach (var rejection in rejections)
+        {
+            StaffExists(rejection.Row, "rejectedBy");
+        }
+
+        // ---- 時点の職種（同じ順。行の中では上で足した項目の順） ----
+        foreach (var (row, field, _) in staffUses.Where(u => staffOf[(u.Row, u.Field)] != PortableStaffCheckResult.Ok))
+        {
+            throw row.Violation(field, "role.not_held_at_time");
+        }
+
+        // ---- (O) 検査の指示の下書き・版・取消 ----
+        foreach (var content in contentList.Where(c => c.CreatedBy != orders[c.Order].Author))
+        {
+            throw content.Row.Violation("createdBy", "orders.writer_not_author");
+        }
+
+        foreach (var draft in drafts)
+        {
+            var author = orders[draft.Order].Author;
+            if (draft.Author != author)
+            {
+                throw draft.Row.Violation("author", "orders.writer_not_author");
+            }
+
+            if (draft.DiscardedBy is { } by && by != author)
+            {
+                throw draft.Row.Violation("discardedBy", "orders.writer_not_author");
+            }
+        }
+
+        foreach (var version in versionList)
+        {
+            var author = orders[version.Order].Author;
+            if (version.Author != author)
+            {
+                throw version.Row.Violation("author", "orders.writer_not_author");
+            }
+
+            if (version.FinalizedBy != author)
+            {
+                throw version.Row.Violation("finalizedBy", "orders.writer_not_author");
+            }
+        }
+
+        foreach (var cancellation in cancellations.Values)
+        {
+            var author = orders[cancellation.Order].Author;
+            if (cancellation.Author != author)
+            {
+                throw cancellation.Row.Violation("author", "orders.writer_not_author");
+            }
+
+            if (cancellation.CancelledBy != author)
+            {
+                throw cancellation.Row.Violation("cancelledBy", "orders.writer_not_author");
+            }
+        }
+
+        // 取り消した受付で指示を作れず、生きている指示のある受付は取り消せない：取消の受付の指示は、取消があるか、版がなく下書きを破棄した指示。
+        foreach (var order in orderList.Where(o => encounters[o.Encounter].Cancelled))
+        {
+            var discardedOnly = !versionList.Any(v => v.Order == order.Id) && drafts.Any(d => d.Order == order.Id && d.DiscardedAt is not null);
+            if (!cancellations.ContainsKey(order.Id) && !discardedOnly)
+            {
+                throw order.Row.Violation("encounterId", "orders.lab_order_on_cancelled_encounter");
+            }
+        }
+
+        // 診察終了の後の受付に、開いた下書きはない（処方と同じ符号）。
+        foreach (var draft in drafts.Where(d => d.Finalized is null && d.DiscardedAt is null))
+        {
+            if (FinishedStatuses.Contains(encounters[orders[draft.Order].Encounter].Status, StringComparer.Ordinal))
+            {
+                throw draft.Row.Violation("finalizedVersionId", "orders.open_draft_on_finished_encounter");
+            }
+        }
+
+        // 版は下書きを確定して作る。版の中身・revision・版の番号は下書きのその時の値。
+        foreach (var version in versionList)
+        {
+            var pointing = drafts.Where(d => d.Finalized == version.Id).ToList();
+            if (pointing.Count != 1)
+            {
+                throw version.Row.Violation("id", "orders.version_without_draft");
+            }
+
+            var draft = pointing[0];
+            if (draft.Content != version.Content || draft.Revision != version.FromRevision || draft.Number != version.Number)
+            {
+                throw version.Row.Violation("contentId", "orders.version_differs_from_draft");
+            }
+        }
+
+        // 行の名前は、選んだときの検査マスタの名前の写し（版の行は書き換えられないので、同じ版の検査の名前と同じ）。
+        foreach (var item in items.Where(i => labTests[(i.Release, i.TestCode)].Name != i.TestName))
+        {
+            throw item.Row.Violation("testName", "orders.lab_test_name_mismatch");
+        }
+
+        // 確定した版の行の検査は、その版の中で使える（時刻によらない部分だけ）。
+        foreach (var version in versionList)
+        {
+            foreach (var item in items.Where(i => i.Content == version.Content && !labTests[(i.Release, i.TestCode)].Available))
+            {
+                throw item.Row.Violation("testCode", "orders.finalized_line_unavailable");
+            }
+        }
+
+        // 取消は今の確定版を指す（検査の指示は版1だけなので、その版と番号）。
+        foreach (var cancellation in cancellations.Values)
+        {
+            var latest = versionList.Where(v => v.Order == cancellation.Order).MaxBy(v => v.Number);
+            if (latest is null || latest.Id != cancellation.Version || latest.Number != cancellation.VersionNumber)
+            {
+                throw cancellation.Row.Violation("cancelledVersionId", "orders.cancellation_not_latest");
+            }
+        }
+
+        // 時刻の前後：中身・版・取消は指示の後。版は中身の後。下書きの破棄は最後の保存の後。
+        foreach (var content in contentList.Where(c => c.CreatedAt < orders[c.Order].CreatedAt))
+        {
+            throw content.Row.Violation("createdAt", TimeOutOfOrderRule);
+        }
+
+        foreach (var version in versionList.Where(v => v.FinalizedAt < orders[v.Order].CreatedAt || v.FinalizedAt < contents[v.Content].CreatedAt))
+        {
+            throw version.Row.Violation("finalizedAt", TimeOutOfOrderRule);
+        }
+
+        foreach (var cancellation in cancellations.Values.Where(c => c.CancelledAt < orders[c.Order].CreatedAt))
+        {
+            throw cancellation.Row.Violation("cancelledAt", TimeOutOfOrderRule);
+        }
+
+        foreach (var draft in drafts.Where(d => d.DiscardedAt is { } at && at < d.LastDraftedAt))
+        {
+            throw draft.Row.Violation("discardedAt", TimeOutOfOrderRule);
+        }
+
+        // 中身の complete は「行が1つ以上、timing・destination がある」。
+        foreach (var content in contentList)
+        {
+            var complete = content.Timing is not null && content.Destination is not null && items.Any(i => i.Content == content.Id);
+            if (complete != content.Complete)
+            {
+                throw content.Row.Violation("complete", "orders.content_complete_mismatch");
+            }
+        }
+
+        // ---- (R) 取り込みの記録・報告・値 ----
+        foreach (var report in reportList.Where(r => imports[r.Import].Source != r.Source))
+        {
+            throw report.Row.Violation("sourceId", "orders.lab_report_source_mismatch");
+        }
+
+        foreach (var result in results.Where(r => r.VersionNumber == 1 && r.Import != reports[r.Report].Import))
+        {
+            throw result.Row.Violation("importId", "orders.lab_result_import_mismatch");
+        }
+
+        // 値の版は、同じ報告・同じ項目で1から欠けずに続く（今は DB の CHECK で版1だけ。#534 の後も書き直さずに済む形。20.2）。
+        foreach (var group in results.GroupBy(r => (r.Report, r.ItemCode)))
+        {
+            var ordered = group.OrderBy(r => r.VersionNumber).ToList();
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                if (ordered[i].VersionNumber != i + 1)
+                {
+                    throw ordered[i].Row.Violation("versionNumber", "orders.lab_result_version_sequence_broken");
+                }
+            }
+        }
+
+        foreach (var import in imports.Values)
+        {
+            var own = reportList.Where(r => r.Import == import.Id).ToList();
+            if (import.NewReportCount != own.Count)
+            {
+                throw import.Row.Violation("newReportCount", "orders.lab_result_import_count_mismatch");
+            }
+
+            if (import.LinkedCount != own.Count(r => r.InitialOutcome == "linked") || import.UnmatchedCount != own.Count(r => r.InitialOutcome == "unmatched"))
+            {
+                throw import.Row.Violation("linkedCount", "orders.lab_result_import_count_mismatch");
+            }
+        }
+
+        // ---- (L) 結び付けとその取消（HZ-308） ----
+        // 1. 指示のある結び付けは、指示の患者が結び付けの患者と同じ（DB の複合の外部キーでも止まる）。
+        foreach (var link in linkList.Where(l => l.Order is { } o && orders[o].Patient != l.Patient))
+        {
+            throw link.Row.Violation("labOrderId", "reference.patient_mismatch");
+        }
+
+        // 2. 番号は報告ごとに1から欠けずに続き、番号の最も大きいもの以外には取消がある（DB のトリガーでも止まる）。
+        foreach (var group in linkList.GroupBy(l => l.Report))
+        {
+            var ordered = group.OrderBy(l => l.LinkNo).ToList();
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                if (ordered[i].LinkNo != i + 1 || (i < ordered.Count - 1 && !unlinks.ContainsKey(ordered[i].Id)))
+                {
+                    throw ordered[i].Row.Violation("linkNo", "orders.lab_result_link_sequence_broken");
+                }
+            }
+        }
+
+        // 3. 取消の患者・報告は、指す結び付けと同じ（DB の複合の外部キーでも止まる）。
+        foreach (var unlink in unlinks.Values)
+        {
+            var link = links[unlink.Link];
+            if (unlink.Patient != link.Patient)
+            {
+                throw unlink.Row.Violation("patientId", "reference.patient_mismatch");
+            }
+
+            if (unlink.Report != link.Report)
+            {
+                throw unlink.Row.Violation("reportId", "orders.lab_result_link_sequence_broken");
+            }
+        }
+
+        // 4. 報告の最初の結果：linked なら番号1が自動の結び付けで、書き手と時刻が取り込みのもの。unmatched なら番号1があっても手。自動は番号1だけ。
+        var linksOf = linkList.GroupBy(l => l.Report).ToDictionary(g => g.Key, g => g.OrderBy(l => l.LinkNo).ToList());
+        foreach (var report in reportList)
+        {
+            var first = linksOf.TryGetValue(report.Id, out var list) ? list[0] : null;
+            if (report.InitialOutcome == "linked")
+            {
+                var import = imports[report.Import];
+                if (first is null)
+                {
+                    throw report.Row.Violation("initialOutcome", "orders.lab_result_initial_outcome_mismatch");
+                }
+
+                if (first.Method != "auto" || first.LinkedBy != import.ImportedBy || first.LinkedAt != import.ImportedAt)
+                {
+                    throw first.Row.Violation(first.Method != "auto" ? "method" : first.LinkedBy != import.ImportedBy ? "linkedBy" : "linkedAt",
+                        "orders.lab_result_initial_outcome_mismatch");
+                }
+            }
+        }
+
+        foreach (var link in linkList.Where(l => l.Method == "auto" && (l.LinkNo != 1 || reports[l.Report].InitialOutcome != "linked")))
+        {
+            throw link.Row.Violation("method", "orders.lab_result_initial_outcome_mismatch");
+        }
+
+        // 5. 自動の結び付けは、報告の照合の材料と、識別の照らし（番号の照らし・本人と検体の照らし。状態の照らしは使わない）で合う。比べる患者は結び付けの版（20.5 の (L)）。
+        foreach (var link in linkList.Where(l => l.Method == "auto"))
+        {
+            var report = reports[link.Report];
+            var order = orders[link.Order!.Value];
+            var identity = identities[(link.Patient, link.Demographics)];
+            var facts = new LabOrderMatchFacts(order.Id.Value, order.Patient.Value, order.Encounter.Value, order.ServiceDate, order.Author.Value, Cancelled: false);
+            var reason = LabResultMatching.NumberReason(report.OrderRefText ?? string.Empty, report.PatientNumberText ?? string.Empty,
+                    new Dictionary<Guid, LabOrderMatchFacts> { [facts.Id] = facts }, new Dictionary<PatientNumber, PatientMatchIdentity> { [identity.PatientNumber] = identity },
+                    out var matchedOrder, out var matchedPatient)
+                ?? LabResultMatching.IdentityReason(report.BirthDate, report.Sex, report.CollectedOn, matchedOrder!, matchedPatient!);
+            if (reason is not null)
+            {
+                throw link.Row.Violation("reportId", "orders.lab_result_auto_link_mismatch");
+            }
+        }
+
+        // 6. 手の結び付けで、違いの判定（6.3 の6。採取日を含む6つの欄）を結び付けの版と指示に対して計算し直すと違いがあるのに、identityDiffer = false の行はない。
+        foreach (var link in linkList.Where(l => l.Method == "manual" && !l.IdentityDiffer))
+        {
+            var report = reports[link.Report];
+            var identity = identities[(link.Patient, link.Demographics)];
+            LabResultMatching.ChosenOrder? chosen = link.Order is { } o ? new LabResultMatching.ChosenOrder(o, orders[o].ServiceDate) : null;
+            var differences = LabResultMatching.Differences(report.OrderRefText, report.PatientNumberText, report.SubjectNameKana, report.BirthDate, report.Sex,
+                report.CollectedOn, identity, chosen);
+            if (differences.Any)
+            {
+                throw link.Row.Violation("identityDiffer", "orders.lab_result_identity_differ_mismatch");
+            }
+        }
+
+        // 7. 指示のある結び付けの確認する医師は、指示の作成者。
+        foreach (var link in linkList.Where(l => l.Order is { } o && orders[o].Author != l.Reviewer))
+        {
+            throw link.Row.Violation("reviewerStaffId", "orders.lab_result_reviewer_mismatch");
+        }
+
+        // 8. 取消した指示に、生きている結び付けがない（DB のトリガーでも止まる）。
+        foreach (var cancellation in cancellations.Values)
+        {
+            if (linkList.Any(l => l.Order == cancellation.Order && !unlinks.ContainsKey(l.Id)))
+            {
+                throw cancellation.Row.Violation("labOrderId", "orders.lab_order_cancelled_with_results");
+            }
+        }
+
+        // ---- 入れる（20.2 の入れる順） ----
+        // 1. セット → セットの項目。
+        foreach (var set in sets.Values)
+        {
+            await Exec("""
+                INSERT INTO orders.lab_set (tenant_id, id, name, display_order, active, updated_at, updated_by)
+                VALUES (@tenant, @id, @name, @order, @active, @at, @by)
+                """, cancellationToken, ("id", set.Id), ("name", set.Name), ("order", set.DisplayOrder), ("active", set.Active), ("at", set.UpdatedAt),
+                ("by", set.UpdatedBy.Value));
+        }
+
+        foreach (var item in setItems)
+        {
+            await Exec("""
+                INSERT INTO orders.lab_set_item (tenant_id, set_id, item_no, test_code) VALUES (@tenant, @set, @no, @code)
+                """, cancellationToken, ("set", item.Set), ("no", item.ItemNo), ("code", item.TestCode));
+        }
+
+        // 2. 指示ごとに、指示 → 中身 → 行 → 版 → 下書き（行は中身を下書き・版が指す前に入れる。下書きは最後の状態の行をそのまま入れる）。
+        foreach (var order in orderList)
+        {
+            await Exec("""
+                INSERT INTO orders.lab_order (id, tenant_id, patient_id, encounter_id, service_date, author, created_at, create_request_id)
+                VALUES (@id, @tenant, @patient, @encounter, @date, @author, @at, @request)
+                """, cancellationToken, ("id", order.Id.Value), ("patient", order.Patient.Value), ("encounter", order.Encounter.Value), ("date", order.ServiceDate),
+                ("author", order.Author.Value), ("at", order.CreatedAt), ("request", order.RequestId));
+
+            var orderContents = contentList.Where(c => c.Order == order.Id).OrderBy(c => c.CreatedAt).ThenBy(c => c.Id).ToList();
+            foreach (var content in orderContents)
+            {
+                await Exec("""
+                    INSERT INTO orders.lab_order_content (id, tenant_id, lab_order_id, patient_id, order_service_date, timing, scheduled_on, destination, complete,
+                        created_at, created_by)
+                    VALUES (@id, @tenant, @order, @patient, @date, @timing, @scheduled, @destination, @complete, @at, @by)
+                    """, cancellationToken, ("id", content.Id), ("order", order.Id.Value), ("patient", order.Patient.Value), ("date", order.ServiceDate),
+                    ("timing", content.Timing), ("scheduled", content.ScheduledOn), ("destination", content.Destination), ("complete", content.Complete),
+                    ("at", content.CreatedAt), ("by", content.CreatedBy.Value));
+                foreach (var item in items.Where(i => i.Content == content.Id).OrderBy(i => i.ItemNo))
+                {
+                    await Exec("""
+                        INSERT INTO orders.lab_order_item (tenant_id, content_id, content_complete, item_no, test_release_id, test_code, test_name)
+                        VALUES (@tenant, @content, @complete, @no, @release, @code, @name)
+                        """, cancellationToken, ("content", content.Id), ("complete", content.Complete), ("no", item.ItemNo), ("release", item.Release),
+                        ("code", item.TestCode), ("name", item.TestName));
+                }
+            }
+
+            foreach (var version in versionList.Where(v => v.Order == order.Id))
+            {
+                await Exec("""
+                    INSERT INTO orders.lab_order_version (id, tenant_id, lab_order_id, patient_id, version_number, supersedes_version_id, correction_reason, content_id,
+                        content_complete, author, finalized_by, finalized_at, finalized_from_revision, finalize_request_id, patient_demographics_version)
+                    VALUES (@id, @tenant, @order, @patient, @number, NULL, NULL, @content, @complete, @author, @by, @at, @revision, @request, @demographics)
+                    """, cancellationToken, ("id", version.Id.Value), ("order", order.Id.Value), ("patient", order.Patient.Value), ("number", version.Number),
+                    ("content", version.Content), ("complete", contents[version.Content].Complete), ("author", version.Author.Value), ("by", version.FinalizedBy.Value),
+                    ("at", version.FinalizedAt), ("revision", version.FromRevision), ("request", version.RequestId), ("demographics", version.Demographics));
+            }
+
+            foreach (var draft in drafts.Where(d => d.Order == order.Id))
+            {
+                await Exec("""
+                    INSERT INTO orders.lab_order_draft (tenant_id, lab_order_id, version_number, patient_id, author, content_id, revision, last_drafted_at,
+                        finalized_version_id, discarded_at, discarded_by)
+                    VALUES (@tenant, @order, @number, @patient, @author, @content, @revision, @drafted, @finalized, @discardedAt, @discardedBy)
+                    """, cancellationToken, ("order", order.Id.Value), ("number", draft.Number), ("patient", order.Patient.Value), ("author", draft.Author.Value),
+                    ("content", draft.Content), ("revision", draft.Revision), ("drafted", draft.LastDraftedAt), ("finalized", draft.Finalized?.Value),
+                    ("discardedAt", draft.DiscardedAt), ("discardedBy", draft.DiscardedBy?.Value));
+            }
+        }
+
+        // 3. 検査会社 → 取り込み → 報告 → 値 → 報告ごとに「結び付け n → その取消 → 結び付け n+1」→ 拒んだ取り込み。
+        foreach (var source in sources.Values)
+        {
+            await Exec("""
+                INSERT INTO orders.lab_result_source (tenant_id, id, code, name, format, active, updated_at, updated_by)
+                VALUES (@tenant, @id, @code, @name, @format, @active, @at, @by)
+                """, cancellationToken, ("id", source.Id), ("code", source.Code), ("name", source.Name), ("format", source.Format), ("active", source.Active),
+                ("at", source.UpdatedAt), ("by", source.UpdatedBy.Value));
+        }
+
+        foreach (var import in imports.Values)
+        {
+            await Exec("""
+                INSERT INTO orders.lab_result_import (tenant_id, id, source_id, file_sha256, file_size, file_name, sender_batch_id, file_created_at, result_row_count,
+                    report_count, new_report_count, linked_count, unmatched_count, duplicate_report_count, imported_by, imported_at, request_id)
+                VALUES (@tenant, @id, @source, @sha, @size, @name, @batch, @created, @rows, @reports, @new, @linked, @unmatched, @duplicate, @by, @at, @request)
+                """, cancellationToken, ("id", import.Id), ("source", import.Source), ("sha", import.FileSha256), ("size", import.FileSize), ("name", import.FileName),
+                ("batch", import.SenderBatchId), ("created", import.FileCreatedAt), ("rows", import.ResultRowCount), ("reports", import.ReportCount),
+                ("new", import.NewReportCount), ("linked", import.LinkedCount), ("unmatched", import.UnmatchedCount), ("duplicate", import.DuplicateReportCount),
+                ("by", import.ImportedBy.Value), ("at", import.ImportedAt), ("request", import.RequestId));
+        }
+
+        foreach (var report in reportList)
+        {
+            await Exec("""
+                INSERT INTO orders.lab_report (tenant_id, id, source_id, accession_no, import_id, order_ref_text, patient_number_text, subject_name, subject_name_kana,
+                    subject_birth_date, subject_sex, collected_on, reported_on, content_sha256, initial_outcome, unmatched_reason)
+                VALUES (@tenant, @id, @source, @accession, @import, @orderRef, @number, @name, @kana, @birth, @sex, @collected, @reported, @sha, @outcome, @reason)
+                """, cancellationToken, ("id", report.Id), ("source", report.Source), ("accession", report.AccessionNo), ("import", report.Import),
+                ("orderRef", report.OrderRefText), ("number", report.PatientNumberText), ("name", report.SubjectName), ("kana", report.SubjectNameKana),
+                ("birth", report.BirthDate), ("sex", report.Sex), ("collected", report.CollectedOn), ("reported", report.ReportedOn), ("sha", report.ContentSha256),
+                ("outcome", report.InitialOutcome), ("reason", report.UnmatchedReason));
+        }
+
+        foreach (var result in results)
+        {
+            await Exec("""
+                INSERT INTO orders.lab_result (tenant_id, id, report_id, item_code, item_name, version_number, value_kind, value_text, value_numeric, unit, reference_low,
+                    reference_high, reference_text, lab_flag, import_id)
+                VALUES (@tenant, @id, @report, @code, @name, @version, @kind, @text, @numeric, @unit, @low, @high, @refText, @flag, @import)
+                """, cancellationToken, ("id", result.Id), ("report", result.Report), ("code", result.ItemCode), ("name", result.ItemName),
+                ("version", result.VersionNumber), ("kind", result.ValueKind), ("text", result.ValueText), ("numeric", result.ValueNumeric), ("unit", result.Unit),
+                ("low", result.ReferenceLow), ("high", result.ReferenceHigh), ("refText", result.ReferenceText), ("flag", result.LabFlag), ("import", result.Import));
+        }
+
+        foreach (var link in linkList.OrderBy(l => l.Report).ThenBy(l => l.LinkNo))
+        {
+            await Exec("""
+                INSERT INTO orders.lab_result_link (tenant_id, id, report_id, link_no, patient_id, lab_order_id, reviewer_staff_id, method, demographics_version,
+                    identity_differ, reason, linked_by, linked_at, request_id)
+                VALUES (@tenant, @id, @report, @no, @patient, @order, @reviewer, @method, @demographics, @differ, @reason, @by, @at, @request)
+                """, cancellationToken, ("id", link.Id), ("report", link.Report), ("no", link.LinkNo), ("patient", link.Patient.Value), ("order", link.Order?.Value),
+                ("reviewer", link.Reviewer.Value), ("method", link.Method), ("demographics", link.Demographics), ("differ", link.IdentityDiffer), ("reason", link.Reason),
+                ("by", link.LinkedBy.Value), ("at", link.LinkedAt), ("request", link.RequestId));
+            if (unlinks.TryGetValue(link.Id, out var unlink))
+            {
+                await Exec("""
+                    INSERT INTO orders.lab_result_unlink (tenant_id, link_id, report_id, patient_id, reason, unlinked_by, unlinked_at, request_id)
+                    VALUES (@tenant, @link, @report, @patient, @reason, @by, @at, @request)
+                    """, cancellationToken, ("link", link.Id), ("report", unlink.Report), ("patient", unlink.Patient.Value), ("reason", unlink.Reason),
+                    ("by", unlink.UnlinkedBy.Value), ("at", unlink.UnlinkedAt), ("request", unlink.RequestId));
+            }
+        }
+
+        foreach (var rejection in rejections)
+        {
+            var row = rejection.Row;
+            await Exec("""
+                INSERT INTO orders.lab_result_import_rejection (tenant_id, id, code, line_no, field_name, accession_no, file_size, file_sha256, rejected_by, rejected_at)
+                VALUES (@tenant, @id, @code, @line, @field, @accession, @size, @sha, @by, @at)
+                """, cancellationToken, ("id", rejection.Id), ("code", row.Text("code")), ("line", row.IsNull("lineNo") ? null : row.Number32("lineNo")),
+                ("field", row.NullableText("fieldName")), ("accession", row.NullableText("accessionNo")), ("size", row.IsNull("fileSize") ? null : row.Number32("fileSize")),
+                ("sha", row.IsNull("fileSha256") ? null : row.Hex("fileSha256")), ("by", rejection.RejectedBy.Value), ("at", rejection.RejectedAt));
+        }
+
+        // 4. 最後に指示の取消（結び付けは取消のない指示にだけ作れ、取消は生きている結び付けがあると拒まれる。元の DB でこの順に起きている）。
+        foreach (var cancellation in cancellations.Values)
+        {
+            var order = orders[cancellation.Order];
+            await Exec("""
+                INSERT INTO orders.lab_order_cancellation (tenant_id, lab_order_id, patient_id, author, cancelled_version_id, cancelled_version_number, cause, reason,
+                    cancelled_by, cancelled_at, cancel_request_id)
+                VALUES (@tenant, @order, @patient, @author, @version, @number, @cause, @reason, @by, @at, @request)
+                """, cancellationToken, ("order", order.Id.Value), ("patient", order.Patient.Value), ("author", cancellation.Author.Value),
+                ("version", cancellation.Version.Value), ("number", cancellation.VersionNumber), ("cause", cancellation.Cause), ("reason", cancellation.Reason),
+                ("by", cancellation.CancelledBy.Value), ("at", cancellation.CancelledAt), ("request", cancellation.RequestId));
+        }
+    }
+
+    /// <summary>報告の行を型に読み、(V) の値の形（結果のファイルの欄の決まりと同じ関数。「取り込む日以前」は当てない）と、ファイルの中の参照を確かめる。</summary>
+    private static LbReportIn ReadReport(PortableRow row, Dictionary<Guid, LbSourceIn> sources, Dictionary<Guid, LbImportIn> imports)
+    {
+        var sourceId = row.Uuid("sourceId");
+        if (!sources.ContainsKey(sourceId))
+        {
+            throw row.Violation("sourceId", "reference.missing");
+        }
+
+        var importId = row.Uuid("importId");
+        if (!imports.ContainsKey(importId))
+        {
+            throw row.Violation("importId", "reference.missing");
+        }
+
+        var accession = row.Text("accessionNo");
+        if (!LabResultFieldRules.IsAccessionNo(accession))
+        {
+            throw row.Violation("accessionNo", "value.invalid");
+        }
+
+        // ファイルで空の欄は null で持つので、空の文字は拒む（20.5 の (V)）。
+        var orderRef = FieldText(row, "orderRefText", 64, nullable: true);
+        var patientNumber = FieldText(row, "patientNumberText", 20, nullable: true);
+        var name = FieldText(row, "subjectName", 100, nullable: true);
+        var kana = FieldText(row, "subjectNameKana", 100, nullable: false)!;
+        var birth = row.Date("subjectBirthDate");
+        if (birth < LabResultFieldRules.MinBirthDate)
+        {
+            throw row.Violation("subjectBirthDate", "value.invalid");
+        }
+
+        var sex = row.Text("subjectSex");
+        if (sex is not ("M" or "F" or "U"))
+        {
+            throw row.Violation("subjectSex", "value.invalid");
+        }
+
+        var collected = row.Date("collectedOn");
+        var reported = row.Date("reportedOn");
+        if (collected < birth || collected > reported)
+        {
+            throw row.Violation("collectedOn", "value.invalid");
+        }
+
+        var sha = row.Hex("contentSha256");
+        if (sha.Length != 32)
+        {
+            throw row.Violation("contentSha256", "value.invalid");
+        }
+
+        var outcome = row.Text("initialOutcome");
+        var reason = row.NullableText("unmatchedReason");
+        if (outcome is not ("linked" or "unmatched"))
+        {
+            throw row.Violation("initialOutcome", "value.invalid");
+        }
+
+        if ((outcome == "unmatched") != (reason is not null) || (reason is not null && !UnmatchedReasons.Contains(reason, StringComparer.Ordinal)))
+        {
+            throw row.Violation("unmatchedReason", "value.invalid");
+        }
+
+        return new LbReportIn(row, row.Uuid("id"), sourceId, accession, importId, orderRef, patientNumber, name, kana, birth, sex, collected, reported, sha, outcome, reason);
+    }
+
+    /// <summary>値の行を型に読み、(V) の値の形を確かめ、値の数を届いた文字から部品の変換で作る（20.4。数は書き出さない。HZ-529）。</summary>
+    private static LbResultIn ReadResult(PortableRow row, Dictionary<Guid, LbReportIn> reports, Dictionary<Guid, LbImportIn> imports)
+    {
+        var reportId = row.Uuid("reportId");
+        if (!reports.ContainsKey(reportId))
+        {
+            throw row.Violation("reportId", "reference.missing");
+        }
+
+        var importId = row.Uuid("importId");
+        if (!imports.ContainsKey(importId))
+        {
+            throw row.Violation("importId", "reference.missing");
+        }
+
+        var code = row.Text("itemCode");
+        if (!LabResultFieldRules.IsItemCode(code))
+        {
+            throw row.Violation("itemCode", "value.invalid");
+        }
+
+        var name = FieldText(row, "itemName", 60, nullable: false)!;
+        var version = row.Number16("versionNumber");
+        if (version < 1)
+        {
+            throw row.Violation("versionNumber", "value.out_of_range");
+        }
+
+        var kind = row.Text("valueKind");
+        var text = row.Text("valueText");
+        decimal? numeric = null;
+        switch (kind)
+        {
+            case "numeric":
+                // 4.3 の14 の数の書式に通らない文字から数を作らない（読み取りと同じ1か所の変換）。
+                if (!LabResultFieldRules.TryParseNumber(text, out var n))
+                {
+                    throw row.Violation("valueText", "value.invalid");
+                }
+
+                numeric = n;
+                break;
+            case "text":
+                _ = FieldText(row, "valueText", 200, nullable: false);
+                break;
+            default:
+                throw row.Violation("valueKind", "value.invalid");
+        }
+
+        var unit = FieldText(row, "unit", 20, nullable: false, allowEmpty: true)!;
+        var low = ReferenceNumber(row, "referenceLow");
+        var high = ReferenceNumber(row, "referenceHigh");
+        if (low is { } lo && high is { } hi && lo > hi)
+        {
+            throw row.Violation("referenceHigh", "value.invalid");
+        }
+
+        var referenceText = FieldText(row, "referenceText", 60, nullable: false, allowEmpty: true)!;
+        var flag = row.Text("labFlag");
+        if (!LabFlags.Contains(flag, StringComparer.Ordinal))
+        {
+            throw row.Violation("labFlag", "value.invalid");
+        }
+
+        return new LbResultIn(row, row.Uuid("id"), reportId, code, name, version, kind, text, numeric, unit, low, high, referenceText, flag, importId);
+    }
+
+    /// <summary>結果のファイルの欄として届きうる文字（4.1 の文字の決まり）で、長さが上限以内。null は nullable のときだけ。空の文字は allowEmpty のときだけ。</summary>
+    private static string? FieldText(PortableRow row, string field, int maxLength, bool nullable, bool allowEmpty = false)
+    {
+        string? value;
+        try
+        {
+            value = row.NullableText(field);
+        }
+        catch (PortableImportException ex) when (ex.Rule == "value.not_text")
+        {
+            throw row.Violation(field, "value.invalid");
+        }
+
+        if (value is null)
+        {
+            return nullable ? null : throw row.Violation(field, "value.required");
+        }
+
+        var length = LabResultFieldRules.CharacterCount(value);
+        if ((length == 0 && !allowEmpty) || length > maxLength || !LabResultFieldRules.IsFieldText(value))
+        {
+            throw row.Violation(field, "value.invalid");
+        }
+
+        return value;
+    }
+
+    /// <summary>
+    /// 基準範囲（numeric(15,6)）。小数点以下6桁の10進の文字列で、整数の部分が 4.3 の14 の範囲（9桁まで）。JSON の数は受けない（値の桁がずれる誤りを書き出しの経路で起こさない。20.4）。
+    /// </summary>
+    private static decimal? ReferenceNumber(PortableRow row, string field)
+    {
+        string? text;
+        try
+        {
+            text = row.NullableText(field);
+        }
+        catch (PortableImportException ex) when (ex.Rule == "value.not_text")
+        {
+            throw row.Violation(field, "value.invalid");
+        }
+
+        if (text is null)
+        {
+            return null;
+        }
+
+        var dot = text.IndexOf('.', StringComparison.Ordinal);
+        if (dot < 0 || text.Length - dot - 1 != 6 || !LabResultFieldRules.TryParseNumber(text, out var value))
+        {
+            throw row.Violation(field, "value.invalid");
+        }
+
+        return value;
+    }
+
+    /// <summary>取り込み先に 4b で読み込んだ検査マスタの行（取り込む医療機関の中だけ）。</summary>
+    private async Task<Dictionary<(Guid Release, string Code), (string Name, bool Available)>> LabTestRowsAsync(CancellationToken cancellationToken)
+    {
+        var tests = new Dictionary<(Guid, string), (string, bool)>();
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, "SELECT release_id, code, name, available FROM orders.lab_test WHERE tenant_id = @tenant");
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            tests[(reader.GetGuid(0), reader.GetString(1))] = (reader.GetString(2), reader.GetBoolean(3));
+        }
+
+        return tests;
+    }
+}

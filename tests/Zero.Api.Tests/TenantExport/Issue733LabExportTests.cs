@@ -29,7 +29,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 置き方を PR 本文に書いた。架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "733")]
-[Trait("Status", "Pending")]
 public sealed class Issue733LabExportTests : TenantExportTestBase
 {
     /// <summary>
@@ -37,7 +36,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     /// #656（#548、追記）が先に取り込まれて main が版15になったら、実装の PR でこの値を15に直す（古い版に直す <see cref="MakeVersionWithoutLab"/> も、その版の形に合わせる）。
     /// 直し忘れると、版を確かめる試験（版が main の版 + 1）と古い版の試験が落ちる。
     /// </summary>
-    private const int PreviousFormatVersion = 14;
+    private const int PreviousFormatVersion = 15; // 実装の PR で合わせた：#656（#548、追記）が先に取り込まれて main は版15になった
 
     private const string LabMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-lab-master-2026.12.1.json";
     private const string LabMasterVersion = "2026.12.1";

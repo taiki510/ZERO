@@ -143,7 +143,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(15, (int?)manifest["formatVersion"]); // #548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
+        Assert.Equal(16, (int?)manifest["formatVersion"]); // #733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);
@@ -153,7 +153,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         var included = manifest["scope"]!["included"]!.AsArray().Select(x => (string?)x).Order().ToArray();
         Assert.Equal(["access", "audit", "billing_link", "care", "orders", "patients", "reception", "records"], included); // 会計連携は #433 で、処方（orders）は #447 で、継続管理（care）は #560 で範囲に足した（14.6・15.6・17.6）
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(x => (string?)x!["area"]).Order().ToArray();
-        Assert.Equal(["auth_history", "orders_lab", "settings"], excluded); // 病名（Orders の病名の表）は #554 で（16.6）、care は #560 で、保険の記録（#90）は #612 で範囲に入った（17.6・4.2）。検査の指示（#532）は後続のチケットで範囲に足すまで外に置く
+        Assert.Equal(["auth_history", "settings"], excluded); // 検査の指示・セット・結果は #733 で範囲に入った（20.6）。病名（Orders の病名の表）は #554 で（16.6）、care は #560 で、保険の記録（#90）は #612 で範囲に入った（17.6・4.2）。検査の指示（#532）は後続のチケットで範囲に足すまで外に置く
         Assert.NotNull(manifest["externalReferences"]); // 範囲の外の参照がなくても、項目は空の配列で置く（3.2節・16.6）
 
         // 全部の項目の種類が、1つのファイルになっている。件数が0でも空のファイルを置く

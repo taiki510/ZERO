@@ -25,6 +25,14 @@ public static class OrdersPortability
     /// </summary>
     public const int CorrectionSinceFormatVersion = 12;
 
+    /// <summary>
+    /// 検査の指示・検査のセット・検査結果の15の項目の種類を足した形の版（tenant-export.md 20.6、#733）。実装の時点の main の版15（#548）の次。
+    /// </summary>
+    public const int LabSinceFormatVersion = 16;
+
+    /// <summary>形の版15以下の書き出しには検査の指示・結果がない、の知らせの符号（20.6）。</summary>
+    public const string LabNotInExportRule = "orders.lab_not_in_export";
+
     /// <summary>形の版7・8の書き出しには病名がない、の知らせの符号（16.6）。版6以下は <see cref="NotInExportRule"/> がこれを含む。</summary>
     public const string DiseaseNotInExportRule = "orders.disease_not_in_export";
 
@@ -197,7 +205,11 @@ internal sealed partial class OrdersPortableSection(
     public string Section => "orders";
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
-        [MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion];
+    [
+        MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
+        LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
+        LabRejection,
+    ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
@@ -247,6 +259,7 @@ internal sealed partial class OrdersPortableSection(
             FROM orders.prescription_cancellation WHERE tenant_id = @tenant ORDER BY prescription_id
             """, cancellationToken);
         await ExportDiseasesAsync(writer, cancellationToken);
+        await ExportLabAsync(writer, cancellationToken);
     }
 
     // ---- 何かを書く前の確かめ：マスタの参照（15.5 の (M)） ----
@@ -313,6 +326,7 @@ internal sealed partial class OrdersPortableSection(
         }
 
         ValidateDiseaseReferences(reader, known);
+        ValidateLabReferences(reader, known);
         return Task.CompletedTask;
     }
 
@@ -928,6 +942,7 @@ internal sealed partial class OrdersPortableSection(
         }
 
         await ImportDiseasesAsync(reader, releases, cancellationToken);
+        await ImportLabAsync(reader, releases, cancellationToken);
     }
 
     /// <summary>

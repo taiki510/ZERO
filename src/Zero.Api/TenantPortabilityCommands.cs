@@ -343,9 +343,9 @@ internal static class TenantPortabilityCommands
                 ["included"] = new JsonArray([.. sections.Select(s => (JsonNode?)JsonValue.Create(s.Section))]),
                 ["excluded"] = new JsonArray(
                     new JsonObject { ["area"] = "settings", ["reason"] = "Access の権限・認証の設定（M4 で足す。会計連携の設定は billing_link に含む）" },
-                    new JsonObject { ["area"] = "auth_history", ["reason"] = "v1 の範囲外（認証と認可の出来事の履歴。M4 で決める）" },
-                    new JsonObject { ["area"] = "orders_lab", ["reason"] = "検査の指示と検査のセット（Orders の lab_order など8表。#532）。範囲に足すのは後続のチケット（lab-orders-and-nutrition-requests.md 13節）" }),
-                // order_masters：医薬品・用法・病名のマスタの行。版の参照（orders/master_reference.ndjson）だけを書く（tenant-export.md 15.2、ADR-0039）。
+                    new JsonObject { ["area"] = "auth_history", ["reason"] = "v1 の範囲外（認証と認可の出来事の履歴。M4 で決める）" }),
+                // 検査の指示・セット・結果は #733 で範囲に入った（tenant-export.md 20.6）。
+                // order_masters：医薬品・用法・病名・検査のマスタの行。版の参照（orders/master_reference.ndjson）だけを書く（tenant-export.md 15.2、ADR-0039）。
                 ["notExported"] = new JsonArray("credentials", "sessions", "transient_state", "order_masters"),
             },
             // 範囲の外の参照（tenant-export.md 14.6）。受付の遷移 billing_submitted の sourceId は会計連携を範囲に足して範囲の中の参照になった（14.5 で確かめる）。
