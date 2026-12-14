@@ -24,9 +24,12 @@ export function liveAddendaBadge(addenda: readonly Pick<AddendumEntry, 'status' 
   return n > 0 ? `追記あり（${n}件）` : null
 }
 
-/** AD-5 の文の、追記ごとの書き手と状態（「架空 医師（確定）」「あなた（下書き）」）。 */
+/**
+ * AD-5 の文の、追記ごとの書き手と状態（「架空 医師の確定した追記」「あなたの追記の下書き」）。
+ * 括弧の中に括弧を入れない（#548 の画面の確認の必須1）。
+ */
 export function liveAddendumWho(who: string, status: 'finalized' | 'draft'): string {
-  return `${who}（${status === 'draft' ? '下書き' : '確定'}）`
+  return status === 'draft' ? `${who}の追記の下書き` : `${who}の確定した追記`
 }
 
 /** AD-5：有効な追記がある元の記録の取消を止めたときの文（record-addenda.md 9節）。 */

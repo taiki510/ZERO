@@ -243,7 +243,26 @@ describe('画面X：有効な追記がある記録の取消（HZ-108、AD-5）',
     const card = screen.getByRole('heading', { name: /記録1/ }).closest('article')!
     expect(card.textContent).toContain('他の医師（架空 二郎）が、この記録に追記を書いています（確定前）')
     fireEvent.click(within(card).getByRole('button', { name: '取消にする' }))
-    expect(await screen.findByText(/この記録には有効な追記が2件あります（架空 二郎（確定）、架空 二郎（下書き））/)).toBeTruthy()
+    expect(await screen.findByText(/この記録には有効な追記が2件あります（架空 二郎の確定した追記、架空 二郎の追記の下書き）。/)).toBeTruthy()
+    expect(screen.queryByRole('dialog', { name: '記録を取消にする' })).toBeNull()
+    expect(calls.some((c) => c.url === '/api/records/r-1/void')).toBe(false)
+  })
+
+  it('HZ-108：自分の追記の下書きは「あなたの追記の下書き」と出し、確かめを開かない', async () => {
+    const calls = fakeServer({
+      finalized: [version('r-1', 'v-1', '確定した訴え', { addenda: [] })],
+      myDrafts: [
+        {
+          recordId: 'a-1', versionNumber: 1, attemptNumber: 1, revision: 1, clinicalAt: '2026-12-05T02:00:00Z', clinicalAtOutsideServiceDate: false,
+          lastDraftedAt: '2026-12-05T02:00:00Z', subjective: '電話で聞いた追加の情報', objective: '', assessment: '', plan: '', baseVersionId: null, correctionReason: null, rewriteOf: null,
+          addendumOf: { recordId: 'r-1', versionNumber: 1 },
+        },
+      ],
+    })
+    await openExam()
+    const card = screen.getAllByRole('heading', { name: /記録1/ })[0].closest('article')!
+    fireEvent.click(within(card).getByRole('button', { name: '取消にする' }))
+    expect(await screen.findByText(/この記録には有効な追記が1件あります（あなたの追記の下書き）。/)).toBeTruthy()
     expect(screen.queryByRole('dialog', { name: '記録を取消にする' })).toBeNull()
     expect(calls.some((c) => c.url === '/api/records/r-1/void')).toBe(false)
   })
@@ -403,10 +422,12 @@ describe('画面H：追記の取消（6.3、AD-5 の「先に追記を取消」�
     expect(dialog.textContent).toContain('架空　太郎')
     fireEvent.change(within(dialog).getByLabelText(/取消の理由/), { target: { value: '架空の理由：別の記録への追記' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
-    await screen.findByText((_, el) => el?.tagName === 'P' && el.textContent === '取消した追記が1件あります（［取消も表示する］で見られます）。')
+    await screen.findByText((_, el) => el?.tagName === 'P' && el.textContent === '取消した追記が1件あります（［取消を表示］に印を付けて絞り込むと見られます）。')
     const secondNow = within(screen.getByRole('list', { name: /診療の日時の新しい順/ })).getByText('古い受付の訴え').closest('article')!
-    expect(secondNow.textContent).toContain('取消した追記が1件あります（［取消も表示する］で見られます）。')
+    expect(secondNow.textContent).toContain('取消した追記が1件あります（［取消を表示］に印を付けて絞り込むと見られます）。')
     expect(secondNow.textContent).not.toContain('追記あり（1件）')
+    // 案内に書いた欄の名前が、実際の絞り込みの欄の名前と合っている
+    expect(screen.getByRole('checkbox', { name: '取消を表示' })).toBeTruthy()
     const voids = calls.filter((c) => c.method === 'POST' && c.url.endsWith('/void'))
     expect(voids).toHaveLength(1)
     expect(voids[0].url).toBe('/api/records/a-1/void')

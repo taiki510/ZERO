@@ -206,7 +206,7 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
           ))}
         </details>
       )}
-      {hiddenVoidedCount > 0 && <p className="field-hint">取消した追記が{hiddenVoidedCount}件あります（［取消も表示する］で見られます）。</p>}
+      {hiddenVoidedCount > 0 && <p className="field-hint">取消した追記が{hiddenVoidedCount}件あります（［取消を表示］に印を付けて絞り込むと見られます）。</p>}
 
       {myDrafts.map((d) => (
         <AddendumDraftEditor
