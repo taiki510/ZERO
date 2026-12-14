@@ -257,8 +257,18 @@ describe('画面AP1：予約一覧（13.3。REQ-101 の3・4・7、HZ-201）', (
     await openAppointments()
 
     const rows = screen.getAllByRole('row').slice(1)
-    expect(within(rows[0]).getByText('同じ読みの患者あり')).toBeTruthy()
+    expect(within(rows[0]).getByText('同じ読みの患者あり').getAttribute('data-mark')).toBe('identity') // 5.4節の印の形（VD-5-5）
     expect(within(rows[1]).queryByText('同じ読みの患者あり')).toBeNull()
+  })
+
+  it('VD-5-5：同じ読みの患者が2人いる日の一覧では、両方の行に5.4節の形の印が出る', async () => {
+    fakeServer({ daily: () => json(listBody([apptRow(taro1Same, { appointmentId: 'a-1' }), apptRow(taro2, { appointmentId: 'a-2', startTime: '09:30' })])) })
+    renderWorkspace()
+    await openAppointments()
+
+    const rows = screen.getAllByRole('row').slice(1)
+    expect(within(rows[0]).getByText('同じ読みの患者あり').getAttribute('data-mark')).toBe('identity')
+    expect(within(rows[1]).getByText('同じ読みの患者あり').getAttribute('data-mark')).toBe('identity')
   })
 
   it('REQ-101-4：今日でない日の一覧は「（本日ではありません）」を出し、その行には受付の操作を出さない', async () => {

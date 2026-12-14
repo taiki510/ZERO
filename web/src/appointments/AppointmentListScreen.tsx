@@ -7,7 +7,8 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import { useHasPermission } from '../auth/permissions'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
-import { PatientsEnvContext, rowMarks } from '../patients/env'
+import { RowIdentityMarks } from '../patients/RowIdentityMarks'
+import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { Notice, PatientNumber } from '../ui'
 import { fetchOptions, type ReceptionOptions } from '../reception/api'
@@ -407,7 +408,6 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
             </thead>
             <tbody>
               {items.map((row, index) => {
-                const marks = rowMarks(row)
                 const state = statusCell(row)
                 const isSelected = row.appointmentId === selectedId
                 return (
@@ -448,7 +448,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
                     </td>
                     <td className="nowrap">
                       {row.name}
-                      {marks !== '―' && <span className="row-marks">{marks}</span>}
+                      <RowIdentityMarks row={row} />
                     </td>
                     <td className="nowrap">{row.nameKana}</td>
                     <td className="nowrap">{formatBirth(row.birthDate, row.age)}</td>
