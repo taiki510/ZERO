@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Npgsql;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 
@@ -159,25 +160,35 @@ public abstract class Issue537NutritionTestBase : OrdersTestBase
             ["expectedVersionId"] = expectedVersionId,
         });
 
-    /// <summary>栄養指導の予約（kind = nutrition_guidance）を作る。診察の予約を作るときは kind を変える。</summary>
-    protected static async Task<string> CreateNutritionAppointmentAsync(Setup s, string patientId, DateOnly date, string time = "09:30", string kind = "nutrition_guidance")
+    /// <summary>
+    /// 予約済みの栄養指導の予約（kind = nutrition_guidance）を、所有者の接続で入れる。診察の予約を入れるときは kind を変える。
+    /// 予約の作成の API は今より前の日時を 422 appointment-in-past で拒む（appointments.md 7.1）ので、今日の固定の時刻で API から作ると、
+    /// 実行した時刻しだいで準備が落ちる。予約の作成は #345 の試験が確かめるので、ここは壁の時計によらないよう
+    /// AppointmentTestBase.SeedBookedAsync（Issue368Base.TodayAppointmentAsync）と同じ形で、1件目の出来事といまの状態の行とともに入れる。
+    /// </summary>
+    protected async Task<string> SeedNutritionAppointmentAsync(Setup s, string patientId, DateOnly date, string time = "09:30", string kind = "nutrition_guidance")
     {
-        var response = await s.Clerk.PostAsync("/api/appointments", new JsonObject
+        var id = Guid.NewGuid();
+        await using var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        async Task Exec(string sql, params (string Name, object? Value)[] parameters)
         {
-            ["requestId"] = Guid.NewGuid().ToString(),
-            ["patientId"] = patientId,
-            ["serviceDate"] = date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
-            ["startTime"] = time,
-            ["durationMinutes"] = 30,
-            ["departmentId"] = s.Diabetes.ToString(),
-            ["attendingPhysician"] = s.PhysicianStaff.StaffId.ToString(),
-            ["kind"] = kind,
-            ["memo"] = null,
-            ["sameDayAcknowledged"] = true,
-            ["identityLinkAcknowledged"] = true,
-        });
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        return (string)(await JsonOf(response))!["appointmentId"]!;
+            await using var command = new NpgsqlCommand(sql, connection, tx);
+            foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            Assert.Equal(1, await command.ExecuteNonQueryAsync(Ct));
+        }
+
+        await Exec("INSERT INTO reception.appointment (id, tenant_id, patient_id, created_by, identity_link_acknowledged, create_request_id) VALUES (@i, @t, @p, @by, false, gen_random_uuid())",
+            ("i", id), ("t", s.Tenant.Id), ("p", Guid.Parse(patientId)), ("by", s.ClerkStaffId));
+        await Exec("INSERT INTO reception.appointment_event (id, tenant_id, appointment_id, sequence, previous_sequence, from_status, to_status, cause, service_date, start_time, " +
+                   "duration_minutes, department_id, attending_physician, kind, memo, changed_by) " +
+                   "VALUES (gen_random_uuid(), @t, @i, 1, NULL, NULL, 'booked', 'created', @d, @time::time, 30, @dep, @ph, @k, NULL, @by)",
+            ("t", s.Tenant.Id), ("i", id), ("d", date), ("time", time), ("dep", s.Diabetes), ("ph", s.PhysicianStaff.StaffId), ("k", kind), ("by", s.ClerkStaffId));
+        await Exec("INSERT INTO reception.appointment_state (tenant_id, appointment_id, status, service_date, last_sequence, updated_at) VALUES (@t, @i, 'booked', @d, 1, now())",
+            ("t", s.Tenant.Id), ("i", id), ("d", date));
+        await tx.CommitAsync(Ct);
+        return id.ToString();
     }
 
     protected static async Task<DateOnly> ServerTodayAsync(Browser browser)

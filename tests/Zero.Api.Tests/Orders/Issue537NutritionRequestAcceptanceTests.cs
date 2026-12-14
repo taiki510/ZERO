@@ -363,6 +363,8 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
         Assert.Equal(1, await CountNrCancellationsAsync(c.S.Tenant));
 
         // 同じ requestId を別の患者の別の依頼 B に送る：409 request-id-reused。B は取り消されず、A・P1 の中身は応答に入らない
+        var p2Before = await NrRowsOfPatientAsync(c.P2);
+        var bVersionBefore = await NrVersionFingerprintAsync(bVersion);
         var reused = await CancelNrAsync(c.S.Physician, b, c.P2, c.E2, bVersion, r);
         Assert.Equal(HttpStatusCode.Conflict, reused.StatusCode);
         Assert.Equal(ProblemOf("request-id-reused"), await ProblemTypeAsync(reused));
@@ -370,7 +372,10 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
         Assert.DoesNotContain(c.P1, text, StringComparison.Ordinal);
         Assert.DoesNotContain("P1 の依頼 A", text, StringComparison.Ordinal);
         Assert.Equal(1, await CountNrCancellationsAsync(c.S.Tenant));
-        Assert.Equal((1L, 0L, 1L, 0L, 0L), await NrRowsOfPatientAsync(c.P2));
+        // 確定した依頼の下書きの行は確定の後も残る（5.5。finalized_version_id を持つ。NR4 の数え方と同じ）。取消の行だけでなく、どの行も増えない
+        Assert.Equal(p2Before, await NrRowsOfPatientAsync(c.P2));
+        Assert.Equal((1L, 1L, 1L, 0L, 0L), p2Before);
+        Assert.Equal(bVersionBefore, await NrVersionFingerprintAsync(bVersion));
         var dietitian = (await StaffOfAsync(c.S.Tenant, Role.Dietitian, 58)).Browser;
         Assert.NotNull(RequestRow(await WorklistOkAsync(dietitian), b)); // B は受け付けていない依頼として一覧に残る
 

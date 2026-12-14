@@ -30,8 +30,9 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     {
         var (c, dietitian, _) = await WithDietitianAsync();
         var today = await ServerTodayAsync(c.S.Clerk);
-        var appointment = await CreateNutritionAppointmentAsync(c.S, c.P1, today);
-        var consultation = await CreateNutritionAppointmentAsync(c.S, c.P2, today, "10:00", "consultation"); // 診察の予約は並ばない
+        // 予約は所有者の接続で入れる（今日の固定の時刻を API で作ると、その時刻を過ぎた実行で 422 appointment-in-past になるため）
+        var appointment = await SeedNutritionAppointmentAsync(c.S, c.P1, today);
+        var consultation = await SeedNutritionAppointmentAsync(c.S, c.P2, today, "10:00", "consultation"); // 診察の予約は並ばない
         var (id, versionId) = await FinalizedNrAsync(c.S.Physician, c.P1, c.E1, "架空の試験：血糖の食事指導", "炭水化物の配分を説明してほしい", "架空の注意：嚥下に不安がある");
         var (draftId, _) = await CreateNrOkAsync(c.S.Physician, c.E2, c.P2); // 下書きは一覧に出ない
 
