@@ -522,6 +522,8 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         var (r4, rev4) = await CreateDraftOkAsync(physician, eExam, p4.Id);
         await SaveOkAsync(physician, r4, p4.Id, eExam, rev4, $"下書きの途中 {marker}", "", "", "");
         await DraftPrescriptionAsync(physician, eExam, p4.Id, CatalogLine(masters, 1, CatalogDrugA, CatalogUniform("1.5"), days: "28"));
+        // #470（diseases.md 15.9）：病名の取消。診察中の受付（p4）に病名を付けて取消す（取消の表に行を置く。7.3節の場面がすべての項目の種類を持つ）
+        await SeedBaseDiseaseCancellationAsync(tenant, physician, eExam, p4.Id, Root.Database);
 
         // #422（record-corrections.md 13節）：訂正した記録（r1 の版2）、破棄した訂正の下書き（r3 の版2の試み1）、取消した記録（r3）、
         // 取消から写した書き直しの下書き（p1 の受付。確定前）。取り込んだ先で取消が生きた記録として戻らないことを、元と比べる試験が確かめる

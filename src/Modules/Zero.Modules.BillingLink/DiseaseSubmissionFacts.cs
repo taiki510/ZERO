@@ -28,8 +28,6 @@ internal sealed class DiseaseSubmissionFacts(IUnitOfWork unitOfWork, ITenantCont
         // 候補：その版を明細か「レセコンで直した」の写しに持つ受付。
         var candidates = new List<Guid>();
         await unitOfWork.BeginAsync(cancellationToken);
-        // CA2100 抑制の理由：SQL は定数だけ。値はパラメータで渡す。
-#pragma warning disable CA2100
         await using (var command = new NpgsqlCommand("""
             SELECT DISTINCT s.encounter_id FROM billing_link.submission s
             JOIN billing_link.submission_disease_item d ON d.tenant_id = s.tenant_id AND d.submission_id = s.id
@@ -38,7 +36,6 @@ internal sealed class DiseaseSubmissionFacts(IUnitOfWork unitOfWork, ITenantCont
             SELECT DISTINCT r.encounter_id FROM billing_link.manual_resolution r
             WHERE r.tenant_id = @t AND r.disease_versions && @v
             """, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
-#pragma warning restore CA2100
         {
             command.Parameters.AddWithValue("t", tenant.Required.Value);
             command.Parameters.AddWithValue("v", wanted);

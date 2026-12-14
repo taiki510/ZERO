@@ -148,9 +148,12 @@ internal sealed class EncounterLedger
     /// 送った後に変わった印（12.3）。<paramref name="status"/> は受付の状態（取消の受付には出さない）。
     /// <paramref name="diseaseVersions"/> は、その受付で確定した病名の版の集まり（IEncounterDiseasesForBilling.ListAsync。IsCurrent は比べない。12.8）。
     /// 処方・病名の基準 M がなければ読まなくてよい（<see cref="PrescriptionBasis"/> が null なら null を渡せる）。
+    /// <paramref name="lastDiseaseCancelledAt"/> は、その受付で確定した版の病名の取消の時刻の最大（IEncounterDiseasesForBilling.CancellationsAsync。
+    /// diseases.md 15.7 の1。lastChangedAt の候補に足すだけで、印の判定には使わない）。
     /// </summary>
     public BillingChangedAfterSubmission? ChangedAfterSubmission(
-        EncounterStatus status, EncounterRecordFacts records, EncounterPrescriptionFacts prescriptions, IReadOnlyCollection<Guid>? diseaseVersions)
+        EncounterStatus status, EncounterRecordFacts records, EncounterPrescriptionFacts prescriptions, IReadOnlyCollection<Guid>? diseaseVersions,
+        DateTimeOffset? lastDiseaseCancelledAt = null)
     {
         if (status == EncounterStatus.Cancelled || !VisitPresentAtReceipt || ReceiptVisitCancelled || RecordBasis is not { } basis)
         {
@@ -191,7 +194,7 @@ internal sealed class EncounterLedger
             return null;
         }
 
-        var last = new[] { records.LastChangedAt, prescriptions.LastFinalizedAt, prescriptions.LastCancelledAt }.Max();
+        var last = new[] { records.LastChangedAt, prescriptions.LastFinalizedAt, prescriptions.LastCancelledAt, lastDiseaseCancelledAt }.Max();
         return new BillingChangedAfterSubmission(parts, last);
     }
 
