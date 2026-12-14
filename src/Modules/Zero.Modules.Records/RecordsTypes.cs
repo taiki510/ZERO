@@ -41,7 +41,8 @@ public readonly record struct RecordVersionId : IGuidIdentifier<RecordVersionId>
 
 /// <summary>
 /// 受付の記録の事実（visit-flow.md 4.2節。会計連携が「確定した記録があるか」「送った後に変わったか」の判断に使う）。
-/// 記録の中身・書き手は持たない。
+/// 記録の中身・書き手は持たない。医師の SOAP の記録だけを数え、追記（physician_addendum。#548）は件数・時刻・<see cref="ChangeCount"/> のどれにも入れない
+/// （追記は元の記録を変えず、算定の元は指示の確定した版から送る。record-addenda.md 3.6）。
 /// </summary>
 /// <param name="FinalizedPhysicianRecordCount">確定した版があり、取消していない医師の記録の件数（取消を数えない。#422、record-corrections.md 4.2）。</param>
 /// <param name="LastFinalizedAt">版1の確定の最後の時刻（DB の時刻。取消した記録も数える）。確定した記録がなければ null。</param>

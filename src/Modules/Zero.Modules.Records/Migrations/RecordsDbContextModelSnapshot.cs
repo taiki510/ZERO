@@ -29,6 +29,18 @@ namespace Zero.Modules.Records.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<Guid?>("AddendumOfRecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("addendum_of_record_id");
+
+                    b.Property<Guid?>("AddendumOfVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("addendum_of_version_id");
+
+                    b.Property<int?>("AddendumOfVersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("addendum_of_version_number");
+
                     b.Property<Guid>("Author")
                         .HasColumnType("uuid")
                         .HasColumnName("author");
@@ -83,6 +95,9 @@ namespace Zero.Modules.Records.Migrations
                     b.HasAlternateKey("TenantId", "Id", "PatientId", "Author")
                         .HasName("ak_clinical_record_tenant_id_id_patient_id_author");
 
+                    b.HasIndex("TenantId", "AddendumOfRecordId")
+                        .HasDatabaseName("ix_clinical_record_tenant_id_addendum_of_record_id");
+
                     b.HasIndex("TenantId", "EncounterId")
                         .HasDatabaseName("ix_clinical_record_tenant_id_encounter_id");
 
@@ -96,7 +111,7 @@ namespace Zero.Modules.Records.Migrations
 
                             t.HasCheckConstraint("ck_clinical_record_encounter", "(record_context = 'encounter') = (encounter_id IS NOT NULL)");
 
-                            t.HasCheckConstraint("ck_clinical_record_type", "record_type IN ('physician_soap')");
+                            t.HasCheckConstraint("ck_clinical_record_type", "record_type IN ('physician_soap', 'physician_addendum')");
                         });
                 });
 

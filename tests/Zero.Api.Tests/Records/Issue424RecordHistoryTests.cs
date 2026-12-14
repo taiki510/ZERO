@@ -15,8 +15,9 @@ public sealed class Issue424RecordHistoryTests : RecordsTestBase
     private const string Hist = "/api/record-history";
 
     // #422（record-corrections.md 7.4）で、行に取消（voiding）と写した元（rewriteOf。記録の ID だけ）を足した。
+    // #548（record-addenda.md 7.3）で、元の記録の行に追記（addenda）と除いた取消した追記の件数（voidedAddendumCount）を足した。
     private static readonly string[] RowFields =
-        ["assessment", "author", "clinicalAt", "encounterId", "finalizedAt", "finalizedBy", "objective", "patientId", "plan", "profession", "recordId", "recordType", "rewriteOf", "status", "subjective", "versionId", "versionNumber", "voiding"];
+        ["addenda", "assessment", "author", "clinicalAt", "encounterId", "finalizedAt", "finalizedBy", "objective", "patientId", "plan", "profession", "recordId", "recordType", "rewriteOf", "status", "subjective", "versionId", "versionNumber", "voidedAddendumCount", "voiding"];
 
     private static Task<HttpResponseMessage> HistoryAsync(Browser browser, string patientId, string query = "") =>
         browser.GetAsync($"{Hist}/{patientId}{query}");
