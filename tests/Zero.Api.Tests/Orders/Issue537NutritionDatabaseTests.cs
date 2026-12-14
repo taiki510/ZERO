@@ -98,7 +98,6 @@ public sealed class Issue537NutritionDatabaseTests : Issue537NutritionTestBase
     // ---------- NR-1：受け付けの守り ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Hazard", "HZ-101")]
     public async Task NR1_an_acceptance_is_accepted_for_the_same_patients_finalized_version_and_refused_for_another_patients_version_or_another_requests_version_or_a_missing_key_column()
@@ -123,7 +122,6 @@ public sealed class Issue537NutritionDatabaseTests : Issue537NutritionTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     public async Task NR1_a_second_acceptance_for_the_same_request_is_refused_by_the_primary_key_and_the_same_request_id_by_the_same_staff_is_refused_by_the_unique_key()
     {
@@ -141,7 +139,6 @@ public sealed class Issue537NutritionDatabaseTests : Issue537NutritionTestBase
     // ---------- NR-1：版の守り ----------
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [InlineData("")]
     [InlineData("   ")]
@@ -156,7 +153,6 @@ public sealed class Issue537NutritionDatabaseTests : Issue537NutritionTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     public async Task NR1_a_version_refuses_text_over_1000_characters_another_patient_and_a_finalizer_who_is_not_the_author()
     {
@@ -175,7 +171,6 @@ public sealed class Issue537NutritionDatabaseTests : Issue537NutritionTestBase
     // ---------- 確定した行は書き換えない・消さない ----------
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [InlineData("UPDATE orders.nutrition_request_version SET purpose = '書き換え'")]
     [InlineData("UPDATE orders.nutrition_request_version SET cautions = '書き換え'")]
@@ -206,7 +201,6 @@ public sealed class Issue537NutritionDatabaseTests : Issue537NutritionTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     public async Task NR1_a_draft_row_keeps_its_identity_columns_and_the_version_number_is_one_and_a_finalized_draft_cannot_be_changed()
     {
@@ -225,7 +219,6 @@ public sealed class Issue537NutritionDatabaseTests : Issue537NutritionTestBase
     // ---------- 医療機関の分離（HZ-011） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-027")]
     [Trait("Hazard", "HZ-011")]
     public async Task NR_another_medical_institution_connection_sees_no_nutrition_rows_and_cannot_write_rows_for_this_one()

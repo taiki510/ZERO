@@ -17,7 +17,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     // ---------- 流れ（REQ-412 の1、NR-2・NR-5） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Req", "REQ-412-4")]
     public async Task NR2_NR5_physician_writes_purpose_guidance_and_cautions_and_finalizes_and_the_software_fills_nothing_in()
@@ -69,7 +68,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Req", "REQ-412-4")]
     public async Task NR2_text_is_validated_at_the_boundary_length_control_characters_unknown_fields_and_nothing_is_added_by_the_server()
@@ -106,7 +104,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     public async Task NR2_a_stale_revision_save_is_409_a_discarded_draft_cannot_be_saved_or_finalized_and_a_finalized_request_is_not_rewritten()
     {
@@ -133,7 +130,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     // ---------- 医師だけ（REQ-412 の1、権限） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Hazard", "HZ-101")]
     public async Task NR2_only_a_physician_can_create_save_finalize_discard_cancel_and_list_and_others_get_403_and_nothing_is_written()
@@ -178,7 +174,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     // ---------- 患者と受付の照合（共通の【患者の照合】、H2） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Req", "NFR-027")]
     [Trait("Hazard", "HZ-101")]
@@ -233,7 +228,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Hazard", "HZ-101")]
     public async Task NR_H2_another_encounter_of_the_same_patient_is_409_and_only_the_opened_encounter_gets_the_request()
@@ -256,7 +250,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     public async Task NR_H2_a_body_without_the_patient_or_encounter_and_an_unknown_id_are_400_or_404_and_write_nothing()
     {
@@ -281,7 +274,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Hazard", "HZ-101")]
     public async Task ISO_another_clinics_staff_cannot_read_create_save_finalize_cancel_accept_or_open_and_the_answer_equals_that_of_a_nonexistent_id()
@@ -317,7 +309,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     // ---------- 二度送り・取消（NR-8） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     public async Task NR8_create_and_finalize_with_the_same_request_give_one_result_and_the_same_request_for_another_patient_is_409_request_id_reused()
     {
@@ -351,7 +342,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Hazard", "HZ-101")]
     public async Task NR8_cancel_is_for_the_author_only_with_the_current_version_and_the_same_request_for_another_request_or_version_is_409_request_id_reused_and_cancels_nothing()
@@ -399,7 +389,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     public async Task NR8_a_draft_cannot_be_cancelled_a_cancelled_request_is_listed_as_cancelled_and_can_be_cancelled_after_the_examination_finished()
     {
@@ -425,7 +414,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     // ---------- 記録の確定・受付の取消との関係（H1） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Hazard", "HZ-103")]
     public async Task NR_H1_a_request_draft_blocks_the_record_finalize_and_finishes_only_after_it_is_settled_and_a_finished_encounter_takes_no_new_request()
@@ -458,7 +446,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     public async Task NR_an_encounter_with_a_live_request_cannot_be_cancelled_until_the_request_is_discarded_or_cancelled()
     {
@@ -477,7 +464,6 @@ public sealed class Issue537NutritionRequestAcceptanceTests : Issue537NutritionT
     // ---------- 監査（8節） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     public async Task NR_each_step_is_audited_with_the_patient_and_the_free_text_is_not_in_the_audit_rows()
     {

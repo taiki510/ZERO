@@ -106,6 +106,7 @@ public static class OrdersModule
         DiseasesEndpoints.Map(api);
         LabOrdersEndpoints.Map(api);
         LabResultsEndpoints.Map(api);
+        NutritionRequestsEndpoints.Map(api); // 栄養指導の依頼と管理栄養士の一覧（#537）
         return api;
     }
 

@@ -146,6 +146,13 @@ internal static class TenantExportTableCatalog
         ["orders.lab_result_link"] = Excluded("orders_lab"),
         ["orders.lab_result_unlink"] = Excluded("orders_lab"),
         ["orders.lab_result_import_rejection"] = Excluded("orders_lab"),
+        // 栄養指導の依頼（#537）。検査の指示と同じ範囲の外（orders_lab）。書き出しに入れるのは、検査の指示・結果と一緒に書き出しの形の版を上げるチケット（#733。
+        // tenant-export.md 20.2 の A。#733 より先に入るので #733 が入れる）。
+        ["orders.nutrition_request"] = Excluded("orders_lab"),
+        ["orders.nutrition_request_draft"] = Excluded("orders_lab"),
+        ["orders.nutrition_request_version"] = Excluded("orders_lab"),
+        ["orders.nutrition_request_cancellation"] = Excluded("orders_lab"),
+        ["orders.nutrition_request_acceptance"] = Excluded("orders_lab"),
         ["orders.prescription"] = Same("orders.prescription"),
         ["orders.prescription_content"] = Same("orders.prescription_content"),
         ["orders.prescription_line"] = Same("orders.prescription_line"),

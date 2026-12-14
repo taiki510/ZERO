@@ -23,7 +23,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     // ---------- 一覧に出るもの（NR-3、REQ-412 の2、REQ-107 の1・2） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "REQ-107-1")]
     [Trait("Req", "REQ-107-2")]
@@ -66,7 +65,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "REQ-107-2")]
     public async Task NR3_accepting_records_the_dietitian_and_time_and_the_request_leaves_later_days_but_an_unaccepted_one_stays_for_any_day()
@@ -100,7 +98,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     public async Task NR3_a_request_without_an_encounter_that_day_shows_no_encounter_and_a_cancelled_unaccepted_request_leaves_the_list()
     {
@@ -121,7 +118,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     // ---------- 閲覧の範囲（認可） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "REQ-701")]
     [Trait("Hazard", "HZ-101")]
@@ -156,7 +152,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "REQ-701")]
     [Trait("Hazard", "HZ-101")]
@@ -178,7 +173,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     // ---------- 依頼を開く・受け付けの照合（NR-4、共通の【患者の照合】） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "NFR-027")]
     [Trait("Hazard", "HZ-008")]
@@ -206,7 +200,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "NFR-027")]
     [Trait("Hazard", "HZ-008")]
@@ -243,7 +236,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     // ---------- 受け付けの二度押し・取消との競合（NR-6、6.9） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     public async Task NR6_accepting_twice_with_the_same_request_is_200_with_one_row_and_another_dietitian_or_another_request_gets_already_accepted_or_request_id_reused()
     {
@@ -279,7 +271,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     public async Task NR6_two_dietitians_accepting_at_the_same_time_leave_exactly_one_acceptance_and_the_same_request_sent_twice_at_once_gives_200_twice()
     {
@@ -300,7 +291,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     public async Task NR6_cancel_before_accept_refuses_the_accept_and_cancel_after_accept_is_allowed_and_shown_as_cancelled_on_the_list()
     {
@@ -323,7 +313,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     public async Task NR6_a_cancel_and_an_accept_sent_at_the_same_time_never_leave_a_request_that_is_cancelled_and_accepted_but_missing_from_the_list()
     {
@@ -355,7 +344,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     // ---------- 中身を出す範囲と閲覧の記録（NR-3・NR-7、6.8 の6、REQ-702 の2） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "REQ-702-2")]
     [Trait("Hazard", "HZ-101")]
@@ -395,7 +383,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "REQ-702-2")]
     public async Task NR7_choosing_a_past_date_does_not_widen_the_content_and_a_cancelled_row_is_decided_the_same_way()
@@ -423,7 +410,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-702-2")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Hazard", "HZ-101")]
@@ -464,7 +450,6 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     public async Task NR_opening_a_request_records_a_view_of_that_patient_and_the_contents_are_not_in_the_logs_or_audit_rows()
     {

@@ -65,3 +65,12 @@ public interface IAppointmentDirectory
     /// <summary>その日の、種類「栄養指導」の予約（取り消した予約は除く。開始の時刻の順）。管理栄養士の一覧（6.8節）が使う。</summary>
     Task<IReadOnlyList<AppointmentSummary>> ListNutritionGuidanceOnDateAsync(DateOnly serviceDate, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// 予約の状態の API・DB の符号（appointments.md 5節）。他のモジュールは状態の符号をここから得て、自分で switch を持たない（<see cref="EncounterStatusCodeNames"/> と同じ。#537）。
+/// </summary>
+public static class AppointmentStatusCodeNames
+{
+    /// <summary>状態の符号（例：<c>booked</c>）。</summary>
+    public static string Of(AppointmentStatus status) => AppointmentCodes.Code(status);
+}

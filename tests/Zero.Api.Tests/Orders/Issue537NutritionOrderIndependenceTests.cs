@@ -27,7 +27,6 @@ public sealed class Issue537NutritionOrderIndependenceTests : Issue537NutritionT
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "NFR-027")]

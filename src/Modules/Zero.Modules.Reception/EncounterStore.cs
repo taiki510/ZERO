@@ -478,7 +478,6 @@ internal sealed class EncounterStore(
         return result;
     }
 
-    /// <summary>今日（DB の時刻の Asia/Tokyo の日付）の、取り消されていない受付があるか（閲覧の記録の「受付あり・なし」）。</summary>
     /// <summary>
     /// その日の、種類「栄養指導」の予約（取り消した予約は除く。開始の時刻の順。lab-orders-and-nutrition-requests.md 4.2・6.8節）。
     /// 予約のいまの状態の行と最後の出来事（日時・種類・結び付いた受付）から読む（予約一覧と同じ読み方。appointments.md 5.2節）。
@@ -495,6 +494,7 @@ internal sealed class EncounterStore(
             AppointmentCodes.ParseStatus(r.Status), r.EncounterId is Guid id ? EncounterId.From(id) : null))];
     }
 
+    /// <summary>今日（DB の時刻の Asia/Tokyo の日付）の、取り消されていない受付があるか（閲覧の記録の「受付あり・なし」）。</summary>
     public async Task<bool> HasVisitTodayAsync(PatientId patient, CancellationToken cancellationToken)
     {
         var (_, today) = await ClockAsync(cancellationToken);
