@@ -203,6 +203,13 @@ WANT="コード の承認（$AFTER）に、このPRのコミットのハッシ�
 COMMITS="$HC" view "src/A.cs" "risk:A" "$(rv "$AFTER" コード 承認 "")" "$(rv "$AFTER" セキュリティ 承認 "${HOLD:0:7}")" "$(rv "$LATER" 臨床安全 承認)"
 WANT="コード の承認（$AFTER）に、このPRのコミットのハッシュが書かれていない" \
   expect 1 "#745：ハッシュのない承認は、承認に数えない（ほかの役割が先端を承認していても）" check
+# 要修正を出した役割が直し（C2）を承認した後に、ほかの役割の直し（C3）が足され、ほかの役割が先端で承認した（PR #750 のコードのレビュー）
+HMID="5eed000000000000000000000000000000000000"
+HC3='[{"oid":"'"$HOLD"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$HMID"'","committedDate":"'"$C0"'"},{"oid":"'"$H0"'","committedDate":"'"$C0"'"}]'
+COMMITS="$HC3" view "src/A.cs" "risk:A" "$(rv "$BEFORE" セキュリティ 要修正 "${HOLD:0:7}")" "$(rv "$BEFORE" 臨床安全 承認 "${HOLD:0:7}")" \
+  "$(rv "$AFTER" セキュリティ 承認 "${HMID:0:7}（前の結果からの差分）")" "$(rv "$AFTER" コード 要修正 "${HMID:0:7}")" "$(rv "$LATER" コード 承認 "${H0:0:7}（前の結果からの差分）")"
+WANT="セキュリティ：承認（$AFTER、その後に足した差分はこの役割の観点に触れないとPMが判断した前提）" \
+  expect 0 "#745：要修正を出した役割が直しを承認した後の、ほかの役割の直しは、ほかの役割が先端で承認すれば、起こし直さずに取り込める" check
 COMMITS="$HC" view "src/A.cs" "risk:A" "$(rv "$AFTER" コード 承認 "${HOLD:0:7}")" "$(rv "$AFTER" 臨床安全 承認 "${HOLD:0:7}")" "$(rv "$LATER" コード 承認)"
 WANT="セキュリティ のレビュー結果がない" expect 1 "#745：必要な役割のうち、まだ結果を書いていない役割があれば、取り込めない" check
 COMMITS="$HC" view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${HOLD:0:7}")" "$(rv "$LATER" 動作確認 承認)"
@@ -298,6 +305,18 @@ view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コ
 WANT="セキュリティ のレビュー結果がない" expect 1 "関門のファイルに触るPRは、セキュリティの承認もなければ取り込めない" check
 view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" security-reviewer 承認)"
 WANT="その後に中身は変わっていない" expect 0 "関門のファイルに触るPRは、ラベルとコード・セキュリティの承認がそろえば取り込める" check
+# 関門のPRは、コードとセキュリティの両方に先端の承認を求める（#745 でも緩めない。PR #750 のセキュリティのレビュー）
+acts "[$(ac push "$HOLD" 2026-12-01T09:00:00Z),$(ac push "$H0" "$PUSHED")]"
+COMMITS='[{"oid":"'"$HOLD"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$H0"'","committedDate":"'"$C0"'"}]' \
+  view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$BEFORE" コード 承認 "${HOLD:0:7}")" "$(rv "$BEFORE" security-reviewer 承認 "${HOLD:0:7}")" "$(rv "$AFTER" コード 承認)"
+WANT="関門のファイルに触るPRなので、セキュリティ の承認（$BEFORE）に、最後の中身のあるコミット $H のハッシュが要る" \
+  expect 1 "#745：関門のPRで、セキュリティの承認の後にコミットを足したら、コードが先端を承認してラベルを付け直しても、取り込めない" check
+COMMITS='[{"oid":"'"$HOLD"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$H0"'","committedDate":"'"$C0"'"}]' \
+  view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$BEFORE" コード 承認 "${HOLD:0:7}")" "$(rv "$BEFORE" security-reviewer 承認 "${HOLD:0:7}")" "$(rv "$AFTER" セキュリティ 承認)"
+WANT="関門のファイルに触るPRなので、コード の承認（$BEFORE）に" \
+  expect 1 "#745：関門のPRで、コードの承認の後にコミットを足したら、セキュリティだけが先端を承認しても、取り込めない" check
+acts "[$(ac branch_creation "$HOLD" 2026-12-01T09:00:00Z),$(ac push "$H0" "$PUSHED")]"
+view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認)" "$(rv "$AFTER" security-reviewer 承認)"
 
 # #47：gate-change-approved を付けた後にコミットが足されたら、取り込めない（コミットの日時ではなく、プッシュの記録で見る）
 acts "[$(ac push "$HOLD" "$PUSHED"),$(ac push "$H0" 2026-12-01T12:00:00Z)]"
@@ -402,13 +421,14 @@ COMMITS='[{"oid":"'"$c2"'","committedDate":"'"$C0"'"},{"oid":"'"$m2"'","committe
 WANT="付けた後に先端が ${m2:0:7} に動いた" expect 1 "gate-change-approved の後に main との衝突を手で直したら、承認が新しくても取り込めない（付け直す）" check
 rm -f "$F/events-7.json" "$F/activity.json"
 
-# #745：main との衝突を手で直したマージのうち、手で直したところが文書（docs/ と .md。関門のファイルを除く）だけのものは、
-# 承認の照合では中身のあるコミットに数えない。gate-change-approved の後の確かめでは今までどおり数える
+# #745：main との衝突を手で直したマージのうち、手で直したところが衝突した文書（docs/ と .md。関門のファイルと構想の写しを
+# 除く）の中だけのものは、承認の照合では中身のあるコミットに数えない。gate-change-approved の後の確かめでは今までどおり数える
 G init -q --bare -b main "$T/dorigin.git"
 G clone -q "$T/dorigin.git" "$T/d" 2>/dev/null
 D="$T/d"
 mkdir -p "$D/docs" "$D/.claude/agents"
-for f in docs/x.md README.md .claude/agents/x.md a.txt; do echo base >"$D/$f"; done
+mkdir -p "$D/docs/vision"
+for f in docs/x.md docs/y.md README.md .claude/agents/x.md docs/vision/r.md a.txt; do echo base >"$D/$f"; done
 G -C "$D" add -A; G -C "$D" commit -q -m base; G -C "$D" push -q origin main 2>/dev/null
 G -C "$D" switch -q -c feat
 echo feat >"$D/src.txt"; G -C "$D" add -A; G -C "$D" commit -q -m feat; d1="$(G -C "$D" rev-parse HEAD)"
@@ -446,7 +466,31 @@ events 7 "[$(ev taiki510-agent "$GATE_AT" gate-change-approved)]"
 acts "[$(ac push "$dc" "$PUSHED"),$(ac push "$dm" 2026-12-01T12:00:00Z)]"
 COMMITS="$DC" view ".github/workflows/ci.yml" "risk:C,gate-change-approved" "$(rv "$AFTER" コード 承認 "${dc:0:7}")" "$(rv "$AFTER" セキュリティ 承認 "${dc:0:7}")"
 WANT="付けた後に先端が ${dm:0:7} に動いた" expect 1 "#745：gate-change-approved の後に文書だけの衝突を直しても、ラベルは今までどおり無効（付け直す）" check
+events 7 "[$(ev taiki510-agent 2026-12-01T12:30:00Z gate-change-approved)]"
+WANT="その後に中身は変わっていない" \
+  expect 0 "#745：関門のPRでも、文書だけの衝突の解消の後は、ラベルを付け直せば、コード・セキュリティを起こし直さずに取り込める" check
 rm -f "$F/events-7.json" "$F/activity.json"
+# 文書 A の衝突を直すついでに、衝突していない文書 B を書き換えたもの（PR #750 のセキュリティのレビュー）
+db="$(conflict_merge docs-plus-docs "docs/x.md" docs/y.md)"; dbc="$(G -C "$D" rev-parse "$db^1")"
+COMMITS='[{"oid":"'"$d1"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$dbc"'","committedDate":"'"$C0"'"},{"oid":"'"$db"'","committedDate":"'"$LATER"'"}]' \
+  view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認 "${dbc:0:7}")"
+WANT="最後の中身のあるコミット ${db:0:7} のハッシュが書かれていない" \
+  expect 1 "#745：文書の衝突の解消のついでに、衝突していない文書を書き換えたマージは、中身のあるコミットとして数える" check
+# 衝突のない main の取り込みの中で、文書を書き換えたもの
+G -C "$D" switch -q main; echo 1 >"$D/f-$RANDOM.txt"; G -C "$D" add -A; G -C "$D" commit -q -m main-f; G -C "$D" push -q origin main 2>/dev/null
+G -C "$D" switch -q -c clean-plus-docs "$d1"; echo cf >"$D/cf.txt"; G -C "$D" add -A; G -C "$D" commit -q -m clean-feat; dnc="$(G -C "$D" rev-parse HEAD)"
+G -C "$D" fetch -q origin; G -C "$D" merge -q --no-edit origin/main
+echo "1日3回" >"$D/docs/y.md"; G -C "$D" add -A; G -C "$D" commit -q --amend --no-edit; dn="$(G -C "$D" rev-parse HEAD)"
+COMMITS='[{"oid":"'"$d1"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$dnc"'","committedDate":"'"$C0"'"},{"oid":"'"$dn"'","committedDate":"'"$LATER"'"}]' \
+  view "docs/y.md" "" "$(rv "$AFTER" 設計 承認 "${dnc:0:7}")"
+WANT="最後の中身のあるコミット ${dn:0:7} のハッシュを書いた、どの役割の承認もない" \
+  expect 1 "#745：衝突のない main の取り込みの中で文書を書き換えたマージは、中身のあるコミットとして数える" check
+# 構想の写し（docs/vision/）の衝突を直したもの
+dv="$(conflict_merge vision-conflict "docs/vision/r.md")"; dvc="$(G -C "$D" rev-parse "$dv^1")"
+COMMITS='[{"oid":"'"$d1"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$dvc"'","committedDate":"'"$C0"'"},{"oid":"'"$dv"'","committedDate":"'"$LATER"'"}]' \
+  view "docs/vision/r.md" "" "$(rv "$AFTER" 設計 承認 "${dvc:0:7}")"
+WANT="最後の中身のあるコミット ${dv:0:7} のハッシュを書いた設計かコードの承認がない" \
+  expect 1 "#745：構想の写し（docs/vision/）の衝突を直したマージは、文書でも中身のあるコミットとして数える" check
 # 衝突の解消のついでに、コードを変えたもの
 dx="$(conflict_merge docs-plus-code "docs/x.md" a.txt)"; dxc="$(G -C "$D" rev-parse "$dx^1")"
 COMMITS='[{"oid":"'"$d1"'","committedDate":"'"$BEFORE"'"},{"oid":"'"$dxc"'","committedDate":"'"$C0"'"},{"oid":"'"$dx"'","committedDate":"'"$LATER"'"}]' \

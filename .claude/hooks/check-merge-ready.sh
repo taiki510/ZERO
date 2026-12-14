@@ -23,8 +23,10 @@
 #      - 必要な役割のうち少なくとも1つの承認に、最後の中身のあるコミットのハッシュが書かれている（#745）
 #        （承認の後の差分を、どの役割も先端で見ていないPRは取り込まない。承認済みのほかの役割を起こし直すかは、
 #        差分がその役割の観点に触れるかでPMが決める（.claude/skills/pm-cycle/SKILL.md の手順5）。
-#        main を衝突なく自動で取り込んだだけのマージコミットと、main を取り込んだマージコミットのうち手で直したところが
-#        文書（docs/ と .md。関門のファイルを除く）だけのものは数えないので、その後のハッシュを書いてもよい。
+#        関門のファイルに触るPRでは、今までどおりコードとセキュリティの両方に、最後の中身のあるコミットのハッシュを求める。
+#        main を衝突なく自動で取り込んだだけのマージコミットと、main との衝突を手で解いたマージコミットのうち、手で直した
+#        ところが衝突したファイルの中だけにあり、そのファイルがすべて文書（docs/ と .md。関門のファイルと構想の写しを除く）
+#        のものは数えないので、その後のハッシュを書いてもよい。
 #        取り込みの前は、コミットの並び順ではなく取り込みの1つ目の親をたどって決める）
 #      必要な役割：
 #        リスクA（PRか、PRが閉じるIssueか、PRの本文で Refs #N と書いたIssueのラベル。ただし Refs #N は、
@@ -155,7 +157,8 @@ fi
 # 最後の「中身のある」コミットと、その後の、main を衝突なく自動で取り込んだだけのマージコミット（gh pr update-branch など）。
 # 後者はレビューした中身を変えないので、承認がそのどれかのハッシュを書いていればよい。
 # 衝突を手で直したマージコミットは、直し方を見てもらうために中身のあるコミットとして数える。ただし、手で直したところが
-# 文書（docs/ と .md。関門のファイルを除く）だけのものは、承認の照合では数えない（#745。文書の衝突の解消で再確認を起こさない）。
+# 衝突した文書（docs/ と .md。関門のファイルと構想の写しを除く）の中だけのものは、承認の照合では数えない（#745。
+# 文書の衝突の解消で再確認を起こさない）。
 # gate-change-approved の後の確かめでは、今までどおり中身のあるコミットとして数える（label_ok）。
 # 手元の git で確かめられないときは、すべて中身のあるコミットとして数える（厳しい側）。
 git_dir="${ZERO_GIT_DIR:-$root}"
@@ -169,29 +172,41 @@ clean_main_merge() { # clean_main_merge <コミット>：main を衝突なく取
   tree="$(git -C "$git_dir" merge-tree --write-tree "${parents[1]}" "${parents[2]}" 2>/dev/null)" || return 1
   [[ "$tree" == "$(git -C "$git_dir" rev-parse "$m^{tree}" 2>/dev/null)" ]]
 }
-# docs_only_main_merge <コミット>：main を取り込んだマージで、手で直したところが文書（docs/ と .md）だけで、関門のファイルに
-# 当たらないなら 0（#745）。手で直したところは、衝突したファイルと、git が自動で取り込んだ結果（衝突の印を含む）と実際の
-# コミットとで中身が違うファイル（git show --remerge-diff に出るもの）の両方で見る。衝突の解消のついでに足した変更も数える
+# docs_only_main_merge <コミット>：main との衝突を手で解いたマージで、手で直したところが衝突したファイルの中だけにあり、
+# そのファイルがすべて文書（docs/ と .md）で、関門のファイルにも構想の写し（docs/vision/）にも当たらないなら 0（#745）。
+# 手で直したところは、git が自動で取り込んだ結果（衝突の印を含む）と実際のコミットとで中身が違うファイル（git show
+# --remerge-diff に出るもの）で見る。次のどれかなら、今までどおり中身のあるコミットとして数える（PR #750 のセキュリティの
+# レビュー）：衝突が1つもない取り込み（その中で文書を書き換えたもの）、衝突していないファイルも書き換えたもの、
+# 衝突したファイルに文書でないものがあるもの
 docs_only_main_merge() {
-  local m="$1" names tree f first=true ok=false parents
+  local m="$1" out f tree first=true ok=false parents
+  local -A conflicted=()
   git -C "$git_dir" cat-file -e "$m^{commit}" 2>/dev/null || return 1
   read -ra parents <<<"$(git -C "$git_dir" rev-list --parents -n1 "$m" 2>/dev/null)"
   (( ${#parents[@]} == 3 )) || return 1
   git -C "$git_dir" merge-base --is-ancestor "${parents[2]}" origin/main 2>/dev/null || return 1
-  names="$(mktemp)" || return 1
+  out="$(mktemp)" || return 1
   # 衝突があると merge-tree は 1 で終わるので終了コードでは見ず、先頭が手元にある木（tree）のハッシュであることで確かめる。
-  # 名前は NUL 区切り・引用符なしで取り出す（日本語名などを取り違えないため。#177 のレビュー）
-  git -C "$git_dir" merge-tree --write-tree --name-only --no-messages -z "${parents[1]}" "${parents[2]}" >"$names" 2>/dev/null
-  IFS= read -r -d '' tree <"$names"
-  if [[ "$tree" =~ ^[0-9a-f]{40}$ ]] && git -C "$git_dir" cat-file -e "$tree^{tree}" 2>/dev/null \
-     && git -C "$git_dir" -c core.quotePath=false diff --no-renames --no-relative --name-only -z "$tree" "$m^{tree}" >>"$names" 2>/dev/null; then
+  # 先頭の後ろは衝突したファイルの名前。名前は NUL 区切り・引用符なしで取り出す（日本語名などを取り違えないため。#177 のレビュー）
+  git -C "$git_dir" merge-tree --write-tree --name-only --no-messages -z "${parents[1]}" "${parents[2]}" >"$out" 2>/dev/null
+  tree=""
+  while IFS= read -r -d '' f; do
+    if [[ "$first" == true ]]; then tree="$f"; first=false; continue; fi
+    conflicted[$f]=1
+  done <"$out"
+  if [[ "$tree" =~ ^[0-9a-f]{40}$ ]] && git -C "$git_dir" cat-file -e "$tree^{tree}" 2>/dev/null && (( ${#conflicted[@]} > 0 )) \
+     && git -C "$git_dir" -c core.quotePath=false diff --no-renames --no-relative --name-only -z "$tree" "$m^{tree}" >"$out" 2>/dev/null; then
     ok=true
-    while IFS= read -r -d '' f; do
-      if [[ "$first" == true ]]; then first=false; continue; fi   # 先頭は木のハッシュ
-      [[ "$f" =~ $docs_regex && ! "$f" =~ $protected_regex ]] || { ok=false; break; }
-    done <"$names"
+    for f in "${!conflicted[@]}"; do
+      [[ "$f" =~ $docs_regex && ! "$f" =~ $protected_regex && ! "$f" =~ $vision_regex ]] || { ok=false; break; }
+    done
+    if [[ "$ok" == true ]]; then
+      while IFS= read -r -d '' f; do
+        [[ -n "${conflicted[$f]:-}" ]] || { ok=false; break; }   # 衝突していないファイルの書き換え
+      done <"$out"
+    fi
   fi
-  rm -f "$names"
+  rm -f "$out"
   [[ "$ok" == true ]]
 }
 # 先端から、衝突なしの取り込みの1つ目の親（取り込む前のPRのブランチ）をたどる。gh の返すコミットの並び順は
@@ -448,6 +463,9 @@ for role in "${required[@]}"; do
   seen[$role]=1
   req_roles+=("$role")
   if fresh_approval "$role"; then ok+=("$role：承認（${latest_time[$role]}、先端を見た）"); fresh_roles+=("$role")
+  elif [[ "$touches_gate" == true && ( "$role" == コード || "$role" == セキュリティ ) && "${latest_verdict[$role]:-}" == 承認 ]]; then
+    # 関門のファイルに触るPRは、今までどおりコードとセキュリティの両方に先端の承認を求める（PR #750 のセキュリティのレビュー）
+    ng+=("関門のファイルに触るPRなので、$role の承認（${latest_time[$role]}）に、最後の中身のあるコミット $short のハッシュが要る。足したコミットを $role に見てもらい、ハッシュを書いた承認をもらう")
   elif [[ "${latest_verdict[$role]:-}" == 承認 ]]; then
     # 承認の後に中身のあるコミットが足された。差分がこの役割の観点に触れないとPMが決めたなら、承認はそのまま有効（#745）。
     # ただし、承認がこのPRのコミット（強制プッシュで消えていないもの）を名指していて、要修正を書いた役割なら、
