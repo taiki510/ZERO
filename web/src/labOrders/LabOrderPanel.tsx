@@ -7,7 +7,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Dialog, Notice, PatientNumber } from '../ui'
+import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
 import { formatServiceDate, formatTime, statusLabels } from '../reception/format'
 import type { EncounterStatus } from '../reception/api'
 import {
@@ -167,8 +167,8 @@ function blockingReasons(card: Pick<Card, 'rows' | 'timing' | 'scheduledOn' | 'd
 
 const mismatchText = 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
 
-const tokyoDate = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' })
-const formatDate = (iso: string) => tokyoDate.format(new Date(iso))
+// 日付の書式は ui/format.ts に寄せる（#666。#724 の推奨4）。
+const formatDate = (iso: string) => formatDateOf(iso)
 const finalizedText = (author: { staffId: string; displayName: string | null }, at: string) => `${staffName(author)} 確定 ${formatDate(at)} ${formatTime(at)}`
 
 const contentLine = (c: LabContent) => contentLineOf(c)
@@ -568,10 +568,10 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
           `検査の指示を確定しました（${formatTime(r.value.finalizedAt)}）。${shownAfterFinalizeText(c.draft.timing, serviceDate, c.draft.scheduledOn)}受付の状態は変わりません（記録を確定すると「診察終了」になります）。`,
         ])
         await reloadAndTake()
-        // フォーカス：ほかに自分の下書きがあれば次の下書きのカードの見出し、なければタブ［記録］（5節）。
+        // フォーカス：ほかに自分の下書きがあれば次の下書きのカードの見出し、なければ記録の面の S の欄（5節。#666 で［記録］のタブをなくし、記録の面を常に出すため）。
         window.setTimeout(() => {
           const next = cardsRef.current.find((x) => x.labOrderId !== c.labOrderId)
-          const target = next === undefined ? document.getElementById('exam-tab-record') : document.getElementById(`lab-card-title-${next.labOrderId}`)
+          const target = next === undefined ? document.getElementById('soap-subjective') : document.getElementById(`lab-card-title-${next.labOrderId}`)
           target?.focus()
         }, 0)
         return
@@ -798,7 +798,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       </section>
 
       {finished && <Notice kind="info">記録を確定した後の受付には検査の指示を足せません（受付の状態を戻す操作はまだありません）。</Notice>}
-      {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。検査の指示を書くには、［記録］のタブで［診察を始める］を押してください。</p>}
+      {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。検査の指示を書くには、記録の面で［診察を始める］を押してください。</p>}
       {data.otherDrafts.map((o) => (
         <Notice key={o.labOrderId} kind="info">
           この受付には、{staffName(o.author)} 医師の検査の指示の下書き（未確定）があります。中身は書いた医師だけが見られます。この下書きが確定か破棄されるまで、記録を確定できません。

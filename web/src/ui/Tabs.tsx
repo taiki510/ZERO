@@ -16,15 +16,27 @@ type Props = {
   tabs: readonly TabItem[]
   selectedId: string
   onSelect: (id: string) => void
+  /**
+   * 選んでいないタブの中身も作ったままにし、隠すだけにする（#666）。入力の途中の面（診察画面の処方・検査など）を、
+   * タブを移っても消さず、見えていなくても保存を続けるため。省くと、選んだタブの中身だけを作る。
+   */
+  keepMounted?: boolean
+  /** タブと中身の id の頭（`<idBase>-tab-<タブの id>`・`<idBase>-panel-<タブの id>`）。画面の別の所からタブへフォーカスを移すときに使う。 */
+  idBase?: string
+  /** 置かれた枠の高さいっぱいに広げ、中身だけをスクロールさせる（画面の中の面。experience-design.md 3.1・4節の作業の型）。 */
+  fill?: boolean
 }
 
-export function Tabs({ label, tabs, selectedId, onSelect }: Props) {
-  const base = useId()
+export function Tabs({ label, tabs, selectedId, onSelect, keepMounted = false, idBase, fill = false }: Props) {
+  const generated = useId()
+  const base = idBase ?? generated
   const refs = useRef<(HTMLButtonElement | null)[]>([])
   const selectedIndex = Math.max(
     0,
     tabs.findIndex((t) => t.id === selectedId),
   )
+  const tabIdOf = (t: TabItem, i: number) => (idBase === undefined ? `${base}-tab-${i}` : `${base}-tab-${t.id}`)
+  const panelIdOf = (t: TabItem) => (keepMounted || idBase !== undefined ? `${base}-panel-${t.id}` : `${base}-panel`)
   const go = (index: number) => {
     const i = (index + tabs.length) % tabs.length
     const tab = tabs[i]
@@ -34,7 +46,7 @@ export function Tabs({ label, tabs, selectedId, onSelect }: Props) {
   }
   const selected = tabs[selectedIndex]
   return (
-    <div className={styles.tabs}>
+    <div className={[styles.tabs, fill ? styles.fill : ''].filter(Boolean).join(' ')}>
       <div role="tablist" aria-label={label} className={styles.list}>
         {tabs.map((t, i) => (
           <button
@@ -44,9 +56,9 @@ export function Tabs({ label, tabs, selectedId, onSelect }: Props) {
             }}
             type="button"
             role="tab"
-            id={`${base}-tab-${i}`}
+            id={tabIdOf(t, i)}
             aria-selected={i === selectedIndex}
-            aria-controls={`${base}-panel`}
+            aria-controls={keepMounted ? panelIdOf(t) : selected === undefined ? undefined : panelIdOf(selected)}
             tabIndex={i === selectedIndex ? 0 : -1}
             className={styles.tab}
             onClick={() => onSelect(t.id)}
@@ -70,9 +82,17 @@ export function Tabs({ label, tabs, selectedId, onSelect }: Props) {
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`${base}-panel`} aria-labelledby={`${base}-tab-${selectedIndex}`} tabIndex={0} className={styles.panel}>
-        {selected?.panel}
-      </div>
+      {keepMounted ? (
+        tabs.map((t, i) => (
+          <div key={t.id} role="tabpanel" id={panelIdOf(t)} aria-labelledby={tabIdOf(t, i)} tabIndex={0} className={styles.panel} hidden={i !== selectedIndex}>
+            {t.panel}
+          </div>
+        ))
+      ) : selected === undefined ? null : (
+        <div role="tabpanel" id={panelIdOf(selected)} aria-labelledby={tabIdOf(selected, selectedIndex)} tabIndex={0} className={styles.panel}>
+          {selected.panel}
+        </div>
+      )}
     </div>
   )
 }

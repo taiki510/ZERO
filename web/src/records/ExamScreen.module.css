@@ -1,0 +1,215 @@
+/*
+ * 診察画面（画面X）の器。docs/specs/experience-design.md 5.2（区画と優先順位）・4節（作業の型）、見本 design/mocks/exam.html。
+ * 見出しの行（上に留める）／ 参照｜記録｜指示 の面（面ごとにスクロール）／ 確定の帯（下に留める）。ページはスクロールさせない（3.1）。
+ * 1366 の幅：参照（約38%）｜ 記録（上）と指示（下）。1920 の幅：参照（約30%）｜ 記録 ｜ 指示（約32%）の3列。
+ * 面の中身（予診・SOAP の欄・処方・病名・検査の並びと見た目）の載せ替えは段2（9.2）。ここでは置き場だけを決める。
+ */
+.screen {
+  --layout-ref-width: 38%;
+  --layout-soap-min-height: 12rem;
+  --layout-soap-field-min-height: 3.5rem;
+  --layout-record-head-height: 2.25rem;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+/* 見出しの行：何の画面か・対象の患者と受付・受付の状態・戻る（3.1、UI-3-7） */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.errorBody {
+  padding: var(--zero-space-3) var(--zero-space-4);
+}
+
+/* 面の並び */
+.panes {
+  display: grid;
+  grid-template-columns: minmax(0, var(--layout-ref-width)) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--zero-panel-gap);
+  min-height: 0;
+  padding: var(--zero-space-1) var(--zero-space-2);
+}
+
+/*
+ * 1366 の幅の右の列：記録の面（上）と指示の面（下）。見本（exam.html）は 1.45 : 1 だが、実際の部品の高さで 1366×660 に
+ * SOAP の4欄（各3行以上。V-02）と処方の面の先頭（アレルギーの文・最初の操作。V-03）の両方を収めるため 1.1 : 1 にした。
+ */
+.write {
+  display: grid;
+  grid-template-rows: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: var(--zero-panel-gap);
+  min-height: 0;
+}
+
+/* 参照の面・指示の面：タブの列を留め、中身だけがスクロールする */
+.pane {
+  min-height: 0;
+}
+
+/*
+ * 面の中の見出しと段落の余白を詰める（見本 frame.css の .pane h2・h3 と同じ考え方）。1366×660 で、処方の面の先頭（アレルギーの文・
+ * 最初の操作。V-03）と SOAP の4欄（V-02）を同時に収めるため。面の中身の並び・文言の載せ替えは段2。
+ */
+.pane :global(h2),
+.pane :global(h3),
+.recordPane :global(h3) {
+  margin: var(--zero-space-2) 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-dense);
+}
+
+.pane :global(p),
+.recordPane :global(p) {
+  margin: var(--zero-space-1) 0;
+}
+
+.pane .paneNote,
+.recordPane .paneNote {
+  margin: var(--zero-space-1) 0;
+  color: var(--zero-color-text-muted);
+}
+
+/*
+ * 面の中の保存の状態の文（「保存していない変更があります」→「保存しています…」）は、文の長さで行の高さを変えない。
+ * 狭い面で文が折り返すと、欄を離れた（保存が始まった）瞬間に下のボタンが1行分動き、押したつもりの［前回の処方を写す］などが押されない。
+ */
+.pane :global(.save-state) {
+  flex: none;
+  min-width: 15em;
+  white-space: nowrap;
+}
+
+/* 参照の面の組の見出し（「本日」「前回から（本日でない）」）。組の見出しと区切りの線で境目を見せる（5.2 の参照の面の決まりの2） */
+.pane .group {
+  margin: var(--zero-space-3) 0 var(--zero-space-1);
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.pane .group:first-child {
+  margin-top: 0;
+}
+
+/* 処方の面の先頭のアレルギーの文（P-14。帯2と同じ文） */
+.pane .allergyLine {
+  margin: 0 0 var(--zero-space-2);
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border: var(--zero-border-width-strong) solid var(--zero-color-safety);
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 記録の面：先頭に記録の状態と診療の日時、その下に SOAP の4欄。4欄は面の残りの高さを分け合う */
+.recordPane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  min-height: 0;
+  overflow: auto;
+  padding: var(--zero-space-1) var(--zero-space-3) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  box-shadow: var(--zero-shadow-panel);
+}
+
+.recordPane > * {
+  flex: none;
+}
+
+.recordHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  line-height: var(--zero-line-height-dense);
+}
+
+/*
+ * SOAP の4欄（1366：S｜O／A｜P の2列2段。1920：縦に4欄）。面の見える高さ（記録の状態の行を除く）いっぱいに広げ、
+ * この受付の確定した記録などは4欄の下（面の中のスクロール）に置く。知らせが出たときは4欄が下にずれ、面の中でスクロールする。
+ */
+.recordPane > .soap {
+  flex: 1 0 0;
+  min-height: max(var(--layout-soap-min-height), calc(100% - var(--layout-record-head-height)));
+}
+
+.soap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.soap :global(.soap-box) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+}
+
+.soap :global(.soap-box) label {
+  margin: 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.soap :global(.soap-box) textarea {
+  height: 100%;
+  line-height: var(--zero-line-height-dense);
+  min-height: var(--layout-soap-field-min-height);
+  resize: none;
+}
+
+/* 確定の帯：本体の下に留める。左に保存、伸びる空きを挟んで右に確定（UI-2-6、visual-design.md 6節の入力の型） */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  min-height: var(--zero-control-height);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+/* 1920 の幅：参照・記録・指示の3列（5.2） */
+@media (min-width: 1600px) {
+  .panes {
+    grid-template-columns: minmax(0, 30%) minmax(0, 1fr) minmax(0, 32%);
+  }
+
+  .write {
+    display: contents;
+  }
+
+  .soap {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(4, minmax(0, 1fr));
+  }
+}

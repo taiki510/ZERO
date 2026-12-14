@@ -54,3 +54,20 @@
   outline: var(--zero-focus-width) solid var(--zero-color-focus);
   outline-offset: calc(-1 * var(--zero-focus-width));
 }
+
+/* 枠の高さいっぱいに広げ、タブの列を留めて中身だけをスクロールさせる（画面の中の面。#666） */
+.fill {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+.fill > .panel {
+  min-height: 0;
+  overflow: auto;
+}
+
+.panel[hidden] {
+  display: none;
+}

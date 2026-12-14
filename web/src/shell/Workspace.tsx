@@ -39,8 +39,9 @@ import { parseAllergies, parseMedical, type Allergies, type MedicalBackground } 
 import { AllergyBanner } from '../patients/background/AllergyBanner'
 import { AllergySection, MedicalSectionView } from '../patients/background/Sections'
 import { summaryText } from '../patients/background/text'
-import { useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
+import { hhmm, useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
 import { SystemStatusPanel } from './SystemStatusPanel'
+import styles from './Workspace.module.css'
 import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
 import { newCareListCache } from '../care/listCache'
 import { CareTaskScreen } from '../care/CareTaskScreen'
@@ -137,6 +138,8 @@ function allergyLine(view: ReadView<Allergies>): string {
   if (view.phase === 'ok') return summaryText(view.data)
   if (view.phase === 'loading') return 'アレルギー：読み込んでいます…'
   if (view.phase === 'off') return 'アレルギー：この職種では表示しない'
+  // 帯2と同じ文にする（HZ-408。面の文と帯2の文を食い違わせない）。
+  if (view.phase === 'stale') return `アレルギー：読み直せていません（最後に読めたのは ${hhmm(view.lastReadAt)}）`
   return 'アレルギー：読み込めなかった（記録がないのではない）'
 }
 
@@ -790,11 +793,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const navItem = (target: View, label: ReactNode, permission: string) =>
     can(permission) ? (
       <li>
-        <button type="button" className="nav-item" aria-current={view === target ? 'page' : undefined} onClick={() => go(target)}>
+        <button type="button" className={styles.navItem} aria-current={view === target ? 'page' : undefined} onClick={() => go(target)}>
           {label}
         </button>
       </li>
     ) : null
+  // 開いている患者の組の、受付の画面（帯2の患者の受付だけ。別の患者の受付は出さない。UI-3-7。experience-design.md 3.3）。
+  const examHere = opened !== null && exam !== null && exam.patientId === opened.ref.patientId
+  const preinterviewHere = opened !== null && preinterview !== null && preinterview.patientId === opened.ref.patientId
+  const billingHere = opened !== null && billing !== null && billing.patientId === opened.ref.patientId
 
   const denied = <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>
   const bannerPatient =
@@ -814,14 +821,17 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   return (
     <PermissionProvider permissions={session.permissions}>
       <PatientsEnvContext.Provider value={env}>
-        <header className="workspace-header">
-          <div className="workspace-bar">
-            <p className="workspace-title">ZERO（試作・架空データ専用）</p>
-            <p className="workspace-user">
-              <span className="workspace-user-name">利用者：{session.displayName}</span>
-              <span className="workspace-user-roles">職種：{rolesText(session.roles)}</span>
+        <div className={styles.frame}>
+        <header className={styles.header}>
+          <div className={styles.band1}>
+            <p className={styles.title}>
+              ZERO（試作・架空データ専用）
             </p>
-            <div className="workspace-session-actions">
+            <p className={styles.user}>
+              <span>利用者：{session.displayName}</span>
+              <span>職種：{rolesText(session.roles)}</span>
+            </p>
+            <div className={styles.sessionActions}>
               {/* ロックはログアウトの応答を待つ間も押せる（ログアウトが返ってこなくても、離席の前に画面を隠せる）。 */}
               <button type="button" onClick={onLock}>
                 ロック
@@ -836,7 +846,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               )}
             </div>
           </div>
-          {logoutError !== null && <Notice kind="error">{logoutError}</Notice>}
+          {logoutError !== null && (
+            <div className={styles.headerNotice}>
+              <Notice kind="error">{logoutError}</Notice>
+            </div>
+          )}
           <PatientBanner
             patient={bannerPatient}
             registering={view === 'register' && reg !== null}
@@ -867,26 +881,58 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             }
           />
         </header>
-        <div className="workspace-body">
-          <nav aria-label="業務の行き先" className="workspace-nav">
-            <ul>
-              {navItem('reception', '受付一覧', PERM.reception)}
-              {receiptOwner === 'receipt_system' && navItem('receiptVisits', 'レセコンの受付', PERM.receiptVisits)}
-              {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
-              {opened !== null && navItem('history', '過去の記録（開いている患者）', PERM.history)}
-              {navItem('search', '患者を探す（F2）', PERM.read)}
-              {navItem('register', '新しい患者を登録する', PERM.register)}
-              {navItem(
-                'reviews',
-                `訂正の確かめ待ち${reviewCount === null ? '' : reviewCount === 'error' ? '（件数を読み込めません）' : `（${reviewCount}件）`}`,
-                PERM.reviews,
-              )}
-              {navItem('links', '同一人物の疑いの一覧', PERM.links)}
-              {can(PERM.careExtract) && navItem('care', '継続管理（対応候補）', PERM.careRead)}
-              {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
-            </ul>
+        <div className={styles.body}>
+          <nav aria-label="業務の行き先" className={styles.nav}>
+            {/* 「業務」の組：患者に結び付かない一覧・画面（experience-design.md 3.3） */}
+            <div className={styles.group}>
+              <h2 className={styles.groupTitle}>業務</h2>
+              <ul className={styles.list}>
+                {navItem('reception', '受付一覧', PERM.reception)}
+                {receiptOwner === 'receipt_system' && navItem('receiptVisits', 'レセコンの受付', PERM.receiptVisits)}
+                {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
+                {navItem('search', '患者を探す（F2）', PERM.read)}
+                {navItem('register', '新しい患者を登録する', PERM.register)}
+                {navItem(
+                  'reviews',
+                  `訂正の確かめ待ち${reviewCount === null ? '' : reviewCount === 'error' ? '（件数を読み込めません）' : `（${reviewCount}件）`}`,
+                  PERM.reviews,
+                )}
+                {navItem('links', '同一人物の疑いの一覧', PERM.links)}
+                {can(PERM.careExtract) && navItem('care', '継続管理（対応候補）', PERM.careRead)}
+                {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
+              </ul>
+            </div>
+            {/*
+              「開いている患者」の組：帯2の患者の画面だけ。患者を開いているときだけ出し、見出しに氏名と患者ID（7桁）を出す（3.3、UI-3-7 の補助）。
+              別の患者の画面へ移る経路はここに作らない（UI-3-8。列の患者の組は帯2の患者だけ）。
+            */}
+            {opened !== null && (
+              <div className={styles.group}>
+                <h2 className={`${styles.groupTitle} ${styles.patientGroupTitle}`}>
+                  <span>開いている患者</span>
+                  <span>{opened.detail.name}</span>
+                  <span>
+                    （<PatientNumber value={opened.detail.patientNumber} />）
+                  </span>
+                </h2>
+                <ul className={styles.list}>
+                  {navItem('patient', '基本情報', PERM.read)}
+                  {(examHere || preinterviewHere || billingHere) && (
+                    <li>
+                      <span className={`${styles.groupTitle} ${styles.subGroupTitle}`}>この受付</span>
+                      <ul className={`${styles.list} ${styles.indent}`}>
+                        {preinterviewHere && navItem('preinterview', '予診', PERM.preinterviewRecord)}
+                        {examHere && navItem('exam', '診察', PERM.read)}
+                        {billingHere && navItem('billing', '会計連携', PERM.billing)}
+                      </ul>
+                    </li>
+                  )}
+                  {navItem('history', '過去の記録', PERM.history)}
+                </ul>
+              </div>
+            )}
           </nav>
-          <main className="workspace-main">
+          <main className={view === 'exam' ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
@@ -1123,6 +1169,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {view === 'reviews' && (can(PERM.reviews) ? <ReviewsScreen onOpen={openRow} /> : denied)}
             {view === 'links' && (can(PERM.links) ? <LinksScreen onOpen={openRow} /> : denied)}
           </main>
+        </div>
         </div>
         {reasonPrompt !== null && <ReasonDialog identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
         {leavePrompt !== null && (

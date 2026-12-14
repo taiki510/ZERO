@@ -93,8 +93,10 @@ async function startExamination(page: Page): Promise<void> {
 }
 
 async function openDiseaseTab(page: Page): Promise<Locator> {
-  await page.getByRole('tab', { name: /^病名/ }).click()
-  await expect(page.getByRole('tab', { name: /^病名/ })).toHaveAttribute('aria-selected', 'true')
+  // #666：参照の面にも［病名・既往歴］のタブがあるので、指示の面（tablist「指示の面」）の［病名］を選ぶ（experience-design.md 5.2）
+  const orderTabs = page.getByRole('tablist', { name: '指示の面' })
+  await orderTabs.getByRole('tab', { name: /^病名/ }).click()
+  await expect(orderTabs.getByRole('tab', { name: /^病名/ })).toHaveAttribute('aria-selected', 'true')
   return panel(page)
 }
 

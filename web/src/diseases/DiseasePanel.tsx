@@ -555,7 +555,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     if (panelBlock !== null) return <Notice kind="error">{panelBlock}</Notice>
     if (cancelled) return <Notice kind="warning">この受付は取り消されています。受付一覧を読み直してください。</Notice>
     if (finished) return <p>記録を確定した後の受付では、病名を付けたり変えたりできません。</p>
-    if (encounterStatus === 'accepted') return <p>［記録］のタブで［診察を始める］を押すと、病名を付けたり変えたりできます。</p>
+    if (encounterStatus === 'accepted') return <p>記録の面で［診察を始める］を押すと、病名を付けたり変えたりできます。</p>
     return null
   })()
 

@@ -5,14 +5,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { staffName, type PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
-import { PatientNumber } from '../ui'
+import { PatientNumber, toClinicInputValue } from '../ui'
 import { formatTime } from '../reception/format'
 import { fetchLabDue, type DueLab } from './api'
 import { contentLineOf, groupBySpecimen, orderedOnText, progressText, sortDue } from './format'
 
 type View = { phase: 'loading' } | { phase: 'failed'; message: string } | { phase: 'ok'; items: readonly DueLab[]; at: string }
-
-const tokyoIsoDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' })
 
 export function LabDueStage({ encounterId, patient }: { encounterId: string; patient: PatientDetail }) {
   const failure = useFailureText()
@@ -49,7 +47,8 @@ export function LabDueStage({ encounterId, patient }: { encounterId: string; pat
   }, [load])
 
   // 「指示の日 本日（…）」の今日は、読んだ時刻の日（日本時間）。
-  const today = view.phase === 'ok' ? tokyoIsoDate.format(new Date(view.at)) : null
+  // 日本時間の「YYYY-MM-DD」。日時の書式は ui/format.ts に寄せる（#666。#724 の推奨4）。
+  const today = view.phase === 'ok' ? (toClinicInputValue(view.at)?.slice(0, 10) ?? null) : null
   return (
     <section aria-labelledby="lab-due-stage-title" className="lab-due-stage">
       <h3 id="lab-due-stage-title">

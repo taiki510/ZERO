@@ -91,7 +91,7 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
   const [contactSending, setContactSending] = useState(false)
   const [contactFieldError, setContactFieldError] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogState>(null)
-  /** 「この作業の患者」を留める位置（帯1・帯2の高さ。帯の高さは中身で変わるので測る）。 */
+  /** 「この作業の患者」を留める位置（帯1・帯2の高さ。帯の高さは中身で変わるので測る）。#666 から帯は枠の固定の行で本体の区画だけがスクロールするので、.workspace-header は見つからず 0（本体の上端）になる。 */
   const [stickTop, setStickTop] = useState(0)
   useEffect(() => {
     const header = document.querySelector('.workspace-header')
