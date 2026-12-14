@@ -7,7 +7,8 @@
 #   - origin の main：運転設定（STATUS.md の「- 運転：」の括弧より前）、当番（docs/status/duty.md）、PM の周の記録
 #     （docs/status/cycle-log.md を変えた最後のコミットの時刻。PM の周は毎周これを書いてプッシュする）
 #   - 監視役の緊急停止（audit-stop の Issue）
-#   - GitHub の出来事：PR のワークフロー（CI・関門の変更検知など。イベントが pull_request のもの）の終わり、
+#   - GitHub の出来事：PR のワークフロー（CI・関門の変更検知など。イベントが pull_request のもの）の終わり
+#     （先端のコミットごとに、その実行がすべて終わったときに1回だけ。取り消された実行は数えない。#746）、
 #     main へのプッシュなどで動いたワークフローが落ちたこと、
 #     エージェント（ZERO_WAKE_AGENT_LOGIN）とボット以外の人のコメント・Issue と PR の出来事（ラベル・閉じる・担当など）・
 #     新しい Issue と PR、担当の最終報告のコメント（`【最終報告】` で始まるもの。scripts/cloud/worker-report.sh）。
@@ -245,6 +246,41 @@ seen() {
   return 1
 }
 
+# ワークフローの実行の一覧（actions/runs。新しい順）から、起こす理由になる「CI の終わり」を1行ずつ出す（#746）。
+#   - PR の実行（event が pull_request）は、先端のコミット（head_sha）ごとにまとめ、そのコミットの実行がすべて
+#     終わった（結果待ち・実行中が残っていない）ときだけ1行出す。Gate guard・Secrets・CI が順に終わっても、PM は
+#     最後の1つが終わってから1回だけ起きる。取り消された実行（cancelled）は結果に数えない（取り消しだけのコミットは
+#     出さない）。同じ PR に後のコミットの実行があれば、前のコミットは出さない（新しいプッシュで取り消された回など）
+#   - main へのプッシュなど、PR 以外の実行は、落ちた（failure）ものだけを1件ずつ出す（今までどおり）
+# 出す欄：種類（commit・run）、見たかの鍵、時刻、名前、PR の番号、結果。commit の鍵は「コミット:取り消し以外の実行の
+# いちばん大きい ID」。ラベルの付け直しで Gate guard だけが流れ直したときは、鍵が変わるので、終わったときにもう一度出す。
+# commit の時刻は、そのコミットの実行のいちばん遅い終わり（取り消しを含む。取り消しが最後に終わってすべてそろった
+# ときも、その時刻で見る）。名前は、通らなかった実行の「名前：結果」（なければ「-」）。結果は success か failure。
+# 欄が空だとタブが詰まって読み違えるので、空の欄は「-」にする。名前から【】を除く（起こす文の見出しをまねさせない）
+# gh の --jq（gojq）でも jq でも動く関数だけを使う
+# shellcheck disable=SC2016  # jq の $ 変数
+runs_jq='def clean: gsub("[\t\n【】]"; "");
+def ok: .conclusion == "success" or .conclusion == "skipped" or .conclusion == "neutral";
+def dash: if . == "" then "-" else . end;
+.workflow_runs as $r
+| [$r[] | select(.event == "pull_request")] as $pr
+| (reduce ($pr[] | {id, sha: .head_sha, n: (.pull_requests[]?.number | tostring)}) as $x ({};
+    if (.[$x.n].id // 0) < $x.id then .[$x.n] = {id: $x.id, sha: $x.sha} else . end)) as $head
+| ( ($r[] | select(.event != "pull_request" and .conclusion == "failure")
+      | ["run", (.id | tostring), .updated_at, (.name | clean), "-", "failure"]),
+    ($pr | group_by(.head_sha)[]
+      | select(all(.[]; .status == "completed"))
+      | .[0].head_sha as $sha
+      | [.[] | select(.conclusion != "cancelled")] as $live
+      | select(($live | length) > 0)
+      | ([.[] | .pull_requests[]?.number | tostring] | unique) as $n
+      | select(all($n[]; $head[.].sha == $sha))
+      | ["commit", "\($sha):\([$live[].id] | max)", ([.[].updated_at] | max),
+         ([$live[] | select(ok | not) | "\(.name | clean)：\(.conclusion // "-")"] | join("、") | dash),
+         ($n | join(",") | dash),
+         (if all($live[]; ok) then "success" else "failure" end)]) )
+| @tsv'
+
 # GitHub の出来事を集め、起こす理由をためる。前に見た時刻の2分前からを見る（同じ出来事は seen で除く）
 collect_events() {
   local prev since out ok=1 id t name prs concl login n ev kind
@@ -252,15 +288,19 @@ collect_events() {
   [[ "$prev" =~ ^[0-9]+$ ]] || prev=$now
   since="$(iso_at $(( prev - 120 )))"
   : >"$wake_dir/seen.new"; : >"$wake_dir/seen.keep"
-  # 欄が空だとタブが詰まって読み違えるので、空の欄は「-」にする。名前から【】を除く（起こす文の見出しをまねさせない）
-  if out="$(ghq api "repos/$gh_repo/actions/runs?status=completed&per_page=30" \
-      --jq '.workflow_runs[] | select(.event == "pull_request" or .conclusion == "failure") | [(.id | tostring), .updated_at, (.name | gsub("[\t\n【】]"; "")),
-        ([.pull_requests[]?.number | tostring] | join(",") | if . == "" then "-" else . end), (.conclusion // "-")] | @tsv')"; then
-    while IFS=$'\t' read -r id t name prs concl; do
-      [[ "$id" =~ ^[0-9]+$ && "$t" > "$since" ]] || continue
-      seen "run:$id:$t" && continue
+  # 結果待ち・実行中の実行も見るため、status で絞らずに読む（問い合わせは今までどおり1回）
+  if out="$(ghq api "repos/$gh_repo/actions/runs?per_page=50" --jq "$runs_jq")"; then
+    while IFS=$'\t' read -r kind id t name prs concl; do
+      [[ "$t" > "$since" ]] || continue
       [[ "$prs" =~ ^[0-9]+(,[0-9]+)*$ ]] || prs=""
-      add_reason "CI の終わり：${name:0:40}${prs:+（#${prs//,/・#}）}：${concl}"
+      [[ "$name" == - ]] && name=""
+      if [[ "$kind" == run && "$id" =~ ^[0-9]+$ ]]; then
+        seen "run:$id:$t" && continue
+        add_reason "CI の終わり：${name:0:40}${prs:+（#${prs//,/・#}）}：${concl}"
+      elif [[ "$kind" == commit && "$id" =~ ^[0-9a-f]{40}:[0-9]+$ && "$concl" =~ ^(success|failure)$ ]]; then
+        seen "ci:$id" && continue
+        add_reason "CI の終わり：${prs:+#${prs//,/・#} の}コミット ${id:0:8}：${concl}${name:+（${name:0:80}）}"
+      fi
     done <<<"$out"
   else ok=0; fi
   # 担当の最終報告（【最終報告】で始まるコメント。担当はエージェントの名義で書く）は、担当の終わりとして数える（#701）
