@@ -332,6 +332,7 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 最後の下書きの保存日時（`record_version.last_drafted_at`）、確定の元の下書きの改訂の番号（`finalized_from_revision`）、確定の冪等キー（`finalize_request_id`）、作成の冪等キー（`clinical_record.create_request_id`） | 書き出さない（ZERO の中だけ） |
 | 書き直しの元（`rewrite_of_record_id`・`rewrite_of_patient_id`） | 書き出さない（別の患者の記録を指すため。3.5） |
 | 下書き（`record_draft`）と下書きの破棄（`record_draft_discard`） | 書き出さない（確定した記録でない） |
+| 追記（記録の種類 `physician_addendum` と、その版・取消。追記の元を指す列 `addendum_of_record_id`・`addendum_of_version_id`・`addendum_of_version_number`。#548） | この設計の範囲外（書き出さない。`IFhirInterchangeRecordReads` は種類 `physician_soap` の記録だけを読む）。DocumentReference の `relatesTo`（`code = appends`）で元を指す形は、往復変換のチケットで決める（`record-addenda.md` 12節の3）。独自の公開形式の全量書き出しには入る（`tenant-export.md` の版14） |
 | 予診（`preinterview`・`preinterview_version`・`preinterview_measurement`・`preinterview_voiding`）と測定の項目の台帳（`measurement_item`・`measurement_item_change`） | この設計の範囲外（書き出さない。独自の公開形式の全量書き出しに入れるのは `preinterview.md` 14節。#531 の最初の PR の時点では未実装）。JP Core のバイタルサインの Observation への変換は別のチケット（11節、`preinterview.md` 14節。#531 の実装の PR で T-C2 の一覧に足した） |
 
 - T-C2 は、`PatientsDbContext`・`RecordsDbContext` の EF のモデルから上の表の対象の表の列を列挙し、どの列もこの表（試験の中の一覧）に「一致」か「書き出さない」で載っていることを確かめる。列を足して一覧に載せ忘れると落ちる（黙って落ちる項目を作らない）。
@@ -505,4 +506,5 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 - v0.4（2026-12-10）：#307 の実装の2つ目の PR で、実装で分かったことを書き入れた。取消の Provenance の `NULLIFY` が検証で通ったこと（5.3 の【要確認】を外した）、`registered_at`・`registered_by` の分け方（5.4。T-C2）、`RecordVersionSnapshot` から版の行のIDを外したこと（4.4）、検証器の警告を1つ許したこと（7.2）、版5の UUID の SHA-1 を ADR-0005 の試験の例外にしたこと（5.3）、#308 の構造の試験の FhirApi の参照の一覧に Records を足したこと（4.1）。
 - v0.5（2026-12-10）：#531（予診）の実装の PR で、予診と測定の項目の台帳の表を 5.4 に「範囲外（書き出さない）」として足し、11節の未決事項に予診の測定値を足した（T-C2）。
 - v0.6（2026-12-11）：#90（保険の記録）の実装の PR で、保険の4つの表を 5.4 に「範囲外（書き出さない）」として足した（T-C2）。
+- v0.7（2026-12-11）：#548（記録の追記）の実装の PR で、追記を 5.4 に「範囲外（書き出さない）」として足した。
 - v0.3（2026-12-10）：PR #523 の再レビュー（S1-2）を受けて直した。今の `FhirReadService` が本体で容器から口を取り出す作りなので、型の外形だけの試験（旧 (c)〜(e)）では道を塞げない。往復変換の読みの口をサーバーの容器に登録せず `FhirExport` の容器だけに置く形（3.1・4.1・4.4・6節・T-U4）と、メソッドの本体（IL）まで見る走査（4.1 の (c)・(d)、対照の (e)）を併用し、`Add*FhirInterchange` と `FhirExport` を呼べる型を固定した（(f)。レビューの推奨 R7 を取り込んだ）。旧 (e)（容器を受け取らない）は今の `FhirReadService` と両立しないので外した。壊して確かめる (g2)〜(g5) と、試験で守れない残りを 10節に足した。

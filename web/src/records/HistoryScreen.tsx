@@ -4,8 +4,8 @@
 // 遅れて届いた前の応答は、他の画面（ListScreens・ExamScreen）と同じ effect の live の印で捨て、描画のときも頼んだ条件の印で照らす。
 // 開いている患者の共通の読み（useBackgroundRead）は使わない：60秒ごとの自動の読み直しと refresh の口が前提で、ここで使うと
 // 読むたびに閲覧の記録（REQ-704）が増えるか、サーバーに新しい口が要る。読むだけで、記録を変えない。表示は記録の内容を変えず、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
-import { useCallback, useEffect, useState } from 'react'
-import { staffName, type PatientDetail } from '../patients/api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { staffName, type PatientDetail, type StaffRef } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
 import { Notice } from '../ui'
@@ -14,6 +14,8 @@ import { lineSummary } from '../prescriptions/format'
 import { cancelCauseText, destinationLabels, groupBySpecimen, timingText } from '../labOrders/format'
 import { formatServiceDate } from '../reception/format'
 import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
+import { AddendaSection } from './AddendaParts'
+import { liveAddendaBadge } from './addendumFormat'
 import { PreinterviewView } from './PreinterviewPanel'
 import {
   fetchRecordHistory,
@@ -34,14 +36,22 @@ type Props = {
   patient: PatientDetail
   /** この患者を開いたときに選んだ理由（なければ null）。 */
   accessReason: string | null
+  /** 医師の記録を書けるか（追記の入口を出す。表示の補助で、許可はサーバーが決める。#548 の AD-1）。 */
+  canWriteAddendum?: boolean
+  /** 追記の下書きに保存していない入力があるかを Workspace に知らせる（別の患者を開く前などの確かめ。UI-3-8。#548 の画面の確認の必須3）。 */
+  onDirtyChange?: (dirty: boolean) => void
 }
 
 type Result = { kind: 'ok'; history: RecordHistory } | { kind: 'failed'; message: string }
 
-/** 読んだ結果と、それを頼んだときの条件の印。いまの条件の印と違う結果は「読み込み中」として扱い、出さない。 */
-type State = { for: string; result: Result } | null
+/**
+ * 読んだ結果と、それを頼んだときの条件の印（for）と、読み直しの回を除いた条件の印（cond）。いまの条件の印と違う結果は「読み込み中」として扱い、出さない。
+ * ただし、追記の操作の後の読み直し（患者・理由・絞り込みが同じで、回だけが違う）の間は、前の一覧を出したままにする。一覧を作り直すと、
+ * 操作の結果の知らせ・書きかけの追記の下書き・画面の位置が消えるため（#548 の画面の確認の必須2・3）。
+ */
+type State = { for: string; cond: string; result: Result } | null
 
-export function HistoryScreen({ patient, accessReason }: Props) {
+export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange }: Props) {
   const failure = useFailureText()
   const [draftFilter, setDraftFilter] = useState<HistoryFilter>(noHistoryFilter)
   const [filter, setFilter] = useState<HistoryFilter>(noHistoryFilter)
@@ -49,6 +59,30 @@ export function HistoryScreen({ patient, accessReason }: Props) {
   const [rangeError, setRangeError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
   const requestKey = JSON.stringify([patient.patientId, accessReason, filter, reload])
+  const condKey = JSON.stringify([patient.patientId, accessReason, filter])
+
+  // 追記の下書きの書きかけ（元の記録ごと）。画面X と同じく、Workspace の「保存していない入力」の確かめに届ける。
+  const [addendaDirty, setAddendaDirty] = useState<ReadonlySet<string>>(new Set())
+  const addendaDirtyOf = useCallback(
+    (recordId: string) => (d: boolean) =>
+      setAddendaDirty((prev) => {
+        if (prev.has(recordId) === d) return prev
+        const next = new Set(prev)
+        if (d) next.add(recordId)
+        else next.delete(recordId)
+        return next
+      }),
+    [],
+  )
+  useEffect(() => {
+    onDirtyChange?.(addendaDirty.size > 0)
+  }, [addendaDirty, onDirtyChange])
+  // 画面を閉じたら、書きかけはなくなる（下書きの部品の後始末は、閉じかけのこの画面の状態には届かないため、ここで知らせる）。
+  const dirtyChange = useRef(onDirtyChange)
+  useEffect(() => {
+    dirtyChange.current = onDirtyChange
+  })
+  useEffect(() => () => dirtyChange.current?.(false), [])
 
   useEffect(() => {
     // 絞り込みを変えた・やり直した・患者が変わったときは、この effect の後始末で live が false になり、前に頼んだ応答を捨てる。
@@ -57,27 +91,29 @@ export function HistoryScreen({ patient, accessReason }: Props) {
       .then((r) => {
         if (!live) return
         if (!r.ok) {
-          setState({ for: requestKey, result: { kind: 'failed', message: r.problem.status === 404 ? 'この患者の記録を開けませんでした。患者を探し直してください。' : '過去の記録を読み込めませんでした。時間をおいてもう一度試してください。' } })
+          setState({ for: requestKey, cond: condKey, result: { kind: 'failed', message: r.problem.status === 404 ? 'この患者の記録を開けませんでした。患者を探し直してください。' : '過去の記録を読み込めませんでした。時間をおいてもう一度試してください。' } })
           return
         }
         // 開いている患者と違う記録が混ざっていたら、何も出さない（取り違えを防ぐ）。
         const h = r.value
         if (h.patientId !== patient.patientId || h.records.some((x) => x.patientId !== patient.patientId) || h.prescriptions.some((x) => x.patientId !== patient.patientId) || h.labOrders.some((x) => x.patientId !== patient.patientId) || h.preinterviews.some((x) => x.patientId !== patient.patientId) || h.otherDrafts.some((x) => x.patientId !== patient.patientId)) {
-          setState({ for: requestKey, result: { kind: 'failed', message: '開いている患者と違う記録が返ったため、表示しません。患者を開き直してください。' } })
+          setState({ for: requestKey, cond: condKey, result: { kind: 'failed', message: '開いている患者と違う記録が返ったため、表示しません。患者を開き直してください。' } })
           return
         }
-        setState({ for: requestKey, result: { kind: 'ok', history: h } })
+        setState({ for: requestKey, cond: condKey, result: { kind: 'ok', history: h } })
       })
       .catch((error: unknown) => {
         if (!live) return
-        setState({ for: requestKey, result: { kind: 'failed', message: failure(error, '過去の記録を読み込めませんでした') } })
+        setState({ for: requestKey, cond: condKey, result: { kind: 'failed', message: failure(error, '過去の記録を読み込めませんでした') } })
       })
     return () => {
       live = false
     }
-  }, [patient.patientId, accessReason, filter, reload, failure, requestKey])
+  }, [patient.patientId, accessReason, filter, reload, failure, requestKey, condKey])
 
-  const current = state !== null && state.for === requestKey ? state.result : null
+  const fresh = state !== null && state.for === requestKey
+  const current = fresh ? state.result : state !== null && state.cond === condKey && state.result.kind === 'ok' ? state.result : null
+  const rereading = !fresh && current !== null
 
   const apply = useCallback(() => {
     if (draftFilter.from !== '' && draftFilter.to !== '' && draftFilter.from > draftFilter.to) {
@@ -162,6 +198,7 @@ export function HistoryScreen({ patient, accessReason }: Props) {
         </Notice>
       )}
       {current === null && <p role="status">過去の記録を読み込んでいます…</p>}
+      {rereading && <p role="status">過去の記録を読み直しています…</p>}
       {current?.kind === 'failed' && current.message !== '' && (
         <>
           <Notice kind="error">{current.message}</Notice>
@@ -170,7 +207,7 @@ export function HistoryScreen({ patient, accessReason }: Props) {
           </button>
         </>
       )}
-      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} />}
+      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onChanged={() => setReload((n) => n + 1)} dirtyOf={addendaDirtyOf} />}
     </section>
   )
 }
@@ -192,14 +229,30 @@ function mergeEntries(history: RecordHistory): Entry[] {
   return all.sort((a, b) => Date.parse(b.row.clinicalAt) - Date.parse(a.row.clinicalAt))
 }
 
-function HistoryList({ history, appliedText, patient, accessReason }: { history: RecordHistory; appliedText: string | null; patient: PatientDetail; accessReason: string | null }) {
+function HistoryList({
+  history,
+  appliedText,
+  patient,
+  accessReason,
+  canWriteAddendum,
+  onChanged,
+  dirtyOf,
+}: {
+  history: RecordHistory
+  appliedText: string | null
+  patient: PatientDetail
+  accessReason: string | null
+  canWriteAddendum: boolean
+  onChanged: () => void
+  dirtyOf: (recordId: string) => (dirty: boolean) => void
+}) {
   const entries = mergeEntries(history)
   const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => (t === 'preinterview' ? '予診の一部（身長・体重のほか）' : recordTypeLabels[t])).join('、')
   return (
     <>
-      {history.otherDrafts.length > 0 && (
+      {history.otherDrafts.some((d) => d.addendumOfRecordId === null) && (
         <Notice kind="info">
-          他の職員の下書き（未確定）があります：{history.otherDrafts.map((d) => staffName(d.author)).join('、')}。中身は書いた職員だけが見られます。
+          他の職員の下書き（未確定）があります：{history.otherDrafts.filter((d) => d.addendumOfRecordId === null).map((d) => staffName(d.author)).join('、')}。中身は書いた職員だけが見られます。
         </Notice>
       )}
       {omittedText !== null && <Notice kind="warning">{omittedText}は、あなたの職種ではこの一覧に出ません（{omittedText}がないという意味ではありません）。</Notice>}
@@ -222,7 +275,15 @@ function HistoryList({ history, appliedText, patient, accessReason }: { history:
               </li>
             ) : (
               <li key={`${e.row.recordId}:${e.row.versionId ?? 'draft'}`}>
-                <HistoryItem row={e.row} patient={patient} accessReason={accessReason} />
+                <HistoryItem
+                  row={e.row}
+                  patient={patient}
+                  accessReason={accessReason}
+                  otherAddendumAuthors={history.otherDrafts.filter((d) => d.addendumOfRecordId === e.row.recordId).map((d) => d.author)}
+                  canWriteAddendum={canWriteAddendum}
+                  onChanged={onChanged}
+                  onDirtyChange={dirtyOf(e.row.recordId)}
+                />
               </li>
             ),
           )}
@@ -239,7 +300,23 @@ function statusLabel(row: HistoryRow): string {
   return row.versionNumber >= 2 ? `訂正あり（第${row.versionNumber}版）` : '確定'
 }
 
-function HistoryItem({ row, patient, accessReason }: { row: HistoryRow; patient: PatientDetail; accessReason: string | null }) {
+function HistoryItem({
+  row,
+  patient,
+  accessReason,
+  otherAddendumAuthors,
+  canWriteAddendum,
+  onChanged,
+  onDirtyChange,
+}: {
+  row: HistoryRow
+  patient: PatientDetail
+  accessReason: string | null
+  otherAddendumAuthors: readonly StaffRef[]
+  canWriteAddendum: boolean
+  onChanged: () => void
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const draft = row.status === 'draft'
   const [versionsOpen, setVersionsOpen] = useState(false)
   return (
@@ -253,6 +330,7 @@ function HistoryItem({ row, patient, accessReason }: { row: HistoryRow; patient:
         診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels[row.recordType]}　
         <span className="history-status">{statusLabel(row)}</span>
         {row.rewriteOf !== null && '　書き直し（取消した記録から写した）'}
+        {liveAddendaBadge(row.addenda) !== null && `　${liveAddendaBadge(row.addenda)}`}
       </h3>
       <p>
         書いた職員：{staffName(row.author)}（{professionLabels[row.profession]}）
@@ -265,6 +343,20 @@ function HistoryItem({ row, patient, accessReason }: { row: HistoryRow; patient:
         </button>
       )}
       {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} />}
+      {!draft && row.versionId !== null && row.encounterId !== null && (
+        <AddendaSection
+          original={{ recordId: row.recordId, versionId: row.versionId, versionNumber: row.versionNumber, voided: row.voiding !== null, label: `診療の日時 ${formatDateTime(row.clinicalAt)} の記録` }}
+          patient={patient}
+          encounterId={row.encounterId}
+          addenda={row.addenda}
+          myDrafts={row.addenda.flatMap((a) => (a.status === 'draft' && a.revision !== null ? [{ ...a, revision: a.revision }] : []))}
+          otherDraftAuthors={otherAddendumAuthors}
+          hiddenVoidedCount={row.voidedAddendumCount}
+          canWrite={canWriteAddendum}
+          onChanged={onChanged}
+          onDirtyChange={onDirtyChange}
+        />
+      )}
     </article>
   )
 }

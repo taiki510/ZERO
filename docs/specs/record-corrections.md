@@ -312,6 +312,7 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 4. 書き手でなければ 403 `not-record-author`。
 5. 最新の下書きを `FOR UPDATE` で読む。確定した版がなければ 409 `record-not-finalized`（確定前の下書きは破棄する。6.5）。破棄していない確定前の下書き（訂正の途中）があれば 409 `open-draft-exists`（先に破棄する）。
 6. `versionId` が最新の版でなければ 409 `version-not-latest`。手順5・6は、記録の勧告ロック（5.4）を取ってから読む。取消のトリガーも同じことを確かめる。
+   - 5の2（#548。`record-addenda.md` 6.4）：この記録を元とする生きている追記（取消しておらず、確定した版があるか下書きを破棄していないもの）があれば 409 `record-has-live-addenda`。応答は件数と、追記ごとの `recordId`・書き手（`staffId`・表示名）・状態（`draft`・`finalized`）だけ（中身を返さない）。取消のトリガーも同じことを確かめる。
 7. 理由が空・空白だけ・500文字を超えれば 400 `void-reason-required`・`void-reason-too-long`。
 8. 取消の行を足す。受付の状態・予約は変えない（3.1）。
 9. 監査 `record.voided`。応答：`recordId`、`voidedAt`、`encounterStatus`、`encounterRecordsAllVoided`（この受付の医師の記録に、生きているものがなくなったか。画面が「受付の取消を医事職員に頼む」か「この受付に書き直す」かを示すため）。
@@ -385,7 +386,7 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 | `POST /api/records/{recordId}/void` | `requestId`、`patientId`、`encounterId`、`versionId`、`reason` | 200：`recordId`、`voidedAt`、`encounterStatus`、`encounterRecordsAllVoided`。6.3 |
 | `POST /api/records/{recordId}/discard` | `patientId`、`encounterId`、`versionNumber`、`attemptNumber`、`expectedRevision`、`reason` | 200：`recordId`、`versionNumber`、`discardedAt`。6.5 |
 | `POST /api/encounters/{encounterId}/records`（変更） | 今の項目 + `rewriteOfRecordId`（任意） | 今のまま。6.4 |
-| `GET /api/records/rewrite-sources?encounterId=` | ― | 先頭に `encounterId`・`patientId`（パスの受付と、その受付の患者＝書き直す先。受付から決めた値。遅れた応答を画面が捨てるため。処方の候補 `prescription-sources` と同じ形。16.14 の2）と `items`。`items` は 6.4 の候補（同じ診療日・まだ書き直していない取消だけ。上限20、取消の新しい順）で、各行に `recordId`、`patient`（写す元の患者の `patientNumber`・氏名・生年月日。内部の患者IDは返さない）、`clinicalAt`、`voidedAt`、`reason`。監査は 8節 |
+| `GET /api/records/rewrite-sources?encounterId=` | ― | 先頭に `encounterId`・`patientId`（パスの受付と、その受付の患者＝書き直す先。受付から決めた値。遅れた応答を画面が捨てるため。処方の候補 `prescription-sources` と同じ形。16.14 の2）と `items`。`items` は 6.4 の候補（同じ診療日・まだ書き直していない取消だけ。上限20、取消の新しい順）で、各行に `recordId`、`patient`（写す元の患者の `patientNumber`・氏名・生年月日。内部の患者IDは返さない）、`clinicalAt`、`voidedAt`、`reason`、`voidedAddendumCount`（その記録に付いていた取消した追記の件数。追記は写さないことを段W1 で知らせるため。`record-addenda.md` 14節の8）。監査は 8節 |
 
 ### 7.2 受付ごとの記録の一覧（`GET /api/encounters/{encounterId}/records`。変更）
 
@@ -552,7 +553,7 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 
 1. REQ-323 の5（取消した記録に結び付いた処方・会計連携を知らせ、その取消へ進める）：処方の取消（REQ-405）と BL-5（#431）のチケットで作る。それまでは、受付の取消が生きている処方で止まること（6.6）と、送った後の受付の 409 で止める。
 2. 同じ患者の別の受付への書き直し：#422 では拒む（3.4）。架空の流れで、同じ日の2つの診療科の受付を取り違える場面が繰り返し出たら、写す先を「別の患者か、同じ患者の別の受付」に広げるかを決める（DB の CHECK を `rewrite_of_encounter_id <> encounter_id` を含む形に変える）。
-3. 訂正・取消・破棄を医療機関が許した職員に広げる設定（REQ-321 の5・REQ-323 の6）：まず書き手だけ（#422 の【推測】）。広げるときは、`CHECK (voided_by = author)`・`CHECK (discarded_by = author)`・版の `CHECK (finalized_by = author)`、下書き・版・書き直しの書き手の外部キー（5.2）を代行入力（10.4）と一緒に置き換える。見直す条件：書き手の医師が不在（退職・長期の休み）で、誤った受付の下書きを破棄できず受付を取り消せない場面（HZ-108 が閉じない。11節の (d)）。本番の前に、少なくとも破棄と取消を医療機関が許した医師に広げるかを決める（架空のデータでの試作では医師の不在が起きないため、#422 では作らない）。
+3. 訂正・取消・破棄を医療機関が許した職員に広げる設定（REQ-321 の5・REQ-323 の6）：まず書き手だけ（#422 の【推測】）。広げるときは、`CHECK (voided_by = author)`・`CHECK (discarded_by = author)`・版の `CHECK (finalized_by = author)`、下書き・版・書き直しの書き手の外部キー（5.2）を代行入力（10.4）と一緒に置き換える。見直す条件：書き手の医師が不在（退職・長期の休み）で、誤った受付の下書きを破棄できず受付を取り消せない場面（HZ-108 が閉じない。11節の (d)）。本番の前に、少なくとも破棄と取消を医療機関が許した医師に広げるかを決める（架空のデータでの試作では医師の不在が起きないため、#422 では作らない）。もう1つの見直す条件（#548。`record-addenda.md` 12節の1）：元の記録に他の医師の生きている追記があると元を取消せない（6.3 の5の2）ので、追記の書き手が不在だと、元の記録の取消も閉じない。
 4. 処方の破棄・訂正の下書きのやり直しの形を記録にそろえるか（10節の6）：REQ-405 の設計で決める。
 5. 受付なしの記録（`record_context = 'no_encounter'`、M3）の取消・訂正のロック：今は受付の行をロックして1件ずつにしている。受付のない記録では受付の行がない。取消と版・下書きの追加、書き直しの作成は、記録ごとの勧告ロック（5.4）で1件ずつになるので、そのチケットでは、受付の行の代わりにこの勧告ロックで足りるか（記録の作成と冪等キーの確かめを含めて）を決める。
 6. 破棄した下書きの中身を誰が読めるか：#422 では、破棄した下書きは一覧・時系列に出さない（監査で辿れるだけ）。開示の求めで要るかは REQ-324 の5（出力）と一緒に決める。

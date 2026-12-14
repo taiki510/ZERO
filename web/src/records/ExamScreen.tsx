@@ -24,6 +24,7 @@ import {
   fetchRecords,
   fieldMaxLength,
   finalizeRecord,
+  liveAddendaOf,
   saveDraft,
   soapFields,
   soapLabels,
@@ -38,6 +39,8 @@ import {
   type SoapField,
 } from './api'
 import { ReasonDialogFrame, ReasonField, RewritePanel, SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
+import { AddendaSection } from './AddendaParts'
+import { liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
 import { blankReason } from './correctionFormat'
 
@@ -131,7 +134,8 @@ function sameSoap(a: Soap, b: Soap): boolean {
  * 画面を離れる前の保存の結果。true：保存できた（保存するものがない）。false：記録・処方の下書きを保存できなかった。
  * disease-input：病名の入れかけがある（下書きがないので保存できない）。disease-unknown：病名を確定できたかどうか分かっていない（diseases-ui.md 7.1）。
  */
-export type ExamFlushResult = boolean | 'disease-input' | 'disease-unknown'
+/** 離れる前の保存の結果。'addendum-input'：追記の下書きに保存していない入力がある（追記の下書きは自動では保存しない。#548 の画面の確認の必須3）。 */
+export type ExamFlushResult = boolean | 'disease-input' | 'disease-unknown' | 'addendum-input'
 
 type ExamTab = 'record' | 'prescription' | 'disease' | 'lab'
 const examTabs: readonly ExamTab[] = ['record', 'prescription', 'disease', 'lab']
@@ -179,7 +183,29 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [rxDirty, setRxDirty] = useState(false)
   const [dxSummary, setDxSummary] = useState<DiseaseSummary>(null)
   const [dxDirty, setDxDirty] = useState<DiseaseDirty>(false)
+  // 追記の下書きの書きかけ（元の記録ごと。#548）。画面を離れる前の確かめに足す。
+  const [addendaDirty, setAddendaDirty] = useState<ReadonlySet<string>>(new Set())
+  const addendaDirtyOf = useCallback(
+    (recordId: string) => (d: boolean) =>
+      setAddendaDirty((prev) => {
+        if (prev.has(recordId) === d) return prev
+        const next = new Set(prev)
+        if (d) next.add(recordId)
+        else next.delete(recordId)
+        return next
+      }),
+    [],
+  )
+  // AD-5：有効な追記がある元の記録の［取消にする］を止めた知らせ。押した元の記録のカードの中に出し、そこへ画面を動かす（UI-6-2。#548 の画面の確認の必須1）。
+  const [addendaBlock, setAddendaBlock] = useState<{ readonly recordId: string; readonly text: string } | null>(null)
+  const addendaBlockRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (addendaBlock === null) return
+    revealBelowHeader(addendaBlockRef.current)
+    addendaBlockRef.current?.focus({ preventScroll: true })
+  }, [addendaBlock])
   const dxDirtyRef = useRef<DiseaseDirty>(false)
+  const addendaDirtyRef = useRef<ReadonlySet<string>>(addendaDirty)
   const rxFlush = useRef<(() => Promise<boolean>) | null>(null)
   /** 検査の面（lab-orders-ui.md 2.1節）。処方と同じく隠すだけにし、見えていなくても保存を続ける。 */
   const [labSummary, setLabSummary] = useState<LabSummary>({ kind: 'loading' })
@@ -294,9 +320,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     draft !== null && (!sameSoap(form, draft.saved) || (draft.versionNumber > 1 && reasonInput !== draft.savedReason) || (clinicalInput !== null && fromClinicInputValue(clinicalInput) !== null && clinicalInput !== toClinicInputValue(draft.clinicalAt)))
 
   useEffect(() => {
+    addendaDirtyRef.current = addendaDirty
     dxDirtyRef.current = dxDirty
-    onDirtyChange(dirty || rxDirty || labDirty || dxDirty !== false)
-  }, [dirty, rxDirty, labDirty, dxDirty, onDirtyChange])
+    onDirtyChange(dirty || rxDirty || labDirty || dxDirty !== false || addendaDirty.size > 0)
+  }, [dirty, rxDirty, labDirty, dxDirty, addendaDirty, onDirtyChange])
 
   /** 失敗の応答を受ける（保存・作成で共通）。 */
   const onProblem = useCallback(
@@ -438,7 +465,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const lab = labFlush.current === null ? true : await labFlush.current()
     if (!record || !rx || !lab) return false
     const dx = dxDirtyRef.current
-    return dx === 'unknown' ? 'disease-unknown' : dx === 'input' ? 'disease-input' : true
+    return dx === 'unknown' ? 'disease-unknown' : dx === 'input' ? 'disease-input' : addendaDirtyRef.current.size > 0 ? 'addendum-input' : true
   }, [saveNow])
 
   useEffect(() => {
@@ -635,7 +662,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           return
         }
         setVoidTarget(null)
-        setMessage(correctionProblemText(r.problem.type, '取消できませんでした'))
+        if (r.problem.type === 'record-has-live-addenda') {
+          // AD-5：取消した記録の下に有効な追記を残さない（サーバーと DB が止める）。追記ごとの書き手と状態を、押した元の記録のカードの中に出す。
+          const live = liveAddendaOf(r.problem.body)
+          setAddendaBlock({ recordId: t.version.recordId, text: liveAddendaText(live.map((a) => liveAddendumWho(staffName(a.author), a.status))) })
+        } else {
+          setMessage(correctionProblemText(r.problem.type, '取消できませんでした'))
+        }
         await reloadAndTake()
         return
       }
@@ -1063,6 +1096,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                     ? `取消（取消：${staffName(v.voiding.voidedBy)} ${formatDateTime(v.voiding.voidedAt)}　理由：${v.voiding.reason}）`
                     : `${v.versionNumber >= 2 ? '訂正あり' : '確定'}（第${v.versionNumber}版。確定：${staffName(v.finalizedBy)} ${formatDateTime(v.finalizedAt)}）`}
                   {v.rewriteOf !== null && '　書き直し（取消した記録から写した）'}　診療の日時 {formatDateTime(v.clinicalAt)}
+                  {liveAddendaBadge(v.addenda) !== null && `　${liveAddendaBadge(v.addenda)}`}
                 </h4>
                 {v.voiding !== null ? <VoidedContent voiding={v.voiding} soap={v} /> : <SoapView soap={v} />}
                 {correctingThis && <p className="field-hint">この記録の訂正の下書きを、上で書いています。</p>}
@@ -1079,13 +1113,49 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                   )}
                   <span className="spacer" />
                   {canAct && (
-                    <button type="button" className="danger" onClick={() => setVoidTarget({ version: v, index: i, requestId: newRequestId(), sending: false, error: null })}>
+                    <button
+                      type="button"
+                      className="danger"
+                      onClick={() => {
+                        // AD-5：有効な追記があれば、取消の確かめを開かずに先に知らせる（最後はサーバーの 409 が止める）。
+                        const live = [
+                          ...v.addenda.filter((a) => a.voiding === null).map((a) => liveAddendumWho(staffName(a.author), 'finalized')),
+                          ...records.myAddendumDrafts.filter((d) => d.addendumOf.recordId === v.recordId).map(() => liveAddendumWho('あなた', 'draft')),
+                          ...records.otherAddendumDrafts.filter((o) => o.addendumOfRecordId === v.recordId).map((o) => liveAddendumWho(staffName(o.author), 'draft')),
+                        ]
+                        if (live.length > 0) {
+                          setAddendaBlock({ recordId: v.recordId, text: liveAddendaText(live) })
+                          return
+                        }
+                        setAddendaBlock(null)
+                        setVoidTarget({ version: v, index: i, requestId: newRequestId(), sending: false, error: null })
+                      }}
+                    >
                       取消にする
                     </button>
                   )}
                   {correctingThis && <span className="field-hint">訂正の下書きがあるため取消できません。取消すには、先に訂正の下書きを破棄してください</span>}
                 </div>
+                {addendaBlock?.recordId === v.recordId && (
+                  <div ref={addendaBlockRef} tabIndex={-1}>
+                    <Notice kind="warning">{addendaBlock.text}</Notice>
+                  </div>
+                )}
                 {versionsOf === v.recordId && <VersionsPanel recordId={v.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOf(null)} />}
+                <AddendaSection
+                  original={{ recordId: v.recordId, versionId: v.versionId, versionNumber: v.versionNumber, voided: v.voiding !== null, label: `記録${i + 1}` }}
+                  patient={patient}
+                  encounterId={encounterId}
+                  addenda={v.addenda}
+                  myDrafts={records.myAddendumDrafts.filter((d) => d.addendumOf.recordId === v.recordId).map((d) => ({ ...d, addendumOfVersionNumber: d.addendumOf.versionNumber }))}
+                  otherDraftAuthors={records.otherAddendumDrafts.filter((o) => o.addendumOfRecordId === v.recordId).map((o) => o.author)}
+                  canWrite={block === null && encounter.status !== 'cancelled'}
+                  onChanged={async () => {
+                    setAddendaBlock(null)
+                    await loadAll()
+                  }}
+                  onDirtyChange={addendaDirtyOf(v.recordId)}
+                />
               </article>
             )
           })
