@@ -1,0 +1,8 @@
+/* 一覧の行の取り違えの印（同じ読みの患者あり・同一人物の疑い）を氏名の下に並べる枠。見た目の値は変数で書く。 */
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-half) var(--zero-space-1);
+  margin-top: var(--zero-space-half);
+  font-size: var(--zero-font-size-sub);
+}

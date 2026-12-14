@@ -454,15 +454,16 @@ internal sealed class OrderStatesOfEncounter(PrescriptionStore prescriptions, La
 }
 
 /// <summary>
-/// 受付の、確定も破棄もしていない指示の下書きを、種類をまたいで返す（Records の <see cref="IEncounterOpenOrderDrafts"/>。登録は1つだけなので、処方と検査の指示をここでまとめる。
+/// 受付の、確定も破棄もしていない指示の下書きを、種類をまたいで返す（Records の <see cref="IEncounterOpenOrderDrafts"/>。登録は1つだけなので、処方と検査の指示と栄養指導の依頼をここでまとめる。
 /// lab-orders-and-nutrition-requests.md 4.2節）。
 /// </summary>
-internal sealed class OrderDraftsOfEncounter(PrescriptionStore prescriptions, LabOrderStore labOrders) : IEncounterOpenOrderDrafts
+internal sealed class OrderDraftsOfEncounter(PrescriptionStore prescriptions, LabOrderStore labOrders, NutritionRequestStore nutritionRequests) : IEncounterOpenOrderDrafts
 {
     public async Task<IReadOnlyList<OpenOrderDraft>> ListAsync(EncounterId encounter, CancellationToken cancellationToken)
     {
         var result = new List<OpenOrderDraft>(await prescriptions.ListAsync(encounter, cancellationToken));
         result.AddRange(await labOrders.OpenDraftsOfEncounterAsync(encounter, cancellationToken));
+        result.AddRange(await nutritionRequests.OpenDraftsOfEncounterAsync(encounter, cancellationToken)); // 栄養指導の依頼（#537、6.5節）
         return result;
     }
 }

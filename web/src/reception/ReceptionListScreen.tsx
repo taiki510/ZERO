@@ -6,9 +6,10 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import { useHasPermission } from '../auth/permissions'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
-import { PatientsEnvContext, rowMarks, useFailureText } from '../patients/env'
+import { RowIdentityMarks } from '../patients/RowIdentityMarks'
+import { PatientsEnvContext, useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
-import { Dialog, Notice, PatientNumber } from '../ui'
+import { Dialog, Mark, Notice, PatientNumber } from '../ui'
 import { cancelEncounter, fetchEncounters, type EncounterList, type EncounterRow } from './api'
 import { InsuranceDialog } from './InsuranceDialog'
 import { eligibilityLabels } from './insuranceApi'
@@ -260,7 +261,6 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             <tbody>
               {items.map((row, index) => {
                 const billing = billingCell(row)
-                const marks = rowMarks(row)
                 const isSelected = row.encounterId === selectedId
                 return (
                   <tr
@@ -299,7 +299,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                     </td>
                     <td className="nowrap">
                       {row.name}
-                      {marks !== '―' && <span className="row-marks">{marks}</span>}
+                      <RowIdentityMarks row={row} />
                     </td>
                     <td className="nowrap">{row.nameKana}</td>
                     <td className="nowrap">{formatBirth(row.birthDate, row.age)}</td>
@@ -314,7 +314,13 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                       {row.status !== 'cancelled' && row.labDueCount !== null && row.labDueCount > 0 && <span className="lab-due-mark">本日の検査あり</span>}
                       {/* 資格確認のまとめと、保険が選ばれていない受付（reception-insurance.md 6.3・6.4節。#530）。文字で出す（色だけに頼らない）。取消の行では出さない */}
                       {row.status !== 'cancelled' && row.eligibility !== null && (
-                        <span className={row.eligibility === 'verified' ? 'row-marks' : 'attention-mark'}>{eligibilityLabels[row.eligibility]}</span>
+                        row.eligibility === 'verified' ? (
+                          <span className="row-marks">
+                            <Mark kind="neutral">{eligibilityLabels[row.eligibility]}</Mark>
+                          </span>
+                        ) : (
+                          <span className="attention-mark">{eligibilityLabels[row.eligibility]}</span>
+                        )
                       )}
                       {row.status !== 'cancelled' && row.insuranceSelected === false && <span className="attention-mark">保険：未選択</span>}
                     </td>

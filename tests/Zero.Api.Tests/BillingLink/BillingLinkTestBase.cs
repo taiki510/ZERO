@@ -350,14 +350,14 @@ public abstract class BillingLinkTestBase : RecordsTestBase
         }
     }
 
-    /// <summary>設計メモ 6.0 のログの規則：集めたログの全行に、これらの値が出ない。値は単語の境で照らす（GUID の区切りの中に偶然現れても単語にならない）。</summary>
+    /// <summary>設計メモ 6.0 のログの規則：集めたログの全行に、これらの値が出ない。値は、GUID を取り除いてから単語の境で照らす（乱数の ID の一部と偶然一致しても落ちない。#673）。</summary>
     protected void AssertNoWordInLogs(params string[] words)
     {
         foreach (var line in Logs.Lines)
         {
             foreach (var word in words)
             {
-                Assert.False(System.Text.RegularExpressions.Regex.IsMatch(line, $@"\b{System.Text.RegularExpressions.Regex.Escape(word)}\b"),
+                Assert.False(IdentifierNoise.ContainsWordOutsideIds(line, word),
                     $"ログに {word} が出ている：{line}");
             }
         }

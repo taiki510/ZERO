@@ -212,6 +212,10 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
     // 取消の行：状態は「取消」、待ち時間と会計連携は「―」、灰系の行
     expect(cells[2]).toEqual(['09:40', '―', '0012365', '架空　花子同一人物の疑い', 'カクウ　ハナコ', '1990/02/02（満46歳）', '女', '内科', '架空 一郎', '再診', '取消', '―'])
     expect(rows[2].className).toContain('cancelled-row')
+    // 取り違えの印は共通部品の印（5.4節の形。VD-5-5）で、同じ読みの2人の両方の行と、同一人物の疑いの行に出る
+    expect(within(rows[0]).getByText('同じ読みの患者あり').getAttribute('data-mark')).toBe('identity')
+    expect(within(rows[1]).getByText('同じ読みの患者あり').getAttribute('data-mark')).toBe('identity')
+    expect(within(rows[2]).getByText('同一人物の疑い').getAttribute('data-mark')).toBe('identity')
     expect(screen.getByText(/受付 3件（うち取消 1件）/)).toBeTruthy()
     expect(screen.getByText('2026/12/04（金）', { exact: false })).toBeTruthy()
   })
