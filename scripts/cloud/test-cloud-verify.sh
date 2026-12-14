@@ -38,11 +38,30 @@ check "印なし（CI・仮想マシン）：with_remote_flag を付けても印
 check "with_remote_flag は、コマンドの終了コードをそのまま返す" 'in_verify true with_remote_flag false; [[ $? -eq 1 ]]'
 
 show_args() { cloud_build_args; if [[ ${#CLOUD_BUILD_ARGS[@]} -gt 0 ]]; then printf '%s|' "${CLOUD_BUILD_ARGS[@]}"; fi; }
+# 確かめに関わるプロキシの変数。試験を流す環境（クラウドのセッションには HTTPS_PROXY・no_proxy などがある）に左右されないよう、
+# 下の試験は、これらをすべて消してから、試験ごとに決めた値だけを置いて流す（#759）。
+TEST_PROXY_VARS=(HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy)
+with_proxies() { # 引数 = NAME=VALUE…（なくてもよい）、-- の後 = 流すコマンド
+  (
+    unset "${TEST_PROXY_VARS[@]}"
+    while [[ "$1" != -- ]]; do export "${1?}"; shift; done
+    shift
+    "$@"
+  )
+}
+check "試験で決めるプロキシの変数は、remote-flag.sh がビルドに渡す一覧と同じ（増えたら、ここも増やす）" \
+  '[[ "$(source "$root/scripts/cloud/remote-flag.sh"; printf "%s|" "${ZERO_PROXY_VARS[@]}")" == "$(printf "%s|" "${TEST_PROXY_VARS[@]}")" ]]'
 check "クラウド：ビルドの引数は host の網と、値のあるプロキシの名前だけ（値は書かない）" \
-  '[[ "$(HTTP_PROXY=http://u:secret@proxy.invalid:1 https_proxy=http://u:secret@proxy.invalid:1 NO_PROXY= in_verify true show_args)" == "--network|host|--build-arg|HTTP_PROXY|--build-arg|https_proxy|" ]]'
+  '[[ "$(with_proxies HTTP_PROXY=http://u:secret@proxy.invalid:1 https_proxy=http://u:secret@proxy.invalid:1 NO_PROXY= -- in_verify true show_args)" == "--network|host|--build-arg|HTTP_PROXY|--build-arg|https_proxy|" ]]'
+check "クラウド：プロキシの変数が1つもなければ、ビルドの引数は host の網だけ" \
+  '[[ "$(with_proxies -- in_verify true show_args)" == "--network|host|" ]]'
+check "クラウド：プロキシの変数が6つともあれば、6つの名前をすべて渡す" \
+  '[[ "$(with_proxies HTTP_PROXY=a HTTPS_PROXY=b NO_PROXY=c http_proxy=d https_proxy=e no_proxy=f -- in_verify true show_args)" == "--network|host|--build-arg|HTTP_PROXY|--build-arg|HTTPS_PROXY|--build-arg|NO_PROXY|--build-arg|http_proxy|--build-arg|https_proxy|--build-arg|no_proxy|" ]]'
+check "クラウド：ビルドの引数に、プロキシの値（資格情報）を書かない" \
+  '! with_proxies HTTP_PROXY=http://u:secret@proxy.invalid:1 HTTPS_PROXY=http://u:secret@proxy.invalid:1 -- in_verify true show_args | grep -q secret'
 check "印なし：環境にプロキシがあっても、ビルドの引数は空（仮想マシン・CI の docker build は変わらない）" \
-  '[[ -z "$(HTTP_PROXY=http://proxy.invalid:1 in_verify "" show_args)" ]]'
-check "印が true でない値なら、ビルドの引数は空" '[[ -z "$(HTTP_PROXY=http://proxy.invalid:1 in_verify 1 show_args)" ]]'
+  '[[ -z "$(with_proxies HTTP_PROXY=http://proxy.invalid:1 -- in_verify "" show_args)" ]]'
+check "印が true でない値なら、ビルドの引数は空" '[[ -z "$(with_proxies HTTP_PROXY=http://proxy.invalid:1 -- in_verify 1 show_args)" ]]'
 
 echo "== verify.sh：印を付け直すのはバックエンドの試験と dev-app.sh up だけ"
 V="$root/scripts/verify.sh"

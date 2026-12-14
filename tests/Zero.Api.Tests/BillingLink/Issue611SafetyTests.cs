@@ -216,7 +216,7 @@ public sealed class Issue611SafetyTests : Issue611Base
         string[] secrets = [CombinationNumber, OtherCombinationNumber, "99X9", InsurerNumber(), PayerNumber(), "カクウ１", "1234", "5678", "0000001"];
         foreach (var secret in secrets)
         {
-            Assert.DoesNotContain(secret, errorText, StringComparison.Ordinal);
+            IdentifierNoise.AssertDoesNotContainOutsideIds(secret, errorText, "失敗の応答");
             Assert.False(await AuditRowsContainAsync(s.Tenant, secret), $"監査ログに {secret} が入っている");
         }
 
@@ -239,7 +239,7 @@ public sealed class Issue611SafetyTests : Issue611Base
         var text = await (await s.Clerk.GetAsync(Reviews)).Content.ReadAsStringAsync(Ct);
 
         // 一覧は患者を選ぶための入口で、保険者番号・記号・番号は返さない（見るにはその患者を開く）
-        foreach (var forbidden in new[] { InsurerNumber(), "カクウ", "1234", "5678", "太郎" }) Assert.DoesNotContain(forbidden, text, StringComparison.Ordinal);
+        foreach (var forbidden in new[] { InsurerNumber(), "カクウ", "1234", "5678", "太郎" }) IdentifierNoise.AssertDoesNotContainOutsideIds(forbidden, text);
     }
 
     // ======================= 操作の順番を入れ替えても成り立つ（3.5） =======================

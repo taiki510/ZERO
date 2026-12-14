@@ -132,6 +132,9 @@ public sealed partial class AuditAction
     public static readonly AuditAction RecordVoided = Define("record.voided", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordDraftDiscarded = Define("record.draft_discarded", ChainKind.Audit, requiresPatient: true);
 
+    /// <summary>確定した記録への追記の下書きを作った（#548、docs/specs/record-addenda.md 8節）。患者は元の記録の患者（＝追記の患者）、対象は追記の記録。本文は入れない。</summary>
+    public static readonly AuditAction RecordAddendumCreated = Define("record.addendum_created", ChainKind.Audit, requiresPatient: true);
+
     /// <summary>書き直しで、写す元の患者の記録が別の患者の下書きに写された（写す元の患者の側から辿れるように。対象は写す元の記録）。</summary>
     public static readonly AuditAction RecordRewriteSourceCopied = Define("record.rewrite_source_copied", ChainKind.Audit, requiresPatient: true);
 
@@ -162,6 +165,14 @@ public sealed partial class AuditAction
     public static readonly AuditAction LabOrderFinalized = Define("lab_order.finalized", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabOrderDraftDiscarded = Define("lab_order.draft_discarded", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabOrderCancelled = Define("lab_order.cancelled", ChainKind.Audit, requiresPatient: true);
+
+    // 栄養指導の依頼（#537、docs/specs/lab-orders-and-nutrition-requests.md 8節）。患者IDは依頼の行の値から取る。依頼の文字・取消の理由は入れない。
+    public static readonly AuditAction NutritionRequestDraftCreated = Define("nutrition_request.draft_created", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction NutritionRequestDraftSaved = Define("nutrition_request.draft_saved", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction NutritionRequestFinalized = Define("nutrition_request.finalized", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction NutritionRequestDraftDiscarded = Define("nutrition_request.draft_discarded", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction NutritionRequestCancelled = Define("nutrition_request.cancelled", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction NutritionRequestAccepted = Define("nutrition_request.accepted", ChainKind.Audit, requiresPatient: true);
 
     // 検査のセット（#532、8節）。患者を持たない。対象はセット（名前・項目はセットの行にある）。
     public static readonly AuditAction LabSetCreated = Define("lab_set.created", ChainKind.Audit);
@@ -436,6 +447,15 @@ public sealed class AuditTargetType
 
     /// <summary>検査の指示の確定した版（orders.lab_order_version の行。#532）。</summary>
     public static readonly AuditTargetType LabOrderVersion = new("lab_order_version");
+
+    /// <summary>栄養指導の依頼（orders.nutrition_request の行。#537）。</summary>
+    public static readonly AuditTargetType NutritionRequest = new("nutrition_request");
+
+    /// <summary>栄養指導の依頼の確定した版（orders.nutrition_request_version の行。#537）。</summary>
+    public static readonly AuditTargetType NutritionRequestVersion = new("nutrition_request_version");
+
+    /// <summary>管理栄養士の一覧の閲覧（対象のIDは患者ID。中身を入れた行の患者ごとに1件。lab-orders-and-nutrition-requests.md 6.8 の6、#537）。</summary>
+    public static readonly AuditTargetType NutritionWorklist = new("nutrition_worklist");
 
     /// <summary>検査のセット（orders.lab_set の行。#532）。</summary>
     public static readonly AuditTargetType LabSet = new("lab_set");

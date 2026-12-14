@@ -587,3 +587,143 @@ internal sealed class UpdateLabResultSourceCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PutAsJsonAsync($"/api/admin/lab-result-sources/{Guid.NewGuid()}", new { name = "架空検査所", active = false }, ct);
 }
+
+// 栄養指導の依頼と管理栄養士の一覧のエンドポイント（#537、docs/specs/lab-orders-and-nutrition-requests.md 7.5・7.6節）の分離の事例。分離そのものの確かめ
+// （別の医療機関の受付・依頼の ID が存在しない ID と同じ応答、一覧に出ない）は Orders/Issue537NutritionRequestAcceptanceTests.cs の ISO_ の試験が、
+// DB の分離は Issue537NutritionDatabaseTests.cs が確かめる。ResourceIds のキー（無ければ新しい ID）：encounter・patient・nutritionRequest・nutritionRequestVersion。
+
+internal static class NutritionCaseIds
+{
+    public static Guid Of(OtherTenantData b, string key) => b.ResourceIds.TryGetValue(key, out var id) ? id : Guid.NewGuid();
+
+    public static object Save(Guid patient, Guid encounter) =>
+        new { patientId = patient, encounterId = encounter, expectedRevision = 1, purpose = "架空の目的", requestedGuidance = "", cautions = "" };
+
+    public static object Settle(Guid patient, Guid encounter) => new { patientId = patient, encounterId = encounter, expectedRevision = 1 };
+}
+
+internal sealed class CreateNutritionRequestCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/nutrition-requests";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{NutritionCaseIds.Of(b, "encounter")}/nutrition-requests",
+            new { requestId = Guid.NewGuid(), patientId = NutritionCaseIds.Of(b, "patient") }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/nutrition-requests", new { requestId = Guid.NewGuid(), patientId = Guid.NewGuid() }, ct);
+}
+
+internal sealed class ListNutritionRequestsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/nutrition-requests";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{NutritionCaseIds.Of(b, "encounter")}/nutrition-requests", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/nutrition-requests", ct);
+}
+
+internal sealed class SaveNutritionRequestCase : ITenantIsolationCase
+{
+    public string Method => "PUT";
+
+    public string RoutePattern => "/api/nutrition-requests/{nutritionRequestId}/draft";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync($"/api/nutrition-requests/{NutritionCaseIds.Of(b, "nutritionRequest")}/draft",
+            NutritionCaseIds.Save(NutritionCaseIds.Of(b, "patient"), NutritionCaseIds.Of(b, "encounter")), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync($"/api/nutrition-requests/{Guid.NewGuid()}/draft", NutritionCaseIds.Save(Guid.NewGuid(), Guid.NewGuid()), ct);
+}
+
+internal sealed class FinalizeNutritionRequestCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/nutrition-requests/{nutritionRequestId}/finalize";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/nutrition-requests/{NutritionCaseIds.Of(b, "nutritionRequest")}/finalize",
+            new { requestId = Guid.NewGuid(), patientId = NutritionCaseIds.Of(b, "patient"), encounterId = NutritionCaseIds.Of(b, "encounter"), expectedRevision = 1 }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/nutrition-requests/{Guid.NewGuid()}/finalize",
+            new { requestId = Guid.NewGuid(), patientId = Guid.NewGuid(), encounterId = Guid.NewGuid(), expectedRevision = 1 }, ct);
+}
+
+internal sealed class DiscardNutritionRequestCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/nutrition-requests/{nutritionRequestId}/discard";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/nutrition-requests/{NutritionCaseIds.Of(b, "nutritionRequest")}/discard",
+            NutritionCaseIds.Settle(NutritionCaseIds.Of(b, "patient"), NutritionCaseIds.Of(b, "encounter")), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/nutrition-requests/{Guid.NewGuid()}/discard", NutritionCaseIds.Settle(Guid.NewGuid(), Guid.NewGuid()), ct);
+}
+
+internal sealed class CancelNutritionRequestCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/nutrition-requests/{nutritionRequestId}/cancel";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/nutrition-requests/{NutritionCaseIds.Of(b, "nutritionRequest")}/cancel",
+            Body(NutritionCaseIds.Of(b, "patient"), NutritionCaseIds.Of(b, "encounter"), NutritionCaseIds.Of(b, "nutritionRequestVersion")), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/nutrition-requests/{Guid.NewGuid()}/cancel", Body(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter, Guid version) =>
+        new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, expectedVersionId = version, cause = "mixup", reason = "架空の取消の理由" };
+}
+
+internal sealed class NutritionWorklistCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/nutrition-worklist";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/nutrition-worklist", ct); // 医療機関を入力に取らない（今の医療機関の予約・依頼だけ）
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class OpenNutritionRequestCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/nutrition-requests/{nutritionRequestId}";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/nutrition-requests/{NutritionCaseIds.Of(b, "nutritionRequest")}", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/nutrition-requests/{Guid.NewGuid()}", ct);
+}
+
+internal sealed class AcceptNutritionRequestCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/nutrition-requests/{nutritionRequestId}/accept";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/nutrition-requests/{NutritionCaseIds.Of(b, "nutritionRequest")}/accept",
+            new { requestId = Guid.NewGuid(), patientId = NutritionCaseIds.Of(b, "patient"), expectedVersionId = NutritionCaseIds.Of(b, "nutritionRequestVersion") }, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/nutrition-requests/{Guid.NewGuid()}/accept", new { requestId = Guid.NewGuid(), patientId = Guid.NewGuid(), expectedVersionId = Guid.NewGuid() }, ct);
+}

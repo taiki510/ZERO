@@ -61,6 +61,8 @@ public static class OrdersModule
         "orders.lab_order", "orders.lab_order_content", "orders.lab_order_item", "orders.lab_order_version", "orders.lab_order_cancellation", // 検査の指示（#532、5.1節）
         "orders.lab_result_import", "orders.lab_report", "orders.lab_result", "orders.lab_result_link", "orders.lab_result_unlink",
         "orders.lab_result_import_rejection", // 検査結果（#533、lab-results-import.md 5節）
+        "orders.nutrition_request", "orders.nutrition_request_version", "orders.nutrition_request_cancellation",
+        "orders.nutrition_request_acceptance", // 栄養指導の依頼（#537、lab-orders-and-nutrition-requests.md 5.1節）
     ];
 
     /// <summary>Kernel の作業の単位の接続を使う。AddRecordsModule の後に呼ぶ。受付の取消の口（処方がある）と、記録の確定の口（処方の下書きがある）も登録する。</summary>
@@ -90,6 +92,10 @@ public static class OrdersModule
         services.AddScoped<IPatientTimelineSource, LabOrderTimelineSource>();
         // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md）。
         services.AddScoped<LabResultStore>();
+        // 栄養指導の依頼と管理栄養士の一覧（#537、docs/specs/lab-orders-and-nutrition-requests.md）：受付の取消の口（生きている依頼がある。6.5節）。
+        // 記録の確定の口は上の OrderDraftsOfEncounter がまとめて返す。
+        services.AddScoped<NutritionRequestStore>();
+        services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NutritionRequestStore>());
         return services;
     }
 
@@ -100,6 +106,7 @@ public static class OrdersModule
         DiseasesEndpoints.Map(api);
         LabOrdersEndpoints.Map(api);
         LabResultsEndpoints.Map(api);
+        NutritionRequestsEndpoints.Map(api); // 栄養指導の依頼と管理栄養士の一覧（#537）
         return api;
     }
 

@@ -10,10 +10,10 @@
 #     セッションを変えられないように。#680 のレビュー）。中継役は道具が要らない：自分のセッションの ID は環境変数から
 #     取り（scripts/cloud/worker-report.sh）、PM の周は起こさない（仮想マシンの起こし役が、最終報告のコメントを見て
 #     起こす。#701）。許していない道具を呼ぶと、確認待ちで止まりうるので、ここで先に断る。
-#     担当を起こす Agent ツールは、中継役からでもサブエージェント（dev-lead など）からでも、effort が high で、model が
-#     opus・sonnet・付けない（役割の定義のとおり）のどれかのときだけ通す（モデルは SKILL.md の手順4・5の選び方で使い分け、
-#     考える深さはすべて high。Opus 5.5 の考える深さの既定は medium なので、付け忘れを止める。オーナー判断 2026-12-14。
-#     #744。前は #701 で、いつも opus・high だけを通していた）。
+#     担当を起こす Agent ツールは、中継役からでもサブエージェント（dev-lead など）からでも、effort が medium か high で、
+#     model が opus・sonnet・付けない（役割の定義のとおり）のどれかのときだけ通す（モデルと考える深さは SKILL.md の
+#     手順4・5の選び方で使い分ける。考える深さは medium を基本にし、見落としの代償が大きい所だけ high。付け忘れと、
+#     low・max などの決まりにない値を止める。オーナー判断 2026-12-14。#755。前は #744 で high だけを通していた）。
 #   - 持ち時間の8割で「区切る準備を」、持ち時間で「区切って終える」を1回ずつ知らせる（道具は止めない）。
 #     時間の上限（持ち時間＋余裕）を過ぎたら、道具を止める（担当は最終報告を書いて終えるしかなくなる）。ただし、
 #     報告を中継役に返す道具（SubagentHandback）は止めない（止めると、最終報告が中継役に届かない。2026-12-12 の
@@ -78,11 +78,11 @@ if [[ "$tool" =~ ^mcp__(.*[-_])?claude[-_]code[-_]remote__ ]]; then
   exit 2
 fi
 shopt -u nocasematch
-# 担当を起こす Agent ツールは、中継役からでも、dev-lead などのサブエージェントからでも、effort が high で、model が
-# opus・sonnet・付けないのどれかのときだけ通す（#702 のレビュー、#744）
-if [[ "$tool" =~ ^(Agent|Task)$ ]] && ! jq -e '(.tool_input.effort == "high")
+# 担当を起こす Agent ツールは、中継役からでも、dev-lead などのサブエージェントからでも、effort が medium か high で、
+# model が opus・sonnet・付けないのどれかのときだけ通す（#702 のレビュー、#744、#755）
+if [[ "$tool" =~ ^(Agent|Task)$ ]] && ! jq -e '(.tool_input.effort == "medium" or .tool_input.effort == "high")
     and ((.tool_input.model // "") as $m | $m == "" or $m == "opus" or $m == "sonnet")' <<<"$input" >/dev/null 2>&1; then
-  echo "担当は、Agent ツールに effort: high を付けて起こしてください。model は opus・sonnet のどちらかを付けるか、付けずに役割の定義のとおりにします（起動の文の「モデル：」の行のとおり。.claude/skills/pm-cycle/cloud-worker.md の手順2）。" >&2
+  echo "担当は、Agent ツールに effort（medium か high）を付けて起こしてください（起動の文の「考える深さ：」の行のとおり。行がなければ medium）。model は opus・sonnet のどちらかを付けるか、付けずに役割の定義のとおりにします（起動の文の「モデル：」の行のとおり。.claude/skills/pm-cycle/cloud-worker.md の手順2）。" >&2
   exit 2
 fi
 [[ -n "$(jq -r '.agent_id // empty' <<<"$input" 2>/dev/null)" ]] || exit 0

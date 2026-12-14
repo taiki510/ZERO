@@ -169,7 +169,7 @@ public abstract class PatientsTestBase : AuthzTestBase
         FROM audit.audit_entry e
         CROSS JOIN LATERAL jsonb_each_text(to_jsonb(e)) AS c(name, value)
         WHERE e.tenant_id = @t
-          AND (c.value LIKE '%' || @s || '%' OR (@u AND lower(c.value) LIKE '%' || lower(@s) || '%'))
+          AND (regexp_replace(c.value, '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', ' ', 'g') LIKE '%' || @s || '%' OR (@u AND lower(c.value) LIKE '%' || lower(@s) || '%'))
           AND c.name NOT IN (
             SELECT a.attname FROM pg_attribute a
             WHERE a.attrelid = 'audit.audit_entry'::regclass AND a.attnum > 0 AND NOT a.attisdropped
@@ -181,7 +181,7 @@ public abstract class PatientsTestBase : AuthzTestBase
     {
         foreach (var line in Logs.Lines)
             foreach (var fragment in fragments)
-                Assert.DoesNotContain(fragment, line, StringComparison.Ordinal);
+                Assert.False(IdentifierNoise.ContainsOutsideIds(line, fragment), $"ログに {fragment} が出ている：{line}"); // GUID の中の偶然の一致は除く（#673）
     }
 
     /// <summary>応答の本文に患者の情報が現れないこと。identityRowAllowed が true なら、氏名・カナ（識別情報の行）は許し、住所・電話番号・理由だけを禁じる（検索・候補・一覧。設計メモ 5節の表）。</summary>
@@ -191,7 +191,7 @@ public abstract class PatientsTestBase : AuthzTestBase
             ? ["架空県", "000-0000-", "0000000000", "秘匿理由"]
             : ["太郎", "カクウ", "架空県", "000-0000-", "0000000000", "秘匿理由"];
         foreach (var fragment in forbidden)
-            Assert.DoesNotContain(fragment, text, StringComparison.Ordinal);
+            IdentifierNoise.AssertDoesNotContainOutsideIds(fragment, text); // GUID の中の偶然の一致は除く（#673）
     }
 
     /// <summary>患者の今の版（version が最大の行）の ID。管理用の接続で読む（医療機関の分離だけが 404 の理由になる試験で、別の医療機関の「実在する版」を指すため）。</summary>

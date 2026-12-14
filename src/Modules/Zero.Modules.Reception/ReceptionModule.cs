@@ -41,6 +41,7 @@ public static class ReceptionModule
         services.AddScoped<IEncounterDirectory>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<IDepartmentDirectory>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<IPatientVisitInfo>(sp => sp.GetRequiredService<EncounterStore>());
+        services.AddScoped<IAppointmentSchedule>(sp => sp.GetRequiredService<EncounterStore>()); // 管理栄養士の一覧（#537、lab-orders-and-nutrition-requests.md 4.2節）
         services.AddScoped<StandardApiReceptionReads>();
         services.AddScoped<IStandardApiAppointmentReads>(sp => sp.GetRequiredService<StandardApiReceptionReads>());
         services.AddScoped<IStandardApiEncounterReads>(sp => sp.GetRequiredService<StandardApiReceptionReads>());
