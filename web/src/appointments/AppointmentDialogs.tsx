@@ -7,7 +7,7 @@ import { NetworkError, type ApiResult } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels, type Sex } from '../patients/format'
 import type { PatientId } from '../patients/patientId'
-import { Dialog, Notice, PatientNumber } from '../patients/ui'
+import { Dialog, Notice, PatientNumber } from '../ui'
 import { cancelAppointment, changedStatus, markNoShow, revertNoShow, type AppointmentRow, type CancelReasonKind, type WriteResult } from './api'
 import { appointmentStatusLabels, appointmentText, cancelReasonLabels, cancelReasonOrder, statusCell } from './format'
 

@@ -1,0 +1,84 @@
+/* 候補の一覧。欄は入力欄（5.2節）、候補の行は一覧の行（5.5節）の形。いま選ぶ候補は左の 4px の強調の線・太字・淡い強調の地（色だけにしない）。 */
+.field {
+  position: relative;
+  display: grid;
+  gap: var(--zero-space-half);
+  justify-items: start;
+  color: var(--zero-color-text);
+}
+
+.label {
+  font-size: var(--zero-font-size-body);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.input {
+  box-sizing: border-box;
+  min-width: 100%;
+  min-height: var(--zero-control-height);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-body);
+}
+
+.input:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.hint {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.list {
+  box-sizing: border-box;
+  min-width: 100%;
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  box-shadow: var(--zero-shadow-panel);
+}
+
+.option,
+.message {
+  padding: var(--zero-table-cell-padding-y) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  border-left: var(--zero-indicator-width) solid transparent;
+  font-size: var(--zero-font-size-body);
+  line-height: var(--zero-line-height-dense);
+}
+
+.option {
+  cursor: pointer;
+}
+
+.option:hover {
+  background: var(--zero-neutral-50);
+}
+
+.option[aria-selected="true"] {
+  border-left-color: var(--zero-color-accent);
+  background: var(--zero-color-accent-subtle);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.message {
+  color: var(--zero-color-text-muted);
+}
+
+/* 読み込めなかった：誤りの色と太字（空の文と同じ見た目にしない。UI-6-10） */
+.failed {
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}

@@ -7,7 +7,7 @@ import { ForbiddenError, staffName, type AccessReason, type PatientDetail } from
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { ReasonDialog } from '../patients/ReasonDialog'
-import { Dialog, Notice } from '../patients/ui'
+import { Dialog, Notice } from '../ui'
 import { formatDateTime } from './historyFormat'
 import { revealBelowHeader } from './reveal'
 import { blankReason, reasonMaxLength, versionBand, versionStatusText, voidingBand } from './correctionFormat'

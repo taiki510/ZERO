@@ -12,7 +12,7 @@ namespace Zero.Modules.Reception;
 
 /// <summary>
 /// 受付のモジュール（docs/specs/visit-flow.md 4.1節、ADR-0023）。受付（来院の単位）、診療科の一覧、受付の状態と遷移の規則、受付一覧を持つ。
-/// 予約（docs/specs/appointments.md。#345 で表と API。受付との結び付けは T-2）も持つ。保険の選択・手での状態の戻し・絞り込み・自動の反映は持たない（M3。visit-flow.md 10節）。
+/// 予約（docs/specs/appointments.md。#345 で表と API。受付との結び付けは T-2）も持つ。手での状態の戻し・絞り込み・自動の反映は持たない（M3。visit-flow.md 10節）。
 /// </summary>
 public static class ReceptionModule
 {
@@ -68,6 +68,7 @@ public static class ReceptionModule
     public static IEndpointRouteBuilder MapReceptionEndpoints(this IEndpointRouteBuilder api)
     {
         ReceptionEndpoints.Map(api);
+        EncounterInsuranceEndpoints.Map(api);
         AppointmentEndpoints.Map(api);
         return api;
     }

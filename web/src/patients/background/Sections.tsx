@@ -7,7 +7,7 @@ import { useHasPermission } from '../../auth/permissions'
 import { UnauthorizedError } from '../../auth/session'
 import { ForbiddenError, NetworkError, type ApiResult, type PatientId } from '../api'
 import { formatDate, formatPatientNumber } from '../format'
-import { Dialog, Notice } from '../ui'
+import { Dialog, Notice } from '../../ui'
 import {
   allergySources,
   categoryLabels,

@@ -61,7 +61,7 @@ afterEach(() => {
 const posts = (calls: Call[], url: string) => calls.filter((c) => c.method === 'POST' && c.url === url).length
 const banner = () => screen.getByRole('banner')
 
-describe('職種の表示（UI-2-2、ui-guidelines.md 9節の対応表）', () => {
+describe('職種の表示（UI-2-2、ui-writing.md 6.2節の対応表）', () => {
   it('対応表のとおりに日本語にする', () => {
     expect(['physician', 'nurse', 'dietitian', 'clerk', 'admin'].map(roleLabel)).toEqual(['医師', '看護師', '管理栄養士', '医事職員', '管理者'])
   })

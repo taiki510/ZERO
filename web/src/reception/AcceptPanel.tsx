@@ -13,7 +13,7 @@ import { NetworkError } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatDate, formatPatientNumber, sexLabels, type Sex } from '../patients/format'
 import type { PatientId } from '../patients/patientId'
-import { Notice, PatientNumber } from '../patients/ui'
+import { Notice, PatientNumber } from '../ui'
 import {
   createEncounter,
   existingAcceptedAt,

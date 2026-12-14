@@ -1,5 +1,5 @@
 // 業務画面の枠（帯1）に利用者の職種・ロック・ログアウトを足す受入テスト（#185、リスクA。qa が実装より先に書いた）。
-// 根拠：docs/specs/ui-guidelines.md の UI-2-2・UI-2-3・UI-5-6・UI-6-2・UI-7-1 と 9節、docs/specs/authentication.md 3.4・3.5節・7.1節。
+// 根拠：docs/specs/ui-guidelines.md の UI-2-2・UI-2-3・UI-5-6・UI-6-2・UI-7-1 と ui-writing.md 6.2節、docs/specs/authentication.md 3.4・3.5節・7.1節。
 // 配置（UI-2-7）と再読み込み後のロック画面は jsdom では確かめられないので、web/e2e/shell-frame.e2e.ts が確かめる。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -214,7 +214,7 @@ describe('#185 帯1の「ログアウト」（UI-2-3、authentication.md 3.5節�
   })
 })
 
-describe('#185 システム状態の表示（UI-6-2、9節）', () => {
+describe('#185 システム状態の表示（UI-6-2、ui-writing.md 6節）', () => {
   it('UI-6-2：「状態」を日本語で出す（ok のまま出さない）', async () => {
     stubServer()
     render(<App />)

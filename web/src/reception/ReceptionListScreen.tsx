@@ -8,8 +8,10 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
 import { PatientsEnvContext, rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
-import { Dialog, Notice, PatientNumber } from '../patients/ui'
+import { Dialog, Notice, PatientNumber } from '../ui'
 import { cancelEncounter, fetchEncounters, type EncounterList, type EncounterRow } from './api'
+import { InsuranceDialog } from './InsuranceDialog'
+import { eligibilityLabels } from './insuranceApi'
 import {
   attentionSummary,
   billingCell,
@@ -76,6 +78,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
    */
   const [filter, setFilter] = useState<BillingFilter>('all')
   const [cancelTarget, setCancelTarget] = useState<EncounterRow | null>(null)
+  const [insuranceTarget, setInsuranceTarget] = useState<EncounterRow | null>(null)
   const [done, setDone] = useState<string | null>(null)
   /** 受付の取消で予約が戻らなかった（予約から作った受付なのに restoredAppointmentId がない。HZ-206。appointments.md 13.10）。 */
   const [notRestored, setNotRestored] = useState(false)
@@ -309,6 +312,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                       {row.recordsAllVoided && <span className="attention-mark">要対応：記録はすべて取消</span>}
                       {/* 本日の検査あり（lab-orders-ui.md 8節）：状態の列の2段目に枠つきの文字。色は付けない。数は出さない（指示の数で、項目の数ではないため）。取消の行では読まない */}
                       {row.status !== 'cancelled' && row.labDueCount !== null && row.labDueCount > 0 && <span className="lab-due-mark">本日の検査あり</span>}
+                      {/* 資格確認のまとめと、保険が選ばれていない受付（reception-insurance.md 6.3・6.4節。#530）。文字で出す（色だけに頼らない）。取消の行では出さない */}
+                      {row.status !== 'cancelled' && row.eligibility !== null && (
+                        <span className={row.eligibility === 'verified' ? 'row-marks' : 'attention-mark'}>{eligibilityLabels[row.eligibility]}</span>
+                      )}
+                      {row.status !== 'cancelled' && row.insuranceSelected === false && <span className="attention-mark">保険：未選択</span>}
                     </td>
                     <td className={billing.attention ? 'billing-attention' : undefined}>{billing.text}</td>
                   </tr>
@@ -345,6 +353,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                 患者を開く
               </button>
             )}
+            {selected.status !== 'cancelled' && canManage && (
+              <button type="button" disabled={busy} onClick={() => setInsuranceTarget(selected)}>
+                保険と資格確認
+              </button>
+            )}
             <span className="spacer" />
             {selected.status !== 'cancelled' && canManage && (
               <>
@@ -365,6 +378,16 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             )}
           </div>
         </section>
+      )}
+      {insuranceTarget !== null && (
+        <InsuranceDialog
+          row={insuranceTarget}
+          onClose={(changed) => {
+            const target = insuranceTarget
+            setInsuranceTarget(null)
+            if (changed) reload({ select: target.encounterId, focus: true })
+          }}
+        />
       )}
       {cancelTarget !== null && (
         <CancelDialog

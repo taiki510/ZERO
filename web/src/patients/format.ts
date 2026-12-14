@@ -1,5 +1,10 @@
 // 患者の画面で使う、表示の形と入力の直し方（docs/specs/patients-ui.md 4.1・4.2節）。
 // 最後の判定はサーバー（docs/specs/patients.md 4.3・5.2節）。ここは、送る前に気づけるようにする補助。
+import { formatDate } from '../ui/format'
+
+// 日付・日時・患者IDの書式は、全画面で共通の関数（web/src/ui/format.ts）を使う（#664）。日時は日本時間で出す（UW-4-2）。
+// 以前の formatDateTime は端末の時間帯で時刻を出していた（#659 の背景の6）。
+export { formatDate, formatDateTime, formatPatientNumber } from '../ui/format'
 
 export type Sex = 'male' | 'female' | 'other' | 'unknown'
 
@@ -10,27 +15,9 @@ export function isSex(value: unknown): value is Sex {
   return value === 'male' || value === 'female' || value === 'other' || value === 'unknown'
 }
 
-/** 患者ID（患者番号）を7桁にそろえて見せる（4.1節）。7桁を超える番号はそのまま。 */
-export function formatPatientNumber(patientNumber: string): string {
-  return patientNumber.padStart(7, '0')
-}
-
-/** YYYY-MM-DD を YYYY/MM/DD にする（UI-8-7）。 */
-export function formatDate(iso: string): string {
-  return iso.replaceAll('-', '/')
-}
-
 /** 生年月日と、サーバーが返した年齢（4.1節。表示の年齢は画面で数えない）。 */
 export function formatBirth(birthDate: string, age?: number): string {
   return age === undefined ? formatDate(birthDate) : `${formatDate(birthDate)}（満${age}歳）`
-}
-
-/** 日時を YYYY/MM/DD HH:MM で出す（端末の時刻帯。UI-8-7）。 */
-export function formatDateTime(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 /** 患者IDの入力：全角数字を半角に、空白・ハイフンを除く。数字以外が残れば null。 */

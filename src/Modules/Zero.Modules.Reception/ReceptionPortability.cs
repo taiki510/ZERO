@@ -199,7 +199,8 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
 /// 受付（tenant-export.md 4.2節・5.3節）。受付のいまの状態（encounter_state）と、同じ患者・同じ日のロックの行（patient_day）は書き出さず、
 /// 状態の遷移の履歴と受付から、決まった規則で作り直す（4.2節、ADR-0028 の決定6）。
 /// </summary>
-internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck)
+internal sealed class ReceptionPortableSection(
+    IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck, IPortableInsuranceCheck insuranceCheck)
     : ITenantPortableSection
 {
     internal static readonly PortableItemType Department = new("reception.department", "reception/department.ndjson", ["id", "code", "name", "displayOrder", "active"]);
@@ -261,6 +262,35 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
 
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 
+    /// <summary>受付の保険の選択・選択の中身・受付の資格確認を足した形の版（#530、reception-insurance.md 8節）。前の版は3つとも0件として読む（知らせない）。</summary>
+    internal const int InsuranceSinceVersion = 14;
+
+    internal static readonly PortableItemType InsuranceSelection = new("reception.encounter_insurance_selection", "reception/encounter_insurance_selection.ndjson",
+        ["id", "encounterId", "patientId", "sequence", "prevSequence", "requestId", "selectedAt", "selectedBy"], SinceFormatVersion: InsuranceSinceVersion);
+
+    internal static readonly PortableItemType InsuranceSelectionMember = new("reception.encounter_insurance_selection_member", "reception/encounter_insurance_selection_member.ndjson",
+        ["selectionId", "patientId", "position", "kind", "insuranceId", "insuranceVersionId"], SinceFormatVersion: InsuranceSinceVersion);
+
+    internal static readonly PortableItemType EligibilityCheck = new("reception.encounter_eligibility_check", "reception/encounter_eligibility_check.ndjson",
+    [
+        "id", "encounterId", "patientId", "sequence", "outcome", "method", "insuranceId", "targetKind", "patientVerificationId", "requestId", "checkedAt", "checkedBy",
+    ], SinceFormatVersion: InsuranceSinceVersion);
+
+    /// <summary>選択の中身の版が、受付の患者の版でない・件や種類が版と合わない（8節の (A)。HZ-143）。</summary>
+    internal const string InsuranceSelectionReferenceRule = "reception.insurance_selection_reference_invalid";
+
+    /// <summary>資格確認の件が、受付の患者の件でない・種類が件と合わない（8節の (A)）。</summary>
+    internal const string EligibilityCheckReferenceRule = "reception.eligibility_check_reference_invalid";
+
+    /// <summary>資格確認が指す確かめの記録の患者・件・方法・職員が、資格確認の行と合わない（8節の (A)）。</summary>
+    internal const string EligibilityCheckVerificationRule = "reception.eligibility_check_verification_mismatch";
+
+    /// <summary>公費の位置が1から欠けずに続かない・位置と種類が合わない（8節の (B)）。</summary>
+    internal const string InsuranceSelectionPositionRule = "reception.insurance_selection_position_gap";
+
+    /// <summary>受付ごとの選択・資格確認の番号が1から欠けずに続かない、前の番号が1つ前でない。</summary>
+    internal const string InsuranceSequenceRule = "reception.insurance_sequence_broken";
+
     /// <summary>
     /// 通常の書き込みが作る遷移（前の状態、次の状態、きっかけ）の一覧（visit-flow.md 5節、EncounterStore・ReceptionEndpoints）。
     /// これ以外の遷移の並びは、通常の書き込みでは作れないので拒む。
@@ -293,7 +323,7 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
-    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [Department, Encounter, StatusChange, Appointment, AppointmentEvent];
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [Department, Encounter, StatusChange, Appointment, AppointmentEvent, InsuranceSelection, InsuranceSelectionMember, EligibilityCheck];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
     {
@@ -316,6 +346,18 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
             SELECT id, appointment_id, sequence, previous_sequence, from_status, to_status, cause, service_date, to_char(start_time, 'HH24:MI') AS start_time,
                    duration_minutes, department_id, attending_physician, kind, memo, encounter_id, cancel_reason_kind, reason, changed_at, changed_by
             FROM reception.appointment_event WHERE tenant_id = @tenant ORDER BY appointment_id, sequence
+            """, cancellationToken);
+        await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, InsuranceSelection, """
+            SELECT id, encounter_id, patient_id, sequence, prev_sequence, request_id, selected_at, selected_by
+            FROM reception.encounter_insurance_selection WHERE tenant_id = @tenant ORDER BY encounter_id, sequence
+            """, cancellationToken);
+        await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, InsuranceSelectionMember, """
+            SELECT selection_id, patient_id, position, kind, insurance_id, insurance_version_id
+            FROM reception.encounter_insurance_selection_member WHERE tenant_id = @tenant ORDER BY selection_id, position
+            """, cancellationToken);
+        await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, EligibilityCheck, """
+            SELECT id, encounter_id, patient_id, sequence, outcome, method, insurance_id, target_kind, patient_verification_id, request_id, checked_at, checked_by
+            FROM reception.encounter_eligibility_check WHERE tenant_id = @tenant ORDER BY encounter_id, sequence
             """, cancellationToken);
     }
 
@@ -444,6 +486,8 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
             }
         }
 
+        var insurance = await ValidateInsuranceAsync(reader, encounters, staffUses, cancellationToken);
+
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
         foreach (var row in reader.Rows(Department))
@@ -526,6 +570,181 @@ internal sealed class ReceptionPortableSection(IUnitOfWork unitOfWork, ITenantCo
                 INSERT INTO reception.appointment_state (tenant_id, appointment_id, status, service_date, last_sequence, updated_at)
                 VALUES (@tenant, @appointment, @status, @date, @sequence, @at)
                 """, cancellationToken, ("appointment", appointment.Value), ("status", final.Status), ("date", final.ServiceDate), ("sequence", final.Sequence), ("at", final.At));
+        }
+
+        await InsertInsuranceAsync(insurance, cancellationToken);
+    }
+
+    private sealed record InsuranceRows(List<PortableRow> Selections, List<PortableRow> Members, List<PortableRow> Checks);
+
+    /// <summary>
+    /// 受付の保険の選択・資格確認の確かめ（reception-insurance.md 8節）。何かを書く前に行う。値は出さない（規則の符号と項目名だけ）。
+    /// (A) 選択の中身の版・資格確認の件・確かめの記録が受付の患者のもので、件・種類・方法・職員が合う。(B) 時点の職種、公費の位置、番号のつながり。
+    /// 取消の後の行かは確かめない（時刻はロックの順と逆になりうる。8節の (B) の表）。選ぶときに今の版だったかも確かめない。
+    /// </summary>
+    private async Task<InsuranceRows> ValidateInsuranceAsync(
+        IPortableReader reader, Dictionary<EncounterId, (PortableRow Row, PatientId Patient, DateOnly ServiceDate, AppointmentId? Appointment)> encounters,
+        List<(PortableRow Row, string Field, PortableStaffUse Use)> staffUses, CancellationToken cancellationToken)
+    {
+        void RequireEncounter(PortableRow row)
+        {
+            if (!encounters.TryGetValue(row.Id<EncounterId>("encounterId"), out var e) || e.Patient != row.Id<PatientId>("patientId"))
+            {
+                throw row.Violation("encounterId", "reference.missing");
+            }
+        }
+
+        static void RequireSequences(IEnumerable<PortableRow> rows, bool withPrevious)
+        {
+            foreach (var group in rows.GroupBy(r => r.Uuid("encounterId")))
+            {
+                var expected = 1;
+                foreach (var row in group.OrderBy(r => r.Number32("sequence")))
+                {
+                    var previous = withPrevious ? row.NullableNumber("prevSequence") : null;
+                    if (row.Number32("sequence") != expected || (withPrevious && previous != (expected == 1 ? null : expected - 1)))
+                    {
+                        throw row.Violation("sequence", InsuranceSequenceRule);
+                    }
+
+                    expected++;
+                }
+            }
+        }
+
+        var selections = reader.Rows(InsuranceSelection).ToList();
+        var selectionPatients = new Dictionary<Guid, PatientId>();
+        foreach (var row in selections)
+        {
+            RequireEncounter(row);
+            if (!selectionPatients.TryAdd(row.Uuid("id"), row.Id<PatientId>("patientId")))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            var at = new DateTimeOffset(row.Timestamp("selectedAt"), TimeSpan.Zero);
+            // 時点の職種（8節の (B)）：書く操作の appointment.manage を確かめる。insurance.record.view は見る操作で、取り込みの職種の確かめ（StaffRoleTimeline）は
+            // 書く操作だけを見る。既定の表では appointment.manage を持つ職種はみな insurance.record.view も持つ。
+            staffUses.Add((row, "selectedBy", new PortableStaffUse(row.Id<StaffId>("selectedBy"), at, Operation.AppointmentManage)));
+        }
+
+        RequireSequences(selections, withPrevious: true);
+
+        var members = reader.Rows(InsuranceSelectionMember).ToList();
+        foreach (var row in members)
+        {
+            if (!selectionPatients.TryGetValue(row.Uuid("selectionId"), out var patient) || patient != row.Id<PatientId>("patientId"))
+            {
+                throw row.Violation("selectionId", "reference.missing");
+            }
+        }
+
+        // (B) 位置0は主保険、公費は1から欠けずに続く（DB の CHECK は位置と種類の組だけを守る）。
+        foreach (var group in members.GroupBy(r => r.Uuid("selectionId")))
+        {
+            var publics = group.Where(r => r.Number32("position") != 0).OrderBy(r => r.Number32("position")).ToList();
+            for (var i = 0; i < publics.Count; i++)
+            {
+                if (publics[i].Number32("position") != i + 1)
+                {
+                    throw publics[i].Violation("position", InsuranceSelectionPositionRule);
+                }
+            }
+
+            foreach (var row in group)
+            {
+                if ((row.Number32("position") == 0) != (row.Text("kind") == EligibilityCodes.Medical) || !EligibilityCodes.TryParseKind(row.Text("kind"), out _))
+                {
+                    throw row.Violation("position", InsuranceSelectionPositionRule);
+                }
+            }
+        }
+
+        // (A) 選択の中身の版は、受付の患者の版で、件が insuranceId、種類が kind と一致する（今の版である必要はない）。
+        var versions = await insuranceCheck.GetVersionsAsync(members.Select(r => r.Id<InsuranceVersionId>("insuranceVersionId")).ToList(), cancellationToken);
+        foreach (var row in members)
+        {
+            if (!versions.TryGetValue(row.Id<InsuranceVersionId>("insuranceVersionId"), out var v) || v.PatientId != row.Id<PatientId>("patientId")
+                || v.InsuranceId != row.Id<InsuranceId>("insuranceId") || EligibilityCodes.Kind(v.Kind) != row.Text("kind"))
+            {
+                throw row.Violation("insuranceVersionId", InsuranceSelectionReferenceRule);
+            }
+        }
+
+        var checks = reader.Rows(EligibilityCheck).ToList();
+        foreach (var row in checks)
+        {
+            RequireEncounter(row);
+            var at = new DateTimeOffset(row.Timestamp("checkedAt"), TimeSpan.Zero);
+            // 時点の職種（8節の (B)）：書く操作の appointment.manage を確かめる。insurance.record.view は見る操作で、取り込みの職種の確かめ（StaffRoleTimeline）は
+            // 書く操作だけを見る。既定の表では appointment.manage を持つ職種はみな insurance.record.view も持つ。
+            staffUses.Add((row, "checkedBy", new PortableStaffUse(row.Id<StaffId>("checkedBy"), at, Operation.AppointmentManage)));
+            if (!row.IsNull("patientVerificationId"))
+            {
+                // (B) Patients の確かめの記録を足した行の職員は、その時点で insurance.record を持つ（Patients の側の 8.2節の (B) と同じ規則を両側で）。
+                staffUses.Add((row, "checkedBy", new PortableStaffUse(row.Id<StaffId>("checkedBy"), at, Operation.InsuranceRecord)));
+            }
+        }
+
+        RequireSequences(checks, withPrevious: false);
+
+        var insurances = await insuranceCheck.GetInsurancesAsync(
+            checks.Where(r => !r.IsNull("insuranceId")).Select(r => r.Id<InsuranceId>("insuranceId")).ToList(), cancellationToken);
+        var verifications = await insuranceCheck.GetVerificationsAsync(
+            checks.Where(r => !r.IsNull("patientVerificationId")).Select(r => r.Uuid("patientVerificationId")).ToList(), cancellationToken);
+        foreach (var row in checks)
+        {
+            var patient = row.Id<PatientId>("patientId");
+            if (row.NullableId<InsuranceId>("insuranceId") is { } insurance
+                && (!insurances.TryGetValue(insurance, out var facts) || facts.PatientId != patient || EligibilityCodes.Kind(facts.Kind) != row.Text("targetKind")))
+            {
+                throw row.Violation("insuranceId", EligibilityCheckReferenceRule);
+            }
+
+            if (row.NullableUuid("patientVerificationId") is { } verification
+                && (!verifications.TryGetValue(verification, out var pv) || pv.PatientId != patient || pv.InsuranceId.Value != row.NullableUuid("insuranceId")
+                    || !EligibilityCodes.Methods.TryGetValue(row.NullableText("method") ?? string.Empty, out var method) || pv.Method != method
+                    || pv.RecordedBy != row.Id<StaffId>("checkedBy")))
+            {
+                throw row.Violation("patientVerificationId", EligibilityCheckVerificationRule);
+            }
+        }
+
+        return new InsuranceRows(selections, members, checks);
+    }
+
+    private async Task InsertInsuranceAsync(InsuranceRows rows, CancellationToken cancellationToken)
+    {
+        // 番号の順に入れる（つながりの外部キーが前の選択を指すため）。
+        foreach (var row in rows.Selections.OrderBy(r => r.Uuid("encounterId")).ThenBy(r => r.Number32("sequence")))
+        {
+            await Exec("""
+                INSERT INTO reception.encounter_insurance_selection (id, tenant_id, encounter_id, patient_id, sequence, prev_sequence, request_id, selected_at, selected_by)
+                VALUES (@id, @tenant, @encounter, @patient, @sequence, @prev, @request, @at, @by)
+                """, cancellationToken, ("id", row.Uuid("id")), ("encounter", row.Uuid("encounterId")), ("patient", row.Uuid("patientId")),
+                ("sequence", row.Number32("sequence")), ("prev", row.NullableNumber("prevSequence") is null ? null : row.Number32("prevSequence")),
+                ("request", row.Uuid("requestId")), ("at", row.Timestamp("selectedAt")), ("by", row.Id<StaffId>("selectedBy").Value));
+        }
+
+        foreach (var row in rows.Members)
+        {
+            await Exec("""
+                INSERT INTO reception.encounter_insurance_selection_member (tenant_id, selection_id, patient_id, position, kind, insurance_id, insurance_version_id)
+                VALUES (@tenant, @selection, @patient, @position, @kind, @insurance, @version)
+                """, cancellationToken, ("selection", row.Uuid("selectionId")), ("patient", row.Uuid("patientId")), ("position", (short)row.Number32("position")),
+                ("kind", row.Text("kind")), ("insurance", row.Uuid("insuranceId")), ("version", row.Uuid("insuranceVersionId")));
+        }
+
+        foreach (var row in rows.Checks)
+        {
+            await Exec("""
+                INSERT INTO reception.encounter_eligibility_check
+                  (id, tenant_id, encounter_id, patient_id, sequence, outcome, method, insurance_id, target_kind, patient_verification_id, request_id, checked_at, checked_by)
+                VALUES (@id, @tenant, @encounter, @patient, @sequence, @outcome, @method, @insurance, @kind, @verification, @request, @at, @by)
+                """, cancellationToken, ("id", row.Uuid("id")), ("encounter", row.Uuid("encounterId")), ("patient", row.Uuid("patientId")),
+                ("sequence", row.Number32("sequence")), ("outcome", row.Text("outcome")), ("method", row.NullableText("method")),
+                ("insurance", row.NullableUuid("insuranceId")), ("kind", row.Text("targetKind")), ("verification", row.NullableUuid("patientVerificationId")),
+                ("request", row.Uuid("requestId")), ("at", row.Timestamp("checkedAt")), ("by", row.Id<StaffId>("checkedBy").Value));
         }
     }
 

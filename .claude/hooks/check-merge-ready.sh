@@ -17,12 +17,21 @@
 #      動作確認（qa）と画面（ux-designer）は、どのPRに要るかが判断なので、必要な役割にも、文書のPRの「どれか1つ」にも
 #      数えない（要るPRではPMが確かめる。ADR-0019）。最新が「要修正」なら止める点はほかの役割と同じ
 #      - 最新が「要修正」の役割が残っていない
-#      - 必要な役割の最新が「承認」で、その本文に、最後の中身のあるコミットのハッシュ（7桁以上）が書かれている
-#        （承認の後に足したコミットは、もう一度見てもらう。ただし main を衝突なく自動で取り込んだだけの
-#        マージコミットは数えないので、その後のハッシュを書いてもよい。取り込みの前は、コミットの並び順ではなく
-#        取り込みの1つ目の親をたどって決める）
+#      - 必要な役割の最新がすべて「承認」で、その本文に、このPRのコミットのハッシュ（7桁以上）が書かれている
+#        （強制プッシュで消えたコミットへの承認は数えない。要修正を書いた役割の承認は、その要修正と同じコミットだけを
+#        書いたものでは数えない（直しを見ていない））
+#      - 必要な役割のうち少なくとも1つの承認に、最後の中身のあるコミットのハッシュが書かれている（#745）
+#        （承認の後の差分を、どの役割も先端で見ていないPRは取り込まない。承認済みのほかの役割を起こし直すかは、
+#        差分がその役割の観点に触れるかでPMが決める（.claude/skills/pm-cycle/SKILL.md の手順5）。
+#        関門のファイルに触るPRでは、今までどおりコードとセキュリティの両方に、最後の中身のあるコミットのハッシュを求める。
+#        main を衝突なく自動で取り込んだだけのマージコミットと、main との衝突を手で解いたマージコミットのうち、手で直した
+#        ところが衝突したファイルの中だけにあり、そのファイルがすべて文書（docs/ と .md。関門のファイルと構想の写しを除く）
+#        のものは数えないので、その後のハッシュを書いてもよい。
+#        取り込みの前は、コミットの並び順ではなく取り込みの1つ目の親をたどって決める）
 #      必要な役割：
-#        リスクA（PRか、PRが閉じるIssueか、PRの本文で Refs #N と書いたIssueのラベル）… コード・セキュリティ・臨床安全
+#        リスクA（PRか、PRが閉じるIssueか、PRの本文で Refs #N と書いたIssueのラベル。ただし Refs #N は、
+#          文書（docs/ と .md）だけに触るPRでは数えない（#745。受入テストのPRは試験のコードに触るので数える）
+#          … コード・セキュリティ・臨床安全
 #        関門のファイル（scripts/protected-paths.regex）に触る … コード・セキュリティ、と PR の gate-change-approved ラベル
 #          （完了の定義 docs/process/definition-of-done.md も関門のファイルに入る。オーナーの承認は要らない。#173）
 #        Dependabot のPR ……………………………………………………… 保守
@@ -106,7 +115,12 @@ done
 # 設計メモ・実装前の受入テストのPRは、実装のチケットを閉じないよう「Refs #N」で参照する（#170）。閉じるIssueに
 # 入らないので、参照先のリスクAだけを厳しい側として足す（リスクCは足さない。Refs で区分を緩められないようにする）。
 # 承認のラベルも足さない（#145 と同じく、PR そのものに付いたものだけを数える）
-for issue in $(jq -r '.body // ""' <<<"$info" | LC_ALL=C grep -oiE '(^|[^[:alnum:]_])refs?:?[[:space:]]+#[0-9]+' | grep -oE '[0-9]+$' | sort -un); do
+# 文書（docs/ と .md）だけに触るPR（設計メモなど）では足さない。要る役割は文書の決まり（どれか1つ）にし、リスクAの
+# チケットの設計メモなら、PMが臨床安全を選んで起こす（#745）。試験のコードに触る受入テストのPRには今までどおり足す（#170）
+docs_regex='^docs/|\.md$'
+refs_body="$(jq -r '.body // ""' <<<"$info")"
+jq -e --arg d "$docs_regex" '(.files | length) > 0 and all(.files[]; .path | test($d))' >/dev/null 2>&1 <<<"$info" && refs_body=""
+for issue in $(printf '%s\n' "$refs_body" | LC_ALL=C grep -oiE '(^|[^[:alnum:]_])refs?:?[[:space:]]+#[0-9]+' | grep -oE '[0-9]+$' | sort -un); do
   il="$(tmo gh issue view "$issue" --json labels --jq '.labels[].name' 2>/dev/null)" || cannot "PR の本文の Refs #$issue のIssueのラベルを読めません"
   grep -qxF risk:A <<<"$il" && labels+=$'\n'"risk:A"
 done
@@ -142,7 +156,10 @@ fi
 # ---- 承認してよいコミット ----
 # 最後の「中身のある」コミットと、その後の、main を衝突なく自動で取り込んだだけのマージコミット（gh pr update-branch など）。
 # 後者はレビューした中身を変えないので、承認がそのどれかのハッシュを書いていればよい。
-# 衝突を手で直したマージコミットは、直し方を見てもらうために中身のあるコミットとして数える。
+# 衝突を手で直したマージコミットは、直し方を見てもらうために中身のあるコミットとして数える。ただし、手で直したところが
+# 衝突した文書（docs/ と .md。関門のファイルと構想の写しを除く）の中だけのものは、承認の照合では数えない（#745。
+# 文書の衝突の解消で再確認を起こさない）。
+# gate-change-approved の後の確かめでは、今までどおり中身のあるコミットとして数える（label_ok）。
 # 手元の git で確かめられないときは、すべて中身のあるコミットとして数える（厳しい側）。
 git_dir="${ZERO_GIT_DIR:-$root}"
 tmo git -C "$git_dir" fetch -q origin main "+refs/pull/$pr/head" >/dev/null 2>&1 || true
@@ -155,6 +172,43 @@ clean_main_merge() { # clean_main_merge <コミット>：main を衝突なく取
   tree="$(git -C "$git_dir" merge-tree --write-tree "${parents[1]}" "${parents[2]}" 2>/dev/null)" || return 1
   [[ "$tree" == "$(git -C "$git_dir" rev-parse "$m^{tree}" 2>/dev/null)" ]]
 }
+# docs_only_main_merge <コミット>：main との衝突を手で解いたマージで、手で直したところが衝突したファイルの中だけにあり、
+# そのファイルがすべて文書（docs/ と .md）で、関門のファイルにも構想の写し（docs/vision/）にも当たらないなら 0（#745）。
+# 手で直したところは、git が自動で取り込んだ結果（衝突の印を含む）と実際のコミットとで中身が違うファイル（git show
+# --remerge-diff に出るもの）で見る。次のどれかなら、今までどおり中身のあるコミットとして数える（PR #750 のセキュリティの
+# レビュー）：衝突が1つもない取り込み（その中で文書を書き換えたもの）、衝突していないファイルも書き換えたもの、
+# 衝突したファイルに文書でないものがあるもの
+docs_only_main_merge() {
+  local m="$1" out f tree first=true ok=false parents
+  local -A conflicted=()
+  git -C "$git_dir" cat-file -e "$m^{commit}" 2>/dev/null || return 1
+  read -ra parents <<<"$(git -C "$git_dir" rev-list --parents -n1 "$m" 2>/dev/null)"
+  (( ${#parents[@]} == 3 )) || return 1
+  git -C "$git_dir" merge-base --is-ancestor "${parents[2]}" origin/main 2>/dev/null || return 1
+  out="$(mktemp)" || return 1
+  # 衝突があると merge-tree は 1 で終わるので終了コードでは見ず、先頭が手元にある木（tree）のハッシュであることで確かめる。
+  # 先頭の後ろは衝突したファイルの名前。名前は NUL 区切り・引用符なしで取り出す（日本語名などを取り違えないため。#177 のレビュー）
+  git -C "$git_dir" merge-tree --write-tree --name-only --no-messages -z "${parents[1]}" "${parents[2]}" >"$out" 2>/dev/null
+  tree=""
+  while IFS= read -r -d '' f; do
+    if [[ "$first" == true ]]; then tree="$f"; first=false; continue; fi
+    conflicted[$f]=1
+  done <"$out"
+  if [[ "$tree" =~ ^[0-9a-f]{40}$ ]] && git -C "$git_dir" cat-file -e "$tree^{tree}" 2>/dev/null && (( ${#conflicted[@]} > 0 )) \
+     && git -C "$git_dir" -c core.quotePath=false diff --no-renames --no-relative --name-only -z "$tree" "$m^{tree}" >"$out" 2>/dev/null; then
+    ok=true
+    for f in "${!conflicted[@]}"; do
+      [[ "$f" =~ $docs_regex && ! "$f" =~ $protected_regex && ! "$f" =~ $vision_regex ]] || { ok=false; break; }
+    done
+    if [[ "$ok" == true ]]; then
+      while IFS= read -r -d '' f; do
+        [[ -n "${conflicted[$f]:-}" ]] || { ok=false; break; }   # 衝突していないファイルの書き換え
+      done <"$out"
+    fi
+  fi
+  rm -f "$out"
+  [[ "$ok" == true ]]
+}
 # 先端から、衝突なしの取り込みの1つ目の親（取り込む前のPRのブランチ）をたどる。gh の返すコミットの並び順は
 # コミットの日時（書く人が自由に決められる）で変わりうるので使わない。並び順の次のものを数えると、日時を過去にした
 # 中身のあるコミットの上で main を取り込み、1回でプッシュしたとき、その中身のあるコミットを飛ばしてしまう（#157）
@@ -164,11 +218,16 @@ while read -r oid; do
   pr_commit[$oid]=1
 done < <(jq -r '.commits[].oid // ""' <<<"$info")
 reviewable=()   # 承認に書かれていてよいハッシュ（完全な形）。先端から古い順
+label_ok=()     # gate-change-approved を付けた時点の先端として許すハッシュ。文書だけの衝突の解消も中身のあるコミットに数える
+strict=true
 oid="$(jq -r '.headRefOid // ""' <<<"$info")"
 [[ -n "${pr_commit[$oid]:-}" ]] || cannot "PR #$pr の先端のハッシュを読めません"
 while :; do
   reviewable+=("$oid")
-  clean_main_merge "$oid" || break
+  [[ "$strict" == true ]] && label_ok+=("$oid")
+  if clean_main_merge "$oid"; then :
+  elif docs_only_main_merge "$oid"; then strict=false
+  else break; fi
   oid="$(git -C "$git_dir" rev-parse --verify -q "$oid^1" 2>/dev/null)" || break
   # 1つ目の親がPRのコミットでなければ（main のコミットなど）、取り込みそのものを中身のあるコミットとして数える（厳しい側）
   [[ -n "${pr_commit[$oid]:-}" ]] || break
@@ -232,8 +291,8 @@ load_activity() {
 moved_since() {
   local ok_json merge_json
   load_activity
-  ok_json="$(printf '%s\n' "${reviewable[@]}" | jq -Rcs 'split("\n") | map(select(. != ""))')"
-  merge_json="$(printf '%s\n' "${reviewable[@]:0:${#reviewable[@]}-1}" | jq -Rcs 'split("\n") | map(select(. != ""))')"
+  ok_json="$(printf '%s\n' "${label_ok[@]}" | jq -Rcs 'split("\n") | map(select(. != ""))')"
+  merge_json="$(printf '%s\n' "${label_ok[@]:0:${#label_ok[@]}-1}" | jq -Rcs 'split("\n") | map(select(. != ""))')"
   moved="$(jq -r --arg at "$1" --argjson ok "$ok_json" --argjson merges "$merge_json" '
       def member($set): . as $v | any($set[]; . == $v);
       (map(select(.timestamp < $at)) | last) as $b
@@ -361,7 +420,7 @@ normalize_role() { # 決まった7つの役割の名前にそろえる。それ�
 }
 # 承認を、必要な役割にも文書のPRの「どれか1つ」にも数えない役割（最新の要修正だけを止める側に数える。ADR-0019）
 not_counted_role() { [[ "$1" == 動作確認 || "$1" == 画面 ]]; }
-declare -A latest_verdict=() latest_time=() latest_hashes=()
+declare -A latest_verdict=() latest_time=() latest_hashes=() last_fix_hashes=()
 while IFS=$'\t' read -r t role verdict hashes; do
   [[ -z "${t:-}" ]] && continue
   known="$(normalize_role "$role")"
@@ -373,6 +432,7 @@ while IFS=$'\t' read -r t role verdict hashes; do
   latest_verdict[$known]="$verdict"
   latest_time[$known]="$t"
   latest_hashes[$known]="$hashes"
+  [[ "$verdict" == 要修正 ]] && last_fix_hashes[$known]="$hashes"   # その役割の最後の要修正が名指したコミット
 done <<<"$verdicts"
 
 for role in "${!latest_verdict[@]}"; do
@@ -387,18 +447,46 @@ fresh_approval() { # 役割の最新が承認で、本文に承認してよい�
   done
   return 1
 }
+# pr_commits_in <ハッシュ（空白区切り）>：そのうちPRのコミットに当たるものを、完全な形のハッシュで1行ずつ出す
+pr_commits_in() {
+  local h o
+  for h in $1; do
+    for o in "${!pr_commit[@]}"; do [[ "$o" == "$h"* ]] && echo "$o"; done
+  done | sort -u
+}
 short="${content_oid:0:7}"
 declare -A seen=()
+req_roles=()   # 必要な役割（重なりを除いた順）
+fresh_roles=() # そのうち、最後の中身のあるコミットのハッシュを書いて承認した役割
 for role in "${required[@]}"; do
   [[ -n "${seen[$role]:-}" ]] && continue
   seen[$role]=1
-  if fresh_approval "$role"; then ok+=("$role：承認（${latest_time[$role]}）")
+  req_roles+=("$role")
+  if fresh_approval "$role"; then ok+=("$role：承認（${latest_time[$role]}、先端を見た）"); fresh_roles+=("$role")
+  elif [[ "$touches_gate" == true && ( "$role" == コード || "$role" == セキュリティ ) && "${latest_verdict[$role]:-}" == 承認 ]]; then
+    # 関門のファイルに触るPRは、今までどおりコードとセキュリティの両方に先端の承認を求める（PR #750 のセキュリティのレビュー）
+    ng+=("関門のファイルに触るPRなので、$role の承認（${latest_time[$role]}）に、最後の中身のあるコミット $short のハッシュが要る。足したコミットを $role に見てもらい、ハッシュを書いた承認をもらう")
   elif [[ "${latest_verdict[$role]:-}" == 承認 ]]; then
-    ng+=("$role の承認（${latest_time[$role]}）に、最後の中身のあるコミット $short のハッシュが書かれていない。そのコミットを見てもらい、ハッシュを書いた承認をもらう")
+    # 承認の後に中身のあるコミットが足された。差分がこの役割の観点に触れないとPMが決めたなら、承認はそのまま有効（#745）。
+    # ただし、承認がこのPRのコミット（強制プッシュで消えていないもの）を名指していて、要修正を書いた役割なら、
+    # その要修正と違うコミット（直しの後のコミット）も名指していることを求める
+    named="$(pr_commits_in "${latest_hashes[$role]:-}")"
+    fixed="$(pr_commits_in "${last_fix_hashes[$role]:-}")"
+    if [[ -z "$named" ]]; then
+      ng+=("$role の承認（${latest_time[$role]}）に、このPRのコミットのハッシュが書かれていない（書き忘れか、強制プッシュで消えたコミットへの承認）。最後の中身のあるコミット $short を見てもらい、ハッシュを書いた承認をもらう")
+    elif [[ -n "$fixed" && -z "$(comm -23 <(printf '%s\n' "$named") <(printf '%s\n' "$fixed"))" ]]; then
+      ng+=("$role の承認（${latest_time[$role]}）が、その前の要修正と同じコミットしか名指していない（直しを見た承認になっていない）。直しの後のコミットを見てもらい、ハッシュを書いた承認をもらう")
+    else
+      ok+=("$role：承認（${latest_time[$role]}、その後に足した差分はこの役割の観点に触れないとPMが判断した前提）")
+    fi
   elif [[ -z "${latest_verdict[$role]:-}" ]]; then
     ng+=("$role のレビュー結果がない")
   fi
 done
+# 承認の後の差分を、どの役割も先端で見ていないPRは取り込まない（#745）
+if (( ${#req_roles[@]} > 0 && ${#fresh_roles[@]} == 0 )); then
+  ng+=("必要な役割（${req_roles[*]}）のどの承認にも、最後の中身のあるコミット $short のハッシュが書かれていない。承認の後の差分を、少なくとも1つの役割に先端で見てもらい、ハッシュを書いた承認をもらう")
+fi
 if [[ "$need_any" == true && ${#required[@]} -eq 0 ]]; then
   any=""
   for role in "${!latest_verdict[@]}"; do not_counted_role "$role" && continue; fresh_approval "$role" && any="$role"; done
