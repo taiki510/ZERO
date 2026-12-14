@@ -5,6 +5,7 @@
 // 読む要求は20秒で取り消し、失敗と同じに扱う。最後に読めてから3分を超えたら、前の内容を出さずに「読み直せていません」にして読み直す。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../../auth/session'
+import { formatTime } from '../../ui/format'
 import type { PatientId } from '../api'
 import { readBackground, type ReadKind } from './api'
 
@@ -40,9 +41,9 @@ export type BackgroundReader<T> = {
   readonly reread: (trigger: Trigger) => void
 }
 
-/** 端末の時計の時刻を HH:MM（日本時間）にする。 */
+/** 端末の時計の時刻を HH:MM（日本時間）にする。全画面で共通の関数（web/src/ui/format.ts。#664）。 */
 export function hhmm(at: number): string {
-  return new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(at))
+  return formatTime(at)
 }
 
 export function useBackgroundRead<T extends { readonly patientId: PatientId; readonly openToken: string | null }>(

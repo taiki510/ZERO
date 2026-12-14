@@ -1,0 +1,62 @@
+/* 区切りの枠（visual-design.md 5.6節）。面は surface の地・1px の枠・角 radius-panel・案Bの影。 */
+.panel {
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  box-shadow: var(--zero-shadow-panel);
+  color: var(--zero-color-text);
+}
+
+.pane {
+  padding: var(--zero-space-2) var(--zero-space-3);
+}
+
+.card {
+  padding: var(--zero-space-2) var(--zero-space-3);
+}
+
+/* 今日に関わるカード：2px の濃い枠 */
+.today {
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+/* 下書きの面：破線の枠と下書きの地。「下書き」の文字は見出しの横に出す（UI-4-1） */
+.draft {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong);
+  background: var(--zero-color-draft-subtle);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2) var(--zero-space-3);
+  align-items: center;
+  margin-bottom: var(--zero-space-2);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.card .title,
+.today .title {
+  font-size: var(--zero-font-size-heading-2);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.actions {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: center;
+}
+
+.content {
+  min-width: 0;
+}

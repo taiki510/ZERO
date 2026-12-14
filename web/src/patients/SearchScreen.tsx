@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { searchPatients, type IdentityRow, type SearchQuery } from './api'
 import { formatBirth, normalizeKana, normalizePatientNumberInput, parseBirthDate } from './format'
 import { useFailureText } from './env'
-import { Notice, PatientRowsTable } from './ui'
+import { Notice } from '../ui'
+import { PatientRowsTable } from './ui'
 
 type Props = {
   onOpen: (row: IdentityRow) => void

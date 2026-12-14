@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { addIdentityLink, removeIdentityLink, searchPatients, staffName, type IdentityLink, type IdentityRow, type PatientDetail } from './api'
 import { formatBirth, formatDateTime, formatPatientNumber, normalizePatientNumberInput, sexLabels } from './format'
 import { rowMarks, useFailureText } from './env'
-import { Dialog, Notice, PatientNumber } from './ui'
+import { Dialog, Notice, PatientNumber } from '../ui'
 
 type AddProps = {
   patient: PatientDetail

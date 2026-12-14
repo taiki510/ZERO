@@ -1,8 +1,8 @@
-// 重なる画面（Dialog）の部品の、フォーカスの決まり（UI-7-6）を確かめる。架空の文だけを使う。
+// 重なる画面（Dialog）の部品の、フォーカスの決まり（UI-7-6）を確かめる。架空の文だけを使う（patients/ui.test.tsx から移した。#664）。
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Dialog } from './ui'
+import { Dialog } from './Dialog'
 
 afterEach(() => cleanup())
 

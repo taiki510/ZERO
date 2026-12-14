@@ -1,5 +1,5 @@
 // 節K1・K2・帯2の文を作る関数（画面の部品から分ける）。docs/specs/patient-background.md 13.3〜13.5節。
-import { formatDate } from '../format'
+import { formatDate } from '../../ui/format'
 import { categoryLabels, type Allergies, type Category, type MedicalBackground } from './api'
 
 export const names = (cs: readonly Category[]) => cs.map((c) => categoryLabels[c]).join('・')
@@ -24,14 +24,8 @@ export function summaryText(a: Allergies): string {
 }
 
 
-/** 日時を日本時間の YYYY/MM/DD HH:MM で出す（端末の時間帯の設定を使わない。7.1節の日付の決まり）。 */
-export function tokyoDateTime(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  const parts = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d)
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? ''
-  return `${get('year')}/${get('month')}/${get('day')} ${get('hour')}:${get('minute')}`
-}
+/** 日時を日本時間の YYYY/MM/DD HH:MM で出す（端末の時間帯の設定を使わない。7.1節の日付の決まり）。全画面で共通の関数（#664）。 */
+export { formatDateTime as tokyoDateTime } from '../../ui/format'
 
 /** 状態の1行（畳んだときにも残す。13.5節）。 */
 export function medicalStatusLine(m: MedicalBackground): string {

@@ -6,7 +6,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Dialog, Notice } from '../patients/ui'
+import { Dialog, Notice } from '../ui'
 import {
   endEnrollment,
   fetchConditions,

@@ -1,0 +1,104 @@
+/* 部品の見本帳（開発用）の並べ方。値はすべて見た目の値（tokens.css）から読む。 */
+.book {
+  min-height: 100vh;
+  padding: var(--zero-space-4);
+  background: var(--zero-color-bg);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-body);
+  line-height: var(--zero-line-height-body);
+}
+
+.head {
+  margin-bottom: var(--zero-space-4);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.note,
+.caption {
+  margin: var(--zero-space-1) 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: var(--zero-space-4);
+  align-items: start;
+}
+
+.section {
+  padding: var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  box-shadow: var(--zero-shadow-panel);
+}
+
+.sectionTitle {
+  margin: 0 0 var(--zero-space-2);
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+  align-items: center;
+  margin: var(--zero-space-2) 0;
+}
+
+.stack {
+  display: grid;
+  gap: var(--zero-space-3);
+}
+
+/* 撮影で見られるように、フォーカスの見た目だけを付ける（部品のフォーカスの形と同じ） */
+.demoFocus {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.formatTable {
+  border-collapse: collapse;
+}
+
+.formatTable th,
+.formatTable td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+}
+
+.formatTable th {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.mono {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.entered {
+  display: block;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.ack {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: center;
+  min-height: var(--zero-control-height-small);
+}

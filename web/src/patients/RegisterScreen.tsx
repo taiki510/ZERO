@@ -5,7 +5,7 @@ import { NetworkError, parseCandidates, parseRegistered, registerPatient, search
 import { useFailureText } from './env'
 import { formatBirth, normalizeKana, parseBirthDate, sameText, sexLabels, sexOrder } from './format'
 import { fieldOrder, validateForm, type RegForm, type RegState } from './registration'
-import { Notice, PatientNumber } from './ui'
+import { Notice, PatientNumber } from '../ui'
 
 type Props = {
   state: RegState

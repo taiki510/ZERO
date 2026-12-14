@@ -1,7 +1,7 @@
 // 新しいパスワードを決める画面（NFR-006 の2、#83）。管理者がパスワードを再設定した後の最初のログインでは、
 // 本人が新しいパスワードを決めるまで、ほかの操作はできない（サーバーが業務のAPIを拒む）。
 // 新しいパスワードは本人だけが入力する。管理者に渡された仮の値は、ここで「いまのパスワード」として入れる。
-import { Notice } from '../patients/ui'
+import { Notice } from '../ui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { changePassword, fetchSessionState, UnauthorizedError, type PendingUser, type Session } from '../auth/session'
 
