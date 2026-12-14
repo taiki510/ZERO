@@ -1,6 +1,7 @@
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Zero.Api.Tests.Orders;
@@ -8,7 +9,7 @@ namespace Zero.Api.Tests.Orders;
 /// <summary>
 /// 検査結果のファイルを読む部品 Zero.LabResultFiles の構造の試験（#533、設計メモ 3.2 と 10.1 の LR-13、ADR-0045 の決定2）。実装より先に qa が書いた。
 /// 部品はどのプロジェクトも外の依存部品も参照せず、組み上がったアセンブリのメタデータの型の参照・メンバーの参照が「許すものの一覧」の中だけで、
-/// ネイティブの呼び出し（P/Invoke）がなく、AllowUnsafeBlocks が真でないこと。受け取りの口が IFormFile などを使わず、取り込みで一時フォルダのファイルが増えないこと。
+/// ネイティブの呼び出し（P/Invoke）がなく、AllowUnsafeBlocks が真でないこと。受け取りの口が IFormFile などを使わず、取り込みで一時フォルダに取り込んだファイルの中身を持つファイルが残らないこと（#726 で、数ではなく中身の印で確かめる形にした）。
 /// 設計メモが決めていなくて推測した点：部品のプロジェクトは src/Zero.LabResultFiles/Zero.LabResultFiles.csproj、組み上がったアセンブリは同じフォルダの bin/ obj/ 以下で一番新しい Zero.LabResultFiles.dll。
 /// System.Runtime.CompilerServices の許す型の一覧は設計メモが「実装の PR で決める」としているので、最小の一覧を置いた（広げるときは PR 本文に理由とセキュリティのレビュー）。
 /// </summary>
@@ -173,17 +174,77 @@ public sealed class Issue533LabResultStructureTests : Issue533LabResultTestBase
     [Trait("Req", "REQ-601-1")]
     public async Task LR13_importing_a_large_file_leaves_no_new_file_in_the_temp_folder()
     {
+        // 一時フォルダのファイルの数は、並行に動くほかの試験（書き出しの試験など）も増やすので、数では確かめられない（CI で落ちた。#726）。
+        // 取り込むファイルの各行に、この実行だけの印を入れ、取り込みの後に一時フォルダにある新しい（または書き換わった）ファイルに印が入っていないことを見る。
+        // 印は UTF-8（受け取った本文の写し・文字のまま書いたもの）と UTF-16（.NET の文字列をそのまま書いたもの）の両方で探す。
         var c = await LrSetupAsync();
         var temp = Path.GetTempPath();
-        // ほかの利用者の読めないフォルダ（/tmp の下など）で止まらないよう、読めないものは飛ばして数える
-        int Count() => Directory.EnumerateFiles(temp, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).Count();
-        var before = Count();
-        // 64 KiB を超える本文（multipart の既定のバッファの閾値を超える）を、成功・拒否・上限超えの3通りで送る
-        var rows = Enumerable.Range(0, 400).Select(i => R($"T{i:D4}", "", "", c.Today, item: "HBA1C", itemName: "HbA1c", name: new string('架', 60))).ToArray();
-        Assert.True(File(rows).Length > 65536);
-        Assert.Equal(System.Net.HttpStatusCode.Created, (await ImportAsync(c.S.Clerk, File(rows))).Status);
+        var mark = $"LR13{Guid.NewGuid():N}";
+        byte[][] patterns = [Encoding.UTF8.GetBytes(mark), Encoding.Unicode.GetBytes(mark)];
+        // ほかの利用者の読めないフォルダ（/tmp の下など）で止まらないよう、読めないものは飛ばす
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        var before = Directory.EnumerateFiles(temp, "*", options).ToHashSet(StringComparer.Ordinal);
+        var startedAt = DateTime.UtcNow.AddSeconds(-2);
+
+        // 64 KiB を超える本文（multipart の既定のバッファの閾値を超える）を、成功・拒否・上限超えの3通りで送る。上限超えの本文も同じ行の繰り返し（印を持つ）
+        var rows = Enumerable.Range(0, 400).Select(i => R($"T{i:D4}", "", "", c.Today, item: "HBA1C", itemName: "HbA1c", name: new string('架', 60), refText: mark)).ToArray();
+        var file = File(rows);
+        Assert.True(file.Length > 65536);
+        var tooLarge = new byte[1_048_576 + 100];
+        for (var offset = 0; offset < tooLarge.Length; offset += file.Length)
+            file.AsSpan(0, Math.Min(file.Length, tooLarge.Length - offset)).CopyTo(tooLarge.AsSpan(offset));
+        Assert.Equal(System.Net.HttpStatusCode.Created, (await ImportAsync(c.S.Clerk, file)).Status);
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, (await ImportAsync(c.S.Clerk, File(rows, trailer: 1))).Status);
-        Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, (await ImportRawAsync(c.S.Clerk, new byte[1_048_576 + 100])).StatusCode);
-        Assert.True(Count() <= before, "取り込みで一時フォルダにファイルが増えた（暗号化なしの結果が残る）");
+        Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, (await ImportRawAsync(c.S.Clerk, tooLarge)).StatusCode);
+
+        var leftovers = Directory.EnumerateFiles(temp, "*", options)
+            .Where(path => !before.Contains(path) || LastWriteUtcOrMin(path) >= startedAt)
+            .Where(path => ContainsAny(path, patterns))
+            .ToArray();
+        Assert.True(leftovers.Length == 0, $"取り込みで、取り込んだファイルの中身を持つファイルが一時フォルダに残った（暗号化なしの結果が残る）：{string.Join(", ", leftovers)}");
+    }
+
+    private static DateTime LastWriteUtcOrMin(string path)
+    {
+        try
+        {
+            return System.IO.File.GetLastWriteTimeUtc(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return DateTime.MinValue;
+        }
+    }
+
+    /// <summary>
+    /// ファイルにどれかの並びが含まれるか。印より短いもの（大きさ 0 と見えるソケット・名前付きパイプを含む。開くと止まりうる）は開かない。
+    /// 数える間に消えたもの・読む権限のないもの（ほかの利用者のもの。この試験のプロセスが作ったものは読める）は飛ばす。
+    /// </summary>
+    private static bool ContainsAny(string path, byte[][] patterns)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length < patterns.Min(p => p.Length)) return false;
+            // 大きなファイルでも記憶に載せきらないよう、区切って読む（区切りをまたぐ並びのため、前の区切りの末尾を重ねる）
+            var overlap = patterns.Max(p => p.Length) - 1;
+            var buffer = new byte[(1 << 20) + overlap];
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var kept = 0;
+            int read;
+            while ((read = stream.Read(buffer, kept, buffer.Length - kept)) > 0)
+            {
+                var filled = kept + read;
+                if (patterns.Any(p => buffer.AsSpan(0, filled).IndexOf(p) >= 0)) return true;
+                kept = Math.Min(overlap, filled);
+                buffer.AsSpan(filled - kept, kept).CopyTo(buffer);
+            }
+
+            return false;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }

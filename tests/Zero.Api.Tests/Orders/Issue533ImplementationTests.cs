@@ -324,7 +324,8 @@ public sealed class Issue533ImplementationTests : Issue533LabResultTestBase
     [InlineData("bidi-override-in-name")]
     public async Task LR4_a_rejected_file_changes_nothing_and_is_audited_once_without_names_or_values_in_the_audit_row(string kind)
     {
-        // 受入テストの LR4_broken_… は監査の行の detail の列を読むが、audit.audit_entry にその列はない。ここでは行の全体を文字にして見る。
+        // 受入テストの LR4_broken_… は監査の行の detail の列を読むが、audit.audit_entry にその列はない。ここでは行の、値を書きうる列をすべて文字にして見る
+        // （時刻の列は外す。行の時刻 10:58:18.157787 の中に 8.15 が現れて落ちた。#726）。
         var c = await LrSetupAsync();
         await ImportOkAsync(c.S.Clerk, File([R("B-0", c.O1, c.N1, c.Today)]));
         var good = R("B-1", c.O2, c.N2, c.Today, person: 2, value: "8.15");
@@ -346,9 +347,8 @@ public sealed class Issue533ImplementationTests : Issue533LabResultTestBase
         Assert.False(string.IsNullOrEmpty(CodeOf(result)));
         Assert.Equal(rows, await RowsAsync(c.S.Tenant));
         Assert.Equal(rejectedBefore + 1, await AuditCountAsync(c.S.Tenant, "lab_result.import_rejected"));
-        var audit = (string?)await ScalarAdminAsync(
-            "SELECT coalesce(string_agg(e::text, ' '), '') FROM audit.audit_entry e WHERE e.tenant_id = @t AND e.chain_kind = 'audit' AND e.action = 'lab_result.import_rejected'",
-            ("t", c.S.Tenant.Id)) ?? "";
+        var audit = await ValueColumnsTextAsync("audit.audit_entry",
+            "x.tenant_id = @t AND x.chain_kind = 'audit' AND x.action = 'lab_result.import_rejected'", ("t", c.S.Tenant.Id));
         Assert.NotEqual("", audit);
         Assert.DoesNotContain("架空", audit, StringComparison.Ordinal);
         Assert.DoesNotContain("8.15", audit, StringComparison.Ordinal);
@@ -404,8 +404,8 @@ public sealed class Issue533ImplementationTests : Issue533LabResultTestBase
 
         // 拒否の行は追記だけで、ファイルの名前・氏名・値を持たない
         Assert.Equal(3, await CountAsync("SELECT count(*) FROM orders.lab_result_import_rejection WHERE tenant_id = @t", ("t", c.S.Tenant.Id)));
-        var rows = (string?)await ScalarAdminAsync(
-            "SELECT coalesce(string_agg(r::text, ' '), '') FROM orders.lab_result_import_rejection r WHERE r.tenant_id = @t", ("t", c.S.Tenant.Id)) ?? "";
+        // UUID と要約値（bytea）の16進の並びに 1e3 が偶然現れうるので、値を書きうる列だけを見る（#726）
+        var rows = await ValueColumnsTextAsync("orders.lab_result_import_rejection", "x.tenant_id = @t", ("t", c.S.Tenant.Id));
         Assert.DoesNotContain("架空", rows, StringComparison.Ordinal);
         Assert.DoesNotContain("result-0001", rows, StringComparison.Ordinal);
         Assert.DoesNotContain("1e3", rows, StringComparison.Ordinal);

@@ -202,6 +202,25 @@ public abstract class Issue533LabResultTestBase : Issue532LabTestBase
     protected async Task<long> DeniedCountAsync(TestTenant tenant) =>
         await CountAsync("SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND outcome = 'denied'", ("t", tenant.Id));
 
+    /// <summary>
+    /// 表の行のうち、氏名・値・ファイルの名前を書きうる列の値を、空白で区切って1つの文字列にする（「入っていない」ことを部分一致で確かめるため）。
+    /// 時刻（timestamp・timestamptz）、UUID、bytea の列は外す。これらの列は文字の値を持てず、その文字の形（時刻の小数の秒、16進の並び）が
+    /// 確かめたい値（8.15、1e3 など）と偶然重なって、取り込みが正しくても落ちた（行の全体を ::text にしていたとき。#726）。
+    /// 外す列は型で選ぶので、後から足した文字・数・JSON の列は自動で確かめる対象に入る。
+    /// <paramref name="table"/> と <paramref name="where"/> は試験に書いた定数だけを渡す（行の別名は x）。
+    /// </summary>
+    protected async Task<string> ValueColumnsTextAsync(string table, string where, params (string Name, object Value)[] parameters) =>
+        (string?)await ScalarAdminAsync($"""
+            SELECT coalesce(string_agg(j.value, ' '), '')
+            FROM {table} x
+            CROSS JOIN LATERAL jsonb_each_text(to_jsonb(x)) j
+            WHERE ({where})
+              AND j.key NOT IN (
+                SELECT a.attname FROM pg_attribute a
+                WHERE a.attrelid = '{table}'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                  AND a.atttypid IN ('timestamp'::regtype, 'timestamptz'::regtype, 'uuid'::regtype, 'bytea'::regtype))
+            """, parameters) ?? "";
+
     /// <summary>生きている結び付け（取消のないもの）の数。</summary>
     protected async Task<long> LiveLinksAsync(TestTenant tenant, string? reportId = null) =>
         await CountAsync("""
