@@ -1,0 +1,729 @@
+// #666（T6a 枠と診察画面の骨組みを器に載せ替える。#659 の段1。リスクA：患者と記録の同一性）の受入テスト。
+// 【実装前の受入テスト】テスト担当が実装より先に、実装者とは独立に書いた（docs/process/workflow.md の「リスクAの実装前の確かめ」）。
+// 実装がないので、今は失敗する。
+//
+// 根拠：docs/specs/experience-design.md の 3.1（枠の区画）・3.3（左の行き先の2組）・5.2（診察画面の器と「安全に関わる形」）・
+//       7節（1366×660／768 でスクロールせずに見えるべきもの V-01〜V-04・V-07）・8節・9.2（段1の範囲）・13節の Q3、
+//       docs/specs/ui-guidelines.md の UI-2-1・UI-3-6〜3-8、#666 の受入条件と申し送り（PR #670・#724・#732 のレビューの推奨）。
+//
+// 【推測した名前】#666 の画面の設計がまだないので、区画の名前は見本 design/mocks/exam.html の aria-label に合わせた。
+//   参照の面：region「参照」、その中の tablist「参照の面」（タブ「本日と前回」「前回まで」「病名・既往歴」…）
+//   記録の面：region「記録（SOAP）」
+//   指示の面：region「今回の指示」、その中の tablist「指示の面」（タブ「処方…」「検査の指示…」「病名…」）
+//   左の列の患者の組：navigation「業務の行き先」の中の見出し（「開いている患者」と氏名・患者ID（7桁）を含む）
+//   画面の名前が設計で変わったときは、実装の PR で名前だけを合わせ込んでよい（確かめる中身は変えない）。
+//
+// 架空の患者だけを使う（氏名は「試験 …」、カナは毎回ちがう値）。乱数の順は種を固定する（design-and-verification.md 3.5）。
+// 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e（CI は ci.yml の e2e）。
+import type { Locator, Page, Route } from '@playwright/test'
+import { expect, test } from './support/test.ts'
+import { loginByScreen } from './support/devApp.ts'
+
+const sizes = {
+  small: { width: 1366, height: 660 }, // P-13（ブラウザの枠を除いた 1366×768 の目安）
+  standard: { width: 1366, height: 768 },
+  wide: { width: 1920, height: 1080 },
+} as const
+
+const soapLabels = ['S（患者の訴え）', 'O（診察・検査で分かったこと）', 'A（評価）', 'P（計画）'] as const
+
+const letters = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワ'
+
+function uniqueKana(): string {
+  let given = ''
+  for (let i = 0; i < 5; i++) given += letters[Math.floor(Math.random() * letters.length)]
+  return `カクウ ${given}`
+}
+
+/** 種を固定した乱数（mulberry32）。同じ種なら同じ順を作る。 */
+function seeded(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function shuffle<T>(items: readonly T[], random: () => number): T[] {
+  const a = [...items]
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    ;[a[i], a[j]] = [a[j]!, a[i]!]
+  }
+  return a
+}
+
+type Json = Record<string, unknown>
+
+async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json; text: string }> {
+  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
+  const response = await page.request.fetch(path, {
+    method,
+    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    data: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await response.text()
+  let json: Json = {}
+  try {
+    json = (text === '' ? {} : JSON.parse(text)) as Json
+  } catch {
+    json = {}
+  }
+  return { status: response.status(), json, text }
+}
+
+async function apiOk(page: Page, method: string, path: string, body?: unknown): Promise<Json> {
+  const r = await api(page, method, path, body)
+  expect(r.status, `${method} ${path}`).toBeLessThan(400)
+  return r.json
+}
+
+async function logout(page: Page): Promise<void> {
+  await page.getByRole('banner').getByRole('button', { name: 'ログアウト' }).click()
+  await expect(page.getByRole('form', { name: 'ログイン' })).toBeVisible()
+}
+
+const nav = (page: Page) => page.getByRole('navigation', { name: '業務の行き先' })
+const band1 = (page: Page) => page.getByRole('banner')
+const band2 = (page: Page) => page.getByRole('region', { name: '開いている患者' })
+const refPane = (page: Page) => page.getByRole('region', { name: '参照' })
+const recordPane = (page: Page) => page.getByRole('region', { name: '記録（SOAP）' })
+const ordersPane = (page: Page) => page.getByRole('region', { name: '今回の指示' })
+const refTabs = (page: Page) => page.getByRole('tablist', { name: '参照の面' })
+const orderTabs = (page: Page) => page.getByRole('tablist', { name: '指示の面' })
+const examHeading = (page: Page, number: string) => page.getByRole('heading', { name: new RegExp(`診察\\s対象：患者ID ${number}`) })
+
+type Visit = { kana: string; name: string; number: string; patientId: string; encounterId: string }
+
+/** 準備（流れの外。API。医事職員で）：架空の患者と、担当医 dev-doctor（架空 医師）の受付を作る。 */
+async function prepareVisit(page: Page, name: string, birthDate: string, kana = uniqueKana()): Promise<Visit> {
+  const options = (await apiOk(page, 'GET', '/api/reception/options')) as { departments: { id: string; name: string }[]; physicians: { staffId: string; displayName: string }[] }
+  const first = await api(page, 'POST', '/api/patients', { requestId: crypto.randomUUID(), name, nameKana: kana, birthDate, sex: 'female', postalCode: null, address: null, phone: null })
+  let patient = first.json
+  if (first.status === 409) {
+    const candidates = ((first.json.candidates ?? []) as { patientId: string }[]).map((c) => c.patientId)
+    patient = await apiOk(page, 'POST', '/api/patients', {
+      requestId: crypto.randomUUID(), name, nameKana: kana, birthDate, sex: 'female', postalCode: null, address: null, phone: null,
+      duplicateDecision: { kind: 'register_as_distinct', candidatePatientIds: candidates },
+    })
+  } else {
+    expect(first.status).toBeLessThan(400)
+  }
+  const physician = options.physicians.find((p) => p.displayName === '架空 医師')
+  expect(physician, '担当医 dev-doctor が受付の選択肢にない').toBeDefined()
+  const encounter = await apiOk(page, 'POST', '/api/encounters', {
+    requestId: crypto.randomUUID(),
+    patientId: patient.patientId,
+    departmentId: options.departments.find((d) => d.name === '内科')!.id,
+    attendingPhysician: physician!.staffId,
+    visitKind: 'first',
+    identityLinkAcknowledged: false,
+  })
+  return { kana, name, number: String(patient.patientNumber).padStart(7, '0'), patientId: String(patient.patientId), encounterId: String(encounter.encounterId) }
+}
+
+/** 準備（API。医師で）：薬のアレルギー「あり」を1件入れる。cause は患者ごとに見分けられる文にする。 */
+async function recordDrugAllergy(page: Page, patientId: string, cause: string): Promise<void> {
+  await apiOk(page, 'POST', `/api/patients/${patientId}/allergies/entries`, { requestId: crypto.randomUUID(), patientId, category: 'drug', cause, symptom: '全身の発疹' })
+}
+
+/** 準備（API。医師で）：今日の受付に予診（聞き取りだけ）を記録する。 */
+async function recordPreinterview(page: Page, visit: Visit, interview: string): Promise<void> {
+  await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/preinterviews`, {
+    requestId: crypto.randomUUID(), patientId: visit.patientId, measuredAt: new Date().toISOString(), interview, measurements: [],
+  })
+}
+
+/** 受付一覧から、その患者の受付の診察画面を開く（行の上の Enter）。 */
+async function openExam(page: Page, visit: Visit): Promise<void> {
+  await nav(page).getByRole('button', { name: '受付一覧' }).click()
+  const row = page.getByRole('row').filter({ hasText: visit.number })
+  await expect(row).toHaveCount(1)
+  await row.click()
+  await row.press('Enter')
+  await expect(examHeading(page, visit.number)).toBeVisible()
+}
+
+async function startExamination(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '診察を始める' }).first().click()
+  await expect(page.getByText('診察中', { exact: true }).first()).toBeVisible()
+}
+
+/** ページ（文書全体）がスクロールしていない・できない（3.1「ページ全体はスクロールさせない」）。 */
+async function expectPageDoesNotScroll(page: Page): Promise<void> {
+  const m = await page.evaluate(() => ({ y: window.scrollY, x: window.scrollX, h: document.documentElement.scrollHeight, inner: window.innerHeight }))
+  expect(m.y, 'ページがスクロールしている').toBe(0)
+  expect(m.x, 'ページが横にスクロールしている').toBe(0)
+  expect(m.h, 'ページ全体の高さが画面を超えている（区画ごとにスクロールする器になっていない）').toBeLessThanOrEqual(m.inner + 1)
+}
+
+/** 入力の欄の見えている高さが、何行分か（行の高さで割る）。 */
+async function visibleLines(field: Locator): Promise<number> {
+  return field.evaluate((el) => {
+    const s = getComputedStyle(el)
+    const fontSize = parseFloat(s.fontSize)
+    const lineHeight = s.lineHeight === 'normal' ? fontSize * 1.2 : parseFloat(s.lineHeight)
+    const padding = parseFloat(s.paddingTop) + parseFloat(s.paddingBottom)
+    const rect = el.getBoundingClientRect()
+    // ビューポートに入っている部分だけを数える（下が切れていれば、その分は見えていない）
+    const visible = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0)
+    return (visible - padding) / lineHeight
+  })
+}
+
+/** 記録の確定の操作（X.確定の帯の［内容を確かめて確定する］）。指示の面の中の同じ名前のボタン（処方など）は除く。 */
+async function recordFinalizeButtonInViewport(page: Page): Promise<boolean> {
+  return page.evaluate(() => {
+    const buttons = [...document.querySelectorAll('button')].filter(
+      (b) => (b.textContent ?? '').trim() === '内容を確かめて確定する' && b.closest('[aria-label="今回の指示"]') === null,
+    )
+    return buttons.some((b) => {
+      const r = b.getBoundingClientRect()
+      return r.width > 0 && r.height > 0 && r.top >= 0 && r.left >= 0 && r.bottom <= window.innerHeight && r.right <= window.innerWidth
+    })
+  })
+}
+
+/** 帯2のアレルギーの文（「アレルギー：…」）。 */
+async function bandAllergyText(page: Page): Promise<string> {
+  const t = band2(page).getByText(/^アレルギー[：:]/)
+  await expect(t).toHaveCount(1)
+  return (await t.innerText()).trim()
+}
+
+/** 消えたままであることを、しばらく見張る（遅れて届いた応答で出てこない）。 */
+async function staysAbsent(page: Page, locators: Locator[]): Promise<void> {
+  for (let i = 0; i < 6; i++) {
+    for (const l of locators) await expect(l).toHaveCount(0, { timeout: 100 })
+    await page.waitForTimeout(250)
+  }
+}
+
+// ───────────────────────── 受入条件3・V-01・V-02：1366×660／768 で、スクロールせずに見えるべきもの ─────────────────────────
+
+for (const size of [sizes.small, sizes.standard]) {
+  test(`#666 受入条件3・V-01・V-02：${size.width}×${size.height} で診察を始めた直後、ページも区画もスクロールせずに、帯1・帯2・列の今の項目・見出しの行・SOAP の4欄・保存の状態・確定の帯が見える`, async ({ page }) => {
+    test.setTimeout(180000)
+    await page.setViewportSize(size)
+    await page.goto('/')
+    await loginByScreen(page, 'dev-clerk')
+    const visit = await prepareVisit(page, '試験 春子', '1958-03-14')
+    await logout(page)
+
+    await loginByScreen(page, 'dev-doctor')
+    // 予診と既往歴に記録があるほど SOAP が押し下げられていた（9.1）。予診を入れた状態で確かめる。
+    await recordPreinterview(page, visit, '試験の聞き取り：低血糖の症状はなし。'.repeat(6))
+    await openExam(page, visit)
+    await startExamination(page)
+
+    await expectPageDoesNotScroll(page)
+    // V-01：帯1（利用者の氏名・職種、ロック）
+    await expect(band1(page).getByText(/職種：医師/)).toBeInViewport()
+    await expect(band1(page).getByRole('button', { name: 'ロック' })).toBeInViewport()
+    // V-01：帯2（患者ID・氏名・生年月日・印の行）
+    await expect(band2(page)).toBeInViewport()
+    await expect(band2(page).getByText(visit.number)).toBeInViewport()
+    await expect(band2(page).getByText(visit.name)).toBeInViewport()
+    await expect(band2(page).getByText(/^アレルギー[：:]/)).toBeInViewport()
+    // V-01：左の行き先の列の、今の項目（診察）
+    await expect(nav(page).locator('[aria-current="page"]')).toBeInViewport()
+    // V-02・UI-3-7：見出しの行（対象の患者ID・受付の状態）
+    await expect(examHeading(page, visit.number)).toBeInViewport()
+    await expect(page.getByText('診察中', { exact: true }).first()).toBeInViewport()
+    // V-02：SOAP の4欄すべてと、入力の範囲（1366×768 で4行以上、1366×660 で3行以上）
+    const minLines = size.height >= 768 ? 4 : 3
+    for (const label of soapLabels) {
+      const field = page.getByLabel(label)
+      await expect(field).toBeInViewport()
+      expect(await visibleLines(field), `${label} の入力の範囲が ${minLines} 行に満たない`).toBeGreaterThanOrEqual(minLines - 0.05)
+    }
+    // V-02：記録の状態と保存の状態、確定の帯
+    await expect(page.locator('[role="status"]').filter({ hasText: /保存|下書き|変更/ }).first()).toBeInViewport()
+    expect(await recordFinalizeButtonInViewport(page), '確定の帯の［内容を確かめて確定する］がスクロールせずに見えない').toBe(true)
+    await expect(page.getByRole('button', { name: '下書きを保存する' })).toBeInViewport()
+  })
+}
+
+// ───────────────────────── 受入条件2・5.2：診察画面の4区画と、1920×1080 の3列 ─────────────────────────
+
+test('#666 受入条件2・5.2：診察画面が 参照｜記録｜指示 の面と確定の帯に分かれ、今ある中身がそれぞれの区画にある。1920×1080 では3列が同時に見える', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.setViewportSize(sizes.wide)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '試験 夏子', '1960-07-07')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await recordPreinterview(page, visit, '試験の聞き取り：夏子の予診')
+  await openExam(page, visit)
+  await startExamination(page)
+  await expectPageDoesNotScroll(page)
+
+  // 参照の面：既定のタブ「本日と前回」に、今日の予診（読むだけ）が「本日」の組の下に出る
+  await expect(refPane(page)).toBeInViewport()
+  await expect(refTabs(page).getByRole('tab', { name: /^本日と前回/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(refPane(page).getByRole('heading', { name: /^本日/ }).first()).toBeVisible()
+  await expect(refPane(page).getByText('試験の聞き取り：夏子の予診')).toBeVisible()
+  // 参照の面は読むだけ：SOAP の欄は参照の面の中にない
+  for (const label of soapLabels) await expect(refPane(page).getByLabel(label)).toHaveCount(0)
+  // 病名・既往歴の読む部分は、参照の面のタブ
+  await expect(refTabs(page).getByRole('tab', { name: /^病名・既往歴/ })).toBeVisible()
+
+  // 記録の面：SOAP の4欄
+  for (const label of soapLabels) await expect(recordPane(page).getByLabel(label)).toBeVisible()
+
+  // 指示の面：処方・検査の指示・病名（書く部分）のタブ
+  await expect(orderTabs(page).getByRole('tab', { name: /^処方/ })).toBeVisible()
+  await expect(orderTabs(page).getByRole('tab', { name: /^検査/ })).toBeVisible()
+  await expect(orderTabs(page).getByRole('tab', { name: /^病名/ })).toBeVisible()
+  // 「記録」のタブで SOAP を隠す形（今の縦積みのタブ）はもうない：処方のタブを選んでも SOAP の4欄は見えたまま（P-10）
+  await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
+  for (const label of soapLabels) await expect(page.getByLabel(label)).toBeInViewport()
+
+  // 1920×1080：参照・記録・指示の3列が同時に見え、左から 参照 → 記録 → 指示 の順に並ぶ
+  const r = (await refPane(page).boundingBox())!
+  const s = (await recordPane(page).boundingBox())!
+  const o = (await ordersPane(page).boundingBox())!
+  await expect(refPane(page)).toBeInViewport()
+  await expect(recordPane(page)).toBeInViewport()
+  await expect(ordersPane(page)).toBeInViewport()
+  expect(r.x + r.width).toBeLessThanOrEqual(s.x + 1)
+  expect(s.x + s.width).toBeLessThanOrEqual(o.x + 1)
+})
+
+test('#666 受入条件2・5.2：1366×768 では、参照の面が左、記録と指示の面が右に並び、書く区画と読む区画が左右に分かれる', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '試験 秋子', '1962-10-10')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await openExam(page, visit)
+  await startExamination(page)
+  const r = (await refPane(page).boundingBox())!
+  const s = (await recordPane(page).boundingBox())!
+  const o = (await ordersPane(page).boundingBox())!
+  expect(r.x + r.width, '参照の面が記録の面の左にない').toBeLessThanOrEqual(s.x + 1)
+  expect(r.x + r.width, '参照の面が指示の面の左にない').toBeLessThanOrEqual(o.x + 1)
+})
+
+// ───────────────────────── 受入条件4・UI-2-1・UI-3-7：帯2と見出しの行が上に留まる ─────────────────────────
+
+test('#666 受入条件4・UI-2-1・UI-3-7：1366×768 で SOAP に長く書き、区画をスクロールしても、帯1・帯2・見出しの行・確定の帯は動かず、ページはスクロールしない', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '試験 冬子', '1955-01-20')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await recordPreinterview(page, visit, Array.from({ length: 40 }, (_, i) => `試験の聞き取り ${i + 1} 行目`).join('\n'))
+  await openExam(page, visit)
+  await startExamination(page)
+
+  const before = {
+    band: (await band2(page).boundingBox())!,
+    heading: (await examHeading(page, visit.number).boundingBox())!,
+  }
+  // S に 60 行を書き、P の欄まで Tab で移る（書いている間に見出しが画面の外に出ないこと。9.1 の差）
+  await page.getByLabel(soapLabels[0]).fill(Array.from({ length: 60 }, (_, i) => `試験の訴え ${i + 1}`).join('\n'))
+  await page.getByLabel(soapLabels[3]).focus()
+  // 参照の面と記録の面の上で、それぞれホイールを回す
+  for (const pane of [refPane(page), recordPane(page)]) {
+    const box = (await pane.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(0, 3000)
+  }
+  await page.waitForTimeout(300)
+
+  await expectPageDoesNotScroll(page)
+  const after = {
+    band: (await band2(page).boundingBox())!,
+    heading: (await examHeading(page, visit.number).boundingBox())!,
+  }
+  expect(Math.abs(after.band.y - before.band.y), '帯2が動いた').toBeLessThanOrEqual(1)
+  expect(Math.abs(after.heading.y - before.heading.y), '見出しの行が動いた').toBeLessThanOrEqual(1)
+  await expect(band1(page).getByRole('button', { name: 'ロック' })).toBeInViewport()
+  await expect(band2(page).getByText(visit.number)).toBeInViewport()
+  await expect(examHeading(page, visit.number)).toBeInViewport()
+  expect(await recordFinalizeButtonInViewport(page)).toBe(true)
+  // 帯1と帯2を合わせた高さは 1366×768 で4分の1以下（UI-2-7）
+  const h = (await band1(page).boundingBox())!
+  expect(h.height).toBeLessThanOrEqual(768 / 4)
+})
+
+// ───────────────────────── 受入条件1・3.3：左の行き先の列の2組 ─────────────────────────
+
+test('#666 受入条件1・3.3・UI-3-7：左の列は「業務」と「開いている患者」の2組で、患者の組の見出しに氏名と患者ID（7桁）が出る。患者を切り替えると組の見出しも変わり、前の患者は出ない', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const kana = uniqueKana()
+  // 同じ読み・同じ氏名の P1・P1'（氏名だけでは見分けられない。3.3 の理由）
+  const p1 = await prepareVisit(page, '試験 太郎', '1970-04-01', kana)
+  const p1dash = await prepareVisit(page, '試験 太郎', '1970-04-02', kana)
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  // 患者を開いていないときは「開いている患者」の組を出さない
+  await expect(nav(page).getByRole('heading', { name: /業務/ })).toBeVisible()
+  await expect(nav(page).getByRole('heading', { name: /開いている患者/ })).toHaveCount(0)
+
+  await openExam(page, p1)
+  const group = nav(page).getByRole('heading', { name: /開いている患者/ })
+  await expect(group).toHaveCount(1)
+  await expect(group).toContainText(p1.name)
+  await expect(group).toContainText(p1.number)
+  await expect(group).toBeInViewport()
+  // 「過去の記録」は患者の組の中（組の見出しより後ろ）に移っている
+  const historyAfterGroup = await page.evaluate(() => {
+    const navEl = document.querySelector('nav[aria-label="業務の行き先"]')
+    if (navEl === null) return false
+    const heading = [...navEl.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]')].find((h) => (h.textContent ?? '').includes('開いている患者'))
+    const history = [...navEl.querySelectorAll('button,a')].find((b) => (b.textContent ?? '').includes('過去の記録'))
+    if (heading === undefined || history === undefined) return false
+    return (heading.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  })
+  expect(historyAfterGroup, '「過去の記録」が開いている患者の組の中にない').toBe(true)
+
+  await openExam(page, p1dash)
+  await expect(group).toContainText(p1dash.number)
+  await expect(nav(page).getByText(p1.number)).toHaveCount(0)
+})
+
+// ───────────────────────── 受入条件4・UI-3-6：患者の切り替えが分かる ─────────────────────────
+
+test('#666 受入条件4・UI-3-6・UI-3-7：診察画面から別の患者の診察画面に移ると、帯2に「患者を切り替えました」が出て、帯2・見出しの行・列の組がそろって新しい患者になる', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const kana = uniqueKana()
+  const p1 = await prepareVisit(page, '試験 花子', '1966-06-01', kana)
+  const p1dash = await prepareVisit(page, '試験 花子', '1966-06-02', kana)
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await openExam(page, p1)
+  await openExam(page, p1dash)
+  await expect(band2(page).getByRole('status')).toContainText(/患者を切り替えました/)
+  await expect(band2(page).getByRole('status')).toBeInViewport()
+  await expect(band2(page).getByText(p1dash.number)).toBeVisible()
+  await expect(band2(page).getByText(p1.number)).toHaveCount(0)
+  await expect(examHeading(page, p1dash.number)).toBeInViewport()
+  await expect(examHeading(page, p1.number)).toHaveCount(0)
+  await expect(nav(page).getByRole('heading', { name: /開いている患者/ })).toContainText(p1dash.number)
+})
+
+// ───────────────────────── 受入条件4・V-03・P-14・HZ-408：アレルギーの印を、処方と同じ画面で ─────────────────────────
+
+test('#666 受入条件4・V-03・P-14・HZ-408：処方の面を開くと、帯2のアレルギーの印と同じ文が指示の面の先頭に出て、処方の一覧の見出しと SOAP の4欄の見出しと一緒にスクロールせずに見える', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.setViewportSize(sizes.small)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '試験 桜子', '1959-04-04')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await recordDrugAllergy(page, visit.patientId, '架空抗菌薬K（試験）')
+  await openExam(page, visit)
+  await startExamination(page)
+  await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
+
+  await expect(band2(page).getByText(/アレルギー[：:]\s*あり/)).toBeVisible()
+  const text = await bandAllergyText(page)
+  // 指示の面の先頭に、帯2と同じ文（同じ読み）
+  const line = ordersPane(page).getByText(text, { exact: true })
+  await expect(line).toHaveCount(1)
+  await expect(line).toBeInViewport()
+  await expect(band2(page).getByText(text, { exact: true })).toBeInViewport()
+  // 面の先頭：指示の面の中で、処方の一覧（新しい処方を書く・処方の行）より上
+  const lineBox = (await line.boundingBox())!
+  const firstAction = ordersPane(page).getByRole('button', { name: '新しい処方を書く' })
+  await expect(firstAction).toBeInViewport()
+  expect(lineBox.y).toBeLessThan((await firstAction.boundingBox())!.y)
+  // SOAP の4欄の見出しも同じ画面に見える
+  for (const label of soapLabels) await expect(page.getByText(label, { exact: true }).first()).toBeInViewport()
+  await expectPageDoesNotScroll(page)
+})
+
+test('#666 HZ-408・P-14：アレルギーを読み直して帯2の文が変わると、指示の面の先頭の文も同時に同じ文に変わる（別に読まない。未確認を「なし」に見せない）', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '試験 梅子', '1961-02-02')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await openExam(page, visit)
+  await startExamination(page)
+  await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
+  await expect(band2(page).getByText(/アレルギー[：:]\s*未確認/)).toBeVisible()
+  const before = await bandAllergyText(page)
+  await expect(ordersPane(page).getByText(before, { exact: true })).toBeVisible()
+  await expect(ordersPane(page).getByText(/アレルギー[：:]\s*なし/)).toHaveCount(0)
+
+  // 別の経路で記録が増えた（API）。処方の面に移り直すと読み直す（prescriptions-ui.md 2.1 の R2）
+  await recordDrugAllergy(page, visit.patientId, '架空降圧薬Z（試験）')
+  await orderTabs(page).getByRole('tab', { name: /^検査/ }).click()
+  await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
+  await expect(band2(page).getByText(/アレルギー[：:]\s*あり/)).toBeVisible()
+  const after = await bandAllergyText(page)
+  expect(after).not.toBe(before)
+  await expect(ordersPane(page).getByText(after, { exact: true })).toBeVisible()
+  await expect(ordersPane(page).getByText(before, { exact: true })).toHaveCount(0)
+})
+
+test('#666 HZ-408・UI-6-10：アレルギーを読めないとき、指示の面の先頭にも帯2と同じ「読み込めなかった（記録がないのではない）」の文が出て、「なし」に読める文を出さない', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '試験 菊子', '1963-09-09')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await page.route('**/api/**', async (route: Route) => {
+    const path = new URL(route.request().url()).pathname
+    if (route.request().method() === 'GET' && path.startsWith(`/api/patients/${visit.patientId}/allergies`)) return route.fulfill({ status: 500, body: '' })
+    return route.fallback()
+  })
+  await openExam(page, visit)
+  await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
+  await expect(band2(page).getByText(/読み込めなかった/)).toBeVisible()
+  const text = await bandAllergyText(page)
+  await expect(ordersPane(page).getByText(text, { exact: true })).toBeVisible()
+  await expect(ordersPane(page).getByText(/アレルギー[：:]\s*(なし|あり)/)).toHaveCount(0)
+})
+
+// ───────────────────────── 5.2 の参照の面の決まりの5：既定のタブ（#732 の臨床安全の推奨4） ─────────────────────────
+
+test('#666 5.2 の参照の面の決まりの5・V-04：参照の面は、開いたとき・別の患者を開いたとき・同じ患者を開き直したとき・再読み込みのとき、前に選んだタブを引き継がず「本日と前回」で始まり、「本日」の組の見出しと予診の値がスクロールせずに見える', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.setViewportSize(sizes.small)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const p1 = await prepareVisit(page, '試験 一子', '1971-01-01')
+  const p2 = await prepareVisit(page, '試験 二子', '1972-02-02')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await recordPreinterview(page, p1, '試験の聞き取り：一子の予診')
+  await recordPreinterview(page, p2, '試験の聞き取り：二子の予診')
+  const todayAndPrevious = () => refTabs(page).getByRole('tab', { name: /^本日と前回/ })
+  const other = () => refTabs(page).getByRole('tab', { name: /^病名・既往歴/ })
+
+  const expectDefault = async (visit: Visit, interview: string) => {
+    await expect(todayAndPrevious()).toHaveAttribute('aria-selected', 'true')
+    await expect(other()).toHaveAttribute('aria-selected', 'false')
+    // V-04：タブの並び、「本日」の組の見出し、予診の値
+    await expect(refTabs(page)).toBeInViewport()
+    await expect(refPane(page).getByRole('heading', { name: /^本日/ }).first()).toBeInViewport()
+    await expect(refPane(page).getByText(interview)).toBeInViewport()
+    await expect(examHeading(page, visit.number)).toBeVisible()
+  }
+
+  await openExam(page, p1)
+  await expectDefault(p1, '試験の聞き取り：一子の予診')
+  await other().click()
+  await expect(other()).toHaveAttribute('aria-selected', 'true')
+
+  // 別の患者を開く
+  await openExam(page, p2)
+  await expectDefault(p2, '試験の聞き取り：二子の予診')
+  await other().click()
+
+  // 前の患者（P1）に戻る
+  await openExam(page, p1)
+  await expectDefault(p1, '試験の聞き取り：一子の予診')
+  await other().click()
+
+  // 同じ患者・同じ受付を、受付一覧から開き直す
+  await openExam(page, p1)
+  await expectDefault(p1, '試験の聞き取り：一子の予診')
+  await other().click()
+
+  // 再読み込み
+  await page.reload()
+  const reopened = await examHeading(page, p1.number).isVisible().catch(() => false)
+  if (!reopened) await openExam(page, p1)
+  await expectDefault(p1, '試験の聞き取り：一子の予診')
+})
+
+// ───────────────────────── HZ-007・13節の Q3：区画ごとの遅れて届いた応答（乱数の順。種を固定） ─────────────────────────
+
+for (const seed of [6661, 6662, 6663]) {
+  test(`#666 HZ-007・UI-6-1・Q3（種 ${seed}）：P1 の診察画面の区画ごとの読みを止めたまま P2 を開き、止めた応答を乱数の順で届けても、どの区画にも P1 の内容が出ない`, async ({ page }) => {
+    test.setTimeout(240000)
+    await page.setViewportSize(sizes.wide)
+    await page.goto('/')
+    await loginByScreen(page, 'dev-clerk')
+    const kana = uniqueKana()
+    const p1 = await prepareVisit(page, '試験 太郎', '1975-04-10', kana)
+    const p2 = await prepareVisit(page, '試験 太郎', '1975-04-11', kana)
+    await logout(page)
+
+    await loginByScreen(page, 'dev-doctor')
+    const p1Interview = `試験の聞き取り：P1 だけの予診 ${seed}`
+    const p1Cause = `架空薬剤P1（試験 ${seed}）`
+    await recordPreinterview(page, p1, p1Interview)
+    await recordDrugAllergy(page, p1.patientId, p1Cause)
+    await recordPreinterview(page, p2, '試験の聞き取り：P2 の予診')
+
+    // P1 の患者・受付を名指す GET（予診・記録・処方・病名・検査・既往歴・アレルギーなど。区画ごとの読み）をすべて止める。
+    // 患者の基本情報（帯2の識別）は止めない（止めると P1 を開けず、区画の読みが出ない）。
+    const held: Route[] = []
+    const holder = async (route: Route) => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      const p1Patient = path === `/api/patients/${p1.patientId}`
+      if (request.method() === 'GET' && !p1Patient && (path.includes(p1.patientId) || path.includes(p1.encounterId))) {
+        held.push(route)
+        return
+      }
+      return route.fallback()
+    }
+    await page.route('**/api/**', holder)
+    await openExam(page, p1)
+    // 区画ごとの読みが少なくとも2つ出ている（参照・記録・指示を別々に読む前提。13節の Q2）
+    await expect.poll(() => held.length, { message: 'P1 の区画の読みが止まっていない' }).toBeGreaterThanOrEqual(2)
+    await orderTabs(page).getByRole('tab', { name: /^処方/ }).click().catch(() => undefined)
+    await refTabs(page).getByRole('tab', { name: /^病名・既往歴/ }).click().catch(() => undefined)
+    await refTabs(page).getByRole('tab', { name: /^本日と前回/ }).click().catch(() => undefined)
+
+    await openExam(page, p2)
+    await expect(refPane(page).getByText('試験の聞き取り：P2 の予診')).toBeVisible()
+    await page.unroute('**/api/**', holder)
+
+    // 止めた応答を、種で決めた順に届ける
+    for (const route of shuffle(held.splice(0), seeded(seed))) {
+      try {
+        await route.continue()
+      } catch {
+        continue // 画面が取り消した要求
+      }
+      await route.request().response().catch(() => null)
+      await page.waitForTimeout(30)
+    }
+
+    const leaks = [
+      page.getByText(p1Interview),
+      page.getByText(p1Cause),
+      page.getByRole('main').getByText(new RegExp(`患者ID\\s*${p1.number}`)),
+      band2(page).getByText(p1.number),
+      band2(page).getByText(/アレルギー[：:]\s*あり/),
+    ]
+    await staysAbsent(page, leaks)
+    // 各区画は P2 のもの
+    await expect(examHeading(page, p2.number)).toBeVisible()
+    await expect(refPane(page).getByText('試験の聞き取り：P2 の予診')).toBeVisible()
+    await expect(band2(page).getByText(p2.number)).toBeVisible()
+    await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
+    await expect(ordersPane(page).getByText(p1Cause)).toHaveCount(0)
+    await expect(ordersPane(page).getByText(await bandAllergyText(page), { exact: true })).toBeVisible()
+  })
+}
+
+// ───────────────────────── #732 のセキュリティの推奨1：医事職員に過去の記録の中身が返らない ─────────────────────────
+
+test('#666・#732 セキュリティの推奨1・REQ-701：医事職員は、束ねた読み出しを含め、過去の記録の中身を読めない（記録の履歴・受付の記録の一覧とも 403 で、本文に記録の文字が入らない）', async ({ page }) => {
+  test.setTimeout(180000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '試験 記子', '1968-08-08')
+  await logout(page)
+
+  // 医師が記録を書いて確定する（画面で）
+  await loginByScreen(page, 'dev-doctor')
+  const secret = `試験の訴え：医事職員に見えてはいけない文 ${crypto.randomUUID().slice(0, 8)}`
+  await openExam(page, visit)
+  await startExamination(page)
+  await page.getByLabel(soapLabels[0]).fill(secret)
+  await page.getByLabel(soapLabels[1]).fill('試験の所見')
+  await page.getByLabel(soapLabels[2]).fill('試験の評価')
+  await page.getByLabel(soapLabels[3]).fill('試験の計画')
+  const saveButton = page.getByRole('button', { name: '下書きを保存する' })
+  await expect(async () => {
+    if (await saveButton.isEnabled()) await saveButton.click({ timeout: 1000 })
+    await expect(page.getByText(/保存しました/).first()).toBeVisible({ timeout: 2000 })
+  }).toPass({ timeout: 30000 })
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('button')].find((x) => (x.textContent ?? '').trim() === '内容を確かめて確定する' && x.closest('[aria-label="今回の指示"]') === null)
+    ;(b as HTMLButtonElement | undefined)?.click()
+  })
+  const dialog = page.getByRole('dialog', { name: '記録を確定する' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '確定する', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await logout(page)
+
+  await loginByScreen(page, 'dev-clerk')
+  for (const path of [`/api/record-history/${visit.patientId}`, `/api/encounters/${visit.encounterId}/records`]) {
+    const r = await api(page, 'GET', path)
+    expect(r.status, `${path} が医事職員に許されている`).toBe(403)
+    expect(r.text).not.toContain(secret)
+  }
+})
+
+// ───────────────────────── V-07・#724 の画面の推奨1：処方8行の確定の確かめ（1366×768） ─────────────────────────
+
+type Drug = { name: string; code: string; releaseId: string }
+
+test('#666 V-07・#724 画面の推奨1：1366×768 で処方8行の確定の確かめを開くと、対象の患者（氏名・患者ID）と［確定する］［やめる］がスクロールせずに見え、8行すべてが窓の中で読める', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '試験 八子', '1957-08-18')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  const drugsBody = (await apiOk(page, 'GET', '/api/order-masters/drugs?q=ZX&limit=50')) as unknown
+  const drugList = (Array.isArray(drugsBody) ? drugsBody : ((drugsBody as Json).items as unknown[])) as (Drug & { units: { code: string }[] })[]
+  const drugs = drugList.filter((d) => d.units.some((u) => u.code === 'tablet')).slice(0, 8)
+  expect(drugs.length, '架空のマスタに錠の薬が8つない').toBe(8)
+  const usagesBody = (await apiOk(page, 'GET', '/api/order-masters/usages')) as unknown
+  const usages = (Array.isArray(usagesBody) ? usagesBody : ((usagesBody as Json).items as unknown[])) as { code: string; releaseId: string; timesPerDay: number | null; durationKind: string }[]
+  const usage = usages.find((u) => u.durationKind === 'days' && (u.timesPerDay ?? 0) >= 1)!
+  const created = await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/prescriptions`, { requestId: crypto.randomUUID(), patientId: visit.patientId })
+  await apiOk(page, 'PUT', `/api/prescriptions/${String(created.prescriptionId)}/draft`, {
+    patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: created.revision, dispensing: 'outside',
+    lines: drugs.map((d, i) => ({
+      lineNo: i + 1, drugReleaseId: d.releaseId, drugCode: d.code,
+      dose: { mode: 'uniform', amount: '1', unit: 'tablet', per: 'once', substance: 'product' },
+      usageReleaseId: usage.releaseId, usageCode: usage.code, duration: { kind: 'days', value: '28' }, note: '',
+    })),
+  })
+
+  await openExam(page, visit)
+  await startExamination(page)
+  await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
+  await ordersPane(page).getByRole('button', { name: '内容を確かめて確定する' }).click()
+  const dialog = page.getByRole('dialog', { name: '処方を確定する' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText(new RegExp(`患者ID\\s*${visit.number}`)).first()).toBeInViewport()
+  await expect(dialog.getByText(visit.name).first()).toBeInViewport()
+  await expect(dialog.getByRole('button', { name: '確定する', exact: true })).toBeInViewport()
+  await expect(dialog.getByRole('button', { name: 'やめる' })).toBeInViewport()
+  // 8行すべてが窓の中にあり、内容の区画をスクロールすれば読める（患者と操作は留まる）
+  for (const d of drugs) {
+    const row = dialog.getByRole('row').filter({ hasText: d.name })
+    await expect(row).toHaveCount(1)
+    await row.scrollIntoViewIfNeeded()
+    await expect(row).toBeInViewport()
+    await expect(dialog.getByRole('button', { name: '確定する', exact: true })).toBeInViewport()
+    await expect(dialog.getByText(new RegExp(`患者ID\\s*${visit.number}`)).first()).toBeInViewport()
+  }
+  await expectPageDoesNotScroll(page)
+})
