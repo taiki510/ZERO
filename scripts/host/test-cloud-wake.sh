@@ -197,11 +197,18 @@ wr "201 pull_request completed success $(sha b) Secrets 20" "202 pull_request co
 run
 [[ "$(fired_n)" == 4 && "$(last_text)" == *"#20 のコミット bbbbbbbb：failure（CI：failure）" ]] \
   && pass "流し直した実行が終われば、そのコミットでもう一度1回だけ起こす（取り消しは数えない）" || fail "流し直し（$(fired_n)：$(last_text)）"
+# 関門のファイルに触る PR #23：初めの Gate guard は落ち、ラベルを付けて流れ直した回が通った
+ago last-attempt 1000; ago last-fire 1000
+wr "209 pull_request completed failure $(sha 9) Gate-guard 23" "210 pull_request completed success $(sha 9) Secrets 23" \
+  "211 pull_request completed success $(sha 9) CI 23" "212 pull_request completed success $(sha 9) Gate-guard 23"
+run
+[[ "$(fired_n)" == 5 && "$(last_text)" == "【起こし役】CI の終わり：#23 のコミット 99999999：success" ]] \
+  && pass "同じワークフローが流れ直したら、最新の回の結果で知らせる（古い回の失敗を数えない）" || fail "最新の回（$(fired_n)：$(last_text)）"
 # 新しいプッシュ：PR #22 の前のコミット（e）が終わっても、後のコミット（f）の実行があれば起こさない
 ago last-attempt 1000; ago last-fire 1000
 wr "207 pull_request completed success $(sha e) CI 22" "208 pull_request in_progress - $(sha f) CI 22"
 run
-[[ "$(fired_n)" == 4 && "$(cat "$w/pending" 2>/dev/null)" != *eeeeeeee* ]] \
+[[ "$(fired_n)" == 5 && "$(cat "$w/pending" 2>/dev/null)" != *eeeeeeee* ]] \
   && pass "同じ PR に後のコミットの実行があれば、前のコミットの終わりでは起こさない" || fail "前のコミット（$(fired_n)：$(cat "$w/pending" 2>/dev/null)）"
 rm -f "$HOME/gh-runs.json" "$w/pending"
 mv -f "$tmp/fired.keep" "$HOME/fired"; mv -f "$tmp/fires.keep" "$w/fires"

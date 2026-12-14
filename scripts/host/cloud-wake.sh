@@ -252,6 +252,8 @@ seen() {
 #     最後の1つが終わってから1回だけ起きる。取り消された実行（cancelled）は結果に数えない（取り消しだけのコミットは
 #     出さない）。同じ PR に後のコミットの実行があれば、前のコミットは出さない（新しいプッシュで取り消された回など）
 #   - main へのプッシュなど、PR 以外の実行は、落ちた（failure）ものだけを1件ずつ出す（今までどおり）
+# 同じワークフローが同じコミットで流れ直したとき（ラベルの付け直しの Gate guard など）は、ワークフローごとに最新の回
+# （取り消し以外）だけで結果を決める（古い回の失敗を数えない）。
 # 出す欄：種類（commit・run）、見たかの鍵、時刻、名前、PR の番号、結果。commit の鍵は「コミット:取り消し以外の実行の
 # いちばん大きい ID」。ラベルの付け直しで Gate guard だけが流れ直したときは、鍵が変わるので、終わったときにもう一度出す。
 # commit の時刻は、そのコミットの実行のいちばん遅い終わり（取り消しを含む。取り消しが最後に終わってすべてそろった
@@ -271,7 +273,7 @@ def dash: if . == "" then "-" else . end;
     ($pr | group_by(.head_sha)[]
       | select(all(.[]; .status == "completed"))
       | .[0].head_sha as $sha
-      | [.[] | select(.conclusion != "cancelled")] as $live
+      | ([.[] | select(.conclusion != "cancelled")] | group_by(.workflow_id // .name) | map(max_by(.id))) as $live
       | select(($live | length) > 0)
       | ([.[] | .pull_requests[]?.number | tostring] | unique) as $n
       | select(all($n[]; $head[.].sha == $sha))
