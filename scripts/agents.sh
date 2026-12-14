@@ -187,7 +187,7 @@ summary_line() {
     "$agents_dir/$id/out.json" 2>/dev/null)"
   [[ "$st" != "実行中" && ! -e "$agents_dir/$id/acked" ]] && mark="  未読"
   if [[ "$st" == "実行中" ]]; then
-    local extra=() pending dl
+    local extra=() pending dl joined="" e
     if [[ -f "$agents_dir/$id/wrapup" ]]; then
       dl="$(sed -n 's/^deadline=//p' "$agents_dir/$id/wrapup")"
       [[ "$dl" =~ ^[0-9]+$ ]] && extra+=("区切り待ち $(hm_jst "$dl") まで")
@@ -197,7 +197,12 @@ summary_line() {
     if (( box > 0 && (finished - started) >= box )); then
       extra+=("持ち時間を超過（+$(( (finished - started - box) / 60 ))分）")
     fi
-    (( ${#extra[@]} > 0 )) && st="${st}（$(IFS='、'; echo "${extra[*]}")）"
+    # 「、」でつなぐ。IFS='、' で "${extra[*]}" とすると、UTF-8 でないロケール（LANG のないクラウドのセッションや
+    # systemd のサービス）では IFS の頭の1バイトだけが区切りになり、文字が化けるので、ロケールによらない形にする（#769）
+    if (( ${#extra[@]} > 0 )); then
+      for e in "${extra[@]}"; do joined+="${joined:+、}${e}"; done
+      st="${st}（${joined}）"
+    fi
   fi
   # 持ち時間のある担当（#311 の後に起動したもの）：経過／持ち時間（上限）
   local elapsed="${mins}分"
