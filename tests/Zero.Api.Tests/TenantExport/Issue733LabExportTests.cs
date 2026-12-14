@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Npgsql;
 using Zero.Api.Tests.Auth;
+using Zero.Api.Tests.Authorization;
 using Zero.Kernel.Identifiers;
 
 namespace Zero.Api.Tests.TenantExport;
@@ -22,7 +23,10 @@ namespace Zero.Api.Tests.TenantExport;
 ///    （<see cref="PreviousFormatVersion"/>）。#656（#548）が先に取り込まれて main が版15になったら、実装の PR でこの定数を15にする（そのままだと版の試験と古い版の試験が落ちて気づける）。</item>
 /// <item>Q2 拒んだときの出力は Issue447・Issue554 と同じ形（「ファイル の N 行目 の項目 X が規則 R に反しています」）。照らすのは「規則 R 」「F の N 行目」「項目 X 」の部分。</item>
 /// <item>Q3 古い版の目録の scope.excluded の orders_lab の行は、今の運用者の手順が書いている形（area と reason）に戻す。</item>
-/// <item>Q4 時点の職種は、職員を作る前の時刻ではどの職種も持たない（role.not_held_at_time）。版（finalizedBy）は DB の CHECK で指示の作成者に縛られ、作成者の職種は指示の作成の時点で先に確かめられるので、
+/// <item>Q4 時点の職種の細工は、場面の最後に職種を外して戻した間（<c>LbScenario.RoleGapAt</c>）に行の日時をずらして作る。
+///    当初は「職員を作る前の時刻ではどの職種も持たない」と推測して 2000-01-01 にずらしていたが、設計メモ 3.3 の (B) は、時点の職種を
+///    「その時点より後の最初の変更の変更前。なければいまの職種」と決め、職員の作成の日時より前の行は確かめない（2つの時計のずれで正しい行を拒みうるため）。
+///    そのため変更の履歴のない職員では拒まれない（PR #766 でテスト担当が直した）。版（finalizedBy）は DB の CHECK で指示の作成者に縛られ、作成者の職種は指示の作成の時点で先に確かめられるので、
 ///    版の時点の職種だけに当たる細工は作れない（PR 本文）。</item>
 /// </list>
 /// 20.9 の4 のうち、今の DB では作れない細工（版2以降の値は CHECK で入らない、指示は版1だけなので取消が今の版を指さない形は作れない、埋め込みの検査マスタに使えない検査がない）は、
@@ -86,13 +90,14 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     /// O7（p3、eC）：確定。報告 R6 は採取日が診療日より前で照合できず、理由つきで手で結び付けた（identityDiffer = true。拒まないこと (iii)）。
     /// R3：照合できなかったまま（氏名に全角空白、カナに半角カナ）。R4：指示のない結び付け（p3、確認する医師つき）。拒んだ取り込み1件。
     /// 最後に p1 の連絡先を訂正する（結び付けの後に基本情報を直した患者。拒まないこと (v)。版 LaterDemographicsVersion）。
+    /// その後、医師・医事職員・管理者一の職種を外して戻す（アプリの時計で1分の間。<c>RoleGapAt</c> はその間の時刻。時点の職種の細工 r2〜r8・r10・r11 が使う）。
     /// </summary>
     private sealed record LbScenario(
         Scenario S, string Today, Guid SourceId, Guid OtherSourceId, string SetId, string LongSetId,
         string EA, string EB, string EC,
         string O1, string V1, string O2, string V2, string O3, string V3, string O4, string O5, string O6, string V6, string O7, string V7,
         string R1, string R2, string R3, string R4, string R5, string R6,
-        byte[] FileR1, int LaterDemographicsVersion)
+        byte[] FileR1, int LaterDemographicsVersion, string RoleGapAt)
     {
         public string P1 => S.PatientIds[0];
 
@@ -306,7 +311,22 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
             Assert.Equal(HttpStatusCode.Created, corrected.StatusCode);
         var later = int.Parse((await TextsAsync(db, "SELECT max(version)::text FROM patients.demographics_version WHERE patient_id = @p", ("p", Guid.Parse(p1)))).Single(), CultureInfo.InvariantCulture);
 
-        return new LbScenario(s, today, sourceId, otherSourceId, setId, longSetId, eA, eB, eC, o1, v1, o2, v2, o3, v3, o4, o5, o6, v6, o7, v7, r1, r2, r3, r4, r5, r6, fileR1, later);
+        // 時点の職種の細工（r2〜r8・r10・r11）のため、職種を持たなかった間を変更の履歴に作る。tenant-export.md 3.3 の (B) では、時点の職種は
+        // 「その時点より後の最初の変更の変更前。なければいまの職種」で、職員を作る前の時刻は確かめない。変更の履歴のない職員は、どの時刻でもいまの職種を持つ。
+        // 職種の変更の日時はアプリの時計（固定した過去の日時）なので、場面の行（DB の時計）より前になり、場面の行の時点の職種はいまの職種のまま。
+        // 変更は管理者二が行う（管理者二は履歴がなく、どの時点でも管理者）。外す前に時計を進め、アプリの時計で書いた場面の行が外した間に入らないようにする。
+        Clock.Advance(TimeSpan.FromMinutes(1)); // ログインの無操作の失効（既定10分）より短く進める
+        var gapStart = Clock.GetUtcNow();
+        await PutRolesAsync(s.Admin2, setup.PhysicianStaff.StaffId, "試験のため（医師の職種を外す）", Role.Clerk);          // order.confirm を持たない
+        await PutRolesAsync(s.Admin2, setup.ClerkStaffId, "試験のため（取り込みの操作を外す）", Role.Dietitian);            // lab_result.import を持たない
+        await PutRolesAsync(s.Admin2, s.AdminStaff1.StaffId, "試験のため（管理者の職種を外す）", Role.Physician);          // settings.update を持たない
+        Clock.Advance(TimeSpan.FromMinutes(1));
+        await PutRolesAsync(s.Admin2, setup.PhysicianStaff.StaffId, "試験のため（医師の職種を戻す）", Role.Physician);
+        await PutRolesAsync(s.Admin2, setup.ClerkStaffId, "試験のため（取り込みの操作を戻す）", Role.Clerk);
+        await PutRolesAsync(s.Admin2, s.AdminStaff1.StaffId, "試験のため（管理者の職種を戻す）", Role.Admin, Role.Physician);
+        var roleGapAt = gapStart.AddSeconds(30).UtcDateTime.ToString(Ts, CultureInfo.InvariantCulture);
+
+        return new LbScenario(s, today, sourceId, otherSourceId, setId, longSetId, eA, eB, eC, o1, v1, o2, v2, o3, v3, o4, o5, o6, v6, o7, v7, r1, r2, r3, r4, r5, r6, fileR1, later, roleGapAt);
     }
 
     /// <summary>検査の15の表の全行を、全部の列で比べられる文字列にして読む（版の ID は (種類, 出典, 版) の文字に置き換える）。</summary>
@@ -350,14 +370,21 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     private static string Shift(JsonNode? timestamp, long ticks) =>
         DateTime.ParseExact((string)timestamp!, Ts, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal).AddTicks(ticks).ToString(Ts, CultureInfo.InvariantCulture);
 
-    /// <summary>その医療機関の検査の行・患者の行がなく、医療機関は有効でない。tenantCreated が false なら、医療機関の行もない。</summary>
+    /// <summary>
+    /// その医療機関の検査の行・患者の行がなく、医療機関は有効でない。tenantCreated が false なら、医療機関の行とマスタの版の行もない。
+    /// tenantCreated が true（医療機関を作った後の手順5で拒む）なら、手順4b で読み込んだマスタの版の行は無効の医療機関に残る（tenant-export.md 15.7 の
+    /// 「5 のトランザクションが失敗したときは…4b で読み込んだマスタの版も残る」。版の行は所有者にも消せない）ので、マスタの版は照らさない（Issue447 と同じ）。
+    /// </summary>
     private static async Task AssertNothingWrittenAsync(TargetSite target, TestTenant tenant, bool tenantCreated)
     {
-        foreach (var table in LabTables.Append("patients.patient").Append("orders.prescription").Append("orders.master_release"))
+        foreach (var table in LabTables.Append("patients.patient").Append("orders.prescription"))
             Assert.True(await CountAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)) == 0, $"{table} に行が入った");
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", tenant.Id)));
         if (!tenantCreated)
+        {
             Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", tenant.Id)));
+            Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM orders.master_release WHERE tenant_id = @t", ("t", tenant.Id)));
+        }
     }
 
     /// <summary>出力に値（患者・氏名・検査の値・ファイル名・受付番号・ID）を出さない（20.8）。</summary>
@@ -439,6 +466,30 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         }
 
         return values;
+    }
+
+    /// <summary>
+    /// 取り込み先で、指示の作成者の医師を使える状態にする（tenant-export.md 6.3節）。運用者の口 --reissue-imported-admin は管理者だけを戻すので、
+    /// 運用者が管理者を2人とも戻し、管理者一が医師のパスワードを再設定し、管理者二が二要素認証の鍵を登録し、医師が仮のパスワードから新しいパスワードを決める
+    /// （TenantExportRoundTripTests の ImportedTenant_GivesTheSameApiResponsesAsTheOriginalAfterTheAdminsRestoreAPhysician と同じ手順）。
+    /// </summary>
+    private async Task<Browser> ReissuePhysicianAsync(TargetSite target, Scenario s)
+    {
+        var (admin1, _) = await ReissueAndLoginAsync(target, s.Tenant, s.AdminStaff1.User.UserId, s.AdminStaff1.User.DisplayName);
+        var (admin2, _) = await ReissueAndLoginAsync(target, s.Tenant, s.AdminStaff2.User.UserId, s.AdminStaff2.User.DisplayName);
+        var physicianId = s.Setup.PhysicianStaff.User.UserId;
+        using var reset = await admin1.PostAsync(AuthApi.AdminResetPassword(physicianId), new { identityVerificationMethod = "窓口で確認（試験）" });
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        var resetCode = (await JsonOf(reset))!["resetCode"]!.GetValue<string>();
+        using var enrol = await admin2.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + physicianId, new { });
+        Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
+        var user = s.Setup.PhysicianStaff.User with { SecondFactorSecret = Base32Decode((string)(await JsonOf(enrol))!["secret"]!) };
+        var physician = target.NewBrowser();
+        using (var first = await physician.LoginAsync(user, Clock.GetUtcNow(), password: resetCode))
+            Assert.Equal(HttpStatusCode.Forbidden, first.StatusCode); // 仮のパスワードでは、新しいパスワードを決めるまで使えない
+        using (var choose = await physician.PostAsync(AuthApi.ChangePassword, new { currentPassword = resetCode, newPassword = NewOne }))
+            Assert.Equal(HttpStatusCode.NoContent, choose.StatusCode);
+        return physician;
     }
 
     // ======================= 1. 往復（受入条件1・4・7） =======================
@@ -547,6 +598,10 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         var adminUser = x.S.AdminStaff1.User;
         static string Normalize(string body) => WithoutServerNow(WithoutTrace(body));
 
+        // 場面の指示は、どれも結果が結び付いたか（O1・O2・O7）、取り消したか（O3・O6）、確定していない（O4・O5）ので、場面だけでは「本日の検査あり」の受付がない
+        // （lab-orders-and-nutrition-requests.md 3.2：結果の来た指示は数えない）。結果のない当日の指示を eA に1つ確定して、印のある受付を作る
+        await FinalizedLabAsync(x.S.Setup.Physician, await LabReleaseOfAsync(Root.Database, x.S.Tenant.Id), x.EA, x.P1);
+
         var before = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var e in new[] { x.EA, x.EB, x.EC })
         {
@@ -579,9 +634,8 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     {
         var x = await SeedLbScenarioAsync();
         var t = x.S.Tenant.Id;
-        var doctorUser = x.S.Setup.PhysicianStaff.User;
         var (target, _) = await RoundTripAsync(x.S.Tenant);
-        var (doctor, _) = await ReissueAndLoginAsync(target, x.S.Tenant, doctorUser.UserId, doctorUser.DisplayName);
+        var doctor = await ReissuePhysicianAsync(target, x.S);
 
         // 取り込んだ下書き（O4）を書き手が確定できる
         var revision = int.Parse((await TextsAsync(target.Database, "SELECT revision::text FROM orders.lab_order_draft WHERE lab_order_id = @o", ("o", Guid.Parse(x.O4)))).Single(), CultureInfo.InvariantCulture);
@@ -803,7 +857,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     /// <summary>細工を当て、(報告されるファイルの候補, 行の番号（決まっていなければ null）, 項目) を返す。</summary>
     private static (string[] Files, int? Line, string? Field) Tamper(string tamper, LbScenario x, string f, LbScenario? cx)
     {
-        const string LongAgo = "2000-01-01T00:00:00.000000Z"; // どの職員も作られる前（Q4）
+        var gap = x.RoleGapAt; // 医師・医事職員・管理者一が職種を外されていた間（Q4。場面の最後に作った変更の履歴）
         JsonObject DraftOf(string orderId) => RowsOf(f, DraftFile).Single(r => (string?)r["labOrderId"] == orderId);
         JsonObject LinkOf(string reportId, int no) => RowsOf(f, LinkFile).Single(r => (string?)r["reportId"] == reportId && (int?)r["linkNo"] == no);
         JsonObject Report(string reportId) => RowsOf(f, ReportFile).Single(r => (string?)r["id"] == reportId);
@@ -875,26 +929,26 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
                 }
 
             case "r2_content_created_before_the_author_held_the_role":
-                return ([ContentFile], Edit(f, ContentFile, r => (string?)r["labOrderId"] == x.O4, r => r["createdAt"] = LongAgo), "createdBy");
+                return ([ContentFile], Edit(f, ContentFile, r => (string?)r["labOrderId"] == x.O4, r => r["createdAt"] = gap), "createdBy");
             case "r3_draft_discarded_before_the_author_held_the_role":
-                return ([DraftFile], Edit(f, DraftFile, r => (string?)r["labOrderId"] == x.O5, r => r["discardedAt"] = LongAgo), "discardedBy");
+                return ([DraftFile], Edit(f, DraftFile, r => (string?)r["labOrderId"] == x.O5, r => r["discardedAt"] = gap), "discardedBy");
             case "r4_cancelled_before_the_author_held_the_role":
-                return ([CancellationFile], Edit(f, CancellationFile, r => (string?)r["labOrderId"] == x.O3, r => r["cancelledAt"] = LongAgo), "cancelledBy");
+                return ([CancellationFile], Edit(f, CancellationFile, r => (string?)r["labOrderId"] == x.O3, r => r["cancelledAt"] = gap), "cancelledBy");
             case "r5_set_updated_before_the_staff_held_settings_update":
-                return ([SetFile], Edit(f, SetFile, r => (string?)r["id"] == x.SetId, r => r["updatedAt"] = LongAgo), "updatedBy");
+                return ([SetFile], Edit(f, SetFile, r => (string?)r["id"] == x.SetId, r => r["updatedAt"] = gap), "updatedBy");
             case "r6_source_updated_before_the_staff_held_settings_update":
-                return ([SourceFile], Edit(f, SourceFile, r => (string?)r["id"] == x.SourceId.ToString(), r => r["updatedAt"] = LongAgo), "updatedBy");
+                return ([SourceFile], Edit(f, SourceFile, r => (string?)r["id"] == x.SourceId.ToString(), r => r["updatedAt"] = gap), "updatedBy");
             case "r7_import_before_the_staff_held_lab_result_import":
                 // R2・R3 の取り込み（自動の結び付けがないので、最初の結び付けの時刻の規則に当たらない）
-                return ([ImportFile], Edit(f, ImportFile, r => (string?)r["id"] == (string?)Report(x.R3)["importId"], r => r["importedAt"] = LongAgo), "importedBy");
+                return ([ImportFile], Edit(f, ImportFile, r => (string?)r["id"] == (string?)Report(x.R3)["importId"], r => r["importedAt"] = gap), "importedBy");
             case "r8_rejection_before_the_staff_held_lab_result_import":
-                return ([RejectionFile], Edit(f, RejectionFile, _ => true, r => r["rejectedAt"] = LongAgo), "rejectedBy");
+                return ([RejectionFile], Edit(f, RejectionFile, _ => true, r => r["rejectedAt"] = gap), "rejectedBy");
             case "r9_link_without_order_reviewed_by_a_clerk":
                 return ([LinkFile], Edit(f, LinkFile, r => (string?)r["reportId"] == x.R4, r => r["reviewerStaffId"] = clerk), "reviewerStaffId");
             case "r10_manual_link_before_the_staff_held_lab_result_import":
-                return ([LinkFile], Edit(f, LinkFile, r => (string?)r["reportId"] == x.R4, r => r["linkedAt"] = LongAgo), "linkedBy");
+                return ([LinkFile], Edit(f, LinkFile, r => (string?)r["reportId"] == x.R4, r => r["linkedAt"] = gap), "linkedBy");
             case "r11_unlink_before_the_staff_held_lab_result_import":
-                return ([UnlinkFile], Edit(f, UnlinkFile, r => (string?)r["reportId"] == x.R2, r => r["unlinkedAt"] = LongAgo), "unlinkedBy");
+                return ([UnlinkFile], Edit(f, UnlinkFile, r => (string?)r["reportId"] == x.R2, r => r["unlinkedAt"] = gap), "unlinkedBy");
 
             case "o1_content_written_by_another_doctor":
                 return ([ContentFile], Edit(f, ContentFile, r => (string?)r["labOrderId"] == x.O4, r => r["createdBy"] = otherDoctor), "createdBy");
@@ -915,9 +969,10 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
 
             case "o6_version_differs_from_draft":
                 {
-                    // O1 の版が、O1 の最初の途中の中身（行1つ。完成している）を指す。下書きの最後の中身は2つ目
+                    // O1 の版が、O1 の最初の途中の保存の中身（行1つ。完成している）を指す。下書きの最後の中身は2回目の保存の中身。
+                    // O1 の中身は3つある（作成のときの空の中身（complete = false。lab-orders-and-nutrition-requests.md 6.2 の4）と、保存2回）ので、完成した中身から選ぶ
                     var last = (string)DraftOf(x.O1)["contentId"]!;
-                    var first = (string)RowsOf(f, ContentFile).Single(r => (string?)r["labOrderId"] == x.O1 && (string?)r["id"] != last)["id"]!;
+                    var first = (string)RowsOf(f, ContentFile).Single(r => (string?)r["labOrderId"] == x.O1 && (string?)r["id"] != last && (bool?)r["complete"] == true)["id"]!;
                     return ([VersionFile], Edit(f, VersionFile, r => (string?)r["labOrderId"] == x.O1, r => r["contentId"] = first), "contentId");
                 }
 
@@ -936,7 +991,8 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
                 }
 
             case "o10_content_complete_flag_wrong":
-                return ([ContentFile], Edit(f, ContentFile, r => (string?)r["labOrderId"] == x.O4, r => r["complete"] = false), "complete");
+                // O4 の行のそろった中身（保存の中身）の complete を false にした（false の向き）。O4 の作成のときの空の中身は、もともと false なので対象にしない
+                return ([ContentFile], Edit(f, ContentFile, r => (string?)r["labOrderId"] == x.O4 && (bool?)r["complete"] == true, r => r["complete"] = false), "complete");
 
             case "q1_report_source_differs_from_its_import":
                 return ([ReportFile], Edit(f, ReportFile, r => (string?)r["id"] == x.R3, r => r["sourceId"] = x.OtherSourceId.ToString()), "sourceId");
@@ -1088,7 +1144,9 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         var (exit, output) = await ImportAsync(target, folder);
         Assert.True(exit != 0, "valueNumeric を持つ行が取り込まれた");
         Assert.True(output.Contains($"{ResultFile} の {line} 行目", StringComparison.Ordinal), $"行の番号が出ない（出力：{output}）");
-        Assert.Contains("valueNumeric", output, StringComparison.Ordinal);
+        // 知らない項目は、読み手（Kernel の PortableFolderReader）が規則 field.unknown で、項目の名前を出さずに拒む（ファイルから来た項目の名前は出さない。
+        // tenant-export.md 20.4 の「知らない項目として拒む（5.4 の決まりのとおり）」、TenantExportRejectionReasonTests の "b"）
+        Assert.True(output.Contains("規則 field.unknown ", StringComparison.Ordinal), $"知らない項目として拒まれなかった（出力：{output}）");
         await AssertNothingWrittenAsync(target, x.S.Tenant, tenantCreated: true);
         AssertNoIdsOrTamperedValues(output, x, null, TamperedValuesOf(original, folder));
     }
