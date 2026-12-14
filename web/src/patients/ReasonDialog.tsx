@@ -3,7 +3,7 @@
 // 理由は符号だけを送る。「その他」にも書く欄を置かない（監査の記録の access_reason は符号の一覧。10節）。
 import { useRef, useState } from 'react'
 import type { AccessReason } from './api'
-import { Dialog } from './ui'
+import { Dialog } from '../ui'
 
 const reasons: readonly { code: AccessReason; label: string }[] = [
   { code: 'emergency_contact', label: '緊急の連絡' },

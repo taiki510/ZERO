@@ -20,7 +20,7 @@ import {
 import { digitsOnly, formatBirth, formatDate, formatDateTime, formatPatientNumber, normalizeKana, orNone, parseBirthDate, sameText, sexLabels, sexOrder, storedKana, storedName, type Sex } from './format'
 import { AddLinkDialog, RemoveLinkDialog } from './LinkDialogs'
 import { useFailureText } from './env'
-import { Dialog, Notice, PatientNumber } from './ui'
+import { Dialog, Notice, PatientNumber } from '../ui'
 import { AcceptPanel } from '../reception/AcceptPanel'
 import { useHasPermission } from '../auth/permissions'
 import { fetchPatientAppointments, type AppointmentRow } from '../appointments/api'

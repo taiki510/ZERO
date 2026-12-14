@@ -8,7 +8,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Dialog, Notice, PatientNumber } from '../patients/ui'
+import { Dialog, formatDateOf, formatDateTime, fromClinicInputValue, Notice, PatientNumber, toClinicInputValue } from '../ui'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
 import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
@@ -124,26 +124,6 @@ type Confirm = {
   versionNumber: number
   reason: string
   rewriteOf: RewriteOf | null
-}
-
-const tokyoParts = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
-
-function tokyo(iso: string): { date: string; time: string; input: string } | null {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return null
-  const p = Object.fromEntries(tokyoParts.formatToParts(d).map((x) => [x.type, x.value]))
-  const hour = p.hour === '24' ? '00' : p.hour
-  return { date: `${p.year}/${p.month}/${p.day}`, time: `${hour}:${p.minute}`, input: `${p.year}-${p.month}-${p.day}T${hour}:${p.minute}` }
-}
-
-function formatClinical(iso: string): string {
-  const t = tokyo(iso)
-  return t === null ? iso : `${t.date} ${t.time}`
-}
-
-/** datetime-local の値（日本時間として読む）を、時差つきの ISO 8601 にする。読めなければ null。 */
-function fromTokyoInput(value: string): string | null {
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? `${value}:00+09:00` : null
 }
 
 function sameSoap(a: Soap, b: Soap): boolean {
@@ -333,11 +313,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const d = draftRef.current
     if (d === null) return null
     if (clinicalRef.current === null) return d.clinicalAt
-    return fromTokyoInput(clinicalRef.current)
+    return fromClinicInputValue(clinicalRef.current)
   }
 
   const dirty =
-    draft !== null && (!sameSoap(form, draft.saved) || (draft.versionNumber > 1 && reasonInput !== draft.savedReason) || (clinicalInput !== null && fromTokyoInput(clinicalInput) !== null && clinicalInput !== tokyo(draft.clinicalAt)?.input))
+    draft !== null && (!sameSoap(form, draft.saved) || (draft.versionNumber > 1 && reasonInput !== draft.savedReason) || (clinicalInput !== null && fromClinicInputValue(clinicalInput) !== null && clinicalInput !== toClinicInputValue(draft.clinicalAt)))
 
   useEffect(() => {
     addendaDirtyRef.current = addendaDirty
@@ -456,7 +436,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         }
         draftRef.current = next // 続けて確定の確かめを開くときに、描き直しを待たずに使う
         setDraft(next)
-        if (clinicalRef.current !== null && fromTokyoInput(clinicalRef.current) === clinicalAt) setClinicalInput(null)
+        if (clinicalRef.current !== null && fromClinicInputValue(clinicalRef.current) === clinicalAt) setClinicalInput(null)
         setClinicalMessage(null)
         setSave({ kind: 'saved', at: result.value.lastDraftedAt })
         return next
@@ -843,7 +823,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     : outsideDate
       ? '診療の日時が受付の日と違うため、確定できません（上の注意を見てください）'
       : null
-  const clinical = tokyo(draft.clinicalAt)
   // 確定した記録がある受付では、自分の下書きがないとき4欄を出さない（気づかずに2つ目の記録を作らせない）。
   const showEditor = draft.recordId !== null || records.finalizedVersions.length === 0 || composingNew
   const lastFinalized = records.finalizedVersions.at(-1)
@@ -873,7 +852,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             encounterId={encounterId}
             patient={patient}
             encounterLine={encounterLine}
-            serviceDate={tokyo(encounter.acceptedAt)?.date ?? ''}
+            serviceDate={formatDateOf(encounter.acceptedAt)}
             sending={rewriteSending}
             onCopy={(id) => void copyForRewrite(id)}
             onClose={() => {
@@ -899,19 +878,19 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           {!showEditor && lastFinalized !== undefined
             ? records.finalizedVersions.every((v) => v.voiding !== null)
               ? 'すべて取消（この受付に有効な記録はありません）'
-              : `確定（確定：${staffName(lastFinalized.finalizedBy)} ${formatClinical(lastFinalized.finalizedAt)}）`
+              : `確定（確定：${staffName(lastFinalized.finalizedBy)} ${formatDateTime(lastFinalized.finalizedAt)}）`
             : isCorrection
             ? `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）${draft.lastDraftedAt !== null ? `（最後に保存 ${formatTime(draft.lastDraftedAt)}）` : ''}`
             : draft.rewriteOf !== null && draft.versionNumber === 1
-            ? `下書き・書き直し（取消した記録から写した。写した元の取消：${draft.rewriteOf.voidedAt === null ? '―' : formatClinical(draft.rewriteOf.voidedAt)}）`
+            ? `下書き・書き直し（取消した記録から写した。写した元の取消：${draft.rewriteOf.voidedAt === null ? '―' : formatDateTime(draft.rewriteOf.voidedAt)}）`
             : draft.recordId === null
             ? 'まだありません（書き始めると下書きを保存します）'
             : `下書き${draft.lastDraftedAt !== null ? `（最後に保存 ${formatTime(draft.lastDraftedAt)}）` : ''}`}
           　診療の日時：
           {clinicalInput === null ? (
             <>
-              {clinical === null ? draft.clinicalAt : `${clinical.date} ${clinical.time}`}{' '}
-              <button type="button" disabled={readOnly || !showEditor} onClick={() => setClinicalInput(clinical?.input ?? '')}>
+              {formatDateTime(draft.clinicalAt)}{' '}
+              <button type="button" disabled={readOnly || !showEditor} onClick={() => setClinicalInput(toClinicInputValue(draft.clinicalAt) ?? '')}>
                 直す
               </button>
             </>
@@ -929,7 +908,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         {clinicalMessage !== null && <Notice kind="error">{clinicalMessage}</Notice>}
         {outsideDate && (
           <Notice kind="warning">
-            要対応：診療の日時（{clinical?.date}）が受付の日（{tokyo(encounter.acceptedAt)?.date}）と違います。このままでは確定できません。日付を確かめてください。
+            要対応：診療の日時（{formatDateOf(draft.clinicalAt)}）が受付の日（{formatDateOf(encounter.acceptedAt)}）と違います。このままでは確定できません。日付を確かめてください。
           </Notice>
         )}
       </header>
@@ -1028,7 +1007,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         {draft.rewriteOf !== null && draft.versionNumber === 1 && (
           <div ref={rewriteNoticeRef}>
             <Notice kind="info">
-              取消した記録から写した文章です。この患者（{patient.name}）の診察の内容か確かめ、要るところを直してから確定してください。診療の日時は、写した元のまま（{formatClinical(draft.clinicalAt)}）です。
+              取消した記録から写した文章です。この患者（{patient.name}）の診察の内容か確かめ、要るところを直してから確定してください。診療の日時は、写した元のまま（{formatDateTime(draft.clinicalAt)}）です。
             </Notice>
           </div>
         )}
@@ -1054,7 +1033,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               <details className="base-version">
                 <summary>元の版（第{baseVersion.versionNumber}版）を見る</summary>
                 <p className="version-band">
-                  元の版（第{baseVersion.versionNumber}版。確定：{staffName(baseVersion.finalizedBy)} {formatClinical(baseVersion.finalizedAt)}）。訂正を確定すると「訂正済み」になります
+                  元の版（第{baseVersion.versionNumber}版。確定：{staffName(baseVersion.finalizedBy)} {formatDateTime(baseVersion.finalizedAt)}）。訂正を確定すると「訂正済み」になります
                 </p>
                 <SoapView soap={baseVersion} />
               </details>
@@ -1114,9 +1093,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 <h4>
                   記録{i + 1}　
                   {v.voiding !== null
-                    ? `取消（取消：${staffName(v.voiding.voidedBy)} ${formatClinical(v.voiding.voidedAt)}　理由：${v.voiding.reason}）`
-                    : `${v.versionNumber >= 2 ? '訂正あり' : '確定'}（第${v.versionNumber}版。確定：${staffName(v.finalizedBy)} ${formatClinical(v.finalizedAt)}）`}
-                  {v.rewriteOf !== null && '　書き直し（取消した記録から写した）'}　診療の日時 {formatClinical(v.clinicalAt)}
+                    ? `取消（取消：${staffName(v.voiding.voidedBy)} ${formatDateTime(v.voiding.voidedAt)}　理由：${v.voiding.reason}）`
+                    : `${v.versionNumber >= 2 ? '訂正あり' : '確定'}（第${v.versionNumber}版。確定：${staffName(v.finalizedBy)} ${formatDateTime(v.finalizedAt)}）`}
+                  {v.rewriteOf !== null && '　書き直し（取消した記録から写した）'}　診療の日時 {formatDateTime(v.clinicalAt)}
                   {liveAddendaBadge(v.addenda) !== null && `　${liveAddendaBadge(v.addenda)}`}
                 </h4>
                 {v.voiding !== null ? <VoidedContent voiding={v.voiding} soap={v} /> : <SoapView soap={v} />}
@@ -1246,7 +1225,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
           </p>
           <p>
-            {encounterLine}　診療の日時 {formatClinical(confirm.clinicalAt)}
+            {encounterLine}　診療の日時 {formatDateTime(confirm.clinicalAt)}
           </p>
           {confirm.versionNumber > 1 ? (
             <>
@@ -1259,7 +1238,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             <p>確定すると、この内容は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は「診察終了」になります。</p>
           )}
           {confirm.rewriteOf !== null && (
-            <p>書き直し：取消した記録（{confirm.rewriteOf.voidedAt === null ? '―' : formatClinical(confirm.rewriteOf.voidedAt)} 取消）から写した文章です。</p>
+            <p>書き直し：取消した記録（{confirm.rewriteOf.voidedAt === null ? '―' : formatDateTime(confirm.rewriteOf.voidedAt)} 取消）から写した文章です。</p>
           )}
           {canPrescribe && rxSummary !== null && (
             <p>
@@ -1315,7 +1294,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           patient={patient}
           lines={[
             `${encounterLine}　受付の状態：${statusLabels[encounter.status]}`,
-            `記録${voidTarget.index + 1}　第${voidTarget.version.versionNumber}版（確定：${staffName(voidTarget.version.finalizedBy)} ${formatClinical(voidTarget.version.finalizedAt)}）　診療の日時 ${formatClinical(voidTarget.version.clinicalAt)}`,
+            `記録${voidTarget.index + 1}　第${voidTarget.version.versionNumber}版（確定：${staffName(voidTarget.version.finalizedBy)} ${formatDateTime(voidTarget.version.finalizedAt)}）　診療の日時 ${formatDateTime(voidTarget.version.clinicalAt)}`,
           ]}
           reasonLabel="取消の理由*"
           actionLabel="取消にする"
@@ -1330,7 +1309,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           </div>
           <p>
             <strong>取消は、正しい患者への書き直しではありません。</strong>
-            別の患者の記録をこの受付に書いたときは、取消の後に、正しい患者の受付（同じ日 {tokyo(encounter.acceptedAt)?.date} の受付）を開き、［取消した記録を写して書き直す］から書き直してください。別の日の受付には書き直せません。
+            別の患者の記録をこの受付に書いたときは、取消の後に、正しい患者の受付（同じ日 {formatDateOf(encounter.acceptedAt)} の受付）を開き、［取消した記録を写して書き直す］から書き直してください。別の日の受付には書き直せません。
           </p>
           <p>取消した記録は消えません。「取消」の印と理由をつけて残り、元に戻せません。</p>
           {canPrescribe && rxSummary !== null && rxSummary.finalized + rxSummary.drafts > 0 && (

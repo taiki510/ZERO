@@ -1,0 +1,69 @@
+/* 状態のラベル（visual-design.md 5.3節）と印（5.4節）。色は補助で、文字と形（線の種類・太さ・地）で見分ける（VD-1-3）。 */
+.label,
+.mark {
+  display: inline-block;
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+  line-height: var(--zero-line-height-dense);
+  white-space: nowrap;
+}
+
+.label {
+  padding: 0 var(--zero-space-1);
+}
+
+.draftLike {
+  border-style: dashed;
+  background: var(--zero-color-draft-subtle);
+}
+
+.solid {
+  border-style: solid;
+}
+
+/* 取消・古い版：灰系の地。打ち消し線は使わない（ui-guidelines.md 4節） */
+.voidedLike {
+  background: var(--zero-color-voided-subtle);
+}
+
+.unconfirmed {
+  border-width: var(--zero-border-width-strong);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 受付の状態：細い実線の枠だけ。状態ごとに色を変えない（VD-2-7） */
+.plain {
+  border-color: var(--zero-color-border-control);
+}
+
+.mark {
+  padding: 0 var(--zero-space-2);
+  border-color: var(--zero-color-border-control);
+}
+
+.allergy {
+  border: var(--zero-border-width-strong) solid var(--zero-color-safety);
+  background: var(--zero-color-safety-subtle);
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.caution {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  background: var(--zero-color-caution-subtle);
+  color: var(--zero-color-caution);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.identity {
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.neutral {
+  border-color: var(--zero-color-border-control);
+}

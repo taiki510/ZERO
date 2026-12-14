@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
-import { Notice } from '../patients/ui'
+import { Notice } from '../ui'
 import { fetchSystemStatus, SystemStatusUnavailableError, systemStatusLabel, type SystemStatus } from '../systemStatus'
 
 type LoadState =

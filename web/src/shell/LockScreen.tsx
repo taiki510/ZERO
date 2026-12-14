@@ -6,7 +6,7 @@
 // この画面に戻る（docs/specs/web-shell.md 2.1節、authentication.md 3.3節）。
 // 「別の利用者でログインする」はログアウトのAPIでサーバーのセッションを終えてからログイン画面に移る（NFR-012 の3）。
 // 終えたことを確かめられなければ、ログイン画面に移らずに知らせる。
-import { Notice } from '../patients/ui'
+import { Notice } from '../ui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { login, type PendingUser, type Session } from '../auth/session'
 import { loginErrorMessage } from './loginMessages'

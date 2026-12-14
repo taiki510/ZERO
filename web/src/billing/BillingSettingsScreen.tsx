@@ -3,7 +3,7 @@
 // 設定のモジュール（ADR-0014）の画面ができるまでの仮の置き場所。変えるのは管理者（settings.update）で、理由を残す。
 import { useEffect, useState } from 'react'
 import { useFailureText } from '../patients/env'
-import { Notice } from '../patients/ui'
+import { Notice } from '../ui'
 import { ownerGuidance, ownerLabels } from './receiptFormat'
 import { fetchBillingSettings, putReceiptVisitOwner, type BillingSettings, type ReceiptVisitOwner } from './receiptVisitsApi'
 

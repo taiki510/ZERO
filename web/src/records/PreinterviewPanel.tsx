@@ -6,9 +6,8 @@ import { useEffect, useRef, useState } from 'react'
 import { staffName } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import type { PatientId } from '../patients/patientId'
-import { Notice } from '../patients/ui'
+import { formatDateTime, fromClinicInputValue, Notice, toClinicInputValue } from '../ui'
 import { statusLabels } from '../reception/format'
-import { formatDateTime } from './historyFormat'
 import {
   fetchMeasurementItems,
   fetchPreinterviews,
@@ -66,11 +65,9 @@ type Props = {
 
 type Loaded = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ok'; rows: readonly PreinterviewRow[] }
 
-/** datetime-local の欄の値（端末の時刻）。 */
+/** datetime-local の欄の値（日本時間。端末の時間帯で出さない。UW-4-2、#664）。 */
 function localNow(): string {
-  const d = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return toClinicInputValue(new Date()) ?? ''
 }
 
 /** 受付の予診の面。 */
@@ -132,8 +129,10 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
       setMessage({ kind: 'error', text: `${bad.name}の値が正しくありません（0以上の数字。小数は${bad.decimalPlaces}桁まで）。` })
       return
     }
-    const at = new Date(measuredAt)
-    if (Number.isNaN(at.getTime())) {
+    // 欄の値は日本時間として読む（欄に出した時刻と同じ時間帯。端末の時間帯で読まない）。
+    const tokyoAt = fromClinicInputValue(measuredAt)
+    const at = new Date(tokyoAt ?? '')
+    if (tokyoAt === null || Number.isNaN(at.getTime())) {
       setMessage({ kind: 'error', text: '測った日時が正しくありません。' })
       return
     }

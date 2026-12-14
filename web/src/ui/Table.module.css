@@ -1,0 +1,82 @@
+/* 表（visual-design.md 5.5節）。行の下に 1px の線、見出しの行は淡い地と 2px の濃い下線で上に留める。 */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-size: var(--zero-font-size-body);
+  line-height: var(--zero-line-height-dense);
+}
+
+.caption {
+  padding: 0 0 var(--zero-space-1);
+  text-align: left;
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.table th,
+.table td {
+  padding: var(--zero-table-cell-padding-y) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 数値の列：等幅の字体と数字、右ぞろえ（VD-3-1） */
+.table .numeric {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.table .noWrap {
+  white-space: nowrap;
+}
+
+.interactive {
+  cursor: pointer;
+}
+
+.interactive:hover td {
+  background: var(--zero-neutral-50);
+}
+
+/* フォーカス：行の外側に focus の枠（行の中に描く。表の線と重ねない） */
+.interactive:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+/* 選んでいる行：淡い強調の地、上下に 2px の強調の線、先頭の列に「選択中」の文字（色だけにしない） */
+.table .selected td {
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-accent);
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-accent);
+  background: var(--zero-color-accent-subtle);
+}
+
+.selectedText {
+  display: block;
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 取消の行：灰系の地と補足の色の文字。状態の列に「取消」のラベルを添える（UI-4-3） */
+.table .voided td {
+  background: var(--zero-color-voided-subtle);
+  color: var(--zero-color-text-muted);
+}
+
+.empty {
+  color: var(--zero-color-text-muted);
+}

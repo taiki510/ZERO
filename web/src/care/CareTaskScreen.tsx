@@ -6,7 +6,7 @@ import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } 
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type ApiResult } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Notice } from '../patients/ui'
+import { Notice } from '../ui'
 import { assignTask, fetchStaffCandidates, fetchTask, recordContact, type CarePatient, type ContactEntry, type PatientKey, type StaffCandidate, type TaskDetail } from './api'
 import { AssignDialog, CancelDialog, CloseDialog, RetractDialog } from './CareTaskDialogs'
 import {

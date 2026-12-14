@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { staffName, type PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
-import { PatientNumber } from '../patients/ui'
+import { PatientNumber } from '../ui'
 import { formatTime } from '../reception/format'
 import { fetchLabDue, type DueLab } from './api'
 import { contentLineOf, groupBySpecimen, orderedOnText, progressText, sortDue } from './format'

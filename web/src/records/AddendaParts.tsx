@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ForbiddenError, staffName, type PatientDetail, type StaffRef } from '../patients/api'
 import { useFailureText } from '../patients/env'
-import { Dialog, Notice } from '../patients/ui'
+import { Dialog, Notice } from '../ui'
 import { addendumBand, addendumBillingNote, liveAddendaBadge, staleVersionNote } from './addendumFormat'
 import { PatientLine, ReasonDialogFrame, ReasonField, VoidedContent } from './CorrectionParts'
 import { revealBelowHeader } from './reveal'

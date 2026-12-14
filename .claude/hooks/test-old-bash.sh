@@ -8,7 +8,7 @@
 #   2. .claude/hooks/*.sh を bash 3.2 で構文だけ読む（bash -n）
 #   3. オーナーの端末で動くフックのうち、担当・PMの周でないセッションでは何もしないもの（agent-role・agent-inbox・
 #      guard-pm-agent）が、0 で終わる
-#   4. test-guard-pm-actions.sh と test-guard-credentials.sh を bash 3.2 で回す（check-merge-ready.sh は古い bash では
+#   4. test-guard-pm-actions.sh・test-guard-credentials.sh・test-agent-role.sh を bash 3.2 で回す（check-merge-ready.sh は古い bash では
 #      「確かめられない」で止まることを確かめる）
 # 中で git と jq を Alpine の公式のリポジトリから入れる（署名つき。版は固定しない）ので、通信が要る。
 # 作業コピーは読み取り専用で渡す。
@@ -37,7 +37,7 @@ docker run --rm -v "$root:/repo:ro" -w /repo "$img" sh -euc '
   done
   echo "== 担当・PMの周でないセッションでは何もしないフックが、0 で終わる"
   in="{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls\"},\"cwd\":\"/repo\"}"
-  for c in "agent-role.sh pre" "agent-role.sh stop" "agent-inbox.sh PreToolUse" "agent-inbox.sh PostToolUse" "agent-inbox.sh Stop" "guard-pm-agent.sh"; do
+  for c in "agent-role.sh pre" "agent-role.sh stop" "agent-role.sh subagent-stop" "agent-inbox.sh PreToolUse" "agent-inbox.sh PostToolUse" "agent-inbox.sh Stop" "guard-pm-agent.sh"; do
     set -- $c
     if out="$(printf "%s" "$in" | env -u ZERO_AGENT_ROLE -u ZERO_AGENT_ID -u ZERO_PM_CYCLE ".claude/hooks/$1" ${2:-} 2>&1)" && [ -z "$out" ]; then
       echo "  通過：$c"
@@ -47,5 +47,7 @@ docker run --rm -v "$root:/repo:ro" -w /repo "$img" sh -euc '
   bash .claude/hooks/test-guard-pm-actions.sh || bad=1
   echo "== test-guard-credentials.sh（bash 3.2）"
   bash .claude/hooks/test-guard-credentials.sh || bad=1
+  echo "== test-agent-role.sh（bash 3.2）"
+  bash .claude/hooks/test-agent-role.sh || bad=1
   exit "$bad"
 '

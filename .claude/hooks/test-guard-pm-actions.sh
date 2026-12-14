@@ -5,6 +5,12 @@
 # 使い方（Linux。bash・git・jq が要る）：.claude/hooks/test-guard-pm-actions.sh
 # 終了コード：すべて通れば 0、1つでも通らなければ 1
 set -uo pipefail
+# クラウドのセッション（CLAUDE_CODE_REMOTE=true）では、check-merge-ready.sh が gh の代わり（scripts/cloud/gh-path/gh。
+# gh pr・gh issue を REST の gh api に置き換える）を PATH の先頭に置く。下の偽の gh は gh pr view などを直接受ける形なので、
+# そのままでは REST の呼び出しを受けて失敗する（2026-12-12 のクラウドの試し（#674）で、verify のこの区間の123件が落ちた）。
+# この試験は検査の判定を確かめるもので、クラウドの印を外して手元・CI と同じ形で流す。gh の代わりの働きは
+# scripts/cloud/test-gh-rest.sh が確かめる
+unset CLAUDE_CODE_REMOTE
 hooks="$(cd "$(dirname "$0")" && pwd)"
 for c in git jq; do command -v "$c" >/dev/null 2>&1 || { echo "$c がありません。" >&2; exit 1; }; done
 

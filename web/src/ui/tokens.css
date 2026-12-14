@@ -1,0 +1,98 @@
+/*
+ * 見た目の値（色・文字・余白・形）。画面の CSS は、ここにある名前（var(--zero-…)）だけで値を書く（VD-7-1）。
+ * 名前と値の正本は docs/specs/visual-design.md の7節。値は、オーナーが別の案を選ぶまで「案B 淡い地と白い面」（おすすめ案。8.1節）。
+ * 別の案を選んだら、このファイルの値だけを、その案（design/mocks/visual/tokens-a.css・tokens-c.css）の値に差し替える（名前は変えない）。
+ * 名前を足すときは visual-design.md 7節と design/mocks/visual/tokens-*.css にも同時に足す（VD-7-2）。
+ *
+ * このファイルと web/src/index.css（載せ替えが済むまで）のほかに、色・文字の大きさ・余白の値を直接書かない。
+ * web/src/ui/cssValues.test.ts が、ほかの CSS に直接の値があれば落とす（#664）。
+ * 赤系の値は --zero-color-safety と --zero-color-safety-subtle の2つだけ（VD-2-3。同じ試験が確かめる）。
+ */
+:root {
+  /* 中間色の段（灰。青みの寒色） */
+  --zero-neutral-0: #ffffff;
+  --zero-neutral-50: #f6f8fa;
+  --zero-neutral-100: #e8ecf0;
+  --zero-neutral-200: #dde3ea;
+  --zero-neutral-300: #cbd3dc;
+  --zero-neutral-500: #7b8794;
+  --zero-neutral-700: #4a5561;
+  --zero-neutral-900: #1b1f24;
+
+  /* 役割の色：地を淡い灰にし、面（パネル）を白にして区切る */
+  --zero-color-bg: var(--zero-neutral-100);
+  --zero-color-surface: var(--zero-neutral-0);
+  --zero-color-surface-muted: var(--zero-neutral-200);
+  --zero-color-text: var(--zero-neutral-900);
+  --zero-color-text-muted: var(--zero-neutral-700);
+  --zero-color-border: var(--zero-neutral-300);
+  --zero-color-border-control: var(--zero-neutral-500);
+  --zero-color-border-strong: var(--zero-neutral-700);
+  --zero-color-header-bg: var(--zero-neutral-0);
+  --zero-color-header-text: var(--zero-neutral-900);
+
+  /* 強調（主な操作・リンク・選んでいるもの） */
+  --zero-color-accent: #1c5ab8;
+  --zero-color-on-accent: #ffffff;
+  --zero-color-accent-subtle: #e3ecfa;
+  --zero-color-focus: #0b57d0;
+
+  /* 安全の印（誤り・アレルギーの印だけ。UI-8-4） */
+  --zero-color-safety: #b42318;
+  --zero-color-safety-subtle: #fdecea;
+
+  /* 知らせの補助（注意・完了） */
+  --zero-color-caution: #7a4a00;
+  --zero-color-caution-border: #a36a00;
+  --zero-color-caution-subtle: #fff3d6;
+  --zero-color-success: #1e6b34;
+  --zero-color-success-subtle: #e8f4ec;
+
+  /* 状態の補助（文字のラベルに添えるだけ。UI-4-1） */
+  --zero-color-draft-subtle: #fff4c2;
+  --zero-color-voided-subtle: #e4e4e4;
+
+  /* 押せない */
+  --zero-color-disabled-bg: var(--zero-neutral-100);
+  --zero-color-disabled-text: var(--zero-neutral-700);
+
+  /* 文字 */
+  --zero-font-sans: "Noto Sans JP", "Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+  --zero-font-mono: "Consolas", "Cascadia Mono", "Menlo", "DejaVu Sans Mono", "BIZ UDGothic", "Noto Sans Mono CJK JP", monospace;
+  --zero-font-size-sub: 14px;
+  --zero-font-size-body: 16px;
+  --zero-font-size-heading-3: 16px;
+  --zero-font-size-heading-2: 18px;
+  --zero-font-size-heading-1: 20px;
+  --zero-font-size-patient-name: 24px;
+  --zero-font-weight-regular: 400;
+  --zero-font-weight-bold: 700;
+  --zero-line-height-body: 1.5;
+  --zero-line-height-dense: 1.35;
+
+  /* 余白の刻み（4px を1刻み） */
+  --zero-space-half: 2px;
+  --zero-space-1: 4px;
+  --zero-space-2: 8px;
+  --zero-space-3: 12px;
+  --zero-space-4: 16px;
+  --zero-space-5: 24px;
+  --zero-space-6: 32px;
+
+  /* 形 */
+  --zero-radius-control: 4px;
+  --zero-radius-panel: 8px;
+  --zero-border-width: 1px;
+  --zero-border-width-strong: 2px;
+  --zero-focus-width: 3px;
+  --zero-focus-offset: 1px;
+  --zero-control-height: 32px;
+  --zero-control-padding-x: 12px;
+  --zero-control-height-small: 28px;
+  --zero-indicator-width: 4px;
+  --zero-table-cell-padding-y: 4px;
+  --zero-panel-gap: 8px;
+  --zero-shadow-panel: 0 1px 2px rgb(27 31 36 / 0.12);
+  --zero-shadow-dialog: 0 4px 16px rgb(27 31 36 / 0.25);
+  --zero-color-backdrop: rgb(0 0 0 / 0.4);
+}

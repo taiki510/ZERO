@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { fetchActiveLinks, fetchReviews, fieldLabels, staffName, type IdentityRow, type LinkListItem, type ReviewItem } from './api'
 import { formatBirth, formatDateTime, formatPatientNumber, sexLabels } from './format'
 import { identityText, useFailureText } from './env'
-import { Notice } from './ui'
+import { Notice } from '../ui'
 
 type Open = (row: IdentityRow) => void
 

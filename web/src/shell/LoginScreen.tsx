@@ -1,6 +1,6 @@
 // ログイン画面（NFR-001・NFR-002 の画面側、#93・#83）。認証の処理そのものはサーバー（#83）。
 // 入力は医療機関コード・利用者ID・パスワード・ワンタイムコード（認証アプリの6桁）。
-import { Notice } from '../patients/ui'
+import { Notice } from '../ui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { login, PasswordChangeRequiredError, type PendingUser, type Session } from '../auth/session'
 import { loginErrorMessage } from './loginMessages'
