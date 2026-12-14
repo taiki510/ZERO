@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 
@@ -8,11 +9,12 @@ namespace Zero.Api.Tests.BillingLink;
 /// 設計は docs/specs/diseases.md 15.7、ADR-0048 の決定4（ADR-0041 の決定3 を病名に広げる）、15.12 の DZ-40・DZ-42。危険事象：HZ-127・HZ-138・HZ-156・HZ-306。
 /// 設計メモが決めていなくて推測した点：
 /// E1 中途データの状態（GET …/billing-submissions の medicalData）に cancelledDiseaseCount（整数）が並ぶ（15.7 の4。resendRequired と同じ所）。
+/// E2 取消の前の読みの sentEncounters の各要素は encounterId・serviceDate（Issue470DiseaseCancelBase の C2 と同じ）。serviceDate は他の日付と同じ "yyyy-MM-dd" の文字列。
 /// </summary>
 [Trait("Status", "Pending")]
 public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
 {
-    private static async Task CancelDiseaseApiAsync(Ready467 r, string diseaseId, string versionId, string? encounterId = null)
+    private static async Task<JsonNode> CancelDiseaseApiAsync(Ready467 r, string diseaseId, string versionId, string? encounterId = null)
     {
         var response = await r.S.Physician.PostAsync($"/api/diseases/{diseaseId}/cancel", new JsonObject
         {
@@ -22,6 +24,7 @@ public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"病名の取消が {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Ct)}");
         var json = (await JsonOf(response))!;
         Assert.DoesNotContain(T2dmName, json.ToJsonString(), StringComparison.Ordinal);
+        return json;
     }
 
     [Fact]
@@ -56,6 +59,115 @@ public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
         Assert.Equal(1L, await AdminCountAsync("SELECT count(*) FROM billing_link.submission_disease_item WHERE submission_id = @s AND disease_version_id = @v",
             ("s", g2), ("v", Guid.Parse(kept.VersionId))));
         AssertParts(await ChangedPartsAsync(r.R4), "新しい世代の受理の後");
+    }
+
+    // ---------- DZ-40・DZ-45 (b)・DZ-38：版が2つの受付にまたがる病名を、両方で送った後に取消す（HZ-156 の (a)。#767 の実装前の確かめの1・2） ----------
+
+    /// <summary>2つの受付で送った病名の場面（<see cref="SentOnTwoEncountersAsync"/>）。</summary>
+    private sealed record SentOnTwo(Ready467 E1, Ready467 E2, string DiseaseId, string Version1, string Version2, string Md1, string Md2, string OtherDiseaseId,
+        string OtherVersion);
+
+    /// <summary>
+    /// 同じ患者の同じ日の2つの受付で、1つの病名 D の版を別々に送った場面。
+    /// E1（内科）で D（2型糖尿病）の版1を付けて記録を確定し（診察終了）、中途データを送る。E2（糖尿病内科。同じ日・同じ診療科の2つ目の受付は来院を送れないため。HZ-107）で
+    /// D に転帰を付け（版2）、別の病名 H（本態性高血圧症の疑い。E2 だけで付けて送る）を付けて記録を確定し、中途データを送る。どちらの受付も処方を1つ送る（取消の後も送り直すものが残る）。
+    /// </summary>
+    private async Task<SentOnTwo> SentOnTwoEncountersAsync()
+    {
+        var e1 = await Ready467Async(diseases: x => [T2dmPrimary(x)]);
+        var (d, v1) = e1.Diseases.Single();
+        var md1 = await SendMdIdAsync(e1);
+        string? v2 = null;
+        var e2 = await Ready467Async(setup: e1.S, patient: (e1.PatientId, e1.R.Number), department: e1.S.Diabetes, diseases: x => [HtnSuspected(x)],
+            onEncounter: async (s, dm, pid, e, _) => v2 = await ChangeDiseaseOkAsync(s, d, pid, e, v1, "outcome",
+                DiseaseBody(Coded(dm, T2dm), [Mod(dm, ModAcute), Mod(dm, ModPostOp)], primary: true, outcome: "discontinued", outcomeOn: "2025-10-01")));
+        var md2 = await SendMdIdAsync(e2);
+        var (h, hv) = e2.Diseases.Single();
+
+        // 前提：それぞれの受付の送った明細に、その受付で確定した D の版が入っている（E1 は版1、E2 は版2）。E2 で版2を確定しても E1 の集まりと印は変わらない（4.4）
+        Assert.Equal(new[] { Guid.Parse(v1) }, await ListedVersionIdsAsync(e1.S.Tenant, e1.EncounterId));
+        Assert.Equal(new[] { Guid.Parse(v2!), Guid.Parse(hv) }.Order().ToArray(), await ListedVersionIdsAsync(e1.S.Tenant, e2.EncounterId));
+        Assert.Contains(await DiseaseItemRowsAsync(e1.EncounterId), x => x.VersionId == Guid.Parse(v1));
+        Assert.Contains(await DiseaseItemRowsAsync(e2.EncounterId), x => x.VersionId == Guid.Parse(v2!));
+        AssertParts(await ChangedPartsAsync(e1.R4), "E1 を送り、E2 で版2を確定して送った後の E1");
+        AssertParts(await ChangedPartsAsync(e2.R4), "E2 を送った直後");
+        return new SentOnTwo(e1, e2, d, v1, v2!, md1, md2, h, hv);
+    }
+
+    private Task<long> SentItemsOfDiseaseAsync(string submissionId, string diseaseId) =>
+        AdminCountAsync("SELECT count(*) FROM billing_link.submission_disease_item WHERE submission_id = @s AND disease_id = @d",
+            ("s", Guid.Parse(submissionId)), ("d", Guid.Parse(diseaseId)));
+
+    [Fact]
+    [Trait("Req", "REQ-406-13")]
+    [Trait("Req", "REQ-406-15")]
+    [Trait("Hazard", "HZ-156")]
+    [Trait("Hazard", "HZ-127")]
+    public async Task DZ40_REQ406_13_cancelling_a_disease_whose_versions_were_sent_on_two_encounters_marks_each_drops_each_sent_version_from_list_async_and_no_new_generation_sends_it()
+    {
+        // 誤った実装（NotCancelledCondition を病名の単位でなく、取消した版 cancelled_version_id の単位で書く）では、E1 の版1が ListAsync(E1) に残り、E1 に印が付かず、
+        // E1 の新しい世代で取消した病名の版1が送られる（15.6 の S = S0 − C、15.7 の1）
+        var x = await SentOnTwoEncountersAsync();
+
+        await CancelDiseaseApiAsync(x.E2, x.DiseaseId, x.Version2); // 今の版（版2）を、診察終了の E2 から取消す
+
+        Assert.Empty(await ListedVersionIdsAsync(x.E1.S.Tenant, x.E1.EncounterId)); // E1 の S0 = {版1}、C = {版1}
+        Assert.Equal(new[] { Guid.Parse(x.OtherVersion) }, await ListedVersionIdsAsync(x.E1.S.Tenant, x.E2.EncounterId)); // E2 の S0 = {版2, H}、C = {版2}
+        foreach (var (r, md, label) in new[] { (x.E1, x.Md1, "E1（版1を送った受付）"), (x.E2, x.Md2, "E2（版2を送った受付）") })
+        {
+            AssertParts(await ChangedPartsAsync(r.R4), $"{label}：取消の後", "diseases");
+            var medicalData = await ScreenMdStateAsync(r.S.Clerk, r.EncounterId);
+            Assert.True((int?)medicalData!["cancelledDiseaseCount"] == 1, $"{label}：cancelledDiseaseCount が 1 でない：{medicalData.ToJsonString()}");
+
+            var sameGeneration = await SendMdAsync(r.R);
+            Assert.Equal(HttpStatusCode.Conflict, sameGeneration.StatusCode);
+            Assert.Equal("urn:zero:problem:source-changed-since-submission", await ProblemTypeAsync(sameGeneration));
+
+            Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(r.R4, md)).StatusCode); // 処方が残るので「送り直すものなし」ではない
+            var state = await StateAsync(await ReplaceMdAsync(r.R4, md), HttpStatusCode.OK);
+            Assert.True(Status(state) is "accepted" or "accepted_with_warning", $"{label}：新しい世代が受理にならない：{state.ToJsonString()}");
+            Assert.True(await SentItemsOfDiseaseAsync(SubmissionIdOf(state), x.DiseaseId) == 0, $"{label}：新しい世代で取消した病名の版が送られた");
+            AssertParts(await ChangedPartsAsync(r.R4), $"{label}：新しい世代の受理の後");
+        }
+
+        // 取消していない H は E2 の新しい世代で送られ続ける
+        var g2 = (await MdGenerationsAsync(x.E2.EncounterId))[^1];
+        Assert.Equal(1L, await SentItemsOfDiseaseAsync(g2, x.OtherDiseaseId));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-406-19")]
+    [Trait("Req", "REQ-406-13")]
+    [Trait("Hazard", "HZ-152")]
+    [Trait("Hazard", "HZ-156")]
+    public async Task DZ45_DZ38_REQ406_19_13_the_preview_lists_each_encounter_that_sent_a_version_with_its_service_date_and_the_cancel_response_counts_them()
+    {
+        // 口 IDiseaseSubmissionFacts がいつも空を返す実装（黙って「送った受付なし」と示す。15.4）や、病名の版でなく患者の送った受付を返す実装を落とす
+        var x = await SentOnTwoEncountersAsync();
+        var serviceDate = x.E1.R.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        var preview = await PreviewOkAsync(x.E2, x.DiseaseId, x.E2.EncounterId);
+        var sent = preview["sentEncounters"]!.AsArray();
+        Assert.Equal(new[] { x.E1.EncounterId, x.E2.EncounterId }.Order(StringComparer.Ordinal).ToArray(),
+            sent.Select(e => (string)e!["encounterId"]!).Order(StringComparer.Ordinal).ToArray());
+        Assert.All(sent, e => Assert.Equal(serviceDate, (string?)e!["serviceDate"]));
+        Assert.Equal(0L, await AdminCountAsync("SELECT count(*) FROM orders.disease_cancellation WHERE disease_id = @d", ("d", Guid.Parse(x.DiseaseId)))); // 読むだけ
+
+        // E2 だけで付けて送った H の送った受付は E2 だけ（同じ患者の E1 も中途データを送っているが、H の版を送っていない）
+        var other = await PreviewOkAsync(x.E2, x.OtherDiseaseId, x.E2.EncounterId);
+        Assert.Equal(new[] { x.E2.EncounterId }, other["sentEncounters"]!.AsArray().Select(e => (string)e!["encounterId"]!).ToArray());
+
+        var cancelled = await CancelDiseaseApiAsync(x.E2, x.DiseaseId, x.Version2);
+        Assert.True((int?)cancelled["sentEncounterCount"] == 2, $"取消の応答の sentEncounterCount が 2 でない：{cancelled.ToJsonString()}");
+    }
+
+    private static async Task<JsonNode> PreviewOkAsync(Ready467 r, string diseaseId, string encounterId)
+    {
+        var response = await r.S.Physician.GetAsync($"/api/diseases/{diseaseId}/cancellation-preview?encounterId={encounterId}");
+        var text = await response.Content.ReadAsStringAsync(Ct);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"取消の前の読みが {(int)response.StatusCode}: {text}");
+        Assert.Equal(encounterId, (string?)JsonNode.Parse(text)!["encounterId"]);
+        return JsonNode.Parse(text)!;
     }
 
     [Fact]
