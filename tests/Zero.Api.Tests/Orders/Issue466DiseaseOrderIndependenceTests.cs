@@ -18,7 +18,8 @@ namespace Zero.Api.Tests.Orders;
 ///  I5 取消した病名に版が増えない。病名ごとの取消は高々1つ（#470。diseases.md 15.12 の DZ-25 に足したもの）。
 /// 列には「記録の確定 → その受付に付ける（409）」と「診察終了した受付で付けた病名を、同じ患者の別の開いた受付で変える」を、種によらず必ず1回ずつ差し込む（11.1）。
 /// #470 で操作の列に「取消（正しい版・古い版・別の患者の受付から）」を足し、「取消の後の転帰（409 disease-cancelled）」と
-/// 「診察終了の受付の病名を、同じ患者の別の受付から取消す」を必ず1回ずつ差し込む。
+/// 「診察終了の受付の病名を、同じ患者の別の受付から取消す」を必ず1回ずつ差し込む。差し込みの前提（診察終了の受付で付けた、取消していない病名など）がなければ
+/// その場で作り、黙って飛ばさない。終わりに、4つの差し込みがその種で起きたことを確かめる。
 /// 落ちたら種と操作の列（種類と順だけ。病名の文字は出さない）を出す。
 /// </summary>
 public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
@@ -69,6 +70,7 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
         var random = new Random(seed);
         var log = new StringBuilder().AppendLine(CultureInfo.InvariantCulture, $"種 {seed}");
         var counter = 0;
+        var forced = new HashSet<string>(); // 起きた差し込み（種によらず4つとも起きることを終わりに確かめる）
         const int Steps = 40;
         const int ForcedFinishThenAdd = 12;
         const int ForcedChangeAfterFinish = 25;
@@ -112,6 +114,21 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
             open[k].Remove(encounter);
             finishedOf[encounter] = k;
             finished[encounter] = (await ListForBillingAsync(s.Tenant, encounter)).Select(x => (x.DiseaseId, x.FingerprintWithoutIsCurrent)).ToArray();
+        }
+
+        // 診察終了の受付で付けた、取消していない病名を返す。なければ（種によっては、乱数の取消で全部取消された・まだ診察終了の受付で付けていない）、
+        // 患者 k の開いた受付で病名を付けてその受付を診察終了にし、前提を作る。差し込みを黙って飛ばさないため（diseases.md 11.1・15.12 の DZ-25「必ず1回ずつ」）
+        async Task<Model> FinishedDiseaseAsync(int k, int step, string label)
+        {
+            var found = diseases.FirstOrDefault(x => !x.Cancelled && finished.ContainsKey(x.CreatedEncounter));
+            if (found is not null) return found;
+            log.AppendLine(CultureInfo.InvariantCulture, $"{step}: 差し込み {label} の前提を作る（AddOwn→FinishRecord） k={k}");
+            await AddAsync(k);
+            var created = diseases[^1];
+            await FinishAsync(k);
+            Assert.True(finished.ContainsKey(created.CreatedEncounter));
+            await CheckAsync();
+            return created;
         }
 
         async Task CancelOkAsync(Model d, string encounter)
@@ -162,6 +179,7 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
                     Assert.Equal(HttpStatusCode.Conflict, add.StatusCode);
                     Assert.Equal(ProblemOf("encounter-examination-finished"), await ProblemTypeAsync(add));
                     Assert.Equal(before, await SnapshotAsync());
+                    forced.Add("FinishThenAdd");
                     await CheckAsync();
                     continue;
                 }
@@ -169,16 +187,10 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
                 if (step == ForcedChangeAfterFinish)
                 {
                     // 診察終了した受付で付けた病名を、同じ患者の別の開いた受付で変える（finished の ListAsync の集合と中身は変わらない）
-                    var d = diseases.FirstOrDefault(x => !x.Cancelled && finished.ContainsKey(x.CreatedEncounter));
-                    if (d is null)
-                    {
-                        // 診察終了の受付で付けた病名がすべて取消された（#470 で足した取消の操作による）。差し込みは次の手順の乱数の操作に任せる
-                        log.AppendLine(CultureInfo.InvariantCulture, $"{step}: 差し込み ChangeAfterFinish（対象がすべて取消済み）");
-                        continue;
-                    }
-
+                    var d = await FinishedDiseaseAsync(k, step, "ChangeAfterFinish");
                     log.AppendLine(CultureInfo.InvariantCulture, $"{step}: 差し込み ChangeAfterFinish k={d.Patient}");
                     await ChangeAsync(d, "outcome");
+                    forced.Add("ChangeAfterFinish");
                     await CheckAsync();
                     continue;
                 }
@@ -186,14 +198,14 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
                 if (step == ForcedCancelFinishedFromAnother)
                 {
                     // 診察終了の受付で付けた病名を、同じ患者の別の開いた受付から取消す（S = S0 − C。#470）
-                    var d = diseases.FirstOrDefault(x => !x.Cancelled && finished.ContainsKey(x.CreatedEncounter));
-                    if (d is not null)
-                    {
-                        log.AppendLine(CultureInfo.InvariantCulture, $"{step}: 差し込み CancelFinishedFromAnother k={d.Patient}");
-                        await CancelOkAsync(d, await OpenEncounterAsync(d.Patient));
-                        await CheckAsync();
-                        continue;
-                    }
+                    var d = await FinishedDiseaseAsync(k, step, "CancelFinishedFromAnother");
+                    log.AppendLine(CultureInfo.InvariantCulture, $"{step}: 差し込み CancelFinishedFromAnother k={d.Patient}");
+                    var from = await OpenEncounterAsync(d.Patient);
+                    Assert.NotEqual(d.CreatedEncounter, from); // 別の受付から取消す
+                    await CancelOkAsync(d, from);
+                    forced.Add("CancelFinishedFromAnother");
+                    await CheckAsync();
+                    continue;
                 }
 
                 if (step == ForcedChangeAfterCancel)
@@ -219,6 +231,7 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
                     Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
                     Assert.Equal(ProblemOf("disease-cancelled"), await ProblemTypeAsync(refused));
                     Assert.Equal(before, await SnapshotAsync());
+                    forced.Add("ChangeAfterCancel");
                     await CheckAsync();
                     continue;
                 }
@@ -336,6 +349,12 @@ public sealed class Issue466DiseaseOrderIndependenceTests : DiseasesTestBase
 
                 await CheckAsync();
             }
+
+            // 必ず1回ずつの差し込みが、この種で4つとも起きた
+            Assert.Contains("FinishThenAdd", forced);
+            Assert.Contains("ChangeAfterFinish", forced);
+            Assert.Contains("CancelFinishedFromAnother", forced);
+            Assert.Contains("ChangeAfterCancel", forced);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
