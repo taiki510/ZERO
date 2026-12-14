@@ -444,6 +444,8 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
     [InlineData("no8_cancelled_before_the_request_was_created", "orders.time_out_of_order")]
     [InlineData("no9_accepted_before_the_request_was_created", "orders.time_out_of_order")]
     [InlineData("no10_version_finalized_before_the_request_was_created", "orders.time_out_of_order")]
+    [InlineData("no11_version_2_added_to_an_uncancelled_request_without_a_draft", "orders.version_without_draft")]
+    [InlineData("no12_draft_left_open_while_its_version_exists", "orders.version_without_draft")]
     // (V) 値の形（NQ4）
     [InlineData("nv1_version_purpose_with_control_character", "value.invalid")]
     [InlineData("nv2_draft_cautions_1001_characters", "value.invalid")]
@@ -622,6 +624,38 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
                     var created = RequestOf(x.N2)["createdAt"];
                     return ([VersionFile], Edit(f, VersionFile, r => (string?)r["id"] == x.V2, r => r["finalizedAt"] = Shift(created, -10)), "finalizedAt", []);
                 }
+
+            case "no11_version_2_added_to_an_uncancelled_request_without_a_draft":
+                {
+                    // 取り消していない N2（確定・受け付けていない）に、版1を置き換える版2（訂正の版の形。DB の CHECK・外部キーは通る形）を足し、取消は足さない。
+                    // 依頼には訂正の流れがなく（lab-orders-and-nutrition-requests.md 3.5）、下書きは CHECK (version_number = 1) なので、版2を指す下書きはありえない。
+                    // 入れば取り込み先で版2が「今の確定版」になり、医師が確定していない目的が管理栄養士の一覧と依頼を開いた画面に出る（HZ-304 の依頼版。no6 は取り消した依頼だけ）
+                    var v1 = RowsOf(f, VersionFile).Single(r => (string?)r["id"] == x.V2);
+                    var v2Id = Guid.NewGuid().ToString();
+                    const string purpose = "架空の依頼の目的（確定していない版2）";
+                    var line = 0;
+                    Rewrite(f, VersionFile, rows =>
+                    {
+                        var v2 = v1.DeepClone().AsObject();
+                        v2["id"] = v2Id;
+                        v2["versionNumber"] = 2;
+                        v2["supersedesVersionId"] = x.V2;
+                        v2["correctionReason"] = "架空の訂正の理由";
+                        v2["purpose"] = purpose;
+                        v2["finalizeRequestId"] = Guid.NewGuid().ToString();
+                        v2["finalizedAt"] = Shift(v1["finalizedAt"], 10);
+                        rows.Add(v2);
+                        line = rows.Count;
+                        return rows;
+                    });
+                    return ([VersionFile], line, null, [v2Id, purpose]);
+                }
+
+            case "no12_draft_left_open_while_its_version_exists":
+                // N2 の版はそのままで、その版を指す下書きの finalizedVersionId を空にした（開いた下書きのまま。受付 eB は診察終了でない）。
+                // 下書きの行があるかだけを見る実装を落とす（no4 は下書きの行を消す形だけ）。入れば、確定済みとして一覧に出る依頼に開いた下書きが残る
+                Edit(f, DraftFile, r => (string?)r["nutritionRequestId"] == x.N2, r => r["finalizedVersionId"] = null);
+                return ([VersionFile, DraftFile], null, null, []);
 
             case "nv1_version_purpose_with_control_character":
                 {
