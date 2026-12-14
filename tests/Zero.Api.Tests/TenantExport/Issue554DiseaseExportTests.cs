@@ -1069,7 +1069,8 @@ public sealed class Issue554DiseaseExportTests : TenantExportTestBase
         var folder = await ExportOkAsync(s.Tenant);
 
         // (4) 乱数で選んだ病名の患者を、もう1人にそろえて書き換えた書き出しは拒まれる（別の取り込み先で）
-        var rows = RowsOf(folder, DiseaseFile);
+        // 選ぶのは、この列の2人の患者の病名だけ（基本の場面には、#470 で別の患者 p4 の取消した病名がある。その病名を選ぶと「もう1人」が決まらない）
+        var rows = RowsOf(folder, DiseaseFile).Where(r => patients.Contains((string)r["patientId"]!)).ToList();
         var victim = rows[random.Next(rows.Count)];
         var victimId = (string)victim["id"]!;
         var otherPatient = patients.Single(p => p != (string)victim["patientId"]!);
