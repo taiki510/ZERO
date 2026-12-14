@@ -146,11 +146,17 @@
   flex: none;
 }
 
+/*
+ * 記録の状態と診療の日時の行。文字は状態のラベル・時刻の段（14px。visual-design.md 3.2節の sub）にし、1366 の幅では
+ * 「記録：まだありません（書き始めると下書きを保存します）」と診療の日時を1行に収める。2行に折り返すと、診察を始めた直後に
+ * SOAP の A・P の欄が記録の面の下端で切れる（V-02。PR #779 の動作確認の必須1）。
+ */
 .recordHead {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--zero-space-1) var(--zero-space-4);
+  font-size: var(--zero-font-size-sub);
   line-height: var(--zero-line-height-dense);
 }
 

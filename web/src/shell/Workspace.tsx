@@ -296,7 +296,19 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     [onUnauthorized, onForbidden],
   )
 
-  /** 開いている患者を閉じる。帯2の切り替えの知らせも消す（開いていない患者の氏名を帯2に残さない。UI-3-7）。 */
+  /**
+   * 受付の画面（診察・予診・会計連携）のうち、その受付のものだけを残し、ほかの受付のものを捨てる（null なら全部捨てる）。
+   * 左の列の「この受付」の下には、いつも1つの受付の画面だけが並ぶようにする。同じ患者の別の受付（午前の受付と午後の再受付など）の
+   * 画面が「この受付」に混ざり、別の受付の診察画面に書けてしまうことを防ぐ（HZ-101・HZ-113。PR #779 の臨床安全の必須1）。
+   */
+  const keepEncounterScreens = useCallback((encounterId: string | null) => {
+    const keep = <T extends { encounterId: string }>(s: T | null): T | null => (s !== null && s.encounterId === encounterId ? s : null)
+    setExam(keep)
+    setPreinterview(keep)
+    setBilling(keep)
+  }, [])
+
+  /** 開いている患者を閉じる。帯2の切り替えの知らせも消す（開いていない患者の氏名を帯2に残さない。UI-3-7）。受付の画面も捨てる。 */
   const closePatient = useCallback(() => {
     generation.current++
     pendingOpen.current = null
@@ -304,14 +316,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setOpening(null)
     setOpened(null)
     setBannerNotice(null)
-  }, [])
+    keepEncounterScreens(null)
+  }, [keepEncounterScreens])
 
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
   const openPatient = useCallback(
     async (
       patientId: PatientId,
       identity: string,
-      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string } },
+      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string }; encounterId?: string },
     ): Promise<boolean> => {
       const mine = ++generation.current
       pendingOpen.current = mine
@@ -355,6 +368,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`患者を切り替えました：${result.detail.name}`)
           return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail, token }
         })
+        // 開き直したら、受付の画面は、これから開く受付のものだけを残す（受付を名指ししない開き方なら全部捨てる。同じ患者の開き直しでも）。
+        keepEncounterScreens(after?.encounterId ?? null)
         setNotices(after?.notices ?? [])
         setCompare(after?.compare ?? false)
         // 結び付ける予約は、開いた患者が予約の患者と同じときだけ渡す（違えば渡さない。サーバーも 409 で止める）。
@@ -366,7 +381,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (pendingOpen.current === mine) pendingOpen.current = null
       }
     },
-    [loadDetail],
+    [loadDetail, keepEncounterScreens],
   )
 
   // ロックを解いた後など、このタブが覚えている患者を、覚えている理由で読み直す。
@@ -590,7 +605,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 受付一覧の行から診察画面を開く（14.2節）：患者を開く口をそのまま通し、開けたらその受付の診察画面にする。 */
   const openExam = (row: EncounterRow) => {
     guard(() => {
-      void openPatient(row.patientId, identityText(row)).then((ok) => {
+      void openPatient(row.patientId, identityText(row), { encounterId: row.encounterId }).then((ok) => {
         if (!ok) return
         setExam({ encounterId: row.encounterId, patientId: row.patientId })
         setExamDirty(false)
@@ -602,7 +617,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 受付一覧の行から予診の画面を開く（#531）：患者を開く口をそのまま通し、開けたらその受付の予診の面にする。 */
   const openPreinterview = (row: EncounterRow) => {
     guard(() => {
-      void openPatient(row.patientId, identityText(row)).then((ok) => {
+      void openPatient(row.patientId, identityText(row), { encounterId: row.encounterId }).then((ok) => {
         if (!ok) return
         setPreinterview({ encounterId: row.encounterId, patientId: row.patientId })
         setView('preinterview')
@@ -613,7 +628,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 受付一覧の行から会計連携を開く（14.2節）：患者を開く口をそのまま通し、開けたらその受付の会計連携（画面B）にする。 */
   const openBilling = (row: EncounterRow) => {
     guard(() => {
-      void openPatient(row.patientId, identityText(row)).then((ok) => {
+      void openPatient(row.patientId, identityText(row), { encounterId: row.encounterId }).then((ok) => {
         if (!ok) return
         setBilling({ encounterId: row.encounterId, patientId: row.patientId })
         setView('billing')
@@ -652,7 +667,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     if (zp === null || encounterId === null) return
     const identity = `患者ID ${formatPatientNumber(zp.patientNumber)}  ${zp.name}  ${zp.nameKana}  ${formatBirth(zp.birthDate)}`
     guard(() => {
-      void openPatient(zp.patientId, identity).then((ok) => {
+      void openPatient(zp.patientId, identity, { encounterId }).then((ok) => {
         if (!ok) return
         setBilling({ encounterId, patientId: zp.patientId })
         setView('billing')
@@ -799,6 +814,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       </li>
     ) : null
   // 開いている患者の組の、受付の画面（帯2の患者の受付だけ。別の患者の受付は出さない。UI-3-7。experience-design.md 3.3）。
+  // 3つは keepEncounterScreens でいつも同じ1つの受付のものだけになる（別の受付の画面は開いたときに捨てる）。
   const examHere = opened !== null && exam !== null && exam.patientId === opened.ref.patientId
   const preinterviewHere = opened !== null && preinterview !== null && preinterview.patientId === opened.ref.patientId
   const billingHere = opened !== null && billing !== null && billing.patientId === opened.ref.patientId
@@ -978,6 +994,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   }}
                   onOpenBilling={(encounterId) => {
                     if (opened === null) return
+                    keepEncounterScreens(encounterId)
                     setBilling({ encounterId, patientId: opened.ref.patientId })
                     setView('billing')
                   }}
@@ -1154,7 +1171,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   encounterId={billing.encounterId}
                   patient={opened.detail}
                   onBack={() => go('reception')}
-                  onOpenEncounter={(encounterId) => setBilling({ encounterId, patientId: opened.ref.patientId })}
+                  onOpenEncounter={(encounterId) => {
+                    // 会計連携の中で別の受付に移ったら、前の受付の診察・予診の画面を「この受付」に残さない
+                    keepEncounterScreens(encounterId)
+                    setBilling({ encounterId, patientId: opened.ref.patientId })
+                  }}
                 />
               ) : (
                 denied

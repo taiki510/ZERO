@@ -903,42 +903,50 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const showEditor = draft.recordId !== null || records.finalizedVersions.length === 0 || composingNew
   const lastFinalized = records.finalizedVersions.at(-1)
   const encounterLine = `本日 ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}　担当 ${staffName(encounter.attendingPhysician)}　${visitKindLabels[encounter.visitKind]}`
-  // 書き直しの入口と段W1（16.7）。この受付にまだ記録がない（確定した記録も自分の下書きもない）ときは4欄の上に出し、
-  // P1 の受付を開いた直後に見える位置で押せるようにする。記録があるときは「この受付の確定した記録」の下。
+  // 書き直しの入口と段W1（16.7）。この受付にまだ記録がない（確定した記録も自分の下書きもない）ときは、入口を確定の帯に出し、
+  // P1 の受付を開いた直後に見える位置で押せるようにする。開いた段W1 は4欄の上に出す。記録があるとき・書き始めたときは「この受付の確定した記録」の下。
+  // 入口を4欄の上に置かないのは、1366×660／768 で記録の面の4欄（各3行・4行以上。V-02）を区画の中に収めるため（PR #779 の動作確認の必須1）。
   const rewriteAtTop = records.finalizedVersions.length === 0 && draft.recordId === null && !composingNew
-  const rewriteBlock =
-    started && block === null && encounter.status !== 'cancelled' ? (
-      <>
-        <p>
-          <button
-            type="button"
-            ref={rewriteEntryRef}
-            disabled={draft.recordId !== null || dirty || rewriteOpen}
-            onClick={() => {
-              rewriteRequestId.current = newRequestId()
-              setRewriteOpen(true)
-            }}
-          >
-            取消した記録を写して書き直す
-          </button>
-          {(draft.recordId !== null || dirty) && <span className="field-hint">書きかけの下書きがあるため写せません。下書きを確定するか破棄してから写してください</span>}
-        </p>
-        {rewriteOpen && (
-          <RewritePanel
-            encounterId={encounterId}
-            patient={patient}
-            encounterLine={encounterLine}
-            serviceDate={formatDateOf(encounter.acceptedAt)}
-            sending={rewriteSending}
-            onCopy={(id) => void copyForRewrite(id)}
-            onClose={() => {
-              setRewriteOpen(false)
-              window.setTimeout(() => rewriteEntryRef.current?.focus(), 0)
-            }}
-          />
-        )}
-      </>
+  const rewriteAvailable = started && block === null && encounter.status !== 'cancelled'
+  /** 入口を確定の帯に出すとき（書き始めて書きかけになったら、理由の文と一緒に4欄の下へ移す。開いている段W1 は動かさない）。 */
+  const rewriteInBar = rewriteAvailable && rewriteAtTop && (rewriteOpen || !dirty)
+  const rewriteEntryButton = (
+    <button
+      type="button"
+      ref={rewriteEntryRef}
+      disabled={draft.recordId !== null || dirty || rewriteOpen}
+      onClick={() => {
+        rewriteRequestId.current = newRequestId()
+        setRewriteOpen(true)
+      }}
+    >
+      取消した記録を写して書き直す
+    </button>
+  )
+  const rewritePanel =
+    rewriteAvailable && rewriteOpen ? (
+      <RewritePanel
+        encounterId={encounterId}
+        patient={patient}
+        encounterLine={encounterLine}
+        serviceDate={formatDateOf(encounter.acceptedAt)}
+        sending={rewriteSending}
+        onCopy={(id) => void copyForRewrite(id)}
+        onClose={() => {
+          setRewriteOpen(false)
+          window.setTimeout(() => rewriteEntryRef.current?.focus(), 0)
+        }}
+      />
     ) : null
+  const rewriteBlock = rewriteAvailable ? (
+    <>
+      <p>
+        {rewriteEntryButton}
+        {(draft.recordId !== null || dirty) && <span className="field-hint">書きかけの下書きがあるため写せません。下書きを確定するか破棄してから写してください</span>}
+      </p>
+      {rewritePanel}
+    </>
+  ) : null
 
   const recordStateText =
     !showEditor && lastFinalized !== undefined
@@ -1113,7 +1121,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               </Notice>
             ))}
 
-            {rewriteAtTop && rewriteBlock}
+            {rewriteInBar && rewritePanel}
 
             {block?.kind === 'conflict' ? (
               <ConflictView
@@ -1272,7 +1280,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                   確定した記録は書き換わりません。直すときは［訂正する］、別の患者に書いたときは［取消にする］を使います。
                 </p>
               )}
-              {!rewriteAtTop && rewriteBlock}
+              {!rewriteInBar && rewriteBlock}
             </section>
 
           </section>
@@ -1294,6 +1302,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               {save.kind === 'saved' && !dirty && `保存しました（${formatTime(save.at)}）`}
               {save.kind === 'failed' && save.message}
             </span>
+            {rewriteInBar && rewriteEntryButton}
             {draft.recordId !== null && (
               <button type="button" disabled={block !== null || confirm !== null} onClick={() => setDiscardOpen({ sending: false, error: null })}>
                 下書きを破棄する

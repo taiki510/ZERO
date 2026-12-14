@@ -188,14 +188,17 @@ describe('画面C1：取消（REQ-323 の1、HZ-118）', () => {
 })
 
 describe('段W1：書き直し（REQ-323 の4、16.7）', () => {
-  it('REQ-323-4：記録がない受付では入口を4欄の上に出し、開いた段の一覧の1行目にフォーカスを置く（キーボードで選べる）。やめるとフォーカスは入口に戻る', async () => {
+  it('REQ-323-4：記録がない受付では入口を確定の帯に出し（開いた直後に見える。4欄を押し下げない。V-02）、開いた段は4欄の上に出して一覧の1行目にフォーカスを置く（キーボードで選べる）。やめるとフォーカスは入口に戻る', async () => {
     fakeServer({ finalized: [], myDrafts: [] })
     await openExam()
     const entry = screen.getByRole('button', { name: '取消した記録を写して書き直す' })
     const s = screen.getByLabelText(/S（患者の訴え）/)
-    expect(entry.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy() // 4欄より前
+    // 入口は確定の帯（記録の面の外。面の中で4欄を押し下げない。PR #779 の動作確認の必須1）
+    expect(entry.closest('footer')).not.toBeNull()
+    expect(entry.closest('[aria-label="記録（SOAP）"]')).toBeNull()
     fireEvent.click(entry)
     const panel = await screen.findByRole('region', { name: /取消した記録から書き直す/ })
+    expect(panel.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy() // 開いた段は4欄より前
     const first = await within(panel).findByRole('radio', { name: /患者ID 0012357/ })
     await vi.waitFor(() => expect(document.activeElement).toBe(first))
     fireEvent.click(within(panel).getByRole('button', { name: 'やめる' }))

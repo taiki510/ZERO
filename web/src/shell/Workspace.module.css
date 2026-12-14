@@ -14,7 +14,10 @@
   position: relative;
   height: 100vh;
   height: 100dvh;
+  /* clip：はみ出しがあっても、スクリプトの scrollIntoView・focus() で枠ごと動かない（hidden の箱はスクロールできる箱として扱われ、
+     帯2が上に隠れうる。PR #779 のコードの推奨4）。clip を読めない古いブラウザは hidden のまま。 */
   overflow: hidden;
+  overflow: clip;
   background: var(--zero-color-bg);
   color: var(--zero-color-text);
 }
@@ -49,7 +52,7 @@
   margin: 0;
 }
 
-/* 「試作・架空データ専用」は枠つきの文字（UI-2-8、visual-design.md 5.7） */
+/* 製品名と「試作・架空データ専用」は太字（UI-2-8 の枠つきの文字にはまだしていない。PR #779 の本文の「違いとその理由」） */
 .title {
   font-weight: var(--zero-font-weight-bold);
 }
@@ -194,7 +197,9 @@
   position: relative;
   min-width: 0;
   min-height: 0;
+  /* .frame と同じ理由で clip（見出しの行が上に隠れない） */
   overflow: hidden;
+  overflow: clip;
 }
 
 .mainWork > * {
