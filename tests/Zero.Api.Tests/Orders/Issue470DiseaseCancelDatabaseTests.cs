@@ -206,4 +206,65 @@ public sealed class Issue470DiseaseCancelDatabaseTests : Issue470DiseaseCancelBa
             """, admin);
         Assert.Equal(0L, (long)(await command.ExecuteScalarAsync(Ct))!);
     }
+    /// <summary>OrdersModule の定数（15.3 の DiseaseLockPrefix・DiseaseLockSeed）。まだ型にないので名前で探す（内部の定数）。</summary>
+    private static object OrdersConstant(string name) =>
+        typeof(Zero.Modules.Orders.OrdersModule).GetField(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            ?.GetValue(null)
+        ?? throw new Xunit.Sdk.XunitException($"OrdersModule.{name} がない（15.3：鍵の前置きと種を OrdersModule の定数に移し、移行の SQL とアプリの両方がそこから式を組む）");
+
+    [Fact]
+    [Trait("Req", "REQ-406-3")]
+    [Trait("Req", "REQ-406-4")]
+    public async Task DZ31_REQ406_3_4_the_triggers_and_the_cancel_api_take_the_same_patient_disease_lock_built_from_the_OrdersModule_constants()
+    {
+        // 鍵の値は 6.0 の今の鍵（前置き orders.patient-diseases:、種 0）のまま定数に移す（15.3）。値が変わると、移す前後の版を足す操作と鍵が分かれる
+        var prefix = (string)OrdersConstant("DiseaseLockPrefix");
+        var seed = Convert.ToInt64(OrdersConstant("DiseaseLockSeed"), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal("orders.patient-diseases:", prefix);
+        Assert.Equal(0L, seed);
+
+        var f = await FixtureAsync();
+        var t = f.S.Tenant.Id;
+        const string LockTimeout = "SET LOCAL lock_timeout = '1s'";
+        var none = new Dictionary<string, object?>();
+        var nextVersion = """
+            INSERT INTO orders.disease_version (id, tenant_id, disease_id, patient_id, version_number, supersedes_version_id, supersedes_version_number,
+                                                change_kind, correction_reason, content_id, encounter_id, finalized_by, finalized_at, finalize_request_id,
+                                                patient_demographics_version)
+            SELECT gen_random_uuid(), tenant_id, disease_id, patient_id, 2, id, 1, 'updated', NULL, content_id, encounter_id, finalized_by, now(), gen_random_uuid(),
+                   patient_demographics_version
+            FROM orders.disease_version WHERE id = @v
+            """;
+
+        // 比べの土台：鍵を握っていなければ、取消の行は待たずに入る
+        Assert.Null(await TryAsync(App, t, (LockTimeout, none), (Insert, Values(f))));
+
+        // 定数から組んだ鍵（P1）を別の接続で握る
+        await using var holder = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await holder.OpenAsync(Ct);
+        var tx = await holder.BeginTransactionAsync(Ct);
+        await using (var hold = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended(@prefix || @t || ':' || @p, @seed))", holder, tx))
+        {
+            hold.Parameters.AddWithValue("prefix", prefix);
+            hold.Parameters.AddWithValue("t", t.ToString());
+            hold.Parameters.AddWithValue("p", f.P1.ToString());
+            hold.Parameters.AddWithValue("seed", seed);
+            await hold.ExecuteScalarAsync(Ct);
+        }
+
+        // 取消のトリガーと版のトリガーは、同じ鍵で待つ（lock_timeout で 55P03）
+        AssertRejected(await TryAsync(App, t, (LockTimeout, none), (Insert, Values(f))), "鍵を握っている間の取消の行（トリガーが同じ鍵を取る）", "55P03");
+        AssertRejected(await TryAsync(App, t, (LockTimeout, none), (nextVersion, new Dictionary<string, object?> { ["v"] = f.D1bV1 })),
+            "鍵を握っている間の版の行（トリガーが同じ鍵を取る）", "55P03");
+        // 別の患者（P1'）の鍵は別：待たずに入る（鍵が患者ごとであること）
+        Assert.Null(await TryAsync(App, t, (LockTimeout, none), (Insert, Values(f, ("d", f.D2), ("p", f.P2), ("v", f.D2V1), ("n", 1), ("e", f.E2)))));
+
+        // アプリの取消（15.5.1 の手順4）も同じ鍵で待ち、鍵を放すと進む
+        var cancelling = CancelDiseaseAsync(f.S.Physician, f.D1.ToString(), f.P1.ToString(), f.E1.ToString(), f.D1V2.ToString());
+        await Task.Delay(700, Ct);
+        Assert.False(cancelling.IsCompleted, "取消の API が、定数から組んだ患者の病名の鍵で待たない");
+        await tx.RollbackAsync(Ct);
+        var response = await cancelling;
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+    }
 }
