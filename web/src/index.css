@@ -441,10 +441,14 @@ fieldset.form-row > legend.label {
   white-space: nowrap;
 }
 
-/* 印（同じ読みの患者あり・同一人物の疑い）は、印のある行だけ氏名の下に文字で出す（14.3節、UI-3-4）。 */
-.row-marks {
-  display: block;
-  font-size: 0.8125rem;
+/* 印（同じ読みの患者あり・同一人物の疑い）は、印のある行だけ氏名の下に、共通部品の印（5.4節の形）で出す（14.3節、UI-3-4）。 */
+.row-marks,
+.row-identity-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.25rem;
+  margin-top: 0.125rem;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
@@ -640,7 +644,7 @@ fieldset.form-row > legend.label {
 
 /* 受付一覧の時刻の横の「予約」（13.10）。 */
 .row-marks-inline {
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
