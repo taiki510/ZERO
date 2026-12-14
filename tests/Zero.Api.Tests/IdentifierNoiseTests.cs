@@ -30,6 +30,9 @@ public sealed class IdentifierNoiseTests
     {
         Assert.True(IdentifierNoise.ContainsOutsideIds($"患者 {Guid7421}", Guid7421));
         Assert.True(IdentifierNoise.ContainsOutsideIds($"患者 {Guid7421.ToUpperInvariant()}", Guid7421));
+        Assert.True(IdentifierNoise.ContainsWordOutsideIds($"レセコンの識別子 {Guid7421} を受け取った", Guid7421));
+        Assert.True(IdentifierNoise.ContainsWordOutsideIds($"dataRef={Guid7421.ToUpperInvariant()}", Guid7421));
+        Assert.Throws<Xunit.Sdk.XunitException>(() => IdentifierNoise.AssertDoesNotContainOutsideIds(Guid7421, $"dataRef {Guid7421}"));
     }
 
     [Fact]

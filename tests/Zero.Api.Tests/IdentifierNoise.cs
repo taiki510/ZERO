@@ -21,9 +21,11 @@ public static partial class IdentifierNoise
             ? text.Contains(fragment, StringComparison.OrdinalIgnoreCase)
             : StripGuids(text).Contains(fragment, StringComparison.Ordinal);
 
-    /// <summary>GUID を取り除いた text に、word が単語の境（\b）で含まれるか。</summary>
+    /// <summary>GUID を取り除いた text に、word が単語の境（\b）で含まれるか。word 自身が GUID なら、取り除かずに（大文字小文字を区別せずに）探す。</summary>
     public static bool ContainsWordOutsideIds(string text, string word) =>
-        Regex.IsMatch(StripGuids(text), $@"\b{Regex.Escape(word)}\b");
+        Guid.TryParse(word, out _)
+            ? Regex.IsMatch(text, $@"\b{Regex.Escape(word)}\b", RegexOptions.IgnoreCase)
+            : Regex.IsMatch(StripGuids(text), $@"\b{Regex.Escape(word)}\b");
 
     /// <summary>GUID の外に fragment が含まれていないこと（応答の本文の確かめ用）。</summary>
     public static void AssertDoesNotContainOutsideIds(string fragment, string text, string? what = null)
