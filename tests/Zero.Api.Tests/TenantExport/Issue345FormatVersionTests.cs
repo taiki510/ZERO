@@ -101,19 +101,27 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         "orders/lab_result_import_rejection.ndjson",
     ];
 
+    /// <summary>版16で検査と一緒に足した栄養指導の依頼の5つのファイル（#733、tenant-export.md 20.11。#537 の表）。</summary>
+    internal static readonly string[] NutritionRequestFiles =
+    [
+        "orders/nutrition_request.ndjson", "orders/nutrition_request_draft.ndjson", "orders/nutrition_request_version.ndjson",
+        "orders/nutrition_request_cancellation.ndjson", "orders/nutrition_request_acceptance.ndjson",
+    ];
+
     /// <summary>
-    /// 今の書き出しを、版15の形（検査の15のファイルと目録の行がなく、scope.excluded に orders_lab がある。#733 より前）に直す。
-    /// 古い版を名乗りながら検査のファイルを持つ書き出しは拒まれるので、除いてから版を下げる。
+    /// 今の書き出しを、版15の形（検査の15と栄養指導の依頼の5のファイルと目録の行がなく、scope.excluded に orders_lab がある。#733 より前）に直す。
+    /// 古い版を名乗りながら検査・依頼のファイルを持つ書き出しは拒まれるので、除いてから版を下げる。
     /// </summary>
     internal static void MakeVersion15(string folder)
     {
-        foreach (var path in LabFiles)
+        var removed = LabFiles.Concat(NutritionRequestFiles).ToArray();
+        foreach (var path in removed)
             File.Delete(Path.Combine(folder, path));
         RewriteManifest(folder, m =>
         {
             m["formatVersion"] = 15;
             var files = m["files"]!.AsArray();
-            foreach (var entry in files.Where(f => LabFiles.Contains((string?)f!["path"])).ToList())
+            foreach (var entry in files.Where(f => removed.Contains((string?)f!["path"])).ToList())
                 files.Remove(entry);
             var excluded = m["scope"]!["excluded"]!.AsArray();
             if (!excluded.Any(a => (string?)a!["area"] == "orders_lab"))
