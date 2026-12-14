@@ -273,7 +273,8 @@ for (const size of [sizes.small, sizes.standard]) {
     // V-01：帯2（患者ID・氏名・生年月日・印の行）
     await expect(band2(page)).toBeInViewport()
     await expect(band2(page).getByText(visit.number)).toBeInViewport()
-    await expect(band2(page).getByText(visit.name)).toBeInViewport()
+    // 氏名は完全一致で探す。開いた直後の帯2には、切り替えの知らせ「患者を切り替えました：氏名」（UI-3-6）も出るため
+    await expect(band2(page).getByText(visit.name, { exact: true })).toBeInViewport()
     await expect(band2(page).getByText(/^アレルギー[：:]/)).toBeInViewport()
     // V-01：左の行き先の列の、今の項目（診察）
     await expect(nav(page).locator('[aria-current="page"]')).toBeInViewport()
@@ -848,8 +849,10 @@ test('#666 V-07・#724 画面の推奨1：1366×768 で処方8行の確定の確
   await loginByScreen(page, 'dev-doctor')
   const drugsBody = (await apiOk(page, 'GET', '/api/order-masters/drugs?q=ZX&limit=50')) as unknown
   const drugList = (Array.isArray(drugsBody) ? drugsBody : ((drugsBody as Json).items as unknown[])) as (Drug & { units: { code: string }[] })[]
-  const drugs = drugList.filter((d) => d.units.some((u) => u.code === 'tablet')).slice(0, 8)
-  expect(drugs.length, '架空のマスタに錠の薬が8つない').toBe(8)
+  // 開発の種の架空のマスタ（2026.12.2）で使える錠の薬は5つしかない。8行は錠の薬を繰り返して作り、各行は行の番号と薬で見分ける
+  const tablets = drugList.filter((d) => d.units.some((u) => u.code === 'tablet'))
+  expect(tablets.length, '架空のマスタに使える錠の薬がない').toBeGreaterThan(0)
+  const drugs = Array.from({ length: 8 }, (_, i) => tablets[i % tablets.length]!)
   const usagesBody = (await apiOk(page, 'GET', '/api/order-masters/usages')) as unknown
   const usages = (Array.isArray(usagesBody) ? usagesBody : ((usagesBody as Json).items as unknown[])) as { code: string; releaseId: string; timesPerDay: number | null; durationKind: string }[]
   const usage = usages.find((u) => u.durationKind === 'days' && (u.timesPerDay ?? 0) >= 1)!
@@ -874,8 +877,12 @@ test('#666 V-07・#724 画面の推奨1：1366×768 で処方8行の確定の確
   await expect(dialog.getByRole('button', { name: '確定する', exact: true })).toBeInViewport()
   await expect(dialog.getByRole('button', { name: 'やめる' })).toBeInViewport()
   // 8行すべてが窓の中にあり、内容の区画をスクロールすれば読める（患者と操作は留まる）
-  for (const d of drugs) {
-    const row = dialog.getByRole('row').filter({ hasText: d.name })
+  await expect(dialog.getByRole('row').filter({ hasText: /（ZX[0-9A-Z]+）/ })).toHaveCount(8)
+  for (const [i, d] of drugs.entries()) {
+    const row = dialog
+      .getByRole('row')
+      .filter({ has: page.getByRole('cell', { name: String(i + 1), exact: true }) })
+      .filter({ hasText: `${d.name}（${d.code}）` })
     await expect(row).toHaveCount(1)
     await row.scrollIntoViewIfNeeded()
     await expect(row).toBeInViewport()
