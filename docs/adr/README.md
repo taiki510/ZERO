@@ -46,13 +46,14 @@
 | [0038](0038-background-jobs-in-process-per-tenant.md) | 背景の処理は同じプロセスの中で、医療機関ごとに作業の単位を分けて動かし、職員の操作と同じ手順・同じロックの順を通す。自動の操作の主体は台帳に種類で残す | 提案 | #434（設計メモ `docs/specs/billing-automation.md`） |
 | [0039](0039-order-masters-referenced-not-exported.md) | 医療機関の書き出しでは処方のマスタを書き出さず、版を出典と版で参照し、取り込み先の ZERO が持つマスタから読み込む | 提案 | #447（設計メモ `docs/specs/tenant-export.md` 15節） |
 | [0040](0040-fhir-interchange-placement-and-validation.md) | FHIR / JP Core の往復変換は `Zero.Modules.FhirApi` に置き、検証器は試験の部品だけの依存にする。正規URLは Kernel の1つの定数から組み立て、独自の拡張・コード体系は版の種類と同一人物の疑いの印の2つに限る。記録は版ごとの DocumentReference と Provenance で、取消は `entered-in-error` と NULLIFY で表す | 提案 | #307（設計メモ `docs/specs/fhir-interchange.md`） |
-| [0041](0041-prescription-correction-and-cancellation.md) | 処方の取消を追記だけの表に持ち、破棄は列のまま試みの番号と部分の一意の索引で守る。訂正の下書きは「診察終了」の後も作れ、記録の確定は止めないが会計連携の送信は止める。処方をすべて取消した受付は中途データを削除できる | 提案 | #540（設計メモ `docs/specs/prescriptions.md` 15節。ADR-0036 の決定3の一部を改める） |
+| [0041](0041-prescription-correction-and-cancellation.md) | 処方の取消を追記だけの表に持ち、破棄は列のまま試みの番号と部分の一意の索引で守る。訂正の下書きは「診察終了」の後も作れ、記録の確定は止めないが会計連携の送信は止める。処方をすべて取消した受付は中途データを削除できる | 提案（決定3の判定は ADR-0048 で病名の側に広げた） | #540（設計メモ `docs/specs/prescriptions.md` 15節。ADR-0036 の決定3の一部を改める） |
 | [0042](0042-lab-orders-nutrition-requests-placement.md) | 検査の指示と栄養指導の依頼を Orders に種類ごとの表で置き、「次回の受診時」は前回の受診日で読むときに結び付け、管理栄養士の一覧は Orders が読み、検査のセットは符号で持つ | 提案 | #532・#537（設計メモ `docs/specs/lab-orders-and-nutrition-requests.md`） |
 | [0043](0043-preinterview-placement-units-and-pre-examined-state.md) | 予診を Records に置き、測定の項目は単位と桁を変えない行で持ち、範囲の外の確かめを測定値の行に残し、受付の状態「予診済み」を足す | 提案 | #531（設計メモ `docs/specs/preinterview.md`） |
 | [0044](0044-care-support-data-as-tenant-export-section.md) | 診療支援層の保存先を、医療機関の書き出しの部分の1つとして書き出す | 提案 | #560（設計メモ `docs/specs/tenant-export.md` 17節） |
 | [0045](0045-lab-results-in-orders-and-untrusted-file-reading.md) | 検査結果を Orders に置き、外から来る結果のファイルは依存のない部品で全部を読んでから1つのトランザクションで入れる。今の形式は別のプロセスに隔離せず、隔離する時点の条件を決める | 提案 | #533（設計メモ `docs/specs/lab-results-import.md`） |
 | [0046](0046-cloud-pm-with-vm-waker-and-duty-rotation.md) | 自律開発の PM と担当をメンバーのアカウントのクラウドで動かし、仮想マシンの起こし役（GitHub の出来事で定期実行を API で起こす）と当番の交代（`docs/status/duty.md`）で回す | 採用 | #674・#687・#689・#691 |
 | [0047](0047-ui-design-first-rules-and-periodic-walkthrough.md) | 画面は、画面の設計を先に決め、決まりに照らして確かめ、定期の通し点検で見直す | 採用 | 2026-12-12 オーナー判断（#659 の計画の採用）。#663。ADR-0026 の決定3の画面の部分を置き換え、ADR-0019 の画面設計担当の範囲を広げる |
+| [0048](0048-disease-cancellation.md) | 病名の取消を追記だけの表に持ち、医師なら誰でも、取消の受付を除くどの受付からも取消せる。送った病名がすべて取消された受付も中途データを削除して閉じられる。看護師・管理栄養士は別の操作と別の口で今の病名だけを読む | 提案 | #470（設計メモ `docs/specs/diseases.md` 15節。ADR-0041 の決定3を病名に広げる） |
 
 ## 書き方
 
