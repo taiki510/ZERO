@@ -206,7 +206,12 @@ async function expectPageDoesNotScroll(page: Page): Promise<void> {
   expect(m.h, 'ページ全体の高さが画面を超えている（区画ごとにスクロールする器になっていない）').toBeLessThanOrEqual(m.inner + 1)
 }
 
-/** 入力の欄の見えている高さが、何行分か（行の高さで割る）。 */
+/**
+ * 入力の欄の、今スクロールせずに見えている高さが、何行分か（行の高さで割る）。
+ * 画面（ビューポート）の端だけでなく、スクロールする・はみ出しを切る祖先の区画（記録の面など。overflow が visible でないもの）の
+ * 端でも切る。区画の下に押し出されて切れた欄は、欄の高さがあっても見えていない（#779 の動作確認の必須1：画面の端でしか切らず、
+ * 記録の面の下で切れた A・P の欄を 3 行・4 行と数えて通していた）。
+ */
 async function visibleLines(field: Locator): Promise<number> {
   return field.evaluate((el) => {
     const s = getComputedStyle(el)
@@ -214,10 +219,34 @@ async function visibleLines(field: Locator): Promise<number> {
     const lineHeight = s.lineHeight === 'normal' ? fontSize * 1.2 : parseFloat(s.lineHeight)
     const padding = parseFloat(s.paddingTop) + parseFloat(s.paddingBottom)
     const rect = el.getBoundingClientRect()
-    // ビューポートに入っている部分だけを数える（下が切れていれば、その分は見えていない）
-    const visible = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0)
-    return (visible - padding) / lineHeight
+    let top = Math.max(rect.top, 0)
+    let bottom = Math.min(rect.bottom, window.innerHeight)
+    // 祖先の区画の切り取り（内側の枠＝パディングの箱で切る。横のスクロールの棒の分は clientHeight で除く）
+    for (let p = el.parentElement; p !== null && p !== document.documentElement; p = p.parentElement) {
+      const ps = getComputedStyle(p)
+      if (ps.overflowY === 'visible' && ps.overflowX === 'visible') continue
+      const pr = p.getBoundingClientRect()
+      top = Math.max(top, pr.top + p.clientTop)
+      bottom = Math.min(bottom, pr.top + p.clientTop + p.clientHeight)
+    }
+    const visible = Math.max(0, bottom - top)
+    return Math.max(0, visible - padding) / lineHeight
   })
+}
+
+/** SOAP の4欄それぞれの見えている行数が、その大きさの画面の下限（1366×768 で4行、1366×660 で3行。V-02）以上であることを確かめる。 */
+async function expectSoapFieldsVisible(page: Page, size: { height: number }, when: string): Promise<void> {
+  const minLines = size.height >= 768 ? 4 : 3
+  const measured: string[] = []
+  let ok = true
+  for (const label of soapLabels) {
+    const field = recordPane(page).getByLabel(label)
+    await expect(field, `${when}：${label} が見えない`).toBeInViewport()
+    const lines = await visibleLines(field)
+    measured.push(`${label}=${lines.toFixed(2)}`)
+    if (lines < minLines - 0.05) ok = false
+  }
+  expect(ok, `${when}：SOAP の欄の見えている行数が ${minLines} 行に満たない（${measured.join('、')}）`).toBe(true)
 }
 
 /** 記録の確定の操作（X.確定の帯の［内容を確かめて確定する］）。指示の面の中の同じ名前のボタン（処方など）は除く。 */
@@ -266,6 +295,10 @@ for (const size of [sizes.small, sizes.standard]) {
     await openExam(page, visit)
     await startExamination(page)
 
+    // 診察を始めた直後は、記録がまだない（ふつうの新しい受付は必ずこの状態を通る。#779 の動作確認の必須1）。この状態で数える
+    const none = await recordsOf(page, visit.encounterId)
+    expect(none.myDrafts.length + none.finalizedVersions.length, '診察を始めた直後なのに、記録がもうある（記録がまだない状態を確かめられない）').toBe(0)
+
     await expectPageDoesNotScroll(page)
     // V-01：帯1（利用者の氏名・職種、ロック）
     await expect(band1(page).getByText(/職種：医師/)).toBeInViewport()
@@ -281,17 +314,48 @@ for (const size of [sizes.small, sizes.standard]) {
     // V-02・UI-3-7：見出しの行（対象の患者ID・受付の状態）
     await expect(examHeading(page, visit.number)).toBeInViewport()
     await expect(page.getByText('診察中', { exact: true }).first()).toBeInViewport()
-    // V-02：SOAP の4欄すべてと、入力の範囲（1366×768 で4行以上、1366×660 で3行以上）
-    const minLines = size.height >= 768 ? 4 : 3
-    for (const label of soapLabels) {
-      const field = page.getByLabel(label)
-      await expect(field).toBeInViewport()
-      expect(await visibleLines(field), `${label} の入力の範囲が ${minLines} 行に満たない`).toBeGreaterThanOrEqual(minLines - 0.05)
-    }
+    // V-02：SOAP の4欄すべてと、入力の範囲（1366×768 で4行以上、1366×660 で3行以上）。記録の面の区画の切り取りも数える
+    await expectSoapFieldsVisible(page, size, '診察を始めた直後（記録がまだない）')
     // V-02：記録の状態と保存の状態、確定の帯
     await expect(page.locator('[role="status"]').filter({ hasText: /保存|下書き|変更/ }).first()).toBeInViewport()
     expect(await recordFinalizeButtonInViewport(page), '確定の帯の［内容を確かめて確定する］がスクロールせずに見えない').toBe(true)
     await expect(page.getByRole('button', { name: '下書きを保存する' })).toBeInViewport()
+
+    // S に書き始めてから、最初の保存（記録を作る・下書きを保存する）が済むまでの間も、4欄は同じだけ見える。
+    // 保存の要求を止めて、その間を確かめる（#779 の動作確認の必須1：この間は A・P が 0〜1 行になっていた）
+    const held: Route[] = []
+    const holder = async (route: Route) => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      const saving =
+        (request.method() === 'POST' && path === `/api/encounters/${visit.encounterId}/records`) ||
+        (request.method() === 'PUT' && /^\/api\/records\/[^/]+\/draft$/.test(path))
+      if (saving) {
+        held.push(route)
+        return
+      }
+      return route.fallback()
+    }
+    await page.route('**/api/**', holder)
+    const subjective = `試験の訴え：書き始めた直後 ${crypto.randomUUID().slice(0, 8)}`
+    await recordPane(page).getByLabel(soapLabels[0]).fill(subjective)
+    await expectPageDoesNotScroll(page)
+    await expectSoapFieldsVisible(page, size, 'S に書いた直後（まだ保存していない）')
+    // 自動の保存（最後の入力から3秒）が動き、保存の要求が止まっている間
+    await page.waitForTimeout(3500)
+    await expectPageDoesNotScroll(page)
+    await expectSoapFieldsVisible(page, size, '最初の保存が済むまでの間')
+    await page.unroute('**/api/**', holder)
+    for (const route of held.splice(0)) await route.continue().catch(() => undefined)
+
+    // 保存が済んで記録ができた後も、4欄は同じだけ見える
+    await expect
+      .poll(async () => (await recordsOf(page, visit.encounterId)).myDrafts.map((d) => d.subjective), { message: '書いた S が下書きに保存されない', timeout: 30000 })
+      .toContain(subjective)
+    await expect(page.getByRole('button', { name: '下書きを保存する' })).toBeDisabled({ timeout: 30000 })
+    await expectPageDoesNotScroll(page)
+    await expectSoapFieldsVisible(page, size, '最初の保存が済んだ後（記録がある）')
+    expect(await recordFinalizeButtonInViewport(page), '保存の後、確定の帯の［内容を確かめて確定する］がスクロールせずに見えない').toBe(true)
   })
 }
 
@@ -445,6 +509,124 @@ test('#666 受入条件1・3.3・UI-3-7：左の列は「業務」と「開い�
   await openExam(page, p1dash)
   await expect(group).toContainText(p1dash.number)
   await expect(nav(page).getByText(p1.number)).toHaveCount(0)
+})
+
+// ───────────────────────── 受入条件1・3.3・HZ-101・HZ-113：左の列で、同じ患者の別の受付の画面へ「この受付」として移らない ─────────────────────────
+
+/** 準備（API。医事職員で）：同じ患者に、別の診療科の受付をもう1つ作る（同じ日の再受付。別の診療科なら同じ日の受付の理由は要らない）。 */
+async function prepareAnotherEncounter(page: Page, visit: Visit, departmentName: string): Promise<string> {
+  const options = (await apiOk(page, 'GET', '/api/reception/options')) as { departments: { id: string; name: string }[]; physicians: { staffId: string; displayName: string }[] }
+  const department = options.departments.find((d) => d.name === departmentName)
+  expect(department, `診療科「${departmentName}」が受付の選択肢にない`).toBeDefined()
+  const encounter = await apiOk(page, 'POST', '/api/encounters', {
+    requestId: crypto.randomUUID(),
+    patientId: visit.patientId,
+    departmentId: department!.id,
+    attendingPhysician: options.physicians.find((p) => p.displayName === '架空 医師')!.staffId,
+    visitKind: 'return',
+    identityLinkAcknowledged: false,
+  })
+  return String(encounter.encounterId)
+}
+
+/** 受付の時刻（日本時間の HH:MM。画面の「本日 09:55 受付」と同じ形）。 */
+function tokyoHourMinute(iso: string): string {
+  const parts = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(iso))
+  const h = parts.find((p) => p.type === 'hour')?.value ?? '00'
+  const m = parts.find((p) => p.type === 'minute')?.value ?? '00'
+  return `${h.padStart(2, '0')}:${m.padStart(2, '0')}`
+}
+
+/** 受付一覧の、その患者のその診療科の行（同じ患者の行が2つあるので、診療科の欄で見分ける）。 */
+function receptionRow(page: Page, visit: Visit, departmentName: string): Locator {
+  return page
+    .getByRole('row')
+    .filter({ hasText: visit.number })
+    .filter({ has: page.getByRole('cell', { name: departmentName, exact: true }) })
+}
+
+/**
+ * 左の列の、その名前で始まる項目（ボタン・リンク）ごとに、項目の文と「どの見出しの下にあるか」（項目を含む祖先のうち、項目の外の文
+ * または aria-label を持つ一番近いもの）を返す。受付ごとに見出しを分けたか、1つの見出しの下にまとめたかを、組み立て方によらず読む。
+ */
+async function navItemContexts(page: Page, prefix: string): Promise<{ own: string; label: string }[]> {
+  return page.evaluate((pfx) => {
+    const navEl = document.querySelector('nav[aria-label="業務の行き先"]')
+    if (navEl === null) return []
+    const squash = (s: string) => s.replace(/\s+/g, ' ').trim()
+    return [...navEl.querySelectorAll('button, a')]
+      .filter((b) => squash(b.textContent ?? '').startsWith(pfx))
+      .map((b) => {
+        const own = squash(`${b.textContent ?? ''} ${b.getAttribute('aria-label') ?? ''} ${b.getAttribute('title') ?? ''}`)
+        for (let p = b.parentElement; p !== null && p !== navEl; p = p.parentElement) {
+          const copy = p.cloneNode(true) as HTMLElement
+          copy.querySelectorAll('button, a').forEach((x) => x.remove())
+          const label = squash(`${p.getAttribute('aria-label') ?? ''} ${copy.textContent ?? ''}`)
+          if (label !== '') return { own, label }
+        }
+        return { own, label: '' }
+      })
+  }, prefix)
+}
+
+test('#666 受入条件1・3.3・HZ-101・HZ-113：同じ患者に受付が2つあり、受付E1 の診察画面を開いた後に受付E2 の予診を開くと、左の列の［診察］は E2 の「この受付」の口にならない（出ない、または E1 と分かる見出しの下にある）', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  // E1：内科の受付
+  const e1 = await prepareVisit(page, '試験 再子', '1964-11-11')
+  const e1At = String((await apiOk(page, 'GET', `/api/encounters/${e1.encounterId}`)).acceptedAt)
+  // E2 の受付の時刻（分）を E1 と違える。受付の見出しを時刻だけで書く形でも、試験の作りのせいで見分けられなくならないように
+  const nextMinute = Math.floor(Date.parse(e1At) / 60000 + 1) * 60000 + 1500
+  while (Date.now() < nextMinute) await page.waitForTimeout(Math.min(5000, nextMinute - Date.now()))
+  // E2：同じ患者の、糖尿病内科の再受付（同じ日）
+  const e2EncounterId = await prepareAnotherEncounter(page, e1, '糖尿病内科')
+  const e2At = String((await apiOk(page, 'GET', `/api/encounters/${e2EncounterId}`)).acceptedAt)
+  const e1Time = tokyoHourMinute(e1At)
+  const e2Time = tokyoHourMinute(e2At)
+  expect(e2Time, 'E1 と E2 の受付の時刻（分）が同じになった（試験の準備の誤り）').not.toBe(e1Time)
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  // 1. 受付一覧から E1（内科）の診察画面を開く
+  await nav(page).getByRole('button', { name: '受付一覧' }).click()
+  const e1Row = receptionRow(page, e1, '内科')
+  await expect(e1Row).toHaveCount(1)
+  await e1Row.click()
+  await e1Row.press('Enter')
+  await expect(examHeading(page, e1.number)).toBeVisible()
+  await expect(page.getByRole('main').getByText(new RegExp(`${e1Time}\\s*受付\\s+内科\\s`)).first()).toBeVisible()
+
+  // 2. 受付一覧から、同じ患者の E2（糖尿病内科）の予診を開く
+  await nav(page).getByRole('button', { name: '受付一覧' }).click()
+  const e2Row = receptionRow(page, e1, '糖尿病内科')
+  await expect(e2Row).toHaveCount(1)
+  await e2Row.click()
+  await page.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '予診を開く' }).click()
+  await expect(page.getByRole('heading', { name: new RegExp(`予診\\s対象：患者ID ${e1.number}`) })).toBeVisible()
+
+  // 3. 左の列：予診（E2）は出ている。［診察］は、出ないか、出るなら E1 と分かる見出しの下（E2 の予診と同じ見出しの下ではない）
+  const preinterviews = await navItemContexts(page, '予診')
+  expect(preinterviews, '左の列に、いま開いた E2 の［予診］がない').toHaveLength(1)
+  const exams = await navItemContexts(page, '診察')
+  const identifiesE1 = (s: string) => (s.includes(e1Time) && !s.includes(e2Time)) || (/(^|[^病])内科/.test(s) && !s.includes('糖尿病内科'))
+  const identifiesE2 = (s: string) => s.includes(e2Time) || s.includes('糖尿病内科')
+  for (const exam of exams) {
+    const text = `${exam.own} ${exam.label}`
+    expect(exam.label, `左の列の［診察］（E1）が、E2 の［予診］と同じ見出し「${exam.label}」の下にある（E2 の診察の口に読める）`).not.toBe(preinterviews[0]!.label)
+    expect(identifiesE1(text), `左の列の［診察］（E1）の見出し「${text}」から、E1（${e1Time} 内科）の受付だと分からない`).toBe(true)
+    expect(identifiesE2(text), `左の列の［診察］（E1）の見出し「${text}」が、E2（${e2Time} 糖尿病内科）の受付を指している`).toBe(false)
+  }
+  expect(exams.length, '左の列に［診察］が2つ以上ある').toBeLessThanOrEqual(1)
+
+  // 4. ［診察］が出ているなら、押して開くのは E1 の受付の診察画面で、そのことが見出しの行で分かる（E2 の受付の画面にはならない）
+  if (exams.length === 1) {
+    await nav(page).getByRole('button', { name: /^診察/ }).click()
+    await expect(examHeading(page, e1.number)).toBeVisible()
+    await expect(page.getByRole('main').getByText(new RegExp(`${e1Time}\\s*受付\\s+内科\\s`)).first()).toBeVisible()
+    await expect(page.getByRole('main').getByText(new RegExp(`${e2Time}\\s*受付`))).toHaveCount(0)
+  }
 })
 
 // ───────────────────────── 受入条件4・UI-3-6：患者の切り替えが分かる ─────────────────────────
