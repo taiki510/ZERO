@@ -76,6 +76,17 @@ internal static class AppointmentCodes
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, null),
     };
 
+    /// <summary>DB の状態の符号から列挙へ（読むときだけ。知らない符号は不具合として例外）。</summary>
+    public static AppointmentStatus ParseStatus(string code) => code switch
+    {
+        Booked => AppointmentStatus.Booked,
+        Arrived => AppointmentStatus.Arrived,
+        Fulfilled => AppointmentStatus.Fulfilled,
+        NoShow => AppointmentStatus.NoShow,
+        Cancelled => AppointmentStatus.Cancelled,
+        _ => throw new InvalidOperationException("予約の状態の符号が想定外です。"),
+    };
+
     public static string Code(AppointmentKind kind) => kind switch
     {
         AppointmentKind.Consultation => Consultation,
