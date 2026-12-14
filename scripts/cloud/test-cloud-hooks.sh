@@ -98,18 +98,21 @@ run '{"tool_name":"mcp__claude_ai_Claude_Code_Remote__get_session","tool_input":
 run '{"tool_name":"mcp__Claude_Code_Remote__fire_trigger","agent_id":"a1","tool_input":{}}'
 [[ $rc == 2 ]] && pass "役割の担当（サブエージェント）も Claude_Code_Remote の道具を使えない" || fail "サブエージェントの道具（$rc：$err）"
 run '{"tool_name":"Agent","agent_id":"lead1","tool_input":{"subagent_type":"developer"}}'
-[[ $rc == 2 && "$err" == *opus*high* ]] && pass "サブエージェント（dev-lead など）が Opus・high を付けずに担当を起こすのも止める" || fail "サブエージェントの Agent（$rc：$err）"
-run '{"tool_name":"Agent","tool_input":{"subagent_type":"developer","model":"opus","effort":"high","run_in_background":true}}'
-[[ $rc == 0 ]] && pass "中継役は、Opus を付けて役割の担当を起こせる" || fail "中継役の Agent・opus（$rc：$err）"
-for a in '"model":"sonnet","effort":"high",' '"effort":"high",' '"model":"opus","effort":"medium",' '"model":"opus",' ''; do
+[[ $rc == 2 && "$err" == *"effort: high"* ]] && pass "サブエージェント（dev-lead など）が effort: high を付けずに担当を起こすのも止める" || fail "サブエージェントの Agent（$rc：$err）"
+# モデルは使い分ける（opus・sonnet・付けない＝定義のとおり）。考える深さは、いつも high（#744）
+for a in '"model":"opus",' '"model":"sonnet",' ''; do
+  run "{\"tool_name\":\"Agent\",\"tool_input\":{${a}\"effort\":\"high\",\"subagent_type\":\"developer\",\"run_in_background\":true}}"
+  [[ $rc == 0 ]] && pass "中継役は、effort: high で役割の担当を起こせる（${a:-model なし}）" || fail "中継役の Agent・high（${a:-model なし}：$rc：$err）"
+done
+for a in '"model":"haiku","effort":"high",' '"model":"claude-opus-5-5","effort":"high",' '"model":"opus","effort":"medium",' '"model":"sonnet","effort":"medium",' '"model":"opus",' '"model":"sonnet",' ''; do
   run "{\"tool_name\":\"Agent\",\"tool_input\":{${a}\"subagent_type\":\"developer\",\"run_in_background\":true}}"
-  [[ $rc == 2 && "$err" == *opus*high* ]] && pass "中継役が Opus・high 以外で役割の担当を起こすのは止める（${a:-どちらもなし}）" || fail "中継役の Agent（${a:-どちらもなし}：$rc：$err）"
+  [[ $rc == 2 && "$err" == *"effort: high"* ]] && pass "中継役が、effort: high でない・opus と sonnet 以外のモデルで役割の担当を起こすのは止める（${a:-どちらもなし}）" || fail "中継役の Agent（${a:-どちらもなし}：$rc：$err）"
 done
 rm -f "$d/worker"
 run "$sub"
 [[ $rc == 0 && -z "$out" ]] && pass "担当の記録がなければ何もしない" || fail "記録なし（$rc：$out）"
 cs() { run "{\"tool_name\":\"$1\",\"tool_input\":$2}"; }
-ok_in='{"title":"ZERO 担当 developer #1","model":"opus","prompt":"あなたは ZERO の担当のセッションの中継役です。","source_url":"https://github.com/taiki510/ZERO","tags":["zero"]}'
+ok_in='{"title":"ZERO 担当 developer #1","model":"sonnet","prompt":"あなたは ZERO の担当のセッションの中継役です。","source_url":"https://github.com/taiki510/ZERO","tags":["zero"]}'
 cs mcp__Claude_Code_Remote__create_session "$ok_in"
 [[ $rc == 0 ]] && pass "PM の周は、手順書の引数だけの create_session を使える" || fail "create_session・手順書の引数（$rc：$err）"
 for k in environment_id permission_mode extra_allowed_tools append_system_prompt effort; do
@@ -117,12 +120,12 @@ for k in environment_id permission_mode extra_allowed_tools append_system_prompt
   [[ $rc == 2 && "$err" == *create_session* ]] && pass "create_session に $k を付けると止める" || fail "create_session・$k（$rc：$err）"
 done
 for url in '' '"source_url":"https://github.com/taiki510/other",' '"source_url":"https://github.com/taiki510/ZERO.git",'; do
-  cs mcp__Claude_Code_Remote__create_session "{\"title\":\"ZERO 担当 developer #1\",\"model\":\"opus\",$url\"prompt\":\"p\"}"
+  cs mcp__Claude_Code_Remote__create_session "{\"title\":\"ZERO 担当 developer #1\",\"model\":\"sonnet\",$url\"prompt\":\"p\"}"
   [[ $rc == 2 && "$err" == *source_url* ]] && pass "create_session の source_url が ZERO でなければ止める（${url:-source_url なし}）" || fail "create_session のリポジトリ（${url:-source_url なし}：$rc：$err）"
 done
-for bad in '"model":"sonnet",' ''; do
+for bad in '"model":"opus",' '"model":"haiku",' ''; do
   cs mcp__Claude_Code_Remote__create_session "{\"title\":\"ZERO 担当 developer #1\",$bad\"source_url\":\"https://github.com/taiki510/ZERO\",\"prompt\":\"p\"}"
-  [[ $rc == 2 && "$err" == *opus* ]] && pass "create_session が Opus でなければ止める（${bad:-model なし}）" || fail "create_session のモデル（${bad:-model なし}：$rc：$err）"
+  [[ $rc == 2 && "$err" == *sonnet* ]] && pass "create_session が Sonnet でなければ止める（中継役は Sonnet。${bad:-model なし}）" || fail "create_session のモデル（${bad:-model なし}：$rc：$err）"
 done
 cs mcp__Claude_Code_Remote__create_session '{"title":"別の作業","prompt":"p"}'
 [[ $rc == 2 ]] && pass "create_session の題が「ZERO 担当 」で始まらなければ止める" || fail "create_session・題（$rc：$err）"
@@ -561,7 +564,7 @@ jq -e '[.hooks.PreToolUse[] | select(.matcher | test("Agent")) | .hooks[].comman
   && pass "guard-pm-agent.sh が Agent の PreToolUse に登録されている" || fail "guard-pm-agent.sh の登録"
 jq -e '[.hooks.Stop[].hooks[].command] | any(test("cloud-pm-cycle-end\\.sh"))' "$s" >/dev/null \
   && pass "cloud-pm-cycle-end.sh が Stop に登録されている" || fail "cloud-pm-cycle-end.sh の登録"
-jq -e '.effortLevel == "high"' "$s" >/dev/null && pass "考える深さ（effortLevel）が high（クラウドの担当は Opus 5.5・high。#701）" || fail "effortLevel"
+jq -e '.effortLevel == "high"' "$s" >/dev/null && pass "考える深さ（effortLevel）が high（考える深さはすべて high。#701・#744）" || fail "effortLevel"
 
 if (( fails > 0 )); then echo "失敗：$fails 件" >&2; exit 1; fi
 echo "すべて通った"
