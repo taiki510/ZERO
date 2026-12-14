@@ -233,6 +233,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 害：職員は行の識別情報を見て確かめたつもりで、別の患者を開く・別人として登録する。
 - 対策：REQ-203 の3。一覧の行は、患者ごとの今の版から組み立てる（`patients.md` 4.8節）。
 - 確かめている試験：API組 `REQ203_1_every_surface_shows_each_patients_own_number_and_identity_in_all_four_fields`・`REQ202_1_duplicate_candidate_rows_carry_each_candidates_own_number_and_identity`／受付API `REQ105_1_every_list_row_carries_its_own_patients_current_identity_even_for_look_alike_patients_and_after_a_correction`・`REQ105_1_list_rows_show_same_kana_and_mark_flags_and_the_current_version_values_after_a_correction`（受付一覧の行。#244）
+- 管理栄養士の一覧（#537、`tests/Zero.Api.Tests/Orders/Issue537NutritionWorklistAcceptanceTests.cs`）：`NR3_HZ010_every_request_and_appointment_row_carries_its_own_patients_number_name_and_age_on_the_asked_date_even_after_a_correction`（4項目がすべて違う2人で、片方の氏名・生年月日を訂正して版をずらした後に、依頼の行と予約の行のそれぞれの患者番号・氏名・年齢（`?date=` の日の時点）が、その行の患者IDの患者の今の版のもの）。画面の行は #752 で確かめる。
 - 過去の記録の一覧（#424、`tests/Zero.Api.Tests/Records/Issue424RecordHistoryTests.cs`）：`REQ302_1_history_of_each_patient_has_only_that_patients_records_…`（同じ読みの別の患者 P1・P1' で、応答の各行が要求した患者の記録だけ）。
 - まだ確かめていないこと：
   - 画面の表の側で、行と識別情報の組が崩れないことは、通しで少数の患者を見ただけ。
@@ -1346,7 +1347,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：別人に栄養指導が依頼される・行われる。取り消したつもりの依頼が管理栄養士の一覧に残る。受け付けたつもりの依頼が誰にも受け付けられないまま残る。
 - 対策：共通の【患者の照合】（6.1節）。受付をパスに持つ作成は受付の患者を正とし、依頼をパスに持つ保存・確定・破棄・取消は本文の `patientId`・`encounterId` の両方を依頼の行と照らす。受け付けは本文の `patientId` を依頼の患者と照らす。違えば 409 `nutrition-request-context-mismatch` で何も書かず、拒否の記録と監査（denied）に残す。依頼を開く読みは応答の先頭に `patientId`・`encounterId` を置く（7.6節）。作成・取消・受け付けの冪等キーは、前の行の対象・患者（・版）が今回と同じときだけ 200、1つでも違えば 409 `request-id-reused`（6.7・6.9節）。DB は版・取消・受け付けを依頼の患者への複合の外部キーで縛る（5.5節）。
 - 確かめている試験：依頼受入 `NR_H2_a_body_that_names_another_patient_or_encounter_is_409_context_mismatch_and_nothing_is_written`・`NR_H2_another_encounter_of_the_same_patient_is_409_and_only_the_opened_encounter_gets_the_request`・`NR8_create_and_finalize_with_the_same_request_give_one_result_and_the_same_request_for_another_patient_is_409_request_id_reused`・`NR8_cancel_is_for_the_author_only_with_the_current_version_and_the_same_request_for_another_request_or_version_is_409_request_id_reused_and_cancels_nothing`・`ISO_another_clinics_staff_cannot_read_create_save_finalize_cancel_accept_or_open_and_the_answer_equals_that_of_a_nonexistent_id`／依頼一覧 `NR4_opening_a_request_puts_the_patient_and_encounter_first_so_the_screen_can_check_the_open_patient`・`NR4_accepting_with_another_patient_or_a_wrong_version_is_refused_and_nothing_is_written`・`NR6_accepting_twice_with_the_same_request_is_200_with_one_row_and_another_dietitian_or_another_request_gets_already_accepted_or_request_id_reused`／依頼DB `NR1_an_acceptance_is_accepted_for_the_same_patients_finalized_version_and_refused_for_another_patients_version_or_another_requests_version_or_a_missing_key_column`・`NR1_a_version_refuses_text_over_1000_characters_another_patient_and_a_finalizer_who_is_not_the_author`／依頼順番 `ORDER_nutrition_requests_never_cross_patients_finalized_versions_never_change_and_finished_encounters_have_no_open_drafts_in_any_order`（種 537・5371・53711。I1・I2・I5）
-- まだ確かめていないこと：画面がない（#537 の画面の設計は設計メモ 14節で後から足す）。画面の側の照合（開いている患者の切り替えの共通の仕組みを通すこと、応答の `patientId` を開いている患者と照らすこと）は画面のチケットで確かめる。
+- まだ確かめていないこと：画面がない（#537 の画面の設計は設計メモ 14節で後から足す）。画面の側の照合（開いている患者の切り替えの共通の仕組みを通すこと、応答の `patientId` を開いている患者と照らすこと）は画面のチケット #752（M3-08b）で確かめる。
 
 ### HZ-511 依頼が下書きのまま記録が確定され、「診察終了」の受付から栄養指導が漏れる
 
@@ -1370,7 +1371,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：医師が決めていない目標・方針で栄養指導が行われる（[R-SaMD] F-30 の該当側に入る）。
 - 対策：中身は医師の入れた3つの自由記述だけ（4.4節、REQ-412 の4）。作成した直後の下書きは3つとも空。知らない項目（目標値など）・欠けた欄は 400 で、補わない。サーバーは長さ（1000文字）と制御文字（改行・CR・タブだけ通す）を確かめて保存するだけで、版には下書きの文字をそのまま写す。目的のない依頼は確定させない（アプリの 400 `nutrition-request-incomplete` と DB の CHECK）。
 - 確かめている試験：依頼受入 `NR2_NR5_physician_writes_purpose_guidance_and_cautions_and_finalizes_and_the_software_fills_nothing_in`・`NR2_text_is_validated_at_the_boundary_length_control_characters_unknown_fields_and_nothing_is_added_by_the_server`／依頼DB `NR1_a_version_with_a_blank_purpose_is_refused_and_a_filled_one_is_accepted`
-- まだ確かめていないこと：画面が候補を出さないこと（画面のチケット。設計メモ 14節）。テンプレート（M3-18）を依頼に使うかは、そのチケットで F-30 に照らして決める。
+- まだ確かめていないこと：画面が候補を出さないこと（画面のチケット #752。設計メモ 14節）。テンプレート（M3-18）を依頼に使うかは、そのチケットで F-30 に照らして決める。
 
 ### HZ-514 管理栄養士の一覧から、今日の受付のない患者の依頼の中身を、理由なしに・閲覧の記録なしに読む
 
@@ -1527,3 +1528,5 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-12：検査結果の取り込みと照合（#533）の HZ-520〜524 を足し、HZ-501 に結果の付いた指示の扱いを追記した。
 - 2026-12-13：PR #657 の画面の確認の必須の直しで、HZ-143 に対話の患者の見分けの行の画面の試験（M1）を、HZ-145 に選んだときの版の番号と今の版を並べて出す画面の試験（M2）を書き入れた。
 - 2026-12-13：#533 の PR #655 の臨床安全レビューの必須1・2で、HZ-520 の対策から自動の照合が比べないカナを外し、古い「途中で止まる」の記述を消し、HZ-525（指示より前の検体の手の結び付け）・HZ-526（一部の検査だけの報告）・HZ-527（使っていない確認する医師）・HZ-528（取消の後に残る結果・確認）・HZ-529（値の桁・単位）を足し、HZ-522 に `requestId` の使い回し（LR18a・LR18b）を結んだ。
+- 2026-12-14：栄養指導の依頼（#537）の実装の PR #743 で、HZ-510〜514 を足した。
+- 2026-12-14：PR #743 の臨床安全レビューの必須1で、HZ-010 に管理栄養士の一覧の行の試験（`NR3_HZ010_…`）を結んだ。コードのレビューの必須 M-1 で、HZ-510・513 の「まだ確かめていないこと」の画面の箇所を画面のチケット #752 に結び付けた。

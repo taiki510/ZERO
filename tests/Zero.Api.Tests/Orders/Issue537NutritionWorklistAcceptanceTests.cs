@@ -65,6 +65,91 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
         Assert.Contains(appointments, a => (string?)a!["appointmentId"] == appointment);
     }
 
+    /// <summary>
+    /// 一覧の行の患者IDと、患者番号・氏名・年齢の組が、その行の患者本人のものか（HZ-010。PR #743 の臨床安全レビューの必須1で足した。テスト担当）。
+    /// 2人は患者番号・氏名・生年月日（年齢）・性別の4項目がすべて違う。B は依頼・予約を作った後に氏名と生年月日を訂正して版をずらし、行に今の版の値が出ることを見る。
+    /// 年齢は ?date= の日の時点の値（A は明日が40歳の誕生日なので、今日の一覧で39、明日の一覧で40）。依頼の行と予約の行のそれぞれで確かめる。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-412-2")]
+    [Trait("Req", "REQ-107-1")]
+    [Trait("Hazard", "HZ-010")]
+    public async Task NR3_HZ010_every_request_and_appointment_row_carries_its_own_patients_number_name_and_age_on_the_asked_date_even_after_a_correction()
+    {
+        var s = await SetUpReceptionAsync();
+        var dietitian = (await StaffOfAsync(s.Tenant, Role.Dietitian, 60)).Browser;
+        var today = await ServerTodayAsync(s.Clerk);
+        var tomorrow = today.AddDays(1);
+        static string Iso(DateOnly d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        static JsonObject Body(string name, string kana, string birth, string sex) => new()
+        {
+            ["name"] = name, ["nameKana"] = kana, ["birthDate"] = birth, ["sex"] = sex, ["duplicateDecision"] = null,
+        };
+
+        // 40年前（4の倍数の年）の明日に生まれた A は、今日39歳・明日40歳（2月29日の前後でも同じ）。B は性別・氏名・生年月日がすべて A と違う。
+        var birthA = tomorrow.AddYears(-40);
+        var a = await RegisterOkAsync(s.Clerk, Body("架空　花子", "カクウ　ハナコ", Iso(birthA), "female"));
+        var b = await RegisterOkAsync(s.Clerk, Body("架空　次郎", "カクウ　ジロウ", "1975-07-07", "male"));
+        Assert.NotEqual(a.Number, b.Number);
+        var eA = await CreateOkAsync(s.Clerk, CreateBody(a.Id, s));
+        var eB = await CreateOkAsync(s.Clerk, CreateBody(b.Id, s));
+        var (requestB, _) = await FinalizedNrAsync(s.Physician, b.Id, eB, "架空の試験：Bの依頼");
+        var (requestA, _) = await FinalizedNrAsync(s.Physician, a.Id, eA, "架空の試験：Aの依頼");
+        var appointmentsToday = new Dictionary<string, Registered>
+        {
+            [await SeedNutritionAppointmentAsync(s, b.Id, today, "09:30")] = b,
+            [await SeedNutritionAppointmentAsync(s, a.Id, today, "10:00")] = a,
+        };
+        var appointmentsTomorrow = new Dictionary<string, Registered>
+        {
+            [await SeedNutritionAppointmentAsync(s, a.Id, tomorrow, "09:30")] = a,
+            [await SeedNutritionAppointmentAsync(s, b.Id, tomorrow, "10:00")] = b,
+        };
+
+        // B の基本情報を訂正して版を進める（依頼・予約はその前に作ってある）
+        var opened = await OpenAsync(s.Clerk, b.Id);
+        var corrected = await CorrectAsync(s.Clerk, b.Id, opened, name: "架空　三郎", nameKana: "カクウ　サブロウ", birthDate: "1975-07-08", reason: "試験：訂正");
+        Assert.Equal(HttpStatusCode.Created, corrected.StatusCode);
+
+        var current = new Dictionary<string, (string Number, string Name, DateOnly Birth)>
+        {
+            [a.Id] = (a.Number, "架空　花子", birthA),
+            [b.Id] = (b.Number, "架空　三郎", new DateOnly(1975, 7, 8)), // いまの版
+        };
+        void AssertOwnIdentity(JsonNode row, Registered owner, DateOnly day, string where)
+        {
+            var patient = row["patient"]!;
+            var (number, name, birth) = current[owner.Id];
+            Assert.True(owner.Id == (string?)patient["patientId"], $"{where}：行の患者IDが違う");
+            Assert.True(number == (string?)patient["patientNumber"], $"{where}：患者番号が行の患者のものでない");
+            Assert.True(name == (string?)patient["name"], $"{where}：氏名が行の患者の今の版のものでない（{(string?)patient["name"]}）");
+            Assert.True(AgeOn(birth, day) == (int)patient["age"]!, $"{where}：年齢が {Iso(day)} の時点の行の患者のものでない（{(int)patient["age"]!}）");
+        }
+
+        foreach (var (day, list, appointmentsOfDay) in new[]
+                 {
+                     (today, await WorklistOkAsync(dietitian), appointmentsToday),
+                     (tomorrow, await WorklistOkAsync(dietitian, Iso(tomorrow)), appointmentsTomorrow),
+                 })
+        {
+            Assert.Equal(Iso(day), (string)list["date"]!);
+            AssertOwnIdentity(RequestRow(list, requestA)!, a, day, $"{Iso(day)} の A の依頼の行");
+            AssertOwnIdentity(RequestRow(list, requestB)!, b, day, $"{Iso(day)} の B の依頼の行");
+            var rows = list["appointments"]!.AsArray();
+            Assert.Equal(appointmentsOfDay.Count, rows.Count);
+            foreach (var (appointmentId, owner) in appointmentsOfDay)
+            {
+                var row = rows.FirstOrDefault(r => (string?)r!["appointmentId"] == appointmentId);
+                Assert.NotNull(row);
+                AssertOwnIdentity(row!, owner, day, $"{Iso(day)} の予約 {appointmentId} の行");
+            }
+        }
+
+        // 年齢が ?date= の日で数えられていること（A は今日39、明日40）
+        Assert.Equal(39, (int)RequestRow(await WorklistOkAsync(dietitian), requestA)!["patient"]!["age"]!);
+        Assert.Equal(40, (int)RequestRow(await WorklistOkAsync(dietitian, Iso(tomorrow)), requestA)!["patient"]!["age"]!);
+    }
+
     [Fact]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "REQ-107-2")]
