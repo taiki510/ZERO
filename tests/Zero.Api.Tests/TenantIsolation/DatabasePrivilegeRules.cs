@@ -111,6 +111,16 @@ internal static class DatabasePrivilegeRules
             ["orders.lab_order_draft"] = ["retention"],
             ["orders.lab_order_version"] = ["finalized", "retention"],
             ["orders.lab_order_cancellation"] = ["finalized", "retention"],
+            // 検査結果（#533、docs/specs/lab-results-import.md 5節、ADR-0045）。取り込み・報告・値・結び付け・結び付けの取消・拒んだ取り込みは追記だけで、
+            // 確定版・保存期間あり（移行 20261212010000_LabResults が zero_app に SELECT・INSERT だけを与え、所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。
+            // 結び付けの付け替えは UPDATE ではなく、取消と新しい番号の結び付けの追記で表す（設計メモ 3.4 の A）。
+            // 起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。検査会社の表（lab_result_source。名前と active を書き換える設定の表）は「その他」なので載せない。
+            ["orders.lab_result_import"] = ["finalized", "retention"],
+            ["orders.lab_report"] = ["finalized", "retention"],
+            ["orders.lab_result"] = ["finalized", "retention"],
+            ["orders.lab_result_link"] = ["finalized", "retention"],
+            ["orders.lab_result_unlink"] = ["finalized", "retention"],
+            ["orders.lab_result_import_rejection"] = ["finalized", "retention"],
 
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],
@@ -308,6 +318,9 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     // 確定版の表（#434 の会計連携の背景の処理の記録）も同じ調べ方に載っていること。
     [InlineData("GRANT UPDATE (outcome) ON billing_link.auto_send_outcome TO zero_app", "billing_link.auto_send_outcome：zero_app に UPDATE がある")]
     [InlineData("GRANT DELETE ON billing_link.auto_resend_stop TO zero_app_login", "billing_link.auto_resend_stop：zero_app_login に DELETE がある")]
+    // 確定版の表（#533 の検査結果の結び付けと拒んだ取り込み）も同じ調べ方に載っていること。結び付けの患者を UPDATE で付け替える変更を止める。
+    [InlineData("GRANT UPDATE (patient_id) ON orders.lab_result_link TO zero_app", "orders.lab_result_link：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON orders.lab_result_import_rejection TO zero_app_login", "orders.lab_result_import_rejection：zero_app_login に DELETE がある")]
     public async Task NFR017_1_the_gate_check_catches_update_including_column_level_or_delete_on_an_audit_table(string breakIt, string expected)
     {
         await using var db = new TestDatabase();

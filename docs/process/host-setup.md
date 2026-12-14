@@ -1,19 +1,17 @@
 # Windows 端末（Linux 仮想マシン）の準備
 
-自律開発（Claude Code の PMと担当）と、GitHub Actions のセルフホストランナーを、オーナーの Windows 11 Home 端末の上の Linux 仮想マシンで動かすための手順。方針と理由は ADR-0010 にある。自律開発はこの仮想マシンの中だけで行う。オーナーの Mac は、オーナーと直接話すセッション（オーナー起点の変更）にだけ使う（末尾の「オーナーの端末」。#232）。
+GitHub Actions のセルフホストランナーと監視役（と、仮想マシンで動かすときの自律開発の PM と担当）を、オーナーの Windows 11 Home 端末の上の Linux 仮想マシンで動かすための手順。方針と理由は ADR-0010 にある。2026-12-12 から、自律開発の PM と担当は開発メンバーのアカウントのクラウドで動かし、この仮想マシンの PM の連続運転（手順13）は止めている（「クラウドへの切り替えと戻し方」。#686）。オーナーの Mac は、オーナーと直接話すセッション（オーナー起点の変更）にだけ使う（末尾の「オーナーの端末」。#232）。
 
-この手順は、2026-12-01 に仮想マシン `zero-vm` で最後まで通した。Windows の再起動の後に仮想マシンが自動で起動するか（手順14）だけは、まだ確かめていない。うまくいかないときは、手順7の後に仮想マシンの中で Claude Code（`claude`）を起動し、この文書を読ませて一緒に進めると早い。
+2026-12-01 に旧 `zero-vm` で基本設定を確認した。現在の CI 用 VM は `zero-vm-v2` で、クラウド PM の起こし役には専用 VM を使う。クラウド運転中に VM 上の連続運転を設定する必要はない。構築・再開の手順は「メンバー専用の起こし役」を参照する。
 
 ## 出来上がる構成
 
 ```
 Windows 11 Home 端末
  └ VMware Workstation Pro
-     └ 仮想マシン：Ubuntu Server 24.04 LTS（Windows とはファイルもクリップボードも共有しない）
-         ├ ユーザー zero    ：Claude Code（PMと担当）、リポジトリ ~/ZERO、開発用DB（Docker）
-         │                    PMの定例サイクルは systemd のサービスで、使用量を見張りながら続けて回す
-         ├ ユーザー ghrunner：GitHub Actions のランナー3台（systemd のサービス）
-         └ Docker Engine
+     ├ zero-vm-v2    ：CI ランナー3台、Docker、独立監視役
+     ├ zero-wake-m1  ：m1 のクラウド PM を起こす、通常の Windows 回線
+     └ zero-wake-m2  ：m2 のクラウド PM を起こす、Cloudflare WARP 経由
 ```
 
 仮想マシンには、オーナー本人の GitHub のログインを置かない。エージェントが使うのは、エージェント専用の GitHub のアカウント `taiki510-agent`（このリポジトリだけの共同作業者）のトークンだけ（手順5）。
@@ -32,7 +30,7 @@ Ubuntu の公式サイト（ubuntu.com の Download → Ubuntu Server）から�
 
 VMware Workstation Pro で新しい仮想マシンを作り、手順2の ISO から起動する。
 
-- CPU：16コア（プロセッサ数1・コア数16）、メモリ：40GB、ディスク：200GB（必要に応じて増やす）。本体（Core i7-14700F、28スレッド、メモリ64GB）の12スレッド・24GBを Windows 側に残す割り当て。当初は8コア・24GBだったが、CIのバックエンドのテストが単独なら約9分のところ15〜19分かかっていたため、2026-12-06 に増やした
+- 現在の CI 用 VM は16 vCPU（プロセッサ数1・コア数16）、32 GiB RAM、200 GBのディスクを使用する。VM 上で PM と担当も動かしていた時期は40 GiBを割り当てていた。専用の起こし役 VM の割り当ては後述する。
 - ネットワーク：NAT
 - 作った後の設定（仮想マシンの設定 → オプション）：共有フォルダを使わない。ゲストの分離で、ドラッグ＆ドロップとコピー＆ペーストを切る
 - 仮想マシンの `.vmx` ファイルに `rtc.diffFromUTC = "0"` の1行を足す（仮想マシンを止めてから）。VMware は既定で日本時間を仮想マシンの時計に渡すが、Ubuntu はそれを世界標準時として読むため、起動直後の時刻が9時間進む。そのままだと、記録の時刻がずれ、使用量の上限で区切ったときに枠のリセットまで待つ時間の計算もずれる
@@ -244,6 +242,7 @@ ZERO_LOOP_CYCLE_TIMEOUT=4h # サイクル全体の時間の上限（ZERO_PM_TIME
 - 知らせたものは `~/.local/state/zero/owner-notify-sent` に記録し、同じものは重ねて送らない。24時間たっても残っているものは、1日1回まとめて1件で送り直す。なくなったもの（閉じた、取り込んだ）は記録から消す
 - 監視役（手順15）も、監視の後に同じ仕組みで送る（監視役が `audit-stop` を作ったとき、連続運転の次の周を待たずに届く）。記録は共通なので、重ねて送らない
 - 送れなかったときは、ログ（`journalctl -u zero-pm-loop.service`、監視役は `~/.local/state/zero/audit.log`）に「オーナーへの通知を送れませんでした」と書き、次の周に送り直す。通知の失敗で周は止まらない
+- PM をクラウドで動かしているときは、m1 の起こし役が10分ごとに同じ仕組みで送る（下の「メンバー専用の起こし役」。ログは `journalctl -u zero-cloud-wake.service`）。
 
 設定は、`~/.config/zero/pm.env` に1行書く（オーナーが書く。2026-12-03 に設定済み）。
 
@@ -271,6 +270,8 @@ ZERO_NTFY_TOPIC=<トピック名>   # 英数字と _ - の64文字まで
 - 知らせたものは `~/.local/state/zero/stall-watch-sent` に記録し、同じ止まりは重ねて送らない（14日で消す）。止まりが解けて、また止まったら、新しい止まりとして送る
 - 担当のプッシュは、担当の作業コピーで git を動かさず、git が書く記録（`~/ZERO/.git/logs/refs/remotes/origin/` の下）から読む
 - 担当の止まりをPMに任せたときは、ログに「止まりはPMに任せました」と書く。PMに渡した出来事は `~/.local/state/zero/pm-wake.log`、PMの手当ては担当の記録の `messages.log` にある
+
+PM をクラウドで動かしているときは、起こし役が連続運転の代わりに、進まない・周が回っていない（クラウドの PM の周の記録 `docs/status/cycle-log.md` が増えない）を見る。担当の止まりはクラウドの PM が毎周見る（`.claude/skills/pm-cycle/cloud.md`）。
 
 `scripts/pm-loop.sh`・`scripts/pm-cycle.sh`・`scripts/usage-check.sh`・`scripts/host/owner-notify.sh`・`scripts/host/stall-watch.sh`・`scripts/host/agent-status.sh` を直したときは、偽の claude を使う試験 `scripts/host/test-pm-loop.sh` と、止まりの判定の試験 `scripts/host/test-stall-watch.sh`（`agents.sh`・`agent-status.sh` なら `scripts/host/test-agents.sh` も）を通す（本物の claude・ntfy・GitHub は呼ばない。2分ほど。CIでも毎回動く）。
 
@@ -323,20 +324,145 @@ jq がないと、次のようになる（2026-12-03、仮想マシンで jq を
 
 ### Mac のとき
 
-Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発（PM・担当・監視役・CI のランナー）には使わない。自律開発は Windows 端末の仮想マシンの中だけで行う（2026-12-03 オーナー判断。#232）。
+Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発には使わない（2026-12-03 オーナー判断。#232）。自律開発の PM と担当はクラウドで、CI のランナーと監視役は Windows 端末の仮想マシンで動く（#686）。
 
 1. jq を Homebrew で入れる：`brew install jq`。入れた後に Claude Code を開き直し、Claude Code の中の Bash で `jq --version` が版を返すことを確かめる。jq がないときの振る舞いは、上の表と同じ（`guard-credentials.sh` と `guard-webfetch.sh` は止め、`guard-pm-actions.sh` は確かめずに通す）
 2. Mac の標準の bash は 3.2（`/bin/bash`。macOS は新しい bash を入れない）。フックは `#!/usr/bin/env bash` で、PATH の先頭の bash で動く。次のフックは bash 3.2 でも動くように書き、CI で bash 3.2 のコンテナで試している（`.claude/hooks/test-old-bash.sh`。#232）：`guard-pm-actions.sh`・`guard-credentials.sh`・`guard-webfetch.sh`・`guard-pm-agent.sh`・`agent-role.sh`・`agent-inbox.sh`（後ろの3つは担当・PMの周でないセッションでは何もしない）
-3. `check-merge-ready.sh`（`gh pr merge` のときに `guard-pm-actions.sh` が呼ぶ）は bash 4.4 以降が要る。bash 3.2 では「確かめられません：bash 4.4 以降が要ります」で止まり、Mac の端末からの `gh pr merge` は止まる（取り込んでよいと答えない側に倒す）。取り込みはふだん仮想マシンの PM が行うので、端末のセッションでは要らない。復旧などで Mac から取り込むときは、Homebrew の bash（`brew install bash`）を入れ、その場所（Apple シリコンでは `/opt/homebrew/bin`、Intel では `/usr/local/bin`）を PATH で `/bin` より前に置いてから Claude Code を開き直し、Claude Code の中の Bash で `bash --version` が 5 系を返すことを確かめる
+3. `check-merge-ready.sh`（`gh pr merge` のときに `guard-pm-actions.sh` が呼ぶ）は bash 4.4 以降が要る。bash 3.2 では「確かめられません：bash 4.4 以降が要ります」で止まり、Mac の端末からの `gh pr merge` は止まる（取り込んでよいと答えない側に倒す）。取り込みはふだん PM が行うので、端末のセッションでは要らない。復旧などで Mac から取り込むときは、Homebrew の bash（`brew install bash`）を入れ、その場所（Apple シリコンでは `/opt/homebrew/bin`、Intel では `/usr/local/bin`）を PATH で `/bin` より前に置いてから Claude Code を開き直し、Claude Code の中の Bash で `bash --version` が 5 系を返すことを確かめる
 4. `scripts/` のスクリプト（`verify.sh`・`agents.sh`・`pm-loop.sh` など）は、仮想マシンと CI（Linux の bash 5）で動かすもので、bash 4 以降の機能（`mapfile`・連想配列など）と GNU の道具（`date -d`・`stat -c` など）を使う。Mac では動かさない。どうしても Mac で動かすときは、上の Homebrew の bash を PATH の先頭に置く。GNU の道具の違いまでは確かめていない
 
 注意（確かめていない）：bash 3.2 での確かめは、Linux のコンテナ（bash 3.2.57、Alpine の BusyBox の awk）で行ったもので、Mac の実機では動かしていない。Mac の awk（BSD 系）での `guard-pm-actions.sh` のヒアドキュメントの読み取りは確かめていない。
+
+## クラウドの環境（ZERO env）
+
+自律開発のクラウドのセッション（Anthropic のクラウドで動く Claude Code）で使う環境「ZERO env」の設定。設定はオーナーが claude.ai の環境の画面で行い、エージェントは変えない。環境は作ったアカウントのもので、そのままではほかのメンバーには見えない。メンバーのアカウントで使うには、オーナー（組織の Owner）が組織の設定の Cloud environments で、この環境を組織に共有する（共有した環境は、メンバーの環境の一覧に Organization の見出しで出る）。共有するのを基本にし、組織の既定の環境にもしておく（2026-12-12 にオーナーが既定にし、メンバーのアカウントで既定になることを確かめた。#690）。共有しないときは、メンバーが自分のアカウントで、下と同じ設定の環境を作る（準備のスクリプトの中身は、オーナーの ZERO env の画面から写す。公式の手引き：https://code.claude.com/docs/en/cloud-environments ）。担当が `scripts/verify.sh` を最後まで通すのに要る（#681。2026-12-12 の試しでは、これがないとテストの20件が環境のせいで落ちた）。
+
+- ネットワーク：Limited で「Allow package managers」に印を付け、許可する宛先に `builds.dotnet.microsoft.com`、`nodejs.org`、`mcr.microsoft.com`、`github.com` に加えて、`packages.fhir.org` と `jpfhir.jp` を入れる（FHIR の部品の取得先。`scripts/fetch-fhir-packages.sh`）。
+- 環境変数：`BASH_DEFAULT_TIMEOUT_MS=3600000` と `BASH_MAX_TIMEOUT_MS=3600000`（Bash の道具の時間の上限を1時間にする。`scripts/verify.sh` はテストだけで約31分かかり、既定の30分では止められる。背景で流すときの上限も一緒に延びる）。
+- 準備のスクリプト：.NET 10、Node 26、DB のイメージを入れる今のものに、次の1行を足すとよい（Node 26 は `/usr/local/bin` に入るが、もとからある Node 22 の `/opt/node22/bin` が PATH で先に見つかるため）。足さなくても、下の `dev-env.sh` がセッションごとに同じことをする。
+
+  ```bash
+  for b in node npm npx; do ln -sfn "/usr/local/bin/$b" "/opt/node22/bin/$b"; done
+  ```
+
+セッションの中では、`scripts/cloud/dev-env.sh` が dockerd を切り離して起こし、Node の版を合わせる（担当のセッションの中継役が、担当を起こす前に流す）。準備のスクリプトで起こしたプログラムは作り置き（ファイルの写し）に残らず、Bash の道具の背景で起こすと背景の上限で DB ごと止められるため。
+
+クラウドの仮想マシンには IPv6 がない。IPv6 の両対応の待ち受けを確かめる試験（`ForwardedHeaderDualModeTests`）は、クラウドのセッションで IPv6 の自分宛ての接続ができないときだけ飛ばす。CI と自律開発の仮想マシンでは今までどおり流れる。
+
+### クラウドで当番を務めるメンバーの準備（Mac・Linux・Windows）
+
+クラウドのセッションが GitHub に書き込むときの名義は、Claude のアカウントにつないだ GitHub のアカウントになる。自律開発に使うメンバーの Claude のアカウントを、`taiki510-agent` につなぐ（`/web-setup`）。つなぐのは Claude のアカウント単位なので、そのアカウントのクラウドのセッションは、どのリポジトリでも `taiki510-agent` の名義になる（`taiki510-agent` は ZERO の共同作業者でしかないので、ほかのリポジトリには書けない）。そのため、自律開発に使うアカウントだけで行い、自律開発に使わないアカウント（オーナーのものなど）では行わない。つないだアカウントは、ZERO 以外のクラウドの作業に使わない（ほかのリポジトリのセッションでは ZERO のフックが動かないまま、`taiki510-agent` の名義を持つため）。
+
+前提：
+
+- 組織の設定で「クイックセットアップ（プレビュー）」（メンバーが手元の GitHub の資格情報でクラウドのセッションをつなげる設定）が有効になっている（オーナーが 2026-12-12 に有効にした）
+- メンバーの端末に、Claude Code（組織の Claude のアカウントでログインしたもの）、GitHub CLI（`gh`）、1Password CLI（`op`）が入っている。入れ方は、それぞれの公式の手順に従う（Mac は Homebrew の `gh`・`1password-cli`、Linux は各公式の apt などのリポジトリ、Windows は `winget` の `GitHub.cli`・`AgileBits.1Password.CLI` が手軽）。Windows の Claude Code には Git for Windows（Git Bash）も要る
+- `taiki510-agent` のトークン（手順5で作ったもの）を、メンバーが 1Password で読める（共有の仕方はオーナーが決める。#674）。以下の `op://<保管庫>/<項目>/token` は、共有された項目の参照に読み替える。1Password を使えないメンバーは、オーナーから安全な経路（1回だけ見られる共有のリンクなど）でトークンを受け取り、下の手順1の「トークンを直接入力する」で入れる（#690）
+- オーナーとメンバーで、メンバーの呼び名（`m1`・`m2` など。実名は使わない）を決めておく（`docs/status/duty.md`）
+
+手順（コマンドは、Mac・Linux では bash か zsh、Windows では PowerShell で打つ。トークンの値は画面に出さず、`op` から `gh` に直接渡す）。メンバー自身の端末で行い、自律開発の仮想マシンでは行わない（手順2で `/login` すると、手順8が避けている Claude のアカウントの資格情報が、担当と同じ利用者のホームフォルダにできるため）。始める前に `gh auth status` を見て、もとから `taiki510-agent` が入っている端末なら、`gh auth switch -u taiki510-agent` にして1と4を飛ばす（4でそのログインまで消えるため。終わったら、要れば `gh auth switch` で元のアカウントに戻す）：
+
+1. `gh` に `taiki510-agent` のトークンを入れる。メンバー自身の GitHub のアカウントで `gh` にログインしていれば、`taiki510-agent` が足され、使うアカウントがそちらに切り替わる
+   - Mac・Linux：
+
+     ```bash
+     op read 'op://<保管庫>/<項目>/token' | gh auth login --with-token
+     ```
+
+   - Windows（PowerShell）：
+
+     ```powershell
+     op read "op://<保管庫>/<項目>/token" | gh auth login --with-token
+     ```
+
+   - トークンを直接入力する（1Password を使えないとき。Mac・Linux・Windows 共通）：`gh auth login` を実行し、問いに「GitHub.com」「HTTPS」「Authenticate Git with your GitHub credentials? → No」「Paste an authentication token」と答えて、受け取ったトークンを貼り付ける（この入れ方なら、シェルの履歴に残らない）。トークンは、チャットや Claude との会話に貼らない
+   - どれでも、続けて `gh api user --jq .login` が `taiki510-agent` を返すことを確かめる
+2. ZERO の作業コピーの外（ホームフォルダなど）で `claude` を起動し、`/web-setup` を実行する。ZERO の中で起動すると、リポジトリのフックが動いて bash と jq が要る（準備は上の「オーナーの端末（Windows・Mac）で Claude Code を使うとき」）
+3. 名義を確かめる：claude.ai の Claude Code の画面で、環境に ZERO env を選んでセッションを作り、`gh api user --jq .login` を流してもらう。`taiki510-agent` が返ればよい
+4. 手元のトークンを外す（Mac・Linux・Windows 共通。メンバー自身のアカウントがあれば、`gh` はそちらに戻る）：
+
+   ```bash
+   gh auth logout --hostname github.com --user taiki510-agent
+   ```
+
+   外した後にもう一度3で確かめ、名義が変わっていないことを見る。Linux で鍵の保管の仕組み（キーリング）がない端末では、`gh` はトークンを平文のファイル（ホームフォルダの `.config/gh/hosts.yml`）に置くので、特に外しておく。直接入力のために受け取ったトークンのメモも、ここで消す
+5. このアカウントのクラウドで、PM の周の定期実行を作る（`.claude/skills/pm-cycle/cloud.md` の「PM の周の定期実行の作り方」。起動の文に自分の呼び名を入れる）
+6. claude.ai の定期実行（Routines）の画面で、5の定期実行に API のきっかけ（API trigger）を足し、表示された起動用トークン（1度だけ表示される）と定期実行の ID（`trig_…`）をオーナーに渡す。渡し方は1の `taiki510-agent` のトークンと同じく、安全な経路にする。オーナーが仮想マシンの起こし役の設定に置き、呼び名を `docs/status/duty.md` の「交代の順」に足す（下の「メンバー専用の起こし役」「当番の交代」）
+
+つなぎ先を戻すとき（このアカウントを自律開発に使わなくなったとき）は、先に、5で作った PM の周の定期実行を止める（`cloud.md` の「PM の周の定期実行の作り方」の3のとおり `enabled: false` にする）。止めずにつなぎ直すと、PM の周が起こされるたびに新しい名義で書き込み続ける（`taiki510` の名義になると、`taiki510` の書き込みをオーナーの判断として扱う決まりが効かなくなる）。止めた後、動いている PM の周と担当のセッションが終わるのを待つか止めてから、メンバー自身の GitHub のアカウントで `gh` にログインした状態で、2の `/web-setup` をやり直す。
+
+### クラウドへの切り替えと戻し方
+
+クラウドで当番を務めるメンバーがそろったら、次の順に切り替える（2026-12-12。#686）。仮想マシンの PM とクラウドの PM を同時に動かさない（PM が2つ重なり、同じチケットに担当を2人起こしうる）。
+
+1. オーナーが仮想マシンで、PM の連続運転を止める：`sudo systemctl disable --now zero-pm-loop.service`（動いている周と担当も止まる。状態は GitHub とリポジトリにあるので、クラウドの PM が続きから拾う）。CI のランナーと監視役（crontab の `audit-cycle.sh`）は止めない。
+   - m1 の起こし役はオーナーへの通知と、PM のサイクルが進んでいるかの監視を担う。v2 の独立監視役は、別の VM にある両方の起こし役の心拍を確認する。
+   - クラウドで運転している間は、`zero-pm-loop.service` を停止したままにする。起こし役の停止が記録されたら、該当する専用 VM の `zero-cloud-wake.service` を確かめる。
+2. メンバーの Claude のアカウントで ZERO env を使えるようにする（上の「クラウドの環境（ZERO env）」）
+3. メンバーが、上の「クラウドで当番を務めるメンバーの準備」の1〜6を行う。PM の周は、手順5の起こし役が当番の定期実行を起こして始まる（定期実行には時刻での起動を付けない。#694）。作った後、claude.ai の定期実行（Routines）の画面で、その定期実行の環境が ZERO env になっていることを確かめる（定期実行は環境を1つ持ち、担当のセッションは PM の周の環境を引き継ぐ。ほかの環境だと `scripts/verify.sh` が通らない）。最初の数周は、メンバーかオーナーが claude.ai の画面で様子を見る
+4. `docs/status/STATUS.md` の運転の行にクラウドで動いていることを書き、`docs/status/duty.md` の「当番」「交代の順」にメンバーの呼び名を書く（運転設定の語「稼働中」「停止」と当番は、クラウドの PM の周と起こし役が読む）
+5. 「メンバー専用の起こし役」に従って、各起こし役を登録する。起こし役は、運転設定・当番・起動可能時刻を確かめてから自分のメンバーの PM を起こす。
+
+仮想マシンへ戻すときは、両専用 VM の起こし役を停止する（`sudo systemctl disable --now zero-cloud-wake.service`）。PM の周の定期実行をすべて止め（`enabled: false`）、動いている PM の周と担当のセッションが終わるのを待つか止めてから、仮想マシンで `~/ZERO/scripts/host/install-pm-loop.sh` を流す（手順13）。STATUS.md の運転の行を更新し、v2 の `ZERO_AUDIT_EXTERNAL_WAKE` を外して連続運転の心拍監視に戻す。
+
+### メンバー専用の起こし役
+
+| VM | 用途 | 通信 |
+| --- | --- | --- |
+| zero-vm-v2 | CI ランナー、独立監視役 | 現行設定 |
+| zero-wake-m1 | m1 の PM を起動、オーナーへの通知とサイクルの止まりを監視 | VMware NAT、Windows の通常の出口 |
+| zero-wake-m2 | m2 の PM を起動 | Cloudflare WARP 経由 |
+
+起こし役 VM は Ubuntu 24.04、1 vCPU、2 GiB RAM、12 GiB の可変ディスクを目安にする。PM と担当はそれぞれの Claude アカウントのクラウドで動く。起こし役には CI ランナー、Docker、Claude Code、Claude のログイン用トークンを置かない。
+
+1. Canonical の Ubuntu 24.04 OVA を取得し、公開されている SHA256SUMS と照合する。OVA を展開し、Windows で `scripts/host/new-wake-vms.ps1 -SourceVmdk <展開したVMDK> -PublicKey <管理用SSH公開鍵>` を実行する。WSL の Ubuntu-22.04 に `xorriso` が必要。初回は VM を起動し、ローカルの `console.log` に出た SSH ホスト公開鍵と VMware の DHCP アドレスを照合してから SSH で接続する。
+2. Windows で `scripts/host/register-wake-vm-tasks.ps1` を管理者として実行する。起動時とログオン時に各 VM をヘッドレスで起動する。管理者権限が取れない場合は `-AtLogonOnly` で登録し、Windows 再起動後にログオンする。v2 の既存タスクはそのまま使う。
+3. 各 VM で ZERO の Contents・Issues・Actions の読み取り権限を持つ GitHub 認証を設定する。例えば `gh auth login` と `gh auth setup-git` の後、ZERO を `~/ZERO-setup` に取得する。定期実行の API 起動トークンと GitHub の認証は別に管理する。監視を担う m1 で既存の ntfy 通知を使う場合は `~/.config/zero/pm.env` にトピックを設定する。
+4. m2 VM で [Cloudflare の Linux 版 WARP](https://developers.cloudflare.com/warp-client/get-started/linux/) を設定し、`warp-svc.service` を自動起動にする。起こし役のインストーラーは `nftables` で、起動サービスの利用者が `CloudflareWARP` を通らない外向き通信をできないようにする。準備後に同じ利用者で Cloudflare の `cdn-cgi/trace` が `warp=on` を返すこと、WARP 切断中は外部へ IPv4・IPv6 で疎通しないことを確認する。
+5. v2 の旧 `zero-cloud-wake` と `zero-pm-loop` が停止・無効であることを確認する。新しい手順が main に入ったら、`~/.config/zero/cloud-routines` にその VM の `<呼び名> <定期実行ID> <起動用トークン>` だけを置き、権限を600にする。旧 VM に置いたトークンは定期実行の画面で更新する。クラウドタスクの時刻起動は外し、API 起動と必要な許可ツールを確認する。
+6. `~/ZERO-setup/scripts/host/install-cloud-wake.sh m1 --enable` と、m2 側で同じスクリプトの `m2 --enable` を実行する。ここで初めてPMが起動しうる。`--prepare` ならサービスの登録まで行う。m2 の遮断ルールは標準の `/etc/nftables.conf` から読み込む。標準の `inet filter` と ZERO のテーブルだけを更新し、WARP が管理する別のテーブルを維持する。切断中に `sudo systemctl reload nftables.service` を実行しても遮断が続くこと、接続中の再読み込みで WARP のテーブルが残ることを確認する。
+
+#### v2 から両方の起こし役を監視する
+
+v2 の監視役ユーザーで心拍専用の SSH 鍵を作り、各起こし役ユーザーの `~/.ssh/authorized_keys` に公開鍵を登録する。鍵の行には `restrict,command="/usr/bin/cat .local/state/zero/pm-loop-heartbeat"` を付け、必要に応じて `from` に v2 の管理用 IP を指定する。v2 が持つのは心拍だけを読める鍵で、起こし役 VM のシェルやトークンにはアクセスできない。
+
+v2 の `~/.config/zero/wake-monitor.ssh` に以下の要領で設定し、各ホストの公開鍵は初回起動時のコンソールで得た値と照合して、指定した `UserKnownHostsFile` に登録する。
+
+```sshconfig
+Host zero-wake-m1
+    HostName <m1 VMの管理用IP>
+Host zero-wake-m2
+    HostName <m2 VMの管理用IP>
+Host zero-wake-m1 zero-wake-m2
+    User zero
+    IdentityFile ~/.ssh/zero-wake-monitor
+    UserKnownHostsFile ~/.config/zero/wake-monitor.known_hosts
+    GlobalKnownHostsFile /dev/null
+```
+
+両方の VM で起こし役を起動した後、v2 で `ssh -T -F ~/.config/zero/wake-monitor.ssh zero-wake-m1` と m2 の同じコマンドが Unix 秒を返すことを確認する。v2 の `~/ZERO-audit` を main の新しい版にそろえ、`pm.env` に `ZERO_AUDIT_EXTERNAL_WAKE=1` と通知先の `ZERO_NTFY_TOPIC` を設定する。v2 の監視役は起動のたびに両方を確認する。既定では心拍が3時間以上古い場合、または SSH で心拍が読めない状態が3時間以上続く場合に、メンバー別に1回知らせる。通知失敗は次の監視で再試行する。監視の確認は Claude の使用量判定より先に行う。
+
+#### Windows を再起動した後
+
+Windows で `vmrun -T ws list`、各 VM で `systemctl status zero-cloud-wake.service` を確認する。起動しない VM は、登録済みのタスクを実行して `Get-ScheduledTaskInfo` の最終結果を見る。VM は起動済みで起動役だけ止まっている場合は `journalctl -u zero-cloud-wake.service -b` を確認する。m2 は併せて `warp-cli status` を見る。メンバーごとのサービスは systemd により再起動する。交代準備、上限枠の待ち、次の起動可能時刻は GitHub の当番記録から復元する。緊急停止・通常停止では各起こし役が自分の PM に担当の終了処理をさせる。
+
+### 当番の交代
+
+5時間枠と週間枠のどちらかが95%に達したとき、または優先メンバー m2 の回復予定時刻から2分が経ったとき、当番は担当の新規起動と取り込みを止める。担当が全員終わってから、当番PMが最終報告を読み、申し送りを残して交代を確定する。次の起動は、準備開始から30分と、総括後に一度だけ選ぶ3〜30分の両方を経過した後。上限で待っている場合は、該当する枠のうち最後のリセット予定時刻から2分が経つまで待つ。次のPMは実際の使用量を確かめてから通常の作業を始める。
+
+両メンバーが使用量の回復待ちなら、総括後は回復予定が早いメンバーの起動可能時刻まで待機する。今の当番が先に回復する場合は、当番の名前を保ったまま待機時刻を記録する。m1 で再開した後に m2 の待ちが明けたら、m1 が同じ手順で引き継ぎを行う。両メンバーが利用可能な間は m2 が当番を務める。
+
+手動交代では、`docs/status/duty.md` の「当番」と「前の交代」を更新し、「交代準備」「起動可能時刻」を空にする。前の担当の扱いはクラウドPM向け手順を参照する。担当や停止の状態が未確認の場合は自動起動の設定より先に確認する。
+
+### CI VM の容量
+
+現在の構成は16 vCPU・32 GiBを基準にする。4台目を試す場合は、GitHub の管理者が発行した一時登録トークンで v2 の `scripts/host/setup-runner.sh 4` を実行する。先の3台は既存登録を使う。比較の目安はCIジョブの待ちの90パーセンタイル、バックエンド試験の時間、メモリ圧迫、失敗率。重いジョブの実行時間が延びる場合は4台目を停止し、軽いジョブのみを割り当てる方法を検討する。
 
 ## 止め方・戻し方
 
 - 監視役を止める：`crontab -e` で `audit-cycle.sh` の行を消す。監視役の緊急停止（`audit-stop` の Issue）でPMが止まっているときは、その Issue を閉じれば15分以内に再開する
 
-- PMを止める：`docs/status/STATUS.md` の運転設定を「停止」にする。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。PMが起動した担当（`scripts/agents.sh`。ADR-0025）には、次の周の初めに連続運転が「区切って終える」を送る（猶予10分。過ぎても動いていれば止まる。#320）。監視役の緊急停止でも同じく区切りを送り、3分の猶予の後に止める。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルと担当も途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
+- PMを止める（クラウドの PM の周も同じ）：`docs/status/STATUS.md` の運転設定を「停止」にする。クラウドでは、次の周が担当に区切りを送り、PM は何もせずに終える（`.claude/skills/pm-cycle/cloud.md` の「止まっているとき」）。以下は仮想マシンで動かしているとき。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。PMが起動した担当（`scripts/agents.sh`。ADR-0025）には、次の周の初めに連続運転が「区切って終える」を送る（猶予10分。過ぎても動いていれば止まる。#320）。監視役の緊急停止でも同じく区切りを送り、3分の猶予の後に止める。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルと担当も途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
 - 担当を1人だけ区切らせる・止める：`~/ZERO/scripts/agents.sh list` で ID を確かめ、まず `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh wrapup <ID> [猶予]`（担当が書きかけをコミットしてプッシュし、最終報告を書いて終える。猶予は既定10分で、過ぎても動いていれば自動で止まる。#319）。すぐ止めるときは `~/ZERO/scripts/agents.sh stop <ID>`（書きかけのまま切れる）。動いている担当に一言伝えるだけなら `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh tell <ID> <<'EOF'`（連絡を標準入力から渡す。担当が次に道具を使うときに届く）。担当の記録（指示、最終報告、エラー出力、連絡と受け取った時刻（`messages.log`・`delivered/`））は `~/.local/state/zero/agents/<ID>/` にある。人が手で担当を起動するときは、`ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh start <役割> <番号> <<'EOF'` のように印を付け、指示を標準入力から渡す
 - CIを GitHub のホストランナーに戻す（仮想マシンが使えないとき）：オーナーが自分で、オーナーのアカウント（`taiki510`）でリポジトリ変数 `CI_RUNS_ON` を消す。GitHub の画面なら、`taiki510` でログインしたブラウザで `taiki510/ZERO` の Settings → Secrets and variables → Actions → Variables を開き、`CI_RUNS_ON` を削除する。コマンドなら（控え）、オーナーが自分で開いたターミナル（Claude Code の中ではない）で、手順12の「オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方」に沿って `gh variable delete CI_RUNS_ON --repo taiki510/ZERO` を打ち、打ち終えたら `taiki510-agent` に戻して確かめる。エージェントのトークン（`taiki510-agent`）には権限がなく、Claude Code（オーナーの端末のセッションを含む）には頼まない（手順12と同じ理由）。ホストランナーは無料枠（月2,000分）を消費する
 
@@ -348,7 +474,8 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 2. `taiki510-agent` でログインし直したブラウザで、エージェント用のトークンを削除する（Settings → Developer settings → Personal access tokens → Tokens (classic)。`gh auth login` をブラウザで済ませていた場合は、Settings → Applications → Authorized OAuth Apps の GitHub CLI を取り消す）。Claude のトークンも無効にする（`claude setup-token` で作ったトークンを無効にする方法は【要確認】。新しいトークンを作るだけでは、古いものが有効なまま残るおそれがある）
 3. `taiki510` でログインし直したブラウザで、`taiki510/ZERO` の Settings → Actions → Runners を開き、登録済みのランナーをすべて削除する（ランナーの管理は `taiki510-agent` にはできない）
 4. Windows の端末の VMware Workstation Pro の画面で、仮想マシンを手順10のスナップショット（ランナー登録前）に戻す
-5. 手順5の2（`taiki510-agent` で新しいトークンを作る。共同作業者の招待はやり直さなくてよい）、手順6の `gh auth login --with-token` での再ログインと、`gh api user --jq .login` が `taiki510-agent` を返すことの確かめ、手順8（Claude のトークン）、手順11（ランナー。登録用トークンは `taiki510` でログインしたブラウザの画面で取る）、手順12（CIの切り替え。`taiki510` でログインしたブラウザの画面か、オーナーが自分で打つコマンドで行う。コマンドのときは、打ち終えたら `taiki510-agent` に戻して確かめる）、手順13（PMの連続運転）をやり直す
+5. PM をクラウドで動かしているときは、各メンバーに、PM の周の定期実行の API の起動用トークンを作り直してもらう（claude.ai の定期実行の画面。作り直せたか確かめられないときは、その定期実行を止めてもらう）。仮想マシンの起こし役の設定（`~/.config/zero/cloud-routines`）にあったトークンは、CI のジョブ（docker グループで root と同じことができる）から読めたものとして扱う。新しいトークンは、仮想マシンを戻した後に置く
+6. 手順5の2（`taiki510-agent` で新しいトークンを作る。共同作業者の招待はやり直さなくてよい）、手順6の `gh auth login --with-token` での再ログインと、`gh api user --jq .login` が `taiki510-agent` を返すことの確かめ、手順8（Claude のトークン）、手順11（ランナー。登録用トークンは `taiki510` でログインしたブラウザの画面で取る）、手順12（CIの切り替え。`taiki510` でログインしたブラウザの画面か、オーナーが自分で打つコマンドで行う。コマンドのときは、打ち終えたら `taiki510-agent` に戻して確かめる）、手順13（PMの連続運転。クラウドで動かしているときは、代わりに下の「メンバー専用の起こし役」の入れ方で起こし役を入れ直し、5で作り直したトークンを置く）をやり直す
 
 ## 保守サイクルで確かめること
 

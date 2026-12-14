@@ -167,6 +167,19 @@ public sealed partial class AuditAction
     public static readonly AuditAction LabSetCreated = Define("lab_set.created", ChainKind.Audit);
     public static readonly AuditAction LabSetUpdated = Define("lab_set.updated", ChainKind.Audit);
 
+    // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md 8節）。ファイルの名前・結果の側の氏名・値・理由の文字は入れない。
+    // 拒否（import_rejected）は、拒否の符号・行・欄を残した orders.lab_result_import_rejection の行を対象として指す。
+    // 取り込み・拒否・同じファイル・一覧の読みは患者を持たない（照合できなかった報告は患者に結び付いていない）。結び付け・取消は結び付けの患者を持つ。
+    public static readonly AuditAction LabResultImported = Define("lab_result.imported", ChainKind.Audit);
+    public static readonly AuditAction LabResultImportRejected = Define("lab_result.import_rejected", ChainKind.Audit);
+    public static readonly AuditAction LabResultImportDuplicate = Define("lab_result.import_duplicate", ChainKind.Audit);
+    public static readonly AuditAction LabReportAutoLinked = Define("lab_report.auto_linked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabReportLinked = Define("lab_report.linked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabReportUnlinked = Define("lab_report.unlinked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabReportsUnmatchedViewed = Define("lab_reports.unmatched_viewed", ChainKind.Audit);
+    public static readonly AuditAction LabResultSourceCreated = Define("lab_result_source.created", ChainKind.Audit);
+    public static readonly AuditAction LabResultSourceUpdated = Define("lab_result_source.updated", ChainKind.Audit);
+
     // 病名の確定（#466、docs/specs/diseases.md 8節）。患者IDは病名の行・受付の値から取る。病名・修飾語・日付・訂正の理由は入れない。
     public static readonly AuditAction DiseaseAdded = Define("disease.added", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction DiseaseVersionFinalized = Define("disease.version_finalized", ChainKind.Audit, requiresPatient: true);
@@ -426,6 +439,21 @@ public sealed class AuditTargetType
 
     /// <summary>検査のセット（orders.lab_set の行。#532）。</summary>
     public static readonly AuditTargetType LabSet = new("lab_set");
+
+    /// <summary>検査結果の取り込み（orders.lab_result_import の行。#533）。</summary>
+    public static readonly AuditTargetType LabResultImport = new("lab_result_import");
+
+    /// <summary>検査会社の報告（orders.lab_report の行。#533）。</summary>
+    public static readonly AuditTargetType LabReport = new("lab_report");
+
+    /// <summary>報告の結び付け（orders.lab_result_link の行。#533）。</summary>
+    public static readonly AuditTargetType LabResultLink = new("lab_result_link");
+
+    /// <summary>拒んだ検査結果の取り込み（orders.lab_result_import_rejection の行。拒否の符号・行・欄はこの行に残る。#533）。</summary>
+    public static readonly AuditTargetType LabResultImportRejection = new("lab_result_import_rejection");
+
+    /// <summary>検査会社（orders.lab_result_source の行。#533）。</summary>
+    public static readonly AuditTargetType LabResultSource = new("lab_result_source");
 
     /// <summary>病名（orders.disease の行。#466）。</summary>
     public static readonly AuditTargetType Disease = new("disease");

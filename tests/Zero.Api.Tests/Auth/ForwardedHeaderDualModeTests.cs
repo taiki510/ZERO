@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -18,6 +19,11 @@ namespace Zero.Api.Tests.Auth;
 /// IPv4 の接続元は <c>::ffff:127.0.0.1</c> で届く。<see cref="System.Net.IPNetwork.Contains"/> は、接頭辞が96より長い IPv6 の範囲に
 /// この形のアドレスを渡すと下位32ビットだけで照らすので、<c>2001:db8::/97</c> のような普通の IPv6 の範囲が IPv4 の利用者を中継機として
 /// 信用させうる。設定の値の確かめだけの試験ではこの食い違いは見えないので、待ち受けから通して確かめる。DB は使わない。
+/// </para>
+/// <para>
+/// IPv6 が要る。クラウドのセッション（Anthropic のクラウドで動く Claude Code。環境変数 <c>CLAUDE_CODE_REMOTE=true</c>）の仮想マシンには
+/// IPv6 がないので、そこで IPv6 の自分宛ての接続ができないときだけ飛ばす（#681）。CI と自律開発の仮想マシンでは今までどおり流れ、
+/// IPv6 がなければ前提の確かめで落ちる（黙って飛ばさない）。
 /// </para>
 /// </summary>
 public sealed class ForwardedHeaderDualModeTests
@@ -128,8 +134,30 @@ public sealed class ForwardedHeaderDualModeTests
 
     private sealed record Seen(string Original, string Source);
 
+    /// <summary>IPv6 の自分宛て（<c>::1</c>）で待ち受け、つなげるか。</summary>
+    private static readonly Lazy<bool> Ipv6LoopbackWorks = new(() =>
+    {
+        try
+        {
+            using var listener = new TcpListener(IPAddress.IPv6Loopback, 0);
+            listener.Start();
+            using var client = new TcpClient(AddressFamily.InterNetworkV6);
+            client.Connect(IPAddress.IPv6Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
+            return true;
+        }
+        catch (SocketException)
+        {
+            return false;
+        }
+    });
+
     private static async Task<Seen> SendAsync(Dictionary<string, string?> settings, IPAddress connectTo, string forwardedFor = Forged)
     {
+        if (Environment.GetEnvironmentVariable("CLAUDE_CODE_REMOTE") == "true" && !Ipv6LoopbackWorks.Value)
+        {
+            Assert.Skip("IPv6 の自分宛ての接続ができないクラウドのセッションなので飛ばす（#681）。CI では流れる。");
+        }
+
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
         builder.Configuration.AddInMemoryCollection(settings);
         builder.Logging.ClearProviders();

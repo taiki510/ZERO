@@ -27,7 +27,9 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         ["Zero.Modules.Records"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception"],
         // #246（visit-flow.md 4.1節）。BillingLink は Records の公開の口（確定した記録の事実）と Reception の公開の口（受付のロックと遷移）を使う。
         // #421（docs/specs/prescriptions.md 3.1節、ADR-0036）。Orders は Records が定める口（処方の下書きの有無）を実装し、Reception の受付のロックを使う。
-        ["Zero.Modules.Orders"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records"],
+        // #533（lab-results-import.md 3.2節、ADR-0045）。Orders は検査結果のファイルの読みの部品（Zero.LabResultFiles）を使う。部品は何も参照しない（LR-13）。
+        ["Zero.Modules.Orders"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.LabResultFiles"],
+        ["Zero.LabResultFiles"] = [],
         // BillingLink は BL-4 で Orders の公開の読みの口（確定した処方）を使う（prescriptions.md 13節の16。今は参照していない）。
         ["Zero.Modules.BillingLink"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.Modules.Orders"],
         // #273（docs/specs/care-followup.md 4.1節、ADR-0027）。診療支援層：業務の規則（Core）は Zero.* を参照しない。FHIR の変換（Fhir）は Core だけ。

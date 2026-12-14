@@ -201,7 +201,8 @@ detect() {
   esac
 }
 
-detect "$work/added" "" '\[Fact\(Skip|\[Theory\(Skip|Skip *= *"' "C#のテストをスキップする記述を追加"
+# xUnit v3 の実行時のスキップ（Assert.Skip・SkipWhen・SkipUnless）も、属性の Skip と同じく検知する（#681。それまでは属性だけを見ていた）
+detect "$work/added" "" '\[Fact\(Skip|\[Theory\(Skip|Skip *= *"|Assert\.Skip(When|Unless)?\(' "C#のテストをスキップする記述を追加"
 detect "$work/added" "" '\b(it|test|describe)\.(skip|todo)\(|\bx(it|describe)\(' "画面のテストをスキップする記述を追加"
 # C# の前処理指令は # の後や語の間に空白を置ける（「# pragma  warning disable」も有効）
 detect "$work/added" "" '#[[:space:]]*pragma[[:space:]]+warning[[:space:]]+disable|SuppressMessage|NoWarn|oxlint-disable|@ts-(ignore|expect-error)' "警告・型検査を抑制する記述を追加"
