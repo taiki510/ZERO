@@ -684,7 +684,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 
 1. **送った後に変わった印**：判定は変えない。`ListAsync` が取消した病名の版を返さなくなるので、送った明細の版の集まりとの比べで `diseases` の印が付く（`billing-link-m3.md` 12.8 の (2) のとおり）。病名の版が複数の受付にまたがるとき、送ったそれぞれの受付で、その受付の明細の版が `ListAsync` から消えるので、それぞれに印が付く（REQ-406 の13）。`lastChangedAt` の候補に `EncounterDiseaseCancellations.LastCancelledAt` を足す（示すためだけ）。
 2. **同じ世代の送り直し**：取消の後は 409 `source-changed-since-submission`（今のまま）。新しい世代は `ListAsync` を読み直すので取消した病名を送らない。
-3. **「送り直すものなし」の条件**（`EncounterLedger.NothingToResend`。削除の確かめ・削除の後の `resendRequired`・「レセコンで直した」の確かめが同じ1つの判定を使う。`prescriptions.md` 15.8 の3〜5 を置き換える。REQ-406 の14、ADR-0048 の決定3）：
+3. **「送り直すものなし」の条件**（`EncounterLedger.NothingToResend`。削除の確かめ・削除の後の `resendRequired`・「レセコンで直した」の確かめが同じ1つの判定を使う。`prescriptions.md` 15.8 の3〜5 を置き換える。REQ-406 の14、ADR-0048 の決定4）：
    - ZERO に今の処方（`CurrentVersions`）がなく、**その受付の病名（`ListAsync`。取消を除く）がなく**、
    - 削除する世代の送った明細（処方と病名の合計）が1件以上あり、
    - 送った処方の明細の版がすべて `IEncounterPrescriptionFacts.CancelledVersions` に入り、
@@ -827,6 +827,6 @@ ux-designer が `diseases-ui.md` に U-5 の節を足す。API とデータの�
 
 ### 15.15 他の文書の変える箇所
 
-この PR で直したもの：この設計メモの 4.1 の表の「取消」の行・4.3 の5・4.4・6.5・12節の表と未決5（この節を指す）、`prescriptions.md` 15.14 の3（この節で決めた）、`tenant-export.md` 16.10 の2（この節の 15.9）、ADR-0041 の状態（決定3を ADR-0048 で病名に広げた）、ADR の一覧、`orders.md` の REQ-407 に受入条件8（15.11）、`hazards.md` の HZ-155 の対策。
+この PR で直したもの：この設計メモの 4.1 の表の「取消」の行・4.3 の5・4.4・6.5・12節の表と未決5（この節を指す）、`prescriptions.md` 15.14 の3（この節で決めた）、`tenant-export.md` 16.10 の2（この節の 15.9）、ADR-0041 の状態（決定3を ADR-0048 で病名に広げた）、ADR の一覧、`orders.md` の REQ-407 に受入条件8（15.11）、`hazards.md` の HZ-155 の対策、HZ-138・HZ-306 の対策（15.7 の3 で「送り直すものなし」を病名の明細を含む世代に広げたので、「病名の明細を含む世代は 409 で止まる」を直した）、HZ-156 を足した（送った後の病名の取消で、レセコンに別の患者・やめた病名が残る、正しい病名が消える、会計済みの受付で食い違う。対策は REQ-406 の13〜15・15.7、試験は DZ-40〜42）、HZ-127 の対策の受付の状態に `pre_examined` を足した。
 
-実装の PR で直すもの：`billing-link-m3.md` 12.3（病名の部分の今の値に取消を除くこと）・12.4 の `no-prescriptions-to-resend`・12.5 の `resend-required`（15.7 を正とする）、`prescriptions.md` 15.8 の3・4・7（15.7 の3 で置き換え）、`tenant-export.md` 16.5 の (B) の `orders.disease_on_cancelled_encounter` と確かめる順（15.9）、`common.md` の REQ-701 の表と `PermissionTable`・試験の写し（`Req701Table`）、`hazards.md` の HZ-125・127・152〜155 の「確かめている試験」。
+実装の PR で直すもの：`billing-link-m3.md` 12.3（病名の部分の今の値に取消を除くこと）・12.4 の `no-prescriptions-to-resend`・12.5 の `resend-required`（15.7 を正とする）、`prescriptions.md` 15.8 の3・4・7（15.7 の3 で置き換え）、`tenant-export.md` 16.5 の (B) の `orders.disease_on_cancelled_encounter` と確かめる順（15.9）、`common.md` の REQ-701 の表と `PermissionTable`・試験の写し（`Req701Table`）、`hazards.md` の HZ-125・127・138・152〜156・306 の「確かめている試験」（HZ-138・306・156 には DZ-40〜42 を書き入れ、HZ-138 の `B3_*` の前提の変化を直す）。
