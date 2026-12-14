@@ -83,7 +83,7 @@ PM の周を、仮想マシンでなく Anthropic のクラウド（クラウド
 - 引数：`title` は `ZERO 担当 <役割> #<番号>`。`model` は `sonnet`（担当のセッションの主は中継役で、作業をしないため。役割の担当のモデルは、下の「モデル：」の行で決める。オーナー判断 2026-12-14。#744）。`effort` は付けない（許す道具で先に許した `create_session` では、`effort` を付けると断られる。道具の説明にある）。担当のセッション（中継役）の考える深さは、リポジトリの `.claude/settings.json` の `effortLevel`（`medium`）で決まる（役割の担当の考える深さは、下の「考える深さ：」の行で決める。#755）。`source_url` は `https://github.com/taiki510/ZERO`（付けないと、定期実行のセッションから作った担当のセッションにはリポジトリが入らない。中継役が手順書を読めず、セッションを調べる・リポジトリを足す道具の確認待ちで止まる。2026-12-13）。`prompt` は次の形にする。ほかの引数（環境・権限のモードなど）は付けない（PM のセッションのものを引き継ぐ）。題が `ZERO 担当 ` で始まらないもの、`model` が `sonnet` でないもの、`source_url` が ZERO でないもの、ほかの引数（`effort` を含む）を付けたものは、フック（`.claude/hooks/cloud-agent-budget.sh`）が止める（`create_session` は定期実行の許す道具で確認なしに通るため。下の「PM の周の定期実行の作り方」の5。#699・#744）。
 
   ```
-  あなたは ZERO の担当のセッションの中継役です。.claude/skills/pm-cycle/cloud-worker.md を読み、そのとおりに動いてください。
+  あなたは ZERO の担当のセッションの中継役です。最初に `git fetch origin main` をし、`git show origin/main:.claude/skills/pm-cycle/cloud-worker.md` を読み、そのとおりに動いてください（作業コピーは古い main で始まることがあるので、手順書は origin の版を読む）。
   役割：<役割>
   番号：#<番号>
   モデル：<opus・sonnet・定義のとおり>
