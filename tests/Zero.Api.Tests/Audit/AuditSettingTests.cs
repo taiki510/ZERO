@@ -132,9 +132,24 @@ public sealed class AuditSettingTests : AuditTestBase
         Assert.Equal("audit_setting_change", entry.Fields.TargetType);
         Assert.Equal(changeId, entry.Fields.Target);
         Assert.Null(entry.Fields.Patient);
+        var rowText = RowTextWithoutOccurredAt(entry.RowText);
         foreach (var secret in (string[])[AuditApi.AfterHoursSetting, "08:45", "17:15", "Asia/Tokyo", "架空の理由", "試験のため"])
         {
-            Assert.DoesNotContain(secret, entry.RowText, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, rowText, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>
+    /// 監査の行（row_to_json）から、記録の時刻（occurred_at）を除いた、列の名前と値の並び。
+    /// occurred_at は DB の時計の時刻（timestamptz の列）で、設定の値は入りえない。ところが文字列にすると、試験の時刻しだいで
+    /// "17:15" や "08:45" を含む（時:分、分:秒）ため、照合から外す（#786）。ほかの列は、文字列の値をエスケープを戻した形で並べる。
+    /// </summary>
+    private static string RowTextWithoutOccurredAt(string rowJson)
+    {
+        var row = JsonNode.Parse(rowJson)!.AsObject();
+        Assert.True(row.Remove("occurred_at"), "監査の行に occurred_at の列がない");
+        var relaxed = new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        return string.Join("\n", row.Select(p =>
+            $"{p.Key}={(p.Value is JsonValue v && v.TryGetValue<string>(out var s) ? s : p.Value?.ToJsonString(relaxed))}"));
     }
 }
