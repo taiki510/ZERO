@@ -312,6 +312,7 @@ internal static class ReceptionEndpoints
         var statuses = await billing.GetStatusesAsync(summaries, ct);
         var records = await recordStates.GetAsync(rows.Select(r => r.e.Id).ToList(), ct);
         var orders = await OrderStatesAsync(store, orderStates, summaries, ct);
+        var insurance = await EncounterInsuranceReads.SummariesAsync(store.Db, rows.Select(r => r.e.Id).ToList(), ct);
 
         var items = rows.Select(r =>
         {
@@ -351,6 +352,10 @@ internal static class ReceptionEndpoints
                     && orders.TryGetValue(r.e.Id, out var os) && os.AllCancelled,
                 prescriptionCorrectionInProgress = orders.TryGetValue(r.e.Id, out var oc) && oc.HasOpenCorrectionDraft,
                 prescriptionSlipReissueRequired = orders.TryGetValue(r.e.Id, out var op) && op.SlipReissueRequired,
+
+                // 受付の資格確認のまとめと、保険が選ばれているか（#530、reception-insurance.md 6.3・6.4節）。Reception の表だけで決める（行ごとに Patients を呼ばない）。
+                eligibility = EligibilityCodes.Summary(insurance[r.e.Id].Summary),
+                insuranceSelected = insurance[r.e.Id].InsuranceSelected,
             };
         }).ToList();
 
@@ -477,7 +482,8 @@ internal static class ReceptionEndpoints
     // ---- 受付1件 ----
 
     private static async Task<IResult> GetAsync(
-        EncounterId encounterId, EncounterStore store, IStaffDirectory staff, IEncounterOrderStateSource orderStates, IUnitOfWork unitOfWork, CancellationToken ct)
+        EncounterId encounterId, EncounterStore store, IStaffDirectory staff, IEncounterOrderStateSource orderStates, IPatientInsuranceDirectory insurances,
+        IUnitOfWork unitOfWork, CancellationToken ct)
     {
         var summary = await store.GetAsync(encounterId, ct);
         if (summary is null)
@@ -488,6 +494,7 @@ internal static class ReceptionEndpoints
 
         var physicians = await StaffRefsAsync(staff, [summary.AttendingPhysician], ct);
         var orders = await OrderStatesAsync(store, orderStates, [summary], ct);
+        var (insuranceSelection, eligibilityChecks, eligibility) = await InsuranceOfAsync(store, staff, insurances, summary, ct);
         await unitOfWork.CommitAsync(ct);
 
         // 患者の識別情報は返さない（画面は GET /api/patients/{patientId} で開き、閲覧の記録はそこで残る。7.1節）。
@@ -503,7 +510,77 @@ internal static class ReceptionEndpoints
             status = EncounterStatusCodes.Code(summary.Status),
             appointmentId = summary.AppointmentId?.Value,
             labDueCount = summary.Status != EncounterStatus.Cancelled && orders.TryGetValue(summary.EncounterId, out var os) ? os.LabDueCount : 0, // 数だけ（中身は GET /api/encounters/{id}/lab-orders/due を権限つきで。6.6）
+            insuranceSelection,
+            eligibilityChecks,
+            eligibility,
         });
+    }
+
+    /// <summary>
+    /// 受付1件の保険の選択・資格確認（#530、reception-insurance.md 6.4節）。保険の中身（番号など）は返さない。
+    /// insurance.record.view を持たない職員には、選んだ件・版と資格確認の行を返さず（null）、まとめの符号だけを返す。
+    /// </summary>
+    private static async Task<(object? Selection, object? Checks, string Eligibility)> InsuranceOfAsync(
+        EncounterStore store, IStaffDirectory staff, IPatientInsuranceDirectory insurances, EncounterSummary summary, CancellationToken ct)
+    {
+        var selections = await EncounterInsuranceReads.CurrentSelectionsAsync(store.Db, [summary.EncounterId], ct);
+        var current = selections.TryGetValue(summary.EncounterId, out var s) ? s : null;
+        var checks = (await EncounterInsuranceReads.ChecksAsync(store.Db, [summary.EncounterId], ct))[summary.EncounterId].ToList();
+        var eligibility = EligibilityCodes.Summary(EncounterInsuranceReads.Decide(checks, current));
+        if (!await staff.CanStaffPerformAsync(store.CurrentStaff, Operation.InsuranceRecordView, ct))
+        {
+            return (null, null, eligibility);
+        }
+
+        var names = await StaffRefsAsync(staff, checks.Select(c => c.CheckedBy).Concat(current is null ? [] : [current.Selection.SelectedBy]), ct);
+        object? selection = null;
+        if (current is not null)
+        {
+            var versionIds = current.Members.Select(m => InsuranceVersionId.From(m.InsuranceVersionId)).ToList();
+            var verified = await insurances.CheckVersionsAsync(summary.PatientId, versionIds, ct);
+            var members = new List<object>();
+            foreach (var m in current.Members)
+            {
+                var versionId = InsuranceVersionId.From(m.InsuranceVersionId);
+                var version = await insurances.GetVersionAsync(summary.PatientId, versionId, ct);
+                var check = verified.TryGetValue(versionId, out var v) ? v : null;
+                members.Add(new
+                {
+                    position = (int)m.Position,
+                    kind = m.Kind,
+                    insuranceId = m.InsuranceId,
+                    insuranceVersionId = m.InsuranceVersionId,
+                    validity = version is null ? null : EligibilityCodes.Validity(InsuranceValidity.On(version.ValidityPeriod, summary.ServiceDate)),
+                    isCurrentVersion = check?.IsCurrent ?? false,
+                    insuranceRetracted = check?.InsuranceRetracted ?? false,
+                });
+            }
+
+            selection = new
+            {
+                encounterId = summary.EncounterId.Value,
+                selectionId = current.Selection.Id,
+                sequence = current.Selection.Sequence,
+                selectedAt = current.Selection.SelectedAt,
+                selectedBy = names(current.Selection.SelectedBy),
+                members,
+                eligibility,
+            };
+        }
+
+        var rows = checks.Select(c => new
+        {
+            checkId = c.Id,
+            sequence = c.Sequence,
+            outcome = c.Outcome,
+            method = c.Method,
+            insuranceId = c.InsuranceId,
+            targetKind = c.TargetKind,
+            checkedAt = c.CheckedAt,
+            checkedBy = names(c.CheckedBy),
+            insuranceVerificationRecorded = c.PatientVerificationId is not null,
+        }).ToList();
+        return (selection, rows, eligibility);
     }
 
     // ---- 診察を始める（REQ-301 の2） ----

@@ -14,7 +14,7 @@ model: opus
 
 ## 進め方
 
-クラウド（環境変数 `CLAUDE_CODE_REMOTE` が `true`）では、担当を起こす Agent ツールにいつも `model: opus` と `effort: high` を付ける（クラウドの担当は、いつも Opus 5.5・high で動かす。オーナー判断 2026-12-13。#701）。付けないと、フック（`.claude/hooks/cloud-agent-budget.sh`）が止める。
+リスクAの子チケットの `developer` と `qa` は、Agent ツールに `model: opus` を付けて起こす。それ以外は `model` を付けない（役割の定義のとおり）。クラウド（環境変数 `CLAUDE_CODE_REMOTE` が `true`）では、担当を起こす Agent ツールにいつも `effort: high` を付ける（考える深さは、どの担当も high。オーナー判断 2026-12-14。#744）。付けないと、フック（`.claude/hooks/cloud-agent-budget.sh`）が止める。
 
 1. 子チケットがそろっていて、それぞれに受入条件・リスク区分・影響するモジュール・「設計」の欄があるか確かめる。足りなければ、`architect` または `analyst` を起動して補う。事前の設計が要る子チケット（`docs/process/design-and-verification.md` の2.1）に設計メモがなければ、実装の前に設計メモのPRを出させる。機能の子チケットは `developer` に設計メモから書かせてよく、モジュールの境界・ADRに当たる判断や複数のモジュールにまたがるものは `architect` を起動する（2.2）。画面を伴う子チケットは、`developer` の前に `ux-designer` に画面の設計を書かせる（重さはチケットの「設計」の欄。`docs/process/design-and-verification.md` の2.1。ADR-0047）。設計メモのPRを出させたら、そのPR番号を子チケットの「先に必要なもの」に書く（`gh issue edit`）。設計メモの確かめと取り込みはPMが行うので、その子チケットの `developer` は起動しない。設計メモのPRを出させたら、ほかに進められる子チケットを進め、最終報告を「一部完了（理由：設計待ち。設計メモのPR番号）」として終える（取り込みを待たない）。
 2. 依存関係の順に、`developer` を起動する（起動の直前に、下の「使用量の確かめ方」で確かめる）。同時に動かすのは最大2人まで。同じモジュールに触るチケットは同時に進めない。

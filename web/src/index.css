@@ -1285,3 +1285,9 @@ fieldset.form-row > legend.label {
   border-left-color: #555;
   background: #ececec;
 }
+
+/* 受付の保険の対話（#530）：保険の候補は1件を1行に出す（番号・期間まで出すと長くなり、丸と名前が別の行に分かれるため。#657 の画面の確認の推奨2）。 */
+.insurance-choices label {
+  display: block;
+  margin: 0.25rem 0;
+}

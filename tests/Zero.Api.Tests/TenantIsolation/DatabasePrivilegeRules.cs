@@ -58,6 +58,12 @@ internal static class DatabasePrivilegeRules
             ["reception.appointment_event"] = ["finalized", "retention"],
             ["reception.appointment_state"] = ["retention"],
 
+            // 受付の保険の選択・選択の中身・受付の資格確認（#530、docs/specs/reception-insurance.md 5節）。3つとも追記だけ（誰がいつどの保険を選び、
+            // どう確かめたかを書き換えさせない。選び直し・誤りの直しは行を足す）。
+            ["reception.encounter_insurance_selection"] = ["finalized", "retention"],
+            ["reception.encounter_insurance_selection_member"] = ["finalized", "retention"],
+            ["reception.encounter_eligibility_check"] = ["finalized", "retention"],
+
             // 診療録の記録・下書き・確定した版（#245、docs/specs/visit-flow.md 5.2節、ADR-0024）。記録と確定した版は追記だけ（REQ-320 の3）。
             // 下書きは書き換えるが消させない。
             ["records.clinical_record"] = ["finalized", "retention"],

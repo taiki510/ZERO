@@ -19,7 +19,19 @@ public interface IPortableInsuranceCheck
 {
     /// <summary>いまの医療機関にある版の事実。ない版は結果に含めない。</summary>
     Task<IReadOnlyDictionary<InsuranceVersionId, PortableInsuranceVersionFacts>> GetVersionsAsync(IReadOnlyCollection<InsuranceVersionId> versions, CancellationToken cancellationToken);
+
+    /// <summary>いまの医療機関にある件の事実（患者・種類）。ない件は結果に含めない（受付の資格確認の取り込み。reception-insurance.md 8節の (A)。#530）。</summary>
+    Task<IReadOnlyDictionary<InsuranceId, PortableInsuranceFacts>> GetInsurancesAsync(IReadOnlyCollection<InsuranceId> insurances, CancellationToken cancellationToken);
+
+    /// <summary>いまの医療機関にある確かめの記録の事実（患者・件・方法・記録した職員）。ない行は結果に含めない（#530）。</summary>
+    Task<IReadOnlyDictionary<Guid, PortableInsuranceVerificationFacts>> GetVerificationsAsync(IReadOnlyCollection<Guid> verifications, CancellationToken cancellationToken);
 }
+
+/// <summary>取り込んだ保険の件の事実（番号などの中身は持たない。#530）。</summary>
+public sealed record PortableInsuranceFacts(InsuranceId InsuranceId, PatientId PatientId, InsuranceKind Kind);
+
+/// <summary>取り込んだ確かめの記録の事実（確かめた日は持たない：受付の側では比べない。reception-insurance.md 8節の (A)。#530）。</summary>
+public sealed record PortableInsuranceVerificationFacts(Guid VerificationId, PatientId PatientId, InsuranceId InsuranceId, InsuranceVerificationMethod Method, StaffId RecordedBy);
 
 internal sealed class PortableInsuranceCheck(IUnitOfWork unitOfWork, ITenantContext tenantContext) : IPortableInsuranceCheck
 {
@@ -42,6 +54,51 @@ internal sealed class PortableInsuranceCheck(IUnitOfWork unitOfWork, ITenantCont
             var id = InsuranceVersionId.From(reader.GetGuid(0));
             result[id] = new PortableInsuranceVersionFacts(id, InsuranceId.From(reader.GetGuid(1)), PatientId.From(reader.GetGuid(2)),
                 InsuranceCodes.Kind(reader.GetString(3)), new DateTimeOffset(reader.GetFieldValue<DateTime>(4), TimeSpan.Zero));
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyDictionary<InsuranceId, PortableInsuranceFacts>> GetInsurancesAsync(IReadOnlyCollection<InsuranceId> insurances, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(insurances);
+        var result = new Dictionary<InsuranceId, PortableInsuranceFacts>();
+        if (insurances.Count == 0)
+        {
+            return result;
+        }
+
+        await using var command = PortableSql.Command(unitOfWork, tenantContext,
+            "SELECT id, patient_id, kind FROM patients.insurance WHERE tenant_id = @tenant AND id = ANY (@ids)");
+        command.Parameters.AddWithValue("ids", insurances.Select(i => i.Value).Distinct().ToArray());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var id = InsuranceId.From(reader.GetGuid(0));
+            result[id] = new PortableInsuranceFacts(id, PatientId.From(reader.GetGuid(1)), InsuranceCodes.Kind(reader.GetString(2)));
+        }
+
+        return result;
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, PortableInsuranceVerificationFacts>> GetVerificationsAsync(IReadOnlyCollection<Guid> verifications, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(verifications);
+        var result = new Dictionary<Guid, PortableInsuranceVerificationFacts>();
+        if (verifications.Count == 0)
+        {
+            return result;
+        }
+
+        await using var command = PortableSql.Command(unitOfWork, tenantContext,
+            "SELECT id, patient_id, insurance_id, method, recorded_by FROM patients.insurance_verification WHERE tenant_id = @tenant AND id = ANY (@ids)");
+        command.Parameters.AddWithValue("ids", verifications.Distinct().ToArray());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var id = reader.GetGuid(0);
+            result[id] = new PortableInsuranceVerificationFacts(id, PatientId.From(reader.GetGuid(1)), InsuranceId.From(reader.GetGuid(2)),
+                InsuranceCodes.Method(reader.GetString(3)), StaffId.From(reader.GetGuid(4)));
         }
 
         return result;

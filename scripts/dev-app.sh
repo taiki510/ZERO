@@ -75,8 +75,18 @@ project="$(project_name "$root")"
 [[ "$project" =~ ^zero-wt-[a-z0-9-]+-[0-9a-f]{8}$ ]] || die "プロジェクト名が想定の形ではありません: $project"
 [[ "$project" != "zero" ]] || die "共有の開発用DBのプロジェクト名にはしません"
 
+# クラウドのセッション（CLAUDE_CODE_REMOTE=true）では、イメージを作るときにセッションのプロキシを渡す重ね合わせ
+# （deploy/compose.cloud.yaml）を最後に重ねる（#717）。仮想マシン・CI・オーナーの端末では重ねない（今までどおり2つだけ）。
+compose_files=(-f "$root/deploy/compose.yaml" -f "$root/deploy/compose.worktree.yaml")
+if [[ "${CLAUDE_CODE_REMOTE:-}" == true ]]; then
+  compose_files+=(-f "$root/deploy/compose.cloud.yaml")
+fi
+
 compose() {
-  docker compose -p "$project" -f "$root/deploy/compose.yaml" -f "$root/deploy/compose.worktree.yaml" --profile app "$@"
+  if [[ "${CLAUDE_CODE_REMOTE:-}" == true && ! -f "$root/deploy/compose.cloud.yaml" ]]; then
+    die "クラウドのセッションの重ね合わせ（deploy/compose.cloud.yaml）がありません"
+  fi
+  docker compose -p "$project" "${compose_files[@]}" --profile app "$@"
 }
 
 # ---- 古い環境の片付け（#266） ----

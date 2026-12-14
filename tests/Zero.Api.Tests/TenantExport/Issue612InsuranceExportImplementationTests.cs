@@ -277,10 +277,10 @@ public sealed class Issue612InsuranceExportImplementationTests : TenantExportTes
         var x = await SeedAsync();
         var folder = await ExportOkAsync(x.S.Tenant);
         var old = Clone(folder);
+        Issue345FormatVersionTests.MakeVersion13(old); // 版14で足した受付の保険の選択・資格確認（#530）と、版15で足した記録の追記の3列（#548）を先に除く
         string[] files = [InsuranceFile, VersionFile, VerificationFile, AckFile, ComboLinkFile, ComboMemberFile, ComboRemovalFile];
         foreach (var file in files)
             File.Delete(Path.Combine(old, file));
-        Issue345FormatVersionTests.WithoutAddendumFields(old); // #548 で版14に上げた（記録の追記の3列）
         RewriteManifest(old, m =>
         {
             m["formatVersion"] = 12;

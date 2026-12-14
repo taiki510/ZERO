@@ -15,8 +15,8 @@ public static class RecordsPortability
     /// <summary>予診と測定の項目の6つの項目の種類を足した形の版（preinterview.md 14節、tenant-export.md 5.4節、#531。版9は #554 が使ったので、その次）。</summary>
     public const int PreinterviewSinceFormatVersion = 10;
 
-    /// <summary>記録の追記の3列（addendumOfRecordId・addendumOfVersionId・addendumOfVersionNumber）を足した形の版（#548、record-addenda.md 10節）。</summary>
-    public const int AddendumSinceFormatVersion = 14;
+    /// <summary>記録の追記の3列（addendumOfRecordId・addendumOfVersionId・addendumOfVersionNumber）を足した形の版（#548、record-addenda.md 10節。版14は #530 が使ったので、その次）。</summary>
+    public const int AddendumSinceFormatVersion = 15;
 
     /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)

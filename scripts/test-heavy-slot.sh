@@ -112,13 +112,14 @@ check "上限・待ちの上限・間隔の値が誤っていたら、失敗で�
 
 # 7. verify.sh：重い区間の前に枠を取り、ビルド・試験はそのまま流し、枠を持つ間のコマンドは記述子9を渡さない
 V="$src/scripts/verify.sh"
-order="$(grep -nE '^ *(heavy_slot_acquire|heavy_slot_release|dotnet (build|test)|docker build|scripts/dev-app\.sh (up|e2e))' "$V" | sed -E 's/^[0-9]+: *//; s/ .*//')"
+# 印を渡すための前置き（with_remote_flag。#747）は読み飛ばす
+order="$(grep -nE '^ *(with_remote_flag )?(heavy_slot_acquire|heavy_slot_release|dotnet (build|test)|docker build|scripts/dev-app\.sh (up|e2e))' "$V" | sed -E 's/^[0-9]+: *//; s/^with_remote_flag //; s/ .*//')"
 check "verify.sh は、バックエンドのビルド・試験とコンテナのビルド・通し試験の前に枠を取り、後で返す" \
   '[[ "$(tr "\n" " " <<<"$order")" == "heavy_slot_acquire dotnet dotnet heavy_slot_release heavy_slot_acquire docker scripts/dev-app.sh scripts/dev-app.sh heavy_slot_release " ]]'
 check "verify.sh は、バックエンドのビルド・試験を今までどおり流す（--no-build で Release の全件）" \
-  'grep -qx "dotnet build --no-restore -c Release 9>&-" "$V" && grep -qx "dotnet test --no-build -c Release 9>&-" "$V"'
+  'grep -qx "dotnet build --no-restore -c Release 9>&-" "$V" && grep -qxE "(with_remote_flag )?dotnet test --no-build -c Release 9>&-" "$V"'
 check "verify.sh は、枠を持つ間のコマンドに 9>&- を付ける" \
-  '[[ -z "$(grep -E "^ *(dotnet (build|test)|docker build|scripts/dev-app\.sh (up|e2e))" "$V" | grep -v "9>&-$")" ]]'
+  '[[ -z "$(grep -E "^ *(with_remote_flag )?(dotnet (build|test)|docker build|scripts/dev-app\.sh (up|e2e))" "$V" | grep -v "9>&-$")" ]]'
 
 # 8. 担当の終わりのフック（require-verify.sh）と、フックの時間の上限（#638 のレビュー：待ち＋試験 < フックの上限）
 RV="$src/.claude/hooks/require-verify.sh"

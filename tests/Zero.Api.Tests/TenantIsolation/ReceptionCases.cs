@@ -88,3 +88,37 @@ internal sealed class CancelEncounterCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/cancel", new { patientId = Guid.NewGuid(), reason = "試験" }, ct);
 }
+
+// 受付の保険の選択と資格確認（#530、docs/specs/reception-insurance.md 6.1・6.2節）。別の医療機関の受付は、存在しない受付と同じ 404。
+// 実際に何も書かれないことは Reception/Insurance/Issue530SelectionTests.cs の REQ703 の試験と、順番を変える試験（種 530003）が確かめる。
+internal sealed class SelectEncounterInsuranceCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/insurance-selections";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/insurance-selections", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/insurance-selections", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) =>
+        new { patientId = patient, requestId = Guid.NewGuid(), expectedSelectionId = (Guid?)null, medical = (Guid?)null, publicExpenses = Array.Empty<Guid>() };
+}
+
+internal sealed class RecordEligibilityCheckCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/eligibility-checks";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/eligibility-checks", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/eligibility-checks", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) =>
+        new { patientId = patient, requestId = Guid.NewGuid(), outcome = "not_verified", method = (string?)null, insuranceId = (Guid?)null, targetKind = "medical" };
+}

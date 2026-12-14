@@ -312,7 +312,7 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
     /// <summary>今の書き出しを、版12の形（保険の4表と組合せ番号の3表のファイルがなく、保険は範囲の外。#612 より前）に直す。</summary>
     private static void MakeVersion12(string folder)
     {
-        Issue345FormatVersionTests.WithoutAddendumFields(folder); // #548 で版14に上げた（記録の追記の3列）
+        Issue345FormatVersionTests.MakeVersion13(folder); // 版14で足した受付の保険の選択・資格確認（#530）と、版15で足した記録の追記の3列（#548）を先に除く
         foreach (var file in InsuranceFiles.Concat(ComboFiles))
             File.Delete(Path.Combine(folder, file));
         RewriteManifest(folder, m =>
