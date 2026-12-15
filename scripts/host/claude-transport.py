@@ -20,6 +20,14 @@ INPUT_CHUNK = 64 * 1024
 MAX_SECONDS = 12 * 60 * 60
 ALIAS = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 MODEL = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}(?:\[1m\])?")
+BUDGET = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+AUDIT_OPTIONS = ["--setting-sources", "", "--permission-mode", "dontAsk",
+                 "--permission-prompts", "none", "--max-budget-usd"]
+AUDIT_TOOLS = ["--output-format", "json", "--allowedTools", "Read(./**)", "Grep(./**)",
+               "Glob(./**)", "Bash(scripts/host/audit-gh.sh *)", "--disallowedTools",
+               "Edit", "Write", "NotebookEdit", "Read(~/.config/**)", "Read(~/.claude/**)",
+               "Read(~/.claude.json)", "Read(~/.ssh/**)", "Read(~/.local/**)",
+               "Read(~/.gitconfig)", "Read(~/ZERO/**)", "Read(./.git/**)"]
 SESSION_ENV = ("ZERO_PM_CYCLE", "ZERO_AGENT_ROLE", "ZERO_AGENT_ID",
                "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS")
 SHELL_ENV = SESSION_ENV + ("CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
@@ -220,20 +228,17 @@ def claude_args(args, probe, audit):
                 or not MODEL.fullmatch(args[3])):
             raise ValueError("invalid usage probe")
         return args
+    if audit:
+        if (len(args) < 10 or args[1].startswith("-") or args[2:9] != AUDIT_OPTIONS
+                or not BUDGET.fullmatch(args[9]) or args[10:] != AUDIT_TOOLS):
+            raise ValueError("invalid audit invocation")
+        return args
     options = iter(args[2:] if len(args) > 1 and not args[1].startswith("-") else args[1:])
-    fixed = {"--permission-mode": ("dontAsk",) if audit else ("auto",),
-             "--permission-prompts": ("none",),
-             "--output-format": ("json", "stream-json"), "--effort": ("medium", "high"),
-             "--setting-sources": ("",) if audit else ()}
+    fixed = {"--permission-mode": ("auto",), "--permission-prompts": ("none",),
+             "--output-format": ("json", "stream-json"), "--effort": ("medium", "high")}
     for option in options:
         if option in ("--verbose", "--strict-mcp-config", "--no-session-persistence"):
             continue
-        if audit and option == "--allowedTools":
-            # audit-cycle.sh supplies the tool permissions as the final two options.
-            for value in options:
-                if value.startswith("-") and value != "--disallowedTools":
-                    raise ValueError("invalid audit tool list")
-            break
         value = next(options, None)
         if option in fixed and value in fixed[option]:
             continue
@@ -241,7 +246,7 @@ def claude_args(args, probe, audit):
             continue
         if option == "--agent" and value and ALIAS.fullmatch(value):
             continue
-        if option == "--max-budget-usd" and value and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value):
+        if option == "--max-budget-usd" and value and BUDGET.fullmatch(value):
             continue
         raise ValueError("unrecognized Claude option")
     return args
@@ -262,7 +267,8 @@ def receive(mode, config):
     with tempfile.TemporaryDirectory() as empty:
         probe = request.get("probe") is True
         cwd = empty if probe else workspace(request["cwd"], config)
-        audit = not probe and config.get("audit_root") == str(cwd)
+        audit_root = config.get("audit_root")
+        audit = not probe and audit_root and cwd.is_relative_to(Path(audit_root).resolve(strict=True))
         args = claude_args(request["args"], probe, audit)
         env.update(DISABLE_AUTOUPDATER="1", ANTHROPIC_BASE_URL="https://api.anthropic.com",
                    CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST="1",

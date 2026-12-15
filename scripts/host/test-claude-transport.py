@@ -102,6 +102,23 @@ class TransportTest(unittest.TestCase):
         out = self.run_transport("launch", "runtime", "5s", "-p", "hello", "--settings", "{}")
         self.assertEqual(out.returncode, 125)
 
+    def test_audit_requires_exact_tool_policy_and_settings_source(self):
+        audit = self.work / "audit"
+        audit.mkdir()
+        config = json.loads(self.config.read_text())
+        config["audit_root"] = str(audit)
+        self.config.write_text(json.dumps(config))
+        flags = ["--setting-sources", "", "--permission-mode", "dontAsk", "--permission-prompts",
+                 "none", "--max-budget-usd", "15", "--output-format", "json", "--allowedTools",
+                 "Read(./**)", "Grep(./**)", "Glob(./**)", "Bash(scripts/host/audit-gh.sh *)",
+                 "--disallowedTools", "Edit", "Write", "NotebookEdit", "Read(~/.config/**)",
+                 "Read(~/.claude/**)", "Read(~/.claude.json)", "Read(~/.ssh/**)", "Read(~/.local/**)",
+                 "Read(~/.gitconfig)", "Read(~/ZERO/**)", "Read(./.git/**)"]
+        command = ("launch", "runtime", "5s", "-p", "audit")
+        self.assertEqual(self.run_transport(*command, *flags, cwd=audit).returncode, 0)
+        self.assertEqual(self.run_transport(*command, *flags[2:], cwd=audit).returncode, 125)
+        self.assertEqual(self.run_transport(*command, *flags[:-1], cwd=audit).returncode, 125)
+
     def test_usage_routing_prefers_available_runtime_and_keeps_reset(self):
         config = self.root / ".config/zero"
         config.mkdir(parents=True)
@@ -111,6 +128,10 @@ class TransportTest(unittest.TestCase):
         probe = self.root / "probe"
         probe.write_text(
             '#!/bin/bash\n'
+            'if [[ "$MODE" == reverse ]]; then\n'
+            '  if [[ "$ZERO_CLAUDE_RUNTIME" == preferred ]]; then printf "stage=ok\\n"; exit 0; fi\n'
+            '  printf "stage=stop\\nresume_at=210\\n"; exit 3\n'
+            'fi\n'
             'if [[ "$ZERO_CLAUDE_RUNTIME" == standby && "$MODE" != exhausted ]]; then\n'
             '  printf "stage=ok\\n"; exit 0\n'
             'fi\n'
@@ -149,6 +170,13 @@ class TransportTest(unittest.TestCase):
         selected = subprocess.run(command, env={**self.env, "MODE": "capped"},
                                   capture_output=True, check=True)
         self.assertEqual(selected.stdout, b"standby\n")
+        (worker / "exit").unlink()
+        (worker / "meta").write_text(f"runtime=standby\nstarted={int(time.time())}\n")
+        failback = subprocess.run(command, env={**self.env, "MODE": "reverse"},
+                                  capture_output=True, check=False)
+        self.assertEqual((failback.returncode, failback.stdout), (5, b"\n"))
+        self.assertEqual((state / "usage-check-standby.kv").read_text(),
+                         "stage=stop\nresume_at=210\n")
 
     def test_disconnect_cancels_receiver(self):
         pid_path = self.work / "pid"

@@ -34,15 +34,21 @@ zero_runtime_current() {
 }
 
 # agent-status.sh を読み込んだ PM の周が、見張り役に処理を譲る必要があるか。
+zero_runtime_running_agents() {
+  local runtime=$1 id
+  while IFS= read -r id; do
+    if [[ "$(as_meta "$id" runtime)" == "$runtime" ]]; then printf '%s\n' "$id"; fi
+  done < <(agent_running_ids)
+}
+
 zero_runtime_has_pending_quota_action() {
   local runtime=$1 kv=$2 id
   while IFS= read -r id; do
-    [[ "$(as_meta "$id" runtime)" == "$runtime" ]] || continue
     if grep -qx 'stage=stop' <<<"$kv" ||
         { grep -qx 'stage=wrapup' <<<"$kv" && [[ ! -f "$zero_agents_dir/$id/wrapup" ]]; }; then
       return 0
     fi
-  done < <(agent_running_ids)
+  done < <(zero_runtime_running_agents "$runtime")
   return 1
 }
 
@@ -50,10 +56,12 @@ zero_runtime_has_pending_quota_action() {
 # 戻り値は usage-check.sh と同じ。呼び出し元は同じ実行先を起動時にも使う。
 zero_runtime_select() {
   local probe=$1 on_pause=${2:-} names name kv rc earliest="" reset pause="" unknown=""
-  local state="$HOME/.local/state/zero" probe_tmp
+  local state="$HOME/.local/state/zero" probe_tmp selected="" selected_usage=""
   unset ZERO_CLAUDE_RUNTIME
   names="$(zero_runtime_names)" || return 4
   while read -r name; do
+    # 選定後も、別の実行先に担当が残っていれば上限を確かめる。
+    if [[ -n "$selected" && -z "$(zero_runtime_running_agents "$name")" ]]; then continue; fi
     kv="$(ZERO_CLAUDE_RUNTIME="$name" "$probe" --kv 2>/dev/null)"
     rc=$?
     if probe_tmp="$(mktemp "$state/.usage-check.XXXXXX")"; then
@@ -62,9 +70,8 @@ zero_runtime_select() {
     fi
     case "$rc" in
       0)
-        export ZERO_CLAUDE_RUNTIME="$name"
-        zero_selected_usage="$kv"
-        return 0 ;;
+        if [[ -z "$selected" ]]; then selected="$name"; selected_usage="$kv"; fi
+        if [[ -z "$on_pause" ]]; then break; fi ;;
       3)
         if [[ -n "$on_pause" ]] && "$on_pause" "$name" "$kv"; then
           zero_selected_usage="$kv"
@@ -79,6 +86,11 @@ zero_runtime_select() {
       *) unknown=1 ;;
     esac
   done <<<"$names"
+  if [[ -n "$selected" ]]; then
+    export ZERO_CLAUDE_RUNTIME="$selected"
+    zero_selected_usage="$selected_usage"
+    return 0
+  fi
   zero_selected_usage="$pause"
   [[ -n "$pause" && -z "$unknown" ]] && return 3
   return 4
