@@ -119,9 +119,11 @@ public interface IPatientRegistrar
 | `RequestIdReused` | 先の患者の ID・番号（同じ職員のときだけ。違えば null） | 409 `request-id-reused` |
 
   - 公開の結果に候補の識別情報（氏名・カナ・生年月日）を入れない。HTTP の 409 は候補の行を返す（`patients.md` 5節の表で `patient.searched` を残す一覧の口）が、それは Patients の中で組み立て、公開の型を通さない。生成器が患者情報を受け取らない形にする。
-  - 監査の `patient.searched`（候補を返したとき）は口の中で積む。HTTP でも生成器でも同じ。
+  - 監査の `patient.searched`（候補を返したとき）は口の中で積む。HTTP でも生成器でも同じ。積むのは「候補の ID を呼ぶ側に返した」時点の記録で、生成器のときは `dev-generator` の名前で残る（候補の識別情報は見ていないので、「職員が候補を確かめた」記録にはならない。5.3節）。
+  - **候補の行を読む時機（HTTP）**：口は `patient.searched` を積んでトランザクションを閉じる。エンドポイントは口が返した後に、新しい読み取りのトランザクションで候補の行を読む（行単位のセキュリティのため、読むときに改めて医療機関を設定する）。この読み取りには監査を足さない（口が積んだ `patient.searched` を、候補を返したことの記録とする。ADR-0012 の「同じトランザクション」は、口の中の積む処理と候補の決定について守られる）。口が返してから読むまでの間に候補が訂正・権限の変更で見えなくなったときは、今と同じく見える行だけを返す（`rows.ContainsKey` で絞る）。読み出しが失敗したときは、`patient.searched` だけが残る（候補を返す処理を始めた記録として許す）。手順5の道（ロックの下で候補が見つかる）は今と同じく、取り消しの後に失敗の記録として積む。今は同じトランザクションだった点が変わるが、応答の中身は変えない（T18）。別の形（行を作る関数を口に渡す）は、口の公開の型に患者情報の道ができるので選ばない。
 - **HTTP の登録**：本文を読む・`requestId` と `duplicateDecision` の形を確かめる・結果を HTTP の応答にする、だけにする。今の 400 は本文の誤りと基本情報の誤りを1つの本文にまとめて返しているので、本文の形に誤りがあるときは、口を呼ばずに今と同じ検査で両方の誤りを集めて返す（応答は1バイトも変えない）。既存の登録の試験（`tests/Zero.Api.Tests/Patients/` の REQ-201・202 など）を変えずに通すことを、振る舞いが変わらないことの根拠にする（T18）。
 - **DI**：`AddPatientsModule` が登録する。生成器のために、HTTP の部品を要らない狭い登録 `AddPatientRegistrar()`（`AddPatientsFhirInterchange()` と同じ形）を置く。受付の `IPatientVisitInfo` はなくても動く（`patients.md` 7.2節）。
+  - `PatientRegistrar` が受け取るのは `PatientsDbContext`・`IUnitOfWork`・`IAuditRecorder`・`ICurrentUser`・`ITenantContext`・`TimeProvider` だけにする。Access が実装する部品（`IStaffDirectory` など）を要らない。今の `PatientQueries` は `IStaffDirectory` を受け取るので、登録の処理に要る照会（識別子で引く、候補を探す、版1を読む）は `PatientQueries` から切り出して `DbContext` だけで閉じる形にする（`FhirExport.BuildServices` と `AddPatientsFhirInterchange` と同じ）。生成器に Access の参照を足さない。T19 で確かめる。
 
 ## 5. 生成器
 
@@ -177,12 +179,13 @@ public interface IPatientRegistrar
 
 生成器の入口（`SyntheticPatients.RunAsync(appConnectionString, tenantId, actor, seed, count, output, ct)`、`internal`）は、`FhirExport` と同じく自分で DI の範囲を組み立てる（Kernel、Audit、`AddPatientRegistrar()`、`SyntheticDataActor`）。いまの医療機関を設定し、1件ずつ `IPatientRegistrar.RegisterAsync` を呼ぶ。変更の追跡がふくらまないよう、100件ごとに範囲を作り直す。
 
-- 候補がいた（`DuplicateCandidates`）とき、「別人として登録」を送らずに飛ばして数える。生成器が候補を見ずに「見せた候補」の記録を作ると、職員が候補を確かめたように見える記録が残るため。
+- 候補がいた（`DuplicateCandidates`）とき、「別人として登録」を送らずに飛ばして数える。生成器が候補を見ずに「見せた候補」の記録（`duplicateDecision`）を作ると、職員が候補を確かめたように見える記録が残るため。口が積む `patient.searched` は、候補の ID を返したという事実だけの記録で、操作した人が `dev-generator` と分かるので、生成器でも積んでよい（誤解を生まない）。
+- **利用者IDと職員IDの得方**：監査は操作した人を `ICurrentUser.UserId` から取るので、`dev-generator` の利用者IDと職員IDが要る。Access に、ログインIDから利用者IDと職員IDを返す開発用の `internal` な処理を1つ足し（SD-1。`ListStaffIdsByLoginIdAsync` は職員IDだけ）、`DevelopmentSeed` が `dev-generator` を作った後（すでにいるときも）それで引いて渡す。毎回同じ職員IDを使うので、2回目の実行は `AlreadyRegistered` になり、`RequestIdReused` にならない（T6・T10）。
 - 実行のアプリのログと標準出力に、氏名・カナ・生年月日・住所・電話番号・患者ID・患者番号を出さない（架空でも、ログに患者情報を出さない決まりに合わせる）。
 
 ### 5.4 本番の構成では使えないこと（#91 の受入条件5）
 
-- 2つの手順とも、DB に触れる前に `DevelopmentSeed.EnsureAllowed` を通す：(1) 環境が Development・Testing・LocalCompose のどれか、(2) 所有者の接続文字列のパスワードが開発用DBの値（`DevelopmentCredentialGuard`）。本番の DB は開発用の値で作れないので、環境名を誤っても本番の DB には入らない（#164 と同じ守り）。
+- 2つの手順とも、DB に触れる前に `DevelopmentSeed.EnsureAllowed` を通す：(1) 環境が Development・Testing・LocalCompose のどれか、(2) 所有者の接続文字列 `ZeroMigration` のパスワードが開発用DBの値（`DevelopmentCredentialGuard`）、(3) 生成器が書き込む実行用の接続文字列 `Zero` のパスワードも開発用の値（`zero_app_dev` など）であること。患者を書き込むのは `Zero` の接続なので、(2) だけでは確かめた接続と書き込む接続が分かれてしまう（`--seed-dev-data` は所有者の接続で書くので (2) で足りた）。(3) は生成器を呼ぶ前に、DB に触れずに文字列だけで確かめる。(1)〜(3) のどれかが違えば止める。本番の DB は開発用の値で作れないので、環境名を誤っても本番の DB には入らない。
 - `--seed-dev-data` は今までどおり、ほかの医療機関がある DB には入れない（#180）。`--generate-synthetic-patients` は医療機関を名指しするので、この確かめを当てない（開発用の DB に試験用の医療機関を足して使うため）。そのかわり、上の (1)(2) は必ず通す。
 - 生成器の型は `internal` で、`Zero.Api` の2つの手順の外から呼ぶ道がない。`IPatientRegistrar` を参照してよい製品のアセンブリは Patients と生成器だけ（T11）。
 - 残る危険：生成器のコードは本番の容器の像にも入る（3.1節）。入口が運用者の手順だけで、上の確かめが DB の接続の前に止めるので、HTTP から届く道はない。
@@ -192,7 +195,8 @@ public interface IPatientRegistrar
 往復変換の試験（`Issue307InterchangeTestBase`）は、手で書いた4人（P1〜P4）を登録している。#91 では、生成器の部品に「落ちやすい形の一覧」`SyntheticPatientCatalog.InterchangeShapes` を置き、試験の作り手をそこから値を取る形に替える。
 
 - 一覧は 5.2節の形を守ったまま、今の P1〜P4 が持つ形（全角空白、英字の氏名と性別 `other`・2000-02-29 生まれ、空白のない氏名と 1870-01-01 生まれ・性別 `unknown`、中黒と長音、住所・電話のない患者）をすべて持つ。訂正の値（3語の氏名など）も一覧に置く。
-- 試験の期待値（何を比べるか）は変えない。値だけを替える。英字の氏名は `Smith John` から `John Kakuuzawa` のような形に、郵便番号は `000` で始まる形に変わる。
+- 「何を比べるか」は変えない。比べる値の出どころを一覧に替える。英字の氏名は `Smith John` から `John Kakuuzawa` のような形に、郵便番号は `000` で始まる形に変わる。
+- **値を文字列で持っている照らしの値も、一覧から取る形にそろえる**。登録の値だけを替えて照らしの値を残すと、「出力に現れない」を確かめる試験が、漏れがあっても必ず通るようになる（関門は試験の削除・スキップしか検知しない）。実装の時点で grep で洗い出す。少なくとも次の3か所：`Issue307ExportCommandAcceptanceTests.cs` の `PatientValues`（標準出力・ログに患者の値が出ないことの一覧）、`Issue307PatientAcceptanceTests.cs` の P2 の氏名を文字列で比べる `Assert.Equal`、`Issue307RoundTripAcceptanceTests.cs` の `SeedNames`・`SeedKanas`。
 - 登録・訂正・印・記録の操作は、今までどおり試験から HTTP の API で行う（製品の操作を通して作る、という `fhir-interchange.md` 9節の決まりを変えない）。
 
 ## 6. 失敗したとき・誤って使われたときの扱い
@@ -230,12 +234,12 @@ public interface IPatientRegistrar
 
 | 番号 | 試験 | 条件 |
 | --- | --- | --- |
-| T5 | `--seed-dev-data` の後、架空の医事職員で `POST /api/patients/search`（カナの先頭「カクウ」）を呼ぶと `PatientCount` 人が返り、患者を開くと登録した職員が「架空 データ生成」 | NFR-020 の2、#164 から移した条件 |
+| T5 | `--seed-dev-data` の後、架空の医事職員で `POST /api/patients/search`（カナの先頭「カクウ」）を呼ぶと `PatientCount` から英字の形の人数（種 `PatientSeed` で固定した値。英字の形は名が先でカナが「カクウ」で始まらない）を引いた人数が返り、患者を開くと登録した職員が「架空 データ生成」 | NFR-020 の2、#164 から移した条件 |
 | T6 | `--seed-dev-data` を2回流すと、2回目は患者が増えず「すでに入っています」 | NFR-020 の2、#91 の2 |
 | T10 | `--generate-synthetic-patients <試験の医療機関> 25 7` で25人が入り、同じ引数でもう一度流すと増えない。別の医療機関には1人も入らない | #91 の2 |
 | T14 | 環境が Production・Staging のとき、両方の手順が DB に触れる前に止まる（理由の文の番号まで照らす） | #91 の5 |
-| T15 | 開発用でない資格情報の接続文字列で、両方の手順が止まる | #91 の5 |
-| T16 | 手で登録した患者と同じ読みと生年月日の件は飛ばされ、終了コード2、その患者に「見せた候補」の行が増えない | 6節 |
+| T15 | 開発用でない資格情報の接続文字列で、両方の手順が止まる。「`ZeroMigration` は開発用、`Zero` は開発用でない」の組み合わせでも、DB に触れる前に止まる | #91 の5 |
+| T16 | 手で登録した患者と同じ読みと生年月日の件は飛ばされ、終了コード2、その患者に「別人として登録」の記録が増えない | 6節 |
 | T18 | 既存の登録の試験（REQ-201・202 の API の試験、同時の登録、二重送信、分離の試験の登録の事例）を一行も変えずに通す | 4節 |
 
 ### 7.3 構造の試験
@@ -245,7 +249,9 @@ public interface IPatientRegistrar
 | T11 | 試験の出力にある製品のアセンブリ（`.Tests` を除く `Zero.*`）の型・メソッドの本体を IL で読み（`IlReferenceScanner` と同じ方法）、`IPatientRegistrar` を参照するのが `Zero.Modules.Patients` と `Zero.SyntheticData` だけ | #91 の4、`patients.md` 7.1節 |
 | T12 | `ModuleStructureTests` の許す参照の一覧に `Zero.SyntheticData` → Kernel・Audit・Patients を足し、`Zero.Api` に `Zero.SyntheticData` を足す（ほかのアセンブリが参照すると落ちる） | #91 の4 |
 | T13 | `Zero.SyntheticData` の参照するアセンブリに Npgsql・EF Core がない。公開の型がない（`InternalsVisibleTo` だけで見せる） | #91 の4・5 |
-| T17 | 往復変換の試験が、5.5節の一覧の値で、期待値を変えずに通る | #307 から移した条件 |
+| T17 | 往復変換の試験が、5.5節の一覧の値で、比べる内容を変えずに通る。あわせて、漏れを確かめる一覧（`PatientValues` など）の値が、どれも一覧から取った空でない値で、場面で実際に登録されている | #307 から移した条件 |
+| T19 | 生成器と同じ組み立て（Kernel・Audit・`AddPatientRegistrar()`・仮の `ICurrentUser`）で `ValidateOnBuild = true` の容器が作れ、`IPatientRegistrar` を解決できる（Access の部品を要らない） | 4節 |
+| T13 の追加 | `Zero.SyntheticData` の `InternalsVisibleTo` が `Zero.Api`・`Zero.Api.Tests` だけ | 5.4節 |
 
 ### 7.4 実装の後に動かして確かめること（PR の「確かめたこと」に書く）
 
