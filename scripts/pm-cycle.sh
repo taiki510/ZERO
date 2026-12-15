@@ -180,9 +180,10 @@ if [[ "${ZERO_PM_RECOVERED:-}" =~ ^/[A-Za-z0-9_./-]+$ ]]; then
 fi
 # 連続運転の担当の見張りがPMを起こした理由（scripts/pm-loop.sh が設定する。#311）。渡すのはパスだけ。中身は担当にも
 # 書けるので、PMは手がかりとして読み、scripts/agents.sh list・show と GitHub で確かめてから手を打つ。
-# ファイルは作業フォルダの外にあり、PMのファイルの道具からは読めないので、PMは scripts/agents.sh wake で読む（#798）
+# ファイルは作業フォルダの外にあり、PMのファイルの道具からは読めないので、PMは scripts/agents.sh wake で読む（#798）。
+# 読み方も指示に書く。専用の実行環境の手順書は、レビュー済みの版の写しで、main を取り込んでも自動では新しくならないため
 if [[ "${ZERO_PM_WAKE:-}" =~ ^/[A-Za-z0-9_./-]+$ && -f "${ZERO_PM_WAKE}" ]]; then
-  prompt+=" 起こした理由=${ZERO_PM_WAKE}"
+  prompt+=" 起こした理由=${ZERO_PM_WAKE}（読み方：scripts/agents.sh wake）"
 fi
 log_dir="${ZERO_PM_LOG_DIR:-$state_dir/pm-cycles}"
 mkdir -p "$log_dir"
