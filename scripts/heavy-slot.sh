@@ -7,7 +7,9 @@
 #   heavy_slot_release          枠を返す（記述子9を閉じる）
 #
 # 設定（環境変数）
-#   ZERO_HEAVY_SLOTS     同時に流せる数（既定 2。1以上の整数）
+#   ZERO_HEAVY_SLOTS     同時に流せる数（既定 1。1以上の整数）。2から1にした（#812）：CI のバックエンドの試験（同じ仮想マシンで
+#                        2本まで。.github/workflows/ci.yml のテストの手順が、別の枠で抑える）と担当の手元の試験を合わせて、
+#                        同時に3本までにするため。3本の CI と担当の2本が重なって、CI が35分の上限で打ち切られ続けた
 #   ZERO_HEAVY_WAIT_MAX  待ちの上限（秒。既定 900。0以上の整数）。超えたら試験を流さずに失敗で返す（verify は通らない）
 #   ZERO_HEAVY_WAIT_UNTIL  待ちの締め切り（UNIX 時刻の秒。既定なし）。この時刻を過ぎたら、WAIT_MAX の前でも待つのをやめる。
 #                        担当の終わりのフック（.claude/hooks/require-verify.sh）が、フックの時間の上限から逆算して渡す
@@ -28,7 +30,7 @@ heavy_slot_wait_exhausted=75
 
 heavy_slot_acquire() {
   local what="${1:-重い試験}"
-  local slots="${ZERO_HEAVY_SLOTS:-2}" max="${ZERO_HEAVY_WAIT_MAX:-900}" poll="${ZERO_HEAVY_POLL:-5}"
+  local slots="${ZERO_HEAVY_SLOTS:-1}" max="${ZERO_HEAVY_WAIT_MAX:-900}" poll="${ZERO_HEAVY_POLL:-5}"
   local deadline="${ZERO_HEAVY_WAIT_UNTIL:-}"
   local dir="${ZERO_HEAVY_SLOT_DIR:-$HOME/.local/state/zero/heavy-slots}"
   local start i waited reported=0 next_report

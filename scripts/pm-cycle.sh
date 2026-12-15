@@ -133,6 +133,21 @@ if [[ "$audit_stop" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
   exit 15
 fi
 
+# 作業 VM の残りもの（止められた試験の DB、使っていないボリューム、古いビルドのキャッシュ）を、1時間に1回、裏で片付ける（#812）。
+# 何を消すか・何に触れないかは scripts/host/cleanup-leftovers.sh。ここまでで作業コピーがレビューを経た main であることを確かめている。
+# 周を待たせないよう裏で動かし、周の排他のロック（記述子9）は渡さない（渡すと、片付けが終わるまで次の周が起動できない）。
+# 止めるときは ZERO_CLEANUP_LEFTOVERS=0（~/.config/zero/pm.env）。記録は ~/.local/state/zero/cleanup-leftovers.log
+cleanup_stamp="$state_dir/cleanup-leftovers.stamp"
+if [[ "${ZERO_CLEANUP_LEFTOVERS:-1}" != 0 && -x scripts/host/cleanup-leftovers.sh ]] &&
+    { [[ ! -e "$cleanup_stamp" ]] || (( $(date +%s) - $(stat -c %Y "$cleanup_stamp" 2>/dev/null || echo 0) >= 3600 )); }; then
+  touch "$cleanup_stamp"
+  # 記録は1MBを超えたら1つ前の分だけ残す（一覧が長いので、ためすぎない）
+  if (( $(stat -c %s "$state_dir/cleanup-leftovers.log" 2>/dev/null || echo 0) > 1048576 )); then
+    mv -f "$state_dir/cleanup-leftovers.log" "$state_dir/cleanup-leftovers.log.1"
+  fi
+  setsid -f timeout 1800 scripts/host/cleanup-leftovers.sh --apply </dev/null >>"$state_dir/cleanup-leftovers.log" 2>&1 9>&-
+fi
+
 # 使用量を確かめる。判定の詳細は、scripts/pm-loop.sh が待つ時間を決めるのに使う。
 if [[ -e "$zero_runtime_config" ]]; then
   # shellcheck source=scripts/host/agent-status.sh
