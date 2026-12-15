@@ -73,6 +73,9 @@ scripts/cloud/test-cloud-verify.sh
 step "PM の周の使用量の数え方の試験（架空のセッションの記録。#746）"
 scripts/cloud/test-session-usage.sh
 
+step "クラウドのセッションの作業コピーを最新の origin の main にそろえる試験（使い捨ての origin と浅い作業コピー。#791）"
+scripts/cloud/test-sync-main.sh
+
 step "作業コピーごとのアプリの起動の試験（偽の docker と、重ね合わせた compose の構成）"
 scripts/test-dev-app.sh
 

@@ -8,7 +8,7 @@
 #   - scripts/cloud/duty-handover.sh：使用量の上限で、当番を次のメンバーに渡す（docs/status/duty.md。#687）
 #   - scripts/cloud/duty-check.sh：周の途中で当番がまだ自分かを確かめ直す（#687）
 #   - scripts/cloud/worker-start.sh：持ち時間から時間の上限を決める（scripts/agents.sh と同じ決め方）
-#   - scripts/cloud/worker-report.sh：担当の最終報告を、引用にしてコメントする
+#   - scripts/cloud/worker-report.sh：担当の最終報告を、引用にしてコメントする（作業コピーをそろえた記録も見出しに。#791）
 #   - scripts/cloud/pm-cycle-mark.sh・.claude/hooks/cloud-pm-cycle-end.sh：PM 活動中フラグを立てる・下ろす（#701）
 #   - .claude/settings.json に登録してあること
 # 使い捨ての HOME、使い捨てのリポジトリ、偽の gh と scripts/usage-check.sh（決めた段階・終了コードを返す）で試す。
@@ -447,6 +447,16 @@ p="$(cat "$HOME/posted" 2>/dev/null)"
 grep -q '^【レビュー結果】' <<<"$p" && fail "報告の中の【レビュー結果】が行の頭に残った" || pass "報告の各行を引用にする（行の頭の【レビュー結果】を残さない）"
 [[ "$p" != *"@taiki510"* && "$p" == *"＠taiki510"* ]] && pass "@ を崩す（通知を飛ばさない）" || fail "@ の崩し（$p）"
 [[ "$p" == *'> `rm -rf ~` $(date)'* ]] && pass "報告の中の文をそのまま写す（シェルで解かない）" || fail "報告の写し（$p）"
+[[ "$(sed -n 4p <<<"$p")" == "作業コピー：そろえた記録がない（scripts/cloud/sync-main.sh を流していない）" ]] \
+  && pass "作業コピーをそろえた記録がなければ、ないと書く（#791）" || fail "そろえた記録なし（$(sed -n 4p <<<"$p")）"
+printf 'result=synced\nbefore=%s\nmain=%s\nat=x\nreason=\n' 3e7086cd2f3ee237c2a930346ccd3da52ee1ff42 50d08a425bf6591ebf772ddb7a2c2823d9992754 >"$d/main-sync"
+printf 'x\n' | PATH="$tmp/bin:$PATH" "$wr" developer 5 s1 >/dev/null 2>&1 || true
+[[ "$(sed -n 4p "$HOME/posted")" == "作業コピー：origin の main（50d08a425bf6）にそろえてから担当を起こした（もとは 3e7086cd2f3e）" ]] \
+  && pass "そろえた後の main のコミットを見出しに書く（#791）" || fail "そろえた記録（$(sed -n 4p "$HOME/posted")）"
+printf 'result=stopped\nbefore=%s\nmain=\nat=x\nreason=コミットしていない変更があります（@x）\n' 3e7086cd2f3ee237c2a930346ccd3da52ee1ff42 >"$d/main-sync"
+printf 'x\n' | PATH="$tmp/bin:$PATH" "$wr" developer 5 s1 >/dev/null 2>&1 || true
+[[ "$(sed -n 4p "$HOME/posted")" == "作業コピー：origin の main にそろえられなかった（コミットしていない変更があります（＠x））。もとは 3e7086cd2f3e" ]] \
+  && pass "そろえられなかったことと理由を見出しに書く（@ は崩す。#791）" || fail "そろえられなかった記録（$(sed -n 4p "$HOME/posted")）"
 rc=0; printf 'x\n' | PATH="$tmp/bin:$PATH" CLAUDE_CODE_REMOTE_SESSION_ID=cse_01ENV "$wr" qa 9 >/dev/null 2>&1 || rc=$?
 [[ $rc == 0 && "$(cat "$HOME/posted-to")" == "issue 9" ]] && pass "番号が PR でなければ Issue にコメントする" || fail "Issue へのコメント（$rc）"
 [[ "$(sed -n 2p "$HOME/posted")" == "セッション：cse_01ENV" ]] && pass "セッションの ID を渡さなければ、環境変数から取る（中継役は Claude_Code_Remote の道具を使わない）" || fail "環境変数の ID（$(sed -n 2p "$HOME/posted")）"
@@ -466,6 +476,8 @@ done
 mkdir -p "$d/notified-timebox"
 "$ws" qa '#7' 1h >/dev/null
 [[ ! -e "$d/notified-timebox" && "$(sed -n 's/^number=//p' "$d/worker")" == 7 ]] && pass "前の知らせの印を消し、番号の # を外す" || fail "印・番号"
+echo result=synced >"$d/main-sync"; "$ws" qa 7 1h >/dev/null
+[[ ! -e "$d/main-sync" ]] && pass "前の担当の、作業コピーをそろえた記録を消す（#791）" || fail "そろえた記録が残った"
 for bad in "developer 1 5m" "developer 1 4h" "developer x 1h" "Developer 1 1h" "developer 1 1d"; do
   set -- $bad
   if "$ws" "$@" >/dev/null 2>&1; then fail "正しくない引数を受けた（$bad）"; else pass "正しくない引数を断る（$bad）"; fi

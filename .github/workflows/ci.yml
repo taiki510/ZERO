@@ -262,6 +262,8 @@ jobs:
         run: scripts/cloud/test-cloud-verify.sh
       - name: PM の周の使用量の数え方の試験（scripts/cloud/session-usage.sh。架空のセッションの記録で、重ねて数えないこと・取れないときに止めないことを確かめる。#746）
         run: scripts/cloud/test-session-usage.sh
+      - name: クラウドのセッションの作業コピーを最新の origin の main にそろえる試験（scripts/cloud/sync-main.sh。使い捨ての origin と浅い作業コピーで、そろうこと・書きかけがあれば止まることを確かめる。#791）
+        run: scripts/cloud/test-sync-main.sh
       - name: 流すジョブの選び方の試験（scripts/ci-select-jobs.sh。種類ごとの例と、使い捨てのリポジトリの試しの取り込みで確かめる。#620）
         run: scripts/test-ci-select-jobs.sh
       - name: 作業コピーごとのアプリの起動の試験（scripts/dev-app.sh。偽の docker で共有のDBに向かないこと、compose の構成でポートの公開先を確かめる）
