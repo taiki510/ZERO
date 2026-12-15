@@ -4,6 +4,7 @@
 **/dist/
 .git/
 .claude/
+.dev-app/
 docs/
 tests/
 *.md

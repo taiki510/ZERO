@@ -7,6 +7,11 @@
 #   status   コンテナの状態とURL
 #   code     2つ目の要素のワンタイムコード（6桁）を出す。--next を付けると、次の30秒の刻みまで待ってから出す
 #   login    架空の利用者でログインできるかをAPIで確かめる（利用者ID を省くと dev-doctor）
+#   api [--as <利用者ID>] <GET|POST|PUT|PATCH|DELETE> <api/…> [<JSONの本文> | @<ファイル>]
+#            架空の利用者（省くと dev-doctor）でログインして API を1回呼び、応答の本文を出す（#799）。状態の番号は
+#            標準エラーに「HTTP <番号>」で出し、2xx・3xx でなければ終了コード1。ログインの記録は作業場（.dev-app/api/）に
+#            利用者ごとに残して使い回す（続けて呼んでも、同じ刻みのワンタイムコードを使い回さない）
+#   deps     画面の依存部品を入れる（web で npm ci。browse・e2e・album・ui-book の前に要る。#799）
 #   logs     アプリのログ（docker compose logs の引数をそのまま渡せる。例: logs --tail 50）
 #   psql     作業コピーのDBに psql でつなぐ（管理用の利用者。引数はそのまま psql に渡す）
 #   stop     止める（コンテナとDBの中身は残す。up で再開）
@@ -19,15 +24,24 @@
 #   config   重ね合わせた後の compose の構成を JSON で出す（docker compose config。試験と確かめ用）
 #   browse <手順のファイル> [--size 幅x高さ]
 #            画面を出さないブラウザでアプリを開き、手順のとおりに操作・撮影する（#165。使い方は .claude/skills/browser/SKILL.md）。
-#            撮影した画像の場所を出す（リポジトリの外。ZERO_SCREENS_ROOT で変えられる）
+#            撮影した画像の場所を出す（既定は作業コピーの中の作業場 .dev-app/screens/。git には入らない。
+#            ZERO_SCREENS_ROOT でリポジトリの外の絶対パスに変えられる）。手順のファイルは .dev-app/tasks/ に置く（#799）
+#   shot [--as <利用者ID> | --no-login] [--size 幅x高さ] [--full] [<画面のパス>]
+#            手順のファイルを書かずに撮る（#799）：架空の利用者（省くと dev-doctor）でログインし、画面のパス（省くと /）を
+#            開いて1枚撮る。Write を持たない担当向け。置き場は browse と同じ
 #   e2e [引数]  ブラウザの通し試験（web/e2e/*.e2e.ts）を流す。引数は playwright test にそのまま渡す
 #   album [--mocks-only] [引数]
 #            撮影集を作る（#665）：見本（design/mocks/*.html）と、通し試験の流れを 1366×768 と 1920×1080 で撮り、
 #            Markdown のページ（README.md が入口）にまとめる。--mocks-only なら見本だけ（アプリは要らない）。
-#            残りの引数は playwright test に渡す（例: --grep 受付）。置き場は browse と同じ（リポジトリの外）
+#            残りの引数は playwright test に渡す（例: --grep 受付）。置き場は browse と同じ
 #   ui-book  部品の見本帳（#664。web/ui-book.html）を本番と別に静的にビルドし、1366×768 と 1920×1080 で撮る
-#            （全体と、確かめのダイアログを開いたところ）。アプリは要らない。置き場は browse と同じ（リポジトリの外）。
+#            （全体と、確かめのダイアログを開いたところ）。アプリは要らない。置き場は browse と同じ。
 #            手元で操作して見るなら cd web && npm run dev で http://localhost:5173/ui-book.html を開く
+#
+# 作業場（.dev-app/、#799）：撮影した画像・手順のファイル・API のログインの記録の既定の置き場。作業コピーの中に置くのは、
+# 担当の Claude Code が作業フォルダの外を読み書きできない（docs/process/claude-runtime.md）ため。.gitignore で git の外にし、
+# 無視されていなければ使わずに止まる（画像やログインの記録をコミットしないため）。本人だけが読める（0700）。リンクにはできない。
+# 作業コピーを消すと一緒に消える。
 #
 # 古い環境の片付け（prune、#266）：環境（ネットワーク2つ・DBのボリューム・イメージ）が残り続けると、Docker のネットワークの
 # 割り当て範囲（既定で約30個）を使い切り、誰も up できなくなる。次の環境を「使われていない」として消す。
@@ -341,21 +355,40 @@ check_playwright_version() {
   image_version="$(browser_image_version)"
   [[ -n "$image_version" ]] || die "deploy/compose.yaml の browser のイメージ（ダイジェスト付き）が読めません"
   [[ -f "$root/web/node_modules/@playwright/test/package.json" ]] \
-    || die "web の依存部品が入っていません（cd web && npm ci）"
+    || die "web の依存部品が入っていません（scripts/dev-app.sh deps）"
   installed="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$root/web/node_modules/@playwright/test/package.json" | head -1)"
   [[ "$installed" == "$image_version" ]] \
-    || die "@playwright/test の版（web/node_modules: $installed）とブラウザのイメージの版（deploy/compose.yaml: $image_version）が違います。cd web && npm ci で入れ直すか、両方をそろえてください"
+    || die "@playwright/test の版（web/node_modules: $installed）とブラウザのイメージの版（deploy/compose.yaml: $image_version）が違います。scripts/dev-app.sh deps で入れ直すか、両方をそろえてください"
+}
+
+work_dir() { # 作業場（.dev-app/、#799）の中のフォルダを1つ用意して、場所を出す：work_dir <screens|tasks|api>
+  local top="$root/.dev-app" d="$root/.dev-app/$1"
+  command -v realpath >/dev/null 2>&1 || die "realpath が要ります"
+  # git に無視されていること（画像・ログインの記録・手順のファイルをコミットしない）。無視の設定のない古い版では使わない。
+  git -C "$root" check-ignore -q -- ".dev-app/$1/x" 2>/dev/null \
+    || die "作業場（.dev-app/）が git の無視の対象になっていません（.gitignore の /.dev-app/）。main を取り込むか、ZERO_SCREENS_ROOT でリポジトリの外を指定してください"
+  [[ ! -L "$top" && ! -L "$d" ]] || die "作業場をリンクにしません: $d"
+  (umask 077 && mkdir -p "$d")
+  chmod 700 "$top" "$d"
+  # 実体のパスが作業コピーの中のこの場所であること（途中のリンクで別の場所に向かない）
+  [[ "$(realpath -e -- "$d")" == "$d" ]] || die "作業場の実体が作業コピーの中にありません: $d"
+  printf '%s\n' "$d"
 }
 
 screens_dir() {
-  # 撮影の置き場。リポジトリの外（既定は ${TMPDIR:-/tmp}/zero-screens/<プロジェクト名>/<日時>）。本人だけが読める。
+  # 撮影の置き場。既定は作業場（<作業コピー>/.dev-app/screens/<プロジェクト名>/<日時>。#799）。ZERO_SCREENS_ROOT を
+  # 指定したときは、リポジトリの外の絶対パスに限る（CI はランナーの一時フォルダを指定する）。どちらも本人だけが読める。
   local base dir
-  base="${ZERO_SCREENS_ROOT:-${TMPDIR:-/tmp}/zero-screens}"
-  case "$base" in /*) ;; *) die "ZERO_SCREENS_ROOT は絶対パスで指定してください: $base" ;; esac
-  # リンク・.. ・二重のスラッシュを実体のパスに直してから比べる（リポジトリの外のリンクがリポジトリの中を指す場合も断る）。
-  command -v realpath >/dev/null 2>&1 || die "realpath が要ります"
-  base="$(realpath -m -- "$base")"
-  case "$base/" in "$root/"*) die "撮影の置き場をリポジトリの中にしません: $base" ;; esac
+  if [[ -z "${ZERO_SCREENS_ROOT:-}" ]]; then
+    base="$(work_dir screens)" || exit 1
+  else
+    base="$ZERO_SCREENS_ROOT"
+    case "$base" in /*) ;; *) die "ZERO_SCREENS_ROOT は絶対パスで指定してください: $base" ;; esac
+    # リンク・.. ・二重のスラッシュを実体のパスに直してから比べる（リポジトリの外のリンクがリポジトリの中を指す場合も断る）。
+    command -v realpath >/dev/null 2>&1 || die "realpath が要ります"
+    base="$(realpath -m -- "$base")"
+    case "$base/" in "$root/"*) die "ZERO_SCREENS_ROOT をリポジトリの中にしません（作業場を使うなら指定しない）: $base" ;; esac
+  fi
   dir="$base/$project/$(date +%Y%m%d-%H%M%S)-$$"
   (umask 077 && mkdir -p "$dir")
   printf '%s\n' "$dir"
@@ -395,6 +428,52 @@ cmd_browse() {
   printf 'dev-app: ブラウザで開きます（%s の画面の大きさ。撮影の置き場：%s）\n' "$size" "$out"
   # 手順のファイルだけを読み取り専用で渡す（そのフォルダの他のファイルは見せない）。
   browser_run "$out" -v "$abs:/task/task.$ext:ro" browser node /web/e2e/browse.ts "/task/task.$ext" --size "$size"
+}
+
+cmd_shot() {
+  # 決まった手順（ログインして、画面のパスを開いて1枚撮る）で撮る（#799）。手順のファイルを書かずに撮れるので、
+  # Write を持たないレビュー担当も使える（担当の実行環境では、{ と引用符を含むヒアドキュメントがコマンドの確かめで止まる）。
+  local user="dev-doctor" size="1280x800" full=0 path="/" dir out
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --as) [[ $# -ge 2 ]] || die "--as の値がありません"; user="$2"; shift 2 ;;
+      --no-login) user=""; shift ;;
+      --size) [[ $# -ge 2 ]] || die "--size の値がありません"; size="$2"; shift 2 ;;
+      --full) full=1; shift ;;
+      -*) die "知らない引数です: $1" ;;
+      *) path="$1"; shift; [[ $# -eq 0 ]] || die "画面のパスは1つだけ指定します" ;;
+    esac
+  done
+  [[ -z "$user" ]] || check_user "$user"
+  [[ "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || die "画面の大きさは <幅>x<高さ>（例 1280x800、390x844）で指定します: $size"
+  # 開けるのはこのアプリの中のパスだけ（ブラウザの中でも、アプリ以外のオリジンへの通信は止まる）
+  [[ "$path" =~ ^/[A-Za-z0-9._~%/?=\&:,+#-]*$ && "$path" != //* && "$path" != *..* ]] \
+    || die "画面のパスは / で始まり、URL の文字（英数字と ._~%/?=&:,+#-）だけにしてください（.. は使えません）: $path"
+  check_browser_ready
+  dir="$(work_dir tasks)" || exit 1
+  task="$(mktemp "$dir/shot.XXXXXX")" # EXIT の後始末から見えるよう、局所変数にしない
+  trap 'rm -f -- "$task"' EXIT
+  cat >"$task" <<'TASK'
+// scripts/dev-app.sh shot が書く決まった手順（#799）。値は環境変数で受け取る
+export default async ({ page, app, shot, login }) => {
+  const user = process.env.ZERO_SHOT_USER ?? ''
+  const path = process.env.ZERO_SHOT_PATH ?? '/'
+  await page.goto(app)
+  if (user !== '') {
+    await page.getByRole('form', { name: 'ログイン' }).waitFor()
+    await login(user)
+  }
+  if (path !== '/') await page.goto(new URL(path.slice(1), app).href)
+  // 画面は定期的に問い合わせるので、通信が止むのは待たない。読み込みの後、表示が落ち着くまで少し待つ
+  await page.waitForLoadState('load')
+  await page.waitForTimeout(1500)
+  await shot('screen', { fullPage: process.env.ZERO_SHOT_FULL === '1' })
+}
+TASK
+  out="$(screens_dir)"
+  printf 'dev-app: %s を開いて撮ります（%s、%s の画面の大きさ。撮影の置き場：%s）\n' "$path" "${user:-ログインなし}" "$size" "$out"
+  browser_run "$out" -e "ZERO_SHOT_USER=$user" -e "ZERO_SHOT_PATH=$path" -e "ZERO_SHOT_FULL=$full" \
+    -v "$task:/task/task.mjs:ro" browser node /web/e2e/browse.ts /task/task.mjs --size "$size"
 }
 
 cmd_e2e() {
@@ -454,22 +533,33 @@ cmd_ui_book() {
   printf 'dev-app: 部品の見本帳の撮影：%s（Read で開いて見る）\n' "$out"
 }
 
+check_user() { # 利用者IDは JSON に埋め込むので、利用者IDの形（LoginId.Pattern）に限る。
+  [[ "$1" =~ ^[a-z0-9][a-z0-9._-]{2,63}$ ]] || die "利用者IDの形ではありません: $1"
+}
+
+xsrf_token() { # Cookie の記録から、偽造リクエスト対策のトークンを出す
+  awk '$6 == "XSRF-TOKEN" { print $7 }' "$1" | tail -n 1
+}
+
+login_status() { # $1 = URL、$2 = 利用者ID、$3 = Cookie の記録。ログインして、HTTP の状態の番号を出す
+  local url="$1" user="$2" jar="$3" token code
+  # 未ログインの GET /api/auth/session は 401 を返し、偽造リクエスト対策のトークンを Cookie で渡す。
+  curl -sS -o /dev/null -c "$jar" "${url}api/auth/session"
+  token="$(xsrf_token "$jar")"
+  [[ -n "$token" ]] || die "偽造リクエスト対策のトークンを受け取れませんでした"
+  read -r code _ < <(totp_code 0)
+  curl -sS -o /dev/null -w '%{http_code}' -b "$jar" -c "$jar" -H "X-XSRF-TOKEN: $token" -H 'Content-Type: application/json' \
+    --data "{\"tenantCode\":\"$DEV_TENANT\",\"userId\":\"$user\",\"password\":\"$DEV_PASSWORD\",\"secondFactorCode\":\"$code\"}" \
+    "${url}api/auth/login"
+}
+
 cmd_login() {
-  local user="${1:-dev-doctor}" url code status
+  local user="${1:-dev-doctor}" url status
   url="$(app_url)" || die "起動していません（scripts/dev-app.sh up）"
   jar="$(mktemp)" # EXIT の後始末から見えるよう、局所変数にしない
   trap 'rm -f "$jar"' EXIT
-  # 利用者IDは JSON に埋め込むので、利用者IDの形（LoginId.Pattern）に限る。
-  [[ "$user" =~ ^[a-z0-9][a-z0-9._-]{2,63}$ ]] || die "利用者IDの形ではありません: $user"
-  # 未ログインの GET /api/auth/session は 401 を返し、偽造リクエスト対策のトークンを Cookie で渡す。
-  curl -sS -o /dev/null -c "$jar" "${url}api/auth/session"
-  local token
-  token="$(awk '$6 == "XSRF-TOKEN" { print $7 }' "$jar")"
-  [[ -n "$token" ]] || die "偽造リクエスト対策のトークンを受け取れませんでした"
-  read -r code _ < <(totp_code 0)
-  status="$(curl -sS -o /dev/null -w '%{http_code}' -b "$jar" -c "$jar" -H "X-XSRF-TOKEN: $token" -H 'Content-Type: application/json' \
-    --data "{\"tenantCode\":\"$DEV_TENANT\",\"userId\":\"$user\",\"password\":\"$DEV_PASSWORD\",\"secondFactorCode\":\"$code\"}" \
-    "${url}api/auth/login")"
+  check_user "$user"
+  status="$(login_status "$url" "$user" "$jar")" || exit 1
   if [[ "$status" == "200" ]]; then
     printf 'dev-app: %s でログインできました（%s）。セッション：' "$user" "$url"
     curl -sS -b "$jar" "${url}api/auth/session"
@@ -482,8 +572,91 @@ cmd_login() {
   fi
 }
 
+cmd_deps() {
+  # 画面の依存部品（web/package-lock.json のとおり）を入れる（#799）。担当の実行環境では、相対パスへの cd を含む
+  # コマンド（cd web && npm ci）が読み取りの範囲の確かめで止まるので、この口から入れる。引数は npm ci に渡す。
+  command -v npm >/dev/null 2>&1 || die "npm が要ります"
+  (cd "$root/web" && npm ci "$@")
+}
+
+api_session() { # $1 = URL、$2 = 利用者ID。ログインした Cookie の記録の場所を出す（あれば使い回し、切れていれば入り直す）
+  local url="$1" user="$2" dir jar status="" left attempt
+  dir="$(work_dir api)" || exit 1
+  jar="$dir/$user.cookies"
+  [[ ! -L "$jar" ]] || die "ログインの記録をリンクにしません: $jar"
+  if [[ -s "$jar" ]] \
+      && [[ "$(curl -sS -o /dev/null -w '%{http_code}' -b "$jar" -c "$jar" "${url}api/auth/session")" == "200" ]]; then
+    printf '%s\n' "$jar"
+    return
+  fi
+  for attempt in 1 2; do
+    (umask 077 && : >"$jar")
+    status="$(login_status "$url" "$user" "$jar")" || exit 1
+    if [[ "$status" == "200" ]]; then printf '%s\n' "$jar"; return; fi
+    # 401 は、同じ利用者が同じ30秒の刻みのコードを使った（login・browse の直後など）ことが多い。次の刻みで1回だけ入り直す
+    [[ "$status" == "401" && "$attempt" == 1 ]] || break
+    printf 'dev-app: %s のログインが断られました（HTTP 401）。次の30秒の刻みで入り直します\n' "$user" >&2
+    read -r _ left < <(totp_code 0)
+    sleep "$((left + 1))"
+  done
+  rm -f -- "$jar"
+  die "$user でログインできませんでした（HTTP $status）。利用者ID を確かめ、scripts/dev-app.sh logs を見てください"
+}
+
+cmd_api() {
+  # 架空の利用者でログインして API を1回呼ぶ（#799）。担当の実行環境では、変数を含むコマンド（curl -b "$jar" …）が
+  # 読み取りの範囲の確かめで止まるので、ログイン・Cookie・偽造リクエスト対策のトークンをこの中で扱う。
+  local user="dev-doctor" method path body="" url jar status token file
+  local -a args
+  while [[ $# -gt 0 && "$1" == --* ]]; do
+    case "$1" in
+      --as) [[ $# -ge 2 ]] || die "--as の値がありません"; user="$2"; shift 2 ;;
+      *) die "知らない引数です: $1" ;;
+    esac
+  done
+  [[ $# -eq 2 || $# -eq 3 ]] \
+    || die "使い方: scripts/dev-app.sh api [--as <利用者ID>] <GET|POST|PUT|PATCH|DELETE> <api/…> [<JSONの本文> | @<ファイル>]"
+  method="$1"; path="${2#/}"; body="${3-}"
+  check_user "$user"
+  [[ "$method" =~ ^(GET|POST|PUT|PATCH|DELETE)$ ]] || die "方法は GET・POST・PUT・PATCH・DELETE のどれかにしてください: $method"
+  # 呼べるのはこのアプリの api/ の下だけ（URL の前半はこちらで付ける。ほかのホストや .. で外に出る形は断る）
+  [[ "$path" =~ ^api/[A-Za-z0-9._~%/?=\&:,+-]*$ && "$path" != *..* ]] \
+    || die "パスは api/ で始まり、URL の文字（英数字と ._~%/?=&:,+-）だけにしてください（.. は使えません）: $2"
+  [[ "$method" != "GET" || -z "$body" ]] || die "GET には本文を付けません"
+  if [[ "$body" == @* ]]; then
+    file="${body#@}"
+    [[ -f "$file" && -r "$file" && ! -L "$file" ]] || die "本文のファイルが読めません（リンクは使えません）: $file"
+  fi
+  url="$(app_url)" || die "起動していません（scripts/dev-app.sh up）"
+  jar="$(api_session "$url" "$user")" || exit 1
+  resp="$(mktemp "$(dirname "$jar")/response.XXXXXX")" # EXIT の後始末から見えるよう、局所変数にしない
+  trap 'rm -f -- "$resp"' EXIT
+  args=(-sS -o "$resp" -w '%{http_code}' -b "$jar" -c "$jar" -X "$method")
+  if [[ "$method" != "GET" ]]; then
+    token="$(xsrf_token "$jar")"
+    [[ -n "$token" ]] || die "偽造リクエスト対策のトークンがありません（ログインの記録 $jar を消して試し直してください）"
+    args+=(-H "X-XSRF-TOKEN: $token")
+  fi
+  if [[ -n "$body" ]]; then
+    args+=(-H 'Content-Type: application/json')
+    if [[ "$body" == @* ]]; then
+      args+=(--data-binary "@$file")
+    else
+      args+=(--data-binary "$body")
+    fi
+  fi
+  status="$(curl "${args[@]}" "${url}${path}")" || die "呼び出せませんでした: $method /$path"
+  cat -- "$resp"
+  # 本文が改行で終わらなければ改行を足す（次の出力と混ざらないように）
+  if [[ -s "$resp" && "$(tail -c 1 -- "$resp" | wc -l)" == 0 ]]; then printf '\n'; fi
+  printf 'dev-app: HTTP %s（%s /%s、%s）\n' "$status" "$method" "$path" "$user" >&2
+  [[ "$status" =~ ^[23][0-9][0-9]$ ]]
+}
+
 case "${1:-}" in
   up) cmd_up ;;
+  deps) shift; cmd_deps "$@" ;;
+  api) shift; cmd_api "$@" ;;
   url) app_url || die "起動していません（scripts/dev-app.sh up）" ;;
   status)
     compose ps -a
@@ -508,11 +681,12 @@ case "${1:-}" in
   name) printf '%s\n' "$project" ;;
   config) compose config --format json ;;
   browse) shift; cmd_browse "$@" ;;
+  shot) shift; cmd_shot "$@" ;;
   e2e) shift; cmd_e2e "$@" ;;
   album) shift; cmd_album "$@" ;;
   ui-book) cmd_ui_book ;;
   *)
-    sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^# 作業場（/p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}//'
     [[ -n "${1:-}" ]] && exit 2
     exit 0
     ;;
