@@ -4,7 +4,7 @@
 #   --full  コンテナイメージのビルドと、ブラウザの通し試験（scripts/dev-app.sh up・e2e）も行う
 # テスト用DB: 環境変数 ZERO_TEST_DB があればそれを使い、なければ deploy/compose.yaml の開発用DBを起動して使う。
 # 重い区間（バックエンドのビルド・試験、--full のコンテナのビルドと通し試験）は、仮想マシンの中で同時に流す数に上限がある
-# （既定2。ZERO_HEAVY_SLOTS で変えられる。上限に達していれば空くまで待つ。待ちの上限は ZERO_HEAVY_WAIT_MAX 秒、既定900。
+# （既定1。#812。ZERO_HEAVY_SLOTS で変えられる。上限に達していれば空くまで待つ。待ちの上限は ZERO_HEAVY_WAIT_MAX 秒、既定900。
 # 担当の終わりのフックからは ZERO_HEAVY_WAIT_UNTIL で締め切りも渡る。待ちで止まったら終了コード75。scripts/heavy-slot.sh。#638）。流す試験は変わらない。枠を持っている間のコマンドには 9>&- を付ける（理由は heavy-slot.sh）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -54,6 +54,9 @@ heavy_slot_release
 
 step "重い試験の同時実行の上限の試験（使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れる）"
 scripts/test-heavy-slot.sh
+
+step "作業 VM の残りものの片付けの試験（偽の docker で、既定では消さないこと・触れてはいけないものを候補にしないこと。#812）"
+scripts/host/test-cleanup-leftovers.sh
 
 step "関門の変更検知の試験"
 scripts/test-gate-guard.sh

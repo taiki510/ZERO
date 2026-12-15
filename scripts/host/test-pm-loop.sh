@@ -31,7 +31,13 @@ unset ZERO_LOOP_ORIGIN_MAIN ZERO_PM_RECOVERED ZERO_USAGE_LIMIT_5H ZERO_USAGE_LIM
 unset ZERO_NTFY_TOPIC zero_ntfy_topic
 # 止まりの知らせ（#277）の長さも、本物の設定を引き継がない
 unset ZERO_STALL_PROGRESS_SEC ZERO_STALL_AGENT_SEC ZERO_STALL_CYCLE_SEC
+# 周の初めの残りものの片付け（#812）は、既定では動かさない（23 で動かして確かめる）。動いても本物の docker に届かないよう、
+# 偽の docker（呼ばれ方を残して失敗で返す）を置く（CI のランナーや作業 VM の本物のボリュームを消さないため）
+export ZERO_CLEANUP_LEFTOVERS=0
 F="$T/fake"
+mkdir -p "$F"
+printf '#!/usr/bin/env bash\necho "docker $*" >>"%s/docker.log"\nexit 1\n' "$F" >"$T/bin/docker"
+chmod +x "$T/bin/docker"
 G() { "$real_git" -c user.name=test -c user.email=test@example.invalid "$@"; }
 
 # 偽の claude：使用量の問い合わせ（stream-json）には $F/probe.out を、PMの起動には $F/pm.out を返す
@@ -1473,6 +1479,19 @@ rm -f "$R/scripts/evil.txt"
 check "作業コピーに書きかけの場所の外の変更があれば、使用量を測らず、区切りも送らない" '[[ $(count probe) == 0 && ! -f "$st/agents/20261206T010000Z-developer-651/wrapup" ]] && grep -q "使用量の見張り：作業コピーがレビューを経た main のままか確かめられない" "$F/loop.log"'
 ua_clean
 rm -rf "$st/agents"
+
+echo "== 23. 周の初めの残りものの片付け（#812） =="
+check "（前提）片付けを止めた周では、片付けを動かさない" '[[ ! -e "$st/cleanup-leftovers.stamp" && ! -e "$F/docker.log" ]]'
+probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="ZERO_CLEANUP_LEFTOVERS=1" run_loop 1
+for _ in $(seq 1 50); do grep -q "docker system df" "$F/docker.log" 2>/dev/null && break; sleep 0.2; done
+check "周の初めに、裏で片付けを --apply で動かし、1時間に1回の印と記録を残す" \
+  '[[ -e "$st/cleanup-leftovers.stamp" ]] && grep -q "残りものの片付け：.*、消す ==" "$st/cleanup-leftovers.log" && grep -q "^docker volume ls" "$F/docker.log"'
+check "片付けを裏で動かしても、周（PM の起動）は待たずに進む" '[[ $(count pm) == 1 ]]'
+: >"$F/docker.log"
+EXTRA_ENV="ZERO_CLEANUP_LEFTOVERS=1" run_loop 1
+sleep 2
+check "1時間たたないうちの次の周では、片付けを動かさない" '[[ ! -s "$F/docker.log" ]]'
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"

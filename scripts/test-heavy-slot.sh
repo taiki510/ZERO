@@ -42,10 +42,14 @@ hold() {
 wait_for() { local i; for ((i = 0; i < 100; i++)); do [[ -e "$1" ]] && return 0; sleep 0.1; done; return 1; }
 acquire_once() { timeout 30 bash -c 'source "$1/scripts/heavy-slot.sh"; heavy_slot_acquire "試し"' _ "$src"; }
 
-# 1. 既定は2つ。2つ取られていると3つ目は待ち、1つ空くと取れる
-hold a; hold b
-wait_for "$T/a.got" && wait_for "$T/b.got"; r=$?
-check "既定の上限（2つ）までは待たずに取れる" '[[ $r == 0 ]] && grep -q "待った時間 0秒" "$T/a.out" && grep -q "待った時間 0秒" "$T/b.out"'
+# 1. 既定は1つ（#812 で2つから減らした）。上限まで取られていると次は待ち、1つ空くと取れる
+#    （上限が2つのときの振る舞いは、b を ZERO_HEAVY_SLOTS=2 で取って確かめる。既定の数は 1b で確かめる）
+hold a; wait_for "$T/a.got"
+hold b ZERO_HEAVY_SLOTS=2
+wait_for "$T/b.got"; r=$?
+check "上限までは待たずに取れる（既定の1つ目、上限2つの2つ目）" '[[ $r == 0 ]] && grep -q "待った時間 0秒" "$T/a.out" && grep -q "待った時間 0秒" "$T/b.out" && grep -q "枠 1/1" "$T/a.out" && grep -q "枠 2/2" "$T/b.out"'
+out1b="$(ZERO_HEAVY_WAIT_MAX=0 acquire_once 2>&1)"; r1b=$?
+check "既定の上限は1つ（1つ持たれていれば、既定では取れない）" '[[ $r1b == 75 ]] && grep -q "枠（1つ）がすべて使われている" <<<"$out1b"'
 ( sleep 3; touch "$T/a.release" ) &
 pids+=($!)
 start=$SECONDS
@@ -53,7 +57,7 @@ out3="$(acquire_once 2>&1)"; r3=$?
 el=$((SECONDS - start))
 check "上限に達していると、空くまで待ってから取り、待っていることと待った時間を出す" \
   '[[ $r3 == 0 && $el -ge 2 ]] && grep -q "空くまで待ちます" <<<"$out3" && grep -Eq "待った時間 [2-9][0-9]*秒" <<<"$out3"'
-check "待っている間、今の持ち主（作業コピー・区間）を出す" 'grep -q "区間=持ち主 b" <<<"$out3"'
+check "待っている間、今の持ち主（作業コピー・区間）を出す" 'grep -q "区間=持ち主 a" <<<"$out3"'
 touch "$T/b.release"; wait
 
 # 2. 待ちの上限：上限を超えたら、流さずに失敗で返す
@@ -190,6 +194,36 @@ for a in "" "run" "run 説明" "run 説明 --" "run 説明 true" "go 説明 -- t
   bash "$hs" $a >/dev/null 2>&1; [[ $? == 2 ]] || bad=$((bad + 1))
 done
 check "run の引数の誤り（説明・-- ・コマンドがない、知らない動作）は終了コード2" '[[ $bad == 0 ]]'
+
+# 10. CI のバックエンドのテストの手順（#812）：同じ仮想マシンの CI の試験を2本までにする枠。枠は負荷を下げるためのもので、
+#     取れなくても試験は必ず流す。ci.yml から手順の run をそのまま取り出し、偽の dotnet で動かして確かめる
+CI="$src/.github/workflows/ci.yml"
+ci_step="$(awk '/^  backend:/{b=1} b && /^      - name: テスト$/{s=1; next} s && /^      - /{exit} s && /^  [a-z]/{exit} s' "$CI")"
+ci_run="$(awk '/^        run: \|$/{r=1; next} r && /^          /{sub(/^          /, ""); print; next} r{exit}' <<<"$ci_step")"
+check "CI のテストの手順は、枠を2つ（ZERO_HEAVY_SLOTS）・待ちの上限を決め、Release の全件を流す" \
+  'grep -qx "          ZERO_HEAVY_SLOTS: \"2\"" <<<"$ci_step" && grep -qE "^          ZERO_HEAVY_WAIT_MAX: \"[0-9]+\"$" <<<"$ci_step" && grep -qx "dotnet test --no-build -c Release 9>&-" <<<"$ci_run"'
+mkdir -p "$T/cibin" "$T/cihome"
+printf '#!/usr/bin/env bash\necho "dotnet $*" >>"%s/ci-dotnet.log"\n' "$T" >"$T/cibin/dotnet"; chmod +x "$T/cibin/dotnet"
+ci_try() { # ci_try <待ちの上限>：ci.yml の手順を、偽の dotnet と使い捨てのホームで動かす（枠の置き場はホームの下）
+  rm -f "$T/ci-dotnet.log"
+  (cd "$src" && env -u ZERO_HEAVY_SLOT_DIR HOME="$T/cihome" PATH="$T/cibin:$PATH" GITHUB_RUN_ID=1 \
+    ZERO_HEAVY_SLOTS=2 ZERO_HEAVY_WAIT_MAX="$1" ZERO_HEAVY_POLL=1 timeout 60 bash -e -c "$ci_run") >"$T/ci.out" 2>&1
+}
+ci_try 0; r=$?
+check "CI の手順は、空いていれば枠を取って試験を流す（枠の置き場は担当と別の ci-backend-slots）" \
+  '[[ $r == 0 ]] && grep -qx "dotnet test --no-build -c Release" "$T/ci-dotnet.log" && grep -q "枠 1/2 を取りました" "$T/ci.out" && [[ -e "$T/cihome/.local/state/zero/ci-backend-slots/slot-1" ]]'
+hold ci1 ZERO_HEAVY_SLOTS=2 ZERO_HEAVY_SLOT_DIR="$T/cihome/.local/state/zero/ci-backend-slots"
+hold ci2 ZERO_HEAVY_SLOTS=2 ZERO_HEAVY_SLOT_DIR="$T/cihome/.local/state/zero/ci-backend-slots"
+wait_for "$T/ci1.got" && wait_for "$T/ci2.got"
+ci_try 1; r=$?
+check "CI の手順は、2本が試験を流している間は待ち、待ちの上限を過ぎても試験を飛ばさずに流す（警告を出す）" \
+  '[[ $r == 0 ]] && grep -q "空くまで待ちます" "$T/ci.out" && grep -q "::warning::" "$T/ci.out" && grep -qx "dotnet test --no-build -c Release" "$T/ci-dotnet.log"'
+touch "$T/ci1.release" "$T/ci2.release"; wait
+printf '#!/usr/bin/env bash\nexit 3\n' >"$T/cibin/dotnet"
+ci_try 0; r=$?
+check "（対照）CI の手順は、試験の失敗をそのまま失敗で返す" '[[ $r == 3 ]]'
+check "CI のバックエンドの DB は、データを tmpfs に置き、名前のないボリュームを残さない" \
+  'awk "/^  backend:/{b=1} b && /^    steps:/{exit} b" "$CI" | grep -qE "^          --tmpfs /var/lib/postgresql/data(:|$)"'
 
 if (( fails > 0 )); then
   echo "test-heavy-slot: ${fails} 件失敗" >&2

@@ -93,7 +93,11 @@ jobs:
         # 接続の上限を既定の100から300に上げる（#398）。試験を16件同時に流すと、始めの山で100に届き、
         # remaining connection slots are reserved … で試験が落ちる（測った値は tests/Zero.Api.Tests/TestParallelization.cs）。
         # 開発用DB（deploy/compose.yaml の db）は作業コピーどうしで共有するので500にしている。
-        command: postgres -c max_connections=300
+        # fsync・synchronous_commit・full_page_writes を切るのは、試験のための使い捨ての DB だから（#812）。
+        # ジョブの終わりに捨てるので、電源断からの復旧は要らない。試験は1件ごとに DB を複製（CREATE DATABASE … TEMPLATE）して
+        # 消すので書き込みが多く、同じ仮想マシンの CI 3本と担当の試験が、ディスクの書き込みの待ちで遅くなっていた。
+        # 試験の中身（DB の制約・権限・移行）は変わらない（耐久性の設定を確かめる試験はない）。
+        command: postgres -c max_connections=300 -c fsync=off -c synchronous_commit=off -c full_page_writes=off
         # ホスト側のポートは空いているものを自動で割り当てる（同じ端末で複数のジョブが動いても衝突しない）
         ports:
           - 5432
@@ -101,8 +105,13 @@ jobs:
         # 時間切れのとき Docker は健康確認のシェルだけを止め、取り残された pg_isready はコンテナの PID 1 に引き取られる。
         # PID 1 がDBの本体（postmaster）だと、pg_isready が終了コード2で終わったのを接続用プロセスの異常終了と受け取り、
         # 全部の接続を切ってDBを再起動する。--init で PID 1 を tini（docker-init）にし、exec でシェルを挟まない（どちらか一つでも防げる）。
+        # --tmpfs：DB のデータをメモリの上に置く（#812）。ディスクの書き込みをなくすのと、ジョブの後に名前のない
+        # ボリュームを残さないため（ランナーはサービスのコンテナを消すが、イメージが VOLUME と決めた場所のボリュームは残り、
+        # 2026-12-16 に約330個・70GB 余りたまっていた）。試験の DB は全部で数百MB（1件あたり約15MB を16件同時と、ひな形）なので、
+        # 上限を4GB にする（使った分だけメモリを使う。仮想マシンのメモリは32GB）。
         options: >-
           --init
+          --tmpfs /var/lib/postgresql/data:rw,size=4g
           --health-cmd "exec pg_isready -U zero -d zero"
           --health-interval 2s
           --health-timeout 3s
@@ -133,10 +142,25 @@ jobs:
         run: dotnet restore --locked-mode
       - name: ビルド（警告はエラー）
         run: dotnet build --no-restore -c Release
+      # 同じ仮想マシンで同時に流す CI のバックエンドの試験を2本までにする（#812。scripts/heavy-slot.sh の枠。ランナー3台は
+      # 同じ利用者で動くので、その利用者のホームの枠を分け合う。担当の手元の枠とは別で、担当の verify は CI を待たせない）。
+      # 枠は負荷を下げるためのもので、検査ではない：待ちの上限（8分）に達したとき、枠を取れないときも、警告を出して試験を流す
+      # （試験を飛ばすことはない）。待ちはジョブの上限（35分）に含まれる。上限を延ばすときは scripts/test-heavy-slot.sh の連動を見る
       - name: テスト
         env:
           ZERO_TEST_DB: Host=localhost;Port=${{ job.services.postgres.ports['5432'] }};Username=zero;Password=zero_ci
-        run: dotnet test --no-build -c Release
+          ZERO_HEAVY_SLOTS: "2"
+          ZERO_HEAVY_WAIT_MAX: "480"
+          ZERO_HEAVY_POLL: "10"
+        run: |
+          export ZERO_HEAVY_SLOT_DIR="$HOME/.local/state/zero/ci-backend-slots"
+          . scripts/heavy-slot.sh
+          slot_rc=0
+          heavy_slot_acquire "CI のバックエンドの試験（run ${GITHUB_RUN_ID}）" || slot_rc=$?
+          if (( slot_rc != 0 )); then
+            echo "::warning::CI の試験の枠を取れなかったため（終了コード ${slot_rc}）、枠なしで試験を流します（#812）"
+          fi
+          dotnet test --no-build -c Release 9>&-
 
   frontend:
     name: 画面（lint・型検査・テスト・ビルド）
@@ -252,6 +276,8 @@ jobs:
         run: scripts/cloud/test-gh-rest.sh
       - name: 重い試験の同時実行の上限の試験（scripts/heavy-slot.sh。使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れることを確かめる。#638）
         run: scripts/test-heavy-slot.sh
+      - name: 作業 VM の残りものの片付けの試験（scripts/host/cleanup-leftovers.sh。偽の docker で、既定では消さないこと・動いているものに触れないことを確かめる。#812）
+        run: scripts/host/test-cleanup-leftovers.sh
       - name: 関門の変更検知の試験（scripts/gate-guard.sh。使い捨てのリポジトリで検知する・しないを確かめる）
         run: scripts/test-gate-guard.sh
       - name: 撮影集を置き場に置く手順の試験（scripts/album-publish.sh。使い捨ての送り先で、送るもの・止めるもの・main を変えないことを確かめる。#665）
