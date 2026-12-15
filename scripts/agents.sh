@@ -40,6 +40,8 @@
 #       担当が終わったとき（stop・区切り・時間切れを含む）は、担当がこの機械で動かして残したプロセス（裏で流した試験、
 #       dotnet が残した子など）も止める。相手は、環境に ZERO_AGENT_ID=<ID> を持つか、作業コピーの中にいるもの（#807。
 #       scripts/host/agent-status.sh の agent_proc_ids）。止めたものは担当の記録の reaped.log に残る。
+#       作業 VM で担当の作業コピーに cd したままのシェル（PM・オーナーのもの）も、その担当が終わると止まるので、
+#       担当の作業コピーを見るときは cd せずにパスを渡す（git -C など）。
 #   scripts/agents.sh tell <ID> <<'EOF'
 #   （連絡）
 #   EOF

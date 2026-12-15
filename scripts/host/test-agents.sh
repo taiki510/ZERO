@@ -812,7 +812,13 @@ wait_gone() { local i; for (( i = 0; i < 40; i++ )); do alive "$1" || return 0; 
 wait_up() { local i; for (( i = 0; i < 40; i++ )); do alive "$1" && return 0; sleep 0.25; done; return 1; }
 # 終わりのフックのまね：bash で <どこか>/.claude/hooks/require-verify.sh を動かす（中身は待つだけ。印は引数で渡す）
 mkdir -p "$T/stub/.claude/hooks"
-printf '#!/usr/bin/env bash\nsleep 300\n' >"$T/stub/.claude/hooks/require-verify.sh"
+# 待つ子にも印（<引数>-sleep）を付け、出力を閉じる：最後の pkill で親のフックだけが止まると、子の sleep が残って
+# 試験の出力の管を5分つかんだままになり、呼び出し側（パイプの先の grep や CI）が終わらなかったため
+cat >"$T/stub/.claude/hooks/require-verify.sh" <<'EOF'
+#!/usr/bin/env bash
+bash -c 'exec -a "$1-sleep" sleep 300' _ "${1:-zt807}" </dev/null >/dev/null 2>&1 &
+wait
+EOF
 export ZERO_AGENT_REAP_GRACE_SEC=2
 # 担当 A（#8071）：すぐ終わる。裏に、(a) 新しいセッションで動く dotnet test のまね（環境に ID）、(b) 担当の印を外して
 # 作業コピーの下のフォルダで動くもの、(c) SIGTERM を無視するもの（SIGKILL が要る）を残す
@@ -851,9 +857,20 @@ check "20-3 担当が終わったら、裏に残したプロセス（新しい�
 check "20-4 ほかの担当（動いている B と、その裏のプロセス）、PMの周・CIのまね、ID の似たもの・印を別の変数に持つものは止めない" 'a_grep list -- "$IDB  developer  #8072  実行中" && alive b-env && alive hook-b && alive hook-pm && alive pm && alive near && alive substr'
 OUT="$("$A" show "$IDA")"
 check "20-5 show に、終わった後に止めたプロセスの数と SIGKILL を出し、reaped.log に記録する" 'grep -q "終わった後に残っていたプロセスを止めた：[3-9]件（SIGKILL [1-9]" <<<"$OUT" && grep -q " KILL " "$st/$IDA/reaped.log"'
+# 担当 C（#8073）：終わる前に、自分の作業コピー w-<ID> を本体の作業コピー（$R）を指すシンボリックリンクに置き換える
+# （#813 セキュリティのレビュー）。実体のパスに直して比べると、止める範囲が $R の下全体（B・PMの周・CIのまね）に広がる
+cat >"$F/spawn-8073.sh" <<EOF
+w="\$PWD"; cd .. && mv "\$w" "\$w.x" && ln -s "$R" "\$w"
+EOF
+echo 0 >"$F/sleep-8073"
+IDC="$(start developer 8073)"
+wait_done "$IDC"
+# 止める処理（SIGTERM の後、猶予2秒で SIGKILL）が _run の終わりの記録より前に済むので、待たずに見てよい
+check "20-6 作業コピーをほかの場所（本体の作業コピー）へのシンボリックリンクに置き換えた担当が終わっても、ほかの担当・PMの周・CIのまねは止めない" '[[ -L "$R/.claude/worktrees/w-$IDC" ]] && a_grep list -- "$IDB  developer  #8072  実行中" && alive b-env && alive hook-b && alive hook-pm && alive pm'
+rm -f "$R/.claude/worktrees/w-$IDC"; mv "$R/.claude/worktrees/w-$IDC.x" "$R/.claude/worktrees/w-$IDC"
 "$A" stop "$IDB" >/dev/null
-check "20-6 stop で止めた担当も、裏に残したプロセスと終わりのフックを止める（PMの周・CIのまねは残る）" 'wait_done "$IDB" && wait_gone b-env && wait_gone hook-b && alive hook-pm && alive pm && alive near'
-"$A" ack "$IDA" "$IDB"
+check "20-7 stop で止めた担当も、裏に残したプロセスと終わりのフックを止める（PMの周・CIのまねは残る）" 'wait_done "$IDB" && wait_gone b-env && wait_gone hook-b && alive hook-pm && alive pm && alive near'
+"$A" ack "$IDA" "$IDB" "$IDC"
 pkill -KILL -f -- "$M-" 2>/dev/null
 rm -f "$F"/spawn-807*.sh "$F"/sleep-807*
 unset ZERO_AGENT_REAP_GRACE_SEC
