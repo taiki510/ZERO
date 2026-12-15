@@ -28,9 +28,11 @@ public sealed class TestDatabase : IAsyncDisposable
     public const string AppPassword = "zero_app_dev";
 
     /// <summary>
-    /// 試験の接続の1文の待ち（秒）。Npgsql の既定は30秒で、CI のランナーが混んで（16件の同時実行に、ほかの CI の同時実行が重なる）
-    /// 読み取りだけの検査（information_schema の読み取りなど）が約32秒で時間切れになった（#706）。待ちを延ばすだけで、
-    /// 確かめる中身（期待値）は変えない。サーバー側の lock_timeout（UnitOfWork、5秒）は別で、これでは変わらない。
+    /// 試験の接続の1文の待ち（秒）。Npgsql の既定は30秒で、CI のランナーが混む（16件の同時実行に、ほかの CI の同時実行が重なる）と、
+    /// 試験の後片付けの DROP DATABASE ... WITH (FORCE)（保守用DB postgres への接続、DisposeAsync の中）が30秒で時間切れになった
+    /// （AuditStorageTests の3件。CI のログのスタックで確認、#706）。試験本体の読み取りではない。
+    /// 待ちを延ばすだけで、確かめる中身（期待値）は変えない。With() は管理者の接続文字列から作るので、試験の中で動くアプリの接続も
+    /// 同じ待ちになる（本番の既定は30秒）。サーバー側の lock_timeout（UnitOfWork、5秒）は別で、これでは変わらない。
     /// </summary>
     internal const int LoadedRunnerCommandTimeoutSeconds = 120;
 
