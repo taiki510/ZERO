@@ -107,11 +107,11 @@ public sealed class Issue466DiseaseImplementationTests : DiseasesTestBase
 
         async Task ExpectOneDenial(Task<HttpResponseMessage> call, string label)
         {
-            var before = await CountAsync("SELECT count(*) FROM access.authorization_denial WHERE operation = 'order.disease_context_mismatch'");
+            var before = await CountAsync("SELECT count(*) FROM access.authorization_denial WHERE tenant_id = @t AND operation = 'order.disease_context_mismatch'", ("t", s.Tenant.Id));
             var response = await call;
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
             Assert.Equal(ProblemOf("disease-context-mismatch"), await ProblemTypeAsync(response));
-            Assert.True(before + 1 == await CountAsync("SELECT count(*) FROM access.authorization_denial WHERE operation = 'order.disease_context_mismatch'"), label);
+            Assert.True(before + 1 == await CountAsync("SELECT count(*) FROM access.authorization_denial WHERE tenant_id = @t AND operation = 'order.disease_context_mismatch'", ("t", s.Tenant.Id)), label);
         }
 
         await ExpectOneDenial(AddDiseaseAsync(s.Physician, e1, p2, Disease(Coded(m, Dyslipidemia))), "付ける");

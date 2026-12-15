@@ -312,8 +312,9 @@ public abstract class DiseasesTestBase : OrdersTestBase
             WHERE v.id = @v
             """, ("v", Guid.Parse(versionId))) ?? throw new InvalidOperationException("病名の版がない");
 
-    /// <summary>拒否の記録（access.authorization_denial）の数。</summary>
-    protected Task<long> CountDenialsAsync() => CountAsync("SELECT count(*) FROM access.authorization_denial");
+    /// <summary>この医療機関の拒否の記録（access.authorization_denial）の数。同時に流れるほかの試験の拒否を数えない（#789）。</summary>
+    protected Task<long> CountDenialsAsync(TestTenant tenant) =>
+        CountAsync("SELECT count(*) FROM access.authorization_denial WHERE tenant_id = @t", ("t", tenant.Id));
 
     // ---------- 公開の読み IEncounterDiseasesForBilling（4.3。反射で呼ぶ） ----------
 

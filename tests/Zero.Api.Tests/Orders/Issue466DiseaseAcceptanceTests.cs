@@ -641,7 +641,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
         var p1Before = await DiseaseRowsOfPatientAsync(p1);
         var p2Before = await DiseaseRowsOfPatientAsync(p2);
         var fp1 = await DiseaseVersionFingerprintAsync(v1);
-        var denials = await CountDenialsAsync();
+        var denials = await CountDenialsAsync(s.Tenant);
 
         static async Task Expect409(Task<HttpResponseMessage> call, string label)
         {
@@ -669,7 +669,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
         Assert.Equal(p1Before, await DiseaseRowsOfPatientAsync(p1));
         Assert.Equal(p2Before, await DiseaseRowsOfPatientAsync(p2));
         Assert.Equal(fp1, await DiseaseVersionFingerprintAsync(v1));
-        Assert.True(await CountDenialsAsync() > denials, "取り違えの未遂の拒否の記録がない（8節）");
+        Assert.True(await CountDenialsAsync(s.Tenant) > denials, "取り違えの未遂の拒否の記録がない（8節）");
         _ = d2;
     }
 
@@ -683,7 +683,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
         var (d1, _) = await AddDiseaseOkAsync(s.Physician, e1, p1, Disease(Coded(m, T2dm)));
         var viewedP1 = await CountAuditAsync(s.Tenant, "patient.viewed", p1);
         var viewedP2 = await CountAuditAsync(s.Tenant, "patient.viewed", p2);
-        var denials = await CountDenialsAsync();
+        var denials = await CountDenialsAsync(s.Tenant);
 
         var cross = await HistoryAsync(s.Physician, d2, e1);
 
@@ -695,7 +695,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
         Assert.DoesNotContain(Started, text, StringComparison.Ordinal);
         Assert.Equal(viewedP1, await CountAuditAsync(s.Tenant, "patient.viewed", p1));
         Assert.Equal(viewedP2, await CountAuditAsync(s.Tenant, "patient.viewed", p2));
-        Assert.Equal(denials + 1, await CountDenialsAsync());
+        Assert.Equal(denials + 1, await CountDenialsAsync(s.Tenant));
 
         // 正しく読むと、閲覧の記録は受付の患者に1件ずつ（一覧と版の履歴）
         await ListDiseasesOkAsync(s.Physician, e1);
@@ -759,7 +759,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
         var user = await LoginAsync(s.Tenant, "test-user-23", "架空 職員", role);
         var before = await DiseaseRowsOfPatientAsync(patientId);
         var viewed = await CountAuditAsync(s.Tenant, "patient.viewed", patientId);
-        var denials = await CountDenialsAsync();
+        var denials = await CountDenialsAsync(s.Tenant);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await AddDiseaseAsync(user, encounterId, patientId, Disease(Coded(m, Htn)))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await ChangeDiseaseAsync(user, diseaseId,
@@ -773,7 +773,7 @@ public sealed class Issue466DiseaseAcceptanceTests : DiseasesTestBase
 
         Assert.Equal(before, await DiseaseRowsOfPatientAsync(patientId));
         Assert.Equal(viewed, await CountAuditAsync(s.Tenant, "patient.viewed", patientId));
-        Assert.True(await CountDenialsAsync() > denials, "拒否の記録がない");
+        Assert.True(await CountDenialsAsync(s.Tenant) > denials, "拒否の記録がない");
     }
 
     [Fact]
