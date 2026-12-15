@@ -173,6 +173,24 @@ echo 0 >"$T/rv-rc"; echo c >>"$V/a.txt"
 rv; r3=$?
 check "verify が通れば終わりを認める" '[[ $r3 == 0 ]]'
 
+# 9. 直接動かす形（#807）：bash scripts/heavy-slot.sh run <説明> -- <コマンド>
+hs="$src/scripts/heavy-slot.sh"
+o="$(ZERO_HEAVY_SLOTS=1 bash "$hs" run "試験の繰り返し" -- bash -c 'ls -l /proc/$$/fd/ | grep -c " 9 -> " ; exit 7' 2>"$T/run.err")"; r=$?
+check "run は枠を取ってコマンドを動かし、コマンドの終了コードで終わり、記述子9を渡さない" '[[ $r == 7 && "$o" == 0 ]] && grep -q "枠 1/1 を取りました（試験の繰り返し" "$T/run.err"'
+out_run="$(ZERO_HEAVY_SLOTS=1 ZERO_HEAVY_WAIT_MAX=0 bash "$hs" run "続けて" -- true 2>&1)"; r=$?
+check "run が終わると枠を返し、次がすぐ取れる" '[[ $r == 0 ]] && grep -q "待った時間 0秒" <<<"$out_run"'
+hold r1 ZERO_HEAVY_SLOTS=1
+wait_for "$T/r1.got"
+ZERO_HEAVY_SLOTS=1 ZERO_HEAVY_WAIT_MAX=1 bash "$hs" run "ふさがり" -- touch "$T/run-ran" >/dev/null 2>&1; r=$?
+check "枠がふさがったまま待ちの上限を過ぎたら、コマンドを動かさずに終了コード75" '[[ $r == 75 && ! -e "$T/run-ran" ]]'
+touch "$T/r1.release"
+bad=0
+for a in "" "run" "run 説明" "run 説明 --" "run 説明 true" "go 説明 -- true"; do
+  # shellcheck disable=SC2086
+  bash "$hs" $a >/dev/null 2>&1; [[ $? == 2 ]] || bad=$((bad + 1))
+done
+check "run の引数の誤り（説明・-- ・コマンドがない、知らない動作）は終了コード2" '[[ $bad == 0 ]]'
+
 if (( fails > 0 )); then
   echo "test-heavy-slot: ${fails} 件失敗" >&2
   exit 1
