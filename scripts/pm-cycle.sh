@@ -141,6 +141,10 @@ cleanup_stamp="$state_dir/cleanup-leftovers.stamp"
 if [[ "${ZERO_CLEANUP_LEFTOVERS:-1}" != 0 && -x scripts/host/cleanup-leftovers.sh ]] &&
     { [[ ! -e "$cleanup_stamp" ]] || (( $(date +%s) - $(stat -c %Y "$cleanup_stamp" 2>/dev/null || echo 0) >= 3600 )); }; then
   touch "$cleanup_stamp"
+  # 記録は1MBを超えたら1つ前の分だけ残す（一覧が長いので、ためすぎない）
+  if (( $(stat -c %s "$state_dir/cleanup-leftovers.log" 2>/dev/null || echo 0) > 1048576 )); then
+    mv -f "$state_dir/cleanup-leftovers.log" "$state_dir/cleanup-leftovers.log.1"
+  fi
   setsid -f timeout 1800 scripts/host/cleanup-leftovers.sh --apply </dev/null >>"$state_dir/cleanup-leftovers.log" 2>&1 9>&-
 fi
 
