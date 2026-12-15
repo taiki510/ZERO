@@ -684,7 +684,7 @@ LIMIT 51;  -- 50件を返し、51件目があれば truncated
   - `Task<PatientDemographics?> GetDemographicsAsync(PatientId id, int version, CancellationToken ct)`：版の番号で引く（REQ-208 の3。M3 の記録が確定時点の版を読む）。
   - `Task<int?> GetCurrentDemographicsVersionAsync(PatientId id, CancellationToken ct)`：M3 の記録が確定時に版の番号を持つため。
   - 公開メソッドは監査の記録を積まない。患者情報を画面に出すモジュールが、自分の操作として `IPatientAccessAudit` を呼ぶ。
-- `IPatientRegistrar.RegisterAsync(NewPatient input, DuplicateDecision? decision, CancellationToken ct)`：5.1節と同じ処理（同じ確かめ、同じ監査）。HTTP の登録もこれを使う。#91（架空の患者データの道具）はこれだけで患者を作る。登録した職員は `ICurrentUser.StaffId` から取るので、道具は架空の職員の範囲を作って呼ぶ（その形は #91 で決める）。
+- `IPatientRegistrar.RegisterAsync(NewPatient input, DuplicateDecision? decision, CancellationToken ct)`：5.1節と同じ処理（同じ確かめ、同じ監査）。HTTP の登録もこれを使う。#91（架空の患者データの道具）はこれだけで患者を作る。登録した職員は `ICurrentUser.StaffId` から取るので、道具は架空の職員の範囲を作って呼ぶ（その形は #91 で決める）。→ #91 で決めた（`synthetic-patients.md` 3.2・4節）：二重送信の扱いのために引数に識別子 `PatientRegistrationRequestId` を足し（`RegisterAsync(requestId, input, decision, ct)`）、結果は種類で分けた `PatientRegistrationResult`（候補の識別情報を含めない）にする。口が自分でトランザクションを始めて終える。道具は生成専用の架空の職員「架空 データ生成」として呼ぶ。
   - **認可**：このメソッドは操作の権限（`patient.register`）を確かめない。呼ぶ側が確かめる（Access は操作の権限を確かめる公開の口を持たず、HTTP のエンドポイントの方針として当てる形のため。`authorization.md`）。HTTP の登録はエンドポイントに `patient.register` の方針を付ける。HTTP 以外から呼んでよいのは #91 の道具（開発・試験の環境だけで動くもの）だけとし、それ以外のモジュールが呼ぶ場合は、その設計メモで認可の当て方を決めてから足す。アーキテクチャの試験で、`IPatientRegistrar` を参照するアセンブリを Patients 自身と #91 の道具に限る（セキュリティの推奨2）。
 - `PatientBanner`・`PatientDemographics`・`NewPatient`・`DuplicateDecision`・`Sex`（列挙）などの公開の型。項目は 4.3節と同じ型で、患者を指す項目は `PatientId`。
 
