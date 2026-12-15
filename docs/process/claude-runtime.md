@@ -25,7 +25,7 @@
 3. NFS は `vers=4.2,proto=tcp,nosuid,nodev` を指定し、作業 VM と同じ絶対パスにマウントする。実行ユーザーには、マウント先の親にディレクトリを通過する権限を付ける。NFS に見える Git の所有者と実行ユーザーが異なる場合は、許す作業コピーとその worktree のパスだけを実行ユーザーの Git の `safe.directory` に登録する。
    - Claude の一時ファイルのディレクトリに作業 VM 側から `.zero-shared` を置く。Claude Code は一時ディレクトリ `claude-<UID>` の所有者が実行ユーザーか確かめる。NFS で見える所有者と実行ユーザーの UID が異なる場合は、一時ファイル用の NFS だけを別パスにマウントし、`bindfs` の `force-user`・`force-group`・`mirror-only` で実行ユーザーに対応付けて、作業 VM と同じ絶対パスに見せる。両方のマウントを永続化し、`stat -c %u` が実行ユーザーの UID を返すことを確かめる。
    - 実行ユーザーの Claude 設定ディレクトリはローカルに保つ。共有する `shell-snapshots` と `session-env` は、両 VM で同じ絶対パスから参照できるようにする。
-   - Claude Code にレビュー済みの作業コピーのルートを信頼済みとして登録する。Git worktree は本体のルートの信頼を使う。通常の clone を試験に使う場合は、その clone のルートで個別に確認する。[ワークスペースの信頼に関する公式リファレンス](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust)
+   - レビュー済みの版から `CLAUDE.md`・`.claude/settings.json`・`.claude/agents/`・`.claude/skills/` を管理者の作業用ディレクトリに用意し、実行 VM で `sudo bash scripts/host/install-claude-profile.sh <レビュー済み作業コピー> <専用ユーザー> <共有一時ディレクトリ>` を実行する。管理者所有の設定を専用ユーザーの `~/.claude` に bind マウントする。権限、フック、役割、手順書はこのプロファイルから読む。作業コピーの設定は読み込まず、Claude Code のファイルツールも作業ディレクトリ内に制限する。プロファイルの設定・役割・手順書を変えるときは、レビュー後に各実行 VM のプロファイルを更新して疎通を確かめる。
 4. 実行ユーザーの `~/.config/zero/claude-workspace.ssh` に、作業 VM を `Host workspace` として登録する。それ専用に鍵を作り、作業 VM の受け側に登録する。作業 VM からの起動専用公開鍵は実行ユーザーの `authorized_keys` に次の形式で登録する。
 
    ```text
@@ -39,6 +39,7 @@
      "roots": ["/home/zero/ZERO", "/home/zero/ZERO-audit"],
      "audit_root": "/home/zero/ZERO-audit",
      "shared": "/srv/zero-claude/tmp",
+     "profile": "/etc/zero/claude-profile",
      "claude": "/usr/local/libexec/zero/claude",
      "shell_prefix": "/usr/local/libexec/zero/claude-shell.sh",
      "token": "/var/lib/zero-claude/.config/zero/oauth-token",
@@ -56,4 +57,4 @@
 - 作業 VM で `scripts/host/install-pm-loop.sh --prepare` を実行する。試験結果と停止済みの旧起動経路を確認した後、運転設定と `zero-pm-loop.service` を有効にする。初回は `journalctl -u zero-pm-loop.service` と担当の最終報告を確認する。作業 VM にあった旧認証は、移行した監視役までの疎通を確かめてから撤去する。
 - 戻すときは `zero-pm-loop.service` を停止・無効にし、担当の停止を確認する。実行先設定と NFS は PM、担当、監視役が利用しなくなった後で取り外せる。クラウド方式へ戻す場合は [旧方式の切り替え手順](host-setup.md#クラウドへの切り替えと戻し方) を参照する。
 
-Claude Code の `CLAUDE_CODE_SHELL_PREFIX` は Bash とシェル形式のフックを包む。Claude Code 内部のファイル操作や、シェル形式以外のフックには別の実行経路がある。起動時の設定や外部ツールはレビュー済みのものを使い、CLI 更新時は実機で動作を確かめる。[環境変数の公式リファレンス](https://code.claude.com/docs/en/env-vars)
+Claude Code の `CLAUDE_CODE_SHELL_PREFIX` は Bash とシェル形式のフックを包む。作業 VM に戻る専用 SSH 鍵は作業ユーザーの権限でコマンドを実行できる。許可パスは起動時の作業ディレクトリに適用されるので、実行 VM と戻りの鍵は作業 VM に対して信頼できる状態に保つ。CLI 更新時は、フックと作業ディレクトリ外の読み取り拒否を実機で確かめる。[環境変数](https://code.claude.com/docs/en/env-vars)・[権限](https://code.claude.com/docs/en/permissions)

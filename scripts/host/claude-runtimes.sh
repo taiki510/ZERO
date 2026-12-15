@@ -33,10 +33,23 @@ zero_runtime_current() {
   printf '%s\n' "$name"
 }
 
+# agent-status.sh を読み込んだ PM の周が、見張り役に処理を譲る必要があるか。
+zero_runtime_has_pending_quota_action() {
+  local runtime=$1 kv=$2 id
+  while IFS= read -r id; do
+    [[ "$(as_meta "$id" runtime)" == "$runtime" ]] || continue
+    if grep -qx 'stage=stop' <<<"$kv" ||
+        { grep -qx 'stage=wrapup' <<<"$kv" && [[ ! -f "$zero_agents_dir/$id/wrapup" ]]; }; then
+      return 0
+    fi
+  done < <(agent_running_ids)
+  return 1
+}
+
 # 優先順で利用できる実行先を選ぶ。すべて上限なら最短の再開時刻を返す。
 # 戻り値は usage-check.sh と同じ。呼び出し元は同じ実行先を起動時にも使う。
 zero_runtime_select() {
-  local probe=$1 names name kv rc earliest="" reset pause="" unknown=""
+  local probe=$1 on_pause=${2:-} names name kv rc earliest="" reset pause="" unknown=""
   local state="$HOME/.local/state/zero" probe_tmp
   unset ZERO_CLAUDE_RUNTIME
   names="$(zero_runtime_names)" || return 4
@@ -53,6 +66,10 @@ zero_runtime_select() {
         zero_selected_usage="$kv"
         return 0 ;;
       3)
+        if [[ -n "$on_pause" ]] && "$on_pause" "$name" "$kv"; then
+          zero_selected_usage="$kv"
+          return 5
+        fi
         reset="$(sed -n 's/^resume_at=//p' <<<"$kv")"
         [[ "$reset" =~ ^[0-9]+$ ]] || continue
         if [[ -z "$earliest" ]] || (( reset < earliest )); then

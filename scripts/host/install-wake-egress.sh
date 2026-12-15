@@ -20,6 +20,11 @@ if (( $# == 2 )); then
 add rule inet zero_wake output meta skuid $runtime_uid ip daddr $2 tcp dport { 22, 2049 } return
 add rule inet zero_wake output meta skuid $runtime_uid ip daddr $2 tcp sport 22 ct state established return
 add rule inet zero_wake output meta skuid $runtime_uid reject"
+elif [[ -r /etc/zero/wake-egress.nft ]]; then
+  # 旧起動サービスだけを設定し直しても、別の利用者に設定済みの遮断を残す。
+  runtime_rule="$(awk -v manager="$uid" '$1=="add" && $2=="rule" && $3=="inet" &&
+    $4=="zero_wake" && $5=="output" && $6=="meta" && $7=="skuid" &&
+    $8 ~ /^[0-9]+$/ && $8 != manager' /etc/zero/wake-egress.nft)"
 fi
 
 # 専用 VM の Ubuntu 標準設定と、導入済みの設定を扱う。独自の定義を

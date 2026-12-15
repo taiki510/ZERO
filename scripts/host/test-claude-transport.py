@@ -39,11 +39,24 @@ class TransportTest(unittest.TestCase):
             "roots": [str(self.work)], "shared": str(self.work), "claude": str(fake),
             "token": str(token), "shell_prefix": "/usr/local/libexec/zero/claude-shell.sh"
         }))
+        receiver = self.root / "receive-launch.py"
+        receiver.write_text(
+            "import importlib.util, sys\n"
+            f"spec = importlib.util.spec_from_file_location('transport', {str(TRANSPORT)!r})\n"
+            "transport = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(transport)\n"
+            "# The CLI stub does not use a system-mounted configuration profile.\n"
+            "transport.trusted_profile = lambda config: None\n"
+            "try:\n"
+            "    sys.exit(transport.main())\n"
+            "except (ValueError, TypeError, KeyError):\n"
+            "    sys.exit(125)\n"
+        )
         openssh = self.root / "ssh"
         openssh.write_text(
             '#!/bin/bash\ncase "${!#}" in\n'
             f'workspace) exec "{sys.executable}" "{TRANSPORT}" receive-shell "{self.config}" ;;\n'
-            f'runtime) exec "{sys.executable}" "{TRANSPORT}" receive-launch "{self.config}" ;;\n'
+            f'runtime) exec "{sys.executable}" -B "{receiver}" receive-launch "{self.config}" ;;\n'
             '*) exit 255 ;;\nesac\n'
         )
         openssh.chmod(0o700)
@@ -64,6 +77,7 @@ class TransportTest(unittest.TestCase):
         args, data, token, agent_id = json.loads(out.stdout)
         self.assertEqual(args[1], "quote ' and $(echo no)")
         self.assertIn("high", args)
+        self.assertEqual(args[-2:], ["--setting-sources", "user"])
         self.assertEqual((data, token, agent_id), ("試験\n", "dummy", "agent-id"))
 
     def test_shell_carries_stdin_stdout_and_exit_status(self):
@@ -97,8 +111,11 @@ class TransportTest(unittest.TestCase):
         probe = self.root / "probe"
         probe.write_text(
             '#!/bin/bash\n'
-            'if [[ "$ZERO_CLAUDE_RUNTIME" == standby && "$MODE" == available ]]; then\n'
+            'if [[ "$ZERO_CLAUDE_RUNTIME" == standby && "$MODE" != exhausted ]]; then\n'
             '  printf "stage=ok\\n"; exit 0\n'
+            'fi\n'
+            'if [[ "$ZERO_CLAUDE_RUNTIME" == preferred && "$MODE" == capped ]]; then\n'
+            '  printf "stage=stop\\nresume_at=310\\n"; exit 3\n'
             'fi\n'
             'if [[ "$ZERO_CLAUDE_RUNTIME" == standby ]]; then reset=210; else reset=310; fi\n'
             'printf "stage=wrapup\\nresume_at=%s\\n" "$reset"; exit 3\n'
@@ -118,6 +135,20 @@ class TransportTest(unittest.TestCase):
                                    capture_output=True, check=False)
         self.assertEqual((exhausted.returncode, exhausted.stdout),
                          (3, b"\nstage=wrapup\nresume_at=210\n"))
+        worker = state / "agents/20261215T000000Z-developer-123"
+        worker.mkdir(parents=True)
+        (worker / "meta").write_text(f"runtime=preferred\nstarted={int(time.time())}\n")
+        command[2] = ('. "$1"; . "$3"; '
+                      'zero_runtime_select "$2" zero_runtime_has_pending_quota_action; rc=$?; '
+                      'printf "%s\\n" "${ZERO_CLAUDE_RUNTIME:-}"; exit "$rc"')
+        command.append(TRANSPORT.with_name("agent-status.sh"))
+        deferred = subprocess.run(command, env={**self.env, "MODE": "capped"},
+                                  capture_output=True, check=False)
+        self.assertEqual((deferred.returncode, deferred.stdout), (5, b"\n"))
+        (worker / "exit").write_text("0\n")
+        selected = subprocess.run(command, env={**self.env, "MODE": "capped"},
+                                  capture_output=True, check=True)
+        self.assertEqual(selected.stdout, b"standby\n")
 
     def test_disconnect_cancels_receiver(self):
         pid_path = self.work / "pid"

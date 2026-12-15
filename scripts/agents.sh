@@ -600,14 +600,24 @@ cmd_start() {
   base="$trusted_origin"
 
   # 使用量（scripts/usage-check.sh）。「続行」のときだけ起動する（ADR-0011）
-  if [[ -e "$zero_runtime_config" ]]; then
-    runtime="$(zero_runtime_current)" || {
-      echo "Claude Code の実行先が決まっていないため、起動しません。" >&2
-      exit 3
-    }
+  if [[ -e "$zero_runtime_config" && "${ZERO_PM_CYCLE:-}" != 1 && -z "${ZERO_CLAUDE_RUNTIME:-}" ]]; then
+    zero_runtime_select "$repo/scripts/usage-check.sh"
+    n=$?
+    runtime="${ZERO_CLAUDE_RUNTIME:-}"
+  else
+    if [[ -e "$zero_runtime_config" ]]; then
+      if [[ "${ZERO_PM_CYCLE:-}" == 1 ]]; then
+        runtime="$(zero_runtime_current)" || {
+          echo "Claude Code の実行先が決まっていないため、起動しません。" >&2
+          exit 3
+        }
+      else
+        runtime="$ZERO_CLAUDE_RUNTIME"
+      fi
+    fi
+    ZERO_CLAUDE_RUNTIME="$runtime" "$repo/scripts/usage-check.sh" >/dev/null 2>&1
+    n=$?
   fi
-  ZERO_CLAUDE_RUNTIME="$runtime" "$repo/scripts/usage-check.sh" >/dev/null 2>&1
-  n=$?
   if (( n != 0 )); then
     echo "使用量が上限に近いか、測れないため、起動しません（scripts/usage-check.sh の終了コード ${n}）。" >&2; exit 3
   fi

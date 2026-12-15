@@ -734,7 +734,7 @@ ops_stage_after_cycle() {
     15)
       [[ "$(head -n 1 "$audit_seen_file" 2>/dev/null)" =~ ^[0-9]+$ ]] || date +%s >"$audit_seen_file"
       stage_wrapup_all audit "$audit_wrapup_grace" "緊急停止で区切らせた" ;;
-    0|10|12|13)
+    0|10|12|13|17)
       # pm-cycle.sh が緊急停止を確かめて、なかった周だけで記録を消す（11・14・16・失敗の周は緊急停止を確かめていない）
       rm -f "$audit_seen_file" ;;
   esac
@@ -829,6 +829,9 @@ while true; do
       # 手元の古い運転設定では判断しない（#169）。ネットワークの一時の不調なら、待って確かめ直せば進む
       wait=$unknown_wait
       log "運転設定を確かめられなかったため（main を最新にできないか、運転設定の行がない）、少し待って確かめ直します。" ;;
+    17)
+      wait=$agent_poll
+      log "上限に達した実行先の担当を処理してから、起動先を選び直します。" ;;
     *)
       fails=$(( fails + 1 ))
       wait=$fail_wait
@@ -849,7 +852,7 @@ while true; do
       supervise_handed
       close_alert "$now"
       rm -f "$stall_file" ;;
-    11|12|15)
+    11|12|15|17)
       # 意図した待ち（停止、使用量のリセット待ち、監視役の緊急停止。緊急停止は監視役がオーナーに知らせる）は数えない
       rm -f "$stall_file" ;;
     *)

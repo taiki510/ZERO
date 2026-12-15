@@ -138,6 +138,39 @@ def workspace(path, config):
     return cwd
 
 
+def trusted_profile(config):
+    profile = Path(config["profile"]).resolve(strict=True)
+    mounted = Path.home() / ".claude"
+    if mounted.is_symlink() or not profile.samefile(mounted):
+        raise ValueError("Claude profile is not mounted in the runtime home")
+    subprocess.run(["/usr/bin/mountpoint", "-q", "--", str(mounted)], check=True)
+    # Both the source and its control files are installed by the administrator.
+    for path in (profile, profile / "settings.json", profile / "agents", profile / "skills"):
+        if path.is_symlink():
+            raise ValueError("invalid Claude profile path")
+        mode = path.stat()
+        if mode.st_uid != 0 or mode.st_mode & 0o022:
+            raise PermissionError("Claude profile is writable outside the administrator")
+
+
+def check_warp(env):
+    guard = Path("/etc/zero/wake-egress.nft")
+    if not re.search(rf"^add rule inet zero_wake output meta skuid {os.getuid()} reject$",
+                     guard.read_text(encoding="utf-8"), re.M):
+        raise ValueError("WARP egress guard missing for this runtime user")
+    subprocess.run(
+        ["/usr/bin/systemctl", "is-active", "--quiet", "zero-wake-egress.service"],
+        env=env, check=True,
+    )
+    trace = subprocess.run(
+        ["/usr/bin/curl", "-fsS", "--max-time", "8",
+         "https://www.cloudflare.com/cdn-cgi/trace"],
+        env=env, capture_output=True, check=True,
+    )
+    if b"warp=on" not in trace.stdout.splitlines():
+        raise ValueError("WARP is not active")
+
+
 def terminate(child):
     # The group can still have children after its leader exits.
     try:
@@ -231,15 +264,11 @@ def receive(mode, config):
         cwd = empty if probe else workspace(request["cwd"], config)
         audit = not probe and config.get("audit_root") == str(cwd)
         args = claude_args(request["args"], probe, audit)
-        env["DISABLE_AUTOUPDATER"] = "1"
+        env.update(DISABLE_AUTOUPDATER="1", ANTHROPIC_BASE_URL="https://api.anthropic.com",
+                   CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST="1",
+                   CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false")
         if config.get("require_warp"):
-            trace = subprocess.run(
-                ["/usr/bin/curl", "-fsS", "--max-time", "8",
-                 "https://www.cloudflare.com/cdn-cgi/trace"],
-                env=env, capture_output=True, check=True,
-            )
-            if b"warp=on" not in trace.stdout.splitlines():
-                raise ValueError("WARP is not active")
+            check_warp(env)
         if not probe:
             shared = Path(config["shared"]).resolve(strict=True)
             if not (shared / ".zero-shared").is_file():
@@ -248,7 +277,8 @@ def receive(mode, config):
                        CLAUDE_CODE_SHELL_PREFIX=config["shell_prefix"])
             args += ["--strict-mcp-config"]
             if not audit:
-                args += ["--setting-sources", "project"]
+                trusted_profile(config)
+                args += ["--setting-sources", "user"]
 
         # The receiver's private home contains the credential. Only the FD reaches Claude.
         secret = Path(config["token"]).read_bytes().strip()

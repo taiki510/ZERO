@@ -135,8 +135,10 @@ fi
 
 # 使用量を確かめる。判定の詳細は、scripts/pm-loop.sh が待つ時間を決めるのに使う。
 if [[ -e "$zero_runtime_config" ]]; then
+  # shellcheck source=scripts/host/agent-status.sh
+  . scripts/host/agent-status.sh
   zero_selected_usage=""
-  zero_runtime_select "$repo/scripts/usage-check.sh"
+  zero_runtime_select "$repo/scripts/usage-check.sh" zero_runtime_has_pending_quota_action
   usage_rc=$?
   usage_kv="$zero_selected_usage"
   if (( usage_rc == 0 )); then
@@ -157,6 +159,7 @@ printf '%s\n' "$usage_kv" >"$state_dir/usage-check.kv"
 case "$usage_rc" in
   0) ;;
   3) echo "$(now_jst) 使用量が上限に近いため、Claude を起動しません。"; exit 12 ;;
+  5) echo "$(now_jst) 上限に達した実行先の担当を処理してから次の周を起動します。"; exit 17 ;;
   *) echo "$(now_jst) 使用量を測れなかったため、Claude を起動しません。"; exit 13 ;;
 esac
 kv_value() { sed -n "s/^$2=//p" <<<"$1" | head -n 1; }
