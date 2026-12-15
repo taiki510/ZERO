@@ -80,7 +80,8 @@ async function openDiseaseTab() {
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name: /架空　太郎/ }))
   fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '診察画面を開く' }))
-  fireEvent.click(await screen.findByRole('tab', { name: /^病名/ }))
+  // #666：病名のタブは指示の面の中（参照の面にも［病名・既往歴］のタブがあるので、指示の面の中で選ぶ）
+  fireEvent.click(within(await screen.findByRole('tablist', { name: '指示の面' })).getByRole('tab', { name: /^病名/ }))
   await openAdd()
   fireEvent.change(screen.getByRole('combobox', { name: '病名' }), { target: { value: '2型' } })
   fireEvent.click(await screen.findByRole('option', { name: /^2型糖尿病/ }))
@@ -107,7 +108,8 @@ describe('7節・7.1：病名の入れかけ・結果の分からない確定が
   it('7.1_確定できたかどうか分かっていない間に離れようとすると、［確定されたか確かめる］が消えることを知らせる', async () => {
     fakeServer(() => json({ type: 'urn:zero:problem:commit-outcome-unknown', status: 503 }, 503))
     await openDiseaseTab()
-    fireEvent.click(screen.getByRole('button', { name: '内容を確かめて確定する' }))
+    // #666：記録の面の確定の帯にも同じ名前のボタンが常に出るので、指示の面（病名の面）の中のボタンを押す
+    fireEvent.click(within(screen.getByRole('region', { name: '今回の指示' })).getByRole('button', { name: '内容を確かめて確定する' }))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '確定する' }))
     fireEvent.click(await within(screen.getByRole('dialog')).findByRole('button', { name: 'やめる' }))
     await act(async () => {})

@@ -96,19 +96,22 @@ for (const size of sizes) {
     if (size.width === 1366) expect(h.height).toBeLessThanOrEqual(768 / 4)
 
     // 下までスクロールしても帯は上に留まる。ホーム画面は画面の高さに収まることがあり、そのままでは
-    // スクロールが起きず何もしなくても通るので、本体の末尾に高い空の要素を足して、ページが実際に
+    // スクロールが起きず何もしなくても通るので、本体の末尾に高い空の要素を足して、本体が実際に
     // スクロールできることを先に確かめる（PR #260 のレビューの推奨3）。
+    // #666：器（experience-design.md 3.1）ではページ全体をスクロールさせず、本体の区画の中でスクロールする。
+    // そのため、ページ（window）でなく本体の区画のスクロールで確かめ、ページはスクロールしないことも確かめる。
     await main.evaluate((el) => {
       const spacer = document.createElement('div')
       spacer.style.height = '3000px'
       el.appendChild(spacer)
     })
-    expect(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)).toBe(true)
+    expect(await main.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
     await page.mouse.move(size.width / 2, size.height - 100)
     await page.mouse.wheel(0, 5000)
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
     const after = (await header.boundingBox())!
     expect(Math.abs(after.y)).toBeLessThanOrEqual(1)
+    expect(await page.evaluate(() => window.scrollY)).toBe(0)
   })
 }
 
@@ -144,13 +147,16 @@ test('UI-2-7・UI-2-1：1366×768 で患者を開いた状態でも、帯1と帯
   const before = (await header.boundingBox())!
   expect(before.height).toBeLessThanOrEqual(768 / 4)
 
-  // ページが実際にスクロールできることを先に確かめる（できないと、何もしなくても帯は上に留まって見える）。
-  expect(await page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight)).toBe(true)
+  // 本体が実際にスクロールできることを先に確かめる（できないと、何もしなくても帯は上に留まって見える）。
+  // #666：器（experience-design.md 3.1）ではページ全体をスクロールさせず、本体の区画の中でスクロールするので、本体の区画で確かめる。
+  const main = page.getByRole('main')
+  expect(await main.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
   await page.mouse.move(683, 600)
   await page.mouse.wheel(0, 5000)
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+  await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
   const after = (await header.boundingBox())!
   expect(Math.abs(after.y)).toBeLessThanOrEqual(1)
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
   await expect(patientBanner).toBeInViewport()
 })
 

@@ -28,19 +28,21 @@ import { LabDueStage } from '../labOrders/LabDueStage'
 import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
 import { PreinterviewPanel } from '../records/PreinterviewPanel'
 import { HistoryScreen } from '../records/HistoryScreen'
-import type { EncounterRow } from '../reception/api'
+import { fetchEncounter, type EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import type { AppointmentListRow, AppointmentRow } from '../appointments/api'
 import { AppointmentListScreen } from '../appointments/AppointmentListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
-import { Dialog, Notice, PatientNumber } from '../ui'
+import { Dialog, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber } from '../ui'
 import { PatientBanner, type PatientRef } from './PatientBanner'
 import { parseAllergies, parseMedical, type Allergies, type MedicalBackground } from '../patients/background/api'
 import { AllergyBanner } from '../patients/background/AllergyBanner'
+import { allergyLook } from '../patients/background/allergyMark'
 import { AllergySection, MedicalSectionView } from '../patients/background/Sections'
 import { summaryText } from '../patients/background/text'
-import { useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
+import { hhmm, useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
 import { SystemStatusPanel } from './SystemStatusPanel'
+import styles from './Workspace.module.css'
 import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
 import { newCareListCache } from '../care/listCache'
 import { CareTaskScreen } from '../care/CareTaskScreen'
@@ -137,6 +139,8 @@ function allergyLine(view: ReadView<Allergies>): string {
   if (view.phase === 'ok') return summaryText(view.data)
   if (view.phase === 'loading') return 'アレルギー：読み込んでいます…'
   if (view.phase === 'off') return 'アレルギー：この職種では表示しない'
+  // 帯2と同じ文にする（HZ-408。面の文と帯2の文を食い違わせない）。
+  if (view.phase === 'stale') return `アレルギー：読み直せていません（最後に読めたのは ${hhmm(view.lastReadAt)}）`
   return 'アレルギー：読み込めなかった（記録がないのではない）'
 }
 
@@ -168,6 +172,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [preinterview, setPreinterview] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
+  /**
+   * 左の列の受付の見出し（「本日 09:55 の受付」。experience-design.md 3.3）に出す、その受付の受付時刻。受付一覧の行から開くときは行の時刻を
+   * 持ち回り、受付IDだけで開いたとき（会計連携の中の移動・レセコンの受付から）は受付を読んで出す。'failed' は読めなかった。
+   */
+  const [encounterTime, setEncounterTime] = useState<{ encounterId: string; patientId: PatientId; acceptedAt: string | 'failed' } | null>(null)
   /**
    * 予約一覧の［患者を開いて受け付ける］で開いた回の、結び付ける予約（appointments.md 13.6）。token は開いた回の印で、
    * 画面Cにはこの回だけに渡す（別の患者・別の回を開いたら当たらない。13.2）。
@@ -293,7 +302,19 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     [onUnauthorized, onForbidden],
   )
 
-  /** 開いている患者を閉じる。帯2の切り替えの知らせも消す（開いていない患者の氏名を帯2に残さない。UI-3-7）。 */
+  /**
+   * 受付の画面（診察・予診・会計連携）のうち、その受付のものだけを残し、ほかの受付のものを捨てる（null なら全部捨てる）。
+   * 左の列の「この受付」の下には、いつも1つの受付の画面だけが並ぶようにする。同じ患者の別の受付（午前の受付と午後の再受付など）の
+   * 画面が「この受付」に混ざり、別の受付の診察画面に書けてしまうことを防ぐ（HZ-101・HZ-113。PR #779 の臨床安全の必須1）。
+   */
+  const keepEncounterScreens = useCallback((encounterId: string | null) => {
+    const keep = <T extends { encounterId: string }>(s: T | null): T | null => (s !== null && s.encounterId === encounterId ? s : null)
+    setExam(keep)
+    setPreinterview(keep)
+    setBilling(keep)
+  }, [])
+
+  /** 開いている患者を閉じる。帯2の切り替えの知らせも消す（開いていない患者の氏名を帯2に残さない。UI-3-7）。受付の画面も捨てる。 */
   const closePatient = useCallback(() => {
     generation.current++
     pendingOpen.current = null
@@ -301,14 +322,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setOpening(null)
     setOpened(null)
     setBannerNotice(null)
-  }, [])
+    keepEncounterScreens(null)
+  }, [keepEncounterScreens])
 
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
   const openPatient = useCallback(
     async (
       patientId: PatientId,
       identity: string,
-      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string } },
+      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string }; encounterId?: string },
     ): Promise<boolean> => {
       const mine = ++generation.current
       pendingOpen.current = mine
@@ -352,6 +374,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`患者を切り替えました：${result.detail.name}`)
           return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail, token }
         })
+        // 開き直したら、受付の画面は、これから開く受付のものだけを残す（受付を名指ししない開き方なら全部捨てる。同じ患者の開き直しでも）。
+        keepEncounterScreens(after?.encounterId ?? null)
         setNotices(after?.notices ?? [])
         setCompare(after?.compare ?? false)
         // 結び付ける予約は、開いた患者が予約の患者と同じときだけ渡す（違えば渡さない。サーバーも 409 で止める）。
@@ -363,7 +387,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (pendingOpen.current === mine) pendingOpen.current = null
       }
     },
-    [loadDetail],
+    [loadDetail, keepEncounterScreens],
   )
 
   // ロックを解いた後など、このタブが覚えている患者を、覚えている理由で読み直す。
@@ -587,9 +611,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 受付一覧の行から診察画面を開く（14.2節）：患者を開く口をそのまま通し、開けたらその受付の診察画面にする。 */
   const openExam = (row: EncounterRow) => {
     guard(() => {
-      void openPatient(row.patientId, identityText(row)).then((ok) => {
+      void openPatient(row.patientId, identityText(row), { encounterId: row.encounterId }).then((ok) => {
         if (!ok) return
         setExam({ encounterId: row.encounterId, patientId: row.patientId })
+        setEncounterTime({ encounterId: row.encounterId, patientId: row.patientId, acceptedAt: row.acceptedAt })
         setExamDirty(false)
         setView('exam')
       })
@@ -599,9 +624,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 受付一覧の行から予診の画面を開く（#531）：患者を開く口をそのまま通し、開けたらその受付の予診の面にする。 */
   const openPreinterview = (row: EncounterRow) => {
     guard(() => {
-      void openPatient(row.patientId, identityText(row)).then((ok) => {
+      void openPatient(row.patientId, identityText(row), { encounterId: row.encounterId }).then((ok) => {
         if (!ok) return
         setPreinterview({ encounterId: row.encounterId, patientId: row.patientId })
+        setEncounterTime({ encounterId: row.encounterId, patientId: row.patientId, acceptedAt: row.acceptedAt })
         setView('preinterview')
       })
     }, row.name !== null ? `${row.name}さん` : identityText(row))
@@ -610,9 +636,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 受付一覧の行から会計連携を開く（14.2節）：患者を開く口をそのまま通し、開けたらその受付の会計連携（画面B）にする。 */
   const openBilling = (row: EncounterRow) => {
     guard(() => {
-      void openPatient(row.patientId, identityText(row)).then((ok) => {
+      void openPatient(row.patientId, identityText(row), { encounterId: row.encounterId }).then((ok) => {
         if (!ok) return
         setBilling({ encounterId: row.encounterId, patientId: row.patientId })
+        setEncounterTime({ encounterId: row.encounterId, patientId: row.patientId, acceptedAt: row.acceptedAt })
         setView('billing')
       })
     }, row.name !== null ? `${row.name}さん` : identityText(row))
@@ -649,7 +676,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     if (zp === null || encounterId === null) return
     const identity = `患者ID ${formatPatientNumber(zp.patientNumber)}  ${zp.name}  ${zp.nameKana}  ${formatBirth(zp.birthDate)}`
     guard(() => {
-      void openPatient(zp.patientId, identity).then((ok) => {
+      void openPatient(zp.patientId, identity, { encounterId }).then((ok) => {
         if (!ok) return
         setBilling({ encounterId, patientId: zp.patientId })
         setView('billing')
@@ -790,11 +817,43 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const navItem = (target: View, label: ReactNode, permission: string) =>
     can(permission) ? (
       <li>
-        <button type="button" className="nav-item" aria-current={view === target ? 'page' : undefined} onClick={() => go(target)}>
+        <button type="button" className={styles.navItem} aria-current={view === target ? 'page' : undefined} onClick={() => go(target)}>
           {label}
         </button>
       </li>
     ) : null
+  // 開いている患者の組の、受付の画面（帯2の患者の受付だけ。別の患者の受付は出さない。UI-3-7。experience-design.md 3.3）。
+  // 3つは keepEncounterScreens でいつも同じ1つの受付のものだけになる（別の受付の画面は開いたときに捨てる）。
+  const examHere = opened !== null && exam !== null && exam.patientId === opened.ref.patientId
+  const preinterviewHere = opened !== null && preinterview !== null && preinterview.patientId === opened.ref.patientId
+  const billingHere = opened !== null && billing !== null && billing.patientId === opened.ref.patientId
+  const hereEncounter = examHere ? exam : preinterviewHere ? preinterview : billingHere ? billing : null
+  const hereTime = hereEncounter !== null && encounterTime !== null && encounterTime.encounterId === hereEncounter.encounterId && encounterTime.patientId === hereEncounter.patientId ? encounterTime.acceptedAt : null
+  const encounterHeading =
+    hereTime === null
+      ? '受付（読み込んでいます）'
+      : hereTime === 'failed'
+        ? '受付（時刻を読み込めませんでした）'
+        : `${formatDateOf(hereTime) === formatDate(todayIso()) ? `本日 ${formatTime(hereTime)}` : formatDateTime(hereTime)} の受付`
+  // 受付IDだけで開いた受付（行の時刻を持ち回れない）は、受付を読んで見出しの時刻を出す。読めた受付の患者が違えば時刻を出さない（取り違えない）。
+  const hereEncounterId = hereEncounter?.encounterId ?? null
+  const herePatientId = hereEncounter?.patientId ?? null
+  const hereTimeKnown = hereTime !== null
+  useEffect(() => {
+    if (hereEncounterId === null || herePatientId === null || hereTimeKnown) return
+    let live = true
+    const settle = (acceptedAt: string | 'failed') => {
+      if (!live) return
+      setEncounterTime((cur) => (cur !== null && cur.encounterId === hereEncounterId && cur.patientId === herePatientId ? cur : { encounterId: hereEncounterId, patientId: herePatientId, acceptedAt }))
+    }
+    fetchEncounter(hereEncounterId).then(
+      (r) => settle(r.ok && r.value.encounterId === hereEncounterId && r.value.patientId === herePatientId ? r.value.acceptedAt : 'failed'),
+      () => settle('failed'),
+    )
+    return () => {
+      live = false
+    }
+  }, [hereEncounterId, herePatientId, hereTimeKnown])
 
   const denied = <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>
   const bannerPatient =
@@ -814,14 +873,17 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   return (
     <PermissionProvider permissions={session.permissions}>
       <PatientsEnvContext.Provider value={env}>
-        <header className="workspace-header">
-          <div className="workspace-bar">
-            <p className="workspace-title">ZERO（試作・架空データ専用）</p>
-            <p className="workspace-user">
-              <span className="workspace-user-name">利用者：{session.displayName}</span>
-              <span className="workspace-user-roles">職種：{rolesText(session.roles)}</span>
+        <div className={styles.frame}>
+        <header className={styles.header}>
+          <div className={styles.band1}>
+            <p className={styles.title}>
+              ZERO（試作・架空データ専用）
             </p>
-            <div className="workspace-session-actions">
+            <p className={styles.user}>
+              <span>利用者：{session.displayName}</span>
+              <span>職種：{rolesText(session.roles)}</span>
+            </p>
+            <div className={styles.sessionActions}>
               {/* ロックはログアウトの応答を待つ間も押せる（ログアウトが返ってこなくても、離席の前に画面を隠せる）。 */}
               <button type="button" onClick={onLock}>
                 ロック
@@ -836,7 +898,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               )}
             </div>
           </div>
-          {logoutError !== null && <Notice kind="error">{logoutError}</Notice>}
+          {logoutError !== null && (
+            <div className={styles.headerNotice}>
+              <Notice kind="error">{logoutError}</Notice>
+            </div>
+          )}
           <PatientBanner
             patient={bannerPatient}
             registering={view === 'register' && reg !== null}
@@ -867,26 +933,58 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             }
           />
         </header>
-        <div className="workspace-body">
-          <nav aria-label="業務の行き先" className="workspace-nav">
-            <ul>
-              {navItem('reception', '受付一覧', PERM.reception)}
-              {receiptOwner === 'receipt_system' && navItem('receiptVisits', 'レセコンの受付', PERM.receiptVisits)}
-              {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
-              {opened !== null && navItem('history', '過去の記録（開いている患者）', PERM.history)}
-              {navItem('search', '患者を探す（F2）', PERM.read)}
-              {navItem('register', '新しい患者を登録する', PERM.register)}
-              {navItem(
-                'reviews',
-                `訂正の確かめ待ち${reviewCount === null ? '' : reviewCount === 'error' ? '（件数を読み込めません）' : `（${reviewCount}件）`}`,
-                PERM.reviews,
-              )}
-              {navItem('links', '同一人物の疑いの一覧', PERM.links)}
-              {can(PERM.careExtract) && navItem('care', '継続管理（対応候補）', PERM.careRead)}
-              {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
-            </ul>
+        <div className={styles.body}>
+          <nav aria-label="業務の行き先" className={styles.nav}>
+            {/* 「業務」の組：患者に結び付かない一覧・画面（experience-design.md 3.3） */}
+            <div className={styles.group}>
+              <h2 className={styles.groupTitle}>業務</h2>
+              <ul className={styles.list}>
+                {navItem('reception', '受付一覧', PERM.reception)}
+                {receiptOwner === 'receipt_system' && navItem('receiptVisits', 'レセコンの受付', PERM.receiptVisits)}
+                {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
+                {navItem('search', '患者を探す（F2）', PERM.read)}
+                {navItem('register', '新しい患者を登録する', PERM.register)}
+                {navItem(
+                  'reviews',
+                  `訂正の確かめ待ち${reviewCount === null ? '' : reviewCount === 'error' ? '（件数を読み込めません）' : `（${reviewCount}件）`}`,
+                  PERM.reviews,
+                )}
+                {navItem('links', '同一人物の疑いの一覧', PERM.links)}
+                {can(PERM.careExtract) && navItem('care', '継続管理（対応候補）', PERM.careRead)}
+                {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
+              </ul>
+            </div>
+            {/*
+              「開いている患者」の組：帯2の患者の画面だけ。患者を開いているときだけ出し、見出しに氏名と患者ID（7桁）を出す（3.3、UI-3-7 の補助）。
+              別の患者の画面へ移る経路はここに作らない（UI-3-8。列の患者の組は帯2の患者だけ）。
+            */}
+            {opened !== null && (
+              <div className={styles.group}>
+                <h2 className={`${styles.groupTitle} ${styles.patientGroupTitle}`}>
+                  <span>開いている患者</span>
+                  <span>{opened.detail.name}</span>
+                  <span>
+                    （<PatientNumber value={opened.detail.patientNumber} />）
+                  </span>
+                </h2>
+                <ul className={styles.list}>
+                  {navItem('patient', '基本情報', PERM.read)}
+                  {(examHere || preinterviewHere || billingHere) && (
+                    <li>
+                      <span className={`${styles.groupTitle} ${styles.subGroupTitle}`}>{encounterHeading}</span>
+                      <ul className={`${styles.list} ${styles.indent}`}>
+                        {preinterviewHere && navItem('preinterview', '予診', PERM.preinterviewRecord)}
+                        {examHere && navItem('exam', '診察', PERM.read)}
+                        {billingHere && navItem('billing', '会計連携', PERM.billing)}
+                      </ul>
+                    </li>
+                  )}
+                  {navItem('history', '過去の記録', PERM.history)}
+                </ul>
+              </div>
+            )}
           </nav>
-          <main className="workspace-main">
+          <main className={view === 'exam' ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
@@ -932,6 +1030,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   }}
                   onOpenBilling={(encounterId) => {
                     if (opened === null) return
+                    keepEncounterScreens(encounterId)
                     setBilling({ encounterId, patientId: opened.ref.patientId })
                     setView('billing')
                   }}
@@ -1058,6 +1157,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 canPrescribe={can(PERM.prescription)}
                 canReadPreinterview={can(PERM.preinterviewRead)}
                 allergyText={allergyLine(allergy.view)}
+                allergyLook={allergyLook(allergy.view)}
                 onRereadAllergy={() => rereadAllergy('R2')}
                 accessReason={opened.ref.accessReason}
                 background={
@@ -1108,7 +1208,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   encounterId={billing.encounterId}
                   patient={opened.detail}
                   onBack={() => go('reception')}
-                  onOpenEncounter={(encounterId) => setBilling({ encounterId, patientId: opened.ref.patientId })}
+                  onOpenEncounter={(encounterId) => {
+                    // 会計連携の中で別の受付に移ったら、前の受付の診察・予診の画面を「この受付」に残さない
+                    keepEncounterScreens(encounterId)
+                    setBilling({ encounterId, patientId: opened.ref.patientId })
+                  }}
                 />
               ) : (
                 denied
@@ -1123,6 +1227,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {view === 'reviews' && (can(PERM.reviews) ? <ReviewsScreen onOpen={openRow} /> : denied)}
             {view === 'links' && (can(PERM.links) ? <LinksScreen onOpen={openRow} /> : denied)}
           </main>
+        </div>
         </div>
         {reasonPrompt !== null && <ReasonDialog identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
         {leavePrompt !== null && (

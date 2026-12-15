@@ -15,6 +15,7 @@ import { fetchEncounter, type EncounterDetail } from '../reception/api'
 import { billingCell, formatTime, medicalDataText, statusLabels, visitKindLabels } from '../reception/format'
 import { guideOf, outcomeLabel } from './format'
 import { SettlementPanel } from './SettlementPanel'
+import styles from './BillingScreen.module.css'
 import {
   externalNumberPattern,
   fetchLedger,
@@ -474,7 +475,8 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
   // ---- 描く ----
 
   const header = (
-    <header className="exam-header">
+    // exam-header：見た目は持たない（CSS は BillingScreen.module.css）。通し試験（case01.e2e.ts）がこの名前で見出しの行を探すので残す（#666）
+    <header className={`${styles.header} exam-header`}>
       <h2 id="billing-title" ref={headingRef} tabIndex={-1}>
         会計連携　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
       </h2>

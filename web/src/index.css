@@ -20,131 +20,14 @@ dd {
   font-family: ui-monospace, monospace;
 }
 
-/* 業務画面の上部（開いている患者の領域を含む）。スクロールしても隠れないよう上に留める（REQ-204 の1）。 */
-.workspace-header {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  padding: 0.5rem 1rem;
-  background: #ffffff;
-  border-bottom: 2px solid #1a1a1a;
-}
-
 /* 帯と本体を画面の端からそろえる（UI-2-7、#185）。ブラウザの既定の余白（8px）で、上に留めた帯が画面の上端から離れないように。 */
 body {
   margin: 0;
 }
 
-.workspace-title,
-.workspace-user {
-  margin: 0;
-}
-
-/* 帯1：製品名と環境 | 利用者（氏名・職種） | ロック・ログアウト（ui-guidelines.md 2節、UI-2-2・UI-2-3）。狭い画面では折り返す（UI-8-6）。 */
-.workspace-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 1.5rem;
-}
-
-.workspace-user {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1rem;
-  font-weight: 600;
-}
-
-.workspace-session-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin-left: auto;
-}
-
-.workspace-session-actions button {
-  padding: 0.25rem 0.75rem;
-  border: 2px solid #1a1a1a;
-  background: #ffffff;
-  color: #1a1a1a;
-}
-
-.workspace-session-actions button:disabled {
-  border-color: #6b6b6b;
-  color: #4d4d4d;
-}
-
-.workspace-header > .notice {
-  margin-top: 0.5rem;
-}
-
-.patient-banner {
-  margin-top: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid #555555;
-  background: #f4f4f4;
-}
-
-/* 開いていないとき・読み込み中の文の行を、開いているときの識別情報の行（氏名は 1.3rem）と同じくらいの高さにする（UI-3-3）。 */
-.patient-banner-empty {
-  margin: 0;
-  font-weight: 600;
-  min-height: 1.95rem;
-  display: flex;
-  align-items: center;
-}
-
-.patient-banner-fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1rem;
-  margin: 0;
-}
-
-.patient-banner-fields dd {
-  margin: 0 1rem 0 0.25rem;
-}
-
 .lock-screen [role='dialog'] {
   padding: 1rem;
   border: 2px solid #1a1a1a;
-}
-
-/* ---- 業務画面の行き先の列と本体（#87。docs/specs/patients-ui.md 2.3節） ---- */
-.workspace-body {
-  display: grid;
-  grid-template-columns: 200px 1fr;
-  align-items: start;
-}
-
-.workspace-nav ul {
-  list-style: none;
-  margin: 0;
-  padding: 1rem 0.5rem;
-}
-
-.workspace-nav .nav-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  margin-bottom: 0.25rem;
-  padding: 0.5rem;
-  border: none;
-  border-left: 4px solid transparent;
-  background: none;
-  font-size: 1rem;
-}
-
-.workspace-nav .nav-item[aria-current='page'] {
-  border-left-color: #1a1a1a;
-  font-weight: 700;
-}
-
-main.workspace-main {
-  max-width: none;
-  margin: 1rem 0;
-  padding: 0 1rem;
-  min-width: 0;
 }
 
 /* フォーカスの印（UI-7-3）。 */
@@ -169,41 +52,6 @@ button {
 
 .big-number {
   font-size: 1.5rem;
-}
-
-.patient-banner-name {
-  font-size: 1.3rem;
-  font-weight: 700;
-}
-
-/* 印の行と切り替えの知らせは同じ行に並べ、帯2の高さを抑える（UI-2-7）。 */
-.patient-banner-marks,
-.patient-banner-notice {
-  display: inline-block;
-  vertical-align: top;
-  min-height: 1.6em;
-}
-
-.patient-banner-notice {
-  margin-left: 1rem;
-}
-
-/* 印の行に段落の既定の余白を付けない（帯2の高さを、開いていないときと大きく変えない。UI-3-3）。 */
-.patient-banner-marks {
-  margin: 0;
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.75rem;
-}
-
-.patient-banner-changed {
-  border-width: 3px;
-}
-
-.patient-banner-notice {
-  margin: 0;
-  font-size: 0.875rem;
 }
 
 .tag {
@@ -496,15 +344,6 @@ fieldset.form-row > legend.label {
   white-space: nowrap;
 }
 
-/* ---- 診察画面（画面X）と確定の確かめ（画面X2）。docs/specs/visit-flow.md 14.6・14.7節 ---- */
-.exam-header p {
-  margin: 0.25rem 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
 /* 4欄は2列2段（S｜O／A｜P）。1366×768 の本体の高さで各欄が数行見えるようにする。 */
 .soap-grid {
   display: grid;
@@ -535,15 +374,6 @@ fieldset.form-row > legend.label {
 
 .soap-box textarea[readonly] {
   background: #f3f3f3;
-}
-
-/* 確定の操作は本体の下に留める（14.6節）。 */
-.exam-actions {
-  position: sticky;
-  bottom: 0;
-  background: #fff;
-  padding: 0.5rem 0;
-  border-top: 1px solid #888;
 }
 
 .soap-text {
@@ -665,8 +495,8 @@ fieldset.form-row > legend.label {
   align-items: center;
 }
 
-/* 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。「あり」は赤系の印、「未確認」は注意の枠、
-   読み込めなかった・読み直せていないは誤りの見た目（「あり」と枠の形を変える）。文は省略せずに折り返す（UI-8-6）。 */
+/* 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。文は省略せずに折り返す（UI-8-6）。
+   状態ごとの印の形（あり・未確認・なし・読み込めなかった）は patients/background/AllergyMark.module.css（処方の面の先頭の文と共通。#666）。 */
 .allergy-banner {
   display: inline-flex;
   flex-wrap: wrap;
@@ -682,20 +512,6 @@ fieldset.form-row > legend.label {
   text-align: left;
   white-space: normal;
   cursor: pointer;
-}
-.allergy-banner-present {
-  color: #9b1c1c;
-  border-color: #9b1c1c;
-  background: #fdecec;
-  font-weight: bold;
-}
-.allergy-banner-unconfirmed {
-  border: 2px dashed #8a5a00;
-}
-.allergy-banner-error {
-  border: 3px double #b00020;
-  padding: 0.2rem 0.5rem;
-  color: #b00020;
 }
 .allergy-banner-time {
   font-size: 0.875rem;

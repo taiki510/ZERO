@@ -6,6 +6,7 @@ import { formatPatientNumber } from '../format'
 import { type Allergies } from './api'
 import { names, summaryText } from './text'
 import { hhmm, type ReadView } from './useBackgroundRead'
+import { allergyLook, allergyMarkClass } from './allergyMark'
 
 /** 相手の印の範囲の言い方（範囲の外を「ない」と読ませない。13.3節）。 */
 function scopeWord(a: Allergies): string {
@@ -28,14 +29,14 @@ export function AllergyBanner({ view, linkedFromDetail, changedAt, onDismissChan
   if (view.phase === 'loading') {
     return (
       <div className="allergy-banner">
-        <span className="allergy-banner-text">アレルギー：読み込んでいます…</span>
+        <span className={`allergy-banner-text ${allergyMarkClass('loading')}`}>アレルギー：読み込んでいます…</span>
       </div>
     )
   }
   if (view.phase === 'failed' || view.phase === 'stale') {
     return (
-      <div className="allergy-banner allergy-banner-error" role="alert">
-        <span className="allergy-banner-text">
+      <div className="allergy-banner" role="alert">
+        <span className={`allergy-banner-text ${allergyMarkClass('error')}`}>
           {view.phase === 'stale' ? `アレルギー：読み直せていません（最後に読めたのは ${hhmm(view.lastReadAt)}）` : 'アレルギー：読み込めなかった（記録がないのではない）'}
         </span>
         <button type="button" onClick={onReread}>
@@ -51,11 +52,10 @@ export function AllergyBanner({ view, linkedFromDetail, changedAt, onDismissChan
   }
   const a = view.data
   const text = summaryText(a)
-  const look = a.summary.overall === 'present' ? ' allergy-banner-present' : a.summary.overall === 'unconfirmed' ? ' allergy-banner-unconfirmed' : ''
   const marked = a.linkedPatients.filter((l) => l.allergyInVisibleScope !== 'not_present')
   return (
     <div className="allergy-banner">
-      <button type="button" className={`allergy-banner-text allergy-banner-button${look}`} onClick={onOpenSection}>
+      <button type="button" className={`allergy-banner-text allergy-banner-button ${allergyMarkClass(allergyLook(view))}`} onClick={onOpenSection}>
         {text}
       </button>
       <span className="allergy-banner-time">（{hhmm(view.readAt)} 時点）</span>

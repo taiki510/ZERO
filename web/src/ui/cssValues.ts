@@ -112,6 +112,9 @@ function checkDeclaration(property: string, value: string): string | null {
   if (property.startsWith('--')) {
     // 独自の性質に値を置いて、var() で読ませる抜け道を塞ぐ。器の寸法の名前だけは長さを許す。
     const layout = layoutCustomProperty.test(property)
+    // 器の寸法の名前でない独自の性質に器の寸法を入れると、その性質を見た目の値の性質（padding など）から読む形で、
+    // 器の寸法（長さを直接書ける）を見た目の値に使えてしまう（#666。#724 の code 再確認の推奨1）。代わりの値の中も同じ。
+    if (!layout && /var\(\s*--layout-/i.test(value)) return '器の寸法の名前（--layout-…）を、器の寸法でない独自の性質に入れています。見た目の値の名前（var(--zero-…)）を使うか、器の寸法の名前（--layout-…）の性質にしてください'
     return checkValue(value, { allowLengths: layout, allowNumbers: layout })
   }
   // ベンダー接頭辞（-webkit-text-fill-color など）は外してから当てる。

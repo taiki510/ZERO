@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react'
 import { formatBirth, formatPatientNumber, sexLabels, type Sex } from '../patients/format'
 import type { PatientId } from '../patients/patientId'
+import styles from './PatientBanner.module.css'
 
 export type { Sex, PatientId }
 
@@ -47,31 +48,39 @@ type Props = {
 
 export function PatientBanner({ patient, registering, loading, notice, onOpenLinked, onShowLinks, allergy }: Props) {
   const linked = patient?.linkedPatients ?? []
+  // 切り替えの知らせ（UI-3-6）。印の行と同じ行に置く（帯2の高さを抑える。UI-2-7）。読み上げにも届けるため、要素は常に置く。
+  const noticeLine = (
+    <p role="status" className={styles.notice}>
+      {notice ?? ''}
+    </p>
+  )
   return (
-    <section aria-label="開いている患者" className={`patient-banner${notice ? ' patient-banner-changed' : ''}`}>
+    <section aria-label="開いている患者" className={[styles.banner, notice ? styles.changed : ''].filter(Boolean).join(' ')}>
       {registering ? (
-        <p className="patient-banner-empty">新しい患者を登録しています（まだ登録されていません）</p>
+        <p className={styles.empty}>新しい患者を登録しています（まだ登録されていません）</p>
       ) : loading ? (
-        <p className="patient-banner-empty">患者を読み込んでいます…</p>
+        <p className={styles.empty}>患者を読み込んでいます…</p>
       ) : patient === null ? (
-        <p className="patient-banner-empty">患者を開いていません</p>
+        <p className={styles.empty}>患者を開いていません</p>
       ) : (
-        <>
-          <dl className="patient-banner-fields">
-            <dt>患者ID</dt>
-            <dd className="patient-number">{formatPatientNumber(patient.patientNumber)}</dd>
-            <dt>カナ</dt>
-            <dd>{patient.kana}</dd>
-            <dt>氏名</dt>
-            <dd className="patient-banner-name">{patient.name}</dd>
-            <dt>生年月日</dt>
-            <dd>{formatBirth(patient.birthDate, patient.age)}</dd>
-            <dt>性別</dt>
-            <dd>{sexLabels[patient.sex]}</dd>
-          </dl>
-          {/* 印の行。順は 同姓同名、アレルギー、同一人物の疑い（patients-ui.md 3節、patient-background.md 13.3節）。
-              アレルギーを別の行にすると帯2が1行高くなり、1366×768 で UI-2-7 の目安を超える。 */}
-          <div className="patient-banner-marks">
+        <dl className={styles.fields}>
+          <dt>患者ID</dt>
+          <dd className={`${styles.number} patient-number`}>{formatPatientNumber(patient.patientNumber)}</dd>
+          <dt>カナ</dt>
+          <dd>{patient.kana}</dd>
+          <dt>氏名</dt>
+          <dd className={styles.name}>{patient.name}</dd>
+          <dt>生年月日</dt>
+          <dd>{formatBirth(patient.birthDate, patient.age)}</dd>
+          <dt>性別</dt>
+          <dd>{sexLabels[patient.sex]}</dd>
+        </dl>
+      )}
+      <div className={styles.marksRow}>
+        {!registering && !loading && patient !== null && (
+          // 印の行。順は 同姓同名、アレルギー、同一人物の疑い（patients-ui.md 3節、patient-background.md 13.3節）。
+          // 印の行は1行に収める（experience-design.md 3.1。アレルギーを別の行にすると帯2が高くなり、UI-2-7 の目安を超える）。
+          <div className={styles.marks}>
             {patient.hasSameKana && <span className="tag">同じ読みの患者あり</span>}
             {allergy}
             {linked.slice(0, 2).map((l) => (
@@ -88,11 +97,9 @@ export function PatientBanner({ patient, registering, loading, notice, onOpenLin
               </button>
             )}
           </div>
-        </>
-      )}
-      <p role="status" className="patient-banner-notice">
-        {notice ?? ''}
-      </p>
+        )}
+        {noticeLine}
+      </div>
     </section>
   )
 }

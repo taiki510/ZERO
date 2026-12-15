@@ -3,18 +3,21 @@
 // 受付の患者と帯2の患者が違えば、何も出さない（別の患者の記録を書かせない）。別の患者を開いたら、この画面は閉じる（Workspace が閉じる）。
 // 下書きはサーバーに保存し、画面の状態に頼らない（REQ-303 の2・5）。入力が止まって3秒・欄を離れたとき・画面を離れるときに保存する。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
+// 配置は器（docs/specs/experience-design.md 5.2。#666）：見出しの行 ／ 参照｜記録｜指示 の面 ／ 確定の帯。面の中身の並びは段2で整える。
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Dialog, formatDateOf, formatDateTime, fromClinicInputValue, Notice, PatientNumber, toClinicInputValue } from '../ui'
+import { Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Notice, PatientNumber, Tabs, toClinicInputValue, type TabItem } from '../ui'
+import styles from './ExamScreen.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
 import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
 import { timingLabels as labTimingLabels } from '../labOrders/format'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
+import { allergyMarkClass, type AllergyLook } from '../patients/background/allergyMark'
 import { formatTime, statusLabels, visitKindLabels } from '../reception/format'
 import {
   allBlank,
@@ -53,12 +56,14 @@ type Props = {
   onDirtyChange: (dirty: boolean) => void
   /** 画面を離れる前に呼ぶ保存（保存できた・保存するものがなければ true）。 */
   registerFlush: (flush: (() => Promise<ExamFlushResult>) | null) => void
-  /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。受付の見出しの下・4欄の上に置く。 */
+  /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。参照の面の［病名・既往歴］のタブに置く（#666。experience-design.md 5.2）。 */
   background?: ReactNode
   /** 処方の面（docs/specs/prescriptions-ui.md 2.1節）を出すか（処方を読む権限 order.confirm.view。医師だけ）。表示の補助で、許可はサーバー。 */
   canPrescribe?: boolean
   /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。 */
   allergyText?: string
+  /** 帯2のアレルギーの印の状態（処方の面の先頭の文を、帯2と同じ形で出す。visual-design.md 5.4節、HZ-408）。 */
+  allergyLook?: AllergyLook
   /** 帯2のアレルギーを読み直す（処方のタブに移ったとき・確定の確かめを開いたとき。R2）。 */
   onRereadAllergy?: () => void
   /** この患者を開いたときに選んだ理由（版の一覧にそのまま付ける。record-corrections.md 16.8）。 */
@@ -137,14 +142,18 @@ function sameSoap(a: Soap, b: Soap): boolean {
 /** 離れる前の保存の結果。'addendum-input'：追記の下書きに保存していない入力がある（追記の下書きは自動では保存しない。#548 の画面の確認の必須3）。 */
 export type ExamFlushResult = boolean | 'disease-input' | 'disease-unknown' | 'addendum-input'
 
-type ExamTab = 'record' | 'prescription' | 'disease' | 'lab'
-const examTabs: readonly ExamTab[] = ['record', 'prescription', 'disease', 'lab']
+/** 指示の面のタブ（5.2 の X.指示）。#666 で［記録］のタブをなくし、記録の面（SOAP）を常に出す。 */
+type OrderTab = 'prescription' | 'lab' | 'disease'
+const orderTabs: readonly OrderTab[] = ['prescription', 'lab', 'disease']
+const orderTabNames: Record<OrderTab, string> = { prescription: '処方', lab: '検査', disease: '病名' }
+/** 参照の面のタブ（5.2 の X.参照）。 */
+type RefTab = 'today' | 'past' | 'background'
 
 function newRequestId(): string {
   return crypto.randomUUID()
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, canPrescribe = false, allergyText = '', onRereadAllergy, accessReason = null, canReadPreinterview = false }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false }: Props) {
   const env = useContext(PatientsEnvContext)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
   const [records, setRecords] = useState<EncounterRecords | null>(null)
@@ -177,8 +186,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** 結果が分からない確定（同じ requestId・同じ revision で送り直すだけにする。ADR-0012、14.7節）。 */
   const [unknownFinalize, setUnknownFinalize] = useState<Confirm | null>(null)
   const saving = useRef<Promise<Draft | null> | null>(null)
-  /** 記録・処方・病名のタブ（prescriptions-ui.md 2.1節、diseases-ui.md 2.1節）。3つの面は同時に作り、切り替えでは隠すだけにする。 */
-  const [tab, setTab] = useState<ExamTab>('record')
+  /** 指示の面のタブ（処方・検査・病名。prescriptions-ui.md 2.1節、diseases-ui.md 2.1節）。3つの面は同時に作り、切り替えでは隠すだけにする。 */
+  const [tab, setTab] = useState<OrderTab>('prescription')
+  /** 参照の面のタブ。既定は「本日と前回」（5.2 の参照の面の決まりの5）。この画面は患者・受付を開くたびに作り直すので、前のタブを引き継がない。 */
+  const [refTab, setRefTab] = useState<RefTab>('today')
   const [rxSummary, setRxSummary] = useState<PrescriptionSummary>(null)
   const [rxDirty, setRxDirty] = useState(false)
   const [dxSummary, setDxSummary] = useState<DiseaseSummary>(null)
@@ -217,7 +228,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     labFlush.current = flush
   }, [])
   /** タブを移る。処方のタブに移るときは帯2のアレルギーを読み直す（R2）。 */
-  const selectTab = (next: ExamTab) => {
+  const selectTab = (next: OrderTab) => {
     if (next === 'prescription' && tab !== 'prescription') onRereadAllergy?.()
     // 検査の面に移ったときにも一覧を読み直す（lab-orders-ui.md 2.1節。入力中のカードは残す）。
     if (next === 'lab' && tab !== 'lab') setLabReload((n) => n + 1)
@@ -786,18 +797,86 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     window.setTimeout(() => firstFieldRef.current?.focus(), 0)
   }
 
+  // ---- 器（experience-design.md 5.2）：見出しの行 ／ 参照｜記録｜指示 の面 ／ 確定の帯。ページはスクロールさせず、面ごとにスクロールする ----
+  const title = (
+    <h2 id="exam-title" className={styles.title}>
+      診察　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
+    </h2>
+  )
+
   if (loadError !== null) {
     return (
-      <section aria-labelledby="exam-title">
-        <h2 id="exam-title">診察</h2>
-        <Notice kind="error">{loadError}</Notice>
-        <button type="button" onClick={onBack}>
-          受付一覧に戻る
-        </button>
+      <section aria-labelledby="exam-title" className={styles.screen}>
+        <header className={styles.head}>
+          <h2 id="exam-title" className={styles.title}>
+            診察
+          </h2>
+          <span className={styles.spacer} />
+          <button type="button" onClick={onBack}>
+            受付一覧に戻る
+          </button>
+        </header>
+        <div className={styles.errorBody}>
+          <Notice kind="error">{loadError}</Notice>
+        </div>
       </section>
     )
   }
-  if (encounter === null || records === null || draft === null) return <p role="status">診察画面を読み込んでいます…</p>
+
+  const loadingNote = <p className={styles.paneNote}>読み込んでいます…</p>
+  // 参照の面のタブ（5.2 の参照の面）。既定は「本日と前回」で、開くたびにこのタブで始める（決まりの5。この画面は患者・受付を開くたびに作り直す）。
+  const refTabItems = (loaded: { today: ReactNode; past: ReactNode; background: ReactNode } | null): TabItem[] => [
+    { id: 'today', label: '本日と前回', panel: loaded?.today ?? loadingNote },
+    { id: 'past', label: '前回まで', panel: loaded?.past ?? loadingNote },
+    { id: 'background', label: '病名・既往歴', panel: loaded?.background ?? loadingNote },
+  ]
+  const refPane = (items: TabItem[]) => (
+    <section aria-label="参照" className={styles.pane}>
+      <Tabs label="参照の面" tabs={items} selectedId={refTab} onSelect={(id) => setRefTab(id as RefTab)} keepMounted fill />
+    </section>
+  )
+  /** 指示の面（5.2 の X.指示）。処方・検査・病名の面は同時に作り、切り替えでは隠すだけにする（見えていなくても保存を続ける）。 */
+  const ordersPane = (items: TabItem[] | null) => (
+    <section aria-label="今回の指示" className={styles.pane}>
+      {items === null ? (
+        <p className={styles.paneNote}>処方・検査の指示・病名は、この職種では表示しません。</p>
+      ) : (
+        <Tabs label="指示の面" tabs={items} selectedId={tab} onSelect={(id) => selectTab(id as OrderTab)} keepMounted idBase="exam" fill />
+      )}
+    </section>
+  )
+
+  if (encounter === null || records === null || draft === null) {
+    // 読み込み中も面の置き場は変えない（P-11）。前の患者の内容は出さない（この画面は開くたびに作り直す。UI-6-1）。
+    return (
+      <section aria-label="診察" className={styles.screen}>
+        <header className={styles.head}>
+          {/* 見出し（対象の患者と受付）は、受付を読んで帯2の患者のものと確かめてから出す */}
+          <p role="status" className={styles.title}>
+            診察画面を読み込んでいます…
+          </p>
+          <span className={styles.spacer} />
+          <button type="button" onClick={onBack}>
+            受付一覧に戻る
+          </button>
+        </header>
+        <div className={styles.panes}>
+          {refPane(refTabItems(null))}
+          <div className={styles.write}>
+            <section aria-label="記録（SOAP）" className={styles.recordPane}>
+              <p className={styles.paneNote}>読み込んでいます…</p>
+            </section>
+            {ordersPane(
+              canPrescribe
+                ? orderTabs.map((t) => ({ id: t, label: orderTabNames[t], panel: loadingNote }))
+                : null,
+            )}
+          </div>
+        </div>
+        <div className={styles.bar} />
+      </section>
+    )
+  }
 
   const started = !isBeforeExamination(encounter.status) // 予診済みも「診察を始める前」（preinterview.md 6.6）
   const readOnly = !started || block !== null || confirm !== null || encounter.status === 'cancelled'
@@ -805,19 +884,27 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const canFinalize = draft.recordId !== null || !allBlank(form)
   const rxDrafts = canPrescribe && rxSummary !== null ? rxSummary.drafts : 0
   const labDrafts = canPrescribe && labSummary.kind === 'ok' ? labSummary.drafts : 0
-  // 検査の下書きの行（件数と書き手）は、記録の確定の応答に頼らず、検査の一覧から出す（lab-orders-ui.md 4.8節）。処方の下書きもあれば2行並べる。
-  const labDraftReason =
-    labDrafts > 0
-      ? `検査の指示の下書きが ${labDrafts} 件あります${labSummary.kind === 'ok' && labSummary.others > 0 ? `（うち ${labSummary.otherAuthors.join('・')} 医師の下書き ${labSummary.others} 件）` : ''}。検査の指示を確定するか破棄してから、記録を確定してください`
+  // 検査の下書きの数は、記録の確定の応答に頼らず、検査の一覧から出す（lab-orders-ui.md 4.8節）。
+  // 処方と検査の両方の下書きがあるときは、2行に分けず1つの文にまとめる（確定の帯の高さを下書きの数で変えない。P-11・V-02。
+  // PR #779 の画面の再確認の必須1）。誰の下書きかは帯に出さず、検査のタブの名前（うち他の医師）と検査の面に任せる。
+  // 検査の下書きがあるときは帯に［検査の面を開く］も並び、保存の後は［下書きを破棄する］も並ぶので、1366 の幅で理由の列が
+  // 約 230px（14px で1行16字ほど）になる。その幅でも2行に収まる短い文にする。
+  const draftsReason =
+    rxDrafts > 0 && labDrafts > 0
+      ? `先に、処方 ${rxDrafts} 件・検査 ${labDrafts} 件の下書きを確定か破棄してください`
+      : rxDrafts > 0
+      ? `処方の下書きが ${rxDrafts} 件あります。処方を確定するか破棄してから、記録を確定してください`
+      : labDrafts > 0
+      ? `先に、検査の指示の下書き ${labDrafts} 件を確定か破棄してください`
       : null
   const isCorrection = draft.versionNumber > 1
   const baseVersion = isCorrection ? records.finalizedVersions.find((v) => v.recordId === draft.recordId) : undefined
-  const finalizeBlockedReason = isCorrection && blankReason(reasonInput)
+  // 確定の帯に出す理由は、どの組み合わせでも1つの文だけにする（帯の2行の高さに収める）。
+  // 下書きの理由を先にする：下書きは記録の面の外（指示の面）にあり、訂正の理由の欄は4欄のすぐ上に見えているため。
+  const finalizeBlockedReason = draftsReason !== null
+    ? draftsReason
+    : isCorrection && blankReason(reasonInput)
     ? '訂正の理由が空のため、確定できません'
-    : rxDrafts > 0
-    ? `処方の下書きが ${rxDrafts} 件あります。処方を確定するか破棄してから、記録を確定してください`
-    : labDraftReason !== null
-    ? labDraftReason
     : allBlank(form)
     ? '4つの欄がすべて空のため、確定できません'
     : outsideDate
@@ -827,397 +914,441 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const showEditor = draft.recordId !== null || records.finalizedVersions.length === 0 || composingNew
   const lastFinalized = records.finalizedVersions.at(-1)
   const encounterLine = `本日 ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}　担当 ${staffName(encounter.attendingPhysician)}　${visitKindLabels[encounter.visitKind]}`
-  // 書き直しの入口と段W1（16.7）。この受付にまだ記録がない（確定した記録も自分の下書きもない）ときは4欄の上に出し、
-  // P1 の受付を開いた直後に見える位置で押せるようにする。記録があるときは「この受付の確定した記録」の下。
+  // 書き直しの入口と段W1（16.7）。この受付にまだ記録がない（確定した記録も自分の下書きもない）ときは、入口を確定の帯に出し、
+  // P1 の受付を開いた直後に見える位置で押せるようにする。開いた段W1 は4欄の上に出す。記録があるとき・書き始めたときは「この受付の確定した記録」の下。
+  // 入口を4欄の上に置かないのは、1366×660／768 で記録の面の4欄（各3行・4行以上。V-02）を区画の中に収めるため（PR #779 の動作確認の必須1）。
   const rewriteAtTop = records.finalizedVersions.length === 0 && draft.recordId === null && !composingNew
-  const rewriteBlock =
-    started && block === null && encounter.status !== 'cancelled' ? (
-      <>
-        <p>
-          <button
-            type="button"
-            ref={rewriteEntryRef}
-            disabled={draft.recordId !== null || dirty || rewriteOpen}
-            onClick={() => {
-              rewriteRequestId.current = newRequestId()
-              setRewriteOpen(true)
-            }}
-          >
-            取消した記録を写して書き直す
-          </button>
-          {(draft.recordId !== null || dirty) && <span className="field-hint">書きかけの下書きがあるため写せません。下書きを確定するか破棄してから写してください</span>}
-        </p>
-        {rewriteOpen && (
-          <RewritePanel
-            encounterId={encounterId}
-            patient={patient}
-            encounterLine={encounterLine}
-            serviceDate={formatDateOf(encounter.acceptedAt)}
-            sending={rewriteSending}
-            onCopy={(id) => void copyForRewrite(id)}
-            onClose={() => {
-              setRewriteOpen(false)
-              window.setTimeout(() => rewriteEntryRef.current?.focus(), 0)
-            }}
-          />
-        )}
-      </>
+  const rewriteAvailable = started && block === null && encounter.status !== 'cancelled'
+  /** 入口を確定の帯に出すとき（書き始めて書きかけになったら、理由の文と一緒に4欄の下へ移す。開いている段W1 は動かさない）。 */
+  const rewriteInBar = rewriteAvailable && rewriteAtTop && (rewriteOpen || !dirty)
+  const rewriteEntryButton = (
+    <button
+      type="button"
+      ref={rewriteEntryRef}
+      className={styles.quietAction}
+      disabled={draft.recordId !== null || dirty || rewriteOpen}
+      onClick={() => {
+        rewriteRequestId.current = newRequestId()
+        setRewriteOpen(true)
+      }}
+    >
+      取消した記録を写して書き直す
+    </button>
+  )
+  const rewritePanel =
+    rewriteAvailable && rewriteOpen ? (
+      <RewritePanel
+        encounterId={encounterId}
+        patient={patient}
+        encounterLine={encounterLine}
+        serviceDate={formatDateOf(encounter.acceptedAt)}
+        sending={rewriteSending}
+        onCopy={(id) => void copyForRewrite(id)}
+        onClose={() => {
+          setRewriteOpen(false)
+          window.setTimeout(() => rewriteEntryRef.current?.focus(), 0)
+        }}
+      />
     ) : null
+  const rewriteBlock = rewriteAvailable ? (
+    <>
+      <p>
+        {rewriteEntryButton}
+        {(draft.recordId !== null || dirty) && <span className="field-hint">書きかけの下書きがあるため写せません。下書きを確定するか破棄してから写してください</span>}
+      </p>
+      {rewritePanel}
+    </>
+  ) : null
+
+  const recordStateText =
+    !showEditor && lastFinalized !== undefined
+      ? records.finalizedVersions.every((v) => v.voiding !== null)
+        ? 'すべて取消（この受付に有効な記録はありません）'
+        : `確定（確定：${staffName(lastFinalized.finalizedBy)} ${formatDateTime(lastFinalized.finalizedAt)}）`
+      : isCorrection
+        ? `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）${draft.lastDraftedAt !== null ? `（最後に保存 ${formatTime(draft.lastDraftedAt)}）` : ''}`
+        : draft.rewriteOf !== null && draft.versionNumber === 1
+          ? `下書き・書き直し（取消した記録から写した。写した元の取消：${draft.rewriteOf.voidedAt === null ? '―' : formatDateTime(draft.rewriteOf.voidedAt)}）`
+          : draft.recordId === null
+            ? 'まだありません（書き始めると下書きを保存します）'
+            : `下書き${draft.lastDraftedAt !== null ? `（最後に保存 ${formatTime(draft.lastDraftedAt)}）` : ''}`
+
+  const todayPanel = (
+    <>
+      {/* 「本日」の組と「前回から」の組を、組の見出しと区切りの線で分ける（5.2 の参照の面の決まりの2）。「本日」の組を上に置く */}
+      <h3 className={styles.group}>本日（{formatDate(encounter.serviceDate)}）</h3>
+      {canReadPreinterview ? (
+        <PreinterviewPanel encounterId={encounterId} patientId={patient.patientId} accessReason={accessReason} canRecord={false} />
+      ) : (
+        <p className={styles.paneNote}>予診は、この職種では表示しません。</p>
+      )}
+      <h3 className={styles.group}>前回から（本日でない）</h3>
+      {/* 中身（前回の処方・記録・検査結果の要約）は後から足す（5.2 の表。M3）。空のまま置くと「前回はない（初診）」と読まれうるので、まだ出していないことを文で書く */}
+      <p className={styles.paneNote}>前回の処方・記録・検査結果の要約は、この面にはまだ出していません。前回までの記録は、左の列の［過去の記録］で見てください。</p>
+    </>
+  )
+  const pastPanel = (
+    <p className={styles.paneNote}>前回までの確定した記録と処方を受診ごとに並べる面は、まだできていません。前回までの記録は、左の列の［過去の記録］で見てください。</p>
+  )
+  const backgroundPanel = (
+    <>
+      {background}
+      {canPrescribe && <p className={styles.paneNote}>病名の一覧と、付ける・転帰の操作は、今回の指示の［病名］のタブにあります。</p>}
+    </>
+  )
+
+  const orderItems: TabItem[] | null = canPrescribe
+    ? [
+        {
+          id: 'prescription',
+          label: `処方${rxSummary === null ? '' : `（下書き ${rxSummary.drafts}${rxSummary.others > 0 ? `（うち他の医師 ${rxSummary.others}）` : ''}・確定 ${rxSummary.finalized}）`}`,
+          panel: (
+            <>
+              {/* 処方の面の先頭に、帯2と同じ文と同じ形（同じ読みから作る。別に読まない）で出す（P-14、HZ-408。visual-design.md 5.4節） */}
+              <p className={`${styles.allergyLine} ${allergyMarkClass(allergyLook)}`} data-allergy-look={allergyLook}>
+                {allergyText}
+              </p>
+              <PrescriptionPanel
+                encounterId={encounterId}
+                patient={patient}
+                encounterStatus={encounter.status}
+                allergyText={allergyText}
+                onRereadAllergy={() => onRereadAllergy?.()}
+                onSummary={setRxSummary}
+                onDirtyChange={setRxDirty}
+                registerFlush={registerRxFlush}
+              />
+            </>
+          ),
+        },
+        {
+          id: 'lab',
+          label: `検査${
+            labSummary.kind === 'loading'
+              ? ''
+              : labSummary.kind === 'failed'
+                ? '（読み込めませんでした）'
+                : `（下書き ${labSummary.drafts}${labSummary.others > 0 ? `（うち他の医師 ${labSummary.others}）` : ''}・確定 ${labSummary.finalized}${labSummary.due > 0 ? `・本日 ${labSummary.due}` : ''}）`
+          }`,
+          panel: (
+            <LabOrderPanel
+              encounterId={encounterId}
+              patient={patient}
+              encounterStatus={encounter.status}
+              serviceDate={encounter.serviceDate}
+              encounterLine={encounterLine}
+              onSummary={setLabSummary}
+              onDirtyChange={setLabDirty}
+              registerFlush={registerLabFlush}
+              reloadToken={labReload}
+            />
+          ),
+        },
+        {
+          id: 'disease',
+          label: `病名${dxSummary === null ? '' : `（継続 ${dxSummary.open}・この受付で確定 ${dxSummary.changedHere}）`}`,
+          panel: (
+            <DiseasePanel
+              encounterId={encounterId}
+              patient={patient}
+              encounterStatus={encounter.status}
+              serviceDate={encounter.serviceDate}
+              encounterLine={encounterLine}
+              accessReason={accessReason}
+              onSummary={setDxSummary}
+              onDirtyChange={setDxDirty}
+            />
+          ),
+        },
+      ]
+    : null
 
   return (
-    <section aria-labelledby="exam-title" className="exam-screen">
-      <header className="exam-header">
-        <h2 id="exam-title">
-          診察　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
-        </h2>
-        <p>
-          {encounterLine}　受付の状態：<strong>{statusLabels[encounter.status]}</strong>
-        </p>
-        <p>
-          記録：
-          {!showEditor && lastFinalized !== undefined
-            ? records.finalizedVersions.every((v) => v.voiding !== null)
-              ? 'すべて取消（この受付に有効な記録はありません）'
-              : `確定（確定：${staffName(lastFinalized.finalizedBy)} ${formatDateTime(lastFinalized.finalizedAt)}）`
-            : isCorrection
-            ? `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）${draft.lastDraftedAt !== null ? `（最後に保存 ${formatTime(draft.lastDraftedAt)}）` : ''}`
-            : draft.rewriteOf !== null && draft.versionNumber === 1
-            ? `下書き・書き直し（取消した記録から写した。写した元の取消：${draft.rewriteOf.voidedAt === null ? '―' : formatDateTime(draft.rewriteOf.voidedAt)}）`
-            : draft.recordId === null
-            ? 'まだありません（書き始めると下書きを保存します）'
-            : `下書き${draft.lastDraftedAt !== null ? `（最後に保存 ${formatTime(draft.lastDraftedAt)}）` : ''}`}
-          　診療の日時：
-          {clinicalInput === null ? (
-            <>
-              {formatDateTime(draft.clinicalAt)}{' '}
-              <button type="button" disabled={readOnly || !showEditor} onClick={() => setClinicalInput(toClinicInputValue(draft.clinicalAt) ?? '')}>
-                直す
-              </button>
-            </>
-          ) : (
-            <label>
-              <span className="visually-hidden">診療の日時（日本時間）</span>
-              <input type="datetime-local" value={clinicalInput} disabled={readOnly} onChange={(e) => setClinicalInput(e.target.value)} onBlur={() => void saveNow()} />
-            </label>
-          )}
-          <span className="spacer" />
-          <button type="button" ref={backRef} onClick={onBack}>
-            受付一覧に戻る
-          </button>
-        </p>
-        {clinicalMessage !== null && <Notice kind="error">{clinicalMessage}</Notice>}
-        {outsideDate && (
-          <Notice kind="warning">
-            要対応：診療の日時（{formatDateOf(draft.clinicalAt)}）が受付の日（{formatDateOf(encounter.acceptedAt)}）と違います。このままでは確定できません。日付を確かめてください。
-          </Notice>
-        )}
-      </header>
-      {background}
-      {/* 予診（看護師が記録した測定値と聞き取り。#531。診察画面では読むだけ） */}
-      {canReadPreinterview && <PreinterviewPanel encounterId={encounterId} patientId={patient.patientId} accessReason={accessReason} canRecord={false} />}
-
-      {canPrescribe && (
-        <div role="tablist" aria-label="診察画面の面" className="exam-tabs">
-          {examTabs.map((t) => (
-            <button
-              key={t}
-              type="button"
-              role="tab"
-              id={`exam-tab-${t}`}
-              aria-controls={`exam-panel-${t}`}
-              aria-selected={tab === t}
-              tabIndex={tab === t ? 0 : -1}
-              onClick={() => selectTab(t)}
-              onKeyDown={(e) => {
-                // ←→ で「記録」「処方」「病名」「検査」を順に巡る（diseases-ui.md 2.1節、lab-orders-ui.md 13節）。
-                if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-                  const next = examTabs[(examTabs.indexOf(t) + (e.key === 'ArrowRight' ? 1 : examTabs.length - 1)) % examTabs.length]
-                  selectTab(next)
-                  document.getElementById(`exam-tab-${next}`)?.focus()
-                }
-              }}
-            >
-              {t === 'record' && `記録（${draft.recordId === null ? (records.finalizedVersions.length === 0 ? 'まだありません' : '確定') : '下書き'}）`}
-              {t === 'prescription' &&
-                `処方${rxSummary === null ? '' : `（下書き ${rxSummary.drafts}${rxSummary.others > 0 ? `（うち他の医師 ${rxSummary.others}）` : ''}・確定 ${rxSummary.finalized}）`}`}
-              {t === 'disease' && `病名${dxSummary === null ? '' : `（継続 ${dxSummary.open}・この受付で確定 ${dxSummary.changedHere}）`}`}
-              {t === 'lab' &&
-                `検査${
-                  labSummary.kind === 'loading'
-                    ? ''
-                    : labSummary.kind === 'failed'
-                      ? '（読み込めませんでした）'
-                      : `（下書き ${labSummary.drafts}${labSummary.others > 0 ? `（うち他の医師 ${labSummary.others}）` : ''}・確定 ${labSummary.finalized}${labSummary.due > 0 ? `・本日 ${labSummary.due}` : ''}）`
-                }`}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div
-        {...(canPrescribe ? { role: 'tabpanel', id: 'exam-panel-record', 'aria-labelledby': 'exam-tab-record' } : {})}
-        hidden={canPrescribe && tab !== 'record'}
-      >
-
-      {finalizedNotice !== null && <Notice kind="done">{finalizedNotice}</Notice>}
-      {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}
-      {message !== null && <Notice kind="error">{message}</Notice>}
-
-      {encounter.status === 'cancelled' || block?.kind === 'cancelled' ? (
-        <Notice kind="error">この受付は取り消されています。受付一覧を読み直してください。</Notice>
-      ) : !started ? (
-        <div className="exam-start">
-          <p>この受付はまだ「{statusLabels[encounter.status]}」です。患者を呼んだら［診察を始める］を押してください（受付の状態が「診察中」になります）。</p>
-          <button type="button" ref={startRef} className="primary" onClick={() => void doStart()}>
-            診察を始める
-          </button>
-        </div>
-      ) : null}
-
-      {block?.kind === 'mismatch' && (
-        <Notice kind="error">この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。</Notice>
-      )}
-      {block?.kind === 'not-author' && <Notice kind="error">この下書きは別の利用者のものなので、保存・確定できません。</Notice>}
-      {records.otherDrafts.map((o) => (
-        <Notice key={o.recordId} kind="info">
-          この受付には、{staffName(o.author)} 医師の下書き（未確定）があります。中身は書いた医師だけが見られます。あなたが書くと、別の記録になります。
-        </Notice>
-      ))}
-
-      {rewriteAtTop && rewriteBlock}
-
-      {block?.kind === 'conflict' ? (
-        <ConflictView
-          server={block.server}
-          mine={form}
-          onUseMine={() => {
-            const server = block.server
-            setDraft(draftOf(server))
-            setBlock(null)
-            setMessage(null)
-          }}
-          onUseServer={() => {
-            setBlock(null)
-            setMessage(null)
-            takeDraft(block.server, encounter.acceptedAt)
-          }}
-        />
-      ) : !showEditor ? null : (
-        <>
-        {draft.rewriteOf !== null && draft.versionNumber === 1 && (
-          <div ref={rewriteNoticeRef}>
-            <Notice kind="info">
-              取消した記録から写した文章です。この患者（{patient.name}）の診察の内容か確かめ、要るところを直してから確定してください。診療の日時は、写した元のまま（{formatDateTime(draft.clinicalAt)}）です。
-            </Notice>
-          </div>
-        )}
-        <div className={`soap-grid ${draft.recordId === null && allBlank(form) ? '' : 'soap-draft'}`}>
-          {soapFields.map((field, i) => (
-            <SoapBox
-              key={field}
-              field={field}
-              value={form[field]}
-              readOnly={readOnly}
-              inputRef={i === 0 ? firstFieldRef : undefined}
-              onChange={(v) => setForm((f) => ({ ...f, [field]: v }))}
-              onBlur={() => void saveNow()}
-              changed={baseVersion !== undefined && baseVersion[field] !== form[field]}
-            />
-          ))}
-        </div>
-        {isCorrection && (
-          <div className="correction-reason">
-            <ReasonField id="correction-reason" label="訂正の理由*" value={reasonInput} onChange={(v) => setReasonInput(v)} />
-            <p className="field-hint">訂正を確定するには理由が要ります（何を、なぜ直したか）</p>
-            {baseVersion !== undefined && (
-              <details className="base-version">
-                <summary>元の版（第{baseVersion.versionNumber}版）を見る</summary>
-                <p className="version-band">
-                  元の版（第{baseVersion.versionNumber}版。確定：{staffName(baseVersion.finalizedBy)} {formatDateTime(baseVersion.finalizedAt)}）。訂正を確定すると「訂正済み」になります
-                </p>
-                <SoapView soap={baseVersion} />
-              </details>
-            )}
-          </div>
-        )}
-        </>
-      )}
-
-      {showEditor && (
-      <div className="form-actions exam-actions">
-        <button type="button" disabled={readOnly || !dirty} onClick={() => void saveNow()}>
-          下書きを保存する
-        </button>
-        <span role="status" className="save-state">
-          {save.kind === 'saving' && '保存しています…'}
-          {save.kind !== 'saving' && save.kind !== 'failed' && dirty && '保存していない変更があります'}
-          {save.kind === 'saved' && !dirty && `保存しました（${formatTime(save.at)}）`}
-          {save.kind === 'failed' && save.message}
+    <section aria-labelledby="exam-title" className={styles.screen}>
+      {/* 見出しの行（対象の患者と受付、受付の状態）。上に留める（UI-3-7。今は書き始めると画面の外に出ていた） */}
+      <header className={styles.head}>
+        {title}
+        <span>{encounterLine}</span>
+        <span>
+          受付の状態：<strong>{statusLabels[encounter.status]}</strong>
         </span>
-        {draft.recordId !== null && (
-          <button type="button" disabled={block !== null || confirm !== null} onClick={() => setDiscardOpen({ sending: false, error: null })}>
-            下書きを破棄する
-          </button>
-        )}
-        <span className="spacer" />
-        {finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
-        {labDraftReason !== null && finalizeBlockedReason !== labDraftReason && started && block === null && <span className="field-hint">{labDraftReason}</span>}
-        {labDraftReason !== null && started && block === null && (
-          <button type="button" onClick={() => {
-            selectTab('lab')
-            document.getElementById('exam-tab-lab')?.focus()
-          }}>
-            検査の面を開く
-          </button>
-        )}
-        <button type="button" className="primary" disabled={readOnly || !canFinalize || finalizeBlockedReason !== null} onClick={() => void openConfirm()}>
-          {isCorrection ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
+        <span className={styles.spacer} />
+        <button type="button" ref={backRef} onClick={onBack}>
+          受付一覧に戻る
         </button>
-      </div>
-      )}
+      </header>
 
-      {block?.kind === 'unknown-finalize' && confirm === null && (
-        <Notice kind="warning">確定できたかどうか分かっていません。［確定されたか確かめる］を押してください。</Notice>
-      )}
+      <div className={styles.panes}>
+        {refPane(refTabItems({ today: todayPanel, past: pastPanel, background: backgroundPanel }))}
 
-      <section aria-labelledby="finalized-title">
-        <h3 id="finalized-title">この受付の確定した記録</h3>
-        {records.finalizedVersions.length === 0 ? (
-          <p>まだありません。</p>
-        ) : (
-          records.finalizedVersions.map((v, i) => {
-            const correctingThis = draft.recordId === v.recordId
-            const canAct = v.voiding === null && started && block === null && encounter.status !== 'cancelled' && draft.recordId === null
-            return (
-              <article key={v.versionId} className={v.voiding !== null ? 'finalized-record voided' : 'finalized-record'} data-record-id={v.recordId}>
-                <h4>
-                  記録{i + 1}　
-                  {v.voiding !== null
-                    ? `取消（取消：${staffName(v.voiding.voidedBy)} ${formatDateTime(v.voiding.voidedAt)}　理由：${v.voiding.reason}）`
-                    : `${v.versionNumber >= 2 ? '訂正あり' : '確定'}（第${v.versionNumber}版。確定：${staffName(v.finalizedBy)} ${formatDateTime(v.finalizedAt)}）`}
-                  {v.rewriteOf !== null && '　書き直し（取消した記録から写した）'}　診療の日時 {formatDateTime(v.clinicalAt)}
-                  {liveAddendaBadge(v.addenda) !== null && `　${liveAddendaBadge(v.addenda)}`}
-                </h4>
-                {v.voiding !== null ? <VoidedContent voiding={v.voiding} soap={v} /> : <SoapView soap={v} />}
-                {correctingThis && <p className="field-hint">この記録の訂正の下書きを、上で書いています。</p>}
-                <div className="form-actions">
-                  {canAct && (
-                    <button type="button" disabled={correcting} onClick={() => void doStartCorrection(v)}>
-                      訂正する
+        <div className={styles.write}>
+          {/* 記録の面（SOAP の4欄と、記録の状態・診療の日時）。医師がいちばん長くいる所（5.2 の優先順位の2） */}
+          <section aria-label="記録（SOAP）" className={styles.recordPane}>
+            <div className={styles.recordHead}>
+              <span role="status">記録：{recordStateText}</span>
+              <span>
+                診療の日時：
+                {clinicalInput === null ? (
+                  <>
+                    {formatDateTime(draft.clinicalAt)}{' '}
+                    <button type="button" disabled={readOnly || !showEditor} onClick={() => setClinicalInput(toClinicInputValue(draft.clinicalAt) ?? '')}>
+                      直す
                     </button>
-                  )}
-                  {(v.versionNumber >= 2 || v.voiding !== null) && (
-                    <button type="button" aria-expanded={versionsOf === v.recordId} onClick={() => setVersionsOf(versionsOf === v.recordId ? null : v.recordId)}>
-                      古い版を見る
-                    </button>
-                  )}
-                  <span className="spacer" />
-                  {canAct && (
-                    <button
-                      type="button"
-                      className="danger"
-                      onClick={() => {
-                        // AD-5：有効な追記があれば、取消の確かめを開かずに先に知らせる（最後はサーバーの 409 が止める）。
-                        const live = [
-                          ...v.addenda.filter((a) => a.voiding === null).map((a) => liveAddendumWho(staffName(a.author), 'finalized')),
-                          ...records.myAddendumDrafts.filter((d) => d.addendumOf.recordId === v.recordId).map(() => liveAddendumWho('あなた', 'draft')),
-                          ...records.otherAddendumDrafts.filter((o) => o.addendumOfRecordId === v.recordId).map((o) => liveAddendumWho(staffName(o.author), 'draft')),
-                        ]
-                        if (live.length > 0) {
-                          setAddendaBlock({ recordId: v.recordId, text: liveAddendaText(live) })
-                          return
-                        }
-                        setAddendaBlock(null)
-                        setVoidTarget({ version: v, index: i, requestId: newRequestId(), sending: false, error: null })
-                      }}
-                    >
-                      取消にする
-                    </button>
-                  )}
-                  {correctingThis && <span className="field-hint">訂正の下書きがあるため取消できません。取消すには、先に訂正の下書きを破棄してください</span>}
-                </div>
-                {addendaBlock?.recordId === v.recordId && (
-                  <div ref={addendaBlockRef} tabIndex={-1}>
-                    <Notice kind="warning">{addendaBlock.text}</Notice>
-                  </div>
+                  </>
+                ) : (
+                  <label>
+                    <span className="visually-hidden">診療の日時（日本時間）</span>
+                    <input type="datetime-local" value={clinicalInput} disabled={readOnly} onChange={(e) => setClinicalInput(e.target.value)} onBlur={() => void saveNow()} />
+                  </label>
                 )}
-                {versionsOf === v.recordId && <VersionsPanel recordId={v.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOf(null)} />}
-                <AddendaSection
-                  original={{ recordId: v.recordId, versionId: v.versionId, versionNumber: v.versionNumber, voided: v.voiding !== null, label: `記録${i + 1}` }}
-                  patient={patient}
-                  encounterId={encounterId}
-                  addenda={v.addenda}
-                  myDrafts={records.myAddendumDrafts.filter((d) => d.addendumOf.recordId === v.recordId).map((d) => ({ ...d, addendumOfVersionNumber: d.addendumOf.versionNumber }))}
-                  otherDraftAuthors={records.otherAddendumDrafts.filter((o) => o.addendumOfRecordId === v.recordId).map((o) => o.author)}
-                  canWrite={block === null && encounter.status !== 'cancelled'}
-                  onChanged={async () => {
-                    setAddendaBlock(null)
-                    await loadAll()
-                  }}
-                  onDirtyChange={addendaDirtyOf(v.recordId)}
-                />
-              </article>
-            )
-          })
-        )}
-        {!showEditor && started && block === null && (
-          <p>
-            <button type="button" onClick={startNewRecord}>
-              この受付に新しい記録を書く
-            </button>{' '}
-            確定した記録は書き換わりません。直すときは［訂正する］、別の患者に書いたときは［取消にする］を使います。
-          </p>
-        )}
-        {!rewriteAtTop && rewriteBlock}
-      </section>
+              </span>
+            </div>
+            {clinicalMessage !== null && <Notice kind="error">{clinicalMessage}</Notice>}
+            {outsideDate && (
+              <Notice kind="warning">
+                要対応：診療の日時（{formatDateOf(draft.clinicalAt)}）が受付の日（{formatDateOf(encounter.acceptedAt)}）と違います。このままでは確定できません。日付を確かめてください。
+              </Notice>
+            )}
 
+            {finalizedNotice !== null && <Notice kind="done">{finalizedNotice}</Notice>}
+            {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}
+            {message !== null && <Notice kind="error">{message}</Notice>}
+
+            {encounter.status === 'cancelled' || block?.kind === 'cancelled' ? (
+              <Notice kind="error">この受付は取り消されています。受付一覧を読み直してください。</Notice>
+            ) : !started ? (
+              <div>
+                <p>この受付はまだ「{statusLabels[encounter.status]}」です。患者を呼んだら［診察を始める］を押してください（受付の状態が「診察中」になります）。</p>
+                <button type="button" ref={startRef} className="primary" onClick={() => void doStart()}>
+                  診察を始める
+                </button>
+              </div>
+            ) : null}
+
+            {block?.kind === 'mismatch' && (
+              <Notice kind="error">この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。</Notice>
+            )}
+            {block?.kind === 'not-author' && <Notice kind="error">この下書きは別の利用者のものなので、保存・確定できません。</Notice>}
+            {records.otherDrafts.map((o) => (
+              <Notice key={o.recordId} kind="info">
+                この受付には、{staffName(o.author)} 医師の下書き（未確定）があります。中身は書いた医師だけが見られます。あなたが書くと、別の記録になります。
+              </Notice>
+            ))}
+
+            {rewriteInBar && rewritePanel}
+
+            {block?.kind === 'conflict' ? (
+              <ConflictView
+                server={block.server}
+                mine={form}
+                onUseMine={() => {
+                  const server = block.server
+                  setDraft(draftOf(server))
+                  setBlock(null)
+                  setMessage(null)
+                }}
+                onUseServer={() => {
+                  setBlock(null)
+                  setMessage(null)
+                  takeDraft(block.server, encounter.acceptedAt)
+                }}
+              />
+            ) : !showEditor ? null : (
+              <>
+              {draft.rewriteOf !== null && draft.versionNumber === 1 && (
+                <div ref={rewriteNoticeRef}>
+                  <Notice kind="info">
+                    取消した記録から写した文章です。この患者（{patient.name}）の診察の内容か確かめ、要るところを直してから確定してください。診療の日時は、写した元のまま（{formatDateTime(draft.clinicalAt)}）です。
+                  </Notice>
+                </div>
+              )}
+              <div className={[styles.soap, draft.recordId === null && allBlank(form) ? '' : 'soap-draft'].filter(Boolean).join(' ')}>
+                {soapFields.map((field, i) => (
+                  <SoapBox
+                    key={field}
+                    field={field}
+                    value={form[field]}
+                    readOnly={readOnly}
+                    inputRef={i === 0 ? firstFieldRef : undefined}
+                    onChange={(v) => setForm((f) => ({ ...f, [field]: v }))}
+                    onBlur={() => void saveNow()}
+                    changed={baseVersion !== undefined && baseVersion[field] !== form[field]}
+                  />
+                ))}
+              </div>
+              {isCorrection && (
+                <div className="correction-reason">
+                  <ReasonField id="correction-reason" label="訂正の理由*" value={reasonInput} onChange={(v) => setReasonInput(v)} />
+                  <p className="field-hint">訂正を確定するには理由が要ります（何を、なぜ直したか）</p>
+                  {baseVersion !== undefined && (
+                    <details className="base-version">
+                      <summary>元の版（第{baseVersion.versionNumber}版）を見る</summary>
+                      <p className="version-band">
+                        元の版（第{baseVersion.versionNumber}版。確定：{staffName(baseVersion.finalizedBy)} {formatDateTime(baseVersion.finalizedAt)}）。訂正を確定すると「訂正済み」になります
+                      </p>
+                      <SoapView soap={baseVersion} />
+                    </details>
+                  )}
+                </div>
+              )}
+              </>
+            )}
+
+
+            {block?.kind === 'unknown-finalize' && confirm === null && (
+              <Notice kind="warning">確定できたかどうか分かっていません。［確定されたか確かめる］を押してください。</Notice>
+            )}
+            {block?.kind === 'unknown-finalize' && confirm === null && unknownFinalize !== null && (
+              <p>
+                <button type="button" className="primary" onClick={() => setConfirm(unknownFinalize)}>
+                  確定されたか確かめる
+                </button>
+              </p>
+            )}
+
+            <section aria-labelledby="finalized-title">
+              <h3 id="finalized-title">この受付の確定した記録</h3>
+              {records.finalizedVersions.length === 0 ? (
+                <p>まだありません。</p>
+              ) : (
+                records.finalizedVersions.map((v, i) => {
+                  const correctingThis = draft.recordId === v.recordId
+                  const canAct = v.voiding === null && started && block === null && encounter.status !== 'cancelled' && draft.recordId === null
+                  return (
+                    <article key={v.versionId} className={v.voiding !== null ? 'finalized-record voided' : 'finalized-record'} data-record-id={v.recordId}>
+                      <h4>
+                        記録{i + 1}　
+                        {v.voiding !== null
+                          ? `取消（取消：${staffName(v.voiding.voidedBy)} ${formatDateTime(v.voiding.voidedAt)}　理由：${v.voiding.reason}）`
+                          : `${v.versionNumber >= 2 ? '訂正あり' : '確定'}（第${v.versionNumber}版。確定：${staffName(v.finalizedBy)} ${formatDateTime(v.finalizedAt)}）`}
+                        {v.rewriteOf !== null && '　書き直し（取消した記録から写した）'}　診療の日時 {formatDateTime(v.clinicalAt)}
+                        {liveAddendaBadge(v.addenda) !== null && `　${liveAddendaBadge(v.addenda)}`}
+                      </h4>
+                      {v.voiding !== null ? <VoidedContent voiding={v.voiding} soap={v} /> : <SoapView soap={v} />}
+                      {correctingThis && <p className="field-hint">この記録の訂正の下書きを、上で書いています。</p>}
+                      <div className="form-actions">
+                        {canAct && (
+                          <button type="button" disabled={correcting} onClick={() => void doStartCorrection(v)}>
+                            訂正する
+                          </button>
+                        )}
+                        {(v.versionNumber >= 2 || v.voiding !== null) && (
+                          <button type="button" aria-expanded={versionsOf === v.recordId} onClick={() => setVersionsOf(versionsOf === v.recordId ? null : v.recordId)}>
+                            古い版を見る
+                          </button>
+                        )}
+                        <span className="spacer" />
+                        {canAct && (
+                          <button
+                            type="button"
+                            className="danger"
+                            onClick={() => {
+                              // AD-5：有効な追記があれば、取消の確かめを開かずに先に知らせる（最後はサーバーの 409 が止める）。
+                              const live = [
+                                ...v.addenda.filter((a) => a.voiding === null).map((a) => liveAddendumWho(staffName(a.author), 'finalized')),
+                                ...records.myAddendumDrafts.filter((d) => d.addendumOf.recordId === v.recordId).map(() => liveAddendumWho('あなた', 'draft')),
+                                ...records.otherAddendumDrafts.filter((o) => o.addendumOfRecordId === v.recordId).map((o) => liveAddendumWho(staffName(o.author), 'draft')),
+                              ]
+                              if (live.length > 0) {
+                                setAddendaBlock({ recordId: v.recordId, text: liveAddendaText(live) })
+                                return
+                              }
+                              setAddendaBlock(null)
+                              setVoidTarget({ version: v, index: i, requestId: newRequestId(), sending: false, error: null })
+                            }}
+                          >
+                            取消にする
+                          </button>
+                        )}
+                        {correctingThis && <span className="field-hint">訂正の下書きがあるため取消できません。取消すには、先に訂正の下書きを破棄してください</span>}
+                      </div>
+                      {addendaBlock?.recordId === v.recordId && (
+                        <div ref={addendaBlockRef} tabIndex={-1}>
+                          <Notice kind="warning">{addendaBlock.text}</Notice>
+                        </div>
+                      )}
+                      {versionsOf === v.recordId && <VersionsPanel recordId={v.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOf(null)} />}
+                      <AddendaSection
+                        original={{ recordId: v.recordId, versionId: v.versionId, versionNumber: v.versionNumber, voided: v.voiding !== null, label: `記録${i + 1}` }}
+                        patient={patient}
+                        encounterId={encounterId}
+                        addenda={v.addenda}
+                        myDrafts={records.myAddendumDrafts.filter((d) => d.addendumOf.recordId === v.recordId).map((d) => ({ ...d, addendumOfVersionNumber: d.addendumOf.versionNumber }))}
+                        otherDraftAuthors={records.otherAddendumDrafts.filter((o) => o.addendumOfRecordId === v.recordId).map((o) => o.author)}
+                        canWrite={block === null && encounter.status !== 'cancelled'}
+                        onChanged={async () => {
+                          setAddendaBlock(null)
+                          await loadAll()
+                        }}
+                        onDirtyChange={addendaDirtyOf(v.recordId)}
+                      />
+                    </article>
+                  )
+                })
+              )}
+              {!showEditor && started && block === null && (
+                <p>
+                  <button type="button" onClick={startNewRecord}>
+                    この受付に新しい記録を書く
+                  </button>{' '}
+                  確定した記録は書き換わりません。直すときは［訂正する］、別の患者に書いたときは［取消にする］を使います。
+                </p>
+              )}
+              {!rewriteInBar && rewriteBlock}
+            </section>
+
+          </section>
+
+          {ordersPane(orderItems)}
+        </div>
       </div>
 
-      {canPrescribe && (
-        <div role="tabpanel" id="exam-panel-prescription" aria-labelledby="exam-tab-prescription" hidden={tab !== 'prescription'}>
-          <PrescriptionPanel
-            encounterId={encounterId}
-            patient={patient}
-            encounterStatus={encounter.status}
-            allergyText={allergyText}
-            onRereadAllergy={() => onRereadAllergy?.()}
-            onSummary={setRxSummary}
-            onDirtyChange={setRxDirty}
-            registerFlush={registerRxFlush}
-          />
-        </div>
-      )}
-
-      {canPrescribe && (
-        <div role="tabpanel" id="exam-panel-disease" aria-labelledby="exam-tab-disease" hidden={tab !== 'disease'}>
-          <DiseasePanel
-            encounterId={encounterId}
-            patient={patient}
-            encounterStatus={encounter.status}
-            serviceDate={encounter.serviceDate}
-            encounterLine={encounterLine}
-            accessReason={accessReason}
-            onSummary={setDxSummary}
-            onDirtyChange={setDxDirty}
-          />
-        </div>
-      )}
-
-      {canPrescribe && (
-        <div role="tabpanel" id="exam-panel-lab" aria-labelledby="exam-tab-lab" hidden={tab !== 'lab'}>
-          <LabOrderPanel
-            encounterId={encounterId}
-            patient={patient}
-            encounterStatus={encounter.status}
-            serviceDate={encounter.serviceDate}
-            encounterLine={encounterLine}
-            onSummary={setLabSummary}
-            onDirtyChange={setLabDirty}
-            registerFlush={registerLabFlush}
-            reloadToken={labReload}
-          />
-        </div>
-      )}
+      {/*
+        確定の帯（X.確定の帯）：左の組に保存の操作、伸びる空きを挟んで右の組に確定の操作（UI-2-6、visual-design.md 6節の入力の型）。
+        確定できない理由は、どの組み合わせでも1つの文だけを出し、2つの組の間で2行までに折り返す（帯を2段に折らず、帯の高さを変えない）。確定のボタンは状態によらず右端に留める（P-11。PR #779 の画面の必須2）。
+      */}
+      <footer className={styles.bar}>
+        {showEditor && (
+          <>
+            <div className={styles.barSave}>
+              <button type="button" disabled={readOnly || !dirty} onClick={() => void saveNow()}>
+                下書きを保存する
+              </button>
+              <span role="status" className="save-state">
+                {save.kind === 'saving' && '保存しています…'}
+                {save.kind !== 'saving' && save.kind !== 'failed' && dirty && '保存していない変更があります'}
+                {save.kind === 'saved' && !dirty && `保存しました（${formatTime(save.at)}）`}
+                {save.kind === 'failed' && save.message}
+              </span>
+              {rewriteInBar && rewriteEntryButton}
+              {draft.recordId !== null && (
+                <button type="button" disabled={block !== null || confirm !== null} onClick={() => setDiscardOpen({ sending: false, error: null })}>
+                  下書きを破棄する
+                </button>
+              )}
+            </div>
+            <div className={styles.barReasons}>
+              {finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
+            </div>
+            <div className={styles.barFinalize}>
+              {labDrafts > 0 && started && block === null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectTab('lab')
+                    document.getElementById('exam-tab-lab')?.focus()
+                  }}
+                >
+                  検査の面を開く
+                </button>
+              )}
+              <button type="button" className="primary" disabled={readOnly || !canFinalize || finalizeBlockedReason !== null} onClick={() => void openConfirm()}>
+                {isCorrection ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
+              </button>
+            </div>
+          </>
+        )}
+      </footer>
 
       {confirm !== null && (
         <Dialog title={confirm.versionNumber > 1 ? '訂正を確定する' : '記録を確定する'} onCancel={confirm.phase === 'sending' ? undefined : () => setConfirm(null)}>
@@ -1343,11 +1474,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           onCancel={() => setDiscardOpen(null)}
           onSubmit={(reason) => void sendDiscard(reason)}
         />
-      )}
-      {block?.kind === 'unknown-finalize' && confirm === null && unknownFinalize !== null && (
-        <button type="button" className="primary" onClick={() => setConfirm(unknownFinalize)}>
-          確定されたか確かめる
-        </button>
       )}
     </section>
   )

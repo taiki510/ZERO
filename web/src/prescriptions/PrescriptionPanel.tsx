@@ -7,7 +7,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Dialog, Notice, PatientNumber } from '../ui'
+import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
 import { formatTime, statusLabels } from '../reception/format'
 import type { EncounterStatus } from '../reception/api'
 import {
@@ -180,8 +180,8 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
-const tokyoDate = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' })
-const formatDate = (iso: string) => tokyoDate.format(new Date(iso))
+// 日付の書式は ui/format.ts に寄せる（#666。#724 の推奨4）。
+const formatDate = (iso: string) => formatDateOf(iso)
 
 const mismatchText = 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
 
@@ -623,7 +623,7 @@ export function PrescriptionPanel({ encounterId, patient, encounterStatus, aller
       {panelBlock !== null && <Notice kind="error">{panelBlock}</Notice>}
       {message !== null && <Notice kind="error">{message}</Notice>}
       {finished && <Notice kind="info">記録を確定した後の受付には処方を足せません（受付の状態を戻す操作はまだありません）。</Notice>}
-      {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。処方を書くには、［記録］のタブで［診察を始める］を押してください。</p>}
+      {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。処方を書くには、記録の面で［診察を始める］を押してください。</p>}
       {data.otherDrafts.map((o) => (
         <Notice key={o.prescriptionId} kind="info">
           この受付には、{staffName(o.author)} 医師の処方の下書き（未確定）があります。中身は書いた医師だけが見られます。この下書きが確定か破棄されるまで、記録を確定できません。

@@ -135,14 +135,29 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/**
+ * 記録の確定の操作（確定の帯の［内容を確かめて確定する］）。#666 で記録の面と指示の面を同時に出すようにしたので、
+ * 指示の面（処方・検査）の下書きのカードにある同じ名前のボタンと分ける。
+ */
+const recordFinalizeButton = () => {
+  const found = screen.getAllByRole('button', { name: '内容を確かめて確定する' }).filter((b) => b.closest('[aria-label="今回の指示"]') === null)
+  expect(found).toHaveLength(1)
+  return found[0]!
+}
+
 describe('画面X の検査のタブと記録の確定（lab-orders-ui.md 2.1・4.8節。REQ-410）', () => {
-  it('2.1・4.8：タブの名前に下書き・確定・本日の数を出し、処方と検査の両方の下書きがあると、記録の確定を押せず、2行の理由と［検査の面を開く］を出す', async () => {
+  it('2.1・4.8：タブの名前に下書き・確定・本日の数を出し、処方と検査の両方の下書きがあると、記録の確定を押せず、両方の数を1つの文にまとめた理由と［検査の面を開く］を出す（PR #779 の画面の再確認の必須1：帯の高さを変えない）', async () => {
     fakeServer({ rxDrafts: 1, labLists: [() => labList({ otherDrafts: [{ labOrderId: 'lo-3', author: other }], due: [{ ...labFinalized, labOrderId: 'lo-1', versionId: 'lv-1', orderEncounterId: 'e-old', orderedOn: '2026-11-06' }] })] })
     await openExam()
+    // 他の医師の下書きがあることは、検査のタブの名前で出す（帯の理由の文には書き手を入れない）
     expect(await screen.findByRole('tab', { name: '検査（下書き 1（うち他の医師 1）・確定 0・本日 1）' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: '内容を確かめて確定する' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByText(/処方の下書きが 1 件あります/)).toBeTruthy()
-    expect(screen.getByText('検査の指示の下書きが 1 件あります（うち 架空 二郎 医師の下書き 1 件）。検査の指示を確定するか破棄してから、記録を確定してください')).toBeTruthy()
+    expect(recordFinalizeButton().hasAttribute('disabled')).toBe(true)
+    // 確定の帯は、記録の確定のボタンから辿る。処方のタブが開いていて、処方の下書きの札にも［下書きを保存する］があるので、その文字では帯を1つに選べない
+    const bar = recordFinalizeButton().closest('footer')!
+    expect(bar).not.toBeNull()
+    expect(within(bar).getByText('先に、処方 1 件・検査 1 件の下書きを確定か破棄してください')).toBeTruthy()
+    // 理由の文は1つだけ（処方・検査で2行に分けない）
+    expect(bar.querySelectorAll('.field-hint')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: '検査の面を開く' }))
     expect(screen.getByRole('tab', { name: /^検査/ }).getAttribute('aria-selected')).toBe('true')
   })
@@ -154,19 +169,20 @@ describe('画面X の検査のタブと記録の確定（lab-orders-ui.md 2.1・
     })
     await openExam()
     await screen.findByRole('tab', { name: '検査（下書き 0・確定 0）' })
-    fireEvent.click(screen.getByRole('button', { name: '内容を確かめて確定する' }))
+    fireEvent.click(recordFinalizeButton())
     const dialog = await screen.findByRole('dialog', { name: '記録を確定する' })
     expect(dialog.textContent).toContain('この受付の検査の指示：なし。記録を確定すると、この受付に検査の指示を足せなくなります。')
     fireEvent.click(within(dialog).getByRole('button', { name: '確定する' }))
-    expect(await screen.findByText(/検査の指示の下書きが 1 件あります（うち 架空 二郎 医師の下書き 1 件）/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: '内容を確かめて確定する' }).hasAttribute('disabled')).toBe(true)
+    expect(await screen.findByText('先に、検査の指示の下書き 1 件を確定か破棄してください')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: '検査（下書き 1（うち他の医師 1）・確定 0）' })).toBeTruthy()
+    expect(recordFinalizeButton().hasAttribute('disabled')).toBe(true)
   })
 
   it('4.8：画面X2 に、この受付の確定した検査の指示の数と検査の日の種類を出す', async () => {
     fakeServer({ labLists: [() => labList({ finalized: [labFinalized] })] })
     await openExam()
     await screen.findByRole('tab', { name: '検査（下書き 0・確定 1）' })
-    fireEvent.click(screen.getByRole('button', { name: '内容を確かめて確定する' }))
+    fireEvent.click(recordFinalizeButton())
     const dialog = await screen.findByRole('dialog', { name: '記録を確定する' })
     await act(async () => undefined)
     expect(dialog.textContent).toContain('この受付の検査の指示：確定 1 件（次回の受診時 1）。記録を確定すると、この受付に検査の指示を足せなくなります。')

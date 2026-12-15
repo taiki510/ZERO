@@ -192,6 +192,8 @@ async function openExamOf(name: RegExp) {
   fireEvent.click(await screen.findByRole('row', { name }))
   fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '診察画面を開く' }))
   await screen.findByRole('heading', { name: /診察　対象：患者ID/ })
+  // #666：既往歴・他院の処方薬（節K2）は、診察画面の参照の面の［病名・既往歴］のタブに移した（experience-design.md 5.2）。タブを選んでから見る
+  fireEvent.click(within(screen.getByRole('tablist', { name: '参照の面' })).getByRole('tab', { name: /^病名・既往歴/ }))
 }
 
 /** Bの帯2・節K1 にBのアレルギー（あり。架空薬C）が出ていて、Aの「なし（確認済み）」が出ていない。 */

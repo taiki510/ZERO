@@ -326,7 +326,7 @@ describe('K2：作業の詳細を開く（12.5。患者の取り違えの守り�
     renderWorkspace(nurse, 'p-1')
     expect((await screen.findAllByText(/架空\s太郎/)).length).toBeGreaterThan(0) // 本体の患者（太郎）を開いている（帯2と画面Cの両方に出る）
     await openList()
-    expect(screen.getByText(/架空\s太郎/)).toBeTruthy() // 一覧は患者に結び付かない画面なので、閉じない（12.2）
+    expect(within(screen.getByRole('region', { name: '開いている患者' })).getByText(/架空\s太郎/)).toBeTruthy() // 一覧は患者に結び付かない画面なので、閉じない（12.2）。#666：左の列の患者の組の見出しにも氏名が出るので、帯2の中で確かめる
     await openTask(/P-0002/)
     expect(screen.queryByText(/架空\s太郎/)).toBeNull() // 食い違う患者を並べない
     expect(screen.getByText('患者を開いていません')).toBeTruthy()

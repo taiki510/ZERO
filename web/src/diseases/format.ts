@@ -1,4 +1,5 @@
 // 病名の画面の文字（docs/specs/diseases-ui.md 4節）と、表示名の見込み・重なりの判定（5.1節）。
+import { formatDateTime } from '../ui/format'
 import type { ChangeKind, DiseaseAvailability, DiseaseVersion, ModifierPosition, Outcome } from './api'
 
 /** 転帰の言葉（4.3節。レセプトの転帰の言葉に合わせた【推測：P-09】）。 */
@@ -19,12 +20,9 @@ export function formatDay(day: string | null): string {
   return day === null ? '' : day.replaceAll('-', '/')
 }
 
-const tokyo = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
-
-/** 確定日時（YYYY/MM/DD HH:mm）。 */
+/** 確定日時（YYYY/MM/DD HH:mm、日本時間）。書式は ui/format.ts に寄せる（#666。#724 の推奨4）。 */
 export function formatAt(iso: string): string {
-  const parts = Object.fromEntries(tokyo.formatToParts(new Date(iso)).map((p) => [p.type, p.value]))
-  return `${parts.year}/${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`
+  return formatDateTime(iso)
 }
 
 /** 前後の空白を除く（サーバーの string.Trim() と同じく、全角の空白も除く）。 */

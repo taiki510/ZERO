@@ -54,3 +54,25 @@
   outline: var(--zero-focus-width) solid var(--zero-color-focus);
   outline-offset: calc(-1 * var(--zero-focus-width));
 }
+
+/*
+ * 枠の高さいっぱいに広げ、タブの列を留めて中身だけをスクロールさせる（画面の中の面。#666）。
+ * 中身の区画は position: relative にし、絶対配置の子（読み上げだけの .visually-hidden など）を区画の中でスクロール・切り取りさせる
+ * （基準が区画の外にあると、文書の高さを押し広げてページ全体がスクロールする。V-07）。
+ */
+.fill {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+.fill > .panel {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+}
+
+.panel[hidden] {
+  display: none;
+}
