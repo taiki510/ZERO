@@ -27,6 +27,7 @@ public static class PatientsModule
             options => options.UseSnakeCaseNamingConvention());
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<PatientQueries>();
+        services.AddPatientRegistrar(); // 登録の公開の口（#91。HTTP の登録もここを通る）
         services.AddScoped<IPatientDirectory, PatientDirectory>();
         services.AddScoped<IStandardApiPatientReads, StandardApiPatientReads>();
         services.AddScoped<IPatientIdentityMatching, PatientIdentityMatching>(); // 検査結果の照合（#533、lab-results-import.md 6.2・6.3）

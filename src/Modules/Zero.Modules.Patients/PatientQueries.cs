@@ -4,8 +4,11 @@ using Zero.Modules.Access;
 
 namespace Zero.Modules.Patients;
 
-/// <summary>今の版・識別情報の行・印の読み出し（docs/specs/patients.md 4.8・5.3節）。作業の単位のトランザクションの中で呼ぶ。</summary>
-internal sealed class PatientQueries(PatientsDbContext db, IStaffDirectory staffDirectory, TimeProvider clock)
+/// <summary>
+/// 登録の口が使う読み（DbContext だけで閉じる。職員の名簿 IStaffDirectory を要らない。synthetic-patients.md 4節）。
+/// 作業の単位のトランザクションの中で呼ぶ。
+/// </summary>
+internal class PatientCoreQueries(PatientsDbContext db, TimeProvider clock)
 {
     public PatientsDbContext Db => db;
 
@@ -15,22 +18,32 @@ internal sealed class PatientQueries(PatientsDbContext db, IStaffDirectory staff
     public IQueryable<DemographicsVersionRow> Current =>
         db.Versions.AsNoTracking().Where(v => !db.Versions.Any(n => n.PatientId == v.PatientId && n.Version > v.Version));
 
-    /// <summary>有効な印（組ごとに最も新しい回で、外した記録のないもの）。</summary>
-    public IQueryable<IdentityLinkRow> ActiveLinks =>
-        db.IdentityLinks.AsNoTracking().Where(l =>
-            !db.IdentityLinks.Any(n => n.PatientLow == l.PatientLow && n.PatientHigh == l.PatientHigh && n.Generation > l.Generation)
-            && !db.IdentityLinkRemovals.Any(r => r.LinkId == l.Id));
-
-    public Task<PatientRow?> FindPatientAsync(PatientId id, CancellationToken ct) =>
-        db.Patients.AsNoTracking().SingleOrDefaultAsync(p => p.Id == id, ct);
-
-    public Task<DemographicsVersionRow?> CurrentOfAsync(PatientId id, CancellationToken ct) =>
-        db.Versions.AsNoTracking().Where(v => v.PatientId == id).OrderByDescending(v => v.Version).FirstOrDefaultAsync(ct);
-
     public static Demographics ToDemographics(DemographicsVersionRow v)
     {
         return new Demographics(v.Name, v.NameKana, v.NameKanaKey, v.BirthDate, SexCodes.Parse(v.Sex), v.PostalCode, v.Address, v.Phone);
     }
+
+    /// <summary>読みの鍵と生年月日が一致する、今の版の患者（登録の重複の候補。5.1節）。</summary>
+    public Task<List<PatientId>> CandidatesAsync(string kanaKey, DateOnly birthDate, PatientId? exclude, CancellationToken ct) =>
+        Current.Where(v => v.NameKanaKey == kanaKey && v.BirthDate == birthDate && (exclude == null || v.PatientId != exclude))
+            .OrderBy(v => v.PatientId).Select(v => v.PatientId).ToListAsync(ct);
+}
+
+/// <summary>今の版・識別情報の行・印の読み出し（docs/specs/patients.md 4.8・5.3節）。作業の単位のトランザクションの中で呼ぶ。</summary>
+internal sealed class PatientQueries(PatientsDbContext context, IStaffDirectory staffDirectory, TimeProvider clock) : PatientCoreQueries(context, clock)
+{
+
+    /// <summary>有効な印（組ごとに最も新しい回で、外した記録のないもの）。</summary>
+    public IQueryable<IdentityLinkRow> ActiveLinks =>
+        Db.IdentityLinks.AsNoTracking().Where(l =>
+            !Db.IdentityLinks.Any(n => n.PatientLow == l.PatientLow && n.PatientHigh == l.PatientHigh && n.Generation > l.Generation)
+            && !Db.IdentityLinkRemovals.Any(r => r.LinkId == l.Id));
+
+    public Task<PatientRow?> FindPatientAsync(PatientId id, CancellationToken ct) =>
+        Db.Patients.AsNoTracking().SingleOrDefaultAsync(p => p.Id == id, ct);
+
+    public Task<DemographicsVersionRow?> CurrentOfAsync(PatientId id, CancellationToken ct) =>
+        Db.Versions.AsNoTracking().Where(v => v.PatientId == id).OrderByDescending(v => v.Version).FirstOrDefaultAsync(ct);
 
     /// <summary>
     /// 識別情報の行（番号・氏名・カナ・生年月日・年齢・性別・同じ読みの印・有効な印の有無）を、患者ごとに作る。
@@ -46,7 +59,7 @@ internal sealed class PatientQueries(PatientsDbContext db, IStaffDirectory staff
         }
 
         var rows = await (from v in Current
-                          join p in db.Patients.AsNoTracking() on v.PatientId equals p.Id
+                          join p in Db.Patients.AsNoTracking() on v.PatientId equals p.Id
                           where ids.Contains(v.PatientId)
                           select new { Version = v, p.PatientNumber }).ToListAsync(ct);
         var keys = rows.Select(r => r.Version.NameKanaKey).Distinct().ToList();
@@ -106,10 +119,6 @@ internal sealed class PatientQueries(PatientsDbContext db, IStaffDirectory staff
         return id => new StaffRef(id.Value, names.TryGetValue(id, out var name) ? name : null);
     }
 
-    /// <summary>読みの鍵と生年月日が一致する、今の版の患者（登録の重複の候補。5.1節）。</summary>
-    public Task<List<PatientId>> CandidatesAsync(string kanaKey, DateOnly birthDate, PatientId? exclude, CancellationToken ct) =>
-        Current.Where(v => v.NameKanaKey == kanaKey && v.BirthDate == birthDate && (exclude == null || v.PatientId != exclude))
-            .OrderBy(v => v.PatientId).Select(v => v.PatientId).ToListAsync(ct);
 }
 
 /// <summary>識別情報の行（検索の結果・候補・一覧で共通。docs/specs/patients.md 5.3節）。</summary>

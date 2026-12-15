@@ -252,6 +252,26 @@ public static class AccessModule
         await unitOfWork.CommitAsync(cancellationToken);
         return rows.ToDictionary(r => r.LoginId.ToString(), r => r.Id, StringComparer.Ordinal);
     }
+
+    /// <summary>
+    /// 開発・試験の構成でだけ使う：利用者IDから、利用者IDと職員IDを引く（架空患者データの生成器が、登録した職員と監査の操作者を決めるため。#91）。
+    /// いなければ null。所有者の接続で動く。internal（Zero.Api にだけ見せる）。
+    /// </summary>
+    internal static async Task<(UserId User, StaffId Staff)?> FindUserAndStaffByLoginIdAsync(string ownerConnectionString, TenantId tenant, string loginId, CancellationToken cancellationToken = default)
+    {
+        await using var services = AccessOperator.OwnerServices(ownerConnectionString);
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        var rows = await db.Staff.AsNoTracking()
+            .Join(db.Users.AsNoTracking(), s => s.UserId, u => u.Id, (s, u) => new { u.LoginId, UserId = u.Id, StaffId = s.Id })
+            .ToListAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+        var row = rows.FirstOrDefault(r => string.Equals(r.LoginId.ToString(), loginId, StringComparison.Ordinal));
+        return row is null ? null : (row.UserId, row.StaffId);
+    }
 }
 
 /// <summary>
