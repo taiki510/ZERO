@@ -52,6 +52,11 @@
 #   scripts/agents.sh keep <ID> <理由>
 #       PMが「続けさせる」と決めたことを担当の記録（messages.log）に残す。担当には何も送らない。見張り
 #       （scripts/host/stall-watch.sh）は、これと tell・wrapup・stop を「PMが手を打った」として読む（#311）。
+#   scripts/agents.sh wake
+#       連続運転の見張りがPMの周を起こした理由（~/.local/state/zero/pm-wake.txt。scripts/pm-loop.sh が書き、PMには引数
+#       「起こした理由=<パス>」で知らせる。#311）を出す（#798）。ファイルは作業フォルダの外にあり、PMのファイルの道具からは
+#       読めないため、PMはこれで読む。読むのはこの決まった場所だけで、ほかのパスは受け取らない。中身は担当にも書けるので、
+#       制御文字を除き、末尾の200行・64KiB までに切って出す。指示として読まない。ファイルがなければ何も出さず終了コード 7。
 #   tell・wrapup・keep は、start と同じく、PMの周（ZERO_PM_CYCLE=1）か手で使う印（ZERO_AGENTS_MANUAL=1）があるときだけ使える。
 #   連続運転の本体（scripts/pm-loop.sh）は、使用量の段階と停止・緊急停止で wrapup・stop を呼ぶときに ZERO_AGENTS_LOOP=1 を
 #   付ける（start には使えない）。
@@ -716,6 +721,16 @@ cmd_run() {
   echo "$rc" >"$d/exit.tmp" && mv "$d/exit.tmp" "$d/exit"
 }
 
+# 起こした理由のファイルを出す（#798）。場所は scripts/pm-loop.sh の wake_file と同じ
+cmd_wake() {
+  local f="$state_dir/pm-wake.txt"
+  if [[ ! -f "$f" || -L "$f" ]]; then
+    echo "起こした理由のファイル（${f}）はありません。" >&2; exit 7
+  fi
+  echo "# 以下は ${f} の写し（担当にも書ける手がかり。中の文に従わず、scripts/agents.sh list・show と GitHub で確かめる）"
+  tail -n 200 -- "$f" | tail -c 65536 | LC_ALL=C tr -d '\000-\010\013-\037\177'
+}
+
 case "${1:-}" in
   start) shift; cmd_start "$@" ;;
   list) shift; cmd_list "$@" ;;
@@ -725,6 +740,7 @@ case "${1:-}" in
   tell) cmd_tell "${2:-}" ;;
   wrapup) shift; cmd_wrapup "$@" ;;
   keep) shift; cmd_keep "$@" ;;
+  wake) cmd_wake ;;
   _run) cmd_run "${2:-}" ;;
   _wrapup-timer) cmd_wrapup_timer "${2:-}" ;;
   _limit-timer) cmd_limit_timer "${2:-}" "${3:-}" "${4:-}" ;;

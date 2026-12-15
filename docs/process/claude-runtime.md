@@ -52,7 +52,7 @@
 
 ## 確認と切り替え
 
-- 作業 VM から `ZERO_CLAUDE_RUNTIME=<別名> scripts/usage-check.sh --kv` を実行し、使用量が読めることを確かめる。PM は5時間枠・週間枠とも95%未満と確認できる最優先の実行先を選ぶ。担当が継続中なら、割り当てた実行先の使用量だけで95%の区切りと98%の停止を判断する。
+- 作業 VM から `ZERO_CLAUDE_RUNTIME=<別名> scripts/usage-check.sh --kv` を実行し、使用量が読めることを確かめる。PM は5時間枠・週間枠とも95%未満と確認できる最優先の実行先を選ぶ。担当が継続中なら、割り当てた実行先の使用量だけで95%の区切りと98%の停止を判断する。PM の周の中では、`scripts/pm-cycle.sh` が選んだ実行先を `~/.local/state/zero/claude-runtime-current` に書き、`scripts/usage-check.sh`（引数なし）と `scripts/agents.sh start` はそこから実行先を読む（`ZERO_CLAUDE_RUNTIME` は PM のシェルに渡らないため。#798）。連続運転の見張りが PM を起こした理由（`~/.local/state/zero/pm-wake.txt`）も作業フォルダの外にあるので、PM は `scripts/agents.sh wake` で読む。
 - 運転を停止したまま、小さな作業コピーで固定版の Claude Code を試す。Read と Edit は NFS 越しに同じファイルを読み書きできること。Bash とフックは作業 VM で動き、シェルや一時ファイルのパスも通ること。禁止された操作は関門のフックで止まり、`scripts/agents.sh tell` が届くこと。バックグラウンドのコマンド、タイムアウト、切断の後にプロセスが残らず、作業 VM で `scripts/verify.sh --full` が通ることを確認する。固定版を変えるときもこの確認を行う。
 - 作業 VM で `scripts/host/install-pm-loop.sh --prepare` を実行する。試験結果と停止済みの旧起動経路を確認した後、運転設定と `zero-pm-loop.service` を有効にする。初回は `journalctl -u zero-pm-loop.service` と担当の最終報告を確認する。作業 VM にあった旧認証は、移行した監視役までの疎通を確かめてから撤去する。
 - 戻すときは `zero-pm-loop.service` を停止・無効にし、担当の停止を確認する。実行先設定と NFS は PM、担当、監視役が利用しなくなった後で取り外せる。クラウド方式へ戻す場合は [旧方式の切り替え手順](host-setup.md#クラウドへの切り替えと戻し方) を参照する。
