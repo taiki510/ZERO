@@ -27,6 +27,13 @@ public sealed class TestDatabase : IAsyncDisposable
     public const string OwnerPassword = "zero_owner_dev";
     public const string AppPassword = "zero_app_dev";
 
+    /// <summary>
+    /// 試験の接続の1文の待ち（秒）。Npgsql の既定は30秒で、CI のランナーが混んで（16件の同時実行に、ほかの CI の同時実行が重なる）
+    /// 読み取りだけの検査（information_schema の読み取りなど）が約32秒で時間切れになった（#706）。待ちを延ばすだけで、
+    /// 確かめる中身（期待値）は変えない。サーバー側の lock_timeout（UnitOfWork、5秒）は別で、これでは変わらない。
+    /// </summary>
+    internal const int LoadedRunnerCommandTimeoutSeconds = 120;
+
     private const string DefaultServer = "Host=localhost;Port=55432;Username=zero;Password=zero_dev";
 
     /// <summary>接続先が開発用・CI用でないときに、ロールの書き換えを明示して許す環境変数。値が "1" のときだけ許す。</summary>
@@ -124,7 +131,7 @@ public sealed class TestDatabase : IAsyncDisposable
         await ExecuteOnMaintenanceDatabaseAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
 
     private static string AdminConnectionStringFor(string databaseName) =>
-        new NpgsqlConnectionStringBuilder(ServerConnectionString) { Database = databaseName }.ConnectionString;
+        new NpgsqlConnectionStringBuilder(ServerConnectionString) { Database = databaseName, CommandTimeout = LoadedRunnerCommandTimeoutSeconds }.ConnectionString;
 
     /// <summary>
     /// テストの準備はサーバー全体のロール（zero_owner・zero_app_login）のパスワードと所属を書き換える。接続先が開発用・CI用
@@ -164,7 +171,7 @@ public sealed class TestDatabase : IAsyncDisposable
 
     private static async Task ExecuteOnMaintenanceDatabaseAsync(string sql)
     {
-        var builder = new NpgsqlConnectionStringBuilder(ServerConnectionString) { Database = "postgres" };
+        var builder = new NpgsqlConnectionStringBuilder(ServerConnectionString) { Database = "postgres", CommandTimeout = LoadedRunnerCommandTimeoutSeconds };
         await using var connection = new NpgsqlConnection(builder.ConnectionString);
         await connection.OpenAsync();
 #pragma warning disable CA2100 // DB名はこのクラスが生成したGUIDだけから作るので、外部入力は入らない
