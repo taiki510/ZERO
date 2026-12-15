@@ -32,8 +32,6 @@ internal static partial class LabResultsEndpoints
     /// <summary>取り込みの本文の上限（ファイルの 1 MiB と multipart の分。3.2）。</summary>
     private const int MaxUploadBodyBytes = LabResultFileLimits.MaxFileBytes + (64 * 1024);
 
-    private const int MaxReasonLength = 500;
-
     private const string FormatName = "zero-fictional-v1";
 
     public static void Map(IEndpointRouteBuilder api)
@@ -97,13 +95,13 @@ internal static partial class LabResultsEndpoints
             return null;
         }
 
-        if (reason.Length > MaxReasonLength || reason.Any(c => char.IsControl(c) && c is not ('\n' or '\t' or '\r')))
+        if (!LabTextRules.IsValidReasonText(reason))
         {
             input.Errors["reason"] = [message];
             return null;
         }
 
-        return string.IsNullOrWhiteSpace(reason.Replace('　', ' ')) ? null : reason;
+        return LabTextRules.IsBlankReason(reason) ? null : reason;
     }
 
     private static async Task<Func<Guid, object>> StaffRefsAsync(IStaffDirectory staff, IEnumerable<Guid> ids, CancellationToken ct)
@@ -317,25 +315,8 @@ internal static partial class LabResultsEndpoints
             : new Upload(file, fileName, requestId, 0, null);
     }
 
-    /// <summary>職員が選んだファイルの名前（1〜255文字。制御文字・見えない・向きを変える文字・行と段落の区切りを拒む。5.2）。</summary>
-    private static bool IsValidFileName(string? name)
-    {
-        if (string.IsNullOrEmpty(name) || name.Length > 255)
-        {
-            return false;
-        }
-
-        foreach (var rune in name.EnumerateRunes())
-        {
-            if (Rune.IsControl(rune)
-                || Rune.GetUnicodeCategory(rune) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    /// <summary>職員が選んだファイルの名前（5.2）。書き出しの取り込みと同じ関数（tenant-export.md 20.5 の (V)）。</summary>
+    private static bool IsValidFileName(string? name) => LabTextRules.IsValidFileName(name);
 
     private static async Task<IResult> ImportAsync(
         HttpContext context, LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder, IPatientIdentityMatching patients, IEncounterProgress progress,
@@ -580,7 +561,7 @@ internal static partial class LabResultsEndpoints
     private static string? ReadSourceName(RequestBody input)
     {
         var name = input.String("name", "検査会社の名前を60文字以内で入れてください");
-        if (name is null || name.Trim().Length == 0 || name.Length > 60 || name.Any(char.IsControl))
+        if (name is null || !LabTextRules.IsValidSourceName(name))
         {
             input.Errors["name"] = ["検査会社の名前を60文字以内で入れてください"];
             return null;

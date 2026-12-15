@@ -4,7 +4,8 @@
 # 以前の定時起動（zero-pm-cycle.timer）が残っていれば、止めて無効にし、設定ファイルを消す。
 # 何度実行してもよい（設定を書き直して読み込み直す。動いているサービスは止めない）。
 #
-# 使い方：~/ZERO/scripts/host/install-pm-loop.sh
+# 使い方：~/ZERO/scripts/host/install-pm-loop.sh [--prepare]
+# --prepare はサービスを登録するだけで、自動起動を有効にしない。
 # 上限や待ち時間を変えるとき：~/.config/zero/pm.env に書く（docs/process/host-setup.md の手順13）。
 #   次の周から効く（サービスの起動し直しは要らない）
 # 止めるとき：sudo systemctl disable --now zero-pm-loop.service
@@ -13,12 +14,26 @@ set -euo pipefail
 
 user="$(id -un)"
 repo_dir="$(cd "$(dirname "$0")/../.." && pwd)"
+prepare=0
+if [[ "${1:-}" == --prepare && $# == 1 ]]; then
+  prepare=1
+elif (( $# > 0 )); then
+  echo "使い方：$0 [--prepare]" >&2
+  exit 2
+fi
 
 if [[ "$user" == "root" ]]; then
   echo "root ではなく、エージェントを動かすユーザー（zero）で実行してください。" >&2
   exit 1
 fi
-if [[ ! -f "$HOME/.config/zero/claude.env" ]]; then
+if [[ -f "$HOME/.config/zero/claude-runtimes" ]]; then
+  for cmd in python3 ssh; do
+    command -v "$cmd" >/dev/null || { echo "${cmd} がありません。" >&2; exit 1; }
+  done
+  [[ -r "$HOME/.config/zero/claude-runtime.ssh" ]] || {
+    echo "Claude Code 実行先の SSH 設定がありません。" >&2; exit 1;
+  }
+elif [[ ! -f "$HOME/.config/zero/claude.env" ]]; then
   echo "注意：~/.config/zero/claude.env がありません。無人では Claude Code にログインできない可能性があります（手順書の手順8）。" >&2
 fi
 for cmd in jq flock timeout; do
@@ -64,7 +79,7 @@ WantedBy=multi-user.target
 EOF
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now zero-pm-loop.service
+if (( ! prepare )); then sudo systemctl enable --now zero-pm-loop.service; fi
 if [[ -n "$before" && "$before" != "$(cat "$unit")" ]]; then
   echo "サービスの設定が変わりました。動いているサイクルを止めてよいときに、sudo systemctl restart zero-pm-loop.service で反映してください。"
 fi

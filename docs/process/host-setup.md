@@ -1,17 +1,14 @@
 # Windows 端末（Linux 仮想マシン）の準備
 
-GitHub Actions のセルフホストランナーと監視役（と、仮想マシンで動かすときの自律開発の PM と担当）を、オーナーの Windows 11 Home 端末の上の Linux 仮想マシンで動かすための手順。方針と理由は ADR-0010 にある。2026-12-12 から、自律開発の PM と担当は開発メンバーのアカウントのクラウドで動かし、この仮想マシンの PM の連続運転（手順13）は止めている（「クラウドへの切り替えと戻し方」。#686）。オーナーの Mac は、オーナーと直接話すセッション（オーナー起点の変更）にだけ使う（末尾の「オーナーの端末」。#232）。
-
-2026-12-01 に旧 `zero-vm` で基本設定を確認した。現在の CI 用 VM は `zero-vm-v2` で、クラウド PM の起こし役には専用 VM を使う。クラウド運転中に VM 上の連続運転を設定する必要はない。構築・再開の手順は「メンバー専用の起こし役」を参照する。
+GitHub Actions のセルフホストランナー、自律開発の作業環境、監視役を Windows 上の Linux VM に用意する。Claude Code の専用実行環境は [ローカル Claude Code の実行環境](claude-runtime.md) の手順に従う。
 
 ## 出来上がる構成
 
 ```
 Windows 11 Home 端末
  └ VMware Workstation Pro
-     ├ zero-vm-v2    ：CI ランナー3台、Docker、独立監視役
-     ├ zero-wake-m1  ：m1 のクラウド PM を起こす、通常の Windows 回線
-     └ zero-wake-m2  ：m2 のクラウド PM を起こす、Cloudflare WARP 経由
+     ├ 作業 VM  ：CI ランナー、Docker、PM の連続運転、担当の管理と独立監視役
+     └ 実行 VM  ：ローカル Claude Code、環境ごとの認証と通信経路
 ```
 
 仮想マシンには、オーナー本人の GitHub のログインを置かない。エージェントが使うのは、エージェント専用の GitHub のアカウント `taiki510-agent`（このリポジトリだけの共同作業者）のトークンだけ（手順5）。
@@ -30,7 +27,7 @@ Ubuntu の公式サイト（ubuntu.com の Download → Ubuntu Server）から�
 
 VMware Workstation Pro で新しい仮想マシンを作り、手順2の ISO から起動する。
 
-- 現在の CI 用 VM は16 vCPU（プロセッサ数1・コア数16）、32 GiB RAM、200 GBのディスクを使用する。VM 上で PM と担当も動かしていた時期は40 GiBを割り当てていた。専用の起こし役 VM の割り当ては後述する。
+- 現在の CI 用 VM は16 vCPU（プロセッサ数1・コア数16）、32 GiB RAM、200 GBのディスクを使用する。VM 上で PM と担当も動かしていた時期は40 GiBを割り当てていた。移行時の割り当ては [ローカル Claude Code の実行環境](claude-runtime.md) を参照する。
 - ネットワーク：NAT
 - 作った後の設定（仮想マシンの設定 → オプション）：共有フォルダを使わない。ゲストの分離で、ドラッグ＆ドロップとコピー＆ペーストを切る
 - 仮想マシンの `.vmx` ファイルに `rtc.diffFromUTC = "0"` の1行を足す（仮想マシンを止めてから）。VMware は既定で日本時間を仮想マシンの時計に渡すが、Ubuntu はそれを世界標準時として読むため、起動直後の時刻が9時間進む。そのままだと、記録の時刻がずれ、使用量の上限で区切ったときに枠のリセットまで待つ時間の計算もずれる
@@ -242,7 +239,7 @@ ZERO_LOOP_CYCLE_TIMEOUT=4h # サイクル全体の時間の上限（ZERO_PM_TIME
 - 知らせたものは `~/.local/state/zero/owner-notify-sent` に記録し、同じものは重ねて送らない。24時間たっても残っているものは、1日1回まとめて1件で送り直す。なくなったもの（閉じた、取り込んだ）は記録から消す
 - 監視役（手順15）も、監視の後に同じ仕組みで送る（監視役が `audit-stop` を作ったとき、連続運転の次の周を待たずに届く）。記録は共通なので、重ねて送らない
 - 送れなかったときは、ログ（`journalctl -u zero-pm-loop.service`、監視役は `~/.local/state/zero/audit.log`）に「オーナーへの通知を送れませんでした」と書き、次の周に送り直す。通知の失敗で周は止まらない
-- PM をクラウドで動かしているときは、m1 の起こし役が10分ごとに同じ仕組みで送る（下の「メンバー専用の起こし役」。ログは `journalctl -u zero-cloud-wake.service`）。
+- 旧クラウド方式では、通知を受け持つ起こし役が10分ごとに同じ仕組みで送る（ログは `journalctl -u zero-cloud-wake.service`）。
 
 設定は、`~/.config/zero/pm.env` に1行書く（オーナーが書く。2026-12-03 に設定済み）。
 
@@ -353,7 +350,8 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 - `scripts/verify.sh` は、フックの試験のために冒頭で印を消す（#680）が、消す前の印を覚えておき、バックエンドの試験（`dotnet test`）と `--full` のアプリの起動にだけ付け直す（`scripts/cloud/remote-flag.sh`）。これで上の IPv6 の試験の飛ばす条件が verify の中でも働く。
 - FHIR パッケージを使う検証の試験は、クラウドのセッションで、しかも取得が通信の理由で失敗したとき（`scripts/fetch-fhir-packages.sh` の終了コード3）だけ、理由を書いて飛ばす。SHA-256 が合わないとき、クラウドでも通信以外の理由で失敗したときは、今までどおり失敗する。宛先を許していても、提供元に届かないことがある（2026-12-14 には、オーナーの端末からも `jpfhir.jp` に接続できなかった）。
-- アプリのイメージを作るとき（`scripts/dev-app.sh up`、`verify.sh --full`）は、ビルドの中の処理をセッションと同じ網（host）で動かし、セッションのプロキシの環境変数（`HTTP_PROXY`・`HTTPS_PROXY`・`NO_PROXY` と小文字の形）を渡す（`deploy/compose.cloud.yaml`。#717）。プロキシが通信の暗号を中継して独自の証明書を使う場合、ビルドの中の `npm ci`・`dotnet restore` が証明書の誤りで止まることがある（イメージにその証明書がないため。2026-12-14 時点でクラウドでは確かめていない）。
+- アプリのイメージを作るとき（`scripts/dev-app.sh up`、`verify.sh --full`）は、ビルドの中の処理をセッションと同じ網（host）で動かし、セッションのプロキシの環境変数（`HTTP_PROXY`・`HTTPS_PROXY`・`NO_PROXY` と小文字の形）を渡す（`deploy/compose.cloud.yaml`。#717）。プロキシは通信の暗号を中継して独自の証明書を使うので、`scripts/dev-app.sh up` は、セッションが信頼している証明書（`NODE_EXTRA_CA_CERTS`・`SSL_CERT_FILE`・`REQUESTS_CA_BUNDLE`・`CURL_CA_BUNDLE` が指すファイルと `/etc/ssl/certs/ca-certificates.crt`）から証明書の塊だけを集めた束を一時ファイルに作り、ビルドの秘密（BuildKit の secret）として `npm ci`・`dotnet restore` の間だけ渡す（#785。`SELF_SIGNED_CERT_IN_CHAIN` で止まっていた）。束はイメージの層・履歴に残らず、スクリプトが終わると消える。`verify.sh --full` のビルドにはまだ渡していない（`scripts/cloud/remote-flag.sh` の `cloud_build_args`。続きのチケット）。
+- docker.io の取得の上限（`429 Too Many Requests`）に当たったときは、`scripts/dev-app.sh up` が 60 秒・120 秒待って起動をやり直し、それでも駄目なら上限に当たったことを書いて止まる（#785）。時間をおいてやり直す。資格情報で上限を上げることはしない。
 
 ### クラウドで当番を務めるメンバーの準備（Mac・Linux・Windows）
 
@@ -364,7 +362,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 - 組織の設定で「クイックセットアップ（プレビュー）」（メンバーが手元の GitHub の資格情報でクラウドのセッションをつなげる設定）が有効になっている（オーナーが 2026-12-12 に有効にした）
 - メンバーの端末に、Claude Code（組織の Claude のアカウントでログインしたもの）、GitHub CLI（`gh`）、1Password CLI（`op`）が入っている。入れ方は、それぞれの公式の手順に従う（Mac は Homebrew の `gh`・`1password-cli`、Linux は各公式の apt などのリポジトリ、Windows は `winget` の `GitHub.cli`・`AgileBits.1Password.CLI` が手軽）。Windows の Claude Code には Git for Windows（Git Bash）も要る
 - `taiki510-agent` のトークン（手順5で作ったもの）を、メンバーが 1Password で読める（共有の仕方はオーナーが決める。#674）。以下の `op://<保管庫>/<項目>/token` は、共有された項目の参照に読み替える。1Password を使えないメンバーは、オーナーから安全な経路（1回だけ見られる共有のリンクなど）でトークンを受け取り、下の手順1の「トークンを直接入力する」で入れる（#690）
-- オーナーとメンバーで、メンバーの呼び名（`m1`・`m2` など。実名は使わない）を決めておく（`docs/status/duty.md`）
+- オーナーと実行環境を用意する人で、起動先の別名を決めておく（`docs/status/duty.md`）
 
 手順（コマンドは、Mac・Linux では bash か zsh、Windows では PowerShell で打つ。トークンの値は画面に出さず、`op` から `gh` に直接渡す）。メンバー自身の端末で行い、自律開発の仮想マシンでは行わない（手順2で `/login` すると、手順8が避けている Claude のアカウントの資格情報が、担当と同じ利用者のホームフォルダにできるため）。始める前に `gh auth status` を見て、もとから `taiki510-agent` が入っている端末なら、`gh auth switch -u taiki510-agent` にして1と4を飛ばす（4でそのログインまで消えるため。終わったら、要れば `gh auth switch` で元のアカウントに戻す）：
 
@@ -402,7 +400,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 クラウドで当番を務めるメンバーがそろったら、次の順に切り替える（2026-12-12。#686）。仮想マシンの PM とクラウドの PM を同時に動かさない（PM が2つ重なり、同じチケットに担当を2人起こしうる）。
 
 1. オーナーが仮想マシンで、PM の連続運転を止める：`sudo systemctl disable --now zero-pm-loop.service`（動いている周と担当も止まる。状態は GitHub とリポジトリにあるので、クラウドの PM が続きから拾う）。CI のランナーと監視役（crontab の `audit-cycle.sh`）は止めない。
-   - m1 の起こし役はオーナーへの通知と、PM のサイクルが進んでいるかの監視を担う。v2 の独立監視役は、別の VM にある両方の起こし役の心拍を確認する。
+   - 通知と PM の止まりの監視を受け持つ起こし役を設定する。独立監視役は、監視用 SSH 設定に登録した起こし役の心拍を確認する。
    - クラウドで運転している間は、`zero-pm-loop.service` を停止したままにする。起こし役の停止が記録されたら、該当する専用 VM の `zero-cloud-wake.service` を確かめる。
 2. メンバーの Claude のアカウントで ZERO env を使えるようにする（上の「クラウドの環境（ZERO env）」）
 3. メンバーが、上の「クラウドで当番を務めるメンバーの準備」の1〜6を行う。PM の周は、手順5の起こし役が当番の定期実行を起こして始まる（定期実行には時刻での起動を付けない。#694）。作った後、claude.ai の定期実行（Routines）の画面で、その定期実行の環境が ZERO env になっていることを確かめる（定期実行は環境を1つ持ち、担当のセッションは PM の周の環境を引き継ぐ。ほかの環境だと `scripts/verify.sh` が通らない）。最初の数周は、メンバーかオーナーが claude.ai の画面で様子を見る
@@ -413,52 +411,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 ### メンバー専用の起こし役
 
-| VM | 用途 | 通信 |
-| --- | --- | --- |
-| zero-vm-v2 | CI ランナー、独立監視役 | 現行設定 |
-| zero-wake-m1 | m1 の PM を起動、オーナーへの通知とサイクルの止まりを監視 | VMware NAT、Windows の通常の出口 |
-| zero-wake-m2 | m2 の PM を起動 | Cloudflare WARP 経由 |
-
-起こし役 VM は Ubuntu 24.04、1 vCPU、2 GiB RAM、12 GiB の可変ディスクを目安にする。PM と担当はそれぞれの Claude アカウントのクラウドで動く。起こし役には CI ランナー、Docker、Claude Code、Claude のログイン用トークンを置かない。
-
-1. Canonical の Ubuntu 24.04 OVA を取得し、公開されている SHA256SUMS と照合する。OVA を展開し、Windows で `scripts/host/new-wake-vms.ps1 -SourceVmdk <展開したVMDK> -PublicKey <管理用SSH公開鍵>` を実行する。WSL の Ubuntu-22.04 に `xorriso` が必要。初回は VM を起動し、ローカルの `console.log` に出た SSH ホスト公開鍵と VMware の DHCP アドレスを照合してから SSH で接続する。
-2. Windows で `scripts/host/register-wake-vm-tasks.ps1` を管理者として実行する。起動時とログオン時に各 VM をヘッドレスで起動する。管理者権限が取れない場合は `-AtLogonOnly` で登録し、Windows 再起動後にログオンする。v2 の既存タスクはそのまま使う。
-3. 各 VM で ZERO の Contents・Issues・Actions の読み取り権限を持つ GitHub 認証を設定する。例えば `gh auth login` と `gh auth setup-git` の後、ZERO を `~/ZERO-setup` に取得する。定期実行の API 起動トークンと GitHub の認証は別に管理する。監視を担う m1 で既存の ntfy 通知を使う場合は `~/.config/zero/pm.env` にトピックを設定する。
-4. m2 VM で [Cloudflare の Linux 版 WARP](https://developers.cloudflare.com/warp-client/get-started/linux/) を設定し、`warp-svc.service` を自動起動にする。起こし役のインストーラーは `nftables` で、起動サービスの利用者が `CloudflareWARP` を通らない外向き通信をできないようにする。準備後に同じ利用者で Cloudflare の `cdn-cgi/trace` が `warp=on` を返すこと、WARP 切断中は外部へ IPv4・IPv6 で疎通しないことを確認する。
-5. v2 の旧 `zero-cloud-wake` と `zero-pm-loop` が停止・無効であることを確認する。新しい手順が main に入ったら、`~/.config/zero/cloud-routines` にその VM の `<呼び名> <定期実行ID> <起動用トークン>` だけを置き、権限を600にする。旧 VM に置いたトークンは定期実行の画面で更新する。クラウドタスクの時刻起動は外し、API 起動と必要な許可ツールを確認する。
-6. `~/ZERO-setup/scripts/host/install-cloud-wake.sh m1 --enable` と、m2 側で同じスクリプトの `m2 --enable` を実行する。ここで初めてPMが起動しうる。`--prepare` ならサービスの登録まで行う。m2 の遮断ルールは標準の `/etc/nftables.conf` から読み込む。標準の `inet filter` と ZERO のテーブルだけを更新し、WARP が管理する別のテーブルを維持する。切断中に `sudo systemctl reload nftables.service` を実行しても遮断が続くこと、接続中の再読み込みで WARP のテーブルが残ることを確認する。
-
-#### v2 から両方の起こし役を監視する
-
-v2 の監視役ユーザーで心拍専用の SSH 鍵を作り、各起こし役ユーザーの `~/.ssh/authorized_keys` に公開鍵を登録する。鍵の行には `restrict,command="/usr/bin/cat .local/state/zero/pm-loop-heartbeat"` を付け、必要に応じて `from` に v2 の管理用 IP を指定する。v2 が持つのは心拍だけを読める鍵で、起こし役 VM のシェルやトークンにはアクセスできない。
-
-v2 の `~/.config/zero/wake-monitor.ssh` に以下の要領で設定し、各ホストの公開鍵は初回起動時のコンソールで得た値と照合して、指定した `UserKnownHostsFile` に登録する。
-
-```sshconfig
-Host zero-wake-m1
-    HostName <m1 VMの管理用IP>
-Host zero-wake-m2
-    HostName <m2 VMの管理用IP>
-Host zero-wake-m1 zero-wake-m2
-    User zero
-    IdentityFile ~/.ssh/zero-wake-monitor
-    UserKnownHostsFile ~/.config/zero/wake-monitor.known_hosts
-    GlobalKnownHostsFile /dev/null
-```
-
-両方の VM で起こし役を起動した後、v2 で `ssh -T -F ~/.config/zero/wake-monitor.ssh zero-wake-m1` と m2 の同じコマンドが Unix 秒を返すことを確認する。v2 の `~/ZERO-audit` を main の新しい版にそろえ、`pm.env` に `ZERO_AUDIT_EXTERNAL_WAKE=1` と通知先の `ZERO_NTFY_TOPIC` を設定する。v2 の監視役は起動のたびに両方を確認する。既定では心拍が3時間以上古い場合、または SSH で心拍が読めない状態が3時間以上続く場合に、メンバー別に1回知らせる。通知失敗は次の監視で再試行する。監視の確認は Claude の使用量判定より先に行う。
-
-#### Windows を再起動した後
-
-Windows で `vmrun -T ws list`、各 VM で `systemctl status zero-cloud-wake.service` を確認する。起動しない VM は、登録済みのタスクを実行して `Get-ScheduledTaskInfo` の最終結果を見る。VM は起動済みで起動役だけ止まっている場合は `journalctl -u zero-cloud-wake.service -b` を確認する。m2 は併せて `warp-cli status` を見る。メンバーごとのサービスは systemd により再起動する。交代準備、上限枠の待ち、次の起動可能時刻は GitHub の当番記録から復元する。緊急停止・通常停止では各起こし役が自分の PM に担当の終了処理をさせる。
-
-### 当番の交代
-
-5時間枠と週間枠のどちらかが95%に達したとき、または優先メンバー m2 の回復予定時刻から2分が経ったとき、当番は担当の新規起動と取り込みを止める。担当が全員終わってから、当番PMが最終報告を読み、申し送りを残して交代を確定する。次の起動は、準備開始から30分と、総括後に一度だけ選ぶ3〜30分の両方を経過した後。上限で待っている場合は、該当する枠のうち最後のリセット予定時刻から2分が経つまで待つ。次のPMは実際の使用量を確かめてから通常の作業を始める。
-
-両メンバーが使用量の回復待ちなら、総括後は回復予定が早いメンバーの起動可能時刻まで待機する。今の当番が先に回復する場合は、当番の名前を保ったまま待機時刻を記録する。m1 で再開した後に m2 の待ちが明けたら、m1 が同じ手順で引き継ぎを行う。両メンバーが利用可能な間は m2 が当番を務める。
-
-手動交代では、`docs/status/duty.md` の「当番」と「前の交代」を更新し、「交代準備」「起動可能時刻」を空にする。前の担当の扱いはクラウドPM向け手順を参照する。担当や停止の状態が未確認の場合は自動起動の設定より先に確認する。
+旧クラウド方式へ戻す場合は、まず作業 VM の PM と担当を止めてから、定期実行と起こし役を登録する。起こし役ごとの設定とホスト鍵は管理者が VM 内に置く。接続に WARP を必須にする場合は、対応する VM で WARP の出口と遮断を確認する。登録の順序はクラウドの手順書の「PM の周の定期実行の作り方」と [ADR-0046](../adr/0046-cloud-pm-with-vm-waker-and-duty-rotation.md) を参照する。
 
 ### CI VM の容量
 

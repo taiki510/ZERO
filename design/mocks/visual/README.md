@@ -16,7 +16,7 @@
 
 ## 撮影
 
-`scripts/dev-app.sh browse` のブラウザは、このアプリのほかのオリジン（`file://` を含む）を開かない。撮影するときは、手順のファイル（リポジトリの外）に HTML と CSS（`tokens-*.css` と `components.css` から `@import` の行を除いたもの）を文字列として埋め込み、`page.setContent()` で開いて `shot()` で撮る。撮影集の置き場は T5（#665）。
+`scripts/dev-app.sh browse` のブラウザは、このアプリのほかのオリジン（`file://` を含む）を開かない。撮影するときは、手順のファイル（作業コピーの中の作業場 `.dev-app/tasks/`。git の外。作業コピーの外のファイルは `browse` が断る）に HTML と CSS（`tokens-*.css` と `components.css` から `@import` の行を除いたもの）を文字列として埋め込み、`page.setContent()` で開いて `shot()` で撮る。撮影集の置き場は T5（#665）。
 
 ## T1 の器との関係
 

@@ -74,7 +74,7 @@
 
 | 案 | 内容 | 採否 |
 | --- | --- | --- |
-| A. 一覧の API を Orders に置く。依頼は Orders の表から、栄養指導の予約は Reception の公開の読み（新しい `IAppointmentDirectory`）から、その日の受付の状態は既存の `IEncounterDirectory.ListOfPatientsOnDateAsync` から読む | 依存の向き（Reception ← Orders）のとおりに読める。Reception に新しい「Orders が実装する口」を足さないので、登録の確かめが増えない。M3-09 の「記録あり」も Orders → Records の向きで読める | 採る |
+| A. 一覧の API を Orders に置く。依頼は Orders の表から、栄養指導の予約は Reception の公開の読み（新しい `IAppointmentSchedule`）から、その日の受付の状態は既存の `IEncounterDirectory.ListOfPatientsOnDateAsync` から読む | 依存の向き（Reception ← Orders）のとおりに読める。Reception に新しい「Orders が実装する口」を足さないので、登録の確かめが増えない。M3-09 の「記録あり」も Orders → Records の向きで読める | 採る |
 | B. 一覧の API を Reception に置き、依頼を Reception が定める口（Orders が実装）で読む | REQ-107 が受付の要求なのには合うが、依頼の中身（自由記述）が Reception を通り、口と起動時の確かめが1つ増える。M3-09 で記録の印を足すとき、Reception が Records の口も要る | 採らない |
 | C. 画面が予約の一覧（今の API）と依頼の一覧（Orders）を別々に読んで並べる | 2つの読みの時点がずれ、片方の失敗で片方だけが出る。受付の状態の結び付けを画面が持つ | 採らない |
 
@@ -127,7 +127,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 | `IEncounterRecordPresence`（既存） | Reception | Orders | 「生きている」検査の指示・依頼（確定も破棄もしていない下書きがある、または確定して取消していない）があれば受付の取消を拒む | 起動を止める（今のまま） |
 | `IEncounterOrderStateSource`（ADR-0041 で決めた。#540 で作る） | Reception | Orders | 入力を受付の要約にし、Reception が受付ごとに前回の受診日を添える（`EncounterOrderStateQuery(EncounterId, PatientId, ServiceDate, PreviousServiceDate?)`）。結果の `EncounterOrderState` に `LabDueCount`（3.2 の当たる指示の数）を足す。#540 と #532 のどちらが先に入っても、後の方が足す | 起動を止める（印が出ないと検査が漏れるため） |
 | `IEncounterDirectory`（既存） | Reception | Reception | `GetPreviousServiceDateAsync(EncounterId)` を足す（Orders の 7.4 の「本日の検査」の読みが使う。受付一覧の前回の受診日と同じ照会を使い、定義を1か所に置く） | ― |
-| `IAppointmentDirectory`（新） | Reception | Reception | `ListNutritionGuidanceOnDateAsync(DateOnly)`：その日の種類「栄養指導」の予約（予約 ID・患者・時刻・状態・結び付いた受付）。取り消した予約は除く。管理栄養士の一覧が使う | ― |
+| `IAppointmentSchedule`（新。#537 の実装で、#417 でなくした `IAppointmentDirectory` と別の名前にした） | Reception | Reception | `ListNutritionGuidanceOnDateAsync(DateOnly)`：その日の種類「栄養指導」の予約（予約 ID・患者・時刻・状態・結び付いた受付）。取り消した予約は除く。管理栄養士の一覧が使う | ― |
 | `IPatientTimelineSource`（既存） | Records | Orders | 検査の指示（`lab-order`）と依頼（`nutrition-request`）の項目を足す。今の確定版だけ（取消は `IncludeVoided` のとき印つき。ADR-0041 の形）。読めるかは、検査は `order.confirm.view` か `specimen.collect.view`（医師・看護師）、依頼は `record.nutrition.write.view`（医師・看護師・管理栄養士） | 項目が出ないだけ（今のまま） |
 
 - Records・Reception は Orders を参照しない（依存の向きは ADR-0036 のまま）。
@@ -302,7 +302,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 
 `GET /api/nutrition-worklist?date=`（既定は今日。`record.nutrition.write.view`）
 
-1. その日の栄養指導の予約（`IAppointmentDirectory`）。
+1. その日の栄養指導の予約（`IAppointmentSchedule`）。
 2. 依頼：今の確定版があり取消していない依頼のうち、(a) 受け付けていないもの（日付によらない。前の日の依頼も残る）、(b) その日に受け付けたもの。加えて、その日に受け付けた依頼で取消の行があるものを「取消」の印つきで出す（受け付けた管理栄養士が知るため）。受け付けと取消の時刻の前後では決めない（6.9 のロックで「取消の後の受け付け」は起きないが、時刻の比べで行が一覧から消える読み方を作らないため）。
 3. 1・2の患者の、その日の受付（取消を除く）を `IEncounterDirectory.ListOfPatientsOnDateAsync` で読み、受付の状態を付ける（ない患者は「本日の受付なし」）。あわせて、2の患者の**今日の**受付（取消を除く）を同じ口で今日の日付で読む（`?date=` が今日なら同じ読みを使う）。「今日」は既存の閲覧の監査と同じ、DB の時刻を Asia/Tokyo で表した日付（`IPatientVisitInfo.HasVisitTodayAsync` と同じ定め）で、`?date=` によらない。予約は数えない（`HasVisitTodayAsync` が受付だけを見るのと揃える）。6の中身を出すかどうかと閲覧の記録は、この今日の受付で決める。
 4. 患者の患者番号・氏名・年齢（その日の時点）を `IPatientDirectory` で読む。
@@ -469,7 +469,7 @@ API：
 作る順（チケットごと。1つの PR でも分けてもよい）：
 
 - #532：LO-a マスタ（`kind = 'lab'`）・目録・種まき → LO-b 指示の表・作成・保存・確定・破棄・取消・一覧 → LO-c 記録の確定・受付の取消の口 → LO-d `IEncounterOrderStateSource`・受付一覧と受付の読みの `labDueCount`・`lab-orders/due` → LO-e セット → LO-f 時系列・書き出し → 画面
-- #537（#540 と #532 の後）：NR-a 依頼の表・作成・保存・確定・破棄・取消 → NR-b 一覧・依頼を開く・受け付け（`IAppointmentDirectory`）→ NR-c 時系列・書き出し → 画面
+- #537（#540 と #532 の後）：NR-a 依頼の表・作成・保存・確定・破棄・取消 → NR-b 一覧・依頼を開く・受け付け（`IAppointmentSchedule`）→ NR-c 時系列・書き出し → 画面
 
 ## 13. 書き出し・取り込み（`tenant-export.md` に実装の PR で足す）
 
@@ -477,7 +477,7 @@ API：
 - 検査マスタは書き出さず、版の参照（`orders.master_reference` に `kind = 'lab'`）と行ごとの出典・版の文字だけを書く（ADR-0039）。取り込み先の目録に同じ版がなければ取り込みを止める。
 - セットの項目は符号だけなので、取り込み先の版に符号がなくても取り込める（読むときに `availability` の印が付く）。
 - #532 の実装では、検査の指示とセットの8表を範囲の外（目録の `scope.excluded` の `orders_lab`）に置いた。範囲に入れるのは #733（M3-25。#728 で見つけた食い違いから作った）で、設計は `tenant-export.md` 20節（形の版を上げる、検査マスタは版の参照だけ、取り込みの確かめ、#534 との順序）。
-- 栄養指導の依頼の表は #537 の実装の PR で範囲に入れる（`tenant-export.md` 20.2 の A：#733 の後に検査・依頼の表を作る PR は、同じ PR で書き出しに足し、形の版を上げる）。
+- 栄養指導の依頼の表は #537 の実装の PR で範囲に入れる（`tenant-export.md` 20.2 の A：#733 の後に検査・依頼の表を作る PR は、同じ PR で書き出しに足し、形の版を上げる）。#537（PR #743）が範囲の外のまま #733 より先に入ったので、#733 で検査と同じ形の版16に入れた（`tenant-export.md` 20.11）。
 
 ## 14. 画面と操作の流れ
 

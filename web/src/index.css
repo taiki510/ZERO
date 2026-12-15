@@ -441,10 +441,10 @@ fieldset.form-row > legend.label {
   white-space: nowrap;
 }
 
-/* 印（同じ読みの患者あり・同一人物の疑い）は、印のある行だけ氏名の下に文字で出す（14.3節、UI-3-4）。 */
+/* 受付一覧の氏名の下の文字の印（会計の受診の一覧が今も使う）。共通部品の印の並べ枠は RowIdentityMarks.module.css。 */
 .row-marks {
   display: block;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
@@ -640,7 +640,7 @@ fieldset.form-row > legend.label {
 
 /* 受付一覧の時刻の横の「予約」（13.10）。 */
 .row-marks-inline {
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
@@ -863,6 +863,7 @@ fieldset.form-row > legend.label {
 .attention-mark {
   display: block;
   margin-top: 0.125rem;
+  width: fit-content;
   padding: 0 0.25rem;
   border: 2px solid #8a6d00;
   font-size: 0.875rem;

@@ -26,9 +26,28 @@ public static class OrdersPortability
     public const int CorrectionSinceFormatVersion = 12;
 
     /// <summary>
-    /// 病名の取消（orders.disease_cancellation）を足した形の版（diseases.md 15.9、#470）。実装の時点の main の版15（#548）の次。古い版は取消なしとして入れる。
+    /// 検査の指示・検査のセット・検査結果の15の項目の種類を足した形の版（tenant-export.md 20.6、#733）。実装の時点の main の版15（#548）の次。
     /// </summary>
-    public const int DiseaseCancellationSinceFormatVersion = 16;
+    public const int LabSinceFormatVersion = 16;
+
+    /// <summary>形の版15以下の書き出しには検査の指示・結果がない、の知らせの符号（20.6）。</summary>
+    public const string LabNotInExportRule = "orders.lab_not_in_export";
+
+    /// <summary>
+    /// 栄養指導の依頼の5つの項目の種類を足した形の版（tenant-export.md 20.11、#733）。#537 の表が範囲の外のまま先に main に入ったので、検査と同じ版で足した。
+    /// </summary>
+    public const int NutritionRequestSinceFormatVersion = LabSinceFormatVersion;
+
+    /// <summary>形の版15以下の書き出しには栄養指導の依頼がない、の知らせの符号（20.11。検査の知らせと別にして、依頼が欠けることを名指しする）。</summary>
+    public const string NutritionRequestNotInExportRule = "orders.nutrition_request_not_in_export";
+
+    /// <summary>取り消した受付に生きている依頼（開いた下書き、または取り消していない確定した版）がある、の規則の符号（20.11 の (O)）。</summary>
+    public const string NutritionRequestOnCancelledEncounterRule = "orders.nutrition_request_on_cancelled_encounter";
+
+    /// <summary>
+    /// 病名の取消（orders.disease_cancellation）を足した形の版（diseases.md 15.9、#470）。実装の時点の main の版16（#733）の次。古い版は取消なしとして入れる。
+    /// </summary>
+    public const int DiseaseCancellationSinceFormatVersion = 17;
 
     /// <summary>形の版7・8の書き出しには病名がない、の知らせの符号（16.6）。版6以下は <see cref="NotInExportRule"/> がこれを含む。</summary>
     public const string DiseaseNotInExportRule = "orders.disease_not_in_export";
@@ -202,8 +221,12 @@ internal sealed partial class OrdersPortableSection(
     public string Section => "orders";
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
-        [MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
-            DiseaseCancellationItem];
+    [
+        MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
+        DiseaseCancellationItem,
+        LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
+        LabRejection, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
+    ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
@@ -253,6 +276,8 @@ internal sealed partial class OrdersPortableSection(
             FROM orders.prescription_cancellation WHERE tenant_id = @tenant ORDER BY prescription_id
             """, cancellationToken);
         await ExportDiseasesAsync(writer, cancellationToken);
+        await ExportLabAsync(writer, cancellationToken);
+        await ExportNutritionAsync(writer, cancellationToken);
     }
 
     // ---- 何かを書く前の確かめ：マスタの参照（15.5 の (M)） ----
@@ -319,6 +344,7 @@ internal sealed partial class OrdersPortableSection(
         }
 
         ValidateDiseaseReferences(reader, known);
+        ValidateLabReferences(reader, known);
         return Task.CompletedTask;
     }
 
@@ -934,6 +960,8 @@ internal sealed partial class OrdersPortableSection(
         }
 
         await ImportDiseasesAsync(reader, releases, cancellationToken);
+        await ImportLabAsync(reader, releases, cancellationToken);
+        await ImportNutritionAsync(reader, cancellationToken);
     }
 
     /// <summary>

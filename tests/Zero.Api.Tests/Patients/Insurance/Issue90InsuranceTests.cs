@@ -184,8 +184,8 @@ public sealed class Issue90InsuranceTests : Issue90InsuranceTestBase
         Assert.All(items, i => Assert.Equal("insurance", (string)i!["kind"]!));
         Assert.Equal(["updated", "retracted"], items.Select(i => (string)i!["changeKind"]!).ToArray());
         Assert.Equal(["insuredNumber"], items[0]!["changedFields"]!.AsArray().Select(x => (string)x!).ToArray());
-        Assert.DoesNotContain("5678", Text(items), StringComparison.Ordinal); // 一覧に番号を出さない
-        Assert.DoesNotContain(PayerNumber(), Text(items), StringComparison.Ordinal);
+        IdentifierNoise.AssertDoesNotContainOutsideIds("5678", Text(items), "確認の一覧"); // 一覧に番号を出さない（ID の GUID との偶然の一致は除く。#673）
+        IdentifierNoise.AssertDoesNotContainOutsideIds(PayerNumber(), Text(items), "確認の一覧");
 
         Assert.Equal(HttpStatusCode.Forbidden, (await AckAsync(s.Doctor, pid, a.InsuranceId, va2)).StatusCode); // 医師は確かめ終われない
         await AssertProblemAsync(await AckAsync(s.Clerk, pid, a.InsuranceId, a.VersionId), HttpStatusCode.Conflict, "review-not-required");

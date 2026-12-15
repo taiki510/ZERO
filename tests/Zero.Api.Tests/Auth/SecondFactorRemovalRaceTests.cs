@@ -29,6 +29,27 @@ public sealed class SecondFactorRemovalRaceTests : AuthTestBase
         return connection;
     }
 
+    /// <summary>
+    /// 試験のDBで、行のロックを待っている接続が現れるまで待つ。現れたら true。それより先に <paramref name="request"/> が終わったら false
+    /// （ロックを待たなかった）。待ちの上限は、混んだ CI でも要求が DB に着くのに足りる長さ（60秒）で、上限に届いたら失敗にする。
+    /// </summary>
+    private async Task<bool> WaitUntilLockWaitingAsync(Task request)
+    {
+        await using var admin = new NpgsqlConnection(Root.Database.AdminConnectionString);
+        await admin.OpenAsync(Ct);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (request.IsCompleted) return false;
+            await using var command = new NpgsqlCommand(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()", admin);
+            if ((long)(await command.ExecuteScalarAsync(Ct))! > 0) return !request.IsCompleted;
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
+        }
+
+        return false;
+    }
+
     private async Task<long> CountLiveSessionsAsync(TestUser user)
     {
         await using var connection = await OpenOwnerAsync();
@@ -66,11 +87,13 @@ public sealed class SecondFactorRemovalRaceTests : AuthTestBase
         var removal = admin.SendAsync(HttpMethod.Delete, $"{AuthApi.EnrollSecondFactor}/{user.UserId}");
 
         // 行のロックを待つので、ログインが終わるまでは返らない（ロックしていれば返らない。していなければ、取りこぼして先に返る）。
-        var finishedEarly = await Task.WhenAny(removal, Task.Delay(TimeSpan.FromSeconds(2), Ct)) == removal;
-        Assert.False(finishedEarly, "解除が、進行中のログインの行のロックを待たずに終わった（FindAndLockAsync で行をロックしていない）");
+        // 固定の秒数だけ待つと、混んだ CI で、解除の要求が DB に着くのが遅れたり、コミットが遅れたりして、サーバー側の
+        // lock_timeout（5秒）を超え 503 になった（#706）。そこで、解除がロックの待ちに入ったことを DB で確かめてから、すぐにコミットする。
+        var waiting = await WaitUntilLockWaitingAsync(removal);
+        Assert.True(waiting, "解除が、進行中のログインの行のロックを待たずに終わった（FindAndLockAsync で行をロックしていない）");
 
         await tx.CommitAsync(Ct);
-        using var response = await removal.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        using var response = await removal.WaitAsync(TimeSpan.FromSeconds(60), Ct);
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(0, await CountLiveSessionsAsync(user));

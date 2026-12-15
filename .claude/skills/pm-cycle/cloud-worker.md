@@ -4,11 +4,13 @@ PM の周が `create_session` で作った担当のセッションの、セッ�
 
 あなたは作業そのものをしない。役割の担当（サブエージェント）を背景で動かし、PM からの連絡を渡し、終わったら最終報告を GitHub に書く（PM の周は、仮想マシンの起こし役がそのコメントを見て起こす。#701）。担当を背景で動かすのは、セッションの主が自分で道具を使っている間は PM の連絡が届かないため（コマンドが終わるまで待たされる。2026-12-12 の試しで30秒遅れた）。背景のサブエージェントには、中継役が `SendMessage` で渡すと数秒で届く。
 
+起動の文の1行目は、作業コピーが古くても origin の版のこの手順書を読めるよう、`git show origin/main:...` で読む形にしてある（#791）。
+
 起動の文に、役割・番号・モデル・考える深さ・持ち時間・成果の種類・指示が書いてある（前の形の起動の文にある「PM の周の定期実行」の行は使わない）。
 
 ## 手順
 
-1. `scripts/cloud/worker-start.sh <役割> <番号> <持ち時間>` を実行する。担当のフック（`.claude/hooks/cloud-agent-budget.sh`）が、持ち時間と使用量を確かめるための記録を作る。続けて、`scripts/cloud/dev-env.sh` があれば流す（dockerd を起こし、Node の版を合わせる。担当が `scripts/verify.sh` を流せるように。#681）。失敗しても担当は起こし、その出力を指示の後ろに添える。
+1. `scripts/cloud/worker-start.sh <役割> <番号> <持ち時間>` を実行する。担当のフック（`.claude/hooks/cloud-agent-budget.sh`）が、持ち時間と使用量を確かめるための記録を作る。続けて `scripts/cloud/sync-main.sh` を実行し（作り置きの古い main で始まったセッションの作業コピーにはこのスクリプトがないことがある。そのときは、`git fetch origin main` の後、`git show origin/main:scripts/cloud/sync-main.sh > "$HOME/.local/state/zero/cloud/sync-main.sh"` で書き出し、`ZERO_SYNC_REPO="$PWD" bash "$HOME/.local/state/zero/cloud/sync-main.sh"` で流す。そろえた後は作業コピーが新しくなり、`worker-report.sh` なども新しい版になる）、作業コピーを最新の origin の main にそろえる（クラウドのセッションは、作り置きの古い main で始まることがあり、担当がその上でブランチを作ると、main で直っている問題を直し直す。#791）。そろえた後の main のコミットは記録に残り、手順5の最終報告の見出し（`作業コピー：`）に `worker-report.sh` が写す。終了コードが 0 でないとき（3：書きかけがあるので止まった、4：origin に届かないなど）も担当は起こし、その出力と次の1行を指示の後ろに添える：`作業コピーを最新の origin の main にそろえられなかった。作業を始める前に git fetch origin main をして、最新の origin/main からブランチを作ること。` 書きかけを自分で消したり、`git reset --hard` で合わせたりしない。続けて、`scripts/cloud/dev-env.sh` があれば流す（dockerd を起こし、Node の版を合わせる。担当が `scripts/verify.sh` を流せるように。#681）。失敗しても担当は起こし、その出力を指示の後ろに添える。
 2. Agent ツールで、`subagent_type` を役割の名前にし、`run_in_background` を true にして担当を起こす。渡す文は、起動の文の「指示」の全文に、次の3行を足したもの。
    - `チケット・PR：#<番号>。持ち時間：<持ち時間>。終わったら、最終報告（何をしたか、成果の場所、確かめたこと・確かめていないこと、残り）を返して終える。`
    - `作業中に、別のセッションの PM からの連絡が届くことがある。届いたら読み、指示が変わっていればそれに従う。`

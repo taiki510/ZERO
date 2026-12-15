@@ -1299,7 +1299,8 @@ check "pm-wake.txt の初めに、ファイル全体を担当が書き換えう�
 cat "$F/sv-pids" >/dev/null 2>&1 && mapfile -t -O "${#spids[@]}" spids <"$F/sv-pids"
 # 次の周：PMに「起こした理由=<パス>」で渡し、周の後に pm-wake.log に移して消す。同じ出来事では待ちを打ち切らない
 EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=4" run_loop 1
-check "PMに引数「起こした理由=<パス>」で渡す" 'grep -q "pm args=.*起こした理由=$st/pm-wake.txt" "$F/calls.log"'
+check "PMに、下書きの置き場（git が無視する場所）を渡す" 'grep -qF "下書きの置き場=artifacts/pm-tmp/" "$F/calls.log" && git -C "$src" check-ignore -q artifacts/pm-tmp/x.md'
+check "PMに引数「起こした理由=<パス>」と読み方（#798）で渡す" 'grep -qF "起こした理由=$st/pm-wake.txt（読み方：scripts/agents.sh wake）" "$F/calls.log"'
 check "PMが最後まで動いた周（作業なし）の後に、出来事を pm-wake.log に渡した時刻つきで移し、pm-wake.txt を消す" '[[ ! -e "$st/pm-wake.txt" ]] && [[ $(grep -cP "^[0-9]+\t(成果の後も動いている|無言|持ち時間を超えた)\t" "$st/pm-wake.log") == 3 ]] && ! grep -q "^[0-9]*\t#" "$st/pm-wake.log"'
 EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=4" run_loop 1
 check "同じ出来事では、もう一度起こさない（${ELAPSED}秒）" '(( ELAPSED >= 4 )) && ! grep -q "担当の見張りに新しい出来事" "$F/loop.log" && ! grep -q "起こした理由=" "$F/calls.log"'

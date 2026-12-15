@@ -30,6 +30,10 @@
 #   ZERO_USAGE_STOP_7D      週間枠で、同じく止める使用率（%、既定 98。#320 の設計で決めた値）
 #   ZERO_USAGE_MODEL        問い合わせに使うモデル（既定 haiku）
 #   ZERO_USAGE_TIMEOUT      問い合わせの時間の上限（timeout コマンドの書き方、既定 2m）
+#   ZERO_CLAUDE_RUNTIME     実行先の設定（docs/process/claude-runtime.md）がある環境で、測る実行先の別名。渡されていなければ、
+#                           担当のセッション（ZERO_AGENT_ID）ではその担当の実行先（担当の記録の meta の runtime=）、PMの周
+#                           （ZERO_PM_CYCLE=1）ではその周の実行先（~/.local/state/zero/claude-runtime-current）を使う（#798）。
+#                           実行先の設定のない環境では渡さない
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=scripts/host/load-env.sh
@@ -68,7 +72,25 @@ done
 if (( stop_5h < limit_5h || stop_7d < limit_7d )); then
   unknown "止める使用率（ZERO_USAGE_STOP_5H / ZERO_USAGE_STOP_7D）は、上限（ZERO_USAGE_LIMIT_5H / ZERO_USAGE_LIMIT_7D）以上にする"
 fi
-for cmd in claude jq timeout; do
+# 実行先の設定（~/.config/zero/claude-runtimes）がある環境で、実行先が渡されていないときの実行先（#798）。
+# 実行先は claude-transport.py が PM・担当のシェルに渡さないため、ここで引く。名前は設定にあるものだけを使う。
+#   - 担当のセッション（ZERO_AGENT_ID がある）：その担当に割り当てた実行先（担当の記録の meta の runtime=）。
+#     分からなければ、PMの周の実行先で代えずに「測れない」（PMと担当の実行先は違うことがあるため）
+#   - PMの周（ZERO_PM_CYCLE=1）：その周の実行先（scripts/pm-cycle.sh が選んで状態ファイルに書いたもの。
+#     scripts/agents.sh start と同じ）
+#   - どちらでもなければ今までどおり（実行先を渡さないと測れない）
+if [[ -e "$zero_runtime_config" && -z "${ZERO_CLAUDE_RUNTIME:-}" ]]; then
+  if [[ -n "${ZERO_AGENT_ID:-}" ]]; then
+    ZERO_CLAUDE_RUNTIME="$(zero_runtime_for_agent "$ZERO_AGENT_ID")" || unknown "担当に割り当てた実行先が分からない（担当の記録の meta に runtime= がないか、設定にない名前）"
+    export ZERO_CLAUDE_RUNTIME
+  elif [[ "${ZERO_PM_CYCLE:-}" == 1 ]]; then
+    ZERO_CLAUDE_RUNTIME="$(zero_runtime_current)" || unknown "PMの周の実行先が決まっていない（scripts/pm-cycle.sh が書く ${zero_runtime_state} がないか、設定にない名前）"
+    export ZERO_CLAUDE_RUNTIME
+  fi
+fi
+commands=(jq timeout)
+if [[ -e "$zero_runtime_config" ]]; then commands+=(python3 ssh); else commands+=(claude); fi
+for cmd in "${commands[@]}"; do
   command -v "$cmd" >/dev/null 2>&1 || unknown "${cmd} が見つからない"
 done
 
@@ -79,7 +101,7 @@ mkdir "$work/empty"
 probe_status=0
 (
   cd "$work/empty" || exit 1
-  zero_claude timeout "$probe_timeout" claude -p "OK" \
+  ZERO_CLAUDE_PROBE=1 zero_claude timeout "$probe_timeout" claude -p "OK" \
     --model "$model" \
     --tools "" \
     --setting-sources "" \

@@ -124,6 +124,14 @@ internal static class DatabasePrivilegeRules
             ["orders.lab_result_link"] = ["finalized", "retention"],
             ["orders.lab_result_unlink"] = ["finalized", "retention"],
             ["orders.lab_result_import_rejection"] = ["finalized", "retention"],
+            // 栄養指導の依頼（#537、docs/specs/lab-orders-and-nutrition-requests.md 5.1・5.5節、ADR-0042）。依頼・確定した版・取消・受け付けは追記だけ（REQ-412 の1・2）。
+            // 下書きは書き換えるが消させない。追記だけの4表は起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ（移行 20261213010000_NutritionRequests が
+            // zero_app に4表は SELECT・INSERT だけ、下書きは SELECT・INSERT・UPDATE を与える）。
+            ["orders.nutrition_request"] = ["finalized", "retention"],
+            ["orders.nutrition_request_draft"] = ["retention"],
+            ["orders.nutrition_request_version"] = ["finalized", "retention"],
+            ["orders.nutrition_request_cancellation"] = ["finalized", "retention"],
+            ["orders.nutrition_request_acceptance"] = ["finalized", "retention"],
 
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],

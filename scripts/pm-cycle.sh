@@ -134,12 +134,32 @@ if [[ "$audit_stop" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
 fi
 
 # 使用量を確かめる。判定の詳細は、scripts/pm-loop.sh が待つ時間を決めるのに使う。
-usage_kv="$(scripts/usage-check.sh --kv)"
-usage_rc=$?
+if [[ -e "$zero_runtime_config" ]]; then
+  # shellcheck source=scripts/host/agent-status.sh
+  . scripts/host/agent-status.sh
+  zero_selected_usage=""
+  zero_runtime_select "$repo/scripts/usage-check.sh" zero_runtime_has_pending_quota_action
+  usage_rc=$?
+  usage_kv="$zero_selected_usage"
+  if (( usage_rc == 0 )); then
+    runtime_tmp="$(mktemp "$zero_runtime_state.XXXXXX")" || exit 13
+    if ! printf '%s\n' "$ZERO_CLAUDE_RUNTIME" >"$runtime_tmp" ||
+        ! mv -f -- "$runtime_tmp" "$zero_runtime_state"; then
+      rm -f -- "$runtime_tmp"
+      exit 13
+    fi
+  else
+    rm -f -- "$zero_runtime_state"
+  fi
+else
+  usage_kv="$(scripts/usage-check.sh --kv)"
+  usage_rc=$?
+fi
 printf '%s\n' "$usage_kv" >"$state_dir/usage-check.kv"
 case "$usage_rc" in
   0) ;;
   3) echo "$(now_jst) 使用量が上限に近いため、Claude を起動しません。"; exit 12 ;;
+  5) echo "$(now_jst) 上限に達した実行先の担当を処理してから次の周を起動します。"; exit 17 ;;
   *) echo "$(now_jst) 使用量を測れなかったため、Claude を起動しません。"; exit 13 ;;
 esac
 kv_value() { sed -n "s/^$2=//p" <<<"$1" | head -n 1; }
@@ -149,17 +169,24 @@ start_7d="$(pct_text "$usage_kv" seven_day_pct)"
 
 budget="${ZERO_PM_BUDGET_USD:-40}"
 cycle_timeout="${ZERO_PM_TIMEOUT:-3h}"
+model_args=()
+[[ -z "${ZERO_PM_MODEL:-}" ]] || model_args=(--model "$ZERO_PM_MODEL")
 runner="${ZERO_PM_RUNNER:-ヘッドレス（scripts/pm-cycle.sh）}"
 # 連続運転が前の周の書きかけを退避していたら、その場所をPMに知らせる（scripts/pm-loop.sh が設定する）。
 # PMへの指示に混ざるので、パスとして普通の文字だけのときに限る
 prompt="/pm-cycle 実行方法=${runner}"
+# コメントや本文の下書きの置き場。専用の実行環境の PM は /tmp に書けず、作業コピーの中に置いた下書きが「変更のない main」を
+# 崩して次の周から起動できなくなった（2026-12-15 の9周目）。git が無視する artifacts/ の下に決める
+prompt+=" 下書きの置き場=artifacts/pm-tmp/（作業コピーのほかの場所に下書きを残すと、次の周が起動できない）"
 if [[ "${ZERO_PM_RECOVERED:-}" =~ ^/[A-Za-z0-9_./-]+$ ]]; then
   prompt+=" 退避=${ZERO_PM_RECOVERED}"
 fi
 # 連続運転の担当の見張りがPMを起こした理由（scripts/pm-loop.sh が設定する。#311）。渡すのはパスだけ。中身は担当にも
-# 書けるので、PMは手がかりとして読み、scripts/agents.sh list・show と GitHub で確かめてから手を打つ
+# 書けるので、PMは手がかりとして読み、scripts/agents.sh list・show と GitHub で確かめてから手を打つ。
+# ファイルは作業フォルダの外にあり、PMのファイルの道具からは読めないので、PMは scripts/agents.sh wake で読む（#798）。
+# 読み方も指示に書く。専用の実行環境の手順書は、レビュー済みの版の写しで、main を取り込んでも自動では新しくならないため
 if [[ "${ZERO_PM_WAKE:-}" =~ ^/[A-Za-z0-9_./-]+$ && -f "${ZERO_PM_WAKE}" ]]; then
-  prompt+=" 起こした理由=${ZERO_PM_WAKE}"
+  prompt+=" 起こした理由=${ZERO_PM_WAKE}（読み方：scripts/agents.sh wake）"
 fi
 log_dir="${ZERO_PM_LOG_DIR:-$state_dir/pm-cycles}"
 mkdir -p "$log_dir"
@@ -178,6 +205,7 @@ zero_claude timeout --kill-after=5m "$cycle_timeout" \
   claude -p "$prompt" \
     --permission-mode auto \
     --permission-prompts none \
+    --effort medium "${model_args[@]}" \
     --max-budget-usd "$budget" \
     --output-format json </dev/null >"$out" 9>&- || status=$?
 unset ZERO_PM_CYCLE

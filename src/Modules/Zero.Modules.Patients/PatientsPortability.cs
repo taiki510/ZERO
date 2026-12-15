@@ -41,6 +41,14 @@ public interface IPortablePatientCheck
     /// <summary>（患者、基本情報の版、確定の日時）ごとの結果（同じ順）。</summary>
     Task<IReadOnlyList<PortableDemographicsCheckResult>> CheckDemographicsAsync(
         IReadOnlyList<(PatientId Patient, int Version, DateTimeOffset At)> references, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// （患者、基本情報の版の番号）ごとの照合の情報（患者番号・カナ・生年月日・性別。<see cref="PatientMatchIdentity"/> と同じ形。tenant-export.md 20.3）。
+    /// 検査結果の結び付けの照らし直し（20.5 の (L)）が、結び付けの時点の版に対して使う。行単位のセキュリティの内側で、いまの医療機関の中だけを引き、
+    /// 見えない患者・版（存在しない・別の医療機関の患者）は結果に入れない。
+    /// </summary>
+    Task<IReadOnlyDictionary<(PatientId Patient, int Version), PatientMatchIdentity>> GetMatchIdentitiesAsync(
+        IReadOnlyCollection<(PatientId Patient, int Version)> references, CancellationToken cancellationToken);
 }
 
 internal sealed class PortablePatientCheck(IUnitOfWork unitOfWork, ITenantContext tenantContext) : IPortablePatientCheck
@@ -81,6 +89,39 @@ internal sealed class PortablePatientCheck(IUnitOfWork unitOfWork, ITenantContex
             !recorded.TryGetValue((r.Patient.Value, r.Version), out var at) ? PortableDemographicsCheckResult.Missing
             : at > r.At.UtcDateTime ? PortableDemographicsCheckResult.RecordedAfter
             : PortableDemographicsCheckResult.Ok).ToList();
+    }
+
+    public async Task<IReadOnlyDictionary<(PatientId Patient, int Version), PatientMatchIdentity>> GetMatchIdentitiesAsync(
+        IReadOnlyCollection<(PatientId Patient, int Version)> references, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(references);
+        var result = new Dictionary<(PatientId, int), PatientMatchIdentity>();
+        var wanted = references.ToHashSet();
+        if (wanted.Count == 0)
+        {
+            return result;
+        }
+
+        // 患者の ID だけで引かず、いまの医療機関（@tenant）の中だけを引く。行単位のセキュリティも別の医療機関の行を見せない（二重の守り）。
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, """
+            SELECT p.id, p.patient_number, v.version, v.name, v.name_kana, v.birth_date, v.sex, v.id
+            FROM patients.patient p
+            JOIN patients.demographics_version v ON v.tenant_id = p.tenant_id AND v.patient_id = p.id
+            WHERE p.tenant_id = @tenant AND p.id = ANY (@ids)
+            """);
+        command.Parameters.AddWithValue("ids", wanted.Select(r => r.Patient.Value).Distinct().ToArray());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var key = (PatientId.From(reader.GetGuid(0)), reader.GetInt32(2));
+            if (wanted.Contains(key))
+            {
+                result[key] = new PatientMatchIdentity(key.Item1, new PatientNumber(reader.GetInt64(1)), reader.GetString(3), reader.GetString(4),
+                    reader.GetFieldValue<DateOnly>(5), SexCodes.Parse(reader.GetString(6)), key.Item2, DemographicsVersionId.From(reader.GetGuid(7)));
+            }
+        }
+
+        return result;
     }
 }
 

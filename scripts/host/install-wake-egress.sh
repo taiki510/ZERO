@@ -1,12 +1,31 @@
 #!/usr/bin/env bash
-# m2 専用 VM で、起こし役の利用者が WARP を通らず通信するのを防ぐ。
+# WARP を使う VM で、指定された利用者の外向き通信を WARP に限定する。
+# 使い方：install-wake-egress.sh [<Claude の利用者> <作業 VM の IPv4>]
 set -euo pipefail
 uid="$(id -u)"
-[[ "$uid" != 0 && "$(hostname -s)" == zero-wake-m2 ]] || {
-  echo "zero-wake-m2 の起こし役ユーザーで実行してください。" >&2
+[[ "$uid" != 0 && ( "$#" == 0 || "$#" == 2 ) ]] || {
+  echo "管理に使う一般ユーザーで実行してください。" >&2
   exit 1
 }
 command -v nft >/dev/null || { echo "nftables が必要です。" >&2; exit 1; }
+systemctl cat warp-svc.service >/dev/null || { echo "WARP を先に設定してください。" >&2; exit 1; }
+runtime_rule=""
+if (( $# == 2 )); then
+  runtime_uid="$(id -u "$1")"
+  [[ "$runtime_uid" != 0 && "$runtime_uid" != "$uid" &&
+     "$2" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)[0-9.]+$ ]] || {
+    echo "専用ユーザーと作業 VM のプライベート IPv4 を指定してください。" >&2; exit 1;
+  }
+  runtime_rule="add rule inet zero_wake output meta skuid $runtime_uid oifname { \"lo\", \"CloudflareWARP\" } return
+add rule inet zero_wake output meta skuid $runtime_uid ip daddr $2 tcp dport { 22, 2049 } return
+add rule inet zero_wake output meta skuid $runtime_uid ip daddr $2 tcp sport 22 ct state established return
+add rule inet zero_wake output meta skuid $runtime_uid reject"
+elif [[ -r /etc/zero/wake-egress.nft ]]; then
+  # 旧起動サービスだけを設定し直しても、別の利用者に設定済みの遮断を残す。
+  runtime_rule="$(awk -v manager="$uid" '$1=="add" && $2=="rule" && $3=="inet" &&
+    $4=="zero_wake" && $5=="output" && $6=="meta" && $7=="skuid" &&
+    $8 ~ /^[0-9]+$/ && $8 != manager' /etc/zero/wake-egress.nft)"
+fi
 
 # 専用 VM の Ubuntu 標準設定と、導入済みの設定を扱う。独自の定義を
 # 読み込む場合は、WARP の管理テーブルを消さないかを管理者が確認する。
@@ -39,6 +58,7 @@ add rule inet zero_wake output meta skuid $uid oifname { "lo", "CloudflareWARP" 
 # VMware NAT の管理用 SSH への応答だけを残す。起こし役の外向き接続には適用されない。
 add rule inet zero_wake output meta skuid $uid ip daddr 192.168.0.0/16 tcp sport 22 ct state established return
 add rule inet zero_wake output meta skuid $uid reject
+$runtime_rule
 EOF
 sudo nft -c -f "$fragment"
 sudo chmod 0644 "$fragment"
@@ -52,12 +72,12 @@ fi
 sudo install -d -m 0755 /etc/systemd/system/nftables.service.d
 sudo tee /etc/systemd/system/nftables.service.d/zero-preserve-rules.conf >/dev/null <<'EOF'
 [Service]
-# 停止や再起動で WARP のテーブルを消さず、m2 の遮断もカーネルに残す。
+# 停止や再起動で WARP のテーブルを消さず、遮断もカーネルに残す。
 ExecStop=
 EOF
 sudo tee /etc/systemd/system/zero-wake-egress.service >/dev/null <<'EOF'
 [Unit]
-Description=ZERO: require WARP for the m2 wake user
+Description=ZERO: require WARP for configured Claude users
 BindsTo=nftables.service
 After=nftables.service
 Before=zero-cloud-wake.service

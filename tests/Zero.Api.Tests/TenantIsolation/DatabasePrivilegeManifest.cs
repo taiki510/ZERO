@@ -154,6 +154,14 @@ internal static class DatabasePrivilegeManifest
         ["orders.lab_result"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_unlink"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 栄養指導の依頼（#537、docs/specs/lab-orders-and-nutrition-requests.md 5.1・5.5節）。依頼・確定した版・取消・受け付けは追記だけ（OrdersModule.AppendOnlyTables と同じ）。
+        // 下書きは書き換えるが消させない。性格（依頼・版・取消・受け付けは「確定版・保存期間あり」、下書きは「保存期間あり」）の正本は関門のファイル
+        // DatabasePrivilegeRules.cs で、ここはその写し（PR #743 で両方に載せた）。
+        ["orders.nutrition_request"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.nutrition_request_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["orders.nutrition_request_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.nutrition_request_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.nutrition_request_acceptance"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_import_rejection"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #246（docs/specs/visit-flow.md 5.3節、billing-link.md 5.3節）。会計連携の台帳と患者の対応は5つとも追記だけ（SELECT・INSERT。REQ-501 の4）。
         // いまの対応（patient_link_current）の付け替えは M3 で UPDATE を足す。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。

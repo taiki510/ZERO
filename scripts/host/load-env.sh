@@ -20,7 +20,7 @@ unset dir file
 # 従量課金のAPIキーや別の接続先では動かさない。Claude Code はこれらがあると、サブスクリプション（CLAUDE_CODE_OAUTH_TOKEN）
 # より優先して使い、ヘッドレス（-p）では確認なしに従量課金になるため（ADR-0017）。pm.env などに書かれていても消す。
 # Claude Code の settings.json の env に書かれたものはここでは消せないので、監視役が毎回確かめる
-unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_EFFORT_LEVEL
 
 # Claude のトークンは、環境変数としてはどのプロセスにも渡さない（#149）。プロセスの起動時の環境は、同じ利用者の
 # ほかのプロセスから /proc/<番号>/environ で読めるため（Claude が動かす Bash から、親の Claude 本体や、
@@ -39,9 +39,28 @@ if [[ -n "${ZERO_NTFY_TOPIC:-}" ]]; then
   zero_ntfy_topic="$ZERO_NTFY_TOPIC"
 fi
 unset ZERO_NTFY_TOPIC
-# zero_claude <コマンド…>：コマンド（timeout … claude … の形でよい）を、トークンをファイル記述子3から渡して動かす。
-# トークンがなければ（claude.env がない端末）、そのまま動かす（Claude Code は自分のログイン情報を使う）
+# shellcheck source=scripts/host/claude-runtimes.sh
+. "$(dirname "${BASH_SOURCE[0]}")/claude-runtimes.sh"
+
+# zero_claude <コマンド…>：実行先を設定した VM では専用の SSH 接続で起動する。
+# 単体の実行環境では、従来どおりトークンをファイル記述子3から渡す。
 zero_claude() {
+  if [[ -e "$zero_runtime_config" ]]; then
+    local runtime="${ZERO_CLAUDE_RUNTIME:-}" duration
+    if ! zero_runtime_known "$runtime"; then
+      echo "Claude Code の実行先を確かめられません。" >&2
+      return 125
+    fi
+    [[ "${1:-}" == timeout ]] || return 125
+    shift
+    [[ "${1:-}" != --kill-after=* ]] || shift
+    duration="${1:-}"
+    [[ "${2:-}" == claude ]] || return 125
+    shift 2
+    timeout --kill-after=5s "$duration" python3 "$zero_transport" launch "$runtime" "$duration" "$@"
+    return $?
+  fi
+  [[ -z "${ZERO_CLAUDE_RUNTIME:-}" ]] || return 125
   if [[ -n "${zero_claude_token:-}" ]]; then
     CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3 "$@" 3< <(printf '%s' "$zero_claude_token")
   else

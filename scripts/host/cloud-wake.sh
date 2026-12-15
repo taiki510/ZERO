@@ -91,8 +91,8 @@ agent_login="${ZERO_WAKE_AGENT_LOGIN:-taiki510-agent}"
 member="${ZERO_WAKE_MEMBER:-}"
 warp_required="${ZERO_WAKE_REQUIRE_WARP:-0}"
 monitor="${ZERO_WAKE_MONITOR:-1}"
-if [[ -n "$member" && ! "$member" =~ $duty_name_re ]] ||
-    [[ "$member" == m2 && "$warp_required" != 1 ]]; then
+if [[ ( -n "$member" && ! "$member" =~ $duty_name_re ) ||
+      ( "$warp_required" != 0 && "$warp_required" != 1 ) ]]; then
   log "起こし役のメンバーまたは WARP の設定が不正です。"
   exit 1
 fi
@@ -224,6 +224,7 @@ try_fire() {
   st_put last-fire "$now"
   # 起こしたときに見えていたフラグの始めた時刻（iteration の m_started）。これが変わるまでは、起こした周がフラグを立てていない
   st_put fire-mark "${m_started:-0}"
+  st_put fire-mark-session "${m_session:-}"
   { awk -v t=$(( now - 7200 )) '$1 ~ /^[0-9]+$/ && $1 >= t' "$wake_dir/fires" 2>/dev/null; echo "$now"; } >"$wake_dir/fires.tmp" \
     && mv -f "$wake_dir/fires.tmp" "$wake_dir/fires"
   rm -f "$wake_dir/pending"
@@ -233,7 +234,7 @@ try_fire() {
 # add_reason <理由>：起こす理由をためる（同じものは1つ。20件まで）
 add_reason() {
   grep -qxF -- "$1" "$wake_dir/pending" 2>/dev/null && return 0
-  (( $(wc -l <"$wake_dir/pending" 2>/dev/null || echo 0) < 20 )) && printf '%s\n' "$1" >>"$wake_dir/pending"
+  (( $(wc -l 2>/dev/null <"$wake_dir/pending" || echo 0) < 20 )) && printf '%s\n' "$1" >>"$wake_dir/pending"
   return 0
 }
 # human <ログイン名>：エージェントとボット以外の人か
@@ -445,7 +446,11 @@ iteration() {
         # 起こした周がフラグを立てるまでは、次を起こさない（ZERO_WAKE_START_SEC まで。何もせずに終えた周はフラグを立てない）。
         # 起こしたときに見えていたフラグから、始めた時刻が変わっていなければ、まだ立てていない
         k="$(st_get fire-mark)"
-        (( last > 0 && now - last < start_window )) && [[ "$k" =~ ^[0-9]+$ && "$k" == "$m_started" ]] && starting=1
+        if (( last > 0 && now - last < start_window )) &&
+            [[ "$k" =~ ^[0-9]+$ && "$k" == "$m_started" ]] &&
+            { [[ ! -e "$wake_dir/fire-mark-session" ]] || [[ "$(st_get fire-mark-session)" == "$m_session" ]]; }; then
+          starting=1
+        fi
         base=$(( last > cycle_at ? last : cycle_at ))
         (( m_ended > base )) && base=$m_ended
         if (( running || ! mark_ok )); then

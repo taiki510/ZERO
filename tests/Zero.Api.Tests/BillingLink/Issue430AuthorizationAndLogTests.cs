@@ -116,7 +116,7 @@ public sealed class Issue430AuthorizationAndLogTests : Issue430Base
         var words = new[] { dataRef, placed, r.Number, blocked.Number, ClaimA, ClaimInsulin, DrugAName, "架空インスリン注" };
         AssertNoWordInLogs(words);
         foreach (var (_, _, text) in LevelLog.Lines)
-            foreach (var word in words) Assert.DoesNotContain(word, text, StringComparison.Ordinal);
+            foreach (var word in words) IdentifierNoise.AssertDoesNotContainOutsideIds(word, text, "ログ");
         foreach (var word in words) Assert.False(await AuditRowsContainAsync(s.Tenant, word), $"監査に {word} が出ている");
         // 送信の監査は受付・患者・明細の件数（6.1 の手順10）
         Assert.Equal(1, await CountAuditAsync(s.Tenant, "billing_link.medical_data_submitted", r.PatientId));

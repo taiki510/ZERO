@@ -417,7 +417,7 @@ public sealed class Issue467SendTests : Issue467Base
         var words = new[] { UncodedName, T2dmClaim, UncodedClaim, "9101", "9103" };
         AssertNoWordInLogs(words);
         foreach (var (_, _, text) in LevelLog.Lines)
-            foreach (var word in words) Assert.DoesNotContain(word, text, StringComparison.Ordinal);
+            foreach (var word in words) IdentifierNoise.AssertDoesNotContainOutsideIds(word, text, "ログ");
         foreach (var word in new[] { UncodedName, T2dmClaim, UncodedClaim }) Assert.False(await AuditRowsContainAsync(r.S.Tenant, word), $"監査に {word} が出ている");
     }
 

@@ -5,18 +5,20 @@
 # require-verify.sh）と、動いている担当への連絡・区切り（tell・wrapup・agent-inbox.sh。#319）を、偽の claude で試す（ADR-0025）。本物の claude は呼ばない。
 # 一時フォルダに偽の origin と作業コピーを作り、HOME と PATH を一時フォルダに向けて動かす。所要は30秒ほど。
 #
-# 使い方（Linux。bash・git・jq・setsid・timeout・pkill・flock が要る）：scripts/host/test-agents.sh
+# 使い方（Linux。bash・git・jq・setsid・timeout・pkill・pgrep・flock が要る）：scripts/host/test-agents.sh
 #   作業コピーの今のファイル（コミットしていない変更も含む）を試す。CI（.github/workflows/ci.yml）でも動く。
 # 終了コード：すべて通れば 0、1つでも通らなければ 1
 set -uo pipefail
 src="$(cd "$(dirname "$0")/../.." && pwd)"
 real_git="$(command -v git)"
-for cmd in git jq setsid timeout pkill tar flock; do
+for cmd in git jq setsid timeout pkill pgrep tar flock; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "${cmd} がありません。" >&2; exit 1; }
 done
 
 T="$(mktemp -d)"
-trap 'pkill -f "$T/" 2>/dev/null; rm -rf "$T"' EXIT
+# zt807-<番号>：20 で担当が裏に残すプロセスの印（#807）。試験が途中で落ちても残さない
+M="zt807-$$"
+trap 'pkill -f "$T/" 2>/dev/null; pkill -KILL -f "$M-" 2>/dev/null; rm -rf "$T"' EXIT
 mkdir -p "$T/bin" "$T/home" "$T/fake"
 export HOME="$T/home"
 export PATH="$T/bin:/usr/local/bin:/usr/bin:/bin"
@@ -25,6 +27,12 @@ export ZT_FAKE_DIR="$T/fake" GIT_CONFIG_NOSYSTEM=1
 unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ZERO_PM_CYCLE ZERO_AGENTS_MANUAL ZERO_AGENT_ROLE ZERO_AGENT_ID \
   ZERO_AGENTS_MAX ZERO_AGENT_TIMEOUT ZERO_AGENT_BUDGET_USD ZERO_USAGE_LIMIT_5H ZERO_USAGE_LIMIT_7D ZERO_NTFY_TOPIC \
   ZERO_AGENTS_LOOP ZERO_USAGE_STOP_5H ZERO_USAGE_STOP_7D
+# 試験を流すセッションの Claude Code の値も引き継がない（#769）。ここで試すのは仮想マシンの担当とフックの振る舞いで、
+# クラウドのセッションの印 CLAUDE_CODE_REMOTE=true が残ると、require-verify.sh が verify を流さないクラウドの道に入り
+# （#685）、区切り6・8・9・18が落ちる。印のほか、フックとスクリプトが読むセッションの ID（CLAUDE_CODE_REMOTE_SESSION_ID
+# など）や CLAUDE_PROJECT_DIR も、Claude Code のセッションの中で流すかどうかで変わるので、名前が CLAUDE で始まる
+# 環境変数をまとめて消す（仮想マシン・CI には元々ないので、そこでの結果は変わらない）。
+while IFS= read -r v; do unset "$v"; done < <(compgen -e | grep -E '^CLAUDE')
 F="$T/fake"
 G() { "$real_git" -c user.name=test -c user.email=test@example.invalid "$@"; }
 
@@ -60,7 +68,11 @@ if [[ -f "$F/agent.hookloop" ]]; then
     sleep 0.3
   done
 fi
-sleep "$(cat "$F/agent.sleep" 2>/dev/null || echo 0)"
+# #807：番号ごとの $F/spawn-<番号>.sh があれば、作業コピーで動かす（裏にプロセスを残す担当のまね）。$F/sleep-<番号> があれば、
+# agent.sleep の代わりにその秒数待つ（同時に動く担当ごとに長さを変える）
+tk="${ZERO_AGENT_ID##*-}"
+[[ -f "$F/spawn-$tk.sh" ]] && bash "$F/spawn-$tk.sh" </dev/null >/dev/null 2>&1
+sleep "$(cat "$F/sleep-$tk" 2>/dev/null || cat "$F/agent.sleep" 2>/dev/null || echo 0)"
 [[ -f "$F/agent.dirty" ]] && echo "書きかけ" >"$PWD/wip.txt"
 if [[ -f "$F/agent.nested" ]]; then
   git worktree add -q --detach "$PWD/.claude/worktrees/agent-x" HEAD && echo "中の書きかけ" >"$PWD/.claude/worktrees/agent-x/wip.txt"
@@ -129,12 +141,12 @@ a_grep() {
 
 echo "== 1. 起動・最終報告・片付け =="
 probe 0.10
-OUT="$(ZERO_AGENTS_MANUAL= ZERO_PM_CYCLE=1 start developer 185 --model opus 2>&1)"; RC=$?
+OUT="$(ZERO_AGENTS_MANUAL= ZERO_PM_CYCLE=1 start developer 185 --model opus --effort high 2>&1)"; RC=$?
 ID1="$(tail -n 1 <<<"$OUT")"
 check "PMの周の印で起動して、担当のIDを出す" '[[ $RC == 0 && "$ID1" =~ ^[0-9]{8}T[0-9]{6}Z-developer-185$ ]]'
 check "終わりを記録する" 'wait_done "$ID1" && [[ $(cat "$st/$ID1/exit") == 0 ]]'
 a="$F/agent-1.txt"
-check "役割の定義・モデル・権限の指定で claude を起動し、指示は標準入力から渡す" 'grep -qx "arg=--agent" "$a" && grep -qx "arg=developer" "$a" && grep -qx "arg=opus" "$a" && grep -qx "arg=auto" "$a" && grep -qx "stdin=$prompt" "$a" && ! grep -qx "arg=$prompt" "$a"'
+check "役割の定義・モデル・考える深さ・権限の指定で claude を起動し、指示は標準入力から渡す" 'grep -qx "arg=--agent" "$a" && grep -qx "arg=developer" "$a" && grep -qx "arg=opus" "$a" && grep -qx "arg=--effort" "$a" && grep -qx "arg=high" "$a" && grep -qx "arg=auto" "$a" && grep -qx "stdin=$prompt" "$a" && ! grep -qx "arg=$prompt" "$a"'
 check "PMの周・手で使う印を外し、役割を知らせ、裏の担当を待つ上限を担当の時間にそろえる" '! grep -q "^ZERO_PM_CYCLE=" "$a" && ! grep -q "^ZERO_AGENTS_MANUAL=" "$a" && grep -qx "ZERO_AGENT_ROLE=developer" "$a" && grep -qx "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=14400000" "$a"'
 check "origin に尋ねた main（手元の FETCH_HEAD や origin/main ではない）から作った、専用の作業コピーで動く" 'grep -qx "pwd=$R/.claude/worktrees/w-$ID1" "$a" && grep -qx "head=$origin_head" "$a"'
 check "書きかけのない作業コピーは片付ける" '[[ ! -d "$R/.claude/worktrees/w-$ID1" ]] && ! G -C "$R" worktree list | grep -q "w-$ID1"'
@@ -154,10 +166,19 @@ check "- で始まる指示も、そのまま標準入力で渡す" 'wait_done "
 
 echo "== 2. 起動したセッションが終わっても止まらない =="
 reset_fake; echo 4 >"$F/agent.sleep"
-# timeout が自分のプロセスグループごと止める（PMの周の時間切れや、Claude Code の終了のまね）
-OUT="$(cd "$R" && timeout 2 bash -c "\"$A\" start qa 186 <<<\"$prompt\"; sleep 30" 2>&1)"
+# 起動したプロセスを、timeout がプロセスグループごと止める（PMの周の時間切れや、Claude Code の終了のまね）。
+# 止めるのは、start が担当のIDを出して戻った後（担当の claude が動いている間）。止める時刻を秒数で決め打ちすると
+# （以前は timeout 2）、負荷の高いときに start がIDを出す前に止まり、担当が作られずに落ちていた（#716）。
+# timeout は、自分が SIGTERM を受けたときも、時間切れと同じく子とプロセスグループの全体に送る。60秒は start が戻らないときの守り
+rm -f "$T/start2.out" "$T/start2.done"
+(cd "$R" && exec timeout 60 bash -c "\"$A\" start qa 186 <<<\"$prompt\" >\"$T/start2.out\" 2>&1; touch \"$T/start2.done\"; sleep 30") &
+tpid=$!
+for (( i = 0; i < 240; i++ )); do [[ -f "$T/start2.done" ]] && break; sleep 0.25; done
+OUT="$(cat "$T/start2.out" 2>/dev/null)"
 ID2="$(head -n 1 <<<"$OUT")"
-check "起動したプロセスが止められても、担当は最後まで動く" '[[ "$ID2" == *-qa-186 ]] && wait_done "$ID2" && [[ $(cat "$st/$ID2/exit") == 0 ]] && [[ $("$A" show "$ID2" | head -n 1) == *成功* ]]'
+[[ -n "$ID2" && -d "$st/$ID2" && ! -f "$st/$ID2/exit" ]]; alive2=$?   # 止める時点で、担当はまだ動いている
+kill -TERM "$tpid" 2>/dev/null; wait "$tpid"; trc=$?
+check "起動したプロセスが止められても、担当は最後まで動く" '[[ "$ID2" == *-qa-186 && $alive2 == 0 && $trc == 143 ]] && wait_done "$ID2" && [[ $(cat "$st/$ID2/exit") == 0 ]] && [[ $("$A" show "$ID2" | head -n 1) == *成功* ]]'
 "$A" ack "$ID2"
 
 echo "== 3. 起動しない場合 =="
@@ -713,6 +734,146 @@ qv "$QA_ID" qa; o1="$rc/$nv"
 qv "$QA_ID"; o2="$rc/$nv"
 rm -f "$F/verify-qa.rc"
 check "テスト担当が自分のコミット（試験の直し）を足してプッシュした後は、HEAD が origin/<ブランチ> と同じでも流し、通らなければ止める" '[[ "$o1 $o2" == "2/1 2/1" && $(G -C "$Q" rev-parse HEAD) == $(G -C "$Q" rev-parse origin/dev/621-x) ]]'
+
+echo "== 19. PMの周の使用量の確かめは、その周の実行先で測る。起こした理由を wake で読む（#798） =="
+# 偽の実行先：本物の claude-transport.py を通し、ssh だけを偽物にする。偽の ssh は宛先の別名を記録し、受け側
+# （receive-launch）をこの場で動かす。受け側は設定の claude（偽物。$RT/probe.out を返す）を空のフォルダで起動する
+RT="$T/rt"; mkdir -p "$RT/bin"
+echo dummy >"$RT/token"
+cat >"$RT/claude" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$RT/claude.log"
+cat "$RT/probe.out"
+EOF
+printf '{"roots":["%s"],"claude":"%s","token":"%s"}\n' "$R" "$RT/claude" "$RT/token" >"$RT/runtime.json"
+cat >"$RT/bin/ssh" <<EOF
+#!/usr/bin/env bash
+echo "\${!#}" >>"$RT/ssh.log"
+exec python3 "$R/scripts/host/claude-transport.py" receive-launch "$RT/runtime.json"
+EOF
+chmod +x "$RT/claude" "$RT/bin/ssh"
+rt_probe() { probe "$1"; cp "$F/probe.out" "$RT/probe.out"; }
+cfg="$HOME/.config/zero"; cur="$HOME/.local/state/zero/claude-runtime-current"
+mkdir -p "$cfg" "${cur%/*}"
+printf 'rta\nrtb\n' >"$cfg/claude-runtimes"
+# uc [環境変数…]：PMのシェルと同じく、実行先を渡さずに usage-check.sh を引数なしで動かす（RC・OUT・宛先 DEST）
+uc() {
+  rm -f "$RT/ssh.log" "$F/calls.log"
+  OUT="$(cd "$R" && env -u ZERO_CLAUDE_RUNTIME PATH="$RT/bin:$PATH" "$@" scripts/usage-check.sh 2>&1)"; RC=$?
+  DEST="$(cat "$RT/ssh.log" 2>/dev/null)"
+}
+rt_probe 0.2; echo rtb >"$cur"
+uc ZERO_PM_CYCLE=1
+check "19-1 PMの周（ZERO_PM_CYCLE=1）で実行先を渡さずに動かすと、その周の実行先（claude-runtime-current）で測って「続行」を返す" '[[ $RC == 0 && "$DEST" == rtb ]] && grep -q "判定：続行" <<<"$OUT" && [[ ! -e "$F/calls.log" ]]'
+rt_probe 0.97
+uc ZERO_PM_CYCLE=1
+check "19-2 その周の実行先が上限なら「区切る」を返す" '[[ $RC == 3 && "$DEST" == rtb ]] && grep -q "判定：区切る" <<<"$OUT"'
+rt_probe 0.2
+uc ZERO_PM_CYCLE=1 ZERO_CLAUDE_RUNTIME=rta
+check "19-3 実行先を渡したときは、渡した実行先で測る" '[[ $RC == 0 && "$DEST" == rta ]]'
+rm -f "$cur"; uc ZERO_PM_CYCLE=1; o1="$RC/$DEST"
+echo evil >"$cur"; uc ZERO_PM_CYCLE=1; o2="$RC/$DEST"
+check "19-4 その周の実行先が決まっていない・設定にない名前なら、問い合わせずに「測れない」を返す" '[[ "$o1 $o2" == "4/ 4/" ]] && grep -q "PMの周の実行先が決まっていない" <<<"$OUT"'
+AID=20261215T010000Z-dev-lead-798
+mkdir -p "$st/$AID"; printf 'role=dev-lead\nruntime=rta\n' >"$st/$AID/meta"; echo rtb >"$cur"
+uc ZERO_AGENT_ID="$AID"
+check "19-5a 担当のセッション（ZERO_AGENT_ID）で実行先を渡さずに動かすと、その担当の実行先（meta の runtime=）で測る（PMの周の実行先ではない）" '[[ $RC == 0 && "$DEST" == rta ]]'
+printf 'role=dev-lead\nruntime=\n' >"$st/$AID/meta"; uc ZERO_AGENT_ID="$AID" ZERO_PM_CYCLE=1; o1="$RC/$DEST"
+printf 'role=dev-lead\nruntime=evil\n' >"$st/$AID/meta"; uc ZERO_AGENT_ID="$AID"; o2="$RC/$DEST"
+uc ZERO_AGENT_ID="../$AID"; o3="$RC/$DEST"
+check "19-5b 担当の実行先が分からない（runtime= が空・設定にない名前・形の違うID）なら、PMの周の実行先で代えずに「測れない」" '[[ "$o1 $o2 $o3" == "4/ 4/ 4/" ]] && grep -q "担当に割り当てた実行先が分からない" <<<"$OUT"'
+rm -rf "${st:?}/$AID"
+echo rtb >"$cur"; uc
+check "19-5 PMの周でなければ、実行先を渡さないと今までどおり「測れない」（状態ファイルを読まない）" '[[ $RC == 4 && -z "$DEST" ]]'
+rm -f "$cfg/claude-runtimes"
+uc ZERO_PM_CYCLE=1; o1="$RC"; c1="$(cat "$F/calls.log" 2>/dev/null)"
+uc ZERO_PM_CYCLE=1 ZERO_CLAUDE_RUNTIME=rtb; o2="$RC"
+check "19-6 実行先の設定のない単体の環境では、今までどおり手元の claude で測り、実行先を渡すと測らない" '[[ "$o1/$c1/$o2" == "0/probe/4" && -z "$DEST" ]]'
+rm -f "$cur"
+
+ws="$HOME/.local/state/zero/pm-wake.txt"; rm -f "$ws"
+OUT="$(cd "$R" && ZERO_PM_CYCLE=1 "$A" wake 2>&1)"; RC=$?
+check "19-7 起こした理由のファイルがなければ、終了コード7" '[[ $RC == 7 ]]'
+printf '# 但し書き\n無言\t20261215T010000Z-developer-798\t\033[31m赤\033]0;題\007\r\n' >"$ws"
+OUT="$(cd "$R" && ZERO_PM_CYCLE=1 "$A" wake /etc/passwd 2>&1)"; RC=$?
+check "19-8 wake は決まった場所の起こした理由を、手がかりの但し書きをつけ、制御文字（タブ・改行のほか）を除いて出す。引数のパスは読まない" '[[ $RC == 0 ]] && grep -q "^# 以下は .*pm-wake.txt の写し" <<<"$OUT" && grep -qP "^無言\t20261215T010000Z-developer-798\t" <<<"$OUT" && ! grep -qP "[\x00-\x08\x0b-\x1f\x7f]" <<<"$OUT" && ! grep -q "root:" <<<"$OUT"'
+rm -f "$ws"; ln -s /etc/passwd "$ws"
+OUT="$(cd "$R" && ZERO_PM_CYCLE=1 "$A" wake 2>&1)"; RC=$?
+check "19-9 起こした理由のファイルがシンボリックリンクなら読まない" '[[ $RC == 7 ]] && ! grep -q "root:" <<<"$OUT"'
+rm -f "$ws"
+
+echo "== 20. 担当が裏に残したプロセスを止める（#807） =="
+# 本物では、担当の Bash とフックは SSH の先（作業 VM。agents.sh と同じ機械）で、環境に ZERO_AGENT_ID を持って動く。
+# 偽の claude は agents.sh の子として同じ環境で動くので、ここから起こしたプロセスが「担当が作業 VM で動かしたもの」に当たる。
+# 印（$M-…）は argv[0]（exec -a）か bash -c の $0 に入れ、pgrep -f で探す
+reset_fake
+alive() { pgrep -f -- "$M-$1" >/dev/null; }
+wait_gone() { local i; for (( i = 0; i < 40; i++ )); do alive "$1" || return 0; sleep 0.25; done; return 1; }
+wait_up() { local i; for (( i = 0; i < 40; i++ )); do alive "$1" && return 0; sleep 0.25; done; return 1; }
+# 終わりのフックのまね：bash で <どこか>/.claude/hooks/require-verify.sh を動かす（中身は待つだけ。印は引数で渡す）
+mkdir -p "$T/stub/.claude/hooks"
+# 待つ子にも印（<引数>-sleep）を付け、出力を閉じる：最後の pkill で親のフックだけが止まると、子の sleep が残って
+# 試験の出力の管を5分つかんだままになり、呼び出し側（パイプの先の grep や CI）が終わらなかったため
+cat >"$T/stub/.claude/hooks/require-verify.sh" <<'EOF'
+#!/usr/bin/env bash
+bash -c 'exec -a "$1-sleep" sleep 300' _ "${1:-zt807}" </dev/null >/dev/null 2>&1 &
+wait
+EOF
+export ZERO_AGENT_REAP_GRACE_SEC=2
+# 担当 A（#8071）：すぐ終わる。裏に、(a) 新しいセッションで動く dotnet test のまね（環境に ID）、(b) 担当の印を外して
+# 作業コピーの下のフォルダで動くもの、(c) SIGTERM を無視するもの（SIGKILL が要る）を残す
+cat >"$F/spawn-8071.sh" <<EOF
+setsid -f bash -c 'exec -a "$M-a-env" sleep 300'
+mkdir -p sub && cd sub && setsid -f env -u ZERO_AGENT_ID bash -c 'exec -a "$M-a-cwd" sleep 300'
+setsid -f env -u ZERO_AGENT_ID bash -c 'trap "" TERM; while :; do sleep 0.2; done' "$M-a-noterm"
+EOF
+echo 6 >"$F/sleep-8071"
+# 担当 B（#8072）：長く動く。裏に1つ残し、終わりのフックのまねを動かす
+cat >"$F/spawn-8072.sh" <<EOF
+setsid -f bash -c 'exec -a "$M-b-env" sleep 300'
+setsid -f bash "$T/stub/.claude/hooks/require-verify.sh" "$M-hook-b"
+EOF
+echo 60 >"$F/sleep-8072"
+# 担当でないプロセス：PMの周・CIのまね（本体の作業コピーで、担当の印なし）と、担当でないフックのまね
+# （disown：最後に止めたときに、シェルが「Killed」と出さないように）
+(cd "$R" && exec -a "$M-pm" sleep 300) & disown
+(cd "$T" && exec bash "$T/stub/.claude/hooks/require-verify.sh" "$M-hook-pm") & disown
+IDB="$(start developer 8072)"
+wait_up b-env && wait_up hook-b
+OUT="$("$A" list)"; RC=$?
+check "20-1 終わりのフックの最中の担当は、list の状態に「終わりの検査中 ○分」と出る" '[[ $RC == 0 ]] && grep -q "$IDB  developer  #8072  実行中（終わりの検査中 0分）" <<<"$OUT"'
+IDA="$(start developer 8071)"
+wait_up a-env && wait_up a-cwd && wait_up a-noterm
+# A の ID に似ているが A のものではないプロセス：ID の後ろが違う（w-<ID>-1 の作業コピーにいて、ID=<ID>-1）、印の値を
+# 別の変数の中に持つだけのもの
+mkdir -p "$R/.claude/worktrees/w-$IDA-1"
+(cd "$R/.claude/worktrees/w-$IDA-1" && ZERO_AGENT_ID="$IDA-1" exec -a "$M-near" sleep 300) & disown
+(X="ZERO_AGENT_ID=$IDA" exec -a "$M-substr" sleep 300) & disown
+wait_up near && wait_up substr
+OUT="$("$A" list)"
+check "20-2 終わりのフックの最中でない担当には「終わりの検査中」と出さない（担当でないフックのプロセスがあっても）" '! grep "$IDA" <<<"$OUT" | grep -q "終わりの検査中"'
+wait_done "$IDA"
+check "20-3 担当が終わったら、裏に残したプロセス（新しいセッションのもの・作業コピーの中のもの・SIGTERM を無視するもの）を止める" 'wait_gone a-env && wait_gone a-cwd && wait_gone a-noterm'
+check "20-4 ほかの担当（動いている B と、その裏のプロセス）、PMの周・CIのまね、ID の似たもの・印を別の変数に持つものは止めない" 'a_grep list -- "$IDB  developer  #8072  実行中" && alive b-env && alive hook-b && alive hook-pm && alive pm && alive near && alive substr'
+OUT="$("$A" show "$IDA")"
+check "20-5 show に、終わった後に止めたプロセスの数と SIGKILL を出し、reaped.log に記録する" 'grep -q "終わった後に残っていたプロセスを止めた：[3-9]件（SIGKILL [1-9]" <<<"$OUT" && grep -q " KILL " "$st/$IDA/reaped.log"'
+# 担当 C（#8073）：終わる前に、自分の作業コピー w-<ID> を本体の作業コピー（$R）を指すシンボリックリンクに置き換える
+# （#813 セキュリティのレビュー）。実体のパスに直して比べると、止める範囲が $R の下全体（B・PMの周・CIのまね）に広がる
+cat >"$F/spawn-8073.sh" <<EOF
+w="\$PWD"; cd .. && mv "\$w" "\$w.x" && ln -s "$R" "\$w"
+EOF
+echo 0 >"$F/sleep-8073"
+IDC="$(start developer 8073)"
+wait_done "$IDC"
+# 止める処理（SIGTERM の後、猶予2秒で SIGKILL）が _run の終わりの記録より前に済むので、待たずに見てよい
+check "20-6 作業コピーをほかの場所（本体の作業コピー）へのシンボリックリンクに置き換えた担当が終わっても、ほかの担当・PMの周・CIのまねは止めない" '[[ -L "$R/.claude/worktrees/w-$IDC" ]] && a_grep list -- "$IDB  developer  #8072  実行中" && alive b-env && alive hook-b && alive hook-pm && alive pm'
+rm -f "$R/.claude/worktrees/w-$IDC"; mv "$R/.claude/worktrees/w-$IDC.x" "$R/.claude/worktrees/w-$IDC"
+"$A" stop "$IDB" >/dev/null
+check "20-7 stop で止めた担当も、裏に残したプロセスと終わりのフックを止める（PMの周・CIのまねは残る）" 'wait_done "$IDB" && wait_gone b-env && wait_gone hook-b && alive hook-pm && alive pm && alive near'
+"$A" ack "$IDA" "$IDB" "$IDC"
+pkill -KILL -f -- "$M-" 2>/dev/null
+rm -f "$F"/spawn-807*.sh "$F"/sleep-807*
+unset ZERO_AGENT_REAP_GRACE_SEC
 
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
