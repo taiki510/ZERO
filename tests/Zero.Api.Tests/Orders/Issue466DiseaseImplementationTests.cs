@@ -105,19 +105,20 @@ public sealed class Issue466DiseaseImplementationTests : DiseasesTestBase
         var (d1, v1) = await AddDiseaseOkAsync(s.Physician, e1, p1, Disease(Coded(m, T2dm)));
         var (d2, _) = await AddDiseaseOkAsync(s.Physician, e2, p2, Disease(Coded(m, Htn)));
 
-        async Task ExpectOneDenial(Task<HttpResponseMessage> call, string label)
+        // 要求を送る前に数える。要求を先に送ると、拒否の記録のコミットが数えるより早いときに before へ混ざる（#789）
+        async Task ExpectOneDenial(Func<Task<HttpResponseMessage>> call, string label)
         {
-            var before = await CountAsync("SELECT count(*) FROM access.authorization_denial WHERE tenant_id = @t AND operation = 'order.disease_context_mismatch'", ("t", s.Tenant.Id));
-            var response = await call;
+            var before = await CountAsync("SELECT count(*) FROM access.authorization_denial WHERE operation = 'order.disease_context_mismatch'");
+            var response = await call();
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
             Assert.Equal(ProblemOf("disease-context-mismatch"), await ProblemTypeAsync(response));
-            Assert.True(before + 1 == await CountAsync("SELECT count(*) FROM access.authorization_denial WHERE tenant_id = @t AND operation = 'order.disease_context_mismatch'", ("t", s.Tenant.Id)), label);
+            Assert.True(before + 1 == await CountAsync("SELECT count(*) FROM access.authorization_denial WHERE operation = 'order.disease_context_mismatch'"), label);
         }
 
-        await ExpectOneDenial(AddDiseaseAsync(s.Physician, e1, p2, Disease(Coded(m, Dyslipidemia))), "付ける");
-        await ExpectOneDenial(ChangeDiseaseAsync(s.Physician, d1, ChangeBody(p2, e1, v1, "updated", Disease(Coded(m, T2dm), primary: true))), "変える（病名の患者）");
-        await ExpectOneDenial(ChangeDiseaseAsync(s.Physician, d1, ChangeBody(p1, e2, v1, "updated", Disease(Coded(m, T2dm), primary: true))), "変える（受付の患者）");
-        await ExpectOneDenial(HistoryAsync(s.Physician, d2, e1), "版の履歴");
+        await ExpectOneDenial(() => AddDiseaseAsync(s.Physician, e1, p2, Disease(Coded(m, Dyslipidemia))), "付ける");
+        await ExpectOneDenial(() => ChangeDiseaseAsync(s.Physician, d1, ChangeBody(p2, e1, v1, "updated", Disease(Coded(m, T2dm), primary: true))), "変える（病名の患者）");
+        await ExpectOneDenial(() => ChangeDiseaseAsync(s.Physician, d1, ChangeBody(p1, e2, v1, "updated", Disease(Coded(m, T2dm), primary: true))), "変える（受付の患者）");
+        await ExpectOneDenial(() => HistoryAsync(s.Physician, d2, e1), "版の履歴");
         // 成功の監査（disease.added・disease.version_finalized）の数に、未遂は混ざらない
         Assert.Equal(1, await CountAuditAsync(s.Tenant, "disease.added", p1));
         Assert.Equal(0, await CountAuditAsync(s.Tenant, "disease.version_finalized", p1));
