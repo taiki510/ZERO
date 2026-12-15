@@ -11,6 +11,7 @@ shared="$(realpath -e -- "$3")"
 uid="$(id -u "$user")"
 home="$(getent passwd "$user" | cut -d: -f6)"
 profile=/etc/zero/claude-profile
+here="$(cd "$(dirname "$0")" && pwd)"
 [[ "$uid" != 0 && "$home" == /* && "$home" != / && "$home" != *[[:space:]]* ]] || exit 2
 mountpoint="$home/.claude"
 [[ ! -L "$mountpoint" ]] || exit 2
@@ -34,6 +35,7 @@ work="$(mktemp -d /etc/zero/.claude-profile.XXXXXX)"
 trap 'if [[ -d "$work" ]]; then rm -rf -- "$work"; fi' EXIT
 chmod 0755 "$work"
 install -m 0644 "$repo/CLAUDE.md" "$work/CLAUDE.md"
+install -D -m 0755 "$here/claude-git.sh" "$work/bin/git"
 cp -R --no-preserve=ownership -- "$repo/.claude/agents" "$repo/.claude/skills" "$work/"
 chmod -R go-w "$work"
 python3 - "$repo/.claude/settings.json" "$work/settings.json" <<'PY'
@@ -66,6 +68,15 @@ for dir in cache debug downloads file-history plans projects session-env shell-s
   esac
   ln -s -- "$target" "$work/$dir"
 done
+
+# 以前の移行手順で登録した例外は専用ユーザーから外す。
+rc=0
+runuser -u "$user" -- /usr/bin/git config --global --unset-all safe.directory || rc=$?
+[[ "$rc" == 0 || "$rc" == 5 ]]
+if runuser -u "$user" -- /usr/bin/git config --system --get-all safe.directory >/dev/null; then
+  echo "実行 VM のシステム設定に safe.directory の例外があります。" >&2
+  exit 1
+fi
 
 if mountpoint -q "$mountpoint"; then
   [[ "$profile" -ef "$mountpoint" ]] || { echo "別のマウントが存在します。" >&2; exit 1; }

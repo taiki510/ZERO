@@ -42,11 +42,12 @@ class TransportTest(unittest.TestCase):
         receiver = self.root / "receive-launch.py"
         receiver.write_text(
             "import importlib.util, sys\n"
+            "from pathlib import Path\n"
             f"spec = importlib.util.spec_from_file_location('transport', {str(TRANSPORT)!r})\n"
             "transport = importlib.util.module_from_spec(spec)\n"
             "spec.loader.exec_module(transport)\n"
             "# The CLI stub does not use a system-mounted configuration profile.\n"
-            "transport.trusted_profile = lambda config: None\n"
+            "transport.trusted_profile = lambda config, cwd: Path.home()\n"
             "try:\n"
             "    sys.exit(transport.main())\n"
             "except (ValueError, TypeError, KeyError):\n"

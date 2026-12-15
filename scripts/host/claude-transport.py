@@ -146,19 +146,23 @@ def workspace(path, config):
     return cwd
 
 
-def trusted_profile(config):
+def trusted_profile(config, cwd):
+    if cwd.stat().st_uid == os.getuid():
+        raise ValueError("workspace files must have a distinct owner on the runtime VM")
     profile = Path(config["profile"]).resolve(strict=True)
     mounted = Path.home() / ".claude"
     if mounted.is_symlink() or not profile.samefile(mounted):
         raise ValueError("Claude profile is not mounted in the runtime home")
     subprocess.run(["/usr/bin/mountpoint", "-q", "--", str(mounted)], check=True)
     # Both the source and its control files are installed by the administrator.
-    for path in (profile, profile / "settings.json", profile / "agents", profile / "skills"):
+    for path in (profile, profile / "settings.json", profile / "agents", profile / "skills",
+                 profile / "bin", profile / "bin/git"):
         if path.is_symlink():
             raise ValueError("invalid Claude profile path")
         mode = path.stat()
         if mode.st_uid != 0 or mode.st_mode & 0o022:
             raise PermissionError("Claude profile is writable outside the administrator")
+    return profile
 
 
 def check_warp(env):
@@ -276,14 +280,15 @@ def receive(mode, config):
         if config.get("require_warp"):
             check_warp(env)
         if not probe:
+            profile = trusted_profile(config, cwd)
             shared = Path(config["shared"]).resolve(strict=True)
             if not (shared / ".zero-shared").is_file():
                 raise ValueError("shared Claude scratch directory unavailable")
             env.update(CLAUDE_CODE_TMPDIR=str(shared), TMPDIR=str(shared),
-                       CLAUDE_CODE_SHELL_PREFIX=config["shell_prefix"])
+                       CLAUDE_CODE_SHELL_PREFIX=config["shell_prefix"],
+                       PATH=f"{profile}/bin:/usr/local/bin:/usr/bin:/bin")
             args += ["--strict-mcp-config"]
             if not audit:
-                trusted_profile(config)
                 args += ["--setting-sources", "user"]
 
         # The receiver's private home contains the credential. Only the FD reaches Claude.

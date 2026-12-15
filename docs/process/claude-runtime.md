@@ -22,7 +22,7 @@
 
 1. Claude 専用の一般ユーザーを作る。管理者権限、Docker グループ、CI ランナー、GitHub の認証は持たせない。Linux の `python3`、`openssh-client`、`openssh-server`、`nfs-common`、`curl`、`git` と、検証対象の Claude Code 固定版を入れる。固定版の実行ファイルと `claude-transport.py`・`claude-shell.sh` を管理者所有で `/usr/local/libexec/zero/` に置く。
 2. WARP を必要とする環境では Linux 版の接続を確認し、管理ユーザーで `bash scripts/host/install-wake-egress.sh <専用ユーザー> <作業VMのIPv4>` を実行する。作業 VM 宛ての SSH と NFSv4 だけをプライベート側に通す。専用ユーザーで Cloudflare の `cdn-cgi/trace` が `warp=on` を返すこと、WARP を切断した状態で外部 IPv4・IPv6 へ疎通しないことを確認し、WARP を再接続する。
-3. NFS は `vers=4.2,proto=tcp,nosuid,nodev` を指定し、作業 VM と同じ絶対パスにマウントする。実行ユーザーには、マウント先の親にディレクトリを通過する権限を付ける。NFS に見える Git の所有者と実行ユーザーが異なる場合は、許す作業コピーとその worktree のパスだけを実行ユーザーの Git の `safe.directory` に登録する。
+3. NFS は `vers=4.2,proto=tcp,nosuid,nodev` を指定し、作業 VM と同じ絶対パスにマウントする。実行ユーザーには、マウント先の親にディレクトリを通過する権限を付ける。作業コピーの所有者と実行ユーザーの UID は分ける。Claude Code が内部で起動する Git は、管理者所有のプロファイルに置く `git` の転送スクリプトから作業 VM で実行する。実行 VM の Git に `safe.directory` の例外は置かない。
    - Claude の一時ファイルのディレクトリに作業 VM 側から `.zero-shared` を置く。Claude Code は一時ディレクトリ `claude-<UID>` の所有者が実行ユーザーか確かめる。NFS で見える所有者と実行ユーザーの UID が異なる場合は、一時ファイル用の NFS だけを別パスにマウントし、`bindfs` の `force-user`・`force-group`・`mirror-only` で実行ユーザーに対応付けて、作業 VM と同じ絶対パスに見せる。両方のマウントを永続化し、`stat -c %u` が実行ユーザーの UID を返すことを確かめる。
    - 実行ユーザーの Claude 設定ディレクトリはローカルに保つ。共有する `shell-snapshots` と `session-env` は、両 VM で同じ絶対パスから参照できるようにする。
    - レビュー済みの版から `CLAUDE.md`・`.claude/settings.json`・`.claude/agents/`・`.claude/skills/` を管理者の作業用ディレクトリに用意し、実行 VM で `sudo bash scripts/host/install-claude-profile.sh <レビュー済み作業コピー> <専用ユーザー> <共有一時ディレクトリ>` を実行する。管理者所有の設定を専用ユーザーの `~/.claude` に bind マウントする。権限、フック、役割、手順書はこのプロファイルから読む。作業コピーの設定は読み込まず、Claude Code のファイルツールも作業ディレクトリ内に制限する。プロファイルの設定・役割・手順書を変えるときは、レビュー後に各実行 VM のプロファイルを更新して疎通を確かめる。
