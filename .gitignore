@@ -488,3 +488,6 @@ $RECYCLE.BIN/
 
 # 手元の作業用
 *.local
+
+# scripts/dev-app.sh の作業場（撮影した画像・手順のファイル・API のログインの記録。#799）
+/.dev-app/
