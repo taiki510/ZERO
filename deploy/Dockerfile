@@ -10,7 +10,16 @@
 FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json web/.npmrc ./
-RUN npm ci
+# 外から部品を取る RUN（npm ci・dotnet restore）は、ビルドの秘密 zero_build_ca（証明書の束）があるときだけ、それを信頼する（#785）。
+# 渡すのはクラウドのセッションの scripts/dev-app.sh だけ（deploy/compose.cloud.yaml）。TLS を中継するプロキシの認証局を信頼させるため。
+# 秘密は RUN の間だけ /run/secrets/ に見え、イメージの層・履歴に残らない。環境変数も、その RUN のシェルの中でだけ付ける（ENV にしない）。
+# 渡さないとき（仮想マシン・CI・オーナーの端末）は、マウントも環境変数もなく、今までと同じ証明書で取る（required=false）。
+# npm（Node）には NODE_EXTRA_CA_CERTS、dotnet（Linux では OpenSSL の読み方）には SSL_CERT_FILE で渡す。どちらも足す形で効く
+# （OpenSSL は SSL_CERT_FILE のほかに既定の証明書のフォルダも読む。#785 で、読めない束を渡しても restore が通ることを確かめた）。
+# 束は scripts/dev-app.sh が OS の証明書の束も含めて作るので、仮に置き換わっても公開の認証局は信頼したまま。
+RUN --mount=type=secret,id=zero_build_ca,required=false \
+    if [ -s /run/secrets/zero_build_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/zero_build_ca; fi \
+    && npm ci
 COPY web/ ./
 RUN npm run build
 
@@ -18,7 +27,9 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0-noble@sha256:aff8e56307cc2389d1b07d60a2d9
 WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props ./
 COPY src/ src/
-RUN dotnet restore src/Zero.Api/Zero.Api.csproj --locked-mode
+RUN --mount=type=secret,id=zero_build_ca,required=false \
+    if [ -s /run/secrets/zero_build_ca ]; then export SSL_CERT_FILE=/run/secrets/zero_build_ca; fi \
+    && dotnet restore src/Zero.Api/Zero.Api.csproj --locked-mode
 RUN dotnet publish src/Zero.Api/Zero.Api.csproj -c Release -o /app --no-restore
 COPY --from=web /src/web/dist /app/wwwroot
 

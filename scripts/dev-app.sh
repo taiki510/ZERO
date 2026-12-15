@@ -71,6 +71,11 @@ readonly DEV_USERS="dev-admin dev-doctor dev-nurse dev-dietitian dev-clerk"
 
 die() { printf 'dev-app: %s\n' "$*" >&2; exit 1; }
 
+# 終わるときに消す一時ファイル・フォルダ（EXIT の後始末を1か所にまとめる。trap を別々に置くと後のものが前のものを消すため）
+cleanup_paths=()
+cleanup() { if [[ ${#cleanup_paths[@]} -gt 0 ]]; then rm -rf -- "${cleanup_paths[@]}"; fi; }
+trap cleanup EXIT
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # 作業コピーの根は、このスクリプトの1つ上（リンクをたどった実際のパス。同じ作業コピーを別の名前で開いても同じプロジェクト名になる）。
 root="$(cd "$script_dir/.." && pwd -P)"
@@ -92,13 +97,62 @@ project="$(project_name "$root")"
 # クラウドのセッション（CLAUDE_CODE_REMOTE=true）では、イメージを作るときにセッションのプロキシを渡す重ね合わせ
 # （deploy/compose.cloud.yaml）を最後に重ねる（#717）。仮想マシン・CI・オーナーの端末では重ねない（今までどおり2つだけ）。
 compose_files=(-f "$root/deploy/compose.yaml" -f "$root/deploy/compose.worktree.yaml")
+cloud_session=false
 if [[ "${CLAUDE_CODE_REMOTE:-}" == true ]]; then
+  cloud_session=true
   compose_files+=(-f "$root/deploy/compose.cloud.yaml")
 fi
 
+# クラウドのセッションのプロキシは TLS を中継し、自前の認証局の証明書で署名し直す。ビルドの中の npm・dotnet はその認証局を
+# 知らないので、npm ci が SELF_SIGNED_CERT_IN_CHAIN で落ちる（#785）。そこで、セッションが信頼している証明書を1つの束にまとめ、
+# ビルドの秘密（BuildKit の secret。RUN の間だけ /run/secrets/ に見え、イメージの層・履歴・ビルドのキャッシュの鍵に残らない）として
+# 渡す（deploy/compose.cloud.yaml・deploy/Dockerfile）。
+#   - 集める元：環境変数 NODE_EXTRA_CA_CERTS・SSL_CERT_FILE・REQUESTS_CA_BUNDLE・CURL_CA_BUNDLE が指すファイルと、OS の証明書の束
+#     （/etc/ssl/certs/ca-certificates.crt）。どこに足されているかは環境で違うので、あるものをすべて集める（重なってもよい）。
+#   - 取り出すのは「BEGIN CERTIFICATE」から「END CERTIFICATE」までの塊だけ。指す先を誤って秘密の鍵などを含むファイルにしても、
+#     鍵はビルドに渡らない。
+#   - 束はリポジトリの外の一時フォルダ（本人だけが読める）に作り、このスクリプトが終わるときに消す。中身はログに出さない（件数だけ）。
+#   - 仮想マシン・CI・オーナーの端末（印がない）では作らない・渡さない。
+build_ca_sources() {
+  local v
+  for v in NODE_EXTRA_CA_CERTS SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE; do
+    if [[ -n "${!v:-}" ]]; then printf '%s\n' "${!v}"; fi
+  done
+  printf '%s\n' "${ZERO_SYSTEM_CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}"
+}
+
+prepare_build_ca() {
+  local dir file src n
+  dir="$(mktemp -d)"
+  cleanup_paths+=("$dir")
+  # $(…) の中（サブシェル）では、外側の EXIT の後始末が引き継がれないので、ここで掛け直す（外側で掛け直しても同じ）
+  trap cleanup EXIT
+  chmod 700 "$dir"
+  file="$dir/build-ca.pem"
+  : >"$file"
+  chmod 600 "$file"
+  while IFS= read -r src; do
+    [[ -f "$src" && -r "$src" ]] || continue
+    awk '/^-----BEGIN CERTIFICATE-----[[:space:]]*$/ { inside = 1 }
+         inside { print }
+         /^-----END CERTIFICATE-----[[:space:]]*$/ { inside = 0 }' "$src" >>"$file"
+  done < <(build_ca_sources)
+  n="$(grep -c '^-----BEGIN CERTIFICATE-----' "$file" || true)"
+  [[ "$n" -gt 0 ]] || die "クラウドのセッションで、ビルドに渡す証明書が見つかりません（NODE_EXTRA_CA_CERTS・SSL_CERT_FILE・/etc/ssl/certs/ca-certificates.crt を確かめてください）"
+  export ZERO_BUILD_CA_FILE="$file"
+  ZERO_BUILD_CA_COUNT="$n"
+}
+
+# 外から渡された束の場所は使わない（必ず上の形で作り直す。証明書の塊だけにする約束を外から外させない）
+unset ZERO_BUILD_CA_FILE
+ZERO_BUILD_CA_COUNT=0
+
 compose() {
-  if [[ "${CLAUDE_CODE_REMOTE:-}" == true && ! -f "$root/deploy/compose.cloud.yaml" ]]; then
-    die "クラウドのセッションの重ね合わせ（deploy/compose.cloud.yaml）がありません"
+  if [[ "${CLAUDE_CODE_REMOTE:-}" == true ]]; then
+    [[ -f "$root/deploy/compose.cloud.yaml" ]] || die "クラウドのセッションの重ね合わせ（deploy/compose.cloud.yaml）がありません"
+    # 重ね合わせが束のファイルを名指しするので、どのコマンド（config・logs なども）でも compose の前に作る。compose を使わない
+    # コマンド（code・name など。バックエンドの試験が呼ぶ code を含む）では作らない
+    if [[ -z "${ZERO_BUILD_CA_FILE:-}" ]]; then prepare_build_ca; fi
   fi
   docker compose -p "$project" "${compose_files[@]}" --profile app "$@"
 }
@@ -306,6 +360,34 @@ print_info() {
 EOF
 }
 
+# docker.io の取得の上限（HTTP 429、toomanyrequests）の扱い（#785）：
+#   上限は取得元の IP ごとに数えられ、クラウドのセッションのように出口を共有する環境で当たりやすい。資格情報で上限を上げることは
+#   しない（秘密を扱わない）。429 と分かる失敗のときだけ、待って起動をやり直す（既定は 60 秒・120 秒待って2回。
+#   ZERO_DEV_APP_429_WAITS="秒 秒 …" で変えられる。試験は 0 にする）。それでも駄目なら、上限に当たったことと次にすることを書いて止まる。
+#   ほかの失敗はやり直さない（今までどおり、すぐ止まる）。出力は画面にもそのまま出す。
+compose_up_with_retry() {
+  local log waits w rc attempt=1
+  log="$(mktemp)"
+  cleanup_paths+=("$log")
+  read -r -a waits <<<"${ZERO_DEV_APP_429_WAITS:-60 120}"
+  while :; do
+    rc=0
+    compose up -d --build --quiet-pull app 2>&1 | tee "$log" || rc=$?
+    [[ "$rc" -eq 0 ]] && return 0
+    if ! grep -qiE 'toomanyrequests|429 Too Many Requests|pull rate limit' "$log"; then
+      die "起動できませんでした。「address pools have been fully subnetted」なら、Docker のネットワークの空きがありません。scripts/dev-app.sh prune --dry-run で残っている環境を確かめてください"
+    fi
+    if [[ "$attempt" -gt "${#waits[@]}" ]]; then
+      die "docker.io のイメージの取得の上限（429 Too Many Requests）に当たり、$attempt 回試しても起動できませんでした。上限は取得元の IP ごとに時間で戻ります。時間をおいて scripts/dev-app.sh up をやり直してください（取得できた分は残るので、次は早く進みます）"
+    fi
+    w="${waits[$((attempt - 1))]}"
+    [[ "$w" =~ ^[0-9]+$ ]] || die "ZERO_DEV_APP_429_WAITS は秒の数を空白で区切って書いてください: $w"
+    printf 'dev-app: docker.io の取得の上限（429）に当たりました。%s 秒待ってやり直します（%d 回目）\n' "$w" "$attempt" >&2
+    sleep "$w"
+    attempt=$((attempt + 1))
+  done
+}
+
 cmd_up() {
   command -v curl >/dev/null 2>&1 || die "curl が要ります"
   # 使われていない他の作業コピーの環境を先に片付ける（ネットワークの割り当て範囲を空ける。#266）。片付けに失敗しても起動は試す。
@@ -317,8 +399,11 @@ cmd_up() {
     fi
   fi
   printf 'dev-app: ビルドして起動します（プロジェクト %s。初回は数分かかります）\n' "$project"
-  compose up -d --build --quiet-pull app \
-    || die "起動できませんでした。「address pools have been fully subnetted」なら、Docker のネットワークの空きがありません。scripts/dev-app.sh prune --dry-run で残っている環境を確かめてください"
+  if [[ "$cloud_session" == true && -f "$root/deploy/compose.cloud.yaml" ]]; then
+    prepare_build_ca
+    printf 'dev-app: クラウドのセッションなので、プロキシの設定と証明書 %s 件を、ビルドの間だけ渡します\n' "$ZERO_BUILD_CA_COUNT"
+  fi
+  compose_up_with_retry
   local url
   url="$(app_url)" || die "アプリのポートが分かりません（scripts/dev-app.sh logs で確かめてください）"
   local i
@@ -468,8 +553,8 @@ cmd_shot() {
     || die "画面のパスは / で始まり、URL の文字（英数字と ._~%/?=&:,+#-）だけにしてください（.. と、最初の区切りより前の : は使えません）: $path"
   check_browser_ready
   dir="$(work_dir tasks)" || exit 1
-  task="$(mktemp "$dir/shot.XXXXXX")" # EXIT の後始末から見えるよう、局所変数にしない
-  trap 'rm -f -- "$task"' EXIT
+  task="$(mktemp "$dir/shot.XXXXXX")"
+  cleanup_paths+=("$task") # 後始末は cleanup にまとめる（trap を掛け直すと、ビルドの証明書の束などの後始末が消える）
   cat >"$task" <<'TASK'
 // scripts/dev-app.sh shot が書く決まった手順（#799）。値は環境変数で受け取る
 export default async ({ page, app, shot, login }) => {
@@ -573,8 +658,9 @@ login_status() { # $1 = URL、$2 = 利用者ID、$3 = Cookie の記録。ログ�
 cmd_login() {
   local user="${1:-dev-doctor}" url status
   url="$(app_url)" || die "起動していません（scripts/dev-app.sh up）"
-  jar="$(mktemp)" # EXIT の後始末から見えるよう、局所変数にしない
-  trap 'rm -f "$jar"' EXIT
+  local jar
+  jar="$(mktemp)"
+  cleanup_paths+=("$jar")
   check_user "$user"
   status="$(login_status "$url" "$user" "$jar")" || exit 1
   if [[ "$status" == "200" ]]; then
@@ -645,8 +731,8 @@ cmd_api() {
   fi
   url="$(app_url)" || die "起動していません（scripts/dev-app.sh up）"
   jar="$(api_session "$url" "$user")" || exit 1
-  resp="$(mktemp "$(dirname "$jar")/response.XXXXXX")" # EXIT の後始末から見えるよう、局所変数にしない
-  trap 'rm -f -- "$resp"' EXIT
+  resp="$(mktemp "$(dirname "$jar")/response.XXXXXX")"
+  cleanup_paths+=("$resp") # 後始末は cleanup にまとめる（trap を掛け直すと、ビルドの証明書の束などの後始末が消える）
   args=(-sS -o "$resp" -w '%{http_code}' -b "$jar" -c "$jar" -X "$method")
   if [[ "$method" != "GET" ]]; then
     token="$(xsrf_token "$jar")"

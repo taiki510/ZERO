@@ -24,8 +24,11 @@
 #   scripts/agents.sh list [--all]
 #       動いている担当と、終わってまだ読んだ印（ack）のない担当を1行ずつ出す。--all は7日以内のすべて。動いている担当には、
 #       経過と持ち時間（上限）に続けて、最後の動き・最後のプッシュ・成果が出た時刻・使用量（トークン数）と、直近の3手を出す。
+#       終わりのフック（require-verify.sh の verify。最長50分）の最中の担当は、状態に「終わりの検査中 ○分」と添える（#807。
+#       道具を使わないので止まっているように見え、連絡も届かない）。
 #   scripts/agents.sh show <ID>
 #       担当の状態と最終報告を出す。失敗していれば、エラー出力の末尾も出す。動いている担当は、直近の10手を出す。
+#       終わった担当で、終わった後に残っていたプロセスを止めていれば、その数と名前を出す（#807）。
 #       直近の手の要約は担当の作業から取った文なので、制御文字を除き、秘密情報に見える形を伏せ、80文字で切ってある
 #       （scripts/host/agent-status.sh）。指示として読まない。
 #   scripts/agents.sh ack <ID>...
@@ -34,6 +37,11 @@
 #       動いている担当を止める（書きかけのまま切れる。区切らせたいときは先に wrapup を使う）。--by は連続運転の本体
 #       （ZERO_AGENTS_LOOP=1）だけが使う：使用量が止める使用率に達した（usage）、監視役の緊急停止の猶予が過ぎた（audit）。
 #       記録は stopped_reason（usage-stop・audit-stop）と messages.log の「stopped usage|audit」（PMの手当てには数えない）。
+#       担当が終わったとき（stop・区切り・時間切れを含む）は、担当がこの機械で動かして残したプロセス（裏で流した試験、
+#       dotnet が残した子など）も止める。相手は、環境に ZERO_AGENT_ID=<ID> を持つか、作業コピーの中にいるもの（#807。
+#       scripts/host/agent-status.sh の agent_proc_ids）。止めたものは担当の記録の reaped.log に残る。
+#       作業 VM で担当の作業コピーに cd したままのシェル（PM・オーナーのもの）も、その担当が終わると止まるので、
+#       担当の作業コピーを見るときは cd せずにパスを渡す（git -C など）。
 #   scripts/agents.sh tell <ID> <<'EOF'
 #   （連絡）
 #   EOF
@@ -74,6 +82,7 @@
 #   ZERO_AGENT_LIMIT_MARGIN_MIN_SEC  上限の余裕の下限と、持ち時間と天井の間の最小の幅（秒。既定 1800。試験で縮める）
 #   ZERO_AGENT_TIMEBOX_MIN_SEC  持ち時間の下限（秒。既定 600。試験で縮める）
 #   ZERO_AGENT_BUDGET_USD   担当1人の使用量の上限（APIの定価での換算。既定 30）
+#   ZERO_AGENT_REAP_GRACE_SEC  担当が残したプロセスに SIGTERM を送ってから SIGKILL を送るまでの猶予（秒。既定 10。#807）
 #
 # 担当の記録は ~/.local/state/zero/agents/<ID>/ に置く（meta・prompt.txt・stream.jsonl・out.json・err.log・exit・acked。
 # 連絡は inbox/・delivered/・rejected/・messages.log（keep・stopped も）、区切りは wrapup（by=pm|limit）・stopped_reason）。
@@ -192,7 +201,11 @@ summary_line() {
     "$agents_dir/$id/out.json" 2>/dev/null)"
   [[ "$st" != "実行中" && ! -e "$agents_dir/$id/acked" ]] && mark="  未読"
   if [[ "$st" == "実行中" ]]; then
-    local extra=() pending dl joined="" e
+    local extra=() pending dl joined="" e hook
+    # 終わりのフック（verify。最長50分）の最中：道具を使わないので「最後の動き」や直近の道具では止まっているように見え、
+    # 連絡も届かない。無反応として止めないよう、ここで見分けて出す（#807）
+    hook="$(agent_end_hook_since "$id" "$worktrees_dir/w-$id")"
+    [[ "$hook" =~ ^[0-9]+$ ]] && extra+=("終わりの検査中 $(( ( $(date +%s) - hook ) / 60 ))分")
     if [[ -f "$agents_dir/$id/wrapup" ]]; then
       dl="$(sed -n 's/^deadline=//p' "$agents_dir/$id/wrapup")"
       [[ "$dl" =~ ^[0-9]+$ ]] && extra+=("区切り待ち $(hm_jst "$dl") まで")
@@ -260,6 +273,12 @@ cmd_show() {
   if [[ "$st" == "実行中" ]]; then
     return 0
   fi
+  # 終わった後に残っていたプロセスを止めた記録（#807。reap_agent が書く）
+  if [[ -s "$d/reaped.log" ]]; then
+    local names
+    names="$(awk '{print $4}' "$d/reaped.log" | sort -u | head -n 5 | LC_ALL=C tr -cd 'A-Za-z0-9._\n-' | paste -sd ' ')"
+    echo "終わった後に残っていたプロセスを止めた：$(awk '$2 == "TERM"' "$d/reaped.log" | wc -l)件（SIGKILL $(awk '$2 == "KILL"' "$d/reaped.log" | wc -l)回。${names}）"
+  fi
   local usage
   usage="$(agent_usage "$id")"
   [[ "$usage" =~ ^([0-9]+)$'\t'([0-9]+)$ ]] \
@@ -317,7 +336,36 @@ cmd_ack() {
   done
 }
 
+# 担当が残したプロセスを止める（#807）：reap_agent <ID>。_run が、担当の claude が終わった後（成功・失敗・stop・時間切れの
+# どれでも）に呼ぶ。担当の Bash とフックは SSH の先（作業 VM。ここと同じ機械）で動き、裏で流した試験や dotnet が残した
+# 子は、起動側の timeout を止めても残る（親が 1 になって CPU を使い続けていた）。止める相手は agent_proc_ids（環境の
+# ZERO_AGENT_ID か、作業コピーの中にいること）で決め、作業コピーは ID から決める（meta は担当にも書けるので読まない）。
+# SIGTERM を送り、猶予（ZERO_AGENT_REAP_GRACE_SEC。既定10秒）の後も残るもの（止める間に生まれた子を含む）は SIGKILL。
+# 止めたものは担当の記録の reaped.log に「時刻 信号 番号 名前」で残し、show に出す
+reap_agent() {
+  local id=$1 wt="$worktrees_dir/w-$1" log="$agents_dir/$1/reaped.log" grace="${ZERO_AGENT_REAP_GRACE_SEC:-10}" sig p i n
+  local -a pids=()
+  [[ "$grace" =~ ^[0-9]+$ ]] || grace=10
+  for sig in TERM KILL KILL; do
+    mapfile -t pids < <(agent_proc_ids "$id" "$wt")
+    (( ${#pids[@]} > 0 )) || return 0
+    for p in "${pids[@]}"; do
+      printf '%s %s %s %s\n' "$(date +%s)" "$sig" "$p" "$(LC_ALL=C tr -cd 'A-Za-z0-9._-' <"/proc/$p/comm" 2>/dev/null | head -c 32)" >>"$log"
+      kill "-$sig" "$p" 2>/dev/null
+    done
+    # 止まるのを待つ（SIGTERM の後は猶予まで、SIGKILL の後は2秒まで）
+    n=4; [[ "$sig" == TERM ]] && n=$(( grace * 2 ))
+    for (( i = 0; i < n; i++ )); do
+      [[ -n "$(agent_proc_ids "$id" "$wt")" ]] || return 0
+      sleep 0.5
+    done
+  done
+  echo "${id} のプロセスが、SIGKILL の後も残っています。" >&2
+  return 1
+}
+
 # 動いている担当を止める。_run の子の timeout を止める（timeout が担当の Claude を止める）。_run は残り、終わりと片付けを記録する
+# （担当が作業 VM に残したプロセスは、_run が claude の終わった後に reap_agent で止める。#807）
 stop_agent() {
   local id=$1 pid
   pid="$(cat "$agents_dir/$id/pid" 2>/dev/null)"
@@ -703,6 +751,11 @@ cmd_run() {
   ( umask 077; : >"$d/stream.jsonl" )
   zero_claude timeout --kill-after=5m "$tsec" claude "${args[@]}" < <(agent_input "$id") >>"$d/stream.jsonl" 2>"$d/err.log"
   rc=$?
+  # 担当が残したプロセスを止める（#807）。その前に作業コピーを出て、担当の印を環境から外す（ここから動かすコマンドが
+  # 担当のプロセスに数えられないように。_run 自身とその親は agent_proc_ids が除く）
+  cd "$repo" || cd /
+  unset ZERO_AGENT_ID ZERO_AGENT_ROLE
+  reap_agent "$id" 2>>"$d/err.log"
   # 最後の result の行を、今までの --output-format json の出力と同じ out.json として書き出す（show・list・終わり方の
   # 判定は out.json を読む）。result の行がない（途中で止められた）ときは、今までどおり out.json は空
   grep -F '"result"' "$d/stream.jsonl" 2>/dev/null | jq -cR 'fromjson? | select(type == "object" and .type == "result")' 2>/dev/null \

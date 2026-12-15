@@ -9,6 +9,8 @@
 #    ネットワークだけであること、@playwright/test（web/package-lock.json）とイメージの版がそろっていることを確かめる。
 #  - クラウドのセッション（#717）：印（CLAUDE_CODE_REMOTE=true）があるときだけ、3つ目の重ね合わせ（deploy/compose.cloud.yaml）を重ね、
 #    イメージのビルドにセッションの網とプロキシの環境変数が渡ること、それ以外の構成は変わらないことを、偽の docker と本物の構成で確かめる。
+#    証明書の束（#785）：証明書の塊だけを集めてリポジトリの外に作り、ビルドの秘密として渡し、終われば消すこと、中身を出力に出さないこと、
+#    印がなければ作らず渡さないこと。docker.io の取得の上限（429）のときだけ待ってやり直し、回数を超えたら分かる文で止まること。
 #  - 古い環境の片付け（prune、#266）：偽の docker で、消すのは作業コピーが無い・担当が終わった・決まった時間を過ぎた環境だけで、
 #    動いている担当・自分・共有の開発用DB・ほかのリポジトリ・持ち主の分からない環境は消さないこと、up が起動の前に片付けることを確かめる。
 #  - 作業場（.dev-app/）・deps・api（#799）：撮影の既定の置き場が作業コピーの中の作業場で、git に無視されていなければ・リンクなら
@@ -34,6 +36,25 @@ cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
 # 引数を1行に（区切りは US 文字）記録する。compose の port には FAKE_PORT を返す。
 ( IFS=$'\x1f'; printf '%s\n' "$*" ) >>"$FAKE_LOG"
+# ビルドに渡す証明書の束（#785）：呼ばれた時点の場所と中身を残す（束はスクリプトの終わりに消えるので、ここで写す）
+if [[ -n "${ZERO_BUILD_CA_FILE:-}" ]]; then
+  printf '%s\n' "$ZERO_BUILD_CA_FILE" >>"$FAKE_LOG.ca-path"
+  cat "$ZERO_BUILD_CA_FILE" >"$FAKE_LOG.ca"
+fi
+# docker.io の取得の上限（#785）：FAKE_429=N なら、up を N 回まで 429 の文で落とす
+if [[ -n "${FAKE_429:-}" && " $* " == *" up "* ]]; then
+  n="$(cat "$FAKE_LOG.429" 2>/dev/null || echo 0)"
+  if [[ "$n" -lt "$FAKE_429" ]]; then
+    printf '%s\n' "$((n + 1))" >"$FAKE_LOG.429"
+    printf 'failed to resolve source metadata for docker.io/library/debian: 429 Too Many Requests - Server message: toomanyrequests: You have reached your unauthenticated pull rate limit.\n' >&2
+    exit 1
+  fi
+fi
+# ほかの失敗（FAKE_UP_FAIL=1 なら up を 429 でない理由で落とす）
+if [[ -n "${FAKE_UP_FAIL:-}" && " $* " == *" up "* ]]; then
+  printf 'Error response from daemon: all predefined address pools have been fully subnetted\n' >&2
+  exit 1
+fi
 for a in "$@"; do
   if [[ "$a" == "port" ]]; then printf '%s\n' "${FAKE_PORT:-127.0.0.1:43210}"; exit 0; fi
 done
@@ -65,6 +86,7 @@ run_fake() { # $1 = コピーの場所、残り = dev-app.sh の引数。記録�
   local d="$1"; shift
   : >"$work/log"
   : >"$work/log.curl"
+  rm -f "$work/log.ca" "$work/log.ca-path" "$work/log.429"
   PATH="$work/bin:$PATH" FAKE_LOG="$work/log" "$d/scripts/dev-app.sh" "$@" >"$work/out" 2>&1
 }
 
@@ -172,6 +194,54 @@ st=$?
 set -e
 check "クラウド：重ね合わせのファイルがなければ、docker compose を呼ばずに止まる（プロキシなしでビルドしない）" '[[ $st -ne 0 ]] && ! grep -q "^compose" "$work/log"'
 mv "$work/compose.cloud.yaml.bak" "$a/deploy/compose.cloud.yaml"
+
+# ビルドに渡す証明書の束（#785）。偽の証明書の塊と、混ぜた偽の秘密の鍵の塊で確かめる（どちらも中身は意味のない文字）
+mkdir -p "$work/ca"
+printf -- '-----BEGIN CERTIFICATE-----\nRkFLRS1QUk9YWS1DQQ==\n-----END CERTIFICATE-----\n' >"$work/ca/proxy.pem"
+printf -- 'note\n-----BEGIN CERTIFICATE-----\nRkFLRS1TWVNURU0tQ0E=\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nFAKE-KEY-MUST-NOT-PASS\n-----END PRIVATE KEY-----\n' >"$work/ca/mixed.pem"
+printf -- '-----BEGIN CERTIFICATE-----\nRkFLRS1PVVRTSURFLUJVTkRMRQ==\n-----END CERTIFICATE-----\n' >"$work/ca/outside.pem"
+ca_env=(NODE_EXTRA_CA_CERTS="$work/ca/proxy.pem" SSL_CERT_FILE="$work/ca/mixed.pem" ZERO_SYSTEM_CA_BUNDLE="$work/ca/none.pem"
+  ZERO_BUILD_CA_FILE="$work/ca/outside.pem")
+: >"$work/log"; rm -f "$work/log.ca" "$work/log.ca-path"
+env "${ca_env[@]}" CLAUDE_CODE_REMOTE=true ZERO_DEV_APP_NO_PRUNE=1 PATH="$work/bin:$PATH" FAKE_LOG="$work/log" "$a/scripts/dev-app.sh" up >"$work/out" 2>&1
+ca_path="$(head -1 "$work/log.ca-path" 2>/dev/null || true)"
+check "クラウド：ビルドの間、証明書の束の場所が compose に渡り、中身は集めた元の証明書の塊だけ（2件）" \
+  '[[ -n "$ca_path" ]] && grep -q RkFLRS1QUk9YWS1DQQ== "$work/log.ca" && grep -q RkFLRS1TWVNURU0tQ0E= "$work/log.ca" && [[ "$(grep -c "^-----BEGIN CERTIFICATE-----$" "$work/log.ca")" == 2 ]]'
+check "クラウド：束には秘密の鍵の塊も、証明書の外の行も入らない" '! grep -qE "PRIVATE KEY|FAKE-KEY|^note$" "$work/log.ca"'
+check "クラウド：外から渡した ZERO_BUILD_CA_FILE は使わず、自分で作った束を渡す" '[[ "$ca_path" != "$work/ca/outside.pem" ]] && ! grep -q RkFLRS1PVVRTSURFLUJVTkRMRQ== "$work/log.ca"'
+check "クラウド：束はリポジトリの外に作り、終わったら消える" '[[ "$ca_path" != "$a"/* && ! -e "$ca_path" && ! -e "$(dirname "$ca_path")" ]]'
+check "クラウド：束の中身は出力に出さず、件数だけ出す" '! grep -qE "RkFL|BEGIN CERTIFICATE" "$work/out" && grep -q "証明書 2 件" "$work/out"'
+: >"$work/log"; rm -f "$work/log.ca" "$work/log.ca-path"
+env "${ca_env[@]}" CLAUDE_CODE_REMOTE=true PATH="$work/bin:$PATH" FAKE_LOG="$work/log" "$a/scripts/dev-app.sh" url >"$work/out" 2>&1
+ca_path="$(head -1 "$work/log.ca-path" 2>/dev/null || true)"
+check "クラウド：\$(…) の中で compose を呼ぶコマンド（url）でも、束を作って渡し、終われば消える" '[[ -n "$ca_path" && ! -e "$(dirname "$ca_path")" ]]'
+: >"$work/log"; rm -f "$work/log.ca" "$work/log.ca-path"
+env "${ca_env[@]}" CLAUDE_CODE_REMOTE=true PATH="$work/bin:$PATH" FAKE_LOG="$work/log" "$a/scripts/dev-app.sh" code >"$work/out" 2>&1
+check "クラウド：compose を使わないコマンド（code）では、束を作らない" '[[ ! -e "$work/log.ca-path" ]] && grep -qE "^[0-9]{6}$" "$work/out"'
+set +e
+env NODE_EXTRA_CA_CERTS="$work/ca/none.pem" SSL_CERT_FILE= ZERO_SYSTEM_CA_BUNDLE="$work/ca/none.pem" CLAUDE_CODE_REMOTE=true ZERO_DEV_APP_NO_PRUNE=1 \
+  PATH="$work/bin:$PATH" FAKE_LOG="$work/log" "$a/scripts/dev-app.sh" up >"$work/out" 2>&1
+st=$?
+set -e
+check "クラウド：渡す証明書が1つもなければ、分かる文で止まる" '[[ $st -ne 0 ]] && grep -q "証明書が見つかりません" "$work/out"'
+: >"$work/log"; rm -f "$work/log.ca" "$work/log.ca-path"
+env "${ca_env[@]}" CLAUDE_CODE_REMOTE=false ZERO_DEV_APP_NO_PRUNE=1 PATH="$work/bin:$PATH" FAKE_LOG="$work/log" "$a/scripts/dev-app.sh" up >"$work/out" 2>&1
+check "印がなければ（仮想マシン・オーナーの端末）、証明書の束を作らず渡さない（環境に証明書の変数があっても）" '[[ ! -e "$work/log.ca-path" ]] && ! grep -q "証明書" "$work/out"'
+
+# docker.io の取得の上限（#785）：429 のときだけ待ってやり直し、回数を超えたら分かる文で止まる。ほかの失敗はやり直さない
+FAKE_429=2 ZERO_DEV_APP_429_WAITS="0 0" ZERO_DEV_APP_NO_PRUNE=1 run_fake "$a" up
+check "429 で落ちたら待ってやり直し、3回目で起動に進む" '[[ "$(grep -c "up.-d.--build" "$work/log")" == 3 ]] && grep -q "429）に当たりました" "$work/out" && grep -q "seed-dev-data" "$work/log"'
+set +e
+FAKE_429=9 ZERO_DEV_APP_429_WAITS="0 0" ZERO_DEV_APP_NO_PRUNE=1 run_fake "$a" up
+st=$?
+set -e
+check "429 が続けば、決めた回数（既定の形で3回）で、上限に当たったことと次にすることを書いて止まる" \
+  '[[ $st -ne 0 && "$(grep -c "up.-d.--build" "$work/log")" == 3 ]] && grep -q "取得の上限（429 Too Many Requests）に当たり、3 回試しても" "$work/out" && ! grep -q "seed-dev-data" "$work/log"'
+set +e
+FAKE_UP_FAIL=1 ZERO_DEV_APP_429_WAITS="0 0" ZERO_DEV_APP_NO_PRUNE=1 run_fake "$a" up
+st=$?
+set -e
+check "429 でない失敗はやり直さず、今までどおりの文ですぐ止まる" '[[ $st -ne 0 && "$(grep -c "up.-d.--build" "$work/log")" == 1 ]] && grep -q "address pools" "$work/out"'
 
 echo "== 画面の確かめ用のブラウザ（browse・e2e） =="
 printf 'export default async () => {}\n' >"$a/task.ts"
@@ -304,6 +374,17 @@ check "shot：撮った後に手順のファイルを消す" '[[ -z "$(find "$c/
 check "shot：撮影の置き場は作業場" 'grep -qF -- "$c/.dev-app/screens/$nc/" "$work/log"'
 run_fake "$c" shot --no-login
 check "shot：--no-login はログインせずに / を開く" 'has_call "-e ZERO_SHOT_USER= -e ZERO_SHOT_PATH=/ -e ZERO_SHOT_FULL=0"'
+# クラウドのセッション（#785 と #799 の組み合わせ）：shot は compose を同じシェルで呼び、証明書の束を作る。後始末が1つにまとまって
+# いて、束と手順のファイルの両方が消えること（trap を別々に掛けると、後のものが前のものを消して片方が残る）
+: >"$work/log"; rm -f "$work/log.ca" "$work/log.ca-path"
+env "${ca_env[@]}" CLAUDE_CODE_REMOTE=true PATH="$work/bin:$PATH" FAKE_LOG="$work/log" "$c/scripts/dev-app.sh" shot /reception >"$work/out" 2>&1
+ca_all_gone() { # 記録した束の場所が1つ以上あり、どれもフォルダごと消えている
+  local p n=0
+  while IFS= read -r p; do n=$((n + 1)); [[ ! -e "$(dirname "$p")" ]] || return 1; done <"$work/log.ca-path"
+  [[ $n -gt 0 ]]
+}
+check "クラウド：shot は証明書の束を渡し、終われば束も手順のファイルも消える" \
+  'ca_all_gone && [[ -z "$(find "$c/.dev-app/tasks" -name "shot.*")" ]]'
 shot_should_stop() { # $1 = 説明、残り = shot の引数。ブラウザを動かさずに止まること
   local what="$1"; shift
   set +e
@@ -369,6 +450,14 @@ check "api：ワンタイムコードを付けて api/auth/login でログイン
 check "api：ログインの記録を作業場（.dev-app/api/<利用者ID>.cookies）に、本人だけが読める形で残す" \
   '[[ -f "$c/.dev-app/api/dev-doctor.cookies" && "$(stat -c %a "$c/.dev-app/api/dev-doctor.cookies")" == 600 ]]'
 check "api：応答を受けた一時ファイルを残さない" '[[ -z "$(find "$c/.dev-app/api" -name "response.*")" ]]'
+# クラウドのセッション（#785 と #799 の組み合わせ）：証明書の束と応答の一時ファイルの両方が消える
+rm -f "$work/log.ca-path"
+set +e
+env "${ca_env[@]}" CLAUDE_CODE_REMOTE=true FAKE_SESSION=200 PATH="$work/bin4:$work/bin:$PATH" FAKE_LOG="$work/log" "$c/scripts/dev-app.sh" api GET api/patients >"$work/out" 2>"$work/err"
+st=$?
+set -e
+check "クラウド：api は証明書の束を渡し、終われば束も応答の一時ファイルも消える" \
+  '[[ $st -eq 0 ]] && ca_all_gone && [[ -z "$(find "$c/.dev-app/api" -name "response.*")" ]]'
 FAKE_SESSION=200 run_api GET api/patients
 check "api：ログインが続いていれば入り直さない（同じ刻みのワンタイムコードを使い回さない）" \
   '[[ $st -eq 0 ]] && ! grep -q "api/auth/login" "$work/log.curl" && curl_called "-X GET"'
@@ -655,8 +744,8 @@ proxy_env=(HTTP_PROXY=http://fake-proxy.invalid:3128 HTTPS_PROXY=http://fake-pro
   http_proxy=http://fake-proxy.invalid:3128 https_proxy=http://fake-proxy.invalid:3128 no_proxy=localhost,127.0.0.1)
 env "${proxy_env[@]}" CLAUDE_CODE_REMOTE=true "$a/scripts/dev-app.sh" config >"$work/config-cloud.json"
 env "${proxy_env[@]}" "$a/scripts/dev-app.sh" config >"$work/config-vm-proxy.json"
-if python3 -I - "$work/config.json" "$work/config-cloud.json" "$work/config-vm-proxy.json" "$root/scripts/cloud/remote-flag.sh" <<'EOF'
-import copy, json, re, sys
+if python3 -I - "$work/config.json" "$work/config-cloud.json" "$work/config-vm-proxy.json" "$root/scripts/cloud/remote-flag.sh" "$a" <<'EOF'
+import copy, json, os, re, sys
 base = json.load(open(sys.argv[1], encoding="utf-8"))
 cloud = json.load(open(sys.argv[2], encoding="utf-8"))
 vm = json.load(open(sys.argv[3], encoding="utf-8"))
@@ -671,24 +760,36 @@ for name in built:
         errors.append(f"{name}：ビルドの引数が remote-flag.sh の ZERO_PROXY_VARS と違う: {sorted(b.get('args') or {})} / {sorted(names)}")
     if (b.get("args") or {}).get("HTTP_PROXY") != "http://fake-proxy.invalid:3128":
         errors.append(f"{name}：プロキシの値が環境から渡っていない")
-    for key in ("network", "args"):
+    # 証明書の束（#785）：ビルドの秘密 zero_build_ca だけ。サービスの実行時の secrets（コンテナに残る形）にはしない
+    if [s.get("source") for s in (b.get("secrets") or [])] != ["zero_build_ca"]:
+        errors.append(f"{name}：ビルドの秘密が zero_build_ca だけでない: {b.get('secrets')}")
+    if "secrets" in cloud["services"][name]:
+        errors.append(f"{name}：実行時の secrets が付いた（証明書の束はビルドの間だけ渡す）")
+    for key in ("network", "args", "secrets"):
         if key in (vm["services"][name].get("build") or {}):
-            errors.append(f"{name}：印がないのに、ビルドに {key} が付いた（環境にプロキシがあっても、仮想マシン・CI では渡さない）")
+            errors.append(f"{name}：印がないのに、ビルドに {key} が付いた（環境にプロキシ・証明書があっても、仮想マシン・CI では渡さない）")
+ca = (cloud.get("secrets") or {}).get("zero_build_ca") or {}
+if sorted(cloud.get("secrets") or {}) != ["zero_build_ca"] or not ca.get("file") or os.path.realpath(ca["file"]).startswith(os.path.realpath(sys.argv[5]) + "/"):
+    errors.append(f"最上位の secrets が、リポジトリの外の束を指す zero_build_ca だけでない: {cloud.get('secrets')}")
+if "secrets" in vm:
+    errors.append("印がないのに、最上位の secrets がある")
 if vm != base:
     errors.append("印がなければ、環境にプロキシがあっても構成は変わらないはずが、違いがある")
-# ビルドの網と引数を除けば、印のない構成と同じ（公開先・環境変数・つながる先などを変えない）
+# ビルドの網・引数・秘密を除けば、印のない構成と同じ（公開先・環境変数・つながる先などを変えない）
 stripped = copy.deepcopy(cloud)
+stripped.pop("secrets", None)
 for name in built:
     stripped["services"][name]["build"].pop("network", None)
     stripped["services"][name]["build"].pop("args", None)
+    stripped["services"][name]["build"].pop("secrets", None)
 if stripped != base:
-    errors.append("ビルドの網と引数のほかにも、印のない構成との違いがある")
+    errors.append("ビルドの網・引数・秘密のほかにも、印のない構成との違いがある")
 for e in errors:
     print("  " + e)
 sys.exit(1 if errors else 0)
 EOF
-then ok "クラウドの構成：3つのサービスのビルドだけに host の網とプロキシの環境変数が渡り、ほかは印のない構成と同じ。印がなければ渡さない"
-else ng "クラウドの構成：3つのサービスのビルドだけに host の網とプロキシの環境変数が渡り、ほかは印のない構成と同じ。印がなければ渡さない"
+then ok "クラウドの構成：3つのサービスのビルドだけに host の網・プロキシの環境変数・証明書の束（ビルドの秘密）が渡り、ほかは印のない構成と同じ。印がなければ渡さない"
+else ng "クラウドの構成：3つのサービスのビルドだけに host の網・プロキシの環境変数・証明書の束（ビルドの秘密）が渡り、ほかは印のない構成と同じ。印がなければ渡さない"
 fi
 
 docker compose -p "$na" -f "$a/deploy/compose.yaml" -f "$a/deploy/compose.worktree.yaml" --profile app --profile browser \
