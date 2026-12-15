@@ -350,7 +350,8 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 - `scripts/verify.sh` は、フックの試験のために冒頭で印を消す（#680）が、消す前の印を覚えておき、バックエンドの試験（`dotnet test`）と `--full` のアプリの起動にだけ付け直す（`scripts/cloud/remote-flag.sh`）。これで上の IPv6 の試験の飛ばす条件が verify の中でも働く。
 - FHIR パッケージを使う検証の試験は、クラウドのセッションで、しかも取得が通信の理由で失敗したとき（`scripts/fetch-fhir-packages.sh` の終了コード3）だけ、理由を書いて飛ばす。SHA-256 が合わないとき、クラウドでも通信以外の理由で失敗したときは、今までどおり失敗する。宛先を許していても、提供元に届かないことがある（2026-12-14 には、オーナーの端末からも `jpfhir.jp` に接続できなかった）。
-- アプリのイメージを作るとき（`scripts/dev-app.sh up`、`verify.sh --full`）は、ビルドの中の処理をセッションと同じ網（host）で動かし、セッションのプロキシの環境変数（`HTTP_PROXY`・`HTTPS_PROXY`・`NO_PROXY` と小文字の形）を渡す（`deploy/compose.cloud.yaml`。#717）。プロキシが通信の暗号を中継して独自の証明書を使う場合、ビルドの中の `npm ci`・`dotnet restore` が証明書の誤りで止まることがある（イメージにその証明書がないため。2026-12-14 時点でクラウドでは確かめていない）。
+- アプリのイメージを作るとき（`scripts/dev-app.sh up`、`verify.sh --full`）は、ビルドの中の処理をセッションと同じ網（host）で動かし、セッションのプロキシの環境変数（`HTTP_PROXY`・`HTTPS_PROXY`・`NO_PROXY` と小文字の形）を渡す（`deploy/compose.cloud.yaml`。#717）。プロキシは通信の暗号を中継して独自の証明書を使うので、`scripts/dev-app.sh up` は、セッションが信頼している証明書（`NODE_EXTRA_CA_CERTS`・`SSL_CERT_FILE`・`REQUESTS_CA_BUNDLE`・`CURL_CA_BUNDLE` が指すファイルと `/etc/ssl/certs/ca-certificates.crt`）から証明書の塊だけを集めた束を一時ファイルに作り、ビルドの秘密（BuildKit の secret）として `npm ci`・`dotnet restore` の間だけ渡す（#785。`SELF_SIGNED_CERT_IN_CHAIN` で止まっていた）。束はイメージの層・履歴に残らず、スクリプトが終わると消える。`verify.sh --full` のビルドにはまだ渡していない（`scripts/cloud/remote-flag.sh` の `cloud_build_args`。続きのチケット）。
+- docker.io の取得の上限（`429 Too Many Requests`）に当たったときは、`scripts/dev-app.sh up` が 60 秒・120 秒待って起動をやり直し、それでも駄目なら上限に当たったことを書いて止まる（#785）。時間をおいてやり直す。資格情報で上限を上げることはしない。
 
 ### クラウドで当番を務めるメンバーの準備（Mac・Linux・Windows）
 
