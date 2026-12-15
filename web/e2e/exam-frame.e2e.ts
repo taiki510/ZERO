@@ -235,7 +235,7 @@ async function visibleLines(field: Locator): Promise<number> {
 }
 
 /** SOAP の4欄それぞれの見えている行数が、その大きさの画面の下限（1366×768 で4行、1366×660 で3行。V-02）以上であることを確かめる。 */
-async function expectSoapFieldsVisible(page: Page, size: { height: number }, when: string): Promise<void> {
+async function expectSoapFieldsVisible(page: Page, size: { height: number }, when: string): Promise<string> {
   const minLines = size.height >= 768 ? 4 : 3
   const measured: string[] = []
   let ok = true
@@ -247,6 +247,7 @@ async function expectSoapFieldsVisible(page: Page, size: { height: number }, whe
     if (lines < minLines - 0.05) ok = false
   }
   expect(ok, `${when}：SOAP の欄の見えている行数が ${minLines} 行に満たない（${measured.join('、')}）`).toBe(true)
+  return measured.join('、')
 }
 
 /** 記録の確定の操作（X.確定の帯の［内容を確かめて確定する］）。指示の面の中の同じ名前のボタン（処方など）は除く。 */
@@ -1168,6 +1169,107 @@ for (const size of [sizes.small, sizes.standard]) {
     const noDraft = await confirmBarShape(page)
     expect(noDraft.ok, `処方の下書きがないとき：${noDraft.detail}`).toBe(true)
     expect(Math.abs(noDraft.barHeight - afterSave.barHeight), `理由の文の有無で帯の高さが変わる（${afterSave.barHeight} → ${noDraft.barHeight}）`).toBeLessThanOrEqual(1)
+  })
+}
+
+/** 準備（流れの外。API。ログインしている医師で）：その受付に検査の指示の下書きを1件作る（架空の検査マスタの血液の検査を1つ）。 */
+async function prepareLabDraft(page: Page, visit: Visit): Promise<void> {
+  const items = (await apiOk(page, 'GET', '/api/order-masters/lab-tests?q=&limit=50')).items as { code: string; releaseId: string; specimen: string }[]
+  const t = items.find((x) => x.specimen === 'blood')
+  expect(t, '架空の検査マスタに血液の検査がない').toBeDefined()
+  const created = await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/lab-orders`, { requestId: crypto.randomUUID(), patientId: visit.patientId })
+  await apiOk(page, 'PUT', `/api/lab-orders/${String(created.labOrderId)}/draft`, {
+    patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: created.revision, timing: 'same_day', destination: 'inside',
+    items: [{ itemNo: 1, testReleaseId: t!.releaseId, testCode: t!.code }],
+  })
+}
+
+/**
+ * 確定の帯の理由の文が2行（帯の最小の高さ）に収まり、理由の文を隠しても帯の高さが変わらないか（P-11）。
+ * 理由の文の有無で比べるため、その場で理由の文を一時的に隠して測り、すぐ戻す。
+ */
+async function reasonFitsBar(page: Page): Promise<{ ok: boolean; detail: string }> {
+  return page.evaluate(() => {
+    const bar = [...document.querySelectorAll('footer')].find((f) => f.textContent?.includes('下書きを保存する'))
+    if (bar === undefined) return { ok: false, detail: '確定の帯がない' }
+    const hints = [...bar.querySelectorAll<HTMLElement>('.field-hint')]
+    if (hints.length === 0) return { ok: false, detail: '確定の帯に理由の文がない' }
+    const withReason = bar.getBoundingClientRect().height
+    const lines = hints.map((h) => h.getBoundingClientRect().height / parseFloat(getComputedStyle(h).lineHeight))
+    for (const h of hints) h.style.display = 'none'
+    const withoutReason = bar.getBoundingClientRect().height
+    for (const h of hints) h.style.display = ''
+    const ok = hints.length === 1 && lines.every((l) => l <= 2.05) && Math.abs(withReason - withoutReason) <= 1
+    return { ok, detail: `理由の文の数=${hints.length}、行数=${lines.map((l) => l.toFixed(2)).join('・')}、帯の高さ=${withReason.toFixed(1)}px（理由の文なし ${withoutReason.toFixed(1)}px）` }
+  })
+}
+
+for (const size of [sizes.small, sizes.standard]) {
+  test(`#666 PR #779 画面の再確認の必須1・V-02・P-11：${size.width}×${size.height} で処方の下書きと検査の指示の下書き（他の医師の分を含む）が両方あっても、理由の文は1つで帯の高さが変わらず、SOAP の4欄が下限の行数だけ見える`, async ({ page }) => {
+    test.setTimeout(240000)
+    await page.setViewportSize(size)
+    await page.goto('/')
+    await loginByScreen(page, 'dev-clerk')
+    const visit = await prepareVisit(page, '試験 帯両', '1963-06-06')
+    await logout(page)
+
+    // 医師B（別の医師）の検査の指示の下書き
+    await loginByScreen(page, 'dev-doctor-b', { exact: true })
+    await prepareLabDraft(page, visit)
+    await logout(page)
+
+    // 医師A：処方の下書き1件と、自分の検査の指示の下書き1件
+    await loginByScreen(page, 'dev-doctor')
+    await prepareRxDraft(page, visit, 1)
+    await prepareLabDraft(page, visit)
+    await openExam(page, visit)
+    await startExamination(page)
+    const reason = page.locator('footer').getByText('先に、処方 1 件・検査 2 件の下書きを確定か破棄してください', { exact: true })
+    await expect(reason).toBeVisible()
+    await expect(page.locator('footer').getByRole('button', { name: '検査の面を開く' })).toBeVisible()
+    await expectPageDoesNotScroll(page)
+    const linesAtStart = await expectSoapFieldsVisible(page, size, '処方と検査の下書きがあり、診察を始めた直後')
+    const atStart = await confirmBarShape(page)
+    expect(atStart.ok, `診察を始めた直後：${atStart.detail}`).toBe(true)
+    const fitsAtStart = await reasonFitsBar(page)
+    expect(fitsAtStart.ok, `診察を始めた直後：${fitsAtStart.detail}`).toBe(true)
+    // 計測の値を試験の結果に残す（PR の本文に書く値。画面の確認で測った値と比べられるように）
+    test.info().annotations.push({ type: `計測 ${size.width}×${size.height} 診察を始めた直後`, description: `${linesAtStart}。${atStart.detail}。${fitsAtStart.detail}` })
+
+    // S に書いて保存した後（［下書きを破棄する］・保存の状態の文も帯に並び、理由の文の幅が狭くなる）
+    await recordPane(page).getByLabel(soapLabels[0]).fill(`試験の訴え：処方と検査の下書きあり ${crypto.randomUUID().slice(0, 8)}`)
+    const barSave = page.locator('footer').getByRole('button', { name: '下書きを保存する' })
+    await expect(async () => {
+      if (await barSave.isEnabled()) await barSave.click({ timeout: 1000 })
+      await expect(barSave).toBeDisabled({ timeout: 2000 })
+    }).toPass({ timeout: 30000 })
+    await expect(page.locator('footer').getByRole('button', { name: '下書きを破棄する' })).toBeVisible()
+    await expect(reason).toBeVisible()
+    await expectPageDoesNotScroll(page)
+    const linesAfterSave = await expectSoapFieldsVisible(page, size, '処方と検査の下書きがあり、S を保存した後')
+    const afterSave = await confirmBarShape(page)
+    expect(afterSave.ok, `S を保存した後：${afterSave.detail}`).toBe(true)
+    const fitsAfterSave = await reasonFitsBar(page)
+    expect(fitsAfterSave.ok, `S を保存した後：${fitsAfterSave.detail}`).toBe(true)
+    test.info().annotations.push({ type: `計測 ${size.width}×${size.height} S を保存した後`, description: `${linesAfterSave}。${afterSave.detail}。${fitsAfterSave.detail}` })
+
+    // 処方の下書きを破棄し、検査の下書き（自分の・医師Bの）だけが残る状態でも同じ（［検査の面を開く］・［下書きを破棄する］が並ぶ）
+    const rx = await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}/prescriptions`)
+    for (const d of (rx.myDrafts ?? []) as { prescriptionId: string; revision: number }[]) {
+      await apiOk(page, 'POST', `/api/prescriptions/${d.prescriptionId}/discard`, { patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: d.revision, versionNumber: 1, attemptNumber: 1 })
+    }
+    await openExam(page, visit)
+    await expect(page.locator('footer').getByText('先に、検査の指示の下書き 2 件を確定か破棄してください', { exact: true })).toBeVisible()
+    await expect(page.locator('footer').getByRole('button', { name: '下書きを破棄する' })).toBeVisible()
+    await expectPageDoesNotScroll(page)
+    const linesLabOnly = await expectSoapFieldsVisible(page, size, '検査の下書きだけがあり、S を保存した後')
+    const labOnly = await confirmBarShape(page)
+    expect(labOnly.ok, `検査の下書きだけのとき：${labOnly.detail}`).toBe(true)
+    const fitsLabOnly = await reasonFitsBar(page)
+    expect(fitsLabOnly.ok, `検査の下書きだけのとき：${fitsLabOnly.detail}`).toBe(true)
+    expect(Math.abs(labOnly.barHeight - afterSave.barHeight), `理由の文で帯の高さが変わる（${afterSave.barHeight} → ${labOnly.barHeight}）`).toBeLessThanOrEqual(1)
+    test.info().annotations.push({ type: `計測 ${size.width}×${size.height} 検査の下書きだけ`, description: `${linesLabOnly}。${labOnly.detail}。${fitsLabOnly.detail}` })
+    console.log(test.info().annotations.map((a) => `${a.type}：${a.description ?? ''}`).join('\n'))
   })
 }
 

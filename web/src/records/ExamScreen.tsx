@@ -884,19 +884,27 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const canFinalize = draft.recordId !== null || !allBlank(form)
   const rxDrafts = canPrescribe && rxSummary !== null ? rxSummary.drafts : 0
   const labDrafts = canPrescribe && labSummary.kind === 'ok' ? labSummary.drafts : 0
-  // 検査の下書きの行（件数と書き手）は、記録の確定の応答に頼らず、検査の一覧から出す（lab-orders-ui.md 4.8節）。処方の下書きもあれば2行並べる。
-  const labDraftReason =
-    labDrafts > 0
-      ? `検査の指示の下書きが ${labDrafts} 件あります${labSummary.kind === 'ok' && labSummary.others > 0 ? `（うち ${labSummary.otherAuthors.join('・')} 医師の下書き ${labSummary.others} 件）` : ''}。検査の指示を確定するか破棄してから、記録を確定してください`
+  // 検査の下書きの数は、記録の確定の応答に頼らず、検査の一覧から出す（lab-orders-ui.md 4.8節）。
+  // 処方と検査の両方の下書きがあるときは、2行に分けず1つの文にまとめる（確定の帯の高さを下書きの数で変えない。P-11・V-02。
+  // PR #779 の画面の再確認の必須1）。誰の下書きかは帯に出さず、検査のタブの名前（うち他の医師）と検査の面に任せる。
+  // 検査の下書きがあるときは帯に［検査の面を開く］も並び、保存の後は［下書きを破棄する］も並ぶので、1366 の幅で理由の列が
+  // 約 230px（14px で1行16字ほど）になる。その幅でも2行に収まる短い文にする。
+  const draftsReason =
+    rxDrafts > 0 && labDrafts > 0
+      ? `先に、処方 ${rxDrafts} 件・検査 ${labDrafts} 件の下書きを確定か破棄してください`
+      : rxDrafts > 0
+      ? `処方の下書きが ${rxDrafts} 件あります。処方を確定するか破棄してから、記録を確定してください`
+      : labDrafts > 0
+      ? `先に、検査の指示の下書き ${labDrafts} 件を確定か破棄してください`
       : null
   const isCorrection = draft.versionNumber > 1
   const baseVersion = isCorrection ? records.finalizedVersions.find((v) => v.recordId === draft.recordId) : undefined
-  const finalizeBlockedReason = isCorrection && blankReason(reasonInput)
+  // 確定の帯に出す理由は、どの組み合わせでも1つの文だけにする（帯の2行の高さに収める）。
+  // 下書きの理由を先にする：下書きは記録の面の外（指示の面）にあり、訂正の理由の欄は4欄のすぐ上に見えているため。
+  const finalizeBlockedReason = draftsReason !== null
+    ? draftsReason
+    : isCorrection && blankReason(reasonInput)
     ? '訂正の理由が空のため、確定できません'
-    : rxDrafts > 0
-    ? `処方の下書きが ${rxDrafts} 件あります。処方を確定するか破棄してから、記録を確定してください`
-    : labDraftReason !== null
-    ? labDraftReason
     : allBlank(form)
     ? '4つの欄がすべて空のため、確定できません'
     : outsideDate
@@ -1297,7 +1305,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
 
       {/*
         確定の帯（X.確定の帯）：左の組に保存の操作、伸びる空きを挟んで右の組に確定の操作（UI-2-6、visual-design.md 6節の入力の型）。
-        確定できない理由の文は、2つの組の間で折り返し、帯を2段に折らない。確定のボタンは状態によらず右端に留める（P-11。PR #779 の画面の必須2）。
+        確定できない理由は、どの組み合わせでも1つの文だけを出し、2つの組の間で2行までに折り返す（帯を2段に折らず、帯の高さを変えない）。確定のボタンは状態によらず右端に留める（P-11。PR #779 の画面の必須2）。
       */}
       <footer className={styles.bar}>
         {showEditor && (
@@ -1321,10 +1329,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             </div>
             <div className={styles.barReasons}>
               {finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
-              {labDraftReason !== null && finalizeBlockedReason !== labDraftReason && started && block === null && <span className="field-hint">{labDraftReason}</span>}
             </div>
             <div className={styles.barFinalize}>
-              {labDraftReason !== null && started && block === null && (
+              {labDrafts > 0 && started && block === null && (
                 <button
                   type="button"
                   onClick={() => {
