@@ -1,4 +1,4 @@
-- 運転：停止（ローカルの Claude Code への移行準備中）
+- 運転：稼働中
 最終更新：2026-12-15（PM 停止中）。停止直前に動いていた担当5件の引継ぎを反映した。
 - 起動の仕方：移行後は作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 
