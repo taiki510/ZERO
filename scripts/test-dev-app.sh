@@ -174,8 +174,8 @@ check "クラウド：重ね合わせのファイルがなければ、docker com
 mv "$work/compose.cloud.yaml.bak" "$a/deploy/compose.cloud.yaml"
 
 echo "== 画面の確かめ用のブラウザ（browse・e2e） =="
-printf 'export default async () => {}\n' >"$work/task.ts"
-for c in "browse $work/task.ts" "browse $work/task.ts --size 390x844" "e2e" "e2e --grep NFR-012"; do
+printf 'export default async () => {}\n' >"$a/task.ts"
+for c in "browse $a/task.ts" "browse $a/task.ts --size 390x844" "e2e" "e2e --grep NFR-012"; do
   # shellcheck disable=SC2086 # 引数を語に分けて渡す
   ZERO_SCREENS_ROOT="$work/screens" run_fake "$a" $c || true
   check "$c：docker の呼び出しはすべて -p $na と2つの構成ファイル付き" 'all_calls_scoped "$a" "$na"'
@@ -185,8 +185,8 @@ for c in "browse $work/task.ts" "browse $work/task.ts --size 390x844" "e2e" "e2e
     'grep -qF -- "$work/screens/$na/" "$work/log" && [[ "$(stat -c %a "$(find "$work/screens/$na" -mindepth 1 -maxdepth 1 -type d | head -1)")" == 700 ]]'
   rm -rf "$work/screens"
 done
-ZERO_SCREENS_ROOT="$work/screens" run_fake "$a" browse "$work/task.ts" || true
-check "browse：手順のファイルだけを読み取り専用で渡す" 'has_call "-v $work/task.ts:/task/task.ts:ro browser node /web/e2e/browse.ts /task/task.ts --size 1280x800"'
+ZERO_SCREENS_ROOT="$work/screens" run_fake "$a" browse "$a/task.ts" || true
+check "browse：手順のファイルだけを読み取り専用で渡す" 'has_call "-v $a/task.ts:/task/task.ts:ro browser node /web/e2e/browse.ts /task/task.ts --size 1280x800"'
 should_stop() { # $1 = 説明、残り = dev-app.sh の引数。止まり、ブラウザを動かさないこと
   local what="$1"; shift
   set +e
@@ -195,30 +195,40 @@ should_stop() { # $1 = 説明、残り = dev-app.sh の引数。止まり、ブ�
   set -e
   check "$what" '[[ $st -ne 0 ]] && ! grep -q "browser" "$work/log"'
 }
-should_stop "browse：画面の大きさの形が違えば止まる" browse "$work/task.ts" --size 1280
+should_stop "browse：画面の大きさの形が違えば止まる" browse "$a/task.ts" --size 1280
 should_stop "browse：手順のファイルがなければ止まる" browse "$work/no-such.ts"
-printf 'x\n' >"$work/task.sh"
-should_stop "browse：手順のファイルが .ts・.mjs など以外なら止まる" browse "$work/task.sh"
-SCREENS_ROOT="$a/screens" should_stop "browse：撮影の置き場をリポジトリの中にしない" browse "$work/task.ts"
-SCREENS_ROOT="relative/dir" should_stop "browse：撮影の置き場が絶対パスでなければ止まる" browse "$work/task.ts"
+printf 'x\n' >"$a/task.sh"
+should_stop "browse：手順のファイルが .ts・.mjs など以外なら止まる" browse "$a/task.sh"
+SCREENS_ROOT="$a/screens" should_stop "browse：撮影の置き場をリポジトリの中にしない" browse "$a/task.ts"
+SCREENS_ROOT="relative/dir" should_stop "browse：撮影の置き場が絶対パスでなければ止まる" browse "$a/task.ts"
 ln -s "$a" "$work/repo-link"
-SCREENS_ROOT="$work/repo-link/screens" should_stop "browse：リポジトリの中を指すリンク経由の置き場も断る" browse "$work/task.ts"
-SCREENS_ROOT="$work/x/../repo-link/screens" should_stop "browse：.. とリンクを含む置き場も、実体にして比べて断る" browse "$work/task.ts"
-SCREENS_ROOT="$a//screens/../screens" should_stop "browse：.. と二重スラッシュを含む置き場も断る" browse "$work/task.ts"
-SCREENS_ROOT="$work/x/../$(basename "$a")/screens" should_stop "browse：リポジトリから .. で出て戻る置き場は、実体にして比べて断る（文字列の前方一致では通る形）" browse "$work/task.ts"
+SCREENS_ROOT="$work/repo-link/screens" should_stop "browse：リポジトリの中を指すリンク経由の置き場も断る" browse "$a/task.ts"
+SCREENS_ROOT="$work/x/../repo-link/screens" should_stop "browse：.. とリンクを含む置き場も、実体にして比べて断る" browse "$a/task.ts"
+SCREENS_ROOT="$a//screens/../screens" should_stop "browse：.. と二重スラッシュを含む置き場も断る" browse "$a/task.ts"
+SCREENS_ROOT="$work/x/../$(basename "$a")/screens" should_stop "browse：リポジトリから .. で出て戻る置き場は、実体にして比べて断る（文字列の前方一致では通る形）" browse "$a/task.ts"
 if [[ "$(id -u)" -ne 0 ]]; then # root は /etc/hostname の持ち主と同じなので、この試験は root では成り立たない
   should_stop "browse：持ち主が自分でない手順のファイルは、その理由で止まる" browse /etc/hostname
   check "browse：持ち主が自分でない手順のファイルの理由が出力にある（拡張子など別の確かめで止まったのではない）" 'grep -q "持ち主が自分ではありません" "$work/out"'
 else
   printf 'skip   browse：持ち主の試験2件（root では /etc/hostname の持ち主が自分になり成り立たない）\n'
 fi
-ln -s "$work/task.ts" "$work/task-link.ts"
-should_stop "browse：手順のファイルがシンボリックリンクなら止まる" browse "$work/task-link.ts"
-ln "$work/task.ts" "$work/task-hard.ts"
-should_stop "browse：手順のファイルにハードリンクがあれば（リンク数が1でなければ）止まる" browse "$work/task.ts"
-rm "$work/task-hard.ts"
+ln -s "$a/task.ts" "$a/task-link.ts"
+should_stop "browse：手順のファイルがシンボリックリンクなら止まる" browse "$a/task-link.ts"
+ln "$a/task.ts" "$a/task-hard.ts"
+should_stop "browse：手順のファイルにハードリンクがあれば（リンク数が1でなければ）止まる" browse "$a/task.ts"
+rm "$a/task-hard.ts"
+# 作業コピーの外の手順のファイルは読まない（担当のプロファイルが断る外の読み取りを、このスクリプトが代わりにしない。#799）
+printf 'export default async () => {}\n' >"$work/outside-task.ts"
+should_stop "browse：作業コピーの外の手順のファイルは断る" browse "$work/outside-task.ts"
+check "browse：作業コピーの外の手順のファイルの理由が出力にある" 'grep -q "作業コピーの中" "$work/out"'
+mkdir -p "$work/outside-dir"
+printf 'export default async () => {}\n' >"$work/outside-dir/task.ts"
+ln -s "$work/outside-dir" "$a/dir-link"
+should_stop "browse：作業コピーの中のフォルダのリンクを通して外の手順のファイルを指しても、実体にして断る" browse "$a/dir-link/task.ts"
+should_stop "browse：.. で作業コピーの外に出る手順のファイルは断る" browse "$a/../outside-task.ts"
+rm "$a/dir-link"
 sed -i 's/"version": "[^"]*"/"version": "0.0.1"/' "$a/web/node_modules/@playwright/test/package.json"
-should_stop "browse：@playwright/test とブラウザのイメージの版が違えば止まる" browse "$work/task.ts"
+should_stop "browse：@playwright/test とブラウザのイメージの版が違えば止まる" browse "$a/task.ts"
 should_stop "e2e：@playwright/test とブラウザのイメージの版が違えば止まる" e2e
 rm -rf "$a/web/node_modules"
 should_stop "e2e：web の依存部品が入っていなければ止まる" e2e
@@ -234,7 +244,8 @@ c="$(make_copy "wt-c")"
 nc="$("$c/scripts/dev-app.sh" name)"
 git -C "$c" init -q
 printf '/.dev-app/\n' >"$c/.gitignore"
-run_fake "$c" browse "$work/task.ts" || true
+printf 'export default async () => {}\n' >"$c/task.ts"
+run_fake "$c" browse "$c/task.ts" || true
 shot_dir="$(find "$c/.dev-app/screens/$nc" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1)"
 check "browse：ZERO_SCREENS_ROOT がなければ、作業コピーの中の作業場（.dev-app/screens/<プロジェクト名>/）に撮る" \
   '[[ -n "$shot_dir" ]] && has_call "-v $shot_dir:/out"'
@@ -245,26 +256,27 @@ check "このリポジトリの .gitignore が作業場を無視している" 'g
 check "このリポジトリの .dockerignore が作業場をイメージのビルドに渡さない" 'grep -qx ".dev-app/" "$root/.dockerignore"'
 rm -rf "$c/.dev-app"
 set +e
-ZERO_SCREENS_ROOT="$c/.dev-app/screens" run_fake "$c" browse "$work/task.ts"; st=$?
+ZERO_SCREENS_ROOT="$c/.dev-app/screens" run_fake "$c" browse "$c/task.ts"; st=$?
 set -e
 check "browse：ZERO_SCREENS_ROOT で作業場を含むリポジトリの中を指せば、今までどおり断る" '[[ $st -ne 0 ]] && ! grep -q "browser" "$work/log"'
 set +e
 d="$(make_copy "wt-d")" # git の作業コピーでない（無視の設定がない）コピー
-run_fake "$d" browse "$work/task.ts"; st=$?
+printf 'export default async () => {}\n' >"$d/task.ts"
+run_fake "$d" browse "$d/task.ts"; st=$?
 set -e
 check "browse：作業場が git に無視されていない（無視の設定がない）なら、撮らずに止まる" \
   '[[ $st -ne 0 ]] && ! grep -q "browser" "$work/log" && grep -q "無視の対象になっていません" "$work/out" && [[ ! -e "$d/.dev-app" ]]'
 mkdir -p "$work/elsewhere"
 ln -s "$work/elsewhere" "$c/.dev-app"
 set +e
-run_fake "$c" browse "$work/task.ts"; st=$?
+run_fake "$c" browse "$c/task.ts"; st=$?
 set -e
 check "browse：作業場がリンク（作業コピーの外を指す）なら止まる" '[[ $st -ne 0 ]] && ! grep -q "browser" "$work/log" && [[ -z "$(ls -A "$work/elsewhere")" ]]'
 rm "$c/.dev-app"
 mkdir -p "$c/.dev-app"
 ln -s "$work/elsewhere" "$c/.dev-app/screens"
 set +e
-run_fake "$c" browse "$work/task.ts"; st=$?
+run_fake "$c" browse "$c/task.ts"; st=$?
 set -e
 check "browse：作業場の中の置き場がリンクなら止まる" '[[ $st -ne 0 ]] && ! grep -q "browser" "$work/log" && [[ -z "$(ls -A "$work/elsewhere")" ]]'
 rm -rf "$c/.dev-app"
@@ -302,6 +314,12 @@ shot_should_stop() { # $1 = 説明、残り = shot の引数。ブラウザを�
 shot_should_stop "shot：/ で始まらないパスは断る" reception
 shot_should_stop "shot：ほかのホストを指す形（//）は断る" //example.com/
 shot_should_stop "shot：URL をまるごと渡す形は断る" http://example.com/
+shot_should_stop "shot：/ の後をスキームとして読める形（/https:example.com/）は断る" /https:example.com/x
+shot_should_stop "shot：/ の後をファイルの URL として読める形（/file:///…）は断る" /file:///etc/hostname
+run_fake "$c" shot /reception?at=10:30
+check "shot：最初の区切りより後の : は通す（クエリの時刻など）" 'has_call "-e ZERO_SHOT_PATH=/reception?at=10:30"'
+check "shot：手順は / で始まるパスのまま new URL(path, app) にする（常にアプリのオリジンの中のパス）" \
+  'grep -qF "new URL(path, app)" "$c/scripts/dev-app.sh" && ! grep -qF "path.slice(1)" "$c/scripts/dev-app.sh"'
 shot_should_stop "shot：.. を含むパスは断る" /a/../b
 shot_should_stop "shot：引用符を含むパスは断る（手順のファイルに入れない）" "/a'b"
 shot_should_stop "shot：利用者IDの形でなければ断る" --as 'x"y' /
@@ -360,9 +378,17 @@ FAKE_SESSION=200 run_api --as dev-nurse POST /api/patients '{"name":"x"}'
 check "api：--as の利用者で、利用者ごとのログインの記録を使う" '[[ -f "$c/.dev-app/api/dev-nurse.cookies" ]]'
 check "api：GET 以外は、記録のトークンを X-XSRF-TOKEN に付け、本文を JSON で送る" \
   'curl_called "-X POST -H X-XSRF-TOKEN:" && grep -qF "Content-Type: application/json" "$work/log.curl" && curl_called "--data-binary"'
-printf '{"from":"file"}\n' >"$work/body.json"
-FAKE_SESSION=200 run_api PUT api/patients/1 "@$work/body.json"
-check "api：@<ファイル> の本文はファイルから送る" 'curl_called "--data-binary @$work/body.json"'
+mkdir -p "$c/.dev-app/tasks"
+printf '{"from":"file"}\n' >"$c/.dev-app/tasks/body.json"
+FAKE_SESSION=200 run_api PUT api/patients/1 "@$c/.dev-app/tasks/body.json"
+check "api：@<ファイル> の本文はファイルから送る" 'curl_called "--data-binary @$c/.dev-app/tasks/body.json"'
+: >"$work/log.curl"
+set +e
+(cd "$c" && FAKE_SESSION=200 PATH="$work/bin4:$work/bin:$PATH" FAKE_LOG="$work/log" scripts/dev-app.sh api PUT api/patients/1 @.dev-app/tasks/body.json) >"$work/out" 2>"$work/err"
+st=$?
+set -e
+check "api：@<ファイル> は作業コピーからの相対パス（手順書の形 @.dev-app/tasks/…）でも送れる" \
+  '[[ $st -eq 0 ]] && curl_called "--data-binary @$c/.dev-app/tasks/body.json"'
 FAKE_SESSION=200 FAKE_STATUS=403 run_api GET api/admin
 check "api：2xx・3xx でなければ終了コード1で、本文と状態の番号は出す" '[[ $st -eq 1 ]] && grep -qF "HTTP 403" "$work/err" && grep -qF "{\"ok\":true}" "$work/out"'
 FAKE_LOGIN=500 run_api GET api/patients
@@ -381,8 +407,25 @@ api_should_stop "api：空白を含むパスは断る" GET "api/a b"
 api_should_stop "api：GET に本文は付けない" GET api/patients '{"x":1}'
 api_should_stop "api：利用者IDの形でなければ断る" --as 'Bad"User' GET api/patients
 api_should_stop "api：引数が足りなければ断る" GET
-ln -s "$work/body.json" "$work/body-link.json"
-FAKE_SESSION=200 api_should_stop "api：本文のファイルがリンクなら断る" POST api/patients "@$work/body-link.json"
+ln -s "$c/.dev-app/tasks/body.json" "$c/.dev-app/tasks/body-link.json"
+FAKE_SESSION=200 api_should_stop "api：本文のファイルがリンクなら断る" POST api/patients "@$c/.dev-app/tasks/body-link.json"
+rm "$c/.dev-app/tasks/body-link.json"
+# 作業コピーの外のファイルは読まない（必須の指摘、#806）。担当のプロファイルが断る外の読み取りを、このスクリプトが代わりにしない
+printf '{"secret":"outside"}\n' >"$work/outside-body.json"
+FAKE_SESSION=200 api_should_stop "api：作業コピーの外の本文のファイル（絶対パス）は断り、curl を呼ばない" POST api/patients "@$work/outside-body.json"
+check "api：作業コピーの外の本文のファイルの理由が出力にある" 'grep -q "作業コピーの中" "$work/err"'
+FAKE_SESSION=200 api_should_stop "api：.. で作業コピーの外に出る本文のファイルは断る" POST api/patients "@$c/.dev-app/../../outside-body.json"
+mkdir -p "$work/outside-dir"
+printf '{"secret":"outside"}\n' >"$work/outside-dir/body.json"
+ln -s "$work/outside-dir" "$c/.dev-app/tasks/dir-link"
+FAKE_SESSION=200 api_should_stop "api：作業コピーの中のフォルダのリンクを通して外のファイルを指しても、実体にして断る" POST api/patients "@$c/.dev-app/tasks/dir-link/body.json"
+rm "$c/.dev-app/tasks/dir-link"
+ln "$work/outside-body.json" "$c/.dev-app/tasks/hard.json"
+FAKE_SESSION=200 api_should_stop "api：外のファイルと実体を共有する（ハードリンクの）本文のファイルは断る" POST api/patients "@$c/.dev-app/tasks/hard.json"
+rm "$c/.dev-app/tasks/hard.json"
+if [[ "$(id -u)" -ne 0 ]]; then
+  FAKE_SESSION=200 api_should_stop "api：持ち主が自分でない本文のファイルは断る" POST api/patients "@/etc/hostname"
+fi
 # 作業場の無視の設定がないコピー（git の作業コピーでもない $a）で試す
 : >"$work/log.curl"
 set +e

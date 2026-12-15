@@ -58,7 +58,7 @@ scripts/dev-app.sh destroy   # 終わったら消す
 scripts/dev-app.sh api GET api/auth/session                          # dev-doctor で呼ぶ
 scripts/dev-app.sh api --as dev-nurse GET 'api/<パス>?<問い合わせ>'      # 利用者を変える
 scripts/dev-app.sh api --as dev-clerk POST api/<パス> '{"項目":"値"}'      # 本文は JSON の文字列
-scripts/dev-app.sh api POST api/<パス> @.dev-app/tasks/body.json         # 本文をファイルから（Write で書く）
+scripts/dev-app.sh api POST api/<パス> @.dev-app/tasks/body.json         # 本文をファイルから（Write で書く。作業コピーの外のファイルは断る）
 ```
 
 - 応答の本文を標準出力に、状態の番号を標準エラーに `dev-app: HTTP 403（GET /api/…、dev-nurse）` の形で出す。2xx・3xx でなければ終了コード1（断られることを確かめるときは、状態の番号を読む）。

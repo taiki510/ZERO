@@ -402,6 +402,26 @@ browser_run() { # $1 = 撮影の置き場、残り = run に渡す引数（-v �
     "$@"
 }
 
+input_file() { # 渡されたファイル（手順・本文）を確かめて、実体の絶対パスを出す：input_file <何のファイルか> <パス>
+  # 担当のプロファイルは作業フォルダの外を読むことを権限の層で断っている（docs/process/claude-runtime.md）。このスクリプトが
+  # 引数のパスを読んでアプリやブラウザに渡すと、その確かめを通らずに外のファイルの中身が出ていくので、作業コピーの中に限る（#799）。
+  local what="$1" f="$2" real
+  command -v realpath >/dev/null 2>&1 || die "realpath が要ります"
+  [[ ! -L "$f" ]] || die "${what}はシンボリックリンクにできません（実体のファイルを指定してください）: $f"
+  [[ -f "$f" && -r "$f" ]] || die "${what}が読めません: $f"
+  # 実体が自分のファイルで、別の名前（ハードリンク）がないこと。他の人が書き換えられるファイルや、別の場所（作業コピーの外を含む）と
+  # 実体を共有するファイルは渡さない。
+  [[ "$(stat -c '%u' -- "$f")" == "$(id -u)" ]] || die "${what}の持ち主が自分ではありません: $f"
+  [[ "$(stat -c '%h' -- "$f")" == "1" ]] || die "${what}にハードリンクがあります（リンク数が1ではありません）: $f"
+  # 途中のフォルダのリンクと .. を実体に直してから、作業コピーの中かを比べる（root は pwd -P の実体のパス）
+  real="$(realpath -e -- "$f")" || die "${what}の実体のパスが分かりません: $f"
+  case "$real" in
+    "$root"/*) ;;
+    *) die "${what}は作業コピーの中（.dev-app/tasks/ など）に置いてください（作業コピーの外は読みません）: $f" ;;
+  esac
+  printf '%s\n' "$real"
+}
+
 cmd_browse() {
   local task="${1:-}" size="1280x800"
   [[ -n "$task" ]] || die "手順のファイルを指定してください（scripts/dev-app.sh browse <ファイル> [--size 幅x高さ]）"
@@ -413,15 +433,10 @@ cmd_browse() {
     esac
   done
   [[ "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || die "画面の大きさは <幅>x<高さ>（例 1280x800、390x844）で指定します: $size"
-  [[ ! -L "$task" ]] || die "手順のファイルはシンボリックリンクにできません（実体のファイルを指定してください）: $task"
-  [[ -f "$task" && -r "$task" ]] || die "手順のファイルが読めません: $task"
-  # 実体が自分のファイルで、別の名前（ハードリンク）がないこと。他の人が書き換えられるファイルや、別の場所と実体を共有するファイルは渡さない。
-  [[ "$(stat -c '%u' -- "$task")" == "$(id -u)" ]] || die "手順のファイルの持ち主が自分ではありません: $task"
-  [[ "$(stat -c '%h' -- "$task")" == "1" ]] || die "手順のファイルにハードリンクがあります（リンク数が1ではありません）: $task"
-  local ext="${task##*.}"
-  case "$ext" in ts|mts|mjs|js) ;; *) die "手順のファイルは .ts・.mts・.mjs・.js のどれかにしてください: $task" ;; esac
   local abs
-  abs="$(cd "$(dirname "$task")" && pwd -P)/$(basename "$task")"
+  abs="$(input_file "手順のファイル" "$task")" || exit 1
+  local ext="${abs##*.}"
+  case "$ext" in ts|mts|mjs|js) ;; *) die "手順のファイルは .ts・.mts・.mjs・.js のどれかにしてください: $task" ;; esac
   check_browser_ready
   local out
   out="$(screens_dir)"
@@ -447,8 +462,10 @@ cmd_shot() {
   [[ -z "$user" ]] || check_user "$user"
   [[ "$size" =~ ^[0-9]{3,4}x[0-9]{3,4}$ ]] || die "画面の大きさは <幅>x<高さ>（例 1280x800、390x844）で指定します: $size"
   # 開けるのはこのアプリの中のパスだけ（ブラウザの中でも、アプリ以外のオリジンへの通信は止まる）
-  [[ "$path" =~ ^/[A-Za-z0-9._~%/?=\&:,+#-]*$ && "$path" != //* && "$path" != *..* ]] \
-    || die "画面のパスは / で始まり、URL の文字（英数字と ._~%/?=&:,+#-）だけにしてください（.. は使えません）: $path"
+  # 「:」は最初の区切り（/ ? #）より後だけ（/https:example.com や /file:… のように、スキームに読める形を断る）。
+  # 手順の側でも、/ で始まるまま new URL(path, app) にして、常にアプリのオリジンの中のパスとして読む。
+  [[ "$path" =~ ^/[A-Za-z0-9._~%/?=\&:,+#-]*$ && "$path" != //* && "$path" != *..* && ! "$path" =~ ^/[^/?#]*: ]] \
+    || die "画面のパスは / で始まり、URL の文字（英数字と ._~%/?=&:,+#-）だけにしてください（.. と、最初の区切りより前の : は使えません）: $path"
   check_browser_ready
   dir="$(work_dir tasks)" || exit 1
   task="$(mktemp "$dir/shot.XXXXXX")" # EXIT の後始末から見えるよう、局所変数にしない
@@ -463,7 +480,7 @@ export default async ({ page, app, shot, login }) => {
     await page.getByRole('form', { name: 'ログイン' }).waitFor()
     await login(user)
   }
-  if (path !== '/') await page.goto(new URL(path.slice(1), app).href)
+  if (path !== '/') await page.goto(new URL(path, app).href)
   // 画面は定期的に問い合わせるので、通信が止むのは待たない。読み込みの後、表示が落ち着くまで少し待つ
   await page.waitForLoadState('load')
   await page.waitForTimeout(1500)
@@ -624,8 +641,7 @@ cmd_api() {
     || die "パスは api/ で始まり、URL の文字（英数字と ._~%/?=&:,+-）だけにしてください（.. は使えません）: $2"
   [[ "$method" != "GET" || -z "$body" ]] || die "GET には本文を付けません"
   if [[ "$body" == @* ]]; then
-    file="${body#@}"
-    [[ -f "$file" && -r "$file" && ! -L "$file" ]] || die "本文のファイルが読めません（リンクは使えません）: $file"
+    file="$(input_file "本文のファイル" "${body#@}")" || exit 1
   fi
   url="$(app_url)" || die "起動していません（scripts/dev-app.sh up）"
   jar="$(api_session "$url" "$user")" || exit 1
