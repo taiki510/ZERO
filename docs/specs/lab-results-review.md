@@ -366,14 +366,14 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 | --- | --- |
 | 7.1 `GET /api/patients/{patientId}/lab-results?from=&before=` | 患者の結果の表。先頭に `patientId`、`pendingCount`（この患者の未確認の報告の数。確認する医師によらない。X.参照のタブの件数）。`series[]`：系列の鍵（`sourceId`・`itemCode`・`unit`）、検査会社の名前、項目の名前、値の種類、`otherUnitSeries`、点の並び（6.3 の項目ごとの中身）。`reports[]`：報告 ID、採取日、報告日、検査会社、結び付け（番号・方法・`identityDiffer`・`differingFields`・指示 ID・確認する医師）、確認の状態、`correctionState`、`blockedCorrection`（6.10 の1。なければ null）、最後の確認（医師・日時）、検査会社の印の要約、`hasOutOfReference`。期間は採取日。目標値・換算値の項目はない |
 | 7.2 `GET /api/lab-reports/{reportId}`（取り込みメモ 7.7 を広げる） | 先頭に `patientId`（今の生きている結び付けの患者。ないときは null。PR #826 の臨床安全レビューの推奨1。画面はこれを開いている患者と照らす。13節）。足すもの：`blockedCorrections[]`（6.10 の2。拒否の ID・日時・理由。医事職員の読みにも出す）、`orderedTests[]`（結び付けが指示を指すとき、その指示の検査の名前の一覧。HZ-526 の当座の手当て。15節）、検査会社（`sourceId`・`code`・`name`。PR #655 の qa 推奨1）、改訂の一覧（番号・報告日・取り込みの日時）、項目ごとの版の履歴（版・値・単位・基準範囲・検査会社の印・`referenceComparison`・改訂の番号）、確認の履歴（確認ごとに医師・日時・見た値の版。取り消した結び付けの確認も、その結び付けの下に出す）、結び付けの履歴に `differingFields`、今の確認の状態。患者への `OpenAsync` は今のとおり履歴に出る患者ごと |
-| 7.3 `GET /api/lab-reviews/pending?scope=mine\|all&limit=` | 未確認の一覧（6.6）。先頭に `totalCount`・`urgentCount`、`highlightAfterDays`（設定の値か null）、`scope=all` では `reviewerInactiveCount`・`blockedCorrectionCount`。行：報告 ID、患者を見分ける組（下の「患者を見分ける組」）、項目の名前の並び、採取日、報告日、検査会社の名前、`hasOutOfReference`、検査会社の印の要約、確認の状態（未確認・未確認（訂正あり）、`scope=all` の印だけの行は確認済み）、`correctionState`、`blockedCorrection`、`pendingSince`・`pendingDays`・`overdue`、確認する医師と `reviewerActive`（`scope=all` のとき）、前に自分が確認したか。`scope=mine` には `unlinkNotices[]`（6.7。患者は前の患者）と `blockedCorrectionNotices[]`（6.10 の3。患者は今の結び付けの患者）を付け、どちらにも患者を見分ける組を置く。**患者を見分ける組**（`items[]`・`unlinkNotices[]`・`blockedCorrectionNotices[]` に共通。受付一覧 `GET /api/encounters`（visit-flow 7.1）の行と同じ名前・同じ形で、入れ子にせず行の中に平たく並べる）：`patientId`、`patientNumber`、`name`、`nameKana`、`birthDate`（`yyyy-MM-dd`）、`age`（サーバーが日本の日付で求めた満年齢。端末の時計で数えない）、`sex`（`male`・`female`・`other`・`unknown` の符号。表示の言葉は画面が決める）、`hasSameKana`、`hasActiveIdentityLink`（どれも `PatientBanner` から）。組み立て：(1) 行と2種類の知らせに出る患者 ID をまとめて `IPatientDirectory.GetBannersAsync` を1回呼び、患者 ID を鍵にして行の中でだけ組を作る（並び順で組み合わせない。HZ-010）。(2) 値は患者の今の版から取る（取消の知らせの前の患者も今の版。結び付けたときに比べた版は 7.2 の `differingFields`）。(3) 患者 ID に当たる `PatientBanner` がなければ、欠けた行や識別の欄が null の行を出さず、応答全体を失敗にする（受付一覧と同じ）。(4) ログと例外の文に患者の情報を出さない。（architect の答え：#534 の issuecomment-7749495265。PR #835 で書き換えた。ADR は要らない） |
+| 7.3 `GET /api/lab-reviews/pending?scope=mine\|all&limit=` | 未確認の一覧（6.6）。先頭に `totalCount`・`urgentCount`、`highlightAfterDays`（設定の値か null）、`scope=all` では `reviewerInactiveCount`・`blockedCorrectionCount`。行：報告 ID、患者を見分ける組（下の「患者を見分ける組」）、項目の名前の並び、採取日、報告日、検査会社の名前、`hasOutOfReference`、検査会社の印の要約、確認の状態（未確認・未確認（訂正あり）、`scope=all` の印だけの行は確認済み）、`correctionState`、`blockedCorrection`、`pendingSince`・`pendingDays`・`overdue`、確認する医師と `reviewerActive`（`scope=all` のとき）、前に自分が確認したか。`scope=mine` には `unlinkNotices[]`（6.7。患者は前の患者）と `blockedCorrectionNotices[]`（6.10 の3。患者は今の結び付けの患者）を付け、どちらにも患者を見分ける組を置く。**患者を見分ける組**（`items[]`・`unlinkNotices[]`・`blockedCorrectionNotices[]` に共通。受付一覧 `GET /api/encounters`（visit-flow 7.1）の行と同じ名前・同じ形で、入れ子にせず行の中に平たく並べる）：`patientId`、`patientNumber`、`name`、`nameKana`、`birthDate`（`yyyy-MM-dd`）、`age`（サーバーが日本の日付で求めた満年齢。端末の時計で数えない）、`sex`（`male`・`female`・`other`・`unknown` の符号。表示の言葉は画面が決める）、`hasSameKana`、`hasActiveIdentityLink`（どれも `PatientBanner` から）。組み立て：(1) 行と2種類の知らせに出る患者 ID をまとめて `IPatientDirectory.GetBannersAsync` を1回呼び、患者 ID を鍵にして行の中でだけ組を作る（並び順で組み合わせない。HZ-010）。(2) 値は患者の今の版から取る（取消の知らせの前の患者も今の版。結び付けたときに比べた版は 7.2 の `differingFields`）。(3) 患者 ID に当たる `PatientBanner` がなければ、欠けた行や識別の欄が null の行を出さず、応答全体を失敗にする（受付一覧と同じ）。(4) ログと例外の文に患者の情報を出さない。`items[]` は `OpenAsync` を呼ばずに識別情報を返すので、`patients.md` 5節の「`OpenAsync` を呼ばずに識別情報を返してよい口」の表に行を足した（PR #835 のセキュリティのレビューの必須1。返す範囲・呼ばない理由・監査・`scope=all` が日を限らないことは、その行に書いた）。2種類の知らせは表の例外にせず、下の注のとおり出た患者ごとに `patient.viewed` を残す。（architect の答え：#534 の issuecomment-7749495265。PR #835 で書き換えた。ADR は要らない） |
 | 7.4 `GET /api/lab-reviews/pending/count` | `{ mine, all, reviewerInactive, unlinkNotices, blockedCorrectionNotices }`（左の列の件数。体験の設計 3.3 の UI-4-4。読めないときは画面が「（件数を読み込めません）」） |
 | 7.5 `POST /api/lab-reports/{reportId}/reviews` | 6.5。201 で確認の ID・医師・日時 |
 | 7.6 `POST /api/lab-reports/{reportId}/links/{linkNo}/unlink-notices/ack` | 6.7 |
 | 7.7 `POST /api/lab-result-imports`（取り込みメモ 7.2） | 応答の件数に `correctedReportCount` を足す。拒否の符号に `report-identity-changed`・`report-item-missing`・`report-date-regressed` を足し、`report-changed` をなくす（6.4）。拒んだときは拒んだ訂正の子の行（5.7）を書く。応答（400）は変えない |
 | 7.8 `POST /api/lab-reports/{reportId}/blocked-corrections/{rejectionId}/ack` | 6.10 の4 |
 
-- 7.3 は複数の患者を出すので、監査は `lab_reviews.pending_viewed`（件数と scope。患者ごとの `patient.viewed` は、行を開いたとき 7.1・7.2 で残す）。取消の知らせは前の患者の情報を出すので、`unlinkNotices` に出た患者ごとに `patient.viewed` を残す（lessons「設計メモ・調査」の閲覧の範囲）。`blockedCorrectionNotices` も同じく、出た患者ごとに `patient.viewed` を残す。
+- 7.3 は複数の患者を出すので、監査は `lab_reviews.pending_viewed`（件数と scope。`patients.md` 5節の表の行。患者ごとの `patient.viewed` は、行を開いたとき 7.1・7.2 で残す）。取消の知らせは前の患者の情報を出すので、`unlinkNotices` に出た患者ごとに `patient.viewed` を残す（lessons「設計メモ・調査」の閲覧の範囲）。`blockedCorrectionNotices` も同じく、出た患者ごとに `patient.viewed` を残す。
 - 照合できなかった一覧（取り込みメモ 7.3）と報告の詳細（7.7）の行に `blockedCorrection` を足す（6.10 の2）。
 
 ## 8. 監査
@@ -437,7 +437,7 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 | LV-20 | 値の表示の桁（HZ-529。6.3）：`7.40`・`-0.5`・`0.123456`・`<0.5` の値が、7.1・7.2・7.3 の応答の `valueText` に届いた文字のまま出て、`7.40` の点の数が `7.4` で比べられる。画面の試験で、表と確認の窓に `7.40` がそのまま出て、`<0.5` はグラフに点がない |
 | LV-21 | 指示の検査の名前（HZ-526 の当座の手当て。15節）：HbA1c と空腹時血糖の指示に HbA1c だけの報告が結び付いたとき、7.2 の `orderedTests` に2つの検査の名前が、項目に HbA1c だけが出る。指示のない結び付けでは `orderedTests` が空 |
 | LV-22 | 一覧と知らせの患者を見分ける組（7.3。HZ-010、LS-7。architect の答え #534 の issuecomment-7749495265）：同じ読みで生年月日の違う P1・P1' の未確認の報告を並べ、各行の `nameKana`・`birthDate`・`age`・`sex` がその行の `patientId` の患者の今の値と一致し、`hasSameKana` が真。`unlinkNotices`・`blockedCorrectionNotices` の患者の組も同じ。患者 ID に当たる患者の表示がない不整合では応答全体が失敗し、欠けた行が出ない |
-| LV-23 | 画面の約束（13節。画面の自動の試験。名前に LS の番号を入れる。PR #835 の臨床安全レビューの推奨5）：(LS-1) `patientId` が開いている患者と違う 7.1・7.2 の応答を出さない。(LS-2) 患者を切り替えた後・タブを開き直した後に届いた前の 7.1・7.2 の応答を捨てる。(LS-3) 確認の要求の `linkNo`・`resultIds` が窓に出した 7.2 の応答の値と同じ。(LS-4) LP から開くときに患者を開く口（`patients-ui.md` 2.2）を通る。(LS-7) LP の行と知らせの患者の組を組み替えない。あわせて、取り込めていない訂正の印が 13.14 の4の全部の場所に文字で出ること、取消の知らせの［確かめたと記録する］が確かめの窓を出し、最初のフォーカスが［やめる］であること（13.7） |
+| LV-23 | 画面の約束（13節。画面の自動の試験。名前に LS の番号を入れる。PR #835 の臨床安全レビューの推奨5）：(LS-1) `patientId` が開いている患者と違う 7.1・7.2 の応答を出さない。(LS-2) 患者を切り替えた後・タブを開き直した後に届いた前の 7.1・7.2 の応答を捨てる。(LS-3) 確認の要求の `linkNo`・`resultIds` が窓に出した 7.2 の応答の値と同じ。(LS-4) LP から開くときに患者を開く口（`patients-ui.md` 2.2）を通る。(LS-7) LP の行と知らせの患者の組を組み替えない。あわせて、LX のタブを開いたときに開く報告が 13.3 の決め方どおりであること（緊急の印のない採取日の古い報告と、緊急の印のある新しい報告が未確認のときは新しいほう。緊急の印がなく、採取日の古い報告に後から訂正が入ったときは採取日の古いほう。未確認がなければ採取日のいちばん新しい報告）、取り込めていない訂正の印が 13.14 の4の全部の場所に文字で出ること、取消の知らせの［確かめたと記録する］が確かめの窓を出し、最初のフォーカスが［やめる］であること（13.7） |
 
 わざと壊して試験が落ちるかを見る（主な防御を作るので行う）：6.5 の5（値の集合の比べ）を外す、確認の状態の照会で「生きている結び付け」の条件を外す、6.4 の3の1（識別の欄の比べ）を外す、6.4 の2で「どれか」を「最新」にする、確認の項目の行の `(result_id, report_id)` の外部キーを外す、`LabReportBlockedCorrections` の1つ目の条件（中身が後で入っていない）を外す、6.4 の3で最初の違反で止める（子の行を全部書かない）、の7つで、それぞれ LV-7・LV-9・LV-6・LV-6・LV-8・LV-18・LV-18 が落ちることを、実装の PR の「確かめたこと」に書く。
 
@@ -541,7 +541,9 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 4. 先頭の2項目の値と印。
 5. 残りの項目、指示した検査、結び付け、確認の履歴。
 
-**タブを開いたときに開く報告**：未確認の報告（未確認・未確認（訂正あり））があれば、そのうち LP と同じ並び（検査会社の緊急の印を含むもの → `pendingSince` の古い順。6.6）の先頭。なければ採取日がいちばん新しい報告。これで K-03 は［検査結果（未確認 1）］→［確認済みにする］→ 窓の［確認済みにする］の3手に収まる。タブを開くたびにこの決め方で選び直し、前に開いていた報告を引き継がない（参照の面の決まりの5と同じ理由。患者によって最初に見えるものを変えない）。
+**タブを開いたときに開く報告**：未確認の報告（未確認・未確認（訂正あり））があれば、そのうち、検査会社の緊急の印（`P`・`HH`・`LL`。7.1 の検査会社の印の要約）を含むもの → 採取日の古い順 → 同じ採取日なら報告日の古い順、の先頭。なければ採取日がいちばん新しい報告。決め方に使う値は、どれも LX が読む 7.1 の `reports[]` にある（確認の状態・検査会社の印の要約・採取日・報告日）。
+
+- LP の並び（緊急の印 → `pendingSince` の古い順。6.6）とは、緊急の印の後が違う（PR #835 のコードのレビューの必須1）。`pendingSince` は結び付けの日時と訂正の取り込みの日時から求める値で、7.1 にない。7.1 に足さない理由：LP は患者をまたいで「どれだけ待たせているか」で並べる一覧で、LX は1人の患者の報告を診察の中で採取の順に読む面である。1人の患者に未確認の報告が2つ以上あっても、報告の並びに全部が状態（未確認／未確認（訂正あり））つきで出て、タブの名前に件数が出るので、どれが先に開いても残りを見落とさない。違いが出るのは、採取日の古い報告に後から訂正が入ったとき（LP では後ろ、LX では先）だけ。LP の行から開くときは選んだ報告を開く（LS-4）ので、LP で選んだものと違う報告が開くことはない。これで K-03 は［検査結果（未確認 1）］→［確認済みにする］→ 窓の［確認済みにする］の3手に収まる。タブを開くたびにこの決め方で選び直し、前に開いていた報告を引き継がない（参照の面の決まりの5と同じ理由。患者によって最初に見えるものを変えない）。
 
 **報告の並び**：1行＝1報告。列は「選択中」・採取日・状態（未確認／未確認（訂正あり）／確認済み）・印（基準範囲外あり／検査会社の緊急の印あり／取り込めていない訂正あり。なければ「印なし」）。行を選ぶ（↑↓ と Enter、またはクリック）と下の報告が入れ替わる。報告の入れ替えは軽い操作で、確かめを出さない。
 
@@ -722,10 +724,11 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 2. K-03 を通す（3手。キーボードだけでも）。確認の後に同じ報告が開いたままで、タブと左の列の件数が減る。
 3. 基準範囲との比べと検査会社の印が、言葉・形・置き場で分かれ、どれにも色がない。白黒にして見分けられる（UI-4-1）。`7.40` と `0.70` が届いた文字のまま、`<0.5` はグラフに点がない（LV-20）。
 4. 取り込めていない訂正の印が、値を読む場所ごとに文字で出る（確認済みの報告でも）：LX の報告の見出し・報告の並び・その上の件数の行・「これまで」の各値・「項目ごと」の縦の表とグラフの点、LR の表の列の見出し（縦にスクロールしても見える）・表のます・グラフの点と読み上げの文、LP の行、知らせ、確かめの窓、時系列。「訂正あり」も同じ場所に出る。
-8. 知らせで、結び付けの取消の［確かめたと記録する］は窓を出し（最初のフォーカスは［やめる］）、取り込めていない訂正のほうは窓を出さない。LP の行と知らせに、同じ読みの患者の「同じ読みの患者あり」が出る。
 5. 確かめの窓を開いたまま別の端末で訂正を取り込み、［確認済みにする］で 409 の文が出て、新しい値と「未確認（訂正あり）」が出る。
 6. 2つのタブで P1・P1' を開き、13.8 の通し試験。
 7. 看護師・管理栄養士で LR を開き、［確認済みにする］が出ず、状態のラベルは出る。医事職員の左の列に LP・LR が出ない。
+8. 知らせで、結び付けの取消の［確かめたと記録する］は窓を出し（最初のフォーカスは［やめる］）、取り込めていない訂正のほうは窓を出さない。LP の行と知らせに、同じ読みの患者の「同じ読みの患者あり」が出る。
+9. 未確認の報告が2つある架空の患者（緊急の印がなく、採取日の古いほうの報告に後から訂正を取り込んだもの）で LX を開き、採取日の古いほうが開いて、報告の並びにもう1つが「未確認」で出て、タブの名前が「未確認 2」になる（13.3 の「タブを開いたときに開く報告」。LV-23）。
 
 ### 13.15 設計の前に決まっていたことと、満たす場所
 
