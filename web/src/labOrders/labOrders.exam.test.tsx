@@ -152,7 +152,9 @@ describe('画面X の検査のタブと記録の確定（lab-orders-ui.md 2.1・
     // 他の医師の下書きがあることは、検査のタブの名前で出す（帯の理由の文には書き手を入れない）
     expect(await screen.findByRole('tab', { name: '検査（下書き 1（うち他の医師 1）・確定 0・本日 1）' })).toBeTruthy()
     expect(recordFinalizeButton().hasAttribute('disabled')).toBe(true)
-    const bar = screen.getByText('下書きを保存する', { selector: 'button' }).closest('footer')!
+    // 確定の帯は、記録の確定のボタンから辿る。処方のタブが開いていて、処方の下書きの札にも［下書きを保存する］があるので、その文字では帯を1つに選べない
+    const bar = recordFinalizeButton().closest('footer')!
+    expect(bar).not.toBeNull()
     expect(within(bar).getByText('先に、処方 1 件・検査 1 件の下書きを確定か破棄してください')).toBeTruthy()
     // 理由の文は1つだけ（処方・検査で2行に分けない）
     expect(bar.querySelectorAll('.field-hint')).toHaveLength(1)
