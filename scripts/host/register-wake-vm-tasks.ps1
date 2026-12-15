@@ -1,5 +1,8 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('^zero-wake-[a-z][a-z0-9_-]{0,15}$')]
+    [string[]]$VmNames,
     [string]$VmRoot = 'C:\VMs',
     [string]$Vmrun = 'C:\Program Files\VMware\VMware Workstation\vmrun.exe',
     [switch]$AtLogonOnly
@@ -9,11 +12,13 @@ $ErrorActionPreference = 'Stop'
 $account = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $vmrunPath = (Resolve-Path -LiteralPath $Vmrun).ProviderPath
 
-foreach ($name in 'zero-wake-m1', 'zero-wake-m2') {
+$delaySeconds = 60
+foreach ($name in $VmNames) {
     $vmxPath = (Resolve-Path -LiteralPath (Join-Path $VmRoot "$name\$name.vmx")).ProviderPath
     $taskName = "ZERO startup $name"
     $action = New-ScheduledTaskAction -Execute $vmrunPath -Argument ('-T ws start "{0}" nogui' -f $vmxPath)
-    $delay = if ($name -eq 'zero-wake-m1') { 'PT75S' } else { 'PT90S' }
+    $delaySeconds += 15
+    $delay = "PT${delaySeconds}S"
     $logon = New-ScheduledTaskTrigger -AtLogOn -User $account
     $logon.Delay = $delay
     $triggers = @($logon)

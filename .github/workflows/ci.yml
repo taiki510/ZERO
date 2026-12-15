@@ -238,6 +238,8 @@ jobs:
         run: scripts/test-check-image-pins.sh
       - name: 連続運転の試験（scripts/pm-loop.sh・pm-cycle.sh・usage-check.sh。本物の claude は呼ばない）
         run: scripts/host/test-pm-loop.sh
+      - name: 作業 VM と Claude Code 実行環境の SSH 通信の試験
+        run: python3 scripts/host/test-claude-transport.py
       - name: 連続運転の止まりの知らせの試験（scripts/host/stall-watch.sh。偽の gh・curl と偽の担当で試す。#277）
         run: scripts/host/test-stall-watch.sh
       - name: 仮想マシンの起こし役の試験（scripts/host/cloud-wake.sh。偽の定期実行の API・gh と使い捨ての origin で、起こす・起こさないを確かめる。#691）

@@ -134,12 +134,32 @@ if [[ "$audit_stop" =~ ^[0-9]+(,[0-9]+)*$ ]]; then
 fi
 
 # 使用量を確かめる。判定の詳細は、scripts/pm-loop.sh が待つ時間を決めるのに使う。
-usage_kv="$(scripts/usage-check.sh --kv)"
-usage_rc=$?
+if [[ -e "$zero_runtime_config" ]]; then
+  # shellcheck source=scripts/host/agent-status.sh
+  . scripts/host/agent-status.sh
+  zero_selected_usage=""
+  zero_runtime_select "$repo/scripts/usage-check.sh" zero_runtime_has_pending_quota_action
+  usage_rc=$?
+  usage_kv="$zero_selected_usage"
+  if (( usage_rc == 0 )); then
+    runtime_tmp="$(mktemp "$zero_runtime_state.XXXXXX")" || exit 13
+    if ! printf '%s\n' "$ZERO_CLAUDE_RUNTIME" >"$runtime_tmp" ||
+        ! mv -f -- "$runtime_tmp" "$zero_runtime_state"; then
+      rm -f -- "$runtime_tmp"
+      exit 13
+    fi
+  else
+    rm -f -- "$zero_runtime_state"
+  fi
+else
+  usage_kv="$(scripts/usage-check.sh --kv)"
+  usage_rc=$?
+fi
 printf '%s\n' "$usage_kv" >"$state_dir/usage-check.kv"
 case "$usage_rc" in
   0) ;;
   3) echo "$(now_jst) 使用量が上限に近いため、Claude を起動しません。"; exit 12 ;;
+  5) echo "$(now_jst) 上限に達した実行先の担当を処理してから次の周を起動します。"; exit 17 ;;
   *) echo "$(now_jst) 使用量を測れなかったため、Claude を起動しません。"; exit 13 ;;
 esac
 kv_value() { sed -n "s/^$2=//p" <<<"$1" | head -n 1; }
@@ -149,6 +169,8 @@ start_7d="$(pct_text "$usage_kv" seven_day_pct)"
 
 budget="${ZERO_PM_BUDGET_USD:-40}"
 cycle_timeout="${ZERO_PM_TIMEOUT:-3h}"
+model_args=()
+[[ -z "${ZERO_PM_MODEL:-}" ]] || model_args=(--model "$ZERO_PM_MODEL")
 runner="${ZERO_PM_RUNNER:-ヘッドレス（scripts/pm-cycle.sh）}"
 # 連続運転が前の周の書きかけを退避していたら、その場所をPMに知らせる（scripts/pm-loop.sh が設定する）。
 # PMへの指示に混ざるので、パスとして普通の文字だけのときに限る
@@ -178,6 +200,7 @@ zero_claude timeout --kill-after=5m "$cycle_timeout" \
   claude -p "$prompt" \
     --permission-mode auto \
     --permission-prompts none \
+    --effort medium "${model_args[@]}" \
     --max-budget-usd "$budget" \
     --output-format json </dev/null >"$out" 9>&- || status=$?
 unset ZERO_PM_CYCLE

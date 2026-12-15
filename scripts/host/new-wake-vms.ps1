@@ -4,6 +4,9 @@ param(
     [string]$SourceVmdk,
     [Parameter(Mandatory)]
     [string]$PublicKey,
+    [Parameter(Mandatory)]
+    [ValidatePattern('^zero-wake-[a-z][a-z0-9_-]{0,15}$')]
+    [string[]]$VmNames,
     [string]$VmRoot = 'C:\VMs',
     [string]$Workstation = 'C:\Program Files\VMware\VMware Workstation'
 )
@@ -34,7 +37,7 @@ $key = ($key -split ' ', 3)[0..1] -join ' '
 $diskManager = Join-Path $Workstation 'vmware-vdiskmanager.exe'
 Get-Item -LiteralPath $diskManager | Out-Null
 
-foreach ($name in 'zero-wake-m1', 'zero-wake-m2') {
+foreach ($name in $VmNames) {
     $dir = Join-Path $root $name
     $vmx = Join-Path $dir "$name.vmx"
     if (Test-Path -LiteralPath $vmx) {

@@ -68,7 +68,9 @@ done
 if (( stop_5h < limit_5h || stop_7d < limit_7d )); then
   unknown "止める使用率（ZERO_USAGE_STOP_5H / ZERO_USAGE_STOP_7D）は、上限（ZERO_USAGE_LIMIT_5H / ZERO_USAGE_LIMIT_7D）以上にする"
 fi
-for cmd in claude jq timeout; do
+commands=(jq timeout)
+if [[ -e "$zero_runtime_config" ]]; then commands+=(python3 ssh); else commands+=(claude); fi
+for cmd in "${commands[@]}"; do
   command -v "$cmd" >/dev/null 2>&1 || unknown "${cmd} が見つからない"
 done
 
@@ -79,7 +81,7 @@ mkdir "$work/empty"
 probe_status=0
 (
   cd "$work/empty" || exit 1
-  zero_claude timeout "$probe_timeout" claude -p "OK" \
+  ZERO_CLAUDE_PROBE=1 zero_claude timeout "$probe_timeout" claude -p "OK" \
     --model "$model" \
     --tools "" \
     --setting-sources "" \

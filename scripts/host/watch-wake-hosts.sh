@@ -5,13 +5,17 @@ watch_wake_hosts() (
   local state="$HOME/.local/state/zero/wake-monitor"
   local topic="${zero_ntfy_topic:-}"
   local threshold="${ZERO_WAKE_HOST_STALE_SEC:-10800}" now
-  local member hb since reason
+  local member hb since reason host
   [[ "$threshold" =~ ^[1-9][0-9]{0,6}$ ]] || threshold=10800
   now="$(date +%s)" || return 0
   mkdir -p "$state" || return 0
   exec 8>"$state/watch.lock" || return 0
   flock -n 8 || return 0
-  for member in m1 m2; do
+  # SSH の Host 行に、監視する VM をそれぞれ明示する。
+  [[ -r "$config" ]] || return 0
+  while read -r host; do
+    [[ "$host" =~ ^zero-wake-([a-z][a-z0-9_-]{0,15})$ ]] || continue
+    member="${BASH_REMATCH[1]}"
     hb=""
     if [[ -r "$config" ]]; then
       hb="$(timeout 10 ssh -n -T -F "$config" -o BatchMode=yes -o StrictHostKeyChecking=yes \
@@ -44,6 +48,6 @@ watch_wake_hosts() (
         log "起こし役 ${member} の通知に失敗しました（${owner_notify_error}）。次の監視で再試行します。"
       fi
     fi
-  done
+  done < <(awk 'tolower($1) == "host" { for (i = 2; i <= NF; i++) print $i }' "$config" | sort -u)
   return 0
 )
