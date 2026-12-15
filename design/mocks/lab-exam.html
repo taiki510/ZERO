@@ -83,14 +83,16 @@
                 <span class="sub">10:08 時点</span>
                 <button class="quiet">読み直す</button>
               </div>
+              <!-- 取り込めていない訂正の件数の行（13.3）：この患者の報告にあるときだけ。日付を押すとその報告を開く -->
+              <div class="blocked-count" role="note"><span class="mark blocked">取り込めていない訂正あり 1件</span>（<button class="link">2026/10/17</button>）</div>
               <!-- 報告の並び：採取日の新しい順。開いている報告は「選択中」。区画の中でスクロール -->
               <div class="reports">
                 <table class="rows">
                   <thead><tr><th></th><th>採取日</th><th>状態</th><th>印</th></tr></thead>
                   <tbody>
                     <tr class="selected" aria-selected="true"><td><span class="sel">選択中</span></td><td class="mono">2026/11/14</td><td><span class="state unconfirmed">未確認</span></td><td><span class="cmp">基準範囲外あり</span></td></tr>
-                    <tr><td></td><td class="mono">2026/10/17</td><td><span class="state">確認済み</span></td><td><span class="cmp">基準範囲外あり</span></td></tr>
-                    <tr><td></td><td class="mono">2026/09/19</td><td><span class="state">確認済み</span></td><td><span class="cmp">基準範囲外あり</span></td></tr>
+                    <tr><td></td><td class="mono">2026/10/17</td><td><span class="state">確認済み</span></td><td class="wrap"><span class="mark blocked">取り込めていない訂正あり</span> <span class="cmp">基準範囲外あり</span></td></tr>
+                    <tr><td></td><td class="mono">2026/09/19</td><td><span class="state">確認済み</span> <span class="state">訂正あり</span></td><td><span class="cmp">基準範囲外あり</span></td></tr>
                   </tbody>
                 </table>
               </div>
@@ -110,22 +112,22 @@
                     <div class="item">
                       <span class="name">HbA1c（NGSP）</span><span class="val">7.4<span class="u">%</span></span>
                       <div class="line2"><span><span class="k">基準範囲</span> 4.6〜6.2</span><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></div>
-                      <div class="hist">これまで：7.6 %（10/17）、7.5 %（09/19）</div>
+                      <div class="hist">これまで：<span class="h">7.6 %（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</span><span class="h">7.5 %（09/19。<span class="hist-corrected">訂正あり</span>）</span></div>
                     </div>
                     <div class="item">
                       <span class="name">空腹時血糖</span><span class="val">132<span class="u">mg/dL</span></span>
                       <div class="line2"><span><span class="k">基準範囲</span> 73〜109</span><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></div>
-                      <div class="hist">これまで：141 mg/dL（10/17）、128 mg/dL（09/19）</div>
+                      <div class="hist">これまで：<span class="h">141 mg/dL（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</span><span class="h">128 mg/dL（09/19）</span></div>
                     </div>
                     <div class="item">
                       <span class="name">LDLコレステロール</span><span class="val">118<span class="u">mg/dL</span></span>
                       <div class="line2"><span><span class="k">基準範囲</span> 65〜139</span><span class="cmp none">基準範囲内</span><span class="labflag">検査会社の印：なし</span></div>
-                      <div class="hist">これまで：124 mg/dL（10/17）</div>
+                      <div class="hist">これまで：124 mg/dL（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</div>
                     </div>
                     <div class="item">
                       <span class="name">中性脂肪</span><span class="val">148<span class="u">mg/dL</span></span>
                       <div class="line2"><span><span class="k">基準範囲</span> 30〜149</span><span class="cmp none">基準範囲内</span><span class="labflag">検査会社の印：なし</span></div>
-                      <div class="hist">これまで：162 mg/dL（10/17）</div>
+                      <div class="hist">これまで：162 mg/dL（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</div>
                     </div>
                     <div class="item">
                       <span class="name">クレアチニン</span><span class="val">0.70<span class="u">mg/dL</span></span>
@@ -135,7 +137,7 @@
                     <div class="item">
                       <span class="name">尿糖（定性）</span><span class="val">(-)<span class="u"></span></span>
                       <div class="line2"><span><span class="k">基準</span> (-)</span><span class="cmp none">比べていない（文字の値）</span><span class="labflag">検査会社の印：なし</span></div>
-                      <div class="hist">これまで：(-)（10/17）</div>
+                      <div class="hist">これまで：(-)（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</div>
                     </div>
                   </div>
                   <!-- 結び付けが自動のときは、指示と結び付けを項目の後に置く。手で結び付けた・違いがあったときは、項目の前に置く（13.4） -->
