@@ -179,7 +179,8 @@ if [[ "${ZERO_PM_RECOVERED:-}" =~ ^/[A-Za-z0-9_./-]+$ ]]; then
   prompt+=" 退避=${ZERO_PM_RECOVERED}"
 fi
 # 連続運転の担当の見張りがPMを起こした理由（scripts/pm-loop.sh が設定する。#311）。渡すのはパスだけ。中身は担当にも
-# 書けるので、PMは手がかりとして読み、scripts/agents.sh list・show と GitHub で確かめてから手を打つ
+# 書けるので、PMは手がかりとして読み、scripts/agents.sh list・show と GitHub で確かめてから手を打つ。
+# ファイルは作業フォルダの外にあり、PMのファイルの道具からは読めないので、PMは scripts/agents.sh wake で読む（#798）
 if [[ "${ZERO_PM_WAKE:-}" =~ ^/[A-Za-z0-9_./-]+$ && -f "${ZERO_PM_WAKE}" ]]; then
   prompt+=" 起こした理由=${ZERO_PM_WAKE}"
 fi

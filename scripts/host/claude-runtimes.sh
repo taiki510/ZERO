@@ -33,6 +33,16 @@ zero_runtime_current() {
   printf '%s\n' "$name"
 }
 
+# 担当に割り当てた実行先（scripts/agents.sh が起動時に担当の記録の meta に書く runtime=）。ID の形と、設定にある名前かを
+# 確かめる（#798。担当のシェルには ZERO_CLAUDE_RUNTIME が渡らないため、ZERO_AGENT_ID から引く）
+zero_runtime_for_agent() {
+  local id=${1:-} name
+  [[ "$id" =~ ^[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*-[0-9]+(-[0-9]+)?$ ]] || return 1
+  name="$(sed -n 's/^runtime=//p' "$HOME/.local/state/zero/agents/$id/meta" 2>/dev/null | tail -n 1)"
+  zero_runtime_known "$name" || return 1
+  printf '%s\n' "$name"
+}
+
 # agent-status.sh を読み込んだ PM の周が、見張り役に処理を譲る必要があるか。
 zero_runtime_running_agents() {
   local runtime=$1 id

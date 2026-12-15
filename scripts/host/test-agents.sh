@@ -729,6 +729,73 @@ qv "$QA_ID"; o2="$rc/$nv"
 rm -f "$F/verify-qa.rc"
 check "テスト担当が自分のコミット（試験の直し）を足してプッシュした後は、HEAD が origin/<ブランチ> と同じでも流し、通らなければ止める" '[[ "$o1 $o2" == "2/1 2/1" && $(G -C "$Q" rev-parse HEAD) == $(G -C "$Q" rev-parse origin/dev/621-x) ]]'
 
+echo "== 19. PMの周の使用量の確かめは、その周の実行先で測る。起こした理由を wake で読む（#798） =="
+# 偽の実行先：本物の claude-transport.py を通し、ssh だけを偽物にする。偽の ssh は宛先の別名を記録し、受け側
+# （receive-launch）をこの場で動かす。受け側は設定の claude（偽物。$RT/probe.out を返す）を空のフォルダで起動する
+RT="$T/rt"; mkdir -p "$RT/bin"
+echo dummy >"$RT/token"
+cat >"$RT/claude" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >>"$RT/claude.log"
+cat "$RT/probe.out"
+EOF
+printf '{"roots":["%s"],"claude":"%s","token":"%s"}\n' "$R" "$RT/claude" "$RT/token" >"$RT/runtime.json"
+cat >"$RT/bin/ssh" <<EOF
+#!/usr/bin/env bash
+echo "\${!#}" >>"$RT/ssh.log"
+exec python3 "$R/scripts/host/claude-transport.py" receive-launch "$RT/runtime.json"
+EOF
+chmod +x "$RT/claude" "$RT/bin/ssh"
+rt_probe() { probe "$1"; cp "$F/probe.out" "$RT/probe.out"; }
+cfg="$HOME/.config/zero"; cur="$HOME/.local/state/zero/claude-runtime-current"
+mkdir -p "$cfg" "${cur%/*}"
+printf 'rta\nrtb\n' >"$cfg/claude-runtimes"
+# uc [環境変数…]：PMのシェルと同じく、実行先を渡さずに usage-check.sh を引数なしで動かす（RC・OUT・宛先 DEST）
+uc() {
+  rm -f "$RT/ssh.log" "$F/calls.log"
+  OUT="$(cd "$R" && env -u ZERO_CLAUDE_RUNTIME PATH="$RT/bin:$PATH" "$@" scripts/usage-check.sh 2>&1)"; RC=$?
+  DEST="$(cat "$RT/ssh.log" 2>/dev/null)"
+}
+rt_probe 0.2; echo rtb >"$cur"
+uc ZERO_PM_CYCLE=1
+check "19-1 PMの周（ZERO_PM_CYCLE=1）で実行先を渡さずに動かすと、その周の実行先（claude-runtime-current）で測って「続行」を返す" '[[ $RC == 0 && "$DEST" == rtb ]] && grep -q "判定：続行" <<<"$OUT" && [[ ! -e "$F/calls.log" ]]'
+rt_probe 0.97
+uc ZERO_PM_CYCLE=1
+check "19-2 その周の実行先が上限なら「区切る」を返す" '[[ $RC == 3 && "$DEST" == rtb ]] && grep -q "判定：区切る" <<<"$OUT"'
+rt_probe 0.2
+uc ZERO_PM_CYCLE=1 ZERO_CLAUDE_RUNTIME=rta
+check "19-3 実行先を渡したときは、渡した実行先で測る" '[[ $RC == 0 && "$DEST" == rta ]]'
+rm -f "$cur"; uc ZERO_PM_CYCLE=1; o1="$RC/$DEST"
+echo evil >"$cur"; uc ZERO_PM_CYCLE=1; o2="$RC/$DEST"
+check "19-4 その周の実行先が決まっていない・設定にない名前なら、問い合わせずに「測れない」を返す" '[[ "$o1 $o2" == "4/ 4/" ]] && grep -q "PMの周の実行先が決まっていない" <<<"$OUT"'
+AID=20261215T010000Z-dev-lead-798
+mkdir -p "$st/$AID"; printf 'role=dev-lead\nruntime=rta\n' >"$st/$AID/meta"; echo rtb >"$cur"
+uc ZERO_AGENT_ID="$AID"
+check "19-5a 担当のセッション（ZERO_AGENT_ID）で実行先を渡さずに動かすと、その担当の実行先（meta の runtime=）で測る（PMの周の実行先ではない）" '[[ $RC == 0 && "$DEST" == rta ]]'
+printf 'role=dev-lead\nruntime=\n' >"$st/$AID/meta"; uc ZERO_AGENT_ID="$AID" ZERO_PM_CYCLE=1; o1="$RC/$DEST"
+printf 'role=dev-lead\nruntime=evil\n' >"$st/$AID/meta"; uc ZERO_AGENT_ID="$AID"; o2="$RC/$DEST"
+uc ZERO_AGENT_ID="../$AID"; o3="$RC/$DEST"
+check "19-5b 担当の実行先が分からない（runtime= が空・設定にない名前・形の違うID）なら、PMの周の実行先で代えずに「測れない」" '[[ "$o1 $o2 $o3" == "4/ 4/ 4/" ]] && grep -q "担当に割り当てた実行先が分からない" <<<"$OUT"'
+rm -rf "${st:?}/$AID"
+echo rtb >"$cur"; uc
+check "19-5 PMの周でなければ、実行先を渡さないと今までどおり「測れない」（状態ファイルを読まない）" '[[ $RC == 4 && -z "$DEST" ]]'
+rm -f "$cfg/claude-runtimes"
+uc ZERO_PM_CYCLE=1; o1="$RC"; c1="$(cat "$F/calls.log" 2>/dev/null)"
+uc ZERO_PM_CYCLE=1 ZERO_CLAUDE_RUNTIME=rtb; o2="$RC"
+check "19-6 実行先の設定のない単体の環境では、今までどおり手元の claude で測り、実行先を渡すと測らない" '[[ "$o1/$c1/$o2" == "0/probe/4" && -z "$DEST" ]]'
+rm -f "$cur"
+
+ws="$HOME/.local/state/zero/pm-wake.txt"; rm -f "$ws"
+OUT="$(cd "$R" && ZERO_PM_CYCLE=1 "$A" wake 2>&1)"; RC=$?
+check "19-7 起こした理由のファイルがなければ、終了コード7" '[[ $RC == 7 ]]'
+printf '# 但し書き\n無言\t20261215T010000Z-developer-798\t\033[31m赤\033]0;題\007\r\n' >"$ws"
+OUT="$(cd "$R" && ZERO_PM_CYCLE=1 "$A" wake /etc/passwd 2>&1)"; RC=$?
+check "19-8 wake は決まった場所の起こした理由を、手がかりの但し書きをつけ、制御文字（タブ・改行のほか）を除いて出す。引数のパスは読まない" '[[ $RC == 0 ]] && grep -q "^# 以下は .*pm-wake.txt の写し" <<<"$OUT" && grep -qP "^無言\t20261215T010000Z-developer-798\t" <<<"$OUT" && ! grep -qP "[\x00-\x08\x0b-\x1f\x7f]" <<<"$OUT" && ! grep -q "root:" <<<"$OUT"'
+rm -f "$ws"; ln -s /etc/passwd "$ws"
+OUT="$(cd "$R" && ZERO_PM_CYCLE=1 "$A" wake 2>&1)"; RC=$?
+check "19-9 起こした理由のファイルがシンボリックリンクなら読まない" '[[ $RC == 7 ]] && ! grep -q "root:" <<<"$OUT"'
+rm -f "$ws"
+
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
 (( failn == 0 ))
