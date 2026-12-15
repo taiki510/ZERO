@@ -20,6 +20,8 @@
 #   agent_usage <ID>            ここまでの使用量（入力<TAB>出力。トークン数。読めなければ空）
 #   agent_wrapup_active <ID>    区切りを頼み済みで、その期限が過ぎていなければ 0
 #   agent_supervisable <ID>     見張りがこの担当の出来事を作れる（stream.jsonl があり jq がある）なら 0
+#   agent_proc_ids <ID> <作業コピー>  この機械で動く、その担当のプロセスの番号（#807。下の説明）
+#   agent_end_hook_since <ID> <作業コピー>  終わりのフック（require-verify.sh）が動いていれば、その始まりの時刻
 
 zero_agents_dir="${zero_agents_dir:-$HOME/.local/state/zero/agents}"
 agent_id_re='^[0-9]{8}T[0-9]{6}Z-[a-z][a-z-]*-[0-9]+(-[0-9]+)?$'
@@ -116,6 +118,66 @@ agent_running_ids() {
 
 agent_supervisable() {
   command -v jq >/dev/null 2>&1 && [[ -f "$zero_agents_dir/$1/stream.jsonl" ]]
+}
+
+# 担当のプロセス（#807）：agent_proc_ids <ID> <作業コピー>
+# この機械で動く、呼び出した利用者のプロセスのうち、次のどちらかに当たるものの番号を1行ずつ出す。
+#   1. 環境に ZERO_AGENT_ID=<ID> を持つ（項目の完全一致。scripts/agents.sh が担当の claude に渡し、担当の Bash とフックは
+#      SSH の先の作業 VM でも claude-transport.py が同じ値を渡す。子は環境を引き継ぐ）
+#   2. 今いるフォルダが、作業コピーそのものか、その下（「/」で区切って比べる。w-<ID>-123 は w-<ID> の下ではない）
+# 作業コピーは呼び出し元が ID から決めて渡す（担当の記録の meta の worktree= は担当にも書けるので使わない）。
+# 呼び出したプロセスとその親（scripts/agents.sh の _run など）は除く。ほかの利用者のプロセスは見ない（止められもしない）
+agent_proc_ids() {
+  local id=${1:-} wt=${2:-} wtp p d cwd e found
+  local -A skip=()
+  [[ "$id" =~ $agent_id_re && "$wt" == /?* ]] || return 0
+  wt="${wt%/}"
+  wtp="$(cd "$wt" 2>/dev/null && pwd -P)"
+  p=$BASHPID
+  while [[ "$p" =~ ^[0-9]+$ ]] && (( p > 1 )) && [[ -z "${skip[$p]:-}" ]]; do
+    skip[$p]=1
+    p="$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$p/status" 2>/dev/null)"
+  done
+  for d in /proc/[0-9]*; do
+    p=${d#/proc/}
+    [[ -z "${skip[$p]:-}" && -O "$d" ]] || continue
+    found=0
+    cwd="$(readlink "$d/cwd" 2>/dev/null)"
+    cwd="${cwd% (deleted)}"
+    if [[ -n "$cwd" ]] && { [[ "$cwd" == "$wt" || "$cwd" == "$wt"/* ]] \
+        || [[ -n "$wtp" && ( "$cwd" == "$wtp" || "$cwd" == "$wtp"/* ) ]]; }; then
+      found=1
+    else
+      while IFS= read -r -d '' e; do
+        [[ "$e" == "ZERO_AGENT_ID=$id" ]] && { found=1; break; }
+      done 2>/dev/null <"$d/environ"
+    fi
+    (( found )) && echo "$p"
+  done
+  return 0
+}
+
+# 終わりのフックの最中か（#807）：agent_end_hook_since <ID> <作業コピー>
+# その担当のプロセス（agent_proc_ids）のうち、bash で .claude/hooks/require-verify.sh を動かしているもの（agent-role.sh が
+# exec で渡すので、コマンドの形は「bash <パス>/.claude/hooks/require-verify.sh」）の、いちばん早い始まりの時刻（UNIX 時刻）を
+# 出す。なければ何も出さない。担当が同じ形のプロセスを自分で起こせば「検査中」に見えるので、手がかりで、境界ではない
+# （見せかけても、時間の上限はそのまま働く）
+agent_end_hook_since() {
+  local p a0 el earliest="" now
+  local -a argv
+  now=$(date +%s)
+  while read -r p; do
+    [[ -n "$p" ]] || continue
+    mapfile -d '' -t argv 2>/dev/null <"/proc/$p/cmdline" || continue
+    (( ${#argv[@]} >= 2 )) || continue
+    a0="${argv[0]##*/}"
+    [[ "$a0" == bash && "${argv[1]}" == */.claude/hooks/require-verify.sh ]] || continue
+    el="$(ps -o etimes= -p "$p" 2>/dev/null | tr -d ' ')"
+    [[ "$el" =~ ^[0-9]+$ ]] || continue
+    if [[ -z "$earliest" ]] || (( now - el < earliest )); then earliest=$(( now - el )); fi
+  done < <(agent_proc_ids "$@")
+  [[ -n "$earliest" ]] && echo "$earliest"
+  return 0
 }
 
 agent_last_activity() {

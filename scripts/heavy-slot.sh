@@ -96,3 +96,22 @@ heavy_slot_acquire() {
 heavy_slot_release() {
   exec 9>&-
 }
+
+# 直接動かしたとき（#807）：bash scripts/heavy-slot.sh run <説明> -- <コマンド> [引数…]
+# 枠を1つ取ってからコマンドを動かし、終わったら枠を返して、コマンドの終了コードで終わる。担当が verify.sh の外で重い試験
+# （dotnet test・dotnet build の全体、不安定な試験を確かめるための繰り返し、コンテナのビルド）を流すときに使う。繰り返すときは
+# 1回ごとにこれを通す（全部を1つの枠で包むと、その間ほかの担当とフックの verify が待たされる）。待ちの上限・締め切りで止まったら、
+# コマンドを動かさずに終了コード 75。コマンドには記述子9を渡さない（上の 9>&- と同じ理由）。引数の誤りは終了コード 2
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  if [[ "${1:-}" != run || -z "${2:-}" || "${3:-}" != -- || $# -lt 4 ]]; then
+    echo "使い方：bash scripts/heavy-slot.sh run <説明> -- <コマンド> [引数…]" >&2
+    exit 2
+  fi
+  heavy_slot_what=$2
+  shift 3
+  heavy_slot_acquire "$heavy_slot_what" >&2 || exit $?
+  "$@" 9>&-
+  heavy_slot_rc=$?
+  heavy_slot_release
+  exit "$heavy_slot_rc"
+fi
