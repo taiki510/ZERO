@@ -274,7 +274,7 @@ public sealed class Issue612InsuranceExportTests : TenantExportTestBase
 
         Assert.True((int)manifest["formatVersion"]! >= 13, "形の版が上がっていない（形を変えたら版を上げる。insurance.md 8.1節）");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).Order().ToArray();
-        Assert.Equal(["auth_history", "orders_lab", "settings"], excluded); // 受入条件：excluded から外す
+        Assert.Equal(["auth_history", "settings"], excluded); // 検査（orders_lab）は #733 で範囲に入った。受入条件：excluded から外す
         var listed = manifest["files"]!.AsArray().Select(f => (string)f!["path"]!).ToHashSet();
         foreach (var file in InsuranceFiles.Concat(ComboFiles)) Assert.Contains(file, listed);
     }

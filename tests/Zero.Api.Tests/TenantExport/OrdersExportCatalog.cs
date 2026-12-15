@@ -60,6 +60,65 @@ internal static class OrdersExportCatalog
             "id", "diseaseId", "patientId", "versionNumber", "supersedesVersionId", "changeKind", "correctionReason", "contentId", "encounterId", "finalizedBy",
             "finalizedAt", "finalizeRequestId", "patientDemographicsVersion",
         ],
+        // 検査の指示・検査のセット・検査結果の15の項目の種類（#733、tenant-export.md 20.4）。項目の名前は列の名前の lowerCamelCase
+        ["orders/lab_set.ndjson"] = ["id", "name", "displayOrder", "active", "updatedAt", "updatedBy"],
+        ["orders/lab_set_item.ndjson"] = ["setId", "itemNo", "testCode"],
+        ["orders/lab_order.ndjson"] = ["id", "patientId", "encounterId", "serviceDate", "author", "createdAt", "createRequestId"],
+        ["orders/lab_order_content.ndjson"] = ["id", "labOrderId", "patientId", "orderServiceDate", "timing", "scheduledOn", "destination", "complete", "createdAt", "createdBy"],
+        ["orders/lab_order_item.ndjson"] = ["contentId", "itemNo", "testMasterSource", "testMasterVersion", "testCode", "testName"],
+        ["orders/lab_order_draft.ndjson"] =
+        [
+            "labOrderId", "versionNumber", "patientId", "author", "contentId", "revision", "lastDraftedAt", "finalizedVersionId", "discardedAt", "discardedBy",
+        ],
+        ["orders/lab_order_version.ndjson"] =
+        [
+            "id", "labOrderId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "contentId", "author", "finalizedBy", "finalizedAt",
+            "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion",
+        ],
+        ["orders/lab_order_cancellation.ndjson"] =
+        [
+            "labOrderId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
+        ],
+        ["orders/lab_result_source.ndjson"] = ["id", "code", "name", "format", "active", "updatedAt", "updatedBy"],
+        ["orders/lab_result_import.ndjson"] =
+        [
+            "id", "sourceId", "fileSha256", "fileSize", "fileName", "senderBatchId", "fileCreatedAt", "resultRowCount", "reportCount", "newReportCount", "linkedCount",
+            "unmatchedCount", "duplicateReportCount", "importedBy", "importedAt", "requestId",
+        ],
+        ["orders/lab_report.ndjson"] =
+        [
+            "id", "sourceId", "accessionNo", "importId", "orderRefText", "patientNumberText", "subjectName", "subjectNameKana", "subjectBirthDate", "subjectSex",
+            "collectedOn", "reportedOn", "contentSha256", "initialOutcome", "unmatchedReason",
+        ],
+        ["orders/lab_result.ndjson"] =
+        [
+            "id", "reportId", "itemCode", "itemName", "versionNumber", "valueKind", "valueText", "unit", "referenceLow", "referenceHigh", "referenceText", "labFlag",
+            "importId",
+        ],
+        ["orders/lab_result_link.ndjson"] =
+        [
+            "id", "reportId", "linkNo", "patientId", "labOrderId", "reviewerStaffId", "method", "demographicsVersion", "identityDiffer", "reason", "linkedBy", "linkedAt",
+            "requestId",
+        ],
+        ["orders/lab_result_unlink.ndjson"] = ["linkId", "reportId", "patientId", "reason", "unlinkedBy", "unlinkedAt", "requestId"],
+        ["orders/lab_result_import_rejection.ndjson"] = ["id", "code", "lineNo", "fieldName", "accessionNo", "fileSize", "fileSha256", "rejectedBy", "rejectedAt"],
+        // 栄養指導の依頼の5つの項目の種類（#733、tenant-export.md 20.11。#537 の表を検査と同じ版で入れた）。項目の名前は列の名前の lowerCamelCase
+        ["orders/nutrition_request.ndjson"] = ["id", "patientId", "encounterId", "author", "createdAt", "createRequestId"],
+        ["orders/nutrition_request_draft.ndjson"] =
+        [
+            "nutritionRequestId", "versionNumber", "patientId", "author", "purpose", "requestedGuidance", "cautions", "revision", "lastDraftedAt", "finalizedVersionId",
+            "discardedAt", "discardedBy",
+        ],
+        ["orders/nutrition_request_version.ndjson"] =
+        [
+            "id", "nutritionRequestId", "patientId", "versionNumber", "supersedesVersionId", "correctionReason", "purpose", "requestedGuidance", "cautions", "author",
+            "finalizedBy", "finalizedAt", "finalizedFromRevision", "finalizeRequestId", "patientDemographicsVersion",
+        ],
+        ["orders/nutrition_request_cancellation.ndjson"] =
+        [
+            "nutritionRequestId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
+        ],
+        ["orders/nutrition_request_acceptance.ndjson"] = ["nutritionRequestId", "patientId", "acceptedVersionId", "acceptedBy", "acceptedAt", "acceptRequestId"],
     };
 
     /// <summary>15.4 の項目の種類ごとの並べ方。</summary>
@@ -77,6 +136,26 @@ internal static class OrdersExportCatalog
         [DiseaseContentFile] = ["id"],
         [DiseaseModifierFile] = ["contentId", "seq"],
         [DiseaseVersionFile] = ["diseaseId", "versionNumber"],
+        ["orders/lab_set.ndjson"] = ["id"], // #733（20.4）
+        ["orders/lab_set_item.ndjson"] = ["setId", "itemNo"],
+        ["orders/lab_order.ndjson"] = ["id"],
+        ["orders/lab_order_content.ndjson"] = ["id"],
+        ["orders/lab_order_item.ndjson"] = ["contentId", "itemNo"],
+        ["orders/lab_order_draft.ndjson"] = ["labOrderId", "versionNumber"],
+        ["orders/lab_order_version.ndjson"] = ["labOrderId", "versionNumber"],
+        ["orders/lab_order_cancellation.ndjson"] = ["labOrderId"],
+        ["orders/lab_result_source.ndjson"] = ["id"],
+        ["orders/lab_result_import.ndjson"] = ["id"],
+        ["orders/lab_report.ndjson"] = ["id"],
+        ["orders/lab_result.ndjson"] = ["reportId", "itemCode", "versionNumber"],
+        ["orders/lab_result_link.ndjson"] = ["reportId", "linkNo"],
+        ["orders/lab_result_unlink.ndjson"] = ["linkId"],
+        ["orders/lab_result_import_rejection.ndjson"] = ["id"],
+        ["orders/nutrition_request.ndjson"] = ["id"], // #733（20.11）
+        ["orders/nutrition_request_draft.ndjson"] = ["nutritionRequestId", "versionNumber"],
+        ["orders/nutrition_request_version.ndjson"] = ["nutritionRequestId", "versionNumber"],
+        ["orders/nutrition_request_cancellation.ndjson"] = ["nutritionRequestId"],
+        ["orders/nutrition_request_acceptance.ndjson"] = ["nutritionRequestId"],
     };
 
     /// <summary>

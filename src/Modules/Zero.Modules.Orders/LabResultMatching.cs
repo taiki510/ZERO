@@ -26,68 +26,111 @@ internal static class LabResultMatching
     public sealed record AutoOutcome(string? Reason, LabOrderMatchFacts? Order, PatientMatchIdentity? Patient);
 
     /// <summary>
-    /// 自動の照合（6.2 の表を上から順に確かめ、最初に当たった理由）。1〜7が「指示の識別子と患者番号の両方が合う」、8〜11は追加の照らし。
+    /// 自動の照合（6.2 の表を上から順に確かめ、最初に当たった理由）。表の区切りのとおり、番号の照らし（1〜7）→ 状態の照らし（8・9）→
+    /// 本人と検体の照らし（10・11）の順に呼ぶ（取り消された指示を指し生年月日も違う報告は order-cancelled。docs/specs/tenant-export.md 20.3）。
     /// </summary>
     public static AutoOutcome Auto(LabResultFileReport report, IReadOnlyDictionary<Guid, LabOrderMatchFacts> orders,
         IReadOnlyDictionary<PatientNumber, PatientMatchIdentity> patients)
     {
         ArgumentNullException.ThrowIfNull(report);
-        if (report.OrderRef.Length == 0)
+        if (NumberReason(report.OrderRef, report.PatientNumber, orders, patients, out var order, out var patient) is { } numberReason)
         {
-            return new("no-order-ref", null, null);
+            return new(numberReason, null, null);
         }
 
-        if (!LabOrderId.TryParse(report.OrderRef, out var orderId))
+        if (StateReason(order!) is { } stateReason)
         {
-            return new("order-ref-invalid", null, null);
+            return new(stateReason, null, null);
         }
 
-        if (report.PatientNumber.Length == 0)
+        if (IdentityReason(report.BirthDate, report.Sex, report.CollectedOn, order!, patient!) is { } identityReason)
         {
-            return new("patient-number-missing", null, null);
-        }
-
-        if (!PatientNumber.TryParse(report.PatientNumber, out var number))
-        {
-            return new("patient-number-invalid", null, null);
-        }
-
-        if (!orders.TryGetValue(orderId.Value, out var order))
-        {
-            return new("order-not-found", null, null);
-        }
-
-        if (!patients.TryGetValue(number, out var patient))
-        {
-            return new("patient-not-found", null, null);
-        }
-
-        if (patient.PatientId.Value != order.PatientId)
-        {
-            return new("patient-order-mismatch", null, null);
-        }
-
-        if (!order.Finalized)
-        {
-            return new("order-not-finalized", null, null);
-        }
-
-        if (order.Cancelled || order.CurrentAuthor is null)
-        {
-            return new("order-cancelled", null, null);
-        }
-
-        if (report.BirthDate != patient.BirthDate || !SameSex(report.Sex, patient.Sex))
-        {
-            return new("demographics-mismatch", null, null);
-        }
-
-        if (report.CollectedOn < order.ServiceDate)
-        {
-            return new("collected-before-order", null, null);
+            return new(identityReason, null, null);
         }
 
         return new(null, order, patient);
+    }
+
+    /// <summary>
+    /// 番号の照らし（6.2 の1〜7）：指示の識別子と患者番号の書式、指示と患者が見つかること、患者が指示の患者であること。
+    /// 当たらなければ null と、見つけた指示・患者。空の欄は空の文字で渡す（報告の行の null も空の文字）。
+    /// </summary>
+    public static string? NumberReason(string orderRef, string patientNumber, IReadOnlyDictionary<Guid, LabOrderMatchFacts> orders,
+        IReadOnlyDictionary<PatientNumber, PatientMatchIdentity> patients, out LabOrderMatchFacts? order, out PatientMatchIdentity? patient)
+    {
+        ArgumentNullException.ThrowIfNull(orderRef);
+        ArgumentNullException.ThrowIfNull(patientNumber);
+        ArgumentNullException.ThrowIfNull(orders);
+        ArgumentNullException.ThrowIfNull(patients);
+        order = null;
+        patient = null;
+        if (orderRef.Length == 0)
+        {
+            return "no-order-ref";
+        }
+
+        if (!LabOrderId.TryParse(orderRef, out var orderId))
+        {
+            return "order-ref-invalid";
+        }
+
+        if (patientNumber.Length == 0)
+        {
+            return "patient-number-missing";
+        }
+
+        if (!PatientNumber.TryParse(patientNumber, out var number))
+        {
+            return "patient-number-invalid";
+        }
+
+        if (!orders.TryGetValue(orderId.Value, out var foundOrder))
+        {
+            return "order-not-found";
+        }
+
+        if (!patients.TryGetValue(number, out var foundPatient))
+        {
+            return "patient-not-found";
+        }
+
+        if (foundPatient.PatientId.Value != foundOrder.PatientId)
+        {
+            return "patient-order-mismatch";
+        }
+
+        order = foundOrder;
+        patient = foundPatient;
+        return null;
+    }
+
+    /// <summary>状態の照らし（6.2 の8・9）：指示が確定していて、取り消されていない。結び付けた時点の状態で決まり、後から変わる（書き出しの取り込みは使わない）。</summary>
+    public static string? StateReason(LabOrderMatchFacts order)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        if (!order.Finalized)
+        {
+            return "order-not-finalized";
+        }
+
+        return order.Cancelled || order.CurrentAuthor is null ? "order-cancelled" : null;
+    }
+
+    /// <summary>
+    /// 本人と検体の照らし（6.2 の10・11）：生年月日と性別が患者の版と同じで、採取日が指示の診療日以後。
+    /// 比べる値はどれも後から変わらない（報告・指示は追記だけの表、患者は版の番号で指す）ので、書き出しの取り込みも同じ関数を、結び付けの版に対して呼ぶ。
+    /// </summary>
+    public static string? IdentityReason(DateOnly birthDate, string sex, DateOnly collectedOn, LabOrderMatchFacts order, PatientMatchIdentity patient)
+    {
+        ArgumentNullException.ThrowIfNull(sex);
+        ArgumentNullException.ThrowIfNull(order);
+        ArgumentNullException.ThrowIfNull(patient);
+        if (birthDate != patient.BirthDate || !SameSex(sex, patient.Sex))
+        {
+            return "demographics-mismatch";
+        }
+
+        return collectedOn < order.ServiceDate ? "collected-before-order" : null;
     }
 
     /// <summary>手の結び付け・並べで選んだ指示（ID と診療日）。</summary>
