@@ -135,12 +135,12 @@ a_grep() {
 
 echo "== 1. 起動・最終報告・片付け =="
 probe 0.10
-OUT="$(ZERO_AGENTS_MANUAL= ZERO_PM_CYCLE=1 start developer 185 --model opus 2>&1)"; RC=$?
+OUT="$(ZERO_AGENTS_MANUAL= ZERO_PM_CYCLE=1 start developer 185 --model opus --effort high 2>&1)"; RC=$?
 ID1="$(tail -n 1 <<<"$OUT")"
 check "PMの周の印で起動して、担当のIDを出す" '[[ $RC == 0 && "$ID1" =~ ^[0-9]{8}T[0-9]{6}Z-developer-185$ ]]'
 check "終わりを記録する" 'wait_done "$ID1" && [[ $(cat "$st/$ID1/exit") == 0 ]]'
 a="$F/agent-1.txt"
-check "役割の定義・モデル・権限の指定で claude を起動し、指示は標準入力から渡す" 'grep -qx "arg=--agent" "$a" && grep -qx "arg=developer" "$a" && grep -qx "arg=opus" "$a" && grep -qx "arg=auto" "$a" && grep -qx "stdin=$prompt" "$a" && ! grep -qx "arg=$prompt" "$a"'
+check "役割の定義・モデル・考える深さ・権限の指定で claude を起動し、指示は標準入力から渡す" 'grep -qx "arg=--agent" "$a" && grep -qx "arg=developer" "$a" && grep -qx "arg=opus" "$a" && grep -qx "arg=--effort" "$a" && grep -qx "arg=high" "$a" && grep -qx "arg=auto" "$a" && grep -qx "stdin=$prompt" "$a" && ! grep -qx "arg=$prompt" "$a"'
 check "PMの周・手で使う印を外し、役割を知らせ、裏の担当を待つ上限を担当の時間にそろえる" '! grep -q "^ZERO_PM_CYCLE=" "$a" && ! grep -q "^ZERO_AGENTS_MANUAL=" "$a" && grep -qx "ZERO_AGENT_ROLE=developer" "$a" && grep -qx "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=14400000" "$a"'
 check "origin に尋ねた main（手元の FETCH_HEAD や origin/main ではない）から作った、専用の作業コピーで動く" 'grep -qx "pwd=$R/.claude/worktrees/w-$ID1" "$a" && grep -qx "head=$origin_head" "$a"'
 check "書きかけのない作業コピーは片付ける" '[[ ! -d "$R/.claude/worktrees/w-$ID1" ]] && ! G -C "$R" worktree list | grep -q "w-$ID1"'

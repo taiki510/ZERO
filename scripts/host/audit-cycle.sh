@@ -109,6 +109,14 @@ if [[ -z "${ZERO_AUDIT_SYNCED:-}" ]]; then
 fi
 
 # 使用量を確かめる。上限を超えていれば、次の呼び出しで確かめ直す
+if [[ -e "$zero_runtime_config" ]]; then
+  export ZERO_CLAUDE_RUNTIME="${ZERO_AUDIT_CLAUDE_RUNTIME:-}"
+  if ! zero_runtime_known "$ZERO_CLAUDE_RUNTIME"; then
+    log "監視役の Claude Code の実行先を確かめられません。"
+    alert_if_stalled
+    exit 1
+  fi
+fi
 usage_text="$(ZERO_USAGE_LIMIT_5H="${ZERO_AUDIT_LIMIT_5H:-90}" ZERO_USAGE_LIMIT_7D="${ZERO_AUDIT_LIMIT_7D:-95}" \
   "$repo/scripts/usage-check.sh" 2>&1)"
 case $? in

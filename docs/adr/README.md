@@ -51,9 +51,10 @@
 | [0043](0043-preinterview-placement-units-and-pre-examined-state.md) | 予診を Records に置き、測定の項目は単位と桁を変えない行で持ち、範囲の外の確かめを測定値の行に残し、受付の状態「予診済み」を足す | 提案 | #531（設計メモ `docs/specs/preinterview.md`） |
 | [0044](0044-care-support-data-as-tenant-export-section.md) | 診療支援層の保存先を、医療機関の書き出しの部分の1つとして書き出す | 提案 | #560（設計メモ `docs/specs/tenant-export.md` 17節） |
 | [0045](0045-lab-results-in-orders-and-untrusted-file-reading.md) | 検査結果を Orders に置き、外から来る結果のファイルは依存のない部品で全部を読んでから1つのトランザクションで入れる。今の形式は別のプロセスに隔離せず、隔離する時点の条件を決める | 提案 | #533（設計メモ `docs/specs/lab-results-import.md`） |
-| [0046](0046-cloud-pm-with-vm-waker-and-duty-rotation.md) | 自律開発の PM と担当をメンバーのアカウントのクラウドで動かし、仮想マシンの起こし役（GitHub の出来事で定期実行を API で起こす）と当番の交代（`docs/status/duty.md`）で回す | 採用 | #674・#687・#689・#691 |
+| [0046](0046-cloud-pm-with-vm-waker-and-duty-rotation.md) | クラウドセッションを仮想マシンの起こし役と当番の記録で運転する | 旧方式・停止 | #674・#687・#689・#691 |
 | [0047](0047-ui-design-first-rules-and-periodic-walkthrough.md) | 画面は、画面の設計を先に決め、決まりに照らして確かめ、定期の通し点検で見直す | 採用 | 2026-12-12 オーナー判断（#659 の計画の採用）。#663。ADR-0026 の決定3の画面の部分を置き換え、ADR-0019 の画面設計担当の範囲を広げる |
 | [0048](0048-disease-cancellation.md) | 病名の取消を追記だけの表に持ち、医師なら誰でも、取消の受付を除くどの受付からも取消せる。送った病名がすべて取消された受付も中途データを削除して閉じられる。看護師・管理栄養士は別の操作と別の口で今の病名だけを読む | 提案 | #470（設計メモ `docs/specs/diseases.md` 15節。ADR-0041 の決定3を病名に広げる） |
+| [0049](0049-local-claude-runtime-and-workspace.md) | ローカルの Claude Code の実行環境を、作業・CI の VM から分ける | 移行準備中 | 2026-12-15 オーナー判断 |
 
 ## 書き方
 

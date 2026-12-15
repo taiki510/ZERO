@@ -386,7 +386,7 @@ esac
 EOF
 chmod +x "$T/bin/ssh"
 mkdir -p "$HOME/.config/zero"
-: >"$HOME/.config/zero/wake-monitor.ssh"
+printf 'Host zero-wake-m1 zero-wake-m2\n' >"$HOME/.config/zero/wake-monitor.ssh"
 zero_ntfy_topic="$topic"
 n0="$(nmsg)"
 printf '%s\n' "$(( $(now) - 12000 ))" >"$F/zero-wake-m1"

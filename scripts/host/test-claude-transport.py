@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Exercise the framed SSH transport without Claude credentials or network."""
+
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+TRANSPORT = Path(__file__).with_name("claude-transport.py").resolve()
+
+
+class TransportTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.work = self.root / "work"
+        self.work.mkdir()
+        (self.work / ".zero-shared").touch()
+        token = self.root / "token"
+        token.write_text("dummy")
+        fake = self.root / "claude"
+        fake.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            'with os.fdopen(int(os.environ["CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR"])) as fd:\n'
+            "    token = fd.read()\n"
+            'print(json.dumps([sys.argv[1:], sys.stdin.read(), token, os.environ.get("ZERO_AGENT_ID")]))\n'
+        )
+        fake.chmod(0o700)
+        self.config = self.root / "config.json"
+        self.config.write_text(json.dumps({
+            "roots": [str(self.work)], "shared": str(self.work), "claude": str(fake),
+            "token": str(token), "shell_prefix": "/usr/local/libexec/zero/claude-shell.sh"
+        }))
+        openssh = self.root / "ssh"
+        openssh.write_text(
+            '#!/bin/bash\ncase "${!#}" in\n'
+            f'workspace) exec "{sys.executable}" "{TRANSPORT}" receive-shell "{self.config}" ;;\n'
+            f'runtime) exec "{sys.executable}" "{TRANSPORT}" receive-launch "{self.config}" ;;\n'
+            '*) exit 255 ;;\nesac\n'
+        )
+        openssh.chmod(0o700)
+        self.env = {**os.environ, "HOME": str(self.root),
+                    "PATH": f"{self.root}:{os.environ['PATH']}"}
+
+    def run_transport(self, *args, data=b"", cwd=None):
+        return subprocess.run([sys.executable, TRANSPORT, *args], input=data,
+                              capture_output=True, env=self.env, cwd=cwd or self.work, timeout=10)
+
+    def test_launch_keeps_arguments_and_stdin(self):
+        self.env["ZERO_AGENT_ID"] = "agent-id"
+        out = self.run_transport(
+            "launch", "runtime", "5s", "-p", "quote ' and $(echo no)", "--model",
+            "opus", "--effort", "high", data="試験\n".encode(),
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        args, data, token, agent_id = json.loads(out.stdout)
+        self.assertEqual(args[1], "quote ' and $(echo no)")
+        self.assertIn("high", args)
+        self.assertEqual((data, token, agent_id), ("試験\n", "dummy", "agent-id"))
+
+    def test_shell_carries_stdin_stdout_and_exit_status(self):
+        out = self.run_transport("shell", 'cat; printf "%s" "$ZERO_PM_CYCLE"; exit 2', data=b"x")
+        self.assertEqual((out.returncode, out.stdout), (2, b"x"))
+        self.assertEqual(self.run_transport("shell", "true", cwd=self.root).returncode, 125)
+
+    def test_shell_can_finish_with_caller_stdin_still_open(self):
+        with subprocess.Popen(
+            [sys.executable, TRANSPORT, "shell", 'printf "ready\n"'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=self.work, env=self.env,
+        ) as sender:
+            try:
+                self.assertEqual(sender.wait(timeout=5), 0)
+                self.assertEqual(sender.stdout.read(), b"ready\n")
+            finally:
+                if sender.poll() is None:
+                    sender.stdin.close()
+                    sender.kill()
+
+    def test_launch_rejects_new_settings_sources(self):
+        out = self.run_transport("launch", "runtime", "5s", "-p", "hello", "--settings", "{}")
+        self.assertEqual(out.returncode, 125)
+
+    def test_usage_routing_prefers_available_runtime_and_keeps_reset(self):
+        config = self.root / ".config/zero"
+        config.mkdir(parents=True)
+        state = self.root / ".local/state/zero"
+        state.mkdir(parents=True)
+        (config / "claude-runtimes").write_text("preferred\nstandby\n")
+        probe = self.root / "probe"
+        probe.write_text(
+            '#!/bin/bash\n'
+            'if [[ "$ZERO_CLAUDE_RUNTIME" == standby && "$MODE" == available ]]; then\n'
+            '  printf "stage=ok\\n"; exit 0\n'
+            'fi\n'
+            'if [[ "$ZERO_CLAUDE_RUNTIME" == standby ]]; then reset=210; else reset=310; fi\n'
+            'printf "stage=wrapup\\nresume_at=%s\\n" "$reset"; exit 3\n'
+        )
+        probe.chmod(0o700)
+        runtime_functions = TRANSPORT.with_name("claude-runtimes.sh")
+        command = ['bash', '-c',
+                   '. "$1"; zero_runtime_select "$2"; rc=$?; '
+                   'printf "%s\\n%s\\n" "${ZERO_CLAUDE_RUNTIME:-}" "$zero_selected_usage"; exit "$rc"',
+                   '_', runtime_functions, probe]
+        available = subprocess.run(command, env={**self.env, "MODE": "available"},
+                                   capture_output=True, check=True)
+        self.assertEqual(available.stdout, b"standby\nstage=ok\n")
+        self.assertEqual((state / "usage-check-preferred.kv").read_text(),
+                         "stage=wrapup\nresume_at=310\n")
+        exhausted = subprocess.run(command, env={**self.env, "MODE": "exhausted"},
+                                   capture_output=True, check=False)
+        self.assertEqual((exhausted.returncode, exhausted.stdout),
+                         (3, b"\nstage=wrapup\nresume_at=210\n"))
+
+    def test_disconnect_cancels_receiver(self):
+        pid_path = self.work / "pid"
+        request = {"cwd": str(self.work), "env": {},
+                   "command": "echo $$ > pid; exec sleep 60"}
+        with subprocess.Popen(
+            [sys.executable, TRANSPORT, "receive-shell", self.config],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+        ) as receiver:
+            header = json.dumps(request).encode()
+            receiver.stdin.write(struct.pack("!I", len(header)) + header)
+            receiver.stdin.flush()
+            until = time.monotonic() + 5
+            while not (pid_path.exists() and pid_path.stat().st_size) and time.monotonic() < until:
+                time.sleep(0.02)
+            self.assertTrue(pid_path.exists())
+            pid = int(pid_path.read_text())
+            receiver.stdin.close()
+            self.assertEqual(receiver.wait(timeout=5), 255)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

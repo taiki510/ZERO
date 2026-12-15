@@ -7,9 +7,12 @@ dest="${ZERO_WAKE_DIR:-$HOME/ZERO-wake}"
 conf="$HOME/.config/zero/cloud-routines"
 member="${1:-}"
 action="${2:---prepare}"
+warp=0
+[[ "${3:-}" != --warp ]] || warp=1
 
-[[ "$member" =~ ^m[12]$ && "$action" =~ ^(--prepare|--enable)$ && "$#" -le 2 ]] || {
-  echo "使い方：$0 m1|m2 [--prepare|--enable]" >&2
+[[ "$member" =~ ^[a-z][a-z0-9_-]{0,15}$ && "$action" =~ ^(--prepare|--enable)$ &&
+   ( "$#" -le 2 || ( "$#" == 3 && "$warp" == 1 ) ) ]] || {
+  echo "使い方：$0 <実行先の別名> [--prepare|--enable] [--warp]" >&2
   exit 1
 }
 [[ "$user" != root ]] || { echo "起こし役専用の利用者で実行してください。" >&2; exit 1; }
@@ -40,11 +43,8 @@ git -C "$dest" fetch -q origin main
 git -C "$dest" checkout -q --detach origin/main
 install -d -m 700 "$(dirname "$conf")"
 
-warp=0
-monitor=1
-if [[ "$member" == m2 ]]; then
-  warp=1
-  monitor=0
+monitor="${ZERO_WAKE_MONITOR:-1}"
+if (( warp )); then
   systemctl cat warp-svc.service >/dev/null || { echo "WARP を先にセットアップしてください。" >&2; exit 1; }
   bash "$src/scripts/host/install-wake-egress.sh"
 fi

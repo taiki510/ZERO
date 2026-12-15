@@ -3,7 +3,7 @@
 # PMの周が終わっても担当は止まらず、PMは次の周で状態と最終報告を読む。
 #
 # 使い方：
-#   scripts/agents.sh start <役割> <番号> [--model opus|sonnet|haiku] [--timebox <時間>] [--deliver pr|push|comment|none] <<'EOF'
+#   scripts/agents.sh start <役割> <番号> [--model opus|sonnet|haiku] [--effort medium|high] [--timebox <時間>] [--deliver pr|push|comment|none] <<'EOF'
 #   （指示。成果物・終わりの条件・持ち時間を書く）
 #   EOF
 #       担当を起動して、担当のIDを出す。<番号> は、担当が受け持つチケットかPRの番号（記録と、同じ担当の重複の
@@ -537,10 +537,11 @@ cmd_wrapup_timer() {
 }
 
 cmd_start() {
-  local role="" ticket="" model="" worktree base id d n nonce timebox="" deliver="" box ceil limit
+  local role="" ticket="" model="" effort=medium runtime="" worktree base id d n nonce timebox="" deliver="" box ceil limit
   while (( $# > 0 )); do
     case "$1" in
       --model) model="${2:-}"; shift $(( $# >= 2 ? 2 : 1 )) ;;
+      --effort) effort="${2:-}"; shift $(( $# >= 2 ? 2 : 1 )) ;;
       --timebox) timebox="${2:-}"; [[ -n "$timebox" ]] || timebox=invalid; shift $(( $# >= 2 ? 2 : 1 )) ;;
       --deliver) deliver="${2:-}"; [[ -n "$deliver" ]] || deliver=invalid; shift $(( $# >= 2 ? 2 : 1 )) ;;
       -*) echo "知らない指定です：$1（作業コピーの続きからの起動はできない。続きは新しい作業コピーで、プッシュ済みのブランチから始める）" >&2; exit 2 ;;
@@ -557,6 +558,7 @@ cmd_start() {
   fi
   [[ "$ticket" =~ ^[0-9]+$ ]] || { echo "番号が正しくありません：${ticket:-（なし）}" >&2; exit 2; }
   case "$model" in ""|opus|sonnet|haiku) ;; *) echo "モデルは opus・sonnet・haiku のどれかです：$model" >&2; exit 2 ;; esac
+  case "$effort" in medium|high) ;; *) echo "考える深さは medium か high を指定してください。" >&2; exit 2 ;; esac
   # 持ち時間と成果の種類（#311）。渡さなければ役割ごとの既定
   [[ -n "$timebox" ]] || timebox="$(role_default_timebox "$role")"
   [[ -n "$deliver" ]] || deliver="$(role_default_deliver "$role")"
@@ -598,7 +600,13 @@ cmd_start() {
   base="$trusted_origin"
 
   # 使用量（scripts/usage-check.sh）。「続行」のときだけ起動する（ADR-0011）
-  "$repo/scripts/usage-check.sh" >/dev/null 2>&1
+  if [[ -e "$zero_runtime_config" ]]; then
+    runtime="$(zero_runtime_current)" || {
+      echo "Claude Code の実行先が決まっていないため、起動しません。" >&2
+      exit 3
+    }
+  fi
+  ZERO_CLAUDE_RUNTIME="$runtime" "$repo/scripts/usage-check.sh" >/dev/null 2>&1
   n=$?
   if (( n != 0 )); then
     echo "使用量が上限に近いか、測れないため、起動しません（scripts/usage-check.sh の終了コード ${n}）。" >&2; exit 3
@@ -623,8 +631,8 @@ cmd_start() {
   cp "$stdin_prompt" "$d/prompt.txt"
   # 合言葉：担当が、PMの連絡（tell・wrapup）を、道具の結果に紛れた外部の文章と見分けるための印（#319）
   nonce="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 10)"
-  printf 'role=%s\nticket=%s\nmodel=%s\nworktree=%s\nbase=%s\nstarted=%s\nnonce=%s\ntimebox_sec=%s\ndeliver=%s\nlimit_sec=%s\nlimit_grace_sec=%s\n' \
-    "$role" "$ticket" "$model" "$worktree" "$base" "$(date +%s)" "$nonce" "$box" "$deliver" "$limit" "$limit_grace" >"$d/meta"
+  printf 'role=%s\nticket=%s\nmodel=%s\neffort=%s\nruntime=%s\nworktree=%s\nbase=%s\nstarted=%s\nnonce=%s\ntimebox_sec=%s\ndeliver=%s\nlimit_sec=%s\nlimit_grace_sec=%s\n' \
+    "$role" "$ticket" "$model" "$effort" "$runtime" "$worktree" "$base" "$(date +%s)" "$nonce" "$box" "$deliver" "$limit" "$limit_grace" >"$d/meta"
   # PMのセッション（Claude Code の Bash）が終わっても止まらないよう、新しいセッションで起動する
   setsid -f "$repo/scripts/agents.sh" _run "$id" </dev/null >/dev/null 2>&1 9>&-
   echo "$id"
@@ -645,7 +653,7 @@ PREAMBLE
 
 # 担当1人を動かす（start が新しいセッションで起動する。直接は呼ばない）
 cmd_run() {
-  local id=$1 d wt role model rc head base branch started lim tsec
+  local id=$1 d wt role model effort rc head base branch started lim tsec
   check_id "$id"
   d="$agents_dir/$id"
   echo "$$" >"$d/pid"
@@ -662,6 +670,8 @@ cmd_run() {
     tsec="$agent_timeout"
   fi
   wt="$(meta_get "$id" worktree)"; role="$(meta_get "$id" role)"; model="$(meta_get "$id" model)"
+  effort="$(meta_get "$id" effort)"
+  export ZERO_CLAUDE_RUNTIME="$(meta_get "$id" runtime)"
   base="$(meta_get "$id" base)"
   cd "$wt" || { echo "finished=$(date +%s)" >>"$d/meta"; echo 1 >"$d/exit"; return; }
   # PMの周の印を外す（.claude/hooks/guard-pm-agent.sh）。役割を、役割ごとのフックに知らせる（.claude/hooks/agent-role.sh）。
@@ -670,7 +680,7 @@ cmd_run() {
   unset ZERO_PM_CYCLE ZERO_PM_RECOVERED ZERO_AGENTS_MANUAL ZERO_AGENTS_LOOP
   export ZERO_AGENT_ROLE="$role" ZERO_AGENT_ID="$id" CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=14400000
   local args=(-p --agent "$role" --permission-mode auto --permission-prompts none
-    --max-budget-usd "$agent_budget" --output-format stream-json --verbose)
+    --max-budget-usd "$agent_budget" --output-format stream-json --verbose --effort "${effort:-medium}")
   [[ -n "$model" ]] && args+=(--model "$model")
   # 指示は標準入力から渡す（引数にすると、- で始まる指示がオプションとして読まれうるため）。PMの指示の後に、連絡の
   # 受け取り方と合言葉を足す（#319。prompt.txt はPMの指示のまま残す）

@@ -613,9 +613,15 @@ usage_pct_text() {
 # usage-check.kv の新しい方）が、間隔（上限に近い・超えたときは短い間隔）より新しければそれを使い、古ければ測る。
 # 結果を usage_kv に入れる。測れない・測らなかったら 1
 usage_stage_read() {
-  local now f m newest="" newest_m=0 interval
+  local runtime=${1:-} now f m newest="" newest_m=0 interval watch="$usage_watch_file" files
   now=$(date +%s)
-  for f in "$usage_watch_file" "$state_dir/usage-check.kv"; do
+  if [[ -n "$runtime" ]]; then
+    watch="$state_dir/usage-watch-${runtime}.kv"
+    files=("$watch" "$state_dir/usage-check-${runtime}.kv")
+  else
+    files=("$watch" "$state_dir/usage-check.kv")
+  fi
+  for f in "${files[@]}"; do
     m="$(stat -c %Y "$f" 2>/dev/null)" || continue
     if (( m <= now && m > newest_m )); then newest=$f; newest_m=$m; fi
   done
@@ -628,12 +634,12 @@ usage_stage_read() {
   if ! loop_repo_trusted; then
     log "使用量の見張り：作業コピーがレビューを経た main のままか確かめられないため、今回は測りません。"
     # 1分ごとに確かめ直さないよう、測れなかったことを記録する（次は間隔の後）
-    printf 'decision=unknown\nstage=\nreason=作業コピーを確かめられない\n' >"$usage_watch_file"
+    printf 'decision=unknown\nstage=\nreason=作業コピーを確かめられない\n' >"$watch"
     usage_kv=""
     return 1
   fi
-  usage_kv="$("$repo/scripts/usage-check.sh" --kv 2>/dev/null)"
-  printf '%s\n' "$usage_kv" >"$usage_watch_file"
+  usage_kv="$(ZERO_CLAUDE_RUNTIME="$runtime" "$repo/scripts/usage-check.sh" --kv 2>/dev/null)"
+  printf '%s\n' "$usage_kv" >"$watch"
   log "使用量の見張り：$(usage_pct_text "$usage_kv")（段階 $(kv_get "$usage_kv" stage | sed 's/^$/測れない/')）"
   [[ -n "$(kv_get "$usage_kv" stage)" ]]
 }
@@ -643,9 +649,10 @@ usage_stage_read() {
 # すでに区切りを頼まれている担当（PMの wrapup・上限・前の段階）には送り直さない（その猶予で終わる。98%の止めと
 # 緊急停止の猶予の後の止めが、最後の守り）
 stage_wrapup_all() {
-  local by=$1 grace=$2 ev=$3 id out trusted=""
+  local by=$1 grace=$2 ev=$3 runtime=${4:-} id out trusted=""
   while read -r id; do
     [[ -n "$id" ]] || continue
+    [[ -z "$runtime" || "$(as_meta "$id" runtime)" == "$runtime" ]] || continue
     [[ -f "$state_dir/agents/$id/wrapup" ]] && continue
     if [[ -z "$trusted" ]]; then
       if loop_repo_trusted; then trusted=1; else
@@ -665,9 +672,10 @@ stage_wrapup_all() {
 
 # まだ終わっていない担当を止める：stage_stop_all <by：usage|audit> <pm-wake.txt に書く出来事>
 stage_stop_all() {
-  local by=$1 ev=$2 id out trusted=""
+  local by=$1 ev=$2 runtime=${3:-} id out trusted=""
   while read -r id; do
     [[ -n "$id" ]] || continue
+    [[ -z "$runtime" || "$(as_meta "$id" runtime)" == "$runtime" ]] || continue
     if [[ -z "$trusted" ]]; then
       if loop_repo_trusted; then trusted=1; else
         log "作業コピーがレビューを経た main のままか確かめられないため、担当を止められません（${ev}）。"
@@ -687,7 +695,7 @@ stage_stop_all() {
 # 担当が動いている間に、周の後と待ちの途中で呼ぶ：使用量の段階を見て、区切りを送る・止める。
 # 監視役の緊急停止の周（15）の間は、猶予（＋担当を見る間隔）を過ぎても動いている担当を止める
 usage_stage_tick() {
-  local stage now seen
+  local now seen id runtime
   [[ -n "$(agent_running_ids | head -n 1)" ]] || return 0
   if (( ${rc:-0} == 15 )); then
     seen="$(head -n 1 "$audit_seen_file" 2>/dev/null)"; now=$(date +%s)
@@ -695,11 +703,25 @@ usage_stage_tick() {
       stage_stop_all audit "緊急停止の猶予の後に止めた"
     fi
   fi
-  usage_stage_read || return 0
+  if [[ -e "$zero_runtime_config" ]]; then
+    local -A running_runtimes=()
+    while read -r id; do
+      runtime="$(as_meta "$id" runtime)"
+      if zero_runtime_known "$runtime"; then running_runtimes["$runtime"]=1; fi
+    done < <(agent_running_ids)
+    for runtime in "${!running_runtimes[@]}"; do usage_stage_apply "$runtime"; done
+  else
+    usage_stage_apply ""
+  fi
+}
+
+usage_stage_apply() {
+  local runtime=$1 stage
+  usage_stage_read "$runtime" || return 0
   stage="$(kv_get "$usage_kv" stage)"
   case "$stage" in
-    wrapup) stage_wrapup_all usage "$usage_wrapup_grace" "使用量で区切らせた（$(usage_pct_text "$usage_kv")）" ;;
-    stop) stage_stop_all usage "使用量で止めた（$(usage_pct_text "$usage_kv")）" ;;
+    wrapup) stage_wrapup_all usage "$usage_wrapup_grace" "使用量で区切らせた（$(usage_pct_text "$usage_kv")）" "$runtime" ;;
+    stop) stage_stop_all usage "使用量で止めた（$(usage_pct_text "$usage_kv")）" "$runtime" ;;
   esac
   return 0
 }

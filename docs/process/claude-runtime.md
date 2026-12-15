@@ -1,0 +1,59 @@
+# ローカル Claude Code の実行環境
+
+作業 VM は Git の作業コピー、PM の連続運転、担当の状態と連絡、独立監視役、セルフホスト CI を受け持つ。軽量 VM は開発用の Claude Code を起動し、Claude のサービスと通信する。実行環境には、それを利用する開発用アカウントの認証情報を置く。作業 VM は実行環境を1つから登録できる。
+
+作業 VM と CI の同居を維持する。Docker のイメージと依存キャッシュを共有でき、`heavy-slot.sh` の負荷調整もそのまま効く。目安は作業 VM が20 vCPU・40 GiB、実行 VM が2 vCPU・4 GiB・30 GB。電源断が必要な割り当ての変更は、作業 VM の CI が空いているときに行う。
+
+## 作業 VM
+
+1. `zero-pm-loop.service` と旧クラウド起動サービスを無効にし、クラウドの定期実行を無効にする。既に始まった担当は最終報告・プッシュを確認する。運転設定は「停止」のまま準備する。
+2. Linux の NFSv4 を用意し、PM と担当の作業コピーが入る `~/ZERO`、監視役を移す場合の `~/ZERO-audit`、Claude 内部用の一時ファイルとシェルのスナップショットだけを公開する。エクスポート先は実行 VM の固定プライベート IP ごとに指定し、`rw,sync,all_squash,anonuid=<作業ユーザーのUID>,anongid=<作業ユーザーのGID>,no_subtree_check` を使う。TCP 2049 もこの IP だけから許す。作業ユーザーのホーム全体、認証の設定、担当の状態ディレクトリはエクスポートしない。作業コピーの外から読む機密の設定は、作業 VM 上の Bash とフックだけに渡す。
+3. レビュー済みの `scripts/host/claude-transport.py` を、管理者が `/usr/local/libexec/zero/` にインストールする。実行環境からの専用公開鍵は、作業ユーザーの `authorized_keys` に以下の形式で入れる。IP、公開鍵、設定パスは VM 内で補う。
+
+   ```text
+   from="<実行VMのIP>",restrict,command="/usr/bin/python3 /usr/local/libexec/zero/claude-transport.py receive-shell /etc/zero/claude-workspace.json" ssh-ed25519 <公開鍵>
+   ```
+
+   `/etc/zero/claude-workspace.json` には許す作業ディレクトリを実際の絶対パスで置く。例は `{"roots":["/home/zero/ZERO","/home/zero/ZERO-audit"]}`。監視役を移さない間はその作業コピーを省く。ここで動く Bash とフックは作業ユーザーの権限を使う。
+4. `~/.config/zero/claude-runtime.ssh` に実行環境ごとの SSH 設定を置く。各 `Host` に `HostName`、`User`、`IdentityFile`、`IdentitiesOnly yes`、`UserKnownHostsFile` を指定する。ホスト鍵は VM コンソールの記録と照合する。起動専用の鍵は後述の強制コマンドにだけ登録する。実行環境の別名を優先順に1行ずつ `~/.config/zero/claude-runtimes` に書く。設定ファイルと鍵は作業ユーザーのホームに置く。
+5. `pm.env` の `ZERO_PM_MODEL` に旧 PM の設定で確認したモデルを入れる。PM は `medium` で起動し、担当は役割定義・チケットのリスク・差分による既存の選び方を使う。監視役を移す場合は `ZERO_AUDIT_CLAUDE_RUNTIME` にその実行先の別名を指定し、`ZERO_AUDIT_EXTERNAL_WAKE` を外す。
+
+## 実行 VM
+
+1. Claude 専用の一般ユーザーを作る。管理者権限、Docker グループ、CI ランナー、GitHub の認証は持たせない。Linux の `python3`、`openssh-client`、`openssh-server`、`nfs-common`、`curl`、`git` と、検証対象の Claude Code 固定版を入れる。固定版の実行ファイルと `claude-transport.py`・`claude-shell.sh` を管理者所有で `/usr/local/libexec/zero/` に置く。
+2. WARP を必要とする環境では Linux 版の接続を確認し、管理ユーザーで `bash scripts/host/install-wake-egress.sh <専用ユーザー> <作業VMのIPv4>` を実行する。作業 VM 宛ての SSH と NFSv4 だけをプライベート側に通す。専用ユーザーで Cloudflare の `cdn-cgi/trace` が `warp=on` を返すこと、WARP を切断した状態で外部 IPv4・IPv6 へ疎通しないことを確認し、WARP を再接続する。
+3. NFS は `vers=4.2,proto=tcp,nosuid,nodev` を指定し、作業 VM と同じ絶対パスにマウントする。実行ユーザーには、マウント先の親にディレクトリを通過する権限を付ける。NFS に見える Git の所有者と実行ユーザーが異なる場合は、許す作業コピーとその worktree のパスだけを実行ユーザーの Git の `safe.directory` に登録する。
+   - Claude の一時ファイルのディレクトリに作業 VM 側から `.zero-shared` を置く。Claude Code は一時ディレクトリ `claude-<UID>` の所有者が実行ユーザーか確かめる。NFS で見える所有者と実行ユーザーの UID が異なる場合は、一時ファイル用の NFS だけを別パスにマウントし、`bindfs` の `force-user`・`force-group`・`mirror-only` で実行ユーザーに対応付けて、作業 VM と同じ絶対パスに見せる。両方のマウントを永続化し、`stat -c %u` が実行ユーザーの UID を返すことを確かめる。
+   - 実行ユーザーの Claude 設定ディレクトリはローカルに保つ。共有する `shell-snapshots` と `session-env` は、両 VM で同じ絶対パスから参照できるようにする。
+   - Claude Code にレビュー済みの作業コピーのルートを信頼済みとして登録する。Git worktree は本体のルートの信頼を使う。通常の clone を試験に使う場合は、その clone のルートで個別に確認する。[ワークスペースの信頼に関する公式リファレンス](https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust)
+4. 実行ユーザーの `~/.config/zero/claude-workspace.ssh` に、作業 VM を `Host workspace` として登録する。それ専用に鍵を作り、作業 VM の受け側に登録する。作業 VM からの起動専用公開鍵は実行ユーザーの `authorized_keys` に次の形式で登録する。
+
+   ```text
+   from="<作業VMのIP>",restrict,command="/usr/bin/python3 /usr/local/libexec/zero/claude-transport.py receive-launch /etc/zero/claude-runtime.json" ssh-ed25519 <公開鍵>
+   ```
+
+   `/etc/zero/claude-runtime.json` は管理者が書き、実行ユーザーに読み取りだけを許す。対象ディレクトリやファイルは実際の絶対パスで指定する。
+
+   ```json
+   {
+     "roots": ["/home/zero/ZERO", "/home/zero/ZERO-audit"],
+     "audit_root": "/home/zero/ZERO-audit",
+     "shared": "/srv/zero-claude/tmp",
+     "claude": "/usr/local/libexec/zero/claude",
+     "shell_prefix": "/usr/local/libexec/zero/claude-shell.sh",
+     "token": "/var/lib/zero-claude/.config/zero/oauth-token",
+     "require_warp": true
+   }
+   ```
+
+   `audit_root` は監視役を担当する実行環境にだけ指定する。`require_warp` は WARP を必須にする環境で有効にする。受け側の sshd にも `ClientAliveInterval 10` と `ClientAliveCountMax 2` を設定し、回線が途切れたときにセッションを終えられるようにする。
+5. 認証の持ち主が用意したトークンを、実行ユーザーのみに読める権限 `0600` のファイルに値だけ保存する。起動プログラムは Claude Code にファイル記述子で渡す。
+
+## 確認と切り替え
+
+- 作業 VM から `ZERO_CLAUDE_RUNTIME=<別名> scripts/usage-check.sh --kv` を実行し、使用量が読めることを確かめる。PM は5時間枠・週間枠とも95%未満と確認できる最優先の実行先を選ぶ。担当が継続中なら、割り当てた実行先の使用量だけで95%の区切りと98%の停止を判断する。
+- 運転を停止したまま、小さな作業コピーで固定版の Claude Code を試す。Read と Edit は NFS 越しに同じファイルを読み書きできること。Bash とフックは作業 VM で動き、シェルや一時ファイルのパスも通ること。禁止された操作は関門のフックで止まり、`scripts/agents.sh tell` が届くこと。バックグラウンドのコマンド、タイムアウト、切断の後にプロセスが残らず、作業 VM で `scripts/verify.sh --full` が通ることを確認する。固定版を変えるときもこの確認を行う。
+- 作業 VM で `scripts/host/install-pm-loop.sh --prepare` を実行する。試験結果と停止済みの旧起動経路を確認した後、運転設定と `zero-pm-loop.service` を有効にする。初回は `journalctl -u zero-pm-loop.service` と担当の最終報告を確認する。作業 VM にあった旧認証は、移行した監視役までの疎通を確かめてから撤去する。
+- 戻すときは `zero-pm-loop.service` を停止・無効にし、担当の停止を確認する。実行先設定と NFS は PM、担当、監視役が利用しなくなった後で取り外せる。クラウド方式へ戻す場合は [旧方式の切り替え手順](host-setup.md#クラウドへの切り替えと戻し方) を参照する。
+
+Claude Code の `CLAUDE_CODE_SHELL_PREFIX` は Bash とシェル形式のフックを包む。Claude Code 内部のファイル操作や、シェル形式以外のフックには別の実行経路がある。起動時の設定や外部ツールはレビュー済みのものを使い、CLI 更新時は実機で動作を確かめる。[環境変数の公式リファレンス](https://code.claude.com/docs/en/env-vars)

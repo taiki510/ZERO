@@ -203,7 +203,7 @@ PRごとに次のどれかにする。
 - 担当は、PMの周から切り離した別のプロセスとして起動する（ADR-0025）。`<番号>` は担当が受け持つチケットの番号（レビュー担当・動作確認・画面の確認はPRの番号）。指示は、引用符で囲んだヒアドキュメント（`<<'EOF'`）で標準入力から渡す。担当の作業コピーは、いつも origin の main から新しく作られる。
 
   ```
-  scripts/agents.sh start developer 185 --model opus --timebox 2h --deliver pr <<'EOF'
+  scripts/agents.sh start developer 185 --model opus --effort high --timebox 2h --deliver pr <<'EOF'
   （指示。成果物・終わりの条件・持ち時間を書く）
   EOF
   ```
@@ -237,7 +237,7 @@ PRごとに次のどれかにする。
   3. 関門のファイル（`scripts/protected-paths.regex`）に触るPRの、最初の `security-reviewer`
   4. `architect` と `product-reviewer`
 
-  ほか（リスクB・Cの `developer`・`qa`・レビュー、上の例外以外の再確認、`dev-lead`、`analyst`、`researcher`、`ux-designer`、`devops`）は medium。クラウドでは、起動の文の「考える深さ：」の行に書く（`cloud.md` の手順4）。仮想マシンの `scripts/agents.sh` には考える深さを渡す引数がなく、担当は `.claude/settings.json` の `effortLevel`（medium）で動く（仮想マシンに戻すときに合わせる）。
+  ほか（リスクB・Cの `developer`・`qa`・レビュー、上の例外以外の再確認、`dev-lead`、`analyst`、`researcher`、`ux-designer`、`devops`）は medium。仮想マシンでは `scripts/agents.sh start` に `--effort high` または `--effort medium` を渡す。省略時は medium。クラウドでは、起動の文の「考える深さ：」の行に書く（`cloud.md` の手順4）。
 - `epic` のIssueは `dev-lead` に丸ごと任せる。
 - 起動したIssueに `status:in-progress` を付ける。
 
