@@ -175,6 +175,9 @@ runner="${ZERO_PM_RUNNER:-ヘッドレス（scripts/pm-cycle.sh）}"
 # 連続運転が前の周の書きかけを退避していたら、その場所をPMに知らせる（scripts/pm-loop.sh が設定する）。
 # PMへの指示に混ざるので、パスとして普通の文字だけのときに限る
 prompt="/pm-cycle 実行方法=${runner}"
+# コメントや本文の下書きの置き場。専用の実行環境の PM は /tmp に書けず、作業コピーの中に置いた下書きが「変更のない main」を
+# 崩して次の周から起動できなくなった（2026-12-15 の9周目）。git が無視する artifacts/ の下に決める
+prompt+=" 下書きの置き場=artifacts/pm-tmp/（作業コピーのほかの場所に下書きを残すと、次の周が起動できない）"
 if [[ "${ZERO_PM_RECOVERED:-}" =~ ^/[A-Za-z0-9_./-]+$ ]]; then
   prompt+=" 退避=${ZERO_PM_RECOVERED}"
 fi
