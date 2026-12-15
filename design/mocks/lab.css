@@ -1,0 +1,95 @@
+/*
+ * 検査結果の表示と医師の確認（#534、docs/specs/lab-results-review.md 13節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。
+ */
+@import url("visual/components.css");
+
+/* ---------- 結果の印（13.4）。どれも文字で出し、色だけにしない。赤（safety）は使わない（VD-2-3・2-4） ---------- */
+/* 基準範囲との比べ（ZERO が検査会社の基準範囲と比べた結果）：1px の実線の枠。言葉は「基準範囲より上／下」 */
+.cmp { display: inline-block; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); padding: 0 var(--zero-space-1); font-size: var(--zero-font-size-sub); line-height: var(--zero-line-height-dense); white-space: nowrap; background: var(--zero-color-surface); }
+/* 比べていない（基準範囲がない・文字の値）：枠なしの淡い文字。「範囲内」と読まれないよう、言葉で出す */
+.cmp.none { border-color: transparent; color: var(--zero-color-text-muted); }
+/* 検査会社の印（届いたとおり）：枠を付けず、「検査会社の印：」の言葉を前に置く。比べの印と形と言葉で分ける */
+.labflag { font-size: var(--zero-font-size-sub); white-space: nowrap; }
+.labflag b { font-family: var(--zero-font-mono); }
+/* 検査会社の緊急の印（P・HH・LL）と、取り込めていない訂正：注意の形（2px の破線、茶の文字）。VD-5-4 の注意の印と同じ形 */
+.mark.urgent, .mark.blocked { border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); color: var(--zero-color-caution); background: var(--zero-color-caution-subtle); font-weight: var(--zero-font-weight-bold); }
+
+/* ---------- 検査結果のタブの中（X.参照「検査結果」） ---------- */
+.seg { display: inline-flex; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); overflow: hidden; }
+.seg button { border: 0; border-radius: 0; min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); }
+.seg button + button { border-left: var(--zero-border-width) solid var(--zero-color-border-control); }
+.seg button[aria-pressed="true"] { background: var(--zero-color-accent-subtle); font-weight: var(--zero-font-weight-bold); box-shadow: inset 0 calc(-1 * var(--zero-border-width-strong)) 0 var(--zero-color-accent); }
+.lab-toolbar { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; margin-bottom: var(--zero-space-1); }
+.lab-toolbar .spacer { flex: 1; }
+
+/* 報告の並び（1行＝1報告）。高さを3行分に抑え、区画の中でスクロール */
+.reports { max-height: calc(4 * (var(--zero-control-height-small) + var(--zero-space-1))); overflow: auto; border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-control); }
+.reports table.rows td, .reports table.rows th { white-space: nowrap; padding-top: var(--zero-space-half); padding-bottom: var(--zero-space-half); }
+.reports tr.selected td { background: var(--zero-color-accent-subtle); border-top: var(--zero-border-width-strong) solid var(--zero-color-accent); border-bottom: var(--zero-border-width-strong) solid var(--zero-color-accent); }
+.sel { font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-bold); }
+
+/* 開いた報告：見出しの行（採取日・状態・確認済みにする）を報告の区画の上に留める */
+.report { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-panel); margin-top: var(--zero-space-2); background: var(--zero-color-surface); }
+.report-head { position: sticky; top: calc(-1 * var(--zero-space-2)); z-index: 1; background: var(--zero-color-surface-muted); border-bottom: var(--zero-border-width) solid var(--zero-color-border-strong); padding: var(--zero-space-1) var(--zero-space-2); display: grid; gap: var(--zero-space-half); }
+.report-head .line1 { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.report-head .line1 h2 { margin: 0; font-size: var(--zero-font-size-heading-3); }
+.report-head .spacer { flex: 1; }
+.report-body { padding: var(--zero-space-1) var(--zero-space-2) var(--zero-space-2); }
+.report-body .meta { font-size: var(--zero-font-size-sub); color: var(--zero-color-text); margin: var(--zero-space-half) 0; }
+.report-body .meta .k { color: var(--zero-color-text-muted); }
+
+/* 項目の並び（狭い面では1項目を2〜3行で出す） */
+.items { display: grid; gap: 0; }
+.item { border-bottom: var(--zero-border-width) solid var(--zero-color-border); padding: var(--zero-space-1) 0; display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: var(--zero-space-half) var(--zero-space-2); align-items: baseline; }
+.item .name { font-weight: var(--zero-font-weight-bold); }
+.item .val { font-family: var(--zero-font-mono); font-variant-numeric: tabular-nums; text-align: right; font-size: var(--zero-font-size-heading-3); white-space: nowrap; }
+.item .val .u { font-family: var(--zero-font-sans); font-size: var(--zero-font-size-sub); margin-left: var(--zero-space-1); }
+.item .line2 { grid-column: 1 / -1; display: flex; gap: var(--zero-space-2); flex-wrap: wrap; align-items: baseline; font-size: var(--zero-font-size-sub); }
+.item .line2 .k { color: var(--zero-color-text-muted); }
+.item .hist { grid-column: 1 / -1; font-size: var(--zero-font-size-sub); color: var(--zero-color-text-muted); }
+.blocked-note { border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); background: var(--zero-color-caution-subtle); border-radius: var(--zero-radius-control); padding: var(--zero-space-1) var(--zero-space-2); font-size: var(--zero-font-size-sub); margin: var(--zero-space-1) 0; }
+.blocked-note b { color: var(--zero-color-caution); }
+
+/* ---------- 検査結果の画面（開いている患者の組） ---------- */
+.lab-grid { height: 100%; display: grid; gap: var(--zero-panel-gap); padding: var(--zero-panel-gap); grid-template-columns: minmax(0, 58fr) minmax(400px, 42fr); grid-template-rows: minmax(0, 1fr); }
+.left-stack { min-height: 0; display: grid; gap: var(--zero-panel-gap); grid-template-rows: minmax(0, 1fr) auto; }
+.pane-title { display: flex; gap: var(--zero-space-2); align-items: center; padding: var(--zero-space-1) var(--zero-space-3); border-bottom: var(--zero-border-width) solid var(--zero-color-border-strong); background: var(--zero-color-header-bg); color: var(--zero-color-header-text); font-weight: var(--zero-font-weight-bold); }
+.pane-title .spacer { flex: 1; }
+.pane-title .sub { color: var(--zero-color-header-text); font-weight: var(--zero-font-weight-regular); }
+/* 時系列の表：行＝系列（項目・単位・検査会社）、列＝採取日（新しい日が左）。項目の列は左に留める */
+table.series { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
+table.series th, table.series td { border-bottom: var(--zero-border-width) solid var(--zero-color-border); border-right: var(--zero-border-width) solid var(--zero-color-border); padding: var(--zero-table-cell-padding-y) var(--zero-space-2); vertical-align: top; line-height: var(--zero-line-height-dense); }
+table.series thead th { position: sticky; top: 0; z-index: 2; background: var(--zero-color-surface-muted); font-size: var(--zero-font-size-sub); text-align: left; border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
+table.series th.item-h { position: sticky; left: 0; z-index: 1; background: var(--zero-color-surface); text-align: left; font-weight: var(--zero-font-weight-bold); min-width: 168px; }
+table.series thead th.item-h { z-index: 3; background: var(--zero-color-surface-muted); }
+table.series th.item-h .sub { display: block; font-weight: var(--zero-font-weight-regular); }
+table.series td .v { font-family: var(--zero-font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.series td .m { display: flex; flex-direction: column; gap: var(--zero-space-half); margin-top: var(--zero-space-half); align-items: flex-start; }
+table.series tr.selected th.item-h { box-shadow: inset var(--zero-indicator-width) 0 0 var(--zero-color-accent); background: var(--zero-color-accent-subtle); }
+table.series th.col-open { box-shadow: inset 0 calc(-1 * var(--zero-indicator-width)) 0 var(--zero-color-accent); background: var(--zero-color-accent-subtle); }
+table.series td.col-open { background: var(--zero-color-accent-subtle); }
+table.series thead .mark { white-space: normal; }
+.col-date { display: block; font-family: var(--zero-font-mono); font-size: var(--zero-font-size-body); color: var(--zero-color-text); }
+.graph { padding: var(--zero-space-1) var(--zero-space-3) var(--zero-space-2); }
+.graph svg { display: block; width: 100%; height: 150px; }
+.graph .ax { stroke: var(--zero-color-border-strong); stroke-width: 1; }
+.graph .grid { stroke: var(--zero-color-border); stroke-width: 1; }
+.graph .rng { stroke: var(--zero-color-border-control); stroke-width: 6; stroke-linecap: butt; opacity: 0.6; }
+.graph .ln { stroke: var(--zero-color-text); stroke-width: 1.5; fill: none; }
+.graph .pt { fill: var(--zero-color-surface); stroke: var(--zero-color-text); stroke-width: 2; }
+.graph text { font-family: var(--zero-font-sans); font-size: var(--zero-font-size-sub); fill: var(--zero-color-text); }
+.graph text.mut { fill: var(--zero-color-text-muted); }
+
+/* 確かめの窓は、面の中で留めた見出し（.report-head）より前に出す */
+.dialog-backdrop { z-index: 10; }
+.nowrap { white-space: nowrap; }
+
+/* ---------- 未確認の結果の一覧 ---------- */
+.notices { padding: var(--zero-space-2) var(--zero-space-4) 0; display: grid; gap: var(--zero-space-2); }
+.notice .body { display: grid; gap: var(--zero-space-half); flex: 1; }
+.notice .spacer { flex: 1; }
+.notice .acts { display: flex; gap: var(--zero-space-2); align-items: center; }
+table.list td.wrap { white-space: normal; }
+.days { font-family: var(--zero-font-mono); }

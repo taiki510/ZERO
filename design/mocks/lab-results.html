@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：検査結果の画面（開いている患者の組。#534）</title>
+<link rel="stylesheet" href="lab.css">
+</head>
+<body>
+<!--
+  docs/specs/lab-results-review.md 13節の画面 LR（検査結果の画面。左の列の「開いている患者」の組の［検査結果］）の見本。作業の型（experience-design.md 4節）。
+  場面：D0 = 2026/12/12 10:40、医師Aが診察の後に P1 の検査結果の画面を開き、10/17 の報告の列を開いたところ。
+  10/17 の報告は確認済みで、その後に検査会社の訂正が届いたが取り込めていない（取り込めていない訂正あり。設計メモ 6.10）。
+  09/19 の報告は検査会社の訂正を受けて HbA1c が第2版になり、医師Aが訂正の値を確認し直した（確認済み・訂正あり）。
+  尿中アルブミンは同じ検査会社・同じ項目で単位の違う2つの系列（単位が違う系列あり。設計メモ 6.1）。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:40 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の結果（3件）</a></li>
+        <li class="indent"><a href="#">全部の未確認（6件）</a></li>
+        <li class="indent"><a href="#">知らせ（2件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#">予診</a></li>
+          <li class="indent"><a href="#">診察</a></li>
+          <li class="indent"><a href="#">会計連携</a></li>
+          <li><a href="#">過去の記録</a></li>
+          <li><a href="#" aria-current="page">検査結果（未確認 0）</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>検査結果　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>未確認 0件</span>
+        <span class="seg" role="group" aria-label="期間（採取日）"><button aria-pressed="true">1年</button><button aria-pressed="false">3年</button><button aria-pressed="false">すべて</button></span>
+        <span class="spacer"></span>
+        <span class="sub">10:40 時点</span>
+        <button>読み直す</button>
+      </div>
+      <div class="screen-body">
+        <div class="lab-grid">
+          <div class="left-stack">
+            <!-- 時系列の表：行＝系列（項目・単位・検査会社）、列＝報告（採取日。古い日が左、新しい日が右。グラフと同じ向き）。開いたときは右端（新しい日）まで送ってある -->
+            <section class="pane" aria-label="項目ごとの時系列">
+              <div class="pane-title">項目ごとの時系列<span class="spacer"></span><span class="sub">採取日 <span class="mono">2025/12/12</span>〜<span class="mono">2026/12/12</span>　4件の報告</span></div>
+              <div class="content">
+                <table class="series">
+                  <thead>
+                    <tr>
+                      <th class="item-h">項目（単位）<span class="sub">検査会社</span></th>
+                      <th><span class="col-date">2026/06/20</span><span class="state">確認済み</span></th>
+                      <th><span class="col-date">2026/09/19</span><span class="state">確認済み</span> <span class="state">訂正あり</span></th>
+                      <th class="col-open"><span class="col-date">2026/10/17</span><span class="state">確認済み</span><br><span class="mark blocked">取り込めていない訂正あり</span></th>
+                      <th><span class="col-date">2026/11/14</span><span class="state">確認済み</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="selected"><th class="item-h">HbA1c（NGSP）（%）<span class="sub">架空検査センター</span></th>
+                      <td><span class="v">7.1</span><span class="m"><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></span></td>
+                      <td><span class="v">7.5</span><span class="m"><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span><span class="state">訂正あり（第2版）</span></span></td>
+                      <td class="col-open"><span class="v">7.6</span><span class="m"><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></span></td>
+                      <td><span class="v">7.4</span><span class="m"><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></span></td></tr>
+                    <tr><th class="item-h">空腹時血糖（mg/dL）<span class="sub">架空検査センター</span></th>
+                      <td><span class="v">121</span><span class="m"><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></span></td>
+                      <td><span class="v">128</span><span class="m"><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></span></td>
+                      <td class="col-open"><span class="v">141</span><span class="m"><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></span></td>
+                      <td><span class="v">132</span><span class="m"><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></span></td></tr>
+                    <tr><th class="item-h">クレアチニン（mg/dL）<span class="sub">架空検査センター</span></th>
+                      <td><span class="v">0.66</span></td>
+                      <td><span class="v">0.68</span></td>
+                      <td class="col-open"><span class="sub">―</span></td>
+                      <td><span class="v">0.70</span></td></tr>
+                    <tr><th class="item-h">尿中アルブミン（mg/gCr）<span class="sub">架空検査センター</span><span class="sub">単位が違う系列あり（mg/L）</span></th>
+                      <td><span class="v">24.0</span><span class="m"><span class="cmp none">範囲なし</span></span></td>
+                      <td><span class="sub">―</span></td>
+                      <td class="col-open"><span class="sub">―</span></td>
+                      <td><span class="sub">―</span></td></tr>
+                    <tr><th class="item-h">尿中アルブミン（mg/L）<span class="sub">架空検査センター</span><span class="sub">単位が違う系列あり（mg/gCr）</span></th>
+                      <td><span class="sub">―</span></td>
+                      <td><span class="v">18.5</span><span class="m"><span class="cmp none">範囲なし</span></span></td>
+                      <td class="col-open"><span class="sub">―</span></td>
+                      <td><span class="sub">―</span></td></tr>
+                    <tr><th class="item-h">尿糖（定性）<span class="sub">架空検査センター</span></th>
+                      <td><span class="v">(-)</span></td>
+                      <td><span class="sub">―</span></td>
+                      <td class="col-open"><span class="v">(-)</span></td>
+                      <td><span class="v">(-)</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            <!-- グラフ：選んだ系列だけ。数の値だけを点にし、点の横に届いた文字のまま値を出す。灰の帯は、その点の結果に付いて届いた基準範囲。目標値の線・色分けは描かない -->
+            <section class="pane" aria-label="グラフ">
+              <div class="pane-title">グラフ：HbA1c（NGSP）（%）<span class="spacer"></span><span class="sub">点は数の値だけ。灰の帯：その日の結果に付いて届いた基準範囲</span></div>
+              <div class="graph">
+                <svg viewBox="0 0 640 172" role="img" aria-label="HbA1c（NGSP）の値の経過。2026/06/20 7.1 %、09/19 7.5 %（訂正あり）、10/17 7.6 %、11/14 7.4 %">
+                  <line class="grid" x1="60" y1="20" x2="620" y2="20"/><line class="grid" x1="60" y1="50" x2="620" y2="50"/><line class="grid" x1="60" y1="80" x2="620" y2="80"/><line class="grid" x1="60" y1="110" x2="620" y2="110"/>
+                  <line class="ax" x1="60" y1="140" x2="620" y2="140"/><line class="ax" x1="60" y1="14" x2="60" y2="140"/>
+                  <text class="mut" x="50" y="24" text-anchor="end">8</text><text class="mut" x="50" y="54" text-anchor="end">7</text><text class="mut" x="50" y="84" text-anchor="end">6</text><text class="mut" x="50" y="114" text-anchor="end">5</text><text class="mut" x="50" y="144" text-anchor="end">4</text>
+                  <line class="rng" x1="80" y1="74" x2="80" y2="122"/><line class="rng" x1="406" y1="74" x2="406" y2="122"/><line class="rng" x1="513" y1="74" x2="513" y2="122"/><line class="rng" x1="600" y1="74" x2="600" y2="122"/>
+                  <polyline class="ln" points="80,47 406,35 513,32 600,38"/>
+                  <circle class="pt" cx="80" cy="47" r="5"/><circle class="pt" cx="406" cy="35" r="5"/><circle class="pt" cx="513" cy="32" r="5"/><circle class="pt" cx="600" cy="38" r="5"/>
+                  <text x="80" y="36" text-anchor="middle">7.1</text><text x="406" y="24" text-anchor="middle">7.5（訂正あり）</text><text x="513" y="21" text-anchor="end">7.6</text><text x="600" y="27" text-anchor="middle">7.4</text>
+                  <text class="mut" x="80" y="160" text-anchor="middle">2026/06/20</text><text class="mut" x="406" y="160" text-anchor="middle">09/19</text><text class="mut" x="513" y="160" text-anchor="middle">10/17</text><text class="mut" x="600" y="160" text-anchor="middle">11/14</text>
+                </svg>
+              </div>
+            </section>
+          </div>
+          <!-- 開いた報告：X.参照「検査結果」と同じ部品（13.4）。確認済みの報告なので［確認済みにする］は出さず、確認した医師と日時を出す -->
+          <section class="pane" aria-label="開いている報告">
+            <div class="pane-title">報告（採取 2026/10/17）<span class="spacer"></span><button class="quiet">報告を閉じる</button></div>
+            <div class="content">
+              <section class="report" aria-label="報告の中身">
+                <div class="report-head">
+                  <div class="line1">
+                    <h2>検査結果　採取 2026/10/17</h2>
+                    <span class="state">確認済み</span>
+                    <span class="mark blocked">取り込めていない訂正あり</span>
+                  </div>
+                  <div class="sub">届いた日 2026/10/19　架空検査センター　受付番号 <span class="mono">K-20261017-0012</span></div>
+                  <div class="sub">確認済み：架空 一郎　2026/10/19 09:12</div>
+                </div>
+                <div class="report-body">
+                  <div class="blocked-note" role="note"><b>取り込めていない訂正：</b>この報告に、検査会社の訂正が届きましたが、取り込めていません（2026/10/24 届いた。理由：前の報告にあった項目が欠けていた）。表の値は訂正の前の値です。訂正の中身は検査会社に確かめてください。</div>
+                  <p class="meta"><span class="k">指示した検査：</span>HbA1c、空腹時血糖、脂質（10/17 架空 一郎）　<span class="k">届いた項目：</span>5項目</p>
+                  <p class="meta"><span class="k">結び付け：</span>手で結び付けた（違った欄：カナ。理由：検査会社の登録のカナの誤り。架空 花子 10/19 08:40）</p>
+                  <div class="items">
+                    <div class="item">
+                      <span class="name">HbA1c（NGSP）</span><span class="val">7.6<span class="u">%</span></span>
+                      <div class="line2"><span><span class="k">基準範囲</span> 4.6〜6.2</span><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></div>
+                    </div>
+                    <div class="item">
+                      <span class="name">空腹時血糖</span><span class="val">141<span class="u">mg/dL</span></span>
+                      <div class="line2"><span><span class="k">基準範囲</span> 73〜109</span><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></div>
+                    </div>
+                    <div class="item">
+                      <span class="name">LDLコレステロール</span><span class="val">124<span class="u">mg/dL</span></span>
+                      <div class="line2"><span><span class="k">基準範囲</span> 65〜139</span><span class="cmp none">基準範囲内</span><span class="labflag">検査会社の印：なし</span></div>
+                    </div>
+                    <div class="item">
+                      <span class="name">中性脂肪</span><span class="val">162<span class="u">mg/dL</span></span>
+                      <div class="line2"><span><span class="k">基準範囲</span> 30〜149</span><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></div>
+                    </div>
+                    <div class="item">
+                      <span class="name">尿糖（定性）</span><span class="val">(-)<span class="u"></span></span>
+                      <div class="line2"><span><span class="k">基準</span> (-)</span><span class="cmp none">比べていない（文字の値）</span><span class="labflag">検査会社の印：なし</span></div>
+                    </div>
+                  </div>
+                  <h3>確認の履歴</h3>
+                  <p class="sub">確認済み：架空 一郎　2026/10/19 09:12（見た値：5項目すべて第1版）</p>
+                  <p><button class="quiet">版と確認の履歴を開く</button></p>
+                </div>
+              </section>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
