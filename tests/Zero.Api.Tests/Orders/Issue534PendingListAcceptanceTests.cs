@@ -285,6 +285,73 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
         AssertIdentity(notice);
     }
 
+    /// <summary>
+    /// 取り込めていない訂正の知らせ（6.10 の3・7.3 の blockedCorrectionNotices）の患者を見分ける組（PR #854 の実装前の確かめ、臨床安全の必須1）。
+    /// 医師は患者を開かずに知らせの［確かめたと記録する］を押す（13.7）ので、組が別の患者と入れ替わると、取り違えの疑いを別の患者のものとして片付ける。
+    /// P1・P1' の確認済みの報告に、患者番号を入れ替えた訂正（検体の取り違えの形）をそれぞれ拒ませ、知らせの2件それぞれが
+    /// 自分の行の patientId の患者の今の値を持つことを見る。P1 は氏名の漢字を直して今の版をずらし、結び付けたときの版・届いた訂正の欄から取る誤りも落とす。
+    /// </summary>
+    [Fact]
+    [Trait("Status", "Pending")]
+    [Trait("Req", "REQ-604-1")]
+    [Trait("Hazard", "HZ-010")]
+    [Trait("Hazard", "HZ-522")]
+    public async Task LV22_each_blocked_correction_notice_carries_the_identity_set_of_its_own_live_link_patient_P1_and_P1prime_never_swapped()
+    {
+        var v = await LvSetupAsync();
+        var r1 = await LinkedReportAsync(v, "V22B-P1", person: 1);
+        var r2 = await LinkedReportAsync(v, "V22B-P2", person: 2);
+        await ReviewCurrentOkAsync(v.DoctorA, r1, v.C.P1);
+        await ReviewCurrentOkAsync(v.DoctorA, r2, v.C.P2);
+        // P1 の氏名（漢字）を直す：知らせは今の版の値を出す（7.3 の組み立て (2)）。カナは同じなので hasSameKana は真のまま
+        var opened = await OpenAsync(v.S.Clerk, v.C.P1);
+        Assert.Equal(HttpStatusCode.Created, (await CorrectAsync(v.S.Clerk, v.C.P1, opened, name: "架空　太朗", reason: "氏名の漢字の訂正")).StatusCode);
+
+        // 患者番号を入れ替えた訂正を、P1' の報告 → P1 の報告の順に取り込み、どちらも拒ませる（並び順と患者の組を揃えない）
+        Assert.Equal("report-identity-changed", CodeOf(await ImportAsync(v.S.Clerk, Batch(TwoItems(v.C, "V22B-P2", person: 2, number: v.C.N1)))));
+        Assert.Equal("report-identity-changed", CodeOf(await ImportAsync(v.S.Clerk, Batch(TwoItems(v.C, "V22B-P1", person: 1, number: v.C.N2)))));
+
+        var expected = new Dictionary<string, (string Number, string Name, string Birth)>
+        {
+            [v.C.P1] = (v.C.N1, "架空　太朗", new DateOnly(1980, 4, 2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            [v.C.P2] = (v.C.N2, "架空　太郎", new DateOnly(1980, 4, 3).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+        };
+        void AssertIdentity(System.Text.Json.Nodes.JsonNode row)
+        {
+            var patientId = (string)row["patientId"]!;
+            var (number, name, birth) = expected[patientId];
+            Assert.Equal(number, (string)row["patientNumber"]!);
+            Assert.Equal(name, (string)row["name"]!);
+            Assert.Equal("カクウ　タロウ", (string)row["nameKana"]!);
+            Assert.Equal(birth, (string)row["birthDate"]!);
+            Assert.Equal(AgeOn(DateOnly.ParseExact(birth, "yyyy-MM-dd", CultureInfo.InvariantCulture), ServerClockTokyoToday()), (int)row["age"]!);
+            Assert.Equal("male", (string)row["sex"]!);
+            Assert.True((bool)row["hasSameKana"]!);
+            Assert.NotNull(row["hasActiveIdentityLink"]);
+        }
+
+        var viewedP1 = await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P1);
+        var viewedP2 = await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P2);
+        var list = await PendingOkAsync(v.DoctorA);
+        var notices = Items(list, "blockedCorrectionNotices");
+        Assert.Equal(2, notices.Length);
+        // 報告と患者の組が、生きている結び付けの組と同じ（届いた訂正の患者番号の患者ではない）
+        Assert.Equal(v.C.P1, (string)notices.Single(n => (string)n["reportId"]! == r1)["patientId"]!);
+        Assert.Equal(v.C.P2, (string)notices.Single(n => (string)n["reportId"]! == r2)["patientId"]!);
+        foreach (var notice in notices)
+        {
+            AssertIdentity(notice);
+            Assert.False(string.IsNullOrEmpty((string?)notice["rejectionId"])); // 既読の道に要る ID
+        }
+
+        // 確認済みのまま（mine の未確認の行には戻らない）。件数（7.4）は2件
+        Assert.DoesNotContain(Items(list), i => (string)i["reportId"]! == r1 || (string)i["reportId"]! == r2);
+        Assert.Equal(2, (int)(await PendingCountOkAsync(v.DoctorA))["blockedCorrectionNotices"]!);
+        // 知らせに出た患者ごとに閲覧の記録（7.3 の注）。この読みの前後の増分で見る
+        Assert.True(await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P1) > viewedP1);
+        Assert.True(await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P2) > viewedP2);
+    }
+
     [Fact]
     [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-1")]
@@ -328,6 +395,71 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
         Assert.Equal(HttpStatusCode.NotFound, (await DetailAsync(v.DoctorA, otherReport)).StatusCode);
         AssertStatusIn(await LabResultsAsync(v.DoctorA, op.Id), HttpStatusCode.NotFound);
         Assert.Equal(before, await ReviewRowsAsync(other.Tenant));
+    }
+
+    /// <summary>
+    /// 取り込めていない訂正の知らせ・scope=all の印つきの行・7.4 の件数・7.8 の既読の医療機関の分離（PR #854 の実装前の確かめ、臨床安全の必須2。HZ-011）。
+    /// 別の医療機関に、確認済みの報告と、識別の欄を変えた訂正を拒ませた本物の拒否（rejectionId）を作る。偽の ID の 404 は「子の行がない」でも返るので、
+    /// 本物の ID で、分離によって 404 になり、別の医療機関の既読の行が増えず、その医療機関の医師の知らせが消えないことを見る。
+    /// </summary>
+    [Fact]
+    [Trait("Status", "Pending")]
+    [Trait("Req", "REQ-604-1")]
+    [Trait("Hazard", "HZ-011")]
+    [Trait("Hazard", "HZ-522")]
+    public async Task LV19_another_tenants_blocked_correction_notice_marked_row_and_count_never_appear_and_acking_its_real_rejection_is_404_and_writes_nothing()
+    {
+        var v = await LvSetupAsync();
+        // 自分の医療機関：確認済みの報告に取り込めていない訂正（一覧と件数が空でないこと＝実装がないことで通らないようにする）
+        var mine = await LinkedReportAsync(v, "V19B-SAME");
+        await ReviewCurrentOkAsync(v.DoctorA, mine, v.C.P1);
+        Assert.Equal("report-identity-changed", CodeOf(await ImportAsync(v.S.Clerk, Batch(TwoItems(v.C, "V19B-SAME", number: v.C.N2)))));
+
+        // 別の医療機関：同じ受付番号・同じ医師の表示名の報告を確認済みにし、生年月日を変えた訂正を拒ませる
+        var other = await SetUpReceptionAsync("kakuu-02", "架空第二クリニック");
+        var otherM = await SeedLabMasterAsync(other.Tenant);
+        var op = await RegisterOkAsync(other.Clerk, Person(1));
+        var oe = await CreateOkAsync(other.Clerk, CreateBody(op.Id, other));
+        await SeedSourceAsync(other.Tenant, SourceCode);
+        var (oo, _) = await FinalizedLabAsync(other, otherM, op.Id, oe);
+        var today = await TodayAsync();
+        await ImportOkAsync(other.Clerk, File([R("V19B-SAME", oo, op.Number, today)], batch: "B-OTHER-1"));
+        var otherReport = (await ScalarAdminAsync("SELECT id::text FROM orders.lab_report WHERE tenant_id = @t AND accession_no = 'V19B-SAME'", ("t", other.Tenant.Id)))!.ToString()!;
+        Assert.Equal(HttpStatusCode.Created, (await ReviewAsync(other.Physician, otherReport, op.Id, 1, await CurrentResultIdsAsync(otherReport))).StatusCode);
+        Assert.Equal("report-identity-changed", CodeOf(await ImportAsync(other.Clerk, File([R("V19B-SAME", oo, op.Number, today, birth: "1980-04-09")], batch: "B-OTHER-2"))));
+        var otherRejection = (await ScalarAdminAsync(
+            "SELECT rejection_id::text FROM orders.lab_result_import_rejection_report WHERE tenant_id = @t AND report_id = @r",
+            ("t", other.Tenant.Id), ("r", Guid.Parse(otherReport))))!.ToString()!;
+        // 本物の知らせであること：別の医療機関の確認した医師には、その rejectionId の知らせが出る
+        Assert.Single(Items(await PendingOkAsync(other.Physician), "blockedCorrectionNotices"), n => (string)n["rejectionId"]! == otherRejection);
+
+        // 医師A の一覧（mine の知らせ・all の印つきの行）に、別の医療機関の報告・患者・拒否が出ない
+        foreach (var scope in new[] { "mine", "all" })
+        {
+            var raw = await (await PendingRawAsync(v.DoctorA, scope)).Content.ReadAsStringAsync(Ct);
+            Assert.Contains(mine, raw);
+            Assert.DoesNotContain(otherReport, raw);
+            Assert.DoesNotContain(op.Id, raw);
+            Assert.DoesNotContain(otherRejection, raw);
+        }
+
+        Assert.Single(Items(await PendingOkAsync(v.DoctorA), "blockedCorrectionNotices"));
+        var all = await PendingOkAsync(v.DoctorA, "all");
+        Assert.Equal(1, (int)all["blockedCorrectionCount"]!);
+        Assert.Single(Items(all), i => i["blockedCorrection"] is not null);
+        Assert.Equal(1, (int)(await PendingCountOkAsync(v.DoctorA))["blockedCorrectionNotices"]!);
+
+        // 本物の rejectionId での既読は 404。自分の報告の道に別の医療機関の rejectionId を混ぜても 404。どちらも何も書かない
+        var otherBefore = await ReviewRowsAsync(other.Tenant);
+        var mineBefore = await ReviewRowsAsync(v.S.Tenant);
+        Assert.Equal(HttpStatusCode.NotFound, (await BlockedAckAsync(v.DoctorA, otherReport, otherRejection, op.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await BlockedAckAsync(v.DoctorA, mine, otherRejection, v.C.P1)).StatusCode);
+        Assert.Equal(otherBefore, await ReviewRowsAsync(other.Tenant));
+        Assert.Equal(0, otherBefore.BlockedAcks);
+        Assert.Equal(mineBefore, await ReviewRowsAsync(v.S.Tenant));
+        Assert.Equal(0, await AuditCountAsync(other.Tenant, "lab_report.blocked_correction_acked"));
+        // 別の医療機関の医師の知らせは消えていない（HZ-522 の知らせの不全にならない）
+        Assert.Single(Items(await PendingOkAsync(other.Physician), "blockedCorrectionNotices"), n => (string)n["rejectionId"]! == otherRejection);
     }
 
     [Fact]

@@ -238,6 +238,11 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
         Assert.Equal(HttpStatusCode.OK, (await BlockedAckAsync(v.DoctorA, reportId, rejectionId, v.C.P1, ack)).StatusCode);
         Assert.Equal(1, (await ReviewRowsAsync(v.S.Tenant)).BlockedAcks);
         Assert.Equal(1, await AuditCountAsync(v.S.Tenant, "lab_report.blocked_correction_acked"));
+        // 別の requestId で同じ知らせを既読にし直しても 200 で二重に書かない。同じ requestId を別の報告の知らせに使うと 409（6.10 の4。PR #854 の推奨）
+        Assert.Equal(HttpStatusCode.OK, (await BlockedAckAsync(v.DoctorA, reportId, rejectionId, v.C.P1)).StatusCode);
+        var siblingNotice = Assert.Single(Items(await PendingOkAsync(v.DoctorA), "blockedCorrectionNotices"), n => (string)n["reportId"]! == sibling);
+        await AssertProblemAsync(await BlockedAckAsync(v.DoctorA, sibling, (string)siblingNotice["rejectionId"]!, v.C.P1, ack), HttpStatusCode.Conflict, "request-id-reused");
+        Assert.Equal(1, (await ReviewRowsAsync(v.S.Tenant)).BlockedAcks);
         Assert.DoesNotContain(Items(await PendingOkAsync(v.DoctorA), "blockedCorrectionNotices"), n => (string)n["reportId"]! == reportId);
         Assert.NotNull(ReportOf(await LabResultsOkAsync(v.DoctorA, v.C.P1), reportId)!["blockedCorrection"]);
         Assert.NotNull(blocked);
