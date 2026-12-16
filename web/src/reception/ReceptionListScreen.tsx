@@ -148,7 +148,12 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const [notRestored, setNotRestored] = useState(false)
   /** 読む求め。n を進めると読み直す。select はその後に選ぶ受付、focus はその行にフォーカスを移すか。 */
   const [request, setRequest] = useState<{ n: number; select?: string; focus: boolean }>({ n: 0, focus: true, select: initialSelect ?? undefined })
-  /** 読み終えた後にフォーカスを移す行（n は求めの番号。同じ行でも求めのたびに移す）。 */
+  /**
+   * 読み終えた後にフォーカスを移す行（n は求めの番号。同じ行でも求めのたびに移す）。
+   * 一度だけ当てる：表が当て終えたら null に戻す。表が出ていなくて当てられなかった求めも、絞り込みを変えたときと次の読み直しで捨てる。
+   * 残すと、表が描き直されたとき（絞り込みで0件になって表が消え、行が戻ったときなど）に前の求めが当たり直し、
+   * 利用者の操作なしに選んだ受付（帯の患者）が変わる（HZ-010。PR #872 のレビューの M1）。
+   */
   const [focusTarget, setFocusTarget] = useState<{ key: string; n: number } | null>(null)
   /** いま選んでいる受付（読み終えたときに、選び直す行を決めるために効果の中から読む）。 */
   const selectedRef = useRef<string | null>(null)
@@ -167,8 +172,15 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
 
   const reload = useCallback((after?: { select?: string; focus?: boolean }) => {
     setLoad({ kind: 'loading' })
+    setFocusTarget(null)
     setRequest((r) => ({ n: r.n + 1, select: after?.select, focus: after?.focus ?? false }))
   }, [])
+
+  /** 絞り込みを変える。当てていないフォーカスの求めは捨てる（変えた後に表が出ても、前の求めで行へ移さない）。 */
+  const changeFilter = (next: BillingFilter) => {
+    setFilter(next)
+    setFocusTarget(null)
+  }
 
   useEffect(() => {
     let live = true
@@ -350,7 +362,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                 className={styles.select}
                 value={filter}
                 onChange={(e) => {
-                  setFilter(e.target.value as BillingFilter)
+                  changeFilter(e.target.value as BillingFilter)
                   setDone(null)
                 }}
               >
@@ -366,7 +378,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                 <span role="status">
                   絞り込み中：{billingFilterLabels[filter]} {items.length}件／全 {allItems.length}件
                 </span>
-                <Button onClick={() => setFilter('all')}>絞り込みを外す</Button>
+                <Button onClick={() => changeFilter('all')}>絞り込みを外す</Button>
               </span>
             )}
           </div>
@@ -411,6 +423,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
               onRowFocus={(row) => setSelectedId(row.encounterId)}
               onOpen={defaultAction}
               focusRequest={focusTarget}
+              onFocusRequestHandled={() => setFocusTarget(null)}
             />
           )}
         </div>

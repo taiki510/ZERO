@@ -395,6 +395,9 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
     // 取消の行の状態は、共通部品の状態のラベル（data-state）で出す（#819。UI-4-3）
     await screen.findByText('取消', { selector: 'td [data-state="voided"]' })
     expect(document.activeElement).toBe(screen.getAllByRole('row')[2])
+    // 取消の行は、行の形も取消にする（共通部品の表が付ける印。灰系の地と補足の色の文字。UI-4-3）。取り消していない行には付けない
+    expect(screen.getAllByRole('row')[2].getAttribute('data-voided')).toBe('true')
+    expect(screen.getAllByRole('row')[1].hasAttribute('data-voided')).toBe(false)
   })
 
   it('REQ-103-5：記録がある受付の 409 は、医師に知らせる文と［閉じる］だけを出す。閉じたら一覧を読み直す', async () => {
@@ -679,6 +682,86 @@ describe('#819 3.5・UI-7-1：ログインの直後に受付一覧を開いた�
     renderWorkspace()
     await screen.findByText(/時点の内容/)
     expect(document.activeElement).toBe(screen.getAllByRole('row')[1])
+  })
+})
+
+describe('#819 7節・HZ-010：表の描き直しで、前のフォーカスの求めを当て直さない（選んだ受付が操作なしに変わらない）', () => {
+  // 「不明」の行はない。「不明」で絞ると0件になり、表が消える
+  const threeRows = () => json(listBody([row(taro), row(taro2, { encounterId: 'e-2', acceptedAt: '2026-12-04T00:31:00Z' }), row(hanako, { encounterId: 'e-3', acceptedAt: '2026-12-04T00:45:00Z' })]))
+  const bodyRows = () => screen.getAllByRole('row').slice(1)
+  const filterSelect = () => screen.getByLabelText('会計連携で絞る') as HTMLSelectElement
+  const selectedRows = () => bodyRows().filter((r) => r.getAttribute('aria-selected') === 'true')
+  const emptyByFilter = '不明の受付はありません（絞り込み中。全 3件）。'
+  /** 行をクリックして選ぶ（ブラウザではクリックで行にフォーカスも移る。jsdom はクリックでフォーカスを移さないので、移してから押す）。 */
+  const pick = (tr: HTMLElement) => {
+    tr.focus()
+    fireEvent.click(tr)
+  }
+
+  it('行を選ぶ → 0件になる絞り込み → ［絞り込みを外す］の後も、選んだ受付と帯の患者は選んだままで、フォーカスは行へ移らない', async () => {
+    fakeServer({ lists: [threeRows] })
+    renderWorkspace()
+    await openReception()
+    // 初めの読み込みで先頭の行へフォーカスの求めが当たる
+    expect(document.activeElement).toBe(bodyRows()[0])
+    // 3行目の患者を選ぶ（ブラウザではクリックで行にフォーカスが移る）
+    pick(bodyRows()[2])
+    expect(band().textContent).toContain('0012365')
+
+    fireEvent.change(filterSelect(), { target: { value: 'unknown' } })
+    expect(await screen.findByText(emptyByFilter)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '絞り込みを外す' }))
+
+    expect(bodyRows()).toHaveLength(3)
+    expect(band().textContent).toContain('患者ID 0012365　架空　花子（カクウ　ハナコ）')
+    expect(selectedRows()).toEqual([bodyRows()[2]])
+    expect(bodyRows()).not.toContain(document.activeElement)
+  })
+
+  it('選ぶ欄で値を変えている途中（0件の値を通り過ぎる）に、フォーカスを選ぶ欄から行へ奪わない', async () => {
+    fakeServer({ lists: [threeRows] })
+    renderWorkspace()
+    await openReception()
+    pick(bodyRows()[1])
+    expect(band().textContent).toContain('0012357')
+
+    // 閉じた選ぶ欄で ↓ を押すと値が順に変わる（Windows の Chrome）。ここでは値の変わりを順に送る
+    const select = filterSelect()
+    select.focus()
+    fireEvent.change(select, { target: { value: 'unknown' } })
+    expect(await screen.findByText(emptyByFilter)).toBeTruthy()
+    fireEvent.change(select, { target: { value: 'all' } })
+
+    expect(bodyRows()).toHaveLength(3)
+    expect(document.activeElement).toBe(select)
+    expect(band().textContent).toContain('0012357')
+    expect(selectedRows()).toEqual([bodyRows()[1]])
+  })
+
+  it('取消の後のフォーカスの求めも、別の行を選んだ後の0件の絞り込みと戻しで、取り消した行へ当て直さない', async () => {
+    fakeServer({
+      lists: [threeRows, () => json(listBody([row(taro), row(taro2, { encounterId: 'e-2', acceptedAt: '2026-12-04T00:31:00Z', status: 'cancelled' }), row(hanako, { encounterId: 'e-3', acceptedAt: '2026-12-04T00:45:00Z' })]))],
+    })
+    renderWorkspace()
+    await openReception()
+    pick(bodyRows()[1])
+    fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
+    const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
+    fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由：選び間違い' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
+    await screen.findByText('取消', { selector: 'td [data-state="voided"]' })
+    // 取消の後は、取り消した行へフォーカスが移る（今までどおり）
+    expect(document.activeElement).toBe(bodyRows()[1])
+
+    pick(bodyRows()[2])
+    expect(band().textContent).toContain('0012365')
+    fireEvent.change(filterSelect(), { target: { value: 'unknown' } })
+    expect(await screen.findByText(emptyByFilter)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '絞り込みを外す' }))
+
+    expect(band().textContent).toContain('0012365')
+    expect(selectedRows()).toEqual([bodyRows()[2]])
+    expect(bodyRows()).not.toContain(document.activeElement)
   })
 })
 

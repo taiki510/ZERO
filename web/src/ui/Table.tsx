@@ -38,12 +38,19 @@ type Props<T> = {
   captionHidden?: boolean
   /** 行にフォーカスが移った（↑↓・Tab・クリック）。行を選ぶ画面は、ここでも選ぶ（↑↓ で選んだ行が変わる）。 */
   onRowFocus?: (row: T) => void
-  /** この行にフォーカスを移す（読み終えた後など）。n を変えるたびに、同じ行でも移し直す。 */
+  /**
+   * この行にフォーカスを移す（読み終えた後など）。n を変えるたびに、同じ行でも移し直す。
+   * 求めは一度だけ当てる。当てたら（その行が表になくても）onFocusRequestHandled で知らせるので、画面は求めを null に戻すこと。
+   * 表を描き始めたときにも求めを当てるので、戻さないと、表が描き直されたとき（絞り込みで0件になって表が消え、行が戻ったときなど）に
+   * 同じ求めがもう一度当たり、利用者の操作なしにフォーカスと選んだ行が変わる（HZ-010）。
+   */
   focusRequest?: { key: string; n: number } | null
+  /** focusRequest を当て終えた（行にフォーカスを移した、またはその行が表になかった）。 */
+  onFocusRequestHandled?: () => void
 }
 
 /** 表。見出しの行は上に留める。表は面（Panel）の上に置く（2.7節）。 */
-export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, selectedKey, isVoided, onSelect, onOpen, captionHidden, onRowFocus, focusRequest }: Props<T>) {
+export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, selectedKey, isVoided, onSelect, onOpen, captionHidden, onRowFocus, focusRequest, onFocusRequestHandled }: Props<T>) {
   const refs = useRef<(HTMLTableRowElement | null)[]>([])
   const tableRef = useRef<HTMLTableElement>(null)
   const lefts = useStickyLefts(tableRef, columns, rows)
@@ -60,13 +67,20 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
   const entry = selectedIndex >= 0 ? selectedIndex : 0
 
   // 求めがあったときだけ、その行にフォーカスを移す。行を描いた同じ確定の中で移す（求めと行は同じ描画で届く）。
+  // この効果は表を描き始めたときにも動く。当て終えた求めは画面に知らせて空に戻してもらい、描き直しで当て直さない。
+  // 知らせの関数は描くたびに変わりうるので、効果の依存に入れず、最新のものを ref から呼ぶ。
   const focusKey = focusRequest?.key ?? null
   const focusN = focusRequest?.n ?? null
+  const handledRef = useRef(onFocusRequestHandled)
+  useLayoutEffect(() => {
+    handledRef.current = onFocusRequestHandled
+  })
   useLayoutEffect(() => {
     if (focusKey === null) return
     const body = tableRef.current?.tBodies[0]
     const target = Array.from(body?.rows ?? []).find((tr) => tr.dataset.rowKey === focusKey)
     target?.focus()
+    handledRef.current?.()
   }, [focusKey, focusN])
 
   return (
@@ -100,6 +114,7 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
                 refs.current[index] = el
               }}
               data-row-key={key}
+              data-voided={voided ? 'true' : undefined}
               aria-label={rowLabel(row)}
               aria-selected={onSelect !== undefined ? selected : undefined}
               tabIndex={interactive ? (index === entry ? 0 : -1) : undefined}
