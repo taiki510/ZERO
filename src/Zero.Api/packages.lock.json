@@ -4,44 +4,36 @@
     "net10.0": {
       "Fhir.Metrics": {
         "type": "Transitive",
-        "resolved": "1.4.1",
-        "contentHash": "WM7OjV9WSY8K/qDRAt6ZyZOMMj/CWpw6LzvbsUA3NK5YDQ1nfh4TSKlzc1es5KWTUUVtylEtpYxnZ8/lkDRDJA=="
+        "resolved": "1.4.2",
+        "contentHash": "UuXaekNFkYuDA6259k2rVoFb3O7c/NK0kiFQM0KYgfTGR7HAljlmhpmatl3yyGcGb9yJkrXmdy9/k8/xycvX+g=="
       },
       "Hl7.Fhir.Base": {
         "type": "Transitive",
-        "resolved": "6.9.0",
-        "contentHash": "I98lYlkmmIOl/EHgHc5+agmgzJjBW6xfxDwV3if/PVseCIZJQT4ApDUMFFPUDq7HEGdwzHzrHKuRDJQsD2a45A==",
+        "resolved": "6.10.0",
+        "contentHash": "yyPoQnVPxzNTiktPD5ntZgsOp4Y6Bzl1XuZUj9EkaMyezwV/NtRRbdjIlQ8MO9v3vKnR/p1p/eLQFEP7sr9AXg==",
         "dependencies": {
-          "Fhir.Metrics": "1.4.1",
+          "Fhir.Metrics": "1.4.2",
           "Newtonsoft.Json": "13.0.4",
           "System.ComponentModel.Annotations": "5.0.0"
         }
       },
       "Hl7.Fhir.Conformance": {
         "type": "Transitive",
-        "resolved": "6.9.0",
-        "contentHash": "91DWFkaen3iXifjaLHO1eYc+GK4+2A0+eyw7+13uKl9Kzi6SN02QRaFmWitk4bNBxA5d4Hx1PnsjcJ3HvvgYQg==",
+        "resolved": "6.10.0",
+        "contentHash": "/1lHgInEntOfLQP92lJy9NCaFNRrgklDdkNqwrcbFvHcgrVNLFhJYd+pNbrY4DWW68/WlgAxMaga5kXY4eoSxA==",
         "dependencies": {
-          "Hl7.Fhir.Base": "6.9.0"
+          "Hl7.Fhir.Base": "6.10.0"
         }
       },
       "Microsoft.EntityFrameworkCore.Abstractions": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "aLHlTnngp1CcWF5gWbqNwcfROjINCaQVKoySCFpl8O/EQaCdvtW+miv9KoSpKDtWIN+W7lZ8yr4KnbK3hp9oYQ=="
+        "resolved": "10.0.16",
+        "contentHash": "T2kfP0qUwgENbmSFgWUhzFeUw8UPXd+RVFju3lQCcGtYhTWZ3XSUy/jypA/FSVagvb1zqZzVPtLMmSJRGQIFlA=="
       },
       "Microsoft.EntityFrameworkCore.Analyzers": {
         "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "13C007jEmO1JVsoJ+Vvn0AzOaR5bpGsDsaOB9nQt6denQR8hmv1eWmQ0qGarvz+1Zu5b511uF74A90BQigdYHA=="
-      },
-      "Microsoft.EntityFrameworkCore.Relational": {
-        "type": "Transitive",
-        "resolved": "10.0.15",
-        "contentHash": "8rEj7IN4+cW1fXkENqCsHeqDrty3izIvWIw6YlXA3sYLPpie1S1MMAWrF3/QjPSI9AWL3sXT6tQqBeNeX6QWEw==",
-        "dependencies": {
-          "Microsoft.EntityFrameworkCore": "10.0.15"
-        }
+        "resolved": "10.0.16",
+        "contentHash": "dsNCStcFi8YYnW3XYCdhNaMtba5AGmSbTFM0VYxz6rzWGVffxkGn7o2QdMBIGdhv3foexwbWhXRkgkXP5btdVg=="
       },
       "Newtonsoft.Json": {
         "type": "Transitive",
@@ -64,7 +56,7 @@
       "zero.caresupport.fhir": {
         "type": "Project",
         "dependencies": {
-          "Hl7.Fhir.R4": "[6.9.0, )",
+          "Hl7.Fhir.R4": "[6.10.0, )",
           "Zero.CareSupport.Core": "[1.0.0, )",
           "Zero.Contracts.FhirRead": "[1.0.0, )",
           "Zero.Kernel": "[1.0.0, )"
@@ -76,7 +68,7 @@
       "zero.kernel": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )"
         }
       },
@@ -87,7 +79,7 @@
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.Audit": "[1.0.0, )",
@@ -98,7 +90,7 @@
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.Kernel": "[1.0.0, )"
         }
@@ -107,7 +99,7 @@
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.Access": "[1.0.0, )",
@@ -123,7 +115,7 @@
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.CareSupport.Core": "[1.0.0, )",
           "Zero.CareSupport.Fhir": "[1.0.0, )",
@@ -137,7 +129,7 @@
       "zero.modules.fhirapi": {
         "type": "Project",
         "dependencies": {
-          "Hl7.Fhir.R4": "[6.9.0, )",
+          "Hl7.Fhir.R4": "[6.10.0, )",
           "Zero.Contracts.FhirRead": "[1.0.0, )",
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.Access": "[1.0.0, )",
@@ -152,7 +144,7 @@
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.Kernel": "[1.0.0, )",
           "Zero.LabResultFiles": "[1.0.0, )",
@@ -167,7 +159,7 @@
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.Access": "[1.0.0, )",
@@ -178,7 +170,7 @@
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )"
         }
       },
@@ -186,7 +178,7 @@
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.Access": "[1.0.0, )",
@@ -198,7 +190,7 @@
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.Access": "[1.0.0, )",
@@ -211,7 +203,7 @@
         "type": "Project",
         "dependencies": {
           "EFCore.NamingConventions": "[10.0.1, )",
-          "Microsoft.EntityFrameworkCore": "[10.0.15, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.Kernel": "[1.0.0, )"
         }
@@ -243,21 +235,30 @@
       },
       "Hl7.Fhir.R4": {
         "type": "CentralTransitive",
-        "requested": "[6.9.0, )",
-        "resolved": "6.9.0",
-        "contentHash": "BaYIzWXP0cZb+5NGQsQDbTXf3c/jYI/S574HmtKzBpNT3QpvdYPpmIo4YgTo/oJ1MpHQuaKUUBEQCYz5XJmiBQ==",
+        "requested": "[6.10.0, )",
+        "resolved": "6.10.0",
+        "contentHash": "2G96W13oHyAmPV/76xfVKR54IDa52T4g3LTYx2qYzWChRWBT8bv6iGayulZYgg0GXDBvq3oQcdpFsWswst19wQ==",
         "dependencies": {
-          "Hl7.Fhir.Conformance": "6.9.0"
+          "Hl7.Fhir.Conformance": "6.10.0"
         }
       },
       "Microsoft.EntityFrameworkCore": {
         "type": "CentralTransitive",
-        "requested": "[10.0.15, )",
-        "resolved": "10.0.15",
-        "contentHash": "cp0ocqFrk6SXPy5xAI4gf2RlTk7jO4LcybDGWKp5F5zjPKyn2fEulElXIrCWreQFe8/4u01xoVhscrabhOOnhw==",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "qwoVrgJ22rLp++53XnK5LFG8xlPjIGggfjOITfwnOlzKdq5toumDSDMQED89e7m7q5N3esanEqkUaanW5EaYTw==",
         "dependencies": {
-          "Microsoft.EntityFrameworkCore.Abstractions": "10.0.15",
-          "Microsoft.EntityFrameworkCore.Analyzers": "10.0.15"
+          "Microsoft.EntityFrameworkCore.Abstractions": "10.0.16",
+          "Microsoft.EntityFrameworkCore.Analyzers": "10.0.16"
+        }
+      },
+      "Microsoft.EntityFrameworkCore.Relational": {
+        "type": "CentralTransitive",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "tIg2/qG9bgBhksejMon7Qm79H6p+pQZms28Z9u7qKaSFLExEzgLiPyYtjb0rn2ENkUHshtuNDYnCfBvSa/EwJA==",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore": "10.0.16"
         }
       },
       "Npgsql.EntityFrameworkCore.PostgreSQL": {
