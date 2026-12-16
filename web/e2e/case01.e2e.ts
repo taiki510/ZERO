@@ -348,5 +348,8 @@ test('CASE-01（場面1・4・5・7・9 と9の後）：取り違えず、予約
 
   // ---- 数（合否にしない） ----
   console.log(`CASE-01 の試し：P1=${p1.patientId} P1'=${p1x.patientId} P1の受付=${p1Encounter}`)
-  console.log(formatCounts('CASE-01（T-02）', counts))
+  const countsTable = formatCounts('CASE-01（T-02）', counts)
+  console.log(countsTable)
+  // 通し点検で読めるように、試験の報告（CI の成果物）にも付ける。K の目標は合否にしない（体験の設計 6節。#857）。
+  await test.info().attach('case01-counts.md', { body: countsTable, contentType: 'text/markdown' })
 })
