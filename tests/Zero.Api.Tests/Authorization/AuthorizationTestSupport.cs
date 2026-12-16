@@ -122,6 +122,7 @@ public static class Req701Table
         new("delegated_entry.lab_order", "代行入力（検査）", "REQ-307", N, D, X, D, "staff.delegated_entry.lab_order"),
         new("delegated_entry.procedure", "代行入力（処置）", "REQ-307", N, D, X, D, "staff.delegated_entry.procedure"),
         new("order.confirm", "病名・処方・検査・処置の指示の確定", "REQ-401・404・410・413", O, X, X, X),
+        new("disease.read", "病名を見る", "REQ-407", O, V, V, X), // #470。看護師・管理栄養士は今の病名だけ
         new("order.nutrition_request.confirm", "栄養指導の依頼を出す・確定する", "REQ-412", O, X, X, X),
         new("procedure.execution.record", "処置・注射の実施の記録", "REQ-413", O, O, X, X),
         new("verbal_order.execution.record", "口頭指示による実施の記録", "REQ-414", O, O, X, X),

@@ -147,6 +147,7 @@ internal sealed class SubmissionLedger(
         var records = await recordFacts.GetManyAsync(ids, cancellationToken);
         var prescriptions = await prescriptionFacts.GetManyAsync(ids, cancellationToken);
         var diseaseVersions = await DiseaseVersionsAsync(diseases, ledgers.Values, cancellationToken);
+        var diseaseCancelledAt = await DiseaseCancelledAtAsync(diseases, ledgers.Values, cancellationToken);
         var statuses = encounters.DistinctBy(e => e.EncounterId).ToDictionary(e => e.EncounterId, e => e.Status);
 
         // 自動の送り直し・確定と同時の送信の状態（billing-automation.md 9節）。台帳から決め、部品を呼ばない。
@@ -169,7 +170,8 @@ internal sealed class SubmissionLedger(
             return s.View.WithLink(mode, s.LinkOwner is not null).WithMedicalData(md)
                 .WithAutomaticResend(ResendOf(s.Encounter, SubmissionKinds.VisitRegistration))
                 .WithAutomaticSend(jobs.TryGetValue(s.Encounter, out var job) ? AutomaticSendOf(job) : null)
-                .WithChangedAfterSubmission(ledger.ChangedAfterSubmission(status, records[s.Encounter], prescriptions[s.Encounter], diseaseVersions.GetValueOrDefault(s.Encounter)))
+                .WithChangedAfterSubmission(ledger.ChangedAfterSubmission(status, records[s.Encounter], prescriptions[s.Encounter], diseaseVersions.GetValueOrDefault(s.Encounter),
+                    diseaseCancelledAt.GetValueOrDefault(s.Encounter)))
                 .WithReceiptVisitCancellation(ledger.ReceiptVisitCancellationNotice(status))
                 .WithVisitCancellation(ledger.CancellationStatus)
                 .WithSettlement(settlementsOf.GetValueOrDefault(s.Encounter));
@@ -208,6 +210,25 @@ internal sealed class SubmissionLedger(
         foreach (var ledger in ledgers.Where(l => l.PrescriptionBasis is not null))
         {
             result[ledger.Encounter] = (await diseases.ListAsync(ledger.Encounter, ct)).Select(d => d.VersionId.Value).ToList();
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 処方・病名の基準 M がある受付ごとの、その受付で確定した版の病名の取消の時刻の最大（diseases.md 15.7 の1。印の lastChangedAt の候補に足すだけ）。
+    /// 取消がなければ載せない。
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<EncounterId, DateTimeOffset?>> DiseaseCancelledAtAsync(
+        Zero.Modules.Orders.IEncounterDiseasesForBilling diseases, IEnumerable<EncounterLedger> ledgers, CancellationToken ct)
+    {
+        var result = new Dictionary<EncounterId, DateTimeOffset?>();
+        foreach (var ledger in ledgers.Where(l => l.PrescriptionBasis is not null))
+        {
+            if ((await diseases.CancellationsAsync(ledger.Encounter, ct)).LastCancelledAt is { } at)
+            {
+                result[ledger.Encounter] = at;
+            }
         }
 
         return result;

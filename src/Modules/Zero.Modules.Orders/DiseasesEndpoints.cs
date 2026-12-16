@@ -20,7 +20,7 @@ namespace Zero.Modules.Orders;
 /// 書き込みの応答・409 は病名の中身（名前・修飾語・日付）を返さない（409 disease-duplicate は重なる病名の ID と開始日だけ。7節）。
 /// 病名は受付の状態を進めない（4.4節）。症状・検査値から病名の候補を出す機能は持たない（10節）。
 /// </summary>
-internal static class DiseasesEndpoints
+internal static partial class DiseasesEndpoints
 {
     private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
 
@@ -34,6 +34,10 @@ internal static class DiseasesEndpoints
         api.MapGet("/encounters/{encounterId}/diseases", ListAsync).RequireOperation(Operation.OrderConfirmView);
         api.MapPost("/diseases/{diseaseId}/versions", ChangeAsync).RequireOperation(Operation.OrderConfirm);
         api.MapGet("/diseases/{diseaseId}/versions", HistoryAsync).RequireOperation(Operation.OrderConfirmView);
+        // 取消・取消の前の読み・看護師と管理栄養士の今の病名の読み（15.5。#470）。
+        api.MapPost("/diseases/{diseaseId}/cancel", CancelAsync).RequireOperation(Operation.OrderConfirm);
+        api.MapGet("/diseases/{diseaseId}/cancellation-preview", PreviewAsync).RequireOperation(Operation.OrderConfirmView);
+        api.MapGet("/encounters/{encounterId}/diseases/current", CurrentAsync).RequireOperation(Operation.DiseaseReadView);
     }
 
     // ---- 共通 ----
@@ -527,14 +531,21 @@ internal static class DiseasesEndpoints
         }
 
         // 5. 患者の病名の勧告ロックの下で、前提の版を照らす。別の病名・別の患者の版なら取り違えの未遂。今の版でなければ 409（今の版の ID と番号だけ）。
+        // 取消した病名には版を足さない（15.5.4。DB のトリガーも拒む。今の版の読みより先に確かめる）。
         await store.LockPatientDiseasesAsync(disease.PatientId, ct);
+        if (await store.CancellationAsync(disease.Id, ct) is not null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("disease-cancelled", "この病名は取消されています。画面を開き直してください");
+        }
+
         var expectedRow = await store.VersionAsync(expected.Value.Value, ct);
         if (expectedRow is not null && (expectedRow.DiseaseId != disease.Id || expectedRow.PatientId != disease.PatientId))
         {
             return await ContextMismatchAsync(unitOfWork, denials, recorder, PatientId.From(disease.PatientId), DiseaseTarget(disease.Id));
         }
 
-        var current = await store.CurrentVersionOfDiseaseAsync(disease.Id, ct);
+        var current = await store.LatestVersionOfDiseaseAsync(disease.Id, ct);
         if (expectedRow is null || current.Id != expectedRow.Id)
         {
             await unitOfWork.RollbackAsync(ct);
@@ -762,6 +773,7 @@ internal static class DiseasesEndpoints
         var lastCorrected = await store.LastCorrectedVersionNumbersAsync(summary.PatientId.Value, ct);
         var staff = await StaffRefsAsync(staffDirectory, versions.Select(v => v.FinalizedBy), ct);
         var changedHere = await store.DiseasesChangedOnEncounterAsync(encounterId.Value, ct);
+        var cancelled = await CancelledViewsAsync(store, staffDirectory, summary.PatientId.Value, ct);
         await unitOfWork.CommitAsync(ct); // 閲覧の記録を書いてから患者の情報を返す（ADR-0012）
         return Results.Ok(new
         {
@@ -769,6 +781,7 @@ internal static class DiseasesEndpoints
             patientId = summary.PatientId,
             current = versions.Select(v => VersionView(v, contents[v.ContentId], masters, releases, staff, current, currentMasters, changedHere.Contains(v.DiseaseId),
                 (true, lastCorrected.TryGetValue(v.DiseaseId, out var n) ? n : null))).ToList(),
+            cancelled,
         });
     }
 
@@ -811,7 +824,8 @@ internal static class DiseasesEndpoints
         var releases = await ReleasesOfAsync(store, contents.Values, ct);
         var current = await store.CurrentReleaseAsync(ct);
         var currentMasters = current is null ? null : await store.CurrentMasterRowsAsync(current.Id, contents.Values, ct);
-        var staff = await StaffRefsAsync(staffDirectory, versions.Select(v => v.FinalizedBy), ct);
+        var cancellation = await store.CancellationAsync(disease.Id, ct);
+        var staff = await StaffRefsAsync(staffDirectory, versions.Select(v => v.FinalizedBy).Concat(cancellation is null ? [] : [cancellation.CancelledBy]), ct);
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new
         {
@@ -819,6 +833,7 @@ internal static class DiseasesEndpoints
             patientId = summary.PatientId,
             diseaseId = disease.Id,
             versions = versions.Select(v => VersionView(v, contents[v.ContentId], masters, releases, staff, current, currentMasters)).ToList(),
+            cancellation = cancellation is null ? null : CancellationView(cancellation, staff),
         });
     }
 }

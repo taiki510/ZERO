@@ -44,6 +44,11 @@ public static class OrdersPortability
     /// <summary>取り消した受付に生きている依頼（開いた下書き、または取り消していない確定した版）がある、の規則の符号（20.11 の (O)）。</summary>
     public const string NutritionRequestOnCancelledEncounterRule = "orders.nutrition_request_on_cancelled_encounter";
 
+    /// <summary>
+    /// 病名の取消（orders.disease_cancellation）を足した形の版（diseases.md 15.9、#470）。実装の時点の main の版16（#733）の次。古い版は取消なしとして入れる。
+    /// </summary>
+    public const int DiseaseCancellationSinceFormatVersion = 17;
+
     /// <summary>形の版7・8の書き出しには病名がない、の知らせの符号（16.6）。版6以下は <see cref="NotInExportRule"/> がこれを含む。</summary>
     public const string DiseaseNotInExportRule = "orders.disease_not_in_export";
 
@@ -218,6 +223,7 @@ internal sealed partial class OrdersPortableSection(
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
     [
         MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
+        DiseaseCancellationItem,
         LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
         LabRejection, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
     ];

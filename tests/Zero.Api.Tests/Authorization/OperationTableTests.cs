@@ -21,7 +21,7 @@ public sealed class OperationTableTests : AuthzTestBase
     {
         // 試験の表の写しが、要求の表の行数（34行。#87 で患者の検索・基本情報の閲覧の行を、#273 で継続管理の4行を足した。限定つきの欄を別の行に分けた分を含む）より減っていないこと。
         // 行を減らす変更は、この数も変える必要があり、レビューで目に入る。
-        Assert.Equal(35, Req701Table.Rows.Count);
+        Assert.Equal(36, Req701Table.Rows.Count); // #470 で「病名を見る」（disease.read）の行を足した
         Assert.Equal(Req701Table.Rows.Count, Req701Table.Rows.Select(r => r.Id).Distinct(StringComparer.Ordinal).Count());
     }
 
