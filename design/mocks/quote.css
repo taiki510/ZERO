@@ -1,0 +1,65 @@
+/*
+ * O欄への引用（#535、docs/specs/record-quotations.md 14節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（lab.css → visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。
+ */
+@import url("lab.css");
+
+/* ---------- O欄の区画の中の「引用した値」（QU-1）。医師の文の欄（.box）と分け、書き換えられない行として出す ---------- */
+/* O の欄の枠（.box）の中に、医師の文の欄（.o-text）と引用した値の並び（.quotes）を縦に並べる。
+   枠の高さは他の欄と同じ（V-02）で、枠ごとスクロールする（体験の設計 5.2 の X.記録の行「欄の中に印」）。件数は欄の見出しの行に出す */
+.box.o-box { display: flex; flex-direction: column; padding: 0; }
+.box.o-box .o-text { flex: 1 0 auto; min-height: calc(2 * 1.5em); padding: var(--zero-space-1) var(--zero-space-2); white-space: pre-wrap; }
+.field label .qcount { font-weight: var(--zero-font-weight-regular); margin-left: var(--zero-space-2); }
+.quotes { flex: none; border-top: var(--zero-border-width) solid var(--zero-color-border-strong); background: var(--zero-color-surface-muted); font-size: var(--zero-font-size-sub); line-height: var(--zero-line-height-dense); white-space: normal; }
+.quotes .qhead { display: flex; gap: var(--zero-space-2); align-items: baseline; padding: var(--zero-space-half) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.quotes .qhead b { white-space: nowrap; }
+.quotes .qhead .spacer { flex: 1; }
+.quotes ol { list-style: none; margin: 0; padding: 0; }
+/* 1つの引用は2行：1行目に値と［外す］、2行目に出所（種類の札・日時・記録した人） */
+.qrow { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 0 var(--zero-space-2); align-items: baseline; padding: var(--zero-space-half) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.qrow:last-child { border-bottom: 0; }
+/* 値：項目の名前と値は本文の色。値は等幅の数字。医師の文（.box の地）と見分けるため、行の地は surface-muted、左に「引用」の札 */
+.qrow .qv { white-space: nowrap; }
+.qrow .qv .n { font-weight: var(--zero-font-weight-bold); }
+.qrow .qv .num { font-family: var(--zero-font-mono); font-variant-numeric: tabular-nums; }
+.qrow .src { grid-column: 1 / -1; color: var(--zero-color-text-muted); min-width: 0; }
+.qrow .acts { display: flex; gap: var(--zero-space-1); }
+.qrow .acts button { min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); padding-top: 0; padding-bottom: 0; }
+.qrow .flags { grid-column: 1 / -1; display: flex; gap: var(--zero-space-2); flex-wrap: wrap; align-items: baseline; margin-top: var(--zero-space-half); }
+/* 出所の種類の札（QU-1）。「この受付の予診」は細い実線、「前の受付の予診」「検査結果」は太い実線で日付を札の中に入れる（今日の所見と読ませない） */
+.qtag { display: inline-block; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); padding: 0 var(--zero-space-1); background: var(--zero-color-surface); white-space: nowrap; }
+.qtag.other { border-width: var(--zero-border-width-strong); border-color: var(--zero-color-border-strong); font-weight: var(--zero-font-weight-bold); }
+/* 出所の状態の印（QU-5）。注意の形（2px の破線、茶の文字）。赤系は使わない（VD-2-3） */
+.qmark { border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); color: var(--zero-color-caution); background: var(--zero-color-caution-subtle); border-radius: var(--zero-radius-control); padding: 0 var(--zero-space-1); font-weight: var(--zero-font-weight-bold); }
+/* 検査結果の結び付けの取消（別の患者の結果だった可能性）：印の札でなく、行の上の囲み。言葉と形を予診の取消と分ける（QU-5、HZ-528） */
+.qwithdrawn-lab { grid-column: 1 / -1; border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); background: var(--zero-color-caution-subtle); border-radius: var(--zero-radius-control); padding: var(--zero-space-1) var(--zero-space-2); margin-bottom: var(--zero-space-1); color: var(--zero-color-text); }
+.qwithdrawn-lab b { color: var(--zero-color-caution); }
+/* 送っている間（QU-3）：値は候補の写しで、まだ記録に入っていない。破線の枠と文字で分ける */
+.qrow.sending { border: var(--zero-border-width) dashed var(--zero-color-border-strong); background: var(--zero-color-surface); }
+/* 確定の照らし直しで止まった行（QU-4）。行の左に太い線（形）と、印の文字 */
+.qrow.stopped { box-shadow: inset var(--zero-indicator-width) 0 0 var(--zero-color-caution-border); background: var(--zero-color-caution-subtle); }
+
+/* ---------- 参照の面の［O欄に引用］（QU-2） ---------- */
+.kv.q { grid-template-columns: max-content 1fr max-content; }
+.kv .done { font-size: var(--zero-font-size-sub); color: var(--zero-color-text-muted); white-space: nowrap; }
+.item .qact { grid-column: 1 / -1; display: flex; gap: var(--zero-space-2); align-items: baseline; justify-content: flex-end; }
+.item .qact .done { font-size: var(--zero-font-size-sub); color: var(--zero-color-text-muted); }
+details.prev-pi > summary { cursor: pointer; font-weight: var(--zero-font-weight-bold); }
+details.prev-pi > summary .sub { font-weight: var(--zero-font-weight-regular); }
+
+/* ---------- 状態の見本の並べ方（quote-states.html だけ） ---------- */
+.catalog { padding: var(--zero-space-4); display: grid; gap: var(--zero-space-4); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+.catalog > section { border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-panel); background: var(--zero-color-surface); padding: var(--zero-space-2) var(--zero-space-3); }
+.catalog h2 { font-size: var(--zero-font-size-heading-2); margin: 0 0 var(--zero-space-2); }
+.catalog h3 { font-size: var(--zero-font-size-heading-3); margin: var(--zero-space-3) 0 var(--zero-space-1); }
+.catalog .wide { grid-column: 1 / -1; }
+.catalog .finalized { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-1) var(--zero-space-2); }
+.catalog .finalized h5 { margin: var(--zero-space-1) 0 0; font-size: var(--zero-font-size-sub); }
+.catalog .finalized p { margin: 0 0 var(--zero-space-1); }
+.catalog .finalized .quotes { border-top: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); }
+
+/* 1920×1080（縦に4欄）では、O の欄に引用の並びの分の高さを足す（S・A・P は 1366×768 の4行より高いまま）。QU-1 */
+@media (min-width: 1600px) {
+  .soap-fields { grid-template-rows: 1fr 1.8fr 1fr 1fr; }
+}
