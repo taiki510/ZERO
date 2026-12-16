@@ -13,7 +13,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     // ---------- LV-4 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-2")]
     [Trait("Req", "REQ-604-4")]
     [Trait("Req", "CASE-01-R4")]
@@ -58,7 +57,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-2")]
     [Trait("Req", "REQ-701")]
     [InlineData("nurse")]
@@ -86,7 +84,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-2")]
     public async Task LV4_review_without_login_is_401_and_unknown_body_fields_are_400_and_nothing_is_written()
     {
@@ -114,7 +111,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     // ---------- LV-5 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-6")]
     [Trait("Req", "REQ-603-5")]
     public async Task LV5_a_correction_of_one_item_returns_a_reviewed_report_to_pending_corrected_for_the_ordering_and_the_previous_reviewer_and_keeps_the_previous_review()
@@ -165,7 +161,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-6")]
     public async Task LV5_a_correction_that_only_adds_an_item_also_returns_the_report_to_pending_corrected_and_a_re_report_with_no_value_change_does_not()
     {
@@ -194,7 +189,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     // ---------- LV-7 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-6")]
     [Trait("Hazard", "HZ-522")]
     public async Task LV7_a_review_with_the_result_ids_shown_before_a_correction_arrived_is_409_changed_since_view_and_nothing_is_written()
@@ -219,13 +213,13 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-6")]
     public async Task LV7_a_review_and_a_correction_sent_at_the_same_time_never_leave_a_reviewed_report_with_a_value_the_physician_did_not_see()
     {
+        // 用意は1回（医療機関の符号が固定なので、回ごとに作り直すと重なる）。回ごとに別の報告で競わせる
+        var v = await LvSetupAsync();
         for (var round = 0; round < 6; round++)
         {
-            var v = await LvSetupAsync();
             var accession = $"V7-RACE-{round}";
             var reportId = await LinkedReportAsync(v, accession);
             var shown = await CurrentResultIdsAsync(reportId);
@@ -249,7 +243,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     // ---------- LV-8（API）・失敗の場合 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-2")]
     [Trait("Hazard", "HZ-007")]
     public async Task LV8_reviewing_with_another_patients_id_is_409_context_mismatch_with_a_denied_audit_and_nothing_is_written_in_both_directions()
@@ -275,7 +268,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Req", "REQ-602-6")]
     public async Task LV8_reviewing_after_an_unlink_is_409_not_linked_and_with_the_old_link_no_after_relinking_is_409_link_conflict_and_nothing_is_written()
@@ -301,7 +293,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-1")]
     public async Task LV8_an_unknown_report_or_a_report_that_was_never_linked_cannot_be_reviewed()
     {
@@ -316,7 +307,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     // ---------- LV-12 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-2")]
     public async Task LV12_resending_the_same_request_id_returns_200_with_one_review_and_reusing_it_for_another_report_patient_or_result_set_is_409_request_id_reused()
     {
@@ -345,7 +335,6 @@ public sealed class Issue534ReviewAcceptanceTests : Issue534LabReviewTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-2")]
     public async Task LV12_double_submission_at_the_same_time_and_two_physicians_at_the_same_time_leave_exactly_one_review()
     {

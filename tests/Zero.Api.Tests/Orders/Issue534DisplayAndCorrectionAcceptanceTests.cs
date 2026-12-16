@@ -15,7 +15,6 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
     // ---------- LV-1 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-603-1")]
     public async Task LV1_series_are_keyed_by_source_item_code_and_unit_so_percent_and_mmol_per_mol_and_empty_unit_never_share_a_column()
     {
@@ -40,7 +39,6 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
     // ---------- LV-2・LV-20 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-603-3")]
     [Trait("Req", "REQ-603-6")]
     [Trait("Hazard", "HZ-529")]
@@ -90,8 +88,8 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
     };
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "CASE-01-S3")]
+    [Trait("Status", "Pending")] // 設定 orders.lab_review.highlight_after_days の置き場（設定の一覧への載せ方）が決まっていない（#534 の【相談】architect）
     [Trait("Req", "REQ-603-4")]
     public async Task LV3_responses_have_no_target_value_converted_value_or_difference_fields_and_no_setting_compares_lab_values_with_a_threshold()
     {
@@ -126,7 +124,6 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
     public static TheoryData<string> IdentityFields => new() { "orderRef", "patientNumber", "name", "kana", "birthDate", "sex", "collectedOn" };
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-603-5")]
     [Trait("Hazard", "HZ-522")]
     [Trait("Hazard", "HZ-001")]
@@ -136,9 +133,10 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
         var v = await LvSetupAsync();
         var reportId = await LinkedReportAsync(v, "V6-ID");
         var y = Yesterday(v.C);
+        var otherOrderRef = Guid.NewGuid().ToString(); // 報告の行すべてで同じ別の指示（行ごとに違えると、報告の中の食い違い report-inconsistent になる）
         string[] Changed(string hba1c) => field switch
         {
-            "orderRef" => TwoItems(v.C, "V6-ID", hba1c: hba1c).Select(r => r.Replace(v.C.O1, Guid.NewGuid().ToString(), StringComparison.Ordinal)).ToArray(),
+            "orderRef" => TwoItems(v.C, "V6-ID", hba1c: hba1c).Select(r => r.Replace(v.C.O1, otherOrderRef, StringComparison.Ordinal)).ToArray(),
             "patientNumber" => TwoItems(v.C, "V6-ID", hba1c: hba1c, number: v.C.N2),
             "name" => TwoItems(v.C, "V6-ID", hba1c: hba1c).Select(r => r.Replace("架空　太郎", "架空　次郎", StringComparison.Ordinal)).ToArray(),
             "kana" => TwoItems(v.C, "V6-ID", hba1c: hba1c).Select(r => r.Replace("カクウ　タロウ", "カクウ　ジロウ", StringComparison.Ordinal)).ToArray(),
@@ -161,7 +159,6 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-603-5")]
     [Trait("Hazard", "HZ-522")]
     public async Task LV6_a_correction_missing_an_item_is_report_item_missing_a_regressed_report_date_is_report_date_regressed_and_resending_an_older_revision_does_not_roll_back()
@@ -192,7 +189,6 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
     // ---------- LV-18 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-603-5")]
     [Trait("Hazard", "HZ-522")]
     public async Task LV18_a_blocked_correction_marks_a_reviewed_report_everywhere_keeps_its_values_and_state_notifies_the_reviewer_until_acked_and_the_mark_survives_the_ack()
@@ -237,7 +233,10 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
         AssertSuccess(await BlockedAckAsync(v.DoctorA, reportId, rejectionId, v.C.P1, ack));
         Assert.Equal(HttpStatusCode.OK, (await BlockedAckAsync(v.DoctorA, reportId, rejectionId, v.C.P1, ack)).StatusCode);
         Assert.Equal(1, (await ReviewRowsAsync(v.S.Tenant)).BlockedAcks);
-        Assert.Equal(1, await AuditCountAsync(v.S.Tenant, "lab_report.blocked_correction_acked"));
+        // 既読の成功は1件。上の患者違いの 409 は、同じ操作の denied として別に1件残る（設計 7.x の監査の表「拒否の記録（denied）：操作、職員、対象の ID」）
+        const string AckAuditSql = "SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = 'lab_report.blocked_correction_acked' AND outcome = @o";
+        Assert.Equal(1, await CountAsync(AckAuditSql, ("t", v.S.Tenant.Id), ("o", "succeeded")));
+        Assert.Equal(1, await CountAsync(AckAuditSql, ("t", v.S.Tenant.Id), ("o", "denied")));
         // 別の requestId で同じ知らせを既読にし直しても 200 で二重に書かない。同じ requestId を別の報告の知らせに使うと 409（6.10 の4。PR #854 の推奨）
         Assert.Equal(HttpStatusCode.OK, (await BlockedAckAsync(v.DoctorA, reportId, rejectionId, v.C.P1)).StatusCode);
         var siblingNotice = Assert.Single(Items(await PendingOkAsync(v.DoctorA), "blockedCorrectionNotices"), n => (string)n["reportId"]! == sibling);
@@ -261,7 +260,6 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-522")]
     public async Task LV18_after_unlinking_a_blocked_report_and_relinking_it_to_another_patient_the_mark_and_a_notice_follow_the_new_link()
@@ -287,7 +285,6 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
     // ---------- LV-13 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302")]
     public async Task LV13_the_record_history_lists_live_linked_reports_for_physician_nurse_and_dietitian_but_not_for_the_clerk_and_never_unlinked_ones()
     {
@@ -317,7 +314,6 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
     private static readonly int[] DaysAgo = [84, 56, 27]; // CASE-01 の D-84・D-56・D-27
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302")]
     [Trait("Req", "CASE-01-R4")]
     public async Task LV17_case01_scene4_P1_sees_three_hba1c_values_in_one_series_without_P1primes_value_and_reviewing_records_doctor_A_and_the_time()

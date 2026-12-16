@@ -23,7 +23,6 @@ public sealed class Issue534LabReviewOrderIndependenceTests : Issue534LabReviewT
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-2")]
     [Trait("Req", "REQ-604-6")]
     [Trait("Req", "REQ-604-7")]
@@ -40,6 +39,8 @@ public sealed class Issue534LabReviewOrderIndependenceTests : Issue534LabReviewT
         var y = Yesterday(v.C);
         var reports = new List<(string Accession, string ReportId, int Person)>();
         var shown = new Dictionary<string, string[]>(); // 報告 → 前に「画面が出した」値
+        // 受付番号 → 検査会社のファイルに書かれた患者（識別の欄）。結び付け直しで結び付けの患者が変わっても、検査会社のファイルの中身は変わらない
+        var filePerson = new Dictionary<string, int>(StringComparer.Ordinal);
         var serial = 0;
         var value = 0;
         try
@@ -47,10 +48,10 @@ public sealed class Issue534LabReviewOrderIndependenceTests : Issue534LabReviewT
             for (var step = 0; step < 36; step++)
             {
                 var op = reports.Count == 0 ? Op.ImportNew : Enum.GetValues<Op>()[random.Next(Enum.GetValues<Op>().Length)];
-                log.AppendLine(CultureInfo.InvariantCulture, $"{step}: {op}");
                 var before = await ReviewRowsAsync(v.S.Tenant);
                 var expectNoChange = false;
                 var pick = reports.Count == 0 ? default : reports[random.Next(reports.Count)];
+                log.AppendLine(CultureInfo.InvariantCulture, $"{step}: {op} {pick.Accession}");
                 var browser = random.Next(2) == 0 ? v.DoctorA : v.DoctorB;
                 switch (op)
                 {
@@ -62,21 +63,22 @@ public sealed class Issue534LabReviewOrderIndependenceTests : Issue534LabReviewT
                         var id = await ReportIdAsync(v.C, acc);
                         AssertSuccess(await LinkNoOrderAsync(v.C, id, person == 1 ? v.C.P1 : v.C.P2));
                         reports.Add((acc, id, person));
+                        filePerson[acc] = person;
                         break;
                     }
 
                     case Op.ImportCorrection:
-                        await ImportOkAsync(v.S.Clerk, Batch(TwoItems(v.C, pick.Accession, pick.Person, collected: y, reported: v.C.Today, viaOrder: false,
+                        await ImportOkAsync(v.S.Clerk, Batch(TwoItems(v.C, pick.Accession, filePerson[pick.Accession], collected: y, reported: v.C.Today, viaOrder: false,
                             hba1c: string.Create(CultureInfo.InvariantCulture, $"{8 + (++value % 50) / 10m:0.0}"))));
                         break;
                     case Op.ImportResendFirst: // 改訂1と同じ中身：取り込み済みで、今の値を戻さない
-                        await ImportOkAsync(v.S.Clerk, Batch(TwoItems(v.C, pick.Accession, pick.Person, collected: y, reported: y, viaOrder: false)));
+                        await ImportOkAsync(v.S.Clerk, Batch(TwoItems(v.C, pick.Accession, filePerson[pick.Accession], collected: y, reported: y, viaOrder: false)));
                         expectNoChange = true;
                         break;
                     case Op.ImportBlocked: // 患者番号を書いた訂正（識別の欄が変わる）
                     {
-                        var r = await ImportAsync(v.S.Clerk, Batch(TwoItems(v.C, pick.Accession, pick.Person, collected: y, reported: v.C.Today, viaOrder: false,
-                            number: pick.Person == 1 ? v.C.N2 : v.C.N1)));
+                        var r = await ImportAsync(v.S.Clerk, Batch(TwoItems(v.C, pick.Accession, filePerson[pick.Accession], collected: y, reported: v.C.Today, viaOrder: false,
+                            number: filePerson[pick.Accession] == 1 ? v.C.N2 : v.C.N1)));
                         Assert.Equal(HttpStatusCode.BadRequest, r.Status);
                         expectNoChange = true;
                         break;

@@ -16,7 +16,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     // ---------- LV-9 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-4")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-528")]
@@ -60,7 +59,10 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
         Assert.Equal(HttpStatusCode.OK, (await UnlinkAckAsync(v.DoctorB, reportId, 1, v.C.P1, ack)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await UnlinkAckAsync(v.DoctorB, reportId, 1, v.C.P1)).StatusCode);
         Assert.Equal(1, (await ReviewRowsAsync(v.S.Tenant)).UnlinkAcks);
-        Assert.Equal(1, await AuditCountAsync(v.S.Tenant, "lab_report.unlink_notice_acked"));
+        // 既読の成功は1件。上の患者違いの 409 は、同じ操作の denied として別に1件残る（設計の監査の表「拒否の記録（denied）：操作、職員、対象の ID」）
+        const string AckAuditSql = "SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = 'lab_report.unlink_notice_acked' AND outcome = @o";
+        Assert.Equal(1, await CountAsync(AckAuditSql, ("t", v.S.Tenant.Id), ("o", "succeeded")));
+        Assert.Equal(1, await CountAsync(AckAuditSql, ("t", v.S.Tenant.Id), ("o", "denied")));
         Assert.Empty(Items(await PendingOkAsync(v.DoctorB), "unlinkNotices"));
         Assert.Equal(0, (int)(await PendingCountOkAsync(v.DoctorB))["unlinkNotices"]!);
         // 同じ requestId を別の操作に使い回すと 409
@@ -72,7 +74,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-602-6")]
     [Trait("Hazard", "HZ-528")]
     public async Task LV9_relinking_to_another_patient_starts_unreviewed_for_the_new_reviewer_and_the_previous_review_does_not_count()
@@ -103,7 +104,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     // ---------- LV-10 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-1")]
     [Trait("Req", "REQ-604-6")]
     [Trait("Hazard", "HZ-527")]
@@ -137,7 +137,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-1")]
     [Trait("Hazard", "HZ-527")]
     public async Task LV10_a_report_whose_reviewer_lost_the_physician_role_is_reviewer_active_false_listed_first_counted_and_reviewable_by_another_physician()
@@ -164,7 +163,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-1")]
     [Trait("Req", "REQ-604-5")]
     public async Task LV10_order_is_urgent_flag_first_then_oldest_pending_since_and_total_and_urgent_counts_are_correct_beyond_the_limit()
@@ -188,7 +186,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     // ---------- LV-11 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-5")]
     public async Task LV11_pending_since_is_the_link_time_and_moves_to_the_correction_import_time_and_overdue_is_always_false_without_the_setting()
     {
@@ -213,7 +210,7 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
+    [Trait("Status", "Pending")] // 設定 orders.lab_review.highlight_after_days の置き場が決まっていない（#534 の【相談】architect）
     [Trait("Req", "REQ-604-5")]
     public async Task LV11_with_the_setting_7_a_report_becomes_overdue_on_day_7_and_not_on_day_6()
     {
@@ -237,7 +234,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     // ---------- LV-19・LV-22 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-1")]
     [Trait("Hazard", "HZ-010")]
     public async Task LV22_each_pending_row_and_notice_carries_the_identity_set_of_its_own_patient_P1_and_P1prime_with_same_kana_and_different_birth_dates()
@@ -292,7 +288,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     /// 自分の行の patientId の患者の今の値を持つことを見る。P1 は氏名の漢字を直して今の版をずらし、結び付けたときの版・届いた訂正の欄から取る誤りも落とす。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-1")]
     [Trait("Hazard", "HZ-010")]
     [Trait("Hazard", "HZ-522")]
@@ -353,7 +348,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-1")]
     [Trait("Hazard", "HZ-011")]
     public async Task LV19_another_tenants_reports_reviews_and_notices_never_appear_and_review_ack_and_reads_across_tenants_are_404()
@@ -403,7 +397,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     /// 本物の ID で、分離によって 404 になり、別の医療機関の既読の行が増えず、その医療機関の医師の知らせが消えないことを見る。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-1")]
     [Trait("Hazard", "HZ-011")]
     [Trait("Hazard", "HZ-522")]
@@ -463,7 +456,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-1")]
     [Trait("Hazard", "HZ-007")]
     public async Task LV19_the_detail_patient_id_is_the_current_live_link_patient_and_null_after_unlinking()

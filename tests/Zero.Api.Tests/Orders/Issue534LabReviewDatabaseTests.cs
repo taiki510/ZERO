@@ -73,7 +73,6 @@ public sealed class Issue534LabReviewDatabaseTests : Issue534LabReviewTestBase
     // ---------- LV-8 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-2")]
     [Trait("Hazard", "HZ-007")]
     public async Task LV8_db_rejects_a_review_whose_patient_or_report_differs_from_its_link_and_an_item_that_points_at_another_reports_value()
@@ -95,7 +94,6 @@ public sealed class Issue534LabReviewDatabaseTests : Issue534LabReviewTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-528")]
     public async Task LV8_db_rejects_a_review_on_an_unlinked_link_and_the_app_cannot_update_or_delete_reviews_items_or_acks()
@@ -130,7 +128,6 @@ public sealed class Issue534LabReviewDatabaseTests : Issue534LabReviewTestBase
         """;
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-603-5")]
     public async Task LV15_db_rejects_skipped_versions_a_version_2_without_a_correction_two_versions_from_one_correction_and_skipped_revision_numbers()
     {
