@@ -185,8 +185,10 @@ internal static partial class BackgroundEndpoints
         });
     }
 
-    private static Task<SectionEventRow?> HeadAsync(Deps d, PatientId patient, string section, CancellationToken ct) =>
-        d.Db.SectionEvents.AsNoTracking().Where(e => e.PatientId == patient && e.Section == section).OrderByDescending(e => e.StateVersion).FirstOrDefaultAsync(ct);
+    private static Task<SectionEventRow?> HeadAsync(Deps d, PatientId patient, string section, CancellationToken ct) => HeadAsync(d.Db, patient, section, ct);
+
+    private static Task<SectionEventRow?> HeadAsync(PatientsDbContext db, PatientId patient, string section, CancellationToken ct) =>
+        db.SectionEvents.AsNoTracking().Where(e => e.PatientId == patient && e.Section == section).OrderByDescending(e => e.StateVersion).FirstOrDefaultAsync(ct);
 
     private static SectionEventRow NextEvent(PatientId patient, string section, SectionEventRow? head, string kind, Guid? entryId, int after, string? source, StaffId staff) => new()
     {
@@ -206,13 +208,15 @@ internal static partial class BackgroundEndpoints
         }
     }
 
-    private static async Task<List<BackgroundEntryVersionRow>> VersionsOfAsync(Deps d, BackgroundEntryRow entry, CancellationToken ct)
+    private static Task<List<BackgroundEntryVersionRow>> VersionsOfAsync(Deps d, BackgroundEntryRow entry, CancellationToken ct) => VersionsOfAsync(d.Db, entry, ct);
+
+    private static async Task<List<BackgroundEntryVersionRow>> VersionsOfAsync(PatientsDbContext db, BackgroundEntryRow entry, CancellationToken ct)
     {
         IQueryable<BackgroundEntryVersionRow> q = entry.Section switch
         {
-            BackgroundSection.MedicalHistory => d.Db.MedicalHistoryVersions.AsNoTracking(),
-            BackgroundSection.OutsideMedication => d.Db.OutsideMedicationVersions.AsNoTracking(),
-            _ => d.Db.AllergyVersions.AsNoTracking(),
+            BackgroundSection.MedicalHistory => db.MedicalHistoryVersions.AsNoTracking(),
+            BackgroundSection.OutsideMedication => db.OutsideMedicationVersions.AsNoTracking(),
+            _ => db.AllergyVersions.AsNoTracking(),
         };
         return await q.Where(v => v.EntryId == entry.Id && v.PatientId == entry.PatientId).OrderBy(v => v.Version).ToListAsync(ct);
     }
@@ -281,48 +285,29 @@ internal static partial class BackgroundEndpoints
             return Problem(StatusCodes.Status409Conflict, "patient-mismatch", "開いている患者と、記録しようとした患者が違います");
         }
 
-        var staff = d.Staff;
-        if (await d.Db.BackgroundEntries.AsNoTracking().SingleOrDefaultAsync(e => e.RequestId == requestId.Value, ct) is { } existing)
+        var outcome = await CreateCoreAsync(d.Db, d.UnitOfWork, d.Recorder, id, section, requestId.Value, content, d.Staff, ct);
+        switch (outcome.Kind)
         {
-            return await SameCreateAsync(d, existing, id, section, content, staff, ct);
-        }
-
-        var head = await HeadAsync(d, id, section, ct);
-        var entry = new BackgroundEntryRow { Id = Guid.NewGuid(), PatientId = id, Section = section, RequestId = requestId.Value, CreatedBy = staff };
-        content.Id = Guid.NewGuid();
-        content.PatientId = id;
-        content.EntryId = entry.Id;
-        content.Version = 1;
-        content.RecordedBy = staff;
-        var ledger = NextEvent(id, section, head, SectionEventKind.EntryCreated, entry.Id, (head?.ActiveEntriesAfter ?? 0) + 1, null, staff);
-        d.Db.BackgroundEntries.Add(entry);
-        AddVersion(d.Db, content);
-        d.Db.SectionEvents.Add(ledger);
-        try
-        {
-            await d.Db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException ex) when (UniqueViolationTable(ex) is { } table)
-        {
-            await d.UnitOfWork.RollbackAsync(ct);
-            if (table == "background_entry:request_id")
+            case BackgroundCreateKind.Created:
             {
-                // 同じ requestId が同時に届いた：先の件を、送り直しと同じ扱いで返す。
-                await d.UnitOfWork.BeginAsync(ct);
-                var first = await d.Db.BackgroundEntries.AsNoTracking().SingleAsync(e => e.RequestId == requestId.Value, ct);
-                return await SameCreateAsync(d, first, id, section, content, staff, ct);
+                var meta = await EntryVersionMetaAsync(d, outcome.Version!, ct);
+                await d.UnitOfWork.CommitAsync(ct);
+                return Results.Json(WithState(meta, outcome.Ledger!), statusCode: StatusCodes.Status201Created);
             }
 
-            return RetryLedger;
-        }
+            case BackgroundCreateKind.Same:
+            {
+                var meta = await EntryVersionMetaAsync(d, outcome.Version!, ct);
+                await d.UnitOfWork.RollbackAsync(ct);
+                return Results.Ok(meta);
+            }
 
-        d.Recorder.Record(new AuditEvent(AuditAction.PatientBackgroundEntryCreated, AuditOutcome.Succeeded)
-        {
-            Patient = entry.PatientId, Target = new AuditTarget(AuditTargetType.BackgroundEntry, AuditTargetId.From(entry.Id)),
-        });
-        var meta = await EntryVersionMetaAsync(d, content, ct);
-        await d.UnitOfWork.CommitAsync(ct);
-        return Results.Json(WithState(meta, ledger), statusCode: StatusCodes.Status201Created);
+            case BackgroundCreateKind.Retry:
+                return RetryLedger;
+            default:
+                await d.UnitOfWork.RollbackAsync(ct);
+                return Problem(StatusCodes.Status409Conflict, "request-id-reused", "この記録は既に別の内容で受け付けています");
+        }
     }
 
     /// <summary>応答と同じ名前の付け方（camelCase）。辞書に移すときに、入れ子の項目（recordedBy）の名前が変わらないようにする。</summary>
@@ -334,21 +319,6 @@ internal static partial class BackgroundEndpoints
         dict["stateEventId"] = ledger.Id;
         dict["stateVersion"] = ledger.StateVersion;
         return dict;
-    }
-
-    /// <summary>同じ requestId の件がある：同じ職員・同じ患者・同じ分類・版1と同じ中身なら 200（今の版を返す）、違えば 409 request-id-reused（6.1節）。</summary>
-    private static async Task<IResult> SameCreateAsync(Deps d, BackgroundEntryRow existing, PatientId patient, string section, BackgroundEntryVersionRow content, StaffId staff, CancellationToken ct)
-    {
-        var versions = await VersionsOfAsync(d, existing, ct);
-        if (existing.PatientId == patient && existing.Section == section && existing.CreatedBy == staff && versions.Count > 0 && versions[0].SameContent(content))
-        {
-            var meta = await EntryVersionMetaAsync(d, versions[^1], ct);
-            await d.UnitOfWork.RollbackAsync(ct);
-            return Results.Ok(meta);
-        }
-
-        await d.UnitOfWork.RollbackAsync(ct);
-        return Problem(StatusCodes.Status409Conflict, "request-id-reused", "この記録は既に別の内容で受け付けています");
     }
 
     // ---- 6.2・6.3・6.5（件）・6.6 件を指す操作 ----

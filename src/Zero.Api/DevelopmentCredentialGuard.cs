@@ -20,7 +20,16 @@ internal static class DevelopmentCredentialGuard
     public const string LocalComposeEnvironment = "LocalCompose";
 
     /// <summary>deploy/compose.yaml の開発用DBのパスワード（管理用・所有者・実行用）。</summary>
-    internal static readonly string[] DevelopmentPasswords = ["zero_dev", "zero_owner_dev", "zero_app_dev"];
+    internal static readonly string[] DevelopmentPasswords = [AdminDevelopmentPassword, OwnerDevelopmentPassword, AppDevelopmentPassword];
+
+    /// <summary>管理用（スーパーユーザー）の開発用パスワード。行単位のセキュリティが効かないので、アプリの書き込みには使わせない。</summary>
+    internal const string AdminDevelopmentPassword = "zero_dev";
+
+    /// <summary>所有者（zero_owner）の開発用パスワード。</summary>
+    internal const string OwnerDevelopmentPassword = "zero_owner_dev";
+
+    /// <summary>実行用（zero_app_login）の開発用パスワード（#845 のレビュー R2：位置で取らず名前を付ける）。</summary>
+    internal const string AppDevelopmentPassword = "zero_app_dev";
 
     private static readonly string[] ConnectionStringNames = ["Zero", "ZeroMigration", "ZeroAdmin"];
 
