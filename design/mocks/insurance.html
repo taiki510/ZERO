@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：患者の基本情報の「保険・資格確認」の節（#90、insurance.md 13節）</title>
+<link rel="stylesheet" href="visual/components.css">
+<style>
+  /* この見本だけの配置。値はすべて tokens.css の変数から読む（visual/README.md）。 */
+  .ins-group { margin: 0 0 var(--zero-space-3); }
+  .ins-group > h3 { font-size: var(--zero-font-size-body); margin: 0 0 var(--zero-space-1); display: flex; gap: var(--zero-space-2); align-items: center; }
+  .ins-group > h3 .spacer { flex: 1; }
+  .ins-item { border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-control); padding: var(--zero-space-2) var(--zero-space-3); margin: 0 0 var(--zero-space-2); background: var(--zero-color-surface); }
+  .ins-item p { margin: 0 0 var(--zero-space-1); }
+  .ins-item .nums { font-weight: var(--zero-font-weight-bold); }
+  .ins-item.retracted { background: var(--zero-color-voided-subtle); }
+  .ins-item .acts { display: flex; gap: var(--zero-space-2); align-items: center; margin-top: var(--zero-space-2); }
+  .ins-item .acts .spacer { flex: 1; }
+  .pending { border-left: var(--zero-border-width-strong) solid var(--zero-color-caution-border); padding-left: var(--zero-space-2); margin: var(--zero-space-1) 0; }
+  .entry { border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-3); margin: 0 0 var(--zero-space-3); background: var(--zero-color-surface); }
+  .entry h3 { font-size: var(--zero-font-size-body); margin: 0 0 var(--zero-space-2); }
+  .entry .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--zero-space-2) var(--zero-space-3); }
+  .entry .grid .wide { grid-column: 1 / -1; }
+  .entry input { width: 100%; }
+  .entry fieldset { border: 0; padding: 0; margin: 0; }
+  .entry legend { font-weight: var(--zero-font-weight-bold); padding: 0; }
+  .entry .acts { display: flex; gap: var(--zero-space-3); align-items: center; margin-top: var(--zero-space-3); }
+  .entry .acts .spacer { flex: 1; }
+</style>
+</head>
+<body>
+<!--
+  #90（保険の記録）の画面の設計の見本。docs/specs/insurance.md 13節。
+  場面：D0 10:02、医事職員が受付の窓口で、患者（架空 春子）の資格確認書を見ながら、
+  ・主保険（国保）は 12/15 に番号の打ち間違いを直した（第2版。レセコンとの確かめ待ち）
+  ・公費を1件記録してある
+  ・別の患者のものだった主保険を取り消した（取消。レセコンとの確かめ待ち）
+  ・新しい公費を記録する入力の段を開いている
+  の状態。器は experience-design.md 5.4 の画面C（C.保険・資格確認）。値・氏名・番号はすべて架空（insurance.md 8.4節の作り方）。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:02 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">新しい患者を登録する</a></li>
+        <li><a href="#">訂正の確かめ待ち（2件）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#" aria-current="page">基本情報</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>基本情報：架空 春子（患者ID <span class="mono">0000101</span>）</h1>
+        <span class="spacer"></span>
+        <button>患者を探す画面に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="patient-grid">
+          <!-- 知らせ（あるときだけ。experience-design 5.4「知らせは見出しの行の直下」） -->
+          <div class="notice caution wide" role="status"><b>注意</b><span>保険の訂正・取消があります（2件）：レセコンの保険との食い違いを確かめてください。<button class="link">保険・資格確認の節に移る</button></span></div>
+          <section class="card today wide">
+            <h2>本日 2026/12/15</h2>
+            <table class="rows">
+              <thead><tr><th>予約</th><th>種類</th><th>担当</th><th>状態</th><th></th></tr></thead>
+              <tbody>
+                <tr><td>10:00</td><td>再診（糖尿病内科）</td><td>架空 一郎</td><td>予約</td><td><button class="primary">この予約で受け付ける</button></td></tr>
+              </tbody>
+            </table>
+          </section>
+          <section class="card">
+            <h2>患者の情報<span class="spacer"></span><button>住所・電話番号を変更する</button></h2>
+            <div class="kv">
+              <span>氏名</span><span>架空 春子（カクウ ハルコ）</span><span></span>
+              <span>生年月日</span><span>1958/03/14（満68歳）</span><span></span>
+              <span>性別</span><span>女</span><span></span>
+              <span>住所</span><span>架空県架空市見本町1-2-3</span><span></span>
+            </div>
+          </section>
+          <section class="card">
+            <h2>アレルギー・既往歴・他院の処方薬</h2>
+            <div class="allergy-line">アレルギー：あり　薬：架空抗菌薬K（発疹）</div>
+            <p>既往歴：未確認（記録がありません）</p>
+          </section>
+
+          <!-- ===== ここが #90 の節：C.保険・資格確認 ===== -->
+          <section class="card" id="insurance" aria-labelledby="ins-title">
+            <h2 id="ins-title">保険・資格確認<span class="sub">（10:02 時点）</span><span class="spacer"></span><button>履歴を表示</button></h2>
+
+            <div class="ins-group">
+              <h3>主保険（1件）<span class="spacer"></span><button>主保険を記録する</button></h3>
+              <div class="ins-item" id="ins-1">
+                <p class="nums"><span class="state plain">主保険</span>　保険者番号 <span class="mono">000001</span>・記号 カクウ１・番号 <span class="mono">1235</span>・枝番 <span class="mono">00</span>・本人</p>
+                <p>期間 <span class="mono">2026/04/01</span>〜（終了日の記録なし）　本日：<span class="state plain">期間内</span></p>
+                <p>資格確認：<span class="mono">2026/12/10</span> 電子資格確認（架空 事務子）</p>
+                <p><span class="state">訂正あり（第2版）</span> <span class="sub">2026/12/15 09:58 架空 事務子　理由：番号の打ち間違い</span></p>
+                <div class="pending">
+                  <p><b>レセコンとの確かめ待ち</b>：第2版の訂正（番号：<span class="mono">1234</span> → <span class="mono">1235</span>）</p>
+                  <button>食い違いを確かめたと記録する</button>
+                </div>
+                <div class="acts">
+                  <button>資格確認を記録する</button>
+                  <button>直す</button>
+                  <span class="spacer"></span>
+                  <button>取り消す</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="ins-group">
+              <h3>公費（1件）<span class="spacer"></span><button disabled>公費を記録する</button><span class="field-hint">入力中</span></h3>
+              <div class="ins-item">
+                <p class="nums"><span class="state plain">公費</span>　負担者番号 <span class="mono">54000004</span>・受給者番号 <span class="mono">0000001</span></p>
+                <p>期間 <span class="mono">2026/04/01</span>〜<span class="mono">2026/11/30</span>　本日：<span class="mark caution">期間外（終了日の後）</span></p>
+                <p>資格確認：記録なし</p>
+                <div class="acts">
+                  <button>資格確認を記録する</button>
+                  <button>直す</button>
+                  <span class="spacer"></span>
+                  <button>取り消す</button>
+                </div>
+              </div>
+
+              <!-- 作成の入力の段（公費）。押した［公費を記録する］の位置に開く -->
+              <form class="entry" aria-labelledby="entry-title">
+                <h3 id="entry-title">公費を記録する：架空 春子（患者ID <span class="mono">0000101</span>）</h3>
+                <div class="grid">
+                  <div class="stack"><label for="f-payer">公費負担者番号</label><input id="f-payer" class="mono" value="54000004"><span class="field-hint">8桁の数字</span></div>
+                  <div class="stack"><label for="f-recip">受給者番号（ないときは空）</label><input id="f-recip" class="mono" value="0000001"><span class="field-hint">7桁の数字</span></div>
+                  <div class="stack"><label for="f-from">開始日（任意）</label><input id="f-from" class="mono" value="2026/12/01"><span class="field-hint">例：2026/12/01</span></div>
+                  <div class="stack"><label for="f-to">終了日（任意）</label><input id="f-to" class="mono" value="2027/11/30"><span class="field-hint">例：2027/11/30</span></div>
+                  <fieldset class="wide">
+                    <legend><label><input type="checkbox" checked> あわせて資格確認を記録する</label></legend>
+                    <div class="row">
+                      <span>確かめた日</span><input class="mono" value="2026/12/15" aria-label="確かめた日" style="width: auto">
+                      <span>方法：</span>
+                      <label><input type="radio" name="m"> 電子資格確認</label>
+                      <label><input type="radio" name="m"> 資格確認書の提示</label>
+                      <label><input type="radio" name="m"> 被保険者証の提示</label>
+                      <label><input type="radio" name="m" checked> 受給者証の提示</label>
+                      <label><input type="radio" name="m"> その他</label>
+                    </div>
+                  </fieldset>
+                </div>
+                <div class="notice caution" role="alert"><b>注意</b><span>同じ番号の公費が既に記録されています（上の「負担者番号 54000004・受給者番号 0000001」）。記録していません。入力は残っています。新しい受給者証で期間だけが変わったときは、［やめる］を押し、その公費の［直す］で期間を直してください。</span></div>
+                <div class="acts">
+                  <button type="button">やめる</button>
+                  <span class="spacer"></span>
+                  <button type="button" class="primary">記録する</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="ins-group">
+              <h3>取り消した保険（レセコンとの確かめ待ち 1件）</h3>
+              <div class="ins-item retracted">
+                <p class="nums"><span class="state voided">取消</span> <span class="state plain">主保険</span>　保険者番号 <span class="mono">06000003</span>・記号 カクウ２・番号 <span class="mono">0042</span>・家族</p>
+                <p class="sub">取消：2026/12/15 09:50 架空 事務子　理由：別の患者の保険を記録した</p>
+                <div class="pending">
+                  <p><b>レセコンとの確かめ待ち</b>：取消</p>
+                  <button>食い違いを確かめたと記録する</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <h2>予約<span class="spacer"></span><button>予約を取る</button></h2>
+            <p class="sub">これからの予約：本日の1件だけ</p>
+          </section>
+          <section class="card">
+            <h2>同一人物の疑い<span class="spacer"></span><button>印を付ける</button></h2>
+            <p>いま付いている印：なし</p>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
