@@ -223,6 +223,14 @@
           "Zero.Modules.BillingLink": "[1.0.0, )"
         }
       },
+      "zero.syntheticdata": {
+        "type": "Project",
+        "dependencies": {
+          "Zero.Kernel": "[1.0.0, )",
+          "Zero.Modules.Audit": "[1.0.0, )",
+          "Zero.Modules.Patients": "[1.0.0, )"
+        }
+      },
       "EFCore.NamingConventions": {
         "type": "CentralTransitive",
         "requested": "[10.0.1, )",

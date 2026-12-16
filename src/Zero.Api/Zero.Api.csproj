@@ -18,6 +18,7 @@
     <ProjectReference Include="..\Modules\Zero.Modules.Orders\Zero.Modules.Orders.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Tenancy\Zero.Modules.Tenancy.csproj" />
     <ProjectReference Include="..\Zero.ReceiptSystem.Mock\Zero.ReceiptSystem.Mock.csproj" />
+    <ProjectReference Include="..\Zero.SyntheticData\Zero.SyntheticData.csproj" />
   </ItemGroup>
 
   <ItemGroup>

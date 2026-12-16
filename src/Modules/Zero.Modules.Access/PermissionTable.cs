@@ -68,6 +68,7 @@ internal static class PermissionTable
         new(Operation.DelegatedEntryLabOrder, Operation.DelegatedEntryLabOrderView, X, D, X, D, X),
         new(Operation.DelegatedEntryProcedure, Operation.DelegatedEntryProcedureView, X, D, X, D, X),
         new(Operation.OrderConfirm, Operation.OrderConfirmView, O, X, X, X, X),
+        new(Operation.DiseaseRead, Operation.DiseaseReadView, O, V, V, X, X), // 病名を見る（REQ-407。#470。看護師・管理栄養士は今の病名だけの口）
         new(Operation.NutritionRequestConfirm, Operation.NutritionRequestConfirmView, O, X, X, X, X),
         new(Operation.ProcedureExecutionRecord, Operation.ProcedureExecutionRecordView, O, O, X, X, X),
         new(Operation.VerbalOrderExecutionRecord, Operation.VerbalOrderExecutionRecordView, O, O, X, X, X),

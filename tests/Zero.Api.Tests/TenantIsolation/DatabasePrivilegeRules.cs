@@ -102,6 +102,9 @@ internal static class DatabasePrivilegeRules
             ["orders.disease_content"] = ["finalized", "retention"],
             ["orders.disease_content_modifier"] = ["finalized", "retention"],
             ["orders.disease_version"] = ["finalized", "retention"],
+            // 病名の取消（#470、docs/specs/diseases.md 15.3）。病名ごとに1行、追記だけ（誰がいつ何の理由で取り消したかを書き換えさせない）。
+            // 起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。
+            ["orders.disease_cancellation"] = ["finalized", "retention"],
 
             // 検査の指示（#532、docs/specs/lab-orders-and-nutrition-requests.md 5.1節、ADR-0042）。指示・中身・行・確定した版・取消は追記だけ（REQ-410 の3）。
             // 下書きは書き換えるが消させない。追記だけの5表は起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ。検査マスタ・セットの表は「その他」なので載せない。
