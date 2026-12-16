@@ -184,8 +184,9 @@ start_7d="$(pct_text "$usage_kv" seven_day_pct)"
 
 budget="${ZERO_PM_BUDGET_USD:-40}"
 cycle_timeout="${ZERO_PM_TIMEOUT:-3h}"
-model_args=()
-[[ -z "${ZERO_PM_MODEL:-}" ]] || model_args=(--model "$ZERO_PM_MODEL")
+# PMのモデルと考える深さ（オーナー判断 2026-12-16）。PMは周の数が多く、Opus では1周の費用が Sonnet の数倍になって週間枠を
+# 使い切るため、Sonnet の high にする。作業 VM の pm.env の古い値（ZERO_PM_MODEL）で変わらないよう、ここで決める
+model_args=(--model sonnet --effort high)
 runner="${ZERO_PM_RUNNER:-ヘッドレス（scripts/pm-cycle.sh）}"
 # 連続運転が前の周の書きかけを退避していたら、その場所をPMに知らせる（scripts/pm-loop.sh が設定する）。
 # PMへの指示に混ざるので、パスとして普通の文字だけのときに限る
@@ -220,7 +221,7 @@ zero_claude timeout --kill-after=5m "$cycle_timeout" \
   claude -p "$prompt" \
     --permission-mode auto \
     --permission-prompts none \
-    --effort medium "${model_args[@]}" \
+    "${model_args[@]}" \
     --max-budget-usd "$budget" \
     --output-format json </dev/null >"$out" 9>&- || status=$?
 unset ZERO_PM_CYCLE

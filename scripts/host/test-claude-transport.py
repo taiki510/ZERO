@@ -81,6 +81,55 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(args[-2:], ["--setting-sources", "user"])
         self.assertEqual((data, token, agent_id), ("試験\n", "dummy", "agent-id"))
 
+    def test_pm_cycle_receives_standing_documents(self):
+        fake = self.root / "claude"
+        fake.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "flag = '--append-system-prompt-file'\n"
+            "given = Path(sys.argv[sys.argv.index(flag) + 1]).read_text() if flag in sys.argv else None\n"
+            "print(json.dumps(given))\n"
+        )
+        docs = self.work / "docs/process"
+        docs.mkdir(parents=True)
+        (docs / "authority.md").write_text("決裁\n")
+        (docs / "workflow.md").write_text("流れ\n")
+        lessons = docs / "lessons.md"
+        lessons.write_text("# 記録\n\n## 全員\n\n共通\n\n## PM\n\n### 小見出し\n\n進行\n\n## 画面\n\n表示\n")
+        command = ("launch", "runtime", "5s", "-p", "/pm-cycle 実行方法=試験", "--model", "sonnet",
+                   "--effort", "high")
+
+        def given(*arguments):
+            out = self.run_transport(*arguments)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return json.loads(out.stdout)
+
+        self.assertIsNone(given(*command))
+        self.env["ZERO_PM_CYCLE"] = "1"
+        standing = given(*command)
+        for text in ("決裁", "流れ", "共通", "進行"):
+            self.assertIn(text, standing)
+        self.assertNotIn("表示", standing)
+        self.assertEqual(standing, given(*command))
+        self.assertIsNone(given("launch", "runtime", "5s", "-p", "担当の指示"))
+        # A document that cannot be trusted or read leaves the PM to read it itself.
+        outside = self.root / "outside.md"
+        outside.write_text("## PM\n外\n")
+        lessons.unlink()
+        self.assertIsNone(given(*command))
+        lessons.symlink_to(outside)
+        self.assertIsNone(given(*command))
+        lessons.unlink()
+        os.mkfifo(lessons)
+        self.assertIsNone(given(*command))
+        lessons.unlink()
+        lessons.write_text("## PM\n進行\n")
+        self.assertIn("進行", given(*command))
+        docs.rename(self.root / "process")
+        docs.symlink_to(self.root / "process")
+        self.assertIsNone(given(*command))
+
     def test_shell_carries_stdin_stdout_and_exit_status(self):
         out = self.run_transport("shell", 'cat; printf "%s" "$ZERO_PM_CYCLE"; exit 2', data=b"x")
         self.assertEqual((out.returncode, out.stdout), (2, b"x"))

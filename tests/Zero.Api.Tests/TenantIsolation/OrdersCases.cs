@@ -270,6 +270,54 @@ internal sealed class DiseaseHistoryCase : ITenantIsolationCase
         clientOfA.GetAsync($"/api/diseases/{Guid.NewGuid()}/versions?encounterId={Guid.NewGuid()}", ct);
 }
 
+// 病名の取消・取消の前の読み・看護師と管理栄養士の今の病名の読み（#470、diseases.md 15.5）。分離そのものの確かめは
+// Orders/Issue470DiseaseCancelAcceptanceTests.cs の DZ45_DZ46_another_clinics_ids_are_404_like_nonexistent_ids_… が行う。
+
+internal sealed class CancelDiseaseCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/diseases/{diseaseId}/cancel";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/diseases/{b.ResourceIds["disease"]}/cancel",
+            Body(b.ResourceIds["patient"], b.ResourceIds["encounter"], b.ResourceIds["diseaseVersion"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/diseases/{Guid.NewGuid()}/cancel", Body(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter, Guid version) => new
+    {
+        requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, versionId = version, cause = "mixup", reason = "架空の取消理由",
+    };
+}
+
+internal sealed class DiseaseCancellationPreviewCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/diseases/{diseaseId}/cancellation-preview";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/diseases/{b.ResourceIds["disease"]}/cancellation-preview?encounterId={b.ResourceIds["encounter"]}", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/diseases/{Guid.NewGuid()}/cancellation-preview?encounterId={Guid.NewGuid()}", ct);
+}
+
+internal sealed class CurrentDiseasesCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/diseases/current";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{b.ResourceIds["encounter"]}/diseases/current", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/diseases/current", ct);
+}
+
 // 検査の指示とセットのエンドポイント（#532、docs/specs/lab-orders-and-nutrition-requests.md 6節）の分離の事例。分離そのものの確かめ（別の医療機関の受付・指示・セットの ID が
 // 存在しない ID と同じ応答、一覧に出ない）は Orders/Issue532LabOrderAcceptanceTests.cs の ISO_ の試験が、DB の分離は Issue532LabOrderDatabaseTests.cs が確かめる。
 // ResourceIds のキー：encounter（Bの受付）、patient（Bの患者）、labOrder（Bの検査の指示）、labOrderVersion（Bの指示の版）、labSet（Bのセット）。

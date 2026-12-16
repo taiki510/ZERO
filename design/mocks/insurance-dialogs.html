@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：保険の訂正・取消・食い違いの確かめのダイアログと、確かめ待ちの一覧の保険の行（#90、insurance.md 13節）</title>
+<link rel="stylesheet" href="visual/components.css">
+<style>
+  /* この見本だけの配置。値はすべて tokens.css の変数から読む（visual/README.md）。 */
+  body { background: var(--zero-color-bg); }
+  .sheet { padding: var(--zero-space-4); display: grid; gap: var(--zero-space-4); }
+  .sheet > h1 { font-size: var(--zero-font-size-heading-1); margin: 0; }
+  .changed { font-weight: var(--zero-font-weight-bold); }
+  .reviews { background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-panel); padding: var(--zero-space-3); }
+  .reviews h2 { font-size: var(--zero-font-size-heading-1); margin: 0 0 var(--zero-space-2); }
+</style>
+</head>
+<body>
+<!--
+  #90 の画面の設計の見本（insurance.md 13.5〜13.7節）。値・氏名・番号はすべて架空。
+  1. 訂正の確かめ（K-I2）：前 → 後と、変わった項目の「変更」
+  2. 取消の確かめ（K-I3）：内容の全体と理由（必須）
+  3. 食い違いを確かめたと記録する（K-I4）
+  4. 画面G（訂正の確かめ待ち）の一覧に、保険の行が混ざった形
+-->
+<div class="sheet">
+<h1>1. 保険を訂正する（［訂正を確かめる］の後）</h1>
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d1">
+    <h2 id="d1" tabindex="-1">保険を訂正する</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+    <p>次の内容で主保険を訂正します。前の内容は履歴に残ります。訂正すると、レセコンとの確かめ待ちに載ります。</p>
+    <div class="dialog-body">
+      <table class="rows">
+        <thead><tr><th>項目</th><th>前（第1版）</th><th>後</th><th></th></tr></thead>
+        <tbody>
+          <tr><td>種類</td><td>主保険</td><td>主保険</td><td></td></tr>
+          <tr><td>保険者番号</td><td class="mono">000001</td><td class="mono">000001</td><td></td></tr>
+          <tr><td>記号</td><td>カクウ１</td><td>カクウ１</td><td></td></tr>
+          <tr><td>番号</td><td class="mono">1234</td><td class="mono changed">1235</td><td><span class="state">変更</span></td></tr>
+          <tr><td>枝番</td><td class="mono">00</td><td class="mono">00</td><td></td></tr>
+          <tr><td>本人・家族</td><td>本人</td><td>本人</td><td></td></tr>
+          <tr><td>開始日</td><td class="mono">2026/04/01</td><td class="mono">2026/04/01</td><td></td></tr>
+          <tr><td>終了日</td><td>記録なし</td><td>記録なし</td><td></td></tr>
+          <tr><td>理由</td><td></td><td>番号の打ち間違い</td><td></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">訂正する</button>
+    </div>
+  </div>
+</div>
+
+<h1>2. 保険を取り消す</h1>
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d2">
+    <h2 id="d2" tabindex="-1">保険を取り消す</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+    <p>次の保険を取り消します。取り消した保険は元に戻せません（履歴には残ります）。取り消すと、レセコンとの確かめ待ちに載ります。</p>
+    <div class="dialog-body">
+      <p><b>主保険</b>　保険者番号 <span class="mono">06000003</span>・記号 カクウ２・番号 <span class="mono">0042</span>・家族　期間 <span class="mono">2026/04/01</span>〜（終了日の記録なし）</p>
+      <p class="sub">記録：2026/12/15 09:40 架空 事務子（第1版）　資格確認：記録なし</p>
+      <p>本日の受付（10:00）があります。この保険を受付で選んでいるときは、取り消した後に受付の［保険と資格確認］で選び直してください。</p>
+      <div class="stack field-error">
+        <label for="reason">理由</label>
+        <textarea id="reason" rows="2" aria-invalid="true"></textarea>
+        <span class="field-hint">例：別の患者の保険を記録した／同じ保険を二重に記録した／資格を失った（終了日が分かったときは［直す］で終了日を入れます）</span>
+      </div>
+    </div>
+    <p class="cannot">取り消せない理由：理由を入れると［取り消す］を押せます。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>取り消す</button>
+    </div>
+  </div>
+</div>
+
+<h1>3. 食い違いを確かめたと記録する</h1>
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d3">
+    <h2 id="d3" tabindex="-1">食い違いを確かめたと記録する</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+    <p>レセコンの保険が次の内容に合っていることを確かめた、と記録します。記録すると、確かめ待ちの一覧から消えます。</p>
+    <div class="dialog-body">
+      <p><b>主保険の訂正（第2版）</b>　2026/12/15 09:58 架空 事務子　理由：番号の打ち間違い</p>
+      <table class="rows">
+        <thead><tr><th>項目</th><th>前（第1版）</th><th>後（第2版）</th></tr></thead>
+        <tbody>
+          <tr><td>番号</td><td class="mono">1234</td><td class="mono changed">1235</td></tr>
+        </tbody>
+      </table>
+      <p>第2版の内容：保険者番号 <span class="mono">000001</span>・記号 カクウ１・番号 <span class="mono">1235</span>・枝番 <span class="mono">00</span>・本人　期間 <span class="mono">2026/04/01</span>〜（終了日の記録なし）</p>
+    </div>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">記録する</button>
+    </div>
+  </div>
+</div>
+
+<h1>4. 画面G：訂正の確かめ待ち（保険の行が混ざった形）</h1>
+<section class="reviews" aria-labelledby="g">
+  <h2 id="g">訂正の確かめ待ち（3件）</h2>
+  <p><button>読み直す</button> <span class="sub">10:05 の時点</span></p>
+  <table class="rows">
+    <caption class="sub">行の患者IDを選ぶと、その患者を開きます。確かめの記録は、患者を開いてから行います。保険の番号は、患者を開くと見られます。</caption>
+    <thead><tr><th>訂正した日時</th><th>患者ID</th><th>氏名</th><th>カナ</th><th>生年月日</th><th>対象</th><th>訂正した項目</th><th>訂正した職員</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">2026/12/14 16:20</td><td><button class="link mono">0000233</button></td><td>架空 次郎</td><td>カクウ ジロウ</td><td class="mono">1970/05/02（満56歳）</td><td>基本情報</td><td>氏名・カナ</td><td>架空 事務子</td></tr>
+      <tr><td class="mono">2026/12/15 09:50</td><td><button class="link mono">0000101</button></td><td>架空 春子</td><td>カクウ ハルコ</td><td class="mono">1958/03/14（満68歳）</td><td>保険（主保険）</td><td><span class="state voided">取消</span></td><td>架空 事務子</td></tr>
+      <tr><td class="mono">2026/12/15 09:58</td><td><button class="link mono">0000101</button></td><td>架空 春子</td><td>カクウ ハルコ</td><td class="mono">1958/03/14（満68歳）</td><td>保険（主保険）</td><td>番号</td><td>架空 事務子</td></tr>
+    </tbody>
+  </table>
+</section>
+</div>
+</body>
+</html>

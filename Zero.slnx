@@ -6,6 +6,7 @@
     <Project Path="src/Zero.LabResultFiles/Zero.LabResultFiles.csproj" />
     <Project Path="src/Zero.ReceiptSystem.Mock/Zero.ReceiptSystem.Mock.csproj" />
     <Project Path="src/Zero.ReceiptSystem.Orca/Zero.ReceiptSystem.Orca.csproj" />
+    <Project Path="src/Zero.SyntheticData/Zero.SyntheticData.csproj" />
   </Folder>
   <Folder Name="/src/CareSupport/">
     <Project Path="src/CareSupport/Zero.CareSupport.Core/Zero.CareSupport.Core.csproj" />

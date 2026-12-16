@@ -16,7 +16,7 @@
 
    `/etc/zero/claude-workspace.json` には許す作業ディレクトリを実際の絶対パスで置く。例は `{"roots":["/home/zero/ZERO","/home/zero/ZERO-audit"]}`。監視役を移さない間はその作業コピーを省く。ここで動く Bash とフックは作業ユーザーの権限を使う。
 4. `~/.config/zero/claude-runtime.ssh` に実行環境ごとの SSH 設定を置く。各 `Host` に `HostName`、`User`、`IdentityFile`、`IdentitiesOnly yes`、`UserKnownHostsFile` を指定する。ホスト鍵は VM コンソールの記録と照合する。起動専用の鍵は後述の強制コマンドにだけ登録する。実行環境の別名を優先順に1行ずつ `~/.config/zero/claude-runtimes` に書く。設定ファイルと鍵は作業ユーザーのホームに置く。
-5. `pm.env` の `ZERO_PM_MODEL` に旧 PM の設定で確認したモデルを入れる。PM は `medium` で起動し、担当は役割定義・チケットのリスク・差分による既存の選び方を使う。監視役を移す場合は `ZERO_AUDIT_CLAUDE_RUNTIME` にその実行先の別名を指定し、`ZERO_AUDIT_EXTERNAL_WAKE` を外す。
+5. PM は Sonnet・`high` で起動する（`scripts/pm-cycle.sh` で決めている。2026-12-16 オーナー判断。`pm.env` に `ZERO_PM_MODEL` が残っていても使わない）。担当は役割定義・チケットのリスク・差分による既存の選び方を使う。監視役を移す場合は `ZERO_AUDIT_CLAUDE_RUNTIME` にその実行先の別名を指定し、`ZERO_AUDIT_EXTERNAL_WAKE` を外す。
 
 ## 実行 VM
 
@@ -25,7 +25,7 @@
 3. NFS は `vers=4.2,proto=tcp,nosuid,nodev` を指定し、作業 VM と同じ絶対パスにマウントする。実行ユーザーには、マウント先の親にディレクトリを通過する権限を付ける。作業コピーの所有者と実行ユーザーの UID は分ける。Claude Code が内部で起動する Git は、管理者所有のプロファイルに置く `git` の転送スクリプトから作業 VM で実行する。実行 VM の Git に `safe.directory` の例外は置かない。
    - Claude の一時ファイルのディレクトリに作業 VM 側から `.zero-shared` を置く。Claude Code は一時ディレクトリ `claude-<UID>` の所有者が実行ユーザーか確かめる。NFS で見える所有者と実行ユーザーの UID が異なる場合は、一時ファイル用の NFS だけを別パスにマウントし、`bindfs` の `force-user`・`force-group`・`mirror-only` で実行ユーザーに対応付けて、作業 VM と同じ絶対パスに見せる。両方のマウントを永続化し、`stat -c %u` が実行ユーザーの UID を返すことを確かめる。
    - 実行ユーザーの Claude 設定ディレクトリはローカルに保つ。共有する `shell-snapshots` と `session-env` は、両 VM で同じ絶対パスから参照できるようにする。
-   - レビュー済みの版から `CLAUDE.md`・`.claude/settings.json`・`.claude/agents/`・`.claude/skills/` を管理者の作業用ディレクトリに用意し、実行 VM で `sudo bash scripts/host/install-claude-profile.sh <レビュー済み作業コピー> <専用ユーザー> <共有一時ディレクトリ>` を実行する。管理者所有の設定を専用ユーザーの `~/.claude` に bind マウントする。権限、フック、役割、手順書はこのプロファイルから読む。作業コピーの設定は読み込まず、Claude Code のファイルツールも作業ディレクトリ内に制限する。プロファイルの設定・役割・手順書を変えるときは、レビュー後に各実行 VM のプロファイルを更新して疎通を確かめる。
+   - レビュー済みの版から `CLAUDE.md`・`.claude/settings.json`・`.claude/agents/`・`.claude/skills/` を管理者の作業用ディレクトリに用意し、実行 VM で `sudo bash scripts/host/install-claude-profile.sh <レビュー済み作業コピー> <専用ユーザー> <共有一時ディレクトリ>` を実行する。管理者所有の設定を専用ユーザーの `~/.claude` に bind マウントする。権限、フック、役割、手順書はこのプロファイルから読む。作業コピーの設定は読み込まず、Claude Code のファイルツールも作業ディレクトリ内に制限する。中継プログラムは、PM の周の起動のときだけ、作業コピーの `docs/process/authority.md`・`workflow.md`・`lessons.md`（「全員」「PM」の節）を1つにまとめ、Claude Code の `--append-system-prompt-file` で渡す。中身が同じ間は、前の周（1時間以内）のキャッシュから読まれ、毎周読み直すより安い。どれかを読めなければ渡さず、PM が自分で読む。プロファイルの設定・役割・手順書を変えるときは、レビュー後に各実行 VM のプロファイルを更新して疎通を確かめる。
 4. 実行ユーザーの `~/.config/zero/claude-workspace.ssh` に、作業 VM を `Host workspace` として登録する。それ専用に鍵を作り、作業 VM の受け側に登録する。作業 VM からの起動専用公開鍵は実行ユーザーの `authorized_keys` に次の形式で登録する。
 
    ```text

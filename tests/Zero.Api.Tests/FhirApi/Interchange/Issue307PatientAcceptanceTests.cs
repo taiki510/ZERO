@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Zero.SyntheticData;
 
 namespace Zero.Api.Tests.FhirApi.Interchange;
 
@@ -339,11 +340,11 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         var folder = await ExportFhirOkAsync(s.S.Tenant);
 
         var p1 = Resources(BundleOf(folder, s.P1.Id), "Patient").OrderBy(VersionIdOf).ToList();
-        Assert.Equal("100-0001", (string?)p1[0]["address"]![0]!["postalCode"]);
-        Assert.Equal("架空県架空市1-2-3", (string?)p1[0]["address"]![0]!["text"]);
-        Assert.Equal("060-0002", (string?)p1[1]["address"]![0]!["postalCode"]);
-        Assert.Equal("架空県架空市9-9-9", (string?)p1[1]["address"]![0]!["text"]);
-        Assert.Equal("00011112222", (string?)p1[2]["telecom"]![0]!["value"]); // 電話は区切りを除いた保存の形（patients.md 4.3、DB の CHECK）で書く
+        Assert.Equal(Hyphenated(SyntheticPatientCatalog.P1Postal), (string?)p1[0]["address"]![0]!["postalCode"]);
+        Assert.Equal(SyntheticPatientCatalog.P1Address, (string?)p1[0]["address"]![0]!["text"]);
+        Assert.Equal(Hyphenated(SyntheticPatientCatalog.P1ContactPostal), (string?)p1[1]["address"]![0]!["postalCode"]);
+        Assert.Equal(SyntheticPatientCatalog.P1ContactAddress, (string?)p1[1]["address"]![0]!["text"]);
+        Assert.Equal(SyntheticPatientCatalog.P1ContactPhoneStored, (string?)p1[2]["telecom"]![0]!["value"]); // 電話は区切りを除いた保存の形（patients.md 4.3、DB の CHECK）で書く
         Assert.Equal("phone", (string?)p1[2]["telecom"]![0]!["system"]);
         Assert.Null(p1[2]["telecom"]![0]!["use"]); // ZERO は用途を持たない（5.1）
 
@@ -353,13 +354,18 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         Assert.Null(p2["telecom"]);
         // 郵便番号だけの患者は postalCode だけの address を1つ
         var p3 = Resources(BundleOf(folder, s.P3.Id), "Patient").Single();
-        Assert.Equal("060-0001", (string?)Assert.Single(p3["address"]!.AsArray())!["postalCode"]);
+        Assert.Equal(Hyphenated(SyntheticPatientCatalog.P3Postal), (string?)Assert.Single(p3["address"]!.AsArray())!["postalCode"]);
         Assert.Null(p3["address"]![0]!["text"]);
 
         // 読み直しはハイフンを除いた7桁に戻す（保存の形）
         var read = ReadOk(RawBundle(folder, s.P1.Id));
-        Assert.Equal(["1000001", "0600002", "0600002"], InterchangeReflection.List(read.Patient!, "Versions").Select(v => InterchangeReflection.Str(v, "PostalCode7")));
+        Assert.Equal(
+            [SyntheticPatientCatalog.P1Postal, SyntheticPatientCatalog.P1ContactPostal, SyntheticPatientCatalog.P1ContactPostal],
+            InterchangeReflection.List(read.Patient!, "Versions").Select(v => InterchangeReflection.Str(v, "PostalCode7")));
     }
+
+    /// <summary>7桁の郵便番号を「3桁-4桁」にする（FHIR の書式）。</summary>
+    private static string Hyphenated(string postal7) => $"{postal7[..3]}-{postal7[3..]}";
 
     [Theory]
     [Trait("Req", "T-P5")]
@@ -384,8 +390,8 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         var folder = await ExportFhirOkAsync(s.S.Tenant);
         var raw = RawBundle(folder, s.P1.Id);
         var patients = Resources(BundleOf(folder, s.P1.Id), "Patient").OrderBy(VersionIdOf).ToList();
-        string[] names = ["架空　太郎", "架空　太郎", "架空　太郎　次郎"];
-        string[] kanas = ["カクウ　タロウ", "カクウ　タロウ", "カクウ　タロウ　ジロウ"];
+        string[] names = [SyntheticPatientCatalog.P1Name, SyntheticPatientCatalog.P1Name, SyntheticPatientCatalog.P1CorrectedName];
+        string[] kanas = [SyntheticPatientCatalog.P1Kana, SyntheticPatientCatalog.P1Kana, SyntheticPatientCatalog.P1CorrectedKana];
         for (var i = 0; i < 3; i++)
         {
             var name = patients[i]["name"]![0]!;
@@ -403,13 +409,13 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
             Assert.Null(kana["given"]);
         }
 
-        Assert.DoesNotContain("架空 太郎", raw, StringComparison.Ordinal); // 半角空白の形が混ざっていない
+        Assert.DoesNotContain(SyntheticPatientCatalog.P1Name.Replace('　', ' '), raw, StringComparison.Ordinal); // 半角空白の形が混ざっていない
         Assert.DoesNotContain("name_kana_key", raw, StringComparison.Ordinal);
 
         // 英字・空白なし・中黒と長音の氏名も、保存された文字列のまま
-        Assert.Equal("Smith　John", (string?)Resources(BundleOf(folder, s.P2.Id), "Patient").Single()["name"]![0]!["text"]); // 登録で語の間の空白は全角1つになる（保存の形）
-        Assert.Equal("架空花子", (string?)Resources(BundleOf(folder, s.P3.Id), "Patient").Single()["name"]![0]!["text"]);
-        Assert.Equal("カクウ・ルーシー", (string?)Resources(BundleOf(folder, s.P4.Id), "Patient").Single()["name"]![1]!["text"]);
+        Assert.Equal(SyntheticPatientCatalog.P2NameStored, (string?)Resources(BundleOf(folder, s.P2.Id), "Patient").Single()["name"]![0]!["text"]); // 登録で語の間の空白は全角1つになる（保存の形）
+        Assert.Equal(SyntheticPatientCatalog.P3Name, (string?)Resources(BundleOf(folder, s.P3.Id), "Patient").Single()["name"]![0]!["text"]);
+        Assert.Equal(SyntheticPatientCatalog.P4Kana, (string?)Resources(BundleOf(folder, s.P4.Id), "Patient").Single()["name"]![1]!["text"]);
 
         // 読み直しは保存の形と完全に一致する文字列を戻し、分け目は null のまま
         var read = ReadOk(raw);
@@ -426,7 +432,7 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
         var s = await SeedScenarioAsync(await SetUpReceptionAsync());
         var raw = RawBundle(await ExportFhirOkAsync(s.S.Tenant), s.P1.Id);
         // 書き出しが誤って半角で出したら、読み直しで全角に戻して一致に見せず、拒む（8節）
-        AssertRejected(Tamper(raw, b => b["entry"]![4]!["resource"]!["name"]![0]!["text"] = "架空 太郎 次郎"), "name", "架空 太郎 次郎");
+        AssertRejected(Tamper(raw, b => b["entry"]![4]!["resource"]!["name"]![0]!["text"] = SyntheticPatientCatalog.P1CorrectedName.Replace('　', ' ')), "name", SyntheticPatientCatalog.P1CorrectedName.Replace('　', ' '));
     }
 
     /// <summary>
@@ -435,8 +441,10 @@ public sealed class Issue307PatientAcceptanceTests : Issue307InterchangeTestBase
     /// </summary>
     [Theory]
     [Trait("Req", "T-P6")]
-    [InlineData("架空　太郎　次郎", "カクウ　タロウ　ジロウ", "架空　太郎", "次郎", "カクウ　タロウ", "ジロウ")]
-    [InlineData("Smith　John", "スミス　ジョン", "Smith", "John", "スミス", "ジョン")] // 保存の形（語の間は全角空白1つ）で登録する
+    [InlineData(SyntheticPatientCatalog.P1CorrectedName, SyntheticPatientCatalog.P1CorrectedKana, SyntheticPatientCatalog.P1CorrectedFamily, SyntheticPatientCatalog.P1CorrectedGiven,
+        SyntheticPatientCatalog.P1CorrectedKanaFamily, SyntheticPatientCatalog.P1CorrectedKanaGiven)]
+    [InlineData(SyntheticPatientCatalog.P2NameStored, SyntheticPatientCatalog.P2Kana, SyntheticPatientCatalog.P2Family, SyntheticPatientCatalog.P2Given,
+        SyntheticPatientCatalog.P2KanaFamily, SyntheticPatientCatalog.P2KanaGiven)] // 保存の形（語の間は全角空白1つ）で登録する
     public async Task AC5_T_P6_names_with_parts_put_family_and_given_in_place_without_swapping(
         string name, string kana, string family, string given, string kanaFamily, string kanaGiven)
     {
