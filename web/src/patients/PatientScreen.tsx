@@ -56,6 +56,10 @@ type Props = {
   onOpenHistory?: () => void
   /** 節K1（アレルギー）・節K2（既往歴・他院の処方薬）。docs/specs/patient-background.md 13.4・13.5節。 */
   background?: ReactNode
+  /** 節I（保険・資格確認。docs/specs/insurance.md 13.4節）。「C.保険・資格確認」の区画として基本情報の後に置く。 */
+  insurance?: ReactNode
+  /** 画面Cの保険の知らせ（13.4節）。見出しの行の直下に、あるときだけ出す。 */
+  insuranceNotice?: ReactNode
 }
 
 type Mode = 'view' | 'contact' | 'identity'
@@ -80,7 +84,7 @@ function fieldValue(d: Demographics, field: string): string {
 const PERM_APPOINTMENT_VIEW = 'appointment.manage.view'
 const PERM_APPOINTMENT_NUTRITION_VIEW = 'appointment.manage.nutrition.view'
 
-export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, onShowEncounter, onSearch, onOpenHistory, background }: Props) {
+export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, onShowEncounter, onSearch, onOpenHistory, background, insurance, insuranceNotice }: Props) {
   const canViewAll = useHasPermission(PERM_APPOINTMENT_VIEW)
   const canViewNutrition = useHasPermission(PERM_APPOINTMENT_NUTRITION_VIEW)
   const canViewAppointments = canViewAll || canViewNutrition
@@ -151,6 +155,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
       <h1 id="patient-title" ref={headingRef} tabIndex={-1}>
         基本情報：{detail.name}（患者ID <PatientNumber value={detail.patientNumber} />）
       </h1>
+      {insuranceNotice}
       {onOpenHistory !== undefined && (
         <p>
           <button type="button" onClick={onOpenHistory}>
@@ -309,6 +314,8 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
           />
         )}
       </section>
+
+      {insurance}
 
       {canViewAppointments && (
         <PatientAppointmentsSection

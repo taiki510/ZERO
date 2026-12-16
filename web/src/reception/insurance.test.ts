@@ -38,17 +38,18 @@ describe('資格確認のまとめ（REQ-104 の2）', () => {
 })
 
 describe('保険の名前（#657 の画面の確認の必須 M2）', () => {
-  it('M2：期間は YYYY/MM/DD〜YYYY/MM/DD、片方だけならその側だけ、どちらもなければ「期間の記録なし」', () => {
+  // #90 で insurance.md 13.3節（全画面で1つの書き方）に合わせた：片方だけのときは、記録のない側を空にせず「（…の記録なし）」と書く。
+  it('M2：期間は YYYY/MM/DD〜YYYY/MM/DD、片方だけなら記録のない側を「（…の記録なし）」と書き、どちらもなければ「期間の記録なし」（13.3節）', () => {
     expect(periodText('2026-04-01', '2026-11-30')).toBe('期間 2026/04/01〜2026/11/30')
-    expect(periodText('2026-04-01', null)).toBe('期間 2026/04/01〜')
-    expect(periodText(null, '2026-11-30')).toBe('期間 〜2026/11/30')
+    expect(periodText('2026-04-01', null)).toBe('期間 2026/04/01〜（終了日の記録なし）')
+    expect(periodText(null, '2026-11-30')).toBe('期間 （開始日の記録なし）〜2026/11/30')
     expect(periodText(null, null)).toBe('期間の記録なし')
   })
 
   it('M2：主保険は保険者番号・記号・番号・枝番・本人／家族・期間、公費は負担者番号・受給者番号・期間を名前に入れる', () => {
     expect(
       insuranceLabel('medical', { insurerNumber: '06139998', insuredSymbol: 'カクウ１', insuredNumber: '1001', insuredBranch: null, insuredRelationship: 'dependent', validFrom: null, validTo: '2027-03-31' }),
-    ).toBe('主保険 保険者番号 06139998・記号 カクウ１・番号 1001・家族・期間 〜2027/03/31')
+    ).toBe('主保険 保険者番号 06139998・記号 カクウ１・番号 1001・家族・期間 （開始日の記録なし）〜2027/03/31')
     expect(insuranceLabel('public_expense', { payerNumber: '54139990', recipientNumber: '1234566', validFrom: null, validTo: null })).toBe(
       '公費 負担者番号 54139990・受給者番号 1234566・期間の記録なし',
     )
