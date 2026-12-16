@@ -165,6 +165,9 @@ public sealed class SyntheticPatientsDatabaseTests : PatientsTestBase
     [Theory]
     [InlineData("Host=127.0.0.1;Port=1;Username=zero_app_login;Password=Kakuu-Prod-Pass-01")]
     [InlineData("Host=127.0.0.1;Port=1;Username=zero_app_login")]
+    [InlineData("Host=127.0.0.1;Port=1;Username=zero;Password=zero_dev")] // 管理用（スーパーユーザー）の開発用パスワード：行単位のセキュリティが効かないので通さない（#845 のレビュー R2）
+    [InlineData("Host=127.0.0.1;Port=1;Username=zero_owner;Password=zero_owner_dev")] // 所有者：実行用の役割ではない
+    [InlineData("Host=127.0.0.1;Port=1;Username=zero_app_login;Password=zero_dev")] // 役割は実行用でも、パスワードが別の開発用の値
     [Trait("Req", "#91-AC5")]
     public async Task Issue91_AC5_T15_both_commands_stop_when_the_write_connection_is_not_a_development_one_even_if_the_owner_connection_is(string app)
     {

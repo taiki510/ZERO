@@ -73,6 +73,54 @@ public sealed class SyntheticDataStructureTests
 
     [Fact]
     [Trait("Req", "#91-AC4")]
+    public void Issue91_AC4_SD2_only_patients_and_the_generator_reference_the_insurance_and_allergy_write_ports()
+    {
+        foreach (var port in new[] { typeof(IPatientInsuranceRecorder), typeof(IPatientAllergyRecorder) })
+        {
+            var offenders = new List<string>();
+            var referencing = new List<string>();
+            foreach (var assembly in ProductAssemblies())
+            {
+                var name = assembly.GetName().Name!;
+                foreach (var type in TypesOf(assembly).Where(t => t != port))
+                {
+                    if (!References(type, port))
+                    {
+                        continue;
+                    }
+
+                    referencing.Add(name);
+                    if (!MayReferenceRegistrar.Contains(name, StringComparer.Ordinal))
+                    {
+                        offenders.Add($"{name}: {type.FullName}");
+                    }
+                }
+            }
+
+            Assert.True(offenders.Count == 0, $"{port.Name} を参照してはいけない製品のアセンブリ：" + string.Join(", ", offenders));
+            Assert.Contains("Zero.Modules.Patients", referencing); // 走査が空振りしていない（実装が自分の口を参照している）
+            Assert.Contains("Zero.SyntheticData", referencing);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "#91-AC4")]
+    public void Issue91_AC4_SD2_the_allergy_port_has_no_read_method_and_returns_no_content()
+    {
+        // patient-background.md 12節：職種を照らさずにアレルギーを返す公開メソッドを作らない。口は書き込みの1つだけで、結果は原因・症状を持たない。
+        var methods = typeof(IPatientAllergyRecorder).GetMethods();
+        Assert.Equal(["CreateAsync"], methods.Select(m => m.Name).ToArray());
+        var members = typeof(PatientAllergyCreateResult).GetProperties().Select(p => p.Name).ToList();
+        Assert.DoesNotContain("Cause", members);
+        Assert.DoesNotContain("Symptom", members);
+        Assert.Equal(["RecordAsync"], typeof(IPatientInsuranceRecorder).GetMethods().Select(m => m.Name).ToArray());
+        var insuranceMembers = typeof(PatientInsuranceRecordResult).GetProperties().Select(p => p.Name).ToList();
+        Assert.DoesNotContain("InsurerNumber", insuranceMembers);
+        Assert.DoesNotContain("InsuredNumber", insuranceMembers);
+    }
+
+    [Fact]
+    [Trait("Req", "#91-AC4")]
     public void Issue91_AC4_T11_a_scan_of_the_whole_product_finds_a_planted_reference_in_the_test_assembly()
     {
         // 走査の確かめ（壊して確かめる代わり）：この試験の部品がポートを参照していれば、走査は見つける。

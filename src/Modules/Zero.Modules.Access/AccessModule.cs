@@ -265,8 +265,9 @@ public static class AccessModule
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         await unitOfWork.BeginAsync(cancellationToken);
         var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
-        var rows = await db.Staff.AsNoTracking()
-            .Join(db.Users.AsNoTracking(), s => s.UserId, u => u.Id, (s, u) => new { u.LoginId, UserId = u.Id, StaffId = s.Id })
+        // 医療機関の絞り込みを、行単位のセキュリティだけに任せず、明示する（#845 のレビュー セキュリティ R2）。
+        var rows = await db.Staff.AsNoTracking().Where(s => s.TenantId == tenant)
+            .Join(db.Users.AsNoTracking().Where(u => u.TenantId == tenant), s => s.UserId, u => u.Id, (s, u) => new { u.LoginId, UserId = u.Id, StaffId = s.Id })
             .ToListAsync(cancellationToken);
         await unitOfWork.CommitAsync(cancellationToken);
         var row = rows.FirstOrDefault(r => string.Equals(r.LoginId.ToString(), loginId, StringComparison.Ordinal));
