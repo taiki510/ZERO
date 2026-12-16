@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：次回の目安から予約を作る（#539）</title>
+<link rel="stylesheet" href="nv.css">
+</head>
+<body>
+<!--
+  docs/specs/next-visit-guide.md 14.5 の見本。画面C（患者の基本情報）の「予約」の節の、画面AP3「予約を作る」の段（docs/specs/appointments.md 13.5）に、
+  「次回の目安から」の枠と［目安の日を入れる］を足したもの。
+  場面：CASE-01 の場面11（D0 = 2026/12/12 11:41、医事職員Aが受付一覧で 09:55 の受付を選び［次の予約を取る］を押した直後。K-09 の2手目の後）。
+  患者を開く共通の口（#224）を通って画面C が開き、段は開いた状態で始まる。この患者には「同じ読みの患者あり」の印があるので、本人の確かめの欄が出る（13.5 のまま）。
+  下の「送った後」は、［予約する］の後に段の上に残す知らせ（13.5）に、目安の読み直しを並べたもの。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（11:41 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">次回の目安・予約なし</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#" aria-current="page">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#">会計連携</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>基本情報：架空 春子（患者ID <span class="mono">0000101</span>）</h1>
+        <span class="spacer"></span>
+        <button>患者を探す画面に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="list-wrap">
+          <section class="panel-box" aria-labelledby="ap3">
+            <h3 id="ap3">予約を作る　対象：患者ID <span class="mono">0000101</span>　架空 春子（カクウ ハルコ）1958/03/14（満68歳）　女</h3>
+            <!-- 次回の目安から開いたときだけ出す枠。目安の受付の患者を、段の対象と並べて出す（14.5） -->
+            <div class="nv-source" role="group" aria-label="次回の目安から">
+              <div><b>次回の目安から：</b>12/12 09:55 の受付（糖尿病内科　担当 架空 一郎）　目安の患者：患者ID <b class="mono">0000101</b> 架空 春子</div>
+              <div>4週後 → <b class="mono">2027/01/09</b>（土）　メモ：次回 HbA1c、栄養指導の後に診察　　次回の検査あり：1件</div>
+              <div><span class="nv-k">次の予約：</span><span class="mono">2026/12/26</span>（土）10:00　栄養指導（予約済み）</div>
+            </div>
+            <div class="notice caution"><b>注意</b> 同じ読みの患者がいます。電話のときは、相手に生年月日を言ってもらい、入れてください。
+              <div class="appt"><div class="row"><span class="lbl">聞いた生年月日*</span><input class="date" value="19580314"> → 1958/03/14（満68歳）この患者と合っています</div></div>
+            </div>
+            <div class="appt">
+              <div class="row"><span class="lbl">予約の日*</span><input class="date is-focus" value=""><button>2027/01/09（土）を入れる</button><span class="field-hint">次回の目安の日</span></div>
+              <div class="row"><span class="lbl">開始*</span><input class="short" placeholder="10:00"><span>長さ*（分）</span><input class="short"><span class="field-hint">5〜480（分）</span></div>
+              <div class="row"><span class="lbl">診療科*</span><label class="choice"><input type="radio" name="d"> 内科</label><label class="choice"><input type="radio" name="d" checked> 糖尿病内科</label>　<span>担当医</span><select><option>架空 一郎</option></select><span class="field-hint">診療科と担当医は、もとの受付から</span></div>
+              <div class="row"><span class="lbl">種類*</span><label class="choice"><input type="radio" name="k"> 診察</label><label class="choice"><input type="radio" name="k"> 検査のみ</label><label class="choice"><input type="radio" name="k"> 栄養指導</label></div>
+              <div class="row"><span class="lbl">メモ</span><input class="memo"><span class="field-hint">500文字まで</span></div>
+              <div class="acts"><button>やめる</button><span class="spacer"></span><button class="primary">予約する</button></div>
+            </div>
+          </section>
+
+          <h2 class="sub nv-gap">送った後（段を閉じ、節の上に残す知らせ）</h2>
+          <div class="notice success" role="status"><b>完了</b> 予約しました：2027/01/09（土）10:00〜10:15　糖尿病内科　担当 架空 一郎　診察<br>
+            予約した患者：患者ID <b class="mono">0000101</b> 架空 春子（カクウ ハルコ）1958/03/14（満68歳）女　［同じ読みの患者あり］
+            <table class="nv-pair">
+              <tr><th>次回の目安（11:42 時点）</th><td>4週後 → <b class="mono">2027/01/09</b>（土）</td><td>12/12 09:55 の受付</td></tr>
+              <tr><th>この予約</th><td><b class="mono">2027/01/09</b>（土）10:00</td><td>診察</td></tr>
+            </table>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
