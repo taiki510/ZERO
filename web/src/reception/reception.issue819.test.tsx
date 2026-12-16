@@ -240,6 +240,68 @@ describe('#819 受入条件（器の見た目の決まり）・#775 の1：状�
     expect(['caution', 'neutral', 'identity', 'allergy']).not.toContain(kind)
   })
 
+  // 臨床安全の実装前の確かめ（PR #844）の必須1。取消でない行の値の分かれ目は、verified・none・not_verified・incomplete と null の5つ。
+  // null になるのは、応答の eligibility が null のとき、欠けているとき、知らない値のとき（parseEligibility が null にする）。
+  // null を verified として扱う（既定値に verified を置く、null を判定から外す）と、確かめていない・読めていない受付に「確認済み」が出る（HZ-146 の (ii)、UI-6-10）。
+  it('#819 画面の設計の PM の回答1・UI-6-10・HZ-146：資格確認が読めていない行（eligibility が null・欠けている・知らない値）には「資格確認：」の印を出さず、「確認済み」の行と見分けられる', async () => {
+    const missing: Record<string, unknown> = { ...row(hanako, { encounterId: 'e-3', insuranceSelected: true }) }
+    delete missing.eligibility
+    fakeServer({
+      lists: [
+        () =>
+          json(
+            listBody([
+              row(taro, { eligibility: 'verified', insuranceSelected: true }),
+              row(taro2, { encounterId: 'e-2', eligibility: null, insuranceSelected: true }),
+              missing,
+              row(hanako2, { encounterId: 'e-4', eligibility: 'verified_by_future_rule', insuranceSelected: true }),
+            ]),
+          ),
+      ],
+    })
+    renderWorkspace()
+    await openReception()
+    const rows = bodyRows()
+    expect(rows).toHaveLength(4)
+    const verifiedCell = cell(rows[0] as HTMLElement, STATUS)
+    expect(within(verifiedCell).getByText('資格確認：確認済み')).toBeTruthy()
+    const unread: [number, string][] = [
+      [1, 'eligibility が null'],
+      [2, 'eligibility が欠けている'],
+      [3, 'eligibility が知らない値'],
+    ]
+    for (const [i, why] of unread) {
+      const c = cell(rows[i] as HTMLElement, STATUS)
+      const text = c.textContent ?? ''
+      expect(text, why).not.toContain('資格確認：')
+      expect(text, why).not.toContain('確認済み')
+      for (const m of Array.from(c.querySelectorAll('[data-mark]'))) expect(m.textContent ?? '', why).not.toMatch(/^資格確認：/)
+      // 状態（受付済み）と保険の選択は「確認済み」の行と同じなので、状態の列の中身が同じなら見分けがついていない
+      expect(text, why).not.toBe(verifiedCell.textContent)
+      expect(c.innerHTML, why).not.toBe(verifiedCell.innerHTML)
+    }
+  })
+
+  it('取消の行は、資格確認が verified でも null でも印を出さない（取消の行に「資格確認：確認済み」を出さない）', async () => {
+    fakeServer({
+      lists: [
+        () =>
+          json(
+            listBody([
+              row(taro, { status: 'cancelled', eligibility: 'verified', insuranceSelected: true }),
+              row(taro2, { encounterId: 'e-2', status: 'cancelled', eligibility: null, insuranceSelected: null }),
+            ]),
+          ),
+      ],
+    })
+    renderWorkspace()
+    await openReception()
+    for (const r of bodyRows()) {
+      expect(cell(r, STATUS).querySelectorAll('[data-mark]')).toHaveLength(0)
+      expect(cell(r, STATUS).textContent).toBe('取消')
+    }
+  })
+
   it('VD-5-10・HZ-001：取り違えの印（同じ読みの患者あり・同一人物の疑い）がある行に、アレルギーの形（allergy）の印を置かない。画面の CSS の枠の印（attention-mark・lab-due-mark）を使わない', async () => {
     fakeServer({
       lists: [
@@ -386,6 +448,39 @@ describe('#819 患者の識別：選んだ行の帯（HZ-001・HZ-010・UI-3-10�
     expect(bodyRows()[1].getAttribute('aria-selected')).not.toBe('true')
 
     fireEvent.keyDown(selectedRows()[0], { key: 'Enter' })
+    await screen.findByRole('heading', { name: new RegExp(`基本情報：${taro2.name}`) })
+    expect(openedPatients(calls)).toEqual([taro2.patientId])
+  })
+
+  // 臨床安全の実装前の確かめ（PR #844）の推奨（関連する次の変更で）。行のふるまいを Table の口へ移すと外れやすい2つの経路。
+  it('HZ-010・7節：ほかの行を選んでいるときにダブルクリックすると、選んでいた行ではなく、ダブルクリックした行の患者だけを開く', async () => {
+    const calls = fakeServer({ lists: [() => json(listBody([row(taro), row(taro2, { encounterId: 'e-2' }), row(hanako, { encounterId: 'e-3' })]))] })
+    renderWorkspace()
+    await openReception()
+    expect(band().textContent).toContain(num7(taro))
+    expect(selectedRows()[0]?.getAttribute('aria-label')).toContain(num7(taro))
+
+    // 選んでいる行（先頭の太郎）を変えずに、3行目（花子）をダブルクリックする（先にクリックで選ばれることに頼らない）
+    fireEvent.doubleClick(bodyRows()[2] as HTMLElement)
+    await screen.findByRole('heading', { name: new RegExp(`基本情報：${hanako.name}`) })
+    expect(openedPatients(calls)).toEqual([hanako.patientId])
+  })
+
+  it('HZ-010・7節：読み直しで行の並びが変わった後に帯の［患者を開く］を押すと、選んだ受付（受付ID）の患者を開く（行の位置で持たない）', async () => {
+    const first = [row(taro), row(taro2, { encounterId: 'e-2' }), row(hanako, { encounterId: 'e-3' })]
+    const second = [row(hanako2, { encounterId: 'e-0', acceptedAt: '2026-12-14T23:59:00Z' }), row(taro), row(hanako, { encounterId: 'e-3' }), row(taro2, { encounterId: 'e-2' })]
+    const calls = fakeServer({ lists: [() => json(listBody(first)), () => json(listBody(second))] })
+    renderWorkspace(session(['clerk'], [...clerkPermissions, 'billing.operate.view']))
+    await openReception()
+    fireEvent.keyDown(bodyRows()[0] as HTMLElement, { key: 'ArrowDown' })
+    expect(band().textContent).toContain(num7(taro2))
+
+    fireEvent.click(screen.getByRole('button', { name: '一覧を読み直す' }))
+    await waitFor(() => expect(bodyRows()).toHaveLength(4))
+    await act(async () => {})
+    expect(band().textContent).toContain(num7(taro2))
+
+    fireEvent.click(within(band()).getByRole('button', { name: '患者を開く' }))
     await screen.findByRole('heading', { name: new RegExp(`基本情報：${taro2.name}`) })
     expect(openedPatients(calls)).toEqual([taro2.patientId])
   })
