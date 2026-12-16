@@ -342,8 +342,8 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
         foreach (var value in patientValues)
         {
             Assert.False(string.IsNullOrWhiteSpace(value));
-            // 保存の形：語の間の空白は全角1つ、電話番号は区切りを除く。
-            Assert.True(stored.Contains(value.Replace(' ', '　')) || stored.Contains(value.Replace("-", string.Empty, StringComparison.Ordinal)),
+            // 一覧の値は、保存・出力される形そのもの（語の間の空白は全角1つ、電話番号は区切りなし）で持つので、読み替えずにそのまま照らす。
+            Assert.True(stored.Contains(value),
                 "漏れを確かめる一覧の値が、場面で登録されていません（値は出しません）。");
         }
     }
@@ -358,11 +358,14 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
     internal static readonly string[] PatientValues =
     [
         SyntheticPatientCatalog.P1Name, SyntheticPatientCatalog.P1Kana, SyntheticPatientCatalog.P1CorrectedName, SyntheticPatientCatalog.P1CorrectedKana,
-        SyntheticPatientCatalog.P2Name, SyntheticPatientCatalog.P2NameStored, SyntheticPatientCatalog.P3Name, SyntheticPatientCatalog.P4Name, SyntheticPatientCatalog.P4Kana,
+        SyntheticPatientCatalog.P2NameStored, SyntheticPatientCatalog.P3Name, SyntheticPatientCatalog.P4Name, SyntheticPatientCatalog.P4Kana,
         SyntheticPatientCatalog.P1Address, SyntheticPatientCatalog.P1ContactAddress, SyntheticPatientCatalog.P4Address,
-        SyntheticPatientCatalog.P1ContactPhone, SyntheticPatientCatalog.P1Phone, SyntheticPatientCatalog.P4Phone,
+        StoredPhone(SyntheticPatientCatalog.P1ContactPhone), StoredPhone(SyntheticPatientCatalog.P1Phone), StoredPhone(SyntheticPatientCatalog.P4Phone),
         VoidedBodyMarker, R1V1Subjective,
     ];
+
+    /// <summary>電話番号の保存・出力の形（区切りを除く）。</summary>
+    private static string StoredPhone(string phone) => phone.Replace("-", string.Empty, StringComparison.Ordinal);
 }
 
 /// <summary>
