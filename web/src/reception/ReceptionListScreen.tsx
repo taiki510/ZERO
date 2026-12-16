@@ -269,11 +269,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
       cell: (row) => {
         const marks = statusMarks(row)
         return (
-          <>
+          <span className={styles.status}>
             {/* 受付の状態はラベルにする（5.3節・UI-4-3）。状態ごとに色を付けない（VD-2-7）。取消は「取消」の形 */}
             {row.status === 'cancelled' ? <StateLabel kind="voided" /> : <StateLabel kind="plain">{statusLabels[row.status]}</StateLabel>}
             {marks.length > 0 && <span className={styles.marks}>{marks}</span>}
-          </>
+          </span>
         )
       },
     },
@@ -406,8 +406,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                 '受付を選んでいません。一覧の行を選んでください。'
               ) : (
                 <>
-                  選んだ行：患者ID <PatientNumber value={selected.patientNumber} />　{selected.name}（{selected.nameKana}）　{formatBirth(selected.birthDate, selected.age)}
-                  {`${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
+                  選んだ行：患者ID <PatientNumber value={selected.patientNumber} />
+                  {`　${selected.name}（${selected.nameKana}）　${formatBirth(selected.birthDate, selected.age)}　${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
                 </>
               )}
             </p>

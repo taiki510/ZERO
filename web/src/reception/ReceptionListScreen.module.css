@@ -17,7 +17,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--zero-space-1);
-  padding: var(--zero-space-2) var(--zero-space-4);
+  /* 上下は刻み1（画面の設計は刻み2。1366×660 で一覧の2段の行を6行見せるため、帯と合わせて 16px を一覧に回した） */
+  padding: var(--zero-space-1) var(--zero-space-4);
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   background: var(--zero-color-surface);
 }
@@ -98,6 +99,8 @@
 
 /* ④ 一覧：残りの高さを取り、この区画の中だけを縦横にスクロールする。列の見出しは表の部品が上に留める */
 .list {
+  /* 2段の行が多い一覧なので、ますの上下の余白を刻みの半分にする（V-05：1366×660 で6行。見た目の値の名前の中で選ぶ） */
+  --zero-table-cell-padding-y: var(--zero-space-half);
   flex: 1 1 auto;
   position: relative;
   min-width: 0;
@@ -122,18 +125,28 @@
   white-space: nowrap;
 }
 
+/* 状態の列：1段目に状態のラベル、2段目に印。段の間に余分な行の高さを取らない（2段の行を低くし、V-05 の行の数を確保する） */
+.status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-half);
+}
+
 /* 状態の列の2段目：印を横に1行に並べる（#775 の1）。印の中では折り返さない */
 .marks {
   display: flex;
   flex-wrap: nowrap;
   gap: var(--zero-space-1);
-  margin-top: var(--zero-space-half);
 }
 
-/* 会計連携の列：この列だけ文で折り返してよい。列が細くなりすぎないよう、文字8つ分の幅は取る */
+/*
+ * 会計連携の列：この列だけ文で折り返してよい。ただし一覧は横にはみ出して細い列が押し縮められるので、文字10個分の幅は取る
+ * （「送れない（確定した記録がない）」を2行までに収め、3段の行を作らない。V-05 の行の数）。
+ */
 .billing {
   display: block;
-  min-width: calc(var(--zero-font-size-body) * 8);
+  min-width: calc(var(--zero-font-size-body) * 10);
 }
 
 .billing > [data-mark] {
@@ -146,7 +159,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--zero-space-1);
-  padding: var(--zero-space-2) var(--zero-space-4);
+  /* 上下は刻み1（見出しの行と同じ理由） */
+  padding: var(--zero-space-1) var(--zero-space-4);
   border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   background: var(--zero-color-surface);
 }
