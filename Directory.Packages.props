@@ -8,6 +8,8 @@
     <!-- データアクセス（.NET 10 LTS 系にそろえる） -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
+    <!-- 間接の依存。EF Core 本体と版をそろえるための固定（Npgsql 側の下限が 10.0.15 のため、固定しないと 10.0.15 に解決され読み込みに失敗する） -->
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageVersion Include="EFCore.NamingConventions" Version="10.0.1" />
     <!-- FHIR R4 の読み書き（診療支援層の連携元。#273、ADR-0027。実験 E1・E2 と同じ版） -->
