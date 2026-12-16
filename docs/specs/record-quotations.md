@@ -1,7 +1,7 @@
 # O欄への引用：予診の値と検査結果（構造・データ・API）
 
 - チケット：#535（M3-06、リスクA）。この設計メモは実装の前の設計で、チケットを閉じない
-- 版：v0.3（2026-12-16。#535 の画面の設計：14節に画面と操作の流れ（14.1〜14.13）と見本 `design/mocks/quote-exam.html`・`quote-states.html` を足した。API への頼みは 14.10）。v0.2（2026-12-16。PR #868 の臨床安全レビューの要修正を反映：確定した版に後から引用を足させない（5.1）、取り込みで時刻の前後を照らさない（3.3・9.2・9.3）、本日・前回の見分けと検査結果の取消の文字（7.3・14節）、危険事象と申し送り（15〜17節））
+- 版：v0.3（2026-12-16。#535 の画面の設計：14節に画面と操作の流れ（14.1〜14.13）と見本 `design/mocks/quote-exam.html`・`quote-states.html` を足した。API への頼みは 14.10。architect の答えで 7.1 に `standardKind` と権限のない種類の `null`、7.3 に `preinterviewVersionId`・`standardKind`・`currentSourceId`、7.4 の 409 に `currentSourceId`、4.2 の `Superseded` に `CurrentResultId` を足し、8節の拒否の記録を 7.2 だけに直した）。v0.2（2026-12-16。PR #868 の臨床安全レビューの要修正を反映：確定した版に後から引用を足させない（5.1）、取り込みで時刻の前後を照らさない（3.3・9.2・9.3）、本日・前回の見分けと検査結果の取消の文字（7.3・14節）、危険事象と申し送り（15〜17節））
 - ADR：ADR-0052（この設計メモで決めた、引用を文に写さず引用の行で持つこと、照らしの場所、引用の後の訂正・取消の扱い）。従うもの：ADR-0024（下書きと確定した版を別の表に持つ）、ADR-0037（取消・破棄の持ち方）、ADR-0043（予診は Records にある）、ADR-0045・0050（検査結果は Orders にあり、今の値は `CurrentPatientLabValues` の1つの照会で決める）、ADR-0002・0016（モジュールの境界、他のモジュールの表を読まない）、ADR-0028（書き出し）、ADR-0007（医療機器プログラムに当たる機能を入れない）
 - 要求：`docs/requirements/m3-m5-remaining-scope.md` の M3-06 と3節の共通の受入条件、REQ-303 の4・6、REQ-302 の6、REQ-204 の4、CASE-01 の場面5（CASE-01-R5、CASE-01-S1 の「写す・引用する向き」）、`clinical-record.md` の「外れていたら困る前提」2
 - 頼る設計：`preinterview.md` 6.9（予診の引用の読み `PreinterviewReader.ListQuotableAsync`。実装済み）、`lab-results-review.md` 6.3・11節（検査結果の今の値 `CurrentPatientLabValues` と M3-06 への約束。実装は #534 で進行中）、`record-corrections.md`（訂正・取消・書き直し）、`record-addenda.md`（追記）、`record-history.md`（時系列）、`tenant-export.md` 20.2 の A（検査の表を足す PR は同じ PR で書き出しに入れる）
@@ -89,7 +89,7 @@ C を選んだ。前提2は「記録が値の正本を持たない」という�
 ### 4.1 Records（変える）
 
 - 引用の表（5.1）、下書きへの出し入れ（6.2）、確定のときの照らしと版への写し（6.3）、訂正の下書きへの持ち越し（6.4）、読みの応答の引用と状態（6.5）、候補の読みの API（7.1）、書き出し（9節）。
-- 予診の出所は同じモジュールの中の `PreinterviewReader`（`ListQuotableAsync` と、ID で今の状態を引く読みを足す）を使う。モジュールをまたぐ口は要らない（ADR-0043 の根拠）。
+- 予診の出所は同じモジュールの中の `PreinterviewReader`（`ListQuotableAsync` と、ID で今の状態を引く読みを足す）を使う。モジュールをまたぐ口は要らない（ADR-0043 の根拠）。`QuotableMeasurement` に `ItemId`・`StandardKind` を足す（`ListQuotableAsync` は既に項目の行を読んでいる。7.1）。ID で引く読みは、`superseded` の測定値について、出所の予診の今の版で同じ `item_id` の測定値の ID も返す（7.3 の `currentSourceId`。予診の今の値の決め方＝「同じ予診の今の版の、同じ `item_id` の測定値」を Records の中の1か所に置く）。
 - 検査結果の口 `IQuotableLabValues`（4.2）を定める。
 - 書き出しの取り込みで Orders が引用の検査結果の側を確かめるための公開の読み `IPortableRecordQuotationCheck`（9.3）を足す。
 
@@ -111,7 +111,7 @@ public interface IQuotableLabValues
 
 - 識別子は Records の側の型（`LabResultRef`・`LabReportRef`・`LabResultLinkRef`。`IGuidIdentifier`、空の GUID を拒む）で受け渡す。素の `Guid` にしない（Reception の `PreinterviewVersionRef` と同じ理由。公開の口の識別子の試験 `Issue244ReceptionDatabaseTests` の形）。
 - `QuotableLabValue`：`ResultId`・`ReportId`・`LinkId`・`LinkNo`・`VersionNumber`・`ItemCode`・`ItemName`・`ValueText`（届いた文字のまま。HZ-529）・`Unit`（届いた文字。空は「単位なし」）・`CollectedOn`・`ReportedOn`・`SourceName`・`LabFlag`・`ReferenceComparison`・`CorrectionState`・`BlockedCorrection`（bool）・`ReviewState`。中身は `lab-results-review.md` 6.3 の項目と同じで、Orders は同じ照会から作る（別の照会を書かない）。`QuotableLabValuePage` は値の並びと `Truncated`。
-- `QuotedLabValueState`：`Current(QuotableLabValue)`・`Superseded`（同じ報告・同じ項目に大きい版がある。結び付けは生きている）・`Withdrawn`（その患者への結び付けが取り消された。報告が別の患者に結び付け直されていても `Withdrawn` で、結び直した先の患者は返さない）・`NotOfPatient`（その患者に結び付いたことのない値、見つからない ID）。`Superseded`・`Withdrawn` には、その値の報告の `BlockedCorrection` も返す。
+- `QuotedLabValueState`：`Current(QuotableLabValue)`・`Superseded(LabResultRef? CurrentResultId)`（同じ報告・同じ項目に大きい版がある。結び付けは生きている。`CurrentResultId` は同じ報告・同じ `item_code` で版の番号がいちばん大きい値の ID（`lab-results-import.md` 5.3 の `UNIQUE (tenant_id, report_id, item_code, version_number)`）で、Orders が `CurrentPatientLabValues` から返す。同じ照会を通し、別の照会を書かない。今の値を決めるのは出所を持つ Orders で、画面が組み立て直さない。ADR-0052 の決定2。7.3 の `currentSourceId`）・`Withdrawn`（その患者への結び付けが取り消された。報告が別の患者に結び付け直されていても `Withdrawn` で、結び直した先の患者は返さない）・`NotOfPatient`（その患者に結び付いたことのない値、見つからない ID）。`Superseded`・`Withdrawn` には、その値の報告の `BlockedCorrection` も返す。
 - 読める範囲は呼んだ要求の医療機関だけ（行単位のセキュリティと共通のフィルタ）。権限の確かめは呼ぶ側（Records）が行う（7節）。
 - Orders の実装がない構成では起動を止める（DI の登録漏れを、引用の候補が黙って空になる形にしない）。
 
@@ -122,6 +122,7 @@ public interface IQuotableLabValues
 3. 値の版の数え方（`lab-results-review.md` 5.1：値の欄が変わった項目だけが次の版になる）が実装どおりか。変わらない項目の値 ID が訂正で変わらないことを、引用が「古くならない」前提にしている（6.3）。
 4. 期間の絞り込みの日付（採取日）の型と、日本の日付で比べること。
 5. `ValueText` の上限（取り込みメモ 4.3 の 200文字）と項目の名前の上限が、引用の行の CHECK（5.1）と同じか。
+6. `GET /api/lab-reports/{reportId}`（`lab-results-review.md` 7.2）が、`items[]`（項目ごとの今の版）と `history[]` の各行に `resultId` を返すか（14.3 の照らし `resultId == sourceId` に使う）。#534 の実装の PR #874 では返している（architect が確かめた）。`lab-results-review.md` 7.2 の表には書かれていないので、16節の9で書き足す。
 
 ### 4.3 Orders（変える）
 
@@ -273,7 +274,7 @@ Reception（受付の状態は引用で変わらない）、BillingLink（引用
 
 ## 7. API
 
-権限は今の表を変えない。引用の候補の読みと引用を足す保存は `record.physician.write`（医師。記録を書く操作）で行い、加えて出所の種類ごとに今の読みの操作を持つかを確かめる：予診は `Operation.PreinterviewRecordView`（`preinterview.record` の閲覧）、検査結果は `Operation.RecordHistoryReadView`（`record.history.read` の閲覧。`lab-results-review.md` 7節が `record_history.read` と書いている操作）（どちらも医師は持つ。REQ-701 の表）。持たない種類は候補に出さず、その種類の引用を足す保存は 403（拒否の記録）。
+権限は今の表を変えない。引用の候補の読みと引用を足す保存は `record.physician.write`（医師。記録を書く操作）で行い、加えて出所の種類ごとに今の読みの操作を持つかを確かめる：予診は `Operation.PreinterviewRecordView`（`preinterview.record` の閲覧）、検査結果は `Operation.RecordHistoryReadView`（`record.history.read` の閲覧。`lab-results-review.md` 7節が `record_history.read` と書いている操作）（どちらも医師は持つ。REQ-701 の表）。持たない種類は、7.1 ではその種類の配列を `null` にし（403 にせず、拒否の記録も残さない）、その種類の引用を足す保存（7.2）は 403（拒否の記録）。7.1 で拒否の記録を残さないのは、画面を開くたびに拒否の記録が積もり、取り違えの未遂と見分けられなくなるため（ADR-0052 の決定3の「拒否の記録を取り違えの未遂に保つ」。architect の決定、PR #875）。
 
 ### 7.1 `GET /api/records/{recordId}/quotation-candidates?patientId=&encounterId=&from=&before=&limit=`
 
@@ -284,7 +285,7 @@ Reception（受付の状態は引用で変わらない）、BillingLink（引用
   "patientId": "…",
   "preinterviewMeasurements": [
     { "sourceKind": "preinterview_measurement", "sourceId": "…", "preinterviewId": "…", "versionId": "…", "versionNumber": 1,
-      "encounterId": "…", "sameEncounter": true, "itemName": "血圧（上）", "value": "138", "unit": "mm[Hg]",
+      "encounterId": "…", "sameEncounter": true, "standardKind": "systolic_bp", "itemName": "血圧（上）", "value": "138", "unit": "mm[Hg]",
       "measuredAt": "2026-12-16T10:03:00+09:00", "recordedBy": { "staffId": "…", "displayName": "看護師A" }, "quoted": false }
   ],
   "labValues": [
@@ -298,6 +299,9 @@ Reception（受付の状態は引用で変わらない）、BillingLink（引用
 ```
 
 - `quoted`：この記録の今の下書きに既に引用している出所か（二重に押させない）。
+- `standardKind`：予診の測定の項目の標準の種類（`systolic_bp`・`diastolic_bp` など。`preinterview.md` 5.2。医療機関が足した項目は `null`）。血圧の上と下を1つのボタン・1行にまとめるため（14.2）。項目の名前（医療機関が変えられる）で組を作らない。検査結果の候補には持たない。
+- **権限のない種類**：`preinterviewMeasurements`・`labValues` は、その種類の読みの操作（7節の冒頭）がないときは `null`、操作があって値がないときは `[]`。`null` のときは対応する `preinterviewTruncated`・`labTruncated` を `false` にする。画面の型は `T[] | null` にし、`null` を空として扱わない（14.8）。
+- 予診の候補に項目の ID は足さない。参照の面の表示との照らしは `measurementId == sourceId` で行う（14.3。`preinterview.md` 6.5 の受付ごとの予診の読みは、測定値ごとに `measurementId` を返している）。
 - `referenceComparison`・`labFlag` は検査結果の表（`lab-results-review.md` 7.1）と同じ値で、候補の表示にだけ使う。引用の写しには入れない（記録に比較の印を残さない。10節）。
 - 監査：応答に患者の値を出すので `IPatientAccessAudit.OpenAsync`（受付ごとの記録の一覧と同じ扱い）。
 
@@ -311,16 +315,19 @@ Reception（受付の状態は引用で変わらない）、BillingLink（引用
 { "quotationId": "…", "section": "objective", "position": 1, "sourceKind": "lab_result", "sourceId": "…",
   "itemName": "HbA1c", "value": "7.2", "unit": "%", "measuredAt": null, "collectedOn": "2026-11-19",
   "recordedBy": null, "sourceName": "架空検査センター", "reportId": "…", "linkNo": 1, "preinterviewId": null,
-  "quotedAt": "…", "sourceState": "current", "blockedCorrection": false }
+  "preinterviewVersionId": null, "standardKind": null,
+  "quotedAt": "…", "sourceState": "current", "blockedCorrection": false, "currentSourceId": null }
 ```
 
 - 予診は `measuredAt`・`recordedBy`（職員 ID と表示の名前）・`preinterviewId` を、検査結果は `collectedOn`・`sourceName`（読むときの検査会社の名前）・`reportId`・`linkNo` を持つ（出所を開く［元の記録を見る］のため）。
 - 予診は `sameEncounter`（出所の予診の受付が記録の受付と同じか。候補の `sameEncounter` と同じ意味で、読むときに Records の中で決める）も持ち、検査結果は `null`。本日の値と前回の値を画面が見分けて出すため（14節の1。v0.2）。
+- 予診は `preinterviewVersionId`（引用の行の列。5.1）と `standardKind`（読むときに出所の測定値 → 項目を引いて返す。項目の `standard_kind` は書き換えられない列（`preinterview.md` 5.2 のトリガー）で、測定値の `item_id` も変わらないので、写しの列を足さない。どちらも Records の中）も持ち、検査結果はどちらも `null`。画面が同じ予診の版の血圧の上と下を1行にまとめるため（14.2）。
+- `currentSourceId`：`sourceState = superseded` で、同じ項目の今の値があるときだけ、その出所の ID が入る。ほかは `null`（`current`・`withdrawn`・`unknown`、同じ項目が訂正で消えたとき）。予診は Records が出所の予診の今の版から同じ `item_id` の測定値を引き（4.1）、検査結果は `QuotedLabValueState.Superseded` の `CurrentResultId`（4.2）。「同じ項目の今の値」は出所を持つ側の決まりで決め、画面で項目の鍵を照らして組み立て直さない（ADR-0052 の決定2の「今の値の意味が画面ごとに分かれない」）。引用の表に項目の鍵の写しの列を足さずに済む（5.1・9節を変えない）。architect の決定（PR #875）。
 - 他人の下書きの見え方（REQ-302 の4）は今の下書きの決まりのまま（引用だけ別に見せない）。
 
 ### 7.4 `POST /api/records/{recordId}/finalize`（変える）
 
-新しい失敗：409 `quotation-source-changed`（`items: [{ quotationId, state }]`）、409 `quotation-source-not-of-patient`。
+新しい失敗：409 `quotation-source-changed`（`items: [{ quotationId, state, currentSourceId }]`。`currentSourceId` は 7.3 と同じ意味。6.3 の照らしで既に状態を引いているので、追加の読みは要らない）、409 `quotation-source-not-of-patient`。
 
 ## 8. 監査
 
@@ -328,7 +335,7 @@ Reception（受付の状態は引用で変わらない）、BillingLink（引用
 | --- | --- | --- |
 | 既存の `record.draft_saved` | 引用を変えた保存も含む | 今のまま（記録の患者、記録） |
 | 既存の `record.finalized` | 確定 | 今のまま |
-| **`record.quotation_denied`（新。拒否）** | 6.2 の4・6.3 の2（出所が記録の患者の値でない）、7.1・7.2 の出所の種類の読みの操作がない 403、6.0 の照合で違ったとき（候補の読みと、`quotations` を含む保存） | 患者：記録の患者。対象：記録（`ClinicalRecord`）。職員・時刻は監査の行の共通の列 |
+| **`record.quotation_denied`（新。拒否）** | 6.2 の4・6.3 の2（出所が記録の患者の値でない）、7.2 の出所の種類の読みの操作がない 403（7.1 は権限のない種類を `null` にするだけで、拒否の記録を残さない。7節の冒頭）、6.0 の照合で違ったとき（候補の読みと、`quotations` を含む保存） | 患者：記録の患者。対象：記録（`ClinicalRecord`）。職員・時刻は監査の行の共通の列 |
 | 既存の `patient.viewed` | 7.1 | 記録の患者 |
 
 - 拒否の記録に、送られた出所の ID と出所の患者を入れない。監査の行は中身の列を持たず（REQ-704 の2）、出所の患者を記録の患者の監査の行に書くと、別の患者の識別子が記録の患者の監査に混ざる。取り違えの未遂があった事実（誰が・いつ・どの記録で）を残すのが目的で、これで足りる【推測】。
@@ -398,6 +405,7 @@ Reception（受付の状態は引用で変わらない）、BillingLink（引用
 | QT-13 | 書き出し（9節）：引用つきの下書き・版（予診と検査結果、外した引用、訂正の版、書き直しの記録）が往復し、元と比べて同じになる。9.3 の (qx-a)〜(qx-g) を何も書かずに拒む。古い版の書き出しは引用0件で入る。**重なりの試験**（9.3 の「`now()` どうしの前後を拒否の条件にしない」）：トランザクションを重ねて作った正しい書き出しが入る。(1) 検査結果の取り込み（訂正の版を入れる）のトランザクションを開いたまま、医師の保存が前の版を引用してコミットし、その後に取り込みがコミットする。(2) 看護師の予診の訂正と医師の保存を両方の向きで重ねる（保存が先に始まり、訂正のコミットの後に読んで新しい版を引用する、とその逆）。(3) 予診の項目の名前の変更と引用を重ねる。どれも書き出して別の医療機関へ取り込むと、引用の行が元と同じで入る |
 | QT-14 | 通し（`web/e2e/case01.e2e.ts` の場面5。CASE-01-R5・S1）：医師Aが P1 の診察画面で予診の血圧・脈拍・体重と HbA1c を O欄に引用し、確定すると、版の引用の出所が P1 の D0 の予診と D-27 の検査結果を指し、記録の表示に出所（測った日時・記録した看護師A、採取日・検査会社）が出る。P1 の候補に P1' の HbA1c 8.3% が出ない。P1' の値の ID を API で送ると拒まれる |
 | QT-15 | 主な防御の順番の試験（`design-and-verification.md` 3.5）：種を固定した乱数で、予診の記録・訂正・取消、検査結果の取り込み・訂正・結び付けの取消、引用を足す・外す保存、確定、訂正の下書き、P1・P1' の切り替えを並べ、各操作の後に「どの記録の引用も、引用の患者＝記録の患者＝出所の患者（引用の時点）」と「確定した版の引用の写しが変わらない」を確かめる。落ちたら種と操作の列を出す |
+| QT-16 | 今の値の ID と画面の組の項目（7.1・7.3・7.4。architect の決定、PR #875）：`currentSourceId` が、予診の訂正で同じ項目が新しい版に残ったときはその測定値の ID、項目が消えたときは `null`、予診の取消のときは `null`。検査結果の訂正で同じ符号の版2が入ったときは版2の値の ID、結び付けを取り消したときは `null`。`current` の引用は `null`。7.4 の 409 `quotation-source-changed` の `items[].currentSourceId` が 7.3 と同じ値。7.3 の `preinterviewVersionId`・`standardKind` が出所の版と項目の値で、検査結果は `null`。7.1 の候補の `standardKind` が項目の標準の種類（医療機関が足した項目は `null`）。7.1 で出所の種類の読みの操作がない種類の配列が `null`（`truncated` は `false`）、操作があって値がない種類は `[]` で、7.1 では拒否の記録が増えない（7.2 でその種類を足す保存は 403 と拒否の記録） |
 
 わざと壊して試験が落ちるかを見る（主な防御を作るので行う）：6.2 の4で出所の患者の照らしを外す（QT-03 が落ちる）、候補の読みで記録の患者の代わりにクエリの `patientId` を使う（QT-04）、確定の照らし直しを外す（QT-07）、予診の引用の複合の外部キーを外す（QT-05）、確定した版の封のトリガー（5.1）を外す（QT-05 の「既にある版に足す」が落ちる）、取り込みの (Q3)・(QL2) を外す（QT-13）。実装の PR の「確かめたこと」に書く。
 
@@ -479,7 +487,7 @@ O（診察・検査で分かったこと）  引用 4件            ← 欄の�
   - **日付の入れ方（予診で `sameEncounter = true` の札）**：「この受付」は、読む画面によって別の受付を指してしまう。今日の受付の診察画面で前の記録の引用を見ると、「この受付」を今日の受付と読み、前回の値を今日の値と取り違える。このため、下書きの O の欄と確定の窓（引用を足した受付と同じ受付の画面）以外のすべての場所（X.参照の「前回まで」、版、過去の記録 H、確定した記録の並び。14.7 の「印を出す場所」と同じ）では、札を「この記録の受付の予診 2026/12/12」とし、記録の受付の日を札の中に入れる。開いている受付と別の受付の画面で出すときは、太い枠にする（「前の受付の予診」「検査結果」の札と同じ形）。日付なしの「この受付の予診」は、同じ受付の下書き・確定の窓だけ。
   - 「本日」「前回」のような今日からの相対の言葉は、引用の行には使わない。理由：引用の行は確定した記録に残り、後日に読まれる。そのときの「本日」は読む日を指してしまう。受付からの言葉（「この受付」「前の受付」）と日付だけを使う（14節の1の「前回の値を本日の所見として読ませない」を、後で読むときにも守る）。参照の面（候補の側）は体験の設計 5.2 の「本日」「前回」の言葉のまま（14.3）。
   - 単位：予診は UCUM の符号を、予診の画面と同じ1か所の変換（`web/src/records/preinterview.ts` の表示名。`mm[Hg]` → mmHg、`/min` → 回/分）で出す。生の符号を出さない。検査結果の値・単位は届いた文字のまま（`7.40` を `7.4` にしない。HZ-529）。UW-4-3 の空白の決まり（英字の単位の前に半角の空白）は予診だけに当て、検査結果は届いた文字の単位を空白1つで添える（`lab-results-review.md` 13.4 と同じ）。
-- **血圧の上と下**：同じ予診の版の「血圧（上）」と「血圧（下）」（測定の項目の標準の種類が `systolic_bp`・`diastolic_bp`）は、参照の面の1つのボタンで2つの引用を足し、O の欄では1行「血圧 138/82 mmHg」にまとめて出す（K-04 の3手に収めるため。データは2つの引用の行のまま）。［外す］は2つを外す。2つの状態が違う（片方だけ訂正された、など）ときは、まとめずに「血圧（上） 138 mmHg」「血圧（下） 82 mmHg」の2行に分けて、それぞれに印を出す。まとめに使う標準の種類は 7.1・7.3 にないので、14.10 の頼みの1。
+- **血圧の上と下**：同じ予診の版の「血圧（上）」と「血圧（下）」（測定の項目の標準の種類が `systolic_bp`・`diastolic_bp`）は、参照の面の1つのボタンで2つの引用を足し、O の欄では1行「血圧 138/82 mmHg」にまとめて出す（K-04 の3手に収めるため。データは2つの引用の行のまま）。［外す］は2つを外す。2つの状態が違う（片方だけ訂正された、など）ときは、まとめずに「血圧（上） 138 mmHg」「血圧（下） 82 mmHg」の2行に分けて、それぞれに印を出す。**1行にまとめる条件**：2つの引用が、同じ `preinterviewVersionId`、`standardKind` が `systolic_bp` と `diastolic_bp`、`sourceState` と `blockedCorrection` がどちらも同じ（7.3）。`preinterviewId` だけで組にしない（片方だけ引用し直した後などに、別の版の上と下を1行にまとめてしまうため）。項目の名前でも組にしない。
 - **並び**：`position` の順（引用した順）。外しても番号は詰めないが、画面は外していない行だけを順に出す。
 - **［外す］**：軽い操作で、確かめを出さない（UI-5-8。外しても参照の面から引用し直せる）。押すと、外した後の一覧で保存する（6.2）。保存の後、フォーカスは次の行の［外す］に、なければ O の文に移す。
 - **確定した記録・版・前回まで**：同じ形で、O の文の後に並べる（［外す］はなく、状態の印と［元の記録を開く］。14.7）。
@@ -493,10 +501,10 @@ O（診察・検査で分かったこと）  引用 4件            ← 欄の�
 
 | 面 | 表示している値 | 照らす候補 | ボタン |
 | --- | --- | --- | --- |
-| 「本日と前回」の「本日」の組の予診（この受付の予診） | `preinterview.md` 7.2 の今の版の測定値 | `preinterviewMeasurements[]` のうち `versionId` と測定の項目（14.10 の頼みの2）が同じもの | 値の行ごとに［O欄に引用］。血圧は上と下で1つ |
+| 「本日と前回」の「本日」の組の予診（この受付の予診） | `preinterview.md` 7.2（受付ごとの予診の読み。6.5）の今の版の測定値 | `preinterviewMeasurements[]` のうち `sourceId` が表示している測定値の `measurementId` と同じもの（検査結果の `resultId == sourceId` と同じ形。測定値の行は書き換わらないので、同じ ID なら同じ値） | 値の行ごとに［O欄に引用］。血圧は上と下で1つ |
 | 「本日と前回」の「本日」の組：同じ日の先の受付の予診 | 候補だけ（`sameEncounter = false` で測った日が受付の日と同じ） | ― | 見出し「予診　本日 先の受付（09:12 測定）」と記録した職員の後に、値の行ごとに［O欄に引用］ |
 | 「本日と前回」の「前回から」の組：前の受付の予診 | 候補だけ（`sameEncounter = false` で測った日が受付の日より前）。いちばん新しい1つの予診だけ | ― | 畳んだ1行「予診　前回（11/14 10:01 測定）　記録：架空 看子　4項目」。開くと値の行ごとに［O欄に引用］。既定で畳む（前回の値を今日の値の並びと同じ高さに並べない。体験の設計 5.2 の参照の面の決まりの1・2） |
-| 「検査結果」（LX）の開いた報告の項目 | `lab-results-review.md` 7.2 の項目の今の値 | `labValues[]` のうち `sourceId` が項目の今の値の ID（`resultId`。同 6.3 の項目の中身。14.10 の頼みの3）と同じもの | 項目の行の右下に［O欄に引用］。「項目ごと」の見方・LR（検査結果の画面）・「本日と前回」の検査結果の要約には置かない（引用の操作を、どの報告の値かが見えている表示に限る。UI-5-9 と同じ考え） |
+| 「検査結果」（LX）の開いた報告の項目 | `lab-results-review.md` 7.2 の項目の今の値 | `labValues[]` のうち `sourceId` が項目の今の値の ID（`resultId`。同 6.3 の項目の中身。#534 の実装は `items[]` に返している。4.2 の確かめる点の6）と同じもの | 項目の行の右下に［O欄に引用］。「項目ごと」の見方・LR（検査結果の画面）・「本日と前回」の検査結果の要約には置かない（引用の操作を、どの報告の値かが見えている表示に限る。UI-5-9 と同じ考え） |
 
 - 「本日と前回」の前の受付の予診を出すのは、いちばん新しい1つだけにする【推測】。それより前の予診は引用の元に出さない（「前回まで」の時系列は M3 の別のチケットで中身を作り、引用は置かない）。
 - **押したとき**：
@@ -546,7 +554,7 @@ O（診察・検査で分かったこと）  引用 4件            ← 欄の�
   1. 窓の中に知らせ（エラー）：「確定できませんでした。引用した値のうち 1件の出所が、引用の後に変わりました。印の付いた引用を外すか、今の値で引用し直してから、もう一度確定してください。入力は残っています。」。［確定する］は押せなくし、フォーカスは知らせに移す（UI-6-5）。
   2. ［やめる］で窓を閉じると、O の欄の当たった行に印を出し（左の太い線と注意の地。印の文字は 14.7 の表）、枠をその行までスクロールし、フォーカスを最初の当たった行の操作に移す。O の欄の見出しの行にも「出所が変わった 1件」（注意の形）を出す。
   3. 当たった行の操作：
-     - `superseded`：［今の値で引用し直す］と［外す］。印の横に今の値を出す（「今の値：136/82 mmHg（第2版）」。候補を読み直して、同じ予診・同じ報告の同じ項目の今の値。14.10 の頼みの2）。［今の値で引用し直す］は、古い出所を外して今の出所を足す1回の保存（6.2）で、確かめを出さない（参照の面の［O欄に引用］と同じ重さ）。保存の後に完了の知らせ「引用し直しました（10:16）：血圧 136/82 mmHg。O欄の文に前の値を書いていないか確かめてください。」（医師の文が前の値を引いていることがあるため。値を比べる・直す判断は書かない）。今の値が候補に見つからない（同じ項目が訂正で消えた）ときは、［外す］だけを出し「今の値はありません」を添える。
+     - `superseded`：［今の値で引用し直す］と［外す］。印の横に今の値を出す（「今の値：136/82 mmHg（第2版）」）。今の値は、409 の `items[].currentSourceId`（下書きを読み直したときは 7.3 の `currentSourceId`）で決める：候補（7.1）を読み直し、`sourceId == currentSourceId` の値を表示する。画面で項目の鍵を照らして「同じ項目」を探さない（今の値の決め方はサーバー。7.3）。［今の値で引用し直す］は、古い出所を外して `currentSourceId` の出所を足す1回の保存（6.2）で、確かめを出さない（参照の面の［O欄に引用］と同じ重さ）。保存の後に完了の知らせ「引用し直しました（10:16）：血圧 136/82 mmHg。O欄の文に前の値を書いていないか確かめてください。」（医師の文が前の値を引いていることがあるため。値を比べる・直す判断は書かない）。今の値が見つからない（`currentSourceId` が `null`＝同じ項目が訂正で消えた、または候補の上限の外）ときは、［外す］だけを出し「今の値はありません」を添える。血圧の上と下は、2つの引用のそれぞれの `currentSourceId` で引用し直す。
      - `withdrawn`（予診）：［外す］だけ。
      - `withdrawn`（検査結果）：［外す］だけ。行の上の囲み（14.7）。
   4. 引用し直す・外すで当たった行がなくなったら、窓をもう一度開いて確定する（窓を開き直すと最新の下書きで中身を出す。UI-5-2）。
@@ -592,7 +600,7 @@ O（診察・検査で分かったこと）  引用 4件            ← 欄の�
 | --- | --- | --- |
 | 候補を読み込み中 | ボタンの代わりに、まとまりの見出しの下に1行「引用の候補を読み込んでいます…」。値は今の面の読みのとおり出す | 下書きの読みの今の「読み込んでいます…」に含める（前の患者の引用を残さない。UI-6-1） |
 | 候補の読み込みの失敗・患者が合わない応答（QS-1） | 参照の面の上に注意「引用の候補を読み込めませんでした。［O欄に引用］は使えません。［候補を読み直す］」 | 変えない（並びは下書きの読みから出す） |
-| 出所の種類の読みの権限がない（今は起きない。QU-6） | その種類のまとまりの見出しの下に1行「予診の値を引用する権限がありません。」／「検査結果を引用する権限がありません。」（UW-3 の操作の権限がない型）。ボタンは出さない。候補が空のときの「表示している値にボタンがない」と区別する | ― |
+| 出所の種類の読みの権限がない（7.1 のその種類の配列が `null`。今は起きない。QU-6） | その種類のまとまりの見出しの下に1行「予診の値を引用する権限がありません。」／「検査結果を引用する権限がありません。」（UW-3 の操作の権限がない型）。ボタンは出さない。候補が空のときの「表示している値にボタンがない」と区別する | ― |
 | 候補が上限で切れた（`preinterviewTruncated`・`labTruncated`。QU-6） | 注意「引用の候補が多いため、新しい 200件だけを読みました。」。LX で開いた報告の項目が候補になければ、同じ報告の採取日で 7.1 を `from`・`before` を付けて読み直し、それでもなければ「引用できません（候補の上限の外）」 | ― |
 | 表示している値が候補にない（訂正・取消・結び付けの取消の後で、面の読みが古い） | ボタンの代わりに「引用できません（今の値でありません。［読み直す］を押してください）」 | ― |
 | 引用がない | ボタンだけ | 並び（小見出しを含む）を出さず、欄の見出しの行に件数を出さない。空の説明の文も出さない（UW-5-1。ボタンの置き場で分かる） |
@@ -612,22 +620,23 @@ O（診察・検査で分かったこと）  引用 4件            ← 欄の�
 - **キーボード**：Tab の順は見た目の順（UI-7-2）。参照の面の中は、まとまりの見出し → 値の行の［O欄に引用］の順。押した後にフォーカスが残るので、Tab で次の値の［O欄に引用］へ移って Enter（K-04 はキーボードでも Tab と Enter を3組）。O の欄の中は、文の入力 → 引用の行の［外す］（［今の値で引用し直す］があればその前）→ A の欄。
 - 近道のキーは足さない（UI-7-7）。引用は軽い操作で確かめを出さないので、1つのキーの近道も要らない。
 
-### 14.10 読む API と使う項目、API への頼み（architect に確かめる）
+### 14.10 読む API と使う項目、API への頼みと architect の答え
 
 | 画面の部分 | 読む API | 使う項目 |
 | --- | --- | --- |
-| 参照の面のボタン | 7.1 | `patientId`（QS-1）、`preinterviewMeasurements[]` の `sourceId`・`versionId`・`sameEncounter`・`measuredAt`・`recordedBy`・`itemName`・`value`・`unit`・`quoted`、`labValues[]` の `sourceId`・`reportId`・`quoted`、`preinterviewTruncated`・`labTruncated` |
-| 参照の面の値の表示 | `preinterview.md` 7.2、`lab-results-review.md` 7.2（今のまま） | 版の ID、測定値、項目の今の値の ID |
-| O の欄の並び・状態の印 | 7.2 の応答・受付ごとの記録の一覧・版の読み（7.3 の形） | `quotationId`・`position`・`sourceKind`・`itemName`・`value`・`unit`・`measuredAt`・`collectedOn`・`recordedBy`・`sourceName`・`sameEncounter`・`sourceState`・`blockedCorrection`・`preinterviewId`・`reportId`・`linkNo` |
+| 参照の面のボタン | 7.1 | `patientId`（QS-1）、`preinterviewMeasurements[]` の `sourceId`・`preinterviewId`（前の受付の予診を1つに束ねる。14.3）・`versionId`・`encounterId`・`sameEncounter`・`standardKind`・`measuredAt`・`recordedBy`・`itemName`・`value`・`unit`・`quoted`、`labValues[]` の `sourceId`・`reportId`・`quoted`、`preinterviewTruncated`・`labTruncated`、配列が `null`（権限なし。14.8） |
+| 参照の面の値の表示 | `preinterview.md` 7.2（受付ごとの予診の読み。6.5）、`lab-results-review.md` 7.2（今のまま） | 測定値の `measurementId`・`standardKind`、項目の今の値の `resultId` |
+| O の欄の並び・状態の印 | 7.2 の応答・受付ごとの記録の一覧・版の読み（7.3 の形） | `quotationId`・`position`・`sourceKind`・`itemName`・`value`・`unit`・`measuredAt`・`collectedOn`・`recordedBy`・`sourceName`・`sameEncounter`・`sourceState`・`blockedCorrection`・`preinterviewId`・`preinterviewVersionId`・`standardKind`・`currentSourceId`・`reportId`・`linkNo` |
 | 過去の記録 H の行 | `record-history` | `quotationCount`・`quotationSourceChanged` |
-| 保存・確定の断り | 7.2・7.4 の 409 | `positions`、`items[].position`・`state`、`items[].quotationId`・`state` |
+| 保存・確定の断り | 7.2・7.4 の 409 | `positions`、`items[].position`・`state`、`items[].quotationId`・`state`・`currentSourceId` |
 
-頼み（どれも画面の作りに要る。実装の PR の前に architect が答え、この節と 7節を直す）：
+API への頼みへの architect の答え（PR #875 のレビュー。7節・4.2・8節に入れた。ADR は要らない＝ADR-0052 の決定2・4の中の、口と応答の項目の細部）：
 
-1. **測定の項目の標準の種類**（`systolic_bp`・`diastolic_bp` など。`preinterview.md` 5節の測定の項目の標準の種類。医療機関が足した項目は null）を、7.1 の予診の候補と 7.3 の引用の形に足す。血圧の上と下を1つのボタン・1行にまとめるため（14.2）。項目の名前（医療機関が変えられる）で組を作らない。
-2. **出所の中の項目の鍵**を、7.1 と 7.3 に足す：予診は測定の項目の ID（`itemId`）、検査結果は項目の符号（`itemCode`。7.1 の候補にはある）を 7.3 にも。［今の値で引用し直す］が「同じ予診・同じ報告の同じ項目の今の値」を候補から探すため（14.6）、と参照の面で表示中の測定値と候補を照らすため（14.3）。
-3. `lab-results-review.md` 7.2 の項目に、今の値の ID（`resultId`。6.3 の項目の中身）があることを確かめる。なければ足す（LX の項目と候補を照らすため。14.3）。
-4. **出所の種類の読みの権限がないこと**を 7.1 で空と区別する：権限のない種類の配列を `null` にする（空の配列にしない）。今の 7節の「持たない種類は候補に出さず」だけでは、画面が「権限がない」と「候補がない」を分けられない（QU-6）。
+1. **測定の項目の標準の種類**：認める。7.1 の予診の候補と 7.3 に `standardKind` を足した（7.3 は写しの列を足さず、読むときに出所の測定値 → 項目から引く）。検査結果は `null`。
+2. **出所の中の項目の鍵（`itemId`・`itemCode`）**：別の形にした。項目の鍵は足さず、7.3 と 7.4 の 409 の `items` に `currentSourceId`（`superseded` で同じ項目の今の値があるときだけ、その ID）を足した。「同じ項目の今の値」は出所を持つ側の決まりで、画面で組み立て直すと ADR-0052 の決定2に反し、検査結果の符号を 7.3 で返すには引用の表に写しの列が要るため。14.6 は `currentSourceId` で、14.3 の予診の照らしは `measurementId == sourceId` で行う。
+3. **`lab-results-review.md` 7.2 の `resultId`**：ある（#534 の実装 PR #874 の `items[]`・`history[]`）。文書に書かれていないので 16節の9で書き足す。
+4. **権限のない種類を `null`**：認める。7.1 では 403 にせず拒否の記録も残さない（7節の冒頭）。8節の `record.quotation_denied` の行を「7.2 の 403」だけに直した。
+5. （頼みになかったもの）7.3 に `preinterviewVersionId` を足した。血圧の上と下を同じ版でまとめるため（14.2）。
 
 ### 14.11 実装の後に見て確かめること（画面の確認）
 
@@ -687,6 +696,8 @@ O（診察・検査で分かったこと）  引用 4件            ← 欄の�
 6. `clinical-record.md` の前提2の「作って確かめた結果」（12節）。
 7. `docs/requirements/case-measurements.md` の CASE-01-R5 の行。
 8. `preinterview.md` 6.9 の「引用を文に写すか値の欄を持つかは M3-06 の設計で決める」を、この設計メモへの参照に直す。`lab-results-review.md` 11節の M3-06 の行も同じ。
+9. `lab-results-review.md` 7.2 の `GET /api/lab-reports/{reportId}` の表に、「項目ごとの今の値（`resultId` を含む）」と、`history[]` の各行の `resultId` を書き足す（#534 の実装 PR #874 は返している。14.3 の照らしに使う。4.2 の確かめる点の6）。
+10. `preinterview.md` 6.5 の受付ごとの予診の読みの本文に、測定値ごとの `measurementId` を書き足す（今のコード `PreinterviewEndpoints.PreinterviewVersionJson` は返している。14.3 の照らし `measurementId == sourceId` に使う）。
 
 ## 17. 受入条件への申し送り
 
