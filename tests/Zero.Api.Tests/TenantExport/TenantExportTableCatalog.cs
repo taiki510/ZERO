@@ -148,6 +148,13 @@ internal static class TenantExportTableCatalog
         ["orders.lab_result_link"] = Same("orders.lab_result_link"),
         ["orders.lab_result_unlink"] = Same("orders.lab_result_unlink"),
         ["orders.lab_result_import_rejection"] = Same("orders.lab_result_import_rejection"),
+        // 検査結果の訂正・医師の確認・既読・拒んだ訂正（#534、lab-results-review.md 12節。形の版18から）
+        ["orders.lab_report_correction"] = Same("orders.lab_report_correction"),
+        ["orders.lab_result_review"] = Same("orders.lab_result_review"),
+        ["orders.lab_result_review_item"] = Same("orders.lab_result_review_item"),
+        ["orders.lab_result_unlink_ack"] = Same("orders.lab_result_unlink_ack"),
+        ["orders.lab_result_import_rejection_report"] = Same("orders.lab_result_import_rejection_report"),
+        ["orders.lab_result_blocked_correction_ack"] = Same("orders.lab_result_blocked_correction_ack"),
         // 栄養指導の依頼（#537）。範囲の外のまま #733 より先に main に入ったので、#733 で検査と一緒に入れた（tenant-export.md 20節、#733 の受入条件1。PR #766 の PM の回答）
         ["orders.nutrition_request"] = Same("orders.nutrition_request"),
         ["orders.nutrition_request_draft"] = Same("orders.nutrition_request_draft"),

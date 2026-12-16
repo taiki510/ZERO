@@ -30,6 +30,13 @@ public static class OrdersPortability
     /// </summary>
     public const int LabSinceFormatVersion = 16;
 
+    /// <summary>
+    /// 検査結果の訂正・医師の確認・既読・拒んだ訂正の6つの項目の種類と、値の行の correctionId・取り込みの行の correctedReportCount を足した形の版
+    /// （lab-results-review.md 12節、tenant-export.md 20.12、#534）。実装の時点の main の版17（#470）の次。
+    /// 古い版は、訂正・確認・既読・拒んだ訂正を0件、correctedReportCount を0として読む（足すだけの変更。5.4）。
+    /// </summary>
+    public const int LabReviewSinceFormatVersion = 18;
+
     /// <summary>形の版15以下の書き出しには検査の指示・結果がない、の知らせの符号（20.6）。</summary>
     public const string LabNotInExportRule = "orders.lab_not_in_export";
 
@@ -225,7 +232,7 @@ internal sealed partial class OrdersPortableSection(
         MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
         DiseaseCancellationItem,
         LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
-        LabRejection, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
+        LabRejection, LabCorrection, LabReview, LabReviewItem, LabUnlinkAck, LabRejectionReport, LabBlockedAck, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
     ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
