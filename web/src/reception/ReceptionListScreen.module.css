@@ -1,0 +1,183 @@
+/*
+ * 受付一覧（画面R1）。器は一覧の型（docs/specs/experience-design.md 4節・5.3、visual-design.md 6節）。#819 の画面の設計。
+ * 本体の高さいっぱいに置き（Workspace の mainWork）、上から ①見出しの行 ②絞り込みの行 ③知らせ ④一覧 ⑤選んだ行の帯。
+ * ページはスクロールさせず、④の区画だけが縦横にスクロールする（3.1、UW-6-6）。①②③⑤は動かない。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+/* ① 見出しの行：1段目に画面の名前・診療日・件数・要対応の件数、2段目に何時時点・読み直し・受付を作る */
+.head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+/* 項目の間でだけ折り返す（項目の中では折り返さない） */
+.headLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.headItem {
+  white-space: nowrap;
+}
+
+.asOf {
+  color: var(--zero-color-text-muted);
+  white-space: nowrap;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+/* ② 絞り込みの行：左から項目を並べる（M3-16 の状態・担当医の絞り込みは、会計連携の左に入る） */
+.filters {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-5);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+.filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+  white-space: nowrap;
+}
+
+.select {
+  box-sizing: border-box;
+  min-height: var(--zero-control-height);
+  padding: 0 var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-body);
+}
+
+.select:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* ③ 知らせ：一覧の区画の上に置き、一覧と一緒にスクロールさせない（出ている間は一覧が短くなる） */
+.notices {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-4) 0;
+}
+
+/* ④ 一覧：残りの高さを取り、この区画の中だけを縦横にスクロールする。列の見出しは表の部品が上に留める */
+.list {
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--zero-color-surface);
+}
+
+.message {
+  margin: 0;
+  padding: var(--zero-space-3) var(--zero-space-4);
+  color: var(--zero-color-text-muted);
+}
+
+/* 受付の列の「予約」（時刻と同じ段に 14px で並べる） */
+.appointment {
+  margin-left: var(--zero-space-2);
+  font-size: var(--zero-font-size-sub);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* 状態の列の2段目：印を横に1行に並べる（#775 の1）。印の中では折り返さない */
+.marks {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--zero-space-1);
+  margin-top: var(--zero-space-half);
+}
+
+/* 会計連携の列：この列だけ文で折り返してよい。列が細くなりすぎないよう、文字8つ分の幅は取る */
+.billing {
+  display: block;
+  min-width: calc(var(--zero-font-size-body) * 8);
+}
+
+.billing > [data-mark] {
+  white-space: normal;
+}
+
+/* ⑤ 選んだ行の帯：本体の下に留める。上に 2px の濃い線 */
+.band {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+.bandIdentity {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* ボタンの並び。ボタンの文字は折り返さず、入らないときはボタン単位で次の行へ送る（VD-5-8）。選んでいないときも高さを取る */
+.bandActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  min-height: var(--zero-control-height);
+}
+
+.bandNote {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+}
+
+/* 取り消せない理由：ボタンの並びの次の行に、右へ寄せて 14px の補足の色で（VD-5-8 の (1)、VD-5-3）。理由のない行でも高さを取る */
+.bandHint {
+  margin: 0;
+  min-height: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense));
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  text-align: right;
+}

@@ -207,11 +207,13 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
     expect(header).toEqual(['受付', '待ち', '患者ID', '氏名', 'カナ', '生年月日（年齢）', '性別', '診療科', '担当医', '来院', '状態', '会計連携'])
     const rows = screen.getAllByRole('row').slice(1)
     const cells = rows.map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))
-    expect(cells[0]).toEqual(['09:02', '1時間40分', '0012340', '架空　太郎同じ読みの患者あり', 'カクウ　タロウ', '1980/01/01（満46歳）', '男', '内科', '架空 一郎', '再診', '受付済み', '―（診察の後）'])
+    // 選んでいる行（開いたときは先頭）は、共通部品の表が先頭の列に「選択中」を出す（visual-design.md 5.5節。#819 で共通部品の表に載せ替えた）
+    expect(cells[0]).toEqual(['09:02選択中', '1時間40分', '0012340', '架空　太郎同じ読みの患者あり', 'カクウ　タロウ', '1980/01/01（満46歳）', '男', '内科', '架空 一郎', '再診', '受付済み', '―（診察の後）'])
     expect(cells[1]).toEqual(['09:31', '1時間11分', '0012357', '架空　太朗同じ読みの患者あり', 'カクウ　タロウ', '1975/05/05（満46歳）', '男', '糖尿病内科', '架空 一郎', '初診', '診察終了', '未送信'])
     // 取消の行：状態は「取消」、待ち時間と会計連携は「―」、灰系の行
     expect(cells[2]).toEqual(['09:40', '―', '0012365', '架空　花子同一人物の疑い', 'カクウ　ハナコ', '1990/02/02（満46歳）', '女', '内科', '架空 一郎', '再診', '取消', '―'])
-    expect(rows[2].className).toContain('cancelled-row')
+    // 灰系の行は共通部品の表の取消の行の形（#819 で載せ替え。今の cancelled-row の直接の色はやめた）。行の状態は「取消」のラベル（UI-4-3）
+    expect(within(within(rows[2]).getAllByRole('cell')[10] as HTMLElement).getByText('取消').getAttribute('data-state')).toBe('voided')
     // 取り違えの印は共通部品の印（5.4節の形。VD-5-5）で、同じ読みの2人の両方の行と、同一人物の疑いの行に出る
     expect(within(rows[0]).getByText('同じ読みの患者あり').getAttribute('data-mark')).toBe('identity')
     expect(within(rows[1]).getByText('同じ読みの患者あり').getAttribute('data-mark')).toBe('identity')
@@ -319,7 +321,8 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
     await openReception()
     expect((within(band()).getByRole('button', { name: '受付を取り消す' }) as HTMLButtonElement).disabled).toBe(true)
     expect(within(band()).getByText('記録があるため取り消せません')).toBeTruthy()
-    expect(screen.getByText('未送信', { selector: 'td' })).toBeTruthy()
+    // 会計連携の列の文は、ますの中の span に入れた（#819：列が細くなりすぎないよう幅を取るため）
+    expect(screen.getByText('未送信', { selector: 'td > span' })).toBeTruthy()
   })
 
   it('REQ-323・HZ-105（16.9）：記録がすべて取消された「診察終了」の行は、印・送れない会計連携・押せる［受付を取り消す］を出し、画面から取り消せる', async () => {
@@ -328,7 +331,8 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
     renderWorkspace()
     await openReception()
     expect(screen.getByText('要対応：記録はすべて取消')).toBeTruthy()
-    expect(screen.getByText('送れない（確定した記録がない）', { selector: 'td' })).toBeTruthy()
+    expect(screen.getByText('送れない（確定した記録がない）', { selector: 'td > span' })).toBeTruthy()
+    expect(screen.queryByText('未送信', { selector: 'td > span' })).toBeNull()
     expect(screen.queryByText('未送信', { selector: 'td' })).toBeNull()
     expect(band().textContent).toContain('この受付の医師の記録はすべて取消されています。処方が残っていなければ、来院していない患者の受付は取り消せます（記録の取消では処方は取消されません）')
     const cancel = within(band()).getByRole('button', { name: '受付を取り消す' }) as HTMLButtonElement
@@ -381,10 +385,15 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
     expect(submit.disabled).toBe(false)
 
     fireEvent.click(submit)
-    expect((await screen.findByText(/受付を取り消しました/)).textContent).toBe('完了：受付を取り消しました：患者ID 0012357  架空　太朗（カクウ　タロウ）  09:02 受付')
+    // 受付一覧は見た目の決まりの知らせ（Notice）で出す（#819）。見出しの文字「完了」は本文と別の要素なので、種類は data-kind で確かめる
+    const doneText = await screen.findByText(/受付を取り消しました/)
+    expect(doneText.textContent).toBe('受付を取り消しました：患者ID 0012357  架空　太朗（カクウ　タロウ）  09:02 受付')
+    expect(doneText.closest('[data-kind]')?.getAttribute('data-kind')).toBe('done')
+    expect(doneText.closest('[data-kind]')?.textContent).toContain('完了')
     const sent = calls.filter((c) => c.url.endsWith('/cancel'))
     expect(sent).toEqual([{ method: 'POST', url: '/api/encounters/e-2/cancel', body: { patientId: 'p-2', reason: '架空の理由：選び間違い' } }])
-    await screen.findByText('取消', { selector: 'td' })
+    // 取消の行の状態は、共通部品の状態のラベル（data-state）で出す（#819。UI-4-3）
+    await screen.findByText('取消', { selector: 'td [data-state="voided"]' })
     expect(document.activeElement).toBe(screen.getAllByRole('row')[2])
   })
 

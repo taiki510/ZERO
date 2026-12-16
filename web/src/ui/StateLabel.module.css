@@ -67,3 +67,10 @@
 .neutral {
   border-color: var(--zero-color-border-control);
 }
+
+/* 資格確認：確認済み。枠なし・補足の色の 14px。済んでいることを知らせるだけで、目を引かせない（5.4節の表、VD-1-1） */
+.muted {
+  border-style: none;
+  background: transparent;
+  color: var(--zero-color-text-muted);
+}

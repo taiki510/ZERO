@@ -23,9 +23,27 @@
   vertical-align: top;
 }
 
+/* 読み上げだけの表の名前（画面の見出しの行に名前があるとき） */
+.captionHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 横にスクロールしても左に留める列（患者を見分ける列。UW-6-6）。left は部品が列の幅から決める。地を塗り、送った列の文字を透かさない */
+.table td.sticky {
+  position: sticky;
+  z-index: 1;
+  background: var(--zero-color-surface);
+}
+
 .table th {
   position: sticky;
   top: 0;
+  z-index: 2;
   border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   background: var(--zero-color-surface-muted);
   font-size: var(--zero-font-size-sub);
@@ -42,6 +60,11 @@
 
 .table .noWrap {
   white-space: nowrap;
+}
+
+/* 留める列の見出し：上にも左にも留まり、留める行のますの上に重なる */
+.table th.sticky {
+  z-index: 3;
 }
 
 .interactive {

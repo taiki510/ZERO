@@ -53,9 +53,10 @@ export function StateLabel(props: StateLabelProps) {
  * - allergy（アレルギー：あり）：安全の印。赤の 2px の実線の枠・太字・淡い赤の地
  * - caution（アレルギー：未確認・選び直しが要る・会計連携の要対応）：注意の色の 2px の破線の枠・太字
  * - identity（同じ読みの患者あり・同一人物の疑い）：濃い灰の 2px の実線の枠・太字。いちばん弱い形より、色でなく形で1段強める（#664。HZ-001・HZ-005）
- * - neutral（アレルギー：なし（確認済み）・本日の検査あり）：灰の 1px の枠
+ * - neutral（アレルギー：なし（確認済み）・本日の検査あり・資格確認：未記録 など）：灰の 1px の枠
+ * - muted（資格確認：確認済み）：枠なし・補足の色の 14px の文字。済んでいることを知らせるだけで、目を引かせない（5.4節の表、VD-1-1。#819）
  */
-export type MarkKind = 'allergy' | 'caution' | 'identity' | 'neutral'
+export type MarkKind = 'allergy' | 'caution' | 'identity' | 'neutral' | 'muted'
 
 /** 帯2・一覧の行・確かめのダイアログの印。文字が空でも、色・形だけの印にせず「不明な印」と文字で出す（UI-3-4）。 */
 export function Mark({ kind, children }: { kind: MarkKind; children: string }) {

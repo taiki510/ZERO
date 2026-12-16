@@ -1,18 +1,21 @@
 // 画面R1：受付一覧（docs/specs/visit-flow.md 14.3節）と、画面R3：受付を取り消す（14.5節）。
+// 器は一覧の型（docs/specs/experience-design.md 4節・5.3）：見出しの行 ＋ 絞り込みの行 ＋ 知らせ ＋ 一覧（区画の中でスクロール。列の見出しは留める）＋ 選んだ行の帯（下に留める）。
+// 画面の設計は #819 の【画面の設計】のコメント（ADR-0047）。ページはスクロールさせず、一覧の区画だけがスクロールする（3.1）。
 // 一覧は今日の受付だけ。自動の反映はしない（#244 に入れない）。読み直すのは、開いたとき・［一覧を読み直す］・取り消した後。
 // 行ごとにボタンを並べず、選んだ行の患者を「選んだ行の操作の帯」に大きく出してから操作させる（隣の行を押す誤りを防ぐ。UI-2-6）。
+// 選んだ行は受付IDで持つ（行の位置で持たない。読み直しで並びが変わっても帯の患者は変わらない。5.3、HZ-010）。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useHasPermission } from '../auth/permissions'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
 import { RowIdentityMarks } from '../patients/RowIdentityMarks'
 import { PatientsEnvContext, useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
-import { Dialog, Mark, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, Mark, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column, type MarkKind } from '../ui'
 import { cancelEncounter, fetchEncounters, type EncounterList, type EncounterRow } from './api'
 import { InsuranceDialog } from './InsuranceDialog'
-import { eligibilityLabels } from './insuranceApi'
+import { eligibilityRowLabels, type EligibilitySummary } from './insuranceApi'
 import {
   attentionSummary,
   billingCell,
@@ -27,6 +30,7 @@ import {
   waitingText,
   type BillingFilter,
 } from './format'
+import styles from './ReceptionListScreen.module.css'
 
 const PERM = {
   manage: 'appointment.manage',
@@ -63,6 +67,59 @@ function rowIdentity(row: EncounterRow): string {
   return `患者ID ${formatPatientNumber(row.patientNumber)}  ${row.name}（${row.nameKana}）`
 }
 
+/** 資格確認のまとめの印の形（visual-design.md 5.4節の表）。「確認できなかった」だけを注意の形にし、「確認済み」は枠なしの控えめな文字。 */
+const eligibilityMarkKinds: Record<EligibilitySummary, MarkKind> = {
+  verified: 'muted',
+  not_verified: 'caution',
+  none: 'neutral',
+  incomplete: 'neutral',
+}
+
+/**
+ * 状態の列の2段目の印（#775 の1、visual-design.md 5.4節・VD-5-10）。順は 要対応：記録はすべて取消 → 本日の検査あり → 資格確認 → 保険。
+ * 注意の印を先頭に置き、折り返したときにも行の頭で読めるようにする。どの行にどの印を出すかの判定は、載せ替えの前のまま変えない：
+ * 「要対応：記録はすべて取消」は状態によらず出し、ほかは取消の行には出さない。資格確認が読めていない行（eligibility が null）には
+ * 資格確認の印を出さない（「確認済み」として扱わない。UI-6-10、HZ-146）。
+ */
+function statusMarks(row: EncounterRow): ReactNode[] {
+  const marks: ReactNode[] = []
+  if (row.recordsAllVoided) {
+    marks.push(
+      <Mark key="records" kind="caution">
+        要対応：記録はすべて取消
+      </Mark>,
+    )
+  }
+  if (row.status === 'cancelled') return marks
+  // 本日の検査あり（lab-orders-ui.md 8節）：数は出さない（指示の数で、項目の数ではないため）。数の読めない行（null）には出さない（見出しの文で知らせる）
+  if (row.labDueCount !== null && row.labDueCount > 0) {
+    marks.push(
+      <Mark key="lab" kind="neutral">
+        本日の検査あり
+      </Mark>,
+    )
+  }
+  // 資格確認のまとめと、保険が選ばれていない受付（reception-insurance.md 6.3・6.4節。#530）。行の中だけの短い言葉で出す（ui-writing.md 6.5）
+  if (row.eligibility !== null) {
+    marks.push(
+      <Mark key="eligibility" kind={eligibilityMarkKinds[row.eligibility]}>
+        {eligibilityRowLabels[row.eligibility]}
+      </Mark>,
+    )
+  }
+  if (row.insuranceSelected === false) {
+    marks.push(
+      <Mark key="insurance" kind="neutral">
+        保険：未選択
+      </Mark>,
+    )
+  }
+  return marks
+}
+
+/** 帯の操作のボタン。並びは職種によらず固定（5.3、P-11）。見えるものの先頭が、その職種の Enter の既定の操作になる。 */
+type BandAction = { label: string; run: () => void; isDefault: boolean }
+
 export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, onOpenPreinterview, initialSelect = null }: Props) {
   const canManage = useHasPermission(PERM.manage)
   const canExam = useHasPermission(PERM.exam)
@@ -86,8 +143,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   /** 読む求め。n を進めると読み直す。select はその後に選ぶ受付、focus はその行にフォーカスを移すか。 */
   const [request, setRequest] = useState<{ n: number; select?: string; focus: boolean }>({ n: 0, focus: true, select: initialSelect ?? undefined })
   /** 読み終えた後にフォーカスを移す行（n は求めの番号。同じ行でも求めのたびに移す）。 */
-  const [focusTarget, setFocusTarget] = useState<{ id: string; n: number } | null>(null)
-  const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
+  const [focusTarget, setFocusTarget] = useState<{ key: string; n: number } | null>(null)
   /** いま選んでいる受付（読み終えたときに、選び直す行を決めるために効果の中から読む）。 */
   const selectedRef = useRef<string | null>(null)
   useEffect(() => {
@@ -113,7 +169,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         setList(r.value)
         setLoad({ kind: 'ok' })
         setSelectedId(chosen)
-        if (request.focus && chosen !== null) setFocusTarget({ id: chosen, n: request.n })
+        if (request.focus && chosen !== null) setFocusTarget({ key: chosen, n: request.n })
       })
       .catch((e: unknown) => {
         if (!live) return
@@ -145,19 +201,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const selected = items.find((i) => i.encounterId === selectedId) ?? null
   const busy = load.kind === 'loading'
 
-  // 求めがあったときだけ、その行にフォーカスを移す（開いたとき・取り消した後。14.3・14.5節）。
-  useLayoutEffect(() => {
-    if (focusTarget !== null) rowRefs.current.get(focusTarget.id)?.focus()
-  }, [focusTarget])
-
-  const select = (index: number) => {
-    const row = items[Math.max(0, Math.min(items.length - 1, index))]
-    if (row === undefined) return
-    setSelectedId(row.encounterId)
-    rowRefs.current.get(row.encounterId)?.focus()
-  }
-
-  /** 行の上の Enter で働く既定の操作（14.3節）。医師は診察画面、看護師は予診（#531）、それ以外の職種は会計連携を開く（医事職員の主な仕事）。取消の行では何もしない。 */
+  /** 行の上の Enter（とダブルクリック）で働く既定の操作（14.3節）。医師は診察画面、看護師は予診（#531）、それ以外の職種は会計連携を開く（医事職員の主な仕事）。取消の行では何もしない。 */
   const defaultAction = (row: EncounterRow) => {
     if (busy || row.status === 'cancelled' || !canOpen) return
     if (canExam) onOpenExam(row)
@@ -166,225 +210,237 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     else onOpenPatient(row)
   }
 
+  /** 選んだ行の帯のボタン（取消の行には出さない）。並びは固定：診察画面 → 予診 → 会計連携 → 患者 → 保険と資格確認。先頭が defaultAction と同じ操作になる。 */
+  const bandActions = (row: EncounterRow): BandAction[] => {
+    if (row.status === 'cancelled') return []
+    const opens: { label: string; run: () => void; show: boolean }[] = [
+      { label: '診察画面を開く', run: () => onOpenExam(row), show: canOpen && canExam },
+      { label: '予診を開く', run: () => onOpenPreinterview?.(row), show: canOpen && canPreinterview },
+      { label: '会計連携を開く', run: () => onOpenBilling(row), show: canOpen && canBilling },
+      { label: '患者を開く', run: () => onOpenPatient(row), show: canOpen },
+    ]
+    const shown = opens.filter((a) => a.show).map((a, i) => ({ label: a.label, run: a.run, isDefault: i === 0 }))
+    if (canManage) shown.push({ label: '保険と資格確認', run: () => setInsuranceTarget(row), isDefault: false })
+    return shown
+  }
+
   const cancelled = allItems.filter((i) => i.status === 'cancelled').length
   // 「本日の検査あり」の受付の数（lab-orders-ui.md 8節）。取消の行は数えない。数の読めない行があれば件数を出さず「確かめられませんでした」にする（0件と見分ける。UI-6-10）。
-  // 数の読めない行（labDueCount が null。今のサーバーは必ず整数を返す）には、行の印を出さない（見出しの文で知らせる）。
   const live = allItems.filter((i) => i.status !== 'cancelled')
   const labDueUnknown = live.some((i) => i.labDueCount === null)
   const labDue = live.filter((i) => (i.labDueCount ?? 0) > 0).length
   const asOf = list === null ? null : formatTime(list.serverNow)
 
+  const columns: Column<EncounterRow>[] = [
+    {
+      key: 'accepted',
+      header: '受付',
+      noWrap: true,
+      cell: (row) => (
+        <>
+          {formatTime(row.acceptedAt)}
+          {row.appointmentId !== null && <span className={styles.appointment}>予約</span>}
+        </>
+      ),
+    },
+    { key: 'waiting', header: '待ち', noWrap: true, cell: (row) => (list === null ? '―' : waitingText(row, list.serverNow)) },
+    // 患者ID・氏名・カナは、一覧を横にスクロールしても左に留める（ui-writing.md UW-6-6、HZ-010。PR #828 の申し送り R1）
+    { key: 'patientNumber', header: '患者ID', noWrap: true, sticky: true, cell: (row) => <PatientNumber value={row.patientNumber} /> },
+    {
+      key: 'name',
+      header: '氏名',
+      sticky: true,
+      cell: (row) => (
+        <>
+          <span className={styles.nowrap}>{row.name}</span>
+          <RowIdentityMarks row={row} />
+        </>
+      ),
+    },
+    { key: 'kana', header: 'カナ', noWrap: true, sticky: true, cell: (row) => row.nameKana },
+    { key: 'birth', header: '生年月日（年齢）', noWrap: true, cell: (row) => formatBirth(row.birthDate, row.age) },
+    { key: 'sex', header: '性別', noWrap: true, cell: (row) => sexLabels[row.sex] },
+    { key: 'department', header: '診療科', noWrap: true, cell: (row) => row.department.name },
+    { key: 'physician', header: '担当医', noWrap: true, cell: (row) => physicianName(row) },
+    { key: 'visit', header: '来院', noWrap: true, cell: (row) => visitKindLabels[row.visitKind] },
+    {
+      key: 'status',
+      header: '状態',
+      cell: (row) => {
+        const marks = statusMarks(row)
+        return (
+          <>
+            {/* 受付の状態はラベルにする（5.3節・UI-4-3）。状態ごとに色を付けない（VD-2-7）。取消は「取消」の形 */}
+            {row.status === 'cancelled' ? <StateLabel kind="voided" /> : <StateLabel kind="plain">{statusLabels[row.status]}</StateLabel>}
+            {marks.length > 0 && <span className={styles.marks}>{marks}</span>}
+          </>
+        )
+      },
+    },
+    {
+      key: 'billing',
+      header: '会計連携',
+      cell: (row) => {
+        const billing = billingCell(row)
+        // 要対応の文は注意の印（5.4節）。それ以外の文（未送信・受理・―など）は素の文字のまま。この列だけ文で折り返してよい
+        return <span className={styles.billing}>{billing.attention ? <Mark kind="caution">{billing.text}</Mark> : billing.text}</span>
+      },
+    },
+  ]
+
+  const actions = selected === null ? [] : bandActions(selected)
+  const hint = selected === null || selected.status === 'cancelled' ? null : cancelHint(selected)
+
   return (
-    <section aria-labelledby="reception-title">
-      <div className="reception-head">
-        <h1 id="reception-title">受付一覧</h1>
-        {list !== null && (
-          <span>
-            {formatServiceDate(list.serviceDate)}　受付 {allItems.length}件（うち取消 {cancelled}件）　
-            <span data-testid="lab-due-total">本日の検査あり：{labDueUnknown ? '確かめられませんでした' : `${labDue}件`}</span>
-          </span>
-        )}
-        <span role="status" className="reception-asof">
-          {busy ? '読み込んでいます…' : asOf === null ? '' : load.kind === 'failed' ? `${asOf} 時点の内容（読み直しに失敗）` : `${asOf} 時点の内容`}
-        </span>
-        <button type="button" onClick={() => reload()} disabled={busy}>
-          一覧を読み直す
-        </button>
-        {canOpen && (
-          <button type="button" onClick={onSearch}>
-            受付を作る（患者を探す）
-          </button>
-        )}
-      </div>
-      {list !== null && (
-        <div className="reception-attention">
-          <span>{attentionSummary(allItems)}</span>
-          <label htmlFor="reception-billing-filter">　会計連携で絞る</label>{' '}
-          <select
-            id="reception-billing-filter"
-            value={filter}
-            onChange={(e) => {
-              setFilter(e.target.value as BillingFilter)
-              setDone(null)
-            }}
-          >
-            {(Object.keys(billingFilterLabels) as BillingFilter[]).map((f) => (
-              <option key={f} value={f}>
-                {billingFilterLabels[f]}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      {list !== null && filter !== 'all' && (
-        <p role="status">
-          絞り込み中：{billingFilterLabels[filter]} {items.length}件／全 {allItems.length}件{' '}
-          <button type="button" onClick={() => setFilter('all')}>
-            絞り込みを外す
-          </button>
-        </p>
-      )}
-      {done !== null && <Notice kind="done">{done}</Notice>}
-      {notRestored && (
-        <Notice kind="warning">
-          要確認：受付は取り消しましたが、結び付いていた予約を予約済みに戻せませんでした（予約の状態が受付と食い違っています）。予約一覧で確かめ、管理者に知らせてください。
-        </Notice>
-      )}
-      {load.kind === 'failed' && <Notice kind="error">{load.message}</Notice>}
-      {list === null && busy && <p role="status">本日の受付を読み込んでいます…</p>}
-      {list !== null && allItems.length === 0 && load.kind === 'ok' && <p>本日（{formatServiceDate(list.serviceDate)}）の受付はまだありません。</p>}
-      {list !== null && allItems.length > 0 && items.length === 0 && (
-        <p>
-          {billingFilterLabels[filter]}の受付はありません（絞り込み中。全 {allItems.length}件）。
-        </p>
-      )}
-      {items.length > 0 && (
-        <div className="table-scroll reception-scroll">
-          <table className="patient-table reception-table">
-            <caption className="visually-hidden">本日の受付（受付時刻の早い順）。↑↓ で行を選び、Enter で開きます</caption>
-            <thead>
-              <tr>
-                <th scope="col">受付</th>
-                <th scope="col">待ち</th>
-                <th scope="col">患者ID</th>
-                <th scope="col">氏名</th>
-                <th scope="col">カナ</th>
-                <th scope="col">生年月日（年齢）</th>
-                <th scope="col">性別</th>
-                <th scope="col">診療科</th>
-                <th scope="col">担当医</th>
-                <th scope="col">来院</th>
-                <th scope="col">状態</th>
-                <th scope="col">会計連携</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((row, index) => {
-                const billing = billingCell(row)
-                const isSelected = row.encounterId === selectedId
-                return (
-                  <tr
-                    key={row.encounterId}
-                    ref={(el) => {
-                      if (el === null) rowRefs.current.delete(row.encounterId)
-                      else rowRefs.current.set(row.encounterId, el)
-                    }}
-                    tabIndex={isSelected || (selectedId === null && index === 0) ? 0 : -1}
-                    aria-selected={isSelected}
-                    aria-label={`${formatTime(row.acceptedAt)} 受付  ${rowIdentity(row)}  ${row.department.name}  ${statusLabels[row.status]}`}
-                    className={`selectable-row${isSelected ? ' selected-row' : ''}${row.status === 'cancelled' ? ' cancelled-row' : ''}`}
-                    onClick={() => setSelectedId(row.encounterId)}
-                    onFocus={() => setSelectedId(row.encounterId)}
-                    onDoubleClick={() => defaultAction(row)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'ArrowDown') {
-                        e.preventDefault()
-                        select(index + 1)
-                      } else if (e.key === 'ArrowUp') {
-                        e.preventDefault()
-                        select(index - 1)
-                      } else if (e.key === 'Enter' && e.target === e.currentTarget) {
-                        e.preventDefault()
-                        defaultAction(row)
-                      }
-                    }}
-                  >
-                    <td className="nowrap">
-                      {formatTime(row.acceptedAt)}
-                      {row.appointmentId !== null && <span className="row-marks-inline">　予約</span>}
-                    </td>
-                    <td className="nowrap">{list === null ? '―' : waitingText(row, list.serverNow)}</td>
-                    <td className="nowrap">
-                      <PatientNumber value={row.patientNumber} />
-                    </td>
-                    <td className="nowrap">
-                      {row.name}
-                      <RowIdentityMarks row={row} />
-                    </td>
-                    <td className="nowrap">{row.nameKana}</td>
-                    <td className="nowrap">{formatBirth(row.birthDate, row.age)}</td>
-                    <td className="nowrap">{sexLabels[row.sex]}</td>
-                    <td className="nowrap">{row.department.name}</td>
-                    <td className="nowrap">{physicianName(row)}</td>
-                    <td className="nowrap">{visitKindLabels[row.visitKind]}</td>
-                    <td className="nowrap">
-                      {statusLabels[row.status]}
-                      {row.recordsAllVoided && <span className="attention-mark">要対応：記録はすべて取消</span>}
-                      {/* 本日の検査あり（lab-orders-ui.md 8節）：状態の列の2段目に枠つきの文字。色は付けない。数は出さない（指示の数で、項目の数ではないため）。取消の行では読まない */}
-                      {row.status !== 'cancelled' && row.labDueCount !== null && row.labDueCount > 0 && <span className="lab-due-mark">本日の検査あり</span>}
-                      {/* 資格確認のまとめと、保険が選ばれていない受付（reception-insurance.md 6.3・6.4節。#530）。文字で出す（色だけに頼らない）。取消の行では出さない */}
-                      {row.status !== 'cancelled' && row.eligibility !== null && (
-                        row.eligibility === 'verified' ? (
-                          <span className="row-marks">
-                            <Mark kind="neutral">{eligibilityLabels[row.eligibility]}</Mark>
-                          </span>
-                        ) : (
-                          <span className="attention-mark">{eligibilityLabels[row.eligibility]}</span>
-                        )
-                      )}
-                      {row.status !== 'cancelled' && row.insuranceSelected === false && <span className="attention-mark">保険：未選択</span>}
-                    </td>
-                    <td className={billing.attention ? 'billing-attention' : undefined}>{billing.text}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {selected !== null && (
-        <section aria-label="選んだ行の操作" className="selected-band">
-          <p className="selected-band-identity">
-            選んだ行：患者ID <PatientNumber value={selected.patientNumber} />　{selected.name}（{selected.nameKana}）　{`${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
-          </p>
-          {selected.status === 'cancelled' && <p className="field-hint">取り消した受付です。この行に操作はありません。</p>}
-          <div className="form-actions">
-            {selected.status !== 'cancelled' && canOpen && canExam && (
-              <button type="button" disabled={busy} onClick={() => onOpenExam(selected)}>
-                診察画面を開く
-              </button>
-            )}
-            {selected.status !== 'cancelled' && canOpen && canPreinterview && (
-              <button type="button" disabled={busy} onClick={() => onOpenPreinterview?.(selected)}>
-                予診を開く
-              </button>
-            )}
-            {selected.status !== 'cancelled' && canOpen && canBilling && (
-              <button type="button" disabled={busy} onClick={() => onOpenBilling(selected)}>
-                会計連携を開く
-              </button>
-            )}
-            {selected.status !== 'cancelled' && canOpen && (
-              <button type="button" disabled={busy} onClick={() => onOpenPatient(selected)}>
-                患者を開く
-              </button>
-            )}
-            {selected.status !== 'cancelled' && canManage && (
-              <button type="button" disabled={busy} onClick={() => setInsuranceTarget(selected)}>
-                保険と資格確認
-              </button>
-            )}
-            <span className="spacer" />
-            {selected.status !== 'cancelled' && canManage && (
+    <section aria-labelledby="reception-title" className={styles.screen}>
+      <ZeroLook>
+        {/* ① 見出しの行（留める） */}
+        <div className={styles.head}>
+          <div className={styles.headLine}>
+            <h1 id="reception-title" className={styles.title}>
+              受付一覧
+            </h1>
+            {list !== null && (
               <>
-                {cancelHint(selected) !== null && <span className="field-hint">{cancelHint(selected)}</span>}
-                <button
-                  type="button"
-                  className="danger"
-                  disabled={busy || !canCancelEncounter(selected)}
-                  onClick={() => {
-                    setDone(null)
-                    setNotRestored(false)
-                    setCancelTarget(selected)
-                  }}
-                >
-                  受付を取り消す
-                </button>
+                <span className={styles.headItem}>{formatServiceDate(list.serviceDate)}</span>
+                <span className={styles.headItem}>
+                  受付 {allItems.length}件（うち取消 {cancelled}件）
+                </span>
+                <span className={styles.headItem}>{attentionSummary(allItems)}</span>
+                <span className={styles.headItem} data-testid="lab-due-total">
+                  本日の検査あり：{labDueUnknown ? '確かめられませんでした' : `${labDue}件`}
+                </span>
               </>
             )}
           </div>
-        </section>
-      )}
+          <div className={styles.headLine}>
+            <span role="status" className={styles.asOf}>
+              {busy ? '読み込んでいます…' : asOf === null ? '' : load.kind === 'failed' ? `${asOf} 時点の内容（読み直しに失敗）` : `${asOf} 時点の内容`}
+            </span>
+            <Button onClick={() => reload()} disabled={busy}>
+              一覧を読み直す
+            </Button>
+            <span className={styles.spacer} />
+            {canOpen && <Button onClick={onSearch}>受付を作る（患者を探す）</Button>}
+          </div>
+        </div>
+        {/* ② 絞り込みの行（留める）。M3-16 の状態・担当医の絞り込みは、この行の会計連携の左に入る */}
+        {list !== null && (
+          <div className={styles.filters}>
+            <span className={styles.filter}>
+              <label htmlFor="reception-billing-filter">会計連携で絞る</label>
+              <select
+                id="reception-billing-filter"
+                className={styles.select}
+                value={filter}
+                onChange={(e) => {
+                  setFilter(e.target.value as BillingFilter)
+                  setDone(null)
+                }}
+              >
+                {(Object.keys(billingFilterLabels) as BillingFilter[]).map((f) => (
+                  <option key={f} value={f}>
+                    {billingFilterLabels[f]}
+                  </option>
+                ))}
+              </select>
+            </span>
+            {filter !== 'all' && (
+              <span className={styles.filter}>
+                <span role="status">
+                  絞り込み中：{billingFilterLabels[filter]} {items.length}件／全 {allItems.length}件
+                </span>
+                <Button onClick={() => setFilter('all')}>絞り込みを外す</Button>
+              </span>
+            )}
+          </div>
+        )}
+        {/* ③ 知らせ（あるときだけ）。一覧と一緒にスクロールさせない */}
+        {(done !== null || notRestored || load.kind === 'failed') && (
+          <div className={styles.notices}>
+            {done !== null && <Notice kind="done">{done}</Notice>}
+            {notRestored && (
+              <Notice kind="warning">
+                要確認：受付は取り消しましたが、結び付いていた予約を予約済みに戻せませんでした（予約の状態が受付と食い違っています）。予約一覧で確かめ、管理者に知らせてください。
+              </Notice>
+            )}
+            {load.kind === 'failed' && <Notice kind="error">{load.message}</Notice>}
+          </div>
+        )}
+        {/* ④ 一覧（残りの高さ。この区画の中だけスクロールし、列の見出しは留める） */}
+        <div className={styles.list}>
+          {list === null && busy && (
+            <p role="status" className={styles.message}>
+              本日の受付を読み込んでいます…
+            </p>
+          )}
+          {list !== null && allItems.length === 0 && load.kind === 'ok' && <p className={styles.message}>本日（{formatServiceDate(list.serviceDate)}）の受付はまだありません。</p>}
+          {list !== null && allItems.length > 0 && items.length === 0 && (
+            <p className={styles.message}>
+              {billingFilterLabels[filter]}の受付はありません（絞り込み中。全 {allItems.length}件）。
+            </p>
+          )}
+          {items.length > 0 && (
+            <Table
+              caption="本日の受付（受付時刻の早い順）。↑↓ で行を選び、Enter で開きます"
+              captionHidden
+              columns={columns}
+              rows={items}
+              rowKey={(row) => row.encounterId}
+              rowLabel={(row) => `${formatTime(row.acceptedAt)} 受付  ${rowIdentity(row)}  ${row.department.name}  ${statusLabels[row.status]}`}
+              emptyText=""
+              selectedKey={selectedId}
+              isVoided={(row) => row.status === 'cancelled'}
+              onSelect={(row) => setSelectedId(row.encounterId)}
+              onRowFocus={(row) => setSelectedId(row.encounterId)}
+              onOpen={defaultAction}
+              focusRequest={focusTarget}
+            />
+          )}
+        </div>
+        {/* ⑤ 選んだ行の帯（下に留める）。初めの読み込みの間は出さない（前の内容がない） */}
+        {list !== null && (
+          <section aria-label="選んだ行の操作" className={styles.band}>
+            <p className={styles.bandIdentity}>
+              {selected === null ? (
+                '受付を選んでいません。一覧の行を選んでください。'
+              ) : (
+                <>
+                  選んだ行：患者ID <PatientNumber value={selected.patientNumber} />　{selected.name}（{selected.nameKana}）　{formatBirth(selected.birthDate, selected.age)}
+                  {`${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
+                </>
+              )}
+            </p>
+            <div className={styles.bandActions}>
+              {selected !== null && selected.status === 'cancelled' && <p className={styles.bandNote}>取り消した受付です。この行に操作はありません。</p>}
+              {actions.map((a) => (
+                <Button key={a.label} variant={a.isDefault ? 'primary' : 'normal'} disabled={busy} onClick={a.run}>
+                  {a.label}
+                </Button>
+              ))}
+              {selected !== null && selected.status !== 'cancelled' && canManage && (
+                <>
+                  <span className={styles.spacer} />
+                  <Button
+                    variant="heavy"
+                    disabled={busy || !canCancelEncounter(selected)}
+                    onClick={() => {
+                      setDone(null)
+                      setNotRestored(false)
+                      setCancelTarget(selected)
+                    }}
+                  >
+                    受付を取り消す
+                  </Button>
+                </>
+              )}
+            </div>
+            {/* 取り消せない理由は、ボタンの並びの次の行に右へ寄せて出す（VD-5-8・VD-5-3）。取り消せる職員には、理由のない行でもこの行の高さを取り、行を移っても帯の高さとボタンの位置を変えない */}
+            {canManage && <p className={styles.bandHint}>{hint ?? ''}</p>}
+          </section>
+        )}
+      </ZeroLook>
+      {/* 確かめの窓（R3）と保険と資格確認の窓は、中身を変えない（今の見た目のまま） */}
       {insuranceTarget !== null && (
         <InsuranceDialog
           row={insuranceTarget}
