@@ -9,7 +9,7 @@
 /* O の欄の枠（.box）の中に、医師の文の欄（.o-text）と引用した値の並び（.quotes）を縦に並べる。
    枠の高さは他の欄と同じ（V-02）で、枠ごとスクロールする（体験の設計 5.2 の X.記録の行「欄の中に印」）。件数は欄の見出しの行に出す */
 .box.o-box { display: flex; flex-direction: column; padding: 0; }
-.box.o-box .o-text { flex: 1 0 auto; min-height: calc(2 * 1.5em); padding: var(--zero-space-1) var(--zero-space-2); white-space: pre-wrap; }
+.box.o-box .o-text { flex: 1 0 auto; min-height: calc(2 * var(--zero-line-height-body) * 1em); padding: var(--zero-space-1) var(--zero-space-2); white-space: pre-wrap; }
 .field label .qcount { font-weight: var(--zero-font-weight-regular); margin-left: var(--zero-space-2); }
 .quotes { flex: none; border-top: var(--zero-border-width) solid var(--zero-color-border-strong); background: var(--zero-color-surface-muted); font-size: var(--zero-font-size-sub); line-height: var(--zero-line-height-dense); white-space: normal; }
 .quotes .qhead { display: flex; gap: var(--zero-space-2); align-items: baseline; padding: var(--zero-space-half) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
@@ -24,7 +24,8 @@
 .qrow .qv .n { font-weight: var(--zero-font-weight-bold); }
 .qrow .qv .num { font-family: var(--zero-font-mono); font-variant-numeric: tabular-nums; }
 .qrow .src { grid-column: 1 / -1; color: var(--zero-color-text-muted); min-width: 0; }
-.qrow .acts { display: flex; gap: var(--zero-space-1); }
+/* 確定の窓の中では部品の .dialog .acts（上の線と余白）が当たるので、行の操作では消す */
+.qrow .acts { display: flex; gap: var(--zero-space-1); border-top: 0; padding-top: 0; }
 .qrow .acts button { min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); padding-top: 0; padding-bottom: 0; }
 .qrow .flags { grid-column: 1 / -1; display: flex; gap: var(--zero-space-2); flex-wrap: wrap; align-items: baseline; margin-top: var(--zero-space-half); }
 /* 出所の種類の札（QU-1）。「この受付の予診」は細い実線、「前の受付の予診」「検査結果」は太い実線で日付を札の中に入れる（今日の所見と読ませない） */

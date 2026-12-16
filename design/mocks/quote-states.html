@@ -8,7 +8,9 @@
 <body>
 <!--
   docs/specs/record-quotations.md 14節の、状態ごとの表示の見本（部品の並べ見本。画面の配置は quote-exam.html）。
-  幅は、1366×768 の O の欄（約 345px）と参照の面（約 445px）に近い幅で並べる。値・氏名はすべて架空。
+  2列で並べる（1366 幅で1列は約 650px）。1366×768 の O の欄（約 345px）より広いので、止まった行（B）や日付つきの札（D）が
+  O の欄の幅に収まるかは、この見本では確かめていない（実装の後に 14.11 の1で撮って見る）。値・氏名はすべて架空。
+  D の太い枠の札は、開いている受付と別の受付の画面（版・前回まで・H）のもの。同じ受付の X.記録の確定した記録では、日付つきの細い枠（14.2）。
 -->
 <div class="catalog">
 
@@ -69,13 +71,13 @@
   </section>
 
   <section>
-    <h2>D　確定した記録の引用（X.記録・版・前回まで。QU-5）</h2>
+    <h2>D　確定した記録の引用（版・前回まで・H。開いている受付と別の受付の画面。QU-5）</h2>
     <div class="finalized">
       <p><span class="state confirmed">確定</span>　2026/12/12 10:20　架空 一郎</p>
       <h5>O（診察・検査で分かったこと）</h5>
       <p>足背動脈 触知良好。下腿浮腫なし。</p>
       <div class="quotes" role="group" aria-label="O欄に引用した値（4件）">
-        <div class="qhead"><b>引用した値 4件</b><span class="qmark">出所が変わった 3件</span></div>
+        <div class="qhead"><b>引用した値 4件</b><span class="qmark">出所が変わった 3件</span><span class="qmark">出所を確かめられない 1件</span></div>
         <ol>
           <li class="qrow"><span class="qv"><span class="n">血圧</span> <span class="num">136/82</span> mmHg</span><span class="acts"><button class="quiet">元の記録を開く</button></span><span class="src"><span class="qtag other">この記録の受付の予診 2026/12/12</span> 10:15 測定　記録 架空 看子</span><span class="flags"><span class="qmark">引用の後に予診が訂正された</span></span></li>
           <li class="qrow"><span class="qv"><span class="n">脈拍</span> <span class="num">72</span> 回/分</span><span class="acts"><button class="quiet">元の記録を開く</button></span><span class="src"><span class="qtag other">この記録の受付の予診 2026/12/12</span> 10:03 測定　記録 架空 看子</span><span class="flags"><span class="qmark">引用の後に予診が取消された</span></span></li>
@@ -85,7 +87,7 @@
       </div>
     </div>
     <h3>過去の記録（H）の時系列の行</h3>
-    <p>記録　2026/12/12　<span class="state confirmed">確定</span>　架空 一郎　引用 4件　<span class="qmark">出所が変わった引用あり</span>　<button class="quiet">開く</button></p>
+    <p>記録　2026/12/12　<span class="state confirmed">確定</span>　架空 一郎　引用 4件　<span class="qmark">出所の確かめが要る引用あり</span>　<button class="quiet">開く</button></p>
   </section>
 
   <section class="wide">
