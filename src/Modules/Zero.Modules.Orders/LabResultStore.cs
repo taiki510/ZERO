@@ -11,7 +11,7 @@ namespace Zero.Modules.Orders;
 internal sealed record LabResultSourceRow(Guid Id, string Code, string Name, string Format, bool Active, DateTimeOffset UpdatedAt);
 
 internal sealed record LabResultImportRow(Guid Id, Guid SourceId, byte[] FileSha256, int FileSize, string FileName, int ResultRowCount, int ReportCount, int NewReportCount,
-    int LinkedCount, int UnmatchedCount, int DuplicateReportCount, Guid ImportedBy, DateTimeOffset ImportedAt, Guid RequestId);
+    int LinkedCount, int UnmatchedCount, int DuplicateReportCount, Guid ImportedBy, DateTimeOffset ImportedAt, Guid RequestId, int CorrectedReportCount);
 
 internal sealed record LabReportRow(Guid Id, Guid SourceId, string AccessionNo, Guid ImportId, string? OrderRefText, string? PatientNumberText, string? SubjectName,
     string SubjectNameKana, DateOnly SubjectBirthDate, string SubjectSex, DateOnly CollectedOn, DateOnly ReportedOn, string InitialOutcome, string? UnmatchedReason);
@@ -32,7 +32,7 @@ internal sealed record LabOrderMatchFacts(Guid Id, Guid PatientId, Guid Encounte
 
 /// <summary>照合できなかった一覧の1行（7.3）。</summary>
 internal sealed record UnmatchedReportRow(LabReportRow Report, string SourceName, DateTimeOffset ImportedAt, string ItemNames, bool HasUrgentFlag, bool HasAbnormalFlag,
-    DateTimeOffset? UnlinkedAt);
+    DateTimeOffset? UnlinkedAt, LabBlockedMark? Blocked);
 
 /// <summary>新しく入れる報告（取り込みの7）。</summary>
 internal sealed record NewLabReport(Guid Id, string AccessionNo, string? OrderRefText, string? PatientNumberText, string? SubjectName, string SubjectNameKana,
@@ -40,14 +40,16 @@ internal sealed record NewLabReport(Guid Id, string AccessionNo, string? OrderRe
 
 /// <summary>新しく入れる結果の値。</summary>
 internal sealed record NewLabResult(Guid ReportId, string ItemCode, string ItemName, string ValueKind, LabResultValue Value, LabResultUnit Unit, decimal? ReferenceLow,
-    decimal? ReferenceHigh, string ReferenceText, string LabFlag);
+    decimal? ReferenceHigh, string ReferenceText, string LabFlag, short VersionNumber = 1, Guid? CorrectionId = null);
 
 /// <summary>新しく入れる結び付け。</summary>
 internal sealed record NewLabResultLink(Guid ReportId, short LinkNo, Guid PatientId, Guid? LabOrderId, Guid ReviewerStaffId, string Method, int DemographicsVersion,
     bool IdentityDiffer, string? Reason, Guid? RequestId);
 
-internal sealed class LabResultStore(PrescriptionStore db)
+internal sealed partial class LabResultStore(PrescriptionStore db)
 {
+    private PrescriptionStore Db => db;
+
     public StaffId CurrentStaff => db.CurrentStaff;
 
     public Guid TenantId => db.TenantId;
@@ -117,12 +119,12 @@ internal sealed class LabResultStore(PrescriptionStore db)
 
     private const string ImportColumns = """
         i.id, i.source_id, i.file_sha256, i.file_size, i.file_name, i.result_row_count, i.report_count, i.new_report_count, i.linked_count, i.unmatched_count,
-        i.duplicate_report_count, i.imported_by, i.imported_at, i.request_id
+        i.duplicate_report_count, i.imported_by, i.imported_at, i.request_id, i.corrected_report_count
         """;
 
     private static LabResultImportRow MapImport(DbDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetFieldValue<byte[]>(2), r.GetInt32(3), r.GetString(4), r.GetInt32(5), r.GetInt32(6), r.GetInt32(7), r.GetInt32(8),
-            r.GetInt32(9), r.GetInt32(10), r.GetGuid(11), r.GetFieldValue<DateTimeOffset>(12), r.GetGuid(13));
+            r.GetInt32(9), r.GetInt32(10), r.GetGuid(11), r.GetFieldValue<DateTimeOffset>(12), r.GetGuid(13), r.GetInt32(14));
 
     public async Task<LabResultImportRow?> ImportByRequestAsync(Guid importedBy, Guid requestId, CancellationToken ct) =>
         (await db.QueryAsync($"SELECT {ImportColumns} FROM orders.lab_result_import i WHERE i.imported_by = @by AND i.request_id = @q", MapImport, ct,
@@ -136,16 +138,16 @@ internal sealed class LabResultStore(PrescriptionStore db)
             SELECT {ImportColumns}, s.code, s.name FROM orders.lab_result_import i
             JOIN orders.lab_result_source s ON s.tenant_id = i.tenant_id AND s.id = i.source_id
             ORDER BY i.imported_at DESC, i.id LIMIT @l
-            """, r => (MapImport(r), r.GetString(14), r.GetString(15)), ct, ("l", limit));
+            """, r => (MapImport(r), r.GetString(15), r.GetString(16)), ct, ("l", limit));
 
     public Task InsertImportAsync(Guid id, Guid source, byte[] sha, int size, string fileName, string batchId, DateTimeOffset fileCreatedAt, int resultRows,
-        int reports, int newReports, int linked, int unmatched, int duplicates, Guid requestId, CancellationToken ct) =>
+        int reports, int newReports, int linked, int unmatched, int duplicates, int corrected, Guid requestId, CancellationToken ct) =>
         db.ExecAsync("""
             INSERT INTO orders.lab_result_import (tenant_id, id, source_id, file_sha256, file_size, file_name, sender_batch_id, file_created_at, result_row_count,
-                report_count, new_report_count, linked_count, unmatched_count, duplicate_report_count, imported_by, imported_at, request_id)
-            VALUES (@t, @i, @s, @sha, @size, @name, @batch, @created, @rows, @reports, @new, @linked, @unmatched, @dup, @by, now(), @q)
+                report_count, new_report_count, linked_count, unmatched_count, duplicate_report_count, corrected_report_count, imported_by, imported_at, request_id)
+            VALUES (@t, @i, @s, @sha, @size, @name, @batch, @created, @rows, @reports, @new, @linked, @unmatched, @dup, @corr, @by, now(), @q)
             """, ct, ("t", TenantId), ("i", id), ("s", source), ("sha", sha), ("size", size), ("name", fileName), ("batch", batchId), ("created", fileCreatedAt.ToUniversalTime()),
-            ("rows", resultRows), ("reports", reports), ("new", newReports), ("linked", linked), ("unmatched", unmatched), ("dup", duplicates), ("by", CurrentStaff.Value),
+            ("rows", resultRows), ("reports", reports), ("new", newReports), ("linked", linked), ("unmatched", unmatched), ("dup", duplicates), ("corr", corrected), ("by", CurrentStaff.Value),
             ("q", requestId));
 
     /// <summary>
@@ -174,21 +176,6 @@ internal sealed class LabResultStore(PrescriptionStore db)
 
     public async Task<LabReportRow?> ReportAsync(Guid id, CancellationToken ct) =>
         (await db.QueryAsync($"SELECT {ReportColumns} FROM orders.lab_report r WHERE r.id = @i", r => MapReport(r), ct, ("i", id))).SingleOrDefault();
-
-    /// <summary>同じ検査会社・受付番号の、既に入っている報告の中身の要約値（6.1 の5）。</summary>
-    public async Task<Dictionary<string, byte[]>> ExistingReportsAsync(Guid source, IReadOnlyCollection<string> accessions, CancellationToken ct)
-    {
-        await using var batch = await BatchAsync("SELECT r.accession_no, r.content_sha256 FROM orders.lab_report r WHERE r.source_id = @s AND r.accession_no = ANY(@a)", ct,
-            new NpgsqlParameter("s", source), Array("a", NpgsqlDbType.Text, accessions.ToArray()));
-        await using var reader = await batch.ExecuteReaderAsync(ct);
-        var result = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        while (await reader.ReadAsync(ct))
-        {
-            result[reader.GetString(0)] = reader.GetFieldValue<byte[]>(1);
-        }
-
-        return result;
-    }
 
     public async Task InsertReportsAsync(Guid source, Guid import, IReadOnlyList<NewLabReport> reports, CancellationToken ct)
     {
@@ -229,9 +216,10 @@ internal sealed class LabResultStore(PrescriptionStore db)
 
         await ExecAsync("""
             INSERT INTO orders.lab_result (tenant_id, id, report_id, item_code, item_name, version_number, value_kind, value_text, value_numeric, unit,
-                reference_low, reference_high, reference_text, lab_flag, import_id)
-            SELECT @t, gen_random_uuid(), x.rep, x.code, x.name, 1, x.kind, x.vt, x.vn, x.unit, x.lo, x.hi, x.rt, x.flag, @imp
-            FROM unnest(@rep, @code, @name, @kind, @vt, @vn, @unit, @lo, @hi, @rt, @flag) AS x(rep, code, name, kind, vt, vn, unit, lo, hi, rt, flag)
+                reference_low, reference_high, reference_text, lab_flag, import_id, correction_id)
+            SELECT @t, gen_random_uuid(), x.rep, x.code, x.name, x.ver, x.kind, x.vt, x.vn, x.unit, x.lo, x.hi, x.rt, x.flag, @imp, x.corr
+            FROM unnest(@rep, @code, @name, @kind, @vt, @vn, @unit, @lo, @hi, @rt, @flag, @ver, @corr)
+                AS x(rep, code, name, kind, vt, vn, unit, lo, hi, rt, flag, ver, corr)
             """, ct,
             new NpgsqlParameter("t", TenantId), new NpgsqlParameter("imp", import),
             Array("rep", NpgsqlDbType.Uuid, results.Select(r => r.ReportId).ToArray()),
@@ -244,7 +232,9 @@ internal sealed class LabResultStore(PrescriptionStore db)
             Array("lo", NpgsqlDbType.Numeric, results.Select(r => r.ReferenceLow).ToArray()),
             Array("hi", NpgsqlDbType.Numeric, results.Select(r => r.ReferenceHigh).ToArray()),
             Array("rt", NpgsqlDbType.Text, results.Select(r => r.ReferenceText).ToArray()),
-            Array("flag", NpgsqlDbType.Text, results.Select(r => r.LabFlag).ToArray()));
+            Array("flag", NpgsqlDbType.Text, results.Select(r => r.LabFlag).ToArray()),
+            Array("ver", NpgsqlDbType.Smallint, results.Select(r => r.VersionNumber).ToArray()),
+            Array("corr", NpgsqlDbType.Uuid, results.Select(r => r.CorrectionId).ToArray()));
     }
 
     public Task<List<LabResultValueRow>> ResultsOfReportAsync(Guid report, CancellationToken ct) =>
@@ -394,23 +384,25 @@ internal sealed class LabResultStore(PrescriptionStore db)
         var rows = await db.QueryAsync($"""
             WITH open_report AS (
                 SELECT r.*,
-                    EXISTS (SELECT 1 FROM orders.lab_result x WHERE x.tenant_id = r.tenant_id AND x.report_id = r.id AND x.lab_flag IN ('P','HH','LL')) AS urgent,
-                    EXISTS (SELECT 1 FROM orders.lab_result x WHERE x.tenant_id = r.tenant_id AND x.report_id = r.id AND x.lab_flag IN ('H','L','A')) AS abnormal
+                    EXISTS (SELECT 1 FROM {CurrentValuesOfReport} x WHERE x.lab_flag IN ('P','HH','LL')) AS urgent,
+                    EXISTS (SELECT 1 FROM {CurrentValuesOfReport} x WHERE x.lab_flag IN ('H','L','A')) AS abnormal
                 FROM orders.lab_report r
                 WHERE NOT EXISTS (SELECT 1 FROM orders.lab_result_link l WHERE l.tenant_id = r.tenant_id AND l.report_id = r.id AND {LiveLinkCondition})
             )
             SELECT {ReportColumns}, s.name, i.imported_at,
-                (SELECT string_agg(x.item_name, '・' ORDER BY x.item_code) FROM orders.lab_result x WHERE x.tenant_id = r.tenant_id AND x.report_id = r.id),
+                (SELECT string_agg(x.item_name, '・' ORDER BY x.item_code) FROM {CurrentValuesOfReport} x),
                 r.urgent, r.abnormal,
                 (SELECT max(u.unlinked_at) FROM orders.lab_result_unlink u WHERE u.tenant_id = r.tenant_id AND u.report_id = r.id),
-                count(*) OVER (), count(*) FILTER (WHERE r.urgent) OVER ()
+                count(*) OVER (), count(*) FILTER (WHERE r.urgent) OVER (),
+                bc.at, bc.n, bc.reason, bc.rejection_id
             FROM open_report r
             JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
             JOIN orders.lab_result_import i ON i.tenant_id = r.tenant_id AND i.id = r.import_id
+            CROSS JOIN LATERAL {BlockedOfReport()} bc
             ORDER BY r.urgent DESC, i.imported_at, r.accession_no, r.id
             LIMIT @l
             """, r => (new UnmatchedReportRow(MapReport(r), r.GetString(14), r.GetFieldValue<DateTimeOffset>(15), NullableString(r, 16) ?? "", r.GetBoolean(17),
-                r.GetBoolean(18), Nullable<DateTimeOffset>(r, 19)), r.GetInt64(20), r.GetInt64(21)), ct, ("l", limit));
+                r.GetBoolean(18), Nullable<DateTimeOffset>(r, 19), MapBlocked(r, 22)), r.GetInt64(20), r.GetInt64(21)), ct, ("l", limit));
         if (rows.Count > 0)
         {
             return (rows[0].Item2, rows[0].Item3, rows.Select(x => x.Item1).ToList());
