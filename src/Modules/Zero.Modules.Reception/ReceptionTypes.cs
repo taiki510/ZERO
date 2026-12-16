@@ -119,6 +119,12 @@ public interface IEncounterDirectory
     /// 受付が見えなければ null。
     /// </summary>
     Task<DateOnly?> GetPreviousServiceDateAsync(EncounterId encounter, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 患者の、病名を付けられる状態（受付済み・予診済み・診察中）の受付（取消を除く。受付時刻の順）。病名の取消の前の読みが「付け直せる受付」を示すために読む
+    /// （docs/specs/diseases.md 15.4・15.5.2、REQ-406 の19）。状態の集まりは、Orders の病名を付ける・変える操作が受ける状態と同じ（試験で照らす）。
+    /// </summary>
+    Task<IReadOnlyList<EncounterSummary>> ListAddableOfPatientAsync(PatientId patient, CancellationToken cancellationToken);
 }
 
 /// <summary>

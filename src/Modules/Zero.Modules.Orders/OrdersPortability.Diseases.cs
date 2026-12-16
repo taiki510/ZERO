@@ -177,6 +177,16 @@ internal sealed partial class OrdersPortableSection
     internal const string DiseaseModifierCountMismatchRule = "orders.disease_modifier_count_mismatch";
     internal const string DiseaseEntryUnavailableRule = "orders.disease_entry_unavailable";
     internal const string TimeOutOfOrderRule = "orders.time_out_of_order";
+    internal const string DiseaseCancellationMismatchRule = "orders.disease_cancellation_mismatch";
+    internal const string DiseaseCancellationNotLatestRule = "orders.disease_cancellation_not_latest";
+
+    private const int DiseaseCancellationSince = OrdersPortability.DiseaseCancellationSinceFormatVersion;
+
+    /// <summary>取消の区分（DB の CHECK と同じ）。</summary>
+    private static readonly string[] DiseaseCancelCauses = ["mixup", "other"];
+
+    /// <summary>空白とみなす文字（全角の空白を含む。DB の CHECK の btrim と同じ集まり）。</summary>
+    private static readonly char[] CancelReasonBlank = [' ', '\t', '\n', '\r', '\f', '\v', '　'];
 
     private static readonly string[] ChangeKinds = ["added", "outcome", "updated", "corrected"];
 
@@ -197,6 +207,12 @@ internal sealed partial class OrdersPortableSection
         "id", "diseaseId", "patientId", "versionNumber", "supersedesVersionId", "changeKind", "correctionReason", "contentId", "encounterId", "finalizedBy",
         "finalizedAt", "finalizeRequestId", "patientDemographicsVersion",
     ], SinceFormatVersion: DiseaseSince);
+
+    /// <summary>病名の取消（diseases.md 15.9。#470）。病名ごとに1行。</summary>
+    internal static readonly PortableItemType DiseaseCancellationItem = new("orders.disease_cancellation", "orders/disease_cancellation.ndjson",
+    [
+        "diseaseId", "patientId", "cancelledVersionId", "cancelledVersionNumber", "encounterId", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
+    ], SinceFormatVersion: DiseaseCancellationSince);
 
     // ---- 書き出し（16.4） ----
 
@@ -225,6 +241,10 @@ internal sealed partial class OrdersPortableSection
             SELECT id, disease_id, patient_id, version_number, supersedes_version_id, change_kind, correction_reason, content_id, encounter_id, finalized_by,
                    finalized_at, finalize_request_id, patient_demographics_version
             FROM orders.disease_version WHERE tenant_id = @tenant ORDER BY disease_id, version_number
+            """, cancellationToken);
+        await Write(writer, DiseaseCancellationItem, """
+            SELECT disease_id, patient_id, cancelled_version_id, cancelled_version_number, encounter_id, cause, reason, cancelled_by, cancelled_at, cancel_request_id
+            FROM orders.disease_cancellation WHERE tenant_id = @tenant ORDER BY disease_id
             """, cancellationToken);
     }
 
@@ -271,6 +291,10 @@ internal sealed partial class OrdersPortableSection
     private sealed record DzVersionIn(
         PortableRow Row, DiseaseVersionId Id, DiseaseId Disease, int Number, DiseaseVersionId? Supersedes, string ChangeKind, string? Reason, Guid Content,
         EncounterId Encounter, StaffId FinalizedBy, DateTime FinalizedAt, Guid RequestId, int Demographics);
+
+    private sealed record DzCancellationIn(
+        PortableRow Row, DiseaseId Disease, PatientId Patient, DiseaseVersionId Version, int VersionNumber, EncounterId Encounter, string Cause, string Reason,
+        StaffId CancelledBy, DateTime CancelledAt, Guid RequestId);
 
     private async Task ImportDiseasesAsync(
         IPortableReader reader, Dictionary<(string Kind, string Source, string Version), Guid> releases, CancellationToken cancellationToken)
@@ -381,14 +405,44 @@ internal sealed partial class OrdersPortableSection
             versionList.Add(version);
         }
 
+        // 取消（15.9。形の版16より前の書き出しは0件として読む＝取消なしとして入れる）。
+        var cancellationList = new List<DzCancellationIn>();
+        foreach (var row in reader.Rows(DiseaseCancellationItem))
+        {
+            var cause = row.Text("cause");
+            if (!DiseaseCancelCauses.Contains(cause, StringComparer.Ordinal))
+            {
+                throw row.Violation("cause", "value.invalid");
+            }
+
+            var reason = row.Text("reason");
+            if (reason.Trim(CancelReasonBlank).Length == 0 || reason.Length > MaxCorrectionReasonLength)
+            {
+                throw row.Violation("reason", "value.invalid");
+            }
+
+            cancellationList.Add(new DzCancellationIn(row, row.Id<DiseaseId>("diseaseId"), row.Id<PatientId>("patientId"), row.Id<DiseaseVersionId>("cancelledVersionId"),
+                row.Number32("cancelledVersionNumber"), row.Id<EncounterId>("encounterId"), cause, reason, row.Id<StaffId>("cancelledBy"), row.Timestamp("cancelledAt"),
+                row.Uuid("cancelRequestId")));
+        }
+
         if (diseaseList.Count == 0 && contentList.Count == 0 && versionList.Count == 0)
         {
+            if (cancellationList.Count > 0)
+            {
+                throw cancellationList[0].Row.Violation("diseaseId", "reference.missing");
+            }
+
             return;
         }
 
+        // 取消の行がある病名（その版の受付が取消でも拒まない。15.9 の「今の確かめの直し」。取消の行そのものは下で確かめる）。
+        var cancelledDiseases = cancellationList.Select(c => c.Disease).ToHashSet();
+
         // ---- 確かめに使う事実をまとめて引く（受付・基本情報の版・職員・取り込み先に 4b で読み込んだマスタの行） ----
         var encounters = await encounterCheck.GetAsync(
-            diseaseList.Select(d => d.Encounter).Concat(versionList.Select(v => v.Encounter)).Distinct().ToList(), cancellationToken);
+            diseaseList.Select(d => d.Encounter).Concat(versionList.Select(v => v.Encounter)).Concat(cancellationList.Select(c => c.Encounter)).Distinct().ToList(),
+            cancellationToken);
         var demographics = await patientCheck.CheckDemographicsAsync(versionList
             .Select(v => (diseases[v.Disease].Patient, v.Demographics, new DateTimeOffset(v.FinalizedAt, TimeSpan.Zero))).ToList(), cancellationToken);
         var staffUses = new List<(PortableRow Row, string Field, PortableStaffUse Use)>();
@@ -407,6 +461,12 @@ internal sealed partial class OrdersPortableSection
         foreach (var v in versionList)
         {
             Staff(v.Row, "finalizedBy", v.FinalizedBy, v.FinalizedAt);
+        }
+
+        var diseaseStaffUses = staffUses.Count;
+        foreach (var c in cancellationList)
+        {
+            Staff(c.Row, "cancelledBy", c.CancelledBy, c.CancelledAt);
         }
 
         var staffResults = await staffCheck.CheckAsync(staffUses.Select(u => u.Use).ToList(), cancellationToken);
@@ -475,13 +535,13 @@ internal sealed partial class OrdersPortableSection
         }
 
         // ---- (B) 時点の職種（order.confirm。医師だけ）：同じ順で（確かめる順の3） ----
-        foreach (var (row, field, _) in staffUses.Where(u => staffOf[(u.Row, u.Field)] != PortableStaffCheckResult.Ok))
+        foreach (var (row, field, _) in staffUses.Take(diseaseStaffUses).Where(u => staffOf[(u.Row, u.Field)] != PortableStaffCheckResult.Ok))
         {
             throw row.Violation(field, "role.not_held_at_time");
         }
 
         // ---- (V) 版の連なりと中身、(B) のほかの行（確かめる順の4） ----
-        foreach (var d in diseaseList.Where(d => encounters[d.Encounter].Cancelled))
+        foreach (var d in diseaseList.Where(d => encounters[d.Encounter].Cancelled && !cancelledDiseases.Contains(d.Id)))
         {
             throw d.Row.Violation("createdEncounterId", DiseaseOnCancelledEncounterRule);
         }
@@ -559,8 +619,9 @@ internal sealed partial class OrdersPortableSection
                 throw v.Row.Violation("contentId", DiseaseContentMismatchRule);
             }
 
-            // 取り消した受付で病名を変えられない（取消は終わりの状態なので時計に頼らない）。
-            if (encounters[v.Encounter].Cancelled)
+            // 取り消した受付で病名を変えられない（取消は終わりの状態なので時計に頼らない）。ただし取消した病名の版は、受付の取消を止めないので確かめない
+            // （REQ-406 の12。取消した病名の版しかない受付は取り消せる。15.9）。
+            if (encounters[v.Encounter].Cancelled && !cancelledDiseases.Contains(v.Disease))
             {
                 throw v.Row.Violation("encounterId", DiseaseOnCancelledEncounterRule);
             }
@@ -617,6 +678,56 @@ internal sealed partial class OrdersPortableSection
             throw c.Row.Violation("id", DiseaseContentMismatchRule);
         }
 
+        // ---- 取消（15.9 の確かめる順）：病名の4つのファイルのすべての確かめの後に、(A) → (B) の時点の職種 → (V) → (B) の時刻 ----
+        foreach (var c in cancellationList)
+        {
+            EncounterOf(c.Row, "encounterId", c.Encounter, c.Patient);
+            StaffExists(c.Row, "cancelledBy");
+        }
+
+        foreach (var (row, field, _) in staffUses.Skip(diseaseStaffUses).Where(u => staffOf[(u.Row, u.Field)] != PortableStaffCheckResult.Ok))
+        {
+            throw row.Violation(field, "role.not_held_at_time");
+        }
+
+        var latestNumbers = versionList.GroupBy(v => v.Disease).ToDictionary(g => g.Key, g => g.Max(v => v.Number));
+        var seenCancelled = new HashSet<DiseaseId>();
+        var seenRequests = new HashSet<(StaffId, Guid)>();
+        foreach (var c in cancellationList)
+        {
+            var disease = diseases.TryGetValue(c.Disease, out var found) ? found : throw c.Row.Violation("diseaseId", "reference.missing");
+            if (disease.Patient != c.Patient)
+            {
+                throw c.Row.Violation("patientId", DiseaseCancellationMismatchRule);
+            }
+
+            var version = versions.TryGetValue(c.Version, out var v) ? v : throw c.Row.Violation("cancelledVersionId", "reference.missing");
+            if (version.Disease != c.Disease || version.Number != c.VersionNumber)
+            {
+                throw c.Row.Violation("cancelledVersionId", DiseaseCancellationMismatchRule);
+            }
+
+            if (latestNumbers[c.Disease] != c.VersionNumber)
+            {
+                throw c.Row.Violation("cancelledVersionId", DiseaseCancellationNotLatestRule);
+            }
+
+            if (!seenCancelled.Add(c.Disease))
+            {
+                throw c.Row.Violation("diseaseId", "value.duplicate");
+            }
+
+            if (!seenRequests.Add((c.CancelledBy, c.RequestId)))
+            {
+                throw c.Row.Violation("cancelRequestId", "value.duplicate");
+            }
+        }
+
+        foreach (var c in cancellationList.Where(c => c.CancelledAt < versions[c.Version].FinalizedAt))
+        {
+            throw c.Row.Violation("cancelledAt", TimeOutOfOrderRule);
+        }
+
         // ---- 入れる（16.4）：病名 → 中身 → 修飾語 → 版（病名ごとに版の番号の順）。修飾語は、中身を版が指す前に入れる（封のトリガー） ----
         foreach (var d in diseaseList)
         {
@@ -657,6 +768,17 @@ internal sealed partial class OrdersPortableSection
                 ("supersedes", v.Supersedes?.Value), ("supersedesNumber", v.Supersedes is null ? null : v.Number - 1), ("kind", v.ChangeKind),
                 ("reason", v.Reason), ("content", v.Content), ("encounter", v.Encounter.Value), ("by", v.FinalizedBy.Value), ("at", v.FinalizedAt),
                 ("request", v.RequestId), ("demographics", v.Demographics));
+        }
+
+        // 取消は版の後に入れる（15.9。DB のトリガーは取消の後の版を拒む）。
+        foreach (var c in cancellationList)
+        {
+            await Exec("""
+                INSERT INTO orders.disease_cancellation (tenant_id, disease_id, patient_id, cancelled_version_id, cancelled_version_number, encounter_id, cause, reason,
+                    cancelled_by, cancelled_at, cancel_request_id)
+                VALUES (@tenant, @disease, @patient, @version, @number, @encounter, @cause, @reason, @by, @at, @request)
+                """, cancellationToken, ("disease", c.Disease.Value), ("patient", c.Patient.Value), ("version", c.Version.Value), ("number", c.VersionNumber),
+                ("encounter", c.Encounter.Value), ("cause", c.Cause), ("reason", c.Reason), ("by", c.CancelledBy.Value), ("at", c.CancelledAt), ("request", c.RequestId));
         }
     }
 

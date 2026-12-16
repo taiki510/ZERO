@@ -53,6 +53,7 @@ public static class BillingLinkModule
         services.AddScoped<SubmissionLedger>();
         services.AddScoped<EncounterLedgerReader>();
         services.AddScoped<IEncounterReceiptCancellationCheck, ReceiptCancellationCheck>();
+        services.AddScoped<Zero.Modules.Orders.IDiseaseSubmissionFacts, DiseaseSubmissionFacts>(); // 病名の版を送った受付（diseases.md 15.4。#470）
         services.AddScoped<CorrectionOperations>();
         services.AddScoped<IEncounterBillingStatusSource>(sp => sp.GetRequiredService<SubmissionLedger>());
         services.AddScoped<AdapterInvoker>();

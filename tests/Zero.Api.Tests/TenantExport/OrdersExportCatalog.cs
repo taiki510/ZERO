@@ -21,6 +21,7 @@ internal static class OrdersExportCatalog
     public const string DiseaseContentFile = "orders/disease_content.ndjson";
     public const string DiseaseModifierFile = "orders/disease_content_modifier.ndjson";
     public const string DiseaseVersionFile = "orders/disease_version.ndjson";
+    public const string DiseaseCancellationFile = "orders/disease_cancellation.ndjson";
 
     /// <summary>15.4 の「項目の種類」の表（ファイルは orders/&lt;名前&gt;.ndjson）。</summary>
     public static readonly IReadOnlyDictionary<string, string[]> Keys = new Dictionary<string, string[]>
@@ -59,6 +60,10 @@ internal static class OrdersExportCatalog
         [
             "id", "diseaseId", "patientId", "versionNumber", "supersedesVersionId", "changeKind", "correctionReason", "contentId", "encounterId", "finalizedBy",
             "finalizedAt", "finalizeRequestId", "patientDemographicsVersion",
+        ],
+        [DiseaseCancellationFile] = // #470（版17。diseases.md 15.9）
+        [
+            "diseaseId", "patientId", "cancelledVersionId", "cancelledVersionNumber", "encounterId", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
         ],
         // 検査の指示・検査のセット・検査結果の15の項目の種類（#733、tenant-export.md 20.4）。項目の名前は列の名前の lowerCamelCase
         ["orders/lab_set.ndjson"] = ["id", "name", "displayOrder", "active", "updatedAt", "updatedBy"],
@@ -136,6 +141,7 @@ internal static class OrdersExportCatalog
         [DiseaseContentFile] = ["id"],
         [DiseaseModifierFile] = ["contentId", "seq"],
         [DiseaseVersionFile] = ["diseaseId", "versionNumber"],
+        [DiseaseCancellationFile] = ["diseaseId"],
         ["orders/lab_set.ndjson"] = ["id"], // #733（20.4）
         ["orders/lab_set_item.ndjson"] = ["setId", "itemNo"],
         ["orders/lab_order.ndjson"] = ["id"],
@@ -176,6 +182,7 @@ internal static class OrdersExportCatalog
         ("orders.disease_content", "orders.disease_content", DiseaseContentFile, ["disease_release_id", "disease_release_kind"]),
         ("orders.disease_content_modifier", "orders.disease_content_modifier", DiseaseModifierFile, ["modifier_release_id", "modifier_release_kind"]),
         ("orders.disease_version", "orders.disease_version", DiseaseVersionFile, ["supersedes_version_number"]),
+        ("orders.disease_cancellation", "orders.disease_cancellation", DiseaseCancellationFile, []), // 病名の取消（#470、diseases.md 15.9）
     ];
 
     /// <summary>書き出さないが、取り込みで同じ値に入れ直す列（行の比較では元と同じ値であることも見る）。</summary>

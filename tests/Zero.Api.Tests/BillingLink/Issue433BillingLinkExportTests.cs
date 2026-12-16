@@ -367,16 +367,18 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
     /// 取り込み先で、取り込んだ管理者2人を運用者の口で戻し、医事職員（billing.operate を持つ）を再設定と二要素の登録（別々の管理者）で再発行してログインする
     /// （tenant-export.md 6.3節の手順）。
     /// </summary>
-    private async Task<Browser> RestoreClerkAsync(TargetSite target, Ledger l)
+    private Task<Browser> RestoreClerkAsync(TargetSite target, Ledger l) => RestoreClerkAsync(target, l.S, l.Admin1, l.Admin2);
+
+    private async Task<Browser> RestoreClerkAsync(TargetSite target, Setup s, TestStaff firstAdmin, TestStaff secondAdmin)
     {
-        var admin1 = await ReissueLoginAsync(target, l.Admin1);
-        var admin2 = await ReissueLoginAsync(target, l.Admin2);
+        var admin1 = await ReissueLoginAsync(target, firstAdmin);
+        var admin2 = await ReissueLoginAsync(target, secondAdmin);
         using var reset = await admin1.PostAsync(AuthApi.AdminResetPassword("test-user-01"), new { identityVerificationMethod = "窓口で確認（試験）" });
         Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
         var resetCode = (await JsonOf(reset))!["resetCode"]!.GetValue<string>();
         using var enrol = await admin2.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/test-user-01", new { });
         Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
-        var user = new TestUser(l.S.Tenant, "test-user-01", "架空 事務一", resetCode, Base32Decode((string)(await JsonOf(enrol))!["secret"]!), IsAdmin: false);
+        var user = new TestUser(s.Tenant, "test-user-01", "架空 事務一", resetCode, Base32Decode((string)(await JsonOf(enrol))!["secret"]!), IsAdmin: false);
         var clerk = target.NewBrowser();
         using (var first = await clerk.LoginAsync(user, Clock.GetUtcNow(), password: resetCode))
             Assert.Equal(HttpStatusCode.Forbidden, first.StatusCode); // 仮のパスワード：変えるまで使えない
@@ -498,6 +500,73 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         Assert.True((bool)imported["resendRequired"]!); // 今の処方が0件に見えても、送り直しが要る
         await AssertStatusAsync(await ResolveAsync(clerk, l.Accepted.EncounterId, l.Accepted.PatientId, "fixed_at_receipt", l.MdGeneration2), HttpStatusCode.Conflict, "resend-required");
         Assert.Equal(0, ReceivedIn(target, l.S.Tenant.Id));
+    }
+
+    /// <summary>
+    /// 病名だけを送った世代（処方の明細0件）を、病名が範囲の外の版8の書き出しで取り込んだ先（送った病名の明細の版が Orders に見えない）では、今のまま
+    /// 「送り直すものなし」にならない（#470、diseases.md 15.7 の3 の「#433 の守りは残る」、15.12 の DZ-42 の (d)、HZ-156 の (b)）。
+    /// 受理した世代の削除は 409 no-prescriptions-to-resend、元の環境で削除まで終えた世代は resendRequired = true のままで、「レセコンで直した」は 409 resend-required。
+    /// 取り込み先では今の処方も病名も0件に見えるが、送った病名の版が「取消した病名の版」と分からないので、レセコンから正しい病名を消して送り直しも求めない形にしない。
+    /// 上の2つの試験（版6）は処方の明細が残る場面なので、「送り直すものなし」の病名の条件を「今の病名が0なら許す」に変える誤りを拾えない。それを拾うための試験
+    /// （15.12 の「わざと壊す確かめ」の6つ目）。#767 の実装前の確かめ（臨床安全）の3 で足した。今の main でも通り、#470 の実装の後も通り続けるべき試験なので Pending にしない。
+    /// 病名は未コード化にする（試験の病名のマスタは書き出しで止まるため）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-406-14")]
+    [Trait("Hazard", "HZ-156")]
+    [Trait("Hazard", "HZ-306")]
+    public async Task DZ42d_REQ406_14_Import_OldFormatWithoutDiseasesKeepsADiseaseOnlyGenerationUndeletableAndStillNeedingAResend()
+    {
+        var s = await SetUpReceptionAsync("kakuu-01", "架空第一クリニック");
+        var (_, admin1) = await AdminOfAsync(s);
+        var (_, admin2) = await LoginStaffAsync(s.Tenant, "test-user-22", "架空 管理者二", Role.Admin);
+        // 受理のままの世代と、元の環境で削除まで終えた世代（今の病名があるので、元の環境では削除できる）。どちらも病名だけを送る
+        var kept = await Ready431Async(setup: s, person: 1, prescriptions: _ => [], beforeFinalize: AddUncodedDiseaseAsync);
+        var keptMd = await SendMdIdAsync(kept, "accepted", "accepted_with_warning");
+        var deleted = await Ready431Async(setup: s, person: 2, prescriptions: _ => [], beforeFinalize: AddUncodedDiseaseAsync);
+        var deletedMd = await SendMdIdAsync(deleted, "accepted", "accepted_with_warning");
+        Assert.Equal(0, (await CurrentPrescriptionVersionsAsync(kept.EncounterId)).Count + (await CurrentPrescriptionVersionsAsync(deleted.EncounterId)).Count);
+        Assert.Equal(HttpStatusCode.OK, (await DeleteMdAsync(deleted, deletedMd)).StatusCode);
+        var source = await ScreenMdStateAsync(s.Clerk, deleted.EncounterId);
+        Assert.Equal("deleted", DeletionStatusOf(source));
+        Assert.True((bool)source["resendRequired"]!);
+
+        var folder = await ExportOkAsync(s.Tenant);
+        WithoutDiseaseCancellations(folder);
+        TenantExport.Issue345FormatVersionTests.MakeVersion8(folder);
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, folder);
+        var clerk = await RestoreClerkAsync(target, s, admin1, admin2);
+
+        // 受理した世代：送った病名が見えないので印は「変わった」に出るが、削除は送れない（送り直すものがなく、レセコンの中途データだけが消えるため）
+        var keptState = await GetBillingOkAsync(clerk, kept.EncounterId);
+        Assert.Contains("diseases", keptState["state"]!["changedAfterSubmission"]!["parts"]!.AsArray().Select(x => (string?)x));
+        await AssertStatusAsync(await DeleteMdAsync(clerk, keptMd, kept.PatientId, kept.EncounterId), HttpStatusCode.Conflict, "no-prescriptions-to-resend");
+        Assert.Equal("accepted", Status((await GetBillingOkAsync(clerk, kept.EncounterId))["state"]!));
+
+        // 削除まで終えた世代：送り直しが要るままで、「レセコンで直した」で閉じられない
+        var imported = await ScreenMdStateAsync(clerk, deleted.EncounterId);
+        Assert.Equal("deleted", DeletionStatusOf(imported));
+        Assert.True((bool)imported["resendRequired"]!);
+        await AssertStatusAsync(await ResolveAsync(clerk, deleted.EncounterId, deleted.PatientId, "fixed_at_receipt", deletedMd), HttpStatusCode.Conflict, "resend-required");
+        Assert.Equal(0, ReceivedIn(target, s.Tenant.Id));
+    }
+
+    /// <summary>
+    /// 病名の取消のファイル（#470。取消を含む形の版から書き出される orders/disease_cancellation.ndjson）があれば、ファイルと目録の行を除く
+    /// （版8を名乗りながら取消のファイルを持つ書き出しは、知らない項目の種類として拒まれる。diseases.md 15.9。今の MakeVersion… の連なりは取消のファイルを知らない）。
+    /// </summary>
+    private static void WithoutDiseaseCancellations(string folder)
+    {
+        const string file = "orders/disease_cancellation.ndjson";
+        if (!File.Exists(Path.Combine(folder, file))) return;
+        File.Delete(Path.Combine(folder, file));
+        RewriteManifest(folder, m =>
+        {
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => (string?)f!["path"] == file).ToList())
+                files.Remove(entry);
+        });
     }
 
     [Fact]

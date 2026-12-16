@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -28,6 +29,12 @@ AUDIT_TOOLS = ["--output-format", "json", "--allowedTools", "Read(./**)", "Grep(
                "Edit", "Write", "NotebookEdit", "Read(~/.config/**)", "Read(~/.claude/**)",
                "Read(~/.claude.json)", "Read(~/.ssh/**)", "Read(~/.local/**)",
                "Read(~/.gitconfig)", "Read(~/ZERO/**)", "Read(./.git/**)"]
+STANDING_DOCUMENTS = ("docs/process/authority.md", "docs/process/workflow.md",
+                      "docs/process/lessons.md")
+STANDING_HEADER = (
+    "# 起動時に渡した固定の文書\n\n"
+    "以下は、この周の作業コピーにある文書の写し（lessons.md は「全員」と「PM」の節だけ）。"
+    "同じファイルを読み直さなくてよい。\n")
 SESSION_ENV = ("ZERO_PM_CYCLE", "ZERO_AGENT_ROLE", "ZERO_AGENT_ID",
                "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS")
 SHELL_ENV = SESSION_ENV + ("CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
@@ -256,6 +263,57 @@ def claude_args(args, probe, audit):
     return args
 
 
+def lesson_sections(text):
+    """Keep the lessons the PM reads each cycle (everyone, PM)."""
+    sections = re.split(r"(?m)^(?=## )", text)
+    return "".join(part for part in sections if part.split("\n", 1)[0] in ("## 全員", "## PM"))
+
+
+def read_workspace_file(cwd, name):
+    """Read a regular file below cwd without following any link.
+
+    Workers can write the workspace while this account can read the credential, so the path
+    is never checked and then reopened: each step is opened relative to the previous one.
+    """
+    *folders, leaf = name.split("/")
+    parent = os.open(cwd, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for folder in folders:
+            child = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        document = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    finally:
+        os.close(parent)
+    with os.fdopen(document, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError("not a regular file")
+        data = stream.read(MAX_HEADER + 1)
+    if len(data) > MAX_HEADER:
+        raise OSError("document too large")
+    return data.decode("utf-8")
+
+
+def standing_documents(cwd):
+    """Join the PM's fixed documents so their prompt prefix stays cached across cycles.
+
+    Returns None when any is unavailable; the PM then reads them itself. Documents that
+    change most often come last, because a change invalidates the cache from there on.
+    """
+    parts = [STANDING_HEADER]
+    for name in STANDING_DOCUMENTS:
+        try:
+            text = read_workspace_file(cwd, name)
+        except (OSError, UnicodeDecodeError):
+            return None
+        if name.endswith("lessons.md"):
+            text = lesson_sections(text)
+        if not text.strip():
+            return None
+        parts.append(f"===== {name} =====\n{text.strip()}\n")
+    return "\n".join(parts)
+
+
 def receive(mode, config):
     stream = sys.stdin.fileno()
     request = json.loads(read_frame(stream, MAX_HEADER))
@@ -290,6 +348,12 @@ def receive(mode, config):
             args += ["--strict-mcp-config"]
             if not audit:
                 args += ["--setting-sources", "user"]
+                if env.get("ZERO_PM_CYCLE") == "1" and args[1].startswith("/pm-cycle "):
+                    standing = standing_documents(cwd)
+                    if standing:
+                        document = Path(empty) / "standing.md"
+                        document.write_text(standing, encoding="utf-8")
+                        args += ["--append-system-prompt-file", str(document)]
 
         # The receiver's private home contains the credential. Only the FD reaches Claude.
         secret = Path(config["token"]).read_bytes().strip()

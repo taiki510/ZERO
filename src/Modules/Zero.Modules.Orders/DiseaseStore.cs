@@ -12,6 +12,11 @@ namespace Zero.Modules.Orders;
 
 internal sealed record DiseaseRow(Guid Id, Guid PatientId, Guid CreatedEncounterId, Guid CreatedBy, Guid CreateRequestId);
 
+/// <summary>取消の行（diseases.md 15.3）。</summary>
+internal sealed record DiseaseCancellationRow(
+    Guid DiseaseId, Guid PatientId, Guid CancelledVersionId, int CancelledVersionNumber, Guid EncounterId, string Cause, string Reason, Guid CancelledBy,
+    DateTimeOffset CancelledAt, Guid CancelRequestId);
+
 internal sealed record DiseaseVersionRow(
     Guid Id, Guid DiseaseId, Guid PatientId, int VersionNumber, Guid? SupersedesVersionId, string ChangeKind, string? CorrectionReason, Guid ContentId,
     Guid EncounterId, Guid FinalizedBy, DateTimeOffset FinalizedAt, Guid FinalizeRequestId);
@@ -154,8 +159,20 @@ internal sealed class DiseaseStore(IUnitOfWork unitOfWork, ITenantContext tenant
         new(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetInt32(3), Nullable<Guid>(r, 4), r.GetString(5), NullableString(r, 6), r.GetGuid(7), r.GetGuid(8),
             r.GetGuid(9), r.GetFieldValue<DateTimeOffset>(10), r.GetGuid(11));
 
-    /// <summary>今の版（後の版に指されていない版。diseases.md 4.1 の CurrentDiseaseVersions）。一覧・重複の知らせ・公開の読みのすべてがこの条件を使う。</summary>
-    private const string CurrentVersionCondition = "NOT EXISTS (SELECT 1 FROM orders.disease_version n WHERE n.tenant_id = v.tenant_id AND n.supersedes_version_id = v.id)";
+    /// <summary>
+    /// 最新の版（後の版に指されていない版。病名ごとにちょうど1つで、取消しても変わらない。diseases.md 15.2）。取消の版の照合・変える操作の前提の版の照合が使う。
+    /// </summary>
+    private const string LatestVersionCondition = "NOT EXISTS (SELECT 1 FROM orders.disease_version n WHERE n.tenant_id = v.tenant_id AND n.supersedes_version_id = v.id)";
+
+    /// <summary>
+    /// 取消していない病名の版（diseases.md 15.2 の NotCancelledCondition。REQ-406 の9）。取消を外す条件はこの1つの定数だけに置き、今の版の一覧・重複の知らせ・
+    /// 看護師と管理栄養士の読み・会計連携の公開の読み（ListAsync）・受付の取消の口（HasAnyRecordAsync）のすべてがこれを使う。
+    /// </summary>
+    internal const string NotCancelledCondition =
+        "NOT EXISTS (SELECT 1 FROM orders.disease_cancellation c WHERE c.tenant_id = v.tenant_id AND c.disease_id = v.disease_id)";
+
+    /// <summary>今の版（最新の版で、その病名に取消の行がないもの。diseases.md 4.1・15.2 の CurrentDiseaseVersions）。</summary>
+    private const string CurrentVersionCondition = LatestVersionCondition + " AND " + NotCancelledCondition;
 
     public async Task<DiseaseVersionRow?> VersionAsync(Guid id, CancellationToken ct) =>
         (await QueryAsync($"SELECT {VersionColumns} FROM orders.disease_version v WHERE v.id = @id", MapVersion, ct, ("id", id))).SingleOrDefault();
@@ -167,9 +184,15 @@ internal sealed class DiseaseStore(IUnitOfWork unitOfWork, ITenantContext tenant
     public Task<List<DiseaseVersionRow>> VersionsOfDiseaseAsync(Guid disease, CancellationToken ct) =>
         QueryAsync($"SELECT {VersionColumns} FROM orders.disease_version v WHERE v.disease_id = @d ORDER BY v.version_number", MapVersion, ct, ("d", disease));
 
-    public async Task<DiseaseVersionRow> CurrentVersionOfDiseaseAsync(Guid disease, CancellationToken ct) =>
-        (await QueryAsync($"SELECT {VersionColumns} FROM orders.disease_version v WHERE v.disease_id = @d AND {CurrentVersionCondition}", MapVersion, ct, ("d", disease)))
-        .SingleOrDefault() ?? throw new InvalidOperationException("病名に今の版がありません。");
+    /// <summary>病名の最新の版（取消していても返す。取消の有無は <see cref="CancellationAsync"/> で先に確かめる）。</summary>
+    public async Task<DiseaseVersionRow> LatestVersionOfDiseaseAsync(Guid disease, CancellationToken ct) =>
+        (await QueryAsync($"SELECT {VersionColumns} FROM orders.disease_version v WHERE v.disease_id = @d AND {LatestVersionCondition}", MapVersion, ct, ("d", disease)))
+        .SingleOrDefault() ?? throw new InvalidOperationException("病名に最新の版がありません。");
+
+    /// <summary>病名ごとの最新の版（一覧の取消した病名の行。15.5.4）。</summary>
+    public Task<List<DiseaseVersionRow>> LatestVersionsOfDiseasesAsync(IReadOnlyCollection<Guid> diseases, CancellationToken ct) =>
+        QueryAsync($"SELECT {VersionColumns} FROM orders.disease_version v WHERE v.disease_id = ANY(@d) AND {LatestVersionCondition}", MapVersion, ct,
+            ("d", diseases.Distinct().ToArray()));
 
     /// <summary>患者の今の版すべて（転帰済みを含む）を、病名の版1の確定の時刻・病名の ID の順で。</summary>
     public Task<List<DiseaseVersionRow>> CurrentVersionsOfPatientAsync(Guid patient, CancellationToken ct) =>
@@ -237,8 +260,42 @@ internal sealed class DiseaseStore(IUnitOfWork unitOfWork, ITenantContext tenant
     /// ロックの順は「受付の行 → この勧告ロック → 監査」。トランザクションの終わりで外れる。
     /// </summary>
     public Task LockPatientDiseasesAsync(Guid patient, CancellationToken ct) =>
-        QueryAsync("SELECT pg_advisory_xact_lock(hashtextextended('orders.patient-diseases:' || @t || ':' || @p, 0))", _ => 0, ct,
-            ("t", TenantId.ToString()), ("p", patient.ToString()));
+        QueryAsync("SELECT pg_advisory_xact_lock(hashtextextended(@prefix || @t || ':' || @p, @seed))", _ => 0, ct,
+            ("prefix", OrdersModule.DiseaseLockPrefix), ("t", TenantId.ToString()), ("p", patient.ToString()), ("seed", OrdersModule.DiseaseLockSeed));
+
+    // ---- 取消（15.3・15.5） ----
+
+    private const string CancellationColumns = """
+        c.disease_id, c.patient_id, c.cancelled_version_id, c.cancelled_version_number, c.encounter_id, c.cause, c.reason, c.cancelled_by, c.cancelled_at,
+        c.cancel_request_id
+        """;
+
+    private static DiseaseCancellationRow MapCancellation(DbDataReader r) =>
+        new(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetInt32(3), r.GetGuid(4), r.GetString(5), r.GetString(6), r.GetGuid(7), r.GetFieldValue<DateTimeOffset>(8),
+            r.GetGuid(9));
+
+    public async Task<DiseaseCancellationRow?> CancellationAsync(Guid disease, CancellationToken ct) =>
+        (await QueryAsync($"SELECT {CancellationColumns} FROM orders.disease_cancellation c WHERE c.disease_id = @d", MapCancellation, ct, ("d", disease)))
+        .SingleOrDefault();
+
+    public async Task<DiseaseCancellationRow?> CancellationByRequestAsync(Guid cancelledBy, Guid requestId, CancellationToken ct) =>
+        (await QueryAsync($"SELECT {CancellationColumns} FROM orders.disease_cancellation c WHERE c.cancelled_by = @b AND c.cancel_request_id = @q", MapCancellation, ct,
+            ("b", cancelledBy), ("q", requestId))).SingleOrDefault();
+
+    /// <summary>患者の取消した病名の取消の行（取消の日時の新しい順。一覧の cancelled。15.5.4）。</summary>
+    public Task<List<DiseaseCancellationRow>> CancellationsOfPatientAsync(Guid patient, CancellationToken ct) =>
+        QueryAsync($"SELECT {CancellationColumns} FROM orders.disease_cancellation c WHERE c.patient_id = @p ORDER BY c.cancelled_at DESC, c.disease_id", MapCancellation, ct,
+            ("p", patient));
+
+    /// <summary>取消の行を足す（版・中身・修飾語は変えない。時刻は DB の now()）。</summary>
+    public Task InsertCancellationAsync(
+        Guid disease, Guid patient, DiseaseVersionRow version, Guid encounter, string cause, string reason, Guid requestId, CancellationToken ct) =>
+        ExecAsync("""
+            INSERT INTO orders.disease_cancellation (tenant_id, disease_id, patient_id, cancelled_version_id, cancelled_version_number, encounter_id, cause, reason,
+                cancelled_by, cancelled_at, cancel_request_id)
+            VALUES (@t, @d, @p, @v, @n, @e, @cause, @reason, @by, now(), @q)
+            """, ct, ("t", TenantId), ("d", disease), ("p", patient), ("v", version.Id), ("n", version.VersionNumber), ("e", encounter), ("cause", cause),
+            ("reason", reason), ("by", CurrentStaff.Value), ("q", requestId));
 
     // ---- 書き込み（追記だけ） ----
 
@@ -291,7 +348,22 @@ internal sealed class DiseaseStore(IUnitOfWork unitOfWork, ITenantContext tenant
 
     /// <summary>その受付で確定した病名の版が1つでもあるか（受付の取消の確かめ。6.5節）。</summary>
     public async Task<bool> HasAnyRecordAsync(EncounterId encounter, CancellationToken cancellationToken) =>
-        (await QueryAsync("SELECT count(*) FROM orders.disease_version WHERE encounter_id = @e", r => r.GetInt64(0), cancellationToken, ("e", encounter.Value))).Single() > 0;
+        (await QueryAsync($"SELECT count(*) FROM orders.disease_version v WHERE v.encounter_id = @e AND {NotCancelledCondition}", r => r.GetInt64(0), cancellationToken,
+            ("e", encounter.Value))).Single() > 0;
+
+    /// <summary>
+    /// その受付で確定した版のうち、病名に取消の行がある版のすべてと、それらの取消の時刻の最大（diseases.md 15.4。会計連携の「送り直すものなし」と
+    /// 送った後に取消した病名の数に使う）。
+    /// </summary>
+    public async Task<EncounterDiseaseCancellations> CancellationsAsync(EncounterId encounter, CancellationToken cancellationToken)
+    {
+        var rows = await QueryAsync("""
+            SELECT v.id, c.cancelled_at FROM orders.disease_version v
+            JOIN orders.disease_cancellation c ON c.tenant_id = v.tenant_id AND c.disease_id = v.disease_id
+            WHERE v.encounter_id = @e
+            """, r => (Version: r.GetGuid(0), At: r.GetFieldValue<DateTimeOffset>(1)), cancellationToken, ("e", encounter.Value));
+        return new EncounterDiseaseCancellations(rows.Select(r => DiseaseVersionId.From(r.Version)).ToHashSet(), rows.Count == 0 ? null : rows.Max(r => r.At));
+    }
 
     /// <summary>
     /// 受付で確定した病名の版（4.3節）。病名ごとに、その受付で確定した版のうち番号がいちばん大きいもの1つ。並びは病名の版1の確定の時刻・病名の ID の順。
@@ -303,7 +375,7 @@ internal sealed class DiseaseStore(IUnitOfWork unitOfWork, ITenantContext tenant
             SELECT {VersionColumns}, NOT EXISTS (SELECT 1 FROM orders.disease_version n WHERE n.tenant_id = v.tenant_id AND n.supersedes_version_id = v.id)
             FROM orders.disease_version v
             JOIN orders.disease_version first ON first.tenant_id = v.tenant_id AND first.disease_id = v.disease_id AND first.version_number = 1
-            WHERE v.encounter_id = @e
+            WHERE v.encounter_id = @e AND {NotCancelledCondition}
               AND NOT EXISTS (SELECT 1 FROM orders.disease_version later
                               WHERE later.tenant_id = v.tenant_id AND later.disease_id = v.disease_id AND later.encounter_id = v.encounter_id
                                 AND later.version_number > v.version_number)

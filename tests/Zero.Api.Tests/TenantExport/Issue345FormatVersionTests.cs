@@ -82,6 +82,26 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
+    /// <summary>版17で足した病名の取消のファイル（#470、diseases.md 15.9）。</summary>
+    internal static readonly string[] DiseaseCancellationFiles = ["orders/disease_cancellation.ndjson"];
+
+    /// <summary>
+    /// 今の書き出しを、版16の形（病名の取消のファイルと目録の行がない。#470 より前）に直す。古い版を名乗りながら取消のファイルを持つ書き出しは拒まれるので、
+    /// 除いてから版を下げる（取消のある場面では、取消なしとして読まれる）。
+    /// </summary>
+    internal static void MakeVersion16(string folder)
+    {
+        foreach (var path in DiseaseCancellationFiles)
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 16;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => DiseaseCancellationFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>
     /// 今の書き出しを、版14の形（記録の行に追記の3列がない。#548 より前。record-addenda.md 10節）に直す。版14以前には追記がないので、追記の行は場面に含めない。
     /// </summary>
@@ -114,6 +134,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// </summary>
     internal static void MakeVersion15(string folder)
     {
+        MakeVersion16(folder);
         var removed = LabFiles.Concat(NutritionRequestFiles).ToArray();
         foreach (var path in removed)
             File.Delete(Path.Combine(folder, path));
@@ -430,7 +451,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(16, (int?)ManifestOf(folder)["formatVersion"]); // #733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
+        Assert.Equal(17, (int?)ManifestOf(folder)["formatVersion"]); // #470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

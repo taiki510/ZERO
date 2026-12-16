@@ -85,6 +85,9 @@ scripts/test-dev-app.sh
 step "チケットごとの総量の記録の試験（偽の gh と偽の担当の記録）"
 scripts/test-ticket-metrics.sh
 
+step "PMの周の初めの状況確認の試験（偽の gh と偽の担当）"
+scripts/test-pm-status.sh
+
 step "クラウドのセッションで使う gh の代わりの試験（偽の gh api）"
 scripts/cloud/test-gh-rest.sh
 

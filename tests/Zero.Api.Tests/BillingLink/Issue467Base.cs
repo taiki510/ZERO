@@ -202,11 +202,13 @@ public abstract class Issue467Base : Issue431Base
     /// 病名は記録の確定の前に付ける（diseases.md 4.4：診察終了の後は 409）。<paramref name="diseases"/> の既定は 2型糖尿病（主病・修飾語2つ）と本態性高血圧症（疑い）。
     /// <paramref name="onEncounter"/> は、病名を付けた後・記録の確定の前に、受付の上で行う追加の操作（変える・未確定の行を置くなど）。
     /// <paramref name="sameDayReason"/> は、同じ患者の同じ日の2つ目の受付にするとき（<paramref name="patient"/> で既存の患者を渡す）。
+    /// <paramref name="department"/> は受付の診療科（既定は内科）。同じ患者の同じ日の2つ目の受付も来院を送るときは、別の診療科（糖尿病内科）にする
+    /// （同じ日・同じ診療科の2つ目は来院を送れない。HZ-107。#470 の試験が使う）。
     /// </summary>
     protected async Task<Ready467> Ready467Async(string owner = ZeroOwner, Func<Masters, JsonObject[][]>? prescriptions = null,
         Func<DiseaseMaster, JsonObject[]>? diseases = null, Setup? setup = null, int person = 1, string? number = null, bool link = true,
         Func<Setup, DiseaseMaster, string, string, IReadOnlyList<(string DiseaseId, string VersionId)>, Task>? onEncounter = null,
-        (string PatientId, string Number)? patient = null, string? sameDayReason = null)
+        (string PatientId, string Number)? patient = null, string? sameDayReason = null, Guid? department = null)
     {
         var s = setup ?? await SetUpReceptionAsync();
         var m = await RxMastersAsync(s);
@@ -232,7 +234,7 @@ public abstract class Issue467Base : Issue431Base
         }
 
         var today = await DbTodayAsync();
-        var e = await CreateOkAsync(s.Clerk, CreateBody(patientId, s, sameDayReason: sameDayReason));
+        var e = await CreateOkAsync(s.Clerk, CreateBody(patientId, s, department: department, sameDayReason: sameDayReason));
         var (recordId, revision) = await CreateDraftOkAsync(s.Physician, e, patientId);
         revision = await SaveOkAsync(s.Physician, recordId, patientId, e, revision, "口渇が続く", "架空の所見", "架空の評価", "架空の計画");
         var rxs = new List<Rx430>();

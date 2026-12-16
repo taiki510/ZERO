@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Zero.SyntheticData</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <!--
+    架空患者データの生成器（docs/specs/synthetic-patients.md 3.1節、#91）。モジュールではない（表・スキーマ・エンドポイントを持たない）。
+    参照してよいのは Kernel・Audit・Patients だけ（Access・Tenancy は参照しない）。Npgsql・EF Core を直接参照しない（表を直接書く道具を持たない）。
+    参照されてよいのは Zero.Api（運用者の手順から呼ぶ）と試験だけ。中身は internal で、InternalsVisibleTo で Zero.Api と Zero.Api.Tests にだけ見せる
+    （医療機関IDを引数に取る入口が公開メソッドにならない）。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\Modules\Zero.Modules.Audit\Zero.Modules.Audit.csproj" />
+    <ProjectReference Include="..\Modules\Zero.Modules.Patients\Zero.Modules.Patients.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Zero.Api" />
+    <InternalsVisibleTo Include="Zero.Api.Tests" />
+  </ItemGroup>
+
+</Project>
