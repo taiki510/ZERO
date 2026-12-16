@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：次回の目安があり、予約がない患者の一覧（#539）</title>
+<link rel="stylesheet" href="nv.css">
+</head>
+<body>
+<!--
+  docs/specs/next-visit-guide.md 14.6 の見本（画面 NV1。業務の組）。器は一覧の型（experience-design.md 4節。受付一覧と同じ、見出しの行・条件・一覧・選んだ行の帯）。
+  場面：CASE-02 の始まりの後（2027/01/30 09:10、医事職員Aが朝に取り漏れを見る）。設定 orders.next_visit_guide.overdue_after_days = 14（例 V-03）。
+  「過ぎた」のまとまりを先に、そのほかも同じ一覧の下のまとまりに出す（隠さない。3.6）。区分は文字で出す。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span>患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#" aria-current="page">次回の目安・予約なし</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">新しい患者を登録する</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>次回の目安があり、予約がない患者</h1>
+        <span>5人（うち目安の日から14日以上過ぎた 2人）</span>
+        <span class="sub">2027/01/30（土）09:10 時点の内容</span>
+        <button>一覧を読み直す</button>
+      </div>
+      <!-- 条件の文（condition.rules を文にしたもの）と設定の状態。一覧の上に出す（REQ-605 の5） -->
+      <div class="nv-cond" aria-label="一覧の条件">
+        <div>条件：患者ごとに、いちばん新しい受診の次回の目安を見て、その受診の日より後に予約（予約済み・来院せず）がない患者を出します。</div>
+        <div>「過ぎた」の印：目安の日から<b>14日以上</b>（医療機関の設定）</div>
+        <details>
+          <summary>条件をすべて見る</summary>
+          <ul>
+            <li>患者ごとに、いちばん新しい受診の次回の目安を見ます。取り違えで取り除いた目安は除きます。いちばん新しい受診で次回の目安を出さないことにした患者は載りません。</li>
+            <li>同じ日に受診が2つあれば、次回の目安を記録した方を見ます。</li>
+            <li>目安を記録した受診の日より後の予約だけを数えます（同じ日の予約は数えません）。</li>
+            <li>予約に来なかった（来院せず）予約も、予約があるものとして数えます。</li>
+            <li>来院した・受診済みの予約は数えません。</li>
+            <li>予約の種類（診察・検査のみ・栄養指導）は問いません。</li>
+          </ul>
+        </details>
+      </div>
+      <div class="screen-body">
+        <div class="list-wrap">
+        <table class="list">
+          <thead><tr><th>区分</th><th>患者ID</th><th>氏名</th><th>カナ</th><th>生年月日（年齢）</th><th>性別</th><th>次回の目安の日</th><th>目安を記録した受診</th><th>目安の後の受診</th><th>取り消した予約</th></tr></thead>
+          <tbody>
+            <tr class="group"><td colspan="10">目安の日から14日以上過ぎた（2人）</td></tr>
+            <tr><td><span class="mark caution">14日以上過ぎた</span><span class="row-mark">予約を取り消した</span></td><td class="mono">0000101</td><td>架空 春子<span class="row-mark">同じ読みの患者あり</span></td><td>カクウ ハルコ</td><td>1958/03/14（満68歳）</td><td>女</td><td class="mono">2027/01/09（21日前）</td><td>2026/12/12</td><td>―</td><td>予約 01/09<span class="row-mark">01/06 取消（患者の都合）</span></td></tr>
+            <tr class="selected" aria-selected="true"><td><span class="mark caution">14日以上過ぎた</span><span class="row-mark">予約を取らなかった</span></td><td class="mono">0000262</td><td>架空 四郎<span class="row-mark"><b>選択中</b></span></td><td>カクウ シロウ</td><td>1949/09/09（満77歳）</td><td>男</td><td class="mono">2027/01/09（21日前）</td><td>2026/12/12</td><td>2027/01/05</td><td>―</td></tr>
+            <tr class="group"><td colspan="10">そのほか（3人）</td></tr>
+            <tr><td>予約を取らなかった</td><td class="mono">0000277</td><td>架空 五月</td><td>カクウ サツキ</td><td>1983/05/05（満43歳）</td><td>女</td><td class="mono">2027/01/23（7日前）</td><td>2026/12/26</td><td>―</td><td>―</td></tr>
+            <tr><td>予約を取り消した</td><td class="mono">0000301</td><td>架空 九郎</td><td>カクウ クロウ</td><td>1950/09/01（満76歳）</td><td>男</td><td class="mono">2027/02/06（あと7日）</td><td>2027/01/09</td><td>―</td><td>予約 02/06<span class="row-mark">01/28 取消（医療機関の都合）</span></td></tr>
+            <tr><td>予約を取らなかった</td><td class="mono">0000315</td><td>架空 十和</td><td>カクウ トワ</td><td>1969/10/10（満57歳）</td><td>女</td><td class="mono">2027/03/06（あと35日）</td><td>2027/01/23</td><td>―</td><td>―</td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+      <div class="selected-bar">
+        <div class="who">選んだ行：患者ID <b class="mono">0000262</b>　<b>架空 四郎</b>（カクウ シロウ）1949/09/09（満77歳）　男</div>
+        <div class="nv-line">
+          <span><span class="nv-k">次回の目安：</span>2026/12/12 の受診　4週後 → <b class="mono">2027/01/09</b>（土）　メモなし</span>
+          <span><span class="nv-k">区分：</span>予約を取らなかった</span>
+          <span><span class="nv-k">目安の後の受診：</span>2027/01/05</span>
+          <span><span class="nv-k">次回の検査あり：</span>なし</span>
+        </div>
+        <div class="acts">
+          <button class="primary">患者を開く</button><button>次の予約を取る</button>
+          <span class="spacer"></span>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

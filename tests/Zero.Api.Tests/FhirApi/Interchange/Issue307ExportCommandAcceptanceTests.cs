@@ -8,6 +8,7 @@ using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
 using Zero.Modules.Audit;
+using Zero.SyntheticData;
 
 namespace Zero.Api.Tests.FhirApi.Interchange;
 
@@ -42,7 +43,7 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
 
         var all = RawAll(folder);
         var texts = ExportTexts(folder); // 日本語が \uXXXX になっても、base64 になっても見える（セキュリティレビューの必須 S1）
-        AssertFoundInExport(texts, "架空　太郎　次郎"); // 対照：第一院の日本語の値は同じ集め方で見つかる
+        AssertFoundInExport(texts, SyntheticPatientCatalog.P1CorrectedName); // 対照：第一院の日本語の値は同じ集め方で見つかる
         AssertNowhereInExport(texts, OtherTenantMarker, "第二院の患者の氏名・記録の本文");
         Assert.DoesNotContain(other.Id, all, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(otherRecord, all, StringComparison.OrdinalIgnoreCase);
@@ -324,12 +325,47 @@ public sealed class Issue307ExportCommandAcceptanceTests : Issue307InterchangeTe
         return task.GetType().GetProperty("Result")!.GetValue(task);
     }
 
+    /// <summary>
+    /// 「出力に現れない」を確かめる値の一覧（<see cref="PatientValues"/>）が空振りしていないこと：どの値も空でなく、場面で実際に登録されている
+    /// （一覧の値が登録の値とずれると、漏れがあっても必ず通る。synthetic-patients.md 5.5節の T17）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "#91-T17")]
+    public async Task Issue91_T17_every_value_in_the_leak_check_list_is_registered_in_the_scenario()
+    {
+        var a = await SeedScenarioAsync(await SetUpReceptionAsync());
+        var rows = await RowsAsync("SELECT name, name_kana, address, phone FROM patients.demographics_version WHERE tenant_id = @t", ("t", a.S.Tenant.Id));
+        var stored = rows.SelectMany(r => new[] { r["name"], r["name_kana"], r["address"], r["phone"] }).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
+        var patientValues = PatientValues.Where(v => v != VoidedBodyMarker && v != R1V1Subjective).ToList();
+        Assert.NotEmpty(patientValues);
+        foreach (var value in patientValues)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(value));
+            // 一覧の値は、保存・出力される形そのもの（語の間の空白は全角1つ、電話番号は区切りなし）で持つので、読み替えずにそのまま照らす。
+            Assert.True(stored.Contains(value),
+                "漏れを確かめる一覧の値が、場面で登録されていません（値は出しません）。");
+        }
+    }
+
     private async Task<long> CountExportAuditAsync(Guid tenantId) =>
         (await RowsAsync("SELECT count(*) AS n FROM audit.audit_entry WHERE tenant_id = @t AND action = 'fhir_export'", ("t", tenantId))).Single()["n"] is long n ? n : -1;
 
-    /// <summary>場面の患者の値（氏名・カナ・住所・電話の断片）。</summary>
+    /// <summary>
+    /// 場面の患者の値（氏名・カナ・住所・電話）。「出力に現れない」を確かめる一覧なので、登録の値と同じ出どころ（落ちやすい形の一覧。
+    /// <see cref="SyntheticPatientCatalog"/>）から取る（別に書くと、場面の値を変えたときに、この一覧が空振りして必ず通る。synthetic-patients.md 5.5節）。
+    /// </summary>
     internal static readonly string[] PatientValues =
-        ["架空　太郎", "カクウ　タロウ", "Smith John", "架空花子", "架空・ルーシー", "架空県架空市", "000-1111-2222", "000-0000-0001", VoidedBodyMarker, R1V1Subjective];
+    [
+        SyntheticPatientCatalog.P1Name, SyntheticPatientCatalog.P1Kana, SyntheticPatientCatalog.P1CorrectedName, SyntheticPatientCatalog.P1CorrectedKana,
+        SyntheticPatientCatalog.P2NameStored, SyntheticPatientCatalog.P3Name, SyntheticPatientCatalog.P4Name, SyntheticPatientCatalog.P4Kana,
+        SyntheticPatientCatalog.P1Address, SyntheticPatientCatalog.P1ContactAddress, SyntheticPatientCatalog.P4Address,
+        StoredPhone(SyntheticPatientCatalog.P1ContactPhone), StoredPhone(SyntheticPatientCatalog.P1Phone), StoredPhone(SyntheticPatientCatalog.P4Phone),
+        VoidedBodyMarker, R1V1Subjective,
+    ];
+
+    /// <summary>電話番号の保存・出力の形（区切りを除く）。</summary>
+    private static string StoredPhone(string phone) => phone.Replace("-", string.Empty, StringComparison.Ordinal);
 }
 
 /// <summary>

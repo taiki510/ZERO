@@ -1,0 +1,71 @@
+/*
+ * 次回の目安と次の予約（#539、docs/specs/next-visit-guide.md 14節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。
+ */
+@import url("visual/components.css");
+
+/* ---------- X.指示「次回の目安」の面（14.2） ---------- */
+.nv-head h2 { margin: 0; }
+.nv-head { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; margin-bottom: var(--zero-space-2); }
+.nv-head .spacer { flex: 1; }
+/* 前の目安の行：参照の言葉（「前回」と日付）を先に置く。読むだけの淡い背景 */
+.nv-prev { border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-control); background: var(--zero-color-surface-muted); padding: var(--zero-space-1) var(--zero-space-2); margin-bottom: var(--zero-space-2); }
+.nv-prev .k, .nv-k { color: var(--zero-color-text-muted); }
+.nv-form { display: grid; gap: var(--zero-space-2); }
+.nv-form fieldset { border: 0; padding: 0; margin: 0; display: flex; gap: var(--zero-space-3); align-items: center; flex-wrap: wrap; }
+.nv-form legend { float: left; font-weight: var(--zero-font-weight-bold); margin-right: var(--zero-space-2); }
+.nv-form .row { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.nv-form .choice { font-weight: var(--zero-font-weight-regular); display: inline-flex; gap: var(--zero-space-1); align-items: center; }
+.nv-form input.num { width: calc(4 * var(--zero-space-4)); }
+.nv-form input.date { width: calc(9 * var(--zero-space-4)); }
+.nv-form input.memo { flex: 1; min-width: 0; }
+.nv-form .acts { display: flex; gap: var(--zero-space-2); align-items: center; }
+.nv-form .acts .spacer { flex: 1; }
+/* 保存した目安と次の予約を並べる表（14.2 の保存の後）。2行の小さな表 */
+table.nv-pair { border-collapse: collapse; margin: var(--zero-space-1) 0 var(--zero-space-2); }
+table.nv-pair th, table.nv-pair td { text-align: left; padding: var(--zero-space-half) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); white-space: nowrap; }
+table.nv-pair th { color: var(--zero-color-text-muted); font-weight: var(--zero-font-weight-regular); }
+/* 下書きの区画（入力中で保存していない）：破線の枠と淡い背景（ui-guidelines 4節） */
+.nv-editing { border: var(--zero-border-width) dashed var(--zero-color-border-strong); background: var(--zero-color-draft-subtle); border-radius: var(--zero-radius-control); padding: var(--zero-space-2); }
+
+/* ---------- 確定の帯の「次回の目安」（14.3）。状態は文字で出し、色だけにしない ---------- */
+.screen-foot .nv-foot { display: inline-flex; gap: var(--zero-space-1); align-items: center; }
+
+/* ---------- 受付一覧の選んだ行の帯の2行目（14.4） ---------- */
+.selected-bar .nv-line { display: flex; gap: var(--zero-space-4); align-items: center; flex-wrap: wrap; }
+
+/* ---------- 予約を作る段の「もとの目安」（14.5） ---------- */
+.nv-source { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-2) var(--zero-space-3); background: var(--zero-color-surface-muted); display: grid; gap: var(--zero-space-1); }
+.appt { display: grid; gap: var(--zero-space-2); }
+.appt .row { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.appt .lbl { font-weight: var(--zero-font-weight-bold); min-width: calc(6 * var(--zero-space-4)); }
+.appt .choice { font-weight: var(--zero-font-weight-regular); display: inline-flex; gap: var(--zero-space-1); align-items: center; }
+.appt input.date { width: calc(9 * var(--zero-space-4)); }
+.appt input.short { width: calc(5 * var(--zero-space-4)); }
+.appt .acts { display: flex; gap: var(--zero-space-2); align-items: center; border-top: var(--zero-border-width) solid var(--zero-color-border); padding-top: var(--zero-space-2); }
+.appt .acts .spacer { flex: 1; }
+.panel-box { border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-2) var(--zero-space-3); background: var(--zero-color-surface); display: grid; gap: var(--zero-space-2); }
+.panel-box h3 { margin: 0; font-size: var(--zero-font-size-heading-3); }
+
+/* ---------- 「次回の目安があり、予約がない患者」の一覧（14.6） ---------- */
+.nv-cond { padding: var(--zero-space-2) var(--zero-space-4); border-bottom: var(--zero-border-width) solid var(--zero-color-border); background: var(--zero-color-surface); display: grid; gap: var(--zero-space-1); }
+.nv-cond ul { margin: 0; padding-left: var(--zero-space-4); }
+.nv-cond li { font-size: var(--zero-font-size-sub); }
+.nv-cond details > summary { cursor: pointer; font-size: var(--zero-font-size-sub); }
+.nv-gap { margin-top: var(--zero-space-3); }
+.appt input.memo { flex: 1; min-width: 0; }
+fieldset.nv-choices { display: grid; gap: var(--zero-space-1); border: 0; padding: 0; margin: 0 0 var(--zero-space-2); }
+fieldset.nv-choices legend { font-weight: var(--zero-font-weight-bold); }
+fieldset.nv-choices .choice { font-weight: var(--zero-font-weight-regular); }
+
+/* ---------- 見本の台紙（next-visit-states.html で状態を並べるためだけ。画面の器ではない） ---------- */
+.sheet { padding: var(--zero-space-4); display: grid; gap: var(--zero-space-4); grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); align-items: start; }
+.sheet > section > h1 { font-size: var(--zero-font-size-heading-3); margin: 0 0 var(--zero-space-1); }
+.sheet .pane { display: grid; grid-template-rows: auto auto; }
+.sheet .screen-foot { border: var(--zero-border-width) solid var(--zero-color-border); margin-top: var(--zero-space-1); flex-wrap: wrap; }
+.sheet .screen-foot .sub { white-space: nowrap; }
+.sheet .dialog { width: auto; max-width: 100%; }
+.sheet .dialog-backdrop.demo { padding: var(--zero-space-2); }
+
+table.list tr.group td { background: var(--zero-color-header-bg); font-weight: var(--zero-font-weight-bold); border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }

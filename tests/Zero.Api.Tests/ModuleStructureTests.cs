@@ -50,10 +50,14 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         ["Zero.ReceiptSystem.Mock"] = ["Zero.Kernel", "Zero.Modules.BillingLink"],
         // ORCA の部品（#430、billing-medical-data.md 5.1）。今は結果コードの分け方だけで、Kernel と BillingLink（部品の型）だけを参照する。
         ["Zero.ReceiptSystem.Orca"] = ["Zero.Kernel", "Zero.Modules.BillingLink"],
+        // 架空患者データの生成器（#91、synthetic-patients.md 3.1節）。モジュールではない。Kernel・Audit・Patients（公開の登録の口）だけを参照し、
+        // Access・Tenancy は参照しない（運用者向けの処理は Zero.Api の DevelopmentSeed が行う）。参照してよいのは Zero.Api だけ。
+        ["Zero.SyntheticData"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Patients"],
         ["Zero.Api"] =
         [
             "Zero.Kernel", "Zero.Modules.Platform", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception",
             "Zero.Modules.Records", "Zero.Modules.Orders", "Zero.Modules.BillingLink", "Zero.Modules.CareSupport", "Zero.Modules.FhirApi", "Zero.ReceiptSystem.Mock",
+            "Zero.SyntheticData",
         ],
     };
 

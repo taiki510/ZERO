@@ -5,6 +5,7 @@ using Npgsql;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 using Zero.Api.Tests.TenantExport;
+using Zero.SyntheticData;
 
 namespace Zero.Api.Tests.FhirApi.Interchange;
 
@@ -14,7 +15,8 @@ namespace Zero.Api.Tests.FhirApi.Interchange;
 ///
 /// 書き出しは運用者の手順 <c>--export-fhir &lt;医療機関コード&gt; &lt;書き出し先&gt;</c>（6節）を、医療機関の書き出しの試験と同じ入口
 /// （<see cref="OperatorCommands.TryRunAsync(string[], Microsoft.Extensions.Configuration.IConfiguration, Microsoft.Extensions.Hosting.IHostEnvironment, TextReader, TextWriter, CancellationToken)"/>）で呼ぶ。
-/// 架空の患者・記録は、#91 の生成器がまだないので、製品の API（登録・訂正・印を付ける・外す・記録の確定・訂正・取消）で作る（9.1）。
+/// 架空の患者・記録は、製品の API（登録・訂正・印を付ける・外す・記録の確定・訂正・取消）で作る（9.1）。患者の値は、#91 の生成器の部品の
+/// 「落ちやすい形の一覧」（<see cref="SyntheticPatientCatalog"/>）から取る（synthetic-patients.md 5.5節）。
 /// 期待値は、変換を通した値どうしでなく、(a) 試験の中で書いた文字列（氏名・SOAP の本文）と、(b) 管理用の接続で読んだ DB の「保存の形」の行から作る
 /// （往復の比べは、書き出しと読み直しが同じように誤る不具合を見つけられないため。10節）。
 ///
@@ -89,10 +91,12 @@ public abstract class Issue307InterchangeTestBase : Records.Issue422TestBase, IA
     protected async Task<Scenario> SeedScenarioAsync(Setup s)
     {
         var (clerk2, clerk2Staff) = await LoginStaffAsync(s.Tenant, "test-user-02", "架空 事務二", Role.Clerk);
-        var p1 = await RegisterOkAsync(s.Clerk, Body("架空　太郎", "カクウ　タロウ", "1980-04-02", "male", "1000001", "架空県架空市1-2-3", "000-0000-0001"));
-        var p2 = await RegisterOkAsync(s.Clerk, Body("Smith John", "スミス　ジョン", "2000-02-29", "other", null, null, null));
-        var p3 = await RegisterOkAsync(s.Clerk, Body("架空花子", "カクウハナコ", "1870-01-01", "unknown", "0600001", null, null));
-        var p4 = await RegisterOkAsync(s.Clerk, Body("架空・ルーシー", "カクウ・ルーシー", "1990-12-31", "female", null, "架空県架空町", "000-0000-0004"));
+        // 患者の値は、#91 の生成器の部品の「落ちやすい形の一覧」から取る（synthetic-patients.md 5.5節。登録・訂正は今までどおり HTTP の API で行う）。
+        var shapes = SyntheticPatientCatalog.InterchangeShapes;
+        var p1 = await RegisterOkAsync(s.Clerk, Body(shapes[0]));
+        var p2 = await RegisterOkAsync(s.Clerk, Body(shapes[1]));
+        var p3 = await RegisterOkAsync(s.Clerk, Body(shapes[2]));
+        var p4 = await RegisterOkAsync(s.Clerk, Body(shapes[3]));
 
         // 記録（印を付ける前に受付を作る。有効な印のある患者の受付は確かめが要るため）
         var e1 = await CreateOkAsync(s.Clerk, CreateBody(p1.Id, s));
@@ -119,8 +123,8 @@ public abstract class Issue307InterchangeTestBase : Records.Issue422TestBase, IA
             Assert.True(finalized.StatusCode == HttpStatusCode.OK, $"書き直しの確定が {(int)finalized.StatusCode}");
 
         // 患者の版：連絡先の訂正（登録した Clerk）→ 識別情報の訂正（3語の氏名。別の職員 Clerk2）
-        await CorrectPatientOkAsync(s.Clerk, p1.Id, postalCode: "0600002", address: "架空県架空市9-9-9", phone: "000-1111-2222");
-        await CorrectPatientOkAsync(clerk2, p1.Id, name: "架空　太郎　次郎", nameKana: "カクウ　タロウ　ジロウ", reason: "架空の理由：氏名の誤記");
+        await CorrectPatientOkAsync(s.Clerk, p1.Id, postalCode: SyntheticPatientCatalog.P1ContactPostal, address: SyntheticPatientCatalog.P1ContactAddress, phone: SyntheticPatientCatalog.P1ContactPhone);
+        await CorrectPatientOkAsync(clerk2, p1.Id, name: SyntheticPatientCatalog.P1CorrectedName, nameKana: SyntheticPatientCatalog.P1CorrectedKana, reason: "架空の理由：氏名の誤記");
 
         // 識別情報の訂正の後に確定した記録（確定した時点の患者の版は 3。臨床安全レビューの推奨 R1）
         var (r6, _) = await FinalizedRecordAsync(s.Physician, e1, p1.Id, "架空の訴え（氏名の訂正の後）");
@@ -150,6 +154,10 @@ public abstract class Issue307InterchangeTestBase : Records.Issue422TestBase, IA
         ["name"] = name, ["nameKana"] = kana, ["birthDate"] = birthDate, ["sex"] = sex,
         ["postalCode"] = postal, ["address"] = address, ["phone"] = phone, ["duplicateDecision"] = null,
     };
+
+    /// <summary>落ちやすい形の一覧（生成器の部品）の1件を、登録の本文にする。</summary>
+    private protected static JsonObject Body(InterchangeShape shape) =>
+        Body(shape.Name, shape.NameKana, shape.BirthDate, shape.Sex, shape.PostalCode, shape.Address, shape.Phone);
 
     /// <summary>今の版を開いて訂正する（変えない項目は開いた値のまま。PatientsTestBase.CorrectAsync）。</summary>
     protected static async Task CorrectPatientOkAsync(Browser browser, string patientId, string? name = null, string? nameKana = null, string? birthDate = null, string? sex = null,

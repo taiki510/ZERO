@@ -57,6 +57,7 @@
 | [0049](0049-local-claude-runtime-and-workspace.md) | ローカルの Claude Code の実行環境を、作業・CI の VM から分ける | 移行準備中 | 2026-12-15 オーナー判断 |
 | [0050](0050-lab-result-review-and-corrections.md) | 検査結果の確認は、結び付けを指す確認の行と、医師が見た値の版を指す項目の行で持つ。検査会社の訂正は値の版として受け、報告の識別が変わる訂正は拒んで報告に印を付ける。確認は医師なら誰でもでき、確認する医師によらない全部の未確認の一覧を置く | 提案 | #534（設計メモ `docs/specs/lab-results-review.md`。ADR-0045 の決定3・4を形にする） |
 | [0051](0051-next-visit-guide-placement-and-unbooked-rule.md) | 次回の目安を Orders に下書きなしの追記だけの版で置き、「目安はあるが予約がない」を患者ごとの最新の目安と予約の日で判定する。一覧は Orders が Reception の読みで組み、目安から予約を取るときは結び付けを保存せずに照らす | 提案 | #539（設計メモ `docs/specs/next-visit-guide.md`） |
+| [0052](0052-record-quotations-as-rows-with-source-and-snapshot.md) | O欄への引用は、文に写さず、記録の下書き・版に「引用の行」（出所の参照とサーバーが作る値の写し）として持つ。保存で新しい引用、確定ですべての引用を、記録の患者の今の値かで照らし、引用の後の訂正・取消は読むときの状態で示す | 提案 | #535（設計メモ `docs/specs/record-quotations.md`） |
 
 ## 書き方
 
