@@ -117,6 +117,12 @@ function statusMarks(row: EncounterRow): ReactNode[] {
   return marks
 }
 
+/** 画面を開いてから、利用者がフォーカスを動かしていない（何も選んでいないか、開いたときの要素のまま）。 */
+function focusUntouchedSince(atOpen: Element | null): boolean {
+  const now = document.activeElement
+  return now === null || now === document.body || now === atOpen
+}
+
 /** 帯の操作のボタン。並びは職種によらず固定（5.3、P-11）。見えるものの先頭が、その職種の Enter の既定の操作になる。 */
 type BandAction = { label: string; run: () => void; isDefault: boolean }
 
@@ -149,6 +155,15 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   useEffect(() => {
     selectedRef.current = selectedId
   }, [selectedId])
+  /**
+   * 画面を開いたときにフォーカスがあった要素（初めの読み込みの後に、行へフォーカスを移してよいかを決める）。
+   * ログインの直後の行き先になったので（experience-design.md 3.5。#819）、読み込みの間に利用者が帯1の［ログアウト］などへ
+   * フォーカスを移していたら、読み終えたときに行へ奪い取らない（奪うと、Enter が行の既定の操作になり、別の操作が働く）。
+   */
+  const focusAtOpen = useRef<Element | null>(null)
+  useEffect(() => {
+    focusAtOpen.current = document.activeElement
+  }, [])
 
   const reload = useCallback((after?: { select?: string; focus?: boolean }) => {
     setLoad({ kind: 'loading' })
@@ -169,7 +184,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         setList(r.value)
         setLoad({ kind: 'ok' })
         setSelectedId(chosen)
-        if (request.focus && chosen !== null) setFocusTarget({ key: chosen, n: request.n })
+        // 初めの読み込みは、その間に利用者がフォーカスを動かしていなければ移す。読み直しの求め（取消・保険の窓の後）は、求めのとおり移す
+        if (request.focus && chosen !== null && (request.n > 0 || focusUntouchedSince(focusAtOpen.current))) setFocusTarget({ key: chosen, n: request.n })
       })
       .catch((e: unknown) => {
         if (!live) return

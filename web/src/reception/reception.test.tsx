@@ -652,3 +652,33 @@ describe('画面R1：本日の検査あり（#532、lab-orders-ui.md 8節。REQ-
   })
 })
 
+describe('#819 3.5・UI-7-1：ログインの直後に受付一覧を開いたときのフォーカス', () => {
+  const twoRows = () => json(listBody([row(taro), row(taro2, { encounterId: 'e-2', acceptedAt: '2026-12-04T00:31:00Z' })]))
+
+  it('読み込みの間に帯1の［ログアウト］へフォーカスを移したら、読み終えても行へ奪わない（Enter がログアウトのまま）', async () => {
+    let release: () => void = () => undefined
+    const slow = new Promise<Response>((resolve) => {
+      release = () => resolve(twoRows())
+    })
+    fakeServer({ lists: [() => slow] })
+    // 医事職員のログインの直後の行き先は受付一覧（3.5）。読み込みの間に、利用者が［ログアウト］へフォーカスを移す
+    renderWorkspace()
+    await screen.findByText('本日の受付を読み込んでいます…')
+    const logout = within(screen.getByRole('banner')).getByRole('button', { name: 'ログアウト' })
+    logout.focus()
+    await act(async () => {
+      release()
+      await slow
+    })
+    await screen.findByText(/時点の内容/)
+    expect(document.activeElement).toBe(logout)
+  })
+
+  it('読み込みの間にフォーカスを動かさなければ、今までどおり選んだ行（先頭）へ移す', async () => {
+    fakeServer({ lists: [twoRows] })
+    renderWorkspace()
+    await screen.findByText(/時点の内容/)
+    expect(document.activeElement).toBe(screen.getAllByRole('row')[1])
+  })
+})
+
