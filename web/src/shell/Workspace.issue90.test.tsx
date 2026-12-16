@@ -722,14 +722,23 @@ describe('#90 職種ごとの表示（13.4・13.11。REQ-701）', () => {
   })
 
   it('Issue90_REQ701_保険を読めない職種には「この職種では表示しない」とだけ出し保険の読む口を呼ばない', async () => {
-    const calls = fakeServer([haruko], { 'p-1': [insurance('i-1', 'medical', medical(), [{ kind: 'updated', fields: { insuredNumber: '1236' } }])] })
+    // 照らす値は、この場面のほかの値（患者ID 0000101・郵便番号 1000001・電話番号・日付・住所）と部分一致で重ならないものにする
+    // （'000001' は郵便番号 '1000001' に含まれ、実装に関係なく落ちていた。PR #879 のコードレビューの M1）。
+    const store = { 'p-1': [insurance('i-1', 'medical', medical({ insurerNumber: '06135797', insuredSymbol: 'カクウ７', insuredNumber: '8642' }), [{ kind: 'updated', fields: { insuredNumber: '8643' } }])] }
+    const leaked = ['06135797', 'カクウ７', '8642', '8643']
+    // 照らす値が、場面に実際に登録した保険の値であることを確かめる（値を替えたときに黙って弱くならないように）。
+    const registered = store['p-1'][0].versions.flatMap((v) => fieldKeys.map((k) => v[k]))
+    for (const value of leaked) expect(registered).toContain(value)
+    const calls = fakeServer([haruko], store)
     renderTab(dietitian)
     await openByNumber('101', /基本情報：試験　春子/)
     await waitFor(() => expect(text(screen.getByRole('main'))).toContain('保険・資格確認：この職種では表示しない'))
     await flush()
     expect(calls.filter((c) => c.url.includes('/insurances'))).toHaveLength(0)
-    expect(text(screen.getByRole('main'))).not.toContain('000001')
-    expect(text(screen.getByRole('main'))).not.toContain('保険の訂正・取消があります')
+    const main = text(screen.getByRole('main'))
+    for (const value of leaked) expect(main).not.toContain(value)
+    expect(main).not.toContain('保険者番号')
+    expect(main).not.toContain('保険の訂正・取消があります')
   })
 })
 
