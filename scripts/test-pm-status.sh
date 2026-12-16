@@ -65,7 +65,7 @@ run() { printf '{"__typename":"CheckRun","name":"CI","startedAt":"%s","status":"
   pr 4 true "[$(run 2026-12-15T01:00:00Z COMPLETED SUCCESS)]" ""
   pr 5 false "[$(run 2026-12-15T01:00:00Z COMPLETED SUCCESS)]" "【レビュー結果】臨床安全：要修正"
 } | jq -s . >"$T/f/prs.json"
-issue() { jq -n --argjson n "$1" '{number: $n, title: "I\($n)", milestone: null, updatedAt: "", labels: ($ARGS.positional | map({name: .}))}' --args "${@:2}"; }
+issue() { jq -n --argjson n "$1" '{number: $n, title: "I\($n)", milestone: null, createdAt: "2026-12-01T00:00:00Z", labels: ($ARGS.positional | map({name: .}))}' --args "${@:2}"; }
 { issue 11 priority:high status:ready; issue 12 backlog; issue 13 status:ready; issue 14 owner-decision; issue 15 status:ready status:in-progress; issue 16; } |
   jq -s . >"$T/f/issues.json"
 echo '[{"number":14,"comments":[{"author":{"login":"taiki510"},"createdAt":"2026-12-15T00:00:00Z"}]}]' >"$T/f/decisions.json"
@@ -90,7 +90,7 @@ check "落ちたCI・結果待ちのCIを見分ける" 'block 2 | grep -q "落�
 check "取り込みの検査は、CIが通り、下書きでなく、要修正のないPRだけにかける" '[[ "$(sort -u "$T/f/ready.log")" == 1 ]]'
 check "Issueは最初に当てはまった種類に1回だけ出し、改善候補は件数だけ" \
   '[[ $(grep -c "^#11 " "$T/out") == 1 ]] && grep -q "backlog：1件" "$T/out" && ! grep -q "^#12 " "$T/out" && grep -q "status:in-progress：1件" "$T/out" && grep -q "^#16 " "$T/out"'
-check "判断待ちに最後の書き込みの人と時刻を添える" 'grep "^#14 " "$T/out" | grep -q "taiki510 2026-12-15"'
+check "判断待ちに最後の書き込みの人と時刻を添える" 'grep "^#14 " "$T/out" | grep -q "作成：2026-12-01.*taiki510 2026-12-15"'
 
 touch "$T/f/gh-fail"; status
 check "GitHub を読めなければ「なし」とせず、読めなかったと書いて終了コード1" \

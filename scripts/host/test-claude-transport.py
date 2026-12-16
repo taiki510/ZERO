@@ -120,6 +120,15 @@ class TransportTest(unittest.TestCase):
         self.assertIsNone(given(*command))
         lessons.symlink_to(outside)
         self.assertIsNone(given(*command))
+        lessons.unlink()
+        os.mkfifo(lessons)
+        self.assertIsNone(given(*command))
+        lessons.unlink()
+        lessons.write_text("## PM\n進行\n")
+        self.assertIn("進行", given(*command))
+        docs.rename(self.root / "process")
+        docs.symlink_to(self.root / "process")
+        self.assertIsNone(given(*command))
 
     def test_shell_carries_stdin_stdout_and_exit_status(self):
         out = self.run_transport("shell", 'cat; printf "%s" "$ZERO_PM_CYCLE"; exit 2', data=b"x")

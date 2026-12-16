@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -268,6 +269,31 @@ def lesson_sections(text):
     return "".join(part for part in sections if part.split("\n", 1)[0] in ("## 全員", "## PM"))
 
 
+def read_workspace_file(cwd, name):
+    """Read a regular file below cwd without following any link.
+
+    Workers can write the workspace while this account can read the credential, so the path
+    is never checked and then reopened: each step is opened relative to the previous one.
+    """
+    *folders, leaf = name.split("/")
+    parent = os.open(cwd, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for folder in folders:
+            child = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        document = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    finally:
+        os.close(parent)
+    with os.fdopen(document, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError("not a regular file")
+        data = stream.read(MAX_HEADER + 1)
+    if len(data) > MAX_HEADER:
+        raise OSError("document too large")
+    return data.decode("utf-8")
+
+
 def standing_documents(cwd):
     """Join the PM's fixed documents so their prompt prefix stays cached across cycles.
 
@@ -276,12 +302,8 @@ def standing_documents(cwd):
     """
     parts = [STANDING_HEADER]
     for name in STANDING_DOCUMENTS:
-        path = cwd / name
         try:
-            # The workspace is writable by workers: never follow a link out to the credential.
-            if path.resolve(strict=True) != path or path.stat().st_size > MAX_HEADER:
-                return None
-            text = path.read_text(encoding="utf-8")
+            text = read_workspace_file(cwd, name)
         except (OSError, UnicodeDecodeError):
             return None
         if name.endswith("lessons.md"):
