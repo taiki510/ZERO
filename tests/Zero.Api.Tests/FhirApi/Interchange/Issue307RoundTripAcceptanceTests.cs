@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Zero.SyntheticData;
 
 namespace Zero.Api.Tests.FhirApi.Interchange;
 
@@ -378,8 +379,8 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
 
     // ---------- T-S1：順番を変えても成り立つか（design-and-verification.md 3.5） ----------
 
-    private static readonly string[] SeedNames = ["架空　太郎", "架空花子", "Smith John"];
-    private static readonly string[] SeedKanas = ["カクウ　タロウ", "カクウハナコ", "スミス　ジョン"];
+    private static readonly string[] SeedNames = [SyntheticPatientCatalog.P1Name, SyntheticPatientCatalog.P3Name, SyntheticPatientCatalog.P2Name];
+    private static readonly string[] SeedKanas = [SyntheticPatientCatalog.P1Kana, SyntheticPatientCatalog.P3Kana, SyntheticPatientCatalog.P2Kana];
     private static readonly string[] SeedSexes = ["male", "female", "other"];
 
     private enum Op { ContactCorrection, IdentityCorrection, Link, Unlink, NewRecord, CorrectRecord, VoidRecord }
@@ -399,7 +400,7 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         var random = new Random(seed);
         var patients = new List<Registered>();
         for (var i = 0; i < 3; i++)
-            patients.Add(await RegisterOkAsync(s.Clerk, Body(SeedNames[i], SeedKanas[i], $"198{i}-02-2{i + 5}", SeedSexes[i], "1000001", "架空県架空市", $"000-0000-000{i}")));
+            patients.Add(await RegisterOkAsync(s.Clerk, Body(SeedNames[i], SeedKanas[i], $"198{i}-02-2{i + 5}", SeedSexes[i], SyntheticPatientCatalog.P1Postal, SyntheticPatientCatalog.P4Address, $"000-0000-000{i}")));
         var encounters = new Dictionary<string, string>();
         foreach (var p in patients) encounters[p.Id] = await CreateOkAsync(s.Clerk, CreateBody(p.Id, s));
         var live = new List<(string Patient, string Record, string LatestVersion)>();

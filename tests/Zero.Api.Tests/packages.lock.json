@@ -596,7 +596,8 @@
           "Zero.Modules.Reception": "[1.0.0, )",
           "Zero.Modules.Records": "[1.0.0, )",
           "Zero.Modules.Tenancy": "[1.0.0, )",
-          "Zero.ReceiptSystem.Mock": "[1.0.0, )"
+          "Zero.ReceiptSystem.Mock": "[1.0.0, )",
+          "Zero.SyntheticData": "[1.0.0, )"
         }
       },
       "zero.caresupport.core": {
@@ -769,6 +770,14 @@
         "dependencies": {
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.BillingLink": "[1.0.0, )"
+        }
+      },
+      "zero.syntheticdata": {
+        "type": "Project",
+        "dependencies": {
+          "Zero.Kernel": "[1.0.0, )",
+          "Zero.Modules.Audit": "[1.0.0, )",
+          "Zero.Modules.Patients": "[1.0.0, )"
         }
       },
       "EFCore.NamingConventions": {
