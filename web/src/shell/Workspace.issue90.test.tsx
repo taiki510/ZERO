@@ -229,6 +229,14 @@ function fakeServer(rows: Row[], store: Record<string, Ins[]>, options: Options 
         target.verifications.push(v)
         return json({ verificationId: v.verificationId, recordedAt: v.recordedAt }, 201)
       }
+      // 二重送信（5.3節の手順4・5.4節）：今の版が expectedVersionId の次の版で、同じ職員が同じ中身で書いたものなら、
+      // 版を足さずに 200 と今の版を返す（結果が分からない 503 の後の送り直し）。取り消し済みの判定より先に見る。
+      const prev = target.versions.find((x) => x.version === cur.version - 1)
+      if (prev !== undefined && body.expectedVersionId === prev.versionId && cur.recordedBy.staffId === me.staffId) {
+        if (sub === 'retraction' && cur.changeKind === 'retracted') return writeResponse(patientId, target, 200)
+        const sent = fieldsOf(body)
+        if (sub === 'versions' && cur.changeKind === 'updated' && fieldKeys.every((k) => cur[k] === sent[k])) return writeResponse(patientId, target, 200)
+      }
       if (cur.status === 'retracted') return problem(409, 'insurance-retracted')
       if (body.expectedVersionId !== cur.versionId) {
         return problem(409, 'version-conflict', { versionId: cur.versionId, version: cur.version, changeKind: cur.changeKind, status: cur.status, recordedAt: cur.recordedAt, recordedBy: cur.recordedBy })
@@ -342,6 +350,24 @@ const type = (scope: HTMLElement, label: RegExp, value: string) => fireEvent.cha
 const writes = (calls: Call[]) => calls.filter((c) => c.method === 'POST' && c.url.includes('/insurances'))
 /** 要素の文字（textContent）。 */
 const text = (el: HTMLElement) => el.textContent ?? ''
+/** その患者の保険の読み（GET …/insurances）。 */
+const insuranceReads = (calls: Call[], patientId: string) => calls.filter((c) => c.method === 'GET' && new RegExp(`^/api/patients/${patientId}/insurances(\\?|$)`).test(c.url))
+
+/**
+ * 節Iの確かめ待ちの行のうち、label（例「第2版の訂正（番号：1234 → 1235）」）を含む行の［食い違いを確かめたと記録する］。
+ * 行は、ボタンから親をたどって最初に「レセコンとの確かめ待ち」を含む要素とする（部品の形は設計メモにないので、13.4 の行の文字で探す）。
+ */
+function ackButtonFor(s: HTMLElement, label: string): HTMLElement {
+  const found = within(s)
+    .getAllByRole('button', { name: '食い違いを確かめたと記録する' })
+    .filter((b) => {
+      let el: HTMLElement | null = b.parentElement
+      while (el !== null && el !== s && !text(el).includes('レセコンとの確かめ待ち')) el = el.parentElement
+      return el !== null && el !== s && text(el).split('レセコンとの確かめ待ち').length - 1 === 1 && text(el).includes(label)
+    })
+  if (found.length !== 1) throw new Error(`確かめ待ちの行が1つに決まらない：${label}（${found.length}行）`)
+  return found[0]
+}
 
 /** 文字の中で、marker の後に最初に出る「本日：…」の判定を返す（件ごとの本日の判定を、番号で見分けて読む）。 */
 function todayAfter(all: string, marker: string): string {
@@ -481,6 +507,75 @@ describe('#90 節Iの表示（13.3・13.4。REQ-207 の1・2・3・5）', () => 
 })
 
 // ---------------------------------------------------------------------------------------------------------------
+describe('#90 履歴（13.4 の［履歴を表示］。REQ-207 の5）', () => {
+  it('Issue90_REQ207_5_履歴を表示は件ごとに版を新しい順に番号・種類・日時・職員・理由・中身の全体で出し確かめを終えた取り消した件と資格確認の記録も出す', async () => {
+    const store: Record<string, Ins[]> = {
+      'p-1': [
+        // 有効な件：第1版（番号 1234）を、別の職員が第2版で 1235 に直し、第2版は確かめ終わり。資格確認は2回。
+        insurance(
+          'i-1',
+          'medical',
+          medical({ insuredNumber: '1234' }),
+          [{ kind: 'updated', fields: { insuredNumber: '1235' }, by: otherStaff, acked: true }],
+          [
+            { verifiedOn: '2026-11-05', method: 'insurance_card' },
+            { verifiedOn: '2026-12-10', method: 'online_qualification' },
+          ],
+        ),
+        // 取り消した件：確かめをすべて終えている（節Iには出ず、履歴にだけ残る。13.4）。
+        insurance('i-4', 'medical', medical({ insurerNumber: '06000011', insuredNumber: '0077' }), [{ kind: 'retracted', acked: true }]),
+      ],
+    }
+    const calls = fakeServer([haruko], store)
+    renderTab()
+    await openByNumber('101', /基本情報：試験　春子/)
+    const s = await loadedSectionI()
+    await flush()
+    // 押す前：前の版の中身と、確かめを終えた取り消した件は出ていない。
+    expect(text(document.body)).not.toContain('番号 1234')
+    expect(text(document.body)).not.toContain('06000011')
+    const readsBefore = insuranceReads(calls, 'p-1').length
+
+    fireEvent.click(within(s).getByRole('button', { name: '履歴を表示' }))
+    await waitFor(() => expect(text(document.body)).toContain('訂正済み（第2版に置き換え）'))
+    const h = text(document.body)
+
+    // 版の行：版の番号・種類（記録・訂正・取消）・日時（医療機関の地域の時刻）・職員・理由。
+    // 取り消した件にも「第1版 記録」があり、件どうしの並びは設計メモにないので、件 i-1 の第2版の行（訂正（番号）はこの件だけ）から後を見る。
+    const v2 = h.search(/第2版\s*訂正（番号）/)
+    expect(v2).toBeGreaterThanOrEqual(0)
+    const v1Body = h.indexOf('保険者番号 000001・記号 カクウ１・番号 1234・枝番 00・本人')
+    // 件ごとに新しい順：第2版の行が、第1版（番号 1234）の中身より先。
+    expect(v1Body).toBeGreaterThan(v2)
+    const v1 = v2 + h.slice(v2).search(/第1版\s*記録/)
+    expect(v1).toBeGreaterThan(v2)
+    expect(v1).toBeLessThan(v1Body)
+    expect(h.slice(v2, v1)).toContain('2026/12/15 09:50 架空 事務一')
+    expect(h.slice(v2, v1)).toContain('理由：番号の打ち間違い')
+    expect(h.slice(v1, v1Body)).toContain('2026/12/01 09:00 架空 事務子')
+    // 各版の中身の全体（13.3 の書き方）。前の版の番号 1234 も読める。
+    expect(h.slice(v2, v1)).toContain('保険者番号 000001・記号 カクウ１・番号 1235・枝番 00・本人')
+    // 確かめ終わり。
+    expect(h).toContain('レセコンとの確かめ：2026/12/15 10:00 架空 事務子')
+    // 資格確認の記録は件ごとに新しい順。
+    const c1 = h.indexOf('2026/12/10 電子資格確認（架空 事務子 2026/12/10 09:31 記録）')
+    const c2 = h.indexOf('2026/11/05 被保険者証の提示（架空 事務子 2026/12/10 09:31 記録）')
+    expect(c1).toBeGreaterThanOrEqual(0)
+    expect(c2).toBeGreaterThanOrEqual(0)
+    expect(c1).toBeLessThan(c2)
+    // 確かめを終えた取り消した件も「取消」の件として出し、取り消した版と理由、取り消す前の中身を読める。
+    expect(h).toContain('保険者番号 06000011・記号 カクウ１・番号 0077・枝番 00・本人')
+    expect(h).toMatch(/第2版\s*取消/)
+    expect(h).toContain('理由：別の患者の保険を記録した')
+
+    // 履歴は既に include=history で読んだものを出す（読み直さない。閲覧の記録を増やさない）。
+    await flush()
+    expect(insuranceReads(calls, 'p-1')).toHaveLength(readsBefore)
+    expect(writes(calls)).toHaveLength(0)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------
 describe('#90 レセコンとの確かめ待ち（REQ-208 の5・HZ-014。13.4・13.8）', () => {
   it('Issue90_REQ208_5_HZ014_訂正と取消の確かめ待ちの版を件の中に1版1行で出し確かめ終えた版は出さない。画面Cの知らせに版の数を出す', async () => {
     fakeServer([haruko], {
@@ -541,6 +636,60 @@ describe('#90 レセコンとの確かめ待ち（REQ-208 の5・HZ-014。13.4�
     expect(acks.map((c) => c.url)).toEqual(['/api/patients/p-1/insurances/i-1/versions/i-1-v2/review-acknowledgement'])
     await waitFor(() => expect(text(s)).not.toContain('レセコンとの確かめ待ち'))
     await waitFor(() => expect(text(screen.getByRole('main'))).not.toContain('保険の訂正・取消があります'))
+  })
+
+  it('Issue90_REQ208_5_HZ014_確かめ待ちの版が2つある件で前の版の行から記録するとその版のversionIdを送りもう1つの版の行は残る', async () => {
+    const store: Record<string, Ins[]> = {
+      'p-1': [
+        // 有効な件：第2版（番号 1234 → 1235）と第3版（終了日を入れた）の2つが確かめ待ち。今の版は第3版。
+        insurance('i-1', 'medical', medical({ insuredNumber: '1234' }), [
+          { kind: 'updated', fields: { insuredNumber: '1235' } },
+          { kind: 'updated', fields: { validTo: '2026-12-31' }, reason: '資格喪失' },
+        ]),
+        // 取り消した件：取消の前の第2版の訂正と、第3版の取消の2つが確かめ待ち。今の版は第3版（取消）。
+        insurance('i-3', 'medical', medical({ insurerNumber: '06000003', insuredSymbol: 'カクウ３', insuredNumber: '0042', insuredRelationship: 'dependent' }), [
+          { kind: 'updated', fields: { insuredSymbol: 'カクウ４' } },
+          { kind: 'retracted' },
+        ]),
+      ],
+    }
+    const calls = fakeServer([haruko], store)
+    renderTab()
+    await openByNumber('101', /基本情報：試験　春子/)
+    const s = await loadedSectionI()
+    expect(text(screen.getByRole('main'))).toContain('保険の訂正・取消があります（4件）')
+
+    // 1. 有効な件の、今の版より前の第2版の行から記録する。
+    fireEvent.click(ackButtonFor(s, '第2版の訂正（番号：1234 → 1235）'))
+    let dialog = await screen.findByRole('dialog')
+    expect(text(dialog)).toContain('第2版')
+    expect(text(dialog)).toContain('1234')
+    expect(text(dialog)).toContain('1235')
+    fireEvent.click(within(dialog).getByRole('button', { name: '記録する' }))
+    await screen.findByText(/確かめを記録しました（/)
+    // 送るのは押した行の版の versionId（今の版の第3版ではない。13.8）。
+    expect(writes(calls).map((c) => c.url)).toEqual(['/api/patients/p-1/insurances/i-1/versions/i-1-v2/review-acknowledgement'])
+    expect(store['p-1'][0].versions[1].reviewAcknowledgement).not.toBeNull()
+    expect(store['p-1'][0].versions[2].reviewAcknowledgement).toBeNull()
+    // 押した版の行だけが消え、第3版の行は残る。
+    await waitFor(() => expect(text(s)).not.toContain('レセコンとの確かめ待ち：第2版の訂正（番号'))
+    expect(text(s)).toContain('レセコンとの確かめ待ち：第3版の訂正')
+    await waitFor(() => expect(text(screen.getByRole('main'))).toContain('保険の訂正・取消があります（3件）'))
+
+    // 2. 取り消した件の、取消の前の第2版の訂正の行から記録する。
+    fireEvent.click(ackButtonFor(s, '第2版の訂正（記号：カクウ３ → カクウ４）'))
+    dialog = await screen.findByRole('dialog')
+    expect(text(dialog)).toContain('第2版')
+    expect(text(dialog)).toContain('カクウ４')
+    fireEvent.click(within(dialog).getByRole('button', { name: '記録する' }))
+    await waitFor(() => expect(writes(calls)).toHaveLength(2))
+    expect(writes(calls)[1].url).toBe('/api/patients/p-1/insurances/i-3/versions/i-3-v2/review-acknowledgement')
+    expect(store['p-1'][1].versions[2].reviewAcknowledgement).toBeNull()
+    // 取消の版はまだ確かめ待ちなので、「取り消した保険」の件と「取消」の行は残る。
+    await waitFor(() => expect(text(s)).toContain('取り消した保険（レセコンとの確かめ待ち 1件）'))
+    expect(text(s)).toContain('レセコンとの確かめ待ち：取消')
+    expect(text(s)).not.toContain('第2版の訂正（記号')
+    expect(within(s).getAllByRole('button', { name: '食い違いを確かめたと記録する' })).toHaveLength(2)
   })
 
   it('Issue90_REQ208_5_UI67_別の職員が先に確かめていたら200でその職員の名前で知らせる', async () => {
@@ -828,6 +977,133 @@ describe('#90 409・失敗の流れ（13.10。二重に送った・途中で止�
     expect(b.body).toEqual(a.body)
     await flush()
     expect(store['p-1']).toHaveLength(1)
+  })
+
+  /** 1回目の POST だけ、偽のサーバーが書いた後で応答を 503 にする（コミットの結果が分からない形）。 */
+  function failFirstWriteAfterCommit(url: string) {
+    const inner = globalThis.fetch
+    let first = true
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const res = await inner(input, init)
+      if (first && String(input) === url && init?.method === 'POST') {
+        first = false
+        return problem(503, 'commit-outcome-unknown')
+      }
+      return res
+    })
+  }
+
+  it('Issue90_二重送信_直すで結果が分からない503の後は同じexpectedVersionIdと同じ中身を送り直し版は1つだけ増える', async () => {
+    const store: Record<string, Ins[]> = { 'p-1': [insurance('i-1', 'medical', medical({ insuredNumber: '1234' }))] }
+    const calls = fakeServer([haruko], store)
+    failFirstWriteAfterCommit('/api/patients/p-1/insurances/i-1/versions')
+    renderTab()
+    await openByNumber('101', /基本情報：試験　春子/)
+    const s = await loadedSectionI()
+    fireEvent.click(within(s).getByRole('button', { name: '直す' }))
+    type(s, /^番号/, '1235')
+    type(s, /^理由/, '番号の打ち間違い')
+    fireEvent.click(within(s).getByRole('button', { name: '訂正を確かめる' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '訂正する' }))
+
+    await screen.findByText(/記録できたかどうか確かめられませんでした。/)
+    expect(input(s, /^番号/).readOnly || input(s, /^番号/).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '記録されたか確かめる' }))
+    await waitFor(() => expect(writes(calls)).toHaveLength(2))
+    const [a, b] = writes(calls)
+    expect(b.url).toBe(a.url)
+    // 送り直しも、入力の基にした第1版を expectedVersionId にする（読み直した第2版に替えない。13.10 の 503 の行）。
+    expect(b.body).toEqual(a.body)
+    expect(b.body).toMatchObject({ patientId: 'p-1', expectedVersionId: 'i-1-v1', insuredNumber: '1235' })
+    await flush()
+    // 版は1つだけ増える（第2版）。確かめ待ちは1版だけ。
+    expect(store['p-1'][0].versions).toHaveLength(2)
+    await waitFor(() => expect(text(s)).toContain('訂正あり（第2版）'))
+    expect(text(s)).not.toContain('第3版')
+    expect(within(s).getAllByRole('button', { name: '食い違いを確かめたと記録する' })).toHaveLength(1)
+    expect(screen.queryByText(/先にこの保険を変更しました|既に取り消されています/)).toBeNull()
+  })
+
+  it('Issue90_二重送信_取り消すで結果が分からない503の後は同じexpectedVersionIdと同じ中身を送り直し取消の版は1つだけ', async () => {
+    const store: Record<string, Ins[]> = { 'p-1': [insurance('i-1', 'medical', medical())] }
+    const calls = fakeServer([haruko], store)
+    failFirstWriteAfterCommit('/api/patients/p-1/insurances/i-1/retraction')
+    renderTab()
+    await openByNumber('101', /基本情報：試験　春子/)
+    const s = await loadedSectionI()
+    fireEvent.click(within(s).getByRole('button', { name: '取り消す' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(/^理由/), { target: { value: '別の患者の保険を記録した' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取り消す' }))
+
+    await screen.findByText(/記録できたかどうか確かめられませんでした。/)
+    fireEvent.click(screen.getByRole('button', { name: '記録されたか確かめる' }))
+    await waitFor(() => expect(writes(calls)).toHaveLength(2))
+    const [a, b] = writes(calls)
+    expect(b.url).toBe(a.url)
+    expect(b.body).toEqual(a.body)
+    expect(b.body).toEqual({ patientId: 'p-1', expectedVersionId: 'i-1-v1', reason: '別の患者の保険を記録した' })
+    await flush()
+    // 取消の版は1つだけ（第2版）。取り消せたことが分かる（「既に取り消されています」や version-conflict の文にしない）。
+    expect(store['p-1'][0].versions).toHaveLength(2)
+    expect(current(store['p-1'][0]).changeKind).toBe('retracted')
+    await waitFor(() => expect(text(s)).toContain('取り消した保険（レセコンとの確かめ待ち 1件）'))
+    expect(text(s)).toContain('主保険の記録はありません。')
+    expect(screen.queryByText(/先にこの保険を変更しました|既に取り消されています/)).toBeNull()
+  })
+
+  it('Issue90_REQ207_3_insurance-retractedの後は資格確認から送っても文を出し節Iを読み直して取り消された件を有効な一覧から外し送り直さない', async () => {
+    const store: Record<string, Ins[]> = { 'p-1': [insurance('i-1', 'medical', medical()), insurance('i-2', 'public_expense', publicExpense())] }
+    const calls = fakeServer([haruko], store)
+    renderTab()
+    await openByNumber('101', /基本情報：試験　春子/)
+    const s = await loadedSectionI()
+    const readsBefore = insuranceReads(calls, 'p-1').length
+    // 開いている間に、別の職員が主保険の件を取り消した（確かめ待ち）。
+    store['p-1'][0].versions.push({ ...current(store['p-1'][0]), versionId: 'i-1-v2', version: 2, changeKind: 'retracted', status: 'retracted', reason: '別の患者の保険を記録した', recordedAt: '2026-12-15T01:04:00Z', recordedBy: otherStaff, reviewAcknowledgement: null })
+
+    fireEvent.click(within(s).getAllByRole('button', { name: '資格確認を記録する' })[0])
+    choose(s, /^方法/, '電子資格確認')
+    fireEvent.click(within(s).getByRole('button', { name: '記録する' }))
+
+    await screen.findByText('この保険は既に取り消されています。記録していません。')
+    // 読み直し、取り消された件は有効な一覧から外れて「取り消した保険」に出る。「本日：期間内」の有効な保険として残さない。
+    await waitFor(() => expect(insuranceReads(calls, 'p-1').length).toBeGreaterThan(readsBefore))
+    await waitFor(() => expect(text(s)).toContain('主保険の記録はありません。'))
+    expect(text(s)).toContain('取り消した保険（レセコンとの確かめ待ち 1件）')
+    expect(within(s).getAllByRole('button', { name: '資格確認を記録する' })).toHaveLength(1)
+    expect(within(s).getAllByRole('button', { name: '直す' })).toHaveLength(1)
+    // 自動で送り直さない。資格確認の行は足されない。
+    await flush()
+    expect(writes(calls)).toHaveLength(1)
+    expect(store['p-1'][0].verifications).toHaveLength(0)
+    expect(store['p-1'][1].verifications).toHaveLength(0)
+  })
+
+  it('Issue90_REQ207_5_insurance-retractedの後は直すから送っても文を出しダイアログを閉じて節Iを読み直し取り消された件を有効な一覧から外し送り直さない', async () => {
+    const store: Record<string, Ins[]> = { 'p-1': [insurance('i-1', 'medical', medical({ insuredNumber: '1234' })), insurance('i-2', 'public_expense', publicExpense())] }
+    const calls = fakeServer([haruko], store)
+    renderTab()
+    await openByNumber('101', /基本情報：試験　春子/)
+    const s = await loadedSectionI()
+    const readsBefore = insuranceReads(calls, 'p-1').length
+    fireEvent.click(within(s).getAllByRole('button', { name: '直す' })[0])
+    type(s, /^番号/, '1235')
+    // 段を開いている間に、別の職員がこの件を取り消した。
+    store['p-1'][0].versions.push({ ...current(store['p-1'][0]), versionId: 'i-1-v2', version: 2, changeKind: 'retracted', status: 'retracted', reason: '別の患者の保険を記録した', recordedAt: '2026-12-15T01:04:00Z', recordedBy: otherStaff, reviewAcknowledgement: null })
+    fireEvent.click(within(s).getByRole('button', { name: '訂正を確かめる' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '訂正する' }))
+
+    await screen.findByText('この保険は既に取り消されています。記録していません。')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(insuranceReads(calls, 'p-1').length).toBeGreaterThan(readsBefore))
+    await waitFor(() => expect(text(s)).toContain('主保険の記録はありません。'))
+    expect(text(s)).toContain('取り消した保険（レセコンとの確かめ待ち 1件）')
+    expect(within(s).getAllByRole('button', { name: '直す' })).toHaveLength(1)
+    await flush()
+    expect(writes(calls)).toHaveLength(1)
+    // 取り消された件に訂正の版は足されない。
+    expect(store['p-1'][0].versions).toHaveLength(2)
   })
 
   it('Issue90_二重送信_request-id-reusedでは新しいrequestIdで送り直す操作を置かず入力を捨てるだけを置く', async () => {
