@@ -445,7 +445,8 @@ export function InsuranceSection(props: Props) {
     setStage({ ...s, phase: 'sending', banner: null, errors: {}, sent: body })
     const r = await send<WriteResult>(() => recordInsurance(who.patientId, body), onUnauthorized)
     if (!r.ok) {
-      handleStageFailure(r.failure, { ...s, sent: body }, 'insurance')
+      // 送る前の入力の誤りは直してから送っているので、古い誤りの文を残さない（送り直しの段で、直した欄に古い誤りが出ないように）。
+      handleStageFailure(r.failure, { ...s, errors: {}, sent: body }, 'insurance')
       return
     }
     const at = formatTime(new Date())
@@ -484,7 +485,7 @@ export function InsuranceSection(props: Props) {
     setStage({ ...s, phase: 'sending', banner: null, errors: {}, sent: body })
     const r = await send(() => verifyInsurance(who.patientId, s.insuranceId, body), onUnauthorized)
     if (!r.ok) {
-      handleStageFailure(r.failure, { ...s, sent: body }, 'verification')
+      handleStageFailure(r.failure, { ...s, errors: {}, sent: body }, 'verification')
       return
     }
     setStage(null)
@@ -529,7 +530,7 @@ export function InsuranceSection(props: Props) {
         setStage({ ...s, base: now.current, others, phase: 'input', sent: null })
         return
       }
-      handleStageFailure(r.failure, { ...s, sent: body }, 'insurance')
+      handleStageFailure(r.failure, { ...s, errors: {}, sent: body }, 'insurance')
       return
     }
     setStage(null)

@@ -137,6 +137,27 @@ describe('#90 実装で足した失敗の流れ（13.6・13.10）', () => {
     expect(calls.filter((c) => c.method === 'POST' && c.url.includes('/insurances'))).toHaveLength(1)
   })
 
+  it('Issue90_REQ207_入力の誤りを直して送り503で確かめ待ちになったとき直した欄に古い誤りの文を残さない', async () => {
+    fakeServer([haruko], { 'p-1': [] }, { post: () => new Response('', { status: 503 }) })
+    renderTab()
+    await openByNumber('101', /基本情報：試験　春子/)
+    const s = await sectionI()
+    fireEvent.click(within(s).getByRole('button', { name: '主保険を記録する' }))
+    fireEvent.change(within(s).getByLabelText(/^保険者番号/), { target: { value: '123' } })
+    fireEvent.click(within(s).getByRole('button', { name: '記録する' }))
+    await within(s).findByText(/保険者番号は6桁か8桁の数字で入れてください/)
+
+    fireEvent.change(within(s).getByLabelText(/^保険者番号/), { target: { value: '06000011' } })
+    fireEvent.change(within(s).getByLabelText(/^番号/), { target: { value: '0042' } })
+    fireEvent.click(within(s).getByRole('radio', { name: '本人' }))
+    fireEvent.click(within(s).getByRole('button', { name: '記録する' }))
+    await within(s).findByRole('button', { name: '記録されたか確かめる' })
+    expect(text(s)).toContain('記録できたかどうか確かめられませんでした')
+    expect(text(s)).not.toContain('保険者番号は6桁か8桁の数字で入れてください')
+    expect(text(s)).not.toContain('番号を入れてください')
+    expect(text(s)).not.toContain('本人か家族を選んでください')
+  })
+
   it('Issue90_REQ208_5_HZ014_K-I4は今の版でない版の確かめでは今の版がどれかを添え書きする', async () => {
     fakeServer([haruko], {
       'p-1': [
