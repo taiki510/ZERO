@@ -6,6 +6,7 @@
 //   待ち時間：操作を終えてから、職員が次に進むために待つ表示が出るまでの時間（ready で測る）
 // 数字は合否にしない（case-comparison.md の2）。合否（症例の R・S）は試験の expect で確かめる。
 import { expect, type Locator, type Page } from '@playwright/test'
+import { targetForScene } from './kTargets.ts'
 
 /** 入力のまとまりが二重入力かどうか。ZERO の中にある情報か、症例では ZERO の外（紙・予約台帳・別の端末）にある情報を写したか。 */
 export type Duplicate = { readonly inZero?: readonly string[]; readonly outside?: readonly string[] }
@@ -145,21 +146,30 @@ export function caseMeter(page: Page): CaseMeter {
   }
 }
 
+/** 場面の K の ID と目標を並べる列。目標を超えても合否にしない（超えた印だけ付ける）。 */
+function kCells(s: SceneCount): string {
+  const own = s.operations - s.entries
+  const t = targetForScene(s.id)
+  if (t === null) return `― | ${own} | ― | ―`
+  const over = own > t.operations || s.screenChanges > t.screenChanges ? '（目標超え）' : ''
+  return `${t.id} | ${own} | 目標 ${t.operations} ／ ${t.screenChanges}${over} | ${t.sceneNote ?? ''}`
+}
+
 /** 数えた結果を、case-measurements.md に写せる表の行にする。 */
 export function formatCounts(caseId: string, scenes: readonly SceneCount[]): string {
   const lines = [
     `${caseId} の数（場面ごと）`,
-    '| 場面 | 人 | 操作 | うちクリック | うちキー | うち入力 | 文字数 | 二重入力（ZERO の中） | 二重入力（ZERO の外の元） | 画面の移り変わり | 確かめの窓 | 待ち（合計 ms） | 待ち（最長 ms） | 待ちの回数 |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| 場面 | 人 | 操作 | うちクリック | うちキー | うち入力 | 文字数 | 二重入力（ZERO の中） | 二重入力（ZERO の外の元） | 画面の移り変わり | 確かめの窓 | 待ち（合計 ms） | 待ち（最長 ms） | 待ちの回数 | K | 入力を除く操作 | 目標（入力を除く操作／画面の移り変わり。体験の設計 6節。合否にしない） | K の注 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   ]
   const sum = (f: (s: SceneCount) => number) => scenes.reduce((a, s) => a + f(s), 0)
   for (const s of scenes) {
     lines.push(
-      `| ${s.id} | ${s.who} | ${s.operations} | ${s.clicks} | ${s.keys} | ${s.entries} | ${s.characters} | ${s.duplicateInZero.length}${s.duplicateInZero.length > 0 ? `（${s.duplicateInZero.join('、')}）` : ''} | ${s.duplicateOutside.length}${s.duplicateOutside.length > 0 ? `（${s.duplicateOutside.join('、')}）` : ''} | ${s.screenChanges} | ${s.dialogs} | ${s.waitsMs.reduce((a, b) => a + b, 0)} | ${Math.max(0, ...s.waitsMs)} | ${s.waitsMs.length} |`,
+      `| ${s.id} | ${s.who} | ${s.operations} | ${s.clicks} | ${s.keys} | ${s.entries} | ${s.characters} | ${s.duplicateInZero.length}${s.duplicateInZero.length > 0 ? `（${s.duplicateInZero.join('、')}）` : ''} | ${s.duplicateOutside.length}${s.duplicateOutside.length > 0 ? `（${s.duplicateOutside.join('、')}）` : ''} | ${s.screenChanges} | ${s.dialogs} | ${s.waitsMs.reduce((a, b) => a + b, 0)} | ${Math.max(0, ...s.waitsMs)} | ${s.waitsMs.length} | ${kCells(s)} |`,
     )
   }
   lines.push(
-    `| 計 | ― | ${sum((s) => s.operations)} | ${sum((s) => s.clicks)} | ${sum((s) => s.keys)} | ${sum((s) => s.entries)} | ${sum((s) => s.characters)} | ${sum((s) => s.duplicateInZero.length)} | ${sum((s) => s.duplicateOutside.length)} | ${sum((s) => s.screenChanges)} | ${sum((s) => s.dialogs)} | ${sum((s) => s.waitsMs.reduce((a, b) => a + b, 0))} | ${Math.max(0, ...scenes.flatMap((s) => s.waitsMs))} | ${sum((s) => s.waitsMs.length)} |`,
+    `| 計 | ― | ${sum((s) => s.operations)} | ${sum((s) => s.clicks)} | ${sum((s) => s.keys)} | ${sum((s) => s.entries)} | ${sum((s) => s.characters)} | ${sum((s) => s.duplicateInZero.length)} | ${sum((s) => s.duplicateOutside.length)} | ${sum((s) => s.screenChanges)} | ${sum((s) => s.dialogs)} | ${sum((s) => s.waitsMs.reduce((a, b) => a + b, 0))} | ${Math.max(0, ...scenes.flatMap((s) => s.waitsMs))} | ${sum((s) => s.waitsMs.length)} | ― | ${sum((s) => s.operations - s.entries)} | ― | ― |`,
   )
   return lines.join('\n')
 }

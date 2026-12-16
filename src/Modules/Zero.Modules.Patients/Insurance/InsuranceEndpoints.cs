@@ -27,7 +27,7 @@ internal static class InsuranceEndpoints
     private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeZoneInfo ClinicTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 
-    private static readonly string[] ContentFields =
+    internal static readonly string[] ContentFields =
         ["insurerNumber", "insuredSymbol", "insuredNumber", "insuredBranch", "insuredRelationship", "payerNumber", "recipientNumber", "validFrom", "validTo"];
 
     private static readonly string[] MedicalOnlyFields = ["insurerNumber", "insuredSymbol", "insuredNumber", "insuredBranch", "insuredRelationship"];
@@ -93,7 +93,7 @@ internal static class InsuranceEndpoints
 
     private static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static bool IsRequestIdViolation(DbUpdateException ex) =>
+    internal static bool IsRequestIdViolation(DbUpdateException ex) =>
         ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg && pg.ConstraintName?.Contains("request_id", StringComparison.Ordinal) == true;
 
     private static bool IsUniqueViolation(DbUpdateException ex) => ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
@@ -117,11 +117,13 @@ internal static class InsuranceEndpoints
     private static AuditTarget Target(AuditTargetType type, Guid id) => new(type, AuditTargetId.From(id));
 
     /// <summary>同じ患者の保険の書き込みを1件ずつにする勧告ロック（3.5節）。医療機関と患者は SQL のパラメータで渡す。</summary>
-    private static Task<int> LockPatientAsync(Deps d, PatientId patient, CancellationToken ct)
+    private static Task<int> LockPatientAsync(Deps d, PatientId patient, CancellationToken ct) => LockPatientAsync(d.Db, d.Tenant, patient, ct);
+
+    internal static Task<int> LockPatientAsync(PatientsDbContext db, ITenantContext tenantContext, PatientId patient, CancellationToken ct)
     {
-        var tenant = d.Tenant.Required.Value.ToString();
+        var tenant = tenantContext.Required.Value.ToString();
         var id = patient.Value.ToString();
-        return d.Db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended('patients.insurance:' || {tenant} || ':' || {id}, 0))", ct);
+        return db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended('patients.insurance:' || {tenant} || ':' || {id}, 0))", ct);
     }
 
     internal static Task<List<InsuranceVersionRow>> VersionsOfAsync(PatientsDbContext db, Guid insuranceId, PatientId patient, CancellationToken ct) =>
@@ -163,7 +165,7 @@ internal static class InsuranceEndpoints
     // ---- 入力（4.2節の値の決まり） ----
 
     /// <summary>種類に合わせて内容を読む。種類に合わない項目に値があれば 400。誤りは input.Errors に入れ、null を返す。</summary>
-    private static InsuranceVersionRow? ReadContent(PatientBody input, string kind)
+    internal static InsuranceVersionRow? ReadContent(PatientBody input, string kind)
     {
         var foreign = kind == InsuranceCodes.Medical ? PublicExpenseOnlyFields : MedicalOnlyFields;
         foreach (var field in foreign.Where(input.Has))
@@ -302,77 +304,39 @@ internal static class InsuranceEndpoints
             return await PatientMismatchAsync(d, AuditAction.PatientInsuranceRecorded, id, null);
         }
 
-        var staff = d.Staff;
-        if (await d.Db.Insurances.AsNoTracking().SingleOrDefaultAsync(e => e.RequestId == requestId.Value, ct) is { } existing)
+        var outcome = await InsuranceCreation.CreateAsync(d.Db, d.Tenant, d.UnitOfWork, d.Recorder, id, requestId.Value, kind!, content, d.Staff, ct);
+        switch (outcome.Kind)
         {
-            return await SameCreateAsync(d, existing, id, content, staff, ct);
+            case InsuranceCreateKind.Created:
+            {
+                var response = await WriteResponseAsync(d, outcome.Version!, ct);
+                await d.UnitOfWork.CommitAsync(ct);
+                return Results.Json(response, statusCode: StatusCodes.Status201Created);
+            }
+
+            case InsuranceCreateKind.Same:
+            {
+                var meta = await WriteResponseAsync(d, outcome.Version!, ct);
+                await d.UnitOfWork.RollbackAsync(ct);
+                return Results.Ok(meta);
+            }
+
+            case InsuranceCreateKind.Duplicate:
+                await d.UnitOfWork.RollbackAsync(ct);
+                return Problem(StatusCodes.Status409Conflict, "insurance-duplicate", "同じ番号の保険が既に記録されています", new() { ["insuranceId"] = outcome.DuplicateOf });
+            default:
+                await d.UnitOfWork.RollbackAsync(ct);
+                return RequestIdReused();
         }
-
-        await LockPatientAsync(d, id, ct);
-
-        // ロックの下で同じ requestId をもう一度探す（同時に届いた同じ要求の先の方がコミットしていれば、ここで見える。5.2節の手順3）。
-        if (await d.Db.Insurances.AsNoTracking().SingleOrDefaultAsync(e => e.RequestId == requestId.Value, ct) is { } first)
-        {
-            return await SameCreateAsync(d, first, id, content, staff, ct);
-        }
-
-        if (await DuplicateOfAsync(d, id, content, null, ct) is { } duplicate)
-        {
-            await d.UnitOfWork.RollbackAsync(ct);
-            return Problem(StatusCodes.Status409Conflict, "insurance-duplicate", "同じ番号の保険が既に記録されています", new() { ["insuranceId"] = duplicate });
-        }
-
-        var insurance = new InsuranceRow { Id = Guid.NewGuid(), PatientId = id, Kind = kind!, RequestId = requestId.Value, CreatedBy = staff };
-        content.Id = Guid.NewGuid();
-        content.PatientId = id;
-        content.InsuranceId = insurance.Id;
-        content.Version = 1;
-        content.RecordedBy = staff;
-        d.Db.Insurances.Add(insurance);
-        d.Db.InsuranceVersions.Add(content);
-        try
-        {
-            await d.Db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException ex) when (IsRequestIdViolation(ex))
-        {
-            // 手順3でも見えない時機の同じ requestId の同時送信：新しいトランザクションで送り直しと同じ扱いにする（5.2節の手順6）。
-            await d.UnitOfWork.RollbackAsync(ct);
-            d.Db.ChangeTracker.Clear();
-            await d.UnitOfWork.BeginAsync(ct);
-            var winner = await d.Db.Insurances.AsNoTracking().SingleAsync(e => e.RequestId == requestId.Value, ct);
-            return await SameCreateAsync(d, winner, id, content, staff, ct);
-        }
-
-        d.Recorder.Record(new AuditEvent(AuditAction.PatientInsuranceRecorded, AuditOutcome.Succeeded)
-        {
-            Patient = insurance.PatientId, Target = Target(AuditTargetType.Insurance, insurance.Id),
-        });
-        var saved = await d.Db.InsuranceVersions.AsNoTracking().SingleAsync(v => v.Id == content.Id, ct);
-        var response = await WriteResponseAsync(d, saved, ct);
-        await d.UnitOfWork.CommitAsync(ct);
-        return Results.Json(response, statusCode: StatusCodes.Status201Created);
-    }
-
-    /// <summary>同じ requestId の件がある：同じ職員・同じ患者・同じ種類・版1と同じ中身なら 200（今の版を返す）、違えば 409 request-id-reused（5.2節の手順2）。</summary>
-    private static async Task<IResult> SameCreateAsync(Deps d, InsuranceRow existing, PatientId patient, InsuranceVersionRow content, StaffId staff, CancellationToken ct)
-    {
-        var versions = await VersionsOfAsync(d.Db, existing.Id, existing.PatientId, ct);
-        if (existing.PatientId == patient && existing.Kind == content.Kind && existing.CreatedBy == staff && versions.Count > 0 && versions[0].SameContent(content))
-        {
-            var meta = await WriteResponseAsync(d, versions[^1], ct);
-            await d.UnitOfWork.RollbackAsync(ct);
-            return Results.Ok(meta);
-        }
-
-        await d.UnitOfWork.RollbackAsync(ct);
-        return RequestIdReused();
     }
 
     /// <summary>同じ患者に、同じ種類で番号が同じ有効な件があればその件の ID（自分の件を除く）。勧告ロックの下で呼ぶ（3.5節）。</summary>
-    private static async Task<Guid?> DuplicateOfAsync(Deps d, PatientId patient, InsuranceVersionRow content, Guid? self, CancellationToken ct)
+    private static Task<Guid?> DuplicateOfAsync(Deps d, PatientId patient, InsuranceVersionRow content, Guid? self, CancellationToken ct) =>
+        DuplicateOfAsync(d.Db, patient, content, self, ct);
+
+    internal static async Task<Guid?> DuplicateOfAsync(PatientsDbContext db, PatientId patient, InsuranceVersionRow content, Guid? self, CancellationToken ct)
     {
-        var current = await CurrentVersionsAsync(d.Db, patient, ct);
+        var current = await CurrentVersionsAsync(db, patient, ct);
         return current.FirstOrDefault(v => v.Status == InsuranceCodes.Active && v.InsuranceId != self && v.SameNumbers(content))?.InsuranceId;
     }
 

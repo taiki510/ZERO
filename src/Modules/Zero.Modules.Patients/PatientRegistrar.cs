@@ -126,6 +126,8 @@ public static class PatientRegistrarServices
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddScoped<PatientCoreQueries>();
         services.TryAddScoped<IPatientRegistrar, PatientRegistrar>();
+        services.TryAddScoped<IPatientInsuranceRecorder, PatientInsuranceRecorder>(); // 保険・アレルギーの記録の口（#91 SD-2。生成器だけが呼ぶ）
+        services.TryAddScoped<IPatientAllergyRecorder, PatientAllergyRecorder>();
         return services;
     }
 }
@@ -161,6 +163,7 @@ internal sealed class PatientRegistrar(PatientCoreQueries queries, IUnitOfWork u
             if (unitOfWork.IsActive)
             {
                 await unitOfWork.RollbackAsync(CancellationToken.None);
+                queries.Db.ChangeTracker.Clear();
             }
         }
     }
@@ -239,6 +242,8 @@ internal sealed class PatientRegistrar(PatientCoreQueries queries, IUnitOfWork u
         {
             // 手順8：手順5でも見えない時機の同時送信。手順2と同じ扱いに読み替える。
             await unitOfWork.RollbackAsync(ct);
+            // 取り消した行を変更の追跡に残さない（同じ範囲で続けて呼ぶ生成器が、同時に流れたときに追加済みの行を再び書こうとして止まらないように。#845 のレビュー R1）。
+            db.ChangeTracker.Clear();
             return await AgainAsync(requestId, demographics, staff, ct);
         }
 

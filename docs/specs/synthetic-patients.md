@@ -187,6 +187,11 @@ public interface IPatientRegistrar
 ### 5.4 本番の構成では使えないこと（#91 の受入条件5）
 
 - 2つの手順とも、DB に触れる前に `DevelopmentSeed.EnsureAllowed` を通す：(1) 環境が Development・Testing・LocalCompose のどれか、(2) 所有者の接続文字列 `ZeroMigration` のパスワードが開発用DBの値（`DevelopmentCredentialGuard`）、(3) 生成器が書き込む実行用の接続文字列 `Zero` のパスワードも開発用の値（`zero_app_dev` など）であること。患者を書き込むのは `Zero` の接続なので、(2) だけでは確かめた接続と書き込む接続が分かれてしまう（`--seed-dev-data` は所有者の接続で書くので (2) で足りた）。(3) は生成器を呼ぶ前に、DB に触れずに文字列だけで確かめる。(1)〜(3) のどれかが違えば止める。本番の DB は開発用の値で作れないので、環境名を誤っても本番の DB には入らない。
+- **実行用の接続文字列 `Zero` の決め方**（#845 のレビュー R2）：
+  - `Zero` があるときは、**接続の役割（ユーザー名）が `zero_app_login`、パスワードが実行用の開発用の値（`zero_app_dev`。名前のついた定数 `DevelopmentCredentialGuard.AppDevelopmentPassword`）**でなければ止める。パスワードが開発用の値の一覧のどれかであればよい、としていた確かめは、管理用のスーパーユーザー（`zero`／`zero_dev`）の接続も通し、行単位のセキュリティが効かない書き込みになるため、やめた。所有者（`zero_owner`）の接続も、実行用の役割ではないので通さない。
+  - `Zero` がないときは、確かめ済みの所有者の接続（(2) を通ったもの）の接続先に、実行用の役割と開発用のパスワードで入る形を**意図して**残す。作業コピーの開発用アプリ（`scripts/dev-app.sh`）の初期データの投入は、容器の中で所有者の接続だけを渡して動くため（compose の移行のサービスと同じ）、`Zero` を必須にすると #164 の「1つのコマンドで起動」が崩れる。この形は、接続先（ホスト・DB 名）だけを所有者の接続から借り、資格情報は借りない（所有者の資格情報で患者を書かない）ので、確かめた DB の外には出ない。
+  - 位置で配列から取らず（`DevelopmentPasswords[2]`）、名前のついた定数で持つ。
+  - `dev-generator` の利用者ID・職員IDを引く Access の処理（`FindUserAndStaffByLoginIdAsync`）は、医療機関の絞り込みを行単位のセキュリティだけに任せず、`tenant_id` の条件も明示する。
 - `--seed-dev-data` は今までどおり、ほかの医療機関がある DB には入れない（#180）。`--generate-synthetic-patients` は医療機関を名指しするので、この確かめを当てない（開発用の DB に試験用の医療機関を足して使うため）。そのかわり、上の (1)(2) は必ず通す。
 - 生成器の型は `internal` で、`Zero.Api` の2つの手順の外から呼ぶ道がない。`IPatientRegistrar` を参照してよい製品のアセンブリは Patients と生成器だけ（T11）。
 - 残る危険：生成器のコードは本番の容器の像にも入る（3.1節）。入口が運用者の手順だけで、上の確かめが DB の接続の前に止めるので、HTTP から届く道はない。
@@ -260,6 +265,13 @@ public interface IPatientRegistrar
 - 作業コピーの DB に `--generate-synthetic-patients kakuu-dev 20000 1` を流し、かかった時間を測る。続けてカナ2文字の検索と生年月日の検索の応答の時間を測る（`patients.md` 9.5節の目安 200ms）。
 - アプリのログと手順の出力に、生成した氏名・カナ・電話番号が現れない。
 
+**測った結果（SD-2 の実装の PR。2026-12-16、作業コピーの開発用アプリ、同じ VM で他の作業も動いている状態）**：
+
+- `--generate-synthetic-patients kakuu-dev 20000 1`（30人の初期データがある DB に）：**7分8秒**。患者20,000人、保険20,981件、アレルギー6,020件（合わせて約47,000回のトランザクション。口ごとに自分のトランザクションで、監査の連鎖に1件ずつ積む）。1件あたり約9ミリ秒。入れられなかった件は0。
+- 20,030人の DB で、検索 `POST /api/patients/search`：カナ前方一致（`カクウガワ`、`カク`）・生年月日の検索が、スクリプトの起動を含めて0.23〜0.27秒（同じスクリプトで `GET /api/auth/session` が0.23秒なので、検索そのものは数十ミリ秒）。9.5節の目安200ミリ秒に収まる。
+- 患者の保険の読み（`GET /api/patients/{id}/insurances`）に、生成した保険が出て、記録した職員は「架空 データ生成」。アレルギーの読み（`GET …/allergies`）は、記録のない患者で3分類とも「未確認」。
+- 画面での表示（アレルギーの帯、受付の保険の対話）は、画面の撮影では確かめていない。画面は URL ではなく操作の流れで開くため、この PR では API の応答までで確かめた。画面の確かめは、7.4節の最初の項目（受付に入れて診察の画面まで開く）と合わせて、別に行う。
+
 ## 8. 実装の分け方（PM へ）
 
 | 段 | 中身 | 区分 |
@@ -273,7 +285,16 @@ SD-2 の口の形（このメモで決める。細部は SD-2 で決めてよい
 - `IPatientAllergyRecorder.CreateAsync(PatientId patient, BackgroundRequestId requestId, NewAllergy input, CancellationToken ct)`：`patient-background.md` 6.1節のアレルギーの件の作成と同じ確かめ・監査。`allergy.record`・`allergy.record.food` を確かめない（呼ぶ側が確かめる）。読みの口は作らない（`patient-background.md` 12節の「職種を照らさずにアレルギーを返す公開メソッドを作らない」を守る）。
 - どちらも結果は ID・版の番号・種類だけで、中身を返さない。T11 と同じ試験で、参照してよい製品のアセンブリを Patients と生成器に限る。
 - 生成する割合（目安）：主保険を約95%の患者に1件、公費を約10%に1件、アレルギーを約20%の患者に1〜2件（薬・食物・その他）。値は 5.2節の形。
-- `patient-background.md` 12節の「他のモジュールに公開するメソッドは足さない」は、SD-2 で「書き込みの口を生成器のためだけに足す（参照の制限つき）」と直す。
+- `patient-background.md` 12節の「他のモジュールに公開するメソッドは足さない」は、SD-2 で「書き込みの口を生成器のためだけに足す（参照の制限つき）」と直す（直した）。
+
+**SD-2 の実装で決めた細部**（設計メモの範囲の中）：
+
+- 型は `Zero.Modules.Patients` の名前空間に置く：`IPatientInsuranceRecorder`・`InsuranceRequestId`・`NewInsurance`・`PatientInsuranceRecordResult`（種類 `Recorded`・`AlreadyRecorded`・`Invalid`・`Duplicate`・`RequestIdReused`・`PatientNotFound`）、`IPatientAllergyRecorder`・`BackgroundRequestId`・`NewAllergy`（分類 `AllergyCategory`＝薬・食物・その他）・`PatientAllergyCreateResult`（`Created`・`AlreadyCreated`・`Invalid`・`RequestIdReused`・`PatientNotFound`・`Busy`）。保険の番号は既存の公開の型（`InsurerNumber` など）で渡す。
+- **処理は HTTP と同じ関数を共有する**：件の記録（`InsuranceCreation`）と件の作成（`BackgroundEndpoints.CreateCoreAsync`）を、HTTP の作成と口の両方が呼ぶ。入力の検査も、口が入力を API の本文と同じ形にして、API と同じ読み（`ReadContent`・`BackgroundInput.Content`）に通す（検査の規則を2つ持たない）。HTTP の応答は変えない（既存の試験を変えずに通す）。
+- **作業の単位**：どちらの口も自分でトランザクションを始めて終える（`IPatientRegistrar` と同じ。開いていれば `InvalidOperationException`）。アレルギーは台帳の一意制約の違反で最大3回やり直し、足りなければ `Busy`。
+- **職員**：`ICurrentUser.StaffId` から取り、なければ `InvalidOperationException`。患者が見つからない（別の医療機関の患者を含む）ときは `PatientNotFound`。
+- **生成**：保険・アレルギーは患者の基本情報とは**別の乱数の流れ**（`SplitMix64.ForItem` の `stream`）から作る。SD-1 で入れた患者の入力と識別子は変わらず、患者だけの DB に同じ種でもう一度流すと、保険・アレルギーだけが付く。識別子は `SHA-256("zero-synthetic-patients/v1/<種>/<i>/<種類>")`（種類：`insurance-medical`・`insurance-public`・`allergy-0`・`allergy-1`）。値の形は 5.2節（保険者番号・公費負担者番号は都道府県に当たる桁が `00`、記号は「カクウ」を含み番号は4桁まで、原因は「架空薬A」「架空食品B」「架空物質C」）。割合は設計どおり（主保険約95%、公費約10%、アレルギー約20%の患者に1〜2件）。
+- **数え方**：`--generate-synthetic-patients` は保険・アレルギーも、入れた・すでにあった・入れられなかったを出す。入れられなかった（同じ番号の有効な保険がある・識別子の使い回し）があれば、患者と同じく終了コード2。登録されなかった患者（飛ばした患者）には付けない。
 
 ## 9. 他の文書に足すもの
 

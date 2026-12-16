@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：受付一覧の次回の目安と次の予約（#539）</title>
+<link rel="stylesheet" href="nv.css">
+</head>
+<body>
+<!--
+  docs/specs/next-visit-guide.md 14.4 の見本。器は docs/specs/experience-design.md 5.3（見た目の見本 visual/reception.html）のまま。列は足さない。
+  場面：CASE-01 の場面11（D0 = 2026/12/12 11:40、医事職員Aが会計の後に次の予約を取る。会計待ちの行を選んだ直後。K-09 の1手目の後）。
+  診察終了・会計待ちの行は、状態の列の2段目に次回の目安と次の予約を短い言葉で出す（ui-writing.md 6.5 の表に足した言葉）。
+  選んだ行の帯の2行目に、長い言葉で目安・次回の検査・次の予約（日・時刻・種類・状態）を出す。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span>患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#" aria-current="page">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">次回の目安・予約なし</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">新しい患者を登録する</a></li>
+        <li><a href="#">レセコンの受付</a></li>
+        <li><a href="#">訂正の確かめ待ち（0件）</a></li>
+        <li><a href="#">同一人物の疑いの一覧</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>受付一覧</h1>
+        <span>2026/12/12（土）</span>
+        <span>受付 9件（うち取消 1件）</span>
+        <span>会計連携の要対応：0件</span>
+        <span class="sub">11:40 時点の内容</span>
+        <button>一覧を読み直す</button>
+        <span class="spacer"></span>
+        <button>受付を作る（患者を探す）</button>
+      </div>
+      <div class="screen-body">
+        <div class="filters">
+          <span>状態</span>
+          <button aria-pressed="false">すべて</button><button>予診待ち</button><button>診察待ち</button><button aria-pressed="true">会計待ち</button>
+          <span>担当医 <select><option>すべて</option></select></span>
+          <span>会計連携 <select><option>すべて</option></select></span>
+        </div>
+        <div class="list-wrap">
+        <table class="list">
+          <thead><tr><th>受付</th><th>待ち</th><th>患者ID</th><th>氏名</th><th>カナ</th><th>生年月日（年齢）</th><th>性別</th><th>診療科</th><th>担当医</th><th>来院</th><th>状態</th><th>会計連携</th></tr></thead>
+          <tbody>
+            <tr><td>09:02</td><td>―</td><td class="mono">0000210</td><td>架空 一夫</td><td>カクウ カズオ</td><td>1961/07/02（満65歳）</td><td>男</td><td>内科</td><td>架空 二郎</td><td>再診</td><td><span class="state plain">会計待ち</span><span class="row-mark">次回の目安：未記録</span></td><td>受理</td></tr>
+            <tr><td>09:20</td><td>―</td><td class="mono">0000233</td><td>架空 二美</td><td>カクウ フタミ</td><td>1972/11/30（満54歳）</td><td>女</td><td>糖尿病内科</td><td>架空 一郎</td><td>再診</td><td><span class="state plain">会計待ち</span><span class="row-mark">次回の目安：01/23・予約 01/22</span></td><td>受理</td></tr>
+            <tr class="selected" aria-selected="true"><td>09:55 予約<span class="row-mark"><b>選択中</b></span></td><td>―</td><td class="mono">0000101</td><td>架空 春子<span class="row-mark">同じ読みの患者あり</span></td><td>カクウ ハルコ</td><td>1958/03/14（満68歳）</td><td>女</td><td>糖尿病内科</td><td>架空 一郎</td><td>再診</td><td><span class="state plain">会計待ち</span><span class="row-mark">次回の目安：01/09・予約 12/26</span><span class="row-mark">次回の検査あり</span></td><td>受理</td></tr>
+            <tr><td>10:10</td><td>―</td><td class="mono">0000262</td><td>架空 四郎</td><td>カクウ シロウ</td><td>1949/09/09（満77歳）</td><td>男</td><td>糖尿病内科</td><td>架空 一郎</td><td>再診</td><td><span class="state plain">会計待ち</span><span class="row-mark"><span class="mark caution">次回の目安：01/09・予約なし</span></span></td><td>受理</td></tr>
+            <tr><td>10:34</td><td>―</td><td class="mono">0000277</td><td>架空 五月</td><td>カクウ サツキ</td><td>1983/05/05（満43歳）</td><td>女</td><td>内科</td><td>架空 一郎</td><td>再診</td><td><span class="state plain">会計待ち</span><span class="row-mark"><span class="mark caution">次回の目安：12/26・予約なし</span></span></td><td>受理</td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+      <!-- 選んだ行の帯：2行目に長い言葉で、目安・次回の検査・次の予約を並べる（14.4）。次の予約は日・時刻・種類・状態まで出す -->
+      <div class="selected-bar">
+        <div class="who">選んだ行：患者ID <b class="mono">0000101</b>　<b>架空 春子</b>（カクウ ハルコ）1958/03/14（満68歳）　09:55 受付　糖尿病内科</div>
+        <div class="nv-line">
+          <span><span class="nv-k">次回の目安：</span>4週後 → <b class="mono">2027/01/09</b>（土）　メモあり</span>
+          <span><span class="nv-k">次回の検査あり：</span>1件</span>
+          <span><span class="nv-k">次の予約：</span><b class="mono">2026/12/26</b>（土）10:00　栄養指導（予約済み）</span>
+        </div>
+        <div class="acts">
+          <button class="primary">会計連携を開く</button><button>患者を開く</button><button>保険と資格確認</button>
+          <button>次の予約を取る</button>
+          <span class="spacer"></span>
+          <button class="heavy">受付を取り消す</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
