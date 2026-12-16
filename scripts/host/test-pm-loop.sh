@@ -1202,9 +1202,11 @@ echo "== 19. 別のプロセスの担当（scripts/agents.sh。ADR-0025） =="
 # 19-1 PMの周には ZERO_PM_CYCLE=1 の印を付ける（.claude/hooks/guard-pm-agent.sh が Agent ツールを止める）
 echo 'env >"$ZT_FAKE_DIR/pm-env.txt"' >"$F/pm.hook"
 probe 0.10 0.20; pm false "NEXT_CYCLE=idle"
-run_loop 1
+EXTRA_ENV="ZERO_PM_MODEL=opus" run_loop 1
 rm -f "$F/pm.hook"
 check "PMの Claude に ZERO_PM_CYCLE=1 を付ける" 'grep -qx "ZERO_PM_CYCLE=1" "$F/pm-env.txt"'
+check "PMは、古い設定（ZERO_PM_MODEL）が残っていても Sonnet・high で起動する" \
+  '[[ $(grep -c " pm args=.* --model sonnet --effort high " "$F/calls.log") == 1 ]] && ! grep " pm args=" "$F/calls.log" | grep -q opus'
 # 19-2 作業がないとして待つ間に担当が終わったら、待ち終える。終わった担当のうち、PMが読んだ印（acked）のものと、
 #      周が始まる前に終わったものでは待ち終えない
 mkdir -p "$st/agents/old-done" "$st/agents/acked-done"
