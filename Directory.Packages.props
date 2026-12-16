@@ -6,12 +6,12 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- データアクセス（.NET 10 LTS 系にそろえる） -->
-    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.15" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageVersion Include="EFCore.NamingConventions" Version="10.0.1" />
     <!-- FHIR R4 の読み書き（診療支援層の連携元。#273、ADR-0027。実験 E1・E2 と同じ版） -->
-    <PackageVersion Include="Hl7.Fhir.R4" Version="6.9.0" />
+    <PackageVersion Include="Hl7.Fhir.R4" Version="6.10.0" />
     <!--
       FHIR の検証器と FHIR パッケージ（tgz）の読み込み。試験の部品（tests/Zero.Api.Tests）だけが参照する（#307、docs/specs/fhir-interchange.md 3.2・7.1、ADR-0040）。
       製品の部品は参照しない（Issue307StructureAcceptanceTests の T-U3 の (a) が固定する）。版は実験 E1 と同じ。どちらも BSD 3条項。
@@ -19,7 +19,7 @@
     <PackageVersion Include="Firely.Fhir.Validation.R4" Version="3.7.0" />
     <PackageVersion Include="Firely.Fhir.Packages" Version="6.3.0" />
     <!-- テスト -->
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
-    <PackageVersion Include="xunit.v3" Version="4.0.3" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />
+    <PackageVersion Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>
 </Project>
