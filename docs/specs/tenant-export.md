@@ -2104,3 +2104,29 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **古い版**：版18以下の書き出しには目安のファイルがなく、0件として読む。目安は版19と同時に作ったので、古い版の医療機関に目安はなく、知らせは出さない。版18以下を名乗りながら目安のファイルを持つ書き出しは、知らない項目の種類として拒む。
 
 **試験**：`Issue539NextVisitGuideExportTests`（NV-17。往復で2表が元と同じ・形の版が1つ上がる・2表の全列が書き出しにある、取り消した受付に「記録」の目安が残るファイル・受付と患者が違うファイル・受付と診療日が違うファイルを全体で拒む。拒む理由は Orders の規則の符号 `orders.next_visit_guide_on_cancelled_encounter`・`orders.next_visit_guide_encounter_mismatch` で照らす。場面には、取り込みが Access の確かめ `access.no_admin` で先に止まらないよう管理者を1人置く）。目録の振り分けは `TenantExportTableCoverageTests`、形の版は `Issue345FormatVersionTests` などの版の数の試験。
+
+## 22. 医療機関の届け出た情報の版を範囲に足す（#910。`prescription-slips.md` 13節の Access の部分）
+
+`prescription-slips.md` 13節が「項目の種類を足し、形の版を1つ上げる」と決めた表のうち、Access の `access.facility_profile_version`（処方箋・文書に刷る医療機関の名称・所在地・電話・都道府県番号・医療機関コードの版。追記だけ）を、M3-12a の実装の PR（#910）で範囲に入れた。Orders の発行・交付・始末・出さないの記録の4表は M3-12c で足す。
+
+**項目の種類**（形の版20。項目の名前は列の名前の lowerCamelCase。`tenant_id` は書かない）：
+
+| 項目の種類 | ファイル | 項目 | 並べ方 |
+| --- | --- | --- | --- |
+| `access.facility_profile_version` | `access/facility_profile_version.ndjson` | `id`・`version`・`prevVersion`・`name`・`address`・`phone`・`prefectureCode`・`institutionCode`・`recordedAt`・`recordedBy`・`requestId` | `version` |
+
+**取り込みで確かめること**（Access の部分の中で、利用者・職員・職種の変更の履歴の後に確かめる。拒む理由には、ファイル・行の番号・項目・規則の符号だけを出し、値（名称・所在地・電話・コード）は出さない）：
+
+| 確かめること | 規則の符号 |
+| --- | --- |
+| 版の ID・頼みの ID が重ならない | `value.duplicate` |
+| 版の番号が1以上で、前の版の番号が版−1（版1は前の版なし） | `value.out_of_range`・`access.facility_profile_chain_broken` |
+| 値が API の境界と同じ決まりに合う（`FacilityProfileRules`。名称・所在地は前後の空白を除いた保存の形で1〜100・1〜200文字、制御文字・書式の文字・対になっていないサロゲートなし。電話はハイフン区切りの形。都道府県番号は01〜47、医療機関コードは7桁の半角数字） | `value.invalid` |
+| 記録した職員が書き出しの中にいて、記録した時点に `settings.update` を持つ職種（管理者）だった（職種の変更の履歴から決める時点の職種） | `reference.missing`・`role.not_held_at_time` |
+| 版の番号が1から欠けずに続く（前の版が書き出しの中にある） | `access.facility_profile_chain_broken` |
+
+入れる順：職種の変更の履歴の後に、版の番号の順。DB の CHECK・版のつながりの外部キー・一意（医療機関ごとの版の番号と頼みの ID）も取り込みで働く。Access の取り込みは他のモジュールより先なので、M3-12c の発行の行（使った版の ID を持つ）より先に入る。
+
+**古い版**：版19以下の書き出しには医療機関の情報のファイルがなく、0件として読む（医療機関の情報なしとして取り込む。処方箋を刷る前に管理者が記録する）。版19以下を名乗りながらこのファイルを持つ書き出しは、知らない項目の種類として拒む。
+
+**試験**：`Issue910FacilityProfileExportTests`（往復で行が変わらない・形の版が1つ上がる・全列が書き出される、版19として医療機関の情報なしで取り込める、版19を名乗って新しいファイルを持つと拒む、版のつながりが切れていると拒む、記録した職員が管理者でないと拒む、API が拒む値（都道府県番号・医療機関コード・電話・名称の制御文字と書式の文字・空の所在地）を取り込みでも拒む）。目録の振り分けは `TenantExportTableCoverageTests`、形の版は `Issue345FormatVersionTests`（`MakeVersion19`）などの版の数の試験。

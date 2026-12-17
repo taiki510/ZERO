@@ -26,6 +26,10 @@ internal static class DatabasePrivilegeRules
             ["audit.chain_checkpoint"] = ["audit"],
             ["audit.setting_change"] = ["audit"],
 
+            // 医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.1・5.7、ADR-0056 の決定4）。追記だけで、確定版・保存期間あり
+            // （移行 20261217163618_FacilityProfileVersions が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+            ["access.facility_profile_version"] = ["finalized", "retention"],
+
             // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
             ["patients.patient"] = ["finalized", "retention"],
             ["patients.demographics_version"] = ["finalized", "retention"],

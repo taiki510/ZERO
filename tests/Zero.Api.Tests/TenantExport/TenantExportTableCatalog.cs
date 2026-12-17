@@ -72,6 +72,8 @@ internal static class TenantExportTableCatalog
         ["access.auth_setting"] = Excluded("settings"),
         ["access.permission_setting"] = Excluded("settings"),
         ["access.permission_setting_change"] = Excluded("settings"),
+        // 医療機関の届け出た情報の版（#910、prescription-slips.md 13節。tenant-export.md 22節、形の版20）。全列を書き出す。
+        ["access.facility_profile_version"] = Same("access.facility_profile_version"),
 
         ["audit.__ef_migrations_history"] = NotTenantData(Migrations),
         ["audit.audit_entry"] = Same("audit.audit_entry"), // 記録庫として（4.1節）

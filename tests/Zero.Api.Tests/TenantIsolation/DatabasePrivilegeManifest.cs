@@ -45,6 +45,9 @@ internal static class DatabasePrivilegeManifest
         ["access.login_source_state"] = new("SELECT", "INSERT", "UPDATE", "DELETE"),
         // #188。片付けの記録（件数と境目）。追記だけ。性格は「その他」（access.password_reset と同じ扱い）。
         ["access.login_source_cleanup"] = new("SELECT", "INSERT"),
+        // #910（docs/specs/prescription-slips.md 5.1・5.7）。医療機関の届け出た情報の版は追記だけ（性格「確定版・保存期間あり」）。
+        // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+        ["access.facility_profile_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #86（docs/specs/audit-integrity-chain.md 3.1・3.3・12節）。監査ログは追記だけ（NFR-017 の1）。
         // 性格「監査ログ」の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["audit.__ef_migrations_history"] = new(),

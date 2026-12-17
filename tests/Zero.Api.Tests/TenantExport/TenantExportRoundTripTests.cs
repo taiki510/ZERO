@@ -46,6 +46,9 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ["access/user.ndjson"] = ["id", "loginId", "displayName", "createdAt"],
         ["access/staff.ndjson"] = ["id", "userId", "roles", "createdAt"],
         ["access/staff_role_change.ndjson"] = ["id", "staffId", "changedBy", "changedAt", "rolesBefore", "rolesAfter", "reason"],
+        // 医療機関の届け出た情報の版（#910、prescription-slips.md 13節。形の版20）。項目の名前は列の名前を camelCase にしたもの
+        ["access/facility_profile_version.ndjson"] =
+            ["id", "version", "prevVersion", "name", "address", "phone", "prefectureCode", "institutionCode", "recordedAt", "recordedBy", "requestId"],
         ["patients/patient.ndjson"] = ["id", "patientNumber", "registrationRequestId", "duplicateCheck", "registeredAt", "registeredBy"],
         ["patients/patient_number_counter.ndjson"] = ["lastBody"],
         ["patients/demographics_version.ndjson"] = ["id", "patientId", "version", "changeKind", "name", "nameKana", "birthDate", "sex", "postalCode", "address", "phone", "reason", "recordedAt", "recordedBy"],
@@ -143,7 +146,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(19, (int?)manifest["formatVersion"]); // #539 の次回の目安で版19。#534 の検査結果の訂正・確認で版18。#470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
+        Assert.Equal(20, (int?)manifest["formatVersion"]); // #910 の医療機関の届け出た情報で版20。#539 の次回の目安で版19。#534 の検査結果の訂正・確認で版18。#470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);
