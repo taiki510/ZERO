@@ -11,10 +11,11 @@ internal struct SplitMix64
     public SplitMix64(ulong state) => _state = state;
 
     /// <summary>種と件の番号から、件ごとに独立した流れを作る。</summary>
-    public static SplitMix64 ForItem(int seed, int index)
+    public static SplitMix64 ForItem(int seed, int index, ulong stream = 0)
     {
+        // stream は、同じ（種、件の番号）から別の流れを取りたいとき（保険・アレルギー）に使う。0 は患者の基本情報の流れで、値を変えない。
         var first = new SplitMix64((ulong)(uint)seed);
-        var mixed = first.NextUInt64() ^ ((ulong)(uint)index * 0xD1B54A32D192ED03UL);
+        var mixed = first.NextUInt64() ^ ((ulong)(uint)index * 0xD1B54A32D192ED03UL) ^ stream;
         return new SplitMix64(mixed);
     }
 

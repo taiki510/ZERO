@@ -141,7 +141,7 @@ internal static class DevelopmentSeed
         var generator = await EnsureGeneratorAsync(owner, tenant, cancellationToken);
         var patients = await SyntheticData.SyntheticPatients.RunAsync(appConnection, tenant, generator.User, generator.Staff, PatientSeed, PatientCount, cancellationToken);
 
-        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && patients.Registered == 0)
+        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && patients.Registered == 0 && patients.BackgroundWritten == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;
@@ -151,7 +151,8 @@ internal static class DevelopmentSeed
             $"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}" +
             $"（ほかに医師B {string.Join("・", CaseUsers.Select(u => u.LoginId))}）、" +
             $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ、" +
-            $"架空の患者 {patients.Registered + patients.AlreadyRegistered} 人（登録した職員は「{GeneratorDisplayName}」）。");
+            $"架空の患者 {patients.Registered + patients.AlreadyRegistered} 人（保険 {patients.InsurancesRecorded + patients.InsurancesAlready} 件、" +
+            $"アレルギー {patients.AllergiesCreated + patients.AllergiesAlready} 件。登録した職員は「{GeneratorDisplayName}」）。");
         if (patients.Skipped > 0)
         {
             await output.WriteLineAsync($"架空の患者のうち {patients.Skipped} 人は、同じ読みと生年月日の患者がいたため入れていません。");
@@ -208,7 +209,10 @@ internal static class DevelopmentSeed
         await output.WriteLineAsync(
             $"架空の患者を生成しました：入れた {result.Registered} 人、すでにあった {result.AlreadyRegistered} 人、入れられなかった {result.Skipped} 人" +
             "（同じ読みと生年月日の患者がいた、または登録の識別子が別の中身で使われていた）。");
-        return result.Skipped > 0 ? 2 : 0;
+        await output.WriteLineAsync(
+            $"保険：入れた {result.InsurancesRecorded} 件、すでにあった {result.InsurancesAlready} 件、入れられなかった {result.InsurancesSkipped} 件。" +
+            $"アレルギー：入れた {result.AllergiesCreated} 件、すでにあった {result.AllergiesAlready} 件、入れられなかった {result.AllergiesSkipped} 件。");
+        return result.Skipped > 0 || result.BackgroundSkipped > 0 ? 2 : 0;
     }
 
     /// <summary>
@@ -219,23 +223,32 @@ internal static class DevelopmentSeed
     {
         if (configuration.GetConnectionString("Zero") is not { Length: > 0 } configured)
         {
-            return new NpgsqlConnectionStringBuilder(owner) { Username = AppLoginRole, Password = DevelopmentCredentialGuard.DevelopmentPasswords[2] }.ConnectionString;
+            // 設定がないときは、確かめ済みの開発用DB（所有者の接続が開発用）の接続先に、実行用の開発用の資格情報で入る（5.4節。compose の移行のサービスと同じ）。
+            return new NpgsqlConnectionStringBuilder(owner)
+            {
+                Username = AppLoginRole,
+                Password = DevelopmentCredentialGuard.AppDevelopmentPassword,
+            }.ConnectionString;
         }
 
-        string? password;
+        string? user, password;
         try
         {
-            password = new NpgsqlConnectionStringBuilder(configured).Password;
+            var builder = new NpgsqlConnectionStringBuilder(configured);
+            (user, password) = (builder.Username, builder.Password);
         }
         catch (ArgumentException)
         {
-            password = null;
+            (user, password) = (null, null);
         }
 
-        if (password is null || !DevelopmentCredentialGuard.DevelopmentPasswords.Contains(password.Trim(), StringComparer.Ordinal))
+        // 書き込みは実行用の役割（zero_app_login）と、その開発用のパスワードに限る。管理用（スーパーユーザー zero と zero_dev）や所有者は、
+        // 行単位のセキュリティが効かない・効かせ方が違うので、パスワードが開発用の値でも通さない（#845 のレビュー セキュリティ R2）。
+        if (!string.Equals(user?.Trim(), AppLoginRole, StringComparison.Ordinal)
+            || !string.Equals(password?.Trim(), DevelopmentCredentialGuard.AppDevelopmentPassword, StringComparison.Ordinal))
         {
             throw new InvalidOperationException(
-                $"{command} は開発用DB（deploy/compose.yaml の資格情報で作ったDB）にだけ使えます。ConnectionStrings:Zero が開発用の値ではありません（#91）。");
+                $"{command} は開発用DB（deploy/compose.yaml の資格情報で作ったDB）にだけ使えます。ConnectionStrings:Zero が開発用の実行用の役割（{AppLoginRole}）の資格情報ではありません（#91）。");
         }
 
         return configured;
