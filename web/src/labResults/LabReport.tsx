@@ -1,12 +1,14 @@
 // 報告の表示（LX と LR で同じ部品。lab-results-review.md 13.4）と、確認済みにする確かめの窓（LC。13.5）。
 // 値は届いた文字（valueText）のまま出し、数から作り直さない（HZ-529）。基準範囲との比べと検査会社の印は、言葉・形・置き場で分け、色を付けない（13.4 の「色」）。
 // 確認の要求の patientId は画面が開いている患者、linkNo・resultIds は窓に出した 7.2 の応答から取る（LS-3）。窓を開くときに報告を読み直さない。
-import { useRef, useState } from 'react'
-import { NetworkError, type PatientDetail } from '../patients/api'
+import { useContext, useRef, useState } from 'react'
+import { UnauthorizedError } from '../auth/session'
+import { ForbiddenError, NetworkError, type PatientDetail } from '../patients/api'
+import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDate, formatDateTime, Notice, PatientNumber, StateLabel } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDate, formatDateOf, formatDateTime, Notice, PatientNumber, StateLabel } from '../ui'
 import { postReview, type LabReportDetail, type LabValue, type ReviewState } from './api'
-import { correctionText, referenceText } from './labText'
+import { alreadyReviewedText, correctionText, referenceText, reviewHistoryLine } from './labText'
 import styles from './labResults.module.css'
 
 const urgentFlags = new Set(['P', 'HH', 'LL'])
@@ -20,6 +22,21 @@ export function ReviewStateLabel({ state }: { state: ReviewState }) {
 /** 取り込めていない訂正の印（注意の形の文字。色だけにしない）。 */
 export function BlockedMarkText() {
   return <span className={styles.caution}>取り込めていない訂正あり</span>
+}
+
+/**
+ * 報告の印（報告の並び・時系列の行。13.3・13.10、`ui-guidelines.md` 4節の検査結果の印）。印ごとに別の要素にし、検査会社の緊急の印と取り込めていない訂正は
+ * 注意の形（2px の破線・茶の文字）、基準範囲外は 1px の枠。どれもなければ「印なし」。
+ */
+export function ReportMarks({ urgent, outside, blocked }: { urgent: boolean; outside: boolean; blocked: boolean }) {
+  if (!urgent && !outside && !blocked) return <span className={styles.quiet}>印なし</span>
+  return (
+    <span className={styles.marks}>
+      {urgent && <span className={styles.caution}>検査会社の緊急の印あり</span>}
+      {outside && <span className={styles.outside}>基準範囲外あり</span>}
+      {blocked && <BlockedMarkText />}
+    </span>
+  )
 }
 
 /** 基準範囲との比べ（above・below は枠のラベル、within・not-compared は枠なしの淡い文字）。 */
@@ -52,9 +69,9 @@ const blockedReasonText: Record<string, string> = {
   'blocked-by-other': '同じファイルの別の報告を取り込めなかった',
 }
 
-/** 取り込めていない訂正の囲み（13.4 の「報告の上の段」）。 */
+/** 取り込めていない訂正の囲み（13.4 の「報告の上の段」）。届いた日は日本時間の日付（DB の時点は協定世界時で返るため、先頭の10文字を日付にしない）。 */
 function BlockedBox({ detail }: { detail: LabReportDetail }) {
-  const latest = [...detail.blockedCorrections].sort((a, b) => (a.rejectedAt < b.rejectedAt ? 1 : -1))[0]
+  const latest = [...detail.blockedCorrections].sort((a, b) => Date.parse(b.rejectedAt) - Date.parse(a.rejectedAt))[0]
   if (latest === undefined) return null
   const more = detail.blockedCorrections.length - 1
   const second =
@@ -63,7 +80,7 @@ function BlockedBox({ detail }: { detail: LabReportDetail }) {
       : '表の値は訂正の前の値です。訂正の中身は検査会社に確かめてください。'
   return (
     <Notice kind="warning">
-      <strong>取り込めていない訂正：</strong>この報告に、検査会社の訂正が届きましたが、取り込めていません（{formatDate(latest.rejectedAt.slice(0, 10))} 届いた。理由：
+      <strong>取り込めていない訂正：</strong>この報告に、検査会社の訂正が届きましたが、取り込めていません（{formatDateOf(latest.rejectedAt)} 届いた。理由：
       {blockedReasonText[latest.reason] ?? '不明'}）。{second}
       {more > 0 && `（ほか${more}件）`}
     </Notice>
@@ -82,12 +99,19 @@ function linkLine(detail: LabReportDetail): string | null {
   return null
 }
 
-function lastReviewLine(detail: LabReportDetail): string {
-  const reviews = detail.liveLink?.reviews ?? []
-  const last = reviews.at(-1)
-  if (last === undefined) return '確認の履歴：なし'
+/** 見出しの3行目（確認済みの報告だけ。13.4 の見出し）。 */
+function reviewedLine(detail: LabReportDetail): string | null {
+  if (detail.reviewState !== 'reviewed') return null
+  const last = detail.liveLink?.reviews.at(-1)
+  if (last === undefined) return null
   return `確認済み：${last.reviewedBy?.displayName ?? '不明な職員'}　${formatDateTime(last.reviewedAt)}`
 }
+
+/** 「これまで」の1つの値（13.3）。mark は日付の括弧の中に添える文字。blocked は注意の形にする。 */
+export type PreviousValue = { valueText: string; unit: string; collectedOn: string; mark: string | null; blocked: boolean }
+
+/** 報告の知らせ。already は 409 already-reviewed の後で、文は表示している 7.2 の確認の履歴から書く。 */
+export type ReportNotice = { kind: 'done' | 'warning' | 'error'; text: string } | { kind: 'already' }
 
 type Props = {
   detail: LabReportDetail
@@ -95,14 +119,46 @@ type Props = {
   when?: string
   canConfirm: boolean
   onConfirm: () => void
-  /** これまでの値（LX だけ。項目ごとに前の値を2つまで）。 */
-  previous?: (v: LabValue) => readonly { valueText: string; unit: string; collectedOn: string; mark: string | null }[]
-  notice?: { kind: 'done' | 'warning' | 'error'; text: string } | null
+  /** これまでの値（LX だけ。同じ系列の前の値を2つまで）と、単位の違う系列の単位。 */
+  previous?: (v: LabValue) => { values: readonly PreviousValue[]; otherUnits: readonly string[] }
+  notice?: ReportNotice | null
+}
+
+function PreviousLine({ values, otherUnits }: { values: readonly PreviousValue[]; otherUnits: readonly string[] }) {
+  if (values.length === 0 && otherUnits.length === 0) return null
+  // 印のある値が並ぶと1行に収まらないので、印のある値があれば1つずつ改行して並べる（13.3）。
+  const marked = values.some((p) => p.mark !== null)
+  return (
+    <span className={styles.history}>
+      {values.length > 0 && (
+        <>
+          これまで：
+          <span className={marked ? styles.historyLines : undefined}>
+            {values.map((p, i) => (
+              <span key={`${p.collectedOn}-${i}`}>
+                {p.valueText}
+                {p.unit !== '' ? ` ${p.unit}` : ''}（{formatDate(p.collectedOn).slice(5)}
+                {p.mark !== null && (
+                  <>
+                    。<span className={p.blocked ? styles.caution : undefined}>{p.mark}</span>
+                  </>
+                )}
+                ）{!marked && i < values.length - 1 ? '、' : ''}
+              </span>
+            ))}
+          </span>
+        </>
+      )}
+      {otherUnits.length > 0 && <span>単位が違う系列あり（{otherUnits.join('、')}）</span>}
+    </span>
+  )
 }
 
 /** 開いた報告（13.4）。見出しは区画の上に留める。 */
 export function ReportView({ detail, when, canConfirm, onConfirm, previous, notice }: Props) {
   const link = linkLine(detail)
+  const reviewed = reviewedLine(detail)
+  const noticeShown = notice == null ? null : notice.kind === 'already' ? { kind: 'warning' as const, text: alreadyReviewedText(detail) } : notice
   return (
     <article className={styles.report} aria-label={`検査結果 採取 ${formatDate(detail.collectedOn)}`}>
       <header className={styles.reportHead}>
@@ -120,67 +176,64 @@ export function ReportView({ detail, when, canConfirm, onConfirm, previous, noti
           )}
         </h3>
         <span className={styles.muted}>
-          届いた日 {formatDate(detail.reportedOn)}　{detail.sourceName}　受付番号 {detail.accessionNo}
+          届いた日 {formatDate(detail.reportedOn)}　{detail.sourceName}　<span className={styles.nowrap}>受付番号 {detail.accessionNo}</span>
         </span>
-        {detail.reviewState === 'reviewed' && <span className={styles.muted}>{lastReviewLine(detail)}</span>}
-        {notice != null && <Notice kind={notice.kind}>{notice.text}</Notice>}
+        {reviewed !== null && <span className={styles.muted}>{reviewed}</span>}
+        {noticeShown !== null && <Notice kind={noticeShown.kind}>{noticeShown.text}</Notice>}
       </header>
       <BlockedBox detail={detail} />
       {link !== null && <p className={styles.muted}>{link}</p>}
       <ul className={styles.items}>
-        {detail.items.map((v) => (
-          <li key={v.resultId} className={styles.item}>
-            <span className={styles.itemName}>
-              {urgentFlags.has(v.labFlag) && <span className={styles.caution}>検査会社の緊急の印あり</span>} {v.itemName}
-            </span>
-            <span className={styles.value}>
-              {v.valueText}
-              {v.unit !== '' ? ` ${v.unit}` : ''}
-            </span>
-            <span className={styles.itemMeta}>
-              <span>{referenceText(v)}</span>
-              <ComparisonLabel v={v} />
-              <span>検査会社の印：{v.labFlag !== '' ? v.labFlag : 'なし'}</span>
-              {correctionText(v) !== null && <StateLabel kind="corrected">{correctionText(v) ?? ''}</StateLabel>}
-            </span>
-            {previous !== undefined && previous(v).length > 0 && (
-              <span className={styles.history}>
-                これまで：
-                {previous(v)
-                  .map((p) => `${p.valueText}${p.unit !== '' ? ` ${p.unit}` : ''}（${formatDate(p.collectedOn).slice(5)}${p.mark !== null ? `。${p.mark}` : ''}）`)
-                  .join('、')}
+        {detail.items.map((v) => {
+          const prev = previous?.(v)
+          return (
+            <li key={v.resultId} className={styles.item}>
+              <span className={styles.itemName}>
+                {urgentFlags.has(v.labFlag) && <span className={styles.caution}>検査会社の緊急の印あり</span>} {v.itemName}
               </span>
-            )}
-          </li>
-        ))}
+              <span className={styles.value}>
+                {v.valueText}
+                {v.unit !== '' ? ` ${v.unit}` : ''}
+              </span>
+              <span className={styles.itemMeta}>
+                <span>{referenceText(v)}</span>
+                <ComparisonLabel v={v} />
+                <span>検査会社の印：{v.labFlag !== '' ? v.labFlag : 'なし'}</span>
+                {correctionText(v) !== null && <StateLabel kind="corrected">{correctionText(v) ?? ''}</StateLabel>}
+              </span>
+              {prev !== undefined && <PreviousLine values={prev.values} otherUnits={prev.otherUnits} />}
+            </li>
+          )
+        })}
       </ul>
       {link === null && detail.liveLink !== null && <p className={styles.muted}>結び付け：自動（患者ID・生年月日・性別が一致）</p>}
       <p className={styles.muted}>
         指示した検査：{detail.orderedTests.length > 0 ? detail.orderedTests.join('、') : 'なし（指示のない結果）'}　届いた項目：{detail.items.length}項目
       </p>
-      <p className={styles.muted}>
-        確認する医師：{detail.liveLink?.reviewer?.displayName ?? '不明'}　{lastReviewLine(detail)}
-      </p>
+      <p className={styles.muted}>確認する医師：{detail.liveLink?.reviewer?.displayName ?? '不明'}</p>
+      <p className={styles.muted}>{reviewHistoryLine(detail)}</p>
     </article>
   )
 }
 
-/** 確認の結果（画面が読み直しと知らせに使う）。 */
+/** 確認の結果（画面が読み直しと知らせに使う）。link は結び付けが変わった（報告の外に知らせを出し、読み直しで報告が外れたら文を足す）。 */
 export type ConfirmOutcome =
   | { kind: 'done'; at: string }
-  | { kind: 'reread'; level: 'warning' | 'error'; text: string; readOnly?: boolean }
+  | { kind: 'reread'; level: 'warning' | 'error'; text: string; readOnly?: boolean; link?: boolean }
+  | { kind: 'already' }
+
+export const linkChangedText = 'この報告の結び付けが変わりました（取消か結び付け直し）。確認済みにしていません。'
+export const notThisPatientText = 'この報告は、もうこの患者の結果ではありません。'
 
 const conflictTexts: Record<string, string> = {
   'lab-report-changed-since-view':
     '確認の間に検査会社の訂正が届きました。確認済みにしていません。新しい値を出したので、見てからもう一度［確認済みにする］を押してください。',
-  'lab-report-not-linked': 'この報告の結び付けが変わりました（取消か結び付け直し）。確認済みにしていません。',
-  'lab-report-link-conflict': 'この報告の結び付けが変わりました（取消か結び付け直し）。確認済みにしていません。',
-  'already-reviewed': 'この報告は、先に確認済みになっています。確認済みにしていません。',
   'request-id-reused': '確認済みにできませんでした。報告を読み直してから、もう一度［確認済みにする］を押してください。',
 }
 
 /** 確認済みにする確かめの窓（LC。13.5）。窓に出した detail の値の ID と結び付けの番号を送る。 */
 export function ConfirmDialog({ patient, detail, onCancel, onDone }: { patient: PatientDetail; detail: LabReportDetail; onCancel: () => void; onDone: (o: ConfirmOutcome) => void }) {
+  const env = useContext(PatientsEnvContext)
   const cancelRef = useRef<HTMLButtonElement>(null)
   // 窓を開いたときに作り、送り直しでは同じものを使う（6.5 の2で冪等）。
   const requestId = useRef(crypto.randomUUID())
@@ -208,12 +261,27 @@ export function ConfirmDialog({ patient, detail, onCancel, onDone }: { patient: 
         onDone({ kind: 'reread', level: 'error', readOnly: true, text: 'この画面は、開いている患者と合いません。確認済みにしていません。患者を開き直してください。' })
         return
       }
+      if (type === 'lab-report-not-linked' || type === 'lab-report-link-conflict') {
+        onDone({ kind: 'reread', level: 'warning', link: true, text: linkChangedText })
+        return
+      }
+      if (type === 'already-reviewed') {
+        onDone({ kind: 'already' })
+        return
+      }
       onDone({ kind: 'reread', level: 'warning', text: conflictTexts[type] ?? '確認済みにできませんでした。報告を読み直してから、もう一度［確認済みにする］を押してください。' })
     } catch (e) {
       if (e instanceof NetworkError) {
         setError('確認済みにできたか分かりません（通信が切れました）。もう一度［確認済みにする］を押してください。同じ操作として送るので、二重には記録されません。')
+      } else if (e instanceof UnauthorizedError) {
+        // ログインに戻す（窓と患者の情報は枠が消す。UI-6-8）。
+        env.onUnauthorized()
+      } else if (e instanceof ForbiddenError) {
+        // セッションを問い直し（ロック中ならロック画面に移る。UI-6-6）、権限がないときの文を窓に出す（13.5 の表の 403）。
+        env.onForbidden()
+        setError('この操作の権限がありません。必要なら管理者に頼んでください。')
       } else {
-        throw e
+        setError('確認済みにできませんでした。時間をおいてもう一度［確認済みにする］を押してください。同じ操作として送るので、二重には記録されません。')
       }
     } finally {
       setBusy(false)
@@ -248,8 +316,9 @@ export function ConfirmDialog({ patient, detail, onCancel, onDone }: { patient: 
             <tr>
               <th scope="col">項目</th>
               <th scope="col">値</th>
+              <th scope="col">単位</th>
               <th scope="col">基準範囲</th>
-              <th scope="col">比べ</th>
+              <th scope="col">基準範囲との比べ</th>
               <th scope="col">検査会社の印</th>
             </tr>
           </thead>
@@ -259,10 +328,10 @@ export function ConfirmDialog({ patient, detail, onCancel, onDone }: { patient: 
                 <th scope="row">{v.itemName}</th>
                 <td className={styles.value}>
                   {v.valueText}
-                  {v.unit !== '' ? ` ${v.unit}` : ''}
                   {correctionText(v) !== null && <> {correctionText(v)}</>}
                 </td>
-                <td>{referenceText(v)}</td>
+                <td>{v.unit}</td>
+                <td>{referenceText(v).replace(/^基準範囲 /, '')}</td>
                 <td>
                   <ComparisonLabel v={v} />
                 </td>

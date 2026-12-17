@@ -11,9 +11,9 @@ namespace Zero.Modules.Orders;
 internal sealed record ExistingReportState(LabReportRow Report, IReadOnlyList<byte[]> RevisionShas, short LastRevisionNo, DateOnly CurrentReportedOn,
     IReadOnlyDictionary<string, LabResultCurrentValue> CurrentValues, Guid? LivePatientId);
 
-/// <summary>項目の今の値（版のいちばん大きいもの）。</summary>
+/// <summary>項目の今の値（版のいちばん大きいもの）。ItemNo は報告の中の項目の順（5.3。訂正で変えない）。</summary>
 internal sealed record LabResultCurrentValue(Guid Id, short VersionNumber, string ItemCode, string ItemName, string ValueKind, LabResultValue Value, LabResultUnit Unit,
-    decimal? ReferenceLow, decimal? ReferenceHigh, string ReferenceText, string LabFlag);
+    decimal? ReferenceLow, decimal? ReferenceHigh, string ReferenceText, string LabFlag, short ItemNo);
 
 /// <summary>取り込めていない訂正の印（6.10 の1）。値・氏名・届いた識別の欄は持たない。</summary>
 internal sealed record LabBlockedMark(DateTimeOffset LatestAt, string LatestReason, int Count, Guid LatestRejectionId);
@@ -32,7 +32,7 @@ internal sealed record LiveReportSummary(
 internal sealed record PatientLabValue(
     Guid ResultId, short VersionNumber, bool FromCorrection, Guid ReportId, Guid LinkId, short LinkNo, DateOnly CollectedOn, DateOnly ReportedOn, Guid SourceId,
     string SourceCode, string SourceName, string ItemCode, string ItemName, string ValueKind, string ValueText, decimal? ValueNumeric, string Unit, decimal? ReferenceLow,
-    decimal? ReferenceHigh, string ReferenceText, string LabFlag, string AccessionNo);
+    decimal? ReferenceHigh, string ReferenceText, string LabFlag, string AccessionNo, short ItemNo);
 
 /// <summary>確認の行（5.4）と、その確認の項目の値の ID。</summary>
 internal sealed record LabReviewRow(Guid Id, Guid LinkId, Guid PatientId, Guid ReportId, Guid ReviewedBy, DateTimeOffset ReviewedAt, IReadOnlyList<Guid> ResultIds);
@@ -128,11 +128,11 @@ internal sealed partial class LabResultStore
             """, r => (ReportId: r.GetGuid(0), No: r.GetInt16(1), ReportedOn: r.GetFieldValue<DateOnly>(2), Sha: r.GetFieldValue<byte[]>(3)), ct, ("ids", ids));
         var values = await Db.QueryAsync("""
             SELECT DISTINCT ON (x.report_id, x.item_code) x.report_id, x.id, x.version_number, x.item_code, x.item_name, x.value_kind, x.value_text, x.value_numeric, x.unit,
-                x.reference_low, x.reference_high, x.reference_text, x.lab_flag
+                x.reference_low, x.reference_high, x.reference_text, x.lab_flag, x.item_no
             FROM orders.lab_result x WHERE x.report_id = ANY(@ids) ORDER BY x.report_id, x.item_code, x.version_number DESC
             """, r => (ReportId: r.GetGuid(0), Value: new LabResultCurrentValue(r.GetGuid(1), r.GetInt16(2), r.GetString(3), r.GetString(4), r.GetString(5),
                 new LabResultValue(r.GetString(6), Opt<decimal>(r, 7)), new LabResultUnit(r.GetString(8)), Opt<decimal>(r, 9), Opt<decimal>(r, 10), r.GetString(11),
-                r.GetString(12))), ct, ("ids", ids));
+                r.GetString(12), r.GetInt16(13))), ct, ("ids", ids));
         var live = await Db.QueryAsync($"SELECT l.report_id, l.patient_id FROM orders.lab_result_link l WHERE l.report_id = ANY(@ids) AND {LiveLinkCondition}",
             r => (ReportId: r.GetGuid(0), PatientId: r.GetGuid(1)), ct, ("ids", ids));
         foreach (var (report, sha) in reports)
@@ -195,7 +195,7 @@ internal sealed partial class LabResultStore
             JOIN orders.lab_report r ON r.tenant_id = l.tenant_id AND r.id = l.report_id
             JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
             CROSS JOIN LATERAL (
-                SELECT string_agg(cur.item_name, '・' ORDER BY cur.item_code) AS item_names,
+                SELECT string_agg(cur.item_name, '・' ORDER BY cur.item_no) AS item_names,
                     bool_or(cur.lab_flag IN ('P','HH','LL')) AS urgent,
                     bool_or(cur.lab_flag IN ('H','L','A')) AS abnormal,
                     bool_or(cur.value_kind = 'numeric' AND ((cur.reference_low IS NOT NULL AND cur.value_numeric < cur.reference_low)
@@ -224,17 +224,17 @@ internal sealed partial class LabResultStore
         Db.QueryAsync($"""
             SELECT cur.id, cur.version_number, cur.correction_id IS NOT NULL, r.id, l.id, l.link_no, r.collected_on, {CurrentReportedOn}, s.id, s.code, s.name,
                 cur.item_code, cur.item_name, cur.value_kind, cur.value_text, cur.value_numeric, cur.unit, cur.reference_low, cur.reference_high, cur.reference_text,
-                cur.lab_flag, r.accession_no
+                cur.lab_flag, r.accession_no, cur.item_no
             FROM orders.lab_result_link l
             JOIN orders.lab_report r ON r.tenant_id = l.tenant_id AND r.id = l.report_id
             JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
             CROSS JOIN LATERAL {CurrentValuesOfReport} cur
             WHERE {LiveLinkCondition} AND l.patient_id = @p
               AND (@from::date IS NULL OR r.collected_on >= @from::date) AND (@before::date IS NULL OR r.collected_on < @before::date)
-            ORDER BY r.collected_on DESC, 8 DESC, r.accession_no, cur.item_code
+            ORDER BY r.collected_on DESC, 8 DESC, r.accession_no, r.id, cur.item_no
             """, r => new PatientLabValue(r.GetGuid(0), r.GetInt16(1), r.GetBoolean(2), r.GetGuid(3), r.GetGuid(4), r.GetInt16(5), r.GetFieldValue<DateOnly>(6),
             r.GetFieldValue<DateOnly>(7), r.GetGuid(8), r.GetString(9), r.GetString(10), r.GetString(11), r.GetString(12), r.GetString(13), r.GetString(14),
-            Opt<decimal>(r, 15), r.GetString(16), Opt<decimal>(r, 17), Opt<decimal>(r, 18), r.GetString(19), r.GetString(20), r.GetString(21)), ct,
+            Opt<decimal>(r, 15), r.GetString(16), Opt<decimal>(r, 17), Opt<decimal>(r, 18), r.GetString(19), r.GetString(20), r.GetString(21), r.GetInt16(22)), ct,
             ("p", patient), ("from", from), ("before", before));
 
     // ---- 確認（5.4・6.5） ----
@@ -282,7 +282,7 @@ internal sealed partial class LabResultStore
         Db.QueryAsync("""
             SELECT x.id, x.item_code, x.item_name, x.version_number, x.correction_id, x.value_kind, x.value_text, x.value_numeric, x.unit, x.reference_low,
                 x.reference_high, x.reference_text, x.lab_flag
-            FROM orders.lab_result x WHERE x.report_id = @r ORDER BY x.item_code, x.version_number
+            FROM orders.lab_result x WHERE x.report_id = @r ORDER BY x.item_no, x.version_number
             """, r => new LabResultVersionRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetInt16(3), Opt<Guid>(r, 4), r.GetString(5), r.GetString(6),
             Opt<decimal>(r, 7), r.GetString(8), Opt<decimal>(r, 9), Opt<decimal>(r, 10), r.GetString(11), r.GetString(12)), ct, ("r", report));
 
@@ -325,7 +325,7 @@ internal sealed partial class LabResultStore
     public Task<List<UnlinkNoticeRow>> UnlinkNoticesForMeAsync(CancellationToken ct) =>
         Db.QueryAsync($"""
             SELECT r.id, l.link_no, l.id, u.patient_id, r.collected_on,
-                coalesce((SELECT string_agg(cur.item_name, '・' ORDER BY cur.item_code) FROM {CurrentValuesOfReport} cur), ''),
+                coalesce((SELECT string_agg(cur.item_name, '・' ORDER BY cur.item_no) FROM {CurrentValuesOfReport} cur), ''),
                 (SELECT max(w.reviewed_at) FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me),
                 u.unlinked_at, u.unlinked_by, u.reason
             FROM orders.lab_result_unlink u

@@ -40,7 +40,7 @@ internal sealed record NewLabReport(Guid Id, string AccessionNo, string? OrderRe
 
 /// <summary>新しく入れる結果の値。</summary>
 internal sealed record NewLabResult(Guid ReportId, string ItemCode, string ItemName, string ValueKind, LabResultValue Value, LabResultUnit Unit, decimal? ReferenceLow,
-    decimal? ReferenceHigh, string ReferenceText, string LabFlag, short VersionNumber = 1, Guid? CorrectionId = null);
+    decimal? ReferenceHigh, string ReferenceText, string LabFlag, short ItemNo, short VersionNumber = 1, Guid? CorrectionId = null);
 
 /// <summary>新しく入れる結び付け。</summary>
 internal sealed record NewLabResultLink(Guid ReportId, short LinkNo, Guid PatientId, Guid? LabOrderId, Guid ReviewerStaffId, string Method, int DemographicsVersion,
@@ -216,10 +216,10 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
 
         await ExecAsync("""
             INSERT INTO orders.lab_result (tenant_id, id, report_id, item_code, item_name, version_number, value_kind, value_text, value_numeric, unit,
-                reference_low, reference_high, reference_text, lab_flag, import_id, correction_id)
-            SELECT @t, gen_random_uuid(), x.rep, x.code, x.name, x.ver, x.kind, x.vt, x.vn, x.unit, x.lo, x.hi, x.rt, x.flag, @imp, x.corr
-            FROM unnest(@rep, @code, @name, @kind, @vt, @vn, @unit, @lo, @hi, @rt, @flag, @ver, @corr)
-                AS x(rep, code, name, kind, vt, vn, unit, lo, hi, rt, flag, ver, corr)
+                reference_low, reference_high, reference_text, lab_flag, import_id, correction_id, item_no)
+            SELECT @t, gen_random_uuid(), x.rep, x.code, x.name, x.ver, x.kind, x.vt, x.vn, x.unit, x.lo, x.hi, x.rt, x.flag, @imp, x.corr, x.no
+            FROM unnest(@rep, @code, @name, @kind, @vt, @vn, @unit, @lo, @hi, @rt, @flag, @ver, @corr, @no)
+                AS x(rep, code, name, kind, vt, vn, unit, lo, hi, rt, flag, ver, corr, no)
             """, ct,
             new NpgsqlParameter("t", TenantId), new NpgsqlParameter("imp", import),
             Array("rep", NpgsqlDbType.Uuid, results.Select(r => r.ReportId).ToArray()),
@@ -234,13 +234,14 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
             Array("rt", NpgsqlDbType.Text, results.Select(r => r.ReferenceText).ToArray()),
             Array("flag", NpgsqlDbType.Text, results.Select(r => r.LabFlag).ToArray()),
             Array("ver", NpgsqlDbType.Smallint, results.Select(r => r.VersionNumber).ToArray()),
-            Array("corr", NpgsqlDbType.Uuid, results.Select(r => r.CorrectionId).ToArray()));
+            Array("corr", NpgsqlDbType.Uuid, results.Select(r => r.CorrectionId).ToArray()),
+            Array("no", NpgsqlDbType.Smallint, results.Select(r => r.ItemNo).ToArray()));
     }
 
     public Task<List<LabResultValueRow>> ResultsOfReportAsync(Guid report, CancellationToken ct) =>
         db.QueryAsync("""
             SELECT x.id, x.item_code, x.item_name, x.value_kind, x.value_text, x.value_numeric, x.unit, x.reference_low, x.reference_high, x.reference_text, x.lab_flag
-            FROM orders.lab_result x WHERE x.report_id = @r ORDER BY x.item_code
+            FROM orders.lab_result x WHERE x.report_id = @r ORDER BY x.item_no, x.version_number
             """, r => new LabResultValueRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), new LabResultValue(r.GetString(4), Nullable<decimal>(r, 5)),
             new LabResultUnit(r.GetString(6)), Nullable<decimal>(r, 7), Nullable<decimal>(r, 8), r.GetString(9), r.GetString(10)), ct, ("r", report));
 
@@ -390,7 +391,7 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
                 WHERE NOT EXISTS (SELECT 1 FROM orders.lab_result_link l WHERE l.tenant_id = r.tenant_id AND l.report_id = r.id AND {LiveLinkCondition})
             )
             SELECT {ReportColumns}, s.name, i.imported_at,
-                (SELECT string_agg(x.item_name, '・' ORDER BY x.item_code) FROM {CurrentValuesOfReport} x),
+                (SELECT string_agg(x.item_name, '・' ORDER BY x.item_no) FROM {CurrentValuesOfReport} x),
                 r.urgent, r.abnormal,
                 (SELECT max(u.unlinked_at) FROM orders.lab_result_unlink u WHERE u.tenant_id = r.tenant_id AND u.report_id = r.id),
                 count(*) OVER (), count(*) FILTER (WHERE r.urgent) OVER (),

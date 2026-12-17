@@ -64,8 +64,12 @@ internal sealed partial class OrdersPortableSection
     internal static readonly PortableItemType LabResult = new("orders.lab_result", "orders/lab_result.ndjson",
     [
         "id", "reportId", "itemCode", "itemName", "versionNumber", "valueKind", "valueText", "unit", "referenceLow", "referenceHigh", "referenceText", "labFlag",
-        "importId", "correctionId",
-    ], SinceFormatVersion: LabSince, FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal) { ["correctionId"] = LabReviewSince });
+        "importId", "correctionId", "itemNo",
+    ], SinceFormatVersion: LabSince, FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["correctionId"] = LabReviewSince,
+        ["itemNo"] = LabReviewSince,
+    });
 
     internal static readonly PortableItemType LabLink = new("orders.lab_result_link", "orders/lab_result_link.ndjson",
     [
@@ -108,6 +112,9 @@ internal sealed partial class OrdersPortableSection
 
     /// <summary>訂正の件数（変わった項目・新しく現れた項目）が、その訂正を指す値の行と合わない（5.2）。</summary>
     internal const string CorrectionCountMismatchRule = "orders.lab_report_correction_count_mismatch";
+
+    /// <summary>版2以降の値の項目の順（itemNo）が、同じ報告・同じ項目の版1と違う（5.3。訂正で項目の順を変えない）。</summary>
+    internal const string ItemNoMismatchRule = "orders.lab_result_item_no_mismatch";
 
     /// <summary>確認・取り込めていない訂正の既読が指す結び付けが、その報告の結び付けでない（5.4・5.7）。</summary>
     internal const string ReviewLinkMismatchRule = "orders.lab_result_review_link_mismatch";
@@ -187,7 +194,7 @@ internal sealed partial class OrdersPortableSection
         // value_numeric は届いた文字の写しなので書かない（取り込みで valueText から部品の変換で作る。HZ-529）。基準範囲は numeric(15,6) の文字（小数点以下6桁）。
         await Write(writer, LabResult, """
             SELECT id, report_id, item_code, item_name, version_number, value_kind, value_text, unit, reference_low::text, reference_high::text, reference_text, lab_flag,
-                   import_id, correction_id
+                   import_id, correction_id, item_no
             FROM orders.lab_result WHERE tenant_id = @tenant ORDER BY report_id, item_code COLLATE "C", version_number
             """, cancellationToken);
         await Write(writer, LabLink, """
@@ -275,7 +282,7 @@ internal sealed partial class OrdersPortableSection
 
     private sealed record LbResultIn(PortableRow Row, Guid Id, Guid Report, string ItemCode, string ItemName, short VersionNumber, string ValueKind, string ValueText,
         decimal? ValueNumeric, string Unit, decimal? ReferenceLow, decimal? ReferenceHigh, string ReferenceText, string LabFlag, Guid Import,
-        Guid? Correction);
+        Guid? Correction, short ItemNo);
 
     private sealed record LbLinkIn(PortableRow Row, Guid Id, Guid Report, short LinkNo, PatientId Patient, LabOrderId? Order, StaffId Reviewer, string Method,
         int Demographics, bool IdentityDiffer, string? Reason, StaffId LinkedBy, DateTime LinkedAt, Guid? RequestId);
@@ -704,10 +711,11 @@ internal sealed partial class OrdersPortableSection
             }
         }
 
+        var withItemNo = FormatVersionOf(reader) >= LabReviewSince;
         var results = new List<LbResultIn>();
         foreach (var row in reader.Rows(LabResult))
         {
-            var result = ReadResult(row, reports, imports, corrections);
+            var result = ReadResult(row, reports, imports, corrections, withItemNo);
             if (results.Any(r => r.Id == result.Id))
             {
                 throw row.Violation("id", "value.duplicate");
@@ -720,7 +728,38 @@ internal sealed partial class OrdersPortableSection
                 throw row.Violation("versionNumber", "value.duplicate");
             }
 
+            // 項目の順は、同じ報告の版1の行どうしで重ならない（DB の部分の一意の索引と同じ。5.3）。
+            if (withItemNo && result.VersionNumber == 1
+                && results.Any(r => r.Report == result.Report && r.VersionNumber == 1 && r.ItemNo == result.ItemNo))
+            {
+                throw row.Violation("itemNo", "value.duplicate");
+            }
+
             results.Add(result);
+        }
+
+        if (withItemNo)
+        {
+            // 版2以降の項目の順は、同じ報告・同じ項目の版1と同じ（DB のトリガーと同じ。訂正で順を変えない。5.3）。版1がない行は、版の続き方の規則が拒む。
+            foreach (var result in results.Where(r => r.VersionNumber > 1))
+            {
+                var first = results.FirstOrDefault(r => r.Report == result.Report && r.VersionNumber == 1
+                                                        && string.Equals(r.ItemCode, result.ItemCode, StringComparison.Ordinal));
+                if (first is not null && first.ItemNo != result.ItemNo)
+                {
+                    throw result.Row.Violation("itemNo", ItemNoMismatchRule);
+                }
+            }
+        }
+        else
+        {
+            // 版17以下：届いた順は残っていないので、移行で埋めたのと同じ規則（報告ごとに符号の序数の順で 1..n、同じ項目の全部の版に同じ番号）で付ける。
+            var numbered = results
+                .GroupBy(r => r.Report)
+                .SelectMany(g => g.Select(r => r.ItemCode).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+                    .Select((code, i) => (Report: g.Key, Code: code, No: (short)(i + 1))))
+                .ToDictionary(x => (x.Report, x.Code), x => x.No);
+            results = results.Select(r => r with { ItemNo = numbered[(r.Report, r.ItemCode)] }).ToList();
         }
 
         var links = new Dictionary<Guid, LbLinkIn>();
@@ -1719,12 +1758,12 @@ internal sealed partial class OrdersPortableSection
         {
             await Exec("""
                 INSERT INTO orders.lab_result (tenant_id, id, report_id, item_code, item_name, version_number, value_kind, value_text, value_numeric, unit, reference_low,
-                    reference_high, reference_text, lab_flag, import_id, correction_id)
-                VALUES (@tenant, @id, @report, @code, @name, @version, @kind, @text, @numeric, @unit, @low, @high, @refText, @flag, @import, @correction)
+                    reference_high, reference_text, lab_flag, import_id, correction_id, item_no)
+                VALUES (@tenant, @id, @report, @code, @name, @version, @kind, @text, @numeric, @unit, @low, @high, @refText, @flag, @import, @correction, @itemNo)
                 """, cancellationToken, ("id", result.Id), ("report", result.Report), ("code", result.ItemCode), ("name", result.ItemName),
                 ("version", result.VersionNumber), ("kind", result.ValueKind), ("text", result.ValueText), ("numeric", result.ValueNumeric), ("unit", result.Unit),
                 ("low", result.ReferenceLow), ("high", result.ReferenceHigh), ("refText", result.ReferenceText), ("flag", result.LabFlag), ("import", result.Import),
-                ("correction", result.Correction));
+                ("correction", result.Correction), ("itemNo", result.ItemNo));
         }
 
         foreach (var link in linkList.OrderBy(l => l.Report).ThenBy(l => l.LinkNo))
@@ -1881,7 +1920,7 @@ internal sealed partial class OrdersPortableSection
 
     /// <summary>値の行を型に読み、(V) の値の形を確かめ、値の数を届いた文字から部品の変換で作る（20.4。数は書き出さない。HZ-529）。</summary>
     private static LbResultIn ReadResult(PortableRow row, Dictionary<Guid, LbReportIn> reports, Dictionary<Guid, LbImportIn> imports,
-        Dictionary<Guid, LbCorrectionIn> corrections)
+        Dictionary<Guid, LbCorrectionIn> corrections, bool withItemNo)
     {
         var reportId = row.Uuid("reportId");
         if (!reports.ContainsKey(reportId))
@@ -1951,7 +1990,18 @@ internal sealed partial class OrdersPortableSection
             throw row.Violation("correctionId", "reference.missing");
         }
 
-        return new LbResultIn(row, row.Uuid("id"), reportId, code, name, version, kind, text, numeric, unit, low, high, referenceText, flag, importId, correction);
+        // 項目の順（5.3）。版18から。版17以下には項目がなく、読み終えた後に報告ごとに符号の序数の順で付ける（0 は「まだ付けていない」）。
+        short itemNo = 0;
+        if (withItemNo)
+        {
+            itemNo = row.Number16("itemNo");
+            if (itemNo < 1)
+            {
+                throw row.Violation("itemNo", "value.invalid");
+            }
+        }
+
+        return new LbResultIn(row, row.Uuid("id"), reportId, code, name, version, kind, text, numeric, unit, low, high, referenceText, flag, importId, correction, itemNo);
     }
 
     /// <summary>結果のファイルの欄として届きうる文字（4.1 の文字の決まり）で、長さが上限以内。null は nullable のときだけ。空の文字は allowEmpty のときだけ。</summary>

@@ -133,7 +133,7 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
         return (string)body["reviewId"]!;
     }
 
-    private async Task<RvScenario> SeedRvScenarioAsync()
+    private async Task<RvScenario> SeedRvScenarioAsync(bool firstImportOnly = false)
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var setup = s.Setup;
@@ -164,6 +164,7 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
             Row("E-5", o2, n2, b2, today, "HBA1C", "HbA1c", "5.90", "%", "4.6", "6.2")), "result-0001.csv"));
         var r1 = await ReportIdAsync(db, t, "A-1");
         var r5 = await ReportIdAsync(db, t, "E-5");
+        if (firstImportOnly) return new RvScenario(s, r1, r5, "", "", "", "", setup.ClerkStaffId, setup.PhysicianStaff.StaffId);
         var review1 = await ReviewAsync(db, doc, r1, p1);
 
         // 訂正（改訂2）：HbA1c の値が変わり（版2）、CRE が足される（訂正で初めて現れた項目は版1）
@@ -268,7 +269,11 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
             Assert.True(d.Kind == TenantExportTableCatalog.Kind.Exported && d.Detail == table, $"{table} が試験の目録で Exported になっていない：{d.Kind} {d.Detail}");
         }
 
-        Assert.All(RowsOf(folder, ResultFile), r => Assert.True(r.ContainsKey("correctionId")));
+        Assert.All(RowsOf(folder, ResultFile), r => Assert.True(r.ContainsKey("correctionId") && r.ContainsKey("itemNo")));
+        // 項目の順（item_no。設計担当の判断 #874）：版1はファイルの行の順、訂正で足された CRE は最後、版2は版1と同じ番号
+        Assert.Equal("HBA1C:1:1,HBA1C:2:1,FPG:1:2,CRE:1:3",
+            await ItemNosAsync(target.Database, "SELECT item_code || ':' || version_number || ':' || item_no FROM orders.lab_result WHERE tenant_id = @t AND report_id = @r ORDER BY item_no, version_number",
+                ("t", t), ("r", Guid.Parse(x.R1))));
         Assert.All(RowsOf(folder, ImportFile), r => Assert.True(r.ContainsKey("correctedReportCount")));
 
         // 書き出し直しのバイト一致
@@ -293,6 +298,26 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
         Assert.True(exit != 0, "版17を名乗って版18のファイル・項目を持つ書き出しが取り込まれた");
         Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", x.S.Tenant.Id)));
         Assert.DoesNotContain(x.R1, output, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    [Trait("Req", "#534-12")]
+    public async Task LabReview_Import_AVersion17ExportWithoutItemNoNumbersTheItemsByItemCode()
+    {
+        // 版17以前の書き出しには項目の順がない。取り込みでは、報告ごとに項目の符号の順（序数の比べ）で1から振る（設計担当の判断 #874、tenant-export.md 20.12）
+        var x = await SeedRvScenarioAsync(firstImportOnly: true);
+        var folder = Clone(await ExportOkAsync(x.S.Tenant));
+        Issue345FormatVersionTests.MakeVersion17(folder);
+        Assert.All(RowsOf(folder, ResultFile), r => Assert.False(r.ContainsKey("itemNo")));
+        var target = await NewTargetAsync();
+        var (exit, output) = await ImportAsync(target, folder);
+        Assert.True(exit == 0, $"版17の書き出しが取り込めない：{output}");
+        Assert.Equal("FPG:1,HBA1C:2",
+            await ItemNosAsync(target.Database, "SELECT item_code || ':' || item_no FROM orders.lab_result WHERE tenant_id = @t AND report_id = @r ORDER BY item_no",
+                ("t", x.S.Tenant.Id), ("r", Guid.Parse(x.R1))));
+        Assert.Equal("HBA1C:1",
+            await ItemNosAsync(target.Database, "SELECT item_code || ':' || item_no FROM orders.lab_result WHERE tenant_id = @t AND report_id = @r ORDER BY item_no",
+                ("t", x.S.Tenant.Id), ("r", Guid.Parse(x.R5))));
     }
 
     // ======================= 細工を拒む（12節の取り込みの確かめ） =======================
@@ -322,6 +347,10 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
     [InlineData("j1_rejection_report_reason_unknown", "value.invalid")]
     [InlineData("j2_rejection_report_content_sha_short", "value.invalid")]
     [InlineData("j3_rejection_report_report_not_in_export", "reference.missing")]
+    [InlineData("i1_item_no_missing", "field.missing")] // 項目がない行は、どの項目とも同じ共通の規則で拒む（tenant-export.md 20.8）
+    [InlineData("i2_item_no_zero", "value.invalid")]
+    [InlineData("i3_item_no_duplicated_within_a_report", "value.duplicate")]
+    [InlineData("i4_corrected_value_item_no_differs_from_version_1", "orders.lab_result_item_no_mismatch")]
     public async Task LabReview_Import_RejectsEachTamperForTheIntendedRule(string tamper, string rule)
     {
         var x = await SeedRvScenarioAsync();
@@ -343,6 +372,12 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
                      .Concat(x.S.PatientIds))
             Assert.True(!output.Contains(value, StringComparison.OrdinalIgnoreCase), $"{tamper}：出力に値が出た：{value}");
     }
+
+    private static async Task<string> ItemNosAsync(TestDatabase db, string sql, params (string, object)[] parameters) =>
+        string.Join(',', await TextsAsync(db, sql, parameters));
+
+    private static bool IsV1(JsonObject r, string reportId, string itemCode) =>
+        (string?)r["reportId"] == reportId && (int?)r["versionNumber"] == 1 && (string?)r["itemCode"] == itemCode;
 
     private static (string File, int Line, string Field) Tamper(string tamper, RvScenario x, string f)
     {
@@ -428,6 +463,20 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
                 return (RejectionReportFile, Edit(f, RejectionReportFile, _ => true, r => r["contentSha256"] = "00ff"), "contentSha256");
             case "j3_rejection_report_report_not_in_export":
                 return (RejectionReportFile, Edit(f, RejectionReportFile, _ => true, r => r["reportId"] = Guid.NewGuid().ToString()), "reportId");
+            case "i1_item_no_missing":
+                return (ResultFile, Edit(f, ResultFile, r => IsV1(r, x.R1, "FPG"), r => r.Remove("itemNo")), "itemNo");
+            case "i2_item_no_zero":
+                return (ResultFile, Edit(f, ResultFile, r => IsV1(r, x.R1, "FPG"), r => r["itemNo"] = 0), "itemNo");
+            case "i3_item_no_duplicated_within_a_report":
+                {
+                    // 同じ報告の版1の2つの値が同じ番号を持つ。後に読まれた行で拒む
+                    var rows = RowsOf(f, ResultFile);
+                    var later = Math.Max(rows.FindIndex(r => IsV1(r, x.R1, "FPG")), rows.FindIndex(r => IsV1(r, x.R1, "HBA1C"))) + 1;
+                    Edit(f, ResultFile, r => IsV1(r, x.R1, "FPG"), r => r["itemNo"] = (int)rows.Single(r => IsV1(r, x.R1, "HBA1C"))["itemNo"]!);
+                    return (ResultFile, later, "itemNo");
+                }
+            case "i4_corrected_value_item_no_differs_from_version_1":
+                return (ResultFile, Edit(f, ResultFile, r => (string?)r["reportId"] == x.R1 && (int?)r["versionNumber"] == 2, r => r["itemNo"] = (int)r["itemNo"]! + 1), "itemNo");
             default:
                 throw new InvalidOperationException(tamper);
         }

@@ -135,7 +135,12 @@ internal static partial class LabResultsEndpoints
         var keys = values.Select(v => (v.SourceId, v.ItemCode, v.Unit)).Distinct().ToList();
         var series = values
             .GroupBy(v => (v.SourceId, v.ItemCode, v.Unit))
-            .OrderBy(g => g.First().SourceCode, StringComparer.Ordinal).ThenBy(g => g.Key.ItemCode, StringComparer.Ordinal).ThenBy(g => g.Key.Unit, StringComparer.Ordinal)
+            // 系列の並び（13.6・13.7。architect の答え PR #874 issuecomment-7799956304）：期間の中で最も新しい報告にある系列をその報告の項目の順に先に、
+            // その報告にない系列は、その系列の最も新しい報告の新しい順、その中ではその報告の項目の順。最後は符号・単位・検査会社で決まった順にする。
+            // values は採取日・報告日の新しい順、受付番号・報告・項目の順に並んでいるので、g.First() がその系列の最も新しい報告の値。
+            .OrderByDescending(g => g.First().CollectedOn).ThenByDescending(g => g.First().ReportedOn).ThenBy(g => g.First().AccessionNo, StringComparer.Ordinal)
+            .ThenBy(g => g.First().ReportId).ThenBy(g => g.First().ItemNo)
+            .ThenBy(g => g.Key.ItemCode, StringComparer.Ordinal).ThenBy(g => g.Key.Unit, StringComparer.Ordinal).ThenBy(g => g.Key.SourceId)
             .Select(g =>
             {
                 var newest = g.First(); // 採取日の新しい順に並んでいる（6.1。名前は採取日のいちばん新しい値の名前）

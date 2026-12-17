@@ -390,7 +390,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版14（#530）：受付の保険の選択・選択の中身・受付の資格確認の3つの項目の種類（`reception/encounter_insurance_selection.ndjson`・`encounter_insurance_selection_member.ndjson`・`encounter_eligibility_check.ndjson`）を足した（`reception-insurance.md` 8節）。
 - 版15（#548。実装の時点の main の版の次。#530 が版14を使った）：`records/clinical_record.ndjson` に追記の3つの項目（`addendumOfRecordId`・`addendumOfVersionId`・`addendumOfVersionNumber`）を足した。読める版は `[1, …, 15]`。版14以下の書き出しにはこの項目がなく、追記のない記録として読む。版14以下を名乗りながらこの項目を持つ書き出しは、知らない項目として拒む。取り込みの順は、元の記録 → 版・下書き・破棄 → その元への追記（追記の取消を含む）→ 元の取消（`record-addenda.md` 10節）。
 - 版16（#733。20節の設計では版14としていたが、#530 が版14、#548 が版15を先に使ったので、その次。20.6）：検査のセット・検査の指示・検査会社・検査結果の15の項目の種類（`orders/lab_*.ndjson`）を足し、`scope.excluded` から `orders_lab` を外した。読める版は `[1, …, 16]`。版15以下の書き出しには検査のファイルがなく、0件として読み、知らせ `orders.lab_not_in_export` を出す（版6以下は `orders.not_in_export` がこれを含む）。版15以下を名乗りながら検査のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 20節。同じ版で、栄養指導の依頼の5つの項目の種類（`orders/nutrition_request*.ndjson`）も足した（#537 の表が範囲の外のまま先に入っていたため。20.11）。版15以下は依頼を0件として読み、知らせ `orders.nutrition_request_not_in_export` を出し、依頼のファイルを持つ書き出しは拒む。
-- 版18（#534。実装の時点の main の版17（#470）の次）：検査結果の訂正・医師の確認・既読・拒んだ訂正の6つの項目の種類（`orders/lab_report_correction.ndjson`・`lab_result_review.ndjson`・`lab_result_review_item.ndjson`・`lab_result_unlink_ack.ndjson`・`lab_result_import_rejection_report.ndjson`・`lab_result_blocked_correction_ack.ndjson`）と、`orders/lab_result.ndjson` の `correctionId`・`orders/lab_result_import.ndjson` の `correctedReportCount` を足した。読める版は `[1, …, 18]`。版17以下は6つを0件、`correctedReportCount` を0として読む。中身は 20.12。
+- 版18（#534。実装の時点の main の版17（#470）の次）：検査結果の訂正・医師の確認・既読・拒んだ訂正の6つの項目の種類（`orders/lab_report_correction.ndjson`・`lab_result_review.ndjson`・`lab_result_review_item.ndjson`・`lab_result_unlink_ack.ndjson`・`lab_result_import_rejection_report.ndjson`・`lab_result_blocked_correction_ack.ndjson`）と、`orders/lab_result.ndjson` の `correctionId`・`itemNo`・`orders/lab_result_import.ndjson` の `correctedReportCount` を足した。読める版は `[1, …, 18]`。版17以下は6つを0件、`correctedReportCount` を0として読む。中身は 20.12。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2035,7 +2035,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | `orders.lab_result_import_rejection_report` | `orders.lab_result_import_rejection_report` | `rejectionId`・`reportId` |
 | `orders.lab_result_blocked_correction_ack` | `orders.lab_result_blocked_correction_ack` | `rejectionId`・`reportId`・`staffId` |
 
-足した項目：`orders.lab_result` の `correctionId`（改訂1の値は null）、`orders.lab_result_import` の `correctedReportCount`。どちらも版18から（`FieldsSinceFormatVersion`）。
+足した項目：`orders.lab_result` の `correctionId`（改訂1の値は null）と `itemNo`（報告の中の項目の順。`lab-results-review.md` 5.3。PR #874 の設計担当の判断 issuecomment-7799956304）、`orders.lab_result_import` の `correctedReportCount`。どれも版18から（`FieldsSinceFormatVersion`）。
 
 **取り込みで確かめること**（20.5 の確かめる順の最後に、(C) を足す。値を読むときの形・ファイルの中の参照は (V) と同じ時点）
 
@@ -2047,6 +2047,8 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | 訂正の `contentSha256` が32バイトで、報告の改訂1とも同じ報告のほかの改訂とも違う。拒んだ訂正の子の行の `contentSha256` が32バイト、`reason` が4つのどれか | `value.invalid`・`value.duplicate` |
 | 改訂1の値の `importId` は報告の `importId`、訂正から来た値の `importId` は訂正の `importId`（20.5 の (R) を広げた） | `orders.lab_result_import_mismatch` |
 | 訂正の番号は、報告ごとに2から欠けずに続く | `orders.lab_report_correction_sequence_broken` |
+| 値の `itemNo` が1以上で、同じ報告の版1の中で重ならない（項目がない行は共通の `field.missing`） | `value.invalid`・`value.duplicate` |
+| 版2以降の値の `itemNo` が、同じ報告・同じ項目の版1と同じ | `orders.lab_result_item_no_mismatch` |
 | 値の版は、同じ報告・同じ項目で1から欠けずに続く（20.5 の (R) のまま）。版2以降は訂正から来る | `orders.lab_result_version_sequence_broken`、`value.required`（`correctionId`） |
 | 訂正の `changedItemCount`・`addedItemCount` が、その訂正を指す値の行（版2以降・版1）の数と同じ | `orders.lab_report_correction_count_mismatch` |
 | 取り込みの `correctedReportCount` ＝ その取り込みを `importId` に持つ訂正の数 | `orders.lab_result_import_count_mismatch` |
@@ -2060,8 +2062,8 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 **入れる順**（20.2 の入れる順に足す）：報告の後に訂正（報告ごとに番号の順）→ 値（版の番号の順。訂正から来た値は訂正の後）。結び付けごとに「結び付け → その結び付けの確認と確認の項目（確認の時刻の順）→ 取消 → 取消の知らせの既読」（取り消した結び付けに確認を足すとトリガーが拒む）。拒んだ取り込みの後に、拒んだ訂正の子の行 → 取り込めていない訂正の既読。
 
-**古い版**：版17以下は6つを0件、`correctedReportCount` を0として読む（足すだけの変更。版17以下には版2以降の値も確認もないので、印・知らせは付かない）。版17を名乗りながら6つのファイルか足した項目を持つ書き出しは、知らない項目の種類・知らない項目として拒む。
+**古い版**：版17以下は6つを0件、`correctedReportCount` を0として読む（足すだけの変更。版17以下には版2以降の値も確認もないので、印・知らせは付かない）。`itemNo` は、報告ごとに項目の符号の順（序数の比べ）で1から振る（移行 `20261218010000_LabResultItemOrder` が既にある行を埋めた決まりと同じ）。版17を名乗りながら6つのファイルか足した項目を持つ書き出しは、知らない項目の種類・知らない項目として拒む。
 
 **PR #766 の推奨**：検査会社の符号の重なりは `code` の `value.duplicate`、セットの名前の重なりは `name` の `value.duplicate`（DB の制約任せにしない）。拒んだ取り込みの記録の `code`・`fieldName`・`accessionNo` を細工した書き出しは拒まれ、出力に値が出ない。
 
-**試験**：`Issue534LabReviewExportTests`。往復（6つの表と足した列の全列、書き出し直しのバイト一致、目録）、上の表の規則ごとの細工（c1〜c7・v1〜v8・k1〜k4・j1〜j3）、版17を名乗る書き出しの拒否、PR #766 の推奨の2つ。古い版を0件として読むことは `Issue733LabExportTests` の古い版の試験（`MakeVersion17` を通る）が確かめる。
+**試験**：`Issue534LabReviewExportTests`。往復（6つの表と足した列の全列、書き出し直しのバイト一致、目録）、上の表の規則ごとの細工（c1〜c7・v1〜v8・k1〜k4・j1〜j3・項目の順の i1〜i4）、版17を名乗る書き出しの拒否、版17の書き出しの項目の順を符号の順で振ること、PR #766 の推奨の2つ。古い版を0件として読むことは `Issue733LabExportTests` の古い版の試験（`MakeVersion17` を通る）が確かめる。

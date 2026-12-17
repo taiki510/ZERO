@@ -25,7 +25,13 @@
   font-size: var(--zero-font-size-sub);
 }
 
+/* 受付番号のような識別の値を、行の途中で折り返して2行に割らない（どの報告かを読み違えないため） */
+.nowrap {
+  white-space: nowrap;
+}
+
 .reportList {
+  position: relative; /* 選択中の行を区画の中で見える位置へ送るときの基準（offsetTop） */
   max-height: calc(3 * (var(--zero-control-height) + var(--zero-space-1)));
   overflow-y: auto;
   border: var(--zero-border-width) solid var(--zero-color-border);
@@ -35,14 +41,16 @@
   list-style: none;
 }
 
+/* 1行＝1報告。列は「選択中」・採取日・状態・印（13.3）。印が多いときだけ印の列の中で折り返す */
 .reportRow {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 3.5em max-content max-content minmax(0, 1fr);
   align-items: center;
   gap: var(--zero-space-2);
   width: 100%;
   min-height: var(--zero-control-height);
   padding: 0 var(--zero-space-2);
+  font-size: var(--zero-font-size-sub);
   border: 0;
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   background: var(--zero-color-surface);
@@ -55,6 +63,25 @@
 .reportRow[aria-current='true'] {
   background: var(--zero-color-accent-subtle);
   font-weight: var(--zero-font-weight-bold);
+}
+
+/* フォーカスの枠は行の内側に描く（区画のスクロールで切られないように。UI-7-3。共通の表の行と同じ形） */
+.reportRow:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+.marks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1);
+}
+
+/* 「これまで」の印のある値を1つずつ改行して並べる（13.3） */
+.historyLines {
+  display: inline-flex;
+  flex-direction: column;
+  vertical-align: top;
 }
 
 .report {

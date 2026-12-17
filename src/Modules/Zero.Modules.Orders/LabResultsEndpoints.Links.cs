@@ -427,7 +427,7 @@ internal static partial class LabResultsEndpoints
 
     private static async Task<IResult> DetailAsync(
         Guid reportId, string? accessReason, HttpContext context, LabResultStore store, IStaffDirectory staffDirectory, IPatientAccessAudit access,
-        IPatientIdentityMatching patientVersions, IUnitOfWork unitOfWork, CancellationToken ct)
+        IPatientIdentityMatching patientVersions, IUnitOfWork unitOfWork, IAuthorizationDenialLog denials, IAuditRecorder recorder, CancellationToken ct)
     {
         var report = await store.ReportAsync(reportId, ct);
         if (report is null)
@@ -439,6 +439,21 @@ internal static partial class LabResultsEndpoints
         var links = await store.LinksOfReportAsync(report.Id, ct);
         var unlinks = (await store.UnlinksOfReportAsync(report.Id, ct)).ToDictionary(u => u.LinkId);
         var live = links.FirstOrDefault(l => !unlinks.ContainsKey(l.Id));
+
+        // 7.2 は lab_result.import.view（照合のため。医事職員を含む）か record_history.read（患者ごとの読み。管理栄養士を含む）のどちらかで読める（7節）。
+        // record_history.read だけの職員（管理栄養士）は、患者の結果として読むので、生きている結び付けのある報告だけを読める。照合できなかった報告・取り消した
+        // 報告は、今までどおり lab_result.import.view がないとして 403 にし、拒否を記録する（照合の画面の読みを広げない。LR-12）。
+        if (live is null && !await staffDirectory.CanStaffPerformAsync(store.CurrentStaff, Operation.LabResultImportView, ct))
+        {
+            using var timeout = new CancellationTokenSource(DenialRecordTimeout);
+            await unitOfWork.RollbackAsync(timeout.Token);
+            await unitOfWork.BeginAsync(timeout.Token);
+            await denials.RecordAsync(Operation.LabResultImportView.Id, timeout.Token);
+            // 認可の仕組み（OperationDenialRecorder）で拒んだときと同じく、監査にも拒否を残す（報告の ID・患者は入れない）。
+            recorder.Record(new AuditEvent(AuditAction.AuthorizationDenied, AuditOutcome.Denied));
+            await unitOfWork.CommitAsync(timeout.Token);
+            return Results.Problem(statusCode: StatusCodes.Status403Forbidden);
+        }
 
         // 履歴に出る患者（今の結び付けの患者と、取り消した結び付けの患者）のそれぞれについて閲覧の記録を積む（取り消した後も前の患者の ID を返すため）。
         foreach (var patient in links.Select(l => l.PatientId).Distinct())
@@ -527,6 +542,8 @@ internal static partial class LabResultsEndpoints
                     reviewId = w.Id,
                     reviewedBy = names(w.ReviewedBy),
                     reviewedAt = w.ReviewedAt,
+                    // 呼んだ職員の確認か（13.5 の 409 already-reviewed の文を「あなた」と「別の医師」で分けるため。画面は自分の職員 ID を持たない）。
+                    byMe = w.ReviewedBy == store.CurrentStaff.Value,
                     items = w.ResultIds.Where(versionById.ContainsKey).Select(id => new
                     {
                         resultId = id,

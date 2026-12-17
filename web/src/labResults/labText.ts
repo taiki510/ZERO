@@ -1,6 +1,6 @@
 // 検査結果の画面で使う文と選び方（部品のファイルから分けた関数。lab-results-review.md 13.3〜13.5）。
-import { formatTime } from '../ui'
-import type { LabTable, LabValue } from './api'
+import { formatDateTime, formatTime } from '../ui'
+import type { LabReportDetail, LabTable, LabValue } from './api'
 
 /** 基準範囲の文（13.4 の表）。 */
 export function referenceText(v: Pick<LabValue, 'referenceLow' | 'referenceHigh' | 'referenceText'>): string {
@@ -15,6 +15,26 @@ export function correctionText(v: Pick<LabValue, 'correctionState' | 'versionNum
   if (v.correctionState === 'corrected') return `訂正あり（第${v.versionNumber}版）`
   if (v.correctionState === 'added-by-correction') return '訂正で追加'
   return null
+}
+
+/**
+ * 確認の履歴（13.4 の「項目の後に出すもの」）：「確認の履歴：なし」か、最後の確認の医師・日時と見た値の版。状態によらず「確認済み」の言葉を使わない
+ * （訂正で未確認に戻った報告で、確認済みと読ませない。REQ-604 の6）。
+ */
+export function reviewHistoryLine(detail: LabReportDetail): string {
+  const last = detail.liveLink?.reviews.at(-1)
+  if (last === undefined) return '確認の履歴：なし'
+  const names = new Map(detail.items.map((v) => [v.itemCode, v.itemName]))
+  const seen = last.versions.map((v) => `${names.get(v.itemCode) ?? v.itemCode} 第${v.versionNumber}版`).join('、')
+  return `確認の履歴：最後の確認 ${last.reviewedBy?.displayName ?? '不明な職員'}　${formatDateTime(last.reviewedAt)}${seen !== '' ? `（見た値：${seen}）` : ''}`
+}
+
+/** 409 already-reviewed の後の文（13.5。読み直した 7.2 の最後の確認から書く。UI-6-7）。 */
+export function alreadyReviewedText(detail: LabReportDetail | null): string {
+  const last = detail?.liveLink?.reviews.at(-1)
+  if (last === undefined) return 'この報告は、先に確認済みになっています。確認済みにしていません。'
+  if (last.byMe) return `この報告は、あなたが先に確認済みにしています（${formatTime(last.reviewedAt)}）。`
+  return `別の医師（${last.reviewedBy?.displayName ?? '不明な職員'}）が先に確認済みにしました（${formatTime(last.reviewedAt)}）。`
 }
 
 /** 確認の後の完了の知らせ（13.5 の「確認の後」）。 */

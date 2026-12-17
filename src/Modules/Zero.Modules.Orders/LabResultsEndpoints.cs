@@ -40,7 +40,7 @@ internal static partial class LabResultsEndpoints
         api.MapPost("/lab-result-imports", ImportAsync).RequireOperation(Operation.LabResultImport)
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUploadBodyBytes));
         api.MapGet("/lab-reports/unmatched", UnmatchedAsync).RequireOperation(Operation.LabResultImportView);
-        api.MapGet("/lab-reports/{reportId:guid}", DetailAsync).RequireOperation(Operation.LabResultImportView);
+        api.MapGet("/lab-reports/{reportId:guid}", DetailAsync).RequireAnyOperation(Operation.LabResultImportView, Operation.RecordHistoryReadView);
         api.MapGet("/lab-reports/{reportId:guid}/link-preview", PreviewAsync).RequireOperation(Operation.LabResultImportView);
         api.MapPost("/lab-reports/{reportId:guid}/links", LinkAsync).RequireOperation(Operation.LabResultImport);
         api.MapPost("/lab-reports/{reportId:guid}/links/{linkNo}/unlink", UnlinkAsync).RequireOperation(Operation.LabResultImport);
@@ -482,11 +482,14 @@ internal static partial class LabResultsEndpoints
             newReports.Add(new NewLabReport(reportId, report.AccessionNo, report.OrderRef.Length == 0 ? null : report.OrderRef,
                 report.PatientNumber.Length == 0 ? null : report.PatientNumber, report.SubjectName, report.SubjectNameKana, report.BirthDate, report.Sex, report.CollectedOn,
                 report.ReportedOn, contentSha, outcome.Reason is null ? "linked" : "unmatched", outcome.Reason));
-            foreach (var item in report.Items)
+            // 項目の順（5.3）：ファイルの行の順に 1..n（読む部品は項目を符号の順で返すので、行の番号で並べ直す）。
+            short itemNo = 0;
+            foreach (var item in report.Items.OrderBy(i => i.Line))
             {
+                itemNo++;
                 newResults.Add(new NewLabResult(reportId, item.ItemCode, item.ItemName, item.Kind == LabResultValueKind.Numeric ? "numeric" : "text",
                     new LabResultValue(item.ValueText, item.ValueNumeric), new LabResultUnit(item.Unit), item.ReferenceLow, item.ReferenceHigh, item.ReferenceText,
-                    item.LabFlag));
+                    item.LabFlag, itemNo));
             }
 
             if (outcome is { Reason: null, Order: { } order, Patient: { } patient })
@@ -509,14 +512,19 @@ internal static partial class LabResultsEndpoints
             var correctionId = Guid.NewGuid();
             short changed = 0;
             short added = 0;
-            foreach (var item in report.Items)
+            // 項目の順（5.3・6.4）：既にある項目は版1の番号のまま。訂正で初めて現れた項目は、今の最大の番号の次から訂正のファイルの行の順に付ける。
+            // 今の値は取り込みの勧告ロックの下で読んだもので、同じ報告への訂正どうしで番号は重ならない。
+            var lastItemNo = state.CurrentValues.Count == 0 ? (short)0 : state.CurrentValues.Values.Max(v => v.ItemNo);
+            foreach (var item in report.Items.OrderBy(i => i.Line))
             {
+                var current = state.CurrentValues.GetValueOrDefault(item.ItemCode);
                 var next = new NewLabResult(state.Report.Id, item.ItemCode, item.ItemName, item.Kind == LabResultValueKind.Numeric ? "numeric" : "text",
                     new LabResultValue(item.ValueText, item.ValueNumeric), new LabResultUnit(item.Unit), item.ReferenceLow, item.ReferenceHigh, item.ReferenceText,
-                    item.LabFlag, CorrectionId: correctionId);
-                if (!state.CurrentValues.TryGetValue(item.ItemCode, out var current))
+                    item.LabFlag, current?.ItemNo ?? 0, CorrectionId: correctionId);
+                if (current is null)
                 {
-                    newResults.Add(next);
+                    lastItemNo++;
+                    newResults.Add(next with { ItemNo = lastItemNo });
                     added++;
                 }
                 else if (!LabReportCorrections.SameValue(current, next))

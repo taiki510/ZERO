@@ -100,6 +100,8 @@ export type LabPoint = LabValue & { readonly reportId: string; readonly collecte
 
 export type LabSeries = {
   readonly key: string
+  /** 検査会社（6.1 の系列の鍵の1つ。検査会社をまたいで系列をつながない）。 */
+  readonly sourceId: string
   readonly itemCode: string
   readonly itemName: string
   readonly unit: string
@@ -138,8 +140,10 @@ export function parseTable(v: unknown): LabTable {
     const itemName = str(x.itemName, '項目の名前')
     const unit = typeof x.unit === 'string' ? x.unit : ''
     const others = Array.isArray(x.otherUnitSeries) ? x.otherUnitSeries.map((o) => (isRecord(o) && typeof o.unit === 'string' ? o.unit : '')) : []
+    const sourceId = str(x.sourceId, '検査会社')
     return {
-      key: `${optStr(x.sourceId) ?? ''}|${itemCode}|${unit}`,
+      key: `${sourceId}|${itemCode}|${unit}`,
+      sourceId,
       itemCode,
       itemName,
       unit,
@@ -171,7 +175,13 @@ export function parseTable(v: unknown): LabTable {
   return { patientId: optStr(r.patientId), pendingCount: num(r.pendingCount, '件数'), series, reports }
 }
 
-export type ReviewRecord = { readonly reviewedBy: StaffRef | null; readonly reviewedAt: string; readonly versions: readonly { itemCode: string; versionNumber: number }[] }
+export type ReviewRecord = {
+  readonly reviewedBy: StaffRef | null
+  readonly reviewedAt: string
+  /** 呼んだ職員の確認か（13.5 の 409 already-reviewed の文に使う）。 */
+  readonly byMe: boolean
+  readonly versions: readonly { itemCode: string; versionNumber: number }[]
+}
 
 export type LinkRecord = {
   readonly linkNo: number
@@ -193,6 +203,8 @@ export type LabReportDetail = {
   readonly accessionNo: string
   readonly collectedOn: string
   readonly reportedOn: string
+  /** 検査会社（「これまで」の前の値を同じ検査会社の系列から取るため。6.1）。 */
+  readonly sourceId: string
   readonly sourceName: string
   readonly reviewState: ReviewState
   readonly corrected: boolean
@@ -224,6 +236,7 @@ export function parseDetail(v: unknown): LabReportDetail {
         return {
           reviewedBy: staff(wr.reviewedBy),
           reviewedAt: str(wr.reviewedAt, '日時'),
+          byMe: wr.byMe === true,
           versions: (Array.isArray(wr.items) ? wr.items : []).map((i) => {
             const ir = rec(i)
             return { itemCode: str(ir.itemCode, '項目'), versionNumber: num(ir.versionNumber, '版') }
@@ -238,6 +251,7 @@ export function parseDetail(v: unknown): LabReportDetail {
     accessionNo: typeof r.accessionNo === 'string' ? r.accessionNo : '',
     collectedOn: str(r.collectedOn, '採取日'),
     reportedOn: str(r.reportedOn, '報告日'),
+    sourceId: str(source.sourceId, '検査会社'),
     sourceName: optStr(source.name) ?? '',
     reviewState: reviewState(r.reviewState),
     corrected: r.correctionState === 'corrected',

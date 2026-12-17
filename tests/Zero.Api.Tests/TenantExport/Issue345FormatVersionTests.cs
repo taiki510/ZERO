@@ -99,7 +99,10 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         foreach (var path in LabReviewFiles)
             File.Delete(Path.Combine(folder, path));
-        foreach (var (file, field) in new[] { ("orders/lab_result.ndjson", "correctionId"), ("orders/lab_result_import.ndjson", "correctedReportCount") })
+        foreach (var (file, field) in new[]
+                 {
+                     ("orders/lab_result.ndjson", "correctionId"), ("orders/lab_result.ndjson", "itemNo"), ("orders/lab_result_import.ndjson", "correctedReportCount"),
+                 })
         {
             if (!File.Exists(Path.Combine(folder, file))) continue;
             Rewrite(folder, file, rows =>
