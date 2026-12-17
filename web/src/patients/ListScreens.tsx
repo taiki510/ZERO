@@ -5,7 +5,8 @@ import { useEffect, useState } from 'react'
 import { fetchActiveLinks, fetchReviews, fieldLabels, staffName, type IdentityRow, type LinkListItem, type ReviewItem } from './api'
 import { formatBirth, formatDateTime, formatPatientNumber, sexLabels } from './format'
 import { identityText, useFailureText } from './env'
-import { Notice } from '../ui'
+import { Notice, StateLabel } from '../ui'
+import { fieldLabel } from './insurance/text'
 
 type Open = (row: IdentityRow) => void
 
@@ -19,7 +20,24 @@ function OpenNumber({ row, onOpen }: { row: IdentityRow; onOpen: Open }) {
 
 type Load<T> = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'done'; value: T; at: Date }
 
-export function ReviewsScreen({ onOpen }: { onOpen: Open }) {
+/** 行の「対象」（insurance.md 13.9節）。表にない kind は落とさず「不明な種類（符号）」と出す。 */
+function targetText(i: ReviewItem): string {
+  if (i.kind === 'demographics') return '基本情報'
+  if (i.kind === 'insurance') return i.insuranceKind === 'medical' ? '保険（主保険）' : i.insuranceKind === 'public_expense' ? '保険（公費）' : '保険'
+  return `不明な種類（${i.kind}）`
+}
+
+/** 行の「訂正した項目」。保険の訂正は 13.8節の項目名、取消は「取消」のラベル（UI-4-1）。番号は出さない（一覧は番号を返さない。5.7節）。 */
+function changedCell(i: ReviewItem) {
+  if (i.kind === 'insurance') {
+    if (i.changeKind === 'retracted') return <StateLabel kind="voided" />
+    return i.changedFields.map(fieldLabel).join('・')
+  }
+  if (i.kind === 'demographics') return i.changedFields.map((f) => fieldLabels[f] ?? f).join('・')
+  return i.changedFields.join('・')
+}
+
+export function ReviewsScreen({ onOpen }: { onOpen: (row: IdentityRow, item: ReviewItem) => void }) {
   const [state, setState] = useState<Load<{ items: ReviewItem[]; truncated: boolean }>>({ kind: 'loading' })
   const [round, setRound] = useState(0)
   const failure = useFailureText()
@@ -61,9 +79,10 @@ export function ReviewsScreen({ onOpen }: { onOpen: Open }) {
             <tr>
               <th scope="col">訂正した日時</th>
               <th scope="col">患者ID</th>
-              <th scope="col">氏名（訂正後）</th>
+              <th scope="col">氏名</th>
               <th scope="col">カナ</th>
               <th scope="col">生年月日</th>
+              <th scope="col">対象</th>
               <th scope="col">訂正した項目</th>
               <th scope="col">訂正した職員</th>
             </tr>
@@ -73,18 +92,24 @@ export function ReviewsScreen({ onOpen }: { onOpen: Open }) {
               <tr key={i.versionId}>
                 <td>{formatDateTime(i.recordedAt)}</td>
                 <td>
-                  <OpenNumber row={i.patient} onOpen={onOpen} />
+                  <OpenNumber row={i.patient} onOpen={(row) => onOpen(row, i)} />
                 </td>
-                <td>{i.patient.name}</td>
+                {/* 基本情報の行の氏名は訂正後の氏名、保険の行は今の氏名（13.9節）。 */}
+                <td>
+                  {i.patient.name}
+                  {i.kind === 'demographics' && '（訂正後）'}
+                </td>
                 <td>{i.patient.nameKana}</td>
                 <td>{formatBirth(i.patient.birthDate, i.patient.age)}</td>
-                <td>{i.changedFields.map((f) => fieldLabels[f] ?? f).join('・')}</td>
+                <td>{targetText(i)}</td>
+                <td>{changedCell(i)}</td>
                 <td>{staffName(i.recordedBy)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
+      {state.kind === 'done' && state.value.items.length > 0 && <p>保険の番号は、患者を開くと見られます。</p>}
     </section>
   )
 }
