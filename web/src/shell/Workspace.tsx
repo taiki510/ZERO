@@ -48,6 +48,9 @@ import styles from './Workspace.module.css'
 import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
 import { newCareListCache } from '../care/listCache'
 import { CareTaskScreen } from '../care/CareTaskScreen'
+import { LabPendingScreen, type LabPendingScope, type OpenLabReport } from '../labResults/LabPendingScreen'
+import { LabResultsScreen } from '../labResults/LabResultsScreen'
+import { getPendingCount, type PendingCount } from '../labResults/pendingApi'
 import { fetchConditions, type PatientKey } from '../care/api'
 
 type Props = {
@@ -85,6 +88,8 @@ type View =
   | 'billingSettings'
   | 'care'
   | 'careTask'
+  | 'labPending'
+  | 'labResults'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -107,6 +112,8 @@ const PERM = {
   history: 'record.history.read.view',
   /** 検査結果を確認済みにする（docs/specs/lab-results-review.md 7.5。医師だけ）。診察画面の［検査結果］のタブ（LX）に［確認済みにする］を出す。 */
   labConfirm: 'lab_result.confirm',
+  /** 未確認の結果の一覧（LP）と左の列の件数（lab-results-review.md 7.3・7.4・13.7。医師だけ）。 */
+  labPending: 'lab_result.confirm.view',
   /** 医師の記録を書く（画面H の追記の入口。#548 の AD-1。医師だけ。表示の補助で、最後はサーバーの 403）。 */
   recordWrite: 'record.physician.write',
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
@@ -183,6 +190,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [searchNotice, setSearchNotice] = useState<string | null>(null)
   const [bannerNotice, setBannerNotice] = useState<string | null>(null)
   const [reviewCount, setReviewCount] = useState<number | 'error' | null>(null)
+  /** 左の列の未確認の結果の件数（7.4。lab-results-review.md 13.7）。'error' は読めなかった。 */
+  const [labCount, setLabCount] = useState<PendingCount | 'error' | null>(null)
+  /** 未確認の結果の一覧（LP）を開く範囲。n は開き直しの印（左の列から開くたびに読み直す）。 */
+  const [labPending, setLabPending] = useState<{ scope: LabPendingScope; n: number }>({ scope: 'mine', n: 0 })
+  /**
+   * 検査結果の画面（LR。13.6）で開く報告。patientId はその報告を開いた患者で、開いている患者が違えば当てない（LS-4）。
+   * reportId が null なら、LR が採取日のいちばん新しい報告を開く。n は開き直しの印。
+   */
+  const [labResultsOpen, setLabResultsOpen] = useState<{ patientId: PatientId; reportId: string | null; n: number } | null>(null)
   const [searchFocus, setSearchFocus] = useState(0)
   const [patientDirty, setPatientDirty] = useState(false)
   /** 節I（保険・資格確認）のダイアログ（取り消すの理由）に、保存していない入力があるか（insurance.md 13.6節。UI-3-8）。 */
@@ -489,6 +505,21 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     loadCount()
   }, [view, loadCount])
 
+  /** 左の列の未確認の結果の件数（7.4。医師だけ。13.7）。読めないときは「（件数を読み込めません）」（UI-6-10）。 */
+  const loadLabCount = useCallback(() => {
+    if (!can(PERM.labPending)) return
+    getPendingCount()
+      .then((r) => setLabCount(r.ok ? r.value : 'error'))
+      .catch((e: unknown) => {
+        if (e instanceof UnauthorizedError) onUnauthorized()
+        else setLabCount('error')
+      })
+  }, [can, onUnauthorized])
+
+  useEffect(() => {
+    loadLabCount()
+  }, [view, loadLabCount])
+
   /**
    * 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめが要らなければすぐ進む。
    * target：別の患者を開こうとしているときの、開く患者の呼び方（「○○さん」）。知らせに閉じる患者と開く患者の両方を書く（UI-3-8）。
@@ -682,6 +713,49 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setView('exam')
       })
     }, row.name !== null ? `${row.name}さん` : identityText(row))
+  }
+
+  /**
+   * 未確認の結果の一覧（LP）の行・知らせから結果を開く（lab-results-review.md 13.2・13.8 の LS-4）：行の患者 ID で患者を開く口をそのまま通し
+   * （帯2の切り替え・UI-3-6・保存していない入力があれば UI-3-8）、開けたら検査結果の画面（LR）でその報告を開く。LR はその患者の ID で 7.1・7.2 を読む。
+   */
+  const openLabReport = (target: OpenLabReport) => {
+    guard(() => {
+      void openPatient(target.patientId, target.identity).then((ok) => {
+        if (!ok) return
+        setLabResultsOpen((cur) => ({ patientId: target.patientId, reportId: target.reportId, n: (cur?.n ?? 0) + 1 }))
+        setView('labResults')
+      })
+    }, `${target.name}さん`)
+  }
+
+  /** 開いている患者の検査結果の画面（LR）を開く（左の列の［検査結果］・過去の記録の行の［検査結果の画面で開く］。同じ患者なので患者は開き直さない）。 */
+  const openLabResults = (reportId: string | null) => {
+    if (opened === null) return
+    const patientId = opened.ref.patientId
+    guard(
+      () => {
+        setLabResultsOpen((cur) => ({ patientId, reportId, n: (cur?.n ?? 0) + 1 }))
+        setView('labResults')
+      },
+      undefined,
+      'move',
+      true,
+    )
+  }
+
+  /** 左の列から未確認の結果の一覧（LP）をその範囲で開く（13.7 の「左の列の件数」）。 */
+  const openLabPending = (scope: LabPendingScope) => {
+    guard(
+      () => {
+        setOpenError(null)
+        setLabPending((cur) => ({ scope, n: cur.n + 1 }))
+        setView('labPending')
+      },
+      undefined,
+      'move',
+      true,
+    )
   }
 
   /** 受付一覧の行から予診の画面を開く（#531）：患者を開く口をそのまま通し、開けたらその受付の予診の面にする。 */
@@ -1011,6 +1085,28 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
                 {navItem('search', '患者を探す（F2）', PERM.read)}
                 {navItem('register', '新しい患者を登録する', PERM.register)}
+                {/* 未確認の結果（LP。13.7）：医師にだけ。その下に字下げして「全部の未確認」と「知らせ」。各項目は LP をその範囲で開く */}
+                {can(PERM.labPending) && (
+                  <li>
+                    <button type="button" className={styles.navItem} aria-current={view === 'labPending' && labPending.scope === 'mine' ? 'page' : undefined} onClick={() => openLabPending('mine')}>
+                      {labCount === 'error' ? '未確認の結果（件数を読み込めません）' : `未確認の結果${labCount === null ? '' : `（${labCount.mine}件）`}`}
+                    </button>
+                    {labCount !== 'error' && (
+                      <ul className={`${styles.list} ${styles.indent}`}>
+                        <li>
+                          <button type="button" className={styles.navItem} aria-current={view === 'labPending' && labPending.scope === 'all' ? 'page' : undefined} onClick={() => openLabPending('all')}>
+                            {labCount === null ? '全部の未確認' : `全部の未確認（${labCount.all}件${labCount.reviewerInactive > 0 ? `。うち使っていない医師 ${labCount.reviewerInactive}件` : ''}）`}
+                          </button>
+                        </li>
+                        <li>
+                          <button type="button" className={styles.navItem} aria-current={view === 'labPending' && labPending.scope === 'notices' ? 'page' : undefined} onClick={() => openLabPending('notices')}>
+                            {labCount === null ? '知らせ' : `知らせ（${labCount.unlinkNotices + labCount.blockedNotices}件）`}
+                          </button>
+                        </li>
+                      </ul>
+                    )}
+                  </li>
+                )}
                 {navItem(
                   'reviews',
                   `訂正の確かめ待ち${reviewCount === null ? '' : reviewCount === 'error' ? '（件数を読み込めません）' : `（${reviewCount}件）`}`,
@@ -1047,12 +1143,20 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     </li>
                   )}
                   {navItem('history', '過去の記録', PERM.history)}
+                  {/* 検査結果の画面（LR。13.1・13.6）：医師・看護師・管理栄養士（record.history.read）。医事職員には出さない */}
+                  {can(PERM.history) && (
+                    <li>
+                      <button type="button" className={styles.navItem} aria-current={view === 'labResults' ? 'page' : undefined} onClick={() => openLabResults(null)}>
+                        検査結果
+                      </button>
+                    </li>
+                  )}
                 </ul>
               </div>
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main className={view === 'exam' || view === 'reception' ? styles.mainWork : styles.main}>
+          <main className={view === 'exam' || view === 'reception' || view === 'labPending' ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
@@ -1255,7 +1359,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 registerFlush={registerExamFlush}
                 canPrescribe={can(PERM.prescription)}
                 canReadPreinterview={can(PERM.preinterviewRead)}
-                labResults={can(PERM.history) ? { canConfirm: can(PERM.labConfirm) } : undefined}
+                labResults={can(PERM.history) ? { canConfirm: can(PERM.labConfirm), onPendingChanged: loadLabCount } : undefined}
                 allergyText={allergyLine(allergy.view)}
                 allergyLook={allergyLook(allergy.view)}
                 onRereadAllergy={() => rereadAllergy('R2')}
@@ -1320,7 +1424,34 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {view === 'history' &&
               opened !== null &&
               (can(PERM.history) ? (
-                <HistoryScreen key={`${opened.ref.patientId}:${opened.token}`} patient={opened.detail} accessReason={opened.ref.accessReason} canWriteAddendum={can(PERM.recordWrite)} onDirtyChange={setHistoryDirty} />
+                <HistoryScreen
+                  key={`${opened.ref.patientId}:${opened.token}`}
+                  patient={opened.detail}
+                  accessReason={opened.ref.accessReason}
+                  canWriteAddendum={can(PERM.recordWrite)}
+                  onDirtyChange={setHistoryDirty}
+                  onOpenLabReport={(reportId) => openLabResults(reportId)}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'labPending' &&
+              (can(PERM.labPending) ? (
+                <LabPendingScreen key={labPending.n} initialScope={labPending.scope} onOpenReport={openLabReport} onChanged={loadLabCount} />
+              ) : (
+                denied
+              ))}
+            {view === 'labResults' &&
+              opened !== null &&
+              (can(PERM.history) ? (
+                <LabResultsScreen
+                  key={`${opened.ref.patientId}:${opened.token}:${labResultsOpen?.n ?? 0}`}
+                  patient={opened.detail}
+                  canConfirm={can(PERM.labConfirm)}
+                  // 開く報告は、その報告を開いた患者が開いている患者と同じときだけ渡す（別の患者の報告 ID を当てない。LS-4）
+                  initialReportId={labResultsOpen !== null && labResultsOpen.patientId === opened.ref.patientId ? (labResultsOpen.reportId ?? undefined) : undefined}
+                  onReviewed={loadLabCount}
+                />
               ) : (
                 denied
               ))}

@@ -1,7 +1,7 @@
 // LV-23 の一部：LX のタブを開いたときに開く報告が 13.3 の決め方どおり（lab-results-review.md 13.3「タブを開いたときに開く報告」）。
 import { describe, expect, it } from 'vitest'
-import type { LabReportSummary, LabTable } from './api'
-import { chooseForExam } from './labText'
+import type { LabReportDetail, LabReportSummary, LabTable } from './api'
+import { chooseForExam, itemsText, reviewHistoryLine } from './labText'
 
 const report = (over: Partial<LabReportSummary> & { reportId: string }): LabReportSummary => ({
   collectedOn: '2026-11-01',
@@ -45,5 +45,24 @@ describe('LV23_LX のタブを開いたときに開く報告（13.3）', () => {
     ])
     expect(chooseForExam(t)).toBe('b')
     expect(chooseForExam(table([]))).toBeNull()
+  })
+})
+
+describe('確認の履歴の「見た値」と項目の名前の並び（13.4・13.7）', () => {
+  const value = (itemCode: string, itemName: string) =>
+    ({ resultId: `r-${itemCode}`, versionNumber: 1, itemCode, itemName, valueText: '1', valueNumeric: 1, unit: '', referenceLow: null, referenceHigh: null, referenceText: null, referenceComparison: 'within', labFlag: '', correctionState: 'none' }) as const
+
+  it('見た値は、確認の行の順でなく報告の項目の順（検査会社の順）に並ぶ（PR #874 の画面の確認の推奨）', () => {
+    const detail = {
+      items: [value('HBA1C', 'HbA1c'), value('FPG', '空腹時血糖'), value('LDL', 'LDL')],
+      liveLink: { reviews: [{ reviewedBy: { staffId: 'd', displayName: '架空 一郎' }, reviewedAt: '2026-12-01T01:00:00Z', byMe: true, versions: [{ itemCode: 'LDL', versionNumber: 1 }, { itemCode: 'FPG', versionNumber: 1 }, { itemCode: 'HBA1C', versionNumber: 2 }] }] },
+    } as unknown as LabReportDetail
+    expect(reviewHistoryLine(detail)).toContain('（見た値：HbA1c 第2版、空腹時血糖 第1版、LDL 第1版）')
+  })
+
+  it('項目の名前の並びは「先頭 ほかN項目」', () => {
+    expect(itemsText(['HbA1c', '空腹時血糖', 'LDL'])).toBe('HbA1c ほか2項目')
+    expect(itemsText(['カリウム'])).toBe('カリウム')
+    expect(itemsText([])).toBe('項目なし')
   })
 })

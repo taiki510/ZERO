@@ -42,6 +42,8 @@ type Props = {
   canWriteAddendum?: boolean
   /** 追記の下書きに保存していない入力があるかを Workspace に知らせる（別の患者を開く前などの確かめ。UI-3-8。#548 の画面の確認の必須3）。 */
   onDirtyChange?: (dirty: boolean) => void
+  /** 検査結果の行の［検査結果の画面で開く］（lab-results-review.md 13.10。同じ患者の検査結果の画面 LR でその報告を開く）。なければボタンを出さない。 */
+  onOpenLabReport?: (reportId: string) => void
 }
 
 type Result = { kind: 'ok'; history: RecordHistory } | { kind: 'failed'; message: string }
@@ -53,7 +55,7 @@ type Result = { kind: 'ok'; history: RecordHistory } | { kind: 'failed'; message
  */
 type State = { for: string; cond: string; result: Result } | null
 
-export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange }: Props) {
+export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport }: Props) {
   const failure = useFailureText()
   const [draftFilter, setDraftFilter] = useState<HistoryFilter>(noHistoryFilter)
   const [filter, setFilter] = useState<HistoryFilter>(noHistoryFilter)
@@ -209,7 +211,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
           </button>
         </>
       )}
-      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onChanged={() => setReload((n) => n + 1)} dirtyOf={addendaDirtyOf} />}
+      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onChanged={() => setReload((n) => n + 1)} dirtyOf={addendaDirtyOf} onOpenLabReport={onOpenLabReport} />}
     </section>
   )
 }
@@ -241,6 +243,7 @@ function HistoryList({
   canWriteAddendum,
   onChanged,
   dirtyOf,
+  onOpenLabReport,
 }: {
   history: RecordHistory
   appliedText: string | null
@@ -249,6 +252,7 @@ function HistoryList({
   canWriteAddendum: boolean
   onChanged: () => void
   dirtyOf: (recordId: string) => (dirty: boolean) => void
+  onOpenLabReport?: (reportId: string) => void
 }) {
   const entries = mergeEntries(history)
   const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => (t === 'preinterview' ? '予診の一部（身長・体重のほか）' : t === 'lab-report' ? '検査結果' : recordTypeLabels[t])).join('、')
@@ -275,7 +279,7 @@ function HistoryList({
               </li>
             ) : e.kind === 'lab-report' ? (
               <li key={`labr:${e.row.reportId}`}>
-                <LabReportItem row={e.row} />
+                <LabReportItem row={e.row} onOpen={onOpenLabReport} />
               </li>
             ) : e.kind === 'prescription' ? (
               <li key={`rx:${e.row.versionId}`}>
@@ -459,9 +463,9 @@ function LabOrderContent({ row }: { row: HistoryLabOrder }) {
 
 /**
  * 検査結果の報告の行（lab-results-review.md 6.8・13.10）。値は出さず、採取日・届いた日・検査会社・項目の名前と、状態・訂正・印を文字で出す。
- * 日付は採取日。［検査結果の画面で開く］は、検査結果の画面（LR）の入口と一緒に足す（#534 の残り）。
+ * 日付は採取日。［検査結果の画面で開く］で、同じ患者の検査結果の画面（LR）にその報告を開く（患者は開き直さない）。
  */
-function LabReportItem({ row }: { row: HistoryLabReport }) {
+function LabReportItem({ row, onOpen }: { row: HistoryLabReport; onOpen?: (reportId: string) => void }) {
   const names = row.itemNames.split('・').filter((n) => n !== '')
   const items = names.length === 0 ? '' : names.length === 1 ? names[0] : `${names[0]} ほか${names.length - 1}項目`
   return (
@@ -482,6 +486,13 @@ function LabReportItem({ row }: { row: HistoryLabReport }) {
       <p>
         <ReportMarks urgent={row.hasUrgentFlag} outside={row.hasOutOfReference} blocked={row.blockedCorrection} />
       </p>
+      {onOpen !== undefined && (
+        <p>
+          <button type="button" onClick={() => onOpen(row.reportId)}>
+            検査結果の画面で開く
+          </button>
+        </p>
+      )}
     </article>
   )
 }

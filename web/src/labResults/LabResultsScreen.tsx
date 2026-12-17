@@ -1,7 +1,8 @@
 // 検査結果の画面（LR。lab-results-review.md 13.2・13.6。見本 design/mocks/lab-results.html）。患者の作業の中の画面で、左に時系列の表、右に開いた報告。
 // 表は 7.1 の系列を行、報告（採取日）を列にし、値は届いた文字のまま出す（HZ-529）。列の見出しを押すと、その報告を右に開く。
-// 開く報告は initialReportId（LP・時系列から渡す）。なければ採取日がいちばん新しい報告。グラフ（13.6 の「グラフ」）と期間の切り替え（と、期間で絞ったときの
-// 空の文の［すべて］。13.9）は、この PR では作っていない。この部品はまだどこからも開けない（入口は #534 の残りの PR）。
+// 開く報告は initialReportId（LP・時系列から渡す）。なければ採取日がいちばん新しい報告。入口は、左の列の「開いている患者」の組の［検査結果］、
+// 未確認の結果の一覧（LP）の［結果を開く］、過去の記録の行の［検査結果の画面で開く］（枠 Workspace が開く）。グラフ（13.6 の「グラフ」）と期間の切り替え
+// （と、期間で絞ったときの空の文の［すべて］。13.9）はまだ作っていない（#534 の残り）。期間は今は絞らない（7.1 を from なしで読む）。
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
@@ -14,10 +15,13 @@ import styles from './labResults.module.css'
 
 type Props = {
   patient: PatientDetail
-  session: Session
+  /** 受入テストの部品の形（使わない）。 */
+  session?: Session
   canConfirm: boolean
   /** 開く報告（LP・時系列から渡す）。 */
   initialReportId?: string
+  /** 確認の結果が出た（左の列の件数を読み直す。13.5 の「確認の後」）。 */
+  onReviewed?: () => void
 }
 
 /**
@@ -39,7 +43,7 @@ function Cell({ p }: { p: LabPoint }) {
   )
 }
 
-export function LabResultsScreen({ patient, canConfirm, initialReportId }: Props) {
+export function LabResultsScreen({ patient, canConfirm, initialReportId, onReviewed }: Props) {
   const choose = useCallback(
     (table: LabTable) => (initialReportId !== undefined && table.reports.some((r) => r.reportId === initialReportId) ? initialReportId : newestReport(table)),
     [initialReportId],
@@ -72,6 +76,7 @@ export function LabResultsScreen({ patient, canConfirm, initialReportId }: Props
     setNotice(null)
     setSideNotice(null)
     const outcome = await reload(openReportId)
+    onReviewed?.()
     if (shownPatient.current !== requestedFor) return
     const gone = outcome === 'gone' ? notThisPatientText : ''
     if (o.kind === 'reread' && o.link === true) {
@@ -125,7 +130,15 @@ export function LabResultsScreen({ patient, canConfirm, initialReportId }: Props
         <span className={styles.muted}>未確認 {table.table.pendingCount}件</span>
         <span className={styles.spacer} />
         <span className={styles.muted}>{formatTime(table.at.toISOString())} 時点</span>
-        <Button variant="quiet" onClick={() => void reload(openReportId)}>
+        <Button
+          variant="quiet"
+          onClick={() => {
+            // 読み直したら、前の確認の知らせを残さない（どの報告の知らせか分からなくなる。PR #874 の動作確認の推奨）
+            setNotice(null)
+            setSideNotice(null)
+            void reload(openReportId)
+          }}
+        >
           読み直す
         </Button>
       </div>
@@ -166,8 +179,9 @@ export function LabResultsScreen({ patient, canConfirm, initialReportId }: Props
                   {reports.map((r) => {
                     const p = s.points.find((x) => x.reportId === r.reportId)
                     return (
-                      <td key={r.reportId} className={styles.cell}>
-                        {p === undefined ? <span className={styles.quiet}>―</span> : <Cell p={p} />}
+                      <td key={r.reportId}>
+                        {/* flex は td でなく中の div に置く（td を flex にすると表の列から外れ、値が1列目に縦に積まれる） */}
+                        <div className={styles.cell}>{p === undefined ? <span className={styles.quiet}>―</span> : <Cell p={p} />}</div>
                       </td>
                     )
                   })}

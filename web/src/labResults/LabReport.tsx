@@ -8,7 +8,7 @@ import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDate, formatDateOf, formatDateTime, Notice, PatientNumber, StateLabel } from '../ui'
 import { postReview, type LabReportDetail, type LabValue, type ReviewState } from './api'
-import { alreadyReviewedText, correctionText, referenceText, reviewHistoryLine } from './labText'
+import { alreadyReviewedText, blockedReasonText, correctionText, linkChangedText, referenceText, reviewHistoryLine } from './labText'
 import styles from './labResults.module.css'
 
 const urgentFlags = new Set(['P', 'HH', 'LL'])
@@ -60,13 +60,6 @@ const differingLabels: Record<string, string> = {
   sex: '性別',
   kana: 'カナ',
   collectedOn: '採取日（指示の診療日より前）',
-}
-
-const blockedReasonText: Record<string, string> = {
-  'identity-changed': '患者・検体の情報が前の報告と違っていた',
-  'item-missing': '前の報告にあった項目が欠けていた',
-  'date-regressed': '報告日が前の報告より前だった',
-  'blocked-by-other': '同じファイルの別の報告を取り込めなかった',
 }
 
 /** 取り込めていない訂正の囲み（13.4 の「報告の上の段」）。届いた日は日本時間の日付（DB の時点は協定世界時で返るため、先頭の10文字を日付にしない）。 */
@@ -222,7 +215,6 @@ export type ConfirmOutcome =
   | { kind: 'reread'; level: 'warning' | 'error'; text: string; readOnly?: boolean; link?: boolean }
   | { kind: 'already' }
 
-export const linkChangedText = 'この報告の結び付けが変わりました（取消か結び付け直し）。確認済みにしていません。'
 export const notThisPatientText = 'この報告は、もうこの患者の結果ではありません。'
 
 const conflictTexts: Record<string, string> = {
@@ -262,7 +254,7 @@ export function ConfirmDialog({ patient, detail, onCancel, onDone }: { patient: 
         return
       }
       if (type === 'lab-report-not-linked' || type === 'lab-report-link-conflict') {
-        onDone({ kind: 'reread', level: 'warning', link: true, text: linkChangedText })
+        onDone({ kind: 'reread', level: 'warning', link: true, text: linkChangedText(detail.collectedOn) })
         return
       }
       if (type === 'already-reviewed') {
