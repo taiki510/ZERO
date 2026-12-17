@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-17 PM の周 18:10 UTC 頃（使用量5時間枠6%。#918 のバックエンド CI が分離の事例の不足で落ちていたので developer #910 を直しに起動。#916 はセキュリティが承認、code・clinical-safety が動作中）
+最終更新：2026-12-17 PM の周 18:14 UTC 頃（使用量5時間枠10%。枠が埋まっていて新しい起動なし。担当5人を keep。#918 は developer #910 の直し待ち、#916 は qa・ux-designer の結果待ち）
 
 ## 今の段階
 
