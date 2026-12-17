@@ -119,11 +119,25 @@ V="$src/scripts/verify.sh"
 # 印を渡すための前置き（with_remote_flag。#747）は読み飛ばす
 order="$(grep -nE '^ *(with_remote_flag )?(heavy_slot_acquire|heavy_slot_release|dotnet (build|test)|docker build|scripts/dev-app\.sh (up|e2e))' "$V" | sed -E 's/^[0-9]+: *//; s/^with_remote_flag //; s/ .*//')"
 check "verify.sh は、バックエンドのビルド・試験とコンテナのビルド・通し試験の前に枠を取り、後で返す" \
-  '[[ "$(tr "\n" " " <<<"$order")" == "heavy_slot_acquire dotnet dotnet heavy_slot_release heavy_slot_acquire docker scripts/dev-app.sh scripts/dev-app.sh heavy_slot_release " ]]'
-check "verify.sh は、バックエンドのビルド・試験を今までどおり流す（--no-build で Release の全件）" \
-  'grep -qx "dotnet build --no-restore -c Release 9>&-" "$V" && grep -qxE "(with_remote_flag )?dotnet test --no-build -c Release 9>&-" "$V"'
-check "verify.sh は、枠を持つ間のコマンドに 9>&- を付ける" \
-  '[[ -z "$(grep -E "^ *(with_remote_flag )?(dotnet (build|test)|docker build|scripts/dev-app\.sh (up|e2e))" "$V" | grep -v "9>&-$")" ]]'
+  '[[ "$(tr "\n" " " <<<"$order")" == "heavy_slot_acquire dotnet dotnet dotnet dotnet dotnet heavy_slot_release heavy_slot_acquire docker scripts/dev-app.sh scripts/dev-app.sh heavy_slot_release " ]]'
+# 行頭の空白を除いた verify.sh の行。許す形は完全一致で見る（前方一致には緩めない）
+vlines="$(sed -E 's/^ +//' "$V")"
+allowed_ok=true
+for want in \
+  'dotnet build --no-restore -c Release >"$build_log" 2>&1 9>&- || build_rc=$?' \
+  'dotnet build-server shutdown 9>&- || true' \
+  'dotnet build --no-restore -c Release -maxcpucount:2 9>&-' \
+  'with_remote_flag dotnet test --no-build -c Release --filter-not-trait "Status=Pending" 9>&-' \
+  'with_remote_flag dotnet test --no-build -c Release 9>&-'; do
+  [[ "$(grep -cxF -- "$want" <<<"$vlines")" == 1 ]] || allowed_ok=false
+done
+check "verify.sh は、バックエンドのビルド・試験を流す（ビルド・MSB4166 の流し直し・受入ブランチの絞り込み・Release の全件。許す5行の完全一致で、dotnet の行はそれだけ）" \
+  '[[ "$allowed_ok" == true && "$(grep -E "^(with_remote_flag )?dotnet " <<<"$vlines" | grep -vcxF "dotnet restore --locked-mode")" == 5 ]]'
+# コマンドの部分（||・;・| の前）が 9>&- で終わること。行のどこかにあればよい、にはしない
+# （枠を取る前の dotnet restore は対象外。dotnet の行が増えれば、上の件数の検査が落ちる）
+cmd_part() { grep -E "^ *(with_remote_flag )?(dotnet (build|test)|docker build|scripts/dev-app\.sh (up|e2e))" "$V" | sed -E 's/ *(\|\||;|\|).*$//'; }
+check "verify.sh は、枠を持つ間のコマンド（dotnet・docker build・dev-app.sh）の、コマンドの部分が 9>&- で終わる" \
+  '[[ -n "$(cmd_part)" && -z "$(cmd_part | grep -v "9>&-$")" ]]'
 
 # 8. 担当の終わりのフック（require-verify.sh）と、フックの時間の上限（#638 のレビュー：待ち＋試験 < フックの上限）
 RV="$src/.claude/hooks/require-verify.sh"

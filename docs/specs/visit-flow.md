@@ -805,6 +805,8 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 
 ### 10.4 代行入力・看護記録・栄養指導の記録・受付なしの記録
 
+> 栄養指導の記録は #538（ADR-0053）で `docs/specs/nutrition-records.md` に決めた（種類 `nutrition_guidance`、時間・形の列と版のトリガー、種類ごとの別の API と操作 `record.nutrition.write`）。細部は同メモを正とする。
+
 - `record_type` と `record_context` の CHECK に値を足す。代行入力は `record_draft` と `record_version` に `entered_by`（入力者）と `instructing_physician`（指示した医師）を足し、5.2 の `finalized_by = author` の CHECK を置き換える（版の表の CHECK の置き換えは所有者の移行で行い、既存の行は条件を満たす）。
 
 ### 10.5 診療行為・病名の送信、医師・診療科の対応
