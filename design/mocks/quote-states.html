@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：O欄への引用（#535）状態ごとの表示</title>
+<link rel="stylesheet" href="quote.css">
+</head>
+<body>
+<!--
+  docs/specs/record-quotations.md 14節の、状態ごとの表示の見本（部品の並べ見本。画面の配置は quote-exam.html）。
+  2列で並べる（1366 幅で1列は約 650px）。1366×768 の O の欄（約 345px）より広いので、止まった行（B）や日付つきの札（D）が
+  O の欄の幅に収まるかは、この見本では確かめていない（実装の後に 14.11 の1で撮って見る）。値・氏名はすべて架空。
+  D の太い枠の札は、開いている受付と別の受付の画面（版・前回まで・H）のもの。同じ受付の X.記録の確定した記録では、日付つきの細い枠（14.2）。
+-->
+<div class="catalog">
+
+  <section>
+    <h2>A　O の欄の引用の行（下書き。QU-1）</h2>
+    <div class="quotes" role="group" aria-label="O欄に引用した値">
+      <div class="qhead"><b>引用した値</b></div>
+      <ol>
+        <li class="qrow"><span class="qv"><span class="n">血圧</span> <span class="num">138/82</span> mmHg</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span></li>
+        <li class="qrow"><span class="qv"><span class="n">体重</span> <span class="num">59.0</span> kg</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag other">前の受付の予診 2026/11/14</span> 10:01 測定　記録 架空 看子</span></li>
+        <li class="qrow"><span class="qv"><span class="n">体重</span> <span class="num">58.6</span> kg</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag other">前の受付の予診 2026/12/12</span> 09:12 測定　記録 架空 看子</span></li>
+        <li class="qrow"><span class="qv"><span class="n">HbA1c（NGSP）</span> <span class="num">7.4</span> %</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag other">検査結果 採取 2026/11/14</span> 架空検査センター</span></li>
+        <li class="qrow"><span class="qv"><span class="n">空腹時血糖</span> <span class="num">141</span> mg/dL</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag other">検査結果 採取 2026/10/17</span> 架空検査センター</span><span class="flags"><span class="qmark">取り込めていない訂正あり</span></span></li>
+        <li class="qrow sending"><span class="qv"><span class="n">脈拍</span> <span class="num">72</span> 回/分</span><span class="acts"></span><span class="src">引用しています…</span></li>
+      </ol>
+    </div>
+    <p class="sub">3行目：同じ日の先の受付の予診も「前の受付の予診」と日付で出す。</p>
+  </section>
+
+  <section>
+    <h2>B　確定で止まったとき（409 quotation-source-changed。QU-4）</h2>
+    <div class="notice error" role="alert"><b>エラー</b><span>確定できませんでした。引用した値のうち 3件の出所が、引用の後に変わりました。印の付いた引用を外すか、今の値で引用し直してから、もう一度確定してください。入力は残っています。</span></div>
+    <div class="quotes" role="group" aria-label="O欄に引用した値" style="margin-top: var(--zero-space-2)">
+      <div class="qhead"><b>引用した値</b><span class="qmark">出所が変わった 3件</span></div>
+      <ol>
+        <li class="qrow stopped"><span class="qv"><span class="n">血圧</span> <span class="num">138/82</span> mmHg</span><span class="acts"><button>今の値で引用し直す</button><button>外す</button></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span><span class="flags"><span class="qmark">引用の後に予診が訂正された</span><span>今の値：<b class="num">136/82</b> mmHg（第2版）</span></span></li>
+        <li class="qrow stopped"><span class="qv"><span class="n">体重</span> <span class="num">58.4</span> kg</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span><span class="flags"><span class="qmark">引用の後に予診が取消された</span></span></li>
+        <li class="qrow stopped"><span class="qwithdrawn-lab"><b>この患者の結果として取り消された検査結果です。</b>別の患者の結果だった可能性があります。この引用を外してください。</span><span class="qv"><span class="n">HbA1c（NGSP）</span> <span class="num">8.3</span> %</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag other">検査結果 採取 2026/11/14</span> 架空検査センター</span></li>
+      </ol>
+    </div>
+    <p class="sub">［今の値で引用し直す］を押した後の知らせ（完了）：「引用し直しました（10:16）：血圧 136/82 mmHg。O欄の文に前の値を書いていないか確かめてください。」</p>
+  </section>
+
+  <section>
+    <h2>C　参照の面「検査結果」の項目の［O欄に引用］（QU-2）</h2>
+    <div class="items">
+      <div class="item">
+        <span class="name">HbA1c（NGSP）</span><span class="val">7.4<span class="u">%</span></span>
+        <div class="line2"><span><span class="k">基準範囲</span> 4.6〜6.2</span><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></div>
+        <div class="hist">これまで：7.6 %（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</div>
+        <div class="qact"><span class="done">引用済み</span></div>
+      </div>
+      <div class="item">
+        <span class="name">空腹時血糖</span><span class="val">132<span class="u">mg/dL</span></span>
+        <div class="line2"><span><span class="k">基準範囲</span> 73〜109</span><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></div>
+        <div class="qact"><button class="quiet">O欄に引用</button></div>
+      </div>
+      <div class="item">
+        <span class="name">クレアチニン</span><span class="val">0.70<span class="u">mg/dL</span></span>
+        <div class="line2"><span><span class="k">基準範囲</span> 0.46〜0.79</span><span class="cmp none">基準範囲内</span><span class="labflag">検査会社の印：なし</span></div>
+        <div class="qact"><span class="done">引用できません（今の値でありません。［読み直す］を押してください）</span></div>
+      </div>
+    </div>
+    <h3>候補を読めないとき・使えないとき（QU-6）</h3>
+    <div class="notice caution" role="status"><b>注意</b><span>引用の候補を読み込めませんでした。［O欄に引用］は使えません。<button class="link">候補を読み直す</button></span></div>
+    <p class="sub" style="margin-top: var(--zero-space-1)">権限がないとき（種類ごと）：「予診の値を引用する権限がありません。」（ボタンの代わりに、まとまりの見出しの下に1行）</p>
+    <p class="sub">候補が上限で切れたとき：「引用の候補が多いため、新しい 200件だけを読みました。」（ボタンがない値の行には「引用できません（候補の上限の外）」）</p>
+  </section>
+
+  <section>
+    <h2>D　確定した記録の引用（版・前回まで・H。開いている受付と別の受付の画面。QU-5）</h2>
+    <div class="finalized">
+      <p><span class="state confirmed">確定</span>　2026/12/12 10:20　架空 一郎</p>
+      <h5>O（診察・検査で分かったこと）</h5>
+      <p>足背動脈 触知良好。下腿浮腫なし。</p>
+      <div class="quotes" role="group" aria-label="O欄に引用した値（4件）">
+        <div class="qhead"><b>引用した値 4件</b><span class="qmark">出所が変わった 3件</span><span class="qmark">出所を確かめられない 1件</span></div>
+        <ol>
+          <li class="qrow"><span class="qv"><span class="n">血圧</span> <span class="num">136/82</span> mmHg</span><span class="acts"><button class="quiet">元の記録を開く</button></span><span class="src"><span class="qtag other">この記録の受付の予診 2026/12/12</span> 10:15 測定　記録 架空 看子</span><span class="flags"><span class="qmark">引用の後に予診が訂正された</span></span></li>
+          <li class="qrow"><span class="qv"><span class="n">脈拍</span> <span class="num">72</span> 回/分</span><span class="acts"><button class="quiet">元の記録を開く</button></span><span class="src"><span class="qtag other">この記録の受付の予診 2026/12/12</span> 10:03 測定　記録 架空 看子</span><span class="flags"><span class="qmark">引用の後に予診が取消された</span></span></li>
+          <li class="qrow"><span class="qwithdrawn-lab"><b>この患者の結果として取り消された検査結果です。</b>別の患者の結果だった可能性があります。記録を直すときは訂正してください。</span><span class="qv"><span class="n">HbA1c（NGSP）</span> <span class="num">7.4</span> %</span><span class="acts"></span><span class="src"><span class="qtag other">検査結果 採取 2026/11/14</span> 架空検査センター</span></li>
+          <li class="qrow"><span class="qv"><span class="n">体重</span> <span class="num">58.4</span> kg</span><span class="acts"><button class="quiet">元の記録を開く</button></span><span class="src"><span class="qtag other">この記録の受付の予診 2026/12/12</span> 10:03 測定　記録 架空 看子</span><span class="flags"><span class="qmark">出所の状態を確かめられませんでした</span></span></li>
+        </ol>
+      </div>
+    </div>
+    <h3>過去の記録（H）の時系列の行</h3>
+    <p>記録　2026/12/12　<span class="state confirmed">確定</span>　架空 一郎　引用 4件　<span class="qmark">出所の確かめが要る引用あり</span>　<button class="quiet">開く</button></p>
+  </section>
+
+  <section class="wide">
+    <h2>E　記録を確定する窓の、O の内容（QU-4。窓の残りは今の窓のまま）</h2>
+    <div class="dialog" role="dialog" aria-modal="false" aria-labelledby="dlg-q" style="position: static; max-width: 760px;">
+      <h2 id="dlg-q">記録を確定する</h2>
+      <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女</div>
+      <p class="ctx">本日 09:55 受付　糖尿病内科　担当 架空 一郎　診療の日時 2026/12/12 09:55</p>
+      <p>確定すると、この内容は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は「診察終了」になります。</p>
+      <div class="dialog-body">
+        <h5>O（診察・検査で分かったこと）</h5>
+        <p class="soap-text">足背動脈 触知良好。下腿浮腫なし。</p>
+        <div class="quotes" role="group" aria-label="O欄に引用した値（4件）">
+          <div class="qhead"><b>引用した値 4件</b></div>
+          <ol>
+            <li class="qrow"><span class="qv"><span class="n">血圧</span> <span class="num">138/82</span> mmHg</span><span class="acts"></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span></li>
+            <li class="qrow"><span class="qv"><span class="n">脈拍</span> <span class="num">72</span> 回/分</span><span class="acts"></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span></li>
+            <li class="qrow"><span class="qv"><span class="n">体重</span> <span class="num">58.4</span> kg</span><span class="acts"></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span></li>
+            <li class="qrow"><span class="qv"><span class="n">HbA1c（NGSP）</span> <span class="num">7.4</span> %</span><span class="acts"></span><span class="src"><span class="qtag other">検査結果 採取 2026/11/14</span> 架空検査センター</span></li>
+          </ol>
+        </div>
+      </div>
+      <div class="acts">
+        <button class="is-focus">やめる</button>
+        <span class="spacer"></span>
+        <button class="heavy">確定する</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="wide">
+    <h2>F　保存で引用を断られたとき（409。QU-3）の知らせ</h2>
+    <div class="notice caution" role="status"><b>注意</b><span>引用できませんでした：血圧 138/82 mmHg（引用の前に予診が訂正されていました）。ほかの入力は保存しました（10:12）。参照の面を読み直したので、今の値を引用してください。</span></div>
+    <div class="notice error" role="alert" style="margin-top: var(--zero-space-2)"><b>エラー</b><span>引用できませんでした：開いている患者の値ではありません。ほかの入力は保存しました（10:12）。帯の患者を確かめ、参照の面を読み直してください。</span></div>
+  </section>
+
+</div>
+</body>
+</html>
