@@ -132,6 +132,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction RecordVoided = Define("record.voided", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordDraftDiscarded = Define("record.draft_discarded", ChainKind.Audit, requiresPatient: true);
 
+    // 栄養指導の記録の既読と取消の確かめ（#538、docs/specs/nutrition-records.md 8節）。患者は記録の患者。対象は版（既読）・記録（取消の確かめ）。本文は入れない。
+    public static readonly AuditAction RecordNutritionReadMarked = Define("record.nutrition_read_marked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction RecordNutritionVoidAcknowledged = Define("record.nutrition_void_acknowledged", ChainKind.Audit, requiresPatient: true);
+
     /// <summary>確定した記録への追記の下書きを作った（#548、docs/specs/record-addenda.md 8節）。患者は元の記録の患者（＝追記の患者）、対象は追記の記録。本文は入れない。</summary>
     public static readonly AuditAction RecordAddendumCreated = Define("record.addendum_created", ChainKind.Audit, requiresPatient: true);
 
@@ -173,6 +177,9 @@ public sealed partial class AuditAction
     public static readonly AuditAction NutritionRequestDraftDiscarded = Define("nutrition_request.draft_discarded", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction NutritionRequestCancelled = Define("nutrition_request.cancelled", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction NutritionRequestAccepted = Define("nutrition_request.accepted", ChainKind.Audit, requiresPatient: true);
+
+    /// <summary>受け付けた後に取消した依頼の取消を、管理栄養士が確かめた（#538、nutrition-records.md 6.8）。患者は依頼の患者、対象は依頼。</summary>
+    public static readonly AuditAction NutritionRequestCancellationAcknowledged = Define("nutrition_request.cancellation_acknowledged", ChainKind.Audit, requiresPatient: true);
 
     // 次回の目安（#539、docs/specs/next-visit-guide.md 8.2節）。患者IDは目安の行（受付から写した値）から取る。メモ・取り除きの理由は入れない。
     public static readonly AuditAction NextVisitGuideRecorded = Define("next_visit_guide.recorded", ChainKind.Audit, requiresPatient: true);

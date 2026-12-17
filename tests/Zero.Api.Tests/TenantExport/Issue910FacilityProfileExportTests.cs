@@ -98,7 +98,7 @@ public sealed class Issue910FacilityProfileExportTests : TenantExportTestBase
         var (target, folder) = await RoundTripAsync(sc.Tenant);
 
         Assert.Equal(before, await ProfileRowsAsync(target.Database, sc.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 1, (int?)ManifestOf(folder)["formatVersion"]);
+        Assert.Equal(PreviousFormatVersion + 2, (int?)ManifestOf(folder)["formatVersion"]); // 届け出た情報は版20で足し、#538（栄養指導の記録）が版21に上げた（#538 の PR で合わせた）
         Assert.Equal(2, RowsOf(folder, ProfileFile).Count);
         Assert.Contains(ManifestOf(folder)["files"]!.AsArray(), f => (string?)f!["path"] == ProfileFile && (string?)f["itemType"] == ProfileTable);
     }
@@ -123,6 +123,7 @@ public sealed class Issue910FacilityProfileExportTests : TenantExportTestBase
     {
         var sc = await SeedAsync();
         var folder = Clone(await ExportOkAsync(sc.Tenant));
+        Issue345FormatVersionTests.MakeVersion20(folder); // 版21（#538）の栄養指導の記録のファイル・項目を先に除く（#538 の PR で足した）
         File.Delete(Path.Combine(folder, ProfileFile));
         RewriteManifest(folder, m =>
         {

@@ -25,6 +25,7 @@ internal static class RecordKinds
     public static readonly IReadOnlyDictionary<string, string> ProfessionByType = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         [RecordCodes.PhysicianSoap] = Physician,
+        [RecordCodes.NutritionGuidance] = Dietitian, // 栄養指導の記録（#538、nutrition-records.md 7.4）
     };
 
     /// <summary>絞り込みに使える職種の符号（まだ記録がない職種も受ける。結果は空になる）。</summary>
@@ -143,7 +144,7 @@ internal static partial class RecordsEndpoints
         var names = await StaffRefsAsync(
             staffDirectory,
             records.Concat(addenda).Select(r => r.Author).Concat(drafts.Select(d => d.Author)).Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }))
-                .Concat(voidings.Select(x => x.VoidedBy)),
+                .Concat(voidings.Select(x => x.VoidedBy)).Concat(records.Where(r => r.NutritionRequestedBy is not null).Select(r => r.NutritionRequestedBy!.Value)),
             ct);
 
         var fromAt = fromDate is { } a ? RecordStore.StartOfServiceDate(a) : (DateTimeOffset?)null;
@@ -229,7 +230,7 @@ internal static partial class RecordsEndpoints
             if (versions.Where(v => v.RecordId == record.Id).MaxBy(v => v.VersionNumber) is { } v && InPeriod(v.ClinicalAt))
             {
                 // 各記録の最新の確定した版だけ。versionNumber が2以上なら画面が「訂正あり（第N版）」を出し、古い版は版の一覧から開く（REQ-302 の3、#422）。
-                rows.Add((v.ClinicalAt, record.Id.Value, new
+                rows.Add((v.ClinicalAt, record.Id.Value, WithNutritionFields(record, v.GuidanceMinutes, v.GuidanceForm, names, new
                 {
                     patientId = record.PatientId.Value,
                     recordId = record.Id.Value,
@@ -251,7 +252,7 @@ internal static partial class RecordsEndpoints
                     rewriteOf,
                     addenda = addendaRows,
                     voidedAddendumCount,
-                }));
+                })));
             }
 
             foreach (var d in drafts.Where(d => d.RecordId == record.Id))
@@ -263,7 +264,7 @@ internal static partial class RecordsEndpoints
                         continue;
                     }
 
-                    rows.Add((d.ClinicalAt, record.Id.Value, new
+                    rows.Add((d.ClinicalAt, record.Id.Value, WithNutritionFields(record, d.GuidanceMinutes, d.GuidanceForm, names, new
                     {
                         patientId = record.PatientId.Value,
                         recordId = record.Id.Value,
@@ -285,7 +286,7 @@ internal static partial class RecordsEndpoints
                         rewriteOf,
                         addenda = new List<object>(),
                         voidedAddendumCount = 0,
-                    }));
+                    })));
                 }
                 else
                 {

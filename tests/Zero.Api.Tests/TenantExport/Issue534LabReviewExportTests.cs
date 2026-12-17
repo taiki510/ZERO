@@ -259,7 +259,7 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
         // 6つのファイルがあり、目録の files に項目の種類つきで載る。形の版は18で足し、今の書き出しは #539（次回の目安）が上げた版19の後、#910（医療機関の届け出た情報）が上げた版20
         // （#539・#910 の PR で合わせた）
         var manifest = ManifestOf(folder);
-        Assert.Equal(20, (int)manifest["formatVersion"]!);
+        Assert.Equal(21, (int)manifest["formatVersion"]!); // #538（栄養指導の記録）で版21
         var listed = manifest["files"]!.AsArray().ToDictionary(f => (string)f!["path"]!, f => (string?)f!["itemType"]);
         foreach (var table in NewTables)
         {

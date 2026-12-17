@@ -19,7 +19,6 @@ public sealed class Issue538NutritionRecordKindsTests : Issue538NutritionRecordT
     private static readonly string[] KindsDecidedIn43 = ["physician_soap", "physician_addendum", "nutrition_guidance"];
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     public async Task NG12_every_record_type_allowed_by_the_database_is_one_whose_handling_is_decided_in_the_kinds_table()
     {
@@ -37,7 +36,6 @@ public sealed class Issue538NutritionRecordKindsTests : Issue538NutritionRecordT
         });
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     [Trait("Req", "REQ-505")]
     public async Task NG12_a_finished_encounter_whose_only_live_record_is_a_nutrition_record_cannot_be_sent_to_billing_shows_all_voided_and_cannot_be_cancelled()
@@ -77,7 +75,6 @@ public sealed class Issue538NutritionRecordKindsTests : Issue538NutritionRecordT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     public async Task NG12_a_live_nutrition_draft_blocks_the_encounter_cancellation_until_it_is_discarded()
     {
@@ -89,7 +86,6 @@ public sealed class Issue538NutritionRecordKindsTests : Issue538NutritionRecordT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     public async Task NG12_nutrition_records_are_not_in_the_physicians_encounter_records_list_and_do_not_move_the_encounter()
     {
@@ -104,7 +100,6 @@ public sealed class Issue538NutritionRecordKindsTests : Issue538NutritionRecordT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     [Trait("Req", "REQ-322")]
     public async Task NG12_a_voided_nutrition_record_is_not_a_rewrite_source_and_a_nutrition_record_cannot_be_the_origin_of_an_addendum()

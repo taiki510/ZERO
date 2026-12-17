@@ -120,7 +120,6 @@ public sealed class Issue538NutritionRecordDatabaseTests : Issue538NutritionReco
     // ---------- 記録の行の CHECK（5.2） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-1")]
     public async Task NG1_a_record_row_refuses_an_unknown_type_request_columns_on_other_types_and_only_one_of_request_and_requester_including_null_pairs()
     {
@@ -139,7 +138,6 @@ public sealed class Issue538NutritionRecordDatabaseTests : Issue538NutritionReco
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-2")]
     public async Task NG1_the_request_columns_checks_hold_for_every_null_combination_in_a_temporary_table_with_the_same_check_expressions()
     {
@@ -187,7 +185,6 @@ public sealed class Issue538NutritionRecordDatabaseTests : Issue538NutritionReco
     // ---------- 時間・形の CHECK と版のトリガー（5.3） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-2")]
     public async Task NG1_minutes_outside_1_to_600_and_unknown_forms_are_refused_on_drafts()
     {
@@ -202,7 +199,6 @@ public sealed class Issue538NutritionRecordDatabaseTests : Issue538NutritionReco
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-2")]
     public async Task NG1_the_version_trigger_requires_minutes_and_form_on_nutrition_versions_and_forbids_them_on_physician_versions()
     {
@@ -228,7 +224,6 @@ public sealed class Issue538NutritionRecordDatabaseTests : Issue538NutritionReco
         """;
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-3")]
     [Trait("Req", "REQ-412-3")]
     public async Task NG1_a_read_row_is_only_for_the_requesting_physician_on_a_requested_record_and_a_finalized_version_of_the_same_record_and_patient()
@@ -251,7 +246,6 @@ public sealed class Issue538NutritionRecordDatabaseTests : Issue538NutritionReco
         """;
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-3")]
     public async Task NG1_a_void_acknowledgement_is_only_for_a_voided_record_and_only_by_the_requesting_physician()
     {
@@ -270,7 +264,6 @@ public sealed class Issue538NutritionRecordDatabaseTests : Issue538NutritionReco
         """;
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     public async Task NG1_a_cancellation_acknowledgement_is_only_for_a_request_cancelled_after_acceptance()
     {
@@ -287,7 +280,6 @@ public sealed class Issue538NutritionRecordDatabaseTests : Issue538NutritionReco
     // ---------- 新しい3つの表は追記だけ・医療機関で分ける ----------
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-027")]
     [InlineData("UPDATE records.nutrition_record_read SET read_at = read_at")]
     [InlineData("DELETE FROM records.nutrition_record_read")]
@@ -327,7 +319,6 @@ public sealed class Issue538NutritionRecordDatabaseTests : Issue538NutritionReco
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-027")]
     [Trait("Hazard", "HZ-011")]
     public async Task NG1_the_new_tables_force_row_level_security_and_another_clinic_sees_none_of_their_rows()

@@ -104,7 +104,9 @@ internal sealed class RecordStore(RecordsDbContext db, IUnitOfWork unitOfWork, I
         var updated = await db.Database.ExecuteSqlAsync($"""
             UPDATE records.record_draft
             SET subjective = {content.Subjective}, objective = {content.Objective}, assessment = {content.Assessment}, plan = {content.Plan},
-                clinical_at = {clinicalAt}, correction_reason = {content.CorrectionReason}, revision = revision + 1, last_drafted_at = now()
+                clinical_at = {clinicalAt}, correction_reason = {content.CorrectionReason},
+                guidance_minutes = {content.GuidanceMinutes}, guidance_form = {content.GuidanceForm},
+                revision = revision + 1, last_drafted_at = now()
             WHERE tenant_id = {tenantId} AND record_id = {draft.RecordId.Value} AND version_number = {draft.VersionNumber}
               AND attempt_number = {draft.AttemptNumber} AND revision = {draft.Revision} AND finalized_version_id IS NULL
             """, ct);
@@ -201,8 +203,10 @@ internal sealed class RecordStore(RecordsDbContext db, IUnitOfWork unitOfWork, I
     }
 }
 
-/// <summary>保存する下書きの中身（入力の検査を通ったもの）。</summary>
-internal sealed record DraftContent(string Subjective, string Objective, string Assessment, string Plan, DateTimeOffset ClinicalAt, string? CorrectionReason = null)
+/// <summary>保存する下書きの中身（入力の検査を通ったもの）。指導の時間・形は栄養指導の記録だけ（医師の記録は常に null。#538）。</summary>
+internal sealed record DraftContent(
+    string Subjective, string Objective, string Assessment, string Plan, DateTimeOffset ClinicalAt, string? CorrectionReason = null,
+    short? GuidanceMinutes = null, string? GuidanceForm = null)
 {
     /// <summary>全部の欄が空（空白だけを含む）か（REQ-303 の1）。</summary>
     public static bool AllBlank(string subjective, string objective, string assessment, string plan) =>

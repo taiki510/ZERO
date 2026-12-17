@@ -21,7 +21,6 @@ public sealed class Issue538NutritionReadMarksTests : Issue538NutritionRecordTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-3")]
     [Trait("Req", "REQ-412-3")]
     [Trait("Case", "CASE-01-R8")]
@@ -76,7 +75,6 @@ public sealed class Issue538NutritionReadMarksTests : Issue538NutritionRecordTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-3")]
     public async Task NG8_a_record_voided_after_reading_is_voided_unacknowledged_until_acknowledged_and_one_voided_before_reading_never_appears()
     {
@@ -111,7 +109,6 @@ public sealed class Issue538NutritionReadMarksTests : Issue538NutritionRecordTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-3")]
     [Trait("Req", "REQ-701")]
     public async Task NG8_a_physician_who_did_not_request_cannot_mark_read_or_acknowledge_and_no_row_is_added()
@@ -139,7 +136,6 @@ public sealed class Issue538NutritionReadMarksTests : Issue538NutritionRecordTes
     /// 設計メモ 11.1 の「わざと壊す確かめ」の「依頼の受付の患者から引く」誤りは、この試験では見分けられない（PR 本文に書いた）。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-3")]
     [Trait("Hazard", "HZ-010")]
     public async Task NG8_HZ010_every_unread_row_carries_the_number_name_birth_date_and_sex_of_its_own_records_patient_after_a_correction()

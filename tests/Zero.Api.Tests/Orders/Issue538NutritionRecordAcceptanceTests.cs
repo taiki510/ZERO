@@ -15,7 +15,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     // ---------- NG-2：依頼に結び付けて記録を書いて確定する（REQ-306 の1〜3、CASE-01-R8） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-1")]
     [Trait("Req", "REQ-306-2")]
     [Trait("Req", "REQ-306-3")]
@@ -74,7 +73,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-3")]
     public async Task NG2_finalizing_a_nutrition_record_on_an_examination_finished_encounter_leaves_the_encounter_status_as_it_is()
     {
@@ -93,7 +91,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     // ---------- NG-3：依頼なしの記録（REQ-306 の1） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-1")]
     public async Task NG3_a_record_without_a_request_can_be_finalized_shows_null_request_everywhere_is_nobodys_unread_and_cannot_be_marked_read()
     {
@@ -128,7 +125,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     // ---------- NG-4：職種と記録の種類（REQ-701） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     public async Task NG4_a_dietitian_cannot_create_save_finalize_correct_void_or_discard_a_physician_soap_and_each_refusal_is_recorded()
     {
@@ -174,7 +170,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     public async Task NG4_physicians_nurses_clerks_and_admins_cannot_call_the_nutrition_record_write_apis()
     {
@@ -204,7 +199,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     public async Task NG4_a_physician_record_id_on_the_nutrition_api_and_a_nutrition_record_id_on_the_physician_api_are_404_with_the_same_body_as_a_missing_id()
     {
@@ -237,7 +231,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     public async Task NG4_physicians_and_nurses_can_read_nutrition_records_by_encounter_history_and_versions_and_clerks_cannot()
     {
@@ -264,7 +257,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     // ---------- NG-5：患者の照合（共通の【患者の照合】） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     [Trait("Hazard", "HZ-006")]
     [Trait("Hazard", "HZ-007")]
@@ -288,7 +280,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     [Trait("Hazard", "HZ-006")]
     public async Task NG5_save_finalize_correct_void_discard_read_and_void_ack_with_another_patient_or_encounter_are_409_and_write_nothing()
@@ -318,7 +309,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     [Trait("Req", "NFR-020")]
     public async Task NG5_another_clinics_request_id_is_404_request_not_found_with_the_same_body_as_a_missing_id()
@@ -346,7 +336,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     /// P1' の依頼の ID・目的・注意点は応答の本文のどこにもない。取消した・受け付けていない・下書きだけの依頼は返らない。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     [Trait("Hazard", "HZ-010")]
     public async Task NG5_HZ010_linkable_requests_of_P1_return_only_P1s_accepted_uncancelled_requests_and_nothing_of_P1prime()
@@ -373,7 +362,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     // ---------- NG-6：依頼の状態（取消・受け付け・確定・診療日）と複数の記録 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     public async Task NG6_cancelled_unaccepted_draft_only_and_later_requests_are_409_and_write_nothing()
     {
@@ -397,7 +385,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     [Trait("Req", "REQ-306-1")]
     public async Task NG6_a_dietitian_other_than_the_one_who_accepted_can_link_and_a_request_can_have_a_second_record()
@@ -417,7 +404,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     // ---------- NG-10：訂正・取消・破棄・版（#422 の形） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-321")]
     [Trait("Req", "REQ-323")]
     [Trait("Req", "REQ-324")]
@@ -461,7 +447,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-321")]
     [Trait("Req", "REQ-323")]
     [Trait("Hazard", "HZ-108")]
@@ -499,7 +484,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     // ---------- NG-11：ソフトが中身を作らない（REQ-306 の5、CASE-01-S4） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-5")]
     [Trait("Case", "CASE-01-S4")]
     public async Task NG11_S4_a_new_draft_is_empty_with_no_minutes_or_form_and_nothing_of_the_request_is_copied_into_it()
@@ -524,7 +508,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-306-2")]
     [Trait("Req", "REQ-306-5")]
     public async Task NG11_unknown_fields_out_of_range_minutes_unknown_forms_and_a_finalize_without_minutes_or_form_are_refused()
@@ -568,7 +551,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     // ---------- NG-13：時系列（REQ-302、場面8） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-302")]
     [Trait("Case", "CASE-01")]
     public async Task NG13_history_shows_nutrition_records_as_dietitian_profession_filters_by_it_and_shows_voided_ones_only_with_includeVoided()
@@ -604,7 +586,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     // ---------- NG-16：冪等キー ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     public async Task NG16_the_same_request_id_for_another_encounter_or_another_request_is_409_reused_and_the_same_body_returns_the_same_record()
     {
@@ -635,7 +616,6 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     public async Task NG16_read_void_ack_and_cancellation_ack_with_a_reused_request_id_for_another_target_are_409_and_the_same_body_is_200()
     {

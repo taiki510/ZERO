@@ -2130,3 +2130,24 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **古い版**：版19以下の書き出しには医療機関の情報のファイルがなく、0件として読む（医療機関の情報なしとして取り込む。処方箋を刷る前に管理者が記録する）。版19以下を名乗りながらこのファイルを持つ書き出しは、知らない項目の種類として拒む。
 
 **試験**：`Issue910FacilityProfileExportTests`（往復で行が変わらない・形の版が1つ上がる・全列が書き出される、版19として医療機関の情報なしで取り込める、版19を名乗って新しいファイルを持つと拒む、版のつながりが切れていると拒む、記録した職員が管理者でないと拒む、API が拒む値（都道府県番号・医療機関コード・電話・名称の制御文字と書式の文字・空の所在地）を取り込みでも拒む）。目録の振り分けは `TenantExportTableCoverageTests`、形の版は `Issue345FormatVersionTests`（`MakeVersion19`）などの版の数の試験。
+
+## 23. 栄養指導の記録を範囲に足す（#538。`nutrition-records.md` 10節）
+
+形の版21。範囲に足したもの：`records/clinical_record.ndjson` の `nutritionRequestId`・`nutritionRequestedBy`、`records/record_draft.ndjson`・`records/record_version.ndjson` の `guidanceMinutes`・`guidanceForm`、`records/nutrition_record_read.ndjson`（`recordId`・`versionId`・`versionNumber`・`patientId`・`readBy`・`readAt`・`readRequestId`）、`records/nutrition_record_void_ack.ndjson`（`recordId`・`patientId`・`ackedBy`・`ackedAt`・`ackRequestId`）、`orders/nutrition_request_cancellation_ack.ndjson`（`nutritionRequestId`・`patientId`・`ackedBy`・`ackedAt`・`ackRequestId`）。
+
+取り込みで確かめること（規則の符号）：
+
+| 確かめること | 確かめる側 | 規則の符号 |
+| --- | --- | --- |
+| 依頼の2列は栄養指導の記録だけで、そろって有るか無いか。時間は1〜600、形は `individual`・`group`。栄養指導でない下書き・版に時間・形がなく、栄養指導の版にはある | Records | `value.invalid`・`value.out_of_range`・`value.required` |
+| 作成・保存・確定・取消・破棄の時点の職種は、栄養指導の記録なら `record.nutrition.write`（医師の記録は今のまま `record.physician.write`）。確定した版と下書きの時間・形が同じ | Records | `role.not_held_at_time`・`records.version_differs_from_draft` |
+| 既読・取消の確かめの職員は記録の依頼した医師。既読は同じ記録・同じ患者の確定した版を指し、確定の後。取消の確かめは取消した記録で、その医師の既読があり、取消の後 | Records | `records.nutrition_read_not_requester`・`records.nutrition_void_ack_without_read`・`records.time_out_of_order`・`reference.missing`・`reference.patient_mismatch` |
+| 記録の依頼が書き出しの中にあり、依頼の患者が記録の患者と同じ、依頼の作成者が依頼した医師と同じ、記録の作成の時点で受け付けてある、依頼の受付の診療日が記録の受付の診療日以前（Orders の取り込みが、Records の公開の読み `IPortableNutritionRecordLinks` で照らす） | Orders | `orders.nutrition_record_request_missing`・`orders.nutrition_record_request_patient_mismatch`・`orders.nutrition_record_requester_mismatch`・`orders.nutrition_record_before_acceptance`・`orders.nutrition_record_before_request` |
+| 取消した依頼に生きている栄養指導の記録がない | Orders | `orders.nutrition_request_cancelled_with_live_record` |
+| 取消の確かめは受け付けてから取消した依頼だけで、取消・受け付けの後。確かめた職員は時点で `record.nutrition.write` | Orders | `reference.missing`・`orders.time_out_of_order`・`role.not_held_at_time` |
+
+入れる順：Records の中は、記録 → 版 → 既読 → 下書き・破棄 → 取消 → 取消の確かめ。Orders の中は、依頼 → 版 → 下書き → 受け付け → 取消 → 取消の確かめ。Records は Orders より前に入る（記録の結び付きは、Records の取り込みが入れた行を Orders の取り込みが読んで照らす）。記録のモジュールの外の値で拒む理由は、記録のファイル（`records/clinical_record.ndjson`）と規則の符号だけで示し、行の番号と値は出さない。
+
+**古い版**：版20以下の書き出しには栄養指導の記録がない（種類がなかった）ので、知らせは出さない。版20以下を名乗りながら新しいファイルを持つ書き出しは、知らない項目の種類として拒む（20.6 と同じ）。
+
+**試験**：往復の目録と項目（`TenantExportRoundTripTests`）、表の振り分け（`TenantExportTableCoverageTests`）。細工した書き出しを拒む試験（`nutrition-records.md` 11.1 の NG-14）は受入テストにまだなく、テスト担当に頼む。

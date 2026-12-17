@@ -80,6 +80,7 @@ public static class OrdersModule
         "orders.lab_result_import_rejection_report", "orders.lab_result_blocked_correction_ack", // 検査結果の確認（#534、lab-results-review.md 5節）
         "orders.nutrition_request", "orders.nutrition_request_version", "orders.nutrition_request_cancellation",
         "orders.nutrition_request_acceptance", // 栄養指導の依頼（#537、lab-orders-and-nutrition-requests.md 5.1節）
+        "orders.nutrition_request_cancellation_ack", // 受け付けた後に取消した依頼の取消の確かめ（#538、nutrition-records.md 5.5）
         "orders.next_visit_guide", "orders.next_visit_guide_version", // 次回の目安（#539、next-visit-guide.md 5.1節）
         "orders.setting_change", // Orders の設定の変更の記録（#534 の移行が作る。#539 の設定も使う。care.setting_change と同じ形）
     ];
@@ -121,6 +122,7 @@ public static class OrdersModule
         // 記録の確定の口は上の OrderDraftsOfEncounter がまとめて返す。
         services.AddScoped<NutritionRequestStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NutritionRequestStore>());
+        services.AddScoped<INutritionRequestLinks, NutritionRequestLinks>(); // 栄養指導の記録の結び付け（#538、nutrition-records.md 4.2）
         // 次回の目安（#539、docs/specs/next-visit-guide.md）：受付の取消の口（今の版が「記録」の目安がある。6.4節）。受付一覧の要約は上の OrderStatesOfEncounter がまとめて返す。
         services.AddScoped<NextVisitGuideStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NextVisitGuideStore>());

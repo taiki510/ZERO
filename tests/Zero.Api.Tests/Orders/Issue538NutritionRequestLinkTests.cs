@@ -13,7 +13,6 @@ public sealed class Issue538NutritionRequestLinkTests : Issue538NutritionRecordT
     // ---------- NG-7：生きている記録が結び付いた依頼は取消せない ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     public async Task NG7_a_request_with_a_live_draft_or_finalized_record_cannot_be_cancelled_and_can_after_discard_and_void()
     {
@@ -61,7 +60,6 @@ public sealed class Issue538NutritionRequestLinkTests : Issue538NutritionRecordT
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     [InlineData(0)]
     [InlineData(1)]
@@ -116,7 +114,6 @@ public sealed class Issue538NutritionRequestLinkTests : Issue538NutritionRecordT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     public async Task NG7_two_creations_that_lock_the_same_two_encounters_in_opposite_path_order_both_succeed_without_a_deadlock()
     {
@@ -144,7 +141,6 @@ public sealed class Issue538NutritionRequestLinkTests : Issue538NutritionRecordT
     // ---------- NG-9：管理栄養士の一覧の閉じ方（6.8） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     [Trait("Req", "REQ-412-2")]
     public async Task NG9_an_accepted_request_without_a_finalized_record_stays_on_later_days_shows_drafting_and_leaves_after_a_finalized_record()
@@ -177,7 +173,6 @@ public sealed class Issue538NutritionRequestLinkTests : Issue538NutritionRecordT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "M3-09")]
     public async Task NG9_a_request_cancelled_after_acceptance_stays_as_cancelled_on_later_days_until_a_dietitian_acknowledges_it()
     {

@@ -38,6 +38,10 @@ internal sealed partial class OrdersPortableSection
     internal static readonly PortableItemType NutritionAcceptance = new("orders.nutrition_request_acceptance", "orders/nutrition_request_acceptance.ndjson",
         ["nutritionRequestId", "patientId", "acceptedVersionId", "acceptedBy", "acceptedAt", "acceptRequestId"], SinceFormatVersion: NutritionSince);
 
+    /// <summary>受け付けた後に取消した依頼の、管理栄養士の取消の確かめ（#538、nutrition-records.md 5.5・10節）。</summary>
+    internal static readonly PortableItemType NutritionCancellationAck = new("orders.nutrition_request_cancellation_ack", "orders/nutrition_request_cancellation_ack.ndjson",
+        ["nutritionRequestId", "patientId", "ackedBy", "ackedAt", "ackRequestId"], SinceFormatVersion: Zero.Modules.Records.RecordsPortability.NutritionSinceFormatVersion);
+
     /// <summary>自由記述の欄の上限（lab-orders-and-nutrition-requests.md 6.7。入口と同じ）。</summary>
     private const int NutritionTextMax = 1000;
 
@@ -68,6 +72,10 @@ internal sealed partial class OrdersPortableSection
         await Write(writer, NutritionAcceptance, """
             SELECT nutrition_request_id, patient_id, accepted_version_id, accepted_by, accepted_at, accept_request_id
             FROM orders.nutrition_request_acceptance WHERE tenant_id = @tenant ORDER BY nutrition_request_id
+            """, cancellationToken);
+        await Write(writer, NutritionCancellationAck, """
+            SELECT nutrition_request_id, patient_id, acked_by, acked_at, ack_request_id
+            FROM orders.nutrition_request_cancellation_ack WHERE tenant_id = @tenant ORDER BY nutrition_request_id
             """, cancellationToken);
     }
 
@@ -264,8 +272,25 @@ internal sealed partial class OrdersPortableSection
             }
         }
 
+        // 取消の確かめ（#538、nutrition-records.md 5.5・10節）：受け付けてから取消した依頼だけ。行の患者は依頼の患者。
+        var cancellationAcks = new Dictionary<NutritionRequestId, PortableRow>();
+        foreach (var row in reader.Rows(NutritionCancellationAck))
+        {
+            var request = RequestOf(row);
+            if (!cancellations.ContainsKey(request.Id) || !acceptances.ContainsKey(request.Id))
+            {
+                throw row.Violation("nutritionRequestId", "reference.missing");
+            }
+
+            if (!cancellationAcks.TryAdd(request.Id, row))
+            {
+                throw row.Violation("nutritionRequestId", "value.duplicate");
+            }
+        }
+
         if (requestList.Count == 0)
         {
+            await CheckNutritionRecordLinksAsync(requests, acceptances, cancellations, cancellationToken);
             return;
         }
 
@@ -309,6 +334,12 @@ internal sealed partial class OrdersPortableSection
         foreach (var acceptance in acceptances.Values)
         {
             Staff(acceptance.Row, "acceptedBy", acceptance.AcceptedBy, acceptance.AcceptedAt, Operation.NutritionRecordWrite);
+        }
+
+        // 取消の確かめも管理栄養士の操作（record.nutrition.write。nutrition-records.md 10節の「時点の職種」）。
+        foreach (var row in cancellationAcks.Values)
+        {
+            Staff(row, "ackedBy", row.Id<StaffId>("ackedBy"), row.Timestamp("ackedAt"), Operation.NutritionRecordWrite);
         }
 
         var staffResults = await staffCheck.CheckAsync(staffUses.Select(u => u.Use).ToList(), cancellationToken);
@@ -370,6 +401,11 @@ internal sealed partial class OrdersPortableSection
         foreach (var acceptance in acceptances.Values)
         {
             StaffExists(acceptance.Row, "acceptedBy");
+        }
+
+        foreach (var row in cancellationAcks.Values)
+        {
+            StaffExists(row, "ackedBy");
         }
 
         // ---- 時点の職種（同じ順。行の中では上で足した項目の順） ----
@@ -497,6 +533,19 @@ internal sealed partial class OrdersPortableSection
             throw draft.Row.Violation("discardedAt", TimeOutOfOrderRule);
         }
 
+        // 取消の確かめは、取消と受け付けの後。
+        foreach (var (requestId, row) in cancellationAcks)
+        {
+            var ackedAt = row.Timestamp("ackedAt");
+            if (ackedAt < cancellations[requestId].CancelledAt || ackedAt < acceptances[requestId].AcceptedAt)
+            {
+                throw row.Violation("ackedAt", TimeOutOfOrderRule);
+            }
+        }
+
+        // 栄養指導の記録との結び付き（#538、nutrition-records.md 10節の (A)(O)）。Records の取り込みが入れた記録を、公開の読みで照らす。
+        await CheckNutritionRecordLinksAsync(requests, acceptances, cancellations, cancellationToken);
+
         // ---- 入れる：依頼ごとに、依頼 → 版（番号の順）→ 下書き（最後の状態の行をそのまま。版を指すので版の後）→ 受け付け → 取消 ----
         foreach (var request in requestList)
         {
@@ -548,6 +597,69 @@ internal sealed partial class OrdersPortableSection
                     """, cancellationToken, ("request", request.Id.Value), ("patient", request.Patient.Value), ("author", cancellation.Author.Value),
                     ("version", cancellation.Version.Value), ("number", cancellation.VersionNumber), ("cause", cancellation.Cause), ("reason", cancellation.Reason),
                     ("by", cancellation.CancelledBy.Value), ("at", cancellation.CancelledAt), ("cancel", cancellation.RequestId));
+            }
+
+            if (cancellationAcks.TryGetValue(request.Id, out var ack))
+            {
+                await Exec("""
+                    INSERT INTO orders.nutrition_request_cancellation_ack (tenant_id, nutrition_request_id, patient_id, acked_by, acked_at, ack_request_id)
+                    VALUES (@tenant, @request, @patient, @by, @at, @ack)
+                    """, cancellationToken, ("request", request.Id.Value), ("patient", request.Patient.Value), ("by", ack.Uuid("ackedBy")),
+                    ("at", ack.Timestamp("ackedAt")), ("ack", ack.Uuid("ackRequestId")));
+            }
+        }
+    }
+
+    /// <summary>
+    /// 栄養指導の記録と依頼の結び付き（nutrition-records.md 10節の (A)(O)）：記録の依頼は書き出しの中にあり、依頼の患者は記録の患者と同じ、依頼の作成者は
+    /// 記録の依頼した医師と同じ、記録の作成の時点で依頼を受け付けてあり、依頼の受付の診療日は記録の受付の診療日以前。取消した依頼に生きている記録はない。
+    /// 記録の行は Records のファイルにあるので、拒む理由はその ID を出さずに、記録のファイルと規則の符号で示す（20.8）。
+    /// </summary>
+    private async Task CheckNutritionRecordLinksAsync(
+        IReadOnlyDictionary<NutritionRequestId, NrRequestIn> requests, IReadOnlyDictionary<NutritionRequestId, NrAcceptanceIn> acceptances,
+        IReadOnlyDictionary<NutritionRequestId, NrCancellationIn> cancellations, CancellationToken cancellationToken)
+    {
+        var links = await nutritionRecordLinks.ListAsync(cancellationToken);
+        if (links.Count == 0)
+        {
+            return;
+        }
+
+        static PortableImportException Refuse(string rule) => new("records/clinical_record.ndjson", null, "nutritionRequestId", rule);
+        var encounterFacts = await encounterCheck.GetAsync(
+            links.Select(l => l.Encounter).Concat(requests.Values.Select(r => r.Encounter)).Distinct().ToList(), cancellationToken);
+        foreach (var link in links)
+        {
+            var id = NutritionRequestId.From(link.Request.Value);
+            if (!requests.TryGetValue(id, out var request))
+            {
+                throw Refuse("orders.nutrition_record_request_missing");
+            }
+
+            if (request.Patient != link.Patient)
+            {
+                throw Refuse("orders.nutrition_record_request_patient_mismatch");
+            }
+
+            if (request.Author != link.RequestedBy)
+            {
+                throw Refuse("orders.nutrition_record_requester_mismatch");
+            }
+
+            if (!acceptances.TryGetValue(id, out var acceptance) || new DateTimeOffset(acceptance.AcceptedAt, TimeSpan.Zero) > link.CreatedAt)
+            {
+                throw Refuse("orders.nutrition_record_before_acceptance");
+            }
+
+            if (!encounterFacts.TryGetValue(request.Encounter, out var requestEncounter) || !encounterFacts.TryGetValue(link.Encounter, out var recordEncounter)
+                || requestEncounter.ServiceDate > recordEncounter.ServiceDate)
+            {
+                throw Refuse("orders.nutrition_record_before_request");
+            }
+
+            if (link.Live && cancellations.ContainsKey(id))
+            {
+                throw request.Row.Violation("id", "orders.nutrition_request_cancelled_with_live_record");
             }
         }
     }

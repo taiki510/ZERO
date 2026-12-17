@@ -18,10 +18,17 @@ public static class RecordsPortability
     /// <summary>記録の追記の3列（addendumOfRecordId・addendumOfVersionId・addendumOfVersionNumber）を足した形の版（#548、record-addenda.md 10節。版14は #530 が使ったので、その次）。</summary>
     public const int AddendumSinceFormatVersion = 15;
 
+    /// <summary>
+    /// 栄養指導の記録（記録の依頼の2列、下書き・版の時間・形の2列、既読・取消の確かめの2表）を足した形の版（#538、nutrition-records.md 10節）。
+    /// 実装の時点の main の版20（#910）の次。古い版には栄養指導の記録がない（種類がなかった）ので、知らせは要らない。
+    /// </summary>
+    public const int NutritionSinceFormatVersion = 21;
+
     /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)
     {
         services.AddScoped<ITenantPortableSection, RecordsPortableSection>();
+        services.AddScoped<IPortableNutritionRecordLinks, PortableNutritionRecordLinks>(); // 依頼の側（Orders）の取り込みが確かめる（nutrition-records.md 10節の (A)）
         return services;
     }
 }
@@ -38,26 +45,35 @@ internal sealed partial class RecordsPortableSection(
     internal static readonly PortableItemType Record = new("records.clinical_record", "records/clinical_record.ndjson",
         [
             "id", "patientId", "recordContext", "encounterId", "recordType", "author", "createdAt", "createRequestId", "rewriteOfRecordId", "rewriteOfPatientId",
-            "addendumOfRecordId", "addendumOfVersionId", "addendumOfVersionNumber",
+            "addendumOfRecordId", "addendumOfVersionId", "addendumOfVersionNumber", "nutritionRequestId", "nutritionRequestedBy",
         ],
         FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["addendumOfRecordId"] = RecordsPortability.AddendumSinceFormatVersion,
             ["addendumOfVersionId"] = RecordsPortability.AddendumSinceFormatVersion,
             ["addendumOfVersionNumber"] = RecordsPortability.AddendumSinceFormatVersion,
+            ["nutritionRequestId"] = RecordsPortability.NutritionSinceFormatVersion,
+            ["nutritionRequestedBy"] = RecordsPortability.NutritionSinceFormatVersion,
         });
+
+    private static readonly Dictionary<string, int> GuidanceFieldsSince = new(StringComparer.Ordinal)
+    {
+        ["guidanceMinutes"] = RecordsPortability.NutritionSinceFormatVersion,
+        ["guidanceForm"] = RecordsPortability.NutritionSinceFormatVersion,
+    };
 
     internal static readonly PortableItemType Draft = new("records.record_draft", "records/record_draft.ndjson",
     [
         "recordId", "versionNumber", "attemptNumber", "previousAttemptNumber", "patientId", "author", "subjective", "objective", "assessment", "plan", "clinicalAt",
-        "revision", "lastDraftedAt", "finalizedVersionId", "baseVersionId", "baseVersionNumber", "correctionReason", "createRequestId",
-    ]);
+        "revision", "lastDraftedAt", "finalizedVersionId", "baseVersionId", "baseVersionNumber", "correctionReason", "createRequestId", "guidanceMinutes", "guidanceForm",
+    ], FieldsSinceFormatVersion: GuidanceFieldsSince);
 
     internal static readonly PortableItemType Version = new("records.record_version", "records/record_version.ndjson",
     [
         "id", "recordId", "patientId", "versionNumber", "supersedesVersionId", "supersedesVersionNumber", "correctionReason", "subjective", "objective", "assessment",
         "plan", "clinicalAt", "lastDraftedAt", "author", "finalizedAt", "finalizedBy", "patientDemographicsVersion", "finalizedFromRevision", "finalizeRequestId",
-    ]);
+        "guidanceMinutes", "guidanceForm",
+    ], FieldsSinceFormatVersion: GuidanceFieldsSince);
 
     // 取消と下書きの破棄（#422、record-corrections.md 13節）。取消の行を書き出さないと、取り込んだ先で取消した記録が生きた記録として戻る。
     internal static readonly PortableItemType Voiding = new("records.record_voiding", "records/record_voiding.ndjson",
@@ -71,23 +87,27 @@ internal sealed partial class RecordsPortableSection(
     public string Section => "records";
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
-        [Record, Draft, Version, Voiding, Discard, MeasurementItem, MeasurementItemChange, Preinterview, PreinterviewVersion, PreinterviewMeasurement, PreinterviewVoiding];
+        [
+            Record, Draft, Version, Voiding, Discard, MeasurementItem, MeasurementItemChange, Preinterview, PreinterviewVersion, PreinterviewMeasurement, PreinterviewVoiding,
+            NutritionRead, NutritionVoidAck,
+        ];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
     {
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Record, """
             SELECT id, patient_id, record_context, encounter_id, record_type, author, created_at, create_request_id, rewrite_of_record_id, rewrite_of_patient_id,
-                   addendum_of_record_id, addendum_of_version_id, addendum_of_version_number
+                   addendum_of_record_id, addendum_of_version_id, addendum_of_version_number, nutrition_request_id, nutrition_requested_by
             FROM records.clinical_record WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Draft, """
             SELECT record_id, version_number, attempt_number, previous_attempt_number, patient_id, author, subjective, objective, assessment, plan, clinical_at,
-                   revision, last_drafted_at, finalized_version_id, base_version_id, base_version_number, correction_reason, create_request_id
+                   revision, last_drafted_at, finalized_version_id, base_version_id, base_version_number, correction_reason, create_request_id, guidance_minutes, guidance_form
             FROM records.record_draft WHERE tenant_id = @tenant ORDER BY record_id, version_number, attempt_number
             """, cancellationToken);
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Version, """
             SELECT id, record_id, patient_id, version_number, supersedes_version_id, supersedes_version_number, correction_reason, subjective, objective, assessment,
-                   plan, clinical_at, last_drafted_at, author, finalized_at, finalized_by, patient_demographics_version, finalized_from_revision, finalize_request_id
+                   plan, clinical_at, last_drafted_at, author, finalized_at, finalized_by, patient_demographics_version, finalized_from_revision, finalize_request_id,
+                   guidance_minutes, guidance_form
             FROM records.record_version WHERE tenant_id = @tenant ORDER BY record_id, version_number
             """, cancellationToken);
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Voiding, """
@@ -99,6 +119,7 @@ internal sealed partial class RecordsPortableSection(
             FROM records.record_draft_discard WHERE tenant_id = @tenant ORDER BY record_id, version_number, attempt_number
             """, cancellationToken);
         await ExportPreinterviewsAsync(writer, cancellationToken);
+        await ExportNutritionAsync(writer, cancellationToken);
     }
 
     /// <summary>
@@ -203,7 +224,7 @@ internal sealed partial class RecordsPortableSection(
                 throw row.Violation("id", "value.duplicate");
             }
 
-            staffUses.Add((row, "author", new PortableStaffUse(author, At(row.Timestamp("createdAt")), Operation.PhysicianRecordWrite)));
+            staffUses.Add((row, "author", new PortableStaffUse(author, At(row.Timestamp("createdAt")), WriteOperationOf(row))));
         }
 
         var facts = await encounterCheck.GetAsync(records.Values.Where(r => r.Encounter is not null).Select(r => r.Encounter!.Value).ToList(), cancellationToken);
@@ -240,8 +261,8 @@ internal sealed partial class RecordsPortableSection(
             var author = row.Id<StaffId>("author");
             var finalizedBy = row.Id<StaffId>("finalizedBy");
             versions.Add((row, row.Id<RecordVersionId>("id"), record, row.Number32("versionNumber"), author, finalizedBy, finalizedAt));
-            staffUses.Add((row, "finalizedBy", new PortableStaffUse(finalizedBy, At(finalizedAt), Operation.PhysicianRecordWrite)));
-            staffUses.Add((row, "author", new PortableStaffUse(author, At(finalizedAt), Operation.PhysicianRecordWrite)));
+            staffUses.Add((row, "finalizedBy", new PortableStaffUse(finalizedBy, At(finalizedAt), WriteOperationOf(records[record].Row))));
+            staffUses.Add((row, "author", new PortableStaffUse(author, At(finalizedAt), WriteOperationOf(records[record].Row))));
         }
 
         // 確定した時点の患者の基本情報の版：その患者の版で（別の患者の版でない）、確定の時点以前に記録されたもの（3.3節の (A)、ADR-0022）。
@@ -267,7 +288,7 @@ internal sealed partial class RecordsPortableSection(
 
             var author = row.Id<StaffId>("author");
             drafts.Add((row, record, row.Number32("versionNumber"), author, row.NullableId<RecordVersionId>("finalizedVersionId")));
-            staffUses.Add((row, "author", new PortableStaffUse(author, At(row.Timestamp("lastDraftedAt")), Operation.PhysicianRecordWrite)));
+            staffUses.Add((row, "author", new PortableStaffUse(author, At(row.Timestamp("lastDraftedAt")), WriteOperationOf(records[record].Row))));
         }
 
         // 取消・破棄（#422、13節）：時点の職種は医師、取消・破棄した職員は書き手（DB の CHECK も守る）。
@@ -280,7 +301,7 @@ internal sealed partial class RecordsPortableSection(
                 throw row.Violation("recordId", "value.duplicate");
             }
 
-            staffUses.Add((row, "voidedBy", new PortableStaffUse(row.Id<StaffId>("voidedBy"), At(row.Timestamp("voidedAt")), Operation.PhysicianRecordWrite)));
+            staffUses.Add((row, "voidedBy", new PortableStaffUse(row.Id<StaffId>("voidedBy"), At(row.Timestamp("voidedAt")), WriteOperationOf(records[record].Row))));
         }
 
         var discards = new List<(PortableRow Row, RecordId Record, int Number, int Attempt)>();
@@ -288,8 +309,13 @@ internal sealed partial class RecordsPortableSection(
         {
             var record = RequireRecord(row, records);
             discards.Add((row, record, row.Number32("versionNumber"), row.Number32("attemptNumber")));
-            staffUses.Add((row, "discardedBy", new PortableStaffUse(row.Id<StaffId>("discardedBy"), At(row.Timestamp("discardedAt")), Operation.PhysicianRecordWrite)));
+            staffUses.Add((row, "discardedBy", new PortableStaffUse(row.Id<StaffId>("discardedBy"), At(row.Timestamp("discardedAt")), WriteOperationOf(records[record].Row))));
         }
+
+        // 栄養指導の記録（#538、nutrition-records.md 10節）：時間・形・依頼の列の (V)、既読・取消の確かめの (O)。
+        CheckNutritionColumns(records.ToDictionary(r => r.Key, r => r.Value.Row), versions.Select(v => (v.Row, v.Record)), drafts.Select(d => (d.Row, d.Record)));
+        var nutrition = ReadNutritionRows(reader, records.ToDictionary(r => r.Key, r => r.Value.Row),
+            versions.ToDictionary(v => v.Id, v => (v.Row, v.Record, v.Number, v.FinalizedAt)), voidings);
 
         // 取り消した受付には生きている記録がない（visit-flow.md 6.1・6.3節、record-corrections.md 6.6：記録がすべて取消・破棄された受付は取り消せる）。
         foreach (var (id, r) in records)
@@ -324,7 +350,8 @@ internal sealed partial class RecordsPortableSection(
                 // 確定した版は、その下書きの内容・版の番号・revision をそのまま写したもの（RecordsEndpoints の確定）。
                 if (!versionById.TryGetValue(finalized, out var version) || version.Record != draft.Record || version.Number != draft.Number
                     || version.Row.Number32("finalizedFromRevision") != draft.Row.Number32("revision")
-                    || Content.Any(f => version.Row.NullableText(f) != draft.Row.NullableText(f)))
+                    || Content.Any(f => version.Row.NullableText(f) != draft.Row.NullableText(f))
+                    || GuidanceMinutesOf(version.Row) != GuidanceMinutesOf(draft.Row) || GuidanceFormOf(version.Row) != GuidanceFormOf(draft.Row))
                 {
                     throw draft.Row.Violation("finalizedVersionId", "records.version_differs_from_draft");
                 }
@@ -390,14 +417,15 @@ internal sealed partial class RecordsPortableSection(
             await Exec("""
                 INSERT INTO records.clinical_record
                   (id, tenant_id, patient_id, record_context, encounter_id, record_type, author, created_at, create_request_id, rewrite_of_record_id, rewrite_of_patient_id,
-                   addendum_of_record_id, addendum_of_version_id, addendum_of_version_number)
+                   addendum_of_record_id, addendum_of_version_id, addendum_of_version_number, nutrition_request_id, nutrition_requested_by)
                 VALUES (@id, @tenant, @patient, @context, @encounter, @type, @author, @at, @request, @rewriteOf, @rewriteOfPatient, @addendumOf, @addendumOfVersion,
-                        @addendumOfVersionNumber)
+                        @addendumOfVersionNumber, @nutritionRequest, @nutritionRequestedBy)
                 """, cancellationToken, ("id", id.Value), ("patient", r.Patient.Value), ("context", r.Row.Text("recordContext")), ("encounter", r.Encounter?.Value),
                 ("type", r.Row.Text("recordType")), ("author", r.Author.Value), ("at", r.Row.Timestamp("createdAt")), ("request", r.Row.Uuid("createRequestId")),
                 ("rewriteOf", r.Row.NullableId<RecordId>("rewriteOfRecordId")?.Value), ("rewriteOfPatient", r.Row.NullableId<PatientId>("rewriteOfPatientId")?.Value),
                 ("addendumOf", r.Row.NullableId<RecordId>("addendumOfRecordId")?.Value), ("addendumOfVersion", r.Row.NullableId<RecordVersionId>("addendumOfVersionId")?.Value),
-                ("addendumOfVersionNumber", NullableNumber(r.Row, "addendumOfVersionNumber")));
+                ("addendumOfVersionNumber", NullableNumber(r.Row, "addendumOfVersionNumber")),
+                ("nutritionRequest", NullableUuidOf(r.Row, "nutritionRequestId")), ("nutritionRequestedBy", NullableUuidOf(r.Row, "nutritionRequestedBy")));
 
             foreach (var v in versions.Where(v => v.Record == id).OrderBy(v => v.Number))
             {
@@ -405,17 +433,20 @@ internal sealed partial class RecordsPortableSection(
                 await Exec("""
                     INSERT INTO records.record_version
                       (id, tenant_id, record_id, patient_id, version_number, supersedes_version_id, supersedes_version_number, correction_reason, subjective, objective,
-                       assessment, plan, clinical_at, last_drafted_at, author, finalized_at, finalized_by, patient_demographics_version, finalized_from_revision, finalize_request_id)
+                       assessment, plan, clinical_at, last_drafted_at, author, finalized_at, finalized_by, patient_demographics_version, finalized_from_revision, finalize_request_id,
+                       guidance_minutes, guidance_form)
                     VALUES (@id, @tenant, @record, @patient, @number, @supersedes, @supersedesNumber, @reason, @s, @o, @a, @p, @clinical, @drafted, @author, @at, @by,
-                            @demographics, @revision, @request)
+                            @demographics, @revision, @request, @minutes, @form)
                     """, cancellationToken, ("id", v.Id.Value), ("record", v.Record.Value), ("patient", records[v.Record].Patient.Value), ("number", v.Number),
                     ("supersedes", row.NullableId<RecordVersionId>("supersedesVersionId")?.Value), ("supersedesNumber", NullableNumber(row, "supersedesVersionNumber")),
                     ("reason", row.NullableText("correctionReason")),
                     ("s", row.Text("subjective")), ("o", row.Text("objective")), ("a", row.Text("assessment")), ("p", row.Text("plan")),
                     ("clinical", row.Timestamp("clinicalAt")), ("drafted", row.Timestamp("lastDraftedAt")), ("author", v.Author.Value), ("at", v.FinalizedAt),
                     ("by", v.FinalizedBy.Value), ("demographics", row.Number32("patientDemographicsVersion")), ("revision", row.Number32("finalizedFromRevision")),
-                    ("request", row.Uuid("finalizeRequestId")));
+                    ("request", row.Uuid("finalizeRequestId")), ("minutes", GuidanceMinutesOf(row)), ("form", GuidanceFormOf(row)));
             }
+
+            await InsertNutritionReadsAsync(nutrition, id, cancellationToken);
 
             foreach (var d in drafts.Where(d => d.Record == id).OrderBy(d => d.Number).ThenBy(d => d.Row.Number32("attemptNumber")))
             {
@@ -424,9 +455,10 @@ internal sealed partial class RecordsPortableSection(
                 await Exec("""
                     INSERT INTO records.record_draft
                       (tenant_id, record_id, version_number, attempt_number, previous_attempt_number, patient_id, author, subjective, objective, assessment, plan,
-                       clinical_at, revision, last_drafted_at, finalized_version_id, base_version_id, base_version_number, correction_reason, create_request_id)
+                       clinical_at, revision, last_drafted_at, finalized_version_id, base_version_id, base_version_number, correction_reason, create_request_id,
+                       guidance_minutes, guidance_form)
                     VALUES (@tenant, @record, @number, @attempt, @previous, @patient, @author, @s, @o, @a, @p, @clinical, @revision, @drafted, @finalized,
-                            @base, @baseNumber, @reason, @request)
+                            @base, @baseNumber, @reason, @request, @minutes, @form)
                     """, cancellationToken, ("record", d.Record.Value), ("number", d.Number), ("attempt", (short)attempt),
                     ("previous", NullableNumber(row, "previousAttemptNumber") is { } previous ? (short)previous : null),
                     ("patient", records[d.Record].Patient.Value), ("author", d.Author.Value),
@@ -434,7 +466,7 @@ internal sealed partial class RecordsPortableSection(
                     ("clinical", row.Timestamp("clinicalAt")), ("revision", row.Number32("revision")), ("drafted", row.Timestamp("lastDraftedAt")),
                     ("finalized", d.Finalized?.Value), ("base", row.NullableId<RecordVersionId>("baseVersionId")?.Value),
                     ("baseNumber", NullableNumber(row, "baseVersionNumber")), ("reason", row.NullableText("correctionReason")),
-                    ("request", row.NullableUuid("createRequestId")));
+                    ("request", row.NullableUuid("createRequestId")), ("minutes", GuidanceMinutesOf(row)), ("form", GuidanceFormOf(row)));
 
                 foreach (var x in discards.Where(x => x.Record == id && x.Number == d.Number && x.Attempt == attempt))
                 {
@@ -460,6 +492,7 @@ internal sealed partial class RecordsPortableSection(
                     ("version", voiding.Id<RecordVersionId>("voidedVersionId").Value), ("number", voiding.Number32("voidedVersionNumber")),
                     ("reason", voiding.Text("reason")), ("by", voiding.Id<StaffId>("voidedBy").Value), ("at", voiding.Timestamp("voidedAt")),
                     ("request", voiding.Uuid("voidRequestId")));
+                await InsertNutritionVoidAckAsync(nutrition, id, cancellationToken); // 取消の確かめは取消の後（外部キーの向き）
             }
         }
 

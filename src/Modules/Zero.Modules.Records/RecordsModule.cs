@@ -35,6 +35,8 @@ public static class RecordsModule
         "records.clinical_record", "records.record_version", "records.record_voiding", "records.record_draft_discard",
         // 予診と測定の項目の変更の履歴（#531、preinterview.md 5.1節）
         "records.preinterview", "records.preinterview_version", "records.preinterview_measurement", "records.preinterview_voiding", "records.measurement_item_change",
+        // 栄養指導の記録の既読と取消の確かめ（#538、nutrition-records.md 5.1・5.4）
+        "records.nutrition_record_read", "records.nutrition_record_void_ack",
     ];
 
     /// <summary>
@@ -60,6 +62,10 @@ public static class RecordsModule
         services.AddScoped<PreinterviewStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<PreinterviewStore>());
         services.AddScoped<IPatientTimelineSource, PreinterviewTimelineSource>();
+
+        // 栄養指導の記録（#538、docs/specs/nutrition-records.md 4.2）。依頼の側（オーダー）が読む口。
+        services.AddScoped<NutritionRecordStore>();
+        services.AddScoped<INutritionRecordFacts>(sp => sp.GetRequiredService<NutritionRecordStore>());
         return services;
     }
 
@@ -73,6 +79,12 @@ public static class RecordsModule
         if (!services.IsService(typeof(IEncounterOpenOrderDrafts)))
         {
             throw new InvalidOperationException($"記録のモジュールが頼る {nameof(IEncounterOpenOrderDrafts)} の実装が登録されていません（prescriptions.md 4.2節）。");
+        }
+
+        // 栄養指導の記録を依頼に結び付けるときの患者の照合に要る（nutrition-records.md 4.2）。なければ照合できないので止める。
+        if (!services.IsService(typeof(INutritionRequestLinks)))
+        {
+            throw new InvalidOperationException($"記録のモジュールが頼る {nameof(INutritionRequestLinks)} の実装が登録されていません（nutrition-records.md 4.2節）。");
         }
     }
 
