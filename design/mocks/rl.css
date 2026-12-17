@@ -1,0 +1,62 @@
+/*
+ * 受付一覧の残り（#545、docs/specs/reception-list-remaining.md 14節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。
+ */
+@import url("visual/components.css");
+
+/* ---------- 絞り込みの行（14.3） ---------- */
+.filters .fgroup { display: inline-flex; gap: var(--zero-space-1); align-items: center; }
+.filters .fgroup > .k { margin-right: var(--zero-space-1); }
+/* 押している状態のボタン（aria-pressed）：地と下線と太字（色だけにしない。UI-4-1） */
+.filters button[aria-pressed="true"] { background: var(--zero-color-accent-subtle); font-weight: var(--zero-font-weight-bold); box-shadow: inset 0 calc(-1 * var(--zero-border-width-strong)) 0 var(--zero-color-accent); }
+/* 絞り込み中の文（14.3。絞り込みが既定でないときだけ、絞り込みの行の右に出す。行を足さない） */
+.filters .spacer { flex: 1; }
+.filter-state { display: inline-flex; gap: var(--zero-space-2); align-items: center; padding: 0 var(--zero-space-2); border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); background: var(--zero-color-surface-muted); white-space: nowrap; }
+.filter-state .lead { font-weight: var(--zero-font-weight-bold); }
+.filter-state button { min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); }
+
+/* ---------- 見出しの行（14.5）：2行に分ける。1行目は件数、2行目は時点と操作 ---------- */
+.screen-head .br { flex-basis: 100%; height: 0; }
+.screen-head .asof-stale { border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); color: var(--zero-color-caution); background: var(--zero-color-caution-subtle); font-weight: var(--zero-font-weight-bold); padding: 0 var(--zero-space-2); border-radius: var(--zero-radius-control); }
+
+/* ---------- 状態の列（14.4）：ラベルと2段目の印の間を刻み3で区切る（PR #872 の R2） ---------- */
+table.list td .st { display: flex; align-items: flex-start; gap: var(--zero-space-3); }
+table.list td .st .marks { display: flex; flex-wrap: wrap; gap: var(--zero-space-1); width: calc(var(--zero-font-size-sub) * 22.5); }
+table.list td .st .mark { padding: 0 var(--zero-space-1); }
+table.list td .st .mark.muted { border-color: transparent; color: var(--zero-color-text-muted); }
+
+/* ---------- 選んだ行の帯の下の行（14.6）：左に戻しの事実、右に押せない理由 ---------- */
+.selected-bar .hint-line { display: flex; gap: var(--zero-space-3); align-items: center; font-size: var(--zero-font-size-sub); min-height: calc(var(--zero-space-5) + var(--zero-space-1)); }
+.selected-bar .hint-line .spacer { flex: 1; }
+.selected-bar .hint-line .why { color: var(--zero-color-text-muted); }
+.selected-bar .hint-line button { font-size: var(--zero-font-size-sub); padding: 0 var(--zero-space-2); }
+
+/* ---------- 状態を戻す窓（14.7） ---------- */
+.dialog .move { font-size: var(--zero-font-size-heading-2); font-weight: var(--zero-font-weight-bold); }
+.dialog .move .state { font-size: var(--zero-font-size-heading-2); }
+.dialog table.work { border-collapse: collapse; width: 100%; }
+.dialog table.work th, .dialog table.work td { text-align: left; padding: var(--zero-space-1) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.dialog table.work th { color: var(--zero-color-text-muted); font-weight: var(--zero-font-weight-regular); }
+.dialog table.work td.num { text-align: right; }
+.dialog .reason textarea { width: 100%; }
+.dialog .sec-title { font-weight: var(--zero-font-weight-bold); margin-bottom: var(--zero-space-1); }
+
+/* ---------- 状態の名前の設定（14.9） ---------- */
+.settings { padding: var(--zero-space-3) var(--zero-space-4); display: grid; gap: var(--zero-space-3); max-width: 1100px; }
+.settings table.names { border-collapse: collapse; background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border); }
+.settings table.names th, .settings table.names td { text-align: left; padding: var(--zero-space-1) var(--zero-space-3); border-bottom: var(--zero-border-width) solid var(--zero-color-border); white-space: nowrap; }
+.settings table.names th { color: var(--zero-color-text-muted); font-weight: var(--zero-font-weight-regular); }
+.settings table.names td.changed { font-weight: var(--zero-font-weight-bold); }
+.settings table.names input { width: calc(12 * var(--zero-space-4)); }
+.settings .acts { display: flex; gap: var(--zero-space-3); align-items: center; }
+.settings .acts .spacer { flex: 1; }
+.settings .reason label { display: block; }
+.settings .reason textarea { width: 100%; max-width: 720px; }
+
+/* ---------- 診察画面（X）の戻した受付の知らせ（14.8）：記録の面の上に1段足す ----------
+   知らせと記録の面を1つの列にまとめる（1600px 以上で .write が display: contents になり、列が3つに分かれても、知らせが記録の面の上に残るように） */
+.soap-col { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--zero-panel-gap); }
+.soap-col > .notice { margin: 0; }
+/* 1600px 未満（記録の面と指示の面が縦に並ぶ）：知らせの分を指示の面から取り、SOAP の欄の高さ（V-02）を保つ */
+.write.with-notice { grid-template-rows: minmax(0, 4.2fr) minmax(0, 1fr); }

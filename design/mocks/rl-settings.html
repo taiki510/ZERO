@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：受付の状態の名前の設定（#545）</title>
+<link rel="stylesheet" href="rl.css">
+</head>
+<body>
+<!--
+  docs/specs/reception-list-remaining.md 14.9 の見本（3）。読み物の型（experience-design.md 4節）。管理者は患者の情報を見ないので、帯2は空のまま。
+  場面：開設の準備（D0 = 2026/12/12 18:10、管理者が「予診済み」を「測定済み」と呼ぶように変える）。
+  7つの状態を並べ、既定の名前・今の名前・新しい名前を同じ行で見比べる（HZ-164）。近い名前（ほかの状態の名前を含む・含まれる）は保存の前に止める。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 管理子　職種：管理者</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span>患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#" aria-current="page">設定</a></li>
+        <li><a href="#">職員の管理</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>設定：受付の状態の名前</h1>
+        <span class="sub">今の値：2026/12/10 17:02 に 架空 管理子 が変更（第2版）</span>
+      </div>
+      <div class="screen-body settings">
+        <p>画面に出す名前だけを変えます。状態の意味と、会計連携に送る内容は変わりません。</p>
+        <p class="field-hint">新しい名前は1〜10文字。ほかの状態の名前と同じ・含む・含まれる名前は使えません。</p>
+        <table class="names">
+          <thead><tr><th>既定の名前</th><th>今の名前</th><th>新しい名前</th><th></th></tr></thead>
+          <tbody>
+            <tr><td>受付済み</td><td>受付済み</td><td><input type="text" value="受付済み" aria-label="受付済みの新しい名前"></td><td></td></tr>
+            <tr><td>予診済み</td><td>予診済み</td><td class="changed"><input type="text" value="測定済み" aria-label="予診済みの新しい名前"></td><td>変更する</td></tr>
+            <tr><td>診察中</td><td>診察中</td><td><input type="text" value="診察中" aria-label="診察中の新しい名前"></td><td></td></tr>
+            <tr><td>診察終了</td><td>診察終了</td><td><input type="text" value="診察終了" aria-label="診察終了の新しい名前"></td><td></td></tr>
+            <tr><td>会計待ち</td><td>会計待ち</td><td class="field-error"><input type="text" class="is-error" value="会計済" aria-label="会計待ちの新しい名前" aria-describedby="e-awaiting"></td><td><span class="field-msg-error" id="e-awaiting">「会計済み」（ほかの状態の名前）に含まれるため使えません。別の名前を入れてください。</span></td></tr>
+            <tr><td>会計済み</td><td>会計済み</td><td><input type="text" value="会計済み" aria-label="会計済みの新しい名前"></td><td></td></tr>
+            <tr><td>取消</td><td>取消</td><td><input type="text" value="取消" aria-label="取消の新しい名前"></td><td></td></tr>
+          </tbody>
+        </table>
+        <div class="reason">
+          <label for="st-reason">変える理由*（500文字まで）</label>
+          <textarea id="st-reason" rows="2">院内の呼び方に合わせる</textarea>
+        </div>
+        <div class="acts">
+          <button>既定の名前に戻す</button>
+          <span class="spacer"></span>
+          <span class="field-hint">保存できない理由：「会計待ち」の新しい名前に誤りがあります</span>
+          <button class="heavy" disabled>内容を確かめて保存する</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
