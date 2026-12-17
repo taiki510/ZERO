@@ -2053,4 +2053,4 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 **古い版**：版17以下の書き出しには目安のファイルがなく、0件として読む。目安は版18と同時に作ったので、古い版の医療機関に目安はなく、知らせは出さない。版17以下を名乗りながら目安のファイルを持つ書き出しは、知らない項目の種類として拒む。
 
-**試験**：`Issue539NextVisitGuideExportTests`（NV-17。往復で2表が元と同じ・形の版が1つ上がる・2表の全列が書き出しにある、取り消した受付に「記録」の目安が残るファイル・受付と患者が違うファイル・受付と診療日が違うファイルを全体で拒む）。この試験は、場面に管理者がいないため取り込みが `access.no_admin` で先に止まるので、場面を直して戻すまで PR #887 から外している。目録の振り分けは `TenantExportTableCoverageTests`、形の版は `Issue345FormatVersionTests` などの版の数の試験。
+**試験**：`Issue539NextVisitGuideExportTests`（NV-17。往復で2表が元と同じ・形の版が1つ上がる・2表の全列が書き出しにある、取り消した受付に「記録」の目安が残るファイル・受付と患者が違うファイル・受付と診療日が違うファイルを全体で拒む。拒む理由は Orders の規則の符号 `orders.next_visit_guide_on_cancelled_encounter`・`orders.next_visit_guide_encounter_mismatch` で照らす。場面には、取り込みが Access の確かめ `access.no_admin` で先に止まらないよう管理者を1人置く）。目録の振り分けは `TenantExportTableCoverageTests`、形の版は `Issue345FormatVersionTests` などの版の数の試験。
