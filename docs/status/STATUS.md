@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-17 PM の周 00:58 UTC 頃（担当5人（上限）が動いていて新規の起動なし。qa #872 の終わりの検査と developer #872 の直し後の CI を待つ。code-reviewer #886 は枠待ち）
+最終更新：2026-12-17 PM の周 01:05 UTC 頃（担当5人（上限）。security-reviewer #886 が要修正のため devops を直しで起動。code-reviewer #886 は直しの後）
 
 ## 今の段階
 
@@ -26,7 +26,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 - **#535（段3、M3-06、リスクA）**：画面の設計 PR #875 を 12-17 に取り込み、推奨を #535 に申し送った。実装は #534 の実装の後。#536 は #534 の後に設計の要否を確かめる。
 - **#846（段2、オーナーの priority:high）**：#853・#852・#855〜#858 は済み。探索の評価は `qa` に頼み、次の通し点検とその次の2回だけ試す。#846 は閉じない。次の週次報告の周で、画面の指標に「画面の設計が構造・要求を直させた件数」を1行足す。
 - **#841（Dependabot）**：`@playwright/test` を上げられるのは 12-17 20:00 UTC 以降で保留。
-- **#881（devops、type:infra）**：終わりのフック（verify.sh）の直し。PR #886（関門のファイル。dotnet を動かせず verify.sh は未実行）。security-reviewer（high）起動済み（12-17 00:53 UTC）。code-reviewer は起動できず（コマンドが権限の判定で止まった）→ 次の周に起動。両方承認なら gate-change-approved を付ける。
+- **#881（devops、type:infra）**：終わりのフック（verify.sh）の直し。PR #886（関門のファイル）。security-reviewer は要修正（c86b474。必須1：verify.sh が自分で呼ぶ関門の試験 test-heavy-slot.sh 3件・cloud/test-cloud-verify.sh 1件が落ちる）。devops（12-17 01:04 UTC 起動、sonnet）が期待値を完全一致のまま直す。直しの後、コード・セキュリティを再確認（関門のPR）→ 両方承認なら gate-change-approved。
 - #228（priority:high、`status:in-progress`）：中身は #622 で標準の手順になっている。ラベルの付け直しはオーナー判断なので触らない。
 - PM の下書きは `artifacts/pm-tmp/` に置く。
 - PM の再開の後に確かめること：#744（使用枠の減り）、#746（周の数・1周あたりのトークン）、#747（クラウドの担当の verify）にそれぞれコメント。
