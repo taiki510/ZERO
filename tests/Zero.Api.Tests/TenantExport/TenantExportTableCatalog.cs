@@ -176,6 +176,10 @@ internal static class TenantExportTableCatalog
         ["orders.disease_content_modifier"] = Same("orders.disease_content_modifier"),
         ["orders.disease_version"] = Same("orders.disease_version"),
         ["orders.disease_cancellation"] = Same("orders.disease_cancellation"), // 病名の取消（#470、diseases.md 15.9）
+        // 次回の目安と版（#539、next-visit-guide.md 5.5。tenant-export.md 21節、形の版19）。設定 orders.next_visit_guide.overdue_after_days の置き場所
+        // orders.setting・orders.setting_change は #534 の行（上）のとおり書き出す。
+        ["orders.next_visit_guide"] = Same("orders.next_visit_guide"),
+        ["orders.next_visit_guide_version"] = Same("orders.next_visit_guide_version"),
 
         ["billing_link.__ef_migrations_history"] = NotTenantData(Migrations),
         ["billing_link.patient_link"] = Same("billing_link.patient_link"),

@@ -285,7 +285,8 @@ internal static class ReceptionEndpoints
 
     private static async Task<IResult> ListAsync(
         string? serviceDate, EncounterStore store, IPatientDirectory patients, IStaffDirectory staff, IEncounterBillingStatusSource billing,
-        IEncounterRecordStateSource recordStates, IEncounterOrderStateSource orderStates, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+        IEncounterRecordStateSource recordStates, IEncounterOrderStateSource orderStates, NextVisitFactsStore nextVisits, IUnitOfWork unitOfWork, IAuditRecorder recorder,
+        CancellationToken ct)
     {
         var (now, today) = await store.ClockAsync(ct);
 
@@ -313,6 +314,7 @@ internal static class ReceptionEndpoints
         var records = await recordStates.GetAsync(rows.Select(r => r.e.Id).ToList(), ct);
         var orders = await OrderStatesAsync(store, orderStates, summaries, ct);
         var insurance = await EncounterInsuranceReads.SummariesAsync(store.Db, rows.Select(r => r.e.Id).ToList(), ct);
+        var nextAppointments = await NextAppointmentsAsync(nextVisits, summaries, ct);
 
         var items = rows.Select(r =>
         {
@@ -346,6 +348,11 @@ internal static class ReceptionEndpoints
 
                 // 「本日の検査あり」の数（REQ-410 の5、lab-orders-and-nutrition-requests.md 6.6）。検査の名前は返さない（医事職員も見る）。取消した受付は0。
                 labDueCount = r.Status != EncounterStatusCodes.Cancelled && orders.TryGetValue(r.e.Id, out var ol) ? ol.LabDueCount : 0,
+
+                // 次回の目安の要約・「次回の検査あり」・次の予約（#539、next-visit-guide.md 6.5）。メモの中身・検査の名前は返さない。取消した受付は出さない。
+                nextVisitGuide = r.Status != EncounterStatusCodes.Cancelled && orders.TryGetValue(r.e.Id, out var og) ? NextVisitGuideJson(og.NextVisitGuide) : null,
+                nextVisitLabCount = r.Status != EncounterStatusCodes.Cancelled && orders.TryGetValue(r.e.Id, out var on) ? on.NextVisitLabCount : 0,
+                nextAppointment = nextAppointments.TryGetValue(r.e.Id, out var na) ? NextAppointmentJson(na) : null,
 
                 // 処方の印（#540、prescriptions.md 15.7）：処方はすべて取消（診察終了・会計待ち）、処方の訂正中、処方箋の再発行が要る（M3-12 までは常に偽）。
                 prescriptionsAllCancelled = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling
@@ -384,6 +391,33 @@ internal static class ReceptionEndpoints
             summaries.Select(s => new EncounterOrderStateQuery(s.EncounterId, s.PatientId, s.ServiceDate,
                 s.Status != EncounterStatus.Cancelled && previous.TryGetValue(s.EncounterId, out var d) ? d : null)).ToList(), ct);
     }
+
+    /// <summary>
+    /// 受付ごとの次の予約（6.5）。取消した受付には出さない（渡さない）。行と患者の組は、その行の受付の患者で引き、受付の ID を鍵にする（NV-19。HZ-010）。
+    /// </summary>
+    private static Task<IReadOnlyDictionary<EncounterId, NextAppointmentFact>> NextAppointmentsAsync(
+        NextVisitFactsStore nextVisits, List<EncounterSummary> summaries, CancellationToken ct) =>
+        nextVisits.NextAppointmentsAsync(
+            summaries.Where(s => s.Status != EncounterStatus.Cancelled).Select(s => (s.EncounterId, s.PatientId, s.ServiceDate)).ToList(), ct);
+
+    private static object? NextVisitGuideJson(NextVisitGuideSummary? guide) => guide is null ? null : new
+    {
+        guideId = guide.GuideId.Value,
+        versionNumber = guide.VersionNumber,
+        basis = guide.Basis,
+        intervalCount = guide.IntervalCount,
+        targetDate = Iso(guide.TargetDate),
+        hasMemo = guide.HasMemo,
+    };
+
+    private static object NextAppointmentJson(NextAppointmentFact appointment) => new
+    {
+        appointmentId = appointment.AppointmentId.Value,
+        serviceDate = Iso(appointment.ServiceDate),
+        startTime = appointment.StartTime.ToString("HH:mm", CultureInfo.InvariantCulture),
+        kind = appointment.Kind,
+        status = appointment.Status,
+    };
 
     internal static string SexCode(Sex sex) => sex switch
     {
@@ -483,7 +517,7 @@ internal static class ReceptionEndpoints
 
     private static async Task<IResult> GetAsync(
         EncounterId encounterId, EncounterStore store, IStaffDirectory staff, IEncounterOrderStateSource orderStates, IPatientInsuranceDirectory insurances,
-        IUnitOfWork unitOfWork, CancellationToken ct)
+        NextVisitFactsStore nextVisits, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         var summary = await store.GetAsync(encounterId, ct);
         if (summary is null)
@@ -495,6 +529,7 @@ internal static class ReceptionEndpoints
         var physicians = await StaffRefsAsync(staff, [summary.AttendingPhysician], ct);
         var orders = await OrderStatesAsync(store, orderStates, [summary], ct);
         var (insuranceSelection, eligibilityChecks, eligibility) = await InsuranceOfAsync(store, staff, insurances, summary, ct);
+        var nextAppointments = await NextAppointmentsAsync(nextVisits, [summary], ct);
         await unitOfWork.CommitAsync(ct);
 
         // 患者の識別情報は返さない（画面は GET /api/patients/{patientId} で開き、閲覧の記録はそこで残る。7.1節）。
@@ -510,6 +545,9 @@ internal static class ReceptionEndpoints
             status = EncounterStatusCodes.Code(summary.Status),
             appointmentId = summary.AppointmentId?.Value,
             labDueCount = summary.Status != EncounterStatus.Cancelled && orders.TryGetValue(summary.EncounterId, out var os) ? os.LabDueCount : 0, // 数だけ（中身は GET /api/encounters/{id}/lab-orders/due を権限つきで。6.6）
+            nextVisitGuide = summary.Status != EncounterStatus.Cancelled && orders.TryGetValue(summary.EncounterId, out var og) ? NextVisitGuideJson(og.NextVisitGuide) : null,
+            nextVisitLabCount = summary.Status != EncounterStatus.Cancelled && orders.TryGetValue(summary.EncounterId, out var on) ? on.NextVisitLabCount : 0,
+            nextAppointment = nextAppointments.TryGetValue(summary.EncounterId, out var na) ? NextAppointmentJson(na) : null,
             insuranceSelection,
             eligibilityChecks,
             eligibility,

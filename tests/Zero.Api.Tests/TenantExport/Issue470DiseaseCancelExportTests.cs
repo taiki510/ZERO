@@ -195,7 +195,7 @@ public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
     }
 
     /// <summary>
-    /// X2：取消のファイルと目録の行を除き、形の版を取消の版（17）の前の版（16）にする。取消の後に足した版（#534 の版18）の形を先に外す
+    /// X2：取消のファイルと目録の行を除き、形の版を取消の版（17）の前の版（16）にする。取消の後に足した版（#534 の版18・#539 の版19）の形を先に外す
     /// （<see cref="Issue345FormatVersionTests.MakeVersion17"/>。#534 の PR で合わせた）。
     /// </summary>
     private static void MakeVersionBeforeCancellation(string folder)
@@ -535,7 +535,7 @@ public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
         // 古い版を名乗りながら取消のファイルを持つ書き出しは、知らない項目の種類として拒む（15.9。PortableItemType.SinceFormatVersion）
         var x = await SeedCancellationScenarioAsync(withCancelledEncounter: false);
         var lying = Clone(await ExportOkAsync(x.S.Tenant));
-        Issue345FormatVersionTests.MakeVersion17(lying); // 取消の後の版（#534 の版18）の形は外し、取消のファイルだけを持たせる（#534 の PR で合わせた）
+        Issue345FormatVersionTests.MakeVersion17(lying); // 取消の後の版（#534 の版18・#539 の版19）の形は外し、取消のファイルだけを持たせる（#534・#539 の PR で合わせた）
         RewriteManifest(lying, m => m["formatVersion"] = 16);
         var target = await NewTargetAsync();
 

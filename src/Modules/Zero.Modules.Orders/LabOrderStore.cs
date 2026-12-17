@@ -437,18 +437,25 @@ internal sealed record PrescriptionMarks(bool HasLivePrescription, bool HasCance
 /// 受付の指示の状態を、種類をまたいで返す（Reception の <see cref="IEncounterOrderStateSource"/>。登録は1つだけなので、処方の印（#540、prescriptions.md 15.4）と
 /// 検査の「本日の検査あり」（#532、lab-orders-and-nutrition-requests.md 6.6節）をここでまとめる。<see cref="OrderDraftsOfEncounter"/> と同じ形）。
 /// </summary>
-internal sealed class OrderStatesOfEncounter(PrescriptionStore prescriptions, LabOrderStore labOrders) : IEncounterOrderStateSource
+internal sealed class OrderStatesOfEncounter(PrescriptionStore prescriptions, LabOrderStore labOrders, NextVisitGuideStore nextVisitGuides) : IEncounterOrderStateSource
 {
     public async Task<IReadOnlyDictionary<EncounterId, EncounterOrderState>> GetAsync(IReadOnlyCollection<EncounterOrderStateQuery> encounters, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(encounters);
-        var marks = await prescriptions.PrescriptionMarksAsync(encounters.Select(q => q.EncounterId).ToList(), cancellationToken);
+        var ids = encounters.Select(q => q.EncounterId).ToList();
+        var marks = await prescriptions.PrescriptionMarksAsync(ids, cancellationToken);
         var labDue = await labOrders.LabDueCountsAsync(encounters, cancellationToken);
-        return marks.Keys.Union(labDue.Keys).ToDictionary(e => e, e =>
+
+        // 次回の目安の要約と「次回の検査あり」（#539、next-visit-guide.md 4.3・6.5）。
+        var guides = await nextVisitGuides.SummariesAsync(ids, cancellationToken);
+        var nextVisitLabs = await nextVisitGuides.NextVisitLabCountsAsync(ids, cancellationToken);
+        return marks.Keys.Union(labDue.Keys).Union(guides.Keys).Union(nextVisitLabs.Keys).ToDictionary(e => e, e =>
         {
             var m = marks.TryGetValue(e, out var x) ? x : new PrescriptionMarks(false, false, false, false);
             return new EncounterOrderState(m.HasLivePrescription, m.HasCancelledPrescription, m.HasOpenCorrectionDraft, m.SlipReissueRequired,
-                labDue.TryGetValue(e, out var n) ? n : 0);
+                labDue.TryGetValue(e, out var n) ? n : 0,
+                guides.TryGetValue(e, out var g) ? g : null,
+                nextVisitLabs.TryGetValue(e, out var l) ? l : 0);
         });
     }
 }

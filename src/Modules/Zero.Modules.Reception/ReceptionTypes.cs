@@ -133,13 +133,38 @@ public interface IEncounterDirectory
 /// </summary>
 public sealed record EncounterOrderStateQuery(EncounterId EncounterId, PatientId PatientId, DateOnly ServiceDate, DateOnly? PreviousServiceDate);
 
+/// <summary>次回の目安の ID（orders.next_visit_guide の行。docs/specs/next-visit-guide.md 5.2）。公開の型で素の Guid を受け渡さないため、要約と一緒に Reception に置く。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<NextVisitGuideId>))]
+public readonly record struct NextVisitGuideId : IGuidIdentifier<NextVisitGuideId>
+{
+    public NextVisitGuideId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(NextVisitGuideId));
+
+    public Guid Value { get; }
+
+    public static NextVisitGuideId From(Guid value) => new(value);
+
+    public static bool TryParse(string? text, out NextVisitGuideId result) => GuidIdentifier.TryParse(text, out result);
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>
+/// 次回の目安の要約（受付一覧・受付の読みの <c>nextVisitGuide</c>。docs/specs/next-visit-guide.md 6.5）。Orders が目安の今の版（「記録」）から作る。
+/// <paramref name="Basis"/> は <c>date</c>・<c>weeks</c>・<c>months</c>。メモの中身は持たない（受付一覧は医事職員も見る）。
+/// </summary>
+public sealed record NextVisitGuideSummary(NextVisitGuideId GuideId, int VersionNumber, string Basis, int? IntervalCount, DateOnly TargetDate, bool HasMemo);
+
 /// <summary>受付の指示の状態（受付一覧・受付の読みの印。prescriptions.md 15.4・15.7（#540）、lab-orders-and-nutrition-requests.md 4.2・6.6節（#532））。</summary>
 /// <param name="HasLivePrescription">生きている処方（確定も破棄もしていない版1の下書きがある、または確定した版があり取消していない処方）があるか。</param>
 /// <param name="HasCancelledPrescription">取消した処方があるか。</param>
 /// <param name="HasOpenCorrectionDraft">確定も破棄もしていない処方の訂正の下書き（版2以降）があるか。</param>
 /// <param name="SlipReissueRequired">印刷した処方箋の版が今の確定版でなくなった処方があるか（15.9。印刷を足す M3-12 までは常に偽）。</param>
 /// <param name="LabDueCount">この受付に当たる検査の指示の数（「本日の検査あり」。REQ-410 の5、3.2節）。</param>
-public sealed record EncounterOrderState(bool HasLivePrescription, bool HasCancelledPrescription, bool HasOpenCorrectionDraft, bool SlipReissueRequired, int LabDueCount)
+/// <param name="NextVisitGuide">今の版が「記録」の次回の目安の要約（#539、next-visit-guide.md 4.3・6.5）。メモの中身は持たない。なければ null。</param>
+/// <param name="NextVisitLabCount">この受付で確定して取消していない、「次回の受診時」の検査の指示の数（「次回の検査あり」。REQ-512 の3）。</param>
+public sealed record EncounterOrderState(
+    bool HasLivePrescription, bool HasCancelledPrescription, bool HasOpenCorrectionDraft, bool SlipReissueRequired, int LabDueCount,
+    NextVisitGuideSummary? NextVisitGuide = null, int NextVisitLabCount = 0)
 {
     /// <summary>処方も検査の指示もない受付の状態（結果に含まれない受付を呼ぶ側がこう読む）。</summary>
     public static readonly EncounterOrderState None = new(false, false, false, false, 0);
