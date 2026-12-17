@@ -163,6 +163,11 @@ internal static class DatabasePrivilegeManifest
         ["orders.nutrition_request_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.nutrition_request_acceptance"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_import_rejection"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #539（docs/specs/next-visit-guide.md 5節）。目安と目安の版は追記だけ。設定は care.setting と同じ。性格の正本は DatabasePrivilegeRules で、ここはその写し。
+        ["orders.next_visit_guide"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.next_visit_guide_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.setting"] = new("SELECT", "INSERT", "UPDATE"),
+        ["orders.setting_change"] = new(["SELECT", "INSERT"], [Finalized]),
         // #246（docs/specs/visit-flow.md 5.3節、billing-link.md 5.3節）。会計連携の台帳と患者の対応は5つとも追記だけ（SELECT・INSERT。REQ-501 の4）。
         // いまの対応（patient_link_current）の付け替えは M3 で UPDATE を足す。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["billing_link.__ef_migrations_history"] = new(),
