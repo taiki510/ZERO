@@ -59,6 +59,7 @@
 | [0051](0051-next-visit-guide-placement-and-unbooked-rule.md) | 次回の目安を Orders に下書きなしの追記だけの版で置き、「目安はあるが予約がない」を患者ごとの最新の目安と予約の日で判定する。一覧は Orders が Reception の読みで組み、目安から予約を取るときは結び付けを保存せずに照らす | 提案 | #539（設計メモ `docs/specs/next-visit-guide.md`） |
 | [0052](0052-record-quotations-as-rows-with-source-and-snapshot.md) | O欄への引用は、文に写さず、記録の下書き・版に「引用の行」（出所の参照とサーバーが作る値の写し）として持つ。保存で新しい引用、確定ですべての引用を、記録の患者の今の値かで照らし、引用の後の訂正・取消は読むときの状態で示す | 提案 | #535（設計メモ `docs/specs/record-quotations.md`） |
 | [0053](0053-nutrition-records-as-record-type-with-request-link-and-read-marks.md) | 栄養指導の記録を記録の種類として同じ表に足し（種類ごとの別の API と操作）、依頼への結び付けは記録の行に写しで持って2つの受付の行のロックの下で照らす。記録の結び付いた依頼は取消せず、未読は版を指す既読の行で決め、受け付けた依頼は記録か取消の確かめまで一覧に残す | 提案 | #538（設計メモ `docs/specs/nutrition-records.md`。ADR-0023 の決定5に2つの受付の行の順を足し、ADR-0042 の一覧の規則の一部を置き換える） |
+| [0054](0054-questionnaire-images-in-reception-db-and-structural-validation.md) | 問診を Reception に置き、問診票の画像は DB に持つ。画像は本体で復号せず、依存のない部品で構造を確かめて付帯の情報を落とし、隔離の時点の条件を足す | 提案 | #546（設計メモ `docs/specs/questionnaire-intake.md`。ADR-0045 の決定2の条件に足す） |
 | [0055](0055-encounter-manual-revert-and-list-refresh.md) | 受付の状態の手での戻しは表で決めた一つ前の段へだけ行い、会計連携の事実で止める。表示名は符号を変えずに設定で持ち、受付一覧は版を比べる読み直しで反映する | 提案 | #545（設計メモ `docs/specs/reception-list-remaining.md`。ADR-0037 の「見直す条件」に答える） |
 
 ## 書き方

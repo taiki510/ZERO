@@ -587,7 +587,16 @@ cmd_e2e() {
   local out
   out="$(screens_dir)"
   printf 'dev-app: ブラウザの通し試験を流します（失敗したときの画面と記録の置き場：%s/test-results）\n' "$out"
-  browser_run "$out" browser node /web/node_modules/@playwright/test/cli.js test "$@"
+  local rc=0
+  browser_run "$out" browser node /web/node_modules/@playwright/test/cli.js test "$@" || rc=$?
+  if (( rc != 0 )); then
+    # 試験が落ちたとき、アプリのログも置き場に残す（試験の画面側は 500 などの結果しか見えず、原因の例外が分からない。#714）。
+    # 架空のデータの環境のログで、患者情報は出さない決まり。置けなくても試験の結果は変えない。
+    mkdir -p "$out/test-results" 2>/dev/null || true
+    compose logs --no-color --tail 3000 app > "$out/test-results/app.log" 2>&1 || true
+    printf 'dev-app: 試験が落ちたので、アプリのログを %s/test-results/app.log に残しました\n' "$out" >&2
+  fi
+  return "$rc"
 }
 
 cmd_album() {
