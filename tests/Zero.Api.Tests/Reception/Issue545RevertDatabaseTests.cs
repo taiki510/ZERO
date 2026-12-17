@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Reception;
 /// 実装より先に、実装者とは別に qa が書いた（#545、リスクA）。設計メモ docs/specs/reception-list-remaining.md の 4.3・5.2・6.1・6.3、12.1。
 /// DB の守りは、正しい組（通る）と1か所だけ崩した組（拒まれる）を並べ、SQL が別の理由で落ちていないことを確かめる。CHECK は 23514、権限は 42501。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue545RevertDatabaseTests : Issue545Base
 {
     // ======================= RL-14：DB の守り =======================
@@ -56,9 +55,11 @@ public sealed class Issue545RevertDatabaseTests : Issue545Base
     public async Task RL14_other_causes_cannot_carry_a_request_id_or_a_reason_and_request_ids_are_unique_per_staff()
     {
         var (s, e, args) = await InExaminationAsync();
+        // record_finalized は前からある出どころの CHECK（ck_encounter_status_change_source）で source_id が要る（設計メモ 6.1 で変えない）。
+        // source_id を付けて、拒まれるのが理由・request_id の CHECK だけによるようにする（付けないと3つとも出どころの CHECK で落ちる）。
         const string started = """
-            INSERT INTO reception.encounter_status_change (id, tenant_id, encounter_id, sequence, from_status, to_status, cause, reason, request_id, changed_by)
-            VALUES (gen_random_uuid(), @t, @e, @next, 'in_examination', 'examination_finished', 'record_finalized', {0}, {1}, @by);
+            INSERT INTO reception.encounter_status_change (id, tenant_id, encounter_id, sequence, from_status, to_status, cause, reason, request_id, changed_by, source_id)
+            VALUES (gen_random_uuid(), @t, @e, @next, 'in_examination', 'examination_finished', 'record_finalized', {0}, {1}, @by, gen_random_uuid());
             UPDATE reception.encounter_state SET status = 'examination_finished', last_sequence = @next, updated_at = now() WHERE tenant_id = @t AND encounter_id = @e;
             """;
         Assert.Equal(PostgresErrorCodes.CheckViolation, await OwnerSqlStateAsync(s.Tenant.Id, string.Format(System.Globalization.CultureInfo.InvariantCulture, started, "NULL", "gen_random_uuid()"), args));

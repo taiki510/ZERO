@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Reception;
 /// 台帳の行は会計連携の本物の API と背景の処理（模擬の相手）で作る。仕事を作った直後の形（送信の行がまだない）だけは、背景の処理の一回りの中で止められないので、
 /// #434 の BL8-19 と同じく管理用の接続で仕事の行を入れて作る。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue545RevertBillingTests : Issue545Base
 {
     /// <summary>止める場面の受付を作り、受付と患者を返す。受付は「診察終了」のまま（前提として確かめる）。</summary>
@@ -20,15 +19,9 @@ public sealed class Issue545RevertBillingTests : Issue545Base
         string e, p;
         switch (kind)
         {
-            case "medical_data": // 持ち主 receipt_system：結び付けの後に中途データを送った（受付は「会計待ち」にならない。3.2 の B）
-            {
-                await SetOwnerAsync(s, ReceiptSystemOwner);
-                var r = await Ready431Async(setup: s, owner: ReceiptSystemOwner, person: 1);
-                await SendMdIdAsync(r);
-                (e, p) = (r.EncounterId, r.PatientId);
-                break;
-            }
-
+            // 中途データの送信は、受付を「会計待ち」に進める（billing-medical-data.md 6節の送信の手順10。receipt_system の受付はここで初めて進む）。
+            // そのため「診察終了」のまま中途データの行がある受付は API では作れず、この場面には置かない。中途データを送った受付は
+            // RL10_a_receipt_system_encounter_after_sending_medical_data_is_awaiting_billing_and_cannot_be_reverted で確かめる。
             case "settlement_inquiry": // 会計の結果の照会だけをした
             {
                 await SetOwnerAsync(s, ReceiptSystemOwner);
@@ -79,7 +72,6 @@ public sealed class Issue545RevertBillingTests : Issue545Base
     [Theory]
     [Trait("Req", "REQ-105-2")]
     [Trait("Hazard", "HZ-157")]
-    [InlineData("medical_data")]
     [InlineData("settlement_inquiry")]
     [InlineData("job_waiting_for_link")]
     [InlineData("job_just_created")]
@@ -103,6 +95,38 @@ public sealed class Issue545RevertBillingTests : Issue545Base
         Assert.Equal(submissions.Count, (await SubmissionsOfAsync(e)).Count);
         Assert.Equal(job?["id"], (await JobAsync(e))?["id"]);
         Assert.False(await JobOutcomeAsync(e) is { Outcome: "blocked" }, "戻しのせいで仕事が blocked に終わった");
+    }
+
+    /// <summary>
+    /// RL-10 の中途データの送信の場面。持ち主 receipt_system で結び付けの後に中途データを送ると、受付は「会計待ち」に進む
+    /// （billing-medical-data.md 6節の送信の手順10）。「会計待ち」は戻せない状態なので（4.2 の表）、表にない組の 400 と、
+    /// 古い画面が「診察終了」と思って送った戻しの 409 で止まり、何も書かれない（RL02 の本物の会計待ちと同じ形）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-105-2")]
+    [Trait("Hazard", "HZ-157")]
+    public async Task RL10_a_receipt_system_encounter_after_sending_medical_data_is_awaiting_billing_and_cannot_be_reverted()
+    {
+        var s = await SetUpReceptionAsync();
+        await SetOwnerAsync(s, ReceiptSystemOwner);
+        var r = await Ready431Async(setup: s, owner: ReceiptSystemOwner, person: 1);
+        Assert.Equal("examination_finished", await StatusAsync(r.EncounterId)); // 結び付けだけでは進まない（linked_only と同じ）
+        await SendMdIdAsync(r);
+        var (e, p) = (r.EncounterId, r.PatientId);
+        Assert.Equal("awaiting_billing", await StatusAsync(e)); // 前提：中途データの送信で「会計待ち」に進んだ
+        Assert.Null((await RowOkAsync(s.Clerk, e))["revert"]);
+        Assert.Null((await GetEncounterAsync(s.Physician, e))["revert"]);
+        var written = await WrittenByRevertAsync(s.Tenant, e);
+        var submissions = await SubmissionsOfAsync(e);
+
+        await AssertProblemAsync(await RevertNowAsync(s.Physician, e, p, "examination_finished"), HttpStatusCode.BadRequest, "revert-not-defined");
+        // 古い画面が「診察終了」と思って送っても、状態の照らしで止まる
+        await AssertProblemAsync(await RevertAsync(s.Physician, e, RevertBody(p, "examination_finished", "in_examination", await SequenceAsync(e))),
+            HttpStatusCode.Conflict, "encounter-status-changed");
+
+        Assert.Equal(written, await WrittenByRevertAsync(s.Tenant, e));
+        Assert.Equal("awaiting_billing", await StatusAsync(e));
+        Assert.Equal(submissions.Count, (await SubmissionsOfAsync(e)).Count);
     }
 
     [Theory]
