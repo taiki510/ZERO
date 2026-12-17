@@ -443,7 +443,8 @@ internal static partial class LabResultsEndpoints
         // 7.2 は lab_result.import.view（照合のため。医事職員を含む）か record_history.read（患者ごとの読み。管理栄養士を含む）のどちらかで読める（7節）。
         // record_history.read だけの職員（管理栄養士）は、患者の結果として読むので、生きている結び付けのある報告だけを読める。照合できなかった報告・取り消した
         // 報告は、今までどおり lab_result.import.view がないとして 403 にし、拒否を記録する（照合の画面の読みを広げない。LR-12）。
-        if (live is null && !await staffDirectory.CanStaffPerformAsync(store.CurrentStaff, Operation.LabResultImportView, ct))
+        var canSeeMatching = await staffDirectory.CanStaffPerformAsync(store.CurrentStaff, Operation.LabResultImportView, ct);
+        if (live is null && !canSeeMatching)
         {
             using var timeout = new CancellationTokenSource(DenialRecordTimeout);
             await unitOfWork.RollbackAsync(timeout.Token);
@@ -453,6 +454,14 @@ internal static partial class LabResultsEndpoints
             recorder.Record(new AuditEvent(AuditAction.AuthorizationDenied, AuditOutcome.Denied));
             await unitOfWork.CommitAsync(timeout.Token);
             return Results.Problem(statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        // record_history.read だけの職員（管理栄養士）は、患者の記録として今の結び付けの患者の結果を読むので、取り消した結び付け（前の患者の ID・取消の理由・
+        // 違った欄・その結び付けでの確認）は返さず、前の患者の閲覧の記録も残さない（PR #874 のセキュリティの推奨 R5。7節）。照合を受け持つ職員（取り込みの閲覧）は、
+        // 今までどおり結び付けの履歴をすべて読む。
+        if (!canSeeMatching)
+        {
+            links = links.Where(l => l.Id == live!.Id).ToList();
         }
 
         // 履歴に出る患者（今の結び付けの患者と、取り消した結び付けの患者）のそれぞれについて閲覧の記録を積む（取り消した後も前の患者の ID を返すため）。

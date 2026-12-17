@@ -60,7 +60,7 @@ type Props = {
   /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。参照の面の［病名・既往歴］のタブに置く（#666。experience-design.md 5.2）。 */
   background?: ReactNode
   /** 参照の面の［検査結果］のタブ（LX。lab-results-review.md 13.3）を出すか（7.1 を読む権限 record.history.read.view）と、［確認済みにする］を出すか（lab_result.confirm。医師だけ）。表示の補助で、許可はサーバー。 */
-  labResults?: { canConfirm: boolean }
+  labResults?: { canConfirm: boolean; /** タブの件数を読み直した（左の列の未確認の結果の件数も読み直す。13.5 の「確認の後」）。 */ onPendingChanged?: () => void }
   /** 処方の面（docs/specs/prescriptions-ui.md 2.1節）を出すか（処方を読む権限 order.confirm.view。医師だけ）。表示の補助で、許可はサーバー。 */
   canPrescribe?: boolean
   /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。 */
@@ -196,6 +196,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** ［検査結果］のタブを開いた回数（開くたびに開く報告を選び直す。lab-results-review.md 13.3）と、タブの名前の未確認の件数（7.1 の pendingCount）。 */
   const [labOpenCount, setLabOpenCount] = useState(0)
   const [labPending, setLabPending] = useState<number | null | undefined>(undefined)
+  // タブの件数が変わったら（確認済みにした後など）、左の列の未確認の結果の件数も読み直す（13.5 の「確認の後」）。呼び先は描くたびに変わりうるので ref から呼ぶ。
+  const labPendingChanged = useRef(labResults?.onPendingChanged)
+  useEffect(() => {
+    labPendingChanged.current = labResults?.onPendingChanged
+  })
+  useEffect(() => {
+    if (labPending !== undefined) labPendingChanged.current?.()
+  }, [labPending])
   const [rxSummary, setRxSummary] = useState<PrescriptionSummary>(null)
   const [rxDirty, setRxDirty] = useState(false)
   const [dxSummary, setDxSummary] = useState<DiseaseSummary>(null)

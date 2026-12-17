@@ -58,6 +58,44 @@ public sealed class Issue534ItemOrderTests : Issue534LabReviewTestBase
         Assert.Equal(HttpStatusCode.OK, (await DetailAsync(v.S.Clerk, gone)).StatusCode);
     }
 
+    [Fact]
+    [Trait("Req", "REQ-302")]
+    [Trait("Hazard", "HZ-528")]
+    public async Task R5_a_reader_without_import_view_sees_only_the_live_link_and_not_the_previous_patient_of_an_unlinked_one()
+    {
+        // PR #874 のセキュリティの推奨 R5：record_history.read だけの職員（管理栄養士）が 7.2 を読むと、取り消した結び付けの患者 ID・理由・違った欄・確認が返っていた。
+        var v = await LvSetupAsync();
+        var reportId = await LinkedReportAsync(v, "R5-RELINK");
+        await ReviewCurrentOkAsync(v.DoctorA, reportId, v.C.P1);
+        AssertSuccess(await UnlinkAsync(v.S.Clerk, reportId, 1, v.C.P1, reason: "R5の取消の理由"));
+        AssertSuccess(await LinkAsync(v.S.Clerk, reportId, v.C.P2, await DemographicsVersionOfAsync(v.S.Clerk, v.C.P2), 2, null, v.DoctorBStaff.StaffId, reason: "R5の結び付けの理由"));
+
+        var viewedP1 = await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P1);
+        var viewedP2 = await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P2);
+        var response = await DetailAsync(v.Dietitian, reportId);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var raw = await response.Content.ReadAsStringAsync(Ct);
+        // 前の患者の ID と取消の理由は、生の本文のどこにも出ない。今の結び付けだけが返る
+        Assert.DoesNotContain(v.C.P1, raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("R5の取消の理由", raw, StringComparison.Ordinal);
+        var detail = JsonNode.Parse(raw)!;
+        var link = Assert.Single(Items(detail, "links"));
+        Assert.Equal(2, (int)link["linkNo"]!);
+        Assert.Equal(v.C.P2, (string)link["patientId"]!);
+        Assert.Equal(v.C.P2, (string)detail["patientId"]!);
+        // 閲覧の記録は今の患者の分だけ（前の患者の閲覧を残さない）
+        Assert.Equal(viewedP1, await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P1));
+        Assert.Equal(viewedP2 + 1, await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P2));
+
+        // 照合を受け持つ職員（取り込みの閲覧を持つ看護師・医師）は、今までどおり取り消した結び付けも読む
+        foreach (var reader in new[] { v.Nurse, v.DoctorA })
+        {
+            var full = await DetailOkAsync(reader, reportId);
+            Assert.Equal("1,2", string.Join(',', Items(full, "links").Select(l => (int)l["linkNo"]!)));
+            Assert.Equal(v.C.P1, (string)Items(full, "links")[0]["patientId"]!);
+        }
+    }
+
     // ---------- DB の守り ----------
 
     private const string CloneResult = """
@@ -135,7 +173,10 @@ public sealed class Issue534ItemOrderTests : Issue534LabReviewTestBase
         Assert.Equal("23505", (await TryAsync(t, Result(fpg1, "LDL", 2, 1, null)))?.SqlState); // 同じ報告の版1の番号と重なる
 
         Assert.Null(await TryAsync(t, newCorrection, Result(hba1c2, "HBA1C", 1, 3, revision3))); // 版3が版2と同じ番号なら通る
-        Assert.NotNull(await TryAsync(t, newCorrection, Result(hba1c2, "HBA1C", 2, 3, revision3))); // 版3が版2と違う番号
+        // 版3が版2と違う番号：拒んだ理由を、項目の順を見るトリガーの符号と文に絞る（PR #874 の動作確認の推奨。NotNull だけでは別の理由の拒否でも通る）
+        var changed = await TryAsync(t, newCorrection, Result(hba1c2, "HBA1C", 2, 3, revision3));
+        Assert.Equal("ZR005", changed?.SqlState);
+        Assert.Contains("項目の順が前の版と違います", changed!.MessageText, StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -47,6 +47,8 @@ public sealed class Issue534HighlightSettingTests : Issue534LabReviewTestBase
             var list = await PendingOkAsync(v.DoctorA, scope);
             Assert.Null(list["highlightAfterDays"]);
             Assert.Equal("failSafe", (string)list["highlightAfterDaysSource"]!);
+            // 行があることを先に確かめる（行が0件だと次の All が何も確かめずに通る。PR #874 のコードレビューの推奨 R2）
+            Assert.Contains(Items(list), i => (string)i["reportId"]! == reportId);
             Assert.All(Items(list), i => Assert.False((bool)i["overdue"]!)); // 読めない値は目立たせない側に倒す
         }
 
@@ -189,7 +191,7 @@ public sealed class Issue534HighlightSettingTests : Issue534LabReviewTestBase
             var p1 = await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P1);
             var p2 = await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P2);
             await LabResultsOkAsync(reader, v.C.P1);
-            Assert.True(await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P1) > p1, "7.1 の読みで患者の閲覧の記録が増えない");
+            Assert.Equal(p1 + 1, await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P1)); // 7.1 の1回の読みで、ちょうど1件（PR #874 のコードレビューの推奨 R2）
             Assert.Equal(p2, await CountAuditAsync(v.S.Tenant, "patient.viewed", v.C.P2));
         }
     }
