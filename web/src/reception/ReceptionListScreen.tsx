@@ -281,12 +281,14 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
       ),
     },
     { key: 'waiting', header: '待ち', noWrap: true, cell: (row) => (list === null ? '―' : waitingText(row, list.serverNow)) },
-    // 患者ID・氏名・カナは、一覧を横にスクロールしても左に留める（ui-writing.md UW-6-6、HZ-010。PR #828 の申し送り R1）
-    { key: 'patientNumber', header: '患者ID', noWrap: true, sticky: true, cell: (row) => <PatientNumber value={row.patientNumber} /> },
+    // 患者ID・氏名・カナは、一覧を横にスクロールしても左に留める（ui-writing.md UW-6-6、HZ-010。PR #828 の申し送り R1）。
+    // 患者ID〜生年月日（年齢）は、右の端に留める状態の列に覆わせない（keepClear。入らない幅では状態の列を留めない。PR #872 の S2）
+    { key: 'patientNumber', header: '患者ID', noWrap: true, sticky: true, keepClear: true, cell: (row) => <PatientNumber value={row.patientNumber} /> },
     {
       key: 'name',
       header: '氏名',
       sticky: true,
+      keepClear: true,
       cell: (row) => (
         <>
           <span className={styles.nowrap}>{row.name}</span>
@@ -294,8 +296,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         </>
       ),
     },
-    { key: 'kana', header: 'カナ', noWrap: true, sticky: true, cell: (row) => row.nameKana },
-    { key: 'birth', header: '生年月日（年齢）', noWrap: true, cell: (row) => formatBirth(row.birthDate, row.age) },
+    { key: 'kana', header: 'カナ', noWrap: true, sticky: true, keepClear: true, cell: (row) => row.nameKana },
+    { key: 'birth', header: '生年月日（年齢）', noWrap: true, keepClear: true, cell: (row) => formatBirth(row.birthDate, row.age) },
     { key: 'sex', header: '性別', noWrap: true, cell: (row) => sexLabels[row.sex] },
     { key: 'department', header: '診療科', noWrap: true, cell: (row) => row.department.name },
     { key: 'physician', header: '担当医', noWrap: true, cell: (row) => physicianName(row) },
@@ -304,7 +306,9 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
       key: 'status',
       header: '状態',
       // 状態の列は、一覧が横にはみ出しても右の端に留める（HZ-146・HZ-501・UI-4-3。PR #872 の臨床安全の必須 S1）。
-      // 列の並び（5.3）は変えず、横に送らなくても、受付の状態のラベルと注意の印・本日の検査ありが見えるようにする
+      // 列の並び（5.3）は変えず、横に送らなくても、受付の状態のラベルと注意の印・本日の検査ありが見えるようにする。
+      // ただし患者を見分ける列（keepClear）と両方が区画に入る幅のときだけ留める。入らない幅（狭い画面・拡大）では留めず、
+      // 状態の列は横に送って見る。そのときも本日の検査あり・会計連携の要対応の件数は見出しの行に出る（PR #872 の S2）
       stickyEnd: true,
       cell: (row) => {
         const marks = statusMarks(row)

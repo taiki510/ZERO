@@ -19,9 +19,17 @@ export type Column<T> = {
   /**
    * 横にスクロールしても右の端に留める列（受付の状態と注意の印のように、横に送らなくても見えなければならない列。HZ-146・HZ-501）。
    * 列の本来の位置が区画の右の外にあるあいだは右の端に重ねて描き、右の端まで送ると本来の位置に戻る（その右の列も見える）。
-   * 1つの表で1列だけにする（2列にすると重なる）。この列の幅は、区画の幅から左の列（患者を見分ける列）の幅を引いた残りより十分に狭くすること。
+   * 1つの表で1列だけにする（2列にすると重なる）。
+   * 留めるのは、区画の見える幅（縦のスクロールバーを除いた幅）に、keepClear の列（表の左の端からその列の右の端まで）とこの列が両方入るときだけ。
+   * 入らない幅（狭い画面・ブラウザの拡大・縦のスクロールバー）では留めず、この列は横に送って見る
+   * （患者を見分ける列を覆わない。PR #872 の臨床安全の必須 S2、HZ-010）。留めているかは、表の data-sticky-end（pinned・unpinned）に出す。
    */
   stickyEnd?: boolean
+  /**
+   * 右の端に留める列（stickyEnd）に覆わせない列（患者ID・氏名・カナ・生年月日（年齢）のような、行の患者を見分ける列。HZ-010）。
+   * 表の左の端から、この印の付いたいちばん右の列の右の端までと、stickyEnd の列とが区画に両方入るときだけ、stickyEnd の列を留める。
+   */
+  keepClear?: boolean
 }
 
 type Props<T> = {
@@ -60,6 +68,8 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
   const refs = useRef<(HTMLTableRowElement | null)[]>([])
   const tableRef = useRef<HTMLTableElement>(null)
   const lefts = useStickyLefts(tableRef, columns, rows)
+  const hasStickyEnd = columns.some((c) => c.stickyEnd === true)
+  const endPinned = useStickyEndPinned(tableRef, hasStickyEnd, rows, columns)
   const interactive = onSelect !== undefined || onOpen !== undefined
   const move = (index: number) => {
     const to = Math.max(0, Math.min(rows.length - 1, index))
@@ -90,12 +100,20 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
   }, [focusKey, focusN])
 
   return (
-    <table ref={tableRef} className={styles.table}>
+    <table ref={tableRef} className={styles.table} data-sticky-end={hasStickyEnd ? (endPinned ? 'pinned' : 'unpinned') : undefined}>
       <caption className={captionHidden === true ? styles.captionHidden : styles.caption}>{caption}</caption>
       <thead>
         <tr>
           {columns.map((c) => (
-            <th key={c.key} scope="col" className={cellClass(c)} style={stickyStyle(c, lefts)} data-sticky={c.sticky === true ? c.key : undefined} data-sticky-end={c.stickyEnd === true ? 'true' : undefined}>
+            <th
+              key={c.key}
+              scope="col"
+              className={cellClass(c, endPinned)}
+              style={stickyStyle(c, lefts)}
+              data-sticky={c.sticky === true ? c.key : undefined}
+              data-sticky-end={c.stickyEnd === true ? 'true' : undefined}
+              data-keep-clear={c.keepClear === true ? 'true' : undefined}
+            >
               {c.header}
             </th>
           ))}
@@ -162,7 +180,7 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
               }
             >
               {columns.map((c, ci) => (
-                <td key={c.key} className={cellClass(c)} style={stickyStyle(c, lefts)}>
+                <td key={c.key} className={cellClass(c, endPinned)} style={stickyStyle(c, lefts)}>
                   {c.cell(row)}
                   {ci === 0 && selected && <span className={styles.selectedText}>選択中</span>}
                 </td>
@@ -175,8 +193,8 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
   )
 }
 
-function cellClass(c: { numeric?: boolean; noWrap?: boolean; sticky?: boolean; stickyEnd?: boolean }): string | undefined {
-  const names = [c.numeric === true ? styles.numeric : '', c.noWrap === true ? styles.noWrap : '', c.sticky === true ? styles.sticky : '', c.stickyEnd === true ? styles.stickyEnd : '']
+function cellClass(c: { numeric?: boolean; noWrap?: boolean; sticky?: boolean; stickyEnd?: boolean }, endPinned: boolean): string | undefined {
+  const names = [c.numeric === true ? styles.numeric : '', c.noWrap === true ? styles.noWrap : '', c.sticky === true ? styles.sticky : '', c.stickyEnd === true && endPinned ? styles.stickyEnd : '']
   return names.filter(Boolean).join(' ') || undefined
 }
 
@@ -220,4 +238,60 @@ function measureStickyLefts(table: HTMLTableElement | null, set: (update: (prev:
     const same = Object.keys(next).length === Object.keys(prev).length && Object.entries(next).every(([k, v]) => prev[k] === v)
     return same ? prev : next
   })
+}
+
+/**
+ * 右の端に留める列（stickyEnd）を、今の幅で留めてよいか。区画の見える幅（clientWidth。縦のスクロールバーを除く）に、
+ * 表の左の端から keepClear のいちばん右の列の右の端までと、stickyEnd の列とが両方入るときだけ留める（HZ-010。PR #872 の S2）。
+ * 測る前と、区画が見つからないときは留めない（患者を見分ける列を覆う側に倒さない）。描くたびと、表・区画の大きさが変わったとき
+ * （画面の幅・ブラウザの拡大・縦のスクロールバーが出た・消えた）に測り直す。留めても外しても列の幅は変わらないので、測り直しで行き来しない。
+ */
+function useStickyEndPinned(tableRef: RefObject<HTMLTableElement | null>, anyEnd: boolean, rows: readonly unknown[], columns: readonly unknown[]): boolean {
+  const [pinned, setPinned] = useState(false)
+  // 行や列が変わったら測る（中身が変わると列の幅が変わる）
+  useLayoutEffect(() => {
+    if (anyEnd) setPinned(stickyEndFits(tableRef.current))
+  }, [tableRef, anyEnd, rows, columns])
+  useLayoutEffect(() => {
+    const table = tableRef.current
+    if (!anyEnd || table === null || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => setPinned(stickyEndFits(table)))
+    observer.observe(table)
+    const area = scrollArea(table)
+    if (area !== null) observer.observe(area)
+    return () => observer.disconnect()
+  }, [tableRef, anyEnd])
+  return anyEnd && pinned
+}
+
+/** 表を横にスクロールさせる区画（overflow-x が auto か scroll の、いちばん近い祖先）。 */
+function scrollArea(table: HTMLElement): HTMLElement | null {
+  for (let n = table.parentElement; n !== null; n = n.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(n).overflowX)) return n
+  }
+  return null
+}
+
+/**
+ * 列は本来の位置（留める前の位置）で測る：見出しの行のますの幅を左から足す。
+ * 留めた列は描く位置が横の送りで動くので、描いた位置は使わない（送るたびに答えが変わらないように）。
+ */
+function stickyEndFits(table: HTMLTableElement | null): boolean {
+  if (table === null) return false
+  const area = scrollArea(table)
+  if (area === null) return false
+  let x = 0
+  let keepRight = 0
+  let endWidth: number | null = null
+  for (const th of Array.from(table.tHead?.rows[0]?.cells ?? [])) {
+    const width = th.getBoundingClientRect().width
+    x += width
+    if (th.dataset.keepClear === 'true') keepRight = x
+    if (th.dataset.stickyEnd === 'true') endWidth = width
+  }
+  if (endWidth === null) return false
+  // 表が区画の中身のどこから始まるか（今の横の送りによらない）
+  const areaLeft = area.getBoundingClientRect().left + area.clientLeft
+  const tableStart = table.getBoundingClientRect().left - areaLeft + area.scrollLeft
+  return tableStart + keepRight + endWidth <= area.clientWidth
 }
