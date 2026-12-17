@@ -125,7 +125,7 @@ class TransportTest(unittest.TestCase):
         os.mkfifo(lessons)
         self.assertIsNone(given(*command))
         lessons.unlink()
-        lessons.write_text("## PM\n進行\n")
+        lessons.write_text("## 全員\n共通\n\n## PM\n進行\n")
         self.assertIn("進行", given(*command))
         docs.rename(self.root / "process")
         docs.symlink_to(self.root / "process")
