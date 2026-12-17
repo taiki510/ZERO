@@ -1,0 +1,91 @@
+/*
+ * 処方箋の印刷と交付（#541、docs/specs/prescription-slips.md 17節）の見本で足す見た目。
+ * 画面の値は visual/tokens.css の変数から読む（visual/components.css が読み込む）。
+ * 紙（A5）の値は画面の決まりの外（17.7）なので、ここで --slip- の名前を1か所で決めて読む。
+ * 外部から何も読み込まない。
+ */
+@import url("visual/components.css");
+
+:root {
+  --slip-w: 148mm; --slip-h: 210mm; --slip-pad: 6mm;
+  --slip-font: 9pt; --slip-font-label: 7pt; --slip-font-name: 12pt; --slip-font-reissue: 14pt;
+  --slip-row: 4.5mm; --slip-rx-h: 80mm; --slip-line: 0.2mm; --slip-line-strong: 0.4mm; --slip-seal: 10mm;
+}
+
+/* ---------- 画面 PS（作業の型。17.2）：左右の面を 1:1 ---------- */
+.ps-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--zero-panel-gap); min-height: 0; height: 100%; }
+.ps-grid > .pane > .content { overflow: auto; padding: var(--zero-space-3); display: grid; gap: var(--zero-space-3); align-content: start; }
+.rx-head { display: flex; gap: var(--zero-space-2); align-items: baseline; flex-wrap: wrap; }
+.rx-head h2 { margin: 0; }
+.blockers { margin: 0; padding-left: var(--zero-space-4); }
+.blockers.none { list-style: none; padding-left: 0; color: var(--zero-color-text-muted); }
+
+/* 発行した紙の一覧（1枚1行・2段） */
+.slips { display: grid; gap: var(--zero-space-2); }
+.slip-row { border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-control); padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-1); }
+.slip-row .l1 { display: flex; gap: var(--zero-space-3); flex-wrap: wrap; align-items: baseline; }
+.slip-row .l1 b { font-size: var(--zero-font-size-heading-2); }
+.slip-row .l2 { display: flex; gap: var(--zero-space-3); flex-wrap: wrap; align-items: center; font-size: var(--zero-font-size-sub); }
+.slip-row .l2 .spacer { flex: 1; }
+.slip-row .l2 button { font-size: var(--zero-font-size-sub); }
+/* 紙の状態（17.5 の表）：文字が主、形と地は補助 */
+.slip-row.replaced, .slip-row.settled { background: var(--zero-color-voided-subtle); }
+.slip-row.outdated { border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); }
+.slip-state { font-weight: var(--zero-font-weight-bold); }
+.slip-row.outdated .slip-state { color: var(--zero-color-caution); }
+
+/* 右の面：印刷の前の見本（下書きと同じ淡い地）と控え（灰系の地） */
+.preview-wrap { background: var(--zero-color-draft-subtle); border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong); padding: var(--zero-space-3); display: grid; gap: var(--zero-space-2); justify-items: start; }
+.preview-wrap.copy { background: var(--zero-color-voided-subtle); border-style: solid; }
+.preview-wrap .ptitle { font-weight: var(--zero-font-weight-bold); }
+
+/* 操作の帯（下に留める）：対象の文・主な操作・右へ離した医師の操作 */
+.screen-foot .target { font-weight: var(--zero-font-weight-bold); }
+
+/* 確かめの窓の中身の表（行ごとの印字） */
+.dialog table.rx { border-collapse: collapse; width: 100%; }
+.dialog table.rx th, .dialog table.rx td { text-align: left; vertical-align: top; padding: var(--zero-space-1) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.dialog table.rx th { color: var(--zero-color-text-muted); font-weight: var(--zero-font-weight-regular); }
+.dialog .choices { display: grid; gap: var(--zero-space-1); border: 0; padding: 0; margin: 0; }
+.dialog .choices legend { font-weight: var(--zero-font-weight-bold); margin-bottom: var(--zero-space-1); }
+.dialog .choices label { display: flex; gap: var(--zero-space-2); align-items: center; }
+.dialog .sec-title { font-weight: var(--zero-font-weight-bold); }
+.dialog .dialog-body { display: grid; gap: var(--zero-space-3); align-content: start; }
+
+/* ---------- 紙（A5 縦。17.7）。画面では縮めずに mm で描く ---------- */
+.sheet { width: var(--slip-w); height: var(--slip-h); box-sizing: border-box; padding: var(--slip-pad); background: var(--zero-color-surface); color: var(--zero-color-text); font-size: var(--slip-font); line-height: var(--slip-row); display: flex; flex-direction: column; gap: 1mm; border: var(--slip-line) solid var(--zero-color-border-strong); overflow: hidden; }
+.sheet .reissue { font-size: var(--slip-font-reissue); font-weight: var(--zero-font-weight-bold); line-height: 1.2; }
+.sheet .title { text-align: center; font-size: var(--slip-font-name); font-weight: var(--zero-font-weight-bold); letter-spacing: 0.5em; line-height: 1.2; }
+.sheet .title small { display: block; font-size: var(--slip-font-label); letter-spacing: 0; font-weight: var(--zero-font-weight-regular); }
+.sheet table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.sheet td, .sheet th { border: var(--slip-line) solid var(--zero-color-text); padding: 0.4mm 1mm; vertical-align: top; overflow-wrap: anywhere; }
+.sheet th { font-size: var(--slip-font-label); font-weight: var(--zero-font-weight-regular); text-align: left; }
+.sheet .mono { font-family: var(--zero-font-mono); }
+.sheet col.c9 { width: 9mm; } .sheet col.c12 { width: 12mm; } .sheet col.c22 { width: 22mm; } .sheet col.c26 { width: 26mm; }
+.sheet td.tiny { font-size: var(--slip-font-label); } .sheet td.h5 { height: 5mm; }
+.sheet .pname { font-size: var(--slip-font-name); font-weight: var(--zero-font-weight-bold); }
+.sheet .seal { display: inline-block; width: var(--slip-seal); height: var(--slip-seal); border: var(--slip-line) solid var(--zero-color-text); text-align: center; line-height: var(--slip-seal); vertical-align: middle; margin-left: 2mm; }
+.sheet .rx-area { height: var(--slip-rx-h); border: var(--slip-line-strong) solid var(--zero-color-text); padding: 0.5mm 1mm; display: flex; flex-direction: column; overflow: hidden; }
+.sheet .rx-area .flags { font-size: var(--slip-font-label); border-bottom: var(--slip-line) solid var(--zero-color-text); }
+.sheet .rx-line { border-bottom: var(--slip-line) solid var(--zero-color-border-strong); }
+.sheet .rx-line .r1 { display: grid; grid-template-columns: 82mm 1fr; }
+.sheet .rx-line .qty { text-align: right; white-space: nowrap; }
+.sheet .rx-line .r2, .sheet .rx-line .r3 { padding-left: 4mm; }
+.sheet .rx-blank { flex: 1; position: relative; min-height: var(--slip-row); text-align: right; font-size: var(--slip-font-label); }
+.sheet .rx-blank svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sheet .rx-blank svg line { stroke: var(--zero-color-text); stroke-width: 0.3; }
+.sheet .rx-blank span { position: relative; background: var(--zero-color-surface); padding: 0 1mm; }
+.sheet .margin { display: flex; gap: 4mm; font-size: var(--slip-font-label); margin-top: auto; }
+.sheet .margin .spacer { flex: 1; }
+.sheets { display: flex; gap: var(--zero-space-5); flex-wrap: wrap; padding: var(--zero-space-4); align-items: flex-start; }
+.sheets figure { margin: 0; display: grid; gap: var(--zero-space-2); }
+
+/* 画面の上で印刷の前の見本を、紙の型のまま面の幅に収める（見本だけ。実際の画面は縮めずに区画の中でスクロール） */
+.preview-wrap .sheet { transform-origin: top left; }
+
+/* 設定の札（17.10） */
+.settings { padding: var(--zero-space-3) var(--zero-space-4); display: grid; gap: var(--zero-space-3); max-width: 1100px; }
+.settings .form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--zero-space-2) var(--zero-space-3); align-items: start; }
+.settings .form input { width: 100%; max-width: 640px; }
+.settings .form .changed { font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-bold); margin-left: var(--zero-space-2); }
+.settings .acts { display: flex; gap: var(--zero-space-3); align-items: center; }

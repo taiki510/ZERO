@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：処方箋を再発行する窓（#541）</title>
+<link rel="stylesheet" href="ps.css">
+</head>
+<body>
+<!--
+  docs/specs/prescription-slips.md 17.4 の見本。同じ版の再発行。
+  場面：D0 = 2026/12/17 10:31、医事職員。別の端末で第1回が刷られていたため 409 slip-already-issued を受け、窓が再発行の形に切り替わった。
+  理由は既定で選ばない。「患者が紛失した」を選んだ後の状態（患者への伝え方の文が出る）。値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pr-title">
+    <h2 id="pr-title" tabindex="-1">処方箋を再発行する</h2>
+    <div class="who">対象の患者：<span class="name">架空 四郎</span>（カクウ シロウ）　患者ID <b class="mono">0000262</b>　1949/09/09（満77歳）　男</div>
+    <p class="ctx">本日 10:10 受付　糖尿病内科　担当 架空 一郎　処方 第1版（院外。確定 10:30 架空 一郎）</p>
+    <div class="notice caution" role="alert"><b>注意</b> すでに印刷されています（第1回 10:20 架空 事務子）。もう1枚刷るなら、理由を選んで［再発行する］を押してください。</div>
+    <div class="dialog-body">
+      <p>第2回として再発行します。紙の上に「再発行（第2回）」と、前の処方箋を使わない旨が刷られます。交付年月日は第1回と同じ（令和8年12月17日）で、使用期間は延びません。</p>
+      <fieldset class="choices">
+        <legend>再発行の理由</legend>
+        <label><input type="radio" name="cause"> 紙が出なかった（紙詰まりなど）</label>
+        <label><input type="radio" name="cause"> 汚れた・破れた（手元で破棄した）</label>
+        <label><input type="radio" name="cause" checked> 患者が紛失した</label>
+        <label><input type="radio" name="cause"> その他（理由を書く）</label>
+      </fieldset>
+      <div class="notice info"><b>お知らせ</b> 前の処方箋が見つかったら使わないよう、患者に伝えてください。</div>
+      <p>刷る内容（第1回と同じ版）：</p>
+      <table class="rx">
+        <thead><tr><th>行</th><th>薬名</th><th>分量</th><th>用法及び用量</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td>架空メトホル錠 250mg</td><td>1日分量 750mg【原薬量】</td><td>1回250mg【原薬量】　1日3回 毎食後　28日分</td></tr>
+          <tr><td class="num">2</td><td>架空アムロ錠 5mg</td><td>1日分量 1錠（製剤量）</td><td>1回1錠（製剤量）　1日1回 朝食後　28日分</td></tr>
+          <tr><td class="num">3</td><td>架空鎮痛錠 60mg</td><td>1回分量 1錠（製剤量）</td><td>1回1錠（製剤量）　頓用 痛いとき　10回分</td></tr>
+        </tbody>
+      </table>
+      <dl class="kv2"><dt>保険</dt><dd>主保険：保険者番号 <span class="mono">06139999</span>／第1公費：<span class="mono">54136015</span></dd><dt>交付年月日</dt><dd>令和8年12月17日（第1回と同じ）</dd><dt>紙</dt><dd>A5 で1枚</dd></dl>
+      <p class="field-hint">印刷の画面で、用紙「A5」、余白「なし」、倍率「100%」、「ヘッダーとフッター」を外す、になっているかを確かめてください。</p>
+    </div>
+    <div class="acts">
+      <button>やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">再発行する</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：印刷の後の窓と、出さないと記録する窓（#541）</title>
+<link rel="stylesheet" href="ps.css">
+</head>
+<body>
+<!--
+  docs/specs/prescription-slips.md 17.5 の見本。値・氏名はすべて架空。
+  （1）印刷の後の窓：医事職員が第1回を刷った直後（afterprint の後）。フォーカスは完了の文。Enter の既定を置かない。
+  （2）出さないと記録する窓：医師（架空 一郎）。疑義照会で第2版に訂正し、薬局が変えた量で調剤を済ませた。理由は既定で選ばない（選んだ後の状態）。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pa-title">
+    <h2 id="pa-title">処方箋を印刷しました</h2>
+    <div class="who">対象の患者：<span class="name">架空 四郎</span>（カクウ シロウ）　患者ID <b class="mono">0000262</b>　1949/09/09（満77歳）　男</div>
+    <p class="ctx">本日 10:10 受付　糖尿病内科　担当 架空 一郎　処方 第1版（院外）</p>
+    <div class="dialog-body">
+      <div class="notice success" tabindex="-1"><b>完了</b> 第1回の処方箋を発行し、印刷の画面を開きました（10:20。発行の番号 <span class="mono">7B20D4E1-1</span>）。紙が出たか、氏名と発行の番号を確かめてください。</div>
+      <p>その場で患者に渡したら［渡したと記録する］を押してください。紙が出なかった・汚れたときは［紙が出なかった（再発行する）］を押してください。</p>
+    </div>
+    <div class="acts">
+      <button>後で渡す（閉じる）</button>
+      <button>紙が出なかった（再発行する）</button>
+      <span class="spacer"></span>
+      <button class="primary">渡したと記録する</button>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pw-title">
+    <h2 id="pw-title" tabindex="-1">この版の処方箋を出さないと記録する</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+    <p class="ctx">12/16（火）10:12 受付　糖尿病内科　処方 第2版（院外。確定 12/17 11:00 架空 一郎）</p>
+    <div class="dialog-body">
+      <p>第2版の処方箋を出さないと記録します。記録は取り消せません。後で紙が要るときは印刷できます。</p>
+      <p>古い版の紙（第1回）の始末は、この記録では済みません（今の状態：古い版の紙　始末：―）。</p>
+      <fieldset class="choices">
+        <legend>出さない理由</legend>
+        <label><input type="radio" name="reason" checked> 薬局の問い合わせで変更に同意し、薬局が調剤を済ませた</label>
+        <label><input type="radio" name="reason"> この版の紙を患者に渡さない（医師の判断）</label>
+        <label><input type="radio" name="reason"> その他（理由を書く）</label>
+      </fieldset>
+      <div><label for="pw-note">補足（200文字まで。「その他」のときは要る）</label><textarea id="pw-note" rows="2">架空薬局より電話、1日量を変更して調剤済み</textarea></div>
+    </div>
+    <div class="acts">
+      <button>やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">出さないと記録する</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>
