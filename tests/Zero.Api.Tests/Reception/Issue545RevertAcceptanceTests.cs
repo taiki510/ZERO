@@ -755,10 +755,12 @@ public sealed class Issue545RevertAcceptanceTests : Issue545Base
 
         var one = await GetEncounterAsync(nurse, e);
         Assert.Equal("preinterview/finalized=1", OpenWorkOf(one));
+        var tablesBefore = await OrdersAndRecordsRowsAsync(s);
 
         var reverted = await RevertOkAsync(nurse, e, p, "accepted");
 
         Assert.Equal("preinterview/finalized=1", OpenWorkOf(reverted));
+        Assert.Equal(tablesBefore, await OrdersAndRecordsRowsAsync(s)); // 予診を取消しない（予診の取消の表の行も増えない）
         Assert.Equal(1L, Convert.ToInt64(await ScalarAdminAsync("SELECT count(*) FROM records.preinterview WHERE encounter_id = @e", ("e", Guid.Parse(e))), System.Globalization.CultureInfo.InvariantCulture));
     }
 
@@ -791,14 +793,11 @@ public sealed class Issue545RevertAcceptanceTests : Issue545Base
         Assert.True(response.IsSuccessStatusCode, $"処方の下書きの破棄が {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Ct)}");
     }
 
-    /// <summary>記録・処方の表の行の数（戻しで変わらないことの確かめ）。</summary>
-    private async Task<long[]> OrdersAndRecordsRowsAsync(Setup s) =>
-    [
-        await CountRecordsAsync(s.Tenant),
-        await CountVersionsAsync(s.Tenant),
-        Convert.ToInt64(await ScalarAdminAsync("SELECT count(*) FROM orders.prescription WHERE tenant_id = @t", ("t", s.Tenant.Id)), System.Globalization.CultureInfo.InvariantCulture),
-        Convert.ToInt64(await ScalarAdminAsync("SELECT count(*) FROM orders.prescription_version WHERE tenant_id = @t", ("t", s.Tenant.Id)), System.Globalization.CultureInfo.InvariantCulture),
-    ];
+    /// <summary>
+    /// 受付に残るものの表（記録・予診・処方・検査の指示・病名・栄養指導の依頼と、その破棄・取消の表）の行の数（戻しで変わらないことの確かめ）。
+    /// PR #906 の臨床安全の実装前の確かめ（足りない 1）で、記録と処方の表だけだったのを、Orders の表と予診の表に広げた（<see cref="Issue545Base.LeftWorkRowsAsync"/>）。
+    /// </summary>
+    private Task<string[]> OrdersAndRecordsRowsAsync(Setup s) => LeftWorkRowsAsync(s.Tenant);
 
     // ======================= RL-26：途中で止まった =======================
 

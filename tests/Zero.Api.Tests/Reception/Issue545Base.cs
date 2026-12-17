@@ -19,6 +19,11 @@ namespace Zero.Api.Tests.Reception;
 /// (3) 履歴（7.3）の遷移の並びの項目名は決まっていない。<c>transitions</c> か <c>items</c> のどちらでもよい（<see cref="HistoryRowsOf"/>）。
 /// (4) 状態の表示名の設定の本文は、既存の設定の口（PUT /api/settings/{key}）の形（value・useDefault・expectedRevision・reason）。revision は reception.setting_change の最大。
 /// (5) 拒否の記録の操作の名前（access.authorization_denial.operation）は、戻しに要る権限の名前（appointment.manage・record.physician.write）のどちらか。件数は医療機関の全体で数える。
+/// (6) <c>openWork</c> の種類の符号は、設計メモ 5.2 の例と 14.7 の種類の言葉の表のとおり <c>clinical_record</c>・<c>preinterview</c>・<c>prescription</c>・<c>lab_order</c>・<c>disease</c>・<c>nutrition_request</c>。
+///     状態は <c>draft</c>・<c>finalized</c>（5.2 の <c>EncounterOpenWorkState</c> を小文字にしたもの。7.1 の例の <c>"state": "draft"</c>）。
+/// (7) 書き出し・取り込み（10節。RL-20）で拒む理由の符号のうち、設計メモに名前のないもの（<see cref="RevertImportRules"/>）と、
+///     受付の設定の変更の書き出しのファイル名 <c>reception/setting_change.ndjson</c>（<c>billing_link/setting_change.ndjson</c> と同じ形）。
+///     項目名は、遷移の行の <c>requestId</c>（10節）、確定と同時の送信の仕事の <c>detectedAt</c>（10節）、ほかは今の書き出しの名前。
 /// </para>
 /// 架空の値：患者は「試験　n番」、理由は「架空の理由：…」。
 /// </summary>
@@ -125,6 +130,71 @@ public abstract class Issue545Base : Issue542Base
     /// <summary>「何も書かれていない」の確かめに使う数：その受付の遷移の行・いまの状態の番号・医療機関の戻しの行・戻しの監査。</summary>
     protected async Task<long[]> WrittenByRevertAsync(TestTenant tenant, string encounterId) =>
         [await TransitionsAsync(encounterId), await SequenceAsync(encounterId), await ManualRevertsAsync(tenant), await CountAuditAsync(tenant, "reception.status_reverted", null)];
+
+    /// <summary>
+    /// 受付に残るもの（4.4）を持つ表の行の数（医療機関の全体。「表=数」の並び）。戻しが下書き・記録・指示・予診を破棄・取消しないこと（RL-25）を、
+    /// 破棄・取消の表（record_draft_discard・record_voiding・prescription_cancellation・lab_order_cancellation・disease_cancellation・nutrition_request_cancellation・preinterview_voiding）
+    /// の行が増えないことと、元の表の行が減らないことで確かめる。
+    /// </summary>
+    protected async Task<string[]> LeftWorkRowsAsync(TestTenant tenant)
+    {
+        string[] tables =
+        [
+            "records.clinical_record", "records.record_draft", "records.record_draft_discard", "records.record_version", "records.record_voiding",
+            "records.preinterview", "records.preinterview_version", "records.preinterview_voiding",
+            "orders.prescription", "orders.prescription_draft", "orders.prescription_version", "orders.prescription_cancellation",
+            "orders.lab_order", "orders.lab_order_draft", "orders.lab_order_version", "orders.lab_order_cancellation",
+            "orders.disease", "orders.disease_version", "orders.disease_cancellation",
+            "orders.nutrition_request", "orders.nutrition_request_draft", "orders.nutrition_request_version", "orders.nutrition_request_cancellation",
+        ];
+        var result = new List<string>();
+        foreach (var table in tables)
+        {
+            var count = Convert.ToInt64(await ScalarAdminAsync($"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", tenant.Id)), CultureInfo.InvariantCulture);
+            result.Add($"{table}={count}");
+        }
+
+        return [.. result];
+    }
+
+    // ---------- 書き出し・取り込み（10節。RL-20）で拒む理由の符号 ----------
+
+    /// <summary>
+    /// 取り込みが戻しの行を拒む理由の符号。設計メモ 10節は「ファイル全体を拒む」とだけ書き、符号の名前を決めていないので推測した（実装のときに名前を合わせる）。
+    /// 既にある符号（<c>reception.transition_not_allowed</c>・<c>role.not_held_at_time</c>・<c>value.duplicate</c>・<c>value.invalid</c>）は今の取り込みの名前。
+    /// </summary>
+    protected static class RevertImportRules
+    {
+        /// <summary>遷移の組の一覧（Transitions）にない組。既にある符号。</summary>
+        public const string TransitionNotAllowed = "reception.transition_not_allowed";
+
+        /// <summary>手順7：「診察終了」に進んだことのある受付の「診察中」からの戻し。</summary>
+        public const string RevertNotAllowed = "reception.revert_not_allowed";
+
+        /// <summary>手順7：「診察中」からの戻す先が、その前の最も新しい examination_started の fromStatus と違う。</summary>
+        public const string RevertTargetMismatch = "reception.revert_target_mismatch";
+
+        /// <summary>manual_revert の行の理由がない。</summary>
+        public const string RevertReasonMissing = "reception.revert_reason_missing";
+
+        /// <summary>manual_revert の行の requestId がない。</summary>
+        public const string RevertRequestIdMissing = "reception.revert_request_id_missing";
+
+        /// <summary>手順5a：戻しの changedAt の日（Asia/Tokyo）が受付の診療日と違う。</summary>
+        public const string RevertNotOnServiceDate = "reception.revert_not_on_service_date";
+
+        /// <summary>手順8：戻しの時点で、送信・照会・確定の行か、終わっていない確定と同時の送信の仕事があった（BillingLink の取り込みが拒む）。</summary>
+        public const string RevertBlockedByBilling = "billing_link.revert_blocked_by_billing";
+
+        /// <summary>職員ごとの requestId の重なり（既にある符号）。</summary>
+        public const string Duplicate = "value.duplicate";
+
+        /// <summary>戻しの職員が、その時点で戻しに要る権限を持っていなかった（既にある符号）。</summary>
+        public const string RoleNotHeld = "role.not_held_at_time";
+
+        /// <summary>表示名の設定の値が 6.3 の検証に外れる（既にある符号。billing_link の設定と同じ）。</summary>
+        public const string ValueInvalid = "value.invalid";
+    }
 
     // ---------- 準備 ----------
 
