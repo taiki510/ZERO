@@ -144,6 +144,17 @@ function statusMarks(row: EncounterRow): ReactNode[] {
   return marks
 }
 
+/**
+ * 状態の列に注意の形の印がある受付か（14.5 の「状態の列の注意：N件」。PR #872 の申し送り1、HZ-146）。statusMarks の注意の形と同じ条件：
+ * 要対応：記録はすべて取消（状態によらない）、資格確認：確認できなかった、状態を戻したことあり（注意の形のとき）。
+ */
+function hasStatusCaution(row: EncounterRow): boolean {
+  if (row.recordsAllVoided) return true
+  if (row.status === 'cancelled') return false
+  if (row.eligibility !== null && eligibilityMarkKinds[row.eligibility] === 'caution') return true
+  return row.lastManualRevert === null && row.manualRevertCount >= 1 && revertCautionStatuses.includes(row.status)
+}
+
 /** 戻したことのある受付の印を注意の形にする状態（会計連携に送る・送った後。14.4）。 */
 const revertCautionStatuses: readonly EncounterStatus[] = ['examination_finished', 'awaiting_billing', 'settled']
 
@@ -209,6 +220,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const [filter, setFilter] = useState<BillingFilter>('all')
   /** 状態の絞り込み（14.3）。会計連携の絞り込みと同じく、タブの中に持ち、読み直しでは保つ。 */
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  /** 担当医の絞り込み（14.3）：'all'・'mine'（自分の担当）・職員ID。 */
+  const [physicianFilter, setPhysicianFilter] = useState<string>('all')
   const [cancelTarget, setCancelTarget] = useState<EncounterRow | null>(null)
   /** 状態を戻す窓の対象（押したときの行。14.7）。 */
   const [revertTarget, setRevertTarget] = useState<EncounterRow | null>(null)
@@ -376,8 +389,22 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
 
   const labels: StatusLabels = list?.statusLabels ?? statusLabels
   const allItems = list?.items ?? []
-  const items = allItems.filter((i) => matchesBillingFilter(i, filter) && matchesStatusFilter(i, statusFilter))
-  const filterNames = [statusFilter !== 'all' ? statusFilterName(statusFilter, labels) : null, filter !== 'all' ? billingFilterLabels[filter] : null].filter((n) => n !== null).join('・')
+  // 担当医の絞り込みの選択肢（14.3）：すべて・自分の担当（医師だけ）・その日の担当医（名前の順）。件数は取消を除いた数
+  const viewer = list?.viewerStaffId ?? null
+  const liveRows = allItems.filter((i) => i.status !== 'cancelled')
+  const physicianOptions = [...new Map(allItems.map((i) => [i.attendingPhysician.staffId, physicianName(i)])).entries()]
+    .map(([staffId, name]) => ({ staffId, name, count: liveRows.filter((i) => i.attendingPhysician.staffId === staffId).length }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ja'))
+  const showMine = canExam && viewer !== null
+  const physicianWanted = physicianFilter === 'all' ? null : physicianFilter === 'mine' ? (showMine ? viewer : null) : physicianFilter
+  const items = allItems.filter(
+    (i) => matchesBillingFilter(i, filter) && matchesStatusFilter(i, statusFilter) && (physicianWanted === null || i.attendingPhysician.staffId === physicianWanted),
+  )
+  const physicianFilterName =
+    physicianWanted === null ? null : physicianFilter === 'mine' ? '自分の担当' : (physicianOptions.find((o) => o.staffId === physicianWanted)?.name ?? '担当医')
+  const filterNames = [statusFilter !== 'all' ? statusFilterName(statusFilter, labels) : null, physicianFilterName, filter !== 'all' ? billingFilterLabels[filter] : null]
+    .filter((n) => n !== null)
+    .join('・')
   const filtering = filterNames !== ''
   // 絞り込みで隠れた行は選ばない（隠れた行を選んだまま、操作の帯から別の患者の操作をしない。6.3）。
   const selected = items.find((i) => i.encounterId === selectedId) ?? null
@@ -534,6 +561,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             <Button onClick={() => reload()} disabled={busy}>
               一覧を読み直す
             </Button>
+            {list !== null && <span className={styles.headItem}>状態の列の注意：{allItems.filter(hasStatusCaution).length}件</span>}
             <span className={styles.spacer} />
             {canOpen && <Button onClick={onSearch}>受付を作る（患者を探す）</Button>}
           </div>
@@ -559,6 +587,31 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                   </Button>
                 ))}
               </span>
+            </span>
+            <span className={styles.filter}>
+              <label htmlFor="reception-physician-filter">担当医</label>
+              <select
+                id="reception-physician-filter"
+                className={styles.select}
+                value={physicianFilter}
+                onChange={(e) => {
+                  setPhysicianFilter(e.target.value)
+                  setFocusTarget(null)
+                  setDone(null)
+                }}
+              >
+                <option value="all">すべて</option>
+                {showMine && (
+                  <option value="mine">
+                    自分の担当（{physicianOptions.find((o) => o.staffId === viewer)?.name ?? '担当の受付なし'}）（{liveRows.filter((i) => i.attendingPhysician.staffId === viewer).length}件）
+                  </option>
+                )}
+                {physicianOptions.map((o) => (
+                  <option key={o.staffId} value={o.staffId}>
+                    {o.name}（{o.count}件）
+                  </option>
+                ))}
+              </select>
             </span>
             <span className={styles.filter}>
               <label htmlFor="reception-billing-filter">会計連携で絞る</label>
@@ -587,6 +640,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                   onClick={() => {
                     changeFilter('all')
                     setStatusFilter('all')
+                    setPhysicianFilter('all')
                   }}
                 >
                   絞り込みを外す
