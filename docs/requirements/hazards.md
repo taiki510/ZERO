@@ -442,7 +442,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 画面の側の対策（操作の帯の患者、取消のダイアログの最初のフォーカス、Enter 1回では取り消さない）は、受付画面の試験（「HZ-109：↑↓ で行を選ぶと、選んだ行の操作の帯の患者が変わる…」「REQ-103-5・HZ-109：対象の患者と受付を出し、最初のフォーカスは理由の欄…」）と通し（受付）で確かめた（#244）。［診察を始める］は診察画面の試験 `REQ-301-2：受付済みの受付は［診察を始める］を押すまで4欄を書けない` で確かめた。受付一覧の行の Enter は、医師なら診察画面を開く（#245）。
   - 「開いただけで『診察中』にしない」の効き目は、Enter の2回で弱まる（行を選び間違えたまま Enter を続けると、診察が始まる）（PR #251 の臨床安全の推奨2）。
   - #819 で、医師・看護師・医事職員のログインの直後の行き先が受付一覧になった（`experience-design.md` 3.5）。何も触らなければ、読み終えたときに先頭の行が選ばれ、そこにフォーカスが移る。医師がそのまま Enter を続けると、先頭の受付の診察画面が開き、次の Enter で［診察を始める］に届く（上の「Enter の2回」の型が、行を選ぶ操作なしに起きうる経路。PR #872 の臨床安全の推奨 R1）。左の列の［受付一覧］から開いたときも先頭の行へ移す今の動きと同じ守り（帯に患者が出る）で、今は直さない。受付一覧か行き先に触る次の変更（#545 など）で、選ぶ前の既定の扱いを決め直すときの材料にする。
-  - 状態の手での戻し（理由つき）は M3（`visit-flow.md` 10.1）。
+  - 状態の手での戻し（理由つき）は #545（M3-16）で設計した（`reception-list-remaining.md` 4節・7.2、ADR-0055）。戻せるのは今日の受付の決めた3つの段だけで、理由・職員・時刻を遷移の行（`cause = manual_revert`）に残す。戻しの危険は HZ-157〜166。試験は受入テストの PR で置く（RL-01〜28）。根拠に挙げた `REQ105_2_status_moves_only_by_the_defined_operations_and_there_is_no_way_to_set_it_by_hand` は、手での戻しを作ると名前が中身より広くなる（`status-reverts` の道を試していない）ので、実装の PR で名前か中身を直す（`reception-list-remaining.md` 15.2 の7）。
 
 ### HZ-110 下書きの入力が保存されずに失われ、医師が気づかない
 
@@ -514,7 +514,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 訂正の下書きとの関係（#540、ADR-0041）：記録の確定を止めるのは、新しい処方（版1）の下書きだけにした。確定した処方の訂正の下書き（版2以降）は記録の確定を止めない（止めると、無関係の記録の確定・記録の訂正の確定が止まるため）。訂正の下書きの置き去りで誤った版が送られ・刷られる危険は HZ-141 で扱う（中途データの送信を 409 `open-prescription-correction` で止め、書き手に閉じていない訂正の下書きを返す）。試験は訂正受入 `C11_an_open_correction_draft_does_not_block_finalizing_a_record_while_a_version_1_draft_still_does`・`C10_*`（訂正の下書きがあっても記録の確定が通る。版1の下書きは今のまま止める）。
 - 確かめている試験：処方確定 `H1_a_record_cannot_be_finalized_while_a_prescription_draft_is_open_and_after_finalizing_or_discarding_it_the_encounter_moves_to_examination_finished`・`H1_another_physicians_open_prescription_draft_also_blocks_the_record_finalize`・`H1_after_the_record_is_finalized_creating_or_copying_a_prescription_is_409_encounter_examination_finished_and_adds_no_row`・`REQ404_1_2_a_physician_finalizes_and_the_server_records_who_and_when_and_the_encounter_status_does_not_change`／処方順番（不変条件 I4。「記録の確定 → 作成」の並びを種によらず差し込む）。
 - まだ確かめていないこと：
-  - 受付の状態を手で戻す・進める操作（`visit-flow.md` 10.1）を作るときに同じ確かめを通すこと（`prescriptions.md` 13節の7）。
+  - 受付の状態を手で戻す・進める操作（`visit-flow.md` 10.1）を作るときに同じ確かめを通すこと（`prescriptions.md` 13節の7）。→ #545 で設計した：手で前へ進める操作は作らず、「診察終了」に入る道は医師の記録の確定だけに保つので、戻した後に作った処方の下書きも記録の確定で確かめられる（`reception-list-remaining.md` 4.3 の3、ADR-0055 の決定1）。試験は受入テストの PR の RL-11。
   - 処方のある受付の取消（HZ-105）と処方の作成が同時に来たときの試験 `H1_a_cancel_and_a_prescription_create_sent_at_the_same_time_…` で、受付の行のロックを外すと落ちるか（#443 の臨床安全の推奨6）は確かめていない。
 
 ### HZ-116 マスタの版の中身が後から変わり、確定した処方の読み方が医師の確定の後に変わる
@@ -623,7 +623,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：レセコンの病名と ZERO の病名が食い違い、請求の誤り・病名漏れになる。
 - 対策：#466 の受入条件2、`diseases.md` 3.4・4.4節。版は必ず受付で確定し（`encounter_id` 非NULL）、受付が `accepted`・`pre_examined`・`in_examination` のときだけ版を足す（受付の行のロックの下で確かめる。`DiseasesEndpoints.StatusRefusal` が拒まない3つの状態）。それ以外は 409 `encounter-examination-finished`・`encounter-cancelled`。病名の版がある受付は取り消せない（409 `encounter-has-records`）。受付なしの確定は作らない。例外：病名の取消（REQ-406。#470）は版を足さないが、診察終了・会計待ち・会計済みの受付の病名も取消せ、取消すとその受付の `ListAsync` が返す版が減る。減るのは取消した病名の版だけで、診察終了の時点の集合を S0、取消した病名の版を C とすると、いまの集合 S は S = S0 − C（`diseases.md` 4.4 を書き直した 15.6。REQ-406 の7・9）。送った後の取消は「送った後に変わった」の印で拾う（REQ-406 の13。HZ-156）。取消の後に版を足すことは、アプリ（409 `disease-cancelled`）と所有者のトリガー（版の INSERT の取消の確かめ）の両方が拒む（`diseases.md` 15.3・15.5.4）。
 - 確かめている試験：病名API `DZ13_AC2_adding_or_changing_on_a_finished_awaiting_billing_or_cancelled_encounter_is_409_and_adds_nothing`・`DZ13_an_encounter_with_a_finalized_disease_version_cannot_be_cancelled_409_encounter_has_records`・`DZ13_a_cancel_and_a_disease_add_sent_at_the_same_time_never_leave_a_cancelled_encounter_with_a_disease_version`／病名順番 `DZ25_…`（I4。#470 で S = S0 − C に書き直した。「記録の確定 → 付ける」「診察終了の受付の病名を別の受付で変える」「取消の後の転帰（409 `disease-cancelled`）」「診察終了の受付の病名を、同じ患者の別の受付から取消す」の4つを種によらず必ず1回ずつ差し込み、前提がなければその場で作り、終わりに4つとも起きたことを確かめる。最後の差し込みが、C が空でない形で S = S0 − C を確かめる。PR #781 の 2c210871）／病名実装 `DZ13_AC2_adding_and_changing_on_an_in_examination_encounter_succeed_and_the_status_stays_in_examination`／取消 `DZ33_REQ406_3_after_cancelling_outcome_update_and_correction_are_409_disease_cancelled_and_a_second_cancel_is_409_disease_al…`・`DZ35_REQ406_7_a_disease_can_be_cancelled_from_an_encounter_of_the_same_patient_in_any_state_but_cancelled_and_the_operating_…`・`DZ39_REQ406_12_…`（取消した病名の版だけの受付は取り消せ、取消していない版が1つでもあれば 409 `encounter-has-records`）／取消DB `DZ31_REQ406_3_the_trigger_refuses_a_new_version_on_a_cancelled_disease`（実装の PR #781 で、版の INSERT のトリガーの取消の確かめを外すと、転帰・変更・訂正の3つとも落ちることを確かめた）。
-- まだ確かめていないこと：受付の外で病名を整理する操作（月末の転帰の付け直し）は作っていない（`diseases.md` 12節の未決1）。受付の状態を手で戻す操作を作るときは、戻した後に増えた版を「送った後に変わった」（BL-5）で扱う（12節の未決2）。`IsCurrent = false` の版を送るかは BL-4b で決める（12節の未決3）。
+- まだ確かめていないこと：受付の外で病名を整理する操作（月末の転帰の付け直し）は作っていない（`diseases.md` 12節の未決1）。受付の状態を手で戻す操作を作るときは、戻した後に増えた版を「送った後に変わった」（BL-5）で扱う（12節の未決2）。→ #545 で設計した：会計連携の側に送信・照会・確定の行か終わりのない確定と同時の送信の仕事があれば「診察終了」から戻せないので、戻した受付には送信の行がなく、「送った後に」版が増えることは起きない。戻している間に足した版は、再び確定した後の初めての送信に載る（`reception-list-remaining.md` 15.3、ADR-0055 の決定3）。`IsCurrent = false` の版を送るかは BL-4b で決める（12節の未決3）。
 
 ### HZ-128 マスタにない病名（未コード化）を、コード化した病名と気づかずに送る
 
@@ -639,7 +639,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：会計の済んでいない来院が「会計済み」に見え、未収・会計漏れに気づかない（日の終わりの見直し CASE-01-R12 でも見つからない）。別の来院の金額を患者に伝える。
 - 対策：`billing-link-m3.md` 14.2 の5・5の2、14.4 の表の8〜12、14.5・14.6 の4。受付とレセコンの側は `visit_link`（患者番号・診療日・診療科）だけで突き合わせ、同じまとめ伝票番号の組が1つで、かつ同じ鍵の来院がレセコンの受付の一覧にも ZERO の側にも1つだけのときだけ `found` にする（それ以外は `ambiguous` で伝票・金額を出さず、会計済みにできない。受付は「会計待ち」に残り R12 で見つかる）。レセコンの受付の一覧が読めなければ `unavailable`。別の受付の会計済みに使った伝票は使わない（`invoice_settled_elsewhere`、`settlement_confirmed_invoice` の `UNIQUE (tenant_id, invoice_number)`）。会計済みは受付の最新の照会だけで行い、古い照会・別の受付の照会は 409 `settlement-inquiry-stale`。照会の後に同じ鍵の来院が増えた・レセコンの受付を取り消した・結び付けを外したときも会計済みにしない。確認の行は外部キーで受付・照会・患者に結ぶ（14.5）。会計済みの受付は取り消せない（409 `encounter-settled`。14.3）。画面は `ambiguous` の理由と数だけを出す。
 - 確かめている試験（#542）：会計照会 `AC3_two_invoice_groups_are_ambiguous_and_show_no_amount`（M3B-29）・`AC1_an_invoice_of_another_day_or_another_department_is_not_a_candidate`・`AC3_receipt_system_owner_two_encounters_on_the_same_key_with_only_one_settled_are_both_ambiguous`・`AC3_zero_owner_with_a_second_visit_registered_directly_at_the_receipt_system_is_ambiguous`・`AC3_a_second_zero_encounter_on_the_same_key_makes_the_inquiry_ambiguous_even_when_the_receipt_system_lists_one_visit`・`AC3_when_the_receipt_visit_list_cannot_be_read_the_inquiry_is_unavailable_not_found`・`AC3_an_invoice_already_used_for_another_encounters_settlement_is_ambiguous`（M3B-36）／会計済み `AC3_an_older_inquiry_cannot_settle_only_the_latest_one_can`・`AC3_an_inquiry_of_another_encounter_cannot_be_used_to_settle_this_one`・`AC3_when_a_second_encounter_on_the_same_key_appeared_after_the_inquiry_confirming_is_refused_as_stale`・`AC3_when_the_receipt_visit_was_cancelled_after_the_found_inquiry_confirming_is_refused`（M3B-31・32）・`AC4_one_invoice_confirmed_for_two_encounters_at_the_same_time_settles_only_one`・`AC4_two_clerks_confirming_at_the_same_time_settle_once_and_the_other_is_already_settled`・`AC4_the_same_key_sent_for_two_encounters_at_the_same_time_lets_only_one_through`・`AC2_with_the_setting_on_only_a_found_inquiry_settles`（M3B-33）／会計順番 `D1_only_the_latest_found_inquiry_of_the_right_patient_settles_whatever_the_order`・`D2_one_invoice_settles_at_most_one_encounter_whatever_the_order`／会計DB `AC5_the_confirmation_tables_refuse_a_second_settlement_a_reused_invoice_a_reused_key_and_a_foreign_inquiry`・`AC5_the_inquiry_checks_refuse_every_mix_of_outcome_cause_and_count_including_nulls`（M3B-35）／会計取消 `AC2_a_settled_encounter_whose_records_are_all_voided_cannot_be_cancelled_by_the_receipt_visit_cancellation_and_nothing_is_sent` ほか2件（M3B-37）／会計実装 `AC3_when_only_the_receipt_visit_is_cancelled_and_the_encounter_remains_confirming_and_inquiring_are_409_receipt_visit_cancelled`・`AC1_the_reception_list_row_carries_only_the_latest_inquiry_state_and_time_without_amounts`・`AC2_found_then_confirm_settles_the_encounter_with_the_transition_pointing_to_the_confirmation_and_no_amount_in_the_reply`／連携画面 `HZ-129：決められない（ambiguous）は理由と数を出し、伝票・金額を出さず会計済みにできない`・`REQ-510-4：照会が古くなった（409 settlement-inquiry-stale）ときは会計済みにせず、読み直して知らせる`・`REQ-502-3：受付一覧の会計連携の列は、最新の照会が伝票を見つけたら「会計確定済み」を足し、受理の文字を消さない`／通し（症例）`CASE-01（場面1・4・5・7・9 と9の後）`（R12：症例の患者の本日の受付がすべて「会計済み」か「取消」で、P1 の会計の結果は照会で見つけた伝票と会計済みにした職員を持つ）。
-- まだ確かめていないこと：`ambiguous` になった受付を進める・誤って会計済みにした受付を戻す手当ては M3-16 の手での戻し（`billing-link-m3.md` 14.13 の3）で、それまで職員はレセコンで確かめ、受付は「会計待ち」（または「会計済み」）のまま残る。模擬の相手が会計を確定した受付の取消を拒むこと（12.7）はまだ入れていない（14.3。ZERO の側は 409 `encounter-settled` で部品を呼ばない）。ORCA の受付の一覧の範囲（7.2）と収納情報の実際の形は M4 で確かめる。照会で `found` になった後に結び付けを外したら会計済みにしない（409 `receipt-visit-not-linked`）という対策には試験がない（`receipt-visit-not-linked` を確かめているのは、照会する前から結び付けがない `AC3_an_encounter_without_a_receipt_visit_link_cannot_be_inquired` だけ）。M3 には結び付けを外す操作がない（`billing-link-m3.md` 4.1・13節）ので今は起こらないが、`visit_link_current` と外す操作を足す変更で、この試験を足す（PR #613 の臨床安全のレビューの推奨1）。
+- まだ確かめていないこと：`ambiguous` になった受付を進める・誤って会計済みにした受付を戻す手当てはない。#545（M3-16）の手での戻しは「会計待ち」「会計済み」から戻さないと決めた（会計連携の台帳の事実と状態を食い違わせないため。`reception-list-remaining.md` 4.2・15.3、ADR-0055 の決定1）。職員はレセコンで確かめ、受付は「会計待ち」（または「会計済み」）のまま残る（「会計待ち」は R12 で見つかる。誤って「会計済み」にした受付は R12 で見つからない）。流れを決めるのは別のチケット（`reception-list-remaining.md` 16節の6）。模擬の相手が会計を確定した受付の取消を拒むこと（12.7）はまだ入れていない（14.3。ZERO の側は 409 `encounter-settled` で部品を呼ばない）。ORCA の受付の一覧の範囲（7.2）と収納情報の実際の形は M4 で確かめる。照会で `found` になった後に結び付けを外したら会計済みにしない（409 `receipt-visit-not-linked`）という対策には試験がない（`receipt-visit-not-linked` を確かめているのは、照会する前から結び付けがない `AC3_an_encounter_without_a_receipt_visit_link_cannot_be_inquired` だけ）。M3 には結び付けを外す操作がない（`billing-link-m3.md` 4.1・13節）ので今は起こらないが、`visit_link_current` と外す操作を足す変更で、この試験を足す（PR #613 の臨床安全のレビューの推奨1）。
 
 ### HZ-130 会計の結果が取得できないのに0円・未収なしと見せる
 
@@ -746,7 +746,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：要る薬が会計から消え、M3-12 の後は処方箋も刷れない。
 - 対策（#540）：取消は理由と区分を要し、本文の患者・受付・版の照合で別のタブの処方を取消さない。取消の確認の画面に患者の識別情報・中身・戻せないことを出す（U-4 への申し送り）。
 - 確かめている試験（#540）：取消受入 `X3_*`・`X6_a_cancel_without_a_usable_reason_is_400_and_an_unknown_cause_is_400_and_nothing_is_written`
-- まだ確かめていないこと：確認の画面（U-4）。出し直しは受付の状態の手での戻し（M3-16）まで ZERO の外での対応になる（`prescriptions.md` 15.14 の2）。
+- まだ確かめていないこと：確認の画面（U-4）。出し直しは、#545（M3-16）の手での戻しで、**今日の受付で、会計連携の側に何も始まっていない（送信・照会・確定と終わりのない確定と同時の送信の仕事がない）「診察終了」の受付**だけ ZERO の中でできる（医師が「診察中」に戻して版1を作り、記録を確定し直す。`reception-list-remaining.md` 15.3）。確定と同時の送信を使う医療機関では、確定から一回り（既定30秒）のうちに戻せなくなる。「会計待ち」・「会計済み」・会計連携の行のある受付・過去の日の受付（`prescriptions.md` 15.14 の2 の (a) の別の日）では、ZERO の外での対応（レセコンでの入力・手書きの処方箋）が続く。この流れは別のチケットで決める（`reception-list-remaining.md` 16節の6）。
 
 ### HZ-143 受付で別の患者の保険を選ぶ・確かめる（M3-01）
 
@@ -834,7 +834,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：(a) その病名が今の病名・重複の知らせ・会計連携の送信から外れ、送り直すと病名の抜けた中途データになる（レセプトの病名漏れ）。看護師・管理栄養士の読み（REQ-407）からも消え、糖尿病のない患者として指導・処置の準備をしうる。(b) 誤った転帰のまま会計に送られ、P1' の病名が治癒に見える。病名ごと取消すと (a) と同じ害が P1' に起きる。
 - 対策：REQ-406 の19（取消の前に、患者の識別情報、病名と開始日、付けた受付の日と版の数・前からある病名であること、戻せないこと、付けられる受付がないこと、送った受付があることを示す。値はサーバーが返す）、REQ-406 の3・4・6（理由と区分、医師の見ている版だけ、受付・病名・要求の患者の照合）、13・15（送った後の取消の印と、送り直す前にレセコンの病名を確かめる示し）。
 - 確かめている試験：`Issue470DiseaseCancelAcceptanceTests` の DZ45（取消の前の読み：付けられる受付がない・前からある病名・別の患者の病名の照合）、`Issue470DiseaseCancelAddableEncountersTests`（付けられる受付が、付ける操作の受ける状態と同じ）、`Issue470DiseaseCancelBillingTests` の DZ45・DZ38（送った受付）、DZ33（別のタブで転帰を付けた後の古い版からの取消が 409 `disease-version-conflict`）、取消DB `DZ31_REQ406_4_the_trigger_refuses_a_cancellation_pointing_to_a_version_that_is_not_the_latest`（実装の PR #781 で、取消のトリガーの最新の版の確かめを外すとこの試験が落ちることを確かめた）。画面の示しはまだない（U-5）。
-- まだ確かめていないこと：19 の画面（U-5）の試験（示しの文言、応答の先頭の `encounterId`・`patientId` を開いた受付・帯2と照らすこと）。19 の API は上の DZ45 で確かめた。戻す・付け直す流れは作らない（REQ-406 の「作らないもの」の1つ目・3つ目）。受付の状態の手での戻し（M3-16）までは ZERO の外での対応（医事職員がレセコンで病名を確かめる、医師が次の受付で付け直す・訂正する）で、M3-16 のチケットで処方（HZ-142、`prescriptions.md` 15.14 の2 の (b)）と一緒にこの場面の流れを決める。起こりやすさは `orders.md` の「外れていたら困る前提」の1・2 の実演で見る。
+- まだ確かめていないこと：19 の画面（U-5）の試験（示しの文言、応答の先頭の `encounterId`・`patientId` を開いた受付・帯2と照らすこと）。19 の API は上の DZ45 で確かめた。戻す・付け直す流れは作らない（REQ-406 の「作らないもの」の1つ目・3つ目）。#545（M3-16）で処方（HZ-142）と一緒に決めた：今日の受付で、会計連携の側に何も始まっていない「診察終了」の受付なら、医師が「診察中」に戻して付け直せる（`reception-list-remaining.md` 15.3、ADR-0055）。それ以外（「会計待ち」・「会計済み」・会計連携の行のある受付・過去の日の受付。確定と同時の送信を使う医療機関では確定から一回りの後のほとんど）は、ZERO の外での対応（医事職員がレセコンで病名を確かめる、医師が次の受付で付け直す・訂正する）が続き、別のチケットで決める（同 16節の6）。起こりやすさは `orders.md` の「外れていたら困る前提」の1・2 の実演で見る。
 
 ### HZ-153 病名の取消を、正しい患者への病名の付け直しと思い込む（#470）
 
@@ -842,7 +842,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：P1 の病名が欠け、会計連携の病名漏れ・病名のない患者として診療・指導が進む。
 - 対策：REQ-406 の11（区分「取り違え」の取消の後、「正しい患者の病名はまだ付いていない」と示す。正しい患者への付け直しは自動で行わず、取消した病名から別の患者へ写す操作も作らない。処方の HZ-137 と同じ形）。
 - 確かめている試験：`Issue470DiseaseCancelAcceptanceTests` の DZ38（取消の応答が区分 `mixup` を返す）。画面の示しはまだない（U-5）。
-- まだ確かめていないこと：画面の示し（U-5）。P1 の受付が既に「診察終了」なら病名を付けられない（REQ-406 の「作らないもの」の2つ目。M3-16 まで ZERO の外）。
+- まだ確かめていないこと：画面の示し（U-5）。P1 の受付が既に「診察終了」なら病名を付けられない（REQ-406 の「作らないもの」の2つ目）。#545（M3-16）の手での戻しで付けられるのは、P1 の受付が今日の受付で、会計連携の側に何も始まっていないときだけ（HZ-152 と同じ条件。`reception-list-remaining.md` 15.3）。それ以外は ZERO の外での対応が続く。
 
 ### HZ-154 看護師・管理栄養士が、取り違えて付いた（まだ取消していない）病名で、別の人向けの処置・指導の準備をする（#470）
 
@@ -867,6 +867,88 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 対策：REQ-406 の13（送った受付に印。病名の版が複数の受付にまたがるときはそれぞれ）・14（「送り直すものなし」の条件）・15（レセコンの病名を確かめる示し。会計済みの受付では削除・送り直しを促さない）、`diseases.md` 15.7 の1〜5（印の判定は今のまま、`NothingToResend` の4つの条件と取り込み先の守り、`cancelledDiseaseCount`、会計済みの受付では画面で削除・送り直しを主の操作にせず「レセコンで直した」を主にする）、15.2 の同時の理由づけ（取消と送信がどう並んでも印のないまま送られない）。
 - 確かめている試験：`Issue470DiseaseCancelBillingTests` の DZ40（印・`cancelledDiseaseCount`・新しい世代に取消した病名が入らない。2つの受付で送った病名を含む）、DZ41（取消と送信の同時・止めた取消の間の送信）、DZ42 の (a)(b)(c)(e)、`Issue433BillingLinkExportTests` の DZ42d（版8の取り込み先は今のまま）。画面の示しはまだない。
 - まだ確かめていないこと：画面の示し（`cancelledDiseaseCount` と、会計済みの受付で削除を主の操作にしない置き方。`billing-link-m3-ui.md` に ux-designer が足す）の試験。(a) の見落としは印と示しで知らせるだけで、医事職員が読まなければ防げない（対策の限界）。(c) は API で止めておらず画面の勧め方だけで守る。会計確定の後の中途データの削除をレセコンがどう扱うか（病名が消えるか）は確かめていない（`diseases.md` 15.14 の2。M4 の ORCA の部品で確かめてから、API で止めるかを決め直す）。
+
+HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み・自動の反映（#545、M3-16）の設計メモ `docs/specs/reception-list-remaining.md` 11節で足した（PR #901。最初の版の仮の H-1〜H-6 と、臨床安全・コードのレビューで見つかったもの）。まだ実装していないので、「確かめている試験」は受入テストの PR で、試験の名前が決まってから書き入れる（設計メモ 12.1 の RL の番号を添えた）。
+
+### HZ-157 会計連携の側で何かが始まった後に「診察終了」から戻し、会計と処方が食い違う（#545）
+
+- 起こりうること：医師が会計に送った（来院の登録・中途データ）・会計の照会をした受付を「診察終了」から「診察中」に戻し、処方を足して確定する。または、確定と同時の送信（ADR-0038）の仕事ができてまだ送信の行がない受付（持ち主 `receipt_system` で結び付けを待つ、一回りの前）を戻すと、仕事が「診察終了でない」で `blocked` に終わり、確定し直しても自動では送られない（受付ごとに仕事は1つ）。
+- 害：会計の漏れ、患者に渡す薬と会計の食い違い。自動で送られると思っている医事職員が送らない。
+- 対策：`reception-list-remaining.md` 4.3 の2・5.2、ADR-0055 の決定3。BillingLink が実装する `IEncounterRevertBlockers` が、送信・照会・確定の行か、終わりのない仕事があれば戻しを止める（409 `revert-blocked-by-billing`）。会計連携の行と仕事を足す操作はすべて受付の行をロックしてからで、戻しもロックの下で確かめる。直しは訂正の道（REQ-505）。
+- 確かめている試験：まだない（受入テストの RL-10・RL-12・RL-13・RL-19）。
+- まだ確かめていないこと：実装と試験。仕事が終わった（`blocked`・`withdrawn`）受付は戻せ、確定し直しても自動では送られない（今の決まり。一覧の会計連携の列は終わった仕事の結果を出したまま。手で送る）。
+
+### HZ-158 状態を戻せば取り違えが片付いたと思い、別の患者のつもりで書いたものが受付に残る（#545）
+
+- 起こりうること：医師が架空の患者 P1 のつもりで P1' の受付で診察を始め、P1 の処方の下書きを作る。気づいて「診察中」から戻し（理由「別の患者」）、一覧で「受付済み」に戻ったのを見て片付いたと思う。後で P1' を診るとき、P1' の受付に P1 の薬の下書きが残っている。予診も同じで、看護師が戻して片付けたと思うと、P1 の血圧・血糖が P1' の予診として医師に読まれる（HZ-131）。記録がすべて取消された受付を戻すと、一覧の「記録はすべて取消」の印が消え、後始末の途中と分からない。
+- 害：P1' に別の人の薬・病名が出る、別の人の測定値で判断する。
+- 対策：`reception-list-remaining.md` 4.4・4.5・13節、ADR-0055 の決定6・7。戻しは何も破棄・取消しないと決め、Reception が定め Records・Orders が実装する `IEncounterOpenWork` で、戻す前（1件の受付の応答）と後（戻しの応答）に、受付に残るものの種類・下書きか確定か・件数を返す。画面は片付けの道（下書きの破棄、記録・処方・病名・予診の取消）を示す。一度「診察終了」に進んだ「診察中」にも一覧の印を出す。
+- 確かめている試験：まだない（受入テストの RL-23・RL-25、画面の試験）。
+- まだ確かめていないこと：実装と試験。件数を示すだけで、職員が片付けなければ防げない（対策の限界）。片付けは書き手だけができる操作で、書き手が不在なら残る（HZ-124 と同じ）。
+
+### HZ-159 戻した受付が「診察中」のまま取り残され、足した処方が会計に届かない（#545）
+
+- 起こりうること：医師が前の日の受付を「診察終了」から戻して処方を足し、記録を確定し直すのを忘れる。その受付はどの職員の一覧にも出ず（一覧は今日だけ）、会計連携の送信は「診察終了でない」で止まり、日の終わりの見直し（CASE-01-R12）も今日の受付しか見ない。今日の受付でも、処方だけ確定して記録を確定し直さないと「診察中」に残る（「診察終了」へは記録の確定だけで進む）。
+- 害：足した処方・病名が会計に届かず、誰も気づかない。
+- 対策：`reception-list-remaining.md` 4.2・7.2 の手順5a、ADR-0055 の決定1。戻せるのは今日の受付だけ（409 `revert-not-today`）。今日の受付は一覧に「診察中」と戻しの印（`lastManualRevert`）で出続け、R12 で見つかる。戻した受付の診察画面で、記録を確定し直すまで会計に送れないことを示す（13節）。
+- 確かめている試験：まだない（受入テストの RL-22、画面の試験）。
+- まだ確かめていないこと：実装と試験。過去の日の受付で処方・病名を出し直す流れはない（ZERO の外での対応。設計メモ 16節の6）。
+
+### HZ-160 戻されて処方が足されたことに、医事職員が気づかない（#545）
+
+- 起こりうること：レセコンが受付の持ち主の形（`receipt_system`）で、医事職員がレセコンの側で入力を始めた受付を、医師が「診察終了」から戻して処方を足す（受付の結び付けだけでは戻しを止めない）。確定し直すと最後の遷移が確定になり、戻しの印 `lastManualRevert` が消える。
+- 害：レセコンの入力と ZERO の処方が食い違い、会計の漏れになる。
+- 対策：`reception-list-remaining.md` 5.2・7.1。一覧の行に、確定し直した後も残る `manualRevertCount` を返し、戻したことのある受付を見分けさせる（見せ方は 14節）。
+- 確かめている試験：まだない（受入テストの RL-01、画面の試験）。
+- まだ確かめていないこと：実装と試験。レセコンの側の入力は ZERO から見えず、結び付けだけの受付を止めない判断の残りの危険（対策の限界）。
+
+### HZ-161 戻した後に受付を取り消し、予約が「受診済み」のまま残る（#545）
+
+- 起こりうること：予約から作った受付で医師が記録を確定する（予約は受診済み）→「診察終了」から戻す →（別の患者の記録だったと分かり）記録を取消す → 受付を取り消す。今の予約の戻し（`ReturnAppointmentOnCancelAsync`）は取消の前の状態が「診察終了」「会計待ち」のときだけ「受診済み」を戻すので、予約が「受診済み」のまま残る（`appointments.md` 6.2 の不変条件を破る）。
+- 害：来ていない予約が受診済みに見え、取り直し・来院せずの判断を誤る（M5 の受診中断の抽出は受付で判定するので安全な側）。
+- 対策：`reception-list-remaining.md` 4.3・5.3、ADR-0055 の決定6。予約が `fulfilled` で最後の出来事がこの受付なら、取消の前の状態が「診察中」でも `encounter_cancelled` で「予約済み」へ戻す。
+- 確かめている試験：まだない（受入テストの RL-24・RL-13）。
+- まだ確かめていないこと：実装と試験。
+
+### HZ-162 古い一覧から、別の患者の受付や先に進んだ受付を戻す（#545）
+
+- 起こりうること：自動の反映で行が入れ替わる間に、職員が古い表示を見て別の患者の行を戻す、または他の職員が先に進めた・戻した受付を戻す。
+- 害：別の患者の受付の状態が変わり、診察の順番・会計の判断を誤る。
+- 対策：`reception-list-remaining.md` 3.6・7.2、ADR-0055 の決定2。本文の `patientId`・`fromStatus`・`expectedSequence` を受付の行のロックの下で照らし、違えば 409（`record-context-mismatch`・`encounter-status-changed`）で何も変えない。一覧の行は受付ID で組み、ダイアログの対象は開いたときの値で固定する。
+- 確かめている試験：まだない（受入テストの RL-07・RL-08、画面の試験）。
+- まだ確かめていないこと：実装と試験。
+
+### HZ-163 確定した記録のある受付が「受付済み」に戻り、まだ診ていないと読まれる（#545）
+
+- 起こりうること：一度「診察終了」に進んだ受付を「受付済み」まで戻す。
+- 害：同じ患者を二度診る、記録があるのに取り消そうとする。
+- 対策：`reception-list-remaining.md` 4.2・4.3 の4、ADR-0055 の決定1。「診察中」から戻せるのは一度も「診察終了」に進んでいない受付だけ（409 `revert-not-allowed`）。戻す先はサーバーが決め、一つ前の段へだけ戻す。DB の CHECK で戻しの組を縛る。
+- 確かめている試験：まだない（受入テストの RL-03・RL-04・RL-14）。
+- まだ確かめていないこと：実装と試験。
+
+### HZ-164 表示名を変えて、ある状態を別の状態（に近い）名前で呼ぶ（#545）
+
+- 起こりうること：管理者が「受付済み」を「診察中」と呼ぶ、「会計待ち」を「会計済」（会計済みの既定の名前と1字違い）と呼ぶ。
+- 害：「会計待ち」と「会計済み」・「診察終了」の取り違え、送る・送らないの誤り、未収の見落とし。設定の誤りは全職員が毎日読む。
+- 対策：`reception-list-remaining.md` 6.3 の3・4、ADR-0055 の決定4。有効な名前の重複と、ほかの状態の既定の名前を拒む（400）。近い名前は API では拒まず、設定の画面で7つの名前を並べて確かめさせる（14節で決める）。
+- 確かめている試験：まだない（受入テストの RL-15）。
+- まだ確かめていないこと：実装と試験。近い名前（1字違い・含む）は API で止めない（対策の限界。14節で拒むと決めたら 6.3 に足す）。
+
+### HZ-165 自動の反映が止まった・古い応答で上書きされたのに気づかず、古い状態を見て動く（#545）
+
+- 起こりうること：通信の途絶で読み直しが止まる、15秒ごとの読み直しと操作の後の読み直しが重なって古い応答が後から届き、新しい一覧を上書きする（HZ-007 の型）。
+- 害：診察・会計の順番の誤り、「戻したのに戻っていない」と読んで二度目の操作や問い合わせを招く。
+- 対策：`reception-list-remaining.md` 3.5・7.4・13節、ADR-0055 の決定5。最後に読めた時刻（`serverNow`）を示し、頼んだ順の番号で古い応答を捨てる。操作はサーバーで照らすので、古い表示からの書き込みは 409。
+- 確かめている試験：まだない（受入テストの RL-16、画面の試験）。
+- まだ確かめていないこと：実装と試験。
+
+### HZ-166 絞り込みで要対応の行や待っている患者が隠れる（#545）
+
+- 起こりうること：医師が「自分の担当」、医事職員が「診察終了」で絞ったまま、会計連携の失敗・不明・記録の取消の行や待っている患者を見落とす。共用の端末で前の職員の絞り込みが引き継がれ、次の職員が絞られていることに気づかない（HZ-112 の型）。
+- 害：対応の漏れ、待っている患者の見落とし。
+- 対策：`reception-list-remaining.md` 3.4・13節、ADR-0055 の決定5。絞り込みは画面の中だけで、API は一日分を返し、見出しの件数（会計連携の要対応。#872）は絞り込みと関係なく一日分で数える。利用者が替わったとき・ロックを解いたときの絞り込みの扱いと、絞り込み中であることの見せ方は 14節（画面の設計）で決める。
+- 確かめている試験：まだない（画面の試験）。
+- まだ確かめていないこと：実装と試験。見出しの件数は会計連携の要対応だけを数え、隠れた患者の行は数えない。
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
@@ -1782,3 +1864,4 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-17：PR #872（#819）の臨床安全の再確認の必須 S2 で、HZ-010 に、右の端に留めた受付一覧の状態の列が、狭い幅・ブラウザの拡大・縦のスクロールバーで患者を見分ける列を覆う危険と、患者を見分ける列と両方入るときだけ留める対策・通し試験・留めない幅を、HZ-146・HZ-501 にその対策と試験を書き添えた。推奨 R3 で、HZ-010 に性別を見るには横に送ることを書き添えた。
 - 2026-12-17：PR #872（#819）の画面の確認の必須 M1・M2 で、HZ-010・HZ-146・HZ-501 に、氏名・カナの長い患者のいる日は状態の列を狭める形で留める対策、氏名10字・カナ12〜13字の日の通し試験、留めない幅（狭める形の幅で決め直した値）を書き添え、試験の名前とそこで確かめたデータ・大きさを合わせた。
 - 2026-12-17：#534 の実装の PR #874 で、`lab-results-review.md` 15節を書き入れた（PR #874 の臨床安全レビューの必須 M4、画面の確認の必須10）。HZ-522（`report-changed` をなくし、訂正を値の版で受け、識別の欄・項目の欠け・報告日の戻りを拒んで印を付ける形に）・HZ-526（指示した検査の名前を並べる当座の手当て。LV-21 の試験はまだない）・HZ-527（医師なら誰でも確認でき、`scope=all` で使っていない医師の行を先に並べる。「減らす」対策）・HZ-528（確認の行の複合の外部キー・トリガー・取消の知らせ）・HZ-529（届いた文字のまま出す、不等号つきの値を数にしない、系列の鍵）を直した。HZ-006・007・008・010・011 に、検査結果の画面の LS-1〜LS-3 の画面の試験（`labResults.patientMatch.test.tsx`）とサーバーの LV-8・LV-19・LV-22 を結び付けた。15.2 の (a)〜(h) を HZ-540〜547 として、レビューで見つかった「検査会社をまたいで前の値を並べる」（必須 M2）を HZ-548 として足し、時系列に新しい種類を足すと過去の記録の画面が読めなくなる型（必須 M1）を追記した。番号は栄養指導の記録が使う予定の HZ-515〜519・HZ-530 以降と重ならないよう HZ-540 から振った。設計メモ 15節に振った番号を書いた。
+- 2026-12-17：#545（M3-16 受付一覧の残り）の設計メモの PR #901 の臨床安全レビューの必須 S1〜S4・推奨 R1・R3〜R5・R7 とコードレビューの必須 M1・M2 で、HZ-157〜166（手での戻し・表示名・絞り込み・自動の反映）を足した。HZ-109・HZ-115・HZ-127・HZ-129・HZ-142・HZ-152・HZ-153 の「M3-16 で」「M3 で」の記述を、設計で満たすこと（今日の受付で、会計連携の側に何も始まっていない「診察終了」だけ戻せる）と満たさないこと（ZERO の外での対応が続く）に書き直した（`reception-list-remaining.md` 15.3）。試験の名前は受入テストの PR で書き入れる。

@@ -219,7 +219,7 @@ public sealed class Issue246BillingLinkAcceptanceTests : BillingLinkTestBase
         Assert.Equal(Problem("external-number-in-use"), await ProblemTypeAsync(used));
         var usedText = await used.Content.ReadAsStringAsync(Ct);
         Assert.DoesNotContain(p1.Id, usedText, StringComparison.Ordinal);
-        Assert.DoesNotContain(p1.Number, usedText, StringComparison.Ordinal);
+        IdentifierNoise.AssertNumberNotShown(p1.Number, usedText); // 日付・traceId と重なっても落ちない（#705）
         Assert.DoesNotContain(Unusual, usedText, StringComparison.Ordinal);
 
         Assert.Equal(1, await CountAsync("patient_link", s.Tenant));
@@ -1047,7 +1047,7 @@ public sealed class Issue246BillingLinkAcceptanceTests : BillingLinkTestBase
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
             Assert.Equal(Problem("record-context-mismatch"), await ProblemTypeAsync(response));
             var text = await response.Content.ReadAsStringAsync(Ct);
-            Assert.DoesNotContain(a.ZeroNumber, text, StringComparison.Ordinal); // 実際に属する患者の情報を返さない
+            IdentifierNoise.AssertNumberNotShown(a.ZeroNumber, text); // 実際に属する患者の情報を返さない（日付・traceId と重なっても落ちない。#705）
         }
 
         Assert.Equal(attempts, await AttemptsAsync(s.Tenant));

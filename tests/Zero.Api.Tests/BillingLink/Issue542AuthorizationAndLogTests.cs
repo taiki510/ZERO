@@ -117,7 +117,7 @@ public sealed class Issue542AuthorizationAndLogTests : Issue542Base
         var viewed = await ViewOkAsync(b.Clerk, cb.EncounterId);
 
         Assert.Equal("none", SettleState(viewed));
-        Assert.DoesNotContain("48217", viewed.ToJsonString(), StringComparison.Ordinal);
+        IdentifierNoise.AssertNumberNotShown("48217", viewed.ToJsonString()); // GUID・日付と重なっても落ちない（#705）
         Assert.Equal(0, await InquiriesAsync(b.Tenant));
     }
 
@@ -185,9 +185,12 @@ public sealed class Issue542AuthorizationAndLogTests : Issue542Base
             SELECT coalesce(string_agg(e::text, ' '), '') FROM audit.audit_entry e
             WHERE e.tenant_id = @t AND e.action LIKE 'billing_link.settlement%'
             """, ("t", s.Tenant.Id));
-        Assert.False(string.IsNullOrEmpty(audit), "監査が残っていない");
-        foreach (var secret in new[] { c.Number, invoice, foreignNumber, foreignInvoice, "48217", "40001", "99991" })
-            Assert.DoesNotContain(secret, audit, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrEmpty(audit), "監査が残っていない");        foreach (var secret in new[] { c.Number, invoice, foreignNumber, foreignInvoice })
+            Assert.DoesNotContain(secret, audit, StringComparison.Ordinal); // 英字で始まる長い番号は、部分一致のままでも偶然には重ならない
+        // 金額（数字だけ）は、監査の行のハッシュの16進・日付・GUID の数字の並びと偶然重なるので、値として出ていないかを見る
+        // （2026-12-17 の main の CI で、ハッシュの中の「48217」で落ちた。#705）
+        foreach (var amount in new[] { "48217", "40001", "99991" })
+            IdentifierNoise.AssertNumberNotShown(amount, audit, "監査の行");
         Assert.True(await AuditCountAsync(s.Tenant, "billing_link.settlement_inquired") >= 2);
         Assert.Equal(1, await AuditCountAsync(s.Tenant, "billing_link.settlement_patient_mismatch"));
     }

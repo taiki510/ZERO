@@ -55,7 +55,7 @@ public sealed class Issue542InquiryTests : Issue542Base
         Assert.Equal(2, InvoicesOf(settlement).Count);
         Assert.Equal(2, await InvoiceRowsAsync(s.Tenant));
         var text = settlement.ToJsonString();
-        Assert.DoesNotContain("33333", text); // 請求額の合計
+        IdentifierNoise.AssertNumberNotShown("33333", text); // 請求額の合計（GUID・日付と重なっても落ちない。#705）
         Assert.DoesNotContain("otal", text);  // 合計の項目を作らない
         Assert.DoesNotContain("sum", text, StringComparison.OrdinalIgnoreCase);
     }
@@ -221,14 +221,14 @@ public sealed class Issue542InquiryTests : Issue542Base
         Assert.Equal(expectedCause, (string?)settlement["cause"]);
         Assert.Empty(InvoicesOf(settlement));
         Assert.DoesNotContain(foreignInvoice, text, StringComparison.Ordinal);
-        Assert.DoesNotContain("99991", text, StringComparison.Ordinal);
+        IdentifierNoise.AssertNumberNotShown("99991", text); // GUID・日付と重なっても落ちない（#705）
         if (what == "number") Assert.DoesNotContain(number, text, StringComparison.Ordinal);
         Assert.Equal(0, await InvoiceRowsAsync(s.Tenant)); // 別の患者のものかもしれない金額を残さない
         Assert.Equal(audits + 1, await AuditCountAsync(s.Tenant, "billing_link.settlement_patient_mismatch"));
         // 読み直しても何も出ない・会計済みにできない
         var viewed = await ViewOkAsync(s.Clerk, c.EncounterId);
         Assert.Equal("patient_mismatch", SettleState(viewed));
-        Assert.DoesNotContain("99991", viewed.ToJsonString(), StringComparison.Ordinal);
+        IdentifierNoise.AssertNumberNotShown("99991", viewed.ToJsonString());
         var confirm = await ConfirmSettlementAsync(s.Clerk, c.EncounterId, c.PatientId, InquiryIdOf(settlement));
         await AssertProblemAsync(confirm, HttpStatusCode.Conflict, "settlement-patient-mismatch");
         Assert.NotEqual("settled", await EncounterStatusAsync(c.EncounterId));
