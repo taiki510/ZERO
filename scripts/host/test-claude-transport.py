@@ -146,7 +146,7 @@ class TransportTest(unittest.TestCase):
         (process / "design-and-verification.md").write_text("確かめの目安\n")
         workflow = process / "workflow.md"
         workflow.write_text("## チケット\n\n前置き\n\n### リスク区分\n\n区分の中身\n\n#### 例\n\n当てはめ\n\n"
-                            "### ラベル\n\n札\n\n### 推奨と本番前の扱い\n\n振り分け\n\n## 記録\n\n別の節\n")
+                            "### ラベル\n\n札\n\n### 推奨と本番前の扱い（2026年12月）\n\n振り分け\n\n## 記録\n\n別の節\n")
         (process / "lessons.md").write_text(
             "## 全員\n共通\n\n## PM\n進行\n\n## バックエンドとDB\n表\n\n## 試験\n### 受入テスト\n細部\n\n## 画面\n表示\n")
 

@@ -25,7 +25,7 @@
 3. NFS は `vers=4.2,proto=tcp,nosuid,nodev` を指定し、作業 VM と同じ絶対パスにマウントする。実行ユーザーには、マウント先の親にディレクトリを通過する権限を付ける。作業コピーの所有者と実行ユーザーの UID は分ける。Claude Code が内部で起動する Git は、管理者所有のプロファイルに置く `git` の転送スクリプトから作業 VM で実行する。実行 VM の Git に `safe.directory` の例外は置かない。
    - Claude の一時ファイルのディレクトリに作業 VM 側から `.zero-shared` を置く。Claude Code は一時ディレクトリ `claude-<UID>` の所有者が実行ユーザーか確かめる。NFS で見える所有者と実行ユーザーの UID が異なる場合は、一時ファイル用の NFS だけを別パスにマウントし、`bindfs` の `force-user`・`force-group`・`mirror-only` で実行ユーザーに対応付けて、作業 VM と同じ絶対パスに見せる。両方のマウントを永続化し、`stat -c %u` が実行ユーザーの UID を返すことを確かめる。
    - 実行ユーザーの Claude 設定ディレクトリはローカルに保つ。共有する `shell-snapshots` と `session-env` は、両 VM で同じ絶対パスから参照できるようにする。
-   - レビュー済みの版から `CLAUDE.md`・`.claude/settings.json`・`.claude/agents/`・`.claude/skills/` を管理者の作業用ディレクトリに用意し、実行 VM で `sudo bash scripts/host/install-claude-profile.sh <レビュー済み作業コピー> <専用ユーザー> <共有一時ディレクトリ>` を実行する。管理者所有の設定を専用ユーザーの `~/.claude` に bind マウントする。権限、フック、役割、手順書はこのプロファイルから読む。作業コピーの設定は読み込まず、Claude Code のファイルツールも作業ディレクトリ内に制限する。中継プログラムは、PM の周の起動のときだけ、作業コピーの `docs/process/authority.md`・`workflow.md`・`lessons.md`（「全員」「PM」の節）を1つにまとめ、Claude Code の `--append-system-prompt-file` で渡す。中身が同じ間は、前の周（1時間以内）のキャッシュから読まれ、毎周読み直すより安い。どれかを読めなければ渡さず、PM が自分で読む。プロファイルの設定・役割・手順書を変えるときは、レビュー後に各実行 VM のプロファイルを更新して疎通を確かめる。
+   - レビュー済みの版から `CLAUDE.md`・`.claude/settings.json`・`.claude/agents/`・`.claude/skills/` を管理者の作業用ディレクトリに用意し、実行 VM で `sudo bash scripts/host/install-claude-profile.sh <レビュー済み作業コピー> <専用ユーザー> <共有一時ディレクトリ>` を実行する。管理者所有の設定を専用ユーザーの `~/.claude` に bind マウントする。権限、フック、役割、手順書はこのプロファイルから読む。作業コピーの設定は読み込まず、Claude Code のファイルツールも作業ディレクトリ内に制限する。中継プログラムは、PM と担当の起動のときに、作業コピーにある決まった文書（下の「起動時に渡す固定の文書」）を1つにまとめ、Claude Code の `--append-system-prompt-file` で渡す。どれかを読めなければ渡さず、PM・担当が自分で読む。プロファイルの設定・役割・手順書を変えるときは、レビュー後に各実行 VM のプロファイルを更新して疎通を確かめる。
 4. 実行ユーザーの `~/.config/zero/claude-workspace.ssh` に、作業 VM を `Host workspace` として登録する。それ専用に鍵を作り、作業 VM の受け側に登録する。作業 VM からの起動専用公開鍵は実行ユーザーの `authorized_keys` に次の形式で登録する。
 
    ```text
@@ -62,7 +62,7 @@
 PM と担当が毎回読む文書は、実行 VM の `claude-transport.py` が起動時にまとめて渡す（`PM_DOCUMENTS`・`ROLE_DOCUMENTS`）。同じ役割の起動が1時間以内に続くと、この部分はキャッシュから読まれ、読むたびに払う費用が小さくなる。
 
 - 渡すのは、その役割がいつも読む文書と節だけにする。仕事によって要る・要らないが分かれるものは、担当の定義（`.claude/agents/`）に「どんなときに読むか」を書く。再確認（差分だけ）の担当と、起動の少ない役割（`analyst`・`researcher`・`product-reviewer`・`dev-lead`）には渡さない。
-- 節の見出しを変えるときは、表の見出しも同じPRで変える。表にある見出しが文書にないと、その役割には何も渡らず、担当が自分で読む（動きはするが、費用が戻る）。食い違いは `scripts/host/test-claude-transport.py` が見つける。文書だけのPRではこの試験は流れず、取り込んだ後の main のCIで落ちるので、見出しを変えるときは手元で流す。
+- 節の見出しの名前を変えるときは、表の見出しも同じPRで変える（後ろの「（…）」の注記は照らさないので、日付や出どころは変えてよい）。表にある見出しが文書にないと、その役割には何も渡らず、担当が自分で読む（動きはするが、費用が戻る）。食い違いは `scripts/host/test-claude-transport.py` が見つける。文書だけのPRではこの試験は流れず、取り込んだ後の main のCIで落ちるので、見出しを変えるときは手元で流す。
 - 表を変えたら、実行 VM の `claude-transport.py` を管理者が入れ直す。担当の定義を変えたときは、プロファイルも入れ直す。
 
 ## 担当の Bash で止まる形（#799）

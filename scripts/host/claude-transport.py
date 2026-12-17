@@ -56,7 +56,7 @@ ROLE_DOCUMENTS = {
         (WORKFLOW, "リスク区分", "推奨と本番前の扱い", "設計と確かめの工程"),
         (LESSONS, "全員", "バックエンドとDB", "設計メモ・調査")),
     "ux-designer": (
-        (VISION, "設計上の優先順位（10）", "医療機器プログラムの見通し（06、2026年12月1日整理）"),
+        (VISION, "設計上の優先順位", "医療機器プログラムの見通し"),
         ("docs/specs/ui-guidelines.md", "2. 配置", "3. 患者の表示", "4. 状態の見分け",
          "5. 取り返しのつかない操作の確かめ方", "6. 失敗したときの表示", "7. キーボード操作",
          "8. 文字・色", "10. 画面の設計メモと画面の確認で見ること"),
@@ -68,14 +68,14 @@ ROLE_DOCUMENTS = {
         (LESSONS, "全員", "バックエンドとDB", "試験", "画面")),
     "security-reviewer": (
         ("docs/adr/0002-modular-monolith.md", "決定"),
-        ("docs/adr/0005-network-exposure-and-authentication.md", "背景（論点）", "決定"),
-        (VISION, "設計上の優先順位（10）", "主な決定事項（2026年11月30日〜12月1日、09）",
-         "試作時から確認する終了条件（10 の7節）"),
+        ("docs/adr/0005-network-exposure-and-authentication.md", "背景", "決定"),
+        (VISION, "設計上の優先順位", "主な決定事項",
+         "試作時から確認する終了条件"),
         (WORKFLOW, "リスク区分", "推奨と本番前の扱い"),
         (LESSONS, "全員", "バックエンドとDB", "試験")),
     "clinical-safety-reviewer": (
-        (VISION, "設計上の優先順位（10）", "医療機器プログラムの見通し（06、2026年12月1日整理）",
-         "電子保存の3原則（06）", "初期に作らないもの（03）", "実患者使用前の関門（06）"),
+        (VISION, "設計上の優先順位", "医療機器プログラムの見通し",
+         "電子保存の3原則", "初期に作らないもの", "実患者使用前の関門"),
         (WORKFLOW, "リスク区分", "推奨と本番前の扱い"),
         (LESSONS, "全員", "試験", "画面")),
 }
@@ -315,7 +315,8 @@ def pick_sections(text, headings):
     """Return the named sections with their subsections, or None when a heading is missing."""
     found = []
     for heading in headings:
-        start = re.search(rf"(?m)^(##+) {re.escape(heading)}[ \t]*$", text)
+        # A note in full-width parentheses after the name (a date, a source) may change freely.
+        start = re.search(rf"(?m)^(##+) {re.escape(heading)}(?:（.*）)?[ \t]*$", text)
         if start is None:
             return None
         rest = text[start.end():]
