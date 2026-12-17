@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-17 PM の周 18:58 UTC 頃（#923 を取り込み #920 を閉じた。#918 のバックエンドCIが通り、security-reviewer を起動。使用量5時間枠24%）
+最終更新：2026-12-17 PM の周 19:10 UTC 頃（#918 のセキュリティが承認。臨床安全を起動、コードは枠待ち。#545 に「今すぐPRを作って終える」、qa #916 に区切りを送った。使用量5時間枠27%）
 
 ## 今の段階
 
@@ -17,7 +17,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 ## 進行中
 
 動いている担当（5/5。開発担当は3人）：
-- developer #545（先端 feat/545-reception-list-remaining。12-17 15:17 UTC 起動、3時間）：12-17 17:00 UTC にプッシュ、終わりの検査中。PR ができたら3者・動作確認・画面の確認を起動。関門の行 `DatabasePrivilegeRules.cs` は PR の後に devops が同じブランチへ足す。
+- developer #545（先端 feat/545-reception-list-remaining。12-17 15:17 UTC 起動、3時間）：12-17 17:00 UTC にプッシュ、終わりの検査中が30分を超え上限（240分）に近いので、「今すぐPRを作って終える」を送った（12-17 19:08 UTC）。PR ができたら3者・動作確認・画面の確認を起動。関門の行 `DatabasePrivilegeRules.cs` は PR の後に devops が同じブランチへ足す。
 - #910（PR #918）：バックエンド CI が1件落ち（`ApiIsolationHarnessTests.NFR015_1`：`GET /api/facility-profile`・`POST /api/facility-profile/versions` の分離の事例がない）。developer（20261217T180847Z-developer-910、60分・push）が事例を足して直す。通ったら3者と動作確認を同じ周に起動（指示に「受入テストの細部もこのPRで見る」）。コード・セキュリティが最後のコミットを名指して承認してから `gate-change-approved` を付ける。
 - developer #534（20261217T184343Z-developer-534、12-18 03:43 JST 起動、90分・push）：PR #916 の直し。全員の必須の指摘（code M1・clinical S1・画面 M1〜M3）を1回でまとめて直し、PR本文も直す。直しの担当はこの1人。qa #916 は動作確認の承認を出し終えて終わりの検査中（keep）。
 - #916 のレビュー（先端 31b4893）：最初のレビューは5者そろった（security 承認・動作確認 承認・code/clinical-safety/画面 要修正）。必須：code M1（LR が 7.1・7.2 に accessReason を付けない。PR本文の verify 欄・日数の起点の誤り）、clinical S1（危険事象の一覧の「確かめていないこと」を試験に合わせて直す。R1・R2 を足す）、画面 M1（取消の知らせの記録後のフォーカスが body。UI-7-6）・M2（窓の［やめる］を `Button` に）・M3（V-09 の通し試験か申し送り）。推奨（R1〜R4 など）は「#534 の次の変更で」。決まりへの足し（#920）は PR #923 で取り込み済み。直しの後は、観点に触れる役割の再確認を同じ周にまとめて起動し、画面の確認も再度。
@@ -47,7 +47,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 
 ## 次にやること
 
-- #918：security-reviewer は起動済み（20261217T185756Z-security-reviewer-918、先端 fbf4b86）。枠が空きしだい code-reviewer・clinical-safety-reviewer・qa（動作確認）を同じ最初のレビューとして起動（受入テストの細部もこのPRで見る。関門の変更検知は `gate-change-approved` が付くまで落ちたままで正しい）。コード・セキュリティの承認がそろってから `gate-change-approved`。
+- #918（先端 fbf4b86）：セキュリティは承認済み（推奨 R1：recorded_by の複合外部キーは M3-12c か d で。R2 見送り）。臨床安全は起動済み（20261217T190642Z-clinical-safety-reviewer-918）。枠が空きしだい code-reviewer と qa（動作確認）を同じ最初のレビューとして起動（受入テストの細部もこのPRで見る。関門の変更検知は `gate-change-approved` が付くまで落ちたままで正しい）。コード・セキュリティの承認がそろってから `gate-change-approved`。
 - #916 は developer #534 の直しの後に再確認。#545 は PR ができたらレビューを起動。#921（Button に ref の口）・#922（素の button の検査）は backlog（#916 の直しが #921 の一部を含むか確かめる）。
 - 開発担当の枠が空きしだい：#546・#538 の実装（受入テストのPRの先端の上に実装のPR）。
 - 20:00 UTC 以降：#841 の Playwright を devops に。
