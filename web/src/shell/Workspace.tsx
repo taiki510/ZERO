@@ -6,7 +6,7 @@
 //
 // 「患者を開く」はどの経路からでも openPatient を通る（2.2節）：詳細を1回で読み、開く理由が要れば選ばせ、
 // 開くことが決まってから前の患者を閉じる。開いている患者はこのタブだけが持ち、URL に患者の情報を入れない。
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { PermissionProvider } from '../auth/Can'
 import { rolesText } from '../auth/roles'
 import { UnauthorizedError, type Session } from '../auth/session'
@@ -992,6 +992,23 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     }
   }, [hereEncounterId, herePatientId, hereTimeKnown])
 
+  /**
+   * 左の行き先の列の今の項目を、列の見える範囲に入れる（V-01。experience-design.md 3.3 の「列は本体と別にスクロールする」）。
+   * 医師の列は「未確認の結果」の3行と「検査結果」で長くなり、1366×660 では患者の組の［診察］が列の下にはみ出す（#534）。
+   * 今の項目が変わったときと、列の中身（件数・患者の組・受付の見出し）が変わって項目がずれたときに、列だけを最小限スクロールする。
+   * ページと本体は動かさない（scrollIntoView は祖先の区画も動かしうるので使わない）。
+   */
+  const navRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const navEl = navRef.current
+    const current = navEl?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (navEl == null || current == null) return
+    const area = navEl.getBoundingClientRect()
+    const item = current.getBoundingClientRect()
+    if (item.top < area.top) navEl.scrollTop -= area.top - item.top
+    else if (item.bottom > area.bottom) navEl.scrollTop += Math.min(item.bottom - area.bottom, item.top - area.top)
+  }, [view, labPending.scope, opened?.token, labCount, reviewCount, examHere, preinterviewHere, billingHere, encounterHeading])
+
   const denied = <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>
   const bannerPatient =
     opened === null
@@ -1075,7 +1092,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           />
         </header>
         <div className={styles.body}>
-          <nav aria-label="業務の行き先" className={styles.nav}>
+          <nav ref={navRef} aria-label="業務の行き先" className={styles.nav}>
             {/* 「業務」の組：患者に結び付かない一覧・画面（experience-design.md 3.3） */}
             <div className={styles.group}>
               <h2 className={styles.groupTitle}>業務</h2>
