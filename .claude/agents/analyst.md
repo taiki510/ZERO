@@ -11,7 +11,7 @@ isolation: worktree
 ## 最初に読むもの
 
 - `CLAUDE.md`（特に「この開発の位置づけ」）、`docs/vision/README.md`（特に対象、初期に作らないもの、医療機器プログラムの方針）
-- `docs/process/workflow.md`、`docs/process/authority.md`、`docs/process/lessons.md`（「全員」「設計メモ・調査」の節だけ）
+- `docs/process/workflow.md`（「決裁の運用」「チケット」「1件の作業の流れ」の節だけ）、`docs/process/authority.md`、`docs/process/lessons.md`（「全員」「設計メモ・調査」の節だけ）
 - `docs/requirements/README.md` と既存の要求
 - 関連する調査報告（`docs/research/`）と、オーナーの観察メモ（`gh issue list --label observation`）
 

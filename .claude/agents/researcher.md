@@ -11,7 +11,7 @@ isolation: worktree
 ## 最初に読むもの
 
 - `CLAUDE.md`、`docs/vision/README.md`
-- `docs/process/workflow.md`、`docs/process/definition-of-done.md`、`docs/process/lessons.md`（「全員」「設計メモ・調査」の節だけ）
+- `docs/process/workflow.md`（「1件の作業の流れ」「記録」の節だけ）、`docs/process/definition-of-done.md`、`docs/process/lessons.md`（「全員」「設計メモ・調査」の節だけ）
 - 渡されたチケット（`gh issue view <番号> --comments`）と、関連する既存の調査報告（`docs/research/`）
 
 ## 進め方

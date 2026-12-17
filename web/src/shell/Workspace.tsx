@@ -157,9 +157,23 @@ const allergySignature = (a: Allergies) =>
 const medicalSignature = (m: MedicalBackground) =>
   JSON.stringify([m.medicalHistory, m.outsideMedications].map((s) => [s.status, s.stateEventId, s.entries.map((e) => e.versionId), s.discontinuedEntries.map((e) => e.versionId)]))
 
+/**
+ * ログインの直後の行き先（experience-design.md 3.5。#819）。上の行から順に、当たったものにする（複数の職種を持つ職員も同じ）。
+ * 職種は行き先を決めるだけに使い、出すかどうかは権限で決める（権限がなければ次の行へ。許可の判断はサーバー。ADR-0005）。
+ * どれにも当たらなければ、システムの状態（'home'。帯1の［システムの状態］からも開く）。
+ */
+function landingView(roles: readonly string[], can: (permission: string) => boolean): View {
+  const has = (...names: string[]) => names.some((n) => roles.includes(n))
+  if (has('physician', 'nurse', 'clerk') && can(PERM.reception)) return 'reception'
+  if (has('dietitian') && (can(PERM.appointments) || can(PERM.nutritionAppointments))) return 'appointments'
+  if (has('admin') && can(PERM.settingsRead)) return 'billingSettings'
+  return 'home'
+}
+
 export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, onLock, onLogout }: Props) {
   const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
-  const [view, setView] = useState<View>(patient !== null ? 'patient' : 'home')
+  // 覚えていた患者を開き直すとき（ロックを解いた後など）は、今のまま基本情報（3.5 の例外）
+  const [view, setView] = useState<View>(() => (patient !== null ? 'patient' : landingView(session.roles, (p) => session.permissions.includes(p))))
   const [opened, setOpened] = useState<Opened | null>(null)
   const [opening, setOpening] = useState<string | null>(patient !== null ? '患者の基本情報を読み込んでいます…' : null)
   const [openError, setOpenError] = useState<string | null>(null)
@@ -933,6 +947,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               <span>職種：{rolesText(session.roles)}</span>
             </p>
             <div className={styles.sessionActions}>
+              {/* システムの状態は、ログインの直後の画面から外したので、帯1から開く（experience-design.md 3.5。#819）。左の列の項目は選ばれていない形になる */}
+              <button type="button" onClick={() => go('home')}>
+                システムの状態
+              </button>
               {/* ロックはログアウトの応答を待つ間も押せる（ログアウトが返ってこなくても、離席の前に画面を隠せる）。 */}
               <button type="button" onClick={onLock}>
                 ロック
@@ -1033,7 +1051,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               </div>
             )}
           </nav>
-          <main className={view === 'exam' ? styles.mainWork : styles.main}>
+          {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
+          <main className={view === 'exam' || view === 'reception' ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
