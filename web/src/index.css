@@ -244,7 +244,12 @@ button.danger {
   background: #ffffff;
 }
 
-/* ---- 受付一覧（画面R1）と受付の段（画面R2）・取消のダイアログ（画面R3）。docs/specs/visit-flow.md 14.3〜14.5節 ---- */
+/*
+ * ---- 受付一覧の形（画面R1 から始まった一覧の形）と受付の段（画面R2）・取消のダイアログ（画面R3）。docs/specs/visit-flow.md 14.3〜14.5節 ----
+ * 受付一覧（R1）そのものは #819 で器に載せ替え、reception/ReceptionListScreen.module.css と共通部品に移した。
+ * ここに残る reception-*・selected-band*・selected-row・cancelled-row・billing-attention・row-marks は、予約一覧・レセコンの受付・
+ * 患者の予約・継続管理の一覧などがまだ使っている（それぞれの画面の載せ替えで移す）。
+ */
 .reception-head {
   display: flex;
   flex-wrap: wrap;
@@ -466,12 +471,6 @@ fieldset.form-row > legend.label {
 /* 予約一覧の「要対応」「要確認」の行（appointments.md 13.3）。文字に加えて注意の枠を状態の列に付け、行の左端にも印の線を引く（赤は使わない。UI-8-4）。 */
 .attention-row > td:first-child {
   border-left: 4px solid #1a1a1a;
-}
-
-/* 受付一覧の時刻の横の「予約」（13.10）。 */
-.row-marks-inline {
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 /* 本人の確かめ（HZ-205。13.5・13.6）の枠と、ダイアログの使い分けの文。 */
@@ -833,15 +832,6 @@ fieldset.form-row > legend.label {
   font-weight: normal;
 }
 
-/* 受付一覧の「本日の検査あり」（枠つきの文字。色は付けない。lab-orders-ui.md 8節）。 */
-.lab-due-mark {
-  display: block;
-  width: fit-content;
-  margin-top: 0.125rem;
-  padding: 0 0.25rem;
-  border: 2px solid #1a1a1a;
-  font-size: 0.875rem;
-}
 
 .lab-add {
   display: flex;

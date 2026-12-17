@@ -207,11 +207,13 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
     expect(header).toEqual(['受付', '待ち', '患者ID', '氏名', 'カナ', '生年月日（年齢）', '性別', '診療科', '担当医', '来院', '状態', '会計連携'])
     const rows = screen.getAllByRole('row').slice(1)
     const cells = rows.map((r) => within(r).getAllByRole('cell').map((c) => c.textContent))
-    expect(cells[0]).toEqual(['09:02', '1時間40分', '0012340', '架空　太郎同じ読みの患者あり', 'カクウ　タロウ', '1980/01/01（満46歳）', '男', '内科', '架空 一郎', '再診', '受付済み', '―（診察の後）'])
+    // 選んでいる行（開いたときは先頭）は、共通部品の表が先頭の列に「選択中」を出す（visual-design.md 5.5節。#819 で共通部品の表に載せ替えた）
+    expect(cells[0]).toEqual(['09:02選択中', '1時間40分', '0012340', '架空　太郎同じ読みの患者あり', 'カクウ　タロウ', '1980/01/01（満46歳）', '男', '内科', '架空 一郎', '再診', '受付済み', '―（診察の後）'])
     expect(cells[1]).toEqual(['09:31', '1時間11分', '0012357', '架空　太朗同じ読みの患者あり', 'カクウ　タロウ', '1975/05/05（満46歳）', '男', '糖尿病内科', '架空 一郎', '初診', '診察終了', '未送信'])
     // 取消の行：状態は「取消」、待ち時間と会計連携は「―」、灰系の行
     expect(cells[2]).toEqual(['09:40', '―', '0012365', '架空　花子同一人物の疑い', 'カクウ　ハナコ', '1990/02/02（満46歳）', '女', '内科', '架空 一郎', '再診', '取消', '―'])
-    expect(rows[2].className).toContain('cancelled-row')
+    // 灰系の行は共通部品の表の取消の行の形（#819 で載せ替え。今の cancelled-row の直接の色はやめた）。行の状態は「取消」のラベル（UI-4-3）
+    expect(within(within(rows[2]).getAllByRole('cell')[10] as HTMLElement).getByText('取消').getAttribute('data-state')).toBe('voided')
     // 取り違えの印は共通部品の印（5.4節の形。VD-5-5）で、同じ読みの2人の両方の行と、同一人物の疑いの行に出る
     expect(within(rows[0]).getByText('同じ読みの患者あり').getAttribute('data-mark')).toBe('identity')
     expect(within(rows[1]).getByText('同じ読みの患者あり').getAttribute('data-mark')).toBe('identity')
@@ -319,7 +321,8 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
     await openReception()
     expect((within(band()).getByRole('button', { name: '受付を取り消す' }) as HTMLButtonElement).disabled).toBe(true)
     expect(within(band()).getByText('記録があるため取り消せません')).toBeTruthy()
-    expect(screen.getByText('未送信', { selector: 'td' })).toBeTruthy()
+    // 会計連携の列の文は、ますの中の span に入れた（#819：列が細くなりすぎないよう幅を取るため）
+    expect(screen.getByText('未送信', { selector: 'td > span' })).toBeTruthy()
   })
 
   it('REQ-323・HZ-105（16.9）：記録がすべて取消された「診察終了」の行は、印・送れない会計連携・押せる［受付を取り消す］を出し、画面から取り消せる', async () => {
@@ -328,7 +331,8 @@ describe('画面R1：受付一覧（REQ-105 の1・2、visit-flow.md 14.3節）'
     renderWorkspace()
     await openReception()
     expect(screen.getByText('要対応：記録はすべて取消')).toBeTruthy()
-    expect(screen.getByText('送れない（確定した記録がない）', { selector: 'td' })).toBeTruthy()
+    expect(screen.getByText('送れない（確定した記録がない）', { selector: 'td > span' })).toBeTruthy()
+    expect(screen.queryByText('未送信', { selector: 'td > span' })).toBeNull()
     expect(screen.queryByText('未送信', { selector: 'td' })).toBeNull()
     expect(band().textContent).toContain('この受付の医師の記録はすべて取消されています。処方が残っていなければ、来院していない患者の受付は取り消せます（記録の取消では処方は取消されません）')
     const cancel = within(band()).getByRole('button', { name: '受付を取り消す' }) as HTMLButtonElement
@@ -381,11 +385,19 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
     expect(submit.disabled).toBe(false)
 
     fireEvent.click(submit)
-    expect((await screen.findByText(/受付を取り消しました/)).textContent).toBe('完了：受付を取り消しました：患者ID 0012357  架空　太朗（カクウ　タロウ）  09:02 受付')
+    // 受付一覧は見た目の決まりの知らせ（Notice）で出す（#819）。見出しの文字「完了」は本文と別の要素なので、種類は data-kind で確かめる
+    const doneText = await screen.findByText(/受付を取り消しました/)
+    expect(doneText.textContent).toBe('受付を取り消しました：患者ID 0012357  架空　太朗（カクウ　タロウ）  09:02 受付')
+    expect(doneText.closest('[data-kind]')?.getAttribute('data-kind')).toBe('done')
+    expect(doneText.closest('[data-kind]')?.textContent).toContain('完了')
     const sent = calls.filter((c) => c.url.endsWith('/cancel'))
     expect(sent).toEqual([{ method: 'POST', url: '/api/encounters/e-2/cancel', body: { patientId: 'p-2', reason: '架空の理由：選び間違い' } }])
-    await screen.findByText('取消', { selector: 'td' })
+    // 取消の行の状態は、共通部品の状態のラベル（data-state）で出す（#819。UI-4-3）
+    await screen.findByText('取消', { selector: 'td [data-state="voided"]' })
     expect(document.activeElement).toBe(screen.getAllByRole('row')[2])
+    // 取消の行は、行の形も取消にする（共通部品の表が付ける印。灰系の地と補足の色の文字。UI-4-3）。取り消していない行には付けない
+    expect(screen.getAllByRole('row')[2].getAttribute('data-voided')).toBe('true')
+    expect(screen.getAllByRole('row')[1].hasAttribute('data-voided')).toBe(false)
   })
 
   it('REQ-103-5：記録がある受付の 409 は、医師に知らせる文と［閉じる］だけを出す。閉じたら一覧を読み直す', async () => {
@@ -640,6 +652,116 @@ describe('画面R1：本日の検査あり（#532、lab-orders-ui.md 8節。REQ-
     renderWorkspace()
     await openReception()
     expect(screen.getByTestId('lab-due-total').textContent).toBe('本日の検査あり：0件')
+  })
+})
+
+describe('#819 3.5・UI-7-1：ログインの直後に受付一覧を開いたときのフォーカス', () => {
+  const twoRows = () => json(listBody([row(taro), row(taro2, { encounterId: 'e-2', acceptedAt: '2026-12-04T00:31:00Z' })]))
+
+  it('読み込みの間に帯1の［ログアウト］へフォーカスを移したら、読み終えても行へ奪わない（Enter がログアウトのまま）', async () => {
+    let release: () => void = () => undefined
+    const slow = new Promise<Response>((resolve) => {
+      release = () => resolve(twoRows())
+    })
+    fakeServer({ lists: [() => slow] })
+    // 医事職員のログインの直後の行き先は受付一覧（3.5）。読み込みの間に、利用者が［ログアウト］へフォーカスを移す
+    renderWorkspace()
+    await screen.findByText('本日の受付を読み込んでいます…')
+    const logout = within(screen.getByRole('banner')).getByRole('button', { name: 'ログアウト' })
+    logout.focus()
+    await act(async () => {
+      release()
+      await slow
+    })
+    await screen.findByText(/時点の内容/)
+    expect(document.activeElement).toBe(logout)
+  })
+
+  it('読み込みの間にフォーカスを動かさなければ、今までどおり選んだ行（先頭）へ移す', async () => {
+    fakeServer({ lists: [twoRows] })
+    renderWorkspace()
+    await screen.findByText(/時点の内容/)
+    expect(document.activeElement).toBe(screen.getAllByRole('row')[1])
+  })
+})
+
+describe('#819 7節・HZ-010：表の描き直しで、前のフォーカスの求めを当て直さない（選んだ受付が操作なしに変わらない）', () => {
+  // 「不明」の行はない。「不明」で絞ると0件になり、表が消える
+  const threeRows = () => json(listBody([row(taro), row(taro2, { encounterId: 'e-2', acceptedAt: '2026-12-04T00:31:00Z' }), row(hanako, { encounterId: 'e-3', acceptedAt: '2026-12-04T00:45:00Z' })]))
+  const bodyRows = () => screen.getAllByRole('row').slice(1)
+  const filterSelect = () => screen.getByLabelText('会計連携で絞る') as HTMLSelectElement
+  const selectedRows = () => bodyRows().filter((r) => r.getAttribute('aria-selected') === 'true')
+  const emptyByFilter = '不明の受付はありません（絞り込み中。全 3件）。'
+  /** 行をクリックして選ぶ（ブラウザではクリックで行にフォーカスも移る。jsdom はクリックでフォーカスを移さないので、移してから押す）。 */
+  const pick = (tr: HTMLElement) => {
+    tr.focus()
+    fireEvent.click(tr)
+  }
+
+  it('行を選ぶ → 0件になる絞り込み → ［絞り込みを外す］の後も、選んだ受付と帯の患者は選んだままで、フォーカスは行へ移らない', async () => {
+    fakeServer({ lists: [threeRows] })
+    renderWorkspace()
+    await openReception()
+    // 初めの読み込みで先頭の行へフォーカスの求めが当たる
+    expect(document.activeElement).toBe(bodyRows()[0])
+    // 3行目の患者を選ぶ（ブラウザではクリックで行にフォーカスが移る）
+    pick(bodyRows()[2])
+    expect(band().textContent).toContain('0012365')
+
+    fireEvent.change(filterSelect(), { target: { value: 'unknown' } })
+    expect(await screen.findByText(emptyByFilter)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '絞り込みを外す' }))
+
+    expect(bodyRows()).toHaveLength(3)
+    expect(band().textContent).toContain('患者ID 0012365　架空　花子（カクウ　ハナコ）')
+    expect(selectedRows()).toEqual([bodyRows()[2]])
+    expect(bodyRows()).not.toContain(document.activeElement)
+  })
+
+  it('選ぶ欄で値を変えている途中（0件の値を通り過ぎる）に、フォーカスを選ぶ欄から行へ奪わない', async () => {
+    fakeServer({ lists: [threeRows] })
+    renderWorkspace()
+    await openReception()
+    pick(bodyRows()[1])
+    expect(band().textContent).toContain('0012357')
+
+    // 閉じた選ぶ欄で ↓ を押すと値が順に変わる（Windows の Chrome）。ここでは値の変わりを順に送る
+    const select = filterSelect()
+    select.focus()
+    fireEvent.change(select, { target: { value: 'unknown' } })
+    expect(await screen.findByText(emptyByFilter)).toBeTruthy()
+    fireEvent.change(select, { target: { value: 'all' } })
+
+    expect(bodyRows()).toHaveLength(3)
+    expect(document.activeElement).toBe(select)
+    expect(band().textContent).toContain('0012357')
+    expect(selectedRows()).toEqual([bodyRows()[1]])
+  })
+
+  it('取消の後のフォーカスの求めも、別の行を選んだ後の0件の絞り込みと戻しで、取り消した行へ当て直さない', async () => {
+    fakeServer({
+      lists: [threeRows, () => json(listBody([row(taro), row(taro2, { encounterId: 'e-2', acceptedAt: '2026-12-04T00:31:00Z', status: 'cancelled' }), row(hanako, { encounterId: 'e-3', acceptedAt: '2026-12-04T00:45:00Z' })]))],
+    })
+    renderWorkspace()
+    await openReception()
+    pick(bodyRows()[1])
+    fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
+    const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
+    fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由：選び間違い' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
+    await screen.findByText('取消', { selector: 'td [data-state="voided"]' })
+    // 取消の後は、取り消した行へフォーカスが移る（今までどおり）
+    expect(document.activeElement).toBe(bodyRows()[1])
+
+    pick(bodyRows()[2])
+    expect(band().textContent).toContain('0012365')
+    fireEvent.change(filterSelect(), { target: { value: 'unknown' } })
+    expect(await screen.findByText(emptyByFilter)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '絞り込みを外す' }))
+
+    expect(band().textContent).toContain('0012365')
+    expect(selectedRows()).toEqual([bodyRows()[2]])
+    expect(bodyRows()).not.toContain(document.activeElement)
   })
 })
 
