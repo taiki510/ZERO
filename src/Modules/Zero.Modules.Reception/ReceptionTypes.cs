@@ -331,6 +331,45 @@ public interface IEncounterRecordPresence
     string RecordKind { get; }
 }
 
+/// <summary>手での状態の戻しを止める理由（Reception が定め、右のモジュールが実装する。ADR-0023 の決定4、ADR-0055 の決定3）。</summary>
+public enum EncounterRevertBlocker
+{
+    /// <summary>会計連携の側で、この受付の送信・会計の照会・会計の確定のどれかが始まっている、または終わりのない確定と同時の送信の仕事がある。</summary>
+    BillingActivity,
+}
+
+/// <summary>
+/// 受付を手で戻してよいかを、右のモジュールが自分の事実で答える口（docs/specs/reception-list-remaining.md 5.2）。複数の実装を許し、すべての答えを合わせる。
+/// 一覧の表示（戻せるか）と、戻す操作のロックの下の確かめの両方で同じ実装を呼ぶ。登録がなければ起動を止める。
+/// </summary>
+public interface IEncounterRevertBlockers
+{
+    /// <summary>止める受付だけを返す（止めない受付は辞書に入れない）。作業の単位のトランザクションの中で呼ぶ。ロックは取らない。</summary>
+    Task<IReadOnlyDictionary<EncounterId, EncounterRevertBlocker>> GetAsync(IReadOnlyCollection<EncounterSummary> encounters, CancellationToken cancellationToken);
+}
+
+/// <summary>受付に残る記録・指示の状態（下書きか、確定して取消していないものか。5.2）。</summary>
+public enum EncounterOpenWorkState
+{
+    Draft,
+    Finalized,
+}
+
+/// <summary>受付に残るものの種類ごとの件数。中身・患者の値・書き手は持たない（4.4）。</summary>
+/// <param name="Kind">種類の符号（clinical_record・preinterview・prescription・lab_order・disease・nutrition_request）。</param>
+public sealed record EncounterOpenWorkItem(string Kind, EncounterOpenWorkState State, int Count);
+
+/// <summary>
+/// 受付に残るもの（破棄していない下書き、確定して取消していないもの、取消していない予診）を、右のモジュールが自分の事実で答える口（4.4・5.2）。
+/// Reception が定め、Records と Orders が実装する。複数の実装を許し、すべての答えを合わせる。登録がなければ起動を止める。
+/// 受付の取消の判定（<see cref="IEncounterRecordPresence"/>）には使わない（表示のための口）。
+/// </summary>
+public interface IEncounterOpenWork
+{
+    /// <summary>件数が1以上の項目だけを返す。作業の単位のトランザクションの中で呼ぶ。ロックは取らない。</summary>
+    Task<IReadOnlyList<EncounterOpenWorkItem>> GetAsync(EncounterId encounter, CancellationToken cancellationToken);
+}
+
 /// <summary>受付の記録の状態（受付一覧の「記録はすべて取消」の印のため。record-corrections.md 4.2・7.5）。</summary>
 /// <param name="HasLiveRecord">生きている記録（<see cref="IEncounterRecordPresence"/> の Records の意味）があるか。</param>
 /// <param name="HasVoidedRecord">取消した記録があるか。</param>

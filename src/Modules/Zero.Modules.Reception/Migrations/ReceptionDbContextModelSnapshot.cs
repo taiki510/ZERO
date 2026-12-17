@@ -18,7 +18,7 @@ namespace Zero.Modules.Reception.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("reception")
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -622,6 +622,65 @@ namespace Zero.Modules.Reception.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Reception.ReceptionSettingChangeRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("key");
+
+                    b.Property<string>("OldValue")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("old_value");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Value")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("value");
+
+                    b.HasKey("Id")
+                        .HasName("pk_setting_change");
+
+                    b.HasIndex("TenantId", "Key", "Revision")
+                        .IsUnique()
+                        .HasDatabaseName("ux_setting_change_key_revision");
+
+                    b.ToTable("setting_change", "reception", t =>
+                        {
+                            t.HasCheckConstraint("ck_setting_change_key", "key ~ '^reception\\.[a-z0-9_.]{1,100}$'");
+
+                            t.HasCheckConstraint("ck_setting_change_reason", "char_length(btrim(reason)) BETWEEN 1 AND 500");
+
+                            t.HasCheckConstraint("ck_setting_change_revision", "revision >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Reception.StateRow", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -692,6 +751,10 @@ namespace Zero.Modules.Reception.Migrations
                         .HasColumnType("text")
                         .HasColumnName("reason");
 
+                    b.Property<Guid?>("RequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("request_id");
+
                     b.Property<int>("Sequence")
                         .HasColumnType("integer")
                         .HasColumnName("sequence");
@@ -718,9 +781,14 @@ namespace Zero.Modules.Reception.Migrations
                     b.HasAlternateKey("TenantId", "EncounterId", "Sequence", "ToStatus")
                         .HasName("ak_encounter_status_change_tenant_id_encounter_id_sequence_to_");
 
+                    b.HasIndex("TenantId", "ChangedBy", "RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_encounter_status_change_manual_request")
+                        .HasFilter("request_id IS NOT NULL");
+
                     b.ToTable("encounter_status_change", "reception", t =>
                         {
-                            t.HasCheckConstraint("ck_encounter_status_change_cause", "cause IN ('accepted','examination_started','record_finalized','billing_submitted','settlement_confirmed','cancelled','preinterview_recorded')");
+                            t.HasCheckConstraint("ck_encounter_status_change_cause", "cause IN ('accepted','examination_started','record_finalized','billing_submitted','settlement_confirmed','cancelled','preinterview_recorded','manual_revert')");
 
                             t.HasCheckConstraint("ck_encounter_status_change_changed_by", "(changed_by_kind = 'staff') = (changed_by IS NOT NULL)");
 
@@ -730,7 +798,11 @@ namespace Zero.Modules.Reception.Migrations
 
                             t.HasCheckConstraint("ck_encounter_status_change_from_status", "from_status IS NULL OR from_status IN ('accepted','pre_examined','in_examination','examination_finished','awaiting_billing','settled','cancelled')");
 
-                            t.HasCheckConstraint("ck_encounter_status_change_reason", "(cause = 'cancelled' AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause <> 'cancelled' AND reason IS NULL)");
+                            t.HasCheckConstraint("ck_encounter_status_change_manual_revert", "cause <> 'manual_revert' OR (from_status IS NOT NULL AND (from_status, to_status) IN (('pre_examined','accepted'), ('in_examination','accepted'), ('in_examination','pre_examined'), ('examination_finished','in_examination')))");
+
+                            t.HasCheckConstraint("ck_encounter_status_change_reason", "(cause IN ('cancelled','manual_revert') AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause NOT IN ('cancelled','manual_revert') AND reason IS NULL)");
+
+                            t.HasCheckConstraint("ck_encounter_status_change_request_id", "(cause = 'manual_revert') = (request_id IS NOT NULL)");
 
                             t.HasCheckConstraint("ck_encounter_status_change_sequence", "sequence >= 1");
 
